@@ -1,57 +1,57 @@
-# Extensible matching và kiểm tra khả năng hỗ trợ của máy chủ
+# Extensible Matching and Checking Server Support
 
-## 1. Khi equality filter thông thường chưa đủ
+## 1. When Regular Equality Filters Are Not Enough
 
-Filter LDAP thông thường như:
+A regular LDAP filter such as:
 
 ```text
 (cn=Linh Nguyen)
 ```
 
-được so sánh bằng equality matching rule mặc định mà schema khai báo cho attribute `cn`. Với `cn`, schema phổ biến thường dùng `caseIgnoreMatch`, nên truy vấn có thể không phân biệt chữ hoa/chữ thường.
+is compared using the default equality matching rule declared by the schema for the `cn` attribute. For `cn`, common schemas typically specify `caseIgnoreMatch`, so queries may be case-insensitive.
 
-Nhưng một nghiệp vụ có thể cần quy tắc so sánh khác:
+However, a business requirement may need a different comparison rule:
 
-- Tìm tên **phân biệt hoa/thường**.
-- So sánh DN theo ngữ nghĩa DN thay vì so sánh chuỗi.
-- So sánh số theo integer syntax.
-- So sánh thời gian theo Generalized Time matching rule.
-- Tìm theo các thuộc tính trong DN của entry, ngoài các attribute thông thường.
+- Searching names **case-sensitively**.
+- Comparing DNs under DN semantics rather than string comparison.
+- Comparing numbers using integer syntax.
+- Comparing timestamps using a Generalized Time matching rule.
+- Matching against attributes embedded in an entry's DN in addition to regular entry attributes.
 
-LDAP hỗ trợ **extensible matching** thông qua extensibleMatch filter item. Nó cho phép client chỉ định matching rule sẽ dùng khi so sánh assertion value với giá trị attribute.
+LDAP supports **extensible matching** through the `extensibleMatch` filter item. It allows the client to specify which matching rule to use when comparing an assertion value against attribute values.
 
-Ví dụ:
+Example:
 
 ```text
 (cn:caseExactMatch:=Linh Nguyen)
 ```
 
-Filter này yêu cầu server dùng `caseExactMatch` cho `cn`, thay vì mặc định equality rule của attribute.
+This filter asks the server to use `caseExactMatch` for `cn`, instead of the attribute's default equality rule.
 
-Trong module **SPRING_DATA_LDAP**, Spring Data LDAP cung cấp repository và ODM để ánh xạ entry LDAP sang Java; Spring LDAP cung cấp `LdapTemplate` và query builder để tìm kiếm. Extensible matching là khả năng ở tầng LDAP Search filter. Ứng dụng cần dựng đúng filter, chọn rule phù hợp schema và kiểm tra server thực tế có hỗ trợ tổ hợp rule/attribute đó hay không.
+Within the **SPRING_DATA_LDAP** module, Spring Data LDAP provides repositories and ODM to map LDAP entries to Java, while Spring LDAP provides `LdapTemplate` and query builders for searching. Extensible matching operates at the LDAP Search filter layer. The application must construct valid filters, choose rules compatible with the schema, and verify whether the target server actually supports that rule/attribute combination.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích matching rule và extensibleMatch khác equality filter thông thường thế nào.
-2. Đọc cú pháp `(attribute[:dn][:matchingRule]:=assertionValue)`.
-3. Chọn matching rule theo syntax của attribute và assertion value.
-4. Dùng tên rule hoặc OID trong filter.
-5. Phân biệt `:dn` với matching rule `distinguishedNameMatch`.
-6. Khám phá schema qua `subschemaSubentry`, `matchingRules` và `matchingRuleUse`.
-7. Hiểu vì sao Root DSE không có thuộc tính chuẩn `supportedMatchingRules`.
-8. Dùng `LdapQueryBuilder.filter(format, params)` hoặc JNDI parameterized search để gửi filter an toàn.
-9. Viết integration test kiểm chứng matching rule trên đúng loại LDAP server.
+1. Explain how matching rules and `extensibleMatch` differ from standard equality filters.
+2. Read the syntax `(attribute[:dn][:matchingRule]:=assertionValue)`.
+3. Choose a matching rule matching the attribute and assertion value syntax.
+4. Use a rule name or OID inside a filter.
+5. Distinguish `:dn` from the `distinguishedNameMatch` matching rule.
+6. Discover schemas via `subschemaSubentry`, `matchingRules`, and `matchingRuleUse`.
+7. Explain why Root DSE has no standard `supportedMatchingRules` attribute.
+8. Use `LdapQueryBuilder.filter(format, params)` or JNDI parameterized search to send filters safely.
+9. Write integration tests verifying matching rules against the target LDAP server.
 
-## 2. Matching rule là gì?
+## 2. What Is a Matching Rule?
 
-LDAP lưu giá trị attribute theo syntax, nhưng syntax và quy tắc so sánh là hai khái niệm khác nhau:
+LDAP stores attribute values according to a syntax, though syntax and comparison rules are two distinct concepts:
 
-- **Syntax** xác định hình dạng/kiểu dữ liệu của value, ví dụ Directory String, Integer, Distinguished Name hoặc Generalized Time.
-- **Matching rule** xác định cách so sánh một value với assertion value trong Search/Compare và một số thao tác khác.
+- **Syntax** defines the shape/data type of a value, such as Directory String, Integer, Distinguished Name, or Generalized Time.
+- **Matching rule** defines how a stored value is compared with an assertion value during Search/Compare and certain other operations.
 
-Một attribute type có thể khai báo các matching rule mặc định:
+An attribute type can declare default matching rules:
 
 ```text
 attributeType:
@@ -60,45 +60,45 @@ attributeType:
   SUBSTR    caseIgnoreSubstringsMatch
 ```
 
-Khi filter dùng equality:
+When a filter uses equality:
 
 ```text
 (cn=Linh Nguyen)
 ```
 
-server dùng equality matching rule được định nghĩa cho attribute `cn`. Khi filter dùng extensible matching:
+the server uses the equality matching rule defined for `cn`. When a filter uses extensible matching:
 
 ```text
 (cn:2.5.13.5:=Linh Nguyen)
 ```
 
-client yêu cầu dùng matching rule có OID `2.5.13.5`, tức `caseExactMatch`, nếu rule được server nhận diện và áp dụng được cho attribute/syntax này.
+the client requests the matching rule with OID `2.5.13.5`, which is `caseExactMatch`, provided the server recognizes that rule and supports applying it to this attribute/syntax.
 
-### 2.1. Matching rule không phải là schema attribute
+### 2.1. A Matching Rule Is Not a Schema Attribute
 
-Matching rule không phải một thuộc tính người dùng ghi vào entry như `cn` hoặc `mail`. Nó là định nghĩa schema mô tả cách so sánh. OID định danh matching rule; server triển khai logic để đánh giá assertion.
+A matching rule is not a user attribute stored on an entry like `cn` or `mail`. It is a schema definition describing how comparisons work. An OID identifies the matching rule; the server implements the evaluation logic.
 
-Một matching rule có:
+A matching rule specifies:
 
-- Tên mô tả, ví dụ `caseExactMatch`.
-- OID, ví dụ `2.5.13.5`.
-- Syntax của assertion value.
-- Mục đích/loại so sánh mà rule hỗ trợ.
+- A descriptive name, such as `caseExactMatch`.
+- An OID, such as `2.5.13.5`.
+- The assertion value syntax.
+- The comparison purpose/category supported by the rule.
 
-### 2.2. Extensible matching không phải extensibleObject
+### 2.2. Extensible Matching Is Not `extensibleObject`
 
-Hai tên gần giống nhưng khác nhau:
+Two similar-sounding terms mean different things:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Extensible matching / extensibleMatch** | Một loại filter item cho phép chỉ định matching rule khi tìm kiếm. |
-| **`extensibleObject` object class** | Auxiliary object class cho phép entry chứa các user attribute theo quy tắc schema của nó. |
+| **Extensible matching / `extensibleMatch`** | A filter item type allowing clients to specify a matching rule when searching. |
+| **`extensibleObject` object class** | An auxiliary object class allowing an entry to carry user attributes per its schema rules. |
 
-Thêm `extensibleObject` vào entry không tự bật extensible matching trên server. Ngược lại, dùng extensibleMatch không đòi hỏi entry phải có object class `extensibleObject`.
+Adding `extensibleObject` to an entry does not enable extensible matching on the server. Conversely, using `extensibleMatch` does not require entries to carry the `extensibleObject` object class.
 
-## 3. Cú pháp extensibleMatch theo RFC 4515
+## 3. `extensibleMatch` Syntax per RFC 4515
 
-Filter có hai dạng chính:
+The filter has two main forms:
 
 ```text
 (attribute[:dn][:matchingRule]:=assertionValue)
@@ -106,7 +106,7 @@ Filter có hai dạng chính:
 ([:dn]matchingRule:=assertionValue)
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 (cn:caseExactMatch:=Linh Nguyen)
@@ -115,74 +115,74 @@ Ví dụ:
 (:2.5.13.2:=Linh)
 ```
 
-Thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `attribute` | Attribute type cần so sánh; có thể vắng mặt ở dạng generic. |
-| `:dn` | Yêu cầu kiểm tra thêm các AVA trong DN của entry. |
-| `:matchingRule` | Tên descriptor hoặc OID của matching rule. |
-| `:=` | Dấu phân cách của extensibleMatch. |
-| `assertionValue` | Giá trị được diễn giải theo syntax của matching rule. |
+| `attribute` | Attribute type to compare; may be omitted in the generic form. |
+| `:dn` | Requests also inspecting AVAs inside the entry's DN. |
+| `:matchingRule` | Descriptor name or OID of the matching rule. |
+| `:=` | Delimiter for `extensibleMatch`. |
+| `assertionValue` | Value interpreted according to the matching rule's syntax. |
 
-Thứ tự theo grammar là attribute, tùy chọn `:dn`, tùy chọn `:matchingRule`, rồi `:=` và assertion value. Không tự đảo thứ tự các thành phần.
+Per the grammar, the order is attribute, optional `:dn`, optional `:matchingRule`, then `:=` and the assertion value. Never reorder these components arbitrarily.
 
-### 3.1. Không ghi matching rule vẫn có thể là extensibleMatch
+### 3.1. Omitting `matchingRule` Can Still Be an `extensibleMatch`
 
-Ví dụ:
+Example:
 
 ```text
 (cn:=Linh Nguyen)
 ```
 
-Nếu matchingRule bị bỏ qua, `type` phải có mặt và server thực hiện equality match cho attribute đó. Do đó, filter này **không tự chọn một quy tắc so sánh mới**; nó dùng equality matching rule của `cn`.
+If `matchingRule` is omitted, `type` must be present and the server performs an equality match for that attribute. Consequently, this filter **does not select a new comparison rule**; it uses `cn`'s default equality matching rule.
 
-### 3.2. Bỏ attribute để áp dụng rule cho các attribute tương thích
+### 3.2. Omitting `attribute` Applies the Rule Across Compatible Attributes
 
-Ví dụ:
+Example:
 
 ```text
 (:2.5.13.2:=Linh)
 ```
 
-Khi không chỉ định attribute, server so sánh assertion value với các attribute trong entry có hỗ trợ matching rule đó. Cách này có thể mở rộng phạm vi match ngoài dự định và tốn tài nguyên; chỉ dùng khi nghiệp vụ thật sự cần tìm trên nhiều attribute.
+When `attribute` is omitted, the server compares the assertion value against every attribute on the entry that supports that matching rule. This can broaden matches unexpectedly and consume significant resources; use it only when business logic genuinely requires searching across multiple attributes.
 
-### 3.3. `:dn` có ý nghĩa gì?
+### 3.3. What Does `:dn` Mean?
 
-Ví dụ:
+Example:
 
 ```text
 (cn:dn:2.5.13.5:=Engineering)
 ```
 
-`dnAttributes` được đặt TRUE. Ngoài các attribute trong entry, server còn áp dụng phép so sánh lên các AttributeValueAssertion trong DN của entry. Với filter trên, các AVA có attribute type `cn` trong DN cũng được xét.
+`dnAttributes` is set to TRUE. In addition to regular entry attributes, the server applies the comparison to the AttributeValueAssertions inside the entry's DN. With the filter above, AVAs of type `cn` inside the DN are also checked.
 
-`:dn` **không** có nghĩa là:
+`:dn` does **not** mean:
 
-- Dùng matching rule `distinguishedNameMatch`.
-- So sánh toàn bộ DN của entry với assertion value.
-- Tự tìm tất cả entry con trong DN.
+- Using the `distinguishedNameMatch` matching rule.
+- Comparing the entry's entire DN against the assertion value.
+- Automatically finding all descendant entries under a DN.
 
-Đó là cờ yêu cầu xét thêm các attribute nằm trong tên phân biệt của entry. Mặc định cờ này là FALSE.
+It is simply a flag requesting inspection of naming attributes embedded in the entry's distinguished name. By default, this flag is FALSE.
 
-## 4. Các matching rule thường gặp
+## 4. Common Matching Rules
 
-Các matching rule được định danh bằng OID. Một số rule chuẩn theo RFC 4517:
+Matching rules are identified by OID. Several standard rules per RFC 4517:
 
-| Matching rule | OID | Ý nghĩa | Ví dụ kiểu dữ liệu phù hợp |
+| Matching rule | OID | Meaning | Example Suitable Data Type |
 | --- | --- | --- | --- |
-| `caseIgnoreMatch` | `2.5.13.2` | Equality không phân biệt hoa/thường theo quy tắc chuẩn bị chuỗi của LDAP. | Directory String. |
-| `caseExactMatch` | `2.5.13.5` | Equality phân biệt hoa/thường. | Directory String. |
-| `distinguishedNameMatch` | `2.5.13.1` | So sánh hai DN theo ngữ nghĩa DN. | Distinguished Name. |
-| `integerMatch` | `2.5.13.14` | So sánh giá trị số nguyên. | Integer. |
-| `generalizedTimeMatch` | `2.5.13.27` | So sánh thời điểm Generalized Time. | Generalized Time. |
-| `caseIgnoreSubstringsMatch` | `2.5.13.4` | So sánh chuỗi theo ngữ nghĩa substring không phân biệt hoa/thường. | Directory String; assertion syntax là Substring Assertion. |
+| `caseIgnoreMatch` | `2.5.13.2` | Case-insensitive equality per LDAP string-prep rules. | Directory String. |
+| `caseExactMatch` | `2.5.13.5` | Case-sensitive equality. | Directory String. |
+| `distinguishedNameMatch` | `2.5.13.1` | Compares two DNs under DN semantics. | Distinguished Name. |
+| `integerMatch` | `2.5.13.14` | Compares integer values. | Integer. |
+| `generalizedTimeMatch` | `2.5.13.27` | Compares Generalized Time timestamps. | Generalized Time. |
+| `caseIgnoreSubstringsMatch` | `2.5.13.4` | Case-insensitive substring string comparison. | Directory String; assertion syntax is Substring Assertion. |
 
-Các ví dụ này không có nghĩa mọi rule áp dụng được cho mọi attribute. Assertion value phải đúng syntax mà rule yêu cầu; attribute syntax cũng phải tương thích với rule.
+These examples do not mean every rule applies to every attribute. The assertion value must obey the syntax required by the rule, and the attribute's syntax must be compatible with the rule.
 
-### 4.1. caseIgnoreMatch và caseExactMatch
+### 4.1. `caseIgnoreMatch` and `caseExactMatch`
 
-Giả sử directory có hai entry:
+Suppose the directory has two entries:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -204,21 +204,21 @@ cn: LINH NGUYEN
 sn: Nguyen
 ```
 
-Nếu schema cho phép hai rule trên áp dụng với `cn`:
+If the schema allows applying both rules to `cn`:
 
 ```text
 (cn:2.5.13.2:=Linh Nguyen)
-  -> có thể khớp cả hai entry vì caseIgnoreMatch không phân biệt hoa/thường.
+  -> can match both entries because caseIgnoreMatch is case-insensitive.
 
 (cn:2.5.13.5:=Linh Nguyen)
-  -> chỉ khớp entry có cn đúng kiểu chữ "Linh Nguyen".
+  -> matches only the entry whose cn has the exact casing "Linh Nguyen".
 ```
 
-`caseExactMatch` vẫn tuân theo quy tắc chuẩn bị assertion/value của matching rule. Không nên đồng nhất nó với `String.equals` của Java trong mọi trường hợp Unicode hoặc khoảng trắng.
+`caseExactMatch` still follows the matching rule's string-preparation rules for assertions and values. Do not equate it with Java's `String.equals` across all Unicode or whitespace edge cases.
 
-### 4.2. distinguishedNameMatch
+### 4.2. `distinguishedNameMatch`
 
-Attribute `member` của group có thể chứa DN đầy đủ:
+A group's `member` attribute can hold full DNs:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -228,62 +228,62 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-Có thể viết:
+You can write:
 
 ```text
 (member:2.5.13.1:=uid=linh,ou=people,dc=example,dc=org)
 ```
 
-để yêu cầu `distinguishedNameMatch`. Với schema thông dụng, equality matching rule mặc định của DN-valued attribute `member` cũng là `distinguishedNameMatch`, nên ví dụ explicit rule có thể cho kết quả tương đương equality thường. Lợi ích của explicit rule là thể hiện rõ semantics đang yêu cầu.
+to explicitly request `distinguishedNameMatch`. In common schemas, the default equality matching rule of DN-valued attribute `member` is already `distinguishedNameMatch`, so the explicit rule example may behave identically to regular equality. The benefit of the explicit rule is making the requested semantics clear.
 
-Nếu assertion value chứa ký tự cần escape trong filter string, phải filter-encode assertion value theo RFC 4515. Nếu dùng Spring query parameter hoặc JNDI filter arguments, để API tham số hóa encode giá trị; không encode trước rồi encode lần nữa.
+If the assertion value contains characters needing escaping in filter strings, filter-encode the assertion value per RFC 4515. When using Spring query parameters or JNDI filter arguments, let the parameterized API encode the value; never pre-encode and then encode a second time.
 
-### 4.3. integerMatch và generalizedTimeMatch
+### 4.3. `integerMatch` and `generalizedTimeMatch`
 
-Không dùng `caseExactMatch` cho một attribute có Integer syntax. Tương tự, assertion của `generalizedTimeMatch` phải có dạng thời gian mà syntax đó chấp nhận.
+Do not use `caseExactMatch` on an attribute with Integer syntax. Likewise, assertions for `generalizedTimeMatch` must use a timestamp format accepted by that syntax.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 (uidNumber:2.5.13.14:=1001)
 (createTimestamp:2.5.13.27:=20261126120000Z)
 ```
 
-Chỉ dùng các filter này nếu schema của server khai báo attribute tương ứng có syntax phù hợp và matching rule được phép áp dụng. Tên attribute ví dụ không tự bảo đảm schema của mọi directory giống nhau.
+Only use these filters if the server schema declares those attributes with compatible syntax and permits the matching rule. Example attribute names do not guarantee identical schemas across every directory.
 
-## 5. Matching rule phải phù hợp với syntax
+## 5. The Matching Rule Must Fit the Syntax
 
-Một rule có thể được nhận diện nhưng không phù hợp với attribute được chỉ định. Ví dụ:
+A rule may be recognized by the server yet incompatible with the specified attribute. For example:
 
 ```text
 (uidNumber:2.5.13.5:=1001)
 ```
 
-không phải truy vấn hợp lệ theo nghĩa ngữ nghĩa nếu `uidNumber` có Integer syntax mà `caseExactMatch` yêu cầu Directory String.
+is semantically invalid if `uidNumber` has Integer syntax while `caseExactMatch` requires Directory String.
 
-Khi đánh giá extensibleMatch, cần xác minh ba điều:
+When evaluating `extensibleMatch`, verify three things:
 
-1. Server nhận diện matching rule ID (descriptor hoặc OID).
-2. Matching rule phù hợp với attribute type và syntax của nó.
-3. Assertion value có thể được parse theo assertion syntax của matching rule.
+1. The server recognizes the matching rule ID (descriptor or OID).
+2. The matching rule is compatible with the attribute type and its syntax.
+3. The assertion value can be parsed under the matching rule's assertion syntax.
 
-RFC 4511 quy định filter item có thể có kết quả **Undefined** nếu matching rule không được nhận diện, không phù hợp với attribute type hoặc assertion value không hợp lệ. Search chỉ trả entry mà filter đánh giá TRUE. Vì vậy, một filter không hỗ trợ có thể trả về rỗng mà không nhất thiết có một lỗi cú pháp dễ thấy.
+RFC 4511 states that a filter item can evaluate to **Undefined** if the matching rule is unrecognized, incompatible with the attribute type, or the assertion value is invalid. Search returns only entries where the filter evaluates to TRUE. Therefore, an unsupported filter can return empty results without necessarily throwing an obvious syntax error.
 
-## 6. Kiểm tra schema: matchingRules và matchingRuleUse
+## 6. Inspecting Schema: `matchingRules` and `matchingRuleUse`
 
-Schema LDAP có thể công bố:
+An LDAP schema can publish:
 
-- `matchingRules`: các định nghĩa matching rule, gồm OID, tên và syntax của assertion.
-- `matchingRuleUse`: các định nghĩa cho biết matching rule áp dụng với attribute type nào, thông qua danh sách `APPLIES`.
-- `attributeTypes`: syntax và matching rule mặc định (`EQUALITY`, `ORDERING`, `SUBSTR`) của từng attribute type.
+- `matchingRules`: matching rule definitions, including OID, name, and assertion syntax.
+- `matchingRuleUse`: definitions indicating which attribute types a matching rule applies to via its `APPLIES` list.
+- `attributeTypes`: syntax and default matching rules (`EQUALITY`, `ORDERING`, `SUBSTR`) of each attribute type.
 
-Các schema attribute này là operational attributes, nên client cần yêu cầu rõ khi Search.
+These schema attributes are operational attributes, so clients must request them explicitly in Search.
 
-### 6.1. Bắt đầu từ Root DSE
+### 6.1. Starting from Root DSE
 
-Root DSE có thể công bố `subschemaSubentry` để chỉ ra DN của subschema entry kiểm soát Root DSE. Một số thuộc tính Root DSE chuẩn khác gồm `namingContexts`, `supportedControl`, `supportedExtension`, `supportedFeatures`, `supportedLDAPVersion` và `supportedSASLMechanisms`.
+Root DSE may publish `subschemaSubentry` pointing to the DN of the subschema entry governing Root DSE. Other standard Root DSE attributes include `namingContexts`, `supportedControl`, `supportedExtension`, `supportedFeatures`, `supportedLDAPVersion`, and `supportedSASLMechanisms`.
 
-Ví dụ dùng OpenLDAP command-line client để đọc Root DSE:
+Example using the OpenLDAP command-line client to read Root DSE:
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap-test.example.org:636" \
@@ -293,19 +293,19 @@ ldapsearch -LLL -x -H "ldaps://ldap-test.example.org:636" \
   supportedControl supportedExtension supportedFeatures
 ```
 
-Lệnh này dùng base rỗng và scope base để đọc Root DSE. Thay endpoint và bind DN bằng cấu hình test của bạn.
+This command uses an empty base and `base` scope to read Root DSE. Substitute your test endpoint and bind DN.
 
-**Không có thuộc tính Root DSE chuẩn tên `supportedMatchingRules`.** `extensibleMatch` là một filter item trong LDAP SearchRequest, không phải LDAP control hay extended operation. Vì thế, không thể kết luận server hỗ trợ matching rule chỉ bằng cách tìm OID trong `supportedControl` hoặc `supportedExtension`.
+**There is no standard Root DSE attribute named `supportedMatchingRules`.** `extensibleMatch` is a filter item inside LDAP SearchRequest, not an LDAP control or extended operation. Therefore, you cannot conclude a server supports a matching rule by looking up OIDs in `supportedControl` or `supportedExtension`.
 
-### 6.2. Đọc subschema entry
+### 6.2. Reading the Subschema Entry
 
-Nếu Root DSE trả về:
+If Root DSE returns:
 
 ```text
 subschemaSubentry: cn=Subschema
 ```
 
-hãy dùng đúng DN đó để truy vấn:
+query using that exact DN:
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap-test.example.org:636" \
@@ -314,21 +314,21 @@ ldapsearch -LLL -x -H "ldaps://ldap-test.example.org:636" \
   matchingRules matchingRuleUse attributeTypes
 ```
 
-DN trong ví dụ chỉ là minh họa. Luôn dùng giá trị `subschemaSubentry` server trả về; không mặc định mọi server dùng `cn=Subschema`.
+The DN in the example is illustrative. Always use the `subschemaSubentry` value returned by the server; never assume every server uses `cn=Subschema`.
 
-### 6.3. Lấy subschema kiểm soát một entry cụ thể
+### 6.3. Fetching the Subschema Governing a Specific Entry
 
-RFC 4512 lưu ý subschema có thể áp dụng cho một phần của cây directory. Nếu cần xác minh rule cho entry trong một OU cụ thể:
+RFC 4512 notes that subschemas can apply to a specific subtree of the directory. If you need to verify rules for an entry in a particular OU:
 
-1. Đọc entry đó với scope base và yêu cầu attribute operational `subschemaSubentry`.
-2. Dùng DN được trả về để Search scope base với filter `(objectClass=subschema)`.
-3. Yêu cầu `matchingRules`, `matchingRuleUse` và `attributeTypes`.
+1. Read that entry with `base` scope and request the operational attribute `subschemaSubentry`.
+2. Use the returned DN to Search with `base` scope and filter `(objectClass=subschema)`.
+3. Request `matchingRules`, `matchingRuleUse`, and `attributeTypes`.
 
-Không giả định subschema trỏ từ Root DSE luôn kiểm soát tất cả naming context/entry của server.
+Do not assume the subschema pointed to by Root DSE always governs every naming context or entry on the server.
 
-### 6.4. Đọc kết quả schema như thế nào?
+### 6.4. How to Read Schema Output
 
-Ví dụ định nghĩa rule:
+Example rule definition:
 
 ```text
 ( 2.5.13.5
@@ -336,7 +336,7 @@ Ví dụ định nghĩa rule:
   SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )
 ```
 
-Ví dụ matching rule use có thể chỉ ra rule áp dụng cho một số attribute:
+Example `matchingRuleUse` showing which attributes a rule applies to:
 
 ```text
 ( 2.5.13.5
@@ -344,36 +344,36 @@ Ví dụ matching rule use có thể chỉ ra rule áp dụng cho một số att
   APPLIES ( cn $ sn ) )
 ```
 
-Đây là ví dụ cấu trúc schema; danh sách APPLIES thực tế do server công bố. Hãy kiểm tra attribute type cần dùng có trong danh sách phù hợp hay không.
+This illustrates schema syntax; the actual `APPLIES` list is published by the server. Verify whether your target attribute type appears in the appropriate list.
 
-**Lưu ý:** `matchingRuleUse` là thông tin server có thể công bố khi hỗ trợ extensibleMatch; RFC cho phép server không cung cấp nó. RFC 4512 cũng nói client không nên giả định schema được công bố là đầy đủ, server hỗ trợ mọi thứ đã công bố hoặc không hỗ trợ những gì chưa công bố. Schema discovery là một phần bằng chứng, không thay thế active test.
+**Note:** `matchingRuleUse` is metadata servers may publish when supporting `extensibleMatch`; the RFC permits servers to omit it. RFC 4512 also states clients should not assume published schemas are exhaustive, that the server supports everything published, or that it rejects everything unpublished. Schema discovery is one piece of evidence, not a substitute for active testing.
 
-## 7. Kiểm tra khả năng hỗ trợ của máy chủ
+## 7. Verifying Server Support
 
-Không nên suy luận khả năng chỉ từ vendor name hoặc phiên bản. Cùng một họ server có thể khác nhau do:
+Do not infer capabilities solely from vendor name or version. Even servers in the same product family can differ due to:
 
-- Phiên bản và cấu hình schema.
-- Custom matching rule/plugin/module đã cài.
-- ACL của bind identity.
-- Naming context/subschema đang được truy vấn.
-- Attribute syntax và matching rule use.
-- Replica hoặc endpoint mà ứng dụng đang kết nối.
+- Version and schema configuration.
+- Custom matching rules, plugins, or modules installed.
+- ACLs of the bind identity.
+- The naming context/subschema being queried.
+- Attribute syntax and `matchingRuleUse`.
+- The specific replica or endpoint the application connects to.
 
-Một quy trình kiểm tra có thể thực hiện:
+A verification procedure:
 
 ```text
-1. Kết nối đúng endpoint, TLS và bind identity của ứng dụng.
-2. Đọc Root DSE và subschemaSubentry.
-3. Đọc matchingRules, matchingRuleUse, attributeTypes.
-4. Xác nhận rule ID, syntax và APPLIES cho attribute.
-5. Chạy active probe với fixture đã biết kết quả.
-6. Ghi nhận endpoint, server version, bind identity và kết quả.
-7. Nếu không hỗ trợ, chọn fallback phù hợp nghiệp vụ.
+1. Connect using the application's exact endpoint, TLS, and bind identity.
+2. Read Root DSE and subschemaSubentry.
+3. Read matchingRules, matchingRuleUse, and attributeTypes.
+4. Confirm rule ID, syntax, and APPLIES for the attribute.
+5. Run an active probe with a known-outcome fixture.
+6. Record endpoint, server version, bind identity, and results.
+7. If unsupported, choose a business-appropriate fallback.
 ```
 
-### 7.1. Active probe với dữ liệu kiểm thử
+### 7.1. Active Probe with Test Data
 
-Để kiểm tra `caseExactMatch` trên `cn`, tạo hai fixture có giá trị chỉ khác hoa/thường:
+To test `caseExactMatch` on `cn`, create two fixtures differing only in letter case:
 
 ```ldif
 dn: uid=probe-exact,ou=people,dc=example,dc=org
@@ -395,38 +395,38 @@ cn: LINH NGUYEN
 sn: Nguyen
 ```
 
-Trước hết, kiểm tra dữ liệu có tồn tại và bind identity nhìn thấy cả hai. Sau đó chạy:
+First verify the data exists and the bind identity can read both entries. Then run:
 
 ```text
 (cn:2.5.13.2:=Linh Nguyen)
-  kỳ vọng: probe-exact và probe-upper
+  expected: probe-exact and probe-upper
 
 (cn:2.5.13.5:=Linh Nguyen)
-  kỳ vọng: probe-exact
+  expected: probe-exact
 ```
 
-Nếu equality filter thường và caseIgnoreMatch đều không tìm thấy hai fixture, test chưa chứng minh được hỗ trợ hay không; có thể DN/base/ACL/fixture sai. Nếu baseline tìm thấy cả hai nhưng extensible filter không trả kết quả hoặc báo lỗi, cần điều tra matching rule support/applicability.
+If neither a normal equality filter nor `caseIgnoreMatch` finds both fixtures, the test has not yet proven support or lack thereof—the DN, base, ACL, or fixture may be wrong. If the baseline finds both yet the extensible filter returns nothing or throws an error, investigate matching rule support and applicability.
 
-### 7.2. Kết quả probe không chỉ có pass/fail
+### 7.2. Probe Results Are Not Just Pass/Fail
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 | --- | --- |
-| Schema có rule và APPLIES; probe đúng | Có bằng chứng tốt cho tổ hợp endpoint/rule/attribute/identity đã test. |
-| Schema có rule nhưng không có matchingRuleUse | Chưa đủ thông tin về applicability; cần active probe và tài liệu server. |
-| Schema không công bố rule nhưng probe thành công | Server có thể hỗ trợ rule không công bố; ghi nhận hành vi thực tế và vendor/version. |
-| Probe trả rỗng nhưng baseline cũng rỗng | Test fixture hoặc search setup chưa hợp lệ; chưa thể kết luận. |
-| Baseline có kết quả, extensible filter rỗng | Có thể rule không hỗ trợ, không phù hợp syntax hoặc assertion sai. |
-| Server trả lỗi inappropriateMatching/unwillingToPerform | Kiểm tra matching rule, syntax, attribute applicability và implementation. |
+| Schema lists rule and `APPLIES`; probe succeeds | Strong evidence for the tested endpoint/rule/attribute/identity combination. |
+| Schema lists rule, no `matchingRuleUse` | Insufficient applicability info; needs active probe and server docs. |
+| Schema omits rule, yet probe succeeds | Server may support an unpublished rule; document actual behavior and vendor/version. |
+| Probe returns empty, baseline also empty | Test fixture or search setup invalid; inconclusive. |
+| Baseline succeeds, extensible filter empty | Rule may be unsupported, incompatible with syntax, or assertion malformed. |
+| Server returns `inappropriateMatching`/`unwillingToPerform` | Check matching rule, syntax, attribute applicability, and implementation. |
 
-Một filter không hợp lệ về mặt matching semantics có thể đánh giá Undefined thay vì làm Search trả một lỗi rõ ràng. Vì vậy, active probe phải có **baseline dương tính** và dữ liệu có kết quả kỳ vọng.
+A filter invalid under matching semantics may evaluate to Undefined instead of making Search return an explicit error. Therefore, active probes must include a **positive baseline** and fixtures with expected matches.
 
-## 8. Dùng extensibleMatch với Spring LDAP
+## 8. Using `extensibleMatch` with Spring LDAP
 
-### 8.1. LdapQueryBuilder cho filter format và tham số
+### 8.1. `LdapQueryBuilder` for Filter Formats and Parameters
 
-Spring LDAP hiện cung cấp `LdapQueryBuilder.filter(String filterFormat, Object... params)`. Phương thức nhận filter format theo `MessageFormat` và encode các tham số bằng `LdapEncoder.filterEncode`.
+Spring LDAP provides `LdapQueryBuilder.filter(String filterFormat, Object... params)`. It accepts a `MessageFormat`-style filter format and encodes parameters using `LdapEncoder.filterEncode`.
 
-Đây là cách phù hợp để giữ cấu trúc extensible filter cố định, trong khi assertion value là dữ liệu động:
+This keeps the extensible filter structure fixed while assertion values remain dynamic data:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -449,24 +449,24 @@ List<String> uids = ldapTemplate.search(
 );
 ```
 
-Trong ví dụ:
+In this example:
 
-- Attribute `cn` được viết cố định trong code.
-- Matching rule OID `2.5.13.5` được chọn từ code/configuration đã kiểm soát.
-- `searchName` là assertion value động và được Spring encode.
-- Base `ou=people` giới hạn phạm vi Search.
+- The `cn` attribute is hardcoded in source code.
+- Matching rule OID `2.5.13.5` is chosen from controlled code/configuration.
+- `searchName` is a dynamic assertion value encoded by Spring.
+- Base `ou=people` bounds the Search scope.
 
-### 8.2. Vì sao không dùng where().is()?
+### 8.2. Why Not `where().is()`?
 
-Các tiêu chí thông dụng của `LdapQueryBuilder.where` gồm equality, greater-than-or-equal, less-than-or-equal, like, presence và not. API fluent đó không cung cấp một tham số matching rule tùy ý cho extensibleMatch.
+`LdapQueryBuilder.where` supports common criteria such as equality, greater-than-or-equal, less-than-or-equal, like, presence, and not. That fluent API does not provide an arbitrary matching rule parameter for `extensibleMatch`.
 
-Khi cần extensibleMatch, dùng `filter(format, params)` với phần cấu trúc do ứng dụng cố định. Không tự ghép input vào `filter(String hardcodedFilter)` vì overload raw filter không tự validate/escape chuỗi.
+When `extensibleMatch` is needed, use `filter(format, params)` with application-fixed structure. Never concatenate input into `filter(String hardcodedFilter)`, because the raw string overload does not validate or escape strings.
 
-Các derived query của `LdapRepository` hữu ích cho điều kiện tìm kiếm phổ biến, nhưng không có tham số để chọn matching rule OID tùy ý. Với extensibleMatch, hãy đặt truy vấn trong custom repository implementation hoặc service dùng `LdapTemplate`/`LdapClient`; giữ rule và attribute trong code đã kiểm soát.
+Derived queries in `LdapRepository` are convenient for common search conditions, but have no parameter to supply arbitrary matching rule OIDs. For `extensibleMatch`, place the query in a custom repository implementation or a service using `LdapTemplate`/`LdapClient`, keeping rules and attributes in controlled code.
 
-### 8.3. Không dùng matching rule ID do caller tự gửi
+### 8.3. Never Use Caller-Supplied Matching Rule IDs
 
-Không viết:
+Never write:
 
 ```java
 String filter = "(" + request.getAttribute()
@@ -474,14 +474,14 @@ String filter = "(" + request.getAttribute()
     + ":=" + request.getValue() + ")";
 ```
 
-Caller không nên điều khiển:
+Callers must not control:
 
-- Attribute description.
-- Matching rule descriptor/OID.
-- Cờ `:dn`.
-- Search base và scope.
+- Attribute descriptions.
+- Matching rule descriptors/OIDs.
+- The `:dn` flag.
+- Search base and scope.
 
-Hãy ánh xạ lựa chọn nghiệp vụ sang một cấu hình cho phép:
+Map business choices to an allowlisted configuration:
 
 ```java
 enum NameSearchMode {
@@ -500,11 +500,11 @@ enum NameSearchMode {
 }
 ```
 
-Nếu cần nhiều attribute, định nghĩa allowlist attribute riêng. Đừng cho API nhận OID tùy ý rồi chạy filter trên toàn subtree.
+If multiple attributes are needed, define a separate attribute allowlist. Never let APIs accept arbitrary OIDs and run filters across the entire subtree.
 
-## 9. Dùng LdapEncoder khi tự dựng raw filter
+## 9. Using `LdapEncoder` When Building Raw Filters
 
-Một số code cũ dùng overload raw filter string của `LdapTemplate.search`. Khi đó ứng dụng phải encode assertion value đúng một lần:
+Some legacy code uses the raw filter string overload of `LdapTemplate.search`. In that case, the application must encode the assertion value exactly once:
 
 ```java
 import org.springframework.ldap.support.LdapEncoder;
@@ -522,21 +522,21 @@ List<String> uids = ldapTemplate.search(
 );
 ```
 
-Chỉ `searchName` được encode. Attribute, OID và cấu trúc filter là literal do code định nghĩa.
+Only `searchName` is encoded. Attribute, OID, and filter structure are code-defined literals.
 
-### 9.1. Không encode hai lần
+### 9.1. Do Not Encode Twice
 
-Nếu dùng:
+If you write:
 
 ```java
 query().filter("(cn:2.5.13.5:={0})", searchName);
 ```
 
-thì Spring đã encode tham số. Không gọi `LdapEncoder.filterEncode` trước rồi đưa kết quả đã encode vào tham số nữa. Làm như vậy có thể khiến backslash trong escape sequence trở thành dữ liệu literal và thay đổi assertion value.
+Spring already encodes the parameter. Do not call `LdapEncoder.filterEncode` beforehand and pass the already-encoded string as the parameter. Doing so turns backslashes in escape sequences into literal backslash data and alters the assertion value.
 
-### 9.2. JNDI parameterized search
+### 9.2. JNDI Parameterized Search
 
-JNDI có overload `DirContext.search` nhận filter expression và mảng tham số:
+JNDI provides a `DirContext.search` overload accepting a filter expression and argument array:
 
 ```java
 SearchControls controls = new SearchControls();
@@ -553,32 +553,32 @@ NamingEnumeration<SearchResult> results = context.search(
 try {
     while (results.hasMore()) {
         SearchResult result = results.next();
-        // Xử lý kết quả.
+        // Process results.
     }
 } finally {
     results.close();
 }
 ```
 
-Provider thay tham số bằng assertion value được encode phù hợp. Không tự thay `{0}` bằng `String.replace`/`String.format`. Attribute và matching rule vẫn phải cố định hoặc lấy từ allowlist.
+The provider substitutes the parameter with an appropriately encoded assertion value. Never substitute `{0}` manually with `String.replace` or `String.format`. Attributes and matching rules must remain fixed or come from an allowlist.
 
-## 10. Ví dụ dùng :dn để tìm theo thuộc tính trong DN
+## 10. Example Using `:dn` to Match Attributes in the DN
 
-Giả sử một entry có DN:
+Suppose an entry has DN:
 
 ```text
 cn=Engineering,ou=groups,dc=example,dc=org
 ```
 
-Entry đó có thể có attribute `description` khác với tên trong RDN. Filter:
+That entry might have a `description` attribute different from its RDN name. The filter:
 
 ```text
 (cn:dn:2.5.13.5:=Engineering)
 ```
 
-yêu cầu matching trên `cn` trong entry và xét thêm AVA `cn=Engineering` trong DN.
+matches `cn` on the entry and also inspects the `cn=Engineering` AVA in the DN.
 
-Trong Spring LDAP:
+In Spring LDAP:
 
 ```java
 LdapQuery queryByDnAttribute = query()
@@ -586,11 +586,11 @@ LdapQuery queryByDnAttribute = query()
     .filter("(cn:dn:2.5.13.5:={0})", "Engineering");
 ```
 
-Không cần tạo attribute `cn` giả chỉ để truy vấn DN component; `:dn` yêu cầu server xét naming attributes. Tuy nhiên, server phải hỗ trợ extensibleMatch và rule tương ứng.
+You do not need to duplicate an artificial `cn` attribute just to query a DN component; `:dn` instructs the server to check naming attributes. However, the server must support `extensibleMatch` and the specified rule.
 
-## 11. Tìm theo DN-valued attribute
+## 11. Searching by a DN-Valued Attribute
 
-Một tình huống khác là attribute chứa DN đầy đủ, ví dụ `member`:
+Another case is an attribute holding a full DN, such as `member`:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -600,7 +600,7 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-`member` có Distinguished Name syntax và thường dùng `distinguishedNameMatch`. Có thể yêu cầu rõ:
+`member` has Distinguished Name syntax and typically uses `distinguishedNameMatch`. You can request it explicitly:
 
 ```java
 Name memberDn = LdapNameBuilder
@@ -614,56 +614,56 @@ LdapQuery groups = query()
     .filter("(member:2.5.13.1:={0})", memberDn.toString());
 ```
 
-Ở đây `memberDn` là giá trị DN được dựng an toàn; `LdapQueryBuilder.filter(format, params)` filter-encode chuỗi DN khi đưa vào assertion value. Không tự filter-encode trước khi truyền vào tham số.
+Here `memberDn` is a safely constructed DN value; `LdapQueryBuilder.filter(format, params)` filter-encodes the DN string when inserting it as the assertion value. Do not manually filter-encode it before passing it as a parameter.
 
-## 12. Phân biệt extensibleMatch với các filter khác
+## 12. Comparing `extensibleMatch` with Other Filters
 
-| Filter | Ví dụ | Ý nghĩa |
+| Filter | Example | Meaning |
 | --- | --- | --- |
-| Equality | `(cn=Linh Nguyen)` | Dùng equality matching rule mặc định của attribute. |
-| Greater-or-equal | `(uidNumber>=1000)` | Dùng ordering matching rule của attribute. |
-| Approximate | `(cn~=Linh Nguyen)` | Dùng approximate algorithm theo implementation; semantics có thể phụ thuộc server. |
-| Substring | `(cn=Lin*)` | Dùng substring matching rule mặc định. |
-| Extensible | `(cn:2.5.13.5:=Linh Nguyen)` | Chỉ định matching rule tường minh. |
+| Equality | `(cn=Linh Nguyen)` | Uses the attribute's default equality matching rule. |
+| Greater-or-equal | `(uidNumber>=1000)` | Uses the attribute's ordering matching rule. |
+| Approximate | `(cn~=Linh Nguyen)` | Uses an approximate algorithm per implementation; semantics may depend on server. |
+| Substring | `(cn=Lin*)` | Uses the default substring matching rule. |
+| Extensible | `(cn:2.5.13.5:=Linh Nguyen)` | Explicitly specifies a matching rule. |
 
-Extensible matching không tự có nghĩa là:
+Extensible matching does not automatically mean:
 
-- Fuzzy search hay phonetic search. Chỉ có nếu matching rule tương ứng tồn tại và server hỗ trợ.
+- Fuzzy search or phonetic search. Only if a corresponding matching rule exists and is supported by the server.
 - Full-text search.
-- Tìm kiếm substring. Cần chọn rule và assertion syntax phù hợp.
-- Mở rộng schema hoặc tạo matching rule mới.
+- Substring search. You must pick a suitable rule and assertion syntax.
+- Extending the schema or inventing new matching rules.
 
-Nó là cách chọn một matching rule có sẵn/được server triển khai cho một assertion cụ thể.
+It is simply a way to select an existing, server-implemented matching rule for a specific assertion.
 
-## 13. Hiệu năng và phạm vi Search
+## 13. Performance and Search Scope
 
-Extensible matching có thể tốn kém nếu:
+Extensible matching can be expensive if:
 
-- Không chỉ định attribute, khiến server phải kiểm tra nhiều attribute.
-- Search base quá rộng.
-- Matching rule không có index tương ứng.
-- Assertion rule yêu cầu chuẩn hóa hoặc so sánh phức tạp.
-- Kết quả có thể lớn và ứng dụng không giới hạn số lượng.
+- Attribute is omitted, forcing the server to inspect multiple attributes.
+- Search base is overly broad.
+- The matching rule lacks a corresponding index.
+- The assertion rule requires complex normalization or comparison.
+- Result sets can be large and the application sets no count limit.
 
-Hãy:
+Do the following:
 
-1. Chỉ rõ attribute nếu nghiệp vụ biết attribute cần tìm.
-2. Giới hạn base DN và search scope.
-3. Dùng count/time limit hợp lý.
-4. Kiểm tra index và query performance theo tài liệu vendor.
-5. Đo latency trên dữ liệu gần thực tế.
-6. Tránh query không có attribute nếu không thật sự cần.
+1. Specify the attribute whenever business logic knows which attribute to search.
+2. Constrain the base DN and search scope.
+3. Set reasonable count/time limits.
+4. Check indexes and query performance in vendor documentation.
+5. Measure latency against realistic data volumes.
+6. Avoid attributeless queries unless genuinely necessary.
 
-Không giả định việc có index cho equality mặc định đồng nghĩa server có index tối ưu cho mọi extensible matching rule.
+Never assume having an index for default equality means the server maintains optimal indexes for every extensible matching rule.
 
-## 14. Kiểm thử extensible matching bằng JUnit
+## 14. Testing Extensible Matching with JUnit
 
-Test sau là **contract/integration test** cho LDAP test server. Fixture phải có hai user:
+The test below is a **contract/integration test** for an LDAP test server. The fixture must include two users:
 
 - `uid=probe-exact`, `cn=Linh Nguyen`.
 - `uid=probe-upper`, `cn=LINH NGUYEN`.
 
-Schema của test server phải cho phép `caseIgnoreMatch` và `caseExactMatch` áp dụng cho `cn`.
+The test server schema must allow applying both `caseIgnoreMatch` and `caseExactMatch` to `cn`.
 
 ```java
 package com.example.directory;
@@ -700,7 +700,7 @@ class ExtensibleMatchIT {
 
     @Test
     void caseExactAndCaseIgnoreUseDifferentRules() {
-        // Baseline equality filter kiểm tra fixture và quyền đọc trước.
+        // Baseline equality filter verifies the fixture and read permissions first.
         LdapQuery baselineQuery = query()
             .base("ou=people")
             .where("cn").is("Linh Nguyen");
@@ -721,101 +721,101 @@ class ExtensibleMatchIT {
 }
 ```
 
-Test này kiểm tra:
+This test verifies:
 
-- LDAP server tìm được fixture bằng `caseIgnoreMatch`.
-- `caseExactMatch` phân biệt khác biệt hoa/thường.
-- Tham số assertion được truyền qua query builder.
-- Kết quả được đọc lại từ directory, không phải so sánh chuỗi Java tại client.
+- The LDAP server locates the fixtures using `caseIgnoreMatch`.
+- `caseExactMatch` distinguishes letter case differences.
+- Assertion parameters are passed through the query builder.
+- Results are evaluated by the directory, not Java client-side string comparison.
 
-Nếu server test không hỗ trợ extensibleMatch hoặc không cho dùng `caseExactMatch` với `cn`, test sẽ thất bại. Đó là kết quả có ích của contract test; hãy xác minh schema, server capability và fixture trước khi kết luận nguyên nhân.
+If the test server does not support `extensibleMatch` or forbids `caseExactMatch` on `cn`, the test will fail. That is a useful contract-test signal; verify schema, server capabilities, and fixtures before diagnosing the root cause.
 
-### 14.1. Test DN attribute
+### 14.1. Testing DN Attributes
 
-Nếu muốn kiểm tra `:dn`, tạo fixture có RDN `cn=Engineering` và một entry khác chỉ có attribute `cn=Engineering` nhưng DN không có AVA đó. Sau đó so sánh:
+To test `:dn`, create a fixture with RDN `cn=Engineering` and another entry that only has attribute `cn=Engineering` without that AVA in its DN. Then compare:
 
 ```text
 (cn:2.5.13.5:=Engineering)
 (cn:dn:2.5.13.5:=Engineering)
 ```
 
-Filter thứ hai có thể tìm thêm entry có `cn=Engineering` trong DN. Thiết kế fixture sao cho chỉ khác vị trí attribute, để test xác minh đúng semantics của `dnAttributes`.
+The second filter can additionally match the entry carrying `cn=Engineering` in its DN. Design the fixture so only attribute location differs, proving `dnAttributes` semantics cleanly.
 
-### 14.2. Test unsupported rule
+### 14.2. Testing Unsupported Rules
 
-Không nên cố tình gửi OID ngẫu nhiên lên production. Trong một server test riêng, có thể kiểm tra behavior khi matching rule không được nhận diện:
+Never deliberately send random OIDs to production. On an isolated test server, you can verify behavior when a matching rule is unrecognized:
 
-- Server có thể đánh giá filter item là Undefined, khiến entry không được trả về.
-- Một số implementation có thể trả LDAP error như `inappropriateMatching` hoặc lỗi khác.
-- Cần ghi nhận behavior thực tế của server/version, không giả định mọi implementation trả cùng result code.
+- The server may evaluate the filter item to Undefined, omitting entries from results.
+- Some implementations may return an LDAP error such as `inappropriateMatching` or another error.
+- Record actual behavior for your server/version instead of assuming every implementation returns the same result code.
 
-## 15. Khi server không hỗ trợ
+## 15. When the Server Lacks Support
 
-Nếu server không hỗ trợ extensibleMatch hoặc rule không áp dụng được:
+If the server does not support `extensibleMatch` or the rule cannot be applied:
 
-1. Dùng equality filter mặc định nếu semantics nghiệp vụ chấp nhận.
-2. Chọn matching rule khác đã được server hỗ trợ và phù hợp syntax.
-3. Nếu cần semantics riêng, thiết kế attribute tìm kiếm chuyên biệt với schema/matching rule được quản trị viên triển khai.
-4. Với tập dữ liệu nhỏ và giới hạn, có thể đọc một tập kết quả có kiểm soát rồi lọc ở ứng dụng; không quét toàn directory cho một truy vấn thường xuyên.
-5. Nếu triển khai custom matching rule, cần kiểm tra khả năng tương thích giữa các replica, server version và môi trường dự phòng.
+1. Use the default equality filter if business semantics allow it.
+2. Choose another matching rule supported by the server and compatible with the syntax.
+3. If custom semantics are required, design a dedicated searchable attribute with an administrator-deployed schema/matching rule.
+4. For small, bounded datasets, retrieve a controlled candidate set and filter in the application; never scan the entire directory for a routine query.
+5. If deploying custom matching rules, check compatibility across replicas, server versions, and failover environments.
 
-Không âm thầm fallback từ case-sensitive sang case-insensitive nếu điều đó làm thay đổi quyền truy cập hoặc kết quả nghiệp vụ. Hãy trả trạng thái không hỗ trợ hoặc áp dụng một policy fallback đã được xác định.
+Never silently fall back from case-sensitive to case-insensitive matching if doing so alters access control or business outcomes. Return an unsupported status or apply an explicitly defined fallback policy.
 
-## 16. Lỗi thường gặp và cách chẩn đoán
+## 16. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Filter không trả kết quả | Matching rule không nhận diện/không áp dụng, assertion syntax sai hoặc fixture không đúng. | Chạy baseline equality, kiểm tra matchingRules/matchingRuleUse và active probe. |
-| `inappropriateMatching` | Rule không phù hợp attribute/syntax hoặc implementation từ chối filter. | Đối chiếu attributeTypes, matchingRuleUse và tài liệu server. |
-| `undefined` hoặc không có entry | Matching rule chưa biết, assertion value không parse được hoặc rule không phù hợp. | Kiểm tra OID, syntax và assertion value. |
-| Descriptor không nhận diện | Server không công bố/không chấp nhận short name. | Dùng numeric OID chuẩn nếu server hỗ trợ. |
-| OID đúng nhưng kết quả khác dự kiến | Matching rule semantics hoặc attribute syntax không như giả định. | Đọc schema và tạo fixture tối thiểu để xác minh. |
-| `:dn` không tìm thấy entry | Entry DN không có AVA tương ứng hoặc cờ bị đặt sai vị trí. | Kiểm tra DN thực và grammar `attribute:dn:rule:=value`. |
-| Spring query không parse được filter | Filter format/placeholder hoặc MessageFormat sai. | Giữ filter pattern cố định, truyền assertion qua params. |
-| Query trả quá nhiều entry | Bỏ attribute, dùng matching rule generic hoặc base/scope quá rộng. | Chỉ định attribute và giới hạn Search. |
-| Root DSE không có supportedMatchingRules | Đây không phải Root DSE attribute chuẩn. | Đọc subschema và chạy active probe. |
-| Schema không có matchingRuleUse | Server có thể không công bố attribute này. | Không kết luận ngay; kiểm tra matchingRules và active probe. |
+| Filter returns no results | Unrecognized/inapplicable matching rule, invalid assertion syntax, or wrong fixture. | Run baseline equality, inspect `matchingRules`/`matchingRuleUse`, and run an active probe. |
+| `inappropriateMatching` | Rule incompatible with attribute/syntax or implementation rejects the filter. | Check `attributeTypes`, `matchingRuleUse`, and server docs. |
+| `undefined` or zero entries | Unknown matching rule, unparseable assertion value, or rule mismatch. | Check OID, syntax, and assertion value. |
+| Descriptor unrecognized | Server does not publish/accept the short name. | Use the standard numeric OID if supported by the server. |
+| Right OID, unexpected results | Matching rule semantics or attribute syntax differ from assumptions. | Read schema and build a minimal fixture to verify. |
+| `:dn` fails to find entry | Entry DN lacks matching AVA or flag is misplaced. | Check actual DN and grammar `attribute:dn:rule:=value`. |
+| Spring query fails to parse filter | Invalid filter format/placeholder or `MessageFormat` issue. | Keep filter pattern fixed and pass assertions via params. |
+| Query returns too many entries | Omitted attribute, generic matching rule, or overly broad base/scope. | Specify attribute and constrain Search. |
+| Root DSE lacks `supportedMatchingRules` | Not a standard Root DSE attribute. | Read subschema and run an active probe. |
+| Schema lacks `matchingRuleUse` | Server may not publish this attribute. | Do not jump to conclusions; inspect `matchingRules` and run an active probe. |
 
-## 17. Checklist triển khai
+## 17. Deployment Checklist
 
-- [ ] Đã xác định nhu cầu thực sự cần extensibleMatch thay cho equality mặc định.
-- [ ] Đã xác định syntax của attribute và assertion value.
-- [ ] Matching rule được chọn bằng descriptor/OID đã kiểm soát.
-- [ ] Rule tương thích với attribute type và syntax.
-- [ ] Đã đọc subschema phù hợp với entry/naming context.
-- [ ] Đã kiểm tra matchingRules và matchingRuleUse nếu server công bố.
-- [ ] Không dùng supportedControl/supportedExtension để suy luận extensibleMatch.
-- [ ] Có active probe với fixture và baseline equality.
-- [ ] Assertion value được filter-encode đúng một lần.
-- [ ] Không cho caller tùy ý truyền attribute, matching rule OID hoặc :dn.
-- [ ] Search base, scope, count/time limit được giới hạn.
-- [ ] Đã kiểm tra hiệu năng/index trên đúng server.
-- [ ] Có contract test trên đúng vendor/version nếu dùng rule đặc thù.
-- [ ] Có fallback rõ ràng nếu server không hỗ trợ.
+- [ ] Confirmed a genuine need for `extensibleMatch` instead of default equality.
+- [ ] Verified syntax of both attribute and assertion value.
+- [ ] Matching rule is selected using a controlled descriptor/OID.
+- [ ] Rule is compatible with the attribute type and syntax.
+- [ ] Read the subschema governing the relevant entry/naming context.
+- [ ] Checked `matchingRules` and `matchingRuleUse` if published by the server.
+- [ ] Did not infer `extensibleMatch` support from `supportedControl`/`supportedExtension`.
+- [ ] Ran active probes with fixtures and a baseline equality check.
+- [ ] Assertion values are filter-encoded exactly once.
+- [ ] Callers cannot supply arbitrary attributes, matching rule OIDs, or `:dn`.
+- [ ] Search base, scope, and count/time limits are bounded.
+- [ ] Verified performance/indexes on the target server.
+- [ ] Added contract tests against the target vendor/version when relying on specific rules.
+- [ ] Defined an explicit fallback if the server lacks support.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-1. Viết filter tìm `cn` bằng `caseExactMatch` OID `2.5.13.5` và giải thích khác biệt với `(cn=value)`.
-2. Viết filter dùng `caseIgnoreMatch` OID `2.5.13.2`. Hai giá trị chỉ khác hoa/thường có kết quả ra sao?
-3. Giải thích `(cn:=Linh)` có ý nghĩa gì khi không chỉ định matching rule.
-4. Viết filter `(cn:dn:2.5.13.5:=Engineering)` và mô tả chính xác `:dn` bổ sung những giá trị nào vào phép so sánh.
-5. Giải thích vì sao `distinguishedNameMatch` OID `2.5.13.1` khác cờ `:dn`.
-6. Tại sao `integerMatch` không phù hợp cho một attribute có Directory String syntax?
-7. Nêu vai trò của `matchingRules` và `matchingRuleUse` trong subschema.
-8. Vì sao `supportedControl` không chứng minh server hỗ trợ extensibleMatch?
-9. Thiết kế active probe cho caseExactMatch với hai entry có `cn` chỉ khác hoa/thường.
-10. Viết Spring LDAP query bằng `LdapQueryBuilder.filter(format, params)` để assertion value không bị filter injection.
-11. Server trả zero results cho extensible filter. Cần kiểm tra gì trước khi kết luận server không hỗ trợ?
-12. Đề xuất fallback khi ứng dụng cần tìm tên phân biệt hoa/thường nhưng server không hỗ trợ matching rule cần thiết.
+1. Write a filter searching `cn` with `caseExactMatch` OID `2.5.13.5` and explain how it differs from `(cn=value)`.
+2. Write a filter using `caseIgnoreMatch` OID `2.5.13.2`. What results do two values differing only in case produce?
+3. Explain what `(cn:=Linh)` means when no matching rule is specified.
+4. Write the filter `(cn:dn:2.5.13.5:=Engineering)` and describe precisely which additional values `:dn` brings into the comparison.
+5. Explain why `distinguishedNameMatch` OID `2.5.13.1` differs from the `:dn` flag.
+6. Why is `integerMatch` unsuitable for an attribute with Directory String syntax?
+7. State the roles of `matchingRules` and `matchingRuleUse` in subschema.
+8. Why does `supportedControl` not prove a server supports `extensibleMatch`?
+9. Design an active probe for `caseExactMatch` using two entries whose `cn` differs only by case.
+10. Write a Spring LDAP query using `LdapQueryBuilder.filter(format, params)` so assertion values are immune to filter injection.
+11. The server returns zero results for an extensible filter. What must you check before concluding the server lacks support?
+12. Propose a fallback when an application needs case-sensitive name matching but the server does not support the required matching rule.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [RFC 4511 — LDAP Protocol, SearchRequest.extensibleMatch](https://www.rfc-editor.org/rfc/rfc4511): cấu trúc MatchingRuleAssertion, cách đánh giá matchingRule, type, matchValue và dnAttributes.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): grammar extensible filter, descriptor/OID, `:dn` và assertion value encoding.
-- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): matching rule definitions, assertion syntax, OID, caseIgnoreMatch, caseExactMatch, distinguishedNameMatch và applicability.
-- [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): subschemaSubentry, matchingRules, matchingRuleUse, attributeTypes và Root DSE.
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): LdapQueryBuilder, hardcoded filter và filter parameters.
-- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): `filter(String, Object...)` và các tham số query.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): các overload search nhận LdapQuery hoặc raw filter.
-- [Spring LDAP API — LdapEncoder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): filterEncode assertion value.
-- [Oracle Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): JNDI search với filter expression và filter arguments.
+- [RFC 4511 — LDAP Protocol, SearchRequest.extensibleMatch](https://www.rfc-editor.org/rfc/rfc4511): `MatchingRuleAssertion` structure and evaluation of `matchingRule`, `type`, `matchValue`, and `dnAttributes`.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): extensible filter grammar, descriptor/OID, `:dn`, and assertion value encoding.
+- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): matching rule definitions, assertion syntax, OIDs, `caseIgnoreMatch`, `caseExactMatch`, `distinguishedNameMatch`, and applicability.
+- [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): `subschemaSubentry`, `matchingRules`, `matchingRuleUse`, `attributeTypes`, and Root DSE.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, hardcoded filters, and filter parameters.
+- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): `filter(String, Object...)` and query parameters.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search overloads accepting `LdapQuery` or raw filters.
+- [Spring LDAP API — LdapEncoder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html): `filterEncode` for assertion values.
+- [Oracle Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): JNDI search with filter expressions and filter arguments.

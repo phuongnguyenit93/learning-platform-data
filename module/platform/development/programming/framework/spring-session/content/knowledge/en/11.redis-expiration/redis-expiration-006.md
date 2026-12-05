@@ -1,67 +1,67 @@
-# Khóa bị xóa thủ công, khóa bị eviction và phiên hết hạn tự nhiên
+# Manually Deleted Keys, Evicted Keys, and Naturally Expired Sessions
 
-Khi Spring Session lưu phiên trong Redis, dữ liệu session có thể biến mất vì nhiều nguyên nhân. Một quản trị viên có thể chủ động xóa khóa bằng `DEL`; Redis có thể tự loại bỏ khóa khi thiếu bộ nhớ theo chính sách eviction; hoặc khóa có thể hết hạn tự nhiên khi TTL đạt đến thời điểm kết thúc. Cả ba trường hợp đều có thể khiến request tiếp theo không còn đọc được session, nhưng ý nghĩa vận hành và tác động tới index, sự kiện cũng như khả năng khôi phục rất khác nhau.
+When Spring Session stores sessions in Redis, session data can disappear for multiple reasons. An administrator might explicitly delete a key with `DEL`; Redis might evict a key under memory pressure according to its eviction policy; or a key might expire naturally when its TTL reaches the end. All three cases can prevent the next request from reading the session, yet their operational meanings and impacts on indexes, events, and recoverability are very different.
 
-Ứng dụng Spring Session dùng Redis làm kho chia sẻ để nhiều instance có thể đọc cùng trạng thái `HttpSession`. Repository quản lý dữ liệu, thời hạn và các cấu trúc phụ của session. Vì vậy, việc xóa một khóa Redis trực tiếp không tương đương với việc kết thúc session qua API Spring Session. Tương tự, eviction do thiếu bộ nhớ không phải là một lần hết hạn đúng theo chính sách nghiệp vụ.
+A Spring Session application uses Redis as a shared store so multiple instances can read the same `HttpSession` state. The repository manages session data, expirations, and auxiliary structures. Consequently, deleting a Redis key directly is not equivalent to ending a session through the Spring Session API. Similarly, eviction due to memory shortage is not a normal expiration under business policy.
 
-Bài học này phân biệt ba nguyên nhân mất khóa, giải thích cách nhận biết, những ảnh hưởng tới session và principal index, cách cấu hình thông báo Redis, cùng các biện pháp vận hành để giảm mất phiên ngoài dự kiến.
+This lesson distinguishes the three causes of missing keys, explains how to identify them, details their effects on sessions and principal indexes, covers how to configure Redis notifications, and outlines operational measures to reduce unexpected session loss.
 
-## 1. Ba cách một khóa session có thể biến mất
+## 1. Three Ways a Session Key Can Disappear
 
-| Nguyên nhân | Ai hoặc thành phần nào khởi tạo? | Điều kiện | Ý nghĩa |
+| Cause | Who or what initiates it? | Condition | Meaning |
 |---|---|---|---|
-| Xóa thủ công | Quản trị viên, script, ứng dụng hoặc lệnh Redis | Có thao tác như `DEL`, `UNLINK`, `FLUSHDB` hoặc `FLUSHALL` | Một tác nhân chủ động xóa dữ liệu |
-| Eviction | Redis | Redis chạm giới hạn `maxmemory` và chính sách eviction cho phép chọn khóa | Redis hy sinh dữ liệu để giải phóng bộ nhớ |
-| Hết hạn tự nhiên | Redis theo TTL do repository đặt | Thời hạn lưu trữ của khóa đã đến | Dữ liệu được dọn theo thời hạn đã thiết lập |
+| Manual deletion | Administrator, script, application, or Redis command | An operation such as `DEL`, `UNLINK`, `FLUSHDB`, or `FLUSHALL` occurs | An actor explicitly removes data |
+| Eviction | Redis | Redis hits the `maxmemory` limit and the eviction policy selects the key | Redis sacrifices data to free memory |
+| Natural expiration | Redis per repository-set TTL | The key's retention deadline has arrived | Data is cleaned up according to the configured lifetime |
 
 ```mermaid
 flowchart TD
-    A[Session data trong Redis] --> B{Vì sao khóa biến mất?}
-    B -->|DEL / UNLINK / FLUSH| C[Xóa thủ công]
-    B -->|Đạt maxmemory| D[Eviction policy]
-    B -->|TTL đạt 0| E[Expiration tự nhiên]
-    C --> F[Session có thể không còn đọc được]
+    A[Session data in Redis] --> B{Why did the key disappear?}
+    B -->|DEL / UNLINK / FLUSH| C[Manual deletion]
+    B -->|Hit maxmemory| D[Eviction policy]
+    B -->|TTL reached 0| E[Natural expiration]
+    C --> F[Session may no longer be readable]
     D --> F
     E --> F
-    F --> G[Request sau cần xử lý như session không còn tồn tại]
-    C --> H[Kiểm tra metadata và index]
+    F --> G[Subsequent requests must treat session as nonexistent]
+    C --> H[Check metadata and indexes]
     D --> H
-    E --> I[Kiểm tra TTL, event và cleanup]
+    E --> I[Check TTL, events, and cleanup]
 ```
 
-Một điểm quan trọng: Redis chỉ biết khóa và chính sách lưu trữ; Redis không hiểu session đó đại diện cho người dùng nào, đăng nhập lúc nào hay giao dịch nào đang diễn ra. Ngữ nghĩa session được định nghĩa ở Spring Session và ứng dụng. Vì thế, không thể chỉ nhìn thấy một khóa đã biến mất rồi kết luận người dùng đã logout đúng quy trình.
+One critical point: Redis only knows about keys and storage policies; Redis does not know which user a session represents, when they logged in, or what transaction is underway. Session semantics are defined by Spring Session and the application. Therefore, merely seeing a key disappear does not let you conclude that the user logged out properly.
 
-## 2. Spring Session lưu dữ liệu gì trong Redis?
+## 2. What Data Does Spring Session Store in Redis?
 
-Với Spring Session Redis, session thường được lưu dưới dạng hash cùng các khóa hoặc cấu trúc phụ phục vụ thời hạn, tra cứu và index. Tên khóa mặc định thường có prefix liên quan đến `spring:session`, nhưng prefix và cấu trúc cụ thể có thể thay đổi theo cấu hình và phiên bản.
+With Spring Session Redis, a session is typically stored as a hash alongside auxiliary keys or structures supporting expiration, lookups, and indexing. Default key names usually have a prefix related to `spring:session`, though the exact prefix and layout can vary by configuration and version.
 
-Ví dụ minh họa các nhóm khóa:
+Illustrative key groups:
 
-| Nhóm dữ liệu | Vai trò |
+| Data group | Role |
 |---|---|
-| Hash session chính | Chứa ID, thời gian truy cập, timeout và các thuộc tính session |
-| Khóa expiration hoặc cấu trúc theo thời điểm hết hạn | Hỗ trợ phát hiện session đến hạn và xử lý vòng đời |
-| Principal index | Hỗ trợ tìm session theo tên principal khi dùng indexed repository |
-| Các tập hợp/index phụ | Hỗ trợ liệt kê hoặc dọn dữ liệu theo cách implementation quản lý |
+| Main session hash | Contains ID, access times, timeout, and session attributes |
+| Expiration key or expiration-time structure | Supports detecting due sessions and handling lifecycle events |
+| Principal index | Supports looking up sessions by principal name when using the indexed repository |
+| Auxiliary sets/indexes | Supports listing or cleaning up data as managed by the implementation |
 
-Không nên phụ thuộc vào tên khóa nội bộ như một API ổn định. Trước khi chẩn đoán, xác định đúng phiên bản Spring Session, repository đang dùng và prefix cấu hình. Không xây script production giả định rằng mọi phiên bản đều dùng cùng số lượng hoặc cùng tên khóa.
+Do not rely on internal key names as a stable API. Before diagnosing, identify the exact Spring Session version, repository in use, and configured prefix. Do not build production scripts assuming all versions use the same number or names of keys.
 
-Một session có thể liên quan tới nhiều khóa. Xóa riêng hash session chính có thể khiến request không đọc được thuộc tính nữa nhưng để lại index hoặc metadata phụ cho đến khi cleanup chạy. Xóa nhầm khóa index có thể khiến truy vấn theo principal không tìm thấy session dù hash session vẫn còn. Vì vậy, thao tác trực tiếp với khóa Redis cần được giới hạn cho chẩn đoán có kiểm soát; việc kết thúc phiên nên đi qua `SessionRepository` hoặc `HttpSession.invalidate()`.
+One session can involve multiple keys. Deleting only the main session hash can prevent requests from reading attributes while leaving behind indexes or auxiliary metadata until cleanup runs. Accidentally deleting an index key can cause principal queries to miss the session even though the session hash still exists. Direct operations on Redis keys should therefore be restricted to controlled diagnostics; ending a session should go through `SessionRepository` or `HttpSession.invalidate()`.
 
-## 3. Xóa thủ công: DEL, UNLINK và flush database
+## 3. Manual Deletion: DEL, UNLINK, and Database Flushing
 
-Xóa thủ công xảy ra khi một tác nhân gửi lệnh xóa tới Redis. Những lệnh thường gặp:
+Manual deletion occurs when an actor sends a delete command to Redis. Common commands include:
 
-- `DEL key`: xóa một hoặc nhiều khóa đồng bộ; chi phí xử lý phụ thuộc kích thước dữ liệu và loại cấu trúc.
-- `UNLINK key`: gỡ khóa khỏi keyspace và giải phóng bộ nhớ nền bất đồng bộ, hữu ích với khóa lớn để giảm thời gian chặn Redis.
-- `FLUSHDB`: xóa toàn bộ khóa trong database Redis hiện tại.
-- `FLUSHALL`: xóa toàn bộ khóa trên mọi database của Redis instance, tùy chế độ triển khai.
+- `DEL key`: synchronously deletes one or more keys; processing cost depends on data size and structure type.
+- `UNLINK key`: unlinks keys from the keyspace and reclaims memory asynchronously in the background, useful for large keys to reduce Redis blocking time.
+- `FLUSHDB`: deletes all keys in the current Redis database.
+- `FLUSHALL`: deletes all keys across every database in the Redis instance, depending on deployment mode.
 
-`FLUSHDB` và `FLUSHALL` có phạm vi ảnh hưởng rất lớn. Không dùng chúng để “dọn session cũ” trong một Redis dùng chung với cache hoặc dữ liệu nghiệp vụ. Nếu cần xóa phiên của một người dùng, hãy truy vấn theo principal qua indexed repository rồi xóa từng session bằng API phù hợp.
+`FLUSHDB` and `FLUSHALL` have a massive blast radius. Never use them to "clean up old sessions" in a Redis instance shared with caches or business data. If you need to remove a user's sessions, query by principal via the indexed repository and delete each session with the appropriate API.
 
-### 3.1. Kết thúc session bằng API ứng dụng
+### 3.1. Ending a Session Through Application APIs
 
-Nếu đang xử lý request hiện tại, có thể invalidate session qua Servlet API:
+If handling the current request, you can invalidate the session through the Servlet API:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -70,116 +70,116 @@ if (session != null) {
 }
 ```
 
-Hoặc với service quản lý session, dùng `SessionRepository` đã được inject:
+Or in a session management service, use the injected `SessionRepository`:
 
 ```java
 sessionRepository.deleteById(sessionId);
 ```
 
-Các API trên cho repository biết session nào cần kết thúc để implementation xử lý việc xóa dữ liệu và metadata liên quan. Trong ứng dụng có Spring Security, nên dùng logout flow đã cấu hình để xóa `SecurityContext`, invalidate session và xóa cookie thông qua resolver.
+These APIs inform the repository which session should end so the implementation can remove data and related metadata. In applications with Spring Security, use the configured logout flow to clear the `SecurityContext`, invalidate the session, and clear the cookie via the resolver.
 
-Không nên tự ghép tên khóa rồi gọi `DEL` trong controller. Cách đó bỏ qua abstraction của Spring Session, có thể để lại principal index hoặc expiration metadata và khiến các sự kiện vòng đời không được phát theo cách ứng dụng mong đợi.
+Do not assemble key names yourself and call `DEL` in a controller. Doing so bypasses Spring Session's abstraction, can leave behind principal indexes or expiration metadata, and prevents lifecycle events from firing as the application expects.
 
-### 3.2. Khi quản trị viên phải xóa trực tiếp
+### 3.2. When an Administrator Must Delete Directly
 
-Đôi khi cần xóa thủ công để xử lý một session hỏng hoặc dữ liệu thử nghiệm. Quy trình an toàn nên gồm:
+Occasionally manual deletion is needed to clear a corrupted session or test data. A safe procedure should include:
 
-1. Xác định đúng Redis deployment, database, prefix và session ID; tránh dùng `KEYS *` trên Redis production.
-2. Xác minh session thuộc môi trường và tài khoản cần xử lý; không đưa session ID vào ticket hoặc log công khai.
-3. Ưu tiên gọi endpoint quản trị nội bộ đã được phân quyền hoặc công cụ sử dụng `SessionRepository`.
-4. Nếu buộc phải dùng Redis command, ghi nhận phạm vi và tác động của các khóa liên quan, thực hiện trong cửa sổ được kiểm soát.
-5. Sau thao tác, kiểm tra session không còn được đọc, principal index không còn kết quả sai và không có dữ liệu phụ tích tụ bất thường.
-6. Ghi audit log về người thực hiện, lý do, thời điểm và phạm vi; không ghi lộ session ID hoặc cookie xác thực.
+1. Identify the exact Redis deployment, database, prefix, and session ID; avoid using `KEYS *` on production Redis.
+2. Verify the session belongs to the target environment and account; never put session IDs into tickets or public logs.
+3. Prefer calling an authorized internal admin endpoint or a tool backed by `SessionRepository`.
+4. If you must run Redis commands, document the scope and impact on related keys and execute within a controlled window.
+5. Afterward, verify the session is no longer readable, principal indexes return no stale results, and auxiliary data does not accumulate abnormally.
+6. Record an audit log of the operator, reason, timestamp, and scope; do not expose session IDs or authentication cookies.
 
-Redis có thể phát keyspace notification cho lệnh xóa nếu cấu hình loại sự kiện tương ứng được bật. Tuy nhiên, một sự kiện `del` ở Redis không tự động bảo đảm Spring Session đã xử lý đầy đủ vòng đời session. Không dựa vào việc có notification để thay thế API xóa session.
+Redis can emit keyspace notifications for delete commands if the corresponding event flags are enabled. However, a `del` event in Redis does not automatically guarantee Spring Session completed full session lifecycle handling. Do not rely on having a notification as a substitute for the session deletion API.
 
-## 4. Eviction: Redis loại bỏ khóa vì thiếu bộ nhớ
+## 4. Eviction: Redis Removes Keys Due to Memory Exhaustion
 
-Eviction xảy ra khi Redis được cấu hình giới hạn bộ nhớ (`maxmemory`) và lượng dữ liệu sử dụng vượt giới hạn đó. Redis chọn khóa theo `maxmemory-policy` để giải phóng bộ nhớ. Đây là cơ chế quản lý tài nguyên, không phải timeout của session.
+Eviction happens when Redis is configured with a memory limit (`maxmemory`) and memory usage exceeds that limit. Redis selects keys according to `maxmemory-policy` to free memory. This is a resource management mechanism, not a session timeout.
 
-Một số chính sách phổ biến:
+Common policies:
 
-| Chính sách | Hành vi |
+| Policy | Behavior |
 |---|---|
-| `noeviction` | Không tự loại bỏ khóa; các lệnh ghi làm tăng bộ nhớ có thể bị từ chối khi đạt giới hạn |
-| `allkeys-lru` | Có thể loại bỏ khóa bất kỳ theo ước lượng least recently used |
-| `allkeys-lfu` | Có thể loại bỏ khóa bất kỳ theo ước lượng least frequently used |
-| `allkeys-random` | Chọn khóa bất kỳ để loại bỏ |
-| `volatile-lru` | Chỉ chọn trong các khóa có TTL, theo LRU |
-| `volatile-lfu` | Chỉ chọn trong các khóa có TTL, theo LFU |
-| `volatile-random` | Chọn ngẫu nhiên trong các khóa có TTL |
-| `volatile-ttl` | Ưu tiên khóa có TTL còn lại ngắn hơn |
+| `noeviction` | Does not evict keys automatically; write commands that increase memory may be rejected once the limit is reached |
+| `allkeys-lru` | May evict any key by approximated least recently used |
+| `allkeys-lfu` | May evict any key by approximated least frequently used |
+| `allkeys-random` | Picks any key at random to evict |
+| `volatile-lru` | Selects only among keys with a TTL, by LRU |
+| `volatile-lfu` | Selects only among keys with a TTL, by LFU |
+| `volatile-random` | Picks randomly among keys with a TTL |
+| `volatile-ttl` | Prioritizes keys with the shortest remaining TTL |
 
-Session Redis thường có thời hạn nên các khóa session có thể thuộc nhóm đủ điều kiện bị loại bỏ bởi các chính sách `volatile-*`. Với `allkeys-*`, khóa session và dữ liệu không có TTL đều có thể bị chọn. Vì thế, bật TTL không bảo đảm Redis sẽ giữ session đến hết thời hạn logic nếu eviction policy cho phép loại bỏ khóa sớm.
+Redis sessions normally have an expiration, so session keys are eligible for eviction under `volatile-*` policies. Under `allkeys-*`, both session keys and keys without TTLs can be chosen. Thus, setting a TTL does not guarantee Redis will keep a session until its logical deadline if the eviction policy permits removing keys early.
 
-### 4.1. Vì sao eviction nguy hiểm với session store?
+### 4.1. Why Is Eviction Dangerous for a Session Store?
 
-Nếu hash session chính bị eviction, request tiếp theo có thể không đọc được phiên dù người dùng vừa hoạt động. Họ có thể bị yêu cầu đăng nhập lại hoặc ứng dụng tạo session mới. Nếu khóa phụ hoặc index bị eviction riêng, tình trạng có thể phức tạp hơn: session chính vẫn còn nhưng truy vấn theo principal không đầy đủ; hoặc index còn mà session đã mất, dẫn tới kết quả cũ cần được làm sạch.
+If the main session hash is evicted, the next request cannot read the session even though the user was just active. They may be forced to log in again or the application may create a new session. If an auxiliary key or index is evicted separately, the state gets even messier: the main session remains while principal queries are incomplete; or the index remains while the session is gone, leaving stale results to be cleaned up.
 
-Eviction cũng có thể tác động tới các session đang được dùng bởi nhiều instance. Một instance không thể khôi phục dữ liệu chỉ từ cookie vì cookie thường chỉ mang session ID. Nếu repository không còn dữ liệu, trạng thái session đã mất.
+Eviction also impacts sessions shared across multiple instances. One instance cannot reconstruct data from the cookie alone because the cookie usually carries only the session ID. If the repository no longer holds the data, the session state is lost.
 
-### 4.2. noeviction cũng có rủi ro
+### 4.2. `noeviction` Also Carries Risks
 
-`noeviction` tránh việc Redis âm thầm chọn khóa session để loại bỏ, nhưng khi đạt `maxmemory`, các lệnh ghi có thể thất bại với lỗi OOM. Spring Session có thể không lưu được thay đổi session hoặc không tạo được session mới. Request khi đó có thể thất bại và ứng dụng phải xử lý lỗi datastore.
+`noeviction` prevents Redis from silently selecting session keys to drop, but once `maxmemory` is reached, write commands can fail with OOM errors. Spring Session may fail to save session updates or create new sessions. Requests can then fail and the application must handle datastore errors.
 
-Do đó, `noeviction` không có nghĩa là hệ thống miễn nhiễm với lỗi. Cần dự trù dung lượng, giám sát mức dùng bộ nhớ, đặt cảnh báo trước giới hạn và quyết định rõ cách ứng dụng xử lý khi Redis từ chối ghi.
+Therefore, `noeviction` does not mean the system is immune to failures. Plan capacity, monitor memory utilization, configure alerts ahead of the limit, and define clearly how the application behaves when Redis rejects writes.
 
-## 5. Hết hạn tự nhiên: TTL đạt đến hạn
+## 5. Natural Expiration: TTL Reaches Its Deadline
 
-Expiration là cơ chế Redis tự loại bỏ một khóa khi TTL của nó hết. Spring Session đặt thời hạn lưu trữ dựa trên timeout session và repository cập nhật thời hạn khi session được gia hạn theo chính sách của nó.
+Expiration is Redis's mechanism for removing a key automatically when its TTL runs out. Spring Session sets storage lifetimes based on session timeout, and the repository updates lifetimes when sessions are renewed according to its policy.
 
-Redis dùng cả cơ chế kiểm tra expiration chủ động và thụ động:
+Redis uses both active and passive expiration checks:
 
-- **Thụ động:** khi một client truy cập khóa, Redis kiểm tra khóa đã hết hạn chưa; nếu hết hạn, khóa không được trả về như dữ liệu còn sống.
-- **Chủ động:** Redis định kỳ kiểm tra một tập khóa có expiration để dọn các khóa đã quá hạn mà không cần client truy cập chúng.
+- **Passive:** when a client accesses a key, Redis checks whether it has expired; if expired, the key is not returned as live data.
+- **Active:** Redis periodically samples a set of keys with expirations to clean up overdue keys without requiring client access.
 
-Vì vậy, thời điểm TTL đạt 0 và thời điểm bộ nhớ vật lý được giải phóng có thể không trùng tuyệt đối. Redis đảm bảo khóa hết hạn không được phục vụ như một khóa còn hiệu lực, nhưng việc dọn vật lý và phát thông báo expiration có thể xảy ra trễ so với mốc thời gian chính xác.
+Consequently, when TTL hits 0 and when physical memory is freed may not align exactly. Redis ensures expired keys are never served as valid keys, though physical cleanup and expiration notification emission can lag slightly behind the exact timestamp.
 
-### 5.1. TTL và PTTL khi chẩn đoán
+### 5.1. TTL and PTTL in Diagnostics
 
-Redis cung cấp `TTL key` để xem thời gian còn lại theo giây và `PTTL key` để xem theo mili giây. Kết quả thường cần hiểu như sau:
+Redis provides `TTL key` for remaining time in seconds and `PTTL key` for milliseconds. Results should generally be interpreted as:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| Số dương | Số giây hoặc mili giây còn lại trước khi hết hạn |
-| `-1` | Khóa tồn tại nhưng không có expiration được gắn |
-| `-2` | Khóa không tồn tại (đã xóa, đã hết hạn hoặc chưa từng có) |
+| Positive number | Seconds or milliseconds remaining before expiration |
+| `-1` | The key exists with no expiration attached |
+| `-2` | The key does not exist (deleted, expired, or never existed) |
 
-Đừng kết luận một session không có TTL chỉ vì kiểm tra một khóa phụ không đúng loại. Spring Session có thể dùng nhiều khóa cho một phiên; TTL và thời điểm dọn của khóa chính, khóa expiration và index có thể khác nhau theo implementation. Hãy kiểm tra đúng khóa và đối chiếu cấu hình repository.
+Do not conclude a session lacks a TTL simply because you checked the wrong kind of auxiliary key. Spring Session may use multiple keys per session; TTLs and cleanup timing for the main key, expiration key, and indexes can differ by implementation. Inspect the right keys and cross-check repository configuration.
 
-### 5.2. Hết hạn logic và xóa vật lý
+### 5.2. Logical Expiration vs. Physical Deletion
 
-Thời hạn logic của session được xác định bởi `maxInactiveInterval` và thời điểm truy cập gần nhất. Repository cần từ chối một session đã hết hạn theo logic ngay cả khi một số dữ liệu phụ còn tồn tại trong Redis.
+A session's logical lifetime is determined by `maxInactiveInterval` and last accessed time. The repository must reject a logically expired session even if some auxiliary data still exists in Redis.
 
-Một số phiên bản/implementation Spring Session Redis dùng khóa expiration phụ và có thể giữ dữ liệu session chính thêm một khoảng thời gian để hỗ trợ xử lý sự kiện hết hạn. Do đó, không nên giả định khóa hash chính phải biến mất đúng giây `maxInactiveInterval` đạt 0. Hãy dựa vào semantics repository, không dựa vào một khóa riêng lẻ để xác định session còn hợp lệ hay không.
+Some Spring Session Redis versions/implementations use an auxiliary expiration key and may keep main session data for an extra window to support expiration event processing. Therefore, never assume the main hash key must vanish the exact second `maxInactiveInterval` reaches 0. Rely on repository semantics, not a single isolated key, to determine whether a session is valid.
 
-Nếu request mang session ID đã hết hạn, ứng dụng nên xử lý như session không còn tồn tại: yêu cầu xác thực lại hoặc tạo phiên mới theo luồng endpoint. Không khôi phục một phiên hết hạn chỉ vì tìm thấy một hash cũ còn sót lại.
+If a request carries an expired session ID, the application should treat it as a nonexistent session: require re-authentication or create a new session per endpoint flow. Never restore an expired session just because a leftover hash was found.
 
-## 6. Redis keyspace notifications và sự kiện Spring Session
+## 6. Redis Keyspace Notifications and Spring Session Events
 
-Redis có thể phát keyspace notifications khi khóa hết hạn, bị eviction hoặc bị xóa. Đây là thông báo Pub/Sub, không phải hàng đợi bền vững. Subscriber đang ngừng hoạt động có thể bỏ lỡ thông báo trong thời gian đó.
+Redis can emit keyspace notifications when keys expire, are evicted, or are deleted. These are Pub/Sub notifications, not a durable queue. A subscriber that is down can miss notifications emitted during that downtime.
 
-Các nhóm cờ `notify-keyspace-events` thường gặp:
+Common `notify-keyspace-events` flag groups:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `K` | Phát thông báo theo kênh keyspace `__keyspace@...__` |
-| `E` | Phát thông báo theo kênh keyevent `__keyevent@...__` |
-| `g` | Nhóm lệnh tổng quát, bao gồm một số thao tác như `DEL` |
-| `x` | Sự kiện expiration |
-| `e` | Sự kiện eviction |
+| `K` | Emit notifications on keyspace channels `__keyspace@...__` |
+| `E` | Emit notifications on keyevent channels `__keyevent@...__` |
+| `g` | Generic commands, including operations such as `DEL` |
+| `x` | Expiration events |
+| `e` | Eviction events |
 
-Ví dụ, `Ex` bật keyevent notifications cho khóa hết hạn; `Egx` bật keyevent cho nhóm lệnh tổng quát và expiration. Cấu hình chính xác cần dựa trên phiên bản Spring Session, loại repository và các sự kiện mà ứng dụng cần quan sát. Nếu muốn nhận cả eviction, cần xem xét cờ `e`; đừng mặc định rằng cấu hình chỉ dành cho expiration đã bao gồm eviction.
+For example, `Ex` enables keyevent notifications for expired keys; `Egx` enables keyevent for generic commands and expiration. Exact configuration should match your Spring Session version, repository type, and the events your application needs to observe. If you also want eviction events, consider the `e` flag; do not assume an expiration-only configuration includes eviction.
 
-Spring Session Redis có thể sử dụng Redis message listener để nhận thông báo expiration và phát các sự kiện session tương ứng, chẳng hạn `SessionExpiredEvent`. Khi session được xóa qua repository, implementation có thể phát sự kiện xóa tương ứng như `SessionDeletedEvent`. Cách xử lý cụ thể phụ thuộc repository và phiên bản.
+Spring Session Redis can use a Redis message listener to receive expiration notifications and publish corresponding session events, such as `SessionExpiredEvent`. When a session is deleted via the repository, the implementation may publish a corresponding deletion event such as `SessionDeletedEvent`. Exact behavior depends on repository and version.
 
-Không nên giả định thao tác `DEL` thủ công sẽ tạo ra cùng một chuỗi sự kiện như `SessionRepository.deleteById`. Tương tự, notification eviction của Redis không tự động đồng nghĩa Spring Session sẽ phát `SessionExpiredEvent`. Eviction là mất dữ liệu ngoài chính sách hết hạn; ứng dụng cần theo dõi riêng.
+Do not assume a manual `DEL` operation produces the exact same event chain as `SessionRepository.deleteById`. Similarly, a Redis eviction notification does not automatically mean Spring Session will publish `SessionExpiredEvent`. Eviction is out-of-policy data loss; applications must monitor it separately.
 
-### 6.1. Cấu hình notification trên Redis
+### 6.1. Configuring Notifications in Redis
 
-Một số cấu hình Spring Session có thể yêu cầu Redis cho phép `CONFIG SET` để thiết lập keyspace notifications. Trong môi trường Redis tự quản, tài khoản cấu hình cần quyền phù hợp. Với dịch vụ Redis managed không cho phép `CONFIG`, ứng dụng có thể cần dùng `ConfigureRedisAction.NO_OP` và yêu cầu quản trị viên cấu hình notification ở phía dịch vụ.
+Some Spring Session configurations may require Redis to allow `CONFIG SET` to configure keyspace notifications. In self-managed Redis environments, the configuring account needs appropriate permissions. With managed Redis services that block `CONFIG`, the application may need `ConfigureRedisAction.NO_OP` and require an administrator to configure notifications on the service side.
 
-Ví dụ cấu hình no-op khi nhà cung cấp quản lý notification bên ngoài:
+Example no-op configuration when the provider manages notifications externally:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -196,131 +196,131 @@ public class RedisNotificationConfiguration {
 }
 ```
 
-Đoạn cấu hình này không tự bật notification. Nó chỉ ngăn Spring Session cố thay đổi cấu hình Redis; quản trị viên phải bảo đảm `notify-keyspace-events` được đặt đúng ở dịch vụ Redis. Nếu notification bị tắt, session vẫn có thể hết hạn theo TTL và không được truy cập nữa, nhưng listener/event-driven cleanup có thể không nhận được thông báo cần thiết.
+This configuration does not enable notifications by itself. It only prevents Spring Session from attempting to alter Redis configuration; an administrator must ensure `notify-keyspace-events` is set properly on the Redis service. If notifications are disabled, sessions still expire by TTL and become inaccessible, but listeners/event-driven cleanup may not receive the required notifications.
 
-### 6.2. Event listener chỉ nên làm công việc phụ
+### 6.2. Event Listeners Should Perform Auxiliary Work Only
 
-Ứng dụng có thể lắng nghe sự kiện session để ghi metrics, audit, dọn dữ liệu phụ hoặc cập nhật trạng thái hiển thị. Không dùng listener expiration làm điểm duy nhất để thu hồi quyền quan trọng hoặc hoàn tất giao dịch nghiệp vụ. Pub/Sub không phải cơ chế giao nhận bền vững; sự kiện có thể đến trễ, bị mất khi subscriber ngừng hoạt động hoặc không được phát nếu cấu hình notification sai.
+Applications can listen to session events to record metrics, audit trails, clean up auxiliary data, or update display state. Never use expiration listeners as the sole point for revoking critical permissions or finalizing business transactions. Pub/Sub is not a durable delivery mechanism; events can arrive late, be dropped when subscribers are down, or fail to emit if notifications are misconfigured.
 
-Nếu một nghiệp vụ cần bảo đảm xử lý đúng một lần hoặc ít nhất một lần, hãy lưu sự kiện nghiệp vụ trong outbox/queue bền vững hoặc dùng transaction và cơ chế retry phù hợp. Session expiration chỉ là một tín hiệu vòng đời kỹ thuật.
+If business logic requires guaranteed exactly-once or at-least-once execution, persist business events in a durable outbox/queue or use appropriate transactions and retries. Session expiration is solely a technical lifecycle signal.
 
-## 7. So sánh tác động tới principal index
+## 7. Comparing Impacts on the Principal Index
 
-Với `@EnableRedisIndexedHttpSession`, repository duy trì index để tìm session theo principal. Khi một session mất, index cần được cập nhật hoặc dọn để tránh trả về kết quả không còn hợp lệ.
+With `@EnableRedisIndexedHttpSession`, the repository maintains an index to find sessions by principal. When a session is lost, the index must be updated or cleaned up to avoid returning invalid results.
 
-| Nguyên nhân | Hash session | Principal index / metadata | Sự kiện |
+| Cause | Session hash | Principal index / metadata | Events |
 |---|---|---|---|
-| Xóa qua repository | Repository xóa theo cơ chế của nó | Có thể được cập nhật cùng thao tác xóa | Có thể phát sự kiện xóa theo implementation |
-| Xóa hash thủ công | Hash có thể mất ngay | Có thể còn index hoặc khóa phụ | Notification `del` không bảo đảm được chuyển thành sự kiện Spring Session tương đương |
-| Eviction hash | Hash bị Redis loại bỏ | Index có thể còn cho tới cleanup hoặc lần kiểm tra sau | Có thể có Redis eviction notification nếu bật, nhưng không đồng nghĩa session expiration event |
-| Hết hạn tự nhiên | Khóa có TTL bị loại bỏ theo thời gian | Repository xử lý index/metadata theo expiration flow và notification | Có thể phát `SessionExpiredEvent` nếu listener và Redis notifications hoạt động đúng |
+| Deleted via repository | Repository deletes per its mechanism | May be updated in the same deletion flow | May publish deletion event per implementation |
+| Manual hash deletion | Hash may vanish immediately | Index or auxiliary keys may remain | `del` notification is not guaranteed to become an equivalent Spring Session event |
+| Hash eviction | Hash is removed by Redis | Index may persist until cleanup or next check | May produce Redis eviction notification if enabled, not equivalent to session expiration event |
+| Natural expiration | TTL-bound key removed over time | Repository processes index/metadata via expiration flow and notifications | May publish `SessionExpiredEvent` if listener and Redis notifications work properly |
 
-Nếu truy vấn principal trả về session ID nhưng đọc session theo ID không còn kết quả, có thể có dữ liệu index cũ hoặc trạng thái đang chuyển tiếp. Không hiển thị session như đang hoạt động chỉ dựa trên index. Khi cần liệt kê phiên cho người dùng, đọc lại session và xử lý trường hợp session đã mất; theo dõi tỷ lệ index entry không còn session để phát hiện cleanup bất thường.
+If a principal query returns a session ID yet reading the session by ID yields nothing, there may be stale index data or transitional state. Never display a session as active based solely on the index. When listing sessions for a user, re-read the session and handle missing sessions; track the rate of dangling index entries to detect abnormal cleanup.
 
-## 8. Nhận biết nguyên nhân mất khóa
+## 8. Identifying the Cause of a Missing Key
 
-Không có một phép kiểm tra duy nhất luôn xác định được nguyên nhân. Khi Redis trả về `nil` hoặc `TTL` trả `-2`, khóa đã không còn tồn tại nhưng trạng thái hiện tại không nói được nó bị xóa thủ công, eviction hay expiration.
+No single check always identifies the cause. When Redis returns `nil` or `TTL` returns `-2`, the key no longer exists, yet current state alone cannot tell whether it was manually deleted, evicted, or naturally expired.
 
-Kết hợp nhiều nguồn dữ liệu:
+Combine multiple data sources:
 
-| Nguồn kiểm tra | Dấu hiệu hữu ích | Giới hạn |
+| Inspection source | Useful signal | Limitation |
 |---|---|---|
-| `TTL` / `PTTL` | Cho biết khóa còn tồn tại và còn bao nhiêu thời gian | Không cho biết nguyên nhân của khóa đã mất |
-| `INFO stats` | Các bộ đếm như `expired_keys`, `evicted_keys` | Thường là số liệu tổng hợp, không ánh xạ chắc chắn tới session ID cụ thể |
-| `INFO memory` | `used_memory`, `maxmemory` và trạng thái bộ nhớ | Giúp xác định áp lực bộ nhớ, không chứng minh một khóa cụ thể bị eviction |
-| Keyspace notifications | Có thể quan sát `expired`, `evicted`, `del` nếu cờ phù hợp bật | Pub/Sub có thể bỏ lỡ sự kiện; cần subscriber đang hoạt động |
-| Redis audit/command log của hạ tầng | Có thể tìm thao tác `DEL`, `UNLINK`, flush và actor | Tùy dịch vụ có lưu log hay không; không phải Redis nào cũng cung cấp audit đầy đủ |
-| Spring Session events và application logs | Cho biết repository có xử lý xóa/hết hạn hay không | Chỉ phản ánh sự kiện listener nhận được và ứng dụng ghi lại |
+| `TTL` / `PTTL` | Tells whether the key exists and how much time remains | Does not explain why a missing key disappeared |
+| `INFO stats` | Counters such as `expired_keys`, `evicted_keys` | Aggregate metrics, do not map definitively to a specific session ID |
+| `INFO memory` | `used_memory`, `maxmemory`, and memory status | Helps spot memory pressure, does not prove a specific key was evicted |
+| Keyspace notifications | Can observe `expired`, `evicted`, `del` if appropriate flags are enabled | Pub/Sub can drop events; requires an active subscriber |
+| Infrastructure Redis audit/command logs | Can locate `DEL`, `UNLINK`, flush operations, and actor | Depends on whether the service logs commands; not all Redis deployments offer full audits |
+| Spring Session events and application logs | Shows whether the repository processed deletion/expiration | Reflects only what listeners received and the application logged |
 
-Các bộ đếm `expired_keys` và `evicted_keys` là số liệu tích lũy từ Redis, có thể reset khi server khởi động lại hoặc thay đổi theo môi trường. Theo dõi delta theo thời gian thay vì chỉ đọc giá trị tuyệt đối. Nếu `evicted_keys` tăng trong khi session biến mất sớm, đó là tín hiệu cần điều tra áp lực bộ nhớ và policy.
+The `expired_keys` and `evicted_keys` counters are cumulative Redis metrics that reset on server restart or vary by environment. Track deltas over time rather than reading absolute values alone. If `evicted_keys` increases while sessions vanish early, that signals a need to investigate memory pressure and policy.
 
-Để liệt kê khóa khi chẩn đoán, ưu tiên `SCAN` theo prefix đã biết và giới hạn tốc độ. Tránh `KEYS` trên database lớn vì có thể chặn Redis trong lúc duyệt toàn bộ keyspace. Không chạy lệnh xóa hàng loạt trong quá trình chẩn đoán.
+To list keys during diagnostics, prefer `SCAN` over a known prefix with rate limiting. Avoid `KEYS` on large databases because it can block Redis while scanning the entire keyspace. Do not run bulk delete commands during diagnostics.
 
-## 9. Cấu hình maxmemory và chọn eviction policy
+## 9. Configuring maxmemory and Choosing an Eviction Policy
 
-Chọn policy dựa trên vai trò Redis. Nếu Redis chỉ chứa cache có thể dựng lại, eviction có thể là một phần của thiết kế. Nếu Redis là kho session xác thực, mất session ngoài timeout là sự cố trải nghiệm và bảo mật cần được xem xét nghiêm túc.
+Choose a policy based on Redis's role. If Redis only holds rebuildable cache data, eviction may be part of the design. If Redis is an authentication session store, losing sessions before timeout is an experience and security incident that must be taken seriously.
 
-Các hướng vận hành thường gặp:
+Common operational approaches:
 
-- Dành Redis deployment riêng cho session hoặc tách rõ tài nguyên/session keyspace khỏi cache dễ eviction.
-- Ước lượng số session đồng thời, kích thước thuộc tính trung bình, overhead của hash/index và thời gian sống để dự trù bộ nhớ.
-- Đặt `maxmemory` với khoảng dự phòng cho replication, persistence, fragmentation và tải tăng đột biến theo kiến trúc triển khai.
-- Chọn `noeviction` nếu ưu tiên không tự xóa session, nhưng phải có cảnh báo sớm và xử lý OOM write failure.
-- Nếu dùng `volatile-*` hoặc `allkeys-*`, chấp nhận rằng session có thể bị eviction trước timeout và thiết kế trải nghiệm xác thực lại phù hợp.
-- Không dùng `volatile-ttl` với giả định nó chỉ xóa session đã hết hạn; policy có thể chọn khóa còn TTL ngắn nhất dù khóa đó vẫn hợp lệ.
+- Dedicate a separate Redis deployment for sessions or clearly separate session resources/keyspace from cache workloads prone to eviction.
+- Estimate concurrent sessions, average attribute size, hash/index overhead, and lifetimes to plan memory capacity.
+- Set `maxmemory` with headroom for replication, persistence, fragmentation, and traffic spikes per deployment architecture.
+- Choose `noeviction` if avoiding silent session drops is paramount, while pairing it with early alerting and OOM write-failure handling.
+- If using `volatile-*` or `allkeys-*`, accept that sessions can be evicted before timeout and design a smooth re-authentication experience.
+- Never use `volatile-ttl` assuming it only evicts expired sessions; the policy can pick the key with the shortest remaining TTL even while that key is still valid.
 
-Không có policy nào thay thế việc sizing và giám sát. Redis có thể dùng thêm bộ nhớ ngoài dữ liệu key do allocator fragmentation, replication buffers, client buffers và persistence. Cần theo dõi các chỉ số vận hành của dịch vụ, không chỉ tổng kích thước dữ liệu session.
+No policy replaces capacity sizing and monitoring. Redis uses additional memory beyond key payloads for allocator fragmentation, replication buffers, client buffers, and persistence. Monitor service-level operational metrics, not just total session payload size.
 
-## 10. Xử lý lỗi trong ứng dụng khi session không còn
+## 10. Handling Application Errors When Sessions Are Gone
 
-Khi repository không tìm thấy session, Spring Session thường xử lý như session không tồn tại. Ứng dụng không nên tự tạo một trạng thái xác thực giả để che lỗi mất session.
+When the repository does not find a session, Spring Session normally treats it as nonexistent. Applications should not fabricate a fake authenticated state to mask session loss.
 
-Hành vi phù hợp phụ thuộc endpoint:
+Appropriate behavior depends on the endpoint:
 
-- Endpoint yêu cầu đăng nhập: trả `401` hoặc chuyển hướng đăng nhập theo cơ chế Spring Security.
-- Endpoint cho phép khách: tạo session mới nếu cần và tiếp tục ở trạng thái anonymous.
-- Quy trình nhiều bước: thông báo phiên làm việc hết hạn và cho phép khôi phục bản nháp từ kho nghiệp vụ nếu có.
-- Thao tác thanh toán/đơn hàng: xác minh trạng thái giao dịch ở nguồn dữ liệu chính; không dựa vào dữ liệu session đã mất.
-- API quan trọng: phân biệt session không tồn tại với Redis không truy cập được. Không biến mọi lỗi repository thành `401` nếu nguyên nhân thực sự là hạ tầng unavailable.
+- Endpoints requiring login: return `401` or redirect to login via Spring Security.
+- Endpoints allowing guests: create a new session if needed and continue in anonymous state.
+- Multi-step workflows: notify the user that the session expired and allow recovering drafts from business storage if available.
+- Payment/order operations: verify transaction status in the primary data source; do not rely on lost session data.
+- Critical APIs: distinguish a nonexistent session from an unreachable Redis instance. Do not turn every repository error into `401` if the true cause is infrastructure unavailability.
 
-Nếu Redis đang mất kết nối, repository có thể phát lỗi thay vì trả về session rỗng. Ứng dụng cần phân loại lỗi, ghi metrics và trả phản hồi phù hợp như lỗi dịch vụ tạm thời. Không retry vô hạn hoặc tự tạo session mới khi chưa biết thao tác trước đã được ghi thành công hay chưa.
+If Redis loses connectivity, the repository may throw an exception instead of returning an empty session. The application must classify the error, emit metrics, and return an appropriate temporary service error response. Do not retry indefinitely or silently create a new session without knowing whether the previous write succeeded.
 
-## 11. Kiểm thử ba tình huống mất khóa
+## 11. Testing the Three Key-Loss Scenarios
 
-Kiểm thử cần tái tạo từng nguyên nhân riêng biệt để xác nhận ứng dụng và repository phản ứng đúng:
+Tests should reproduce each cause separately to confirm the application and repository respond properly:
 
-| Trường hợp | Cách mô phỏng trong môi trường test | Điều cần xác minh |
+| Case | How to simulate in test environment | What to verify |
 |---|---|---|
-| Xóa qua API repository | Tạo session rồi gọi `deleteById` hoặc `invalidate()` | Session không còn được đọc; index và event theo repository được xử lý |
-| Xóa thủ công | Tạo session, xác định khóa test đúng rồi dùng `DEL`/`UNLINK` | Request sau không đọc được session; kiểm tra metadata/index còn sót và không giả định event chuẩn |
-| Expiration tự nhiên | Tạo session với timeout ngắn, chờ hoặc điều khiển thời gian test | Session hết hạn theo logic; TTL và notification hoạt động theo cấu hình |
-| Eviction | Redis test riêng với `maxmemory` thấp và policy được chọn | Có thể quan sát `evicted_keys`, session bị mất sớm và ứng dụng xử lý an toàn |
-| `noeviction` OOM | Dùng Redis test có giới hạn bộ nhớ và tạo tải ghi | Ghi session lỗi được phát hiện, không bị coi là logout bình thường |
-| Thiếu keyspace notifications | Tắt notification trong test | Session vẫn không còn hợp lệ sau TTL nhưng event listener không được giả định sẽ nhận thông báo |
-| Subscriber ngừng hoạt động | Dừng listener trong lúc khóa hết hạn | Ứng dụng không phụ thuộc Pub/Sub như hàng đợi bền vững |
-| Index stale | Tạo indexed session rồi xóa hash thủ công trong Redis test | Luồng truy vấn không hiển thị phiên như đang hoạt động và có cơ chế phát hiện cleanup |
-| Nhiều instance | Tạo session ở A, đọc ở B, sau đó thử expiration/eviction | Cả hai instance phản ứng nhất quán với repository chung |
+| Deletion via repository API | Create a session then call `deleteById` or `invalidate()` | Session is no longer readable; index and events are handled per repository |
+| Manual deletion | Create a session, locate the right test key, then run `DEL`/`UNLINK` | Subsequent request cannot read session; check leftover metadata/index and do not assume standard events |
+| Natural expiration | Create a session with a short timeout, wait or control test time | Session expires logically; TTL and notifications behave per configuration |
+| Eviction | Dedicated test Redis with low `maxmemory` and chosen policy | `evicted_keys` can be observed, sessions disappear early, and the application handles it safely |
+| `noeviction` OOM | Use memory-capped test Redis and generate write load | Session write failure is detected rather than treated as normal logout |
+| Missing keyspace notifications | Disable notifications in test | Session still becomes invalid after TTL, though listeners must not be assumed to receive notices |
+| Stopped subscriber | Stop the listener while keys expire | Application does not rely on Pub/Sub as a durable queue |
+| Stale index | Create an indexed session then manually delete the hash in test Redis | Query flows do not display the session as active and cleanup detection exists |
+| Multiple instances | Create session on A, read on B, then test expiration/eviction | Both instances react consistently with the shared repository |
 
-Không thực hiện thử nghiệm eviction hoặc flush trên Redis production. Dùng container hoặc Redis test riêng, dữ liệu giả và giới hạn tài nguyên rõ ràng. Kiểm tra cả log, metrics, response HTTP và trạng thái repository; chỉ xác nhận key biến mất là chưa đủ.
+Never run eviction or flush experiments on production Redis. Use containers or dedicated test Redis with synthetic data and explicit resource limits. Check logs, metrics, HTTP responses, and repository state; verifying only that a key vanished is insufficient.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | What to do |
 |---|---|---|
-| Người dùng bị logout trước idle timeout | Session key bị eviction hoặc bị xóa thủ công | Kiểm tra `evicted_keys`, audit log và thao tác quản trị; xem lại policy và phân tách Redis |
-| Session hash mất nhưng principal index vẫn còn | Xóa/eviction không đi qua luồng cleanup repository | Kiểm tra index stale, expiration notifications và dùng API repository để xóa session |
-| Session hết hạn nhưng listener không chạy | `notify-keyspace-events` thiếu cờ hoặc subscriber không hoạt động | Kiểm tra `Ex`, listener container, quyền CONFIG và cấu hình managed Redis |
-| Redis còn khóa sau khi timeout logic đã đến | Khóa phụ/grace period hoặc cleanup vật lý trễ | Kiểm tra semantics repository; xác minh session không được trả về như còn hợp lệ |
-| `evicted_keys` tăng nhanh | `maxmemory` quá thấp hoặc Redis dùng chung với tải lớn | Tăng dung lượng, tách workload, xem lại policy và kích thước session |
-| Ghi session thất bại với OOM | `noeviction` và Redis đạt giới hạn bộ nhớ | Giải phóng/tăng bộ nhớ, cảnh báo sớm và xử lý lỗi repository |
-| `FLUSHDB` làm toàn bộ người dùng bị logout | Xóa cả database đang chứa session | Cô lập database/deployment, phục hồi theo quy trình và tránh flush diện rộng |
-| Event `expired` không đến đúng thời điểm TTL | Redis expiration là bất đồng bộ, notification không phải timer chính xác | Không dùng event như deadline; kiểm tra timeout logic khi đọc |
-| Không xác định được khóa mất do đâu | Chỉ kiểm tra trạng thái key sau khi đã biến mất | Kết hợp metrics, notifications, audit log và log ứng dụng từ trước thời điểm xảy ra |
+| Users logged out before idle timeout | Session keys were evicted or manually deleted | Check `evicted_keys`, audit logs, and admin actions; review policy and Redis isolation |
+| Session hash gone but principal index remains | Deletion/eviction bypassed repository cleanup flow | Check stale indexes, expiration notifications, and use repository APIs to delete sessions |
+| Session expired but listener did not run | `notify-keyspace-events` missing flags or subscriber down | Check `Ex`, listener container, CONFIG permissions, and managed Redis settings |
+| Redis still holds keys after logical timeout | Auxiliary keys/grace period or delayed physical cleanup | Check repository semantics; verify the session is not returned as valid |
+| `evicted_keys` rising rapidly | `maxmemory` too low or Redis shared with heavy workloads | Increase capacity, separate workloads, review policy and session size |
+| Session writes failing with OOM | `noeviction` and Redis hit memory limit | Free/add memory, alert early, and handle repository errors |
+| `FLUSHDB` logged out all users | Flushed the entire database holding sessions | Isolate databases/deployments, recover per runbook, and avoid broad flushes |
+| `expired` event did not arrive at exact TTL | Redis expiration is asynchronous; notifications are not precision timers | Do not use events as deadlines; check logical timeout on read |
+| Cannot determine why keys disappeared | Only inspecting key state after disappearance | Combine metrics, notifications, audit logs, and application logs from before the incident |
 
-## 13. Quy trình chẩn đoán khi session biến mất
+## 13. Diagnostic Workflow When Sessions Disappear
 
-Khi người dùng báo bị đăng xuất bất thường, có thể điều tra theo trình tự:
+When users report unexpected logouts, investigate in this order:
 
-1. Xác nhận request đã gửi đúng cookie/session ID và đi tới Redis deployment nào.
-2. Kiểm tra repository, prefix, database index và phiên bản Spring Session của instance xử lý request.
-3. Xác định session còn tồn tại không; nếu còn, kiểm tra TTL của đúng khóa và các khóa phụ theo implementation.
-4. Kiểm tra timeout logic, last-accessed time và `maxInactiveInterval` để biết phiên đã hết hạn hợp lệ hay chưa.
-5. So sánh delta `expired_keys` và `evicted_keys`; kiểm tra `maxmemory`, `maxmemory-policy` và memory pressure.
-6. Kiểm tra audit/command logs hoặc keyspace notifications để tìm `del`, `expired` hoặc `evicted` nếu hạ tầng lưu được.
-7. Kiểm tra Spring Session events, listener health, Redis connectivity và các lỗi OOM/ACL/TLS.
-8. Với indexed repository, xác minh principal index có còn tham chiếu session không tồn tại hay không.
-9. Xử lý request theo trạng thái xác thực thực tế; không tự khôi phục quyền chỉ vì cookie cũ còn ở trình duyệt.
-10. Ghi nhận nguyên nhân gốc và thay đổi sizing, policy, quyền thao tác hoặc monitoring để tránh tái diễn.
+1. Confirm which cookie/session ID the request sent and which Redis deployment it reached.
+2. Check the repository, prefix, database index, and Spring Session version of the instance handling the request.
+3. Determine whether the session still exists; if so, check the TTL of the right key and auxiliary keys per implementation.
+4. Check logical timeout, last-accessed time, and `maxInactiveInterval` to see if the session validly expired.
+5. Compare deltas of `expired_keys` and `evicted_keys`; inspect `maxmemory`, `maxmemory-policy`, and memory pressure.
+6. Check audit/command logs or keyspace notifications for `del`, `expired`, or `evicted` if infrastructure records them.
+7. Check Spring Session events, listener health, Redis connectivity, and OOM/ACL/TLS errors.
+8. For indexed repositories, verify whether principal indexes still reference nonexistent sessions.
+9. Handle requests according to actual authentication state; never restore access merely because an old cookie remains in the browser.
+10. Document root cause and adjust sizing, policy, operational permissions, or monitoring to prevent recurrence.
 
-## 14. Nguyên tắc vận hành an toàn
+## 14. Safe Operations Principles
 
-- Xem Redis session store là dữ liệu xác thực quan trọng, không phải cache có thể xóa tùy ý.
-- Không chạy `FLUSHDB`/`FLUSHALL` trên Redis đang chứa session production nếu không có kế hoạch tác động được phê duyệt.
-- Dùng `SessionRepository` hoặc `HttpSession.invalidate()` để kết thúc phiên theo đúng vòng đời.
-- Giám sát `expired_keys`, `evicted_keys`, `used_memory`, `maxmemory`, lỗi OOM và độ trễ repository.
-- Bảo đảm keyspace notifications được cấu hình đúng nếu ứng dụng phụ thuộc sự kiện hết hạn; nhớ rằng Pub/Sub không bền vững.
-- Chọn eviction policy theo vai trò Redis và hiểu rằng `volatile-*` vẫn có thể loại bỏ session còn hiệu lực.
-- Không dùng sự kiện expiration làm cơ chế duy nhất cho nghiệp vụ quan trọng.
-- Kiểm thử eviction, manual delete, expiration và OOM trên Redis riêng trước khi triển khai.
+- Treat a Redis session store as critical authentication data, not an expendable cache.
+- Never run `FLUSHDB`/`FLUSHALL` on Redis holding production sessions without an approved impact plan.
+- Use `SessionRepository` or `HttpSession.invalidate()` to end sessions cleanly within their lifecycle.
+- Monitor `expired_keys`, `evicted_keys`, `used_memory`, `maxmemory`, OOM errors, and repository latency.
+- Ensure keyspace notifications are properly configured if the application relies on expiration events; remember Pub/Sub is not durable.
+- Choose an eviction policy suited to Redis's role and understand that `volatile-*` can still evict valid sessions.
+- Never use expiration events as the sole mechanism for critical business logic.
+- Test eviction, manual deletion, expiration, and OOM on dedicated Redis before deployment.
 
-Xóa thủ công, eviction và expiration tự nhiên đều có thể làm session không còn đọc được, nhưng chỉ expiration mới phản ánh thời hạn TTL do repository thiết lập. Xóa thủ công là hành động bên ngoài vòng đời session; eviction là hệ quả của áp lực bộ nhớ và policy; expiration là cơ chế hết hạn bình thường của Redis. Khi ứng dụng dùng đúng API repository, theo dõi keyspace events và metrics, đồng thời sizing Redis phù hợp, việc quản lý session giữa nhiều instance sẽ dễ chẩn đoán và ít bị mất phiên ngoài dự kiến hơn.
+Manual deletion, eviction, and natural expiration can all make a session unreadable, yet only expiration reflects the TTL set by the repository. Manual deletion is an external action outside the session lifecycle; eviction is a consequence of memory pressure and policy; expiration is Redis's normal timeout mechanism. When applications use the proper repository APIs, monitor keyspace events and metrics, and size Redis appropriately, managing sessions across multiple instances becomes easier to diagnose and far less prone to unexpected session loss.

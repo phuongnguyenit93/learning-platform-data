@@ -1,52 +1,52 @@
-# Nhận diện cấu hình hoặc annotation cũ trước khi sao chép ví dụ
+# Identifying Legacy Configuration or Annotations Before Copying Examples
 
-Một đoạn code Spring Security có thể từng đúng ở thời điểm được viết nhưng không còn biên dịch hoặc không còn là cách cấu hình nên dùng trong dự án hiện tại. Khi đọc bài hướng dẫn, câu hỏi đầu tiên không phải “đoạn code này có vẻ quen không?” mà là **nó được viết cho Spring Boot, Spring Framework và Spring Security phiên bản nào, dùng JUnit thế hệ nào và chạy trên Servlet hay Reactive?**
+A Spring Security code snippet may have been valid at the time it was written, yet no longer compile or no longer represent the recommended configuration style in a current project. When reading a tutorial, the first question should not be "Does this code look familiar?" but rather **which Spring Boot, Spring Framework, and Spring Security version was it written for, which JUnit generation does it use, and does it run on Servlet or Reactive?**
 
-Bài này giúp nhận diện các dấu hiệu cũ thường gặp trong ví dụ kiểm thử xác thực và phân quyền: `WebSecurityConfigurerAdapter`, `antMatchers()`, `authorizeRequests()`, `@EnableGlobalMethodSecurity`, JUnit 4 `@RunWith`, annotation mock của Spring Boot, cách cấu hình Security DSL cũ và các giả định sai về status HTTP. Sau khi nhận diện, người học biết chuyển ví dụ sang cấu hình hiện hành và kiểm tra rằng test vẫn đi qua security chain thật.
+This lesson helps you recognize common legacy indicators in authentication and authorization test examples: `WebSecurityConfigurerAdapter`, `antMatchers()`, `authorizeRequests()`, `@EnableGlobalMethodSecurity`, JUnit 4 `@RunWith`, Spring Boot mock annotations, legacy Security DSL styles, and incorrect assumptions about HTTP statuses. After recognizing them, you will know how to migrate examples to current configurations and verify that tests still pass through the real security chain.
 
-Nội dung thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng **Servlet** và **Reactive**, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This content belongs to the **Dependencies and Versions** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive** applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and permitted or denied test cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dấu hiệu một ví dụ Spring Security được viết cho thế hệ API cũ.
-2. Phân biệt API đã bị loại bỏ, API deprecated và API vẫn hợp lệ nhưng không còn là lựa chọn ưu tiên.
-3. Chọn cấu hình thay thế theo phiên bản Spring Security và loại ứng dụng Servlet/Reactive.
-4. Chuyển các ví dụ JUnit 4 sang JUnit Jupiter khi dự án đã dùng JUnit 5.
-5. Cập nhật test khi chuyển từ `@MockBean`/`@SpyBean` sang API mới của Spring Framework.
-6. Phát hiện các giả định sai về `401`, `403`, `302`, CSRF, role/authority và JWT mock.
-7. Đánh giá một snippet cũ trước khi sao chép vào dự án.
+1. Recognize signs that a Spring Security example was written for an older API generation.
+2. Distinguish removed APIs, deprecated APIs, and APIs that remain valid yet are no longer the preferred choice.
+3. Choose replacement configurations matching the Spring Security version and Servlet/Reactive application type.
+4. Migrate JUnit 4 examples to JUnit Jupiter when the project uses JUnit 5.
+5. Update tests when migrating from `@MockBean`/`@SpyBean` to the new Spring Framework APIs.
+6. Spot false assumptions about `401`, `403`, `302`, CSRF, role/authority, and mock JWTs.
+7. Evaluate a legacy snippet before copying it into a project.
 
-## 2. Ba trạng thái cần phân biệt khi gặp API cũ
+## 2. Three Statuses to Distinguish When Encountering Older APIs
 
-Không phải API cũ nào cũng có cùng mức độ rủi ro. Trước khi thay đổi, xác định nó thuộc trạng thái nào:
+Not every older API carries the same risk. Before making changes, determine which status it falls under:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to Handle |
 |---|---|---|
-| **Removed** | API đã bị loại khỏi phiên bản đang dùng; code không thể biên dịch với dependency hiện tại | Thay bằng API được hỗ trợ trong dòng phiên bản hiện tại |
-| **Deprecated** | API vẫn có thể biên dịch nhưng nhà phát hành đã khuyến nghị chuyển đổi; có thể bị loại ở major kế tiếp | Lập kế hoạch chuyển đổi và kiểm tra migration guide |
-| **Discouraged / legacy style** | API còn hợp lệ nhưng có cách viết mới rõ ràng, an toàn hoặc dễ mở rộng hơn | Cân nhắc cập nhật theo convention hiện tại; không thay đổi máy móc nếu chưa hiểu semantics |
+| **Removed** | The API has been removed from the active version; code will not compile with current dependencies | Replace with an API supported in the active version line |
+| **Deprecated** | The API still compiles, but the vendor recommends migrating; it may be removed in the next major release | Plan migration and check the migration guide |
+| **Discouraged / legacy style** | The API remains valid, though a clearer, safer, or more extensible style exists | Consider updating to current conventions; do not change mechanically without understanding semantics |
 
-Ví dụ:
+Examples:
 
-- `WebSecurityConfigurerAdapter` đã bị loại khỏi Spring Security 6.0.
-- `@EnableGlobalMethodSecurity` là API cũ; dùng `@EnableMethodSecurity` cho cấu hình mới.
-- `@MockBean` vẫn tồn tại trong Boot 3.4/3.5 nhưng deprecated; Boot 4 đã loại bỏ.
-- `@WithMockUser` vẫn là API hợp lệ của Spring Security Test, không phải annotation lỗi thời chỉ vì xuất hiện trong bài viết cũ.
-- Cấu hình lambda DSL là cách viết được khuyến nghị; không phải mọi method chain cũ đều đã bị xóa cùng lúc.
+- `WebSecurityConfigurerAdapter` was removed in Spring Security 6.0.
+- `@EnableGlobalMethodSecurity` is a legacy API; use `@EnableMethodSecurity` for new configurations.
+- `@MockBean` still exists in Boot 3.4/3.5 but is deprecated; Boot 4 removed it.
+- `@WithMockUser` remains a valid Spring Security Test API, not an obsolete annotation simply because it appears in an older article.
+- Lambda DSL configuration is the recommended style; not every legacy method-chaining overload was removed at the same time.
 
-**Không kết luận API lỗi thời chỉ dựa vào năm xuất bản của bài viết.** Hãy tra package, artifact, Javadoc và phiên bản thực tế trong classpath.
+**Do not conclude an API is obsolete based solely on an article's publication year.** Check packages, artifacts, Javadoc, and the actual versions on the classpath.
 
-## 3. Xác định thế hệ Spring trước khi đánh giá snippet
+## 3. Identifying the Spring Generation Before Evaluating a Snippet
 
-| Nền tảng | Spring Framework thường đi kèm | Spring Security thường đi kèm | Điều cần chú ý |
+| Platform | Typical Bundled Spring Framework | Typical Bundled Spring Security | What to Watch Out For |
 |---|---|---|---|
-| Spring Boot 2.x | Framework 5.x | Security 5.x | Có nhiều ví dụ dùng adapter và matcher cũ; JUnit 4 có thể còn phổ biến |
-| Spring Boot 3.x | Framework 6.x | Security 6.x | Java 17+, cấu hình bean-based, Jakarta namespace, JUnit Jupiter thường được dùng |
-| Spring Boot 4.x | Framework 7.x | Security 7.x | Test starter tách theo module, package test Boot có thể thay đổi; API Security 7 cần tra đúng docs |
+| Spring Boot 2.x | Framework 5.x | Security 5.x | Many examples use legacy adapters and matchers; JUnit 4 may still be common |
+| Spring Boot 3.x | Framework 6.x | Security 6.x | Java 17+, bean-based configuration, Jakarta namespace, JUnit Jupiter commonly used |
+| Spring Boot 4.x | Framework 7.x | Security 7.x | Test starters split by module, Boot test packages may change; Security 7 APIs require checking matching docs |
 
-Đây là bảng nhận diện **dòng major**, không thay thế dependency tree. Một dự án có thể override version hoặc dùng Spring Framework/Security không thông qua Boot. Trước khi chuyển code, kiểm tra:
+This table identifies **major lines**, not a substitute for the dependency tree. A project may override versions or use Spring Framework/Security without Boot. Before porting code, check:
 
 **Maven**
 
@@ -63,11 +63,11 @@ Ví dụ:
 ./gradlew dependencyInsight --dependency spring-security-test --configuration testRuntimeClasspath
 ```
 
-Tập trung vào `spring-security-core`, `spring-security-web`, `spring-security-config`, `spring-security-test`, `spring-test` và các module OAuth2 nếu ứng dụng dùng JWT/OIDC. Chọn tài liệu đúng dòng phiên bản trước khi thay API.
+Focus on `spring-security-core`, `spring-security-web`, `spring-security-config`, `spring-security-test`, `spring-test`, and OAuth2 modules if the application uses JWT/OIDC. Select documentation from the matching version line before replacing APIs.
 
-## 4. Nhận diện cấu hình Servlet cũ: WebSecurityConfigurerAdapter
+## 4. Recognizing Legacy Servlet Configuration: `WebSecurityConfigurerAdapter`
 
-Một dấu hiệu rất rõ trong bài viết cũ là lớp kế thừa:
+A very clear sign in older articles is extending a base class:
 
 ```java
 @Configuration
@@ -87,11 +87,11 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
 }
 ```
 
-Cách cấu hình này từng được dùng rộng rãi, nhưng `WebSecurityConfigurerAdapter` đã deprecated từ Spring Security 5.7 và bị loại khỏi Spring Security 6.0. Khi dự án dùng Security 6.x/7.x, không thể chỉ sao chép lớp trên rồi mong compiler chấp nhận.
+This style was once widespread, but `WebSecurityConfigurerAdapter` was deprecated in Spring Security 5.7 and removed in Spring Security 6.0. When a project uses Security 6.x/7.x, you cannot simply copy the class above and expect the compiler to accept it.
 
-### 4.1. Cách viết bean-based hiện hành
+### 4.1. Current Bean-Based Style
 
-Dùng một bean `SecurityFilterChain` nhận `HttpSecurity`:
+Define a `SecurityFilterChain` bean taking `HttpSecurity`:
 
 ```java
 @Configuration
@@ -113,13 +113,13 @@ public class SecurityConfig {
 }
 ```
 
-Cần import `Customizer`, `Bean`, `Configuration`, `HttpSecurity` và `SecurityFilterChain` tương ứng. Trong ứng dụng thực tế, có thể chia nhiều `SecurityFilterChain` bằng `@Order` và `securityMatcher(...)`; nếu có nhiều chain, thứ tự và matcher của từng chain ảnh hưởng trực tiếp đến kết quả test.
+Import `Customizer`, `Bean`, `Configuration`, `HttpSecurity`, and `SecurityFilterChain` accordingly. In real applications, multiple `SecurityFilterChain` beans can be separated using `@Order` and `securityMatcher(...)`; when multiple chains exist, each chain's order and matcher directly affect test results.
 
-**Tại sao điều này quan trọng với test?** `MockMvc` cần dùng chính filter chain được Spring đăng ký. Nếu test slice không nạp bean `SecurityFilterChain`, một request đến controller có thể không phản ánh chính sách trong cấu hình production.
+**Why does this matter for tests?** `MockMvc` needs to use the filter chain registered by Spring. If a test slice does not load the `SecurityFilterChain` bean, a request reaching the controller may not reflect production configuration policies.
 
-### 4.2. Chuyển test theo cấu hình mới
+### 4.2. Adapting Tests to the New Configuration
 
-Test HTTP không cần phụ thuộc lớp adapter cũ. Nó cần Spring context chứa bean security chain và `MockMvc` được tích hợp:
+HTTP tests do not depend on the old adapter class. They need a Spring context containing the security chain bean and an integrated `MockMvc`:
 
 ```java
 @SpringBootTest
@@ -145,11 +145,11 @@ class AdminAccessTest {
 }
 ```
 
-Đây là ví dụ Boot 3.x minh họa. Với Boot 4.x, dùng test starter và import annotation theo package của dòng Boot 4; `@WithMockUser` và `MockMvc` vẫn là các API cần tra theo Spring Security Test và Spring Framework tương ứng.
+This is an illustrative Boot 3.x example. For Boot 4.x, use the test starters and annotation imports matching the Boot 4 line; `@WithMockUser` and `MockMvc` remain the APIs to consult in Spring Security Test and Spring Framework respectively.
 
-## 5. Nhận diện matcher cũ: antMatchers và mvcMatchers
+## 5. Recognizing Legacy Matchers: `antMatchers` and `mvcMatchers`
 
-Một ví dụ cũ thường có:
+An older example often contains:
 
 ```java
 http.authorizeRequests()
@@ -158,7 +158,7 @@ http.authorizeRequests()
     .anyRequest().authenticated();
 ```
 
-Các matcher builder `antMatchers()` và `mvcMatchers()` bị loại trong Spring Security 6.0 cùng quá trình chuyển đổi DSL. Cấu hình mới dùng `authorizeHttpRequests()` và `requestMatchers()`:
+The matcher builders `antMatchers()` and `mvcMatchers()` were removed in Spring Security 6.0 alongside the DSL transition. New configurations use `authorizeHttpRequests()` and `requestMatchers()`:
 
 ```java
 http.authorizeHttpRequests(authorize -> authorize
@@ -168,26 +168,26 @@ http.authorizeHttpRequests(authorize -> authorize
 );
 ```
 
-### 5.1. Không chỉ thay tên method
+### 5.1. Do Not Only Rename Methods
 
-Khi chuyển matcher, kiểm tra kỹ:
+When migrating matchers, check carefully:
 
-- **Thứ tự rule:** quy tắc cụ thể phải đứng trước quy tắc tổng quát như `anyRequest()`.
-- **Loại request matcher:** `requestMatchers(String...)` lựa chọn matcher phù hợp với classpath và môi trường; nếu cần semantics đặc biệt, khai báo một `RequestMatcher` rõ ràng.
-- **HTTP method:** nếu chỉ cho phép GET, truyền method hoặc dùng matcher tường minh để tránh vô tình cho phép POST/DELETE.
-- **Servlet path và context path:** endpoint có thể được deploy dưới servlet path khác; kiểm tra request thực tế mà test tạo.
-- **Nhiều filter chain:** `securityMatcher(...)` chọn chain trước khi authorization matcher bên trong chain được áp dụng.
+- **Rule order:** specific rules must precede general rules such as `anyRequest()`.
+- **Request matcher type:** `requestMatchers(String...)` chooses a matcher suited to the classpath and environment; if special semantics are needed, declare an explicit `RequestMatcher`.
+- **HTTP method:** if only GET is allowed, pass the HTTP method or use an explicit matcher to avoid unintentionally permitting POST/DELETE.
+- **Servlet path and context path:** endpoints may be deployed under a different servlet path; check the actual request constructed by the test.
+- **Multiple filter chains:** `securityMatcher(...)` selects the chain before authorization matchers inside that chain are evaluated.
 
-Ví dụ chỉ cho phép GET ở khu vực public:
+Example permitting only GET in a public area:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/catalog/**").permitAll()
 .requestMatchers("/api/catalog/**").authenticated()
 ```
 
-Với test, nên có ít nhất một request đúng method và một request method khác để xác nhận chính sách không bị nới lỏng ngoài ý muốn.
+In tests, include at least one request with the allowed method and one with another method to verify the policy is not accidentally loosened.
 
-### 5.2. Viết test xác nhận matcher
+### 5.2. Writing Tests to Verify Matchers
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -205,11 +205,11 @@ void catalogWriteStillRequiresAuthentication() throws Exception {
 }
 ```
 
-Status `401` ở ví dụ thứ hai giả định API dùng authentication entry point trả Unauthorized. Request gửi kèm `csrf()` để không bị CSRF filter từ chối trước khi authorization matcher được kiểm tra. Nếu ứng dụng dùng form login, anonymous request có thể bị redirect `302`; test phải khớp cấu hình thực tế. Hãy viết ca POST thiếu/sai token riêng để kiểm tra CSRF.
+Status `401` in the second example assumes the API uses an authentication entry point returning Unauthorized. The request sends `csrf()` so it is not rejected by the CSRF filter before authorization matchers are evaluated. If the application uses form login, anonymous requests may be redirected `302`; tests must match actual configuration. Write separate missing/invalid-token POST cases to test CSRF.
 
-## 6. Nhận diện authorizeRequests và chuyển sang authorizeHttpRequests
+## 6. Recognizing `authorizeRequests` and Migrating to `authorizeHttpRequests`
 
-`authorizeRequests()` là DSL cũ của Servlet authorization. Với cấu hình mới, dùng:
+`authorizeRequests()` is the legacy Servlet authorization DSL. In newer configurations, use:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -219,9 +219,9 @@ Status `401` ở ví dụ thứ hai giả định API dùng authentication entry
 )
 ```
 
-`authorizeHttpRequests` sử dụng cơ chế authorization mới của Spring Security và làm rõ việc xử lý request authorization. Khi đọc bài cũ, đừng nhầm lẫn rằng `authorizeRequests` và `authorizeHttpRequests` chỉ là hai tên tương đương không có khác biệt; hãy đọc phần migration/authorization của đúng phiên bản nếu ứng dụng có custom voter, expression handler hoặc matcher phức tạp.
+`authorizeHttpRequests` uses Spring Security's newer authorization mechanism and clarifies request authorization handling. When reading older articles, do not mistakenly assume `authorizeRequests` and `authorizeHttpRequests` are merely identical aliases with zero differences; read the migration/authorization docs of your version if the app uses custom voters, expression handlers, or complex matchers.
 
-**Reactive là DSL riêng.** Trong WebFlux, cấu hình đi qua `ServerHttpSecurity` và `SecurityWebFilterChain`; authorization thường dùng `authorizeExchange(...)`:
+**Reactive has its own DSL.** In WebFlux, configuration goes through `ServerHttpSecurity` and `SecurityWebFilterChain`; authorization normally uses `authorizeExchange(...)`:
 
 ```java
 @Bean
@@ -237,11 +237,11 @@ SecurityWebFilterChain reactiveSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Không sao chép `HttpSecurity`/`SecurityFilterChain` của Servlet sang WebFlux, và không thay `authorizeExchange` bằng `authorizeHttpRequests` theo kiểu tìm-thay toàn văn. Hai stack có abstraction và API riêng.
+Do not copy Servlet's `HttpSecurity`/`SecurityFilterChain` into WebFlux, and do not blindly search-and-replace `authorizeExchange` with `authorizeHttpRequests`. The two stacks have distinct abstractions and APIs.
 
-## 7. Nhận diện cấu hình method security cũ
+## 7. Recognizing Legacy Method Security Configuration
 
-Ví dụ cũ:
+Legacy example:
 
 ```java
 @Configuration
@@ -250,7 +250,7 @@ class MethodSecurityConfig {
 }
 ```
 
-`@EnableGlobalMethodSecurity` là cấu hình cũ; với ứng dụng mới dùng:
+`@EnableGlobalMethodSecurity` is the legacy configuration; in newer applications, use:
 
 ```java
 @Configuration
@@ -259,18 +259,18 @@ class MethodSecurityConfig {
 }
 ```
 
-Mặc định `@EnableMethodSecurity` bật pre/post annotations như `@PreAuthorize` và `@PostAuthorize`. Nếu ứng dụng dùng `@Secured` hoặc JSR-250 `@RolesAllowed`, bật rõ các tùy chọn tương ứng, ví dụ `securedEnabled = true` hoặc `jsr250Enabled = true`, thay vì giả định mọi loại method annotation đều tự bật.
+By default, `@EnableMethodSecurity` enables pre/post annotations such as `@PreAuthorize` and `@PostAuthorize`. If the application uses `@Secured` or JSR-250 `@RolesAllowed`, explicitly enable the corresponding options, such as `securedEnabled = true` or `jsr250Enabled = true`, rather than assuming every kind of method annotation is enabled automatically.
 
-### 7.1. Test method security không được gọi đối tượng tự tạo
+### 7.1. Method Security Tests Must Not Call Manually Instantiated Objects
 
-Đây là test không đáng tin nếu mục tiêu là kiểm tra `@PreAuthorize`:
+This test is unreliable if the goal is to verify `@PreAuthorize`:
 
 ```java
 ReportService service = new ReportService(repository);
 service.readSensitiveReport();
 ```
 
-Đối tượng tạo bằng `new` không đi qua Spring AOP proxy. Test cần inject bean do Spring quản lý:
+An object created with `new` does not go through the Spring AOP proxy. Tests must inject a Spring-managed bean:
 
 ```java
 @SpringJUnitConfig(MethodSecurityTest.Config.class)
@@ -294,11 +294,11 @@ class MethodSecurityTest {
 }
 ```
 
-Cấu hình test phải bật `@EnableMethodSecurity`, đăng ký `ReportService` như Spring bean và cung cấp collaborator cần thiết. Có thể mock repository bằng `@MockitoBean` nếu phiên bản hỗ trợ, nhưng giữ service đang được bảo vệ là bean thật.
+The test configuration must enable `@EnableMethodSecurity`, register `ReportService` as a Spring bean, and supply needed collaborators. You can mock the repository with `@MockitoBean` if supported by your version, while keeping the protected service as a real bean.
 
-## 8. Nhận diện JUnit 4 trong ví dụ kiểm thử cũ
+## 8. Recognizing JUnit 4 in Older Test Examples
 
-Một ví dụ cũ thường dùng:
+An older example often uses:
 
 ```java
 @RunWith(SpringRunner.class)
@@ -312,7 +312,7 @@ public class SecurityTests {
 }
 ```
 
-Đây là JUnit 4: `@RunWith`, `@Before`, `org.junit.Test`. Nếu dự án dùng JUnit Jupiter, chuyển sang:
+This is JUnit 4: `@RunWith`, `@Before`, `org.junit.Test`. If the project uses JUnit Jupiter, migrate to:
 
 ```java
 @ExtendWith(SpringExtension.class)
@@ -326,32 +326,32 @@ class SecurityTests {
 }
 ```
 
-Import tương ứng từ `org.junit.jupiter.api.*` và `org.junit.jupiter.api.extension.ExtendWith`. Trong test Spring Boot dùng `@SpringBootTest`, `@WebMvcTest` hoặc `@WebFluxTest`, SpringExtension thường đã được tích hợp; không cần thêm `@ExtendWith(SpringExtension.class)` chỉ để autowire hoạt động.
+Import from `org.junit.jupiter.api.*` and `org.junit.jupiter.api.extension.ExtendWith`. In Spring Boot tests using `@SpringBootTest`, `@WebMvcTest`, or `@WebFluxTest`, `SpringExtension` is already integrated; you do not need to add `@ExtendWith(SpringExtension.class)` just to make autowiring work.
 
-Không chuyển mọi test JUnit 4 một cách máy móc: nếu dự án vẫn chủ động dùng Vintage Engine để chạy test cũ, `@RunWith(SpringRunner.class)` có thể còn hợp lệ. Cần thống nhất framework chạy test trong module và tránh import nhầm hai annotation `@Test` từ hai thế hệ.
+Do not mechanically convert every JUnit 4 test: if the project intentionally uses the Vintage Engine to run legacy tests, `@RunWith(SpringRunner.class)` may still be valid. Standardize the test framework within a module and avoid accidentally importing `@Test` from both generations.
 
-## 9. Nhận diện annotation mock đã cũ
+## 9. Recognizing Legacy Mock Annotations
 
-Trong ví dụ Boot cũ, có thể gặp:
+In older Boot examples, you may encounter:
 
 ```java
 @MockBean
 ReportService reportService;
 ```
 
-Mốc chuyển đổi:
+Transition milestones:
 
-| Nền tảng | API phù hợp |
+| Platform | Appropriate API |
 |---|---|
-| Boot 3.0–3.3 / Framework 6.0–6.1 | `@MockBean`, `@SpyBean` của Boot hoặc Mockito thủ công |
-| Boot 3.4–3.5 / Framework 6.2 | Ưu tiên `@MockitoBean`, `@MockitoSpyBean`; API Boot cũ deprecated |
-| Boot 4.x / Framework 7.x | Dùng annotation Framework mới; annotation Boot cũ đã bị loại |
+| Boot 3.0–3.3 / Framework 6.0–6.1 | Boot's `@MockBean`, `@SpyBean` or manual Mockito |
+| Boot 3.4–3.5 / Framework 6.2 | Prefer `@MockitoBean`, `@MockitoSpyBean`; legacy Boot API deprecated |
+| Boot 4.x / Framework 7.x | Use the new Framework annotations; legacy Boot annotations removed |
 
-Annotation mới nằm trong `org.springframework.test.context.bean.override.mockito`. Chúng thuộc `spring-test`, không thuộc `spring-security-test`. Nếu dùng `@MockitoBean` để mock service có `@PreAuthorize`, test có thể bỏ qua method implementation và proxy; hãy mock repository/client thay vì mock service cần kiểm chứng.
+The new annotations live in `org.springframework.test.context.bean.override.mockito`. They belong to `spring-test`, not `spring-security-test`. If using `@MockitoBean` to mock a `@PreAuthorize`-annotated service, the test may bypass both method implementation and proxy; mock repositories/clients instead of mocking the service under verification.
 
-## 10. Nhận diện cách viết Security DSL cũ và lambda DSL
+## 10. Recognizing Legacy Security DSL vs. Lambda DSL
 
-Một số bài hướng dẫn viết chuỗi method cũ:
+Some tutorials write old method-chaining styles:
 
 ```java
 http
@@ -362,7 +362,7 @@ http
     .httpBasic();
 ```
 
-Trong các dòng Security mới, cách viết lambda DSL rõ ràng hơn và tránh phụ thuộc vào chuỗi `and()`:
+In newer Security lines, lambda DSL is clearer and avoids relying on `.and()` chaining:
 
 ```java
 http
@@ -373,60 +373,60 @@ http
     .httpBasic(Customizer.withDefaults());
 ```
 
-Các phương thức cấu hình không tham số như `csrf()`, `headers()`, `httpBasic()` đã được đánh dấu deprecated trong quá trình chuyển sang lambda DSL ở Security 6.1; các overload lambda là lựa chọn nên dùng cho code mới. Khi nâng lên Security 7, kiểm tra migration guide vì các overload cũ có thể đã bị loại bỏ.
+No-argument configuration methods such as `csrf()`, `headers()`, and `httpBasic()` were deprecated during the transition to lambda DSL in Security 6.1; lambda overloads are the preferred choice for new code. When upgrading to Security 7, check the migration guide because the legacy overloads may have been removed.
 
-Không tắt CSRF chỉ để làm test POST xanh. Chỉ vô hiệu hóa khi mô hình bảo mật của ứng dụng cho phép và có lý do rõ ràng. Với ứng dụng dùng cookie/session, CSRF thường là một lớp bảo vệ quan trọng; test nên xác minh token hợp lệ và token thiếu/sai.
+Do not disable CSRF solely to make POST tests pass. Disable it only when the application's security model permits and for a clear reason. For applications using cookies/sessions, CSRF is usually a critical protection layer; tests should verify both valid tokens and missing/invalid tokens.
 
-## 11. Nhận diện ví dụ test HTTP có giả định sai
+## 11. Recognizing HTTP Test Examples with False Assumptions
 
-Một đoạn test có thể dùng API còn hợp lệ nhưng expectation không đúng với ứng dụng. Trước khi sao chép, kiểm tra các giả định sau:
+A test snippet may use valid APIs yet hold expectations that do not match your application. Before copying, verify these assumptions:
 
-| Cách nói trong bài cũ | Điều cần xác minh |
+| Claim in Older Article | What to Verify |
 |---|---|
-| “Anonymous luôn trả `401`” | Form login có thể redirect `302`; entry point của API quyết định response |
-| “Đã đăng nhập nhưng sai role luôn là `403`” | Thường đúng với authorization, nhưng CSRF/filter khác có thể từ chối trước |
-| “Có role là POST thành công” | CSRF có thể đang bật; request cần token |
-| “`@WithMockUser` kiểm tra login” | Annotation chỉ thiết lập authentication giả lập, không gọi login endpoint/password provider |
-| “`jwt()` chứng minh token hợp lệ” | Helper giả lập authentication; không xác minh chữ ký/JWK/issuer/audience |
-| “`MockMvc` tự động có mọi filter” | Chỉ khi setup/context tích hợp đúng filter chain |
-| “`WebTestClient` luôn chạy WebFlux” | Có thể dùng với MVC hoặc server HTTP; phải xác định stack ứng dụng |
-| “Test slice nạp toàn bộ Security config” | `@WebMvcTest`/`@WebFluxTest` giới hạn context; có thể cần `@Import` |
-| “Mock service là đủ để test `@PreAuthorize`” | Mock thay logic thật; phải test service bean/proxy riêng |
+| "Anonymous always returns `401`" | Form login may redirect `302`; the API's entry point determines the response |
+| "Logged in with wrong role is always `403`" | Usually true for authorization, though CSRF/another filter may reject earlier |
+| "Having the role means POST succeeds" | CSRF may be enabled; the request needs a token |
+| "`@WithMockUser` tests login" | The annotation only sets a mocked authentication; it does not call login endpoints/password providers |
+| "`jwt()` proves the token is valid" | The helper mocks authentication; it does not verify signatures/JWK/issuer/audience |
+| "`MockMvc` automatically has every filter" | Only when setup/context integrates the proper filter chain |
+| "`WebTestClient` always runs WebFlux" | Can be used with MVC or HTTP servers; verify the application stack |
+| "Test slices load all Security config" | `@WebMvcTest`/`@WebFluxTest` restrict the context; `@Import` may be needed |
+| "Mocking the service is enough to test `@PreAuthorize`" | Mocks replace real logic; the real service bean/proxy must be tested separately |
 
-### 11.1. Phân biệt 401, 403 và 302
+### 11.1. Distinguishing `401`, `403`, and `302`
 
-- **401 Unauthorized:** request chưa có authentication hợp lệ theo entry point của ứng dụng.
-- **403 Forbidden:** authentication đã được xác lập nhưng thiếu quyền, hoặc một filter khác (ví dụ CSRF) từ chối request.
-- **302 Found:** ứng dụng có thể chuyển anonymous user sang trang login trong form-login flow.
+- **401 Unauthorized:** the request lacks valid authentication per the application's entry point.
+- **403 Forbidden:** authentication is established but permissions are insufficient, or another filter (such as CSRF) rejected the request.
+- **302 Found:** the application may redirect anonymous users to a login page in a form-login flow.
 
-Khi viết test, hãy ghi rõ cấu hình authentication entry point. Nếu muốn API trả 401, cấu hình API theo Basic/Bearer hoặc entry point phù hợp; không thay assertion từ 302 sang 401 mà không đổi cấu hình.
+When writing tests, document the authentication entry point configuration clearly. If an API should return 401, configure it with Basic/Bearer or an appropriate entry point; do not change assertions from 302 to 401 without changing the configuration.
 
-### 11.2. Role và authority không giống chuỗi
+### 11.2. Roles and Authorities Are Not Identical Strings
 
-`@WithMockUser(roles = "ADMIN")` tạo authority `ROLE_ADMIN`. Nó phù hợp với `hasRole("ADMIN")`. Nếu rule dùng `hasAuthority("ADMIN")`, cần:
+`@WithMockUser(roles = "ADMIN")` creates the `ROLE_ADMIN` authority. It matches `hasRole("ADMIN")`. If the rule uses `hasAuthority("ADMIN")`, you need:
 
 ```java
 @WithMockUser(authorities = "ADMIN")
 ```
 
-Với OAuth2 scope, authority thường có dạng `SCOPE_reports.read`. Test phải cung cấp đúng authority mà converter và authorization rule đang sử dụng.
+With OAuth2 scopes, authorities usually take the form `SCOPE_reports.read`. Tests must supply the exact authority used by the converter and authorization rule.
 
-## 12. Nhận diện nhầm Servlet và Reactive
+## 12. Recognizing Servlet vs. Reactive Mix-Ups
 
-| Thành phần | Servlet / MVC | Reactive / WebFlux |
+| Component | Servlet / MVC | Reactive / WebFlux |
 |---|---|---|
-| Cấu hình chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
+| Chain configuration | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Builder | `HttpSecurity` | `ServerHttpSecurity` |
-| Request client test | `MockMvc` | `WebTestClient` |
+| HTTP test client | `MockMvc` | `WebTestClient` |
 | Authorization DSL | `authorizeHttpRequests` | `authorizeExchange` |
 | Request matcher | `requestMatchers` | `pathMatchers` |
-| Security context | Thường gắn với `SecurityContextHolder` | Truyền qua Reactor Context |
-| Mock user mỗi request | `.with(user("lan"))` | `.mutateWith(mockUser("lan"))` |
+| Security context | Usually tied to `SecurityContextHolder` | Propagated via Reactor Context |
+| Mock user per request | `.with(user("lan"))` | `.mutateWith(mockUser("lan"))` |
 | Mock JWT | `.with(jwt())` | `.mutateWith(mockJwt())` |
 
-Không đổi tên API theo tìm-thay. Nếu bài cũ viết Servlet mà dự án dùng WebFlux, phải chuyển cả **security chain**, **builder**, **matcher**, **test client** và **security context model**.
+Do not rename APIs with find-and-replace. If an old article uses Servlet while your project uses WebFlux, convert the **security chain**, **builder**, **matcher**, **test client**, and **security context model** together.
 
-Ví dụ Reactive hiện hành:
+Current Reactive example:
 
 ```java
 @Bean
@@ -441,7 +441,7 @@ SecurityWebFilterChain apiSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Test Reactive:
+Reactive test:
 
 ```java
 client.mutateWith(mockUser("lan").roles("USER"))
@@ -450,98 +450,98 @@ client.mutateWith(mockUser("lan").roles("USER"))
       .expectStatus().isForbidden();
 ```
 
-Đảm bảo `WebTestClient` đã được gắn với Reactive Security, chẳng hạn dùng `apply(springSecurity())` khi tự dựng client từ context.
+Ensure `WebTestClient` is bound to Reactive Security, such as via `apply(springSecurity())` when constructing the client from context.
 
-## 13. Nhận diện package và namespace đã thay đổi
+## 13. Recognizing Changed Packages and Namespaces
 
-Khi chuyển Spring Boot 2.x lên 3.x, Spring Framework 6 và Jakarta EE 9 chuyển namespace từ `javax.*` sang `jakarta.*` đối với Servlet API và nhiều Jakarta API liên quan.
+When migrating Spring Boot 2.x to 3.x, Spring Framework 6 and Jakarta EE 9 moved namespaces from `javax.*` to `jakarta.*` for the Servlet API and many related Jakarta APIs.
 
-Ví dụ cũ:
+Legacy example:
 
 ```java
 import javax.servlet.Filter;
 import javax.servlet.http.HttpServletRequest;
 ```
 
-Với ứng dụng Servlet dùng thế hệ Jakarta hiện tại:
+In a Servlet application on the current Jakarta generation:
 
 ```java
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 ```
 
-Không thay mọi package `javax.*` một cách tự động: một số package Java SE như `javax.crypto`, `javax.net` vẫn thuộc JDK. Chỉ chuyển những API đã chuyển sang Jakarta namespace, và kiểm tra phiên bản Servlet container cùng dependency tương ứng.
+Do not replace every `javax.*` package automatically: some Java SE packages such as `javax.crypto` and `javax.net` still belong to the JDK. Migrate only APIs that moved to the Jakarta namespace, and check Servlet container and dependency versions.
 
-Tương tự, package của annotation test Boot có thể thay đổi khi Boot 4 tách test starter theo module. Ví dụ Boot 3 dùng package `org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest`; Boot 4 dùng package theo module `org.springframework.boot.webflux.test.autoconfigure.WebFluxTest`. Kiểm tra Javadoc đúng version trước khi thay import.
+Similarly, packages for Boot test annotations can change when Boot 4 splits test starters by module. For example, Boot 3 uses `org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest`; Boot 4 uses the module-scoped package `org.springframework.boot.webflux.test.autoconfigure.WebFluxTest`. Check version-matched Javadoc before changing imports.
 
-## 14. Quy trình đánh giá một snippet cũ trước khi sao chép
+## 14. Process for Evaluating a Legacy Snippet Before Copying
 
-Dùng checklist này để đánh giá code tìm được trong blog, Stack Overflow, repository cũ hoặc tài liệu nội bộ:
+Use this checklist to evaluate code found in blogs, Stack Overflow, old repositories, or internal docs:
 
-1. **Ghi nguồn và version:** snippet thuộc Boot/Security/Framework/JUnit phiên bản nào? Có ghi version không?
-2. **Xác định web stack:** Servlet/MVC hay WebFlux/Reactive? Tìm `SecurityFilterChain` hay `SecurityWebFilterChain`.
-3. **Rà API removed:** có `WebSecurityConfigurerAdapter`, `antMatchers`, `mvcMatchers` hoặc package `javax.servlet` trong project Jakarta không?
-4. **Rà API deprecated:** có `@EnableGlobalMethodSecurity`, `@MockBean`, `@SpyBean` hoặc no-arg DSL method không?
-5. **Kiểm tra JUnit:** `org.junit.Test`/JUnit 4 hay `org.junit.jupiter.api.Test`/Jupiter? Build đang bật engine nào?
-6. **Kiểm tra dependency:** `spring-security-test`, `spring-test`, JUnit và test starter có đúng dòng tương thích không?
-7. **Kiểm tra security chain:** MockMvc/WebTestClient có thực sự đi qua filter chain đang cần thử?
-8. **Kiểm tra policy:** rule matcher có đúng path/method/order? role/authority có đúng tiền tố?
-9. **Kiểm tra HTTP expectation:** anonymous là 401 hay 302? CSRF có làm POST bị 403 trước authorization không?
-10. **Kiểm tra giới hạn mock:** `@WithMockUser`, `jwt()`, `mockJwt()` đang giả lập trạng thái nào và bỏ qua bước xác thực nào?
+1. **Note source and version:** which Boot/Security/Framework/JUnit version does the snippet target? Is a version stated?
+2. **Identify web stack:** Servlet/MVC or WebFlux/Reactive? Look for `SecurityFilterChain` vs. `SecurityWebFilterChain`.
+3. **Scan for removed APIs:** are there `WebSecurityConfigurerAdapter`, `antMatchers`, `mvcMatchers`, or `javax.servlet` packages in a Jakarta project?
+4. **Scan for deprecated APIs:** are there `@EnableGlobalMethodSecurity`, `@MockBean`, `@SpyBean`, or no-arg DSL methods?
+5. **Check JUnit:** `org.junit.Test`/JUnit 4 or `org.junit.jupiter.api.Test`/Jupiter? Which engine is enabled in the build?
+6. **Check dependencies:** are `spring-security-test`, `spring-test`, JUnit, and test starters on compatible lines?
+7. **Check the security chain:** does `MockMvc`/`WebTestClient` actually traverse the filter chain under test?
+8. **Check policy:** do rule matchers have the right path/method/order? Do roles/authorities have the right prefixes?
+9. **Check HTTP expectations:** should anonymous return 401 or 302? Could CSRF cause POST to return 403 before authorization?
+10. **Check mock boundaries:** what state do `@WithMockUser`, `jwt()`, and `mockJwt()` simulate, and which verification steps do they skip?
 
-Nếu không xác định được version của bài viết, hãy dùng nó như **ý tưởng**, rồi dựng lại ví dụ theo Reference/Javadoc chính thức của dependency hiện có.
+If the article's version cannot be determined, treat it as **inspiration**, then rebuild the example using the official Reference/Javadoc for your current dependencies.
 
-## 15. Bảng chuyển đổi nhanh
+## 15. Quick Conversion Table
 
-| Ví dụ cũ | Cách tiếp cận hiện hành | Lưu ý |
+| Legacy Example | Current Approach | Notes |
 |---|---|---|
-| `extends WebSecurityConfigurerAdapter` | Bean `SecurityFilterChain` | Servlet; cấu hình nhiều chain phải xét thứ tự |
+| `extends WebSecurityConfigurerAdapter` | `SecurityFilterChain` bean | Servlet; multiple chains require ordering |
 | `authorizeRequests()` | `authorizeHttpRequests(...)` | Servlet authorization |
-| `antMatchers()` / `mvcMatchers()` | `requestMatchers()` hoặc matcher tường minh | Kiểm tra method, path, servlet path |
-| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Bật riêng secured/JSR-250 khi cần |
-| `@RunWith(SpringRunner.class)` | `@ExtendWith(SpringExtension.class)` hoặc annotation Boot | Chỉ khi dùng JUnit Jupiter |
-| `@MockBean` / `@SpyBean` | `@MockitoBean` / `@MockitoSpyBean` | Framework 6.2+; Boot 3.4 deprecated API cũ, Boot 4 loại bỏ |
-| `.csrf().disable()` | `.csrf(csrf -> csrf.disable())` | Chỉ tắt nếu chính sách ứng dụng yêu cầu |
-| `.and()` trong DSL | Lambda DSL | Viết rõ từng configurer |
-| `javax.servlet.*` | `jakarta.servlet.*` | Khi chuyển sang nền tảng Jakarta |
-| `SecurityFilterChain` trong WebFlux | `SecurityWebFilterChain` | Không dùng Servlet config cho Reactive |
-| `MockMvc` cho Reactive | `WebTestClient` | Dùng test client đúng stack |
+| `antMatchers()` / `mvcMatchers()` | `requestMatchers()` or explicit matcher | Check HTTP method, path, servlet path |
+| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Enable secured/JSR-250 explicitly when needed |
+| `@RunWith(SpringRunner.class)` | `@ExtendWith(SpringExtension.class)` or Boot annotations | Only when using JUnit Jupiter |
+| `@MockBean` / `@SpyBean` | `@MockitoBean` / `@MockitoSpyBean` | Framework 6.2+; Boot 3.4 deprecated old API, Boot 4 removed it |
+| `.csrf().disable()` | `.csrf(csrf -> csrf.disable())` | Disable only if application policy requires it |
+| `.and()` in DSL | Lambda DSL | Write each configurer explicitly |
+| `javax.servlet.*` | `jakarta.servlet.*` | When moving to Jakarta platform |
+| `SecurityFilterChain` in WebFlux | `SecurityWebFilterChain` | Do not use Servlet config for Reactive |
+| `MockMvc` for Reactive | `WebTestClient` | Use the test client matching the stack |
 
-Bảng là định hướng chuyển đổi, không phải script tự động. Đọc migration guide khi snippet sử dụng custom matcher, authentication provider, session management hoặc nhiều filter chain.
+This table is a migration guide, not an automated script. Read the migration guide whenever a snippet uses custom matchers, authentication providers, session management, or multiple filter chains.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một dự án cũ có cấu hình:
+An older project has this configuration:
 
 - `WebSecurityConfigurerAdapter`.
-- `authorizeRequests()` và `antMatchers()`.
+- `authorizeRequests()` and `antMatchers()`.
 - `@EnableGlobalMethodSecurity(prePostEnabled = true)`.
 - JUnit 4 `@RunWith(SpringRunner.class)`.
-- `@MockBean` trên service có `@PreAuthorize`.
-- Test anonymous mặc định mong `401`, và test POST không gửi CSRF.
+- `@MockBean` on a service carrying `@PreAuthorize`.
+- Anonymous test expecting `401` by default, and a POST test sending no CSRF.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định phiên bản Boot/Framework/Security/JUnit thực tế trong dependency tree.
-2. Chuyển cấu hình Servlet sang `SecurityFilterChain`, `authorizeHttpRequests` và `requestMatchers`.
-3. Chuyển method security sang `@EnableMethodSecurity`, bật đúng tùy chọn cho annotation mà service đang sử dụng.
-4. Chuyển test sang Jupiter nếu dự án đã dùng JUnit 5; loại bỏ `@RunWith` và `@Before` cũ.
-5. Chuyển mock service thành mock repository/client nếu mục tiêu là kiểm tra `@PreAuthorize` trên service thật.
-6. Cấu hình entry point phù hợp hoặc sửa expectation 401/302 theo flow thực tế.
-7. Thêm CSRF token cho ca POST thành công và ca thiếu token để xác nhận bảo vệ.
-8. Viết một test denied và một test allowed qua MockMvc; nếu dự án WebFlux, chuyển toàn bộ sang Reactive chain và WebTestClient.
+1. Identify the actual Boot/Framework/Security/JUnit versions in the dependency tree.
+2. Convert the Servlet config to `SecurityFilterChain`, `authorizeHttpRequests`, and `requestMatchers`.
+3. Convert method security to `@EnableMethodSecurity`, enabling the right option for the annotations the service uses.
+4. Migrate tests to Jupiter if the project uses JUnit 5; remove legacy `@RunWith` and `@Before`.
+5. Change the service mock into a repository/client mock if the goal is to test `@PreAuthorize` on the real service.
+6. Configure an appropriate entry point or adjust the `401`/`302` expectation to match the real flow.
+7. Add a CSRF token for the succeeding POST case and a missing-token case to verify protection.
+8. Write one denied test and one allowed test through `MockMvc`; if the project is WebFlux, convert everything to the Reactive chain and `WebTestClient`.
 
-**Tiêu chí hoàn thành:** code mới biên dịch trên đúng version, test đi qua security chain, có ca được phép/bị từ chối và không còn giả định sai về login, role, CSRF hoặc JWT.
+**Completion criteria:** the updated code compiles on the exact version, tests traverse the security chain, both allowed and denied cases exist, and no false assumptions remain regarding login, roles, CSRF, or JWTs.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Spring Security — Configuration Migrations](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): cấu hình Java và bean-based Security.
-- [Spring Security — Lambda DSL](https://docs.spring.io/spring-security/reference/migration-7/configuration.html): cách viết lambda DSL và các thay đổi khi lên Security 7.
-- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` và request matcher.
+- [Spring Security — Configuration Migrations](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): Java and bean-based Security configuration.
+- [Spring Security — Lambda DSL](https://docs.spring.io/spring-security/reference/migration-7/configuration.html): writing lambda DSL and changes in Security 7.
+- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `authorizeHttpRequests` and request matchers.
 - [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, `@Secured`.
-- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) và [Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): các API test theo stack.
-- [Spring Boot 3.4 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes): deprecation của `@MockBean`/`@SpyBean`.
-- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): thay đổi package và test starter.
-- [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html): TestContext, JUnit Jupiter, MockMvc và WebTestClient.
+- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) and [Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): stack-specific test APIs.
+- [Spring Boot 3.4 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes): deprecation of `@MockBean`/`@SpyBean`.
+- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): package and test starter changes.
+- [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html): TestContext, JUnit Jupiter, MockMvc, and WebTestClient.
 
-> **Nguyên tắc áp dụng:** không sao chép một snippet chỉ vì nó từng chạy được. Hãy xác định version, web stack, API status và mục tiêu kiểm thử; sau đó cập nhật cấu hình và giữ lại bằng chứng rằng request thực sự đi qua lớp bảo vệ đang cần kiểm tra.
+> **Guiding rule:** never copy a snippet simply because it used to work. Determine the version, web stack, API status, and testing goal; then update the configuration and verify that requests genuinely traverse the protection layer under test.

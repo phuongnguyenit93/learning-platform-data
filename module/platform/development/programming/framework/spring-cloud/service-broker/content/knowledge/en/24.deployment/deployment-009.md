@@ -1,90 +1,90 @@
-# Nâng cấp cuốn chiếu và tương thích schema dữ liệu
+# Rolling Upgrades and Data Schema Compatibility
 
-## 1. Vì sao service broker cần nâng cấp cuốn chiếu an toàn?
+## 1. Why Does a Service Broker Need Safe Rolling Upgrades?
 
-Service broker thường chạy nhiều replica để duy trì khả năng phục vụ khi một Pod hoặc một node gặp sự cố. Trong lúc nâng cấp, phiên bản cũ và phiên bản mới có thể cùng tồn tại trong một khoảng thời gian. Kubernetes lần lượt tạo Pod mới, chờ Pod sẵn sàng rồi mới thu hẹp số Pod cũ. Đây là cách triển khai cuốn chiếu (*rolling upgrade*).
+A service broker typically runs multiple replicas to remain available when a Pod or node fails. During an upgrade, old and new versions may coexist for a period of time. Kubernetes creates new Pods incrementally, waits for them to become ready, and only then scales down old Pods. This is a *rolling upgrade*.
 
-Vấn đề khó nhất không chỉ là giữ HTTP endpoint hoạt động. Các replica cùng truy cập database broker, operation store, message queue, secret references và provider resource mapping. Nếu phiên bản mới thay đổi schema theo cách phiên bản cũ không hiểu, hai phiên bản có thể ghi đè dữ liệu hoặc xử lý cùng một operation không nhất quán.
+The hardest problem is not just keeping HTTP endpoints alive. Replicas share access to the broker database, operation store, message queue, secret references, and provider resource mappings. If the new version changes the schema in a way the old version does not understand, the two versions can overwrite data or process the same operation inconsistently.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, cần duy trì tương thích giữa:
+With the `SPRING_CLOUD_SERVICE_BROKER` module, compatibility must be maintained across:
 
-- Các phiên bản ứng dụng Spring Cloud Service Broker đang chạy đồng thời.
-- Schema database mà các phiên bản đó cùng đọc và ghi.
-- Operation và worker message được tạo bởi phiên bản trước nhưng xử lý bởi phiên bản mới.
-- OSB API request/response mà Cloud Foundry, Kubernetes integration hoặc platform client đang sử dụng.
-- Catalog, service ID, plan ID, binding và service instance đã tồn tại trước lần nâng cấp.
+- Concurrent versions of the Spring Cloud Service Broker application.
+- The database schema that those versions concurrently read and write.
+- Operations and worker messages created by the previous version but processed by the new version.
+- OSB API requests/responses used by Cloud Foundry, Kubernetes integrations, or platform clients.
+- Catalogs, service IDs, plan IDs, bindings, and service instances existing before the upgrade.
 
-Mục tiêu là phiên bản mới có thể bắt đầu phục vụ mà không làm phiên bản cũ hỏng trong thời gian chuyển tiếp. Thay đổi schema phá hủy hoặc thay đổi contract chỉ được thực hiện sau khi mọi thành phần cũ không còn phụ thuộc vào cấu trúc trước đó.
+The goal is for the new version to begin serving without breaking the old version during the transition window. Breaking schema or contract changes are performed only after no old components depend on the previous structure.
 
-## 2. Các lớp tương thích cần bảo đảm
+## 2. Compatibility Layers to Guarantee
 
-Nâng cấp broker có nhiều lớp tương thích, không chỉ database schema.
+Broker upgrades involve multiple compatibility layers, not just the database schema.
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 |---|---|
-| HTTP/OSB API | Phiên bản mới có tiếp tục hỗ trợ route, header, status code và response mà platform đang dùng không? |
-| Catalog | Service ID, plan ID và capability đã công bố có còn ổn định không? |
-| Database schema | Phiên bản cũ có đọc/ghi được schema sau migration không? Phiên bản mới có đọc được dữ liệu cũ không? |
-| Operation record | Worker phiên bản mới có xử lý operation được tạo bởi phiên bản cũ không? |
-| Queue/event payload | Consumer mới có đọc message cũ và consumer cũ có thể gặp message mới không? |
-| Provider mapping | Resource ID, credential reference và state cũ có được giữ nguyên không? |
-| Configuration/secret | Pod cũ và mới có thể dùng cấu hình/credential trong giai đoạn chuyển tiếp không? |
+| HTTP/OSB API | Does the new version keep supporting the routes, headers, status codes, and responses the platform expects? |
+| Catalog | Do published service IDs, plan IDs, and capabilities remain stable? |
+| Database schema | Can the old version read/write the schema after migration? Can the new version read legacy data? |
+| Operation records | Can new workers process operations created by the old version? |
+| Queue/event payloads | Can new consumers read old messages, and might old consumers encounter new messages? |
+| Provider mappings | Are existing resource IDs, credential references, and state preserved? |
+| Configuration/secrets | Can old and new Pods use configuration/credentials during the transition? |
 
-Một rolling deployment chỉ an toàn khi tất cả lớp cần dùng chung đều tương thích trong khoảng thời gian các phiên bản cùng chạy. Ví dụ, API response vẫn tương thích nhưng worker mới không đọc được operation payload cũ thì provisioning đang chạy có thể bị kẹt sau nâng cấp.
+A rolling deployment is safe only when every shared layer stays compatible while versions coexist. For instance, if API responses stay compatible yet new workers cannot parse legacy operation payloads, active provisioning operations can get stuck after an upgrade.
 
-## 3. Mô hình Expand–Migrate–Contract
+## 3. The Expand–Migrate–Contract Pattern
 
-Mẫu phổ biến để thay đổi database mà không làm gián đoạn ứng dụng là **Expand–Migrate–Contract**. Thay vì đổi schema và code trong một lần, chia thay đổi thành các giai đoạn tương thích.
+A standard pattern for changing a database without disrupting the application is **Expand–Migrate–Contract**. Instead of changing schema and code in a single step, split the change into compatible stages.
 
-1. **Expand:** thêm cấu trúc mới theo cách không phá vỡ code hiện tại, ví dụ thêm cột nullable hoặc bảng mới.
-2. **Migrate:** triển khai code có thể đọc cả dữ liệu cũ và mới, dual-write nếu cần, rồi backfill dữ liệu lịch sử.
-3. **Switch:** chuyển luồng đọc sang cấu trúc mới sau khi dữ liệu đã được xác minh.
-4. **Contract:** chỉ sau khi không còn phiên bản cũ hoặc consumer cũ, mới xóa cột/bảng/format không còn dùng.
+1. **Expand:** add new structures without breaking existing code, such as adding nullable columns or new tables.
+2. **Migrate:** deploy code capable of reading both old and new data, dual-writing if needed, and backfilling historical data.
+3. **Switch:** shift the read path to the new structure once data is verified.
+4. **Contract:** drop unused columns/tables/formats only after no old versions or old consumers remain.
 
 ```mermaid
 flowchart LR
-    A[Release A: schema cũ]
-    B[Expand: thêm schema mới]
-    C[Release B: đọc cũ + mới, ghi tương thích]
-    D[Backfill và xác minh]
-    E[Switch: đọc schema mới]
-    F[Release C: bỏ phụ thuộc schema cũ]
-    G[Contract: xóa schema cũ]
+    A[Release A: old schema]
+    B[Expand: add new schema]
+    C[Release B: read old + new, write compatibly]
+    D[Backfill and verify]
+    E[Switch: read new schema]
+    F[Release C: remove old schema dependency]
+    G[Contract: drop old schema]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Ví dụ đổi cột `provider_id` thành `provider_resource_id`:
+Example renaming the `provider_id` column to `provider_resource_id`:
 
-- Release đầu thêm `provider_resource_id`, vẫn giữ `provider_id`.
-- Code mới đọc `provider_resource_id` nếu có, nếu chưa có thì fallback sang `provider_id`.
-- Trong giai đoạn chuyển tiếp, ghi đồng thời cả hai cột hoặc có cơ chế đồng bộ nhất quán.
-- Backfill `provider_resource_id` từ `provider_id` theo batch.
-- Xác minh không còn row hợp lệ nào thiếu cột mới.
-- Chuyển mọi code sang cột mới.
-- Sau khi mọi replica, worker và công cụ vận hành cũ đã được loại bỏ, release sau mới xóa `provider_id`.
+- The first release adds `provider_resource_id` while keeping `provider_id`.
+- New code reads `provider_resource_id` if present, falling back to `provider_id` if not.
+- During the transition, write both columns or use a consistent synchronization mechanism.
+- Backfill `provider_resource_id` from `provider_id` in batches.
+- Verify no valid rows are missing the new column.
+- Switch all code to the new column.
+- After all old replicas, workers, and operational tools are gone, a subsequent release drops `provider_id`.
 
-Không rename/drop cột trong cùng release mà code cũ vẫn đang chạy. Rename trực tiếp thường làm câu SQL của phiên bản cũ thất bại ngay khi migration hoàn tất.
+Never rename or drop columns in the same release while old code is still running. Direct renames usually cause the old version's SQL statements to fail immediately once the migration completes.
 
-## 4. Ví dụ migration database an toàn
+## 4. Example of a Safe Database Migration
 
-Giả sử bảng `service_instance` đang lưu provider resource ID trong cột `provider_id`. Phiên bản mới muốn đổi sang tên `provider_resource_id` để rõ nghĩa hơn.
+Suppose the `service_instance` table currently stores the provider resource ID in column `provider_id`. The new version wants to rename it to `provider_resource_id` for clarity.
 
-### 4.1. Release mở rộng schema
+### 4.1. Schema Expansion Release
 
-Migration chỉ thêm cột mới:
+The migration only adds the new column:
 
 ```sql
 ALTER TABLE service_instance
     ADD COLUMN provider_resource_id VARCHAR(255);
 ```
 
-Ở thời điểm này, code cũ vẫn đọc/ghi `provider_id`. Cột mới nullable nên insert từ code cũ không bị lỗi.
+At this point, old code still reads and writes `provider_id`. Because the new column is nullable, inserts from old code succeed without error.
 
-Nếu cần index lớn trên PostgreSQL, hãy đánh giá `CREATE INDEX CONCURRENTLY` để giảm khóa ghi. Lệnh này có giới hạn riêng và không chạy bên trong transaction block thông thường; phải kiểm tra cách migration tool thực thi trước khi dùng.
+If a large index is needed on PostgreSQL, evaluate `CREATE INDEX CONCURRENTLY` to minimize write locks. This command has specific constraints and cannot run inside a regular transaction block; verify how your migration tool executes it before using it.
 
-### 4.2. Code chuyển tiếp đọc cả hai cột
+### 4.2. Transitional Code Reading Both Columns
 
-Ví dụ Java domain mapping:
+Example Java domain mapping:
 
 ```java
 String providerResourceId = row.getProviderResourceId();
@@ -93,7 +93,7 @@ if (providerResourceId == null || providerResourceId.isBlank()) {
 }
 ```
 
-Đây là logic chuyển tiếp. Khi ghi, có thể cập nhật cả hai cột trong cùng transaction:
+This is transitional logic. On writes, both columns can be updated within the same transaction:
 
 ```sql
 UPDATE service_instance
@@ -102,11 +102,11 @@ SET provider_id = :resourceId,
 WHERE id = :instanceId;
 ```
 
-Nếu có nhiều writer hoặc worker cũ, cần bảo đảm writer cũ không thể làm cột mới bị stale. Có thể dùng trigger đồng bộ tạm thời, dual-write từ tất cả writer đã nâng cấp, hoặc một cơ chế khác được kiểm soát. Không giả định chỉ HTTP application là writer; worker, scheduled job và script vận hành cũng có thể ghi database.
+If multiple writers or old workers exist, ensure old writers cannot leave the new column stale. You can use a temporary sync trigger, dual-writes from all upgraded writers, or another controlled mechanism. Do not assume only the HTTP application writes to the database; workers, scheduled jobs, and operational scripts may write as well.
 
-### 4.3. Backfill dữ liệu cũ
+### 4.3. Backfilling Historical Data
 
-Chạy backfill theo batch để tránh transaction quá lớn:
+Run backfills in batches to avoid huge transactions:
 
 ```sql
 UPDATE service_instance
@@ -115,9 +115,9 @@ WHERE provider_resource_id IS NULL
   AND provider_id IS NOT NULL;
 ```
 
-Với bảng lớn, hãy phân trang theo primary key hoặc dùng batch job có checkpoint. Theo dõi thời gian khóa, WAL/replication lag và tải database. Backfill phải idempotent để có thể chạy lại sau lỗi.
+For large tables, paginate by primary key or use a checkpointed batch job. Monitor lock wait times, WAL/replication lag, and database load. Backfills must be idempotent so they can be rerun after failures.
 
-### 4.4. Xác minh trước khi contract
+### 4.4. Verification Before Contracting
 
 ```sql
 SELECT COUNT(*)
@@ -126,38 +126,38 @@ WHERE provider_id IS NOT NULL
   AND provider_resource_id IS NULL;
 ```
 
-Kết quả cần bằng 0 theo điều kiện dữ liệu hợp lệ của hệ thống. Cũng cần so sánh giá trị hai cột, kiểm tra application logs và xác minh mọi code path đã đọc cột mới.
+The result must be 0 under the system's data validity rules. Also compare values across both columns, inspect application logs, and confirm all code paths read the new column.
 
-Chỉ ở một release sau, khi không còn code hoặc công cụ nào dùng `provider_id`, mới xóa cột cũ:
+Only in a later release, once no code or tooling uses `provider_id`, drop the old column:
 
 ```sql
 ALTER TABLE service_instance
     DROP COLUMN provider_id;
 ```
 
-Không chạy bước contract trong cùng deployment với bước expand nếu vẫn cần khả năng rollback về phiên bản cũ.
+Do not run the contract step in the same deployment as the expand step if you still need the ability to roll back to the previous version.
 
-## 5. Tương thích N và N-1 trong rolling deployment
+## 5. N and N-1 Compatibility in Rolling Deployments
 
-Trong rolling upgrade, có thể tồn tại phiên bản N (mới) và N-1 (cũ) cùng lúc. Vì vậy, code mới phải tương thích với schema và dữ liệu mà code cũ đang sử dụng; đồng thời schema mới không được khiến code cũ hỏng.
+During a rolling upgrade, version N (new) and version N-1 (old) may coexist. Therefore, new code must be compatible with the schema and data used by old code, and the new schema must not break old code.
 
-| Thành phần | Yêu cầu trong giai đoạn N-1 và N cùng chạy |
+| Component | Requirement While N-1 and N Coexist |
 |---|---|
-| Database | Giữ cột/bảng cũ; cấu trúc mới là additive và nullable/default an toàn. |
-| Application read | Code mới hiểu dữ liệu cũ; không giả định mọi row đã backfill. |
-| Application write | Code mới không ghi format khiến code cũ không đọc được. |
-| Worker | Worker mới đọc được operation/message do phiên bản cũ tạo. |
-| Event consumer | Message mới không được gửi tới consumer cũ nếu payload không tương thích. |
-| API | Response và behavior vẫn đáp ứng contract mà platform đang dùng. |
-| Config | Cấu hình mới có default hoặc được rollout đồng bộ trước khi code phụ thuộc nó. |
+| Database | Retain old columns/tables; new structures are additive and safely nullable/defaulted. |
+| Application reads | New code understands old data; never assume all rows are already backfilled. |
+| Application writes | New code does not write formats that old code cannot read. |
+| Workers | New workers can read operations/messages created by the previous version. |
+| Event consumers | New messages must not be sent to old consumers if payloads are incompatible. |
+| API | Responses and behavior continue satisfying the contract used by the platform. |
+| Config | New settings have defaults or are rolled out cleanly before code depends on them. |
 
-Một quy tắc thực tế: release N trước tiên phải mở rộng khả năng tương thích, release N+1 mới chuyển hoàn toàn sang cấu trúc mới, release N+2 mới loại bỏ cấu trúc cũ. Số release có thể thay đổi, nhưng nguyên tắc là không tạo thay đổi phá vỡ ngay trong thời gian rollback còn cần thiết.
+A practical rule: release N first expands compatibility, release N+1 switches completely to the new structure, and release N+2 removes the old structure. The exact release count can vary, but the principle is to avoid breaking changes while rollback capability is still required.
 
-## 6. Tương thích operation store và worker
+## 6. Operation Store and Worker Compatibility
 
-Service broker thường lưu operation để hỗ trợ `202 Accepted` và `last_operation`. Trong rolling upgrade, operation có thể được tạo bởi Pod cũ nhưng worker mới xử lý, hoặc được tạo bởi Pod mới nhưng Pod cũ vẫn có thể đọc khi polling.
+A service broker typically persists operations to support `202 Accepted` and `last_operation`. During a rolling upgrade, an operation may be created by an old Pod and processed by a new worker, or created by a new Pod while an old Pod still reads it during polling.
 
-Operation record nên có schema rõ ràng, ví dụ:
+Operation records should have an explicit schema, for example:
 
 ```text
 operation
@@ -174,58 +174,58 @@ operation
   updated_at
 ```
 
-`payload_version` cho phép worker xác định format của payload. Khi thay đổi cấu trúc operation:
+`payload_version` allows workers to identify the payload format. When changing the operation structure:
 
-- Giữ parser cho payload version cũ trong thời gian operation cũ còn tồn tại.
-- Chỉ phát payload version mới khi mọi consumer có thể đọc nó.
-- Không xóa field cũ cho đến khi không còn operation hoặc worker cũ cần field đó.
-- Giữ operation terminal đủ lâu cho platform polling, audit và troubleshooting.
-- Kiểm thử cả operation được tạo trước nâng cấp và operation được tạo sau nâng cấp.
+- Keep parsers for older payload versions as long as legacy operations still exist.
+- Emit the new payload version only after all consumers can read it.
+- Do not remove old fields until no remaining operations or old workers need them.
+- Retain terminal operations long enough for platform polling, auditing, and troubleshooting.
+- Test both operations created before the upgrade and operations created after the upgrade.
 
-Không lưu một Java serialized object phụ thuộc class name/version vào database hoặc queue nếu không có chiến lược tương thích. JSON có field tùy chọn và `payload_version` thường dễ tiến hóa hơn, nhưng vẫn phải kiểm soát enum, field type và semantics.
+Do not store Java serialized objects tied to class names/versions in databases or queues without a compatibility strategy. JSON with optional fields and `payload_version` is generally easier to evolve, though enums, field types, and semantics still require discipline.
 
-### 6.1. Worker chạy song song với nhiều phiên bản
+### 6.1. Workers Running Concurrently Across Versions
 
-Nếu worker của cả Pod cũ và mới cùng đọc một queue, cần bảo đảm:
+When workers on both old and new Pods consume the same queue, ensure:
 
-- Message được claim theo cơ chế visibility timeout, lease hoặc consumer group phù hợp.
-- Một operation không bị hai worker thực hiện đồng thời ngoài ý muốn.
-- Worker mới hiểu payload cũ.
-- Worker cũ không nhận payload mới nếu không hiểu format.
-- Retry và dead-letter policy không làm mất operation.
-- State transition có optimistic locking hoặc compare-and-set để tránh worker cũ ghi đè trạng thái mới.
+- Messages are claimed using appropriate visibility timeouts, leases, or consumer groups.
+- One operation is not inadvertently executed by two workers concurrently.
+- New workers understand legacy payloads.
+- Old workers do not receive new payloads if they cannot parse the format.
+- Retry and dead-letter policies do not drop operations.
+- State transitions use optimistic locking or compare-and-set so old workers cannot overwrite newer state.
 
-Nếu không thể bảo đảm consumer cũ đọc message mới, chỉ bật producer phát payload mới sau khi toàn bộ consumer đã được nâng cấp. Có thể dùng feature flag hoặc capability registry để điều khiển thời điểm chuyển format.
+If old consumers cannot be guaranteed to read new messages, enable producers to emit the new payload only after all consumers have been upgraded. Use feature flags or a capability registry to control when the format switches.
 
-## 7. Tương thích OSB API và catalog
+## 7. OSB API and Catalog Compatibility
 
-Rolling upgrade không được vô tình phá vỡ contract mà Cloud Foundry hoặc platform client đã sử dụng.
+Rolling upgrades must not inadvertently break the contract relied upon by Cloud Foundry or platform clients.
 
-Các nguyên tắc:
+Principles:
 
-- Giữ route OSB API hiện tại và các method đã công bố.
-- Không đổi nghĩa HTTP status, error code hoặc response field theo cách platform cũ không hiểu.
-- Giữ `service_id` và `plan_id` ổn định cho các instance hiện hữu.
-- Không xóa service offering/plan đang được instance sử dụng nếu chưa có migration/retirement policy.
-- Giữ khả năng retrieve, update, bind, unbind và deprovision cho instance được tạo từ phiên bản cũ.
-- Nếu thêm field response, bảo đảm platform client có thể bỏ qua field không biết theo contract.
-- Nếu thêm capability catalog như async, bindings retrievable hoặc instances retrievable, chỉ công bố khi implementation đã sẵn sàng trên mọi replica.
+- Preserve existing OSB API routes and published methods.
+- Do not change the meaning of HTTP statuses, error codes, or response fields in ways older platforms misunderstand.
+- Keep `service_id` and `plan_id` stable for existing instances.
+- Do not remove service offerings/plans currently in use without a migration/retirement policy.
+- Preserve retrieve, update, bind, unbind, and deprovision support for instances created by older versions.
+- When adding response fields, ensure platform clients can ignore unknown fields per contract.
+- When adding catalog capabilities such as async, bindings retrievable, or instances retrievable, publish them only once the implementation is live on every replica.
 
-Ví dụ catalog có thêm metadata hoặc capability mới cần được triển khai theo trình tự an toàn:
+For example, adding new metadata or capabilities to the catalog should follow a safe sequence:
 
-1. Deploy code hỗ trợ capability trên tất cả replica.
-2. Xác minh route và behavior hoạt động trên mọi phiên bản.
-3. Sau đó mới công bố capability trong catalog.
+1. Deploy code supporting the capability across all replicas.
+2. Verify routes and behavior work across all versions.
+3. Only then advertise the capability in the catalog.
 
-Không công bố `instances_retrievable: true` khi một số replica trong rolling deployment chưa triển khai `getServiceInstance()`. Platform có thể gửi GET tới replica cũ và nhận lỗi không nhất quán.
+Do not advertise `instances_retrievable: true` while some replicas in a rolling deployment have not yet implemented `getServiceInstance()`. The platform could route a GET to an old replica and receive inconsistent errors.
 
-Tương tự, không xóa plan ID chỉ vì plan không còn được bán cho instance mới. Instance cũ vẫn cần deprovision và có thể cần retrieve/update theo policy. Có thể ngừng cho provision mới nhưng vẫn giữ khả năng quản lý instance đã tồn tại.
+Similarly, do not delete a plan ID merely because the plan is no longer sold for new instances. Existing instances still need deprovisioning and possibly retrieve/update per policy. You can stop new provisioning while retaining lifecycle management for existing instances.
 
-## 8. Cấu hình Kubernetes Deployment cho rolling update
+## 8. Configuring Kubernetes Deployments for Rolling Updates
 
-Kubernetes Deployment hỗ trợ chiến lược `RollingUpdate`. `maxSurge` xác định số Pod có thể vượt số replica mong muốn trong lúc update; `maxUnavailable` xác định số Pod có thể không sẵn sàng so với số replica mong muốn.
+Kubernetes Deployments support the `RollingUpdate` strategy. `maxSurge` defines how many Pods can exceed the desired replica count during an update; `maxUnavailable` defines how many Pods can be unavailable relative to the desired count.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apps/v1
@@ -269,27 +269,27 @@ spec:
             failureThreshold: 3
 ```
 
-Với `maxUnavailable: 0`, Kubernetes giữ số Pod sẵn sàng không thấp hơn replica mong muốn trong quá trình rollout, nếu cluster đủ tài nguyên để tạo Pod surge và Pod mới vượt qua readiness. Giá trị `maxSurge: 1` cần cluster có thêm capacity tương ứng.
+With `maxUnavailable: 0`, Kubernetes keeps ready Pods at or above the desired replica count during the rollout, provided the cluster has capacity to schedule the surge Pod and the new Pod passes readiness. A `maxSurge: 1` setting requires corresponding spare cluster capacity.
 
-Readiness quan trọng hơn việc process đã mở port. Broker chỉ nên trở thành Ready khi có thể nhận request an toàn, kết nối được các dependency bắt buộc và cấu hình đã nạp đầy đủ. Không nên để readiness phụ thuộc vào mọi provider tùy chọn nếu một provider tạm thời lỗi sẽ làm toàn bộ broker ngừng nhận request.
+Readiness means more than just the process opening a port. The broker should report Ready only when it can safely handle requests, reach mandatory dependencies, and has fully loaded its configuration. Do not make readiness depend on every optional provider if a single transient provider error would stop the entire broker from accepting requests.
 
-Liveness trả lời process có cần restart hay không; không dùng liveness để kiểm tra mọi dependency từ xa. Nếu provider outage làm liveness fail, Kubernetes có thể restart liên tục tất cả Pod mà không khắc phục được sự cố.
+Liveness answers whether the process needs a restart; do not use liveness to check all remote dependencies. If a provider outage causes liveness to fail, Kubernetes can endlessly restart all Pods without resolving the outage.
 
-## 9. Graceful shutdown và xử lý request đang chạy
+## 9. Graceful Shutdown and Handling In-Flight Requests
 
-Trong rolling upgrade, Pod cũ bị terminate sau khi Pod mới sẵn sàng. Broker cần ngừng nhận request mới một cách có kiểm soát và hoàn tất hoặc chuyển giao công việc đang chạy.
+During a rolling upgrade, old Pods are terminated after new Pods become ready. The broker must stop accepting new requests cleanly and finish or hand off in-flight work.
 
-Các điểm cần bảo đảm:
+Key guarantees:
 
-1. Pod nhận tín hiệu termination và chuyển readiness sang không sẵn sàng.
-2. Endpoint không nhận request mới sau khi Pod đã rời khỏi Service endpoints.
-3. HTTP request đang xử lý có thời gian hoàn tất trong termination grace period.
-4. Worker không mất operation khi process dừng.
-5. Lease/lock của worker được giải phóng hoặc hết hạn để Pod khác tiếp tục.
-6. Message chưa xử lý được trả về queue hoặc được queue redeliver.
-7. Không đánh dấu operation `SUCCEEDED` nếu provider side effect chưa được xác minh và persist.
+1. The Pod receives the termination signal and flips readiness to unready.
+2. Endpoints stop receiving new requests after the Pod leaves Service endpoints.
+3. In-flight HTTP requests have time to complete within the termination grace period.
+4. Workers do not lose operations when the process stops.
+5. Worker leases/locks are released or expire so another Pod can resume.
+6. Unprocessed messages are returned to the queue or redelivered by the queue.
+7. Never mark an operation `SUCCEEDED` unless provider side effects have been verified and persisted.
 
-Spring Boot hỗ trợ graceful shutdown cho embedded server. Ví dụ cấu hình:
+Spring Boot supports graceful shutdown for embedded servers. Example configuration:
 
 ```yaml
 server:
@@ -300,26 +300,26 @@ spring:
     timeout-per-shutdown-phase: 45s
 ```
 
-`terminationGracePeriodSeconds` của Kubernetes phải dài hơn thời gian shutdown dự kiến cộng khoảng đệm phù hợp. Nếu grace period hết, process có thể bị kill trước khi hoàn tất. Worker cần được thiết kế để có thể tiếp tục sau restart thay vì phụ thuộc vào việc một thread sống đến cùng.
+Kubernetes `terminationGracePeriodSeconds` must exceed the expected shutdown duration plus an adequate buffer. If the grace period expires, the process may be killed before finishing. Workers must be designed to resume after a restart rather than relying on a single thread staying alive until completion.
 
-Nếu worker xử lý operation lâu hơn shutdown grace period, nên dừng claim operation mới, hoàn tất bước hiện tại nếu an toàn hoặc persist checkpoint rồi nhả lease. Không giữ distributed lock vô thời hạn.
+If a worker processes an operation longer than the shutdown grace period, stop claiming new operations, finish the current step if safe or persist a checkpoint, and release the lease. Never hold distributed locks indefinitely.
 
-## 10. Migration job và thứ tự triển khai
+## 10. Migration Jobs and Deployment Ordering
 
-Không nên để mọi replica tự chạy migration phá vỡ schema khi khởi động. Trong rolling deployment, nhiều Pod có thể khởi động gần như đồng thời; migration đồng thời có thể tranh chấp lock hoặc chạy nhiều lần.
+Avoid letting every replica run breaking schema migrations on startup. In a rolling deployment, multiple Pods may boot nearly simultaneously; concurrent migrations can contend on locks or run multiple times.
 
-Một quy trình phổ biến:
+A common workflow:
 
-1. Build artifact và chạy migration compatibility test.
-2. Chạy migration expand qua một job hoặc release step được kiểm soát.
-3. Xác minh schema và index đã sẵn sàng.
-4. Triển khai application version mới theo rolling update.
-5. Theo dõi readiness, error rate, operation latency và worker backlog.
-6. Chạy backfill theo batch độc lập nếu cần.
-7. Chuyển đọc/ghi sang schema mới khi đã xác minh.
-8. Trong release sau, chạy contract migration để xóa cấu trúc cũ.
+1. Build the artifact and run migration compatibility tests.
+2. Execute the expand migration via a controlled job or release step.
+3. Verify the schema and indexes are ready.
+4. Deploy the new application version via rolling update.
+5. Monitor readiness, error rates, operation latency, and worker backlogs.
+6. Run independent batch backfills if needed.
+7. Switch reads/writes to the new schema once verified.
+8. In a later release, run the contract migration to drop old structures.
 
-Ví dụ Kubernetes Job khái niệm:
+Conceptual Kubernetes Job example:
 
 ```yaml
 apiVersion: batch/v1
@@ -338,23 +338,23 @@ spec:
           command: ["java", "-jar", "app.jar", "--spring.flyway.enabled=true", "--app.migration-only=true"]
 ```
 
-Đây là manifest minh họa; ứng dụng phải có profile/entrypoint migration-only thực tế và không khởi chạy HTTP server hoặc worker trong Job. Không chạy nguyên broker deployment như một migration job nếu command không được thiết kế riêng.
+This is an illustrative manifest; the application must provide an actual migration-only profile/entrypoint that does not start the HTTP server or workers inside the Job. Never run the full broker deployment as a migration job unless the command is explicitly designed for it.
 
-Nếu dùng Flyway hoặc Liquibase, cấu hình migration lock và version history phù hợp. Migration phải được thực thi một lần theo quy trình release; không giả định Kubernetes Job tự bảo đảm không có job trùng do thao tác vận hành hoặc pipeline retry.
+If using Flyway or Liquibase, configure migration locking and version history appropriately. Migrations must execute once per release workflow; do not assume a Kubernetes Job alone guarantees no duplicate runs from operator retries or pipeline reruns.
 
-## 11. Backfill dữ liệu lớn mà không gây gián đoạn
+## 11. Backfilling Large Datasets Without Disruption
 
-Backfill dữ liệu hàng triệu operation hoặc instance có thể gây tải database, lock và replication lag. Hãy tách backfill khỏi migration DDL:
+Backfilling millions of operations or instances can stress database load, locks, and replication lag. Separate backfills from DDL migrations:
 
-- Chạy theo batch nhỏ, có checkpoint hoặc key range.
-- Có thể pause/resume và chạy lại idempotent.
-- Không giữ transaction kéo dài cho toàn bộ bảng.
-- Theo dõi CPU, I/O, lock wait, WAL và replication lag.
-- Giới hạn tốc độ để không ảnh hưởng provisioning và polling.
-- Đối chiếu số row đã xử lý và số row còn thiếu.
-- Chỉ chuyển read path khi backfill đã hoàn tất theo tiêu chí rõ ràng.
+- Run in small batches using checkpoints or key ranges.
+- Support pause/resume and idempotent reruns.
+- Never hold a single long-running transaction across the entire table.
+- Monitor CPU, I/O, lock waits, WAL, and replication lag.
+- Throttle throughput so provisioning and polling are unaffected.
+- Reconcile processed row counts against remaining rows.
+- Switch the read path only after the backfill meets explicit completion criteria.
 
-Ví dụ batch logic:
+Example batch logic:
 
 ```text
 last_id = checkpoint
@@ -367,13 +367,13 @@ repeat:
     save checkpoint = max(rows.id)
 ```
 
-Nếu ứng dụng vẫn ghi dữ liệu trong khi backfill chạy, cần dual-write hoặc cơ chế reconciliation để các row mới không bị bỏ sót. Sau backfill, chạy truy vấn kiểm tra và so sánh tổng số bản ghi theo các invariant nghiệp vụ.
+If the application continues writing data while the backfill runs, use dual-writes or a reconciliation pass so newly written rows are not missed. After backfilling, run validation queries and compare totals against business invariants.
 
-## 12. Tương thích message queue và event schema
+## 12. Message Queue and Event Schema Compatibility
 
-Broker có thể dùng queue để dispatch provisioning, binding, unbind hoặc deprovision. Rolling upgrade có thể khiến producer phiên bản mới và consumer phiên bản cũ cùng hoạt động.
+A broker may use a queue to dispatch provisioning, binding, unbind, or deprovision work. A rolling upgrade can put new producers and old consumers in operation together.
 
-Một payload nên có schema version:
+Payloads should carry a schema version:
 
 ```json
 {
@@ -389,106 +389,106 @@ Một payload nên có schema version:
 }
 ```
 
-Quy tắc tiến hóa payload:
+Payload evolution rules:
 
-- Thêm field optional trước khi consumer phụ thuộc field đó.
-- Không đổi kiểu dữ liệu của field hiện có trong cùng schema version.
-- Không tái sử dụng tên field cũ với ý nghĩa mới.
-- Consumer bỏ qua field chưa biết nếu contract cho phép.
-- Giữ parser cho version cũ trong thời gian message cũ còn nằm trong queue/DLQ.
-- Nếu thay đổi không tương thích, tạo version mới và triển khai consumer hỗ trợ trước producer phát version mới.
+- Add optional fields before consumers depend on them.
+- Never change the data type of an existing field within the same schema version.
+- Never reuse an old field name with a new meaning.
+- Consumers ignore unknown fields when permitted by the contract.
+- Retain parsers for older versions while legacy messages remain in queues or DLQs.
+- For incompatible changes, introduce a new version and deploy supporting consumers before producers emit the new version.
 
-Không xóa queue, topic hoặc dead-letter message cũ trong lúc rollout. Message cũ có thể là operation hợp lệ cần tiếp tục xử lý hoặc phục hồi.
+Do not purge queues, topics, or dead-letter messages during a rollout. Old messages may represent valid operations that still need processing or recovery.
 
-## 13. Catalog, plan và configuration rollout
+## 13. Catalog, Plan, and Configuration Rollouts
 
-Catalog là contract mà platform đọc để biết broker cung cấp service/plan và capability nào. Trong nâng cấp cuốn chiếu, các replica nên trả catalog nhất quán.
+The catalog is the contract the platform reads to discover which services/plans and capabilities the broker offers. During a rolling upgrade, replicas should return consistent catalogs.
 
-Một số thay đổi cần triển khai theo thứ tự:
+Certain changes must be sequenced carefully:
 
-| Thay đổi | Thứ tự an toàn |
+| Change | Safe Sequence |
 |---|---|
-| Thêm capability mới | Deploy implementation trên mọi replica, kiểm thử route, sau đó công bố capability. |
-| Thêm plan mới | Deploy provider strategy/config trước, xác minh mọi replica đọc được config, rồi công bố plan. |
-| Ngừng bán plan cũ | Ngăn provision mới trước; giữ khả năng quản lý/deprovision instance cũ. |
-| Đổi service/plan ID | Tránh đổi ID đang được instance tham chiếu; dùng migration/alias có kế hoạch nếu thật sự cần. |
-| Đổi parameter schema | Chấp nhận format cũ trong thời gian chuyển tiếp; validate format mới theo capability/version rõ ràng. |
-| Đổi dashboard URL hoặc config | Deploy cấu hình tương thích và kiểm tra cả Pod cũ/mới trước khi xóa giá trị cũ. |
+| Adding a new capability | Deploy the implementation across all replicas, test the route, then advertise the capability. |
+| Adding a new plan | Deploy provider strategy/config first, verify all replicas load the config, then publish the plan. |
+| Retiring an old plan | Block new provisioning first; preserve management/deprovisioning for existing instances. |
+| Changing service/plan IDs | Avoid changing IDs referenced by existing instances; use planned migration/aliases if truly required. |
+| Changing parameter schemas | Accept the old format during transition; validate the new format under explicit capability/version rules. |
+| Changing dashboard URLs or config | Deploy compatible configuration and verify both old and new Pods before removing old values. |
 
-Nếu config mới bắt buộc phải tồn tại trước code, triển khai config trước. Nếu config mới có thể làm code cũ lỗi, dùng key mới và chỉ bật sau khi toàn bộ Pod cũ đã được thay thế. Feature flag giúp tách thời điểm deploy code khỏi thời điểm bật behavior.
+If new configuration must exist before code, roll out the configuration first. If new configuration could break old code, use a new key and enable it only after all old Pods have been replaced. Feature flags decouple code deployment timing from behavior activation.
 
-## 14. Rollback ứng dụng và migration
+## 14. Application and Migration Rollbacks
 
-Rollback image không tự động rollback database schema. Đây là lý do expand-contract cần được thiết kế từ đầu.
+Rolling back an image does not automatically roll back the database schema. This is why expand-contract must be designed upfront.
 
-Trong giai đoạn expand:
+During the expand phase:
 
-- Có thể rollback application về phiên bản cũ vì schema cũ vẫn còn.
-- Không cần drop cột mới khi rollback code.
-- Có thể giữ dữ liệu mới nhưng code cũ bỏ qua.
+- You can roll back the application to the previous version because the old schema remains intact.
+- There is no need to drop new columns when rolling back code.
+- New data can remain while old code ignores it.
 
-Trong giai đoạn contract:
+During the contract phase:
 
-- Nếu đã drop cột cũ, image cũ có thể không còn chạy được.
-- Không nên kỳ vọng `flyway undo` hoặc reverse migration sẽ phục hồi dữ liệu đã mất.
-- Thường cần roll forward bằng bản sửa tương thích thay vì rollback schema.
+- Once old columns are dropped, the old image may no longer run.
+- Do not expect `flyway undo` or reverse migrations to restore lost data.
+- Usually you must roll forward with a compatible fix rather than rolling back the schema.
 
-Trước mỗi release, xác định:
+Before every release, determine:
 
-1. Image cũ có chạy trên schema sau migration không?
-2. Code mới có đọc được record do code cũ tạo không?
-3. Worker cũ có đọc message mới không?
-4. Có thể rollback application mà không khôi phục schema không?
-5. Dữ liệu nào không thể phục hồi nếu migration contract đã chạy?
+1. Does the old image run on the post-migration schema?
+2. Can the new code read records created by the old code?
+3. Can old workers read new messages?
+4. Can the application roll back without restoring the schema?
+5. What data becomes unrecoverable once the contract migration runs?
 
-Backup và point-in-time recovery là lớp bảo vệ dữ liệu, không phải phương án rollback tức thì cho mọi migration. Khôi phục database có thể làm mất các thay đổi mới phát sinh sau thời điểm backup và cần quy trình đồng bộ provider resource tương ứng.
+Backups and point-in-time recovery are data-protection layers, not instant rollback tools for every migration. Restoring a database can lose newer changes made after the backup timestamp and requires reconciling corresponding provider resources.
 
-## 15. Kiểm thử tương thích trước khi rollout
+## 15. Compatibility Testing Before Rollout
 
-Một release cần kiểm tra ma trận phiên bản thay vì chỉ chạy test với schema mới nhất và code mới nhất.
+A release should test a version matrix rather than running tests only with the latest schema and latest code.
 
-| Application | Schema | Mục tiêu |
+| Application | Schema | Objective |
 |---|---|---|
-| N-1 | Schema cũ | Baseline trước migration. |
-| N-1 | Schema expanded | Xác minh code cũ không hỏng sau bước expand. |
-| N | Schema expanded | Xác minh code mới hoạt động trên schema mở rộng. |
-| N | Dữ liệu cũ chưa backfill | Xác minh fallback/read compatibility. |
-| N | Dữ liệu đã backfill | Xác minh read path mới. |
-| N và N-1 cùng chạy | Schema expanded | Xác minh rolling coexistence. |
-| Worker N | Operation payload N-1 | Xác minh worker mới xử lý operation cũ. |
-| Consumer N-1 | Message N | Chỉ chạy nếu tương thích ngược được cam kết; nếu không, xác minh producer chưa phát message mới trước thời điểm consumer nâng cấp. |
+| N-1 | Old schema | Pre-migration baseline. |
+| N-1 | Expanded schema | Verify old code does not break after the expand step. |
+| N | Expanded schema | Verify new code works on the expanded schema. |
+| N | Unbackfilled legacy data | Verify fallback/read compatibility. |
+| N | Backfilled data | Verify the new read path. |
+| N and N-1 running together | Expanded schema | Verify rolling coexistence. |
+| Worker N | Operation payload N-1 | Verify new workers handle legacy operations. |
+| Consumer N-1 | Message N | Run only if backward compatibility is guaranteed; otherwise verify producers do not emit new messages before consumers upgrade. |
 
-Các bài test cần có:
+Required tests include:
 
-- Migration test từ snapshot database của phiên bản trước.
-- Integration test chạy code cũ trên schema expanded.
-- Integration test chạy code mới với record chưa backfill.
-- Test dual-write và kiểm tra hai cột không lệch nhau.
-- Test backfill có thể chạy lại và tiếp tục từ checkpoint.
-- Test worker đọc operation record và queue payload cũ.
-- Test API contract và catalog nhất quán giữa các replica.
-- Test rolling deployment với readiness và graceful shutdown.
-- Test rollback application trong giai đoạn expand.
-- Test contract migration chỉ chạy khi không còn consumer cũ.
+- Migration tests starting from a database snapshot of the previous version.
+- Integration tests running old code against the expanded schema.
+- Integration tests running new code against unbackfilled records.
+- Dual-write tests verifying both columns stay in sync.
+- Backfill tests verifying rerunnability and checkpoint resumption.
+- Worker tests reading legacy operation records and queue payloads.
+- API contract and catalog consistency tests across replicas.
+- Rolling deployment tests covering readiness and graceful shutdown.
+- Application rollback tests during the expand phase.
+- Contract migration verification only when no old consumers remain.
 
-## 16. Quan sát rollout và tiêu chí dừng
+## 16. Monitoring Rollouts and Abort Criteria
 
-Trong lúc rollout, theo dõi cả Kubernetes và nghiệp vụ broker:
+During rollout, monitor both Kubernetes metrics and broker business metrics:
 
-| Chỉ số | Dấu hiệu cần chú ý |
+| Signal | What to Watch For |
 |---|---|
-| Ready replicas | Không đạt số replica mong muốn hoặc Pod mới liên tục fail readiness. |
-| HTTP 5xx/latency | Tăng sau khi một phần traffic chuyển sang phiên bản mới. |
-| OSB 4xx | Có thể do catalog, plan, parameter hoặc authentication behavior thay đổi. |
-| Operation age | Operation `IN_PROGRESS` tăng tuổi bất thường. |
-| Worker backlog | Queue lag tăng hoặc consumer không xử lý message cũ. |
-| Database locks/latency | Migration hoặc backfill ảnh hưởng request production. |
-| Provider error rate | Phiên bản mới gọi provider sai API hoặc sai credential. |
-| Reconciliation drift | Instance, binding hoặc resource mapping không còn đồng nhất. |
+| Ready replicas | Failing to reach desired replicas or new Pods repeatedly failing readiness. |
+| HTTP 5xx/latency | Spikes after shifting partial traffic to the new version. |
+| OSB 4xx | Potential unintended changes in catalog, plans, parameters, or authentication behavior. |
+| Operation age | `IN_PROGRESS` operations aging abnormally. |
+| Worker backlog | Growing queue lag or consumers failing to process legacy messages. |
+| Database locks/latency | Migrations or backfills impacting production requests. |
+| Provider error rate | New version calling providers with wrong APIs or wrong credentials. |
+| Reconciliation drift | Instances, bindings, or resource mappings drifting out of sync. |
 
-Đặt ngưỡng dừng rollout trước khi triển khai, ví dụ readiness fail, 5xx vượt ngưỡng, operation pending tăng nhanh hoặc database lock kéo dài. Khi vượt ngưỡng, pause rollout để điều tra; không tiếp tục thay Pod cũ khi Pod mới chưa ổn định.
+Define rollout abort thresholds before deploying, such as readiness failures, 5xx exceeding thresholds, rapidly growing pending operations, or prolonged database locks. When thresholds breach, pause the rollout to investigate; do not continue replacing old Pods while new Pods are unstable.
 
-Với Kubernetes, dùng rollout status/history để theo dõi:
+With Kubernetes, use rollout status/history to track progress:
 
 ```bash
 kubectl rollout status deployment/service-broker -n platform-services
@@ -496,99 +496,99 @@ kubectl rollout history deployment/service-broker -n platform-services
 kubectl get pods -n platform-services -l app=service-broker
 ```
 
-`kubectl rollout undo` có thể khôi phục revision Deployment trước đó, nhưng chỉ an toàn nếu schema, config, queue payload và operation record vẫn tương thích với image cũ.
+`kubectl rollout undo` can restore a previous Deployment revision, but it is safe only if schemas, configs, queue payloads, and operation records remain compatible with the old image.
 
-## 17. Ví dụ kế hoạch nâng cấp thực tế
+## 17. Example Practical Upgrade Plan
 
-Giả sử broker phiên bản `2.3` dùng cột `provider_id`; phiên bản `2.4` cần cột `provider_resource_id` và thêm `payload_version` cho operation.
+Suppose broker version `2.3` uses column `provider_id`; version `2.4` needs column `provider_resource_id` and adds `payload_version` to operations.
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-- Build `2.4` nhưng chưa deploy.
-- Chạy migration compatibility test trên snapshot database production đã được làm sạch dữ liệu nhạy cảm.
-- Xác minh `2.3` chạy được sau migration expand.
-- Xác minh worker `2.4` đọc được operation payload do `2.3` tạo.
-- Chuẩn bị dashboard metrics, alert và rollback plan.
+- Build `2.4` without deploying yet.
+- Run migration compatibility tests against a sanitized snapshot of the production database.
+- Verify `2.3` runs cleanly after the expand migration.
+- Verify `2.4` workers can read operation payloads created by `2.3`.
+- Prepare metrics dashboards, alerts, and the rollback plan.
 
-### Giai đoạn B — Expand
+### Phase B — Expand
 
-- Thêm `provider_resource_id` nullable.
-- Thêm `payload_version` với default hoặc giá trị tương thích.
-- Chưa xóa `provider_id` và chưa thay đổi payload producer.
-- Xác minh các Pod `2.3` vẫn hoạt động.
+- Add nullable `provider_resource_id`.
+- Add `payload_version` with a default or compatible value.
+- Do not drop `provider_id` or change the payload producer yet.
+- Verify `2.3` Pods continue operating normally.
 
-### Giai đoạn C — Rolling deploy
+### Phase C — Rolling Deploy
 
-- Triển khai `2.4` với `maxUnavailable: 0` và readiness probe.
-- Worker `2.4` đọc cả payload version cũ và mới.
-- Trong thời gian coexistence, code ghi dữ liệu tương thích với cả hai phiên bản.
-- Theo dõi request, operation, queue và database.
+- Deploy `2.4` with `maxUnavailable: 0` and readiness probes.
+- `2.4` workers read both old and new payload versions.
+- During coexistence, code writes data compatible with both versions.
+- Monitor requests, operations, queues, and the database.
 
-### Giai đoạn D — Migrate và switch
+### Phase D — Migrate and Switch
 
-- Backfill `provider_resource_id` theo batch.
-- Đối chiếu dữ liệu và resource mapping.
-- Chuyển code đọc sang cột mới, giữ fallback trong release chuyển tiếp.
-- Bật producer phát operation payload version mới sau khi mọi consumer tương thích.
+- Backfill `provider_resource_id` in batches.
+- Reconcile data and resource mappings.
+- Switch reads to the new column while retaining the fallback in the transitional release.
+- Enable producers to emit the new operation payload version after all consumers are compatible.
 
-### Giai đoạn E — Contract ở release sau
+### Phase E — Contract in a Later Release
 
-- Xác minh không còn Pod/worker/script dùng `provider_id`.
-- Xác minh không còn message hoặc operation cần parser cũ.
-- Drop cột cũ và xóa fallback code trong release riêng.
-- Theo dõi sau migration và giữ backup theo retention policy.
+- Confirm no Pods, workers, or scripts still use `provider_id`.
+- Confirm no messages or operations still need the old parser.
+- Drop the old column and remove fallback code in a separate release.
+- Monitor post-migration behavior and retain backups per retention policy.
 
-## 18. Lỗi thường gặp khi nâng cấp cuốn chiếu
+## 18. Common Pitfalls During Rolling Upgrades
 
-- **Rename/drop cột ngay:** Pod cũ vẫn chạy và query thất bại sau migration.
-- **Chỉ test code mới với schema mới:** bỏ sót trường hợp Pod cũ đọc schema expanded hoặc Pod mới đọc dữ liệu cũ.
-- **Migration chạy ở mọi replica:** nhiều Pod tranh chấp migration lock hoặc chạy side effect đồng thời.
-- **Backfill trong transaction lớn:** gây lock, replication lag và ảnh hưởng request broker.
-- **Worker payload không version:** worker mới không đọc được operation cũ sau deployment.
-- **Producer phát message mới quá sớm:** consumer cũ nhận payload không hiểu.
-- **Xóa plan/service ID:** instance cũ không còn được retrieve, update hoặc deprovision đúng cách.
-- **Readiness quá nông:** Pod mới nhận traffic trước khi schema/config/dependency sẵn sàng.
-- **Shutdown không graceful:** request hoặc worker operation bị ngắt giữa chừng.
-- **Rollback image nhưng quên schema:** image cũ không tương thích với migration đã contract.
-- **Dùng PDB như bảo đảm duy nhất:** PodDisruptionBudget chủ yếu điều khiển eviction tự nguyện; nó không thay thế `maxUnavailable`, readiness và strategy của Deployment trong rolling update.
-- **Không giữ operation history:** platform polling operation cũ nhưng broker đã xóa record hoặc parser.
+- **Renaming/dropping columns immediately:** old Pods still running fail queries right after migration.
+- **Testing only new code against the new schema:** misses old Pods reading the expanded schema or new Pods reading legacy data.
+- **Running migrations on every replica:** multiple Pods contend on migration locks or trigger side effects concurrently.
+- **Backfilling in one large transaction:** causes locks, replication lag, and degrades broker requests.
+- **Unversioned worker payloads:** new workers cannot parse legacy operations after deployment.
+- **Producers emitting new messages too early:** old consumers receive unparseable payloads.
+- **Deleting plan/service IDs:** existing instances can no longer be retrieved, updated, or deprovisioned cleanly.
+- **Shallow readiness checks:** new Pods take traffic before schemas, configs, or dependencies are ready.
+- **Non-graceful shutdown:** requests or worker operations are cut off mid-flight.
+- **Rolling back images while forgetting the schema:** the old image is incompatible with already-contracted migrations.
+- **Treating PDB as the only safeguard:** PodDisruptionBudget primarily governs voluntary evictions; it does not replace `maxUnavailable`, readiness, and Deployment rolling strategies.
+- **Dropping operation history:** the platform polls older operations after the broker already deleted the record or parser.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-1. Liệt kê tất cả writer và reader của database, queue, operation store và resource mapping.
-2. Thiết kế migration theo Expand–Migrate–Contract.
-3. Xác minh N-1 hoạt động trên schema expanded.
-4. Xác minh N đọc được dữ liệu cũ chưa backfill.
-5. Version hóa operation/event payload khi cấu trúc thay đổi.
-6. Triển khai consumer tương thích trước producer phát format mới.
-7. Giữ service ID, plan ID và OSB contract cho instance hiện hữu.
-8. Chạy migration một lần theo release job có kiểm soát.
-9. Backfill theo batch, có checkpoint, retry và metric.
-10. Cấu hình rolling update, readiness, liveness và capacity phù hợp.
-11. Bật graceful shutdown và thiết kế worker có thể resume.
-12. Đặt tiêu chí dừng rollout và theo dõi HTTP, operation, queue, DB, provider.
-13. Xác minh rollback image tương thích với schema/config hiện tại.
-14. Chỉ contract sau khi không còn Pod, worker, message hoặc tool cũ phụ thuộc.
-15. Giữ backup, audit và operation retention theo chính sách.
+1. Inventory all writers and readers of the database, queues, operation store, and resource mappings.
+2. Design migrations following Expand–Migrate–Contract.
+3. Verify N-1 operates cleanly on the expanded schema.
+4. Verify N reads unbackfilled legacy data.
+5. Version operation/event payloads whenever structures change.
+6. Deploy compatible consumers before producers emit new formats.
+7. Preserve service IDs, plan IDs, and OSB contracts for existing instances.
+8. Run migrations once through a controlled release job.
+9. Backfill in batches with checkpoints, retries, and metrics.
+10. Configure rolling updates, readiness, liveness, and proper capacity.
+11. Enable graceful shutdown and design resumable workers.
+12. Define rollout abort criteria and monitor HTTP, operations, queues, DB, and providers.
+13. Verify rollback images remain compatible with the current schema and config.
+14. Contract only after no old Pods, workers, messages, or tools still depend on legacy structures.
+15. Maintain backups, audit trails, and operation retention per policy.
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Key Principles to Remember
 
-- Rolling upgrade tạo khoảng thời gian phiên bản cũ và mới cùng chạy; mọi schema và contract dùng chung phải tương thích trong khoảng này.
-- Expand–Migrate–Contract tách thay đổi phá vỡ thành nhiều release có thể kiểm soát.
-- Schema mới nên được mở rộng theo hướng additive trước; xóa hoặc rename cấu trúc cũ chỉ làm ở giai đoạn contract.
-- Code mới phải đọc được dữ liệu cũ; code cũ phải tiếp tục hoạt động trên schema expanded.
-- Operation record và queue payload cần versioning để worker mới xử lý được công việc cũ.
-- Giữ OSB route, service ID, plan ID và capability nhất quán trong thời gian rollout.
-- Kubernetes readiness, rolling strategy và graceful shutdown bảo vệ traffic; worker persistence bảo vệ công việc dài hạn.
-- Migration và backfill phải có kiểm soát, idempotent và có khả năng resume.
-- Rollback ứng dụng không đồng nghĩa rollback schema; sau contract migration thường cần roll forward hoặc phục hồi dữ liệu có kế hoạch.
-- Chỉ xóa schema, message format và catalog entry cũ khi đã xác minh không còn consumer hoặc instance cần chúng.
+- Rolling upgrades create a window where old and new versions run concurrently; all shared schemas and contracts must stay compatible during that window.
+- Expand–Migrate–Contract breaks disruptive changes into controllable releases.
+- Schemas should expand additively first; dropping or renaming legacy structures happens only in the contract phase.
+- New code must read old data; old code must keep working on the expanded schema.
+- Operation records and queue payloads need versioning so new workers can process older work.
+- Keep OSB routes, service IDs, plan IDs, and capabilities consistent throughout the rollout.
+- Kubernetes readiness, rolling strategies, and graceful shutdown protect traffic; worker persistence protects long-running work.
+- Migrations and backfills must be controlled, idempotent, and resumable.
+- Application rollback does not equal schema rollback; after a contract migration, rolling forward or planned data recovery is usually required.
+- Remove legacy schemas, message formats, and catalog entries only after verifying no consumer or instance still needs them.
 
-## Nguồn tham khảo
+## References
 
-- [Kubernetes Deployments – Rolling updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment): `maxSurge`, `maxUnavailable` và cách Deployment thay Pod.
-- [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): phân biệt liveness, readiness và startup probe.
-- [Kubernetes Pod lifecycle – termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination): tín hiệu dừng và thời gian graceful termination.
-- [Spring Boot – Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): cấu hình shutdown cho embedded web server.
-- [Flyway – Versioned migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations): quản lý migration có version và history.
-- [Open Service Broker API v2.17](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md): tương thích contract catalog và service instance/binding trong quá trình nâng cấp.
+- [Kubernetes Deployments – Rolling updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment): `maxSurge`, `maxUnavailable`, and how Deployments replace Pods.
+- [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): distinguishing liveness, readiness, and startup probes.
+- [Kubernetes Pod lifecycle – termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination): stop signals and graceful termination periods.
+- [Spring Boot – Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): configuring shutdown for embedded web servers.
+- [Flyway – Versioned migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations): managing versioned migrations and history.
+- [Open Service Broker API v2.17](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md): catalog and service instance/binding contract compatibility during upgrades.

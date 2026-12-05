@@ -1,33 +1,33 @@
-# Thêm, ngừng cung cấp và thay đổi gói mà vẫn quản lý được instance cũ
+# Adding, Retiring, and Changing Plans While Continuing to Manage Legacy Instances
 
-Service plan mô tả một lựa chọn dịch vụ mà platform có thể cung cấp cho người dùng. Với Spring Cloud Service Broker, một service như PostgreSQL có thể có các plan `starter`, `standard` và `high-availability`, mỗi plan quy định dung lượng, hiệu năng, tính sẵn sàng, giới hạn sử dụng hoặc mức hỗ trợ khác nhau. Theo thời gian, broker cần thêm plan mới, ngừng nhận provision cho plan cũ hoặc thay đổi cách cung cấp plan mà vẫn phải quản lý được những service instance đã tạo trước đó.
+A service plan describes a service option that a platform can provision for users. With Spring Cloud Service Broker, a service such as PostgreSQL might offer `starter`, `standard`, and `high-availability` plans, each specifying different capacity, performance, availability, usage limits, or support levels. Over time, a broker needs to add new plans, stop accepting provisions for old plans, or change how plans are delivered while continuing to manage service instances created earlier.
 
-Open Service Broker API (OSB API) tách service definition khỏi service instance. Catalog công bố các service plan hiện có để platform khám phá và lựa chọn. Khi provision, platform gửi `service_id` và `plan_id`; broker phải lưu liên kết đó để xử lý update, binding, truy vấn trạng thái và deprovision về sau. Vì vậy, vòng đời plan cần được thiết kế cùng với vòng đời tài nguyên, dữ liệu lịch sử và khả năng tương thích của broker.
+The Open Service Broker API (OSB API) separates the service definition from the service instance. The catalog publishes currently available service plans for the platform to discover and select. During provisioning, the platform sends `service_id` and `plan_id`; the broker must store that association to handle updates, bindings, status polling, and deprovisioning later. Therefore, plan lifecycle must be designed alongside resource lifecycle, historical data, and broker compatibility.
 
-## 1. Service plan là gì?
+## 1. What Is a Service Plan?
 
-Một service definition đại diện cho một loại dịch vụ, ví dụ PostgreSQL. Một service plan là một cấu hình được đặt tên trong service đó, ví dụ:
+A service definition represents a type of service, such as PostgreSQL. A service plan is a named configuration within that service, for example:
 
-| Plan | Cấu hình minh họa | Đối tượng sử dụng |
+| Plan | Illustrative Configuration | Target Audience |
 |---|---|---|
-| `starter` | 1 vCPU, RAM 1 GB, dung lượng 5 GB, backup giới hạn | Học tập hoặc thử nghiệm |
-| `standard` | 2 vCPU, RAM 4 GB, dung lượng 50 GB, backup hằng ngày | Ứng dụng production tải vừa |
-| `high-availability` | 4 vCPU, RAM 16 GB, dung lượng 200 GB, nhiều replica và failover | Hệ thống cần tính sẵn sàng cao |
+| `starter` | 1 vCPU, 1 GB RAM, 5 GB storage, limited backups | Learning or testing |
+| `standard` | 2 vCPU, 4 GB RAM, 50 GB storage, daily backups | Medium-load production applications |
+| `high-availability` | 4 vCPU, 16 GB RAM, 200 GB storage, multiple replicas and failover | Systems requiring high availability |
 
-Các thông số trên là ví dụ nghiệp vụ. OSB API không bắt buộc mọi broker phải dùng cùng cách tính CPU, RAM hay dung lượng. Broker xác định ý nghĩa thực tế của plan và phải thực thi nhất quán với thông tin đã công bố.
+These specifications are business examples. The OSB API does not require every broker to calculate CPU, RAM, or storage the same way. The broker defines the actual meaning of a plan and must enforce it consistently with what is published.
 
-Trong catalog, một service definition thường có các field:
+In the catalog, a service definition typically has these fields:
 
-- `id`: định danh service ổn định.
-- `name`, `description`: tên và mô tả service.
-- `bindable`: cho biết service instance có hỗ trợ binding hay không.
-- `plans`: danh sách plan được công bố.
-- `plan_updateable`: cho biết broker hỗ trợ thay đổi plan của instance đã provision hay không.
-- `metadata`, `tags`, `requires`: thông tin bổ sung, phân loại và yêu cầu capability của platform.
+- `id`: stable service identifier.
+- `name`, `description`: service name and description.
+- `bindable`: indicates whether service instances support binding.
+- `plans`: list of published plans.
+- `plan_updateable`: indicates whether the broker supports changing the plan of a provisioned instance.
+- `metadata`, `tags`, `requires`: supplementary information, categorization, and platform capability requirements.
 
-Một plan thường có `id`, `name`, `description`, `free`, `bindable`, `metadata` và có thể có schema cho parameters. Các field cụ thể phụ thuộc phiên bản OSB API mà broker công bố. Không nên dùng metadata tùy chỉnh để thay thế một field giao thức đã có ý nghĩa chuẩn.
+A plan typically has `id`, `name`, `description`, `free`, `bindable`, `metadata`, and optionally parameter schemas. Exact fields depend on the OSB API version published by the broker. Do not use custom metadata to replace a protocol field that already has standard semantics.
 
-Ví dụ catalog rút gọn:
+Simplified catalog example:
 
 ```json
 {
@@ -35,21 +35,21 @@ Ví dụ catalog rút gọn:
     {
       "id": "postgresql-service-v1",
       "name": "postgresql",
-      "description": "Dịch vụ PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL service",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "postgresql-starter-v1",
           "name": "starter",
-          "description": "Dành cho môi trường thử nghiệm",
+          "description": "For testing environments",
           "free": true,
           "bindable": true
         },
         {
           "id": "postgresql-standard-v1",
           "name": "standard",
-          "description": "Dành cho ứng dụng production tải vừa",
+          "description": "For medium-load production applications",
           "free": false,
           "bindable": true
         }
@@ -59,44 +59,44 @@ Ví dụ catalog rút gọn:
 }
 ```
 
-`plan_updateable` nằm ở service definition và mô tả khả năng thay đổi plan của service instance. Nếu broker công bố `true`, broker cần triển khai luồng update tương ứng trong OSB API. Nếu broker không hỗ trợ thay đổi plan, không nên công bố khả năng này chỉ để marketplace hiển thị một lựa chọn.
+`plan_updateable` lives on the service definition and describes whether a service instance's plan can be changed. If the broker publishes `true`, it must implement the corresponding update flow in the OSB API. If the broker does not support plan changes, do not advertise this capability merely so the marketplace displays an option.
 
-## 2. Định danh plan và dữ liệu cần lưu
+## 2. Plan Identifiers and Data to Store
 
-### 2.1. `plan_id` là định danh, không phải tên hiển thị
+### 2.1. `plan_id` Is an Identifier, Not a Display Name
 
-Platform gửi `plan_id` trong request provision và có thể gửi `plan_id` mới trong request update. `plan_id` phải được giữ ổn định trong suốt vòng đời của plan. Tên hiển thị, mô tả, giá trình bày hoặc metadata có thể thay đổi theo chính sách, nhưng thay đổi `name` không nên làm thay đổi ý nghĩa của ID đã được lưu trên các instance.
+The platform sends `plan_id` in provision requests and may send a new `plan_id` in update requests. `plan_id` must remain stable throughout the plan's lifecycle. Display names, descriptions, displayed pricing, or metadata can evolve per policy, but changing `name` should not change the meaning of IDs already stored on instances.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
 | `service_id` | `postgresql-service-v1` |
 | `plan_id` | `postgresql-standard-v1` |
 | `name` | `standard` |
 | Display name | `PostgreSQL Standard` |
-| Nội dung cấu hình | 2 vCPU, RAM 4 GB, 50 GB storage |
+| Configuration contents | 2 vCPU, 4 GB RAM, 50 GB storage |
 
-Trong dữ liệu broker, nên xác định plan bằng cặp `service_id` và `plan_id`, đồng thời giữ phạm vi platform nếu broker phục vụ nhiều platform instance. Không dùng tên plan làm khóa vì tên có thể trùng giữa các service hoặc được đổi cho mục đích trình bày.
+In broker data, identify a plan by the `service_id` and `plan_id` pair, and preserve platform scope if the broker serves multiple platform instances. Do not use plan names as keys because names can collide across services or be edited for presentation purposes.
 
-### 2.2. Lưu plan được chọn trên service instance
+### 2.2. Storing the Selected Plan on the Service Instance
 
-Khi provision thành công hoặc được chấp nhận xử lý, broker cần lưu các thông tin đủ để quản lý tài nguyên về sau:
+When provisioning succeeds or is accepted for processing, the broker must store enough information to manage the resource later:
 
-| Trường dữ liệu gợi ý | Mục đích |
+| Suggested Data Field | Purpose |
 |---|---|
-| `platform_instance_id` | Phạm vi platform sở hữu instance |
-| `service_instance_id` | ID instance do platform gửi |
-| `service_id` | Service definition đã được chọn |
-| `plan_id` | Plan đã được chọn tại thời điểm provision hoặc update thành công |
-| `plan_revision` | Phiên bản cấu hình nội bộ được áp dụng |
-| `plan_snapshot` hoặc tham chiếu cấu hình | Giữ lại các tham số cần thiết để vận hành instance cũ |
-| `parameters` | Các tùy chọn người dùng gửi khi provision/update, sau khi loại bỏ dữ liệu nhạy cảm khỏi log |
-| `status` | Trạng thái tài nguyên và operation |
+| `platform_instance_id` | Platform scope owning the instance |
+| `service_instance_id` | Instance ID sent by the platform |
+| `service_id` | Selected service definition |
+| `plan_id` | Plan selected at successful provision or update |
+| `plan_revision` | Internal configuration version applied |
+| `plan_snapshot` or configuration reference | Retains parameters required to operate legacy instances |
+| `parameters` | User options sent on provision/update, with sensitive data excluded from logs |
+| `status` | Resource and operation state |
 
-`plan_revision` và `plan_snapshot` là đề xuất mô hình dữ liệu nội bộ, không phải field bắt buộc của OSB API. Chúng hữu ích khi broker thay đổi cấu hình plan hiện tại nhưng vẫn cần biết tài nguyên cũ được tạo với giới hạn hoặc quy tắc nào. Không lưu secret dạng rõ trong snapshot; lưu tham chiếu đến secret manager hoặc kho credential bảo mật.
+`plan_revision` and `plan_snapshot` are internal data modeling suggestions, not mandatory OSB API fields. They are useful when the broker modifies the current plan configuration yet still needs to know the limits or rules under which an older resource was created. Do not store plaintext secrets in snapshots; store references to a secret manager or secure credential store.
 
-Ví dụ bảng dữ liệu tối giản:
+Minimal table example:
 
 ```sql
 CREATE TABLE service_plan_revision (
@@ -120,23 +120,23 @@ CREATE TABLE service_instance (
 );
 ```
 
-DDL trên minh họa cách giữ phiên bản plan và liên kết instance. Kiểu JSON, timestamp và cú pháp khóa cần điều chỉnh theo hệ quản trị cơ sở dữ liệu thực tế.
+The DDL above illustrates keeping plan revisions and instance associations. JSON types, timestamp types, and key syntax must be adjusted for the actual database management system.
 
-## 3. Thêm service plan mới
+## 3. Adding a New Service Plan
 
-Thêm plan mới thường là thay đổi tương thích nếu plan hiện tại vẫn giữ nguyên ID và hành vi. Ví dụ broker bổ sung `high-availability` cho PostgreSQL trong khi các instance `starter` và `standard` tiếp tục hoạt động.
+Adding a new plan is typically a backwards-compatible change as long as existing plans retain their IDs and behavior. For instance, the broker adds `high-availability` for PostgreSQL while `starter` and `standard` instances keep running.
 
-Quy trình nên gồm:
+The workflow should include:
 
-1. Xác định cấu hình và capability cần thiết của plan mới: CPU, RAM, storage, backup, replication, network hoặc giới hạn kết nối.
-2. Cấp `plan_id` mới, ổn định và chưa được dùng cho một plan có ý nghĩa khác.
-3. Cập nhật catalog để công bố plan mới cùng mô tả, metadata, `free`, `bindable` và schema parameters phù hợp.
-4. Kiểm tra broker có thể provision và bind instance với plan mới trên từng platform được hỗ trợ.
-5. Phát hành catalog và theo dõi request provision, operation, chi phí và tài nguyên thực tế.
+1. Define the required configuration and capabilities of the new plan: CPU, RAM, storage, backups, replication, network, or connection limits.
+2. Assign a new, stable `plan_id` that has never been used for a plan with different semantics.
+3. Update the catalog to publish the new plan with appropriate description, metadata, `free`, `bindable`, and parameter schemas.
+4. Verify the broker can provision and bind instances with the new plan on each supported platform.
+5. Release the catalog and monitor provision requests, operations, costs, and actual resources.
 
-Thêm plan không có nghĩa tự động chuyển các instance cũ sang plan mới. Instance cũ tiếp tục gắn với `plan_id` mà platform đã chọn. Chỉ thay đổi plan của instance khi có request update hợp lệ và broker hỗ trợ khả năng đó.
+Adding a plan does not mean automatically migrating old instances to the new plan. Legacy instances remain tied to the `plan_id` selected by the platform. Change an instance's plan only when a valid update request arrives and the broker supports that capability.
 
-Ví dụ request provision:
+Provision request example:
 
 ```http
 PUT /v2/service_instances/db-prod-17?accepts_incomplete=true HTTP/1.1
@@ -156,57 +156,57 @@ Authorization: Basic <broker-credentials>
 }
 ```
 
-Broker cần xác thực `service_id` và `plan_id`, kiểm tra plan đang cho phép provision, validate parameters theo schema và kiểm tra capability của platform. Nếu thao tác chạy bất đồng bộ, broker lưu operation cùng plan được yêu cầu trước khi trả `202 Accepted`.
+The broker must validate `service_id` and `plan_id`, verify the plan allows provisioning, validate parameters against schemas, and check platform capabilities. If the operation runs asynchronously, the broker stores the operation along with the requested plan before returning `202 Accepted`.
 
-## 4. Ngừng cung cấp plan mà không làm mất instance cũ
+## 4. Retiring a Plan Without Losing Legacy Instances
 
-Ngừng cung cấp plan là quyết định về catalog và chính sách provision mới. Ví dụ plan `starter` không còn phù hợp cho workload production hoặc nhà cung cấp muốn chuyển khách hàng sang `standard`.
+Retiring a plan is a catalog and new-provisioning policy decision. For example, the `starter` plan is no longer suitable for production workloads or the provider wants customers to move to `standard`.
 
-Một vòng đời nội bộ có thể dùng các trạng thái sau:
+An internal lifecycle can use the following states:
 
-| Trạng thái nội bộ | Có hiển thị cho provision mới? | Có quản lý instance hiện hữu? |
+| Internal State | Shown for New Provisions? | Manages Existing Instances? |
 |---|---:|---:|
-| `ACTIVE` | Có | Có |
-| `DEPRECATED` | Tùy chính sách và marketplace | Có |
-| `RETIRED` | Không | Có |
-| `PURGED` | Không | Chỉ khi đã hoàn tất chính sách lưu trữ và không còn tham chiếu cần thiết |
+| `ACTIVE` | Yes | Yes |
+| `DEPRECATED` | Depends on policy and marketplace | Yes |
+| `RETIRED` | No | Yes |
+| `PURGED` | No | Only after retention policy completes and no references remain needed |
 
-Đây là trạng thái quản trị nội bộ. OSB API không định nghĩa một bộ enum lifecycle như trên cho mọi broker. Nếu muốn marketplace hiển thị nhãn deprecated, broker có thể dùng metadata theo quy ước của platform, nhưng không được giả định mọi platform đều hiểu khóa đó.
+These are internal administrative states. The OSB API does not define such a lifecycle enum for every broker. If you want the marketplace to display a deprecated badge, the broker can use metadata according to platform conventions, though you must not assume every platform understands that key.
 
-Khi ngừng nhận provision mới, broker có thể loại plan khỏi danh sách `plans` trả về trong catalog hoặc áp dụng chính sách tương thích phù hợp với platform. Dù chọn cách nào, broker vẫn phải xử lý các service instance đã được tạo từ plan đó. Không được suy luận rằng plan không còn trong catalog thì các instance cũ có thể bị xóa hoặc không cần deprovision.
+When stopping new provisions, the broker can remove the plan from the `plans` list returned in the catalog or apply a compatibility policy suitable for the platform. Either way, the broker must still handle service instances already created from that plan. Never conclude that because a plan is no longer in the catalog, old instances can be dropped or do not require deprovisioning.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Giữ bản ghi plan cũ hoặc snapshot cấu hình đủ để đọc trạng thái, binding, update theo chính sách và deprovision.
-- Kiểm tra plan lifecycle khi provision để từ chối tạo instance mới từ plan đã retired.
-- Tra cứu plan lịch sử khi xử lý instance cũ; không chỉ tra trong danh sách plan đang public của catalog.
-- Không xóa `plan_id` khỏi dữ liệu instance đã tồn tại.
-- Giữ logic deprovision hoạt động ngay cả khi service hoặc plan tương ứng đã ngừng xuất hiện trong catalog.
-- Có lộ trình thông báo và di chuyển cho người dùng nếu plan cần được thay thế.
+- Keep old plan records or configuration snapshots sufficient to read state, bind, update per policy, and deprovision.
+- Check plan lifecycle during provisioning to reject creating new instances from retired plans.
+- Look up historical plans when handling legacy instances; do not search only the currently public catalog list.
+- Never delete `plan_id` from existing instance records.
+- Keep deprovision logic functional even when the corresponding service or plan no longer appears in the catalog.
+- Provide a communication and migration roadmap for users if a plan needs replacement.
 
-Ví dụ: `starter` đã retired, catalog không còn công bố plan này. Một instance `db-lab-01` vẫn lưu `plan_id=postgresql-starter-v1`. Khi platform gửi `DELETE /v2/service_instances/db-lab-01`, broker tra cứu instance và bản ghi plan lịch sử để thu hồi tài nguyên. Broker không yêu cầu plan cũ phải còn active trong catalog mới có thể deprovision.
+Example: `starter` is retired, and the catalog no longer publishes this plan. An instance `db-lab-01` still stores `plan_id=postgresql-starter-v1`. When the platform sends `DELETE /v2/service_instances/db-lab-01`, the broker looks up the instance and historical plan record to reclaim resources. The broker does not require the old plan to still be active in the catalog to deprovision.
 
-## 5. Thay đổi plan và tương thích ngược
+## 5. Changing Plans and Backwards Compatibility
 
-Không phải mọi thay đổi plan đều có cùng mức độ ảnh hưởng. Nên phân biệt thay đổi trình bày, thay đổi cấu hình mặc định và thay đổi có thể làm thay đổi tài nguyên hiện hữu.
+Not all plan changes carry the same impact. Distinguish presentation changes, default configuration changes, and changes that could affect existing resources.
 
-| Loại thay đổi | Ví dụ | Hướng xử lý |
+| Change Type | Example | Handling Approach |
 |---|---|---|
-| Trình bày | Sửa mô tả, display name, documentation URL | Có thể cập nhật metadata mà giữ nguyên plan ID |
-| Cấu hình mặc định cho provision mới | Instance mới nhận backup retention 14 ngày thay vì 7 ngày | Đánh giá có cần revision mới; instance cũ giữ cấu hình đã áp dụng |
-| Thay đổi giới hạn tài nguyên hiện hữu | Tăng RAM, storage hoặc số replica | Cần quy trình migration/update rõ ràng; không âm thầm đổi cấu hình mọi instance |
-| Thay đổi ý nghĩa thương mại hoặc hợp đồng | Thay đổi lớn về quota, SLA hoặc giá | Cân nhắc plan ID mới và chính sách chuyển đổi minh bạch |
-| Ngừng plan | Không cho provision mới từ plan cũ | Ẩn/đánh dấu theo chính sách; vẫn quản lý instance cũ |
+| Presentation | Edit description, display name, documentation URL | Update metadata while keeping plan ID unchanged |
+| Default config for new provisions | New instances receive 14-day backup retention instead of 7 | Assess whether a new revision is needed; old instances keep applied config |
+| Existing resource limit changes | Increase RAM, storage, or replica count | Needs an explicit migration/update workflow; do not silently alter all instances |
+| Commercial or contractual semantic changes | Major changes to quotas, SLAs, or pricing | Consider a new plan ID and transparent migration policy |
+| Retiring a plan | Disallow new provisions from old plan | Hide/flag per policy; continue managing legacy instances |
 
-Nếu thay đổi làm thay đổi ý nghĩa của plan, tạo plan ID mới thường dễ hiểu và an toàn hơn việc tái sử dụng ID cũ. ID mới cho phép platform phân biệt lựa chọn mới với instance được tạo trước đó. Các instance cũ vẫn giữ ID cũ cho đến khi có quy trình chuyển đổi được chấp thuận.
+If a change alters the meaning of a plan, creating a new plan ID is usually clearer and safer than reusing the old ID. A new ID lets the platform distinguish the new offering from previously created instances. Legacy instances retain the old ID until an approved transition workflow executes.
 
-### 5.1. Cờ `plan_updateable`
+### 5.1. The `plan_updateable` Flag
 
-OSB API có field `plan_updateable` ở service definition. Field này cho biết service có hỗ trợ thay đổi plan của một service instance đã provision hay không. Nếu broker công bố khả năng này, broker phải xử lý request update có `plan_id` mới theo hợp đồng OSB API.
+The OSB API has the `plan_updateable` field on the service definition. This field indicates whether the service supports changing the plan of an already-provisioned service instance. If the broker advertises this capability, it must process update requests carrying a new `plan_id` according to the OSB API contract.
 
-Khi `plan_updateable` là `false` hoặc không được công bố, platform không nên giả định người dùng có thể đổi plan cho instance hiện có. Broker cần trả lỗi theo quy tắc OSB API nếu nhận yêu cầu thay đổi plan không được hỗ trợ và bảo đảm không để lại trạng thái dở dang.
+When `plan_updateable` is `false` or omitted, the platform should not assume users can change plans on existing instances. The broker must return an error per OSB API rules if it receives an unsupported plan change request and ensure no partial state is left behind.
 
-Khi hỗ trợ, endpoint update có dạng:
+When supported, the update endpoint takes the form:
 
 ```http
 PATCH /v2/service_instances/db-prod-17?accepts_incomplete=true HTTP/1.1
@@ -223,13 +223,13 @@ Authorization: Basic <broker-credentials>
 }
 ```
 
-Broker cần kiểm tra service ID, plan ID đích, trạng thái instance, khả năng update và các parameters. Ngoài ra cần kiểm tra việc chuyển từ cấu hình hiện tại sang plan mới có được hỗ trợ hay không. Ví dụ giảm storage từ 200 GB xuống 50 GB có thể không khả thi nếu dữ liệu hiện tại đã vượt giới hạn mới.
+The broker must validate the service ID, target plan ID, instance state, update capability, and parameters. It must also check whether transitioning from the current configuration to the new plan is supported. For example, shrinking storage from 200 GB to 50 GB may not be feasible if existing data already exceeds the new limit.
 
-### 5.2. Thay đổi plan đồng bộ và bất đồng bộ
+### 5.2. Synchronous and Asynchronous Plan Changes
 
-Nếu thay đổi plan hoàn thành nhanh, broker có thể trả response update đồng bộ theo OSB API. Nếu cần di chuyển dữ liệu, thay đổi topology, tạo replica hoặc điều chỉnh tài nguyên trên Kubernetes/Cloud Foundry, broker có thể cần xử lý bất đồng bộ khi platform gửi `accepts_incomplete=true`.
+If a plan change finishes quickly, the broker can return a synchronous update response per the OSB API. If data migration, topology changes, replica creation, or resource resizing on Kubernetes/Cloud Foundry is required, the broker may need to process asynchronously when the platform sends `accepts_incomplete=true`.
 
-Luồng bất đồng bộ nên lưu rõ plan hiện tại và plan đích:
+Asynchronous flows should explicitly store both the current plan and target plan:
 
 ```mermaid
 sequenceDiagram
@@ -239,61 +239,61 @@ sequenceDiagram
     participant W as Worker
     participant I as Infrastructure
 
-    P->>B: PATCH instance, plan_id mới
-    B->>B: Validate plan và khả năng migration
-    B->>DB: Lưu operation, old_plan, target_plan
+    P->>B: PATCH instance, new plan_id
+    B->>B: Validate plan and migration feasibility
+    B->>DB: Save operation, old_plan, target_plan
     B-->>P: 202 Accepted + operation
     P->>B: GET last_operation
-    B->>DB: Đọc trạng thái
+    B->>DB: Read state
     B-->>P: In progress
-    W->>DB: Đọc operation
-    W->>I: Thực hiện migration/resize
-    I-->>W: Kết quả
-    W->>DB: Commit plan_id mới nếu thành công
+    W->>DB: Read operation
+    W->>I: Execute migration/resize
+    I-->>W: Result
+    W->>DB: Commit new plan_id on success
     P->>B: GET last_operation
-    B-->>P: Succeeded hoặc Failed
+    B-->>P: Succeeded or Failed
 ```
 
-Không cập nhật `plan_id` của service instance thành plan đích ngay khi vừa nhận PATCH nếu hạ tầng chưa chuyển đổi thành công. Có thể lưu `target_plan_id` trong operation; chỉ commit plan hiện tại khi migration hoàn tất. Nếu thất bại, broker cần ghi nhận lỗi, giữ trạng thái nhất quán và có cách retry hoặc rollback phù hợp.
+Do not update the service instance's `plan_id` to the target plan right when receiving `PATCH` if the infrastructure has not yet completed the transition. Store `target_plan_id` in the operation; commit the active plan only once migration finishes. On failure, the broker must record the error, keep state consistent, and provide appropriate retry or rollback handling.
 
-Request update có thể được gửi lại. Broker cần áp dụng idempotency dựa trên service instance, operation và trạng thái hiện tại; không tạo nhiều migration cho cùng một chuyển đổi chỉ vì platform retry request. Operation record nên chứa `platform_instance_id`, `service_instance_id`, `old_plan_id`, `target_plan_id`, parameters đã chuẩn hóa, trạng thái và mốc thời gian.
+Update requests may be retried. The broker must enforce idempotency based on the service instance, operation, and current state; never trigger multiple migrations for the same transition just because the platform retried the request. The operation record should hold `platform_instance_id`, `service_instance_id`, `old_plan_id`, `target_plan_id`, normalized parameters, status, and timestamps.
 
-## 6. Triển khai quản lý plan bằng Spring Cloud Open Service Broker
+## 6. Implementing Plan Management with Spring Cloud Open Service Broker
 
-Trong Spring Cloud Open Service Broker, `Plan` biểu diễn một service plan trong catalog. `ServiceDefinition` chứa danh sách plan và khả năng update plan. Catalog service xây dựng model từ cấu hình hoặc repository; provisioning/update service dùng plan ID để chọn cấu hình tài nguyên.
+In Spring Cloud Open Service Broker, `Plan` represents a service plan in the catalog. `ServiceDefinition` holds the list of plans and plan update capability. The catalog service builds models from configuration or repositories; the provisioning/updating service uses the plan ID to select resource configurations.
 
-Ví dụ minh họa cách xây dựng hai plan:
+Illustrative example building two plans:
 
 ```java
 Plan starter = Plan.builder()
         .id("postgresql-starter-v1")
         .name("starter")
-        .description("Dành cho môi trường thử nghiệm")
+        .description("For testing environments")
         .free(true)
         .build();
 
 Plan standard = Plan.builder()
         .id("postgresql-standard-v1")
         .name("standard")
-        .description("Dành cho ứng dụng production tải vừa")
+        .description("For medium-load production applications")
         .free(false)
         .build();
 
 ServiceDefinition postgres = ServiceDefinition.builder()
         .id("postgresql-service-v1")
         .name("postgresql")
-        .description("Dịch vụ PostgreSQL được quản lý")
+        .description("Managed PostgreSQL service")
         .bindable(true)
         .planUpdateable(true)
         .plans(List.of(starter, standard))
         .build();
 ```
 
-Tên builder và kiểu dữ liệu có thể khác theo phiên bản thư viện. Hãy đối chiếu Javadoc của dependency đang dùng, đặc biệt với phương thức thiết lập `planUpdateable`. Đoạn code thể hiện mối quan hệ: plan thuộc service definition; khả năng đổi plan được công bố ở cấp service.
+Builder names and data types may vary across library versions. Check the Javadoc of the dependency in use, especially for setting `planUpdateable`. The snippet shows the relationship: plans belong to a service definition; plan update capability is published at the service level.
 
-### 6.1. Ánh xạ plan ID sang cấu hình nội bộ
+### 6.1. Mapping Plan IDs to Internal Configuration
 
-Provisioning service nên dùng một thành phần chuyên trách tra cứu plan và cấu hình tương ứng. Không nên rải chuỗi `if (planId.equals(...))` khắp các controller.
+The provisioning service should use a dedicated component to look up plans and their configurations. Avoid scattering `if (planId.equals(...))` chains throughout controllers.
 
 ```java
 public record PlanConfiguration(
@@ -322,13 +322,13 @@ public class PlanConfigurationService {
 }
 ```
 
-`findActive` chỉ phù hợp cho provision mới. Với instance cũ, cần một phương thức tra cứu revision lịch sử theo dữ liệu instance, kể cả khi plan đã retired. Tách hai đường tra cứu này giúp broker không vô tình từ chối deprovision chỉ vì plan không còn active.
+`findActive` is suitable only for new provisions. For legacy instances, provide a method to look up historical revisions using instance data, even if the plan has retired. Separating these two lookup paths prevents the broker from accidentally rejecting deprovision just because a plan is no longer active.
 
-### 6.2. Xử lý request update
+### 6.2. Handling Update Requests
 
-Trong controller tích hợp OSB, framework chuyển request update thành model tương ứng và gọi service xử lý. Lớp nghiệp vụ cần nhận service instance hiện tại, plan đích và parameters để quyết định có thể chuyển đổi hay không.
+In the OSB integration controller, the framework converts the update request into the corresponding model and invokes the handling service. The business layer must receive the current service instance, target plan, and parameters to decide whether transition is possible.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 UpdateDecision validatePlanChange(
@@ -351,55 +351,55 @@ UpdateDecision validatePlanChange(
 }
 ```
 
-Đây là pseudocode về trách nhiệm nghiệp vụ, không phải một chữ ký method bắt buộc của Spring Cloud Open Service Broker. Việc thực hiện update cần tuân thủ các model request/response của phiên bản framework và OSB API mà ứng dụng đang sử dụng.
+This is pseudocode illustrating business responsibilities, not a mandatory method signature in Spring Cloud Open Service Broker. Implementing updates must follow the request/response models of the framework and OSB API version the application uses.
 
-## 7. Quản lý instance cũ khi plan thay đổi
+## 7. Managing Legacy Instances When Plans Change
 
-Đây là phần dễ bị bỏ sót khi thiết kế catalog. Catalog hiện tại phản ánh lựa chọn được công bố ở thời điểm hiện tại; nó không phải nguồn duy nhất để xác định tài nguyên đã tồn tại được tạo như thế nào.
+This is an area easily overlooked when designing a catalog. The current catalog reflects options published at the present time; it is not the sole source for determining how already-existing resources were created.
 
-Giả sử phiên bản đầu tiên có plan `standard-v1` với 2 vCPU, 4 GB RAM và 50 GB storage. Phiên bản mới cung cấp `standard-v2` với 4 vCPU, 8 GB RAM và 100 GB storage. Sau khi phát hành, một số instance vẫn đang dùng `standard-v1`, số khác dùng `standard-v2`.
+Suppose the first release had plan `standard-v1` with 2 vCPU, 4 GB RAM, and 50 GB storage. A new release introduces `standard-v2` with 4 vCPU, 8 GB RAM, and 100 GB storage. After release, some instances still run `standard-v1`, while others run `standard-v2`.
 
-Broker cần:
+The broker must:
 
-1. Lưu `plan_id` và revision đã áp dụng vào từng instance.
-2. Giữ cấu hình lịch sử đủ để binding, update và deprovision instance cũ.
-3. Chỉ sử dụng cấu hình plan mới cho instance provision mới hoặc instance đã chuyển đổi thành công.
-4. Không tự động thay đổi quota, giá hoặc SLA của instance cũ chỉ vì catalog được cập nhật.
-5. Có kế hoạch migration và thông báo rõ ràng nếu plan cũ cần ngừng vận hành.
+1. Store the applied `plan_id` and revision on each instance.
+2. Retain enough historical configuration to bind, update, and deprovision legacy instances.
+3. Apply the new plan configuration only to newly provisioned instances or successfully migrated ones.
+4. Never automatically alter quotas, pricing, or SLAs of legacy instances merely because the catalog was updated.
+5. Have a clear migration plan and notification process if an old plan must be decommissioned.
 
-Với binding, broker cần bảo đảm credential và endpoint được tạo phù hợp với tài nguyên hiện tại của instance, không lấy mặc định từ plan active mới nhất nếu instance vẫn thuộc revision cũ. Với deprovision, broker phải dùng thông tin tài nguyên thực tế đã lưu để thu hồi đúng resource, ngay cả khi plan đã biến mất khỏi catalog.
+For bindings, the broker must ensure generated credentials and endpoints match the instance's actual current resources, rather than defaulting to the latest active plan if the instance remains on an old revision. For deprovisioning, the broker must use the stored actual resource details to properly reclaim resources, even if the plan has disappeared from the catalog.
 
-Nếu provider infrastructure không còn hỗ trợ một phiên bản cấu hình cũ, broker cần một quy trình chuyển đổi bắt buộc hoặc xử lý ngoại lệ có kiểm soát. Xóa bản ghi plan cũ mà không có migration sẽ khiến broker không còn đủ thông tin để vận hành và thu hồi tài nguyên.
+If provider infrastructure no longer supports a legacy configuration version, the broker needs a mandatory migration procedure or controlled exception handling. Deleting old plan records without migration leaves the broker without enough information to operate and reclaim resources.
 
-## 8. Kiểm thử vòng đời plan
+## 8. Testing the Plan Lifecycle
 
-Các kiểm thử cần bao phủ cả catalog mới và tài nguyên cũ:
+Tests should cover both the new catalog and legacy resources:
 
-- Catalog trả về đúng các plan đang active với ID ổn định và metadata đúng cấp.
-- Provision mới với plan active thành công; provision với plan retired bị từ chối theo chính sách.
-- Instance đã provision trước khi plan bị retired vẫn có thể truy vấn trạng thái, binding và deprovision.
-- Thay đổi display name hoặc mô tả không làm thay đổi plan ID đã lưu.
-- Khi `plan_updateable=false`, request đổi plan bị từ chối và instance không bị thay đổi.
-- Khi `plan_updateable=true`, PATCH với plan đích hợp lệ cập nhật đúng cấu hình và lưu revision mới.
-- PATCH với plan không tồn tại, parameters sai schema hoặc migration không khả thi không làm thay đổi trạng thái instance.
-- Với update bất đồng bộ, `last_operation` phản ánh đúng trạng thái; plan hiện tại chỉ được commit sau khi migration thành công.
-- Retry cùng một request update không tạo migration hoặc tài nguyên trùng lặp.
-- Plan mới không làm ảnh hưởng binding hoặc deprovision của instance dùng plan cũ.
-- Catalog sau khi retire không công bố plan mới cho provision nhưng vẫn giữ đường xử lý tài nguyên lịch sử.
+- Catalog returns the right active plans with stable IDs and properly scoped metadata.
+- New provision with an active plan succeeds; provision with a retired plan is rejected per policy.
+- Instances provisioned before a plan was retired can still be polled for status, bound, and deprovisioned.
+- Changing display names or descriptions does not alter stored plan IDs.
+- When `plan_updateable=false`, plan change requests are rejected and instances remain untouched.
+- When `plan_updateable=true`, `PATCH` with a valid target plan updates configuration properly and records the new revision.
+- `PATCH` with a non-existent plan, schema-invalid parameters, or infeasible migration leaves instance state unchanged.
+- For asynchronous updates, `last_operation` accurately reflects status; the active plan is committed only after migration succeeds.
+- Retrying the same update request does not trigger duplicate migrations or duplicate resources.
+- New plans do not interfere with binding or deprovisioning of instances on old plans.
+- Catalog after retirement no longer publishes the plan for new provisions while retaining historical resource handling paths.
 
-## 9. Lỗi thường gặp và cách khắc phục
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `name` thay `plan_id` làm khóa | Đổi tên có thể làm mất liên kết | Dùng ID ổn định, lưu service ID và plan ID |
-| Tái sử dụng plan ID cho cấu hình khác | Instance cũ có thể bị hiểu sai cấu hình | Cấp ID mới khi ý nghĩa plan thay đổi đáng kể |
-| Xóa plan khỏi database khi retire | Không thể quản lý hoặc thu hồi instance cũ | Giữ revision lịch sử và tham chiếu từ instance |
-| Chỉ tra plan trong catalog active | Deprovision instance cũ thất bại | Tách tra cứu provision mới và tra cứu plan lịch sử |
-| Công bố `plan_updateable=true` nhưng không xử lý PATCH | Platform hiển thị khả năng không tồn tại | Chỉ bật khi có migration/update thực sự |
-| Đổi plan ID trước khi migration hoàn tất | Dữ liệu broker không khớp hạ tầng | Lưu target plan trong operation và commit khi thành công |
-| Thay đổi giới hạn plan âm thầm | Instance cũ bị thay đổi ngoài dự kiến | Dùng revision, plan ID mới hoặc migration có kiểm soát |
-| Dùng metadata deprecated như field chuẩn | Platform khác có thể bỏ qua | Xem đây là quy ước riêng và quản lý lifecycle nội bộ |
+| Using `name` instead of `plan_id` as key | Renaming can break associations | Use stable IDs, store service ID and plan ID |
+| Reusing a plan ID for a different configuration | Legacy instances may be misinterpreted | Issue a new ID when plan semantics change significantly |
+| Deleting a plan from database upon retirement | Unable to manage or reclaim old instances | Retain historical revisions and instance references |
+| Looking up plans only in active catalog | Deprovisioning legacy instances fails | Separate new-provision lookup from historical plan lookup |
+| Publishing `plan_updateable=true` without handling PATCH | Platform displays a non-existent capability | Enable only when real migration/update exists |
+| Switching plan ID before migration completes | Broker data mismatches infrastructure | Store target plan in operation and commit on success |
+| Silently changing plan limits | Existing instances change unexpectedly | Use revisions, new plan IDs, or controlled migration |
+| Treating deprecated metadata as a standard field | Other platforms may ignore it | Treat it as a custom convention and manage lifecycle internally |
 
-## 10. Kết luận
+## 10. Conclusion
 
-Quản lý service plan là quản lý vòng đời của một hợp đồng cấu hình mà platform chọn khi tạo service instance. Hãy cấp plan ID ổn định, công bố các plan active trong catalog, dùng `plan_updateable` đúng với khả năng thực tế, và lưu plan ID cùng revision đã áp dụng trên mỗi instance. Khi thêm plan mới, không tự chuyển instance cũ; khi retire plan, vẫn phải hỗ trợ tài nguyên lịch sử; khi thay đổi plan, cần migration đồng bộ hoặc bất đồng bộ có kiểm soát, idempotency và khả năng rollback. Cách tổ chức này giúp Spring Cloud Service Broker phát triển catalog theo thời gian mà không làm mất khả năng vận hành những instance đã được platform provision.
+Managing service plans means managing the lifecycle of a configuration contract selected by the platform when creating service instances. Assign stable plan IDs, publish active plans in the catalog, set `plan_updateable` to match actual capabilities, and store the applied plan ID and revision on each instance. When adding new plans, do not automatically move legacy instances; when retiring plans, continue supporting historical resources; and when changing plans, enforce controlled synchronous or asynchronous migration with idempotency and rollback support. This organization allows Spring Cloud Service Broker to evolve its catalog over time without losing the ability to operate instances already provisioned by the platform.

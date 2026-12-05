@@ -1,40 +1,40 @@
-# Khai báo ReactiveNeo4jRepository và các kiểu kết quả phù hợp
+# Declaring ReactiveNeo4jRepository and Choosing Appropriate Result Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Khai báo repository reactive bằng `ReactiveNeo4jRepository<T, ID>`.
-- Hiểu các repository interface mà `ReactiveNeo4jRepository` kế thừa và nhóm thao tác được cung cấp.
-- Chọn `Mono<T>`, `Flux<T>`, `Mono<Boolean>`, `Mono<Long>` và `Mono<Void>` theo số lượng kết quả.
-- Khai báo derived query và custom Cypher với kiểu trả về reactive.
-- Sử dụng `Sort`, giới hạn kết quả và xây dựng truy vấn phân trang phù hợp với reactive.
-- Tránh chuyển luồng reactive thành thao tác đồng bộ bằng `block()` hoặc tự gọi `subscribe()` trong tầng repository/service.
+- Declare a reactive repository using `ReactiveNeo4jRepository<T, ID>`.
+- Understand the repository interfaces that `ReactiveNeo4jRepository` extends and the groups of operations provided.
+- Choose `Mono<T>`, `Flux<T>`, `Mono<Boolean>`, `Mono<Long>`, and `Mono<Void>` based on result cardinality.
+- Declare derived queries and custom Cypher queries with reactive return types.
+- Use `Sort`, limit results, and build reactive-friendly pagination queries.
+- Avoid turning reactive flows into synchronous operations with `block()` or calling `subscribe()` inside the repository/service layer.
 
-## 1. Reactive repository trong Spring Data Neo4j
+## 1. Reactive Repositories in Spring Data Neo4j
 
-Spring Data Neo4j (SDN) hỗ trợ hai mô hình truy cập dữ liệu: imperative và reactive. Mô hình reactive dựa trên Reactive Streams và Project Reactor, cho phép biểu diễn kết quả database bằng publisher thay vì trả về object hoặc collection đồng bộ.
+Spring Data Neo4j (SDN) supports two data access models: imperative and reactive. The reactive model is built on Reactive Streams and Project Reactor, representing database results as publishers instead of returning synchronous objects or collections.
 
-Repository reactive chuyên biệt của SDN là:
+SDN's dedicated reactive repository is:
 
 ```java
 org.springframework.data.neo4j.repository.ReactiveNeo4jRepository
 ```
 
-Interface này được tham số hóa bằng:
+This interface is parameterized by:
 
-- `T`: kiểu entity mà repository quản lý.
-- `ID`: kiểu của trường định danh `@Id` trong entity.
+- `T`: the entity type managed by the repository.
+- `ID`: the type of the entity's `@Id` field.
 
-Ví dụ, nếu entity `Movie` có ID kiểu `String`, repository được khai báo là `ReactiveNeo4jRepository<Movie, String>`.
+For example, if a `Movie` entity has a `String` ID, the repository is declared as `ReactiveNeo4jRepository<Movie, String>`.
 
-Reactive repository không làm thay đổi cách mô hình hóa node và relationship. Entity vẫn dùng các annotation như `@Node`, `@Id`, `@Relationship` và `@RelationshipProperties`. Điểm thay đổi nằm ở API truy cập: các thao tác đọc và ghi trả về `Mono` hoặc `Flux`.
+Reactive repositories do not change how nodes and relationships are modeled. Entities still use annotations such as `@Node`, `@Id`, `@Relationship`, and `@RelationshipProperties`. The difference lies in the access API: read and write operations return `Mono` or `Flux`.
 
-## 2. Chuẩn bị reactive infrastructure
+## 2. Preparing the Reactive Infrastructure
 
-Reactive access yêu cầu Spring reactive infrastructure và Neo4j reactive driver support. SDN chứa cả imperative lẫn reactive programming model trong cùng thư viện; ứng dụng cần có các dependency reactive phù hợp, thường là Reactor và Spring WebFlux.
+Reactive access requires Spring's reactive infrastructure and Neo4j reactive driver support. SDN contains both imperative and reactive programming models in the same library; the application must include the appropriate reactive dependencies, typically Reactor and Spring WebFlux.
 
-Với Spring Boot, dependency thường dùng:
+With Spring Boot, common dependencies are:
 
 ```xml
 <dependency>
@@ -47,7 +47,7 @@ Với Spring Boot, dependency thường dùng:
 </dependency>
 ```
 
-Cấu hình kết nối Neo4j vẫn dùng namespace `spring.neo4j`:
+Neo4j connection settings still use the `spring.neo4j` namespace:
 
 ```properties
 spring.neo4j.uri=bolt://localhost:7687
@@ -55,9 +55,9 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=secret
 ```
 
-Reactive model yêu cầu Neo4j server phiên bản 4 trở lên và Spring reactive stack. Nếu dùng Spring Boot starter, repository thường được tự động bật theo cơ chế auto-configuration. Không cần tự khai báo annotation enable repository nếu cấu hình mặc định đã quét đúng package.
+The reactive model requires Neo4j server version 4 or higher and the Spring reactive stack. When using the Spring Boot starter, repositories are usually enabled automatically via auto-configuration. You do not need to declare the repository-enabling annotation manually if the default configuration already scans the right packages.
 
-Nếu ứng dụng tự cấu hình repository, có thể dùng `@EnableReactiveNeo4jRepositories`:
+If the application configures repositories manually, you can use `@EnableReactiveNeo4jRepositories`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -71,13 +71,13 @@ public class ReactiveNeo4jConfiguration {
 }
 ```
 
-Annotation này cho phép chỉ định package repository cần quét và các thành phần reactive tương ứng như `ReactiveNeo4jTemplate` hoặc `ReactiveNeo4jTransactionManager` khi ứng dụng có cấu hình riêng.
+This annotation lets you specify the repository packages to scan as well as corresponding reactive components such as `ReactiveNeo4jTemplate` or `ReactiveNeo4jTransactionManager` when the application defines custom beans.
 
-Không nên trộn imperative và reactive database access tùy tiện trong cùng một luồng nghiệp vụ. Dù SDN hỗ trợ cả hai mô hình trong cùng binary, việc trộn chúng khiến ranh giới transaction và cách thực thi khó dự đoán hơn.
+Do not arbitrarily mix imperative and reactive database access within the same business flow. Even though SDN supports both models in the same binary, mixing them makes transaction boundaries and execution behavior harder to predict.
 
-## 3. Entity dùng trong ví dụ
+## 3. Example Entity
 
-Giả sử ứng dụng quản lý phim. Entity được khai báo như một node thông thường:
+Suppose an application manages movies. The entity is declared as a standard node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -127,11 +127,11 @@ public class Movie {
 }
 ```
 
-Entity vẫn là mô hình dữ liệu được SDN ánh xạ sang node `Movie`. Reactive repository không yêu cầu entity phải kế thừa một lớp đặc biệt hoặc chứa `Mono`/`Flux` trong từng field.
+The entity remains a data model mapped by SDN to the `Movie` node. A reactive repository does not require entities to extend a special base class or wrap individual fields in `Mono`/`Flux`.
 
-## 4. Khai báo ReactiveNeo4jRepository
+## 4. Declaring ReactiveNeo4jRepository
 
-Repository chỉ cần kế thừa `ReactiveNeo4jRepository` và khai báo domain type cùng ID type:
+A repository simply extends `ReactiveNeo4jRepository` and declares the domain type and ID type:
 
 ```java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -141,37 +141,37 @@ public interface MovieRepository
 }
 ```
 
-`ReactiveNeo4jRepository` kế thừa các interface sau:
+`ReactiveNeo4jRepository` extends the following interfaces:
 
-| Interface cha | Chức năng |
+| Parent Interface | Purpose |
 | --- | --- |
-| `ReactiveCrudRepository<T, ID>` | Các thao tác CRUD reactive |
-| `ReactiveSortingRepository<T, ID>` | Các thao tác tìm kiếm có sắp xếp |
-| `ReactiveQueryByExampleExecutor<T>` | Tìm kiếm theo Example trong mô hình reactive |
-| `Repository<T, ID>` | Marker interface của Spring Data repository |
+| `ReactiveCrudRepository<T, ID>` | Reactive CRUD operations |
+| `ReactiveSortingRepository<T, ID>` | Sorted query operations |
+| `ReactiveQueryByExampleExecutor<T>` | Query-by-Example in the reactive model |
+| `Repository<T, ID>` | Spring Data repository marker interface |
 
-Vì vậy, repository có sẵn các thao tác như tìm theo ID, tìm tất cả, lưu, xóa, kiểm tra tồn tại và đếm dữ liệu. Không cần tự viết implementation cho những thao tác CRUD cơ bản.
+Thus, the repository comes with operations such as finding by ID, finding all, saving, deleting, checking existence, and counting data. You do not need to write implementations for these basic CRUD operations.
 
-## 5. Các kiểu kết quả reactive quan trọng
+## 5. Key Reactive Result Types
 
-Trong Project Reactor, SDN chủ yếu dùng hai kiểu publisher:
+In Project Reactor, SDN primarily uses two publisher types:
 
-- `Mono<T>`: phát ra không phần tử hoặc một phần tử.
-- `Flux<T>`: phát ra không, một hoặc nhiều phần tử.
+- `Mono<T>`: emits zero or one element.
+- `Flux<T>`: emits zero, one, or many elements.
 
-Chọn kiểu trả về theo số lượng kết quả mà phương thức được kỳ vọng:
+Choose the return type based on how many results the method is expected to produce:
 
-| Kiểu trả về | Ý nghĩa | Ví dụ |
+| Return Type | Meaning | Example |
 | --- | --- | --- |
-| `Mono<Movie>` | Không có hoặc tối đa một Movie | Tìm theo mã duy nhất |
-| `Flux<Movie>` | Không, một hoặc nhiều Movie | Tìm phim theo năm phát hành |
-| `Mono<Boolean>` | Kết quả kiểm tra đúng/sai | Kiểm tra node tồn tại |
-| `Mono<Long>` | Một giá trị đếm | Đếm số node |
-| `Mono<Void>` | Chỉ quan tâm thao tác hoàn tất | Xóa entity |
+| `Mono<Movie>` | No Movie or at most one Movie | Finding by a unique code |
+| `Flux<Movie>` | Zero, one, or many Movies | Finding movies by release year |
+| `Mono<Boolean>` | True/false check result | Checking if a node exists |
+| `Mono<Long>` | A count value | Counting nodes |
+| `Mono<Void>` | Only cares about operation completion | Deleting an entity |
 
-### 5.1. Mono<T> cho kết quả đơn
+### 5.1. Mono<T> for Single Results
 
-`Mono<T>` phù hợp khi điều kiện truy vấn được kỳ vọng trả về tối đa một entity, chẳng hạn tìm theo một mã nghiệp vụ duy nhất:
+`Mono<T>` fits when a query condition is expected to return at most one entity, such as looking up by a unique business identifier:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -183,19 +183,19 @@ public interface MovieRepository
 }
 ```
 
-Hành vi:
+Behavior:
 
-- Có một node phù hợp: `Mono` phát ra Movie.
-- Không có node phù hợp: `Mono.empty()`.
-- Có nhiều node phù hợp: query method yêu cầu một kết quả có thể phát sinh `IncorrectResultSizeDataAccessException`.
+- One matching node: `Mono` emits the `Movie`.
+- No matching node: `Mono.empty()`.
+- Multiple matching nodes: a query method expecting a single result may throw `IncorrectResultSizeDataAccessException`.
 
-Vì vậy, nếu dùng `Mono<Movie>` cho `findByImdbId`, dữ liệu nên bảo đảm `imdbId` là duy nhất bằng unique constraint hoặc quy tắc nghiệp vụ tương ứng.
+Therefore, if using `Mono<Movie>` for `findByImdbId`, the data should ensure `imdbId` is unique via a unique constraint or corresponding business rule.
 
-Không dùng `Optional<Movie>` làm kiểu trả về reactive. `Mono<Movie>` đã biểu diễn trường hợp có hoặc không có giá trị mà không cần bọc thêm `Optional`.
+Do not use `Optional<Movie>` as a reactive return type. `Mono<Movie>` already represents the presence or absence of a value without wrapping in `Optional`.
 
-### 5.2. Flux<T> cho nhiều kết quả
+### 5.2. Flux<T> for Multiple Results
 
-Khi truy vấn có thể trả về nhiều node, dùng `Flux<T>`:
+When a query can return multiple nodes, use `Flux<T>`:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -207,26 +207,26 @@ public interface MovieRepository
 }
 ```
 
-Nếu truy vấn tìm các phim phát hành từ năm 2020 trở đi, `Flux<Movie>` phát ra lần lượt các kết quả phù hợp. Nếu không có kết quả, publisher hoàn tất mà không phát phần tử nào.
+If the query finds movies released from 2020 onward, `Flux<Movie>` emits each matching result sequentially. If there are no matches, the publisher completes without emitting any elements.
 
-`Flux` phù hợp với kết quả có số lượng thay đổi. Không cần biết trước có bao nhiêu phim được trả về khi khai báo method.
+`Flux` suits variable-sized results. You do not need to know upfront how many movies will be returned when declaring the method.
 
-### 5.3. Các kiểu trả về từ CRUD kế thừa
+### 5.3. Return Types from Inherited CRUD Methods
 
-Các phương thức CRUD cũng sử dụng kiểu reactive:
+CRUD methods also use reactive return types:
 
-| Phương thức | Kiểu trả về thường gặp | Ý nghĩa |
+| Method | Common Return Type | Meaning |
 | --- | --- | --- |
-| `findById(id)` | `Mono<T>` | Tìm một entity theo ID |
-| `findAll()` | `Flux<T>` | Đọc nhiều entity |
-| `findAllById(ids)` | `Flux<T>` | Đọc các entity theo nhiều ID |
-| `save(entity)` | `Mono<S>` | Lưu một entity và phát ra entity đã lưu |
-| `saveAll(entities)` | `Flux<S>` | Lưu nhiều entity |
-| `existsById(id)` | `Mono<Boolean>` | Kiểm tra tồn tại |
-| `count()` | `Mono<Long>` | Đếm entity |
-| `deleteById(id)` | `Mono<Void>` | Xóa theo ID |
+| `findById(id)` | `Mono<T>` | Find one entity by ID |
+| `findAll()` | `Flux<T>` | Read multiple entities |
+| `findAllById(ids)` | `Flux<T>` | Read entities by multiple IDs |
+| `save(entity)` | `Mono<S>` | Save one entity and emit the saved entity |
+| `saveAll(entities)` | `Flux<S>` | Save multiple entities |
+| `existsById(id)` | `Mono<Boolean>` | Check existence |
+| `count()` | `Mono<Long>` | Count entities |
+| `deleteById(id)` | `Mono<Void>` | Delete by ID |
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 Mono<Movie> saved = movieRepository.save(
@@ -242,11 +242,11 @@ Mono<Long> total = movieRepository.count();
 Mono<Void> deleted = movieRepository.deleteById("m-101");
 ```
 
-Các biến trên chỉ giữ publisher mô tả thao tác. Chúng chưa nhất thiết đã thực thi truy vấn tại thời điểm được tạo.
+The variables above only hold publishers describing operations. They have not necessarily executed any queries at the moment they are created.
 
-## 6. Kết hợp derived query với Mono và Flux
+## 6. Combining Derived Queries with Mono and Flux
 
-Các quy tắc đặt tên derived query vẫn dựa trên property của entity. Khác biệt là kiểu trả về được chọn theo số lượng kết quả:
+Derived query naming rules are still based on entity properties. The difference is that the return type is chosen according to result cardinality:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -273,7 +273,7 @@ public interface MovieRepository
 }
 ```
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 Flux<Movie> recentMovies =
@@ -291,16 +291,16 @@ Flux<Movie> topMovies =
     );
 ```
 
-Lưu ý:
+Notes:
 
-- `Sort` dùng tên property của entity, ví dụ `title` hoặc `released`.
-- `Top10` giới hạn số kết quả được trả về.
-- Với kết quả nhiều phần tử, dùng `Flux` kể cả khi truy vấn có giới hạn số lượng.
-- Với truy vấn một kết quả, hãy bảo đảm điều kiện thực sự có tối đa một bản ghi.
+- `Sort` uses entity property names, such as `title` or `released`.
+- `Top10` limits the number of returned results.
+- For multi-element results, use `Flux` even when the query has a count limit.
+- For single-result queries, ensure the condition truly matches at most one record.
 
-## 7. Custom Cypher cũng trả về Mono hoặc Flux
+## 7. Custom Cypher Also Returns Mono or Flux
 
-Phương thức dùng `@Query` có thể trả về publisher tương ứng với kết quả Cypher:
+Methods annotated with `@Query` can return the publisher matching the Cypher output:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -328,26 +328,26 @@ public interface MovieRepository
 }
 ```
 
-Chọn kiểu kết quả dựa trên số record mà Cypher có thể trả về, không chỉ dựa vào việc query có dùng `MATCH` hay không.
+Choose the result type based on how many records the Cypher query can return, not merely whether the query uses `MATCH`.
 
-- `Flux<Movie>` khi có thể có nhiều node.
-- `Mono<Movie>` khi query phải trả tối đa một node.
-- Nếu custom query trả nhiều record nhưng khai báo `Mono<Movie>`, nhiều kết quả sẽ tạo lỗi cardinality thay vì tự chọn ngẫu nhiên một node.
+- `Flux<Movie>` when there may be multiple nodes.
+- `Mono<Movie>` when the query must return at most one node.
+- If a custom query returns multiple records while declared as `Mono<Movie>`, multiple results will trigger a cardinality error instead of picking one node arbitrarily.
 
-Với custom Cypher, hãy bảo đảm phần `RETURN` có cấu trúc phù hợp với entity mà SDN cần ánh xạ.
+With custom Cypher, ensure the `RETURN` clause produces a structure suitable for the entity SDN needs to map.
 
-## 8. Phân trang, giới hạn và sắp xếp trong reactive repository
+## 8. Pagination, Limiting, and Sorting in Reactive Repositories
 
-`ReactiveNeo4jRepository` kế thừa `ReactiveSortingRepository`, do đó có API sắp xếp bằng `Sort`. Các derived query cũng có thể nhận `Sort` khi cần thứ tự động.
+`ReactiveNeo4jRepository` extends `ReactiveSortingRepository`, so it includes the `Sort` sorting API. Derived queries can also accept `Sort` when dynamic ordering is needed.
 
-Reactive repository hướng tới publisher `Flux` và `Mono`; `Page<T>` là wrapper đồng bộ có metadata tổng số trang nên không phải kiểu kết quả reactive phù hợp. Nếu cần trả dữ liệu theo từng nhóm, có thể chọn một trong các cách:
+Reactive repositories target `Flux` and `Mono` publishers; `Page<T>` is a synchronous wrapper carrying total page metadata and is therefore not an appropriate reactive result type. If you need to return data in slices, you can choose one of these approaches:
 
-- Dùng `Flux<T>` với `Sort` để sắp xếp kết quả.
-- Dùng từ khóa `First` hoặc `Top` để giới hạn số lượng.
-- Với custom Cypher, bind `SKIP` và `LIMIT` rồi trả về `Flux<T>`.
-- Nếu cần tổng số bản ghi, thực hiện thêm truy vấn đếm trả về `Mono<Long>` và kết hợp hai publisher thành DTO kết quả.
+- Use `Flux<T>` with `Sort` to order results.
+- Use `First` or `Top` keywords to limit the result count.
+- With custom Cypher, bind `SKIP` and `LIMIT` and return `Flux<T>`.
+- If you need the total record count, execute a separate count query returning `Mono<Long>` and combine both publishers into a result DTO.
 
-Ví dụ custom query có offset và limit rõ ràng:
+Example custom query with explicit offset and limit:
 
 ```java
 @Query("""
@@ -365,7 +365,7 @@ Flux<Movie> findMovieWindow(
 );
 ```
 
-Có thể khai báo truy vấn đếm riêng:
+You can declare a separate count query:
 
 ```java
 @Query("""
@@ -376,22 +376,22 @@ Có thể khai báo truy vấn đếm riêng:
 Mono<Long> countMoviesReleasedSince(@Param("year") Integer year);
 ```
 
-Trong custom query, ứng dụng chịu trách nhiệm bảo đảm `ORDER BY`, `SKIP` và `LIMIT` được đặt đúng thứ tự. Hãy dùng thứ tự ổn định, ví dụ thêm ID làm tiêu chí phụ khi nhiều node có cùng năm phát hành.
+In custom queries, the application is responsible for ensuring `ORDER BY`, `SKIP`, and `LIMIT` are placed in the right order. Use a deterministic ordering, such as adding ID as a tie-breaker when multiple nodes share the same release year.
 
-## 9. Publisher là lazy: truy vấn chạy khi có subscription
+## 9. Publishers Are Lazy: Queries Run Upon Subscription
 
-Một đặc điểm quan trọng của Reactor là publisher thường lazy. Khi gọi repository, ứng dụng nhận được mô tả của một thao tác; truy vấn được thực thi khi có subscriber tiêu thụ publisher.
+An important trait of Reactor is that publishers are usually lazy. When calling a repository, the application receives a description of an operation; the query is executed when a subscriber consumes the publisher.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Movie> moviePublisher =
     movieRepository.findByImdbId("tt1234567");
 ```
 
-Đoạn code trên tạo publisher. Nếu không có subscriber, không có kết quả được tiêu thụ và thao tác có thể chưa được thực thi.
+The code above creates a publisher. Without a subscriber, no result is consumed and the operation may not have executed.
 
-Trong tầng service, nên trả publisher cho tầng gọi tiếp theo:
+In the service layer, return the publisher to the next calling layer:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -412,15 +412,15 @@ public class MovieService {
 }
 ```
 
-Trong Spring WebFlux, controller có thể trả trực tiếp `Flux` hoặc `Mono`; framework sẽ subscribe và ghi kết quả vào HTTP response.
+In Spring WebFlux, controllers can return `Flux` or `Mono` directly; the framework subscribes and writes the results to the HTTP response.
 
-Không gọi `subscribe()` bên trong repository hoặc service chỉ để kích hoạt query. Làm vậy tách thao tác khỏi pipeline của bên gọi và khiến việc quản lý lỗi, cancellation, transaction hoặc kết quả trở nên khó kiểm soát.
+Do not call `subscribe()` inside a repository or service just to trigger the query. Doing so detaches the operation from the caller's pipeline and makes error handling, cancellation, transactions, and results difficult to control.
 
-Cũng không gọi `block()` trong luồng reactive thông thường. `block()` chuyển thao tác thành đồng bộ, có thể chặn event-loop và làm mất lợi ích của reactive execution.
+Also do not call `block()` in normal reactive flows. `block()` turns the operation synchronous, can block the event loop, and defeats the benefits of reactive execution.
 
-## 10. Kết hợp nhiều publisher mà không chặn luồng
+## 10. Combining Multiple Publishers Without Blocking
 
-Reactor cung cấp các toán tử để kết hợp publisher. Ví dụ, cần trả danh sách phim cùng tổng số phim phù hợp:
+Reactor provides operators for combining publishers. For example, needing to return a list of movies together with the total matching count:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -432,7 +432,7 @@ public record MovieSearchResult(
 }
 ```
 
-Service có thể kết hợp `Flux<Movie>` và `Mono<Long>`:
+The service can combine `Flux<Movie>` and `Mono<Long>`:
 
 ```java
 public Mono<MovieSearchResult> searchMovies(
@@ -455,15 +455,15 @@ public Mono<MovieSearchResult> searchMovies(
 }
 ```
 
-`collectList()` gom các phần tử của Flux vào một List và chỉ hoàn tất khi Flux kết thúc. Cách này phù hợp khi trang đã được giới hạn kích thước. Không nên gom một Flux không giới hạn vào bộ nhớ chỉ để tiện trả JSON.
+`collectList()` gathers the elements of a `Flux` into a `List` and only completes when the `Flux` ends. This is suitable when the page size is already bounded. Do not collect an unbounded `Flux` into memory merely for JSON convenience.
 
-`Mono.zip()` kết hợp hai kết quả độc lập. Nếu một publisher không phát ra giá trị (ví dụ một `Mono.empty()`), zip có thể hoàn tất mà không tạo DTO; trong ví dụ, truy vấn đếm nên trả một giá trị số kể cả khi không có node phù hợp.
+`Mono.zip()` combines two independent results. If one publisher emits no value (for instance, a `Mono.empty()`), `zip` can complete without constructing the DTO; in the example, the count query should return a numeric value even when no nodes match.
 
-## 11. Kiểm thử kiểu kết quả reactive
+## 11. Testing Reactive Result Types
 
-Không nên kiểm thử reactive repository bằng cách gọi `block()` ở mọi test. Project Reactor cung cấp `StepVerifier` để xác minh các tín hiệu mà publisher phát ra.
+Do not test reactive repositories by calling `block()` in every test. Project Reactor provides `StepVerifier` to verify the signals emitted by a publisher.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -496,54 +496,54 @@ class MovieRepositoryTest {
 }
 ```
 
-`StepVerifier` subscribe vào publisher, kiểm tra các phần tử và tín hiệu kết thúc. Nó cũng có thể xác minh lỗi, chẳng hạn trường hợp `Mono` nhận nhiều kết quả hơn dự kiến.
+`StepVerifier` subscribes to the publisher, asserts emitted elements, and verifies terminal signals. It can also verify errors, such as when a `Mono` receives more results than expected.
 
-Trong ví dụ, `@SpringBootTest` khởi tạo application context và inject repository. Test environment cần cấu hình Neo4j test database cùng dữ liệu mẫu trước khi xác minh. Test nên kiểm tra cả trường hợp có dữ liệu, không có dữ liệu và cardinality không đúng với kiểu trả về.
+In the example, `@SpringBootTest` initializes the application context and injects the repository. The test environment must configure a Neo4j test database with sample data before asserting. Tests should verify cases with data, without data, and when cardinality mismatches the return type.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Repository kế thừa `Neo4jRepository` nhưng method trả `Mono` | Trộn imperative repository với reactive return type | Dùng `ReactiveNeo4jRepository` |
-| Dùng `Optional<T>` cho reactive method | Không biểu diễn được pipeline reactive | Dùng `Mono<T>` |
-| Dùng `Mono<T>` cho query có thể trả nhiều node | Phát sinh lỗi nếu có hơn một kết quả | Dùng `Flux<T>` hoặc giới hạn rõ query |
-| Dùng `Flux<T>` cho kết quả duy nhất mà không cần nhiều | Hợp đồng method quá rộng, khó phát hiện dữ liệu trùng | Dùng `Mono<T>` khi có ràng buộc tối đa một kết quả |
-| Mong đợi `Mono.empty()` là lỗi | Xử lý nhầm trường hợp không tìm thấy | Dùng `switchIfEmpty`, `defaultIfEmpty` hoặc xử lý ở controller |
-| Trả `Page<T>` từ reactive repository | Dùng wrapper đồng bộ trong API reactive | Dùng `Flux<T>` và `Mono<Long>` cho dữ liệu và tổng số |
-| Gọi `block()` trong service reactive | Chặn thread xử lý reactive | Nối publisher bằng toán tử Reactor |
-| Gọi `subscribe()` bên trong service | Tách query khỏi pipeline của bên gọi | Trả publisher cho controller hoặc tầng gọi |
-| Gọi `collectList()` trên Flux rất lớn | Tải toàn bộ kết quả vào bộ nhớ | Xử lý từng phần tử hoặc giới hạn kết quả |
-| Không có reactive infrastructure | Repository không thể thực thi theo reactive model | Bổ sung Reactor, reactive Spring và driver tương thích |
-| Trộn imperative và reactive access trong cùng luồng | Transaction và execution khó dự đoán | Chọn một mô hình nhất quán cho luồng nghiệp vụ |
+| Repository extends `Neo4jRepository` while method returns `Mono` | Mixes imperative repository with reactive return type | Use `ReactiveNeo4jRepository` |
+| Using `Optional<T>` for reactive methods | Cannot participate in a reactive pipeline | Use `Mono<T>` |
+| Using `Mono<T>` for a query that can return multiple nodes | Throws an error if more than one result exists | Use `Flux<T>` or explicitly limit the query |
+| Using `Flux<T>` for a unique result without needing multiple | Overly broad method contract, harder to catch duplicate data | Use `Mono<T>` when constrained to at most one result |
+| Expecting `Mono.empty()` to be an error | Mishandles not-found cases | Use `switchIfEmpty`, `defaultIfEmpty`, or handle in controller |
+| Returning `Page<T>` from a reactive repository | Uses synchronous wrapper in a reactive API | Use `Flux<T>` and `Mono<Long>` for data and total count |
+| Calling `block()` in a reactive service | Blocks reactive processing thread | Chain publishers using Reactor operators |
+| Calling `subscribe()` inside a service | Detaches query from caller's pipeline | Return the publisher to controller or calling layer |
+| Calling `collectList()` on a very large `Flux` | Loads entire result set into memory | Process element-by-element or limit results |
+| Missing reactive infrastructure | Repository cannot execute in reactive mode | Add Reactor, reactive Spring, and compatible driver |
+| Mixing imperative and reactive access in the same flow | Unpredictable transactions and execution | Choose one consistent model for the business flow |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `ReactiveNeo4jRepository<T, ID>` kế thừa những interface nào?
-2. Tham số `T` và `ID` biểu diễn điều gì?
-3. Khi nào nên khai báo `Mono<Movie>`?
-4. `Mono.empty()` có ý nghĩa gì khi truy vấn không tìm thấy node?
-5. Điều gì xảy ra nếu query method trả về `Mono<T>` nhưng Cypher tìm thấy nhiều node?
-6. Khi nào nên dùng `Flux<Movie>`?
-7. Các phương thức `count()`, `existsById()` và `deleteById()` có kiểu trả về reactive nào?
-8. `ReactiveSortingRepository` cung cấp khả năng gì?
-9. Vì sao `Page<T>` không phù hợp làm kiểu kết quả reactive?
-10. Làm thế nào để giới hạn kết quả custom Cypher mà vẫn trả về `Flux<T>`?
-11. Khi nào publisher thực sự thực thi truy vấn?
-12. Vì sao không nên gọi `block()` hoặc `subscribe()` bên trong service?
-13. `StepVerifier` hỗ trợ kiểm thử publisher như thế nào?
+1. Which interfaces does `ReactiveNeo4jRepository<T, ID>` extend?
+2. What do the type parameters `T` and `ID` represent?
+3. When should you declare `Mono<Movie>`?
+4. What does `Mono.empty()` mean when a query finds no matching node?
+5. What happens if a query method returns `Mono<T>` but Cypher finds multiple nodes?
+6. When should you use `Flux<Movie>`?
+7. What are the reactive return types of `count()`, `existsById()`, and `deleteById()`?
+8. What capability does `ReactiveSortingRepository` provide?
+9. Why is `Page<T>` unsuitable as a reactive result type?
+10. How can you limit custom Cypher results while still returning `Flux<T>`?
+11. When does a publisher actually execute the query?
+12. Why should you avoid calling `block()` or `subscribe()` inside a service?
+13. How does `StepVerifier` assist in testing publishers?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j – Getting started và reactive repositories](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
+- [Spring Data Neo4j – Getting started and reactive repositories](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
 - [ReactiveNeo4jRepository API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/ReactiveNeo4jRepository.html)
 - [EnableReactiveNeo4jRepositories API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/config/EnableReactiveNeo4jRepositories.html)
 - [Spring Data Neo4j – Repository query return types](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-return-types-reference.html)
 - [Project Reactor – Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 
-## Kết luận
+## Conclusion
 
-`ReactiveNeo4jRepository<T, ID>` là repository chuyên biệt cho truy cập Neo4j theo mô hình reactive. Nó kế thừa CRUD, sorting và query-by-example reactive, đồng thời cung cấp các thao tác repository với publisher thay vì kết quả đồng bộ.
+`ReactiveNeo4jRepository<T, ID>` is the dedicated repository for reactive Neo4j access. It inherits reactive CRUD, sorting, and query-by-example capabilities while providing repository operations via publishers instead of synchronous results.
 
-Chọn `Mono<T>` khi truy vấn có tối đa một kết quả và `Flux<T>` khi có thể có nhiều kết quả. Các thao tác kiểm tra tồn tại, đếm và xóa lần lượt có thể biểu diễn bằng `Mono<Boolean>`, `Mono<Long>` và `Mono<Void>`. Với tập kết quả lớn, dùng Flux và xử lý theo pipeline; khi cần giới hạn, sắp xếp hoặc phân trang, hãy dùng Sort, Top/First hoặc custom Cypher có `SKIP`/`LIMIT` và truy vấn đếm riêng khi cần.
+Choose `Mono<T>` when a query has at most one result and `Flux<T>` when multiple results are possible. Existence checks, counts, and deletions can be expressed with `Mono<Boolean>`, `Mono<Long>`, and `Mono<Void>` respectively. For large result sets, use `Flux` and process through pipelines; when limiting, sorting, or pagination is needed, use `Sort`, `Top`/`First`, or custom Cypher with `SKIP`/`LIMIT` and a separate count query when required.
 
-Reactive repository chỉ phát huy tác dụng khi publisher được nối vào pipeline và được subscribe ở tầng thực thi. Hãy trả `Mono` hoặc `Flux` qua các tầng service/controller, tránh chặn luồng bằng `block()`, và kiểm thử hành vi bằng `StepVerifier`.
+Reactive repositories only deliver their benefits when publishers are composed into pipelines and subscribed to at the execution boundary. Pass `Mono` or `Flux` through service and controller layers, avoid blocking threads with `block()`, and verify behavior using `StepVerifier`.

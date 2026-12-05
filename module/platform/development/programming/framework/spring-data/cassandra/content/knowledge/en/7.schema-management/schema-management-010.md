@@ -1,60 +1,60 @@
-# Kiểm tra lược đồ thực tế so với mô hình ứng dụng
+# Verifying the Actual Schema Against the Application Model
 
-> **Chương: Quản lý lược đồ.** Trong Spring Data Cassandra, annotation trên entity, bản CQL migration và cấu trúc bảng thật trên Apache Cassandra phải mô tả cùng một mô hình dữ liệu. Bài này hướng dẫn đối chiếu chúng trước khi triển khai và khi xử lý lỗi, với ví dụ bảng lưu sự kiện thiết bị theo thời gian.
+> **Chapter: Schema Management.** In Spring Data Cassandra, entity annotations, CQL migrations, and the physical table structure on Apache Cassandra must describe the exact same data model. This lesson walks through reconciling them prior to deployment and during incident troubleshooting, using a time-series device events table as the running example.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Giả sử hệ thống IoT lưu sự kiện từ thiết bị. API chính cần xem **50 sự kiện mới nhất của một thiết bị trong một ngày UTC**, sau đó tiếp tục bằng paging state. Ứng dụng viết bằng Spring Boot, sử dụng Spring Data Cassandra để ánh xạ entity, `CassandraRepository`, `CassandraTemplate` và CQL.
+Suppose an IoT system stores events from devices. The primary API needs to fetch the **50 most recent events for a device on a UTC day**, then paginate using paging state. The application is written in Spring Boot using Spring Data Cassandra for entity mapping, `CassandraRepository`, `CassandraTemplate`, and CQL.
 
-Một thay đổi tưởng đơn giản như đổi tên field `eventTime`, thêm `eventType` hoặc thay bucket từ ngày sang giờ có thể khiến mô hình Java **không còn khớp** với bảng Cassandra đang tồn tại. Trong môi trường phân tán, điều này không chỉ gây lỗi ánh xạ: đổi partition key hay clustering key có thể làm toàn bộ chiến lược truy vấn trở nên sai.
+A seemingly simple change—such as renaming `eventTime`, adding `eventType`, or changing the bucket from day to hour—can cause the Java model to **no longer match** the existing Cassandra table. In a distributed environment, this causes more than mapping errors: changing a partition key or clustering key can invalidate the entire query strategy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **mong đợi của ứng dụng** và **schema thực tế** trên Cassandra.
-- Kiểm tra keyspace, bảng, cột, kiểu CQL, partition key, clustering columns, thứ tự sắp xếp, tùy chọn bảng và index có liên quan.
-- Dùng `cqlsh`, `system_schema` và metadata API của Java driver để xác nhận trạng thái.
-- Nhận diện lệch schema có thể triển khai tương thích và thay đổi cần tạo bảng mới.
-- Thiết kế bước kiểm tra trước rollout, trong integration test và sau migration, kể cả khi cluster chưa hoàn tất schema agreement.
+- Distinguish **application expectations** from the **actual schema** on Cassandra.
+- Inspect keyspaces, tables, columns, CQL types, partition keys, clustering columns, ordering, table options, and relevant indexes.
+- Use `cqlsh`, `system_schema`, and Java driver metadata APIs to verify state.
+- Distinguish schema drift that can be rolled out compatibly from changes requiring a new table.
+- Design pre-rollout checks, integration tests, and post-migration verification, even before the cluster finishes schema agreement.
 
-Đây là bài về **kiểm tra và quản lý schema**. Không có thiết lập annotation hay Java driver nào có thể biến một bảng thiết kế sai access pattern thành bảng chạy nhanh chỉ nhờ tăng timeout hoặc thêm `ALLOW FILTERING`.
+This is a lesson on **schema verification and management**. No annotation or Java driver setting can turn a table with a mismatched access pattern into a fast table merely by raising timeouts or adding `ALLOW FILTERING`.
 
-## 2. Ba lớp cần khớp: hợp đồng truy vấn, CQL, entity
+## 2. Three Layers That Must Align: Query Contract, CQL, and Entity
 
-Một schema được xem là “đúng” khi các thành phần trả lời cùng một câu hỏi:
+A schema is considered "correct" when all components answer the exact same question:
 
-| Thành phần | Mô tả | Điều cần đối chiếu |
+| Component | Description | What to Reconcile |
 | --- | --- | --- |
-| Hợp đồng nghiệp vụ | Đọc sự kiện theo thiết bị, bucket ngày UTC, mới nhất trước | Các cột khóa phù hợp filter, sort và trang kết quả |
-| Bản migration CQL | `CREATE KEYSPACE`, `CREATE TABLE`, `ALTER TABLE` được quản lý có phiên bản | Cấu trúc ứng dụng dự kiến sau mỗi lần rollout |
-| Schema đang chạy | Keyspace, tables, columns, types, clustering order, options trên cluster | Thực tế đã áp dụng đủ migration và đã hội tụ trên các node chưa |
-| Spring Data mapping | `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column`, Java types | Cột, kiểu và khóa mà entity/repository thực sự sử dụng |
-| Truy vấn | CQL trong `@Query`, `CassandraTemplate`, `CqlSession` | Có đủ partition key và điều kiện hợp lệ với clustering columns không |
+| Business contract | Read events by device, UTC day bucket, newest first | Key columns support filtering, sorting, and pagination |
+| CQL migration scripts | Version-controlled `CREATE KEYSPACE`, `CREATE TABLE`, `ALTER TABLE` | Structure expected by the app after each rollout |
+| Live schema | Keyspaces, tables, columns, types, clustering order, options on the cluster | Whether all migrations ran and converged across nodes |
+| Spring Data mapping | `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column`, Java types | Columns, types, and keys actually used by entities/repositories |
+| Queries | CQL in `@Query`, `CassandraTemplate`, `CqlSession` | Full partition key supplied and predicates valid for clustering columns |
 
-Ví dụ thực tế:
+Practical example:
 
 ~~~text
-Yêu cầu:
-  Xem sự kiện theo deviceId và một ngày, eventTime DESC.
+Requirement:
+  Read events by deviceId and a single day, eventTime DESC.
 
-CQL được mong đợi:
+Expected CQL:
   PRIMARY KEY ((device_id, event_day), event_time, event_id)
 
-Mô hình Java:
+Java model:
   deviceId + eventDay = PARTITIONED
   eventTime DESC + eventId ASC = CLUSTERED
 
-Cluster thực tế:
-  Đã có cột event_day?
-  Partition key có đúng hai thành phần?
-  Clustering có đúng thứ tự và hướng?
-  Kiểu event_time thực sự là timestamp?
+Actual cluster:
+  Does the event_day column exist?
+  Does the partition key have the exact two components?
+  Does clustering match order and direction?
+  Is event_time actually of type timestamp?
 ~~~
 
-Chỉ kiểm tra ứng dụng biên dịch thành công là chưa đủ. Annotation là mô tả phía Java; nó **không bảo đảm Cassandra đã nhận schema tương ứng**.
+Verifying that the application compiles is not enough. Annotations are Java-side descriptions; they **do not guarantee Cassandra has received the matching schema**.
 
-## 3. Ví dụ schema đích của ứng dụng
+## 3. Target Application Schema Example
 
-Để giới hạn phạm vi, ta giả định keyspace và bảng được tạo bằng migration riêng, trước khi ứng dụng khởi động. Ví dụ sau phù hợp **môi trường phát triển một node**:
+To bound the scope, assume the keyspace and table are created by a separate migration before the application starts. The example below suits a **single-node development environment**:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -75,17 +75,17 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Trong môi trường nhiều node/đa datacenter, hệ thống thường sử dụng `NetworkTopologyStrategy` với replication factor theo topology thực tế. Không sao chép `SimpleStrategy` và RF=1 sang production.
+In multi-node or multi-datacenter environments, systems typically use `NetworkTopologyStrategy` with replication factors tailored to actual topology. Never copy `SimpleStrategy` and RF=1 into production.
 
-### Tại sao thứ tự khóa quan trọng?
+### Why Does Key Order Matter?
 
-- `(device_id, event_day)` là **composite partition key**. Thiết bị và bucket ngày cùng quyết định partition; truy vấn lịch sử phải cung cấp **cả hai**.
-- `event_time DESC` là clustering column đầu: các event mới xuất hiện trước **trong cùng một partition**.
-- `event_id ASC` là clustering column tiếp theo: phân biệt nhiều sự kiện cùng millisecond và giữ thứ tự xác định.
-- `event_type`, `payload` và `received_at` là **regular columns**. Chúng không tự trở thành khóa để truy vấn toàn hệ thống theo loại sự kiện.
-- Timestamp Cassandra có độ phân giải millisecond: nếu dùng `Instant` chính xác đến nanosecond trong Java, phải thống nhất quy tắc chuẩn hóa trước khi đưa vào khóa.
+- `(device_id, event_day)` is the **composite partition key**. Device and day bucket together determine the partition; historical queries must supply **both**.
+- `event_time DESC` is the first clustering column: newer events appear first **within the same partition**.
+- `event_id ASC` is the next clustering column: it distinguishes multiple events occurring in the same millisecond and maintains deterministic ordering.
+- `event_type`, `payload`, and `received_at` are **regular columns**. They do not automatically become keys for system-wide queries by event type.
+- Cassandra timestamps have millisecond precision: if using nanosecond-precision `Instant` in Java, agree on a normalization rule before placing it into a key.
 
-Truy vấn phù hợp:
+Matching query:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -95,11 +95,11 @@ WHERE device_id = 22222222-2222-4222-8222-222222222222
 LIMIT 50;
 ~~~
 
-Truy vấn này có thể đọc trong một partition, theo thứ tự clustering đã khai báo. Truy vấn chỉ theo `event_type` sẽ không có khả năng định tuyến tương đương.
+This query reads within a single partition in the declared clustering order. A query filtering only by `event_type` will not have equivalent routing capability.
 
-## 4. Mô hình Spring Data Cassandra cần đem đi đối chiếu
+## 4. Spring Data Cassandra Model to Reconcile Against
 
-Một mapping có chủ đích nên đặt rõ tên CQL thay vì phụ thuộc hoàn toàn vào naming strategy ngầm định. Ở đây sử dụng composite primary key.
+An intentional mapping should specify CQL names explicitly rather than relying entirely on an implicit naming strategy. Here a composite primary key is used.
 
 **`DeviceEventKey.java`**:
 
@@ -217,62 +217,62 @@ public class DeviceEvent {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-| Annotation/kiểu Java | Mong đợi bên Cassandra |
+| Java Annotation / Type | Expected in Cassandra |
 | --- | --- |
-| `@Table("events_by_device_day")` | Tên bảng chính xác trong keyspace cấu hình |
-| `UUID deviceId` + `@PrimaryKeyColumn(PARTITIONED)` | `device_id uuid`, thành phần thứ nhất của partition key |
-| `LocalDate eventDay` + `@PrimaryKeyColumn(PARTITIONED)` | `event_day date`, thành phần thứ hai của partition key |
-| `Instant eventTime` + `CLUSTERED DESCENDING` | `event_time timestamp`, clustering column đầu `DESC` |
-| `UUID eventId` + `CLUSTERED ASCENDING` | `event_id uuid`, clustering column thứ hai `ASC` |
+| `@Table("events_by_device_day")` | Exact table name in the configured keyspace |
+| `UUID deviceId` + `@PrimaryKeyColumn(PARTITIONED)` | `device_id uuid`, first component of the partition key |
+| `LocalDate eventDay` + `@PrimaryKeyColumn(PARTITIONED)` | `event_day date`, second component of the partition key |
+| `Instant eventTime` + `CLUSTERED DESCENDING` | `event_time timestamp`, first clustering column `DESC` |
+| `UUID eventId` + `CLUSTERED ASCENDING` | `event_id uuid`, second clustering column `ASC` |
 | `String eventType` + `@Column("event_type")` | `event_type text` |
 | `Instant receivedAt` | `received_at timestamp` |
 
-**Kiểu Java không phải kiểu CQL.** Mapping/converter của Spring Data Cassandra và driver mới quyết định chuyển đổi. Với trường đặc biệt như collection, tuple, UDT hoặc custom converter, đối chiếu phải mở rộng đến element type, `frozen` và converter thực tế. Chỉ so tên cột sẽ bỏ sót những lỗi này.
+**Java types are not CQL types.** Spring Data Cassandra's mapping/converters and the driver determine conversion. For special types like collections, tuples, UDTs, or custom converters, reconciliation must extend to element types, `frozen`, and the actual converter. Comparing column names alone will miss these bugs.
 
-## 5. Quy tắc đối chiếu tối thiểu trước khi chạy ứng dụng
+## 5. Minimum Reconciliation Rules Before Running the Application
 
-Trước khi kiểm tra “khớp schema”, hãy phân loại mức độ quan trọng:
+Before verifying "schema parity," classify criticality levels:
 
-| Đối tượng | Điều phải khớp | Rủi ro khi lệch |
+| Object | What Must Match | Risk on Mismatch |
 | --- | --- | --- |
-| Keyspace | Tên, replication, cấu hình datacenter theo môi trường | Không kết nối được; consistency không đạt như dự kiến |
-| Table | Tên và keyspace | Driver/repository báo bảng không tồn tại |
-| Partition key | Danh sách, thứ tự, kiểu dữ liệu | Không thể định tuyến câu CQL mong đợi; phải đổi mô hình hoặc migration |
-| Clustering key | Danh sách, thứ tự, kiểu, `ASC/DESC` | Phân trang/thứ tự timeline không như kỳ vọng |
-| Regular columns | Tên, loại dữ liệu, khả năng ánh xạ | Đọc null, mapping lỗi hoặc ghi thất bại |
-| Index/view | Loại, target, trạng thái và nhu cầu truy vấn tương ứng | Sai hiệu năng hoặc query không được hỗ trợ |
-| Table options | TTL mặc định, compaction, gc grace và các policy khác | Dữ liệu hết hạn khác dự tính; tombstone/hiệu năng thay đổi |
-| Quyền truy cập | Role có quyền truy vấn keyspace/table | Build đúng nhưng runtime bị từ chối |
-| Schema agreement | Node đã hội tụ cùng schema sau thay đổi | Node khác nhau nhìn thấy schema khác nhau trong thời gian chuyển tiếp |
+| Keyspace | Name, replication, datacenter config per environment | Connection fails; consistency fails to behave as expected |
+| Table | Name and keyspace | Driver/repository reports missing table |
+| Partition key | Column list, order, data types | Cannot route expected CQL queries; requires model redesign or migration |
+| Clustering key | Column list, order, types, `ASC/DESC` | Timeline ordering/paging behaves unexpectedly |
+| Regular columns | Names, data types, mappability | Null reads, mapping errors, or write failures |
+| Index/view | Type, target, status, and matching query needs | Wrong performance or unsupported queries |
+| Table options | Default TTL, compaction, gc grace, and other policies | Data expires unexpectedly; tombstones/performance shift |
+| Access privileges | Role holds permissions on keyspace/table | Build succeeds yet runtime requests are rejected |
+| Schema agreement | Nodes have converged on the same schema after changes | Different nodes see different schemas during transition |
 
-Có thể sử dụng checklist như một **schema contract** cho mỗi bảng. Với Cassandra, partition/clustering key quan trọng hơn việc so sánh mọi thuộc tính theo một diff văn bản đơn thuần.
+You can treat this checklist as a **schema contract** per table. In Cassandra, partition/clustering keys matter far more than comparing every attribute in a plain text diff.
 
-Không nhầm giữa **schema parity** và **data parity**: hai bảng có DDL giống nhau vẫn có thể thiếu row do backfill lỗi; cần quy trình đối soát dữ liệu độc lập.
+Do not confuse **schema parity** with **data parity**: two tables with identical DDL can still miss rows due to a broken backfill; an independent data reconciliation process is required.
 
-## 6. Kiểm tra bằng cqlsh: nhìn trực tiếp bảng đã triển khai
+## 6. Inspecting with cqlsh: Looking Directly at the Deployed Table
 
-Đầu tiên, kết nối tới một node Cassandra thuộc môi trường cần kiểm tra bằng `cqlsh` (điểm kết nối, TLS và xác thực tùy hạ tầng). Trong phiên `cqlsh`, chạy:
+First, connect to a Cassandra node in the target environment via `cqlsh` (endpoint, TLS, and auth per infrastructure). Inside the `cqlsh` session, run:
 
 ~~~text
 DESCRIBE KEYSPACE telemetry;
 DESCRIBE TABLE telemetry.events_by_device_day;
 ~~~
 
-`DESCRIBE` là **lệnh của cqlsh**, không phải câu CQL chuẩn để gửi qua `CqlSession.execute(...)`. Nó giúp hiển thị DDL gần với cấu trúc cluster đang báo, gồm khóa, kiểu cột và một số table options. Khi đọc output, so với migration dự kiến:
+`DESCRIBE` is a **`cqlsh` command**, not standard CQL to pass into `CqlSession.execute(...)`. It displays DDL close to the structure reported by the cluster, including keys, column types, and table options. When reading the output, compare against expected migrations:
 
-- `PRIMARY KEY ((device_id, event_day), event_time, event_id)` đúng chưa?
-- `CLUSTERING ORDER BY (event_time DESC, event_id ASC)` đúng chưa?
-- `event_day` thực sự là `date`, `event_time` là `timestamp`?
-- `event_type` là `text`, có bị ghi nhầm thành `int` không?
-- Keyspace có đúng replication strategy và RF của môi trường không?
+- Is `PRIMARY KEY ((device_id, event_day), event_time, event_id)` exact?
+- Is `CLUSTERING ORDER BY (event_time DESC, event_id ASC)` exact?
+- Is `event_day` actually `date`, and `event_time` `timestamp`?
+- Is `event_type` `text`, or was it mistakenly defined as `int`?
+- Does the keyspace have the environment's expected replication strategy and RF?
 
-Đừng kết luận một môi trường đã đúng chỉ vì `DESCRIBE` ở **một node** trông hợp lệ: cluster có thể chưa đạt schema agreement. Mục 11 giải thích bước kiểm tra hội tụ.
+Do not conclude an environment is healthy simply because `DESCRIBE` on **one node** looks valid: the cluster may not have reached schema agreement yet. Section 11 explains the convergence check.
 
-### CQL kiểm tra catalog: system_schema
+### CQL Catalog Inspection: `system_schema`
 
-Để lấy thông tin theo truy vấn hoặc đưa vào công cụ audit, Cassandra có các bảng hệ thống `system_schema`. Ví dụ:
+To fetch details programmatically or feed audit tools, Cassandra exposes `system_schema` system tables. For example:
 
 ~~~sql
 SELECT keyspace_name, replication, durable_writes
@@ -288,16 +288,16 @@ WHERE keyspace_name = 'telemetry'
   AND table_name = 'events_by_device_day';
 ~~~
 
-Các trường của `system_schema.columns` cho phép nhận biết:
+The fields of `system_schema.columns` reveal:
 
-- `kind = 'partition_key'`: thành phần partition key, `position` thể hiện vị trí.
-- `kind = 'clustering'`: clustering columns; `position` và `clustering_order` giúp kiểm tra thứ tự và chiều.
-- `kind = 'regular'` hoặc `static`: cột dữ liệu, có tính chất truy cập riêng.
-- `type`: chuỗi tên kiểu CQL được Cassandra ghi nhận.
+- `kind = 'partition_key'`: partition key component; `position` indicates index.
+- `kind = 'clustering'`: clustering columns; `position` and `clustering_order` verify order and direction.
+- `kind = 'regular'` or `static`: data columns, with distinct access semantics.
+- `type`: CQL type name recorded by Cassandra.
 
-Thứ tự row do câu `SELECT` trả về **không phải contract** để đối chiếu trực tiếp: khi lập báo cáo, cần nhóm theo `kind`, sắp theo `position` và so từng loại. Một bản diff đúng phải hiểu **vai trò** của cột; nếu chỉ so danh sách tên theo alphabet thì không phát hiện được việc đổi thứ tự clustering key.
+The row order returned by `SELECT` **is not a contract** for direct comparison: when building a report, group by `kind`, sort by `position`, and compare each group. A proper diff understands each column's **role**; sorting names alphabetically fails to catch reordered clustering keys.
 
-Có thể xem tùy chọn của bảng:
+You can inspect table options:
 
 ~~~sql
 SELECT keyspace_name, table_name, default_time_to_live,
@@ -307,22 +307,22 @@ WHERE keyspace_name = 'telemetry'
   AND table_name = 'events_by_device_day';
 ~~~
 
-Với chỉ mục, các bảng hệ thống như `system_schema.indexes` hữu ích để xác định tên, target và options tùy phiên bản Cassandra. Nếu dùng Storage-Attached Index hoặc các tính năng mới, phải đối chiếu cách thể hiện index trong **phiên bản server thực tế**.
+For indexes, system tables such as `system_schema.indexes` help verify names, targets, and options depending on Cassandra version. When using Storage-Attached Indexes or newer features, inspect how indexes are represented in **your actual server version**.
 
-**Lưu ý về version:** cột và nội dung tùy chọn ở bảng hệ thống có thể thay đổi giữa các phiên bản Cassandra. Công cụ audit cần được kiểm thử trên đúng phiên bản đang vận hành, không nên viết parser cố định dựa vào `SELECT *` mà không có kiểm soát schema.
+**Version note:** Columns and option payloads in system tables can change across Cassandra versions. Audit tools should be tested against your exact running version rather than writing rigid parsers over `SELECT *` without schema checks.
 
-## 7. Kiểm tra bằng Java driver: metadata của cluster
+## 7. Inspecting with the Java Driver: Cluster Metadata
 
-Để tự động kiểm tra mà không cần phân tích output văn bản của `cqlsh`, Java driver 4.x cung cấp schema metadata:
+To automate checks without parsing `cqlsh` text output, Java driver 4.x exposes schema metadata:
 
-- `CqlSession.getMetadata()`: metadata nhìn thấy từ session.
-- `Metadata.getKeyspace(...)`: tìm keyspace bằng `CqlIdentifier`.
-- `KeyspaceMetadata.getTable(...)`: tìm bảng.
-- `TableMetadata.getPartitionKey()`: thứ tự cột partition key.
-- `TableMetadata.getClusteringColumns()`: cột clustering và hướng sắp xếp.
-- `TableMetadata.getColumn(...)`: tìm kiểu dữ liệu từng cột.
+- `CqlSession.getMetadata()`: metadata visible from the session.
+- `Metadata.getKeyspace(...)`: look up keyspace by `CqlIdentifier`.
+- `KeyspaceMetadata.getTable(...)`: look up table.
+- `TableMetadata.getPartitionKey()`: ordered partition key columns.
+- `TableMetadata.getClusteringColumns()`: clustering columns and sort directions.
+- `TableMetadata.getColumn(...)`: inspect each column's data type.
 
-Ví dụ Spring component kiểm tra một **schema contract** bắt buộc. Đây là kiểm tra cấu trúc tại thời điểm gọi; bạn có thể dùng trong integration test hoặc một bước pre-deploy có quyền read schema.
+Example component verifying a required **schema contract**. This is a point-in-time structural check; you can run it in integration tests or a pre-deploy gate with schema-read privileges.
 
 ~~~java
 import java.util.List;
@@ -345,12 +345,12 @@ public final class EventSchemaVerifier {
         KeyspaceMetadata keyspace = session.getMetadata()
             .getKeyspace(CqlIdentifier.fromCql("telemetry"))
             .orElseThrow(() -> new IllegalStateException(
-                "Thiếu keyspace telemetry"));
+                "Missing keyspace telemetry"));
 
         TableMetadata table = keyspace
             .getTable(CqlIdentifier.fromCql("events_by_device_day"))
             .orElseThrow(() -> new IllegalStateException(
-                "Thiếu bảng events_by_device_day"));
+                "Missing table events_by_device_day"));
 
         List<String> partitionKeys = table.getPartitionKey().stream()
             .map(col -> col.getName().asInternal())
@@ -387,7 +387,7 @@ public final class EventSchemaVerifier {
         ColumnMetadata column = table
             .getColumn(CqlIdentifier.fromCql(columnName))
             .orElseThrow(() -> new IllegalStateException(
-                "Thiếu cột " + columnName));
+                "Missing column " + columnName));
 
         expect("type of " + columnName,
                column.getType(), expected);
@@ -403,48 +403,48 @@ public final class EventSchemaVerifier {
 }
 ~~~
 
-Đối với driver version mà dự án đang dùng, cần kiểm tra thứ tự do `TableMetadata.getClusteringColumns()` trả về và API enum `ClusteringOrder`. Mẫu này dựa vào driver 4.x và logic so thứ tự khai báo, không dành cho mọi thế hệ driver Cassandra.
+Verify the iteration order returned by `TableMetadata.getClusteringColumns()` and the `ClusteringOrder` enum API for your project's driver version. This pattern targets driver 4.x and declaration-order comparison, not every Cassandra driver generation.
 
-**Ý nghĩa của phép kiểm tra:**
+**What this check catches:**
 
-- Nếu thiếu keyspace/bảng, báo rõ đối tượng nào.
-- Nếu đổi partition key hoặc thứ tự clustering, kiểm tra thất bại trước khi ứng dụng bắt đầu phục vụ traffic.
-- Nếu cột có tên giống nhau nhưng kiểu dữ liệu khác, lỗi được báo ở đúng cột.
-- Nếu schema chỉ có **thêm** regular column chưa sử dụng, kiểm tra cơ sở vẫn có thể cho qua; đây là chính sách tương thích có chủ đích, không phải phép so toàn bộ catalog.
+- If the keyspace or table is missing, it names the exact missing object.
+- If the partition key or clustering order changed, the check fails before the application serves traffic.
+- If a column has the expected name with a wrong data type, the error pinpoints that column.
+- If the schema merely **adds** an unused regular column, this baseline check still passes—an intentional compatibility policy rather than a strict full-catalog diff.
 
-Muốn kiểm tra `default_time_to_live`, compaction, index, replication hoặc UDT, mở rộng contract tương ứng hoặc truy vấn metadata/catalog phù hợp. Không nên kết luận “toàn schema khớp 100%” chỉ từ đoạn ví dụ trên, vì nó chỉ xác minh các thành phần đã liệt kê.
+To verify `default_time_to_live`, compaction, indexes, replication, or UDTs, extend the contract accordingly or query the relevant catalog metadata. Never claim "the entire schema matches 100%" from the snippet above alone, as it verifies only the listed elements.
 
-### Khi nào metadata có thể chưa phản ánh thay đổi mới?
+### When Might Metadata Not Yet Reflect Recent Changes?
 
-Schema metadata của driver được cập nhật thông qua cơ chế theo dõi cluster và có thể có độ trễ sau DDL. Nếu vừa áp migration rồi đọc ngay, kết quả có thể chưa kịp cập nhật. Một bước deploy đúng cần **chờ schema agreement**, đợi metadata cập nhật hoặc tạo session mới ở bước kiểm tra độc lập, và chỉ sau đó chạy verifier. Không dùng một khoảng `sleep(1000)` cố định như bảo đảm schema đã sẵn sàng.
+Driver schema metadata updates via cluster event listeners and may lag briefly after DDL. Reading immediately after applying a migration can observe stale metadata. A proper deploy step must **wait for schema agreement**, wait for metadata refresh or open a fresh session in a separate verification step, and only then run the verifier. Never treat a fixed `sleep(1000)` as proof that the schema is ready.
 
-## 8. Đối chiếu với Spring Data mapping thay vì đoán theo tên field
+## 8. Reconciling Against Spring Data Mappings Instead of Guessing from Field Names
 
-Việc schema thực có `event_time timestamp` chưa bảo đảm entity đọc đúng nếu mapping Java trỏ nhầm sang `created_at`. Phải kiểm tra từ **hai hướng**:
+Having `event_time timestamp` in the physical schema does not guarantee the entity reads properly if the Java mapping points to `created_at` by mistake. Check in **both directions**:
 
-1. **Spring Data → Cassandra:** mỗi `@Table`, `@PrimaryKeyColumn`, `@Column` có đích CQL tồn tại và kiểu phù hợp.
-2. **Cassandra → Spring Data:** những khác biệt trên cluster đã được nhận diện, đặc biệt thay đổi khóa, type, TTL hoặc index có thể ảnh hưởng truy vấn.
+1. **Spring Data → Cassandra:** every `@Table`, `@PrimaryKeyColumn`, and `@Column` resolves to an existing CQL target of compatible type.
+2. **Cassandra → Spring Data:** differences on the cluster are accounted for, especially key, type, TTL, or index changes affecting queries.
 
-Có thể lập bảng mapping từ source và review cùng bản migration:
+Build a mapping table from source and review it alongside migrations:
 
-| Spring Data | Vai trò | DDL mong đợi | Kết quả bắt buộc |
+| Spring Data | Role | Expected DDL | Required Outcome |
 | --- | --- | --- | --- |
-| `DeviceEventKey.deviceId` | PARTITIONED, thứ tự 0 | `device_id uuid` | Khớp |
-| `DeviceEventKey.eventDay` | PARTITIONED, thứ tự 1 | `event_day date` | Khớp |
-| `DeviceEventKey.eventTime` | CLUSTERED, DESC | `event_time timestamp` | Khớp |
-| `DeviceEventKey.eventId` | CLUSTERED, ASC | `event_id uuid` | Khớp |
-| `DeviceEvent.eventType` | Regular column | `event_type text` | Khớp |
-| `DeviceEvent.receivedAt` | Regular column | `received_at timestamp` | Khớp |
+| `DeviceEventKey.deviceId` | PARTITIONED, ordinal 0 | `device_id uuid` | Match |
+| `DeviceEventKey.eventDay` | PARTITIONED, ordinal 1 | `event_day date` | Match |
+| `DeviceEventKey.eventTime` | CLUSTERED, DESC | `event_time timestamp` | Match |
+| `DeviceEventKey.eventId` | CLUSTERED, ASC | `event_id uuid` | Match |
+| `DeviceEvent.eventType` | Regular column | `event_type text` | Match |
+| `DeviceEvent.receivedAt` | Regular column | `received_at timestamp` | Match |
 
-Tránh chỉ kiểm tra `@Column`. Các trường nằm bên trong `@PrimaryKeyClass` cũng là cột của bảng và có ý nghĩa đặc biệt. Ngược lại, đừng giả định một property Java không có `@Column` chắc chắn không được mapping: Spring Data có naming strategy và cơ chế mapping mặc định. Muốn contract minh bạch, khai báo tên CQL tường minh cho những cột quan trọng.
+Do not inspect only `@Column`. Fields inside `@PrimaryKeyClass` are also table columns with special semantics. Conversely, never assume a Java property without `@Column` is unmapped: Spring Data applies a naming strategy and default mapping rules. For a transparent contract, declare CQL names explicitly on critical columns.
 
-**Tên và chữ hoa/chữ thường:** Cassandra thường chuẩn hóa CQL identifier không đặt trong dấu ngoặc kép thành chữ thường. Identifier được quote có thể phân biệt chữ hoa/chữ thường. Ví dụ `event_time` và `"eventTime"` là tên khác nhau. Khi đối chiếu metadata, dùng `CqlIdentifier` và quy tắc naming thực tế thay vì chỉ so chuỗi hiển thị.
+**Identifiers and case sensitivity:** Cassandra normally folds unquoted CQL identifiers to lowercase. Quoted identifiers can be case-sensitive—for instance, `event_time` and `"eventTime"` are distinct names. When comparing metadata, use `CqlIdentifier` and actual naming rules instead of comparing raw display strings.
 
-## 9. Dùng repository và CassandraTemplate để chứng minh schema hoạt động
+## 9. Using Repositories and CassandraTemplate to Prove the Schema Works
 
-Schema metadata giúp phát hiện lệch **cấu trúc**. Một kiểm thử dữ liệu nhỏ sẽ xác minh Spring Data mapper thực sự ghi và đọc đúng bảng.
+Schema metadata detects **structural** mismatches. A small data test confirms the Spring Data mapper actually writes to and reads from the table correctly.
 
-Ví dụ repository:
+Example repository:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -454,7 +454,7 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Ví dụ đọc theo partition bằng `CassandraTemplate`:
+Example partition read using `CassandraTemplate`:
 
 ~~~java
 import java.time.LocalDate;
@@ -485,11 +485,11 @@ public class EventLookup {
 }
 ~~~
 
-Hàm trên chỉ nên chạy khi bucket ngày đã biết; nó không biến query thành tìm kiếm mọi `device_id` hoặc `event_type`. Schema kiểm tra **có đúng primary key** và test nghiệp vụ kiểm tra **truy vấn dùng đúng primary key** là hai bước bổ sung cho nhau.
+This method should only run when the day bucket is known; it does not turn the query into a search across any `device_id` or `event_type`. Schema checks verifying **the right primary key exists** and functional tests verifying **queries supply the right primary key** complement each other.
 
-### Bài smoke test có ý nghĩa
+### A Meaningful Smoke Test
 
-Ghi một sự kiện mẫu bằng repository và đọc lại bằng khóa đầy đủ:
+Write a sample event via the repository and read it back by full key:
 
 ~~~java
 UUID device = UUID.fromString(
@@ -507,84 +507,84 @@ repository.save(new DeviceEvent(
     key, "TEMPERATURE", "{\"celsius\":25.4}", Instant.now()));
 
 DeviceEvent readBack = repository.findById(key)
-    .orElseThrow(() -> new AssertionError("Không đọc được sự kiện"));
+    .orElseThrow(() -> new AssertionError("Could not read back event"));
 ~~~
 
-Với môi trường test, phải có dữ liệu/cấu hình cô lập; dùng UUID khác nhau hoặc cleanup có kiểm soát để test lặp lại không tác động dữ liệu thật. Kiểm thử này chứng minh cơ bản rằng mapping ghi/đọc đúng. Nó chưa chứng minh thứ tự timeline, paging nhiều trang hay hiệu năng dưới tải; cần test tiếp theo hợp đồng truy vấn.
+In test environments, keep data and configuration isolated; use distinct UUIDs or controlled cleanup so repeated runs never affect real data. This test proves basic read/write mapping works. It does not prove timeline sorting, multi-page pagination, or performance under load; test those separately per the query contract.
 
-## 10. Phân loại thay đổi schema: tương thích hay cần đổi bảng?
+## 10. Classifying Schema Changes: Compatible or Requiring a New Table?
 
-Không phải thay đổi nào cũng có cùng rủi ro. Khi review một PR hoặc migration, hãy phân loại:
+Not every change carries the same risk. When reviewing a PR or migration, classify it:
 
-| Thay đổi | Khả năng thực hiện trực tiếp | Tác động cần kiểm tra |
+| Change | Direct Execution Feasibility | Impacts to Check |
 | --- | --- | --- |
-| Thêm regular column mới | Thường có thể dùng `ALTER TABLE ... ADD` nếu kiểu hợp lệ | Row cũ không có giá trị; application phải chấp nhận null/thiếu |
-| Thêm index phù hợp | Cần đánh giá loại index và phiên bản Cassandra | Thời gian xây index, tải và độ trễ query |
-| Đổi TTL mặc định | Có thể chỉnh table option khi phù hợp | Ảnh hưởng đến dữ liệu **ghi sau thay đổi**, tombstone và retention |
-| Đổi compaction strategy | Thay đổi table option có thể hỗ trợ | Tải compaction, format/overlap, rolling performance |
-| Đổi tên regular column | Phụ thuộc kiểu, phiên bản và cách migration | Phiên bản ứng dụng cũ có thể vẫn đọc tên cũ |
-| Đổi type cột | Bị giới hạn mạnh; không được suy diễn tùy ý | Compatibility converter/driver, dữ liệu hiện hữu |
-| Đổi partition key | **Không sửa trực tiếp như một ALTER thông thường** | Cần bảng mới, backfill, đổi đường ghi/đọc |
-| Đổi clustering columns/thứ tự | **Không sửa trực tiếp như một ALTER thông thường** | Cần bảng mới, backfill và kiểm tra paging/sort |
-| Đổi query từ device-day sang site-day | Không phải chỉ thêm field | Phải đánh giá access pattern và bảng đọc mới |
+| Add new regular column | Usually possible via `ALTER TABLE ... ADD` if type is valid | Existing rows have no value; app must accept null/missing |
+| Add appropriate index | Must evaluate index type and Cassandra version | Index build time, load, and query latency |
+| Change default TTL | Table option can be adjusted when appropriate | Affects data **written after the change**, tombstones, and retention |
+| Change compaction strategy | Table option change may be supported | Compaction load, format/overlap, rolling performance |
+| Rename regular column | Depends on type, version, and migration approach | Older app versions may still read the old name |
+| Change column type | Heavily restricted; never guess arbitrarily | Converter/driver compatibility and existing data |
+| Change partition key | **Cannot be modified directly like a normal ALTER** | Requires a new table, backfill, and read/write cutover |
+| Change clustering columns/order | **Cannot be modified directly like a normal ALTER** | Requires a new table, backfill, and paging/sort checks |
+| Change query from device-day to site-day | Not merely adding a field | Must evaluate access pattern and new read table |
 
-Ví dụ thêm cột đơn giản:
+Example of a simple column addition:
 
 ~~~sql
 ALTER TABLE telemetry.events_by_device_day
 ADD firmware_version text;
 ~~~
 
-Sau đó mới triển khai entity có:
+Only afterward deploy the entity containing:
 
 ~~~java
 @Column("firmware_version")
 private String firmwareVersion;
 ~~~
 
-Nếu ứng dụng mới được bật **trước** khi migration chạy, việc ghi/read field mới có thể thất bại vì cột chưa tồn tại. Cách triển khai tương thích thường là migration trước, rồi mới bật code sử dụng cột; nếu chạy song song hai phiên bản ứng dụng thì phải kiểm tra cả hai vẫn hoạt động.
+If the new application turns on **before** the migration runs, reading/writing the new field can fail because the column does not exist yet. A compatible rollout runs the migration first, then enables code using the column; when two app versions run concurrently, verify both continue working.
 
-Một số thay đổi CQL có cú pháp phụ thuộc phiên bản Cassandra; luôn đối chiếu tài liệu đúng phiên bản server và chạy trên staging. Không tự viết `ALTER TABLE ... ALTER PRIMARY KEY` vì Cassandra không hỗ trợ đổi khóa chính theo cách đó.
+Some CQL changes have version-specific syntax; always check docs for your exact server version and test in staging. Never write `ALTER TABLE ... ALTER PRIMARY KEY`, as Cassandra does not support changing primary keys that way.
 
-## 11. Schema agreement: cluster đã nhìn cùng một cấu trúc chưa?
+## 11. Schema Agreement: Does the Cluster See One Structure?
 
-Cassandra là hệ phân tán. Khi chạy DDL, thay đổi schema có thể cần thời gian lan truyền giữa các node. Nếu node A đã nhận bảng mới nhưng node B chưa nhận, ứng dụng có thể gặp lỗi không nhất quán theo đường kết nối.
+Cassandra is distributed. When running DDL, schema changes need time to propagate across nodes. If Node A sees the new table while Node B does not yet, the application can experience intermittent errors depending on which node handles the connection.
 
-**Schema agreement** là trạng thái các node liên quan đã hội tụ về cùng schema version. Trước khi mở traffic trên schema mới, cần:
+**Schema agreement** is the state where participating nodes have converged on the same schema version. Before opening traffic on a new schema:
 
-1. Xác nhận cluster và các node dự kiến đang ở trạng thái hoạt động.
-2. Áp migration theo quy trình có quyền điều khiển rõ ràng, tránh nhiều ứng dụng cùng sửa schema.
-3. Chờ công cụ quản trị/driver xác nhận schema agreement trong giới hạn thời gian phù hợp.
-4. Đọc lại schema bằng metadata sau khi đã hội tụ.
-5. Chạy smoke test cho truy vấn chính trên keyspace/bảng đã migration.
+1. Verify the cluster and expected nodes are up and healthy.
+2. Apply migrations through a clearly controlled pipeline, avoiding multiple applications mutating schema simultaneously.
+3. Wait for admin tooling/driver confirmation of schema agreement within an appropriate timeout.
+4. Re-read schema metadata after convergence.
+5. Run smoke tests for primary queries on the migrated keyspace/table.
 
-Công cụ quản trị Cassandra có thể giúp kiểm tra:
+Cassandra administrative tools can assist:
 
 ~~~bash
 nodetool status
 nodetool describecluster
 ~~~
 
-`nodetool status` cho thấy trạng thái node; `nodetool describecluster` có thể hiển thị thông tin schema versions của cluster. Kết quả cần được diễn giải theo phiên bản Cassandra, topology, node đang down và trạng thái có thể truy cập. Không chỉ dựa vào một lệnh để khẳng định toàn bộ hệ thống đã sẵn sàng.
+`nodetool status` shows node states; `nodetool describecluster` displays the cluster's schema versions. Interpret output in light of your Cassandra version, topology, downed nodes, and reachability. Do not rely on a single command alone to declare the entire system ready.
 
-**Phân biệt:** schema agreement không chứng minh đã backfill đủ dữ liệu. Một bảng mới có DDL đúng và mọi node cùng schema nhưng vẫn có thể rỗng hoặc thiếu hàng triệu row lịch sử.
+**Distinction:** schema agreement does not prove historical data is backfilled. A new table can have valid DDL agreed upon by every node while remaining empty or missing millions of historical rows.
 
-### Không đồng nhất trạng thái “tạo thành công” và “có thể query ngay”
+### Do Not Conflate "Created Successfully" with "Immediately Queryable"
 
-Tránh quy trình:
+Avoid this workflow:
 
 ~~~text
-1. App A chạy CREATE/ALTER TABLE
-2. Không chờ agreement
-3. App B ngay lập tức SELECT cột mới trên một node khác
-4. Lỗi bất thường rồi tăng timeout để khắc phục
+1. App A runs CREATE/ALTER TABLE
+2. Does not wait for agreement
+3. App B immediately SELECTs the new column on another node
+4. Random errors occur, then timeout is increased as a workaround
 ~~~
 
-Thay vào đó, kiểm soát DDL theo migration và chặn bước deploy sử dụng schema mới cho đến khi cluster đã hội tụ và verifier xác nhận.
+Instead, govern DDL via migrations and gate deployments that use the new schema until the cluster converges and the verifier passes.
 
-## 12. SchemaAction trong Spring Boot: dùng đúng môi trường
+## 12. SchemaAction in Spring Boot: Using the Right Mode per Environment
 
-Spring Boot có thuộc tính cấu hình cho hành động schema của Spring Data Cassandra. Môi trường production thường chọn:
+Spring Boot exposes a configuration property for Spring Data Cassandra's schema action. Production environments typically set:
 
 ~~~yaml
 spring:
@@ -596,32 +596,32 @@ spring:
     schema-action: none
 ~~~
 
-`datacenter1` chỉ là ví dụ: phải khớp tên datacenter thực tế. Chạy migration tạo keyspace/bảng trước; `schema-action: none` tránh để ứng dụng tự tạo/sửa bảng khi khởi động.
+`datacenter1` is only an example: it must match the real datacenter name. Run migrations to create keyspaces/tables beforehand; `schema-action: none` prevents the app from creating or altering tables at startup.
 
-Vì sao không tự động “sync schema” bằng entity trong production?
+Why not automatically "sync schema" from entities in production?
 
-- Thay đổi khóa chính là quyết định về phân phối dữ liệu và access pattern, không thể sửa bằng một thao tác đồng bộ đơn giản.
-- Nhiều instance ứng dụng khởi động cùng lúc có thể cạnh tranh DDL hoặc nhìn thấy schema chưa hội tụ.
-- DDL không chuyển đổi dữ liệu cũ sang partition key mới.
-- Cấu hình tạo lại/xóa bảng, nếu bị bật nhầm trong môi trường có dữ liệu, có thể gây mất dữ liệu hoặc downtime.
+- Changing a primary key is a data-distribution and access-pattern decision, not something fixable by a simple sync.
+- Multiple app instances starting together can race on DDL or observe non-converged schemas.
+- DDL does not migrate existing data into a new partition key.
+- Recreate/drop settings, if enabled by mistake in an environment holding real data, can cause data loss or downtime.
 
-Tùy Spring Boot/Spring Data Cassandra version, các giá trị `schema-action` có thể bao gồm chế độ tạo và tạo lại bảng. **Không dùng các chế độ tạo lại mang tính phá hủy với dữ liệu thật**. Bài học này cố ý không dùng cơ chế tự tạo bảng để tránh che giấu khác biệt giữa migration mong đợi và schema thực tế.
+Depending on Spring Boot / Spring Data Cassandra version, `schema-action` values may include table creation and recreation modes. **Never use destructive recreation modes on real data.** This lesson intentionally avoids auto-creation so differences between expected migrations and the actual schema are never masked.
 
-Điểm cần nhớ: `schema-action: none` **không tự kiểm tra đúng/sai schema**. Muốn phát hiện lệch khi deploy, cần bước verifier, test hoặc quy trình đối chiếu riêng.
+Remember: `schema-action: none` **does not validate schema correctness by itself**. To catch drift at deploy time, run a verifier, integration tests, or dedicated reconciliation checks.
 
-## 13. Thay khóa phân vùng: bắt buộc lập kế hoạch chuyển bảng
+## 13. Changing the Partition Key: Mandatory Table Migration Planning
 
-Giả sử yêu cầu nghiệp vụ mới là “50 cảnh báo mới nhất của **một chi nhánh** trong ngày”, thay vì “lịch sử của **một thiết bị** trong ngày”. Không thể chỉ thêm `site_id` vào entity rồi truy vấn:
+Suppose a new business requirement asks for "the 50 most recent alerts for **a branch site** on a given day," rather than "history for **a device** on a given day." You cannot simply add `site_id` to the entity and query:
 
 ~~~sql
--- Không phù hợp với primary key của bảng cũ:
+-- Incompatible with the old table's primary key:
 SELECT * FROM telemetry.events_by_device_day
 WHERE site_id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-Bảng hiện tại không có `site_id` trong partition key. Tăng timeout, dùng `CassandraTemplate` hoặc thêm `ALLOW FILTERING` không làm phép đọc trở thành truy vấn có chi phí dự đoán được.
+The existing table does not include `site_id` in its partition key. Increasing timeouts, using `CassandraTemplate`, or adding `ALLOW FILTERING` does not turn that read into a predictable-cost query.
 
-Nếu nghiệp vụ cần truy vấn thường xuyên, thiết kế bảng theo truy vấn mới, ví dụ:
+If the business needs this query regularly, design a table tailored to the new query, for example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_day (
@@ -638,37 +638,37 @@ CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_day (
 );
 ~~~
 
-Schema này minh họa khóa theo `(site_id, event_day)`. Trong hệ thống đa tenant, nên đưa `tenant_id` vào partition key và cơ chế phân quyền để tách dữ liệu. Với tải cảnh báo lớn, bucket ngày có thể nóng, cần đo row/partition và cân nhắc bucket theo giờ hoặc shard có kiểm soát.
+This schema illustrates keying by `(site_id, event_day)`. In multi-tenant systems, include `tenant_id` in the partition key alongside authorization controls to isolate tenant data. Under heavy alert volume, daily buckets can grow hot—measure rows/partition and consider hourly buckets or controlled sharding.
 
-### Kế hoạch chuyển đổi dạng expand–migrate–contract
+### Expand–Migrate–Contract Transition Plan
 
 ~~~mermaid
 flowchart LR
-    A["Bảng cũ và API Q1"] --> B["Tạo bảng đọc Q2"]
-    B --> C["Ghi projection Q2 cho sự kiện mới"]
-    C --> D["Backfill lịch sử"]
-    D --> E["Đối soát nguồn và projection"]
-    E --> F["Canary API Q2"]
-    F --> G["Mở traffic"]
-    G --> H["Duy trì và dọn đường cũ khi an toàn"]
+    A["Old table and Q1 API"] --> B["Create Q2 read table"]
+    B --> C["Write Q2 projection for new events"]
+    C --> D["Backfill history"]
+    D --> E["Reconcile source and projection"]
+    E --> F["Canary Q2 API"]
+    F --> G["Open traffic"]
+    G --> H["Maintain and retire old path when safe"]
 ~~~
 
-Không bỏ qua bước backfill nếu màn hình mới phải đọc dữ liệu lịch sử. Hai bảng thường ở **những partition khác nhau**; thao tác Java gọi hai lệnh `save` không tạo transaction ACID nhiều bảng. Nếu ghi Q1 thành công còn Q2 lỗi, cần retry/replay và reconciliation theo event ID ổn định.
+Do not skip backfill if the new screen must show historical data. The two tables usually live in **different partitions**; calling two `save` operations in Java does not create a multi-table ACID transaction. If Q1 succeeds and Q2 fails, you need retries/replay and reconciliation keyed by a stable event ID.
 
-Khi làm schema diff, “bảng Q1 khác Q2” là **sự thay đổi thiết kế đã được chấp nhận**, không nên “sửa cho giống” bằng cách ép annotation cũ. Contract của mỗi bảng phải gắn với query cụ thể mà bảng đó phục vụ.
+When running a schema diff, "table Q1 differs from Q2" is an **intentional design change**, not something to "fix to look alike" by forcing old annotations. Each table's contract must align with the specific query it serves.
 
-## 14. Kiểm tra index, UDT và table options khi hệ thống phức tạp hơn
+## 14. Inspecting Indexes, UDTs, and Table Options in More Complex Systems
 
-Ví dụ trên chỉ sử dụng các cột scalar. Dự án thật có thể có:
+The earlier example used only scalar columns. Real projects may include:
 
-- **Index**: secondary index, SAI hoặc giải pháp index phụ thuộc phiên bản Cassandra.
-- **UDT (user-defined type)**: các field lồng nhau và cách dùng `frozen`.
-- **Collections**: `list`, `set`, `map`, có thể có ràng buộc về cập nhật và truy vấn.
-- **Static columns**: giá trị dùng chung cho các row trong partition.
-- **Counter tables**: quy tắc cập nhật khác với bảng dữ liệu thường.
-- **Table options**: default TTL, compaction strategy, tombstone-related options, caching, compression và gc grace.
+- **Indexes**: secondary indexes, SAI, or version-dependent indexing features.
+- **UDTs (user-defined types)**: nested fields and `frozen` usage.
+- **Collections**: `list`, `set`, `map`, with their own update and query constraints.
+- **Static columns**: values shared across all rows in a partition.
+- **Counter tables**: update rules distinct from regular data tables.
+- **Table options**: default TTL, compaction strategy, tombstone-related options, caching, compression, and gc grace.
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TYPE IF NOT EXISTS telemetry.sensor_location (
@@ -676,170 +676,170 @@ CREATE TYPE IF NOT EXISTS telemetry.sensor_location (
     longitude double
 );
 
--- Ví dụ minh họa UDT, không tự động thêm vào bảng hiện có:
+-- Illustrative UDT example; do not add blindly to an existing table:
 -- ALTER TABLE telemetry.events_by_device_day
 -- ADD location frozen<sensor_location>;
 ~~~
 
-Khi so UDT, cần đối chiếu **tên field, thứ tự/kiểu field và cách lưu frozen**; khi so collection, cần đối chiếu kiểu phần tử. Với một số thay đổi UDT, quy định tương thích và cách cập nhật khác nhau theo version server, vì vậy phải dùng migration kiểm chứng thay vì tự giả định đổi type sẽ an toàn.
+When comparing UDTs, check **field names, field order/types, and frozen usage**; when comparing collections, check element types. For certain UDT changes, compatibility and update rules vary across server versions, so use verified migrations rather than assuming type changes are safe.
 
-Với TTL mặc định:
+For default TTL:
 
 ~~~sql
 ALTER TABLE telemetry.events_by_device_day
 WITH default_time_to_live = 2592000;
 ~~~
 
-Thay đổi này tác động chính sách hết hạn cho các lần ghi theo quy tắc TTL của Cassandra, nhưng **không nên suy ra toàn bộ dữ liệu cũ lập tức có TTL mới**. Hãy kiểm tra cách ghi có đặt TTL riêng hay không, retention thực tế, tombstones và compaction. Việc một schema diff “khớp `default_time_to_live`” chưa chứng minh dữ liệu đã được xóa theo đúng chính sách.
+This change updates the expiration policy for writes per Cassandra's TTL rules, yet **do not assume all historical data immediately inherits the new TTL**. Check whether writes specify per-row TTLs, actual retention, tombstones, and compaction. A schema diff reporting "matches `default_time_to_live`" does not prove existing data is expiring per policy.
 
-## 15. Báo cáo schema drift nên thể hiện những gì?
+## 15. What Should a Schema Drift Report Show?
 
-Schema drift là chênh lệch giữa **contract đã chốt** và **cấu trúc thực tế**. Một báo cáo hữu ích cần chỉ ra mức độ tác động để quyết định có chặn deploy không.
+Schema drift is any divergence between the **approved contract** and the **actual structure**. A useful report highlights severity to decide whether to block deployment.
 
-Ví dụ kết quả giả định:
+Hypothetical report example:
 
-| Kiểm tra | Mong đợi | Thực tế | Xử lý |
+| Check | Expected | Actual | Action |
 | --- | --- | --- | --- |
-| Bảng | `events_by_device_day` tồn tại | Có | PASS |
-| Partition key | `device_id, event_day` | `device_id` | **BLOCK**: phân phối khác thiết kế |
-| Clustering key | `event_time DESC, event_id ASC` | `event_time ASC, event_id ASC` | **BLOCK**: thứ tự timeline khác |
-| `event_time` | `timestamp` | `text` | **BLOCK**: sai kiểu và mapping |
-| `received_at` | `timestamp` | Chưa có | **BLOCK** nếu version ứng dụng sử dụng |
-| `firmware_version` | Không bắt buộc ở version hiện tại | Có thêm | Có thể chấp nhận, cần ghi nhận |
-| Default TTL | 30 ngày (nếu contract quy định) | 0 | Cảnh báo/block tùy chính sách retention |
+| Table | `events_by_device_day` exists | Yes | PASS |
+| Partition key | `device_id, event_day` | `device_id` | **BLOCK**: distribution differs from design |
+| Clustering key | `event_time DESC, event_id ASC` | `event_time ASC, event_id ASC` | **BLOCK**: timeline ordering differs |
+| `event_time` | `timestamp` | `text` | **BLOCK**: type and mapping mismatch |
+| `received_at` | `timestamp` | Missing | **BLOCK** if the app version uses it |
+| `firmware_version` | Not required in current version | Present | Acceptable; record for tracking |
+| Default TTL | 30 days (if specified by contract) | 0 | Warn/block per retention policy |
 
-Phân loại đề xuất:
+Suggested classification:
 
-- **BLOCK:** thiếu keyspace/table bắt buộc, sai partition key/clustering key, kiểu không tương thích, thiếu cột code đang sử dụng, schema agreement chưa đạt.
-- **REVIEW:** khác table options ảnh hưởng retention/performance, index khác contract, có column/index lạ hoặc migration không nằm trong danh mục.
-- **ALLOW:** khác biệt đã được ghi nhận và bảo đảm tương thích trong giai đoạn rollout song song.
+- **BLOCK:** missing required keyspace/table, wrong partition key/clustering key, incompatible type, missing column used by code, unreached schema agreement.
+- **REVIEW:** differing table options affecting retention/performance, index differing from contract, unexpected columns/indexes, or uncataloged migrations.
+- **ALLOW:** documented differences verified compatible during parallel rollout windows.
 
-Nên lưu trong log/CI tên môi trường, keyspace, table, thời điểm kiểm tra, migration version áp dụng và phiên bản ứng dụng **không chứa bí mật kết nối**. Đừng chỉ log “schema mismatch” mà không nêu tên cột và giá trị expected/actual.
+Log environment name, keyspace, table, check timestamp, applied migration version, and app version in CI/logs **without leaking connection secrets**. Never log only "schema mismatch" without naming the column and expected/actual values.
 
-## 16. Tích hợp kiểm tra vào CI và quy trình phát hành
+## 16. Integrating Checks into CI and Release Pipelines
 
-Một quy trình kỹ thuật có thể triển khai như sau:
+An engineering workflow can run as follows:
 
-1. **Review migration và mapping trong cùng PR.** Người review đối chiếu cột, primary key, clustering order, index và truy vấn.
-2. **Khởi tạo Cassandra kiểm thử** với phiên bản server tương đương môi trường vận hành, ví dụ qua Testcontainers hoặc cluster test chuyên dụng.
-3. **Áp toàn bộ migration theo thứ tự** trên keyspace sạch. Không cho entity tự tạo schema để che giấu thiếu migration.
-4. **Đợi schema agreement** rồi lấy metadata.
-5. **Chạy schema verifier** như mục 7.
-6. **Chạy integration test ghi/đọc** bằng repository và `CassandraTemplate`, kèm phân trang và CQL trên partition mẫu.
-7. **Kiểm tra migration trên dữ liệu hiện hữu** ở môi trường staging: chạy lại theo trình tự upgrade có hỗ trợ, quan sát tốc độ và khả năng rollback.
-8. **Phát hành có kiểm soát**: migrate trước, xác minh, rồi rollout ứng dụng; theo dõi query errors, timeout và schema-related metrics.
+1. **Review migrations and mappings in the same PR.** Reviewers verify columns, primary keys, clustering order, indexes, and queries together.
+2. **Spin up test Cassandra** matching the target operational server version, e.g., via Testcontainers or a dedicated test cluster.
+3. **Apply all migrations in order** on a clean keyspace. Never let entities auto-create schemas and mask missing migrations.
+4. **Wait for schema agreement**, then fetch metadata.
+5. **Run the schema verifier** as shown in Section 7.
+6. **Run read/write integration tests** via repositories and `CassandraTemplate`, including pagination and CQL on sample partitions.
+7. **Test migrations against existing data** in staging: replay along the supported upgrade path, observing speed and rollback readiness.
+8. **Controlled release**: migrate first, verify, then roll out the application; monitor query errors, timeouts, and schema-related metrics.
 
-Các lệnh tham khảo cho người học khi dự án có Gradle Wrapper và test đã cấu hình:
+Reference commands for learners when a project includes a Gradle Wrapper and configured tests:
 
 ~~~bash
 ./gradlew test
 ./gradlew integrationTest
 ~~~
 
-`integrationTest` **không phải task mặc định** của mọi dự án Gradle; nó chỉ hoạt động khi build đã định nghĩa task/source set/plugin phù hợp. Nếu không có, chạy integration test bằng task hiện có. Bài này không yêu cầu người học tự sửa cấu trúc build ngoài phạm vi bài học.
+`integrationTest` is **not a default task** in every Gradle build; it works only when the build defines the corresponding task, source set, or plugin. Otherwise, run integration tests with your existing configured task. This lesson does not ask learners to modify build scripts outside the lesson scope.
 
-**Không cần chạy lại mọi test chỉ vì schema có thêm một regular column không sử dụng**, nhưng cần có ít nhất một kiểm thử tương thích và metadata verifier cho contract quan trọng. Với thay đổi khóa hoặc migration nhiều bảng, phải mở rộng kiểm thử và chạy kịch bản dữ liệu thực tế.
+**You do not need to re-run every test just because the schema gained an unused regular column**, yet you should maintain at least a compatibility test and metadata verifier for critical contracts. For key changes or multi-table migrations, expand tests and run realistic data scenarios.
 
-### Kiểm tra trước và sau deploy
+### Pre- and Post-Deploy Checklist
 
 ~~~text
-Trước deploy:
-  Migration dự kiến?
-  Cluster có đúng phiên bản Cassandra?
-  Metadata và cột/khóa có khớp?
-  Schema agreement đạt?
-  App version hiện tại có tương thích thay đổi?
+Before deploy:
+  Expected migration applied?
+  Cluster running right Cassandra version?
+  Metadata and columns/keys match?
+  Schema agreement reached?
+  Current app version compatible with change?
 
-Sau deploy:
-  Repository/CassandraTemplate đọc ghi được?
-  CQL có lỗi Unknown column/InvalidQuery?
-  Query latency và timeout có tăng?
-  Dữ liệu có đúng bucket/partition?
-  Job backfill và projection có lag hoặc thiếu row?
+After deploy:
+  Repositories/CassandraTemplate read and write cleanly?
+  Any CQL Unknown column/InvalidQuery errors?
+  Query latency and timeouts elevated?
+  Data landing in the right bucket/partition?
+  Backfill and projection jobs lagging or missing rows?
 ~~~
 
-Một quy trình tốt cũng xác định **người chịu trách nhiệm** khi drift xảy ra: chủ migration, chủ ứng dụng, DBA/SRE hoặc đội platform. Không để nhiều service tự tranh nhau “sửa schema” lúc startup.
+A good workflow also defines **ownership** when drift occurs: migration owner, application owner, DBA/SRE, or platform team. Never let multiple services race to "fix the schema" at startup.
 
-## 17. Khi schema lệch trên production, xử lý theo triệu chứng
+## 17. When Production Schema Drifts, Troubleshoot by Symptom
 
-| Hiện tượng | Khả năng cao | Điều tra trước khi sửa |
+| Symptom | Most Likely Cause | Investigate Before Fixing |
 | --- | --- | --- |
-| `unconfigured table` hoặc `unconfigured keyspace` | Chưa áp migration, sai keyspace hoặc metadata chưa cập nhật | Xem keyspace/table trên node, schema agreement, connection config |
-| `Undefined column name` | App dùng cột mới trước migration hoặc mapping nhầm tên | So `@Column`/`@PrimaryKeyColumn` với `system_schema.columns` |
-| `InvalidQueryException` về partition key | CQL không khớp khóa chính thật | So `PRIMARY KEY` và truy vấn, thiết kế lại access pattern nếu cần |
-| Lỗi decode/mapping kiểu | CQL type khác converter Java | So `type` thật, converter và dependency version |
-| API trả kết quả theo thứ tự lạ | Clustering order khác hoặc ứng dụng ghép nhiều partition sai | So `CLUSTERING ORDER BY` và logic paging |
-| Chỉ một phần node báo thiếu bảng | Schema propagation hoặc topology có vấn đề | Kiểm tra schema agreement, trạng thái node và logs |
-| Truy vấn chậm sau migration | Index, compaction, TTL, hot partition thay đổi | So table options và quan sát p95/p99/tombstone |
-| Row mới có nhưng row cũ không đủ | Backfill/replay chưa hoàn tất | Đối soát dữ liệu, không chỉ đối chiếu DDL |
+| `unconfigured table` or `unconfigured keyspace` | Migration not applied, wrong keyspace, or stale metadata | Inspect keyspace/table on nodes, schema agreement, connection config |
+| `Undefined column name` | App uses new column before migration, or mapping mistyped name | Compare `@Column`/`@PrimaryKeyColumn` with `system_schema.columns` |
+| `InvalidQueryException` about partition key | CQL mismatches actual primary key | Compare `PRIMARY KEY` and query; redesign access pattern if needed |
+| Type decode/mapping error | CQL type differs from Java converter | Inspect actual `type`, converters, and dependency versions |
+| API returns results in unexpected order | Different clustering order or flawed multi-partition merge in app | Check `CLUSTERING ORDER BY` and paging logic |
+| Only some nodes report missing table | Schema propagation or topology issue | Check schema agreement, node status, and logs |
+| Queries slow down after migration | Index, compaction, TTL, or hot partition changed | Compare table options and inspect p95/p99/tombstones |
+| New rows exist, but old rows are missing | Backfill/replay incomplete | Reconcile data, not just DDL |
 
-Đừng chữa lỗi thiếu column bằng cách đặt `schema-action: recreate` trên production. Điều này có thể dẫn đến mất dữ liệu và bỏ qua nguyên nhân migration. Trước hết phân loại lỗi theo **cấu trúc**, **hội tụ schema**, **mô hình truy vấn** hoặc **dữ liệu**.
+Never fix a missing column by setting `schema-action: recreate` in production. That risks data loss and masks the migration bug. First classify the failure as **structural**, **schema convergence**, **query model**, or **data**.
 
-## 18. Bộ tiêu chí nghiệm thu một schema migration
+## 18. Acceptance Criteria for a Schema Migration
 
-Một thay đổi được xem là sẵn sàng khi có bằng chứng:
+A change is ready when backed by evidence:
 
-| Tiêu chí | Bằng chứng tối thiểu |
+| Criterion | Minimum Evidence |
 | --- | --- |
-| Khóa đúng | Schema verifier so được partition key/clustering key/thứ tự |
-| Kiểu dữ liệu đúng | Kiểm tra tất cả cột mà entity/truy vấn sử dụng |
-| Truy vấn phù hợp | CQL có đầy đủ partition key, test limit/paging/thứ tự |
-| Migration tái lập | Staging/test tạo lại cùng schema từ scripts |
-| Schema hội tụ | Kiểm tra agreement và metadata sau DDL |
-| App cũ/mới tương thích | Kiểm thử giai đoạn deploy song song nếu có |
-| Dữ liệu được bảo toàn | Có kết quả backfill/reconciliation khi đổi bảng |
-| Quyền/retention đúng | Kiểm tra role, TTL và các tùy chọn cần quản lý |
-| Quan sát vận hành | Có log lỗi schema, query latency, timeout, các cảnh báo liên quan |
-| Kế hoạch rollback | Đã mô tả bước xử lý nếu đổi mã ứng dụng hoặc projection bị lỗi |
+| Keys correct | Schema verifier confirms partition key, clustering key, and ordering |
+| Data types correct | Checked every column used by entities and queries |
+| Queries aligned | CQL includes full partition key; tested limits, paging, and ordering |
+| Reproducible migration | Staging/test rebuilds the identical schema from scripts |
+| Schema converged | Verified agreement and metadata after DDL |
+| Old/new apps compatible | Tested parallel deployment phase where applicable |
+| Data preserved | Backfill/reconciliation results verified when switching tables |
+| Permissions/retention right | Verified roles, TTLs, and managed table options |
+| Operational visibility | Schema error logs, query latency, timeouts, and alerts in place |
+| Rollback plan | Documented steps if app code or projection changes fail |
 
-Với schema mới hoàn toàn, kiểm thử chỉ vài row chứng minh khả năng ánh xạ, không chứng minh được partition size và throughput. Với thay đổi lớn, cần thử trên dữ liệu và phân bố traffic đại diện cho thiết bị có tần suất cao nhất, không chỉ trung bình.
+For a brand-new schema, testing a few rows proves mapping works, not partition size or throughput. For major changes, test against data and traffic distributions representing the highest-frequency device, not just averages.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài A — Phát hiện sai partition key
+### Exercise A — Detecting the Wrong Partition Key
 
-Một migration trên môi trường test tạo:
+A migration in a test environment creates:
 
 ~~~sql
 PRIMARY KEY ((device_id), event_day, event_time, event_id)
 ~~~
 
-Nhưng mapping yêu cầu:
+Whereas the mapping requires:
 
 ~~~sql
 PRIMARY KEY ((device_id, event_day), event_time, event_id)
 ~~~
 
-Hãy chỉ ra ít nhất ba hệ quả về phân phối dữ liệu, truy vấn `WHERE device_id = ? AND event_day = ?` và partition size. Viết checklist để phát hiện sai khác bằng `system_schema.columns` hoặc `TableMetadata`. Có thể dùng `ALTER TABLE` để đổi trực tiếp không?
+Identify at least three consequences for data distribution, `WHERE device_id = ? AND event_day = ?` queries, and partition size. Write a checklist to detect the mismatch via `system_schema.columns` or `TableMetadata`. Can you use `ALTER TABLE` to change it directly?
 
-### Bài B — Sai kiểu dữ liệu và tên cột
+### Exercise B — Mismatched Data Type and Column Name
 
-Ứng dụng dùng `@Column("received_at") Instant`, nhưng schema thật có `received_time text`. Hãy xác định vì sao một integration test ghi/read sẽ thất bại, những bằng chứng cần thu thập và trình tự migration tương thích để thêm `received_at timestamp` mà không phá vỡ phiên bản ứng dụng cũ.
+The application uses `@Column("received_at") Instant`, while the physical schema has `received_time text`. Explain why a read/write integration test will fail, what evidence to collect, and a compatible migration sequence to add `received_at timestamp` without breaking the older application version.
 
-### Bài C — Tranh chấp lúc rollout
+### Exercise C — Race During Rollout
 
-Cluster có ba node; migration vừa thêm `firmware_version`, hai node đã nhận schema mới, một node còn hiển thị version cũ. Hãy mô tả tại sao không nên mở ngay traffic mới, cách kiểm tra schema agreement và vì sao chỉ kiểm tra `DESCRIBE TABLE` trên một node không đủ.
+A three-node cluster just had `firmware_version` added by a migration; two nodes see the new schema while one node still reports the old version. Explain why you should not immediately open new traffic, how to check schema agreement, and why checking `DESCRIBE TABLE` on a single node is insufficient.
 
-### Bài D — Đổi mẫu truy vấn
+### Exercise D — Changing the Query Pattern
 
-Product muốn xem 100 cảnh báo gần nhất theo `siteId`. Đề xuất bảng mới với partition key phù hợp, giải thích nguồn dữ liệu để backfill, cách tránh event trùng khi retry, và danh sách kiểm tra schema/data parity trước khi bật API.
+Product wants the 100 most recent alerts by `siteId`. Propose a new table with an appropriate partition key, explain the backfill source, how to avoid duplicate events on retries, and a schema/data parity checklist before enabling the API.
 
-### Bài E — Tạo schema contract có thể chạy tự động
+### Exercise E — Creating an Automated Schema Contract
 
-Dựa trên `EventSchemaVerifier`, bổ sung kiểm tra loại `received_at timestamp`, sự tồn tại của `event_type text` và một quy tắc phát hiện bất kỳ khóa clustering khác contract. Nêu trường hợp phép kiểm tra nên **chặn deploy**, và trường hợp có thêm regular column nhưng vẫn được phép triển khai.
+Starting from `EventSchemaVerifier`, add checks for `received_at timestamp`, the presence of `event_type text`, and a rule catching any clustering key divergence from the contract. Identify a case where the check should **block deployment**, and a case where adding a regular column should still permit deployment.
 
-### Bài F — Tách schema check khỏi data check
+### Exercise F — Separating Schema Checks from Data Checks
 
-Một bảng có `PRIMARY KEY`, column types và options đều khớp; tuy nhiên dữ liệu từ hai ngày trước chưa được backfill. Hãy lập hai bộ kiểm tra riêng: một bộ cho **schema agreement/mapping**, một bộ cho **completeness và consistency của dữ liệu**. Giải thích tại sao hai kết quả có thể trái ngược.
+A table's `PRIMARY KEY`, column types, and options all match; however, data from the past two days has not been backfilled yet. Design two separate verification suites: one for **schema agreement/mapping**, and one for **data completeness and consistency**. Explain why the two outcomes can conflict.
 
-**Hoàn thành bài khi:** bạn đọc được schema thật, đối chiếu chính xác khóa/kiểu/ordering với Spring Data mapping, biết chờ schema agreement, phân biệt thêm cột với đổi khóa, và có kế hoạch migration–test–rollout kiểm chứng được.
+**Lesson completion criteria:** you can inspect the physical schema, accurately reconcile keys/types/ordering with Spring Data mappings, wait for schema agreement, distinguish adding columns from changing keys, and maintain a verifiable migration–test–rollout plan.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `CREATE TABLE`, `ALTER TABLE`, primary key và table options.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế schema theo access pattern.
-- [Apache Cassandra — cqlsh](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/cqlsh.html): `DESCRIBE` và thao tác trên schema.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn` và converter.
-- [Spring Data Cassandra — Schema Management](https://docs.spring.io/spring-data/cassandra/reference/cassandra/schema-management.html): cách Spring Data quản lý schema.
-- [Spring Boot — Data / NoSQL](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình `spring.cassandra.*`.
-- [Java Driver 4 — Schema Metadata](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/metadata/schema/): `TableMetadata`, `KeyspaceMetadata` và thông tin schema.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `CREATE TABLE`, `ALTER TABLE`, primary keys, and table options.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): designing schemas around access patterns.
+- [Apache Cassandra — cqlsh](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/cqlsh.html): `DESCRIBE` and schema inspection.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, and converters.
+- [Spring Data Cassandra — Schema Management](https://docs.spring.io/spring-data/cassandra/reference/cassandra/schema-management.html): how Spring Data manages schemas.
+- [Spring Boot — Data / NoSQL](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.cassandra.*` configuration.
+- [Java Driver 4 — Schema Metadata](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/metadata/schema/): `TableMetadata`, `KeyspaceMetadata`, and schema inspection.

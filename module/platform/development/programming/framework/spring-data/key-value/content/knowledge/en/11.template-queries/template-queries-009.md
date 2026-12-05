@@ -1,53 +1,53 @@
-# Quản lý EvaluationContext khi cần truy vấn SpEL có tham số
+# Managing EvaluationContext for Parameterized SpEL Queries
 
-Spring Data KeyValue có thể dùng Spring Expression Language (SpEL) để đánh giá điều kiện truy vấn. Khi biểu thức cần tham chiếu giá trị thay đổi theo từng lần gọi, chẳng hạn họ tên, độ tuổi tối thiểu hoặc tenant hiện tại, biểu thức cần một **EvaluationContext** chứa các biến và đối tượng mà nó được phép truy cập.
+Spring Data KeyValue can use Spring Expression Language (SpEL) to evaluate query conditions. When an expression needs to reference values that change per invocation, such as a name, minimum age, or current tenant, the expression requires an **EvaluationContext** containing the variables and objects it is permitted to access.
 
-EvaluationContext quyết định SpEL có thể nhìn thấy gì khi chạy: đối tượng gốc, biến, thuộc tính, hàm và các cơ chế truy cập liên quan. Spring Data cung cấp EvaluationContextProvider cùng các extension để tạo ngữ cảnh nhất quán. Với truy vấn tự xây dựng qua KeyValueTemplate, ta cũng có thể tạo EvaluationContext riêng và truyền nó cùng SpEL expression qua SpelCriteria.
+EvaluationContext determines what SpEL can see at runtime: the root object, variables, properties, functions, and related access mechanisms. Spring Data provides EvaluationContextProvider and extensions to build contexts consistently. For custom queries built via KeyValueTemplate, you can also create your own EvaluationContext and pass it alongside the SpEL expression via SpelCriteria.
 
-Cần phân biệt ba thành phần:
+Distinguish these three components:
 
-- **SpEL expression** mô tả điều kiện cần đánh giá.
-- **EvaluationContext** cung cấp dữ liệu và quyền truy cập cho biểu thức.
-- **QueryEngine** thực thi điều kiện trên dữ liệu mà KeyValueAdapter quản lý.
+- **SpEL expression** describes the condition to evaluate.
+- **EvaluationContext** supplies data and access rights to the expression.
+- **QueryEngine** executes the condition over data managed by KeyValueAdapter.
 
-Với KeyValueTemplate, truy vấn mặc định thường được xử lý bởi SpELQueryEngine. KeyValueAdapter cung cấp dữ liệu, còn query engine đánh giá điều kiện. Khi cần tham số động, hãy đưa giá trị vào context thay vì ghép trực tiếp vào chuỗi SpEL.
+With KeyValueTemplate, default queries are typically processed by SpELQueryEngine. KeyValueAdapter supplies the data, and the query engine evaluates the condition. When dynamic parameters are needed, place the values in the context instead of concatenating them directly into the SpEL string.
 
-## 1. Vai trò của EvaluationContext
+## 1. Role of EvaluationContext
 
-SpEL expression có thể truy cập đối tượng gốc và các biến được đặt trong EvaluationContext. Ví dụ:
+A SpEL expression can access the root object and variables placed in EvaluationContext. For example:
 
 ```text
 lastname == #lastName
 ```
 
-Trong biểu thức này:
+In this expression:
 
-- `lastname` là thuộc tính của đối tượng đang được đánh giá.
-- `#lastName` là biến có tên `lastName` trong EvaluationContext.
+- `lastname` is a property on the object currently being evaluated.
+- `#lastName` is a variable named `lastName` in EvaluationContext.
 
-Nếu context không có biến `lastName`, biểu thức không thể đánh giá theo mong muốn và có thể phát sinh lỗi hoặc cho kết quả không phù hợp tùy cách truy cập và cấu hình.
+If the context does not contain the `lastName` variable, the expression cannot evaluate as intended and may throw an error or yield unintended results depending on the access pattern and configuration.
 
-Một context có thể chứa:
+A context can contain:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Root object | Đối tượng gốc mà biểu thức đang thao tác | Entity Person hiện tại |
-| Variable | Giá trị có tên được tham chiếu bằng dấu `#` | `#lastName`, `#minAge` |
-| Property | Thuộc tính được cung cấp bởi root object hoặc extension | `tenantId` |
-| Function | Hàm được đăng ký để SpEL gọi | `normalizeName(...)` |
-| Property accessor / method resolver | Quy tắc đọc thuộc tính hoặc gọi phương thức | Truy cập getter được cho phép |
+| Root object | The root object the expression operates on | Current Person entity |
+| Variable | A named value referenced with `#` | `#lastName`, `#minAge` |
+| Property | Property provided by the root object or an extension | `tenantId` |
+| Function | Function registered for SpEL to invoke | `normalizeName(...)` |
+| Property accessor / method resolver | Rules for reading properties or invoking methods | Permitted getter access |
 
-EvaluationContext không phải nơi lưu entity và cũng không phải bộ nhớ của adapter. Nó chỉ cung cấp ngữ cảnh đánh giá biểu thức tại thời điểm truy vấn.
+EvaluationContext is neither where entities are stored nor the adapter's memory. It only provides the evaluation context for an expression at query time.
 
-## 2. SpELQueryEngine và SpelCriteria trong Spring Data KeyValue
+## 2. SpELQueryEngine and SpelCriteria in Spring Data KeyValue
 
-KeyValueTemplate thực thi truy vấn thông qua QueryEngine. Nếu không cấu hình query engine khác, Spring Data KeyValue có thể sử dụng SpELQueryEngine để xử lý SpEL-based KeyValueQuery.
+KeyValueTemplate executes queries through a QueryEngine. When no other query engine is configured, Spring Data KeyValue may use SpELQueryEngine to handle SpEL-based KeyValueQuery instances.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 flowchart TD
-    A["Service tạo điều kiện truy vấn"]
+    A["Service creates query condition"]
     B["SpEL expression"]
     C["EvaluationContext"]
     D["SpelCriteria: expression + context"]
@@ -55,7 +55,7 @@ flowchart TD
     F["KeyValueTemplate.find(...)"]
     G["SpELQueryEngine"]
     H["KeyValueAdapter"]
-    I["Danh sách entity phù hợp"]
+    I["Matching entity list"]
 
     A --> B
     A --> C
@@ -65,9 +65,9 @@ flowchart TD
     G --> H --> I
 ```
 
-`SpelCriteria` là cầu nối quan trọng: nó giữ SpEL expression cùng EvaluationContext để query processor sử dụng. Việc tách expression khỏi context giúp cùng một biểu thức có thể được đánh giá với ngữ cảnh khác nhau.
+`SpelCriteria` is the key bridge: it holds both the SpEL expression and the EvaluationContext for the query processor to use. Separating the expression from the context lets the same expression be evaluated with different contexts.
 
-Ví dụ query không có tham số động:
+Example query without dynamic parameters:
 
 ```java
 KeyValueQuery<String> query =
@@ -76,19 +76,19 @@ KeyValueQuery<String> query =
 Iterable<Person> people = operations.find(query, Person.class);
 ```
 
-Khi điều kiện cần nhận giá trị từ tham số của service, hãy tạo EvaluationContext và đưa giá trị vào đó.
+When a condition needs to accept values from service parameters, create an EvaluationContext and place those values inside it.
 
-## 3. Tạo truy vấn có tham số bằng SpelCriteria
+## 3. Creating a Parameterized Query with SpelCriteria
 
-Giả sử entity Person có thuộc tính lastname và age. Ta muốn tìm người có họ khớp với tham số đầu vào và tuổi lớn hơn hoặc bằng một ngưỡng.
+Suppose the Person entity has lastname and age properties. We want to find people whose last name matches an input parameter and whose age is greater than or equal to a threshold.
 
-Biểu thức:
+Expression:
 
 ```text
 lastname == #lastName and age >= #minAge
 ```
 
-Tạo context cho một lần truy vấn:
+Creating a context for one query invocation:
 
 ```java
 import org.springframework.expression.spel.support.StandardEvaluationContext;
@@ -98,7 +98,7 @@ context.setVariable("lastName", "targaryen");
 context.setVariable("minAge", 18);
 ```
 
-Phân tích expression, tạo SpelCriteria và thực thi:
+Parsing the expression, creating SpelCriteria, and executing:
 
 ```java
 import org.springframework.data.keyvalue.core.SpelCriteria;
@@ -119,21 +119,21 @@ KeyValueQuery<SpelCriteria> query = new KeyValueQuery<>(criteria);
 Iterable<Person> result = operations.find(query, Person.class);
 ```
 
-Trong ví dụ này, context cung cấp hai biến có kiểu cụ thể. SpELQueryEngine sử dụng SpelCriteria để đánh giá điều kiện trên các entity thuộc keyspace của Person.
+In this example, the context supplies two typed variables. SpELQueryEngine uses SpelCriteria to evaluate the condition against entities in Person's keyspace.
 
-Không nên nối chuỗi như sau:
+Do not concatenate strings like this:
 
 ```java
-// Không an toàn: dữ liệu đầu vào được ghép trực tiếp vào mã SpEL.
+// Unsafe: input data is concatenated directly into the SpEL code.
 String queryText =
         "lastname == '" + lastName + "' and age >= " + minAge;
 ```
 
-Ghép chuỗi làm biểu thức khó kiểm soát, dễ lỗi khi giá trị chứa dấu nháy và có thể mở ra rủi ro expression injection nếu dữ liệu không đáng tin cậy. Đưa giá trị vào biến giúp giữ cấu trúc biểu thức cố định và dữ liệu nằm riêng trong EvaluationContext.
+String concatenation makes expressions hard to control, fails easily when values contain quotes, and can open expression injection risks if input data is untrusted. Placing values into variables keeps the expression structure fixed and keeps data isolated in EvaluationContext.
 
-## 4. Đóng gói việc tạo context trong một service
+## 4. Encapsulating Context Creation in a Service
 
-Trong ứng dụng thực tế, không nên lặp lại logic parse expression và thêm biến ở nhiều nơi. Có thể đóng gói thành một thành phần truy vấn:
+In a real application, avoid repeating expression parsing and variable binding logic in many places. Encapsulate it in a query component:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -177,17 +177,17 @@ public class PersonSearchStore {
 }
 ```
 
-Expression được parse một lần trong constructor và được tái sử dụng; mỗi lần gọi tạo context mới với tham số riêng. Cách làm này tránh parse lại biểu thức và tránh chia sẻ biến giữa các request đồng thời.
+The expression is parsed once in the constructor and reused; each call creates a new context with its own parameters. This approach avoids re-parsing the expression and avoids sharing variables across concurrent requests.
 
-Expression có thể được cache để giảm chi phí parse. EvaluationContext chứa dữ liệu theo từng lần gọi thì nên được tạo riêng, trừ khi ứng dụng có một thiết kế đồng bộ và vòng đời context được kiểm soát rõ ràng.
+Expressions can be cached to reduce parsing overhead. An EvaluationContext holding per-call data should be created separately for each call unless the application has an explicitly synchronized design and tightly controlled context lifecycle.
 
 ## 5. EvaluationContextProvider
 
-Spring Data Commons cung cấp interface `EvaluationContextProvider` để tạo EvaluationContext từ một root object. Interface này cho phép ứng dụng dùng một chính sách tạo context tập trung.
+Spring Data Commons provides the `EvaluationContextProvider` interface to create an EvaluationContext from a root object. This interface enables the application to apply a centralized context-creation policy.
 
-Provider mặc định là `EvaluationContextProvider.DEFAULT`. Nó tạo StandardEvaluationContext với root object được truyền vào. Khi cần bổ sung biến riêng cho truy vấn, có thể tạo context riêng hoặc cung cấp một implementation phù hợp.
+The default provider is `EvaluationContextProvider.DEFAULT`. It creates a StandardEvaluationContext with the passed root object. When you need to add custom variables for queries, you can create a dedicated context or supply a suitable implementation.
 
-Ví dụ provider tùy chỉnh:
+Example custom provider:
 
 ```java
 import org.springframework.data.spel.EvaluationContextProvider;
@@ -218,27 +218,27 @@ public class TenantEvaluationContextProvider
 }
 ```
 
-Provider nhận root object, tạo context và thêm biến tenantId. Expression có thể sử dụng biến đó:
+The provider receives the root object, creates a context, and sets the tenantId variable. The expression can then use that variable:
 
 ```text
 tenantId == #tenantId
 ```
 
-Đây là ví dụ minh họa cách tạo context có biến theo tenant. Khi gắn provider vào repository infrastructure hoặc query component, hãy dùng extension point mà phiên bản Spring Data đang sử dụng hỗ trợ. Không phải mọi constructor của KeyValueTemplate đều nhận EvaluationContextProvider; API template trực tiếp có thể nhận SpelCriteria đã chứa context.
+This example illustrates creating a context with a tenant-scoped variable. When wiring a provider into repository infrastructure or query components, use the extension point supported by the Spring Data version you are using. Not every KeyValueTemplate constructor accepts an EvaluationContextProvider; the direct template API accepts a SpelCriteria already holding a context.
 
-Không nên giữ một StandardEvaluationContext dùng chung rồi liên tục gọi setVariable() cho request khác nhau. Nhiều request đồng thời có thể ghi đè biến của nhau. Provider nên tạo context phù hợp với vòng đời của lần đánh giá hoặc sử dụng cơ chế bất biến/an toàn luồng.
+Do not keep a shared StandardEvaluationContext and repeatedly call setVariable() for different requests. Concurrent requests could overwrite each other's variables. A provider should create a context scoped to the evaluation lifecycle or use immutable/thread-safe mechanisms.
 
-## 6. Mở rộng context bằng EvaluationContextExtension
+## 6. Extending the Context with EvaluationContextExtension
 
-Khi nhiều biểu thức cần dùng chung một số thuộc tính hoặc hàm, Spring Data Commons cung cấp SPI `EvaluationContextExtension`. Extension có thể bổ sung:
+When multiple expressions need to share common properties or functions, Spring Data Commons provides the `EvaluationContextExtension` SPI. An extension can contribute:
 
-- Root object cho biểu thức.
-- Các property có tên.
-- Các function có tên để SpEL gọi.
+- A root object for expressions.
+- Named properties.
+- Named functions for SpEL to call.
 
-`ExtensionAwareEvaluationContextProvider` có thể tập hợp các extension được đăng ký trong ApplicationContext thông qua ListableBeanFactory. Đây là cách phù hợp khi cần chia sẻ một nhóm biến hoặc hàm dùng chung cho các value expression/repository expression được hạ tầng hỗ trợ.
+`ExtensionAwareEvaluationContextProvider` can aggregate extensions registered in the ApplicationContext via ListableBeanFactory. This is well suited when sharing a common set of variables or functions for value expressions or repository expressions supported by the infrastructure.
 
-Ví dụ extension cung cấp thông tin tenant:
+Example extension providing tenant information:
 
 ```java
 import java.util.Map;
@@ -281,43 +281,43 @@ public class TenantEvaluationContextExtension
 }
 ```
 
-Trong ví dụ, TenantContext là thành phần ứng dụng chịu trách nhiệm lấy tenant hiện tại. Extension đưa tenantId vào context để biểu thức có thể tham chiếu.
+In this example, TenantContext is the application component responsible for retrieving the current tenant. The extension exposes tenantId in the context so expressions can reference it.
 
-Khi extension được phát hiện bởi ExtensionAwareEvaluationContextProvider, thuộc tính được cung cấp có thể được dùng trong biểu thức theo cơ chế extension. Ví dụ expression tham chiếu property tenantId:
+When the extension is discovered by ExtensionAwareEvaluationContextProvider, the provided properties can be used in expressions per the extension mechanism. Example expression referencing the tenantId property:
 
 ```text
 tenantId == 'tenant-42'
 ```
 
-Cú pháp expression chính xác phụ thuộc cách extension đưa property hoặc root object vào context. Với extension property, Spring Data cho phép truy cập thuộc tính đã expose; với biến được đặt trực tiếp trên StandardEvaluationContext, dùng cú pháp `#variableName`. Không nên nhầm hai cơ chế này.
+The exact expression syntax depends on how the extension exposes properties or root objects into the context. For extension properties, Spring Data allows accessing exposed properties directly; for variables set directly on StandardEvaluationContext, use `#variableName` syntax. Do not confuse these two mechanisms.
 
-Chỉ expose dữ liệu cần thiết. Không đưa toàn bộ ApplicationContext, service quản trị hoặc object có quyền cao vào root object. Extension được dùng trong nhiều expression có thể mở rộng phạm vi truy cập nếu thiết kế quá rộng.
+Expose only the data that is strictly needed. Do not put the entire ApplicationContext, administrative services, or high-privilege objects into the root object. An extension shared across many expressions can broaden the attack surface if designed too permissively.
 
-## 7. Root object, biến và extension property khác nhau thế nào?
+## 7. How Root Object, Variables, and Extension Properties Differ
 
-Các cách truy cập có cú pháp khác nhau:
+Different access mechanisms use different syntax:
 
-| Nguồn dữ liệu | Cách đưa vào context | Cách tham chiếu thường dùng |
+| Data Source | How It Enters Context | Typical Reference Syntax |
 |---|---|---|
-| Root object | Truyền vào StandardEvaluationContext hoặc provider | `name`, `#root.name`, `#this.name` tùy vị trí đánh giá |
-| Biến cục bộ | `context.setVariable("minAge", 18)` | `#minAge` |
-| Extension property | Trả về từ `EvaluationContextExtension.getProperties()` | Property được expose, ví dụ `tenantId` |
-| Extension root object | Trả về từ `getRootObject()` | Thuộc tính/phương thức của root object |
-| Extension function | Đăng ký trong `getFunctions()` | Hàm được expose trong SpEL |
+| Root object | Passed into StandardEvaluationContext or provider | `name`, `#root.name`, `#this.name` depending on evaluation site |
+| Local variable | `context.setVariable("minAge", 18)` | `#minAge` |
+| Extension property | Returned by `EvaluationContextExtension.getProperties()` | Exposed property, e.g. `tenantId` |
+| Extension root object | Returned by `getRootObject()` | Properties/methods of the root object |
+| Extension function | Registered in `getFunctions()` | Function exposed in SpEL |
 
-Root object trong truy vấn KeyValue thường là entity đang được query engine đánh giá. Biến là dữ liệu bổ sung được truyền vào expression. Extension property là dữ liệu chung được thêm bởi extension provider.
+The root object in a KeyValue query is usually the entity currently being evaluated by the query engine. Variables are supplementary data passed into the expression. Extension properties are shared data contributed by an extension provider.
 
-Khi một expression sử dụng cả property của entity và tham số, hãy viết rõ hai nguồn:
+When an expression uses both entity properties and parameters, keep both sources clear:
 
 ```text
 age >= #minAge and tenantId == #tenantId
 ```
 
-Ở đây age là thuộc tính của entity, còn minAge và tenantId là biến được cung cấp trong context của lần truy vấn.
+Here age is an entity property, while minAge and tenantId are variables supplied in the query invocation's context.
 
-## 8. Tham số repository và EvaluationContext
+## 8. Repository Parameters and EvaluationContext
 
-Với query method được sinh từ tên phương thức, Spring Data KeyValue sử dụng cơ chế query derivation và ParameterAccessor để lấy giá trị tham số. Ví dụ:
+For query methods derived from method names, Spring Data KeyValue uses query derivation and ParameterAccessor to obtain parameter values. For example:
 
 ```java
 import java.util.List;
@@ -334,23 +334,23 @@ public interface PersonRepository
 }
 ```
 
-Trong trường hợp này, không cần tự tạo EvaluationContext chỉ để bind hai tham số cho query derived. Hạ tầng repository phân tích tên method và chuyển các giá trị tham số vào query creator.
+In this case, there is no need to manually create an EvaluationContext just to bind two parameters for a derived query. The repository infrastructure parses the method name and forwards parameter values to the query creator.
 
-EvaluationContext trở nên quan trọng khi biểu thức SpEL hoặc value expression cần thêm biến, root object, function hay context extension. Với repository query annotation, cú pháp tham số theo tên hoặc chỉ số phụ thuộc module và cơ chế query cụ thể. Hãy xác minh cú pháp của Spring Data KeyValue đang dùng thay vì sao chép cú pháp từ Spring Data JPA hoặc một module khác.
+EvaluationContext becomes important when a SpEL expression or value expression needs extra variables, a root object, functions, or context extensions. For repository query annotations, named or positional parameter syntax depends on the specific module and query mechanism. Verify the syntax supported by the Spring Data KeyValue version you are using instead of copying syntax from Spring Data JPA or another module.
 
-Các quy tắc cần nhớ:
+Rules to keep in mind:
 
-- Dùng query derivation khi điều kiện có thể biểu đạt bằng tên method.
-- Dùng SpelCriteria khi tự xây dựng SpEL query ở tầng KeyValueTemplate.
-- Dùng extension khi nhiều expression cần chung thuộc tính/hàm.
-- Dùng tham số method thông qua cơ chế binding mà repository module hỗ trợ.
-- Không tự ghép giá trị tham số vào chuỗi SpEL.
+- Use query derivation when the condition can be expressed in a method name.
+- Use SpelCriteria when manually building SpEL queries at the KeyValueTemplate layer.
+- Use extensions when multiple expressions need shared properties or functions.
+- Pass method parameters through the binding mechanism supported by the repository module.
+- Never concatenate parameter values directly into a SpEL string.
 
-## 9. Value Expressions và ValueEvaluationContext
+## 9. Value Expressions and ValueEvaluationContext
 
-Các phiên bản Spring Data mới có API Value Expressions để kết hợp SpEL với property placeholder. Value expression có thể dùng biểu thức dạng `#{...}`, placeholder dạng `${app.keyvalue.suffix}`, hoặc chuỗi kết hợp hai dạng đó.
+Newer Spring Data versions provide a Value Expressions API to combine SpEL with property placeholders. A value expression can use `#{...}` expressions, `${app.keyvalue.suffix}` placeholders, or a string combining both forms.
 
-Ví dụ:
+Example:
 
 ```text
 #{tenantService.getCurrentTenant()}
@@ -358,15 +358,15 @@ ${app.keyvalue.default-tenant}
 orders-${app.keyvalue.region}
 ```
 
-Trong đó:
+Where:
 
-- SpEL `#{...}` đánh giá biểu thức.
-- Placeholder dạng dollar-brace đọc giá trị từ Environment/PropertySource.
-- Biểu thức kết hợp có thể chứa literal, SpEL và placeholder.
+- SpEL `#{...}` evaluates an expression.
+- Dollar-brace placeholders read values from the Environment/PropertySource.
+- Combined expressions can contain literals, SpEL, and placeholders.
 
-`ValueEvaluationContext` kết hợp Environment và EvaluationContext để cung cấp đủ thông tin cho quá trình đánh giá. `ValueEvaluationContextProvider` tạo context phù hợp cho lần đánh giá; trong query method, accessor chuyên biệt có thể thêm tham số method vào context.
+`ValueEvaluationContext` combines Environment and EvaluationContext to supply all information needed during evaluation. `ValueEvaluationContextProvider` builds the appropriate context for an evaluation; in query methods, a specialized accessor can also add method arguments into the context.
 
-Ví dụ sử dụng ValueExpressionParser ở mức API:
+Example using ValueExpressionParser at the API level:
 
 ```java
 import org.springframework.data.expression.ValueEvaluationContext;
@@ -389,54 +389,54 @@ ValueEvaluationContext context =
 Object result = expression.evaluate(context);
 ```
 
-Đây là ví dụ về Value Expressions API trong Spring Data Commons. Nó không thay thế KeyValueQuery hoặc KeyValueTemplate.find(); ứng dụng cần nối kết quả expression với thao tác cụ thể theo mục đích. API và package cần được kiểm tra theo phiên bản Spring Data Commons trong dependency management của dự án.
+This is an example of the Value Expressions API in Spring Data Commons. It does not replace KeyValueQuery or KeyValueTemplate.find(); the application connects the evaluated result to the specific operation as needed. Verify the exact API and packages against the Spring Data Commons version in your project's dependency management.
 
-ValueExpression có thể được parse và cache vì bản thân expression là thread-safe. Context chứa dữ liệu theo request vẫn cần được tạo theo đúng vòng đời và không chia sẻ biến mutable giữa các request.
+A ValueExpression can be parsed and cached because the expression itself is thread-safe. Any context holding per-request data still needs to be created with the appropriate lifecycle, without sharing mutable variables across requests.
 
-## 10. Giới hạn và an toàn khi mở rộng EvaluationContext
+## 10. Limits and Safety When Extending EvaluationContext
 
-SpEL có khả năng truy cập property, gọi method và thực thi logic. Một EvaluationContext quá rộng có thể cho phép expression làm nhiều việc hơn mức truy vấn cần thiết.
+SpEL can access properties, invoke methods, and execute logic. An overly permissive EvaluationContext can allow an expression to do far more than querying requires.
 
-Một số nguyên tắc an toàn:
+Safety principles:
 
-1. Chỉ đánh giá expression đến từ nguồn tin cậy, chẳng hạn annotation hoặc cấu hình do nhóm phát triển kiểm soát.
-2. Không nhận chuỗi SpEL trực tiếp từ HTTP request, người dùng cuối hoặc dữ liệu không tin cậy.
-3. Không ghép tham số người dùng vào chuỗi expression.
-4. Chỉ expose các property và function thực sự cần thiết.
-5. Không expose service có quyền quản trị, file system, process hoặc truy cập mạng tùy tiện.
-6. Tạo EvaluationContext riêng cho từng lần truy vấn khi context chứa biến theo request.
-7. Xác thực tham số trước khi đặt vào context.
-8. Giới hạn độ phức tạp của expression và tránh gọi method tốn tài nguyên.
-9. Không ghi dữ liệu nhạy cảm từ context vào log.
-10. Kiểm thử cả trường hợp thiếu biến, kiểu dữ liệu sai và expression không hợp lệ.
+1. Only evaluate expressions from trusted sources, such as annotations or configuration controlled by the development team.
+2. Never accept raw SpEL strings directly from HTTP requests, end users, or untrusted data.
+3. Never concatenate user parameters into an expression string.
+4. Expose only the properties and functions that are truly required.
+5. Never expose services with administrative privileges, filesystem access, process execution, or arbitrary network access.
+6. Create a separate EvaluationContext per query when the context holds per-request variables.
+7. Validate parameters before placing them into the context.
+8. Limit expression complexity and avoid calling resource-intensive methods.
+9. Do not log sensitive data from the context.
+10. Test missing variables, mistyped values, and invalid expressions.
 
-Đặc biệt, không coi việc dùng EvaluationContextProvider là một cơ chế sandbox đầy đủ. Provider chỉ quyết định context được tạo như thế nào; mức quyền thực thi còn phụ thuộc root object, property accessor, method resolver và function được đăng ký.
+In particular, do not treat EvaluationContextProvider as a complete sandbox. The provider only determines how the context is constructed; actual execution privileges also depend on the root object, property accessors, method resolvers, and registered functions.
 
-## 11. Hiệu năng và tái sử dụng expression
+## 11. Performance and Expression Reuse
 
-Phân tích SpEL có chi phí. Nếu cùng một truy vấn được chạy nhiều lần, nên parse expression một lần rồi tái sử dụng instance expression khi API cho phép.
+Parsing SpEL has overhead. If the same query runs repeatedly, parse the expression once and reuse the expression instance when the API permits.
 
-Có thể bật SpEL compiler ở chế độ IMMEDIATE bằng system property:
+You can enable the SpEL compiler in IMMEDIATE mode using a system property:
 
 ```bash
 java -Dspring.expression.compiler.mode=IMMEDIATE -jar app.jar
 ```
 
-Tài liệu Spring Data KeyValue khuyến nghị xem xét compiled SpEL expressions vì lợi ích hiệu năng. Tuy nhiên, cần đo trên workload thực tế và kiểm tra biểu thức đang dùng tương thích với compiler. Không phải mọi expression đều được tối ưu giống nhau.
+Spring Data KeyValue documentation recommends considering compiled SpEL expressions for performance benefits. However, measure on your real workload and verify that the expressions you use are compatible with the compiler. Not every expression optimizes equally.
 
-Cũng cần chú ý getter/setter của entity. Khi SpELQueryEngine truy vấn hoặc sắp xếp thuộc tính entity, Spring Data KeyValue yêu cầu getter và setter tương ứng theo tài liệu Template API. Thiếu accessor có thể khiến query hoặc sort không hoạt động như dự kiến.
+Also pay attention to entity getters/setters. When SpELQueryEngine queries or sorts entity properties, Spring Data KeyValue requires matching getters and setters per the Template API documentation. Missing accessors can prevent queries or sorting from working as expected.
 
-Hiệu năng không chỉ phụ thuộc expression. Map adapter, kiểu cấu trúc Map, số lượng entity và cách query engine duyệt dữ liệu đều ảnh hưởng thời gian truy vấn. Tối ưu expression không tự biến Map adapter thành một database có chỉ mục.
+Performance does not depend solely on expressions. The Map adapter, Map structure type, entity count, and how the query engine scans data all affect query latency. Optimizing expressions does not automatically turn the Map adapter into an indexed database.
 
-## 12. Kiểm thử EvaluationContext
+## 12. Testing EvaluationContext
 
-Nên kiểm tra độc lập ba điều:
+Independently verify three things:
 
-- Expression được parse đúng.
-- Context có đủ biến cần thiết.
-- Truy vấn thực tế trả về đúng entity.
+- The expression parses correctly.
+- The context contains all required variables.
+- The actual query returns the expected entities.
 
-Ví dụ kiểm thử expression và context:
+Example test for expression and context:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -470,52 +470,52 @@ class PersonSpelContextTest {
 }
 ```
 
-Trong test này, Person được đặt làm root object và hai tham số được đặt thành biến. Test xác nhận biểu thức trả về true cho dữ liệu mẫu. Khi dùng SpelCriteria với KeyValueTemplate, cần có thêm integration test lưu một số Person qua adapter rồi gọi operations.find() với criteria đó.
+In this test, Person is set as the root object and two parameters are set as variables. The test confirms the expression evaluates to true for the sample data. When using SpelCriteria with KeyValueTemplate, add an integration test that saves several Person records through the adapter and calls operations.find() with that criteria.
 
-Các trường hợp nên kiểm thử:
+Cases worth testing:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Đủ biến và đúng kiểu | Expression được đánh giá thành công |
-| Thiếu biến | Phát hiện lỗi context rõ ràng |
-| Giá trị null | Tuân theo quy tắc null đã thiết kế |
-| Giá trị sai kiểu | Phát hiện lỗi chuyển đổi hoặc so sánh |
-| Không có entity khớp | Trả collection rỗng |
-| Tenant thay đổi giữa hai request | Mỗi lần đánh giá dùng tenant tương ứng |
-| Hai request chạy đồng thời | Không dùng chung biến mutable |
-| Expression không hợp lệ | Lỗi được phát hiện ở bước parse/khởi tạo |
+| All variables present and typed correctly | Expression evaluates successfully |
+| Missing variable | Context error is clearly detected |
+| Null value | Follows designed null handling rules |
+| Wrong data type | Conversion or comparison error is detected |
+| No matching entities | Returns an empty collection |
+| Tenant changes between two requests | Each evaluation uses the corresponding tenant |
+| Two concurrent requests | No shared mutable variables |
+| Invalid expression | Error caught at parse/initialization step |
 
-Đối với extension, nên kiểm tra extension được ApplicationContext phát hiện và các property/function xuất hiện trong context như mong muốn. Không nên chỉ kiểm tra class extension được tạo bean mà bỏ qua việc query infrastructure thực sự sử dụng provider có nhận extension đó hay không.
+For extensions, test that the extension is discovered by the ApplicationContext and that its properties/functions appear in the context as intended. Do not merely check that the extension bean exists while ignoring whether the query infrastructure actually uses a provider that picks up that extension.
 
-## 13. Lỗi thường gặp khi quản lý context
+## 13. Common Mistakes When Managing Context
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Expression không tìm thấy biến | Chưa gọi setVariable hoặc extension chưa được đăng ký | Kiểm tra tên biến và context được truyền |
-| Dùng #tenantId nhưng chỉ expose property tenantId | Nhầm biến với extension property | Dùng cú pháp truy cập property hoặc đăng ký biến |
-| Biểu thức truy vấn không đọc được thuộc tính entity | Root object không đúng hoặc entity thiếu getter/setter cần thiết | Kiểm tra root object và accessor |
-| Hai request thấy cùng giá trị biến | Chia sẻ EvaluationContext mutable | Tạo context mới cho mỗi lần truy vấn |
-| Extension không xuất hiện | Provider không phát hiện extension bean hoặc context được tạo riêng không dùng extension | Kiểm tra ApplicationContext và provider thực tế |
-| Expression lỗi khi chạy | Cú pháp sai, thiếu property hoặc kiểu dữ liệu không tương thích | Parse và test expression riêng |
-| Truy vấn bị chậm | Parse lặp lại, expression phức tạp hoặc duyệt nhiều dữ liệu | Cache expression, đo hiệu năng, cân nhắc query engine phù hợp |
-| Người dùng có thể điều khiển expression | Nhận trực tiếp SpEL từ đầu vào không tin cậy | Chỉ dùng expression tin cậy, bind giá trị riêng |
-| Nhầm cú pháp tham số giữa module | Sao chép query expression từ JPA/MongoDB sang KeyValue | Xác minh cú pháp binding của đúng module |
+| Expression cannot find variable | setVariable was not called or extension was not registered | Check variable names and the passed context |
+| Using #tenantId when only property tenantId is exposed | Confusing variables with extension properties | Use property-access syntax or register a variable |
+| Query expression cannot read entity property | Wrong root object or entity lacks required getters/setters | Check root object and accessors |
+| Two requests see the same variable value | Sharing a mutable EvaluationContext | Create a new context per query invocation |
+| Extension does not appear | Provider does not discover extension beans or a custom context bypasses extensions | Check ApplicationContext and the actual provider |
+| Expression fails at runtime | Invalid syntax, missing property, or incompatible data types | Parse and test the expression independently |
+| Slow queries | Repeated parsing, complex expressions, or scanning large data | Cache expressions, profile performance, consider a fitting query engine |
+| Users can control the expression | Accepting raw SpEL from untrusted input | Use trusted expressions only and bind values separately |
+| Confusing parameter syntax across modules | Copying query expressions from JPA/MongoDB to KeyValue | Verify binding syntax for the specific module |
 
-Khi debug, hãy ghi nhận expression template, tên các biến cần có và provider nào tạo context. Không ghi giá trị nhạy cảm của biến. Cách này giúp xác định lỗi thuộc expression, context hay adapter mà không làm lộ dữ liệu.
+When debugging, record the expression template, the names of required variables, and which provider created the context. Do not log sensitive variable values. This helps isolate whether the bug lies in the expression, context, or adapter without leaking data.
 
-## 14. Quy trình xây dựng truy vấn SpEL có tham số
+## 14. Workflow for Building Parameterized SpEL Queries
 
-1. Xác định điều kiện nghiệp vụ và các thuộc tính entity cần truy vấn.
-2. Chọn query derivation nếu điều kiện phù hợp với tên method.
-3. Nếu cần SpEL tùy chỉnh, viết expression cố định và kiểm tra cú pháp.
-4. Xác định dữ liệu nào là thuộc tính root object, biến cục bộ hoặc extension property.
-5. Tạo EvaluationContext theo từng lần truy vấn và đưa giá trị tham số vào đúng tên biến.
-6. Tạo SpelCriteria từ SpEL expression và EvaluationContext.
-7. Đóng gói criteria trong KeyValueQuery và gọi KeyValueOperations/KeyValueTemplate.
-8. Nếu cần biến/hàm dùng chung, triển khai EvaluationContextExtension và xác minh provider phát hiện extension.
-9. Không nhận expression tùy ý từ người dùng; chỉ bind dữ liệu đầu vào vào context.
-10. Kiểm thử expression, context, kết quả truy vấn và truy cập đồng thời.
-11. Parse/cache expression khi phù hợp và đo hiệu năng với adapter thực tế.
-12. Kiểm tra getter/setter của entity và giới hạn query engine/backend.
+1. Identify the business condition and the entity properties to query.
+2. Choose query derivation if the condition fits a method name.
+3. If custom SpEL is needed, write a fixed expression and verify syntax.
+4. Identify which values are root-object properties, local variables, or extension properties.
+5. Create an EvaluationContext per query invocation and bind parameter values under the right variable names.
+6. Build SpelCriteria from the SpEL expression and EvaluationContext.
+7. Wrap the criteria in KeyValueQuery and invoke KeyValueOperations/KeyValueTemplate.
+8. If shared variables/functions are needed, implement EvaluationContextExtension and verify the provider discovers the extension.
+9. Never accept arbitrary expressions from users; bind input data into the context only.
+10. Test the expression, context, query results, and concurrent access.
+11. Parse/cache expressions where appropriate and measure performance with the real adapter.
+12. Verify entity getters/setters and query engine/backend limits.
 
-EvaluationContext là phần quyết định dữ liệu nào có thể được SpEL tham chiếu khi truy vấn. Với Spring Data KeyValue, SpelCriteria kết hợp expression và context, còn SpELQueryEngine thực thi điều kiện trên dữ liệu do adapter cung cấp. Khi tách biểu thức khỏi tham số, tạo context theo đúng vòng đời và chỉ expose quyền truy cập cần thiết, truy vấn SpEL dễ kiểm soát, kiểm thử và bảo trì hơn.
+EvaluationContext determines what data SpEL can reference during a query. In Spring Data KeyValue, SpelCriteria combines the expression and context, while SpELQueryEngine executes the condition over adapter-supplied data. Separating expressions from parameters, scoping contexts to the right lifecycle, and exposing only necessary access makes SpEL queries easier to control, test, and maintain.

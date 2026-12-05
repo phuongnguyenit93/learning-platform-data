@@ -1,26 +1,26 @@
-# Giới hạn getAllPrincipals và tránh suy diễn khả năng liệt kê người dùng
+# Limitations of getAllPrincipals and Avoiding User Enumeration Assumptions
 
-Spring Session có thể lập chỉ mục session theo principal name để ứng dụng tìm các phiên đăng nhập của một người dùng. API FindByIndexNameSessionRepository còn có phương thức getAllPrincipals() ở các phiên bản hỗ trợ, cho phép lấy tập tên principal mà repository biết thông qua dữ liệu chỉ mục. Phương thức này hữu ích cho một số màn hình quản trị hoặc tác vụ vận hành, nhưng không phải API liệt kê toàn bộ tài khoản người dùng.
+Spring Session can index sessions by principal name so that applications can find a user's login sessions. The `FindByIndexNameSessionRepository` API also provides a `getAllPrincipals()` method in supported versions, allowing retrieval of the set of principal names known to the repository via index data. This method is useful for certain admin screens or operational tasks, but it is not an API for enumerating all user accounts.
 
-Phân biệt này rất quan trọng trong hệ thống nhiều phiên đăng nhập. Repository session chỉ quản lý các phiên mà nó lưu và các chỉ mục mà implementation duy trì. Nó không phải user directory, không biết mọi tài khoản đã đăng ký và không thể chứng minh một người dùng không tồn tại chỉ vì tên người dùng không xuất hiện trong kết quả. Hãy dùng nguồn dữ liệu người dùng chuyên trách để liệt kê tài khoản; dùng repository session để tra cứu các phiên gắn với một principal đã biết.
+This distinction is critical in multi-login systems. The session repository only manages the sessions it stores and the indexes maintained by its implementation. It is not a user directory, does not know about every registered account, and cannot prove a user does not exist merely because a username is absent from the result. Use a dedicated user data source to enumerate accounts; use the session repository to look up sessions attached to a known principal.
 
-## 1. Principal index dùng để làm gì?
+## 1. What is the principal index used for?
 
-Một người dùng có thể đăng nhập trên nhiều thiết bị hoặc trình duyệt. Mỗi lần đăng nhập có thể tạo một session ID riêng. Khi cần hiển thị danh sách thiết bị, giới hạn số phiên hoặc thu hồi phiên từ xa, ứng dụng cần tìm các session theo danh tính người dùng thay vì chỉ tìm theo session ID từ cookie hiện tại.
+A user can log in across multiple devices or browsers. Each login can create a separate session ID. When needing to display a device list, limit session counts, or remotely revoke sessions, the application must find sessions by user identity rather than only by the session ID from the current cookie.
 
-Spring Session định nghĩa chỉ mục principal name thông qua hằng số:
+Spring Session defines the principal name index through the constant:
 
 ~~~java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ~~~
 
-Repository có thể dùng index này để ánh xạ principal name đến các session ID. API phổ biến:
+Repositories can use this index to map principal names to session IDs. Common APIs:
 
-- findByPrincipalName(principalName): tìm các session đã được index cho một principal.
-- findByIndexNameAndIndexValue(indexName, indexValue): tìm theo tên index và giá trị index nếu implementation hỗ trợ.
-- getAllPrincipals(): lấy tập principal mà repository có thể liệt kê theo khả năng của implementation và phiên bản.
+- findByPrincipalName(principalName): find sessions indexed for a principal.
+- findByIndexNameAndIndexValue(indexName, indexValue): search by index name and index value if supported by the implementation.
+- getAllPrincipals(): retrieve the set of principals the repository can enumerate according to the implementation's and version's capabilities.
 
-Ví dụ, principal alice có ba session:
+For example, principal alice has three sessions:
 
 ~~~text
 alice
@@ -29,58 +29,58 @@ alice
   -> session-C
 ~~~
 
-Principal là danh tính người dùng; session ID là định danh của một phiên cụ thể. Một principal có thể không có session nào, có một session hoặc có nhiều session.
+A principal is a user identity; a session ID is the identifier of a specific session. A principal may have zero sessions, one session, or multiple sessions.
 
-## 2. getAllPrincipals() trả lời câu hỏi nào?
+## 2. What question does getAllPrincipals() answer?
 
-getAllPrincipals() hướng đến tập principal có mặt trong dữ liệu index của repository. Tùy implementation và phiên bản, phương thức này có thể được hỗ trợ đầy đủ, bị giới hạn hoặc không cung cấp danh sách hữu ích. Cần đọc JavaDoc và kiểm tra hành vi của repository thực tế trước khi dựa vào kết quả.
+getAllPrincipals() targets the set of principals present in the repository's index data. Depending on the implementation and version, this method may be fully supported, limited, or fail to return a useful list. Read the JavaDoc and verify the actual repository's behavior before relying on its output.
 
-Ngay cả khi implementation hỗ trợ, kết quả chỉ phản ánh principal mà repository biết qua các session và index của nó. Nó không trả về:
+Even when supported by the implementation, the result only reflects principals the repository knows about through its sessions and indexes. It does not return:
 
-- Tất cả tài khoản trong cơ sở dữ liệu người dùng.
-- Người dùng chưa từng đăng nhập.
-- Người dùng đã đăng xuất và không còn session.
-- Người dùng chỉ có danh tính trong hệ thống OAuth/OIDC nhưng chưa tạo session tại ứng dụng.
-- Tài khoản bị khóa, đã xóa hoặc chưa kích hoạt nếu các trạng thái đó không được lưu trong session index.
-- Mọi principal ở các repository, namespace hoặc ứng dụng khác.
+- All accounts in the user database.
+- Users who have never logged in.
+- Users who have logged out and have no remaining sessions.
+- Users who only have an identity in an OAuth/OIDC system and have not created a session in the application.
+- Locked, deleted, or inactive accounts if those statuses are not stored in the session index.
+- Any principals in other repositories, namespaces, or applications.
 
-Vì vậy, tên phương thức có chữ all không có nghĩa là tất cả người dùng của sản phẩm. Phạm vi của nó là principal mà repository có thể liệt kê, không phải toàn bộ danh tính trong hệ thống.
+Thus, having "all" in the method name does not mean all users of the product. Its scope is the principals the repository can enumerate, not every identity in the system.
 
-## 3. Khác biệt giữa danh sách principal và danh sách người dùng
+## 3. Differences between a principal list and a user list
 
-User directory là nguồn dữ liệu quản lý tài khoản: ID người dùng, tên hiển thị, trạng thái hoạt động, email, vai trò, tenant và các thuộc tính hồ sơ. Session repository là kho trạng thái phiên: session ID, thời điểm tạo, thời điểm truy cập, timeout và thuộc tính phiên.
+A user directory is the data source managing accounts: user ID, display name, active status, email, roles, tenant, and profile attributes. A session repository is a session state store: session ID, creation time, access time, timeout, and session attributes.
 
-| Nhu cầu | Nguồn dữ liệu phù hợp |
-| --- | --- |
-| Liệt kê tất cả tài khoản, kể cả chưa đăng nhập | User database hoặc Identity Provider |
-| Tìm các phiên của một principal đã biết | FindByIndexNameSessionRepository |
-| Xem số session đang được index cho một principal | Repository session, có lưu ý về độ mới và khả năng của implementation |
-| Tìm người dùng đã đăng nhập trong một khoảng thời gian | Audit/event store hoặc dữ liệu hoạt động chuyên biệt |
-| Kiểm tra tài khoản có bị khóa hay không | User directory hoặc Identity Provider |
-| Thu hồi các session của một người dùng | Repository session sau khi xác thực principal và quyền thao tác |
+| Need | Appropriate data source |
+|---|---|
+| List all accounts, including those not logged in | User database or Identity Provider |
+| Find sessions of a known principal | FindByIndexNameSessionRepository |
+| View how many sessions are currently indexed for a principal | Session repository, noting freshness and implementation capabilities |
+| Find users who logged in during a time window | Audit/event store or dedicated activity data |
+| Check whether an account is locked | User directory or Identity Provider |
+| Revoke a user's sessions | Session repository after verifying principal and authorization |
 
-Không dùng getAllPrincipals() để xây dựng trang quản trị người dùng, thống kê tổng số tài khoản, phân trang danh sách khách hàng hoặc tính tỷ lệ người dùng hoạt động toàn hệ thống. Các phép tính đó cần nguồn dữ liệu có định nghĩa rõ ràng và khả năng truy vấn đầy đủ.
+Do not use getAllPrincipals() to build user management pages, count total accounts, paginate customer lists, or calculate system-wide active user ratios. Those calculations require a data source with well-defined semantics and full querying capabilities.
 
-## 4. Giới hạn do implementation và phiên bản
+## 4. Limitations due to implementation and version
 
-FindByIndexNameSessionRepository là abstraction. Các implementation có thể lưu index bằng cấu trúc dữ liệu khác nhau và có mức hỗ trợ liệt kê khác nhau. Một số implementation có thể hỗ trợ truy vấn theo một principal đã biết nhưng không tối ưu hoặc không hỗ trợ liệt kê toàn bộ principal.
+FindByIndexNameSessionRepository is an abstraction. Implementations may store indexes using different data structures and offer varying levels of enumeration support. Some implementations may support lookups for a known principal while not optimizing or supporting listing all principals.
 
-Khi sử dụng getAllPrincipals():
+When using getAllPrincipals():
 
-1. Kiểm tra phiên bản Spring Session đang dùng và JavaDoc của interface.
-2. Kiểm tra implementation cụ thể, ví dụ JDBC indexed repository hoặc Redis indexed repository.
-3. Xác nhận phương thức có được hỗ trợ và có giới hạn về backend, cluster mode hoặc cấu hình hay không.
-4. Xác định kết quả rỗng có nghĩa là không có principal được index hay implementation không cung cấp tính năng liệt kê.
-5. Kiểm tra chi phí truy vấn và giới hạn số lượng phần tử.
-6. Kiểm thử với repository thật và dữ liệu có nhiều session.
+1. Check the Spring Session version in use and the interface's JavaDoc.
+2. Check the specific implementation, such as the JDBC indexed repository or Redis indexed repository.
+3. Confirm whether the method is supported and whether there are limits regarding backend, cluster mode, or configuration.
+4. Determine whether an empty result means no principals are indexed or the implementation does not provide enumeration.
+5. Check query cost and element count limits.
+6. Test with a real repository and data containing many sessions.
 
-Không suy luận từ việc code biên dịch thành công rằng backend có thể liệt kê toàn bộ principal hiệu quả. Một method có mặt trong interface vẫn có thể có semantics giới hạn hoặc implementation cụ thể có thể không hỗ trợ đầy đủ.
+Do not infer from code compiling cleanly that the backend can enumerate all principals efficiently. A method present on the interface may still have restricted semantics or a specific implementation may not fully support it.
 
-Nếu phương thức ném UnsupportedOperationException, không bắt exception rồi chuyển thành danh sách người dùng rỗng. Hãy coi đây là dấu hiệu chức năng liệt kê không được hỗ trợ và chuyển sang nguồn dữ liệu phù hợp. Nếu implementation trả tập rỗng cho trường hợp không hỗ trợ, cần dựa vào tài liệu và kiểm thử để phân biệt với trường hợp thực sự không có principal nào được index.
+If the method throws UnsupportedOperationException, do not catch the exception and convert it into an empty user list. Treat it as a signal that enumeration is unsupported and switch to an appropriate data source. If the implementation returns an empty set when unsupported, rely on documentation and testing to distinguish that from genuinely having no indexed principals.
 
-## 5. Ví dụ sử dụng API một cách thận trọng
+## 5. Example using the API cautiously
 
-Ví dụ sau minh họa việc lấy tập principal từ repository nếu implementation hỗ trợ:
+The following example illustrates retrieving the principal set from the repository if supported by the implementation:
 
 ~~~java
 import java.util.Set;
@@ -102,9 +102,9 @@ class SessionPrincipalInspector {
 }
 ~~~
 
-Đây là ví dụ ở tầng repository. Trước khi dùng trong ứng dụng, xác nhận generic type, method và implementation của dependency. Không trả nguyên tập principal này cho bất kỳ người dùng nào nếu chưa có kiểm tra quyền quản trị và chính sách bảo vệ thông tin định danh.
+This is a repository-layer example. Before using it in an application, verify the dependency's generic types, methods, and implementation. Never return this entire principal set to any user without administrative permission checks and identity-data protection policies.
 
-Nếu mục tiêu là tìm phiên của một người dùng đã xác thực, không cần gọi getAllPrincipals(). Dùng principal của người gọi rồi gọi findByPrincipalName():
+If the goal is to find sessions of an authenticated user, there is no need to call getAllPrincipals(). Use the caller's principal and call findByPrincipalName():
 
 ~~~java
 Map<String, ? extends Session> findSessionsFor(
@@ -114,173 +114,173 @@ Map<String, ? extends Session> findSessionsFor(
 }
 ~~~
 
-Trong ví dụ thực tế, authenticatedPrincipal phải được lấy từ Authentication hoặc security context đáng tin cậy, không lấy tùy ý từ query parameter. Đoạn mã là đồng bộ vì interface được dùng ở đây là imperative; nếu ứng dụng WebFlux, dùng reactive repository tương ứng và compose Mono thay vì gọi API đồng bộ trên event loop.
+In a real application, authenticatedPrincipal must be taken from Authentication or a trusted security context, never arbitrarily from a query parameter. The snippet is synchronous because the interface used here is imperative; in a WebFlux application, use the corresponding reactive repository and compose Mono instead of calling blocking APIs on the event loop.
 
-## 6. Kết quả rỗng không chứng minh người dùng không tồn tại
+## 6. An empty result does not prove a user does not exist
 
-Giả sử getAllPrincipals() không trả về tên bob. Chỉ có thể kết luận rằng lần gọi này không cung cấp principal bob trong tập kết quả. Không thể kết luận tài khoản bob không tồn tại.
+Suppose getAllPrincipals() does not return the name bob. You can only conclude that this call did not include principal bob in the result set. You cannot conclude the account bob does not exist.
 
-Có nhiều khả năng:
+There are many possibilities:
 
-- bob có tài khoản nhưng chưa đăng nhập.
-- bob đã đăng xuất và không còn session.
-- bob đăng nhập ở ứng dụng hoặc repository khác.
-- session của bob chưa được index theo principal.
-- resolver không nhận diện được principal từ session.
-- index chưa được cập nhật hoặc bị ảnh hưởng bởi lỗi lưu trữ.
-- implementation không hỗ trợ liệt kê toàn bộ principal.
-- cấu hình namespace hoặc tenant khiến truy vấn đang nhìn vào một phạm vi dữ liệu khác.
+- bob has an account but has not logged in yet.
+- bob logged out and has no remaining sessions.
+- bob logged in on a different application or repository.
+- bob's session has not yet been indexed by principal.
+- The resolver did not recognize the principal from the session.
+- The index has not been updated or was affected by a storage error.
+- The implementation does not support enumerating all principals.
+- Namespace or tenant configuration causes the query to look at a different data scope.
 
-Tương tự, nếu bob xuất hiện trong kết quả, điều đó không chứng minh tài khoản vẫn đang hoạt động hoặc được phép truy cập. Tài khoản có thể đã bị khóa trong user database trong khi session cũ chưa được thu hồi.
+Similarly, if bob appears in the result, that does not prove the account is still active or permitted access. The account may have been locked in the user database while an old session has not yet been revoked.
 
-Khi cần xác minh một tài khoản, truy vấn user directory. Khi cần xác minh một phiên, truy vấn repository bằng principal hoặc session ID và kiểm tra trạng thái phiên theo API được hỗ trợ.
+When verifying an account, query the user directory. When verifying a session, query the repository by principal or session ID and check session state via supported APIs.
 
-## 7. Principal index phụ thuộc vào resolver
+## 7. Principal indexing depends on the resolver
 
-Repository không thể tự suy ra danh tính người dùng từ mọi thuộc tính tùy ý. Một IndexResolver cần trích xuất principal name theo cấu trúc mà ứng dụng sử dụng. Trong ứng dụng Spring Security, resolver mặc định có thể đọc principal từ SecurityContext được lưu trong session.
+The repository cannot infer user identity from arbitrary attributes on its own. An IndexResolver must extract the principal name according to the structure used by the application. In Spring Security applications, the default resolver can read the principal from the SecurityContext stored in the session.
 
-Nếu ứng dụng dùng cơ chế xác thực tùy chỉnh, cần kiểm tra:
+If the application uses a custom authentication mechanism, verify:
 
-- SecurityContext có được lưu trong session hay không.
-- Resolver có đọc đúng thuộc tính chứa Authentication hay không.
-- Principal name có ổn định và nhất quán giữa các instance không.
-- Session được tạo trước đăng nhập có được index sau khi xác thực hay không.
-- Thay đổi principal hoặc logout có cập nhật/xóa index tương ứng hay không.
+- Whether SecurityContext is stored in the session.
+- Whether the resolver reads the right attribute containing Authentication.
+- Whether the principal name is stable and consistent across instances.
+- Whether a session created before login gets indexed after authentication.
+- Whether principal changes or logout update/remove the corresponding index.
 
-Một session không có principal index vẫn có thể là session hợp lệ. Ví dụ session ẩn danh được tạo trước khi đăng nhập có thể chưa gắn với người dùng nào. Không tính các session đó thành một người dùng riêng và không dùng index rỗng để đại diện danh tính.
+A session without a principal index can still be a valid session. For example, an anonymous session created before login may not be tied to any user yet. Do not count those sessions as a separate user and do not use an empty index to represent an identity.
 
-## 8. Index có thể không phản ánh trạng thái tài khoản theo thời gian thực
+## 8. The index may not reflect account state in real time
 
-Index phục vụ tra cứu session, không phải bảng trạng thái tài khoản. Độ mới của kết quả phụ thuộc cách repository cập nhật index, cách backend xử lý expiration và trạng thái kết nối.
+The index exists for session lookup, not as an account status table. Freshness of results depends on how the repository updates indexes, how the backend handles expiration, and connection health.
 
-Một số yếu tố có thể ảnh hưởng:
+Several factors can affect it:
 
-- Session hết hạn nhưng tác vụ dọn hoặc notification chưa được xử lý.
-- Redis Pub/Sub notification bị bỏ lỡ khi listener mất kết nối.
-- Database cleanup chạy theo lịch, nên bản ghi hết hạn có thể còn tồn tại vật lý.
-- Một phiên bản ứng dụng thay đổi resolver hoặc cách chuẩn hóa principal.
-- Thao tác đăng xuất và tra cứu diễn ra đồng thời.
-- Nhiều instance ghi/xóa session cùng lúc.
+- A session expired, yet cleanup tasks or notifications have not been processed.
+- Redis Pub/Sub notifications were missed when a listener lost connection.
+- Database cleanup runs on a schedule, so expired records may still physically exist.
+- An application version changed the resolver or principal normalization.
+- Logout and lookup operations ran concurrently.
+- Multiple instances wrote/deleted sessions at the same time.
 
-Vì vậy, không coi kết quả getAllPrincipals() là ảnh chụp chính xác, nguyên tử của mọi người dùng đang đăng nhập tại một thời điểm. Nếu cần chỉ số hoạt động chính xác, thiết kế event/audit pipeline và đối soát với dữ liệu session theo yêu cầu nghiệp vụ.
+Therefore, do not treat getAllPrincipals() results as an accurate, atomic snapshot of all logged-in users at a point in time. If accurate activity metrics are needed, design an event/audit pipeline and reconcile with session data per business requirements.
 
-## 9. Không dùng getAllPrincipals() để thực thi chính sách bảo mật
+## 9. Do not use getAllPrincipals() to enforce security policies
 
-Không dùng danh sách principal trả về để quyết định một người dùng có được phép truy cập hay không. Việc không xuất hiện trong danh sách không chứng minh tài khoản bị vô hiệu hóa; việc xuất hiện cũng không chứng minh tài khoản được phép.
+Do not use the returned principal list to decide whether a user is allowed access. Absence from the list does not prove an account is disabled; presence does not prove an account is permitted.
 
-Các chính sách cần kiểm tra riêng:
+Policies must be checked separately:
 
-- Tài khoản có tồn tại và đang hoạt động không: user directory hoặc Identity Provider.
-- Người dùng đã xác thực chưa: Spring Security Authentication.
-- Session hiện tại còn hợp lệ không: WebSession/HttpSession và repository.
-- Người dùng có quyền thao tác trên session của principal khác không: authorization policy.
-- Có cần thu hồi tất cả phiên không: quy trình thu hồi được bảo vệ và có kiểm soát đồng thời.
+- Does the account exist and is it active: user directory or Identity Provider.
+- Is the user authenticated: Spring Security Authentication.
+- Is the current session still valid: WebSession/HttpSession and repository.
+- Is the user authorized to act on another principal's sessions: authorization policy.
+- Should all sessions be revoked: protected revocation workflow with concurrency control.
 
-Ví dụ, tài khoản bị khóa phải bị từ chối ở lớp xác thực/authorization ngay cả khi session index vẫn còn. Khi khóa tài khoản, ứng dụng có thể chủ động tìm và thu hồi các session của principal đó, nhưng việc kiểm tra trạng thái khóa không được phụ thuộc vào việc getAllPrincipals() có liệt kê tên người dùng hay không.
+For example, a locked account must be rejected at the authentication/authorization layer even if its session index still exists. When locking an account, the application can proactively find and revoke that principal's sessions, but checking lock status must never depend on whether getAllPrincipals() lists the username.
 
-## 10. Quy trình quản lý nhiều phiên cho một principal
+## 10. Workflow for managing multiple sessions for one principal
 
-Đối với chức năng quản lý thiết bị, nên đi theo quy trình:
+For a device management feature, follow this workflow:
 
-1. Lấy principal của người gọi từ security context đã xác thực.
-2. Kiểm tra người gọi có quyền xem hoặc thu hồi phiên theo yêu cầu.
-3. Gọi findByPrincipalName(principal) để lấy các session của người dùng đó.
-4. Chuyển session thành metadata an toàn như thời điểm tạo, lần truy cập cuối và nhãn thiết bị.
-5. Không trả session ID thô, cookie hoặc toàn bộ thuộc tính session cho client.
-6. Khi thu hồi, xác nhận mục tiêu thuộc principal được phép quản lý rồi gọi API xóa session.
-7. Ghi audit event không chứa credential và theo dõi kết quả thao tác.
+1. Obtain the caller's principal from the authenticated security context.
+2. Verify the caller has permission to view or revoke the requested sessions.
+3. Call findByPrincipalName(principal) to retrieve that user's sessions.
+4. Transform sessions into safe metadata such as creation time, last access, and device label.
+5. Do not return raw session IDs, cookies, or full session attributes to the client.
+6. When revoking, verify the target belongs to an authorized principal and then call the session deletion API.
+7. Record an audit event containing no credentials and monitor the operation outcome.
 
-getAllPrincipals() không cần thiết trong luồng này vì principal đã được biết từ Authentication. Dùng truy vấn trực tiếp theo principal vừa rõ phạm vi, vừa tránh liệt kê toàn bộ index.
+getAllPrincipals() is unnecessary in this flow because the principal is already known from Authentication. Querying directly by principal keeps the scope clear and avoids enumerating the entire index.
 
-## 11. Khi nào cần danh sách người dùng đang có session?
+## 11. When is a list of users with active sessions needed?
 
-Một trang vận hành có thể cần hiển thị người dùng nào đang có phiên. Nếu yêu cầu chỉ là một báo cáo gần đúng về các principal có session trong repository, có thể cân nhắc getAllPrincipals() sau khi xác nhận implementation hỗ trợ và chi phí phù hợp.
+An operational page may need to display which users currently have sessions. If the requirement is only an approximate report of principals with sessions in the repository, getAllPrincipals() can be considered after confirming implementation support and acceptable cost.
 
-Nếu yêu cầu là báo cáo kiểm toán hoặc số liệu sản phẩm, cần xác định chính xác định nghĩa:
+If the requirement is an audit report or product metric, precisely establish the definitions:
 
-- “Có session” nghĩa là có entry trong repository hay có session chưa hết idle timeout?
-- Session ẩn danh có được tính không?
-- Principal đã bị khóa có được tính không?
-- Có bao gồm tất cả tenant và ứng dụng không?
-- Có chấp nhận độ trễ do cleanup hoặc index update không?
-- Có cần lịch sử đăng nhập và đăng xuất hay chỉ trạng thái hiện tại?
+- Does "having a session" mean having a repository entry or having a session that has not exceeded its idle timeout?
+- Are anonymous sessions counted?
+- Are locked principals counted?
+- Are all tenants and applications included?
+- Is lag from cleanup or index updates acceptable?
+- Is login and logout history needed, or only current state?
 
-Đối với audit, nên ghi sự kiện đăng nhập, đăng xuất, timeout và thu hồi vào kho sự kiện hoặc audit log chuyên biệt. getAllPrincipals() không lưu lịch sử và không cho biết thời điểm một principal đã đăng nhập hoặc rời hệ thống.
+For auditing, record login, logout, timeout, and revocation events in a dedicated event store or audit log. getAllPrincipals() does not retain history and does not tell you when a principal logged in or left the system.
 
-## 12. Chi phí và khả năng mở rộng
+## 12. Cost and scalability
 
-Liệt kê principal có thể tốn tài nguyên tùy implementation. Nếu backend phải quét index hoặc tổng hợp nhiều cấu trúc dữ liệu, chi phí có thể tăng theo số lượng session và số principal. API trả Set cũng không cung cấp cơ chế phân trang trong chữ ký cơ bản.
+Enumerating principals can be resource-intensive depending on the implementation. If the backend must scan indexes or aggregate multiple data structures, cost can grow with session count and principal count. The Set-returning API also provides no pagination in its basic signature.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Không gọi getAllPrincipals() trên mỗi HTTP request.
-- Không dùng nó làm nguồn cho dashboard phải refresh liên tục.
-- Đặt timeout và giới hạn thời gian cho tác vụ quản trị.
-- Chạy báo cáo lớn trong job nền, không chặn request người dùng.
-- Đo thời gian truy vấn, kích thước kết quả và tải Redis/database.
-- Nếu cần phân trang hoặc báo cáo toàn hệ thống, dùng bảng nghiệp vụ/audit được thiết kế cho truy vấn đó.
-- Tránh log toàn bộ danh sách principal; đây có thể là dữ liệu cá nhân.
+- Do not call getAllPrincipals() on every HTTP request.
+- Do not use it to back dashboards that refresh continuously.
+- Set timeouts and time bounds on administrative tasks.
+- Run large reports in background jobs without blocking user requests.
+- Measure query duration, result size, and Redis/database load.
+- If pagination or system-wide reporting is needed, use a business/audit table designed for that query.
+- Avoid logging the entire principal list; it may constitute personal data.
 
-Với số lượng principal lớn, cân nhắc lưu số liệu tổng hợp hoặc phát sự kiện sang hệ thống phân tích thay vì quét repository session liên tục.
+With large numbers of principals, consider storing aggregated metrics or emitting events to an analytics system rather than continuously scanning the session repository.
 
-## 13. Kiểm thử giới hạn của getAllPrincipals()
+## 13. Testing the limits of getAllPrincipals()
 
-Kiểm thử cần xác nhận hành vi của đúng repository implementation và phiên bản đang chạy. Không chỉ mock một Set có vài tên rồi kết luận tính năng hoạt động.
+Tests must verify the behavior of the exact repository implementation and version in use. Do not merely mock a Set with a few names and conclude the feature works.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-| Kịch bản | Thiết lập | Điều cần xác nhận |
-| --- | --- | --- |
-| Không có session | Repository rỗng | Kết quả và semantics khi không có principal |
-| Một principal, một session | Tạo session có principal index | Principal xuất hiện nếu implementation hỗ trợ liệt kê |
-| Một principal, nhiều session | Tạo nhiều phiên cho cùng principal | Principal vẫn là một phần tử; tra cứu theo principal trả các phiên |
-| Người dùng chưa đăng nhập | Tài khoản chỉ tồn tại trong user database | Không suy ra tài khoản không tồn tại từ kết quả repository |
-| Session ẩn danh | Tạo session không có principal index | Không kỳ vọng principal lookup tìm được |
-| Hết hạn hoặc logout | Cho session hết hạn hoặc xóa | Kiểm tra index được dọn theo semantics implementation |
-| Implementation không hỗ trợ | Dùng backend/phiên bản giới hạn | Xác nhận trả rỗng, exception hoặc hành vi được tài liệu hóa |
-| Nhiều instance | Tạo/xóa session từ các instance khác nhau | Xác nhận các instance dùng cùng repository/index |
-| Namespace khác nhau | Tạo session ở hai ứng dụng hoặc tenant | Xác nhận phạm vi kết quả không bị hiểu nhầm là toàn hệ thống |
+| Scenario | Setup | What to verify |
+|---|---|---|
+| No sessions | Empty repository | Result and semantics when there are no principals |
+| One principal, one session | Create session with principal index | Principal appears if implementation supports enumeration |
+| One principal, multiple sessions | Create multiple sessions for same principal | Principal remains a single element; lookup by principal returns the sessions |
+| User not logged in | Account exists only in user database | Do not infer account non-existence from repository results |
+| Anonymous session | Create session without principal index | Do not expect principal lookup to find it |
+| Expiration or logout | Let session expire or delete it | Check index cleanup per implementation semantics |
+| Unsupported implementation | Use restricted backend/version | Confirm empty return, exception, or documented behavior |
+| Multiple instances | Create/delete sessions from different instances | Confirm instances share the same repository/index |
+| Different namespaces | Create sessions in two apps or tenants | Confirm result scope is not mistaken as system-wide |
 
-Ví dụ kiểm thử ý tưởng với JUnit:
+Conceptual test example with JUnit:
 
 ~~~java
 @Test
 void principalEnumerationIsOnlyRepositoryIndexData() {
     Set<String> principals = repository.getAllPrincipals();
 
-    // Chỉ xác nhận hợp đồng của implementation test đang dùng.
-    // Không suy ra danh sách này bằng với user directory.
+    // Only verifies the contract of the implementation under test.
+    // Do not equate this list with the user directory.
     assertThat(principals).contains("user-17");
 }
 ~~~
 
-Test này cần fixture session có principal index được lưu trước đó. Với implementation không hỗ trợ enumeration, viết test riêng để xác nhận đúng hành vi được tài liệu hóa; không ép tất cả backend phải trả cùng một tập dữ liệu.
+This test requires a pre-saved session fixture with a principal index. For implementations that do not support enumeration, write a separate test confirming the exact documented behavior; do not force every backend to return the exact same dataset.
 
-## 14. Xử lý khi kết quả không như mong đợi
+## 14. Handling unexpected results
 
-Nếu getAllPrincipals() trả rỗng hoặc thiếu principal:
+If getAllPrincipals() returns empty or misses principals:
 
-1. Xác nhận repository đang dùng đúng implementation và phiên bản.
-2. Đọc JavaDoc và tài liệu của method ở phiên bản đó.
-3. Xác nhận implementation hỗ trợ enumeration hay chỉ hỗ trợ tìm theo principal đã biết.
-4. Kiểm tra session có được lưu và principal index có được tạo không.
-5. Kiểm tra IndexResolver, SecurityContext và cách chuẩn hóa principal.
-6. Kiểm tra Redis/database namespace, quyền truy cập và tình trạng index.
-7. Kiểm tra session expiration, cleanup và lỗi listener có thể ảnh hưởng dữ liệu phụ trợ.
-8. Dùng user directory để xác minh tài khoản có tồn tại và đang hoạt động hay không.
+1. Confirm the repository uses the intended implementation and version.
+2. Read the JavaDoc and documentation for that method in that version.
+3. Confirm whether the implementation supports enumeration or only lookup by a known principal.
+4. Check whether the session was saved and the principal index was created.
+5. Check IndexResolver, SecurityContext, and principal normalization.
+6. Check Redis/database namespace, permissions, and index health.
+7. Check session expiration, cleanup, and listener errors that could affect secondary data.
+8. Use the user directory to verify whether the account exists and is active.
 
-Không tự tạo danh sách principal bằng cách quét key nội bộ Redis hoặc đọc trực tiếp bảng implementation-specific nếu chưa có hợp đồng hỗ trợ. Cấu trúc key, index và schema có thể thay đổi giữa các phiên bản; truy vấn trực tiếp còn có thể bỏ qua quy tắc serialization, expiration và cleanup của repository.
+Do not build your own principal list by scanning internal Redis keys or reading implementation-specific tables directly without a supported contract. Key layouts, indexes, and schemas can change across versions; direct queries may also bypass the repository's serialization, expiration, and cleanup rules.
 
-## 15. Nguyên tắc sử dụng
+## 15. Usage principles
 
-- Xem getAllPrincipals() là khả năng liệt kê principal từ repository index, không phải danh sách người dùng.
-- Kiểm tra hỗ trợ và semantics của implementation/version trước khi sử dụng.
-- Không diễn giải kết quả rỗng thành “không có tài khoản” hoặc “tài khoản không hợp lệ”.
-- Dùng user database hoặc Identity Provider để liệt kê và xác minh người dùng.
-- Dùng findByPrincipalName() để tìm các phiên của một principal đã biết.
-- Dùng Authentication và authorization để bảo vệ chức năng xem/thu hồi session.
-- Không coi principal index là audit log hoặc ảnh chụp nguyên tử của trạng thái đăng nhập.
-- Đánh giá chi phí khi liệt kê số lượng principal lớn; tránh gọi trong request thường xuyên.
-- Kiểm thử với repository thật, nhiều session, expiration, logout và nhiều instance.
+- Treat getAllPrincipals() as the ability to list principals from the repository index, not a user directory list.
+- Check implementation/version support and semantics before using it.
+- Never interpret an empty result as "account does not exist" or "invalid account".
+- Use the user database or Identity Provider to enumerate and verify users.
+- Use findByPrincipalName() to find sessions of a known principal.
+- Use Authentication and authorization to protect session view/revocation features.
+- Do not treat the principal index as an audit log or an atomic snapshot of login state.
+- Evaluate the cost of enumerating large numbers of principals; avoid calling it on frequent requests.
+- Test with a real repository, multiple sessions, expiration, logout, and multiple instances.
 
-getAllPrincipals() có thể hữu ích khi cần quan sát principal đang được repository session index ghi nhận, nhưng phạm vi và độ đầy đủ phụ thuộc implementation, phiên bản và trạng thái index. Nó không phải cơ chế khám phá toàn bộ người dùng của hệ thống. Trong ứng dụng nhiều phiên đăng nhập, hãy lấy danh tính từ security context, tra cứu các session theo principal đã biết và dùng user directory hoặc Identity Provider cho mọi nghiệp vụ cần danh sách tài khoản đầy đủ.
+getAllPrincipals() can be useful when observing principals currently recorded by the session repository index, yet its scope and completeness depend on the implementation, version, and index state. It is not a mechanism for discovering all users in the system. In multi-login applications, obtain identity from the security context, query sessions by known principal, and use the user directory or Identity Provider for any business logic requiring a complete account list.

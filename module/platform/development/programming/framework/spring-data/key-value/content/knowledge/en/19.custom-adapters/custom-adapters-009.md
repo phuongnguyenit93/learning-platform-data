@@ -1,60 +1,60 @@
-# Chuyển đổi ngoại lệ, giải phóng tài nguyên và công bố giới hạn đồng thời
+# Exception Translation, Resource Cleanup, and Documenting Concurrency Limits
 
-## Bối cảnh
+## Context
 
-Một custom adapter của Spring Data KeyValue là lớp nối giữa `KeyValueTemplate` và kho key–value cụ thể. Adapter có thể gọi một client từ xa, dùng connection pool, mở cursor hoặc thao tác trên một cấu trúc Map. Vì vậy, ngoài việc triển khai các thao tác đọc/ghi, adapter còn phải xác định cách biểu diễn lỗi, cách giải phóng tài nguyên và những bảo đảm truy cập đồng thời mà nó thực sự cung cấp.
+A custom Spring Data KeyValue adapter sits between `KeyValueTemplate` and a specific key–value store. The adapter may invoke a remote client, use a connection pool, open a cursor, or operate on a Map structure. Therefore, beyond implementing read/write operations, the adapter must define how errors are represented, how resources are released, and what concurrency guarantees it actually provides.
 
-`KeyValueAdapter` định nghĩa một abstraction chung, nhưng không tự áp đặt transaction, locking hay một consistency model giống nhau cho mọi backend. `AbstractKeyValueAdapter` hỗ trợ thực thi truy vấn và đếm thông qua `QueryEngine`; phần lưu trữ, quản lý client và concurrency vẫn thuộc trách nhiệm của adapter cụ thể.
+`KeyValueAdapter` defines a common abstraction, but does not automatically enforce transactions, locking, or a uniform consistency model across all backends. `AbstractKeyValueAdapter` supports query execution and counting via `QueryEngine`; storage, client management, and concurrency remain the responsibility of the concrete adapter.
 
-Module `SPRING_DATA_KEY_VALUE` giúp thực hành entity, keyspace, `KeyValueTemplate`, repository và mở rộng adapter. Bài này trình bày cách chuyển ngoại lệ của backend sang hệ thống exception của Spring, đóng cursor và tài nguyên khi ứng dụng dừng, cũng như công bố chính xác giới hạn đồng thời để service sử dụng adapter an toàn.
+The `SPRING_DATA_KEY_VALUE` module provides hands-on practice with entities, keyspaces, `KeyValueTemplate`, repositories, and custom adapters. This lesson explains how to translate backend exceptions into Spring's exception hierarchy, close cursors and resources when the application stops, and accurately document concurrency limits so services can use the adapter safely.
 
-## 1. Ranh giới trách nhiệm của custom adapter
+## 1. Responsibility Boundaries of a Custom Adapter
 
-`KeyValueAdapter` thống nhất các thao tác cơ bản như `put`, `get`, `delete`, `contains`, `count`, `entries`, `getAllOf`, `deleteAllOf` và `clear`. `KeyValueTemplate` dùng adapter để thực hiện các thao tác của `KeyValueOperations`.
+`KeyValueAdapter` unifies basic operations such as `put`, `get`, `delete`, `contains`, `count`, `entries`, `getAllOf`, `deleteAllOf`, and `clear`. `KeyValueTemplate` uses the adapter to carry out `KeyValueOperations`.
 
-Một custom adapter thường phải giải quyết bốn nhóm trách nhiệm:
+A custom adapter typically addresses four areas of responsibility:
 
-| Trách nhiệm | Việc adapter cần làm |
+| Responsibility | What the adapter must do |
 | --- | --- |
-| Truy cập store | Ánh xạ ID và keyspace sang API native của backend |
-| Chuyển đổi lỗi | Nhận diện lỗi backend, giữ nguyên nguyên nhân và chuyển thành exception phù hợp |
-| Vòng đời tài nguyên | Đóng client/cursor/pool mà adapter sở hữu khi không còn sử dụng |
-| Truy cập đồng thời | Xác định thao tác nào an toàn giữa nhiều thread, key hoặc instance |
+| Store access | Map IDs and keyspaces to the backend's native API |
+| Error translation | Identify backend errors, preserve the root cause, and translate to appropriate exceptions |
+| Resource lifecycle | Close clients/cursors/pools owned by the adapter when no longer in use |
+| Concurrent access | Define which operations are safe across multiple threads, keys, or instances |
 
-Không nên giả định các trách nhiệm này được giải quyết tự động chỉ vì adapter triển khai `KeyValueAdapter`. Interface chủ yếu mô tả các thao tác dữ liệu; concurrency và resource ownership phụ thuộc implementation.
+Do not assume these responsibilities are solved automatically merely because the adapter implements `KeyValueAdapter`. The interface primarily describes data operations; concurrency and resource ownership depend on the implementation.
 
-## 2. Phân biệt exception của backend và exception của Spring
+## 2. Distinguishing Backend Exceptions from Spring Exceptions
 
-Client của backend có thể ném exception riêng, ví dụ:
+Backend clients may throw their own exceptions, such as:
 
-- Lỗi trùng key.
-- Timeout khi gửi lệnh hoặc chờ phản hồi.
-- Không thể kết nối tới server.
-- Lỗi xác thực hoặc quyền truy cập.
-- Lỗi dữ liệu hoặc serialization.
-- Xung đột version khi cập nhật có điều kiện.
+- Duplicate key errors.
+- Timeouts when sending commands or waiting for responses.
+- Failure to connect to the server.
+- Authentication or access permission errors.
+- Data or serialization errors.
+- Version conflicts during conditional updates.
 
-Nếu để mọi exception native lan ra tầng service, mã nghiệp vụ phải phụ thuộc vào thư viện của backend. Spring cung cấp hệ thống `org.springframework.dao.DataAccessException` để chuẩn hóa lỗi truy cập dữ liệu.
+If all native exceptions leak up to the service layer, business code becomes coupled to the backend library. Spring provides the `org.springframework.dao.DataAccessException` hierarchy to standardize data access errors.
 
-Một số loại exception thường phù hợp:
+Commonly appropriate exception types:
 
-| Tình huống backend | Exception Spring có thể dùng | Ý nghĩa |
+| Backend scenario | Spring exception to use | Meaning |
 | --- | --- | --- |
-| Key đã tồn tại khi insert-only | `DuplicateKeyException` | Không thể tạo bản ghi vì key bị trùng |
-| Timeout khi truy vấn | `QueryTimeoutException` | Thao tác vượt thời gian cho phép |
-| Store hoặc kết nối không khả dụng | `DataAccessResourceFailureException` | Không thể truy cập tài nguyên dữ liệu |
-| Vi phạm ràng buộc dữ liệu | `DataIntegrityViolationException` | Dữ liệu không thỏa ràng buộc của store |
-| Optimistic locking/version conflict | `OptimisticLockingFailureException` | Bản ghi đã thay đổi kể từ lúc đọc |
+| Key already exists on insert-only | `DuplicateKeyException` | Cannot create record because key is duplicated |
+| Query timeout | `QueryTimeoutException` | Operation exceeded the allowed time |
+| Store or connection unavailable | `DataAccessResourceFailureException` | Unable to reach the data resource |
+| Data constraint violation | `DataIntegrityViolationException` | Data violates store constraints |
+| Optimistic locking/version conflict | `OptimisticLockingFailureException` | Record changed since it was read |
 
-Chỉ ánh xạ sang loại exception thể hiện đúng nguyên nhân. Không chuyển mọi lỗi thành `DuplicateKeyException` hoặc `DataAccessResourceFailureException` chỉ để có một kiểu exception thống nhất.
+Map only to the exception type that reflects the actual cause. Do not convert every error into `DuplicateKeyException` or `DataAccessResourceFailureException` just to have a single uniform exception type.
 
-## 3. PersistenceExceptionTranslator và KeyValueTemplate
+## 3. PersistenceExceptionTranslator and KeyValueTemplate
 
-`KeyValueTemplate` cung cấp `setExceptionTranslator(PersistenceExceptionTranslator)` để cấu hình translator dùng chuyển đổi `RuntimeException`. Spring Data KeyValue cũng có `KeyValuePersistenceExceptionTranslator`, một triển khai cơ bản chuyển runtime exception sang exception thuộc hệ `org.springframework.dao`.
+`KeyValueTemplate` provides `setExceptionTranslator(PersistenceExceptionTranslator)` to configure the translator used for converting `RuntimeException`s. Spring Data KeyValue also ships `KeyValuePersistenceExceptionTranslator`, a basic implementation that translates runtime exceptions into exceptions under `org.springframework.dao`.
 
-`PersistenceExceptionTranslator.translateExceptionIfPossible(...)` nhận runtime exception và trả về `DataAccessException` nếu nhận diện được. Nếu translator không xử lý loại exception đó, nó có thể trả về `null` để cho biết không thể chuyển đổi.
+`PersistenceExceptionTranslator.translateExceptionIfPossible(...)` receives a runtime exception and returns a `DataAccessException` if recognized. If the translator does not handle that exception type, it may return `null` to indicate it cannot translate it.
 
-Ví dụ cấu hình translator riêng cho client của một kho từ xa:
+Example configuring a custom translator for a remote store client:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -86,20 +86,20 @@ public final class RemoteStoreExceptionTranslator
 }
 ```
 
-`RemoteDuplicateKeyException`, `RemoteQueryTimeoutException` và `RemoteUnavailableException` là các exception giả định do adapter/client định nghĩa. Trong project thực tế, thay chúng bằng kiểu exception của thư viện backend.
+`RemoteDuplicateKeyException`, `RemoteQueryTimeoutException`, and `RemoteUnavailableException` are hypothetical exceptions defined by the adapter/client. In a real project, replace them with the backend library's exception types.
 
-Đăng ký translator với template:
+Registering the translator with the template:
 
 ```java
 KeyValueTemplate template = new KeyValueTemplate(adapter);
 template.setExceptionTranslator(new RemoteStoreExceptionTranslator());
 ```
 
-Nếu dùng Spring bean configuration, hãy cấu hình translator trong nơi tạo template để mọi service dùng cùng chính sách chuyển đổi lỗi.
+When using Spring bean configuration, configure the translator where the template is created so every service shares the same error-translation policy.
 
-## 4. Chuyển đổi lỗi tại ranh giới adapter
+## 4. Translating Errors at the Adapter Boundary
 
-Adapter nên nhận diện exception native ngay tại nơi gọi client. Ví dụ:
+The adapter should recognize native exceptions right where the client is invoked. Example:
 
 ```java
 public Object put(Object id, Object value, String keyspace) {
@@ -116,58 +116,58 @@ public Object put(Object id, Object value, String keyspace) {
 }
 ```
 
-Đoạn mã trên giữ riêng lỗi duplicate để translator ánh xạ chính xác, đồng thời bọc lỗi client tổng quát trong exception của adapter và giữ cause gốc. `RemoteStoreOperationException` là kiểu runtime exception do adapter định nghĩa.
+This snippet keeps duplicate errors distinct so the translator can map them accurately, while wrapping general client errors in an adapter exception and preserving the original cause. `RemoteStoreOperationException` is an adapter-defined runtime exception type.
 
-Một số nguyên tắc khi chuyển lỗi:
+Key principles when translating errors:
 
-1. **Giữ cause:** luôn truyền exception gốc vào constructor của exception mới để log và chẩn đoán còn đầy đủ stack trace.
-2. **Giữ ngữ nghĩa:** phân biệt lỗi trùng key, timeout, unavailable, conflict và dữ liệu không hợp lệ.
-3. **Không che lỗi lập trình:** `NullPointerException`, lỗi cast hoặc vi phạm invariant trong code adapter không nên bị biến thành lỗi mạng một cách máy móc.
-4. **Không làm lộ bí mật:** tránh đưa password, token, payload nhạy cảm hoặc toàn bộ value vào message của exception.
-5. **Không nuốt lỗi:** không catch rồi chỉ log và trả `null` nếu hợp đồng thao tác yêu cầu báo thất bại.
+1. **Preserve the cause:** always pass the original exception to the new exception's constructor so logs and diagnostics keep the full stack trace.
+2. **Preserve semantics:** distinguish duplicate keys, timeouts, unavailability, conflicts, and invalid data.
+3. **Do not mask programming bugs:** `NullPointerException`, cast errors, or invariant violations inside adapter code should not be mechanically turned into network errors.
+4. **Do not leak secrets:** avoid placing passwords, tokens, sensitive payloads, or entire values into exception messages.
+5. **Do not swallow errors:** do not catch, log, and return `null` when the operation contract requires signaling failure.
 
-Nếu translator trả `null`, hãy để exception gốc tiếp tục được xử lý theo cơ chế của `KeyValueTemplate`. Chỉ cài translator khi adapter có quy tắc chuyển đổi cụ thể; không cần tạo một lớp translator chỉ để đổi tên mọi exception.
+If the translator returns `null`, let the original exception continue through `KeyValueTemplate`'s handling mechanism. Install a translator only when the adapter has specific translation rules; there is no need to create a translator just to rename every exception.
 
-## 5. Retry phải dựa trên loại lỗi và tính idempotent
+## 5. Retries Must Be Based on Error Type and Idempotency
 
-Không phải mọi lỗi truy cập dữ liệu đều có thể retry an toàn. Một timeout có thể xảy ra sau khi server đã ghi dữ liệu nhưng trước khi client nhận được phản hồi. Nếu gửi lại lệnh, thao tác có thể được thực hiện lần thứ hai.
+Not every data access error can be retried safely. A timeout can occur after the server has already written the data but before the client receives the response. Resending the command could execute the operation a second time.
 
-| Thao tác | Rủi ro khi retry mù |
+| Operation | Risk of blind retries |
 | --- | --- |
-| `get` | Thường an toàn để thử lại, nhưng dữ liệu có thể thay đổi giữa hai lần đọc |
-| `put` ghi đè cùng value tại cùng key | Có thể idempotent nếu payload và semantics backend không đổi |
-| `insert` tạo key mới | Retry có thể gặp duplicate nếu lần đầu đã thành công |
-| Tăng counter hoặc cộng dồn | Có thể áp dụng hai lần và làm sai kết quả |
-| `delete` cùng key | Thường idempotent về trạng thái cuối, nhưng kết quả trả về có thể khác giữa các lần |
-| Batch nhiều key | Có thể một phần đã thành công trước khi timeout |
+| `get` | Usually safe to retry, though data may change between reads |
+| `put` overwriting the same value at the same key | Can be idempotent if payload and backend semantics do not change |
+| `insert` creating a new key | Retry may encounter a duplicate if the first attempt succeeded |
+| Counter increment or accumulation | May apply twice and corrupt the result |
+| `delete` on the same key | Usually idempotent regarding final state, though return values differ between calls |
+| Multi-key batch | May have partially succeeded before timing out |
 
-Chỉ retry lỗi được phân loại là tạm thời và thao tác có semantics retry rõ ràng. Với lệnh ghi không idempotent, cân nhắc idempotency key, compare-and-set, operation ID hoặc cơ chế deduplication do backend hỗ trợ.
+Retry only errors classified as transient and operations with clear retry semantics. For non-idempotent writes, consider idempotency keys, compare-and-set, operation IDs, or backend-supported deduplication mechanisms.
 
-## 6. Phân biệt clear, deleteAllOf và destroy
+## 6. Distinguishing clear, deleteAllOf, and destroy
 
-Vòng đời adapter cần phân biệt xóa dữ liệu với giải phóng tài nguyên:
+The adapter lifecycle must distinguish data deletion from resource cleanup:
 
-| Phương thức | Hợp đồng | Mục đích |
+| Method | Contract | Purpose |
 | --- | --- | --- |
-| `delete(id, keyspace)` | Xóa một entry và trả value đã xóa nếu có | Xóa một key |
-| `deleteAllOf(keyspace)` | Xóa các object thuộc keyspace | Dọn dữ liệu của một loại entity/namespace |
-| `clear()` | Xóa toàn bộ object trong adapter | Xóa toàn bộ store |
-| `destroy()` | Callback vòng đời từ `DisposableBean` | Giải phóng tài nguyên do adapter sở hữu |
+| `delete(id, keyspace)` | Delete one entry and return the removed value if present | Delete a single key |
+| `deleteAllOf(keyspace)` | Delete objects belonging to the keyspace | Clean up data of one entity type/namespace |
+| `clear()` | Delete all objects in the adapter | Wipe the entire store |
+| `destroy()` | Lifecycle callback from `DisposableBean` | Release resources owned by the adapter |
 
-`clear()` là thao tác dữ liệu có tác động rộng; không dùng nó thay cho `destroy()` khi mục tiêu chỉ là đóng client hoặc connection pool. Ngược lại, `destroy()` không nên âm thầm xóa dữ liệu bền vững nếu hợp đồng adapter chỉ yêu cầu giải phóng kết nối.
+`clear()` is a high-impact data operation; do not use it in place of `destroy()` when the goal is only to close a client or connection pool. Conversely, `destroy()` should not silently delete persistent data when the adapter contract only calls for releasing connections.
 
-`KeyValueAdapter` kế thừa `DisposableBean`, vì vậy custom adapter có thể triển khai `destroy()` để đóng tài nguyên. `AbstractKeyValueAdapter` cũng nằm trong nhánh kế thừa của abstraction này. `KeyValueTemplate` đồng thời triển khai `DisposableBean`; khi tích hợp adapter riêng, hãy kiểm tra lifecycle implementation của đúng phiên bản Spring Data KeyValue và xác định rõ component nào sở hữu thao tác cleanup. Đặc biệt, xác minh rằng đóng application context không vô tình gọi thao tác xóa toàn bộ dữ liệu trên backend bền vững.
+`KeyValueAdapter` extends `DisposableBean`, so a custom adapter can implement `destroy()` to close resources. `AbstractKeyValueAdapter` lies in the same inheritance hierarchy. `KeyValueTemplate` also implements `DisposableBean`; when integrating a custom adapter, check the lifecycle implementation of your exact Spring Data KeyValue version and verify which component owns cleanup. In particular, verify that closing the application context does not inadvertently invoke a full-store wipe on a persistent backend.
 
-## 7. Quản lý resource ownership
+## 7. Managing Resource Ownership
 
-Adapter có thể sử dụng một trong các mô hình sau:
+An adapter may follow one of the following ownership models:
 
-- **Adapter tự tạo client:** adapter sở hữu client và phải đóng client trong `destroy()`.
-- **Client được inject từ bean khác:** bean cung cấp client chịu trách nhiệm đóng; adapter không tự đóng tài nguyên dùng chung.
-- **Connection pool được inject:** pool owner quản lý vòng đời pool; adapter chỉ mượn connection theo từng thao tác và trả connection về pool.
-- **Cursor/iterator theo truy vấn:** nơi mở cursor phải đóng nó sau khi duyệt, kể cả khi vòng lặp gặp exception.
+- **Adapter creates its own client:** the adapter owns the client and must close it in `destroy()`.
+- **Client injected from another bean:** the bean providing the client is responsible for closing it; the adapter must not close shared resources itself.
+- **Connection pool injected:** the pool owner manages pool lifecycle; the adapter borrows a connection per operation and returns it to the pool.
+- **Per-query cursor/iterator:** whatever opens the cursor must close it after iteration, even if the loop encounters an exception.
 
-Ví dụ adapter sở hữu một client `AutoCloseable`:
+Example of an adapter owning an `AutoCloseable` client:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -183,15 +183,15 @@ public void destroy() throws Exception {
 }
 ```
 
-Đây là phần field và method đặt bên trong class adapter, không phải implementation đầy đủ của `KeyValueAdapter`. Dùng `AtomicBoolean` để việc đóng lặp lại không gọi `close()` nhiều lần. Nếu `RemoteClient` được chia sẻ và do Spring quản lý ở bean khác, bỏ thao tác đóng client khỏi adapter và để bean sở hữu client thực hiện cleanup.
+This shows the field and method placed inside the adapter class, not a complete `KeyValueAdapter` implementation. Using `AtomicBoolean` prevents repeated calls from invoking `close()` multiple times. If `RemoteClient` is shared and managed by another Spring bean, omit client closing from the adapter and let the owning bean perform cleanup.
 
-Không giữ connection mượn từ pool trong field của singleton adapter. Mỗi thao tác nên lấy connection, sử dụng và trả về pool bằng `try/finally` hoặc API quản lý tài nguyên của client.
+Do not hold a connection borrowed from a pool in a field of a singleton adapter. Each operation should acquire a connection, use it, and return it to the pool via `try/finally` or the client's resource-management API.
 
-## 8. Đóng CloseableIterator đúng cách
+## 8. Closing CloseableIterator Properly
 
-`KeyValueAdapter.entries(keyspace)` trả về `CloseableIterator<Map.Entry<Object, Object>>`. Với backend dùng cursor hoặc server-side iterator, iterator có thể giữ connection hay snapshot tài nguyên cho tới khi được đóng.
+`KeyValueAdapter.entries(keyspace)` returns `CloseableIterator<Map.Entry<Object, Object>>`. For backends using cursors or server-side iterators, the iterator may hold a connection or snapshot resources until closed.
 
-Hãy sử dụng try-with-resources:
+Use try-with-resources:
 
 ```java
 import java.util.Map;
@@ -207,15 +207,15 @@ try (CloseableIterator<Map.Entry<Object, Object>> entries =
 }
 ```
 
-Khi `process(...)` ném exception, khối try-with-resources vẫn đóng iterator. Tránh lấy iterator rồi chỉ đóng khi vòng lặp kết thúc bình thường; đường lỗi hoặc `break` có thể làm rò rỉ cursor.
+Even when `process(...)` throws an exception, try-with-resources still closes the iterator. Avoid obtaining an iterator and closing it only when the loop finishes normally; error paths or `break` statements can leak cursors.
 
-Nếu custom adapter tạo iterator từ một cursor native, wrapper `CloseableIterator` phải chuyển lời gọi `close()` tới cursor đúng một lần. Cần xác định iterator còn dùng được sau khi adapter bắt đầu shutdown hay không và từ chối thao tác mới sau khi adapter đóng.
+If a custom adapter creates an iterator from a native cursor, the `CloseableIterator` wrapper must forward `close()` to the cursor at most once. Define whether the iterator remains usable after the adapter begins shutting down, and reject new operations once the adapter is closed.
 
-## 9. Đăng ký adapter trong Spring
+## 9. Registering the Adapter in Spring
 
-Khi adapter là bean Spring, container quản lý vòng đời bean và gọi callback hủy tương ứng với các bean triển khai `DisposableBean`.
+When the adapter is a Spring bean, the container manages its bean lifecycle and invokes destruction callbacks on beans implementing `DisposableBean`.
 
-Ví dụ khi adapter sở hữu client riêng:
+Example when the adapter owns its own client:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -233,41 +233,41 @@ class CustomKeyValueConfiguration {
 }
 ```
 
-Spring nhận diện `KeyValueAdapter` là `DisposableBean` và gọi `destroy()` khi bean factory đóng. Nếu khai báo thêm `KeyValueTemplate` hoặc `KeyValueOperations` bean, hãy kiểm tra toàn bộ graph lifecycle để tránh đóng cùng một client nhiều lần hoặc xóa dữ liệu ngoài ý muốn.
+Spring recognizes `KeyValueAdapter` as a `DisposableBean` and calls `destroy()` when the bean factory closes. If declaring additional `KeyValueTemplate` or `KeyValueOperations` beans, inspect the entire lifecycle graph to avoid closing the same client multiple times or unintentionally deleting data.
 
-Không gọi `adapter.destroy()` thủ công trong service khi adapter là singleton do Spring quản lý. Service chỉ sử dụng `KeyValueOperations`; lifecycle owner chịu trách nhiệm cleanup.
+Do not call `adapter.destroy()` manually in a service when the adapter is a Spring-managed singleton. Services should only use `KeyValueOperations`; the lifecycle owner is responsible for cleanup.
 
-## 10. Công bố giới hạn đồng thời của adapter
+## 10. Documenting the Adapter's Concurrency Limits
 
-`KeyValueAdapter` không định nghĩa một concurrency guarantee chung cho mọi implementation. Custom adapter cần công bố các bảo đảm mà backend/client thực tế cung cấp.
+`KeyValueAdapter` does not define a universal concurrency guarantee across all implementations. A custom adapter must document the guarantees that the actual backend and client provide.
 
-Tối thiểu, tài liệu adapter nên trả lời:
+At a minimum, adapter documentation should answer:
 
-| Khía cạnh | Câu hỏi cần công bố |
+| Aspect | Question to document |
 | --- | --- |
-| Thread safety | Một instance adapter có thể được nhiều thread gọi đồng thời không? |
-| Atomicity theo key | `put`, `delete` hoặc compare-and-set có nguyên tử trên cùng một key không? |
-| Nhiều key | Một thao tác trên nhiều key có được thực hiện như một transaction không? |
-| Read-after-write | Thread/client khác có nhìn thấy ngay dữ liệu vừa ghi không? |
-| Isolation | Đọc đồng thời với ghi có thể thấy snapshot, dữ liệu cũ hay trạng thái trung gian? |
-| Bulk operation | Batch có all-or-nothing hay có thể thành công một phần? |
-| Iterator | `entries` là snapshot hay cursor live; khi có ghi/xóa đồng thời thì hành vi ra sao? |
-| Nhiều instance | Bảo đảm có hiệu lực giữa các thread trong một JVM hay cả nhiều process/replica? |
-| Ordering | Có bảo đảm thứ tự xử lý hoặc thứ tự duyệt không? |
+| Thread safety | Can one adapter instance be invoked concurrently by multiple threads? |
+| Per-key atomicity | Are `put`, `delete`, or compare-and-set atomic on the same key? |
+| Multi-key | Does an operation across multiple keys execute as a transaction? |
+| Read-after-write | Do other threads/clients immediately see newly written data? |
+| Isolation | Can concurrent reads during writes see snapshots, stale data, or intermediate states? |
+| Bulk operations | Are batches all-or-nothing or can they partially succeed? |
+| Iterator | Is `entries` a snapshot or live cursor; what happens under concurrent writes/deletes? |
+| Multi-instance | Do guarantees hold across threads in one JVM or across multiple processes/replicas? |
+| Ordering | Is processing order or iteration order guaranteed? |
 
-Không nên dùng từ “thread-safe” mà không mô tả phạm vi. Một adapter có thể an toàn khi nhiều thread gọi các thao tác đơn lẻ, nhưng không bảo đảm một chuỗi `get` rồi `put` là nguyên tử.
+Avoid using the term "thread-safe" without qualifying its scope. An adapter may be safe when multiple threads invoke single operations, yet fail to guarantee that a `get` followed by `put` sequence is atomic.
 
-## 11. Thread safety của client không đồng nghĩa transaction
+## 11. Client Thread Safety Does Not Mean Transactions
 
-Nếu backend client hỗ trợ nhiều thread, adapter có thể cho phép các lời gọi đồng thời. Tuy nhiên, điều đó không tự bảo đảm:
+If a backend client supports multiple threads, the adapter may allow concurrent calls. However, that alone does not guarantee:
 
-- Hai lệnh trên hai key được commit cùng nhau.
-- Chuỗi đọc, kiểm tra điều kiện rồi ghi không bị thread khác chen vào.
-- Batch không có trạng thái một phần khi một lệnh giữa batch thất bại.
-- Các lần đọc từ nhiều replica luôn trả cùng một giá trị mới nhất.
-- Iterator đang duyệt không bị ảnh hưởng khi dữ liệu bị thay đổi.
+- Two commands on two keys commit together.
+- A read, condition check, and write sequence cannot be interleaved by another thread.
+- A batch leaves no partial state when one command mid-batch fails.
+- Reads from multiple replicas always return the same latest value.
+- An active iterator is unaffected when underlying data changes.
 
-Ví dụ một service thực hiện read-modify-write:
+Example of a service performing read-modify-write:
 
 ```java
 Counter counter = operations.findById("orders", Counter.class)
@@ -277,26 +277,26 @@ counter.setValue(counter.getValue() + 1);
 operations.update(counter);
 ```
 
-Hai thread có thể cùng đọc giá trị 10, cùng tính 11 rồi cùng ghi 11. Kết quả cuối là 11 thay vì 12. Mỗi lệnh adapter riêng lẻ có thể thread-safe nhưng quy trình vẫn mất cập nhật.
+Two threads may both read value 10, both compute 11, and both write 11. The final result is 11 instead of 12. Each individual adapter command may be thread-safe, yet the workflow still loses updates.
 
-Nếu cần tăng counter nguyên tử, hãy dùng lệnh native như `INCR`, compare-and-set, atomic update hoặc transaction mà backend hỗ trợ. Nếu adapter không có primitive đó, phải công bố giới hạn và xử lý đồng bộ ở tầng có phạm vi phù hợp.
+If atomic counter increments are required, use native commands such as `INCR`, compare-and-set, atomic updates, or backend-supported transactions. If the adapter lacks such a primitive, document the limitation and coordinate concurrency at an appropriately scoped layer.
 
-## 12. Phạm vi của khóa và đồng bộ hóa
+## 12. Scope of Locks and Synchronization
 
-Khóa `synchronized` hoặc `ReentrantLock` bên trong adapter chỉ phối hợp các thread dùng chung cùng instance/lock trong một JVM. Nó không khóa được:
+`synchronized` blocks or `ReentrantLock` inside an adapter only coordinate threads sharing the same instance/lock inside a single JVM. They cannot lock across:
 
-- Một instance adapter khác trong cùng process nếu dùng lock khác.
-- Một process khác trên máy khác.
-- Một replica khác của ứng dụng.
-- Một client ghi trực tiếp vào backend ngoài Spring.
+- Another adapter instance in the same process if using a separate lock.
+- Another process on a different machine.
+- Another application replica.
+- A client writing directly to the backend outside Spring.
 
-Nếu backend được dùng bởi nhiều instance, cần cơ chế atomic, transaction, optimistic locking hoặc distributed lock do backend hỗ trợ. Không công bố một `synchronized` cục bộ như bảo đảm đồng bộ phân tán.
+If the backend is accessed by multiple instances, use backend-supported atomic mechanisms, transactions, optimistic locking, or distributed locks. Do not advertise a local `synchronized` lock as a distributed synchronization guarantee.
 
-Với pool connection, không dùng chung một connection không thread-safe cho mọi request. Lấy connection theo thao tác từ pool hoặc tuân thủ mô hình chia sẻ được tài liệu client quy định. Nếu client có trạng thái mutable theo request, tạo context riêng cho từng thao tác.
+For connection pools, do not share a non-thread-safe connection across all requests. Borrow connections per operation from the pool or follow the sharing model specified in the client documentation. If the client maintains mutable per-request state, create a dedicated context for each operation.
 
-## 13. Mẫu công bố concurrency contract
+## 13. Concurrency Contract Documentation Template
 
-Có thể đặt mô tả trực tiếp trên class adapter hoặc trong tài liệu module:
+You can place the description directly on the adapter class or in module documentation:
 
 ```java
 /**
@@ -313,20 +313,20 @@ public final class RemoteKeyValueAdapter extends AbstractKeyValueAdapter {
 }
 ```
 
-Các câu trong ví dụ là mẫu để điền theo backend thật, không phải bảo đảm mặc định của Spring Data KeyValue. Nếu backend không cung cấp atomic put hoặc weakly consistent iterator, phải sửa nội dung cho đúng.
+The statements in this example are a template to fill in according to the real backend, not default guarantees of Spring Data KeyValue. If the backend does not provide atomic put or weakly consistent iterators, update the contract text accordingly.
 
-## 14. Kiểm thử exception translation và cleanup
+## 14. Testing Exception Translation and Cleanup
 
-Test cho exception translator nên xác nhận:
+Tests for the exception translator should confirm:
 
-- Lỗi duplicate được chuyển thành `DuplicateKeyException`.
-- Timeout được chuyển thành loại timeout phù hợp.
-- Lỗi kết nối được chuyển thành lỗi resource.
-- Cause gốc được giữ lại.
-- Exception không được nhận diện trả về `null` để giữ nguyên đường xử lý gốc.
-- Lỗi validation hoặc lỗi lập trình không bị phân loại sai thành lỗi backend.
+- Duplicate errors translate to `DuplicateKeyException`.
+- Timeouts translate to an appropriate timeout exception.
+- Connection errors translate to a resource failure exception.
+- The original cause is preserved.
+- Unrecognized exceptions return `null` to preserve default handling.
+- Validation or programming errors are not misclassified as backend errors.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -353,59 +353,59 @@ class RemoteStoreExceptionTranslatorTest {
 }
 ```
 
-Test cleanup cần xác nhận `destroy()` đóng client do adapter sở hữu đúng một lần, không đóng client được chia sẻ và không gọi `clear()` ngoài chính sách dữ liệu. Test iterator nên xác nhận cursor được đóng cả khi duyệt hết, `break` hoặc có exception.
+Cleanup tests must verify that `destroy()` closes adapter-owned clients exactly once, does not close shared clients, and does not invoke `clear()` outside data policy. Iterator tests must verify that cursors are closed upon full traversal, `break`, and exceptions.
 
-## 15. Kiểm thử concurrency theo contract đã công bố
+## 15. Testing Concurrency Against the Documented Contract
 
-Không có một test concurrency duy nhất chứng minh adapter an toàn trong mọi trường hợp. Hãy tạo test cho từng bảo đảm:
+No single concurrency test proves an adapter is safe in all cases. Create tests for each guarantee:
 
-1. Nhiều thread ghi các key khác nhau.
-2. Nhiều thread ghi cùng một key.
-3. Hai thread cùng thực hiện read-modify-write.
-4. Đọc trong lúc một thread xóa key.
-5. Duyệt `entries` trong lúc có cập nhật.
-6. Gọi thao tác sau khi adapter đã đóng.
-7. Nhiều instance adapter kết nối cùng backend.
-8. Timeout xảy ra sau khi backend có thể đã hoàn tất lệnh ghi.
+1. Multiple threads writing different keys.
+2. Multiple threads writing the same key.
+3. Two threads performing read-modify-write concurrently.
+4. Reading while another thread deletes a key.
+5. Iterating `entries` while updates are in progress.
+6. Calling operations after the adapter has closed.
+7. Multiple adapter instances connecting to the same backend.
+8. Timeouts occurring after the backend may have completed the write.
 
-Dùng latch/barrier để kiểm soát điểm bắt đầu đồng thời và kiểm tra invariant cuối cùng. Nếu contract nói một thao tác atomic, test cần xác nhận không mất cập nhật. Nếu contract không hứa atomicity, test nên ghi nhận giới hạn và bảo đảm ứng dụng không dựa vào kết quả mạnh hơn.
+Use latches/barriers to coordinate concurrent starting points and check final invariants. If the contract claims an operation is atomic, the test must verify no updates are lost. If the contract does not promise atomicity, tests should document that boundary and ensure the application does not rely on stronger guarantees.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Service phụ thuộc exception native | Adapter để lỗi client lan thẳng lên tầng nghiệp vụ | Dùng `PersistenceExceptionTranslator` và exception Spring phù hợp |
-| Mọi lỗi đều thành lỗi kết nối | Translator ánh xạ quá rộng | Phân loại duplicate, timeout, unavailable, conflict và validation riêng |
-| Retry tạo bản ghi hoặc cộng counter hai lần | Timeout không cho biết lệnh trước đã hoàn tất hay chưa | Dùng idempotency key hoặc atomic operation và retry có chọn lọc |
-| Cursor/connection tăng dần | Không đóng `CloseableIterator` hoặc connection mượn từ pool | Dùng try-with-resources và finally |
-| Client không đóng khi context dừng | Adapter không triển khai cleanup hoặc không được Spring quản lý | Triển khai `destroy()` và đăng ký adapter như bean |
-| Đóng ứng dụng làm mất dữ liệu | Cleanup bị nhầm với `clear()` hoặc template lifecycle có tác động xóa | Kiểm tra `destroy()` của đúng phiên bản và test context shutdown |
-| Đóng client dùng chung quá sớm | Adapter đóng resource không thuộc quyền sở hữu của nó | Xác định một lifecycle owner duy nhất |
-| Mất cập nhật khi nhiều request ghi cùng key | Read-modify-write không nguyên tử | Dùng atomic primitive, version/transaction hoặc lock đúng phạm vi |
-| Chỉ an toàn một JVM nhưng lỗi khi chạy nhiều replica | Dựa vào `synchronized` cục bộ | Dùng cơ chế phối hợp từ backend |
-| Iterator trả kết quả bất thường khi có ghi đồng thời | Chưa công bố snapshot/live/weakly consistent semantics | Định nghĩa và kiểm thử hành vi iterator |
+| Service depends on native exceptions | Adapter lets client exceptions leak directly to business code | Use `PersistenceExceptionTranslator` and appropriate Spring exceptions |
+| Every error turns into a connection failure | Translator maps too broadly | Classify duplicate, timeout, unavailable, conflict, and validation errors separately |
+| Retries insert duplicate records or double-increment counters | Timeout does not indicate whether the prior command finished | Use idempotency keys or atomic operations and selective retries |
+| Open cursors/connections grow over time | Failing to close `CloseableIterator` or pooled connections | Use try-with-resources and finally blocks |
+| Client stays open when context stops | Adapter lacks cleanup or is not Spring-managed | Implement `destroy()` and register the adapter as a bean |
+| Application shutdown loses data | Cleanup confused with `clear()`, or template lifecycle deletes data | Check `destroy()` for your version and test context shutdown |
+| Shared client closed prematurely | Adapter closes a resource it does not own | Establish a single lifecycle owner |
+| Lost updates when multiple requests update the same key | Non-atomic read-modify-write | Use atomic primitives, versioning/transactions, or appropriately scoped locks |
+| Safe in one JVM but fails across multiple replicas | Relying on local `synchronized` locks | Use backend coordination mechanisms |
+| Iterator yields unexpected results during concurrent writes | Snapshot/live/weakly consistent semantics left undocumented | Define and test iterator behavior |
 
-## 17. Checklist trước khi đưa custom adapter vào sử dụng
+## 17. Pre-Release Checklist for Custom Adapters
 
-- [ ] Các thao tác `KeyValueAdapter` được ánh xạ đúng với semantics backend.
-- [ ] Exception native được giữ cause và chuyển đổi đúng loại.
-- [ ] Translator không biến lỗi lập trình thành lỗi truy cập dữ liệu.
-- [ ] Retry chỉ áp dụng cho lỗi phù hợp và thao tác có semantics rõ ràng.
-- [ ] `entries()` trả `CloseableIterator` và caller có thể đóng đúng cách.
-- [ ] `destroy()` giải phóng đúng tài nguyên adapter sở hữu.
-- [ ] `clear()`, `deleteAllOf()` và `destroy()` có mục đích tách biệt.
-- [ ] Lifecycle của `KeyValueTemplate` và adapter đã được kiểm tra theo phiên bản.
-- [ ] Client/pool dùng chung có một lifecycle owner.
-- [ ] Thread safety, atomicity, consistency, iterator và multi-instance scope được công bố.
-- [ ] Có test exception translation, cleanup, concurrency và shutdown.
+- [ ] `KeyValueAdapter` operations map accurately to backend semantics.
+- [ ] Native exceptions preserve causes and translate to accurate types.
+- [ ] Translator does not turn programming bugs into data access errors.
+- [ ] Retries apply only to suitable errors and operations with clear semantics.
+- [ ] `entries()` returns a `CloseableIterator` that callers can close properly.
+- [ ] `destroy()` releases only resources owned by the adapter.
+- [ ] `clear()`, `deleteAllOf()`, and `destroy()` have separate purposes.
+- [ ] Lifecycles of `KeyValueTemplate` and the adapter have been checked per version.
+- [ ] Shared clients/pools have a single lifecycle owner.
+- [ ] Thread safety, atomicity, consistency, iterator, and multi-instance scopes are documented.
+- [ ] Tests cover exception translation, cleanup, concurrency, and shutdown.
 
-## Kết luận
+## Conclusion
 
-Custom adapter cần xử lý lỗi, tài nguyên và truy cập đồng thời như một phần của hợp đồng tích hợp. `KeyValueTemplate.setExceptionTranslator(...)` cho phép chuyển runtime exception qua `PersistenceExceptionTranslator`; `KeyValuePersistenceExceptionTranslator` là triển khai cơ bản của Spring Data KeyValue. Adapter nên giữ cause, phân loại lỗi chính xác và không retry mù các thao tác có thể đã hoàn tất.
+A custom adapter must handle errors, resources, and concurrency as part of its integration contract. `KeyValueTemplate.setExceptionTranslator(...)` enables translating runtime exceptions via `PersistenceExceptionTranslator`; `KeyValuePersistenceExceptionTranslator` is Spring Data KeyValue's basic implementation. The adapter should preserve causes, classify errors accurately, and avoid blindly retrying operations that may have already completed.
 
-`KeyValueAdapter` kế thừa `DisposableBean` và cung cấp `CloseableIterator` cho thao tác duyệt entry. Hãy đóng cursor, giải phóng đúng tài nguyên thuộc quyền sở hữu và phân biệt `destroy()` với các lệnh xóa dữ liệu như `clear()` hoặc `deleteAllOf()`. Cuối cùng, công bố rõ thread safety, atomicity, consistency, bulk semantics và phạm vi phối hợp nhiều instance. Spring Data KeyValue cung cấp abstraction truy cập; concurrency contract vẫn phải đến từ adapter và backend cụ thể.
+`KeyValueAdapter` extends `DisposableBean` and returns `CloseableIterator` for entry traversal. Close cursors, release only owned resources, and distinguish `destroy()` from data-deletion operations like `clear()` or `deleteAllOf()`. Finally, clearly document thread safety, atomicity, consistency, bulk semantics, and multi-instance coordination scope. Spring Data KeyValue provides the access abstraction; the concurrency contract must still come from the concrete adapter and backend.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [AbstractKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/AbstractKeyValueAdapter.html)

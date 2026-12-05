@@ -1,14 +1,14 @@
-# Ngữ cảnh trống khác với AnonymousAuthenticationToken
+# Empty Context vs. AnonymousAuthenticationToken
 
-Khi gọi `SecurityContextHolder.getContext().getAuthentication()` và nhận `null`, điều đó có nghĩa là chưa có `Authentication` trong context hiện tại. Nhưng trong một HTTP request được Spring Security bảo vệ, người dùng chưa đăng nhập có thể được biểu diễn bằng một đối tượng `AnonymousAuthenticationToken`. Hai trạng thái này có liên quan nhưng **không đồng nghĩa**.
+Calling `SecurityContextHolder.getContext().getAuthentication()` and getting `null` means there is no `Authentication` in the current context yet. However, in an HTTP request protected by Spring Security, an unauthenticated user may be represented by an `AnonymousAuthenticationToken` object. These two states are related, yet **they are not synonymous**.
 
-Phân biệt được chúng giúp viết đúng bài kiểm thử xác thực và phân quyền: một test thuần có thể đang chạy trước khi security filter thiết lập danh tính; một request HTTP đã đi qua `AnonymousAuthenticationFilter` lại có thể mang anonymous token. Trong module **SPRING_SECURITY_TESTING**, bài học thuộc chương **Ngữ cảnh và vòng đời**, giải thích trạng thái của `SecurityContext` trên Servlet, cách Spring Security nhận diện người dùng vô danh và cách kiểm chứng bằng `@WithAnonymousUser`, `MockMvc` cùng các assertion phù hợp.
+Distinguishing them helps you write accurate authentication and authorization tests: a plain test may be running before any security filter establishes an identity; an HTTP request that has passed through `AnonymousAuthenticationFilter` may already carry an anonymous token. In the **SPRING_SECURITY_TESTING** module, this lesson belongs to the **Context and Lifecycle** chapter, explaining `SecurityContext` states on Servlet, how Spring Security recognizes anonymous users, and how to verify them with `@WithAnonymousUser`, `MockMvc`, and appropriate assertions.
 
-## 1. Hai trạng thái cần phân biệt
+## 1. Two States to Distinguish
 
-### Context trống
+### Empty Context
 
-Một `SecurityContext` trống vẫn là một đối tượng context hợp lệ, nhưng chưa có authentication:
+An empty `SecurityContext` is still a valid context object, simply without an authentication yet:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -17,34 +17,34 @@ assertThat(context).isNotNull();
 assertThat(context.getAuthentication()).isNull();
 ~~~
 
-Trên chiến lược mặc định `MODE_THREADLOCAL`, gọi `SecurityContextHolder.getContext()` khi luồng hiện tại chưa có context sẽ lấy/tạo một context rỗng để sử dụng. Vì vậy, lời gọi `getContext()` thông thường không trả về `null`; thứ thường bằng `null` là `getAuthentication()`.
+Under the default `MODE_THREADLOCAL` strategy, calling `SecurityContextHolder.getContext()` when the current thread has no context yet creates and stores an empty context for use. Thus, `getContext()` normally does not return `null`; what is `null` is `getAuthentication()`.
 
-Các tình huống có thể quan sát context trống:
+Situations where you may observe an empty context:
 
-- Bài test thuần vừa bắt đầu và chưa thiết lập danh tính.
-- Test đã gọi `SecurityContextHolder.clearContext()` để dọn trạng thái.
-- Mã test vừa cài một `SecurityContext` mới bằng `createEmptyContext()` nhưng chưa gán authentication.
-- Code đang chạy trước khi chuỗi filter bảo mật thiết lập authentication cho request.
-- Ứng dụng tắt hỗ trợ anonymous và request chưa được xác thực, nên filter không tạo anonymous token.
+- A plain unit test has just started and has not set any identity yet.
+- A test called `SecurityContextHolder.clearContext()` to clean up state.
+- Test code just installed a fresh `SecurityContext` via `createEmptyContext()` without setting an authentication yet.
+- Code is executing before the security filter chain sets an authentication for the request.
+- The application disabled anonymous support and the request is unauthenticated, so the filter does not create an anonymous token.
 
-Context trống nói rằng **holder hiện tại chưa chứa authentication**. Nó chưa cho biết request đã được xử lý qua security filter hay chưa, cũng không tự xác định endpoint nên trả `401` hay `403`.
+An empty context tells you that **the current holder contains no authentication yet**. It does not tell you whether the request has passed through security filters, nor does it by itself determine whether an endpoint should return `401` or `403`.
 
 ### AnonymousAuthenticationToken
 
-`AnonymousAuthenticationToken` là một triển khai của `Authentication` được Spring Security dùng để biểu diễn người dùng vô danh. Trong cấu hình mặc định, `AnonymousAuthenticationFilter` tạo token này khi request chưa có authentication và hỗ trợ anonymous đang bật.
+`AnonymousAuthenticationToken` is an `Authentication` implementation used by Spring Security to represent an anonymous user. In the default configuration, `AnonymousAuthenticationFilter` creates this token when a request has no authentication and anonymous support is enabled.
 
-Một token mặc định thường có:
+A default token typically contains:
 
-| Thành phần | Giá trị thường gặp |
+| Component | Typical value |
 | --- | --- |
-| Loại đối tượng | `AnonymousAuthenticationToken` |
+| Object type | `AnonymousAuthenticationToken` |
 | Principal | `anonymousUser` |
 | Authority | `ROLE_ANONYMOUS` |
 | `getName()` | `anonymousUser` |
 | `isAuthenticated()` | `true` |
-| Ý nghĩa bảo mật | Request được nhận diện là anonymous, không phải người dùng đã đăng nhập |
+| Security meaning | Request is identified as anonymous, not a logged-in user |
 
-Ví dụ kiểm tra:
+Verification example:
 
 ~~~java
 Authentication authentication =
@@ -56,68 +56,68 @@ assertThat(authentication.getName()).isEqualTo("anonymousUser");
 assertThat(authentication.isAuthenticated()).isTrue();
 ~~~
 
-Điểm dễ nhầm nhất là `isAuthenticated()` trả `true` cho anonymous token. Đây là trạng thái của đối tượng authentication trong cơ chế Spring Security; nó **không có nghĩa người dùng đã đăng nhập đầy đủ** hoặc có quyền truy cập tài nguyên yêu cầu người dùng đã xác thực.
+The most common point of confusion is that `isAuthenticated()` returns `true` for an anonymous token. That reflects the authentication object's state within Spring Security's mechanism; it **does not mean the user is fully logged in** or authorized to access resources requiring an authenticated user.
 
-## 2. AnonymousAuthenticationFilter tạo token khi nào?
+## 2. When Does AnonymousAuthenticationFilter Create the Token?
 
-Trong chuỗi filter Servlet, `AnonymousAuthenticationFilter` chạy sau các cơ chế xác thực thông thường. Nếu `SecurityContext` chưa có `Authentication`, filter tạo `AnonymousAuthenticationToken` và đặt nó vào context hiện tại. Nếu authentication đã tồn tại, filter không thay nó bằng anonymous token.
+In the Servlet filter chain, `AnonymousAuthenticationFilter` runs after standard authentication mechanisms. If `SecurityContext` does not yet hold an `Authentication`, the filter creates an `AnonymousAuthenticationToken` and places it into the current context. If an authentication already exists, the filter does not replace it with an anonymous token.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
 HTTP request
     │
     ▼
 SecurityContextHolderFilter
-    │ tải SecurityContext cho request
+    │ loads SecurityContext for the request
     ▼
-Các authentication filter
-    │ có thể đặt Authentication của người dùng đã xác thực
+Authentication filters
+    │ may set Authentication for an authenticated user
     ▼
 AnonymousAuthenticationFilter
     │
-    ├─ Authentication đã có ──► giữ nguyên context
+    ├─ Authentication already present ──► keeps existing context
     │
-    └─ Authentication chưa có ─► tạo AnonymousAuthenticationToken
-                                  principal = anonymousUser
-                                  authority = ROLE_ANONYMOUS
-    │
-    ▼
-Authorization filter / các thành phần xử lý tiếp theo
+    └─ No Authentication yet ────────────► creates AnonymousAuthenticationToken
+                                           principal = anonymousUser
+                                           authority = ROLE_ANONYMOUS
     │
     ▼
-Controller hoặc phản hồi từ security exception handling
+Authorization filter / downstream components
+    │
+    ▼
+Controller or response from security exception handling
 ~~~
 
-Sơ đồ mô tả luồng điển hình của cấu hình Servlet. Vị trí và các filter thực tế phụ thuộc cấu hình, cơ chế xác thực và phiên bản Spring Security. Nếu ứng dụng tắt anonymous support hoặc thay đổi filter chain, request chưa xác thực có thể không nhận anonymous token.
+This diagram illustrates the typical Servlet configuration flow. The exact filter positions and filters present depend on configuration, authentication mechanisms, and Spring Security version. If the application disables anonymous support or alters the filter chain, unauthenticated requests may not receive an anonymous token.
 
-Anonymous authentication chủ yếu giúp các thành phần bảo mật làm việc với một trạng thái vô danh tường minh. Nó không tạo tài khoản, không lưu một phiên đăng nhập và không xác minh thông tin đăng nhập.
+Anonymous authentication mainly gives security components an explicit representation for the anonymous state. It does not create an account, persist a login session, or verify credentials.
 
-## 3. Tại sao Spring Security cần anonymous token?
+## 3. Why Does Spring Security Need an Anonymous Token?
 
-Nếu không có anonymous support, code nghiệp vụ thường phải xử lý hai dạng: có authentication và không có authentication. Anonymous token giúp một request vô danh có một đối tượng `Authentication` nhất quán để các thành phần phân quyền và exception handling đánh giá.
+Without anonymous support, application and security code would constantly have to branch between "authentication present" and "no authentication". An anonymous token gives an unauthenticated request a uniform `Authentication` object that authorization and exception-handling components can evaluate consistently.
 
-Ví dụ:
+For example:
 
-- `permitAll()` có thể cho phép request dù không có người dùng đăng nhập.
-- `authenticated()` yêu cầu một người dùng được xác thực đầy đủ; anonymous token không đáp ứng điều kiện này.
-- `hasRole("READER")` không cho anonymous token quyền `ROLE_READER` mặc định.
-- `hasAuthority("ROLE_ANONYMOUS")` có thể nhận diện quyền anonymous nếu ứng dụng giữ authority mặc định; tuy nhiên, không nên dùng quyền này như cơ chế thay thế cho chính sách xác thực.
+- `permitAll()` can allow the request even with no logged-in user.
+- `authenticated()` requires a fully authenticated user; an anonymous token does not satisfy this requirement.
+- `hasRole("READER")` does not grant `ROLE_READER` to an anonymous token by default.
+- `hasAuthority("ROLE_ANONYMOUS")` can match the anonymous authority if the application keeps the default authority; however, you should not use this authority as a substitute for proper authentication policies.
 
-Spring Security dùng `AuthenticationTrustResolver` để phân biệt anonymous và các mức độ tin cậy khác. Điều này quan trọng vì `AnonymousAuthenticationToken.isAuthenticated()` là `true` nhưng chính sách `authenticated()` vẫn phải từ chối người dùng vô danh.
+Spring Security uses `AuthenticationTrustResolver` to distinguish anonymous users from other trust levels. This is crucial because `AnonymousAuthenticationToken.isAuthenticated()` is `true`, yet `authenticated()` rules must still reject anonymous users.
 
-## 4. Dùng AuthenticationTrustResolver thay vì chỉ kiểm tra isAuthenticated()
+## 4. Use AuthenticationTrustResolver Instead of Checking Only isAuthenticated()
 
-Nếu chỉ viết:
+If you only write:
 
 ~~~java
 boolean authenticated = authentication != null
         && authentication.isAuthenticated();
 ~~~
 
-thì anonymous token cũng làm biến `authenticated` thành `true`. Đây là một lỗi logic thường gặp khi tự viết điều kiện bảo mật hoặc assertion test.
+then an anonymous token also causes `authenticated` to evaluate to `true`. This is a frequent logic bug when writing custom security checks or test assertions.
 
-Dùng `AuthenticationTrustResolver` để nhận diện anonymous:
+Use `AuthenticationTrustResolver` to detect anonymous tokens:
 
 ~~~java
 import org.springframework.security.authentication.AuthenticationTrustResolver;
@@ -130,7 +130,7 @@ AuthenticationTrustResolver trustResolver =
 boolean anonymous = trustResolver.isAnonymous(authentication);
 ~~~
 
-Ví dụ kiểm tra đầy đủ:
+Complete inspection example:
 
 ~~~java
 Authentication authentication =
@@ -140,50 +140,50 @@ AuthenticationTrustResolver trustResolver =
         new AuthenticationTrustResolverImpl();
 
 if (authentication == null) {
-    // Chưa có Authentication trong context hiện tại.
+    // No Authentication is in the current context yet.
 } else if (trustResolver.isAnonymous(authentication)) {
-    // Đã có anonymous Authentication, không phải người dùng đăng nhập.
+    // Anonymous Authentication is present, not a logged-in user.
 } else if (authentication.isAuthenticated()) {
-    // Authentication đã được xác thực theo trạng thái của nó.
+    // Authentication is authenticated according to its state.
 }
 ~~~
 
-Trong ứng dụng thực tế, ưu tiên dùng authorization DSL và method security thay vì tự triển khai lại quy tắc xác thực bằng các nhánh điều kiện. `AuthenticationTrustResolver` hữu ích khi cần phân tích trạng thái hoặc viết test cho thành phần tích hợp với Spring Security.
+In production applications, prefer using the authorization DSL and method security rather than reimplementing authentication checks with conditional branches. `AuthenticationTrustResolver` is helpful when inspecting state or writing tests for components integrating with Spring Security.
 
-## 5. So sánh vòng đời trong bài test và HTTP request
+## 5. Comparing Lifecycles in Tests vs. HTTP Requests
 
-Một test có thể quan sát hai trạng thái khác nhau tùy vị trí assertion:
+A single test can observe two different states depending on where the assertion sits:
 
 ~~~text
-Luồng JUnit trước request
+JUnit thread before the request
     │
     ▼
 SecurityContextHolder.getContext()
     └─ Authentication = null
-       (context trống, chưa thiết lập danh tính)
+       (empty context, no identity set yet)
     │
     ▼
 MockMvc.perform(GET /public)
     │
     ▼
 Security filter chain
-    ├─ SecurityContextHolderFilter tải context
-    ├─ AnonymousAuthenticationFilter tạo anonymous token
-    ├─ AuthorizationFilter đánh giá quyền
-    └─ Controller có thể nhận AnonymousAuthenticationToken
+    ├─ SecurityContextHolderFilter loads context
+    ├─ AnonymousAuthenticationFilter creates anonymous token
+    ├─ AuthorizationFilter evaluates access
+    └─ Controller can receive AnonymousAuthenticationToken
     │
     ▼
-Kết thúc request
-    └─ context của request được dọn theo vòng đời filter
+End of request
+    └─ request context is cleared according to filter lifecycle
 ~~~
 
-Do đó, cùng một test thread có thể thấy `Authentication == null` trước khi gọi `MockMvc.perform(...)`, nhưng controller nhận `AnonymousAuthenticationToken` khi request đi qua filter chain với anonymous support bật.
+Thus, the same test thread can see `Authentication == null` before calling `MockMvc.perform(...)`, while the controller receives an `AnonymousAuthenticationToken` when the request runs through the filter chain with anonymous support enabled.
 
-Cũng cần phân biệt test holder với request context. `@WithAnonymousUser` có thể đặt anonymous context cho test thông qua Spring TestContext listener; khi `MockMvc` đã tích hợp Spring Security, test context có thể được cấp cho request. Ngược lại, một request không gắn người dùng nhưng đi qua security filter cũng có thể được `AnonymousAuthenticationFilter` tạo anonymous token độc lập.
+You should also distinguish the test holder from the request context. `@WithAnonymousUser` can place an anonymous context on the test via the Spring TestContext listener; when `MockMvc` has Spring Security integrated, that test context can be fed into the request. Conversely, a request with no user attached that runs through the security filters can independently receive an anonymous token from `AnonymousAuthenticationFilter`.
 
-## 6. Kiểm thử context trống bằng code
+## 6. Testing an Empty Context Programmatically
 
-Khi mục tiêu là xác minh trạng thái ban đầu hoặc việc dọn context, có thể tạo một context trống một cách tường minh:
+When the goal is to verify initial state or context cleanup, you can create an empty context explicitly:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -217,13 +217,13 @@ class EmptySecurityContextTest {
 }
 ~~~
 
-Trong ví dụ này, `createEmptyContext()` chỉ tạo context mới; nó chưa tự đặt context vào holder. Lời gọi `setContext(context)` mới cài context vào luồng hiện tại. Sau đó `clearContext()` dọn holder trong `@AfterEach` để test khác không nhận trạng thái tồn dư.
+In this example, `createEmptyContext()` only creates a new context; it does not attach it to the holder automatically. The `setContext(context)` call installs it on the current thread. Afterward, `clearContext()` cleans up the holder in `@AfterEach` so other tests do not inherit leftover state.
 
-Không nên assert rằng `SecurityContextHolder.getContext()` bằng `null` sau `clearContext()`. Với chiến lược mặc định, lần gọi `getContext()` tiếp theo có thể tạo một context trống mới. Hãy kiểm tra `getAuthentication()` hoặc kiểm tra trạng thái trước khi gọi `getContext()` lần nữa nếu mục tiêu là xác minh việc dọn.
+Do not assert that `SecurityContextHolder.getContext()` returns `null` after `clearContext()`. Under the default strategy, the next call to `getContext()` creates a new empty context. Check `getAuthentication()`, or inspect state before calling `getContext()` again if your goal is verifying cleanup.
 
-## 7. Kiểm thử anonymous token bằng @WithAnonymousUser
+## 7. Testing Anonymous Tokens with @WithAnonymousUser
 
-`@WithAnonymousUser` thuộc `spring-security-test` và được xử lý bởi `WithSecurityContextTestExecutionListener`. Nó tạo một anonymous authentication giả lập cho bài test. Annotation này hữu ích khi muốn kiểm thử service hoặc method security trong vai trò anonymous mà không cần gửi HTTP request.
+`@WithAnonymousUser` belongs to `spring-security-test` and is handled by `WithSecurityContextTestExecutionListener`. It creates a mock anonymous authentication for the test. This annotation is useful when testing services or method security as an anonymous caller without sending an HTTP request.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -256,9 +256,9 @@ class AnonymousUserTest {
 }
 ~~~
 
-Test này kiểm tra đối tượng anonymous do listener tạo, không kiểm tra hành vi của `AnonymousAuthenticationFilter` trong một HTTP request. Nếu mục tiêu là xác minh filter chain, hãy dùng `MockMvc` với security filter được tích hợp.
+This test verifies the anonymous object created by the listener, not the behavior of `AnonymousAuthenticationFilter` during an HTTP request. When the goal is testing the filter chain, use `MockMvc` with security filters integrated.
 
-Có thể đặt `@WithMockUser` ở cấp lớp rồi ghi đè một test bằng `@WithAnonymousUser`:
+You can place `@WithMockUser` at the class level and override one test with `@WithAnonymousUser`:
 
 ~~~java
 @WithMockUser(username = "lan", roles = "READER")
@@ -266,24 +266,24 @@ class MixedIdentityTests {
 
     @Test
     void readerIsDefault() {
-        // Authentication mặc định là "lan".
+        // Default Authentication is "lan".
     }
 
     @Test
     @WithAnonymousUser
     void thisMethodRunsAsAnonymous() {
-        // Phương thức này dùng AnonymousAuthenticationToken.
+        // This method uses AnonymousAuthenticationToken.
     }
 }
 ~~~
 
-Annotation ở cấp phương thức giúp ca kiểm thử anonymous tách biệt khỏi danh tính mặc định của lớp.
+Method-level annotations isolate anonymous test cases from the class-level default identity.
 
-## 8. Kiểm thử request anonymous bằng MockMvc
+## 8. Testing Anonymous Requests with MockMvc
 
-Đối với HTTP Servlet, `AnonymousAuthenticationFilter` cần có trong chuỗi filter của `MockMvc`. Spring Boot thường cấu hình các filter khi dùng `@AutoConfigureMockMvc`; nếu tự dựng MockMvc, hãy áp dụng `springSecurity()`.
+For Servlet HTTP requests, `AnonymousAuthenticationFilter` must be present in `MockMvc`'s filter chain. Spring Boot typically configures the filters when using `@AutoConfigureMockMvc`; if building `MockMvc` manually, apply `springSecurity()`.
 
-Một request postprocessor có sẵn là `anonymous()`:
+A built-in request post-processor is `anonymous()`:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -293,9 +293,9 @@ mockMvc.perform(get("/api/profile").with(anonymous()))
         .andExpect(status().isUnauthorized());
 ~~~
 
-Kết quả `401` phụ thuộc endpoint và entry point, ví dụ cấu hình HTTP Basic. Với form login, phản hồi có thể là redirect `302`. Nếu endpoint `permitAll()`, request anonymous có thể thành công `200`.
+The `401` result depends on the endpoint and entry point, such as an HTTP Basic configuration. With form login, the response may be a `302` redirect. If the endpoint is `permitAll()`, an anonymous request can succeed with `200`.
 
-Ví dụ lớp test sau giả định ứng dụng có endpoint `GET /api/profile` yêu cầu `authenticated()` và cấu hình HTTP Basic:
+The test class below assumes the application has a `GET /api/profile` endpoint requiring `authenticated()` and configures HTTP Basic:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -332,13 +332,13 @@ class AnonymousHttpSecurityTest {
 }
 ~~~
 
-Hai test trên giả định `/api/profile` yêu cầu người dùng đã xác thực, và entry point HTTP Basic trả `401` cho anonymous. Request postprocessor `anonymous()` đặt anonymous authentication cho request; `user("lan")` đặt một người dùng giả lập. Cả hai đều phục vụ kiểm tra authorization ở tầng HTTP khi filter chain được bật.
+Both tests above assume `/api/profile` requires an authenticated user, and the HTTP Basic entry point returns `401` for anonymous requests. The `anonymous()` request post-processor attaches an anonymous authentication to the request; `user("lan")` attaches a mocked user. Both test HTTP-layer authorization when the filter chain is enabled.
 
-Không dùng `standaloneSetup(controller)` thiếu security filter rồi kết luận anonymous filter đã hoạt động. Khi filter không chạy, controller có thể nhận giá trị khác hoặc request không được kiểm tra theo chính sách thật.
+Do not run `standaloneSetup(controller)` without security filters and conclude that the anonymous filter worked. Without filters running, the controller may receive a different value or requests will bypass real policy enforcement.
 
-## 9. Quan sát anonymous token trong controller
+## 9. Observing the Anonymous Token in a Controller
 
-Để thấy sự khác biệt giữa context trước request và context trong request, có thể dùng một endpoint chỉ phục vụ mục đích minh họa. Giả sử endpoint `GET /api/identity` được cấu hình `permitAll()`:
+To see the difference between the pre-request context and the in-request context, you can use an illustrative endpoint. Suppose `GET /api/identity` is configured with `permitAll()`:
 
 ~~~java
 @RestController
@@ -357,9 +357,9 @@ class IdentityController {
 }
 ~~~
 
-Khi gọi endpoint bằng request không có user và anonymous support đang bật, controller có thể nhận `AnonymousAuthenticationToken`, tên `anonymousUser`, và trường `authenticated` là `true`. Đó là lý do trường JSON `authenticated` tự tạo trong ví dụ **không nên dùng làm tiêu chí xác định người dùng đã đăng nhập**.
+When calling the endpoint with no user attached and anonymous support enabled, the controller can receive an `AnonymousAuthenticationToken`, name `anonymousUser`, and field `authenticated` equal to `true`. That is why the example's custom `authenticated` JSON field **should not be used as a criterion for determining whether a user is logged in**.
 
-Nếu muốn trả thông tin anonymous rõ ràng, có thể dùng `AuthenticationTrustResolver`:
+If you want to return explicit anonymous information, you can use `AuthenticationTrustResolver`:
 
 ~~~java
 AuthenticationTrustResolver trustResolver =
@@ -368,37 +368,37 @@ AuthenticationTrustResolver trustResolver =
 boolean anonymous = trustResolver.isAnonymous(authentication);
 ~~~
 
-Trong ứng dụng sản xuất, không nên phơi bày chi tiết lớp authentication hoặc thông tin nội bộ không cần thiết qua endpoint debug. Ví dụ này chỉ giúp hiểu trạng thái trong request; hãy kiểm tra authorization qua kết quả cho phép/từ chối thay vì xây một endpoint chẩn đoán bảo mật.
+In production applications, avoid exposing authentication class names or unnecessary internal details through debug endpoints. This example is purely to illustrate in-request state; test authorization through allow/deny outcomes rather than building security diagnostic endpoints.
 
-## 10. Tác động đến authorization và HTTP status
+## 10. Impact on Authorization and HTTP Status
 
-Sự khác biệt giữa context trống và anonymous token thể hiện rõ trong quá trình authorization và xử lý exception:
+The difference between an empty context and an anonymous token becomes clear during authorization and exception handling:
 
-| Tình huống | Trạng thái bảo mật | Hành vi điển hình |
+| Scenario | Security state | Typical behavior |
 | --- | --- | --- |
-| Chưa có authentication trước filter | `Authentication == null` | Chưa đủ thông tin để kết luận request đã được phân loại anonymous |
-| Request qua anonymous filter | `AnonymousAuthenticationToken` | Được nhận diện là anonymous |
-| Quy tắc `permitAll()` | Không yêu cầu đăng nhập | Cho phép cả anonymous |
-| Quy tắc `authenticated()` | Yêu cầu người dùng được xác thực đầy đủ | Anonymous bị từ chối |
-| Quy tắc `hasRole("READER")` | Cần authority `ROLE_READER` | Anonymous mặc định không có quyền |
-| Người dùng đã xác thực nhưng thiếu role | Authentication không anonymous, thiếu authority | Thường trả `403 Forbidden` |
-| Anonymous bị chặn ở endpoint bảo vệ | Authentication được trust resolver nhận diện anonymous | Exception handling thường gọi authentication entry point: `401` hoặc redirect |
+| Before filters set authentication | `Authentication == null` | Not enough information yet to conclude the request was classified as anonymous |
+| Request passed through anonymous filter | `AnonymousAuthenticationToken` | Classified as anonymous |
+| `permitAll()` rule | Does not require login | Permits anonymous as well |
+| `authenticated()` rule | Requires a fully authenticated user | Anonymous is denied |
+| `hasRole("READER")` rule | Requires `ROLE_READER` authority | Anonymous lacks the authority by default |
+| Authenticated user lacking the role | Non-anonymous Authentication, missing authority | Typically returns `403 Forbidden` |
+| Anonymous blocked on protected endpoint | Authentication classified as anonymous by trust resolver | Exception handling typically invokes authentication entry point: `401` or redirect |
 
-Trong chuỗi filter mặc định, `ExceptionTranslationFilter` sử dụng `AuthenticationTrustResolver` để phân biệt trường hợp anonymous với trường hợp người dùng đã xác thực nhưng bị từ chối. Với anonymous, framework thường bắt đầu quy trình xác thực qua `AuthenticationEntryPoint`. Với người dùng đã xác thực nhưng thiếu quyền, `AccessDeniedHandler` thường xử lý và trả `403`.
+In the default filter chain, `ExceptionTranslationFilter` uses `AuthenticationTrustResolver` to distinguish anonymous requests from authenticated-but-unauthorized requests. For anonymous requests, the framework usually initiates authentication via `AuthenticationEntryPoint`. For authenticated users lacking permissions, `AccessDeniedHandler` typically handles the failure and returns `403`.
 
-Mã HTTP cuối cùng còn phụ thuộc cấu hình entry point, access denied handler, cơ chế đăng nhập và endpoint. Vì vậy, khi viết test, nêu rõ giả định như HTTP Basic, form login hoặc custom entry point để assertion `401`/`302`/`403` có ý nghĩa.
+The final HTTP status code also depends on the entry point, access denied handler, authentication mechanism, and endpoint configuration. Therefore, when writing tests, state assumptions explicitly—such as HTTP Basic, form login, or a custom entry point—so `401`/`302`/`403` assertions remain meaningful.
 
-## 11. Anonymous support có thể bị thay đổi
+## 11. Anonymous Support Can Be Customized or Disabled
 
-Spring Security bật anonymous support trong cấu hình HTTP thông thường. Tuy nhiên, ứng dụng có thể tùy chỉnh hoặc tắt nó:
+Spring Security enables anonymous support in standard HTTP configurations. However, an application can customize or disable it:
 
 ~~~java
 http.anonymous(anonymous -> anonymous.disable());
 ~~~
 
-Khi anonymous support bị tắt, filter không tạo `AnonymousAuthenticationToken`. Request không có thông tin xác thực có thể để `SecurityContextHolder` không có authentication, tùy các filter và cơ chế khác trong ứng dụng.
+When anonymous support is disabled, the filter does not create an `AnonymousAuthenticationToken`. Requests without credentials may leave `SecurityContextHolder` with no authentication, depending on other filters and mechanisms in the application.
 
-Cũng có thể tùy chỉnh principal hoặc authority anonymous:
+You can also customize the anonymous principal or authorities:
 
 ~~~java
 http.anonymous(anonymous -> anonymous
@@ -406,15 +406,15 @@ http.anonymous(anonymous -> anonymous
         .authorities("ROLE_GUEST"));
 ~~~
 
-Khi cấu hình tùy chỉnh, không giả định tên luôn là `anonymousUser` hay authority luôn là `ROLE_ANONYMOUS`. Viết test dựa trên chính sách ứng dụng hoặc giá trị cấu hình thực tế. Nếu authorization rule dùng `hasRole("GUEST")`, anonymous token tùy chỉnh có authority `ROLE_GUEST` có thể được phép bởi rule đó; hãy cân nhắc kỹ vì bạn đang trao quyền cho mọi request vô danh.
+When customized, do not assume the name is always `anonymousUser` or the authority is always `ROLE_ANONYMOUS`. Base your tests on the application's actual policy or configuration values. If an authorization rule uses `hasRole("GUEST")`, a custom anonymous token carrying `ROLE_GUEST` would be permitted by that rule; think carefully before granting privileges to every anonymous request.
 
-Tắt anonymous support không đồng nghĩa endpoint tự động an toàn. Quy tắc authorization vẫn phải được khai báo rõ ràng, và test cần xác minh kết quả request theo cấu hình thật.
+Disabling anonymous support does not make endpoints secure automatically. Authorization rules must still be declared explicitly, and tests must verify request outcomes against the actual configuration.
 
-## 12. Đối chiếu với Reactive và WebTestClient
+## 12. Comparison with Reactive and WebTestClient
 
-Trong WebFlux, không dùng `SecurityContextHolder` dạng ThreadLocal để đọc context của pipeline. Spring Security Reactive truyền context qua Reactor Context và cung cấp `ReactiveSecurityContextHolder`. Filter tương ứng với Servlet `AnonymousAuthenticationFilter` là `AnonymousAuthenticationWebFilter`: khi pipeline request chưa có authentication và anonymous support đang bật, filter cung cấp anonymous authentication cho phần xử lý tiếp theo.
+In WebFlux, you do not use ThreadLocal-based `SecurityContextHolder` to read the pipeline context. Spring Security Reactive propagates the context through Reactor Context and provides `ReactiveSecurityContextHolder`. The counterpart to Servlet's `AnonymousAuthenticationFilter` is `AnonymousAuthenticationWebFilter`: when a request pipeline has no authentication yet and anonymous support is enabled, the filter provides an anonymous authentication to downstream processing.
 
-Có thể đọc authentication trong một reactive pipeline như sau:
+You can read the authentication in a reactive pipeline as follows:
 
 ~~~java
 Mono<Authentication> authentication =
@@ -422,9 +422,9 @@ Mono<Authentication> authentication =
                 .map(SecurityContext::getAuthentication);
 ~~~
 
-Nếu không có security context trong Reactor Context, `ReactiveSecurityContextHolder.getContext()` có thể hoàn tất rỗng (`Mono.empty()`). Nếu request đã đi qua anonymous web filter, pipeline có thể nhận một `SecurityContext` chứa `AnonymousAuthenticationToken`. Vì thế, ở Reactive cũng cần phân biệt **không có context trong Reactor Context** với **có context chứa anonymous authentication**.
+If there is no security context in Reactor Context, `ReactiveSecurityContextHolder.getContext()` may complete empty (`Mono.empty()`). If the request has passed through the anonymous web filter, the pipeline can receive a `SecurityContext` containing an `AnonymousAuthenticationToken`. Thus, in Reactive as well, you must distinguish **no context in Reactor Context** from **a context containing anonymous authentication**.
 
-Với `WebTestClient`, một request không gắn người dùng sẽ được filter chain xử lý theo cấu hình anonymous của ứng dụng. Khi muốn mô phỏng một người dùng đã xác thực, dùng configurer như `mockUser(...)`; không dùng `SecurityContextHolder` của test thread để suy ra danh tính trong pipeline.
+With `WebTestClient`, a request without an attached user is processed by the filter chain according to the application's anonymous configuration. When you want to simulate an authenticated user, use configurers such as `mockUser(...)`; do not rely on `SecurityContextHolder` on the test thread to infer identity inside the pipeline.
 
 ~~~java
 webTestClient.get()
@@ -433,36 +433,36 @@ webTestClient.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đoạn trên giả định endpoint yêu cầu xác thực và entry point cấu hình để trả `401`. Kết quả có thể khác nếu ứng dụng dùng form login, custom entry point hoặc tắt anonymous support. Trong bài test reactive method security, `@WithAnonymousUser` có thể được đưa vào Reactor Context nhờ `ReactorContextTestExecutionListener`; đây là cơ chế test riêng, còn HTTP filter vẫn chịu trách nhiệm cho request WebFlux.
+The snippet above assumes the endpoint requires authentication and the entry point is configured to return `401`. Results may differ if the application uses form login, a custom entry point, or disables anonymous support. In reactive method security tests, `@WithAnonymousUser` can be populated into Reactor Context via `ReactorContextTestExecutionListener`; that is a test-specific mechanism, while HTTP filters still govern WebFlux requests.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách kiểm tra đúng |
+| Misconception | Reality | Proper way to verify |
 | --- | --- | --- |
-| `getAuthentication() == null` nghĩa là request anonymous | Nó chỉ nói context hiện tại chưa có authentication | Quan sát request sau filter hoặc dùng `@WithAnonymousUser`/`anonymous()` |
-| `AnonymousAuthenticationToken.isAuthenticated()` là người dùng đăng nhập | Anonymous token thường trả `true` | Dùng `AuthenticationTrustResolver.isAnonymous(...)` |
-| `SecurityContextHolder.getContext()` trả null sau `clearContext()` | Với strategy mặc định, lần gọi tiếp theo có thể tạo context rỗng mới | Kiểm tra authentication, không assert context null |
-| `@WithAnonymousUser` kiểm thử anonymous filter | Nó đặt context cho test qua listener | Dùng MockMvc request qua filter chain để kiểm tra filter |
-| Request `401` chứng minh `Authentication` là null | Filter có thể đã tạo anonymous token rồi exception handling gọi entry point | Kiểm tra cả context trong request và HTTP response nếu cần |
-| Request `403` luôn nghĩa user đã đăng nhập | CSRF hoặc cấu hình khác cũng có thể gây `403` | Kiểm tra response, CSRF và authorization rule |
-| `ROLE_ANONYMOUS` là quyền người dùng guest thật | Đây là authority mặc định để nhận diện anonymous | Tùy chỉnh và kiểm tra authority theo cấu hình; không cấp quyền nhạy cảm cho anonymous |
+| `getAuthentication() == null` means the request is anonymous | It only means the current context has no authentication yet | Observe the request after filters or use `@WithAnonymousUser`/`anonymous()` |
+| `AnonymousAuthenticationToken.isAuthenticated()` means logged-in user | Anonymous tokens typically return `true` | Use `AuthenticationTrustResolver.isAnonymous(...)` |
+| `SecurityContextHolder.getContext()` returns null after `clearContext()` | Under the default strategy, the next call may create a new empty context | Check `getAuthentication()`, do not assert context is null |
+| `@WithAnonymousUser` tests the anonymous filter | It sets the test context via a listener | Send a `MockMvc` request through the filter chain to test the filter |
+| A `401` response proves `Authentication` was null | A filter may have created an anonymous token and exception handling invoked the entry point | Inspect both in-request context and HTTP response if needed |
+| A `403` response always means the user was logged in | CSRF or other configurations can also produce `403` | Inspect response, CSRF, and authorization rules |
+| `ROLE_ANONYMOUS` is a real guest user role | It is the default authority used to mark anonymous requests | Customize and check authorities per configuration; do not grant sensitive permissions to anonymous |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Tạo một ứng dụng Servlet có endpoint `/api/profile` yêu cầu `authenticated()` và endpoint `/public` dùng `permitAll()`. Bật Spring Security anonymous support mặc định, sau đó thực hiện:
+Create a Servlet application with an `/api/profile` endpoint requiring `authenticated()` and a `/public` endpoint using `permitAll()`. Keep default Spring Security anonymous support enabled, then perform:
 
-1. Viết test thuần tạo `SecurityContext` mới bằng `SecurityContextHolder.createEmptyContext()`, xác minh context khác null nhưng authentication null.
-2. Gọi `SecurityContextHolder.clearContext()` trong cleanup và giải thích vì sao không nên assert `getContext()` bằng null sau khi gọi lại.
-3. Dùng `@WithAnonymousUser` để kiểm tra `AnonymousAuthenticationToken`, principal và authority.
-4. Dùng `MockMvc` với `.with(anonymous())` gọi `/public`, xác minh request được phép.
-5. Gọi `/api/profile` dưới anonymous và user `READER`; kiểm tra phản hồi tương ứng với HTTP Basic.
-6. Dùng `AuthenticationTrustResolverImpl` để chứng minh anonymous token có `isAuthenticated() == true` nhưng vẫn được nhận diện là anonymous.
-7. Tắt anonymous support trong một cấu hình test riêng và quan sát sự khác nhau trong request chưa xác thực.
-8. Thử tùy chỉnh principal/authority anonymous; đánh giá ảnh hưởng tới các rule `hasRole` và `hasAuthority`.
+1. Write a plain test creating a new `SecurityContext` via `SecurityContextHolder.createEmptyContext()`, verifying the context is non-null while authentication is null.
+2. Call `SecurityContextHolder.clearContext()` in cleanup and explain why you should not assert `getContext()` is null on a subsequent call.
+3. Use `@WithAnonymousUser` to inspect `AnonymousAuthenticationToken`, its principal, and its authority.
+4. Use `MockMvc` with `.with(anonymous())` to call `/public`, verifying the request is allowed.
+5. Call `/api/profile` as anonymous and as a `READER` user; verify the responses matching HTTP Basic.
+6. Use `AuthenticationTrustResolverImpl` to demonstrate that an anonymous token has `isAuthenticated() == true` yet is still classified as anonymous.
+7. Disable anonymous support in a separate test configuration and observe the difference on unauthenticated requests.
+8. Try customizing the anonymous principal/authority; evaluate the effect on `hasRole` and `hasAuthority` rules.
 
-Sau bài thực hành, hãy trả lời được: **Context có tồn tại không? Authentication có tồn tại không? Nếu có, trust resolver phân loại nó thế nào?** Ba câu hỏi này giúp tránh nhầm trạng thái context nội bộ với danh tính của HTTP request.
+After completing the exercise, make sure you can answer: **Does a context exist? Does an Authentication exist? If so, how does the trust resolver classify it?** These three questions prevent confusing internal context state with an HTTP request's identity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Anonymous Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/anonymous.html)
 - [Spring Security API — AnonymousAuthenticationToken](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/AnonymousAuthenticationToken.html)

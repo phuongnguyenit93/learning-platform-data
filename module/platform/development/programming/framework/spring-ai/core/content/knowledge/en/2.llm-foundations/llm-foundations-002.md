@@ -1,125 +1,125 @@
-# Token, cách tách token và ảnh hưởng của ngôn ngữ đầu vào
+# Tokens, Tokenization, and the Impact of Input Language
 
-Trong ứng dụng Spring Boot tích hợp mô hình ngôn ngữ lớn (LLM) bằng Spring AI, nội dung gửi đến mô hình không được xử lý trực tiếp như một chuỗi ký tự thông thường. Trước khi mô hình tính toán, tokenizer chuyển văn bản thành một dãy **token ID**. Cách chia này ảnh hưởng đến giới hạn ngữ cảnh, chi phí sử dụng, độ trễ và khả năng đưa đủ lịch sử hội thoại vào một yêu cầu.
+In a Spring Boot application integrating a large language model (LLM) with Spring AI, the content sent to the model is not processed directly as an ordinary character string. Before the model performs computations, a tokenizer converts the text into a sequence of **token IDs**. How this split works affects context limits, usage costs, latency, and how much conversation history can fit into a single request.
 
-Hiểu token giúp ta thiết kế prompt, quản lý lịch sử chat và theo dõi mức sử dụng của `ChatModel` hoặc `ChatClient` chính xác hơn. Đặc biệt, số từ trong tiếng Việt không thể dùng để suy ra chính xác số token; kết quả phụ thuộc tokenizer của từng mô hình.
+Understanding tokens helps us design prompts, manage chat history, and monitor the usage of `ChatModel` or `ChatClient` more accurately. In particular, the word count in Vietnamese cannot be used to accurately infer the token count; the result depends on each model's tokenizer.
 
-## 1. Token là gì?
+## 1. What Is a Token?
 
-Token là đơn vị mà tokenizer dùng để biểu diễn đầu vào cho mô hình. Một token có thể tương ứng với một từ ngắn, một phần của từ, dấu câu, khoảng trắng đi kèm ký tự, hoặc một đoạn byte được mã hóa. Token không nhất thiết trùng với từ trong từ điển hay một ký tự mà con người nhìn thấy.
+A token is the unit a tokenizer uses to represent input for a model. A token can correspond to a short word, part of a word, punctuation, whitespace attached to characters, or an encoded byte sequence. A token does not necessarily match a dictionary word or a single character visible to a human.
 
-Tokenizer thường có một bộ từ vựng (vocabulary). Mỗi mục trong bộ từ vựng được ánh xạ tới một số nguyên gọi là **token ID**. Chẳng hạn, một câu được biến thành dãy ID trước khi các lớp embedding và mạng neural xử lý nó. Khi sinh câu trả lời, mô hình dự đoán các token ID tiếp theo; bộ giải mã chuyển chúng trở lại văn bản.
+A tokenizer typically has a vocabulary. Each entry in the vocabulary is mapped to an integer called a **token ID**. For example, a sentence is turned into a sequence of IDs before embedding layers and neural network layers process it. When generating an answer, the model predicts the next token IDs; the decoder converts them back into text.
 
-Vì vậy, cần phân biệt các khái niệm sau:
+Therefore, it is important to distinguish the following concepts:
 
-| Khái niệm | Ý nghĩa | Vì sao không thể thay thế cho nhau |
+| Concept | Meaning | Why they are not interchangeable |
 |---|---|---|
-| Ký tự | Đơn vị văn bản mà người đọc nhìn thấy, chẳng hạn `a`, `ế` hoặc `?` | Một ký tự có thể chiếm nhiều byte và một token có thể chứa nhiều ký tự |
-| Byte | Đơn vị dữ liệu nhị phân, thường dùng để biểu diễn văn bản theo UTF-8 | Số byte phụ thuộc cách mã hóa; nó không phải số token |
-| Từ | Đơn vị ngôn ngữ được phân tách theo quy ước của ngôn ngữ | Tokenizer có thể chia một từ thành nhiều token hoặc ghép phần từ với khoảng trắng |
-| Token | Đơn vị trong từ vựng của tokenizer | Đây là đơn vị thường được dùng để tính cửa sổ ngữ cảnh và mức sử dụng mô hình |
-| Token ID | Số nguyên đại diện cho một token trong một tokenizer cụ thể | ID chỉ có ý nghĩa trong bộ từ vựng tương ứng, không phải mã dùng chung giữa mọi mô hình |
+| Character | A unit of text seen by the reader, such as `a`, `ế`, or `?` | One character can occupy multiple bytes, and one token can contain multiple characters |
+| Byte | A unit of binary data, often used to represent text in UTF-8 | Byte count depends on encoding; it is not the token count |
+| Word | A linguistic unit separated by language conventions | A tokenizer can split one word into multiple tokens or merge part of a word with whitespace |
+| Token | A unit in the tokenizer's vocabulary | This is the unit commonly used to measure context windows and model usage |
+| Token ID | An integer representing a token in a specific tokenizer | An ID only has meaning within its corresponding vocabulary, not as a universal code across all models |
 
-Một prompt chat còn có thể chứa token biểu diễn vai trò, ranh giới thông điệp, chỉ dẫn định dạng hoặc lời gọi công cụ. Do đó, đếm từ trong phần câu hỏi của người dùng thường bỏ sót một phần đầu vào thực tế mà mô hình nhận được.
+A chat prompt can also contain tokens representing roles, message boundaries, formatting instructions, or tool calls. Consequently, counting words in only the user's question often overlooks part of the actual input received by the model.
 
-## 2. Tokenizer tách văn bản như thế nào?
+## 2. How Does a Tokenizer Split Text?
 
-Quy trình cụ thể khác nhau giữa các tokenizer, nhưng có thể hình dung qua các bước phổ biến sau:
+The exact pipeline varies across tokenizers, but it can be understood through the following common steps:
 
-1. **Chuẩn bị văn bản:** tokenizer xử lý chuỗi đầu vào theo quy tắc của nó. Một số hệ thống chuẩn hóa Unicode hoặc xử lý khoảng trắng; không nên giả định mọi tokenizer dùng cùng một quy tắc.
-2. **Phân đoạn ban đầu:** văn bản có thể được chia theo khoảng trắng, dấu câu, chữ số hoặc các mẫu ký tự.
-3. **Tách thành đơn vị con:** thuật toán tìm các đoạn phù hợp với bộ từ vựng. Các mô hình thường dùng phương pháp subword như Byte Pair Encoding (BPE), WordPiece hoặc Unigram, với cách học và chọn đoạn khác nhau.
-4. **Ánh xạ sang ID:** mỗi đoạn được tìm thấy trong từ vựng trở thành một token ID. Một số tokenizer có cơ chế dự phòng ở mức byte hoặc ký tự để biểu diễn cả chuỗi hiếm.
+1. **Text preparation:** The tokenizer processes the input string according to its rules. Some systems normalize Unicode or handle whitespace in specific ways; you should not assume all tokenizers follow the same rules.
+2. **Initial segmentation:** Text may be split on whitespace, punctuation, digits, or character patterns.
+3. **Subword splitting:** The algorithm finds segments matching the vocabulary. Models commonly use subword methods such as Byte Pair Encoding (BPE), WordPiece, or Unigram, each with different ways of learning and selecting segments.
+4. **Mapping to IDs:** Each segment found in the vocabulary becomes a token ID. Some tokenizers include byte-level or character-level fallbacks to represent rare sequences as well.
 
-### 2.1. Tách từ và tách từ con
+### 2.1. Word Splitting and Subword Splitting
 
-Nếu một từ xuất hiện thường xuyên trong dữ liệu huấn luyện, tokenizer có thể lưu cả từ đó thành một token. Một từ hiếm hoặc một tên riêng có thể bị chia thành nhiều mảnh. Các mảnh này không nhất thiết là âm tiết, hình vị hay phần có ý nghĩa độc lập.
+If a word appears frequently in the training data, the tokenizer may store that whole word as a single token. A rare word or a proper noun may be split into multiple pieces. These pieces are not necessarily syllables, morphemes, or independently meaningful units.
 
-Ví dụ dưới đây chỉ minh họa khả năng phân đoạn, **không phải kết quả tokenizer chính xác của một mô hình cụ thể**:
+The example below only illustrates a possible segmentation, **not the exact tokenizer output of any specific model**:
 
 ```text
-Văn bản:  Spring AI giúp ứng dụng gọi mô hình ngôn ngữ.
+Text:  Spring AI helps applications call language models.
 
-Một cách phân đoạn minh họa:
-[Spring] [ AI] [ giúp] [ ứng] [ dụng] [ gọi] [ mô hình] [ ngôn ngữ] [.]
+An illustrative segmentation:
+[Spring] [ AI] [ helps] [ applications] [ call] [ language] [ models] [.]
 
-Một tokenizer khác có thể chia thành các mảnh nhỏ hơn hoặc ghép các mảnh khác nhau.
+Another tokenizer may split into smaller pieces or group different pieces together.
 ```
 
-Với BPE, thuật toán thường bắt đầu từ các đơn vị nhỏ rồi liên tục gộp những cặp xuất hiện phổ biến trong dữ liệu huấn luyện. WordPiece cũng tạo các đơn vị từ con nhưng dùng tiêu chí chọn đơn vị khác. Unigram học một tập các mảnh ứng viên và chọn cách phân đoạn phù hợp theo mô hình xác suất. Không cần tự triển khai các thuật toán này khi gọi Spring AI; điều quan trọng là hiểu rằng bộ từ vựng và thuật toán là thành phần gắn với tokenizer của mô hình.
+With BPE, the algorithm typically starts from small units and repeatedly merges pairs that occur frequently in the training data. WordPiece also builds subword units but uses a different selection criterion. Unigram learns a set of candidate pieces and chooses an appropriate segmentation under a probabilistic model. You do not need to implement these algorithms yourself when calling Spring AI; what matters is understanding that the vocabulary and algorithm are tied to the model's tokenizer.
 
-### 2.2. Khoảng trắng, dấu câu và ký tự đặc biệt
+### 2.2. Whitespace, Punctuation, and Special Characters
 
-Khoảng trắng có thể được gắn vào token đứng trước hoặc token đứng sau. Vì thế, chuỗi `Spring AI` và `Spring  AI` (hai khoảng trắng) không nhất thiết có cùng cách mã hóa. Dấu câu, xuống dòng, dấu ngoặc, dấu nháy, URL và chuỗi định danh trong mã nguồn cũng có thể tạo ra các ranh giới token riêng.
+Whitespace may be attached to the preceding or following token. Therefore, the strings `Spring AI` and `Spring  AI` (two spaces) do not necessarily encode the same way. Punctuation, newlines, brackets, quotes, URLs, and identifiers in source code can also create distinct token boundaries.
 
-Các nội dung như JSON, tên hàm, đường dẫn, mã nguồn và schema của công cụ thường có nhiều ký hiệu lặp lại. Chúng có thể tiêu thụ lượng token đáng kể dù số từ tự nhiên ít. Khi gửi yêu cầu có structured output hoặc tool calling, cần tính cả phần định dạng và mô tả công cụ mà provider đưa vào yêu cầu.
+Content such as JSON, function names, file paths, source code, and tool schemas often contains many repeated symbols. They can consume a substantial number of tokens even when the natural-language word count is low. When sending requests with structured output or tool calling, you must also account for the formatting and tool descriptions that the provider includes in the request.
 
-## 3. Vì sao ngôn ngữ đầu vào làm thay đổi số token?
+## 3. Why Does Input Language Change the Token Count?
 
-Tokenizer được xây dựng từ dữ liệu và mục tiêu cụ thể. Những chuỗi xuất hiện thường xuyên trong dữ liệu huấn luyện thường có cách biểu diễn gọn hơn. Tên riêng, thuật ngữ chuyên ngành, ngôn ngữ ít xuất hiện trong dữ liệu hoặc cách viết lạ có thể bị chia thành nhiều token hơn.
+Tokenizers are built from specific data and objectives. Sequences that appear frequently in training data generally have more compact representations. Proper nouns, domain terminology, languages underrepresented in the data, or unusual spellings can be split into more tokens.
 
-### 3.1. Đặc điểm của tiếng Việt
+### 3.1. Characteristics of Vietnamese
 
-Tiếng Việt thường viết các âm tiết cách nhau bằng dấu cách, trong khi một từ có thể gồm nhiều âm tiết. Ví dụ, cụm `mô hình ngôn ngữ` có ba nhóm âm tiết nhìn thấy được, nhưng không thể kết luận tokenizer sẽ tạo đúng ba token. Tokenizer có thể giữ nguyên một cụm phổ biến, chia từng âm tiết thành các mảnh, hoặc tách một âm tiết thành nhiều token.
+Vietnamese typically writes syllables separated by spaces, whereas a single word may consist of multiple syllables. For example, the phrase `mô hình ngôn ngữ` has three visually distinct syllable groups, but you cannot conclude that a tokenizer will produce exactly three tokens. A tokenizer might keep a common phrase intact, split each syllable into pieces, or split a single syllable into multiple tokens.
 
-Tiếng Việt cũng sử dụng nhiều dấu thanh và dấu phụ. Các chữ như `a`, `á`, `à`, `ả`, `ã`, `ạ` là những ký tự khác nhau trong văn bản. Cách biểu diễn Unicode có thể dùng một ký tự dựng sẵn hoặc ký tự cơ sở đi kèm dấu kết hợp. Hai chuỗi nhìn giống nhau có thể có dạng Unicode khác nhau; tokenizer và bước chuẩn hóa của nó quyết định chúng được xử lý ra sao.
+Vietnamese also uses many tone marks and diacritics. Letters such as `a`, `á`, `à`, `ả`, `ã`, `ạ` are distinct characters in text. Unicode representations can use a precomposed character or a base character followed by combining diacritical marks. Two visually identical strings can have different Unicode forms; the tokenizer and its normalization step determine how they are handled.
 
-Không có quy tắc chung rằng tiếng Việt luôn tốn nhiều token hơn tiếng Anh, hoặc ngược lại. Kết quả phụ thuộc model và tokenizer đang dùng, nội dung cụ thể, dấu câu, thuật ngữ, tên riêng và cách viết. Một câu dịch sát nghĩa sang ngôn ngữ khác có thể có số token khác đáng kể dù độ dài nhìn thấy tương đương.
+There is no universal rule that Vietnamese always consumes more tokens than English, or vice versa. The outcome depends on the model and tokenizer in use, the specific content, punctuation, terminology, proper nouns, and spelling style. A closely translated sentence in another language can have a significantly different token count despite looking similar in length.
 
-### 3.2. Những yếu tố thường làm số token thay đổi
+### 3.2. Factors That Commonly Change Token Count
 
-| Yếu tố đầu vào | Tác động có thể xảy ra | Cách kiểm soát |
+| Input factor | Possible impact | How to manage |
 |---|---|---|
-| Ngôn ngữ và tần suất xuất hiện trong dữ liệu | Từ hoặc cụm ít phổ biến có thể bị chia thành nhiều mảnh | Đo trên đúng mô hình và bộ dữ liệu thực tế |
-| Dấu tiếng Việt và dạng Unicode | Chuỗi có dấu hoặc dạng chuẩn hóa khác có thể được phân đoạn khác | Giữ văn bản Unicode nhất quán; kiểm thử dữ liệu thực |
-| Tên riêng và thuật ngữ chuyên ngành | Các phần hiếm có thể không nằm nguyên vẹn trong từ vựng | Tạo bảng thuật ngữ rõ ràng, tránh biến thể chính tả tùy tiện |
-| Mã nguồn, JSON và URL | Dấu ngoặc, dấu gạch, dấu chấm và định danh có thể tạo nhiều token | Loại bỏ trường thừa; chỉ gửi schema và dữ liệu cần thiết |
-| Khoảng trắng và xuống dòng | Thay đổi ranh giới hoặc token chứa khoảng trắng | Dùng định dạng ổn định, tránh khoảng trắng dư |
-| Emoji và ký hiệu hiếm | Có thể được mã hóa thành nhiều token | Chỉ dùng khi chúng mang ý nghĩa cần thiết |
-| Lịch sử hội thoại và chỉ dẫn hệ thống | Toàn bộ thông điệp được đưa vào prompt đều góp phần vào đầu vào | Giới hạn lịch sử, tóm tắt phần cũ và quản lý template |
+| Language and frequency in training data | Uncommon words or phrases may be split into multiple pieces | Measure on the actual target model and real dataset |
+| Vietnamese diacritics and Unicode form | Accented strings or different normalization forms may be segmented differently | Keep text Unicode consistent; test on real data |
+| Proper nouns and domain terminology | Rare segments may not appear whole in the vocabulary | Maintain a clear glossary, avoid arbitrary spelling variants |
+| Source code, JSON, and URLs | Brackets, hyphens, dots, and identifiers can generate many tokens | Remove redundant fields; send only necessary schemas and data |
+| Whitespace and newlines | Change token boundaries or whitespace-containing tokens | Use consistent formatting, avoid extra whitespace |
+| Emoji and rare symbols | May be encoded into multiple tokens | Use only when they carry essential meaning |
+| Conversation history and system instructions | Every message included in the prompt contributes to input tokens | Limit history, summarize older turns, and manage templates |
 
-### 3.3. Không ước lượng bằng một tỷ lệ cố định
+### 3.3. Do Not Estimate Using a Fixed Ratio
 
-Các quy tắc như “một token bằng một từ” hoặc “một token bằng bốn ký tự” chỉ có thể là ước lượng thô trong một số ngữ cảnh. Chúng không phải công thức đáng tin cậy cho mọi ngôn ngữ, tokenizer hay loại nội dung. Đặc biệt, không nên dùng số từ tách bằng dấu cách để dự đoán chính xác token tiếng Việt.
+Rules of thumb such as "one token equals one word" or "one token equals four characters" are only rough approximations in certain contexts. They are not reliable formulas for every language, tokenizer, or content type. In particular, you should not use space-separated word counts to predict Vietnamese token counts accurately.
 
-Nếu cần dự toán chi phí hoặc xác định prompt có vừa cửa sổ ngữ cảnh hay không, hãy dùng tokenizer tương ứng với model khi có thể, hoặc dùng số liệu usage do provider trả về. Khi chuyển provider hay phiên bản model, cần đo lại vì tokenizer, template chat và cách tính usage có thể thay đổi.
+If you need to estimate costs or determine whether a prompt fits within the context window, use the tokenizer matching the target model when available, or use the usage figures returned by the provider. When switching providers or model versions, re-measure because tokenizers, chat templates, and usage accounting can change.
 
-## 4. Token ảnh hưởng đến ứng dụng Spring AI ra sao?
+## 4. How Do Tokens Affect a Spring AI Application?
 
-Spring AI cung cấp các API như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse` để xây dựng và gửi yêu cầu đến model. Spring AI giúp ứng dụng làm việc với nhiều provider qua một lớp API thống nhất, nhưng không làm cho mọi provider dùng chung tokenizer. Việc tách token và cách tính usage thường do model hoặc provider thực hiện.
+Spring AI provides APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` to build and send requests to models. Spring AI enables applications to work with multiple providers through a unified API layer, but it does not make all providers share the same tokenizer. Tokenization and usage calculation are generally performed by the model or provider.
 
-### 4.1. Cửa sổ ngữ cảnh
+### 4.1. Context Window
 
-Cửa sổ ngữ cảnh là lượng token tối đa mà một model có thể xử lý trong một yêu cầu, theo giới hạn được công bố cho model đó. Đầu vào thường bao gồm chỉ dẫn hệ thống, lịch sử hội thoại, câu hỏi hiện tại, tài liệu truy xuất, mô tả công cụ và các thành phần định dạng. Phần đầu ra được sinh cũng cần nằm trong giới hạn tổng thể theo quy tắc của model.
+The context window is the maximum number of tokens a model can process in a single request, according to the published limit for that model. Input typically includes system instructions, conversation history, the current question, retrieved documents, tool descriptions, and formatting components. The generated output must also fit within the overall limit per the model's rules.
 
-Có thể lập ngân sách sơ bộ như sau:
+You can sketch a preliminary budget as follows:
 
 ```text
-Ngân sách đầu vào khả dụng
-  = giới hạn ngữ cảnh
-  - ngân sách dành cho câu trả lời
-  - chỉ dẫn và cấu trúc thông điệp
-  - lịch sử hội thoại
-  - tài liệu, schema và mô tả công cụ
+Available input budget
+  = context limit
+  - budget reserved for the answer
+  - instructions and message structure
+  - conversation history
+  - documents, schemas, and tool descriptions
 ```
 
-Đây là cách tư duy để phân bổ ngân sách; giới hạn và cách tính chính xác cần đối chiếu tài liệu của model/provider. Nếu prompt vượt giới hạn, yêu cầu có thể bị từ chối, bị cắt hoặc thất bại tùy cách tích hợp. Không nên đợi đến khi provider báo lỗi mới xử lý.
+This is a mental model for allocating a budget; exact limits and accounting rules must be checked against the model/provider documentation. If a prompt exceeds the limit, the request may be rejected, truncated, or fail depending on the integration. You should not wait until the provider returns an error to handle it.
 
-### 4.2. Chi phí và độ trễ
+### 4.2. Cost and Latency
 
-Nhiều dịch vụ tính phí đầu vào và đầu ra theo token, với đơn giá có thể khác nhau theo model. Một prompt dài làm tăng lượng token đầu vào; câu trả lời dài làm tăng lượng token đầu ra. Một số provider còn có cách tính riêng cho prompt được cache, công cụ hoặc dữ liệu đa phương thức.
+Many services bill input and output per token, with unit prices that can differ by model. A long prompt increases input tokens; a long answer increases output tokens. Some providers also apply separate pricing for cached prompts, tools, or multimodal data.
 
-Số token cũng có thể ảnh hưởng đến độ trễ vì model phải tiếp nhận và xử lý nhiều đầu vào hơn, sau đó có thể sinh nhiều token hơn. Tuy nhiên, thời gian phản hồi còn phụ thuộc model, tải hệ thống, mạng, cấu hình sinh và provider; không thể suy ra chính xác độ trễ chỉ từ số token.
+Token count can also affect latency because the model has to ingest and process more input, and may subsequently generate more tokens. However, response time also depends on the model, system load, network, generation settings, and provider; you cannot infer exact latency from token count alone.
 
-### 4.3. Lịch sử hội thoại và prompt template
+### 4.3. Conversation History and Prompt Templates
 
-Trong ứng dụng hội thoại, nếu gửi lại toàn bộ lịch sử ở mỗi lượt, số token đầu vào thường tăng theo thời gian. Một template có vẻ ngắn trong mã Java cũng có thể tạo prompt dài khi chèn tài liệu, dữ liệu người dùng hoặc lịch sử vào các biến. Cần đánh giá nội dung cuối cùng được gửi đi, không chỉ nhìn vào chuỗi template ban đầu.
+In conversational applications, resending the entire history on every turn causes input token counts to grow over time. A template that looks short in Java code can still produce a long prompt once documents, user data, or history are substituted into variables. You need to evaluate the final rendered content actually sent, not just the raw template string.
 
-Với ứng dụng hỏi đáp trên tài liệu, số đoạn truy xuất (top-k), độ dài mỗi đoạn và phần trùng lặp ảnh hưởng trực tiếp đến ngân sách token. Tăng số đoạn không phải lúc nào cũng tăng chất lượng; tài liệu dài hoặc ít liên quan có thể chiếm chỗ của câu hỏi và chỉ dẫn quan trọng.
+For document Q&A applications, the number of retrieved chunks (top-k), the length of each chunk, and overlap directly impact the token budget. Increasing the number of chunks does not always improve quality; long or marginally relevant documents can crowd out the question and critical instructions.
 
-## 5. Theo dõi usage token bằng Spring AI
+## 5. Tracking Token Usage with Spring AI
 
-Sau khi gọi `ChatClient`, ứng dụng có thể đọc metadata từ `ChatResponse` để ghi nhận mức sử dụng mà provider trả về. Ví dụ dưới đây minh họa cách lấy số token của prompt và phần sinh:
+After calling `ChatClient`, an application can read metadata from `ChatResponse` to record the usage reported by the provider. The example below illustrates how to retrieve prompt and completion token counts:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -149,7 +149,7 @@ public class AssistantService {
                     usage.getCompletionTokens(),
                     usage.getTotalTokens());
         } else {
-            log.debug("Provider không trả usage metadata cho yêu cầu này");
+            log.debug("Provider did not return usage metadata for this request");
         }
 
         return response.getResult().getOutput().getText();
@@ -157,58 +157,58 @@ public class AssistantService {
 }
 ```
 
-Đoạn mã giả định ứng dụng đã cấu hình provider và `ChatClient.Builder` theo hướng dẫn của phiên bản Spring AI đang sử dụng. `getUsage()` có thể không có dữ liệu nếu provider hoặc model không cung cấp usage metadata. Hãy kiểm tra kiểu dữ liệu và API cụ thể của phiên bản dependency trong dự án; không tự thay số token ước lượng vào trường usage thực tế.
+This snippet assumes the application has already configured a provider and `ChatClient.Builder` according to the guide for the Spring AI version in use. `getUsage()` may have no data if the provider or model does not supply usage metadata. Check the exact data types and APIs for your project's dependency version; do not substitute estimated token counts into actual usage fields.
 
-Các trường thường gặp:
+Common fields:
 
-- `promptTokens`: token đầu vào được provider ghi nhận.
-- `completionTokens`: token được sinh cho câu trả lời.
-- `totalTokens`: tổng token theo cách tính của provider.
+- `promptTokens`: input tokens recorded by the provider.
+- `completionTokens`: tokens generated for the answer.
+- `totalTokens`: total tokens as calculated by the provider.
 
-Tên trường và chi tiết thống kê có thể khác theo phiên bản hoặc provider. Khi so sánh hai model, hãy ghi kèm tên model, provider và thời điểm đo để tránh coi các số liệu khác hệ thống là hoàn toàn tương đương.
+Field names and breakdown details can vary by version or provider. When comparing two models, record the model name, provider, and measurement timestamp to avoid treating figures from different systems as strictly equivalent.
 
-## 6. Thực hành quản lý ngân sách token
+## 6. Practices for Managing Token Budgets
 
-Một quy trình thực tế cho ứng dụng Spring AI có thể gồm các bước sau:
+A practical workflow for a Spring AI application can consist of the following steps:
 
-1. **Xác định model đích:** ghi rõ provider, model và phiên bản. Tìm giới hạn ngữ cảnh, giới hạn đầu ra và cách tính phí trong tài liệu tương ứng.
-2. **Tạo bộ dữ liệu đại diện:** gồm tiếng Việt có dấu, câu tiếng Anh, nội dung trộn ngôn ngữ, tên riêng, thuật ngữ, JSON, mã nguồn và hội thoại dài.
-3. **Đo trên yêu cầu thực tế:** gọi model qua `ChatClient`, thu thập usage metadata khi có và so sánh với bộ đếm chính thức của provider nếu cần dự toán trước khi gọi.
-4. **Đặt ngân sách:** dành phần token cho câu trả lời, chỉ dẫn, lịch sử và tài liệu truy xuất. Chừa khoảng dự phòng cho template hoặc schema có thể thay đổi.
-5. **Giảm nội dung ít giá trị:** loại bỏ lịch sử trùng lặp, giới hạn số đoạn truy xuất, tóm tắt các lượt cũ và chỉ đưa vào những trường dữ liệu cần thiết.
-6. **Đo lại khi thay đổi:** thay model, provider, prompt template, công cụ hoặc cấu trúc dữ liệu đều có thể làm số token thay đổi.
+1. **Identify the target model:** Specify the provider, model, and version. Look up the context limit, output limit, and billing rules in the corresponding documentation.
+2. **Build a representative dataset:** Include accented Vietnamese text, English sentences, mixed-language content, proper nouns, terminology, JSON, source code, and long conversations.
+3. **Measure on real requests:** Call the model via `ChatClient`, collect usage metadata when available, and compare against the provider's official token counter if pre-call estimation is needed.
+4. **Set a budget:** Allocate tokens for the answer, instructions, history, and retrieved documents. Leave headroom for templates or schemas that may evolve.
+5. **Trim low-value content:** Remove duplicate history, cap the number of retrieved chunks, summarize older turns, and include only necessary data fields.
+6. **Re-measure on changes:** Changing the model, provider, prompt template, tools, or data structure can all change token counts.
 
-Ví dụ, một trợ lý nội bộ có thể gửi chỉ dẫn hệ thống, 8 lượt hội thoại, câu hỏi mới và 4 đoạn tài liệu. Nếu chỉ đếm câu hỏi mới, nhóm phát triển sẽ đánh giá thấp đáng kể lượng token đầu vào. Cần đo cả yêu cầu hoàn chỉnh sau khi ghép các thành phần.
+For example, an internal assistant might send system instructions, 8 conversation turns, a new question, and 4 document chunks. Counting only the new question would severely underestimate input tokens. You must measure the complete request after all components are assembled.
 
-Một số nguyên tắc hữu ích:
+Some helpful principles:
 
-- Giữ nguyên dấu tiếng Việt và chính tả của dữ liệu. Không xóa dấu hoặc đổi ngôn ngữ chỉ vì nghĩ rằng cách đó chắc chắn tiết kiệm token; cần đo cả chi phí lẫn chất lượng câu trả lời.
-- Giới hạn lịch sử theo ngân sách và mức liên quan. Có thể tóm tắt các lượt cũ, nhưng cần giữ lại quyết định, thực thể và ràng buộc còn hiệu lực.
-- Với RAG, chọn đoạn tài liệu liên quan và tránh gửi nhiều bản sao của cùng nội dung.
-- Dùng prompt template có cấu trúc ổn định, tránh thêm chỉ dẫn dài bị lặp ở mọi lượt nếu có thể quản lý ở cấp phù hợp.
-- Theo dõi phân vị usage và chi phí theo tính năng hoặc loại yêu cầu để phát hiện prompt tăng kích thước bất thường.
-- Không ghi toàn bộ prompt hoặc dữ liệu nhạy cảm vào log chỉ để đếm token. Ưu tiên log số liệu usage, mã yêu cầu và thông tin model cần thiết.
+- Preserve Vietnamese diacritics and original spelling. Do not strip accents or switch languages merely assuming it will save tokens; measure both cost and answer quality.
+- Bound history by budget and relevance. You can summarize older turns, while preserving active decisions, entities, and constraints.
+- For RAG, select relevant document chunks and avoid sending multiple copies of the same content.
+- Use structurally stable prompt templates, and avoid repeating long instructions on every turn if they can be managed at an appropriate level.
+- Monitor usage percentiles and costs by feature or request type to spot prompts growing abnormally in size.
+- Do not log full prompts or sensitive data just to count tokens. Prefer logging usage metrics, request IDs, and necessary model details.
 
-## 7. Token trong đầu vào đa phương thức
+## 7. Tokens in Multimodal Inputs
 
-Với model đa phương thức, đầu vào không chỉ có văn bản. Hình ảnh, âm thanh và video có thể được chuyển thành biểu diễn nội bộ hoặc đơn vị tính riêng theo provider. Một ảnh độ phân giải cao, âm thanh dài hoặc video có nhiều khung hình có thể tiêu thụ ngân sách đáng kể dù phần văn bản đi kèm rất ngắn.
+With multimodal models, inputs are not limited to text. Images, audio, and video can be converted into internal representations or provider-specific billing units. A high-resolution image, long audio clip, or multi-frame video can consume a substantial budget even when the accompanying text is very short.
 
-Vì vậy, bộ đếm token văn bản không đủ để dự toán mọi yêu cầu đa phương thức. Khi dùng khả năng đa phương thức qua Spring AI, cần xem tài liệu của model/provider về cách tính dữ liệu ảnh, âm thanh và video, đồng thời theo dõi usage thực tế nếu metadata hỗ trợ.
+Therefore, a text token counter is not enough to estimate all multimodal requests. When using multimodal capabilities through Spring AI, consult the model/provider documentation on how image, audio, and video inputs are accounted for, and monitor actual usage if metadata supports it.
 
-## 8. Kiểm tra mức hiểu
+## 8. Check Your Understanding
 
-Giả sử ứng dụng Spring Boot gửi một câu hỏi tiếng Việt đến model, kèm lịch sử chat và ba đoạn tài liệu được truy xuất. Câu hỏi chỉ dài hai dòng nhưng provider báo lượng token đầu vào cao hơn dự kiến.
+Suppose a Spring Boot application sends a Vietnamese question to a model, along with chat history and three retrieved document chunks. The question itself is only two lines long, yet the provider reports higher input tokens than expected.
 
-Khi phân tích, hãy kiểm tra lần lượt:
+When analyzing this, check step by step:
 
-- Prompt hoàn chỉnh có bao gồm system message, lịch sử, tài liệu, schema hoặc mô tả công cụ nào?
-- Các đoạn tiếng Việt, tên riêng và thuật ngữ có bị tokenizer chia thành nhiều mảnh không?
-- Có nội dung trùng lặp, khoảng trắng hoặc trường JSON không cần thiết không?
-- Số liệu usage đến từ đúng model/provider đang chạy không?
-- Nếu thay model, tokenizer và cách tính usage có thay đổi không?
+- Which system messages, history, documents, schemas, or tool descriptions are included in the complete prompt?
+- Are Vietnamese segments, proper nouns, and technical terms being split into many pieces by the tokenizer?
+- Is there duplicate content, excess whitespace, or unnecessary JSON fields?
+- Do the usage numbers come from the exact model/provider currently running?
+- If the model was changed, did the tokenizer and usage accounting change?
 
-Không thể kết luận nguyên nhân chỉ từ độ dài nhìn thấy của câu hỏi. Hãy đối chiếu nội dung yêu cầu đã tạo, metadata usage và tài liệu của model.
+You cannot diagnose the cause from the visible length of the question alone. Cross-check the constructed request content, usage metadata, and model documentation.
 
-## Kết luận
+## Conclusion
 
-Token là đơn vị biểu diễn đầu vào và đầu ra mà LLM xử lý. Tokenizer quyết định cách chia văn bản thành các mảnh và ánh xạ chúng thành token ID; vì vậy, số token phụ thuộc ngôn ngữ, cách viết, nội dung và model cụ thể. Với Spring AI, hãy quản lý ngân sách trên toàn bộ prompt, theo dõi usage từ `ChatResponse` khi provider hỗ trợ, và kiểm thử bằng dữ liệu tiếng Việt thực tế trước khi ước lượng chi phí hoặc giới hạn ngữ cảnh.
+Tokens are the representation units of input and output that an LLM processes. The tokenizer determines how text is split into pieces and mapped to token IDs; therefore, token counts depend on the language, writing style, content, and specific model. With Spring AI, manage budgets across the entire prompt, track usage from `ChatResponse` when supported by the provider, and test with real Vietnamese data before estimating costs or context limits.

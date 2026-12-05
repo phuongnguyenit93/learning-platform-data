@@ -1,82 +1,82 @@
-# Khởi tạo client và đọc thông tin server cùng capabilities
+# Initializing the client and reading server info and capabilities
 
-## 1. Vì sao MCP Client cần khởi tạo trước khi gọi công cụ?
+## 1. Why does an MCP Client need to initialize before calling tools?
 
-Trong module **SPRING_AI_MCP**, Spring AI cho phép ứng dụng AI tương tác với **tools**, **resources** và **prompts** thông qua **Model Context Protocol (MCP)**. Khi xây dựng MCP Server, ta công bố những khả năng mà Server cung cấp; khi xây dựng **MCP Client**, nhiệm vụ đầu tiên không phải gọi ngay `tools/call`, mà là **thiết lập kết nối, khởi tạo giao thức và đọc hợp đồng Server đã công bố**.
+In the **SPRING_AI_MCP** module, Spring AI allows AI applications to interact with **tools**, **resources**, and **prompts** through the **Model Context Protocol (MCP)**. When building an MCP Server, you advertise the capabilities the Server provides; when building an **MCP Client**, the first job is not immediately calling `tools/call`, but **establishing the connection, initializing the protocol, and reading the contract declared by the Server**.
 
-Ví dụ, một Host Spring Boot dùng `ChatClient` muốn kết nối tới hai MCP Server:
+For example, a Spring Boot Host using `ChatClient` wants to connect to two MCP Servers:
 
-- **Orders Server**: cung cấp tool `orders.lookup`, `orders.cancel` để tra cứu và xử lý đơn hàng.
-- **Knowledge Server**: cung cấp resources và prompts để đọc chính sách và chuẩn bị mẫu trả lời khách hàng.
+- **Orders Server**: provides `orders.lookup` and `orders.cancel` tools to query and manage orders.
+- **Knowledge Server**: provides resources and prompts to read policies and prepare customer reply templates.
 
-Trước khi Host hiển thị hoặc đưa một tool vào model, MCP Client cần trả lời được những câu hỏi:
+Before the Host displays or exposes a tool to the model, the MCP Client needs to answer several questions:
 
-1. Transport giữa Client và Server đã hoạt động chưa?
-2. Client và Server đã chọn **phiên bản MCP tương thích** chưa?
-3. Server tự giới thiệu tên và phiên bản ứng dụng nào?
-4. Server công bố các nhóm **capabilities** nào: tools, resources, prompts, completions hay tính năng khác?
-5. Những capability nào yêu cầu điều kiện bổ sung, ví dụ subscription hoặc thông báo danh sách thay đổi?
-6. Khi kết nối hỏng, Host sẽ thông báo, khôi phục hoặc đóng Client như thế nào?
+1. Is the transport between Client and Server active yet?
+2. Have the Client and Server selected a **compatible MCP version**?
+3. What application name and version does the Server report for itself?
+4. Which **capabilities** groups does the Server advertise: tools, resources, prompts, completions, or other features?
+5. Which capabilities require additional conditions, such as subscriptions or list-change notifications?
+6. When the connection breaks, how will the Host report, recover, or close the Client?
 
-Một lời gọi tới method mà Server không hỗ trợ có thể thất bại dù TCP/HTTP vẫn hoạt động. Ngược lại, chỉ nhìn thấy `capabilities.tools` chưa có nghĩa đã có công cụ phù hợp để gọi: **capability là lời công bố tính năng, còn danh sách cụ thể phải được khám phá sau khi khởi tạo**.
+Calling a method the Server does not support can fail even when TCP/HTTP is healthy. Conversely, seeing `capabilities.tools` does not guarantee suitable tools are ready to call: **capabilities declare feature support, while the specific catalog must be discovered after initialization**.
 
-Bài học thuộc phần **Xây dựng MCP Client và quản lý vòng đời** này tập trung vào `initialize`, `notifications/initialized`, `serverInfo`, `capabilities`, cách sử dụng chúng ở phía Spring AI và những kiểm thử tối thiểu trước khi tích hợp `ChatClient`.
+This lesson in **Building an MCP Client and Managing Its Lifecycle** focuses on `initialize`, `notifications/initialized`, `serverInfo`, `capabilities`, how to use them on the Spring AI side, and minimum checks before integrating `ChatClient`.
 
-## 2. MCP Host, MCP Client và MCP Server là ba vai trò khác nhau
+## 2. MCP Host, MCP Client, and MCP Server are three distinct roles
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Host Spring Boot / ChatClient]
+    U[User] --> H[Spring Boot Host / ChatClient]
     H --> C1[MCP Client - Orders]
     H --> C2[MCP Client - Knowledge]
-    C1 --> T1[STDIO hoặc HTTP transport]
-    C2 --> T2[STDIO hoặc HTTP transport]
+    C1 --> T1[STDIO or HTTP transport]
+    C2 --> T2[STDIO or HTTP transport]
     T1 --> S1[Orders MCP Server]
     T2 --> S2[Knowledge MCP Server]
     S1 --> B1[(Order Service)]
     S2 --> B2[(Knowledge Repository)]
 ```
 
-| Vai trò | Làm gì? | Điều không nên nhầm |
+| Role | What does it do? | What not to confuse it with |
 | --- | --- | --- |
-| **Host** | Ứng dụng điều phối người dùng, model, quyền gọi công cụ và ngữ cảnh hội thoại. | Host không nhất thiết là MCP Server. |
-| **MCP Client** | Quản lý một kết nối/phiên MCP, khởi tạo, khám phá khả năng và gửi các phương thức MCP. | MCP Client không phải `ChatClient` giao tiếp trực tiếp với model. |
-| **MCP Server** | Công bố tools/resources/prompts và xử lý các yêu cầu MCP tương ứng. | Server không tự được cấp quyền truy cập mọi dữ liệu của Host. |
-| **Transport** | Vận chuyển thông điệp JSON-RPC qua STDIO hoặc HTTP. | Transport không quyết định tự động danh sách capabilities. |
+| **Host** | Application orchestrating users, models, tool permissions, and conversation context. | The Host is not necessarily an MCP Server. |
+| **MCP Client** | Manages an MCP connection/session, initializes, discovers capabilities, and sends MCP methods. | The MCP Client is not `ChatClient` talking directly to the model. |
+| **MCP Server** | Exposes tools/resources/prompts and handles corresponding MCP requests. | The Server is not automatically granted access to all Host data. |
+| **Transport** | Carries JSON-RPC messages over STDIO or HTTP. | The transport does not automatically determine the capabilities list. |
 
-Trong một Host có nhiều MCP Server, thông thường tồn tại **một quan hệ Client–Server riêng cho từng kết nối**. Không nên trộn `serverInfo`, phiên bản giao thức hoặc kết quả khám phá của Server A với Server B. Cũng không được cho rằng mọi Server dùng cùng phiên bản MCP hoặc hỗ trợ cùng loại tool.
+In a Host with multiple MCP Servers, there is typically **a separate Client–Server relationship per connection**. Do not mix `serverInfo`, protocol version, or discovery results from Server A with Server B. Nor should you assume every Server uses the same MCP version or supports the same tool types.
 
-### 2.1. Phân biệt MCP Client với Spring AI `ChatClient`
+### 2.1. Distinguishing MCP Client from Spring AI `ChatClient`
 
-Spring AI `ChatClient` là API thuận tiện cho việc gọi model và điều phối tool calling. MCP Client làm việc với **giao thức MCP**. Một số starter Spring AI có thể tự động cấu hình MCP Clients và cung cấp các tool đã khám phá dưới dạng `ToolCallback` để sử dụng trong `ChatClient`; tên bean và cách liên kết phụ thuộc release.
+Spring AI `ChatClient` is a convenient API for invoking models and orchestrating tool calling. The MCP Client speaks the **MCP protocol**. Some Spring AI starters can auto-configure MCP Clients and expose discovered tools as `ToolCallback` instances for `ChatClient`; bean names and wiring details depend on the release.
 
-Luồng đúng về mặt ý tưởng:
+Conceptually accurate flow:
 
 ```text
-Người dùng
+User
     -> ChatClient / model
-        -> MCP ToolCallback được Host cho phép
-            -> MCP Client đã initialize
-                -> tools/call tới MCP Server
-                    -> Backend nghiệp vụ
+        -> Host-approved MCP ToolCallback
+            -> Initialized MCP Client
+                -> tools/call to MCP Server
+                    -> Business backend
 ```
 
-**`ChatClient` không thực hiện thay bước kiểm tra quyền của MCP Server**. Server vẫn phải xác thực người gọi, kiểm tra arguments và áp dụng quy tắc nghiệp vụ ngay tại nơi xử lý tool.
+**`ChatClient` does not perform authorization checks on behalf of the MCP Server**. The Server must still authenticate callers, validate arguments, and enforce business rules where each tool is handled.
 
-## 3. Vòng đời khởi tạo: transport trước, handshake sau
+## 3. Initialization lifecycle: transport first, handshake second
 
-Khởi tạo một MCP Client không chỉ là tạo đối tượng Java. Về mặt giao thức, cần có một transport hoạt động và một lần **khởi tạo MCP** thành công.
+Initializing an MCP Client is more than instantiating a Java object. At the protocol level, it requires an active transport and a successful **MCP initialization**.
 
-Các giai đoạn điển hình:
+Typical stages:
 
-1. **Cấu hình transport**: chọn lệnh khởi chạy STDIO hoặc HTTP URL, credential, timeout và cách xử lý luồng.
-2. **Kết nối**: với STDIO có thể là spawn process và nối stdin/stdout; với HTTP là chuẩn bị HTTP transport và endpoint.
-3. **Gửi `initialize`**: Client đề xuất phiên bản giao thức, công bố khả năng của chính Client và thông tin nhận diện Client.
-4. **Đọc `InitializeResult`**: Server trả phiên bản MCP được chọn, `serverInfo`, `capabilities` và metadata tùy chọn.
-5. **Kiểm tra tương thích**: chỉ tiếp tục nếu phiên bản Server chọn được Client thực sự hỗ trợ và hợp đồng transport hợp lệ.
-6. **Gửi `notifications/initialized`**: đánh dấu phía Client đã hoàn tất quá trình khởi tạo theo trình tự MCP.
-7. **Khám phá chức năng**: chỉ gọi `tools/list`, `resources/list`, `prompts/list`... khi Server công bố khả năng tương ứng.
-8. **Sử dụng trong ứng dụng**: cung cấp các chức năng đã xác minh cho Host/`ChatClient`, giám sát lỗi và đóng kết nối đúng vòng đời.
+1. **Configure transport**: select a STDIO launch command or HTTP URL, credentials, timeouts, and stream handling.
+2. **Connect**: for STDIO this may mean spawning the process and attaching stdin/stdout; for HTTP, preparing the HTTP transport and endpoint.
+3. **Send `initialize`**: the Client proposes a protocol version, declares the Client's own capabilities, and provides Client identity metadata.
+4. **Read `InitializeResult`**: the Server returns the chosen MCP version, `serverInfo`, `capabilities`, and optional metadata.
+5. **Check compatibility**: proceed only if the Server-selected version is actually supported by the Client and the transport contract is valid.
+6. **Send `notifications/initialized`**: marks that the Client side has completed initialization per the MCP sequence.
+7. **Discover features**: call `tools/list`, `resources/list`, `prompts/list`, etc. only when the Server advertises the corresponding capability.
+8. **Use in the application**: supply verified features to the Host/`ChatClient`, monitor errors, and close connections per lifecycle rules.
 
 ```mermaid
 sequenceDiagram
@@ -85,29 +85,29 @@ sequenceDiagram
     participant C as MCP Client
     participant T as Transport
     participant S as MCP Server
-    H->>C: Tạo Client theo cấu hình
-    C->>T: Mở STDIO hoặc HTTP transport
-    T-->>C: Sẵn sàng trao đổi
+    H->>C: Create Client from configuration
+    C->>T: Open STDIO or HTTP transport
+    T-->>C: Ready for exchange
     C->>S: initialize (protocolVersion + clientInfo + capabilities)
     S-->>C: InitializeResult (version + serverInfo + capabilities)
-    C->>C: Kiểm tra version và metadata
-    alt Tương thích
+    C->>C: Validate version and metadata
+    alt Compatible
         C->>S: notifications/initialized
         C-->>H: READY, metadata/capabilities
-        H->>C: Yêu cầu tools/list nếu có tools
+        H->>C: Request tools/list if tools supported
         C->>S: tools/list
-        S-->>C: Danh sách tools thực tế
-    else Không tương thích
-        C-->>H: Khởi tạo thất bại
-        C->>T: Đóng / cleanup theo SDK
+        S-->>C: Actual tool list
+    else Incompatible
+        C-->>H: Initialization failed
+        C->>T: Close / cleanup per SDK
     end
 ```
 
-**Gọi `initialize` nhiều lần trên cùng một kết nối không phải cách làm mới danh sách tool.** Khi Server hỗ trợ thông báo thay đổi danh sách, Client nên áp dụng cơ chế thông báo/refresh phù hợp. Nếu cần tạo phiên mới sau lỗi, hãy dùng API kết nối hoặc tái khởi tạo mà MCP SDK hỗ trợ, không tự phát lại các thông điệp trái trạng thái.
+**Calling `initialize` repeatedly on the same connection is not the way to refresh the tool list.** When the Server supports list-change notifications, the Client should use the appropriate notification/refresh mechanism. If a fresh session is needed after an error, use the reconnect or reinitialize APIs supported by the MCP SDK rather than replaying out-of-state messages manually.
 
-## 4. Đọc và hiểu yêu cầu JSON-RPC `initialize`
+## 4. Reading and understanding the JSON-RPC `initialize` request
 
-Một yêu cầu minh họa:
+An illustrative request:
 
 ```json
 {
@@ -129,35 +129,35 @@ Một yêu cầu minh họa:
 }
 ```
 
-Đây là **ví dụ cho một phiên bản MCP cụ thể**, không khẳng định `2025-06-18` là phiên bản mới nhất. Client thật phải dùng phiên bản và bộ trường mà SDK đang sử dụng hỗ trợ.
+This is an **example for a specific MCP version**, without claiming `2025-06-18` is the latest. Real Clients must use the version and fields supported by their SDK.
 
-Các trường chính:
+Key fields:
 
-| Trường | Ý nghĩa | Cần chú ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `jsonrpc` | Giá trị `"2.0"` nhận diện giao thức đóng gói JSON-RPC. | **Không phải** phiên bản MCP. |
-| `id` | Ghép phản hồi với request đã gửi. | Phản hồi `initialize` dùng lại cùng ID. |
-| `method` | `initialize`. | Phân biệt với `notifications/initialized` là một notification. |
-| `params.protocolVersion` | Phiên bản MCP Client đề xuất. | Cần kiểm tra phiên bản Server trả về. |
-| `params.capabilities` | Những khả năng **Client** có thể cung cấp. | Không phải capabilities của Server. |
-| `params.clientInfo` | Tên và phiên bản **ứng dụng Client**. | Không phải tên/phiên bản của model hay Server. |
+| `jsonrpc` | Value `"2.0"` identifying the JSON-RPC framing protocol. | **Not** the MCP version. |
+| `id` | Matches the response to the sent request. | The `initialize` response reuses the same ID. |
+| `method` | `initialize`. | Distinct from `notifications/initialized`, which is a notification. |
+| `params.protocolVersion` | MCP version proposed by the Client. | Must verify the version returned by the Server. |
+| `params.capabilities` | Capabilities the **Client** can provide. | Not the Server's capabilities. |
+| `params.clientInfo` | Name and version of the **Client application**. | Not the model's or Server's name/version. |
 
-Trong ví dụ, `roots.listChanged` là khả năng của **Client**, có ý nghĩa khi Client cung cấp danh sách roots cho Server theo giao thức/SDK. Nếu ứng dụng không thực hiện roots, **không nên quảng bá khả năng này chỉ vì ví dụ có nó**. Một Client tối giản có thể dùng `capabilities: {}` khi không hỗ trợ các tính năng Client-side đặc biệt.
+In the example, `roots.listChanged` is a **Client** capability, meaningful when the Client provides a roots list to the Server per the protocol/SDK. If the application does not implement roots, **do not advertise this capability merely because an example includes it**. A minimal Client can send `capabilities: {}` when it does not support specialized Client-side features.
 
-### 4.1. Client capabilities không giống Server capabilities
+### 4.1. Client capabilities are not Server capabilities
 
-Đây là lỗi suy luận thường gặp: nhìn thấy `capabilities` trong request `initialize` rồi cho rằng Server đã có `tools` hoặc `resources`. Thực tế:
+A common reasoning mistake is seeing `capabilities` in the `initialize` request and assuming the Server already has `tools` or `resources`. In reality:
 
-- `initialize.params.capabilities` mô tả phía **Client**.
-- `initialize.result.capabilities` mô tả phía **Server**.
-- Các tính năng server-to-client như sampling, elicitation hoặc roots đòi hỏi **Client** có triển khai tương ứng và phải được kiểm tra khả năng của đúng phiên bản.
-- Một Server không được mặc định Client có thể xử lý mọi yêu cầu tương tác ngược chỉ vì Host có một LLM.
+- `initialize.params.capabilities` describes the **Client** side.
+- `initialize.result.capabilities` describes the **Server** side.
+- Server-to-client features such as sampling, elicitation, or roots require the **Client** to have a matching implementation and must be verified for the exact version.
+- A Server must never assume the Client can handle arbitrary reverse requests simply because the Host has an LLM.
 
-Không gửi `sampling` hoặc `elicitation` vào request chỉ để “bật đủ tính năng” nếu Host không có handler, quy trình đồng ý của người dùng hoặc cơ chế bảo mật phù hợp.
+Do not add `sampling` or `elicitation` to the request just to "enable everything" if the Host lacks the handlers, user consent flows, or security controls.
 
-## 5. Đọc `InitializeResult`: serverInfo và capabilities
+## 5. Reading `InitializeResult`: serverInfo and capabilities
 
-Một phản hồi Server điển hình:
+A typical Server response:
 
 ```json
 {
@@ -182,74 +182,74 @@ Một phản hồi Server điển hình:
       "name": "orders-knowledge-server",
       "version": "2.3.0"
     },
-    "instructions": "Chỉ sử dụng dữ liệu mà người gọi có quyền truy cập."
+    "instructions": "Only use data that the caller is authorized to access."
   }
 }
 ```
 
-Các trường `serverInfo` và `capabilities` là trọng tâm của bài. `instructions` có thể xuất hiện tùy phiên bản và cấu hình, nhưng **không phải chỉ thị hệ thống có quyền cao hơn chính sách Host**. Một MCP Server bên ngoài không được dùng nội dung `instructions` để yêu cầu Host bỏ qua xác thực, gửi secret hay tự bật tool.
+The `serverInfo` and `capabilities` fields are the core focus of this lesson. `instructions` may appear depending on version and configuration, but it is **not a system instruction overriding Host policy**. An external MCP Server must never use `instructions` content to ask the Host to bypass authentication, send secrets, or enable tools automatically.
 
-### 5.1. `serverInfo.name` và `serverInfo.version`
+### 5.1. `serverInfo.name` and `serverInfo.version`
 
-| Giá trị | Giải thích | Ứng dụng thường dùng |
+| Value | Explanation | Common usage |
 | --- | --- | --- |
-| `serverInfo.name` | Tên mà ứng dụng MCP Server tự công bố. | Logging, chẩn đoán, hiển thị nguồn tool. |
-| `serverInfo.version` | Phiên bản phần mềm/ứng dụng Server. | Theo dõi release, quan sát thay đổi. |
-| `result.protocolVersion` | Phiên bản **MCP** đã chọn trong handshake. | Xác minh Client có thể tiếp tục theo giao thức. |
-| Endpoint hoặc cấu hình kết nối | Địa chỉ/lệnh Host đã cấu hình để tới Server. | Xác định đích mà Host **tin cậy và cho phép** sử dụng. |
+| `serverInfo.name` | Self-reported name of the MCP Server application. | Logging, diagnostics, displaying tool source. |
+| `serverInfo.version` | Software/application version of the Server. | Tracking releases, observing changes. |
+| `result.protocolVersion` | **MCP** version selected during the handshake. | Verifying the Client can continue under the protocol. |
+| Endpoint or connection config | Address/command configured by the Host to reach the Server. | Identifying the target the Host **trusts and permits**. |
 
-**Không dùng tên tự công bố làm bằng chứng danh tính an toàn.** Bất kỳ Server nào bạn kết nối tới đều có thể tự trả `serverInfo.name: "trusted-orders"`. Danh tính của kết nối phải dựa vào endpoint được quản lý, TLS, token, trust policy hoặc quyền chạy tiến trình STDIO. `serverInfo` chỉ là metadata mà Server tự giới thiệu.
+**Never use the self-reported name as proof of trusted identity.** Any Server you connect to could return `serverInfo.name: "trusted-orders"`. Connection identity must rest on managed endpoints, TLS, tokens, trust policies, or STDIO process execution permissions. `serverInfo` is purely self-declared metadata.
 
-`serverInfo.version` cũng không thay thế cơ chế quản lý tương thích SDK. Một Server ứng dụng `2.3.0` vẫn có thể dùng một protocol version MCP khác với Client; **hai loại version này độc lập**.
+Nor does `serverInfo.version` replace SDK compatibility management. A Server app at version `2.3.0` can still speak a different MCP protocol version than the Client; **these two versions are independent**.
 
-### 5.2. Bảng diễn giải Server capabilities
+### 5.2. Interpreting Server capabilities
 
-| Capability | Server tuyên bố điều gì? | Bước kiểm tra tiếp theo |
+| Capability | What is the Server declaring? | Next verification step |
 | --- | --- | --- |
-| `tools` | Hỗ trợ nhóm phương thức công cụ. | Gọi `tools/list` để khám phá tên, mô tả, `inputSchema`; sau đó mới `tools/call`. |
-| `tools.listChanged` | Có thể thông báo danh sách công cụ đã thay đổi. | Lắng nghe `notifications/tools/list_changed` khi SDK hỗ trợ và refresh. |
-| `resources` | Có khả năng cung cấp MCP resources. | Gọi `resources/list`, `resources/templates/list` khi hỗ trợ; đọc URI bằng `resources/read`. |
-| `resources.subscribe` | Có thể hỗ trợ đăng ký theo dõi thay đổi resource. | Chỉ dùng `resources/subscribe` nếu chế độ transport/SDK và quyền cho phép. |
-| `resources.listChanged` | Có thể thông báo danh sách resources thay đổi. | Refresh danh mục khi nhận `notifications/resources/list_changed`. |
-| `prompts` | Có thể công bố prompt templates. | Gọi `prompts/list`, sau đó `prompts/get` với tham số hợp lệ. |
-| `prompts.listChanged` | Có thể thông báo danh mục prompts thay đổi. | Refresh danh sách prompts theo thông báo/SDK. |
-| `completions` | Có thể gợi ý giá trị tham số khi phiên bản hỗ trợ. | Dùng `completion/complete` theo ref và argument hợp lệ. |
-| `logging` | Có thể hỗ trợ các tính năng logging theo giao thức. | Kiểm tra phương thức, mức log và cơ chế thông báo mà SDK hỗ trợ. |
-| `experimental` | Khai báo khả năng mở rộng thử nghiệm theo namespace. | Chỉ sử dụng khi Client hiểu hợp đồng mở rộng cụ thể. |
+| `tools` | Supports the tool method group. | Call `tools/list` to discover names, descriptions, and `inputSchema`; only then `tools/call`. |
+| `tools.listChanged` | Can notify when the tool list changes. | Listen for `notifications/tools/list_changed` when supported by SDK and refresh. |
+| `resources` | Can provide MCP resources. | Call `resources/list`, `resources/templates/list` when supported; read URIs via `resources/read`. |
+| `resources.subscribe` | May support subscribing to resource changes. | Only use `resources/subscribe` if transport/SDK mode and permissions allow. |
+| `resources.listChanged` | Can notify when the resource list changes. | Refresh catalog on receiving `notifications/resources/list_changed`. |
+| `prompts` | Can expose prompt templates. | Call `prompts/list`, then `prompts/get` with valid arguments. |
+| `prompts.listChanged` | Can notify when the prompt catalog changes. | Refresh prompt list per notifications/SDK. |
+| `completions` | Can suggest argument values when supported by version. | Use `completion/complete` with valid ref and argument. |
+| `logging` | May support protocol logging features. | Check methods, log levels, and notification mechanisms supported by the SDK. |
+| `experimental` | Declares namespaced experimental extensions. | Use only when the Client understands the specific extension contract. |
 
-Các capability **không phải là quyền truy cập**. Server công bố `tools` không có nghĩa mọi người đều được gọi `orders.cancel`. Server vẫn phải kiểm tra quyền trên từng lời gọi, còn Host chỉ đưa những công cụ đã được cho phép vào ngữ cảnh model.
+Capabilities are **not access permissions**. A Server advertising `tools` does not mean everyone may call `orders.cancel`. The Server must still enforce authorization per call, while the Host exposes only permitted tools to the model context.
 
-**Không có capability cũng là thông tin hữu ích.** Nếu Server không công bố `prompts`, Host có thể ẩn chức năng “Chọn MCP Prompt” mà không cần liên tục gọi `prompts/list` rồi chờ lỗi.
+**Absence of a capability is also useful information.** If the Server does not advertise `prompts`, the Host can hide the "Select MCP Prompt" UI instead of repeatedly calling `prompts/list` and waiting for errors.
 
-### 5.3. `listChanged` không có nghĩa “danh sách thay đổi ngay”
+### 5.3. `listChanged` does not mean "the list changed immediately"
 
-Ví dụ `tools: {"listChanged": true}` chỉ nói rằng Server **có hỗ trợ cơ chế thông báo** khi danh sách công cụ thay đổi, không có nghĩa danh sách đã thay đổi tại thời điểm `initialize`. Client vẫn cần gọi `tools/list` để lấy danh mục ban đầu.
+For example, `tools: {"listChanged": true}` only indicates the Server **supports sending notifications** when the tool list changes, not that the list already changed during `initialize`. The Client must still call `tools/list` to fetch the initial catalog.
 
-Tương tự, `resources.subscribe: true` không tự tạo subscription cho mọi resource. Client phải gửi yêu cầu đăng ký phù hợp (khi transport/SDK hỗ trợ), quản lý thời gian sống và có quyền đọc URI tương ứng.
+Similarly, `resources.subscribe: true` does not automatically subscribe to every resource. The Client must send appropriate subscription requests (when supported by transport/SDK), manage lifetimes, and hold read permission for the corresponding URIs.
 
-## 6. Thương lượng protocol version: chấp nhận hay dừng?
+## 6. Protocol version negotiation: accept or abort?
 
-Vì MCP có các bản đặc tả theo ngày, Client và Server có thể hỗ trợ các tập phiên bản khác nhau. Client đề xuất một phiên bản trong request; Server chọn phiên bản trong response. **Client phải xác minh có thể hoạt động đúng với phiên bản được trả về**.
+Because MCP specifications are dated revisions, Client and Server may support different sets of versions. The Client proposes a version in its request; the Server chooses a version in its response. **The Client must verify it can operate properly under the returned version**.
 
-Ví dụ quyết định:
+Decision examples:
 
-| Client đề xuất | Server phản hồi | Phiên bản Client thật sự hỗ trợ | Kết quả |
+| Client proposed | Server responded | Versions Client actually supports | Outcome |
 | --- | --- | --- | --- |
-| `2025-06-18` | `2025-06-18` | `2025-06-18`, `2025-03-26` | Có thể tiếp tục. |
-| `2025-06-18` | `2025-03-26` | `2025-06-18`, `2025-03-26` | Có thể tiếp tục với hợp đồng `2025-03-26`. |
-| `2025-06-18` | `2025-03-26` | Chỉ `2025-06-18` | Không tương thích: dừng khởi tạo. |
-| `2025-06-18` | `unknown-version` | Không hỗ trợ phiên bản đó | Dừng, báo lỗi hợp đồng. |
-| Không phản hồi / thông điệp hỏng | — | Bất kỳ | Lỗi transport/handshake, chưa vào trạng thái sẵn sàng. |
+| `2025-06-18` | `2025-06-18` | `2025-06-18`, `2025-03-26` | Can proceed. |
+| `2025-06-18` | `2025-03-26` | `2025-06-18`, `2025-03-26` | Can proceed under `2025-03-26` contract. |
+| `2025-06-18` | `2025-03-26` | Only `2025-06-18` | Incompatible: abort initialization. |
+| `2025-06-18` | `unknown-version` | Does not support that version | Abort, report contract error. |
+| No response / malformed message | — | Any | Transport/handshake error; not ready. |
 
-Với **Streamable HTTP**, những phiên bản đặc tả có yêu cầu header `MCP-Protocol-Version` ở request sau khởi tạo thì Client SDK phải gửi **phiên bản đã thương lượng**. Nếu Server cấp `Mcp-Session-Id`, Client cũng cần quản lý header session theo hợp đồng. Không tự lấy `serverInfo.version` làm `MCP-Protocol-Version`.
+With **Streamable HTTP**, for specification versions requiring the `MCP-Protocol-Version` header on post-initialization requests, the Client SDK must send the **negotiated version**. If the Server issues `Mcp-Session-Id`, the Client must also manage the session header per contract. Never take `serverInfo.version` as `MCP-Protocol-Version`.
 
-Với **STDIO**, không có HTTP header; các bước tương thích diễn ra qua thông điệp JSON-RPC trên stdin/stdout. Transport khác nhau nhưng ý nghĩa của `initialize`, `serverInfo` và `capabilities` vẫn thuộc hợp đồng MCP.
+With **STDIO**, there are no HTTP headers; compatibility steps occur via JSON-RPC messages over stdin/stdout. The transport differs, yet the meaning of `initialize`, `serverInfo`, and `capabilities` remains governed by the MCP contract.
 
-Không nên “sửa” một mismatch bằng cách hard-code một chuỗi version chưa được SDK hỗ trợ; hãy xác minh phiên bản Spring AI, MCP Java SDK, transport và Server thật.
+Do not "fix" a version mismatch by hardcoding a version string unsupported by the SDK; verify the actual Spring AI, MCP Java SDK, transport, and Server versions.
 
-## 7. Hoàn tất bằng `notifications/initialized`
+## 7. Completing with `notifications/initialized`
 
-Sau khi kiểm tra `InitializeResult`, Client gửi một **notification**:
+After validating `InitializeResult`, the Client sends a **notification**:
 
 ```json
 {
@@ -258,47 +258,47 @@ Sau khi kiểm tra `InitializeResult`, Client gửi một **notification**:
 }
 ```
 
-Notification không có trường `id`, vì nó không phải request cần ghép phản hồi JSON-RPC thông thường.
+A notification has no `id` field, because it is not a request expecting a normal JSON-RPC response.
 
-Điểm cần nhớ:
+Key points:
 
-- Không gửi notification này **trước** khi Client đã chấp nhận `InitializeResult`.
-- Không tự thêm `id` như một request bình thường.
-- Không coi việc nhận `InitializeResult` là đã có ngay danh sách tool/resource.
-- Trên Streamable HTTP, notification có quy tắc HTTP response riêng; ví dụ Server có thể phản hồi `202 Accepted` body rỗng theo phiên bản.
-- Nếu SDK đã thực hiện handshake tự động, **không phát thêm một `notifications/initialized` thủ công** không có lý do.
+- Do not send this notification **before** the Client has accepted `InitializeResult`.
+- Do not add an `id` as if it were a regular request.
+- Do not treat receiving `InitializeResult` as already having the tool/resource catalog.
+- Over Streamable HTTP, notifications have specific HTTP response rules; for example, the Server may reply with an empty `202 Accepted` depending on the version.
+- If the SDK already runs the handshake automatically, **do not emit an extra manual `notifications/initialized`** without reason.
 
-Một Host có thể coi MCP Client **READY** sau khi SDK hoàn tất handshake thành công. Nếu Server có policy riêng yêu cầu xác thực ở request tiếp theo, trạng thái READY không thay thế việc kiểm tra quyền.
+A Host may treat the MCP Client as **READY** once the SDK completes the handshake successfully. If the Server enforces authentication policies on subsequent requests, READY status does not replace authorization checks.
 
-## 8. Spring AI MCP Client: cấu hình STDIO và HTTP
+## 8. Spring AI MCP Client: STDIO and HTTP configuration
 
-### 8.1. Chọn starter phù hợp
+### 8.1. Choosing the right starter
 
-Trong các release Spring AI có tổ chức MCP Client starter như nhóm 1.x:
+In Spring AI releases that organize MCP Client starters like the 1.x series:
 
 ```xml
-<!-- MCP Client cho những transport/release phù hợp, ví dụ STDIO -->
+<!-- MCP Client for matching transports/releases, e.g., STDIO -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-client</artifactId>
 </dependency>
 ```
 
-Đối với ứng dụng HTTP/reactive, có các release cung cấp:
+For HTTP/reactive applications, some releases provide:
 
 ```xml
-<!-- Kiểm tra transport mà release này hỗ trợ -->
+<!-- Verify which transports this release supports -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-client-webflux</artifactId>
 </dependency>
 ```
 
-Phải dùng BOM Spring AI tương thích Spring Boot và xác minh **phiên bản MCP Java SDK thực tế**. Tên starter chỉ gợi ý cấu hình runtime, **không tự chứng minh mọi transport (Streamable HTTP, SSE đời cũ, STDIO) và tính năng đều sẵn có**.
+Always use a Spring AI BOM compatible with Spring Boot and verify the **actual MCP Java SDK version**. Starter names only hint at runtime wiring; **they do not prove every transport (Streamable HTTP, legacy SSE, STDIO) and feature are available**.
 
-### 8.2. Ví dụ Host kết nối STDIO Server
+### 8.2. Example Host connecting to a STDIO Server
 
-Một mẫu cấu hình `application.yml` cho Client trong những release hỗ trợ nhóm property STDIO tương ứng:
+A sample `application.yml` Client configuration in releases supporting the STDIO property group:
 
 ```yaml
 spring:
@@ -314,13 +314,13 @@ spring:
                 - "/opt/mcp/orders-server.jar"
 ```
 
-Với STDIO, Host khởi chạy tiến trình Server theo executable và danh sách arguments riêng. Cần cấp biến môi trường, CWD và quyền chạy theo nhu cầu, giữ **stdout của Server chỉ dành cho MCP** và chuyển log sang stderr. Một banner hoặc `System.out.println` xuất hiện trên stdout có thể khiến quá trình `initialize` thất bại trước khi đọc `serverInfo`.
+With STDIO, the Host launches the Server process using an executable and a separate list of arguments. Supply environment variables, CWD, and execution permissions as needed, keep **Server stdout strictly for MCP**, and route logs to stderr. A banner or `System.out.println` printed to stdout can break `initialize` before `serverInfo` is even read.
 
-Đường dẫn trên là ví dụ, không phải đường dẫn có sẵn ở mọi máy. Không đặt `command: "java -jar ..."` như một lệnh shell tùy ý nếu SDK mong đợi executable riêng và `args` riêng.
+The path above is illustrative, not a path present on every machine. Do not set `command: "java -jar ..."` as an arbitrary shell string when the SDK expects a separate executable and `args`.
 
-### 8.3. Ví dụ cấu hình HTTP
+### 8.3. Example HTTP configuration
 
-Một số release Spring AI hỗ trợ khai báo kết nối Streamable HTTP theo nhóm property dành riêng cho transport; ví dụ **cấu hình minh họa cần đối chiếu tài liệu release**:
+Some Spring AI releases support declaring Streamable HTTP connections under a transport-specific property group; here is an **illustrative config to cross-check against release docs**:
 
 ```yaml
 spring:
@@ -333,31 +333,31 @@ spring:
               url: "https://mcp.example.internal/mcp"
 ```
 
-Tên chính xác của property, cách cấp auth/header, timeout, web stack và URL endpoint có thể khác theo release. **Không tự đoán rằng chỉ cần YAML này là mọi phiên bản Spring AI đều khởi chạy được**. Khi SDK chỉ hỗ trợ SSE đời cũ, phải dùng cấu hình transport tương ứng hoặc nâng cấp có kiểm soát, không giả vờ dùng Streamable HTTP.
+Exact property names, auth/header injection, timeouts, web stack, and endpoint URLs vary by release. **Do not assume this YAML alone boots in every Spring AI version**. When an SDK only supports legacy SSE, use the matching transport config or perform a controlled upgrade rather than pretending to use Streamable HTTP.
 
-Với HTTP, cần kiểm tra HTTPS, chứng chỉ, auth, header, chuyển tiếp qua reverse proxy và session ID nếu Server cấp. Một HTTP `200 OK` tại endpoint không tự chứng minh MCP handshake đã hoàn tất.
+With HTTP, verify HTTPS, certificates, auth, headers, reverse proxy forwarding, and session IDs if issued by the Server. An HTTP `200 OK` at the endpoint does not prove the MCP handshake completed.
 
-### 8.4. SYNC/ASYNC khác với stateful/stateless
+### 8.4. SYNC/ASYNC vs. stateful/stateless
 
-Spring AI và MCP Java SDK có thể có chế độ **sync** hoặc **async** để biểu diễn cách Client gọi API, bên cạnh chế độ **stateful/stateless** của Server/HTTP transport.
+Spring AI and the MCP Java SDK may offer **sync** or **async** modes describing how the Client invokes APIs, independent of the Server/HTTP transport's **stateful/stateless** mode.
 
-| Trục | Ví dụ | Ý nghĩa |
+| Axis | Example | Meaning |
 | --- | --- | --- |
-| Transport | STDIO hoặc Streamable HTTP | Đường vận chuyển JSON-RPC. |
-| Client execution | Sync/async | Cách API Client chờ/nhận kết quả. |
-| Server session | Stateful/stateless | Có duy trì trạng thái phiên trên Server hay không. |
-| Protocol version | `2025-06-18` | Tập quy tắc MCP hai phía đã thương lượng. |
-| Capabilities | tools/resources/prompts/... | Nhóm chức năng Server đã công bố. |
+| Transport | STDIO or Streamable HTTP | Path carrying JSON-RPC messages. |
+| Client execution | Sync/async | How Client APIs wait for/receive results. |
+| Server session | Stateful/stateless | Whether session state is maintained on the Server. |
+| Protocol version | `2025-06-18` | MCP rule set negotiated by both sides. |
+| Capabilities | tools/resources/prompts/... | Feature groups declared by the Server. |
 
-Đổi Client từ sync sang async **không tự biến Server thành stateless**, không tự cấp các capability chưa có, và không thay quy tắc handshake.
+Switching the Client from sync to async **does not turn the Server stateless**, does not add missing capabilities, and does not change handshake rules.
 
-## 9. Đọc serverInfo và capabilities trong ứng dụng Java
+## 9. Reading serverInfo and capabilities in a Java application
 
-### 9.1. Ưu tiên API SDK theo phiên bản
+### 9.1. Prefer version-specific SDK APIs
 
-Khi dùng Spring AI starter, Client có thể được tạo và khởi tạo qua cơ chế autoconfiguration. Khi dùng MCP Java SDK trực tiếp, thường có các bước tạo transport, xây dựng Client, gọi `initialize()` (hoặc API bất đồng bộ tương ứng), rồi đọc metadata/capabilities thông qua **đối tượng kết quả khởi tạo hoặc accessor được release hỗ trợ**.
+When using a Spring AI starter, the Client may be created and initialized via auto-configuration. When using the MCP Java SDK directly, you typically create the transport, build the Client, call `initialize()` (or the async equivalent), and read metadata/capabilities via **the initialize result object or accessors supported by your release**.
 
-Các API cụ thể như `getServerInfo()`, `getServerCapabilities()`, `getInitializeResult()` hay cách truy cập chúng **có thể khác nhau theo phiên bản**. Thay vì tự cam kết một signature Java không chắc đúng, dưới đây là thuật toán độc lập với thư viện:
+Exact APIs such as `getServerInfo()`, `getServerCapabilities()`, `getInitializeResult()`, or how they are accessed **can vary by version**. Rather than committing to an uncertain Java signature, here is a library-independent algorithm:
 
 ```text
 transport = createTransport(config)
@@ -395,11 +395,11 @@ finally:
     closeClientWhenNoLongerNeeded(client)
 ```
 
-**Đây là pseudocode**, không phải code copy-paste dùng cho mọi bản Spring AI. Nếu SDK đã khởi tạo Client bên trong bean Spring, không nên gọi `initialize()` lần nữa một cách mù quáng. Hãy dùng metadata API của **Client đã ở trạng thái READY** và quản lý vòng đời theo Spring context.
+**This is pseudocode**, not copy-paste code for every Spring AI release. If the SDK already initialized the Client inside a Spring bean, do not blindly call `initialize()` again. Use the metadata API of the **already-READY Client** and align lifecycle management with the Spring context.
 
-### 9.2. DTO nội bộ để Host xử lý metadata có kiểu
+### 9.2. Internal DTO for typed Host metadata handling
 
-Thay vì rải các đoạn kiểm tra `capabilities` vào nhiều controller, Host có thể tạo một snapshot bất biến của metadata sau khi Client khởi tạo thành công:
+Instead of scattering `capabilities` checks across controllers, the Host can build an immutable metadata snapshot once Client initialization succeeds:
 
 ```java
 import java.util.Set;
@@ -417,11 +417,11 @@ public record McpServerSnapshot(
 }
 ```
 
-Đây là **DTO Java của ứng dụng**, không phải kiểu do Spring AI/MCP SDK cung cấp. Adapter phải lấy dữ liệu từ kết quả khởi tạo thực tế, kiểm tra null/hợp lệ và chỉ tạo snapshot khi handshake hoàn tất.
+This is an **application-level Java DTO**, not a type provided by Spring AI/MCP SDK. The adapter must populate it from the actual initialize result, validate for nulls/validity, and construct the snapshot only after the handshake completes.
 
-Nếu Host có nhiều MCP Servers, `configuredServerId` nên là định danh do Host quản lý (ví dụ khóa cấu hình `orders` hoặc `knowledge`), còn `reportedServerName` là metadata Server **tự công bố**. Không dùng `reportedServerName` như khóa duy nhất hoặc căn cước tin cậy.
+If the Host connects to multiple MCP Servers, `configuredServerId` should be the Host-managed identifier (such as configuration keys `orders` or `knowledge`), whereas `reportedServerName` is **self-declared** Server metadata. Never use `reportedServerName` as a unique key or trusted identity.
 
-### 9.3. Quy tắc dựng danh mục khả năng
+### 9.3. Rules for building a capability catalog
 
 ```text
 onServerInitialized(snapshot):
@@ -442,17 +442,17 @@ onServerInitialized(snapshot):
     doNotInferPermissionsFromCapabilities()
 ```
 
-**Capability presence khác với capability value.** Ví dụ sự hiện diện của `resources` cho phép khám phá resource, còn `resources.subscribe = true` mới là một cờ cho phép dùng subscription theo phiên bản đã thương lượng. Do đó, một snapshot chỉ có tập tên capability là thuận tiện cho UI thô; với những tính năng con như `listChanged` hoặc `subscribe`, adapter cần lưu và kiểm tra **các trường chi tiết** chứ không chỉ một boolean chung.
+**Capability presence differs from capability values.** For example, the presence of `resources` enables resource discovery, whereas `resources.subscribe = true` is the flag permitting subscriptions under the negotiated version. Thus, a snapshot containing only capability names suffices for coarse UI toggles; for sub-flags like `listChanged` or `subscribe`, the adapter should store and check **the detailed fields** rather than a single generic boolean.
 
-### 9.4. Cẩn trọng với `instructions` của Server
+### 9.4. Be cautious with Server `instructions`
 
-Một số phiên bản MCP cho phép Server gửi `instructions` trong kết quả khởi tạo để hướng dẫn cách sử dụng. Host có thể đọc và hiển thị chúng, nhưng cần xem đây là **nội dung do Server cung cấp**. Không cho phép một MCP Server bên ngoài đặt ra chính sách toàn cục, yêu cầu đọc secret, bỏ qua xác thực hay tự thực thi tool chỉ dựa vào chuỗi `instructions`.
+Some MCP versions allow the Server to send `instructions` in the initialize result to guide usage. The Host can read and display them, but must treat them as **server-supplied content**. Never allow an external MCP Server to dictate global policy, request reading secrets, bypass authentication, or trigger tools solely from its `instructions` string.
 
-## 10. Khám phá cụ thể sau khi đã biết capabilities
+## 10. Specific discovery after learning capabilities
 
 ### 10.1. Tools
 
-Nếu Server trả `capabilities.tools`, MCP Client có thể gửi:
+If the Server returns `capabilities.tools`, the MCP Client can send:
 
 ```json
 {
@@ -463,15 +463,15 @@ Nếu Server trả `capabilities.tools`, MCP Client có thể gửi:
 }
 ```
 
-Một response có thể có `tools` và `nextCursor` nếu phân trang. Mỗi tool thường có `name`, `description` và `inputSchema`; các phiên bản có thể có `outputSchema` hoặc metadata bổ sung.
+A response may contain `tools` and `nextCursor` if paginated. Each tool typically has `name`, `description`, and `inputSchema`; newer versions may include `outputSchema` or additional metadata.
 
-**Không suy luận số lượng tool từ capabilities:** `tools: {}` có thể đi cùng danh sách `tools: []`. Client nên xử lý danh sách rỗng mà không coi đó là lỗi khởi tạo.
+**Do not infer tool count from capabilities:** `tools: {}` can accompany an empty `tools: []` list. The Client should handle an empty list without treating it as an initialization failure.
 
-Khi kết nối nhiều Server, hai Server có thể công bố tool cùng tên. Host cần chiến lược **namespace/định danh nguồn**, không chỉ ghép mọi tool vào cùng một map theo tên rồi ghi đè tool khác.
+When connecting to multiple Servers, two Servers may expose tools with the same name. The Host needs a **namespacing/source-identification strategy**, rather than dumping every tool into one name-keyed map and overwriting another Server's tool.
 
 ### 10.2. Resources
 
-Nếu Server trả `capabilities.resources`, Client có thể khám phá `resources/list` và các resource templates khi được SDK hỗ trợ:
+If the Server returns `capabilities.resources`, the Client can discover `resources/list` and resource templates when supported by the SDK:
 
 ```json
 {
@@ -482,13 +482,13 @@ Nếu Server trả `capabilities.resources`, Client có thể khám phá `resour
 }
 ```
 
-Danh mục chỉ chứa **metadata URI**, không có nghĩa nội dung đã được đưa vào `ChatClient`. Client đọc bằng `resources/read` khi có quyền và cần thiết, có thể nhận text hoặc blob tùy MIME type.
+The catalog only contains **URI metadata**; it does not mean the content is already loaded into `ChatClient`. The Client reads via `resources/read` when authorized and needed, receiving text or blob content depending on MIME type.
 
-Nếu phản hồi có `nextCursor`, Client tiếp tục phân trang theo cursor opaque, không tự suy luận offset. **Capability resources không tự cấp quyền đọc mọi URI**.
+If the response includes `nextCursor`, paginate using the opaque cursor rather than guessing offsets. **Having the `resources` capability does not grant permission to read every URI**.
 
 ### 10.3. Prompts
 
-Nếu Server công bố `capabilities.prompts`, Client có thể lấy danh mục bằng:
+If the Server advertises `capabilities.prompts`, the Client can fetch the catalog via:
 
 ```json
 {
@@ -499,150 +499,150 @@ Nếu Server công bố `capabilities.prompts`, Client có thể lấy danh mụ
 }
 ```
 
-Sau đó Client/Host chọn một prompt và gọi `prompts/get` với name/arguments phù hợp. Không tự chạy một prompt mới được khám phá như **system instruction** có quyền cao; Host phải áp dụng chính sách tin cậy và ngữ cảnh của ứng dụng.
+Then the Client/Host selects a prompt and calls `prompts/get` with appropriate name/arguments. Do not automatically run newly discovered prompts as high-privilege **system instructions**; the Host must enforce trust policies and application context.
 
-### 10.4. Completions và các capability không bắt buộc
+### 10.4. Completions and optional capabilities
 
-Nếu Server hỗ trợ `completions`, Client có thể dùng `completion/complete` để gợi ý giá trị argument. Gợi ý này **không thay thế validation** ở `prompts/get` hoặc `resources/read`.
+If the Server supports `completions`, the Client can use `completion/complete` to suggest argument values. These suggestions **do not replace validation** in `prompts/get` or `resources/read`.
 
-Nếu Server không có `logging`, `completions` hoặc `resources.subscribe`, Host nên **ẩn chức năng hoặc dùng fallback được thiết kế**, thay vì thử gọi rồi tự khẳng định Server có lỗi.
+If the Server lacks `logging`, `completions`, or `resources.subscribe`, the Host should **hide those UI options or apply a designed fallback**, rather than calling them anyway and marking the Server broken.
 
-## 11. Vòng đời Client trong Spring Boot
+## 11. Client lifecycle in Spring Boot
 
-Một MCP Client dài hạn thường gắn với **vòng đời ứng dụng hoặc một nhóm phiên/kết nối do Host quản lý**. Không phải cứ người dùng gõ một câu là phải khởi chạy lại toàn bộ MCP Server STDIO hay thương lượng phiên bản mới.
+A long-lived MCP Client is normally tied to **the application lifecycle or a Host-managed session/connection pool**. You do not relaunch the entire STDIO MCP Server or renegotiate versions for every single user message.
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> CONNECTING: tạo transport
-    CONNECTING --> INITIALIZING: kết nối có thể trao đổi
-    CONNECTING --> FAILED: không spawn / không kết nối
-    INITIALIZING --> READY: initialize hợp lệ + initialized
-    INITIALIZING --> FAILED: mismatch / timeout / JSON-RPC lỗi
+    CREATED --> CONNECTING: create transport
+    CONNECTING --> INITIALIZING: connection ready for exchange
+    CONNECTING --> FAILED: spawn failed / connection failed
+    INITIALIZING --> READY: valid initialize + initialized
+    INITIALIZING --> FAILED: mismatch / timeout / JSON-RPC error
     READY --> READY: list, call, read
-    READY --> DEGRADED: đứt kết nối / backend lỗi
-    DEGRADED --> CONNECTING: chính sách reconnect có kiểm soát
-    DEGRADED --> CLOSED: quyết định dừng
-    FAILED --> CLOSED: dọn tài nguyên
+    READY --> DEGRADED: connection lost / backend error
+    DEGRADED --> CONNECTING: controlled reconnect policy
+    DEGRADED --> CLOSED: decide to stop
+    FAILED --> CLOSED: clean up resources
     READY --> CLOSED: Host shutdown
     CLOSED --> [*]
 ```
 
-Đây là **state machine logic của ứng dụng**, không phải tên các enum trạng thái có sẵn trong mọi MCP SDK. Một số SDK quản lý reconnect và cleanup bên trong transport; cần xem rõ semantics của release đang sử dụng.
+This is an **application-level logical state machine**, not built-in enum state names present in every MCP SDK. Some SDKs manage reconnection and cleanup internally inside the transport; verify the exact semantics of your release.
 
-### 11.1. Startup và sẵn sàng sử dụng
+### 11.1. Startup and readiness
 
-Khi Host khởi động, có hai chiến lược:
+At Host startup, there are two strategies:
 
-- **Eager initialization:** tạo và initialize những MCP Clients bắt buộc trong giai đoạn startup. Nếu Server quan trọng không sẵn sàng, ứng dụng có thể báo lỗi khởi động hoặc giảm readiness.
-- **Lazy initialization:** chỉ kết nối khi người dùng/luồng công việc cần. Giảm chi phí startup nhưng request đầu tiên có thể chậm hoặc thất bại tại runtime.
+- **Eager initialization:** create and initialize required MCP Clients during startup. If a critical Server is unavailable, the app can fail startup or lower readiness.
+- **Lazy initialization:** connect only when a user/workflow needs it. Reduces startup cost, though the first request may be slower or fail at runtime.
 
-Nếu Host có nhiều MCP Servers, nên xác định **server nào bắt buộc** và **server nào tùy chọn**. Việc một MCP Server không khởi tạo được không nhất thiết phải làm sập toàn bộ ứng dụng, nhưng không được hiển thị tính năng tool của Server đó như đang hoạt động.
+If the Host uses multiple MCP Servers, define **which servers are mandatory** and **which are optional**. One MCP Server failing to initialize does not have to crash the whole application, provided its tools are not advertised as active.
 
-### 11.2. Timeout và hủy kết nối
+### 11.2. Timeouts and cancellation
 
-Cần đặt giới hạn hợp lý cho:
+Set reasonable bounds for:
 
-- Thời gian spawn/connect transport.
-- Thời gian chờ `initialize`.
-- Thời gian lấy `tools/list`, `resources/list`, `prompts/list`.
-- Thời gian `tools/call` (có thể khác với discovery).
-- Thời gian dừng hoặc cleanup process/HTTP transport.
+- Transport spawn/connect time.
+- Waiting for `initialize`.
+- Fetching `tools/list`, `resources/list`, `prompts/list`.
+- `tools/call` execution (which may differ from discovery).
+- Process/HTTP transport stop or cleanup time.
 
-Không tự dùng một timeout quá ngắn cho mọi tool, nhưng cũng không cho Client chờ vô hạn. Khi kết nối mất trong một tool ghi dữ liệu, cần kiểm tra **trạng thái nghiệp vụ và idempotency** trước khi retry.
+Do not force an overly short timeout across every tool, yet never let the Client wait forever. When a connection drops during a write tool, check **business state and idempotency** before retrying.
 
-### 11.3. Dọn tài nguyên khi shutdown
+### 11.3. Cleaning up resources on shutdown
 
-Với **STDIO**, SDK/Host cần đóng luồng và dừng tiến trình con đúng cách. Với **HTTP**, cần đóng những stream/kết nối/phiên đang quản lý, thực hiện session termination khi phiên bản/Server hỗ trợ và hủy subscriptions.
+With **STDIO**, the SDK/Host must close streams and stop child processes cleanly. With **HTTP**, close managed streams/connections/sessions, perform session termination when supported by version/Server, and cancel subscriptions.
 
-Nếu dùng bean do Spring AI autoconfigure, ưu tiên để **Spring context và SDK xử lý lifecycle**. Nếu tự tạo Client, cần có cơ chế close/dispose rõ ràng, tránh hai lớp cùng đóng một Client đang dùng hoặc để process con tồn tại sau khi Host đã dừng.
+If using Spring AI auto-configured beans, prefer letting the **Spring context and SDK handle lifecycle**. If creating Clients manually, implement explicit close/dispose logic so two layers neither double-close an active Client nor leave orphan child processes running after Host shutdown.
 
-## 12. Quản lý lỗi khi khởi tạo và khám phá
+## 12. Handling errors during initialization and discovery
 
-| Triệu chứng | Tầng lỗi | Cần kiểm tra |
+| Symptom | Error layer | What to inspect |
 | --- | --- | --- |
-| Không chạy được `java` hoặc JAR | Spawn/STDIO process. | `command`, `args`, PATH, quyền, JDK, CWD. |
-| `initialize` trả dữ liệu không phải JSON-RPC | STDIO output bị trộn. | Banner, `System.out.println`, log stdout; phải chuyển diagnostic sang stderr. |
-| Không tới được HTTP endpoint | HTTP/network. | URL, DNS, TLS, proxy, authentication, timeout. |
-| HTTP 401/403 | Auth/authorization. | Token, scope, quyền; session ID không phải credential. |
-| Server trả protocolVersion chưa được Client hỗ trợ | Tương thích giao thức. | Phiên bản MCP SDK, tập version Client hỗ trợ, chính sách fallback. |
-| `InitializeResult` thiếu thông tin bắt buộc | Protocol/SDK. | Kiểm tra response và phần mềm Server; không đánh dấu READY. |
-| `notifications/initialized` thất bại | Trình tự giao thức/transport. | SDK Client, phiên bản giao thức, HTTP response semantics. |
-| `serverInfo.name` khác mong đợi | Khác cấu hình hoặc Server tự nhận diện. | Xác minh endpoint/process **đã tin cậy**; không dựa tên để xác thực. |
-| Có `capabilities.tools` nhưng `tools/list` rỗng | Danh sách tool thực tế trống hoặc theo quyền. | Không coi capability là danh sách tool. |
-| Không thấy `resources` hoặc `prompts` | Server không công bố khả năng hoặc SDK chưa đăng ký. | Cấu hình Server, phiên bản SDK, capability advertisement. |
-| `tools/list` trả method not found | Server không triển khai/đăng ký đúng hoặc mismatch. | Capability, initialization, tên method, transport. |
-| HTTP Server cấp session ID nhưng request sau trả 404 | Phiên hết hạn hoặc request tới replica không có state. | `Mcp-Session-Id`, session affinity/store, TTL, SDK. |
-| Header `MCP-Protocol-Version` không hợp lệ | Phiên bản header không khớp hợp đồng. | Version đã thương lượng và gateway. |
-| Reconnect rồi tool ghi bị chạy hai lần | Retry không kiểm soát. | Cơ chế idempotency và trạng thái nghiệp vụ. |
+| Cannot run `java` or JAR | Spawn/STDIO process. | `command`, `args`, PATH, permissions, JDK, CWD. |
+| `initialize` returns non-JSON-RPC data | Mixed STDIO output. | Banner, `System.out.println`, stdout logs; move diagnostics to stderr. |
+| Cannot reach HTTP endpoint | HTTP/network. | URL, DNS, TLS, proxy, authentication, timeouts. |
+| HTTP 401/403 | Auth/authorization. | Token, scopes, permissions; session ID is not a credential. |
+| Server returns unsupported `protocolVersion` | Protocol compatibility. | MCP SDK version, Client supported versions, fallback policy. |
+| `InitializeResult` missing required fields | Protocol/SDK. | Inspect response and Server software; do not mark READY. |
+| `notifications/initialized` fails | Protocol/transport sequence. | Client SDK, protocol version, HTTP response semantics. |
+| Unexpected `serverInfo.name` | Config difference or Server self-ID. | Verify **trusted** endpoint/process; do not authenticate by name. |
+| `capabilities.tools` present but `tools/list` empty | Actual tool list is empty or filtered by auth. | Do not treat capability as a tool list. |
+| Missing `resources` or `prompts` | Server did not declare capability or SDK omitted registration. | Server config, SDK version, capability advertisement. |
+| `tools/list` returns method not found | Server did not implement/register properly or mismatch. | Capabilities, initialization, method name, transport. |
+| HTTP Server issues session ID but next request returns 404 | Session expired or request hit stateless replica. | `Mcp-Session-Id`, session affinity/store, TTL, SDK. |
+| Invalid `MCP-Protocol-Version` header | Header version violates contract. | Negotiated version and gateway behavior. |
+| Write tool runs twice after reconnect | Uncontrolled retry. | Idempotency mechanism and business state. |
 
-Khi lỗi thuộc **kết nối hoặc giao thức**, Client có thể chưa nhận được `CallToolResult`. Khi tool đã được gọi và thất bại ở tầng nghiệp vụ, Server có thể trả `CallToolResult` với `isError: true`. Hai loại lỗi không được trộn làm một, nếu không Host sẽ retry hoặc báo trạng thái sai.
+When an error occurs at the **connection or protocol** level, the Client may never receive a `CallToolResult`. When a tool runs and fails in business logic, the Server may return a `CallToolResult` with `isError: true`. Never conflate the two error types, or the Host will retry or report status incorrectly.
 
-### 12.1. Reconnect không phải cứ gọi lại mọi method
+### 12.1. Reconnecting does not mean blindly replaying every method
 
-Sau khi mất HTTP session hoặc tiến trình STDIO, Client có thể cần **tạo kết nối mới và `initialize` lại** theo SDK. Khi làm vậy:
+After losing an HTTP session or STDIO process, the Client may need to **open a new connection and re-`initialize`** per the SDK. When doing so:
 
-1. Bỏ trạng thái READY cũ và cập nhật trạng thái kết nối.
-2. Lấy lại `serverInfo`, protocol version và capabilities.
-3. Làm mới các danh sách tool/resource/prompt đã cache, vì Server có thể đã nâng cấp.
-4. Khôi phục subscription chỉ khi SDK và chính sách cho phép.
-5. **Không tự phát lại lời gọi ghi chưa rõ kết quả**, ví dụ đặt hàng hoặc gửi email.
+1. Clear the old READY state and update connection status.
+2. Re-read `serverInfo`, protocol version, and capabilities.
+3. Refresh cached tool/resource/prompt lists, as the Server may have upgraded.
+4. Restore subscriptions only if allowed by SDK and policy.
+5. **Never replay write calls with unknown outcomes**, such as placing orders or sending emails.
 
-Nếu Server không thể kết nối lại, Host nên hiển thị tính năng liên quan là tạm không sẵn sàng thay vì đưa tools cũ cho model mà không có thực thi tương ứng.
+If the Server cannot reconnect, the Host should mark related features temporarily unavailable rather than leaving stale tools wired into the model with no backing execution.
 
-## 13. Bảo mật khi đọc Server metadata
+## 13. Security when reading Server metadata
 
-Một MCP Server có thể tự khai báo những khả năng và hướng dẫn của nó, nhưng Host phải quyết định **độ tin cậy và quyền sử dụng**. Các nguyên tắc quan trọng:
+An MCP Server can declare its own capabilities and instructions, but the Host must decide **trust and usage permissions**. Key principles:
 
-1. **Xác minh đích kết nối:** với HTTP kiểm tra TLS, hostname, auth và cấu hình proxy; với STDIO chỉ chạy executable đã được quản trị cho phép.
-2. **Không tin `serverInfo.name` như identity:** Server tự chọn tên; dùng định danh do Host quản lý và cơ chế xác thực transport.
-3. **Không nâng quyền từ capabilities:** capability `tools` không có nghĩa mọi công cụ được phép gọi; mỗi tool/service cần kiểm tra quyền.
-4. **Kiểm soát `instructions` từ Server:** coi là nội dung do nguồn ngoài cung cấp, không phải chỉ thị hệ thống có quyền cao hơn chính sách Host.
-5. **Giới hạn tool được đưa vào model:** chỉ công bố những công cụ phù hợp với người dùng, nhiệm vụ và môi trường; tránh tool nguy hiểm nếu không có xác nhận/ủy quyền.
-6. **Bảo vệ token, session và log:** không đưa `Authorization`, session ID, credential hoặc dữ liệu người dùng vào thông điệp chẩn đoán công khai.
-7. **Coi tool/resource output là dữ liệu không đáng tin:** đề phòng prompt injection, SQL/command injection và URI không được phép khi Host xử lý kết quả.
-8. **Quản lý nhiều Server cẩn thận:** Server tự công bố tool trùng tên với Server nội bộ không được phép “chiếm” routing hoặc policy của tool cũ.
-9. **Kiểm tra phiên bản thật:** chỉ bật tính năng Client đã triển khai được, không tự phát sinh handler sampling/elicitation giả khi Server yêu cầu.
+1. **Verify the connection target:** for HTTP check TLS, hostname, auth, and proxy configuration; for STDIO run only administratively approved executables.
+2. **Do not trust `serverInfo.name` as identity:** the Server picks its own name; rely on Host-managed identifiers and transport authentication.
+3. **Do not escalate privileges from capabilities:** a `tools` capability does not permit calling every tool; each tool/service must enforce authorization.
+4. **Control Server `instructions`:** treat them as external content, never as system instructions outranking Host policy.
+5. **Limit tools exposed to the model:** advertise only tools appropriate for the user, task, and environment; guard dangerous tools with confirmation/authorization.
+6. **Protect tokens, sessions, and logs:** never put `Authorization`, session IDs, credentials, or user data in public diagnostic messages.
+7. **Treat tool/resource outputs as untrusted data:** defend against prompt injection, SQL/command injection, and unauthorized URIs when the Host processes results.
+8. **Manage multiple Servers carefully:** a Server declaring a tool with the same name as an internal Server must not hijack routing or policy.
+9. **Verify real version support:** only advertise Client features actually implemented; never stub fake sampling/elicitation handlers if the Server requests them.
 
-Kết nối MCP đúng giao thức **không tương đương** một liên kết đáng tin cậy về bảo mật.
+A protocol-valid MCP connection **is not equivalent to** a security-trusted link.
 
-## 14. Ma trận kiểm thử khởi tạo và capabilities
+## 14. Initialization and capabilities test matrix
 
-Nên thử bằng MCP Client/test harness trên **đúng phiên bản Spring AI/MCP SDK và transport dự kiến** trước khi tích hợp model. Có thể kiểm thử phần lớn handshake và metadata mà không cần gọi LLM.
+Test with an MCP Client/test harness on the **exact target Spring AI/MCP SDK and transport versions** before integrating the model. Most handshake and metadata checks can run without calling an LLM.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected outcome |
 | --- | --- | --- |
-| STDIO startup | Spawn Server bằng `command`/`args` thực tế. | Process chạy, stdout chỉ chứa MCP, stderr chứa log. |
-| HTTP endpoint | Kết nối tới đúng MCP URL. | TLS/auth/transport thành công; chưa coi HTTP 200 là READY. |
-| Initialize hợp lệ | Gửi `initialize` với version Client hỗ trợ. | Server trả `InitializeResult` đúng hình dạng. |
-| Kiểm tra version | Server chọn version nằm trong tập Client hỗ trợ. | Client chấp nhận và tiếp tục. |
-| Version mismatch | Server chọn version Client không triển khai. | Khởi tạo thất bại; không gọi `tools/list`. |
-| Initialized notification | Gửi sau response hợp lệ. | Hoàn tất trình tự MCP; không có JSON-RPC `id` trên notification. |
-| Server info | Đọc `serverInfo.name/version`. | Giá trị được hiển thị như metadata, không dùng để chứng thực. |
-| Không có tools | `capabilities` không có `tools`. | Host không tự công bố công cụ từ Server. |
-| Tools có nhưng list rỗng | `tools: {}`, `tools/list => []`. | Danh sách rỗng hợp lệ; không tự tạo tool. |
-| Có resources | `capabilities.resources` tồn tại. | Client gọi danh mục/đọc URI được phép khi cần. |
-| Có prompts | `capabilities.prompts` tồn tại. | Client khám phá `prompts/list` trước khi `prompts/get`. |
-| Chỉ có tools, không completions | Không có `completions`. | Host không gọi `completion/complete`. |
-| Capability cờ con | `resources.subscribe: false`. | Không đăng ký subscription. |
-| Nhiều Server trùng tên | Hai Server công bố cùng `serverInfo.name`. | Host phân biệt theo configuredServerId và trust policy. |
-| Mất session HTTP | Server báo session không còn tồn tại. | Client khởi tạo phiên mới theo SDK, làm mới metadata. |
-| Server restart với capability mới | Sau reconnect `tools` xuất hiện/biến mất. | Host cập nhật danh sách khả dụng; không dùng cache cũ mù quáng. |
-| Tool bị từ chối | Caller không có quyền dùng tool đã công bố. | Không có dữ liệu trái phép; capability không làm vượt quyền. |
-| Mất phản hồi khi ghi | Ngắt transport sau thao tác có tác dụng phụ. | Không tự retry gây nhân đôi, có kiểm tra idempotency. |
-| Shutdown | Đóng Host sau nhiều lượt gọi. | Client, process/stream/session được cleanup đúng thiết kế. |
+| STDIO startup | Spawn Server with real `command`/`args`. | Process runs, stdout has only MCP, stderr has logs. |
+| HTTP endpoint | Connect to exact MCP URL. | TLS/auth/transport succeed; HTTP 200 alone is not READY. |
+| Valid initialize | Send `initialize` with Client-supported version. | Server returns well-formed `InitializeResult`. |
+| Version check | Server picks version in Client's supported set. | Client accepts and proceeds. |
+| Version mismatch | Server picks version Client does not implement. | Initialization fails; `tools/list` is not called. |
+| Initialized notification | Send after valid response. | Completes MCP sequence; no JSON-RPC `id` on notification. |
+| Server info | Read `serverInfo.name/version`. | Displayed as metadata; never used for authentication. |
+| No tools | `capabilities` omits `tools`. | Host does not advertise tools from this Server. |
+| Tools present but empty list | `tools: {}`, `tools/list => []`. | Empty list is valid; no fabricated tools. |
+| Resources present | `capabilities.resources` exists. | Client lists/reads permitted URIs when needed. |
+| Prompts present | `capabilities.prompts` exists. | Client discovers `prompts/list` before `prompts/get`. |
+| Tools only, no completions | `completions` absent. | Host does not call `completion/complete`. |
+| Capability sub-flag | `resources.subscribe: false`. | Does not register subscriptions. |
+| Multiple Servers with same name | Two Servers report identical `serverInfo.name`. | Host distinguishes via `configuredServerId` and trust policy. |
+| Lost HTTP session | Server reports session no longer exists. | Client starts new session per SDK and refreshes metadata. |
+| Server restarts with new capabilities | After reconnect `tools` appear/disappear. | Host updates available list; does not blindly use stale cache. |
+| Unauthorized tool | Caller lacks permission for advertised tool. | No unauthorized data returned; capability does not bypass auth. |
+| Lost response during write | Cut transport after side-effecting call. | No blind retry causing duplication; idempotency checked. |
+| Shutdown | Stop Host after multiple calls. | Clients, processes/streams/sessions cleaned up as designed. |
 
-### 14.1. Quan sát tối thiểu
+### 14.1. Minimal observability
 
-Các trường log/metric không nhạy cảm có thể gồm `configuredServerId`, trạng thái vòng đời (CONNECTING/INITIALIZING/READY/FAILED), tên Server đã khai báo, protocol version đã thương lượng, **tập capability**, thời gian khởi tạo, số tool/resource/prompt, số lỗi khởi tạo và correlation ID.
+Non-sensitive log/metric fields may include `configuredServerId`, lifecycle state (CONNECTING/INITIALIZING/READY/FAILED), declared Server name, negotiated protocol version, **capability set**, initialization duration, tool/resource/prompt counts, initialization errors, and correlation IDs.
 
-Tránh in thẳng **token, `Mcp-Session-Id`, prompt nội bộ, resource content hoặc thông tin cá nhân**. Khi ghi metadata theo môi trường nhiều tenant, cần áp dụng chính sách phân quyền và giảm thông tin hiển thị.
+Avoid printing raw **tokens, `Mcp-Session-Id`, internal prompts, resource contents, or personal data**. When logging metadata in multi-tenant environments, enforce access controls and minimize exposed details.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài 1. Client nhận capability nhưng chưa có tool
+### Exercise 1. Client receives capability but no tools yet
 
-Server trả:
+The Server returns:
 
 ```json
 {
@@ -655,47 +655,47 @@ Server trả:
 }
 ```
 
-Có được khẳng định Server đang có ít nhất một tool không? Client phải gọi method nào tiếp theo trước khi Host cho model nhìn thấy danh sách công cụ?
+Can you conclude the Server has at least one tool? Which method must the Client call next before the Host exposes the tool list to the model?
 
-**Định hướng:** chưa thể khẳng định; cần hoàn tất `notifications/initialized`, sau đó gọi `tools/list` và kiểm tra danh mục thực tế.
+**Guidance:** you cannot conclude that yet; complete `notifications/initialized`, then call `tools/list` and inspect the actual catalog.
 
-### Bài 2. Phiên bản Server khác phiên bản Client đề xuất
+### Exercise 2. Server version differs from Client proposal
 
-Client đề xuất `2025-06-18`, Server chọn `2025-03-26`. Client hiện chỉ hỗ trợ `2025-06-18`.
+The Client proposes `2025-06-18`, and the Server selects `2025-03-26`. The Client currently supports only `2025-06-18`.
 
-Server đã trả HTTP 200, vậy Client có được coi là READY không? Tại sao không nên tự set `MCP-Protocol-Version: 2025-06-18` để “ép” Server đồng ý?
+The Server returned HTTP 200—should the Client be marked READY? Why should you not force `MCP-Protocol-Version: 2025-06-18` to "make" the Server agree?
 
-**Định hướng:** không; Client phải chấp nhận version được chọn bằng khả năng triển khai thực tế. Header sai không làm SDK tự có tính năng của phiên bản khác.
+**Guidance:** no; the Client can only accept a selected version if it actually implements it. A mismatched header does not give the SDK capabilities from another protocol version.
 
-### Bài 3. Hai Server cùng tên
+### Exercise 3. Two Servers with the same name
 
-Một Host có hai kết nối:
+A Host has two connections:
 
 ```text
 configuredServerId: orders-local
 configuredServerId: orders-remote
 ```
 
-Cả hai trả `serverInfo.name: "orders-server"`. Thiết kế key để lưu metadata và tool routing an toàn. Có nên chỉ dựa trên tên Server tự công bố không?
+Both return `serverInfo.name: "orders-server"`. Design a key for storing metadata and routing tools safely. Should you rely solely on the Server's self-reported name?
 
-**Định hướng:** dùng identity/khóa cấu hình Host kiểm soát và trust policy; tên Server tự công bố chỉ để hiển thị và chẩn đoán.
+**Guidance:** use the Host-controlled identity/configuration key and trust policy; the self-reported Server name is only for display and diagnostics.
 
-### Bài 4. Server công bố prompts nhưng không có completions
+### Exercise 4. Server advertises prompts but not completions
 
-Host hiển thị form chọn `support.reply`, cần nhập `ticketId`. Server trả `capabilities.prompts` nhưng không có `completions`.
+The Host displays a form to select `support.reply`, requiring `ticketId`. The Server returns `capabilities.prompts` without `completions`.
 
-Host có nên gọi `completion/complete` để lấy gợi ý không? Làm sao lấy prompt đúng và kiểm tra required arguments?
+Should the Host call `completion/complete` to fetch suggestions? How should it retrieve the right prompt and validate required arguments?
 
-**Định hướng:** không nên gọi tính năng không được công bố. Dùng `prompts/list`, form nhập tham số và `prompts/get`; Server vẫn phải validate.
+**Guidance:** do not call unadvertised features. Use `prompts/list`, an input form for parameters, and `prompts/get`; the Server must still validate inputs.
 
-### Bài 5. Kết nối mất sau thao tác ghi
+### Exercise 5. Connection lost after a write operation
 
-Host gọi `orders.create`; HTTP timeout, rồi Client reconnect thành công và `serverInfo.version` tăng từ `1.0` lên `1.1`. Host có nên tự gọi lại `orders.create` không? Thông tin nào phải được khám phá lại?
+The Host calls `orders.create`; HTTP times out, then the Client reconnects successfully and `serverInfo.version` increases from `1.0` to `1.1`. Should the Host automatically re-call `orders.create`? Which information must be rediscovered?
 
-**Định hướng:** không retry mù thao tác ghi; kiểm tra idempotency/trạng thái giao dịch. Sau reconnect, đọc lại protocol version, serverInfo, capabilities và danh sách tool liên quan.
+**Guidance:** never blindly retry write operations; check idempotency/transaction status. After reconnecting, re-read protocol version, `serverInfo`, `capabilities`, and relevant tool catalogs.
 
-## 16. Tóm tắt kiến thức cần nhớ
+## 16. Summary of key takeaways
 
-MCP Client cần **kết nối transport, gửi `initialize`, kiểm tra phiên bản MCP và `InitializeResult`, hoàn tất `notifications/initialized` rồi mới sử dụng các khả năng của Server**. `serverInfo` mô tả tên/phiên bản **ứng dụng Server**, còn `capabilities` nói nhóm chức năng Server công bố. Chúng **không phải** danh sách tool cụ thể, quyền truy cập hay bằng chứng danh tính đáng tin.
+An MCP Client must **connect its transport, send `initialize`, verify the MCP version and `InitializeResult`, complete `notifications/initialized`, and only then use Server capabilities**. `serverInfo` describes the **Server application's** name and version, while `capabilities` describes the feature groups the Server declares. They are **not** concrete tool lists, access permissions, or trustworthy identity proof.
 
-Với Spring AI, nên dùng starter và MCP Java SDK tương thích transport/version, đọc metadata qua API được release thực sự hỗ trợ, rồi mới đưa những `ToolCallback` phù hợp vào `ChatClient`. Khi mất kết nối, quản lý vòng đời Client rõ ràng, làm mới metadata/capabilities sau khi reconnect, đóng tài nguyên khi shutdown và không retry mù thao tác có tác dụng phụ. Kiểm thử handshake và danh sách capability độc lập với LLM sẽ giúp chẩn đoán lỗi nhanh và xây dựng Host an toàn hơn.
+With Spring AI, use a starter and MCP Java SDK compatible with your transport and version, read metadata via APIs genuinely supported by your release, and only then wire appropriate `ToolCallback` instances into `ChatClient`. On disconnects, manage the Client lifecycle explicitly, refresh metadata/capabilities after reconnecting, release resources on shutdown, and never blindly retry side-effecting operations. Testing the handshake and capability discovery independently of the LLM speeds up debugging and builds a safer Host.

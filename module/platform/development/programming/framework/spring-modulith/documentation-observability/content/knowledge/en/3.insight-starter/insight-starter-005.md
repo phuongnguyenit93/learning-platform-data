@@ -1,80 +1,80 @@
-# Khi nên dùng starter và khi khai báo artifact riêng
+# When to Use the Starter vs. Declaring Separate Artifacts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **Spring Modulith Insight starter** trong quan sát các application module của ứng dụng Spring Boot.
-- Chọn giữa **`spring-modulith-starter-insight`** và các artifact riêng lẻ như **`spring-modulith-actuator`**, **`spring-modulith-observability-core`**, **`spring-modulith-observability-api`**.
-- Phân biệt công cụ quan sát lúc ứng dụng chạy với công cụ **sinh tài liệu module** lúc build/test.
-- Khai báo dependency Maven hoặc Gradle đúng **scope**, tránh lặp starter, nhầm phạm vi compile/runtime hoặc thiếu phần xuất telemetry.
-- Kiểm tra lựa chọn của mình bằng dependency tree, Actuator endpoint và dữ liệu quan sát thực tế.
+- Explain the role of **Spring Modulith Insight starter** in observing application modules of a Spring Boot application.
+- Choose between **`spring-modulith-starter-insight`** and individual artifacts such as **`spring-modulith-actuator`**, **`spring-modulith-observability-core`**, and **`spring-modulith-observability-api`**.
+- Distinguish runtime observation tools from tools that **generate module documentation** during build/test.
+- Declare Maven or Gradle dependencies with the proper **scope**, avoiding duplicate starters, compile/runtime scope mistakes, or missing telemetry export components.
+- Verify your choice using the dependency tree, Actuator endpoints, and real observability data.
 
-## 1. Đặt bài toán đúng: ta muốn thấy gì ở application module?
+## 1. Framing the Problem Right: What Do We Want to See in Application Modules?
 
-Giả sử ứng dụng bán hàng có ba application module: `orders`, `inventory` và `payments`. Nhóm phát triển có ba nhu cầu:
+Suppose a retail application has three application modules: `orders`, `inventory`, and `payments`. The development team has three needs:
 
-1. **Xem cấu trúc:** module nào tồn tại và module nào phụ thuộc module nào?
-2. **Quan sát luồng chạy:** khi `orders` gọi API của `inventory`, có tạo span/trace để tìm nguyên nhân chậm hoặc lỗi không?
-3. **Sinh tài liệu lâu dài:** tạo sơ đồ component, Application Module Canvas để review trên pull request hoặc đưa vào tài liệu kiến trúc.
+1. **Inspect structure:** which modules exist and which module depends on which?
+2. **Observe execution flow:** when `orders` calls `inventory`'s API, are spans/traces generated to find slow steps or errors?
+3. **Generate long-lived documentation:** produce component diagrams and an Application Module Canvas for pull request reviews or architectural documentation.
 
-Cả ba nhu cầu đều liên quan đến kiến trúc module, nhưng không nhất thiết dùng cùng một dependency. Spring Modulith cung cấp một **starter tiện dụng cho runtime insight**, đồng thời công bố những artifact riêng cho từng khả năng.
+All three needs relate to module architecture, yet they do not necessarily use the same dependency. Spring Modulith provides a **convenience starter for runtime insight**, while also publishing separate artifacts for individual capabilities.
 
-Trong bài này:
+In this lesson:
 
-- **Starter** là artifact gom nhiều dependency thường dùng cùng nhau, giúp bật nhanh một tập khả năng.
-- **Artifact riêng** là một thư viện cụ thể được khai báo trực tiếp để sử dụng đúng tính năng cần thiết.
-- **Application module** là đơn vị tổ chức nghiệp vụ trong ứng dụng. Đây không phải tên gọi khác của Maven artifact hay Gradle module.
+- A **Starter** is an artifact that bundles multiple commonly co-used dependencies, letting you quickly enable a set of capabilities.
+- An **Individual artifact** is a specific library declared directly to use only the required feature.
+- An **Application module** is a business-organization unit inside an application. It is not another name for a Maven artifact or a Gradle subproject/module.
 
-Phân biệt ba khái niệm này rất quan trọng: một ứng dụng có 10 application module vẫn có thể chỉ cần **một** dependency `spring-modulith-starter-insight` ở runtime.
+Distinguishing these three concepts is vital: an application with 10 application modules may still need only **one** `spring-modulith-starter-insight` dependency at runtime.
 
-## 2. Insight starter thực sự mang theo gì?
+## 2. What Does Insight Starter Actually Bring In?
 
-Theo tài liệu Spring Modulith, `spring-modulith-starter-insight` gom các thành phần sau (chi tiết dependency và scope nội bộ có thể khác theo dòng phiên bản):
+According to the Spring Modulith documentation, `spring-modulith-starter-insight` bundles the following components (internal dependency details and scopes may vary across release lines):
 
-| Artifact được gom | Trách nhiệm |
+| Bundled artifact | Responsibility |
 | --- | --- |
-| `spring-modulith-actuator` | Đưa thông tin cấu trúc application module ra thông qua Spring Boot Actuator. |
-| `spring-modulith-observability-core` | Instrument tương tác giữa các module để tạo thông tin quan sát, bao gồm Micrometer observations/spans. |
-| `spring-modulith-observability-api` | Các API tùy biến observability, chẳng hạn tùy biến metrics cho event publication hoặc observation convention. |
-| `spring-boot-starter-actuator` | Hạ tầng Actuator chung của Spring Boot để đăng ký và quản lý các endpoint, tích hợp quan sát vận hành. |
+| `spring-modulith-actuator` | Exposes application module structure information through Spring Boot Actuator. |
+| `spring-modulith-observability-core` | Instruments interactions between modules to produce observability data, including Micrometer observations/spans. |
+| `spring-modulith-observability-api` | Observability customization APIs, such as customizing event publication metrics or observation conventions. |
+| `spring-boot-starter-actuator` | Spring Boot's general Actuator infrastructure for registering and managing endpoints and integrating operational observability. |
 
-Trong bảng dependency công bố bởi Spring Modulith 2.2, starter mang `spring-modulith-observability-api` ở compile scope **trong POM của starter**, còn các thành phần khác ở runtime scope. Tuy nhiên, nếu **dự án của bạn khai báo chính starter ở runtime scope**, API đó không tự nhiên có mặt trong **compile classpath của chính dự án**. Khi viết code dùng lớp tùy biến thuộc API, vẫn cần khai báo API ở compile scope tại dự án. Đây là lý do thực tế để kết hợp starter với một artifact riêng có chủ đích.
+In the dependency table published by Spring Modulith 2.2, the starter carries `spring-modulith-observability-api` at compile scope **in the starter's own POM**, and the other components at runtime scope. However, if **your project declares the starter itself at runtime scope**, that API will not automatically be present on **your project's own compile classpath**. When writing code that uses customization classes from the API, you still need to declare the API at compile scope in your project. This is a practical reason to intentionally combine the starter with an individual artifact.
 
-### 2.1. Những gì starter không tự cung cấp
+### 2.1. What the Starter Does Not Provide Automatically
 
-Thêm Insight starter **không đồng nghĩa** với:
+Adding Insight starter **does not mean**:
 
-- Có ngay giao diện Zipkin, Grafana hay Jaeger hoặc một exporter đã kết nối;
-- Tự sinh sơ đồ PlantUML/Asciidoc thành tài liệu versioned trong repository;
-- Tự công khai mọi Actuator endpoint qua HTTP cho bên ngoài;
-- Tự truyền trace context qua mọi executor, message broker hoặc giao thức tùy chỉnh;
-- Tự đảm bảo nghiệp vụ đúng hoặc mọi event được xử lý đúng một lần;
-- Tự thay thế các artifact riêng về event publication registry/persistence, testing hoặc documentation.
+- Immediately getting a Zipkin, Grafana, or Jaeger UI or a connected exporter;
+- Automatically generating PlantUML/AsciiDoc diagrams as versioned docs in the repository;
+- Automatically exposing all Actuator endpoints externally over HTTP;
+- Automatically propagating trace context across every executor, message broker, or custom protocol;
+- Automatically guaranteeing business correctness or exactly-once event processing;
+- Automatically replacing dedicated artifacts for the event publication registry/persistence, testing, or documentation.
 
-Starter kích hoạt **phần hỗ trợ Insight trong ứng dụng**. Để gửi trace tới hệ thống ngoài, ứng dụng vẫn cần bridge/exporter và cấu hình hạ tầng tương ứng với phiên bản Spring Boot. Để tạo tài liệu kiến trúc trong build/test, dùng `spring-modulith-docs` hoặc starter-test có chứa artifact đó.
+The starter activates **in-application Insight support**. To send traces to an external system, the application still needs a bridge/exporter and infrastructure configuration matching the Spring Boot version. To generate architectural documentation during build/test, use `spring-modulith-docs` or a test starter containing that artifact.
 
-## 3. Khi nào nên dùng `spring-modulith-starter-insight`?
+## 3. When Should You Use `spring-modulith-starter-insight`?
 
-**Ưu tiên starter** nếu nhóm muốn cả hai năng lực sau trong môi trường đang chạy:
+**Prefer the starter** if the team wants both of the following capabilities in a running environment:
 
-- Đưa cấu trúc application module ra qua Actuator.
-- Quan sát lời gọi đi qua API application module và event publication bằng tích hợp observability của Spring Modulith.
+- Exposing application module structure via Actuator.
+- Observing calls passing through application module APIs and event publications using Spring Modulith's observability integration.
 
-Đây là lựa chọn phù hợp cho:
+This is a good fit for:
 
-- **Dự án mới** đang xây modular monolith và muốn nhìn tổng thể kiến trúc cùng tương tác module.
-- **Môi trường staging** để kiểm tra module graph, luồng xử lý khi tạo đơn, thanh toán hoặc xuất kho.
-- **Hệ thống production** có nhu cầu điều tra qua Actuator/metrics/traces và đã có cấu hình phân quyền, exporter, sampling và lưu trữ telemetry phù hợp.
-- **Nhóm muốn cấu hình đơn giản**, sử dụng bộ tính năng phổ biến thay vì quản lý các dependency runtime riêng lẻ.
+- **New projects** building a modular monolith that want visibility into overall architecture alongside module interactions.
+- **Staging environments** for checking the module graph and execution flows during order creation, payment, or fulfillment.
+- **Production systems** needing investigation via Actuator/metrics/traces that already have proper authorization, exporter, sampling, and telemetry storage configured.
+- **Teams wanting simple configuration**, adopting the standard feature bundle rather than managing individual runtime dependencies.
 
-### 3.1. Maven: bắt đầu bằng starter
+### 3.1. Maven: starting with the starter
 
-Giả sử dự án đã quản lý phiên bản Spring Modulith bằng BOM tương thích với Spring Boot đang dùng:
+Assuming the project already manages Spring Modulith versions via a BOM compatible with the Spring Boot version in use:
 
 ~~~xml
 <dependencies>
-    <!-- Gom Actuator và observability của Spring Modulith -->
+    <!-- Bundles Spring Modulith Actuator and observability -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
@@ -83,9 +83,9 @@ Giả sử dự án đã quản lý phiên bản Spring Modulith bằng BOM tư�
 </dependencies>
 ~~~
 
-Không cần thêm `spring-modulith-actuator` và `spring-modulith-observability-core` một lần nữa khi chỉ muốn các tính năng mặc định do starter đã kéo vào.
+There is no need to re-declare `spring-modulith-actuator` and `spring-modulith-observability-core` when you only want the default features already pulled in by the starter.
 
-### 3.2. Gradle: cùng mục đích, tương đương runtimeOnly
+### 3.2. Gradle: same goal, `runtimeOnly` equivalent
 
 ~~~groovy
 dependencies {
@@ -93,36 +93,36 @@ dependencies {
 }
 ~~~
 
-Ví dụ trên cũng giả định dự án đã import BOM hoặc cơ chế quản lý phiên bản tương đương. Chọn **runtime** vì các hook quan sát và endpoint cần hoạt động lúc ứng dụng chạy, không nhất thiết phải được mã nghiệp vụ import ở compile time.
+This example also assumes the project has already imported the BOM or an equivalent version management mechanism. Choose **runtime** because observation hooks and endpoints need to operate when the application runs, without necessarily being imported by business code at compile time.
 
-### 3.3. Vì sao “nhanh bật” vẫn cần kiểm tra?
+### 3.3. Why "Quick Enablement" Still Requires Verification
 
-Sau khi thêm dependency, nhóm cần xác minh ít nhất:
+After adding the dependency, the team should verify at least:
 
-1. Ứng dụng khởi động và các component/module được phát hiện như dự kiến.
-2. Endpoint `modulith` có được đăng ký; khả năng truy cập HTTP phù hợp cấu hình Actuator và bảo mật.
-3. Có dữ liệu Micrometer observation/trace cho những tương tác module thực sự được instrument.
-4. Pipeline xuất và thu thập telemetry đang hoạt động nếu nhóm muốn xem traces ở một backend ngoài.
+1. The application starts up and components/modules are detected as expected.
+2. The `modulith` endpoint is registered; HTTP accessibility aligns with Actuator and security settings.
+3. Micrometer observation/trace data exists for module interactions that are actually instrumented.
+4. The telemetry export and collection pipeline works if the team wants to inspect traces in an external backend.
 
-**Dependency có trên classpath là điều kiện khởi đầu, không phải bằng chứng cả chuỗi quan sát đã hoạt động.**
+**Having the dependency on the classpath is the starting condition, not proof that the entire observability chain is working.**
 
-## 4. Khi nào khai báo artifact riêng?
+## 4. When to Declare Individual Artifacts?
 
-Chọn artifact riêng khi **chỉ cần một phần** của gói Insight, hoặc cần API ở compile scope cho logic cấu hình tùy biến. Mục tiêu chính là làm rõ năng lực ứng dụng phải mang ở runtime, không thêm hạ tầng dư thừa.
+Choose individual artifacts when you **only need part** of the Insight bundle, or need the API at compile scope for custom configuration logic. The main goal is clarifying what capabilities the application must carry at runtime without adding unnecessary infrastructure.
 
-| Nhu cầu thực tế | Lựa chọn ưu tiên | Ghi chú bắt buộc |
+| Practical need | Preferred choice | Mandatory notes |
 | --- | --- | --- |
-| Cần **cả Actuator module** lẫn **observability module** | `spring-modulith-starter-insight` | Tối giản dependency; vẫn cấu hình endpoint/exporter khi cần. |
-| **Chỉ cần /actuator/modulith**, chưa cần trace module | `spring-modulith-actuator` + `spring-boot-starter-actuator` | Cấu hình HTTP exposure và security phù hợp. |
-| **Chỉ muốn instrument tương tác module** | `spring-modulith-observability-core` | Bổ sung hạ tầng Micrometer/Actuator/exporter phù hợp; không cần module actuator endpoint nếu không dùng. |
-| Muốn **code Java tham chiếu customizer/convention** | `spring-modulith-observability-api` ở compile scope, cùng core hoặc starter ở runtime | Một runtime-only starter không đủ để compile mã import API. |
-| Muốn **sinh sơ đồ và canvas trong test/build** | `spring-modulith-docs` ở test scope, hoặc `spring-modulith-starter-test` | Đây là nhu cầu documentation, khác runtime Insight. |
-| Chỉ cần **kiểm thử ranh giới module** | `spring-modulith-starter-test` hoặc artifact test thích hợp | Không cần Insight starter chỉ để test kiến trúc. |
-| Muốn **lưu và phát lại event publication** | Chọn artifact events/persistence theo datastore | Insight starter không thay thế event publication registry. |
+| Need **both module Actuator** and **module observability** | `spring-modulith-starter-insight` | Minimizes dependencies; still configure endpoints/exporters as needed. |
+| **Only need `/actuator/modulith`**, no module traces yet | `spring-modulith-actuator` + `spring-boot-starter-actuator` | Configure appropriate HTTP exposure and security. |
+| **Only want to instrument module interactions** | `spring-modulith-observability-core` | Add matching Micrometer/Actuator/exporter infrastructure; omit the module actuator endpoint if unused. |
+| Want **Java code referencing customizers/conventions** | `spring-modulith-observability-api` at compile scope, plus core or starter at runtime | A runtime-only starter is not enough to compile code importing API types. |
+| Want to **generate diagrams and canvases in test/build** | `spring-modulith-docs` in test scope, or `spring-modulith-starter-test` | This is a documentation need, distinct from runtime Insight. |
+| Only need to **test module boundaries** | `spring-modulith-starter-test` or appropriate test artifacts | Insight starter is not needed just to run architecture tests. |
+| Want to **persist and replay event publications** | Choose events/persistence artifacts per datastore | Insight starter does not replace the event publication registry. |
 
-### 4.1. Trường hợp A: chỉ cần xem module graph qua Actuator
+### 4.1. Case A: only needing to view the module graph via Actuator
 
-Một ứng dụng triển khai trong mạng nội bộ muốn cung cấp thông tin module cho công cụ giám sát kiến trúc, nhưng tạm thời không cần instrument module method calls. Có thể chọn hai dependency:
+An application deployed in an internal network wants to provide module metadata to an architectural monitoring tool, without temporarily instrumenting module method calls. You can select two dependencies:
 
 ~~~xml
 <dependencies>
@@ -139,7 +139,7 @@ Một ứng dụng triển khai trong mạng nội bộ muốn cung cấp thông
 </dependencies>
 ~~~
 
-Tương đương Gradle:
+Gradle equivalent:
 
 ~~~groovy
 dependencies {
@@ -148,9 +148,9 @@ dependencies {
 }
 ~~~
 
-Spring Boot Actuator và Spring Modulith actuator có hai trách nhiệm khác nhau: Boot cung cấp cơ chế endpoint; Modulith cung cấp endpoint đặc thù mô tả application module. Chỉ thêm `spring-modulith-actuator` mà không có Actuator hạ tầng phù hợp sẽ không đáp ứng đầy đủ mục tiêu.
+Spring Boot Actuator and Spring Modulith actuator have two distinct responsibilities: Boot provides the endpoint mechanism; Modulith provides the specialized endpoint describing application modules. Adding `spring-modulith-actuator` alone without the appropriate Actuator infrastructure will not fully achieve the goal.
 
-Ví dụ cấu hình **chủ động** đưa endpoint `modulith` ra HTTP, bên cạnh hai endpoint được chọn:
+Example configuration **explicitly** exposing the `modulith` endpoint over HTTP alongside two selected endpoints:
 
 ~~~yaml
 management:
@@ -160,19 +160,19 @@ management:
         include: health,info,modulith
 ~~~
 
-Với cổng và base path mặc định, thử:
+With the default port and base path, test:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Phản hồi điển hình mô tả module, base package và các quan hệ phụ thuộc dưới dạng **JSON**. Nó **không phải** hình PlantUML hay sơ đồ auto-generated sẵn hiển thị như ảnh. Ở production, việc expose endpoint phải đi cùng chính sách xác thực, phân quyền và giới hạn mạng; đừng mở rộng tập endpoint chỉ để thử nghiệm.
+A typical response describes modules, base packages, and dependency relationships as **JSON**. It is **not** a PlantUML file or pre-rendered diagram image. In production, exposing the endpoint must go hand-in-hand with authentication, authorization, and network restrictions; do not widen the exposed endpoint set just for ad-hoc testing.
 
-### 4.2. Trường hợp B: chỉ cần observability, không cần endpoint cấu trúc
+### 4.2. Case B: only needing observability, not the structure endpoint
 
-Một nhóm đã có công cụ theo dõi HTTP, database và message processing; họ muốn bổ sung span cho **các tương tác ở ranh giới application module** nhưng không muốn bật `/actuator/modulith`.
+A team already has tools tracking HTTP, database, and message processing; they want to add spans for **interactions at application module boundaries** without enabling `/actuator/modulith`.
 
-Có thể dùng:
+They can use:
 
 ~~~xml
 <dependencies>
@@ -182,7 +182,7 @@ Có thể dùng:
         <scope>runtime</scope>
     </dependency>
 
-    <!-- Hạ tầng Spring Boot observability trong ví dụ này -->
+    <!-- Spring Boot observability infrastructure in this example -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-actuator</artifactId>
@@ -199,30 +199,30 @@ dependencies {
 }
 ~~~
 
-**Ranh giới trách nhiệm:**
+**Boundary of responsibilities:**
 
-- `spring-modulith-observability-core` thêm instrumentation liên quan tới application module.
-- Spring Boot/Micrometer tạo hạ tầng observation và tích hợp hệ thống quan sát.
-- Bridge/exporter và backend cụ thể là phần chọn riêng theo chiến lược tracing/metrics.
+- `spring-modulith-observability-core` adds instrumentation related to application modules.
+- Spring Boot/Micrometer creates the observation infrastructure and observability system integration.
+- The specific bridge/exporter and backend are chosen separately according to your tracing/metrics strategy.
 
-Nếu chỉ muốn xem số liệu bên trong một hệ thống quan sát hiện có, không nhất thiết cần thêm endpoint module graph. Tuy nhiên, **không nên suy ra rằng mọi method ở mọi package sẽ thành một span**: phạm vi instrumentation của Spring Modulith tập trung vào các thành phần thuộc **API của application module** và hành vi framework hỗ trợ.
+If you only want metrics/traces inside an existing observability system, adding the module graph endpoint is not strictly necessary. However, **do not infer that every method in every package becomes a span**: Spring Modulith's instrumentation scope focuses on components belonging to **application module APIs** and framework-supported behavior.
 
-### 4.3. Trường hợp C: muốn tùy biến metric hoặc observation từ code ứng dụng
+### 4.3. Case C: wanting to customize metrics or observations from application code
 
-Đây là tình huống rất hay gặp lỗi scope. Ví dụ nhóm muốn thêm nhãn **channel** (tập hữu hạn như WEB/STORE) vào metric của một loại event, hoặc thay đổi convention hiển thị span.
+This is a very common scenario for scope errors. Suppose the team wants to add a **channel** tag (a bounded set such as WEB/STORE) to a specific event's metric, or alter span display conventions.
 
-Nếu dự án đã dùng Insight starter ở **runtime**:
+If the project already uses Insight starter at **runtime**:
 
 ~~~groovy
 dependencies {
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Cho phép mã Java của ứng dụng import các interface customization
+    // Allows application Java code to import customization interfaces
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 }
 ~~~
 
-Hoặc khi không muốn starter:
+Or when not wanting the starter:
 
 ~~~groovy
 dependencies {
@@ -232,7 +232,7 @@ dependencies {
 }
 ~~~
 
-Mẫu tùy biến được Spring Modulith hỗ trợ thông qua `ModulithEventMetricsCustomizer`. Đoạn mã dưới đây là minh họa ý tưởng cho một event do ứng dụng tự định nghĩa:
+Customization is supported by Spring Modulith via `ModulithEventMetricsCustomizer`. The snippet below illustrates the idea for a custom application event:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -248,21 +248,21 @@ class ModulithObservabilityConfiguration {
 }
 ~~~
 
-**Giả định của ví dụ:** `OrderCompleted` là kiểu event tự định nghĩa; `event.channel()` trả về một giá trị **String** thuộc tập nhỏ, ổn định (ví dụ `WEB` hoặc `STORE`). Các import đã được lược bớt; mã cần được ghép với mô hình event thực tế của dự án.
+**Assumptions of the example:** `OrderCompleted` is an application-defined event type; `event.channel()` returns a **String** value from a small, stable set (e.g., `WEB` or `STORE`). Imports have been omitted; the code must be adapted to your project's actual event model.
 
-Không đưa `orderId`, mã khách hàng, email hoặc request ID vào **metric tags**, vì số giá trị khác nhau có thể tăng không kiểm soát (high cardinality). Khi cần tra cứu một đơn cụ thể, dùng log/trace với chính sách dữ liệu thích hợp; metric tag ưu tiên dữ liệu tổng hợp.
+Do not place `orderId`, customer ID, email, or request ID in **metric tags**, because the number of distinct values can grow uncontrollably (high cardinality). When you need to look up a specific order, use logs/traces with appropriate data policies; metric tags should favor aggregated dimensions.
 
-Trường hợp API cần thiết trong compile scope **không chứng minh phải thay hẳn starter**. Chỉ cần thêm artifact API phù hợp cho phần code tùy biến.
+Needing the API at compile scope **does not prove you must replace the starter altogether**. Simply add the appropriate API artifact for the custom code.
 
-## 5. Sinh tài liệu module là một công việc khác với bật Insight
+## 5. Generating Module Documentation Is Different from Enabling Insight
 
-Tên học phần có cả **documentation** và **observability**, nên rất dễ nhầm rằng chỉ dùng Insight starter là đủ để sinh tài liệu PlantUML và Canvas. Thực tế:
+Because the module title includes both **documentation** and **observability**, it is easy to assume Insight starter alone is enough to generate PlantUML diagrams and Canvases. In reality:
 
-- **Insight starter:** tác động ở **runtime**; giúp quan sát cấu trúc module qua Actuator và tương tác module qua telemetry.
-- **`spring-modulith-docs`:** phục vụ **test/build**; API `Documenter` tạo tài liệu (ví dụ PlantUML và Application Module Canvas) từ mô hình module.
-- **`spring-modulith-starter-test`:** gói hỗ trợ kiểm thử, có thể kéo theo `spring-modulith-docs`; khi đã dùng starter-test thì thường không phải khai báo docs thêm lần nữa.
+- **Insight starter:** operates at **runtime**; helps observe module structure via Actuator and module interactions via telemetry.
+- **`spring-modulith-docs`:** serves **test/build**; the `Documenter` API generates documentation (e.g., PlantUML and Application Module Canvases) from the module model.
+- **`spring-modulith-starter-test`:** testing support bundle that may pull in `spring-modulith-docs`; when already using starter-test, declaring docs separately is usually unnecessary.
 
-### 5.1. Thêm artifact documentation
+### 5.1. Adding the documentation artifact
 
 ~~~xml
 <dependency>
@@ -280,7 +280,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ test sinh tài liệu (thay `ShopApplication` bằng application class thực tế):
+Example documentation-generating test (replace `ShopApplication` with your actual application class):
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -301,11 +301,11 @@ class ModuleDocumentationTest {
 }
 ~~~
 
-Các file kết quả được ghi trong thư mục **`spring-modulith-docs`** bên dưới output directory của build (ví dụ `target/spring-modulith-docs` hoặc `build/spring-modulith-docs`, tùy công cụ và phiên bản). Thư viện tạo **tệp tài liệu**, không tự động triển khai một website documentation và không cần phải chạy trong production chỉ để sinh file này.
+Output files are written into the **`spring-modulith-docs`** directory under the build output directory (for instance `target/spring-modulith-docs` or `build/spring-modulith-docs`, depending on build tool and version). The library produces **documentation files**; it does not automatically deploy a documentation website and does not need to run in production just to generate these files.
 
-### 5.2. Hai thứ có thể dùng cùng nhau
+### 5.2. Both Can Be Used Together
 
-Một dự án muốn sinh tài liệu lúc CI và quan sát lúc chạy có thể cấu hình:
+A project wanting to generate documentation in CI and observe at runtime can configure:
 
 ~~~groovy
 dependencies {
@@ -314,89 +314,89 @@ dependencies {
 }
 ~~~
 
-Hai dependency đảm nhận hai thời điểm khác nhau trong vòng đời ứng dụng. Nếu dự án đã có `spring-modulith-starter-test`, hãy kiểm tra cây dependency trước khi khai báo thêm `spring-modulith-docs`.
+The two dependencies serve two different stages in the application lifecycle. If the project already has `spring-modulith-starter-test`, inspect the dependency tree before declaring an extra `spring-modulith-docs`.
 
-## 6. Ra quyết định bằng sơ đồ
+## 6. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Cần khả năng nào?"] --> B{"Có cần runtime insight?"}
-    B -->|"Không"| C{"Cần sinh sơ đồ/canvas hay test?"}
-    C -->|"Có"| D["spring-modulith-docs hoặc starter-test ở test scope"]
-    C -->|"Không"| E["Không thêm Insight chỉ vì dùng application module"]
-    B -->|"Có"| F{"Cần cả module Actuator và observability?"}
-    F -->|"Có"| G["spring-modulith-starter-insight ở runtime"]
-    F -->|"Chỉ Actuator"| H["spring-modulith-actuator + Boot Actuator"]
-    F -->|"Chỉ observability"| I["spring-modulith-observability-core + hạ tầng telemetry"]
-    G --> J{"Code có import API customization?"}
+    A["Which capability is needed?"] --> B{"Need runtime insight?"}
+    B -->|"No"| C{"Need diagrams/canvas generation or tests?"}
+    C -->|"Yes"| D["spring-modulith-docs or starter-test in test scope"]
+    C -->|"No"| E["Do not add Insight just because application modules are used"]
+    B -->|"Yes"| F{"Need both module Actuator and observability?"}
+    F -->|"Yes"| G["spring-modulith-starter-insight at runtime"]
+    F -->|"Actuator only"| H["spring-modulith-actuator + Boot Actuator"]
+    F -->|"Observability only"| I["spring-modulith-observability-core + telemetry infrastructure"]
+    G --> J{"Does code import customization APIs?"}
     I --> J
-    J -->|"Có"| K["Thêm spring-modulith-observability-api ở compile"]
-    J -->|"Không"| L["Kiểm tra runtime và cách xuất dữ liệu"]
+    J -->|"Yes"| K["Add spring-modulith-observability-api at compile"]
+    J -->|"No"| L["Verify runtime and data export path"]
     K --> L
     H --> L
 ~~~
 
-**Cách đọc sơ đồ:** chọn theo **tính năng phải có và thời điểm sử dụng**. Không cần cố loại bỏ starter chỉ vì ứng dụng lớn; cũng không nên thêm starter vào mọi service nếu chỉ cần một endpoint cấu trúc.
+**How to read the flowchart:** choose based on **required capabilities and lifecycle timing**. Do not try to eliminate the starter just because an application is large; conversely, do not add the starter to every service if only a structural endpoint is needed.
 
-## 7. Ví dụ quyết định theo yêu cầu thực tế
+## 7. Decision Examples Based on Real Requirements
 
-### Tình huống 1 — Dự án demo modular monolith
+### Scenario 1 — Modular monolith demo project
 
-**Yêu cầu:** muốn xem `/actuator/modulith`, đồng thời tìm trace khi `orders` gọi `inventory`.
+**Requirement:** want to view `/actuator/modulith`, and also trace calls when `orders` invokes `inventory`.
 
-**Lựa chọn:** `spring-modulith-starter-insight` ở runtime.
+**Choice:** `spring-modulith-starter-insight` at runtime.
 
-**Công việc kèm theo:** bật/giới hạn endpoint mong muốn và cấu hình hệ thống xuất telemetry nếu cần xem traces trên backend.
+**Follow-up work:** enable/restrict desired endpoints and configure telemetry export if traces need to be viewed in a backend.
 
-**Lý do:** đây là đúng nhóm tính năng mà starter gom sẵn.
+**Reason:** this is the exact set of capabilities pre-bundled by the starter.
 
-### Tình huống 2 — Bộ phận kiến trúc chỉ cần danh sách module lúc chạy
+### Scenario 2 — Architecture team only needs the runtime module list
 
-**Yêu cầu:** một dashboard nội bộ đọc JSON mô tả module để đối chiếu với kiến trúc đã duyệt, chưa cần module spans.
+**Requirement:** an internal dashboard reads module-description JSON to compare against the approved architecture; module spans are not needed yet.
 
-**Lựa chọn:** `spring-modulith-actuator` và Spring Boot Actuator.
+**Choice:** `spring-modulith-actuator` and Spring Boot Actuator.
 
-**Lý do:** giới hạn phạm vi triển khai ở tính năng cần dùng; tránh mang thêm instrumentation module khi chưa có yêu cầu.
+**Reason:** scope deployment to only the needed feature; avoid bringing in module instrumentation before it is required.
 
-### Tình huống 3 — Hệ thống đã có distributed tracing nhưng thiếu ranh giới module
+### Scenario 3 — System already has distributed tracing but lacks module boundaries
 
-**Yêu cầu:** giữ pipeline telemetry hiện tại và bổ sung span tại giao điểm giữa các application module. Nhóm không muốn công khai module graph endpoint.
+**Requirement:** keep the existing telemetry pipeline and add spans at boundaries between application modules. The team does not want to expose the module graph endpoint.
 
-**Lựa chọn:** `spring-modulith-observability-core` cùng hạ tầng Micrometer đã có.
+**Choice:** `spring-modulith-observability-core` alongside the existing Micrometer infrastructure.
 
-**Lý do:** nâng độ chi tiết của trace theo module mà không cần gói toàn bộ Insight. Kiểm tra khả năng context propagation tại các luồng bất đồng bộ riêng.
+**Reason:** increase trace granularity by module without bundling all of Insight. Verify context propagation across asynchronous flows separately.
 
-### Tình huống 4 — CI cần sơ đồ kiến trúc cho reviewer
+### Scenario 4 — CI needs architecture diagrams for reviewers
 
-**Yêu cầu:** tạo component diagram và module canvas trên mỗi lần chạy kiểm thử; production không cần Actuator `modulith` hoặc module spans.
+**Requirement:** generate component diagrams and module canvases on every test run; production must not include the `modulith` Actuator endpoint or module spans.
 
-**Lựa chọn:** `spring-modulith-docs` ở test scope (hoặc `spring-modulith-starter-test` nếu cũng cần test module).
+**Choice:** `spring-modulith-docs` in test scope (or `spring-modulith-starter-test` if module tests are also needed).
 
-**Lý do:** tài liệu sinh ra là **build artifact**; Insight starter không phải công cụ thay thế cho `Documenter`.
+**Reason:** generated documentation is a **build artifact**; Insight starter is not a replacement for `Documenter`.
 
-### Tình huống 5 — Production dùng Insight và cần metric tùy biến
+### Scenario 5 — Production uses Insight and needs custom metrics
 
-**Yêu cầu:** có sẵn module spans và Actuator, cần bổ sung một tag nghiệp vụ có giá trị hữu hạn cho event metric.
+**Requirement:** module spans and Actuator are already in place; need to add a bounded business tag to an event metric.
 
-**Lựa chọn:** giữ `spring-modulith-starter-insight` ở runtime, **thêm** `spring-modulith-observability-api` ở compile scope.
+**Choice:** keep `spring-modulith-starter-insight` at runtime, and **add** `spring-modulith-observability-api` at compile scope.
 
-**Lý do:** mã cấu hình phải biên dịch được với kiểu API công khai; scope runtime không cấp quyền truy cập compile cho nguồn ứng dụng.
+**Reason:** configuration code must compile against public API types; runtime scope does not grant compile-time visibility to application sources.
 
-## 8. Scope và phiên bản: nơi cấu hình dễ sai nhất
+## 8. Scope and Versions: Where Configuration Most Often Goes Wrong
 
-### 8.1. Dùng dependency đúng vòng đời
+### 8.1. Using dependencies in the right lifecycle phase
 
-| Scope | Thường dùng cho | Vì sao |
+| Scope | Commonly used for | Why |
 | --- | --- | --- |
-| Maven `runtime` / Gradle `runtimeOnly` | Insight starter, Modulith actuator, observability core | Hỗ trợ được tạo và sử dụng khi ứng dụng chạy. |
-| Maven `compile` / Gradle `implementation` | API observability được import trực tiếp; hạ tầng Boot dùng từ mã/config ứng dụng | Cần hiện diện khi biên dịch hoặc được dự án dùng như phụ thuộc triển khai. |
-| Maven `test` / Gradle `testImplementation` | `spring-modulith-docs`, hỗ trợ test module | Không cần đóng gói sinh tài liệu/kiểm thử vào runtime production. |
+| Maven `runtime` / Gradle `runtimeOnly` | Insight starter, Modulith actuator, observability core | Support is created and used when the application runs. |
+| Maven `compile` / Gradle `implementation` | Directly imported observability APIs; Boot infrastructure used by app code/config | Needed at compile time or used directly by the project as an implementation dependency. |
+| Maven `test` / Gradle `testImplementation` | `spring-modulith-docs`, module test support | No need to package doc-generation/testing tools into production runtime. |
 
-Đừng áp dụng máy móc “mọi artifact của Modulith đều là runtime”: artifact cung cấp annotation, interface mà code ứng dụng import phải có ở **compile classpath**; thư viện tạo test/documentation thường chỉ cần trong **test classpath**.
+Do not mechanically apply "every Modulith artifact is runtime": artifacts providing annotations or interfaces imported by application code must be on the **compile classpath**; test/documentation libraries usually only belong on the **test classpath**.
 
-### 8.2. Quản lý version bằng BOM
+### 8.2. Managing versions with the BOM
 
-Spring Modulith có BOM để các artifact cùng họ dùng phiên bản tương thích. Với Maven, có thể khai báo (ví dụ dưới dùng phiên bản minh họa, phải chọn phiên bản tương thích với Spring Boot của dự án):
+Spring Modulith provides a BOM so artifacts from the same family use compatible versions. With Maven, you can declare (the example below uses an illustrative version; choose a version compatible with your project's Spring Boot):
 
 ~~~xml
 <dependencyManagement>
@@ -412,7 +412,7 @@ Spring Modulith có BOM để các artifact cùng họ dùng phiên bản tươn
 </dependencyManagement>
 ~~~
 
-Khi BOM đã được import, các dependency của Spring Modulith ở ví dụ trên không cần ghi `<version>` riêng. Với Gradle, một hướng tiếp cận là:
+Once the BOM is imported, the Spring Modulith dependencies in the examples above do not need individual `<version>` tags. With Gradle, one approach is:
 
 ~~~groovy
 dependencies {
@@ -421,79 +421,79 @@ dependencies {
 }
 ~~~
 
-Ví dụ này chỉ minh họa cách dùng BOM; dependency management thực tế có thể do Spring Boot plugin hoặc build chung của tổ chức cung cấp. **Không mặc định dự án sử dụng Spring Boot nào cũng phù hợp với Modulith 2.2.0**: phải kiểm tra compatibility matrix của phiên bản đang chọn. Đồng thời, phiên bản tài liệu Spring Modulith thay đổi theo thời gian; tên artifact hoặc khả năng cụ thể cần đối chiếu với release thực tế.
+This example only illustrates BOM usage; actual dependency management may be supplied by a Spring Boot plugin or organization parent build. **Do not assume every Spring Boot project is compatible with Modulith 2.2.0**: check the compatibility matrix for your chosen version. Also, Spring Modulith documentation changes over time; verify exact artifact names or capabilities against your actual release.
 
-### 8.3. Tránh thêm dependency trùng về mục đích
+### 8.3. Avoiding purpose-redundant dependencies
 
-Hai khai báo dưới đây thường không cần thiết khi không tùy biến:
+The two extra declarations below are usually unnecessary when not customizing:
 
 ~~~groovy
 dependencies {
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Starter đã mang những phần hỗ trợ này theo:
+    // The starter already brings these supporting parts in:
     runtimeOnly 'org.springframework.modulith:spring-modulith-actuator'
     runtimeOnly 'org.springframework.modulith:spring-modulith-observability-core'
 }
 ~~~
 
-Gradle/Maven thường giải quyết cùng một artifact thành một phiên bản trong graph, nên “khai báo trùng” không có nghĩa chắc chắn sẽ đóng gói hai bản JAR. Vấn đề chính là **ý định cấu hình trở nên khó hiểu**, dễ phát sinh version override và khiến người bảo trì khó biết dependency nào thực sự cần thiết.
+Gradle/Maven typically resolve the same artifact to a single version in the graph, so "duplicate declarations" do not necessarily mean two JARs get packaged. The main problem is that **configuration intent becomes unclear**, version overrides happen more easily, and maintainers struggle to tell which dependencies are truly needed.
 
-Nếu bắt buộc loại trừ hoặc thay một transitive dependency vì xung đột, cần kiểm tra kỹ cây phụ thuộc và thử vận hành tính năng liên quan trước khi quyết định. **Đừng exclude một thành phần chỉ vì nó có vẻ chưa dùng** khi chưa hiểu starter cần thành phần đó ở đâu.
+If you are forced to exclude or replace a transitive dependency due to a conflict, carefully inspect the dependency tree and test the related feature before deciding. **Never exclude a component just because it looks unused** without understanding where the starter relies on it.
 
-## 9. Kiểm chứng cấu hình sau khi chọn
+## 9. Verifying Configuration After Selection
 
-Lựa chọn dependency được xem là hợp lý khi vừa **đúng mục tiêu** vừa **được kiểm chứng ở runtime/build**.
+A dependency choice is sound when it both **fits the goal** and **is verified at runtime/build**.
 
-| Kiểm chứng | Cách làm | Kết quả kỳ vọng |
+| Verification | How to check | Expected outcome |
 | --- | --- | --- |
-| **Classpath** | Với Maven dùng `mvn dependency:tree`; với Gradle dùng `./gradlew dependencies --configuration runtimeClasspath`. | Có đúng các artifact cần thiết, phiên bản đồng bộ; không có phụ thuộc bất ngờ đáng chú ý. |
-| **Actuator module** | Kiểm tra endpoint Actuator và thử `GET /actuator/modulith` trong môi trường được cấp quyền. | Nhìn thấy JSON mô tả module khi đã bật dependency và exposure đúng. |
-| **Observability** | Chạy nghiệp vụ đi từ `orders` sang `inventory` qua API module và kiểm tra spans/metrics trong công cụ đã cấu hình. | Có tín hiệu thực tế từ instrumentation tương ứng; không chỉ chứng minh ứng dụng startup thành công. |
-| **Context propagation** | Gửi event bất đồng bộ hoặc qua executor/broker và quan sát liên hệ giữa các spans. | Có tương quan đúng nếu cấu hình propagation hỗ trợ đường đi đó. |
-| **Documentation** | Chạy test gọi `Documenter` và kiểm tra thư mục output. | Có file PlantUML/Canvas được sinh, đúng bản mã nguồn được test. |
-| **Bảo mật và chi phí** | Xem những endpoint thực sự exposed, lượng spans/metrics, sampling và cardinality. | Chỉ bật/thu thập những dữ liệu cần thiết, có kiểm soát truy cập. |
+| **Classpath** | With Maven run `mvn dependency:tree`; with Gradle run `./gradlew dependencies --configuration runtimeClasspath`. | Exact required artifacts present, synchronized versions; no unexpected surprising dependencies. |
+| **Modulith Actuator** | Check Actuator endpoints and try `GET /actuator/modulith` in an authorized environment. | JSON describing modules appears once dependencies and exposure are configured properly. |
+| **Observability** | Trigger a business flow from `orders` to `inventory` via the module API and inspect spans/metrics in your configured tool. | Real signals appear from corresponding instrumentation; not merely confirming app startup. |
+| **Context propagation** | Send an asynchronous event or route via executor/broker and observe relationships between spans. | Proper correlation appears if propagation configuration supports that path. |
+| **Documentation** | Run the test invoking `Documenter` and inspect the output folder. | PlantUML/Canvas files are generated, matching the tested source code. |
+| **Security and cost** | Review which endpoints are actually exposed, volume of spans/metrics, sampling, and cardinality. | Only necessary data is enabled/collected, with access controls in place. |
 
-### 9.1. Khi “starter đã thêm nhưng không thấy trace”
+### 9.1. When "the starter is added, but no traces appear"
 
-Đi theo các câu hỏi theo thứ tự:
+Walk through these questions in order:
 
-1. **Có đường gọi được instrument không?** Truy vết một lời gọi đi qua API của application module thay vì chỉ gọi private method trong nội bộ.
-2. **Có Micrometer observation/tracing bridge không?** Hạ tầng ghi span trong ứng dụng khác với việc exporter gửi span đi.
-3. **Exporter và backend có hoạt động không?** Địa chỉ, xác thực, giao thức và khả năng kết nối có thể sai.
-4. **Sampling có bỏ mẫu không?** Tracing có thể chỉ ghi một tỷ lệ request.
-5. **Có đi qua ranh giới async không?** Cần xác minh context propagation phù hợp với cơ chế thực tế.
+1. **Is an instrumented call path executed?** Trace a call passing through an application module's API rather than calling a private internal method.
+2. **Is a Micrometer observation/tracing bridge present?** Recording spans inside the app differs from having an exporter ship spans out.
+3. **Are the exporter and backend working?** Address, authentication, protocol, and connectivity may be misconfigured.
+4. **Did sampling drop the request?** Tracing may record only a fraction of requests.
+5. **Does it cross an async boundary?** Verify context propagation appropriate to the actual execution mechanism.
 
-Thay `spring-modulith-starter-insight` bằng một loạt artifact riêng **không phải cách mặc định để sửa vấn đề exporter hoặc sampling**. Hãy phân loại lỗi theo lớp trước khi đổi dependency.
+Replacing `spring-modulith-starter-insight` with a list of individual artifacts is **not the default fix for exporter or sampling issues**. Classify the error by layer before changing dependencies.
 
-### 9.2. Khi “đã có Modulith nhưng không thấy sơ đồ”
+### 9.2. When "Modulith is present, but no diagrams appear"
 
-Hỏi rõ **sơ đồ cần xem ở đâu**:
+Ask clearly **where the diagrams are expected**:
 
-- Nếu muốn **JSON cấu trúc module trong ứng dụng đang chạy**, sử dụng Actuator module.
-- Nếu muốn **file diagram/canvas đưa vào tài liệu**, chạy `Documenter` với `spring-modulith-docs` trong test/build.
+- If you want **JSON module structure from the running application**, use Modulith Actuator.
+- If you want **diagram/canvas files for documentation**, run `Documenter` with `spring-modulith-docs` during test/build.
 
-Đây là hai đầu ra khác nhau. Cấu hình cái này không tự tạo đầu ra của cái kia.
+These are two distinct outputs. Configuring one does not automatically produce the other's output.
 
-## 10. Bài tập quyết định dependency
+## 10. Dependency Decision Exercises
 
-**Bài 1.** Dự án Spring Boot đã có Actuator, chỉ muốn mở thêm endpoint mô tả module, không muốn thêm module spans. Nên chọn artifact nào? Cần xác minh thêm cấu hình nào?
+**Exercise 1.** A Spring Boot project already has Actuator and only wants to add an endpoint describing modules, without adding module spans. Which artifact should be chosen? What additional configuration must be verified?
 
-**Bài 2.** Nhóm thêm `spring-modulith-starter-insight` bằng Gradle `runtimeOnly`. Một class cấu hình import `ModulithEventMetricsCustomizer` nhưng không compile. Hãy giải thích nguyên nhân và viết thay đổi dependency nhỏ nhất.
+**Exercise 2.** A team adds `spring-modulith-starter-insight` via Gradle `runtimeOnly`. A configuration class imports `ModulithEventMetricsCustomizer` but fails to compile. Explain the cause and write the minimal dependency change.
 
-**Bài 3.** CI cần sinh PlantUML mỗi lần build nhưng production không được có module Actuator endpoint. Có cần starter Insight không? Lựa chọn scope nào phù hợp?
+**Exercise 3.** CI needs to generate PlantUML on every build, but production must not have the module Actuator endpoint. Is Insight starter needed? Which scope choice is appropriate?
 
-**Bài 4.** Trên production đã có Insight starter và HTTP success metrics nhưng không thấy trace của lời gọi module trong backend. Hãy liệt kê các giả thuyết về instrumentation, tracing bridge, exporter và sampling.
+**Exercise 4.** Production already has Insight starter and HTTP success metrics, yet no module-call traces appear in the backend. List hypotheses regarding instrumentation, tracing bridge, exporter, and sampling.
 
-**Bài 5.** Nhóm muốn dùng một dependency duy nhất để vừa thu trace vừa bảo đảm event publication không bao giờ mất. Vì sao kỳ vọng đó vượt phạm vi của Insight starter? Tính năng nào cần thiết kế riêng?
+**Exercise 5.** A team wants to use a single dependency to both collect traces and guarantee event publications are never lost. Why does that expectation exceed Insight starter's scope? Which capability must be designed separately?
 
-## 11. Ghi nhớ và tài liệu tham khảo
+## 11. Takeaways and References
 
-**Nguyên tắc chọn dependency:** Khi cần **cả Actuator module và observability ở runtime**, chọn **`spring-modulith-starter-insight`** để cấu hình gọn. Khi chỉ cần **một năng lực** hoặc phải **import API customization lúc compile**, khai báo **artifact tương ứng**. Khi mục tiêu là **sinh sơ đồ hoặc Canvas**, dùng **`spring-modulith-docs` trong test/build**. Luôn kiểm tra tương thích phiên bản, scope và khả năng quan sát thực tế, kể cả exporter, context propagation và bảo mật Actuator.
+**Dependency selection rule:** When you need **both module Actuator and observability at runtime**, choose **`spring-modulith-starter-insight`** for clean configuration. When you only need **one capability** or must **import customization APIs at compile time**, declare the **corresponding artifact**. When the goal is **generating diagrams or Canvases**, use **`spring-modulith-docs` in test/build**. Always check version compatibility, scope, and actual observability behavior, including exporters, context propagation, and Actuator security.
 
-Nguồn đọc thêm (tài liệu chính thức Spring Modulith; nội dung có thể khác giữa các release):
+Further reading (official Spring Modulith documentation; details may vary across releases):
 
-- [Production-ready Features — Insight starter, Actuator và Observability](https://docs.spring.io/spring-modulith/reference/production-ready.html).
-- [Appendix — danh sách starter/artifact và scope](https://docs.spring.io/spring-modulith/reference/appendix.html).
-- [Documenting Application Modules — Documenter và Application Module Canvas](https://docs.spring.io/spring-modulith/reference/documentation.html).
-- [Spring Modulith Reference — phiên bản, BOM và hướng dẫn chung](https://docs.spring.io/spring-modulith/reference/).
+- [Production-ready Features — Insight starter, Actuator, and Observability](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Appendix — starter/artifact list and scopes](https://docs.spring.io/spring-modulith/reference/appendix.html).
+- [Documenting Application Modules — Documenter and Application Module Canvas](https://docs.spring.io/spring-modulith/reference/documentation.html).
+- [Spring Modulith Reference — versions, BOM, and general guide](https://docs.spring.io/spring-modulith/reference/).

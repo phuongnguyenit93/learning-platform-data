@@ -1,190 +1,190 @@
-# Đọc manifest và quan sát tài nguyên bằng kubectl
+# Reading Manifests and Inspecting Resources with kubectl
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Manifest Kubernetes là bản mô tả trạng thái mong muốn của tài nguyên. Lệnh kubectl là công cụ để gửi yêu cầu đến API Server, xem trạng thái đã được ghi nhận, đọc sự kiện và thu thập bằng chứng khi ứng dụng Spring gặp vấn đề. Đọc đúng cả manifest lẫn trạng thái thực tế giúp phân biệt “đã khai báo” với “đang hoạt động”.
+A Kubernetes manifest is a declaration of a resource's desired state. The `kubectl` command is the tool used to send requests to the API Server, inspect recorded state, read events, and collect evidence when a Spring application runs into issues. Reading both manifests and actual state accurately helps distinguish "declared" from "running."
 
-Bài thuộc chương **Nền tảng Kubernetes** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Kubernetes Foundations** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes via `DiscoveryClient`, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, and Configuration Watcher; while practicing RBAC, configuration updates, Pod health monitoring, and selecting only the Spring Cloud Kubernetes features truly needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc các trường chính của một manifest Kubernetes.
-- Theo dõi quan hệ giữa Deployment, ReplicaSet, Pod và Service.
-- Dùng kubectl để xem trạng thái, mô tả tài nguyên, đọc log và sự kiện.
-- Kiểm tra label, selector, endpoint, probe và cấu hình của Pod.
-- Tránh nhầm context, namespace hoặc trạng thái khai báo với trạng thái quan sát được.
-- Thu thập một bộ bằng chứng có thứ tự khi ứng dụng Spring không nhận traffic hoặc không đọc được cấu hình.
+- Read the primary fields of a Kubernetes manifest.
+- Trace relationships among `Deployment`, `ReplicaSet`, `Pod`, and `Service`.
+- Use `kubectl` to inspect status, describe resources, and read logs and events.
+- Verify labels, selectors, endpoints, probes, and Pod configuration.
+- Avoid confusing context, namespace, or declared state with observed state.
+- Gather an ordered set of evidence when a Spring application fails to receive traffic or read configuration.
 
-## 1. Manifest và trạng thái thực tế
+## 1. Manifests and Actual State
 
-Một manifest thường có bốn nhóm trường chính:
+A manifest typically has four primary top-level fields:
 
     apiVersion
     kind
     metadata
     spec
 
-Kubernetes lưu thêm trạng thái quan sát được trong trường status của object. Có thể hình dung:
+Kubernetes stores additional observed state in the object's `status` field. You can picture it as:
 
     manifest
-      → trạng thái mong muốn trong spec
-      → controller và kubelet thực hiện
-      → status, conditions, events và log
+      → desired state in spec
+      → executed by controllers and kubelet
+      → status, conditions, events, and logs
 
-Ví dụ, Deployment có spec.replicas bằng ba nghĩa là mong muốn có ba replica. Nó chưa chứng minh đã có ba Pod Ready. Muốn biết kết quả, cần xem status của Deployment, ReplicaSet và Pod.
+For example, a Deployment having `spec.replicas` equal to three means three replicas are desired. It does not prove three `Ready` Pods already exist. To know the outcome, inspect the `status` of the `Deployment`, `ReplicaSet`, and `Pod`s.
 
-| Phần | Ý nghĩa | Ví dụ câu hỏi |
+| Section | Meaning | Example question |
 | --- | --- | --- |
-| apiVersion | Nhóm API và phiên bản schema | Tài nguyên này thuộc API nào? |
-| kind | Loại tài nguyên | Đây là Deployment, Service hay ConfigMap? |
-| metadata | Tên, namespace, labels, annotations | Object có tên gì và thuộc namespace nào? |
-| spec | Trạng thái mong muốn | Muốn chạy image nào, bao nhiêu replica, selector nào? |
-| status | Trạng thái controller quan sát được | Bao nhiêu replica đã cập nhật và sẵn sàng? |
+| `apiVersion` | API group and schema version | Which API does this resource belong to? |
+| `kind` | Resource type | Is this a `Deployment`, `Service`, or `ConfigMap`? |
+| `metadata` | Name, namespace, labels, annotations | What is the object named and which namespace is it in? |
+| `spec` | Desired state | Which image, how many replicas, which selector? |
+| `status` | Controller-observed state | How many replicas are updated and ready? |
 
-Manifest là đầu vào cho API Server, còn kubectl get, describe, logs và events cung cấp các góc nhìn khác nhau về kết quả. Không nên dùng một lệnh đơn lẻ để kết luận toàn bộ hệ thống.
+A manifest is input to the API Server, whereas `kubectl get`, `describe`, `logs`, and `events` provide different views of the result. Do not draw conclusions about the whole system from a single command.
 
-## 2. Ngữ cảnh làm việc của kubectl
+## 2. kubectl Working Context
 
-### 2.1. Context, cluster, user và namespace
+### 2.1. Context, Cluster, User, and Namespace
 
-kubectl dùng kubeconfig để chọn context. Context thường liên kết một cluster, một user và có thể có namespace mặc định. Một lệnh đúng cú pháp nhưng chạy nhầm context có thể trả về dữ liệu hợp lệ của cluster khác.
+`kubectl` uses kubeconfig to pick a context. A context typically links a cluster, a user, and optionally a default namespace. A syntactically valid command run against the wrong context can return valid data from a different cluster.
 
-Trước khi quan sát tài nguyên, cần xác định:
+Before inspecting resources, verify:
 
-- context hiện tại;
-- cluster đang kết nối;
-- user hoặc credential được dùng;
-- namespace mặc định;
-- namespace của workload;
-- quyền của danh tính đang chạy kubectl.
+- current context;
+- connected cluster;
+- user or credentials in use;
+- default namespace;
+- the workload's namespace;
+- permissions of the identity running `kubectl`.
 
-Các lệnh kiểm tra thường dùng:
+Common check commands:
 
     kubectl config current-context
     kubectl config get-contexts
     kubectl config view --minify
 
-Không nên đưa kubeconfig chứa credential vào log hoặc chia sẻ nguyên file. Khi làm việc production, phải tuân thủ cơ chế cấp quyền của tổ chức và xác nhận context trước lệnh có tác động.
+Never paste a kubeconfig containing credentials into logs or share the raw file. When working in production, follow your organization's access procedures and confirm context before any mutating command.
 
-### 2.2. Namespace phải được chỉ rõ khi cần
+### 2.2. Specify Namespace Explicitly When Needed
 
-Nếu không dùng tùy chọn namespace, kubectl có thể dùng namespace mặc định của context. Tài nguyên ở namespace khác sẽ không xuất hiện trong kết quả, tạo cảm giác “không tồn tại”.
+Without a namespace flag, `kubectl` may use the context's default namespace. Resources in other namespaces will not appear in output, making them look "nonexistent."
 
-Ví dụ:
+Examples:
 
     kubectl get pods -n team-a
     kubectl get deployment order-service -n team-a
     kubectl get service inventory -n team-a
 
-Để tránh lặp lại, có thể đặt namespace cho một context theo quy trình được kiểm soát. Dù vậy, khi viết runbook hoặc lệnh chẩn đoán, nên ghi rõ -n để người khác đọc được phạm vi.
+To avoid repetition, a context's namespace can be set through a controlled workflow. Even so, when writing runbooks or diagnostic commands, include `-n` explicitly so readers see the scope clearly.
 
-## 3. Đọc manifest theo thứ tự
+## 3. Reading a Manifest in Order
 
-### 3.1. Xác định kind và apiVersion
+### 3.1. Identify `kind` and `apiVersion`
 
-apiVersion quyết định schema và nhóm API. kind quyết định controller hoặc API resource xử lý object. Cùng một tên field không có nghĩa mọi kind đều có hành vi giống nhau.
+`apiVersion` determines the schema and API group. `kind` determines which controller or API resource processes the object. The same field name does not imply identical behavior across every `kind`.
 
-Ví dụ:
+Example:
 
     apiVersion: apps/v1
     kind: Deployment
 
-Deployment thuộc nhóm apps và được controller dùng để duy trì ReplicaSet. Một Service có API version và spec khác:
+`Deployment` belongs to the `apps` group and is used by controllers to maintain ReplicaSets. A `Service` has a different API version and spec:
 
     apiVersion: v1
     kind: Service
 
-Khi đọc một file nhiều document, dấu phân cách bằng ba dấu gạch ngang cho biết có nhiều object. Cần đọc từng object và quan hệ giữa chúng, không chỉ nhìn document đầu tiên.
+When reading a multi-document file, triple-dash separators indicate multiple objects. Read every object and the relationships between them, not just the first document.
 
-### 3.2. Đọc metadata
+### 3.2. Read `metadata`
 
-Các trường quan trọng:
+Important fields:
 
-- name: tên object trong namespace;
-- namespace: phạm vi tên của object;
-- labels: cặp key-value để phân loại và chọn tài nguyên;
-- annotations: metadata cho công cụ hoặc controller, không phải selector thông thường;
-- ownerReferences: quan hệ sở hữu do controller thiết lập.
+- `name`: object name within the namespace;
+- `namespace`: naming scope of the object;
+- `labels`: key-value pairs for categorizing and selecting resources;
+- `annotations`: metadata for tools or controllers, not normal selectors;
+- `ownerReferences`: ownership links established by controllers.
 
-Label có thể được dùng bởi Service selector, Deployment selector hoặc công cụ quan sát. Một lỗi chính tả trong label có thể làm Service không có backend dù Pod vẫn Running.
+Labels can be used by Service selectors, Deployment selectors, or observability tools. A typo in a label can leave a Service with no backends even while Pods remain `Running`.
 
-### 3.3. Đọc spec và tìm điểm nối
+### 3.3. Read `spec` and Find Connecting Links
 
-Khi đọc spec, hãy tìm:
+When reading `spec`, look for:
 
-1. selector;
+1. `selector`;
 2. Pod template;
-3. container image;
-4. ports;
-5. env, envFrom và volumeMounts;
-6. resources;
-7. startup, readiness và liveness probe;
-8. serviceAccountName;
-9. strategy;
-10. policy hoặc affinity ảnh hưởng scheduling.
+3. container `image`;
+4. `ports`;
+5. `env`, `envFrom`, and `volumeMounts`;
+6. `resources`;
+7. startup, readiness, and liveness probes;
+8. `serviceAccountName`;
+9. `strategy`;
+10. policies or affinity rules affecting scheduling.
 
-Một manifest có thể hợp lệ về YAML nhưng sai quan hệ. Ví dụ selector của Deployment không khớp label trong Pod template sẽ bị API validation từ chối hoặc tạo hành vi không như mong muốn tùy loại resource. Service selector không khớp Pod label thường khiến endpoint rỗng.
+A manifest can be valid YAML yet contain broken relationships. For example, a Deployment selector that does not match labels in its Pod template will be rejected by API validation or produce unexpected behavior depending on resource kind. A Service selector not matching Pod labels usually leaves endpoints empty.
 
-## 4. Deployment, ReplicaSet và Pod
+## 4. Deployment, ReplicaSet, and Pod
 
-### 4.1. Quan hệ controller
+### 4.1. Controller Relationships
 
-Luồng thường gặp:
+Typical hierarchy:
 
     Deployment
-        ↓ sở hữu
+        ↓ owns
     ReplicaSet
-        ↓ sở hữu
+        ↓ owns
     Pod
-        ↓ chạy
-    container Spring Boot
+        ↓ runs
+    Spring Boot container
 
-Deployment mô tả rollout và số replica mong muốn. ReplicaSet duy trì số Pod tương ứng. Pod là object được scheduler gán node và kubelet tạo container.
+`Deployment` describes rollouts and desired replica counts. `ReplicaSet` maintains the matching number of Pods. `Pod` is the object assigned to a node by the scheduler and turned into containers by the kubelet.
 
-Các lệnh quan sát:
+Inspection commands:
 
     kubectl get deployment order-service -n team-a
     kubectl get replicaset -n team-a
     kubectl get pods -l app=order-service -n team-a
     kubectl get pods -o wide -l app=order-service -n team-a
 
-Tùy chọn -o wide bổ sung node, IP và một số thông tin placement. Pod IP chỉ có giá trị trong vòng đời Pod; không dùng nó làm địa chỉ cấu hình bền vững cho client.
+The `-o wide` flag adds node, IP, and placement details. A Pod IP is only valid for that Pod's lifetime; do not use it as a durable configuration address for clients.
 
-### 4.2. Đọc cột READY, STATUS và RESTARTS
+### 4.2. Reading READY, STATUS, and RESTARTS Columns
 
-Kết quả kubectl get pods thường có các cột dễ gây hiểu nhầm:
+`kubectl get pods` output has columns that are easy to misinterpret:
 
-| Cột | Ý nghĩa khái quát | Giới hạn |
+| Column | General meaning | Limitation |
 | --- | --- | --- |
-| READY | Số container đã Ready trên tổng số container | Không mô tả nguyên nhân nếu chưa Ready |
-| STATUS | Trạng thái hiển thị rút gọn | Cần xem container state và events để biết nguyên nhân |
-| RESTARTS | Số lần container được restart | Không tự cho biết restart do OOM, probe hay process exit |
-| AGE | Tuổi object | Không phải thời gian ứng dụng đã Ready |
+| `READY` | Ready containers out of total containers | Does not explain why a container is unready |
+| `STATUS` | Condensed display status | Must check container state and events for cause |
+| `RESTARTS` | Number of container restarts | Does not say whether caused by OOM, probes, or process exit |
+| `AGE` | Object age | Not how long the application has been `Ready` |
 
-Pod 1/1 Running có thể đang phục vụ, nhưng vẫn cần kiểm tra Ready condition, Service endpoint và log. Pod 0/1 Running thường là container chạy nhưng chưa đạt readiness hoặc có lỗi ở lớp health.
+A `1/1 Running` Pod may be serving, yet you still must check `Ready` conditions, Service endpoints, and logs. `0/1 Running` usually means the container is running while failing readiness or health checks.
 
-### 4.3. Đọc rollout
+### 4.3. Reading Rollouts
 
-Các trường status của Deployment giúp so sánh:
+Deployment status fields help compare:
 
 - desired replicas;
 - updated replicas;
 - available replicas;
 - ready replicas;
-- điều kiện Progressing và Available.
+- `Progressing` and `Available` conditions.
 
-Lệnh:
+Commands:
 
     kubectl rollout status deployment/order-service -n team-a
     kubectl rollout history deployment/order-service -n team-a
 
-Rollout đang tiến triển không có nghĩa tất cả traffic đã đi vào phiên bản mới. Cần kiểm tra Pod Ready và backend của Service.
+A progressing rollout does not mean all traffic is reaching the new version. Check `Ready` Pods and Service backends.
 
-## 5. Service và endpoint
+## 5. Service and Endpoints
 
-### 5.1. Đọc Service manifest
+### 5.1. Reading a Service Manifest
 
-Service thường có:
+A Service typically contains:
 
     apiVersion: v1
     kind: Service
@@ -199,48 +199,48 @@ Service thường có:
           port: 80
           targetPort: http
 
-Ý nghĩa:
+Meaning:
 
-- port là cổng Service công bố;
-- targetPort là cổng được chuyển đến Pod;
-- selector xác định Pod backend;
-- name của port giúp tham chiếu nhất quán trong một số cấu hình.
+- `port` is the port exposed by the Service;
+- `targetPort` is the port forwarded to the Pod;
+- `selector` identifies backend Pods;
+- port `name` supports consistent references across configurations.
 
-Nếu container lắng nghe 8080 nhưng targetPort trỏ 8081, DNS vẫn có thể phân giải và Service vẫn tồn tại, nhưng request có thể bị từ chối hoặc timeout.
+If the container listens on `8080` while `targetPort` points to `8081`, DNS can still resolve and the Service still exists, yet requests may be refused or time out.
 
-### 5.2. Kiểm tra endpoint
+### 5.2. Inspecting Endpoints
 
-Các lệnh quan sát:
+Inspection commands:
 
     kubectl get service inventory -n team-a
     kubectl describe service inventory -n team-a
     kubectl get endpoints inventory -n team-a
     kubectl get endpointslice -l kubernetes.io/service-name=inventory -n team-a
 
-Endpoint rỗng có thể do:
+Empty endpoints can result from:
 
-- selector không khớp label;
-- Pod chưa Ready;
-- Pod ở namespace khác;
-- Service port hoặc targetPort sai;
-- EndpointSlice chưa cập nhật;
-- workload chưa tạo Pod thành công.
+- selector not matching labels;
+- Pods not `Ready`;
+- Pods in another namespace;
+- wrong Service `port` or `targetPort`;
+- `EndpointSlice` not yet updated;
+- workload failing to create Pods.
 
-Vì vậy, khi service không nhận request, hãy kiểm tra selector và endpoint trước khi kết luận DNS lỗi.
+Therefore, when a service receives no requests, check selectors and endpoints before concluding DNS is broken.
 
-### 5.3. Kiểm tra DNS và đường gọi
+### 5.3. Checking DNS and Call Paths
 
-Một client trong cùng namespace thường có thể gọi tên Service ngắn:
+A client in the same namespace can typically call the short Service name:
 
     http://inventory
 
-Khi gọi khác namespace, cần dùng tên có namespace hoặc tên DNS đầy đủ theo cấu hình cluster. Tên DNS không thay thế việc kiểm tra endpoint. DNS có thể trả địa chỉ Service trong khi Service không có backend Ready.
+When calling across namespaces, use the namespace-qualified name or full DNS name per cluster configuration. DNS names do not replace checking endpoints. DNS can return a Service address even when the Service has zero `Ready` backends.
 
-## 6. ConfigMap và Secret trong manifest
+## 6. ConfigMap and Secret in Manifests
 
 ### 6.1. ConfigMap
 
-ConfigMap chứa dữ liệu cấu hình không nhạy cảm. Nó có thể được đưa vào container qua environment hoặc volume:
+`ConfigMap` stores non-sensitive configuration data. It can enter containers via environment variables or volumes:
 
     apiVersion: v1
     kind: ConfigMap
@@ -252,70 +252,70 @@ ConfigMap chứa dữ liệu cấu hình không nhạy cảm. Nó có thể đư
         orders:
           max-items: 20
 
-Khi đọc manifest, cần kiểm tra:
+When reading the manifest, check:
 
-- tên và namespace của ConfigMap;
-- key được tham chiếu có tồn tại không;
-- ứng dụng đọc key như property hay file;
-- Deployment có mount đúng path hoặc env đúng tên không;
-- thay đổi ConfigMap có cần rollout hoặc refresh không.
+- `ConfigMap` name and namespace;
+- whether referenced keys exist;
+- whether the application reads keys as properties or files;
+- whether the Deployment mounts the right path or defines the right env var name;
+- whether `ConfigMap` changes require a rollout or refresh.
 
-ConfigMap tồn tại không chứng minh ứng dụng đang dùng nó. Phải nối từ resource đến Pod spec rồi đến property của Spring.
+A `ConfigMap` existing does not prove the application uses it. Trace from the resource to the Pod spec and then to Spring properties.
 
 ### 6.2. Secret
 
-Secret dùng cho dữ liệu cần kiểm soát truy cập, chẳng hạn token hoặc mật khẩu. Không in toàn bộ nội dung Secret trong terminal, log hoặc tài liệu chẩn đoán.
+`Secret` is for data requiring access control, such as tokens or passwords. Never print full Secret payloads in terminals, logs, or diagnostic documents.
 
-Quan sát an toàn nên tập trung vào:
+Safe inspection should focus on:
 
-- Secret có tồn tại trong namespace không;
-- key dự kiến có được khai báo không;
-- Pod spec tham chiếu đúng tên Secret không;
-- ServiceAccount có quyền cần thiết không;
-- ứng dụng báo property đã được nạp mà không lộ giá trị không.
+- whether the `Secret` exists in the namespace;
+- whether expected keys are declared;
+- whether the Pod spec references the exact `Secret` name;
+- whether the `ServiceAccount` has required permissions;
+- whether the application reports properties loaded without exposing values.
 
-Các lệnh xem metadata:
+Metadata inspection commands:
 
     kubectl get secret order-service-secret -n team-a
     kubectl describe secret order-service-secret -n team-a
 
-Kết quả describe cần được xử lý cẩn thận vì một số thông tin metadata vẫn có thể giúp suy ra cấu trúc credential. Không dùng tùy chọn xuất nội dung để đưa vào chat hoặc log chia sẻ.
+Handle `describe` output carefully because metadata details can still hint at credential structure. Do not use flags that dump decoded payloads into shared chats or logs.
 
-### 6.3. Khi cấu hình thay đổi
+### 6.3. When Configuration Changes
 
-Đọc manifest cần đi cùng việc đọc cơ chế cập nhật:
+Reading manifests must go alongside understanding update mechanics:
 
-| Cách đưa vào Pod | Quan sát cần làm |
+| Delivery into Pod | What to observe |
 | --- | --- |
-| Environment variable | Pod mới hoặc rollout đã nhận giá trị chưa |
-| Volume file | File trong container có đổi chưa, ứng dụng có đọc lại không |
-| Spring Cloud Kubernetes config client | Quyền API, source, refresh và bean có áp dụng không |
-| Configuration Watcher | Tài nguyên nào được theo dõi, thông báo đến replica nào |
+| Environment variable | Whether new Pods or a rollout picked up the values |
+| Volume file | Whether the file inside the container updated and the app re-read it |
+| Spring Cloud Kubernetes config client | API permissions, sources, refresh, and whether beans applied updates |
+| Configuration Watcher | Which resources are watched and which replicas receive notifications |
 
-Không kết luận “ConfigMap đã sửa nên ứng dụng đã đổi”. Hãy kiểm tra cả source, thời điểm nạp và giá trị hiệu lực theo một dấu hiệu an toàn.
+Do not conclude "the ConfigMap was edited, so the application changed." Verify source, load time, and effective values via a safe indicator.
 
-## 7. ServiceAccount và RBAC
+## 7. ServiceAccount and RBAC
 
-### 7.1. Đọc danh tính của Pod
+### 7.1. Reading Pod Identity
 
-Trong Pod template:
+In the Pod template:
 
     spec:
       serviceAccountName: order-service
 
-Nếu trường này không có, Pod có thể dùng ServiceAccount mặc định của namespace theo chính sách cluster. Đó có thể là nguyên nhân ứng dụng không đọc được Service, ConfigMap, Secret hoặc Endpoint.
+If this field is omitted, the Pod can use the namespace's default `ServiceAccount` per cluster policy. That can cause failures when reading Services, ConfigMaps, Secrets, or Endpoints.
 
-Quan sát:
+Inspect with:
 
     kubectl get pod order-service-abcde -n team-a -o yaml
     kubectl get serviceaccount order-service -n team-a
     kubectl describe serviceaccount order-service -n team-a
 
-Khi xem YAML Pod, tập trung vào serviceAccountName, không chia sẻ token hoặc dữ liệu nhạy cảm nếu object có liên quan.
+When inspecting Pod YAML, focus on `serviceAccountName` and do not share tokens or sensitive data if referenced.
 
-### 7.2. Đọc Role và RoleBinding
+### 7.2. Reading Role and RoleBinding
 
-Một Role mô tả resource và verb trong namespace. RoleBinding gán Role cho subject:
+A `Role` describes resources and verbs in a namespace. A `RoleBinding` assigns a `Role` to subjects:
 
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
@@ -327,82 +327,82 @@ Một Role mô tả resource và verb trong namespace. RoleBinding gán Role cho
         resources: ["configmaps"]
         verbs: ["get"]
 
-Khi đọc, đối chiếu bốn điểm:
+When reading, verify four points:
 
-1. apiGroups;
-2. resources;
-3. verbs;
-4. namespace và subject.
+1. `apiGroups`;
+2. `resources`;
+3. `verbs`;
+4. namespace and subject.
 
-Discovery hoặc watcher có thể cần get, list hoặc watch trên những resource khác. Không suy rộng rằng quyền get ConfigMap đủ cho mọi tính năng Spring Cloud Kubernetes.
+Discovery or watchers may need `get`, `list`, or `watch` on other resources. Do not extrapolate that `get` on ConfigMaps suffices for every Spring Cloud Kubernetes feature.
 
-### 7.3. Kiểm tra quyền bằng auth can-i
+### 7.3. Checking Permissions with `auth can-i`
 
-Nếu được phép dùng lệnh kiểm tra quyền:
+If permission-checking commands are permitted:
 
     kubectl auth can-i get configmaps \
       --as=system:serviceaccount:team-a:order-service \
       -n team-a
 
-Có thể kiểm tra từng resource và verb cần thiết. Kết quả “yes” chứng minh danh tính có quyền theo câu hỏi đó, không chứng minh toàn bộ integration đã hoạt động.
+You can test each required resource and verb. A `yes` result proves the identity holds that specific permission, not that the entire integration works.
 
-Không dùng cluster-admin để bỏ qua lỗi Forbidden. Hãy ghi lại resource, verb, namespace và ServiceAccount gây lỗi rồi điều chỉnh rule tối thiểu.
+Do not use `cluster-admin` to bypass `Forbidden` errors. Record the resource, verb, namespace, and `ServiceAccount` failing, then adjust the minimal rule.
 
-## 8. kubectl get: xem danh sách và trạng thái
+## 8. `kubectl get`: Listing Resources and Status
 
-### 8.1. get cơ bản
+### 8.1. Basic `get`
 
-Các lệnh cơ bản:
+Basic commands:
 
     kubectl get pods -n team-a
     kubectl get deployments -n team-a
     kubectl get services -n team-a
     kubectl get configmaps -n team-a
 
-Thêm -o wide khi cần node hoặc IP:
+Add `-o wide` when node or IP details are needed:
 
     kubectl get pods -o wide -n team-a
 
-Dùng label selector để giới hạn phạm vi:
+Use a label selector to narrow scope:
 
     kubectl get pods -l app=order-service -n team-a
 
-Dùng -o yaml hoặc -o json để xem object đầy đủ:
+Use `-o yaml` or `-o json` to view the full object:
 
     kubectl get deployment order-service -o yaml -n team-a
 
-Kết quả YAML chứa cả spec và status. Khi so sánh với file manifest, hãy tách phần được khai báo khỏi phần do server hoặc controller bổ sung.
+YAML output includes both `spec` and `status`. When comparing against a source manifest, separate declared fields from server- or controller-added fields.
 
-### 8.2. custom-columns và jsonpath
+### 8.2. `custom-columns` and `jsonpath`
 
-Khi cần xem nhanh một số trường:
+When you want a quick view of specific fields:
 
     kubectl get pods -n team-a \
       -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,NODE:.spec.nodeName
 
-Ví dụ lấy tên Pod:
+Example extracting Pod names:
 
     kubectl get pods -n team-a -o jsonpath='{.items[*].metadata.name}'
 
-Các biểu thức jsonpath có thể khó đọc khi lồng mảng hoặc có field trống. Dùng chúng cho báo cáo lặp lại sau khi đã kiểm tra kết quả bằng output dễ đọc. Không dùng một câu lệnh jsonpath phức tạp làm bằng chứng duy nhất nếu người khác không thể hiểu nó đang lấy field nào.
+`jsonpath` expressions can be hard to read with nested arrays or missing fields. Use them for repeatable reports after checking output in a readable format. Do not rely on a complex `jsonpath` command as sole evidence if teammates cannot easily verify which field it extracts.
 
-### 8.3. watch
+### 8.3. `watch`
 
-Có thể theo dõi thay đổi:
+You can watch changes live:
 
     kubectl get pods -w -n team-a
 
-Lệnh này giúp quan sát Pod chuyển từ Pending sang Running và Ready. Khi cần tìm nguyên nhân, dừng watch rồi dùng describe và logs để đọc chi tiết. Một dòng status thay đổi không cho biết event hoặc log bên trong.
+This helps observe Pods transitioning from `Pending` to `Running` and `Ready`. When investigating root causes, stop watching and switch to `describe` and `logs` for details. A changing status line does not show underlying events or internal logs.
 
-## 9. kubectl describe: đọc điều kiện và sự kiện
+## 9. `kubectl describe`: Reading Conditions and Events
 
-describe là góc nhìn tổng hợp cho người vận hành:
+`describe` is a consolidated operator view:
 
     kubectl describe pod order-service-abcde -n team-a
     kubectl describe deployment order-service -n team-a
     kubectl describe service inventory -n team-a
 
-Với Pod, chú ý:
+For a Pod, pay attention to:
 
 - Node;
 - Labels;
@@ -412,208 +412,208 @@ Với Pod, chú ý:
 - Ports;
 - Environment;
 - Mounts;
-- Requests và limits;
+- Requests and limits;
 - Liveness, readiness, startup;
 - Conditions;
-- State và Last State;
+- State and Last State;
 - Exit Code;
 - Events.
 
-Events thường cho biết các bước như FailedScheduling, Pulling, Pulled, Created, Started, Unhealthy, BackOff hoặc lỗi mount. Events có thời gian tồn tại giới hạn và có thể bị thay thế, nên khi sự cố xảy ra cần thu thập sớm.
+Events commonly show steps such as `FailedScheduling`, `Pulling`, `Pulled`, `Created`, `Started`, `Unhealthy`, `BackOff`, or mount errors. Events have a limited retention window and can be garbage-collected, so collect them early during an incident.
 
-describe có thể hiển thị nhiều thông tin hơn log ứng dụng, nhưng không thay thế log. Nó nói hệ thống đã quan sát Pod thế nào; log nói process đã ghi gì.
+`describe` can show more infrastructure context than application logs, yet it does not replace logs. It tells you what Kubernetes observed about the Pod; logs tell you what the process wrote.
 
-## 10. kubectl logs: đọc process bên trong container
+## 10. `kubectl logs`: Reading the Process Inside the Container
 
-### 10.1. Log cơ bản
+### 10.1. Basic Logs
 
     kubectl logs pod/order-service-abcde -n team-a
 
-Với Deployment:
+For a Deployment:
 
     kubectl logs deployment/order-service -n team-a
 
-Nếu Pod có nhiều container, cần chỉ rõ container:
+If a Pod has multiple containers, specify the container:
 
     kubectl logs pod/order-service-abcde -c app -n team-a
 
-Theo dõi log mới:
+Follow new logs:
 
     kubectl logs pod/order-service-abcde -c app -f -n team-a
 
-Giới hạn log theo thời gian hoặc số dòng để giảm output:
+Limit logs by time or line count to keep output manageable:
 
     kubectl logs pod/order-service-abcde -c app --since=10m -n team-a
     kubectl logs pod/order-service-abcde -c app --tail=200 -n team-a
 
-### 10.2. Log của lần chạy trước
+### 10.2. Previous Container Logs
 
-Nếu container đã restart:
+If the container restarted:
 
     kubectl logs pod/order-service-abcde -c app --previous -n team-a
 
-Log hiện tại có thể chỉ nói process mới đang khởi động. Log previous thường chứa stack trace hoặc lỗi khiến lần chạy trước kết thúc.
+Current logs may only show a new process starting up. Previous logs often contain the stack trace or startup error that caused the prior run to terminate.
 
-### 10.3. Đọc log an toàn
+### 10.3. Reading Logs Safely
 
-Log có thể chứa request data, header hoặc property nhạy cảm. Khi chia sẻ bằng chứng:
+Logs can contain request data, headers, or sensitive properties. When sharing evidence:
 
-- lọc token, mật khẩu và Secret;
-- giới hạn khoảng thời gian;
-- giữ timestamp, error type và correlation ID;
-- ghi tên Pod, container và namespace;
-- không gửi toàn bộ log nếu vài dòng đủ chứng minh lỗi.
+- redact tokens, passwords, and Secrets;
+- bound the time window;
+- preserve timestamps, error types, and correlation IDs;
+- note the Pod name, container, and namespace;
+- avoid sending entire logs when a few lines prove the error.
 
-Với ứng dụng Spring, tìm các nhóm tín hiệu:
+For Spring applications, look for these signal groups:
 
-- lỗi bind property;
-- lỗi không kết nối được ConfigMap hoặc Secret;
-- lỗi 401 hoặc 403 đến API Server;
-- lỗi discovery không có instance;
-- lỗi timeout đến downstream;
-- lỗi startup hoặc health indicator;
-- OutOfMemoryError hoặc shutdown bất thường.
+- property binding errors;
+- failures connecting to `ConfigMap` or `Secret`;
+- `401` or `403` errors against the API Server;
+- discovery errors showing zero instances;
+- downstream timeouts;
+- startup or health indicator failures;
+- `OutOfMemoryError` or abnormal shutdowns.
 
-## 11. kubectl get events: đọc lịch sử ngắn hạn
+## 11. `kubectl get events`: Reading Short-Term History
 
-Lệnh:
+Command:
 
     kubectl get events -n team-a --sort-by=.lastTimestamp
 
-Có thể lọc theo field selector nếu cần, nhưng cú pháp và field hỗ trợ phụ thuộc resource API. Khi output nhiều, ưu tiên event gắn với Pod, ReplicaSet, Deployment hoặc node liên quan.
+Filter with field selectors if needed, noting that supported syntax and fields depend on the resource API. When output is noisy, prioritize events attached to the relevant Pod, ReplicaSet, Deployment, or node.
 
-Events trả lời những câu hỏi như:
+Events answer questions such as:
 
-- scheduler không đặt Pod vì lý do gì;
-- image pull thất bại ở đâu;
-- volume mount lỗi gì;
-- probe fail vào thời điểm nào;
-- controller tạo hoặc xóa Pod ra sao.
+- why the scheduler could not place a Pod;
+- where an image pull failed;
+- what failed during a volume mount;
+- when probes failed;
+- how controllers created or deleted Pods.
 
-Events không phải hệ thống audit lâu dài. Với sự cố quan trọng, lưu lại timestamp, resource name, namespace và trích đoạn event theo quy trình của tổ chức.
+Events are not a long-term audit system. For significant incidents, archive timestamps, resource names, namespaces, and event excerpts per organizational procedures.
 
-## 12. Kiểm tra probe và conditions
+## 12. Inspecting Probes and Conditions
 
 ### 12.1. Conditions
 
-Pod có thể có các condition như PodScheduled, Initialized, ContainersReady và Ready. Mỗi condition có status, reason, message và thời điểm.
+A Pod can have conditions such as `PodScheduled`, `Initialized`, `ContainersReady`, and `Ready`. Each condition has `status`, `reason`, `message`, and timestamps.
 
-Điều cần quan sát:
+Observe:
 
-- Pod đã được scheduler gán chưa;
-- init container đã hoàn tất chưa;
-- mọi container cần thiết đã Ready chưa;
-- Ready fail vì probe hay điều kiện khác;
-- thời điểm chuyển trạng thái có trùng với rollout hoặc thay đổi config không.
+- whether the Pod has been scheduled;
+- whether init containers finished;
+- whether all required containers are `Ready`;
+- whether `Ready` failed due to a probe or another condition;
+- whether state transitions coincide with a rollout or config change.
 
-### 12.2. Probe thất bại
+### 12.2. Failing Probes
 
-Khi thấy Unhealthy trong events:
+When seeing `Unhealthy` in events:
 
-1. Xác định probe nào thất bại.
-2. Kiểm tra path, port, scheme và HTTP headers nếu có.
-3. Kiểm tra ứng dụng thực sự lắng nghe trên cổng đó.
-4. Đọc log cùng khoảng thời gian.
-5. Xem startup, readiness và liveness có bắt đầu đúng lúc không.
-6. Kiểm tra dependency mà health indicator đang bao gồm.
+1. Identify which probe failed.
+2. Check path, port, scheme, and HTTP headers if any.
+3. Verify the application actually listens on that port.
+4. Read logs from the same time window.
+5. Check whether startup, readiness, and liveness probes start at the right times.
+6. Inspect dependencies included by health indicators.
 
-Một probe HTTP có thể nhận 404 vì context path sai, 401 vì endpoint bị bảo vệ hoặc timeout vì ứng dụng chưa hoàn tất startup. Mỗi nguyên nhân cần xử lý khác nhau.
+An HTTP probe can get `404` due to a wrong context path, `401` because the endpoint is secured, or timeout because the application has not finished starting. Each cause requires a different fix.
 
-### 12.3. Không sửa probe bằng cách làm nó vô nghĩa
+### 12.3. Do Not Fix Probes by Making Them Meaningless
 
-Probe quá rộng hoặc trả luôn thành công làm mất giá trị của controller. Probe quá chặt hoặc phụ thuộc quá nhiều hệ thống bên ngoài làm rollout và traffic không ổn định. Mục tiêu là tín hiệu đủ nhỏ để đo đúng quyết định cần đưa ra.
+Overly permissive or always-passing probes defeat controller safety checks. Overly strict probes or probes tied to too many external systems destabilize rollouts and traffic. Aim for the smallest signal that accurately measures the decision at hand.
 
-## 13. So sánh manifest với resource đang chạy
+## 13. Comparing Manifests Against Running Resources
 
-### 13.1. get -o yaml không phải file manifest gốc
+### 13.1. `get -o yaml` Is Not the Original Manifest
 
-Kết quả:
+Output from:
 
     kubectl get deployment order-service -n team-a -o yaml
 
-thường chứa metadata server-side, status, UID, resourceVersion và các field do controller thêm. Không copy nguyên output này thành manifest triển khai mới mà không hiểu từng trường.
+typically contains server-side metadata, `status`, `uid`, `resourceVersion`, and controller-added fields. Do not copy this output verbatim as a new deployment manifest without understanding each field.
 
-Khi so sánh, tập trung vào:
+When comparing, focus on:
 
-- image;
-- replicas;
-- selector;
-- labels;
-- env và envFrom;
-- volume;
-- resources;
-- probe;
-- serviceAccount;
-- strategy.
+- `image`;
+- `replicas`;
+- `selector`;
+- `labels`;
+- `env` and `envFrom`;
+- `volume`s;
+- `resources`;
+- probes;
+- `serviceAccount`;
+- `strategy`.
 
-### 13.2. diff trước khi apply
+### 13.2. `diff` Before `apply`
 
-Nếu có quyền và file manifest local hợp lệ, có thể xem thay đổi dự kiến:
+If you have permissions and a valid local manifest file, preview expected changes:
 
     kubectl diff -f deployment.yaml -n team-a
 
-diff giúp phát hiện image, port, selector, probe hoặc nguồn cấu hình đổi ngoài ý muốn. Cần xác định đúng context và namespace trước khi đọc diff.
+`diff` helps catch unintended changes to image, port, selector, probes, or config sources. Confirm context and namespace before reading the diff.
 
-### 13.3. apply và quan sát sau thay đổi
+### 13.3. `apply` and Post-Change Observation
 
-Sau khi một manifest được áp dụng theo quy trình được ủy quyền:
+After a manifest is applied through an authorized process:
 
     kubectl apply -f deployment.yaml -n team-a
     kubectl rollout status deployment/order-service -n team-a
     kubectl get pods -l app=order-service -n team-a
 
-Quan sát sau apply phải kiểm tra cả desired state lẫn observed state. “Apply configured” chỉ cho biết API Server nhận yêu cầu; không có nghĩa Pod mới đã Ready hoặc request đã thành công.
+Post-apply observation must check both desired state and observed state. "Apply configured" only means the API Server accepted the request; it does not mean new Pods are `Ready` or requests succeed.
 
-Trong bài này, các lệnh apply chỉ là ví dụ học tập. Khi làm production, phải tuân thủ quy trình review, approval và change management của hệ thống.
+In this lesson, apply commands are purely educational examples. In production, follow your system's review, approval, and change-management processes.
 
-## 14. Quy trình chẩn đoán theo tầng
+## 14. Layered Diagnostic Workflow
 
-Khi client không gọi được order-service hoặc Spring không đọc được cấu hình, dùng thứ tự từ ngoài vào trong:
+When clients cannot call `order-service` or Spring cannot read configuration, work from the outside in:
 
-### Tầng 1: context và namespace
+### Layer 1: Context and Namespace
 
     kubectl config current-context
     kubectl get namespace team-a
 
-Xác nhận lệnh đang đi đến cluster đúng và object nằm ở namespace đúng.
+Confirm commands target the right cluster and objects live in the right namespace.
 
-### Tầng 2: Deployment và replica
+### Layer 2: Deployment and Replicas
 
     kubectl get deployment order-service -n team-a
     kubectl get replicaset -n team-a
     kubectl get pods -l app=order-service -n team-a
 
-Xác định desired, ready, updated và available replica.
+Determine desired, ready, updated, and available replicas.
 
-### Tầng 3: Pod và container
+### Layer 3: Pod and Container
 
     kubectl describe pod order-service-abcde -n team-a
     kubectl logs pod/order-service-abcde -c app -n team-a
 
-Đọc state, probe, event, exit code và log ứng dụng.
+Read state, probes, events, exit codes, and application logs.
 
-### Tầng 4: Service và endpoint
+### Layer 4: Service and Endpoints
 
     kubectl get service order-service -n team-a
     kubectl get endpointslice -l kubernetes.io/service-name=order-service -n team-a
 
-Kiểm tra selector, port và backend Ready.
+Check selectors, ports, and `Ready` backends.
 
-### Tầng 5: Cấu hình và quyền
+### Layer 5: Configuration and Permissions
 
     kubectl get configmap order-service-config -n team-a
     kubectl get serviceaccount order-service -n team-a
     kubectl auth can-i get configmaps --as=system:serviceaccount:team-a:order-service -n team-a
 
-Không in Secret value; chỉ xác nhận object, key, tham chiếu và quyền cần thiết.
+Do not print Secret values; only verify objects, keys, references, and required permissions.
 
-### Tầng 6: request an toàn
+### Layer 6: Safe Request Check
 
-Sau khi các tầng trên hợp lý, thực hiện smoke test không gây tác dụng phụ hoặc dùng dữ liệu test. Ghi timestamp, URL logic, response status, Pod version và correlation ID để liên kết với log.
+Once the layers above look sound, run a side-effect-free smoke test or use test data. Record timestamp, logical URL, response status, Pod version, and correlation ID to correlate with logs.
 
-## 15. Ví dụ đọc một bộ manifest
+## 15. Example: Reading a Manifest Set
 
-Giả sử có ba object:
+Suppose there are three objects:
 
     apiVersion: apps/v1
     kind: Deployment
@@ -665,35 +665,35 @@ Giả sử có ba object:
         orders:
           max-items: 20
 
-Cách đọc:
+How to read this:
 
-1. Deployment mong muốn hai Pod.
-2. Pod template có label app=order-service.
-3. Service selector khớp label nên có thể chọn các Pod.
-4. Service port 80 chuyển đến port có tên http của container.
-5. ServiceAccount được chỉ rõ để đối chiếu RBAC.
-6. ConfigMap tồn tại nhưng chưa thể kết luận Pod đã mount hoặc Spring đã đọc nó, vì template chưa thể hiện volume hoặc source config.
+1. The Deployment desires two Pods.
+2. The Pod template carries label `app=order-service`.
+3. The Service selector matches that label, so it can select those Pods.
+4. Service port `80` forwards to the container port named `http`.
+5. `serviceAccountName` is specified for RBAC verification.
+6. The `ConfigMap` exists, yet you cannot conclude Pods mount it or Spring reads it, because the template shows neither a volume nor an API config source.
 
-Kết luận đúng ở đây là “manifest tạo quan hệ tiềm năng giữa các resource”, không phải “ứng dụng chắc chắn đang nhận traffic và dùng ConfigMap”.
+The accurate conclusion here is "the manifest defines potential relationships among resources," not "the application is definitely receiving traffic and using the ConfigMap."
 
-## 16. Quan sát Spring Cloud Kubernetes qua kubectl
+## 16. Observing Spring Cloud Kubernetes with kubectl
 
-Các tính năng Spring Cloud Kubernetes có thể tạo ra dấu hiệu ở nhiều resource:
+Spring Cloud Kubernetes features leave signals across multiple resources:
 
-| Tính năng | Resource hoặc tín hiệu cần quan sát |
+| Feature | Resources or signals to inspect |
 | --- | --- |
-| DiscoveryClient | Pod log, quyền đọc Service/Endpoint, danh sách instance hiệu lực |
-| ConfigMap integration | ConfigMap, Pod spec, log nạp property, quyền API |
-| Secret integration | Secret metadata, RBAC, log trạng thái nạp an toàn |
-| Spring Cloud LoadBalancer | Log chọn instance, timeout và lỗi downstream |
-| Configuration Watcher | watcher Pod, events, log thông báo, refresh outcome |
-| Health và probe | Pod conditions, events, Actuator endpoint và restart count |
+| `DiscoveryClient` | Pod logs, Service/Endpoint read permissions, effective instance list |
+| `ConfigMap` integration | `ConfigMap`, Pod spec, property-loading logs, API permissions |
+| `Secret` integration | `Secret` metadata, RBAC, safe loading status logs |
+| Spring Cloud LoadBalancer | Instance selection logs, timeouts, and downstream errors |
+| Configuration Watcher | watcher Pod, events, notification logs, refresh outcomes |
+| Health and probes | Pod conditions, events, Actuator endpoints, and restart count |
 
-kubectl không thể trực tiếp chứng minh mọi bean trong JVM đang dùng property nào. Nó cung cấp context Kubernetes và log. Để xác nhận giá trị hiệu lực, ứng dụng cần có metric, version identifier hoặc endpoint chẩn đoán an toàn được thiết kế trước.
+`kubectl` cannot directly prove which property value every JVM bean currently holds. It provides Kubernetes context and logs. To confirm effective values, the application needs metrics, a version identifier, or a safely designed diagnostic endpoint.
 
-## 17. Các lệnh quan sát nên có trong runbook
+## 17. Inspection Commands Recommended for Runbooks
 
-Một runbook tối thiểu cho workload Spring có thể ghi:
+A minimal runbook for a Spring workload can include:
 
     kubectl config current-context
     kubectl get deployment order-service -n team-a
@@ -705,80 +705,80 @@ Một runbook tối thiểu cho workload Spring có thể ghi:
     kubectl get endpointslice -l kubernetes.io/service-name=order-service -n team-a
     kubectl get events -n team-a --sort-by=.lastTimestamp
 
-Trong tài liệu thực tế, thay placeholder bằng tên đã được xác định và ghi rõ lệnh nào chỉ đọc, lệnh nào có thể thay đổi resource. Không đặt lệnh xóa hoặc restart vào phần kiểm tra cơ bản nếu chưa có bước phê duyệt.
+In real documentation, replace placeholders with concrete names and mark which commands are read-only versus which can mutate resources. Do not put delete or restart commands into basic verification steps without an approval step.
 
-## 18. Các thao tác cần thận trọng
+## 18. Operations Requiring Extra Caution
 
-### Xóa Pod
+### Deleting a Pod
 
-Xóa Pod có thể kích hoạt controller tạo bản sao mới. Dù hữu ích trong một số kiểm tra, đây vẫn là thay đổi trạng thái. Không dùng xóa như bước chẩn đoán mặc định.
+Deleting a Pod can trigger a controller to create a replacement. While useful in certain tests, this still mutates state. Do not use deletion as a default diagnostic step.
 
-### Rollout restart
+### Rollout Restart
 
-Rollout restart tạo Pod mới và có thể làm tăng tải, mất cache hoặc tạo gián đoạn nếu workload không đủ replica. Chỉ dùng khi đã hiểu nguyên nhân và có quyền.
+A rollout restart creates new Pods and can spike load, drop caches, or cause disruption if the workload lacks sufficient replicas. Use it only after understanding the cause and having authorization.
 
-### Exec vào container
+### Exec into a Container
 
-kubectl exec có thể giúp kiểm tra filesystem, DNS hoặc process bên trong container:
+`kubectl exec` helps inspect the filesystem, DNS, or processes inside a container:
 
     kubectl exec -it pod/order-service-abcde -c app -n team-a -- sh
 
-Exec là một hành động tương tác, có thể lộ dữ liệu và làm thay đổi trạng thái nếu chạy nhầm lệnh. Ưu tiên các lệnh read-only, không nhập Secret vào shell history và ghi lại lý do truy cập.
+`exec` is interactive, can expose data, and can mutate state if the wrong command runs. Prefer read-only commands, avoid entering Secrets into shell history, and record the reason for access.
 
-### Port-forward
+### Port-Forward
 
-Port-forward giúp kiểm tra endpoint trong phạm vi chẩn đoán:
+Port-forward helps inspect endpoints within a diagnostic scope:
 
     kubectl port-forward pod/order-service-abcde 18080:8080 -n team-a
 
-Port-forward không mô phỏng toàn bộ đường đi qua Service, NetworkPolicy hoặc load balancer. Dùng nó để kiểm tra process và endpoint, không kết luận rằng client trong cluster cũng có cùng kết quả.
+Port-forward does not simulate the full path through Services, `NetworkPolicy`, or load balancers. Use it to check the process and endpoint directly, without concluding in-cluster clients will observe the same result.
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common Misconceptions
 
-**“kubectl apply thành công nghĩa là ứng dụng đã chạy.”** Apply chỉ cho biết API Server nhận object. Cần xem rollout, Pod, readiness, endpoint và request.
+**"kubectl apply succeeded means the application is running."** Apply only confirms the API Server accepted the object. Check rollout, Pods, readiness, endpoints, and requests.
 
-**“Pod không xuất hiện vì nó không tồn tại.”** Có thể đang xem nhầm context hoặc namespace. Xác nhận phạm vi trước.
+**"A Pod is not listed because it does not exist."** You might be looking at the wrong context or namespace. Confirm scope first.
 
-**“Pod Running là Service sẽ tự có endpoint.”** Service cần selector khớp và Pod thường phải Ready để được dùng làm backend.
+**"A Running Pod automatically gives the Service an endpoint."** The Service needs a matching selector, and the Pod usually must be `Ready` to serve as a backend.
 
-**“get yaml là manifest sạch để apply lại.”** Output có status, UID, resourceVersion và metadata server-side. Cần lọc và hiểu từng field trước khi tái sử dụng.
+**"get -o yaml gives a clean manifest to re-apply."** Output includes `status`, `uid`, `resourceVersion`, and server-side metadata. Clean and understand every field before reusing it.
 
-**“describe không có lỗi nghĩa là ứng dụng không lỗi.”** describe phản ánh resource và event; lỗi nghiệp vụ hoặc lỗi trong JVM có thể chỉ xuất hiện ở log và metric.
+**"describe shows no errors means the application has no errors."** `describe` reflects resources and events; business errors or JVM exceptions may appear only in logs and metrics.
 
-**“Có ConfigMap là Spring đã đọc cấu hình.”** Cần kiểm tra đường nối từ ConfigMap đến Pod và source configuration của ứng dụng.
+**"Having a ConfigMap means Spring already read the configuration."** Verify the wiring from the `ConfigMap` to the Pod and the application's configuration sources.
 
-**“Xem Secret để debug nghĩa là phải decode nội dung.”** Thường chỉ cần kiểm tra tồn tại, key, reference và quyền. Không đưa giá trị nhạy cảm vào bằng chứng.
+**"Inspecting a Secret for debugging means decoding its payload."** Usually you only need to check existence, keys, references, and permissions. Never include sensitive values in evidence.
 
-**“Port-forward chứng minh Service hoạt động.”** Port-forward có thể bỏ qua Service selector và đường mạng thực tế. Nó chỉ kiểm tra trực tiếp một Pod.
+**"Port-forward proves the Service works."** Port-forward bypasses Service selectors and real network paths. It only tests one Pod directly.
 
-## 20. Tự kiểm tra mức độ hiểu
+## 20. Self-Check Questions
 
-**Câu 1: Vì sao phải kiểm tra context trước khi chạy kubectl get pods?**
+**Question 1: Why check context before running kubectl get pods?**
 
-Vì context quyết định cluster và credential mà kubectl dùng. Chạy đúng cú pháp trên cluster hoặc namespace sai có thể trả về kết quả hợp lệ nhưng không liên quan workload đang điều tra.
+Because context determines which cluster and credentials `kubectl` uses. Running valid syntax against the wrong cluster or namespace can return valid output unrelated to the workload under investigation.
 
-**Câu 2: Deployment có replicas bằng hai nhưng chỉ có một Pod Ready. Cần xem gì?**
+**Question 2: A Deployment has replicas set to two, yet only one Pod is Ready. What should you inspect?**
 
-Xem Deployment status, ReplicaSet, Pod còn lại, describe, events, log, resource scheduling và readiness. Spec chỉ là số lượng mong muốn; status mới cho biết số bản sao hiện có.
+Inspect Deployment status, `ReplicaSet`, the other Pod, `describe`, events, logs, resource scheduling, and readiness. `spec` is only the desired count; `status` reveals actual replica progress.
 
-**Câu 3: Service tồn tại nhưng endpoint rỗng. Nguyên nhân thường gặp là gì?**
+**Question 3: A Service exists, yet its endpoints are empty. What are common causes?**
 
-Selector không khớp label, Pod chưa Ready, namespace sai hoặc workload chưa tạo Pod thành công. Cần đọc cả Service và Pod thay vì chỉ kiểm tra DNS.
+Selector mismatch with Pod labels, Pods not `Ready`, wrong namespace, or the workload failing to create Pods. Inspect both the Service and Pods instead of testing DNS alone.
 
-**Câu 4: Khi nào dùng kubectl logs --previous?**
+**Question 4: When do you use kubectl logs --previous?**
 
-Khi container đã restart và cần đọc log của lần chạy trước, thường để tìm stack trace, exit reason hoặc lỗi khởi động đã khiến process kết thúc.
+When a container has restarted and you need logs from the previous run—typically to find the stack trace, exit reason, or startup error that terminated the process.
 
-**Câu 5: kubectl describe và kubectl logs bổ sung cho nhau thế nào?**
+**Question 5: How do kubectl describe and kubectl logs complement each other?**
 
-describe cho biết resource, conditions, event, probe và trạng thái container theo quan sát của Kubernetes. logs cho biết process ứng dụng ghi gì. Cả hai cần được đối chiếu theo timestamp.
+`describe` reports resources, conditions, events, probes, and container states as observed by Kubernetes. `logs` reports what the application process wrote. Both should be correlated by timestamp.
 
-**Câu 6: Làm sao kiểm tra ứng dụng có quyền đọc ConfigMap mà không lộ Secret?**
+**Question 6: How do you check whether an application has permission to read a ConfigMap without exposing Secrets?**
 
-Dùng đúng ServiceAccount để chạy câu hỏi auth can-i với resource và verb cần thiết, kiểm tra reference và metadata của ConfigMap. Không cần in Secret value.
+Run `auth can-i` impersonating the right `ServiceAccount` for the required resource and verb, and inspect `ConfigMap` references and metadata. There is no need to print Secret values.
 
-## Kết luận
+## Conclusion
 
-Đọc manifest là đọc trạng thái mong muốn và các quan hệ giữa resource. Quan sát bằng kubectl là đọc trạng thái đã xảy ra qua status, conditions, events, log và endpoint. Hai góc nhìn phải được ghép lại mới cho biết ứng dụng Spring đã thật sự khởi động, Ready, nhận traffic và dùng đúng cấu hình hay chưa.
+Reading manifests means reading desired state and resource relationships. Inspecting with `kubectl` means reading observed state via `status`, conditions, events, logs, and endpoints. Both perspectives must be combined to tell whether a Spring application has truly started, become `Ready`, received traffic, and loaded the right configuration.
 
-Quy trình an toàn bắt đầu bằng context và namespace, tiếp tục qua Deployment, ReplicaSet, Pod, Service, endpoint, cấu hình và RBAC, rồi kết thúc bằng log và smoke test có kiểm soát. Khi đã có thói quen kiểm tra theo tầng, các lỗi discovery, ConfigMap, Secret, LoadBalancer, watcher và probe sẽ được khoanh vùng bằng bằng chứng cụ thể thay vì suy đoán từ một dòng trạng thái.
+A safe workflow starts with context and namespace, moves through `Deployment`, `ReplicaSet`, `Pod`, `Service`, endpoints, configuration, and RBAC, and concludes with logs and controlled smoke tests. Once layered inspection becomes a habit, issues with discovery, `ConfigMap`, `Secret`, LoadBalancer, watchers, and probes are isolated with concrete evidence instead of guesses from a single status line.

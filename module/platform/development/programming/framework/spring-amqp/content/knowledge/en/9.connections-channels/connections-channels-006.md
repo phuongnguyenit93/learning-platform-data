@@ -1,34 +1,34 @@
-# PooledChannelConnectionFactory và giới hạn publisher confirm tương quan
+# PooledChannelConnectionFactory and Correlated Publisher Confirm Limitations
 
-Trong hệ thống xử lý bất đồng bộ, `RabbitTemplate` có thể phát rất nhiều message trong khi các `@RabbitListener` tiêu thụ message ở những tốc độ khác nhau. Mỗi lần publish, ứng dụng cần một **AMQP channel** để giao tiếp với RabbitMQ. Tạo kết nối TCP và channel mới liên tục sẽ tốn tài nguyên; vì thế **Spring AMQP** cung cấp nhiều cách quản lý kết nối và tái sử dụng channel, trong đó có `PooledChannelConnectionFactory`.
+In asynchronous systems, `RabbitTemplate` may emit many messages while `@RabbitListener`s consume messages at varying rates. For every publish, the application needs an **AMQP channel** to communicate with RabbitMQ. Repeatedly creating new TCP connections and channels wastes resources; therefore **Spring AMQP** provides multiple ways to manage connections and reuse channels, including `PooledChannelConnectionFactory`.
 
-Tuy nhiên, một lựa chọn hiệu quả để **mượn và trả channel** chưa chắc phù hợp với yêu cầu **publisher confirm tương quan (correlated publisher confirms)**. Khi cần biết broker xác nhận **đúng message nào**, ứng dụng phải giữ thông tin tương quan cho đến khi tín hiệu xác nhận bất đồng bộ quay về. Đây chính là giới hạn cần hiểu trước khi chọn connection factory.
+However, an option that excels at **borrowing and returning channels** is not necessarily suited for **correlated publisher confirms**. When the application needs to know **exactly which message** the broker confirmed, it must preserve correlation metadata until the asynchronous confirmation signal arrives. That is the core limitation to understand before choosing a connection factory.
 
-Bài thuộc chương **Kết nối và channel** của module **SPRING_AMQP**. Chúng ta sẽ tìm hiểu mô hình pooling, so sánh với `CachingConnectionFactory`, cấu hình một producer có publisher confirms và returns, rồi liên hệ đến exchange, queue, binding, consumer acknowledgment, retry, dead-letter, giao dịch và quan sát hệ thống.
+This lesson belongs to the **Connections and Channels** chapter of the **SPRING_AMQP** module. We will explore the pooling model, compare it with `CachingConnectionFactory`, configure a producer with publisher confirms and returns, and connect it to exchanges, queues, bindings, consumer acknowledgments, retries, dead-lettering, transactions, and system observability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TCP connection**, **AMQP channel**, **channel pool** và **channel cache**.
-2. Mô tả vòng đời mượn/trả channel của `PooledChannelConnectionFactory` và các rủi ro khi chia sẻ channel sai cách.
-3. Giải thích vì sao **correlated publisher confirms** phải gắn kết trạng thái của một lần publish với confirm bất đồng bộ về sau.
-4. Chọn `CachingConnectionFactory` khi cần `ConfirmType.CORRELATED` và `CorrelationData`.
-5. Viết ví dụ Spring Boot phát message, nhận publisher confirm/return và phân biệt chúng với xác nhận của consumer.
-6. Kiểm tra các chỉ số về connections, channels, pool contention, outstanding confirms và backlog để chẩn đoán hệ thống.
+1. Distinguish **TCP connections**, **AMQP channels**, **channel pools**, and **channel caches**.
+2. Describe the channel borrow/return lifecycle of `PooledChannelConnectionFactory` and the risks of misusing shared channels.
+3. Explain why **correlated publisher confirms** must bind the state of a publish call to a later asynchronous confirm.
+4. Choose `CachingConnectionFactory` when `ConfirmType.CORRELATED` and `CorrelationData` are required.
+5. Write a Spring Boot example that publishes messages, receives publisher confirms/returns, and distinguishes them from consumer acknowledgments.
+6. Inspect metrics for connections, channels, pool contention, outstanding confirms, and backlog to diagnose system behavior.
 
-## 2. Connection khác channel như thế nào?
+## 2. How Do Connections Differ from Channels?
 
-AMQP 0-9-1 sử dụng **connection** làm đường kết nối TCP giữa ứng dụng và RabbitMQ. Bên trong một connection, ứng dụng có thể mở **nhiều channel** được ghép chung trên connection đó. Phần lớn thao tác publish/consume/ack được thực hiện trên một channel.
+AMQP 0-9-1 uses a **connection** as the TCP transport link between the application and RabbitMQ. Inside one connection, the application can open **multiple channels** multiplexed over that connection. Most publish/consume/ack operations happen on a channel.
 
 ~~~mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Spring Boot"]
+    subgraph APP["Spring Boot Application"]
         T1["RabbitTemplate A"] --> F["Spring ConnectionFactory"]
         T2["RabbitTemplate B"] --> F
         L["@RabbitListener container"] --> F
     end
-    F --> CONN["Một TCP connection AMQP"]
+    F --> CONN["One AMQP TCP connection"]
     CONN --> CH1["Channel 1"]
     CONN --> CH2["Channel 2"]
     CONN --> CH3["Channel 3"]
@@ -37,20 +37,20 @@ flowchart LR
     CH3 --> B
 ~~~
 
-| Khái niệm | Ý nghĩa | Chi phí/rủi ro |
+| Concept | Meaning | Cost / Risk |
 |---|---|---|
-| **Connection** | Một kết nối AMQP qua TCP, có xác thực, heartbeat và trạng thái mạng | Tạo mới tốn tài nguyên; gián đoạn connection ảnh hưởng các channel bên trong |
-| **Channel** | Phiên AMQP logic nằm trong connection, có định danh riêng | Broker/client phải quản lý trạng thái channel; có giới hạn số lượng |
-| **Channel pool** | Tập channel đã tạo, cho mã ứng dụng **mượn** khi cần và **trả** khi xong | Pool cạn dẫn đến chờ hoặc lỗi; cần kiểm soát channel được trả |
-| **Channel cache** | Tái sử dụng channel đóng về mặt logic qua cơ chế cache | Cần cấu hình số channel lưu lại và cách quản lý khi có confirm đang chờ |
+| **Connection** | An AMQP connection over TCP with authentication, heartbeats, and network state | Expensive to recreate; connection disruption affects all channels inside it |
+| **Channel** | A logical AMQP session within a connection, with its own identifier | Broker/client must track channel state; subject to count limits |
+| **Channel pool** | A set of created channels that app code **borrows** when needed and **returns** when done | Pool exhaustion causes waiting or errors; returned channels must be controlled |
+| **Channel cache** | Reuses logically closed channels via a caching mechanism | Requires configuring retained channel count and managing pending confirms |
 
-**Channel không phải đối tượng an toàn để tùy ý sử dụng đồng thời từ nhiều luồng.** RabbitMQ Java client không khuyến khích các luồng chia sẻ một channel để publish đồng thời. Việc dùng chung channel thiếu đồng bộ có thể làm sai thứ tự frame, gây lỗi giao thức hoặc làm phức tạp tương quan confirm. `RabbitTemplate` kết hợp với connection factory giúp quản lý cách lấy và trả tài nguyên; ứng dụng không nên giữ tham chiếu channel rồi đưa tùy tiện cho nhiều thread.
+**A channel is not safe for arbitrary concurrent use from multiple threads.** The RabbitMQ Java client discourages threads from sharing a single channel for concurrent publishing. Unsynchronized channel sharing can interleave frames, cause protocol errors, or complicate confirm correlation. `RabbitTemplate` paired with a connection factory manages borrowing and returning resources; application code should not retain raw channel references and hand them out arbitrarily across threads.
 
-Ngoài channel pool, RabbitMQ còn có các giới hạn như `channel_max` thương lượng với broker và tài nguyên hệ điều hành (socket, file descriptor, bộ nhớ). Tăng số channel không tự đảm bảo throughput cao hơn; cần quan sát trước khi chỉnh.
+Beyond the channel pool, RabbitMQ also enforces limits like broker-negotiated `channel_max` and OS resources (sockets, file descriptors, memory). Increasing channel counts does not automatically guarantee higher throughput; observe before tuning.
 
-## 3. `PooledChannelConnectionFactory` quản lý gì?
+## 3. What Does `PooledChannelConnectionFactory` Manage?
 
-`PooledChannelConnectionFactory` của Spring AMQP cung cấp **pool các AMQP channel**, dựa trên **Apache Commons Pool 2**. Nó quản lý connection phục vụ các channel và phân biệt pool dành cho thao tác **transactional** với pool dành cho thao tác **non-transactional**. Khi `RabbitTemplate` cần publish, framework mượn một channel thích hợp; khi thao tác kết thúc và channel được đóng về mặt logic, channel đủ điều kiện có thể được trả về pool để tái sử dụng.
+Spring AMQP's `PooledChannelConnectionFactory` provides a **pool of AMQP channels**, backed by **Apache Commons Pool 2**. It manages the connection serving the channels and separates pools for **transactional** vs. **non-transactional** operations. When `RabbitTemplate` needs to publish, the framework borrows an appropriate channel; when the operation finishes and the channel is logically closed, an eligible channel can be returned to the pool for reuse.
 
 ~~~mermaid
 sequenceDiagram
@@ -59,93 +59,93 @@ sequenceDiagram
     participant T as RabbitTemplate
     participant F as PooledChannelConnectionFactory
     participant B as RabbitMQ
-    P->>T: Gửi message
-    T->>F: Mượn channel
-    F-->>T: Channel từ pool / channel được tạo
-    T->>B: basic.publish trên channel
-    T->>F: Kết thúc thao tác và trả channel
-    F-->>T: Channel trở lại pool khi hợp lệ
-    T-->>P: Lệnh gửi hoàn tất ở phía client
-    Note over P,B: Kết thúc lệnh gửi không chứng minh consumer đã xử lý
+    P->>T: Send message
+    T->>F: Borrow channel
+    F-->>T: Channel from pool / newly created channel
+    T->>B: basic.publish on channel
+    T->>F: Finish operation and return channel
+    F-->>T: Channel returns to pool when valid
+    T-->>P: Client-side send call completes
+    Note over P,B: Send call completion does not prove consumer processing
 ~~~
 
-### 3.1. Điểm mạnh
+### 3.1. Strengths
 
-- **Tái sử dụng channel:** giảm chi phí tạo/hủy channel thường xuyên.
-- **Giới hạn tài nguyên có chủ đích:** cấu hình kích thước pool, số channel cho phép hoạt động, thời gian chờ mượn và kiểm soát contention theo API của phiên bản đang sử dụng.
-- **Tách channel giao dịch và không giao dịch:** tránh đem một channel có trạng thái transaction dùng nhầm cho luồng bình thường.
-- **Phù hợp tác vụ ngắn:** mỗi lần gọi dùng channel trong phạm vi rõ ràng rồi trả lại.
+- **Channel reuse:** reduces frequent channel creation/destruction overhead.
+- **Intentional resource capping:** configure pool size, active channel limits, borrow wait time, and contention controls per your version's API.
+- **Separates transactional and non-transactional channels:** prevents a channel carrying transaction state from being mistakenly used by normal flows.
+- **Suited for short-lived tasks:** each invocation uses a channel within a clear scope and returns it.
 
-### 3.2. Điều gì pool không làm thay?
+### 3.2. What Does the Pool Not Do?
 
-Pool không biến message thành **bền vững**, không quyết định exchange/binding nào được dùng, không tự giải quyết **retry**, **dead-letter**, **idempotency** hoặc giao dịch database. Cũng không nên hiểu “pool channel” là “mỗi lần publish mở một TCP connection riêng”: channel được ghép trên kết nối AMQP và được quản lý bởi connection factory.
+The pool does not make messages **durable**, decide which exchange/binding is used, or automatically handle **retries**, **dead-lettering**, **idempotency**, or database transactions. Nor does "channel pool" mean "opening a separate TCP connection per publish": channels are multiplexed onto an AMQP connection managed by the connection factory.
 
-Một pool cấu hình quá nhỏ dưới tải đồng thời có thể làm thread chờ channel; cấu hình quá lớn có thể tăng số channel đang mở và chi phí phía broker. Trạng thái **channel pool đang sử dụng** không đồng nhất với số channel nhìn thấy ở RabbitMQ Management: một channel rảnh trong pool vẫn có thể đang mở trên broker.
+A pool sized too small under concurrent load can make threads wait for channels; sizing it too large increases open channels and broker overhead. The **in-use state in the channel pool** is not identical to channel counts seen in RabbitMQ Management: an idle channel sitting in the pool may still remain open on the broker.
 
-## 4. Hạn chế cốt lõi: correlated publisher confirms
+## 4. Core Limitation: Correlated Publisher Confirms
 
-### 4.1. Publisher confirm dùng để xác nhận điều gì?
+### 4.1. What Do Publisher Confirms Verify?
 
-RabbitMQ hỗ trợ **publisher confirms** để broker thông báo kết quả xử lý publication theo giao thức confirm. Tín hiệu confirm được gửi **bất đồng bộ** trên channel đã phát message. Broker dùng **delivery tag/sequence number trong phạm vi channel** để chỉ ra publication được xác nhận; nó có thể xác nhận từng publish hoặc theo nhóm.
+RabbitMQ supports **publisher confirms** so the broker notifies the publisher of publication handling outcomes via the confirm protocol. Confirm signals are sent **asynchronously** on the channel that published the message. The broker uses a **channel-scoped delivery tag / sequence number** to identify the confirmed publication; it can confirm publications individually or in batches.
 
-Trong Spring AMQP, **correlated publisher confirms** cho phép ứng dụng gắn một `CorrelationData` (thường có ID ứng với `eventId`) vào lần gửi để biết message nghiệp vụ nào được broker **ack** hoặc **nack**.
+In Spring AMQP, **correlated publisher confirms** let the application attach a `CorrelationData` (often carrying an ID matching `eventId`) to a send call so it knows which business message the broker **acked** or **nacked**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant P as Producer
     participant T as RabbitTemplate
-    participant C as Channel có confirm
+    participant C as Channel with confirm
     participant B as RabbitMQ
     P->>T: publish(eventId=E-01, CorrelationData)
-    T->>C: basic.publish + đăng ký tương quan
-    C->>B: Publish trên channel + sequence number
-    Note over P,B: Producer có thể tiếp tục công việc khác
-    B-->>C: basic.ack hoặc basic.nack (sequence number)
-    C-->>T: Ghép confirm với publication
-    T-->>P: Hoàn tất callback/future của E-01
+    T->>C: basic.publish + register correlation
+    C->>B: Publish on channel + sequence number
+    Note over P,B: Producer can proceed with other work
+    B-->>C: basic.ack or basic.nack (sequence number)
+    C-->>T: Match confirm to publication
+    T-->>P: Complete E-01 callback/future
 ~~~
 
-Để ghép được **E-01** với confirm, thư viện phải theo dõi mối quan hệ giữa **channel, publish sequence number và `CorrelationData`** cho tới khi broker phản hồi. Kết quả publish trả về ngay trong `convertAndSend` không thể thay cho confirm đến sau đó.
+To match **E-01** to its confirm, the library must track the relationship between **channel, publish sequence number, and `CorrelationData`** until the broker responds. The immediate return from `convertAndSend` cannot substitute for the confirm arriving later.
 
-### 4.2. Vì sao cần cân nhắc khi dùng channel pool?
+### 4.2. Why Is Caution Needed with a Channel Pool?
 
-**`PooledChannelConnectionFactory` không phải lựa chọn hỗ trợ luồng publisher confirm tương quan của Spring AMQP.** Vòng đời “mượn channel → gửi → trả pool” được tối ưu cho sử dụng channel ngắn hạn, trong khi confirm có thể còn **đang chờ** khi mã publish kết thúc. Channel bị tái sử dụng không đúng thời điểm sẽ khiến việc gắn confirm bất đồng bộ với lời gọi cũ trở nên phức tạp.
+**`PooledChannelConnectionFactory` is not the factory that supports Spring AMQP's correlated publisher confirms flow.** The "borrow channel → send → return to pool" lifecycle is optimized for short-term channel usage, whereas confirms may still be **pending** when the publish call returns. Reusing a channel prematurely complicates matching asynchronous confirms back to older calls.
 
-Hạn chế cần áp dụng khi thiết kế: **nếu producer yêu cầu `ConfirmType.CORRELATED`, `CorrelationData` hoặc callback/future để theo dõi từng publication, hãy sử dụng `CachingConnectionFactory`** với publisher confirms được cấu hình phù hợp. Không chỉ thêm `spring.rabbitmq.publisher-confirm-type: correlated` rồi giả định một bean `PooledChannelConnectionFactory` tự hỗ trợ cùng khả năng.
+Design constraint to apply: **if a producer requires `ConfirmType.CORRELATED`, `CorrelationData`, or callbacks/futures to track individual publications, use `CachingConnectionFactory`** with publisher confirms configured properly. Do not simply add `spring.rabbitmq.publisher-confirm-type: correlated` and assume a `PooledChannelConnectionFactory` bean automatically supports the same capability.
 
-Điều này không có nghĩa mọi ứng dụng đều bắt buộc phải dùng correlated confirms. Chúng cần thiết khi hệ thống phải biết publication **nào** được broker xác nhận, phục vụ retry có kiểm soát, đánh dấu outbox và giám sát từng sự kiện. Với producer không có yêu cầu này, pooled channels có thể là lựa chọn cần đánh giá bằng tải thực tế.
+This does not mean every application must use correlated confirms. They are needed when the system must know **which** publication the broker confirmed, supporting controlled retries, outbox marking, and per-event observability. For producers without that requirement, pooled channels can be evaluated under real load.
 
-### 4.3. Những tín hiệu không được đánh đồng
+### 4.3. Signals That Must Not Be Equated
 
-| Tín hiệu | Nơi phát sinh | Nó cho biết gì? | Nó **không** tự đảm bảo gì? |
+| Signal | Origin | What It Tells You | What It Does **Not** Automatically Guarantee |
 |---|---|---|---|
-| `RabbitTemplate.convertAndSend(...)` trả về | Client producer | Lời gọi gửi phía client kết thúc mà chưa ném exception đồng bộ | Broker đã lưu an toàn, message có queue nhận hoặc listener xử lý xong |
-| **Publisher confirm ACK** | RabbitMQ broker | Broker xác nhận publication theo cơ chế confirm | Đã được định tuyến đến queue mong muốn hoặc consumer xử lý thành công |
-| **Publisher confirm NACK** | RabbitMQ broker | Publication không được broker xác nhận thành công | Không thể tự suy ra trạng thái nghiệp vụ cuối cùng |
-| **Publisher return** | Broker khi không định tuyến và bật mandatory phù hợp | Message không có queue đích phù hợp để nhận | Broker đã xử lý thành công một consumer nào đó |
-| **Consumer acknowledgment** | Consumer/listener container | Xác nhận giao nhận ở phía tiêu thụ theo chế độ ack | Giao dịch bên ngoài, side effect hoặc nghiệp vụ liên quan đều đúng |
-| **Kết quả nghiệp vụ** | Ứng dụng/DB | Công việc đã thành công/thất bại theo hợp đồng nghiệp vụ | Không đồng nhất với publisher confirm hay consumer ack |
+| `RabbitTemplate.convertAndSend(...)` returns | Producer client | Client-side send call finished without throwing a synchronous exception | Broker persisted safely, a queue received it, or a listener finished processing |
+| **Publisher confirm ACK** | RabbitMQ broker | Broker confirmed the publication under the confirm protocol | Message routed to the intended queue or processed successfully by a consumer |
+| **Publisher confirm NACK** | RabbitMQ broker | Publication was not successfully confirmed by the broker | Cannot automatically deduce final business state |
+| **Publisher return** | Broker when unroutable and mandatory is appropriately enabled | Message had no matching destination queue to enter | Some consumer processed it successfully |
+| **Consumer acknowledgment** | Consumer / listener container | Delivery acknowledgment on the consuming side per ack mode | External transactions, side effects, or related business logic succeeded |
+| **Business outcome** | Application / DB | Work succeeded/failed per business contract | Not identical to publisher confirm or consumer ack |
 
-Một message **không định tuyến được** có thể vừa được broker **ACK publication**, vừa bị **return** nếu bật `mandatory` và publisher returns. **Publisher confirm ACK không chứng minh queue đích đã nhận**. Đó là lý do producer tin cậy cần xem xét cả confirms, returns, routing và các xác nhận nghiệp vụ phù hợp.
+An **unroutable** message can simultaneously receive a **publication ACK** from the broker and be **returned** if `mandatory` and publisher returns are enabled. **A publisher confirm ACK does not prove the target queue received the message.** That is why reliable producers consider confirms, returns, routing, and business-level confirmations together.
 
-## 5. So sánh `PooledChannelConnectionFactory` và `CachingConnectionFactory`
+## 5. Comparing `PooledChannelConnectionFactory` and `CachingConnectionFactory`
 
-| Tiêu chí | `PooledChannelConnectionFactory` | `CachingConnectionFactory` |
+| Criterion | `PooledChannelConnectionFactory` | `CachingConnectionFactory` |
 |---|---|---|
-| Cách tái sử dụng channel | Apache Commons Pool 2; mượn/trả vào pool | Cache lại channel đã dùng để tái sử dụng |
-| Quản lý nhóm channel | Pool transactional và non-transactional | Cache channel transactional và non-transactional |
-| Connection | Quản lý connection phục vụ các channel trong pool | Thường dùng một connection chia sẻ ở chế độ `CHANNEL`; có chế độ cache connection khác |
-| Giới hạn số channel | Phụ thuộc cấu hình pool; cần theo dõi nhu cầu mượn/trả | `channelCacheSize` là kích thước cache; chỉ trở thành giới hạn mượn có ý nghĩa khi cấu hình thời gian chờ checkout phù hợp |
-| **Correlated publisher confirms** | **Không chọn cho yêu cầu này** | **Hỗ trợ qua `ConfirmType.CORRELATED`** |
-| Publisher returns | Không dựa vào factory này như giải pháp cho cùng luồng confirm/return tương quan | Có thể cấu hình `publisherReturns`, `mandatory` và callback |
-| Phù hợp | Tái sử dụng channel trong tác vụ ngắn khi không cần correlated confirms | Producer cần biết ACK/NACK theo từng message, tracking với `CorrelationData` |
+| Channel reuse mechanism | Apache Commons Pool 2; borrow/return to pool | Caches previously used channels for reuse |
+| Channel group management | Separate transactional and non-transactional pools | Separate transactional and non-transactional channel caches |
+| Connection | Manages connections serving pooled channels | Usually one shared connection in `CHANNEL` mode; supports connection caching mode too |
+| Channel count limits | Depends on pool settings; monitor borrow/return demand | `channelCacheSize` is cache capacity; becomes a meaningful borrow limit only with an appropriate checkout timeout |
+| **Correlated publisher confirms** | **Do not choose for this requirement** | **Supported via `ConfirmType.CORRELATED`** |
+| Publisher returns | Do not rely on this factory as the solution for the correlated confirm/return flow | Configurable via `publisherReturns`, `mandatory`, and callbacks |
+| Best fit | Reusing channels in short-lived tasks when correlated confirms are not needed | Producers needing per-message ACK/NACK tracking with `CorrelationData` |
 
-Trong Spring Boot, `CachingConnectionFactory` thường là lựa chọn được auto-configure khi dùng `spring-boot-starter-amqp` và chưa tự định nghĩa bean connection factory khác. **Không nên khai báo đồng thời hai factory cùng mục đích mà không chỉ rõ bean nào được `RabbitTemplate` và listener container sử dụng.** Nếu tạo bean pooled factory tùy chỉnh, đừng mặc nhiên cho rằng thuộc tính Boot dành cho caching sẽ kích hoạt correlated confirms trên pooled factory.
+In Spring Boot, `CachingConnectionFactory` is normally auto-configured when using `spring-boot-starter-amqp` and no custom connection factory bean is defined. **Do not declare two competing factories for the same purpose without explicitly specifying which bean `RabbitTemplate` and listener containers use.** If defining a custom pooled factory bean, do not assume Boot caching properties automatically enable correlated confirms on the pooled factory.
 
-## 6. Ví dụ 1 — Dùng pooled channels khi không yêu cầu correlated confirms
+## 6. Example 1 — Using Pooled Channels When Correlated Confirms Are Not Required
 
-Ứng dụng Spring Boot có thể khai báo `PooledChannelConnectionFactory` khi đã có Apache Commons Pool 2 trong classpath. Với Maven:
+A Spring Boot application can declare `PooledChannelConnectionFactory` when Apache Commons Pool 2 is on the classpath. With Maven:
 
 ~~~xml
 <dependencies>
@@ -160,7 +160,7 @@ Trong Spring Boot, `CachingConnectionFactory` thường là lựa chọn đượ
 </dependencies>
 ~~~
 
-Ví dụ cấu hình connection factory **thay cho** cấu hình caching ở mục tiếp theo:
+Example connection factory configuration **instead of** the caching configuration in the next section:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.PooledChannelConnectionFactory;
@@ -184,9 +184,9 @@ public class RabbitPooledFactoryConfig {
 }
 ~~~
 
-Đây là cấu hình minh họa cho môi trường local. Khi chạy thực tế, lấy host, thông tin xác thực, TLS và giới hạn pool từ cấu hình quản lý tập trung; đừng ghi mật khẩu thật vào source. Apache Commons Pool 2 cần hiện diện tại runtime; cấu hình giới hạn pool theo API `PoolConfigurer` của phiên bản Spring AMQP đang dùng và đo đạc trước khi tăng kích thước.
+This is an illustrative local configuration. In real deployments, load host, credentials, TLS, and pool limits from centralized configuration; never hardcode real passwords in source code. Apache Commons Pool 2 must be present at runtime; configure pool limits via the `PoolConfigurer` API of your Spring AMQP version and measure before scaling up.
 
-Giả sử exchange/queue đã khai báo tương ứng, producer có thể phát bằng `RabbitTemplate` như thường:
+Assuming the exchange/queue are declared accordingly, the producer can publish with `RabbitTemplate` as usual:
 
 ~~~java
 @Service
@@ -204,15 +204,15 @@ public class AuditPublisher {
 }
 ~~~
 
-Các đoạn code là hai phần trong **cùng một ứng dụng**; khi tách thành các file Java thực tế, cần import `RabbitTemplate` và `Service` ở lớp `AuditPublisher`. Cấu hình pooled không tạo exchange `audit.events` hay queue/binding tự động: phải khai báo chúng riêng hoặc dùng topology có sẵn.
+These snippets belong to **the same application**; when splitting into real Java files, import `RabbitTemplate` and `Service` in `AuditPublisher`. The pooled configuration does not create the `audit.events` exchange or queues/bindings automatically: declare them separately or use pre-existing topology.
 
-**Giới hạn của ví dụ:** lời gọi trả về không phải biên nhận xác nhận message cụ thể đã được broker xử lý. Nếu nghiệp vụ yêu cầu retry đúng từng event sau ACK/NACK, lựa chọn này chưa đáp ứng yêu cầu correlated confirms.
+**Limitation of this example:** the returning call is not a receipt confirming a specific message was handled by the broker. If business logic requires retrying individual events based on ACK/NACK, this option does not satisfy correlated confirm requirements.
 
-## 7. Ví dụ 2 — Cấu hình correlated publisher confirms với caching
+## 7. Example 2 — Configuring Correlated Publisher Confirms with Caching
 
-### 7.1. Cấu hình Spring Boot
+### 7.1. Spring Boot Configuration
 
-Với producer cần bảo đảm biết broker xác nhận **từng lần publish**, dùng `CachingConnectionFactory`. Khi sử dụng auto-configuration của Spring Boot, không khai báo bean `PooledChannelConnectionFactory` từ mục 6 trong cùng ví dụ.
+For producers needing broker confirmation of **each publish**, use `CachingConnectionFactory`. When using Spring Boot auto-configuration, do not declare the `PooledChannelConnectionFactory` bean from section 6 in the same sample.
 
 ~~~yaml
 spring:
@@ -230,18 +230,18 @@ spring:
         size: 25
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `publisher-confirm-type: correlated` | Bật cơ chế publisher confirm có liên hệ với `CorrelationData` |
-| `publisher-returns: true` | Cho phép nhận message bị trả lại khi không định tuyến được |
-| `template.mandatory: true` | Yêu cầu broker trả về message không thể định tuyến trong tình huống phù hợp |
-| `cache.channel.size` | Số channel mong muốn giữ trong cache, **không mặc nhiên là giới hạn số channel đang hoạt động** |
+| `publisher-confirm-type: correlated` | Enables publisher confirms correlated with `CorrelationData` |
+| `publisher-returns: true` | Enables receiving returned messages when unroutable |
+| `template.mandatory: true` | Requests the broker to return unroutable messages in applicable situations |
+| `cache.channel.size` | Desired number of channels kept in cache, **not inherently a limit on active channels** |
 
-Nếu **không dùng Spring Boot auto-configuration**, có thể tạo `CachingConnectionFactory` trực tiếp và gọi `setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED)` cùng `setPublisherReturns(true)`; sau đó cấu hình `RabbitTemplate` với `mandatory` và xử lý kết quả. Đây là **phương án thay thế**, không cần làm cả hai trong cùng ứng dụng.
+If **not using Spring Boot auto-configuration**, you can create `CachingConnectionFactory` directly and call `setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED)` and `setPublisherReturns(true)`; then configure `RabbitTemplate` with `mandatory` and handle results. This is an **alternative approach**—do not mix both in the same application.
 
-### 7.2. Topology tối thiểu: exchange, queue, binding
+### 7.2. Minimal Topology: Exchange, Queue, Binding
 
-Để publisher có queue đích thực sự, khai báo một direct exchange cùng queue:
+So the producer has an actual target queue, declare a direct exchange and queue:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -275,9 +275,9 @@ public class OrderEventTopology {
 }
 ~~~
 
-### 7.3. Publish có `CorrelationData` và theo dõi future
+### 7.3. Publishing with `CorrelationData` and Tracking the Future
 
-Ví dụ dưới dùng API `CorrelationData.getFuture()` của các phiên bản Spring AMQP hiện đại. `eventId` làm khóa theo dõi ở producer và được gắn thêm vào AMQP headers để consumer cũng có thể ghi log cùng định danh:
+The example below uses the `CorrelationData.getFuture()` API from modern Spring AMQP releases. `eventId` serves as the tracking key on the producer and is added to AMQP headers so consumers can log the same identifier:
 
 ~~~java
 import java.util.UUID;
@@ -341,17 +341,17 @@ public class OrderEventPublisher {
 }
 ~~~
 
-**Diễn giải chính xác:**
+**Exact interpretation:**
 
-- `convertAndSend(...)` thực hiện lệnh gửi; `CorrelationData` gắn lần publish với kết quả xác nhận **bất đồng bộ** sau đó.
-- `confirm.isAck()` nghĩa là broker đã ACK publication theo giao thức publisher confirm. ACK **không phải** xác nhận listener chạy thành công.
-- `correlation.getReturned()` cho biết publication liên quan bị trả về khi không định tuyến được, trong cấu hình hỗ trợ publisher returns và `mandatory`. Spring AMQP sắp xếp việc ghi thông tin return liên quan trước khi hoàn tất future confirm theo luồng hỗ trợ này.
-- `confirm.getReason()` có thể hữu ích với NACK nhưng không phải mọi tình huống đều mang đủ nguyên nhân ở một chuỗi dễ đọc.
-- Trường `eventId` ở header được ứng dụng đặt riêng để **truy vết nghiệp vụ**; ID bên trong `CorrelationData` phục vụ đối chiếu publisher confirm và không nên mặc định coi là header do broker tự thêm.
+- `convertAndSend(...)` executes the send call; `CorrelationData` ties the publish to the **asynchronous** confirmation outcome arriving later.
+- `confirm.isAck()` means the broker ACKed the publication per the publisher confirm protocol. ACK is **not** confirmation that a listener ran successfully.
+- `correlation.getReturned()` indicates the associated publication was returned as unroutable in configurations supporting publisher returns and `mandatory`. Spring AMQP arranges to populate the returned message details before completing the confirm future under this supported flow.
+- `confirm.getReason()` can be useful for NACKs, though not every scenario carries the full cause in a human-readable string.
+- The `eventId` header is set explicitly by the application for **business tracing**; the ID inside `CorrelationData` is for matching publisher confirms and should not be assumed to be a broker-injected header.
 
-Ví dụ trên mới **ghi log** kết quả. Trong hệ thống thật, cần gắn nó với **trạng thái outbox/retry** có giới hạn, kiểm soát số publication chưa nhận confirm, xử lý timeout và đóng ứng dụng an toàn. Một callback bất đồng bộ có thể xảy ra sau khi phương thức `publishCreated` đã trả về.
+The example above only **logs** the outcome. In a real system, tie it to bounded **outbox/retry state**, control the number of unconfirmed in-flight publications, handle timeouts, and shut down safely. An asynchronous callback may run after `publishCreated` has already returned.
 
-### 7.4. Consumer để phân biệt ACK ở hai phía
+### 7.4. Consumer to Distinguish ACKs on Both Sides
 
 ~~~java
 import org.slf4j.Logger;
@@ -370,137 +370,137 @@ public class OrderCreatedListener {
                           @Header("eventId") String eventId) {
         log.info("Consumer processed eventId={}, orderId={}",
                 eventId, orderId);
-        // Ghi dữ liệu nghiệp vụ, kiểm tra eventId/idempotency nếu cần.
+        // Persist business data, check eventId/idempotency if needed.
     }
 }
 ~~~
 
-Với chế độ `AUTO` của listener container trong Spring AMQP, consumer thường ACK message sau khi phương thức kết thúc thành công. **Consumer ack** khác hoàn toàn **publisher confirm**: broker có thể xác nhận một message trước khi consumer bắt đầu xử lý nó. Bảo đảm nghiệp vụ cần được đánh giá ở thời điểm ghi dữ liệu, giao dịch và xử lý lỗi của listener.
+With Spring AMQP listener container's `AUTO` mode, the consumer typically ACKs the message after the method returns normally. **Consumer ack** is completely different from **publisher confirm**: the broker can confirm a message before a consumer even starts processing it. Business guarantees must be evaluated at data persistence time, transaction boundaries, and listener error handling.
 
-## 8. Những giới hạn thực tế của correlated confirms
+## 8. Practical Limits of Correlated Confirms
 
-Chuyển sang `CachingConnectionFactory` giúp **có cơ chế** correlated confirms, nhưng không đồng nghĩa cứ publish là không bao giờ mất dữ liệu:
+Switching to `CachingConnectionFactory` provides the **mechanism** for correlated confirms, but does not mean publishing guarantees zero data loss:
 
-### 8.1. Confirm đến sau, có thể trễ hoặc không đến kịp
+### 8.1. Confirms Arrive Later, Can Be Delayed, or Never Arrive in Time
 
-Broker, mạng, connection/channel và tải hệ thống ảnh hưởng thời gian phản hồi. Cần đặt **thời hạn chờ xác nhận ở cấp ứng dụng**, giới hạn số publish đang chờ và có cách đánh dấu trạng thái `UNKNOWN` khi timeout. Timeout **không chứng minh broker chưa nhận message**: publication có thể đã được chấp nhận nhưng confirm thất lạc khi kết nối hỏng.
+Broker, network, connection/channel, and system load affect response times. Set an **application-level confirmation deadline**, cap in-flight unconfirmed publishes, and mark `UNKNOWN` state on timeout. A timeout **does not prove the broker never received the message**: the publication may have been accepted while the confirm was lost during a connection drop.
 
-### 8.2. Không được retry vô điều kiện khi không rõ kết quả
+### 8.2. Never Retry Unconditionally When Outcome Is Unknown
 
-Nếu producer gửi lại cùng công việc sau timeout, consumer có thể nhận **hai bản sao**. Thiết kế **idempotency** tại consumer theo `eventId` hoặc khóa nghiệp vụ để tránh tính tiền, giữ hàng hay phát thông báo hai lần. Confirm không biến cơ chế phân phối thành exactly-once.
+If the producer resends the same work after a timeout, the consumer can receive **two copies**. Design consumer **idempotency** by `eventId` or business key to avoid double charging, double inventory reservation, or duplicate notifications. Confirms do not turn delivery into exactly-once.
 
-### 8.3. ACK và return giải quyết hai câu hỏi khác nhau
+### 8.3. ACK and Return Answer Two Different Questions
 
-Một message có thể được ACK tại broker nhưng không khớp **binding** nào. `mandatory` và publisher returns giúp nhận biết tình huống không định tuyến được; chỉ kiểm tra `confirm.isAck()` là chưa đủ khi nghiệp vụ yêu cầu message vào một queue cụ thể.
+A message can be ACKed by the broker yet match no **binding**. `mandatory` and publisher returns help detect unroutable conditions; checking `confirm.isAck()` alone is insufficient when business logic requires the message to enter a specific queue.
 
-### 8.4. Callback và future phải được theo dõi có giới hạn
+### 8.4. Callbacks and Futures Must Be Bounded
 
-Mỗi `CorrelationData` đang chờ confirm chiếm tài nguyên theo dõi. Khi publish với tốc độ cao, cần kiểm soát **outstanding confirms**, độ trễ ACK/NACK, thời gian chờ, độ dài queue và memory. Không nên gom vô hạn futures trong một collection hoặc chặn một thread cho từng future nếu chưa có chính sách backpressure phù hợp.
+Every `CorrelationData` awaiting confirmation consumes tracking resources. Under high publish rates, control **outstanding confirms**, ACK/NACK latency, wait times, queue depth, and memory. Do not accumulate unbounded futures in a collection or block a thread per future without proper backpressure.
 
-### 8.5. Correlated confirm không tạo atomic transaction với database
+### 8.5. Correlated Confirms Do Not Form an Atomic Transaction with a Database
 
-Ví dụ `Order Service` commit đơn rồi publish event; tiến trình chết giữa hai bước có thể làm **thiếu event**. Với dữ liệu nghiệp vụ quan trọng, dùng **transactional outbox** (ghi dữ liệu và event outbox trong cùng DB transaction) kết hợp publish, confirm, retry và idempotency để tăng độ tin cậy. Cần theo dõi trạng thái outbox từ lúc tạo event đến lúc xác nhận broker.
+For example, `Order Service` commits an order and then publishes an event; crashing between the two steps can leave a **missing event**. For critical business data, use the **transactional outbox** (writing business data and the outbox event in the same DB transaction) combined with publishing, confirms, retries, and idempotency to raise reliability. Track outbox state from event creation through broker confirmation.
 
-## 9. Điều chỉnh pooling, caching và concurrency
+## 9. Tuning Pooling, Caching, and Concurrency
 
-### Với `PooledChannelConnectionFactory`
+### With `PooledChannelConnectionFactory`
 
-- Cấu hình pool theo **số tác vụ đồng thời thực sự cần mượn channel**, thay vì đơn giản đặt một con số rất lớn.
-- Theo dõi thời gian chờ mượn channel, số yêu cầu chờ, pool exhaustion, số channel đang mở và lỗi kết nối. Apache Commons Pool 2 có các tham số như `maxTotal`, `maxIdle`, cơ chế chờ khi cạn; cách truyền cấu hình vào factory phụ thuộc API phiên bản.
-- Tách rõ thao tác transactional và non-transactional; đừng giả định transaction AMQP tương đương transaction của database.
-- Không giữ channel qua một công việc bất đồng bộ dài rồi trả pool ở thời điểm tùy tiện. Hãy để `RabbitTemplate` và connection factory quản lý tài nguyên.
+- Size the pool according to **concurrent tasks genuinely needing to borrow channels**, instead of arbitrarily picking a huge number.
+- Monitor channel borrow wait times, waiting requests, pool exhaustion, open channels, and connection errors. Apache Commons Pool 2 provides settings like `maxTotal`, `maxIdle`, and borrow-on-exhaustion behavior; how configuration is passed to the factory depends on your version's API.
+- Keep transactional and non-transactional operations clearly separated; do not assume AMQP transactions equal database transactions.
+- Do not hold a channel across a long-running async task and return it to the pool at an arbitrary time. Let `RabbitTemplate` and the connection factory manage resources.
 
-### Với `CachingConnectionFactory`
+### With `CachingConnectionFactory`
 
-- `channelCacheSize` nói về số channel có thể được **lưu lại**, không mặc định là giới hạn cứng số channel mở. Khi cấu hình checkout timeout dương để giới hạn checkout, cần hiểu mối quan hệ giữa số channel đang dùng, cache size và thời gian chờ.
-- Bật `ConfirmType.CORRELATED` khi producer cần biết ACK/NACK theo từng publish; bật returns và `mandatory` nếu cần phát hiện không định tuyến được.
-- Tách tải publisher/consumer khi cần bằng cấu hình connection factory phù hợp. Luôn kiểm chứng hành vi thực tế khi thay connection factory tùy chỉnh.
-- Đo đạc trước khi tăng cache hoặc concurrency; tăng song song có thể tăng áp lực broker, số channel và backlog.
+- `channelCacheSize` refers to how many channels can be **retained**, not by default a hard cap on open channels. When configuring a positive checkout timeout to cap checkouts, understand the relationship between active channels, cache size, and wait time.
+- Enable `ConfirmType.CORRELATED` when producers need per-publish ACK/NACK visibility; enable returns and `mandatory` when unroutable detection is required.
+- Separate publisher/consumer load when needed through appropriate connection factory configuration. Always verify actual behavior when swapping in a custom connection factory.
+- Measure before increasing cache size or concurrency; adding parallelism can increase broker pressure, channel count, and backlog.
 
-**Không nhầm `prefetch` với kích thước channel pool.** Prefetch ảnh hưởng số message mà consumer được giao trước khi ACK; channel pool/cache ảnh hưởng việc ứng dụng mượn và tái sử dụng channel. Hai tham số giải quyết những điểm nghẽn khác nhau.
+**Do not confuse `prefetch` with channel pool size.** Prefetch controls how many unacked messages a consumer is dispatched; the channel pool/cache controls how the application borrows and reuses channels. The two settings address different bottlenecks.
 
-## 10. Quan sát trong RabbitMQ Management
+## 10. Observing in RabbitMQ Management
 
-RabbitMQ Management (thường tại `http://localhost:15672` nếu bật plugin) hỗ trợ kiểm tra:
+RabbitMQ Management (typically at `http://localhost:15672` if the plugin is enabled) helps inspect:
 
-| Khu vực/chỉ số | Quan sát | Điều có thể suy luận |
+| Area / Metric | What to Observe | What Can Be Inferred |
 |---|---|---|
-| **Connections** | Số connection và trạng thái | Ứng dụng có mở TCP/AMQP connection không; có reconnect bất thường không |
-| **Channels** | Số channel, connection liên quan, hoạt động publish/confirm/ack | Số channel đang mở, biến động quá lớn hoặc channel bị đóng lỗi |
-| **Exchanges** | Loại exchange, routing/binding | Message có thể tới queue nào |
-| **Queues and Streams** | Ready, Unacked, Consumers, message rates | Consumer có theo kịp hay message đang bị tồn |
-| **Logs/metrics của producer** | `eventId`, publish timestamp, confirm ACK/NACK, return, latency | Publication cụ thể được broker xác nhận ra sao |
-| **Metrics ứng dụng** | Pool active/idle/waiters, cache utilization, outstanding confirmations | Pool/cache có nghẽn, confirm có tồn đọng hay không |
+| **Connections** | Connection count and state | Whether the app holds open TCP/AMQP connections; abnormal reconnects |
+| **Channels** | Channel count, parent connection, publish/confirm/ack activity | Open channel count, excessive churn, or error-closed channels |
+| **Exchanges** | Exchange type, routing/bindings | Which queues messages can reach |
+| **Queues and Streams** | Ready, Unacked, Consumers, message rates | Whether consumers keep up or messages are piling up |
+| **Producer logs/metrics** | `eventId`, publish timestamp, confirm ACK/NACK, return, latency | How specific publications were confirmed by the broker |
+| **Application metrics** | Pool active/idle/waiters, cache utilization, outstanding confirmations | Whether pool/cache contention or pending confirm backlogs exist |
 
-Management hiển thị **số channel của broker**, thường không phản ánh trực tiếp số phần tử **idle** bên trong pool của ứng dụng; để biết pool đang cạn hay không cần instrument pool/client và đọc log. Management cũng không tự hiển thị bảng `CorrelationData` của mỗi lần publish: ứng dụng phải log hoặc xuất metrics thích hợp.
+Management shows **broker-side channel counts**, which generally do not directly reflect **idle** entries inside the application's pool; to know whether the pool is starving, instrument the pool/client and inspect logs. Management also does not automatically display a table of `CorrelationData` per publish: the application must log or emit appropriate metrics.
 
-### Thực hành A — Quan sát pooled channels
+### Exercise A — Observing Pooled Channels
 
-1. Chạy RabbitMQ và ứng dụng dùng `PooledChannelConnectionFactory` từ mục 6, cấu hình exchange/binding hợp lệ cho `audit.events`.
-2. Gửi một loạt message nhỏ bằng producer, quan sát số connection/channel trong Management.
-3. Lặp lại với tải đồng thời cao hơn có kiểm soát, theo dõi thời gian publish và trạng thái chờ mượn channel ở ứng dụng.
-4. Ghi lại trường hợp pool chưa đủ, sau đó chỉnh thông số pool phù hợp và đối chiếu. Không suy rằng channel phải đóng hoàn toàn sau từng publish, vì chúng có thể được giữ lại để tái sử dụng.
+1. Run RabbitMQ and the app using `PooledChannelConnectionFactory` from section 6, with a valid exchange/binding configured for `audit.events`.
+2. Send a small batch of messages via the producer and inspect connection/channel counts in Management.
+3. Repeat under controlled higher concurrent load, tracking publish latency and channel borrow wait states in the app.
+4. Note cases where the pool is undersized, then tune pool parameters appropriately and compare. Do not assume channels must close completely after each publish, since they can be retained for reuse.
 
-### Thực hành B — Correlated confirm có queue đích
+### Exercise B — Correlated Confirm with a Target Queue
 
-1. Dùng ứng dụng `CachingConnectionFactory` với cấu hình ở mục 7.
-2. Publish `ORD-1001` tới `orders.events` với routing key `order.created`.
-3. Quan sát log `eventId` và `Broker confirmed publication` khi broker trả ACK.
-4. Quan sát consumer nhận `eventId` tương ứng nếu listener chạy. So sánh thời điểm publisher confirm và log consumer, hiểu rằng hai tín hiệu khác nhau.
+1. Use the `CachingConnectionFactory` app configured as in section 7.
+2. Publish `ORD-1001` to `orders.events` with routing key `order.created`.
+3. Observe the `eventId` and `Broker confirmed publication` logs when the broker returns ACK.
+4. Observe the consumer receiving the matching `eventId` if the listener is running. Compare timestamps of the publisher confirm and consumer log, recognizing they are two distinct signals.
 
-### Thực hành C — ACK nhưng không định tuyến được
+### Exercise C — ACK Yet Unroutable
 
-1. Vẫn dùng cấu hình `publisher-returns: true` và `template.mandatory: true`.
-2. Publish tới **exchange tồn tại** `orders.events` nhưng dùng routing key `order.unknown`, không có binding nào phù hợp.
-3. Kiểm tra kết quả returned message cho `eventId`; publisher confirm vẫn có thể ACK publication.
-4. Đối chiếu queue `orders.created` không tăng do message sai routing key. Không suy rằng ACK đồng nghĩa message đã tới queue.
+1. Keep `publisher-returns: true` and `template.mandatory: true` enabled.
+2. Publish to the **existing exchange** `orders.events` but use routing key `order.unknown`, which has no matching binding.
+3. Verify the returned message result for `eventId`; the publisher confirm may still ACK the publication.
+4. Verify the `orders.created` queue does not grow due to the unmatched routing key. Never assume ACK means the message reached a queue.
 
-### Thực hành D — Mất confirm và retry
+### Exercise D — Lost Confirms and Retries
 
-Trong môi trường thử nghiệm riêng, mô phỏng lỗi kết nối quanh thời điểm publish/confirm rồi ghi lại các event chưa xác định trạng thái. Thiết kế retry có giới hạn và consumer chống xử lý trùng; đừng thử đóng connection hay xóa queue trên broker đang dùng bởi các dịch vụ khác. Kiểm tra rằng hệ thống không đánh dấu event `DELIVERED` chỉ vì `convertAndSend` kết thúc.
+In an isolated test environment, simulate a connection failure around publish/confirm time and record events in an unknown state. Design bounded retries and a duplicate-resistant consumer; never close connections or delete queues on a broker shared by other services. Verify that the system does not mark an event `DELIVERED` solely because `convertAndSend` returned.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| Đã cấu hình correlated confirms nhưng callback không đến | Ứng dụng đang dùng pooled factory hoặc chưa bật confirm đúng bean | Kiểm tra connection factory thực sự được inject; dùng caching có `CORRELATED` |
-| `convertAndSend` không lỗi nhưng message không vào queue | Sai exchange, routing key, binding, vhost; consumer xử lý quá nhanh | Xem Management, bật mandatory/returns, đối chiếu queue và log |
-| Confirm ACK nhưng không có consumer log | Message không định tuyến, consumer dừng, backlog, listener lỗi | Xem return, Ready/Unacked, Consumers, listener logs |
-| Nhiều channel mở nhưng pool có vẻ không rảnh | Channel được giữ để tái sử dụng; công việc chưa trả channel; pool sizing | Đo active/idle/waiters ở ứng dụng và channel count ở broker |
-| Thread gửi bị chờ lâu | Pool cạn hoặc channel checkout đang bị giới hạn | Đo thời gian chờ mượn, xem concurrency, giới hạn tải hợp lý |
-| Confirm trễ và bộ nhớ producer tăng | Quá nhiều in-flight publications / futures | Giới hạn outstanding, đặt timeout và backpressure |
-| Retry gây xử lý trùng | Producer không biết publish trước đó đã được nhận hay chưa | Dùng event ID, outbox và consumer idempotent |
-| Queue có message nhưng không xử lý | Không có consumer, listener lỗi, prefetch/ack bất thường | Kiểm tra Ready, Unacked, Consumers, retry/DLQ |
+| Configured correlated confirms yet callbacks never fire | App is using a pooled factory or confirm was not enabled on the right bean | Check which connection factory is actually injected; use caching with `CORRELATED` |
+| `convertAndSend` throws no error yet message never enters queue | Wrong exchange, routing key, binding, vhost; or consumer processed it immediately | Inspect Management, enable mandatory/returns, check queue and logs |
+| Confirm ACKed yet no consumer log appears | Unroutable message, stopped consumer, backlog, listener error | Check returns, Ready/Unacked, Consumers, and listener logs |
+| Many open channels yet pool appears busy | Channels retained for reuse; tasks not returning channels; pool sizing | Measure active/idle/waiters in app and channel count on broker |
+| Sending threads wait a long time | Pool exhausted or channel checkout limited | Measure borrow wait time, check concurrency, cap load sensibly |
+| Slow confirms and rising producer memory | Too many in-flight publications / futures | Cap outstanding confirms, set timeouts, and apply backpressure |
+| Retries cause duplicate processing | Producer unsure whether previous publish was received | Use event IDs, outbox, and idempotent consumers |
+| Queue has messages yet none are processed | No consumers, listener errors, unusual prefetch/ack | Check Ready, Unacked, Consumers, retry/DLQ |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Pool channel và pool TCP connection có giống nhau không?
+**Question 1.** Are a channel pool and a TCP connection pool the same thing?
 
-Không. `PooledChannelConnectionFactory` tập trung vào tái sử dụng **AMQP channel**, vốn có thể cùng nằm trên một connection TCP. Chi phí và giới hạn của connection khác channel.
+No. `PooledChannelConnectionFactory` focuses on reusing **AMQP channels**, which can coexist on a single TCP connection. Connection costs and limits differ from channels.
 
-**Câu 2.** Vì sao một lần `convertAndSend` trả về chưa đủ để đánh dấu event “đã được broker xác nhận”?
+**Question 2.** Why is `convertAndSend` returning not enough to mark an event "confirmed by the broker"?
 
-Vì thao tác gửi phía client và **publisher confirm bất đồng bộ** là hai mốc khác nhau. Cần chờ/nhận ACK/NACK và quản lý trường hợp timeout.
+Because the client-side send call and the **asynchronous publisher confirm** are two different milestones. You must await/receive ACK/NACK and manage timeouts.
 
-**Câu 3.** Nếu phải đối chiếu ACK/NACK theo từng `eventId`, nên dùng factory nào?
+**Question 3.** If you must match ACK/NACK per `eventId`, which factory should you use?
 
-Dùng `CachingConnectionFactory` hỗ trợ `ConfirmType.CORRELATED` và gửi kèm `CorrelationData`. Không dựa vào `PooledChannelConnectionFactory` để thực hiện luồng confirm tương quan.
+Use `CachingConnectionFactory` supporting `ConfirmType.CORRELATED` and pass `CorrelationData`. Do not rely on `PooledChannelConnectionFactory` for the correlated confirm flow.
 
-**Câu 4.** Broker ACK publisher confirm có đồng nghĩa một `@RabbitListener` đã xử lý thành công?
+**Question 4.** Does a broker publisher confirm ACK mean a `@RabbitListener` succeeded?
 
-Không. Confirm chỉ gắn với publication; consumer ack và kết quả nghiệp vụ là các tín hiệu riêng.
+No. The confirm only covers publication; consumer ack and business outcome are separate signals.
 
-**Câu 5.** Khi một message sai routing key, tại sao publisher confirm có thể ACK?
+**Question 5.** When a message has a wrong routing key, why can a publisher confirm still ACK?
 
-Broker có thể xác nhận đã xử lý publication, trong khi message không có binding đích. Cần `mandatory` và publisher returns để nhận biết unroutable message.
+The broker can confirm it accepted the publication even when no binding matches the message. `mandatory` and publisher returns are needed to detect unroutable messages.
 
-**Câu 6.** Vì sao producer và consumer vẫn cần idempotency dù có correlated publisher confirms?
+**Question 6.** Why do producers and consumers still need idempotency even with correlated publisher confirms?
 
-Do confirm có thể thất lạc hoặc đến muộn, producer retry có thể làm message được gửi nhiều lần. Consumer cần phát hiện `eventId` đã xử lý để tránh lặp side effect.
+Because confirms can be lost or delayed, producer retries can send a message multiple times. Consumers must detect already-processed `eventId`s to avoid repeating side effects.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **`PooledChannelConnectionFactory`** dùng Apache Commons Pool 2 để tái sử dụng AMQP channel; phù hợp khi lợi ích pooling được chứng minh bằng tải thực tế và **không có yêu cầu correlated publisher confirms**.
-- **`CachingConnectionFactory` + `ConfirmType.CORRELATED` + `CorrelationData`** là lựa chọn phù hợp khi producer cần ghép ACK/NACK từ broker với từng publication.
-- **Publisher confirm, publisher return, consumer ack và kết quả nghiệp vụ là những mốc độc lập**. Không dùng một tín hiệu để thay thế các tín hiệu còn lại.
-- Vận hành đáng tin cậy còn cần **binding đúng, kiểm soát outstanding confirms, retry có giới hạn, DLQ, idempotency, transactional outbox và quan sát connection/channel/queue**.
+- **`PooledChannelConnectionFactory`** uses Apache Commons Pool 2 to reuse AMQP channels; suitable when pooling benefits are proven under real load and **correlated publisher confirms are not required**.
+- **`CachingConnectionFactory` + `ConfirmType.CORRELATED` + `CorrelationData`** is the right choice when producers must match broker ACKs/NACKs to individual publications.
+- **Publisher confirms, publisher returns, consumer acks, and business outcomes are independent milestones.** Never substitute one signal for the others.
+- Reliable operation also requires **correct bindings, bounding outstanding confirms, bounded retries, DLQs, idempotency, transactional outbox, and observing connections/channels/queues**.

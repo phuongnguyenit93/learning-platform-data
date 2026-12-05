@@ -1,37 +1,37 @@
 # Content-Type header
 
-Trong HTTP, **Content-Type** cho biết định dạng của phần thân (message body) mà một request hoặc response đang mang. Server dùng Content-Type của request để chọn cách đọc payload; client dùng Content-Type của response để biết cách phân tích representation nhận được.
+In HTTP, **Content-Type** indicates the format of the message body carried by a request or response. The server uses the request's Content-Type to select how to read the payload; the client uses the response's Content-Type to know how to parse the received representation.
 
-Trong REST API dùng Spring HATEOAS, Content-Type đặc biệt quan trọng vì một tài nguyên có thể được biểu diễn bằng nhiều media type. Ví dụ, cùng một collection đơn hàng có thể được trả dưới dạng HAL JSON với media type `application/hal+json`, trong khi body tạo đơn hàng vẫn có thể dùng `application/json`. Nếu API hỗ trợ HAL-FORMS, response có thể dùng `application/prs.hal-forms+json`, còn template của form mô tả media type mà client phải gửi khi thực hiện thao tác.
+In REST APIs using Spring HATEOAS, Content-Type is especially important because a resource can be represented using multiple media types. For example, an order collection can be returned as HAL JSON with the `application/hal+json` media type, while the request body for creating an order can still use `application/json`. If the API supports HAL-FORMS, the response may use `application/prs.hal-forms+json`, and the form template describes the media type the client must send when executing the operation.
 
-Content-Type cần được hiểu cùng với `Accept`, `consumes` và `produces`. Content-Type mô tả body hiện có; Accept cho biết client muốn nhận định dạng nào; consumes giới hạn định dạng request mà endpoint chấp nhận; produces giới hạn định dạng response mà endpoint có thể tạo. Nhầm lẫn các khái niệm này thường dẫn đến lỗi 400, 406 hoặc 415.
+Content-Type must be understood alongside `Accept`, `consumes`, and `produces`. Content-Type describes the present body; Accept indicates which format the client wants to receive; consumes limits the request formats an endpoint accepts; produces limits the response formats an endpoint can generate. Confusing these concepts often leads to 400, 406, or 415 errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cú pháp và ý nghĩa của HTTP Content-Type.
-- Phân biệt Content-Type với Accept, Content-Encoding và media type của từng property.
-- Hiểu cách Spring MVC dùng HttpMessageConverter.
-- Khai báo consumes và produces cho endpoint Spring HATEOAS.
-- Chọn media type phù hợp cho HAL, HAL-FORMS, JSON Merge Patch và JSON Patch.
-- Hiểu Content-Type trong template HAL-FORMS khác Content-Type của response.
-- Chẩn đoán lỗi 406 Not Acceptable và 415 Unsupported Media Type.
-- Kiểm thử request/response media type bằng MockMvc.
+- Explain the syntax and meaning of HTTP Content-Type.
+- Distinguish Content-Type from Accept, Content-Encoding, and per-property media types.
+- Understand how Spring MVC uses HttpMessageConverter.
+- Declare consumes and produces for Spring HATEOAS endpoints.
+- Choose appropriate media types for HAL, HAL-FORMS, JSON Merge Patch, and JSON Patch.
+- Understand how Content-Type in a HAL-FORMS template differs from the response's Content-Type.
+- Diagnose 406 Not Acceptable and 415 Unsupported Media Type errors.
+- Test request/response media types with MockMvc.
 
-## Content-Type là gì?
+## What is Content-Type?
 
-Content-Type là HTTP representation header mô tả định dạng của phần thân message. Giá trị thường có dạng:
+Content-Type is an HTTP representation header describing the format of the message body. Its value typically takes the form:
 
 ~~~http
 Content-Type: type/subtype
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Giá trị application/json cho biết body là JSON. Một media type có thể đi kèm tham số:
+The value `application/json` indicates the body is JSON. A media type can include parameters:
 
 ~~~http
 Content-Type: text/html; charset=UTF-8
@@ -39,13 +39,13 @@ Content-Type: multipart/form-data; boundary=----FormBoundary7MA4YWxkTrZu0gW
 Content-Type: application/merge-patch+json
 ~~~
 
-Media type gồm type và subtype. Tham số sau dấu chấm phẩy bổ sung thông tin cần thiết để diễn giải nội dung. Ví dụ multipart/form-data cần boundary để phân tách các phần trong body.
+A media type consists of a type and a subtype. Parameters after the semicolon provide additional information needed to interpret the content. For example, `multipart/form-data` requires a boundary to separate parts in the body.
 
-Content-Type mô tả định dạng của body cụ thể trong message. Nó không mô tả bản thân tài nguyên, không xác định HTTP method và cũng không cho biết server có hỗ trợ thao tác nào.
+Content-Type describes the format of the specific body in the message. It does not describe the resource itself, determine the HTTP method, or indicate which operations the server supports.
 
-### Content-Type của request
+### Request Content-Type
 
-Khi client gửi request có body, Content-Type cho server biết body được mã hóa theo định dạng nào:
+When a client sends a request with a body, Content-Type tells the server which format the body is encoded in:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -58,17 +58,17 @@ Accept: application/hal+json
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Content-Type application/json mô tả body mà client gửi lên.
-- Accept application/hal+json yêu cầu server trả response theo HAL JSON.
-- POST là method xác định thao tác trên collection.
+- Content-Type `application/json` describes the body the client is sending.
+- Accept `application/hal+json` asks the server to return the response in HAL JSON.
+- POST is the method identifying the operation on the collection.
 
-Server cần một bộ đọc tương thích với media type của request. Nếu endpoint chỉ chấp nhận JSON mà client gửi text/plain, server có thể từ chối request với 415 Unsupported Media Type.
+The server needs a reader compatible with the request's media type. If the endpoint only accepts JSON and the client sends `text/plain`, the server may reject the request with 415 Unsupported Media Type.
 
-### Content-Type của response
+### Response Content-Type
 
-Response cũng có Content-Type để client biết định dạng body:
+A response also carries Content-Type so the client knows the body format:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -86,20 +86,20 @@ Location: /orders/42
 }
 ~~~
 
-Response trên là HAL JSON. Client cần HAL-capable parser hoặc ít nhất phải hiểu cấu trúc HAL để đọc _links.
+The response above is HAL JSON. The client needs a HAL-capable parser or must at least understand HAL structure to read `_links`.
 
-Nếu response không có body, ví dụ 204 No Content, thường không cần Content-Type vì không có representation để mô tả.
+If a response has no body, such as `204 No Content`, Content-Type is usually unnecessary because there is no representation to describe.
 
-## Phân biệt Content-Type và Accept
+## Distinguishing Content-Type and Accept
 
-Đây là cặp header dễ bị nhầm nhất khi làm REST API:
+This is the pair of headers most easily confused when building REST APIs:
 
-| Header | Hướng áp dụng | Câu hỏi được trả lời | Ví dụ |
+| Header | Direction | Question answered | Example |
 | --- | --- | --- | --- |
-| Content-Type | Body hiện tại của request hoặc response | Body này được mã hóa theo định dạng nào? | application/json |
-| Accept | Request của client | Client muốn nhận response theo định dạng nào? | application/hal+json |
+| Content-Type | Current body of request or response | What format is this body encoded in? | application/json |
+| Accept | Client's request | What format does the client want to receive for the response? | application/hal+json |
 
-Ví dụ client gửi JSON nhưng muốn nhận HAL:
+Example of a client sending JSON while wanting HAL:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -112,45 +112,45 @@ Accept: application/hal+json
 }
 ~~~
 
-Không có mâu thuẫn giữa hai header. Request body là JSON đầu vào; response là HAL representation của đơn hàng vừa tạo.
+There is no conflict between the two headers. The request body is input JSON; the response is the HAL representation of the newly created order.
 
-Ngược lại, nếu client gửi Content-Type application/hal+json, điều đó có nghĩa client đang gửi body theo định dạng HAL JSON. Server chỉ chấp nhận nếu endpoint có hỗ trợ media type đó. Việc client yêu cầu HAL trong Accept không có nghĩa request body cũng phải là HAL.
+Conversely, if the client sends `Content-Type: application/hal+json`, it means the client is sending a body formatted as HAL JSON. The server only accepts it if the endpoint supports that media type. Asking for HAL in `Accept` does not mean the request body must also be HAL.
 
-### Content-Type khác Content-Encoding
+### Content-Type differs from Content-Encoding
 
-Content-Type mô tả định dạng dữ liệu sau khi giải mã content coding. Content-Encoding mô tả cách body được mã hóa hoặc nén khi truyền:
+Content-Type describes the data format after decoding content coding. Content-Encoding describes how the body is encoded or compressed during transmission:
 
 ~~~http
 Content-Type: application/json
 Content-Encoding: gzip
 ~~~
 
-Body ở ví dụ vẫn là JSON, nhưng được nén gzip. Không dùng Content-Type application/gzip để thay cho Content-Encoding nếu nội dung sau giải nén là JSON.
+The body in the example is still JSON, but gzip-compressed. Do not use `Content-Type: application/gzip` instead of `Content-Encoding` when the decompressed content is JSON.
 
-### Content-Type khác charset
+### Content-Type differs from charset
 
-Charset là tham số mô tả bộ ký tự của một số media type văn bản. Ví dụ:
+Charset is a parameter describing the character set of certain textual media types. For example:
 
 ~~~http
 Content-Type: text/plain; charset=UTF-8
 ~~~
 
-Với JSON trao đổi giữa các hệ thống, UTF-8 là encoding cần dùng. Nhiều framework hiện đại phát ra application/json mà không thêm tham số charset. Client không nên yêu cầu charset riêng để suy ra cấu trúc JSON.
+For JSON exchanged between systems, UTF-8 is the encoding to use. Many modern frameworks emit `application/json` without adding a charset parameter. Clients should not require a separate charset parameter to infer JSON structure.
 
-## Media type trong Spring MVC
+## Media types in Spring MVC
 
-Spring MVC sử dụng HttpMessageConverter để đọc request body và ghi response body. Converter được chọn dựa trên:
+Spring MVC uses `HttpMessageConverter` to read request bodies and write response bodies. A converter is chosen based on:
 
-- Kiểu Java của tham số hoặc giá trị trả về.
-- Content-Type của request khi đọc body.
-- Accept của request và media type endpoint có thể produces khi ghi response.
-- Các converter và cấu hình đã đăng ký trong application context.
+- The Java type of the parameter or return value.
+- The request's Content-Type when reading the body.
+- The request's Accept and the media types the endpoint can `produces` when writing the response.
+- The converters and configuration registered in the application context.
 
-Ví dụ, Jackson converter đọc JSON thành DTO và ghi DTO thành JSON. Khi bật Spring HATEOAS với cấu hình HAL phù hợp, converter hypermedia có thể serialize RepresentationModel, EntityModel, CollectionModel thành HAL JSON.
+For example, the Jackson converter reads JSON into a DTO and writes a DTO to JSON. When Spring HATEOAS is enabled with appropriate HAL configuration, the hypermedia converter can serialize `RepresentationModel`, `EntityModel`, and `CollectionModel` into HAL JSON.
 
-### consumes: media type được endpoint chấp nhận
+### consumes: media types accepted by an endpoint
 
-consumes khai báo media type mà endpoint chấp nhận cho request body:
+`consumes` declares the media types an endpoint accepts for the request body:
 
 ~~~java
 @PostMapping(
@@ -163,11 +163,11 @@ EntityModel<OrderResponse> create(
 }
 ~~~
 
-Spring so khớp Content-Type của request với consumes. Nếu không có mapping nào chấp nhận media type được gửi, request thường bị từ chối với 415 Unsupported Media Type.
+Spring matches the request's Content-Type against `consumes`. If no mapping accepts the sent media type, the request is typically rejected with 415 Unsupported Media Type.
 
-### produces: media type endpoint có thể trả về
+### produces: media types an endpoint can return
 
-produces khai báo media type của response representation:
+`produces` declares the media types of the response representation:
 
 ~~~java
 @GetMapping(produces = MediaTypes.HAL_JSON_VALUE)
@@ -176,11 +176,11 @@ CollectionModel<EntityModel<OrderResponse>> all() {
 }
 ~~~
 
-Spring dùng produces cùng Accept của client để chọn handler và converter phù hợp. Nếu client chỉ chấp nhận application/xml nhưng endpoint chỉ produces HAL JSON, server thường trả 406 Not Acceptable.
+Spring uses `produces` along with the client's Accept to choose the matching handler and converter. If the client only accepts `application/xml` while the endpoint only `produces` HAL JSON, the server typically returns 406 Not Acceptable.
 
-### Kết hợp consumes và produces
+### Combining consumes and produces
 
-Một endpoint có thể đồng thời giới hạn cả hai chiều:
+An endpoint can constrain both directions at the same time:
 
 ~~~java
 @PostMapping(
@@ -201,13 +201,13 @@ ResponseEntity<EntityModel<OrderResponse>> create(
 }
 ~~~
 
-Ví dụ giả định OrderService và assembler được inject, CreateOrderRequest là DTO đầu vào và assembler tạo self link. consumes ràng buộc request body JSON; produces và Content-Type của ResponseEntity mô tả HAL response.
+The example assumes `OrderService` and the assembler are injected, `CreateOrderRequest` is the input DTO, and the assembler creates the self link. `consumes` constrains the JSON request body; `produces` and the `ResponseEntity`'s Content-Type describe the HAL response.
 
-Thông thường Spring có thể tự chọn Content-Type response từ converter và negotiation. Gọi contentType(...) tường minh hữu ích khi API cần cố định representation của response. Không cần đặt header thủ công nếu converter đã tạo đúng media type.
+Normally Spring can automatically choose the response Content-Type from the converter and negotiation. Calling `contentType(...)` explicitly is helpful when the API needs to fix the response representation. There is no need to set the header manually if the converter already produces the right media type.
 
-## Content-Type trong Spring HATEOAS và HAL
+## Content-Type in Spring HATEOAS and HAL
 
-HAL JSON sử dụng media type application/hal+json. Trong Spring HATEOAS, dùng hằng số để tránh gõ sai:
+HAL JSON uses the `application/hal+json` media type. In Spring HATEOAS, use constants to avoid typos:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -216,7 +216,7 @@ MediaTypes.HAL_JSON
 MediaTypes.HAL_JSON_VALUE
 ~~~
 
-Endpoint có thể công bố HAL:
+An endpoint can expose HAL:
 
 ~~~java
 @GetMapping(produces = MediaTypes.HAL_JSON_VALUE)
@@ -225,36 +225,36 @@ CollectionModel<OrderModel> all() {
 }
 ~~~
 
-Client yêu cầu:
+Client request:
 
 ~~~http
 GET /orders HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Server trả:
+Server response:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/hal+json
 ~~~
 
-HAL JSON là một media type cụ thể dựa trên JSON. Nó cho biết body không chỉ là JSON tùy ý mà tuân theo cấu trúc hypermedia HAL, gồm các thuộc tính như _links và _embedded.
+HAL JSON is a specific JSON-based media type. It tells receivers that the body is not just arbitrary JSON, but adheres to the HAL hypermedia structure including properties such as `_links` and `_embedded`.
 
-### application/json và application/hal+json không đồng nghĩa
+### application/json and application/hal+json are not synonymous
 
-Cả hai đều có cú pháp JSON, nhưng semantics khác nhau:
+Both use JSON syntax, yet their semantics differ:
 
-- application/json biểu thị JSON tổng quát.
-- application/hal+json biểu thị JSON tuân theo cấu trúc HAL.
+- `application/json` denotes generic JSON.
+- `application/hal+json` denotes JSON following the HAL structure.
 
-Client phân tích JSON thuần có thể đọc cú pháp của HAL, nhưng chưa chắc biết cách điều hướng relation hoặc diễn giải embedded resources. API HATEOAS nên công bố đúng media type để client biết representation có hypermedia semantics.
+A plain JSON parser can read HAL syntax, but may not know how to navigate relations or interpret embedded resources. HATEOAS APIs should declare the proper media type so clients know the representation carries hypermedia semantics.
 
-Không nên đặt Content-Type application/json cho body HAL chỉ vì body có cú pháp JSON. Hãy trả media type phù hợp với định dạng representation thực tế.
+Do not set `Content-Type: application/json` for a HAL body just because the body uses JSON syntax. Return the media type matching the actual representation format.
 
-### Cấu hình hỗ trợ HAL
+### Configuring HAL support
 
-Trong ứng dụng Spring Boot, dùng dependency Spring HATEOAS tương ứng, thường là spring-boot-starter-hateoas. Cấu hình tự động của Boot có thể đăng ký các thành phần hypermedia. Với cấu hình Spring MVC thủ công, bật hỗ trợ HAL bằng cấu hình Spring HATEOAS:
+In a Spring Boot application, use the appropriate Spring HATEOAS dependency, usually `spring-boot-starter-hateoas`. Boot's auto-configuration can register hypermedia components automatically. With manual Spring MVC configuration, enable HAL support via Spring HATEOAS configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -267,20 +267,20 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Chỉ thêm produces = application/hal+json không tự biến một object bất kỳ thành HAL. Controller cần trả representation model phù hợp và application phải có converter hypermedia tương ứng.
+Simply adding `produces = application/hal+json` does not automatically turn an arbitrary object into HAL. The controller must return an appropriate representation model and the application must have the matching hypermedia converter.
 
-## Content-Type trong HAL-FORMS
+## Content-Type in HAL-FORMS
 
-HAL-FORMS là media type hypermedia mở rộng HAL để mô tả các template và affordance. Response HAL-FORMS sử dụng application/prs.hal-forms+json.
+HAL-FORMS is a hypermedia media type extending HAL to describe templates and affordances. HAL-FORMS responses use `application/prs.hal-forms+json`.
 
-Client yêu cầu representation:
+Client requesting the representation:
 
 ~~~http
 GET /orders/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ~~~
 
-Trong HAL-FORMS, template có thể chứa thuộc tính contentType:
+In HAL-FORMS, a template can contain a `contentType` property:
 
 ~~~json
 {
@@ -304,12 +304,12 @@ Trong HAL-FORMS, template có thể chứa thuộc tính contentType:
 }
 ~~~
 
-Phải phân biệt hai nơi:
+Two places must be distinguished:
 
-- HTTP header Content-Type application/prs.hal-forms+json mô tả response template mà server vừa trả.
-- Thuộc tính template contentType application/merge-patch+json mô tả media type mà client phải dùng khi gửi payload để thực hiện affordance PATCH.
+- The HTTP header `Content-Type: application/prs.hal-forms+json` describes the template response the server just returned.
+- The template property `contentType: application/merge-patch+json` describes the media type the client must use when sending a payload to execute the PATCH affordance.
 
-Khi client thực hiện template update, request có thể là:
+When the client executes the update template, the request may look like:
 
 ~~~http
 PATCH /orders/42 HTTP/1.1
@@ -317,17 +317,17 @@ Content-Type: application/merge-patch+json
 Accept: application/hal+json
 
 {
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver at the reception desk"
 }
 ~~~
 
-Response HAL-FORMS không bắt buộc client gửi lại body theo HAL-FORMS. Client phải tuân theo method, target và contentType được mô tả trong template.
+A HAL-FORMS response does not force the client to send its body back in HAL-FORMS. The client must follow the method, target, and `contentType` described in the template.
 
-### Property type không phải Content-Type
+### Property type is not Content-Type
 
-Trong HAL-FORMS, từng property có thể có type như text, email, date hoặc number. Đây là gợi ý loại input control, không phải media type của HTTP body.
+In HAL-FORMS, each property can have a `type` such as `text`, `email`, `date`, or `number`. This is a hint for input control types, not the HTTP body's media type.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -346,28 +346,28 @@ Ví dụ:
 }
 ~~~
 
-Ở đây contentType là application/json, còn type của email và birthDate chỉ định cách client có thể hiển thị input. Client sẽ gửi JSON có key email và birthDate.
+Here `contentType` is `application/json`, while the `type` of `email` and `birthDate` specifies how the client can render the inputs. The client will send JSON containing the `email` and `birthDate` keys.
 
-## Content-Type cho các định dạng PATCH
+## Content-Type for PATCH formats
 
-PATCH không có một định dạng body duy nhất. Media type của patch document xác định semantics mà server phải áp dụng.
+PATCH does not have a single body format. The patch document's media type determines the semantics the server must apply.
 
 ### JSON Merge Patch
 
-JSON Merge Patch dùng application/merge-patch+json. Ví dụ:
+JSON Merge Patch uses `application/merge-patch+json`. Example:
 
 ~~~http
 PATCH /orders/42 HTTP/1.1
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver at the reception desk"
 }
 ~~~
 
-Thuộc tính không xuất hiện giữ nguyên theo semantics Merge Patch; thuộc tính có giá trị null biểu thị yêu cầu loại bỏ thuộc tính tương ứng. Object được merge đệ quy và array được thay thế như một giá trị.
+Absent properties remain unchanged per Merge Patch semantics; properties with a `null` value indicate a request to remove the corresponding property. Objects are merged recursively and arrays are replaced as a single value.
 
-Controller có thể khai báo:
+A controller can declare:
 
 ~~~java
 @PatchMapping(
@@ -383,11 +383,11 @@ EntityModel<OrderResponse> mergePatch(
 }
 ~~~
 
-JsonNode cho phép service phân biệt property bị bỏ qua với property có giá trị null. Service vẫn phải kiểm tra field được phép cập nhật, kiểu dữ liệu và quy tắc nghiệp vụ.
+`JsonNode` allows the service to distinguish omitted properties from properties with `null` values. The service must still validate updatable fields, data types, and business rules.
 
 ### JSON Patch
 
-JSON Patch dùng application/json-patch+json. Body là một mảng thao tác:
+JSON Patch uses `application/json-patch+json`. The body is an array of operations:
 
 ~~~http
 PATCH /orders/42 HTTP/1.1
@@ -397,22 +397,22 @@ Content-Type: application/json-patch+json
   {
     "op": "replace",
     "path": "/deliveryNote",
-    "value": "Giao tại quầy lễ tân"
+    "value": "Deliver at the reception desk"
   }
 ]
 ~~~
 
-JSON Patch định nghĩa các thao tác như add, remove, replace, move, copy và test. Server phải giới hạn path và thao tác được phép; không để client tùy ý sửa các trường nội bộ hoặc trường chỉ được thay đổi qua quy trình nghiệp vụ.
+JSON Patch defines operations such as `add`, `remove`, `replace`, `move`, `copy`, and `test`. The server must restrict allowed paths and operations; do not let clients arbitrarily modify internal fields or fields that may only change through business workflows.
 
-### Định dạng riêng của API
+### Custom API formats
 
-API có thể dùng application/json cho DTO cập nhật một phần riêng, nhưng phải định nghĩa semantics rõ ràng. Nếu thuộc tính bị bỏ qua và thuộc tính có giá trị null đều deserialize thành null, DTO đơn giản có thể không đủ để phân biệt giữ nguyên và xóa giá trị.
+An API can use `application/json` for a custom partial-update DTO, provided semantics are clearly defined. If omitted properties and properties with `null` values both deserialize to `null`, a simple DTO may be insufficient to distinguish keeping a value from deleting it.
 
-Không nên gắn media type Merge Patch hoặc JSON Patch cho một body có semantics khác các RFC tương ứng. Media type là hợp đồng về cách diễn giải nội dung, không chỉ là nhãn trang trí.
+Do not attach Merge Patch or JSON Patch media types to a body whose semantics differ from their corresponding RFCs. A media type is a contract for interpreting content, not merely a decorative label.
 
-## Media type có tham số và custom media type
+## Parameterized media types and custom media types
 
-Media type có thể chứa tham số để làm rõ cách diễn giải:
+Media types can include parameters to clarify interpretation:
 
 ~~~http
 Content-Type: application/json; charset=UTF-8
@@ -420,34 +420,34 @@ Content-Type: multipart/form-data; boundary=----abc123
 Content-Type: application/vnd.example.order+json
 ~~~
 
-application/vnd.example.order+json là ví dụ vendor media type. Hậu tố +json cho biết cú pháp dựa trên JSON, nhưng semantics của media type vẫn do hợp đồng vendor định nghĩa.
+`application/vnd.example.order+json` is an example of a vendor media type. The `+json` suffix indicates JSON-based syntax, while the semantics of the media type remain defined by the vendor contract.
 
-Trong Java, có thể phân tích media type:
+In Java, a media type can be parsed:
 
 ~~~java
 MediaType vendorOrder = MediaType.parseMediaType(
     "application/vnd.example.order+json");
 ~~~
 
-Nếu API dùng custom media type, hãy đăng ký converter hoặc cấu hình converter hiện có để đọc/ghi kiểu dữ liệu phù hợp. Đừng cho rằng hậu tố +json tự động khiến mọi converter tùy chỉnh xử lý đúng trong mọi cấu hình.
+If an API uses a custom media type, register a converter or configure existing converters to read/write the appropriate data types. Do not assume the `+json` suffix automatically causes every custom converter to work properly in every configuration.
 
-### Media type và versioning
+### Media types and versioning
 
-Một số API đưa version vào media type, ví dụ:
+Some APIs place versions into media types, for example:
 
 ~~~http
 Accept: application/vnd.example.order-v2+json
 ~~~
 
-Đây là một chiến lược versioning có thể dùng, nhưng cần cân nhắc khả năng cache, tài liệu hóa và độ phức tạp negotiation. Không nên thay đổi media type chỉ vì thêm một field tương thích vào representation. Chọn chiến lược versioning nhất quán và giữ semantics của media type ổn định.
+This is a usable versioning strategy, though caching, documentation, and negotiation complexity must be considered. Do not change the media type simply because a compatible field was added to the representation. Choose a consistent versioning strategy and keep media type semantics stable.
 
-## Các lỗi thường gặp liên quan đến Content-Type
+## Common errors related to Content-Type
 
 ### 415 Unsupported Media Type
 
-415 thường xuất hiện khi server không chấp nhận định dạng body của request hoặc không có converter phù hợp.
+415 usually occurs when the server does not accept the request body's format or has no matching converter.
 
-Ví dụ endpoint chỉ nhận JSON:
+Example of a JSON-only endpoint:
 
 ~~~java
 @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -456,7 +456,7 @@ void create(@RequestBody CreateOrderRequest request) {
 }
 ~~~
 
-Request sau không phù hợp:
+The following request does not match:
 
 ~~~http
 POST /orders
@@ -465,18 +465,18 @@ Content-Type: text/plain
 {"productId":900}
 ~~~
 
-Kiểm tra:
+Check:
 
-- Client đã đặt Content-Type đúng với body chưa?
-- Endpoint có consumes giới hạn media type không?
-- Application có HttpMessageConverter đọc media type đó không?
-- Body có thực sự được mã hóa theo media type khai báo không?
+- Did the client set Content-Type accurately for the body?
+- Does the endpoint have `consumes` restricting the media type?
+- Does the application have an `HttpMessageConverter` that reads that media type?
+- Is the body actually encoded in the declared media type?
 
 ### 406 Not Acceptable
 
-406 thường xuất hiện khi server không thể tạo representation phù hợp với Accept của client.
+406 usually occurs when the server cannot generate a representation matching the client's Accept.
 
-Ví dụ endpoint chỉ trả HAL:
+Example of a HAL-only endpoint:
 
 ~~~java
 @GetMapping(produces = MediaTypes.HAL_JSON_VALUE)
@@ -485,34 +485,34 @@ CollectionModel<OrderModel> all() {
 }
 ~~~
 
-Client yêu cầu:
+Client requests:
 
 ~~~http
 GET /orders
 Accept: application/xml
 ~~~
 
-Nếu không có converter hoặc endpoint nào trả XML, server có thể trả 406. Client nên gửi media type mà API công bố hỗ trợ, ví dụ application/hal+json.
+If no converter or endpoint returns XML, the server may return 406. The client should send a media type the API declares it supports, such as `application/hal+json`.
 
-### 400 Bad Request không đồng nghĩa 415
+### 400 Bad Request is not 415
 
-Nếu Content-Type được hỗ trợ nhưng body sai cú pháp hoặc không thể deserialize thành DTO, server thường trả 400 Bad Request. Ví dụ khai báo application/json nhưng body bị thiếu dấu ngoặc hoặc gửi chuỗi vào trường số.
+If Content-Type is supported but the body has invalid syntax or cannot be deserialized into the DTO, the server typically returns 400 Bad Request. For example, declaring `application/json` when the body is missing a brace or sends a string for a numeric field.
 
-Phân biệt nhanh:
+Quick distinction:
 
-| Status | Vấn đề thường gặp |
+| Status | Typical issue |
 | --- | --- |
-| 400 Bad Request | Body không hợp lệ hoặc không thể đọc/validate theo hợp đồng |
-| 406 Not Acceptable | Server không tạo được response theo Accept |
-| 415 Unsupported Media Type | Server không chấp nhận Content-Type của request body |
+| 400 Bad Request | Body is invalid or cannot be read/validated per contract |
+| 406 Not Acceptable | Server cannot produce a response matching Accept |
+| 415 Unsupported Media Type | Server does not accept the request body's Content-Type |
 
-Status cuối cùng phụ thuộc exception handler và cấu hình ứng dụng; hãy giữ cách ánh xạ lỗi nhất quán.
+The final status depends on exception handlers and application configuration; keep error mapping consistent.
 
-## Kiểm thử Content-Type bằng MockMvc
+## Testing Content-Type with MockMvc
 
-Kiểm thử nên xác minh cả Content-Type request được gửi và Content-Type response được trả.
+Tests should verify both the request Content-Type sent and the response Content-Type returned.
 
-Ví dụ POST JSON và nhận HAL:
+Example of POST JSON and receiving HAL:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -553,9 +553,9 @@ class OrderMediaTypeTest {
 }
 ~~~
 
-Test giả định dữ liệu hợp lệ, service tạo đơn hàng thành công và endpoint trả 201 Created cùng HAL representation.
+The test assumes valid input data, successful order creation by the service, and the endpoint returning 201 Created along with a HAL representation.
 
-Kiểm thử 415 khi request gửi sai Content-Type:
+Testing 415 when the request sends an unsupported Content-Type:
 
 ~~~java
 @Test
@@ -568,7 +568,7 @@ void rejectsUnsupportedRequestContentType() throws Exception {
 }
 ~~~
 
-Kiểm thử 406 khi client yêu cầu response format không hỗ trợ:
+Testing 406 when the client requests an unsupported response format:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -581,48 +581,48 @@ void rejectsUnsupportedAcceptType() throws Exception {
 }
 ~~~
 
-Test 406 giả định endpoint chỉ produces HAL JSON và ứng dụng không đăng ký XML converter cho endpoint đó.
+The 406 test assumes the endpoint only `produces` HAL JSON and the application does not register an XML converter for that endpoint.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Request JSON hợp lệ được đọc thành DTO.
-2. Request có Content-Type không được hỗ trợ nhận 415.
-3. Request JSON sai cú pháp nhận lỗi 400.
-4. Accept HAL JSON trả Content-Type HAL JSON.
-5. Accept media type không hỗ trợ nhận 406.
-6. HAL-FORMS response trả đúng application/prs.hal-forms+json.
-7. Template HAL-FORMS công bố contentType phù hợp với request affordance.
-8. JSON Merge Patch và JSON Patch chỉ được nhận ở endpoint có consumes tương ứng.
-9. Response 204 không chứa body và không phụ thuộc Content-Type.
-10. Các custom media type được đọc/ghi bởi converter đã cấu hình.
+1. Valid JSON requests are read into DTOs.
+2. Requests with unsupported Content-Type receive 415.
+3. Malformed JSON requests receive a 400 error.
+4. Accept HAL JSON returns Content-Type HAL JSON.
+5. Unsupported Accept media types receive 406.
+6. HAL-FORMS responses return exact `application/prs.hal-forms+json`.
+7. HAL-FORMS templates declare `contentType` appropriate for the affordance request.
+8. JSON Merge Patch and JSON Patch are only accepted on endpoints with matching `consumes`.
+9. 204 responses have no body and do not rely on Content-Type.
+10. Custom media types are read/written by configured converters.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Dùng Content-Type thay cho Accept.** Content-Type mô tả body đang gửi; Accept mô tả response client muốn nhận.
+**Using Content-Type instead of Accept.** Content-Type describes the body being sent; Accept describes the response the client wants to receive.
 
-**Cho rằng request và response phải có cùng media type.** Client có thể gửi application/json và nhận application/hal+json trong cùng một request.
+**Assuming request and response must share the same media type.** A client can send `application/json` and receive `application/hal+json` in the same request.
 
-**Đặt application/json cho response HAL.** Cú pháp JSON giống nhau nhưng semantics hypermedia khác nhau. Hãy công bố application/hal+json khi body là HAL.
+**Setting application/json for HAL responses.** The JSON syntax is the same, but hypermedia semantics differ. Declare `application/hal+json` when the body is HAL.
 
-**Nghĩ produces kiểm tra request body.** produces ràng buộc response; consumes ràng buộc Content-Type của request.
+**Thinking produces validates the request body.** `produces` constrains the response; `consumes` constrains the request's Content-Type.
 
-**Nghĩ Content-Type trong HAL-FORMS template là header response.** Thuộc tính template contentType mô tả payload client sẽ gửi khi thực hiện affordance.
+**Thinking Content-Type in a HAL-FORMS template is a response header.** The template's `contentType` property describes the payload the client will send when executing the affordance.
 
-**Dùng type của property thay cho media type.** type: email là metadata input control; nó không thay thế contentType: application/json.
+**Using a property's type instead of a media type.** `type: email` is input control metadata; it does not replace `contentType: application/json`.
 
-**Dùng media type PATCH sai semantics.** Chỉ khai báo application/merge-patch+json nếu server thực sự áp dụng quy tắc JSON Merge Patch.
+**Using PATCH media types with the wrong semantics.** Only declare `application/merge-patch+json` if the server actually applies JSON Merge Patch rules.
 
-**Coi hậu tố +json là đủ để hỗ trợ converter.** Custom media type vẫn cần converter và negotiation phù hợp.
+**Assuming the +json suffix suffices for converter support.** Custom media types still require proper converters and negotiation.
 
-**Chỉ kiểm tra status code.** Hãy kiểm tra cả request Content-Type, response Content-Type và cấu trúc representation.
+**Checking only the status code.** Verify the request Content-Type, response Content-Type, and representation structure as well.
 
-## Kết luận
+## Conclusion
 
-Content-Type mô tả định dạng body của HTTP message. Trong Spring MVC, nó tham gia vào việc chọn HttpMessageConverter và được ràng buộc ở endpoint bằng consumes; Accept cùng produces quyết định representation response. Với Spring HATEOAS, HAL JSON dùng application/hal+json, HAL-FORMS dùng application/prs.hal-forms+json, còn payload của từng affordance có thể dùng application/json, JSON Merge Patch hoặc JSON Patch tùy hợp đồng.
+Content-Type describes the body format of an HTTP message. In Spring MVC, it participates in selecting `HttpMessageConverter` and is constrained at endpoints via `consumes`; `Accept` together with `produces` determines the response representation. With Spring HATEOAS, HAL JSON uses `application/hal+json`, HAL-FORMS uses `application/prs.hal-forms+json`, and each affordance payload can use `application/json`, JSON Merge Patch, or JSON Patch depending on the contract.
 
-Hãy chọn media type theo đúng semantics của body, phân biệt header response với contentType trong template HAL-FORMS, và không nhầm type của input property với HTTP media type. Kiểm thử 400, 406 và 415 cùng Content-Type thực tế để bảo đảm client và server thống nhất cách trao đổi representation.
+Choose media types matching the body's actual semantics, distinguish response headers from `contentType` inside HAL-FORMS templates, and avoid confusing input property types with HTTP media types. Test 400, 406, and 415 along with actual Content-Type headers to ensure client and server agree on how representations are exchanged.
 
-Tài liệu tham khảo:
+References:
 
 - RFC 9110 — HTTP Semantics, Content-Type: https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
 - RFC 9110 — Accept: https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1

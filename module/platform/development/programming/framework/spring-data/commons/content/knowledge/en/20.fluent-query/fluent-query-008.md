@@ -1,14 +1,14 @@
-# Thời điểm thực thi trong callback và giới hạn tái sử dụng đối tượng truy vấn
+# Execution Timing in Callbacks and Limits on Reusing Query Objects
 
-Fluent query trong Spring Data cho phép cấu hình và thực thi truy vấn bên trong một callback. Cách viết ngắn gọn này dễ tạo cảm giác đối tượng query là một builder có thể cất giữ, chuyển sang luồng khác hoặc gọi lại bất cứ lúc nào. Với `QueryByExampleExecutor.findBy`, đối tượng fluent query được cung cấp cho callback chỉ có phạm vi sử dụng trong lần gọi callback đó.
+Fluent queries in Spring Data let you configure and execute a query inside a callback. This concise style can easily create the impression that the query object is a builder you can stash away, pass to another thread, or invoke again at any time. With `QueryByExampleExecutor.findBy`, the fluent query object supplied to the callback is scoped exclusively to that callback invocation.
 
-Điểm quan trọng là phân biệt **đối tượng cấu hình truy vấn**, **thao tác lấy kết quả** và **tài nguyên mà kết quả còn sử dụng**. Một `List` đã được lấy, một `Stream` còn gắn với cursor và một publisher reactive có vòng đời khác nhau. Không thể suy luận thời điểm đọc dữ liệu chỉ từ việc callback đã trả về.
+The critical point is to distinguish the **query configuration object**, the **fetch operation**, and the **resources the result may still hold**. An already-fetched `List`, a cursor-backed `Stream`, and a reactive publisher all have different lifecycles. You cannot infer when data is read solely from the fact that the callback has returned.
 
-Bài học tập trung vào abstraction của Spring Data Commons, sử dụng QBE đồng bộ làm ví dụ chính. Các chi tiết về transaction, cursor, projection và thời điểm gửi lệnh cụ thể cần được đối chiếu với store module đang dùng.
+This lesson focuses on the Spring Data Commons abstraction, using synchronous QBE as the primary example. Details regarding transactions, cursors, projections, and exact command dispatch timing must be checked against the store module in use.
 
-## 1. Hợp đồng sử dụng của findBy
+## 1. The Usage Contract of findBy
 
-Một cách sử dụng điển hình:
+A typical usage:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -17,47 +17,47 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Trong ví dụ:
+In this example:
 
-- `example` mô tả điều kiện tìm kiếm.
-- `q` là fluent query do repository cung cấp cho lần gọi hiện tại.
-- `sortBy(...)` trả về cấu hình truy vấn có thứ tự tương ứng.
-- `all()` là thao tác lấy danh sách.
-- Callback trả danh sách kết quả, không trả đối tượng `q` để bên ngoài thực thi tiếp.
+- `example` describes the search criteria.
+- `q` is the fluent query provided by the repository for the current call.
+- `sortBy(...)` returns a query configuration with the corresponding sort order.
+- `all()` is the list-fetching operation.
+- The callback returns the result list, not the `q` object for continued execution outside.
 
-Đối với nhánh đồng bộ này, tham số hàm truy vấn làm việc với `FluentQuery.FetchableFluentQuery<S>`. Có thể hình dung vai trò của hàm là:
-
-```text
-FetchableFluentQuery<S> -> kết quả R
-```
-
-Hợp đồng không phải:
+For this synchronous branch, the query function parameter works with `FluentQuery.FetchableFluentQuery<S>`. You can think of the function's role as:
 
 ```text
-FetchableFluentQuery<S> -> builder độc lập có thể dùng ở mọi nơi
+FetchableFluentQuery<S> -> result R
 ```
 
-Đối tượng query chỉ hợp lệ để sử dụng trong lần gọi hàm truy vấn. Các đối tượng mới được tạo ra bằng cách cấu hình từ `q` cũng thuộc quá trình thực thi đó; không coi chúng là cách thoát khỏi giới hạn phạm vi.
+The contract is not:
 
-Java có thể cho phép một số cách trả về hoặc giữ tham chiếu query về mặt kiểu dữ liệu. Khả năng biên dịch không thay thế hợp đồng vòng đời của API.
+```text
+FetchableFluentQuery<S> -> standalone builder usable anywhere
+```
 
-## 2. Mô hình tối thiểu cho các ví dụ
+The query object is valid for use only during that query function call. New objects returned by configuring `q` also belong to that execution; do not treat them as a way to escape the scope boundary.
 
-Giả sử `Customer` có các thuộc tính:
+Java's type system may permit certain ways of returning or retaining a query reference. Compilability does not replace the API's lifecycle contract.
 
-| Thuộc tính Java | Kiểu | Vai trò |
+## 2. Minimal Model for Examples
+
+Assume `Customer` has these properties:
+
+| Java Property | Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh |
-| `fullName` | `String` | Họ tên |
+| `id` | `Long` | Identifier |
+| `fullName` | `String` | Full name |
 | `email` | `String` | Email |
-| `city` | `String` | Thành phố |
-| `active` | `Boolean` | Trạng thái hoạt động |
-| `createdAt` | `Instant` | Metadata thời gian tạo |
-| `version` | `Long` | Metadata phiên bản |
+| `city` | `String` | City |
+| `active` | `Boolean` | Active status |
+| `createdAt` | `Instant` | Creation timestamp metadata |
+| `version` | `Long` | Version metadata |
 
-Các ví dụ giả định có constructor không tham số và getter/setter tương ứng. Mapping của `Customer` cần phù hợp với store; đây không phải một mapping lưu trữ dùng chung nguyên trạng cho mọi module.
+The examples assume a no-arg constructor and corresponding getters/setters. `Customer` mapping must fit the store; this is not a shared storage mapping usable as-is across every module.
 
-Repository công bố khả năng QBE khi store hỗ trợ:
+The repository exposes QBE capability when supported by the store:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -69,7 +69,7 @@ public interface CustomerRepository
 }
 ```
 
-Tạo một Example mới cho yêu cầu hiện tại:
+Creating a new `Example` for the current request:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -87,9 +87,9 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Các đoạn mã tiếp theo sử dụng `repository`, `example`, `java.util.List` và `org.springframework.data.domain.Sort`. Ví dụ dùng record và `Stream.toList()` giả định Java 17 trở lên.
+The following code snippets use `repository`, `example`, `java.util.List`, and `org.springframework.data.domain.Sort`. Examples using records and `Stream.toList()` assume Java 17 or newer.
 
-Một kiểu kết quả thuần dữ liệu để tách phần đã đọc khỏi entity:
+A pure data result type to separate what was read from the entity:
 
 ```java
 public record CustomerRow(Long id, String fullName, String email) {
@@ -102,11 +102,11 @@ public record CustomerRow(Long id, String fullName, String email) {
 }
 ```
 
-Ở mô hình minh họa, ba getter trên là các thuộc tính scalar đã được đọc cho thao tác tương ứng. Nếu mô hình thực tế có thuộc tính lazy hoặc tính toán cần truy cập kho dữ liệu, cần bảo đảm việc ánh xạ diễn ra khi tài nguyên cần thiết còn hợp lệ.
+In the illustrative model, those three getters are scalar properties already loaded for the corresponding operation. If a real model has lazy or computed properties requiring data-store access, ensure mapping happens while required resources remain valid.
 
-## 3. Cấu hình chưa đồng nghĩa với đọc kết quả
+## 3. Configuring Does Not Mean Reading Results
 
-Bên trong callback, các phương thức như `sortBy`, `as` hoặc `project` lựa chọn cách lấy kết quả. Chúng không tự yêu cầu trả danh sách bản ghi cho ứng dụng.
+Inside the callback, methods like `sortBy`, `as`, or `project` choose how to retrieve results. They do not by themselves request returning the list of records to the application.
 
 ```java
 List<Customer> customers = repository.findBy(example, q -> {
@@ -115,20 +115,20 @@ List<Customer> customers = repository.findBy(example, q -> {
 });
 ```
 
-Có thể chia diễn tiến thành các mốc:
+You can break the progression into milestones:
 
-| Mốc | Hành động | Điều cần hiểu |
+| Milestone | Action | What to Understand |
 | --- | --- | --- |
-| T0 | Tạo probe, matcher và Example | Chưa gọi thao tác repository lấy kết quả |
-| T1 | Gọi `findBy(example, callback)` | Repository chuẩn bị ngữ cảnh truy vấn và gọi callback |
-| T2 | Callback gọi các phương thức cấu hình | Dùng đối tượng cấu hình được trả về cho bước sau |
-| T3 | Callback gọi `all()`, `count()` hoặc thao tác kết thúc khác | Chọn và thực hiện hoặc thiết lập thao tác lấy kết quả theo loại API |
-| T4 | Callback trả kết quả | Không tiếp tục sử dụng fluent query ở bên ngoài |
-| T5 | Bên gọi sử dụng kết quả | Kết quả có thể đã được materialize hoặc còn cần tài nguyên, tùy loại |
+| T0 | Create probe, matcher, and `Example` | No repository fetch operation has been called yet |
+| T1 | Call `findBy(example, callback)` | Repository prepares query context and invokes callback |
+| T2 | Callback invokes configuration methods | Use the returned configuration object for the next step |
+| T3 | Callback invokes `all()`, `count()`, or another terminal operation | Selects and executes or sets up the fetch operation per API kind |
+| T4 | Callback returns the result | Do not continue using the fluent query outside |
+| T5 | Caller uses the result | Result may already be materialized or still require resources, depending on type |
 
-Không nên dùng bảng này để khẳng định mọi implementation chỉ tạo đối tượng nội bộ ở T2 hoặc chỉ gửi đúng một lệnh vào T3. Việc xác thực đường dẫn, dựng truy vấn, tối ưu và truy cập dữ liệu cụ thể do store quyết định. Điểm cần giữ là ranh giới giữa cấu hình query và yêu cầu lấy kết quả.
+Do not use this table to assert that every implementation only creates internal objects at T2 or sends exactly one command at T3. Path validation, query construction, optimization, and actual data access are determined by the store. What matters is maintaining the boundary between query configuration and result retrieval.
 
-### Phải dùng cấu hình được trả về
+### You Must Use the Returned Configuration
 
 ```java
 List<Customer> customers = repository.findBy(example, q -> {
@@ -137,7 +137,7 @@ List<Customer> customers = repository.findBy(example, q -> {
 });
 ```
 
-Đoạn trên bỏ qua giá trị trả về của `sortBy`. Không dựa vào giả định phương thức đã sửa trực tiếp `q`. Cách viết đúng là tiếp tục dùng query đã được cấu hình:
+The snippet above discards the return value of `sortBy`. Do not rely on an assumption that the method mutated `q` directly. The right way is to keep using the configured query:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -146,38 +146,38 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-## 4. Vì sao không trả fluent query ra khỏi callback?
+## 4. Why Must You Not Return the Fluent Query Out of the Callback?
 
-Ví dụ sau vi phạm phạm vi sử dụng:
+The following example violates the usage scope:
 
 ```java
-// Ví dụ sai hợp đồng API, không dùng trong ứng dụng.
+// Invalid API contract example; do not use in applications.
 var escapedQuery = repository.findBy(example, q -> q);
 var customers = escapedQuery.all();
 ```
 
-Callback chưa trả kết quả của một thao tác truy vấn. Nó đưa đối tượng query ra khỏi ngữ cảnh mà repository cung cấp.
+The callback has not returned the result of a query operation. It lets the query object escape the context supplied by the repository.
 
-Implementation có thể phát hiện việc trả trực tiếp fluent query và từ chối lời gọi. Không dựa vào một loại exception hay thông báo cố định cho mọi store. Quan trọng hơn, không dựa vào việc một biến thể chưa bị phát hiện để cho rằng cách dùng đó hợp lệ.
+An implementation may detect returning the fluent query directly and reject the call. Do not rely on a specific exception type or message across all stores. More importantly, do not rely on a variant going undetected to assume that usage is valid.
 
-Những cách giữ query gián tiếp cũng có cùng vấn đề:
+Indirect ways of retaining the query suffer from the same issue:
 
-- Gán `q` vào field của service.
-- Đặt query vào một collection hoặc cache.
-- Đưa query vào đối tượng response để thực thi ở controller.
-- Trả một hàm hoặc method reference còn giữ tham chiếu `q`.
-- Chuyển query cho một tác vụ sẽ chạy sau khi callback kết thúc.
+- Assigning `q` to a service field.
+- Putting the query into a collection or cache.
+- Placing the query inside a response object to execute in a controller.
+- Returning a function or method reference that still captures `q`.
+- Passing the query to a task that runs after the callback finishes.
 
-Thêm một lớp wrapper không kéo dài vòng đời được API cho phép. Nếu cần thực thi một truy vấn mới ở thời điểm khác, hãy gọi repository mới với đầu vào và ngữ cảnh phù hợp.
+Adding a wrapper layer does not extend the lifetime permitted by the API. If you need to execute a new query at another time, make a fresh repository call with appropriate inputs and context.
 
-## 5. Supplier và xử lý bất đồng bộ có thể làm query thoát phạm vi
+## 5. Suppliers and Asynchronous Processing Can Let the Query Escape Scope
 
-Một ví dụ dễ bỏ sót là trả về `Supplier`:
+An easily overlooked example is returning a `Supplier`:
 
 ```java
 import java.util.function.Supplier;
 
-// Ví dụ sai: việc dùng q bị trì hoãn ra ngoài callback.
+// Invalid example: usage of q is deferred outside the callback.
 Supplier<List<Customer>> later = repository.findBy(
         example,
         q -> () -> q.all());
@@ -185,30 +185,30 @@ Supplier<List<Customer>> later = repository.findBy(
 List<Customer> customers = later.get();
 ```
 
-Callback thực sự trả về một hàm. Hàm đó mới sử dụng `q` khi `get()` được gọi, lúc callback ban đầu đã kết thúc.
+The callback literally returns a function. That function only uses `q` when `get()` is called, after the original callback has already ended.
 
-Tương tự, không chuyển query sang một worker thread:
+Similarly, do not hand the query off to a worker thread:
 
 ```java
 import java.util.concurrent.CompletableFuture;
 
-// Ví dụ sai: query bị chuyển sang tác vụ khác.
+// Invalid example: query is passed off to another task.
 CompletableFuture<List<Customer>> later = repository.findBy(
         example,
         q -> CompletableFuture.supplyAsync(q::all));
 ```
 
-Thời điểm thread khác chạy là không xác định. Ngoài giới hạn phạm vi query, transaction dựa trên ngữ cảnh thread của nhánh đồng bộ cũng không tự được truyền chỉ vì có một method reference.
+When the other thread runs is nondeterministic. Beyond the query scope boundary, thread-bound transaction context from the synchronous path also does not transfer automatically just because there is a method reference.
 
-Nếu cần xử lý bất đồng bộ, tác vụ mới nên nhận dữ liệu đầu vào như thành phố, giới hạn hoặc định danh yêu cầu. Tác vụ đó gọi một phương thức service phù hợp, tạo probe và Example cho lần thực thi riêng rồi gọi repository trong ngữ cảnh của nó.
+If asynchronous processing is needed, the new task should receive input values such as city, limit, or request identifier. That task calls an appropriate service method, creates a probe and `Example` for its own execution, and invokes the repository in its own context.
 
-Có thể dùng một `Supplier` như một mô tả công việc mới nếu mỗi lần gọi của nó thực hiện một lời gọi repository mới. Điểm phân biệt là hàm đó gọi `repository.findBy(...)` để nhận query mới, thay vì giữ query của một callback đã kết thúc. Vẫn cần thiết kế transaction, dữ liệu đầu vào và khả năng gọi đồng thời theo yêu cầu thực tế.
+You can use a `Supplier` as a description of new work if each invocation performs a fresh repository call. The distinction is that the function calls `repository.findBy(...)` to receive a new query, rather than retaining a query from a finished callback. Transactions, inputs, and concurrency still need to be designed for real requirements.
 
-## 6. Có thể tái sử dụng query trong cùng callback đến đâu?
+## 6. How Far Can a Query Be Reused Within the Same Callback?
 
-Trong một callback, có thể tạo các cấu hình dẫn xuất và gọi nhiều thao tác khi API cùng store hỗ trợ. Giới hạn phạm vi không có nghĩa callback chỉ được chứa đúng một dòng.
+Within one callback, you can derive configurations and invoke multiple operations when supported by the API and store. Scope limits do not mean a callback can only contain a single line.
 
-Ví dụ lấy tổng số và danh sách:
+Example fetching both total count and list:
 
 ```java
 public record CustomerBatch(long total, List<CustomerRow> rows) {
@@ -230,42 +230,42 @@ CustomerBatch batch = repository.findBy(example, q -> {
 });
 ```
 
-Cả hai thao tác đều được yêu cầu khi callback còn đang chạy. Callback trả dữ liệu kết quả, không trả query.
+Both operations are requested while the callback is still running. The callback returns result data, not the query.
 
-Tuy nhiên, `count()` và `all()` là hai thao tác. Không coi fluent query là bộ nhớ đệm kết quả để khẳng định lần gọi thứ hai sử dụng dữ liệu đã lấy bởi lần đầu. Cũng không giả định hai thao tác sẽ tự dùng một snapshot nhất quán chỉ vì chúng nằm trong cùng lambda.
+However, `count()` and `all()` are two operations. Do not treat the fluent query as a result cache and claim the second call reuses data fetched by the first. Also do not assume both operations share a consistent snapshot merely because they sit in the same lambda.
 
-Dữ liệu có thể thay đổi giữa các thao tác, tùy transaction, mức isolation và store. Khi cần một trang có metadata, nên cân nhắc thao tác `page(...)` mà API hỗ trợ; nếu cần yêu cầu nhất quán mạnh hơn, cần thiết kế ở tầng giao dịch và kho dữ liệu.
+Data can change between operations depending on transactions, isolation levels, and the store. When you need a page with metadata, consider the `page(...)` operation supported by the API; if stronger consistency requirements exist, design them at the transaction and data-store layers.
 
-Tương tự, gọi `all()` hai lần trong cùng callback là hai yêu cầu lấy danh sách, không phải cách đọc lại một biến `List` đã có. Nếu muốn dùng lại cùng dữ liệu đã đọc, lưu danh sách kết quả vào biến cục bộ và xử lý biến đó.
+Similarly, calling `all()` twice inside the same callback issues two list-fetching requests, not a reread of an existing `List` variable. If you want to reuse the same fetched data, store the resulting list in a local variable and process that variable.
 
-## 7. Ranh giới callback và ranh giới transaction khác nhau
+## 7. Callback Boundaries Differ from Transaction Boundaries
 
-Hai phạm vi cần được phân biệt:
+Two scopes must be distinguished:
 
-| Phạm vi | Điều được quản lý |
+| Scope | What Is Managed |
 | --- | --- |
-| Lần gọi callback | Khi nào được dùng fluent query do repository cung cấp |
-| Transaction, session hoặc cursor | Khi nào các tài nguyên cần cho việc đọc dữ liệu còn hợp lệ |
+| Callback invocation | When the repository-supplied fluent query may be used |
+| Transaction, session, or cursor | How long resources needed for reading data remain valid |
 
-Một callback có thể chạy trong transaction đã được mở từ service. Khi callback trả về, transaction của service có thể vẫn tiếp tục cho đến khi phương thức service hoàn tất.
+A callback can run inside a transaction already opened by a service. When the callback returns, the service's transaction may continue until the service method finishes.
 
-Ngược lại, chỉ vì callback đã tạo được một đối tượng kết quả không có nghĩa mọi tài nguyên mà kết quả cần sẽ còn sống sau khi phương thức repository hoặc transaction kết thúc.
+Conversely, merely because a callback produced a result object does not mean all resources the result needs will stay alive after the repository method or transaction ends.
 
-Với `List<Customer>` từ `all()`, danh sách phần tử của thao tác lấy dữ liệu đã được nhận khi nhánh đồng bộ trả về. Điều đó không có nghĩa toàn bộ đồ thị quan hệ lazy của từng entity đã được nạp. Nếu truy cập quan hệ hoặc thuộc tính lazy sau khi persistence context đóng, hành vi phụ thuộc cơ chế của store và có thể phát sinh lỗi hoặc truy vấn bổ sung khi còn ngữ cảnh phù hợp.
+With `List<Customer>` from `all()`, the list of elements from the fetch operation has already been received when the synchronous branch returns. That does not mean every lazy relationship graph on each entity was loaded. Accessing lazy relationships or properties after the persistence context closes depends on the store's mechanism and may fail—or trigger extra queries while an appropriate context still exists.
 
-Một cách kiểm soát đầu ra là ánh xạ những thuộc tính cần dùng sang DTO thuần dữ liệu trong service khi tài nguyên còn hợp lệ. Việc chọn DTO không tự giải quyết mọi truy vấn dư thừa; cần thiết kế phần dữ liệu được nạp cho đúng nhu cầu.
+One way to control output is mapping the needed properties to a pure data DTO inside the service while resources remain valid. Choosing a DTO does not automatically eliminate all extra queries; data loading must still be designed for the actual requirement.
 
-`@Transactional(readOnly = true)` cũng không đồng nghĩa với cam kết tự động có snapshot cố định hoặc mọi lời gọi sẽ dùng một câu lệnh duy nhất. Ngữ nghĩa cụ thể cần được hiểu theo transaction manager, store và mức isolation.
+`@Transactional(readOnly = true)` also does not mean an automatic fixed snapshot or that every call uses a single statement. Exact semantics must be understood according to the transaction manager, store, and isolation level.
 
-## 8. Stream là kết quả, nhưng có thể còn giữ tài nguyên
+## 8. Stream Is a Result, Yet May Still Hold Resources
 
-Một `Stream<T>` trả từ thao tác fluent `stream()` là kết quả được API thiết kế để xử lý tuần tự. Nó khác đối tượng fluent query. Tuy vậy, stream có thể gắn với cursor, connection hoặc session và cần được đóng.
+A `Stream<T>` returned from the fluent `stream()` operation is a result designed by the API for sequential processing. It differs from the fluent query object. Even so, a stream may be bound to a cursor, connection, or session and must be closed.
 
-Không suy luận rằng toàn bộ dữ liệu đã được đọc chỉ vì `q.stream()` được gọi trong callback. Tùy implementation, việc mở truy vấn và đọc từng phần tử có thể diễn ra ở các thời điểm khác nhau. Phần tiêu thụ stream cần diễn ra trong phạm vi tài nguyên thích hợp.
+Do not assume all data has already been read just because `q.stream()` was called inside the callback. Depending on the implementation, opening the query and reading each element may occur at different times. Consuming the stream must take place within an appropriate resource scope.
 
-### Ví dụ đọc stream trong service giao dịch
+### Example Reading a Stream in a Transactional Service
 
-Ví dụ sau dành cho bối cảnh store đồng bộ có hỗ trợ streaming và transaction tương ứng, chẳng hạn cấu hình JPA phù hợp:
+The following example targets a synchronous store context supporting streaming and corresponding transactions, such as an appropriately configured JPA setup:
 
 ```java
 import java.util.function.Consumer;
@@ -309,27 +309,27 @@ public class CustomerExportService {
 }
 ```
 
-Phương thức service cần được gọi theo cơ chế để transaction thực sự có hiệu lực, ví dụ qua Spring proxy trong cấu hình transaction thông thường. Không coi annotation là bằng chứng đủ nếu cách gọi thực tế bỏ qua cơ chế đó.
+The service method must be invoked through the mechanism that makes the transaction actually active, such as via a Spring proxy in standard transaction configuration. Do not treat the annotation as sufficient proof if the actual call site bypasses that mechanism.
 
-Trong ví dụ:
+In this example:
 
-1. Query được cấu hình và thao tác `stream()` được chọn bên trong callback.
-2. Repository trả stream kết quả, không trả fluent query.
-3. Stream được tiêu thụ khi phương thức service giao dịch còn đang chạy.
-4. `try-with-resources` đóng stream cả khi xử lý thành công lẫn khi có exception.
-5. Dữ liệu chuyển cho `sink` là `CustomerRow` chỉ chứa các giá trị scalar cần dùng.
+1. The query is configured and the `stream()` operation is selected inside the callback.
+2. The repository returns the result stream, not the fluent query.
+3. The stream is consumed while the transactional service method is still running.
+4. `try-with-resources` closes the stream both on normal completion and on exceptions.
+5. Data passed to `sink` is `CustomerRow`, containing only the needed scalar values.
 
-Không chuyển stream sang một thread khác hoặc lưu vào field để dùng sau. Cũng không gọi `parallel()` với kỳ vọng tài nguyên truy cập dữ liệu tự trở nên an toàn cho nhiều thread.
+Do not pass the stream to another thread or store it in a field for later use. Also do not call `parallel()` expecting data-access resources to become thread-safe automatically.
 
-### Trả stream khỏi service có thể làm mất phạm vi cần thiết
+### Returning a Stream from a Service Can Lose the Required Scope
 
-Một phương thức có transaction nhưng trả stream ngay lập tức có thể kết thúc transaction trước khi bên gọi bắt đầu duyệt stream. Khi đó việc đã gọi `stream()` trong callback không bảo đảm cursor hoặc session còn hợp lệ.
+A transactional method that immediately returns a stream may terminate its transaction before the caller begins iterating the stream. In that case, having called `stream()` inside the callback does not guarantee the cursor or session remains valid.
 
-Nếu kiến trúc cần công bố stream ra ngoài một ranh giới, phải quy định rõ ai giữ tài nguyên, ai đóng nó và transaction bao trùm quá trình tiêu thụ như thế nào. Với API chỉ cần dữ liệu kích thước vừa phải, trả kết quả đã materialize hoặc một page thường có vòng đời dễ quản lý hơn.
+If your architecture must expose a stream across a boundary, specify clearly who holds the resource, who closes it, and how the transaction encloses consumption. For APIs only needing moderately sized data, returning a materialized result or a page usually has an easier lifecycle to manage.
 
-## 9. Tái sử dụng hàm truy vấn, không giữ đối tượng query
+## 9. Reuse Query Functions, Do Not Retain Query Objects
 
-Phần có thể tái sử dụng là logic cấu hình và ánh xạ. Mỗi lần gọi repository sẽ cung cấp một đối tượng query cho callback của lần đó.
+What can be reused is configuration and mapping logic. Each repository call supplies a query object for that call's callback.
 
 ```java
 import java.util.List;
@@ -355,7 +355,7 @@ final class CustomerQueries {
 }
 ```
 
-Áp dụng trong một lời gọi:
+Applying it in a call:
 
 ```java
 List<CustomerRow> rows = repository.findBy(
@@ -363,99 +363,99 @@ List<CustomerRow> rows = repository.findBy(
         CustomerQueries::orderedRows);
 ```
 
-Method reference tái sử dụng công thức xử lý. Nó không chứa một query cũ; tham số `query` được cung cấp cho từng lần thực thi.
+The method reference reuses the processing recipe. It does not hold an old query; the `query` parameter is provided for each execution.
 
-Cũng có thể dùng một `Function` không giữ trạng thái thay đổi dùng chung. Tránh để callback giữ probe của một yêu cầu trước, trạng thái tenant có thể thay đổi hoặc dữ liệu có thể bị nhiều thread sửa cùng lúc.
+You can also use a `Function` with no shared mutable state. Avoid letting a callback capture a probe from a previous request, mutable tenant state, or data that multiple threads could modify concurrently.
 
-### Kiểm soát đầu vào của mỗi lần gọi
+### Controlling Inputs per Invocation
 
-Matcher có thể dùng làm cấu hình nền vì các thao tác cấu hình của `ExampleMatcher` trả về matcher mới. Tuy nhiên, đối tượng probe vẫn có thể thay đổi.
+A matcher can serve as a baseline configuration because `ExampleMatcher` configuration methods return new matchers. However, the probe object itself may still be mutable.
 
-Không coi `Example.of(probe, matcher)` là thao tác sao chép sâu toàn bộ probe và đồ thị liên quan. Nếu một thread sửa probe trong khi một lần truy vấn khác đang sử dụng nó, điều kiện tìm kiếm có thể không còn như mong đợi.
+Do not treat `Example.of(probe, matcher)` as a deep copy of the entire probe and its referenced graph. If one thread mutates the probe while another query uses it, search criteria may no longer match expectations.
 
-Cách dễ kiểm soát là tạo probe và Example mới cho mỗi yêu cầu, đồng thời tái sử dụng các cấu hình hoặc hàm không giữ trạng thái thay đổi. Một Example chỉ nên được chia sẻ khi ứng dụng thực sự bảo đảm dữ liệu nó tham chiếu không bị sửa theo cách gây xung đột.
+An easy-to-control approach is creating a fresh probe and `Example` per request while reusing immutable configurations or stateless functions. An `Example` should only be shared when the application genuinely guarantees its referenced data is never mutated in conflicting ways.
 
-## 10. Những đối tượng nào có thể dùng lại?
+## 10. Which Objects Can Be Reused?
 
-| Đối tượng | Cách dùng phù hợp |
+| Object | Appropriate Usage |
 | --- | --- |
-| Cấu hình `ExampleMatcher` | Có thể dùng làm cấu hình nền, giữ giá trị mới khi cấu hình thêm |
-| Giá trị `Sort` | Có thể dùng làm mô tả thứ tự khi được quản lý như cấu hình không thay đổi |
-| Kiểu projection, DTO và hàm ánh xạ | Có thể tái sử dụng theo khả năng store và ứng dụng |
-| Callback không giữ trạng thái thay đổi | Có thể gọi lại với query mới do từng lời gọi repository cung cấp |
-| Probe có setter hoặc đồ thị mutable | Nên tạo riêng cho mỗi yêu cầu; kiểm soát mọi thay đổi nếu chia sẻ |
-| `Example` tham chiếu probe | Không mặc nhiên là bản chụp sâu, bất biến của dữ liệu mẫu |
-| Fluent query được cung cấp trong callback | Chỉ dùng trong lần gọi callback tương ứng |
-| `Stream` từ thao tác truy vấn | Tiêu thụ trong phạm vi tài nguyên hợp lệ, dùng một lần và đóng đúng cách |
-| Danh sách DTO đã materialize | Có thể truyền cho bước sau theo hợp đồng dữ liệu và cache của ứng dụng |
-| Entity hoặc projection còn phụ thuộc tải lazy | Cần xem trạng thái persistence context và dữ liệu đã được nạp |
+| `ExampleMatcher` configuration | Can be used as a baseline configuration, retaining new values when configured further |
+| `Sort` value | Can be used as an ordering descriptor when managed as immutable configuration |
+| Projection types, DTOs, and mapping functions | Reusable according to store and application capabilities |
+| Stateless callback | Can be invoked repeatedly with a fresh query supplied by each repository call |
+| Probe with setters or mutable graph | Create per request; control all mutations if shared |
+| `Example` referencing a probe | Not by default a deep, immutable snapshot of sample data |
+| Fluent query provided in callback | Use only during that callback invocation |
+| `Stream` from a query operation | Consume within a valid resource scope, use once, and close properly |
+| Materialized list of DTOs | Can be passed to downstream steps per application data and caching contracts |
+| Entity or projection still depending on lazy loading | Check persistence context state and already-loaded data |
 
-Bảng này phân biệt khả năng dùng lại cấu hình với khả năng dùng lại kết quả. Cache một danh sách DTO đã có dữ liệu là quyết định của ứng dụng về độ mới và quyền truy cập. Cache một fluent query giữ ngữ cảnh thực thi cũ lại vi phạm phạm vi sử dụng của query.
+This table separates configuration reusability from result reusability. Caching a materialized list of DTOs is an application decision regarding freshness and access rights. Caching a fluent query holding an old execution context violates the query's usage scope.
 
-Việc gọi lại một callback stateless cũng không có nghĩa dữ liệu lần sau giống lần trước. Mỗi lần truy vấn vẫn chịu ảnh hưởng của dữ liệu hiện tại, transaction, mức isolation và cơ chế cache mà store thực sự sử dụng.
+Re-invoking a stateless callback also does not mean subsequent runs yield identical data. Every query remains subject to current data, transactions, isolation levels, and whatever caching the store actually uses.
 
-## 11. Nhánh reactive có thời điểm thực thi khác
+## 11. The Reactive Branch Has Different Execution Timing
 
-Các ví dụ chính trong bài dùng `QueryByExampleExecutor` đồng bộ. Với API reactive tương ứng, thao tác kết thúc có thể tạo một publisher thay vì chặn để lấy ngay danh sách.
+The main examples in this lesson use synchronous `QueryByExampleExecutor`. With the corresponding reactive API, a terminal operation creates a publisher instead of blocking to retrieve a list immediately.
 
-Cần phân biệt:
+Keep this distinction clear:
 
 ```text
-Trong callback:
-    cấu hình fluent query
-    gọi thao tác lấy kết quả để tạo publisher theo API reactive
-    trả publisher kết quả
+Inside callback:
+    configure fluent query
+    call fetch operation to create a publisher per the reactive API
+    return the resulting publisher
 
-Khi có subscription:
-    thực hiện quá trình đọc dữ liệu theo publisher và store
+Upon subscription:
+    perform data reading via the publisher and store
 ```
 
-Vì vậy, phát biểu “mọi dữ liệu bắt buộc phải được đọc xong trước khi callback trả về” không áp dụng chung cho cả reactive và streaming.
+Therefore, the statement “all data must finish being read before the callback returns” does not apply universally to reactive and streaming models.
 
-Tuy nhiên, việc một publisher được thiết kế để thực thi muộn không cho phép cất đối tượng fluent query để tự gọi ở bất cứ đâu. Callback nên trả publisher kết quả do thao tác của API tạo ra. Không dùng một hàm trì hoãn tự tạo để giữ `q` rồi truy cập lại nó sau khi phạm vi callback đã kết thúc.
+However, the fact that a publisher is designed for lazy execution does not permit stashing the fluent query object to invoke anywhere. The callback must return the result publisher produced by the API's operation. Do not use a custom deferred wrapper to hold `q` and access it after the callback scope has ended.
 
-Reactive transaction sử dụng ngữ cảnh phù hợp với chuỗi reactive; không coi nó giống việc giữ một transaction đồng bộ trên ThreadLocal. Subscription, hủy subscription và việc giải phóng tài nguyên phải được quản lý theo API và store reactive đang dùng.
+Reactive transactions use a context suited to reactive chains; do not equate them with holding a synchronous transaction in a `ThreadLocal`. Subscription, cancellation, and resource release must be managed according to the reactive API and store in use.
 
-Một publisher cũng không mặc nhiên là bộ nhớ đệm. Subscription lại có thể dẫn đến thực thi lại, tùy loại publisher và cách ứng dụng cấu hình. Đây là vấn đề khác với việc giữ lại fluent query.
+A publisher is also not automatically a cache. Re-subscribing can trigger re-execution depending on the publisher kind and application setup. This is a different issue from retaining the fluent query.
 
-## 12. Exception có thể xuất hiện ở những ranh giới khác nhau
+## 12. Exceptions Can Surface at Different Boundaries
 
-Một lỗi cấu hình có thể được phát hiện khi dựng query, khi gọi thao tác kết thúc hoặc khi store thực sự truy cập dữ liệu. Với kết quả lazy, lỗi đọc dữ liệu còn có thể xuất hiện trong quá trình tiêu thụ.
+A configuration error may be detected while building the query, when calling the terminal operation, or when the store actually accesses data. With lazy results, data-reading errors can also surface during consumption.
 
-| Loại thao tác | Vị trí lỗi cần dự tính |
+| Operation Kind | Where Errors Should Be Anticipated |
 | --- | --- |
-| `all()`, `first()`, `one()` của nhánh đồng bộ | Trong lời gọi thao tác và quá trình repository trả kết quả |
-| `page(...)` | Trong quá trình lấy dữ liệu hoặc metadata theo triển khai |
-| `stream()` | Khi mở stream hoặc khi duyệt các phần tử |
-| Publisher reactive | Trong quá trình dựng nếu lỗi đầu vào được kiểm tra sớm, hoặc được phát ra khi thực thi |
+| Synchronous `all()`, `first()`, `one()` | During the operation call and as the repository returns results |
+| `page(...)` | While fetching data or metadata depending on implementation |
+| `stream()` | When opening the stream or while iterating elements |
+| Reactive publisher | During assembly if input errors are checked eagerly, or emitted as signals on execution |
 
-Do đó, một `try-catch` chỉ bao quanh việc lấy stream nhưng nằm ngoài phần duyệt stream có thể không bao phủ lỗi phát sinh khi tiêu thụ. `try-with-resources` cần bao trùm cả quá trình duyệt để tài nguyên được đóng ngay cả khi gặp lỗi.
+Consequently, a `try-catch` wrapping only obtaining the stream—but sitting outside stream iteration—may miss errors thrown during consumption. `try-with-resources` must wrap the consumption loop so resources close even when errors occur.
 
-Không diễn giải lỗi do query thoát phạm vi thành “không có dữ liệu” rồi trả danh sách rỗng. Không có kết quả và không thể thực thi truy vấn là hai trạng thái khác nhau mà service cần xử lý đúng theo hợp đồng ứng dụng.
+Do not interpret an out-of-scope query error as “no data” and return an empty list. Having zero results and failing to execute a query are two distinct states that the service must handle per the application contract.
 
-## 13. Các lỗi thường gặp và cách điều chỉnh
+## 13. Common Mistakes and Corrections
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách điều chỉnh |
+| Symptom | Possible Cause | Correction |
 | --- | --- | --- |
-| Trả trực tiếp q từ findBy rồi bị từ chối | Callback trả query thay vì kết quả | Chọn thao tác kết thúc trong callback |
-| Dùng Supplier trả từ callback rồi lỗi khi gọi get | Supplier giữ query đã ra ngoài phạm vi | Mỗi lần chạy công việc mới phải gọi repository mới |
-| Đưa q vào CompletableFuture | Query và ngữ cảnh bị chuyển sang thread khác | Truyền đầu vào, tạo truy vấn mới trong tác vụ phù hợp |
-| Gọi sortBy nhưng thứ tự không đổi | Bỏ đối tượng cấu hình được trả về | Tiếp tục chuỗi hoặc giữ biến query mới |
-| Stream chỉ lỗi khi bắt đầu duyệt | Tài nguyên đã đóng hoặc lỗi được phát hiện khi đọc | Tiêu thụ và đóng stream trong phạm vi hợp lệ |
-| all trả về được nhưng đọc quan hệ ở ngoài service bị lỗi | Phần tử là entity còn dữ liệu lazy | Nạp đúng dữ liệu và ánh xạ đầu ra ở phạm vi thích hợp |
-| count và danh sách không khớp về thời điểm | Là các thao tác riêng, không có snapshot tự động | Thiết kế yêu cầu nhất quán theo transaction và store |
-| Truy vấn của các yêu cầu ảnh hưởng nhau | Giữ probe hoặc callback có trạng thái mutable dùng chung | Tách dữ liệu từng yêu cầu và tái sử dụng hàm stateless |
-| Gọi lại query vì nghĩ nó đã cache dữ liệu | Nhầm cấu hình với kết quả materialize | Lưu kết quả đã đọc nếu muốn dùng lại cùng dữ liệu |
+| Returning `q` directly from `findBy` is rejected | Callback returned the query instead of a result | Choose a terminal operation inside the callback |
+| Using a `Supplier` returned from callback fails on `get` | `Supplier` captured a query that left scope | Each new execution must make a fresh repository call |
+| Passing `q` into `CompletableFuture` | Query and context moved to another thread | Pass inputs and issue a new query in the appropriate task |
+| Calling `sortBy` leaves order unchanged | Discarded the returned configuration object | Chain calls or retain the updated query variable |
+| `Stream` only fails when iteration starts | Resources already closed or error detected while reading | Consume and close the stream within a valid scope |
+| `all` succeeds, yet reading relationships outside service fails | Elements are entities with lazy data | Load required data and map outputs within the proper scope |
+| `count` and list mismatch in point-in-time state | Separate operations with no automatic snapshot | Design consistency via transactions and the store |
+| Queries across requests interfere with each other | Shared mutable probe or stateful callback | Isolate per-request data and reuse stateless functions |
+| Re-invoking query assuming it cached data | Confused query configuration with materialized results | Cache read results if you want to reuse the same data |
 
-## 14. Cách kiểm tra một thiết kế sử dụng callback
+## 14. How to Audit a Callback-Based Design
 
-Khi viết hoặc đọc code fluent query, hãy lần theo vòng đời của từng đối tượng:
+When writing or reading fluent query code, trace the lifecycle of each object:
 
-1. Probe và Example được tạo ở đâu? Có ai còn sửa chúng trong lúc truy vấn dùng chúng không?
-2. Đối tượng fluent query có chỉ xuất hiện trong callback và các hàm được gọi đồng bộ bên trong callback không?
-3. Callback trả danh sách, DTO, page, stream hoặc publisher kết quả, hay trả một wrapper còn giữ query?
-4. Nếu kết quả còn giữ tài nguyên, quá trình tiêu thụ và đóng tài nguyên được bao trùm bởi phạm vi nào?
-5. Phần được tái sử dụng là một công thức không giữ trạng thái hay một đối tượng gắn với lần thực thi trước?
-6. Nếu có nhiều thao tác, yêu cầu về độ mới và tính nhất quán đã được quyết định ở tầng phù hợp chưa?
+1. Where are the probe and `Example` created? Could anything mutate them while the query uses them?
+2. Does the fluent query object appear only inside the callback and synchronous helpers called within it?
+3. Does the callback return a result list, DTO, page, stream, or publisher—or a wrapper still holding the query?
+4. If the result still holds resources, what scope encloses both consumption and resource closing?
+5. Is the reused part a stateless recipe or an object tied to a prior execution?
+6. If multiple operations exist, have freshness and consistency requirements been decided at the right layer?
 
-Giữ đối tượng query trong phạm vi callback giúp lời gọi repository có điểm thực thi rõ ràng. Tái sử dụng cấu hình, hàm truy vấn và kiểu kết quả giúp giảm lặp mà vẫn tạo ngữ cảnh mới cho từng lần gọi. Với kết quả streaming hoặc reactive, cần tiếp tục quản lý vòng đời tài nguyên theo chính loại kết quả đó, thay vì coi việc callback trả về là dấu hiệu mọi truy cập dữ liệu đã hoàn tất.
+Keeping the query object within callback scope gives repository calls a clear execution boundary. Reusing configurations, query functions, and result types reduces duplication while still establishing a fresh context per invocation. For streaming or reactive results, continue managing resource lifecycles according to that result type rather than treating the callback's return as a sign that all data access has finished.

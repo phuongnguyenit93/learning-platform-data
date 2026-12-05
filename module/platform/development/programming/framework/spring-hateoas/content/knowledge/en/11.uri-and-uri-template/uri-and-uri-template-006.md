@@ -1,78 +1,78 @@
-# Tham số tùy chọn
+# Optional Parameters
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể mô tả tham số truy vấn tùy chọn trong URI template, phân biệt tham số vắng mặt với tham số có giá trị rỗng hoặc giá trị mặc định, công bố link tìm kiếm có biến tùy chọn bằng Spring HATEOAS, mở rộng template thành URI cụ thể và kiểm thử hành vi của các biến đó.
+After this lesson, you will be able to describe optional query parameters in a URI template, distinguish an absent parameter from an empty or default value, publish a search link with optional variables using Spring HATEOAS, expand a template into a concrete URI, and test the behavior of those variables.
 
-## 1. Vì sao cần tham số tùy chọn?
+## 1. Why Are Optional Parameters Needed?
 
-Một endpoint tìm kiếm thường cho phép client kết hợp nhiều tiêu chí. Ví dụ, API đơn hàng có thể lọc theo trạng thái, khách hàng và khoảng ngày, đồng thời hỗ trợ phân trang:
+A search endpoint often lets the client combine multiple criteria. For example, an orders API can filter by status, customer, and date range while also supporting pagination:
 
 ```text
 /orders?status=PENDING&customer=acme&page=0&size=20
 ```
 
-Không phải request nào cũng cần mọi tiêu chí. Người dùng có thể chỉ lọc theo trạng thái, hoặc không đặt bộ lọc nào và chỉ xem danh sách mặc định. Nếu API bắt buộc mọi tham số, client phải gửi những giá trị giả chỉ để thỏa mãn cú pháp.
+Not every request needs every criterion. A user might filter only by status, or apply no filter at all and just view the default list. If the API required all parameters, clients would have to send dummy values just to satisfy syntax.
 
-URI template cho phép mô tả các biến truy vấn mà client có thể cung cấp khi cần. Các biến không được cung cấp sẽ bị bỏ khỏi URI mở rộng. Nhờ vậy, một link tìm kiếm có thể mô tả nhiều cách gọi endpoint mà không cần công bố một URL riêng cho từng tổ hợp bộ lọc.
+URI templates allow describing query variables that clients can supply as needed. Variables that are not provided are omitted from the expanded URI. Thus, a single search link can describe many ways to call the endpoint without publishing a separate URL for each filter combination.
 
-## 2. Cú pháp biến truy vấn tùy chọn
+## 2. Optional Query Variable Syntax
 
-Với URI template, toán tử `{?...}` mở đầu phần query và liệt kê các biến có thể xuất hiện:
+In a URI template, the `{?...}` operator introduces the query part and lists variables that may appear:
 
 ```text
 /orders{?status,customer,from,to,page,size}
 ```
 
-Trong đó:
+Where:
 
-- `status` là bộ lọc trạng thái.
-- `customer` là mã hoặc tên khách hàng.
-- `from` và `to` là giới hạn ngày.
-- `page` và `size` điều khiển phân trang.
+- `status` is the status filter.
+- `customer` is the customer ID or name.
+- `from` and `to` are date bounds.
+- `page` and `size` control pagination.
 
-Khi mở rộng template, chỉ những biến có giá trị được cung cấp mới xuất hiện trong query string.
+When expanding the template, only variables with supplied values appear in the query string.
 
-| Biến được cung cấp | URI sau khi mở rộng |
+| Supplied Variables | Expanded URI |
 |---|---|
 | `status=PENDING`, `page=0`, `size=20` | `/orders?status=PENDING&page=0&size=20` |
 | `customer=acme`, `page=0`, `size=20` | `/orders?customer=acme&page=0&size=20` |
-| Chỉ `page=0`, `size=20` | `/orders?page=0&size=20` |
-| Không cung cấp biến nào | `/orders` |
+| Only `page=0`, `size=20` | `/orders?page=0&size=20` |
+| No variables supplied | `/orders` |
 
-Thứ tự các biến trong template xác định thứ tự chúng được mở rộng trong query string. Client không cần gửi một tham số không dùng đến; server nhận được request chỉ với các tiêu chí thực sự được cung cấp.
+The order of variables in the template determines the order in which they are expanded in the query string. Clients do not need to send unused parameters; the server receives requests containing only the criteria actually provided.
 
-## 3. Phân biệt vắng mặt, rỗng và mặc định
+## 3. Distinguishing Absent, Empty, and Default
 
-Ba tình huống này có ý nghĩa khác nhau trong hợp đồng API:
+These three situations have different meanings in an API contract:
 
-| Tình huống | Ví dụ request | Ý nghĩa thường gặp |
+| Situation | Request Example | Common Meaning |
 |---|---|---|
-| Tham số vắng mặt | `/orders` | Client không đặt tiêu chí đó |
-| Tham số có giá trị rỗng | `/orders?status=` | Tham số có mặt nhưng giá trị là chuỗi rỗng |
-| Tham số có giá trị mặc định | `/orders?page=0&size=20` | Client hoặc server sử dụng giá trị mặc định đã thống nhất |
+| Absent parameter | `/orders` | Client did not specify that criterion |
+| Empty parameter value | `/orders?status=` | Parameter is present with an empty string value |
+| Default parameter value | `/orders?page=0&size=20` | Client or server uses an agreed-upon default value |
 
-Theo quy tắc URI template, biến không được cung cấp sẽ bị bỏ qua khi mở rộng. Nếu biến được cung cấp với chuỗi rỗng, nó vẫn có thể tạo ra một tham số có giá trị rỗng, chẳng hạn `status=`. Vì vậy, không nên đưa mọi biến vào map với giá trị rỗng nếu mục tiêu là bỏ qua bộ lọc.
+Under URI template rules, a variable that is not provided is skipped during expansion. If a variable is provided as an empty string, it can still produce an empty-valued parameter, such as `status=`. Therefore, do not populate the map with empty strings for every variable if the intent is to omit filters.
 
-Giá trị mặc định là quy tắc nghiệp vụ hoặc quy tắc API. URI template không tự quyết định rằng `page` mặc định là 0 hay `size` mặc định là 20. Server và client cần thống nhất mặc định đó. Có thể để server áp dụng mặc định khi tham số vắng mặt, hoặc client chủ động đưa giá trị mặc định vào URI.
+Default values are business rules or API rules. A URI template does not decide on its own that `page` defaults to 0 or `size` defaults to 20. Server and client must agree on those defaults. You can let the server apply defaults when parameters are absent, or have the client explicitly put default values into the URI.
 
-Một quy tắc dễ kiểm soát là:
+An easy-to-control rule is:
 
-- Không đưa biến vào map nếu client không chọn tiêu chí.
-- Đưa chuỗi rỗng vào map chỉ khi API định nghĩa chuỗi rỗng là một giá trị có ý nghĩa.
-- Đưa giá trị mặc định vào map khi muốn URI thể hiện tường minh lựa chọn của client.
-- Kiểm tra dữ liệu đầu vào ở server ngay cả khi URI được tạo từ template do server công bố.
+- Omit the variable from the map if the client did not select that criterion.
+- Put an empty string in the map only when the API defines an empty string as a meaningful value.
+- Put default values in the map when you want the URI to make the client's choice explicit.
+- Validate input on the server even when the URI was built from a server-published template.
 
-## 4. Công bố link tìm kiếm bằng Spring HATEOAS
+## 4. Publishing a Search Link with Spring HATEOAS
 
-Spring HATEOAS có thể công bố URI template dưới dạng một link. Ví dụ:
+Spring HATEOAS can publish a URI template as a link. Example:
 
 ```java
 Link search = Link.of("/orders{?status,customer,from,to,page,size}")
         .withRel("search");
 ```
 
-Có thể thêm link này vào representation của collection:
+You can add this link to a collection representation:
 
 ```java
 @GetMapping
@@ -90,7 +90,7 @@ public CollectionModel<EntityModel<Order>> getOrders() {
 }
 ```
 
-Khi được tuần tự hóa theo HAL, link template được đánh dấu bằng `templated: true`:
+When serialized to HAL, the template link is marked with `templated: true`:
 
 ```json
 {
@@ -106,13 +106,13 @@ Khi được tuần tự hóa theo HAL, link template được đánh dấu bằ
 }
 ```
 
-Client có thể đọc relation `search`, nhận ra đây là template và cung cấp những biến mà người dùng đã chọn. Link template mô tả các tiêu chí có thể truyền; nó không có nghĩa tất cả tham số đều bắt buộc.
+Clients can read the `search` relation, recognize that it is a template, and supply the variables selected by the user. The template link describes the criteria that can be passed; it does not mean all parameters are required.
 
-Trong ứng dụng có context path hoặc base path thay đổi theo môi trường, hãy bảo đảm template được xây dựng từ URI gốc phù hợp với cách triển khai. Ví dụ dùng đường dẫn `/orders` ở trên giả định endpoint được công bố tại root của host.
+In applications where the context path or base path varies by environment, ensure the template is constructed from a base URI matching the deployment. The example using `/orders` above assumes the endpoint is exposed at the host root.
 
-## 5. Khai báo tham số tùy chọn ở controller
+## 5. Declaring Optional Parameters in the Controller
 
-Link template cần khớp với mapping thật của server. Spring MVC cho phép khai báo query parameter không bắt buộc bằng `@RequestParam(required = false)`.
+A template link must match the server's actual mapping. Spring MVC lets you declare optional query parameters with `@RequestParam(required = false)`.
 
 ```java
 @GetMapping
@@ -133,14 +133,14 @@ public PagedModel<EntityModel<Order>> searchOrders(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `status` và `customer` có thể vắng mặt. Khi không có giá trị, Spring MVC gán `null` cho tham số kiểu `String`.
-- `page` và `size` có giá trị mặc định khi client không gửi chúng.
-- Service nhận tiêu chí tìm kiếm và thông tin trang để tạo kết quả.
-- `PagedResourcesAssembler` chuyển `Page<Order>` thành `PagedModel` cùng metadata và link điều hướng.
+- `status` and `customer` may be absent. When no value is sent, Spring MVC assigns `null` to the `String` parameter.
+- `page` and `size` have default values when the client omits them.
+- The service receives the search criteria and page info to produce the result.
+- `PagedResourcesAssembler` converts `Page<Order>` into a `PagedModel` with metadata and navigation links.
 
-Các import liên quan:
+Related imports:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -152,13 +152,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 ```
 
-Nếu dùng `defaultValue` cho một tham số, Spring MVC áp dụng giá trị mặc định khi tham số bị thiếu hoặc có giá trị rỗng. Nếu cần phân biệt rõ chuỗi rỗng với tham số vắng mặt, không nên đặt `defaultValue` cho tham số đó; hãy xử lý quy tắc này trong tầng ứng dụng.
+If you use `defaultValue` on a parameter, Spring MVC applies the default value when the parameter is missing or has an empty value. If you need to clearly distinguish an empty string from an absent parameter, do not set `defaultValue` on that parameter; handle that rule in the application layer.
 
-Kiểu dữ liệu cũng quan trọng. Với `int page`, request `page=abc` không thể chuyển đổi thành số và thường dẫn đến lỗi binding. Cần kiểm tra giới hạn như page không âm và size không vượt quá ngưỡng cho phép để tránh truy vấn quá lớn.
+Data types also matter. With `int page`, a request like `page=abc` cannot be converted to a number and normally causes a binding error. Validate bounds such as non-negative `page` and a `size` not exceeding an allowed maximum to avoid overly large queries.
 
-## 6. Mở rộng template thành URI cụ thể
+## 6. Expanding a Template into a Concrete URI
 
-Ở phía client hoặc trong một thành phần cần tạo URI cụ thể, có thể mở rộng template bằng `UriTemplate` của Spring HATEOAS.
+On the client side or in a component that needs to build a concrete URI, you can expand a template using Spring HATEOAS's `UriTemplate`.
 
 ```java
 import java.net.URI;
@@ -177,13 +177,13 @@ URI target = UriTemplate
         .expand(variables);
 ```
 
-URI kết quả có dạng:
+The resulting URI looks like:
 
 ```text
 /orders?status=PENDING&page=0&size=20
 ```
 
-Biến `customer`, `from` và `to` không được thêm vào map, nên chúng bị bỏ khỏi URI. Nếu không có tiêu chí trạng thái, chỉ cần không thêm `status`:
+The `customer`, `from`, and `to` variables were not added to the map, so they are omitted from the URI. If there is no status criterion, simply omit `status`:
 
 ```java
 Map<String, Object> variables = new HashMap<>();
@@ -195,23 +195,23 @@ URI target = UriTemplate
         .expand(variables);
 ```
 
-Kết quả:
+Result:
 
 ```text
 /orders?page=0&size=20
 ```
 
-Đừng thêm các key có giá trị `null` để biểu thị biến không dùng đến. Hãy bỏ key khỏi map. Nếu chuỗi rỗng là một giá trị hợp lệ theo hợp đồng, hãy thêm key với chuỗi rỗng một cách tường minh và kiểm thử URI kết quả.
+Do not add keys with `null` values to indicate unused variables. Omit the key from the map instead. If an empty string is a valid value under the contract, explicitly add the key with an empty string and test the resulting URI.
 
-## 7. Encoding giá trị tùy chọn
+## 7. Encoding Optional Values
 
-Giá trị truy vấn có thể chứa dấu cách, dấu tiếng Việt, dấu `&`, `?` hoặc ký tự đặc biệt. Khi mở rộng URI template, dữ liệu cần được encoding theo quy tắc URI để không bị hiểu nhầm thành dấu phân cách cấu trúc.
+Query values may contain spaces, non-ASCII characters, `&`, `?`, or special characters. When expanding a URI template, data must be encoded according to URI rules so it is not misinterpreted as structural delimiters.
 
-Ví dụ, nếu `customer` là `An & Bình`, giá trị dấu `&` phải được mã hóa để không tạo thêm một query parameter ngoài ý muốn. Dùng API mở rộng URI template thay vì tự nối chuỗi:
+For example, if `customer` is `Café & Bakery`, the `&` character must be encoded so it does not create an unintended extra query parameter. Use the URI template expansion API instead of manual string concatenation:
 
 ```java
 Map<String, Object> variables = new HashMap<>();
-variables.put("customer", "An & Bình");
+variables.put("customer", "Café & Bakery");
 variables.put("page", 0);
 variables.put("size", 20);
 
@@ -220,32 +220,32 @@ URI target = UriTemplate
         .expand(variables);
 ```
 
-Client nên sử dụng URI đã mở rộng theo đúng thư viện URI của mình. Tránh mã hóa thủ công toàn bộ template trước khi mở rộng, vì có thể làm thay đổi dấu ngoặc nhọn hoặc gây double encoding. Đồng thời, server vẫn cần xác thực và chuẩn hóa dữ liệu sau khi nhận request.
+Clients should use the expanded URI through their proper URI library. Avoid manually encoding the entire template before expansion, as that can alter curly braces or cause double encoding. At the same time, the server must still validate and normalize data upon receiving the request.
 
-## 8. Tổ chức nhiều nhóm tham số tùy chọn
+## 8. Organizing Multiple Groups of Optional Parameters
 
-Một template có thể công bố nhiều nhóm biến, nhưng nên giữ nó dễ hiểu. Ví dụ:
+A template can publish multiple groups of variables, but it should stay easy to read. For example:
 
 ```text
 /orders{?status,customer,from,to,page,size,sort}
 ```
 
-Có thể phân nhóm theo mục đích:
+You can group them by purpose:
 
-| Nhóm | Biến | Vai trò |
+| Group | Variables | Role |
 |---|---|---|
-| Bộ lọc nghiệp vụ | `status`, `customer` | Chọn đơn hàng theo thuộc tính |
-| Khoảng thời gian | `from`, `to` | Giới hạn thời điểm tạo |
-| Phân trang | `page`, `size` | Chọn lát cắt kết quả |
-| Sắp xếp | `sort` | Chọn thứ tự kết quả |
+| Business filters | `status`, `customer` | Select orders by attributes |
+| Time range | `from`, `to` | Bound creation timestamps |
+| Pagination | `page`, `size` | Select a slice of results |
+| Sorting | `sort` | Choose result ordering |
 
-Không nên đưa biến vào template nếu endpoint không hỗ trợ nó. Mỗi biến công bố cần có quy tắc về kiểu dữ liệu, định dạng, giá trị hợp lệ và cách xử lý khi vắng mặt. Với ngày tháng, hãy ghi rõ định dạng, ví dụ ISO-8601 `yyyy-MM-dd`; với sắp xếp, hãy quy định tên trường và chiều sắp xếp được chấp nhận.
+Do not include a variable in the template if the endpoint does not support it. Each published variable needs rules covering its data type, format, valid values, and behavior when absent. For dates, state the format explicitly, such as ISO-8601 `yyyy-MM-dd`; for sorting, specify the accepted field names and sort directions.
 
-Khi API phát triển, có thể bổ sung biến tùy chọn mới mà vẫn giữ các client cũ hoạt động nếu server tiếp tục chấp nhận request không có biến mới. Tuy nhiên, đổi tên hoặc đổi ý nghĩa của biến đã công bố có thể phá vỡ client. Hãy xem tên và semantics của biến template là một phần hợp đồng API.
+As the API evolves, you can add new optional variables while keeping older clients working if the server continues accepting requests without the new variables. However, renaming or changing the meaning of an already published variable can break clients. Treat template variable names and semantics as part of the API contract.
 
-## 9. Kiểm thử template và tham số tùy chọn
+## 9. Testing Templates and Optional Parameters
 
-Kiểm thử response cần xác nhận link tìm kiếm có đúng template và được đánh dấu là templated:
+Response tests should verify that the search link has the exact template and is marked as templated:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -256,7 +256,7 @@ mockMvc.perform(get("/orders")
             .value(containsString("{?status,customer,from,to,page,size}")));
 ```
 
-Cần kiểm tra endpoint với nhiều tổ hợp tham số:
+Test the endpoint with multiple parameter combinations:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -266,34 +266,33 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isOk());
 ```
 
-Và trường hợp không có bộ lọc:
+And the case with no filters:
 
 ```java
 mockMvc.perform(get("/orders"))
     .andExpect(status().isOk());
 ```
 
-Nên bổ sung các trường hợp:
+Additional cases to include:
 
-1. Tham số tùy chọn bị bỏ qua không làm request thất bại.
-2. Tham số có giá trị rỗng được xử lý đúng quy tắc đã công bố.
-3. Tham số phân trang vắng mặt nhận đúng giá trị mặc định.
-4. Giá trị không hợp lệ bị từ chối hoặc chuẩn hóa theo chính sách API.
-5. Giá trị có ký tự đặc biệt được encoding và giải mã đúng.
-6. Link template và mapping controller sử dụng cùng tên biến và semantics.
+1. Omitting optional parameters does not cause the request to fail.
+2. Parameters with empty values are handled according to published rules.
+3. Absent pagination parameters receive the expected default values.
+4. Invalid values are rejected or normalized per API policy.
+5. Values with special characters are properly encoded and decoded.
+6. The template link and controller mapping use the same variable names and semantics.
 
-Có thể kiểm thử riêng việc mở rộng `UriTemplate` để xác nhận biến vắng mặt không xuất hiện trong query string. Những kiểm thử này giúp tránh lỗi phổ biến như URL có dấu `&` thừa, query parameter rỗng ngoài ý muốn hoặc template công bố một biến mà controller không nhận.
+You can test `UriTemplate` expansion separately to confirm that absent variables do not appear in the query string. These tests help prevent common bugs such as trailing `&` characters, unintended empty query parameters, or templates advertising a variable the controller does not accept.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design Principles
 
-- **Chỉ công bố biến endpoint thực sự hỗ trợ:** template và controller phải có cùng vocabulary.
-- **Bỏ biến không dùng:** không thêm key vào map khi client không chọn bộ lọc.
-- **Phân biệt vắng mặt và rỗng:** quy định rõ hai trường hợp có ý nghĩa gì.
-- **Công bố giá trị mặc định:** cho biết server áp dụng mặc định nào khi client không gửi tham số.
-- **Encoding đúng vị trí:** dùng URI template expansion hoặc builder, tránh ghép query string bằng tay.
-- **Giữ semantics ổn định:** tên biến, kiểu dữ liệu và quy tắc mặc định thuộc hợp đồng với client.
+- **Only publish variables the endpoint actually supports:** the template and controller must share the same vocabulary.
+- **Omit unused variables:** do not add keys to the map when the client does not choose a filter.
+- **Distinguish absent from empty:** clearly define what each case means.
+- **Publish default values:** state which defaults the server applies when the client omits parameters.
+- **Encode in the right place:** use URI template expansion or a builder; avoid building query strings by hand.
+- **Keep semantics stable:** variable names, data types, and default rules belong to the client contract.
 
-## Kết luận
+## Conclusion
 
-URI template với toán tử `{?...}` giúp công bố các tham số truy vấn tùy chọn trong một link tìm kiếm. Spring HATEOAS có thể phát hành link template với relation `search`, còn `UriTemplate.expand(...)` tạo URI cụ thể từ các biến mà client cung cấp. Bỏ key khi không dùng, phân biệt chuỗi rỗng với tham số vắng mặt, thống nhất giá trị mặc định với controller và kiểm thử encoding sẽ giúp API tìm kiếm linh hoạt mà vẫn giữ hợp đồng hypermedia rõ ràng.
-
+URI templates with the `{?...}` operator let you advertise optional query parameters in a single search link. Spring HATEOAS can emit a template link with the `search` relation, while `UriTemplate.expand(...)` constructs a concrete URI from client-supplied variables. Omitting unused keys, distinguishing empty strings from absent parameters, aligning defaults with the controller, and testing encoding keep a search API flexible while preserving a clear hypermedia contract.

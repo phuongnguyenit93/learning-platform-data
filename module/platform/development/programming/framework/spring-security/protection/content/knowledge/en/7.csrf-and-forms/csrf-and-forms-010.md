@@ -1,122 +1,122 @@
-# HiddenHttpMethodFilter và phương thức thực sự được kiểm tra
+# HiddenHttpMethodFilter and Which HTTP Method Is Actually Checked
 
-Trong chương **CSRF và biểu mẫu** thuộc module `SPRING_SECURITY_HTTP_PROTECTION`, trình duyệt có thể gửi một biểu mẫu qua mạng bằng HTTP **POST**, nhưng Spring MVC lại chọn controller có `@DeleteMapping`, `@PutMapping` hoặc `@PatchMapping`. Điều này xảy ra khi **`HiddenHttpMethodFilter`** đọc hidden field `_method` và bọc request để các thành phần chạy sau nhìn thấy một **phương thức hiệu lực** (*effective HTTP method*) khác phương thức thực tế trên kết nối.
+In the **CSRF and Forms** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, a browser may send a form over the wire using HTTP **POST**, yet Spring MVC selects a controller annotated with `@DeleteMapping`, `@PutMapping`, or `@PatchMapping`. This happens when **`HiddenHttpMethodFilter`** reads the hidden `_method` field and wraps the request so downstream components observe an **effective HTTP method** different from the actual method on the wire.
 
-Đổi phương thức không chỉ ảnh hưởng đến routing. Trong Spring Security, nhiều quyết định dựa trên HTTP method: **CSRF**, authorization `requestMatchers(HttpMethod...)`, session/authentication và các request matchers tùy chỉnh. Nếu filter đổi phương thức chạy sau Spring Security, **security có thể phân quyền theo POST trong khi controller thực hiện DELETE**. Ngược lại, khi đặt trước security, cả bộ lọc bảo mật và MVC thấy cùng phương thức hiệu lực.
+Changing the method does not only affect routing. In Spring Security, many decisions depend on the HTTP method: **CSRF**, `requestMatchers(HttpMethod...)` authorization rules, session/authentication, and custom request matchers. If the method-override filter runs after Spring Security, **security may authorize against POST while the controller executes DELETE**. Conversely, when placed before security, both security filters and MVC see the same effective method.
 
-Bài đi sâu về thứ tự bộ lọc, mã mẫu trên **Spring MVC/Servlet**, kiểm thử MockMvc và cách làm tương ứng với **Spring WebFlux/Reactive**. CSRF là một lớp trong phạm vi bảo vệ HTTP/trình duyệt của module, bên cạnh CORS, security headers, CSP, HSTS, HTTP firewall và session protection; `_method` không thay thế các lớp này.
+This lesson examines filter ordering, sample code in **Spring MVC/Servlet**, MockMvc testing, and the corresponding approach in **Spring WebFlux/Reactive**. CSRF is one layer within the module's HTTP/browser protection alongside CORS, security headers, CSP, HSTS, HTTP firewall, and session protection; `_method` does not replace any of these layers.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt **HTTP method trên dây** với method mà `HttpServletRequest.getMethod()` trả về sau `HiddenHttpMethodFilter`.
-- Nêu điều kiện override: **request ban đầu là POST**, hidden parameter mặc định `_method` và những method được hỗ trợ **PUT, PATCH, DELETE**.
-- Giải thích vì sao `_method` hoàn toàn khác `_csrf`: một trường đổi method để routing, trường kia là token bảo vệ request.
-- Đặt filter trước Spring Security để CSRF matcher và authorization matcher nhìn đúng method hiệu lực.
-- Chỉ ra vì sao đổi filter order thường **không tự bỏ qua CSRF mặc định**, nhưng vẫn có thể gây sai authorization hoặc sai custom CSRF matcher.
-- Bật filter trong Spring Boot MVC, dùng Thymeleaf render form, bảo vệ DELETE bằng CSRF/role/owner và test MockMvc.
-- Đánh giá riêng multipart upload khi cần đọc `_method`, kể cả đánh đổi parse body trước security.
-- Nhận biết WebFlux dùng `org.springframework.web.filter.reactive.HiddenHttpMethodFilter` dạng `WebFilter` và thứ tự filter cũng quan trọng.
+- Distinguish the **HTTP method on the wire** from the method returned by `HttpServletRequest.getMethod()` after `HiddenHttpMethodFilter`.
+- State the override rules: **original request is POST**, default hidden parameter `_method`, and supported target methods **PUT, PATCH, DELETE**.
+- Explain why `_method` is completely different from `_csrf`: one changes the method for routing, while the other is a token protecting the request.
+- Place the filter before Spring Security so CSRF matchers and authorization matchers see the true effective method.
+- Explain why changing filter order generally **does not bypass default CSRF**, yet can still break authorization or custom CSRF matchers.
+- Enable the filter in Spring Boot MVC, render forms with Thymeleaf, protect DELETE via CSRF/roles/ownership, and test with MockMvc.
+- Separately evaluate multipart uploads when `_method` must be read, including the trade-off of parsing the body before security.
+- Recognize that WebFlux uses `org.springframework.web.filter.reactive.HiddenHttpMethodFilter` as a `WebFilter` and that filter ordering matters there too.
 
-## 2. Vì sao cần method override?
+## 2. Why Is Method Override Needed?
 
-HTML form truyền thống chỉ hỗ trợ `method="get"` và `method="post"`. Nhưng ứng dụng REST có thể dùng:
+Traditional HTML forms only support `method="get"` and `method="post"`. Yet a REST application may use:
 
-| HTTP method | Ngữ nghĩa phổ biến | Form HTML thuần gửi trực tiếp được? |
+| HTTP Method | Common Semantics | Directly Supported by Plain HTML Forms? |
 | --- | --- | --- |
-| GET | Đọc dữ liệu; không thay đổi trạng thái | Có |
-| POST | Tạo lệnh/tài nguyên hoặc xử lý nghiệp vụ | Có |
-| PUT | Thay thế trạng thái tài nguyên | Không |
-| PATCH | Chỉnh sửa một phần tài nguyên | Không |
-| DELETE | Xóa tài nguyên | Không |
+| GET | Read data; no state change | Yes |
+| POST | Create command/resource or process action | Yes |
+| PUT | Replace resource state | No |
+| PATCH | Partially modify resource | No |
+| DELETE | Delete resource | No |
 
-Muốn một nút **Xóa** HTML hoạt động với `@DeleteMapping("/notes/{id}")`, trình duyệt vẫn gửi POST nhưng thêm hidden field:
+To make an HTML **Delete** button invoke `@DeleteMapping("/notes/{id}")`, the browser still submits a POST while adding a hidden field:
 
 ```html
 <form action="/notes/101" method="post">
     <input type="hidden" name="_method" value="DELETE">
-    <input type="hidden" name="_csrf" value="token-duoc-server-render">
-    <button type="submit">Xóa ghi chú</button>
+    <input type="hidden" name="_csrf" value="server-rendered-token">
+    <button type="submit">Delete Note</button>
 </form>
 ```
 
-HTTP request **trên kết nối** có dạng:
+The HTTP request **on the wire** looks like:
 
 ```http
 POST /notes/101 HTTP/1.1
-Cookie: JSESSIONID=<cookie-phien>
+Cookie: JSESSIONID=<session-cookie>
 Content-Type: application/x-www-form-urlencoded
 
-_method=DELETE&_csrf=<token-csrf>
+_method=DELETE&_csrf=<csrf-token>
 ```
 
-Proxy, CDN hoặc access log phía ngoài Spring vẫn có thể thấy POST. Sau khi HiddenHttpMethodFilter xử lý, `HttpServletRequestWrapper.getMethod()` trả **DELETE**, nên controller có thể match `@DeleteMapping`.
+Proxies, CDNs, or access logs outside Spring will still see POST. Once `HiddenHttpMethodFilter` processes it, `HttpServletRequestWrapper.getMethod()` returns **DELETE**, allowing the controller to match `@DeleteMapping`.
 
-### 2.1. Filter thực hiện chính xác những gì?
+### 2.1. What Exactly Does the Filter Do?
 
-Trên Servlet, `org.springframework.web.filter.HiddenHttpMethodFilter`:
+On Servlet, `org.springframework.web.filter.HiddenHttpMethodFilter`:
 
-1. Chỉ xem xét override nếu method ban đầu là **POST**.
-2. Đọc `request.getParameter("_method")` từ request; tên parameter có thể đổi bằng `setMethodParam(...)`.
-3. Chỉ chấp nhận override thành **PUT**, **PATCH** hoặc **DELETE**.
-4. Dùng wrapper để thay đổi phương thức hiệu lực trả về từ `getMethod()`.
-5. Chuyển request đã được bọc tới những bộ lọc và controller phía sau.
+1. Only considers overriding if the original method is **POST**.
+2. Reads `request.getParameter("_method")` from the request; the parameter name can be changed via `setMethodParam(...)`.
+3. Only accepts overriding to **PUT**, **PATCH**, or **DELETE**.
+4. Uses a wrapper to change the effective method returned by `getMethod()`.
+5. Passes the wrapped request to downstream filters and controllers.
 
-Điều này **không chuyển byte HTTP POST đã gửi thành DELETE thật** ở proxy. Nó cũng không làm GET có `?_method=DELETE` thành lệnh xóa, và không tự bật hỗ trợ `X-HTTP-Method-Override` header. Nếu không có filter, hidden field chỉ là dữ liệu form thông thường.
+This **does not turn the wire HTTP POST into a real DELETE** at the proxy. Nor does it turn a GET with `?_method=DELETE` into a delete command, nor automatically enable `X-HTTP-Method-Override` headers. Without the filter, the hidden field is just ordinary form data.
 
-### 2.2. Đừng nhầm `_method` và `_csrf`
+### 2.2. Do Not Confuse `_method` and `_csrf`
 
-| Trường | Được dùng bởi | Ý nghĩa | Có phải bí mật? |
+| Field | Used By | Meaning | Is It Secret? |
 | --- | --- | --- | --- |
-| `_method=DELETE` | `HiddenHttpMethodFilter` | Yêu cầu server diễn giải POST như DELETE | Không |
-| `_csrf=<token>` | `CsrfFilter` + request handler/repository | Kiểm tra request thay đổi trạng thái có token hợp lệ | Cần tránh để lộ |
-| `noteId` trong path/form | Controller/service | Chỉ ra tài nguyên cần thao tác | Không phải chứng cứ quyền sở hữu |
-| Session cookie | Security/session infrastructure | Gắn request với trạng thái session/authentication | Nhạy cảm |
+| `_method=DELETE` | `HiddenHttpMethodFilter` | Asks the server to interpret POST as DELETE | No |
+| `_csrf=<token>` | `CsrfFilter` + request handler/repository | Verifies the state-changing request carries a valid token | Must avoid leaking |
+| `noteId` in path/form | Controller/service | Identifies the target resource | Not proof of ownership |
+| Session cookie | Security/session infrastructure | Associates the request with session/authentication state | Sensitive |
 
-**Token CSRF không cấp quyền DELETE.** Ngay cả khi `_csrf` đúng, ứng dụng vẫn phải kiểm tra user có role hợp lệ và được phép xóa đúng tài nguyên được yêu cầu.
+**A CSRF token does not grant DELETE permission.** Even with a valid `_csrf`, the application must still verify the user holds the required role and is permitted to delete that specific resource.
 
-## 3. Phương thức nào được Spring Security kiểm tra?
+## 3. Which Method Does Spring Security Inspect?
 
-Thứ tự khuyến nghị:
+Recommended order:
 
 ```mermaid
 flowchart TD
   A["Browser: POST /notes/101<br/>_method=DELETE + _csrf"] --> B["HiddenHttpMethodFilter"]
   B --> C["RequestWrapper: getMethod() = DELETE"]
   C --> D["springSecurityFilterChain"]
-  D --> E["CsrfFilter: DELETE cần token hợp lệ"]
-  E --> F["Authorization: DELETE cần ROLE_EDITOR"]
+  D --> E["CsrfFilter: DELETE needs valid token"]
+  E --> F["Authorization: DELETE needs ROLE_EDITOR"]
   F --> G["DispatcherServlet: @DeleteMapping"]
-  G --> H["Service kiểm tra owner và xóa"]
+  G --> H["Service checks owner and deletes"]
   H --> I["303 See Other → GET /notes"]
 ```
 
-Nếu HiddenHttpMethodFilter chạy **sau** security:
+If `HiddenHttpMethodFilter` runs **after** security:
 
 ```text
 POST /notes/101, body: _method=DELETE, _csrf=...
        |
        v
 Spring Security: getMethod() = POST
-    - CSRF matcher thấy POST
-    - Authorization matcher thấy POST
+    - CSRF matcher sees POST
+    - Authorization matcher sees POST
        |
        v
-HiddenHttpMethodFilter: đổi POST thành DELETE
+HiddenHttpMethodFilter: changes POST to DELETE
        |
        v
-Spring MVC: @DeleteMapping("/{id}") được chọn
+Spring MVC: @DeleteMapping("/{id}") is selected
 ```
 
-Đây là sai lệch giữa phương thức dùng để **phân quyền** và phương thức dùng để **thực thi nghiệp vụ**.
+This creates a mismatch between the method used for **authorization** and the method used for **business execution**.
 
-### 3.1. Sai lệch authorization có thể nguy hiểm
+### 3.1. Authorization Mismatches Can Be Dangerous
 
-Xét một policy **cố tình cấu hình sai để minh họa**:
+Consider an **intentionally misconfigured** policy for illustration:
 
 ```java
-// KHÔNG dùng cấu hình này cho production.
+// DO NOT use this configuration in production.
 .authorizeHttpRequests(auth -> auth
     .requestMatchers(HttpMethod.DELETE, "/admin/notes/**")
         .hasRole("ADMIN")
@@ -125,39 +125,39 @@ Xét một policy **cố tình cấu hình sai để minh họa**:
     .anyRequest().authenticated())
 ```
 
-Nếu Hidden chạy sau security, bộ lọc authorization thấy **POST** và chọn `permitAll()`, nhưng Spring MVC phía sau lại nhận **DELETE**. Khi đó rule dành riêng cho DELETE có thể bị bỏ qua.
+If Hidden runs after security, the authorization filter sees **POST** and matches `permitAll()`, while Spring MVC downstream receives **DELETE**. In that case, the DELETE-specific rule can be bypassed.
 
-**Phân biệt rõ:** `permitAll()` không tự tắt CSRF. Với CSRF mặc định, POST vẫn cần token hợp lệ. Một người có token của **chính phiên mình** không vì thế có role ADMIN, nhưng cấu hình lọt qua matcher POST có thể khiến quyền xóa bị kiểm tra sai. Đây là rủi ro **authorization mismatch**, không phải khẳng định filter mặc định bypass CSRF.
+**Distinguish clearly:** `permitAll()` does not automatically disable CSRF. With default CSRF, POST still requires a valid token. A user holding a token for **their own session** does not gain ADMIN role from it, yet matching the broader POST rule causes delete permissions to be checked against the wrong policy. This is an **authorization mismatch** risk, not a claim that the default filter bypasses CSRF.
 
-### 3.2. Mặc định CSRF vẫn yêu cầu token cho POST và DELETE
+### 3.2. Default CSRF Still Requires a Token for Both POST and DELETE
 
-`CsrfFilter` mặc định xem các method không an toàn như **POST, PUT, PATCH, DELETE** là cần CSRF token. Vì thế:
+By default, `CsrfFilter` treats unsafe methods such as **POST, PUT, PATCH, DELETE** as requiring a CSRF token. Therefore:
 
-| Thứ tự | CsrfFilter nhìn thấy | Có cần token theo mặc định? | Authorization nhìn thấy |
+| Order | What `CsrfFilter` Sees | Token Required by Default? | What Authorization Sees |
 | --- | --- | --- | --- |
-| Hidden trước Security | DELETE | Có | DELETE |
-| Hidden sau Security | POST | Có | POST |
+| Hidden before Security | DELETE | Yes | DELETE |
+| Hidden after Security | POST | Yes | POST |
 
-Với default CSRF matcher, cả hai trường hợp trên đều có CSRF protection. Vấn đề là **method-specific authorization**, các request matchers tùy biến và khả năng đồng nhất chính sách.
+With the default CSRF matcher, both orderings still enforce CSRF protection. The issue is **method-specific authorization**, custom request matchers, and policy consistency.
 
-Không tự thay CSRF matcher thành “chỉ POST mới cần token”. Nếu Hidden chạy trước và đổi POST thành DELETE, một matcher chỉ kiểm tra POST có thể **bỏ sót lệnh DELETE** — đó là lỗi cấu hình CSRF của ứng dụng.
+Never change the CSRF matcher to "only POST needs a token." If Hidden runs first and turns POST into DELETE, a POST-only matcher would **skip CSRF checks on DELETE**—an application CSRF configuration bug.
 
-### 3.3. Method trên dây và method hiệu lực khác nhau ở đâu?
+### 3.3. Where Do the Wire Method and Effective Method Differ?
 
-| Thành phần | Phương thức thường quan sát |
+| Component | Commonly Observed Method |
 | --- | --- |
-| Trình duyệt / Network tab | POST |
-| Reverse proxy / gateway trước ứng dụng | POST |
-| Servlet filter chạy trước Hidden | POST |
-| Servlet filter chạy sau Hidden | DELETE |
-| Spring Security đặt sau Hidden | DELETE |
-| Spring MVC controller sau Hidden | DELETE |
+| Browser / Network tab | POST |
+| Reverse proxy / gateway in front of app | POST |
+| Servlet filters running before Hidden | POST |
+| Servlet filters running after Hidden | DELETE |
+| Spring Security placed after Hidden | DELETE |
+| Spring MVC controller after Hidden | DELETE |
 
-Đừng tin rằng rule ở proxy “chặn mọi DELETE” sẽ tự bao phủ POST với `_method=DELETE`. Khi cần quản lý hành động xóa, **application authorization** phải biết method hiệu lực và resource cụ thể, không chỉ dựa vào giới hạn ở ingress.
+Never assume a proxy rule "blocking all DELETEs" automatically covers POSTs carrying `_method=DELETE`. When governing delete actions, **application authorization** must know the effective method and target resource rather than relying solely on ingress restrictions.
 
-## 4. Ví dụ Spring Boot MVC có kiểm tra quyền thực sự
+## 4. Spring Boot MVC Example with Real Permission Checks
 
-Các ví dụ tương ứng với Spring Boot 3.x, Spring Framework 6.x, Spring Security 6.x và Java 17+, sử dụng dependency:
+The examples align with Spring Boot 3.x, Spring Framework 6.x, Spring Security 6.x, and Java 17+, using these dependencies:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -167,19 +167,19 @@ testImplementation 'org.springframework.boot:spring-boot-starter-test'
 testImplementation 'org.springframework.security:spring-security-test'
 ```
 
-### 4.1. Bật filter trong Boot
+### 4.1. Enabling the Filter in Boot
 
-Trong `application.properties`:
+In `application.properties`:
 
 ```properties
 spring.mvc.hiddenmethod.filter.enabled=true
 ```
 
-Trên Spring Boot 3.x thông dụng, property này **mặc định false**. Nếu không bật, form POST có `_method=DELETE` sẽ vẫn là POST đối với handler mapping và thường trả 405 khi chỉ có `@DeleteMapping`.
+On standard Spring Boot 3.x, this property **defaults to false**. Without enabling it, a form POST with `_method=DELETE` remains POST for handler mapping and typically returns 405 when only `@DeleteMapping` exists.
 
-Boot có auto-configuration và thứ tự filter riêng. Sau khi bật, **vẫn phải kiểm tra security thấy method hiệu lực** trong runtime và test; không cho rằng chỉ thay property là đã hoàn thành kiểm thử authorization.
+Boot has its own auto-configuration and filter ordering. After enabling it, **still verify that security sees the effective method** at runtime and in tests; do not assume flipping the property finishes authorization verification.
 
-### 4.2. SecurityFilterChain theo method hiệu lực
+### 4.2. SecurityFilterChain Based on the Effective Method
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -201,7 +201,7 @@ public class NoteSecurityConfig {
                                 "/notes", "/notes/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE,
                                 "/notes/*").hasRole("EDITOR")
-                        // Cố ý deny POST nhằm phát hiện sai thứ tự override.
+                        // Intentionally deny POST to detect incorrect override ordering.
                         .requestMatchers(HttpMethod.POST,
                                 "/notes/**").denyAll()
                         .anyRequest().authenticated())
@@ -212,13 +212,13 @@ public class NoteSecurityConfig {
 }
 ```
 
-Trong chain này, user đã đăng nhập có thể GET danh sách, nhưng DELETE từng ghi chú chỉ dành cho role `EDITOR`. Rule POST bị deny **để kiểm thử**: khi Hidden chạy sau security, security sẽ thấy POST và không chấp nhận dù controller có thể hỗ trợ DELETE.
+In this chain, authenticated users can GET the list, while deleting individual notes requires role `EDITOR`. The POST deny rule is **for testing**: if Hidden ever runs after security, security sees POST and rejects it even though the controller supports DELETE.
 
-Nếu ứng dụng còn tạo ghi chú bằng POST, không thể giữ matcher deny rộng như ví dụ. Hãy thiết kế endpoint cụ thể và phân quyền POST tương ứng, nhưng vẫn phải giữ bảo vệ DELETE chặt chẽ.
+If the application also creates notes via POST, you cannot keep a broad POST deny rule like this example. Design specific endpoints and authorize POST accordingly while keeping strict DELETE protection.
 
-### 4.3. Service kiểm tra chủ sở hữu
+### 4.3. Service Checking Ownership
 
-Ví dụ lưu hai ghi chú trong RAM để minh họa, **không dùng như kho dữ liệu production**:
+This example stores two notes in RAM for illustration—**do not use it as production storage**:
 
 ```java
 import java.util.List;
@@ -234,8 +234,8 @@ public class DemoNoteService {
 
     private final Map<Long, Note> notes = new ConcurrentHashMap<>(
             Map.of(
-                    101L, new Note(101L, "learner", "Ghi chú 101"),
-                    102L, new Note(102L, "learner", "Ghi chú 102")
+                    101L, new Note(101L, "learner", "Note 101"),
+                    102L, new Note(102L, "learner", "Note 102")
             ));
 
     public List<Note> forUser(String username) {
@@ -248,20 +248,20 @@ public class DemoNoteService {
         Note note = notes.get(id);
         if (note == null || !note.owner().equals(username)) {
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Không thấy ghi chú");
+                    HttpStatus.NOT_FOUND, "Note not found");
         }
 
         if (!notes.remove(id, note)) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Ghi chú đã thay đổi");
+                    HttpStatus.CONFLICT, "Note has changed");
         }
     }
 }
 ```
 
-Trong hệ thống thật, kiểm tra role và owner phải kết hợp persistence/transaction/optimistic locking phù hợp, không lấy owner từ hidden input gửi lên. Trả 404 khi tài nguyên không thuộc sở hữu là một lựa chọn nhằm tránh tiết lộ thông tin; không phải behavior tự động của Spring Security.
+In real systems, role and ownership checks must combine appropriate persistence, transactions, and optimistic locking, never taking the owner from a submitted hidden input. Returning 404 when a resource is not owned is a design choice to avoid information disclosure; it is not automatic Spring Security behavior.
 
-### 4.4. Controller GET và DELETE
+### 4.4. GET and DELETE Controller
 
 ```java
 import java.net.URI;
@@ -296,7 +296,7 @@ public class NoteController {
                                 Principal principal) {
         service.deleteOwned(id, principal.getName());
 
-        // 303 See Other buộc lần điều hướng tiếp theo là GET.
+        // 303 See Other forces the next navigation to be a GET.
         return ResponseEntity.status(HttpStatus.SEE_OTHER)
                 .location(URI.create("/notes"))
                 .build();
@@ -304,21 +304,21 @@ public class NoteController {
 }
 ```
 
-`@DeleteMapping` chỉ được chọn nếu `getMethod()` là DELETE ở điểm Spring MVC mapping. Sau thành công, **303 See Other** hướng về GET danh sách; trong ứng dụng có context path, cần tạo Location tương ứng thay vì hardcode `/notes`.
+`@DeleteMapping` is selected only if `getMethod()` is DELETE at Spring MVC mapping time. Upon success, **303 See Other** redirects to the GET list; in applications with a context path, build the Location accordingly instead of hardcoding `/notes`.
 
-### 4.5. Thymeleaf có hai hidden field với vai trò khác nhau
+### 4.5. Thymeleaf Has Two Hidden Fields with Different Roles
 
 Template `src/main/resources/templates/notes/list.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="utf-8">
-    <title>Quản lý ghi chú</title>
+    <title>Note Management</title>
 </head>
 <body>
-    <h1>Ghi chú của bạn</h1>
+    <h1>Your Notes</h1>
     <ul>
         <li th:each="note : ${notes}">
             <span th:text="${note.label()}"></span>
@@ -327,7 +327,7 @@ Template `src/main/resources/templates/notes/list.html`:
                 <input type="hidden"
                        name="_method"
                        value="DELETE">
-                <button type="submit">Xóa ghi chú</button>
+                <button type="submit">Delete Note</button>
             </form>
         </li>
     </ul>
@@ -335,19 +335,19 @@ Template `src/main/resources/templates/notes/list.html`:
 </html>
 ```
 
-Với Thymeleaf/Spring Security tích hợp đúng, `th:action` có thể khiến `CsrfRequestDataValueProcessor` tự thêm hidden CSRF input cho form POST. HTML thực tế cần có đủ:
+With Thymeleaf/Spring Security properly integrated, `th:action` causes `CsrfRequestDataValueProcessor` to automatically add the hidden CSRF input for the POST form. The actual HTML must contain both:
 
 ```html
 <form method="post" action="/notes/101">
     <input type="hidden" name="_method" value="DELETE">
-    <button type="submit">Xóa ghi chú</button>
-    <input type="hidden" name="_csrf" value="token-do-server-render">
+    <button type="submit">Delete Note</button>
+    <input type="hidden" name="_csrf" value="server-rendered-token">
 </form>
 ```
 
-`_method` **không phải bí mật**; nó yêu cầu đổi method. `_csrf` là token được cung cấp bởi Spring Security, **không hardcode**. Kiểm tra HTML **đã render**, không chỉ mã Thymeleaf. Giá trị token có thể được mask theo cơ chế chống BREACH; hai lần GET có thể cho chuỗi token khác dù repository giữ cùng giá trị kỳ vọng.
+`_method` is **not a secret**; it requests a method override. `_csrf` is the token provided by Spring Security—**never hardcode it**. Inspect the **rendered HTML**, not just Thymeleaf source. The token value may be masked for BREACH protection; two GETs can show different token strings even when the repository holds the same expected value.
 
-### 4.6. Đường đi sau khi nhấn Xóa
+### 4.6. Path After Clicking Delete
 
 ```text
 POST /notes/101
@@ -357,16 +357,16 @@ Body: _method=DELETE&_csrf=TOKEN
 HiddenHttpMethodFilter -> getMethod() = DELETE
       |
       v
-CsrfFilter -> DELETE cần token -> hợp lệ
+CsrfFilter -> DELETE requires token -> valid
       |
       v
-Authorization -> DELETE /notes/101 cần ROLE_EDITOR
+Authorization -> DELETE /notes/101 requires ROLE_EDITOR
       |
       v
 NoteController @DeleteMapping("/{id}")
       |
       v
-DemoNoteService kiểm tra owner và xóa
+DemoNoteService verifies owner and deletes
       |
       v
 303 See Other, Location: /notes
@@ -375,25 +375,25 @@ DemoNoteService kiểm tra owner và xóa
 Browser GET /notes
 ```
 
-**Ba điều kiện độc lập:** request có CSRF token đúng, user có role cần thiết và user sở hữu ghi chú. Không có điều kiện nào được thay thế bởi hidden `_method`.
+**Three independent conditions:** the request carries a valid CSRF token, the user holds the required role, and the user owns the note. None of these conditions is replaced by hidden `_method`.
 
 
-## 5. Kiểm soát thứ tự filter trong Spring Boot
+## 5. Controlling Filter Order in Spring Boot
 
-### 5.1. Bật bằng property là lựa chọn đơn giản
+### 5.1. Enabling via Property Is the Simplest Option
 
-Với Spring Boot MVC, `spring.mvc.hiddenmethod.filter.enabled=true` bật tính năng trong cấu hình phù hợp. Tuy nhiên, trong ứng dụng thực tế có thể có:
+In Spring Boot MVC, `spring.mvc.hiddenmethod.filter.enabled=true` enables the feature in standard configurations. However, real applications may include:
 
-- Một `FilterRegistrationBean` riêng do team viết.
-- `DelegatingFilterProxy` của Spring Security được đặt thứ tự khác mặc định.
-- Middleware ghi log/caching body, multipart parsing hoặc filter của thư viện bên thứ ba.
-- Hệ thống được đóng gói WAR và tự đăng ký filters trong servlet container.
+- A custom `FilterRegistrationBean` written by the team.
+- Spring Security's `DelegatingFilterProxy` configured at a non-default order.
+- Body-logging/caching middleware, multipart parsing, or third-party library filters.
+- WAR deployments registering filters manually in the servlet container.
 
-Vì vậy, cần kiểm tra **thứ tự ở runtime**. Chỉ nhìn thấy bean HiddenHttpMethodFilter trong application context chưa đủ để kết luận rằng security đã đánh giá **DELETE**.
+Therefore, verify the **runtime order**. Merely seeing a `HiddenHttpMethodFilter` bean in the application context is not enough to conclude security evaluated **DELETE**.
 
-### 5.2. Cách đăng ký thủ công thay cho auto-configuration
+### 5.2. Manual Registration Instead of Auto-Configuration
 
-Khi cần kiểm soát thứ tự, sử dụng `FilterRegistrationBean`. **Chỉ chọn cách này thay cho property tự động**; ví dụ để `spring.mvc.hiddenmethod.filter.enabled=false` để không có hai filter cùng chức năng:
+When explicit order control is needed, use `FilterRegistrationBean`. **Use this instead of the automatic property**—for example, keep `spring.mvc.hiddenmethod.filter.enabled=false` so two filters with the same function are not registered:
 
 ```java
 import org.springframework.boot.autoconfigure.security.SecurityProperties;
@@ -419,23 +419,23 @@ public class HiddenMethodFilterConfig {
 }
 ```
 
-Ví dụ tính order từ `SecurityProperties.DEFAULT_FILTER_ORDER` **chỉ khi Spring Security đang dùng order mặc định tương ứng**. Nếu hệ thống chỉnh order filter hoặc chứa nhiều servlet registrations, hãy xác minh thứ tự chứ không phụ thuộc vào công thức. Bật property và đăng ký thủ công đồng thời có thể gây xử lý trùng hoặc làm khó chẩn đoán.
+Computing order from `SecurityProperties.DEFAULT_FILTER_ORDER` **only works if Spring Security uses the corresponding default order**. If the system overrides filter orders or has multiple servlet registrations, verify the actual order rather than relying on a formula. Enabling both the property and manual registration simultaneously can cause duplicate processing or complicate diagnostics.
 
-### 5.3. HiddenHttpMethodFilter khác FormContentFilter
+### 5.3. HiddenHttpMethodFilter Differs from FormContentFilter
 
-| Thành phần | Công việc chính |
+| Component | Primary Job |
 | --- | --- |
-| `HiddenHttpMethodFilter` | Đọc `_method` trong POST rồi bọc request để `getMethod()` trả PUT/PATCH/DELETE. |
-| `FormContentFilter` | Expose parameters từ `application/x-www-form-urlencoded` body của request PUT/PATCH/DELETE vào Servlet API. |
-| `CsrfFilter` | Đọc và xác minh CSRF token theo request matcher; không tự đổi HTTP method. |
-| `AuthorizationFilter` | Kiểm tra quyền của request được security quan sát. |
-| `DispatcherServlet` | Chọn handler/controller theo phương thức và đường dẫn ở thời điểm MVC routing. |
+| `HiddenHttpMethodFilter` | Reads `_method` in POST and wraps the request so `getMethod()` returns PUT/PATCH/DELETE. |
+| `FormContentFilter` | Exposes parameters from an `application/x-www-form-urlencoded` body of PUT/PATCH/DELETE requests to the Servlet API. |
+| `CsrfFilter` | Reads and validates the CSRF token per request matcher; does not change HTTP methods. |
+| `AuthorizationFilter` | Checks permissions for the request observed by security. |
+| `DispatcherServlet` | Selects the handler/controller based on method and path at MVC routing time. |
 
-`spring.mvc.formcontent.filter.enabled=true` không phải cách thay thế `spring.mvc.hiddenmethod.filter.enabled=true`. Với form POST có hidden `_method`, phương thức đổi là việc của Hidden; với client thực sự gửi PUT/PATCH form-urlencoded, FormContentFilter có vai trò khác.
+`spring.mvc.formcontent.filter.enabled=true` is not a substitute for `spring.mvc.hiddenmethod.filter.enabled=true`. For POST forms with hidden `_method`, changing the method is Hidden's job; for clients sending real form-urlencoded PUT/PATCH requests, `FormContentFilter` serves a different purpose.
 
-### 5.4. Servlet initializer truyền thống
+### 5.4. Traditional Servlet Initializer
 
-Trong ứng dụng Servlet không dùng Spring Boot auto-registration, có thể đăng ký `HiddenHttpMethodFilter` trước `springSecurityFilterChain` qua cấu hình `web.xml` hoặc `AbstractSecurityWebApplicationInitializer`. Ví dụ về ý tưởng thứ tự:
+In Servlet applications without Spring Boot auto-registration, register `HiddenHttpMethodFilter` before `springSecurityFilterChain` in `web.xml` or `AbstractSecurityWebApplicationInitializer`. Conceptual ordering:
 
 ```text
 <filter-mapping> HiddenHttpMethodFilter </filter-mapping>
@@ -443,54 +443,54 @@ Trong ứng dụng Servlet không dùng Spring Boot auto-registration, có thể
 <servlet-mapping> DispatcherServlet </servlet-mapping>
 ```
 
-Thứ tự filter mappings và các điều kiện dispatcher types/url patterns phải được thiết lập đúng. Đây là minh họa vị trí, **không phải đoạn `web.xml` hoàn chỉnh**. Với Boot, ưu tiên cơ chế cấu hình Boot và test ứng dụng thật thay vì thêm initializer riêng.
+Filter mappings, dispatcher types, and URL patterns must be configured properly. This illustrates placement, **not a complete `web.xml` snippet**. In Boot, prefer Boot configuration mechanisms and real app tests rather than adding a separate initializer.
 
-## 6. CSRF matcher tùy biến có thể tạo lỗi nghiêm trọng
+## 6. Custom CSRF Matchers Can Introduce Severe Bugs
 
-### 6.1. Matcher chỉ kiểm tra POST là sai nếu có method override
+### 6.1. A POST-Only Matcher Is Wrong When Method Override Exists
 
-Một cấu hình có vẻ hợp lý nhưng nguy hiểm:
+A seemingly reasonable yet dangerous configuration:
 
 ```java
-// KHÔNG ÁP DỤNG: chỉ để minh họa sai lầm.
+// DO NOT APPLY: illustrates a mistake only.
 .csrf(csrf -> csrf.requireCsrfProtectionMatcher(request ->
         "POST".equalsIgnoreCase(request.getMethod())))
 ```
 
-Khi `HiddenHttpMethodFilter` chạy trước Security và đổi POST thành DELETE, matcher này chỉ thấy `DELETE` nên **không đòi CSRF token**. Lệnh xóa có thể bị bỏ khỏi bảo vệ CSRF của ứng dụng.
+When `HiddenHttpMethodFilter` runs before Security and turns POST into DELETE, this matcher only sees `DELETE` and therefore **does not require a CSRF token**. Delete commands can slip past the application's CSRF protection.
 
-Đây là hậu quả của **custom matcher thiếu các unsafe methods**, không phải hành vi mặc định Spring Security. Cách sửa tốt nhất là giữ matcher CSRF mặc định nếu không có yêu cầu đặc biệt. Nếu buộc phải tùy chỉnh, phải nghĩ đến POST, PUT, PATCH, DELETE và các method không an toàn khác theo HTTP semantics, đồng thời kiểm thử cả phương thức sau override.
+This is a consequence of **a custom matcher omitting unsafe methods**, not Spring Security's default behavior. The best fix is keeping the default CSRF matcher unless there is a special requirement. If customization is unavoidable, account for POST, PUT, PATCH, DELETE, and other unsafe methods per HTTP semantics, and test overridden methods too.
 
-### 6.2. Không dùng hidden `_method` làm bằng chứng quyền truy cập
+### 6.2. Never Use Hidden `_method` as Proof of Access Rights
 
-Một request có `_method=DELETE` hoàn toàn do client tạo. Ứng dụng chỉ nên hiểu nó như chỉ dẫn cách định tuyến; role và ownership vẫn phải lấy từ principal/policy và database.
+A request with `_method=DELETE` is entirely client-supplied. The application must treat it purely as a routing hint; roles and ownership must still come from the principal/policy and database.
 
-Nếu security chỉ chặn native DELETE ở proxy nhưng lại cho phép POST đi qua, browser form có thể đi theo đường POST, sau đó đổi thành DELETE trong ứng dụng. **Đừng dùng kiểm tra ở proxy thay cho authorization ở tầng ứng dụng.** Gateway và ứng dụng cần chia sẻ threat model rõ ràng về method override.
+If security only blocks native DELETE at a proxy while letting POST through, browser forms can travel as POST and turn into DELETE inside the application. **Never use proxy checks as a substitute for application-layer authorization.** Gateways and applications must share a clear threat model around method overrides.
 
-### 6.3. Lỗi 403 không phải lúc nào cũng là CSRF
+### 6.3. A 403 Is Not Always CSRF
 
-Với security chain ở mục 4:
+With the security chain in Section 4:
 
-- POST thiếu `_csrf` thường bị `CsrfFilter` từ chối 403.
-- POST có CSRF đúng nhưng user role VIEWER có thể bị `AuthorizationFilter` từ chối 403.
-- POST có CSRF đúng và role EDITOR nhưng service thấy owner không khớp có thể trả 404.
-- POST có CSRF đúng nhưng Hidden chưa chạy trước Security có thể trúng rule `POST denyAll`, dẫn đến 403 do authorization.
+- POST missing `_csrf` is typically rejected with 403 by `CsrfFilter`.
+- POST with valid CSRF but a `VIEWER` role user may be rejected with 403 by `AuthorizationFilter`.
+- POST with valid CSRF and `EDITOR` role where ownership mismatches may return 404 from the service.
+- POST with valid CSRF where Hidden did not run before Security may hit the `POST denyAll` rule, producing an authorization 403.
 
-Để chẩn đoán đúng, cần biết **filter nào trả lỗi và phương thức mà filter đó nhìn thấy**, không suy từ status đơn lẻ.
+To diagnose accurately, identify **which filter returned the error and which method that filter saw**, rather than guessing from status codes alone.
 
-## 7. PUT và PATCH qua form: vẫn là POST trên dây
+## 7. PUT and PATCH via Forms: Still POST on the Wire
 
-`HiddenHttpMethodFilter` hỗ trợ cả PUT và PATCH từ POST form:
+`HiddenHttpMethodFilter` also supports PUT and PATCH from POST forms:
 
-| Nội dung form | Effective method | MVC mapping | Điều kiện bảo vệ |
+| Form Contents | Effective Method | MVC Mapping | Protection Requirements |
 | --- | --- | --- | --- |
-| POST không có `_method` | POST | `@PostMapping` | CSRF + quyền POST |
-| POST với `_method=PUT` | PUT | `@PutMapping` | CSRF + quyền PUT |
-| POST với `_method=PATCH` | PATCH | `@PatchMapping` | CSRF + quyền PATCH |
-| POST với `_method=DELETE` | DELETE | `@DeleteMapping` | CSRF + quyền DELETE |
-| GET với `?_method=DELETE` | GET | `@GetMapping` nếu có | GET chỉ được đọc, không dùng để xóa |
+| POST without `_method` | POST | `@PostMapping` | CSRF + POST permission |
+| POST with `_method=PUT` | PUT | `@PutMapping` | CSRF + PUT permission |
+| POST with `_method=PATCH` | PATCH | `@PatchMapping` | CSRF + PATCH permission |
+| POST with `_method=DELETE` | DELETE | `@DeleteMapping` | CSRF + DELETE permission |
+| GET with `?_method=DELETE` | GET | `@GetMapping` if present | GET must only read, never delete |
 
-Ví dụ nâng cao, nếu đã bổ sung method `renameOwned` trong service và rule PATCH cho EDITOR:
+Extended example, assuming `renameOwned` is added to the service and a PATCH rule is configured for `EDITOR`:
 
 ```java
 @PatchMapping("/{id}")
@@ -504,22 +504,22 @@ ResponseEntity<Void> rename(@PathVariable long id,
 }
 ```
 
-Form tương ứng:
+Corresponding form:
 
 ```html
 <form method="post" action="/notes/101">
     <input type="hidden" name="_method" value="PATCH">
-    <input type="text" name="label" value="Nhãn mới">
-    <input type="hidden" name="_csrf" value="token-cua-phien-hien-tai">
-    <button type="submit">Đổi nhãn</button>
+    <input type="text" name="label" value="New label">
+    <input type="hidden" name="_csrf" value="current-session-token">
+    <button type="submit">Rename</button>
 </form>
 ```
 
-**Đây là ví dụ mở rộng, chưa chạy nguyên vẹn với DemoNoteService ban đầu.** Cần triển khai `renameOwned` và bổ sung authorization matcher `HttpMethod.PATCH` (và tương tự cho PUT) theo nghiệp vụ. Không để endpoint PATCH rơi vào `anyRequest().authenticated()` nếu nó đòi role cụ thể.
+**This is an extended snippet and will not run as-is against the initial `DemoNoteService`.** You must implement `renameOwned` and add an `HttpMethod.PATCH` authorization matcher (and similarly for PUT) per business rules. Never let a PATCH endpoint fall through to `anyRequest().authenticated()` if it requires a specific role.
 
-### 7.1. Nếu client dùng JavaScript thì không cần `_method`
+### 7.1. When the Client Uses JavaScript, `_method` Is Unnecessary
 
-Một client có thể gửi native HTTP DELETE:
+A client can send a native HTTP DELETE:
 
 ```javascript
 const response = await fetch("/notes/101", {
@@ -531,15 +531,15 @@ const response = await fetch("/notes/101", {
 });
 ```
 
-Ở đây proxy, security và controller thường đều nhìn thấy DELETE ngay từ đầu, không cần HiddenHttpMethodFilter. Nhưng token phải phù hợp CSRF request handler (đặc biệt nếu ứng dụng tùy chỉnh repository/cookie handler); user vẫn phải được phân quyền và sở hữu tài nguyên.
+Here, proxy, security, and controller all see DELETE from the start without needing `HiddenHttpMethodFilter`. Still, the token must match the CSRF request handler (especially if customizing repositories/cookie handlers), and the user must still be authorized and own the resource.
 
-Nếu frontend chạy khác origin, DELETE với header tùy chỉnh thường kích hoạt **CORS preflight OPTIONS**. CORS khác CSRF, không tắt CSRF chỉ vì preflight bị chặn. HTTP method override qua form POST có thể phù hợp cho progressive enhancement, nhưng không phải yêu cầu của mọi API REST.
+If the frontend runs on another origin, DELETE with custom headers usually triggers a **CORS preflight OPTIONS**. CORS differs from CSRF—never disable CSRF just because preflight failed. Method override via form POST can suit progressive enhancement, though it is not required for every REST API.
 
-## 8. Trường hợp đặc biệt: multipart form có `_method`
+## 8. Special Case: Multipart Forms with `_method`
 
-Khi POST vừa upload file bằng `multipart/form-data` vừa chứa `_method=PATCH`, filter chuyển phương thức có thể phải **đọc multipart body** trước khi nhận được parameter. Spring Framework lưu ý: `HiddenHttpMethodFilter` trên Servlet cần chạy **sau multipart parsing** nếu method parameter nằm trong multipart body.
+When a POST both uploads a file via `multipart/form-data` and includes `_method=PATCH`, the method-override filter may have to **read the multipart body** before obtaining the parameter. Spring Framework notes: `HiddenHttpMethodFilter` on Servlet must run **after multipart parsing** if the method parameter sits inside the multipart body.
 
-Thứ tự cho body-only form:
+Order for a body-only form:
 
 ```text
 POST multipart, parts:
@@ -549,7 +549,7 @@ POST multipart, parts:
         |
         v
 MultipartFilter
-  - parse body, có thể tạo temporary file
+  - parses body, may write temporary files
         |
         v
 HiddenHttpMethodFilter
@@ -557,28 +557,28 @@ HiddenHttpMethodFilter
         |
         v
 springSecurityFilterChain
-  - CSRF với method PATCH
-  - authorization với method PATCH
+  - CSRF with method PATCH
+  - authorization with method PATCH
         |
         v
 DispatcherServlet @PatchMapping
 ```
 
-Tuy nhiên **file tạm có thể được tạo trước khi CSRF và authorization chạy**, khiến request chưa hợp lệ vẫn tiêu thụ RAM/disk/CPU. Cần giới hạn kích thước file/request, số parts, request concurrency, TTL, dung lượng thư mục tạm và dọn file khi xảy ra lỗi.
+However, **temporary files may be created before CSRF and authorization run**, allowing invalid requests to consume RAM/disk/CPU. Limit file/request sizes, part counts, request concurrency, TTL, temp directory capacity, and clean up files on errors.
 
-### 8.1. Vì sao thêm CSRF header chưa giải quyết hết?
+### 8.1. Why Adding a CSRF Header Doesn't Solve Everything
 
-CSRF header giúp `CsrfFilter` đọc token **không cần parse multipart body chỉ để tìm `_csrf`**. Nhưng nếu ứng dụng vẫn muốn `HiddenHttpMethodFilter` đổi method **dựa trên `_method` nằm trong multipart body**, Hidden vẫn cần truy cập parameter đó trước security. Vì vậy, yêu cầu parse sớm có thể **vẫn tồn tại**.
+A CSRF header lets `CsrfFilter` read the token **without parsing the multipart body just to locate `_csrf`**. Yet if the app still relies on `HiddenHttpMethodFilter` switching methods **based on `_method` inside the multipart body**, Hidden still needs access to that parameter before security. Thus, early parsing **may still be required**.
 
-Các lựa chọn thay thế:
+Alternatives:
 
-- Dùng JavaScript gửi **PATCH/PUT/DELETE thật**, không cần `_method`; đính CSRF trong header nếu dùng cookie session.
-- Tách POST upload file khỏi thao tác PATCH/DELETE metadata để kiểm soát từng request rõ hơn.
-- Nếu phải hỗ trợ form HTML thuần, đặt MultipartFilter trước Hidden và Security, đồng thời bảo vệ tài nguyên tạm bằng quota/rate/limits.
+- Use JavaScript to send **real PATCH/PUT/DELETE**, avoiding `_method`; attach CSRF in a header when using session cookies.
+- Separate file-upload POSTs from metadata PATCH/DELETE actions to control each request cleanly.
+- If plain HTML forms must be supported, place `MultipartFilter` before Hidden and Security while protecting temp storage with quotas/rate/size limits.
 
-Không dùng query URL chứa **CSRF token** như cách mặc định để né multipart parsing: token trong URL có thể rò qua proxy/access log/tracing. `_method` không phải secret, nhưng mọi request vẫn cần chính sách phân quyền đúng theo method hiệu lực.
+Never put **CSRF tokens** in URL query parameters as a default way to dodge multipart parsing: tokens in URLs can leak via proxies/access logs/tracing. `_method` is not a secret, yet every request still requires proper authorization for its effective method.
 
-### 8.2. Ví dụ giới hạn upload của Servlet
+### 8.2. Servlet Upload Limit Example
 
 ```properties
 spring.servlet.multipart.enabled=true
@@ -586,13 +586,13 @@ spring.servlet.multipart.max-file-size=5MB
 spring.servlet.multipart.max-request-size=6MB
 ```
 
-Các giá trị là minh họa. Một 403 CSRF không chứng minh không có file tạm nếu multipart parser chạy trước bộ lọc bảo mật.
+Values are illustrative. A CSRF 403 does not prove no temp file was created if the multipart parser ran before the security filters.
 
-## 9. Kiểm thử MockMvc đúng với HTML form POST
+## 9. Writing MockMvc Tests That Match HTML Form POSTs
 
-Bài test cần mô phỏng **POST có `_method=DELETE`**, không chỉ gọi trực tiếp `MockMvcRequestBuilders.delete(...)`. Nó cũng cần phân biệt CSRF và authorization.
+Tests must simulate **POST with `_method=DELETE`**, not only call `MockMvcRequestBuilders.delete(...)` directly. They must also distinguish CSRF from authorization.
 
-Ví dụ dùng các lớp ở mục 4; giả định ghi chú 101 và 102 thuộc owner `learner`:
+Example using the classes from Section 4, assuming notes 101 and 102 belong to `learner`:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -666,17 +666,17 @@ class HiddenMethodCsrfTests {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `post()` mô phỏng phương thức thật của HTML form; `.param("_method", "DELETE")` mô phỏng hidden parameter.
-- `.with(csrf())` đưa CSRF token hợp lệ vào request test, **không chứng minh template đã render token**, vì thế cần test GET riêng.
-- User VIEWER có token đúng mà vẫn phải nhận 403 authorization.
-- User EDITOR thành công chỉ khi method được chuyển đủ sớm và rule DELETE được áp dụng đúng theo setup này.
-- Test thành công xóa ghi chú 101, các test còn lại dùng ghi chú 102 nhằm giảm phụ thuộc vào thứ tự chạy của tests.
+- `post()` simulates the HTML form's real HTTP method; `.param("_method", "DELETE")` simulates the hidden parameter.
+- `.with(csrf())` attaches a valid CSRF token to the test request, **not proving the template rendered the token**, so a separate GET test is required.
+- A `VIEWER` user with a valid token must still receive an authorization 403.
+- An `EDITOR` user succeeds only when the method is switched early enough and the DELETE rule applies under this setup.
+- The success test deletes note 101, while the other tests use note 102 to reduce dependence on test execution order.
 
-### 9.1. GET không được biến thành DELETE
+### 9.1. GET Must Not Become DELETE
 
-Method bổ sung vào test class:
+Additional method for the test class:
 
 ```java
 @Test
@@ -688,41 +688,41 @@ void getQueryWithMethodOverrideStillStaysGet() throws Exception {
 }
 ```
 
-HiddenHttpMethodFilter mặc định chỉ override POST. Nhưng ứng dụng **vẫn phải tránh mọi side effect trong GET**: không dùng link GET để xóa, dù có hoặc không có `_method`.
+`HiddenHttpMethodFilter` only overrides POST by default. Still, applications **must avoid any side effects in GET**: never use a GET link to delete, with or without `_method`.
 
-### 9.2. Kiểm thử khi filter tắt hoặc đặt sai thứ tự
+### 9.2. Testing When the Filter Is Disabled or Misordered
 
-Trong môi trường test riêng:
+In a dedicated test environment:
 
-1. Tắt `spring.mvc.hiddenmethod.filter.enabled`, thực hiện POST `_method=DELETE`; security/MVC sẽ nhìn POST nếu không có filter khác.
-2. Bật filter nhưng cố ý đăng ký **sau** security; quan sát security chọn rule POST còn MVC chọn `@DeleteMapping`.
-3. Trả filter về vị trí đúng trước security; xác minh rule DELETE áp dụng cho role EDITOR.
-4. Đặt custom CSRF matcher chỉ kiểm tra POST trong môi trường test, thử request bị override DELETE; chứng minh đó là cấu hình có thể bỏ sót CSRF.
-5. Khôi phục default CSRF và filter order đúng. Không đưa cấu hình test lỗi lên production.
+1. Disable `spring.mvc.hiddenmethod.filter.enabled`, send POST `_method=DELETE`; security/MVC will see POST if no other filter overrides it.
+2. Enable the filter but intentionally register it **after** security; observe security matching the POST rule while MVC matches `@DeleteMapping`.
+3. Move the filter back before security; verify the DELETE rule applies to `EDITOR`.
+4. Temporarily configure a POST-only custom CSRF matcher in tests and send an overridden DELETE request; demonstrate how that misconfiguration skips CSRF.
+5. Restore default CSRF and proper filter ordering immediately. Never deploy broken test configs to production.
 
-Một `MockMvc` tự dựng bằng `standaloneSetup` có thể thiếu filters. Nếu chỉ dùng `@WebMvcTest` hoặc cấu hình mock riêng, phải đảm bảo HiddenHttpMethodFilter, security chain và các filter cần thiết thực sự có mặt. **Test native `delete("/notes/101")` không thay thế test POST body `_method=DELETE`.**
+A `MockMvc` built with `standaloneSetup` may lack filters. If using `@WebMvcTest` or custom mock setups, ensure `HiddenHttpMethodFilter`, the security chain, and required filters are actually active. **Testing native `delete("/notes/101")` does not replace testing a POST body with `_method=DELETE`.**
 
-### 9.3. Kiểm thử embedded servlet container
+### 9.3. Embedded Servlet Container Testing
 
-Nên bổ sung integration test với browser hoặc HTTP client thực:
+Add integration tests with a real browser or HTTP client:
 
-- Xác minh browser Network gửi POST và form body chứa `_method=DELETE` cùng CSRF token.
-- Xác minh proxy/server log nhận POST thật; ở điểm security sau Hidden, method hiệu lực là DELETE.
-- Bỏ CSRF: request bị từ chối mặc định 403.
-- User VIEWER với CSRF hợp lệ: bị từ chối quyền.
-- User EDITOR với CSRF hợp lệ: xóa thành công và trả 303.
-- Không có Hidden: method không đổi, có thể bị 403 ở POST deny hoặc 405 tại MVC tùy policy.
-- Kiểm tra request GET, PATCH, PUT và multipart riêng.
-- Không ghi `_csrf`, cookie phiên hoặc nội dung form nhạy cảm vào log điều tra.
+- Confirm browser Network sends POST and the form body holds `_method=DELETE` plus the CSRF token.
+- Confirm proxy/server logs see the real POST; at security downstream of Hidden, the effective method is DELETE.
+- Omit CSRF: request is rejected with default 403.
+- `VIEWER` user with valid CSRF: rejected by authorization.
+- `EDITOR` user with valid CSRF: deletion succeeds and returns 303.
+- Without Hidden: method stays POST, returning 403 on POST deny or 405 at MVC depending on policy.
+- Test GET, PATCH, PUT, and multipart requests separately.
+- Never log `_csrf`, session cookies, or sensitive form payloads during investigation.
 
 
-## 10. WebFlux/Reactive: method override là một WebFilter khác
+## 10. WebFlux/Reactive: Method Override Is a Different WebFilter
 
-Trên WebFlux, lớp cần dùng là **`org.springframework.web.filter.reactive.HiddenHttpMethodFilter`** — một `WebFilter`. Nó không phải Servlet `OncePerRequestFilter`. Khi nhận POST form data có `_method`, filter Reactive thay đổi request qua `ServerWebExchange.mutate()` để thành phần phía sau nhìn thấy method hiệu lực.
+On WebFlux, the class to use is **`org.springframework.web.filter.reactive.HiddenHttpMethodFilter`**—a `WebFilter`. It is not Servlet's `OncePerRequestFilter`. Upon receiving POST form data with `_method`, the Reactive filter mutates the request via `ServerWebExchange.mutate()` so downstream components see the effective method.
 
-Spring Security WebFlux sử dụng `SecurityWebFilterChain`, `CsrfWebFilter` và repository mặc định gắn với `WebSession`. Khác nhau về API nhưng **nguyên tắc nhất quán**: một policy `pathMatchers(HttpMethod.DELETE, ...)` phải nhìn thấy DELETE nếu controller sẽ nhận DELETE.
+Spring Security WebFlux uses `SecurityWebFilterChain`, `CsrfWebFilter`, and a default repository backed by `WebSession`. The APIs differ, yet **the principle is identical**: a `pathMatchers(HttpMethod.DELETE, ...)` policy must see DELETE if the controller will receive DELETE.
 
-### 10.1. SecurityWebFilterChain với DELETE role
+### 10.1. SecurityWebFilterChain with a DELETE Role
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -752,11 +752,11 @@ public class ReactiveNoteSecurityConfig {
 }
 ```
 
-Đây là cấu hình **cho ứng dụng WebFlux riêng**. Không ghép trực tiếp `SecurityWebFilterChain` với `HttpSecurity` Servlet trong cùng một ví dụ rồi kỳ vọng hai hệ thống filter hoạt động giống nhau.
+This configuration is **for a separate WebFlux application**. Never mix `SecurityWebFilterChain` with Servlet `HttpSecurity` in the same example expecting both filter stacks to behave identically.
 
-### 10.2. Đăng ký Reactive HiddenHttpMethodFilter
+### 10.2. Registering Reactive HiddenHttpMethodFilter
 
-Với WebFlux, có thể đăng ký `WebFilter` bằng bean và dùng `@Order` để quyết định thứ tự:
+In WebFlux, you can register the `WebFilter` as a bean and use `@Order` to control ordering:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -777,19 +777,19 @@ public class ReactiveHiddenMethodConfig {
 }
 ```
 
-Ví dụ đặt độ ưu tiên rất sớm; khi tích hợp ứng dụng thật, hãy xác minh **filter này được gọi trước Spring Security WebFilterChainProxy** và không có WebFilter khác cùng chức năng đăng ký trùng. Không lấy property `spring.mvc.hiddenmethod.filter.enabled` hoặc `FilterRegistrationBean` của Servlet làm cấu hình cho Reactive.
+This sets a very early precedence; in a real application, verify **this filter runs before Spring Security's `WebFilterChainProxy`** and no duplicate `WebFilter` with the same function is registered. Never use Servlet's `spring.mvc.hiddenmethod.filter.enabled` property or `FilterRegistrationBean` to configure Reactive.
 
-### 10.3. Phân tích form body và giới hạn tài nguyên
+### 10.3. Parsing Form Bodies and Resource Limits
 
-Trên WebFlux, HiddenHttpMethodFilter cần đọc form data của POST. Phương thức `getFormData()` làm việc với body form URL-encoded, nên có thể có công việc parse trước một số bước security nếu Hidden đứng sớm. Cần lưu ý giới hạn form data, body size, codec memory và ingress rate/size limit.
+In WebFlux, `HiddenHttpMethodFilter` needs to read POST form data. `getFormData()` works on URL-encoded form bodies, meaning some parsing occurs ahead of certain security steps if Hidden runs early. Enforce limits on form data, body size, codec memory, and ingress rate/size limits.
 
-Không mặc định `getFormData()` giống với `getMultipartData()`. Nếu `_method` nằm **trong một multipart body**, phải kiểm thử cách filter và decoder thực tế cung cấp parameter, không sao chép giả định của Servlet.
+Do not assume `getFormData()` behaves identically to `getMultipartData()`. If `_method` sits **inside a multipart body**, test how the actual filter and decoder expose parameters rather than copying Servlet assumptions.
 
-Trong Reactive CSRF, `ServerCsrfTokenRequestAttributeHandler.setTokenFromMultipartDataEnabled(true)` chỉ ảnh hưởng **khả năng lấy CSRF token từ multipart body**, không phải cơ chế đổi phương thức. Với `fetch` gửi native DELETE và CSRF header, có thể tránh cả hai nhu cầu body-only đó.
+In Reactive CSRF, `ServerCsrfTokenRequestAttributeHandler.setTokenFromMultipartDataEnabled(true)` only affects **reading the CSRF token from a multipart body**, not method overriding. Sending native DELETE with a CSRF header via `fetch` avoids both body-only needs.
 
-### 10.4. Bộ kiểm thử WebTestClient cần bao phủ gì?
+### 10.4. What Should a WebTestClient Suite Cover?
 
-Nếu dùng `spring-security-test`, request POST form URL-encoded có thể được tạo bằng WebTestClient:
+With `spring-security-test`, a URL-encoded form POST can be constructed with `WebTestClient`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -799,8 +799,8 @@ import org.springframework.http.MediaType;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
-// Giả sử WebTestClient đã được tích hợp Security + Hidden WebFilter
-// và user ROLE_EDITOR đã được thiết lập bằng test support.
+// Assumes WebTestClient is configured with Security + Hidden WebFilter
+// and a ROLE_EDITOR user is set up via test support.
 MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
 body.add("_method", "DELETE");
 
@@ -812,39 +812,39 @@ webTestClient.mutateWith(csrf())
         .exchange();
 ```
 
-Đây là khung yêu cầu test, **chưa phải một test tự chạy**: cần Reactive controller, mock user, assertions status và side effects. Bộ test đầy đủ phải xác minh:
+This is a request-building snippet, **not a standalone runnable test**: you still need the Reactive controller, mock user, status assertions, and side-effect checks. A complete suite must verify:
 
-- POST `_method=DELETE` có CSRF hợp lệ, user ROLE_EDITOR được router nhận thành DELETE.
-- Thiếu hoặc sai CSRF token bị từ chối mặc định 403.
-- Có CSRF token đúng nhưng ROLE_VIEWER không được xóa.
-- GET chứa query `_method=DELETE` không thành DELETE.
-- Request native DELETE cũng phải được CSRF/authorization bảo vệ.
-- Khi filter bị tắt hoặc order sai, method-specific rule không được áp dụng theo ý muốn.
+- POST `_method=DELETE` with valid CSRF and `ROLE_EDITOR` is routed as DELETE.
+- Missing or invalid CSRF token is rejected with default 403.
+- Valid CSRF token with `ROLE_VIEWER` cannot delete.
+- GET with query `_method=DELETE` does not become DELETE.
+- Native DELETE requests are also protected by CSRF/authorization.
+- When the filter is disabled or misordered, method-specific rules fail to apply as intended.
 
-Nếu test chỉ gọi `webTestClient.delete()`, bạn **chưa kiểm thử** cơ chế override của POST HTML form.
+If a test only calls `webTestClient.delete()`, you **have not tested** HTML form POST method overriding.
 
-## 11. Các xung đột bảo mật thường gặp
+## 11. Common Security Conflicts
 
-### 11.1. 403 có thể đến từ CSRF hoặc authorization
+### 11.1. A 403 Can Come from CSRF or Authorization
 
-| Dấu hiệu | Thành phần có thể từ chối | Cách xác minh |
+| Symptom | Possible Rejecting Component | How to Verify |
 | --- | --- | --- |
-| POST `_method=DELETE` không có `_csrf` | `CsrfFilter` | Kiểm tra form đã render và request payload, token repository. |
-| Token đúng nhưng user chỉ có ROLE_VIEWER | Authorization | Kiểm tra principal, rule `HttpMethod.DELETE` và method hiệu lực. |
-| Token đúng, user ROLE_EDITOR nhưng không sở hữu tài nguyên | Service/business authorization | Kiểm tra owner và thông báo 404/403 tùy thiết kế. |
-| Token đúng nhưng form vẫn 403 khi `POST denyAll` | Authorization thấy POST vì filter chưa đổi hoặc sai order | Xác minh HiddenHttpMethodFilter đã được gọi trước security. |
-| POST `_method=DELETE` trả 405 | Chưa bật Hidden hoặc không có `@DeleteMapping` | Kiểm tra Boot property, handler mapping và filter registration. |
-| POST `_method=PATCH` trả 405 | Chưa có controller PATCH, Content-Type khác hoặc override thất bại | Kiểm tra endpoint, body form URL-encoded và `_method`. |
-| POST sau logout/session timeout trả 403 hoặc redirect login | CSRF token hoặc authentication đã thay đổi | Render lại form/token và xác thực trước khi thao tác. |
-| API JavaScript DELETE trả lỗi CORS | Preflight/origin/credentials | Kiểm tra OPTIONS, CORS allowlist và cookie; không tắt CSRF. |
+| POST `_method=DELETE` without `_csrf` | `CsrfFilter` | Inspect rendered form, request payload, and token repository. |
+| Valid token, user only has `ROLE_VIEWER` | Authorization | Check principal, `HttpMethod.DELETE` rule, and effective method. |
+| Valid token, `ROLE_EDITOR`, yet user does not own resource | Service/business authorization | Check owner and 404/403 response per design. |
+| Valid token, yet form still gets 403 under `POST denyAll` | Authorization saw POST because filter didn't run or order was wrong | Verify `HiddenHttpMethodFilter` runs before security. |
+| POST `_method=DELETE` returns 405 | Hidden not enabled or no `@DeleteMapping` | Check Boot property, handler mapping, and filter registration. |
+| POST `_method=PATCH` returns 405 | Missing PATCH controller, wrong `Content-Type`, or override failed | Check endpoint, URL-encoded form body, and `_method`. |
+| POST after logout/session timeout returns 403 or login redirect | CSRF token or authentication changed | Re-render form/token and re-authenticate before acting. |
+| JavaScript DELETE API call returns CORS error | Preflight/origin/credentials | Check OPTIONS, CORS allowlist, and cookies; do not disable CSRF. |
 
-### 11.2. Kiểm tra lại HTTP firewall và reverse proxy
+### 11.2. Reviewing HTTP Firewalls and Reverse Proxies
 
-Reverse proxy, WAF hoặc HTTP firewall có thể được đặt trước bộ lọc method override. Vì vậy chúng có thể nhìn thấy **POST**, không phải DELETE, và không tự hiểu hidden `_method`.
+Reverse proxies, WAFs, or HTTP firewalls may sit ahead of the method-override filter. Consequently, they see **POST**, not DELETE, and do not inherently interpret hidden `_method`.
 
-Trong các hệ thống có quy định đặc biệt cho DELETE, không dựa riêng vào rule proxy “deny DELETE” để bảo vệ tài nguyên. Áp dụng authorization tại nơi biết **phương thức hiệu lực**, resource ID và principal hiện tại.
+In systems with special restrictions on DELETE, never rely solely on a proxy "deny DELETE" rule to protect resources. Enforce authorization where **the effective method**, resource ID, and current principal are known.
 
-Nếu cần audit, ghi phương thức ở **tầng được kiểm chứng**:
+When auditing, log the method at **the verified layer**:
 
 ```text
 requestId=abc
@@ -855,77 +855,77 @@ principal=learner
 decision=ROLE_EDITOR_REQUIRED
 ```
 
-Không lấy mỗi giá trị `_method` do client gửi rồi coi đó là action đã thực hiện. Không log CSRF token, session cookie, body form nhạy cảm hoặc thông tin cá nhân không cần thiết.
+Never log just the client-supplied `_method` as if it proved the executed action. Never log CSRF tokens, session cookies, sensitive form bodies, or unnecessary personal data.
 
-### 11.3. Logout/login, session và bfcache
+### 11.3. Logout/Login, Sessions, and bfcache
 
-Form HTML cũ có thể còn trên màn hình sau khi session hết hạn hoặc user logout/login ở tab khác. Khi nhấn nút xóa, request mang `_method=DELETE` và CSRF token cũ có thể bị từ chối.
+An old HTML form may remain on screen after the session expires or the user logs out/in in another tab. When clicking Delete, the request carrying `_method=DELETE` and an old CSRF token may be rejected.
 
-Đổi phương thức **không khôi phục session và không cấp token mới**. Hãy GET trang hiện hành sau khi xác thực, dùng token mới đúng phiên và kiểm tra trạng thái tài nguyên trước khi gửi lại. Với hành động xóa, không tự động retry khi không xác định được server đã thực hiện hay chưa; use case cần xem lại trạng thái hoặc idempotency phù hợp.
+Overriding the method **does not restore a session or issue a new token**. Perform a GET on the current page after authenticating, use the new session's token, and check resource state before resubmitting. For deletions, never auto-retry when unsure whether the server already executed it; check state or use appropriate idempotency.
 
-### 11.4. CORS preflight không phải HiddenHttpMethodFilter
+### 11.4. CORS Preflight Is Not HiddenHttpMethodFilter
 
-OPTIONS preflight không bị HiddenHttpMethodFilter chuyển đổi vì filter chỉ xử lý POST. Khi client dùng JavaScript gửi native DELETE/PUT/PATCH với CSRF header, trình duyệt có thể gửi OPTIONS trước nếu khác origin.
+OPTIONS preflights are not altered by `HiddenHttpMethodFilter` because the filter only processes POST. When a client uses JavaScript to send native DELETE/PUT/PATCH with a CSRF header, the browser may send OPTIONS first if cross-origin.
 
-CORS và CSRF có chức năng khác nhau: cấu hình origin/headers/credentials chính xác, cho phép preflight theo yêu cầu triển khai, không biến GET thành thao tác ghi và không tắt CSRF để bỏ qua lỗi CORS.
+CORS and CSRF serve different roles: configure origins/headers/credentials accurately, permit preflights as required by your deployment, never turn GET into a write action, and never disable CSRF to bypass CORS errors.
 
-### 11.5. Đừng dùng form `method="delete"`
+### 11.5. Never Use `<form method="delete">`
 
-HTML không chuẩn hóa `delete` như một giá trị của thuộc tính `method`. Cách tích hợp đã được Spring hỗ trợ là:
+HTML does not standardize `delete` as a valid `method` attribute value. The Spring-supported integration is:
 
 ```html
 <form method="post" action="/notes/101">
     <input type="hidden" name="_method" value="DELETE">
-    <input type="hidden" name="_csrf" value="token-hien-tai">
-    <button type="submit">Xóa</button>
+    <input type="hidden" name="_csrf" value="current-token">
+    <button type="submit">Delete</button>
 </form>
 ```
 
-Hoặc dùng JavaScript `fetch` gửi DELETE thật. Không phụ thuộc vào cách một trình duyệt cụ thể xử lý giá trị `method` không hợp lệ.
+Or use JavaScript `fetch` to send a true DELETE. Never rely on how a particular browser happens to handle an invalid `method` value.
 
-## 12. Checklist trước khi triển khai production
+## 12. Pre-Production Checklist
 
-- [ ] Đã xác định chính xác endpoint nào dùng POST form và `_method`, endpoint nào nhận native DELETE/PATCH/PUT.
-- [ ] `HiddenHttpMethodFilter` được bật ở stack đang chạy; không đăng ký trùng qua property, bean, FilterRegistrationBean hoặc initializer.
-- [ ] Filter đổi method chạy **trước Spring Security**, và thứ tự thực đã được kiểm chứng bằng integration test.
-- [ ] Request matchers trong security phân quyền theo **method hiệu lực**, không có fallback POST quá rộng.
-- [ ] CSRF được giữ mặc định hoặc custom matcher bao phủ đủ unsafe methods; test POST, PUT, PATCH và DELETE.
-- [ ] Form server-rendered có cả `_method` lẫn CSRF token, không hardcode CSRF token trong template hoặc URL.
-- [ ] Service kiểm tra owner/tài nguyên, dữ liệu đầu vào và quyền, không chỉ role dựa trên path.
-- [ ] GET không gây thay đổi trạng thái; sau DELETE/PATCH có xử lý redirect/response giúp tránh gửi lặp không chủ ý.
-- [ ] Với multipart body chứa `_method`, đã cân nhắc MultipartFilter và giới hạn dung lượng, parts, rate/concurrency cùng cleanup file tạm.
-- [ ] Với WebFlux, dùng `WebFilter` Reactive thay vì Servlet filter, xác minh order và body decoding.
-- [ ] Có đủ test thiếu CSRF, token sai, token đúng nhưng role thiếu, user không sở hữu tài nguyên, filter tắt và filter order sai.
-- [ ] Logs và tracing chỉ ghi dữ liệu chẩn đoán cần thiết, không ghi token hoặc cookie phiên.
+- [ ] Clearly identified which endpoints use POST forms with `_method` and which accept native DELETE/PATCH/PUT.
+- [ ] `HiddenHttpMethodFilter` is enabled on the active stack; no duplicate registration across properties, beans, `FilterRegistrationBean`, or initializers.
+- [ ] Method-override filter runs **before Spring Security**, and actual runtime order is verified via integration tests.
+- [ ] Security request matchers authorize based on the **effective method**, with no overly broad POST fallback.
+- [ ] Default CSRF is preserved or custom matchers cover all unsafe methods; POST, PUT, PATCH, and DELETE are all tested.
+- [ ] Server-rendered forms contain both `_method` and the CSRF token, without hardcoding CSRF tokens in templates or URLs.
+- [ ] Service layer verifies owner/resource, input data, and permissions—not merely path-based roles.
+- [ ] GET causes no state mutations; after DELETE/PATCH, redirects/responses prevent accidental resubmission.
+- [ ] For multipart bodies containing `_method`, `MultipartFilter`, size/part/rate/concurrency limits, and temp file cleanup are addressed.
+- [ ] On WebFlux, Reactive `WebFilter` is used instead of Servlet filters, with verified ordering and body decoding.
+- [ ] Tests cover missing CSRF, invalid token, valid token with insufficient role, non-owner user, disabled filter, and misordered filter.
+- [ ] Logs and traces capture only necessary diagnostics, never tokens or session cookies.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-**Bối cảnh:** Một ứng dụng quản lý tài liệu có nút “Xóa” bằng HTML form POST. Controller dùng `@DeleteMapping("/documents/{id}")`, security policy chỉ cho ROLE_EDITOR xóa, nhưng nhóm phát triển gặp lúc thì HTTP 405, lúc thì 403 dù token hợp lệ.
+**Context:** A document management app has a "Delete" button backed by an HTML POST form. The controller uses `@DeleteMapping("/documents/{id}")`, security policy allows only `ROLE_EDITOR` to delete, yet the dev team intermittently sees HTTP 405 or 403 even with a valid token.
 
-Thực hiện:
+Carry out:
 
-1. Vẽ chuỗi HTTP POST → HiddenHttpMethodFilter → Spring Security → DispatcherServlet. Ghi rõ POST **trên dây** và DELETE **hiệu lực**.
-2. Bật `spring.mvc.hiddenmethod.filter.enabled=true` và tạo form Thymeleaf `method="post"` với hai hidden field `_method=DELETE` và CSRF.
-3. Cấu hình rule DELETE cần ROLE_EDITOR, rule POST tương ứng bị deny trong bản demo. Xác minh user EDITOR có token đúng sẽ xóa được tài nguyên thuộc sở hữu.
-4. Xác minh user VIEWER có token đúng vẫn bị từ chối. Giải thích tại sao đây là authorization, không phải CSRF.
-5. Gỡ hoặc tắt Hidden trong môi trường test, quan sát security/controller nhìn POST và lỗi phát sinh.
-6. Đặt Hidden sau security trong môi trường thử nghiệm cô lập; quan sát mismatch giữa security thấy POST và MVC thấy DELETE, rồi trả filter đúng thứ tự.
-7. Thử custom CSRF matcher chỉ kiểm tra POST và mô tả tình huống bị bỏ sót DELETE sau override. Khôi phục matcher mặc định ngay sau test.
-8. Thêm PATCH hoặc PUT khi có endpoint và role phù hợp, kiểm chứng method override không mở rộng quyền ngoài dự định.
-9. Tạo một form multipart có `_method` và xác định trade-off khi cần parse multipart trước Hidden và security.
-10. Với WebFlux, dùng Reactive HiddenHttpMethodFilter và WebTestClient để thử POST form URL-encoded có `_method=DELETE`.
-11. Ghi tài liệu chẩn đoán: 403 từ CSRF hay authorization, 405 do routing, session đã hết hạn, CORS preflight và trường hợp owner khác.
+1. Diagram the chain: HTTP POST → `HiddenHttpMethodFilter` → Spring Security → `DispatcherServlet`. Label POST **on the wire** and DELETE **effective**.
+2. Enable `spring.mvc.hiddenmethod.filter.enabled=true` and create a Thymeleaf `method="post"` form with both hidden fields `_method=DELETE` and CSRF.
+3. Configure the DELETE rule requiring `ROLE_EDITOR`, with a matching POST deny rule in the demo. Verify an `EDITOR` user with a valid token can delete an owned resource.
+4. Verify a `VIEWER` user with a valid token is still rejected. Explain why this is authorization, not CSRF.
+5. Remove or disable Hidden in a test environment and observe security/controller seeing POST and the resulting error.
+6. Place Hidden after security in an isolated test environment; observe the mismatch where security sees POST and MVC sees DELETE, then restore the proper filter order.
+7. Test a POST-only custom CSRF matcher and describe how overridden DELETE requests slip past CSRF. Restore the default matcher immediately afterward.
+8. Add PATCH or PUT with matching endpoints and roles, verifying method override does not widen permissions unintendedly.
+9. Build a multipart form carrying `_method` and identify the trade-off of parsing multipart before Hidden and security.
+10. On WebFlux, use Reactive `HiddenHttpMethodFilter` and `WebTestClient` to test a URL-encoded POST form with `_method=DELETE`.
+11. Write diagnostic notes covering: 403 from CSRF vs. authorization, 405 from routing, expired sessions, CORS preflight, and non-owner access.
 
-**Đạt yêu cầu** khi người học có thể giải thích **phương thức thực sự được kiểm tra bởi security**, không đánh đồng `_method` với CSRF, thiết lập đúng filter order và kiểm thử được bảo vệ PUT/PATCH/DELETE cả ở Servlet lẫn Reactive.
+**Completion criteria:** The learner can explain **which HTTP method security actually checks**, never equates `_method` with CSRF, establishes proper filter ordering, and tests PUT/PATCH/DELETE protection on both Servlet and Reactive.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — CSRF Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF filter, request handler và HiddenHttpMethodFilter trong Servlet.
-- [Spring Security — CSRF Features, HiddenHttpMethodFilter](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html): ví dụ hidden `_method` và khuyến nghị chạy trước security.
-- [Spring Framework — HiddenHttpMethodFilter Servlet Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html): override POST thành PUT/PATCH/DELETE và thứ tự với multipart.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): thuộc tính `spring.mvc.hiddenmethod.filter.enabled`.
-- [Spring Framework — HiddenHttpMethodFilter Reactive Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/filter/reactive/HiddenHttpMethodFilter.html): WebFilter đổi phương thức trong WebFlux.
-- [Spring Framework — Reactive Core, WebFilters](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): đăng ký và order cho WebFilter.
-- [Spring Security — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, token sai, kiểm thử unsafe methods.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và token của WebSession.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): bảo vệ request thay đổi trạng thái và các lớp phòng vệ bổ sung.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF filter, request handlers, and `HiddenHttpMethodFilter` in Servlet.
+- [Spring Security — CSRF Features, HiddenHttpMethodFilter](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html): hidden `_method` example and recommendation to run before security.
+- [Spring Framework — HiddenHttpMethodFilter Servlet Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html): overriding POST to PUT/PATCH/DELETE and ordering with multipart.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): the `spring.mvc.hiddenmethod.filter.enabled` property.
+- [Spring Framework — HiddenHttpMethodFilter Reactive Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/filter/reactive/HiddenHttpMethodFilter.html): method-override `WebFilter` in WebFlux.
+- [Spring Framework — Reactive Core, WebFilters](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): `WebFilter` registration and ordering.
+- [Spring Security — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, invalid tokens, and testing unsafe methods.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and `WebSession` tokens.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): protecting state-changing requests and complementary defenses.

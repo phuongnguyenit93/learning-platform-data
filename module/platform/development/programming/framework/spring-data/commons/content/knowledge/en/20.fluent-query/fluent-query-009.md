@@ -1,74 +1,74 @@
-# Tái sử dụng mô hình lọc mà giữ rõ phạm vi store
+# Reusing a Filter Model While Keeping Store Boundaries Clear
 
-## 1. Vấn đề: cùng yêu cầu tìm kiếm, khác cách lưu trữ
+## 1. The Problem: Same Search Requirement, Different Storage Models
 
-Một ứng dụng có thể tìm khách hàng trong cơ sở dữ liệu quan hệ hoặc một collection tài liệu. Ở cả hai nơi, yêu cầu nghiệp vụ có thể giống nhau:
+An application might search for customers in a relational database or a document collection. In both places, the business requirement can be identical:
 
-- Lọc theo quốc gia.
-- Tìm tên bắt đầu bằng một tiền tố.
-- Chọn khách hàng đang hoặc không còn hoạt động.
-- Trả về một trang thông tin ngắn gọn.
+- Filter by country.
+- Find names starting with a prefix.
+- Select active or inactive customers.
+- Return a concise page of summary information.
 
-Spring Data Commons cung cấp các abstraction như `Example`, `ExampleMatcher`, `Pageable` và `FluentQuery` để biểu diễn nhiều phần của luồng này. Tuy nhiên, abstraction chung không làm các kho dữ liệu có cùng mô hình ánh xạ, collation, index hoặc cách thực thi.
+Spring Data Commons provides abstractions such as `Example`, `ExampleMatcher`, `Pageable`, and `FluentQuery` to express many parts of this flow. However, shared abstractions do not give different data stores the same mapping model, collation, indexes, or execution mechanics.
 
-Mục tiêu tái sử dụng hợp lý là:
+A sound reuse goal is:
 
-> Giữ chung ý nghĩa bộ lọc và hợp đồng kết quả; ánh xạ điều kiện, thuộc tính và khả năng thực thi tại adapter của từng store.
+> Keep the filter semantics and result contract shared; map criteria, properties, and execution capabilities inside each store's adapter.
 
-Trong bài này, **store** là loại kho dữ liệu cùng Spring Data module thực thi truy vấn, chẳng hạn JPA cho dữ liệu quan hệ hoặc MongoDB cho tài liệu. Ví dụ minh họa hai adapter đồng bộ; không coi chúng là một triển khai đồng nhất cho mọi module Spring Data.
+In this lesson, a **store** refers to the data-store kind together with the Spring Data module executing queries, such as JPA for relational data or MongoDB for documents. The examples illustrate two synchronous adapters; do not treat them as a uniform implementation across every Spring Data module.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tách mô hình lọc nghiệp vụ khỏi entity và document.
-- Dựng `Example` phù hợp với từng kiểu domain được lưu.
-- Tái sử dụng callback khi các khả năng cần thiết thực sự tương thích.
-- Xác định phần nào cần giữ riêng ở adapter.
-- Tránh cam kết quá mức về projection, sắp xếp, phân trang và tính nhất quán giữa các store.
+- Separate the business filter model from entities and documents.
+- Construct an `Example` suited to each persisted domain type.
+- Reuse callbacks when the required capabilities are genuinely compatible.
+- Identify which parts must remain isolated inside adapters.
+- Avoid overpromising on projections, sorting, pagination, and cross-store consistency.
 
-## 2. Ba lớp cần phân biệt
+## 2. Three Layers to Distinguish
 
-| Lớp | Chịu trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| Mô hình lọc dùng chung | Ý nghĩa đầu vào, chuẩn hóa và kiểm tra quy tắc | `CustomerFilter` |
-| Ánh xạ theo store | Chuyển bộ lọc thành probe, matcher và đường dẫn thuộc tính | `Example<CustomerEntity>` hoặc `Example<CustomerDocument>` |
-| Thực thi và trả kết quả | Gọi repository, chọn projection, phân trang và chuyển kết quả | `findBy(example, callback)` |
+| Shared filter model | Input semantics, normalization, and rule validation | `CustomerFilter` |
+| Store-specific mapping | Converting the filter into probe, matcher, and property paths | `Example<CustomerEntity>` or `Example<CustomerDocument>` |
+| Execution and result delivery | Invoking the repository, choosing projections, paginating, and mapping results | `findBy(example, callback)` |
 
 ~~~mermaid
 flowchart TD
-    F["CustomerFilter: ý nghĩa bộ lọc"] --> J["Mapper JPA"]
-    F --> M["Mapper MongoDB"]
-    J --> JE["Example của CustomerEntity"]
-    M --> ME["Example của CustomerDocument"]
-    JE --> JR["JPA repository và callback"]
-    ME --> MR["MongoDB repository và callback"]
-    JR --> R["Page của CustomerSummary"]
+    F["CustomerFilter: filter semantics"] --> J["JPA Mapper"]
+    F --> M["MongoDB Mapper"]
+    J --> JE["Example of CustomerEntity"]
+    M --> ME["Example of CustomerDocument"]
+    JE --> JR["JPA repository and callback"]
+    ME --> MR["MongoDB repository and callback"]
+    JR --> R["Page of CustomerSummary"]
     MR --> R
 ~~~
 
-Hai nhánh cùng trả một hợp đồng dữ liệu cho tầng gọi, nhưng vẫn có implementation, giới hạn và đặc điểm thực thi riêng.
+Both branches return the same data contract to the caller, while retaining distinct implementations, limits, and execution characteristics.
 
-### 2.1. Không dùng entity làm mô hình lọc chung
+### 2.1. Do Not Use an Entity as the Shared Filter Model
 
-Một entity JPA có thể chứa ID, quan hệ, phiên bản optimistic locking và metadata auditing. Document có thể có những thuộc tính, ID hoặc cấu trúc lồng khác.
+A JPA entity may contain IDs, relationships, optimistic locking versions, and auditing metadata. A document may have different properties, IDs, or nested structures.
 
-Nếu dùng trực tiếp một trong hai làm đầu vào tìm kiếm chung:
+If either is used directly as the shared search input:
 
-- Tầng gọi phải biết chi tiết của store đó.
-- Trường được gán sẵn có thể vô tình trở thành điều kiện QBE.
-- Chuyển sang store khác dễ kéo theo phụ thuộc ánh xạ.
-- Giá trị `null` vừa có thể biểu thị thiếu bộ lọc, vừa bị hiểu thành trạng thái dữ liệu.
+- The caller has to know details of that store.
+- Pre-populated fields can accidentally become QBE criteria.
+- Switching to another store drags mapping dependencies along.
+- A `null` value can both represent an absent filter and be interpreted as data state.
 
-Một kiểu đầu vào riêng giúp quy định rõ tiêu chí nào có mặt mà không mang theo trạng thái persistence không liên quan.
+A dedicated input type makes explicit which criteria are present without carrying unrelated persistence state.
 
-### 2.2. Không dùng đối tượng fluent query làm mô hình lọc
+### 2.2. Do Not Use a Fluent Query Object as a Filter Model
 
-`FetchableFluentQuery` là đối tượng được repository cung cấp trong một lần thực thi callback. Nó không phải DTO bộ lọc có thể lưu, truyền qua tầng ứng dụng rồi dùng lại về sau.
+`FetchableFluentQuery` is an object provided by a repository during a single callback execution. It is not a filter DTO that can be stored, passed across application layers, and reused later.
 
-Có thể dùng lại dữ liệu bộ lọc hoặc một hàm callback không giữ trạng thái thực thi. Không giữ lại đối tượng query từ lần gọi trước để thực thi với repository khác.
+You can reuse filter data or a stateless callback function. Do not retain a query object from an earlier call to execute against another repository.
 
-## 3. Định nghĩa hợp đồng bộ lọc
+## 3. Defining the Filter Contract
 
-Các ví dụ dùng cú pháp `record` của Java 17 trở lên. Mỗi kiểu `public` đặt trong file Java riêng khi đưa vào ứng dụng thực hành; những file này chỉ là mã minh họa trong bài.
+The examples use Java 17+ `record` syntax. Place each `public` type in its own Java file when putting this into a real project; these snippets are illustrative code within the lesson.
 
 ~~~java
 import java.util.Locale;
@@ -98,21 +98,21 @@ public record CustomerFilter(
 }
 ~~~
 
-Hợp đồng của kiểu này:
+Contract of this type:
 
-| Thuộc tính | Giá trị có mặt | Giá trị vắng mặt |
+| Property | Present Value | Absent Value |
 | --- | --- | --- |
-| `country` | Khớp mã quốc gia đã chuẩn hóa chữ hoa | `null`: không lọc quốc gia |
-| `namePrefix` | Tên bắt đầu bằng tiền tố, yêu cầu bỏ qua hoa thường | `null`: không lọc tên |
-| `active` | `true` hoặc `false` là điều kiện cụ thể | `null`: không lọc trạng thái |
+| `country` | Matches uppercase-normalized country code | `null`: do not filter by country |
+| `namePrefix` | Name starts with prefix, requesting case-insensitivity | `null`: do not filter by name |
+| `active` | `true` or `false` as a concrete filter condition | `null`: do not filter by status |
 
-Chuỗi rỗng hoặc chỉ có khoảng trắng được chuẩn hóa thành `null`. Đây là quy tắc ứng dụng chủ động chọn, không phải hành vi QBE tự áp dụng.
+Empty or whitespace-only strings are normalized to `null`. This is an intentional application rule, not automatic QBE behavior.
 
-Dữ liệu được lưu cũng cần tuân thủ quy ước mã quốc gia. Chuẩn hóa riêng đầu vào thành `VN` không tự sửa những bản ghi đã lưu dưới một quy ước khác.
+Stored data must also follow the country-code convention. Normalizing inputs to `VN` alone does not fix records stored under a different convention.
 
-Đối với tên, “bỏ qua hoa thường” chưa định nghĩa đầy đủ cách xử lý dấu tiếng Việt, Unicode hoặc thứ tự ngôn ngữ. Nếu nghiệp vụ yêu cầu các kết quả giống hệt nhau giữa nhiều store, phải quy định và kiểm chứng các trường hợp đó. Không mặc định `ignoreCase()` có cùng cách thực thi trên mọi kho.
+For names, “case-insensitive” does not fully define how Vietnamese diacritics, Unicode forms, or locale collations are handled. If business logic requires identical results across multiple stores, specify and verify those cases explicitly. Do not assume `ignoreCase()` executes identically across every store.
 
-### 3.1. Boolean phải biểu diễn được ba trạng thái
+### 3.1. Boolean Must Represent Three States
 
 ~~~java
 CustomerFilter activeOnly =
@@ -125,11 +125,11 @@ CustomerFilter anyActivity =
         new CustomerFilter("VN", null, null);
 ~~~
 
-Nếu thay `Boolean` bằng `boolean`, trạng thái mặc định `false` không còn phân biệt được “không cung cấp bộ lọc” với “chỉ lấy khách hàng không hoạt động”.
+If `Boolean` were replaced with `boolean`, the default value `false` could no longer distinguish “no filter supplied” from “inactive customers only”.
 
-Tương tự, nếu cần tìm những bản ghi có một trường thực sự `null`, hợp đồng nên có cách biểu diễn riêng, chẳng hạn một enum `ANY / IS_NULL / HAS_VALUE`. Không dùng cùng một `null` để mang hai ý nghĩa mâu thuẫn.
+Similarly, if you need to find records where a field is actually `null`, the contract should represent that separately—for example with an enum `ANY / IS_NULL / HAS_VALUE`. Do not use the same `null` to carry two conflicting meanings.
 
-### 3.2. Tách thứ tự và cửa sổ trang khỏi điều kiện
+### 3.2. Separating Sort Order and Page Window from Criteria
 
 ~~~java
 public enum CustomerOrder {
@@ -149,7 +149,7 @@ public record CustomerPage(
     public CustomerPage {
         if (number < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "Trang phải >= 0; kích thước từ 1 đến 100");
+                    "Page must be >= 0; size must be between 1 and 100");
         }
 
         Objects.requireNonNull(order, "order");
@@ -157,15 +157,15 @@ public record CustomerPage(
 }
 ~~~
 
-Bộ lọc xác định tập dữ liệu phù hợp. Thứ tự và số trang xác định cách đọc tập đó. Tách hai khái niệm giúp cùng một `CustomerFilter` phục vụ việc đọc trang, đếm hoặc kiểm tra tồn tại.
+The filter defines the matching dataset. Sort order and page bounds define how that set is read. Separating the two concepts lets the same `CustomerFilter` serve paginated reads, counts, or existence checks.
 
-Enum thứ tự cũng giúp tầng gọi không phải gửi trực tiếp tên thuộc tính nội bộ như `fullName` hoặc `displayName`.
+An order enum also prevents callers from directly sending internal property names such as `fullName` or `displayName`.
 
-## 4. Giữ mô hình lưu trữ riêng cho từng adapter
+## 4. Keeping Storage Models Separate per Adapter
 
-Giả sử JPA dùng thuộc tính Java `fullName`, còn MongoDB dùng `displayName`. Hai thuộc tính đều phục vụ khái niệm “tên hiển thị” của nghiệp vụ.
+Suppose JPA uses the Java property `fullName`, while MongoDB uses `displayName`. Both properties serve the business concept of “display name”.
 
-### 4.1. Mô hình JPA
+### 4.1. JPA Model
 
 ~~~java
 import jakarta.persistence.Column;
@@ -208,7 +208,7 @@ public interface JpaCustomerRepository
 }
 ~~~
 
-### 4.2. Mô hình MongoDB
+### 4.2. MongoDB Model
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -249,22 +249,22 @@ public interface MongoCustomerRepository
 }
 ~~~
 
-Hai repository thuộc hai module khác nhau. Khi đặt cả hai trong một ứng dụng, cấu hình package quét repository, domain và hạ tầng kết nối phải phân biệt rõ. Tên bean khác nhau không thay thế việc cấu hình repository factory đúng module.
+These two repositories belong to two different modules. When placing both in one application, keep repository scan packages, domain packages, and connection infrastructure clearly separated. Having different bean names does not replace configuring repository factories per module properly.
 
-### 4.3. Dùng đường dẫn thuộc tính domain trong matcher và sort
+### 4.3. Using Domain Property Paths in Matchers and Sorts
 
-| Khái niệm | JPA | MongoDB |
+| Concept | JPA | MongoDB |
 | --- | --- | --- |
-| Thuộc tính tên trong Java | `fullName` | `displayName` |
-| Tên trường lưu trữ minh họa | `full_name` | `display_name` |
-| Đường dẫn dùng cho matcher | `"fullName"` | `"displayName"` |
-| Đường dẫn dùng cho sắp xếp theo tên | `"fullName"` | `"displayName"` |
+| Name property in Java | `fullName` | `displayName` |
+| Illustrative storage field name | `full_name` | `display_name` |
+| Path used for matcher | `"fullName"` | `"displayName"` |
+| Path used for sorting by name | `"fullName"` | `"displayName"` |
 
-Với các API ánh xạ theo domain trong ví dụ, dùng tên thuộc tính Java; adapter chịu trách nhiệm chuyển sang tên trường lưu trữ. Không lấy tên cột hoặc tên field vật lý làm một chuẩn chung cho mọi store.
+With the domain-mapped APIs in this example, use Java property names; the adapter translates them to storage field names. Do not treat physical column or field names as a single universal standard across all stores.
 
-## 5. Ánh xạ cùng bộ lọc thành hai Example
+## 5. Mapping the Same Filter into Two Examples
 
-### 5.1. Mapper JPA
+### 5.1. JPA Mapper
 
 ~~~java
 import java.util.Objects;
@@ -300,7 +300,7 @@ public final class JpaCustomerExamples {
 }
 ~~~
 
-### 5.2. Mapper MongoDB
+### 5.2. MongoDB Mapper
 
 ~~~java
 import java.util.Objects;
@@ -336,29 +336,29 @@ public final class MongoCustomerExamples {
 }
 ~~~
 
-Các mapper cùng thể hiện ý định nghiệp vụ, nhưng mỗi mapper biết đúng kiểu probe và tên thuộc tính của store mình.
+Both mappers express the same business intent, yet each mapper knows the exact probe type and property names of its own store.
 
-Điểm dùng chung là `CustomerFilter` và quy tắc xử lý đầu vào. Không cần ép hai mapper thành một hàm generic nhận hàng loạt tên field dạng chuỗi chỉ để giảm vài dòng code.
+What is shared is `CustomerFilter` and input-handling rules. There is no need to force both mappers into a single generic function accepting string field names just to save a few lines of code.
 
-### 5.3. Vì sao không dùng một Example cho cả hai?
+### 5.3. Why Not Use One Example for Both?
 
-`Example<CustomerEntity>` chứa một probe thuộc mô hình JPA. Nó không tự trở thành `Example<CustomerDocument>` khi chuyển sang MongoDB.
+`Example<CustomerEntity>` holds a probe belonging to the JPA model. It does not magically become `Example<CustomerDocument>` when moving to MongoDB.
 
-Ép kiểu generic không chuyển đổi:
+Generic casts do not convert:
 
-- Kiểu runtime của probe.
-- Metadata ánh xạ.
-- Tên thuộc tính trong matcher.
-- Cấu trúc quan hệ hoặc tài liệu.
-- Ngữ nghĩa ID của domain.
+- The runtime type of the probe.
+- Mapping metadata.
+- Property names in the matcher.
+- Relational or document structure.
+- Domain ID semantics.
 
-Cần dựng `Example` mới cho đúng model. Việc tái sử dụng một đối tượng matcher chỉ hợp lý khi toàn bộ đường dẫn và quy tắc liên quan thực sự phù hợp; trong ví dụ này, đường dẫn tên đã khác nhau.
+A fresh `Example` must be built for the target model. Reusing a single matcher object only makes sense when every referenced path and rule genuinely matches; in this example, the name paths already differ.
 
-Mỗi lần dựng bộ lọc nên tạo probe mới. Không giữ một probe chung trong singleton service rồi sửa nó theo từng request; `Example` giữ tham chiếu đến probe nên trạng thái dùng chung có thể làm các yêu cầu ảnh hưởng lẫn nhau.
+Create a fresh probe each time you build a filter. Do not keep one shared probe inside a singleton service and mutate it per request; `Example` holds a reference to the probe, so shared mutable state can cause requests to interfere with one another.
 
-## 6. Chia sẻ hợp đồng kết quả, giữ projection theo adapter
+## 6. Sharing the Result Contract While Keeping Projections in Adapters
 
-Giả sử tầng ứng dụng chỉ cần một ID có thể truyền ra ngoài và tên hiển thị:
+Suppose the application layer only needs an externally transferable ID and display name:
 
 ~~~java
 public record CustomerSummary(
@@ -367,7 +367,7 @@ public record CustomerSummary(
 }
 ~~~
 
-Mỗi adapter có thể dùng projection phù hợp với domain của nó:
+Each adapter can use a projection matching its domain:
 
 ~~~java
 public interface JpaCustomerView {
@@ -383,17 +383,17 @@ public interface MongoCustomerView {
 }
 ~~~
 
-Hai projection này phục vụ cùng một kết quả nghiệp vụ nhưng có tên getter và kiểu ID khác nhau. Adapter chuyển chúng sang `CustomerSummary` sau khi truy vấn.
+Both projections serve the same business result while having different getter names and ID types. Each adapter maps them into `CustomerSummary` after querying.
 
-`as(ProjectionType.class)` yêu cầu Spring Data ánh xạ kết quả theo kiểu đích; đó không phải phép ép kiểu Java. Ví dụ giả định module và phiên bản đang dùng hỗ trợ QBE fluent cùng các projection interface đơn giản này. Nếu dạng projection mong muốn không được hỗ trợ, chọn một cách ánh xạ khác có chủ đích tại adapter.
+`as(ProjectionType.class)` instructs Spring Data to map results into the target type; it is not a Java cast. This example assumes the module and version in use support fluent QBE together with these simple interface projections. If a desired projection shape is unsupported, explicitly choose another mapping approach inside the adapter.
 
-Chuyển `Long` thành `String` chỉ thống nhất định dạng truyền tải. Nó không làm ID từ hai store trở thành cùng một định danh nghiệp vụ. Nếu hợp nhất dữ liệu từ nhiều nguồn, cần một mã nghiệp vụ chung hoặc thông tin nguồn phù hợp.
+Converting `Long` to `String` only unifies the transport format. It does not make IDs from two stores the same business identifier. If merging data from multiple sources, you need a shared business code or appropriate source metadata.
 
-## 7. Tái sử dụng callback ở mức nào?
+## 7. To What Extent Can Callbacks Be Reused?
 
-### 7.1. Callback có thể dùng chung khi không mang tên thuộc tính riêng
+### 7.1. A Callback Can Be Shared When It Carries No Store-Specific Property Names
 
-Một hành vi đơn giản là “chọn projection và trả về trang” có thể viết bằng API Commons:
+A simple behavior like “select projection and return a page” can be written using Commons APIs:
 
 ~~~java
 import java.util.Objects;
@@ -423,13 +423,13 @@ public final class ReadPlans {
 }
 ~~~
 
-Hàm này tái sử dụng **cách lấy kết quả**, không tái sử dụng query đang chạy. Nó nhận vào kiểu projection và cấu hình trang do adapter đã lựa chọn.
+This method reuses **how results are retrieved**, not a running query. It receives the projection type and page configuration chosen by the adapter.
 
-Tính generic của hàm không chứng minh mọi store hỗ trợ mọi kiểu projection. Adapter vẫn chịu trách nhiệm chọn đầu vào phù hợp và bảo đảm khả năng thực thi.
+Being generic does not prove every store supports every projection kind. Each adapter remains responsible for supplying valid inputs and ensuring execution compatibility.
 
-### 7.2. Đối tượng query chỉ sống trong lần gọi findBy
+### 7.2. The Query Object Lives Only During the findBy Call
 
-Cách sử dụng đúng:
+Correct usage:
 
 ~~~java
 Page<JpaCustomerView> rows = repository.findBy(
@@ -437,22 +437,22 @@ Page<JpaCustomerView> rows = repository.findBy(
         ReadPlans.pageAs(JpaCustomerView.class, pageable));
 ~~~
 
-Ở đây `repository` là `JpaCustomerRepository`, `filter` là `CustomerFilter` và `pageable` do adapter JPA tạo.
+Here `repository` is `JpaCustomerRepository`, `filter` is `CustomerFilter`, and `pageable` is built by the JPA adapter.
 
-Không trả query ra ngoài để dùng lại:
+Do not return the query outside for reuse:
 
 ~~~java
-// Không hợp lệ: callback phải trả kết quả, không trả fluent query.
+// Invalid: callback must return a result, not the fluent query.
 // repository.findBy(example, query -> query);
 ~~~
 
-Không lưu query vào field của helper, không đưa query vào một tác vụ chạy sau callback và không thử chuyển query đó sang repository khác.
+Do not store the query in a helper field, do not pass the query into a task running after the callback, and do not attempt to pass that query to another repository.
 
-Nếu cần chạy lại cùng yêu cầu, dùng lại mô hình lọc và gọi repository lần nữa. Nếu cần cache dữ liệu, cache kết quả theo một chính sách rõ ràng; không cache đối tượng thực thi query.
+If you need to re-run the same request, reuse the filter model and call the repository again. If you need to cache data, cache the results under an explicit policy; never cache the query execution object.
 
-### 7.3. Helper chỉ đáng dùng khi làm rõ ý định
+### 7.3. Helpers Are Only Worth Using When They Clarify Intent
 
-Với một callback ngắn, viết trực tiếp vẫn rất rõ:
+For a short callback, writing it inline remains very clear:
 
 ~~~java
 Page<JpaCustomerView> rows = repository.findBy(
@@ -462,11 +462,11 @@ Page<JpaCustomerView> rows = repository.findBy(
                 .page(pageable));
 ~~~
 
-Hai cách diễn đạt cùng một hành vi. Không cần tạo một tầng helper chỉ để che đi mọi lời gọi repository. Phần đáng tái sử dụng trước tiên là hợp đồng bộ lọc và quy tắc nghiệp vụ.
+Both express the exact same behavior. There is no need to introduce a helper layer just to wrap every repository call. What deserves reuse first is the filter contract and business rules.
 
-## 8. Hai adapter cùng thực hiện một hợp đồng đọc
+## 8. Two Adapters Implementing the Same Read Contract
 
-### 8.1. Giao diện dùng ở tầng ứng dụng
+### 8.1. Interface Used at the Application Layer
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -479,9 +479,9 @@ public interface CustomerReader {
 }
 ~~~
 
-Giao diện này chủ động dùng `Page` của Commons vì cả hai implementation trong ví dụ là đồng bộ và cùng hỗ trợ phân trang dạng này. Nó không hứa hỗ trợ mọi mô hình thực thi, đặc biệt là reactive.
+This interface intentionally uses Commons `Page` because both implementations in the example are synchronous and support this form of pagination. It does not promise support for every execution model, especially reactive ones.
 
-### 8.2. Adapter JPA
+### 8.2. JPA Adapter
 
 ~~~java
 import java.util.Objects;
@@ -533,9 +533,9 @@ public class JpaCustomerReader implements CustomerReader {
 }
 ~~~
 
-Adapter biết đường dẫn `fullName` và kiểu ID `Long`. `Page.map` chuyển từng phần tử nhưng giữ metadata của trang; không cần tự dựng lại tổng số từ độ dài trang.
+This adapter knows the `fullName` path and `Long` ID type. `Page.map` converts each element while preserving page metadata; there is no need to manually reconstruct total counts from page length.
 
-### 8.3. Adapter MongoDB
+### 8.3. MongoDB Adapter
 
 ~~~java
 import java.util.Objects;
@@ -587,13 +587,13 @@ public class MongoCustomerReader implements CustomerReader {
 }
 ~~~
 
-Adapter biết đường dẫn `displayName`, kiểu ID `String` và repository MongoDB. Nó không sử dụng entity JPA hoặc metadata của JPA để suy ra truy vấn.
+This adapter knows the `displayName` path, `String` ID type, and MongoDB repository. It does not use JPA entities or JPA metadata to derive queries.
 
-Các kiểu tự định nghĩa trong ví dụ cần được import theo package của ứng dụng. Mô hình chung nên nằm ở package không phụ thuộc các kiểu lưu trữ; mapper, projection và repository của mỗi store nằm trong nhánh adapter tương ứng.
+Custom types in the example should be imported according to your application's package structure. The shared model should live in a package independent of storage types; each store's mapper, projection, and repository belong in that store's adapter branch.
 
-### 8.4. Chọn implementation một cách rõ ràng
+### 8.4. Choosing an Implementation Explicitly
 
-Nếu cả hai adapter được đăng ký thành bean, constructor chỉ yêu cầu `CustomerReader` sẽ có nhiều ứng viên. Có thể chọn adapter ở tầng cấu hình hoặc dùng qualifier:
+If both adapters are registered as beans, a constructor requiring only `CustomerReader` will have multiple candidates. You can pick the adapter at the configuration layer or via a qualifier:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -611,80 +611,80 @@ public class CustomerSearchService {
 }
 ~~~
 
-Ví dụ này chọn nhánh JPA. Chuyển lựa chọn store không đòi caller biết tên field của entity/document, nhưng vẫn cần cấu hình đúng nguồn dữ liệu và repository factory.
+This example selects the JPA branch. Switching the chosen store does not require the caller to know entity/document field names, though data sources and repository factories still must be configured properly.
 
-Không suy ra rằng việc có hai implementation đồng nghĩa ứng dụng tự đồng bộ dữ liệu, tự chuyển nguồn khi lỗi hoặc có kết quả giống nhau ở mọi thời điểm. Những hành vi đó là yêu cầu riêng cần được thiết kế rõ.
+Do not infer that having two implementations means the application automatically syncs data, fails over on errors, or yields identical results at all times. Those behaviors are separate requirements that must be explicitly designed.
 
-## 9. Kiểm soát phần hợp đồng chung thực sự có ý nghĩa
+## 9. Controlling the Meaningful Parts of the Shared Contract
 
-Hai adapter có cùng kiểu trả về chưa đủ để nói chúng tương đương. Cần xem ý nghĩa của từng khả năng:
+Two adapters sharing the same return type is not enough to claim they are equivalent. Examine the meaning of each capability:
 
-| Khía cạnh | Phần có thể mô tả chung | Phần phải xác định theo store |
+| Aspect | What Can Be Described Commonly | What Must Be Defined per Store |
 | --- | --- | --- |
-| Trường lọc | Quốc gia, tiền tố tên, trạng thái | Đường dẫn domain và ánh xạ lưu trữ |
-| Kết hợp điều kiện | Trong bài là AND tất cả tiêu chí có mặt | Cách adapter biểu diễn trong truy vấn |
-| So khớp chuỗi | Yêu cầu tìm theo tiền tố, bỏ qua hoa thường | Collation, Unicode, biểu thức và khả năng dùng index |
-| Giá trị vắng mặt | `null` trong filter nghĩa là không lọc | Khác biệt giữa field thiếu, field null và giá trị lưu |
-| Projection | ID và tên cần trả | Kiểu projection, quy tắc ánh xạ và dữ liệu thực sự được đọc |
-| Phân trang | Số trang bắt đầu từ 0, kích thước có giới hạn | Chi phí đọc trang, đếm và ảnh hưởng của thay đổi dữ liệu |
-| Sắp xếp | Tăng/giảm theo tên | Tên thuộc tính, thứ tự null, collation và kiểu ID |
-| Transaction | Yêu cầu nhất quán của nghiệp vụ | Transaction manager và cơ chế của từng kho |
-| Thực thi reactive | Một nhu cầu đọc bất đồng bộ riêng nếu có | Interface, kiểu trả về và vòng đời của API reactive |
+| Filter fields | Country, name prefix, status | Domain paths and storage mapping |
+| Condition combination | In this lesson, AND of all present criteria | How the adapter expresses it in queries |
+| String matching | Prefix search requirement, case-insensitive | Collation, Unicode, expressions, and index usability |
+| Absent value | `null` in filter means do not filter | Difference among missing field, null field, and stored value |
+| Projection | ID and name to return | Projection kind, mapping rules, and data actually read |
+| Pagination | Zero-based page index, bounded size | Page read cost, counting, and effect of mutating data |
+| Sorting | Ascending/descending by name | Property name, null order, collation, and ID type |
+| Transaction | Business consistency requirement | Transaction manager and mechanism of each store |
+| Reactive execution | Separate asynchronous read need, if any | Interfaces, return types, and lifecycle of the reactive API |
 
-### 9.1. Quy tắc so khớp không tự đồng nhất
+### 9.1. Matching Rules Are Not Automatically Uniform
 
-`startsWith().ignoreCase()` thể hiện cùng ý định ở hai mapper. Tuy nhiên, không nên suy ra nó xử lý mọi ký tự tiếng Việt, dấu, dạng Unicode hoặc ký tự đặc biệt giống hệt nhau.
+`startsWith().ignoreCase()` expresses the same intent in both mappers. However, do not infer that it handles every Vietnamese character, diacritic, Unicode normalization form, or special character identically.
 
-Nếu cần khả năng tìm kiếm đồng nhất cao giữa các nguồn, có thể thiết kế một trường tìm kiếm đã chuẩn hóa tại thời điểm ghi và dùng cùng quy tắc chuẩn hóa ở đầu vào. Khi đó phải định nghĩa cách cập nhật trường này và cách chuyển đổi dữ liệu cũ.
+If high search consistency across sources is required, consider storing a normalized search field at write time and applying the same normalization rule to inputs. In that case, define how that field is updated and how existing data is migrated.
 
-Không tự thay yêu cầu “tiền tố” thành “chứa”, regex tùy ý hoặc full-text chỉ vì một store hỗ trợ thuận tiện hơn. Những thay đổi đó làm thay đổi hợp đồng nghiệp vụ.
+Do not silently change a “prefix” requirement into “contains”, arbitrary regex, or full-text search just because one store supports it more conveniently. Those changes alter the business contract.
 
-### 9.2. Thứ tự ổn định trong một store khác với thứ tự giống nhau giữa hai store
+### 9.2. Stable Order Within One Store Differs from Identical Order Across Two Stores
 
-Thêm `id` sau tên giúp phân định khi nhiều khách hàng trùng tên trong cùng store. Nhưng:
+Adding `id` after name breaks ties when multiple customers share a name within the same store. However:
 
-- ID `Long` và ID `String` có thể có thứ tự khác nhau.
-- Các store có thể sắp xếp chuỗi hoặc `null` theo quy tắc khác.
-- Dữ liệu mới hoặc dữ liệu bị xóa vẫn có thể làm các trang dịch chuyển.
+- `Long` IDs and `String` IDs can order differently.
+- Stores may sort strings or `null` values under different rules.
+- Inserted or deleted data can still cause pages to shift.
 
-Nếu cần thứ tự đối chiếu giữa nhiều store, phải chọn một khóa nghiệp vụ dùng chung và định nghĩa quy tắc sắp xếp phù hợp. Chỉ thêm ID nội bộ không tạo ra bảo đảm đó.
+If a comparable order across multiple stores is needed, pick a shared business key and define an appropriate sort rule. Merely appending internal IDs does not create that guarantee.
 
-### 9.3. Không âm thầm bỏ qua tiêu chí chưa hỗ trợ
+### 9.3. Do Not Silently Ignore Unsupported Criteria
 
-Giả sử sau này có yêu cầu `minimumRevenue` nhưng adapter hiện tại chỉ dùng QBE với các phép khớp giá trị đơn giản.
+Suppose later a requirement adds `minimumRevenue`, while the current adapter only uses QBE with simple value matching.
 
-Nếu adapter bỏ qua tiêu chí mới rồi trả dữ liệu như bình thường, caller sẽ nhận kết quả rộng hơn yêu cầu mà không biết. Đây là lỗi hợp đồng.
+If the adapter ignores the new criterion and returns data as usual, the caller silently receives broader results than requested. That is a contract bug.
 
-Các hướng xử lý hợp lý:
+Reasonable ways forward:
 
-1. Dùng công cụ truy vấn thích hợp tại adapter để thực hiện đúng điều kiện.
-2. Tách yêu cầu nâng cao thành một hợp đồng khác nếu nó chỉ thuộc một store.
-3. Từ chối rõ ràng yêu cầu chưa được hỗ trợ trước khi trả kết quả.
+1. Use an appropriate query tool inside the adapter to enforce the condition properly.
+2. Split the advanced requirement into a separate contract if it only belongs to one store.
+3. Explicitly reject the unsupported request before returning results.
 
-Không tải toàn bộ dữ liệu rồi lọc trong Java như một cách thay thế mặc định. Cách đó có thể làm sai tổng số, phân trang và tăng mạnh chi phí.
+Do not load all records and filter in Java as a default workaround. That can break totals, break pagination, and sharply increase cost.
 
-## 10. Khi mở rộng bộ lọc, chọn công cụ tại adapter
+## 10. When Expanding Filters, Pick the Right Tool Inside the Adapter
 
-QBE phù hợp với một số bộ lọc theo giá trị và chuỗi. Nó không phải công cụ tổng quát cho mọi điều kiện.
+QBE fits certain value- and string-based filters. It is not a universal tool for every predicate.
 
-| Nhu cầu mới | Vì sao cần xem lại cách triển khai |
+| New Requirement | Why the Implementation Must Be Revisited |
 | --- | --- |
-| Khoảng thời gian hoặc giá trị lớn hơn/nhỏ hơn | Probe không biểu diễn trực tiếp các phép so sánh này |
-| Nhóm điều kiện AND/OR lồng nhau | `matchingAll` hoặc `matchingAny` không phải cây điều kiện tùy ý |
-| Thống kê theo nhóm, tổng doanh thu | Đây là nhu cầu aggregation, không chỉ lọc thực thể |
-| Full-text hoặc xếp hạng độ liên quan | Có đặc điểm và khả năng riêng của từng store |
-| Quan hệ hoặc collection phức tạp | Mô hình dữ liệu và cách truy vấn không giống nhau |
-| Cursor hoặc scrolling | Vị trí đọc và khả năng hỗ trợ cần được xác định riêng |
+| Date ranges or greater-than/less-than comparisons | Probes do not express range comparisons directly |
+| Nested AND/OR condition groups | `matchingAll` or `matchingAny` is not an arbitrary predicate tree |
+| Grouped statistics or total revenue | This is an aggregation need, not simple entity filtering |
+| Full-text search or relevance ranking | Store-specific features and capabilities apply |
+| Complex relationships or collections | Data models and query shapes differ |
+| Cursors or scrolling | Read positions and support must be evaluated separately |
 
-Có thể giữ nguyên mô hình lọc chung nếu ý nghĩa nghiệp vụ vẫn thực hiện được ở các adapter. Implementation JPA có thể chuyển sang một công cụ như Specifications hoặc truy vấn tùy chỉnh; implementation MongoDB có thể dùng API truy vấn hoặc aggregation phù hợp.
+You can preserve the shared filter model as long as the business semantics can be fulfilled in the adapters. The JPA implementation can switch to a tool such as Specifications or custom queries; the MongoDB implementation can use appropriate query or aggregation APIs.
 
-Điều cần giữ là hợp đồng đầu vào/đầu ra và ngữ nghĩa đã công bố. Không bắt buộc cả hai store phải tiếp tục dùng `Example` chỉ để có code bề ngoài giống nhau.
+What must be preserved is the input/output contract and published semantics. There is no requirement for both stores to keep using `Example` merely so the code looks superficially similar.
 
-Nếu một trường chỉ có ý nghĩa ở một nguồn, ví dụ lựa chọn tìm kiếm đặc thù theo cấu trúc tài liệu, hãy cân nhắc một kiểu yêu cầu riêng. Tránh nhét mọi đặc tính của tất cả store vào một DTO chung đầy tham số mà mỗi adapter chỉ hiểu một phần.
+If a field is meaningful only to one source—such as a search option tied specifically to document structure—consider a dedicated request type. Avoid stuffing every store-specific feature into one shared DTO full of parameters that each adapter only partially understands.
 
-## 11. Cùng mô hình lọc cho tìm, đếm và tồn tại
+## 11. Same Filter Model for Finding, Counting, and Checking Existence
 
-Một mapper `from(filter)` có thể dùng cho các thao tác khác nhau trong đúng adapter:
+A `from(filter)` mapper can serve different operations within the right adapter:
 
 ~~~java
 CustomerFilter filter =
@@ -697,7 +697,7 @@ long total = jpaRepository.count(example);
 boolean present = jpaRepository.exists(example);
 ~~~
 
-Hoặc dùng fluent callback nếu phù hợp với cách tổ chức code:
+Or use fluent callbacks if that matches your code organization:
 
 ~~~java
 long total = jpaRepository.findBy(
@@ -709,27 +709,27 @@ boolean present = jpaRepository.findBy(
         query -> query.exists());
 ~~~
 
-Các đoạn trên là những lựa chọn riêng, không có nghĩa cần gọi tất cả trong cùng một request.
+The snippets above are alternative options, not a requirement to call all of them in a single request.
 
-Đối với MongoDB, dùng mapper và repository MongoDB tương ứng. Không lấy `Example<CustomerEntity>` truyền sang repository tài liệu.
+For MongoDB, use the MongoDB mapper and repository. Do not pass `Example<CustomerEntity>` into the document repository.
 
-Những điểm cần giữ:
+Points to maintain:
 
-- Tổng số phải dùng cùng định nghĩa bộ lọc với danh sách.
-- `exists` trả lời về toàn bộ tập phù hợp, không chỉ nội dung một trang.
-- Nếu `Page` đã cung cấp tổng số cần hiển thị, thường không cần gọi `count` thêm.
-- Các lần đọc riêng không mặc nhiên quan sát cùng một trạng thái dữ liệu.
-- Một mô hình lọc dùng chung không tạo transaction xuyên nhiều store.
+- Total counts must use the exact same filter definition as the list.
+- `exists` answers for the whole matching set, not just the content of one page.
+- If `Page` already provides the total needed for display, calling `count` again is usually unnecessary.
+- Separate reads do not automatically observe the exact same data state.
+- A shared filter model does not create a transaction spanning multiple stores.
 
-Khi ứng dụng có nhiều transaction manager, phạm vi transaction cần được cấu hình phù hợp với adapter. Không suy ra một annotation transaction bất kỳ sẽ bao phủ đồng nhất tất cả nguồn dữ liệu.
+When an application has multiple transaction managers, configure transaction scope per adapter appropriately. Do not assume an arbitrary transaction annotation uniformly covers every data source.
 
-Nếu adapter trả stream hoặc dùng reactive API, hợp đồng vòng đời và quản lý tài nguyên cũng cần được thể hiện riêng. Không dùng chung một callback giữ query sống lâu để che đi khác biệt đó.
+If an adapter returns a stream or uses a reactive API, lifecycle and resource-management contracts must also be represented explicitly. Do not use a shared callback that keeps a query alive longer to hide those differences.
 
-## 12. Minh họa hợp đồng trên dữ liệu tương ứng
+## 12. Illustrating the Contract on Corresponding Data
 
-Giả sử hai store đã được cung cấp các khách hàng có cùng dữ liệu nghiệp vụ dưới đây. ID nội bộ của hai nguồn có thể khác.
+Assume both stores contain customers with the same business data below. Internal IDs from the two sources may differ.
 
-| Khách hàng | Tên | Quốc gia | active |
+| Customer | Name | Country | active |
 | --- | --- | --- | --- |
 | A | An Nguyen | VN | true |
 | B | Anh Pham | VN | true |
@@ -737,7 +737,7 @@ Giả sử hai store đã được cung cấp các khách hàng có cùng dữ l
 | D | An Le | VN | false |
 | E | An Smith | US | true |
 
-Tạo yêu cầu:
+Create the request:
 
 ~~~java
 CustomerFilter filter =
@@ -747,7 +747,7 @@ CustomerPage request =
         new CustomerPage(0, 20, CustomerOrder.NAME_ASC);
 ~~~
 
-Sau chuẩn hóa:
+After normalization:
 
 ~~~text
 country = "VN"
@@ -755,35 +755,35 @@ namePrefix = "an"
 active = true
 ~~~
 
-Trên dữ liệu minh họa dùng các ký tự ASCII trong tên, hai adapter được kỳ vọng trả về khách hàng A và B sau khi ánh xạ sang kết quả chung. Các khách hàng còn lại bị loại vì tiền tố, trạng thái hoặc quốc gia không phù hợp.
+On the sample data using ASCII characters in names, both adapters are expected to return customers A and B after mapping to the shared result. The remaining customers are excluded due to prefix, status, or country mismatch.
 
-Các trường hợp cần làm rõ khi triển khai thực tế:
+Cases to clarify in real implementations:
 
-| Đầu vào hoặc dữ liệu | Ý nghĩa cần giữ |
+| Input or Data | Meaning to Preserve |
 | --- | --- |
-| `active = false` | Tìm trạng thái false, không bỏ qua bộ lọc |
-| `active = null` | Không đặt điều kiện trạng thái |
-| Tiền tố chỉ có khoảng trắng | Sau chuẩn hóa thì không lọc tên |
-| Không tiêu chí nào có mặt | Ví dụ này cho phép tìm toàn bộ, nhưng vẫn phân trang |
-| Hai người cùng tên | Có tiêu chí phân định trong từng store |
-| Tên có dấu hoặc dạng Unicode khác nhau | Cần quy tắc và dữ liệu kiểm chứng theo hợp đồng |
-| Tiêu chí không được adapter hỗ trợ | Không bỏ qua âm thầm |
-| Trang vượt phạm vi | Nội dung có thể rỗng dù bộ lọc vẫn có kết quả |
+| `active = false` | Filter for `false` status, do not omit the filter |
+| `active = null` | Apply no status condition |
+| Prefix containing only whitespace | After normalization, do not filter by name |
+| No criteria present | This example permits matching all, while still paginating |
+| Two people with the same name | Include a tie-breaker criterion in each store |
+| Names with diacritics or different Unicode forms | Requires explicit rules and test data per contract |
+| Criterion unsupported by an adapter | Do not silently ignore it |
+| Out-of-range page | Content may be empty even when the filter still has matches |
 
-Đây là các tình huống minh họa hợp đồng, không phải tuyên bố đã chạy kiểm thử trên một hệ cơ sở dữ liệu cụ thể. Khi áp dụng vào dự án, những bảo đảm nghiệp vụ cần được xác nhận với chính adapter, cấu hình và dữ liệu liên quan.
+These are scenarios illustrating the contract, not a claim that tests were executed against a specific database engine. When applying them in a project, business guarantees must be verified against your actual adapters, configuration, and data.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách tổ chức phù hợp |
+| Mistake | Consequence | Proper Organization |
 | --- | --- | --- |
-| Dùng một entity làm DTO lọc cho mọi nguồn | Rò rỉ mapping và điều kiện ngầm | Tạo mô hình lọc nghiệp vụ riêng |
-| Ép kiểu một `Example` sang domain khác | Không chuyển được probe hay metadata | Dựng Example theo từng adapter |
-| Đưa tên cột hoặc field vật lý vào hợp đồng chung | Caller phụ thuộc schema của store | Dùng tên tiêu chí nghiệp vụ và ánh xạ cục bộ |
-| Cho rằng callback generic bảo đảm tương thích | Lỗi projection hoặc thiếu hỗ trợ lúc chạy | Xác định khả năng adapter trước khi tái sử dụng |
-| Dùng chung một probe mutable cho nhiều request | Bộ lọc thay đổi ngoài ý muốn | Tạo probe mới mỗi lần dựng Example |
-| Giữ query để chạy sau callback | Vượt phạm vi sống được API bảo đảm | Trả kết quả trong callback |
-| Tự thay kiểu so khớp khi chuyển store | Hai nguồn trả tập kết quả khác ý nghĩa | Giữ đúng hợp đồng hoặc công bố khác biệt |
-| Dùng ID nội bộ để cam kết cùng thứ tự giữa nguồn | Thứ tự có thể khác nhau | Định nghĩa khóa và quy tắc sắp xếp dùng chung nếu cần |
-| Thêm mọi tính năng store vào một DTO | Hợp đồng khó hiểu và có tiêu chí bị bỏ qua | Tách phần chung và yêu cầu chuyên biệt |
+| Using one entity as the filter DTO for all sources | Leaks mappings and hidden conditions | Create a dedicated business filter model |
+| Casting an `Example` to another domain type | Fails to convert probe or metadata | Build `Example` per adapter |
+| Putting physical column or field names into the shared contract | Callers depend on store schemas | Use business criterion names and map locally |
+| Assuming a generic callback guarantees compatibility | Projection errors or missing runtime support | Verify adapter capabilities before reusing |
+| Sharing one mutable probe across requests | Filter mutates unexpectedly | Create a fresh probe each time an `Example` is built |
+| Retaining a query to run after the callback | Exceeds the API-guaranteed lifetime | Return the result inside the callback |
+| Silently changing matching mode when switching stores | Two sources return semantically different result sets | Preserve the contract or declare differences |
+| Using internal IDs to promise identical cross-source ordering | Ordering can still differ | Define a shared key and sort rules if required |
+| Stuffing every store feature into one DTO | Confusing contract and ignored criteria | Separate shared parts from store-specific requirements |
 
-Tái sử dụng tốt bắt đầu từ một mô hình lọc có ý nghĩa rõ ràng. `Example`, matcher, projection và fluent callback là công cụ triển khai hợp đồng đó; chúng vẫn cần gắn với domain và khả năng thực sự của từng store.
+Good reuse begins with a clearly defined filter model. `Example`, matchers, projections, and fluent callbacks are tools for implementing that contract; they still remain tied to each domain and the real capabilities of each store.

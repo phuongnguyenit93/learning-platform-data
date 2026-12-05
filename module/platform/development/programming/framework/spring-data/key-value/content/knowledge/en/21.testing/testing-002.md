@@ -1,35 +1,35 @@
-# Kiểm thử tích hợp với Spring Context và MapKeyValueAdapter thật
+# Integration Testing with Spring Context and a Real MapKeyValueAdapter
 
-Kiểm thử tích hợp Spring Data KeyValue cần xác minh cả quá trình khởi tạo Spring lẫn hành vi lưu trữ. Một bài test chỉ gọi repository mock không kiểm tra được repository proxy, cấu hình keyspace, KeyValueTemplate hoặc adapter. Với **Spring Context** và **MapKeyValueAdapter thật**, test có thể xác nhận Spring phát hiện repository, inject đúng bean, lưu entity vào Map trong bộ nhớ và đọc lại dữ liệu qua API repository.
+Spring Data KeyValue integration testing needs to verify both Spring initialization and storage behavior. A test that only calls a mock repository cannot verify the repository proxy, keyspace configuration, KeyValueTemplate, or the adapter. With a **Spring Context** and a **real MapKeyValueAdapter**, tests can confirm that Spring discovers repositories, injects the right beans, stores entities in the in-memory Map, and reads data back through the repository API.
 
-MapKeyValueAdapter phù hợp cho bài kiểm thử vì không cần cài đặt database riêng. Dữ liệu của adapter chỉ tồn tại trong bộ nhớ của context/tiến trình, vì vậy test cần tự cô lập dữ liệu và không được dựa vào transaction rollback để dọn Map.
+MapKeyValueAdapter is well suited for tests because it does not require setting up an external database. The adapter's data only exists in the memory of the context/process, so tests must isolate data themselves and must not rely on transaction rollback to clean up the Map.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt unit test với integration test dùng Spring Context.
-- Cấu hình Map repositories để Spring tạo repository proxy.
-- Xác nhận test đang dùng MapKeyValueAdapter thật thay vì mock.
-- Kiểm tra CRUD qua repository và truy vấn qua KeyValueTemplate.
-- Kiểm tra derived query trên dữ liệu đã lưu trong Map.
-- Quản lý dữ liệu test để các test không phụ thuộc thứ tự chạy.
-- Hiểu giới hạn của MapKeyValueAdapter về persistence, transaction và concurrency.
-- Chọn giữa `@SpringJUnitConfig` và `@SpringBootTest` theo phạm vi test.
+- Distinguish unit tests from integration tests using a Spring Context.
+- Configure Map repositories so Spring creates repository proxies.
+- Verify that tests are using a real MapKeyValueAdapter instead of a mock.
+- Test CRUD via repositories and queries via KeyValueTemplate.
+- Test derived queries on data stored in the Map.
+- Manage test data so tests do not depend on execution order.
+- Understand MapKeyValueAdapter limitations regarding persistence, transactions, and concurrency.
+- Choose between `@SpringJUnitConfig` and `@SpringBootTest` based on test scope.
 
-## 1. Integration test cần kiểm tra điều gì?
+## 1. What Should an Integration Test Verify?
 
-Một integration test cho Spring Data KeyValue nên xác minh các thành phần thực sự kết nối được với nhau:
+An integration test for Spring Data KeyValue should verify that the components actually wire together properly:
 
-1. Spring Context khởi tạo thành công.
-2. Repository interface được scan và tạo thành proxy bean.
-3. Repository sử dụng KeyValueTemplate được cấu hình cho Map store.
-4. KeyValueTemplate gọi MapKeyValueAdapter thật.
-5. Metadata entity xác định đúng keyspace và ID.
-6. Dữ liệu ghi vào Map có thể được đọc, truy vấn và xóa.
-7. Derived query trả về đúng entity theo điều kiện.
+1. The Spring Context initializes successfully.
+2. Repository interfaces are scanned and created as proxy beans.
+3. Repositories use the KeyValueTemplate configured for the Map store.
+4. KeyValueTemplate invokes the real MapKeyValueAdapter.
+5. Entity metadata resolves the correct keyspace and ID.
+6. Data written to the Map can be read, queried, and deleted.
+7. Derived queries return the matching entities according to conditions.
 
-Luồng kiểm thử:
+Testing flow:
 
 ~~~mermaid
 flowchart TD
@@ -37,29 +37,29 @@ flowchart TD
     B --> C["ApplicationContext"]
     C --> D["Repository proxy"]
     D --> E["KeyValueTemplate"]
-    E --> F["MapKeyValueAdapter thật"]
-    F --> G["Map trong bộ nhớ"]
-    G --> H["Kết quả kiểm thử"]
+    E --> F["Real MapKeyValueAdapter"]
+    F --> G["In-memory Map"]
+    G --> H["Test result"]
 ~~~
 
-Nếu thay adapter bằng Mockito mock, test chỉ xác minh cách các lớp gọi nhau theo hành vi đã định nghĩa trong mock. Nó không chứng minh MapKeyValueAdapter hoạt động đúng. Vì vậy, integration test này cần để Spring tạo và sử dụng adapter thật.
+If you replace the adapter with a Mockito mock, the test only verifies how classes call each other according to mock-defined behavior. It does not prove that MapKeyValueAdapter works properly. Therefore, this integration test needs Spring to create and use the real adapter.
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Preparing Test Dependencies
 
-Dự án cần các thành phần tương ứng với phiên bản Spring Data đang dùng:
+The project needs the components matching the Spring Data version in use:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Spring Data KeyValue và Map repositories | KeyValueTemplate, MapKeyValueAdapter, repository infrastructure |
-| Spring Test | Tạo và quản lý Spring TestContext |
-| JUnit Jupiter | Chạy test và assertion |
-| Spring Boot Test (nếu dự án dùng Boot) | Cung cấp `@SpringBootTest` và tiện ích kiểm thử Boot |
+| Spring Data KeyValue and Map repositories | KeyValueTemplate, MapKeyValueAdapter, repository infrastructure |
+| Spring Test | Creates and manages Spring TestContext |
+| JUnit Jupiter | Runs tests and assertions |
+| Spring Boot Test (if the project uses Boot) | Provides `@SpringBootTest` and Boot testing utilities |
 
-Không trộn các phiên bản Spring Data khác nhau. Hãy để Spring Boot dependency management hoặc Spring Data BOM quản lý phiên bản đồng bộ. Nếu dự án không dùng Spring Boot, khai báo phiên bản tương thích của Spring Data và Spring Test theo dependency management hiện tại.
+Do not mix different Spring Data versions. Let Spring Boot dependency management or the Spring Data BOM manage versions consistently. If the project does not use Spring Boot, declare compatible versions of Spring Data and Spring Test according to your current dependency management.
 
-## 3. Khai báo entity và repository
+## 3. Declaring the Entity and Repository
 
-Ví dụ dùng entity Product có keyspace tường minh:
+The example uses a Product entity with an explicit keyspace:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -109,7 +109,7 @@ public class Product {
 }
 ~~~
 
-`@KeySpace("products")` xác định vùng dữ liệu của entity; `@Id` đánh dấu thuộc tính định danh. Trong MapKeyValueAdapter, địa chỉ của một entity là cặp keyspace và ID.
+`@KeySpace("products")` specifies the data namespace for the entity; `@Id` marks the identifier property. In MapKeyValueAdapter, an entity's address is the pair of keyspace and ID.
 
 Repository:
 
@@ -125,11 +125,11 @@ public interface ProductRepository
 }
 ~~~
 
-Repository có CRUD từ CrudRepository và một derived query để kiểm tra truy vấn theo thuộc tính. Query method cụ thể cần được QueryCreator/QueryEngine của phiên bản đang dùng hỗ trợ.
+The repository provides CRUD operations from CrudRepository and a derived query to test property-based querying. Specific query methods must be supported by the QueryCreator/QueryEngine of the version in use.
 
-## 4. Cấu hình Spring Context với Map repositories
+## 4. Configuring Spring Context with Map Repositories
 
-Với test không cần khởi động toàn bộ ứng dụng, dùng một cấu hình Spring nhỏ:
+For tests that do not need to start the full application, use a minimal Spring configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -141,15 +141,15 @@ public class MapRepositoryTestConfiguration {
 }
 ~~~
 
-`@EnableMapRepositories` kích hoạt repository scanning cho Map store. Infrastructure của Map repositories thiết lập MapKeyValueAdapter và KeyValueTemplate mặc định nếu ứng dụng không cung cấp cấu hình thay thế.
+`@EnableMapRepositories` enables repository scanning for the Map store. The Map repositories infrastructure sets up a default MapKeyValueAdapter and KeyValueTemplate if the application does not provide an alternative configuration.
 
-Dùng `basePackageClasses` để chỉ định package chứa ProductRepository. Cách này tránh ghi cứng tên package thành chuỗi và giúp refactor package an toàn hơn.
+Use `basePackageClasses` to specify the package containing ProductRepository. This avoids hardcoding package names as strings and makes package refactoring safer.
 
-Nếu repository được đặt ở package khác, hãy chỉ định package phù hợp hoặc thêm marker class trong package cần scan.
+If repositories are located in another package, specify the appropriate package or add a marker class in the package to scan.
 
-## 5. Tạo integration test bằng @SpringJUnitConfig
+## 5. Creating an Integration Test with @SpringJUnitConfig
 
-`@SpringJUnitConfig` kết hợp Spring TestContext với JUnit Jupiter. Annotation này nạp cấu hình Spring đã chỉ định, tạo ApplicationContext và inject các bean vào test.
+`@SpringJUnitConfig` combines Spring TestContext with JUnit Jupiter. This annotation loads the specified Spring configuration, creates an ApplicationContext, and injects beans into the test.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -227,19 +227,19 @@ class ProductRepositoryIntegrationTest {
 }
 ~~~
 
-Các test minh họa năm điều:
+These tests demonstrate five things:
 
-- Spring Context inject được repository và adapter.
-- Bean adapter thực tế là MapKeyValueAdapter.
-- Repository ghi và đọc được entity.
-- Derived query lọc được các entity đã lưu trong Map.
-- Repository xóa được entity theo ID.
+- The Spring Context can inject the repository and adapter.
+- The actual adapter bean is MapKeyValueAdapter.
+- The repository can write and read entities.
+- Derived queries can filter entities stored in the Map.
+- The repository can delete entities by ID.
 
-Nếu test không khởi tạo được context, hãy xem nguyên nhân ở bước scan repository, bean KeyValueTemplate, dependency version và cấu hình query creator trước khi kiểm tra assertion.
+If a test fails to initialize the context, check repository scanning, the KeyValueTemplate bean, dependency versions, and query creator configuration before inspecting assertions.
 
-## 6. Kiểm tra trực tiếp KeyValueOperations trong cùng Context
+## 6. Testing KeyValueOperations Directly in the Same Context
 
-Ngoài repository, có thể inject `KeyValueOperations` để kiểm tra template và adapter ở mức API KeyValue:
+Besides the repository, you can inject `KeyValueOperations` to test the template and adapter at the KeyValue API level:
 
 ~~~java
 @Test
@@ -256,15 +256,15 @@ void readsEntityThroughKeyValueOperations() {
 }
 ~~~
 
-Test này kiểm tra đường đi qua KeyValueOperations/KeyValueTemplate mà không cần đi qua repository proxy. Nó hữu ích khi cần xác định lỗi nằm ở repository configuration hay ở tầng template/adapter.
+This test checks the path through KeyValueOperations/KeyValueTemplate without going through the repository proxy. It is useful when you need to determine whether an error lies in repository configuration or at the template/adapter layer.
 
-Không cần viết lại mọi test CRUD qua cả hai API. Chỉ thêm test trực tiếp cho các hành vi KeyValue quan trọng mà repository không thể thể hiện rõ.
+There is no need to rewrite every CRUD test through both APIs. Only add direct tests for important KeyValue behaviors that repositories cannot clearly expose.
 
-## 7. Kiểm tra keyspace và ID
+## 7. Testing Keyspaces and IDs
 
-Với entity có `@KeySpace("products")` và `@Id = "P-100"`, dữ liệu được định vị trong keyspace products bằng ID P-100.
+For an entity with `@KeySpace("products")` and `@Id = "P-100"`, data is addressed in the `products` keyspace by ID `P-100`.
 
-Có thể kiểm tra rằng cùng một ID ở keyspace khác không xung đột bằng cách tạo một entity type khác với keyspace riêng. Ví dụ:
+You can verify that the same ID in a different keyspace does not collide by creating another entity type with its own keyspace. For example:
 
 ~~~java
 @KeySpace("customers")
@@ -293,22 +293,22 @@ public class Customer {
 }
 ~~~
 
-Khi Product và Customer cùng dùng ID P-100, hai địa chỉ logic là:
+When Product and Customer both use ID `P-100`, the two logical addresses are:
 
 | Entity | Keyspace | ID |
 |---|---|---|
 | Product | products | P-100 |
 | Customer | customers | P-100 |
 
-Đây là hai entry khác nhau vì keyspace là một phần của địa chỉ. Nếu muốn kiểm thử tình huống này qua repository, hãy khai báo CustomerRepository và bảo đảm package scan bao gồm cả hai repository.
+These are two distinct entries because the keyspace is part of the address. If you want to test this scenario via repositories, declare CustomerRepository and ensure package scanning includes both repositories.
 
-## 8. Dọn dữ liệu và cô lập test
+## 8. Data Cleanup and Test Isolation
 
-MapKeyValueAdapter giữ dữ liệu trong bộ nhớ. Khi Spring TestContext tái sử dụng ApplicationContext giữa nhiều phương thức test, các phương thức đó có thể dùng chung một adapter và một Map.
+MapKeyValueAdapter keeps data in memory. When Spring TestContext reuses an ApplicationContext across multiple test methods, those methods can share the same adapter and the same Map.
 
-Có ba cách phổ biến để giữ test độc lập:
+There are three common ways to keep tests independent:
 
-**Dọn dữ liệu sau mỗi test**
+**Clean up data after each test**
 
 ~~~java
 @AfterEach
@@ -317,47 +317,47 @@ void cleanUp() {
 }
 ~~~
 
-Đây là lựa chọn đơn giản khi một repository chỉ quản lý một keyspace và test chạy tuần tự.
+This is a simple choice when one repository manages a single keyspace and tests run sequentially.
 
-**Dùng ID riêng cho từng test**
+**Use unique IDs per test**
 
-Dùng ID có tiền tố hoặc UUID để tránh trùng với dữ liệu do test khác tạo ra. Cách này hữu ích khi test cần giữ dữ liệu của nhiều entity hoặc nhiều repository.
+Use prefixed IDs or UUIDs to avoid colliding with data created by other tests. This approach is helpful when tests need to retain data across multiple entities or multiple repositories.
 
-**Tạo Context mới khi cần**
+**Create a fresh Context when needed**
 
-Có thể dùng `@DirtiesContext` khi test làm thay đổi cấu hình hoặc trạng thái context đến mức không thể dọn bằng API thông thường. Annotation này khiến Spring đóng và tạo lại context; không nên dùng sau mọi test nếu việc dọn dữ liệu đơn giản đã đủ.
+You can use `@DirtiesContext` when a test modifies context configuration or state to a degree that cannot be cleaned up through regular APIs. This annotation causes Spring to close and recreate the context; avoid using it after every test when simple data cleanup suffices.
 
-### Không dựa vào thứ tự chạy
+### Do Not Rely on Execution Order
 
-JUnit không bảo đảm thứ tự test method theo cách ứng dụng nên phụ thuộc. Mỗi test cần tự tạo dữ liệu nó sử dụng và dọn dữ liệu của mình. Không viết test kiểu “test B chỉ chạy đúng nếu test A đã insert trước”.
+JUnit does not guarantee test method ordering in a way applications should depend on. Each test must create the data it uses and clean up its own data. Never write tests along the lines of "test B only passes if test A inserted data beforehand."
 
-Nếu bật chạy song song, các test cùng context có thể cùng truy cập Map. Khi một test gọi `deleteAll()`, nó có thể xóa dữ liệu test khác đang dùng. Hãy dùng store/context riêng, khóa đồng bộ phù hợp hoặc tắt parallel execution cho nhóm test dùng chung trạng thái.
+If parallel execution is enabled, tests sharing a context may access the Map concurrently. When one test calls `deleteAll()`, it can wipe data another test is using. Use separate stores/contexts, proper synchronization locks, or disable parallel execution for tests sharing state.
 
-## 9. MapKeyValueAdapter không phải database bền vững
+## 9. MapKeyValueAdapter Is Not a Durable Database
 
-MapKeyValueAdapter lưu dữ liệu trong bộ nhớ tiến trình. Vì vậy:
+MapKeyValueAdapter stores data in process memory. Therefore:
 
-- Dữ liệu không tự tồn tại sau khi JVM dừng.
-- Context mới có thể tạo adapter mới với Map trống.
-- Nhiều application context hoặc tiến trình không tự chia sẻ cùng một Map.
-- Không có persistence, replication hay backup như một database bền vững.
-- Kết quả test chỉ xác nhận hành vi trong adapter Map của context đang chạy.
+- Data does not survive after the JVM stops.
+- A new context may create a new adapter with an empty Map.
+- Multiple application contexts or processes do not automatically share the same Map.
+- There is no persistence, replication, or backup like a durable database.
+- Test results only confirm behavior in the Map adapter of the running context.
 
-Không dùng integration test với MapKeyValueAdapter để kết luận adapter production có cùng transaction, durability, locking, index hoặc query performance.
+Do not use integration tests with MapKeyValueAdapter to conclude that a production adapter has the same transactions, durability, locking, indexing, or query performance.
 
-Map adapter phù hợp để kiểm tra mapping, repository wiring và logic KeyValue cơ bản. Nếu ứng dụng triển khai trên một storage adapter khác, cần có integration test riêng với backend đó.
+The Map adapter is suitable for verifying mapping, repository wiring, and basic KeyValue logic. If the application deploys on a different storage adapter, separate integration tests against that backend are required.
 
-## 10. Transaction và rollback trong test
+## 10. Transactions and Rollback in Tests
 
-Không nên giả định `@Transactional` sẽ tự rollback các thao tác trên MapKeyValueAdapter. Việc rollback chỉ có tác dụng khi thao tác lưu trữ tham gia vào transaction manager và resource được hỗ trợ tương ứng.
+Do not assume `@Transactional` will automatically roll back operations on MapKeyValueAdapter. Rollback only works when storage operations participate in a transaction manager and a supported resource.
 
-MapKeyValueAdapter thông thường giữ dữ liệu trong Map; việc thêm `@Transactional` vào test không tự khôi phục Map về trạng thái trước test. Hãy dọn dữ liệu bằng repository hoặc dùng một context/adapter mới.
+A standard MapKeyValueAdapter holds data in a Map; adding `@Transactional` to a test does not automatically restore the Map to its pre-test state. Clean up data via the repository or use a fresh context/adapter.
 
-Nếu storage adapter thực tế có transaction support, kiểm thử transaction behavior riêng với transaction manager và adapter đó.
+If the actual storage adapter supports transactions, test transaction behavior separately with that transaction manager and adapter.
 
-## 11. Dùng @SpringBootTest khi nào?
+## 11. When to Use @SpringBootTest?
 
-Nếu cần xác minh toàn bộ cấu hình của ứng dụng Spring Boot, dùng `@SpringBootTest`:
+If you need to verify the full configuration of a Spring Boot application, use `@SpringBootTest`:
 
 ~~~java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -375,31 +375,31 @@ class ProductRepositoryApplicationIntegrationTest {
 }
 ~~~
 
-`@SpringBootTest` nạp ApplicationContext theo cấu hình ứng dụng, thường rộng hơn cấu hình test chỉ có `@SpringJUnitConfig`.
+`@SpringBootTest` loads the ApplicationContext according to the application's configuration, which is usually broader than a test configuration with only `@SpringJUnitConfig`.
 
-| Annotation | Phạm vi | Phù hợp khi |
+| Annotation | Scope | Suitable When |
 |---|---|---|
-| `@SpringJUnitConfig` | Context test được chỉ định rõ | Kiểm tra Map repositories với cấu hình nhỏ |
-| `@SpringBootTest` | Context ứng dụng Spring Boot | Kiểm tra repository trong cấu hình thực tế của ứng dụng |
+| `@SpringJUnitConfig` | Explicitly specified test context | Testing Map repositories with a minimal configuration |
+| `@SpringBootTest` | Spring Boot application context | Testing repositories within the application's real configuration |
 
-Không cần dùng `@SpringBootTest` chỉ để chứng minh MapKeyValueAdapter hoạt động. Chọn context nhỏ giúp test chạy nhanh và làm rõ những bean thực sự tham gia.
+There is no need to use `@SpringBootTest` just to prove MapKeyValueAdapter works. Choosing a minimal context keeps tests fast and clarifies which beans actually participate.
 
-## 12. Kiểm tra lỗi và tình huống biên
+## 12. Testing Errors and Edge Cases
 
-Ngoài luồng thành công, nên kiểm tra các trường hợp quan trọng:
+Besides the happy path, important cases should be tested:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| ID không tồn tại | `findById` trả Optional rỗng |
-| Xóa ID không tồn tại | Hành vi phù hợp với hợp đồng repository |
-| Chèn trùng ID | `insert` qua KeyValueOperations báo DuplicateKeyException |
-| Cùng ID, khác keyspace | Hai entity không ghi đè nhau |
-| Query không khớp | Trả danh sách rỗng |
-| Query có nhiều kết quả | Tập kết quả đúng điều kiện |
-| Dọn dữ liệu | `deleteAll` không để lại entry cho test sau |
-| Context mới | Map adapter mới không tự có dữ liệu của context cũ |
+| Non-existent ID | `findById` returns an empty Optional |
+| Deleting non-existent ID | Behavior matches the repository contract |
+| Inserting duplicate ID | `insert` via KeyValueOperations throws DuplicateKeyException |
+| Same ID, different keyspace | The two entities do not overwrite each other |
+| Unmatched query | Returns an empty list |
+| Query with multiple results | Result set matches the condition |
+| Data cleanup | `deleteAll` leaves no entries for subsequent tests |
+| New context | A new Map adapter does not automatically contain the old context's data |
 
-Ví dụ kiểm tra chèn trùng:
+Example testing duplicate insertion:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -419,42 +419,41 @@ void insertWithExistingKeyThrowsDuplicateKeyException() {
 }
 ~~~
 
-Lưu ý: test này kiểm tra semantics của thao tác `insert`. Repository `save` có thể chọn update tùy cơ chế xác định entity mới, vì vậy không dùng `save` để chứng minh hành vi từ chối key trùng.
+Note: this test verifies the semantics of the `insert` operation. Repository `save` may choose to update depending on how new entities are detected, so do not use `save` to prove duplicate-key rejection behavior.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Chỉ mock repository trong integration test.** Mock không kiểm tra repository proxy, Spring Context hoặc MapKeyValueAdapter. Dùng adapter thật cho bài test tích hợp.
+**Mocking repositories in integration tests.** Mocks do not test the repository proxy, Spring Context, or MapKeyValueAdapter. Use the real adapter for integration tests.
 
-**Repository không được scan.** Kiểm tra package chứa repository và cấu hình `@EnableMapRepositories`.
+**Repository not scanned.** Check the package containing the repository and the `@EnableMapRepositories` configuration.
 
-**Test inject nhầm adapter.** Kiểm tra bean thực tế là MapKeyValueAdapter; tránh khai báo mock hoặc custom adapter trong context test này.
+**Test injects the wrong adapter.** Verify the actual bean is MapKeyValueAdapter; avoid declaring a mock or custom adapter in this test context.
 
-**Dùng query method không được hỗ trợ.** Kiểm tra QueryCreator, QueryEngine và phiên bản Spring Data đang dùng. Bắt đầu bằng điều kiện đơn giản như equality.
+**Using unsupported query methods.** Check the QueryCreator, QueryEngine, and Spring Data version in use. Start with simple conditions like equality.
 
-**Dữ liệu rò rỉ giữa các test.** Dọn keyspace sau test hoặc dùng ID riêng; không dựa vào thứ tự thực thi.
+**Data leaks between tests.** Clean up the keyspace after tests or use unique IDs; do not depend on execution order.
 
-**Dựa vào @Transactional để rollback Map.** MapKeyValueAdapter không tự tham gia transaction chỉ vì test có annotation này.
+**Relying on @Transactional to roll back the Map.** MapKeyValueAdapter does not automatically enlist in a transaction just because the test has this annotation.
 
-**Cho rằng Map có durability.** Dữ liệu biến mất khi tiến trình/context tương ứng kết thúc.
+**Assuming the Map has durability.** Data disappears when the corresponding process/context ends.
 
-**Dùng @DirtiesContext quá nhiều.** Tạo lại context có chi phí; chỉ dùng khi cần reset trạng thái hoặc cấu hình toàn context.
+**Overusing @DirtiesContext.** Recreating the context is expensive; only use it when you need to reset context-wide state or configuration.
 
-**Đếm toàn bộ dữ liệu dùng chung.** Test có thể bị ảnh hưởng bởi entry của test khác. Dùng ID riêng và assertion trên tập kết quả xác định.
+**Counting all shared data.** Tests can be affected by entries from other tests. Use unique IDs and assert against deterministic result sets.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao integration test cần Spring Context thay vì chỉ tạo repository mock?
-2. `@EnableMapRepositories` đảm nhiệm việc gì?
-3. Làm thế nào xác nhận test đang dùng MapKeyValueAdapter thật?
-4. Vì sao cần `@AfterEach` hoặc một chiến lược cô lập dữ liệu?
-5. `@SpringJUnitConfig` khác `@SpringBootTest` ở phạm vi nào?
-6. Vì sao không nên mặc định `@Transactional` sẽ rollback dữ liệu Map?
-7. MapKeyValueAdapter có bảo đảm dữ liệu tồn tại sau khi JVM dừng không?
-8. Vì sao cần test riêng với adapter production nếu ứng dụng dùng một storage khác?
+1. Why do integration tests need a Spring Context instead of just creating a mock repository?
+2. What is `@EnableMapRepositories` responsible for?
+3. How do you confirm a test is using the real MapKeyValueAdapter?
+4. Why is `@AfterEach` or a data isolation strategy necessary?
+5. How does `@SpringJUnitConfig` differ from `@SpringBootTest` in scope?
+6. Why should you not assume `@Transactional` will roll back Map data?
+7. Does MapKeyValueAdapter guarantee data survives after the JVM stops?
+8. Why are separate tests against the production adapter needed if the application uses a different storage backend?
 
-**Gợi ý trả lời:** Spring Context tạo repository proxy và inject template/adapter thật; EnableMapRepositories scan repository và cấu hình Map infrastructure; inject KeyValueAdapter rồi xác nhận instance là MapKeyValueAdapter; context có thể được tái sử dụng nên cần dọn Map; SpringJUnitConfig nạp cấu hình test cụ thể còn SpringBootTest nạp context ứng dụng; Map adapter không tự tham gia transaction; dữ liệu chỉ ở bộ nhớ; adapter production có semantics transaction, query, durability và concurrency riêng.
+**Answer hints:** Spring Context creates repository proxies and injects the real template/adapter; EnableMapRepositories scans repositories and configures Map infrastructure; inject KeyValueAdapter and verify the instance is MapKeyValueAdapter; contexts can be cached and reused so the Map needs cleanup; SpringJUnitConfig loads a specific test configuration whereas SpringBootTest loads the application context; the Map adapter does not automatically participate in transactions; data is strictly in memory; production adapters have their own transaction, query, durability, and concurrency semantics.
 
-## Kết luận
+## Conclusion
 
-Integration test với Spring Context và MapKeyValueAdapter thật xác minh được repository scanning, bean wiring, metadata entity và hành vi KeyValue trong bộ nhớ. Hãy dùng cấu hình test nhỏ với `@SpringJUnitConfig` khi chỉ cần kiểm tra Map repositories, hoặc `@SpringBootTest` khi cần kiểm tra toàn bộ ứng dụng. Dọn dữ liệu rõ ràng giữa các test, không dựa vào transaction rollback và luôn nhớ MapKeyValueAdapter không cung cấp durability như một storage bền vững.
-
+Integration testing with Spring Context and a real MapKeyValueAdapter verifies repository scanning, bean wiring, entity metadata, and in-memory KeyValue behavior. Use a minimal test configuration with `@SpringJUnitConfig` when you only need to verify Map repositories, or `@SpringBootTest` when you need to test the full application. Clean up data explicitly between tests, do not rely on transaction rollback, and always remember that MapKeyValueAdapter does not provide the durability of persistent storage.

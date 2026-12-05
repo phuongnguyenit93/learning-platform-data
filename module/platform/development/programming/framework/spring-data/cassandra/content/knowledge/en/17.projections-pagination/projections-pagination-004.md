@@ -1,77 +1,77 @@
-# Fetch size và lượng dữ liệu được lấy trong một lần
+# Fetch Size and the Amount of Data Fetched in One Round Trip
 
-Khi một phương thức **Spring Data Cassandra** trả về hàng nghìn bản ghi, Java driver không nhất thiết tải tất cả dữ liệu trong một phản hồi mạng. Nó có thể chia kết quả thành **nhiều trang (pages)** rồi tải dần khi ứng dụng duyệt. Tham số thường được gọi là **fetch size** trong tài liệu/công cụ cũ, hoặc **page size** trong Apache Cassandra Java driver 4.x, quyết định **số hàng mục tiêu của mỗi lượt lấy dữ liệu**.
+When a **Spring Data Cassandra** method returns thousands of records, the Java driver does not necessarily load all of the data in a single network response. It can split the result into **multiple pages** and fetch them incrementally as the application iterates. This setting—often called **fetch size** in older documentation and tools, or **page size** in Apache Cassandra Java driver 4.x—governs **the target number of rows per fetch round trip**.
 
-Điểm dễ nhầm nhất: **`pageSize(100)` không có nghĩa câu truy vấn chỉ trả 100 hàng.** Nếu truy vấn có 50.000 hàng và ứng dụng duyệt tới cuối, driver vẫn có thể tải đủ 50.000 hàng qua nhiều lượt mạng. Muốn giới hạn tổng số hàng, cần ràng buộc **partition key**, **clustering columns**, `LIMIT` và/hoặc dừng duyệt đúng lúc. Để chỉ lấy một trang cho HTTP API, dùng **`Slice` + `CassandraPageRequest`**, không materialize toàn bộ kết quả rồi cắt danh sách trong Java.
+The most common misconception: **`pageSize(100)` does not mean the query returns only 100 rows.** If the query matches 50,000 rows and the application iterates to the end, the driver can still retrieve all 50,000 rows across multiple network round trips. To cap the total row count, restrict the **partition key**, **clustering columns**, use `LIMIT`, and/or stop iterating at the right time. To fetch only a single page for an HTTP API, use **`Slice` + `CassandraPageRequest`**, rather than materializing the full result set and slicing the list in Java.
 
-Bài học thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_CASSANDRA**, nơi ứng dụng làm việc với entity mapping, repository, `CassandraTemplate` và truy vấn CQL trên hệ thống Cassandra phân tán. Các ví dụ dựa trên **Java driver 4.19** và **Spring Data Cassandra 4.5**, đồng thời giải thích cách gọi API trong các phiên bản trước.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_CASSANDRA** module, where applications work with entity mapping, repositories, `CassandraTemplate`, and CQL queries on a distributed Cassandra cluster. The examples target **Java driver 4.19** and **Spring Data Cassandra 4.5**, while also explaining how earlier versions' APIs behave.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **fetch size/page size** kiểm soát điều gì trong một lượt giao tiếp client–Cassandra.
-2. Phân biệt **`LIMIT`, page size, số row của một `Slice`, tổng số row và kích thước byte** của response.
-3. Đặt page size ở cấp **Java driver configuration**, từng **`Statement`**, hoặc qua **`QueryOptions`** của Spring Data Cassandra.
-4. Nhận biết vì sao vòng lặp trên `ResultSet` hoặc gọi `all()` có thể lấy **nhiều trang**, dù page size nhỏ.
-5. Phân trang ở tầng repository/`CassandraTemplate` với `CassandraPageRequest` và paging state.
-6. Hiểu **`AsyncResultSet.currentPage()`** khác với kết quả đồng bộ thế nào.
-7. Giảm dữ liệu bằng **projection** (chỉ chọn cột cần thiết), `LIMIT` và truy vấn đúng partition.
-8. Chọn page size từ kết quả đo latency, network, row width và heap, không theo một con số “chuẩn” cố định.
+1. Explain what **fetch size/page size** controls during a client-Cassandra interaction.
+2. Distinguish **`LIMIT`, page size, the row count of a `Slice`, total row count, and response byte size**.
+3. Configure page size at the **Java driver configuration** level, per **`Statement`**, or via Spring Data Cassandra's **`QueryOptions`**.
+4. Recognize why looping over a `ResultSet` or calling `all()` can fetch **multiple pages**, even when page size is small.
+5. Paginate at the repository/`CassandraTemplate` layer using `CassandraPageRequest` and paging state.
+6. Understand how **`AsyncResultSet.currentPage()`** differs from synchronous results.
+7. Reduce transferred data using **projections** (selecting only required columns), `LIMIT`, and partition-scoped queries.
+8. Choose a page size based on measured latency, network, row width, and heap usage—not a fixed "magic number".
 
-## 2. Bốn đại lượng hay bị nhầm
+## 2. Four commonly confused quantities
 
-| Khái niệm | Điều khiển | Không bảo đảm |
+| Concept | Controls | Does NOT guarantee |
 |---|---|---|
-| **CQL `LIMIT 20`** | Số hàng **tối đa** được trả bởi một statement | Truy vấn chỉ đọc 1 partition; 20 hàng mới nhất toàn cluster; chỉ tốn 1 lượt mạng |
-| **Driver page size = 20** | Mục tiêu số hàng trong **một trang kết quả mạng** | Toàn bộ truy vấn chỉ trả 20 hàng; mỗi trang đúng 20 hàng |
-| **`Slice<T>` size = 20** | Lượng dữ liệu một lần API Spring Data trả về, kèm khả năng đi tiếp | Tổng số trang hoặc tổng số hàng toàn query |
-| **Danh sách Java trả về** | Những object ứng dụng đã chọn giữ trong RAM | Driver/Cassandra chỉ đọc từng ấy hàng; không có prefetch |
+| **CQL `LIMIT 20`** | **Maximum** number of rows returned by one statement | Query reads only 1 partition; top 20 newest rows cluster-wide; only 1 network round trip |
+| **Driver page size = 20** | Target row count in **one network result page** | Entire query returns only 20 rows; every page has exactly 20 rows |
+| **`Slice<T>` size = 20** | Amount of data returned by one Spring Data API call, with continuation support | Total number of pages or total rows for the entire query |
+| **Returned Java list** | Objects the application chooses to hold in RAM | That the driver/Cassandra read only that many rows; no prefetching occurred |
 
-Một phân biệt nữa: `pageSize(20)` nói về **số row**, không phải **20 KiB/20 MB dữ liệu**. Nếu mỗi row có một cột `payload` rất lớn, một trang 20 row có thể nặng hơn nhiều so với một trang 200 row chỉ chứa ba cột nhỏ.
+Another distinction: `pageSize(20)` counts **rows**, not **20 KiB or 20 MB of data**. If each row contains a huge `payload` column, a 20-row page can be far heavier than a 200-row page containing only three small columns.
 
-### 2.1. Ví dụ tư duy
+### 2.1. Thought experiment
 
-Giả sử truy vấn hợp lệ có **350 hàng** trong một partition.
+Suppose a valid query matches **350 rows** in a single partition.
 
-- Với `pageSize = 50`, về mặt trực giác kết quả được chia thành **khoảng bảy trang**. Đây chỉ là ước lượng; server có thể trả số hàng khác mục tiêu.
-- Nếu Java duyệt **toàn bộ** `ResultSet`, ứng dụng sẽ xử lý **350 hàng** chứ không dừng ở 50.
-- Nếu CQL có `LIMIT 20`, ứng dụng nhận **tối đa 20 hàng** cho statement đó, dù page size là 50.
-- Nếu Spring Data trả một `Slice` với kích thước 20, caller lấy một phần kết quả và có thể yêu cầu **slice tiếp theo** bằng paging state, thay vì đếm toàn bộ.
+- With `pageSize = 50`, intuitively the result splits into **about seven pages**. This is only an estimate; the server may return a different number of rows than the target.
+- If Java iterates over the **entire** `ResultSet`, the application processes **350 rows**, not stopping at 50.
+- If CQL includes `LIMIT 20`, the application receives **at most 20 rows** for that statement, even if page size is 50.
+- If Spring Data returns a `Slice` of size 20, the caller receives part of the result and can request the **next slice** using paging state instead of counting everything.
 
-**Kết luận:** page size điều khiển cách *chuyển dữ liệu*, `LIMIT` và partition restriction điều khiển phạm vi *truy vấn*, còn code tiêu thụ kết quả quyết định tổng lượng dữ liệu thực sự được lấy về.
+**Conclusion:** page size controls how data is *transferred*, `LIMIT` and partition restrictions control the *query* scope, and the code consuming the results decides the total amount of data actually retrieved.
 
-### 2.2. Sơ đồ cách phân trang
+### 2.2. Pagination flow diagram
 
 ```mermaid
 sequenceDiagram
     participant App as Java / Spring Data
     participant Driver as Cassandra Java driver
     participant Node as Cassandra node
-    App->>Driver: SELECT theo partition key (pageSize=3)
-    Driver->>Node: Request trang đầu
-    Node-->>Driver: Row 1..3 + paging state
-    Driver-->>App: Trang đầu
-    Note over App: Dừng ở đây nếu chỉ cần 3 row
-    App->>Driver: Tiếp tục duyệt / next slice
-    Driver->>Node: Request tiếp + paging state
-    Node-->>Driver: Row 4..6 + paging state
-    Driver-->>App: Trang tiếp theo
-    App->>Driver: Tiếp tục khi còn dữ liệu
-    Driver->>Node: Request sau cùng
-    Node-->>Driver: Row còn lại; hết trang
+    App->>Driver: SELECT by partition key (pageSize=3)
+    Driver->>Node: Request first page
+    Node-->>Driver: Rows 1..3 + paging state
+    Driver-->>App: First page
+    Note over App: Stop here if only 3 rows are needed
+    App->>Driver: Continue iterating / next slice
+    Driver->>Node: Next request + paging state
+    Node-->>Driver: Rows 4..6 + paging state
+    Driver-->>App: Next page
+    App->>Driver: Continue while data remains
+    Driver->>Node: Final request
+    Node-->>Driver: Remaining rows; no more pages
 ```
 
-Sơ đồ biểu diễn các lượt xử lý logic. Driver có thể chủ động lấy trang kế để tối ưu trải nghiệm khi code đồng bộ duyệt kết quả; không nên suy ra mỗi lệnh gọi Java `next()` luôn tương ứng đúng một request mạng.
+This diagram illustrates logical steps. The driver may proactively prefetch the next page to improve throughput when synchronous code iterates through results; do not assume each Java `next()` call maps one-to-one to a single network request.
 
-## 3. Chuẩn bị bảng mẫu để quan sát
+## 3. Setting up a sample table to observe
 
-Dùng bảng sự kiện theo **thiết bị và ngày**, vì truy vấn người dùng đã biết hai giá trị này. `event_time` được sắp xếp giảm dần để lấy sự kiện mới trước.
+Use an event table keyed by **device and day**, since user queries already know those two values. `event_time` is ordered descending so recent events appear first.
 
-### 3.1. Schema CQL
+### 3.1. CQL schema
 
 ```sql
--- Lab một node; không dùng cấu hình replication này cho production.
+-- Single-node lab; do not use this replication setting in production.
 CREATE KEYSPACE IF NOT EXISTS sdc_paging_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -94,13 +94,13 @@ CREATE TABLE IF NOT EXISTS sdc_paging_lab.events_by_device_day (
 ```
 
 - **Partition key**: `(device_id, event_day)`.
-- **Clustering columns**: `event_time` rồi `event_id`; chúng xác định thứ tự trong partition.
+- **Clustering columns**: `event_time` then `event_id`; they determine ordering within the partition.
 - **Regular columns**: `event_type`, `payload`.
-- `event_day` là CQL `date`; `event_time` là CQL `timestamp`.
+- `event_day` is CQL `date`; `event_time` is CQL `timestamp`.
 
-Thiết kế này phù hợp việc duyệt sự kiện **trong một ngày của một thiết bị**. Nó không tự tối ưu yêu cầu “tất cả sự kiện trên toàn nền tảng” hoặc “lọc sự kiện theo type trên mọi thiết bị”.
+This design fits browsing events **for one device on one day**. It does not automatically optimize requests like "all events across the entire platform" or "filter events by type across all devices".
 
-### 3.2. Nạp dữ liệu thử
+### 3.2. Seeding test data
 
 ```sql
 INSERT INTO sdc_paging_lab.events_by_device_day
@@ -176,9 +176,9 @@ VALUES (
 );
 ```
 
-Tập dữ liệu gồm **tám row trong cùng một partition**. Một phần mềm khác có thể tiếp tục ghi/xóa trong lúc thực hành, nên mọi kết quả số hàng dưới đây đều giả định không có mutation xen giữa.
+The dataset contains **eight rows in the same partition**. Another process could still insert or delete rows during exercises, so all row counts below assume no concurrent mutations.
 
-### 3.3. CQL mẫu theo đúng partition
+### 3.3. Sample CQL targeting a valid partition
 
 ```sql
 SELECT device_id, event_day, event_time, event_id, event_type, payload
@@ -187,9 +187,9 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Truy vấn trả **tám hàng**, mới nhất trước. **Không có `LIMIT`**: nếu dữ liệu trong partition tăng lên 80.000 hàng và client duyệt hết, nó có thể xử lý 80.000 hàng mặc cho page size chỉ 50 hay 100.
+The query returns **eight rows**, newest first. **Without `LIMIT`**: if the partition grows to 80,000 rows and the client iterates to the end, it can process 80,000 rows even if the page size is only 50 or 100.
 
-Câu chỉ lấy ba sự kiện mới nhất:
+Query fetching only the three newest events:
 
 ```sql
 SELECT device_id, event_day, event_time, event_id, event_type
@@ -199,13 +199,13 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
 LIMIT 3;
 ```
 
-Lúc này **tổng số hàng trả về không vượt ba**. Đây là ràng buộc CQL, không phải cùng ý nghĩa với `pageSize(3)`.
+Now **the total number of returned rows will not exceed three**. This is a CQL constraint, not equivalent to `pageSize(3)`.
 
-## 4. Cấu hình page size trong Java driver 4.x
+## 4. Configuring page size in Java driver 4.x
 
-### 4.1. Cấu hình mặc định của driver
+### 4.1. Driver default configuration
 
-Java driver 4.x sử dụng tùy chọn:
+Java driver 4.x uses the option:
 
 ```hocon
 datastax-java-driver {
@@ -213,13 +213,13 @@ datastax-java-driver {
 }
 ```
 
-Theo tài liệu Java driver 4.19, giá trị cấu hình **mặc định là 5.000 hàng**. Đây là giá trị mặc định của driver, **không phải lời khuyên bắt mọi truy vấn phải dùng 5.000**. Một ứng dụng với row rất rộng hoặc request latency nhạy cảm có thể cần page size nhỏ hơn nhiều.
+According to the Java driver 4.19 documentation, the **default value is 5,000 rows**. This is simply the driver's default, **not advice that every query should use 5,000**. An application with very wide rows or latency-sensitive requests may need a much smaller page size.
 
-Khi dùng Spring Boot, nơi chứa cấu hình HOCON và quy tắc ưu tiên phụ thuộc cấu hình driver do Boot nạp (ví dụ `spring.cassandra.config` trong phiên bản hỗ trợ). Kiểm tra runtime config của `CqlSession` thay vì giả định sửa một tệp `application.conf` bất kỳ sẽ tác động đến mọi session.
+When using Spring Boot, where the HOCON file lives and how precedence works depend on the driver configuration loaded by Boot (for example `spring.cassandra.config` in supported versions). Inspect the runtime config of `CqlSession` rather than assuming editing any random `application.conf` affects every session.
 
-### 4.2. Đặt page size cho từng Statement
+### 4.2. Setting page size per Statement
 
-Trong Java driver 4.x, `setPageSize(int)` đặt mục tiêu số hàng mỗi trang cho **statement đó**:
+In Java driver 4.x, `setPageSize(int)` sets the target row count per page for **that statement**:
 
 ```java
 import java.time.LocalDate;
@@ -254,46 +254,46 @@ public class EventReader {
 }
 ```
 
-**Chú ý tính bất biến:** `BoundStatement` của driver 4.x là immutable; `setPageSize(3)` **trả về một statement mới**. Đừng gọi setter rồi bỏ qua object trả về:
+**Watch out for immutability:** Driver 4.x's `BoundStatement` is immutable; `setPageSize(3)` **returns a new statement**. Never call the setter and ignore its return value:
 
 ```java
 BoundStatement statement = findByDeviceAndDay.bind(deviceId, day);
 
-// Sai: bỏ qua BoundStatement mới.
+// Wrong: discards the new BoundStatement.
 statement.setPageSize(3);
 session.execute(statement);
 ```
 
-Sửa bằng `statement = statement.setPageSize(3)` hoặc chain như ví dụ đầy đủ ở trên.
+Fix it with `statement = statement.setPageSize(3)` or chain calls as in the complete example above.
 
-### 4.3. Page size chỉ là một gợi ý
+### 4.3. Page size is only a hint
 
-Không nên viết logic dạng “nếu cấu hình 3 thì chắc chắn trang đầu có 3 row” bởi Cassandra có thể trả **ít hơn hoặc nhiều hơn** số hàng mục tiêu trong một frame. Các trường hợp dữ liệu nhiều tombstone, row/cell lớn, giới hạn tài nguyên và cách server thực hiện query đều có thể ảnh hưởng kích thước trang.
+Do not write logic assuming "if configured to 3, the first page is guaranteed to have 3 rows", because Cassandra may return **fewer or more** rows than the target in a single frame. Heavy tombstones, large rows/cells, resource limits, and server-side query execution can all affect actual page sizes.
 
-Vì vậy:
+Therefore:
 
-- Page size là **tuning hint**, không phải một hợp đồng về số row chính xác.
-- Nếu API phải trả tối đa N row, sử dụng ràng buộc truy vấn/logic API ở tầng phù hợp.
-- **Không lấy page size làm byte cap**; số byte phụ thuộc kiểu cột, row width và số cột được chọn.
-- Không suy ra số network request chính xác chỉ bằng phép chia `totalRows / pageSize`.
+- Page size is a **tuning hint**, not a contract for an exact row count.
+- If an API must return at most N rows, enforce query/API limits at the appropriate layer.
+- **Do not treat page size as a byte cap**; byte volume depends on column types, row width, and selected columns.
+- Do not calculate exact network round trips simply by dividing `totalRows / pageSize`.
 
-### 4.4. Tên gọi fetchSize còn tồn tại không?
+### 4.4. Does the name fetchSize still exist?
 
-Ở Java driver 4.x, API chuẩn là:
+In Java driver 4.x, the standard API is:
 
 ```java
 statement = statement.setPageSize(100);
 ```
 
-Các tên `setFetchSize(int)`/`getFetchSize()` còn có thể xuất hiện như **alias cũ, đã deprecated**, để hỗ trợ chuyển từ driver 3.x. Trong code driver 4.x mới, dùng `setPageSize`. Trong Spring Data Cassandra 4.5, `QueryOptions.builder().fetchSize(int)` cũng **deprecated**; dùng `pageSize(int)` thay thế.
+`setFetchSize(int)`/`getFetchSize()` may still appear as **deprecated legacy aliases** to ease migration from driver 3.x. In new driver 4.x code, use `setPageSize`. In Spring Data Cassandra 4.5, `QueryOptions.builder().fetchSize(int)` is also **deprecated**; use `pageSize(int)` instead.
 
-Điều quan trọng là **ý nghĩa không đổi**: số hàng được lấy theo một trang/chunk, không phải `SELECT LIMIT`.
+The key point is that **the meaning is unchanged**: the number of rows fetched per page/chunk, not `SELECT LIMIT`.
 
-## 5. Kết quả đồng bộ: for-each có thể tải tất cả các trang
+## 5. Synchronous results: for-each can fetch all pages
 
-Đây là nguồn gốc phổ biến của lỗi “đã đặt fetch size thấp nhưng ứng dụng vẫn tốn nhiều RAM và thời gian”.
+This is a common root cause of the bug "we set a low fetch size, yet the app still consumes lots of RAM and time".
 
-### 5.1. Vòng lặp đồng bộ bình thường
+### 5.1. Normal synchronous iteration
 
 ```java
 ResultSet resultSet = eventReader.query(
@@ -309,24 +309,24 @@ for (Row row : resultSet) {
 System.out.println("Processed: " + total);
 ```
 
-Với tám row trong lab và `pageSize(3)`, vòng lặp **duyệt đến hết tám row**. Driver tự xử lý việc lấy các trang tiếp khi cần; ứng dụng không phải tự gọi `fetchNextPage()` trong API đồng bộ.
+With eight rows in the lab and `pageSize(3)`, the loop **iterates through all eight rows**. The driver automatically handles fetching subsequent pages as needed; the application does not call `fetchNextPage()` in the synchronous API.
 
-Theo tài liệu Java driver, việc chuyển từ trang này sang trang tiếp có thể được driver thực hiện trong nền hoặc khi iterator tiến tới cuối trang. Vì vậy không nên gắn cứng số round trip hoặc giả định không có prefetch.
+According to the Java driver documentation, moving from one page to the next may be done by the driver in the background or as the iterator approaches the end of a page. So do not hardcode exact round-trip counts or assume no prefetching occurs.
 
-### 5.2. all() có thể materialize toàn bộ kết quả
+### 5.2. all() can materialize the entire result set
 
 ```java
 ResultSet resultSet = eventReader.query(deviceId, day);
 List<Row> allRows = resultSet.all();
 ```
 
-`ResultSet.all()` tiêu thụ **toàn bộ các row còn lại** và đưa chúng vào một `List<Row>`. Nếu query trả hàng triệu row, thao tác này có thể gây áp lực heap/GC hoặc `OutOfMemoryError`.
+`ResultSet.all()` consumes **all remaining rows** and puts them into a `List<Row>`. If a query returns millions of rows, this call can cause heavy heap/GC pressure or an `OutOfMemoryError`.
 
-Trong `CassandraTemplate` và repository, các API trả `List<T>` như `select(Query, Entity.class)` hoặc `findAll()` cũng có thể materialize lượng dữ liệu lớn. Việc driver chia trang ở network layer **không đảm bảo list cuối cùng nhỏ**.
+In `CassandraTemplate` and repositories, APIs returning `List<T>` such as `select(Query, Entity.class)` or `findAll()` can also materialize large datasets. Network-layer paging by the driver **does not guarantee the final list is small**.
 
-### 5.3. Chỉ xử lý số row hiện có mà không chủ động lấy trang sau
+### 5.3. Processing only currently available rows without triggering the next fetch
 
-`ResultSet.getAvailableWithoutFetching()` cho biết số row đã sẵn sàng để tiêu thụ **mà không phải chờ lấy thêm trang**:
+`ResultSet.getAvailableWithoutFetching()` reports how many rows are ready to consume **without waiting for another page fetch**:
 
 ```java
 ResultSet resultSet = eventReader.query(deviceId, day);
@@ -340,15 +340,15 @@ for (int i = 0; i < ready; i++) {
 }
 ```
 
-Đây là cách minh họa sự khác nhau giữa **số row hiện sẵn** và **toàn bộ kết quả**. Nó không phải một API cursor HTTP hoàn chỉnh, cũng không cam kết chính xác bao nhiêu request mạng đã được driver gửi trong quá trình prefetch.
+This illustrates the difference between **currently buffered rows** and **the full result set**. It is not a complete HTTP cursor API, nor does it guarantee how many network requests the driver may have already sent while prefetching.
 
-Nếu yêu cầu sản phẩm là “một trang, có thể đi tiếp theo lần gọi khác”, `CassandraPageRequest` hoặc cơ chế paging state của driver thích hợp hơn cách tự cắt một iterator.
+If the product requirement is "one page, with the ability to continue in a later call", `CassandraPageRequest` or the driver's paging state mechanism is far better suited than slicing an iterator manually.
 
-## 6. Kết quả bất đồng bộ: mỗi lần nhận một page rõ ràng
+## 6. Asynchronous results: receiving one explicit page at a time
 
-Java driver 4.x trả **`AsyncResultSet`** từ `session.executeAsync(...)`. Khác với `ResultSet` đồng bộ, `AsyncResultSet.currentPage()` chỉ lộ **những row của trang hiện tại**; muốn trang kế, ứng dụng phải gọi **`fetchNextPage()`**.
+Java driver 4.x returns an **`AsyncResultSet`** from `session.executeAsync(...)`. Unlike synchronous `ResultSet`, `AsyncResultSet.currentPage()` exposes only **the rows in the current page**; to retrieve the next page, the application must call **`fetchNextPage()`**.
 
-Ví dụ code minh họa:
+Illustrative code example:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -374,7 +374,7 @@ public class AsyncEventReader {
 
     private CompletionStage<Void> consumePages(AsyncResultSet page) {
         for (Row row : page.currentPage()) {
-            // Thực tế chỉ nên làm xử lý ngắn, không blocking ở đây.
+            // In practice, only perform short, non-blocking work here.
             String type = row.getString("event_type");
             System.out.println(type);
         }
@@ -388,23 +388,23 @@ public class AsyncEventReader {
 }
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-- `currentPage()` không tự lặp qua tất cả trang.
-- `hasMorePages()` cho biết có khả năng lấy tiếp.
-- `fetchNextPage()` trả một `CompletionStage<AsyncResultSet>`, cho phép chaining.
-- Code ví dụ vẫn **cố ý đọc hết** vì gọi đệ quy tới khi không còn trang; nếu chỉ cần một trang, dừng trước `fetchNextPage()`.
-- Callback có thể chạy trên **I/O threads của driver**: không thực hiện JDBC blocking, gọi API HTTP đồng bộ, ngủ luồng hoặc xử lý CPU nặng trong callback. Chuyển xử lý nặng sang executor thích hợp và thiết kế backpressure.
+- `currentPage()` does not automatically iterate across all pages.
+- `hasMorePages()` indicates whether another page can be fetched.
+- `fetchNextPage()` returns a `CompletionStage<AsyncResultSet>`, enabling chaining.
+- This example still **intentionally reads everything** because it recurses until no pages remain; if you only want one page, stop before calling `fetchNextPage()`.
+- Callbacks may execute on **driver I/O threads**: never run blocking JDBC calls, synchronous HTTP calls, thread sleeps, or heavy CPU work inside the callback. Offload heavy work to an appropriate executor and design backpressure.
 
-Nếu hệ thống dùng Reactor/Reactive Cassandra, hãy kiểm tra cơ chế request/backpressure của abstraction tương ứng; không suy ra reactive stream luôn chỉ đọc đúng từng N row theo nhu cầu của HTTP client.
+If your system uses Reactor/Reactive Cassandra, check the request/backpressure behavior of the corresponding abstraction; do not assume a reactive stream always reads only the exact N rows requested by an HTTP client.
 
-## 7. Spring Data Cassandra: pageSize trong QueryOptions
+## 7. Spring Data Cassandra: pageSize in QueryOptions
 
-`CassandraTemplate`/`CassandraOperations` cho phép cấu hình query thông qua `QueryOptions`.
+`CassandraTemplate`/`CassandraOperations` allows configuring queries via `QueryOptions`.
 
-### 7.1. Cấu hình theo từng truy vấn
+### 7.1. Per-query configuration
 
-Giả sử class entity `DeviceEvent` đã được ánh xạ đúng với bảng `events_by_device_day`. Có thể tạo `Query` như sau:
+Suppose the `DeviceEvent` entity class is properly mapped to `events_by_device_day`. You can construct a `Query` like this:
 
 ```java
 import java.time.LocalDate;
@@ -441,9 +441,9 @@ public class EventTemplateReader {
 }
 ```
 
-**Cảnh báo trọng tâm:** `.pageSize(3)` ở đây chỉ điều chỉnh **mỗi chunk** mà driver nhận. `template.select(query, DeviceEvent.class)` trả `List<DeviceEvent>`, nên có thể **tiêu thụ nhiều trang để tạo list**. Nếu partition có 20.000 row, việc set page size bằng 3 **không khiến list chỉ có ba entity**.
+**Core warning:** `.pageSize(3)` here only tunes **each chunk** received by the driver. `template.select(query, DeviceEvent.class)` returns `List<DeviceEvent>`, so it can **consume many pages to build the list**. If the partition has 20,000 rows, setting page size to 3 **does not limit the list to three entities**.
 
-Nếu muốn tổng số entity trả về tối đa ba, dùng:
+If you want at most three entities returned in total, use:
 
 ```java
 Query limited = query.limit(3);
@@ -451,11 +451,11 @@ java.util.List<DeviceEvent> firstThree =
     template.select(limited, DeviceEvent.class);
 ```
 
-Ở đây `query` là object `Query` đã tạo ở đoạn code trước và `Query.limit(3)` tạo một `Query` mới (API immutable của Spring Data Cassandra). Câu CQL tương ứng cần có `LIMIT 3`. Nếu muốn lấy một slice có cursor, xem mục 8.
+Here `query` is the `Query` object built in the previous snippet, and `Query.limit(3)` returns a new `Query` (Spring Data Cassandra's immutable API). The generated CQL includes `LIMIT 3`. If you want a cursor-enabled slice, see Section 8.
 
-### 7.2. fetchSize(int) đã deprecated
+### 7.2. fetchSize(int) is deprecated
 
-Với **Spring Data Cassandra 4.5**, builder có:
+With **Spring Data Cassandra 4.5**, the builder provides:
 
 ```java
 QueryOptions options = QueryOptions.builder()
@@ -463,20 +463,20 @@ QueryOptions options = QueryOptions.builder()
     .build();
 ```
 
-`fetchSize(100)` còn xuất hiện ở những bài viết cũ nhưng đã bị đánh dấu **deprecated** từ Spring Data Cassandra 3.0, và được khuyến nghị thay bằng `pageSize(100)`.
+`fetchSize(100)` still shows up in older articles, but it was marked **deprecated** starting in Spring Data Cassandra 3.0 and replaced by `pageSize(100)`.
 
-Khi đọc code cũ:
+When reading legacy code:
 
 ```java
-// API cũ; tránh dùng trong code mới.
+// Legacy API; avoid in new code.
 QueryOptions.builder().fetchSize(100).build();
 ```
 
-Hãy hiểu đây vẫn là thiết lập **số row mục tiêu trên mỗi trang**.
+Understand that this still configures the **target number of rows per page**.
 
-### 7.3. Đặt QueryOptions trên repository method
+### 7.3. Passing QueryOptions to repository methods
 
-Spring Data Cassandra repository query methods hỗ trợ một tham số đặc biệt `QueryOptions`. Ví dụ:
+Spring Data Cassandra repository query methods support a special `QueryOptions` parameter. For example:
 
 ```java
 import java.time.LocalDate;
@@ -502,7 +502,7 @@ public interface DeviceEventRepository
 }
 ```
 
-Gọi:
+Calling it:
 
 ```java
 QueryOptions options = QueryOptions.builder()
@@ -513,23 +513,23 @@ List<DeviceEvent> events =
     repository.findByDeviceAndDay(deviceId, day, options);
 ```
 
-**`QueryOptions` là tham số đặc biệt**, không phải bind variable của marker `?2`. Method vẫn chỉ bind `deviceId` vào `?0` và `day` vào `?1`.
+**`QueryOptions` is a special parameter**, not a bind variable for marker `?2`. The method still binds only `deviceId` to `?0` and `day` to `?1`.
 
-Vì return type là `List`, **50 không phải giới hạn tổng số row**. Nếu cần trả về tối đa 50, hãy chọn một query có `LIMIT 50` hoặc một API `Slice`.
+Because the return type is `List`, **50 is not a cap on the total row count**. If you need at most 50 rows returned, choose a query with `LIMIT 50` or a `Slice` API.
 
-### 7.4. Query.pageRequest và QueryOptions có thể chồng nhau
+### 7.4. Query.pageRequest and QueryOptions can overlap
 
-Trong Spring Data Cassandra 4.5, `Query.pageRequest(Pageable)` lấy **page size từ Pageable** và ghi vào query options để phục vụ paging. Nếu bạn vừa gọi `.queryOptions(QueryOptions.builder().pageSize(200).build())` rồi sau đó `.pageRequest(CassandraPageRequest.first(20))`, không nên giả định kích thước mỗi trang vẫn là 200.
+In Spring Data Cassandra 4.5, `Query.pageRequest(Pageable)` takes the **page size from `Pageable`** and writes it into query options for paging. If you call `.queryOptions(QueryOptions.builder().pageSize(200).build())` and then `.pageRequest(CassandraPageRequest.first(20))`, do not assume the page size remains 200.
 
-**Quy tắc thực hành:** dùng một **nguồn chủ đạo** cho kích thước trang của một query. Với API paging theo `Slice`, dùng `CassandraPageRequest.first(size)` và tiếp tục bằng `nextPageable()`; với thao tác driver query dài chạy theo luồng, có thể dùng page size riêng ở statement.
+**Practical rule:** use a single **primary source** for a query's page size. For `Slice`-based paging APIs, use `CassandraPageRequest.first(size)` and advance with `nextPageable()`; for long-running streaming driver queries, configure page size on the statement.
 
-## 8. Phân trang bằng Slice và CassandraPageRequest
+## 8. Paginating with Slice and CassandraPageRequest
 
-`Slice<T>` giúp ứng dụng lấy một phần kết quả, rồi tiếp tục bằng **paging state**. Nó là lựa chọn thường gặp cho endpoint “Tải thêm” hoặc “Trang tiếp theo”, bởi Cassandra **không có offset paging tùy ý theo kiểu `OFFSET 100000`**.
+`Slice<T>` lets an application fetch part of a result set and resume using **paging state**. It is the standard choice for "Load more" or "Next page" endpoints, because Cassandra **does not support arbitrary offset paging like `OFFSET 100000`**.
 
-### 8.1. Entity và composite primary key
+### 8.1. Entity and composite primary key
 
-Giả sử Java classes ánh xạ `PRIMARY KEY ((device_id, event_day), event_time, event_id)`:
+Suppose Java classes map `PRIMARY KEY ((device_id, event_day), event_time, event_id)`:
 
 ```java
 import java.io.Serializable;
@@ -631,11 +631,11 @@ public class DeviceEvent {
 }
 ```
 
-Các class trên giả định ứng dụng đã cấu hình `CqlSession` với keyspace `sdc_paging_lab`. Nếu chỉ định tên bảng trong `@Table` mà session dùng keyspace khác, query sẽ không tìm đúng schema.
+These classes assume the application has configured `CqlSession` with keyspace `sdc_paging_lab`. If `@Table` names only the table while the session uses another keyspace, queries will not find the right schema.
 
-### 8.2. Repository trả Slice thay vì List
+### 8.2. Repository returning Slice instead of List
 
-Trong repository (thay hoặc thêm method cạnh method ở mục 7.3):
+In the repository (replacing or alongside the method in Section 7.3):
 
 ```java
 import java.time.LocalDate;
@@ -656,7 +656,7 @@ Slice<DeviceEvent> pageByDeviceAndDay(
 );
 ```
 
-Với Cassandra, `Pageable` cần tương thích `CassandraPageRequest` và paging state. `CassandraPageRequest.first(3)` yêu cầu slice đầu tiên có kích thước ba:
+With Cassandra, `Pageable` needs to support `CassandraPageRequest` and paging state. `CassandraPageRequest.first(3)` requests the first slice of size three:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -677,17 +677,17 @@ if (first.hasNext()) {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `first.getContent()` chỉ là các entity của **slice hiện tại**, không phải cả bảng.
-- `first.hasNext()` cho biết có thể lấy slice kế; không cần tính tổng số hàng.
-- `first.nextPageable()` mang thông tin paging state cần để tiếp tục.
-- Không dùng `PageRequest.of(4, 3)` để nhảy thẳng trang 5. Cassandra paging state là **forward-only**.
-- Không dùng paging state của `deviceId/day` này cho `deviceId/day` khác.
+- `first.getContent()` contains only the entities in the **current slice**, not the entire table.
+- `first.hasNext()` indicates whether a next slice can be fetched without counting total rows.
+- `first.nextPageable()` carries the paging state needed to continue.
+- Never use `PageRequest.of(4, 3)` to jump directly to page 5. Cassandra paging state is **forward-only**.
+- Never reuse paging state from one `deviceId/day` for a different `deviceId/day`.
 
-### 8.3. CassandraTemplate.slice cũng hỗ trợ paging
+### 8.3. CassandraTemplate.slice also supports paging
 
-Nếu thích `CassandraTemplate` thay vì repository:
+If you prefer `CassandraTemplate` over a repository:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -713,41 +713,41 @@ if (first.hasNext()) {
 }
 ```
 
-`Query` của Spring Data Cassandra là immutable khi áp dụng các builder-like methods; biến `base` vẫn có cùng partition restrictions giữa các trang. `pageRequest(...)` tạo query mới có page size/paging state.
+Spring Data Cassandra's `Query` is immutable across builder-like calls; `base` retains the same partition restrictions across pages. `pageRequest(...)` creates a new query carrying the page size and paging state.
 
-Trong một service thật, có thể dùng repository **hoặc** template tùy nhu cầu; không cần gọi cả hai cho cùng một request.
+In a real service, use either the repository **or** the template as appropriate; you do not need both for the same request.
 
-### 8.4. Không nhầm Slice với Page
+### 8.4. Do not confuse Slice with Page
 
-| Đối tượng | Có tổng số phần tử không? | Hệ quả |
+| Type | Includes total element count? | Implication |
 |---|---|---|
-| `List<T>` | Không | Có thể chứa toàn bộ tập kết quả được materialize |
-| `Slice<T>` | Không cần | Có nội dung của phần hiện tại và `hasNext()` |
-| `Page<T>` | Có thông tin tổng số phần tử/trang | Có thể cần `COUNT(*)`, rất đắt trên Cassandra |
+| `List<T>` | No | Can hold the entire materialized result set |
+| `Slice<T>` | Not required | Provides current chunk contents and `hasNext()` |
+| `Page<T>` | Includes total element/page count | May require `COUNT(*)`, which is very expensive in Cassandra |
 
-Một UI dạng “Load more” chỉ cần biết **còn dữ liệu hay không**. Đòi tổng số trang chỉ để hiển thị “Trang 1/12.345” thường kéo theo thao tác đếm rộng hoặc một read model thống kê riêng.
+A "Load more" UI only needs to know **whether more data exists**. Demanding total page counts just to render "Page 1 of 12,345" usually forces expensive full-dataset counting or a separate statistics read model.
 
-### 8.5. Bản chất của paging state
+### 8.5. Nature of paging state
 
-Cassandra dùng một **paging state opaque** biểu diễn vị trí tiếp tục truy vấn. Java driver có thể lấy bằng `ResultSet.getExecutionInfo().getPagingState()` hoặc `getSafePagingState()`; Spring Data gói ý niệm đó trong `CassandraPageRequest`.
+Cassandra uses an **opaque paging state** representing the continuation position of a query. The Java driver exposes it via `ResultSet.getExecutionInfo().getPagingState()` or `getSafePagingState()`; Spring Data wraps that concept inside `CassandraPageRequest`.
 
-Cần tuân thủ:
+Follow these rules:
 
-1. Chỉ dùng state với **cùng câu CQL, cùng bind parameters và cấu hình truy vấn tương ứng**.
-2. Không xem state là offset, số thứ tự trang hoặc timestamp có thể tự sửa.
-3. Không dùng state để tự ghép “trang tiếp theo” theo một partition khác.
-4. Không bảo đảm snapshot bất biến khi có ghi/xóa xen giữa các lần lấy trang.
-5. Nếu đưa cursor ra HTTP, nên **mã hóa/đóng gói và xác thực tính toàn vẹn**, gắn nó với truy vấn, người dùng/tenant, thời hạn và giới hạn số trang. Đừng tin một paging state nhận từ client mà chưa kiểm tra quyền truy cập.
+1. Only reuse state with **the exact same CQL, bind parameters, and query configuration**.
+2. Never treat state as an offset, page index, or editable timestamp.
+3. Never reuse state to piece together a "next page" against a different partition.
+4. Do not expect an immutable snapshot when inserts or deletes occur between page fetches.
+5. If exposing a cursor over HTTP, **encrypt/sign and integrity-check it**, binding it to the query, user/tenant, expiration, and page limits. Never trust a client-supplied paging state without authorization checks.
 
-Một cursor như `nextCursor` trên API là **contract do ứng dụng thiết kế**, không phải một trường Spring Data tự serialize an toàn mặc định.
+An API cursor like `nextCursor` is an **application-designed contract**, not a field Spring Data safely serializes out of the box.
 
-## 9. Projection: ít cột hơn đồng nghĩa ít byte hơn
+## 9. Projection: fewer columns means fewer bytes
 
-Trong chương **Chiếu và phân trang**, cần xem **số hàng trên mỗi trang** cùng với **số cột và kích thước mỗi hàng**.
+In the **Projections and Pagination** chapter, you should consider **rows per page** together with **columns and size per row**.
 
-### 9.1. SELECT * và SELECT cột cần thiết
+### 9.1. SELECT * vs. SELECTing required columns
 
-Ví dụ một màn hình lịch sử sự kiện chỉ cần `event_time` và `event_type`. Truy vấn đầy đủ:
+Suppose an event history screen needs only `event_time` and `event_type`. Full query:
 
 ```sql
 SELECT device_id, event_day, event_time, event_id, event_type, payload
@@ -756,7 +756,7 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Truy vấn chỉ các cột dùng để hiển thị:
+Query selecting only display columns:
 
 ```sql
 SELECT event_time, event_id, event_type
@@ -765,13 +765,13 @@ WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Cả hai có thể trả **cùng số row** với cùng page size. Nhưng query thứ hai không gửi cột `payload` qua mạng, nên có thể giảm bytes truyền, chi phí giải mã và materialization. Nếu `payload` là vài KB/hàng, lợi ích có thể lớn.
+Both can return **the same number of rows** with the same page size. However, the second query does not send the `payload` column over the network, reducing bytes transferred, decoding cost, and materialization overhead. If `payload` is several KB per row, the savings can be substantial.
 
-### 9.2. Không đưa partial entity vào save vô điều kiện
+### 9.2. Never pass a partial entity blindly into save
 
-Nếu repository trả `DeviceEvent` nhưng `@Query` chỉ chọn một số cột, các property bị bỏ qua có thể null hoặc không được khởi tạo, tùy mapper/constructor. Một entity nạp một phần **không nên được lưu lại bằng `save()` tùy tiện**, vì ghi lại có thể ảnh hưởng những cột chưa được tải.
+If a repository returns `DeviceEvent` while `@Query` selects only a subset of columns, omitted properties may be `null` or uninitialized depending on the mapper/constructor. A partially loaded entity **must not be saved back arbitrarily with `save()`**, because writing it can affect unloaded columns.
 
-Với màn hình chỉ hiển thị dữ liệu, dùng **projection/DTO phù hợp** với Spring Data Cassandra version, hoặc mapping thủ công qua `CqlSession`. Ví dụ dùng Java driver để chỉ đọc cột cần thiết:
+For read-only display screens, use a **projection/DTO supported by your Spring Data Cassandra version**, or map manually via `CqlSession`. Example using the Java driver to read only needed columns:
 
 ```java
 PreparedStatement summary = session.prepare("""
@@ -787,156 +787,156 @@ for (Row row : session.execute(statement)) {
     Instant time = row.getInstant("event_time");
     UUID id = row.getUuid("event_id");
     String type = row.getString("event_type");
-    // Chỉ tạo DTO hiển thị từ những cột đã SELECT.
+    // Build the display DTO only from the SELECTed columns.
 }
 ```
 
-Code trên vẫn duyệt tất cả các trang nếu câu `for` chạy tới cuối. Nếu UI chỉ cần 20 hàng, dùng `LIMIT 20` hoặc dừng đúng một trang qua cơ chế `Slice`/cursor.
+The code above still iterates through all pages if the `for` loop runs to completion. If the UI needs only 20 rows, add `LIMIT 20` or stop after a single page using `Slice`/cursors.
 
-### 9.3. Khi nào tăng/giảm số cột ảnh hưởng hiệu năng?
+### 9.3. When does changing column count affect performance?
 
-| Trường hợp | Hướng xử lý |
+| Case | How to handle |
 |---|---|
-| Row hẹp, ít cột, nhiều row | Đo page size/round-trip; projection có thể ít tác động |
-| Row rộng có `payload` lớn | SELECT đúng cột cần; dùng projection/DTO |
-| Collection/blob lớn | Tránh `SELECT *` khi UI chỉ cần metadata |
-| Partition nhiều tombstone | Giảm page size không xóa tombstone; cần xem TTL/delete/data modeling |
-| Truy vấn toàn bảng | Projection có thể giảm bytes/row, nhưng **không loại bỏ scan rộng** |
+| Narrow rows, few columns, many rows | Measure page size and round trips; projection may have minor impact |
+| Wide rows with large `payload` | `SELECT` only needed columns; use projection/DTO |
+| Large collections/blobs | Avoid `SELECT *` when UI needs only metadata |
+| Partition with many tombstones | Shrinking page size does not remove tombstones; review TTL/deletes/data modeling |
+| Full-table query | Projection can cut bytes/row, yet **does not eliminate a wide scan** |
 
-Đừng tối ưu “số byte trả về” bằng cách bỏ cột **primary key** cần thiết để tạo entity đầy đủ rồi dùng object đó cho ghi lại.
+Never optimize "bytes returned" by dropping **primary key** columns needed to build a full entity and then using that object for writes.
 
-## 10. LIMIT, page size, batching và backpressure không thay nhau được
+## 10. LIMIT, page size, batching, and backpressure are not interchangeable
 
-### 10.1. Ví dụ so sánh có cùng schema
+### 10.1. Comparison table on the same schema
 
-| CQL/API | Kết quả tối đa | Hành vi lấy dữ liệu |
+| CQL/API | Maximum results | Fetching behavior |
 |---|---|---|
-| `SELECT ... WHERE partition = ... LIMIT 20` | 20 row | Có thể chia trang; câu CQL giới hạn tổng |
-| `SELECT ... WHERE partition = ...` + `setPageSize(20)` + duyệt hết | Toàn bộ row phù hợp | Nhiều trang; có thể lấy hết |
-| `SELECT ... WHERE partition = ...` + `setPageSize(20)` + chỉ xử lý trang hiện tại | Dữ liệu hiện có ở trang đang xét | Cần xử lý state/continuation đúng |
-| Repository `Slice` size 20 | Nội dung một slice | Có thể lấy tiếp bằng paging state |
-| `CassandraTemplate.select(query.limit(20), ...)` | 20 entity | `LIMIT` giới hạn tổng hàng query |
-| `SELECT * FROM table LIMIT 20` | 20 row | Có thể vẫn đi qua nhiều partition; **không định nghĩa 20 row mới nhất toàn cluster** |
+| `SELECT ... WHERE partition = ... LIMIT 20` | 20 rows | May paginate; CQL caps total rows |
+| `SELECT ... WHERE partition = ...` + `setPageSize(20)` + full iteration | All matching rows | Multiple pages; can fetch everything |
+| `SELECT ... WHERE partition = ...` + `setPageSize(20)` + process current page only | Rows available on the current page | Requires proper state/continuation handling |
+| Repository `Slice` size 20 | Contents of one slice | Can fetch next via paging state |
+| `CassandraTemplate.select(query.limit(20), ...)` | 20 entities | `LIMIT` caps total query rows |
+| `SELECT * FROM table LIMIT 20` | 20 rows | May still touch multiple partitions; **does not mean 20 newest rows cluster-wide** |
 
-### 10.2. Paging không phải batch write
+### 10.2. Paging is not batch writing
 
-Trong Cassandra, **batch** là khái niệm **ghi nhiều mutation** bằng `BEGIN BATCH ... APPLY BATCH` và có semantics/chi phí riêng. `Page size` là khái niệm **đọc kết quả**. Không tăng/giảm batch size khi vấn đề thực tế là `ResultSet` tải quá nhiều row.
+In Cassandra, a **batch** refers to **writing multiple mutations** via `BEGIN BATCH ... APPLY BATCH` with its own semantics and costs. `Page size` refers to **reading results**. Do not tweak batch sizes when the actual issue is a `ResultSet` loading too many rows.
 
-### 10.3. Paging cũng không thay backpressure
+### 10.3. Paging does not replace backpressure
 
-Nếu endpoint nhận hàng nghìn yêu cầu đồng thời, mỗi yêu cầu đều fetch nhiều trang, tổng request trên cluster vẫn có thể quá lớn, kể cả page size nhỏ. Ngoài page size cần quản lý:
+If an endpoint receives thousands of concurrent requests, and each fetches multiple pages, total cluster load can still be overwhelming even with a small page size. Beyond page size, manage:
 
-- Số yêu cầu đồng thời và thời gian giữ session/stream.
-- Thời gian xử lý mỗi row và điều kiện dừng đọc.
-- Thời hạn cursor, quota số trang và max page size.
-- Các luồng xuất dữ liệu/batch riêng với traffic tương tác.
-- Cancellation khi client đóng kết nối hoặc hết deadline.
+- Concurrent request count and how long sessions/streams stay open.
+- Per-row processing time and stopping conditions.
+- Cursor expiration, page quotas, and max page size.
+- Isolating bulk/batch export pipelines from interactive traffic.
+- Cancellation when a client disconnects or a deadline expires.
 
-Một ứng dụng phản hồi nhanh cho 20 row khác với một job xử lý 20 triệu row, dù cả hai cùng dùng `pageSize = 20`.
+An interactive endpoint serving 20 rows is completely different from a job processing 20 million rows, even if both use `pageSize = 20`.
 
-## 11. Chọn page size dựa trên phép đo
+## 11. Choosing page size based on measurements
 
-Không có một kích thước phù hợp cho mọi workload. Giá trị **5.000** là mặc định lịch sử phổ biến của Java driver; người học cần đo theo dữ liệu thật trước khi tăng hoặc giảm.
+No single page size fits every workload. **5,000** is a well-known historical default in the Java driver; measure against realistic data before raising or lowering it.
 
-### 11.1. Đánh đổi
+### 11.1. Trade-offs
 
-| Page size | Thuận lợi | Rủi ro |
+| Page size | Benefits | Risks |
 |---|---|---|
-| **Nhỏ** (ví dụ 20–50) | Giảm lượng row mục tiêu một lượt; hợp UI nhỏ và row rộng | Nhiều round-trip hơn khi duyệt dài; overhead mạng/latency |
-| **Vừa** (ví dụ 100–500) | Có thể cân bằng network và bộ nhớ | Cần kiểm tra kích thước mỗi row, tải và concurrency |
-| **Lớn** (ví dụ 1.000–5.000) | Ít lượt fetch hơn nếu phải duyệt nhiều row hẹp | Trang lớn, áp lực heap/network, tăng thời gian chờ trang đầu |
-| **Không phân trang** | Chỉ cân nhắc cho dữ liệu đã nhỏ và có giới hạn chắc chắn | Dễ phát sinh phản hồi khổng lồ và vượt tài nguyên |
+| **Small** (e.g., 20-50) | Lowers target rows per round trip; fits small UIs and wide rows | More round trips for long scans; network/latency overhead |
+| **Medium** (e.g., 100-500) | Can balance network and memory | Must evaluate row size, load, and concurrency |
+| **Large** (e.g., 1,000-5,000) | Fewer fetch round trips when scanning many narrow rows | Large pages, heap/network pressure, higher time-to-first-page |
+| **Unpaged** | Consider only for strictly bounded, tiny datasets | Easy to trigger huge responses and resource exhaustion |
 
-Các mức trong bảng chỉ là **dải minh họa để thử nghiệm**, không phải ngưỡng bắt buộc của Cassandra.
+These ranges are **illustrative bands for testing**, not mandatory Cassandra thresholds.
 
-### 11.2. Tư duy về bytes
+### 11.2. Thinking in bytes
 
-Có thể ước lượng thô:
+Rough estimate:
 
 ```text
-Bộ nhớ/tải dữ liệu trang ~ số row trong trang × kích thước row thực tế
+Page memory/payload ~ rows in page * actual row size
 ```
 
-Ví dụ một row trung bình **2 KiB** và page size mục tiêu **200**, dữ liệu thô có thể ở khoảng **400 KiB/trang**. Đây không phải con số đo chính xác: protocol framing, serialization, đối tượng Java, heap, compression và server behavior có thể làm khác nhiều.
+For example, with an average row size of **2 KiB** and a target page size of **200**, raw data is around **400 KiB/page**. This is not an exact measurement: protocol framing, serialization, Java objects, heap overhead, compression, and server behavior can make actual usage differ considerably.
 
-Khi chọn page size, cần phân tích **distribution của row width** (p95/p99), không chỉ giá trị trung bình. Một số row rất lớn có thể chi phối spike của heap/latency.
+When picking a page size, inspect the **distribution of row widths** (p95/p99), not just the average. A handful of huge rows can dominate heap and latency spikes.
 
-### 11.3. Các chỉ số nên theo dõi
+### 11.3. Metrics to monitor
 
-- Latency của **trang đầu**, các trang tiếp và tổng request nghiệp vụ (p50/p95/p99).
-- Số page fetch/round-trip và bytes nhận từ Cassandra.
-- Kích thước mỗi row và số cột được projection.
-- Heap allocation, GC pause và memory pressure của JVM.
-- Driver in-flight requests, connection pool utilization và timeout.
-- CPU, disk I/O, network, tombstone scan và SSTable ở Cassandra.
-- Tỷ lệ khách hàng thực sự bấm “Tải thêm” sang trang 2, 3, v.v.
+- Latency of the **first page**, subsequent pages, and total business request (p50/p95/p99).
+- Number of page fetches/round trips and bytes received from Cassandra.
+- Per-row size and number of projected columns.
+- JVM heap allocation, GC pauses, and memory pressure.
+- Driver in-flight requests, connection pool utilization, and timeouts.
+- Cassandra CPU, disk I/O, network, tombstone scans, and SSTable reads.
+- Share of users who actually click "Load more" to pages 2, 3, etc.
 
-Một thử nghiệm hữu ích là so sánh `pageSize=50`, `200` và `1000` trên tập dữ liệu giống production, giữ nguyên consistency, CQL, projection và concurrency để tránh nhầm tác động từ các yếu tố khác.
+A helpful experiment is comparing `pageSize=50`, `200`, and `1000` on production-like data while holding consistency level, CQL, projection, and concurrency constant so other variables do not skew results.
 
-### 11.4. Không chữa truy vấn sai bằng page size
+### 11.4. Do not patch a bad query with page size
 
-Những truy vấn sau vẫn nguy hiểm khi không đúng access pattern:
+These queries remain dangerous when they violate the access pattern:
 
 ```sql
--- Có thể đọc rộng khi bảng rất lớn:
+-- Can scan widely when the table is very large:
 SELECT * FROM sdc_paging_lab.events_by_device_day;
 
--- Không có đường truy cập theo event_type trong schema đã định nghĩa:
+-- No access path by event_type in the defined schema:
 SELECT * FROM sdc_paging_lab.events_by_device_day
 WHERE event_type = 'ALERT';
 ```
 
-Với `pageSize(20)`, truy vấn đầu vẫn là **scan toàn bảng nếu ứng dụng duyệt hết**, còn truy vấn thứ hai vẫn có thể bị Cassandra từ chối vì `event_type` là regular column không có index phù hợp.
+Even with `pageSize(20)`, the first query is still a **full-table scan if the application iterates to the end**, while the second query can be rejected by Cassandra because `event_type` is a regular column without a suitable index.
 
-Đầu tiên hãy thiết kế bảng theo query: đầy đủ partition key, clustering restriction hợp lệ, bucket kích thước vừa phải; sau đó tối ưu lượng dữ liệu chuyển qua các trang.
+First design tables around queries—complete partition key, valid clustering restrictions, appropriately sized buckets—then optimize the data transferred per page.
 
-## 12. Tránh những lỗi thường gặp
+## 12. Avoiding common mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| Đặt `pageSize(20)` nhưng nhận `List` hàng nghìn phần tử | `select()`/`findAll()` tiếp tục tiêu thụ các trang | Dùng `LIMIT` hoặc `Slice` thay vì List không giới hạn |
-| `ResultSet.all()` gây memory spike | Dồn toàn bộ row còn lại vào một list | Duyệt theo trang và xử lý/giải phóng dần |
-| Trang có 17 row dù page size 20 | Page size là hint; ít row còn lại hoặc server kết thúc trang sớm | Không coi 20 là số row cam kết |
-| 20 row nhưng hàng MB dữ liệu | Row rộng, blob/collection/payload lớn | Projection, giảm cột không cần, đo bytes |
-| Tốc độ giảm mạnh khi page size = 1 | Quá nhiều network round-trip/overhead | Dùng giá trị vừa phải, đo latency |
-| Spring `fetchSize(...)` hiện cảnh báo deprecated | API cũ | Dùng `QueryOptions.builder().pageSize(...)` |
-| Java driver `setFetchSize(...)` bị deprecated | Alias chuyển từ 3.x | Dùng `setPageSize(...)` và giữ object trả về |
-| Không có trang 2 mặc dù mong đợi | Query có `LIMIT` quá nhỏ, dữ liệu ít hoặc paging state không còn | Kiểm tra query, số row, `hasNext()` |
-| Gọi `PageRequest.of(10, 20)` bị từ chối | Cassandra không dùng offset nhảy ngẫu nhiên | `CassandraPageRequest.first` và `nextPageable` |
-| Trang 2 trả dữ liệu sai hoặc báo lỗi state | Đổi bind values/query shape giữa các trang | Giữ nguyên query và paging state tương ứng |
-| Truy vấn chỉ theo regular column bị từ chối | Thiếu partition key/index | Thiết kế schema/read model đúng truy vấn |
-| Async API xử lý CPU nặng trên callback | Callback trên I/O thread bị chặn | Offload sang executor, kiểm soát backpressure |
-| Trang sau có dữ liệu lặp/khác trước | Ghi/xóa đồng thời; paging không là snapshot bất biến | Xác định consistency/cursor behavior, cơ chế chống trùng nếu cần |
-| Tăng page size nhưng latency vẫn cao | Partition quá lớn, tombstone nhiều, coordinator quá tải | Điều tra schema, SSTable, compaction và metrics |
+| Set `pageSize(20)` yet got a `List` of thousands | `select()`/`findAll()` keeps consuming pages | Use `LIMIT` or `Slice` instead of an unbounded `List` |
+| `ResultSet.all()` causes memory spikes | Loads all remaining rows into a single list | Iterate page by page and process/release incrementally |
+| Page has 17 rows despite page size 20 | Page size is a hint; fewer rows left or server ended page early | Never treat 20 as a guaranteed row count |
+| 20 rows consume megabytes of memory | Wide rows, large blobs/collections/payloads | Use projections, drop unneeded columns, measure bytes |
+| Throughput drops sharply at page size = 1 | Too many network round trips and framing overhead | Pick a moderate value and measure latency |
+| Spring `fetchSize(...)` warns deprecated | Legacy API | Use `QueryOptions.builder().pageSize(...)` |
+| Java driver `setFetchSize(...)` is deprecated | Migration alias from 3.x | Use `setPageSize(...)` and keep the returned object |
+| No page 2 even though expected | Query `LIMIT` too small, little data, or no paging state left | Check query, row count, and `hasNext()` |
+| `PageRequest.of(10, 20)` fails or is rejected | Cassandra does not support random-jump offsets | Use `CassandraPageRequest.first` and `nextPageable` |
+| Page 2 returns wrong data or state error | Bind values or query shape changed between pages | Keep the query and matching paging state unchanged |
+| Query on regular column only is rejected | Missing partition key or index | Design schema/read model to match the query |
+| Async API runs heavy CPU work in callback | Driver I/O thread blocked | Offload to an executor and manage backpressure |
+| Later page shows duplicates or shifted items | Concurrent writes/deletes; paging is not an immutable snapshot | Define consistency/cursor expectations; deduplicate if needed |
+| Raising page size leaves latency high | Oversized partition, many tombstones, overloaded coordinator | Inspect schema, SSTables, compaction, and metrics |
 
-### 12.1. Quy trình chẩn đoán
+### 12.1. Diagnostic checklist
 
-1. Xác định **CQL thực tế** và số partition mà truy vấn có thể đọc.
-2. Tách **`LIMIT`** (tổng row) khỏi **page size** (mỗi lượt fetch) trong code/config.
-3. Xác định caller đang dùng **`List`, `Slice`, `ResultSet` hay `AsyncResultSet`**.
-4. Kiểm tra code có vô tình gọi `all()`, `forEach` đến cuối hoặc `findAll()` không.
-5. Đo **row width và danh sách cột**; so sánh `SELECT *` với projection.
-6. Xem số trang đã lấy, latency mạng và bộ nhớ; điều chỉnh page size có kiểm chứng.
-7. Nếu có cursor, kiểm tra đúng paging state, cùng query và phân quyền truy cập.
-8. Kiểm thử với dữ liệu đủ lớn; tám row của lab chỉ chứng minh mechanics, không chứng minh hiệu năng production.
+1. Identify the **actual CQL** and how many partitions the query can touch.
+2. Separate **`LIMIT`** (total rows) from **page size** (rows per fetch) in code and config.
+3. Check whether the caller uses **`List`, `Slice`, `ResultSet`, or `AsyncResultSet`**.
+4. Verify the code does not accidentally call `all()`, `forEach` to the end, or `findAll()`.
+5. Measure **row width and column list**; compare `SELECT *` against a projection.
+6. Inspect pages fetched, network latency, and memory; tune page size with benchmarks.
+7. If using cursors, verify valid paging state, identical query, and access authorization.
+8. Test with realistic data volumes; eight lab rows prove mechanics, not production performance.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài 1 — Dự đoán số hàng
+### Exercise 1 — Predict the row count
 
-Bảng có 130 row thuộc một partition. Không có `LIMIT`. Code dùng `setPageSize(25)` rồi `for (Row row : resultSet)` tới cuối.
+A table has 130 rows in one partition. There is no `LIMIT`. The code uses `setPageSize(25)` and runs `for (Row row : resultSet)` to the end.
 
-**Câu hỏi:** code sẽ xử lý bao nhiêu row? Có thể nói chắc cần đúng sáu round-trip không?
+**Question:** How many rows will the code process? Can we state with certainty that it takes exactly six round trips?
 
-**Đáp án:** Nếu dữ liệu không thay đổi và không có lỗi, code duyệt **130 row**. Không thể khẳng định số round-trip chính xác bằng phép chia vì page size là hint, server/driver có thể có prefetch và các ngưỡng thực thi khác.
+**Answer:** Assuming no concurrent data changes or errors, the code iterates **130 rows**. You cannot guarantee the exact round-trip count by division because page size is a hint, and the server/driver may prefetch or apply internal execution thresholds.
 
-### Bài 2 — Phân biệt LIMIT và page size
+### Exercise 2 — Distinguishing LIMIT and page size
 
-Một query có `LIMIT 12`, statement có `pageSize(50)`. Hỏi tối đa bao nhiêu row ứng dụng nhận từ query?
+A query has `LIMIT 12`, and the statement has `pageSize(50)`. At most how many rows does the application receive from the query?
 
-**Đáp án:** **12**. `LIMIT` giới hạn tổng kết quả, `pageSize` chỉ gợi ý kích thước một trang.
+**Answer:** **12**. `LIMIT` caps total results, while `pageSize` only hints at the size of a single page.
 
-### Bài 3 — CqlTemplate/CassandraTemplate
+### Exercise 3 — CqlTemplate/CassandraTemplate
 
 ```java
 QueryOptions options = QueryOptions.builder().pageSize(10).build();
@@ -948,77 +948,77 @@ Query query = Query.query(
 List<DeviceEvent> events = template.select(query, DeviceEvent.class);
 ```
 
-**Câu hỏi:** Nếu partition có 5.000 row, `events` có chắc chắn chỉ 10 phần tử không?
+**Question:** If the partition contains 5,000 rows, is `events` guaranteed to have only 10 elements?
 
-**Đáp án:** Không. `template.select` materialize tất cả row của query; `pageSize(10)` không hạn chế tổng row. Muốn tối đa 10, thêm `query.limit(10)` hoặc dùng `Slice`.
+**Answer:** No. `template.select` materializes all rows matching the query; `pageSize(10)` does not cap total rows. To cap at 10, add `query.limit(10)` or use `Slice`.
 
-### Bài 4 — Cấu hình theo statement
+### Exercise 4 — Per-statement configuration
 
-Viết một `PreparedStatement` đọc theo `device_id` và `event_day`. Bind `UUID`, `LocalDate` rồi gọi `setPageSize(30)`. Giải thích vì sao phải gán hoặc chain kết quả của `setPageSize` trong Java driver 4.x.
+Write a `PreparedStatement` querying by `device_id` and `event_day`. Bind `UUID` and `LocalDate`, then call `setPageSize(30)`. Explain why you must reassign or chain the result of `setPageSize` in Java driver 4.x.
 
-### Bài 5 — Repository Slice
+### Exercise 5 — Repository Slice
 
-Viết repository method trả `Slice<DeviceEvent>` với `@Query` theo composite partition key, nhận `Pageable`. Gọi trang đầu bằng `CassandraPageRequest.first(3)`, sau đó lấy trang kế qua `first.nextPageable()` chỉ khi `first.hasNext()`.
+Write a repository method returning `Slice<DeviceEvent>` with a `@Query` filtering on the composite partition key and accepting `Pageable`. Fetch the first page with `CassandraPageRequest.first(3)`, then fetch the next page via `first.nextPageable()` only when `first.hasNext()` is true.
 
-**Giải thích:** Vì sao không được dùng paging state của thiết bị A cho thiết bị B?
+**Explain:** Why must you never reuse device A's paging state for device B?
 
-### Bài 6 — Projection và row width
+### Exercise 6 — Projection and row width
 
-Hai query cùng page size **100**. Query A chọn `event_time, event_type`; query B chọn cả `payload` lớn.
+Two queries share page size **100**. Query A selects `event_time, event_type`; Query B also selects a large `payload`.
 
-**Câu hỏi:** Số row mục tiêu giống nhau có nghĩa bytes nhận từ server giống nhau không? Hãy đo và giải thích sự khác biệt.
+**Question:** Does having the same target row count mean the bytes received from the server are the same? Measure and explain the difference.
 
-### Bài 7 — Không phân trang offset
+### Exercise 7 — No offset pagination
 
-Một UI yêu cầu “nhảy trực tiếp đến trang 500” của lịch sử thiết bị. Cassandra không cung cấp offset ngẫu nhiên hiệu quả. Hãy đề xuất API **“Tải thêm” với cursor** hoặc thiết kế dựa trên clustering key/time window.
+A UI asks to "jump straight to page 500" of device history. Cassandra does not provide efficient random-access offsets. Propose a **"Load more" API with a cursor** or a design based on clustering keys/time windows.
 
-### Bài 8 — Chẩn đoán OOM
+### Exercise 8 — Diagnosing OOM
 
-Ứng dụng có `pageSize = 100` nhưng đôi lúc `OutOfMemoryError`. Code gọi `repository.findAll()` rồi trả danh sách JSON.
+An application configures `pageSize = 100` yet occasionally throws `OutOfMemoryError`. The code calls `repository.findAll()` and returns a JSON list.
 
-**Yêu cầu:** Chỉ ra hai nguyên nhân: query quá rộng và materialize toàn bộ kết quả; sửa bằng query đúng partition + giới hạn/từng slice và giảm payload bằng projection nếu phù hợp.
+**Task:** Point out two root causes: an overly broad query and full-result materialization; fix by querying a valid partition + adding limits/slicing and shrinking payloads with projections where appropriate.
 
-### Bài 9 — So sánh sync/async
+### Exercise 9 — Comparing sync and async
 
-Giải thích vì sao `ResultSet` đồng bộ có thể tự lấy trang tiếp khi duyệt, trong khi `AsyncResultSet` cần gọi `fetchNextPage()` để chuyển trang. Nêu rủi ro khi làm blocking I/O trong callback async.
+Explain why synchronous `ResultSet` can automatically fetch subsequent pages during iteration, whereas `AsyncResultSet` requires calling `fetchNextPage()` to advance pages. State the risk of performing blocking I/O inside an async callback.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Fetch size có giới hạn tổng row của query không?** Không. Nó chủ yếu điều khiển số row mục tiêu mỗi lượt fetch.
-2. **Tài liệu Java driver 4.19 dùng tên chuẩn nào?** `page size` và `Statement.setPageSize(...)`.
-3. **Default `basic.request.page-size` của Java driver 4.x là bao nhiêu?** Thường **5.000** theo cấu hình mặc định của driver; có thể được override.
-4. **`pageSize(50)` có cam kết trang chứa đúng 50 row?** Không, server coi đó là một gợi ý.
-5. **Khi nào `LIMIT 50` có ý nghĩa?** Khi muốn giới hạn tối đa tổng hàng trả từ statement; vẫn cần WHERE theo partition phù hợp.
-6. **Điều gì xảy ra với `ResultSet.all()`?** Driver tiêu thụ các row còn lại, có thể qua nhiều trang và tạo list lớn.
-7. **`AsyncResultSet.currentPage()` có duyệt hết query?** Không; chỉ trang hiện tại.
-8. **Spring Data `QueryOptions.builder().fetchSize(20)` còn nên dùng không?** Không; API đã deprecated, thay bằng `pageSize(20)`.
-9. **`CassandraTemplate.select(query)` + pageSize 20 có giới hạn 20 entity không?** Không; cần `LIMIT`/`Slice`.
-10. **`Slice<T>` có cần `COUNT(*)` để biết tổng số trang không?** Không. Nó cung cấp thông tin có trang tiếp mà không cần tổng số row.
-11. **Có thể dùng `PageRequest.of(99, 20)` để nhảy tới trang 100 không?** Không theo kiểu paging state của Cassandra.
-12. **Projection giúp giảm gì?** Số cột/bytes trả về, decode và chi phí object; không tự giảm tổng số partition đọc.
-13. **Fetch size có thay đổi consistency level không?** Không. Đó là hai cấu hình độc lập.
-14. **Vì sao cần giữ nguyên query khi dùng paging state?** State mã hóa vị trí tiếp tục của **cùng truy vấn**, không phải offset dùng chung.
-15. **Nếu UI chỉ cần 20 kết quả đầu, hướng nào phù hợp?** Query theo partition, `LIMIT 20` hoặc một `Slice` 20 row; không gọi full scan rồi cắt trong Java.
+1. **Does fetch size limit a query's total rows?** No. It primarily controls the target rows per fetch round trip.
+2. **Which standard names does Java driver 4.19 documentation use?** `page size` and `Statement.setPageSize(...)`.
+3. **What is Java driver 4.x's default `basic.request.page-size`?** Typically **5,000** per driver default configuration; it can be overridden.
+4. **Does `pageSize(50)` guarantee a page contains exactly 50 rows?** No, the server treats it as a hint.
+5. **When does `LIMIT 50` make sense?** When you want to cap the maximum total rows returned by the statement; a valid partition-scoped `WHERE` clause is still required.
+6. **What happens with `ResultSet.all()`?** The driver consumes all remaining rows, potentially spanning multiple pages and building a large list.
+7. **Does `AsyncResultSet.currentPage()` iterate through the entire query?** No; only the current page.
+8. **Should you still use Spring Data `QueryOptions.builder().fetchSize(20)`?** No; that API is deprecated—use `pageSize(20)` instead.
+9. **Does `CassandraTemplate.select(query)` + pageSize 20 limit results to 20 entities?** No; you need `LIMIT`/`Slice`.
+10. **Does `Slice<T>` need `COUNT(*)` to know the total page count?** No. It reports whether a next page exists without counting total rows.
+11. **Can you use `PageRequest.of(99, 20)` to jump to page 100?** Not with Cassandra paging state.
+12. **What do projections reduce?** Returned columns/bytes, decoding work, and object allocation cost; they do not automatically reduce total partitions read.
+13. **Does fetch size change the consistency level?** No. They are independent settings.
+14. **Why must the query remain unchanged when using paging state?** The state encodes the continuation position of **the exact same query**, not a generic offset.
+15. **If the UI only needs the first 20 results, what is the right approach?** Partition-scoped query with `LIMIT 20` or a 20-row `Slice`; never run a full scan and truncate in Java.
 
-## 15. Tổng kết
+## 15. Summary
 
-- **Fetch size/page size** giới hạn *kích thước mong muốn của một lượt trả kết quả*, không giới hạn *tổng số row* trong câu query.
-- **Java driver 4.x** dùng `setPageSize(...)`; các API `setFetchSize(...)` là alias cũ đã deprecated. `BoundStatement` immutable nên giữ object trả về sau khi set.
-- **`ResultSet` đồng bộ** có thể tự tải trang kế trong khi duyệt; `all()` materialize toàn bộ phần còn lại. **`AsyncResultSet`** tách mỗi trang rõ ràng với `currentPage()` và `fetchNextPage()`.
-- **Spring Data Cassandra** hỗ trợ `QueryOptions.builder().pageSize(...)`, `CassandraTemplate.slice(...)` và repository `Slice<T>` kết hợp `CassandraPageRequest`.
-- **`LIMIT`, projection và WHERE đầy đủ partition key** giúp giảm tổng dữ liệu cần đọc/trao đổi; paging state giúp tiến về phía trước qua các lượt đọc.
-- Tối ưu từ **schema và access pattern** trước, sau đó đo page size theo **row width, network, latency, concurrency và heap**; không coi một giá trị cấu hình là tối ưu cho mọi workload.
+- **Fetch size/page size** governs *the desired size of a single fetch batch*, not *the total row count* of a query.
+- **Java driver 4.x** uses `setPageSize(...)`; `setFetchSize(...)` methods are deprecated legacy aliases. Because `BoundStatement` is immutable, keep the returned object after setting it.
+- **Synchronous `ResultSet`** automatically fetches subsequent pages while iterating; `all()` materializes everything remaining. **`AsyncResultSet`** separates each page explicitly via `currentPage()` and `fetchNextPage()`.
+- **Spring Data Cassandra** supports `QueryOptions.builder().pageSize(...)`, `CassandraTemplate.slice(...)`, and repository `Slice<T>` paired with `CassandraPageRequest`.
+- **`LIMIT`, projections, and `WHERE` with the full partition key** reduce total data read and transferred; paging state advances forward across fetches.
+- Optimize **schema and access patterns** first, then tune page size using measured **row width, network, latency, concurrency, and heap**; never assume one config value is optimal for every workload.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): page size mặc định, synchronous/async paging, paging state, offset và các cảnh báo hiệu năng.
-- [Apache Cassandra Java Driver 4.19 — Statement API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/cql/Statement.html): `setPageSize`, `getPageSize` và `setFetchSize` đã deprecated.
-- [Apache Cassandra Java Driver 4.19 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.19.0/core/async/): `CompletionStage`, asynchronous callbacks và I/O threads.
-- [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state và forward-only navigation.
-- [Spring Data Cassandra 4.5 — QueryOptions Builder API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/cql/QueryOptions.QueryOptionsBuilder.html): `pageSize`, `fetchSize` deprecated và các tùy chọn query.
+- [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): default page size, synchronous/async paging, paging state, offsets, and performance warnings.
+- [Apache Cassandra Java Driver 4.19 — Statement API](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/cql/Statement.html): `setPageSize`, `getPageSize`, and deprecated `setFetchSize`.
+- [Apache Cassandra Java Driver 4.19 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.19.0/core/async/): `CompletionStage`, asynchronous callbacks, and I/O threads.
+- [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state and forward-only navigation.
+- [Spring Data Cassandra 4.5 — QueryOptions Builder API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/cql/QueryOptions.QueryOptionsBuilder.html): `pageSize`, deprecated `fetchSize`, and query options.
 - [Spring Data Cassandra 4.5 — Query API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/query/Query.html): `queryOptions`, `limit`, `pageRequest`.
-- [Spring Data Cassandra — Persisting Entities / CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `select`, `slice` và query builder immutable.
-- [Spring Data Cassandra 4.5 — CassandraRepository API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): `findAll(Pageable)` trả `Slice`.
-- [Spring Data Cassandra 4.5 — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): `Pageable`, `QueryOptions` và kiểu kết quả.
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, `LIMIT` và yêu cầu partition/clustering.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế bảng theo truy vấn và kích thước partition.
+- [Spring Data Cassandra — Persisting Entities / CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `select`, `slice`, and immutable query builder.
+- [Spring Data Cassandra 4.5 — CassandraRepository API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): `findAll(Pageable)` returning `Slice`.
+- [Spring Data Cassandra 4.5 — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): `Pageable`, `QueryOptions`, and result types.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, `LIMIT`, and partition/clustering requirements.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven table design and partition sizing.

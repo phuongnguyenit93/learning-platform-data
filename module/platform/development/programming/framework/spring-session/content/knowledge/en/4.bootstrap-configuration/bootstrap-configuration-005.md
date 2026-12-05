@@ -1,27 +1,27 @@
-# Cấu hình tường minh bằng `@Enable*HttpSession` hoặc `@Enable*WebSession`
+# Explicit Configuration with `@Enable*HttpSession` or `@Enable*WebSession`
 
-Spring Session có thể được kích hoạt bằng các annotation `@Enable*` trên một lớp cấu hình Spring. Annotation được chọn theo loại ứng dụng (Servlet hay WebFlux) và kho lưu trữ phiên (Redis, JDBC hoặc repository do ứng dụng cung cấp). Khi bật cấu hình, Spring Session đăng ký thành phần quản lý phiên phù hợp để mã ứng dụng tiếp tục làm việc với `HttpSession` trong Servlet hoặc `WebSession` trong WebFlux, trong khi dữ liệu phiên được lưu qua repository.
+Spring Session can be activated using `@Enable*` annotations on a Spring configuration class. The annotation is chosen based on the application type (Servlet or WebFlux) and the session store (Redis, JDBC, or an application-provided repository). When enabled, Spring Session registers the appropriate session management components so application code continues working with `HttpSession` in Servlet or `WebSession` in WebFlux, while session data is persisted through the repository.
 
-Đối với module `SPRING_SESSION`, cấu hình tường minh là phần quan trọng khi ứng dụng cần quản lý session độc lập với một instance. Tất cả instance cần dùng cùng repository và cấu hình tương thích để một request có thể được xử lý ở bất kỳ instance nào mà vẫn khôi phục được trạng thái phiên. Annotation kích hoạt tích hợp; nó không tự tạo hạ tầng Redis, không tự bảo đảm schema JDBC đã tồn tại và cũng không thay thế cấu hình cookie, bảo mật hay kết nối.
+For the `SPRING_SESSION` module, explicit configuration is important when an application needs to manage sessions independently of any single instance. All instances must use the same repository and compatible configuration so a request can be handled by any instance while still restoring session state. The annotation activates the integration; it does not provision Redis infrastructure, guarantee that the JDBC schema exists, or replace cookie, security, or connection configuration.
 
-## 1. Chọn annotation theo loại ứng dụng
+## 1. Choose the Annotation by Application Type
 
-Trước khi thêm annotation, cần xác định ứng dụng đang dùng Servlet hay Reactive WebFlux. Hai stack có API phiên khác nhau và dùng hai loại filter/interceptor tích hợp khác nhau.
+Before adding an annotation, determine whether the application uses Servlet or Reactive WebFlux. The two stacks have different session APIs and use different integration filters/interceptors.
 
-| Loại ứng dụng | API phiên | Annotation thường dùng | Repository ví dụ |
+| Application Type | Session API | Common Annotation | Example Repository |
 |---|---|---|---|
-| Spring MVC, Spring Boot Servlet, Servlet container | `HttpSession` | `@EnableRedisHttpSession`, `@EnableJdbcHttpSession` | Redis hoặc JDBC |
+| Spring MVC, Spring Boot Servlet, Servlet container | `HttpSession` | `@EnableRedisHttpSession`, `@EnableJdbcHttpSession` | Redis or JDBC |
 | Spring WebFlux | `WebSession` | `@EnableRedisWebSession` | Reactive Redis |
-| Servlet với repository tự triển khai | `HttpSession` | `@EnableSpringHttpSession` | Bean `SessionRepository` do ứng dụng cung cấp |
-| WebFlux với repository reactive tự triển khai | `WebSession` | `@EnableSpringWebSession` | Bean `ReactiveSessionRepository` do ứng dụng cung cấp |
+| Servlet with a custom repository | `HttpSession` | `@EnableSpringHttpSession` | Application-provided `SessionRepository` bean |
+| WebFlux with a custom reactive repository | `WebSession` | `@EnableSpringWebSession` | Application-provided `ReactiveSessionRepository` bean |
 
-Không thể thay `@EnableRedisHttpSession` bằng `@EnableRedisWebSession` chỉ để đổi tên cấu hình. Một ứng dụng Servlet dùng `HttpSession`; một ứng dụng WebFlux dùng `WebSession` và API reactive. Chọn sai loại annotation có thể làm cấu hình không khớp với web stack hoặc khiến ứng dụng không có đúng bean quản lý phiên.
+You cannot swap `@EnableRedisHttpSession` with `@EnableRedisWebSession` merely as a configuration rename. A Servlet application uses `HttpSession`; a WebFlux application uses `WebSession` and reactive APIs. Choosing the wrong annotation type can mismatch the web stack or leave the application without the right session management beans.
 
-## 2. Cấu hình Servlet với Redis
+## 2. Servlet Configuration with Redis
 
-### 2.1. Thêm dependency
+### 2.1. Add Dependencies
 
-Với dự án Spring Boot dùng Gradle Kotlin DSL, cần dependency kết nối Redis và integration Spring Session Redis:
+For a Spring Boot project using Gradle Kotlin DSL, you need the Redis connection dependency and Spring Session Redis integration:
 
 ```kotlin
 dependencies {
@@ -30,11 +30,11 @@ dependencies {
 }
 ```
 
-Nếu dự án dùng Maven, khai báo các artifact tương ứng trong `pom.xml`. Nên dùng Spring Boot dependency management hoặc BOM tương thích để quản lý phiên bản Spring Session, Spring Data Redis và Spring Framework. Tránh tự ghép các phiên bản không tương thích.
+If the project uses Maven, declare the corresponding artifacts in `pom.xml`. Use Spring Boot dependency management or a compatible BOM to manage Spring Session, Spring Data Redis, and Spring Framework versions. Avoid manually mixing incompatible versions.
 
-### 2.2. Bật repository bằng annotation
+### 2.2. Enable the Repository via Annotation
 
-Tạo một lớp cấu hình trong component scan của ứng dụng:
+Create a configuration class within the application's component scan:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -46,13 +46,13 @@ public class HttpSessionConfiguration {
 }
 ```
 
-`@EnableRedisHttpSession` kích hoạt cấu hình Spring Session cho Servlet và tạo các thành phần cần thiết để ánh xạ `HttpSession` sang repository Redis. Thuộc tính `maxInactiveIntervalInSeconds` đặt thời gian không hoạt động mặc định là 30 phút. Một phiên có thể có giá trị riêng nếu ứng dụng gọi `setMaxInactiveInterval`.
+`@EnableRedisHttpSession` activates Spring Session configuration for Servlet and creates the components needed to map `HttpSession` to the Redis repository. The `maxInactiveIntervalInSeconds` attribute sets the default inactivity timeout to 30 minutes. An individual session can override this value if the application calls `setMaxInactiveInterval`.
 
-Lớp cấu hình phải được Spring phát hiện. Nếu đặt lớp ngoài package được component scan, annotation sẽ không được áp dụng dù mã nguồn đã biên dịch thành công. Với cấu hình Java thuần, có thể import lớp cấu hình này từ lớp `@Configuration` gốc.
+The configuration class must be discovered by Spring. If placed outside the component-scanned packages, the annotation will not be applied even though the source code compiles successfully. With pure Java configuration, you can import this configuration class from the root `@Configuration` class.
 
-### 2.3. Cấu hình kết nối Redis
+### 2.3. Configure Redis Connectivity
 
-Trong Spring Boot, có thể cung cấp thông tin kết nối bằng `application.yml`:
+In Spring Boot, connection details can be supplied via `application.yml`:
 
 ```yaml
 spring:
@@ -63,13 +63,13 @@ spring:
       timeout: 2s
 ```
 
-Spring Boot có thể tự tạo `RedisConnectionFactory` từ các thuộc tính và dependency đang có. Nếu ứng dụng tự tạo `RedisConnectionFactory`, bean đó phải trỏ đến cùng Redis mà các instance khác sử dụng. Tên host, cổng, xác thực, TLS, database index và cấu hình cluster phải phù hợp với môi trường triển khai.
+Spring Boot can automatically create a `RedisConnectionFactory` from the present properties and dependencies. If the application creates its own `RedisConnectionFactory`, that bean must point to the same Redis deployment used by the other instances. Hostname, port, authentication, TLS, database index, and cluster configuration must match the deployment environment.
 
-Khi chạy nhiều instance, mỗi instance phải kết nối đến cùng hệ thống Redis và dùng cùng namespace Spring Session. Nếu A ghi phiên vào Redis A còn B đọc Redis B, cookie có thể giống nhau nhưng B vẫn không tìm thấy dữ liệu. Cần quản lý các thuộc tính kết nối bằng cấu hình môi trường hoặc secret store, không commit mật khẩu vào repository mã nguồn.
+When running multiple instances, every instance must connect to the same Redis system and use the same Spring Session namespace. If A writes sessions to Redis A while B reads Redis B, the cookie may be identical yet B still will not find the data. Manage connection properties through environment configuration or a secret store; never commit passwords to the source code repository.
 
-### 2.4. Namespace và phân tách ứng dụng
+### 2.4. Namespaces and Application Isolation
 
-Nếu nhiều ứng dụng dùng chung Redis, nên phân tách vùng khóa phiên bằng namespace. Có thể cấu hình namespace trong annotation:
+If multiple applications share a Redis deployment, isolate session key spaces using a namespace. You can configure the namespace in the annotation:
 
 ```java
 @Configuration
@@ -81,15 +81,15 @@ public class HttpSessionConfiguration {
 }
 ```
 
-Namespace giúp tránh va chạm khóa giữa các ứng dụng hoặc môi trường. Tất cả instance thuộc cùng một ứng dụng cần dùng cùng namespace. Nếu một instance dùng `storefront:sessions` còn instance khác dùng namespace khác, phiên sẽ không được chia sẻ dù chúng kết nối cùng máy chủ Redis.
+Namespaces help avoid key collisions across applications or environments. Every instance belonging to the same application must use the same namespace. If one instance uses `storefront:sessions` while another uses a different namespace, sessions will not be shared even if they connect to the same Redis server.
 
-## 3. Cấu hình Servlet với JDBC
+## 3. Servlet Configuration with JDBC
 
-JDBC là lựa chọn phù hợp khi tổ chức muốn lưu phiên trong cơ sở dữ liệu quan hệ đang vận hành. Các instance cùng sử dụng một `DataSource` logic và truy cập cùng bảng phiên.
+JDBC is an appropriate choice when an organization wants to store sessions in an existing relational database it already operates. Instances share a logical `DataSource` and access the same session tables.
 
-### 3.1. Thêm dependency và bật annotation
+### 3.1. Add Dependencies and Enable the Annotation
 
-Ví dụ với Gradle Kotlin DSL:
+Example with Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -99,7 +99,7 @@ dependencies {
 }
 ```
 
-Thay driver PostgreSQL bằng driver tương ứng với cơ sở dữ liệu của dự án. Sau đó khai báo cấu hình:
+Replace the PostgreSQL driver with the driver matching your project's database. Then declare the configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -111,13 +111,13 @@ public class HttpSessionConfiguration {
 }
 ```
 
-`@EnableJdbcHttpSession` kích hoạt repository phiên JDBC và tích hợp với Servlet `HttpSession`. Cấu hình cần có một bean `DataSource` hợp lệ. Trong Spring Boot, `DataSource` thường được tạo từ `spring.datasource.*`; nếu dự án tự cấu hình nhiều nguồn dữ liệu, phải chỉ rõ nguồn phù hợp cho Spring Session theo cách cấu hình được phiên bản đang dùng hỗ trợ.
+`@EnableJdbcHttpSession` activates the JDBC session repository and integrates with Servlet `HttpSession`. The configuration requires a valid `DataSource` bean. In Spring Boot, `DataSource` is typically created from `spring.datasource.*`; if the project manually configures multiple data sources, you must designate the appropriate source for Spring Session using the mechanism supported by your version.
 
-### 3.2. Tạo schema trước khi chạy
+### 3.2. Create the Schema Before Running
 
-Spring Session JDBC cần các bảng và chỉ mục theo schema do Spring Session cung cấp cho từng hệ quản trị cơ sở dữ liệu. Việc thêm annotation không có nghĩa bảng tự xuất hiện trong mọi môi trường. Hãy dùng script schema chính thức tương ứng với database và phiên bản Spring Session, triển khai schema bằng công cụ migration hoặc quy trình quản trị cơ sở dữ liệu của tổ chức.
+Spring Session JDBC requires tables and indexes matching the schema provided by Spring Session for each database management system. Adding the annotation does not mean tables appear automatically in every environment. Use the official schema script matching your database and Spring Session version, and deploy the schema via your migration tool or your organization's database administration process.
 
-Ví dụ, một cấu hình phát triển có thể khai báo thông tin kết nối:
+For example, a development configuration might declare connection details:
 
 ```yaml
 spring:
@@ -127,17 +127,17 @@ spring:
     password: ${APP_DB_PASSWORD}
 ```
 
-Biến môi trường hoặc secret store cần cung cấp giá trị mật khẩu ở lúc chạy. Với production, nên quản lý thay đổi schema bằng Flyway, Liquibase hoặc quy trình migration đã được tổ chức phê duyệt; tránh phụ thuộc vào việc tự động tạo bảng khi ứng dụng khởi động.
+An environment variable or secret store must supply the password at runtime. For production, manage schema changes via Flyway, Liquibase, or an organization-approved migration workflow; avoid relying on automatic table creation at application startup.
 
-### 3.3. Quản lý thời hạn và dọn dẹp
+### 3.3. Manage Expiration and Cleanup
 
-Repository JDBC lưu thời điểm hết hạn cùng dữ liệu phiên. Bản ghi hết hạn có thể được loại khỏi kết quả tra cứu trước khi tác vụ cleanup xóa vật lý khỏi bảng. Cần cấu hình và giám sát tác vụ dọn dẹp theo hướng dẫn của phiên bản Spring Session đang dùng, đồng thời theo dõi kích thước bảng, chỉ mục và tải truy vấn.
+The JDBC repository stores expiration timestamps alongside session data. Expired records can be excluded from lookups before the cleanup job physically deletes them from the tables. Configure and monitor the cleanup task according to the documentation for your Spring Session version, while keeping an eye on table size, indexes, and query load.
 
-Không nên tự xóa bảng hoặc thay đổi tên cột theo ý muốn khi chưa điều chỉnh repository tương ứng. Nếu cần thay đổi schema, hãy kiểm tra mapping của phiên bản thư viện và kiểm thử migration trên bản sao dữ liệu trước khi triển khai.
+Do not delete tables or rename columns arbitrarily without adjusting the corresponding repository. If schema changes are necessary, check the library version's mappings and test the migration on a data copy before deploying.
 
-## 4. Cấu hình WebFlux với Redis
+## 4. WebFlux Configuration with Redis
 
-WebFlux dùng `WebSession`, thường được truy cập qua `ServerWebExchange.getSession()`. Với Redis reactive, có thể bật Spring Session bằng `@EnableRedisWebSession`.
+WebFlux uses `WebSession`, commonly accessed via `ServerWebExchange.getSession()`. With reactive Redis, you can enable Spring Session using `@EnableRedisWebSession`.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -149,9 +149,9 @@ public class WebSessionConfiguration {
 }
 ```
 
-Ứng dụng cần dependency Spring Session Redis và Spring Data Redis phù hợp với WebFlux. Spring Boot thường cấu hình `ReactiveRedisConnectionFactory` từ các thuộc tính Redis nếu dependency và cấu hình ứng dụng phù hợp. Repository reactive phải dùng cùng kho dữ liệu và namespace trên mọi instance.
+The application needs Spring Session Redis and Spring Data Redis dependencies compatible with WebFlux. Spring Boot typically configures `ReactiveRedisConnectionFactory` from Redis properties when the right dependencies and application configuration are present. The reactive repository must use the same data store and namespace across all instances.
 
-Trong WebFlux, thao tác với phiên nằm trong pipeline reactive:
+In WebFlux, session operations live inside the reactive pipeline:
 
 ```java
 @RestController
@@ -167,9 +167,9 @@ public class CartController {
 }
 ```
 
-`getSession()` trả về `Mono<WebSession>`, vì vậy mã xử lý tiếp theo cần nằm trong pipeline reactive. Việc thay đổi thuộc tính được lưu theo cơ chế lưu `WebSession` khi response hoàn tất. Không gọi API Servlet như `HttpServletRequest.getSession()` trong controller WebFlux thuần.
+`getSession()` returns `Mono<WebSession>`, so downstream processing code must stay in the reactive pipeline. Attribute modifications are persisted via `WebSession` save semantics when the response completes. Do not call Servlet APIs like `HttpServletRequest.getSession()` in a pure WebFlux controller.
 
-Để vô hiệu hóa phiên trong WebFlux, dùng API của `WebSession` và xử lý kết quả reactive:
+To invalidate a session in WebFlux, use the `WebSession` API and compose the reactive result:
 
 ```java
 @PostMapping("/logout")
@@ -179,13 +179,13 @@ public Mono<Void> logout(ServerWebExchange exchange) {
 }
 ```
 
-Việc invalidation phải được thực thi bằng cách subscribe thông qua pipeline xử lý request; không tự gọi `subscribe()` trong controller để chạy tác vụ tách khỏi vòng đời response.
+Invalidation must execute by subscribing through the request-processing pipeline; do not call `subscribe()` directly inside a controller to run work detached from the response lifecycle.
 
-## 5. Repository tùy chỉnh với annotation tổng quát
+## 5. Custom Repositories with Generic Annotations
 
-Các annotation theo store như `@EnableRedisHttpSession` hoặc `@EnableJdbcHttpSession` phù hợp khi dùng implementation được Spring Session cung cấp. Nếu ứng dụng có một `SessionRepository` riêng cho Servlet, có thể dùng `@EnableSpringHttpSession` và cung cấp bean repository tương ứng.
+Store-specific annotations such as `@EnableRedisHttpSession` or `@EnableJdbcHttpSession` are suitable when using implementations provided by Spring Session. If the application has a custom `SessionRepository` for Servlet, you can use `@EnableSpringHttpSession` and supply the corresponding repository bean.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ```java
 @Configuration
@@ -194,19 +194,19 @@ public class CustomHttpSessionConfiguration {
 
     @Bean
     public SessionRepository<? extends Session> sessionRepository() {
-        // Trả về implementation SessionRepository do ứng dụng cung cấp.
+        // Return the SessionRepository implementation provided by the application.
         return createCustomRepository();
     }
 }
 ```
 
-`createCustomRepository()` ở đây chỉ biểu thị factory của ứng dụng; cần thay bằng implementation thực tế. Repository phải đáp ứng hợp đồng của Spring Session về tạo, tìm, lưu, cập nhật và xóa session. Với WebFlux, annotation tổng quát tương ứng là `@EnableSpringWebSession` và cần một `ReactiveSessionRepository`.
+`createCustomRepository()` here merely represents an application factory; replace it with your actual implementation. The repository must satisfy Spring Session's contract for creating, finding, saving, updating, and deleting sessions. For WebFlux, the corresponding generic annotation is `@EnableSpringWebSession`, which requires a `ReactiveSessionRepository`.
 
-Annotation tổng quát không tự chọn Redis hoặc JDBC. Trách nhiệm tạo repository, quản lý kết nối, thời hạn, serialization và tính sẵn sàng thuộc về implementation mà ứng dụng cung cấp. Không khai báo annotation tổng quát đồng thời với annotation store-specific cho cùng một web stack nếu cả hai cùng cố đăng ký filter hoặc session manager.
+Generic annotations do not automatically pick Redis or JDBC. Creating the repository and managing connections, expiration, serialization, and availability belong to the implementation provided by the application. Do not declare a generic annotation alongside a store-specific annotation for the same web stack if both attempt to register filters or session managers.
 
-## 6. Tùy chỉnh cookie phiên
+## 6. Customize the Session Cookie
 
-Annotation `@Enable*HttpSession` bật cơ chế lưu session; cookie là một phần cấu hình khác. Spring Session Servlet thường dùng cookie để mang session ID. Có thể tùy chỉnh cookie thông qua `CookieSerializer` bean:
+The `@Enable*HttpSession` annotation activates the session storage mechanism; the cookie is a separate piece of configuration. Spring Session Servlet typically uses a cookie to carry the session ID. You can customize the cookie via a `CookieSerializer` bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -229,93 +229,93 @@ public class SessionCookieConfiguration {
 }
 ```
 
-`HttpOnly` ngăn JavaScript phía trình duyệt đọc cookie qua các API thông thường; `Secure` giới hạn cookie gửi qua HTTPS; `SameSite` kiểm soát cách cookie được gửi trong điều hướng cross-site. Giá trị `SameSite` cần phù hợp với luồng đăng nhập, SSO và tích hợp frontend. Nếu ứng dụng chạy HTTP cục bộ, cần cấu hình `Secure` phù hợp môi trường thử nghiệm; production nên dùng HTTPS.
+`HttpOnly` prevents browser-side JavaScript from reading the cookie via standard APIs; `Secure` restricts the cookie to HTTPS; `SameSite` controls how the cookie is sent on cross-site navigations. The `SameSite` value must align with login flows, SSO, and frontend integrations. If the application runs over local HTTP, configure `Secure` appropriately for testing; production should use HTTPS.
 
-Nếu ứng dụng tự đổi tên cookie hoặc `Path`/`Domain`, mọi instance phải dùng cấu hình giống nhau. Response xóa cookie khi logout cũng cần khớp các thuộc tính định danh cookie đã phát trước đó. Cookie chỉ mang mã phiên, không nên chứa dữ liệu xác thực hoặc thông tin nghiệp vụ nhạy cảm theo cách không được bảo vệ.
+If the application changes the cookie name or `Path`/`Domain`, all instances must use the exact same configuration. The cookie-clearing response on logout must also match the identifying attributes of the cookie previously issued. Cookies should only carry a session identifier, not unprotected authentication data or sensitive business information.
 
-Với WebFlux, cookie được quản lý bởi cơ chế phân giải `WebSession` tương ứng. Không sao chép bean Servlet `CookieSerializer` vào cấu hình WebFlux mà không kiểm tra API resolver của phiên bản đang dùng.
+With WebFlux, cookies are managed by the corresponding `WebSession` resolution mechanism. Do not copy a Servlet `CookieSerializer` bean into WebFlux configuration without checking the resolver APIs for your version.
 
-## 7. Kết hợp cấu hình annotation với Spring Boot
+## 7. Combining Annotation Configuration with Spring Boot
 
-Spring Boot có thể tự cấu hình Spring Session khi dependency, cấu hình store và phiên bản Boot đáp ứng điều kiện auto-configuration. Cấu hình tường minh bằng annotation là một cách chủ động khai báo repository. Nên chọn một cách cấu hình rõ ràng để tránh tạo nhiều repository hoặc nhiều thành phần filter quản lý cùng một session.
+Spring Boot can auto-configure Spring Session when dependencies, store configuration, and Boot version satisfy auto-configuration conditions. Explicit annotation configuration is a proactive way to declare the repository. Choose one clear configuration style to avoid creating multiple repositories or multiple filter components managing the same session.
 
-Khi dùng annotation:
+When using annotations:
 
-1. Kiểm tra dependency có đúng store (Redis hoặc JDBC) và đúng web stack không.
-2. Đặt lớp cấu hình trong component scan hoặc import trực tiếp.
-3. Cung cấp `RedisConnectionFactory`, `ReactiveRedisConnectionFactory` hoặc `DataSource` tương ứng.
-4. Kiểm tra annotation tạo đúng repository và filter/session manager trong application context.
-5. Tránh đồng thời khai báo nhiều annotation bật session cho cùng một stack.
-6. Kiểm tra các thuộc tính Spring Boot có liên quan để chắc chắn chúng không tạo cấu hình cạnh tranh hoặc ghi đè giá trị dự kiến.
+1. Verify dependencies match the store (Redis or JDBC) and web stack.
+2. Place the configuration class inside component scan or import it directly.
+3. Supply the corresponding `RedisConnectionFactory`, `ReactiveRedisConnectionFactory`, or `DataSource`.
+4. Verify the annotation creates the expected repository and filter/session manager in the application context.
+5. Avoid declaring multiple session-enabling annotations simultaneously for the same stack.
+6. Check related Spring Boot properties to make sure they do not create competing configurations or override intended values.
 
-Nếu chuyển từ auto-configuration sang annotation tường minh, hãy kiểm tra điều kiện back-off của auto-configuration theo phiên bản Spring Boot. Không nên dựa vào giả định rằng mọi phiên bản Boot đều có hành vi giống nhau khi xuất hiện một bean hoặc annotation cụ thể.
+If switching from auto-configuration to explicit annotations, check Boot's auto-configuration back-off conditions for your Spring Boot version. Do not assume every Boot version behaves identically when a specific bean or annotation is present.
 
-## 8. Thứ tự filter và tích hợp Spring Security
+## 8. Filter Ordering and Spring Security Integration
 
-Trong Servlet, `SessionRepositoryFilter` phải tham gia xử lý request trước các filter cần đọc hoặc ghi `HttpSession`, trong đó có Spring Security. Nếu filter bảo mật chạy trước và truy cập session bằng cơ chế mặc định của container, nó có thể không nhìn thấy session do Spring Session quản lý.
+In Servlet, `SessionRepositoryFilter` must participate in request handling before filters that read or write `HttpSession`, including Spring Security. If the security filter runs first and accesses the session via the container's default mechanism, it may fail to see the session managed by Spring Session.
 
-Spring Boot thường hỗ trợ đăng ký filter khi cấu hình Spring Session đúng cách. Với ứng dụng tự đăng ký filter hoặc dùng container bên ngoài Boot, cần kiểm tra cách đăng ký filter và thứ tự thực tế. Không đăng ký thủ công thêm một bản `SessionRepositoryFilter` nếu annotation đã tạo và đăng ký filter đó.
+Spring Boot typically handles filter registration when Spring Session is configured properly. In applications that register filters manually or run in a container outside Boot, verify how the filter is registered and its actual order. Do not manually register an extra `SessionRepositoryFilter` instance if the annotation already creates and registers it.
 
-Khi dùng Spring Security, kiểm thử các luồng sau:
+When using Spring Security, test the following flows:
 
-- Đăng nhập tạo hoặc cập nhật session theo chính sách bảo mật.
-- Session ID được thay đổi sau xác thực nếu chính sách chống session fixation yêu cầu.
-- Request tiếp theo ở instance khác khôi phục đúng SecurityContext.
-- Logout vô hiệu hóa phiên ở repository và response xử lý cookie.
-- Session hết hạn hoặc bị thu hồi không được xem là đã xác thực.
+- Login creates or updates the session according to security policy.
+- Session ID is rotated after authentication if session fixation protection requires it.
+- Subsequent requests on another instance properly restore the `SecurityContext`.
+- Logout invalidates the session in the repository and updates the cookie in the response.
+- Expired or revoked sessions are not treated as authenticated.
 
-Với WebFlux Security, cơ chế tích hợp chạy trên `WebFilter` và `WebSession`. Không áp dụng thứ tự Servlet filter cho ứng dụng reactive; cần bảo đảm cấu hình WebFlux Session và Security cùng sử dụng `WebSession` được quản lý bởi Spring Session.
+With WebFlux Security, integration runs on `WebFilter` and `WebSession`. Do not apply Servlet filter ordering to reactive applications; ensure WebFlux Session and Security configurations share the `WebSession` managed by Spring Session.
 
-## 9. Chọn cấu hình theo tình huống
+## 9. Choosing Configuration by Scenario
 
-| Tình huống | Hướng cấu hình |
+| Scenario | Configuration Approach |
 |---|---|
-| Spring MVC nhiều instance, cần lưu phiên nhanh | `@EnableRedisHttpSession` với Redis dùng chung |
-| Spring MVC nhiều instance, tổ chức ưu tiên cơ sở dữ liệu quan hệ | `@EnableJdbcHttpSession` với schema Spring Session đã triển khai |
-| WebFlux nhiều instance dùng Redis | `@EnableRedisWebSession` với Reactive Redis dùng chung |
-| Servlet có kho phiên riêng | `@EnableSpringHttpSession` và `SessionRepository` tùy chỉnh |
-| WebFlux có kho phiên reactive riêng | `@EnableSpringWebSession` và `ReactiveSessionRepository` tùy chỉnh |
+| Multi-instance Spring MVC needing fast session storage | `@EnableRedisHttpSession` with shared Redis |
+| Multi-instance Spring MVC preferring a relational database | `@EnableJdbcHttpSession` with deployed Spring Session schema |
+| Multi-instance WebFlux using Redis | `@EnableRedisWebSession` with shared Reactive Redis |
+| Servlet with a proprietary session store | `@EnableSpringHttpSession` and custom `SessionRepository` |
+| WebFlux with a proprietary reactive session store | `@EnableSpringWebSession` and custom `ReactiveSessionRepository` |
 
-Không có một annotation duy nhất phù hợp với mọi ứng dụng. Hãy chọn dựa trên web stack, repository, cách vận hành và khả năng tương thích phiên bản. Với ứng dụng Servlet cần JDBC, dùng annotation JDBC Servlet. Với ứng dụng WebFlux, dùng annotation WebFlux và repository reactive được hỗ trợ; không suy ra rằng mọi store Servlet đều có một annotation reactive tương ứng.
+No single annotation fits every application. Choose based on web stack, repository, operations, and version compatibility. For a Servlet application needing JDBC, use the Servlet JDBC annotation. For a WebFlux application, use the WebFlux annotation and a supported reactive repository; do not assume every Servlet store has a corresponding reactive annotation.
 
-## 10. Kiểm thử cấu hình tường minh
+## 10. Testing Explicit Configuration
 
-Sau khi bật annotation, cần xác nhận cấu hình thực sự hoạt động qua HTTP request và repository. Việc application context khởi động thành công chưa đủ để chứng minh session đã được chia sẻ.
+After enabling the annotation, verify that the configuration actually works via HTTP requests and the repository. Having the application context start successfully is not enough to prove sessions are shared.
 
-Một bộ kiểm thử cơ bản nên gồm:
+A baseline test suite should include:
 
-1. Khởi động application context với cấu hình annotation và repository tương ứng.
-2. Gửi request tạo session, ghi một thuộc tính đơn giản và lưu cookie từ response.
-3. Gửi request tiếp theo với cookie đó; xác nhận thuộc tính đã lưu được đọc lại.
-4. Khởi động instance thứ hai dùng cùng Redis namespace hoặc cùng database/schema; gửi cookie từ instance đầu và xác nhận dữ liệu phiên được khôi phục.
-5. Gọi logout hoặc invalidate; gửi lại cookie cũ đến instance còn lại và xác nhận phiên không còn hiệu lực.
-6. Để phiên hết hạn và kiểm tra hành vi theo `maxInactiveIntervalInSeconds`.
-7. Thử trường hợp repository mất kết nối để xác nhận ứng dụng không cấp quyền khi không thể xác minh session.
+1. Start the application context with the annotation configuration and corresponding repository.
+2. Send a request that creates a session, writes a simple attribute, and captures the cookie from the response.
+3. Send the next request with that cookie; verify the saved attribute is read back.
+4. Start a second instance using the same Redis namespace or database/schema; send the cookie from the first instance and verify session data is restored.
+5. Trigger logout or invalidation; resend the old cookie to the other instance and verify the session is no longer valid.
+6. Let the session expire and verify behavior according to `maxInactiveIntervalInSeconds`.
+7. Test repository connection loss to confirm the application does not grant access when it cannot verify the session.
 
-Ngoài ra, kiểm tra cookie thực tế trong response: tên cookie, `Path`, `Domain`, `HttpOnly`, `Secure`, `SameSite` và thời hạn nếu có. Kiểm tra log khởi động để phát hiện thiếu bean, lỗi kết nối, schema không tồn tại hoặc filter đăng ký sai. Trong production, cần theo dõi độ trễ và lỗi truy cập repository.
+Additionally, inspect the actual cookie in the response: cookie name, `Path`, `Domain`, `HttpOnly`, `Secure`, `SameSite`, and max-age if present. Check startup logs for missing beans, connection errors, missing schema, or misregistered filters. In production, monitor latency and repository access errors.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy session được lưu trong Redis | Thiếu dependency, annotation không được scan hoặc Redis connection factory sai | Kiểm tra dependency, package cấu hình và kết nối Redis |
-| JDBC báo thiếu bảng | Schema Spring Session chưa được triển khai hoặc sai database | Chạy migration schema đúng database và phiên bản |
-| Instance A thấy phiên, B không thấy | Khác Redis endpoint, namespace, database hoặc cookie resolver | Đồng bộ cấu hình giữa các instance |
-| Có hai repository hoặc filter | Bật nhiều annotation hoặc vừa cấu hình thủ công vừa dùng auto-configuration | Chọn một cơ chế cấu hình và kiểm tra bean/filter đăng ký |
-| Spring Security không đọc được session | Thứ tự filter không phù hợp hoặc security dùng session container khác | Kiểm tra thứ tự đăng ký filter và tích hợp security |
-| WebFlux không tìm thấy `HttpSession` | Dùng API Servlet trong reactive application | Dùng `WebSession` và `ServerWebExchange.getSession()` |
-| Logout xong cookie vẫn được gửi | Cookie xóa sai tên, Path hoặc Domain | Kiểm tra `Set-Cookie` và cấu hình serializer/resolver |
-| Redis hoặc database quá tải | Pool, timeout, TTL hoặc lưu quá nhiều dữ liệu phiên | Theo dõi tải repository, tối giản session và điều chỉnh cấu hình |
+| No sessions appear in Redis | Missing dependencies, annotation not scanned, or misconfigured Redis connection factory | Check dependencies, configuration package, and Redis connectivity |
+| JDBC reports missing tables | Spring Session schema not deployed or wrong database | Run schema migration for the exact database and version |
+| Instance A sees the session, B does not | Different Redis endpoint, namespace, database, or cookie resolver | Synchronize configuration across all instances |
+| Two repositories or filters exist | Multiple annotations enabled or mixing manual config with auto-configuration | Pick one configuration mechanism and inspect registered beans/filters |
+| Spring Security cannot read the session | Improper filter ordering or security using a different container session | Check filter registration order and security integration |
+| WebFlux cannot find `HttpSession` | Using Servlet APIs in a reactive application | Use `WebSession` and `ServerWebExchange.getSession()` |
+| Cookie is still sent after logout | Cookie cleared with wrong name, `Path`, or `Domain` | Inspect `Set-Cookie` and serializer/resolver configuration |
+| Redis or database overloaded | Pool, timeout, TTL, or storing too much session data | Monitor repository load, minimize session payloads, and tune settings |
 
-## 12. Nguyên tắc triển khai
+## 12. Implementation Principles
 
-- Xác định rõ Servlet hay WebFlux trước khi chọn annotation.
-- Dùng đúng annotation theo repository: Redis HTTP, JDBC HTTP, Redis Web hoặc annotation tổng quát cho repository tùy chỉnh.
-- Bảo đảm lớp cấu hình được Spring nạp và dependency tương thích với Spring Boot.
-- Cung cấp connection factory hoặc `DataSource` hợp lệ; chuẩn bị schema trước khi dùng JDBC.
-- Dùng cùng repository, namespace và cấu hình cookie trên mọi instance.
-- Chỉ bật một cơ chế quản lý session cho mỗi web stack; tránh tạo filter hoặc repository trùng lặp.
-- Kiểm tra thứ tự tích hợp với Spring Security và dùng đúng API `HttpSession` hoặc `WebSession`.
-- Kiểm thử qua nhiều instance, bao gồm tạo phiên, đọc lại, logout, hết hạn và lỗi repository.
+- Explicitly determine Servlet vs. WebFlux before choosing an annotation.
+- Use the right annotation for the repository: Redis HTTP, JDBC HTTP, Redis Web, or a generic annotation for a custom repository.
+- Ensure the configuration class is loaded by Spring and dependencies are compatible with Spring Boot.
+- Provide a valid connection factory or `DataSource`; prepare the schema before using JDBC.
+- Use the same repository, namespace, and cookie configuration across every instance.
+- Enable only one session management mechanism per web stack; avoid creating duplicate filters or repositories.
+- Verify integration order with Spring Security and use the proper `HttpSession` or `WebSession` API.
+- Test across multiple instances, covering session creation, reading, logout, expiration, and repository failures.
 
-Các annotation `@Enable*HttpSession` và `@Enable*WebSession` là điểm vào cấu hình rõ ràng cho Spring Session. Chúng kết nối web stack với repository mà ứng dụng chọn. Khi dependency, bean kết nối, schema, namespace, cookie và filter chain được cấu hình đồng nhất, nhiều instance Spring có thể cùng quản lý một trạng thái phiên thông qua kho lưu trữ chia sẻ.
+The `@Enable*HttpSession` and `@Enable*WebSession` annotations are explicit configuration entry points for Spring Session. They connect the web stack to the repository your application selects. When dependencies, connection beans, schemas, namespaces, cookies, and the filter chain are configured consistently, multiple Spring instances can collaboratively manage session state through a shared store.

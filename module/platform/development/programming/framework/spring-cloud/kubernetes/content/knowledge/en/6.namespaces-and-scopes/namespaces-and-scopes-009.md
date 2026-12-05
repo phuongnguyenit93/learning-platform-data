@@ -1,33 +1,33 @@
-# Thiết kế ranh giới truy cập cho nhiều nhóm ứng dụng
+# Designing Access Boundaries for Multiple Application Teams
 
-Khi nhiều nhóm cùng dùng một Kubernetes cluster, namespace không chỉ là cách sắp xếp tài nguyên. Nó là một phần của ranh giới tên, quyền truy cập, network policy, quota, ownership và vận hành. Nếu mọi nhóm dùng chung namespace hoặc mọi workload được cấp ClusterRole rộng, một lỗi cấu hình ở một ứng dụng có thể ảnh hưởng tới nhiều nhóm khác.
+When multiple teams share a Kubernetes cluster, a namespace is more than just a way to organize resources. It is part of naming boundaries, access permissions, network policies, quotas, ownership, and operations. If every team shares a single namespace or every workload is granted a broad ClusterRole, a configuration mistake in one application can impact many other teams.
 
-Một thiết kế ranh giới tốt phải trả lời được:
+A good boundary design must answer:
 
-- Nhóm nào sở hữu workload và resource?
-- Ứng dụng nào được gọi ứng dụng nào?
-- Service discovery có nhìn thấy namespace nào?
-- ServiceAccount nào được phép đọc hoặc thay đổi Kubernetes API?
-- Mỗi namespace có giới hạn tài nguyên và policy mạng ra sao?
-- Spring Cloud Kubernetes integration cần quyền ở cấp nào?
-- Khi một team bị lỗi hoặc credential bị lộ, phạm vi ảnh hưởng dừng ở đâu?
+- Which team owns the workload and resources?
+- Which applications are allowed to call which applications?
+- Which namespaces can service discovery see?
+- Which ServiceAccount is permitted to read or modify the Kubernetes API?
+- What resource limits and network policies does each namespace have?
+- At what level do Spring Cloud Kubernetes integrations need permissions?
+- When one team experiences an outage or credentials are leaked, where does the blast radius stop?
 
-Bài học thuộc chương **Namespace và phạm vi** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là thiết kế namespace cho nhiều nhóm ứng dụng, tách quyền và traffic, giới hạn discovery cross-namespace, kết hợp RBAC với NetworkPolicy/Quota, và giữ các tích hợp Spring Cloud Kubernetes ở phạm vi thật sự cần.
+This lesson belongs to the **Namespaces and Scopes** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to design namespaces for multiple application teams, separate permissions and traffic, restrict cross-namespace discovery, combine RBAC with NetworkPolicies/Quotas, and keep Spring Cloud Kubernetes integrations strictly within what is actually needed.
 
-## 1. Namespace là ranh giới logic, không phải ranh giới bảo mật duy nhất
+## 1. Namespace is a logical boundary, not the sole security boundary
 
-Namespace giúp tổ chức tài nguyên và tạo scope cho tên cùng một số chính sách:
+Namespaces help organize resources and establish scopes for names and certain policies:
 
-- Service, ConfigMap, Secret, Deployment và Pod có namespace.
-- Role và RoleBinding có scope namespace.
-- ResourceQuota và LimitRange thường áp dụng theo namespace.
-- NetworkPolicy có thể chọn Pod và namespace.
-- DNS Service thường bao gồm tên namespace.
-- Audit và ownership có thể gắn với namespace.
+- Services, ConfigMaps, Secrets, Deployments, and Pods are namespaced.
+- Roles and RoleBindings are namespace-scoped.
+- ResourceQuotas and LimitRanges normally apply per namespace.
+- NetworkPolicies can select Pods and namespaces.
+- Service DNS usually includes the namespace name.
+- Auditing and ownership can be tied to a namespace.
 
-Nhưng namespace không tự ngăn mọi traffic hoặc mọi API access. Một ClusterRoleBinding có thể cấp quyền cho ServiceAccount trên nhiều namespace. NetworkPolicy phải được bật và cấu hình để giới hạn traffic. Node, cluster-level resource, admission policy và platform controller nằm ngoài phạm vi namespace thông thường.
+However, a namespace does not automatically block all traffic or all API access. A ClusterRoleBinding can grant permissions to a ServiceAccount across multiple namespaces. NetworkPolicy must be enabled and configured to restrict traffic. Nodes, cluster-level resources, admission policies, and platform controllers sit outside typical namespace scope.
 
-Có thể hình dung các lớp ranh giới:
+You can visualize the boundary layers as:
 
 ~~~text
 Cluster
@@ -44,34 +44,34 @@ Cluster
           +--> Nodes, CRD, admission, DNS, API server
 ~~~
 
-Không nên coi namespace là một “vách tường tuyệt đối”. Hãy kết hợp nhiều lớp, vì mỗi lớp ngăn một loại truy cập khác nhau.
+Do not treat a namespace as an "impenetrable wall." Combine multiple layers, because each layer blocks a different kind of access.
 
-## 2. Chọn chiến lược namespace
+## 2. Choosing a namespace strategy
 
-Có nhiều cách chia namespace:
+There are several ways to partition namespaces:
 
-| Chiến lược | Ví dụ | Phù hợp khi | Rủi ro |
+| Strategy | Example | Fits when | Risks |
 | --- | --- | --- | --- |
-| Theo team | team-orders, team-billing | Team sở hữu vòng đời riêng | Service dùng chung cần thiết kế cross-namespace |
-| Theo môi trường | dev, staging, production | Muốn tách environment rõ | Nhiều team cùng chạm một namespace |
-| Theo ứng dụng | orders, billing, catalog | Mỗi ứng dụng có policy riêng | Tăng số namespace và overhead vận hành |
-| Theo team + môi trường | orders-prod, orders-staging | Cần tách ownership và environment | Quy ước tên, quota, policy phức tạp hơn |
-| Namespace dùng chung | shared-platform | Một số dịch vụ nền tảng thật sự dùng chung | Dễ thành vùng quyền rộng và khó quy trách nhiệm |
+| By team | team-orders, team-billing | Teams own independent lifecycles | Shared services require cross-namespace design |
+| By environment | dev, staging, production | Clear environment separation is desired | Multiple teams touch the same namespace |
+| By application | orders, billing, catalog | Each application has its own policies | Increases namespace count and operational overhead |
+| By team + environment | orders-prod, orders-staging | Both ownership and environment separation are needed | Naming conventions, quotas, and policies become more complex |
+| Shared namespace | shared-platform | A few platform services are truly shared | Easily becomes a broad-permission zone with unclear accountability |
 
-Không có một sơ đồ đúng cho mọi tổ chức. Quyết định nên dựa trên:
+No single layout fits every organization. Decisions should be based on:
 
-- Ranh giới ownership.
-- Ranh giới dữ liệu và compliance.
-- Mức độc lập khi rollout/rollback.
-- Chính sách mạng.
-- Quota và chi phí.
-- Cách cấp quyền cho team.
-- Nhu cầu discovery và gọi cross-namespace.
-- Khả năng audit, backup và dọn dẹp.
+- Ownership boundaries.
+- Data and compliance boundaries.
+- Degree of independence for rollouts/rollbacks.
+- Network policies.
+- Quotas and cost.
+- How permissions are granted to teams.
+- Cross-namespace discovery and call requirements.
+- Auditing, backup, and cleanup capabilities.
 
-Nếu production và development dùng cùng namespace, một Role hoặc NetworkPolicy thử nghiệm có thể ảnh hưởng workload production. Nếu mọi team production dùng chung namespace, khó cấp quyền theo ownership tối thiểu.
+If production and development share the same namespace, an experimental Role or NetworkPolicy could affect production workloads. If all production teams share one namespace, granting least-privilege permissions by ownership becomes difficult.
 
-Một mô hình dễ giải thích là team + environment:
+An easy-to-explain model is team + environment:
 
 ~~~text
 orders-dev
@@ -83,34 +83,34 @@ billing-staging
 billing-prod
 ~~~
 
-Tên thật cần theo quy ước platform. Điều quan trọng là từ namespace có thể suy ra ownership, environment và policy áp dụng.
+Actual names should follow platform conventions. What matters is that ownership, environment, and applicable policies can be inferred from the namespace.
 
-## 3. Namespace không nên chứa workload không cùng ownership
+## 3. A namespace should not hold workloads without shared ownership
 
-Trong một namespace, các thành phần thường chia sẻ:
+Within a namespace, components typically share:
 
 - DNS search context.
-- Một số quota.
-- Policy mặc định.
-- Quyền được cấp cho ServiceAccount.
-- Quy trình rollout và observability.
-- Tập resource dễ nhìn thấy trong dashboard.
+- Certain quotas.
+- Default policies.
+- Permissions granted to ServiceAccounts.
+- Rollout and observability workflows.
+- Resource visibility in dashboards.
 
-Đặt workload của nhiều team vào cùng namespace có thể làm:
+Placing multiple teams' workloads in the same namespace can lead to:
 
-- Resource name đụng nhau.
-- ConfigMap/Secret bị tham chiếu nhầm.
-- RoleBinding cấp quá rộng.
-- NetworkPolicy khó diễn đạt.
-- Quota không phản ánh trách nhiệm.
-- Một team xóa hoặc sửa resource của team khác.
-- Log và metric khó phân biệt ownership.
+- Resource name collisions.
+- Accidental references to the wrong ConfigMap/Secret.
+- Overly broad RoleBindings.
+- Hard-to-express NetworkPolicies.
+- Quotas that do not reflect accountability.
+- One team deleting or modifying another team's resources.
+- Logs and metrics whose ownership is hard to distinguish.
 
-Nếu bắt buộc dùng namespace chung cho shared platform, hãy tách ServiceAccount, label, RoleBinding và convention resource rõ ràng. Không dùng ServiceAccount default cho tất cả workload.
+If a shared namespace must be used for a shared platform, clearly separate ServiceAccounts, labels, RoleBindings, and resource naming conventions. Do not use the default ServiceAccount for every workload.
 
-## 4. Label và annotation cho ownership
+## 4. Labels and annotations for ownership
 
-Label giúp áp dụng selector, policy và truy vấn. Một bộ label có thể gồm:
+Labels support selectors, policies, and queries. A label set might include:
 
 ~~~yaml
 metadata:
@@ -122,27 +122,27 @@ metadata:
     app.kubernetes.io/environment: production
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- Label dùng để chọn Pod, truy vấn hoặc áp policy.
-- Annotation chứa metadata không dùng trực tiếp làm selector thông thường.
-- Namespace name là scope chính, label namespace có thể hỗ trợ NetworkPolicy hoặc inventory.
-- Không đưa Secret hoặc token vào label/annotation vì chúng có thể xuất hiện trong API và log.
+- Labels are used to select Pods, query, or apply policies.
+- Annotations hold metadata not directly used as standard selectors.
+- The namespace name is the primary scope; namespace labels can support NetworkPolicies or inventory.
+- Do not put Secrets or tokens in labels/annotations because they can appear in APIs and logs.
 
-Deployment selector nên ổn định và không chứa label thay đổi theo từng release nếu điều đó làm mất quan hệ quản lý. Service selector cần chọn đúng Pod của ứng dụng, không chọn cả workload của team chỉ vì nhãn team chung.
+Deployment selectors should stay stable and exclude per-release labels if changing them would break ownership tracking. Service selectors must match only the application's Pods, not an entire team's workloads via a shared team label.
 
-Một quy ước label tốt giúp trả lời:
+A good label convention helps answer:
 
-- Pod thuộc team nào?
-- Ứng dụng nào?
-- Environment nào?
-- Có phải workload production không?
-- Policy nào áp dụng?
-- Service nào được phép gọi?
+- Which team owns the Pod?
+- Which application is it?
+- Which environment is it?
+- Is it a production workload?
+- Which policies apply?
+- Which Services is it allowed to call?
 
-## 5. ServiceAccount là danh tính của workload
+## 5. ServiceAccount as workload identity
 
-Mỗi workload nên dùng ServiceAccount riêng hoặc một ServiceAccount có scope rõ:
+Each workload should use a dedicated ServiceAccount or a clearly scoped ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -165,31 +165,31 @@ spec:
           image: registry.example.com/commerce/order-api:1.0.0
 ~~~
 
-Không nên dùng default ServiceAccount cho tất cả ứng dụng. Nếu một Pod bị compromise, token của default account có thể có quyền không rõ do nhiều người đã thêm binding.
+Do not use the default ServiceAccount for all applications. If one Pod is compromised, the default account's token may carry unclear permissions added over time by multiple people.
 
-Nếu ứng dụng chỉ gọi Service qua DNS và nhận ConfigMap/Secret qua env hoặc volume, có thể tắt automount token:
+If the application only calls Services via DNS and receives ConfigMaps/Secrets via env or volumes, you can disable token automounting:
 
 ~~~yaml
 spec:
   automountServiceAccountToken: false
 ~~~
 
-Nếu Spring Cloud Kubernetes đọc Kubernetes API trực tiếp, token hoặc cơ chế auth tương ứng phải được cung cấp. Khi đó, ServiceAccount cần Role phù hợp và không nên dùng token của nhóm khác.
+If Spring Cloud Kubernetes reads the Kubernetes API directly, the token or corresponding authentication mechanism must be provided. In that case, the ServiceAccount needs an appropriate Role and should not reuse another team's token.
 
-ServiceAccount không đại diện cho team theo nghĩa con người. Nó đại diện cho workload runtime. Quyền của developer, CI/CD và runtime nên được tách, dù cùng namespace.
+A ServiceAccount does not represent a team in the human sense. It represents the workload runtime. Developer, CI/CD, and runtime permissions should be separated even within the same namespace.
 
-## 6. RBAC namespaced và cluster-wide
+## 6. Namespaced and cluster-wide RBAC
 
-RBAC có hai phạm vi chính:
+RBAC has two primary scopes:
 
-| Loại | Phạm vi | Khi dùng |
+| Type | Scope | When to use |
 | --- | --- | --- |
-| Role | Một namespace | Workload đọc resource trong namespace của mình |
-| RoleBinding | Gắn Role trong namespace | Cấp Role cho ServiceAccount/user/group |
-| ClusterRole | Cluster hoặc resource không namespace | Platform controller hoặc quyền dùng lại |
-| ClusterRoleBinding | Gắn ClusterRole ở phạm vi cluster | Chỉ dùng khi cần và được review |
+| Role | Single namespace | Workload reads resources within its own namespace |
+| RoleBinding | Binds Role inside a namespace | Assigns a Role to a ServiceAccount/user/group |
+| ClusterRole | Cluster or non-namespaced resources | Platform controllers or reusable permission sets |
+| ClusterRoleBinding | Binds ClusterRole at cluster scope | Only when needed and reviewed |
 
-Ví dụ ứng dụng orders-prod chỉ đọc ConfigMap của chính nó:
+Example where the orders-prod application only reads its own ConfigMap:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -218,45 +218,45 @@ roleRef:
   name: order-config-reader
 ~~~
 
-Nếu client cần list/watch ConfigMap, resourceNames và verbs phải được thiết kế lại theo request thực tế. Nếu ứng dụng chỉ cần một key được inject bằng volume, không cấp quyền đọc API chỉ vì resource nguồn là ConfigMap.
+If the client needs list/watch on ConfigMaps, resourceNames and verbs must be redesigned around the actual requests made. If the application only needs one key injected via a volume, do not grant API read permissions just because the source resource is a ConfigMap.
 
-ClusterRole không xấu nếu dùng cho một platform controller thật sự cần nhiều namespace, nhưng phải có lý do, resource/verb hẹp, audit và quy trình review. Không dùng ClusterRoleBinding để tránh lỗi 403 trong một workload cụ thể.
+A ClusterRole is not bad when used for a platform controller that genuinely needs multiple namespaces, provided it has justification, narrow resources/verbs, auditing, and a review process. Do not use a ClusterRoleBinding merely to work around a 403 error in a specific workload.
 
-## 7. Discovery trong namespace và cross-namespace
+## 7. In-namespace and cross-namespace discovery
 
-Một ứng dụng có thể gọi Service trong namespace của nó bằng DNS:
+An application can call a Service in its own namespace via DNS:
 
 ~~~text
 http://catalog-api
 ~~~
 
-Gọi Service ở namespace khác cần hostname có namespace:
+Calling a Service in another namespace requires a namespaced hostname:
 
 ~~~text
 http://catalog-api.catalog-prod
 ~~~
 
-Tên DNS giúp định vị Service nhưng NetworkPolicy vẫn có thể chặn traffic. Nếu dùng DiscoveryClient trực tiếp, phạm vi API resource cũng cần được quyết định:
+The DNS name locates the Service, yet NetworkPolicy can still block traffic. If using DiscoveryClient directly, the API resource scope must also be decided:
 
-- Chỉ đọc Service trong namespace hiện tại.
-- Đọc Service/EndpointSlice trong danh sách namespace cho phép.
-- Đọc toàn cluster qua ClusterRole.
-- Gọi Discovery Server có filter và authorization riêng.
+- Read Services only in the current namespace.
+- Read Services/EndpointSlices across an allowed list of namespaces.
+- Read cluster-wide via a ClusterRole.
+- Call a Discovery Server that enforces its own filters and authorization.
 
-Nếu ứng dụng không cần danh sách instance, DNS thường giảm quyền và giảm phụ thuộc. Nếu cần discovery abstraction, hãy thêm namespace vào cache key và response context:
+If the application does not need a list of instances, DNS usually reduces permissions and dependencies. If a discovery abstraction is needed, include the namespace in cache keys and response context:
 
 ~~~text
 orders-prod/catalog-api
 catalog-prod/catalog-api
 ~~~
 
-Không chọn instance đầu tiên nếu có thể có cùng serviceId ở nhiều namespace. Caller phải biết namespace hoặc Discovery Server phải trả identity đầy đủ.
+Do not pick the first instance if the same serviceId can exist in multiple namespaces. The caller must know the namespace, or the Discovery Server must return the full identity.
 
-## 8. NetworkPolicy là ranh giới traffic
+## 8. NetworkPolicy as the traffic boundary
 
-RBAC kiểm soát Kubernetes API request. NetworkPolicy kiểm soát Pod traffic. Hai lớp không thay thế nhau.
+RBAC controls Kubernetes API requests. NetworkPolicy controls Pod traffic. The two layers do not replace each other.
 
-Ví dụ chính sách default deny ingress trong namespace:
+Example default-deny ingress policy in a namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -270,7 +270,7 @@ spec:
     - Ingress
 ~~~
 
-Cho phép catalog-api nhận traffic từ order-api cùng namespace:
+Allowing catalog-api to receive traffic from order-api in the source namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -297,13 +297,13 @@ spec:
           port: 8080
 ~~~
 
-Chi tiết hỗ trợ namespace label và behavior phụ thuộc CNI/cluster. Hãy kiểm tra policy engine thực tế. Khi dùng namespaceSelector kết hợp podSelector trong cùng một phần tử from, điều kiện thường được hiểu là Pod phải thỏa cả hai selector; cách viết cần được review cẩn thận.
+Support details for namespace labels and behavior depend on the CNI/cluster. Verify against the actual policy engine. When combining namespaceSelector and podSelector within the same `from` item, the condition is typically evaluated as a logical AND requiring a Pod to satisfy both selectors; review the syntax carefully.
 
-Egress tới Kubernetes API và egress tới Service nghiệp vụ nên được coi là hai nhu cầu khác nhau. Một application có thể cần API access nhưng không cần gọi mọi namespace. Một application có thể gọi catalog Service nhưng không cần Kubernetes API.
+Egress to the Kubernetes API and egress to business Services should be treated as two separate requirements. An application might need API access without needing to call every namespace. An application might call the catalog Service without needing the Kubernetes API.
 
-## 9. Namespace labels và policy governance
+## 9. Namespace labels and policy governance
 
-Platform có thể gắn label cho namespace để policy dùng chung:
+Platforms can attach labels to namespaces for shared policies:
 
 ~~~yaml
 apiVersion: v1
@@ -317,13 +317,13 @@ metadata:
     policy-tier: restricted
 ~~~
 
-Label namespace có thể được dùng trong NetworkPolicy hoặc admission policy. Không nên cho team tự sửa label quyết định policy nếu họ có quyền patch namespace. Namespace label ownership cần được quản lý bởi platform hoặc admission controller.
+Namespace labels can be used in NetworkPolicies or admission policies. Do not allow teams to freely edit policy-determining labels if they have permission to patch namespaces. Namespace label ownership should be managed by the platform or an admission controller.
 
-Nếu label selector là một phần của security boundary, hãy bảo vệ nguồn tạo/sửa namespace. Một typo hoặc label sai có thể làm policy cho phép hoặc chặn traffic ngoài ý muốn.
+If a label selector forms part of a security boundary, protect the source that creates/edits namespaces. A typo or wrong label can cause policies to allow or block traffic unexpectedly.
 
-## 10. ResourceQuota và LimitRange
+## 10. ResourceQuota and LimitRange
 
-Namespace boundary không chỉ là quyền mà còn là tài nguyên. ResourceQuota giới hạn tổng resource hoặc số object:
+Namespace boundaries apply to resources as well as permissions. ResourceQuota caps total resources or object counts:
 
 ~~~yaml
 apiVersion: v1
@@ -343,7 +343,7 @@ spec:
     configmaps: "50"
 ~~~
 
-LimitRange đặt default hoặc giới hạn cho từng container:
+LimitRange sets defaults or bounds per container:
 
 ~~~yaml
 apiVersion: v1
@@ -365,160 +365,160 @@ spec:
         memory: 4Gi
 ~~~
 
-Quota và limit ảnh hưởng Spring Cloud Kubernetes gián tiếp:
+Quotas and limits affect Spring Cloud Kubernetes indirectly:
 
-- Rollout tạo Pod mới có thể bị quota từ chối.
-- Watcher/Discovery Server cần request/limit riêng.
-- Tăng replica để xử lý cache hoặc API load có thể vượt quota.
-- Pod không schedule được làm readiness và discovery thay đổi.
-- Quota cho Secret/ConfigMap có thể làm deploy cấu hình mới thất bại.
+- A rollout creating new Pods can be rejected by quota.
+- Watcher/Discovery Server require their own requests/limits.
+- Scaling replicas to handle cache or API load can exceed quota.
+- Unschedulable Pods change readiness and discovery state.
+- Quotas on Secrets/ConfigMaps can cause new configuration deployments to fail.
 
-Không dùng quota như ranh giới quyền. Quota không ngăn một Pod đọc Secret nếu RBAC cho phép; nó chỉ giới hạn consumption/object count.
+Do not treat quotas as a permission boundary. A quota does not prevent a Pod from reading a Secret if RBAC allows it; it only limits resource consumption/object count.
 
-## 11. Secret và dữ liệu giữa các nhóm
+## 11. Secrets and data across teams
 
-Secret namespaced thường được đọc trong namespace của nó. Một team không nên đọc Secret của team khác chỉ vì hai ứng dụng có cùng cluster.
+Namespaced Secrets are normally read within their own namespace. One team should not read another team's Secrets just because both applications share a cluster.
 
-Nguyên tắc:
+Principles:
 
-- Tạo Secret trong namespace sở hữu dữ liệu.
-- Cấp get Secret cho đúng ServiceAccount cần dùng.
-- Không dùng ClusterRole đọc mọi Secret nếu chỉ cần một namespace.
-- Không chia sẻ credential bằng cách copy Secret vào nhiều namespace nếu có cơ chế secret management tốt hơn.
-- Không đưa Secret vào label, annotation, log hoặc discovery response.
-- Tách Secret nghiệp vụ và Secret dùng cho Kubernetes API.
-- Audit ai đọc Secret và từ workload nào.
+- Create Secrets in the namespace that owns the data.
+- Grant get Secret to the exact ServiceAccount that needs it.
+- Do not use a ClusterRole to read all Secrets if only one namespace is needed.
+- Do not share credentials by copying Secrets into many namespaces when a better secret-management mechanism exists.
+- Do not place Secrets in labels, annotations, logs, or discovery responses.
+- Separate business Secrets from Secrets used for the Kubernetes API.
+- Audit who reads Secrets and from which workloads.
 
-Nếu ứng dụng ở orders-prod cần gọi catalog-prod, credential tới catalog API nên do catalog owner/platform thiết kế. Không tự cấp quyền đọc toàn bộ Secret catalog-prod để lấy một token.
+If an application in orders-prod needs to call catalog-prod, credentials for the catalog API should be designed by the catalog owner/platform. Do not grant permission to read all catalog-prod Secrets just to obtain one token.
 
-## 12. ConfigMap và config discovery theo ownership
+## 12. ConfigMaps and config discovery by ownership
 
-ConfigMap không nhạy cảm như Secret nhưng vẫn có thể chứa policy, endpoint hoặc feature flag ảnh hưởng nghiệp vụ. Không nên cho mọi team patch ConfigMap trong namespace dùng chung.
+ConfigMaps are not as sensitive as Secrets, yet can still hold policies, endpoints, or feature flags that affect business behavior. Do not let every team patch ConfigMaps in a shared namespace.
 
-Một workload Spring có thể nhận ConfigMap qua:
+A Spring workload can receive a ConfigMap via:
 
 - env/configMapKeyRef.
 - volume mount.
-- Spring Cloud Kubernetes đọc API.
-- Configuration Watcher gửi tín hiệu refresh.
+- Spring Cloud Kubernetes API reads.
+- Configuration Watcher refresh signals.
 
-Mỗi cách có phạm vi và quyền khác. Nếu dùng env/volume, ứng dụng có thể không cần get ConfigMap. Nếu dùng API hoặc watcher, cấp Role cho đúng workload.
+Each approach has different scope and permissions. If using env/volume, the application may not need get ConfigMap. If using the API or watcher, grant Roles to the right workload.
 
-Configuration Watcher dùng chung cho nhiều namespace cần:
+A shared Configuration Watcher serving multiple namespaces needs:
 
-- Allowlist namespace.
-- Filter resource và label.
-- ServiceAccount riêng.
-- Quyền list/watch tối thiểu.
-- Authorization khi gửi tín hiệu tới application.
-- Cơ chế chống gửi refresh nhầm namespace.
-- Quan sát để biết replica nào đã áp dụng.
+- A namespace allowlist.
+- Resource and label filters.
+- A dedicated ServiceAccount.
+- Minimal list/watch permissions.
+- Authorization when sending signals to applications.
+- Safeguards against sending refreshes to the wrong namespace.
+- Observability to see which replicas have applied updates.
 
-Không nên để watcher có quyền toàn cluster chỉ vì muốn nhận một ConfigMap của hai namespace. Tách watcher theo vùng hoặc dùng filter/Role phù hợp.
+Do not give a watcher cluster-wide permissions simply to receive one ConfigMap from two namespaces. Partition watchers by zone or use appropriate filters/Roles.
 
-## 13. Namespace và service discovery của Spring Cloud
+## 13. Namespaces and Spring Cloud service discovery
 
-Spring Cloud Kubernetes discovery có thể cung cấp abstraction cho service/instance, nhưng namespace scope phải được xác định theo integration và release train. Các câu hỏi cần trả lời:
+Spring Cloud Kubernetes discovery can provide an abstraction for services/instances, yet namespace scope must be defined per integration and release train. Questions to answer:
 
-1. Discovery client dùng Kubernetes API trực tiếp hay Discovery Server?
-2. Resource nào được đọc: Service, Endpoints, EndpointSlice hoặc resource khác?
-3. Namespace lấy từ property, Pod metadata hay default client?
-4. Có filter theo label không?
-5. Cache key có chứa namespace không?
-6. Có list/watch toàn cluster không?
-7. RBAC cần ở application hay Discovery Server?
-8. Khi discovery trả instance cross-namespace, caller có được phép gọi network không?
+1. Does the discovery client call the Kubernetes API directly or use a Discovery Server?
+2. Which resources are read: Service, Endpoints, EndpointSlice, or others?
+3. Is the namespace taken from properties, Pod metadata, or the client default?
+4. Is there label filtering?
+5. Do cache keys include the namespace?
+6. Is it performing cluster-wide list/watch?
+7. Is RBAC needed on the application or on the Discovery Server?
+8. When discovery returns cross-namespace instances, is the caller permitted to make the network calls?
 
-Nếu chỉ cần Service DNS, không nên thêm DiscoveryClient cho mọi application. Nếu cần DiscoveryClient trong namespace, Role namespaced thường là điểm bắt đầu. Nếu cần nhiều namespace, hãy xem xét Discovery Server hoặc một platform abstraction thay vì cấp ClusterRole cho hàng chục workload.
+If only Service DNS is needed, do not add DiscoveryClient to every application. If DiscoveryClient is needed within a namespace, a namespaced Role is usually the starting point. If multiple namespaces are needed, consider a Discovery Server or platform abstraction rather than granting ClusterRoles to dozens of workloads.
 
-Discovery không cấp quyền gọi network. Nhìn thấy instance qua API không đồng nghĩa NetworkPolicy cho phép TCP tới Pod hoặc Service. Hai lớp phải được kiểm tra riêng.
+Discovery does not grant network permissions. Seeing an instance via the API does not mean NetworkPolicy permits TCP traffic to the Pod or Service. Both layers must be checked separately.
 
 ## 14. Cross-namespace service contract
 
-Nếu nhiều nhóm cần gọi một Service chung, hãy công bố contract:
+If multiple teams need to call a shared Service, publish a contract:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| Namespace đích | catalog-prod |
+| Target namespace | catalog-prod |
 | Service name | catalog-api |
 | Port name | http |
 | DNS | catalog-api.catalog-prod |
-| Protocol | HTTPS hoặc HTTP nội bộ theo policy |
-| Authentication | mTLS, token hoặc workload identity |
+| Protocol | HTTPS or internal HTTP per policy |
+| Authentication | mTLS, token, or workload identity |
 | Network source | namespace/team allowlist |
-| SLO/readiness | Điều kiện nhận traffic |
+| SLO/readiness | Conditions for receiving traffic |
 | Owner | team-catalog |
-| Change policy | Versioning và deprecation |
+| Change policy | Versioning and deprecation |
 
-Contract rõ giúp caller không đọc Kubernetes API chỉ để đoán endpoint. Service owner có thể thay Pod, node và EndpointSlice mà giữ Service contract ổn định.
+A clear contract keeps callers from reading the Kubernetes API just to guess endpoints. The Service owner can swap Pods, nodes, and EndpointSlices while keeping the Service contract stable.
 
-Nếu dùng gateway/facade, caller gọi gateway contract thay vì discovery mọi backend. Điều này giảm cross-namespace visibility nhưng thêm một hop và dependency. Quyết định nên dựa trên yêu cầu latency, ownership và security.
+If using a gateway/facade, callers invoke the gateway contract rather than discovering every backend. This reduces cross-namespace visibility while adding a hop and dependency. Base the decision on latency, ownership, and security requirements.
 
-## 15. Admission policy và guardrail
+## 15. Admission policies and guardrails
 
-Platform có thể dùng admission policy để kiểm tra:
+The platform can use admission policies to enforce:
 
-- Workload phải có owner label.
-- Không dùng default ServiceAccount.
-- Không mount Secret ngoài namespace.
-- Image phải từ registry được phép.
-- Production namespace phải có resource requests/limits.
-- Pod phải có readiness/liveness phù hợp.
-- Namespace production phải có NetworkPolicy default deny.
-- Role không được cấp verbs/resource nhạy cảm ngoài allowlist.
-- ClusterRoleBinding phải có phê duyệt.
+- Workloads must carry an owner label.
+- Do not use the default ServiceAccount.
+- Do not mount Secrets from outside the namespace.
+- Images must come from approved registries.
+- Production namespaces must define resource requests/limits.
+- Pods must have appropriate readiness/liveness probes.
+- Production namespaces must have a default-deny NetworkPolicy.
+- Roles must not grant sensitive verbs/resources outside an allowlist.
+- ClusterRoleBindings must require approval.
 
-Admission policy bổ sung guardrail nhưng không thay thế thiết kế ứng dụng. Nếu policy từ chối Deployment, lỗi có thể xuất hiện trước khi Spring khởi động. Đưa policy error vào pipeline và preflight để team biết cách sửa.
+Admission policies add guardrails, yet do not replace application design. If a policy rejects a Deployment, errors can occur before Spring even starts. Surface policy errors in pipelines and preflight checks so teams know how to fix them.
 
-Không nên tạo policy dựa trên một label mà team có thể tự đổi nếu label đó quyết định quyền. Ownership của namespace và label cần rõ.
+Do not build policies on top of a label that teams can freely change themselves if that label governs permissions. Namespace and label ownership must be clear.
 
-## 16. Chẩn đoán lỗi giữa nhiều namespace
+## 16. Diagnosing errors across multiple namespaces
 
-Giả sử order-api trong orders-prod không gọi được catalog-api trong catalog-prod:
+Suppose order-api in orders-prod cannot call catalog-api in catalog-prod:
 
-1. Hostname có dùng catalog-api.catalog-prod không?
-2. Service có tồn tại đúng namespace không?
-3. Service có endpoint ready không?
-4. NetworkPolicy ở namespace đích có cho phép source namespace không?
-5. Egress policy ở orders-prod có cho phép đích không?
-6. Service port/targetPort có đúng không?
-7. Ứng dụng đích có auth request không?
-8. Nếu dùng DiscoveryClient, API RBAC có cho phép nhìn catalog-prod không?
-9. Nếu dùng Discovery Server, server có filter/authorization đúng không?
-10. DNS, route và CNI có hoạt động không?
+1. Does the hostname use catalog-api.catalog-prod?
+2. Does the Service exist in the target namespace?
+3. Does the Service have ready endpoints?
+4. Does the NetworkPolicy in the target namespace allow the source namespace?
+5. Does the egress policy in orders-prod allow the destination?
+6. Are the Service port/targetPort values correct?
+7. Does the target application require request authentication?
+8. If using DiscoveryClient, does API RBAC allow viewing catalog-prod?
+9. If using a Discovery Server, does the server enforce the right filters/authorization?
+10. Are DNS, routing, and CNI functioning?
 
-Bảng phân biệt:
+Differentiation table:
 
-| Triệu chứng | Khả năng |
+| Symptom | Possibility |
 | --- | --- |
-| DNS không phân giải | Tên/namespace/DNS policy |
-| DNS phân giải, TCP timeout | NetworkPolicy, route, CNI, firewall |
-| TCP kết nối, HTTP 503 | Service không có endpoint hoặc proxy |
-| API discovery 403 | RBAC của ServiceAccount |
-| Service call 403 | Auth của ứng dụng đích, không nhất thiết Kubernetes RBAC |
-| Resource không tìm thấy | Sai namespace/group/version/name |
-| Pod bị pending | Quota, LimitRange, scheduler hoặc resource request |
-| Watcher gửi nhầm refresh | Scope/filter/identity của watcher |
+| DNS does not resolve | Name/namespace/DNS policy |
+| DNS resolves, TCP timeout | NetworkPolicy, routing, CNI, firewall |
+| TCP connects, HTTP 503 | Service has no endpoints or proxy issue |
+| API discovery 403 | ServiceAccount RBAC |
+| Service call 403 | Target application auth, not necessarily Kubernetes RBAC |
+| Resource not found | Wrong namespace/group/version/name |
+| Pod pending | Quota, LimitRange, scheduler, or resource requests |
+| Watcher sends wrong refresh | Watcher scope/filter/identity |
 
-HTTP 403 từ business API và HTTP 403 từ Kubernetes API có thể có ý nghĩa khác nhau. Ghi endpoint và request path an toàn để biết response đến từ lớp nào.
+An HTTP 403 from a business API and an HTTP 403 from the Kubernetes API can mean very different things. Safely log endpoints and request paths to see which layer returned the response.
 
-## 17. Shared namespace cho platform service
+## 17. Shared namespace for platform services
 
-Một số dịch vụ như ingress controller, observability agent hoặc shared discovery server có thể chạy ở namespace platform. Nếu ứng dụng team gọi chúng:
+Certain services such as ingress controllers, observability agents, or a shared discovery server may run in a platform namespace. When team applications call them:
 
-- Service contract phải rõ.
-- NetworkPolicy cho phép caller cụ thể.
-- API auth của shared service phải phân biệt caller.
-- ServiceAccount của shared service không nên được dùng cho ứng dụng team.
-- ConfigMap/Secret platform không tự được đọc bởi mọi namespace.
-- Quota phải dành đủ cho shared workload.
-- Rollout shared service phải có canary/maintenance plan.
+- The Service contract must be explicit.
+- NetworkPolicy allows specific callers.
+- The shared service's API auth distinguishes callers.
+- The shared service's ServiceAccount should not be reused by team applications.
+- Platform ConfigMaps/Secrets are not automatically readable by every namespace.
+- Quotas must allocate enough capacity for shared workloads.
+- Shared service rollouts must have a canary/maintenance plan.
 
-Shared namespace không nên trở thành nơi đặt mọi workload “không biết xếp đâu”. Mỗi resource cần owner, policy và vòng đời. Nếu shared service cần đọc tài nguyên của nhiều namespace, đó là platform controller với quyền đặc biệt, không phải lý do cấp ClusterRole cho tất cả application.
+A shared namespace should not become a dumping ground for workloads "with nowhere else to go." Every resource needs an owner, policy, and lifecycle. If a shared service needs to read resources across multiple namespaces, it is a platform controller with specialized permissions—not a reason to grant ClusterRoles to every application.
 
-## 18. Mô hình triển khai mẫu cho một team
+## 18. Reference deployment model for a team
 
-Một namespace production của team orders có thể gồm:
+A production namespace for the orders team might contain:
 
 ~~~text
 Namespace: orders-prod
@@ -528,53 +528,52 @@ Namespace: orders-prod
   +--> order-settings ConfigMap
   +--> order-credentials Secret
   +--> order-api Service
-  +--> Role/RoleBinding namespaced
+  +--> namespaced Role/RoleBinding
   +--> ResourceQuota / LimitRange
   +--> default-deny NetworkPolicy
-  +--> allow policies tới dependency đã phê duyệt
+  +--> allow policies to approved dependencies
 ~~~
 
-Ứng dụng chỉ gọi catalog-api.catalog-prod qua network contract. Nếu không cần discovery API, order-api không có quyền đọc Service của catalog-prod. Nếu cần ConfigMap API trong orders-prod, Role chỉ giới hạn resource cần thiết.
+The application only calls catalog-api.catalog-prod via the network contract. If the discovery API is not needed, order-api has no permission to read catalog-prod Services. If the ConfigMap API is needed inside orders-prod, the Role is scoped strictly to the required resources.
 
-Mô hình này giữ ownership rõ: team orders quản lý resource trong orders-prod; team catalog quản lý catalog-prod; platform quản lý namespace labels, admission, DNS, quota baseline và cross-namespace policy.
+This model keeps ownership clear: the orders team manages resources in orders-prod; the catalog team manages catalog-prod; the platform manages namespace labels, admission, DNS, baseline quotas, and cross-namespace policies.
 
-## 19. Checklist ranh giới nhiều nhóm
+## 19. Multi-team boundary checklist
 
-Trước khi đưa workload vào cluster, hãy kiểm tra:
+Before deploying workloads to the cluster, verify:
 
-- Namespace phản ánh ownership và environment.
-- Workload không dùng default ServiceAccount.
-- ServiceAccount riêng cho mỗi workload có quyền API.
-- Role namespaced được ưu tiên khi đủ dùng.
-- ClusterRole/ClusterRoleBinding có lý do và owner rõ.
-- ConfigMap/Secret chỉ được đọc bởi workload cần thiết.
-- Service DNS và cross-namespace contract được công bố rõ.
-- DiscoveryClient chỉ nhìn namespace/resource cần thiết.
-- Cache key phân biệt namespace và Service name.
-- NetworkPolicy default deny và allow rule đã được kiểm tra thực tế.
-- Quota/LimitRange không ngăn rollout hợp lệ.
-- Pod có resource requests/limits và readiness.
-- Namespace labels không bị workload team tự ý đổi.
-- Admission policy có thông báo lỗi dễ hành động.
-- Shared platform service có auth và network policy riêng.
-- Log/metric có owner/namespace nhưng không lộ Secret.
-- Có quy trình xử lý khi một team cần cross-namespace access.
-- Có audit và rollback cho thay đổi Role, NetworkPolicy, quota.
+- Namespaces reflect ownership and environment.
+- Workloads do not use the default ServiceAccount.
+- Each workload with API permissions has a dedicated ServiceAccount.
+- Namespaced Roles are preferred whenever sufficient.
+- ClusterRoles/ClusterRoleBindings have clear justification and owners.
+- ConfigMaps/Secrets are readable only by workloads that require them.
+- Service DNS and cross-namespace contracts are clearly published.
+- DiscoveryClient sees only necessary namespaces/resources.
+- Cache keys distinguish namespace and Service name.
+- Default-deny and allow NetworkPolicy rules are tested in practice.
+- Quotas/LimitRanges do not block valid rollouts.
+- Pods have resource requests/limits and readiness probes.
+- Namespace labels cannot be arbitrarily altered by workload teams.
+- Admission policies produce actionable error messages.
+- Shared platform services have separate auth and network policies.
+- Logs/metrics include owner/namespace without leaking Secrets.
+- There is a defined process when a team needs cross-namespace access.
+- Auditing and rollback exist for Role, NetworkPolicy, and quota changes.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Vì sao namespace không tự là một ranh giới bảo mật hoàn chỉnh?
-2. Khi nào nên chia namespace theo team, environment hoặc team + environment?
-3. Tại sao mỗi workload nên có ServiceAccount riêng?
-4. Role và ClusterRole khác nhau thế nào trong thiết kế nhiều nhóm?
-5. NetworkPolicy và RBAC kiểm soát hai loại truy cập nào?
-6. Nếu ứng dụng chỉ gọi Service cross-namespace bằng DNS, có cần DiscoveryClient không?
-7. Vì sao cache discovery phải phân biệt namespace?
-8. Quota có thay thế authorization không?
-9. Configuration Watcher dùng chung nhiều namespace cần những guardrail nào?
-10. Vì sao HTTP 403 từ business API không đồng nghĩa Kubernetes RBAC sai?
-11. Shared namespace nên có những quy tắc ownership nào?
-12. Bằng chứng nào cho thấy ranh giới truy cập giữa hai team đang hoạt động đúng?
+1. Why is a namespace not a complete security boundary by itself?
+2. When should namespaces be partitioned by team, environment, or team + environment?
+3. Why should each workload have its own ServiceAccount?
+4. How do Role and ClusterRole differ in a multi-team design?
+5. Which two types of access do NetworkPolicy and RBAC control?
+6. If an application only calls Services cross-namespace via DNS, is DiscoveryClient needed?
+7. Why must a discovery cache distinguish namespaces?
+8. Does quota replace authorization?
+9. Which guardrails does a Configuration Watcher shared across multiple namespaces need?
+10. Why does an HTTP 403 from a business API not necessarily mean Kubernetes RBAC is misconfigured?
+11. What ownership rules should a shared namespace enforce?
+12. What evidence shows that access boundaries between two teams are working properly?
 
-Thiết kế nhiều nhóm ứng dụng cần nhiều lớp ranh giới phối hợp: namespace cho ownership và naming, ServiceAccount/RBAC cho Kubernetes API, NetworkPolicy cho traffic, quota cho tài nguyên, cùng admission và audit cho guardrail. Với Spring Cloud Kubernetes, hãy bắt đầu từ DNS và Service khi đủ dùng; chỉ mở discovery cross-namespace, ConfigMap/Secret API hoặc watcher khi có contract rõ, quyền tối thiểu và bằng chứng kiểm tra được.
-
+Multi-team application design requires multiple coordinated boundary layers: namespaces for ownership and naming, ServiceAccounts/RBAC for the Kubernetes API, NetworkPolicies for traffic, quotas for resources, and admission plus auditing for guardrails. With Spring Cloud Kubernetes, start with DNS and Services when sufficient; only enable cross-namespace discovery, the ConfigMap/Secret API, or watchers when there is an explicit contract, least-privilege permissions, and verifiable test evidence.

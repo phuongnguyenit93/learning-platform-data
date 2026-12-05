@@ -1,38 +1,38 @@
-# Vị trí đối số trong mô hình option của 3.x
+# Argument Positions in the 3.x Option Model
 
-Trong Spring Shell 3.x, khi khai báo command bằng `CommandRegistration`, dữ liệu đầu vào được mô tả chủ yếu dưới dạng option. Người dùng có thể truyền option bằng tên như `--source report.csv`, hoặc nhập giá trị trực tiếp sau tên command như `file copy report.csv backup/`. Để Spring Shell hiểu các token không có tên thuộc option nào, ta có thể đặt vị trí cho option bằng `position(...)`.
+In Spring Shell 3.x, when declaring commands with `CommandRegistration`, inputs are described primarily as options. Users can pass an option by name such as `--source report.csv`, or enter values directly after the command name such as `file copy report.csv backup/`. For Spring Shell to know which option unnamed tokens belong to, you can assign a position to an option using `position(...)`.
 
-Điểm quan trọng là `position` không tạo ra một tham số Java độc lập. Nó là gợi ý cho parser để ánh xạ những argument chưa gắn với option có tên vào một `OptionSpec` cụ thể. Khi hiểu cơ chế này, ta có thể thiết kế cú pháp gọn như `file copy source.txt backup/` mà vẫn đọc được dữ liệu trong `CommandContext` theo tên option.
+The key point is that `position` does not create a standalone Java parameter. It is a hint for the parser to map arguments not yet bound to a named option into a specific `OptionSpec`. Understanding this mechanism allows you to design concise syntax like `file copy source.txt backup/` while still reading data in `CommandContext` by option name.
 
-Bài viết sử dụng API programmatic `CommandRegistration` của Spring Shell 3.4.1. Các bản 3.x có thể có khác biệt nhỏ về API hoặc parser; hãy kiểm tra tài liệu của minor version thực tế trước khi áp dụng.
+This article uses the programmatic `CommandRegistration` API of Spring Shell 3.4.1. Minor 3.x releases may have slight API or parser differences; check the documentation for your exact minor version before applying.
 
-## Phân biệt option, giá trị option và positional argument
+## Distinguishing Options, Option Values, and Positional Arguments
 
-Khi parser đọc một dòng lệnh, cần phân biệt ba loại token:
+When the parser reads a command line, it distinguishes three types of tokens:
 
-- **Option:** tên được đánh dấu bằng `--` hoặc `-`, ví dụ `--source` hoặc `-s`.
-- **Giá trị option:** dữ liệu đi cùng một option có tên, ví dụ `report.csv` trong `--source report.csv`.
-- **Positional argument:** token không được gắn trực tiếp với option nào, ví dụ `report.csv` trong `file copy report.csv backup/`.
+- **Option:** a name prefixed with `--` or `-`, e.g., `--source` or `-s`.
+- **Option value:** data accompanying a named option, e.g., `report.csv` in `--source report.csv`.
+- **Positional argument:** a token not directly attached to any option, e.g., `report.csv` in `file copy report.csv backup/`.
 
-Với option có tên, parser biết chính xác giá trị thuộc về option nào. Với positional argument, parser cần thêm thông tin để quyết định token đó sẽ được ánh xạ vào đâu. `position(...)` cung cấp gợi ý thứ tự cho việc ánh xạ thứ cấp này.
+With named options, the parser knows exactly which option a value belongs to. With positional arguments, the parser needs additional information to decide where that token should be mapped. `position(...)` provides an ordering hint for this secondary mapping.
 
 ```text
 file copy --source report.csv --destination backup/
           ^^^^^^^^ ^^^^^^^^^^  ^^^^^^^^^^^^^ ^^^^^^^
-          option   giá trị     option        giá trị
+          option   value       option        value
 
 file copy report.csv backup/
           ^^^^^^^^^^ ^^^^^^^
           positional positional
 ```
 
-Hai cách gọi có thể cung cấp cùng dữ liệu cho command, miễn là các option được cấu hình đúng và các positional token được ánh xạ theo vị trí.
+Both invocations can provide the same data to the command, as long as the options are configured properly and positional tokens are mapped by position.
 
-## `position(...)` hoạt động như thế nào?
+## How Does `position(...)` Work?
 
-`position(Integer position)` là phương thức của `CommandRegistration.OptionSpec`. Nó đánh dấu vị trí mà parser có thể dùng để ánh xạ một positional argument vào option đó.
+`position(Integer position)` is a method on `CommandRegistration.OptionSpec`. It marks the position the parser can use to map a positional argument to that option.
 
-Ví dụ khai báo một option bắt buộc tên `arg1`:
+Example declaring a required option named `arg1`:
 
 ```java
 CommandRegistration.builder()
@@ -46,30 +46,30 @@ CommandRegistration.builder()
         .withTarget()
             .function(context -> {
                 String name = context.getOptionValue("arg1");
-                return "Xin chào " + name;
+                return "Hello " + name;
             })
             .and()
         .build();
 ```
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ```text
 greet Linh
 greet --arg1 Linh
 ```
 
-Token `Linh` không có tên option, nhưng được ánh xạ vào option `arg1` nhờ `.position(0)`. Target vẫn đọc giá trị bằng tên option:
+The token `Linh` has no option name, but it is mapped to the `arg1` option thanks to `.position(0)`. The target still reads the value by option name:
 
 ```java
 String name = context.getOptionValue("arg1");
 ```
 
-Khai báo `position` hỗ trợ thêm cách gọi theo vị trí, không loại bỏ tên option.
+Declaring `position` adds support for positional invocation; it does not remove the option name.
 
-### Điều gì xảy ra khi không khai báo vị trí?
+### What Happens When No Position Is Declared?
 
-Nếu option bắt buộc không có `position`, parser không có gợi ý để gán một token trần vào option đó. Tài liệu Spring Shell 3.4.1 minh họa trường hợp sau:
+If a required option has no `position`, the parser has no hint to assign a bare token to that option. The Spring Shell 3.4.1 documentation illustrates this case:
 
 ```java
 CommandRegistration.builder()
@@ -80,29 +80,29 @@ CommandRegistration.builder()
             .required()
             .and()
         .withTarget()
-            .function(context -> "Xin chào " + context.getOptionValue("name"))
+            .function(context -> "Hello " + context.getOptionValue("name"))
             .and()
         .build();
 ```
 
-Khi gọi `greet Linh`, parser có thể báo:
+When invoking `greet Linh`, the parser may report:
 
 ```text
 Missing mandatory option --name.
 ```
 
-Giá trị `Linh` đã xuất hiện trên dòng lệnh nhưng chưa được gắn với option bắt buộc `name`. Thêm `.position(0)` vào option cho parser biết có thể dùng positional token đầu tiên để điền option đó.
+The value `Linh` appeared on the command line but was not bound to the required `name` option. Adding `.position(0)` to the option tells the parser it can use the first positional token to fill that option.
 
-Điều này giải thích vì sao `required()` và `position(...)` có hai vai trò khác nhau:
+This explains why `required()` and `position(...)` play two different roles:
 
-- `required()` yêu cầu option phải có giá trị khi command được thực thi.
-- `position(...)` chỉ cho parser biết có thể lấy giá trị chưa gắn tên từ vị trí nào.
+- `required()` requires the option to have a value when the command runs.
+- `position(...)` only tells the parser which position it can take an unnamed value from.
 
-Khai báo một option là bắt buộc không tự động khiến nó nhận positional argument. Muốn người dùng được phép bỏ tên option, cần cấu hình vị trí tương ứng.
+Marking an option as required does not automatically make it accept positional arguments. To allow users to omit the option name, you must configure the corresponding position.
 
-## Ánh xạ nhiều positional argument
+## Mapping Multiple Positional Arguments
 
-Khi command có nhiều dữ liệu vị trí, khai báo các option có vị trí khác nhau. Ví dụ, lệnh sao chép file cần nguồn và đích:
+When a command has multiple positional inputs, declare options with different positions. For example, a file copy command needs a source and a destination:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -116,20 +116,20 @@ public class FileCommandConfiguration {
     CommandRegistration copyFileCommand(FileService fileService) {
         return CommandRegistration.builder()
                 .command("file copy")
-                .description("Sao chép file")
+                .description("Copy a file")
                 .withOption()
                     .longNames("source")
                     .type(String.class)
                     .required()
                     .position(0)
-                    .description("Đường dẫn file nguồn")
+                    .description("Source file path")
                     .and()
                 .withOption()
                     .longNames("destination")
                     .type(String.class)
                     .required()
                     .position(1)
-                    .description("Đường dẫn đích")
+                    .description("Destination path")
                     .and()
                 .withTarget()
                     .function(context -> {
@@ -143,39 +143,39 @@ public class FileCommandConfiguration {
 }
 ```
 
-Trong ví dụ, `source` nhận positional argument ở vị trí `0`, còn `destination` nhận positional argument ở vị trí `1`. Vì vậy, cú pháp rút gọn là:
+In this example, `source` receives the positional argument at position `0`, and `destination` receives the positional argument at position `1`. Thus, the shorthand syntax is:
 
 ```text
 file copy report.csv backup/report.csv
 ```
 
-Hai giá trị vẫn được đọc theo tên `source` và `destination` trong target. Điều này giữ cho phần xử lý không phụ thuộc vào việc người dùng đã nhập option bằng tên hay theo vị trí.
+Both values are still read by the names `source` and `destination` in the target. This keeps the processing logic independent of whether the user entered options by name or by position.
 
-Người dùng cũng có thể truyền tường minh:
+Users can also pass them explicitly:
 
 ```text
 file copy --source report.csv --destination backup/report.csv
 ```
 
-Khi dùng tên option, parser ánh xạ trực tiếp theo tên. Khi dùng token không có tên, parser mới cần đến gợi ý `position`.
+When option names are used, the parser maps directly by name. Only when unnamed tokens are used does the parser rely on the `position` hint.
 
-### Chọn số vị trí có quy tắc
+### Choosing Position Numbers Systematically
 
-Nên đánh số theo thứ tự dữ liệu mà người dùng nhìn thấy trong cú pháp:
+Number positions in the order users see the data in the syntax:
 
-| Vị trí | Option | Ý nghĩa |
+| Position | Option | Meaning |
 | --- | --- | --- |
-| `0` | `source` | Giá trị vị trí đầu tiên |
-| `1` | `destination` | Giá trị vị trí thứ hai |
-| `2` | `format` | Giá trị vị trí thứ ba, nếu command thật sự cần |
+| `0` | `source` | First positional value |
+| `1` | `destination` | Second positional value |
+| `2` | `format` | Third positional value, if the command truly needs it |
 
-Các vị trí nên duy nhất và dễ đoán. Tránh gán nhiều option vào cùng một vị trí hoặc tạo khoảng trống không cần thiết trong dãy vị trí. Khi có nhiều dữ liệu tùy chọn, hãy cân nhắc yêu cầu người dùng ghi rõ tên option thay vì cố ánh xạ mọi giá trị theo vị trí.
+Positions should be unique and predictable. Avoid assigning multiple options to the same position or creating unnecessary gaps in the position sequence. When there are many optional inputs, consider requiring users to write explicit option names instead of trying to map every value positionally.
 
-## Kết hợp `position(...)` với `arity(...)`
+## Combining `position(...)` with `arity(...)`
 
-`position(...)` quyết định nơi parser có thể bắt đầu ánh xạ positional token vào option. `arity(min, max)` quyết định số lượng giá trị option có thể nhận. Hai thuộc tính bổ sung cho nhau, đặc biệt khi option nhận một mảng hoặc collection.
+`position(...)` determines where the parser can begin mapping positional tokens to an option. `arity(min, max)` determines how many values an option can accept. The two attributes complement each other, especially when an option accepts an array or collection.
 
-Ví dụ, command nhận từ một đến hai tên người dùng:
+For example, a command accepting one or two user names:
 
 ```java
 CommandRegistration.builder()
@@ -186,18 +186,18 @@ CommandRegistration.builder()
             .required()
             .arity(1, 2)
             .position(0)
-            .description("Một hoặc hai tên")
+            .description("One or two names")
             .and()
         .withTarget()
             .function(context -> {
                 String[] names = context.getOptionValue("names");
-                return "Xin chào " + String.join(" và ", names);
+                return "Hello " + String.join(" and ", names);
             })
             .and()
         .build();
 ```
 
-Các cách gọi:
+Example invocations:
 
 ```text
 greet Linh
@@ -206,13 +206,13 @@ greet --names Linh
 greet --names Linh An
 ```
 
-Với `position(0)`, các token vị trí bắt đầu được ánh xạ vào option `names`. Với `arity(1, 2)`, option nhận tối thiểu một và tối đa hai giá trị. Nếu dùng `String[].class`, target nhận một mảng; nếu dùng kiểu đơn như `String.class`, command chỉ nhận một giá trị cho option đó.
+With `position(0)`, positional tokens begin mapping into the `names` option. With `arity(1, 2)`, the option accepts a minimum of one and a maximum of two values. Using `String[].class`, the target receives an array; using a single type like `String.class`, the command accepts only one value for that option.
 
-Tài liệu Spring Shell 3.4.1 cũng minh họa `arity(0, 2)` kết hợp `position(0)`: một hoặc hai positional token đầu được gom vào mảng. Khi số token vượt quá arity tối đa, phần vượt quá không được đưa vào giá trị option đó. Vì hành vi của các token còn lại có thể ảnh hưởng tới việc parse command, hãy kiểm thử rõ trường hợp thừa đối số thay vì dựa vào giả định.
+The Spring Shell 3.4.1 documentation also illustrates `arity(0, 2)` combined with `position(0)`: the first one or two positional tokens are collected into the array. When the token count exceeds the maximum arity, the excess tokens are not placed into that option's value. Because how remaining tokens are handled can affect command parsing, test excess-argument cases explicitly instead of relying on assumptions.
 
-### Khi nào nên dùng arity cố định?
+### When to Use Fixed Arity?
 
-Nếu command có nhiều option positional, arity cố định giúp parser biết mỗi option tiêu thụ bao nhiêu token trước khi chuyển sang vị trí kế tiếp. Ví dụ, lệnh cần hai tọa độ có thể dùng một option kiểu mảng với `arity(2, 2)`.
+If a command has multiple positional options, fixed arity tells the parser how many tokens each option consumes before moving to the next position. For example, a command needing two coordinates can use an array option with `arity(2, 2)`.
 
 ```java
 .withOption()
@@ -224,83 +224,83 @@ Nếu command có nhiều option positional, arity cố định giúp parser bi�
     .and()
 ```
 
-Khi đó, option `coordinates` được thiết kế để nhận đúng hai giá trị vị trí. Nếu một command có nhiều option cùng nhận số lượng không giới hạn, parser khó xác định ranh giới giữa chúng. Hãy chuyển các phần sau sang option có tên hoặc giới hạn arity rõ ràng.
+In this case, the `coordinates` option is designed to take exactly two positional values. If a command has multiple options all accepting an unlimited number of values, the parser has difficulty determining boundaries between them. Move subsequent ones to named options or limit arity explicitly.
 
-## Kết hợp positional argument với option có tên
+## Combining Positional Arguments with Named Options
 
-Không phải mọi đầu vào đều nên là positional. Một command thường có một vài giá trị chính dễ dự đoán và nhiều tùy chọn bổ sung. Có thể đặt vị trí cho các giá trị chính, đồng thời khai báo option bổ sung chỉ dùng theo tên.
+Not every input should be positional. A command typically has a few primary, predictable values and several additional options. You can assign positions to the primary values while declaring additional options as named-only.
 
-Ví dụ về ý tưởng giao diện:
+Example interface idea:
 
 ```text
 file copy report.csv backup/report.csv --overwrite true
 ```
 
-Trong đó:
+Where:
 
-- `report.csv` là positional argument cho option `source`.
-- `backup/report.csv` là positional argument cho option `destination`.
-- `--overwrite true` là option có tên, không cần vị trí.
+- `report.csv` is the positional argument for the `source` option.
+- `backup/report.csv` is the positional argument for the `destination` option.
+- `--overwrite true` is a named option, requiring no position.
 
-Với những lệnh kết hợp nhiều cách truyền dữ liệu, cần thử cả cách gọi vị trí lẫn cách gọi tường minh để chắc chắn parser không gán nhầm token. Khi cú pháp trở nên khó đọc, hãy yêu cầu người dùng dùng `--source` và `--destination` để tránh sự mơ hồ.
+For commands combining both input styles, test both positional and explicit named invocations to be sure the parser does not misassign tokens. When syntax becomes hard to read, require users to pass `--source` and `--destination` to avoid ambiguity.
 
-## Khi nào không nên dùng positional mapping?
+## When Should You Avoid Positional Mapping?
 
-Positional mapping tiện cho command ngắn, có thứ tự đầu vào tự nhiên và ít giá trị. Tuy nhiên, nó có thể gây nhầm lẫn khi command có nhiều tham số hoặc có các option nhận nhiều giá trị.
+Positional mapping is convenient for short commands with a natural input order and few values. However, it can cause confusion when a command has many parameters or options that accept multiple values.
 
-| Tình huống | Khuyến nghị |
+| Situation | Recommendation |
 | --- | --- |
-| Command chỉ cần một mã định danh | Có thể dùng `position(0)` để cú pháp gọn |
-| Command cần nguồn và đích theo thứ tự quen thuộc | Dùng `position(0)` và `position(1)` |
-| Command có nhiều option tùy chọn | Dùng tên option để người dùng không phải nhớ thứ tự |
-| Nhiều option cùng nhận mảng hoặc số lượng biến đổi | Khai báo arity rõ hoặc chuyển một số option sang dạng có tên |
-| Command được gọi chủ yếu từ script dài | Ưu tiên option có tên để câu lệnh tự mô tả |
-| Giá trị dễ bị nhầm với token khác | Dùng option có tên để parser không phải suy luận |
+| Command needs only one identifier | Can use `position(0)` for concise syntax |
+| Command needs source and destination in a familiar order | Use `position(0)` and `position(1)` |
+| Command has many optional options | Use option names so users don't have to memorize order |
+| Multiple options take arrays or variable counts | Declare explicit arity or convert some options to named form |
+| Command is mainly invoked from long scripts | Prefer named options so commands are self-documenting |
+| Value can easily be confused with other tokens | Use named options so the parser doesn't have to guess |
 
-Tài liệu Spring Shell cảnh báo rằng positional parameters có thể nhanh chóng trở nên khó hiểu vì người dùng và parser phải xác định token trần đang được ánh xạ vào option nào. Hãy giữ positional mapping ở mức tối thiểu và dùng tên option cho dữ liệu ít hiển nhiên.
+Spring Shell documentation warns that positional parameters can quickly become confusing because both users and the parser must determine which option a bare token maps to. Keep positional mapping to a minimum and use option names for less obvious data.
 
-## Kiểm thử positional mapping
+## Testing Positional Mapping
 
-Một command có thể hoạt động với option có tên nhưng thất bại khi truyền positional, hoặc ngược lại. Vì vậy, cần kiểm thử hai cách gọi như hai hợp đồng đầu vào của cùng command.
+A command may work with named options yet fail when passed positionally, or vice versa. Therefore, test both invocation forms as two input contracts of the same command.
 
-| Trường hợp | Ví dụ | Điều cần xác minh |
+| Case | Example | What to verify |
 | --- | --- | --- |
-| Positional đơn | `greet Linh` | Token đầu được gán vào option có `position(0)` |
-| Positional nhiều vị trí | `file copy a.txt backup/` | Token 0 và 1 được gán đúng option |
-| Option có tên | `file copy --source a.txt --destination backup/` | Tên option ánh xạ đúng giá trị |
-| Thiếu positional bắt buộc | `greet` | Parser báo thiếu option bắt buộc |
-| Sai kiểu dữ liệu | Option số nhận `abc` | Lỗi chuyển đổi được báo trước khi target chạy |
-| Arity tối thiểu | Mảng cần ít nhất một phần tử nhưng không có | Parser báo thiếu giá trị |
-| Arity tối đa | Truyền nhiều token hơn giới hạn | Kiểm tra chính xác cách parser xử lý token dư |
-| Positional và named option | `file copy a.txt backup/ --overwrite true` | Hai đường dẫn và option bổ sung được gán đúng |
+| Single positional | `greet Linh` | First token is assigned to the option with `position(0)` |
+| Multiple positional | `file copy a.txt backup/` | Tokens 0 and 1 are assigned to the right options |
+| Named option | `file copy --source a.txt --destination backup/` | Option names map to the right values |
+| Missing required positional | `greet` | Parser reports missing required option |
+| Wrong data type | Numeric option receives `abc` | Conversion error is reported before target runs |
+| Minimum arity | Array needs at least one element but none given | Parser reports missing value |
+| Maximum arity | Passing more tokens than the limit | Verify exactly how parser handles excess tokens |
+| Positional and named option | `file copy a.txt backup/ --overwrite true` | Both paths and the additional option are bound correctly |
 
-Trong unit test, có thể kiểm tra logic của target bằng `CommandContext` hoặc gọi service với dữ liệu đã chuẩn hóa. Trong kiểm thử tích hợp, khởi tạo command catalog và thực thi cú pháp thật để xác nhận parser đã ánh xạ positional token đúng như cấu hình.
+In unit tests, you can test target logic with `CommandContext` or invoke the service with normalized data. In integration tests, initialize the command catalog and execute real syntax to confirm the parser maps positional tokens as configured.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ rằng option `required()` tự nhận token trần | Parser vẫn báo thiếu option | Thêm `.position(...)` nếu muốn nhận positional argument |
-| Nhầm `position` với thứ tự khai báo option | Token được ánh xạ sai | Đặt vị trí theo thứ tự đầu vào người dùng sẽ nhập |
-| Không đặt `type(...)` rõ ràng | Giá trị có thể không được chuyển đổi theo mong đợi | Khai báo kiểu Java phù hợp |
-| Dùng mảng nhưng không giới hạn arity | Một option có thể tiêu thụ nhiều token hơn dự kiến | Đặt `arity(min, max)` |
-| Nhiều option positional có arity không giới hạn | Parser khó xác định ranh giới dữ liệu | Giới hạn arity hoặc dùng option có tên |
-| Gán nhiều option vào cùng vị trí | Token trần trở nên mơ hồ | Dùng vị trí duy nhất, tuần tự |
-| Chỉ kiểm thử cách gọi có tên | Không phát hiện lỗi ánh xạ positional | Kiểm thử cả cú pháp vị trí và cú pháp có tên |
+| Assuming a `required()` option accepts bare tokens automatically | Parser still reports missing option | Add `.position(...)` if you want to accept positional arguments |
+| Confusing `position` with option declaration order | Tokens are mapped wrongly | Set positions according to the input order users will type |
+| Omitting explicit `type(...)` | Values may not convert as expected | Declare the appropriate Java type |
+| Using an array without limiting arity | One option may consume more tokens than intended | Set `arity(min, max)` |
+| Multiple positional options with unbounded arity | Parser struggles to determine data boundaries | Limit arity or use named options |
+| Assigning multiple options to the same position | Bare tokens become ambiguous | Use unique, sequential positions |
+| Testing only named invocations | Positional mapping bugs go undetected | Test both positional syntax and named syntax |
 
-## Quy trình khai báo option có vị trí
+## Workflow for Declaring Positional Options
 
-1. Xác định những giá trị nào thật sự phù hợp để nhập theo vị trí.
-2. Tạo một `OptionSpec` cho mỗi giá trị và đặt tên option có ý nghĩa.
-3. Khai báo kiểu dữ liệu, tính bắt buộc và mô tả cho từng option.
-4. Dùng `position(0)`, `position(1)` theo thứ tự positional token cần nhận.
-5. Dùng `arity(...)` khi một option nhận mảng hoặc nhiều giá trị.
-6. Trong target, đọc giá trị qua `CommandContext.getOptionValue("...")`.
-7. Kiểm thử cách gọi vị trí, cách gọi theo tên, thiếu giá trị, sai kiểu và token thừa.
+1. Identify which values are truly suitable for positional input.
+2. Create an `OptionSpec` for each value and give it a meaningful option name.
+3. Declare the data type, requirement, and description for each option.
+4. Use `position(0)`, `position(1)` following the order of positional tokens to accept.
+5. Use `arity(...)` when an option accepts an array or multiple values.
+6. In the target, read values via `CommandContext.getOptionValue("...")`.
+7. Test positional invocation, named invocation, missing values, wrong types, and extra tokens.
 
-Trong Spring Shell 3.x, positional argument không phải một loại tham số tách rời khỏi option trong mô hình `CommandRegistration`. Ta định nghĩa option trước, rồi dùng `position(...)` để cho parser biết token không có tên có thể được gán vào option nào. Cách làm này giữ được một hợp đồng dữ liệu thống nhất trong target, đồng thời cho phép CLI cung cấp cú pháp ngắn gọn khi thứ tự đầu vào đủ rõ ràng.
+In Spring Shell 3.x, positional arguments are not a parameter kind separate from options in the `CommandRegistration` model. You define options first, then use `position(...)` to tell the parser which option an unnamed token can be assigned to. This approach maintains a unified data contract in the target while allowing the CLI to offer concise syntax when the input order is clear enough.
 
-## Tài liệu tham khảo
+## References
 
 - [Positional – Spring Shell 3.4.1](https://docs.spring.io/spring-shell/reference/options/positional.html)
 - [Programmatic Option Registration – Spring Shell 3.4.1](https://docs.spring.io/spring-shell/reference/options/basics/programmatic.html)

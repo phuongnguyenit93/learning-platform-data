@@ -1,28 +1,28 @@
-# Địa chỉ đích cho toàn hệ thống, một dịch vụ hoặc một instance
+# Targeting System-Wide, Single-Service, or Single-Instance Destinations
 
-Spring Cloud Bus phân phối sự kiện qua message broker để nhiều ứng dụng Spring Cloud có thể nhận cùng một thông báo, chẳng hạn yêu cầu refresh cấu hình. Khi phát sự kiện, người vận hành có thể chọn phạm vi nhận: toàn bộ hệ thống, tất cả instance của một dịch vụ hoặc một instance cụ thể.
+Spring Cloud Bus distributes events via a message broker so multiple Spring Cloud applications can receive the same notification, such as a configuration refresh request. When publishing an event, an operator can select the target scope: the entire system, all instances of one service, or a specific instance.
 
-Phạm vi này được xác định bằng **destination pattern** so khớp với ID của ứng dụng trên Bus. Pattern giúp giới hạn tác động của một sự kiện, nhưng chỉ hoạt động chính xác khi mỗi instance có ID rõ ràng và duy nhất. Cần phân biệt destination pattern này với tên exchange hoặc topic mà broker dùng để vận chuyển sự kiện: hai giá trị phục vụ hai mục đích khác nhau.
+This scope is specified using a **destination pattern** matched against each application's Bus ID. Patterns limit the blast radius of an event, though they only work accurately when every instance has a clear, unique ID. Distinguish this destination pattern from the exchange or topic name the broker uses to transport events: the two values serve different purposes.
 
-Bài học này giải thích cách Spring Cloud Bus định danh instance, cách chọn đích broadcast, service-level và instance-level, cách gửi refresh hoặc thay đổi Environment tới phạm vi mong muốn, cũng như cách bảo vệ endpoint và xác minh sự kiện đã được xử lý.
+This lesson explains how Spring Cloud Bus identifies instances, how to select broadcast, service-level, and instance-level targets, how to send refresh or Environment changes to the intended scope, and how to secure endpoints and verify events were processed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đích logic của sự kiện Bus với exchange/topic vật lý trên broker.
-- Giải thích vai trò của <code>spring.cloud.bus.id</code> và tính duy nhất của instance ID.
-- Gửi sự kiện tới toàn hệ thống, mọi instance của một dịch vụ hoặc một instance cụ thể.
-- Dùng destination pattern theo quy tắc PathMatcher.
-- Chọn phạm vi phù hợp cho <code>busrefresh</code> và <code>busenv</code>.
-- Kiểm tra broker, endpoint, ID và trạng thái xử lý khi sự kiện không tới đúng đích.
-- Giới hạn quyền phát sự kiện để tránh refresh ngoài phạm vi cần thiết.
+- Distinguish a Bus event's logical destination from the physical exchange/topic on the broker.
+- Explain the role of <code>spring.cloud.bus.id</code> and instance ID uniqueness.
+- Send events to the entire system, all instances of a service, or a single specific instance.
+- Use destination patterns following `PathMatcher` rules.
+- Choose the appropriate scope for <code>busrefresh</code> and <code>busenv</code>.
+- Inspect the broker, endpoint, IDs, and processing state when events fail to reach the intended target.
+- Restrict event-publishing permissions to avoid unintended refreshes outside the required scope.
 
-## 1. Destination trong Spring Cloud Bus có nghĩa gì?
+## 1. What Does Destination Mean in Spring Cloud Bus?
 
-Một hệ thống có thể gồm nhiều ứng dụng và nhiều replica:
+A system may consist of many applications and replicas:
 
 ~~~mermaid
 flowchart TD
-    O["Operator / automation"] -->|"POST busrefresh + destination"| A["Một Bus instance"]
+    O["Operator / automation"] -->|"POST busrefresh + destination"| A["One Bus instance"]
     A --> B["Message broker"]
     B --> C["orders-service instance 1"]
     B --> D["orders-service instance 2"]
@@ -34,23 +34,23 @@ flowchart TD
     F --> J["Match destination?"]
 ~~~
 
-Một Bus event có thể mang thông tin nguồn phát và destination pattern. Các ứng dụng tham gia cùng Bus nhận sự kiện từ broker; mỗi instance so khớp destination với ID của chính nó để quyết định có thực hiện hành động hay không.
+A Bus event can carry origin metadata and a destination pattern. Applications participating in the same Bus receive the event from the broker; each instance matches the destination against its own ID to decide whether to take action.
 
-Destination pattern trả lời câu hỏi: **instance nào được yêu cầu xử lý sự kiện?**
+The destination pattern answers the question: **which instances are requested to process the event?**
 
-Nó không phải địa chỉ HTTP của instance, IP, hostname hay tên queue riêng cho từng ứng dụng. Người vận hành không cần gọi trực tiếp từng replica. Họ gửi một sự kiện lên Bus và để cơ chế định tuyến logic chọn các instance phù hợp.
+It is not an instance's HTTP address, IP, hostname, or a per-application queue name. Operators do not need to call each replica directly. They emit one event onto the Bus and let the logical routing mechanism select matching instances.
 
-Ví dụ:
+Examples:
 
-- <code>**</code>: tất cả instance tham gia Bus.
-- <code>orders-service:**</code>: tất cả instance có Bus ID nằm trong nhóm <code>orders-service</code>.
-- <code>orders-service:8082:pod-7</code>: một instance có Bus ID chính xác như chuỗi này.
+- <code>**</code>: all instances participating in the Bus.
+- <code>orders-service:**</code>: all instances whose Bus ID belongs to the <code>orders-service</code> group.
+- <code>orders-service:8082:pod-7</code>: a single instance with this exact Bus ID.
 
-Các chuỗi ví dụ phụ thuộc quy ước ID của hệ thống. Nếu Bus ID thực tế không có tiền tố <code>orders-service</code>, pattern <code>orders-service:**</code> sẽ không khớp.
+Example strings depend on your system's ID convention. If the actual Bus ID does not have the prefix <code>orders-service</code>, the pattern <code>orders-service:**</code> will not match.
 
-## 2. Bus ID xác định từng instance
+## 2. Bus ID Identifies Each Instance
 
-Mỗi ứng dụng tham gia Bus có một ID để phân biệt nó với các instance khác. Thuộc tính cấu hình quan trọng là:
+Each application joining the Bus has an ID distinguishing it from other instances. The key configuration property is:
 
 ~~~yaml
 spring:
@@ -59,9 +59,9 @@ spring:
       id: orders-service:8082:pod-7
 ~~~
 
-Trong ví dụ, <code>orders-service:8082:pod-7</code> là ID minh họa của một instance. Một cách tổ chức thường dùng là ghép tên ứng dụng với port và một định danh instance do nền tảng cấp.
+In this example, <code>orders-service:8082:pod-7</code> illustrates one instance's ID. A common convention combines the application name with the port and a platform-supplied instance identifier.
 
-Có thể cấu hình động:
+It can be configured dynamically:
 
 ~~~yaml
 spring:
@@ -72,40 +72,40 @@ spring:
       id: "${spring.application.name}:${server.port}:${INSTANCE_ID}"
 ~~~
 
-<code>INSTANCE_ID</code> nên được nền tảng triển khai cấp riêng cho từng replica, ví dụ pod name, container ID rút gọn hoặc instance index ổn định trong vòng đời process. Nếu các replica dùng chung một ID, destination cụ thể có thể khớp nhiều instance hoặc sự kiện bị xử lý không rõ ràng.
+<code>INSTANCE_ID</code> should be supplied individually per replica by the deployment platform, such as pod name, shortened container ID, or an instance index stable for the process lifecycle. If replicas share one ID, a specific destination may match multiple instances or events may be handled ambiguously.
 
-### Đừng mặc định ID chỉ có application name
+### Do Not Assume the ID Is Only the Application Name
 
-Nếu mọi replica đều có ID là <code>orders-service</code>, Bus không thể phân biệt một instance với instance khác. Khi cần target một replica, ID phải mang thành phần phân biệt instance.
+If every replica has ID <code>orders-service</code>, the Bus cannot tell one instance apart from another. Whenever you need to target a single replica, the ID must include a segment that differentiates instances.
 
-Một số phiên bản hoặc môi trường có thể tự tạo Bus ID từ tên ứng dụng, port, index hoặc giá trị ngẫu nhiên. Cấu trúc mặc định có thể khác nhau theo phiên bản và môi trường triển khai. Khi vận hành, hãy kiểm tra ID thực tế của từng instance; nếu cần một quy ước ổn định, cấu hình <code>spring.cloud.bus.id</code> tường minh.
+Some versions or environments generate the Bus ID automatically from application name, port, index, or a random value. The default structure may vary across versions and deployment environments. In operations, verify the actual ID of each instance; if you need a stable convention, configure <code>spring.cloud.bus.id</code> explicitly.
 
-### Quy tắc cho ID
+### Rules for IDs
 
-- Duy nhất giữa các instance đang tham gia cùng Bus.
-- Ổn định đủ lâu để người vận hành có thể xác định đích.
-- Có tiền tố tên dịch vụ thống nhất nếu muốn dùng pattern theo service.
-- Có thành phần phân biệt replica khi cần target một instance.
-- Không chứa thông tin bí mật hoặc dữ liệu cá nhân.
-- Không thay đổi tùy tiện giữa các lần restart nếu automation dựa vào ID.
+- Unique across instances participating in the same Bus.
+- Stable long enough for operators to target reliably.
+- Has a consistent service-name prefix if you want to use service-wide patterns.
+- Has a replica-differentiating segment when single-instance targeting is needed.
+- Contains no secrets or personal data.
+- Does not change arbitrarily across restarts if automation relies on the ID.
 
-## 3. Broadcast tới toàn bộ hệ thống
+## 3. Broadcasting to the Entire System
 
-Khi muốn mọi instance tham gia Bus xử lý sự kiện, có thể gửi broadcast không chỉ rõ destination:
+When you want all instances participating in the Bus to process an event, you can send a broadcast without specifying a destination:
 
 ~~~http
 POST /actuator/busrefresh
 ~~~
 
-Hoặc dùng destination pattern tổng quát khi endpoint hỗ trợ path destination:
+Or use a catch-all destination pattern when the endpoint supports path destinations:
 
 ~~~http
 POST /actuator/busrefresh/**
 ~~~
 
-<code>**</code> là pattern rộng, thường khớp mọi Bus ID. Đây là phạm vi có tác động lớn nhất. Với thay đổi cấu hình chung, broadcast có thể phù hợp, nhưng cần xác thực candidate trước và theo dõi kết quả trên toàn bộ instance.
+<code>**</code> is a broad pattern that typically matches every Bus ID. This scope has the widest impact. For shared configuration changes, broadcasting can be appropriate, provided candidates are validated first and results are monitored across all instances.
 
-Ví dụ lệnh gọi minh họa:
+Illustrative invocation command:
 
 ~~~bash
 curl -X POST \
@@ -113,15 +113,15 @@ curl -X POST \
   https://config-admin.internal/actuator/busrefresh
 ~~~
 
-Token trong ví dụ được cấp từ hệ thống xác thực của môi trường triển khai. Không ghi token thật vào script trong repository hoặc lịch sử shell dùng chung.
+The token in the example is issued by the deployment environment's authentication system. Never write real tokens into scripts in a repository or shared shell history.
 
-Broadcast không có nghĩa mọi instance sẽ đổi cấu hình cùng một thời điểm. Sự kiện được vận chuyển bất đồng bộ qua broker; mỗi instance xử lý theo thời điểm nhận được và theo trạng thái riêng.
+Broadcasting does not mean all instances change configuration at the exact same instant. The event is transported asynchronously via the broker; each instance processes it when received and according to its own state.
 
-## 4. Gửi sự kiện tới mọi instance của một dịch vụ
+## 4. Sending Events to All Instances of One Service
 
-Khi thay đổi chỉ áp dụng cho một ứng dụng, hãy dùng pattern giới hạn theo tiền tố Bus ID của dịch vụ.
+When a change applies only to one application, use a pattern scoped to that service's Bus ID prefix.
 
-Ví dụ các instance có ID:
+Suppose instances have IDs:
 
 ~~~text
 orders-service:8081:pod-a
@@ -131,15 +131,15 @@ inventory-service:8081:pod-d
 billing-service:8081:pod-e
 ~~~
 
-Để refresh mọi instance của <code>orders-service</code>, gửi:
+To refresh every instance of <code>orders-service</code>, send:
 
 ~~~http
 POST /actuator/busrefresh/orders-service:**
 ~~~
 
-Pattern <code>orders-service:**</code> khớp các ID bắt đầu bằng <code>orders-service:</code> và có phần tiếp theo bất kỳ. Các instance <code>inventory-service</code> và <code>billing-service</code> không thuộc phạm vi này.
+The pattern <code>orders-service:**</code> matches IDs starting with <code>orders-service:</code> followed by any remainder. Instances of <code>inventory-service</code> and <code>billing-service</code> fall outside this scope.
 
-Nếu ID được tổ chức theo môi trường, chẳng hạn:
+If IDs are organized by environment, such as:
 
 ~~~text
 orders-service:prod:pod-a
@@ -147,75 +147,75 @@ orders-service:prod:pod-b
 orders-service:staging:pod-c
 ~~~
 
-có thể chọn pattern hẹp hơn:
+you can choose a narrower pattern:
 
 ~~~http
 POST /actuator/busrefresh/orders-service:prod:**
 ~~~
 
-Cách này hữu ích khi cùng một Bus có nhiều môi trường hoặc nhóm triển khai. Chỉ dùng pattern khi cấu trúc ID đã được chuẩn hóa và có kiểm thử khớp/không khớp.
+This is helpful when multiple environments or deployment groups share one Bus. Only use patterns once the ID structure is standardized and match/non-match behavior has been tested.
 
-### Service name phải khớp Bus ID
+### Service Name Must Match Bus ID
 
-Destination pattern so khớp với Bus ID, không tự động suy luận từ tên deployment, Kubernetes Service hoặc Eureka service ID. Nếu ID thực tế được đặt là <code>orders:pod-a</code>, pattern <code>orders-service:**</code> sẽ không khớp.
+Destination patterns match against the Bus ID, not automatically inferred from deployment names, Kubernetes Services, or Eureka service IDs. If the actual ID is set to <code>orders:pod-a</code>, the pattern <code>orders-service:**</code> will not match.
 
-Khi thiết kế, hãy chọn một quy ước duy nhất, ví dụ:
+During design, pick a single convention, for example:
 
 ~~~text
 <application-name>:<environment>:<instance-id>
 ~~~
 
-Sau đó cấu hình tất cả replica theo cùng quy ước. Pattern theo dịch vụ và môi trường sẽ dễ đọc, dễ audit hơn.
+Then configure all replicas with the same convention. Patterns organized by service and environment are easier to read and audit.
 
-## 5. Gửi sự kiện tới một instance cụ thể
+## 5. Sending Events to a Specific Instance
 
-Khi cần canary hoặc xử lý một replica lỗi, dùng pattern khớp đúng Bus ID của instance đó.
+When running a canary or handling a faulty replica, use a pattern matching that exact instance's Bus ID.
 
-Với danh sách ID ở trên, có thể gửi:
+Given the ID list above, you can send:
 
 ~~~http
 POST /actuator/busrefresh/orders-service:8082:pod-b
 ~~~
 
-Đây là đích chính xác nếu instance đang có ID <code>orders-service:8082:pod-b</code>. Nếu ID được sinh tự động, hãy lấy giá trị đang hoạt động từ log hoặc thông tin chẩn đoán an toàn thay vì tự đoán từ port.
+This is an exact target if the instance currently has ID <code>orders-service:8082:pod-b</code>. If IDs are auto-generated, read the active value from logs or safe diagnostic information instead of guessing from ports.
 
-Một số lưu ý:
+Important considerations:
 
-- Đảm bảo ID là duy nhất trong Bus.
-- Xác nhận instance vẫn đang chạy và đã kết nối broker.
-- Kiểm tra destination có khớp đúng một ID.
-- Theo dõi log và metric của chính instance đó sau khi gửi.
-- Nếu instance đã thay thế hoặc restart và ID thay đổi, cập nhật đích trước khi gửi lại.
+- Ensure the ID is unique on the Bus.
+- Confirm the instance is still running and connected to the broker.
+- Verify the destination matches exactly one ID.
+- Watch logs and metrics for that specific instance after sending.
+- If the instance was replaced or restarted and its ID changed, update the target before resending.
 
-Target một instance phù hợp để kiểm tra cấu hình mới trên canary. Sau khi instance đó vượt qua kiểm tra, có thể mở rộng tới nhóm dịch vụ hoặc toàn hệ thống.
+Targeting one instance is well suited to testing new configuration on a canary. Once that instance passes checks, you can expand to the service group or the whole system.
 
-## 6. PathMatcher và cách đọc destination pattern
+## 6. PathMatcher and How to Read Destination Patterns
 
-Spring Cloud Bus dùng cơ chế so khớp pattern cho destination. Các ví dụ thông dụng sử dụng kiểu wildcard theo phong cách Ant:
+Spring Cloud Bus uses pattern matching for destinations. Common examples follow Ant-style wildcards:
 
-| Pattern | Ý nghĩa dự kiến |
+| Pattern | Intended Meaning |
 |---|---|
-| <code>**</code> | Mọi Bus ID |
-| <code>orders-service:**</code> | Mọi instance thuộc tiền tố <code>orders-service</code> |
-| <code>orders-service:prod:**</code> | Mọi instance của orders trong môi trường prod nếu ID theo quy ước này |
-| <code>orders-service:8082:pod-b</code> | ID chính xác của một instance |
+| <code>**</code> | Any Bus ID |
+| <code>orders-service:**</code> | Every instance under prefix <code>orders-service</code> |
+| <code>orders-service:prod:**</code> | Every orders instance in prod if IDs follow this convention |
+| <code>orders-service:8082:pod-b</code> | Exact ID of a single instance |
 
-Trong pattern, <code>*</code> thường khớp một phần trong một đoạn, còn <code>**</code> có thể khớp phần còn lại qua nhiều đoạn. Vì Bus ID thường là chuỗi có dấu phân cách như <code>:</code>, cần kiểm thử pattern với đúng <code>PathMatcher</code> và cấu trúc ID của phiên bản đang chạy.
+In a pattern, <code>*</code> typically matches within a single segment, whereas <code>**</code> can match the remainder across multiple segments. Because Bus IDs are typically delimited strings like <code>:</code>, test patterns against the exact `PathMatcher` and ID structure of the running version.
 
-Đừng coi ví dụ pattern là biểu thức regex. Không dùng các ký hiệu regex như <code>.*</code> trừ khi cơ chế matcher của ứng dụng được cấu hình rõ để hỗ trợ chúng.
+Do not treat example patterns as regular expressions. Do not use regex syntax like <code>.*</code> unless your application's matcher mechanism is explicitly configured to support it.
 
-Một test định tuyến nên kiểm tra cả hai trường hợp:
+A routing test should verify both cases:
 
-- **Positive match:** ID mong muốn được chọn.
-- **Negative match:** ID ngoài phạm vi không xử lý event.
+- **Positive match:** intended IDs are selected.
+- **Negative match:** out-of-scope IDs do not process the event.
 
-Điều này đặc biệt quan trọng với pattern rộng như <code>orders-service:**</code> hoặc <code>**</code>.
+This is especially important with broad patterns like <code>orders-service:**</code> or <code>**</code>.
 
-## 7. Destination pattern khác tên exchange/topic của broker
+## 7. Destination Patterns Differ from Broker Exchange/Topic Names
 
-Spring Cloud Bus cần message broker để truyền sự kiện. Tùy dependency, broker có thể là RabbitMQ hoặc Kafka.
+Spring Cloud Bus requires a message broker to transmit events. Depending on dependencies, the broker may be RabbitMQ or Kafka.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -224,72 +224,72 @@ spring:
       destination: springCloudBus
 ~~~
 
-<code>spring.cloud.bus.destination</code> chỉ định tên destination vật lý mà Bus sử dụng trên broker theo binder và phiên bản tương ứng, ví dụ exchange hoặc topic. Nó không phải pattern chọn ứng dụng nhận sự kiện.
+<code>spring.cloud.bus.destination</code> specifies the physical destination name that the Bus uses on the broker for the given binder and version—for example, an exchange or topic. It is not the pattern selecting which applications process an event.
 
-Hai lớp cần phân biệt:
+Two layers must be kept distinct:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 |---|---|---|
-| Broker destination | <code>springCloudBus</code> | Nơi message được publish/consume trên broker |
-| Bus ID | <code>orders-service:8082:pod-b</code> | Danh tính một instance |
-| Event destination pattern | <code>orders-service:**</code> | Chọn instance nào xử lý event |
+| Broker destination | <code>springCloudBus</code> | Where messages are published/consumed on the broker |
+| Bus ID | <code>orders-service:8082:pod-b</code> | Identity of one instance |
+| Event destination pattern | <code>orders-service:**</code> | Selects which instances process the event |
 
-Nếu đổi tên broker destination, tất cả ứng dụng tham gia cùng Bus phải được cấu hình tương thích để cùng giao tiếp trên đúng broker destination. Nếu một nhóm client nghe topic khác, chúng sẽ không nhận được sự kiện dù destination pattern đúng.
+If you rename the broker destination, all applications joining the same Bus must be configured compatibly so they communicate over the right broker destination. If a group of clients listens to a different topic, they will not receive events even when the destination pattern is right.
 
-Ngược lại, nếu broker destination giống nhau nhưng pattern không khớp Bus ID, message có thể tới ứng dụng nhưng ứng dụng không thực hiện hành động.
+Conversely, if the broker destination matches but the pattern does not match the Bus ID, the message may arrive at the application yet the application takes no action.
 
-### Ví dụ với RabbitMQ và Kafka
+### Examples with RabbitMQ and Kafka
 
-Với RabbitMQ, Bus thường dùng exchange để fan-out hoặc định tuyến thông điệp theo cấu hình binder. Với Kafka, Bus thường dùng topic mà các instance subscribe. Tên vật lý, kiểu exchange, consumer group và cấu hình binder phụ thuộc starter và phiên bản.
+With RabbitMQ, the Bus typically uses an exchange to fan out or route messages according to binder configuration. With Kafka, the Bus typically uses a topic that instances subscribe to. Physical names, exchange types, consumer groups, and binder settings depend on the starter and version.
 
-Không tự tạo một queue riêng theo từng Bus ID chỉ vì muốn gửi tới một instance. Việc chọn instance được thực hiện bằng event destination matching của Bus; topology broker vẫn cần theo mô hình mà binder của Spring Cloud Bus yêu cầu.
+Do not manually create a separate queue per Bus ID just to target a single instance. Instance selection is performed by Bus event destination matching; broker topology must still follow the model expected by the Spring Cloud Bus binder.
 
-## 8. Dùng destination cho busrefresh và busenv
+## 8. Using Destinations with busrefresh and busenv
 
-Spring Cloud Bus có thể phát nhiều loại remote event. Hai endpoint thường gặp là:
+Spring Cloud Bus can publish several types of remote events. Two common endpoints are:
 
-- <code>POST /actuator/busrefresh</code>: yêu cầu client refresh cấu hình.
-- <code>POST /actuator/busenv</code>: phát thay đổi Environment, chẳng hạn cập nhật một thuộc tính cho các instance được chọn.
+- <code>POST /actuator/busrefresh</code>: instructs clients to refresh configuration.
+- <code>POST /actuator/busenv</code>: broadcasts an `Environment` change, such as updating a property on selected instances.
 
-Có thể kết hợp destination với từng endpoint nếu phiên bản đang dùng cung cấp mapping path tương ứng:
+You can combine a destination with each endpoint if your version provides the corresponding path mapping:
 
 ~~~http
 POST /actuator/busrefresh/orders-service:**
 POST /actuator/busenv/orders-service:prod:**
 ~~~
 
-<code>busrefresh</code> thường khiến client lấy lại cấu hình từ Config Server và làm mới các thành phần hỗ trợ refresh. <code>busenv</code> gửi một thay đổi Environment qua Bus; nó không thay thế quy trình quản trị cấu hình trong Git và cần được dùng thận trọng vì có thể tạo trạng thái khác với nguồn cấu hình chuẩn.
+<code>busrefresh</code> normally causes clients to re-fetch configuration from Config Server and refresh supported components. <code>busenv</code> sends an `Environment` change over the Bus; it does not replace configuration governance in Git and should be used cautiously because it can create state diverging from the canonical configuration source.
 
-Với <code>busenv</code>, cần xác định chính xác key, value, phạm vi và thời gian tồn tại theo phiên bản. Không dùng endpoint này để truyền secret hoặc dữ liệu nhạy cảm trong payload.
+With <code>busenv</code>, verify exact key, value, scope, and persistence behavior for your version. Do not use this endpoint to transmit secrets or sensitive data in the payload.
 
-Các endpoint và cách expose có thể thay đổi theo phiên bản Spring Cloud. Kiểm tra endpoint thực tế đã được Actuator đăng ký trước khi đưa vào automation.
+Endpoints and exposure behavior can vary across Spring Cloud versions. Verify the actual registered Actuator endpoints before integrating them into automation.
 
-## 9. Chọn phạm vi theo mục tiêu vận hành
+## 9. Choosing Scope by Operational Goal
 
-Không phải mọi thay đổi đều cần broadcast.
+Not every change needs a broadcast.
 
-| Tình huống | Phạm vi nên cân nhắc | Lý do |
+| Scenario | Scope to Consider | Reason |
 |---|---|---|
-| Thay đổi một tham số chỉ thuộc orders | <code>orders-service:**</code> | Không tác động ứng dụng khác |
-| Kiểm tra candidate trên một replica | ID chính xác của canary | Giới hạn phạm vi thử nghiệm |
-| Thay đổi cấu hình chung mà mọi ứng dụng sử dụng | <code>**</code> sau khi kiểm thử | Cần áp dụng rộng |
-| Một replica bị lệch cấu hình | ID chính xác của replica | Sửa có mục tiêu |
-| Thay đổi chỉ áp dụng orders production | <code>orders-service:prod:**</code> | Không chạm staging |
-| Thay đổi broker hoặc topology Bus | Kế hoạch rollout hạ tầng riêng | Tất cả participant cần tương thích |
+| Changing a parameter belonging only to orders | <code>orders-service:**</code> | Does not affect other applications |
+| Testing a candidate on one replica | Exact ID of the canary | Limits test blast radius |
+| Changing shared configuration used by all apps | <code>**</code> after testing | Needs broad rollout |
+| One replica has drifted configuration | Exact ID of that replica | Targeted remediation |
+| Change applies only to orders production | <code>orders-service:prod:**</code> | Does not touch staging |
+| Changing broker or Bus topology | Separate infrastructure rollout plan | All participants must remain compatible |
 
-Một chiến lược an toàn là mở rộng phạm vi dần:
+A safe strategy is expanding scope gradually:
 
-1. Gửi tới một instance canary.
-2. Xác nhận refresh và luồng nghiệp vụ.
-3. Gửi tới các replica còn lại của dịch vụ.
-4. Theo dõi lỗi và config version.
-5. Chỉ broadcast toàn hệ thống khi thay đổi thực sự áp dụng cho tất cả.
+1. Send to one canary instance.
+2. Verify refresh and business flows.
+3. Send to remaining replicas of the service.
+4. Monitor errors and config versions.
+5. Broadcast system-wide only when the change truly applies to everything.
 
-Nếu thay đổi có rủi ro cao, không dùng broadcast làm bước thử đầu tiên.
+If a change carries high risk, do not use a broadcast as the first step.
 
-## 10. Cấu hình ID và broker trong ứng dụng
+## 10. Configuring IDs and Broker in Applications
 
-Ví dụ cấu hình cho một instance orders:
+Configuration example for an orders instance:
 
 ~~~yaml
 spring:
@@ -306,24 +306,24 @@ spring:
     password: ${BUS_PASSWORD}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- <code>spring.application.name</code> giúp nhận diện dịch vụ.
-- <code>spring.cloud.bus.id</code> định danh instance.
-- <code>spring.cloud.bus.destination</code> chọn destination vật lý trên broker.
-- Các thuộc tính RabbitMQ xác định kết nối tới broker.
+- <code>spring.application.name</code> identifies the service.
+- <code>spring.cloud.bus.id</code> identifies the instance.
+- <code>spring.cloud.bus.destination</code> picks the physical destination on the broker.
+- RabbitMQ properties define the broker connection.
 
-Mỗi replica phải có <code>INSTANCE_ID</code> khác nhau. Nếu chạy nhiều ứng dụng trong nhiều môi trường, nên đưa môi trường vào ID để pattern có thể giới hạn đúng nhóm.
+Each replica must have a different <code>INSTANCE_ID</code>. When running multiple applications across multiple environments, include the environment in the ID so patterns can scope to the intended group.
 
-Với Kafka, cấu hình broker và binder sẽ khác; phần Bus ID và logic destination pattern vẫn là lớp định tuyến logic của Bus.
+With Kafka, broker and binder properties differ; the Bus ID and destination pattern logic remain the Bus's logical routing layer.
 
-Không ghi username/password thật vào file cấu hình được commit. Dùng secret manager, biến môi trường hoặc cơ chế cấp credential của nền tảng. Trong production, kết nối broker nên dùng TLS và ACL giới hạn quyền publish/consume theo nhu cầu.
+Do not write real usernames/passwords into committed configuration files. Use a secret manager, environment variables, or the platform's credential injection mechanism. In production, broker connections should use TLS and ACLs restricting publish/consume permissions as needed.
 
-## 11. Bật và bảo vệ endpoint Bus
+## 11. Enabling and Securing Bus Endpoints
 
-Để gọi endpoint từ HTTP, ứng dụng cần dependency Bus phù hợp, ví dụ starter Bus cho RabbitMQ hoặc Kafka, cùng Actuator.
+To invoke endpoints over HTTP, the application needs the appropriate Bus dependency—such as the RabbitMQ or Kafka Bus starter—along with Actuator.
 
-Ví dụ expose endpoint cần thiết:
+Example exposing required endpoints:
 
 ~~~yaml
 management:
@@ -333,73 +333,73 @@ management:
         include: health,info,busrefresh,busenv
 ~~~
 
-Expose endpoint không đồng nghĩa endpoint đã được bảo vệ. Cần cấu hình Spring Security để chỉ tài khoản hoặc service account vận hành được phép gọi các POST endpoint.
+Exposing endpoints does not mean they are protected. Configure Spring Security so only authorized operator accounts or service accounts can invoke POST endpoints.
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Chỉ mở endpoint Bus trong mạng quản trị hoặc qua gateway nội bộ.
-- Yêu cầu xác thực mạnh và role riêng cho refresh.
-- Phân biệt quyền broadcast toàn hệ thống với quyền target một dịch vụ.
-- Kiểm tra destination pattern theo allowlist nếu có API điều phối bên ngoài.
-- Ghi audit người gọi, thời điểm, endpoint, destination và event ID.
-- Bảo vệ broker bằng TLS, authentication và ACL.
-- Không ghi token, password hoặc payload secret vào log.
+- Expose Bus endpoints only on the administrative network or via an internal gateway.
+- Require strong authentication and a dedicated role for refreshes.
+- Separate system-wide broadcast permissions from single-service targeting permissions.
+- Validate destination patterns against an allowlist if exposed through an external orchestration API.
+- Audit caller, timestamp, endpoint, destination, and event ID.
+- Protect the broker with TLS, authentication, and ACLs.
+- Do not log tokens, passwords, or secret payloads.
 
-Quyền gọi <code>/actuator/busrefresh/**</code> có thể tác động tới nhiều dịch vụ. Hãy giới hạn quyền theo nguyên tắc tối thiểu và yêu cầu phê duyệt cho broadcast có phạm vi lớn.
+Permission to call <code>/actuator/busrefresh/**</code> can impact many services. Restrict privileges according to least privilege and require approval for wide-scope broadcasts.
 
-## 12. Sự kiện bất đồng bộ: gửi thành công chưa phải xử lý thành công
+## 12. Asynchronous Events: Successful Send Does Not Equal Successful Processing
 
-Khi endpoint nhận request, ứng dụng phát một event lên Bus. Broker nhận và phân phối message theo topology đã cấu hình. Các instance nhận message rồi so khớp destination. Vì thế, HTTP response thành công từ endpoint chỉ xác nhận bước phát event được chấp nhận theo cơ chế hiện tại; nó không chứng minh mọi instance mục tiêu đã refresh thành công.
+When the endpoint receives a request, the application publishes an event onto the Bus. The broker receives and distributes the message according to configured topology. Instances receive the message and match the destination. Therefore, a successful HTTP response from the endpoint only confirms the emit step was accepted under the current mechanism; it does not prove all target instances refreshed successfully.
 
-Có thể xảy ra:
+What can happen:
 
-- Instance đang dừng hoặc mất kết nối broker.
-- Broker retry hoặc phân phối lại message.
-- Instance nhận event nhưng refresh Config Server thất bại.
-- Instance refresh thành công nhưng bean hoặc resource tạo lại lỗi ở request tiếp theo.
-- Các replica xử lý event ở những thời điểm khác nhau.
+- An instance is stopped or disconnected from the broker.
+- The broker retries or redelivers a message.
+- An instance receives the event but Config Server refresh fails.
+- An instance refreshes successfully, yet a recreated bean or resource fails on the next request.
+- Replicas process the event at different times.
 
-Do đó, cần theo dõi kết quả ở từng instance:
+Therefore, monitor outcomes per instance:
 
-- Bus ID và application name.
-- Event ID hoặc correlation ID nếu có.
+- Bus ID and application name.
+- Event ID or correlation ID if present.
 - Destination pattern.
-- Config label/commit được nạp.
-- Thời điểm nhận event và kết quả refresh.
-- Lỗi trong quá trình bind hoặc khởi tạo bean.
-- Readiness và metric nghiệp vụ sau refresh.
+- Loaded config label/commit.
+- Event receipt timestamp and refresh outcome.
+- Errors during property binding or bean instantiation.
+- Readiness and business metrics after refresh.
 
-Nếu cần xác nhận đầy đủ, xây dựng cơ chế acknowledgement hoặc trạng thái rollout ở tầng vận hành. Không giả định Spring Cloud Bus tự cung cấp báo cáo hoàn tất đồng bộ cho toàn bộ instance.
+If full confirmation is required, build an acknowledgement or rollout-state tracking mechanism at the operations layer. Do not assume Spring Cloud Bus provides a built-in synchronous completion report across all instances.
 
-## 13. Chẩn đoán khi destination không tới đúng đích
+## 13. Diagnosing When Destinations Fail to Reach the Right Target
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không instance nào xử lý event | Broker destination sai hoặc không có consumer | Kiểm tra kết nối, topic/exchange và log binder |
-| Tất cả ứng dụng đều refresh dù chỉ muốn một service | Pattern quá rộng hoặc Bus ID không theo quy ước | Ghi nhận ID thật và kiểm thử PathMatcher |
-| Không instance nào trong service được chọn | Tiền tố pattern không khớp Bus ID | So sánh <code>spring.cloud.bus.id</code> với destination |
-| Một instance cụ thể không nhận mục tiêu | ID sai, instance đã restart hoặc trùng ID | Lấy ID hiện tại từ đúng replica |
-| Event tới broker nhưng không có hành động | Destination không match hoặc event type không được hỗ trợ | Kiểm tra matcher và loại event |
-| Một số replica refresh, số khác không | Mất kết nối broker, consumer lỗi hoặc replica chưa sẵn sàng | Kiểm tra trạng thái từng instance |
-| Endpoint trả 401/403 | Thiếu quyền hoặc token không hợp lệ | Kiểm tra security policy |
-| Endpoint trả 404 | Endpoint chưa được bật/expose hoặc mapping khác phiên bản | Kiểm tra dependency và Actuator mappings |
-| Refresh xử lý nhưng luồng vẫn lỗi | Cấu hình mới sai hoặc bean không hỗ trợ refresh | Kiểm tra config version, binding và resource lifecycle |
+| No instance processes event | Wrong broker destination or no consumers | Inspect connections, topic/exchange, and binder logs |
+| All apps refresh when only one service intended | Pattern too broad or Bus IDs do not follow convention | Record actual IDs and test `PathMatcher` |
+| No instance in the target service is selected | Pattern prefix does not match Bus ID | Compare <code>spring.cloud.bus.id</code> with destination |
+| Specific instance misses target | Wrong ID, instance restarted, or duplicate ID | Fetch current ID from that exact replica |
+| Event reaches broker but no action occurs | Destination mismatch or unsupported event type | Check matcher and event type |
+| Some replicas refresh, others do not | Broker disconnect, consumer error, or replica unready | Inspect per-instance status |
+| Endpoint returns 401/403 | Missing permission or invalid token | Check security policy |
+| Endpoint returns 404 | Endpoint not enabled/exposed or path mapping differs by version | Check dependencies and Actuator mappings |
+| Refresh processed yet flow still errors | New config invalid or bean does not support refresh | Inspect config version, binding, and resource lifecycle |
 
-Quy trình kiểm tra nên đi theo thứ tự:
+Follow this investigation order:
 
-1. Xác nhận endpoint và loại event được bật.
-2. Xác nhận ứng dụng phát event kết nối được broker.
-3. Xác nhận tất cả participant dùng đúng broker destination.
-4. Lấy Bus ID thực tế của các instance mục tiêu.
-5. Kiểm tra pattern có match đúng các ID đó hay không.
-6. Kiểm tra log nhận event và kết quả refresh của từng instance.
-7. So sánh Config Server label/commit và giá trị hiệu lực sau refresh.
+1. Confirm the endpoint and event type are enabled.
+2. Confirm the emitting application is connected to the broker.
+3. Confirm all participants use the same broker destination.
+4. Retrieve actual Bus IDs of target instances.
+5. Check whether the pattern matches those exact IDs.
+6. Inspect event-receipt and refresh logs on each instance.
+7. Compare Config Server label/commit with effective values after refresh.
 
-Không dùng một lần gọi thành công ở node phát làm bằng chứng rằng tất cả node mục tiêu đã xử lý.
+Do not use a single successful call on the emitting node as proof that all target nodes processed the event.
 
-## 14. Ví dụ hoàn chỉnh: refresh canary, dịch vụ rồi toàn hệ thống
+## 14. Complete Example: Canary, Service, Then System-Wide Refresh
 
-Giả sử các instance có ID:
+Suppose instances have IDs:
 
 ~~~text
 orders-service:prod:pod-a
@@ -408,48 +408,47 @@ inventory-service:prod:pod-c
 billing-service:prod:pod-d
 ~~~
 
-**Bước 1: Canary một instance orders**
+**Step 1: Canary one orders instance**
 
 ~~~http
 POST /actuator/busrefresh/orders-service:prod:pod-a
 ~~~
 
-Kiểm tra pod-a đã nạp đúng label và luồng nghiệp vụ hoạt động.
+Verify `pod-a` loaded the right label and business flows work.
 
-**Bước 2: Mở rộng tới orders production**
+**Step 2: Expand to orders production**
 
 ~~~http
 POST /actuator/busrefresh/orders-service:prod:**
 ~~~
 
-Theo dõi cả pod-a và pod-b, xác nhận chúng cùng dùng phiên bản cấu hình dự kiến.
+Monitor both `pod-a` and `pod-b`, confirming both run the expected configuration version.
 
-**Bước 3: Broadcast toàn hệ thống nếu thay đổi là cấu hình chung**
+**Step 3: Broadcast system-wide if the change is shared configuration**
 
 ~~~http
 POST /actuator/busrefresh/**
 ~~~
 
-Theo dõi orders, inventory và billing. Nếu chỉ thay đổi thuộc orders, dừng ở bước 2; không cần broadcast.
+Monitor `orders`, `inventory`, and `billing`. If the change belongs only to `orders`, stop at Step 2; no broadcast is needed.
 
-Ví dụ này giả định Bus ID đã được cấu hình theo đúng quy ước. Trước khi chạy trong production, hãy xác nhận path destination, PathMatcher, endpoint mapping và quyền vận hành của phiên bản Spring Cloud đang sử dụng.
+This example assumes Bus IDs are configured consistently per convention. Before running in production, verify destination paths, `PathMatcher` behavior, endpoint mappings, and operator permissions for the Spring Cloud version you use.
 
-## 15. Checklist thiết kế destination và vận hành
+## 15. Destination Design and Operations Checklist
 
-- [ ] Mỗi instance có Bus ID duy nhất trong hệ thống.
-- [ ] Bus ID có quy ước tiền tố ứng dụng và định danh replica rõ ràng.
-- [ ] Đã kiểm tra ID thực tế thay vì giả định cấu trúc mặc định.
-- [ ] Đã phân biệt destination pattern với <code>spring.cloud.bus.destination</code> của broker.
-- [ ] Đã kiểm thử pattern <code>**</code>, pattern theo service và ID cụ thể.
-- [ ] Đã xác nhận endpoint <code>busrefresh</code>/<code>busenv</code> và path mapping theo phiên bản.
-- [ ] Đã chọn phạm vi nhỏ nhất phù hợp với thay đổi.
-- [ ] Canary được refresh và kiểm tra trước khi mở rộng.
-- [ ] Broker có TLS, authentication và ACL phù hợp.
-- [ ] Actuator POST endpoints chỉ mở cho danh tính vận hành được phép.
-- [ ] Có audit người gọi, destination, event và thời điểm.
-- [ ] Theo dõi kết quả xử lý trên từng instance; không chỉ dựa vào HTTP response của node phát.
-- [ ] Có kế hoạch xử lý instance offline, event retry và refresh thất bại.
-- [ ] Không truyền hoặc log secret trong event payload.
+- [ ] Every instance has a unique Bus ID within the system.
+- [ ] Bus IDs follow a clear application prefix and replica identifier convention.
+- [ ] Actual IDs have been verified rather than assuming a default structure.
+- [ ] Destination patterns are clearly distinguished from broker <code>spring.cloud.bus.destination</code>.
+- [ ] Tested pattern <code>**</code>, service-level patterns, and exact IDs.
+- [ ] Confirmed <code>busrefresh</code>/<code>busenv</code> endpoints and path mappings for your version.
+- [ ] Selected the smallest scope appropriate for the change.
+- [ ] Canary is refreshed and verified before expanding scope.
+- [ ] Broker has TLS, authentication, and proper ACLs.
+- [ ] Actuator POST endpoints are open only to authorized operator identities.
+- [ ] Caller, destination, event, and timestamp are audited.
+- [ ] Per-instance processing outcomes are monitored; do not rely solely on the emitting node's HTTP response.
+- [ ] Plans exist for offline instances, event retries, and failed refreshes.
+- [ ] Secrets are never transmitted or logged in event payloads.
 
-Spring Cloud Bus cho phép gửi cùng một loại sự kiện tới các phạm vi khác nhau bằng destination pattern: toàn hệ thống, nhóm instance của một dịch vụ hoặc một instance cụ thể. Muốn định tuyến đáng tin cậy, cần đặt Bus ID duy nhất theo quy ước, giữ broker destination thống nhất giữa các participant và xác minh pattern khớp đúng ID runtime. Kết hợp canary, bảo mật endpoint và theo dõi kết quả từng instance giúp sự kiện refresh được phát đúng phạm vi và có thể kiểm chứng sau khi gửi.
-
+Spring Cloud Bus allows sending the same event type to different scopes using destination patterns: the entire system, a service's instance group, or a single instance. For reliable routing, configure unique Bus IDs per convention, keep the broker destination consistent across participants, and verify patterns match runtime IDs. Combining canary rollouts, endpoint security, and per-instance outcome tracking ensures refresh events target the right scope and remain verifiable after dispatch.

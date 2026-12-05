@@ -1,32 +1,32 @@
-# Cấu hình chuyển đổi kiểu theo khả năng ODM của phiên bản sử dụng
+# Configuring Type Conversion Based on Your Version's ODM Capabilities
 
-> **Chương:** Ánh xạ thực thể  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và ánh xạ entry phân cấp sang đối tượng Java. Người học làm việc với DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Entity Mapping  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP using the repository model and mapping hierarchical entries to Java objects. Learners work with DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-Một entry LDAP lưu dữ liệu theo attribute và syntax do schema quy định. Ứng dụng Java lại thường muốn dùng enum, value object, kiểu ngày giờ hoặc kiểu nhị phân có ý nghĩa nghiệp vụ. Ví dụ, directory lưu employeeStatus là chuỗi active, trong khi domain model muốn nhận EmploymentStatus.ACTIVE.
+An LDAP entry stores data using attributes and syntaxes defined by the schema. Meanwhile, a Java application often wants enums, value objects, date/time types, or domain-meaningful binary types. For example, the directory stores `employeeStatus` as the string `active`, while the domain model expects `EmploymentStatus.ACTIVE`.
 
-ODM (Object-Directory Mapping) chuyển đổi dữ liệu giữa hai phía khi đọc và ghi entry. Cách cấu hình converter phụ thuộc phiên bản Spring LDAP mà Spring Data LDAP đang sử dụng. Một số API cũ như ConverterManager đã deprecated; các phiên bản mới dùng Spring ConversionService và Converter chuẩn.
+ODM (Object-Directory Mapping) converts data between both sides when reading and writing entries. How converters are configured depends on the Spring LDAP version that Spring Data LDAP uses under the hood. Some legacy APIs like `ConverterManager` are deprecated; newer versions use Spring's standard `ConversionService` and `Converter`.
 
-Bài này hướng dẫn xác định đúng tầng ánh xạ, chọn API theo phiên bản, đăng ký converter hai chiều, cấu hình ObjectDirectoryMapper, xử lý dữ liệu chuỗi/nhị phân/thời gian và kiểm thử round-trip để bảo đảm dữ liệu không bị biến đổi ngoài ý muốn.
+This lesson guides you through identifying the right mapping layer, selecting APIs by version, registering bidirectional converters, configuring `ObjectDirectoryMapper`, handling string/binary/temporal data, and testing round-trips so data is never unintentionally altered.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích luồng chuyển đổi từ LDAP attribute sang Java field và ngược lại.
-2. Phân biệt Spring LDAP ODM với cơ chế chuyển đổi chung của Spring Data Commons.
-3. Xác định API chuyển đổi tương ứng với phiên bản Spring LDAP.
-4. Dùng @Attribute để khai báo tên, syntax, kiểu chuỗi/nhị phân và thuộc tính chỉ đọc.
-5. Viết converter từ chuỗi LDAP sang enum/value object và converter ngược để ghi dữ liệu.
-6. Cấu hình ConversionService cho DefaultObjectDirectoryMapper.
-7. Kết nối mapper đã cấu hình với LdapTemplate và Spring Data LDAP repository.
-8. Phân biệt conversion với validation, escaping, DN mapping và schema enforcement.
-9. Kiểm thử dữ liệu đọc/ghi, giá trị không hợp lệ, attribute thiếu, multi-valued và binary.
-10. Tránh sử dụng API cũ khi phiên bản thư viện đã chuyển sang ConversionService.
+1. Explain the conversion flow from an LDAP attribute to a Java field and back.
+2. Distinguish Spring LDAP ODM from Spring Data Commons' general conversion infrastructure.
+3. Identify the conversion API matching their Spring LDAP version.
+4. Use `@Attribute` to declare name, syntax, string/binary type, and read-only attributes.
+5. Write a converter from an LDAP string to an enum/value object and a reverse converter for writing data.
+6. Configure `ConversionService` for `DefaultObjectDirectoryMapper`.
+7. Wire the configured mapper to `LdapTemplate` and Spring Data LDAP repositories.
+8. Distinguish conversion from validation, escaping, DN mapping, and schema enforcement.
+9. Test reads/writes, invalid values, missing attributes, multi-valued attributes, and binary data.
+10. Avoid legacy APIs once the library version has migrated to `ConversionService`.
 
-## 2. Luồng chuyển đổi trong ODM
+## 2. Conversion Flow in ODM
 
-Spring Data LDAP repository sử dụng các annotation ODM của Spring LDAP để ánh xạ entity. Repository cần một DN làm ID và dựa vào LdapTemplate/mapping layer để đọc hoặc ghi entry.
+Spring Data LDAP repositories use Spring LDAP ODM annotations to map entities. Repositories require a DN as the ID and rely on `LdapTemplate`/the mapping layer to read or write entries.
 
 ~~~mermaid
 flowchart LR
@@ -45,93 +45,93 @@ flowchart LR
     ODM <--> REPO
 ~~~
 
-Khi đọc:
+On read:
 
-1. LDAP server trả entry và attribute values.
-2. JNDI provider biểu diễn giá trị, thường là String hoặc byte[] tùy attribute và cấu hình.
-3. ODM đọc metadata của entity, gồm @Entry, @Id, @Attribute, @DnAttribute và @Transient.
-4. Mapping layer dùng converter phù hợp để chuyển kiểu nguồn sang kiểu field Java.
-5. Entity được trả về cho service/repository.
+1. The LDAP server returns the entry and attribute values.
+2. The JNDI provider represents values, typically as `String` or `byte[]` depending on attribute and configuration.
+3. ODM reads entity metadata, including `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`.
+4. The mapping layer invokes an appropriate converter to convert the source type to the Java field type.
+5. The entity is returned to the service/repository.
 
-Khi ghi:
+On write:
 
-1. Ứng dụng thay đổi field trên entity.
-2. ODM đọc metadata và lấy giá trị Java.
-3. ConversionService chọn converter từ kiểu Java sang kiểu mà LDAP/JNDI có thể ghi.
-4. Mapper tạo attribute values và thực hiện thao tác LDAP.
-5. Directory server kiểm tra schema, ACL và quy tắc của entry.
+1. The application modifies fields on the entity.
+2. ODM reads metadata and extracts Java values.
+3. `ConversionService` selects a converter from the Java type to a type LDAP/JNDI can write.
+4. The mapper builds attribute values and executes the LDAP operation.
+5. The directory server enforces schema, ACLs, and entry rules.
 
-**Converter chỉ xử lý biểu diễn dữ liệu.** Nó không tạo objectClass còn thiếu, không tự cấp quyền, không sửa schema, không kiểm tra uniqueness toàn directory và không thay thế quy tắc DN.
+**Converters only handle data representation.** They do not create missing `objectClass` values, grant permissions, fix schemas, enforce directory-wide uniqueness, or replace DN rules.
 
-## 3. Xác định đúng tầng chuyển đổi
+## 3. Identifying the Right Conversion Layer
 
-Có nhiều API mang tên gần nhau nhưng phục vụ các mapping layer khác nhau.
+Several similarly named APIs serve different mapping layers.
 
-| Thành phần | Vai trò | Dùng trong bài này? |
+| Component | Role | Used in This Lesson? |
 |---|---|---|
-| Spring LDAP ODM | Ánh xạ entity có annotation sang LDAP entry | **Có** |
-| ObjectDirectoryMapper | Mapping object và LDAP entry bên trong Spring LDAP | **Có** |
-| Spring ConversionService | Chọn và chạy converter theo cặp kiểu nguồn/đích | **Có** |
-| Spring Converter<S,T> | Logic chuyển đổi một cặp kiểu | **Có** |
-| Spring Data Commons CustomConversions | Hạ tầng chuyển đổi cho các store/mapping module dùng nó | Không tự động thay converter của Spring LDAP ODM |
-| AttributesMapper | Tự ánh xạ kết quả của một truy vấn thủ công | Dùng khi cần mapping thủ công, không phải converter ODM |
-| PropertyEditor | Cơ chế chuyển đổi kiểu cũ của một số framework | Không nên chọn cho cấu hình ODM mới |
+| Spring LDAP ODM | Maps annotated entities to LDAP entries | **Yes** |
+| `ObjectDirectoryMapper` | Maps objects and LDAP entries inside Spring LDAP | **Yes** |
+| Spring `ConversionService` | Selects and runs converters by source/target type pair | **Yes** |
+| Spring `Converter<S,T>` | Conversion logic for one type pair | **Yes** |
+| Spring Data Commons `CustomConversions` | Conversion infrastructure for stores/mapping modules that use it | Does not automatically replace Spring LDAP ODM converters |
+| `AttributesMapper` | Manually maps results of a custom query | Used for manual mapping, not ODM converters |
+| `PropertyEditor` | Legacy type-conversion mechanism in older frameworks | Should not be chosen for new ODM setups |
 
-Spring Data LDAP yêu cầu entity repository dùng annotation ODM của Spring LDAP. Vì vậy, nếu entity được quản lý qua LdapRepository, hãy cấu hình converter trong ObjectDirectoryMapper được LdapTemplate sử dụng.
+Spring Data LDAP requires repository entities to use Spring LDAP ODM annotations. Therefore, when entities are managed via `LdapRepository`, configure converters in the `ObjectDirectoryMapper` used by `LdapTemplate`.
 
-Đừng giả định rằng khai báo một bean CustomConversions hoặc thêm annotation ReadingConverter của Spring Data Commons sẽ tự động được Spring LDAP ODM dùng. Hai cơ chế chỉ kết nối với nhau khi một mapping module cụ thể tích hợp chúng.
+Do not assume that declaring a `CustomConversions` bean or adding Spring Data Commons' `@ReadingConverter` annotation will automatically be picked up by Spring LDAP ODM. The two mechanisms only integrate when a specific mapping module explicitly bridges them.
 
-## 4. Chọn API theo phiên bản Spring LDAP
+## 4. Choosing APIs by Spring LDAP Version
 
-Khả năng cấu hình converter đã thay đổi qua các phiên bản. Cần xem phiên bản **Spring LDAP thực tế** trong dependency graph/BOM của ứng dụng; không chỉ nhìn phiên bản Spring Boot hoặc Spring Data LDAP.
+Converter configuration capabilities have evolved across versions. Check the **actual Spring LDAP version** in your application's dependency graph/BOM, not just the Spring Boot or Spring Data LDAP version.
 
-| Dòng phiên bản Spring LDAP | Cách ODM hoạt động | Hướng cấu hình chuyển đổi |
+| Spring LDAP Version Line | How ODM Operates | Conversion Configuration Approach |
 |---|---|---|
-| 1.x | ODM dùng OdmManager riêng | ConverterManager, ConverterManagerFactoryBean và cấu hình converter kiểu cũ |
-| 2.0 đến 3.2.x | Chức năng ODM được tích hợp vào LdapTemplate qua ObjectDirectoryMapper | Có thể gặp các API ConverterManager/ConversionServiceConverterManager trong tài liệu cùng thời kỳ |
-| 3.3.x trở lên | DefaultObjectDirectoryMapper hỗ trợ trực tiếp Spring ConversionService | Dùng DefaultObjectDirectoryMapper.setConversionService(...) và ConverterUtils.addDefaultConverters(...) |
-| 4.x | Tiếp tục dùng ConversionService trực tiếp | Ưu tiên API mới; tránh API cũ đã deprecated |
+| 1.x | ODM uses a separate `OdmManager` | `ConverterManager`, `ConverterManagerFactoryBean`, and legacy converter configuration |
+| 2.0 to 3.2.x | ODM functionality is integrated into `LdapTemplate` via `ObjectDirectoryMapper` | You may see `ConverterManager`/`ConversionServiceConverterManager` APIs in docs of that era |
+| 3.3.x and later | `DefaultObjectDirectoryMapper` directly supports Spring `ConversionService` | Use `DefaultObjectDirectoryMapper.setConversionService(...)` and `ConverterUtils.addDefaultConverters(...)` |
+| 4.x | Continues using `ConversionService` directly | Prefer new APIs; avoid deprecated legacy APIs |
 
-Các mốc quan trọng:
+Key milestones:
 
-- Từ **Spring LDAP 2.0**, chức năng ODM có sẵn trong LdapTemplate; không cần tự tạo OdmManagerImplFactoryBean theo ví dụ đời 1.x.
-- Từ **Spring LDAP 3.3**, các API như ConverterManager, ConverterManagerImpl, ConversionServiceConverterManager và ConverterManagerFactoryBean đã deprecated; tài liệu khuyến nghị dùng ConversionService trực tiếp.
-- ConverterUtils.addDefaultConverters(...) được giới thiệu từ 3.3 để đăng ký các converter mặc định dành cho Spring LDAP.
-- Với Spring Boot, tài liệu Spring LDAP hiện hành mô tả việc đăng ký các bean Converter theo cách thông thường để ObjectDirectoryMapper do Boot cấu hình nhận được chúng. Với ứng dụng không dùng Boot, cần cấu hình mapper và ConversionService tường minh.
+- Since **Spring LDAP 2.0**, ODM functionality has been built into `LdapTemplate`; there is no need to create `OdmManagerImplFactoryBean` as in 1.x examples.
+- Since **Spring LDAP 3.3**, APIs such as `ConverterManager`, `ConverterManagerImpl`, `ConversionServiceConverterManager`, and `ConverterManagerFactoryBean` are deprecated; documentation recommends using `ConversionService` directly.
+- `ConverterUtils.addDefaultConverters(...)` was introduced in 3.3 to register default Spring LDAP converters.
+- With Spring Boot, current Spring LDAP docs describe publishing standard `Converter` beans so Boot's configured `ObjectDirectoryMapper` picks them up. Without Boot, configure the mapper and `ConversionService` explicitly.
 
-**Quy tắc thực hành:** code cấu hình ở các mục sau dùng API Spring LDAP **3.3+**. Nếu dự án đang dùng 1.x, 2.x hoặc 3.2.x, đối chiếu Javadoc/reference đúng phiên bản trước khi sao chép; không thêm API mới vào classpath cũ.
+**Practical rule:** configuration code in subsequent sections uses Spring LDAP **3.3+** APIs. If your project runs 1.x, 2.x, or 3.2.x, consult the Javadoc/reference for your exact version before copying; do not introduce newer APIs on an older classpath.
 
-## 5. ODM hỗ trợ những gì trước khi cần custom converter?
+## 5. What Does ODM Support Before Needing Custom Converters?
 
-Không phải mọi field đều cần converter riêng.
+Not every field requires a custom converter.
 
-| Kiểu dữ liệu | Hướng ánh xạ thường gặp | Lưu ý |
+| Data Type | Common Mapping Direction | Notes |
 |---|---|---|
-| String | LDAP Directory String ↔ Java String | Phải phù hợp syntax và matching rule của attribute |
-| Name | DN string ↔ Java Name | Spring LDAP có converter hỗ trợ Name/String |
-| byte[] | Binary LDAP attribute ↔ byte[] | Khai báo kiểu BINARY khi cần |
-| Integer/Long/Boolean | Có thể dùng chuyển đổi chuẩn nếu ConversionService hỗ trợ | Phải khớp cách server biểu diễn và syntax |
-| Enum/value object riêng | Cần converter khi không có chuyển đổi phù hợp | Nên khai báo quy tắc đọc và ghi rõ ràng |
-| Instant/LocalDate/OffsetDateTime | Phụ thuộc format, converter và timezone | Không mặc định mọi LDAP time syntax giống ISO-8601 |
-| Collection | Một field có thể biểu diễn attribute nhiều giá trị | Kiểm tra cardinality và kiểu từng phần tử |
-| Attribute operational/read-only | Có thể đọc nhưng không nên ghi | Dùng @Attribute(readonly = true) khi phù hợp |
+| `String` | LDAP Directory String ↔ Java `String` | Must match the attribute's syntax and matching rule |
+| `Name` | DN string ↔ Java `Name` | Spring LDAP includes converters supporting `Name`/`String` |
+| `byte[]` | Binary LDAP attribute ↔ `byte[]` | Declare `BINARY` type when needed |
+| `Integer`/`Long`/`Boolean` | Can use standard conversions if `ConversionService` supports them | Must match server representation and syntax |
+| Custom enum/value object | Needs converters when no built-in conversion exists | Explicitly define both read and write rules |
+| `Instant`/`LocalDate`/`OffsetDateTime` | Depends on format, converter, and timezone | Never assume all LDAP time syntaxes match ISO-8601 |
+| `Collection` | One field can represent a multi-valued attribute | Verify cardinality and per-element types |
+| Operational/read-only attribute | Readable, should not be written | Use `@Attribute(readonly = true)` where appropriate |
 
-Spring LDAP có các converter riêng như StringToNameConverter và NameToStringConverter. ConverterUtils.addDefaultConverters(...) đăng ký các converter mặc định của Spring LDAP vào một ConverterRegistry.
+Spring LDAP provides its own converters such as `StringToNameConverter` and `NameToStringConverter`. `ConverterUtils.addDefaultConverters(...)` registers Spring LDAP's default converters into a `ConverterRegistry`.
 
-Spring DefaultConversionService cũng cung cấp nhiều phép chuyển đổi thông dụng. Tuy nhiên, khả năng có thể thay đổi theo Spring Framework và phiên bản dependency; **đừng suy luận chỉ từ tên kiểu Java**. Có thể kiểm tra bằng conversionService.canConvert(sourceType, targetType) và xác nhận bằng test thực tế.
+Spring's `DefaultConversionService` also offers many common conversions. However, capabilities can vary across Spring Framework and dependency versions; **do not infer support solely from Java type names**. Check with `conversionService.canConvert(sourceType, targetType)` and confirm with real tests.
 
-## 6. Vai trò của @Attribute
+## 6. Role of `@Attribute`
 
-@Attribute ánh xạ field Java tới attribute LDAP. Một số phần tử quan trọng:
+`@Attribute` maps a Java field to an LDAP attribute. Important elements:
 
-| Thuộc tính annotation | Ý nghĩa |
+| Annotation Property | Meaning |
 |---|---|
-| name | Tên attribute LDAP; mặc định dùng tên field nếu bỏ trống |
-| syntax | LDAP syntax OID của attribute; hữu ích khi cần xác định chính xác syntax |
-| type | Cho JNDI biết attribute được xem là STRING hay BINARY |
-| readonly | Cho phép đọc nhưng không persist field trở lại LDAP |
+| `name` | LDAP attribute name; defaults to the field name if omitted |
+| `syntax` | LDAP syntax OID of the attribute; useful when exact syntax disambiguation is needed |
+| `type` | Tells JNDI whether the attribute is treated as `STRING` or `BINARY` |
+| `readonly` | Allows reading while preventing persisting the field back to LDAP |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Attribute(
@@ -154,19 +154,19 @@ private byte[] photo;
 private String modifyTimestamp;
 ~~~
 
-OID 1.3.6.1.4.1.1466.115.121.1.15 là syntax Directory String. Hãy dùng syntax đúng theo schema thực tế; ví dụ không thể lấy OID của Directory String để mô tả một attribute binary.
+OID `1.3.6.1.4.1.1466.115.121.1.15` is the Directory String syntax. Use the exact syntax from your real schema; for example, you cannot take the Directory String OID to describe a binary attribute.
 
-type = Attribute.Type.BINARY có nghĩa JNDI provider trả giá trị dưới dạng byte[]. Nó **không** tự giải mã ảnh, certificate, SID hay cấu trúc binary tùy biến. Nếu Java field là một value object, cần converter từ/đến byte array hoặc mapping thủ công.
+`type = Attribute.Type.BINARY` means the JNDI provider returns the value as `byte[]`. It does **not** automatically decode images, certificates, SIDs, or custom binary structures. If the Java field is a value object, you need converters to/from byte arrays or manual mapping.
 
-syntax mô tả cú pháp LDAP, không thay thế converter. Cần phân biệt ba câu hỏi:
+`syntax` describes LDAP syntax, not a replacement for converters. Distinguish three questions:
 
-1. Directory cho phép attribute chứa dữ liệu theo syntax nào?
-2. JNDI đưa giá trị vào Java dưới dạng String hay byte[]?
-3. Domain model cần kiểu Java nào và converter nào thực hiện chuyển đổi?
+1. Which syntax does the directory permit for the attribute's data?
+2. Does JNDI deliver the value into Java as `String` or `byte[]`?
+3. Which Java type does the domain model expect, and which converter performs the translation?
 
-## 7. Ví dụ nghiệp vụ: enum trạng thái nhân viên
+## 7. Business Example: Employee Status Enum
 
-Directory lưu trạng thái theo chuỗi:
+The directory stores status as a string:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -181,9 +181,9 @@ sn: Tran
 employeeStatus: active
 ~~~
 
-Ứng dụng muốn dùng enum thay vì so sánh chuỗi rải rác:
+The application wants an enum instead of scattered string comparisons:
 
-**Lưu ý về schema:** employeeStatus là attribute minh họa do ứng dụng định nghĩa; nó không phải attribute mặc định của inetOrgPerson trong schema chuẩn. Directory test phải khai báo attribute này với syntax Directory String và cho phép nó qua một auxiliary objectClass, ví dụ appPersonAux. OID và schema definition thực tế phải do tổ chức quản trị directory cấp/quản lý; không sao chép một OID minh họa vào production.
+**Schema note:** `employeeStatus` is an illustrative application-defined attribute; it is not a default `inetOrgPerson` attribute in the standard schema. A test directory must define this attribute with Directory String syntax and permit it via an auxiliary `objectClass`, such as `appPersonAux`. Actual OIDs and schema definitions must be allocated/managed by the directory administration team; never copy an illustrative OID into production.
 
 ~~~java
 public enum EmploymentStatus {
@@ -220,13 +220,13 @@ public enum EmploymentStatus {
 }
 ~~~
 
-Ở đây chuỗi trong LDAP là hợp đồng lưu trữ. Tên hằng enum Java có thể khác chuỗi directory. Ví dụ, Java dùng SUSPENDED nhưng LDAP lưu suspended.
+Here the string in LDAP is the storage contract. Java enum constant names can differ from directory strings—for example, Java uses `SUSPENDED` while LDAP stores `suspended`.
 
-Không nên dùng Enum.valueOf(source) nếu format directory không giống tên hằng enum hoặc không thống nhất chữ hoa/chữ thường.
+Do not use `Enum.valueOf(source)` if directory formatting differs from enum constant names or has inconsistent casing.
 
-## 8. Viết converter cho cả hai chiều
+## 8. Writing Bidirectional Converters
 
-Dùng interface org.springframework.core.convert.converter.Converter<S,T> của Spring Framework:
+Use Spring Framework's `org.springframework.core.convert.converter.Converter<S,T>` interface:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -241,7 +241,7 @@ public final class StringToEmploymentStatus
 }
 ~~~
 
-Converter ngược:
+Reverse converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -260,20 +260,20 @@ public final class EmploymentStatusToString
 }
 ~~~
 
-Hai converter tách biệt:
+Two separate converters:
 
-| Chiều | Source | Target | Khi nào dùng |
+| Direction | Source | Target | When Used |
 |---|---|---|---|
-| Đọc LDAP | String | EmploymentStatus | ODM dựng entity từ entry |
-| Ghi LDAP | EmploymentStatus | String | ODM ghi entity thành LDAP attribute |
+| Read LDAP | `String` | `EmploymentStatus` | ODM constructs entity from entry |
+| Write LDAP | `EmploymentStatus` | `String` | ODM writes entity into LDAP attribute |
 
-Việc có cả hai chiều giúp mapping round-trip rõ ràng. Nếu chỉ có converter đọc, thao tác ghi có thể thất bại vì không biết cách chuyển enum về chuỗi LDAP.
+Having both directions makes round-trip mapping explicit. If only the read converter exists, write operations can fail because ODM does not know how to turn the enum back into an LDAP string.
 
-Không nên âm thầm map giá trị không nhận biết sang ACTIVE hoặc một trạng thái mặc định. Khi directory chứa giá trị lạ, hãy báo lỗi có ngữ cảnh để phát hiện dữ liệu không tương thích. Nếu nghiệp vụ thật sự có trạng thái UNKNOWN, hãy đưa nó thành một giá trị được định nghĩa rõ trong hợp đồng schema/domain.
+Never silently map an unrecognized value to `ACTIVE` or a default state. When the directory holds an unexpected value, fail with a contextual error so incompatible data is caught. If business logic genuinely has an `UNKNOWN` state, define it explicitly in the schema/domain contract.
 
-## 9. Cấu hình ConversionService không dùng Spring Boot
+## 9. Configuring `ConversionService` Without Spring Boot
 
-Với Spring LDAP 3.3+, có thể tạo DefaultConversionService, thêm converter mặc định của Spring LDAP rồi đăng ký converter nghiệp vụ:
+With Spring LDAP 3.3+, you can create a `DefaultConversionService`, add Spring LDAP's default converters, and register business converters:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -327,25 +327,25 @@ public class LdapOdmConversionConfiguration {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- ConverterUtils.addDefaultConverters(...) thêm converter đặc thù Spring LDAP, ví dụ chuyển đổi Name và String.
-- Converter nghiệp vụ được thêm vào cùng registry.
-- DefaultObjectDirectoryMapper.setConversionService(...) gắn ConversionService vào ODM.
-- LdapTemplate.setObjectDirectoryMapper(...) bảo đảm các thao tác ODM dùng mapper đã cấu hình.
-- Spring Data LDAP repository mặc định tìm bean LdapTemplate tên ldapTemplate; nếu ứng dụng có nhiều template, phải nối repository tới template phù hợp.
+- `ConverterUtils.addDefaultConverters(...)` adds Spring LDAP-specific converters, such as converting between `Name` and `String`.
+- Business converters are added to the same registry.
+- `DefaultObjectDirectoryMapper.setConversionService(...)` attaches `ConversionService` to ODM.
+- `LdapTemplate.setObjectDirectoryMapper(...)` ensures ODM operations use the configured mapper.
+- Spring Data LDAP repositories look up an `LdapTemplate` bean named `ldapTemplate` by default; if the application has multiple templates, wire repositories to the right template explicitly.
 
-### Lưu ý khi tự khai báo ConversionService
+### Note when declaring a custom `ConversionService`
 
-Spring LDAP có ConversionServiceBeanFactoryPostProcessor để thêm converter mặc định vào ConversionService mặc định. Tài liệu API lưu ý post-processor này **bỏ qua** một bean ConversionService do người dùng tự khai báo tên conversionService. Khi tạo ConversionService riêng, gọi ConverterUtils.addDefaultConverters(...) như ví dụ để không bỏ mất các converter LDAP mặc định.
+Spring LDAP uses `ConversionServiceBeanFactoryPostProcessor` to add default converters to the default `ConversionService`. The API documentation notes that this post-processor **skips** a user-declared `ConversionService` bean named `conversionService`. When creating your own `ConversionService`, call `ConverterUtils.addDefaultConverters(...)` as shown in the example so default LDAP converters are not lost.
 
-Không tạo nhiều ConversionService với cùng tên/ý nghĩa rồi để mapper và service khác nhau tự chọn ngẫu nhiên. Hãy đặt tên rõ và inject đúng bean.
+Do not create multiple `ConversionService` beans with ambiguous names/roles and let mappers and services pick arbitrarily. Name beans clearly and inject the exact bean intended.
 
-## 10. Đăng ký converter khi dùng Spring Boot
+## 10. Registering Converters When Using Spring Boot
 
-Tài liệu Spring LDAP hiện hành mô tả cách đơn giản hơn khi dùng Spring Boot: publish các Spring Converter như bean để ObjectDirectoryMapper mà Boot cấu hình có thể nhận chúng.
+Current Spring LDAP documentation describes a simpler approach with Spring Boot: publish Spring `Converter` beans so Boot's configured `ObjectDirectoryMapper` picks them up.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -367,19 +367,19 @@ public class EmploymentStatusConverters {
 }
 ~~~
 
-Trước khi áp dụng, kiểm tra:
+Before applying, verify:
 
-1. Ứng dụng đang dùng phiên bản Spring Boot/Spring LDAP có hỗ trợ tích hợp ODM converter theo tài liệu tương ứng.
-2. LdapTemplate và ObjectDirectoryMapper thực tế được Boot auto-configure đúng như dự kiến.
-3. Không có mapper tự khai báo khác đang thay thế mapper mặc định.
-4. Nếu ứng dụng tự khai báo ConversionService, các converter mặc định của Spring LDAP vẫn được đăng ký.
-5. Repository sử dụng đúng bean LdapTemplate có mapper đó.
+1. The application's Spring Boot/Spring LDAP version supports ODM converter integration per the corresponding documentation.
+2. `LdapTemplate` and `ObjectDirectoryMapper` are actually auto-configured by Boot as expected.
+3. No custom-declared mapper is overriding the default mapper.
+4. If the application declares its own `ConversionService`, Spring LDAP's default converters are still registered.
+5. Repositories use the exact `LdapTemplate` bean holding that mapper.
 
-Nếu có nhiều LDAP template cho nhiều directory khác nhau và mỗi directory có format khác nhau, nên cấu hình mapper/ConversionService tách biệt theo từng template. Không đăng ký converter toàn cục có thể biến đổi dữ liệu của directory khác ngoài ý muốn.
+If you have multiple LDAP templates for different directories with different formats, configure separate mappers/`ConversionService` instances per template. Avoid registering global converters that could unintentionally transform data from another directory.
 
-## 11. Ánh xạ entity bằng ODM
+## 11. Mapping the Entity with ODM
 
-Ví dụ entity có enum và một binary field:
+Example entity with an enum and a binary field:
 
 ~~~java
 import javax.naming.Name;
@@ -434,23 +434,23 @@ public class DirectoryPerson {
     public DirectoryPerson() {
     }
 
-    // Getter và setter cho các field.
+    // Getters and setters for the fields.
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- dn có kiểu Name và là ID của entry.
-- employmentStatus dùng converter hai chiều đã đăng ký.
-- photo là dữ liệu nhị phân, JNDI trả về byte[].
-- modifyTimestamp là field chỉ đọc; không persist trở lại directory.
-- Các objectClass phải phù hợp schema thực tế. Converter không làm cho một attribute chưa được schema cho phép trở thành hợp lệ.
+- `dn` has type `Name` and serves as the entry ID.
+- `employmentStatus` uses the registered bidirectional converters.
+- `photo` is binary data; JNDI returns `byte[]`.
+- `modifyTimestamp` is a read-only field; not persisted back to the directory.
+- `objectClass` values must match the real schema. Converters do not make an attribute valid if the schema forbids it.
 
-Không dùng annotation @Id của Spring Data Commons thay cho org.springframework.ldap.odm.annotations.Id. Spring Data LDAP repositories yêu cầu annotation ODM của Spring LDAP và ID kiểu javax.naming.Name.
+Do not use Spring Data Commons' `@Id` annotation in place of `org.springframework.ldap.odm.annotations.Id`. Spring Data LDAP repositories require Spring LDAP ODM annotations and an ID of type `javax.naming.Name`.
 
-## 12. Dùng entity với LdapTemplate và LdapRepository
+## 12. Using the Entity with `LdapTemplate` and `LdapRepository`
 
-Với mapper đã được gắn vào template, các phương thức ODM có thể đọc/ghi entity:
+With the mapper attached to the template, ODM methods can read/write the entity:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -467,9 +467,9 @@ person.setEmploymentStatus(EmploymentStatus.SUSPENDED);
 ldapTemplate.update(person);
 ~~~
 
-Khi đọc, attribute employeeStatus: active được chuyển thành EmploymentStatus.ACTIVE. Khi cập nhật, enum được chuyển lại thành chuỗi suspended trước khi ghi.
+On read, the `employeeStatus: active` attribute is converted to `EmploymentStatus.ACTIVE`. On update, the enum is converted back to the string `suspended` before writing.
 
-Repository có thể sử dụng cùng LdapTemplate:
+A repository can use the same `LdapTemplate`:
 
 ~~~java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -479,7 +479,7 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 DirectoryPerson person = repository.findById(personDn)
@@ -489,11 +489,11 @@ person.setEmploymentStatus(EmploymentStatus.SUSPENDED);
 repository.save(person);
 ~~~
 
-Repository không tự có một converter riêng biệt cho enum trong ví dụ. Nó dựa vào mapping layer của Spring LDAP thông qua template được cấu hình. Nếu LdapTemplate trong repository khác với template đã gắn mapper, kết quả mapping có thể không như mong đợi.
+The repository does not have a separate enum converter of its own in this example. It relies on Spring LDAP's mapping layer through the configured template. If the `LdapTemplate` used by the repository differs from the template with the configured mapper, mapping behavior may not match expectations.
 
-## 13. Value object: converter cho mã nhân viên
+## 13. Value Objects: Converter for Employee Code
 
-Một value object có thể đóng gói validation và semantics:
+A value object can encapsulate validation and semantics:
 
 ~~~java
 public record EmployeeCode(String value) {
@@ -507,7 +507,7 @@ public record EmployeeCode(String value) {
 }
 ~~~
 
-Converter đọc:
+Read converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -522,7 +522,7 @@ public final class StringToEmployeeCode
 }
 ~~~
 
-Converter ghi:
+Write converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -537,20 +537,20 @@ public final class EmployeeCodeToString
 }
 ~~~
 
-Thêm hai converter vào ConversionService theo cách giống enum. Khi đó domain model có thể dùng:
+Add both converters to `ConversionService` the same way as the enum. Then the domain model can use:
 
 ~~~java
 @Attribute(name = "employeeNumber")
 private EmployeeCode employeeCode;
 ~~~
 
-Converter đọc sẽ gọi constructor và validation của value object. Nếu dữ liệu LDAP cũ không đúng format, việc dựng entity thất bại sớm thay vì đưa một mã không hợp lệ đi sâu vào nghiệp vụ.
+The read converter invokes the value object's constructor and validation. If legacy LDAP data has an invalid format, entity construction fails early instead of propagating an invalid code deep into business logic.
 
-Đừng dùng converter để che giấu dữ liệu sai. Nếu directory có nhiều format hợp lệ qua các thời kỳ, hãy thiết kế parser tương thích có chủ đích, kiểm thử dữ liệu cũ và lên kế hoạch migration.
+Never use converters to mask bad data. If the directory has multiple valid historical formats, design an intentionally compatible parser, test against legacy data, and plan data migration.
 
-## 14. Attribute nhiều giá trị và collection
+## 14. Multi-Valued Attributes and Collections
 
-Một LDAP attribute có thể có nhiều giá trị. ODM hỗ trợ ánh xạ các giá trị đó vào collection Java phù hợp; ví dụ Spring LDAP minh họa group có field Set<Name> cho attribute uniqueMember.
+An LDAP attribute can have multiple values. ODM supports mapping those values into appropriate Java collections; for example, Spring LDAP illustrates groups having a `Set<Name>` field for the `uniqueMember` attribute.
 
 ~~~java
 @Entry(
@@ -570,21 +570,21 @@ public class DirectoryGroup {
 }
 ~~~
 
-Spring LDAP có converter cho Name/String; vì vậy DN values có thể được biểu diễn thành Name trong entity.
+Spring LDAP includes converters for `Name`/`String`, so DN values can be represented as `Name` inside the entity.
 
-Khi collection chứa kiểu riêng, cần xác nhận phiên bản ODM có áp dụng converter tới từng phần tử như mong muốn. Kiểm thử với nhiều giá trị, một giá trị, không có giá trị và giá trị sai kiểu. Không mặc định rằng mọi loại collection hay nested generic đều được hỗ trợ giống nhau.
+When a collection holds a custom type, verify that your ODM version applies the converter to each element as expected. Test with multiple values, a single value, zero values, and mismatched types. Do not assume all collection types or nested generics are supported identically.
 
-Lưu ý:
+Notes:
 
-- LDAP attribute values không có thứ tự nghiệp vụ mặc định; nếu thứ tự quan trọng, phải lưu thứ tự như dữ liệu riêng.
-- Set phù hợp khi chỉ cần tập giá trị duy nhất.
-- List không tạo ra bảo đảm thứ tự trong directory.
-- Không ghi lại toàn bộ collection chỉ để thêm một member nếu có thể dùng một ModifyRequest ADD_ATTRIBUTE riêng.
-- Schema có thể yêu cầu tối thiểu một giá trị, ví dụ groupOfNames.member; converter không thể làm mất ràng buộc đó.
+- LDAP attribute values have no default business ordering; if order matters, store ordering as separate data.
+- `Set` fits when only a unique set of values is needed.
+- `List` does not create an ordering guarantee in the directory.
+- Do not rewrite the entire collection just to add one member when a targeted `ModifyRequest` `ADD_ATTRIBUTE` can be used.
+- The schema may require at least one value, such as `groupOfNames.member`; converters cannot bypass that constraint.
 
-## 15. Binary attribute: phân biệt byte[] với value object
+## 15. Binary Attributes: Distinguishing `byte[]` from Value Objects
 
-Với attribute nhị phân như jpegPhoto hoặc certificate, JNDI có thể trả byte[]. Khai báo:
+For binary attributes such as `jpegPhoto` or certificates, JNDI can return `byte[]`. Declare:
 
 ~~~java
 @Attribute(
@@ -594,107 +594,107 @@ Với attribute nhị phân như jpegPhoto hoặc certificate, JNDI có thể tr
 private byte[] certificate;
 ~~~
 
-Nếu field Java là byte[], thường không cần custom converter. Annotation type = BINARY hướng dẫn ODM/JNDI xử lý dữ liệu nhị phân.
+If the Java field is `byte[]`, a custom converter is usually unnecessary. Annotation `type = BINARY` instructs ODM/JNDI to handle binary data.
 
-Nếu domain muốn dùng một kiểu riêng:
+If the domain wants a dedicated type:
 
 ~~~java
 public record CertificateBytes(byte[] value) {
 }
 ~~~
 
-thì có thể viết converter byte[] -> CertificateBytes và chiều ghi CertificateBytes -> byte[]. Converter phải giữ nguyên bytes; không tự chuyển sang Base64 trừ khi schema/ứng dụng thực sự lưu Base64 dưới dạng chuỗi.
+you can write a `byte[] -> CertificateBytes` converter and a `CertificateBytes -> byte[]` write converter. The converters must preserve bytes verbatim; do not convert to Base64 unless the schema/application genuinely stores Base64 as a string.
 
-| Cách lưu | Giá trị Java nguồn | Annotation |
+| Storage Representation | Source Java Value | Annotation |
 |---|---|---|
-| Binary LDAP attribute | byte[] | Attribute.Type.BINARY |
-| Chuỗi Base64 trong Directory String | String | Attribute.Type.STRING |
-| Value object bọc binary | CertificateBytes | BINARY cộng converter hai chiều |
+| Binary LDAP attribute | `byte[]` | `Attribute.Type.BINARY` |
+| Base64 string in Directory String | `String` | `Attribute.Type.STRING` |
+| Value object wrapping binary | `CertificateBytes` | `BINARY` plus bidirectional converters |
 
-Không log bytes certificate/photo hoặc đưa chúng vào exception message. Dùng fingerprint/hash an toàn nếu cần đối chiếu trong kiểm thử.
+Never log certificate/photo bytes or include them in exception messages. Use safe fingerprints/hashes when comparison is needed in tests.
 
-## 16. Chuyển đổi ngày giờ và LDAP syntax
+## 16. Date/Time Conversion and LDAP Syntax
 
-Dữ liệu thời gian cần quy ước rõ ràng. LDAP có syntax như GeneralizedTime và UTCTime; chúng không đồng nghĩa với mọi chuỗi ISO-8601.
+Temporal data requires explicit conventions. LDAP has syntaxes such as `GeneralizedTime` and `UTCTime`; they are not synonymous with every ISO-8601 string.
 
-Trước khi viết converter, xác định:
+Before writing a converter, determine:
 
-1. Attribute schema dùng syntax OID nào.
-2. Directory trả timezone UTC hay offset.
-3. Có phần giây lẻ hay không.
-4. Độ chính xác của dữ liệu có cần giữ nguyên không.
-5. Java domain muốn Instant, OffsetDateTime, LocalDate hay kiểu khác.
-6. Khi ghi, ứng dụng chuẩn hóa về timezone/format nào.
+1. Which syntax OID the attribute schema uses.
+2. Whether the directory returns UTC or offsets.
+3. Whether fractional seconds are present.
+4. Whether sub-second precision must be preserved.
+5. Whether the Java domain expects `Instant`, `OffsetDateTime`, `LocalDate`, or another type.
+6. Which timezone/format the application normalizes to when writing.
 
-Ví dụ chuỗi GeneralizedTime đơn giản có thể có dạng:
+For example, a simple `GeneralizedTime` string may look like:
 
 ~~~text
 20261126153045Z
 ~~~
 
-Chữ Z chỉ UTC. Nếu ứng dụng chỉ hỗ trợ format UTC đến giây, converter phải từ chối chuỗi có offset hoặc fractional seconds ngoài hợp đồng đó. Đừng dùng một DateTimeFormatter rút gọn rồi tuyên bố hỗ trợ toàn bộ grammar GeneralizedTime.
+The `Z` denotes UTC. If the application only supports UTC to second precision, the converter must reject strings with offsets or fractional seconds outside that contract. Do not use a simplified `DateTimeFormatter` and claim full `GeneralizedTime` grammar support.
 
-Không giả định Spring LDAP hay Spring Data Commons tự cung cấp converter đúng cho mọi java.time type và mọi LDAP syntax. Hãy kiểm tra ConversionService và test cả chiều đọc/ghi. Đặc biệt, chuyển LocalDateTime sang instant bằng system default timezone có thể cho kết quả khác nhau giữa các máy; chọn timezone tường minh.
+Do not assume Spring LDAP or Spring Data Commons automatically supplies the right converter for every `java.time` type and every LDAP syntax. Inspect `ConversionService` and test both read and write paths. In particular, converting `LocalDateTime` to an instant using the system default timezone can produce different results across machines; choose an explicit timezone.
 
-## 17. Syntax OID không thay thế converter
+## 17. Syntax OIDs Do Not Replace Converters
 
-@Attribute(syntax = "...") có thể khai báo LDAP syntax của attribute và giúp ODM phân biệt kiểu dữ liệu chính xác hơn. Tuy nhiên, nó không tự chuyển một chuỗi tùy ý thành domain object.
+`@Attribute(syntax = "...")` can declare an attribute's LDAP syntax and help ODM distinguish data types more accurately. However, it does not automatically turn an arbitrary string into a domain object.
 
-Ví dụ:
+For example:
 
-- Attribute có syntax Directory String thường được JNDI biểu diễn thành String.
-- Attribute binary được đọc thành byte[] khi cấu hình BINARY.
-- Attribute integer vẫn cần giá trị hợp lệ theo syntax; việc Java field là Integer không làm server tự sửa dữ liệu chuỗi không hợp lệ.
-- Attribute GeneralizedTime cần parser/formatter khớp quy ước thời gian.
+- An attribute with Directory String syntax is normally represented by JNDI as `String`.
+- A binary attribute is read as `byte[]` when configured as `BINARY`.
+- An integer attribute still needs syntax-valid values; making the Java field `Integer` does not cause the server to fix invalid string data.
+- A `GeneralizedTime` attribute requires a parser/formatter matching the time convention.
 
-Nếu hai attribute đều được JNDI trả thành String nhưng có format nghiệp vụ khác nhau, converter theo cặp String -> TargetType có thể không đủ thông tin để phân biệt theo tên attribute. Khi đó, cân nhắc:
+If two attributes are both returned by JNDI as `String` yet have different business formats, a converter keyed only on `String -> TargetType` might lack enough context to differentiate by attribute name. In that case, consider:
 
-- Tạo value object khác nhau cho từng format.
-- Dùng converter riêng theo source/target type.
-- Dùng mapping thủ công cho field đặc biệt.
-- Kiểm tra lại khả năng truyền syntax metadata trong phiên bản ODM đang dùng.
+- Creating distinct value objects for each format.
+- Using dedicated converters per source/target type.
+- Using manual mapping for special fields.
+- Checking how `syntax` metadata is propagated in your ODM version.
 
-Không dựa vào tên attribute để suy luận syntax. Schema directory mới là nguồn định nghĩa attribute type và syntax.
+Do not infer syntax from attribute names. The directory schema is the authoritative definition of attribute types and syntaxes.
 
-## 18. Xử lý giá trị thiếu, rỗng và không hợp lệ
+## 18. Handling Missing, Empty, and Invalid Values
 
-Các tình huống dưới đây khác nhau:
+The following scenarios are distinct:
 
-| Trạng thái LDAP | Ý nghĩa có thể có | Cách xử lý |
+| LDAP State | Possible Meaning | How to Handle |
 |---|---|---|
-| Attribute không tồn tại | Không có giá trị được lưu | Dùng nullable/Optional theo domain contract |
-| Attribute tồn tại với chuỗi rỗng | Có giá trị rỗng nếu schema/server cho phép | Validate riêng, không coi như absent |
-| Attribute có giá trị hợp lệ | Dữ liệu đọc được | Convert bình thường |
-| Attribute có giá trị ngoài enum | Dữ liệu không tương thích hoặc version mới | Báo lỗi rõ hoặc hỗ trợ UNKNOWN có chủ đích |
-| Attribute binary nhưng mapper mong String | Sai khai báo type/mapping | Sửa @Attribute.type |
-| Multi-valued nhưng Java field đơn trị | Cardinality không khớp | Đổi field thành collection hoặc xác định quy tắc chọn |
-| Một giá trị không parse được trong collection | Dữ liệu entry không đồng nhất | Báo lỗi kèm attribute context, không âm thầm bỏ |
+| Attribute does not exist | No value stored | Use nullable/`Optional` per domain contract |
+| Attribute exists with empty string | Empty value present if schema/server permits | Validate separately; do not treat as absent |
+| Attribute has valid value | Readable data | Convert normally |
+| Attribute has value outside enum | Incompatible data or newer version | Fail clearly or support `UNKNOWN` intentionally |
+| Binary attribute while mapper expects `String` | Misconfigured `type`/mapping | Fix `@Attribute.type` |
+| Multi-valued while Java field is scalar | Cardinality mismatch | Change field to collection or define selection rule |
+| One unparseable value in collection | Heterogeneous entry data | Fail with attribute context; do not drop silently |
 
-Converter không nên trả null cho mọi lỗi parse. Làm vậy có thể biến dữ liệu sai thành “không có dữ liệu”, khiến lỗi chỉ xuất hiện ở tầng nghiệp vụ sau đó.
+Converters should not return `null` for every parse error. Doing so turns corrupt data into "missing data", delaying failures until downstream business logic.
 
-Với enum, quyết định rõ giá trị không nhận biết là lỗi dữ liệu hay trạng thái tương lai cần hỗ trợ. Với thuộc tính tùy chọn, cho phép field nullable và kiểm thử hành vi ODM khi attribute vắng mặt.
+For enums, explicitly decide whether unrecognized values are data errors or future states to support. For optional attributes, allow nullable fields and test ODM behavior when the attribute is absent.
 
-## 19. Những gì converter không làm
+## 19. What Converters Do Not Do
 
-| Yêu cầu | Converter có giải quyết? | Cơ chế phù hợp |
+| Requirement | Solved by Converter? | Appropriate Mechanism |
 |---|---|---|
-| String thành enum | Có | ConversionService converter |
-| byte[] thành value object | Có | Converter binary hai chiều |
-| DN string thành Name | Có converter LDAP mặc định | Spring LDAP default converters |
-| Đổi tên entry khi RDN thay đổi | Không chỉ bằng converter | ODM DN mapping/ModifyDN |
-| Escape LDAP filter | Không | LdapQueryBuilder/Filter API |
-| Escape DN input | Không | LdapNameBuilder/LdapEncoder phù hợp ngữ cảnh |
-| Kiểm tra objectClass/schema | Không | Directory schema/server |
-| Kiểm tra quyền đọc/ghi | Không | LDAP ACL và bind identity |
-| Bảo đảm giá trị duy nhất | Không | Schema constraint hoặc logic ứng dụng |
-| Đồng bộ nhiều entry | Không | Quy trình nghiệp vụ/LDAP operations |
-| Mã hóa mật khẩu | Không nên nhét vào converter chung | Cơ chế password/credential chuyên biệt và policy bảo mật |
+| `String` to enum | Yes | `ConversionService` converter |
+| `byte[]` to value object | Yes | Bidirectional binary converters |
+| DN string to `Name` | Built-in default LDAP converter | Spring LDAP default converters |
+| Renaming an entry when RDN changes | Not by converter alone | ODM DN mapping / ModifyDN |
+| Escaping LDAP filters | No | `LdapQueryBuilder` / Filter API |
+| Escaping DN input | No | `LdapNameBuilder` / context-appropriate `LdapEncoder` |
+| Validating `objectClass`/schema | No | Directory schema/server |
+| Enforcing read/write permissions | No | LDAP ACLs and bind identity |
+| Guaranteeing unique values | No | Schema constraints or application logic |
+| Synchronizing multiple entries | No | Business workflow / LDAP operations |
+| Encrypting passwords | Should not be stuffed into general converters | Dedicated password/credential mechanism and security policy |
 
-Đặc biệt, không viết converter String -> String để escape mọi giá trị LDAP. Escaping phụ thuộc ngữ cảnh: DN, search filter, LDIF và dữ liệu attribute có quy tắc khác nhau. Converter của ODM chỉ chuyển kiểu dữ liệu attribute; filter và DN được xây bằng API tương ứng.
+In particular, never write a `String -> String` converter to escape all LDAP values. Escaping is context-dependent: DNs, search filters, LDIF, and attribute data follow different rules. ODM converters only convert attribute data types; filters and DNs are constructed with their respective APIs.
 
-## 20. Kiểm tra converter trước khi gắn vào ODM
+## 20. Testing Converters Before Attaching to ODM
 
-Có thể test converter độc lập:
+Converters can be unit-tested independently:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -740,7 +740,7 @@ class EmploymentStatusConverterTest {
 }
 ~~~
 
-Test này xác minh logic converter, nhưng chưa chứng minh ODM thực sự dùng converter đó. Cần test thêm trên ConversionService:
+This test verifies converter logic, but does not prove ODM actually invokes that converter. Test `ConversionService` additionally:
 
 ~~~java
 DefaultConversionService conversionService =
@@ -765,26 +765,26 @@ assertEquals(
         conversionService.convert(EmploymentStatus.LEFT, String.class));
 ~~~
 
-Trong test thực tế, import assertTrue từ JUnit và cấu hình ConversionService cùng converter giống cấu hình ứng dụng. Kiểm tra cả canConvert lẫn giá trị kết quả; chỉ có bean tồn tại chưa chứng minh mapper đã sử dụng nó.
+In real tests, import `assertTrue` from JUnit and configure `ConversionService` and converters identically to the application configuration. Check both `canConvert` and converted values; merely having a bean exist does not prove the mapper uses it.
 
-## 21. Integration test round-trip qua LDAP
+## 21. Round-Trip Integration Testing Through LDAP
 
-Dùng LDAP test độc lập có schema cho inetOrgPerson và schema mở rộng cho employeeStatus qua appPersonAux. Không chạy thử dữ liệu schema tự định nghĩa trên production.
+Use an isolated test LDAP server with a schema supporting `inetOrgPerson` and an extended schema for `employeeStatus` via `appPersonAux`. Never test custom-defined schema data on production.
 
-Quy trình:
+Workflow:
 
-1. Tạo DirectoryPerson có employmentStatus = ACTIVE.
-2. Gọi ldapTemplate.create(person).
-3. Đọc raw LDAP attribute và xác nhận giá trị được lưu là active.
-4. Gọi findOne(...) hoặc repository để đọc entry lại.
-5. Xác nhận field Java trở thành EmploymentStatus.ACTIVE.
-6. Đổi trạng thái sang SUSPENDED và gọi update/save.
-7. Đọc raw attribute để xác nhận suspended.
-8. Thử giá trị LDAP không nằm trong enum và xác nhận lỗi được báo đúng.
-9. Thử attribute thiếu, binary, multi-valued và read-only theo mapping tương ứng.
-10. Kiểm tra converter không ảnh hưởng entity/attribute khác.
+1. Create `DirectoryPerson` with `employmentStatus = ACTIVE`.
+2. Call `ldapTemplate.create(person)`.
+3. Read the raw LDAP attribute and confirm the stored value is `active`.
+4. Call `findOne(...)` or the repository to read the entry back.
+5. Verify the Java field becomes `EmploymentStatus.ACTIVE`.
+6. Change status to `SUSPENDED` and call update/save.
+7. Read the raw attribute to confirm `suspended`.
+8. Test an LDAP value outside the enum and confirm the error is reported properly.
+9. Test missing, binary, multi-valued, and read-only attributes per their mappings.
+10. Verify converters do not affect unrelated entities/attributes.
 
-Ví dụ test minh họa:
+Illustrative test example:
 
 ~~~java
 @Test
@@ -812,123 +812,123 @@ void convertsStatusWhenCreatingAndReadingEntry() {
 }
 ~~~
 
-Đây là ví dụ khung; fixture, getter/setter, base DN và bean cấu hình phải khớp test project. Nên có bước đọc raw attribute riêng để chứng minh chiều ghi lưu đúng chuỗi, không chỉ chứng minh Java object sau read có trạng thái đúng.
+This is a skeleton example; fixtures, getters/setters, base DN, and configuration beans must match your test project. Include a separate raw attribute read step to prove the write path stored the right string, not just that the Java object holds the expected state after reading.
 
-## 22. Kiểm thử schema, version và cấu hình thật
+## 22. Verifying Real Schema, Version, and Configuration
 
-Trước khi kết luận converter hoạt động, kiểm tra:
+Before concluding that converters are working, verify:
 
-- Phiên bản Spring LDAP được resolve thực tế.
-- Dependency không kéo đồng thời nhiều version Spring LDAP.
-- ODM dùng đúng ObjectDirectoryMapper.
-- LdapTemplate mà repository dùng chính là template đã cấu hình mapper.
-- Converter được đăng ký trong ConversionService mà mapper nhận.
-- Spring LDAP default converters không bị bỏ khi custom ConversionService.
-- Entity dùng annotation từ org.springframework.ldap.odm.annotations.
-- @Id có kiểu Name.
-- @Attribute.syntax và @Attribute.type khớp schema/provider.
-- Directory schema cho phép attribute và objectClass tương ứng.
-- Bind identity có quyền đọc/ghi attribute.
-- Test có dữ liệu đại diện: absent, valid, invalid, multi-valued, binary.
+- The actual resolved Spring LDAP version.
+- Dependencies do not pull in multiple Spring LDAP versions simultaneously.
+- ODM uses the right `ObjectDirectoryMapper`.
+- The `LdapTemplate` used by repositories is the same template configured with the mapper.
+- Converters are registered in the `ConversionService` passed to the mapper.
+- Spring LDAP default converters were not dropped when configuring a custom `ConversionService`.
+- Entities use annotations from `org.springframework.ldap.odm.annotations`.
+- `@Id` has type `Name`.
+- `@Attribute.syntax` and `@Attribute.type` match the schema/provider.
+- Directory schema permits the corresponding attributes and `objectClass`.
+- Bind identity has read/write permissions on the attributes.
+- Tests cover representative data: absent, valid, invalid, multi-valued, and binary.
 
-Một dấu hiệu hay gặp là converter test unit chạy qua nhưng repository vẫn báo lỗi chuyển đổi. Nguyên nhân thường là converter đã được tạo nhưng chưa nằm trong ConversionService mà ODM sử dụng, hoặc repository đang nhận một LdapTemplate khác.
+A common symptom is unit tests for converters passing while repositories still throw conversion errors. The usual cause is that the converter was created but is not inside the `ConversionService` used by ODM, or the repository is receiving a different `LdapTemplate`.
 
-## 23. Chuyển từ ConverterManager cũ sang ConversionService
+## 23. Migrating from Legacy `ConverterManager` to `ConversionService`
 
-Nếu ứng dụng đang dùng API cũ, lập kế hoạch chuyển đổi theo từng bước:
+If an application still uses legacy APIs, plan a step-by-step migration:
 
-| API cũ | Hướng thay thế từ Spring LDAP 3.3+ |
+| Legacy API | Replacement from Spring LDAP 3.3+ |
 |---|---|
-| ConverterManager | Spring ConversionService |
-| ConverterManagerImpl | DefaultConversionService hoặc ConversionService phù hợp |
-| ConversionServiceConverterManager | Dùng ConversionService trực tiếp |
-| ConverterManagerFactoryBean | Tự đăng ký converter vào ConversionService |
-| org.springframework.ldap.odm.typeconversion.impl.Converter | org.springframework.core.convert.converter.Converter<S,T> |
-| DefaultObjectDirectoryMapper.setConverterManager(...) | DefaultObjectDirectoryMapper.setConversionService(...) |
-| Converter mặc định cấu hình thủ công đời cũ | ConverterUtils.addDefaultConverters(...) |
+| `ConverterManager` | Spring `ConversionService` |
+| `ConverterManagerImpl` | `DefaultConversionService` or appropriate `ConversionService` |
+| `ConversionServiceConverterManager` | Use `ConversionService` directly |
+| `ConverterManagerFactoryBean` | Register converters directly in `ConversionService` |
+| `org.springframework.ldap.odm.typeconversion.impl.Converter` | `org.springframework.core.convert.converter.Converter<S,T>` |
+| `DefaultObjectDirectoryMapper.setConverterManager(...)` | `DefaultObjectDirectoryMapper.setConversionService(...)` |
+| Legacy manually configured default converters | `ConverterUtils.addDefaultConverters(...)` |
 
-Checklist migration:
+Migration checklist:
 
-1. Ghi nhận phiên bản Spring LDAP hiện tại và các API deprecated đang sử dụng.
-2. Liệt kê converter cũ, kiểu nguồn/đích và LDAP syntax liên quan.
-3. Chuyển từng converter sang Spring Converter<S,T>.
-4. Tạo ConversionService và đăng ký default converters của Spring LDAP.
-5. Gắn ConversionService vào DefaultObjectDirectoryMapper.
-6. Gắn mapper vào LdapTemplate được repository sử dụng.
-7. Chạy unit test converter và integration test round-trip.
-8. Xác minh các trường binary, temporal và collection.
-9. Chỉ xóa cấu hình cũ sau khi toàn bộ mapping đã được kiểm chứng.
+1. Record the current Spring LDAP version and deprecated APIs in use.
+2. List legacy converters, source/target types, and associated LDAP syntaxes.
+3. Convert each converter to Spring `Converter<S,T>`.
+4. Create `ConversionService` and register Spring LDAP's default converters.
+5. Attach `ConversionService` to `DefaultObjectDirectoryMapper`.
+6. Attach the mapper to the `LdapTemplate` used by repositories.
+7. Run converter unit tests and round-trip integration tests.
+8. Verify binary, temporal, and collection fields.
+9. Remove legacy configuration only after all mappings are verified.
 
-Không đổi dependency version chỉ để dùng một API mới nếu Spring Boot BOM hoặc module khác chưa tương thích. Cập nhật phiên bản theo dependency management của dự án và chạy bộ test tích hợp phù hợp.
+Do not change dependency versions merely to use a newer API if your Spring Boot BOM or other modules are not yet compatible. Upgrade versions through project dependency management and run the appropriate integration test suite.
 
-## 24. Lỗi thường gặp và cách chẩn đoán
+## 24. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Không convert String sang enum | Chưa đăng ký converter đọc | Thêm Converter<String, Enum> vào ConversionService |
-| Đọc được nhưng ghi lỗi | Thiếu converter chiều Java sang LDAP | Đăng ký Converter<Enum, String> |
-| Converter không được gọi | Mapper đang dùng ConversionService khác | Kiểm tra bean wiring của LdapTemplate |
-| Mất Name/String conversion sau khi custom | Custom ConversionService thiếu converter mặc định LDAP | Gọi ConverterUtils.addDefaultConverters |
-| Code cũ cảnh báo deprecated | Dùng ConverterManager hoặc ConverterManagerFactoryBean từ 3.3+ | Chuyển sang ConversionService |
-| Repository không dùng ODM mong muốn | Dùng sai LdapTemplate hoặc sai bean name | Kiểm tra repository template wiring |
-| Binary bị lỗi kiểu | Field/annotation type không khớp | Dùng byte[] và Attribute.Type.BINARY |
-| Date lệch giờ | Không thống nhất timezone/format | Chọn UTC/offset và converter tường minh |
-| Giá trị lạ biến thành null | Converter nuốt lỗi parse | Báo lỗi hoặc định nghĩa UNKNOWN có chủ đích |
-| Multi-valued bị mất phần tử | Field/cardinality không khớp hoặc mapping collection sai | Kiểm thử Set/List và schema |
-| LDAP từ chối attribute | Schema không cho phép hoặc ACL thiếu | Kiểm tra objectClass, syntax, ACL |
-| Update field read-only bị lỗi | Operational attribute bị ghi lại | Dùng readonly=true hoặc loại khỏi mapping ghi |
-| Custom converter String -> String áp dụng quá rộng | Converter không phân biệt attribute cụ thể | Dùng value object/kiểu riêng hoặc mapping thủ công |
-| @DnAttribute không nhận kiểu custom | Annotation chỉ hỗ trợ String | Chuyển đổi DN component riêng; không áp converter tùy ý vào @DnAttribute |
+| Cannot convert `String` to enum | Read converter not registered | Add `Converter<String, Enum>` to `ConversionService` |
+| Read works but write fails | Missing Java-to-LDAP converter | Register `Converter<Enum, String>` |
+| Converter is never called | Mapper is using a different `ConversionService` | Check `LdapTemplate` bean wiring |
+| Lost `Name`/`String` conversion after customization | Custom `ConversionService` missing default LDAP converters | Call `ConverterUtils.addDefaultConverters` |
+| Legacy code warns deprecated | Using `ConverterManager` or `ConverterManagerFactoryBean` on 3.3+ | Migrate to `ConversionService` |
+| Repository does not use expected ODM | Wrong `LdapTemplate` or wrong bean name | Check repository template wiring |
+| Binary type error | Mismatched field/annotation type | Use `byte[]` and `Attribute.Type.BINARY` |
+| Date timezone drift | Inconsistent timezone/format | Choose UTC/offset and explicit converters |
+| Unknown value turns into `null` | Converter swallows parse errors | Throw error or explicitly define `UNKNOWN` |
+| Multi-valued attribute loses elements | Field/cardinality mismatch or wrong collection mapping | Test `Set`/`List` and schema |
+| LDAP rejects attribute | Disallowed by schema or missing ACL | Check `objectClass`, syntax, ACLs |
+| Updating read-only field fails | Operational attribute written back | Use `readonly=true` or exclude from write mapping |
+| Custom `String -> String` converter applies too broadly | Converter cannot distinguish specific attributes | Use distinct value objects/types or manual mapping |
+| `@DnAttribute` rejects custom type | Annotation only supports `String` | Convert DN components separately; do not rely on arbitrary converters on `@DnAttribute` |
 
-Khi đọc stack trace, tìm nguyên nhân gốc: không tìm thấy converter, converter ném lỗi parse, JNDI trả kiểu không mong đợi, schema từ chối ghi hay ACL từ chối thao tác. Không quy mọi lỗi thành “ODM không hỗ trợ kiểu này”.
+When reading stack traces, locate the root cause: missing converter, converter threw a parse error, JNDI returned an unexpected type, schema rejected the write, or ACL denied the operation. Do not attribute every error to "ODM doesn't support this type".
 
-## 25. Bài tập thực hành
+## 25. Practice Exercise
 
-**Bối cảnh:** hệ thống nhân sự lưu employeeStatus dưới dạng Directory String với các giá trị active, suspended, left. Ứng dụng Java muốn dùng enum EmploymentStatus. Một số entry có jpegPhoto dạng binary và modifyTimestamp chỉ đọc.
+**Scenario:** an HR system stores `employeeStatus` as a Directory String with values `active`, `suspended`, `left`. The Java application wants to use the `EmploymentStatus` enum. Some entries have binary `jpegPhoto` and read-only `modifyTimestamp`.
 
-Thực hiện trên LDAP test:
+Execute against a test LDAP server:
 
-1. Xác định phiên bản Spring LDAP và Spring Data LDAP đang dùng từ dependency graph của ứng dụng.
-2. Viết bảng quyết định API converter tương ứng phiên bản đó.
-3. Tạo enum EmploymentStatus có giá trị directory tường minh.
-4. Viết converter đọc String sang enum và converter ghi enum sang String.
-5. Đăng ký hai converter trong ConversionService.
-6. Với Spring LDAP 3.3+, gọi ConverterUtils.addDefaultConverters(...) trước khi thêm converter nghiệp vụ.
-7. Gắn ConversionService vào DefaultObjectDirectoryMapper, sau đó gắn mapper vào LdapTemplate.
-8. Nếu dùng Spring Boot, thử đăng ký converter dưới dạng bean và xác minh mapper auto-config nhận chúng.
-9. Tạo entity có @Id Name, @Attribute employeeStatus, binary jpegPhoto và read-only modifyTimestamp.
-10. Dùng LdapTemplate hoặc LdapRepository tạo entry rồi đọc lại; kiểm tra raw LDAP value và Java enum.
-11. Thử giá trị pending-review ngoài enum; xác định lỗi và chính sách tương thích.
-12. Viết converter cho EmployeeCode value object và kiểm tra validation.
-13. Thử một attribute multi-valued ánh xạ thành Set<Name> hoặc collection phù hợp.
-14. Kiểm tra trường hợp attribute vắng mặt và attribute rỗng.
-15. Viết integration test xác minh schema/ACL và round-trip trên directory test.
-16. Nếu dự án còn dùng ConverterManager, lập migration checklist sang ConversionService mà không thay đổi semantics dữ liệu.
+1. Determine the exact Spring LDAP and Spring Data LDAP versions from the application's dependency graph.
+2. Draft a converter API decision table matching that version.
+3. Create the `EmploymentStatus` enum with explicit directory values.
+4. Write a read converter (`String` to enum) and a write converter (enum to `String`).
+5. Register both converters in `ConversionService`.
+6. With Spring LDAP 3.3+, call `ConverterUtils.addDefaultConverters(...)` before adding business converters.
+7. Attach `ConversionService` to `DefaultObjectDirectoryMapper`, then attach the mapper to `LdapTemplate`.
+8. If using Spring Boot, try registering converters as beans and verify Boot's auto-configured mapper picks them up.
+9. Create an entity with `@Id Name`, `@Attribute` `employeeStatus`, binary `jpegPhoto`, and read-only `modifyTimestamp`.
+10. Use `LdapTemplate` or `LdapRepository` to create an entry and read it back; inspect both the raw LDAP value and Java enum.
+11. Test an out-of-enum value `pending-review`; observe the error and compatibility policy.
+12. Write converters for the `EmployeeCode` value object and verify validation.
+13. Test a multi-valued attribute mapped to `Set<Name>` or an appropriate collection.
+14. Test absent and empty attribute cases.
+15. Write integration tests verifying schema/ACLs and round-trips against the test directory.
+16. If the project still uses `ConverterManager`, prepare a migration checklist to `ConversionService` without altering data semantics.
 
-**Tiêu chí hoàn thành:** người học chọn đúng API theo phiên bản Spring LDAP, đăng ký được converter hai chiều, chứng minh LdapTemplate/repository sử dụng đúng mapper, giữ nguyên dữ liệu LDAP khi round-trip và phân biệt được lỗi conversion với lỗi schema/ACL.
+**Completion criteria:** the learner selects the right API for their Spring LDAP version, registers bidirectional converters, proves `LdapTemplate`/repositories use the configured mapper, preserves LDAP data across round-trips, and distinguishes conversion errors from schema/ACL errors.
 
-## 26. Tổng kết và tài liệu tham khảo
+## 26. Summary and References
 
-Cấu hình chuyển đổi kiểu trong Spring Data LDAP phải theo đúng mapping layer của Spring LDAP ODM. Repository sử dụng annotation ODM của Spring LDAP và dựa vào LdapTemplate/ObjectDirectoryMapper để đọc ghi entity.
+Configuring type conversion in Spring Data LDAP must follow Spring LDAP ODM's mapping layer. Repositories use Spring LDAP ODM annotations and rely on `LdapTemplate`/`ObjectDirectoryMapper` to read and write entities.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Xác định phiên bản Spring LDAP trước khi chọn API.
-- Từ 3.3+, dùng Spring ConversionService trực tiếp; các API ConverterManager cũ đã deprecated.
-- Đăng ký converter cho cả chiều đọc và chiều ghi nếu entity cần round-trip.
-- Dùng ConverterUtils.addDefaultConverters(...) khi tự tạo ConversionService để giữ converter mặc định của Spring LDAP.
-- Dùng @Attribute(type = BINARY) cho dữ liệu binary và syntax OID đúng với schema.
-- Kiểm soát timezone/format khi chuyển dữ liệu thời gian.
-- Đảm bảo repository và LdapTemplate dùng cùng mapper đã cấu hình.
-- Kiểm thử raw LDAP values và entity Java sau khi đọc lại.
-- Converter không thay thế validation, DN/filter escaping, schema hoặc ACL.
+- Determine your Spring LDAP version before choosing an API.
+- From 3.3+, use Spring `ConversionService` directly; legacy `ConverterManager` APIs are deprecated.
+- Register converters for both read and write directions if entities need round-trips.
+- Call `ConverterUtils.addDefaultConverters(...)` when creating a custom `ConversionService` to retain Spring LDAP's default converters.
+- Use `@Attribute(type = BINARY)` for binary data and the exact syntax OID matching the schema.
+- Control timezone/format explicitly when converting temporal data.
+- Ensure repositories and `LdapTemplate` share the same configured mapper.
+- Verify raw LDAP values as well as Java entities after re-reading.
+- Converters do not replace validation, DN/filter escaping, schemas, or ACLs.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): cấu hình ODM, converter với Spring Boot và ứng dụng không dùng Boot, annotation và mapping methods.
-- [Spring LDAP — DefaultObjectDirectoryMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/core/impl/DefaultObjectDirectoryMapper.html): setConversionService và setConverterManager deprecated.
-- [Spring LDAP — ConverterUtils API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/convert/ConverterUtils.html): đăng ký converter mặc định, có từ 3.3.
-- [Spring LDAP — Attribute annotation API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html): name, syntax, type và readonly.
-- [Spring LDAP — Deprecated API list](https://docs.spring.io/spring-ldap/reference/api/java/deprecated-list.html): các API chuyển đổi cũ và hướng thay thế.
-- [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): repository yêu cầu ODM annotations và ID kiểu javax.naming.Name.
-- [Spring LDAP 3.2 API — ConverterManager](https://docs.spring.io/spring-ldap/docs/3.2.x/api/org/springframework/ldap/odm/typeconversion/ConverterManager.html): tài liệu tham khảo cho ứng dụng chưa nâng lên 3.3.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): ODM configuration, converters with Spring Boot and non-Boot applications, annotations, and mapping methods.
+- [Spring LDAP — DefaultObjectDirectoryMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/core/impl/DefaultObjectDirectoryMapper.html): `setConversionService` and deprecated `setConverterManager`.
+- [Spring LDAP — ConverterUtils API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/convert/ConverterUtils.html): registering default converters, available since 3.3.
+- [Spring LDAP — Attribute annotation API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html): `name`, `syntax`, `type`, and `readonly`.
+- [Spring LDAP — Deprecated API list](https://docs.spring.io/spring-ldap/reference/api/java/deprecated-list.html): legacy conversion APIs and replacements.
+- [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): repositories requiring ODM annotations and `javax.naming.Name` IDs.
+- [Spring LDAP 3.2 API — ConverterManager](https://docs.spring.io/spring-ldap/docs/3.2.x/api/org/springframework/ldap/odm/typeconversion/ConverterManager.html): reference for applications not yet upgraded to 3.3.

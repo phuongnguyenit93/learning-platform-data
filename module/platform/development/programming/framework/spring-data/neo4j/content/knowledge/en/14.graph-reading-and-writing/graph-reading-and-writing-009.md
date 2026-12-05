@@ -1,20 +1,20 @@
-# Không có dirty checking: thời điểm thay đổi Java được ghi vào Neo4j
+# No Dirty Checking: When Java Changes Are Written to Neo4j
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thay đổi một entity Java không tự động được ghi vào Neo4j.
-- Xác định thao tác nào thực sự kích hoạt việc ghi dữ liệu trong Spring Data Neo4j (SDN).
-- Phân biệt vai trò của `save()`, `@Transactional` và thời điểm commit transaction.
-- Cập nhật node và relationship có chủ đích, đồng thời sử dụng đúng đối tượng trả về từ thao tác lưu.
-- Nhận biết tình huống custom Cypher đã thay đổi cơ sở dữ liệu nhưng object Java trong bộ nhớ vẫn giữ dữ liệu cũ.
+- Explain why modifying a Java entity does not automatically write changes to Neo4j.
+- Identify which operations actually trigger data writes in Spring Data Neo4j (SDN).
+- Distinguish the roles of `save()`, `@Transactional`, and transaction commit timing.
+- Update nodes and relationships intentionally, and properly use the object returned from a save operation.
+- Recognize situations where custom Cypher has modified the database while in-memory Java objects still hold stale data.
 
-## 1. Thay đổi object Java không đồng nghĩa thay đổi dữ liệu Neo4j
+## 1. Modifying a Java Object Does Not Mean Modifying Neo4j Data
 
-Trong ứng dụng Spring Data Neo4j, entity Java là mô hình đối tượng dùng để biểu diễn node và relationship. Khi đọc một entity từ repository, SDN truy vấn Neo4j và ánh xạ kết quả thành object Java.
+In a Spring Data Neo4j application, a Java entity is an object model representing nodes and relationships. When reading an entity from a repository, SDN queries Neo4j and maps the result into a Java object.
 
-Sau khi object được tạo, ứng dụng có thể thay đổi các field của nó:
+Once the object is instantiated, the application can modify its fields:
 
 ```java
 Customer customer = customerRepository.findById("C-100")
@@ -23,39 +23,39 @@ Customer customer = customerRepository.findById("C-100")
 customer.setDisplayName("An Nguyen");
 ```
 
-Dòng `setDisplayName` chỉ thay đổi object đang nằm trong bộ nhớ của ứng dụng. Neo4j không tự nhận được thông báo rằng field Java đã thay đổi.
+The `setDisplayName` call only modifies the object sitting in application memory. Neo4j receives no automatic notification that a Java field changed.
 
-Spring Data Neo4j không cung cấp cơ chế dirty checking tự động như JPA/Hibernate. Nó không duy trì một persistence context theo dõi mọi thay đổi trên entity đã đọc để tự động phát lệnh cập nhật khi transaction kết thúc.
+Spring Data Neo4j does not provide automatic dirty checking like JPA/Hibernate. It does not maintain a persistence context that tracks every change on loaded entities to automatically emit update statements when a transaction ends.
 
-Muốn ghi thay đổi xuống Neo4j, ứng dụng phải gọi một thao tác ghi rõ ràng, thường là:
+To persist changes to Neo4j, the application must invoke an explicit write operation, typically:
 
 - `repository.save(entity)`
 - `neo4jTemplate.save(entity)`
-- Một lệnh ghi Cypher thông qua `@Query`, `Neo4jClient` hoặc API tương ứng.
+- A Cypher write command via `@Query`, `Neo4jClient`, or a corresponding API.
 
-Nếu chỉ thay đổi object rồi kết thúc phương thức, dữ liệu trong Neo4j vẫn giữ giá trị cũ.
+If you merely mutate the object and return from the method, the data in Neo4j retains its old value.
 
-## 2. Luồng đọc, thay đổi và ghi dữ liệu
+## 2. The Read, Modify, and Write Flow
 
-Một luồng cập nhật thông thường có ba bước:
+A standard update flow has three steps:
 
-1. Đọc entity từ repository.
-2. Thay đổi trạng thái object theo nghiệp vụ.
-3. Gọi `save()` để SDN ghi trạng thái entity xuống Neo4j.
+1. Read the entity from the repository.
+2. Modify object state according to business logic.
+3. Call `save()` so SDN writes the entity state to Neo4j.
 
 ```mermaid
 flowchart TD
-    A["Repository: findById()"] --> B["Neo4j trả dữ liệu"]
-    B --> C["SDN ánh xạ thành Java entity"]
-    C --> D["Service thay đổi field Java"]
-    D --> E{"Có gọi thao tác ghi?"}
-    E -->|"Không"| F["Object chỉ đổi trong bộ nhớ"]
-    E -->|"Có: save() / Cypher"| G["SDN hoặc driver gửi lệnh ghi"]
-    G --> H["Neo4j cập nhật graph"]
+    A["Repository: findById()"] --> B["Neo4j returns data"]
+    B --> C["SDN maps into Java entity"]
+    C --> D["Service modifies Java fields"]
+    D --> E{"Is a write operation called?"}
+    E -->|"No"| F["Object changes only in memory"]
+    E -->|"Yes: save() / Cypher"| G["SDN or driver sends write command"]
+    G --> H["Neo4j updates graph"]
     H --> I["Transaction commit"]
 ```
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 Customer customer = customerRepository.findById("C-100")
@@ -63,22 +63,22 @@ Customer customer = customerRepository.findById("C-100")
 
 customer.setDisplayName("An Nguyen");
 
-// Ghi trạng thái entity xuống Neo4j
+// Write entity state to Neo4j
 Customer saved = customerRepository.save(customer);
 ```
 
-Sau khi `save()` hoàn tất thành công, SDN đã thực hiện thao tác ghi trong transaction hiện hành. Nếu không có transaction bên ngoài, thao tác repository thường chạy trong transaction do Spring Data quản lý. Nếu có transaction service bao quanh, lệnh ghi tham gia transaction đó và được commit khi transaction kết thúc thành công.
+Once `save()` completes successfully, SDN has executed the write operation in the active transaction. Without an enclosing transaction, a repository operation usually runs in a Spring Data-managed transaction. With an enclosing service transaction, the write joins that transaction and commits when the transaction completes successfully.
 
-Cần phân biệt hai thời điểm:
+Distinguish two points in time:
 
-- **Gọi save:** yêu cầu ghi được thực thi trong transaction.
-- **Commit:** transaction được xác nhận và các thay đổi trở nên bền vững đối với các transaction khác theo cơ chế của Neo4j.
+- **Calling save:** the write request is executed within the transaction.
+- **Commit:** the transaction is committed and changes become durable and visible to other transactions according to Neo4j's semantics.
 
-Vì vậy, trong một service có `@Transactional`, `save()` có thể hoàn tất lệnh ghi trước khi phương thức service trả về, nhưng transaction chỉ commit khi toàn bộ phương thức kết thúc thành công. Nếu có lỗi làm transaction rollback, các thay đổi trong transaction đó sẽ không được commit.
+Therefore, in a service annotated with `@Transactional`, `save()` may finish its write command before the service method returns, while the transaction only commits once the entire method completes successfully. If an error causes the transaction to roll back, changes inside that transaction are not committed.
 
-## 3. Vai trò của save() trong repository
+## 3. Role of save() in a Repository
 
-Repository kế thừa `Neo4jRepository<T, ID>` cung cấp phương thức `save()` để lưu entity:
+A repository extending `Neo4jRepository<T, ID>` provides `save()` to persist entities:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -88,22 +88,22 @@ public interface CustomerRepository
 }
 ```
 
-Giả sử entity `Customer` có constructor nhận mã và tên, có thể sử dụng:
+Assuming the `Customer` entity has a constructor taking code and name, you can use it as follows:
 
 ```java
 Customer customer = new Customer("C-100", "An");
 Customer savedCustomer = customerRepository.save(customer);
 ```
 
-`save()` dùng cho cả entity mới và entity đã tồn tại. SDN dựa trên metadata định danh, version và trạng thái entity để thực hiện thao tác lưu phù hợp.
+`save()` works for both new and existing entities. SDN uses identity metadata, version, and entity state to execute the appropriate save operation.
 
-Không nên hiểu `save()` là một lệnh chỉ cập nhật đúng field vừa thay đổi. SDN ánh xạ entity và các quan hệ được mô hình hóa để tạo thao tác ghi tương ứng. Vì vậy, cần hiểu rõ cấu trúc entity, các thuộc tính quan hệ và dữ liệu nào đang được cung cấp cho thao tác lưu.
+Do not treat `save()` as a command that updates only the single field you just modified. SDN maps the entity and its modeled relationships to generate the corresponding write operations. Consequently, you must understand the entity structure, relationship fields, and what data is supplied to the save call.
 
-Ví dụ, khi cập nhật một entity có các relationship được ánh xạ, hãy bảo đảm object graph chứa đúng trạng thái mà nghiệp vụ muốn lưu. Nếu chỉ có một phần dữ liệu, hãy chọn cách truy vấn và cập nhật phù hợp để không vô tình ghi trạng thái thiếu hoặc thay đổi các quan hệ ngoài ý muốn.
+For instance, when updating an entity with mapped relationships, ensure the object graph contains the exact state the business logic intends to save. If you only have partial data, choose an appropriate query and update approach so you do not accidentally persist incomplete state or alter relationships unintentionally.
 
-## 4. Đặt save() trong service và transaction
+## 4. Placing save() in Services and Transactions
 
-Một service thường là nơi thích hợp để kết hợp đọc, kiểm tra nghiệp vụ, thay đổi entity và lưu dữ liệu trong cùng một đơn vị công việc.
+A service is normally the right place to combine reading, business validation, entity mutation, and saving within one unit of work.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -132,17 +132,17 @@ public class CustomerService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `findById()` đọc dữ liệu trong transaction của service.
-- Service kiểm tra sự tồn tại và thay đổi entity.
-- `save()` phát lệnh ghi rõ ràng.
-- Khi phương thức service kết thúc bình thường, transaction được commit.
-- Nếu có exception làm transaction rollback theo cấu hình Spring, các thay đổi của transaction sẽ bị hủy.
+- `findById()` reads data within the service transaction.
+- The service checks existence and mutates the entity.
+- `save()` issues an explicit write command.
+- When the service method returns normally, the transaction commits.
+- If an exception triggers a rollback under Spring configuration, the transaction's changes are discarded.
 
-`@Transactional` xác định ranh giới transaction. Nó không bật dirty checking và không tự lưu mọi object được thay đổi trong phương thức.
+`@Transactional` defines transaction boundaries. It does not enable dirty checking and does not automatically save every object modified inside the method.
 
-Một transaction có thể chứa nhiều thao tác đọc và ghi:
+A single transaction can contain multiple reads and writes:
 
 ```java
 @Transactional
@@ -162,11 +162,11 @@ public void transferOwnership(
 }
 ```
 
-Việc đọc và ghi nằm trong cùng transaction giúp các thao tác thuộc cùng nghiệp vụ được commit hoặc rollback như một đơn vị. Tuy nhiên, thao tác lưu vẫn phải được gọi rõ ràng.
+Placing reads and writes inside the same transaction ensures operations belonging to the same business action commit or roll back as a unit. Even so, the save operation must still be called explicitly.
 
-## 5. save() trả về entity đã lưu
+## 5. save() Returns the Saved Entity
 
-Một điểm quan trọng là cần sử dụng kết quả trả về từ `save()`, đặc biệt khi entity có định danh được sinh tự động, version hoặc sử dụng mô hình bất biến.
+An important practice is using the return value of `save()`, especially when the entity has auto-generated identifiers, versions, or uses an immutable model.
 
 ```java
 Customer customer = new Customer("An");
@@ -176,21 +176,21 @@ Customer savedCustomer = customerRepository.save(customer);
 System.out.println(savedCustomer.getId());
 ```
 
-Khi lưu entity mới, SDN có thể nhận ID được Neo4j cấp hoặc áp dụng generator đã cấu hình. Giá trị định danh được đồng bộ vào kết quả lưu. Với entity có version, giá trị version cũng được quản lý theo cơ chế ánh xạ.
+When saving a new entity, SDN may receive an ID assigned by Neo4j or apply a configured generator. The identifier value is synchronized onto the saved result. For versioned entities, the version value is likewise managed by the mapping mechanism.
 
-Với entity mutable, SDN có thể cập nhật các thuộc tính có thể ghi của object. Với entity immutable, SDN có thể tạo instance mới chứa các giá trị được cập nhật. Vì vậy, nên dùng object trả về từ `save()` làm trạng thái mới nhất:
+For mutable entities, SDN may update writable fields on the object. For immutable entities, SDN may construct a new instance containing the updated values. Therefore, use the object returned from `save()` as the latest state:
 
 ```java
 customer = customerRepository.save(customer);
 ```
 
-Không nên giả định mọi entity đều giữ nguyên cùng object reference sau khi lưu. Điều quan trọng là sử dụng instance phản ánh kết quả của thao tác lưu.
+Do not assume every entity retains the exact same object reference after saving. What matters is using the instance that reflects the outcome of the save operation.
 
-## 6. Thay đổi relationship cũng cần thao tác ghi
+## 6. Relationship Changes Also Require a Write Operation
 
-Dirty checking không chỉ liên quan đến property của node. Thay đổi collection hoặc field quan hệ trong Java cũng không tự cập nhật relationship trong Neo4j.
+Dirty checking does not apply only to node properties. Modifying a relationship collection or field in Java does not automatically update relationships in Neo4j either.
 
-Ví dụ entity `Person` có danh sách bạn bè:
+Example `Person` entity with a list of friends:
 
 ```java
 @Node("Person")
@@ -210,7 +210,7 @@ public class Person {
 }
 ```
 
-Thay đổi collection:
+Modifying the collection:
 
 ```java
 Person person = personRepository.findById("P-100")
@@ -222,19 +222,19 @@ Person friend = personRepository.findById("P-200")
 person.addFriend(friend);
 ```
 
-Chưa có relationship nào được ghi chỉ vì `addFriend()` được gọi. Cần lưu entity:
+No relationship is written just because `addFriend()` was called. You must save the entity:
 
 ```java
 Person savedPerson = personRepository.save(person);
 ```
 
-Sau thao tác lưu, SDN sử dụng metadata `@Relationship` để ánh xạ quan hệ trong object graph thành relationship trong Neo4j.
+Upon saving, SDN uses `@Relationship` metadata to map the associations in the object graph into relationships in Neo4j.
 
-Khi xóa một phần tử khỏi collection, cũng cần gọi thao tác ghi để yêu cầu SDN đồng bộ trạng thái quan hệ theo mô hình được ánh xạ. Hãy cẩn trọng với object graph chỉ chứa một phần dữ liệu: nếu nghiệp vụ muốn cập nhật riêng một relationship, một câu Cypher có phạm vi rõ ràng có thể dễ kiểm soát hơn việc lưu một aggregate không đầy đủ.
+When removing an element from a collection, you must also invoke a write operation to instruct SDN to synchronize the relationship state according to the mapped model. Be careful with partially populated object graphs: if the business action only wants to update a single relationship, a clearly scoped Cypher statement may be easier to control than saving an incomplete aggregate.
 
-## 7. Neo4jTemplate cũng yêu cầu thao tác ghi rõ ràng
+## 7. Neo4jTemplate Also Requires an Explicit Write Operation
 
-Nếu không dùng repository, ứng dụng có thể gọi `Neo4jTemplate`:
+If you do not use a repository, the application can call `Neo4jTemplate`:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jTemplate;
@@ -258,13 +258,13 @@ public class CustomerWriter {
 }
 ```
 
-`Neo4jTemplate.save()` là thao tác ghi tường minh. Việc thay đổi object trước đó không tự kích hoạt ghi; chính lời gọi `save()` mới yêu cầu SDN lưu entity.
+`Neo4jTemplate.save()` is an explicit write operation. Mutating the object beforehand does not trigger a write on its own; it is the `save()` call that instructs SDN to persist the entity.
 
-Có thể chọn repository khi cần API CRUD quen thuộc và template khi cần điều khiển tầng dữ liệu linh hoạt hơn. Cả hai vẫn tuân theo nguyên tắc: thay đổi Java object và ghi xuống Neo4j là hai hành động riêng biệt.
+You can choose repositories when you want familiar CRUD APIs and templates when you need more flexible data-layer control. Both still follow the same principle: mutating a Java object and writing to Neo4j are two separate actions.
 
-## 8. Custom Cypher thay đổi graph nhưng không tự đồng bộ object Java
+## 8. Custom Cypher Updates the Graph Without Automatically Syncing Java Objects
 
-Một truy vấn Cypher có thể cập nhật trực tiếp node hoặc relationship:
+A Cypher query can update a node or relationship directly:
 
 ```cypher
 MATCH (c:Customer {id: $id})
@@ -272,9 +272,9 @@ SET c.displayName = $newName
 RETURN c
 ```
 
-Khi gọi truy vấn này qua `@Query`, `Neo4jClient` hoặc driver, dữ liệu trong Neo4j được cập nhật trong transaction. Nhưng một object `Customer` đã được đọc trước đó trong bộ nhớ không tự thay đổi theo kết quả Cypher.
+When executing this query via `@Query`, `Neo4jClient`, or the driver, data in Neo4j is updated within the transaction. However, a `Customer` object previously loaded into memory does not automatically update to match the Cypher result.
 
-Ví dụ:
+For example:
 
 ```java
 Customer customer = customerRepository.findById("C-100")
@@ -282,22 +282,22 @@ Customer customer = customerRepository.findById("C-100")
 
 customerRepository.renameWithCypher("C-100", "An Nguyen");
 
-// Object đã đọc trước đó không tự nhận giá trị mới.
+// The previously read object does not automatically receive the new value.
 System.out.println(customer.getDisplayName());
 ```
 
-Nếu cần trạng thái mới nhất, hãy dùng kết quả trả về của truy vấn nếu được ánh xạ phù hợp, hoặc đọc lại entity:
+If you need the latest state, use the query's mapped return value when appropriate, or reload the entity:
 
 ```java
 Customer refreshed = customerRepository.findById("C-100")
     .orElseThrow();
 ```
 
-Không nên giữ một object cũ rồi giả định nó luôn phản ánh dữ liệu mới nhất trong Neo4j. Khi có nhiều luồng ghi, dữ liệu trong bộ nhớ có thể trở nên lỗi thời sau khi một truy vấn khác cập nhật graph.
+Do not hold onto an old object and assume it always reflects the latest data in Neo4j. When multiple write paths exist, in-memory data can become stale after another query updates the graph.
 
-## 9. @Version không phải dirty checking
+## 9. @Version Is Not Dirty Checking
 
-SDN hỗ trợ optimistic locking thông qua trường `@Version`. Version giúp phát hiện trường hợp một entity đã bị thay đổi bởi transaction khác kể từ lúc được đọc.
+SDN supports optimistic locking via a `@Version` field. Version detects when an entity has been modified by another transaction since it was read.
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -317,53 +317,53 @@ public class Customer {
 }
 ```
 
-Khi lưu entity, SDN có thể sử dụng version để kiểm tra tính nhất quán và cập nhật version. Nếu một cập nhật không còn phù hợp với version hiện tại, thao tác lưu có thể thất bại với lỗi optimistic locking.
+When saving an entity, SDN can use the version to verify consistency and update the version. If an update no longer matches the current version, the save operation can fail with an optimistic locking error.
 
-Tuy nhiên, `@Version` không theo dõi mọi thay đổi field và không tự gửi lệnh ghi khi object thay đổi. Nó chỉ tham gia vào quá trình kiểm soát đồng thời khi ứng dụng thực hiện thao tác lưu được quản lý phù hợp.
+However, `@Version` does not track individual field changes and does not automatically issue a write command when the object changes. It only participates in concurrency control when the application executes a properly managed save operation.
 
-Các truy vấn Cypher tùy chỉnh cũng không tự động có đầy đủ hành vi optimistic locking của `save()`. Nếu custom query cập nhật entity có version, cần đưa điều kiện version và quy tắc tăng version vào truy vấn hoặc chọn cơ chế cập nhật phù hợp.
+Custom Cypher queries also do not automatically inherit the full optimistic-locking behavior of `save()`. If a custom query updates a versioned entity, incorporate the version condition and increment rule into the query or choose an appropriate update mechanism.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Thay đổi setter là dữ liệu Neo4j đổi ngay | Setter chỉ thay đổi object Java trong bộ nhớ |
-| Có `@Transactional` thì mọi entity tự được lưu | Transaction quản lý commit/rollback; vẫn cần gọi thao tác ghi |
-| Repository tự phát hiện field nào dirty | SDN không cung cấp dirty checking tự động như JPA/Hibernate |
-| Gọi `findById()` rồi sửa object là đủ | Cần gọi `save()` hoặc một lệnh ghi rõ ràng |
-| Thay đổi collection relationship sẽ tự đồng bộ | Cần thao tác ghi để SDN cập nhật graph |
-| Custom Cypher tự cập nhật object đã đọc | Object Java cũ vẫn giữ trạng thái trước đó cho đến khi được cập nhật hoặc đọc lại |
-| `@Version` bật dirty checking | Version hỗ trợ optimistic locking, không theo dõi thay đổi tự động |
-| Transaction commit đồng nghĩa SDN đã tự lưu mọi object | Chỉ các thao tác ghi thực sự được thực hiện trong transaction mới được commit |
+| Calling a setter immediately updates Neo4j data | A setter only changes the Java object in memory |
+| Having `@Transactional` automatically saves every entity | Transactions manage commit/rollback; an explicit write operation is still required |
+| The repository automatically detects which fields are dirty | SDN does not provide automatic dirty checking like JPA/Hibernate |
+| Calling `findById()` and modifying the object is enough | You must call `save()` or an explicit write command |
+| Modifying a relationship collection syncs automatically | A write operation is required for SDN to update the graph |
+| Custom Cypher automatically updates already-read objects | Existing Java objects keep their prior state until updated or reloaded |
+| `@Version` enables dirty checking | Version supports optimistic locking, not automatic change tracking |
+| Transaction commit means SDN saved all objects | Only write operations actually executed within the transaction are committed |
 
-## 11. Quy trình kiểm tra khi dữ liệu không được cập nhật
+## 11. Checklist When Data Is Not Updated
 
-Khi thấy object Java đã thay đổi nhưng Neo4j vẫn chứa giá trị cũ, hãy kiểm tra theo thứ tự:
+When you see that a Java object changed but Neo4j still holds the old value, check in order:
 
-1. Xác định field thay đổi ở đâu: setter, collection, mapper hay logic nghiệp vụ.
-2. Kiểm tra có gọi `repository.save()`, `neo4jTemplate.save()` hoặc custom Cypher ghi dữ liệu hay không.
-3. Kiểm tra lời gọi ghi có thực sự được thực thi, đặc biệt nếu dùng API reactive.
-4. Kiểm tra transaction có bị rollback do exception hoặc lỗi optimistic locking không.
-5. Kiểm tra entity có đúng ID và mapping metadata không.
-6. Nếu dùng custom Cypher, xác nhận truy vấn có `SET`, `CREATE`, `MERGE` hoặc thao tác ghi phù hợp.
-7. Đọc lại node hoặc relationship từ Neo4j để xác nhận trạng thái đã commit.
+1. Identify where the field was modified: setter, collection, mapper, or business logic.
+2. Check whether `repository.save()`, `neo4jTemplate.save()`, or a write Cypher query was actually called.
+3. Verify the write call actually executed, especially when using reactive APIs.
+4. Check whether the transaction rolled back due to an exception or optimistic locking failure.
+5. Check whether the entity has the right ID and mapping metadata.
+6. If using custom Cypher, confirm the query includes `SET`, `CREATE`, `MERGE`, or the appropriate write clause.
+7. Re-read the node or relationship from Neo4j to verify the committed state.
 
-Với API reactive, thao tác thường được biểu diễn bằng `Mono` hoặc `Flux`; các publisher là lazy và cần được subscribe hoặc được framework tiếp tục xử lý thì truy vấn mới thực thi. Chỉ tạo một `Mono` từ `save()` rồi bỏ qua kết quả không có nghĩa thao tác ghi đã chạy. Trong ứng dụng reactive, hãy nối publisher vào luồng xử lý và dùng reactive transaction manager tương ứng.
+With reactive APIs, operations are typically represented as `Mono` or `Flux`; publishers are lazy and must be subscribed to or chained into the framework pipeline before the query runs. Simply creating a `Mono` from `save()` and discarding the return value does not mean the write ran. In reactive applications, wire the publisher into the execution chain and use the corresponding reactive transaction manager.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao thay đổi một field Java không tự cập nhật node trong Neo4j?
-2. Dirty checking trong JPA khác cách lưu entity của Spring Data Neo4j như thế nào?
-3. Lời gọi nào thường kích hoạt ghi entity qua repository?
-4. `@Transactional` quản lý điều gì và không tự làm điều gì?
-5. Vì sao nên dùng kết quả trả về từ `save()`?
-6. Thay đổi một collection được đánh dấu `@Relationship` có tự ghi relationship không?
-7. Sau khi custom Cypher cập nhật node, object Java đã đọc trước đó có tự thay đổi không?
-8. `@Version` có vai trò gì và vì sao nó không thay thế dirty checking?
-9. Trong ứng dụng reactive, vì sao cần quan tâm việc subscribe vào publisher từ `save()`?
+1. Why does changing a Java field not automatically update the node in Neo4j?
+2. How does dirty checking in JPA differ from entity saving in Spring Data Neo4j?
+3. Which calls typically trigger writing an entity through a repository?
+4. What does `@Transactional` manage, and what does it not do automatically?
+5. Why should you use the result returned from `save()`?
+6. Does modifying a collection annotated with `@Relationship` automatically write the relationship?
+7. After a custom Cypher query updates a node, does a previously read Java object update automatically?
+8. What is the role of `@Version`, and why does it not replace dirty checking?
+9. In a reactive application, why must you pay attention to subscribing to the publisher from `save()`?
 
-## Kết luận
+## Conclusion
 
-Spring Data Neo4j không tự theo dõi thay đổi trên các entity Java để ghi dữ liệu khi transaction kết thúc. Thay đổi field hoặc relationship trong bộ nhớ chỉ làm thay đổi object. Ứng dụng phải gọi `repository.save()`, `Neo4jTemplate.save()` hoặc thực hiện một lệnh ghi Cypher rõ ràng.
+Spring Data Neo4j does not automatically track changes on Java entities to write data when a transaction ends. Modifying fields or relationships in memory only mutates the object. The application must call `repository.save()`, `Neo4jTemplate.save()`, or execute an explicit Cypher write command.
 
-`@Transactional` xác định ranh giới commit và rollback cho các thao tác cơ sở dữ liệu; nó không thay thế lời gọi ghi. Hãy lưu entity sau khi thay đổi, sử dụng kết quả trả về từ `save()`, quản lý relationship có chủ đích và đọc lại dữ liệu khi custom Cypher hoặc một luồng ghi khác có thể làm object trong bộ nhớ lỗi thời.
+`@Transactional` defines commit and rollback boundaries for database operations; it does not replace the write call. Save entities after modifying them, use the result returned from `save()`, manage relationships intentionally, and reload data when custom Cypher or another write path may have made in-memory objects stale.

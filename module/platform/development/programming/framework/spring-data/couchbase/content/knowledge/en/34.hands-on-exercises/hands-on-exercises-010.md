@@ -1,22 +1,22 @@
-# Xây dựng API WebFlux truy cập Couchbase theo chuỗi phản ứng
+# Building a Reactive WebFlux API Accessing Couchbase
 
-Bài thực hành này thuộc chương **Bài thực hành** của module **SPRING_DATA_COUCHBASE**. Bạn sẽ xây một dịch vụ REST nhỏ quản lý đơn hàng bằng **Spring WebFlux + Spring Data Couchbase Reactive**, từ HTTP request tới Couchbase và quay lại client mà không chuyển sang lời gọi blocking trong đường xử lý.
+This exercise belongs to the **Hands-on Exercises** chapter of the **SPRING_DATA_COUCHBASE** module. You will build a small order management REST service using **Spring WebFlux + Spring Data Couchbase Reactive**, flowing from the HTTP request to Couchbase and back to the client without switching to blocking calls along the execution path.
 
-Khác với bài học chỉ nói về `Mono`, `Flux` hoặc repository, kết quả ở đây là **một API có luồng dữ liệu hoàn chỉnh**: tạo đơn, đọc theo ID, liệt kê theo trạng thái, xác nhận đơn với optimistic locking (CAS), xóa đơn trong giới hạn của ví dụ; kèm validation, auditing, query index, kiểm thử controller và integration test. Bài còn chỉ rõ các bẫy thường gặp: repository KV khác truy vấn SQL++, thiếu index/quyền, trộn tenant, `block()` trên event loop, retry tạo đơn trùng và kết quả mutation không rõ sau timeout.
+Unlike lessons that discuss `Mono`, `Flux`, or repositories in isolation, the outcome here is **an API with a complete data flow**: creating orders, reading by ID, listing by status, confirming orders with optimistic locking (CAS), and deleting orders within demo boundaries—alongside validation, auditing, query indexes, controller tests, and integration tests. It also highlights common pitfalls: KV repositories vs. SQL++ queries, missing indexes/permissions, tenant leakage, calling `block()` on the event loop, retries creating duplicate orders, and ambiguous mutation outcomes after timeouts.
 
-## 1. Sản phẩm cuối bài
+## 1. Final Deliverable
 
-Xây dựng endpoint ở đường dẫn `/api/orders`:
+Build endpoints under `/api/orders`:
 
-| HTTP | Endpoint | Chức năng | Tín hiệu reactive |
+| HTTP | Endpoint | Function | Reactive Signal |
 | --- | --- | --- | --- |
-| `POST` | `/api/orders` | Tạo order ở trạng thái `NEW` | `Mono<ResponseEntity<OrderResponse>>` |
-| `GET` | `/api/orders/{id}` | Đọc order theo key | `Mono<OrderResponse>` |
-| `GET` | `/api/orders?status=NEW` | Liệt kê order theo trạng thái | `Flux<OrderResponse>` |
-| `PATCH` | `/api/orders/{id}/confirm` | Chuyển `NEW → CONFIRMED` | `Mono<OrderResponse>` |
-| `DELETE` | `/api/orders/{id}` | Xóa order trong phạm vi demo | `Mono<Void>` |
+| `POST` | `/api/orders` | Create order in `NEW` status | `Mono<ResponseEntity<OrderResponse>>` |
+| `GET` | `/api/orders/{id}` | Read order by key | `Mono<OrderResponse>` |
+| `GET` | `/api/orders?status=NEW` | List orders by status | `Flux<OrderResponse>` |
+| `PATCH` | `/api/orders/{id}/confirm` | Transition `NEW → CONFIRMED` | `Mono<OrderResponse>` |
+| `DELETE` | `/api/orders/{id}` | Delete order within demo scope | `Mono<Void>` |
 
-Ví dụ phản hồi từ POST:
+Sample response from POST:
 
 ```json
 {
@@ -33,19 +33,19 @@ Ví dụ phản hồi từ POST:
 }
 ```
 
-Giá trị `id`, CAS, timestamps thực tế **khác mỗi lần chạy**; đây chỉ là mẫu schema. CAS là opaque server token, không phải số thứ tự tăng 1. Việc tạo order chưa đồng nghĩa gửi event hoặc email; tích hợp liên hệ thống cần transaction/outbox riêng.
+Actual `id`, CAS, and timestamp values **differ on every run**; this is merely a schema sample. CAS is an opaque server token, not a `+1` sequence counter. Creating an order does not automatically publish events or send emails; cross-system integration requires dedicated transactions/outboxes.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-- HTTP thực sự nhận JSON và trả mã `201/200/204` hoặc lỗi `400/404/409` phù hợp.
-- Tất cả phương thức controller/service đi qua `Mono`/`Flux`, không `block()`/`subscribe()` thủ công.
-- Document được lưu tại đúng `shop_test.commerce.orders`.
-- `findById` qua KV và finder theo status qua SQL++ đều hoạt động.
-- Hai writer dùng CAS cũ không được âm thầm ghi đè nhau.
-- Auditing metadata được điền khi đi qua Spring Data reactive mapping.
-- Có unit/slice tests và ít nhất một integration test có Couchbase thật.
+- HTTP endpoints accept JSON and return `201/200/204` or appropriate `400/404/409` errors.
+- All controller and service methods compose `Mono`/`Flux` without manual `block()`/`subscribe()`.
+- Documents are persisted in `shop_test.commerce.orders`.
+- Both KV `findById` and SQL++ status queries work.
+- Two writers presenting stale CAS cannot silently overwrite each other.
+- Auditing metadata is populated through Spring Data reactive mapping.
+- Unit/slice tests and at least one real-Couchbase integration test exist.
 
-## 2. Kiến trúc và hành trình một request
+## 2. Architecture and Request Lifecycle
 
 ```mermaid
 flowchart TD
@@ -63,44 +63,44 @@ flowchart TD
     B --> I["Mono/Flux → Reactor Netty response"]
 ```
 
-Khi gọi `POST /api/orders`:
+When calling `POST /api/orders`:
 
-1. Spring WebFlux đọc request body và deserialize thành `CreateOrderRequest`.
-2. Jakarta Bean Validation kiểm tra `sku` và `quantity`.
-3. Controller gọi service trả `Mono<OrderDocument>`.
-4. Service xây entity mới khi publisher được subscribe và gọi reactive repository.
-5. Spring Data convert entity sang Couchbase JSON, điền auditing và sử dụng `@Version` để quản lý CAS.
-6. SDK thực hiện mutation bất đồng bộ; publisher phát entity hoặc lỗi.
-7. Controller ánh xạ sang `OrderResponse` và Spring WebFlux ghi HTTP response.
+1. Spring WebFlux reads the request body and deserializes `CreateOrderRequest`.
+2. Jakarta Bean Validation validates `sku` and `quantity`.
+3. The Controller invokes the service returning `Mono<OrderDocument>`.
+4. Upon subscription, the service constructs a new entity and invokes the reactive repository.
+5. Spring Data converts the entity to Couchbase JSON, populates auditing fields, and uses `@Version` for CAS management.
+6. The SDK performs the mutation asynchronously; the publisher emits the entity or an error.
+7. The Controller maps to `OrderResponse` and Spring WebFlux writes the HTTP response.
 
-Không có thread bị giữ để đợi database như khi gọi `Thread.sleep`/`block()`. **Reactive không làm Couchbase nhanh hơn một cách thần kỳ**: vẫn cần index, đúng quyền và query tốt.
+No thread is held waiting on the database as with `Thread.sleep`/`block()`. **Reactive does not magically make Couchbase faster**: you still need indexes, proper permissions, and efficient queries.
 
-## 3. Chọn phiên bản và chuẩn bị công cụ
+## 3. Version Choices and Tool Preparation
 
-Để ví dụ nhất quán, bài dùng:
+For consistency across snippets, this guide uses:
 
-| Thành phần | Lựa chọn bài thực hành |
+| Component | Exercise Choice |
 | --- | --- |
 | Java | JDK 17+ |
-| Spring Boot | **3.5.6** — một release 3.5.x cụ thể, ví dụ để tái lập |
-| Spring WebFlux | BOM của Spring Boot 3.5.6 |
-| Spring Data Couchbase Reactive | Starter được BOM quản lý, dòng Spring Data Couchbase 5.5.x |
-| Couchbase Java SDK | Do Spring Boot BOM/Spring Data quản lý |
-| Couchbase Server | Một release hỗ trợ collections và Query Service, ví dụ Server 7.x được hỗ trợ |
+| Spring Boot | **3.5.6** — a concrete 3.5.x release for reproducibility |
+| Spring WebFlux | Spring Boot 3.5.6 BOM |
+| Spring Data Couchbase Reactive | BOM-managed starter, Spring Data Couchbase 5.5.x line |
+| Couchbase Java SDK | Managed by Spring Boot BOM / Spring Data |
+| Couchbase Server | A release supporting collections and Query Service, e.g., supported Server 7.x |
 | Build | Gradle Groovy DSL |
-| Test | JUnit 5, `WebTestClient`, `StepVerifier`, Couchbase Testcontainers |
+| Testing | JUnit 5, `WebTestClient`, `StepVerifier`, Couchbase Testcontainers |
 
-**Không lấy bảng này làm ma trận tương thích vĩnh viễn.** Khi học trên Boot 4.x, API test/config/package và dependency versions có thể khác. Trước khi đổi release, đối chiếu Spring Boot BOM, Spring Data Couchbase reference, Java SDK–Server compatibility matrix và chạy lại integration tests.
+**Do not treat this table as a permanent compatibility matrix.** On Boot 4.x, test/config APIs, packages, and dependency versions may differ. Before upgrading releases, consult the Spring Boot BOM, Spring Data Couchbase reference, Java SDK–Server compatibility matrix, and re-run integration tests.
 
-Cần có:
+Prerequisites:
 
-- JDK/Gradle wrapper tương thích với Boot 3.5.
-- Docker + Testcontainers **hoặc** Couchbase local/test cluster.
-- Bucket/Scope/Collection/Query Index được tạo theo phần dưới.
-- Tài khoản Couchbase có KV read/write và quyền SQL++ SELECT trên target collection.
-- HTTP client như `curl` hoặc Postman.
+- JDK and Gradle wrapper compatible with Boot 3.5.
+- Docker + Testcontainers **or** a local/test Couchbase cluster.
+- Bucket, Scope, Collection, and Query Index provisioned as described below.
+- A Couchbase account with KV read/write and SQL++ `SELECT` permissions on the target collection.
+- HTTP client such as `curl` or Postman.
 
-## 4. Cấu trúc project
+## 4. Project Structure
 
 ```text
 couchbase-webflux-lab/
@@ -129,9 +129,9 @@ couchbase-webflux-lab/
             └── OrderApiIntegrationTest.java
 ```
 
-Tất cả Java classes ở package con của `com.example.couchbasewebflux` để `@SpringBootApplication` mặc định component/repository scan được. Nếu thực tế đặt entity/repository ngoài package này, cần cấu hình scanning đúng thay vì kết luận repository không có.
+All Java classes reside in subpackages of `com.example.couchbasewebflux` so `@SpringBootApplication` performs default component and repository scanning. Placing entities or repositories outside this root package requires explicit scan configuration rather than assuming repositories are broken.
 
-## 5. Tạo build.gradle
+## 5. Creating `build.gradle`
 
 ```groovy
 plugins {
@@ -161,7 +161,7 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'io.projectreactor:reactor-test'
 
-    // Spring Boot 3.5 thường quản lý Testcontainers 1.x:
+    // Spring Boot 3.5 typically manages Testcontainers 1.x:
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
     testImplementation 'org.testcontainers:couchbase'
     testImplementation 'org.testcontainers:junit-jupiter'
@@ -172,24 +172,24 @@ tasks.named('test') {
 }
 ```
 
-Tạo `settings.gradle`:
+Create `settings.gradle`:
 
 ```groovy
 rootProject.name = 'couchbase-webflux-lab'
 ```
 
-Hai starter rất quan trọng:
+Two starters are critical:
 
-- `spring-boot-starter-webflux` đưa WebFlux, Reactor và server HTTP reactive vào project.
-- `spring-boot-starter-data-couchbase-reactive` đưa Spring Data Couchbase Reactive và SDK tương thích theo BOM.
+- `spring-boot-starter-webflux` brings in WebFlux, Reactor, and the reactive HTTP server.
+- `spring-boot-starter-data-couchbase-reactive` brings in Spring Data Couchbase Reactive and the BOM-aligned SDK.
 
-**Không** thêm `spring-boot-starter-web` vào ví dụ này: khi WebMVC và WebFlux cùng hiện diện, Boot có thể mặc định chọn ứng dụng servlet, làm kiến trúc/thử nghiệm không còn như dự kiến.
+**Do not** add `spring-boot-starter-web` to this example: when both WebMVC and WebFlux are on the classpath, Boot may default to servlet mode, breaking the intended architecture and tests.
 
-`reactor-test` cần ở test scope, không phải dependency runtime. Boot 3.5 dùng Testcontainers 1.x theo BOM tương ứng; với Testcontainers 2.x, artifact/module names có thể thay đổi và phải cập nhật đồng bộ, không copy imports của 2.x sang 1.x.
+`reactor-test` belongs in `testImplementation`, not runtime dependencies. Boot 3.5 uses Testcontainers 1.x per its BOM; with Testcontainers 2.x, artifact/module coordinates can change and must be aligned together—never copy 2.x imports into a 1.x setup.
 
-## 6. Tạo keyspace và Query Index trên Couchbase
+## 6. Creating the Keyspace and Query Index in Couchbase
 
-Trong Couchbase Query Workbench (dùng một **setup/admin identity** tại test environment), tạo:
+In Couchbase Query Workbench (using a **setup/admin identity** in the test environment), create:
 
 ```sql
 CREATE SCOPE `shop_test`.`commerce`;
@@ -201,27 +201,27 @@ ON `shop_test`.`commerce`.`orders`
     (tenantId, status, `_class`);
 ```
 
-Bucket `shop_test` phải **tồn tại trước**, đã được provision với KV, Query/Index Services theo cấu hình cluster. Các câu DDL trên dùng cho **lần setup đầu tiên**; khi scope/collection/index đã tồn tại, hãy kiểm tra trước hoặc dùng cơ chế migration idempotent tương ứng version, không chạy lại bừa bãi.
+Bucket `shop_test` must **already exist**, provisioned with KV, Query, and Index Services per cluster configuration. These DDL statements are for **initial setup**; when the scope, collection, or index already exists, check beforehand or use version-appropriate idempotent migrations instead of re-running blindly.
 
-Tại sao cần index? `findById(id)` thường là KV lookup theo document key, nhưng `findByTenantIdAndStatus(...)` thường chạy SQL++ query và cần index. Mặc định Spring Data Couchbase có thể thêm type discriminator như `_class` vào điều kiện truy vấn; index có `tenantId`, `status`, `_class` là một điểm bắt đầu, không thay kiểm tra Query Plan khi production.
+Why is an index needed? `findById(id)` is a KV lookup by document key, whereas `findByTenantIdAndStatus(...)` executes a SQL++ query and requires an index. By default, Spring Data Couchbase may append a `_class` type discriminator to predicates; indexing `tenantId`, `status`, and `_class` is a sensible starting point without replacing production query-plan verification.
 
-**Không tạo PRIMARY INDEX rộng chỉ để “mọi query đều chạy” trong production**. Hãy quan sát truy vấn thực tế và điều chỉnh index theo workload.
+**Never create a broad `PRIMARY INDEX` in production just so "every query works."** Observe real queries and design indexes around your workload.
 
-### Phân quyền tối thiểu
+### Least-Privilege Permissions
 
-Tài khoản ứng dụng cần quyền KV read/write trên `shop_test.commerce.orders` và `query_select` nếu dùng finder SQL++. Tài khoản tạo index nên là **migration/setup identity khác**, không phải tài khoản REST service dùng hằng ngày.
+The application account needs KV read/write on `shop_test.commerce.orders` and `query_select` if running SQL++ finders. The index-creation account should be a **separate migration/setup identity**, not the REST service's runtime account.
 
-| Đường code | Dịch vụ | Quyền thường cần |
+| Code Path | Service | Typical Permission Needed |
 | --- | --- | --- |
 | `repository.findById(id)` | KV | `data_reader` |
-| `repository.save(entity)` | KV | `data_writer` và các quyền cần thiết cho lookup |
+| `repository.save(entity)` | KV | `data_writer` and required lookup permissions |
 | `repository.findByTenantIdAndStatus` | SQL++ Query | `query_select` |
-| `CREATE INDEX` trong setup | Query Index | `query_manage_index` |
-| `DELETE` qua repository | KV | Quyền ghi/xóa theo RBAC |
+| `CREATE INDEX` during setup | Query Index | `query_manage_index` |
+| `DELETE` via repository | KV | Write/delete permissions per RBAC |
 
-Role và scopes phải đối chiếu với Couchbase Server version được dùng; không dùng Admin credentials cho application runtime chỉ để tránh lỗi Query.
+Verify exact roles and scopes against your Couchbase Server version; never give runtime apps Full Admin credentials just to silence Query errors.
 
-## 7. application.yml và biến môi trường
+## 7. `application.yml` and Environment Variables
 
 ```yaml
 server:
@@ -237,9 +237,9 @@ spring:
       bucket-name: ${CB_BUCKET:shop_test}
 ```
 
-Trong YAML trên, `${...}` là **Spring property placeholders** khi lưu file thật với dấu `$`; giá trị mặc định `couchbase://127.0.0.1` chỉ dành local. Khi kết nối Couchbase Capella hoặc cluster yêu cầu TLS, dùng `couchbases://...` và trust config theo hướng dẫn SDK/Boot đang sử dụng.
+In the YAML above, `${...}` denotes **Spring property placeholders** when saved in a real file; the default `couchbase://127.0.0.1` is strictly for local use. When connecting to Couchbase Capella or TLS-enabled clusters, use `couchbases://...` and configure trust stores per your SDK/Boot version.
 
-Thiết lập biến môi trường trước khi chạy:
+Set environment variables before running:
 
 ```bash
 export CB_CONN_STR="couchbase://127.0.0.1"
@@ -250,11 +250,11 @@ export CB_BUCKET="shop_test"
 ./gradlew bootRun
 ```
 
-Đây là lệnh **cho người học** chạy trên máy có shell và Gradle wrapper; trong nhiệm vụ viết bài STEP 4 này không chạy build. Trên Windows PowerShell, thiết lập bằng `$env:CB_USER = "orders_app"` và tương tự cho các biến còn lại.
+These commands are **for learners** running in a shell with a Gradle wrapper; no build is executed during this STEP 4 authoring task. In Windows PowerShell, set `$env:CB_USER = "orders_app"` and similarly for the remaining variables.
 
-Không commit credentials, không print password ra logs, và không dùng production bucket trong bài thực hành.
+Never commit credentials, print passwords in logs, or point this exercise at a production bucket.
 
-## 8. Lớp khởi động ứng dụng
+## 8. Application Entry Point
 
 ```java
 package com.example.couchbasewebflux;
@@ -272,9 +272,9 @@ public class CouchbaseWebfluxApplication {
 }
 ```
 
-Nếu bạn đặt file đúng package gốc, Boot sẽ scan các controller/service/repositories trong `order` và configuration trong `config`. Không cần tự extends `AbstractCouchbaseConfiguration` khi dùng auto-configuration cơ bản của Boot; nếu tự cấu hình `CouchbaseClientFactory` hoặc nhiều buckets, phải hiểu precedence giữa các bean custom và auto-config.
+Placing this class in the root package lets Boot scan controllers, services, and repositories in `order` and configuration in `config`. You do not need to extend `AbstractCouchbaseConfiguration` when using Boot's basic auto-configuration; if configuring custom `CouchbaseClientFactory` beans or multiple buckets, verify precedence between custom beans and auto-configuration.
 
-## 9. Định nghĩa trạng thái Order
+## 9. Defining Order Status
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -285,9 +285,9 @@ public enum OrderStatus {
 }
 ```
 
-Chúng ta chỉ cho phép chuyển từ `NEW` sang `CONFIRMED`. Mục tiêu không phải triển khai đầy đủ order domain, mà minh họa một **read–validate–mutate–save** reactive chain có CAS.
+We allow only the `NEW` → `CONFIRMED` transition. The aim is not modeling a full order domain, but illustrating a **read–validate–mutate–save** reactive chain with CAS.
 
-## 10. Entity OrderDocument và mapping Couchbase
+## 10. `OrderDocument` Entity and Couchbase Mapping
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -361,18 +361,18 @@ public class OrderDocument {
 }
 ```
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- `@Document` đánh dấu entity Couchbase; `@Scope`/`@Collection` chọn keyspace **trong bucket đã cấu hình**.
-- `@Id` là key: `order::<UUID>`.
-- `@Version Long` dùng CAS để optimistic locking. Với entity mới, `version == null` hỗ trợ state detection; không tự tăng version.
-- `@CreatedDate/@LastModifiedDate` và auditor fields được điền khi reactive auditing đã bật và document đi qua entity mapping lifecycle.
-- Java entity có thêm metadata field nhưng raw JSON có thể không chứa `id`/`version` như field bình thường: ID/CAS là metadata Couchbase. Kiểm tra bằng SDK raw GET.
-- Dùng `Instant` cho thời gian; representation JSON thực tế tùy converter/version.
+- `@Document` marks the Couchbase entity; `@Scope`/`@Collection` select the keyspace **inside the configured bucket**.
+- `@Id` holds the key: `order::<UUID>`.
+- `@Version Long` uses CAS for optimistic locking. On new entities, `version == null` drives new-state detection; never increment it manually.
+- `@CreatedDate`/`@LastModifiedDate` and auditor fields are populated when reactive auditing is enabled and documents pass through the Spring Data entity mapping lifecycle.
+- The Java entity carries metadata properties, whereas raw JSON may not contain `id`/`version` as regular fields: ID and CAS are Couchbase metadata. Verify using raw SDK `GET`.
+- Use `Instant` for timestamps; actual JSON representation depends on converter/version.
 
-**Đây là entity cho demo**, không phải schema thương mại điện tử production. Một hệ thống thật cần validate domain invariants, currency, inventory, tenancy, audit history, transaction/outbox và schema migration.
+**This is a demo entity**, not a production e-commerce schema. Real systems must enforce domain invariants, currencies, inventory, multi-tenancy, audit history, transactions/outboxes, and schema migrations.
 
-## 11. ReactiveCouchbaseRepository
+## 11. `ReactiveCouchbaseRepository`
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -388,7 +388,7 @@ public interface ReactiveOrderRepository
 }
 ```
 
-Các method sẵn có (theo repository abstraction):
+Built-in methods (via the repository abstraction):
 
 - `Mono<OrderDocument> save(OrderDocument entity)`.
 - `Mono<OrderDocument> findById(String id)`.
@@ -396,9 +396,9 @@ Các method sẵn có (theo repository abstraction):
 - `Mono<Void> delete(OrderDocument entity)` / `deleteById(String id)`.
 - Derived finder `Flux<OrderDocument> findByTenantIdAndStatus(...)`.
 
-Đường biết key thường dùng KV; derived query thường dùng SQL++. Đừng bỏ index/query privilege chỉ vì `findById` chạy tốt.
+Key-based methods typically use KV; derived queries use SQL++. Never skip indexes or query permissions simply because `findById` works.
 
-## 12. Request DTO và Bean Validation
+## 12. Request DTO and Bean Validation
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -412,23 +412,23 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```json
 {"sku":"BOOK-100","quantity":2}
 ```
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```json
 {"sku":"  ","quantity":0}
 ```
 
-Spring WebFlux hỗ trợ `@Valid @RequestBody Mono<CreateOrderRequest>`. Khi validation lỗi, mặc định phản hồi HTTP `400 Bad Request` (thường qua `WebExchangeBindException`); với method-level constraints có thể gặp `HandlerMethodValidationException`.
+Spring WebFlux supports `@Valid @RequestBody Mono<CreateOrderRequest>`. On validation failure, it responds with HTTP `400 Bad Request` by default (typically via `WebExchangeBindException`); method-level constraints may emit `HandlerMethodValidationException`.
 
-**Không deserialize trực tiếp request body vào `OrderDocument`**: client có thể cố gửi `id`, `tenantId`, `createdBy` hoặc CAS để vượt qua policy ứng dụng. DTO chỉ chứa những trường client được phép điều khiển.
+**Never deserialize request bodies directly into `OrderDocument`**: callers could supply `id`, `tenantId`, `createdBy`, or CAS to bypass application policies. DTOs expose only fields the client is allowed to control.
 
-## 13. Response DTO và tách entity khỏi API
+## 13. Response DTO and Separating the Entity from the API
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -464,9 +464,9 @@ public record OrderResponse(
 }
 ```
 
-Việc đưa CAS vào response hỗ trợ quan sát trong bài lab. **Trong production**, có thể dùng ETag/If-Match hoặc một concurrency token riêng, đồng thời kiểm soát lượng metadata trả về client. Không nhận CAS mà user tự nhập rồi tin rằng nó thay quyền truy cập.
+Including `cas` in the response aids inspection in this lab. **In production**, use `ETag`/`If-Match` or a dedicated concurrency token and control which metadata is exposed to clients. Never accept a client-supplied CAS and treat it as a substitute for authorization.
 
-## 14. Bật reactive auditing cho môi trường demo
+## 14. Enabling Reactive Auditing for the Demo Environment
 
 ```java
 package com.example.couchbasewebflux.config;
@@ -490,13 +490,13 @@ public class DemoAuditingConfig {
 }
 ```
 
-Bean auditor cố định chỉ phù hợp **demo single-tenant**. Nó không có nghĩa mọi request thực sự do một người dùng đã được xác thực gửi. Ở production, `ReactiveAuditorAware` cần lấy actor từ `ReactiveSecurityContextHolder`/trusted job context; không tin một header `X-Actor` do public client tự gửi.
+A fixed auditor bean is appropriate only for a **single-tenant demo**. It does not mean requests were submitted by an authenticated user. In production, `ReactiveAuditorAware` must read the actor from `ReactiveSecurityContextHolder` or a trusted job context—never trust a public client's `X-Actor` header.
 
-Auditing actor/time là metadata của entity save, **không** thay authorization hay bất biến nghiệp vụ. Nếu ghi trực tiếp bằng SDK/SQL++ DML, các callback auditing của Spring Data không tự chạy.
+Auditing actor and timestamps are save-time metadata, **not** replacements for authorization or business invariants. Direct SDK calls or SQL++ DML bypass Spring Data auditing callbacks.
 
-## 15. Service xử lý đơn hàng bằng chuỗi reactive
+## 15. Service Processing Orders with Reactive Chains
 
-Đây là phần quan trọng nhất của bài. Service giữ **demo tenant** cố định và không lấy tenant từ request body hoặc header do client tự đặt.
+This is the core of the exercise. The service keeps a fixed **demo tenant** rather than reading tenant from client-supplied request bodies or headers.
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -601,28 +601,28 @@ public class OrderService {
 }
 ```
 
-### Đọc kỹ từng operator
+### Reading Every Operator Carefully
 
-- `Mono.defer(...)` chỉ tạo UUID/entity khi có subscription. Đây là **lazy construction**, nhưng nếu publisher bị resubscribe/retry sau timeout, nó có thể tạo UUID khác. Bài demo chưa triển khai idempotent POST.
-- `orders.findById(id)` trả `Mono<OrderDocument>` khi có dữ liệu và thường `Mono.empty()` khi key vắng.
-- `filter(...)` là **hàng rào tenant ở service** cho demo. Một ứng dụng đa tenant phải xác thực principal/tenant trước đó và enforce đúng mọi đường Query/SDK, không chỉ dựa filter này.
-- `switchIfEmpty(Mono.error(...))` chuyển kết quả không tìm thấy (hoặc không thuộc tenant demo) thành HTTP 404.
-- `flatMap(...)` nối lệnh đọc với lệnh ghi tiếp theo, không thực hiện đồng thời như `Mono.zip(read, write)`.
-- `onErrorMap(OptimisticLockingFailureException.class, ...)` đổi conflict CAS thành HTTP 409, không catch mọi database error.
-- `delete(current)` minh họa delete sau khi load và kiểm tra tenant; **không khẳng định mọi version/API đều thực hiện CAS-conditional delete**. Khi nghiệp vụ yêu cầu chống race nghiêm ngặt, dùng conditional remove/transaction phù hợp và kiểm thử.
+- `Mono.defer(...)` generates the UUID/entity only upon subscription. This provides **lazy construction**, though resubscribing/retrying after a timeout can generate a fresh UUID. This demo has not yet implemented idempotent `POST`.
+- `orders.findById(id)` emits `Mono<OrderDocument>` when present or `Mono.empty()` when missing.
+- `filter(...)` acts as the **service-level tenant guard** for the demo. Multi-tenant apps must authenticate the principal/tenant upfront and enforce isolation across all Query/SDK paths rather than relying on this filter alone.
+- `switchIfEmpty(Mono.error(...))` turns missing orders (or those outside the demo tenant) into HTTP `404`.
+- `flatMap(...)` chains the read into the subsequent write sequentially rather than executing concurrently like `Mono.zip(read, write)`.
+- `onErrorMap(OptimisticLockingFailureException.class, ...)` maps CAS conflicts to HTTP `409` without swallowing other database errors.
+- `delete(current)` illustrates deleting after loading and checking tenant; **never assume every version/API executes a CAS-conditional delete**. When strict race protection on deletes is needed, use conditional remove or transactions and test it.
 
-### Không tự retry optimistic lock một cách mù quáng
+### Never Blindly Retry Optimistic Locks
 
-Nếu cả A và B cùng confirm:
+If A and B confirm concurrently:
 
-1. A và B load order `NEW` cùng CAS.
-2. A save `CONFIRMED` thành công.
-3. B save với CAS cũ thất bại hoặc B đọc lại thấy `CONFIRMED`.
-4. B nhận `409 Conflict` theo demo.
+1. A and B load the `NEW` order with the same CAS.
+2. A saves `CONFIRMED` successfully.
+3. B's save with the stale CAS fails, or B reloads and sees `CONFIRMED`.
+4. B receives `409 Conflict` in this demo.
 
-Không thêm `retry(10)` cho mọi lỗi: nếu retry lại publisher create, có thể sinh đơn trùng; nếu retry stale save mà không load/validate state, có thể làm sai business transition. Với API idempotent thật, cần stable command ID/idempotency key.
+Never slap `retry(10)` onto every error: retrying a `create` publisher can create duplicate orders, and retrying a stale save without reloading and re-validating state can violate business transitions. True idempotent APIs need stable command IDs / idempotency keys.
 
-## 16. OrderController: chỉ nối publisher, không block
+## 16. `OrderController`: Connecting Publishers Without Blocking
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -691,25 +691,25 @@ public class OrderController {
 }
 ```
 
-**Không có `subscribe()` hoặc `block()`**. Framework sẽ subscribe vào publisher khi xử lý HTTP response. Phương thức HTTP có thể trả error signal; WebFlux ánh xạ `ResponseStatusException` thành HTTP status tương ứng.
+**No `subscribe()` or `block()` calls.** The framework subscribes to the returned publisher to drive the HTTP response. Publishers may emit error signals; WebFlux translates `ResponseStatusException` into the corresponding HTTP status.
 
-### Khi request body trống
+### Empty Request Bodies
 
-`@RequestBody` mặc định required; WebFlux có cơ chế báo 400 khi thiếu body. Với `Mono<CreateOrderRequest>`, annotation `@Valid` kích hoạt validation khi body được deserialize. Nếu thêm method-level constraint trên parameters, loại validation exception có thể thay đổi; kiểm tra `WebExchangeBindException` và `HandlerMethodValidationException` theo Spring Framework version.
+`@RequestBody` is required by default; WebFlux returns `400` when the body is missing. With `Mono<CreateOrderRequest>`, `@Valid` triggers validation upon deserialization. Adding method-level parameter constraints can change the exception type; verify `WebExchangeBindException` vs. `HandlerMethodValidationException` for your Spring Framework version.
 
-### Vì sao không trả entity trực tiếp?
+### Why Not Return Entities Directly?
 
-DTO response giúp tránh tình cờ lộ fields nội bộ khi thêm schema fields/credentials sau này. Nó cũng tạo hợp đồng API độc lập với tên field Couchbase như `_class` hoặc CAS.
+Response DTOs prevent accidentally leaking internal fields when schema fields or credentials are added later. They also keep the API contract independent of Couchbase internals like `_class` or CAS.
 
-## 17. Chạy ứng dụng và thử POST
+## 17. Running the App and Testing `POST`
 
-Sau khi đã tạo bucket/scope/collection/index, quyền và môi trường ở trên:
+After provisioning the bucket/scope/collection/index, permissions, and environment variables above:
 
 ```bash
 ./gradlew bootRun
 ```
 
-Gửi request:
+Send a request:
 
 ```bash
 curl -i -X POST "http://localhost:8080/api/orders" \
@@ -717,37 +717,37 @@ curl -i -X POST "http://localhost:8080/api/orders" \
   -d '{"sku":"BOOK-100","quantity":2}'
 ```
 
-Kỳ vọng:
+Expected:
 
 - `HTTP/1.1 201 Created`.
-- Header `Location: /api/orders/order::<uuid>`.
-- Body có `status: "NEW"`, `tenantId: "tenant-demo"`.
-- `createdBy`/`updatedBy` là `service:demo-webflux` nếu auditing hoạt động.
-- `cas` có giá trị non-null. Không assert một con số CAS cố định.
+- `Location: /api/orders/order::<uuid>` header.
+- Body has `status: "NEW"`, `tenantId: "tenant-demo"`.
+- `createdBy`/`updatedBy` are `service:demo-webflux` if auditing is active.
+- `cas` is non-null. Never assert a hardcoded CAS value.
 
-Nếu API trả 500 do connection/index/permission, **không** thay lỗi thành empty response; xem phần chẩn đoán cuối bài.
+If the API returns `500` due to connection, index, or permission issues, **never** turn errors into empty responses; consult the troubleshooting section at the end.
 
-## 18. Đọc theo ID và 404
+## 18. Reading by ID and `404`
 
-Dùng ID nhận từ POST:
+Use the ID returned by `POST`:
 
 ```bash
 curl -i "http://localhost:8080/api/orders/order::ca21a8d5-89d4-4b4f-9ec9-564ec365a371"
 ```
 
-Trong ví dụ, UUID trong URL là **minh họa**; phải thay bằng ID thực tế của request POST. Kỳ vọng HTTP 200 và entity được trả đúng.
+The UUID in the URL above is **illustrative**; substitute the actual ID returned by your `POST` request. Expect HTTP `200` and the matching entity.
 
-Kiểm tra missing key:
+Test a missing key:
 
 ```bash
 curl -i "http://localhost:8080/api/orders/order::missing-test"
 ```
 
-Kỳ vọng HTTP 404. Vì repository `findById` thường dùng KV, test này không chứng minh SQL++ Query Service/index đã sẵn sàng.
+Expect HTTP `404`. Because `findById` uses KV, this test does not prove the SQL++ Query Service or indexes are ready.
 
-### Xác nhận trực tiếp bằng SDK KV
+### Verifying Directly via SDK KV
 
-Trong test code, sau khi POST complete có thể gọi Java SDK:
+In test code, after `POST` completes you can call the Java SDK:
 
 ```java
 var result = sdkCluster.bucket("shop_test")
@@ -761,15 +761,15 @@ assertEquals("BOOK-100", raw.getString("sku"));
 assertEquals("tenant-demo", raw.getString("tenantId"));
 ```
 
-Đây là **mảnh integration test**, không phải Java standalone; cần `sdkCluster` và `orderId` của fixture. Mục đích: xác nhận dữ liệu nằm ở **đúng keyspace**, không chỉ save/find cùng nhầm collection.
+This is an **integration test snippet**, not standalone Java; it assumes `sdkCluster` and fixture `orderId`. Purpose: confirm data resides in the **exact target keyspace**, rather than `save` and `findById` both hitting the wrong collection.
 
-## 19. Liệt kê theo status: đây là SQL++, không phải KV GET
+## 19. Listing by Status: This Is SQL++, Not KV GET
 
 ```bash
 curl -i "http://localhost:8080/api/orders?status=NEW"
 ```
 
-Kỳ vọng JSON array gồm những order `NEW` của tenant demo. Về bản chất, repository derived query thường sinh SQL++ tương đương:
+Expect a JSON array of `NEW` orders for the demo tenant. Conceptually, the derived repository query generates SQL++ equivalent to:
 
 ```sql
 SELECT o.*
@@ -778,81 +778,81 @@ WHERE o.tenantId = "tenant-demo"
   AND o.status = "NEW";
 ```
 
-Đây là câu SQL++ **minh họa ý nghĩa filter**, không phải câu lệnh Spring Data tạo nguyên văn. Framework có thể thêm metadata ID/CAS và type discriminator. Nếu thiếu `query_select` hoặc index, `findById` vẫn có thể thành công nhưng `GET ?status=NEW` thất bại.
+This SQL++ **illustrates the filter semantics**, not the verbatim statement Spring Data generates. The framework also adds ID/CAS metadata and the type discriminator. If `query_select` or the index is missing, `findById` still succeeds while `GET ?status=NEW` fails.
 
-### Read-after-write và index lag
+### Read-After-Write and Index Lag
 
-SQL++ secondary index có thể cập nhật bất đồng bộ. POST đã trả 201 không có nghĩa một SQL++ SELECT với consistency mặc định luôn thấy document **ngay lập tức**. Trong bài lab, nên:
+SQL++ secondary indexes update asynchronously. A `POST` returning `201` does not mean a `SELECT` under default scan consistency sees the document **immediately**. In this lab:
 
-- Xác minh raw KV GET ngay sau POST.
-- Khi test API list, chờ Query Index ONLINE và dùng consistency phù hợp (ví dụ `REQUEST_PLUS` trong Template query) hoặc bounded polling theo đúng contract.
-- Không viết `Thread.sleep(100)` rồi cho rằng mọi CI environments giống nhau.
+- Verify raw KV `GET` right after `POST`.
+- When testing list endpoints, wait for Query Indexes to be `ONLINE` and use suitable consistency (e.g., `REQUEST_PLUS` in Template queries) or bounded polling per contract.
+- Never insert a fixed `Thread.sleep(100)` assuming all CI environments behave identically.
 
-### Đừng trả không giới hạn ở production
+### Never Return Unbounded Lists in Production
 
-Endpoint list trong demo trả toàn bộ matching rows. Production nên có paging/limit/sort/tenant filters và giới hạn kết quả. Một `Flux` không làm việc query hàng triệu rows trở nên “miễn phí”; Query Service vẫn tiêu thụ tài nguyên.
+The demo list endpoint returns all matching rows. Production APIs must enforce pagination, limits, sorting, and tenant filters with bounded results. A `Flux` does not make querying millions of rows "free"; the Query Service still consumes resources.
 
-## 20. PATCH confirm: chuỗi read–validate–save và CAS
-
-```bash
-curl -i -X PATCH \
-  "http://localhost:8080/api/orders/order::<real-uuid>/confirm"
-```
-
-Thay `<real-uuid>` bằng UUID thực. Kỳ vọng lần đầu `HTTP 200`, status `CONFIRMED` và CAS thay đổi so với trước.
-
-Gọi lại lần hai:
+## 20. `PATCH` Confirm: Read–Validate–Save Chain and CAS
 
 ```bash
 curl -i -X PATCH \
   "http://localhost:8080/api/orders/order::<real-uuid>/confirm"
 ```
 
-Kỳ vọng `409 Conflict` do business rule: chỉ order `NEW` được confirm. Nếu hai request chạy **cùng lúc** sau khi cả hai load trạng thái NEW, một request có thể bị 409 do optimistic lock CAS; HTTP status giống nhưng nguyên nhân khác.
+Replace `<real-uuid>` with the actual UUID. First call expects `HTTP 200`, status `CONFIRMED`, and an updated CAS.
 
-### CAS không phải trường JSON thông thường
+Call a second time:
 
-Spring Data Couchbase sử dụng metadata CAS cho `@Version`. Không viết:
+```bash
+curl -i -X PATCH \
+  "http://localhost:8080/api/orders/order::<real-uuid>/confirm"
+```
+
+Expect `409 Conflict` from the business rule: only `NEW` orders can be confirmed. If two requests run **concurrently** after both load `NEW`, one can hit `409` due to optimistic-lock CAS mismatch—same HTTP status, different cause.
+
+### CAS Is Not a Regular JSON Field
+
+Spring Data Couchbase uses CAS metadata for `@Version`. Never write:
 
 ```java
-// Sai: CAS không phải revision counter.
+// Wrong: CAS is not a revision counter.
 order.setVersion(order.getVersion() + 1);
 ```
 
-Trong ví dụ entity không có setter cho version. CAS token do SDK/server cấp và được Spring Data dùng khi lưu entity đã tồn tại.
+In this example entity, there is no setter for `version`. CAS tokens are assigned by the SDK/server and used by Spring Data when saving existing entities.
 
-### Response status khác nhau tùy nguyên nhân
+### Distinct Response Statuses by Cause
 
-| Tình huống | HTTP |
+| Scenario | HTTP |
 | --- | --- |
-| ID không tồn tại / không thuộc demo tenant | 404 |
-| Đã CONFIRMED, gọi confirm lần nữa | 409 |
-| Stale CAS khi save | 409 |
-| Validation body tạo đơn không hợp lệ | 400 |
-| Thất bại network/Query Service | Thường 5xx, phải quan sát nguyên nhân |
+| ID missing / outside demo tenant | 404 |
+| Already `CONFIRMED`, confirm called again | 409 |
+| Stale CAS on save | 409 |
+| Invalid create-order request body | 400 |
+| Network / Query Service failure | Typically 5xx; inspect root cause |
 
-Không trả 404 cho mọi lỗi Couchbase. Nếu Query Service thiếu quyền/index, đó là lỗi vận hành hoặc cấu hình, không phải “order không tồn tại”.
+Never return `404` for every Couchbase error. Missing Query Service permissions or indexes are operational/configuration failures, not "order does not exist."
 
-## 21. DELETE: ví dụ giới hạn và lỗi TOCTOU
+## 21. `DELETE`: Demo Limitations and TOCTOU Races
 
 ```bash
 curl -i -X DELETE \
   "http://localhost:8080/api/orders/order::<real-uuid>"
 ```
 
-Kỳ vọng 204 nếu service tìm thấy order thuộc demo tenant và deletion hoàn tất. Gọi lại có thể nhận 404 do service `get(id)` kiểm tra tồn tại trước.
+Expect `204` if the service finds the order in the demo tenant and deletion completes. Calling again returns `404` because `get(id)` checks existence first.
 
-Nhưng lưu ý luồng:
+Note, however, that:
 
 ```text
 findById -> verify tenant -> delete(entity)
 ```
 
-không tự là một transaction xuyên mọi thời điểm. Một writer khác có thể thay document giữa đọc và xóa (**time-of-check to time-of-use**). Với use case cần conditional deletion, dùng SDK `collection.remove(key, removeOptions().cas(expectedCas))` hoặc transaction, kiểm tra quyền/owner và mapping exception theo version. Bài demo đặt trọng tâm vào **reactive chain**, không coi `delete(entity)` là cơ chế authorization/CAS tuyệt đối.
+is not an atomic cross-step transaction. Another writer can mutate the document between read and delete (**time-of-check to time-of-use**). When conditional deletion is required, use SDK `collection.remove(key, removeOptions().cas(expectedCas))` or transactions, verify authorization/ownership, and check exception mapping for your version. This demo focuses on **reactive chains** rather than treating `delete(entity)` as an absolute authorization/CAS guard.
 
-## 22. Đọc bằng ReactiveCouchbaseTemplate thay repository
+## 22. Reading with `ReactiveCouchbaseTemplate` Instead of Repository
 
-Khi cần chủ động chọn scope/collection hoặc QueryScanConsistency, dùng Template:
+When you need explicit scope/collection routing or `QueryScanConsistency`, use Template:
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -881,13 +881,13 @@ public class OrderTemplateLookup {
 }
 ```
 
-`ReactiveCouchbaseTemplate` cũng trả publisher; không gọi `block()` chỉ vì Template có fluent API. Nó sử dụng converter/mapping tương ứng được cấu hình cho Template.
+`ReactiveCouchbaseTemplate` also returns publishers; never call `block()` just because Template offers a fluent API. It uses the converters and mapping configured on the Template.
 
-Lưu ý: `inScope("commerce")` và `inCollection("orders")` không tự thay bucket của `CouchbaseClientFactory`. Nếu ứng dụng nhiều bucket, phải chọn đúng Template/factory ở cấp bucket và kiểm thử raw KV.
+Note: `inScope("commerce")` and `inCollection("orders")` do not switch the bucket on `CouchbaseClientFactory`. Multi-bucket apps must select the matching bucket-level Template/factory and test against raw KV.
 
-## 23. Template SQL++ với REQUEST_PLUS
+## 23. Template SQL++ with `REQUEST_PLUS`
 
-Một truy vấn cần đọc dữ liệu vừa ghi trong integration test có thể dùng `REQUEST_PLUS`:
+Queries that must immediately read newly written data in integration tests can use `REQUEST_PLUS`:
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -926,22 +926,22 @@ public class OrderTemplateQuery {
 }
 ```
 
-Đây là **phương án thay thế** cho repository finder để điều khiển query consistency. `REQUEST_PLUS` có thể tăng latency; **không** sửa thiếu index, thiếu quyền hoặc sai keyspace. Trong test production-like, đo p95/p99 query latency và dùng scan consistency phù hợp từng use case.
+This is an **alternative** to repository finders for controlling query consistency. `REQUEST_PLUS` can increase latency; it **does not** fix missing indexes, missing permissions, or wrong keyspaces. In production-like tests, measure p95/p99 query latency and choose scan consistency per use case.
 
-Với Template được config khác repository, hãy kiểm thử callbacks/auditing và mapping ngay trên Template; đừng mặc định mọi bean có cùng converter.
+If Template uses different configuration than repositories, test callbacks/auditing and mapping on Template directly—never assume every bean shares identical converters.
 
-## 24. Tập hợp toàn bộ các chuỗi phản ứng
+## 24. Summary of All Reactive Chains
 
-| API | Chuỗi operator | Kết quả |
+| API | Operator Chain | Outcome |
 | --- | --- | --- |
-| Tạo đơn | `body.flatMap(service::create).map(toResponse)` | Một response khi KV mutation thành công. |
-| Đọc key | `findById.filter(tenant).switchIfEmpty(error).map` | 200 hoặc 404. |
-| List | `findByTenantIdAndStatus.map(toResponse)` | 0..N onNext, rồi onComplete/error. |
-| Confirm | `get.flatMap(validate → save).onErrorMap(CAS)` | Trạng thái mới hoặc 409. |
-| Delete | `get.flatMap(delete)` | `Mono<Void>` complete hoặc error. |
-| Query Template | `findByQuery.consistentWith.matching.all` | SQL++ result với index consistency mong muốn. |
+| Create order | `body.flatMap(service::create).map(toResponse)` | Single response once KV mutation commits. |
+| Read by key | `findById.filter(tenant).switchIfEmpty(error).map` | `200` or `404`. |
+| List | `findByTenantIdAndStatus.map(toResponse)` | `0..N` `onNext`, then `onComplete`/error. |
+| Confirm | `get.flatMap(validate → save).onErrorMap(CAS)` | New state or `409`. |
+| Delete | `get.flatMap(delete)` | `Mono<Void>` completion or error. |
+| Template query | `findByQuery.consistentWith.matching.all` | SQL++ results at requested index consistency. |
 
-Sơ đồ tín hiệu:
+Signal sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -968,11 +968,11 @@ sequenceDiagram
     end
 ```
 
-Diagram thể hiện **logic**, không coi một producer trả `Mono` là đã thực thi. Trong ứng dụng WebFlux, framework subscribe để tạo HTTP response; khi test service độc lập, cần StepVerifier để subscribe/verify.
+This diagram shows **logical flow**—returning a `Mono` does not mean it executed yet. In WebFlux apps, the framework subscribes to build HTTP responses; in standalone service tests, use `StepVerifier` to subscribe and assert.
 
-## 25. Kiểm thử controller nhanh bằng @WebFluxTest
+## 25. Fast Controller Testing with `@WebFluxTest`
 
-Để kiểm tra HTTP mapping, JSON và validation mà **không cần Couchbase**, dùng WebFlux test slice và mock service.
+To test HTTP routing, JSON serialization, and validation **without Couchbase**, use a WebFlux test slice with a mocked service.
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -1043,13 +1043,13 @@ class OrderControllerWebFluxTest {
 }
 ```
 
-Boot 3.5 dùng `@MockitoBean` của Spring Test; trước đó `@MockBean` của Boot đã được dùng phổ biến nhưng bị deprecated ở các release mới. Đây là **test slice**: không có repository/Couchbase server, không chứng minh auditing hay index đã hoạt động.
+Boot 3.5 uses Spring Test's `@MockitoBean`; Boot's older `@MockBean` is deprecated in newer releases. This is a **slice test**: no repository or Couchbase server runs, so it proves neither auditing nor indexes work.
 
-Lưu ý trong mock response, `createdAt/cas` có thể null vì entity chưa được persist. Test chỉ assert HTTP contract liên quan. Không biến slice-test xanh thành kết luận backend đã ghi document.
+Note that in mock responses, `createdAt`/`cas` can be `null` because the entity was never persisted. Assert only the HTTP contract. Never mistake a green slice test for proof that the backend persisted a document.
 
-### Test thêm cho GET/404
+### Additional Test for `GET` / `404`
 
-Có thể stub:
+You can stub:
 
 ```java
 when(service.get("order::missing"))
@@ -1066,11 +1066,11 @@ client.get()
     .expectStatus().isNotFound();
 ```
 
-Đây là fragment đặt trong class test ở trên. Nếu endpoint có security filter thực, cần import/test security configuration tương ứng hoặc test ở `@SpringBootTest`; `@WebFluxTest` không tự mang toàn bộ application security stack.
+Place this fragment inside the test class above. If endpoints include real security filters, import/test the matching security configuration or test under `@SpringBootTest`; `@WebFluxTest` does not automatically load your entire application security stack.
 
-## 26. Unit test cho OrderService với StepVerifier
+## 26. Unit Testing `OrderService` with `StepVerifier`
 
-Unit test quan trọng nhất là **không block**, quan sát publisher và lỗi nghiệp vụ:
+The most important unit test discipline is **never blocking** while verifying publishers and business errors:
 
 ```java
 package com.example.couchbasewebflux.order;
@@ -1105,7 +1105,7 @@ class OrderServiceTest {
                 new CreateOrderRequest("BOOK-100", 2)
             );
 
-        // Mono.defer: chưa subscribe, repo chưa được gọi.
+        // Mono.defer: before subscription, repo is not called.
         verifyNoInteractions(repository);
 
         StepVerifier.create(publisher)
@@ -1173,15 +1173,15 @@ class OrderServiceTest {
 }
 ```
 
-Những test trên **không dùng Couchbase thật**. Chúng xác minh Reactor chain, state transition và failure mapping; không chứng minh converters/CASE/Query Index/RBAC. Dùng test integration ở phần sau để kiểm chứng database.
+These tests **do not touch real Couchbase**. They verify the Reactor chain, state transitions, and failure mapping; they do not prove converters, CAS, Query Indexes, or RBAC. Use the integration tests below to verify database behavior.
 
-### Vì sao không gọi service rồi assertNotNull(Mono)?
+### Why Never Call the Service and `assertNotNull(Mono)`?
 
-`service.create(...)` trả một `Mono<OrderDocument>` dù không có subscription. Chỉ `StepVerifier.create(...).verify(...)` (hoặc WebFlux runtime) mới consume publisher và kiểm tra terminal signal.
+`service.create(...)` returns a `Mono<OrderDocument>` even without any subscription. Only `StepVerifier.create(...).verify(...)` (or the WebFlux runtime) consumes the publisher and verifies terminal signals.
 
-## 27. Chuẩn bị integration test với Testcontainers
+## 27. Setting Up Integration Tests with Testcontainers
 
-Trong Spring Boot 3.5, `@ServiceConnection` có thể tự tạo `CouchbaseConnectionDetails` từ `CouchbaseContainer`. Ví dụ test class skeleton (Testcontainers **1.x**, phù hợp starter/BOM của Boot 3.5):
+In Spring Boot 3.5, `@ServiceConnection` can automatically create `CouchbaseConnectionDetails` from `CouchbaseContainer`. Skeleton test class (Testcontainers **1.x**, matching Boot 3.5's starter/BOM):
 
 ```java
 package com.example.couchbasewebflux;
@@ -1241,7 +1241,7 @@ class OrderApiIntegrationTest {
 
         var manager = bucket.collections();
 
-        // Với test bucket mới ở container riêng.
+        // For a fresh test bucket in an isolated container.
         manager.createScope("commerce");
         manager.createCollection(
             CollectionSpec.create("orders", "commerce")
@@ -1261,24 +1261,24 @@ class OrderApiIntegrationTest {
         }
     }
 
-    // Các @Test ở phần sau.
+    // @Test methods follow below.
 }
 ```
 
-**Đọc kỹ trước khi copy:**
+**Read carefully before copying:**
 
-- `couchbase/server:7.6.2` là một image tag có thực, nhưng CI/production-like tests nên dùng image release được tổ chức hỗ trợ và pin digest khi cần.
-- JUnit `@Container` static được khởi chạy theo Testcontainers extension; `@BeforeAll` tạo scope, collection và index trên **test bucket mới**.
-- `CollectionSpec.create("orders","commerce")` là API tương thích nhiều dòng SDK 3.x; ở một số SDK mới nó đã deprecated để nhường overload `createCollection(scope, collection)`. Dùng Javadoc của version được resolve.
-- Nếu container được reuse hoặc test setup chạy nhiều lần, `createScope/createCollection/CREATE INDEX` có thể báo already exists. Dùng provisioning idempotent/kiểm tra trước trong suite thực tế; **không bắt mọi exception và coi setup PASS**.
-- Index có thể cần thời gian chuyển sang ONLINE. Đừng dùng sleep cứng và giả định Query Service đã sẵn sàng ngay sau `CREATE INDEX`; hãy có bounded readiness probe trước test derived query.
-- `@ServiceConnection` có thể override property credentials thông thường. Mặc định container test có setup/admin credential; **không coi các test này là bằng chứng least-privilege RBAC**. Muốn test RBAC, tạo limited user riêng rồi dùng kết nối đó.
+- `couchbase/server:7.6.2` is a real image tag, though CI/production-like tests should use an organization-approved release image pinned by digest when required.
+- Static `@Container` launches via the JUnit Testcontainers extension; `@BeforeAll` creates the scope, collection, and index on a **fresh test bucket**.
+- `CollectionSpec.create("orders","commerce")` works across multiple SDK 3.x lines; in newer SDKs it may be deprecated in favor of `createCollection(scope, collection)`. Check Javadocs for your resolved version.
+- If containers are reused or setup runs multiple times, `createScope`/`createCollection`/`CREATE INDEX` can throw already-exists errors. Use idempotent provisioning or pre-checks in real suites—**never swallow every exception and mark setup PASS**.
+- Indexes may take time to become `ONLINE`. Never hardcode a sleep assuming Query Service is ready immediately after `CREATE INDEX`; add a bounded readiness probe before derived-query tests.
+- `@ServiceConnection` can override normal credential properties. Testcontainers defaults to setup/admin credentials; **do not treat these tests as proof of least-privilege RBAC**. To test RBAC, create a restricted user and connect with those credentials.
 
-**Không chạy provisioning/index DDL ở runtime REST application**. Đây là setup test do tài khoản đã được ủy quyền thực hiện.
+**Never run provisioning or index DDL inside a runtime REST application.** Setup belongs strictly in an authorized test harness or migration pipeline.
 
-## 28. Integration test: WebTestClient POST → GET → SDK oracle
+## 28. Integration Test: `WebTestClient` `POST` → `GET` → SDK Oracle
 
-Thêm method vào `OrderApiIntegrationTest` sau khi schema đã sẵn sàng:
+Add this method to `OrderApiIntegrationTest` after schema setup:
 
 ```java
 @Test
@@ -1335,18 +1335,18 @@ void createAndReadUsesExpectedKeyspace() {
 }
 ```
 
-Đây là **method bổ sung vào class integration test** ở phần trên. Nó dùng `WebTestClient` để kiểm tra HTTP contract, rồi SDK đọc **raw KV tại đúng bucket.scope.collection** để phát hiện trường hợp repository save/read cùng route nhầm chỗ.
+This **method adds onto the integration test class** above. It exercises the HTTP contract with `WebTestClient`, then reads **raw KV from the exact `bucket.scope.collection`** via the SDK to catch cases where repository `save` and `findById` both hit the wrong collection.
 
-### Những giới hạn và đề phòng cleanup
+### Limitations and Cleanup Precautions
 
-- Nếu POST đã ghi thành công nhưng response bị mất do timeout, client không biết ID do server tạo. Đây là lý do production nên có idempotency key, test setup/test-only key prefix hoặc fixture ledger.
-- `finally remove(id)` chỉ phù hợp với **dedicated test bucket** đã kiểm tra đúng environment. Không dùng trong production.
-- Với concurrent CI tests, phải có run IDs/owners và cleanup guard thay vì xóa key từ nguồn không đáng tin.
-- Index readiness không ảnh hưởng KV POST/GET trực tiếp, nhưng tác động đến GET list.
+- If `POST` succeeded while the response was lost on timeout, the client does not know the server-generated ID. Production APIs need idempotency keys, test-only key prefixes, or fixture ledgers.
+- `finally remove(id)` belongs strictly in a **dedicated test bucket** verified as non-production. Never use it in production.
+- In parallel CI tests, isolate by run IDs/owners and cleanup guards rather than deleting keys from untrusted sources.
+- Index readiness does not directly affect KV `POST`/`GET`, yet it affects list `GET`.
 
-## 29. Integration test: GET list theo status
+## 29. Integration Test: `GET` List by Status
 
-Sau khi đã seed order(s), test endpoint:
+After seeding order(s), test the endpoint:
 
 ```java
 @Test
@@ -1368,7 +1368,7 @@ void listByStatusReturnsOrderFromTest() {
     org.junit.jupiter.api.Assertions.assertNotNull(created);
 
     try {
-        // Yêu cầu đã có Query Index ONLINE.
+        // Requires Query Index to be ONLINE.
         client.get()
             .uri("/api/orders?status=NEW")
             .exchange()
@@ -1392,22 +1392,22 @@ void listByStatusReturnsOrderFromTest() {
 }
 ```
 
-**Giới hạn quan trọng:** với derived repository method dùng SQL++ consistency mặc định, test này có thể flaky **ngay sau KV write** do index lag, dù dữ liệu đúng. Trước khi coi test là deterministic, hãy:
+**Important limitation:** with a derived repository method using default SQL++ scan consistency, this test can flake **immediately after a KV write** due to index lag even when data is intact. To make tests deterministic:
 
-1. Đợi index ONLINE.
-2. Dùng API/query configuration hỗ trợ `REQUEST_PLUS` hoặc mutation-state consistency.
-3. Hoặc dùng bounded eventual assertion/polling trong integration test, có deadline và error classification.
+1. Wait until the index is `ONLINE`.
+2. Use APIs/query configurations supporting `REQUEST_PLUS` or mutation-state consistency.
+3. Or use bounded eventual polling in the integration test with an explicit deadline and error classification.
 
-Đừng `Thread.sleep(100)` cố định hoặc đổi assertion thành “list có thể rỗng” chỉ để CI xanh.
+Never hardcode `Thread.sleep(100)` or weaken the assertion to "the list may be empty" just to keep CI green.
 
-Ngoài ra, test chạy song song có thể có nhiều order NEW thuộc demo tenant. Vì vậy assert `anyMatch(id)`, **không assert list size bằng 1** trừ khi mỗi test có tenant/keyspace riêng.
+Furthermore, parallel tests can create multiple `NEW` orders under the demo tenant. Therefore assert `anyMatch(id)`—**never assert list size equals 1** unless every test has its own tenant or keyspace.
 
-## 30. Integration test: confirm và CAS thực tế
+## 30. Integration Test: Confirm and Real CAS
 
-Gieo order mới, đọc hai snapshots độc lập bằng repository rồi cố tình lưu bằng CAS cũ. Có thể giữ **toàn bộ test reactive** mà không cần `block()`:
+Seed a new order, read two independent snapshots via the repository, and intentionally save with the stale CAS. Keep the **entire test reactive** without `block()`:
 
 ```java
-// Mảnh method trong @SpringBootTest đã seed key id:
+// Method snippet inside @SpringBootTest with seeded key id:
 Mono<OrderDocument> staleWrite = Mono.zip(
         repository.findById(id),
         repository.findById(id)
@@ -1423,7 +1423,7 @@ Mono<OrderDocument> staleWrite = Mono.zip(
         first.setStatus(OrderStatus.CONFIRMED);
         second.setStatus(OrderStatus.CONFIRMED);
 
-        // Lưu tuần tự: second vẫn mang CAS cũ.
+        // Save sequentially: second still carries the stale CAS.
         return repository.save(first)
             .then(repository.save(second));
     });
@@ -1442,15 +1442,15 @@ reactor.test.StepVerifier.create(repository.findById(id))
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-**Đây là fragment thiết kế test**, không phải method đầy đủ: cần `repository`, `id` được seed, cleanup, `Mono` imports và matcher `isOptimisticLockConflict`. Hai truy vấn trong `Mono.zip` phải tạo **hai instance entity độc lập** cùng CAS; `flatMap` chỉ bắt đầu các saves khi cả hai reads đã xong, và `.then(...)` buộc hai saves chạy theo thứ tự. Điều cốt lõi là cả hai snapshots phải được load **trước** save đầu tiên.
+**This is a test-design snippet**, not a complete method: supply `repository`, seeded `id`, cleanup, `Mono` imports, and the `isOptimisticLockConflict` matcher. Both reads inside `Mono.zip` must produce **two independent entity instances** sharing the same CAS; `flatMap` starts saving only once both reads finish, and `.then(...)` sequences the two saves. The key is loading both snapshots **before** the first save.
 
-### Không assert CAS tăng 1
+### Never Assert CAS Increments by 1
 
-CAS của Couchbase là opaque. Chỉ so sánh expected stale vs fresh, không tính `version++`. Với `@Version Long`, Spring Data có thể translate CAS mismatch thành `OptimisticLockingFailureException` hoặc exception có cause SDK tùy release. Matcher phải nhận diện đúng optimistic locking, không match mọi exception.
+Couchbase CAS is opaque. Compare expected stale vs. fresh values rather than computing `version++`. With `@Version Long`, Spring Data may translate CAS mismatch into `OptimisticLockingFailureException` or wrap SDK causes depending on release. Your matcher must recognize optimistic locking specifically rather than matching every exception.
 
-### Test PATCH qua WebTestClient
+### Testing `PATCH` via `WebTestClient`
 
-Thêm HTTP test:
+Add an HTTP test:
 
 ```java
 client.patch()
@@ -1466,11 +1466,11 @@ client.patch()
     .expectStatus().isEqualTo(409);
 ```
 
-Đây là kiểm thử domain state transition, **khác** test stale CAS cạnh tranh ở cấp repository.
+This tests domain state transitions—**distinct** from repository-level concurrent stale-CAS conflict tests.
 
-## 31. Kiểm thử ReactiveCouchbaseTemplate bằng StepVerifier
+## 31. Testing `ReactiveCouchbaseTemplate` with `StepVerifier`
 
-Trong một test đã inject `ReactiveCouchbaseTemplate template`:
+In a test injecting `ReactiveCouchbaseTemplate template`:
 
 ```java
 String id = "order::" + java.util.UUID.randomUUID();
@@ -1500,41 +1500,41 @@ reactor.test.StepVerifier.create(
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Cần cleanup test-only key sau verification. `upsertById` có semantics create-or-replace: không dùng nó thay `insertById` khi cần chặn duplicate key.
+Clean up test-only keys after verification. `upsertById` has create-or-replace semantics: never use it in place of `insertById` when duplicate keys must be rejected.
 
-**Không gọi `assertNotNull(template...one(entity))` rồi kết luận DB đã mutate.** Một publisher object tồn tại chưa đủ; StepVerifier phải subscribe và assert completion.
+**Never call `assertNotNull(template...one(entity))` and assume the DB mutated.** Constructing a publisher object does nothing until `StepVerifier` subscribes and verifies completion.
 
-## 32. Test validation và lỗi vận hành
+## 32. Testing Validation and Operational Failures
 
-| Kịch bản | Cách test | Kỳ vọng |
+| Scenario | How to Test | Expected |
 | --- | --- | --- |
-| `sku=""`, `quantity=0` | WebTestClient POST | HTTP 400; repository không được gọi. |
-| GET key không tồn tại | WebTestClient GET | HTTP 404. |
-| Confirm order đã CONFIRMED | PATCH hai lần | Lần hai 409. |
-| Hai writer stale CAS | StepVerifier repository save | Optimistic locking error; final document đúng. |
-| Thiếu Query Index | GET list khi index không tồn tại | Query error có phân loại; không đổi thành 404. |
-| Thiếu `query_select` | Credential KV-only chạy finder | Authorization failure, không phải empty list. |
-| Sai bucket/scope/collection | SDK raw oracle | Không thấy document đúng keyspace; test fail. |
-| Couchbase unavailable | Integration test / fault injection | Timeout/connection error được báo, không swallow. |
-| Auditing không bật | Raw SDK GET sau POST | Created/updated fields thiếu; test fail nếu contract yêu cầu. |
-| Query Index lag | List ngay sau POST | Cần consistency/polling; không tự coi data mất. |
+| `sku=""`, `quantity=0` | `WebTestClient` `POST` | HTTP `400`; repository never called. |
+| `GET` missing key | `WebTestClient` `GET` | HTTP `404`. |
+| Confirm already-`CONFIRMED` order | `PATCH` twice | Second call returns `409`. |
+| Two writers with stale CAS | `StepVerifier` repository save | Optimistic locking error; final document intact. |
+| Missing Query Index | `GET` list when index absent | Classified query error; never turned into `404`. |
+| Missing `query_select` | KV-only credential runs finder | Authorization failure, not an empty list. |
+| Wrong bucket/scope/collection | Raw SDK oracle | Document missing from target keyspace; test fails. |
+| Couchbase unavailable | Integration test / fault injection | Timeout/connection error surfaced, not swallowed. |
+| Auditing not enabled | Raw SDK `GET` after `POST` | Created/updated fields missing; test fails if required. |
+| Query Index lag | List immediately after `POST` | Needs consistency/polling; never assume data lost. |
 
-Trong production, nên dùng `@RestControllerAdvice`/ProblemDetail để chuẩn hóa lỗi và logging; demo dùng mặc định `ResponseStatusException` để tập trung vào reactive access. Không log credentials hoặc toàn bộ request chứa dữ liệu nhạy cảm.
+In production, use `@RestControllerAdvice` / `ProblemDetail` to standardize error responses and logging; this demo uses `ResponseStatusException` defaults to keep focus on reactive data access. Never log credentials or full request payloads containing sensitive data.
 
-## 33. Bảo mật: từ demo actor đến người dùng được xác thực
+## 33. Security: From Demo Actor to Authenticated Users
 
-Trong bài lab, `DemoAuditingConfig` trả actor cố định `service:demo-webflux` và `OrderService.DEMO_TENANT` cố định. Điều này giúp học reactive flow nhưng **không phải hệ thống đa tenant an toàn**.
+In this lab, `DemoAuditingConfig` returns a constant `service:demo-webflux` and `OrderService.DEMO_TENANT` is fixed. That keeps learning reactive flows simple, yet it is **not a secure multi-tenant system**.
 
-Với ứng dụng thực tế:
+In real applications:
 
-1. Tích hợp Spring Security WebFlux và authentication (ví dụ OAuth2/JWT).
-2. Lấy actor/tenant từ **principal hoặc token đã được xác minh chữ ký, issuer, audience và claims**, không lấy từ body/header công khai.
-3. Truyền tenant context vào service theo request, tránh singleton mutable `currentTenant`.
-4. Kiểm tra quyền thao tác với tenant/resource.
-5. Ràng buộc finder/query theo tenant; với KV get, kiểm tra `tenantId` của document trước khi trả/ghi.
-6. Dùng Couchbase RBAC để giới hạn credential kỹ thuật ở bucket/scope/collection cho phép.
+1. Integrate Spring Security WebFlux and real authentication (e.g., OAuth2/JWT).
+2. Extract actor and tenant from a **verified principal or token with checked signature, issuer, audience, and claims**—never from public request bodies or headers.
+3. Pass tenant context per request rather than using a mutable singleton `currentTenant`.
+4. Authorize access per tenant and resource.
+5. Scope finders/queries by tenant; on KV `get`, validate document `tenantId` before returning or mutating.
+6. Use Couchbase RBAC to restrict technical credentials to authorized buckets, scopes, and collections.
 
-Ví dụ nguồn auditor reactive:
+Example reactive auditor source:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1558,22 +1558,22 @@ ReactiveAuditorAware<String> securityAuditor() {
 }
 ```
 
-Đây là **phần nâng cao riêng**: khi triển khai, thêm Spring Security starter và cấu hình `SecurityWebFilterChain`/JWT validation đúng, rồi đổi `auditorAwareRef` từ `demoAuditor` sang `securityAuditor`. Nếu thêm Spring Security starter mà chưa cấu hình, API lab có thể bị bảo vệ bởi default security; không coi HTTP 401 lúc đó là lỗi Couchbase.
+This is a **separate advanced step**: when enabling it, add the Spring Security starter, configure `SecurityWebFilterChain`/JWT validation, and switch `auditorAwareRef` from `demoAuditor` to `securityAuditor`. Adding Spring Security without configuring routes protects endpoints with default security—never mistake an HTTP `401` then for a Couchbase error.
 
-Không tạo cả hai auditor có tên giống nhau hoặc dựa vào principal từ một request đã qua proxy nhưng chưa được xác thực.
+Never register two auditors with the same bean name or trust an unverified principal forwarded through a proxy.
 
-## 34. Vì sao Reactor Context khác ThreadLocal?
+## 34. Why Reactor Context Differs from `ThreadLocal`
 
-Một WebFlux request có thể chuyển thread khi sử dụng asynchronous operators. Vì vậy:
+A WebFlux request can hop across threads across asynchronous operators. Therefore:
 
 ```java
-// Anti-pattern, KHÔNG làm:
+// Anti-pattern — NEVER do this:
 public static String currentUserId;
 ```
 
-Một global mutable field sẽ khiến requests A/B có thể ghi sai actor. `ThreadLocal` cũng không tự mang đầy đủ ngữ nghĩa subscriber context trong Reactor.
+A global mutable field lets concurrent requests A and B overwrite each other's actors. `ThreadLocal` also fails to propagate reliably across Reactor subscriber contexts.
 
-Reactor cho phép truyền context theo subscription:
+Reactor propagates context per subscription:
 
 ```java
 Mono<String> actor =
@@ -1590,105 +1590,105 @@ reactor.test.StepVerifier.create(
     .verifyComplete();
 ```
 
-Đây là **unit test Reactor Context**, không phải authentication. Một giá trị `actorId` tự đưa vào Reactor context vẫn cần đến từ trusted security boundary mới có ý nghĩa bảo mật.
+This is a **Reactor Context unit test**, not authentication. An `actorId` placed in Reactor Context still has security value only when populated from a trusted security boundary.
 
-### Hai requests đồng thời
+### Two Concurrent Requests
 
-Một integration test tốt tạo hai publishers với principals A và B, lưu hai orders có IDs khác nhau rồi assert `createdBy`/`updatedBy` không bị trộn. Không viết test chỉ chạy tuần tự rồi kết luận context propagation an toàn khi concurrency cao.
+A solid integration test runs two publishers concurrently with principals A and B, persists two orders with distinct IDs, and asserts `createdBy`/`updatedBy` never cross-contaminate. Never run requests sequentially and assume context propagation holds under high concurrency.
 
-## 35. Không block event loop: nhận diện các lỗi nguy hiểm
+## 35. Never Block the Event Loop: Recognizing Dangerous Mistakes
 
-| Anti-pattern trong controller/service | Hậu quả | Thay bằng |
+| Anti-Pattern in Controller/Service | Consequence | Replacement |
 | --- | --- | --- |
-| `repo.findById(id).block()` | Giữ thread chờ I/O, có thể vi phạm nonblocking thread | Trả `Mono` và dùng `flatMap/map`. |
-| `repo.save(entity).subscribe()` rồi trả HTTP 200 | Fire-and-forget, lỗi và commit tách khỏi response | Trả publisher đến WebFlux. |
-| `Thread.sleep(1000)` | Chặn event-loop thread | Reactor time operators hoặc scheduler phù hợp. |
-| `Future.get()`/`join()` trên DB result | Blocking | Dùng reactive SDK/WebClient. |
-| `Mono.zip(save, read)` để read-after-write | Hai nhánh được subscribe song song | `save.flatMap(saved -> read(saved.getId()))`. |
-| `doOnNext(sendEmail)` trong transaction/retry | Side effect có thể bị lặp hoặc chạy trước commit | Transactional outbox. |
-| `onErrorResume(e -> Mono.empty())` cho mọi lỗi | Che Query/RBAC/CAS/timeout thành “không có data” | Phân loại lỗi và trả status phù hợp. |
-| `retry()` vô hạn | Lặp conflict/validation/unauthorized và tăng load | Retry có filter, backoff, idempotency. |
-| `publishOn(parallel())` để “tăng tốc DB” | Không tự làm Query/index nhanh hơn | Đo latency, tối ưu query/index/connection config. |
-| `findAll().collectList()` trên dataset lớn | Dồn data vào memory | Pagination/limit/streaming phù hợp. |
+| `repo.findById(id).block()` | Stalls thread waiting on I/O, violating non-blocking contract | Return `Mono` and compose with `flatMap`/`map`. |
+| `repo.save(entity).subscribe()` then return HTTP `200` | Fire-and-forget; errors and commit decouple from response | Return the publisher to WebFlux. |
+| `Thread.sleep(1000)` | Blocks event-loop thread | Reactor time operators or dedicated scheduler. |
+| `Future.get()`/`join()` on DB results | Blocking | Use reactive SDK / `WebClient`. |
+| `Mono.zip(save, read)` for read-after-write | Subscribes both branches in parallel | `save.flatMap(saved -> read(saved.getId()))`. |
+| `doOnNext(sendEmail)` inside transaction/retry | Side effect may repeat or fire pre-commit | Transactional outbox. |
+| `onErrorResume(e -> Mono.empty())` for all errors | Hides Query/RBAC/CAS/timeouts as "no data" | Classify errors and return proper status codes. |
+| Unbounded `retry()` | Repeats conflicts/validation/auth failures and spikes load | Filtered retry with backoff and idempotency. |
+| `publishOn(parallel())` to "speed up DB" | Does not make queries/indexes faster | Measure latency; tune queries, indexes, and connections. |
+| `findAll().collectList()` on large datasets | Buffers unbounded data in memory | Proper pagination, limits, and streaming. |
 
-### Có được phép dùng blocking trong test?
+### Is Blocking Permitted in Tests?
 
-Có thể dùng `block()` ở test setup thread để đọc oracle khi đã có timeout rõ, **nhưng không** chuyển cách đó vào production WebFlux service. Ngay trong unit/integration test, `StepVerifier` và `WebTestClient` giúp thể hiện rõ hợp đồng reactive hơn.
+You may call `block()` on a test setup thread with an explicit timeout to read an oracle, **never** inside a production WebFlux service. Even in unit/integration tests, `StepVerifier` and `WebTestClient` express reactive contracts cleanly.
 
-### Khi phải tích hợp thư viện blocking
+### When You Must Integrate a Blocking Library
 
-Một thư viện bên ngoài chưa có reactive API có thể được bọc bằng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` nếu không tránh được, nhưng đó là **phương án giới hạn tác hại**, không phải lý do biến mọi truy cập Couchbase thành blocking. Dùng Couchbase reactive repository/SDK sẵn có cho DB.
+An external library lacking a reactive API can be wrapped with `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` when unavoidable, yet that is a **damage-containment measure**—not an excuse to make Couchbase access blocking. Always use the reactive Couchbase repository/SDK for database operations.
 
-## 36. Retry, timeout và idempotency của API
+## 36. API Retries, Timeouts, and Idempotency
 
-Có hai cấp retry cần tách:
+Separate two layers of retries:
 
-- **Transport/SDK retry:** SDK xử lý một số failure transient theo retry strategy/protocol.
-- **Application/business retry:** service quyết định đọc lại entity, kiểm tra business state và thử command lại.
+- **Transport/SDK retries:** the SDK handles eligible transient failures per its retry strategy and protocol.
+- **Application/business retries:** the service decides to reload the entity, re-check business state, and re-attempt the command.
 
-Không dùng một `retryWhen(Retry.backoff(...))` chung cho mọi publisher:
+Never apply a blanket `retryWhen(Retry.backoff(...))` to every publisher:
 
-- Một POST tạo `UUID.randomUUID()` trong `Mono.defer` sẽ sinh **ID mới mỗi subscription**. Nếu client/backend retry sau timeout ambiguous, có thể tạo **hai orders**.
-- Một confirm có thể đã commit nhưng HTTP response bị mất. Retry có thể thấy trạng thái `CONFIRMED` và trả 409; điều đó không chứng minh lần đầu thất bại.
-- Một SDK CAS mismatch cần reload/revalidate theo domain rule; lặp save cùng stale CAS sẽ tiếp tục lỗi.
-- Retry lỗi validation/authn/authz không giúp hệ thống phục hồi và có thể tạo load.
+- A `POST` generating `UUID.randomUUID()` inside `Mono.defer` mints a **new ID per subscription**. Retrying after an ambiguous timeout can create **two orders**.
+- A `confirm` may commit while the HTTP response drops. A retry sees `CONFIRMED` and returns `409`; that does not prove the first attempt failed.
+- An SDK CAS mismatch requires reloading and re-validating domain rules; retrying `save` with the same stale CAS keeps failing.
+- Retrying validation, authentication, or authorization failures never recovers and wastes load.
 
-### Mở rộng: idempotency key cho POST
+### Extension: Idempotency Key for `POST`
 
-Production có thể chấp nhận header `Idempotency-Key`:
+Production APIs can accept an `Idempotency-Key` header:
 
 ```text
 POST /api/orders
 Idempotency-Key: client-request-123
 ```
 
-Thiết kế:
+Design:
 
-1. Xác thực tenant và caller.
-2. Tạo key deterministic từ **tenant + idempotency key** với namespace giới hạn.
-3. Insert-only order hoặc command-result record cùng dữ liệu cần thiết.
-4. Với duplicate key, đọc kết quả cũ; nếu payload khác, trả conflict theo contract.
-5. Khi timeout ambiguous, reconcile bằng deterministic key.
-6. Giữ retention của idempotency record lâu đủ theo business retry window.
+1. Authenticate tenant and caller.
+2. Build a deterministic key from **tenant + idempotency key** inside a bounded namespace.
+3. Insert-only the order or command-result record with required fields.
+4. On duplicate keys, read the prior result; if the payload differs, return conflict per contract.
+5. On ambiguous timeouts, reconcile via the deterministic key.
+6. Retain idempotency records long enough to cover the entire business retry window.
 
-Không dùng raw client input làm Couchbase key không kiểm soát độ dài/charset; canonicalize và hash để tránh collision giữa tenant. Ví dụ lab ban đầu chưa triển khai extension này, vì vậy **không khẳng định POST exactly once**.
+Never use raw client input directly as a Couchbase key without bounding length and charset; canonicalize and hash to prevent cross-tenant collisions. The initial lab omits this extension, so **do not claim `POST` is exactly-once**.
 
-## 37. CAS, độ bền ghi và consistency là các trục khác nhau
+## 37. CAS, Write Durability, and Consistency Are Independent Axes
 
-| Khái niệm | Câu hỏi | API/thiết kế |
+| Concept | Question | API / Design |
 | --- | --- | --- |
-| **CAS** | Có writer khác sửa document sau khi tôi đọc không? | `@Version Long`/conditional mutation. |
-| **Durability** | Mutation được xác nhận với độ bền nào? | SDK durability options / `@Document` mapping theo version. |
-| **Query scan consistency** | Query Index đã nhìn thấy những KV writes cần thiết chưa? | `REQUEST_PLUS`, mutation-state consistency. |
-| **Transaction** | Nhiều document có commit/rollback cùng nhau không? | Couchbase transaction API. |
-| **Idempotency** | Cùng command retry có tạo bản ghi/side effect trùng không? | Stable ID + command-result/outbox. |
+| **CAS** | Did another writer modify the document after I read it? | `@Version Long` / conditional mutations. |
+| **Durability** | To what persistence/replica level must mutations be confirmed? | SDK durability options / `@Document` mapping per version. |
+| **Query scan consistency** | Have Query Indexes seen the required KV writes yet? | `REQUEST_PLUS`, mutation-state consistency. |
+| **Transactions** | Do multiple documents commit or roll back together? | Couchbase Transactions API. |
+| **Idempotency** | Does retrying the same command create duplicate records/side effects? | Deterministic IDs + command-result/outbox. |
 
-Một `200 OK` từ `findById` không chứng minh secondary indexes đã bắt kịp. Một CAS được cấp không chứng minh transaction ngoài DB đã commit. Một callback auditing chạy không chứng minh message broker đã nhận event.
+A `200 OK` from `findById` does not prove secondary indexes caught up. Receiving a CAS does not prove external transactions committed. An auditing callback running does not prove a message broker received the event.
 
-### Chọn consistency cho list API
+### Choosing Consistency for the List API
 
-Dùng `REQUEST_PLUS` trong demo Template query khi cần đọc ngay sau create, nhưng production cần đánh đổi latency. Một số endpoint có thể chấp nhận eventual consistency, một số cần read-your-writes. Quyết định theo business contract, không dùng một cấu hình mạnh nhất cho mọi query mà không đo hiệu năng.
+Use `REQUEST_PLUS` in the demo Template query when tests need immediate post-create reads, while balancing latency trade-offs in production. Some endpoints tolerate eventual consistency while others demand read-your-writes. Decide per business contract rather than forcing the strongest setting on every query without benchmarking.
 
-## 38. TTL, soft-delete và phiên bản document
+## 38. TTL, Soft Deletes, and Document Versions
 
-Order demo không đặt TTL vì đơn hàng thường cần lưu lâu dài. Nếu muốn làm extension về expiration:
+The demo Order has no TTL because orders generally need long-term retention. To build an expiration extension:
 
-1. Tạo một collection test dành riêng cho ephemeral documents.
-2. Đặt expiry bằng API Template/SDK hoặc annotation đúng version Spring Data.
-3. Kiểm tra document còn tồn tại ngay sau insert.
-4. Poll KV state với deadline cho đến khi server xem document expired.
-5. Kiểm tra replace/upsert có preserve expiry theo policy.
-6. Không dùng `StepVerifier.withVirtualTime` để tua đồng hồ Couchbase Server.
+1. Create a dedicated test collection for ephemeral documents.
+2. Set expiry via Template/SDK APIs or version-appropriate annotations.
+3. Verify the document exists right after insert.
+4. Poll KV state with a bounded deadline until the server expires it.
+5. Verify `replace`/`upsert` preserve expiry per policy.
+6. Never use `StepVerifier.withVirtualTime` expecting to fast-forward Couchbase Server's clock.
 
-**TTL không phải business delete event**: khi document hết hạn phía server, Spring `@LastModifiedBy` không tự chuyển thành “system” và không có HTTP controller hay callback lưu entity nào tự chạy để ghi audit trail.
+**TTL is not a business delete event:** when a document expires server-side, Spring `@LastModifiedBy` does not turn into `"system"`, and no HTTP controller or entity callback executes to write an audit trail.
 
-Nếu cần lịch sử xóa, cân nhắc soft-delete fields hoặc outbox/tombstone event trong transaction phù hợp.
+When deletion history is required, use soft-delete fields or transactional outbox/tombstone events.
 
-## 39. Khi cần transaction và outbox
+## 39. When You Need Transactions and Outboxes
 
-Hiện tại confirm chỉ sửa **một** document Order. KV mutation có tính nguyên tử ở **một document** và CAS giúp tránh lost update.
+Currently, `confirm` mutates **one** Order document. KV mutations are atomic on a **single document**, and CAS prevents lost updates.
 
-Nếu nghiệp vụ mở rộng cần:
+If business requirements expand to:
 
 ```text
 Confirm order
@@ -1697,9 +1697,9 @@ Confirm order
   + update payment status
 ```
 
-thì nhiều document có thể cần Couchbase transaction. Không đơn giản gọi `orders.save(order)` rồi `stock.save(stock)` rồi nghĩ hai lệnh đã atomic với nhau.
+then multiple documents may require a Couchbase transaction. Never call `orders.save(order)` followed by `stock.save(stock)` assuming both are atomic together.
 
-**Mẫu transaction + outbox:**
+**Transaction + outbox pattern:**
 
 ```mermaid
 flowchart TD
@@ -1716,206 +1716,199 @@ flowchart TD
     I --> J["Consumer idempotent by eventId"]
 ```
 
-Transaction body có thể được retry; không gửi email/payment trong lambda. Ghi outbox event bền vững trong cùng transaction, sau đó dispatcher gửi ít nhất một lần, consumer dedupe. Với commit ambiguous, reconciliation cần commandId/eventId ổn định.
+Transaction lambdas can retry; never send emails or charge cards inside the lambda. Write a durable outbox event in the same transaction, let a dispatcher deliver at least once, and make consumers deduplicate. On ambiguous commits, reconciliation requires stable `commandId`/`eventId` values.
 
-Spring Data Couchbase có transaction manager/operator ở những release được hỗ trợ và Couchbase SDK có transaction API riêng. **Không tự suy SDK transaction chạy Spring `@TransactionalEventListener(AFTER_COMMIT)`**. Đây là bài mở rộng, không bắt buộc với core API single-document.
+Spring Data Couchbase offers transaction managers/operators in supported releases, and the Couchbase SDK exposes its own Transactions API. **Never assume an SDK transaction automatically fires Spring `@TransactionalEventListener(AFTER_COMMIT)`.** This is an extension exercise, unnecessary for the single-document core API.
 
-## 40. Quan sát hiệu năng và lỗi reactive
+## 40. Observing Reactive Performance and Errors
 
-Những metrics/logs có ích:
+Useful metrics and logs:
 
-| Tín hiệu | Cần quan sát |
+| Signal | What to Watch |
 | --- | --- |
-| HTTP latency | p50/p95/p99 theo endpoint; POST/GET/list/PATCH khác nhau. |
-| Couchbase KV latency | Per-key operation, timeouts, CAS conflicts. |
-| SQL++ Query latency | Query service, index usage, retry/scan consistency. |
-| Reactor errors | Terminal `onError` không bị swallow. |
-| Reactor event loop | Blocking calls, thread starvation, queueing. |
-| Connection errors | DNS/TLS/authentication/bucket scope/routing. |
+| HTTP latency | p50/p95/p99 per endpoint (`POST`/`GET`/list/`PATCH` differ). |
+| Couchbase KV latency | Per-key operations, timeouts, CAS conflicts. |
+| SQL++ Query latency | Query Service time, index usage, retries/scan consistency. |
+| Reactor errors | Unswallowed terminal `onError` signals. |
+| Reactor event loop | Blocking calls, thread starvation, queue buildup. |
+| Connection errors | DNS, TLS, authentication, bucket/scope routing. |
 | Retry attempts | Rate, reasons, idempotency correlation. |
-| Auditing | Missing actor/date fields; cross-request context contamination. |
+| Auditing | Missing actor/date fields; cross-request context leaks. |
 
-Không log mật khẩu/credentials hoặc nguyên payload chứa thông tin nhạy cảm. `orderId`/`requestId` có thể được lưu trong structured log nhưng tránh dùng làm Prometheus labels có cardinality vô hạn.
+Never log passwords, credentials, or raw sensitive payloads. `orderId`/`requestId` belong in structured logs rather than unbounded-cardinality Prometheus labels.
 
-### Test nhỏ xác minh không có blocking trong service
+### Small Check for Blocking in Services
 
-Đọc code cho `block()`, `subscribe()`, `Thread.sleep()`, `Future.get()`; có thể dùng BlockHound trong test ở môi trường tương thích hoặc thread profiling, nhưng không mặc định một static search là bằng chứng toàn bộ downstream SDK/libraries không blocking. WebFlux và Couchbase reactive operations là con đường chính.
+Audit code for `block()`, `subscribe()`, `Thread.sleep()`, and `Future.get()`; you can run BlockHound in compatible test environments or profile threads, without assuming a static text search proves downstream SDK libraries never block. WebFlux plus Couchbase reactive operations form the primary non-blocking path.
 
-## 41. Runbook chẩn đoán khi bài lab không chạy
+## 41. Troubleshooting Runbook When the Lab Fails to Run
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Startup thất bại vì `CB_PASSWORD` | Chưa cung cấp secret | Set env, kiểm tra property binding. |
-| Không tạo được `ReactiveOrderRepository` bean | Sai starter/package scan/repository config | Kiểm tra starter reactive, package gốc và bean graph. |
-| `Bucket not found` | Bucket chưa tạo hoặc quyền thiếu | Provision bucket và RBAC riêng. |
-| `CollectionNotFoundException` | Scope/collection chưa tạo hoặc route sai | Query Workbench/SDK xác minh keyspace. |
-| `GET by ID` thành công, list thất bại | Thiếu `query_select` hoặc index | Provision index, kiểm tra Query RBAC. |
-| POST xong list trả rỗng | Index lag, consistency/type filter | SDK KV GET, Index online, REQUEST_PLUS/polling. |
-| `@CreatedBy` rỗng | Reactive auditing chưa bật hoặc auditor không ra giá trị | Kiểm tra config, entity annotations, subscription. |
-| PATCH không phát hiện lost update | `@Version` bị bỏ/mapping sai hoặc direct SDK upsert | CAS integration test. |
-| POST trả 201 nhưng body null metadata | Mock test chưa persist hoặc callback không chạy | Phân biệt test slice với integration thật. |
-| Controller block event loop | `block()` hoặc blocking SDK trong reactive chain | Dùng repository reactive/WebClient. |
-| Retry tạo orders trùng | ID sinh lại ở Mono.defer khi retry | Idempotency key/deterministic command ID. |
-| WebTestClient 400 cho request hợp lệ | DTO/validation/content-type sai | Kiểm tra JSON, `@Valid`, headers. |
-| WebTestClient 401 sau thêm Security | Default security active | Cấu hình WebFlux Security/test authentication. |
-| Testcontainers chạy nhưng finder fail | Bucket được tạo, scope/index chưa provision | Setup schema, wait index ONLINE. |
-| CAS test pass bằng “bất kỳ lỗi nào” | Test predicate quá yếu | Assert optimistic-lock cause, final raw JSON. |
-| Code compile sai sau Boot major upgrade | API/test packages/BOM đã đổi | Đối chiếu version-specific docs/Javadocs. |
+| Startup fails on `CB_PASSWORD` | Secret missing | Set environment variable and verify property binding. |
+| Cannot create `ReactiveOrderRepository` bean | Wrong starter, package scan, or repo config | Verify reactive starter, root package, and bean graph. |
+| `Bucket not found` | Bucket not created or missing RBAC | Provision bucket and scoped RBAC. |
+| `CollectionNotFoundException` | Scope/collection missing or wrong routing | Verify keyspace via Query Workbench / SDK. |
+| `GET by ID` works, list fails | Missing `query_select` or index | Provision index and verify Query RBAC. |
+| List returns empty right after `POST` | Index lag, consistency, or type filter | Check SDK KV `GET`, index `ONLINE`, `REQUEST_PLUS`/polling. |
+| `@CreatedBy` is null | Reactive auditing disabled or auditor emits empty | Check config, annotations, and active subscription. |
+| `PATCH` misses lost updates | `@Version` omitted/mismapped or direct SDK `upsert` | Run CAS integration test. |
+| `POST` returns `201` with null metadata | Mock test did not persist or callbacks skipped | Separate slice tests from real integration tests. |
+| Controller blocks event loop | `block()` or blocking SDK inside reactive chain | Use reactive repository / `WebClient`. |
+| Retries create duplicate orders | ID regenerated inside `Mono.defer` on retry | Use `Idempotency-Key` / deterministic command ID. |
+| `WebTestClient` returns `400` for valid request | DTO, validation, or `Content-Type` mismatch | Inspect JSON, `@Valid`, and headers. |
+| `WebTestClient` returns `401` after adding Security | Default security active | Configure WebFlux Security / test auth. |
+| Testcontainers starts yet finder fails | Bucket exists, scope/index unprovisioned | Provision schema and wait for index `ONLINE`. |
+| CAS test passes on "any error" | Weak test predicate | Assert optimistic-lock cause and final raw JSON. |
+| Code fails to compile after Boot major upgrade | API, test packages, or BOM changed | Check version-specific docs and Javadocs. |
 
-### Thứ tự kiểm tra lỗi Query
+### Query Debugging Order
 
 ```text
-KV GET đúng keyspace?
+KV GET on exact keyspace works?
   -> Query Service reachable?
-  -> RBAC query_select đúng?
-  -> Index tồn tại/ONLINE?
-  -> Query type discriminator/field names đúng?
-  -> Consistency đã đáp ứng?
-  -> Tenant filter có đúng?
+  -> RBAC query_select granted?
+  -> Index exists and ONLINE?
+  -> Type discriminator and field names match?
+  -> Scan consistency satisfied?
+  -> Tenant filter accurate?
 ```
 
-Đừng cấp Full Admin cho runtime app chỉ để che lỗi. Điều chỉnh đúng role nhỏ nhất cần thiết.
+Never grant Full Admin to the runtime application just to make errors go away. Adjust strictly the minimal required roles.
 
-## 42. Cleanup và kiểm thử trong CI
+## 42. Cleanup and Testing in CI
 
-Testcontainers giải quyết isolation ở mức container khi không bị share ngoài ý muốn, nhưng **các test methods trong cùng container vẫn có thể chia sẻ collection**.
+Testcontainers isolates at the container level when unshared, yet **test methods inside the same container still share collections**.
 
-Quy tắc:
+Rules:
 
-- Dùng key độc nhất cho mỗi test như `order::it::<UUID>`.
-- Nếu test chạy parallel, dùng test-specific tenant/owner marker và fixture ledger.
-- Cleanup chỉ các key do test tạo, tại đúng `shop_test.commerce.orders`.
-- Không dùng `repository.deleteAll()` trên collection dùng chung.
-- Không dùng `DROP COLLECTION/INDEX` trong `@AfterEach` nếu tài nguyên được các test khác dùng.
-- Đợi publisher hoàn tất trước cleanup; `subscribe()` fire-and-forget có thể ghi sau khi cleanup đã chạy.
-- Với timeout ambiguous, planned key/idempotency key giúp readback và cleanup an toàn.
-- CI không có Docker phải báo integration tests skipped/fail theo policy, không coi là đã kiểm chứng database.
+- Use a unique key per test such as `order::it::<UUID>`.
+- When running tests in parallel, use test-specific tenant/owner markers and fixture ledgers.
+- Clean up strictly keys created by that test inside `shop_test.commerce.orders`.
+- Never run `repository.deleteAll()` on a shared collection.
+- Never run `DROP COLLECTION`/`DROP INDEX` in `@AfterEach` if other tests share those resources.
+- Wait for publishers to finish before cleanup; fire-and-forget `subscribe()` can write after cleanup ran.
+- On ambiguous timeouts, deterministic/planned keys allow safe readback and cleanup.
+- CI without Docker must report integration tests skipped/failed per policy—never claim database verification happened.
 
-Mỗi lần chạy CI nên ghi **JDK, Spring Boot, Spring Data Couchbase, SDK, Server image version, Testcontainers version, index manifest** và test profile, nhưng không ghi secrets.
+Every CI run should record **JDK, Spring Boot, Spring Data Couchbase, SDK, Server image version, Testcontainers version, index manifest**, and active test profiles—without logging secrets.
 
-## 43. Bảng tiêu chí nghiệm thu
+## 43. Acceptance Criteria Table
 
-| Tiêu chí | Điểm gợi ý | Bằng chứng |
+| Criterion | Suggested Points | Evidence |
 | --- | ---: | --- |
-| Build/config/bucket/scope/index đúng | 15 | App start và SDK oracle đọc đúng keyspace. |
-| Entity/repository/reactive auditing | 15 | CAS và timestamp/auditor persisted. |
-| HTTP endpoints + DTO validation | 20 | WebTestClient 201/200/204/400/404/409. |
-| Chuỗi reactive không blocking | 15 | Service trả Mono/Flux; test subscription/error. |
-| SQL++ query/consistency | 10 | Finder chạy với index/RBAC và test index lag. |
-| CAS và domain transition | 10 | Hai writer concurrency test + final raw state. |
-| Test slice + integration | 10 | @WebFluxTest, StepVerifier, Testcontainers. |
-| Cleanup, logs, security caveats | 5 | Không broad delete, tenant/isolation rõ. |
-| **Tổng** | **100** | Core API và failure paths đều có bằng chứng. |
+| Proper build, config, bucket, scope, index | 15 | App starts and SDK oracle reads exact keyspace. |
+| Entity, repository, and reactive auditing | 15 | CAS and timestamps/auditor persisted. |
+| HTTP endpoints + DTO validation | 20 | `WebTestClient` `201/200/204/400/404/409`. |
+| Non-blocking reactive chain | 15 | Service returns `Mono`/`Flux`; subscription/error tested. |
+| SQL++ queries / consistency | 10 | Finder runs with index/RBAC and index-lag tests. |
+| CAS and domain transitions | 10 | Two-writer concurrency test + final raw state. |
+| Slice + integration tests | 10 | `@WebFluxTest`, `StepVerifier`, Testcontainers. |
+| Cleanup, logs, security caveats | 5 | No broad deletes; tenant isolation documented. |
+| **Total** | **100** | Core API and failure paths backed by evidence. |
 
-Để đạt mức **hoàn thành**, yêu cầu tối thiểu:
+Minimum requirements for **completion**:
 
-- Có mã nguồn cấu trúc như các phần 4–16.
-- Có một bộ request thủ công thực sự chạy trên Couchbase test.
-- Có test validation 400, missing 404, conflict 409.
-- Có ít nhất một test integration SDK raw GET, không chỉ mock repo.
-- Không có blocking call trong đường HTTP/service.
-- Không có credentials production hardcoded.
+- Source structured as shown in sections 4–16.
+- A manual request suite actually executed against test Couchbase.
+- Tests covering `400` validation, `404` missing, and `409` conflict.
+- At least one integration test with raw SDK `GET`, not solely mocked repositories.
+- Zero blocking calls on HTTP/service paths.
+- Zero hardcoded production credentials.
 
-## 44. Bài tập mở rộng
+## 44. Extension Exercises
 
-### Bài A — Idempotent POST
+### Exercise A — Idempotent `POST`
 
-Thêm `Idempotency-Key` và stable document ID. Gửi cùng request hai lần: không được tạo hai orders khác nhau. Gửi cùng key với payload khác: trả lỗi conflict theo contract. Test timeout ambiguous qua readback.
+Add `Idempotency-Key` and deterministic document IDs. Send the exact same request twice: must not create two distinct orders. Send the same key with a different payload: return conflict per contract. Test ambiguous timeouts via readback.
 
-### Bài B — API đa tenant có xác thực
+### Exercise B — Authenticated Multi-Tenant API
 
-Thay `DEMO_TENANT` bằng tenant từ principal được xác thực; test user A không đọc/confirm order B và không chuyển route sang collection ngoài quyền. Không tin `X-Tenant` tự gửi.
+Replace `DEMO_TENANT` with a tenant extracted from the authenticated principal; test that user A cannot read or confirm B's order or access unauthorized collections. Never trust a client-supplied `X-Tenant` header.
 
-### Bài C — Paging và giới hạn query
+### Exercise C — Paging and Bounded Queries
 
-Bổ sung endpoint list có limit/cursor, query index phù hợp, ORDER BY tường minh nếu cần thứ tự. Test dataset lớn không `collectList()` vô hạn và không query toàn bucket.
+Add a paginated/cursor-based list endpoint with an appropriate index and explicit `ORDER BY` when ordering matters. Test large datasets without unbounded `collectList()` or full-bucket scans.
 
-### Bài D — Audit actor từ Reactor Context
+### Exercise D — Audit Actor from Reactor Context
 
-Thay demoAuditor bằng `ReactiveAuditorAware` đọc `ReactiveSecurityContextHolder`. Chạy hai publishers song song với Alice/Bob; metadata phải đúng actor riêng, không trộn.
+Replace `demoAuditor` with `ReactiveAuditorAware` reading `ReactiveSecurityContextHolder`. Run two publishers concurrently as Alice and Bob; metadata must record each actor separately without leaking across requests.
 
-### Bài E — TTL
+### Exercise E — TTL
 
-Tạo endpoint lưu temporary draft ở collection riêng với expiry policy. Test server expiry bằng polling có deadline. Giải thích vì sao virtual time của Reactor không xóa document thật.
+Create an endpoint storing temporary drafts in a dedicated collection with an expiry policy. Verify server-side expiration via deadline-bounded polling. Explain why Reactor virtual time does not expire real Couchbase documents.
 
-### Bài F — Transaction + outbox
+### Exercise F — Transaction + Outbox
 
-Mở rộng confirm thành cập nhật order+inventory và insert outbox event trong một transaction. Test rollback và restart dispatcher, eventId/commandId ổn định, consumer dedupe. Không publish broker bên trong transaction callback có thể retry.
+Extend `confirm` to update the order and inventory plus insert an outbox event in one transaction. Test rollback and dispatcher restarts with stable `eventId`/`commandId` and consumer deduplication. Never publish directly to a broker inside a retryable transaction callback.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-**1. Vì sao controller không gọi `subscribe()`?**
+**1. Why does the controller not call `subscribe()`?**
 
-Vì WebFlux sẽ subscribe publisher mà controller trả. Tự subscribe khiến side effect/error/completion tách khỏi HTTP response và khó kiểm soát cancel.
+Because WebFlux subscribes to the publisher returned by the controller. Subscribing manually decouples side effects, errors, and completion from the HTTP response and breaks cancellation propagation.
 
-**2. Vì sao `findById` pass nhưng `findByTenantIdAndStatus` fail?**
+**2. Why might `findById` pass while `findByTenantIdAndStatus` fails?**
 
-`findById` thường dùng KV; finder dùng SQL++ cần Query Service, quyền `query_select` và index.
+`findById` uses KV; the finder uses SQL++ and requires the Query Service, `query_select` permissions, and a suitable index.
 
-**3. `Mono.defer` có bảo đảm POST idempotent không?**
+**3. Does `Mono.defer` make `POST` idempotent?**
 
-Không. Nó khiến construction lazy, nhưng mỗi resubscription có thể tạo UUID mới; cần command/idempotency key ổn định.
+No. It makes construction lazy, yet every resubscription generates a fresh UUID; true idempotency requires a stable command/idempotency key.
 
-**4. Tại sao `@Version Long` hữu ích?**
+**4. Why is `@Version Long` useful?**
 
-Nó giúp Spring Data dùng CAS và nhận diện entity mới với null version; stale writer không nên overwrite silently.
+It enables Spring Data to use CAS and detect new entities when version is null; stale writers cannot overwrite silently.
 
-**5. Nếu order đã được CONFIRMED, PATCH confirm lần hai sẽ thế nào?**
+**5. If an order is already `CONFIRMED`, what happens on a second `PATCH` confirm?**
 
-Demo trả 409 vì domain rule. Trong một cuộc đua concurrency, 409 cũng có thể đến từ CAS mismatch.
+The demo returns `409` from its domain rule. In a concurrency race, `409` can also arise from a CAS mismatch.
 
-**6. `@CreatedBy` có được điền khi gọi SDK `collection.upsert` trực tiếp không?**
+**6. Is `@CreatedBy` populated when calling SDK `collection.upsert` directly?**
 
-Không tự động. Spring Data auditing callback chỉ tham gia pipeline entity mapping tương ứng.
+Not automatically. Spring Data auditing callbacks run only along the Spring Data entity-mapping pipeline.
 
-**7. `REQUEST_PLUS` có sửa thiếu index không?**
+**7. Does `REQUEST_PLUS` fix a missing index?**
 
-Không. Nó kiểm soát mức scan consistency khi Query Service sử dụng index đã tồn tại.
+No. It controls scan consistency once the Query Service uses an existing index.
 
-**8. Có nên trả `Mono.empty()` khi query lỗi permission?**
+**8. Should you return `Mono.empty()` when a query fails with a permission error?**
 
-Không. Đó là operational/security error; trả empty sẽ che lỗi và gây nhầm “không có dữ liệu”.
+No. That is an operational/security failure; returning empty hides the error as "no data found."
 
-**9. Tại sao test chỉ gọi repository.save rồi repository.findById chưa đủ?**
+**9. Why is a test calling only `repository.save` then `repository.findById` insufficient?**
 
-Hai operation có thể cùng nhắm nhầm collection và vẫn pass. SDK raw oracle phải đọc đúng bucket/scope/collection.
+Both operations could hit the wrong collection and still pass. A raw SDK oracle must read from the exact target `bucket.scope.collection`.
 
-**10. WebFlux có tự giúp giao event ra broker exactly once không?**
+**10. Does WebFlux automatically deliver events to a message broker exactly once?**
 
-Không. Reactor/HTTP response không có transaction chung với broker. Cần outbox, stable IDs và consumer idempotency khi business yêu cầu.
+No. Reactor and HTTP responses share no distributed transaction with a broker. Use outboxes, stable IDs, and idempotent consumers when business rules require reliability.
 
-## 46. Kết luận
+## 46. Conclusion
 
-Bạn đã tạo một **REST API Spring WebFlux truy cập Couchbase theo chuỗi phản ứng**: `POST/GET/GET list/PATCH/DELETE`, domain entity có `@Version` và auditing, repository trả `Mono/Flux`, service ghép `flatMap/map/filter/switchIfEmpty/onErrorMap` và controller trả publisher thẳng cho WebFlux.
+You have built a **reactive Spring WebFlux REST API backed by Couchbase**: `POST/GET/GET list/PATCH/DELETE`, a domain entity with `@Version` and auditing, a repository returning `Mono`/`Flux`, a service composing `flatMap`/`map`/`filter`/`switchIfEmpty`/`onErrorMap`, and a controller returning publishers directly to WebFlux.
 
-Điểm quyết định không phải “mọi method đều trả Mono” mà là **ngữ nghĩa của toàn chuỗi**: request được validate, actor/tenant đáng tin, Query Service có index/quyền, CAS chống stale save, terminal error được xử lý đúng và test xác minh document thực tại đúng keyspace. Chạy reactive không có nghĩa mọi yêu cầu consistency/durability/transaction/retry tự được giải quyết; mỗi trục phải được lựa chọn và kiểm thử riêng.
+What matters is not merely that "every method returns `Mono`," but the **semantics of the entire chain**: validated inputs, trusted actor/tenant context, Query Service indexes and permissions, CAS preventing stale saves, properly mapped terminal errors, and integration tests verifying real documents in the right keyspace. Going reactive does not solve consistency, durability, transactions, or retries automatically; each axis must be designed and tested explicitly.
 
-Sau khi hoàn thành core API, hãy mở rộng theo thứ tự **idempotent POST → multi-tenant security → paging/query plan → transaction/outbox → observability** để tiến dần từ lab tới hệ thống có thể vận hành.
+After completing the core API, expand step by step in order—**idempotent `POST` → multi-tenant security → paging/query plans → transactions/outboxes → observability**—to grow cleanly from a lab into an operable production service.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot 3.5 — Couchbase Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html): starter reactive, connection settings, bucket và repository scan.
-2. [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `@MockitoBean` và `WebTestClient`.
-3. [Spring Boot 3.5 — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): `@ServiceConnection` và `CouchbaseConnectionDetails`.
-4. [Spring Data Couchbase 5.5 — Repositories](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/repository.html): KV/SQL++ repository semantics, query derivation, index và consistency.
-5. [Spring Data Couchbase 5.5 — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/collections.html): scope/collection annotations và Template fluent routing.
-6. [Spring Data Couchbase 5.5 — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/entity.html): `@Id`, `@Version`/CAS và auditing metadata.
-7. [Spring Data Couchbase 5.5 — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): `ReactiveCouchbaseTemplate`, QueryScanConsistency và fluent APIs.
-8. [Spring Data Couchbase — EnableReactiveCouchbaseAuditing](https://docs.spring.io/spring-data/couchbase/docs/5.5.x/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): auditing reactive configuration.
-9. [Spring Framework — WebFlux @RequestBody](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/requestbody.html): `@Valid @RequestBody Mono<...>` và validation errors.
-10. [Spring Framework — WebFlux Validation](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-validation.html): Bean Validation và status 400.
-11. [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): Publisher, operators, context, error handling và backpressure.
-12. [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, TestPublisher/PublisherProbe và virtual time.
-13. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/replace/CAS, expiry, durability.
-14. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ query, index và scan consistency.
-15. [Couchbase Java SDK — Scope/Collection Management](https://docs.couchbase.com/java-sdk/current/howtos/managing-collections.html): tạo scope/collection và SDK manager.
-16. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition` và container lifecycle.
-17. [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): query/index design và operational readiness.
-18. [Couchbase Java SDK — Compatibility Matrix](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): các cặp SDK/Server được support.
-
-
-
-
-
-
-
+1. [Spring Boot 3.5 — Couchbase Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html): reactive starter, connection settings, bucket, and repository scanning.
+2. [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `@MockitoBean`, and `WebTestClient`.
+3. [Spring Boot 3.5 — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): `@ServiceConnection` and `CouchbaseConnectionDetails`.
+4. [Spring Data Couchbase 5.5 — Repositories](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/repository.html): KV/SQL++ repository semantics, query derivation, indexes, and consistency.
+5. [Spring Data Couchbase 5.5 — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/collections.html): scope/collection annotations and fluent Template routing.
+6. [Spring Data Couchbase 5.5 — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/entity.html): `@Id`, `@Version`/CAS, and auditing metadata.
+7. [Spring Data Couchbase 5.5 — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/template.html): `ReactiveCouchbaseTemplate`, `QueryScanConsistency`, and fluent APIs.
+8. [Spring Data Couchbase — EnableReactiveCouchbaseAuditing](https://docs.spring.io/spring-data/couchbase/docs/5.5.x/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): configuring reactive auditing.
+9. [Spring Framework — WebFlux @RequestBody](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/requestbody.html): `@Valid @RequestBody Mono<...>` and validation errors.
+10. [Spring Framework — WebFlux Validation](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-validation.html): Bean Validation and `400` status handling.
+11. [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): Publishers, operators, context, error handling, and backpressure.
+12. [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, `TestPublisher`/`PublisherProbe`, and virtual time.
+13. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/replace/CAS, expiry, and durability.
+14. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ queries, indexes, and scan consistency.
+15. [Couchbase Java SDK — Scope/Collection Management](https://docs.couchbase.com/java-sdk/current/howtos/managing-collections.html): creating scopes/collections and the SDK manager.
+16. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`, and container lifecycle.
+17. [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): query/index design and operational readiness.
+18. [Couchbase Java SDK — Compatibility Matrix](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): supported SDK/Server pairings.

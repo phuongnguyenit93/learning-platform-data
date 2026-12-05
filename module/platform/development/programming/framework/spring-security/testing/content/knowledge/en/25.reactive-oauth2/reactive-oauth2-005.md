@@ -1,38 +1,38 @@
-# ReactiveOpaqueTokenIntrospector với kết quả hoặc lỗi kiểm soát được
+# ReactiveOpaqueTokenIntrospector with Controllable Results or Errors
 
-## 1. Bài toán: kiểm chứng opaque access token mà không phụ thuộc máy chủ cấp quyền
+## 1. Problem Statement: Verifying Opaque Access Tokens Without Depending on the Authorization Server
 
-Trong một ứng dụng **Spring WebFlux OAuth2 Resource Server**, client gửi access token đến API:
+In a **Spring WebFlux OAuth2 Resource Server** application, a client sends an access token to the API:
 
 ```http
 GET /api/reports/42 HTTP/1.1
 Authorization: Bearer opa-2f5d...random...
 ```
 
-Token **opaque** chỉ là một chuỗi đại diện cho quyền truy cập; bản thân API không thể giải mã payload như JWT để biết subject, scope hay thời hạn. Resource server thường phải gửi token đến **introspection endpoint** của Authorization Server (theo cơ chế như RFC 7662) và nhận thông tin token có đang hoạt động hay không, thuộc ai và có các quyền gì.
+An **opaque** token is just a string representing access rights; the API itself cannot decode a payload like a JWT to learn the subject, scopes, or expiration. The resource server typically must send the token to the Authorization Server's **introspection endpoint** (following mechanisms such as RFC 7662) and receive information on whether the token is active, who it belongs to, and what permissions it holds.
 
-Một ca kiểm thử cần kiểm tra ít nhất ba hành vi:
+A test suite needs to verify at least three behaviors:
 
-1. Token hoạt động, có scope `reports:read` → API cho phép đọc báo cáo.
-2. Token hoạt động nhưng chỉ có scope `profile` → người gọi đã xác thực, song không có quyền đọc báo cáo.
-3. Token không hoạt động, không tồn tại hoặc bị từ chối khi introspect → không tạo authentication hợp lệ.
+1. Active token with scope `reports:read` → the API allows reading the report.
+2. Active token with only scope `profile` → the caller is authenticated, yet lacks permission to read reports.
+3. Inactive, non-existent, or rejected token during introspection → no valid authentication is created.
 
-Còn một nhánh quan trọng: **dịch vụ introspection không phản hồi**. Đây là lỗi hạ tầng, khác về ý nghĩa với token được xác nhận không hợp lệ. Cả hai trường hợp đều không được cho phép truy cập; cách trả mã lỗi cho client phải được thiết kế và kiểm thử rõ ràng.
+There is another critical branch: **the introspection service is unresponsive**. That is an infrastructure failure, semantically distinct from a token confirmed invalid. Neither case must grant access; how the error code is returned to the client must be explicitly designed and tested.
 
-Bài thuộc chương **OAuth2 Reactive** của module **SPRING_SECURITY_TESTING**, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế qua `spring-security-test`. Trọng tâm là `ReactiveOpaqueTokenIntrospector`, `Mono`, `WebTestClient`, các trạng thái 401/403/200 và cách tạo kết quả hoặc lỗi **có thể kiểm soát** trong test, đồng thời đối chiếu với `MockMvc`, `@WithMockUser`, `SecurityContext` cùng các helper JWT/OAuth2/OIDC giả lập.
+This lesson belongs to the **Reactive OAuth2** chapter of the **SPRING_SECURITY_TESTING** module, where learners verify authentication, authorization, and real HTTP protection via `spring-security-test`. The focus is `ReactiveOpaqueTokenIntrospector`, `Mono`, `WebTestClient`, 401/403/200 statuses, and creating **controllable** results or errors in tests, while contrasting with `MockMvc`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC helpers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đường đi của bearer opaque token trong Reactive Resource Server.
-- Tạo `ReactiveOpaqueTokenIntrospector` giả cho từng token với `Mono.just(...)` và `Mono.error(...)` mà không gọi network.
-- Phân biệt `OAuth2AuthenticatedPrincipal`, `GrantedAuthority`, scope và quyền truy cập.
-- Chứng minh các nhánh **anonymous 401**, **inactive 401**, **active thiếu scope 403**, **active đủ scope 200** thông qua `WebTestClient`.
-- Kiểm tra riêng lỗi introspection endpoint không sẵn sàng bằng `StepVerifier`, không gán nhầm lỗi hạ tầng thành thành công.
-- Phân biệt thử nghiệm dùng `mockOpaqueToken()` với thử nghiệm thật sự đi qua `ReactiveOpaqueTokenIntrospector`.
+- Explain the flow of an opaque bearer token in a Reactive Resource Server.
+- Create a test `ReactiveOpaqueTokenIntrospector` returning `Mono.just(...)` and `Mono.error(...)` per token without making network calls.
+- Distinguish `OAuth2AuthenticatedPrincipal`, `GrantedAuthority`, scope, and access permissions.
+- Demonstrate the **anonymous 401**, **inactive 401**, **active missing scope 403**, and **active with scope 200** branches via `WebTestClient`.
+- Test introspection endpoint unavailability separately with `StepVerifier`, without misclassifying infrastructure errors as successes.
+- Distinguish tests using `mockOpaqueToken()` from tests that actually pass through `ReactiveOpaqueTokenIntrospector`.
 
-## 2. ReactiveOpaqueTokenIntrospector nằm ở đâu trong chuỗi bảo mật?
+## 2. Where Does ReactiveOpaqueTokenIntrospector Sit in the Security Chain?
 
-Spring Security hỗ trợ `ReactiveOpaqueTokenIntrospector` ở OAuth2 Resource Server WebFlux. Hợp đồng cốt lõi có dạng:
+Spring Security supports `ReactiveOpaqueTokenIntrospector` in WebFlux OAuth2 Resource Server. The core contract is:
 
 ```java
 public interface ReactiveOpaqueTokenIntrospector {
@@ -40,64 +40,64 @@ public interface ReactiveOpaqueTokenIntrospector {
 }
 ```
 
-- **Đầu vào:** chuỗi access token được trích từ header `Authorization: Bearer ...`.
-- **Kết quả thành công:** `Mono` phát một `OAuth2AuthenticatedPrincipal` có attributes (thông tin token) và authorities (quyền được cấp).
-- **Kết quả lỗi:** `Mono.error(...)` báo không thể chấp nhận token hoặc introspection không thành công.
-- **Không có authentication:** request không có bearer credential sẽ không cần gọi introspector; entry point xử lý yêu cầu chưa xác thực.
+- **Input:** access token string extracted from the `Authorization: Bearer ...` header.
+- **Success result:** a `Mono` emitting an `OAuth2AuthenticatedPrincipal` with attributes (token details) and authorities (granted permissions).
+- **Error result:** `Mono.error(...)` signaling the token cannot be accepted or introspection failed.
+- **No authentication:** requests without bearer credentials do not need to invoke the introspector; the entry point handles unauthenticated requests.
 
 ```mermaid
 flowchart TD
-    A["HTTP Authorization: Bearer opaque-token"] --> B{"Có bearer token?"}
-    B -->|Không| U["401 qua authentication entry point"]
-    B -->|Có| C["Reactive bearer authentication"]
+    A["HTTP Authorization: Bearer opaque-token"] --> B{"Bearer token present?"}
+    B -->|No| U["401 via authentication entry point"]
+    B -->|Yes| C["Reactive bearer authentication"]
     C --> D["ReactiveOpaqueTokenIntrospector.introspect(token)"]
-    D -->|Token inactive / không hợp lệ| E["Mono.error: token không hợp lệ"]
-    D -->|Dịch vụ introspection lỗi| F["Mono.error: lỗi hạ tầng"]
+    D -->|Token inactive / invalid| E["Mono.error: invalid token"]
+    D -->|Introspection service error| F["Mono.error: infrastructure error"]
     D -->|Token active| G["Mono<OAuth2AuthenticatedPrincipal>"]
     E --> U
-    F --> X["Authentication thất bại; HTTP mapping theo cấu hình"]
-    G --> H["Tạo Authentication với authorities"]
-    H --> I{"Có SCOPE_reports:read?"}
-    I -->|Không| V["403 Forbidden"]
-    I -->|Có| J["Controller: 200 nếu xử lý thành công"]
+    F --> X["Authentication fails; HTTP mapping per config"]
+    G --> H["Create Authentication with authorities"]
+    H --> I{"Has SCOPE_reports:read?"}
+    I -->|No| V["403 Forbidden"]
+    I -->|Yes| J["Controller: 200 if processing succeeds"]
 ```
 
-Introspector chỉ trả kết quả về tình trạng token. **Authorization** vẫn được quyết định bởi quy tắc Spring Security, ví dụ `hasAuthority("SCOPE_reports:read")`. Một token có introspection thành công không có nghĩa mọi endpoint đều cho phép truy cập.
+The introspector only reports the token's status. **Authorization** is still decided by Spring Security rules, such as `hasAuthority("SCOPE_reports:read")`. A token with successful introspection does not mean every endpoint grants access.
 
-### 2.1. Phân biệt các thuật ngữ
+### 2.1. Distinguishing the Terms
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 |---|---|
-| Opaque token | Chuỗi bearer không được resource server giải mã nội dung như JWT |
-| Token introspection | Trao đổi với Authorization Server hoặc service có thẩm quyền để kiểm tra token |
-| `ReactiveOpaqueTokenIntrospector` | Interface Reactive trả một `Mono` của principal hoặc lỗi |
-| `OAuth2AuthenticatedPrincipal` | Principal chứa `name`, attributes và authorities của token đã chấp nhận |
-| `GrantedAuthority` | Chuỗi quyền mà authorization rule dùng để ra quyết định |
-| `BearerTokenAuthentication` | Kiểu authentication biểu diễn opaque bearer token được chấp nhận |
-| `WebTestClient` | Công cụ kiểm thử trao đổi HTTP trên WebFlux |
-| `mockOpaqueToken()` | Helper test dựng sẵn authentication, **bỏ qua việc gọi introspector** |
+| Opaque token | A bearer string whose contents are not decoded by the resource server like a JWT |
+| Token introspection | Communicating with the Authorization Server or authoritative service to check a token |
+| `ReactiveOpaqueTokenIntrospector` | Reactive interface returning a `Mono` of a principal or an error |
+| `OAuth2AuthenticatedPrincipal` | Principal holding `name`, attributes, and authorities of an accepted token |
+| `GrantedAuthority` | Permission string evaluated by authorization rules |
+| `BearerTokenAuthentication` | Authentication type representing an accepted opaque bearer token |
+| `WebTestClient` | Tool for testing HTTP exchanges in WebFlux |
+| `mockOpaqueToken()` | Test helper that pre-builds authentication, **bypassing introspector invocation** |
 
-Opaque bearer token khác `OAuth2 Login` trong ứng dụng client. OAuth2 Login tạo phiên người dùng qua authorization-code flow; opaque Resource Server xác thực **mỗi request mang bearer token**. Một người dùng OIDC đăng nhập thành công không tự động chứng minh resource server chấp nhận opaque bearer token.
+Opaque bearer tokens differ from `OAuth2 Login` in client applications. OAuth2 Login establishes a user session through the authorization-code flow; an opaque Resource Server authenticates **each request carrying a bearer token**. A successfully logged-in OIDC user does not automatically prove the resource server accepts opaque bearer tokens.
 
-### 2.2. Servlet và Reactive khác nhau ở điểm nào?
+### 2.2. Where Do Servlet and Reactive Differ?
 
-| Phần việc | Servlet | Reactive |
+| Responsibility | Servlet | Reactive |
 |---|---|---|
-| Bảo vệ HTTP | `SecurityFilterChain` / `HttpSecurity` | `SecurityWebFilterChain` / `ServerHttpSecurity` |
-| Introspection | `OpaqueTokenIntrospector` đồng bộ | `ReactiveOpaqueTokenIntrospector` trả `Mono` |
-| Test HTTP | `MockMvc` | `WebTestClient` |
-| Authentication context | Servlet `SecurityContextHolder` theo filter/thread | Reactive SecurityContext gắn với Reactor context |
-| Helper opaque token | `opaqueToken()` trong MockMvc tests | `mockOpaqueToken()` với WebTestClient mock-context |
+| HTTP protection | `SecurityFilterChain` / `HttpSecurity` | `SecurityWebFilterChain` / `ServerHttpSecurity` |
+| Introspection | Synchronous `OpaqueTokenIntrospector` | `ReactiveOpaqueTokenIntrospector` returning `Mono` |
+| HTTP testing | `MockMvc` | `WebTestClient` |
+| Authentication context | Servlet `SecurityContextHolder` per filter/thread | Reactive SecurityContext bound to Reactor context |
+| Opaque token helper | `opaqueToken()` in MockMvc tests | `mockOpaqueToken()` with WebTestClient mock context |
 
-Không sử dụng `OpaqueTokenIntrospector` đồng bộ trực tiếp trong test dành cho Reactive chỉ vì hai interface có tên gần giống. Nếu một thư viện introspection bắt buộc blocking, cần tích hợp đúng cách với reactive runtime; không gọi `block()` trong event-loop request handler.
+Do not use the synchronous `OpaqueTokenIntrospector` directly in Reactive tests just because the two interfaces have similar names. If an introspection library requires blocking, integrate it properly with the reactive runtime; never call `block()` inside an event-loop request handler.
 
-## 3. Hai loại lỗi bắt buộc phân biệt
+## 3. Two Error Types You Must Distinguish
 
-### 3.1. Token không hợp lệ hoặc không hoạt động
+### 3.1. Invalid or Inactive Token
 
-Theo introspection response chuẩn, Authorization Server có thể trả `active: false` cho token không tồn tại, hết hạn hoặc đã bị thu hồi. Introspector chuẩn phải biến kết quả không được chấp nhận thành một **authentication failure**, không trả principal đã xác thực.
+Per the standard introspection response, the Authorization Server can return `active: false` for non-existent, expired, or revoked tokens. A proper introspector must turn unacceptable results into an **authentication failure**, never returning an authenticated principal.
 
-Với stub, có thể thể hiện trực tiếp:
+With a stub, this can be expressed directly:
 
 ```java
 return Mono.error(
@@ -105,11 +105,11 @@ return Mono.error(
 );
 ```
 
-`BadOpaqueTokenException` thuộc nhóm lỗi introspection của Spring Security. Trong cấu hình Resource Server bearer thông thường, token bị từ chối dẫn đến **401 Unauthorized**; không nên chuyển thành 403 vì người gọi chưa được xác thực.
+`BadOpaqueTokenException` belongs to Spring Security's introspection error hierarchy. In a standard bearer Resource Server configuration, a rejected token results in **401 Unauthorized**; it should not be turned into 403 because the caller is not authenticated.
 
-### 3.2. Lỗi hạ tầng introspection
+### 3.2. Introspection Infrastructure Error
 
-Khi introspection service bị timeout, lỗi mạng, trả response sai định dạng hoặc trả lỗi máy chủ, client chưa có bằng chứng token hợp lệ. Một stub có thể biểu diễn:
+When the introspection service times out, hits a network error, returns malformed responses, or returns server errors, the client has no proof the token is valid. A stub can represent this as:
 
 ```java
 return Mono.error(
@@ -118,17 +118,17 @@ return Mono.error(
 );
 ```
 
-Đây là một **lỗi kiểm soát được trong test**, không có nghĩa mọi ứng dụng mặc định trả 503. Phản hồi HTTP của lỗi hạ tầng còn phụ thuộc phiên bản Spring Security, exception translation và handler đã cấu hình. Một số cấu hình có thể biểu diễn lỗi này như lỗi bearer authentication; số khác có thể đưa vào nhánh server error. **Không cố định 503, 500 hay 401 nếu chưa định nghĩa và thực thi contract lỗi của ứng dụng.**
+This is a **controllable error in tests**, which does not mean every application defaults to returning 503. The HTTP response for an infrastructure error depends on the Spring Security version, exception translation, and configured handlers. Some configurations present this as a bearer authentication error; others route it to a server error branch. **Do not hardcode expectations for 503, 500, or 401 without first defining and enforcing the application's error contract.**
 
-Điều chắc chắn cần kiểm chứng: **không được cấp quyền** chỉ vì dịch vụ kiểm tra token lỗi. Tuyệt đối tránh fallback kiểu “service introspection không gọi được nên coi token là hợp lệ”.
+What you must verify for sure: **never grant access** just because the token-checking service failed. Strictly avoid fallbacks like "introspection service unreachable, so treat the token as valid."
 
-### 3.3. Một lỗi không phải “token inactive”: thiếu authority
+### 3.3. An Error That Is Not "Inactive Token": Missing Authority
 
-Khi introspector trả về một principal hợp lệ nhưng không có `SCOPE_reports:read`, authentication có thể thành công. Chỉ sau đó authorization rule mới trả **403 Forbidden**. Nếu test active token thiếu scope lại nhận 401, hãy kiểm tra introspector có vô tình trả lỗi hoặc token không được map thành authentication hay không.
+When the introspector returns a valid principal that lacks `SCOPE_reports:read`, authentication succeeds. Only afterward does the authorization rule return **403 Forbidden**. If a test with an active token missing the scope receives 401 instead, check whether the introspector accidentally errored or the token failed to map into authentication.
 
-## 4. Dependency và cấu hình SecurityWebFilterChain
+## 4. Dependencies and SecurityWebFilterChain Configuration
 
-Ứng dụng mẫu dùng Java 17+, Spring Boot 3 và Spring Security 6. Với các phiên bản khác, chọn dependency và API cấu hình tương thích.
+The sample application uses Java 17+, Spring Boot 3, and Spring Security 6. For other versions, choose compatible dependencies and configuration APIs.
 
 ```kotlin
 // build.gradle.kts
@@ -143,7 +143,7 @@ dependencies {
 }
 ```
 
-Ví dụ security chain cho hai endpoint `GET /api/me` và `GET /api/reports/42`:
+Example security chain for two endpoints `GET /api/me` and `GET /api/reports/42`:
 
 ```java
 @Configuration
@@ -174,30 +174,30 @@ class OpaqueSecurityConfig {
 }
 ```
 
-Những loại quan trọng thuộc các package: `org.springframework.security.config.web.server.ServerHttpSecurity`, `org.springframework.security.web.server.SecurityWebFilterChain`, `org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector` và `org.springframework.http.HttpMethod`.
+Key types belong to packages: `org.springframework.security.config.web.server.ServerHttpSecurity`, `org.springframework.security.web.server.SecurityWebFilterChain`, `org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector`, and `org.springframework.http.HttpMethod`.
 
-- `oauth2ResourceServer().opaqueToken(...)` kích hoạt xác thực bearer opaque token.
-- `introspector(introspector)` đảm bảo filter chain sử dụng **bean đã chủ động truyền vào**, phù hợp khi test muốn thay dịch vụ thật bằng stub.
-- `hasAuthority("SCOPE_reports:read")` kiểm tra authority đã được đưa vào authentication.
-- Tắt form login và HTTP Basic trong ví dụ API giúp anonymous sử dụng bearer entry point.
-- `csrf(...disable)` chỉ thích hợp trong ví dụ API stateless xác thực qua bearer header, không phải lời khuyên tắt CSRF trong mọi ứng dụng dùng cookie hoặc browser session.
+- `oauth2ResourceServer().opaqueToken(...)` enables opaque bearer token authentication.
+- `introspector(introspector)` ensures the filter chain uses the **explicitly passed bean**, which is convenient when tests swap the real service for a stub.
+- `hasAuthority("SCOPE_reports:read")` checks authorities attached to the authentication.
+- Disabling form login and HTTP Basic in this API example lets anonymous requests use the bearer entry point.
+- `csrf(...disable)` is appropriate only in stateless API examples authenticated via bearer headers, not advice to disable CSRF in cookie- or browser-session applications.
 
-Không cần nối mạng tới Authorization Server để kiểm tra phản hồi HTTP ở ví dụ này, vì bean introspector test sẽ quyết định kết quả ngay trong tiến trình.
+No network connection to an Authorization Server is needed to test HTTP responses in this example, because the test introspector bean decides results in-process.
 
-## 5. Tạo introspector test với kết quả và lỗi có thể chọn chính xác
+## 5. Building a Test Introspector with Precisely Selectable Results and Errors
 
-Giả sử bốn chuỗi token thử nghiệm có ý nghĩa:
+Suppose four test token strings carry clear meanings:
 
-| Token gửi qua HTTP | Ý nghĩa trong fixture | Kết quả test |
+| Token Sent over HTTP | Meaning in Fixture | Test Outcome |
 |---|---|---|
-| `active-reader` | Token active của Alice, có scope đọc báo cáo | Introspector trả principal có `SCOPE_reports:read` |
-| `active-profile` | Token active của Bob, chỉ có scope profile | Introspector trả principal có `SCOPE_profile` |
-| `inactive` | Token không còn được chấp nhận | Introspector phát `BadOpaqueTokenException` |
-| `service-down` | Introspection service giả lập không sẵn sàng | Introspector phát `OAuth2IntrospectionException` |
+| `active-reader` | Alice's active token with report-reading scope | Introspector returns principal with `SCOPE_reports:read` |
+| `active-profile` | Bob's active token with only profile scope | Introspector returns principal with `SCOPE_profile` |
+| `inactive` | Token no longer accepted | Introspector emits `BadOpaqueTokenException` |
+| `service-down` | Simulated unavailable introspection service | Introspector emits `OAuth2IntrospectionException` |
 
-Đây là **giá trị thử nghiệm có thể dự đoán**; production token không nên chứa tên quyền công khai thay cho chuỗi opaque ngẫu nhiên.
+These are **predictable test values**; production tokens should never embed plain permission names instead of random opaque strings.
 
-### 5.1. Factory dựng principal với attributes và authorities
+### 5.1. Factory Building a Principal with Attributes and Authorities
 
 ```java
 static OAuth2AuthenticatedPrincipal principal(
@@ -222,7 +222,7 @@ static OAuth2AuthenticatedPrincipal principal(
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import java.util.Collection;
@@ -235,11 +235,11 @@ import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrinci
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 ```
 
-`DefaultOAuth2AuthenticatedPrincipal` cho phép chọn `name`, attributes và authorities minh bạch. Với `principal("alice", "reports:read")`, token được mô phỏng có attribute `scope=reports:read` và authority `SCOPE_reports:read`. Với `principal("bob", "profile")`, authentication chỉ có `SCOPE_profile`.
+`DefaultOAuth2AuthenticatedPrincipal` lets you choose `name`, attributes, and authorities transparently. With `principal("alice", "reports:read")`, the token is simulated with attribute `scope=reports:read` and authority `SCOPE_reports:read`. With `principal("bob", "profile")`, authentication holds only `SCOPE_profile`.
 
-**Phân biệt claim và quyền:** riêng việc trả attribute `scope` chưa chứng minh converter của ứng dụng đã dựng đúng authorities. Trong fixture này chúng ta **tự dựng authorities** để tập trung kiểm tra authorization rule. Nếu muốn kiểm thử ánh xạ scope của introspector thật, cần test riêng converter hoặc đường đi introspection network theo cấu hình thực tế.
+**Distinguish claims from permissions:** simply returning a `scope` attribute does not prove the application's converter builds the right authorities. In this fixture we **construct authorities manually** to focus on testing authorization rules. To test scope mapping of the real introspector, write dedicated tests for the converter or the network introspection path matching real configuration.
 
-### 5.2. Bean introspector quyết định bằng chuỗi token
+### 5.2. Introspector Bean Dispatching on the Token String
 
 ```java
 @TestConfiguration
@@ -269,12 +269,12 @@ class ControlledIntrospectionConfig {
         };
     }
 
-    // Đặt phương thức principal(...) của mục 5.1
-    // trong class này hoặc một class fixture dùng chung.
+    // Place the principal(...) method from section 5.1
+    // inside this class or a shared fixture class.
 }
 ```
 
-Import liên quan:
+Relevant imports:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -286,27 +286,27 @@ import org.springframework.security.oauth2.server.resource.introspection.Reactiv
 import reactor.core.publisher.Mono;
 ```
 
-Đây là **test bean**, không được tự động đưa vào production profile. `@Primary` giúp lựa chọn bean ưu tiên khi có nhiều candidate, nhưng nếu filter chain thật đã cấu hình một introspector cụ thể bên trong builder, cần xác minh test đã sử dụng bean nào. Ở cấu hình mục 4, introspector được truyền trực tiếp vào `opaque.introspector(...)` nên đường đi rõ ràng.
+This is a **test bean** and must not be automatically included in production profiles. `@Primary` selects it when multiple candidates exist, though if a real filter chain constructs an introspector internally inside a builder, verify which bean the test actually uses. In the configuration from section 4, the introspector is passed directly into `opaque.introspector(...)`, making the wiring explicit.
 
-Lưu ý API `Mono`: return `Mono.just(principal)` khi chấp nhận token; return `Mono.error(exception)` khi cần từ chối. **Không gọi `subscribe()` hoặc `block()` trong `introspect`** để lấy kết quả trước khi trả; như vậy có thể làm hỏng mô hình non-blocking và cơ chế truyền lỗi qua pipeline.
+Note on the `Mono` API: return `Mono.just(principal)` when accepting a token; return `Mono.error(exception)` when rejecting. **Never call `subscribe()` or `block()` inside `introspect`** to extract a value before returning; doing so can break the non-blocking model and error propagation through the pipeline.
 
-### 5.3. Những điều stub có chủ đích không kiểm tra
+### 5.3. What This Stub Intentionally Does Not Test
 
-Fixture này không tạo request mạng. Nó không tự chứng minh:
+This fixture makes no network requests. It does not by itself prove:
 
-- URL introspection endpoint, HTTP Basic client credentials hoặc client authentication thật đã cấu hình đúng.
-- Introspection response `active` của nhà cung cấp được parse/chuyển đổi chính xác.
-- Token bị thu hồi ở máy chủ thật, thời hạn `exp` hay cache introspection hoạt động đúng.
-- Timeout, retry, circuit breaker và response mapping của HTTP client thật hoạt động đúng.
-- Nhà cung cấp từ chối token không thuộc audience/resource được cấp phép.
+- That the introspection endpoint URL, HTTP Basic client credentials, or real client authentication are configured correctly.
+- That the provider's `active` introspection response is parsed/converted accurately.
+- That server-revoked tokens, `exp` expiration, or introspection caching work properly.
+- That timeouts, retries, circuit breakers, and response mapping of the real HTTP client work properly.
+- That the provider rejects tokens outside the permitted audience/resource.
 
-Những phần đó cần một integration test có HTTP server giả lập hoặc một môi trường thử nghiệm riêng cho Authorization Server.
+Those aspects require an integration test with a mock HTTP server or a dedicated test environment for the Authorization Server.
 
-## 6. Test HTTP bằng WebTestClient: 401, 403 và 200
+## 6. HTTP Testing with WebTestClient: 401, 403, and 200
 
-Khi `WebTestClient` được kết nối với ứng dụng WebFlux qua mock application context, request có header Bearer sẽ đi qua **bộ lọc xác thực opaque thực**, rồi gọi bean introspector test. Đây là điều quan trọng: **test không dùng `mutateWith(mockOpaqueToken())` ở những phép thử này**.
+When `WebTestClient` is connected to the WebFlux application via a mock application context, requests with a Bearer header pass through the **real opaque authentication filter**, then invoke the test introspector bean. This is crucial: **the tests do not use `mutateWith(mockOpaqueToken())` here**.
 
-Một controller tối giản:
+A minimal controller:
 
 ```java
 @RestController
@@ -326,7 +326,7 @@ class DemoResourceController {
 }
 ```
 
-Với security chain và `ControlledIntrospectionConfig` được nạp trong Spring test context, viết:
+With the security chain and `ControlledIntrospectionConfig` loaded into the Spring test context, write:
 
 ```java
 @SpringBootTest(
@@ -398,25 +398,25 @@ class OpaqueTokenHttpTest {
 }
 ```
 
-Các import đặc trưng: `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Import`, `@Autowired`, `@Test` và `WebTestClient`. Cần có ứng dụng WebFlux test thực sự nạp `OpaqueSecurityConfig` và `DemoResourceController`; có thể định nghĩa chúng trong test configuration hoặc import chính xác. Nếu project đồng thời có Spring MVC, xác nhận test context đang chạy ở **Reactive application type**.
+Key imports: `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Import`, `@Autowired`, `@Test`, and `WebTestClient`. A WebFlux test application must actually load `OpaqueSecurityConfig` and `DemoResourceController`; you can define them in test configuration or import them explicitly. If the project also includes Spring MVC, confirm the test context runs in **Reactive application type**.
 
-### 6.1. Điều mà từng assertion thực sự chứng minh
+### 6.1. What Each Assertion Actually Proves
 
-| Kịch bản | Introspector có được gọi? | Authentication | Authorization | Kết quả |
+| Scenario | Introspector Called? | Authentication | Authorization | Outcome |
 |---|---|---|---|---|
-| Không gửi Bearer token | Không | Không có | Không đánh giá như authenticated user | 401 |
-| Token `inactive` | Có | Thất bại vì BadOpaqueTokenException | Chưa đủ điều kiện | 401 |
-| Token `active-profile` | Có | Thành công với Bob | Thiếu `SCOPE_reports:read` | 403 |
-| Token `active-reader` | Có | Thành công với Alice | Có authority bắt buộc | 200 |
-| Token `active-reader` ở `/api/me` | Có | Thành công với Alice | Chỉ cần authenticated | 200, trả Alice |
+| No Bearer token sent | No | None | Not evaluated as authenticated user | 401 |
+| `inactive` token | Yes | Fails with BadOpaqueTokenException | Not reached | 401 |
+| `active-profile` token | Yes | Succeeds as Bob | Missing `SCOPE_reports:read` | 403 |
+| `active-reader` token | Yes | Succeeds as Alice | Has required authority | 200 |
+| `active-reader` token on `/api/me` | Yes | Succeeds as Alice | Only requires authenticated | 200, returns Alice |
 
-Những kỳ vọng này áp dụng cho **cấu hình Resource Server Bearer mặc định không có handler tùy biến** và endpoint mẫu. Nếu có custom authentication entry point hoặc error handler, phải so sánh theo contract HTTP của ứng dụng.
+These expectations apply to the **default Bearer Resource Server configuration with no custom handlers** and the sample endpoints. If there is a custom authentication entry point or error handler, compare against the application's HTTP contract.
 
-Khi thiếu quyền nhưng introspection thành công, kỳ vọng **403**, không phải 401. Nếu test thiếu scope lại cho 200, kiểm tra rule đang dùng `authenticated()` thay vì `hasAuthority(...)` hoặc stub vô tình trả thừa quyền.
+When permissions are lacking after successful introspection, expect **403**, not 401. If a missing-scope test returns 200, check whether the rule uses `authenticated()` instead of `hasAuthority(...)` or the stub accidentally returns extra authorities.
 
-### 6.2. Kiểm tra WWW-Authenticate khi cần
+### 6.2. Checking WWW-Authenticate When Needed
 
-Một Resource Server theo bearer protocol thường trả header `WWW-Authenticate` khi từ chối token. Ta có thể bổ sung:
+A bearer-protocol Resource Server typically returns a `WWW-Authenticate` header when rejecting a token. We can add:
 
 ```java
 client.get()
@@ -428,11 +428,11 @@ client.get()
     .valueMatches("WWW-Authenticate", "Bearer.*");
 ```
 
-Không nên assert nguyên văn `error_description` nếu ứng dụng chưa có contract rõ ràng: nội dung có thể thay đổi theo phiên bản Spring Security, và việc lộ chi tiết introspection qua response là không cần thiết. Với server đã tùy biến header, chọn assertion theo chính sách dự án.
+Avoid asserting exact `error_description` wording unless the application defines an explicit contract: text may change across Spring Security versions, and exposing introspection details in responses is unnecessary. For servers with customized headers, choose assertions matching project policy.
 
-## 7. Test lỗi hạ tầng bằng StepVerifier để xác định nguyên nhân chính xác
+## 7. Testing Infrastructure Errors with StepVerifier to Pinpoint Root Causes
 
-Lỗi token bị từ chối và lỗi server introspection không sẵn sàng là hai tình huống khác nhau trong fixture. Thay vì gán một status HTTP đoán trước cho `service-down`, ta test trực tiếp hợp đồng của `ReactiveOpaqueTokenIntrospector`:
+A rejected token and an unavailable introspection server are two distinct scenarios in the fixture. Instead of guessing an HTTP status for `service-down`, test the `ReactiveOpaqueTokenIntrospector` contract directly:
 
 ```java
 @SpringBootTest(
@@ -472,43 +472,43 @@ class IntrospectorSignalTest {
 }
 ```
 
-Import: `reactor.test.StepVerifier`, `org.assertj.core.api.Assertions.assertThat` và các kiểu `GrantedAuthority`/exception tương ứng. Trường hợp có nhiều `ApplicationContext`, phải đảm bảo test nạp đúng bean introspector.
+Imports: `reactor.test.StepVerifier`, `org.assertj.core.api.Assertions.assertThat`, and the corresponding `GrantedAuthority`/exception types. If multiple `ApplicationContext` instances exist, ensure the test loads the right introspector bean.
 
-**Giới hạn của phép thử trên:** nó kiểm tra signal `onNext/onComplete/onError` từ stub, chưa chứng minh cơ chế HTTP chuyển **lỗi hạ tầng** thành status cụ thể. Nếu sản phẩm yêu cầu “introspection service down → 503 Service Unavailable”, hãy thiết kế đường xử lý lỗi riêng có thể quan sát được (ví dụ authentication error mapping/handler có chủ đích), sau đó viết một phép thử WebTestClient xác nhận **503 và không được gọi controller**. Không khẳng định mặc định Spring Security sẽ tự trả 503 khi nhận mọi `OAuth2IntrospectionException`.
+**Limitation of the test above:** it checks the `onNext/onComplete/onError` signals from the stub, not the HTTP mechanism translating an **infrastructure error** into a specific status. If the product requires "introspection service down → 503 Service Unavailable," design an explicit observable error-handling path (such as deliberate authentication error mapping/handler), then write a `WebTestClient` test confirming **503 and no controller invocation**. Never assume Spring Security automatically returns 503 for every `OAuth2IntrospectionException`.
 
-### 7.1. Vì sao không dùng onErrorResume để cho qua?
+### 7.1. Why Not Use onErrorResume to Let Requests Through?
 
-Một implementation nguy hiểm:
+A dangerous implementation:
 
 ```java
-// Không dùng: lỗi introspection lại cấp quyền cho request.
+// Do not use: introspection failure grants access to the request.
 return remoteIntrospector.introspect(token)
     .onErrorResume(error ->
         Mono.just(principal("anonymous", "reports:read"))
     );
 ```
 
-Đoạn code minh họa **anti-pattern fail-open**: mất khả năng xác minh token nhưng vẫn dựng principal có quyền. Hành vi an toàn là **fail closed**: nếu không xác minh được, không tạo authentication hợp lệ. Có thể áp dụng giới hạn thời gian, chính sách retry có kiểm soát, circuit breaker và observability; các biện pháp đó không được tự chuyển lỗi thành quyền truy cập.
+This snippet illustrates the **fail-open anti-pattern**: losing the ability to verify tokens yet still creating a privileged principal. Safe behavior is **fail closed**: if verification fails, never create a valid authentication. You can apply timeouts, controlled retry policies, circuit breakers, and observability; none of those measures may turn errors into access permissions.
 
-### 7.2. Timeout và lỗi mạng phải được kiểm tra riêng
+### 7.2. Timeouts and Network Failures Must Be Tested Separately
 
-Khi dùng introspector HTTP thật, nên tách các trường hợp:
+When using a real HTTP introspector, separate the cases:
 
-| Tình huống | Điều cần kiểm tra |
+| Situation | What to Verify |
 |---|---|
-| Response 200, `active: true`, scope hợp lệ | Principal được tạo, mapping authority đúng |
-| Response 200, `active: false` | Token bị từ chối; không có authentication |
-| HTTP 401/403 từ introspection endpoint | Phân tích lỗi client credentials/cấu hình; không coi token đã được xác minh |
-| HTTP 5xx hoặc mất kết nối | Không cho phép truy cập; retry/timeout đúng chính sách |
-| Response thiếu field bắt buộc hoặc sai kiểu | Không cấp quyền từ dữ liệu không hợp lệ |
-| Introspection endpoint rất chậm | Request bị giới hạn thời gian, không treo vô hạn |
-| Token đúng nhưng không đủ scope | Authentication thành công; authorization từ chối |
+| Response 200, `active: true`, valid scope | Principal created, authorities mapped properly |
+| Response 200, `active: false` | Token rejected; no authentication |
+| HTTP 401/403 from introspection endpoint | Diagnose client credentials/config error; do not treat token as verified |
+| HTTP 5xx or connection drop | Deny access; retry/timeout per policy |
+| Response missing required field or wrong type | Do not grant access from invalid data |
+| Introspection endpoint very slow | Request is time-bounded, never hangs indefinitely |
+| Valid token but insufficient scope | Authentication succeeds; authorization denies |
 
-Không quy kết mọi lỗi HTTP 401 từ introspection endpoint là “access token của người dùng sai”: bản thân client credential dùng để gọi introspection endpoint cũng có thể không hợp lệ. Test hạ tầng và log/metrics cần phân biệt nguyên nhân, trong khi kết quả truy cập tài nguyên phải vẫn an toàn.
+Do not blame every HTTP 401 from the introspection endpoint on "wrong user access token": the client credentials used to call the introspection endpoint may themselves be invalid. Infrastructure tests and logs/metrics must distinguish the cause, while resource access outcomes remain safe.
 
-## 8. Stub bằng Mockito: kiểm tra chính xác tham số và nhánh trả về
+## 8. Stubbing with Mockito: Exact Parameter and Return-Branch Verification
 
-Một cách khác là mock interface bằng Mockito. Khi chỉ cần test class sử dụng introspector, có thể stub method mà không tạo bean cố định:
+Another option is mocking the interface with Mockito. When you only need to test a class consuming the introspector, you can stub the method without defining a fixed bean:
 
 ```java
 @Test
@@ -547,15 +547,15 @@ void stubIntrospectionResultsAndErrors() {
 }
 ```
 
-Đoạn này giả định phương thức `principal(...)` từ mục 5.1 được đặt trong test class hoặc fixture helper. `Mockito` thuộc `org.mockito.Mockito`, thường có sẵn trong `spring-boot-starter-test`.
+This snippet assumes the `principal(...)` method from section 5.1 lives in the test class or a fixture helper. `Mockito` comes from `org.mockito.Mockito`, typically included in `spring-boot-starter-test`.
 
-Nếu test HTTP cần dùng Mockito, **mock phải là bean introspector mà `SecurityWebFilterChain` thật sự tham chiếu**. Có thể thay bean qua cơ chế bean override của phiên bản Spring Test/Spring Boot đang dùng (chẳng hạn `@MockitoBean` ở hệ thư viện mới) và stub trong `@BeforeEach`. Những API override bean thay đổi theo phiên bản; ở bài này `@TestConfiguration` với bean xác định trước giúp dễ đọc và ít lệ thuộc annotation version hơn.
+If an HTTP test needs Mockito, **the mock must be the introspector bean actually referenced by `SecurityWebFilterChain`**. You can replace the bean using your Spring Test/Spring Boot version's bean-override mechanism (such as `@MockitoBean` on newer stacks) and stub it in `@BeforeEach`. Bean-override APIs vary across versions; in this lesson, `@TestConfiguration` with a pre-defined bean is easier to read and less tied to annotation versions.
 
-**Không kết luận “đã test introspection qua HTTP” chỉ vì Mockito trả đúng Mono.** Test tương tác HTTP còn phải gửi header Bearer qua `WebTestClient` và quan sát filter chain.
+**Do not conclude "HTTP introspection is tested" just because Mockito returns the right Mono.** HTTP interaction tests must also send a Bearer header through `WebTestClient` and observe the filter chain.
 
-## 9. mockOpaqueToken() có ích nhưng bỏ qua introspector
+## 9. mockOpaqueToken() Is Useful, Yet Skips the Introspector
 
-`spring-security-test` còn hỗ trợ `SecurityMockServerConfigurers.mockOpaqueToken()` khi test WebFlux gắn với mock application context. Helper này tạo authentication của opaque token ngay trong test exchange:
+`spring-security-test` also provides `SecurityMockServerConfigurers.mockOpaqueToken()` when testing WebFlux bound to a mock application context. This helper builds an opaque-token authentication directly in the test exchange:
 
 ```java
 client
@@ -572,33 +572,33 @@ client
     .expectStatus().isOk();
 ```
 
-Đoạn trên phù hợp để test **authorization khi đã có principal**, nhanh và không cần cấu hình introspection network. Tuy nhiên, **`ReactiveOpaqueTokenIntrospector.introspect(...)` không phải là phần được kiểm thử ở đây**: test không đọc bearer token từ header để gửi cho introspector.
+This snippet is convenient for testing **authorization when a principal already exists**, fast and free of network introspection configuration. However, **`ReactiveOpaqueTokenIntrospector.introspect(...)` is not what is being tested here**: the test does not extract a bearer token from the header to send to the introspector.
 
-So sánh:
+Comparison:
 
-| Phương pháp | Có chạy bearer filter/introspector? | Dùng khi nào? |
+| Approach | Runs Bearer Filter/Introspector? | When to Use? |
 |---|---|---|
-| `mutateWith(mockOpaqueToken())` | Không kiểm tra introspector | Test controller/authorization với opaque authentication dựng sẵn |
-| `headers.setBearerAuth("active-reader")` + stub bean | **Có**, gọi introspector stub | Test đường đi HTTP, lỗi/cho phép dựa trên kết quả introspector kiểm soát được |
-| `headers.setBearerAuth(token)` + HTTP introspector thật | Có và có network introspection | Kiểm tra URL, credentials, response parser, timeout, cache, mapping thật |
-| `mutateWith(mockJwt())` | Không kiểm tra opaque introspection | Test rule khi đã có JWT authentication |
-| `mutateWith(mockUser())` / `@WithMockUser` | Không có opaque token | Test authorization theo role với user giả lập |
-| `mutateWith(mockOAuth2Login()/mockOidcLogin())` | Không có opaque token | Test logic sau OAuth2/OIDC login |
+| `mutateWith(mockOpaqueToken())` | Does not test introspector | Testing controller/authorization with pre-built opaque authentication |
+| `headers.setBearerAuth("active-reader")` + stub bean | **Yes**, calls stub introspector | Testing HTTP path and allow/deny based on controllable introspector results |
+| `headers.setBearerAuth(token)` + real HTTP introspector | Yes, plus network introspection | Testing URL, credentials, response parser, timeout, cache, real mapping |
+| `mutateWith(mockJwt())` | Does not test opaque introspection | Testing rules once JWT authentication exists |
+| `mutateWith(mockUser())` / `@WithMockUser` | No opaque token | Testing role-based authorization with a mock user |
+| `mutateWith(mockOAuth2Login()/mockOidcLogin())` | No opaque token | Testing logic after OAuth2/OIDC login |
 
-Để biết test đã chạy introspector hay chưa, có thể thêm spy/counter ở bean test, hoặc kiểm tra một token đặc biệt `inactive` làm HTTP trả 401 như ví dụ. Điều quan trọng là assertion phải đi qua **header Bearer và security filter chain**, thay vì chỉ dựng authentication có sẵn.
+To verify whether a test ran the introspector, add a spy/counter in the test bean, or test a special `inactive` token returning HTTP 401 as shown earlier. What matters is that assertions go through the **Bearer header and security filter chain**, rather than pre-populating authentication.
 
-## 10. Điều gì thay đổi khi chạy WebTestClient qua cổng HTTP thật?
+## 10. What Changes When Running WebTestClient Against a Real HTTP Port?
 
-Cần phân biệt hai kiểu client:
+Distinguish two client setups:
 
-- **Mock WebFlux exchange:** `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()` hoặc WebTestClient tương ứng trong Spring Boot test context. Helper `mockOpaqueToken()`/`mockJwt()` có thể đưa security context vào server exchange giả lập.
-- **Live HTTP server:** `WebTestClient.bindToServer()` hoặc `@SpringBootTest(webEnvironment = RANDOM_PORT)`. Client gửi HTTP qua mạng đến server; mock authentication nằm trong JVM test **không tự đi theo request**.
+- **Mock WebFlux exchange:** `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()` or the equivalent `WebTestClient` in a Spring Boot test context. `mockOpaqueToken()`/`mockJwt()` helpers can inject security context into the simulated server exchange.
+- **Live HTTP server:** `WebTestClient.bindToServer()` or `@SpringBootTest(webEnvironment = RANDOM_PORT)`. The client sends HTTP over the network to the server; mock authentications inside the test JVM **do not travel with the request**.
 
-Đối với live HTTP server, cách phù hợp để kiểm thử opaque token là gửi `Authorization: Bearer ...`. Khi introspector test bean được nạp trong server test context, server có thể dùng nó để trả kết quả xác thực kiểm soát được. Với live environment có introspection thật, cần cấu hình Authorization Server giả lập hoặc endpoint test có kiểm soát.
+For a live HTTP server, the proper way to test opaque tokens is sending `Authorization: Bearer ...`. When the test introspector bean is loaded into the server test context, the server can use it to return controllable authentication results. In a live environment with real introspection, configure a mock Authorization Server or a controlled test endpoint.
 
 ```java
-// Hoạt động cho cả client mock-context và client live HTTP,
-// miễn là server dùng introspector hỗ trợ token fixture.
+// Works for both mock-context clients and live HTTP clients,
+// provided the server uses an introspector supporting fixture tokens.
 client.get()
     .uri("/api/reports/42")
     .headers(headers -> headers.setBearerAuth("active-reader"))
@@ -606,39 +606,39 @@ client.get()
     .expectStatus().isOk();
 ```
 
-Không dùng `mutateWith(mockOpaqueToken())` để tuyên bố đã kiểm thử đường truyền mạng ở `RANDOM_PORT`. Client mutation dạng mock không phải bearer credential được tự động truyền qua TCP.
+Do not use `mutateWith(mockOpaqueToken())` to claim you tested the network path at `RANDOM_PORT`. Client-side mock mutations are not bearer credentials sent automatically over TCP.
 
-## 11. Các lỗi hay gặp và hướng chẩn đoán
+## 11. Common Issues and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm chứng/sửa |
+| Symptom | Possible Cause | How to Verify/Fix |
 |---|---|---|
-| Active token vẫn trả 401 | Stub không được dùng, token trích sai, principal creation lỗi | Kiểm tra bean được filter chain tham chiếu và header Bearer |
-| Token có scope nhưng HTTP trả 403 | Principal thiếu `SCOPE_reports:read` trong authorities | Kiểm tra authority mapping, không chỉ attributes |
-| Token inactive lại trả 200 | Test dùng `mockOpaqueToken()` hoặc stub vô tình trả principal | Gửi header Bearer; trả `BadOpaqueTokenException` cho inactive |
-| Introspection service lỗi mà request vẫn 200 | Có fallback cấp quyền khi lỗi | Loại bỏ fail-open, giữ lỗi trong reactive chain |
-| Anonymous trả 302 thay vì 401 | Form/OAuth2 login entry point đã được bật | Test theo chain thực hoặc dùng bearer-only chain cho API |
-| HTTP 503 được kỳ vọng nhưng lại 401/500 | Chưa cấu hình chính sách map lỗi hạ tầng | Định nghĩa riêng error mapping/handler và kiểm tra lại |
-| Request bị treo trong test | Introspector trả `Mono.never()` hoặc không có timeout | Giới hạn thời gian thực hiện và test timeout |
-| Test dùng `@WithMockUser` PASS nhưng token thật fail | Mock bypass introspector | Bổ sung test bearer header và fixture introspector |
-| Reactor context bị mất ở code tùy biến | Dùng blocking/thread-local hoặc thao tác async không đúng | Giữ reactive pipeline và Spring Security context |
-| Nhiều test phụ thuộc thứ tự chạy | Stub Mockito chung chưa reset, bean test chứa trạng thái mutable | Tạo fixture stateless hoặc reset mock theo từng ca |
-| 401 bị nhầm với 403 | Không phân biệt authentication và authorization | Kiểm tra signal introspection, authorities và rule |
+| Active token still returns 401 | Stub not wired, wrong token extraction, principal creation error | Check bean referenced by filter chain and Bearer header |
+| Token has scope yet HTTP returns 403 | Principal lacks `SCOPE_reports:read` in authorities | Check authority mapping, not just attributes |
+| Inactive token returns 200 | Test uses `mockOpaqueToken()` or stub accidentally returns principal | Send Bearer header; return `BadOpaqueTokenException` for inactive |
+| Introspection service fails yet request returns 200 | Fallback granting permissions on error | Remove fail-open, propagate error in reactive chain |
+| Anonymous returns 302 instead of 401 | Form/OAuth2 login entry point is enabled | Test per real chain or use bearer-only chain for API |
+| HTTP 503 expected but returns 401/500 | Infrastructure error mapping policy not configured | Define dedicated error mapping/handler and re-test |
+| Request hangs in test | Introspector returns `Mono.never()` or lacks timeout | Bound execution time and test timeouts |
+| `@WithMockUser` test passes yet real token fails | Mock bypasses introspector | Add bearer header tests and fixture introspector |
+| Reactor context lost in custom code | Blocking/thread-local usage or improper async handling | Preserve reactive pipeline and Spring Security context |
+| Multiple tests depend on run order | Shared Mockito stub not reset, mutable state in test bean | Use stateless fixtures or reset mocks per case |
+| 401 confused with 403 | Authentication vs. authorization not distinguished | Inspect introspection signal, authorities, and rules |
 
-Đặc biệt, không log giá trị opaque access token, `Authorization` header, client secret hoặc thông tin nhạy cảm của principal trong production. Nếu cần theo dõi, ghi mã lỗi chuẩn hóa, thời gian phản hồi và metadata an toàn; có thể dùng correlation ID không chứa bearer credential.
+In particular, never log raw opaque access tokens, `Authorization` headers, client secrets, or sensitive principal details in production. When monitoring is needed, log standardized error codes, latency, and safe metadata; correlation IDs containing no bearer credentials can be used.
 
-## 12. Ma trận thực hành: mô phỏng các kết quả introspection
+## 12. Hands-On Matrix: Simulating Introspection Outcomes
 
-Xây dựng API `GET /api/reports/42` yêu cầu `SCOPE_reports:read` và `GET /api/me` chỉ cần xác thực. Dùng bean `ReactiveOpaqueTokenIntrospector` của mục 5, sau đó hoàn thiện:
+Build an API with `GET /api/reports/42` requiring `SCOPE_reports:read` and `GET /api/me` requiring authentication only. Use the `ReactiveOpaqueTokenIntrospector` bean from section 5, then complete:
 
-1. **Anonymous:** GET `/api/reports/42` không có bearer token → 401.
-2. **Token inactive:** header Bearer `inactive` → `BadOpaqueTokenException` → 401.
-3. **Token không được fixture biết:** header Bearer `random` → lỗi invalid token → 401.
-4. **Đủ quyền:** header Bearer `active-reader` → 200, body `report-42`.
-5. **Thiếu quyền:** header Bearer `active-profile` → 403.
-6. **Principal đúng:** header Bearer `active-reader` tới `/api/me` → 200, body `alice`.
-7. **Dịch vụ introspection lỗi:** gọi trực tiếp `introspect("service-down")` → `StepVerifier` nhận `OAuth2IntrospectionException`; không phát principal.
-8. **Nhiều client/tokens:** test đồng thời các request có token khác nhau, fixture stateless để không lẫn identity.
-9. **Đối chứng mock:** dùng `mockOpaqueToken()` với scope đọc → 200; giải thích vì sao phép thử này không kiểm tra introspector.
-10. **HTTP introspection thật:** dựng fake Authorization Server trả `active=true/false`, lỗi HTTP và timeout; xác minh từng response được map đúng, đồng thời kiểm tra quyền được gán theo scope.
+1. **Anonymous:** GET `/api/reports/42` without a bearer token → 401.
+2. **Inactive token:** Bearer header `inactive` → `BadOpaqueTokenException` → 401.
+3. **Token unknown to fixture:** Bearer header `random` → invalid token error → 401.
+4. **Sufficient permission:** Bearer header `active-reader` → 200, body `report-42`.
+5. **Insufficient permission:** Bearer header `active-profile` → 403.
+6. **Correct principal:** Bearer header `active-reader` to `/api/me` → 200, body `alice`.
+7. **Introspection service failure:** call `introspect("service-down")` directly → `StepVerifier` observes `OAuth2IntrospectionException`; no principal emitted.
+8. **Multiple clients/tokens:** test concurrent requests with different tokens, keeping the fixture stateless so identities never mix.
+9. **Mock control case:** use `mockOpaqueToken()` with read scope → 200; explain why this test does not check the introspector.
+10. **Real HTTP introspection:** spin up a fake Authorization Server returning `active=true/false`, HTTP errors, and timeouts; verify each response is mapped accurately while checking scope-based permissions.
 
-**Tiêu chí hoàn thành:** Bộ test phải kiểm tra được **Mono thành công có principal và authorities cụ thể**, **Mono lỗi token không hợp lệ**, **Mono lỗi hạ tầng**, và các phản hồi HTTP **401/403/200** của filter chain WebFlux dùng bearer header. Bạn cần chỉ ra rằng `ReactiveOpaqueTokenIntrospector` quyết định **authentication**, còn `SecurityWebFilterChain` quyết định **authorization**, và một `mockOpaqueToken()` chỉ phục vụ test logic sau khi đã có authentication. Việc introspection service không sẵn sàng phải luôn dẫn đến **không cấp quyền truy cập**, dù ứng dụng chọn chính sách HTTP error riêng.
+**Completion Criteria:** The test suite must verify **success Mono with specific principal and authorities**, **invalid-token error Mono**, **infrastructure error Mono**, and the HTTP **401/403/200** responses of the WebFlux filter chain using bearer headers. You should be able to show that `ReactiveOpaqueTokenIntrospector` governs **authentication**, `SecurityWebFilterChain` governs **authorization**, and `mockOpaqueToken()` serves only post-authentication logic tests. An unavailable introspection service must always result in **denying access**, regardless of the application's chosen HTTP error policy.

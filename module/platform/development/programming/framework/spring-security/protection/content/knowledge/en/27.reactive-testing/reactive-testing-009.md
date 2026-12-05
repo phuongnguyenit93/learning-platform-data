@@ -1,91 +1,91 @@
-# Kiểm tra StrictServerWebExchangeFirewall khi được hỗ trợ
+# Testing StrictServerWebExchangeFirewall When Supported
 
-## 1. Bối cảnh: kiểm thử HTTP firewall trong ứng dụng Reactive
+## 1. Context: HTTP Firewall Testing in Reactive Applications
 
-Trong một API xây dựng bằng Spring WebFlux, request không đáng tin cậy có thể mang đường dẫn chưa được chuẩn hóa, ký tự mã hóa gây mơ hồ, dấu chấm phẩy trong path, method không mong đợi hoặc header bất thường. Những đầu vào này có thể khiến các lớp gateway, định tuyến, Spring Security và handler ứng dụng **hiểu URL theo những cách khác nhau**. Nếu logic phân quyền dựa vào một đường dẫn nhưng backend lại xử lý đường dẫn khác, một request có thể vượt qua ranh giới an toàn.
+In a Spring WebFlux API, untrusted requests can carry unnormalized paths, ambiguous encoded characters, semicolons in paths, unexpected HTTP methods, or malformed headers. Such inputs can cause gateways, routers, Spring Security, and application handlers to **interpret the URL differently**. When authorization matches one path interpretation while the backend routes another, requests can slip past security boundaries.
 
-Đây là bài thuộc chương **Kiểm thử Reactive** của mô-đun `SPRING_SECURITY_HTTP_PROTECTION`, nơi người học áp dụng các lớp bảo vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Trọng tâm là **kiểm tra `StrictServerWebExchangeFirewall` khi phiên bản Spring Security có hỗ trợ**, trong ngữ cảnh WebFlux; đồng thời phân biệt phạm vi của firewall với xác thực, phân quyền và các cơ chế bảo mật khác.
+This lesson belongs to the **Reactive Testing** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, where learners apply Spring Security's HTTP and browser defense layers: CSRF, CORS, security headers, CSP, HSTS, HTTP firewalls, and session protection. Its focus is **testing `StrictServerWebExchangeFirewall` when supported by your Spring Security version** in a WebFlux context, while separating firewall scope from authentication, authorization, and other security controls.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Xác định phiên bản nào hỗ trợ Reactive HTTP firewall, phân biệt `StrictServerWebExchangeFirewall` và Servlet `StrictHttpFirewall`.
-- Giải thích nơi firewall chạy trong chuỗi `WebFilterChainProxy` và vì sao request bị từ chối có thể nhận **400** thay vì **401/403**.
-- Viết kiểm thử đơn vị dùng `MockServerWebExchange` và `StepVerifier`; kiểm thử tích hợp dùng `WebTestClient`.
-- Xây dựng ma trận ca thử hợp lệ/bất thường cho method, path, encoding, header và parameter.
-- Chẩn đoán khi test giả tạo request không giống dữ liệu thô được gửi ngoài thực tế, gateway chuẩn hóa URL, hoặc khi cấu hình firewall quá rộng làm hỏng hành trình hợp lệ.
+- Identify which versions support the Reactive HTTP firewall, and distinguish `StrictServerWebExchangeFirewall` from Servlet `StrictHttpFirewall`.
+- Explain where the firewall runs in `WebFilterChainProxy` and why rejected requests often receive **400** rather than **401/403**.
+- Write unit tests using `MockServerWebExchange` and `StepVerifier`, plus integration tests using `WebTestClient`.
+- Build a positive/negative test matrix covering methods, paths, encodings, headers, and parameters.
+- Diagnose when mock tests fabricate inputs differently from live traffic, when gateways normalize URLs, or when overly strict firewall rules break legitimate flows.
 
-## 2. Điều kiện hỗ trợ: cần xác nhận phiên bản trước khi viết test
+## 2. Support Prerequisite: Verify Version Before Writing Tests
 
-API `org.springframework.security.web.server.firewall.StrictServerWebExchangeFirewall`, interface `ServerWebExchangeFirewall` và hỗ trợ tương ứng trong Reactive `WebFilterChainProxy` được giới thiệu từ **Spring Security 6.4**. Các nhánh 6.4+, 6.5 và 7.x có thể sử dụng API này; vẫn cần đối chiếu Javadoc đúng phiên bản artifact được chọn để biết các phương thức tùy chỉnh hiện có.
+`org.springframework.security.web.server.firewall.StrictServerWebExchangeFirewall`, the `ServerWebExchangeFirewall` interface, and corresponding support in Reactive `WebFilterChainProxy` were introduced in **Spring Security 6.4**. Lines 6.4+, 6.5, and 7.x support this API; always consult the Javadoc of your exact resolved artifact for available customization methods.
 
-Đối với ứng dụng chạy **Spring Security trước 6.4**, không được viết test import `StrictServerWebExchangeFirewall` rồi mặc định rằng mã sẽ biên dịch. Khi ấy cần:
+For applications on **Spring Security prior to 6.4**, do not write tests importing `StrictServerWebExchangeFirewall` assuming they will compile. Instead:
 
-1. Khóa yêu cầu kiểm thử ở phiên bản mà ứng dụng đang chạy.
-2. Duy trì kiểm thử WebFlux về URL routing, phân quyền và hành vi xử lý đường dẫn ở gateway/HTTP server hiện có.
-3. Cân nhắc nâng cấp lên nhánh có Reactive firewall nếu đó là yêu cầu bảo vệ.
-4. Không thay thế Reactive firewall bằng cách khai báo Servlet `StrictHttpFirewall`: hai loại firewall sử dụng request model và filter chain khác nhau.
+1. Pin test requirements to the version your application actually runs.
+2. Maintain WebFlux tests for URL routing, authorization, and path-handling behavior at your existing gateway/HTTP server.
+3. Consider upgrading to a line that includes the Reactive firewall if that defense layer is required.
+4. Never substitute Servlet `StrictHttpFirewall` for the Reactive firewall: they target completely different request models and filter chains.
 
-| Đặc điểm | Servlet | Reactive WebFlux, Spring Security 6.4+ |
+| Aspect | Servlet | Reactive WebFlux, Spring Security 6.4+ |
 |---|---|---|
-| Firewall cụ thể | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
+| Concrete firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
 | Interface | `HttpFirewall` | `ServerWebExchangeFirewall` |
 | Filter proxy | `FilterChainProxy` | `WebFilterChainProxy` |
 | Request | `HttpServletRequest` | `ServerWebExchange` |
-| Kết quả từ chối | `RequestRejectedException` qua handler tương ứng | `ServerExchangeRejectedException` qua `ServerExchangeRejectedHandler` |
-| Thư viện kiểm thử | `MockMvc` | `WebTestClient`; `StepVerifier` cho API reactive |
+| Rejection outcome | `RequestRejectedException` via its handler | `ServerExchangeRejectedException` via `ServerExchangeRejectedHandler` |
+| Test library | `MockMvc` | `WebTestClient`; `StepVerifier` for reactive APIs |
 
-### Luồng xử lý cần kiểm chứng
+### Processing Flow to Verify
 
 ```mermaid
 flowchart TD
-  A["HTTP request từ client"] --> B["Gateway / HTTP server / WebFlux"]
+  A["HTTP request from client"] --> B["Gateway / HTTP server / WebFlux"]
   B --> C["WebFilterChainProxy"]
   C --> D["ServerWebExchangeFirewall"]
-  D -->|"Request bất thường"| E["ServerExchangeRejectedHandler"]
-  E --> F["HTTP 400 mặc định"]
-  D -->|"Request hợp lệ"| G["Chọn SecurityWebFilterChain"]
-  G --> H["CSRF, CORS, xác thực, phân quyền, headers..."]
-  H -->|"Được phép"| I["Router / Controller / Handler"]
-  H -->|"Không được phép"| J["401 / 403 hoặc kết quả security tương ứng"]
+  D -->|"Suspicious request"| E["ServerExchangeRejectedHandler"]
+  E --> F["Default HTTP 400"]
+  D -->|"Valid request"| G["Select SecurityWebFilterChain"]
+  G --> H["CSRF, CORS, auth, authz, headers..."]
+  H -->|"Allowed"| I["Router / Controller / Handler"]
+  H -->|"Denied"| J["401 / 403 or matching security outcome"]
 ```
 
-`StrictServerWebExchangeFirewall` được cung cấp mặc định trong các phiên bản hỗ trợ và kiểm tra request tại Reactive `WebFilterChainProxy`. Quy tắc kiểm tra bao gồm method được phép, URL mơ hồ/chưa chuẩn hóa, nhiều ký tự nguy hiểm ở path, một số dữ liệu header và parameter, cùng hostname nếu cấu hình điều kiện bổ sung. Firewall giúp loại request có hình dạng đáng ngờ **trước** các bước match URL và quyền truy cập thông thường.
+`StrictServerWebExchangeFirewall` is provided by default in supported versions and inspects requests at Reactive `WebFilterChainProxy`. Validation covers allowed HTTP methods, ambiguous/unnormalized URLs, dangerous path characters, selected header and parameter inputs, plus hostnames if configured. The firewall filters suspiciously shaped requests **before** ordinary URL matching and access control.
 
-**Không đồng nhất khái niệm:**
+**Do not conflate concepts:**
 
-- **Firewall từ chối** vì request không thỏa chính sách đầu vào → thông thường **HTTP 400 Bad Request**.
-- **Authentication thất bại** vì không có/không hợp lệ credential → thường **401** ở API HTTP authentication.
-- **Authorization hoặc CSRF từ chối** → thường **403**.
-- **Không có route** → thường **404** nếu request đã vượt qua các lớp trước; chain bắt mọi đường dẫn và `denyAll` cũng có thể trả 403.
+- **Firewall rejection** because the request violates input rules → normally **HTTP 400 Bad Request**.
+- **Authentication failure** because credentials are missing or invalid → typically **401** on HTTP auth APIs.
+- **Authorization or CSRF denial** → typically **403**.
+- **Unmapped route** → typically **404** if earlier layers passed; a catch-all chain with `denyAll` can also return 403.
 
-Khi viết assertion, cần biết request dừng ở lớp nào. Chỉ nhìn một mã trạng thái sẽ không chứng minh được mọi nguyên nhân.
+When writing assertions, know which layer stopped the request. A status code alone never proves every cause.
 
-## 3. Chính sách mặc định và các tình huống ưu tiên thử
+## 3. Default Policy and Priority Scenarios to Test
 
-Ở phiên bản có hỗ trợ, `StrictServerWebExchangeFirewall` áp dụng một danh sách HTTP method hợp lệ mặc định: `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST` và `PUT`. Các method ít gặp như `TRACE` hoặc `TRACK` mặc định bị từ chối để giảm nguy cơ HTTP verb tampering và Cross-Site Tracing (XST).
+In supported versions, `StrictServerWebExchangeFirewall` enforces a default list of allowed HTTP methods: `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT`. Uncommon methods such as `TRACE` or `TRACK` are rejected by default to mitigate HTTP verb tampering and Cross-Site Tracing (XST).
 
-Firewall còn có các ràng buộc về URL và dữ liệu metadata. Trước khi kết luận rằng một input cụ thể bị chặn, hãy xác minh request **thực sự đến** firewall với đúng raw path/method/header. Một HTTP server, client test hoặc proxy có thể từ chối, decode hoặc chuẩn hóa request trước.
+The firewall also restricts URLs and metadata. Before concluding an input was blocked by the firewall, verify the request **actually reached** the firewall with the expected raw path, method, and headers. An HTTP server, test client, or proxy may reject, decode, or normalize the request earlier.
 
-| Nhóm ca thử | Ví dụ request gửi vào firewall | Điều mong đợi với cấu hình strict mặc định |
+| Test Group | Example Request Sent to Firewall | Expected Behavior Under Default Strict Config |
 |---|---|---|
-| Hợp lệ | `GET /api/orders/42` | Vượt firewall; bước sau quyết định 200/401/403/404 |
-| Method bất thường | `TRACE /api/orders` | Bị từ chối |
-| URL có dấu chấm phẩy | `GET /api/orders;role=admin` | Bị từ chối khi `allowSemicolon=false` |
-| Encoded slash | Raw path `/api/a%2Fb` | Bị từ chối khi encoded slash bị cấm |
-| Encoded percent | Raw path `/api/a%25b` | Bị từ chối khi encoded percent bị cấm |
-| Backslash | Raw path có `\` hoặc `%5C` | Bị từ chối theo chính sách backslash |
-| Null | Raw path có `%00` | Bị từ chối nếu đến được firewall |
-| Path chưa chuẩn hóa | `/api/../admin`, `/api//orders` | Bị từ chối nếu các chuỗi thô được giữ đến firewall |
-| Header/parameter bất thường | Tên hoặc giá trị chứa control character | Bị từ chối khi vượt qua parser của HTTP server |
-| Header/parameter bình thường | `X-Request-ID: abc-123`, query `?page=2` | Vượt firewall; còn phụ thuộc các lớp khác |
+| Valid | `GET /api/orders/42` | Passes firewall; downstream decides 200/401/403/404 |
+| Unusual method | `TRACE /api/orders` | Rejected |
+| Semicolon in URL | `GET /api/orders;role=admin` | Rejected when `allowSemicolon=false` |
+| Encoded slash | Raw path `/api/a%2Fb` | Rejected when encoded slashes are disallowed |
+| Encoded percent | Raw path `/api/a%25b` | Rejected when encoded percents are disallowed |
+| Backslash | Raw path with `\` or `%5C` | Rejected under backslash rules |
+| Null byte | Raw path with `%00` | Rejected if it reaches the firewall |
+| Unnormalized path | `/api/../admin`, `/api//orders` | Rejected if raw sequences reach the firewall |
+| Unusual header/param | Name or value containing control characters | Rejected when accepted past the HTTP server parser |
+| Normal header/param | `X-Request-ID: abc-123`, query `?page=2` | Passes firewall; subject to downstream layers |
 
-**Thử cả mẫu được phép** để tránh một cấu hình quá nghiêm ngặt chặn mọi request và khiến toàn bộ negative test “đạt” một cách vô nghĩa. Ví dụ `OPTIONS` thường cần thiết cho CORS preflight; nếu ứng dụng thực sự dùng CORS mà cấu hình chỉ cho phép GET/POST, preflight có thể hỏng ngay tại firewall.
+**Include valid positive cases too** so an overly restrictive config does not block everything and make every negative test "pass" vacuously. For instance, `OPTIONS` is typically required for CORS preflight; if your app uses CORS while the firewall allows only GET/POST, preflight breaks right at the firewall.
 
-Không nhầm danh sách *decoded/encoded URL blocklist* của firewall với một bộ biểu thức chính quy tự viết. Các setter như `setAllowSemicolon(boolean)` và `setAllowUrlEncodedSlash(boolean)` được thiết kế để mở rộng một số ngoại lệ có chủ ý, nhưng cũng làm mở bề mặt tấn công. Đặc biệt, các URL chưa chuẩn hóa có thể bị từ chối cứng dù đã cho phép một ký tự riêng lẻ.
+Do not confuse the firewall's *decoded/encoded URL blocklists* with hand-rolled regular expressions. Setters like `setAllowSemicolon(boolean)` and `setAllowUrlEncodedSlash(boolean)` exist to allow intentional exceptions, at the cost of widening the attack surface. Notably, unnormalized URLs may still be strictly rejected even after permitting an individual character.
 
-## 4. Cấu hình WebFlux tối thiểu có firewall để kiểm thử
+## 4. Minimal WebFlux Configuration with Firewall for Testing
 
-Ví dụ sau dùng **Spring Security 6.4+** và WebFlux. Firewall được đăng ký bằng Spring bean để tích hợp vào `WebFilterChainProxy`. Nó cho phép `GET`, `POST` và `OPTIONS`; những method khác, gồm `TRACE`, sẽ bị từ chối. Giữ quy tắc chặn dấu chấm phẩy, encoded slash và các giá trị strict khác theo mặc định.
+The example below targets **Spring Security 6.4+** and WebFlux. The firewall is registered as a Spring bean to wire into `WebFilterChainProxy`. It allows `GET`, `POST`, and `OPTIONS`; all other methods, including `TRACE`, are rejected. Default strict restrictions on semicolons, encoded slashes, and other dangerous inputs remain intact.
 
 ```java
 import java.util.List;
@@ -107,8 +107,8 @@ class ReactiveFirewallSecurityConfiguration {
         StrictServerWebExchangeFirewall firewall =
                 new StrictServerWebExchangeFirewall();
 
-        // Chỉ giữ method mà ứng dụng thật sự sử dụng.
-        // OPTIONS cần cho những luồng CORS preflight.
+        // Keep only methods the application actually uses.
+        // OPTIONS is needed for CORS preflight flows.
         firewall.setAllowedHttpMethods(
                 List.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.OPTIONS));
 
@@ -128,11 +128,11 @@ class ReactiveFirewallSecurityConfiguration {
 }
 ```
 
-Với ví dụ này, một GET hợp lệ tới `/health` sẽ đi qua firewall và được phép vào route nếu ứng dụng cung cấp handler tương ứng; một GET `/health;v=1` bị chặn trước handler. Request không thỏa authorization vẫn có thể nhận 401/403 ở lớp sau.
+With this setup, a normal GET to `/health` passes the firewall and hits the route if a handler is defined; `GET /health;v=1` is blocked before reaching the handler. Unauthorized requests still receive 401/403 from downstream layers.
 
-**Lưu ý về phạm vi mẫu:** đây là cấu hình minh họa cho việc test firewall. Tùy ứng dụng thật, cần bảo đảm các cơ chế xác thực, CSRF cho hành trình dùng cookie, CORS origin và security headers được cấu hình đúng. Không tắt CSRF chỉ để cho một bài kiểm thử về firewall trả mã dễ đoán. Với endpoint POST dùng cookie, thiếu CSRF token thường bị từ chối tại CSRF sau khi đã vượt firewall.
+**Sample scope note:** this configuration illustrates firewall testing. In real applications, ensure authentication, CSRF for cookie-backed flows, CORS origins, and security headers are configured properly. Never disable CSRF just to make a firewall test return an easier status code. On cookie-backed POST endpoints, missing CSRF tokens are typically rejected at CSRF after passing the firewall.
 
-Có thể khai báo handler phản hồi riêng khi firewall từ chối, nhưng **mặc định là 400** và không nhất thiết phải thêm bean:
+You can customize the rejection handler, though **HTTP 400 is the default** and no extra bean is required:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -140,20 +140,20 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.web.server.firewall.HttpStatusExchangeRejectedHandler;
 import org.springframework.security.web.server.firewall.ServerExchangeRejectedHandler;
 
-// Tùy chọn: quy định rõ cùng hành vi mặc định HTTP 400.
+// Optional: explicitly configure the same HTTP 400 default behavior.
 @Bean
 ServerExchangeRejectedHandler rejectedHandler() {
     return new HttpStatusExchangeRejectedHandler(HttpStatus.BAD_REQUEST);
 }
 ```
 
-Nếu dự án chủ ý trả **404** thay cho 400 ở lớp firewall, phải sửa các assertion tích hợp để khớp với hợp đồng đã chọn. Không lấy “status mặc định 400” làm quy luật bất biến cho mọi môi trường.
+If your project intentionally returns **404** instead of 400 at the firewall layer, update integration assertions to match that contract. Never treat "400 default" as an immutable rule across all environments.
 
-## 5. Kiểm thử đơn vị trực tiếp bằng MockServerWebExchange và StepVerifier
+## 5. Direct Unit Testing with MockServerWebExchange and StepVerifier
 
-Kiểm thử trực tiếp `getFirewalledExchange(ServerWebExchange)` phù hợp khi cần xác định firewall có từ chối đầu vào hay không mà không phụ thuộc controller, OAuth/JWT, CORS, CSRF hay phân quyền. `getFirewalledExchange` trả `Mono<ServerWebExchange>`; khi quy tắc bị vi phạm, luồng phát `ServerExchangeRejectedException`.
+Testing `getFirewalledExchange(ServerWebExchange)` directly is ideal when verifying whether the firewall rejects an input without involving controllers, OAuth/JWT, CORS, CSRF, or authorization. `getFirewalledExchange` returns `Mono<ServerWebExchange>`; when a rule is violated, the publisher emits `ServerExchangeRejectedException`.
 
-Các thư viện thường cần cho ví dụ: `spring-security-web` và WebFlux trong runtime, `spring-test` (thường đến từ `spring-boot-starter-test`), `reactor-test` và JUnit Jupiter trong test scope. Trước khi dùng code, cần bảo đảm artifact Spring Security đã ở phiên bản có API Reactive firewall.
+Common dependencies for this example: `spring-security-web` and WebFlux on runtime classpath, plus `spring-test` (typically via `spring-boot-starter-test`), `reactor-test`, and JUnit Jupiter in test scope. Confirm your Spring Security artifact includes the Reactive firewall API before compiling.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -230,30 +230,30 @@ class StrictReactiveFirewallTest {
 }
 ```
 
-**Vì sao dùng `Mono.defer(...)`?** Nó trì hoãn lời gọi firewall đến lúc subscribe và giúp StepVerifier quan sát lỗi ngay cả khi một implementation phát lỗi đồng bộ trong lúc gọi phương thức. Chỉ cần test hành vi công khai: `Mono` phát exchange hợp lệ hoặc tín hiệu lỗi, không dựa vào detail nội bộ.
+**Why wrap in `Mono.defer(...)`?** It defers invoking the firewall until subscription, allowing `StepVerifier` to catch errors even if an implementation throws synchronously during the method call. Assert only the public contract: the `Mono` emits a firewalled exchange or signals an error, without coupling to internal details.
 
-**Kết quả mong đợi:** GET bình thường và POST nằm trong danh sách method được phép vượt qua **firewall**, không phải mặc nhiên được endpoint cho phép. TRACE và path chứa semicolon trả `ServerExchangeRejectedException` trong kiểm thử trực tiếp.
+**Expected results:** normal GET and allowed POST pass the **firewall** (not necessarily authorized by the endpoint). TRACE and semicolon paths emit `ServerExchangeRejectedException` in direct tests.
 
-### Kiểm thử raw URL và encoded payload cần thận trọng
+### Be Careful When Testing Raw URLs and Encoded Payloads
 
-Ở các request thử `%2F`, `%25`, `%00`, `..` hoặc `//`, khả năng tạo và giữ nguyên URL thô phụ thuộc cách test client dựng URI. Ví dụ API builder dùng URI template có thể encode thêm một lần; container có thể normalize hoặc từ chối trước Spring Security. Trước khi khẳng định một test kiểm tra encoded slash, hãy xác minh raw path thực sự là `/api/a%2Fb` ở điểm vào mong muốn.
+When testing `%2F`, `%25`, `%00`, `..`, or `//`, preserving the exact raw URL depends on how the test client builds URIs. URI template builders may double-encode; containers may normalize or reject paths before Spring Security runs. Before claiming a test exercises encoded slashes, verify the raw path at the entry point is truly `/api/a%2Fb`.
 
-Đối với các ca cần giữ byte chính xác trên đường truyền, dùng test HTTP qua server thật với client kiểm soát raw target, kết hợp log/quan sát an toàn ở gateway và ứng dụng. Nếu client đã biến `%2F` thành `%252F` thì đó là ca **double encoding**, không còn tương đương ca encoded slash ban đầu. Không tắt tính năng an ninh để ép client test gửi được payload.
+For cases requiring exact bytes on the wire, use live HTTP tests with a client that controls raw request targets, paired with safe logging at both gateway and app. If a client turned `%2F` into `%252F`, you are testing **double encoding**, not the original encoded slash. Never disable security controls just to help a test client send a payload.
 
-Trong unit test, có thể thêm assertion đọc:
+In unit tests, you can add an assertion like:
 
 ```java
 String rawPath = exchange.getRequest().getURI().getRawPath();
 assertThat(rawPath).isEqualTo("/api/orders;role=admin");
 ```
 
-Với các chuỗi percent encoding, hãy kiểm tra `getRawPath()` **trước khi** dùng chúng để chứng minh firewall đã chặn đúng biến thể.
+For percent-encoded strings, inspect `getRawPath()` **before** using them to claim the firewall blocked the intended variant.
 
-## 6. Kiểm thử tích hợp qua WebTestClient
+## 6. Integration Testing via WebTestClient
 
-Unit test ở mục trước kiểm tra đúng đối tượng firewall, nhưng không thể chứng minh bean firewall được đăng ký vào Spring Security WebFlux filter chain thật. Kiểm thử tích hợp giúp kiểm tra routing, xử lý lỗi và mã HTTP ngoài cùng.
+Unit tests verify the firewall object itself, yet cannot prove the firewall bean is wired into the real Spring Security WebFlux filter chain. Integration tests verify routing, error handling, and outer HTTP status codes.
 
-Ví dụ với một ứng dụng Spring Boot WebFlux có cấu hình ở mục 4 và handler `GET /health`:
+Example with a Spring Boot WebFlux app using Section 4's config and a `GET /health` handler:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -302,116 +302,116 @@ class ReactiveFirewallIntegrationTest {
 }
 ```
 
-Điều kiện để test này có giá trị:
+Prerequisites for this test to be valid:
 
-1. Context khởi chạy **WebFlux**, có `@EnableWebFluxSecurity` hoặc cấu hình Security WebFlux được Spring Boot thiết lập, và bean firewall đã thực sự áp dụng.
-2. Test không bind trực tiếp vào một controller đơn lẻ bỏ qua `WebFilterChainProxy`. `WebTestClient.bindToController(...)` thường không đại diện cho toàn bộ Spring Security filter chain.
-3. Handler `GET /health` tồn tại và phản hồi 200 cho request bình thường, giúp xác nhận negative test không chỉ nhận 404 vì thiếu route.
-4. Nếu môi trường đổi `ServerExchangeRejectedHandler` sang 404, cần cập nhật assertion từ chối và có cách riêng để xác minh nguyên nhân.
-5. Nếu cần bảo đảm raw request được bảo toàn qua **HTTP server thật, proxy, ingress**, hãy bổ sung test chạy qua cổng mạng thật vì `@AutoConfigureWebTestClient` thường kiểm thử trong application context.
+1. The context runs **WebFlux** with `@EnableWebFluxSecurity` or Boot WebFlux Security auto-configuration, and the firewall bean is active.
+2. The test does not bind directly to a bare controller bypassing `WebFilterChainProxy`. `WebTestClient.bindToController(...)` does not represent the full Spring Security filter chain.
+3. `GET /health` exists and returns 200 normally, confirming negative tests do not fail merely with 404 due to a missing route.
+4. If your environment customizes `ServerExchangeRejectedHandler` to return 404, update rejection assertions and verify the root cause separately.
+5. Whenever raw requests must survive **real HTTP servers, proxies, and ingress**, add live network-port tests, since `@AutoConfigureWebTestClient` typically tests inside the application context.
 
-Bổ sung test với URL không khớp route và user không xác thực giúp xác nhận firewall và authorization không bị lẫn:
+Adding unmapped URLs and unauthenticated callers ensures firewall and authorization checks are not conflated:
 
-| Request | Trạng thái thường thấy trong ví dụ | Nguyên nhân |
+| Request | Typical Status in Example | Cause |
 |---|---|---|
-| `GET /health` | 200 | Hợp lệ, được `permitAll`, có handler |
-| `GET /health;v=1` | 400 | Firewall strict từ chối semicolon |
-| `GET /api/orders` khi chưa xác thực | 401 hoặc entry point được cấu hình | Vượt firewall nhưng thiếu credential |
-| `GET /unknown` | 403 trong cấu hình `denyAll` | Vượt firewall nhưng matcher dự phòng từ chối |
-| `POST /health` thiếu CSRF token | Có thể 403 | CSRF xử lý sau khi vượt firewall |
-| `TRACE /health` | 400 nếu method thô đi tới firewall | Method bị chặn theo danh sách |
+| `GET /health` | 200 | Valid, `permitAll`, handler exists |
+| `GET /health;v=1` | 400 | Strict firewall rejects semicolon |
+| `GET /api/orders` unauthenticated | 401 or configured entry point | Passed firewall, lacks credentials |
+| `GET /unknown` | 403 under `denyAll` | Passed firewall, rejected by fallback matcher |
+| `POST /health` without CSRF token | Potentially 403 | CSRF enforced after passing firewall |
+| `TRACE /health` | 400 if raw method reaches firewall | Method rejected against allowlist |
 
-Kết quả thực tế phụ thuộc security chain, handler và endpoint được khai báo. Đối với test hệ thống thật, hãy assert theo hợp đồng đã chốt và điều tra bất kỳ mã trạng thái không mong đợi nào.
+Actual results depend on your security chains, handlers, and declared endpoints. For real systems, assert your agreed contract and investigate any unexpected status code.
 
-## 7. Ma trận kiểm thử: chứng minh cả an toàn và tính tương thích
+## 7. Test Matrix: Proving Both Safety and Compatibility
 
-Một bộ test có giá trị nên phân biệt *đầu vào nguy hiểm*, *đầu vào hợp lệ* và *đầu vào hợp lệ về hình dạng nhưng không được phép về nghiệp vụ*.
+A thorough test suite distinguishes *dangerous inputs*, *valid inputs*, and *well-formed inputs forbidden by business/security rules*.
 
-| Mục tiêu | Positive test | Negative test | Điều cần đối chiếu |
+| Goal | Positive Test | Negative Test | What to Cross-Check |
 |---|---|---|---|
-| Method allowlist | GET/POST/OPTIONS đã cho phép | TRACE/TRACK, method lạ | Không làm hỏng preflight hoặc endpoint cần method hợp lệ |
-| Path normalization | `/api/orders/42` | `/api/../admin`, `/api//orders` | Raw path tại client/server/gateway |
-| Semicolon | Route thông thường | `/api/orders;v=1` | Không nới toàn hệ thống vì một endpoint matrix variable |
-| Encoded slash/percent | `/api/file/42` | `/api/a%2Fb`, `/api/a%25b` | Encoding được giữ nguyên hay đã đổi |
-| Header/parameter | Header, query thông thường | Tên/giá trị chứa control character | HTTP server có thể chặn sớm |
-| Host | Host được phê duyệt, nếu cấu hình predicate | Host không thuộc danh sách | Proxy, forwarded host và trust boundary |
-| Authorization | Người dùng có scope/role đúng | Người dùng thiếu quyền | Firewall không thay thế authorization |
-| CSRF | POST cookie với token hợp lệ | POST cookie thiếu token | Firewall không thay thế CSRF |
-| CORS | Preflight origin được cho phép | Preflight từ origin lạ | OPTIONS không bị chặn nhầm tại firewall |
-| Security headers | Response HTTPS hợp lệ | Thiếu CSP/HSTS trên trang cần bảo vệ | Firewall không tự kiểm tra CSP/HSTS |
+| Method allowlist | Permitted GET/POST/OPTIONS | TRACE/TRACK, unknown methods | Must not break preflights or legitimate endpoints |
+| Path normalization | `/api/orders/42` | `/api/../admin`, `/api//orders` | Raw path at client, server, and gateway |
+| Semicolon | Normal routes | `/api/orders;v=1` | Never relax app-wide for one matrix-variable endpoint |
+| Encoded slash/percent | `/api/file/42` | `/api/a%2Fb`, `/api/a%25b` | Whether encoding stays intact or is altered |
+| Header/parameter | Standard headers and queries | Control characters in names/values | HTTP servers may reject earlier |
+| Host | Approved host (if predicate set) | Unapproved host | Proxies, forwarded hosts, and trust boundaries |
+| Authorization | User with valid scope/role | User lacking authority | Firewall never replaces authorization |
+| CSRF | Cookie POST with valid token | Cookie POST missing token | Firewall never replaces CSRF |
+| CORS | Preflight from allowed origin | Preflight from untrusted origin | OPTIONS not blocked prematurely by firewall |
+| Security headers | Valid HTTPS responses | Missing CSP/HSTS on protected pages | Firewall does not check CSP/HSTS |
 
-Khi test header/parameter chứa ký tự điều khiển, mock HTTP request builder hoặc HTTP server có thể ném lỗi **ngay lúc dựng request**. Đây là tín hiệu parser đã chặn input nhưng **không chứng minh** `StrictServerWebExchangeFirewall` đã chạy. Muốn kiểm thử riêng predicate của firewall, có thể test chính sách predicate bằng unit test độc lập hoặc dựng test exchange hợp lệ theo API của phiên bản; muốn kiểm thử toàn hệ thống thì ghi nhận tầng nào từ chối.
+When testing headers or parameters containing control characters, mock HTTP request builders or HTTP servers may throw errors **while building the request**. That indicates the parser rejected the input, **not** that `StrictServerWebExchangeFirewall` ran. To test the firewall predicate itself, unit-test the predicate directly or build a valid test exchange per your version's API; for system-wide testing, document which layer rejected it.
 
-### Kiểm thử thay đổi cấu hình có chủ ý
+### Testing Deliberate Configuration Changes
 
-Giả sử một tích hợp cũ cần matrix variable. Spring Security cho phép:
+Suppose a legacy integration requires matrix variables. Spring Security allows:
 
 ```java
 @Bean
 StrictServerWebExchangeFirewall firewall() {
     StrictServerWebExchangeFirewall firewall =
             new StrictServerWebExchangeFirewall();
-    firewall.setAllowSemicolon(true); // Chỉ dùng sau khi đánh giá rủi ro.
+    firewall.setAllowSemicolon(true); // Enable ONLY after risk assessment.
     return firewall;
 }
 ```
 
-Điều này phải kéo theo cả test cho URL hợp lệ thật sự sử dụng matrix variable và test không cho bypass bảo vệ ở các route nhạy cảm. Dấu chấm phẩy là nguồn tạo khác biệt về URL matching nên chỉ bật khi có lý do rõ và kiểm tra ở cả gateway, router và authorization layer. Nên ưu tiên sửa thiết kế URL hoặc dùng query parameter khi khả thi.
+Enabling this requires testing both legitimate matrix-variable URLs and verifying sensitive routes cannot be bypassed. Semicolons are a frequent source of URL-matching discrepancies, so enable them only with clear justification and test across gateway, router, and authorization layers. Prefer redesigning the URL or using query parameters when possible.
 
-Tương tự, `setAllowUrlEncodedSlash(true)` có thể hợp thức hóa request mà gateway và ứng dụng hiểu khác nhau. Đừng đặt `setUnsafeAllowAnyHttpMethod(true)` để “sửa” test TRACE; cách này vô hiệu hóa bảo vệ method. Với hostname, header name/value và parameter name/value có thể cấu hình predicate, nhưng predicate quá rộng như `value -> true` làm mất lớp lọc đầu vào. Bất kỳ ngoại lệ nào cũng cần test phủ định để phát hiện bypass sau khi nâng cấp.
+Likewise, `setAllowUrlEncodedSlash(true)` can allow requests interpreted differently by gateways and applications. Never set `setUnsafeAllowAnyHttpMethod(true)` just to "fix" a TRACE test—that disables HTTP method protection. Hostname, header, and parameter predicates can also be customized, yet overly permissive predicates like `value -> true` nullify input filtering. Every exception needs negative regression tests to catch bypasses after upgrades.
 
-## 8. Chẩn đoán khi test thất bại
+## 8. Diagnosing Test Failures
 
-| Hiện tượng | Nguyên nhân có khả năng | Bước xử lý |
+| Symptom | Likely Cause | Next Steps |
 |---|---|---|
-| Import `StrictServerWebExchangeFirewall` không tồn tại | Spring Security chưa đạt phiên bản hỗ trợ hoặc nhầm dependency | Kiểm tra dependency đã resolve, dùng nhánh 6.4+ và import từ `org.springframework.security.web.server.firewall` |
-| `WebTestClient` trả 404 với input xấu | Test không đi qua filter chain, route không tồn tại, hoặc custom reject handler trả 404 | Xác minh context/filter chain và unit test `getFirewalledExchange` |
-| Input xấu trả 200 | Firewall chưa được gắn, bean sai context, proxy đã biến đổi URL, hoặc rule được nới | So sánh unit test với integration test, kiểm tra raw path thực nhận |
-| Expect 400 nhưng nhận 401/403 | Request đã qua firewall; bị auth/CSRF/authorization từ chối | Kiểm tra method, URI builder, các matcher và Spring Security DEBUG log phù hợp |
-| Hầu hết request nhận 400 | Allowlist quá hẹp, encoded path/header bị client thay đổi, HTTP proxy gửi metadata bất thường | Thử baseline GET/OPTIONS và xác minh input trước firewall |
-| OPTIONS/CORS preflight bị 400 | Đã loại OPTIONS khỏi method allowlist | Bổ sung OPTIONS nếu nghiệp vụ dùng CORS preflight; kiểm thử CORS riêng |
-| Test `%2F` không tái hiện lỗi | URI builder tự encode thành `%252F` hoặc server normalize sớm | Kiểm tra `getRawPath()`, dùng client kiểm soát raw target |
-| Có chặn ở gateway nhưng Spring test không chặn | Hai môi trường có parser/normalization khác nhau | Kiểm thử ở hai lớp và thống nhất hợp đồng nhận URL |
-| Có CSRF/CORS/HSTS/CSP lỗi dù firewall test xanh | Các lớp bảo vệ độc lập chưa được cấu hình/kiểm thử | Chạy bộ test CSRF, CORS, headers, cookie/session riêng |
+| `StrictServerWebExchangeFirewall` import missing | Spring Security version below 6.4 or wrong dependency | Check resolved dependencies; require 6.4+ and `org.springframework.security.web.server.firewall` |
+| `WebTestClient` returns 404 on bad input | Test bypassed filter chain, route missing, or custom reject handler returns 404 | Verify context/filter chain and unit-test `getFirewalledExchange` |
+| Bad input returns 200 | Firewall not wired, wrong context bean, proxy normalized URL, or relaxed rule | Compare unit vs integration tests; inspect actual raw path received |
+| Expected 400 yet received 401/403 | Request passed firewall and hit auth/CSRF/authorization | Check HTTP method, URI builder, matchers, and Spring Security DEBUG logs |
+| Most requests return 400 | Allowlist too narrow, client altered encoded path/headers, proxy sends unusual metadata | Run baseline GET/OPTIONS and inspect raw input ahead of firewall |
+| OPTIONS/CORS preflight returns 400 | `OPTIONS` excluded from method allowlist | Add `OPTIONS` if using CORS preflight; test CORS separately |
+| `%2F` test fails to reproduce rejection | URI builder double-encoded to `%252F` or server normalized early | Inspect `getRawPath()` and use a client controlling raw targets |
+| Blocked at gateway but not in Spring tests | Gateway and Spring use different parsers/normalizers | Test at both layers and align URL contracts |
+| CSRF/CORS/HSTS/CSP fail despite green firewall tests | Independent defense layers are unconfigured or untested | Run dedicated CSRF, CORS, header, and cookie/session suites |
 
-**Theo dõi trong môi trường thật:** ghi nhận method, route pattern, loại lỗi từ chối và correlation ID ở mức cần thiết; tránh ghi lại đầy đủ cookie, authorization header, token, query string nhạy cảm hay dữ liệu có thể chứa payload độc hại. Tập trung vào số lượng reject và thay đổi bất thường sau khi triển khai.
+**Production observability:** record method, route pattern, rejection category, and correlation ID safely; avoid logging full cookies, authorization headers, tokens, sensitive query strings, or malicious payloads. Monitor rejection counts and spikes after deployments.
 
-## 9. Bài thực hành: kiểm tra từ đơn vị đến ứng dụng thật
+## 9. Practice Lab: From Unit Tests to a Live Application
 
-Một đội WebFlux triển khai API đặt hàng `/api/orders` sau reverse proxy. Yêu cầu:
+A WebFlux team deploys an ordering API `/api/orders` behind a reverse proxy. Requirements:
 
-- Người dùng chỉ gửi `GET`, `POST` và `OPTIONS`; endpoint có quyền riêng và POST dùng cơ chế xác thực được thiết kế phù hợp.
-- Request bất thường như `TRACE /api/orders`, `GET /api/orders;admin=true` hoặc raw path encoded slash phải bị chặn theo chính sách strict.
-- CORS preflight từ frontend đã cho phép vẫn hoạt động.
-- Người dùng chưa xác thực không được truy cập `/api/orders`, kể cả khi URL bình thường.
+- Clients send only `GET`, `POST`, and `OPTIONS`; endpoints enforce permissions and POST uses an appropriate authentication mechanism.
+- Malformed requests like `TRACE /api/orders`, `GET /api/orders;admin=true`, or encoded-slash raw paths must be blocked under strict policy.
+- CORS preflights from the approved frontend must still succeed.
+- Unauthenticated callers cannot access `/api/orders`, even with canonical URLs.
 
-Quy trình:
+Workflow:
 
-1. **Xác minh phiên bản** Spring Security hiện chạy, khả năng sử dụng API Reactive firewall, `spring-security-test` và `reactor-test`.
-2. **Viết test đơn vị** cho normal GET, allowed POST và ít nhất hai trường hợp reject (`TRACE`, semicolon), dùng `StepVerifier` để kiểm tra lỗi loại `ServerExchangeRejectedException`.
-3. **Gắn bean firewall**, giữ OPTIONS nếu cần CORS; giữ security chain có quy tắc `denyAll` cho các route chưa định nghĩa.
-4. **Kiểm thử tích hợp** với `WebTestClient` và một route baseline được phép, ghi lại 200 vs 400 vs 401/403 theo hợp đồng của ứng dụng.
-5. **Thử qua reverse proxy thật** cho encoded path và normalization, đối chiếu raw URL; đánh giá bảo vệ ở cả gateway và backend.
-6. **Kiểm thử hồi quy** sau khi đổi security chain, nâng cấp Spring Security hoặc sửa cấu hình proxy, đặc biệt với URL encoding, CORS preflight và các ngoại lệ được bật.
+1. **Verify versions** of Spring Security, Reactive firewall API availability, `spring-security-test`, and `reactor-test`.
+2. **Write unit tests** for normal GET, allowed POST, and at least two rejections (`TRACE`, semicolon), using `StepVerifier` to assert `ServerExchangeRejectedException`.
+3. **Register the firewall bean**, keeping `OPTIONS` if CORS is needed, and configure a security chain with `denyAll` fallback for undefined routes.
+4. **Run integration tests** with `WebTestClient` and an allowed baseline route, recording 200 vs 400 vs 401/403 per contract.
+5. **Test through a real reverse proxy** for encoded paths and normalization, comparing raw URLs across gateway and backend.
+6. **Run regression tests** after modifying security chains, upgrading Spring Security, or changing proxy rules—especially for URL encoding, CORS preflights, and any enabled firewall exceptions.
 
-### Tiêu chí đạt
+### Acceptance Criteria
 
-Bộ test chỉ được coi là đủ khi:
+The test suite is sufficient only when:
 
-- Ca hợp lệ **vượt firewall** và đi đúng route.
-- Ca xấu thực sự chạm lớp firewall hoặc có bằng chứng được parser/gateway từ chối sớm.
-- Test phân biệt 400 vì firewall với 401/403 vì xác thực, phân quyền hoặc CSRF.
-- Thay đổi `setAllow...` được phản ánh trong cả positive và negative test.
-- Có kiểm tra luồng end-to-end cho các raw URL dễ bị client/proxy chuẩn hóa.
-- Chức năng CORS/CSRF, CSP, HSTS và session vẫn được kiểm thử riêng trong phạm vi bảo vệ HTTP.
+- Valid cases **pass the firewall** and hit the intended route.
+- Malformed cases actually reach the firewall or show verified early rejection at the parser/gateway.
+- Tests distinguish firewall 400s from authentication/authorization/CSRF 401/403s.
+- Any `setAllow...` exception is covered by both positive and negative tests.
+- End-to-end checks verify raw URLs prone to client or proxy normalization.
+- CORS/CSRF, CSP, HSTS, and session protections remain independently tested within the HTTP protection suite.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Spring Security Reference — ServerWebExchangeFirewall (Reactive)](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): giải thích vai trò firewall, mặc định strict, tùy chỉnh và rejected handler.
-- [Spring Security 6.5 Javadoc — StrictServerWebExchangeFirewall](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): `getFirewalledExchange`, các setter và dấu mốc API.
-- [Spring Security Javadoc — ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerWebExchangeFirewall.html): interface Reactive và hợp đồng xử lý lỗi.
-- [Spring Security Reference — HttpFirewall (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): dùng để đối chiếu, tránh dùng nhầm Servlet API trong WebFlux.
+- [Spring Security Reference — ServerWebExchangeFirewall (Reactive)](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): explains firewall role, strict defaults, customization, and rejected handlers.
+- [Spring Security 6.5 Javadoc — StrictServerWebExchangeFirewall](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): `getFirewalledExchange`, setters, and API milestone.
+- [Spring Security Javadoc — ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerWebExchangeFirewall.html): Reactive interface and error-handling contract.
+- [Spring Security Reference — HttpFirewall (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): for contrast, to avoid mixing Servlet APIs into WebFlux.
 
-## Kết luận
+## Conclusion
 
-`StrictServerWebExchangeFirewall` cung cấp lớp sàng lọc đầu vào HTTP cho ứng dụng WebFlux từ Spring Security 6.4 trở lên. Cách kiểm thử đáng tin cậy là kết hợp **`StepVerifier` để xác nhận quy tắc firewall**, **`WebTestClient` để xác minh Spring Security filter chain** và **test qua HTTP server/gateway thật** cho những raw URL dễ bị biến đổi. Giữ sự khác biệt giữa firewall, CSRF, CORS, xác thực và phân quyền giúp tìm đúng lỗi và duy trì các lớp phòng vệ HTTP nhất quán khi triển khai.
+`StrictServerWebExchangeFirewall` provides an HTTP input-screening layer for WebFlux applications starting in Spring Security 6.4. Reliable testing combines **`StepVerifier` to validate firewall rules**, **`WebTestClient` to verify the Spring Security filter chain**, and **live HTTP server/gateway tests** for raw URLs prone to normalization. Keeping clear boundaries among firewall, CSRF, CORS, authentication, and authorization makes bugs easy to pinpoint and keeps HTTP defense layers consistent in production.

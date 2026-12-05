@@ -1,101 +1,101 @@
-# ContextSourceTransactionManager và transaction boundary trong Spring LDAP
+# ContextSourceTransactionManager and Transaction Boundaries in Spring LDAP
 
-Trong ứng dụng Spring LDAP, `ContextSourceTransactionManager` cung cấp một cách quản lý **giao dịch bù trừ** (compensating transaction) cho các thao tác LDAP tương thích. Điều cần hiểu trước khi dùng là **transaction boundary**: khi nào một chuỗi thao tác được Spring xem là cùng một đơn vị công việc, lỗi nào kích hoạt rollback và rollback thực sự làm gì trên máy chủ LDAP.
+In a Spring LDAP application, `ContextSourceTransactionManager` provides a way to manage **compensating transactions** for compatible LDAP operations. What you need to understand before using it is the **transaction boundary**: when Spring treats a sequence of operations as a single unit of work, which errors trigger a rollback, and what rollback actually does on the LDAP server.
 
-Không nên đánh đồng `ContextSourceTransactionManager` với transaction database. Các yêu cầu ghi LDAP thường được áp dụng **ngay khi gửi đến server**; khi cần rollback, Spring LDAP cố gắng thực hiện những thao tác ngược đã chuẩn bị. Điều đó không tạo ra isolation hoặc bảo đảm nguyên tử giữa nhiều yêu cầu giống một database transaction.
+Do not equate `ContextSourceTransactionManager` with a database transaction. LDAP write requests are typically applied **as soon as they are sent to the server**; when a rollback is needed, Spring LDAP attempts to execute the prepared reverse operations. That does not create isolation or multi-request atomicity like a database transaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích trách nhiệm của `ContextSourceTransactionManager` và sự khác biệt giữa **rollback bù trừ** với rollback ACID của database.
-- Xác định transaction boundary khi gọi phương thức Spring có `@Transactional`.
-- Cấu hình một transaction manager riêng cho LDAP và chỉ định manager khi ứng dụng có cả LDAP lẫn JDBC/JPA.
-- Nhận diện các tình huống `@Transactional` không kích hoạt như mong đợi: tự gọi trong cùng bean, bắt rồi nuốt exception hoặc thực thi ở thread khác.
-- Thiết kế phép thử tích hợp để xác minh kết quả sau lỗi và tình huống bù trừ thất bại.
+- Explain the responsibilities of `ContextSourceTransactionManager` and the difference between **compensating rollback** and ACID database rollback.
+- Identify the transaction boundary when calling a Spring method annotated with `@Transactional`.
+- Configure a dedicated transaction manager for LDAP and specify the manager when an application uses both LDAP and JDBC/JPA.
+- Recognize situations where `@Transactional` does not trigger as expected: self-invocation within the same bean, catching and swallowing exceptions, or executing on another thread.
+- Design integration tests to verify outcomes after failures and scenarios where compensation fails.
 
-## 2. Một transaction boundary biểu diễn điều gì?
+## 2. What Does a Transaction Boundary Represent?
 
-**Transaction boundary** là đoạn thực thi mà một transaction manager kiểm soát: từ lúc bắt đầu tham gia/mở transaction đến lúc yêu cầu **commit** hoặc **rollback**.
+A **transaction boundary** is the execution span controlled by a transaction manager: from the moment a transaction is started or joined until **commit** or **rollback** is requested.
 
-Trong Spring, đoạn này thường hình thành khi một bean khác gọi vào phương thức `@Transactional` **qua proxy do Spring quản lý**:
+In Spring, this span typically forms when another bean calls a `@Transactional` method **through a Spring-managed proxy**:
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Service gọi
-    participant Proxy as Spring transaction proxy
+    participant Caller as Calling Service
+    participant Proxy as Spring Transaction Proxy
     participant TM as ContextSourceTransactionManager
-    participant App as Phương thức nghiệp vụ
-    participant LDAP as LDAP server
+    participant App as Business Method
+    participant LDAP as LDAP Server
 
-    Caller->>Proxy: Gọi createAndAssign(...)
-    Proxy->>TM: Bắt đầu transaction
-    TM-->>Proxy: Thiết lập ngữ cảnh giao dịch
-    Proxy->>App: Thực thi phương thức
-    App->>LDAP: Add user (thực thi ngay)
-    LDAP-->>App: Thành công
-    App->>LDAP: Modify nhóm
-    LDAP-->>App: Thành công hoặc lỗi
-    alt Hoàn tất bình thường
+    Caller->>Proxy: Call createAndAssign(...)
+    Proxy->>TM: Begin transaction
+    TM-->>Proxy: Set up transaction context
+    Proxy->>App: Execute method
+    App->>LDAP: Add user (executes immediately)
+    LDAP-->>App: Success
+    App->>LDAP: Modify group
+    LDAP-->>App: Success or error
+    alt Normal completion
         App-->>Proxy: Return
-        Proxy->>TM: Commit / kết thúc phạm vi
-    else Lỗi cần rollback
-        App--xProxy: Ném exception
-        Proxy->>TM: Rollback / thực hiện bù trừ
-        TM->>LDAP: Các thao tác ngược khi có thể
+        Proxy->>TM: Commit / end scope
+    else Error requiring rollback
+        App--xProxy: Throw exception
+        Proxy->>TM: Rollback / perform compensation
+        TM->>LDAP: Reverse operations when possible
     end
-    Proxy-->>Caller: Kết quả hoặc exception
+    Proxy-->>Caller: Result or exception
 ```
 
-Điểm đáng chú ý: lệnh `Add` hoặc `Modify` có thể đã thay đổi thư mục **trước lúc phương thức kết thúc**. Gọi `commit` trong mô hình bù trừ chủ yếu kết thúc phạm vi và không phải “gửi một lệnh LDAP commit chung” cho nhiều request thông thường. Nếu xảy ra lỗi, rollback cố sửa lại trạng thái bằng những request LDAP khác.
+Key point: an `Add` or `Modify` command may have already altered the directory **before the method finishes**. Calling `commit` in the compensating model mainly closes the scope and is not "sending a shared LDAP commit command" for multiple standard requests. If an error occurs, rollback tries to repair the state using additional LDAP requests.
 
-Ba ranh giới cần phân biệt:
+Three boundaries to distinguish:
 
-| Ranh giới | Ý nghĩa | Bảo đảm |
+| Boundary | Meaning | Guarantee |
 |---|---|---|
-| **Một LDAP request** | Chẳng hạn một `Modify` chứa nhiều `ModificationItem` cho một entry | Một yêu cầu Modify nguyên tử theo giao thức LDAP (RFC 4511) |
-| **Spring transaction boundary** | Phạm vi do `ContextSourceTransactionManager` kiểm soát | Cơ chế ghi nhận và thử **bù trừ** các thao tác được hỗ trợ |
-| **Database transaction boundary** | Phạm vi quản lý bởi `DataSourceTransactionManager`/JPA transaction manager | Commit/rollback theo bảo đảm của database và transaction manager tương ứng |
+| **Single LDAP request** | For example, one `Modify` containing multiple `ModificationItem`s for one entry | A single atomic Modify request under the LDAP protocol (RFC 4511) |
+| **Spring transaction boundary** | Scope controlled by `ContextSourceTransactionManager` | Mechanism that records and attempts to **compensate** supported operations |
+| **Database transaction boundary** | Scope managed by `DataSourceTransactionManager`/JPA transaction manager | Commit/rollback according to database and corresponding transaction manager guarantees |
 
-Một đoạn mã chạy trong cùng HTTP request hoặc cùng kết nối LDAP không tự tạo thành transaction boundary.
+Code running within the same HTTP request or over the same LDAP connection does not automatically form a transaction boundary.
 
-## 3. `ContextSourceTransactionManager` làm gì?
+## 3. What Does `ContextSourceTransactionManager` Do?
 
-`ContextSourceTransactionManager` thuộc cơ chế transaction bù trừ của Spring LDAP. Đây là một triển khai của `PlatformTransactionManager`, cho phép tích hợp vào hạ tầng transaction của Spring.
+`ContextSourceTransactionManager` belongs to Spring LDAP's compensating transaction mechanism. It is an implementation of `PlatformTransactionManager`, allowing integration into Spring's transaction infrastructure.
 
-Về mặt khái niệm, cơ chế làm việc như sau:
+Conceptually, the mechanism works as follows:
 
-1. **Bắt đầu:** transaction manager chuẩn bị ngữ cảnh gắn với luồng thực thi hiện tại.
-2. **Theo dõi thao tác:** các lệnh ghi LDAP đi qua đường tích hợp transaction-aware tương thích được ghi nhận; có thể cần đọc trạng thái cũ để tạo thao tác đảo ngược.
-3. **Thực thi:** lệnh LDAP được gửi tới server và có thể nhìn thấy bởi các client khác.
-4. **Commit:** khi phương thức hoàn tất hợp lệ, manager kết thúc giao dịch bù trừ.
-5. **Rollback:** khi Spring quyết định rollback, manager thử thực hiện các thao tác ngược để đưa dữ liệu về trạng thái cũ.
+1. **Begin:** the transaction manager prepares a context bound to the current execution thread.
+2. **Track operations:** LDAP write commands passing through a compatible transaction-aware integration path are recorded; prior state may need to be read to build reverse operations.
+3. **Execute:** the LDAP command is sent to the server and may become visible to other clients.
+4. **Commit:** when the method completes normally, the manager closes the compensating transaction.
+5. **Rollback:** when Spring decides to roll back, the manager attempts to run the reverse operations to restore the previous state.
 
-Ví dụ trực quan:
+Intuitive examples:
 
-| Thao tác trong boundary | Bù trừ có thể cần khi rollback |
+| Operation Within Boundary | Possible Compensation Needed on Rollback |
 |---|---|
-| Thêm entry `uid=bob,...` | Xóa entry vừa thêm |
-| Xóa entry | Tạo lại entry từ dữ liệu đã lưu trước khi xóa |
-| Thay đổi một thuộc tính | Phục hồi giá trị trước khi thay đổi |
-| Đổi tên/di chuyển entry | Đưa entry về DN cũ |
+| Add entry `uid=bob,...` | Delete the newly added entry |
+| Delete entry | Recreate the entry from data saved before deletion |
+| Modify an attribute | Restore the value prior to modification |
+| Rename/move entry | Move the entry back to its old DN |
 
-Khả năng bù trừ **phụ thuộc thao tác, dữ liệu được ghi nhận, đường truy cập LDAP và hỗ trợ của phiên bản Spring LDAP**. Không được mặc định mọi thao tác trên `DirContext`, `LdapTemplate`, `LdapClient` hay ODM đều được theo dõi như nhau. Phải đối chiếu tài liệu API của **phiên bản đang dùng** và kiểm tra qua server thật.
+Compensating capability **depends on the operation, recorded data, LDAP access path, and support in the Spring LDAP version**. You must not assume all operations on `DirContext`, `LdapTemplate`, `LdapClient`, or ODM are tracked identically. You must check the API documentation for **the exact version in use** and verify against a real server.
 
-### Vì sao rollback bù trừ có thể không hoàn hảo?
+### Why Compensating Rollback May Be Imperfect
 
-Giả sử transaction thêm Bob thành công. Trước khi Spring kịp bù trừ, một dịch vụ khác thay đổi Bob hoặc thêm các tham chiếu tới Bob. Khi lệnh xóa bù trừ chạy, nó có thể bị từ chối, hoặc xóa cả thay đổi vừa phát sinh từ bên ngoài.
+Suppose a transaction successfully adds Bob. Before Spring can compensate, another service modifies Bob or adds references to Bob. When the compensating delete runs, it might be rejected, or it might delete changes introduced externally.
 
-Rollback bù trừ cũng cần kết nối mạng, quyền truy cập và trạng thái máy chủ phù hợp. Vì thế:
+Compensating rollback also requires network connectivity, access permissions, and a healthy server state. Therefore:
 
-- Không có isolation chung cho nhiều LDAP request: client khác có thể đọc trạng thái trung gian.
-- Có thể xảy ra lỗi ở ngay thao tác bù trừ.
-- Dữ liệu được phục hồi chưa chắc phản ánh mọi thay đổi đồng thời.
-- Cần kiểm tra **trạng thái cuối cùng trong LDAP**, thay vì chỉ dựa vào việc phương thức ném exception.
+- There is no shared isolation across multiple LDAP requests: other clients may read intermediate states.
+- Errors can occur during the compensating operation itself.
+- Restored data may not reflect concurrent modifications.
+- You must inspect **the final state in LDAP**, rather than relying solely on whether the method threw an exception.
 
-## 4. Cấu hình transaction manager cho LDAP
+## 4. Configuring a Transaction Manager for LDAP
 
-Ví dụ sau minh họa phần **khai báo transaction manager** bằng Java Configuration. Giả sử ứng dụng đã có một bean `ContextSource` cấu hình URL, base DN, tài khoản kết nối và TLS phù hợp.
+The following example illustrates **declaring the transaction manager** using Java Configuration. Assume the application already has a `ContextSource` bean configured with the URL, base DN, bind account, and appropriate TLS.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -119,21 +119,21 @@ public class LdapTransactionConfiguration {
 }
 ```
 
-**Đây là phần cấu hình manager, chưa phải một cấu hình LDAP giao dịch đầy đủ có thể dùng nguyên xi trong mọi dự án.** Việc tạo và sử dụng `LdapTemplate`/client phải đi qua `ContextSource` có hỗ trợ nhận biết giao dịch theo yêu cầu của phiên bản thư viện, thường liên quan đến đường đi/proxy transaction-aware và cùng tài nguyên `ContextSource` được manager quản lý. Nếu cấu hình sai, mã vẫn có thể kết nối/ghi LDAP nhưng **không được bù trừ**.
+**This is only the manager declaration, not a complete transactional LDAP configuration ready to copy verbatim into every project.** Creating and using `LdapTemplate`/client must go through a `ContextSource` that supports transaction awareness as required by your library version, typically involving a transaction-aware path/proxy and the same `ContextSource` resource managed by the transaction manager. If misconfigured, the code may still connect and write to LDAP, yet **not be compensated**.
 
-Khi triển khai:
+When implementing:
 
-1. Kiểm tra module Spring LDAP trong dependency có các lớp transaction này và phiên bản đang dùng vẫn hỗ trợ chúng.
-2. Cấu hình `ContextSource` và đường đi của `LdapTemplate` theo tài liệu transaction của đúng phiên bản.
-3. Chọn tên manager rõ ràng, ví dụ `ldapTransactionManager`, đặc biệt khi dự án có manager cho database.
-4. Bật quản lý transaction bằng `@EnableTransactionManagement` hoặc cấu hình Spring Boot tương ứng.
-5. Dùng phép thử tích hợp có lỗi ở bước thứ hai để xác nhận thao tác thứ nhất thực sự được bù trừ.
+1. Verify that your Spring LDAP dependency module contains these transaction classes and that your version still supports them.
+2. Configure `ContextSource` and the `LdapTemplate` path according to the transaction documentation for your exact version.
+3. Choose an explicit manager name, such as `ldapTransactionManager`, especially when the project also has a database manager.
+4. Enable transaction management with `@EnableTransactionManagement` or the corresponding Spring Boot configuration.
+5. Use an integration test that triggers a failure on the second step to confirm the first operation is actually compensated.
 
-Các tùy chọn kết nối như TLS, credentials, referral handling và context pooling cần phù hợp với mô hình giao dịch; không được giả định một `ContextSource` kết nối được LDAP đồng nghĩa đã hoạt động đúng với bù trừ. Không ghi mật khẩu hoặc thông tin xác thực vào log khi thử nghiệm.
+Connection options such as TLS, credentials, referral handling, and context pooling must align with the transaction model; do not assume a `ContextSource` that can connect to LDAP already works properly with compensation. Do not log passwords or authentication credentials during testing.
 
-## 5. Xác định transaction boundary bằng `@Transactional`
+## 5. Defining a Transaction Boundary with `@Transactional`
 
-Xét một nghiệp vụ gồm hai bước: tạo user và thêm user vào nhóm. Mỗi bước là một yêu cầu LDAP độc lập.
+Consider a two-step business flow: creating a user and adding the user to a group. Each step is an independent LDAP request.
 
 ```java
 import javax.naming.Name;
@@ -172,40 +172,40 @@ public class DirectoryEnrollmentService {
 }
 ```
 
-Ví dụ giả định DN và `Attributes` đã được tạo/kiểm tra an toàn, đối tượng LDAP đúng schema, nhóm dùng thuộc tính `member` và kết nối đủ quyền. Khi gọi `createAndAssign(...)` qua proxy của Spring:
+This example assumes the DN and `Attributes` have been safely constructed/validated, the LDAP object matches the schema, the group uses the `member` attribute, and the connection has sufficient permissions. When calling `createAndAssign(...)` through Spring's proxy:
 
-- Nếu cả hai thao tác thành công, boundary kết thúc bình thường.
-- Nếu thêm user thành công nhưng thêm vào nhóm thất bại và exception khiến Spring rollback, cơ chế bù trừ **có thể thử xóa user vừa thêm**.
-- Nếu lệnh xóa bù trừ bị từ chối hoặc không thể thực thi, user có thể vẫn tồn tại; cần đối soát hoặc xử lý tiếp.
+- If both operations succeed, the boundary completes normally.
+- If adding the user succeeds but adding to the group fails and the exception causes Spring to roll back, the compensating mechanism **may attempt to delete the newly added user**.
+- If the compensating delete is rejected or cannot execute, the user may still exist; reconciliation or further handling is required.
 
-Việc đặt `rollbackFor = Exception.class` làm ví dụ rõ ràng đối với cả checked exception. Theo mặc định, `@Transactional` của Spring thường rollback với `RuntimeException` và `Error`; checked exception không tự kích hoạt rollback trừ khi cấu hình quy tắc thích hợp. Các ngoại lệ của Spring LDAP thường là runtime exception, nhưng không nên dựa vào suy đoán khi nghiệp vụ tự chuyển đổi exception.
+Setting `rollbackFor = Exception.class` makes the behavior explicit even for checked exceptions. By default, Spring's `@Transactional` typically rolls back on `RuntimeException` and `Error`; checked exceptions do not automatically trigger rollback unless an appropriate rule is configured. Spring LDAP exceptions are generally runtime exceptions, but you should not rely on assumptions when business logic wraps or converts exceptions.
 
-**Phương pháp tốt hơn khi có thể:** nếu chỉ sửa nhiều thuộc tính của **cùng một entry**, hãy gộp thay đổi vào **một** `ldapTemplate.modifyAttributes(dn, ModificationItem[])`. Tính nguyên tử của một `Modify` là bảo đảm phía LDAP, đơn giản và rõ ràng hơn so với cần bù trừ nhiều request.
+**Better approach when possible:** if you are only modifying multiple attributes of **the same entry**, combine the changes into **one** `ldapTemplate.modifyAttributes(dn, ModificationItem[])`. The atomicity of a single `Modify` is an LDAP-level guarantee, simpler and clearer than needing compensation across multiple requests.
 
-## 6. Khi annotation tồn tại nhưng transaction không chạy như mong đợi
+## 6. When the Annotation Exists but Transactions Do Not Behave as Expected
 
-### 6.1. Tự gọi phương thức trong cùng bean (self-invocation)
+### 6.1. Calling a Method Within the Same Bean (Self-Invocation)
 
 ```java
 @Service
 public class UserWorkflow {
 
     public void outer() {
-        inner(); // Gọi trực tiếp trong cùng object, thường bỏ qua proxy.
+        inner(); // Direct call within the same object, typically bypasses the proxy.
     }
 
     @Transactional(transactionManager = "ldapTransactionManager")
     public void inner() {
-        // Các thao tác LDAP...
+        // LDAP operations...
     }
 }
 ```
 
-Trong chế độ transaction proxy mặc định, `outer()` gọi `inner()` trực tiếp, **không đi qua proxy** của Spring. Do đó annotation trên `inner()` có thể không kích hoạt một transaction mới.
+In the default transaction proxy mode, `outer()` calls `inner()` directly, **bypassing** Spring's proxy. Therefore, the annotation on `inner()` may not activate a new transaction.
 
-Giải pháp thông thường là đặt ranh giới giao dịch trên một phương thức được bean khác gọi qua Spring proxy, ví dụ tách `inner()` vào một service được inject. Việc chuyển annotation sang phương thức private hoặc chỉ dựa vào cùng bean không khắc phục self-invocation.
+The usual solution is to place the transaction boundary on a method called by another bean through a Spring proxy—for example, extracting `inner()` into an injected service. Moving the annotation to a private method or staying within the same bean does not resolve self-invocation.
 
-### 6.2. Bắt exception rồi tiếp tục trả về bình thường
+### 6.2. Catching an Exception and Returning Normally
 
 ```java
 @Transactional(transactionManager = "ldapTransactionManager")
@@ -213,22 +213,22 @@ public void unsafeFlow(Name dn, ModificationItem[] changes) {
     try {
         ldapTemplate.modifyAttributes(dn, changes);
     } catch (RuntimeException ex) {
-        // Ví dụ cố ý nuốt lỗi: method trả về bình thường.
-        // Transaction interceptor có thể xem đây là thành công.
+        // Intentional example of swallowing the error: the method returns normally.
+        // The transaction interceptor may treat this as success.
     }
 }
 ```
 
-Khi phương thức không ném lỗi ra ngoài và chưa đánh dấu rollback-only, transaction interceptor có thể xem nó là thành công. Cách đúng tùy nghiệp vụ: truyền lỗi lên cho lớp có trách nhiệm xử lý, hoặc chủ động đánh dấu rollback-only thông qua API transaction của Spring nếu cần hấp thụ exception.
+When a method does not let the exception propagate and has not marked the transaction rollback-only, the transaction interceptor may treat it as successful. The right approach depends on business needs: let the error propagate to the layer responsible for handling it, or explicitly mark rollback-only via Spring's transaction API if the exception must be absorbed.
 
-### 6.3. Chọn sai transaction manager
+### 6.3. Selecting the Wrong Transaction Manager
 
-Nếu ứng dụng đồng thời có:
+If an application has both:
 
-- `ldapTransactionManager`: quản lý cơ chế bù trừ LDAP.
-- `dbTransactionManager`: quản lý transaction SQL.
+- `ldapTransactionManager`: manages the LDAP compensating mechanism.
+- `dbTransactionManager`: manages SQL transactions.
 
-thì annotation nên nói rõ manager tương ứng:
+then the annotation should explicitly name the corresponding manager:
 
 ```java
 @Transactional(transactionManager = "ldapTransactionManager")
@@ -242,21 +242,21 @@ public void updateEmployeeRecord() {
 }
 ```
 
-Một `@Transactional` không chỉ định manager có thể dùng default manager không như ý hoặc gây mơ hồ nếu nhiều manager cùng tồn tại. Quan trọng hơn, dùng `dbTransactionManager` **không làm LDAP tham gia SQL transaction**.
+An unqualified `@Transactional` may pick an unintended default manager or cause ambiguity when multiple managers exist. More importantly, using `dbTransactionManager` **does not make LDAP participate in an SQL transaction**.
 
-### 6.4. Bước xử lý chạy ở luồng khác
+### 6.4. Processing Steps Running on Another Thread
 
-Ngữ cảnh transaction của Spring thường gắn với **thread thực thi hiện tại**. Các tác vụ khởi chạy bằng `@Async`, thread pool hoặc callback được thực thi sau khi hàm trả về không mặc nhiên chia sẻ cùng transaction boundary. Nếu tác vụ con cần transaction, nó phải có ranh giới riêng, được kích hoạt đúng theo cách Spring hỗ trợ.
+Spring's transaction context is typically bound to **the current execution thread**. Tasks launched via `@Async`, thread pools, or callbacks executed after the method returns do not automatically share the same transaction boundary. If a child task needs a transaction, it must have its own boundary triggered properly in a way Spring supports.
 
-### 6.5. Propagation và kỳ vọng về savepoint
+### 6.5. Propagation and Savepoint Expectations
 
-Thuộc tính `propagation` quyết định cách tham gia hay mở transaction trong hạ tầng Spring, nhưng mức hỗ trợ thực tế còn phụ thuộc transaction manager. Đặc biệt, không mặc định `NESTED`, savepoint hoặc `REQUIRES_NEW` của LDAP có ngữ nghĩa giống JDBC. Hãy kiểm tra hành vi và các ngoại lệ do manager đang dùng trả về; tránh dùng propagation phức tạp khi chưa có phép thử phù hợp.
+The `propagation` attribute controls how transactions are joined or started in Spring's infrastructure, but actual support depends on the transaction manager. In particular, do not assume `NESTED`, savepoints, or `REQUIRES_NEW` for LDAP carry the same semantics as JDBC. Check the behavior and exceptions thrown by the manager in use; avoid complex propagation modes without proper tests.
 
-`@Transactional(readOnly = true)` cũng không thay thế ACL của LDAP server và không nên được xem là cơ chế chặn mọi thao tác ghi.
+`@Transactional(readOnly = true)` also does not replace LDAP server ACLs and should not be treated as a mechanism that blocks all write operations.
 
-## 7. Giao dịch LDAP và database trong cùng workflow
+## 7. LDAP and Database Transactions in the Same Workflow
 
-Xét luồng cập nhật hồ sơ nhân viên:
+Consider an employee profile update flow:
 
 ```text
 1. UPDATE employee (SQL)
@@ -264,92 +264,92 @@ Xét luồng cập nhật hồ sơ nhân viên:
 3. INSERT audit_log (SQL)
 ```
 
-Nếu bao cả ba bằng `@Transactional(transactionManager = "dbTransactionManager")`, thao tác LDAP thành công ở bước 2 **không tự rollback** khi bước 3 lỗi và SQL rollback.
+If all three are wrapped with `@Transactional(transactionManager = "dbTransactionManager")`, the successful LDAP operation in step 2 **does not automatically roll back** when step 3 fails and SQL rolls back.
 
-Nếu bao bằng `@Transactional(transactionManager = "ldapTransactionManager")`, các câu SQL không tự tham gia giao dịch của database theo đúng nghĩa chỉ vì dùng cùng annotation.
+If wrapped with `@Transactional(transactionManager = "ldapTransactionManager")`, the SQL statements do not automatically join a true database transaction simply because they share the annotation.
 
-Một số phiên bản Spring LDAP có hỗ trợ phối hợp tài nguyên LDAP và JDBC, ví dụ lớp `ContextSourceAndDataSourceTransactionManager`. Đây là cơ chế **điều phối có bù trừ**; không được hiểu là XA/2-phase commit với atomic commit tuyệt đối. Khi một tài nguyên đã commit hoặc khi bù trừ thất bại, vẫn có thể phát sinh trạng thái lệch giữa hai hệ thống.
+Some Spring LDAP versions support coordinating LDAP and JDBC resources, such as the `ContextSourceAndDataSourceTransactionManager` class. This is a **coordinated compensating** mechanism; it must not be mistaken for XA/2-phase commit with absolute atomic commit. When one resource has already committed or when compensation fails, divergence between the two systems can still occur.
 
-Với nghiệp vụ quan trọng, nên thiết kế theo nguồn dữ liệu chính và cơ chế phục hồi rõ ràng:
+For critical workflows, design around a primary source of truth and an explicit recovery mechanism:
 
-| Tình huống | Thiết kế thường phù hợp |
+| Scenario | Typically Appropriate Design |
 |---|---|
-| Chỉ sửa nhiều thuộc tính của một user | Gộp vào một LDAP Modify request |
-| Hai thao tác LDAP liên tiếp, chấp nhận bù trừ có điều kiện | Dùng transaction bù trừ nếu đã kiểm chứng; thêm retry và đối soát |
-| Cập nhật SQL rồi đồng bộ thuộc tính LDAP | SQL transactional outbox, worker gửi LDAP, retry idempotent và reconciliation |
-| Nhiều thay đổi thuộc nhóm/quyền cần nhất quán nghiêm ngặt | Thiết kế trạng thái pending/activated, chỉ cấp quyền khi LDAP xác nhận; đánh giá lại ranh giới dữ liệu |
-| Yêu cầu transaction LDAP nhiều thao tác từ server | Xác minh máy chủ và client thực sự hỗ trợ LDAP Transactions extension (RFC 5805) |
+| Modifying multiple attributes of one user only | Combine into a single LDAP Modify request |
+| Two consecutive LDAP operations, conditional compensation acceptable | Use compensating transactions if verified; add retries and reconciliation |
+| Update SQL then sync LDAP attributes | SQL transactional outbox, worker sending LDAP updates, idempotent retries, and reconciliation |
+| Multiple group/permission changes requiring strict consistency | Design pending/activated states, grant permissions only after LDAP confirms; re-evaluate data boundaries |
+| Requiring multi-operation LDAP transactions from the server | Verify that the server and client truly support the LDAP Transactions extension (RFC 5805) |
 
-Transaction bù trừ phía Spring và **LDAP Transactions extension** (RFC 5805) là **hai cơ chế khác nhau**. Không được suy luận rằng khai báo `ContextSourceTransactionManager` sẽ kích hoạt extension giao dịch của máy chủ.
+Spring-side compensating transactions and the **LDAP Transactions extension** (RFC 5805) are **two different mechanisms**. You must not infer that declaring `ContextSourceTransactionManager` enables the server's transaction extension.
 
-## 8. Kiểm thử transaction boundary bằng tình huống lỗi có kiểm soát
+## 8. Testing Transaction Boundaries with Controlled Failure Scenarios
 
-Nên kiểm thử trên LDAP server riêng, với dữ liệu giả và quyền phù hợp. Không dùng tài khoản quản trị thư mục hoặc entry người dùng thật để thử rollback.
+Test against a dedicated LDAP server, with synthetic data and appropriate permissions. Do not use directory administrator accounts or real user entries to test rollback.
 
-### Ca A — Boundary hợp lệ và rollback bù trừ
+### Case A — Valid Boundary and Compensating Rollback
 
-1. Gọi service có `@Transactional(transactionManager = "ldapTransactionManager")` từ **một Spring bean khác**.
-2. Bước một tạo entry thử nghiệm thành công.
-3. Bước hai cố ý gây lỗi LDAP xác định trước, ví dụ thay đổi không được schema/ACL chấp nhận.
-4. Để exception lan ra khỏi phương thức, kích hoạt rollback.
-5. Đọc lại LDAP qua một context độc lập để xem entry được tạo đã được bù trừ hay chưa.
+1. Call a service annotated with `@Transactional(transactionManager = "ldapTransactionManager")` from **another Spring bean**.
+2. Step one creates a test entry successfully.
+3. Step two intentionally triggers a predetermined LDAP error, such as a modification rejected by schema/ACL.
+4. Let the exception propagate out of the method, triggering rollback.
+5. Re-read LDAP through an independent context to see whether the created entry was compensated.
 
-**Kỳ vọng:** nếu cấu hình đúng và thao tác đảo ngược được hỗ trợ, entry mới được xóa khi rollback. Kết quả thực tế phải được kiểm chứng; một exception **không phải bằng chứng** dữ liệu đã khôi phục.
+**Expectation:** if configured properly and the reverse operation is supported, the newly created entry is deleted upon rollback. The actual outcome must be verified; an exception **is not proof** that data was restored.
 
-### Ca B — Không qua Spring proxy
+### Case B — Bypassing the Spring Proxy
 
-1. Tạo một method gắn `@Transactional` nhưng được method khác trong **cùng bean** gọi trực tiếp.
-2. Gây lỗi sau khi LDAP Add thành công.
-3. Đọc lại entry và so sánh với ca A.
+1. Create a method annotated with `@Transactional` that is called directly by another method in **the same bean**.
+2. Trigger an error after LDAP Add succeeds.
+3. Re-read the entry and compare with Case A.
 
-**Mục đích:** xác nhận liệu transaction interceptor có thật sự chạy ở ranh giới dự định hay không.
+**Purpose:** confirm whether the transaction interceptor actually runs at the intended boundary.
 
-### Ca C — Kiểm tra rollback rule
+### Case C — Checking Rollback Rules
 
-1. Trong một phương thức transactional, tạo thay đổi LDAP.
-2. Chủ động ném một checked exception từ nghiệp vụ.
-3. Chạy hai cấu hình: mặc định và thêm `rollbackFor = Exception.class`.
-4. Đọc trạng thái LDAP sau mỗi trường hợp.
+1. Inside a transactional method, perform an LDAP modification.
+2. Intentionally throw a checked exception from business logic.
+3. Run two configurations: default and with `rollbackFor = Exception.class`.
+4. Read the LDAP state after each case.
 
-**Mục đích:** nhận diện sự khác biệt giữa “có exception” và “Spring quyết định rollback”.
+**Purpose:** recognize the difference between "an exception occurred" and "Spring decided to roll back."
 
-### Ca D — Bù trừ không thực hiện được
+### Case D — When Compensation Cannot Execute
 
-Thiết kế môi trường kiểm thử cô lập để gây lỗi có kiểm soát khi thao tác ngược chạy, chẳng hạn cơ chế mock/stub ở lớp LDAP hoặc ngắt kết nối tại thời điểm xác định. Sau đó xác định ứng dụng có:
+Design an isolated test environment to inject controlled failures when the reverse operation runs, such as mocking/stubbing at the LDAP layer or dropping the connection at a specific point. Then verify whether the application:
 
-- Ghi nhận lỗi rollback đủ để điều tra mà không lộ dữ liệu nhạy cảm.
-- Cảnh báo hoặc đưa yêu cầu vào hàng đợi đối soát.
-- Dùng correlation ID để liên kết các thao tác trong cùng workflow.
-- Khôi phục bằng quy trình vận hành có thể lặp lại và kiểm tra được.
+- Logs rollback failures in enough detail for investigation without exposing sensitive data.
+- Alerts or enqueues the request for reconciliation.
+- Uses a correlation ID to link operations in the same workflow.
+- Recovers through a repeatable, verifiable operational procedure.
 
-Trong kiểm thử bảo mật, bảo vệ mật khẩu, token, chuỗi bind credentials và thông tin cá nhân khi log; ưu tiên DN đã được kiểm soát, mã kết quả LDAP và request ID.
+In security testing, protect passwords, tokens, bind credential strings, and personal information in logs; prefer sanitized DNs, LDAP result codes, and request IDs.
 
-## 9. Checklist trước khi đưa vào hệ thống
+## 9. Pre-Production Checklist
 
-- **Phạm vi:** xác định số request LDAP, số entry và có database tham gia hay không.
-- **Đường giao dịch:** đảm bảo `LdapTemplate` hoặc API LDAP được sử dụng đi qua hạ tầng transaction-aware phù hợp với đúng phiên bản Spring LDAP.
-- **Proxy và manager:** gọi phương thức qua Spring proxy, chỉ rõ `ldapTransactionManager` và kiểm tra rollback rules.
-- **Bù trừ:** ghi nhận thao tác đảo ngược có thực sự khả thi với schema/ACL hiện tại.
-- **Kết nối:** cấu hình TLS, timeouts và pooling phù hợp; không giả định lỗi mạng đồng nghĩa thao tác server chưa thực thi.
-- **Quan sát:** sau lỗi, đọc lại server để phân biệt transaction bị lỗi, bù trừ đã thành công hay còn dữ liệu cần sửa.
-- **Khôi phục:** có retry, idempotency, đối soát và cảnh báo cho trạng thái lỗi kéo dài.
+- **Scope:** determine the number of LDAP requests, number of entries, and whether a database is involved.
+- **Transaction path:** ensure `LdapTemplate` or the LDAP API in use goes through transaction-aware infrastructure appropriate for the exact Spring LDAP version.
+- **Proxy and manager:** invoke methods through a Spring proxy, explicitly specify `ldapTransactionManager`, and verify rollback rules.
+- **Compensation:** verify that reverse operations are actually feasible under current schemas/ACLs.
+- **Connectivity:** configure TLS, timeouts, and pooling properly; do not assume a network error means the server did not execute the operation.
+- **Observability:** after a failure, re-read the server to distinguish between a failed transaction, successful compensation, or data that still needs repair.
+- **Recovery:** put retries, idempotency, reconciliation, and alerts in place for prolonged failure states.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao hai lần gọi `ldapTemplate.modifyAttributes(...)` trong một phương thức `@Transactional` vẫn có thể để lộ trạng thái trung gian?
-2. Điều gì xảy ra nếu bước LDAP thứ nhất thành công, bước thứ hai ném lỗi nhưng exception bị bắt rồi phương thức trả về bình thường?
-3. Vì sao một phương thức gắn `@Transactional` được gọi từ chính bean chứa nó có thể không tạo transaction boundary?
-4. Trong ứng dụng có `dbTransactionManager` và `ldapTransactionManager`, phải làm gì để tránh dùng nhầm manager?
-5. Sau khi Spring báo rollback, tại sao kiểm thử vẫn phải đọc lại entry LDAP?
-6. Điều gì phải được xác minh trước khi kỳ vọng cả SQL và LDAP thay đổi hoặc cùng bị hoàn tác?
+1. Why can two calls to `ldapTemplate.modifyAttributes(...)` inside a `@Transactional` method still expose an intermediate state?
+2. What happens if the first LDAP step succeeds, the second step throws an error, but the exception is caught and the method returns normally?
+3. Why might a `@Transactional` method called from within the same bean fail to establish a transaction boundary?
+4. In an application with both `dbTransactionManager` and `ldapTransactionManager`, what must be done to avoid using the wrong manager?
+5. After Spring reports a rollback, why must tests still re-read the LDAP entry?
+6. What must be verified before expecting both SQL and LDAP to change or undo together?
 
-## 11. Kết luận
+## 11. Conclusion
 
-`ContextSourceTransactionManager` giúp Spring tổ chức **một phạm vi bù trừ** đối với những thao tác LDAP được hỗ trợ. Transaction boundary xác định lúc Spring mở/kết thúc phạm vi đó và khi nào thử rollback, nhưng **không biến nhiều LDAP request thành một transaction ACID ở máy chủ**. Cấu hình manager, đường kết nối transaction-aware, cách gọi qua Spring proxy và quy tắc exception đều ảnh hưởng đến kết quả. Thiết kế đáng tin cậy phải kết hợp thử nghiệm lỗi thực tế, quan sát trạng thái cuối cùng và phương án đối soát khi bù trừ không thành công.
+`ContextSourceTransactionManager` helps Spring organize **a compensating scope** for supported LDAP operations. The transaction boundary determines when Spring opens/closes that scope and when it attempts a rollback, but **it does not turn multiple LDAP requests into a server-side ACID transaction**. Manager configuration, transaction-aware connection paths, invocation through Spring proxies, and exception rules all affect the outcome. A reliable design must combine real failure testing, final-state observation, and a reconciliation plan when compensation does not succeed.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework Reference — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): proxy, `@Transactional`, propagation và rollback rules.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): cấu hình `ContextSource`, thao tác với `LdapTemplate` và cơ chế transaction của phiên bản tương ứng.
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): ngữ nghĩa các yêu cầu LDAP như `Modify`.
-- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): extension giao dịch tùy chọn phía LDAP server.
+- [Spring Framework Reference — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): proxies, `@Transactional`, propagation, and rollback rules.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource` configuration, `LdapTemplate` operations, and transaction mechanisms for your corresponding version.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): semantics of LDAP requests such as `Modify`.
+- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): optional server-side LDAP transaction extension.

@@ -1,43 +1,43 @@
-# Xây dựng CRUD khách hàng bằng Repository và Template trong Spring Data Couchbase
+# Building Customer CRUD Using Repository and Template in Spring Data Couchbase
 
-> **Chương:** Bài thực hành  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, Repository, `CouchbaseTemplate` và SQL++; tổ chức bucket/scope/collection, sử dụng CAS, độ bền ghi, TTL và API reactive nhằm đảm bảo tính đúng đắn và khả năng vận hành.
+> **Chapter:** Hands-on Exercises  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with Spring Data using document mapping, Repository, `CouchbaseTemplate`, and SQL++; organizing buckets/scopes/collections, using CAS, write durability, TTL, and reactive APIs to ensure correctness and operability.
 
-## 1. Mục tiêu và sản phẩm đầu ra
+## 1. Objectives and Deliverables
 
-Bài thực hành hướng dẫn xây dựng **một REST API quản lý khách hàng** với **hai cách triển khai tầng lưu trữ có thể hoán đổi**:
+This hands-on exercise guides you through building **a customer management REST API** with **two swappable storage layer implementations**:
 
-- **Repository**: dùng `CouchbaseRepository` để CRUD theo ID và derived query theo `status`.
-- **Template**: dùng `CouchbaseTemplate` fluent operations `insertById`, `findById`, `replaceById`, `removeById` và `findByQuery`.
+- **Repository**: uses `CouchbaseRepository` for ID-based CRUD and a derived query by `status`.
+- **Template**: uses `CouchbaseTemplate` fluent operations `insertById`, `findById`, `replaceById`, `removeById`, and `findByQuery`.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Kết nối Spring Boot với Couchbase bằng cấu hình và quyền tối thiểu.
-2. Thiết kế key `customer::<customerCode>` và document JSON.
-3. Mapping Java entity bằng `@Document`, `@Id`, `@Version`, `@Scope`, `@Collection`.
-4. Viết các thao tác **Create / Read / Update / Delete** bằng Repository và Template.
-5. Tìm khách hàng theo trạng thái qua SQL++/GSI thay vì quét toàn bucket tùy tiện.
-6. Chống ghi đè đồng thời bằng **CAS/optimistic locking** khi cập nhật.
-7. Phân biệt `insert`, `upsert`, `replace`, `save` và `delete` về semantics.
-8. Kiểm tra CRUD bằng HTTP, JUnit/Spring Boot Test và các ca lỗi.
-9. Giải thích khác biệt giữa **KV read theo ID**, **SQL++ query theo thuộc tính**, durability và query scan consistency.
-10. Biết những phần cần gia cố trước production: authentication, tenant isolation, idempotency, indexes, observability, recovery.
+1. Connect Spring Boot to Couchbase using minimal configuration and least-privilege permissions.
+2. Design the `customer::<customerCode>` key and JSON document.
+3. Map a Java entity using `@Document`, `@Id`, `@Version`, `@Scope`, and `@Collection`.
+4. Implement **Create / Read / Update / Delete** operations using both Repository and Template.
+5. Query customers by status via SQL++/GSI instead of scanning the entire bucket arbitrarily.
+6. Prevent concurrent overwrites using **CAS/optimistic locking** on updates.
+7. Distinguish the semantics of `insert`, `upsert`, `replace`, `save`, and `delete`.
+8. Verify CRUD operations using HTTP, JUnit/Spring Boot Test, and failure cases.
+9. Explain the differences between **KV read by ID**, **SQL++ query by attribute**, durability, and query scan consistency.
+10. Know what needs to be hardened before production: authentication, tenant isolation, idempotency, indexes, observability, and recovery.
 
-### 1.1. Hợp đồng HTTP của bài lab
+### 1.1. HTTP Contract of the Lab
 
-| Chức năng | HTTP | Đường xử lý |
+| Feature | HTTP | Execution Path |
 |---|---|---|
-| Tạo khách hàng | `POST /customers` | Create-only; trùng mã trả conflict |
-| Đọc theo mã | `GET /customers/{code}` | KV theo document ID |
-| Cập nhật | `PUT /customers/{code}` | Read–validate–replace với CAS |
-| Xóa | `DELETE /customers/{code}` | KV delete theo ID |
-| Lọc theo trạng thái | `GET /customers?status=ACTIVE` | SQL++ / GSI |
+| Create customer | `POST /customers` | Create-only; duplicate code returns conflict |
+| Read by code | `GET /customers/{code}` | KV by document ID |
+| Update | `PUT /customers/{code}` | Read–validate–replace with CAS |
+| Delete | `DELETE /customers/{code}` | KV delete by ID |
+| Filter by status | `GET /customers?status=ACTIVE` | SQL++ / GSI |
 
-**Điểm học trọng tâm:** cùng một API và cùng entity, chuyển `app.customer.backend=repository` sang `template` để so sánh đường triển khai. Hai backend được chọn **lúc khởi động**, không cho một request tùy ý đổi backend.
+**Key learning point:** with the same API and the same entity, switch `app.customer.backend=repository` to `template` to compare the two implementation paths. The two backends are selected **at startup**; individual requests cannot arbitrarily switch the backend.
 
-## 2. Bối cảnh nghiệp vụ và giới hạn thiết kế
+## 2. Business Context and Design Boundaries
 
-Một khách hàng gồm:
+A customer consists of:
 
 ~~~json
 {
@@ -50,31 +50,31 @@ Một khách hàng gồm:
 }
 ~~~
 
-Trong Couchbase, document ID được chọn:
+In Couchbase, the chosen document ID is:
 
 ~~~text
 customer::CUS-001
 ~~~
 
-`customerCode` là **mã nghiệp vụ do caller cung cấp**, có ràng buộc ký tự và được dùng để tạo ID ổn định. Nhờ vậy:
+`customerCode` is a **caller-supplied business code** with character constraints and is used to construct a deterministic ID. As a result:
 
-- Tạo hai khách hàng có cùng mã sẽ va chạm trên **cùng một document ID**.
-- Không đưa email/số điện thoại/PII vào document key.
-- Có thể đọc, cập nhật, xóa bằng KV mà không cần chỉ mục phụ.
-- Query theo `status` vẫn cần chỉ mục SQL++ phù hợp.
+- Creating two customers with the same code collides on **the same document ID**.
+- Email, phone number, or PII is not placed in the document key.
+- Reads, updates, and deletes can execute via KV without requiring a secondary index.
+- Querying by `status` still requires an appropriate SQL++ index.
 
-**Giới hạn:** ID chỉ bảo đảm không có hai documents **cùng ID** trong collection; nó **không** tự bảo đảm email là duy nhất hay một khách hàng không bị đăng ký bằng hai mã khác nhau. Nếu email cần unique, phải thiết kế ràng buộc nghiệp vụ/dedup riêng; một GSI thông thường không phải unique constraint như một RDBMS.
+**Limitation:** The ID only guarantees that two documents cannot share the **same ID** in the collection; it does **not** automatically guarantee that emails are unique or that a single customer cannot be registered under two different codes. If email uniqueness is required, you must design a dedicated business constraint/deduplication mechanism; a regular GSI is not a unique constraint like in an RDBMS.
 
-### 2.1. Ranh giới của lab
+### 2.1. Lab Boundaries
 
-- Chạy ở **bucket thử nghiệm**, dùng dữ liệu giả và tài khoản RBAC riêng.
-- Một backend xử lý sync MVC. Phần reactive là bài nâng cao, không trộn hai kiểu execution vô ý.
-- `createdAt`/`updatedAt` là chuỗi ISO-8601 UTC để ví dụ dễ đọc và tránh phụ thuộc converter thời gian nâng cao.
-- Không đưa tenant đa khách hàng, payment, external side effects hay email thật vào phiên bản đầu.
-- Không giả định môi trường một Data node bảo vệ dữ liệu khi node đó mất hoàn toàn.
-- Không thao tác production hay tự tạo bucket/index qua mỗi lần ứng dụng khởi động.
+- Run in a **test bucket**, using fake data and a dedicated RBAC account.
+- The main backend uses synchronous MVC. The reactive section is an advanced exercise—do not accidentally mix both execution models.
+- `createdAt`/`updatedAt` are ISO-8601 UTC strings to keep examples readable and avoid advanced time converter dependencies.
+- Do not introduce multi-tenancy, payments, external side effects, or real email sending in the initial version.
+- Do not assume a single Data node environment protects data if that node is completely lost.
+- Do not run against production or auto-create buckets/indexes on every application startup.
 
-## 3. Luồng dữ liệu và phân chia trách nhiệm
+## 3. Data Flow and Separation of Responsibilities
 
 ~~~mermaid
 flowchart LR
@@ -95,38 +95,38 @@ flowchart LR
     Template -->|"findByQuery"| Query
 ~~~
 
-| Tầng | Trách nhiệm | Không nên làm |
+| Layer | Responsibility | What Not to Do |
 |---|---|---|
-| Controller | HTTP path, status, validation đầu vào | Tạo query trực tiếp từ body tùy ý |
-| Service | Key nghiệp vụ, chuẩn hóa, rule cập nhật, lỗi domain | Giả định `existsById` trước `insert` là chống race |
-| `CustomerStore` | Contract lưu trữ chung | Lộ Couchbase SDK types ra controller |
-| Repository adapter | Spring Data CRUD, query derivation | Dùng `findAll` trên bucket lớn mà chưa có index/pagination |
-| Template adapter | Fluent operations, tùy biến query/durability | Dùng `upsert` thay `insert` chỉ để “đỡ lỗi trùng” |
-| Couchbase | KV theo ID, SQL++/GSI, CAS, replication | Tự hiểu ràng buộc email unique hoặc HTTP idempotency |
+| Controller | HTTP path, status codes, input validation | Build queries directly from arbitrary request bodies |
+| Service | Business key, normalization, update rules, domain errors | Assume `existsById` before `insert` prevents race conditions |
+| `CustomerStore` | Shared storage contract | Expose Couchbase SDK types to the controller |
+| Repository adapter | Spring Data CRUD, query derivation | Use `findAll` on a large bucket without an index/pagination |
+| Template adapter | Fluent operations, customized query/durability | Use `upsert` instead of `insert` just to "avoid duplicate errors" |
+| Couchbase | KV by ID, SQL++/GSI, CAS, replication | Enforce email uniqueness or HTTP idempotency automatically |
 
-## 4. Chuẩn bị môi trường
+## 4. Environment Preparation
 
-### 4.1. Công cụ
+### 4.1. Tools
 
-- JDK tương thích với phiên bản Spring Boot đã chọn (ví dụ Java 21).
-- Maven hoặc Gradle; IDE Java.
-- Couchbase Server 7.x/phiên bản hiện hành hoặc Capella deployment có hỗ trợ scope/collection.
-- Công cụ chạy HTTP: `curl`, HTTP client của IDE hoặc Postman.
-- Quyền tạo **bucket/scope/collection/index trên lab** do DBA/SRE cấp cho người thực hiện setup.
-- Tài khoản runtime chỉ có quyền cần thiết để thao tác keyspace và thực thi query.
+- JDK compatible with your chosen Spring Boot version (e.g., Java 21).
+- Maven or Gradle; a Java IDE.
+- Couchbase Server 7.x/current version or a Capella deployment with scope/collection support.
+- HTTP testing tool: `curl`, IDE HTTP client, or Postman.
+- Permissions to create the **lab bucket/scope/collection/index**, granted by DBA/SRE to the person performing setup.
+- A runtime account with only the permissions needed to access the keyspace and execute queries.
 
-Không cố ghép các major version Spring Boot/Spring Data/Java SDK không tương thích. Hãy chọn **một BOM Spring Boot tương thích từ Spring Initializr**, rồi để Spring Boot quản lý dependency versions.
+Do not attempt to mix incompatible major versions of Spring Boot, Spring Data, and the Java SDK. Choose **one compatible Spring Boot BOM from Spring Initializr**, and let Spring Boot manage dependency versions.
 
-### 4.2. Khởi tạo project bằng Spring Initializr
+### 4.2. Initializing the Project with Spring Initializr
 
-Tên gợi ý: `customer-couchbase-lab`; package Java `com.example.customer`. Chọn dependencies:
+Suggested name: `customer-couchbase-lab`; Java package `com.example.customer`. Select dependencies:
 
 - **Spring Web**
 - **Spring Data Couchbase**
 - **Validation**
 - **Spring Boot Test**
 
-Phần `pom.xml` dưới đây là **đoạn dependencies** để đối chiếu trong project đã được Initializr tạo; parent/BOM và metadata project do Initializr cung cấp:
+The `pom.xml` snippet below shows the **dependencies section** for reference inside the project generated by Initializr; the parent/BOM and project metadata are provided by Initializr:
 
 ~~~xml
 <dependencies>
@@ -150,9 +150,9 @@ Phần `pom.xml` dưới đây là **đoạn dependencies** để đối chiếu
 </dependencies>
 ~~~
 
-Để giữ ví dụ độc lập với một số release patch cụ thể, bài không hardcode Spring Boot version vào fragment này. Khi triển khai, khóa phiên bản và lưu kết quả kiểm thử tương thích trong build thực tế.
+To keep the example independent of specific patch releases, this guide does not hardcode a Spring Boot version into this fragment. In practice, lock the version and record compatibility test results in your actual build.
 
-### 4.3. Cấu trúc mã nguồn
+### 4.3. Source Code Structure
 
 ~~~text
 src/main/java/com/example/customer/
@@ -163,7 +163,7 @@ src/main/java/com/example/customer/
   CustomerStore.java
   RepositoryCustomerStore.java
   TemplateCustomerStore.java
-  CustomerRequests.java (hoặc các record tách file)
+  CustomerRequests.java (or separate files per record)
   CustomerService.java
   CustomerController.java
   CustomerExceptionHandler.java
@@ -173,11 +173,11 @@ src/test/java/com/example/customer/
   CustomerCrudIntegrationTest.java
 ~~~
 
-**Quy ước mã:** mọi snippet Java bên dưới thuộc package `com.example.customer`. Khi tạo tệp thực, thêm `package com.example.customer;` và các imports được hiển thị; các record public phải tách file theo quy tắc Java nếu không đặt là nested type.
+**Code convention:** all Java snippets below belong to package `com.example.customer`. When creating actual files, include `package com.example.customer;` and the shown imports; public records must be placed in separate files according to Java rules if they are not nested types.
 
-## 5. Tạo bucket, scope và collection trong lab
+## 5. Creating the Bucket, Scope, and Collection in the Lab
 
-Ví dụ keyspace:
+Keyspace example:
 
 ~~~text
 Bucket: customer_lab
@@ -187,31 +187,31 @@ Collection: customers
 customer_lab.crm.customers
 ~~~
 
-Thực hiện qua Couchbase Web Console hoặc công cụ quản trị được tổ chức phê duyệt:
+Perform these steps via the Couchbase Web Console or an organization-approved administration tool:
 
-1. Tạo bucket `customer_lab` loại Couchbase, cấu hình memory/disk phù hợp quota lab.
-2. Chọn replica count phù hợp **số Data nodes**: một Data node để học KV có thể dùng 0 replica; hai Data nodes có thể dùng 1 replica.
-3. Tạo scope `crm` và collection `customers`.
-4. Cấp quyền cho tài khoản ứng dụng trên đúng bucket/keyspace, và quyền SQL++/Index cần thiết cho thao tác đọc theo thuộc tính.
-5. Kiểm tra status các Data/Query/Index Services.
-6. Đảm bảo ứng dụng có thể kết nối qua TLS và certificate trust chain nếu dùng Capella.
+1. Create bucket `customer_lab` of type Couchbase, configuring memory/disk according to lab quotas.
+2. Choose a replica count suitable for the **number of Data nodes**: one Data node for learning KV can use 0 replicas; two Data nodes can use 1 replica.
+3. Create scope `crm` and collection `customers`.
+4. Grant permissions to the application account on the exact bucket/keyspace, plus the SQL++/Index permissions needed for attribute-based reads.
+5. Verify the status of the Data/Query/Index Services.
+6. Ensure the application can connect over TLS with a valid certificate trust chain if using Capella.
 
-### 5.1. Tránh trộn quyền setup và quyền runtime
+### 5.1. Avoid Mixing Setup Permissions and Runtime Permissions
 
-Tài khoản tạo bucket/index là tài khoản **quản trị lab**; tài khoản `customer-api` chạy ứng dụng chỉ nên có quyền cần thiết. Không ghi admin username/password trong `application.yml` của mã nguồn hoặc log.
+The account used to create buckets/indexes is a **lab admin** account; the `customer-api` runtime account should only have the necessary permissions. Never store admin usernames/passwords in `application.yml` in source control or in logs.
 
-### 5.2. Chỉ mục cho tìm kiếm theo trạng thái
+### 5.2. Index for Status-Based Search
 
-Repo `findById` và Template `findById` dùng **KV**, không cần GSI. Nhưng `findByStatus`/`findByQuery` là SQL++ và cần secondary index thích hợp:
+Repository `findById` and Template `findById` use **KV**, requiring no GSI. However, `findByStatus`/`findByQuery` use SQL++ and require an appropriate secondary index:
 
 ~~~sql
 CREATE INDEX ix_customers_status
 ON `customer_lab`.`crm`.`customers`(status, customerCode);
 ~~~
 
-Vì đây là lab về một entity, bạn có thể dùng một index như trên để bắt đầu. Spring Data Couchbase thường thêm discriminator `_class` vào document và query; nếu planner không chọn index, xem `EXPLAIN` và predicate thực tế trước khi điều chỉnh DDL.
+Because this lab uses a single entity, you can start with an index like the one above. Spring Data Couchbase typically adds a `_class` discriminator to documents and queries; if the query planner does not pick the index, inspect `EXPLAIN` and the actual predicate before adjusting the DDL.
 
-Ví dụ SQL++ để đối chiếu:
+SQL++ example for reference:
 
 ~~~sql
 SELECT META(c).id AS id, c.customerCode, c.fullName,
@@ -221,11 +221,11 @@ WHERE c.status = "ACTIVE"
 LIMIT 20;
 ~~~
 
-Không tạo **primary index trên production** chỉ để xử lý mọi query thiếu index. Một primary index trong lab có thể hữu ích để debug `findAll`, nhưng không thay bước thiết kế index theo predicate.
+Do not create a **primary index in production** just to cover every query missing an index. A primary index in a lab can help debug `findAll`, but it is no substitute for designing indexes around predicates.
 
-## 6. Cấu hình Spring Boot
+## 6. Spring Boot Configuration
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -239,22 +239,22 @@ spring:
 
 app:
   customer:
-    backend: repository   # Đổi thành template để chạy cùng HTTP API
+    backend: repository   # Change to template to run the same HTTP API
 server:
   port: 8080
 ~~~
 
-Các biến môi trường cần có:
+Required environment variables:
 
 ~~~text
 CB_CONNECTION_STRING=couchbase://127.0.0.1
 CB_USERNAME=customer-api
-CB_PASSWORD=<đặt bằng secret manager hoặc biến môi trường>
+CB_PASSWORD=<set via secret manager or environment variable>
 ~~~
 
-Trong container/Capella, `CB_CONNECTION_STRING` có thể là `couchbases://...` với TLS; không tắt xác minh certificate để xử lý lỗi kết nối. Trong lab có thể dùng quyền tối thiểu theo bucket/scope/collection.
+In container/Capella setups, `CB_CONNECTION_STRING` may be `couchbases://...` with TLS; do not disable certificate verification to work around connection errors. In the lab, you can apply least-privilege permissions per bucket/scope/collection.
 
-### 6.1. Application class
+### 6.1. Application Class
 
 ~~~java
 package com.example.customer;
@@ -270,11 +270,11 @@ public class CustomerCrudApplication {
 }
 ~~~
 
-**Không cần** tự tạo `Cluster.connect(...)` mỗi khi nhận HTTP request. Spring Boot tự cấu hình các bean Spring Data/Template khi dependencies, kết nối và bucket name hợp lệ.
+You **do not need** to manually call `Cluster.connect(...)` on each incoming HTTP request. Spring Boot auto-configures the Spring Data/Template beans when dependencies, connection details, and the bucket name are valid.
 
-## 7. Entity: Document ID, CAS và trạng thái
+## 7. Entity: Document ID, CAS, and Status
 
-### 7.1. Enum trạng thái
+### 7.1. Status Enum
 
 ~~~java
 package com.example.customer;
@@ -285,7 +285,7 @@ public enum CustomerStatus {
 }
 ~~~
 
-### 7.2. Entity mapping
+### 7.2. Entity Mapping
 
 ~~~java
 package com.example.customer;
@@ -360,24 +360,24 @@ public class CustomerDocument {
 }
 ~~~
 
-### 7.3. Vì sao dùng `Long version`?
+### 7.3. Why Use `Long version`?
 
-`@Version` lưu **CAS token** của Couchbase theo Spring Data mapping. Nó là **opaque value**, không phải số lần cập nhật tăng một đơn vị. Khi một writer khác thay document, CAS thay đổi; replace dựa trên CAS cũ có thể bị từ chối.
+`@Version` stores Couchbase's **CAS token** under Spring Data mapping. It is an **opaque value**, not an update counter that increments by one. When another writer modifies the document, the CAS changes; a replace using the stale CAS will be rejected.
 
-- Entity mới có `version == null`. Với Spring Data Couchbase, `save` có thể chọn **insert** nếu entity version chưa có giá trị; entity đã có version thì dùng **replace**.
-- Không tự tăng hoặc tự tạo `version` trong service.
-- Đưa version ra REST dạng **chuỗi** để không mất độ chính xác ở các client JavaScript chỉ hỗ trợ integer 53-bit.
-- `@Version` không thay độ bền ghi. CAS và durability là hai lựa chọn khác nhau.
+- A new entity has `version == null`. In Spring Data Couchbase, `save` can choose **insert** when the entity version has no value; an entity that already has a version uses **replace**.
+- Never manually increment or generate `version` in the service layer.
+- Expose `version` in the REST API as a **string** so JavaScript clients—which only support 53-bit integers accurately—do not lose precision.
+- `@Version` does not replace write durability. CAS and durability are two distinct concerns.
 
-### 7.4. JSON thực tế và metadata
+### 7.4. Actual JSON and Metadata
 
-Couchbase KV key `customer::CUS-001` không nhất thiết là một field JSON `id`; Spring Data mapping dùng `@Id` để gắn key. `@Version` đọc CAS từ metadata; không nên tự coi nó là một trường version tăng tuần tự trong body JSON. Spring Data còn có thể lưu type discriminator `_class`.
+The Couchbase KV key `customer::CUS-001` does not necessarily exist as a JSON `id` field; Spring Data mapping uses `@Id` to bind the key. `@Version` reads CAS from metadata; do not treat it as a sequentially incrementing version field in the JSON body. Spring Data may also store the `_class` type discriminator.
 
-## 8. DTO và validation: không cho client sửa CAS, ID trực tiếp
+## 8. DTOs and Validation: Preventing Clients from Directly Modifying CAS and ID
 
-Một API public không nên nhận trực tiếp `CustomerDocument` làm body. Tách record yêu cầu và response để tránh cho client gán `id`, `version`, thời gian và field nội bộ.
+A public API should not accept `CustomerDocument` directly as the request body. Separate request and response records to prevent clients from setting `id`, `version`, timestamps, and internal fields.
 
-### 8.1. Create request
+### 8.1. Create Request
 
 ~~~java
 package com.example.customer;
@@ -403,7 +403,7 @@ public record CreateCustomerRequest(
 ) {}
 ~~~
 
-### 8.2. Update request
+### 8.2. Update Request
 
 ~~~java
 package com.example.customer;
@@ -440,9 +440,9 @@ public record CustomerResponse(
 ) {}
 ~~~
 
-`expectedVersion` do client giữ từ response trước đó. So sánh nó với **version của document mới đọc** trước khi update; sau đó **CAS của bản vừa đọc** bảo vệ khoảng race giữa read và replace. Không cho client trực tiếp chỉnh version trên entity.
+`expectedVersion` is retained by the client from a previous response. Compare it against the **newly read document's version** before updating; then the **CAS of that freshly read version** protects the race window between read and replace. Do not let clients directly modify the version field on the entity.
 
-## 9. Repository: bắt đầu từ API đơn giản nhất
+## 9. Repository: Starting from the Simplest API
 
 ~~~java
 package com.example.customer;
@@ -460,7 +460,7 @@ public interface CustomerRepository
 }
 ~~~
 
-Các method có sẵn:
+Built-in methods:
 
 ~~~text
 save(customer)
@@ -472,27 +472,27 @@ findAll()
 count()
 ~~~
 
-**Đường thực thi không đồng nhất:**
+**Heterogeneous execution paths:**
 
-- `findById(id)`, `deleteById(id)`, `save(entity)` (single-document) sử dụng đường KV tương ứng.
-- `findByStatus(status)` là derived query SQL++ và phụ thuộc Index Service/GSI.
-- `findAll()` hoặc `count()` thường cần SQL++/index; không dùng vô điều kiện trên collection lớn.
-- `REQUEST_PLUS` trên method tìm kiếm yêu cầu Index Service chờ index bắt kịp mốc query; có thể tăng latency.
+- `findById(id)`, `deleteById(id)`, and `save(entity)` (single-document) use the corresponding KV path.
+- `findByStatus(status)` is a derived SQL++ query and depends on the Index Service/GSI.
+- `findAll()` or `count()` typically require SQL++/an index; never use them unconditionally on large collections.
+- `REQUEST_PLUS` on the search method instructs the Index Service to wait until the index catches up to the query timestamp; this can increase latency.
 
-### 9.1. Tại sao không dùng `existsById` rồi `save` để bảo đảm unique?
+### 9.1. Why Not Use `existsById` Then `save` to Guarantee Uniqueness?
 
 ~~~java
-// Phản ví dụ: hai requests đồng thời có thể cùng thấy false.
+// Anti-pattern: two concurrent requests can both observe false.
 if (!repository.existsById(id)) {
     repository.save(customer);
 }
 ~~~
 
-Kiểm tra-đầu-tiên-rồi-ghi **không atomic**. Hãy dùng **create-only insert**: Repository `save` trên entity có `@Version == null` theo semantics hiện hành chọn insert; Template `insertById` luôn thể hiện create-only rõ ràng.
+Check-then-write is **not atomic**. Use **create-only insert**: Repository `save` on an entity with `@Version == null` selects insert under current semantics; Template `insertById` always expresses create-only explicitly.
 
-**Quan trọng:** Behavior của `save` chịu state detection; test case trùng ID phải là một phần acceptance suite khi đổi version/dependency.
+**Important:** The behavior of `save` relies on state detection; duplicate ID test cases must be part of your acceptance suite whenever you upgrade versions or dependencies.
 
-## 10. Tạo một contract chung cho hai backend
+## 10. Creating a Shared Contract for Both Backends
 
 ~~~java
 package com.example.customer;
@@ -509,9 +509,9 @@ public interface CustomerStore {
 }
 ~~~
 
-Nhờ interface này, Controller và Service không cần biết request sẽ dùng Repository hay Template. Tránh lặp business validation ở từng backend.
+With this interface, the Controller and Service do not need to know whether a request uses Repository or Template. Avoid duplicating business validation across backends.
 
-## 11. Adapter dùng Repository
+## 11. Repository Adapter
 
 ~~~java
 package com.example.customer;
@@ -537,7 +537,7 @@ public class RepositoryCustomerStore implements CustomerStore {
 
     @Override
     public CustomerDocument insert(CustomerDocument customer) {
-        // @Version null => new entity => insert, không upsert.
+        // @Version null => new entity => insert, not upsert.
         return repository.save(customer);
     }
 
@@ -548,7 +548,7 @@ public class RepositoryCustomerStore implements CustomerStore {
 
     @Override
     public CustomerDocument replace(CustomerDocument customer) {
-        // Entity đọc từ DB có @Version => replace dùng CAS.
+        // Entity loaded from DB has @Version => replace using CAS.
         return repository.save(customer);
     }
 
@@ -564,15 +564,15 @@ public class RepositoryCustomerStore implements CustomerStore {
 }
 ~~~
 
-### 11.1. Trade-off của adapter Repository
+### 11.1. Trade-offs of the Repository Adapter
 
-Ưu điểm: ít boilerplate, dễ đọc, thuận lợi với CRUD phổ biến và derived queries. Nhược điểm: không diễn đạt rõ tùy chọn per-operation như durability, expiry hoặc policy query đặc biệt ngay tại từng method nếu không bổ sung annotation/template.
+Pros: minimal boilerplate, easy to read, convenient for common CRUD and derived queries. Cons: does not cleanly express per-operation options such as durability, expiry, or custom query policies directly at each method call without extra annotations or falling back to template.
 
-### 11.2. Chú ý về xóa
+### 11.2. Note on Deletion
 
-`deleteById` xóa theo key; **bản demo chưa yêu cầu CAS khi xóa**. Nếu API cần bảo vệ trường hợp khách hàng bị sửa giữa lần đọc và lệnh DELETE, hãy yêu cầu version từ caller và xóa có CAS bằng Template/SDK hoặc adapter chuyên biệt; không coi pre-read `existsById` là atomic guard.
+`deleteById` deletes by key; **the demo version does not require CAS on delete**. If your API needs to guard against a customer being modified between a read and a DELETE request, require the version from the caller and perform a CAS-checked delete via Template/SDK or a specialized adapter; never treat a pre-read `existsById` as an atomic guard.
 
-## 12. Adapter dùng CouchbaseTemplate
+## 12. CouchbaseTemplate Adapter
 
 ~~~java
 package com.example.customer;
@@ -640,28 +640,28 @@ public class TemplateCustomerStore implements CustomerStore {
 }
 ~~~
 
-### 12.1. Một lựa chọn Template có chủ đích
+### 12.1. Intentional Template Choices
 
-- `insertById`: không tạo trùng ID.
-- `findById`: KV theo ID; không cần GSI.
-- `replaceById`: thay document đã tồn tại; với entity có CAS, test optimistic locking.
-- `removeById`: xóa một key; có thể bổ sung `withCas(...)` khi hợp đồng xóa yêu cầu.
-- `findByQuery`: sử dụng SQL++, Index Service và predicate rõ ràng.
+- `insertById`: prevents duplicate ID creation.
+- `findById`: KV by ID; does not require GSI.
+- `replaceById`: replaces an existing document; with a CAS-annotated entity, enables optimistic locking.
+- `removeById`: deletes a single key; can add `withCas(...)` when the delete contract requires it.
+- `findByQuery`: uses SQL++, Index Service, and an explicit predicate.
 
-### 12.2. Vì sao không dùng `upsertById` cho Create?
+### 12.2. Why Not Use `upsertById` for Create?
 
-`upsertById` có thể **ghi đè** document cùng ID. Dùng nó cho chức năng “tạo khách hàng mới, không được ghi đè” sẽ làm hỏng semantics nếu mã đã tồn tại. `upsert` phù hợp các nghiệp vụ mà tạo-hoặc-thay là lựa chọn có chủ đích.
+`upsertById` can **overwrite** a document with the same ID. Using it for a "create new customer, do not overwrite" operation breaks semantics if the code already exists. `upsert` fits use cases where create-or-replace is an intentional choice.
 
-### 12.3. Tại sao phải chỉ rõ entity type?
+### 12.3. Why Specify the Entity Type Explicitly?
 
-Template cần `CustomerDocument.class` để sử dụng mapping, scope/collection và converter. Khác với repository đã biết type từ generic parameters, Template API fluent thường yêu cầu domain class ở mỗi thao tác.
+Template needs `CustomerDocument.class` to resolve mapping, scope/collection, and converters. Unlike a repository that already knows the type from generic parameters, the fluent Template API generally requires the domain class on each operation.
 
-## 13. Chọn backend bằng một property
+## 13. Selecting the Backend via a Property
 
-Hai implementation `CustomerStore` đều có `@ConditionalOnProperty`. Chỉ một bean được tạo theo `app.customer.backend`:
+Both `CustomerStore` implementations use `@ConditionalOnProperty`. Only one bean is instantiated based on `app.customer.backend`:
 
 ~~~yaml
-# Repository (mặc định khi không truyền property)
+# Repository (default when property is omitted)
 app:
   customer:
     backend: repository
@@ -674,20 +674,20 @@ app:
     backend: template
 ~~~
 
-Đừng để Controller tự chọn backend theo tham số HTTP; điều đó khiến quyền truy cập, latency và chính sách ghi có thể thay đổi tùy caller. Trong lab, mỗi lần đổi backend hãy **khởi động lại** ứng dụng và chạy cùng bộ contract tests.
+Do not let the Controller select the backend from an HTTP parameter; doing so allows access policies, latency, and write policies to change arbitrarily per caller. In the lab, every time you switch backends, **restart** the application and run the same suite of contract tests.
 
-| Khía cạnh | Repository | Template |
+| Aspect | Repository | Template |
 |---|---|---|
-| Create | `save` với `@Version == null` → insert | `insertById` thể hiện create-only rõ |
+| Create | `save` with `@Version == null` → insert | `insertById` expresses create-only explicitly |
 | Read ID | `findById` | `findById` |
-| Update | `save` với CAS entity đã có | `replaceById` với CAS entity |
+| Update | `save` with existing CAS entity | `replaceById` with CAS entity |
 | Delete | `deleteById` | `removeById` |
-| Query | Derived `findByStatus` | `findByQuery` và `QueryCriteria` |
-| Tùy chọn operation | Metadata/annotation | Fluent `withDurability`, `withConsistency`, v.v. |
+| Query | Derived `findByStatus` | `findByQuery` and `QueryCriteria` |
+| Operation options | Metadata/annotations | Fluent `withDurability`, `withConsistency`, etc. |
 
-## 14. CustomerService: gom quy tắc nghiệp vụ một nơi
+## 14. CustomerService: Centralizing Business Rules
 
-Lớp Service nhận `CustomerStore` và không cần biết adapter được chọn.
+The Service layer receives `CustomerStore` and does not need to know which adapter is selected.
 
 ~~~java
 package com.example.customer;
@@ -720,8 +720,8 @@ public class CustomerService {
             now, now
         );
 
-        // Không làm check-then-insert: thao tác create-only
-        // ở repository/template quyết định atomic về trùng ID.
+        // No check-then-insert: the create-only operation in
+        // repository/template decides duplicate ID atomically.
         return toResponse(store.insert(customer));
     }
 
@@ -735,7 +735,7 @@ public class CustomerService {
 
         String actualVersion = String.valueOf(current.getVersion());
         if (!actualVersion.equals(request.expectedVersion())) {
-            throw new Stale("Khách hàng đã được cập nhật.");
+            throw new Stale("Customer has already been updated.");
         }
 
         current.setFullName(request.fullName().trim());
@@ -743,7 +743,7 @@ public class CustomerService {
         current.setStatus(request.status());
         current.setUpdatedAt(Instant.now().toString());
 
-        // CAS vẫn bảo vệ race từ lần đọc tới lúc replace.
+        // CAS still guards against races between read and replace.
         return toResponse(store.replace(current));
     }
 
@@ -762,7 +762,7 @@ public class CustomerService {
         String id = keyFor(normalizeCode(rawCode));
         return store.findById(id)
                 .orElseThrow(() -> new NotFound(
-                    "Không tìm thấy khách hàng"
+                    "Customer not found"
                 ));
     }
 
@@ -772,11 +772,11 @@ public class CustomerService {
 
     private static String normalizeCode(String raw) {
         if (raw == null) {
-            throw new InvalidCode("Mã khách hàng không hợp lệ.");
+            throw new InvalidCode("Invalid customer code.");
         }
         String code = raw.trim().toUpperCase(Locale.ROOT);
         if (!CODE.matcher(code).matches()) {
-            throw new InvalidCode("Mã khách hàng không hợp lệ.");
+            throw new InvalidCode("Invalid customer code.");
         }
         return code;
     }
@@ -808,22 +808,22 @@ public class CustomerService {
 }
 ~~~
 
-### 14.1. Vì sao tạo mới không gọi `existsById` trước?
+### 14.1. Why Does Create Not Call `existsById` First?
 
-Hai request đồng thời có thể cùng thấy `existsById=false` rồi cùng cố tạo. Kiểm tra-đầu-tiên-rồi-ghi không atomic. `insert` là operation create-only ở server; khi trùng ID, một attempt phải bị từ chối. Test contract ở cả hai backend để xác nhận behavior của Spring Data phiên bản đang dùng.
+Two concurrent requests can both see `existsById=false` and both attempt to create. Check-then-write is not atomic. `insert` is a server-side create-only operation; on a duplicate ID, one attempt must be rejected. Test the contract on both backends to confirm the behavior of your Spring Data version.
 
-### 14.2. Vì sao update kiểm tra version hai lần theo hai cơ chế?
+### 14.2. Why Does Update Check the Version Twice via Two Mechanisms?
 
-- `expectedVersion` là version caller đã thấy trước khi gửi PUT. So với document mới đọc giúp phát hiện **client stale**.
-- `@Version`/CAS ở mutation thực tế phát hiện **writer khác thay đổi giữa read và replace**.
+- `expectedVersion` is the version the caller observed before sending PUT. Comparing it with the freshly loaded document detects a **stale client**.
+- `@Version`/CAS on the actual mutation detects **another writer modifying the document between read and replace**.
 
-Ngay cả hai service requests cùng qua được precheck, CAS chỉ cho một replace dùng CAS cũ thành công (trong điều kiện không có update khác). Không bỏ version đi khi gặp conflict; tải lại trạng thái rồi thực hiện business merge.
+Even if two service requests both pass the precheck, CAS allows only one replace using the old CAS to succeed (assuming no other updates occur). Never discard the version upon encountering a conflict; reload the state and perform a business merge.
 
-### 14.3. Giới hạn giản lược cần biết
+### 14.3. Simplification Limitations to Know
 
-Chuyển email về lowercase toàn bộ là **quy ước trong bài lab**, không phải chính sách canonical email áp dụng cho mọi hệ thống. Xóa hiện tại không gửi CAS; một writer khác có thể cập nhật giữa bước read và delete. Production muốn conditional delete phải bổ sung expected version và thao tác xóa có CAS.
+Lowercasing the entire email is a **lab convention**, not a universal canonical email policy for all systems. Deletion currently does not send CAS; another writer could update the record between read and delete. For conditional delete in production, require an expected version and perform a CAS-checked delete.
 
-## 15. Controller: HTTP contract không phụ thuộc Repository/Template
+## 15. Controller: HTTP Contract Independent of Repository/Template
 
 ~~~java
 package com.example.customer;
@@ -884,30 +884,30 @@ public class CustomerController {
 }
 ~~~
 
-### 15.1. Phân biệt đường Read
+### 15.1. Distinguishing Read Paths
 
-- `GET /customers/{code}` dùng KV theo ID (Repository/Template `findById`).
-- `GET /customers?status=ACTIVE` dùng SQL++/Index Service; cần GSI phù hợp và scan consistency.
+- `GET /customers/{code}` uses KV by ID (Repository/Template `findById`).
+- `GET /customers?status=ACTIVE` uses SQL++/Index Service; requires an appropriate GSI and scan consistency.
 
-Không dùng một query theo email/trạng thái chỉ để biết một document theo ID có tồn tại; điều đó tăng độ trễ và rủi ro index lag.
+Do not run a query by email or status merely to check whether a document with a known ID exists; doing so increases latency and introduces index lag risk.
 
-### 15.2. HTTP status dự kiến
+### 15.2. Expected HTTP Statuses
 
-| Kịch bản | HTTP | Ghi chú |
+| Scenario | HTTP | Notes |
 |---|---:|---|
-| Create thành công | 201 | Kèm `Location` |
-| Read/List thành công | 200 | Body entity DTO/list |
-| Update thành công | 200 | Kèm version mới |
-| Delete thành công | 204 | Không có body |
-| Input sai | 400 | Jakarta Validation + domain validation |
-| ID không tồn tại | 404 | KV not found |
-| Create trùng ID | 409 | Không ghi đè |
-| Update CAS cũ | 409 | Client cần load lại |
-| Index/cluster lỗi | 5xx phù hợp | Không biến thành danh sách rỗng |
+| Create succeeds | 201 | Includes `Location` |
+| Read/List succeeds | 200 | Entity DTO/list body |
+| Update succeeds | 200 | Includes new version |
+| Delete succeeds | 204 | Empty body |
+| Invalid input | 400 | Jakarta Validation + domain validation |
+| ID does not exist | 404 | KV not found |
+| Create duplicate ID | 409 | Does not overwrite |
+| Update with stale CAS | 409 | Client must reload |
+| Index/cluster error | Appropriate 5xx | Do not turn into an empty list |
 
-## 16. ExceptionHandler: lỗi conflict/validation/404
+## 16. ExceptionHandler: Conflict, Validation, and 404 Errors
 
-Spring Data có exception translation; Java SDK cũng có những exception riêng. Ví dụ sau ánh xạ các loại phổ biến, **không bắt mọi RuntimeException rồi trả 409**.
+Spring Data performs exception translation; the Java SDK also has its own exceptions. The example below maps common types—**do not catch every `RuntimeException` and return 409**.
 
 ~~~java
 package com.example.customer;
@@ -936,12 +936,12 @@ public class CustomerExceptionHandler {
         DocumentNotFoundException.class
     })
     public ResponseEntity<ProblemDetail> notFound(Exception ex) {
-        return fail(HttpStatus.NOT_FOUND, "Khách hàng không tồn tại.");
+        return fail(HttpStatus.NOT_FOUND, "Customer not found.");
     }
 
     @ExceptionHandler(CustomerService.InvalidCode.class)
     public ResponseEntity<ProblemDetail> badCode(Exception ex) {
-        return fail(HttpStatus.BAD_REQUEST, "Mã khách hàng không hợp lệ.");
+        return fail(HttpStatus.BAD_REQUEST, "Invalid customer code.");
     }
 
     @ExceptionHandler({
@@ -949,7 +949,7 @@ public class CustomerExceptionHandler {
         DuplicateKeyException.class
     })
     public ResponseEntity<ProblemDetail> duplicate(Exception ex) {
-        return fail(HttpStatus.CONFLICT, "Mã khách hàng đã tồn tại.");
+        return fail(HttpStatus.CONFLICT, "Customer code already exists.");
     }
 
     @ExceptionHandler({
@@ -957,31 +957,31 @@ public class CustomerExceptionHandler {
         OptimisticLockingFailureException.class
     })
     public ResponseEntity<ProblemDetail> stale(Exception ex) {
-        return fail(HttpStatus.CONFLICT, "Phiên bản đã cũ, cần tải lại.");
+        return fail(HttpStatus.CONFLICT, "Version is stale, please reload.");
     }
 }
 ~~~
 
-### 16.1. Kiểm tra exception translation thực tế
+### 16.1. Verify Actual Exception Translation
 
-Trong integration test hãy xác nhận:
+In your integration tests, verify:
 
-1. Backend Repository tạo trùng ID phát exception loại nào.
-2. Backend Template tạo trùng ID phát exception loại nào.
-3. CAS mismatch trong mỗi backend được bọc như thế nào.
-4. Delete missing/Query no index được phân loại khác duplicate ra sao.
+1. Which exception type the Repository backend throws on duplicate ID creation.
+2. Which exception type the Template backend throws on duplicate ID creation.
+3. How CAS mismatch is wrapped in each backend.
+4. How delete-missing or query-missing-index errors are classified differently from duplicates.
 
-Nếu lỗi thực tế được bọc trong một `DataAccessException` khác, sửa handler **theo loại đã quan sát**, không bắt catch-all trả 200 hay 409. Lỗi timeout ambiguous không được coi như chắc chắn chưa insert.
+If an actual error is wrapped in a different `DataAccessException`, update the handler **for the observed type**—never use a catch-all returning 200 or 409. An ambiguous timeout error must not be treated as definitely not inserted.
 
-### 16.2. Không trả stack trace chứa dữ liệu nhạy cảm
+### 16.2. Do Not Return Stack Traces Containing Sensitive Data
 
-Báo cáo HTTP nên chứa mã lỗi, message an toàn và correlation ID; credentials, email khách hàng, raw query parameters hoặc stacktrace có PII không được lộ cho caller.
+HTTP error responses should include an error code, a safe message, and a correlation ID; credentials, customer emails, raw query parameters, or stack traces with PII must not be exposed to callers.
 
-## 17. Thao tác bằng HTTP client theo thứ tự
+## 17. Testing Step-by-Step with an HTTP Client
 
-Khởi động với `app.customer.backend=repository` và keyspace lab đã tạo. Thực hiện chuỗi dưới đây; sau đó đổi sang `template`, khởi động lại và sử dụng mã khác như `TPL-001`.
+Start the app with `app.customer.backend=repository` and the lab keyspace created. Execute the sequence below; then switch to `template`, restart, and use another code such as `TPL-001`.
 
-### 17.1. POST tạo khách hàng
+### 17.1. POST to Create a Customer
 
 ~~~http
 POST /customers HTTP/1.1
@@ -995,7 +995,7 @@ Content-Type: application/json
 }
 ~~~
 
-Kỳ vọng status 201:
+Expected status 201:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1003,7 +1003,7 @@ Location: /customers/CUS-001
 Content-Type: application/json
 ~~~
 
-Body minh họa:
+Illustrative body:
 
 ~~~json
 {
@@ -1011,24 +1011,24 @@ Body minh họa:
   "fullName": "Nguyen Thi Lan",
   "email": "lan@example.test",
   "status": "ACTIVE",
-  "version": "<CAS_TOKEN_TU_SERVER>",
+  "version": "<CAS_TOKEN_FROM_SERVER>",
   "createdAt": "2026-11-25T02:00:00Z",
   "updatedAt": "2026-11-25T02:00:00Z"
 }
 ~~~
 
-`version` là **opaque CAS token**. Không nhập literal `<CAS_TOKEN_TU_SERVER>` vào lệnh PUT; phải dùng chính chuỗi version thật từ response.
+`version` is an **opaque CAS token**. Do not type the literal `<CAS_TOKEN_FROM_SERVER>` into the PUT request; use the exact real version string returned in the response.
 
-### 17.2. GET theo mã
+### 17.2. GET by Code
 
 ~~~http
 GET /customers/CUS-001 HTTP/1.1
 Host: localhost:8080
 ~~~
 
-Kỳ vọng 200. Đây là KV read theo key `customer::CUS-001`, không cần GSI.
+Expect 200. This is a KV read by key `customer::CUS-001` and requires no GSI.
 
-### 17.3. PUT cập nhật dùng version của GET
+### 17.3. PUT to Update Using the Version from GET
 
 ~~~http
 PUT /customers/CUS-001 HTTP/1.1
@@ -1036,46 +1036,46 @@ Host: localhost:8080
 Content-Type: application/json
 
 {
-  "expectedVersion": "<VERSION_THAT_SU_TU_GET>",
+  "expectedVersion": "<ACTUAL_VERSION_FROM_GET>",
   "fullName": "Nguyen Thi Lan Anh",
   "email": "lan.anh@example.test",
   "status": "INACTIVE"
 }
 ~~~
 
-Kỳ vọng 200 và version khác bản cũ. Thử gửi lại **cùng expectedVersion cũ** sau khi update đã commit: kỳ vọng 409, không overwrite lần cập nhật trước.
+Expect 200 and a version different from the old one. Try resending **the same old expectedVersion** after the update has committed: expect 409, and verify the previous update is not overwritten.
 
-### 17.4. GET danh sách trạng thái
+### 17.4. GET List by Status
 
 ~~~http
 GET /customers?status=ACTIVE HTTP/1.1
 Host: localhost:8080
 ~~~
 
-Kỳ vọng 200 với danh sách các khách hàng ACTIVE. Nếu khách hàng vừa được đổi sang INACTIVE sẽ không thuộc danh sách này; query phụ thuộc GSI và consistency đã cấu hình.
+Expect 200 with a list of ACTIVE customers. If the customer was just switched to INACTIVE, it will not appear in this list; the query depends on GSI and configured consistency.
 
-### 17.5. DELETE và kiểm tra sau xóa
+### 17.5. DELETE and Post-Delete Check
 
 ~~~http
 DELETE /customers/CUS-001 HTTP/1.1
 Host: localhost:8080
 ~~~
 
-Kỳ vọng 204. Sau đó GET cùng mã phải trả 404.
+Expect 204. Afterward, a GET for the same code must return 404.
 
-### 17.6. Các trường hợp âm phải chạy
+### 17.6. Negative Cases to Run
 
-- POST hai lần với cùng code → conflict, không thay body có trước.
-- POST code không hợp lệ → 400.
-- POST email rỗng/format sai → 400.
-- GET code chưa tồn tại → 404.
-- PUT với version stale → 409.
-- List khi Query/Index service lỗi → không giả danh 200 với array rỗng.
-- DELETE code chưa tồn tại → phân loại theo hợp đồng 404 đã chọn ở lab.
+- POST twice with the same code → conflict, without altering the existing body.
+- POST with an invalid code → 400.
+- POST with an empty or malformed email → 400.
+- GET for a nonexistent code → 404.
+- PUT with a stale version → 409.
+- List when Query/Index service fails → do not fake a 200 with an empty array.
+- DELETE for a nonexistent code → classify according to the 404 contract chosen in the lab.
 
-## 18. So sánh cùng một luồng trên hai backend
+## 18. Comparing the Same Flow Across Both Backends
 
-| Bước | Repository | Template |
+| Step | Repository | Template |
 |---|---|---|
 | Create | `repository.save(newEntity)` | `template.insertById(...).one` |
 | Read | `repository.findById` | `template.findById(...).one` |
@@ -1084,23 +1084,23 @@ Kỳ vọng 204. Sau đó GET cùng mã phải trả 404.
 | Search | `findByStatus` | `findByQuery` |
 | Query consistency | `@ScanConsistency(REQUEST_PLUS)` | `withConsistency(REQUEST_PLUS)` |
 
-**Không sửa Service hay Controller khi đổi backend.** Mỗi backend dùng chung domain key/value và collection; do đó dữ liệu của backend Repository vẫn nhìn thấy bằng Template và ngược lại. Dùng mã riêng cho từng vòng test hoặc dọn dữ liệu trước khi chạy lại.
+**Do not edit Service or Controller when switching backends.** Both backends share the same domain key/value layout and collection; therefore, data written by the Repository backend is visible through Template and vice versa. Use distinct codes per test run or clean up data before re-running.
 
-Trong các hệ thống lớn, không nên cho caller tự chọn backend theo query parameter vì có thể vô tình bỏ qua chính sách vận hành. Ở đây đổi backend chỉ là phương pháp học hai API của Spring Data Couchbase.
+In large systems, callers should not be allowed to choose the backend via a query parameter because that could inadvertently bypass operational policies. Here, switching backends is solely a learning technique to compare the two Spring Data Couchbase APIs.
 
-## 19. Kiểm thử tích hợp Repository với Couchbase lab
+## 19. Integration Testing Repository Against the Couchbase Lab
 
-Unit test dùng mock `CustomerStore` có thể kiểm tra validation, nhưng không chứng minh Repository/Template mapping đúng scope/collection, CAS, SQL++ index hoặc exception translation. Các ca quan trọng nên được thử với **cluster lab có thật**.
+Unit tests mocking `CustomerStore` can verify validation, but they do not prove that Repository/Template mapping uses the right scope/collection, CAS, SQL++ index, or exception translation. Critical cases should be tested against a **real lab cluster**.
 
-### 19.1. Điều kiện trước test
+### 19.1. Pre-Test Conditions
 
-- `customer_lab.crm.customers` đã tồn tại.
-- Tài khoản ứng dụng có quyền KV và SQL++ cần thiết.
-- Index `ix_customers_status` đã online.
-- Biến môi trường `CB_CONNECTION_STRING`, `CB_USERNAME` và `CB_PASSWORD` trỏ tới đúng **lab**, không phải production.
-- Chỉ chạy test khi bật `RUN_CB_IT=true`.
+- `customer_lab.crm.customers` exists.
+- The application account has the required KV and SQL++ permissions.
+- Index `ix_customers_status` is online.
+- Environment variables `CB_CONNECTION_STRING`, `CB_USERNAME`, and `CB_PASSWORD` point strictly to **lab**, not production.
+- Tests run only when `RUN_CB_IT=true` is enabled.
 
-Ví dụ test Spring Boot:
+Spring Boot test example:
 
 ~~~java
 package com.example.customer;
@@ -1154,34 +1154,34 @@ class CustomerRepositoryIT {
 }
 ~~~
 
-`@EnabledIfEnvironmentVariable` giúp không chạy nhầm test khi thiếu cờ, nhưng **không tự tạo cluster** hay cấp quyền. Bài không thực thi test; mã này là nguồn tham khảo để người học đưa vào project đã tạo và vận hành trên lab.
+`@EnabledIfEnvironmentVariable` prevents accidental test execution when the flag is missing, but it **does not create a cluster** or grant permissions. This guide does not execute the tests; this code is a reference for learners to put into their created project and run against the lab.
 
-### 19.2. Contract test tương đương cho Template
+### 19.2. Equivalent Contract Test for Template
 
-Dùng cùng assertions với một test class khác khai báo:
+Use the same assertions in another test class declared as:
 
 ~~~java
 @SpringBootTest(properties = "app.customer.backend=template")
 @EnabledIfEnvironmentVariable(named = "RUN_CB_IT", matches = "true")
 class CustomerTemplateIT {
-    // Inject CustomerService và chạy lại bộ contract tests.
-    // Mỗi test dùng customerCode mới để tránh trùng key.
+    // Inject CustomerService and re-run the contract test suite.
+    // Each test uses a fresh customerCode to avoid key collisions.
 }
 ~~~
 
-Trong project thực tế, nên trích contract test reusable rồi chạy một lần theo mỗi backend. Khung lớp trên **chưa** là một test hoàn chỉnh; không copy rồi kỳ vọng nó tự kiểm thử tính đúng.
+In a real project, extract a reusable contract test suite and run it once per backend. The class skeleton above is **not yet** a complete test; do not copy it expecting it to verify correctness on its own.
 
-### 19.3. Test trùng ID
+### 19.3. Duplicate ID Test
 
-Tạo lần đầu mã `DUP-001`. Tạo lần hai cùng code nhưng `email` khác: kỳ vọng HTTP 409 hoặc exception duplicate đã được xác định. Sau đó KV `GET` phải vẫn thấy **dữ liệu lần đầu**, không bị upsert ghi đè. Đây là assertion quan trọng vì `repository.save` phụ thuộc new-entity detection của `@Version`.
+Create code `DUP-001` the first time. Create it a second time with the same code but a different `email`: expect HTTP 409 or the designated duplicate exception. Afterward, a KV `GET` must still return **the first record's data**, not overwritten by an upsert. This is a critical assertion because `repository.save` depends on `@Version` new-entity detection.
 
-### 19.4. Test query và GSI
+### 19.4. Query and GSI Test
 
-Sau khi tạo customer ACTIVE, gọi `service.list(CustomerStatus.ACTIVE)` và assert danh sách chứa code đó. Nếu query không có index hoặc Query Service chưa online, phải sửa DDL/quyền/trạng thái index; không biến lỗi thành danh sách rỗng.
+After creating an ACTIVE customer, call `service.list(CustomerStatus.ACTIVE)` and assert that the list contains that code. If the query lacks an index or the Query Service is offline, fix the DDL/permissions/index state; do not turn errors into an empty list.
 
-## 20. Hai clients cập nhật cùng lúc: CAS chặn lost update
+## 20. Two Concurrent Clients Updating: CAS Prevents Lost Updates
 
-Giả sử A và B vừa đọc `CUS-001`, cùng được cấp `version=V1`.
+Suppose A and B both read `CUS-001` and both receive `version=V1`.
 
 ~~~mermaid
 sequenceDiagram
@@ -1194,23 +1194,23 @@ sequenceDiagram
     API-->>A: version V1
     API-->>B: version V1
     A->>API: PUT expectedVersion V1
-    API->>KV: replace với CAS V1
+    API->>KV: replace with CAS V1
     KV-->>API: success CAS V2
     API-->>A: 200 V2
     B->>API: PUT expectedVersion V1
     API-->>B: 409 conflict
 ~~~
 
-**Hai lớp bảo vệ** cùng cần thiết:
+**Two layers of protection** are both required:
 
-1. Service so `expectedVersion` của caller với version mà request vừa đọc.
-2. `@Version`/CAS được truyền tới mutation để xử lý cả tình huống hai service instances cùng đọc V1 và cùng đi tới bước ghi.
+1. The service compares the caller's `expectedVersion` against the version the request just read.
+2. `@Version`/CAS is passed to the mutation to also handle cases where two service instances read V1 concurrently and both proceed to write.
 
-Không tự tính `V2=V1+1` vì CAS là opaque token. Không dùng `upsert` với body stale chỉ để né 409; điều đó có thể ghi đè thay đổi hợp lệ.
+Never compute `V2=V1+1` because CAS is an opaque token. Never use `upsert` with a stale body just to avoid a 409; doing so can overwrite valid changes.
 
-### 20.1. Conditional delete bằng CAS
+### 20.1. Conditional Delete Using CAS
 
-Bản lab xóa theo ID, có pre-read nhưng không bắt buộc CAS. Khi business đòi chỉ xóa nếu record chưa thay đổi, mở rộng hợp đồng HTTP dùng expected version và thực hiện conditional remove. Template có API:
+The lab version deletes by ID with a pre-read but without requiring CAS. When business requirements dictate deleting only if the record has not changed, extend the HTTP contract with an expected version and perform a conditional remove. Template provides the API:
 
 ~~~java
 template.removeById(CustomerDocument.class)
@@ -1218,50 +1218,50 @@ template.removeById(CustomerDocument.class)
         .one("customer::CUS-001");
 ~~~
 
-`currentCas` là `Long` CAS nhận từ lần đọc đúng document và đã được xác minh với version của caller. Repository delete theo entity có thể có semantics khác tùy version; phải kiểm thử trước khi hứa cùng mức bảo vệ.
+`currentCas` is the `Long` CAS obtained from reading the exact document and verified against the caller's version. Repository delete by entity may have different semantics depending on version; test it before promising the same level of protection.
 
-## 21. Tìm kiếm theo `status`: khác biệt KV và SQL++
+## 21. Searching by `status`: KV vs. SQL++ Differences
 
-Đường CRUD theo ID định tuyến trực tiếp tới Data Service. Đường tìm theo `status` thông qua SQL++/Global Secondary Index (GSI):
+The ID-based CRUD path routes directly to the Data Service. The `status`-based search path goes through SQL++/Global Secondary Index (GSI):
 
 ~~~mermaid
 flowchart LR
     HTTP["GET /customers?status=ACTIVE"]
-    Repo["Repository findByStatus<br/>hoặc Template findByQuery"]
+    Repo["Repository findByStatus<br/>or Template findByQuery"]
     Query["SQL++ Query Service"]
     GSI["Index Service"]
     Data["Data Service"]
     HTTP --> Repo --> Query --> GSI
-    Query -.->|"Fetch nếu cần"| Data
+    Query -.->|"Fetch if needed"| Data
 ~~~
 
-**Điểm cần hiểu:** Spring Data Couchbase không tạo một bảng quan hệ cùng indexes tự động chỉ vì bạn viết `findByStatus`. Cần index phù hợp, kế hoạch `EXPLAIN` hợp lý và quyền SQL++/Index Service.
+**Key takeaway:** Spring Data Couchbase does not create a relational table with automatic indexes just because you write `findByStatus`. You need an appropriate index, a sound `EXPLAIN` plan, and SQL++/Index Service permissions.
 
-### 21.1. Index freshness và `REQUEST_PLUS`
+### 21.1. Index Freshness and `REQUEST_PLUS`
 
-GSI cập nhật bất đồng bộ qua DCP. Ngay sau create/update, `GET /customers/{id}` theo KV có thể đã thấy body mới, trong khi `NOT_BOUNDED` SQL++ chưa thấy. Bài đã chọn:
+GSI updates asynchronously over DCP. Immediately after a create/update, a KV `GET /customers/{id}` may already see the new body while a `NOT_BOUNDED` SQL++ query does not yet see it. This guide chose:
 
 - Repository `@ScanConsistency(query = REQUEST_PLUS)`.
 - Template `withConsistency(REQUEST_PLUS)`.
 
-Hai lựa chọn yêu cầu Query Service chờ index theo mốc query và có thể tăng p95/p99 hoặc timeout khi Index Service chậm. Không đổi write durability để khắc phục một query stale.
+Both options instruct the Query Service to wait for the index up to the query timestamp and can increase p95/p99 latency or cause timeouts when the Index Service is slow. Never change write durability to fix a stale query.
 
-### 21.2. Đừng dùng `findAll` trên collection lớn
+### 21.2. Do Not Use `findAll` on Large Collections
 
-Bài lab chỉ lấy danh sách nhỏ theo trạng thái. Ở production, thêm giới hạn số lượng, pagination và index phục vụ sort; không trả toàn bộ khách hàng vào memory. Chú ý data isolation nếu collection có nhiều tenants: `findByStatus` không có tenant predicate có thể rò dữ liệu.
+The lab only retrieves a small list by status. In production, add result limits, pagination, and indexes supporting sorting; do not load all customers into memory. Pay attention to data isolation if a collection holds multiple tenants: `findByStatus` without a tenant predicate can leak data.
 
-## 22. Durability, CAS, TTL và idempotency giải quyết các vấn đề khác nhau
+## 22. Durability, CAS, TTL, and Idempotency Solve Different Problems
 
-| Cơ chế | Mục đích chính | Không giải quyết |
+| Mechanism | Primary Purpose | Does Not Solve |
 |---|---|---|
-| `@Version`/CAS | Tránh lost update cùng document | Replica/persistence |
-| `DurabilityLevel.MAJORITY` | Chờ xác nhận majority trước success khi topology hỗ trợ | GSI freshness, email unique |
-| TTL/expiry | Quy định vòng đời document | Exactly-once API |
-| `REQUEST_PLUS` | Chờ chỉ mục mới hơn ở thời điểm query | Mutation durability |
-| Stable document ID | Tránh tạo hai document cùng ID | Các side effect ngoài database |
-| Idempotency key/fingerprint | Nhận biết retry cùng business command | Khôi phục cluster khi mất tất cả copies |
+| `@Version`/CAS | Prevent lost updates on the same document | Replication/persistence |
+| `DurabilityLevel.MAJORITY` | Wait for majority acknowledgment before success when topology supports it | GSI freshness, email uniqueness |
+| TTL/expiry | Govern document lifecycle | Exactly-once API |
+| `REQUEST_PLUS` | Wait for an up-to-date index at query time | Mutation durability |
+| Stable document ID | Prevent creating two documents with the same ID | Side effects outside the database |
+| Idempotency key/fingerprint | Recognize retries of the same business command | Cluster recovery if all copies are lost |
 
-### 22.1. Dùng Template để đổi level theo operation
+### 22.1. Using Template to Vary Level per Operation
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -1272,113 +1272,110 @@ CustomerDocument saved = template
     .one(customer);
 ~~~
 
-Tùy chọn trên cần bucket/topology thực sự đáp ứng majority; không biến lab một node thành HA. Có thể đặt default bằng `@Document(durabilityLevel = MAJORITY)` trên entity khi môi trường đã được thiết kế phù hợp.
+This option requires a bucket/topology that actually satisfies majority; it does not turn a single-node lab into HA. You can set a default via `@Document(durabilityLevel = MAJORITY)` on the entity when the environment is designed accordingly.
 
-### 22.2. Không đặt TTL ngắn cho hồ sơ khách hàng bền vững
+### 22.2. Do Not Set Short TTLs for Durable Customer Profiles
 
-Một document khách hàng thường không phải cache. TTL thích hợp với session, verification token hay dữ liệu thử nghiệm có retention ngắn, không phải cứ bật TTL mới là production-ready. Khi dùng TTL cho idempotency record, phải bảo đảm không hết hạn trước khả năng retry muộn.
+A customer document is generally not a cache entry. TTL is appropriate for sessions, verification tokens, or short-lived test data—turning on TTL does not make something production-ready. When using TTL for idempotency records, ensure they do not expire before potential late retries.
 
-### 22.3. HTTP timeout ambiguous
+### 22.3. Ambiguous HTTP Timeouts
 
-Nếu POST đã commit nhưng response thất lạc, lần POST sau cùng code sẽ gặp duplicate. Bộ lab ban đầu trả 409; muốn **idempotent create**, bổ sung fingerprint của yêu cầu và đối soát record cùng ID trước khi quyết định trả lại kết quả cũ. Không tạo mã khác hoặc dùng `upsert` để “chữa lỗi” timeout.
+If a POST committed but the response was lost, a subsequent POST with the same code will encounter a duplicate. The initial lab returns 409; to support **idempotent create**, add a request fingerprint and reconcile against the record with the same ID before deciding to return the prior result. Never generate a different code or use `upsert` to "fix" timeouts.
 
-## 23. Bốn tình huống thực tế và cách sửa
+## 23. Four Real-World Scenarios and How to Fix Them
 
-### 23.1. Case A — Repository tạo lại cùng mã ghi đè khách hàng
+### 23.1. Case A — Repository Recreates the Same Code and Overwrites the Customer
 
-**Biểu hiện:** chạy lại `POST` với `CUS-001` nhưng email khác, dữ liệu cũ bị thay. **Gốc lỗi có thể là:** dùng `upsertById` hoặc một entity không có new-state detection phù hợp, không phải insert-only.
+**Symptom:** re-running `POST` with `CUS-001` and a different email replaces the old data. **Possible root cause:** using `upsertById` or an entity without proper new-state detection rather than insert-only.
 
-**Cách xử lý:** dùng `@Version Long` trên entity mới và kiểm thử `repository.save` chọn insert, hoặc tạo bằng Template `insertById` rõ ràng. Assert duplicate trả conflict, record cũ không đổi.
+**Resolution:** use `@Version Long` on new entities and test that `repository.save` selects insert, or create explicitly via Template `insertById`. Assert that duplicates return conflict and the existing record remains unchanged.
 
-### 23.2. Case B — `findById` hoạt động, `findByStatus` lỗi
+### 23.2. Case B — `findById` Works, `findByStatus` Fails
 
-**Biểu hiện:** GET theo code 200, còn list theo status báo lỗi Query Service. **Nguyên nhân thường gặp:** thiếu GSI, index offline, sai collection, thiếu query permissions hoặc query plan chưa dùng index.
+**Symptom:** GET by code returns 200, while listing by status throws a Query Service error. **Common causes:** missing GSI, offline index, wrong collection, missing query permissions, or a query plan not using the index.
 
-**Cách xử lý:** xác nhận `customer_lab.crm.customers`, DDL, `EXPLAIN` và RBAC; không thêm primary index vô tội vạ trên production.
+**Resolution:** verify `customer_lab.crm.customers`, DDL, `EXPLAIN`, and RBAC; do not blindly add a primary index in production.
 
-### 23.3. Case C — Hai nhân viên sửa cùng khách hàng
+### 23.3. Case C — Two Staff Members Edit the Same Customer
 
-**Biểu hiện:** người B lưu màn hình stale và ghi đè thay đổi của A. **Cách sửa:** trả version dạng chuỗi, yêu cầu expectedVersion ở PUT; service load latest, compare version, update bằng CAS. Khi conflict, trả 409 và yêu cầu refresh/merge.
+**Symptom:** person B saves from a stale screen and overwrites person A's changes. **Fix:** return version as a string, require `expectedVersion` in PUT; have the service load latest, compare version, and update with CAS. On conflict, return 409 and prompt to refresh/merge.
 
-### 23.4. Case D — API báo timeout, nhưng record đã được tạo
+### 23.4. Case D — API Reports Timeout, Yet the Record Was Created
 
-**Biểu hiện:** người dùng gửi lại POST, nhận duplicate. **Lý do:** response có thể mất sau khi Couchbase đã commit. **Cách xử lý:** cùng business key, giữ ID cố định, đọc/đối soát fingerprint; không kết luận timeout nghĩa là chưa ghi hoặc tự sinh code mới.
+**Symptom:** user resubmits POST and receives a duplicate error. **Reason:** the response may have been lost after Couchbase committed. **Resolution:** keep the same business key and fixed ID, then read/reconcile the fingerprint; never assume a timeout means nothing was written or auto-generate a new code.
 
-## 24. Bảng chẩn đoán lỗi trong buổi thực hành
+## 24. Lab Troubleshooting Table
 
-| Triệu chứng | Kiểm tra đầu tiên | Không nên làm |
+| Symptom | Check First | What Not to Do |
 |---|---|---|
-| Kết nối thất bại | Connection string, TLS, credential, network | Tắt TLS để thử production |
-| Bucket/scope/collection not found | Tên keyspace và quyền | Tự sửa nhầm keyspace |
-| POST trùng mã | ID và cách insert; version của entity | Chuyển sang upsert để che lỗi |
-| PUT 409 | Expected version, CAS và concurrent writers | Bỏ CAS để ép ghi |
-| GET ID 404 | Key normalization, collection, document lifecycle | Dùng SQL++ query rồi đoán dữ liệu mất |
-| List query lỗi | Index state, `EXPLAIN`, Query/Index permissions | Bắt exception rồi trả `[]` |
-| List chưa thấy record vừa ghi | Query consistency và GSI lag | Tăng durability vô điều kiện |
-| Mutation timeout | Data node health, requested level, retry reasons | Retry bằng customerCode khác |
-| Xóa thất bại | Document tồn tại, CAS nếu có, RBAC | Coi mọi lỗi là 404 |
-| App chạy nhưng không có `CustomerStore` | `app.customer.backend` | Tạo adapter thứ ba vô tình active |
+| Connection fails | Connection string, TLS, credentials, network | Disable TLS to test production |
+| Bucket/scope/collection not found | Keyspace names and permissions | Arbitrarily change the keyspace by mistake |
+| Duplicate-code POST succeeds | ID and insert method; entity version | Switch to upsert to hide errors |
+| PUT returns 409 | Expected version, CAS, and concurrent writers | Remove CAS to force the write |
+| GET ID returns 404 | Key normalization, collection, document lifecycle | Use SQL++ query and assume data was lost |
+| List query fails | Index state, `EXPLAIN`, Query/Index permissions | Catch exceptions and return `[]` |
+| List misses a just-written record | Query consistency and GSI lag | Increase durability unconditionally |
+| Mutation timeout | Data node health, requested level, retry reasons | Retry with a different `customerCode` |
+| Delete fails | Document existence, CAS if used, RBAC | Treat every error as 404 |
+| App starts without `CustomerStore` | `app.customer.backend` | Add a third adapter accidentally left active |
 
-## 25. Bài tập mở rộng
+## 25. Extension Exercises
 
-1. **Unique email:** thiết kế record khóa email → customer ID, giải thích race condition và dùng transaction/CAS khi cần; đừng gọi GSI thường là unique constraint.
-2. **Pagination:** thêm `GET /customers?status=ACTIVE&page=0&size=20` với giới hạn max page size, sort và index phù hợp.
-3. **Conditional DELETE:** yêu cầu `If-Match` và dùng CAS ở lệnh xóa; test xóa với version cũ trả conflict.
-4. **Auditing:** thêm createdBy/updatedBy hoặc Spring Data Couchbase auditing theo dependency version; thử bản ghi của hai users.
-5. **Search by email:** chuẩn hóa business email, index thích hợp, query theo tenant và kiểm thử quyền.
-6. **Expiry:** thêm collection `customer-verification-codes` có TTL phù hợp; không cho customer chính hết hạn.
-7. **Durability:** kiểm thử `MAJORITY` với topology lab có đủ Data nodes, so p99 với default.
-8. **Reactive:** thay adapter bằng `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate`; trả `Mono`/`Flux` đến WebFlux, không dùng `block()` trên event loop.
-9. **Idempotency:** thêm `Idempotency-Key`/fingerprint và reconciliation cho POST timeout ambiguous.
-10. **Multi-tenant:** thêm tenant trong key và bắt buộc predicate tenant ở tất cả SQL++ query.
-11. **Error contract:** chuẩn hóa mã lỗi `CUSTOMER_EXISTS`, `CUSTOMER_STALE` và correlation ID mà không lộ PII.
-12. **Performance:** so throughput, allocation và p99 theo loại operation Repository vs Template trên cùng lab, cùng tải và cùng consistency.
+1. **Unique email:** design an email → customer ID lookup record, explain race conditions, and use transactions/CAS where needed; never treat a regular GSI as a unique constraint.
+2. **Pagination:** add `GET /customers?status=ACTIVE&page=0&size=20` with a max page size limit, sorting, and an appropriate index.
+3. **Conditional DELETE:** require `If-Match` and pass CAS on delete; test that deleting with a stale version returns conflict.
+4. **Auditing:** add `createdBy`/`updatedBy` or Spring Data Couchbase auditing according to your dependency version; test records from two users.
+5. **Search by email:** normalize business emails, add an appropriate index, filter by tenant, and test permissions.
+6. **Expiry:** add a `customer-verification-codes` collection with an appropriate TTL; never let the main customer document expire.
+7. **Durability:** test `MAJORITY` with a lab topology that has enough Data nodes, and compare p99 latency against the default.
+8. **Reactive:** replace adapters with `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`; return `Mono`/`Flux` through WebFlux without calling `block()` on the event loop.
+9. **Idempotency:** add `Idempotency-Key`/fingerprinting and reconciliation for ambiguous POST timeouts.
+10. **Multi-tenant:** include tenant in the key and enforce a tenant predicate on all SQL++ queries.
+11. **Error contract:** standardize error codes like `CUSTOMER_EXISTS`, `CUSTOMER_STALE`, and correlation IDs without leaking PII.
+12. **Performance:** compare throughput, allocations, and p99 latency per operation between Repository and Template on the same lab, load, and consistency level.
 
-## 26. Checklist nghiệm thu
+## 26. Acceptance Checklist
 
-- [ ] Có project Spring Boot tương thích JDK, Spring Data Couchbase và Java SDK.
-- [ ] Bucket `customer_lab`, scope `crm`, collection `customers` tồn tại trong lab.
-- [ ] Cấu hình kết nối/credential không được commit vào source.
-- [ ] Tài khoản runtime có RBAC tối thiểu, kết nối TLS phù hợp.
-- [ ] `CustomerDocument` có `@Id`, `@Version`, `@Scope` và `@Collection`.
-- [ ] ID có prefix `customer::`, mã khách hàng được validate/normalize.
-- [ ] Client không thể ghi đè trực tiếp ID/CAS qua body JSON.
-- [ ] POST create-only; duplicate không thay record cũ.
-- [ ] GET theo ID qua KV; không lệ thuộc secondary index.
-- [ ] PUT dùng expectedVersion và CAS; stale update bị từ chối.
-- [ ] DELETE theo ID có behavior được kiểm thử; biết giới hạn thiếu CAS.
-- [ ] Derived query `findByStatus` có GSI online.
-- [ ] Template query có scan consistency phù hợp.
-- [ ] Cùng API chạy được với `repository` hoặc `template` backend.
-- [ ] Các HTTP status 201/200/204/400/404/409 được phân loại đúng.
-- [ ] Không bắt mọi lỗi Couchbase thành conflict/empty list.
-- [ ] Có integration tests được cô lập, không chạy nhầm production.
-- [ ] Biết phân biệt CAS, durability, TTL, SQL++ freshness, idempotency.
-- [ ] Không tự retry mutation ambiguous bằng ID mới.
-- [ ] Có roadmap pagination, auth, tenant isolation, metrics và backup/DR.
+- [ ] A Spring Boot project compatible with the JDK, Spring Data Couchbase, and Java SDK exists.
+- [ ] Bucket `customer_lab`, scope `crm`, and collection `customers` exist in the lab.
+- [ ] Connection settings/credentials are not committed to source control.
+- [ ] Runtime account has least-privilege RBAC and appropriate TLS connectivity.
+- [ ] `CustomerDocument` has `@Id`, `@Version`, `@Scope`, and `@Collection`.
+- [ ] ID uses the `customer::` prefix, and customer codes are validated/normalized.
+- [ ] Clients cannot overwrite ID/CAS directly through the JSON body.
+- [ ] POST is create-only; duplicates do not alter the existing record.
+- [ ] GET by ID runs over KV; does not depend on secondary indexes.
+- [ ] PUT uses `expectedVersion` and CAS; stale updates are rejected.
+- [ ] DELETE by ID has tested behavior; limitations of omitting CAS are understood.
+- [ ] Derived query `findByStatus` has an online GSI.
+- [ ] Template query uses appropriate scan consistency.
+- [ ] The same API runs with either the `repository` or `template` backend.
+- [ ] HTTP statuses 201/200/204/400/404/409 are properly classified.
+- [ ] Not all Couchbase errors are caught as conflict or empty lists.
+- [ ] Integration tests are isolated and cannot accidentally run against production.
+- [ ] Differences between CAS, durability, TTL, SQL++ freshness, and idempotency are understood.
+- [ ] Ambiguous mutation timeouts are never retried using a new ID.
+- [ ] A roadmap exists for pagination, auth, tenant isolation, metrics, and backup/DR.
 
-## 27. Tổng kết
+## 27. Summary
 
-Qua một bài CRUD khách hàng, **Repository** và **CouchbaseTemplate** cùng cung cấp tầng truy cập Couchbase nhưng nhấn mạnh những cách làm khác nhau. Repository tối giản mã CRUD và hỗ trợ derived query; Template cho phép chọn trực tiếp `insertById`, `replaceById`, `findById`, `removeById` và query/durability options theo từng operation.
+Through a single customer CRUD exercise, **Repository** and **CouchbaseTemplate** both provide Couchbase data access while emphasizing different approaches. Repository minimizes CRUD boilerplate and supports derived queries; Template lets you explicitly choose `insertById`, `replaceById`, `findById`, `removeById`, and per-operation query/durability options.
 
-Nền tảng đúng không chỉ là “có đủ bốn endpoint”: **document ID ổn định, create-only semantics, optimistic locking qua CAS, validation tách khỏi entity, SQL++ index cho truy vấn theo field, exception mapping và integration test ở lab** mới làm cho API có thể kiểm chứng.
+A solid foundation is more than just "having four endpoints": **stable document IDs, create-only semantics, optimistic locking via CAS, validation separated from the entity, SQL++ indexes for attribute queries, exception mapping, and lab integration tests** are what make an API verifiable.
 
-Bài thực hành chủ ý sử dụng một project nhỏ để người học nhìn rõ ranh giới: CRUD theo ID chạy qua KV; tìm kiếm theo field phụ thuộc Query/Index Service; `@Version` không thay thế durability; `REQUEST_PLUS` không sửa được retry lỗi; và một mutation timeout không chứng minh nó chắc chắn chưa commit.
+This exercise intentionally uses a small project so learners can see the boundaries clearly: ID-based CRUD runs over KV; attribute searches depend on the Query/Index Service; `@Version` does not replace durability; `REQUEST_PLUS` does not fix broken retries; and a mutation timeout does not prove the write failed to commit.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV khi biết ID, SQL++/index cho queries khác, repository customization.
-2. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent insert/upsert/find/replace/remove và durability overrides.
-3. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection`, precedence khi override keyspace.
-4. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, CAS và mapping fields.
-5. [Spring Boot — Couchbase Auto-Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starters, `spring.couchbase.*` và bucket name.
-6. [Spring Data Couchbase — CouchbaseTemplate API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): các operations có sẵn.
-7. [Spring Data Couchbase — QueryCriteria API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): fluent predicates với `QueryCriteria.where`.
-8. [Spring Data Couchbase — @ScanConsistency](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/ScanConsistency.html): `REQUEST_PLUS` cho SQL++ methods.
-9. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): create-only insert, CAS, durability và KV APIs.
-10. [Couchbase Server — SQL++ Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): index design và truy vấn theo field.
+1. [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV when ID is known, SQL++/indexes for other queries, repository customization.
+2. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent insert/upsert/find/replace/remove and durability overrides.
+3. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection`, precedence when overriding keyspace.
+4. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Version`, CAS, and mapping fields.
+5. [Spring Boot — Couchbase Auto-Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starters, `spring.couchbase.*`, and bucket name.
+6. [Spring Data Couchbase — CouchbaseTemplate API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/CouchbaseTemplate.html): available operations.
+7. [Spring Data Couchbase — QueryCriteria API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): fluent predicates with `QueryCriteria.where`.
+8. [Spring Data Couchbase — @ScanConsistency](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/ScanConsistency.html): `REQUEST_PLUS` for SQL++ methods.
+9. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): create-only insert, CAS, durability, and KV APIs.
+10. [Couchbase Server — SQL++ Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): index design and attribute-based queries.
 
-**Phạm vi hoàn thành:** bài hướng dẫn đã cung cấp mã khung và bộ tiêu chí để người học xây ứng dụng thực tế trên môi trường thử nghiệm. Việc build, chạy Java integration tests, kiểm tra phiên bản và Content QA chuyên môn là những hoạt động riêng; không suy từ ví dụ mã rằng project đã được build hoặc deploy.
-
-
-
+**Completion scope:** this guide provides the skeleton code and criteria for learners to build a working application in a test environment. Building, running Java integration tests, checking versions, and specialized Content QA are separate activities; do not infer from code examples that the project has been built or deployed.

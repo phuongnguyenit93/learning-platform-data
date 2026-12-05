@@ -1,20 +1,20 @@
-# Sự khác nhau giữa ScrollPosition.offset() và offset(0)
+# The Difference Between ScrollPosition.offset() and offset(0)
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong offset scrolling của Spring Data, một vị trí cuộn mô tả mốc để tiếp tục đọc **sau** mốc đó. Vì vậy, `ScrollPosition.offset()` và `ScrollPosition.offset(0)` có ý nghĩa khác nhau dù cả hai thường bị liên tưởng đến “bắt đầu từ 0”.
+In Spring Data's offset scrolling, a scroll position describes the marker to continue reading **after**. Therefore, `ScrollPosition.offset()` and `ScrollPosition.offset(0)` have different meanings even though both are often associated with "starting from 0".
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vị trí khởi đầu với vị trí offset cụ thể.
-- Giải thích vì sao dùng `offset(0)` cho lần đọc đầu có thể bỏ mất phần tử đầu tiên.
-- Lấy vị trí tiếp tục từ `Window` mà không tự cộng sai offset.
-- Chuyển đổi có chủ đích giữa số phần tử muốn bỏ qua và mốc offset scrolling.
-- Giữ nguyên sự phân biệt INITIAL và AFTER khi lưu hoặc truyền cursor.
+- Distinguish an initial position from a specific offset position.
+- Explain why using `offset(0)` for the first read can skip the first element.
+- Obtain the continuation position from `Window` without manually adding the wrong offset.
+- Intentionally convert between the number of elements to skip and an offset scrolling marker.
+- Preserve the distinction between INITIAL and AFTER when storing or passing a cursor.
 
-Các ví dụ sử dụng Scrolling API của Spring Data Commons trong dòng phiên bản có hỗ trợ, cùng một module lưu trữ hỗ trợ query method trả `Window<T>`. Việc có abstraction trong dependency chưa bảo đảm mọi store hay mọi loại truy vấn đều hỗ trợ scrolling.
+The examples use the Scrolling API of Spring Data Commons in a supported release line, together with a storage module that supports query methods returning `Window<T>`. Having the abstraction in dependencies does not guarantee every store or every query type supports scrolling.
 
-## 1. Hai factory không tương đương
+## 1. Two non-equivalent factories
 
 ```java
 import org.springframework.data.domain.OffsetScrollPosition;
@@ -24,35 +24,35 @@ OffsetScrollPosition initial = ScrollPosition.offset();
 OffsetScrollPosition afterFirst = ScrollPosition.offset(0);
 ```
 
-| Biểu thức | Ý nghĩa | Phần tử đầu tiên có thể được đọc tiếp |
+| Expression | Meaning | First element that may be read next |
 | --- | --- | --- |
-| `ScrollPosition.offset()` | Vị trí khởi đầu, chưa đi qua phần tử nào | Phần tử ở chỉ số 0 |
-| `ScrollPosition.offset(0)` | Tiếp tục sau phần tử ở chỉ số 0 | Phần tử ở chỉ số 1 |
+| `ScrollPosition.offset()` | Initial position, no element passed yet | Element at index 0 |
+| `ScrollPosition.offset(0)` | Continue after element at index 0 | Element at index 1 |
 
-Offset cụ thể là một mốc có ngữ nghĩa exclusive: tiếp tục sau mốc, không đọc lại phần tử tại mốc.
+A specific offset is a marker with exclusive semantics: continue after the marker, without re-reading the element at the marker.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-                    Chỉ số:     0      1      2      3
-                               A      B      C      D
+                    Index:      0      1      2      3
+                                A      B      C      D
 
-Vị trí initial:          ↑
-                        trước A
+Initial position:          ↑
+                        before A
 
-Vị trí offset(0):               ↑
-                                sau A, trước B
+offset(0) position:             ↑
+                                after A, before B
 ```
 
-Các chỉ số trên thuộc tập kết quả đã được lọc và sắp xếp. Chúng không phải định danh domain và không nhất thiết trùng với bất kỳ giá trị `id` nào.
+The indices above belong to the filtered and sorted result set. They are not domain identifiers and do not necessarily match any `id` value.
 
-Nếu muốn đọc toàn bộ tập từ đầu, dùng `ScrollPosition.offset()` cho lần gọi đầu tiên.
+If you want to read the entire set from the beginning, use `ScrollPosition.offset()` for the first call.
 
-## 2. Offset scrolling dùng mốc đã đi qua
+## 2. Offset scrolling uses the already-passed marker
 
-Giả sử thứ tự kết quả ổn định là:
+Assume a stable result order:
 
-| Chỉ số trong kết quả | id sản phẩm |
+| Index in result | Product id |
 | --- | --- |
 | 0 | 10 |
 | 1 | 20 |
@@ -63,37 +63,37 @@ Giả sử thứ tự kết quả ổn định là:
 | 6 | 70 |
 | 7 | 80 |
 
-Với một cửa sổ tối đa ba phần tử:
+With a window of at most three elements:
 
-| Vị trí được truyền | Số phần tử đứng trước lần đọc mới | Nội dung mong đợi |
+| Passed position | Elements preceding the new read | Expected content |
 | --- | --- | --- |
 | `offset()` | 0 | 10, 20, 30 |
 | `offset(0)` | 1 | 20, 30, 40 |
 | `offset(2)` | 3 | 40, 50, 60 |
 | `offset(5)` | 6 | 70, 80 |
-| `offset(7)` | 8 | Rỗng |
+| `offset(7)` | 8 | Empty |
 
-Với offset cụ thể `o`, chỉ số bắt đầu của lần đọc tiếp có ý nghĩa:
+For a specific offset `o`, the starting index of the next read has the meaning:
 
 ```text
  nextStartIndex = o + 1
 ```
 
-Với vị trí initial:
+For the initial position:
 
 ```text
  nextStartIndex = 0
 ```
 
-Đây là sự khác biệt giữa **mốc đã đi qua** và **số phần tử muốn bỏ qua**. Không chuyển hai khái niệm thành cùng một con số mà không đổi quy tắc.
+This is the difference between **already-passed marker** and **number of elements to skip**. Do not convert both concepts into the same number without changing the rule.
 
-### Không suy diễn offset từ id
+### Do not infer offset from id
 
-Sau khi đọc sản phẩm có id 30 ở chỉ số 2, mốc offset của nó là 2, không phải 30. Truyền `ScrollPosition.offset(30)` không có nghĩa tiếp tục sau sản phẩm id 30; nó mô tả một vị trí khác trong tập kết quả.
+After reading the product with id 30 at index 2, its offset marker is 2, not 30. Passing `ScrollPosition.offset(30)` does not mean continuing after product id 30; it describes a different position in the result set.
 
-Nếu muốn tiếp tục dựa trên giá trị khóa và thứ tự, đó là hướng keyset scrolling trong store có hỗ trợ, với một loại thông tin vị trí khác.
+If you want to continue based on key values and ordering, that is the keyset scrolling approach in a store that supports it, using a different type of position information.
 
-## 3. Nhận diện vị trí initial bằng API
+## 3. Identifying an initial position via the API
 
 ```java
 OffsetScrollPosition initial = ScrollPosition.offset();
@@ -104,13 +104,13 @@ boolean secondIsInitial = zero.isInitial();   // false
 long secondOffset = zero.getOffset();         // 0
 ```
 
-`isInitial()` là cách phân biệt trạng thái bắt đầu. Không coi mọi vị trí có liên quan đến số 0 là initial.
+`isInitial()` is the way to distinguish the starting state. Do not treat every position associated with the number 0 as initial.
 
-### Không đọc offset hữu hạn của initial như một giá trị thông thường
+### Do not read a finite offset from initial as an ordinary value
 
-Vị trí initial chưa có một offset cụ thể của phần tử đã đi qua. Không gọi `getOffset()` trên initial để lấy “offset bắt đầu”; API không cung cấp nó theo hợp đồng đó và lời gọi có thể ném lỗi trạng thái như `IllegalStateException`.
+An initial position does not yet have a specific offset of a passed element. Do not call `getOffset()` on initial to get a "starting offset"; the API does not provide it under that contract and the call may throw a state exception such as `IllegalStateException`.
 
-Một hàm mô tả vị trí cho log hoặc kiểm tra có thể là:
+A function describing a position for logging or inspection might look like:
 
 ```java
 static String describe(OffsetScrollPosition position) {
@@ -122,11 +122,11 @@ static String describe(OffsetScrollPosition position) {
 }
 ```
 
-Không dựa vào một giá trị sentinel nội bộ và không tự gọi `offset(-1)` để dựng initial. Dùng factory không đối số để thể hiện trạng thái khởi đầu theo API công khai.
+Do not rely on an internal sentinel value and do not call `offset(-1)` yourself to construct initial. Use the no-argument factory to express the initial state via the public API.
 
-## 4. Ví dụ repository trả Window
+## 4. Example repository returning Window
 
-Giả sử domain Product có `id`, `tenantId` và `active`. Dùng thứ tự id tăng dần để minh họa, với id duy nhất trong phạm vi tenant:
+Assume the Product domain type has `id`, `tenantId`, and `active`. Use ascending id order for illustration, with unique ids within a tenant scope:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -140,19 +140,19 @@ interface ProductScrollRepository extends Repository<Product, Long> {
 }
 ```
 
-Ví dụ cần module hỗ trợ derived query cùng Scrolling API này. Mọi lời gọi trong bài truyền một vị trí offset; chữ ký nhận ScrollPosition không có nghĩa mọi loại vị trí đều được mọi store hỗ trợ.
+The example requires a module supporting derived queries with this Scrolling API. All calls in this lesson pass an offset position; a signature accepting ScrollPosition does not mean every position type is supported by every store.
 
-Trong hợp đồng scrolling được minh họa:
+In the illustrated scrolling contract:
 
-- `TenantId` và `ActiveTrue` giới hạn phạm vi dữ liệu.
-- `OrderByIdAsc` xác định thứ tự.
-- `First3` đặt kích thước tối đa của cửa sổ được lấy trong mỗi lần gọi.
-- `ScrollPosition` là tham số đặc biệt mô tả điểm tiếp tục.
-- `Window<Product>` chứa nội dung cùng thông tin vị trí và khả năng có cửa sổ sau.
+- `TenantId` and `ActiveTrue` restrict the data scope.
+- `OrderByIdAsc` defines the ordering.
+- `First3` sets the maximum size of the window fetched in each call.
+- `ScrollPosition` is the special parameter describing the continuation point.
+- `Window<Product>` holds the content along with position info and whether a next window exists.
 
-Kích thước cửa sổ ở đây phục vụ việc đọc nhiều đợt. Không hiểu rằng toàn bộ quá trình cuộn chỉ được phép đọc đúng ba sản phẩm rồi tự dừng.
+The window size here serves multi-batch reading. Do not misunderstand that the entire scrolling process is only allowed to read three products and then stop on its own.
 
-### So sánh hai lần gọi đầu
+### Comparing the two first calls
 
 ```java
 Window<Product> fromBeginning = repository
@@ -164,18 +164,18 @@ Window<Product> afterIndexZero = repository
                 tenantId, ScrollPosition.offset(0));
 ```
 
-Với dữ liệu tám sản phẩm ở phần trước:
+With the eight-product dataset from the previous section:
 
 ```text
 fromBeginning  → 10, 20, 30
 afterIndexZero → 20, 30, 40
 ```
 
-Cả hai query có thể thực thi hợp lệ. Lỗi của việc dùng `offset(0)` để bắt đầu không nhất thiết là một exception; nó có thể là dữ liệu bị bỏ qua âm thầm.
+Both queries can execute validly. The bug of using `offset(0)` to start is not necessarily an exception; it can be silently skipped data.
 
-## 5. Lấy mốc tiếp tục từ Window
+## 5. Obtaining the continuation marker from Window
 
-Sau lần đọc đầu:
+After the first read:
 
 ```java
 Window<Product> first = repository
@@ -183,13 +183,13 @@ Window<Product> first = repository
                 tenantId, ScrollPosition.offset());
 ```
 
-Nếu first có ba phần tử, các chỉ số bên trong cửa sổ là 0, 1 và 2. Vị trí của phần tử cuối được lấy bằng:
+If `first` has three elements, the indices inside the window are 0, 1, and 2. The position of the last element is obtained with:
 
 ```java
 ScrollPosition resumeAfterLast = first.positionAt(first.size() - 1);
 ```
 
-Với cửa sổ đầu gồm id 10, 20, 30, vị trí đó tương ứng mốc offset 2. Lần đọc tiếp bắt đầu sau phần tử ở mốc 2:
+With the first window containing ids 10, 20, 30, that position corresponds to offset marker 2. The next read starts after the element at marker 2:
 
 ```java
 Window<Product> second = repository
@@ -197,27 +197,27 @@ Window<Product> second = repository
                 tenantId, resumeAfterLast);
 ```
 
-Kết quả là id 40, 50, 60 trong dữ liệu ổn định.
+The result is ids 40, 50, 60 on stable data.
 
-### Chỉ số trong Window và offset toàn cục là hai giá trị khác nhau
+### Index within Window and global offset are two different values
 
-| Cửa sổ | Nội dung | Chỉ số phần tử cuối trong cửa sổ | Offset của phần tử cuối trong tập kết quả |
+| Window | Content | Index of last element in window | Offset of last element in result set |
 | --- | --- | --- | --- |
 | 1 | 10, 20, 30 | 2 | 2 |
 | 2 | 40, 50, 60 | 2 | 5 |
 | 3 | 70, 80 | 1 | 7 |
 
-`positionAt(...)` nhận chỉ số cục bộ của phần tử trong Window, rồi cung cấp ScrollPosition tương ứng. Không tự gọi `offset(window.size() - 1)` sau mọi cửa sổ, vì từ cửa sổ thứ hai cách đó sẽ quay về một mốc quá sớm.
+`positionAt(...)` takes the local index of the element within the Window and provides the corresponding ScrollPosition. Do not call `offset(window.size() - 1)` yourself after every window, because starting from the second window that approach would jump back to too early a marker.
 
-Cũng không dùng `positionAt(window.size())`: chỉ số đó nằm sau phần tử cuối và không phải một phần tử hợp lệ để lấy vị trí.
+Also do not use `positionAt(window.size())`: that index lies after the last element and is not a valid element from which to obtain a position.
 
-### Không cộng thêm 1 vào mốc trả về
+### Do not add 1 to the returned marker
 
-Nếu phần tử cuối có offset 2, truyền chính mốc đó để đọc sau nó. Tự đổi thành `offset(3)` sẽ yêu cầu tiếp tục sau phần tử ở chỉ số 3, làm bỏ qua thêm một phần tử.
+If the last element has offset 2, pass that exact marker to read after it. Manually changing it to `offset(3)` will request continuing after the element at index 3, skipping an extra element.
 
-Ngữ nghĩa exclusive đã được hạ tầng xử lý; người gọi không cần cộng bù lần nữa.
+Exclusive semantics are already handled by the infrastructure; callers do not need to add an extra offset.
 
-## 6. Vòng lặp đọc nhiều cửa sổ
+## 6. Loop for reading multiple windows
 
 ```java
 import java.util.function.Consumer;
@@ -254,53 +254,53 @@ void consumeAll(
 }
 ```
 
-Phương thức minh họa được đặt trong một lớp của ứng dụng. Các điểm quan trọng:
+The illustrative method is placed inside an application class. Key points:
 
-1. Khởi tạo bằng factory `offset()` không đối số.
-2. Kiểm tra cửa sổ rỗng trước khi lấy vị trí của phần tử.
-3. Xử lý các phần tử của cửa sổ hiện tại.
-4. Chỉ yêu cầu cửa sổ tiếp khi kết quả báo còn dữ liệu.
-5. Dùng vị trí phần tử cuối đã xử lý làm mốc tiếp tục.
+1. Initialize with the no-argument `offset()` factory.
+2. Check for an empty window before obtaining an element's position.
+3. Process the elements of the current window.
+4. Only request the next window when the result reports more data exists.
+5. Use the position of the last processed element as the continuation marker.
 
-Với dữ liệu minh họa, chuỗi cửa sổ là:
+With the illustrative data, the sequence of windows is:
 
 ```text
 INITIAL
    ↓
-10, 20, 30       mốc cuối: offset(2)
+10, 20, 30       last marker: offset(2)
    ↓
-40, 50, 60       mốc cuối: offset(5)
+40, 50, 60       last marker: offset(5)
    ↓
-70, 80          không có cửa sổ sau
+70, 80          no next window
 ```
 
-Nếu lưu checkpoint cho một tác vụ xử lý dữ liệu, chỉ ghi nhận mốc sau khi phần dữ liệu tương ứng đã được xử lý thành công theo thiết kế. Việc có ScrollPosition không tự bảo đảm hiệu ứng xử lý đúng một lần; retry và tính idempotent vẫn thuộc hợp đồng của tác vụ.
+If persisting a checkpoint for a data processing task, only record the marker after the corresponding data chunk has been successfully processed by design. Having a ScrollPosition does not automatically guarantee exactly-once processing effects; retries and idempotency still belong to the task's contract.
 
-## 7. So sánh với Pageable và offset của backend
+## 7. Comparison with Pageable and backend offset
 
-Một nguồn nhầm lẫn phổ biến là mang ý nghĩa của SQL OFFSET hoặc Pageable sang offset scrolling.
+A common source of confusion is carrying the meaning of SQL OFFSET or Pageable over to offset scrolling.
 
-Với Pageable, offset thường có nghĩa số phần tử muốn bỏ qua. Với OffsetScrollPosition cụ thể, con số mô tả mốc phần tử đã đi qua.
+With Pageable, offset usually means the number of elements to skip. With a specific OffsetScrollPosition, the number describes the marker of the element already passed.
 
-Ví dụ size 3:
+Example with size 3:
 
-| Yêu cầu trang | Số phần tử cần bỏ qua | Vị trí offset scrolling tương ứng về điểm bắt đầu |
+| Page request | Number of elements to skip | Equivalent offset scrolling position for starting point |
 | --- | --- | --- |
-| PageRequest trang 0 | 0 | `ScrollPosition.offset()` |
-| PageRequest trang 1 | 3 | `ScrollPosition.offset(2)` |
-| PageRequest trang 2 | 6 | `ScrollPosition.offset(5)` |
+| PageRequest page 0 | 0 | `ScrollPosition.offset()` |
+| PageRequest page 1 | 3 | `ScrollPosition.offset(2)` |
+| PageRequest page 2 | 6 | `ScrollPosition.offset(5)` |
 
-Sự tương ứng này giả định cùng dữ liệu, cùng bộ lọc và cùng thứ tự. Nó mô tả điểm bắt đầu, không khẳng định Page và Window có cùng metadata hay chi phí truy vấn.
+This correspondence assumes the same data, same filters, and same ordering. It describes the starting point; it does not assert that Page and Window have the same metadata or query cost.
 
-### Chuyển số phần tử muốn bỏ qua thành mốc
+### Converting number of elements to skip into a marker
 
-Nếu viết một adapter có đầu vào là số phần tử bỏ qua, có thể dùng một hàm chuyển đổi rõ nghĩa:
+If writing an adapter whose input is a count of skipped elements, you can use an explicit conversion function:
 
 ```java
 static OffsetScrollPosition positionForSkippedCount(long skippedCount) {
     if (skippedCount < 0) {
         throw new IllegalArgumentException(
-                "Số phần tử bỏ qua phải lớn hơn hoặc bằng 0");
+                "Number of skipped elements must be greater than or equal to 0");
     }
 
     return skippedCount == 0
@@ -309,17 +309,17 @@ static OffsetScrollPosition positionForSkippedCount(long skippedCount) {
 }
 ```
 
-Đây là helper của ứng dụng, không phải factory bổ sung của Spring Data.
+This is an application helper, not an additional Spring Data factory.
 
-Nếu dòng Pageable đang dùng có API chuyển sang ScrollPosition, hãy dùng theo đúng hợp đồng của phiên bản và xác minh điểm bắt đầu. Đừng tự viết `ScrollPosition.offset(pageable.getOffset())` chỉ vì hai API cùng có từ offset: cách ghép đó có thể bỏ qua thêm một phần tử.
+If the Pageable version in use provides an API to convert to ScrollPosition, use it according to that version's exact contract and verify the boundary. Do not write `ScrollPosition.offset(pageable.getOffset())` yourself simply because both APIs contain the word offset: that pairing can skip one extra element.
 
-Unpaged không tự cung cấp một offset hữu hạn để chuyển thành một vị trí cuộn tương đương. Cần quyết định riêng nếu adapter cho phép đầu vào không phân trang.
+Unpaged does not automatically provide a finite offset to convert into an equivalent scroll position. Make a separate decision if the adapter allows unpaged input.
 
-## 8. Lưu hoặc truyền cursor mà không làm mất trạng thái
+## 8. Storing or passing a cursor without losing state
 
-Một token offset scrolling cần giữ được khác biệt giữa vị trí ban đầu và mốc cụ thể bằng 0.
+An offset scrolling token needs to preserve the distinction between the initial position and a specific marker of 0.
 
-Hai cấu trúc minh họa:
+Two illustrative structures:
 
 ```json
 {
@@ -336,9 +336,9 @@ Hai cấu trúc minh họa:
 }
 ```
 
-Token thứ nhất bắt đầu từ phần tử đầu. Token thứ hai tiếp tục sau phần tử đầu.
+The first token starts from the first element. The second token continues after the first element.
 
-Đây là schema minh họa của ứng dụng, không phải định dạng serialization mặc định bắt buộc của Spring Data. Khi decode, cần khôi phục đúng factory:
+This is an illustrative application schema, not a mandatory default serialization format from Spring Data. When decoding, restore the right factory:
 
 ```text
 INITIAL  → ScrollPosition.offset()
@@ -346,142 +346,142 @@ AFTER 0  → ScrollPosition.offset(0)
 AFTER 5  → ScrollPosition.offset(5)
 ```
 
-### Không chuẩn hóa initial thành offset 0
+### Do not normalize initial into offset 0
 
-Nếu hệ thống lưu mọi vị trí bằng một field số và dùng 0 thay cho trạng thái initial, sau khi khôi phục bằng `offset(0)` nó sẽ bỏ mất phần tử đầu.
+If a system stores every position as a single numeric field and uses 0 to stand in for the initial state, restoring it with `offset(0)` will drop the first element.
 
-Chiều ngược lại, nếu coi mọi offset 0 là initial, một cursor thật sự chỉ ra đã xử lý phần tử đầu sẽ đọc lại phần tử đó.
+Conversely, if every offset 0 is treated as initial, a cursor that truly indicates the first element has already been processed will re-read that element.
 
-Cần có một discriminator, một trạng thái riêng hoặc một biểu diễn khác bảo toàn thông tin. Không suy ra trạng thái từ con số 0 đơn lẻ.
+You need a discriminator, a separate state, or another representation that preserves the information. Do not infer the state from the bare number 0 alone.
 
-### Vị trí còn gắn với ngữ cảnh truy vấn
+### Position is also tied to query context
 
-Offset 5 trong danh sách theo `id ASC` không có cùng ý nghĩa với offset 5 trong danh sách theo `createdAt DESC`. Tương tự, đổi tenant, trạng thái hoặc bộ lọc làm thay đổi tập mà chỉ số đang tham chiếu.
+Offset 5 in a list ordered by `id ASC` does not have the same meaning as offset 5 in a list ordered by `createdAt DESC`. Likewise, changing tenant, status, or filters alters the set the index refers to.
 
-Một hợp đồng cursor cần bảo đảm truy vấn tiếp tục giữ đúng ngữ cảnh được phép dùng. Cursor không thay thế kiểm tra quyền và không tự xác nhận tenant mà người gọi được truy cập.
+A cursor contract must ensure the resumed query keeps the exact authorized context. A cursor does not replace permission checks and does not inherently validate which tenant the caller is allowed to access.
 
-## 9. Điều kiện để một lần tiếp tục có ý nghĩa
+## 9. Conditions for a continuation to be meaningful
 
-### 9.1. Thứ tự phải được xác định
+### 9.1. Ordering must be deterministic
 
-Một thứ tự chỉ theo `createdAt` có thể không phân biệt các phần tử trùng thời điểm. Với store hỗ trợ, nên có khóa phụ đủ phân biệt, chẳng hạn `createdAt DESC, id DESC`.
+An ordering solely by `createdAt` may not distinguish elements with identical timestamps. With stores that support it, there should be a sufficiently distinguishing secondary key, such as `createdAt DESC, id DESC`.
 
-Trong ví dụ bài học, `id ASC` giúp thứ tự đơn giản và rõ ràng nếu id duy nhất trong phạm vi tenant. Không mặc định mọi mô hình đều có một id toàn cục duy nhất.
+In this lesson's example, `id ASC` keeps the ordering simple and clear if id is unique within a tenant scope. Do not assume every model has a globally unique id.
 
-### 9.2. Đúng factory không tự tạo snapshot
+### 9.2. The right factory does not create a snapshot on its own
 
-Giả sử đã đọc A, B, C và giữ mốc offset 2:
-
-```text
-Trước thay đổi: A, B, C, D, E, F
-```
-
-Nếu có X được chèn trước A:
+Suppose A, B, C have been read and marker offset 2 is held:
 
 ```text
-Sau thay đổi:  X, A, B, C, D, E, F
+Before change: A, B, C, D, E, F
 ```
 
-Tiếp tục sau chỉ số 2 sẽ bắt đầu ở C, làm đọc lại một phần tử đã xử lý.
-
-Nếu A bị xóa thay vì chèn X:
+If X is inserted before A:
 
 ```text
-Sau thay đổi:  B, C, D, E, F
+After change:  X, A, B, C, D, E, F
 ```
 
-Tiếp tục sau chỉ số 2 sẽ bắt đầu ở E, khiến D bị bỏ qua trong quá trình này.
+Continuing after index 2 will start at C, re-reading an already-processed element.
 
-Đây là vấn đề chỉ số dịch chuyển khi dữ liệu thay đổi, khác với lỗi khởi tạo bằng `offset(0)`. Sửa factory khởi đầu không tự giải quyết sự nhất quán qua nhiều lần query.
+If A is deleted instead of inserting X:
 
-Nếu nghiệp vụ cần tránh loại dịch chuyển này, hãy đánh giá keyset scrolling hoặc cơ chế snapshot/transaction thích hợp theo store. Những cơ chế đó cũng có điều kiện và giới hạn riêng.
+```text
+After change:  B, C, D, E, F
+```
 
-### 9.3. Offset sâu vẫn có chi phí
+Continuing after index 2 will start at E, causing D to be skipped in the process.
 
-Backend có thể phải đi qua hoặc xử lý một phạm vi lớn trước khi trả cửa sổ ở offset sâu. Window nhỏ không tự bảo đảm việc lấy nó rẻ.
+This is the issue of shifting indices when data changes, distinct from the mistake of initializing with `offset(0)`. Fixing the initial factory does not automatically solve consistency across multiple queries.
 
-Cần xem bộ lọc, index, thứ tự và khả năng backend. Sự khác nhau giữa `offset()` và `offset(0)` là ngữ nghĩa điểm bắt đầu, không phải hai chế độ tối ưu hóa query.
+If business requirements need to avoid this kind of shift, evaluate keyset scrolling or a snapshot/transaction mechanism suitable for the store. Those mechanisms also have their own requirements and limitations.
 
-## 10. Các lỗi lệch vị trí thường gặp
+### 9.3. Deep offsets still have cost
 
-| Cách dùng | Hệ quả | Cách sửa |
+The backend may have to traverse or process a large range before returning a window at a deep offset. A small Window does not automatically guarantee fetching it is cheap.
+
+You need to examine filters, indexes, ordering, and backend capabilities. The difference between `offset()` and `offset(0)` is starting-point semantics, not two query optimization modes.
+
+## 10. Common position-drift mistakes
+
+| Usage | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `offset(0)` cho lần đọc đầu | Bỏ phần tử ở chỉ số 0 | Dùng `offset()` |
-| Gọi getOffset trên initial như một offset thường | Có thể lỗi trạng thái | Kiểm tra `isInitial()` trước |
-| Dùng id cuối làm offset | Nhảy tới vị trí không liên quan | Lấy mốc từ Window |
-| Tạo offset bằng size trừ 1 sau mọi cửa sổ | Quay lại mốc quá sớm từ các cửa sổ sau | Dùng `window.positionAt(...)` |
-| Cộng thêm 1 vào mốc phần tử cuối | Bỏ thêm một phần tử | Truyền nguyên ScrollPosition được trả về |
-| Lấy `positionAt(window.size())` | Vượt chỉ số phần tử trong cửa sổ | Dùng size trừ 1 sau khi đã kiểm tra không rỗng |
-| Luôn lấy positionAt dù Window rỗng | Không có phần tử để lấy vị trí | Xử lý empty trước |
-| Lưu initial thành số 0 rồi decode bằng offset(0) | Mất phần tử đầu sau khi khôi phục | Giữ trạng thái initial riêng |
-| Đổi bộ lọc hoặc sort nhưng giữ nguyên cursor | Mốc chỉ sang một tập khác | Giữ ngữ cảnh hoặc khởi động lại theo hợp đồng |
+| Using `offset(0)` for the first read | Skips the element at index 0 | Use `offset()` |
+| Calling getOffset on initial like a regular offset | May throw a state error | Check `isInitial()` first |
+| Using the last id as the offset | Jumps to an unrelated position | Obtain the marker from Window |
+| Creating offset from size minus 1 after every window | Jumps back to too early a marker from subsequent windows | Use `window.positionAt(...)` |
+| Adding 1 to the last element's marker | Skips an extra element | Pass the returned ScrollPosition as-is |
+| Calling `positionAt(window.size())` | Exceeds element indices in the window | Use size minus 1 after checking non-empty |
+| Always calling positionAt even when Window is empty | No element to get a position from | Handle empty first |
+| Saving initial as number 0 then decoding with offset(0) | Loses the first element after restoration | Store the initial state separately |
+| Changing filter or sort while keeping the same cursor | Marker points into a different set | Preserve context or restart per contract |
 
-Không phải mọi lỗi đều tạo exception. Lỗi nguy hiểm nhất trong bài thường là một lần đọc hợp lệ nhưng thiếu đúng một phần tử, nên cần ca dữ liệu đủ nhỏ để quan sát được phần tử đầu.
+Not every mistake throws an exception. The most dangerous bug in this lesson is often a valid read that misses just one element, so you need a small enough test dataset to observe the first element.
 
-## 11. Những ca dữ liệu phân biệt được hai factory
+## 11. Test datasets that distinguish the two factories
 
-| Dữ liệu | Dùng offset() | Dùng offset(0) |
+| Dataset | Using offset() | Using offset(0) |
 | --- | --- | --- |
-| Rỗng | Rỗng | Rỗng |
-| Một phần tử A | Có A | Rỗng |
-| Hai phần tử A, B; cửa sổ size 1 | Bắt đầu bằng A | Bắt đầu bằng B |
-| Nhiều phần tử, size 3 | Lấy từ chỉ số 0 | Lấy từ chỉ số 1 |
+| Empty | Empty | Empty |
+| Single element A | Returns A | Empty |
+| Two elements A, B; window size 1 | Starts with A | Starts with B |
+| Multiple elements, size 3 | Fetches from index 0 | Fetches from index 1 |
 
-Chỉ kiểm tra tập rỗng sẽ không phát hiện việc chọn sai factory, vì cả hai đều trả rỗng. Tập một phần tử là ca đặc biệt rõ: dùng initial phải đọc được phần tử đó.
+Testing only an empty set will not catch choosing the wrong factory, because both return empty. A single-element set is an especially clear case: using initial must read that element.
 
-Với quá trình nhiều cửa sổ, nên xác minh:
+For multi-window flows, you should verify:
 
-- Mọi phần tử được đọc đúng theo thứ tự trong dữ liệu ổn định.
-- Phần tử đầu không bị mất.
-- Ranh giới giữa hai cửa sổ không bị lặp hoặc bỏ sót.
-- Cửa sổ cuối thiếu phần tử vẫn được xử lý.
-- Cửa sổ rỗng không dẫn tới `positionAt(-1)`.
-- Lưu và khôi phục cursor giữ khác biệt giữa initial và offset 0.
+- Every element is read in the right order on stable data.
+- The first element is not lost.
+- Boundaries between two windows have no duplicates or omissions.
+- A partial last window is still processed.
+- An empty window does not lead to `positionAt(-1)`.
+- Saving and restoring the cursor preserves the difference between initial and offset 0.
 
-Các ca này kiểm tra hợp đồng điểm bắt đầu. Tình huống thay đổi dữ liệu giữa các lần gọi cần được đánh giá riêng theo yêu cầu nhất quán.
+These cases test the starting-point contract. Scenarios where data changes between calls must be evaluated separately according to consistency requirements.
 
-## 12. Bài tập tự kiểm tra
+## 12. Practice exercises
 
-### Bài 1: Bắt đầu từ đâu?
+### Exercise 1: Where does it start?
 
-Tập kết quả đã sắp xếp là A, B, C, D. Cửa sổ tối đa hai phần tử. Hai lời gọi `offset()` và `offset(0)` bắt đầu bằng nội dung nào?
+The sorted result set is A, B, C, D. The window has at most two elements. What content do the two calls `offset()` and `offset(0)` start with?
 
-**Gợi ý đáp án:** Initial `offset()` trả A, B. `offset(0)` tiếp tục sau A nên trả B, C.
+**Answer hint:** Initial `offset()` returns A, B. `offset(0)` continues after A, so it returns B, C.
 
-### Bài 2: Mốc sau cửa sổ đầu
+### Exercise 2: Marker after the first window
 
-Cửa sổ đầu có ba phần tử ở các chỉ số toàn cục 0, 1, 2. Mốc để tiếp tục là offset 2 hay offset 3?
+The first window has three elements at global indices 0, 1, 2. Is the continuation marker offset 2 or offset 3?
 
-**Gợi ý đáp án:** Offset 2, vì vị trí cụ thể được dùng theo ngữ nghĩa tiếp tục sau mốc. Offset 3 sẽ bỏ thêm phần tử ở chỉ số 3.
+**Answer hint:** Offset 2, because a specific position is used with continue-after-marker semantics. Offset 3 would skip the element at index 3 as well.
 
-### Bài 3: Chỉ số cục bộ
+### Exercise 3: Local index
 
-Cửa sổ thứ hai gồm các phần tử ở chỉ số toàn cục 3, 4, 5. `window.positionAt(2)` có nên được hiểu là quay về offset 2 không?
+The second window consists of elements at global indices 3, 4, 5. Should `window.positionAt(2)` be interpreted as going back to offset 2?
 
-**Gợi ý đáp án:** Không. Đối số 2 là chỉ số cục bộ trong Window; vị trí được cung cấp cho phần tử cuối tương ứng offset toàn cục 5 trong ví dụ.
+**Answer hint:** No. Argument 2 is the local index within the Window; the position provided for the last element corresponds to global offset 5 in the example.
 
-### Bài 4: Token chỉ có số 0
+### Exercise 4: Token with only the number 0
 
-Một hệ thống lưu token đầu bằng số 0, rồi khôi phục mọi số bằng `ScrollPosition.offset(value)`. Nó có bảo toàn ý nghĩa initial không?
+A system stores the initial token as the number 0, then restores every number using `ScrollPosition.offset(value)`. Does it preserve the meaning of initial?
 
-**Gợi ý đáp án:** Không. `offset(0)` là sau phần tử đầu, không phải initial. Cần lưu trạng thái khởi đầu riêng.
+**Answer hint:** No. `offset(0)` is after the first element, not initial. You need to store the initial state separately.
 
-### Bài 5: Đổi từ PageRequest
+### Exercise 5: Converting from PageRequest
 
-Muốn bỏ qua sáu phần tử đầu rồi đọc tiếp. Về điểm bắt đầu, nên dùng `offset(6)` hay `offset(5)`?
+You want to skip the first six elements and then read further. For the starting point, should you use `offset(6)` or `offset(5)`?
 
-**Gợi ý đáp án:** Offset 5, vì đó là mốc phần tử cuối trong sáu phần tử đã bỏ qua. Với bỏ qua 0 phần tử, dùng factory không đối số.
+**Answer hint:** Offset 5, because that is the marker of the last element among the six skipped elements. To skip 0 elements, use the no-argument factory.
 
-### Bài 6: Đọc lại sau khi dữ liệu thay đổi
+### Exercise 6: Re-reading after data changes
 
-Khởi tạo đúng bằng `offset()` có bảo đảm không lặp/bỏ sót phần tử nếu dữ liệu bị chèn hoặc xóa trước mốc giữa các lần query không?
+Does properly initializing with `offset()` guarantee no duplicate or skipped elements if data is inserted or deleted before the marker between queries?
 
-**Gợi ý đáp án:** Không. Offset là vị trí trong tập kết quả và có thể bị dịch chuyển. Cần đánh giá chiến lược scrolling và tính nhất quán riêng.
+**Answer hint:** No. Offset is a position in the result set and can shift. You need to evaluate scrolling strategies and consistency separately.
 
-## Những điểm cần nhớ
+## Key takeaways
 
-- `ScrollPosition.offset()` biểu đạt chưa đi qua phần tử nào; `offset(0)` biểu đạt tiếp tục sau phần tử ở chỉ số 0.
-- Offset scrolling dùng mốc exclusive, khác với số phần tử muốn bỏ qua trong phân trang offset thông thường.
-- Dùng vị trí do Window cung cấp cho phần tử cuối đã xử lý; không tự cộng thêm hoặc dùng id thay offset.
-- Kiểm tra cửa sổ rỗng và khả năng đi tiếp trước khi lấy vị trí hoặc gọi query tiếp theo.
-- Cursor phải giữ trạng thái initial cùng ngữ cảnh truy vấn; factory đúng không tự tạo snapshot hay loại bỏ chi phí offset sâu.
+- `ScrollPosition.offset()` expresses that no element has been passed yet; `offset(0)` expresses continuing after the element at index 0.
+- Offset scrolling uses an exclusive marker, unlike the number of elements to skip in standard offset pagination.
+- Use the position provided by Window for the last processed element; do not manually add to it or substitute id for offset.
+- Check for an empty window and continuation capability before obtaining a position or calling the next query.
+- Cursors must preserve the initial state alongside query context; using the right factory does not inherently create a snapshot or eliminate deep-offset costs.

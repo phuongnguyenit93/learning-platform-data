@@ -1,34 +1,34 @@
-# Chỉ mục có điều kiện theo loại entity hoặc điều kiện nghiệp vụ trong Spring Data Couchbase
+# Conditional Indexes by Entity Type or Business Condition in Spring Data Couchbase
 
-Một collection Couchbase có thể chứa nhiều loại document: đơn hàng, hoàn tiền, sự kiện hoặc các phiên bản dữ liệu cũ. Ngay cả khi collection chỉ chứa đơn hàng, hầu hết màn hình thường xuyên đọc một tập nhỏ như **đơn đang mở**, **đơn chưa xóa mềm** hoặc **đơn của tenant hiện tại**. Đánh chỉ mục toàn bộ document trong mọi trường hợp có thể làm index phình to và tăng chi phí cập nhật.
+A Couchbase collection can contain multiple document types: orders, refunds, events, or legacy data versions. Even when a collection stores only orders, most screens frequently read a small subset such as **open orders**, **non-soft-deleted orders**, or **orders for the current tenant**. Indexing every document in every situation can cause indexes to bloat and increase update costs.
 
-**Chỉ mục có điều kiện** (*partial index*, hay *filtered secondary index*) chỉ chứa các entry ứng với document thỏa một điều kiện `WHERE` được định nghĩa khi tạo index. Trong **Spring Data Couchbase**, nó đặc biệt hữu ích khi truy vấn repository có điều kiện theo loại entity (ví dụ `_class`) hoặc có bộ lọc nghiệp vụ cố định.
+A **conditional index** (*partial index*, or *filtered secondary index*) only contains entries for documents satisfying a `WHERE` condition defined when creating the index. In **Spring Data Couchbase**, it is especially useful when repository queries filter by entity type (e.g., `_class`) or fixed business filters.
 
-Bài thuộc chương **Chỉ mục** của module **SPRING_DATA_COUCHBASE**. Các ví dụ gắn với document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời phân tích tác động lên thiết kế bucket/scope/collection, chi phí ghi, TTL, CAS, giao dịch, tính nhất quán và API reactive. Tên bucket/scope/collection và lớp Java trong bài là minh họa; phải đối chiếu với cấu hình và document thực tế của dự án.
+This lesson belongs to the **Indexes** chapter of the **SPRING_DATA_COUCHBASE** module. The examples are tied to document mapping, repositories, `CouchbaseTemplate`, and SQL++, while analyzing impacts on bucket/scope/collection design, write overhead, TTL, CAS, transactions, consistency, and reactive APIs. The bucket/scope/collection names and Java classes in this lesson are illustrative; always verify them against your project's actual configuration and documents.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cơ chế của partial index và điểm khác nhau giữa **điều kiện tạo index** với **khóa lưu trong index**.
-2. Thiết kế index cho collection chứa nhiều loại entity, dựa trên trường phân biệt kiểu như `_class` và metadata mapping thực tế.
-3. Thiết kế index cho điều kiện nghiệp vụ ổn định như `status = "OPEN"`, `deleted = FALSE` hoặc một tập trạng thái cụ thể.
-4. Hiểu khi nào một SQL++ query có thể dùng partial index, tại sao tham số động hoặc bộ lọc kiểu không khớp có thể làm optimizer bỏ qua index.
-5. Kiểm tra bằng `EXPLAIN` và cân nhắc hiệu năng, chi phí duy trì, phân trang, cập nhật và scan consistency trước khi triển khai.
+1. Explain how a partial index works and the difference between the **index filter condition** and the **keys stored in the index**.
+2. Design indexes for collections containing multiple entity types based on a type discriminator field like `_class` and actual mapping metadata.
+3. Design indexes for stable business conditions such as `status = "OPEN"`, `deleted = FALSE`, or a specific set of statuses.
+4. Understand when a SQL++ query can use a partial index, and why dynamic parameters or mismatched type filters can cause the optimizer to skip it.
+5. Verify plans with `EXPLAIN` and weigh performance, maintenance cost, pagination, updates, and scan consistency before deployment.
 
-## 2. Bối cảnh: một collection, nhiều nhóm document
+## 2. Context: One Collection, Multiple Document Groups
 
-Giả sử hệ thống bán hàng lưu ở:
+Suppose a sales system stores data in:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
 | Bucket | `commerce` |
 | Scope | `sales` |
 | Collection | `business_docs` |
-| Document ID đơn hàng | `order::2001` |
-| Document ID hoàn tiền | `refund::3301` |
+| Order document ID | `order::2001` |
+| Refund document ID | `refund::3301` |
 
-Collection `commerce.sales.business_docs` lưu cả đơn hàng lẫn hoàn tiền. Một đơn hàng được lưu như sau:
+The `commerce.sales.business_docs` collection stores both orders and refunds. An order is stored as:
 
 ```json
 {
@@ -42,7 +42,7 @@ Collection `commerce.sales.business_docs` lưu cả đơn hàng lẫn hoàn ti�
 }
 ```
 
-Một document hoàn tiền trong cùng collection:
+A refund document in the same collection:
 
 ```json
 {
@@ -55,9 +55,9 @@ Một document hoàn tiền trong cùng collection:
 }
 ```
 
-Trong ví dụ, `_class` lưu alias kiểu `salesOrder` hoặc `refund`. Spring Data Couchbase có thể dùng khóa phân biệt kiểu để biết class Java cần ánh xạ. **Không được giả định mọi dự án đều lưu nguyên các giá trị minh họa:** project có thể lưu tên class đầy đủ, alias từ `@TypeAlias`, hoặc dùng cấu hình type key riêng. Trước khi viết điều kiện index, phải xem document thực và SQL++ thực sự do repository tạo.
+In this example, `_class` stores type aliases `salesOrder` or `refund`. Spring Data Couchbase can use a type discriminator key to determine which Java class to map to. **Do not assume every project stores these exact illustrative values:** a project may store the full class name, an alias from `@TypeAlias`, or a custom type key configuration. Before writing index conditions, inspect actual persisted documents and the actual SQL++ generated by your repository.
 
-Màn hình “Đơn đang mở” chỉ cần các document có:
+The "Open Orders" screen only needs documents matching:
 
 ```sql
 WHERE _class = "salesOrder"
@@ -66,11 +66,11 @@ WHERE _class = "salesOrder"
   AND tenantId = "T-A"
 ```
 
-Nếu tập đơn đang mở chỉ chiếm một phần nhỏ dữ liệu, index có điều kiện có thể nhỏ và tập trung hơn index ghi nhận cả đơn đã đóng, đơn xóa mềm và hoàn tiền.
+If open orders represent only a small portion of the data, a conditional index can be smaller and more focused than an index covering closed orders, soft-deleted orders, and refunds.
 
-## 3. Cơ chế của partial index
+## 3. How a Partial Index Works
 
-Cú pháp cơ bản của một secondary index có điều kiện:
+The basic syntax of a conditional secondary index:
 
 ```sql
 CREATE INDEX index_name
@@ -78,12 +78,12 @@ ON `commerce`.`sales`.`business_docs`(expression1, expression2)
 WHERE some_condition;
 ```
 
-Ở đây có **hai phần khác nhau**:
+There are **two distinct parts** here:
 
-- **Khóa index**, đặt trong dấu ngoặc sau tên collection: quyết định entry được tổ chức theo trường/biểu thức nào và thứ tự ra sao.
-- **Predicate của index**, đặt sau `WHERE`: quyết định **document nào được đưa vào index**.
+- **Index keys**, inside parentheses after the collection name: determine which fields/expressions organize the entries and in what order.
+- **Index predicate**, after `WHERE`: determines **which documents are included in the index**.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX ix_open_orders_tenant_created
@@ -96,38 +96,38 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Chỉ các document đồng thời thỏa **ba điều kiện cố định** mới có entry trong index. Bên trong tập đó, index được tổ chức theo `tenantId` và `createdAt DESC`. Không bắt buộc đưa `_class`, `status` và `deleted` vào danh sách khóa nếu giá trị của chúng đã được cố định bằng predicate. Tuy nhiên, khả năng *covering* và cách optimizer xử lý projection vẫn cần kiểm chứng riêng.
+Only documents satisfying all **three fixed conditions** simultaneously have an entry in the index. Within that subset, the index is organized by `tenantId` and `createdAt DESC`. You do not have to include `_class`, `status`, and `deleted` in the key list if their values are already fixed by the predicate. However, *covering* eligibility and how the optimizer handles projections still need to be verified separately.
 
-Ví dụ diễn giải logic:
+Logical illustration:
 
 ```text
 Collection business_docs
- ├─ salesOrder / OPEN   / deleted=false / tenant=T-A   -> CÓ entry
- ├─ salesOrder / PAID   / deleted=false / tenant=T-A   -> KHÔNG
- ├─ salesOrder / OPEN   / deleted=true  / tenant=T-A   -> KHÔNG
- ├─ salesOrder / OPEN   / deleted=false / tenant=T-B   -> CÓ entry
- └─ refund     / OPEN   / deleted=false / tenant=T-A   -> KHÔNG
+ ├─ salesOrder / OPEN   / deleted=false / tenant=T-A   -> HAS entry
+ ├─ salesOrder / PAID   / deleted=false / tenant=T-A   -> NO
+ ├─ salesOrder / OPEN   / deleted=true  / tenant=T-A   -> NO
+ ├─ salesOrder / OPEN   / deleted=false / tenant=T-B   -> HAS entry
+ └─ refund     / OPEN   / deleted=false / tenant=T-A   -> NO
 
-Index entries (tenantId, createdAt DESC) của những document được chọn
+Index entries (tenantId, createdAt DESC) for the selected documents
 ```
 
-Lưu ý: index trên không chỉ dành cho tenant `T-A`; nó nhận mọi tenant miễn document thỏa điều kiện về loại, trạng thái và xóa mềm. Truy vấn vẫn phải có predicate `tenantId = ?` nếu ứng dụng cần tách dữ liệu theo tenant.
+Note: the index above is not limited to tenant `T-A`; it includes all tenants as long as the document satisfies the type, status, and soft-delete conditions. Queries must still include the `tenantId = ?` predicate if the application needs tenant data isolation.
 
-### Partial index khác gì composite index?
+### How Does a Partial Index Differ from a Composite Index?
 
-**Composite index** mô tả index có nhiều khóa; **partial index** mô tả index chỉ chứa một phần document. Hai đặc điểm này kết hợp được: `(tenantId, createdAt DESC) WHERE status = "OPEN"` vừa là composite index, vừa là partial index. Một index chỉ có khóa `email` nhưng kèm `WHERE active = TRUE` cũng là partial index.
+A **composite index** describes an index with multiple keys; a **partial index** describes an index containing only a subset of documents. These two traits combine naturally: `(tenantId, createdAt DESC) WHERE status = "OPEN"` is both a composite index and a partial index. An index with only key `email` paired with `WHERE active = TRUE` is also a partial index.
 
-### Partial index không phải cơ chế kiểm soát quyền truy cập
+### A Partial Index Is Not an Access Control Mechanism
 
-Điều kiện `WHERE` của index nhằm **tối ưu đường truy cập dữ liệu**. Nó không chặn các truy vấn khác đọc document ngoài index nếu người dùng có quyền query và có đường truy cập khác. Với hệ thống đa tenant, ứng dụng vẫn phải kiểm tra quyền và đưa điều kiện tenant phù hợp vào từng truy vấn; không thể dùng partial index thay thế authorization.
+The index `WHERE` clause exists to **optimize data access paths**. It does not block other queries from reading documents outside the index if a user has query privileges and another access path exists. In multi-tenant systems, the application must still enforce authorization checks and include the proper tenant condition in every query; a partial index cannot replace authorization.
 
-## 4. Chỉ mục theo loại entity: dùng đúng discriminator
+## 4. Indexing by Entity Type: Using the Right Discriminator
 
-### 4.1. Khi nào cần phân biệt loại entity?
+### 4.1. When Is Entity Type Discrimination Needed?
 
-Một collection có thể chứa nhiều kiểu document khi ứng dụng dùng mô hình lưu chung, khi chuyển đổi schema hoặc khi có dữ liệu lịch sử. Giả sử repository chuyên truy vấn `SalesOrder` mà không cần document `Refund`. Nếu tất cả các truy vấn đều có bộ lọc discriminator, một index giới hạn theo kiểu có thể giảm số entry.
+A collection may contain multiple document types when the application uses a shared storage model, during schema migrations, or with historical data. Suppose a repository exclusively queries `SalesOrder` and does not want `Refund` documents. If all queries include the discriminator filter, a type-scoped index can reduce entry count.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX ix_sales_orders_tenant_status_created
@@ -137,7 +137,7 @@ ON `commerce`.`sales`.`business_docs`(
 WHERE `_class` = "salesOrder";
 ```
 
-Truy vấn tương ứng:
+Corresponding query:
 
 ```sql
 SELECT META(d).id AS id, d.tenantId, d.status, d.createdAt
@@ -149,11 +149,11 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Predicate của truy vấn xác định đúng kiểu `salesOrder`, vì vậy về mặt logic nó **hàm ý được** điều kiện `WHERE _class = "salesOrder"` của index. Khi các điều kiện còn lại và chi phí phù hợp, optimizer có cơ sở sử dụng index này.
+The query predicate explicitly specifies type `salesOrder`, so logically it **implies** the index's `WHERE _class = "salesOrder"` condition. When remaining conditions and cost align, the optimizer has grounds to pick this index.
 
-### 4.2. Phân biệt `@TypeAlias`, type key và giá trị đã lưu
+### 4.2. Distinguishing `@TypeAlias`, Type Key, and Stored Values
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.time.Instant;
@@ -177,20 +177,20 @@ public class SalesOrder {
     private Instant createdAt;
     private long total;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters and setters omitted.
 }
 ```
 
-`@TypeAlias("salesOrder")` minh họa cách dùng alias thay vì tên Java class đầy đủ trong hệ thống mapping hỗ trợ alias. Tuy nhiên, **định nghĩa Java không đủ để bảo đảm index đúng**: trước hết hãy đọc một document đã được persist và xem câu SQL++ repository đã gửi. Đặc biệt khi chuyển đổi từ dữ liệu cũ, cùng một loại nghiệp vụ có thể còn nhiều giá trị type key khác nhau.
+`@TypeAlias("salesOrder")` illustrates using an alias instead of the full Java class name in mapping configurations that support aliases. However, **the Java definition alone is not enough to guarantee the right index**: first inspect an actually persisted document and the SQL++ statement sent by the repository. Especially during legacy data migrations, the same business type may still have multiple different type key values.
 
-| Dữ liệu lưu thật | Predicate index cần cân nhắc |
+| Actually Stored Data | Index Predicate to Consider |
 | --- | --- |
 | `"_class": "salesOrder"` | `WHERE _class = "salesOrder"` |
 | `"_class": "com.example.sales.SalesOrder"` | `WHERE _class = "com.example.sales.SalesOrder"` |
-| Type key được cấu hình tên khác | Dùng **tên field thật** của cấu hình; xác minh SQL++ |
-| Nhiều giá trị discriminator cùng tồn tại khi migration | Lập chiến lược chuyển đổi dữ liệu hoặc một predicate phục vụ được các giá trị đang có |
+| Type key configured with another field name | Use the **actual configured field name**; verify SQL++ |
+| Multiple discriminator values coexist during migration | Plan a data migration strategy or a predicate covering the existing values |
 
-Với kế hoạch migration, có thể phải dùng predicate chấp nhận nhiều giá trị kiểu, ví dụ:
+For a migration plan, you might need a predicate accepting multiple type values, for example:
 
 ```sql
 CREATE INDEX ix_orders_migration_tenant_created
@@ -203,17 +203,17 @@ WHERE `_class` IN [
 ];
 ```
 
-Nhưng **chỉ mục này không bảo đảm có thể dùng cho mọi truy vấn từ repository**. Bộ lọc mà repository phát ra phải hàm ý được predicate của index. Nếu repository chỉ tìm alias mới, nên kiểm tra dữ liệu cũ có cần hiển thị hay không; nếu có, phải thiết kế việc đọc và chuyển đổi dữ liệu chủ động. Đừng dựa vào index để “sửa” một mapping không nhất quán.
+However, **this index is not guaranteed to be usable for every repository query**. The filter emitted by the repository must imply the index predicate. If the repository queries only the new alias, check whether legacy data still needs to appear; if so, proactively design the read and data migration logic. Do not rely on an index to "fix" inconsistent mapping.
 
-### 4.3. Khi không cần partial index theo loại
+### 4.3. When a Type-Based Partial Index Is Unnecessary
 
-Nếu một collection chỉ chứa duy nhất một loại entity và không tồn tại document khác, predicate theo `_class` có thể không giảm đáng kể số entry. Nếu mọi truy vấn đã lọc theo `tenantId` với độ chọn lọc rất cao, một composite index thông thường có thể đã đủ tốt. Chỉ bổ sung predicate theo kiểu khi có **lợi ích thực tế về kích thước, scan hoặc chi phí**, thay vì áp dụng như quy tắc bắt buộc.
+If a collection holds only a single entity type and no other documents exist, a `_class` predicate may not meaningfully reduce the entry count. If every query already filters by `tenantId` with high selectivity, a regular composite index may already perform well. Only add a type predicate when there is a **real benefit in size, scan work, or cost**, rather than applying it as a mandatory rule.
 
-## 5. Chỉ mục theo điều kiện nghiệp vụ
+## 5. Indexing by Business Condition
 
-### 5.1. Đơn đang mở: điều kiện ổn định
+### 5.1. Open Orders: A Stable Condition
 
-Giả sử dashboard chỉ hiển thị đơn `OPEN`, không xóa mềm:
+Suppose a dashboard displays only non-soft-deleted `OPEN` orders:
 
 ```sql
 CREATE INDEX ix_orders_open_tenant_created
@@ -226,7 +226,7 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(d).id AS id, d.tenantId, d.createdAt
@@ -239,13 +239,13 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Đặt `status = "OPEN"` và `deleted = FALSE` trong predicate giúp index không lưu đơn đã hoàn tất hoặc đã xóa mềm. `tenantId` ở đầu danh sách khóa giúp giới hạn phạm vi quét trong từng tenant, `createdAt DESC` hỗ trợ lấy đơn mới nhất.
+Putting `status = "OPEN"` and `deleted = FALSE` in the predicate keeps completed or soft-deleted orders out of the index. `tenantId` at the start of the key list narrows the scan range per tenant, and `createdAt DESC` supports fetching the newest orders.
 
-**Không đưa `tenantId = "T-A"` vào predicate** chỉ để phục vụ một tenant cụ thể nếu hệ thống có nhiều tenant tương tự. Việc tạo một index cho từng tenant dễ dẫn tới số lượng index lớn, khó quản lý. Một index theo `tenantId` làm khóa thường phù hợp hơn với workload đa tenant.
+**Do not hardcode `tenantId = "T-A"` in the predicate** just to serve a single specific tenant if the system has many similar tenants. Creating one index per tenant quickly leads to a huge, unmanageable index count. An index with `tenantId` as a key is usually better suited for multi-tenant workloads.
 
-### 5.2. Chỉ lọc xóa mềm, không ràng buộc trạng thái
+### 5.2. Filtering Soft-Deletes Only, Without Constraining Status
 
-Một endpoint khác trả mọi đơn chưa bị xóa:
+Another endpoint returns all non-deleted orders:
 
 ```sql
 SELECT META(d).id, d.status, d.createdAt
@@ -256,9 +256,9 @@ WHERE d._class = "salesOrder"
 ORDER BY d.createdAt DESC;
 ```
 
-Index chỉ chứa đơn `OPEN` **không thể dùng làm toàn bộ nguồn dữ liệu cho truy vấn mọi trạng thái**. Hệ thống phải có một đường truy cập khác nếu vẫn cần đơn `PAID`, `CANCELLED`, v.v.
+An index containing only `OPEN` orders **cannot serve as the complete data source for an all-status query**. The system must have another access path if it also needs `PAID`, `CANCELLED`, etc.
 
-Ứng viên cho endpoint này:
+Candidate for this endpoint:
 
 ```sql
 CREATE INDEX ix_orders_not_deleted_tenant_created
@@ -269,11 +269,11 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Predicate này rộng hơn: nhận cả đơn `OPEN`, `PAID` hay `CANCELLED` miễn chưa xóa mềm. Nó có thể phục vụ nhiều endpoint hơn nhưng cũng tạo nhiều entry hơn index chỉ cho `OPEN`.
+This predicate is broader: it includes `OPEN`, `PAID`, or `CANCELLED` orders as long as they are not soft-deleted. It can serve more endpoints, though it also generates more entries than an `OPEN`-only index.
 
-### 5.3. Khi cần cả tập “đang xử lý” gồm nhiều trạng thái
+### 5.3. When an "In-Progress" Set Needs Multiple Statuses
 
-Giả sử nghiệp vụ coi `OPEN` và `PROCESSING` là hai trạng thái cần theo dõi. Có thể xét predicate:
+Suppose the business treats `OPEN` and `PROCESSING` as the two active statuses to track. You can consider the predicate:
 
 ```sql
 CREATE INDEX ix_active_workflow_tenant_status_created
@@ -285,7 +285,7 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Truy vấn cần bao phủ đúng phạm vi nghiệp vụ:
+The query must cover the exact business scope:
 
 ```sql
 SELECT META(d).id, d.status, d.createdAt
@@ -297,25 +297,25 @@ WHERE d._class = "salesOrder"
 ORDER BY d.createdAt DESC;
 ```
 
-Khi có nhiều trạng thái, index `(tenantId, status, createdAt DESC)` tổ chức thời gian **bên trong từng nhóm status**. Nó không tự bảo đảm các kết quả của mọi nhóm có thứ tự `createdAt DESC` toàn cục. `EXPLAIN` có thể vẫn chứa bước sắp xếp; cần đánh giá theo truy vấn thật.
+With multiple statuses, `(tenantId, status, createdAt DESC)` orders timestamps **within each status group**. It does not automatically guarantee a global `createdAt DESC` order across all groups. `EXPLAIN` may still show a sort step; evaluate against the actual query.
 
-### 5.4. Predicate nên dựa trên trạng thái ổn định, tránh “cửa sổ thời gian động”
+### 5.4. Base Predicates on Stable States, Avoid "Moving Time Windows"
 
-Một yêu cầu kiểu “chỉ giữ các đơn của 7 ngày gần nhất” thay đổi liên tục theo đồng hồ. Thay vì cố tạo predicate index chứa thời điểm “hiện tại” biến đổi theo từng phút, hãy cân nhắc:
+A requirement like "keep only orders from the last 7 days" shifts continuously with the clock. Instead of trying to build an index predicate referencing a "current time" that changes every minute, consider:
 
-- Đưa `createdAt` vào khóa index để truy vấn dùng giới hạn khoảng thời gian có tham số.
-- Dùng TTL nếu nghiệp vụ thật sự cho phép **hết hạn và xóa document** sau một thời điểm.
-- Dùng trạng thái lưu sẵn hoặc tiến trình chuyển trạng thái được kiểm soát khi cần chỉ mục cho các giai đoạn nghiệp vụ ổn định.
+- Including `createdAt` in the index keys so queries use parameterized time range bounds.
+- Using TTL if the business genuinely allows **expiring and deleting documents** after a certain period.
+- Using stored status flags or controlled state transitions when you need indexes for stable business lifecycle stages.
 
-TTL quyết định vòng đời dữ liệu, không đồng nghĩa partial index tự động hoạt động như một “index 7 ngày gần nhất” bất biến. Khi document hết hạn hoặc thay đổi trạng thái, các index liên quan sẽ cần cập nhật theo cơ chế của Couchbase.
+TTL governs data lifecycle; it does not mean a partial index automatically acts as a static "last 7 days index." When documents expire or change status, affected indexes will need to update via Couchbase's mechanisms.
 
-## 6. Khi nào optimizer có thể dùng partial index?
+## 6. When Can the Optimizer Use a Partial Index?
 
-Đây là quy tắc quan trọng nhất của bài:
+This is the most important rule of the lesson:
 
-> Truy vấn phải **hàm ý được** điều kiện lọc của index. Nếu index chỉ chứa các đơn `OPEN`, một truy vấn muốn lấy *mọi* trạng thái không thể chỉ đọc index đó mà vẫn cho kết quả đầy đủ.
+> The query must **imply** the index filter condition. If the index only contains `OPEN` orders, a query asking for *all* statuses cannot read just that index and still return complete results.
 
-Giả sử index có predicate:
+Suppose an index has the predicate:
 
 ```sql
 WHERE _class = "salesOrder"
@@ -323,23 +323,23 @@ WHERE _class = "salesOrder"
   AND deleted = FALSE
 ```
 
-Hãy so sánh:
+Compare these cases:
 
-| Predicate trong truy vấn | Có hàm ý predicate của index? | Giải thích |
+| Predicate in Query | Implies Index Predicate? | Explanation |
 | --- | --- | --- |
-| `_class = "salesOrder" AND status = "OPEN" AND deleted = FALSE` | Có | Khớp đầy đủ điều kiện cố định |
-| Các điều kiện trên cộng `tenantId = ?` | Có | Chặt hơn index, phù hợp lọc theo khóa |
-| `_class = "salesOrder" AND status = "OPEN"` | Không | Vẫn cần các document có `deleted = TRUE` |
-| `_class = "salesOrder" AND deleted = FALSE` | Không | Cần cả các trạng thái khác `OPEN` |
-| `_class = "refund" AND status = "OPEN" AND deleted = FALSE` | Không | Sai loại entity |
-| `_class = "salesOrder" AND status IN ["OPEN", "PAID"] AND deleted = FALSE` | Không | Cần cả đơn `PAID` |
-| `_class = "salesOrder" AND status = $status AND deleted = FALSE` | Phụ thuộc kế hoạch và giá trị | Giá trị tham số chưa chắc luôn là `OPEN` |
+| `_class = "salesOrder" AND status = "OPEN" AND deleted = FALSE` | Yes | Matches fixed conditions completely |
+| Conditions above plus `tenantId = ?` | Yes | Narrower than the index, matches key filtering |
+| `_class = "salesOrder" AND status = "OPEN"` | No | Still needs documents with `deleted = TRUE` |
+| `_class = "salesOrder" AND deleted = FALSE` | No | Needs statuses other than `OPEN` |
+| `_class = "refund" AND status = "OPEN" AND deleted = FALSE` | No | Wrong entity type |
+| `_class = "salesOrder" AND status IN ["OPEN", "PAID"] AND deleted = FALSE` | No | Also needs `PAID` orders |
+| `_class = "salesOrder" AND status = $status AND deleted = FALSE` | Depends on plan and parameter handling | Parameter value is not guaranteed to always be `OPEN` |
 
-**Phân biệt điều kiện logic với kế hoạch tối ưu:** Hàng “Có” chỉ nói rằng truy vấn **có thể** dùng index về mặt ý nghĩa dữ liệu. Couchbase còn đánh giá điều kiện trên các khóa index, giá trị bị thiếu, khả năng covering, số lượng entry và chi phí kế hoạch. Hãy xem `EXPLAIN` để biết index có thật sự được chọn.
+**Distinguish logical eligibility from an optimal plan:** "Yes" only means the query **can** logically use the index with respect to data semantics. Couchbase also evaluates conditions on index keys, missing values, covering capability, entry counts, and plan cost. Check `EXPLAIN` to confirm whether the index is actually chosen.
 
-### 6.1. Vấn đề tham số động trong repository và prepared query
+### 6.1. The Dynamic Parameter Issue in Repositories and Prepared Queries
 
-Ứng dụng thường gọi:
+Applications often call:
 
 ```java
 repository.findByTenantIdAndStatusAndDeletedFalse(
@@ -347,9 +347,9 @@ repository.findByTenantIdAndStatusAndDeletedFalse(
 );
 ```
 
-Trong derived query, giá trị `"OPEN"` thường được truyền như **tham số**, nên SQL++ có thể có điều kiện tương tự `status = $2`. Optimizer không nhất thiết chứng minh được `status` luôn là `"OPEN"` cho mọi lần chạy cùng prepared statement. Vì vậy không nên mặc định một partial index có predicate `status = "OPEN"` sẽ được dùng ổn định chỉ vì lần gọi hiện tại truyền `"OPEN"`.
+In a derived query, `"OPEN"` is usually passed as a **parameter**, so the SQL++ may look like `status = $2`. The optimizer cannot necessarily prove that `status` will always be `"OPEN"` for every execution of that prepared statement. Therefore, do not assume a partial index with `status = "OPEN"` will be reliably chosen just because the current call passes `"OPEN"`.
 
-Nếu endpoint có nghiệp vụ **luôn chỉ lấy đơn OPEN**, một truy vấn cố định điều kiện đó có thể dễ phù hợp với partial index hơn:
+If an endpoint's business logic **always fetches only OPEN orders**, a query with that condition fixed is easier to match with a partial index:
 
 ```sql
 SELECT META(d).id, d.tenantId, d.createdAt
@@ -362,24 +362,24 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Khi dùng `@Query`, có thể cố định điều kiện nghiệp vụ và chỉ bind các giá trị thay đổi như `tenantId`. Tuy nhiên, câu truy vấn cuối cùng, cách chuẩn bị statement và kết quả `EXPLAIN` vẫn phải được kiểm tra trong phiên bản Couchbase đang triển khai.
+When using `@Query`, you can fix the business condition and bind only varying values like `tenantId`. Even so, the final query, statement preparation behavior, and `EXPLAIN` output must still be verified on the deployed Couchbase version.
 
-### 6.2. Sai khác về `NULL`, `MISSING` và giá trị mặc định
+### 6.2. Differences with `NULL`, `MISSING`, and Default Values
 
-Truy vấn `deleted = FALSE` **không tương đương** với ý nghĩa nghiệp vụ “chưa từng được đánh dấu deleted” nếu dữ liệu cũ không có trường `deleted`. Document thiếu trường (giá trị `MISSING`), document có `NULL` và document có Boolean `FALSE` là các trường hợp khác nhau trong SQL++.
+The query `deleted = FALSE` is **not equivalent** to the business meaning "never marked deleted" if legacy documents lack the `deleted` field. A document missing the field (`MISSING`), a document with `NULL`, and a document with Boolean `FALSE` are all distinct cases in SQL++.
 
-Nếu dữ liệu cũ chưa có `deleted`, bạn có hai hướng:
+If legacy data lacks `deleted`, you have two options:
 
-1. **Chuẩn hóa dữ liệu:** bổ sung `deleted = FALSE` cho các document thuộc diện đang hoạt động, rồi dùng predicate rõ ràng.
-2. **Đổi định nghĩa truy vấn và index:** xử lý rõ trường bị thiếu, ví dụ với logic phù hợp nghiệp vụ như `deleted = FALSE OR deleted IS MISSING`; cần thử `EXPLAIN` vì biểu thức phức tạp có thể ảnh hưởng khả năng dùng index.
+1. **Normalize the data:** backfill `deleted = FALSE` on active documents, then use a clean predicate.
+2. **Adjust the query and index definition:** handle missing fields explicitly according to business logic, e.g., `deleted = FALSE OR deleted IS MISSING`; test with `EXPLAIN` because complex expressions can affect index usage.
 
-Đừng chỉ tạo index `WHERE deleted = FALSE` rồi kỳ vọng truy vấn phải lấy cả document thiếu `deleted` có thể dùng index đó và vẫn đầy đủ kết quả.
+Do not simply create an index `WHERE deleted = FALSE` and expect a query that also needs documents missing `deleted` to use that index and still return complete results.
 
-## 7. Liên hệ với Spring Data Couchbase
+## 7. Connecting to Spring Data Couchbase
 
-### 7.1. Repository truy vấn loại entity
+### 7.1. Repositories Querying by Entity Type
 
-Định nghĩa repository:
+Repository definition:
 
 ```java
 import java.util.List;
@@ -395,7 +395,7 @@ public interface SalesOrderRepository
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 var result = repository
@@ -404,20 +404,20 @@ var result = repository
     );
 ```
 
-Spring Data Couchbase tạo SQL++ từ tên phương thức đối với truy vấn thuộc tính. Truy vấn có thể thêm bộ lọc theo loại entity dựa trên thông tin mapping, chẳng hạn `_class`, để không trả nhầm kiểu document trong collection dùng chung.
+Spring Data Couchbase generates SQL++ from the method name for property-based queries. The query may add an entity type filter based on mapping metadata, such as `_class`, to avoid returning wrong document types in a shared collection.
 
-Cần xem bản SQL++ thực được gửi để biết:
+Inspect the actual SQL++ sent to verify:
 
-- Bộ lọc kiểu dùng `_class`, alias khác, hay một điều kiện phức tạp hơn?
-- `status` là literal `"OPEN"` hay tham số của prepared query?
-- `deleted` được hiểu là Boolean `FALSE` hay logic chấp nhận `MISSING`?
-- Truy vấn lấy một projection nhỏ hay toàn bộ entity cùng metadata?
+- Does the type filter use `_class`, another alias, or a more complex condition?
+- Is `status` a literal `"OPEN"` or a prepared query parameter?
+- Is `deleted` interpreted as Boolean `FALSE` or logic accepting `MISSING`?
+- Does the query fetch a small projection or the full entity with metadata?
 
-Đặc biệt, tên Java method không thể thay thế `EXPLAIN`: việc có `AndDeletedFalse` không chứng minh index predicate đã tương thích với mọi phần khác của câu SQL++.
+In particular, a Java method name cannot replace `EXPLAIN`: having `AndDeletedFalse` does not prove the index predicate matches every other part of the SQL++ statement.
 
-### 7.2. Dùng `@Query` cho điều kiện nghiệp vụ cố định
+### 7.2. Using `@Query` for Fixed Business Conditions
 
-Một endpoint chỉ hiển thị đơn `OPEN` có thể khai báo câu truy vấn với literal:
+An endpoint displaying only `OPEN` orders can declare the query with a literal:
 
 ```java
 import java.util.List;
@@ -435,15 +435,15 @@ public interface SalesOrderRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là biểu thức hỗ trợ truy vấn ánh xạ entity của Spring Data Couchbase. Trong ngữ cảnh phù hợp, chúng giúp chọn các trường cho mapping và thêm bộ lọc kiểu. Chúng **không** tự động tạo index hoặc bảo đảm một index cụ thể được chọn.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are Spring Data Couchbase expressions supporting entity-mapped queries. In the proper context, they select fields for mapping and add the type filter. They do **not** automatically create indexes or guarantee a specific index is selected.
 
-Chỉ có `tenantId` là tham số biến đổi; trạng thái `OPEN` được cố định ở câu truy vấn. Điều này làm điều kiện nghiệp vụ rõ hơn so với dùng `status = $2` cho một endpoint chuyên biệt. Dẫu vậy, phải so sánh SQL++ thực tế với predicate index `_class = "salesOrder" AND status = "OPEN" AND deleted = FALSE` để xác minh khả năng dùng index.
+Only `tenantId` is a varying parameter; the `OPEN` status is fixed in the query. This makes the business condition clearer than using `status = $2` for a dedicated endpoint. Even then, compare the actual SQL++ with the index predicate `_class = "salesOrder" AND status = "OPEN" AND deleted = FALSE` to verify index eligibility.
 
-### 7.3. Khi dùng `CouchbaseTemplate`
+### 7.3. When Using `CouchbaseTemplate`
 
-`CouchbaseTemplate` cho phép xây dựng truy vấn linh hoạt và nhận kết quả được mapping thành entity. Nếu truy vấn đi qua SQL++, nó vẫn phải có đủ predicate cố định của partial index.
+`CouchbaseTemplate` lets you build flexible queries and receive results mapped to entities. If a query goes through SQL++, it still must include all fixed predicates of the partial index.
 
-Ví dụ, một template query tương đương:
+For example, an equivalent template query:
 
 ```sql
 SELECT META(d).id AS id, d.*
@@ -456,19 +456,19 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Đây là **SQL++ minh họa về mặt điều kiện**. Cấu trúc `SELECT` và các trường metadata để mapping trong `CouchbaseTemplate` phụ thuộc phiên bản và API sử dụng; không sao chép nguyên truy vấn vào ứng dụng rồi giả định nó mapping đúng mọi entity.
+This is **illustrative SQL++ for the conditions**. The exact `SELECT` clause and metadata fields for mapping in `CouchbaseTemplate` depend on the version and API used; do not copy this query verbatim into an application and assume it maps every entity properly.
 
-Nếu template tạo truy vấn dùng tham số `status` tự do, cần kiểm tra lại kế hoạch khi muốn tối ưu bằng partial index chỉ cho `OPEN`. API truy vấn thay đổi nhưng quy tắc logic của optimizer không thay đổi.
+If the template constructs a query with a free-form `status` parameter, re-verify the plan when optimizing with an `OPEN`-only partial index. The query API changes, but the optimizer's logical rules do not.
 
-### 7.4. Reactive API
+### 7.4. Reactive APIs
 
-`ReactiveCouchbaseRepository` hay API reactive của template giúp ứng dụng xử lý I/O bất đồng bộ, nhưng Query Service vẫn phải chọn và quét index. Nếu câu SQL++ không hàm ý predicate, reactive không khiến partial index trở nên hợp lệ. Hãy tối ưu câu truy vấn, index, projection, `LIMIT` và cách phân trang trước khi đánh giá hiệu năng tải đồng thời của `Mono`/`Flux`.
+`ReactiveCouchbaseRepository` or reactive template APIs help the application handle I/O asynchronously, yet the Query Service still has to choose and scan an index. If the SQL++ does not imply the predicate, reactive execution will not make a partial index eligible. Optimize the query, index, projection, `LIMIT`, and pagination before evaluating `Mono`/`Flux` concurrency performance.
 
-## 8. `EXPLAIN` và những dấu hiệu cần xem
+## 8. `EXPLAIN` and Indicators to Check
 
-### 8.1. Kiểm tra trước khi triển khai
+### 8.1. Verifying Before Deployment
 
-Sau khi tạo:
+After creating:
 
 ```sql
 CREATE INDEX ix_open_orders_tenant_created
@@ -480,7 +480,7 @@ WHERE `_class` = "salesOrder"
   AND `deleted` = FALSE;
 ```
 
-Chạy:
+Run:
 
 ```sql
 EXPLAIN
@@ -494,23 +494,23 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Kiểm tra các chi tiết:
+Check these details:
 
-| Dấu hiệu | Câu hỏi thực tế |
+| Indicator | Practical Question |
 | --- | --- |
-| `IndexScan` / `IndexScan3` | Có chọn `ix_open_orders_tenant_created` không? |
-| `spans` / phạm vi scan | Có giới hạn được theo `tenantId` và thứ tự thời gian không? |
-| `index_key` và `condition` | Khóa và predicate index có đúng như thiết kế không? |
-| `Fetch` | Có phải lấy JSON từ Data Service để đủ trường kết quả hay kiểm tra điều kiện không? |
-| `Filter` | Có nhiều entry bị loại sau khi index scan không? |
-| `Order` | `ORDER BY createdAt DESC` có cần sort bổ sung không? |
-| `Limit` | Đã giới hạn kết quả có hiệu quả trong kế hoạch chưa? |
+| `IndexScan` / `IndexScan3` | Does it select `ix_open_orders_tenant_created`? |
+| `spans` / scan range | Is it narrowed by `tenantId` and timestamp order? |
+| `index_key` and `condition` | Do the index keys and predicate match the design? |
+| `Fetch` | Does it have to fetch JSON from the Data Service to satisfy returned fields or check conditions? |
+| `Filter` | Are many entries filtered out after the index scan? |
+| `Order` | Does `ORDER BY createdAt DESC` require extra sorting? |
+| `Limit` | Is the result limit enforced effectively in the plan? |
 
-Tên operator hoặc chi tiết JSON thay đổi theo phiên bản; hãy đọc ý nghĩa kế hoạch thay vì chỉ tìm một trường tên cố định.
+Operator names or JSON details vary by version; read the plan's semantics rather than looking only for fixed field names.
 
-### 8.2. Thử truy vấn khác đúng một điều kiện
+### 8.2. Testing a Query Differing by One Condition
 
-So sánh truy vấn trên với:
+Compare the query above with:
 
 ```sql
 EXPLAIN
@@ -522,9 +522,9 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Truy vấn thứ hai **không lọc `status` và `deleted`**; do đó partial index chỉ chứa `OPEN AND deleted=FALSE` không đủ dữ liệu để trả mọi đơn. Đây là cách kiểm tra tại sao một index rất hiệu quả cho dashboard có thể không phục vụ màn hình “lịch sử toàn bộ đơn”.
+The second query **does not filter `status` and `deleted`**; therefore, the partial index containing only `OPEN AND deleted=FALSE` lacks the data needed to return all orders. This demonstrates why an index that is highly effective for a dashboard cannot serve an "all orders history" screen.
 
-### 8.3. Xem thông tin index và trạng thái build
+### 8.3. Checking Index Metadata and Build Status
 
 ```sql
 SELECT name, state, index_key, condition, is_primary
@@ -534,128 +534,128 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "business_docs";
 ```
 
-Xác nhận index đã được build và ở trạng thái sử dụng được (thường là `online`). Một `CREATE INDEX` hoàn tất về mặt câu lệnh không có nghĩa index luôn sẵn sàng ngay trên lượng dữ liệu lớn.
+Confirm the index is built and in a usable state (typically `online`). A `CREATE INDEX` statement completing syntactically does not mean the index is immediately ready on large datasets.
 
-Nếu index không được chọn, rà soát theo thứ tự:
+If the index is not selected, check in order:
 
-1. Có đúng bucket/scope/collection và đúng môi trường chạy query không?
-2. Giá trị discriminator thực có khớp `"salesOrder"` không?
-3. Truy vấn có hàm ý **toàn bộ** điều kiện `WHERE` của index không?
-4. Có `MISSING`/`NULL`/kiểu dữ liệu khác nhau giữa document cũ và mới không?
-5. Câu query là literal hay prepared statement với tham số động?
-6. Index đã `online` chưa, các khóa dẫn đầu có phù hợp predicate không?
-7. Optimizer có kế hoạch khác rẻ hơn không?
+1. Are the bucket/scope/collection and query environment correct?
+2. Does the actual discriminator value match `"salesOrder"`?
+3. Does the query imply **the entire** `WHERE` condition of the index?
+4. Are there `MISSING`/`NULL`/data type mismatches between old and new documents?
+5. Is the query using literals or a prepared statement with dynamic parameters?
+6. Is the index `online`, and do the leading keys match the predicates?
+7. Does the optimizer have another cheaper plan?
 
-Sau `EXPLAIN`, hãy đo Query Profile/metrics: entry được quét, document `Fetch`, thời gian query, độ trễ p95/p99 và mức sử dụng Index Service. Chỉ mục chỉ có giá trị nếu tác động của nó phù hợp với dữ liệu và tải thực.
+After `EXPLAIN`, measure Query Profile/metrics: scanned entries, document `Fetch` count, query duration, p95/p99 latency, and Index Service utilization. An index is only valuable if its impact fits real data and workload.
 
-## 9. Tác động của cập nhật, TTL, CAS, giao dịch và nhất quán
+## 9. Impact of Updates, TTL, CAS, Transactions, and Consistency
 
-### 9.1. Document đi vào hoặc rời khỏi partial index
+### 9.1. Documents Entering or Leaving a Partial Index
 
-Khi đơn hàng từ `OPEN` chuyển sang `PAID`, nó không còn thỏa predicate `status = "OPEN"`; index phải được cập nhật để không còn entry của đơn đó. Khi document mới được tạo với `OPEN`, index cần thêm entry. Khi đặt `deleted = TRUE` hoặc document hết hạn bởi TTL, các index cũng phải phản ánh sự thay đổi tương ứng.
+When an order transitions from `OPEN` to `PAID`, it no longer satisfies `status = "OPEN"`; the index must be updated to remove that order's entry. When a new document is created with `OPEN`, the index must add an entry. When `deleted = TRUE` is set or a document expires via TTL, indexes must also reflect the corresponding change.
 
-Do đó, dù partial index có ít entry hơn một index toàn phần, việc cập nhật trên trường điều kiện như `status` và `deleted` vẫn có chi phí. Với hệ thống chuyển trạng thái rất thường xuyên, hãy đo thêm write throughput và tải Index Service thay vì chỉ nhìn tốc độ đọc.
+Thus, even though a partial index has fewer entries than a full index, updating conditional fields like `status` and `deleted` still carries overhead. In systems with very frequent state transitions, measure write throughput and Index Service load rather than looking solely at read speed.
 
-### 9.2. Partial index không bảo đảm nhìn thấy cập nhật tức thì
+### 9.2. A Partial Index Does Not Guarantee Immediate Visibility of Updates
 
-GSI được cập nhật bất đồng bộ so với thao tác KV. Sau khi lưu:
+GSIs update asynchronously relative to KV operations. After saving:
 
 ```java
-// Minh họa logic nghiệp vụ, không phải implementation hoàn chỉnh.
+// Illustrates business logic, not a complete implementation.
 order.setStatus("OPEN");
 repository.save(order);
-// Một SQL++ query theo status ngay sau đó có thể chưa thấy mutation mới.
+// A SQL++ query by status immediately afterward might not see the new mutation yet.
 ```
 
-Trong ứng dụng dùng API bất đồng bộ hoặc reactive, còn phải đợi thao tác lưu hoàn tất đúng cách trước khi đánh giá hành vi read-after-write.
+In applications using asynchronous or reactive APIs, you must also ensure the save operation completes properly before evaluating read-after-write behavior.
 
-| Scan consistency của SQL++ | Hành vi cần hiểu |
+| SQL++ Scan Consistency | Behavior to Understand |
 | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu index bắt kịp các mutation trước khi quét; thường ít chờ hơn nhưng kết quả có thể tạm cũ |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation có liên quan tại thời điểm truy vấn; tăng độ mới của dữ liệu nhưng có thể tăng thời gian chờ |
+| `NOT_BOUNDED` | Does not require the index to catch up with mutations before scanning; usually lower wait time, but results can be temporarily stale |
+| `REQUEST_PLUS` | Waits for the index to catch up with relevant mutations at query time; improves data freshness, but can increase wait time |
 
-Nếu cần đọc lại một document theo ID đã biết, KV `findById` là đường truy cập trực tiếp và không phụ thuộc GSI. Nếu cần truy vấn danh sách theo điều kiện, lựa chọn scan consistency phải dựa trên yêu cầu nghiệp vụ và phiên bản Spring Data Couchbase/SDK hiện dùng.
+If you need to read back a document by an already known ID, KV `findById` is the direct path and does not depend on GSI. If you need conditional list queries, choose scan consistency based on business requirements and your Spring Data Couchbase/SDK version.
 
-### 9.3. CAS và giao dịch giải quyết vấn đề khác
+### 9.3. CAS and Transactions Solve Different Problems
 
-- **CAS** hỗ trợ cập nhật có kiểm tra phiên bản document, tránh ghi đè xung đột không mong muốn.
-- **Giao dịch** xử lý tính nguyên tử theo phạm vi thao tác và cơ chế giao dịch được sử dụng.
-- **Partial index** quyết định tập document có entry trong chỉ mục SQL++; **scan consistency** quyết định mức đồng bộ dữ liệu của truy vấn đối với index.
+- **CAS** supports updates with document version checks to prevent unintended conflicting overwrites.
+- **Transactions** handle atomicity according to the operation scope and transaction mechanism used.
+- **Partial indexes** determine which documents have entries in the SQL++ index; **scan consistency** determines how synchronized the query is with the index.
 
-Các cơ chế này phối hợp để xây dựng ứng dụng nhất quán nhưng không thể thay thế nhau. Ví dụ, dùng CAS khi chuyển trạng thái `OPEN → PAID` không đảm bảo SQL++ ở mức `NOT_BOUNDED` ngay lập tức loại đơn đó khỏi mọi kết quả.
+These mechanisms work together to build consistent applications, but cannot replace one another. For example, using CAS during an `OPEN → PAID` transition does not guarantee that a `NOT_BOUNDED` SQL++ query immediately excludes that order from all results.
 
-## 10. Lựa chọn partial index hay index toàn phần
+## 10. Choosing Between a Partial Index and a Full Index
 
-Khi thiết kế cho một collection, có thể dùng bảng quyết định sau:
+When designing for a collection, you can use the following decision table:
 
-| Tình huống | Giải pháp đáng cân nhắc | Lý do |
+| Scenario | Solution Worth Considering | Reason |
 | --- | --- | --- |
-| Collection dùng chung nhiều entity, repository chỉ hỏi một loại | Partial index theo discriminator thực tế | Giảm entry của các entity khác |
-| Dashboard luôn xem đơn `OPEN` và chưa xóa mềm | Partial index theo `status` + `deleted` | Tập đọc cố định, có thể nhỏ hơn tập đầy đủ |
-| API tìm nhiều trạng thái do người dùng chọn | Composite index toàn phần hoặc partial rộng hơn | Dynamic status có thể không hàm ý predicate cố định |
-| Hầu như toàn bộ document cùng loại và cùng trạng thái | Composite index thông thường | Partial predicate có thể tiết kiệm không đáng kể |
-| Nhiều màn hình cần cả đơn cũ/đã đóng | Index phục vụ truy vấn tổng quát | Partial index cho `OPEN` không chứa đủ dữ liệu |
-| Muốn tìm khách hàng chỉ theo ID | KV `findById` | Không cần SQL++ index |
-| Cần giữ “7 ngày gần nhất” bằng đồng hồ | Index theo thời gian + query range, cân nhắc TTL | Trạng thái thời gian động không phù hợp predicate cố định |
+| Shared collection with multiple entities; repository queries one type | Partial index on actual discriminator | Reduces entries from other entity types |
+| Dashboard always views non-soft-deleted `OPEN` orders | Partial index on `status` + `deleted` | Fixed read subset, likely smaller than the full set |
+| API searches multiple user-selected statuses | Full composite index or broader partial index | Dynamic status may not imply a fixed predicate |
+| Nearly all documents share the same type and status | Standard composite index | Partial predicate may yield negligible savings |
+| Many screens need old/closed orders too | Index serving general queries | An `OPEN`-only partial index lacks the required data |
+| Looking up customers only by ID | KV `findById` | Does not need a SQL++ index |
+| Need to keep "last 7 days" relative to the clock | Time-keyed index + range query, consider TTL | Moving time boundaries do not fit fixed predicates |
 
-Đừng tạo index riêng cho mọi biến thể kết hợp loại entity/trạng thái. Trước hết hãy gom các truy vấn quan trọng theo predicate, cân nhắc tỷ lệ document thỏa điều kiện, tần suất đọc/ghi và đo sự khác biệt giữa một index rộng với vài index chuyên biệt.
+Do not create a separate index for every entity-type/status combination. First group important queries by predicate, weigh the proportion of matching documents and read/write frequency, and measure the difference between one broad index and a few specialized indexes.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tạo index `WHERE _class = "salesOrder"` nhưng repository không chọn | Giá trị thực là tên class đầy đủ hoặc query sinh bộ lọc khác | Xem document thực, logging SQL++ và `EXPLAIN` |
-| Index `WHERE status = "OPEN"` ít khi dùng | Endpoint dùng `status = $1` hoặc hỏi nhiều trạng thái | Kiểm tra prepared query; cân nhắc literal cho endpoint cố định hoặc index toàn phần |
-| Một số document cũ không xuất hiện | Thiếu trường `deleted` hoặc type key khác với predicate | Kiểm tra dữ liệu legacy, xử lý `MISSING`/migration |
-| Index dùng được nhưng phải `Fetch` nhiều | Truy vấn trả toàn entity, index không cover projection | Thử projection hợp lý, đo trước khi tăng số khóa index |
-| Query vẫn phải sort | Nhiều trạng thái hoặc thứ tự khóa không tương thích `ORDER BY` | Xem `Order` trong `EXPLAIN`, thiết kế lại khóa và hướng sort |
-| Index rất nhỏ nhưng endpoint lịch sử lỗi hoặc chậm | Partial index thiếu đơn đã đóng, cần đường truy cập khác | Tạo index đáp ứng mẫu lịch sử, không ép dùng index `OPEN` |
-| Dữ liệu vừa đổi trạng thái vẫn xuất hiện thoáng qua | Index update bất đồng bộ, scan consistency | Đánh giá `REQUEST_PLUS` hoặc KV theo ID cho trường hợp cần tính mới |
+| Created index `WHERE _class = "salesOrder"` but repository skips it | Stored value is the full class name or query emits a different filter | Inspect actual documents, SQL++ logs, and `EXPLAIN` |
+| Index `WHERE status = "OPEN"` is rarely used | Endpoint uses `status = $1` or queries multiple statuses | Check prepared queries; consider a literal for fixed endpoints or a full index |
+| Some legacy documents do not appear | Missing `deleted` field or type key differs from predicate | Inspect legacy data, handle `MISSING`/migration |
+| Index is used but `Fetch` count is high | Query returns full entity, index does not cover projection | Try an appropriate projection, measure before adding index keys |
+| Query still sorts | Multiple statuses or key order incompatible with `ORDER BY` | Check `Order` in `EXPLAIN`, redesign keys and sort direction |
+| Very small index, yet history endpoint fails or is slow | Partial index lacks closed orders and needs another path | Create an index matching the history pattern; do not force the `OPEN` index |
+| Recently changed-status data appears briefly | Asynchronous index updates, scan consistency | Evaluate `REQUEST_PLUS` or KV by ID when freshness is required |
 
-## 11. Bài thực hành: chọn điều kiện index cho ba endpoint
+## 11. Practice Exercise: Choosing Index Conditions for Three Endpoints
 
-Giả sử collection `commerce.sales.business_docs` có 2 triệu document: 1,4 triệu `salesOrder`, 600 nghìn `refund`. Trong nhóm đơn hàng, 8% có `status = "OPEN"`, 3% được đánh dấu `deleted = TRUE`; các tỷ lệ chỉ mang tính minh họa.
+Suppose `commerce.sales.business_docs` has 2 million documents: 1.4 million `salesOrder`, 600 thousand `refund`. Among the orders, 8% have `status = "OPEN"`, and 3% are marked `deleted = TRUE`; these ratios are illustrative only.
 
-Hệ thống cung cấp:
+The system exposes:
 
-1. `GET /tenants/{id}/orders/open`: xem 20 đơn `OPEN` chưa xóa mềm mới nhất.
-2. `GET /tenants/{id}/orders`: xem toàn bộ đơn của tenant, bất kể trạng thái, chưa xóa mềm.
-3. `GET /tenants/{id}/refunds`: xem lịch sử hoàn tiền của tenant.
+1. `GET /tenants/{id}/orders/open`: view the 20 latest non-soft-deleted `OPEN` orders.
+2. `GET /tenants/{id}/orders`: view all non-soft-deleted orders for a tenant, regardless of status.
+3. `GET /tenants/{id}/refunds`: view a tenant's refund history.
 
-**Bước 1 — Viết predicate đúng cho từng endpoint.**
+**Step 1 — Write the exact predicates for each endpoint.**
 
 ```sql
--- A: đơn mở
+-- A: open orders
 WHERE _class = "salesOrder"
   AND status = "OPEN"
   AND deleted = FALSE
   AND tenantId = $tenantId
 
--- B: mọi đơn chưa xóa
+-- B: all non-deleted orders
 WHERE _class = "salesOrder"
   AND deleted = FALSE
   AND tenantId = $tenantId
 
--- C: hoàn tiền
+-- C: refunds
 WHERE _class = "refund"
   AND tenantId = $tenantId
 ```
 
-**Bước 2 — Thiết kế index ứng viên.** Chọn `(tenantId, createdAt DESC)` cho A với predicate kết hợp theo loại, trạng thái, xóa mềm. B cần index rộng hơn với predicate `_class = "salesOrder" AND deleted = FALSE`. C có thể dùng index chỉ theo `_class = "refund"` với khóa phù hợp truy vấn của lịch sử hoàn tiền.
+**Step 2 — Design candidate indexes.** Choose `(tenantId, createdAt DESC)` for A with the combined predicate for type, status, and soft-delete. B needs a broader index with predicate `_class = "salesOrder" AND deleted = FALSE`. C can use an index scoped only to `_class = "refund"` with keys matching the refund history query.
 
-**Bước 3 — So sánh kích thước và khả năng dùng lại.** A có thể ít entry hơn B, nhưng A không thể làm nguồn dữ liệu hoàn chỉnh cho B. Với tỷ lệ `OPEN` chỉ 8%, việc giới hạn phạm vi có thể đáng giá nếu A là endpoint nóng; nếu A ít gọi, có thể chỉ giữ index B để giảm số index phải bảo trì.
+**Step 3 — Compare size and reusability.** A can hold fewer entries than B, but A cannot serve as the complete data source for B. At only 8% `OPEN`, narrowing the scope may be worthwhile if A is a hot endpoint; if A is rarely called, keeping only index B reduces the number of indexes to maintain.
 
-**Bước 4 — Kiểm tra SQL++ phát sinh từ Spring Data.** Nếu `@TypeAlias` không khớp `_class` của document thật hoặc repository dùng tham số động cho trạng thái, kế hoạch có thể khác dự tính. Chạy `EXPLAIN` trên từng câu SQL++ thực tế và quan sát `IndexScan`, `Fetch`, `Order`.
+**Step 4 — Check the SQL++ emitted by Spring Data.** If `@TypeAlias` does not match `_class` in actual documents or the repository uses a dynamic parameter for status, the plan may differ from expectations. Run `EXPLAIN` on each actual SQL++ statement and inspect `IndexScan`, `Fetch`, and `Order`.
 
-**Bước 5 — Đo vận hành.** Theo dõi latency endpoint, số index entry quét, thời gian cập nhật khi chuyển `OPEN → PAID`, kích thước index, và ảnh hưởng của scan consistency khi UI yêu cầu thấy trạng thái mới.
+**Step 5 — Measure operationally.** Monitor endpoint latency, scanned index entries, update time during `OPEN → PAID` transitions, index size, and the impact of scan consistency when the UI expects fresh status visibility.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Trong `CREATE INDEX ... ON (...) WHERE ...`, phần khóa index khác phần predicate ở vai trò nào?
-2. Vì sao `WHERE _class = "salesOrder"` chỉ phù hợp nếu document và bộ lọc kiểu từ repository thực sự dùng giá trị `"salesOrder"`?
-3. Với index `WHERE status = "OPEN" AND deleted = FALSE`, truy vấn chỉ lọc `status = "OPEN"` có thể dùng index để trả **mọi** đơn đang mở không? Vì sao?
-4. Khi một derived repository method nhận `status` là tham số, vì sao không nên mặc định partial index cho `"OPEN"` sẽ luôn được sử dụng?
-5. Một document cũ không có trường `deleted` có thỏa `deleted = FALSE` không? Điều này ảnh hưởng index và kết quả truy vấn thế nào?
-6. Tại sao partial index không thay thế kiểm tra quyền tenant hoặc cấu hình scan consistency?
+1. In `CREATE INDEX ... ON (...) WHERE ...`, how do the index keys differ in role from the index predicate?
+2. Why is `WHERE _class = "salesOrder"` only suitable if actual documents and repository type filters truly use `"salesOrder"`?
+3. With an index `WHERE status = "OPEN" AND deleted = FALSE`, can a query filtering only `status = "OPEN"` use that index to return **all** open orders? Why or why not?
+4. When a derived repository method accepts `status` as a parameter, why shouldn't you assume a partial index for `"OPEN"` will always be used?
+5. Does a legacy document lacking the `deleted` field satisfy `deleted = FALSE`? How does this affect indexes and query results?
+6. Why does a partial index not replace tenant authorization checks or scan consistency configuration?
 
-**Kết luận:** Chỉ mục có điều kiện giúp Spring Data Couchbase tập trung tài nguyên index vào **đúng tập document được truy vấn thường xuyên**. Để dùng hiệu quả, cần xác nhận discriminator và giá trị lưu thật, thiết kế predicate cho điều kiện nghiệp vụ ổn định, bảo đảm SQL++ của repository hoặc template **hàm ý được** predicate của index, rồi xác minh kế hoạch bằng `EXPLAIN`. Chỉ chọn partial index khi lợi ích đọc và chi phí lưu trữ đủ bù cho công việc cập nhật, vận hành và nhu cầu phục vụ những truy vấn rộng hơn.
+**Conclusion:** Conditional indexes help Spring Data Couchbase focus index resources on **the exact subset of documents queried most frequently**. To use them effectively, verify the discriminator and actually stored values, design predicates for stable business conditions, ensure repository or template SQL++ **implies** the index predicate, and confirm the plan with `EXPLAIN`. Choose a partial index only when read gains and storage savings outweigh update work, operational complexity, and the need to serve broader queries.

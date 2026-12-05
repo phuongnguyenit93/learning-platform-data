@@ -1,25 +1,25 @@
-# Kiểm soát danh tính và thông tin xác thực khi theo referral
+# Controlling Identity and Credentials When Following Referrals
 
-Trong hệ thống LDAP có nhiều domain, máy chủ hoặc phân vùng dữ liệu, một thao tác tìm kiếm đôi khi nhận được **referral**: lời giới thiệu đến một LDAP server khác có thể biết vị trí entry cần truy cập. Theo referral có thể làm tăng khả năng tìm đúng dữ liệu, nhưng đồng thời mở ra một **ranh giới tin cậy mới**. Khi client tạo kết nối tới máy chủ được chỉ dẫn, nó sẽ dùng danh tính nào, có truyền lại mật khẩu cũ không, đường truyền có được bảo vệ không và server đích có được phép đọc dữ liệu người dùng không?
+In an LDAP system spanning multiple domains, servers, or data partitions, a search operation sometimes receives a **referral**: a pointer to another LDAP server that may know the location of the requested entry. Following referrals can increase the likelihood of finding the right data, but it also opens a **new trust boundary**. When the client opens a connection to the referred server, which identity does it use, does it resend the old password, is the transport protected, and is the target server permitted to read user data?
 
-Bài học thuộc chương **Referrals và topology** của mô-đun `SPRING_DATA_LDAP`. Ta sẽ xây chính sách bảo vệ danh tính và thông tin xác thực khi dùng Spring Data LDAP, Spring LDAP `LdapTemplate`, JNDI và nhiều `ContextSource`. Mục tiêu không phải bật tùy chọn `follow` để mọi referral tự hoạt động, mà là biết khi nào được phép theo, **theo bằng tài khoản nào** và kiểm chứng rằng không có thông tin xác thực bị gửi đến đích ngoài chính sách.
+This lesson belongs to the **Referrals and Topology** chapter of the `SPRING_DATA_LDAP` module. We will establish a policy to protect identity and credentials when using Spring Data LDAP, Spring LDAP `LdapTemplate`, JNDI, and multiple `ContextSource` instances. The goal is not to turn on `follow` so every referral runs automatically, but to know when following is permitted, **which account to follow with**, and how to verify that no credentials are sent to out-of-policy targets.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **LDAP Referral** và **SearchResultReference**, phân biệt chúng với alias, replication và load-balancing.
-2. Đọc một LDAP URL và nhận ra địa chỉ máy chủ đích, base DN, scope, filter cùng rủi ro bảo mật.
-3. Phân biệt `java.naming.referral=ignore`, `follow`, `throw` trong JNDI; cấu hình qua Spring LDAP hoặc Spring Boot.
-4. Hiểu vì sao **Bind DN và mật khẩu trên kết nối nguồn không được coi là hợp lệ cho mọi referral**.
-5. Thiết kế chính sách **fail closed**: endpoint được phép, TLS, quyền tối thiểu, credential riêng, giới hạn số lần chuyển tiếp và kết quả một phần.
-6. Cấu hình nhiều `LdapContextSource`/`LdapTemplate` cho các domain đã được phê duyệt, tránh tự động chuyển credential.
-7. Tích hợp repository/ODM, DN, `objectClass` và filter an toàn mà không làm mất ranh giới xác thực.
-8. Kiểm thử referral giả mạo, downgrade sang `ldap://`, loop, lỗi chứng chỉ, ACL và kết quả Search chưa đầy đủ.
+1. Explain **LDAP Referrals** and **SearchResultReference**, distinguishing them from aliases, replication, and load balancing.
+2. Read an LDAP URL and identify the target host, base DN, scope, filter, and security risks.
+3. Distinguish `java.naming.referral=ignore`, `follow`, and `throw` in JNDI; configure them via Spring LDAP or Spring Boot.
+4. Understand why **the Bind DN and password on the source connection must not be assumed valid for all referrals**.
+5. Design a **fail-closed** policy: allowed endpoints, TLS, least privilege, separate credentials, hop limits, and partial results.
+6. Configure multiple `LdapContextSource`/`LdapTemplate` beans for approved domains, avoiding automatic credential forwarding.
+7. Integrate repositories/ODM, DNs, `objectClass`, and safe filters without breaking authentication boundaries.
+8. Test spoofed referrals, downgrades to `ldap://`, loops, certificate errors, ACLs, and incomplete Search results.
 
-## 2. Bối cảnh: nhiều directory trong một topology
+## 2. Context: Multiple Directories in One Topology
 
-Giả sử công ty có hai directory:
+Suppose a company has two directories:
 
 ~~~text
 LDAP A – ldap-core.example.org
@@ -34,172 +34,172 @@ LDAP B – ldap-emea.example.org
       └── uid=anna ◀────────┘
 ~~~
 
-Hai server quản lý những naming context khác nhau. Khi client truy vấn dữ liệu ở vùng EMEA thông qua LDAP A, máy chủ A có thể trả về URL gợi ý:
+The two servers manage different naming contexts. When a client queries data in the EMEA region through LDAP A, Server A may return a suggested URL:
 
 ~~~text
 ldaps://ldap-emea.example.org:636/dc=emea,dc=example,dc=org
 ~~~
 
-URL này có nghĩa **máy chủ đích có thể xử lý tiếp yêu cầu**. Nó không tự chứng minh máy chủ đó thuộc tổ chức, được tin cậy, có TLS hợp lệ hay được phép nhận credential của client.
+This URL means **the target server may be able to handle the request next**. It does not by itself prove that the server belongs to the organization, is trusted, has valid TLS, or is authorized to receive client credentials.
 
-### Danh tính của hai service account
+### Identities of the Two Service Accounts
 
-| Thành phần | LDAP A | LDAP B |
+| Component | LDAP A | LDAP B |
 | --- | --- | --- |
-| URI kết nối | `ldaps://ldap-core.example.org:636` | `ldaps://ldap-emea.example.org:636` |
-| Base của ContextSource | `dc=example,dc=org` | `dc=emea,dc=example,dc=org` |
+| Connection URI | `ldaps://ldap-core.example.org:636` | `ldaps://ldap-emea.example.org:636` |
+| ContextSource base | `dc=example,dc=org` | `dc=emea,dc=example,dc=org` |
 | Bind DN | `cn=svc-core-reader,ou=service,dc=example,dc=org` | `cn=svc-emea-reader,ou=service,dc=emea,dc=example,dc=org` |
 | Secret | `LDAP_CORE_PASSWORD` | `LDAP_EMEA_PASSWORD` |
-| Quyền | Search được các entry được cấp tại A | Search được các entry được cấp tại B |
+| Permissions | Search granted entries on A | Search granted entries on B |
 
-**Không chia sẻ mật khẩu mặc định giữa hai nơi.** Tên Bind DN chỉ là một phần của danh tính; quyền đọc/sửa do ACL, quy tắc xác thực và chính sách của từng directory quyết định. Ngay cả khi cùng một username xuất hiện ở hai server, không có nghĩa mật khẩu hoặc quyền sử dụng được phép chuyển qua lại.
+**Do not share passwords by default between the two directories.** The Bind DN name is only part of an identity; read/write permissions are governed by ACLs, authentication rules, and each directory's policies. Even if the same username appears on both servers, it does not mean passwords or usage permissions can carry over.
 
-## 3. Referral ở mức giao thức là gì?
+## 3. What Is a Referral at the Protocol Level?
 
-Theo RFC 4511, một LDAP server có thể trả **resultCode 10 – referral** nếu nó không thể/không muốn xử lý yêu cầu và biết nơi có thể xử lý. Referral chứa một hay nhiều URI của dịch vụ khác.
+Per RFC 4511, an LDAP server can return **resultCode 10 – referral** if it cannot or will not process a request and knows where it can be handled. A referral contains one or more URIs of another service.
 
-Với Search, có thêm tình huống **SearchResultReference**: server tìm được search base, bắt đầu trả các entry tại chỗ, nhưng gặp dữ liệu được phân chia trên server khác. Khi đó response có thể gồm **các entry cục bộ và continuation reference**. Không được tự hiểu rằng các entry đã nhận là **toàn bộ** kết quả.
+For Search, there is an additional situation—**SearchResultReference**: the server locates the search base and starts returning local entries, but encounters data partitioned onto another server. The response can then include **local entries and continuation references**. Already-received entries must not be assumed to be the **entire** result.
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring LDAP client
     participant A as LDAP A
     participant B as LDAP B
-    App->>A: Search dưới dc=example,dc=org
-    A-->>App: SearchResultEntry (vùng core)
-    A-->>App: SearchResultReference (URL vùng EMEA)
-    Note over App: Quyết định có được truy cập B không
-    alt B được phê duyệt, có credential riêng
-        App->>B: Kết nối TLS, Bind bằng svc-emea-reader
-        B-->>App: Kết quả theo ACL tại B
-    else Referral không được phép
-        App-->>App: Không kết nối tới B; báo partial/blocked
+    App->>A: Search under dc=example,dc=org
+    A-->>App: SearchResultEntry (core partition)
+    A-->>App: SearchResultReference (EMEA partition URL)
+    Note over App: Decide whether access to B is permitted
+    alt B is approved, with separate credentials
+        App->>B: TLS connection, Bind with svc-emea-reader
+        B-->>App: Results per ACL on B
+    else Referral not permitted
+        App-->>App: Do not connect to B; report partial/blocked
     end
 ~~~
 
-### Referral không phải alias hoặc replica
+### Referrals Are Neither Aliases Nor Replicas
 
-| Cơ chế | Bản chất | Ảnh hưởng đến danh tính |
+| Mechanism | Nature | Impact on identity |
 | --- | --- | --- |
-| **Referral** | Server giới thiệu URI khác để xử lý tiếp. | Client có thể tạo kết nối/Bind mới. |
-| **SearchResultReference** | Phần tham chiếu tới phân vùng khác trong kết quả Search. | Kết quả có thể chưa đầy đủ nếu không theo. |
-| **Alias** | Entry LDAP tham chiếu tên khác, có cơ chế dereference riêng. | Không đồng nghĩa tự kết nối sang server khác. |
-| **Replication / failover URL** | Nhiều server có dữ liệu sao chép/phục vụ cùng mục tiêu. | Phải đánh giá chính sách từng server; không phải referral theo nghĩa giao thức. |
+| **Referral** | Server suggests another URI to continue processing. | Client may establish a new connection/Bind. |
+| **SearchResultReference** | Reference to another partition within Search results. | Results may be incomplete if not followed. |
+| **Alias** | LDAP entry referencing another name, with its own dereferencing mechanism. | Does not imply connecting to another server. |
+| **Replication / failover URL** | Multiple servers holding replicated data/serving the same goal. | Must evaluate each server's policy; not a protocol referral. |
 
-Cấu hình một mảng URL trong `LdapContextSource` cho dự phòng kết nối **không thay thế** thiết kế referral. Ngược lại, việc theo referral không bảo đảm các đích đều là bản sao của nhau.
+Configuring an array of URLs in `LdapContextSource` for connection failover **does not replace** referral design. Conversely, following referrals does not guarantee targets are replicas of each other.
 
-## 4. Cấu trúc LDAP URL và những dữ liệu cần kiểm tra
+## 4. LDAP URL Structure and Data That Must Be Checked
 
-Theo RFC 4516, một LDAP URL có thể mang:
+Per RFC 4516, an LDAP URL can carry:
 
 ~~~text
 ldap[s]://host:port/dn?attributes?scope?filter?extensions
 ~~~
 
-Ví dụ để hình dung:
+Illustrative example:
 
 ~~~text
 ldaps://ldap-emea.example.org:636/ou=people,dc=emea,dc=example,dc=org
 ~~~
 
-Các thành phần cần chính sách kiểm soát:
+Components requiring policy control:
 
-| Phần URL | Ý nghĩa | Rủi ro nếu tin vô điều kiện |
+| URL part | Meaning | Risk if trusted unconditionally |
 | --- | --- | --- |
-| Scheme `ldap`/`ldaps` | Giao thức kết nối, bảo vệ transport. | Hạ cấp từ TLS sang kết nối không mã hóa. |
-| Host | Server đích. | Truy cập host không được phê duyệt, DNS độc hại hoặc SSRF. |
-| Port | Cổng máy chủ. | Kết nối tới dịch vụ bất ngờ. |
-| DN | Base hoặc entry mới của operation. | Truy vấn/sửa ngoài nhánh được cấp phép. |
-| Attribute list | Thuộc tính được yêu cầu trả về. | Lộ thuộc tính không cần thiết nếu ACL/ứng dụng yếu. |
-| Scope | Phạm vi Search. | Tăng từ ONELEVEL sang SUBTREE ngoài chủ đích. |
-| Filter | Điều kiện Search có thể thay đổi trên referral. | Nới phạm vi truy vấn, thay đổi nghĩa nghiệp vụ. |
-| Extension | Thông tin bổ sung, có thể mang quy tắc đặc thù. | Hành vi không dự kiến của provider. |
+| Scheme `ldap`/`ldaps` | Connection protocol, transport protection. | Downgrading from TLS to an unencrypted connection. |
+| Host | Target server. | Connecting to unapproved hosts, malicious DNS, or SSRF. |
+| Port | Server port. | Connecting to unexpected services. |
+| DN | New base or target entry of the operation. | Querying/modifying outside authorized branches. |
+| Attribute list | Attributes requested to be returned. | Exposing unnecessary attributes if ACLs/application checks are weak. |
+| Scope | Search scope. | Unintentionally widening from ONELEVEL to SUBTREE. |
+| Filter | Search condition that may change in a referral. | Broadening query scope, altering business semantics. |
+| Extension | Additional info, potentially carrying custom rules. | Unexpected provider behavior. |
 
-**Chính sách không được chỉ so sánh chuỗi host đơn thuần.** Cần kiểm tra scheme, host chuẩn hóa, port, đích DNS/IP phù hợp, vùng DN được phép, loại thao tác, giới hạn Search và tính hợp lệ của certificate. Nếu referral URL không có DN hoặc tham số Search, RFC có quy tắc kế thừa một số thành phần của request ban đầu; ứng dụng vẫn phải xét **yêu cầu hiệu dụng cuối cùng** chứ không chỉ phần xuất hiện trong URL.
+**Policies must not rely solely on naive host string comparison.** Check the scheme, normalized host, port, resolved DNS/IP targets, permitted DN subtrees, operation type, Search limits, and certificate validity. If a referral URL omits the DN or Search parameters, the RFC defines rules to inherit some components from the original request; the application must still evaluate the **effective final request**, not just the fields explicitly present in the URL.
 
-Không đặt username/password vào LDAP URL và không coi referral URL là chỉ thị cấp quyền.
+Never embed usernames/passwords in LDAP URLs, and never treat a referral URL as an authorization grant.
 
-## 5. Ba chế độ JNDI: ignore, follow và throw
+## 5. Three JNDI Modes: ignore, follow, and throw
 
-JNDI có thuộc tính `Context.REFERRAL` (tên môi trường `java.naming.referral`) với ba giá trị:
+JNDI has the `Context.REFERRAL` property (environment key `java.naming.referral`) with three values:
 
-| Chế độ | Hành vi khái quát | Đánh giá bảo mật |
+| Mode | General behavior | Security assessment |
 | --- | --- | --- |
-| `ignore` | Không chủ động theo referral. Provider có thể dùng control đặc thù; Search thiếu phần đích có thể sinh `PartialResultException`. | Tránh việc tự kết nối tới đích khác, nhưng phải xử lý dữ liệu thiếu. |
-| `follow` | Cho phép provider tự động theo referral. | Chỉ dùng khi đã hiểu/cấu hình chính sách target, credentials, TLS và giới hạn follow. |
-| `throw` | Đưa sự kiện referral lên cho tầng gọi xử lý (thường qua `ReferralException`). | Thích hợp khi muốn fail closed và tự phê duyệt đích. |
+| `ignore` | Does not actively follow referrals. Provider may use specific controls; incomplete Searches may throw `PartialResultException`. | Avoids auto-connecting to other targets, but missing data must be handled. |
+| `follow` | Allows the provider to follow referrals automatically. | Use only after understanding/configuring target, credential, TLS, and follow-limit policies. |
+| `throw` | Raises referral events to the caller (typically via `ReferralException`) to decide handling. | Suitable for fail-closed behavior and explicit target approval. |
 
-Hành vi chi tiết phụ thuộc JNDI provider và LDAP server. **Không mặc định cả ba chế độ luôn cho cùng số entry Search** hoặc kết quả đã hoàn chỉnh.
+Detailed behavior depends on the JNDI provider and LDAP server. **Never assume all three modes always return the same Search entry count** or complete results.
 
-### Điều gì xảy ra khi bật follow?
+### What Happens When follow Is Enabled?
 
-Một lỗi tư duy thường gặp là: “Referral chỉ như chuyển hướng HTTP, provider sẽ tự xử lý an toàn.” Thực tế, provider cần tạo kết nối tới server khác và chọn thông tin xác thực để Bind. Tùy implementation/cách gọi, nó có thể **kế thừa môi trường JNDI** từ context nguồn, gồm principal hoặc credentials. Bởi vậy **không có cơ sở để kết luận bật follow sẽ không chuyển credential**.
+A common mental trap is: "Referrals are just like HTTP redirects; the provider handles them safely." In reality, the provider must connect to another server and choose credentials for Binding. Depending on the implementation and call pattern, it can **inherit the JNDI environment** from the source context, including principal or credentials. Therefore, **there is no basis to conclude that enabling `follow` will never forward credentials**.
 
-Theo Java JNDI API, `ReferralException.getReferralContext()` tạo context referral từ **environment của context nguồn**; bản `getReferralContext(Hashtable env)` cho phép chỉ định environment khác. Gọi phiên bản không tham số khi chưa kiểm soát môi trường là rủi ro nếu context nguồn có mật khẩu dịch vụ nhạy cảm.
+According to the Java JNDI API, `ReferralException.getReferralContext()` creates a referral context from the **source context's environment**; the `getReferralContext(Hashtable env)` overload allows specifying a different environment. Calling the no-argument overload without controlling the environment is risky if the source context holds sensitive service passwords.
 
-**Chính sách đề xuất cho ứng dụng không kiểm soát hoàn toàn topology:** mặc định `throw`, không theo referral ngoài kế hoạch; sau đó kết nối tới các server đã biết bằng context/credential **được cấu hình riêng**.
+**Recommended policy for applications without full control over topology:** default to `throw`, do not follow unplanned referrals; then connect to known servers using **separately configured** contexts/credentials.
 
-## 6. Danh tính phải được tách cho từng đích
+## 6. Identities Must Be Separated Per Target
 
-Có ba danh tính khác nhau cần giữ rõ:
+Three distinct identities must be kept clear:
 
-1. **Danh tính người gọi HTTP:** người đã xác thực vào ứng dụng (ví dụ qua session hoặc OAuth/OIDC).
-2. **Danh tính Bind tới LDAP A:** tài khoản dịch vụ, chẳng hạn `svc-core-reader`.
-3. **Danh tính Bind tới LDAP B:** tài khoản khác, chẳng hạn `svc-emea-reader`.
+1. **HTTP caller identity:** the user authenticated into the application (e.g., via session or OAuth/OIDC).
+2. **Bind identity to LDAP A:** a service account, such as `svc-core-reader`.
+3. **Bind identity to LDAP B:** a different account, such as `svc-emea-reader`.
 
 ~~~mermaid
 flowchart TD
-    U["Người gọi API<br/>quyền theo ứng dụng"] --> S["DirectorySearchService"]
+    U["API Caller<br/>application-level permissions"] --> S["DirectorySearchService"]
     S --> A["ContextSource A<br/>svc-core-reader + secret A"]
     S --> B["ContextSource B<br/>svc-emea-reader + secret B"]
     A --> OA["ACL LDAP A<br/>dc=example,dc=org"]
     B --> OB["ACL LDAP B<br/>dc=emea,dc=example,dc=org"]
-    A -. "Không sao chép mật khẩu A" .-> B
+    A -. "Do not copy password A" .-> B
 ~~~
 
-**Bind LDAP thành công không đồng nghĩa người gọi API đã được xác thực.** Ngược lại, một người dùng được phép xem danh bạ ở vùng core chưa chắc được xem danh bạ ở vùng EMEA. Authorization phải đánh giá cả **actor**, **vùng dữ liệu** và **operation**.
+**A successful LDAP Bind does not mean the API caller is authorized.** Conversely, a user allowed to view the directory in the core partition is not automatically allowed to view the directory in the EMEA partition. Authorization must evaluate **actor**, **data partition**, and **operation**.
 
-### Không dùng mật khẩu người dùng cuối làm credential fallback
+### Never Use End-User Passwords as Fallback Credentials
 
-Nếu một ứng dụng xử lý login người dùng bằng LDAP, không được mặc định gửi mật khẩu họ vừa nhập tới mọi target được referral giới thiệu. Điều này có thể làm lộ mật khẩu sang directory khác hoặc endpoint bị chiếm quyền.
+If an application handles user login via LDAP, it must not blindly send the password they just entered to any target referred by a referral. Doing so can leak the password to another directory or a compromised endpoint.
 
-Khi thật sự cần xác thực liên vùng, nên dùng cơ chế federation hoặc phương án authentication được tổ chức phê duyệt; nếu phải Bind trực tiếp tới một vùng khác, xác định rõ destination, trust, user identity, consent/policy và TLS trước khi làm. Không giải quyết bằng “thử Bind mật khẩu của người dùng lên mọi referral”.
+When cross-region authentication is genuinely needed, use federation mechanisms or an organization-approved authentication scheme; if direct Binding to another partition is required, explicitly define destination, trust, user identity, consent/policy, and TLS beforehand. Never solve this by "trying the user's password against every referral".
 
-## 7. Các quyết định an toàn trước khi theo referral
+## 7. Security Checks Before Following a Referral
 
-Một referral chỉ được tiếp tục nếu tất cả kiểm tra bắt buộc đều đạt.
+A referral should proceed only if all mandatory checks pass.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận referral/continuation reference"] --> B{"Đích có trong allowlist?"}
-    B -->|"Không"| F["Từ chối và đánh dấu kết quả không đầy đủ"]
-    B -->|"Có"| C{"Scheme, host, port,<br/>DNS/IP và TLS hợp lệ?"}
-    C -->|"Không"| F
-    C -->|"Có"| D{"Base DN, scope, filter<br/>và operation được phép?"}
-    D -->|"Không"| F
-    D -->|"Có"| E{"Có credential riêng<br/>với quyền tối thiểu?"}
-    E -->|"Không"| F
-    E -->|"Có"| G{"Giới hạn hop,<br/>timeout, visited targets?"}
-    G -->|"Không"| F
-    G -->|"Có"| H["Tạo context đích được kiểm soát"]
-    H --> I["Search theo ACL của đích"]
-    I --> J["Gắn provenance và trạng thái completeness"]
+    A["Receive referral/continuation reference"] --> B{"Is target in allowlist?"}
+    B -->|"No"| F["Reject and mark result incomplete"]
+    B -->|"Yes"| C{"Are scheme, host, port,<br/>DNS/IP, and TLS valid?"}
+    C -->|"No"| F
+    C -->|"Yes"| D{"Are base DN, scope, filter,<br/>and operation permitted?"}
+    D -->|"No"| F
+    D -->|"Yes"| E{"Separate credential<br/>with least privilege available?"}
+    E -->|"No"| F
+    E -->|"Yes"| G{"Within hop limit,<br/>timeout, visited targets?"}
+    G -->|"No"| F
+    G -->|"Yes"| H["Create controlled target context"]
+    H --> I["Search per target ACL"]
+    I --> J["Attach provenance and completeness status"]
 ~~~
 
-Các quy tắc cụ thể:
+Specific rules:
 
-- **Allowlist rõ ràng:** dùng một danh sách cấu hình có kiểm soát của `scheme + hostname + port + base DN`; đừng nhận địa chỉ bất kỳ từ response LDAP hoặc HTTP client.
-- **Chống SSRF:** áp egress firewall/network policy, kiểm tra DNS/IP không đi tới metadata service, loopback hoặc mạng không được phép; cân nhắc DNS rebinding và thay đổi kết quả phân giải giữa lúc kiểm tra và kết nối.
-- **TLS bắt buộc:** chỉ nối đến server đích bằng LDAPS hoặc StartTLS được thiết lập đúng **trước Simple Bind**, kiểm tra hostname/SAN và chain CA; không fallback sang plaintext.
-- **Credential theo đích:** mỗi target có Bind DN và secret riêng; tuyệt đối không copy `Context.SECURITY_CREDENTIALS` từ nguồn.
-- **Giới hạn quyền:** reader chỉ Search/đọc thuộc tính được phép, không dùng admin để “cho referral hoạt động”.
-- **Giới hạn độ sâu:** hạn chế số bước chuyển tiếp, số server, tổng thời gian, số entry và ghi lại target đã ghé để ngăn vòng lặp.
-- **Chính sách dữ liệu:** nếu một region bắt buộc mà không truy cập được, trả trạng thái lỗi hoặc kết quả một phần **có đánh dấu**, không âm thầm báo “không có user”.
-- **Không tự động follow với thao tác ghi:** Add/Modify/Delete/Rename chuyển sang naming context khác cần kiểm tra quyền, tính duy nhất DN, idempotency và hậu quả khi thao tác không thành công.
+- **Explicit allowlist:** maintain a controlled configuration list of `scheme + hostname + port + base DN`; never accept arbitrary addresses from LDAP responses or HTTP clients.
+- **SSRF protection:** enforce egress firewalls/network policies and verify DNS/IPs do not resolve to metadata services, loopback, or disallowed networks; account for DNS rebinding and resolution changes between check time and connection time.
+- **Mandatory TLS:** connect to target servers only via LDAPS or properly established StartTLS **before Simple Bind**, verifying hostname/SAN and CA chain; never fall back to plaintext.
+- **Per-target credentials:** each target has its own Bind DN and secret; never copy `Context.SECURITY_CREDENTIALS` from the source.
+- **Privilege bounds:** readers only Search/read permitted attributes; never use an admin account to "make referrals work".
+- **Depth limits:** cap hop count, server count, total duration, entry count, and record visited targets to prevent loops.
+- **Data policy:** if a mandatory region is unreachable, return an error status or **explicitly marked** partial results—never silently report "no users".
+- **Never auto-follow for write operations:** Add/Modify/Delete/Rename crossing into another naming context requires checking permissions, DN uniqueness, idempotency, and partial-failure consequences.
 
-## 8. Cấu hình Spring Boot để không tự theo referral
+## 8. Configuring Spring Boot Not to Follow Referrals Automatically
 
-Nếu ứng dụng chỉ kết nối một directory bằng Spring Boot có hỗ trợ thuộc tính referral (ví dụ Spring Boot 3.5+), có thể cấu hình như sau. Toàn bộ các thiết lập LDAP cần nằm trong **cùng một nhánh** `spring.ldap`:
+If the application connects to a single directory using a Spring Boot version supporting the referral property (e.g., Spring Boot 3.5+), configure it as follows. All LDAP settings must reside under **the same `spring.ldap` branch**:
 
 ~~~yaml
 spring:
@@ -213,17 +213,17 @@ spring:
       ignore-partial-result-exception: false
 ~~~
 
-`spring.ldap.referral` được bổ sung trong Spring Boot 3.5; nếu ứng dụng dùng bản Boot cũ hơn, hãy cấu hình `LdapContextSource#setReferral("throw")` trực tiếp hoặc tùy biến ContextSource đúng cách. Đừng giả định một property không được phiên bản đang dùng nhận sẽ có tác dụng.
+`spring.ldap.referral` was added in Spring Boot 3.5; if the application uses an older Boot release, configure `LdapContextSource#setReferral("throw")` directly or customize the `ContextSource` properly. Do not assume a property unrecognized by your current version will take effect.
 
-`ignore-partial-result-exception: false` giúp tránh tình huống vô tình bỏ qua lỗi PartialResultException. Thuộc tính này **không làm kết quả được tự hoàn tất**; nó chỉ quyết định cách `LdapTemplate` phản ứng khi provider báo kết quả không đầy đủ.
+`ignore-partial-result-exception: false` prevents accidentally ignoring `PartialResultException`. This property **does not make results complete by itself**; it only decides how `LdapTemplate` reacts when the provider reports incomplete results.
 
-**Mặc định bảo thủ:** `throw` giúp hệ thống nhận biết khi gặp referral; sau đó tầng tích hợp quyết định xử lý theo chính sách, thay vì để một provider tự chọn endpoint và môi trường Bind.
+**Conservative default:** `throw` lets the system know when a referral occurs; the integration layer then decides handling per policy rather than letting a provider choose endpoints and Bind environments on its own.
 
-## 9. Cấu hình ContextSource riêng cho hai LDAP server
+## 9. Separate ContextSource Configuration for Two LDAP Servers
 
-Nếu hệ thống biết trước các vùng LDAP được tin cậy, một cách đơn giản và dễ kiểm toán là **không parse referral URL để kết nối**, mà ánh xạ vùng nghiệp vụ tới các endpoint được cấu hình sẵn.
+If the system knows trusted LDAP partitions upfront, a simple and easily auditable approach is **not parsing referral URLs to connect**, instead mapping business regions to preconfigured endpoints.
 
-Ví dụ cấu hình `application.yml` có hai tập thông tin:
+Example `application.yml` configuration with two credential sets:
 
 ~~~yaml
 directory:
@@ -239,7 +239,7 @@ directory:
     password: "${LDAP_EMEA_PASSWORD}"
 ~~~
 
-Đây là **configuration namespace riêng của ứng dụng**, không phải toàn bộ thuộc tính tự động của Spring Boot. Ta sẽ inject từng giá trị qua `@Value` để tạo bean.
+This is an **application-specific configuration namespace**, not Spring Boot auto-configured properties. We inject each value via `@Value` to build beans.
 
 `config/DirectoryTopologyConfig.java`:
 
@@ -296,28 +296,28 @@ public class DirectoryTopologyConfig {
         source.setUserDn(bindDn);
         source.setPassword(secret);
 
-        // Không tự động follow referral phát sinh trong từng vùng.
+        // Do not automatically follow referrals originating within each region.
         source.setReferral("throw");
         return source;
     }
 }
 ~~~
 
-Spring gọi lifecycle `afterPropertiesSet` cho bean `LdapContextSource` theo cơ chế container. Ví dụ chỉ minh họa **wiring xác thực và referral**; để production cần cấu hình truststore/certificate, timeout và network policy tương ứng. Không để debug dump ra bean có chứa password.
+Spring invokes the `afterPropertiesSet` lifecycle method for `LdapContextSource` beans via container management. This example only illustrates **authentication and referral wiring**; for production, configure truststores/certificates, timeouts, and network policies accordingly. Never allow debug dumps of beans containing passwords.
 
-### Tại sao cấu hình như vậy?
+### Why Configure It This Way?
 
-- `coreContextSource` chỉ có credential của vùng core; `emeaContextSource` chỉ có credential vùng EMEA.
-- Mỗi `LdapTemplate` gắn với đúng ContextSource; không có hành vi copy secret từ LDAP A sang LDAP B.
-- Nếu một vùng lại trả referral khác, `setReferral("throw")` bảo đảm không tự follow theo cách provider.
-- Có thể cấp quyền và xoay vòng secret cho từng vùng mà không cần đổi vùng khác.
-- Khi dùng Spring Data LDAP repository, cần xác nhận repository nào dùng đúng `LdapTemplate`/`ContextSource`. Trong ứng dụng có nhiều repository, nên tách repository configuration theo vùng hoặc dùng `LdapTemplate` tường minh cho luồng đa vùng.
+- `coreContextSource` only holds core credentials; `emeaContextSource` only holds EMEA credentials.
+- Each `LdapTemplate` is bound to the exact `ContextSource`; no secret copying occurs from LDAP A to LDAP B.
+- If a partition still returns another referral, `setReferral("throw")` ensures the provider does not follow it automatically.
+- Permissions can be scoped and secrets rotated per region without affecting the other region.
+- When using Spring Data LDAP repositories, verify which `LdapTemplate`/`ContextSource` each repository uses. In multi-repository applications, separate repository configurations by region or use explicit `LdapTemplate` beans for cross-region flows.
 
-**Đừng dùng một bean `LdapTemplate` duy nhất rồi thay URL/username/password trên ContextSource trước mỗi request.** Singleton ContextSource được chia sẻ giữa các thread; thay mutable credential động rất dễ gây lẫn danh tính, rò rỉ secret và race condition.
+**Never use a single `LdapTemplate` bean and mutate URL/username/password on its ContextSource before each request.** A singleton `ContextSource` is shared across threads; dynamically mutating credentials easily causes identity mix-ups, secret leaks, and race conditions.
 
-## 10. Route theo vùng đã phê duyệt, không theo URL từ client
+## 10. Route by Approved Region, Not by Client-Supplied URL
 
-Ứng dụng có thể chỉ nhận một enum vùng đã được cấp quyền, thay vì nhận một host hoặc referral URL tự do.
+The application can accept only an authorized region enum rather than an arbitrary host or referral URL.
 
 `service/DirectoryPeopleService.java`:
 
@@ -363,7 +363,7 @@ public class DirectoryPeopleService {
             throw new IllegalArgumentException("Invalid region or uid");
         }
 
-        // Quyền actor -> region phải kiểm tra ở service/security layer.
+        // Actor -> region permission must be checked at the service/security layer.
         LdapTemplate template = switch (region) {
             case CORE -> core;
             case EMEA -> emea;
@@ -388,88 +388,88 @@ public class DirectoryPeopleService {
 }
 ~~~
 
-Tại runtime:
+At runtime:
 
-- `Region.CORE` sử dụng base `dc=example,dc=org`, nên `ou=people` trỏ đến `ou=people,dc=example,dc=org`.
-- `Region.EMEA` sử dụng base `dc=emea,dc=example,dc=org`, nên cùng search base tương đối trỏ đến `ou=people,dc=emea,dc=example,dc=org`.
-- `uid` là giá trị filter; `LdapQueryBuilder` encoding giá trị an toàn. Không ghép trực tiếp `"(uid=" + uid + ")"`.
-- Trả về DTO hai trường, không trả toàn entity có DN hoặc thông tin xác thực.
-- Mỗi truy vấn vẫn có thể gặp referral riêng; service cần xử lý exception/cảnh báo theo chính sách hệ thống, **không mặc nhiên coi lỗi bằng “không tìm thấy”**.
+- `Region.CORE` uses base `dc=example,dc=org`, so `ou=people` points to `ou=people,dc=example,dc=org`.
+- `Region.EMEA` uses base `dc=emea,dc=example,dc=org`, so the same relative search base points to `ou=people,dc=emea,dc=example,dc=org`.
+- `uid` is a filter value; `LdapQueryBuilder` encodes values safely. Never concatenate `"(uid=" + uid + ")"` directly.
+- Returns a two-field DTO rather than exposing full entities with DNs or auth metadata.
+- Each query can still encounter its own referrals; the service must handle exceptions/warnings per system policy and **never assume an error equals "not found"**.
 
-Đây là một ví dụ **phân tuyến tới endpoint đã phê duyệt**, không phải một thư viện tự động xử lý mọi `ReferralException` có thể có. Với trường hợp cần tự động khai thác referral tùy biến, xem mục tiếp theo.
+This is an example of **routing to approved endpoints**, not a library for automatically handling every possible `ReferralException`. For cases requiring custom programmatic referral handling, see the next section.
 
-## 11. Khi bắt buộc xử lý ReferralException thủ công
+## 11. When Manual ReferralException Handling Is Required
 
-Ở mức JNDI, ứng dụng có thể gặp `javax.naming.ReferralException`, có các API:
+At the JNDI level, applications may encounter `javax.naming.ReferralException`, which provides these APIs:
 
 ~~~java
-// API JNDI minh họa, không phải vòng follow đầy đủ:
+// Illustrative JNDI API, not a complete follow loop:
 Object info = referralException.getReferralInfo();
 
-// Dùng context từ môi trường nguồn: KHÔNG dùng không điều kiện
-// nếu môi trường đó có credential cần bảo vệ:
+// Uses context from source environment: DO NOT call unconditionally
+// if that environment contains credentials that need protection:
 // referralException.getReferralContext();
 
-// Có thể chỉ định một environment khác:
+// A different environment can be specified:
 // referralException.getReferralContext(approvedEnvironment);
 ~~~
 
-`getReferralInfo()` cho biết thông tin referral, thường có URL. Cần **kiểm tra thông tin đó trước** khi gọi bất kỳ method tạo context đích nào.
+`getReferralInfo()` returns referral details, usually containing a URL. **Inspect that information first** before calling any method that creates a target context.
 
-`getReferralContext(Hashtable env)` cho phép cung cấp environment mới, nhưng **không thay thế kiểm tra endpoint**. Nếu chưa xác nhận server đích được phép, chỉ việc đổi mật khẩu đã không đủ: bạn vẫn có thể gửi query tới nơi độc hại, vi phạm chính sách truy cập mạng hoặc để lộ dữ liệu qua kết quả/log.
+`getReferralContext(Hashtable env)` allows supplying a new environment, but **does not replace endpoint validation**. Without verifying that the target server is permitted, merely changing the password is insufficient: you could still send queries to a malicious server, violate network access policies, or leak data via results/logs.
 
-### Quy trình xử lý thủ công nên có
+### Recommended Manual Handling Flow
 
-1. Nhận referral từ provider, **không kết nối ngay**.
-2. Trích xuất địa chỉ và các tham số cần thiết (không log secret).
-3. Kiểm tra URL theo chuẩn RFC 4516; so với allowlist host/port/scheme/base DN. Kiểm tra thêm IP đích, TLS và loại operation.
-4. Kiểm tra số hop và server đã ghé, tránh vòng lặp.
-5. Chọn **Bind DN + secret riêng** của destination từ secret manager, không kế thừa secret của context nguồn.
-6. Tạo connection đến destination theo cấu hình riêng, có timeout/truststore đúng.
-7. Lặp lại Search với base/scope/filter đã được kiểm soát; không để target URL mở rộng quyền tùy ý.
-8. Đóng context, ghi kết quả/provenance, đánh dấu Search hoàn chỉnh hay một phần.
-9. Nếu bất kỳ kiểm tra nào thất bại: **không follow** và trả lỗi/partial có kiểm soát.
+1. Receive the referral from the provider; **do not connect immediately**.
+2. Extract the address and required parameters (without logging secrets).
+3. Validate the URL per RFC 4516; check against host/port/scheme/base DN allowlists. Also verify target IP, TLS, and operation type.
+4. Check hop count and visited servers to prevent loops.
+5. Select **destination-specific Bind DN + secret** from the secret manager—never inherit the source context's secret.
+6. Open a connection to the destination using its dedicated configuration with proper timeouts/truststore.
+7. Re-execute Search with controlled base/scope/filter; do not let the target URL widen permissions arbitrarily.
+8. Close the context, record results/provenance, and mark whether Search is complete or partial.
+9. If any check fails: **do not follow** and return a controlled error/partial status.
 
-Khi thao tác qua `LdapTemplate`, Spring LDAP có thể **dịch bọc ngoại lệ** JNDI thành exception của Spring LDAP. Vì vậy code bắt trực tiếp `javax.naming.ReferralException` ngoài một lời gọi `LdapTemplate.search(...)` không nhất thiết nhận đúng exception. Cần thiết kế tầng xử lý dựa trên API/cause thật của phiên bản framework, hoặc tách hẳn truy vấn đến destination được cấu hình sẵn như mục 9–10.
+When operating through `LdapTemplate`, Spring LDAP may **translate/wrap JNDI exceptions** into Spring LDAP exceptions. Therefore, code catching `javax.naming.ReferralException` directly around an `LdapTemplate.search(...)` call may not catch what you expect. Design the handling layer around the framework version's actual API/cause chain, or isolate queries to preconfigured destinations as shown in sections 9–10.
 
-### Quy tắc không được quên
+### Rule You Must Never Forget
 
-**Không gọi `getReferralContext()` không tham số trong môi trường chứa mật khẩu service account khi chưa phê duyệt đích.** JNDI API quy định cách này sử dụng environment của context nguồn; phải xem nó là thao tác có nguy cơ đưa credential sang ranh giới tin cậy khác.
+**Never call the no-argument `getReferralContext()` in an environment holding service account passwords without first approving the target.** The JNDI API specifies that this overload reuses the source context's environment; treat it as an operation capable of carrying credentials across trust boundaries.
 
-## 12. Trường hợp follow tự động có thể chấp nhận
+## 12. Cases Where Automatic follow May Be Acceptable
 
-Không phải mọi hệ thống bắt buộc phải cấm `follow`. Có thể cân nhắc nếu tất cả điều kiện sau đã được kiểm chứng:
+Not every system must prohibit `follow`. It may be considered if all of the following conditions are verified:
 
-- Topology referral do một đơn vị đáng tin cậy quản lý và thay đổi qua quy trình phê duyệt.
-- Toàn bộ destination nằm trong vùng mạng và tên miền được phép, có certificate hợp lệ, không có downgrade từ TLS sang plaintext.
-- Cách provider xử lý principal/credential đã được kiểm chứng bằng network trace/log **không chứa secret** và kiểm thử trên các phiên bản JDK đang dùng.
-- Danh tính dùng tại target được ủy quyền rõ ràng, ít quyền và được chính sách bảo mật chấp nhận.
-- Có giới hạn số hop, timeout, size limit và khả năng phát hiện loop.
-- Có kiểm thử khi một target thất bại, từ chối xác thực hoặc trả kết quả một phần.
+- Referral topology is managed by a trusted team and modified only through an approval process.
+- All destinations lie within permitted networks and domains, carry valid certificates, and allow no TLS-to-plaintext downgrades.
+- How the provider handles principals/credentials has been verified via network traces/logs **containing no secrets** and tested across the JDK versions in use.
+- The identity used on targets is explicitly authorized, least-privileged, and approved by security policy.
+- Hop limits, timeouts, size limits, and loop detection are in place.
+- Tests cover scenarios where a target fails, denies authentication, or returns partial results.
 
-Nếu không chứng minh được các điều kiện trên, lựa chọn an toàn hơn là **không bật automatic follow**, kết nối riêng đến target đã biết.
+If these conditions cannot be proven, the safer choice is **disabling automatic follow** and connecting explicitly to known targets.
 
-## 13. Không giấu lỗi PartialResultException
+## 13. Never Hide PartialResultException
 
-Giả sử tìm `uid=anna` từ LDAP A. Server có thể trả các entry tại vùng core và một continuation reference sang EMEA. Nếu client không theo referral, kết quả trả về là **một phần**; điều này khác với “không có Anna”.
+Suppose searching `uid=anna` from LDAP A. The server may return entries in the core partition and a continuation reference to EMEA. If the client does not follow the referral, the returned result is **partial**; this is not the same as "Anna does not exist".
 
-Spring LDAP có thuộc tính:
+Spring LDAP has the property:
 
 ~~~java
 ldapTemplate.setIgnorePartialResultException(false);
 ~~~
 
-Nếu đặt thành `true` để tránh exception trong các môi trường như Active Directory, ứng dụng có thể tiếp tục và **không nhận được cảnh báo** rằng Search chưa hoàn chỉnh. Đây là một quyết định sản phẩm và bảo mật, không chỉ là “mẹo sửa lỗi”.
+Setting it to `true` to avoid exceptions in environments such as Active Directory allows the application to proceed **without warning** that the Search was incomplete. This is a product and security decision, not merely a "bug-fix trick".
 
-| Tình huống | Xử lý nên chọn |
+| Situation | Recommended handling |
 | --- | --- |
-| Ứng dụng chỉ cần dữ liệu của một vùng | Search đúng base của vùng đó, không hứa bao phủ toàn topology. |
-| Ứng dụng yêu cầu kết quả liên vùng đầy đủ | Query các vùng đã phê duyệt; nếu một vùng lỗi, trả failure hoặc partial có đánh dấu. |
-| Dùng ignore partial result | Phải chứng minh việc bỏ qua là có chủ đích; không báo kết quả là đầy đủ. |
-| Referral sang đích không tin cậy | Không kết nối; ghi nhận blocked referral, có thể trả lỗi chính sách. |
-| Referral sang đích được tin cậy nhưng mất kết nối | Không trả kết quả rỗng giả; ghi trạng thái vùng lỗi. |
+| Application only needs data from one partition | Search that partition's base directly; do not promise full-topology coverage. |
+| Application requires complete cross-region results | Query approved regions; if one fails, return failure or explicitly marked partial results. |
+| Ignoring partial results is used | Must prove ignoring is intentional; never claim results are complete. |
+| Referral points to untrusted target | Do not connect; log blocked referral and optionally return a policy error. |
+| Referral points to trusted target that is unreachable | Do not return a fake empty result; record failed region status. |
 
-Ví dụ hợp đồng API tổng hợp minh họa:
+Illustrative aggregated API contract example:
 
 ~~~json
 {
@@ -482,11 +482,11 @@ Ví dụ hợp đồng API tổng hợp minh họa:
 }
 ~~~
 
-Cấu trúc này là **đề xuất của tầng HTTP**, không phải cấu trúc response LDAP chuẩn. Nếu sản phẩm không cho phép trả partial, có thể trả lỗi gateway/service unavailable với request ID thay vì JSON trên.
+This structure is an **HTTP-layer proposal**, not a standard LDAP response format. If the product prohibits partial responses, return a gateway/service unavailable error with a request ID instead of the JSON above.
 
-## 14. Referral với Spring Data LDAP entity/repository
+## 14. Referrals with Spring Data LDAP Entities/Repositories
 
-Các entity Spring Data LDAP ánh xạ entry theo DN, `@Entry` và `@Attribute`. Ví dụ:
+Spring Data LDAP entities map entries by DN, `@Entry`, and `@Attribute`. Example:
 
 ~~~java
 import javax.naming.Name;
@@ -511,48 +511,48 @@ public class DirectoryPerson {
     @Attribute(name = "cn")
     private String fullName;
 
-    // Getter/setter được bổ sung trong project thật.
+    // Getters/setters are added in a real project.
 }
 ~~~
 
-Với hai ContextSource khác base, **cùng một annotation `@Entry(base="ou=people")`** có thể ánh xạ các entry tại hai vùng khác nhau. Entity không chứa “danh tính đăng nhập”; môi trường kết nối quyết định server, base và Bind account.
+With two `ContextSource` beans having different bases, **the exact same `@Entry(base="ou=people")` annotation** can map entries in two different regions. The entity holds no "login identity"; the connection environment determines the server, base, and Bind account.
 
-**Chú ý khi dùng repository:**
+**Notes when using repositories:**
 
-- Một repository không tự quyết định credentials theo `@Entry`; nó phụ thuộc `LdapOperations`/`LdapTemplate` và ContextSource được cấu hình.
-- Nếu có nhiều `LdapTemplate`/repository manager, cần wiring rõ ràng bằng `@Qualifier` và cấu hình repository theo vùng; tránh để dependency injection chọn nhầm target.
-- `@Id` giữ DN của entry. Đối với thao tác giữa hai vùng, có thể cùng giá trị `uid` nhưng DN khác, do đó phải dùng khóa nghiệp vụ gồm **region + DN/uid theo chính sách**.
-- Không coi việc tìm thấy `objectClass=inetOrgPerson` ở server B là chứng cứ người dùng có quyền HTTP tại A.
-- Không trả trực tiếp entity cho HTTP client nếu có DN, thông tin quyền, thuộc tính nhạy cảm; map sang DTO được kiểm soát.
+- A repository does not determine credentials from `@Entry`; it relies on the configured `LdapOperations`/`LdapTemplate` and `ContextSource`.
+- If multiple `LdapTemplate`/repository managers exist, wire them explicitly with `@Qualifier` and per-region repository configuration; prevent dependency injection from picking the wrong target.
+- `@Id` holds the entry's DN. Across two regions, the same `uid` value could exist with different DNs, so use a business key combining **region + DN/uid per policy**.
+- Never treat finding `objectClass=inetOrgPerson` on Server B as proof that the user holds HTTP permissions on A.
+- Never return entities directly to HTTP clients if they contain DNs, permission metadata, or sensitive attributes; map to controlled DTOs.
 
-## 15. Rủi ro đặc biệt khi referral phát sinh từ thao tác ghi
+## 15. Special Risks When Referrals Occur in Write Operations
 
-Referral không chỉ xuất hiện trong Search. Theo RFC 4511, server có thể trả referral cho nhiều operation LDAP. Với `Add`, `Modify`, `Delete` hoặc `Modify DN`, theo referral có nghĩa ứng dụng có thể **ghi vào máy chủ khác**.
+Referrals do not appear only in Search. Per RFC 4511, servers can return referrals for many LDAP operations. For `Add`, `Modify`, `Delete`, or `Modify DN`, following a referral means the application may **write to a different server**.
 
-Ví dụ ứng dụng gọi cập nhật email cho:
+For example, suppose an application calls an email update for:
 
 ~~~text
 uid=anna,ou=people,dc=emea,dc=example,dc=org
 ~~~
 
-Nếu server core không có quyền xử lý và trả referral sang EMEA, việc tự động follow với credential writer của core có thể:
+If the core server lacks authority to process it and returns a referral to EMEA, automatically following with the core writer's credentials can:
 
-- Gửi mật khẩu writer của core tới server khác.
-- Ghi vào một entry khác naming context dự kiến.
-- Dẫn đến xung đột dữ liệu, ghi một phần hoặc ghi vào hệ thống không được phép.
-- Gây khó kiểm toán khi log chỉ ghi “Modify core” dù thực tế server đích là EMEA.
+- Send the core writer's password to another server.
+- Write to an entry outside the intended naming context.
+- Cause data conflicts, partial writes, or writes into an unauthorized system.
+- Complicate auditing when logs say "Modify core" while the actual target server was EMEA.
 
-**Khuyến nghị:** route các thao tác ghi tới đúng authoritative directory **trước khi gọi LDAP**, sử dụng service account riêng có ACL chỉ sửa các thuộc tính cần thiết tại vùng đó. Nếu nhận referral bất ngờ trong thao tác ghi, dừng và đưa vào luồng xử lý/đối soát, không tự động retry hàng loạt.
+**Recommendation:** route write operations to the proper authoritative directory **before calling LDAP**, using a dedicated service account whose ACL only modifies required attributes in that partition. If an unexpected referral is received during a write operation, stop and route to reconciliation/handling rather than blindly retrying in bulk.
 
-Không dùng `ContextSourceTransactionManager` như bảo đảm ACID xuyên nhiều LDAP server: Spring LDAP compensating transactions (nếu cấu hình) là **nỗ lực bù trừ ở client**, không cung cấp distributed transaction nguyên tử hay isolation giữa các đích.
+Never rely on `ContextSourceTransactionManager` as an ACID guarantee across multiple LDAP servers: Spring LDAP compensating transactions (if configured) are **client-side compensating attempts**, not atomic distributed transactions with isolation across targets.
 
-## 16. Kiểm thử topology và chính sách credential
+## 16. Testing Topology and Credential Policies
 
-Chuẩn bị hai directory test tương ứng LDAP A và B, mỗi directory có schema `inetOrgPerson`, entry `ou=people` và **tài khoản dịch vụ riêng**. Thiết lập referral hoặc continuation reference từ A sang B bằng tính năng của directory test. Một số server cần cấu hình referral entry hoặc superior/subordinate knowledge riêng; không giả định LDIF referral của mọi server giống nhau.
+Prepare two test directories corresponding to LDAP A and B, each with the `inetOrgPerson` schema, `ou=people` entry, and **separate service accounts**. Configure a referral or continuation reference from A to B using your test directory's capabilities. Some servers require dedicated referral entries or superior/subordinate knowledge configuration; never assume referral LDIF syntax is identical across servers.
 
-### Fixture tối thiểu theo vùng
+### Minimal Per-Region Fixtures
 
-LDAP A có:
+LDAP A contains:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -566,7 +566,7 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-LDAP B có:
+LDAP B contains:
 
 ~~~ldif
 dn: uid=anna,ou=people,dc=emea,dc=example,dc=org
@@ -580,11 +580,11 @@ sn: Smith
 mail: anna@example.org
 ~~~
 
-Các entry cha phải tồn tại trước khi nạp người dùng. Dữ liệu trên chỉ là fixture; **không dùng hồ sơ hoặc mật khẩu thật**. Người vận hành cần tạo bind account tại mỗi directory, thiết lập ACL và TLS phù hợp.
+Parent entries must exist before loading users. The data above is fixture data only; **never use real profiles or real passwords**. Operators must create bind accounts in each directory and configure appropriate ACLs and TLS.
 
-### Kiểm chứng trực tiếp bằng ldapsearch
+### Direct Verification with ldapsearch
 
-Kết nối **riêng tới từng server**, không dùng tùy chọn tự động chase referral khi chưa kiểm soát đích:
+Connect **separately to each server**, without enabling automatic referral chasing before controlling targets:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -594,7 +594,7 @@ ldapsearch -LLL -x \
   "(uid=lan)" dn uid cn
 ~~~
 
-Tương tự ở EMEA:
+Similarly for EMEA:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -604,122 +604,122 @@ ldapsearch -LLL -x \
   "(uid=anna)" dn uid cn
 ~~~
 
-`-W` yêu cầu nhập mật khẩu tại lời nhắc, tránh đặt mật khẩu vào tham số command. Kiểm tra rằng:
+`-W` prompts for the password interactively, avoiding passing passwords in command arguments. Verify that:
 
-1. Core credential chỉ được dùng ở Core; EMEA credential chỉ được dùng ở EMEA.
-2. Mỗi tài khoản được ACL giới hạn đúng OU/attribute mà ứng dụng cần đọc.
-3. Chứng chỉ TLS có tên host hợp lệ, CA được tin cậy; không bật chế độ bỏ qua xác minh.
-4. Với `follow=throw`, một referral bất ngờ dẫn đến lỗi/nhánh policy; không có kết nối mới được mở tự động đến host khác.
-5. Lỗi một vùng không được chuyển thành kết quả rỗng của cả topology.
+1. Core credentials work only on Core; EMEA credentials work only on EMEA.
+2. Each account is restricted by ACLs to the exact OU/attributes the application needs to read.
+3. TLS certificates have valid hostnames and trusted CAs; verification bypass is never enabled.
+4. With `follow=throw`, an unexpected referral triggers the error/policy branch; no new connection is automatically opened to another host.
+5. A failure in one region never turns into an empty result for the entire topology.
 
-### Ma trận kiểm thử bảo mật
+### Security Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Search CORE hợp lệ | Bind bằng `svc-core-reader`, trả đúng entry core. |
-| Search EMEA hợp lệ | Bind bằng `svc-emea-reader`, trả đúng entry EMEA. |
-| Referral A → B được phê duyệt | Hệ thống chỉ nối B theo policy, dùng credential B riêng, không copy secret A. |
-| Referral tới `ldap://` plaintext | **Chặn** nếu có mật khẩu hoặc dữ liệu cần bảo vệ; không tự downgrade. |
-| Referral đến host không có trong allowlist | **Chặn**, không gọi DNS/kết nối ngoài chính sách nếu có thể ngăn từ trước. |
-| Referral đến port bất thường | Chặn, không cho phép kết nối đến dịch vụ tùy ý. |
-| Chứng chỉ hết hạn/hostname không khớp | TLS thất bại, không tắt xác minh để retry. |
-| Sai mật khẩu B | Chỉ báo lỗi B; không retry bằng mật khẩu A. |
-| Referral lặp A → B → A | Dừng do loop/hop limit. |
-| Search trả một phần entry rồi referral | Đánh dấu `complete=false` hoặc báo lỗi; không coi là đủ. |
-| ACL B cấm đọc `mail` | Không coi `mail=null` là dữ liệu chắc chắn thiếu; không nâng quyền. |
-| URL chứa filter/scope rộng hơn | Chỉ thực thi phạm vi đã được nghiệp vụ cho phép. |
-| Client HTTP cung cấp URL LDAP tùy ý | Từ chối; chỉ nhận vùng nghiệp vụ đã đăng ký. |
-| Referral trong thao tác ghi | Không tự động Modify/Delete server đích ngoài policy. |
-| Mất kết nối sau một thao tác ghi | Kiểm tra trạng thái thực tế/đối soát, không retry mù. |
-| Nhiều request đồng thời | Không thay credential của ContextSource singleton theo request. |
+| Valid CORE Search | Binds as `svc-core-reader`, returns expected core entries. |
+| Valid EMEA Search | Binds as `svc-emea-reader`, returns expected EMEA entries. |
+| Approved A → B referral | System connects to B only per policy, using B's separate credentials without copying secret A. |
+| Referral to plaintext `ldap://` | **Blocked** when credentials or protected data are involved; no automatic downgrade. |
+| Referral to host not in allowlist | **Blocked**; avoids out-of-policy DNS lookups/connections if preventable beforehand. |
+| Referral to unusual port | Blocked; prevents connecting to arbitrary services. |
+| Expired certificate / hostname mismatch | TLS fails; never disables verification to retry. |
+| Wrong password on B | Reports error for B only; never retries using password A. |
+| Referral loop A → B → A | Stops due to loop/hop limit. |
+| Search returns partial entries then referral | Marks `complete=false` or throws error; not treated as complete. |
+| ACL on B denies reading `mail` | Does not treat `mail=null` as definitively missing data; does not escalate privileges. |
+| URL contains broader filter/scope | Executes only the scope authorized by business rules. |
+| HTTP client supplies arbitrary LDAP URL | Rejected; accepts only registered business regions. |
+| Referral in write operation | Never automatically executes Modify/Delete on target servers outside policy. |
+| Connection lost after a write operation | Checks actual state/reconciles; no blind retries. |
+| Concurrent requests | Never mutates singleton `ContextSource` credentials per request. |
 
-## 17. Giám sát, audit và xử lý sự cố
+## 17. Monitoring, Auditing, and Troubleshooting
 
-Một sự cố liên quan referral có thể là lỗi topology thông thường **hoặc** dấu hiệu thay đổi điểm tin cậy. Vì thế việc ghi log cần đủ thông tin để điều tra mà không chứa secret.
+A referral-related incident can be an ordinary topology fault **or** a sign of a changed trust boundary. Logging must provide enough details for investigation without exposing secrets.
 
-Thông tin có thể ghi (sau khi áp chính sách bảo vệ dữ liệu):
+Information safe to log (after applying data-protection policies):
 
 - Request/correlation ID.
-- Operation (`Search`, `Add`, `Modify`, `Delete`) và vùng nghiệp vụ.
-- Destination ID trong allowlist, không cần log đầy đủ credential hoặc dữ liệu riêng tư.
-- Kết quả: `ALLOWED`, `BLOCKED`, `PARTIAL`, `FAILED`, `COMPLETE`.
-- Lý do: `UNTRUSTED_TARGET`, `TLS_FAILURE`, `AUTH_FAILURE`, `HOP_LIMIT`, `POLICY_DENIED`.
-- Thời gian và số kết quả ở mức tổng hợp, đủ để phát hiện latency hoặc loop bất thường.
+- Operation (`Search`, `Add`, `Modify`, `Delete`) and business region.
+- Destination ID from the allowlist, without logging full credentials or private data.
+- Outcome: `ALLOWED`, `BLOCKED`, `PARTIAL`, `FAILED`, `COMPLETE`.
+- Reason: `UNTRUSTED_TARGET`, `TLS_FAILURE`, `AUTH_FAILURE`, `HOP_LIMIT`, `POLICY_DENIED`.
+- Duration and aggregated result counts, sufficient to spot abnormal latency or loops.
 
-**Không log** `Context.SECURITY_CREDENTIALS`, mật khẩu người dùng, LDAP URL chứa dữ liệu nhạy cảm, access token hoặc stack trace đầy đủ vào response HTTP.
+**Never log** `Context.SECURITY_CREDENTIALS`, user passwords, LDAP URLs containing sensitive data, access tokens, or full stack traces in HTTP responses.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Khả năng | Kiểm tra |
+| Symptom | Possibility | Check |
 | --- | --- | --- |
-| `ReferralException` sau Search | Đã cấu hình `throw` và server giới thiệu vùng khác. | Kiểm tra URL theo policy; không bật follow ngay. |
-| `PartialResultException` | Kết quả Search bị thiếu do continuation reference/referral. | Xác định nhu cầu dữ liệu đầy đủ, trạng thái vùng và cách xử lý. |
-| `Invalid credentials (49)` ở vùng B | Credential B sai hoặc không hợp lệ tại target. | Kiểm tra secret B, Bind DN B; không dùng lại secret A. |
-| `Insufficient access (50)` | Bind thành công nhưng ACL không cho operation/attribute. | Kiểm tra tài khoản B trong phạm vi OU và thuộc tính cần đọc. |
-| TLS/SSL handshake failure | CA/hostname/SAN hoặc cấu hình TLS sai. | Kiểm tra truststore và certificate, không tắt xác minh. |
-| Referral đi lặp lại | A → B → A hoặc topology sai. | Hop limit, visited set và log topology; dừng retry. |
-| Kết quả người dùng “biến mất” | Chưa theo continuation reference hoặc query sai base. | So sánh trực tiếp từng directory bằng Bind DN phù hợp. |
-| Truy vấn quá chậm | Referral nhiều hop, mạng xa hoặc Search SUBTREE quá rộng. | Giới hạn size/time/scope, theo dõi latency từng vùng. |
-| API trả 200 nhưng thiếu vùng EMEA | Bỏ qua partial result hoặc nuốt exception. | Bổ sung `complete`/`failedRegions` hoặc trả lỗi theo hợp đồng. |
-| Identity lẫn giữa các request | Đổi username/secret của ContextSource singleton trong runtime. | Dùng các bean/credential riêng, không mutate config dùng chung. |
+| `ReferralException` after Search | `throw` configured and server refers to another partition. | Inspect URL against policy; do not immediately enable `follow`. |
+| `PartialResultException` | Search results incomplete due to continuation reference/referral. | Clarify completeness requirements, region status, and handling strategy. |
+| `Invalid credentials (49)` on region B | Secret B wrong or invalid on target. | Check secret B and Bind DN B; never reuse secret A. |
+| `Insufficient access (50)` | Bind succeeded but ACL denies operation/attribute. | Check account B against the required OU and attributes. |
+| TLS/SSL handshake failure | Wrong CA/hostname/SAN or TLS configuration. | Check truststore and certificate; never disable verification. |
+| Repeated referral hops | A → B → A or misconfigured topology. | Check hop limit, visited set, and topology logs; stop retrying. |
+| User records "disappear" | Continuation references unfollowed or wrong query base. | Compare by querying each directory directly with the right Bind DN. |
+| Query unusually slow | Multi-hop referrals, distant network, or overly broad SUBTREE Search. | Bound size/time/scope; monitor per-region latency. |
+| API returns 200 missing EMEA region | Partial results ignored or exceptions swallowed. | Add `complete`/`failedRegions` or return an error per contract. |
+| Identities mixed across requests | Mutating singleton `ContextSource` username/secret at runtime. | Use separate beans/credentials; never mutate shared config. |
 
-## 18. Checklist trước khi đưa vào môi trường chia sẻ
+## 18. Pre-Production Checklist for Shared Environments
 
-| Mục | Tiêu chí đạt |
+| Item | Passing criteria |
 | --- | --- |
-| Topology | Danh sách authoritative server và naming context được kiểm soát. |
-| Referral policy | Đã chọn `throw`/`ignore`/`follow` một cách có chủ đích, không phụ thuộc default mơ hồ. |
-| Endpoint allowlist | Scheme, host, port, base DN, scope và operation được kiểm soát. |
-| Credential | Mỗi target có Bind DN/secret riêng, quyền tối thiểu, cơ chế xoay vòng. |
-| TLS | Xác minh certificate chain, hostname và không fallback sang plaintext. |
-| Network | Egress giới hạn, có biện pháp chống SSRF và DNS/IP bất ngờ. |
-| Partial results | Không biến lỗi referral thành kết quả đầy đủ giả. |
-| Loop/timeouts | Có hop limit, time limit, size limit và cơ chế phát hiện lặp. |
-| Search filter | Dùng `LdapQueryBuilder`, không nối filter bằng input tự do. |
-| DN | Xây bằng `LdapNameBuilder`, không để client chọn naming context. |
-| HTTP | Phân quyền theo actor và vùng; không dựa vào việc service account Bind thành công. |
-| Audit | Có correlation ID, destination ID, trạng thái mà không lộ secret. |
-| Integration test | Đã thử referral tin cậy/không tin cậy, TLS, ACL, loop và partial result. |
+| Topology | List of authoritative servers and naming contexts is controlled. |
+| Referral policy | `throw`/`ignore`/`follow` chosen deliberately, not relying on ambiguous defaults. |
+| Endpoint allowlist | Scheme, host, port, base DN, scope, and operation are constrained. |
+| Credentials | Each target has its own Bind DN/secret, least privilege, and rotation mechanism. |
+| TLS | Verifies certificate chain and hostname with no fallback to plaintext. |
+| Network | Restricted egress with SSRF and unexpected DNS/IP protections. |
+| Partial results | Referral failures are never turned into fake complete results. |
+| Loops/timeouts | Hop limits, time limits, size limits, and loop detection are configured. |
+| Search filters | Uses `LdapQueryBuilder`; never concatenates untrusted input into filters. |
+| DNs | Built with `LdapNameBuilder`; clients cannot choose naming contexts. |
+| HTTP | Authorizes by actor and region; never relies solely on service-account Bind success. |
+| Audit | Includes correlation ID, destination ID, and status without leaking secrets. |
+| Integration tests | Tested trusted/untrusted referrals, TLS, ACLs, loops, and partial results. |
 
-## 19. Bài tập và câu hỏi tự đánh giá
+## 19. Exercises and Self-Assessment Questions
 
-**Bài 1 – Ba chính sách JNDI.** Dự đoán hành vi khác nhau của `ignore`, `follow` và `throw` nếu LDAP A trả continuation reference sang LDAP B. Với mỗi lựa chọn, nêu tác động lên tính đầy đủ của Search và rủi ro credential.
+**Exercise 1 – Three JNDI Policies.** Predict the differing behaviors of `ignore`, `follow`, and `throw` if LDAP A returns a continuation reference to LDAP B. For each choice, describe the impact on Search completeness and credential risk.
 
-**Bài 2 – Credential theo vùng.** Dùng hai `LdapContextSource` như mục 9, mỗi nguồn có Bind DN và mật khẩu riêng. Test `Region.CORE` và `Region.EMEA`. Thử cố tình đặt sai secret B và chứng minh lỗi B **không** kích hoạt retry bằng secret A.
+**Exercise 2 – Per-Region Credentials.** Use two `LdapContextSource` beans as in section 9, each with its own Bind DN and password. Test `Region.CORE` and `Region.EMEA`. Intentionally misconfigure secret B and prove that B's failure **does not** trigger a retry with secret A.
 
-**Bài 3 – Chặn referral không tin cậy.** Trong directory test, tạo referral đến `ldap://unknown.example.invalid:389`. Kiểm tra ứng dụng không thiết lập kết nối tới host đó, không bỏ qua lỗi rồi kết luận “không có user”.
+**Exercise 3 – Blocking Untrusted Referrals.** In a test directory, create a referral to `ldap://unknown.example.invalid:389`. Verify the application does not connect to that host and does not ignore the error to conclude "no users found".
 
-**Bài 4 – Rà soát ranh giới quyền.** Giả sử người dùng HTTP được xem vùng Core nhưng không được xem EMEA. Thiết kế lớp authorization kiểm tra `Region` **trước** khi chọn `LdapTemplate`, dù EMEA service account có quyền Search.
+**Exercise 4 – Reviewing Authorization Boundaries.** Suppose an HTTP user may view Core but not EMEA. Design an authorization layer checking `Region` **before** selecting `LdapTemplate`, even though the EMEA service account has Search permissions.
 
-**Bài 5 – Kết quả một phần.** Thiết kế response DTO chứa `complete`, `searchedRegions`, `failedRegions` và danh sách DTO người dùng. Bổ sung unit test khi một vùng mất kết nối.
+**Exercise 5 – Partial Results.** Design a response DTO containing `complete`, `searchedRegions`, `failedRegions`, and a list of user DTOs. Add a unit test when one region loses connectivity.
 
-**Bài 6 – Referral trong Modify.** Giả sử thao tác sửa `mail` được referral từ A sang B. Nêu ba lý do không nên tự động gửi Modify đến B và thiết kế workflow idempotent/đối soát nếu vùng B là authoritative directory.
+**Exercise 6 – Referrals in Modify.** Suppose an operation updating `mail` is referred from A to B. List three reasons not to automatically send Modify to B, and design an idempotent/reconciliation workflow if region B is the authoritative directory.
 
-### Câu hỏi tự ôn
+### Self-Review Questions
 
-1. Referral khác SearchResultReference ở điểm nào?
-2. Một LDAP referral URL có thể chứa những thành phần nào ngoài hostname?
-3. Vì sao `java.naming.referral=follow` không tự bảo đảm credential an toàn?
-4. Vì sao `getReferralContext()` không tham số cần thận trọng khi context nguồn đã có mật khẩu Bind?
-5. `spring.ldap.referral` được hỗ trợ từ phiên bản Spring Boot nào trong nhánh 3.x? Phương án thay thế khi phiên bản cũ không có property là gì?
-6. Tại sao `setIgnorePartialResultException(true)` có thể gây hiểu nhầm kết quả?
-7. Nên định danh người dùng liên vùng bằng một `uid` trần hay tổ hợp vùng và định danh LDAP? Vì sao?
-8. Nếu TLS server B lỗi chứng chỉ, có được fallback sang `ldap://` hoặc tắt xác minh không?
-9. Vì sao một tài khoản LDAP được phép đọc email ở Core không tự có quyền đó ở EMEA?
-10. Trong ứng dụng có repository và nhiều `LdapTemplate`, phải kiểm tra wiring nào?
-11. Làm sao chống referral loop và kết nối tới địa chỉ mạng bị cấm?
-12. Vì sao referral trong Add/Modify/Delete cần chính sách nghiêm ngặt hơn việc tra cứu?
+1. How does a Referral differ from a `SearchResultReference`?
+2. Besides hostname, what components can an LDAP referral URL contain?
+3. Why does `java.naming.referral=follow` not automatically guarantee credential safety?
+4. Why does calling the no-arg `getReferralContext()` require caution when the source context holds a Bind password?
+5. Starting from which Spring Boot version in the 3.x line is `spring.ldap.referral` supported? What is the alternative when an older version lacks the property?
+6. Why can `setIgnorePartialResultException(true)` produce misleading results?
+7. Should cross-region users be identified by a bare `uid` or a combination of region and LDAP identifier? Why?
+8. If server B's TLS certificate fails validation, is it acceptable to fall back to `ldap://` or disable verification?
+9. Why doesn't an LDAP account permitted to read emails in Core automatically have that permission in EMEA?
+10. In an application with repositories and multiple `LdapTemplate` beans, what wiring must be verified?
+11. How do you prevent referral loops and connections to prohibited network addresses?
+12. Why do referrals during Add/Modify/Delete require stricter policies than lookups?
 
-**Ghi nhớ:** referral là một **đề nghị chuyển thao tác LDAP sang đích khác**, không phải chứng chỉ tin cậy. **Không tự động chuyển Bind DN và secret sang bất kỳ referral URL nào.** Hãy dùng `throw` hoặc chiến lược được kiểm soát, allowlist đích, TLS, credential riêng, ACL tối thiểu, giới hạn hop và đánh dấu kết quả chưa đầy đủ; với Spring Data LDAP, cần nối đúng repository/`LdapTemplate` với `ContextSource` của từng vùng.
+**Remember:** a referral is a **suggestion to redirect an LDAP operation to another target**, not a trust certificate. **Never automatically forward a Bind DN and secret to arbitrary referral URLs.** Use `throw` or a controlled strategy, target allowlists, TLS, separate credentials, least-privilege ACLs, hop limits, and incomplete-result markers; with Spring Data LDAP, correctly wire repositories/`LdapTemplate` to each region's `ContextSource`.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 – Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): referral result code, SearchResultReference và quy tắc follow/loop.
-- [RFC 4516 – LDAP: Uniform Resource Locator](https://www.rfc-editor.org/rfc/rfc4516): thành phần LDAP URL dùng trong referral.
-- [RFC 4513 – LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): xác thực, bảo mật kết nối và Bind.
-- [Oracle JNDI LDAP Provider Guidelines](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): `java.naming.referral` với `ignore`/`follow`/`throw`.
-- [Java ReferralException API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/ReferralException.html): `getReferralInfo()` và `getReferralContext(env)`.
-- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, referral policy và `LdapTemplate`.
+- [RFC 4511 – Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): referral result code, SearchResultReference, and follow/loop rules.
+- [RFC 4516 – LDAP: Uniform Resource Locator](https://www.rfc-editor.org/rfc/rfc4516): LDAP URL components used in referrals.
+- [RFC 4513 – LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): authentication, connection security, and Bind.
+- [Oracle JNDI LDAP Provider Guidelines](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap-gl.html): `java.naming.referral` with `ignore`/`follow`/`throw`.
+- [Java ReferralException API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/ReferralException.html): `getReferralInfo()` and `getReferralContext(env)`.
+- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, referral policy, and `LdapTemplate`.
 - [Spring LDAP – AbstractContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): `setReferral(String)`.
-- [Spring Boot 3.5 – Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `spring.ldap.referral` và `spring.ldap.template.ignore-partial-result-exception`.
-- [Spring Data LDAP – Reference](https://docs.spring.io/spring-data/ldap/reference/): mapping `@Entry`, repository và thao tác với entry.
+- [Spring Boot 3.5 – Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `spring.ldap.referral` and `spring.ldap.template.ignore-partial-result-exception`.
+- [Spring Data LDAP – Reference](https://docs.spring.io/spring-data/ldap/reference/): `@Entry` mapping, repositories, and entry operations.

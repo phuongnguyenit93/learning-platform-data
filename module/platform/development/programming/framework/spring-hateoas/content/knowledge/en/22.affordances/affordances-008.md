@@ -1,30 +1,30 @@
-# Input payload metadata trong Spring HATEOAS
+# Input Payload Metadata in Spring HATEOAS
 
-Một affordance mô tả thao tác mà client có thể thực hiện trên tài nguyên, chẳng hạn tạo nhân viên, cập nhật đơn hàng hoặc tìm kiếm sản phẩm. Với thao tác nhận request body, client cần biết payload phải gửi gồm những trường nào, kiểu dữ liệu ra sao, trường nào bắt buộc và giới hạn hợp lệ là gì. Spring HATEOAS biểu diễn thông tin đó bằng input payload metadata.
+An affordance describes an operation that a client can perform on a resource, such as creating an employee, updating an order, or searching for products. For operations that accept a request body, the client needs to know which fields the payload must include, what their data types are, which fields are required, and what validation limits apply. Spring HATEOAS represents that information using input payload metadata.
 
-Input payload metadata là phần mô tả payload đầu vào của một affordance. Spring HATEOAS có thể suy ra metadata từ kiểu tham số `@RequestBody` trong controller method được gắn với affordance, sau đó chuyển thông tin sang định dạng hypermedia cụ thể. Với HAL-FORMS, metadata này được hiển thị thành các thuộc tính của template và từng form property. Nhờ vậy, client có thể xây dựng biểu mẫu hoặc request phù hợp mà không phải đoán cấu trúc payload.
+Input payload metadata is the portion of an affordance that describes the input payload. Spring HATEOAS can infer this metadata from the `@RequestBody` parameter type in the controller method attached to the affordance, and then translate that information into a specific hypermedia format. With HAL-FORMS, this metadata is rendered as template attributes and individual form properties. As a result, clients can build appropriate forms or requests without guessing the payload structure.
 
-## 1. Input payload metadata là gì?
+## 1. What Is Input Payload Metadata?
 
-`AffordanceModel.InputPayloadMetadata` là abstraction của Spring HATEOAS mô tả payload đi vào server. Nó kế thừa `AffordanceModel.PayloadMetadata`, vì vậy chứa thông tin về kiểu payload và các property của payload; đồng thời bổ sung thông tin media type của request đầu vào.
+`AffordanceModel.InputPayloadMetadata` is the Spring HATEOAS abstraction describing a payload sent to the server. It extends `AffordanceModel.PayloadMetadata`, so it holds information about the payload type and its properties, while also adding the media type information of the incoming request.
 
-Trong API, cần phân biệt ba khái niệm:
+In the API, distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Input payload type | Class hoặc kiểu dữ liệu mà controller nhận từ request body, thường là DTO đầu vào. |
-| Input payload metadata | Mô tả có cấu trúc về kiểu payload, các property và media type mà affordance cần nhận. |
-| Output payload metadata | Mô tả dữ liệu mà thao tác có thể trả về cho client. |
+| Input payload type | The class or data type accepted by the controller from the request body, typically an input DTO. |
+| Input payload metadata | Structured description of the payload type, properties, and media types that the affordance expects. |
+| Output payload metadata | Description of the data that the operation can return to the client. |
 
-Ví dụ, thao tác tạo nhân viên nhận `EmployeeInput` và trả về `EmployeeView`. Input metadata mô tả các trường của `EmployeeInput`; output metadata mô tả representation `EmployeeView`. Hai kiểu này có thể khác nhau vì dữ liệu client được phép gửi không nhất thiết giống dữ liệu server trả về.
+For example, an employee creation operation accepts `EmployeeInput` and returns `EmployeeView`. Input metadata describes the fields of `EmployeeInput`; output metadata describes the `EmployeeView` representation. These two types can differ because the data a client is allowed to send does not necessarily match the data the server returns.
 
-Input payload metadata không phải request body thực tế, không phải DTO và cũng không phải bộ kiểm tra dữ liệu. Nó là thông tin mô tả được gắn vào affordance để media type có thể công bố cách gọi thao tác.
+Input payload metadata is not the actual request body, not a DTO, and not a validator. It is descriptive information attached to an affordance so that a media type can advertise how to invoke the operation.
 
-## 2. Spring HATEOAS lấy input payload từ đâu?
+## 2. Where Does Spring HATEOAS Get Input Payloads From?
 
-Khi tạo affordance bằng cách tham chiếu controller method, Spring HATEOAS phân tích mapping và chữ ký method. Nếu method có tham số `@RequestBody`, kiểu tham số đó được dùng làm mô hình payload đầu vào.
+When creating an affordance by referencing a controller method, Spring HATEOAS inspects the mapping and method signature. If the method has a `@RequestBody` parameter, that parameter's type is used as the input payload model.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -34,23 +34,23 @@ class EmployeeController {
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     EntityModel<EmployeeView> createEmployee(
             @Valid @RequestBody EmployeeInput payload) {
-        // Tạo nhân viên từ payload và trả representation.
+        // Create the employee from the payload and return the representation.
     }
 
     @GetMapping
     CollectionModel<EntityModel<EmployeeView>> getEmployees() {
-        // Trả collection nhân viên.
+        // Return the employee collection.
     }
 }
 ```
 
-Ở đây, `EmployeeInput` là kiểu đầu vào vì nó được gắn với `@RequestBody`. `EmployeeView` là kiểu dữ liệu đầu ra. `@Valid` yêu cầu Spring MVC áp dụng Bean Validation cho payload khi request thật được gửi tới method; annotation này cũng giúp các ràng buộc trên input model có ý nghĩa rõ ràng trong hợp đồng.
+Here, `EmployeeInput` is the input type because it is annotated with `@RequestBody`. `EmployeeView` is the output data type. `@Valid` instructs Spring MVC to apply Bean Validation to the payload when a real request is sent to the method; this annotation also gives clear meaning to constraints on the input model in the contract.
 
-Spring HATEOAS không cần gọi method `createEmployee` để lấy metadata. Khi tạo affordance, nó phân tích thông tin method và kiểu tham số. Vì vậy, giá trị `null` thường được truyền vào lời gọi giả lập `methodOn(...)` cho tham số request body.
+Spring HATEOAS does not need to call the `createEmployee` method to obtain metadata. When building an affordance, it inspects the method information and parameter types. Therefore, `null` is usually passed into the `methodOn(...)` mock call for the request body parameter.
 
-## 3. Gắn affordance có input payload vào link
+## 3. Attaching an Affordance with an Input Payload to a Link
 
-Một cách phổ biến là tạo self link cho collection rồi gắn affordance của method POST tạo tài nguyên:
+A common pattern is creating a self link for a collection and attaching the affordance of the resource-creating POST method:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -73,13 +73,13 @@ CollectionModel<EntityModel<EmployeeView>> getEmployees() {
 }
 ```
 
-Link `self` trỏ tới collection nhân viên. Affordance được gắn vào link tham chiếu method `createEmployee(...)`; từ method này, Spring HATEOAS suy ra HTTP method POST, target, input type `EmployeeInput` và output type `EmployeeView`.
+The `self` link points to the employee collection. The affordance attached to the link references the `createEmployee(...)` method; from this method, Spring HATEOAS infers the HTTP method POST, target, input type `EmployeeInput`, and output type `EmployeeView`.
 
-Khi client yêu cầu HAL-FORMS, serializer có thể chuyển affordance thành một template trong `_templates`. Nếu client chỉ yêu cầu HAL JSON, link vẫn được biểu diễn theo HAL; HAL cơ bản không hiển thị đầy đủ form property metadata như HAL-FORMS.
+When the client requests HAL-FORMS, the serializer can turn the affordance into a template in `_templates`. If the client only requests HAL JSON, the link is still rendered in HAL; basic HAL does not display full form property metadata like HAL-FORMS.
 
-## 4. Input payload metadata được thể hiện trong HAL-FORMS
+## 4. How Input Payload Metadata Appears in HAL-FORMS
 
-Để bật HAL-FORMS, ứng dụng có thể cấu hình:
+To enable HAL-FORMS, the application can be configured as:
 
 ```java
 @Configuration
@@ -88,14 +88,14 @@ class HypermediaConfiguration {
 }
 ```
 
-Client gửi request với header:
+The client sends a request with the header:
 
 ```http
 GET /employees HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Response HAL-FORMS có thể chứa `_templates` mô tả thao tác tạo nhân viên:
+The HAL-FORMS response can contain `_templates` describing the employee creation operation:
 
 ```json
 {
@@ -125,15 +125,15 @@ Response HAL-FORMS có thể chứa `_templates` mô tả thao tác tạo nhân 
 }
 ```
 
-Đây là ví dụ rút gọn. Template thực tế được tạo từ affordance và metadata của input model. Các thuộc tính như `contentType`, `method`, `target`, `title` và `properties` mô tả cách gửi request và những trường payload mà client có thể cung cấp.
+This is an abbreviated example. The actual template is generated from the affordance and input model metadata. Attributes such as `contentType`, `method`, `target`, `title`, and `properties` describe how to send the request and which payload fields the client can supply.
 
-HAL-FORMS là media type riêng được xây dựng trên nền HAL. Không nên xem HAL JSON và HAL-FORMS là hai tên gọi thay thế cho nhau: HAL-FORMS bổ sung template để mô tả thao tác và input.
+HAL-FORMS is a distinct media type built on top of HAL. Do not treat HAL JSON and HAL-FORMS as interchangeable names: HAL-FORMS adds templates to describe operations and inputs.
 
-## 5. Khai báo input DTO riêng cho payload
+## 5. Declaring a Dedicated Input DTO for the Payload
 
-Input model nên phản ánh những trường client được phép gửi. Không nhất thiết dùng domain entity hoặc output representation làm kiểu đầu vào.
+The input model should reflect the fields the client is allowed to send. It is not necessary to use the domain entity or output representation as the input type.
 
-Ví dụ:
+Example:
 
 ```java
 public class EmployeeInput {
@@ -150,21 +150,21 @@ public class EmployeeInput {
     @Pattern(regexp = "[A-Z]{2}-[0-9]{6}")
     private String employeeCode;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-DTO này xác định ba property đầu vào. Spring HATEOAS có thể đọc kiểu property và các annotation để xây metadata phù hợp cho media type. Ví dụ, `@NotNull` có thể được dùng để xác định property bắt buộc, `@Email` gợi ý loại input email và `@Pattern` cung cấp biểu thức chính quy.
+This DTO defines three input properties. Spring HATEOAS can inspect property types and annotations to build appropriate metadata for the media type. For example, `@NotNull` can be used to mark a property as required, `@Email` suggests an email input type, and `@Pattern` provides a regular expression.
 
-Việc dùng DTO riêng giúp kiểm soát rõ payload mà client được phép gửi. Các trường như `id`, `createdAt`, `approvedBy` hoặc dữ liệu nội bộ do server quản lý không nên xuất hiện như trường có thể chỉnh sửa nếu client không được phép thay đổi chúng.
+Using a dedicated DTO helps clearly control the payload a client is allowed to send. Fields such as `id`, `createdAt`, `approvedBy`, or server-managed internal data should not appear as editable fields if the client is not allowed to change them.
 
-## 6. Metadata required và readOnly
+## 6. Metadata for required and readOnly
 
-HAL-FORMS có thể mô tả liệu một property có bắt buộc gửi hay có thể được chỉnh sửa hay không.
+HAL-FORMS can describe whether a property is required to be sent or whether it is editable.
 
-**required** thường được suy ra từ Bean Validation `@NotNull`. Nếu template dùng HTTP PATCH, Spring HATEOAS tự đặt các property thành không bắt buộc, phù hợp với thao tác cập nhật một phần. Các giá trị mặc định thường được lược bỏ khi serialize để response gọn hơn.
+**required** is typically inferred from Bean Validation `@NotNull`. If the template uses HTTP PATCH, Spring HATEOAS automatically marks properties as not required, fitting a partial-update operation. Default values are usually omitted during serialization to keep the response concise.
 
-**readOnly** được đặt thành `true` nếu property không có setter. Có thể đánh dấu tường minh bằng Jackson `@JsonProperty(access = JsonProperty.Access.READ_ONLY)` trên field hoặc accessor:
+**readOnly** is set to `true` if a property has no setter. It can be marked explicitly using Jackson `@JsonProperty(access = JsonProperty.Access.READ_ONLY)` on a field or accessor:
 
 ```java
 public class EmployeeInput {
@@ -176,26 +176,26 @@ public class EmployeeInput {
         return id;
     }
 
-    // Không cung cấp setter cho id.
+    // Do not provide a setter for id.
 }
 ```
 
-Nếu property là read-only, client không nên gửi nó trong payload thay đổi trạng thái. Tuy nhiên, metadata read-only trong form chỉ hướng dẫn client; server vẫn phải kiểm soát việc bind dữ liệu và từ chối hoặc bỏ qua trường không được phép theo chính sách của ứng dụng.
+If a property is read-only, the client should not send it in a state-changing payload. However, read-only metadata in a form only guides the client; the server must still control data binding and reject or ignore disallowed fields according to application policy.
 
-## 7. Metadata regex, min, max và độ dài
+## 7. Metadata for regex, min, max, and Length
 
-Các ràng buộc validation có thể được chuyển thành thuộc tính của form property. Một số ánh xạ thường gặp:
+Validation constraints can be converted into form property attributes. Common mappings include:
 
-| Annotation hoặc nguồn metadata | Thuộc tính HAL-FORMS | Ý nghĩa |
+| Annotation or metadata source | HAL-FORMS attribute | Meaning |
 | --- | --- | --- |
-| `@Pattern` | `regex` | Giá trị phải khớp biểu thức chính quy. |
-| `@NotNull` | `required` | Property phải có giá trị trong payload. |
-| `@Min`, `@DecimalMin` | `min` | Giới hạn số tối thiểu. |
-| `@Max`, `@DecimalMax` | `max` | Giới hạn số tối đa. |
-| Hibernate Validator `@Length` | `minLength`, `maxLength` | Giới hạn độ dài chuỗi. |
-| JSR-303 `@Size` và Hibernate Validator `@Range` | Các giới hạn phù hợp với kiểu property | Mô tả giới hạn kích thước hoặc khoảng giá trị. |
+| `@Pattern` | `regex` | Value must match the regular expression. |
+| `@NotNull` | `required` | Property must have a value in the payload. |
+| `@Min`, `@DecimalMin` | `min` | Minimum numeric bound. |
+| `@Max`, `@DecimalMax` | `max` | Maximum numeric bound. |
+| Hibernate Validator `@Length` | `minLength`, `maxLength` | String length bounds. |
+| JSR-303 `@Size` and Hibernate Validator `@Range` | Bounds suited to the property type | Describes size or value range limits. |
 
-Ví dụ:
+Example:
 
 ```java
 public class EmployeeInput {
@@ -213,13 +213,13 @@ public class EmployeeInput {
 }
 ```
 
-HAL-FORMS có thể công bố giới hạn này để client kiểm tra và tạo giao diện nhập liệu thuận tiện. Server vẫn cần Bean Validation và xử lý lỗi thực tế; client có thể gửi request không tuân thủ metadata hoặc cố ý bỏ qua form.
+HAL-FORMS can advertise these constraints so clients can validate and build convenient input UIs. The server still needs Bean Validation and actual error handling; a client can send requests that ignore metadata or intentionally bypass forms.
 
-## 8. Metadata type và InputType
+## 8. Metadata for type and InputType
 
-Loại input có thể được suy ra từ kiểu Java hoặc annotation validation. Ví dụ `String` thường được hiển thị dưới dạng text, `LocalDate` có thể thành date và `@Email` có thể gợi ý email input.
+The input type can be inferred from the Java type or validation annotations. For instance, `String` is usually rendered as text, `LocalDate` can become date, and `@Email` can suggest email input.
 
-Nếu muốn chỉ định rõ loại input, Spring HATEOAS cung cấp annotation `@InputType`:
+If you want to specify the input type explicitly, Spring HATEOAS provides the `@InputType` annotation:
 
 ```java
 public class EmployeeInput {
@@ -232,27 +232,27 @@ public class EmployeeInput {
 }
 ```
 
-`@InputType` cho phép ghi đè loại input được suy ra tự động. Giá trị thường tương ứng với loại input HTML mà media type có thể biểu diễn, nhưng annotation không giới hạn cách một media type tùy chỉnh sử dụng giá trị này.
+`@InputType` lets you override the automatically inferred input type. The value usually corresponds to an HTML input type that a media type can represent, though the annotation does not restrict how a custom media type uses this value.
 
-Chỉ định type rõ ràng hữu ích khi kiểu Java chưa đủ để suy ra cách nhập phù hợp. Hãy chọn loại input tương thích với client và media type mà API công bố.
+Specifying an explicit type is useful when the Java type alone is not enough to infer the right input control. Choose an input type compatible with your clients and the media type advertised by the API.
 
-## 9. Metadata media type của input payload
+## 9. Input Payload Media Type Metadata
 
-Input payload metadata còn mô tả media type mà server mong đợi nhận. Trong HAL-FORMS, thuộc tính `contentType` của template chỉ xuất hiện khi mapping controller khai báo `consumes` hoặc affordance được cấu hình media type đầu vào một cách tường minh.
+Input payload metadata also describes the media type the server expects to receive. In HAL-FORMS, a template's `contentType` attribute appears only when the controller mapping declares `consumes` or the affordance is explicitly configured with an input media type.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
 EntityModel<EmployeeView> createEmployee(
         @RequestBody EmployeeInput payload) {
-    // Xử lý payload JSON.
+    // Process the JSON payload.
 }
 ```
 
-Mapping `consumes` cho biết thao tác nhận `application/json`. Khi tạo affordance từ method này, Spring HATEOAS có thể đưa content type vào metadata của template.
+The `consumes` mapping states that the operation accepts `application/json`. When creating an affordance from this method, Spring HATEOAS can include the content type in the template's metadata.
 
-Nếu tạo affordance thủ công, có thể đặt input type và media type:
+If creating an affordance manually, you can set the input type and media type:
 
 ```java
 Link createEmployee = Affordances.of(Link.of("/employees", "employees"))
@@ -263,28 +263,28 @@ Link createEmployee = Affordances.of(Link.of("/employees", "employees"))
         .toLink();
 ```
 
-`withInput(...)` đăng ký kiểu payload đầu vào; `withInputMediaType(...)` khai báo media type mong đợi. Có thể dùng `withInputMediaTypes(...)` nếu thao tác chấp nhận nhiều media type. Cách tạo thủ công hữu ích khi không thể suy ra affordance trực tiếp từ controller method hoặc khi muốn kiểm soát rõ metadata.
+`withInput(...)` registers the input payload type; `withInputMediaType(...)` declares the expected media type. You can use `withInputMediaTypes(...)` if the operation accepts multiple media types. Manual construction is useful when an affordance cannot be inferred directly from a controller method or when you want explicit control over metadata.
 
-## 10. Phân biệt input payload với query parameter và output payload
+## 10. Distinguishing Input Payloads from Query Parameters and Output Payloads
 
-Không phải mọi tham số của controller đều là input payload property:
+Not every controller parameter is an input payload property:
 
-| Tham số controller | Vai trò trong request | Nơi mô tả trong affordance |
+| Controller parameter | Role in request | Where described in affordance |
 | --- | --- | --- |
-| `@PathVariable` | Thành phần URI xác định tài nguyên hoặc target. | URI của link/affordance. |
-| `@RequestParam` | Tham số query của request. | Query parameter metadata. |
-| `@RequestBody` | Nội dung body gửi tới server. | Input payload metadata. |
-| Kiểu trả về của method | Dữ liệu server trả về. | Output payload metadata. |
+| `@PathVariable` | URI component identifying a resource or target. | URI of the link/affordance. |
+| `@RequestParam` | Request query parameter. | Query parameter metadata. |
+| `@RequestBody` | Body content sent to the server. | Input payload metadata. |
+| Method return type | Data returned by the server. | Output payload metadata. |
 
-Ví dụ method tìm kiếm có thể nhận `@RequestParam String name` mà không có request body. Khi đó, tên tìm kiếm là query parameter chứ không phải property trong input payload. Ngược lại, method POST nhận `@RequestBody EmployeeInput` sẽ tạo metadata cho các trường của `EmployeeInput`.
+For example, a search method may take `@RequestParam String name` without a request body. In that case, the search name is a query parameter rather than a property in the input payload. Conversely, a POST method taking `@RequestBody EmployeeInput` generates metadata for the fields of `EmployeeInput`.
 
-Nếu một thao tác không có request body, input payload metadata có thể là `NONE`; affordance vẫn có thể có query parameters. Nếu một thao tác nhận cả path variable, query parameter và body, từng phần cần được mô tả đúng vị trí của nó.
+If an operation has no request body, input payload metadata can be `NONE`; the affordance can still have query parameters. If an operation takes path variables, query parameters, and a body, each part must be described in its proper place.
 
-## 11. Tùy chỉnh options, prompt và placeholder
+## 11. Customizing Options, Prompts, and Placeholders
 
-Ngoài kiểu và ràng buộc, HAL-FORMS có thể công bố danh sách lựa chọn, nhãn hướng dẫn và placeholder cho property.
+Beyond types and constraints, HAL-FORMS can advertise lists of choices, guidance labels, and placeholders for properties.
 
-Với property có tập giá trị hữu hạn, có thể dùng `HalFormsConfiguration` để khai báo options:
+For a property with a finite set of values, `HalFormsConfiguration` can be used to declare options:
 
 ```java
 @Configuration
@@ -300,9 +300,9 @@ class HalFormsOptionsConfiguration {
 }
 ```
 
-Trong ví dụ, property `department` có thể được hiển thị như lựa chọn từ danh sách. Với danh sách thay đổi theo dữ liệu server, `HalFormsOptions.remote(...)` có thể trỏ tới tài nguyên cung cấp lựa chọn.
+In this example, the `department` property can be displayed as a selection from a list. For lists that vary with server data, `HalFormsOptions.remote(...)` can point to a resource providing the options.
 
-Các thuộc tính hiển thị cho người dùng như title, prompt và placeholder có thể được quốc tế hóa bằng resource bundle `rest-messages` mà Spring HATEOAS cấu hình mặc định. Ví dụ:
+User-facing attributes such as title, prompt, and placeholder can be internationalized using the `rest-messages` resource bundle configured by default in Spring HATEOAS. Example:
 
 ```properties
 createEmployee._template.title=Create employee
@@ -310,49 +310,49 @@ EmployeeInput.firstName._prompt=First name
 EmployeeInput.firstName._placeholder=Enter the employee's first name
 ```
 
-Tên key chính xác cần khớp tên affordance và kiểu input model mà ứng dụng sử dụng. Có thể dùng key theo tên kiểu đầy đủ nếu nhiều model có property trùng tên.
+Exact key names must match the affordance name and input model type used by the application. You can use fully qualified type-name keys if multiple models have properties with the same name.
 
-## 12. InputPayloadMetadata trong API mở rộng media type
+## 12. InputPayloadMetadata in the Media Type Extension API
 
-Trong ứng dụng thông thường, bạn hiếm khi cần tự tạo một implementation của `AffordanceModel.InputPayloadMetadata`. Thường bạn khai báo controller method, input DTO và các annotation; Spring HATEOAS xây metadata để media type sử dụng.
+In typical applications, you rarely need to implement `AffordanceModel.InputPayloadMetadata` yourself. Usually you declare controller methods, input DTOs, and annotations; Spring HATEOAS builds the metadata for media types to consume.
 
-Tuy nhiên, nếu đang phát triển một media type tùy chỉnh, abstraction này rất quan trọng. `ConfiguredAffordance` cung cấp `getInputMetadata()` để media type implementation đọc metadata đầu vào; `getOutputMetadata()` cung cấp metadata đầu ra riêng.
+However, if you are developing a custom media type, this abstraction is critical. `ConfiguredAffordance` provides `getInputMetadata()` for a media type implementation to read input metadata; `getOutputMetadata()` provides output metadata separately.
 
-Một số API chính của input metadata:
+Key APIs on input metadata:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getType()` | Kiểu payload, kế thừa từ `PayloadMetadata`. |
-| `stream()` | Duyệt các property metadata của payload. |
-| `getMediaTypes()` | Danh sách media type đầu vào được hỗ trợ hoặc mong đợi. |
-| `getPrimaryMediaType()` | Media type đầu tiên nếu có; có thể không có giá trị. |
-| `getI18nCodes()` | Các mã dùng để tra tên payload qua cơ chế quốc tế hóa. |
-| `withMediaTypes(...)` | Tạo metadata mới với danh sách media type được chỉ định. |
+| `getType()` | Payload type, inherited from `PayloadMetadata`. |
+| `stream()` | Iterate over the payload's property metadata. |
+| `getMediaTypes()` | List of supported or expected input media types. |
+| `getPrimaryMediaType()` | The first media type if present; may be empty. |
+| `getI18nCodes()` | Codes used to look up payload names via internationalization. |
+| `withMediaTypes(...)` | Create new metadata with the specified list of media types. |
 
-`AffordanceModel.PropertyMetadata` mô tả từng property như tên, kiểu, input type, required, read-only, pattern, min/max và độ dài. Media type implementation có thể dùng thông tin này để chuyển sang cấu trúc đặc thù của định dạng đó.
+`AffordanceModel.PropertyMetadata` describes each property, including name, type, input type, required, read-only, pattern, min/max, and length. A media type implementation can use this information to translate into that format's specific structure.
 
-Khi xây media type riêng, không nên giả định mọi input đều là một Java class thông thường. API metadata được thiết kế để media type có thể làm việc với abstraction payload và property, thay vì chỉ phụ thuộc trực tiếp vào `ResolvableType`.
+When building a custom media type, do not assume every input is a regular Java class. The metadata API is designed so media types work with payload and property abstractions rather than depending directly on `ResolvableType` alone.
 
-## 13. Input metadata không thay thế validation và bảo mật
+## 13. Input Metadata Does Not Replace Validation and Security
 
-Metadata giúp client biết cách tạo payload, nhưng không phải cơ chế thực thi quy tắc nghiệp vụ. Một client có thể bỏ qua `required`, gửi sai regex hoặc tự thêm trường không được công bố.
+Metadata helps clients know how to build payloads, yet it is not a mechanism for enforcing business rules. A client can ignore `required`, send values failing a regex, or add unadvertised fields.
 
-Server vẫn cần:
+The server still needs to:
 
-- Dùng DTO đầu vào với các trường được phép ghi.
-- Kích hoạt Bean Validation bằng `@Valid` khi cần.
-- Kiểm tra quyền và trạng thái nghiệp vụ trong service.
-- Không tin các trường định danh hoặc audit do client gửi nếu chúng thuộc quyền quản lý của server.
-- Trả lỗi validation theo hợp đồng API, ví dụ status phù hợp và Problem Details nếu ứng dụng hỗ trợ.
-- Kiểm thử request sai dữ liệu, thiếu trường bắt buộc và giá trị vượt giới hạn.
+- Use an input DTO containing only writable fields.
+- Trigger Bean Validation with `@Valid` when needed.
+- Check permissions and business state in the service.
+- Never trust identifier or audit fields sent by the client if they are managed by the server.
+- Return validation errors per the API contract, such as an appropriate status code and Problem Details if supported by the application.
+- Test requests with invalid data, missing required fields, and out-of-bounds values.
 
-Việc ẩn một property khỏi HAL-FORMS không bảo đảm client không thể gửi property đó. Tương tự, `readOnly` là metadata hướng dẫn giao diện; server phải kiểm soát dữ liệu được bind và cập nhật.
+Hiding a property from HAL-FORMS does not guarantee a client cannot send that property. Similarly, `readOnly` is UI-guidance metadata; the server must control which data gets bound and updated.
 
-## 14. Kiểm thử input payload metadata
+## 14. Testing Input Payload Metadata
 
-Nên kiểm thử hai phần: affordance được tạo từ đúng controller method và metadata được serialize đúng theo media type.
+You should test two parts: that the affordance is created from the right controller method, and that metadata is serialized properly according to the media type.
 
-Với MockMvc, gọi endpoint collection bằng HAL-FORMS:
+With MockMvc, call the collection endpoint with HAL-FORMS:
 
 ```java
 mockMvc.perform(get("/employees")
@@ -366,54 +366,54 @@ mockMvc.perform(get("/employees")
             .exists());
 ```
 
-Tên template có thể là `default` khi chỉ có một affordance hoặc được đặt theo tên method/tên đã cấu hình. Hãy dùng đúng tên template trong response của ứng dụng.
+The template name can be `default` when there is only one affordance, or derived from the method name/configured name. Use the exact template name appearing in your application's response.
 
-Ngoài ra, nên kiểm tra:
+Also verify:
 
-- `required` được tạo theo `@NotNull` và quy tắc PATCH.
-- `readOnly` được tạo cho property không có setter hoặc được đánh dấu Jackson READ_ONLY.
-- `regex`, min/max và giới hạn độ dài phản ánh annotation trên input model.
-- `type` phản ánh kiểu property hoặc `@InputType`.
-- `contentType` phản ánh `consumes` hoặc cấu hình input media type tường minh.
-- Query parameter không bị nhầm thành property của request body.
-- Output payload metadata không bị nhầm với input payload metadata.
-- Request thực tế vẫn bị server từ chối khi vi phạm validation hoặc quyền truy cập.
+- `required` is generated per `@NotNull` and PATCH rules.
+- `readOnly` is generated for properties without a setter or marked with Jackson READ_ONLY.
+- `regex`, min/max, and length bounds reflect annotations on the input model.
+- `type` reflects the property type or `@InputType`.
+- `contentType` reflects `consumes` or explicit input media type configuration.
+- Query parameters are not confused with request body properties.
+- Output payload metadata is not confused with input payload metadata.
+- Actual requests are still rejected by the server when violating validation or access permissions.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-**Dùng output DTO làm input model.** Kiểu trả về không nhất thiết là kiểu request body. Hãy kiểm tra tham số `@RequestBody` của method được gắn affordance.
+**Using the output DTO as the input model.** The return type is not necessarily the request body type. Check the `@RequestBody` parameter of the method attached to the affordance.
 
-**Cho rằng input metadata là request body thật.** Đây chỉ là mô tả để media type tạo affordance; payload thật được gửi ở request sau đó.
+**Assuming input metadata is an actual request body.** It is only a description for media types to build affordances; the actual payload is sent in a subsequent request.
 
-**Quên khai báo `consumes`.** HAL-FORMS có thể không hiển thị `contentType` nếu mapping không khai báo media type nhận và affordance cũng không đặt media type tường minh.
+**Forgetting to declare `consumes`.** HAL-FORMS may omit `contentType` if the mapping does not declare an accepted media type and the affordance does not set an explicit media type either.
 
-**Nhầm query parameter với payload property.** `@RequestParam` được mô tả như query parameter; `@RequestBody` tạo input payload metadata.
+**Confusing query parameters with payload properties.** `@RequestParam` is described as a query parameter; `@RequestBody` produces input payload metadata.
 
-**Dùng domain entity làm input model.** Điều này có thể để lộ trường nội bộ và khiến client gửi dữ liệu không được phép thay đổi. Tạo DTO đầu vào riêng.
+**Using a domain entity as the input model.** This can expose internal fields and let clients send data they are not permitted to change. Create a dedicated input DTO.
 
-**Cho rằng metadata tự validate request.** Cần `@Valid`, Bean Validation và kiểm tra nghiệp vụ ở server.
+**Assuming metadata validates requests automatically.** `@Valid`, Bean Validation, and business checks on the server are still required.
 
-**Không kiểm thử HAL-FORMS.** HAL JSON thông thường không chứng minh input metadata được serialize đúng. Gửi `Accept: application/prs.hal-forms+json` trong test.
+**Not testing HAL-FORMS.** Regular HAL JSON does not prove input metadata is serialized correctly. Send `Accept: application/prs.hal-forms+json` in tests.
 
-**Tự tạo InputPayloadMetadata khi không cần.** Với ứng dụng thông thường, để Spring HATEOAS suy ra metadata từ controller và input DTO. Chỉ làm việc trực tiếp với abstraction này khi xây media type hoặc affordance tùy chỉnh.
+**Manually creating InputPayloadMetadata unnecessarily.** In ordinary applications, let Spring HATEOAS infer metadata from controllers and input DTOs. Work directly with this abstraction only when building custom media types or affordances.
 
-## 16. Bài tập thực hành và tiêu chí hoàn thành
+## 16. Practice Exercise and Completion Criteria
 
-Hãy xây dựng API quản lý nhân viên có affordance tạo và cập nhật:
+Build an employee management API with create and update affordances:
 
-1. Tạo `EmployeeInput` riêng cho request body, không dùng domain entity làm payload.
-2. Khai báo `POST /employees` nhận `@Valid @RequestBody EmployeeInput` và `consumes = application/json`.
-3. Định nghĩa `@NotNull`, `@Email`, `@Pattern`, giới hạn độ dài và `@InputType` phù hợp trên các property.
-4. Gắn affordance của method POST vào self link collection bằng `andAffordance(afford(methodOn(...)))`.
-5. Yêu cầu HAL-FORMS và kiểm tra `_templates`, `method`, `contentType` và `properties`.
-6. Thêm affordance PATCH với cùng input model hoặc input model phù hợp, sau đó xác nhận property không bắt buộc theo quy tắc PATCH.
-7. Thử cấu hình options, prompt và placeholder cho một property.
-8. Viết test gửi payload thiếu trường hoặc sai định dạng và xác nhận server vẫn thực hiện validation.
-9. Phân biệt input metadata, output metadata và query parameter trong response affordance.
+1. Create a dedicated `EmployeeInput` for the request body, without using a domain entity as the payload.
+2. Declare `POST /employees` accepting `@Valid @RequestBody EmployeeInput` and `consumes = application/json`.
+3. Define `@NotNull`, `@Email`, `@Pattern`, length bounds, and `@InputType` appropriately on properties.
+4. Attach the POST method's affordance to the collection self link using `andAffordance(afford(methodOn(...)))`.
+5. Request HAL-FORMS and verify `_templates`, `method`, `contentType`, and `properties`.
+6. Add a PATCH affordance with the same or an appropriate input model, then verify properties are optional according to PATCH rules.
+7. Experiment with configuring options, prompt, and placeholder for a property.
+8. Write tests sending payloads with missing fields or invalid formats and confirm the server still runs validation.
+9. Distinguish input metadata, output metadata, and query parameters in the affordance response.
 
-Bạn đã hiểu input payload metadata khi có thể xác định đúng kiểu request body từ controller, tạo affordance gắn với thao tác nhận payload, mô tả property bằng validation và input type, công bố media type, đọc cấu trúc HAL-FORMS và phân biệt metadata hướng dẫn client với validation thực tế trên server. Đây là nền tảng để API mô tả thao tác một cách đủ rõ để client tạo request đúng mà không phải đoán payload.
+You understand input payload metadata when you can identify the exact request body type from a controller, create affordances attached to operations that take payloads, describe properties via validation and input types, advertise media types, read HAL-FORMS structures, and distinguish client-guiding metadata from actual server-side validation. This is the foundation for an API to describe operations clearly enough for clients to construct valid requests without guessing payloads.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring HATEOAS Reference Documentation – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances)
 - [Spring HATEOAS Reference Documentation – Defining HAL-FORMS metadata](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.metadata)

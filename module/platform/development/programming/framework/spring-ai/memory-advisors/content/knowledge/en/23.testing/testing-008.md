@@ -1,43 +1,43 @@
-# Kiểm thử streaming bằng StepVerifier với hoàn tất, lỗi và hủy
+# Testing Streaming with StepVerifier for Completion, Errors, and Cancellation
 
-> **Chương:** Kiểm thử  
+> **Chapter:** Testing  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Mục tiêu:** Kiểm thử đường `ChatClient.stream()`, các chuỗi `Flux` trong Spring AI và phản ứng của bộ nhớ hội thoại (`ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`) khi stream kết thúc bình thường, thất bại hoặc bị hủy. Chú trọng tính nhất quán của lịch sử, quyền riêng tư, chi phí, timeout và khả năng tái lập test.
+> **Goal:** Test the `ChatClient.stream()` path, `Flux` chains in Spring AI, and how conversational memory (`ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`) reacts when a stream finishes normally, fails, or is cancelled. Focuses on history consistency, privacy, cost, timeouts, and test repeatability.
 
-## 1. Bối cảnh: một câu trả lời có thể dừng theo ba cách
+## 1. Context: one response can end in three ways
 
-Một gia sư Spring AI phát câu trả lời từng phần khi người học hỏi:
+A Spring AI tutor streams an answer piece by piece when a learner asks:
 
-> “Hãy giải thích MessageWindowChatMemory và cho ví dụ Java.”
+> “Please explain MessageWindowChatMemory and show a Java example.”
 
-Với chế độ streaming, `ChatClient` không chờ toàn bộ câu trả lời rồi mới gửi cho UI. Nó trả một `Flux<String>` hoặc `Flux<ChatResponse>`, và mỗi subscription có thể đi qua ba trạng thái kết thúc khác nhau:
+In streaming mode, `ChatClient` does not wait for the entire reply before sending text to the UI. It returns a `Flux<String>` or `Flux<ChatResponse>`, and each subscription can pass through three distinct termination outcomes:
 
-1. **Hoàn tất:** các chunk được phát rồi nguồn gửi `onComplete`.
-2. **Lỗi:** một số chunk có thể đã phát trước khi `onError` xảy ra.
-3. **Hủy:** người dùng đóng tab, HTTP client ngắt kết nối, UI bấm Stop hoặc test tự gửi tín hiệu `cancel`. Không có bảo đảm nhận `onComplete` hay `onError` từ publisher sau khi đã hủy.
+1. **Completion:** chunks are emitted and the source sends `onComplete`.
+2. **Error:** some chunks may have emitted before `onError` occurs.
+3. **Cancellation:** the user closes the tab, the HTTP client disconnects, the UI clicks Stop, or the test sends `cancel`. There is no guarantee of receiving `onComplete` or `onError` from the publisher after cancellation.
 
-Trong ứng dụng có bộ nhớ, ba tình huống đặt ra câu hỏi nghiệp vụ: có lưu câu trả lời dở vào `ChatMemoryRepository` không? Có được coi một lời gọi bị hủy là một lượt hoàn chỉnh không? Một `VectorStore` có thể đã ghi ký ức chưa? Tool call hoặc yêu cầu embedding có thể vẫn đang chạy?
+In a memory-backed app, these three outcomes raise business questions: should partial answers be saved into `ChatMemoryRepository`? Should a cancelled call count as a complete turn? Could `VectorStore` already have written semantic memory? Could a tool call or embedding request still be running?
 
-**`StepVerifier`** từ `reactor-test` kiểm tra chính xác chuỗi sự kiện Reactive Streams, thay vì chỉ đợi kết quả cuối hoặc dùng `Thread.sleep()`.
+**`StepVerifier`** from `reactor-test` asserts the exact Reactive Streams signal sequence instead of waiting only for the final result or relying on `Thread.sleep()`.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Dùng `StepVerifier` với `Flux<String>`, `Flux<ChatResponse>` và `ChatClient.stream()`.
-2. Phân biệt `onNext`, `onComplete`, `onError` và hành động `cancel`.
-3. Viết test hoàn tất bằng `verifyComplete()` hoặc `expectComplete().verify(...)`.
-4. Viết test lỗi bằng `expectError()`, `expectErrorMatches()`, `expectErrorSatisfies()` và kiểm tra nguyên nhân.
-5. Viết test hủy bằng `thenCancel()`, quan sát `doOnCancel` và `doFinally(SignalType.CANCEL)`.
-6. Kiểm tra **không còn dữ liệu bị phát sau hủy**, timeout và backpressure ở mức publisher.
-7. Dùng `StepVerifier.withVirtualTime` cho các pipeline sử dụng scheduler/time operator thích hợp.
-8. Giả lập `ChatModel.stream(Prompt)` để test `ChatClient.stream().content()` mà không gọi provider.
-9. Đánh giá ảnh hưởng của complete/error/cancel lên bộ nhớ và việc ghi ký ức ngữ nghĩa.
-10. Biết giới hạn của unit test Reactor so với HTTP client disconnect, JDBC, Vector Store và side effects trong production.
+1. Use `StepVerifier` with `Flux<String>`, `Flux<ChatResponse>`, and `ChatClient.stream()`.
+2. Distinguish `onNext`, `onComplete`, `onError`, and `cancel`.
+3. Write completion tests using `verifyComplete()` or `expectComplete().verify(...)`.
+4. Write error tests using `expectError()`, `expectErrorMatches()`, and `expectErrorSatisfies()`, inspecting root causes.
+5. Write cancellation tests using `thenCancel()`, observing `doOnCancel` and `doFinally(SignalType.CANCEL)`.
+6. Verify **no further items emit after cancellation**, along with timeouts and publisher-level backpressure.
+7. Use `StepVerifier.withVirtualTime` for pipelines using compatible scheduler/time operators.
+8. Stub `ChatModel.stream(Prompt)` to test `ChatClient.stream().content()` without calling a live provider.
+9. Assess how complete/error/cancel affect conversational memory and semantic memory writes.
+10. Recognize the limits of Reactor unit tests compared to HTTP client disconnects, JDBC, Vector Stores, and production side effects.
 
-## 2. Reactive Streams: thứ tự các tín hiệu quan trọng
+## 2. Reactive Streams: signal ordering matters
 
-Một `Publisher` có hợp đồng cơ bản:
+A `Publisher` follows a core contract:
 
 ~~~mermaid
 stateDiagram-v2
@@ -55,51 +55,51 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Có ba lưu ý nền tảng:
+Three foundational notes:
 
-- **`onNext` không phải chunk bắt buộc có nghĩa hoàn chỉnh.** Một từ hoặc nửa câu vẫn có thể là một phần hợp lệ của stream.
-- **`onComplete` và `onError` là các terminal signal từ publisher.** Một publisher chỉ gửi một terminal signal hợp lệ; `cancel` là thao tác của subscriber yêu cầu dừng subscription, **không phải terminal signal thứ ba do publisher gửi**.
-- **`cancel` không chứng minh backend đã hủy xong tác vụ bên ngoài.** Provider có thể đã nhận prompt, tool đã có side effect, hoặc kết quả vẫn nằm trong một queue khác.
+- **`onNext` does not require a chunk to be a complete sentence.** A single word or half a clause is still a valid stream element.
+- **`onComplete` and `onError` are terminal signals from the publisher.** A publisher emits at most one valid terminal signal; `cancel` is an action by the subscriber requesting to stop the subscription, **not a third terminal signal sent by the publisher**.
+- **`cancel` does not prove the backend finished aborting external work.** The provider may already have received the prompt, a tool may already have caused a side effect, or results may sit in another queue.
 
-Ví dụ cùng một request có ba chuỗi hành vi:
+Example of three signal sequences for the same request:
 
 ~~~text
-Thành công:
-  onSubscribe -> request -> onNext("Chào") -> onNext(" bạn") -> onComplete
+Success:
+  onSubscribe -> request -> onNext("Hello") -> onNext(" there") -> onComplete
 
-Lỗi:
-  onSubscribe -> request -> onNext("Đang...") -> onError(ProviderException)
+Error:
+  onSubscribe -> request -> onNext("Working...") -> onError(ProviderException)
 
-Hủy:
-  onSubscribe -> request -> onNext("Đang...")
+Cancellation:
+  onSubscribe -> request -> onNext("Working...")
               -> subscriber.cancel()
-  Không yêu cầu onComplete hoặc onError tiếp theo.
+  No subsequent onComplete or onError is expected.
 ~~~
 
-### 2.1. StepVerifier thực sự làm gì?
+### 2.1. What does StepVerifier actually do?
 
-`StepVerifier` tạo subscriber kiểm thử, đăng ký với publisher, yêu cầu dữ liệu, so sánh các tín hiệu theo đúng thứ tự rồi báo assertion failure khi không khớp.
+`StepVerifier` creates a test subscriber, subscribes to the publisher, requests items, checks signals in exact order, and reports assertion failures on mismatches.
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `StepVerifier.create(flux)` | Tạo kịch bản cho Publisher đang có |
-| `expectSubscription()` | Chờ `onSubscribe` |
-| `expectNext("A")` | Phần tử kế tiếp đúng bằng giá trị đã cho |
-| `expectNextMatches(predicate)` | Kiểm tra phần tử kế tiếp theo điều kiện |
-| `assertNext(consumer)` | Viết assertion tùy ý với một phần tử |
-| `expectNextCount(n)` | Đếm `n` phần tử tiếp theo |
-| `expectComplete()` | Kỳ vọng publisher phát `onComplete` |
-| `expectError(Class)` | Kỳ vọng publisher phát `onError` thuộc kiểu |
-| `expectErrorMatches(predicate)` | Kiểm tra điều kiện lỗi |
-| `thenCancel()` | Gửi hủy subscription sau các bước trước |
-| `verify()` / `verify(Duration)` | Thực thi kịch bản và chặn cho tới khi kết thúc/timeout |
-| `verifyComplete()` / `verifyError(...)` | Viết ngắn kịch bản kết thúc và verify |
+| `StepVerifier.create(flux)` | Creates a test scenario for an existing Publisher |
+| `expectSubscription()` | Expects `onSubscribe` |
+| `expectNext("A")` | Next element equals the given value |
+| `expectNextMatches(predicate)` | Checks the next element against a predicate |
+| `assertNext(consumer)` | Runs arbitrary assertions on one element |
+| `expectNextCount(n)` | Counts the next `n` elements |
+| `expectComplete()` | Expects the publisher to emit `onComplete` |
+| `expectError(Class)` | Expects the publisher to emit `onError` of that type |
+| `expectErrorMatches(predicate)` | Asserts a predicate on the error |
+| `thenCancel()` | Sends subscription cancellation after prior steps |
+| `verify()` / `verify(Duration)` | Runs the scenario and blocks until completion/timeout |
+| `verifyComplete()` / `verifyError(...)` | Shorthand combining terminal expectation and verify |
 
-**Luôn kết thúc một kịch bản bằng bước xác minh.** Chỉ xây chuỗi `StepVerifier.create(...).expectNext(...)` mà không gọi `verify...` sẽ không có nghĩa test đã chạy.
+**Always end a scenario with a verify call.** Building `StepVerifier.create(...).expectNext(...)` without calling `verify...` does not run the test.
 
-## 3. Dependencies và môi trường test
+## 3. Dependencies and test environment
 
-Dùng BOM Spring AI/Spring Boot đã thống nhất với phiên bản JDK của ứng dụng. Để viết unit test Reactor:
+Use a Spring AI/Spring Boot BOM aligned with your application's JDK version. For Reactor unit tests:
 
 **Maven:**
 
@@ -124,21 +124,21 @@ testImplementation 'io.projectreactor:reactor-test'
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
 ~~~
 
-Trong một dự án Spring Boot có `spring-boot-dependencies`/BOM phù hợp, tránh tự gắn phiên bản Reactor khác với `reactor-core` hoặc ép các transitive dependency không tương thích.
+In a Spring Boot project with a matching `spring-boot-dependencies`/BOM, avoid pinning a Reactor version different from `reactor-core` or forcing incompatible transitive dependencies.
 
-Ví dụ trong bài dùng:
+Examples in this lesson use:
 
 - JUnit Jupiter (`org.junit.jupiter.api.Test`).
 - Reactor `Flux`, `Mono`, `SignalType`.
 - `reactor.test.StepVerifier`.
-- Mockito khi mock `ChatModel`.
-- Các class Spring AI theo dòng API được tham chiếu trong tài liệu chính thức.
+- Mockito when mocking `ChatModel`.
+- Spring AI classes matching the API line referenced in official docs.
 
-**Không cần key LLM, server vector hay database thật** cho những test cấp Flux và test ChatClient với fake model. Các test tích hợp riêng cần backend thử nghiệm và dữ liệu không nhạy cảm.
+**No LLM keys, vector servers, or real databases are needed** for Flux-level tests and ChatClient tests with fake models. Dedicated integration tests require test backends and non-sensitive data.
 
-## 4. Test hoàn tất đơn giản nhất: verifyComplete
+## 4. Simplest completion test: verifyComplete
 
-Một `Flux.just(...)` kết thúc bình thường sau khi phát hết phần tử.
+A `Flux.just(...)` terminates normally after emitting all items.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -151,21 +151,21 @@ class SimpleCompletionTest {
     void emitsTwoChunksThenCompletes() {
 
         Flux<String> chunks =
-                Flux.just("Xin", " chào");
+                Flux.just("Hello", " world");
 
         StepVerifier.create(chunks)
-                .expectNext("Xin")
-                .expectNext(" chào")
+                .expectNext("Hello")
+                .expectNext(" world")
                 .verifyComplete();
     }
 }
 ~~~
 
-Kịch bản không chỉ kiểm tra hai chuỗi, mà còn kiểm tra publisher gửi **`onComplete`** sau đó. Nếu nguồn treo mãi sau “ chào”, test không thể coi là thành công.
+This scenario checks not only the two strings, but also that the publisher emits **`onComplete`** afterward. If the source hangs indefinitely after `" world"`, the test fails.
 
-### 4.1. Tại sao phải có timeout?
+### 4.1. Why require a timeout?
 
-Theo API `StepVerifier`, `verify()` có thể đợi vô hạn nếu không được cấu hình timeout mặc định và publisher không phát terminal signal. Test CI không nên bị treo vì một nguồn `Flux.never()`.
+Per the `StepVerifier` API, `verify()` can block indefinitely if no default timeout is configured and the publisher never emits a terminal signal. CI tests should never hang on a `Flux.never()` source.
 
 ~~~java
 import java.time.Duration;
@@ -190,11 +190,11 @@ class BoundedCompletionTest {
 }
 ~~~
 
-`Duration.ofSeconds(2)` là **giới hạn thời gian test**, không phải SLA mặc định của ChatModel. Không dùng timeout rất nhỏ làm test flaky khi CI bận.
+`Duration.ofSeconds(2)` is a **test wait limit**, not a default ChatModel SLA. Avoid tiny timeouts that turn tests flaky when CI is busy.
 
-### 4.2. Kiểm tra dữ liệu mà không khóa chính xác chunk boundaries
+### 4.2. Checking content without locking exact chunk boundaries
 
-Provider có thể chia “Xin chào” thành một chunk, hai chunk hoặc nhiều chunk khác nhau. Không nên đặt test tích hợp dựa vào ranh giới ký tự mà provider không cam kết.
+Providers may split “Hello world” into one, two, or many chunks. Avoid integration tests that hardcode character splits the provider never guarantees.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -211,7 +211,7 @@ class AggregatedContentTest {
     void verifiesAssembledMeaningInsteadOfChunkCount() {
 
         Flux<String> chunks =
-                Flux.just("Chat", "Memory", " là bộ nhớ.");
+                Flux.just("Chat", "Memory", " stores context.");
 
         StepVerifier.create(
                         chunks.reduce(new StringBuilder(),
@@ -219,16 +219,16 @@ class AggregatedContentTest {
                                 .map(StringBuilder::toString))
                 .assertNext(text ->
                         assertEquals(
-                                "ChatMemory là bộ nhớ.",
+                                "ChatMemory stores context.",
                                 text))
                 .verifyComplete();
     }
 }
 ~~~
 
-Với text thường, có thể dùng `collectList()` rồi `String.join(...)`; nhưng không dùng `reduce`/`collectList` trên một stream vô hạn hoặc output chưa được giới hạn dung lượng. Khi test hủy, hãy kiểm tra hủy trực tiếp, không gom toàn bộ stream trước rồi mới hủy.
+For plain text, you can use `collectList()` and `String.join(...)`; never run `reduce`/`collectList` on an infinite or unbounded stream. When testing cancellation, cancel directly rather than collecting the whole stream first.
 
-### 4.3. Test không có kết quả vẫn hoàn tất
+### 4.3. Testing an empty stream that still completes
 
 ~~~java
 @Test
@@ -238,11 +238,11 @@ void emptyStreamCompletesWithoutContent() {
 }
 ~~~
 
-**`Flux.empty()` và `Flux.never()` khác nhau**: empty phát `onComplete` ngay; never không phát tín hiệu terminal nào. Đây là ca quan trọng khi backend không có dữ liệu hoặc model bị treo.
+**`Flux.empty()` and `Flux.never()` differ**: empty emits `onComplete` immediately; never emits no terminal signal at all. This matters when a backend has no data or a model hangs.
 
-## 5. Test lỗi: onError không phải onComplete
+## 5. Testing errors: onError is not onComplete
 
-Một nhà cung cấp LLM có thể trả lỗi sau khi đã stream một phần phản hồi, hoặc lỗi ngay lúc subscription.
+An LLM provider may fail after streaming part of a reply, or fail immediately upon subscription.
 
 ~~~java
 import java.time.Duration;
@@ -258,12 +258,12 @@ class StreamErrorTest {
 
         Flux<String> chunks =
                 Flux.concat(
-                        Flux.just("Đang giải thích..."),
+                        Flux.just("Explaining..."),
                         Flux.error(new IllegalStateException(
                                 "provider unavailable")));
 
         StepVerifier.create(chunks)
-                .expectNext("Đang giải thích...")
+                .expectNext("Explaining...")
                 .expectErrorMatches(error ->
                         error instanceof IllegalStateException
                         && "provider unavailable".equals(
@@ -273,9 +273,9 @@ class StreamErrorTest {
 }
 ~~~
 
-Câu trả lời đã phát một phần nhưng **không hoàn tất**; ứng dụng không nên coi phần text trước lỗi là một assistant answer đã được xác minh đầy đủ, trừ khi nghiệp vụ có chính sách lưu partial riêng.
+The answer emitted partially yet **did not complete**; the app should not treat the text before the error as a fully verified assistant reply unless business rules explicitly store partial responses.
 
-### 5.1. Phân biệt lỗi ở subscribe với lỗi sau onNext
+### 5.1. Distinguishing errors on subscribe vs. errors after onNext
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -288,9 +288,9 @@ StepVerifier.create(
         .verify();
 ~~~
 
-Đây là lỗi ngay trước khi phát bất kỳ nội dung nào. Dù cùng `onError`, hành vi UI/memory có thể khác với trường hợp đã gửi 200 tokens rồi thất bại.
+This fails right before emitting any content. Even though both emit `onError`, UI and memory behavior can differ from failing after 200 tokens.
 
-### 5.2. assert lỗi có cause và thông điệp mà không phụ thuộc stack trace
+### 5.2. Asserting error types and messages without relying on stack traces
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -308,9 +308,9 @@ StepVerifier.create(
         .verify();
 ~~~
 
-Khi provider có exception hierarchy riêng hoặc wrapper `WebClientResponseException`, cần kiểm tra những thuộc tính **ổn định** như HTTP status/retryable code thay vì so khớp toàn bộ stack trace hoặc log message thay đổi giữa các phiên bản.
+When providers have custom exception hierarchies or wrap `WebClientResponseException`, assert **stable** properties like HTTP status or retryable codes rather than full stack traces or log messages that vary across versions.
 
-### 5.3. onErrorResume làm thay đổi hợp đồng
+### 5.3. onErrorResume changes the contract
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -319,20 +319,20 @@ import reactor.test.StepVerifier;
 Flux<String> recovered =
         Flux.<String>error(new IllegalStateException("model error"))
                 .onErrorResume(e ->
-                        Flux.just("[Không thể trả lời lúc này]"));
+                        Flux.just("[Unable to reply right now]"));
 
 StepVerifier.create(recovered)
-        .expectNext("[Không thể trả lời lúc này]")
+        .expectNext("[Unable to reply right now]")
         .verifyComplete();
 ~~~
 
-Publisher `recovered` **kết thúc thành công** vì lỗi đã được chuyển thành fallback text. Điều này có thể hợp lý nếu UI cần một thông báo, nhưng không được ghi fallback như một phản hồi mô hình bình thường hoặc che mất metric lỗi.
+The `recovered` publisher **completes successfully** because the error was converted into fallback text. That may be fine if the UI needs a message, yet the fallback must never be persisted as a normal model response or hide error metrics.
 
-Với Memory Advisor, hãy kiểm tra fallback ở vị trí nào trong chuỗi: nếu fallback nằm **bên trong** Advisor có nhiệm vụ lưu, Advisor có thể thấy response hoàn tất và lưu thông báo fallback. Nếu fallback nằm ở **sau** toàn bộ ChatClient stream, quyết định lưu có thể khác. Không suy đoán từ việc final Flux đã complete.
+With a Memory Advisor, check where fallback sits in the chain: if fallback sits **inside** an Advisor responsible for saving, the Advisor sees a completed response and may save the fallback message. If fallback sits **after** the entire ChatClient stream, save behavior differs. Never infer storage from whether the final Flux completed.
 
-## 6. Test hủy: thenCancel và các hook dọn dẹp
+## 6. Testing cancellation: thenCancel and cleanup hooks
 
-**`thenCancel()` là thao tác chủ động của test subscriber**. Nó không chờ publisher gửi `onComplete`. Để kiểm tra cancel, dùng nguồn không tự hoàn tất quá sớm:
+**`thenCancel()` is an explicit action by the test subscriber**. It does not wait for the publisher to emit `onComplete`. To test cancellation, use a source that does not complete too early:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -353,12 +353,12 @@ class StreamCancellationTest {
 
         Flux<String> chunks =
                 Flux.concat(
-                        Flux.just("Đầu tiên"),
+                        Flux.just("First"),
                         Flux.<String>never())
                     .doOnCancel(() -> cancelled.set(true));
 
         StepVerifier.create(chunks)
-                .expectNext("Đầu tiên")
+                .expectNext("First")
                 .thenCancel()
                 .verify(Duration.ofSeconds(2));
 
@@ -367,9 +367,9 @@ class StreamCancellationTest {
 }
 ~~~
 
-Tại sao không dùng `Flux.just("Đầu tiên")` để test hủy? Nguồn hữu hạn có thể phát `onComplete` ngay sau `onNext`, trước khi test kịp gửi cancel, khiến bài test không kiểm tra trạng thái “còn đang chạy”.
+Why not use `Flux.just("First")` to test cancellation? A finite source can emit `onComplete` right after `onNext` before the test sends cancel, failing to exercise the “still running” state.
 
-### 6.1. doFinally phân biệt tín hiệu kết thúc
+### 6.1. doFinally distinguishes terminal signals
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -391,12 +391,12 @@ class FinalSignalTest {
 
         Flux<String> chunks =
                 Flux.concat(
-                        Flux.just("Đang trả lời"),
+                        Flux.just("Replying"),
                         Flux.<String>never())
                     .doFinally(signal::set);
 
         StepVerifier.create(chunks)
-                .expectNext("Đang trả lời")
+                .expectNext("Replying")
                 .thenCancel()
                 .verify(Duration.ofSeconds(2));
 
@@ -405,24 +405,24 @@ class FinalSignalTest {
 }
 ~~~
 
-`doFinally` có thể được gọi sau khi terminal signal đi xuống downstream; trong hệ có thread/scheduler thật, quan sát hook có thể cần đồng bộ bằng latch/PublisherProbe, không chỉ đọc một biến ngay sau `verify` rồi giả định mọi side effect async đã xong. Ví dụ ở đây chạy đồng bộ để tránh race trong test.
+`doFinally` can run after the signal propagates downstream; on real threads/schedulers, observing hooks may require latches or `PublisherProbe` rather than reading a variable immediately after `verify` and assuming all async side effects finished. Here execution is synchronous to keep the test deterministic.
 
-### 6.2. Đừng nhầm doOnCancel với doOnComplete
+### 6.2. Do not confuse doOnCancel with doOnComplete
 
-| Hook | Được gọi khi nào? | Không thể suy ra |
+| Hook | When invoked? | What you cannot infer |
 | --- | --- | --- |
-| `doOnComplete` | Nguồn phát `onComplete` | User chưa hủy |
-| `doOnError` | Nguồn phát `onError` | Đã rollback mọi side effect |
-| `doOnCancel` | Subscription bị cancel qua tầng hook | Provider đã dừng tính tiền |
-| `doFinally(SignalType.COMPLETE)` | Kết thúc do hoàn tất | Dữ liệu đã commit ở database |
-| `doFinally(SignalType.ON_ERROR)` | Kết thúc do lỗi | UI chưa nhận chunk nào |
-| `doFinally(SignalType.CANCEL)` | Kết thúc do hủy | Hạ tầng ngoài đã đóng xong |
+| `doOnComplete` | Source emits `onComplete` | User never cancelled |
+| `doOnError` | Source emits `onError` | All side effects were rolled back |
+| `doOnCancel` | Subscription cancelled through hook layer | Provider stopped billing |
+| `doFinally(SignalType.COMPLETE)` | Ended by completion | Data committed to database |
+| `doFinally(SignalType.ON_ERROR)` | Ended by error | UI received zero chunks |
+| `doFinally(SignalType.CANCEL)` | Ended by cancellation | External infrastructure finished closing |
 
-`doOnCancel` thường phù hợp cho metrics và giải phóng resource. **Tính nhất quán của bộ nhớ** vẫn phải được bảo vệ bằng commit policy độc lập: hook cancel có thể không chạy nếu tiến trình crash hoặc mất kết nối ngoài tầm Reactor.
+`doOnCancel` fits metrics and resource cleanup. **Memory consistency** must still be protected by an explicit commit policy: cancel hooks may never run if the process crashes or disconnects outside Reactor's control.
 
-## 7. Backpressure: request(n) khác cancel
+## 7. Backpressure: request(n) is not cancel
 
-Reactive Streams cho subscriber **yêu cầu số lượng phần tử**. `StepVerifier.create(publisher, initialRequest)` kiểm tra được `request(n)`, nhưng không đồng nghĩa với số token mô hình sẽ sinh.
+Reactive Streams lets subscribers **request item counts**. `StepVerifier.create(publisher, initialRequest)` checks `request(n)`, though that does not equal the number of tokens a model generates.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -456,26 +456,26 @@ class BackpressureTest {
 }
 ~~~
 
-Từ `request(1)` ở downstream **không thể suy ra** SDK/HTTP provider chỉ tạo đúng một token: các tầng có thể buffer, provider có thể tiếp tục xử lý hoặc không hỗ trợ backpressure ở tầng sinh.
+From downstream `request(1)` you **cannot conclude** the SDK/HTTP provider generated only one token: intermediate layers may buffer, or the provider may keep generating without generation-level backpressure.
 
-### 7.1. take(1) có thể đánh lừa test completion
+### 7.1. take(1) can fool completion tests
 
 ~~~java
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
 Flux<String> upstream =
-        Flux.concat(Flux.just("Phần đầu"),
+        Flux.concat(Flux.just("Part one"),
                     Flux.<String>never());
 
 StepVerifier.create(upstream.take(1))
-        .expectNext("Phần đầu")
+        .expectNext("Part one")
         .verifyComplete();
 ~~~
 
-Test **đạt** nhưng `upstream` không hề phát `onComplete`. `take(1)` lấy một phần tử, hủy upstream, **rồi tự hoàn tất downstream**. Nếu dùng `take(1)` để kiểm tra “ChatModel đã hoàn tất” hoặc “Memory Advisor đã ghi final response”, kết luận là sai.
+The test **passes** even though `upstream` never emitted `onComplete`. `take(1)` consumes one item, cancels upstream, **and emits `onComplete` downstream**. Using `take(1)` to assert “ChatModel completed” or “Memory Advisor wrote the final response” draws a false conclusion.
 
-### 7.2. PublisherProbe xác nhận nguồn bị cancel
+### 7.2. PublisherProbe confirms the source was cancelled
 
 ~~~java
 import java.time.Duration;
@@ -493,11 +493,11 @@ class ProbeCancelTest {
                 PublisherProbe.of(Flux.<String>never());
 
         Flux<String> source = Flux.concat(
-                Flux.just("Đang giải thích"),
+                Flux.just("Explaining"),
                 pending.flux());
 
         StepVerifier.create(source)
-                .expectNext("Đang giải thích")
+                .expectNext("Explaining")
                 .thenCancel()
                 .verify(Duration.ofSeconds(2));
 
@@ -507,11 +507,11 @@ class ProbeCancelTest {
 }
 ~~~
 
-`PublisherProbe` chứng minh subscription ở nguồn giả đã bị hủy, không chứng minh provider thật đã dừng tính tiền hoặc tool đã được rollback.
+`PublisherProbe` proves the test source subscription was cancelled—not that a live provider stopped billing or a tool rolled back.
 
-## 8. Dùng virtual time để test thời gian
+## 8. Using virtual time to test time-based operators
 
-`StepVerifier.withVirtualTime` thay scheduler của những operator Reactor có hỗ trợ, nên không cần chờ đồng hồ thật với `interval` hoặc `delay`.
+`StepVerifier.withVirtualTime` swaps the scheduler for supported Reactor operators, so tests do not wait in wall-clock time for `interval` or `delay`.
 
 ~~~java
 import java.time.Duration;
@@ -536,9 +536,9 @@ class VirtualTimeChunksTest {
 }
 ~~~
 
-Tạo nguồn `Flux.interval` **bên trong lambda**; nếu tạo bên ngoài, scheduler thật có thể đã được giữ và test không còn dùng virtual time đúng cách.
+Create `Flux.interval` **inside the lambda**; creating it outside may capture the real scheduler and break virtual time.
 
-### 8.1. expectNoEvent phải đến sau expectSubscription
+### 8.1. expectNoEvent must come after expectSubscription
 
 ~~~java
 import java.time.Duration;
@@ -555,9 +555,9 @@ StepVerifier.withVirtualTime(() ->
         .verifyComplete();
 ~~~
 
-Nếu bỏ `expectSubscription()`, `expectNoEvent` có thể thất bại vì nhận sự kiện subscription trước khi delay kết thúc.
+If you omit `expectSubscription()`, `expectNoEvent` fails because the subscription signal arrives before the delay expires.
 
-### 8.2. Timeout operator khác timeout của StepVerifier
+### 8.2. The timeout operator vs. StepVerifier's verify timeout
 
 ~~~java
 import java.time.Duration;
@@ -575,15 +575,15 @@ StepVerifier.withVirtualTime(() ->
         .verify();
 ~~~
 
-`timeout(Duration)` **biến nguồn chậm thành `onError(TimeoutException)`**, còn `verify(Duration)` chỉ đặt giới hạn thời gian chờ của test; timeout test không phải tín hiệu lỗi đến từ publisher.
+`timeout(Duration)` **turns a slow source into `onError(TimeoutException)`**, whereas `verify(Duration)` merely bounds how long the test waits; a test timeout is not an error signal from the publisher.
 
-Virtual time **không tăng tốc** HTTP call LLM thật, JDBC, Vector Store, những tác vụ tự dùng `Thread.sleep()` hoặc các scheduler riêng không được thay thế. Với tích hợp thật, dùng fake model, latch hoặc test môi trường riêng.
+Virtual time **does not speed up** live LLM HTTP calls, JDBC, Vector Stores, custom `Thread.sleep()` calls, or custom non-replaced schedulers. For real integration, use fake models, latches, or isolated environments.
 
-## 9. Kiểm thử ChatClient.stream() với ChatModel giả
+## 9. Testing ChatClient.stream() with a fake ChatModel
 
-`ChatModel.stream(Prompt)` trả `Flux<ChatResponse>`. `ChatClient.prompt().stream().content()` cung cấp `Flux<String>`. Ta có thể dùng Mockito mock model thay cho một provider có token bill.
+`ChatModel.stream(Prompt)` returns `Flux<ChatResponse>`. `ChatClient.prompt().stream().content()` exposes `Flux<String>`. You can use a Mockito mock model instead of a metered provider.
 
-### 9.1. Fixture response chunk
+### 9.1. Response chunk fixture
 
 ~~~java
 import java.util.List;
@@ -604,9 +604,9 @@ public final class ChatResponseFixtures {
 }
 ~~~
 
-Response giả lập chứa text delta, chưa có usage hoặc finish reason. Với provider thật, từng `ChatResponse` còn có thể mang tool-call deltas, reasoning hoặc metadata.
+The mock response carries text deltas without usage or finish reason. With live providers, individual `ChatResponse` items may also carry tool-call deltas, reasoning, or metadata.
 
-### 9.2. Test ChatClient hoàn tất
+### 9.2. ChatClient completion test
 
 ~~~java
 import static org.mockito.ArgumentMatchers.any;
@@ -631,26 +631,26 @@ class ChatClientStreamSuccessTest {
 
         when(model.stream(any(Prompt.class)))
                 .thenReturn(Flux.just(
-                        ChatResponseFixtures.textChunk("Xin"),
-                        ChatResponseFixtures.textChunk(" chào")));
+                        ChatResponseFixtures.textChunk("Hello"),
+                        ChatResponseFixtures.textChunk(" world")));
 
         ChatClient client = ChatClient.builder(model).build();
 
         StepVerifier.create(
                         client.prompt()
-                                .user("Chào")
+                                .user("Hi")
                                 .stream()
                                 .content())
-                .expectNext("Xin", " chào")
+                .expectNext("Hello", " world")
                 .expectComplete()
                 .verify(Duration.ofSeconds(3));
     }
 }
 ~~~
 
-Đây là **unit test ChatClient không có Memory Advisor**, vì vậy không chứng minh việc ghi/xóa memory.
+This is a **ChatClient unit test without a Memory Advisor**, so it proves nothing about memory writes or clears.
 
-### 9.3. Test ChatClient nhận lỗi giữa stream
+### 9.3. ChatClient mid-stream error test
 
 ~~~java
 import static org.mockito.ArgumentMatchers.any;
@@ -678,17 +678,17 @@ class ChatClientStreamFailureTest {
         when(model.stream(any(Prompt.class)))
                 .thenReturn(Flux.concat(
                         Flux.just(ChatResponseFixtures
-                                .textChunk("Phần đầu")),
+                                .textChunk("First part")),
                         Flux.error(failure)));
 
         ChatClient client = ChatClient.builder(model).build();
 
         StepVerifier.create(
                         client.prompt()
-                                .user("Giải thích bộ nhớ")
+                                .user("Explain memory")
                                 .stream()
                                 .content())
-                .expectNext("Phần đầu")
+                .expectNext("First part")
                 .expectErrorMatches(error ->
                         error instanceof IllegalStateException
                         && "provider disconnected".equals(
@@ -698,9 +698,9 @@ class ChatClientStreamFailureTest {
 }
 ~~~
 
-Một số Advisor/provider có thể wrap exception. Trong test tích hợp, nên kiểm tra error category/outcome đáng tin hơn là so toàn bộ thông điệp của SDK.
+Some Advisors or providers wrap exceptions. In integration tests, check stable error categories/outcomes rather than exact SDK message prose.
 
-### 9.4. Test ChatClient chuyển hủy đến model Flux
+### 9.4. ChatClient propagating cancellation to the model Flux
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -730,7 +730,7 @@ class ChatClientStreamCancelTest {
         Flux<ChatResponse> modelStream =
                 Flux.concat(
                         Flux.just(ChatResponseFixtures
-                                .textChunk("Đang trả lời")),
+                                .textChunk("Replying")),
                         Flux.<ChatResponse>never())
                     .doOnCancel(() -> cancelled.set(true));
 
@@ -741,10 +741,10 @@ class ChatClientStreamCancelTest {
 
         StepVerifier.create(
                         client.prompt()
-                                .user("Kiểm tra stream")
+                                .user("Test stream")
                                 .stream()
                                 .content())
-                .expectNext("Đang trả lời")
+                .expectNext("Replying")
                 .thenCancel()
                 .verify(Duration.ofSeconds(3));
 
@@ -753,9 +753,9 @@ class ChatClientStreamCancelTest {
 }
 ~~~
 
-Kết luận giới hạn ở fake model và pipeline không Advisor. Nếu gắn StreamAdvisor, tool calling hoặc memory, đường cancel cần test lại. Không suy ra HTTP provider thực sự đã ngừng tạo token.
+This conclusion is scoped to a fake model and an Advisor-free pipeline. Adding a `StreamAdvisor`, tool calling, or memory requires re-testing the cancel path. Never infer that a real HTTP provider actually stopped generating tokens.
 
-### 9.5. Content, ChatResponse và ChatClientResponse
+### 9.5. Content, ChatResponse, and ChatClientResponse
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -765,26 +765,26 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.model.ChatResponse;
 
 Flux<String> content = client.prompt()
-        .user("Câu hỏi").stream().content();
+        .user("Question").stream().content();
 
 Flux<ChatResponse> responses = client.prompt()
-        .user("Câu hỏi").stream().chatResponse();
+        .user("Question").stream().chatResponse();
 
 Flux<ChatClientResponse> advised = client.prompt()
-        .user("Câu hỏi").stream().chatClientResponse();
+        .user("Question").stream().chatClientResponse();
 ~~~
 
-Ba biến là **ba prompt riêng**, không phải ba view miễn phí của cùng một request đã chạy. Subscribe vào cả ba có thể phát sinh nhiều model calls.
+These three variables are **three separate prompts**, not three free views of one running request. Subscribing to all three triggers multiple model calls.
 
-- `content()` thích hợp khi chỉ kiểm tra text chunks.
-- `chatResponse()` cần thiết nếu muốn kiểm tra metadata/generation/finish reasons.
-- `chatClientResponse()` chứa cả advisor context khi có, phù hợp kiểm thử thông tin được Advisor chuyển tiếp.
+- `content()` suits tests checking only text chunks.
+- `chatResponse()` is needed when inspecting metadata, generations, or finish reasons.
+- `chatClientResponse()` includes advisor context when present, fitting tests of Advisor-propagated data.
 
-Đừng giả định usage hoặc finish reason luôn có ở mọi chunk; một stream bị hủy có thể không bao giờ nhận metadata cuối.
+Never assume usage or finish reason appears on every chunk; a cancelled stream may never receive trailing metadata.
 
-## 10. Cảnh giác với nhiều subscription
+## 10. Watch out for multiple subscriptions
 
-Một `Flux` lạnh có thể chạy lại publisher ở mỗi lần subscribe:
+A cold `Flux` can re-execute its publisher on every subscription:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -803,15 +803,15 @@ class ColdPublisherTest {
 
         Flux<String> source = Flux.defer(() -> {
             invocations.incrementAndGet();
-            return Flux.just("Hoàn tất");
+            return Flux.just("Done");
         });
 
         StepVerifier.create(source)
-                .expectNext("Hoàn tất")
+                .expectNext("Done")
                 .verifyComplete();
 
         StepVerifier.create(source)
-                .expectNext("Hoàn tất")
+                .expectNext("Done")
                 .verifyComplete();
 
         assertEquals(2, invocations.get());
@@ -819,59 +819,59 @@ class ColdPublisherTest {
 }
 ~~~
 
-Không gọi `subscribe()` riêng chỉ để log rồi trả nguyên Flux cho HTTP: hành vi đó có thể tạo **hai model calls**, tăng hóa đơn và ghi memory hai lần. Dùng `doOnNext`/`doFinally` trong cùng pipeline, có redact và labels an toàn. `cache()`/`share()` đổi semantics và có nguy cơ chia sẻ dữ liệu giữa user, nên cần quyết định scope/TTL rõ ràng.
+Never call `subscribe()` separately just to log before returning the raw Flux to HTTP: that can trigger **two model calls**, double billing, and duplicate memory writes. Use `doOnNext`/`doFinally` on the single pipeline with redaction and safe labels. `cache()`/`share()` alter semantics and risk sharing data across users, so scope and TTL must be explicit.
 
-## 11. Bộ nhớ hội thoại và ba trạng thái kết thúc stream
+## 11. Conversational memory and the three stream termination states
 
-Trong module `SPRING_AI_MEMORY_ADVISORS`, test Flux thuần là chưa đủ. Cần biết chuyện gì xảy ra với:
+In the `SPRING_AI_MEMORY_ADVISORS` module, pure Flux tests are not enough. You must know what happens to:
 
-- `MessageChatMemoryAdvisor` và `ChatMemoryRepository` khi model stream complete/error/cancel.
-- `VectorStoreChatMemoryAdvisor` khi retrieval hoàn tất nhưng bước ghi memory chưa chắc đã thành công.
-- `Session Memory` khi log sự kiện được append theo nhiều thời điểm.
-- `ChatClient` có nhiều Advisor hoặc tool loop thực hiện công việc bổ sung.
+- `MessageChatMemoryAdvisor` and `ChatMemoryRepository` when a model stream completes, errors, or cancels.
+- `VectorStoreChatMemoryAdvisor` when retrieval succeeded while the memory write may or may not have completed.
+- `Session Memory` when event logs append at multiple stages.
+- `ChatClient` with multiple Advisors or tool loops performing extra work.
 
-### 11.1. Không suy từ signal thành trạng thái DB
+### 11.1. Never infer DB state directly from a signal
 
-| Tín hiệu ở subscriber | Điều biết chắc | Điều **chưa** biết |
+| Signal at subscriber | Known with certainty | **Not** yet known |
 | --- | --- | --- |
-| `onComplete` | Publisher này kết thúc bình thường | Memory đã commit, tool chạy xong, log đã durable |
-| `onError` | Publisher này thất bại | User chưa nhận chunk nào, memory chắc chắn chưa ghi |
-| `cancel` | Subscriber đã gửi yêu cầu hủy | Provider/Advisor/DB/tool thực sự đã dừng |
-| `doFinally(CANCEL)` | Chuỗi Reactor tới hook vì cancel | Tất cả nguồn ngoài Reactor đều hủy thành công |
-| `timeout` chuyển thành `onError` | Operator timeout đã phát lỗi | Các side effects ngoài pipeline đã rollback |
+| `onComplete` | This publisher finished normally | Memory committed, tools finished, logs durable |
+| `onError` | This publisher failed | User saw zero chunks, memory stayed untouched |
+| `cancel` | Subscriber requested cancellation | Provider/Advisor/DB/tool actually stopped |
+| `doFinally(CANCEL)` | Reactor chain reached hook via cancel | All external resources stopped cleanly |
+| `timeout` turned into `onError` | Timeout operator emitted error | External side effects rolled back |
 
-Nếu chính sách nghiệp vụ là “chỉ lưu câu trả lời hoàn chỉnh”, cần định nghĩa điểm commit riêng. Đừng dùng một dòng `doOnNext(chunk -> chatMemory.add(...))` để lưu mỗi chunk như assistant message: lúc error/cancel, một phần câu trả lời có thể bị xem nhầm là phản hồi hoàn tất và cửa sổ memory có thể bị phình hoặc mất ranh giới lượt.
+If your business policy is “save only complete replies,” define an explicit commit boundary. Never use `doOnNext(chunk -> chatMemory.add(...))` to write each chunk as an assistant message: on error/cancel, partial fragments get mistaken for complete replies, bloating the window and breaking turn boundaries.
 
-### 11.2. Ma trận chính sách lưu đề xuất
+### 11.2. Recommended persistence policy matrix
 
-| Nhánh | Ghi user message? | Ghi assistant final? | Event log nghiệp vụ |
+| Branch | Save user message? | Save final assistant? | Business event log |
 | --- | --- | --- | --- |
-| Complete + commit được xác nhận | Theo chính sách app | **Có**, nếu còn quyền | `COMPLETED` |
-| Error trước chunk đầu | Tùy yêu cầu lưu attempt | Không lưu final giả | `FAILED` |
-| Error sau chunk | Tùy app; không coi partial là final | **Không**, trừ khi có loại partial rõ | `PARTIAL/FAILED` |
-| Cancel sau chunk | Tùy app; không coi cancel là success | **Không**, trừ khi explicit policy | `CANCELLED` |
-| Delete giữa stream | Chặn ghi theo tombstone/epoch | Không nếu quyền đã thu hồi | `DELETION_REJECTED` hoặc audit tối thiểu |
-| Tool side effect đã commit | Ghi trạng thái sự kiện bên ngoài | Không suy từ kết thúc Flux | Event riêng cho tool |
+| Complete + commit confirmed | Per app policy | **Yes**, if still authorized | `COMPLETED` |
+| Error before first chunk | Depends on attempt logging rules | Never save fake final | `FAILED` |
+| Error after chunks | Per app; never treat partial as final | **No**, unless explicitly typed partial | `PARTIAL/FAILED` |
+| Cancel after chunks | Per app; never treat cancel as success | **No**, unless explicit policy | `CANCELLED` |
+| Delete mid-stream | Block writes via tombstone/epoch | Never if access revoked | `DELETION_REJECTED` or minimal audit |
+| Tool side effect committed | Record external event state | Do not infer from Flux end | Dedicated tool event |
 
-Đây là **chính sách ứng dụng gợi ý**, không phải đảm bảo mà mọi bản `MessageChatMemoryAdvisor` tự thực thi. Trong Spring AI 2.1.0, các API `ChatMemory`/`ChatMemoryRepository`/`MessageChatMemoryAdvisor` đã deprecated, và tài liệu hướng sang Session Memory (append-only log + prompt view). Ở cả hai kiến trúc, test phải kiểm tra những dữ liệu **thật sự được lưu**, không chỉ nhìn Flux.
+This is a **recommended application policy**, not a guarantee automatically enforced by every version of `MessageChatMemoryAdvisor`. In Spring AI 2.1.0, `ChatMemory`/`ChatMemoryRepository`/`MessageChatMemoryAdvisor` are deprecated, with docs guiding users toward Session Memory (append-only logs + prompt views). In both architectures, tests must inspect **actually persisted records**, not only the Flux.
 
-### 11.3. Một lần gọi không phải toàn bộ lịch sử
+### 11.3. One call is not the entire history
 
-`MessageChatMemoryAdvisor` lấy các message của `conversationId`; `MessageWindowChatMemory` thường giữ tối đa N messages theo chính sách cửa sổ, không phải N token. Kết quả một lượt streaming hoàn tất có thể thay đổi snapshot repository.
+`MessageChatMemoryAdvisor` retrieves messages for `conversationId`; `MessageWindowChatMemory` normally keeps up to N messages per window policy, not N tokens. A completed streaming turn updates the repository snapshot.
 
-Nếu ứng dụng cần xem toàn bộ lịch sử, thực hiện audit hoặc ghi nhận partial state, nên có kho lịch sử/event log riêng thay vì coi `MessageWindowChatMemory` là kho sự kiện đầy đủ.
+If the application needs full history, auditing, or partial-state tracking, maintain a dedicated history/event log rather than treating `MessageWindowChatMemory` as a complete event archive.
 
-## 12. Thiết kế một writer chỉ commit khi upstream hoàn tất
+## 12. Designing a writer that commits only on upstream completion
 
-Để minh họa kiểm thử persistence mà không phụ thuộc hành vi nội bộ của Advisor, ta tạo một **chính sách tự quản**: gom text cho mục đích ghi nhưng vẫn trả chunk ngay; chỉ thử commit khi nguồn phát `onComplete`.
+To illustrate testing persistence without depending on internal Advisor mechanics, build an **app-owned policy**: accumulate text for persistence while still emitting chunks immediately; attempt commit only when the source emits `onComplete`.
 
-Đầu tiên là contract do ứng dụng sở hữu:
+First, an application-owned contract:
 
 ~~~java
 public interface CompletedTurnStore {
 
-    // Phải kiểm tra quyền với conversationId,
-    // version/epoch và idempotency khi commit.
+    // Must verify conversationId authorization,
+    // version/epoch, and idempotency on commit.
     void commitComplete(
             String verifiedConversationId,
             String question,
@@ -879,7 +879,7 @@ public interface CompletedTurnStore {
 }
 ~~~
 
-### 12.1. Cài pipeline Flux
+### 12.1. Implementing the Flux pipeline
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -917,17 +917,17 @@ public final class CompleteOnlyStreamWriter {
 }
 ~~~
 
-**Vì sao dùng `Flux.defer`?** Mỗi subscription được cấp một `StringBuilder` riêng, không dùng chung state giữa hai request. `concatWith` chỉ subscribe vào `Mono.defer` khi nguồn trước **onComplete**. Nếu upstream `onError`, đoạn commit không được chạy; nếu subscriber cancel trước nguồn hoàn tất, đoạn commit không được subscribe.
+**Why use `Flux.defer`?** Every subscription gets its own `StringBuilder`, sharing no state across requests. `concatWith` subscribes to `Mono.defer` only when the upstream source emits **`onComplete`**. If upstream emits `onError`, the commit never runs; if the subscriber cancels early, the commit is never subscribed to.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Code này chỉ xử lý **text stream** và có thể tiêu thụ nhiều RAM nếu câu trả lời dài. Cần giới hạn kích thước output hoặc dùng buffer có quota.
-- `commitComplete` là thao tác đồng bộ. Trong WebFlux production không nên chặn event-loop bằng JDBC; có thể chuyển việc commit sang scheduler thích hợp và giữ thứ tự hoàn tất, nhưng phải kiểm thử kỹ cancellation/transaction.
-- `concatWith` không phải hàng rào nguyên tử chống DELETE hoặc crash. `commitComplete` phải tự kiểm tra conversation còn `ACTIVE` và epoch/revision hợp lệ **tại transaction commit**; nếu không, một lượt bị hủy/xóa vẫn có thể ghi khi race xảy ra.
-- Nếu có Memory Advisor khác cũng tự ghi, contract “complete-only” này **không chặn writer đó**. Hãy dùng một đường ghi có chủ sở hữu duy nhất hoặc decorate repository để bảo vệ tất cả writer.
-- Khi upstream error/cancel, một tool hoặc Vector Store có thể vẫn đã nhận dữ liệu; không suy ra “không có side effect ở mọi nơi”.
+- This handles **text streams** only and can consume significant RAM on long replies. Bound output size or enforce buffer quotas.
+- `commitComplete` is synchronous. In production WebFlux, never block the event loop with JDBC; offload commits to a bounded scheduler while preserving completion ordering, and thoroughly test cancellation/transactions.
+- `concatWith` is not an atomic barrier against DELETE or crashes. `commitComplete` itself must verify the conversation is still `ACTIVE` and its epoch/revision matches **inside the commit transaction**; otherwise a cancelled/deleted turn can still sneak in during a race.
+- If another Memory Advisor also writes automatically, this “complete-only” contract **does not block that other writer**. Enforce a single write owner or decorate the repository to protect every write path.
+- On upstream error/cancel, a tool or Vector Store may already have received writes; never infer “zero side effects anywhere.”
 
-### 12.2. JUnit: complete mới gọi commit
+### 12.2. JUnit: commit runs only on completion
 
 ~~~java
 import static org.mockito.Mockito.mock;
@@ -951,23 +951,23 @@ class CompleteOnlyWriterSuccessTest {
 
         Flux<String> output = writer.attach(
                 "verified-C1",
-                "Giải thích memory",
-                Flux.just("Bộ ", "nhớ ", "hội thoại"));
+                "Explain memory",
+                Flux.just("Conversational ", "chat ", "memory"));
 
         StepVerifier.create(output)
-                .expectNext("Bộ ", "nhớ ", "hội thoại")
+                .expectNext("Conversational ", "chat ", "memory")
                 .expectComplete()
                 .verify(Duration.ofSeconds(2));
 
         verify(store).commitComplete(
                 "verified-C1",
-                "Giải thích memory",
-                "Bộ nhớ hội thoại");
+                "Explain memory",
+                "Conversational chat memory");
     }
 }
 ~~~
 
-### 12.3. JUnit: onError không commit final
+### 12.3. JUnit: onError does not commit final
 
 ~~~java
 import static org.mockito.ArgumentMatchers.anyString;
@@ -989,7 +989,7 @@ class CompleteOnlyWriterErrorTest {
                 mock(CompletedTurnStore.class);
 
         Flux<String> source = Flux.concat(
-                Flux.just("Đang trả lời..."),
+                Flux.just("Replying..."),
                 Flux.error(new IllegalStateException(
                         "provider failed")));
 
@@ -997,11 +997,11 @@ class CompleteOnlyWriterErrorTest {
                 new CompleteOnlyStreamWriter(store)
                         .attach(
                                 "verified-C1",
-                                "Câu hỏi",
+                                "Question",
                                 source);
 
         StepVerifier.create(result)
-                .expectNext("Đang trả lời...")
+                .expectNext("Replying...")
                 .expectError(IllegalStateException.class)
                 .verify(Duration.ofSeconds(2));
 
@@ -1011,7 +1011,7 @@ class CompleteOnlyWriterErrorTest {
 }
 ~~~
 
-### 12.4. JUnit: cancel không commit final
+### 12.4. JUnit: cancel does not commit final
 
 ~~~java
 import static org.mockito.ArgumentMatchers.anyString;
@@ -1033,18 +1033,18 @@ class CompleteOnlyWriterCancelTest {
                 mock(CompletedTurnStore.class);
 
         Flux<String> source = Flux.concat(
-                Flux.just("Một phần câu trả lời"),
+                Flux.just("Partial answer"),
                 Flux.<String>never());
 
         Flux<String> result =
                 new CompleteOnlyStreamWriter(store)
                         .attach(
                                 "verified-C1",
-                                "Câu hỏi",
+                                "Question",
                                 source);
 
         StepVerifier.create(result)
-                .expectNext("Một phần câu trả lời")
+                .expectNext("Partial answer")
                 .thenCancel()
                 .verify(Duration.ofSeconds(2));
 
@@ -1054,11 +1054,11 @@ class CompleteOnlyWriterCancelTest {
 }
 ~~~
 
-Bộ ba test trên phát hiện một lỗi nghiệp vụ cụ thể: `commitComplete` chỉ được gọi khi source thực sự hoàn tất. Chúng **không** xác minh tính nguyên tử của repository, không tự kiểm tra quyền và không chứng minh callback bị hủy chưa gây side effect bên ngoài.
+These three tests catch a specific business bug: `commitComplete` runs only when the source genuinely finishes. They **do not** verify repository atomicity, authorization enforcement, or that cancelled callbacks produced no external side effects.
 
-### 12.5. JUnit: thất bại ở thời điểm commit
+### 12.5. JUnit: failure at commit time
 
-Nếu DB từ chối ghi vì conversation đã bị xóa, pipeline **không được phát onComplete như thành công**.
+If the DB rejects the write because the conversation was deleted, the pipeline **must never emit `onComplete` as if it succeeded**.
 
 ~~~java
 import static org.mockito.Mockito.doThrow;
@@ -1082,17 +1082,17 @@ class CommitFailureTest {
                 .when(store)
                 .commitComplete(
                         "verified-C1",
-                        "Câu hỏi",
-                        "Đã trả lời");
+                        "Question",
+                        "Answered");
 
         Flux<String> result =
                 new CompleteOnlyStreamWriter(store).attach(
                         "verified-C1",
-                        "Câu hỏi",
-                        Flux.just("Đã trả lời"));
+                        "Question",
+                        Flux.just("Answered"));
 
         StepVerifier.create(result)
-                .expectNext("Đã trả lời")
+                .expectNext("Answered")
                 .expectErrorMatches(e ->
                         e instanceof IllegalStateException
                         && "conversation deleted".equals(
@@ -1102,13 +1102,13 @@ class CommitFailureTest {
 }
 ~~~
 
-Tín hiệu lỗi đến **sau khi text đã phát**: với streaming UI, người dùng có thể đã thấy câu trả lời. Đó là lý do phải phân biệt **đã stream text** với **đã commit history**. Nếu sản phẩm yêu cầu không bao giờ hiển thị câu trả lời trước khi commit, phải buffer toàn bộ rồi commit, sau đó mới trả; đổi lại UX không còn streaming realtime.
+The error signal arrives **after text was already emitted**: in a streaming UI, the user already saw the reply. That is why you must separate **streamed text** from **committed history**. If your product forbids displaying a reply before commit succeeds, buffer the entire answer, commit, and only then emit—trading away real-time streaming UX.
 
-## 13. Cách test MessageChatMemoryAdvisor và repository thật
+## 13. How to test MessageChatMemoryAdvisor and a real repository
 
-Các test `CompleteOnlyStreamWriter` minh họa một policy **tự thiết kế**, còn `MessageChatMemoryAdvisor` có implementation và scheduling riêng. Khi thêm Advisor, hãy viết **characterization tests** cho chính phiên bản Spring AI/BOM đang dùng.
+`CompleteOnlyStreamWriter` illustrates a **custom policy**, whereas `MessageChatMemoryAdvisor` has its own implementation and scheduling. When wiring the Advisor, write **characterization tests** against your exact Spring AI/BOM version.
 
-Một cấu hình kiểm thử:
+Test setup:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -1131,44 +1131,44 @@ ChatClient clientWithMemory = ChatClient.builder(fakeModel)
         .build();
 ~~~
 
-`fakeModel` là mock/fake `ChatModel` được cấu hình phát `Flux<ChatResponse>` đã biết. Trên mỗi nhánh:
+`fakeModel` is a mock/fake `ChatModel` returning known `Flux<ChatResponse>` streams. Across each branch:
 
-1. Dùng **một conversation ID độc lập** và đã được test service cho phép.
-2. Đọc `memory.get(id)` trước subscription.
-3. Subscribe `clientWithMemory.prompt().user(...).advisors(a -> a.param(MemoryAdvisor.CONVERSATION_ID, id)).stream().content()` bằng StepVerifier.
-4. Đợi mọi tác vụ của Advisor/repository hoàn tất theo hợp đồng, không `Thread.sleep` mù.
-5. Đọc `memory.get(id)` và kiểm tra các message thực sự tồn tại, vai trò, thứ tự và text.
-6. Lặp lại với nguồn complete, error, cancel và conversation khác để kiểm tra cách ly.
+1. Use an **isolated conversation ID** authorized by the test service.
+2. Read `memory.get(id)` before subscribing.
+3. Subscribe to `clientWithMemory.prompt().user(...).advisors(a -> a.param(MemoryAdvisor.CONVERSATION_ID, id)).stream().content()` using `StepVerifier`.
+4. Wait for all Advisor/repository work to complete per contract, without blind `Thread.sleep`.
+5. Read `memory.get(id)` and verify actual persisted messages, roles, ordering, and text.
+6. Repeat across completion, error, cancellation, and a second conversation for isolation.
 
-Trong Spring AI 2.1, `MessageChatMemoryAdvisor` và Session Advisors có thể thực hiện xử lý qua scheduler. Test nên dùng mock repository ghi nhận call, `CountDownLatch` hoặc giả lập repository có hook báo commit, tránh đọc ngay khi chỉ mới thấy một chunk.
+In Spring AI 2.1, `MessageChatMemoryAdvisor` and Session Advisors may dispatch work via schedulers. Tests should use a recording repository mock, `CountDownLatch`, or a repository hook signaling commit completion rather than reading right after seeing one chunk.
 
-**Đừng viết test giả định “cancel luôn xóa sạch user message” hoặc “error không lưu gì” nếu không có chính sách ứng dụng hoặc hợp đồng phiên bản bảo đảm điều đó.** Test nên ghi nhận semantics hiện hành và tách rõ yêu cầu nghiệp vụ; nếu hành vi hiện hành không phù hợp, bổ sung lớp kiểm soát/ghi có transaction riêng.
+**Do not write tests assuming “cancel always erases the user message” or “error writes nothing” unless an app policy or version contract guarantees it.** Record current semantics clearly and separate business requirements; if existing behavior does not fit, add explicit transactional/gating control.
 
-### 13.1. StreamAdvisor cũng cần test ba nhánh
+### 13.1. StreamAdvisor also needs tests for all three branches
 
-`StreamAdvisor.adviseStream(ChatClientRequest, StreamAdvisorChain)` trả `Flux<ChatClientResponse>`. Nó có thể:
+`StreamAdvisor.adviseStream(ChatClientRequest, StreamAdvisorChain)` returns `Flux<ChatClientResponse>`. It can:
 
-- Chèn ngữ cảnh trước khi gọi model.
-- Quan sát từng chunk hoặc tổng hợp thành một response.
-- Tạo metrics/timing.
-- Thực hiện ghi vào bộ nhớ, Vector Store hoặc hệ thống khác.
+- Inject context before calling the model.
+- Observe individual chunks or aggregate into a single response.
+- Emit metrics/timings.
+- Write to memory, Vector Stores, or external systems.
 
-Một Advisor gọi `ChatClientMessageAggregator.aggregateChatClientResponse(...)` để xử lý response tổng hợp có thể nhận callback **khác nhau giữa complete, error và cancel**. Không giả định aggregator sẽ tạo full assistant message khi stream bị hủy hoặc nhà cung cấp thất bại giữa chừng.
+An Advisor calling `ChatClientMessageAggregator.aggregateChatClientResponse(...)` to process aggregated responses can receive **different callbacks across complete, error, and cancel**. Never assume the aggregator produces a full assistant message when the stream is cancelled or the provider fails mid-flight.
 
-Với một StreamAdvisor custom, test:
+For a custom `StreamAdvisor`, test:
 
-- Success: đúng thứ tự chunk, callback hoàn tất chạy một lần.
-- Error: onError được truyền, không tạo final answer giả.
-- Cancel: subscription hủy upstream, callback final không được coi là success.
-- Concurrent subscriptions: không dùng `StringBuilder`/context dùng chung giữa conversation.
-- Advisor order: không làm RAG/memory ghi lặp.
-- Timeout: sau lỗi timeout, không có write trễ không được bảo vệ.
+- Success: exact chunk order, completion callback runs once.
+- Error: `onError` propagates, no fake final answer persisted.
+- Cancel: subscription cancels upstream, final callback is never treated as success.
+- Concurrent subscriptions: no shared mutable `StringBuilder`/context across conversations.
+- Advisor order: does not make RAG/memory write twice.
+- Timeout: after a timeout error, no unguarded late write slips through.
 
-## 14. Kiểm thử HTTP streaming và sự kiện hủy thực
+## 14. Testing HTTP streaming and real disconnect cancellations
 
-StepVerifier ở tầng service chưa chứng minh một client đóng kết nối HTTP sẽ hủy được model Flux. Đối với ứng dụng WebFlux, kiểm thử **WebTestClient** và quan sát hủy ở service.
+`StepVerifier` at the service layer does not prove an HTTP client closing its socket cancels the model `Flux`. For WebFlux applications, test with **`WebTestClient`** and observe cancellation in the service.
 
-Một controller minh họa:
+Sample controller:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -1189,7 +1189,7 @@ public class DemoStreamController {
 }
 ~~~
 
-Test response body theo dạng stream:
+Testing the streaming response body:
 
 ~~~java
 import java.time.Duration;
@@ -1222,34 +1222,34 @@ class DemoStreamHttpTest {
 }
 ~~~
 
-Đây là **test slice HTTP với controller giả**, không gọi LLM hoặc Memory Advisor. Với framework/codec/transport cụ thể, việc mã hóa SSE có thể thay đổi; cần kiểm tra raw wire format hoặc `ServerSentEvent<String>` khi contract API yêu cầu event ID/type.
+This is an **HTTP slice test with a fake controller**, calling neither an LLM nor a Memory Advisor. Depending on framework/codec/transport, SSE framing varies; inspect the raw wire format or `ServerSentEvent<String>` when your API contract requires event IDs/types.
 
-Để test hủy thực tế, dùng nguồn chưa hoàn tất có `doOnCancel` và một `CountDownLatch`:
+To test real cancellation, use an unfinished source with `doOnCancel` and a `CountDownLatch`:
 
-1. Kết nối client và đọc chunk đầu.
-2. Hủy subscription `getResponseBody()`.
-3. Xác nhận server/service thấy cancel, với timeout giới hạn.
-4. Kiểm tra không có write final response vào memory và không có task trễ bypass hàng rào.
-5. Test cùng đường production có load balancer/gateway nếu họ có timeout/buffering khác.
+1. Connect the client and read the first chunk.
+2. Cancel the `getResponseBody()` subscription.
+3. Verify the server/service observes cancellation within a bounded timeout.
+4. Confirm no final response is written to memory and no late task bypasses the gate.
+5. Test through your production load balancer/gateway too if they have distinct timeouts or buffering.
 
-**Hủy HTTP, hủy Reactor và hủy công việc ở provider là ba ranh giới khác nhau**: cần test từng ranh giới và mô tả mức bảo đảm thực tế.
+**HTTP cancel, Reactor cancel, and provider work abortion are three separate boundaries**: test each boundary and document actual guarantees.
 
-## 15. Kiểm thử xung đột giữa complete và xóa hội thoại
+## 15. Testing conflicts between completion and conversation deletion
 
-Một race condition điển hình:
+A classic race condition:
 
 ~~~text
-T0: Stream C1 bắt đầu với epoch=4
-T1: Model phát một chunk
-T2: Người dùng DELETE C1, epoch=5
-T3: Model phát onComplete
-T4: Memory writer cố commit với epoch=4
-=> Commit bị từ chối, dù nguồn đã complete.
+T0: Stream C1 starts with epoch=4
+T1: Model emits one chunk
+T2: User calls DELETE C1, epoch=5
+T3: Model emits onComplete
+T4: Memory writer tries to commit with epoch=4
+=> Commit is rejected even though the source completed.
 ~~~
 
-Chỉ kiểm tra `conversation.isActive()` lúc bắt đầu stream là chưa đủ. Nếu ứng dụng yêu cầu không ghi sau DELETE, cần transaction/epoch fence **tại thời điểm commit**.
+Checking `conversation.isActive()` only at stream start is insufficient. If your app forbids writes after DELETE, enforce a transaction/epoch fence **at commit time**.
 
-### 15.1. Fake store để kiểm tra tình huống
+### 15.1. Fake store to test the scenario
 
 ~~~java
 import java.util.ArrayList;
@@ -1286,11 +1286,11 @@ public final class FencedCompletedTurnStore
 }
 ~~~
 
-Fake này chỉ an toàn **trong một JVM**. Trong hệ đa instance, cần trạng thái/epoch trong database chung, transaction CAS hoặc cơ chế fencing được tất cả writers tuân thủ.
+This fake is thread-safe **only within one JVM**. Across multiple instances, maintain state/epochs in the shared database with CAS transactions or fencing respected by every writer.
 
-### 15.2. Test DELETE trước khi nguồn complete
+### 15.2. Testing DELETE before source completion
 
-`Sinks.Many` cho test chủ động phát chunk và terminal signal, không cần `Thread.sleep()`.
+`Sinks.Many` lets tests emit chunks and terminal signals deterministically without `Thread.sleep()`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1317,14 +1317,14 @@ class StreamDeletionRaceTest {
                 new CompleteOnlyStreamWriter(store)
                         .attach(
                                 "verified-C1",
-                                "Câu hỏi",
+                                "Question",
                                 sink.asFlux());
 
         StepVerifier.create(source)
                 .then(() -> assertEquals(
                         Sinks.EmitResult.OK,
-                        sink.tryEmitNext("Một phần")))
-                .expectNext("Một phần")
+                        sink.tryEmitNext("Partial")))
+                .expectNext("Partial")
                 .then(store::delete)
                 .then(() -> assertEquals(
                         Sinks.EmitResult.OK,
@@ -1337,51 +1337,51 @@ class StreamDeletionRaceTest {
 }
 ~~~
 
-Test tạo được thứ tự **chunk → delete → complete → commit thất bại**. Khi chuyển sang JDBC, thay fake bằng repository có transaction và kiểm tra cả request chạy ở node khác.
+The test deterministically drives **chunk → delete → complete → rejected commit**. When moving to JDBC, replace the fake with a transactional repository and also test requests running on a separate node.
 
-### 15.3. Trường hợp commit trước DELETE
+### 15.3. Case where commit happens before DELETE
 
-- Cho model stream complete và writer commit thành công.
-- Gọi DELETE sau commit; xác minh data đã ghi được purge.
-- Retry POST của turn cũ phải bị từ chối nếu conversation không còn active.
-- Không tái sử dụng conversation ID đã xóa.
-- Test cả job vector index đến muộn: không được ghi lại memory sau purge.
+- Let the model stream complete and the writer commit succeed.
+- Call DELETE after commit; verify written data is purged.
+- Retried POSTs for the old turn must be rejected if the conversation is no longer active.
+- Never reuse a deleted conversation ID.
+- Also test late vector indexing jobs: they must never re-insert memory after purge.
 
-**Cancel không thay thế deletion fence**: một tác vụ trong queue hoặc model callback có thể hoàn tất dù HTTP connection đã đóng.
+**Cancellation does not replace a deletion fence**: a queued task or model callback can finish even after the HTTP socket closes.
 
-## 16. Kiểm thử cách ly conversation, RAG và tool
+## 16. Testing conversation isolation, RAG, and tools
 
-`MemoryAdvisor.CONVERSATION_ID` là khóa tìm history; nó **không phải quyền truy cập**. Backend phải kiểm tra owner/tenant trước khi đưa ID vào ChatClient hoặc gọi Vector Store.
+`MemoryAdvisor.CONVERSATION_ID` is a lookup key; it is **not access permission**. The backend must verify owner/tenant before passing the ID into `ChatClient` or querying `VectorStore`.
 
-| Ca thử | Điều phải xảy ra |
+| Test case | Expected outcome |
 | --- | --- |
-| U1/C1 stream thành công | Chỉ C1 có message tương ứng |
-| U1/C2 stream thành công | Không tự lấy history C1 |
-| U2 đoán đúng ID C1 | Không được đọc/ghi/xóa C1 |
-| C1 bị lỗi sau vài chunk | Không lưu partial như final của C2 |
-| C1 bị hủy | Không ghi một assistant final không hoàn chỉnh |
-| C1 bị xóa giữa stream | Không hồi sinh history hoặc memory vector |
-| RAG có Document tenant khác nhưng rất gần nghĩa | Không bao giờ đưa vào prompt |
-| Hai subscription dùng chung state mutable | Không trộn output của hai user |
+| U1/C1 stream succeeds | Only C1 receives those messages |
+| U1/C2 stream succeeds | Never automatically pulls C1 history |
+| U2 guesses C1's ID | Cannot read/write/delete C1 |
+| C1 errors after several chunks | Never saves partial as C2's final |
+| C1 is cancelled | Never saves an incomplete final assistant |
+| C1 is deleted mid-stream | Never resurrects history or vector memory |
+| RAG holds high-similarity Document from another tenant | Never injected into the prompt |
+| Two subscriptions share mutable state | Never mixes outputs across two users |
 
-Với `QuestionAnswerAdvisor` hoặc `VectorStoreChatMemoryAdvisor`, query embedding/vector search có thể đã phát sinh chi phí **trước khi** user cancel. Việc index memory có thể được thực hiện tại thời điểm khác; cần chính sách retention, tombstone, epoch và idempotency của ứng dụng.
+With `QuestionAnswerAdvisor` or `VectorStoreChatMemoryAdvisor`, embedding/vector search costs may already occur **before** the user cancels. Memory indexing may execute asynchronously; apply retention, tombstones, epochs, and app-level idempotency.
 
-### 16.1. Hủy stream không hoàn tác tool
+### 16.1. Cancelling a stream does not undo tool execution
 
-Một tool có thể đã gửi email, ghi đơn hàng hoặc cập nhật tiến độ trước khi subscriber cancel. `StepVerifier.thenCancel()` chỉ kiểm tra propagation của cancel trong Reactor. Muốn kiểm thử tool side effect:
+A tool may already have sent an email, placed an order, or updated progress before the subscriber cancels. `StepVerifier.thenCancel()` only verifies cancellation propagation inside Reactor. To test tool side effects:
 
-1. Dùng fake tool có counter/idempotency key.
-2. Chặn tại ranh giới dispatch và tạo cancel theo thứ tự rõ.
-3. Xác nhận tool chưa dispatch thì không được chạy.
-4. Nếu tool đã commit, kiểm tra trạng thái thực tế thay vì khẳng định tự rollback.
-5. Với workflow hỗ trợ, kiểm tra compensation riêng.
-6. Không coi `ChatMemory.clear` là thao tác thu hồi side effect.
+1. Use a fake tool with a counter/idempotency key.
+2. Pause at the dispatch boundary and issue cancel deterministically.
+3. Verify un-dispatched tools never execute.
+4. If a tool already committed, assert real state rather than assuming automatic rollback.
+5. For supported workflows, test compensation separately.
+6. Never treat `ChatMemory.clear` as undoing external side effects.
 
-Trong Spring AI 2.1, `MessageChatMemoryAdvisor` mặc định ở **ngoài** tool loop nên thường chỉ lưu user/final assistant, không lưu mọi tool call/result. Khi cần transcript công cụ đầy đủ, đánh giá Session Memory/event log có kiểm thử riêng.
+In Spring AI 2.1, `MessageChatMemoryAdvisor` sits **outside** the tool loop by default and thus usually persists only user and final assistant messages, not intermediate tool calls/results. When full tool transcripts are required, evaluate Session Memory/event logs with dedicated tests.
 
-## 17. Timeout, retry và việc che khuất lỗi
+## 17. Timeouts, retries, and masking errors
 
-### 17.1. Retry là một subscription khác
+### 17.1. A retry is a fresh subscription
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1403,11 +1403,11 @@ class StreamRetryTest {
                 return Flux.error(
                         new IllegalStateException("temporary"));
             }
-            return Flux.just("Đã xử lý");
+            return Flux.just("Processed");
         });
 
         StepVerifier.create(source.retry(1))
-                .expectNext("Đã xử lý")
+                .expectNext("Processed")
                 .verifyComplete();
 
         assertEquals(2, attempts.get());
@@ -1415,218 +1415,217 @@ class StreamRetryTest {
 }
 ~~~
 
-Test cố tình lỗi **trước khi có chunk**. Nếu lỗi sau partial output, tự `retry(1)` có thể phát lại chunk cũ, làm UI thấy nội dung trùng và tốn thêm model/tool calls. Hãy thiết kế retry/resume riêng, không giả định một LLM stream có thể replay an toàn.
+This test deliberately fails **before emitting any chunk**. If failure occurs after partial output, blind `retry(1)` can replay earlier chunks, causing duplicate text in the UI and extra model/tool calls. Design resume/idempotency explicitly rather than assuming an LLM stream can replay safely.
 
-### 17.2. Phân biệt kết thúc và metric
+### 17.2. Distinguishing outcomes and metrics
 
-| Kết quả | Nhãn metric ứng dụng gợi ý | Không suy ra |
+| Outcome | Suggested app metric label | What not to infer |
 | --- | --- | --- |
-| onComplete + commit thành công | `outcome=complete` | Provider không tính phí |
-| onError của provider | `outcome=error` | Không chunk nào đã phát |
-| Subscriber cancel | `outcome=cancel` | Tool đã rollback |
-| Timeout operator gửi onError | `outcome=timeout` | Đó chỉ là timeout của test |
-| DB từ chối commit | `outcome=commit_failure` | Câu trả lời được lưu |
-| DELETE trong stream | `outcome=deleted` | Các bytes đã stream được thu hồi |
+| onComplete + commit succeeded | `outcome=complete` | Provider did not charge |
+| provider `onError` | `outcome=error` | Zero chunks emitted |
+| subscriber cancel | `outcome=cancel` | Tools rolled back |
+| timeout operator emits `onError` | `outcome=timeout` | Only a test timeout occurred |
+| DB rejects commit | `outcome=commit_failure` | Answer was saved |
+| DELETE during stream | `outcome=deleted` | Streamed bytes were recalled |
 
-Các metric này là **do ứng dụng thiết kế**, không phải tất cả đã có sẵn trong Spring AI. Không đưa raw prompt, conversation ID hoặc user ID vào nhãn metric cardinality cao. Usage/chi phí phải được đối soát với provider vì một lượt cancel có thể đã tiêu tốn tokens.
+These metrics are **application-designed**, not all built into Spring AI. Never put raw prompts, conversation IDs, or user IDs into high-cardinality metric labels. Reconcile usage/cost with your provider since a cancelled stream may already have consumed tokens.
 
-## 18. Lỗi kiểm thử thường gặp
+## 18. Common testing mistakes
 
-| Triệu chứng | Nguyên nhân | Khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| StepVerifier treo mãi | `Flux.never()` và không có deadline | `verify(Duration)` |
-| `expectNoEvent` thất bại ngay | Chưa chờ `onSubscribe` | Thêm `expectSubscription()` |
-| Test complete xanh giả | Dùng `take(1)` hoặc fallback | Kiểm tra upstream signal |
-| Test đôi lúc fail | `Thread.sleep` hoặc race scheduler | Virtual time/latch/PublisherProbe |
-| Hủy không xảy ra | Nguồn đã complete trước | Ghép `Flux.never()` sau chunk |
-| Chunk từ provider không cố định | Test khớp chunk boundary quá chặt | Kiểm tra aggregate content |
-| `expectError` không thấy lỗi | `onErrorResume` đã chuyển thành value | Kiểm tra trước và sau fallback |
-| ChatModel chạy hai lần | Hai subscriptions của cold Flux | Chỉ một subscription có kiểm soát |
-| `doFinally` flag chưa được ghi | Hook chạy trên scheduler khác | Dùng latch hoặc PublisherProbe |
-| Complete nhưng memory chưa có final | Commit async/transaction riêng | Test signal commit thực tế |
-| Cancel nhưng DB có partial | Đang ghi từng chunk | Không coi partial là final |
-| Tool vẫn chạy sau hủy | Side effect ngoài Reactor | Idempotency/authorization |
-| Vector memory hiện lại sau DELETE | Worker index đến muộn | Epoch fence và reconciliation |
-| Test HTTP khác test Flux | SSE codec/proxy/connection khác | WebTestClient và integration thật |
-| Retry gây double answer | Retry sau khi đã phát partial | Thiết kế resume có turn ID |
-| Test từ user này làm bẩn user khác | Dùng chung conversation ID/state | Test data cách ly |
+| StepVerifier hangs forever | `Flux.never()` without deadline | `verify(Duration)` |
+| `expectNoEvent` fails immediately | Did not await `onSubscribe` | Add `expectSubscription()` |
+| False-positive completion test | Used `take(1)` or fallback | Inspect upstream signal |
+| Flaky pass/fail test | `Thread.sleep` or scheduler race | Virtual time/latch/`PublisherProbe` |
+| Cancel never triggers | Source already completed | Append `Flux.never()` after chunks |
+| Real provider chunks vary | Tight chunk-boundary assertions | Assert aggregated content |
+| `expectError` misses error | `onErrorResume` turned it into a value | Test before and after fallback |
+| ChatModel runs twice | Two subscriptions on cold Flux | Single controlled subscription |
+| `doFinally` flag still unset | Hook runs on another scheduler | Use latch or `PublisherProbe` |
+| Completed yet memory lacks final | Async commit / separate transaction | Assert real commit signal |
+| Cancelled yet DB holds partial | Writing chunk-by-chunk | Never treat partial as final |
+| Tool still runs after cancel | Side effect outside Reactor | Idempotency/authorization |
+| Vector memory reappears after DELETE | Late indexing worker | Epoch fence and reconciliation |
+| HTTP tests diverge from Flux tests | Different SSE codec/proxy/connection | `WebTestClient` and real integration |
+| Retry produces double answer | Retrying after partial output | Resume design with turn ID |
+| One user's test pollutes another | Shared conversation ID/state | Isolated test fixtures |
 
-## 19. Ma trận kiểm thử cho một hệ Spring AI thật
+## 19. Testing matrix for a real Spring AI system
 
-| Tầng | Complete | Error | Cancel |
+| Layer | Complete | Error | Cancel |
 | --- | --- | --- | --- |
 | `Flux<String>` | `verifyComplete` | `expectError` | `thenCancel` |
-| Fake `ChatModel.stream` | Text delta đúng | Error sau partial | Model Flux nhận cancel |
-| `ChatClient.stream().content()` | Tổng text và terminal | Lỗi đi qua chain | Hủy đi tới upstream |
-| Custom `StreamAdvisor` | Callback hoàn tất một lần | Không lưu final giả | Không gọi success callback |
-| `MessageChatMemoryAdvisor` | Kiểm tra repository thực | Kiểm tra partial/failed state | Không nhầm partial với final |
-| `VectorStoreChatMemoryAdvisor` | Retrieval + write có scope | Đo retry/error của vector DB | Không late index trái quyền |
-| `Session Memory` | Log/view hợp lệ | Lỗi và partial là trạng thái rõ | Không ghi completed giả |
-| WebFlux/SSE | Response body đúng | HTTP/error contract | Client disconnect propagate |
-| DELETE trong stream | Commit trước DELETE được purge | Không ghi lại sau xóa | Không late write |
-| Tool calling | Thứ tự tool và final đúng | Side effect được ghi nhận | Không double-execute tool |
-| Metrics | Complete, latency, usage | Error count | Cancel count và token billing |
+| Fake `ChatModel.stream` | Right text deltas | Error after partial | Model Flux receives cancel |
+| `ChatClient.stream().content()` | Full text and terminal | Error flows through chain | Cancel reaches upstream |
+| Custom `StreamAdvisor` | Completion callback runs once | No fake final saved | Success callback never runs |
+| `MessageChatMemoryAdvisor` | Inspect real repository | Check partial/failed state | Never confuse partial with final |
+| `VectorStoreChatMemoryAdvisor` | Scoped retrieval + write | Measure vector DB errors/retries | No unauthorized late indexing |
+| `Session Memory` | Valid log/view | Error/partial explicitly tracked | Never mark fake completed |
+| WebFlux/SSE | Right response body | HTTP/error contract | Client disconnect propagates |
+| DELETE mid-stream | Pre-DELETE commit purged | No post-delete writes | No late writes |
+| Tool calling | Right tool and final order | Side effects recorded | No double tool execution |
+| Metrics | Complete, latency, usage | Error count | Cancel count and token billing |
 
-Đây là kế hoạch kiểm thử **nhiều lớp**. Một unit test trên Flux không chứng minh JDBC, HTTP proxy, Vector Store hay provider có cùng cancellation behavior. Tránh gọi dịch vụ LLM thật trong mọi unit test; giữ một bộ integration test nhỏ, có quota và dữ liệu giả.
+This is a **multi-layered** test plan. A Flux unit test does not prove JDBC, HTTP proxies, Vector Stores, or providers share the exact same cancellation behavior. Keep live LLM calls out of unit tests; maintain a small, quota-capped integration canary with synthetic data.
 
-### 19.1. Sắp xếp bộ test theo chi phí vận hành
+### 19.1. Ordering the test suite by operational cost
 
 ~~~mermaid
 flowchart TD
-    U["Unit test Reactor/StepVerifier"]
+    U["Reactor/StepVerifier unit tests"]
     C["ChatClient + fake ChatModel"]
     A["Advisor + fake memory repository"]
     D["JDBC/Vector Store integration"]
     H["WebTestClient/HTTP disconnect"]
-    P["Provider canary với quota và dữ liệu thử"]
+    P["Provider canary with quota and test data"]
     U --> C --> A --> D --> H --> P
 ~~~
 
-- **Unit tests:** chạy nhanh ở mỗi commit, không cần mạng/provider.
-- **Component tests:** dùng fake model và memory in-memory, kiểm tra contract nội bộ.
-- **Integration tests:** dùng repository thật và cấu hình Spring Boot tương ứng, kiểm tra commit/rollback, lifecycle.
-- **HTTP tests:** quan sát status/stream behavior khi client ngắt.
-- **Provider canary:** ít test hơn, có token/chi phí giới hạn, không dùng dữ liệu cá nhân.
+- **Unit tests:** run fast on every commit, zero network/provider.
+- **Component tests:** fake model and in-memory store verifying internal contracts.
+- **Integration tests:** real repositories and Spring Boot wiring testing commits/rollbacks and lifecycles.
+- **HTTP tests:** observe status/stream behavior on client disconnect.
+- **Provider canaries:** fewer runs, strict token/cost caps, zero personal data.
 
-### 19.2. Tiêu chí chất lượng của test
+### 19.2. Test quality criteria
 
-Một bộ test có giá trị cần:
+A high-value test suite should:
 
-1. Kỳ vọng rõ từng signal: value, complete, error hoặc cancel.
-2. Có timeout thực thi phù hợp để không treo CI.
-3. Không phụ thuộc chunk boundaries thực từ provider khi API không cam kết.
-4. Dùng virtual time khi áp dụng được, tránh `Thread.sleep`.
-5. Dùng fake model/repository ở lớp unit và mô tả phạm vi bảo đảm.
-6. Kiểm tra quyền conversation và metadata filter cho retrieval.
-7. Có negative tests: error sau chunk, cancel, restart, DELETE và concurrent request.
-8. Kiểm tra state thực của memory/session/event log, không chỉ content Flux.
-9. Không log prompt, token nhạy cảm hoặc raw tool result để debug test.
-10. Khi nâng version Spring AI, cập nhật characterization tests thay vì giả định implementation không đổi.
+1. Explicitly expect each signal: value, complete, error, or cancel.
+2. Enforce reasonable execution timeouts so CI never hangs.
+3. Avoid relying on live provider chunk boundaries not promised by the API.
+4. Use virtual time where applicable, avoiding `Thread.sleep`.
+5. Use fake models/repositories at the unit tier and clearly document guarantees.
+6. Test conversation permissions and retrieval metadata filters.
+7. Include negative tests: error after chunks, cancel, restart, DELETE, and concurrent requests.
+8. Inspect actual memory/session/event-log state rather than Flux content alone.
+9. Never log real prompts, sensitive tokens, or raw tool results when debugging.
+10. Update characterization tests when upgrading Spring AI rather than assuming unchanged internals.
 
-## 20. Bài thực hành tổng hợp
+## 20. Capstone hands-on exercise
 
-**Bối cảnh:** triển khai trợ lý học Java dùng Spring AI, có streaming, bộ nhớ hội thoại, RAG và nút “Dừng sinh” hoặc “Xóa hội thoại”.
+**Scenario:** build a Java learning assistant in Spring AI with streaming, conversational memory, RAG, and “Stop generating” / “Delete conversation” buttons.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Chuẩn bị JUnit 5, `reactor-test`, Mockito và Spring AI BOM phù hợp.
-2. Tạo nguồn `Flux.just("Xin", " chào")`, dùng `verifyComplete()`.
-3. Tạo nguồn phát một chunk rồi `onError`, dùng `expectErrorMatches(...)`.
-4. Tạo nguồn phát một chunk rồi `Flux.never()`, dùng `thenCancel()`.
-5. Dùng `doFinally` xác nhận lần lượt `COMPLETE`, `ON_ERROR` và `CANCEL`.
-6. Thêm `PublisherProbe` để xác minh cancel lan tới nguồn.
-7. Test `StepVerifier.create(source, 0)` với `thenRequest`.
-8. Viết test `withVirtualTime` cho một pipeline có `Flux.interval` hoặc `Mono.delay`.
-9. Mock `ChatModel.stream(Prompt)` trả nhiều `ChatResponseFixtures.textChunk(...)`.
-10. Kiểm thử `ChatClient.stream().content()` ở cả ba tình huống.
-11. So sánh `content()` với `chatResponse()` khi cần metadata hoặc finish reason.
-12. Tạo `CompleteOnlyStreamWriter` và chạy test success/error/cancel trên store giả.
-13. Dùng `Sinks.Many` để chèn DELETE giữa chunk đầu và onComplete; commit phải bị từ chối.
-14. Gắn `MessageChatMemoryAdvisor` với `MessageWindowChatMemory`; quan sát behavior thực ở repository.
-15. Nếu cần full tool event log, thử Session Memory với session repository phù hợp.
-16. Thêm RAG/tài liệu từ Vector Store, kiểm tra ACL không truy xuất document sai tenant.
-17. Tạo controller WebFlux streaming và test response bằng WebTestClient.
-18. Hủy subscription client; kiểm tra service thấy cancel với timeout giới hạn.
-19. Tạo fake tool có idempotency key; kiểm tra hủy stream không tự tuyên bố rollback tool.
-20. Đo metric `outcome=complete/error/cancel`, số model invocations, lượng data đã stream và token usage nếu provider hỗ trợ.
-21. Đánh giá một cold Flux bị subscribe hai lần có thực hiện hai model calls không.
-22. Viết báo cáo test: cái gì đã chứng minh ở Flux, ChatClient, DB, HTTP và provider; cái gì vẫn là hạn chế.
+1. Set up JUnit 5, `reactor-test`, Mockito, and the matching Spring AI BOM.
+2. Create `Flux.just("Hello", " world")` and test with `verifyComplete()`.
+3. Create a source emitting one chunk then `onError`, and test with `expectErrorMatches(...)`.
+4. Create a source emitting one chunk then `Flux.never()`, and test with `thenCancel()`.
+5. Use `doFinally` to confirm `COMPLETE`, `ON_ERROR`, and `CANCEL` respectively.
+6. Add `PublisherProbe` to verify cancellation reaches the source.
+7. Test `StepVerifier.create(source, 0)` with `thenRequest`.
+8. Write a `withVirtualTime` test for a pipeline using `Flux.interval` or `Mono.delay`.
+9. Mock `ChatModel.stream(Prompt)` to emit multiple `ChatResponseFixtures.textChunk(...)` items.
+10. Test `ChatClient.stream().content()` across all three termination outcomes.
+11. Compare `content()` vs. `chatResponse()` when metadata or finish reason is required.
+12. Implement `CompleteOnlyStreamWriter` and run success/error/cancel tests against a fake store.
+13. Use `Sinks.Many` to inject DELETE between the first chunk and `onComplete`; commit must be rejected.
+14. Wire `MessageChatMemoryAdvisor` with `MessageWindowChatMemory` and inspect actual repository behavior.
+15. If full tool event logs are needed, try Session Memory with an appropriate session repository.
+16. Add RAG documents from a Vector Store and verify ACLs never retrieve another tenant's documents.
+17. Build a WebFlux streaming controller and test its response with `WebTestClient`.
+18. Cancel the client subscription; verify the service observes cancel within a bounded timeout.
+19. Create a fake tool with an idempotency key; verify stream cancellation never falsely claims tool rollback.
+20. Record `outcome=complete/error/cancel` metrics, model call counts, streamed volume, and token usage if supported.
+21. Verify whether subscribing twice to a cold Flux triggers two model calls.
+22. Write a test report detailing what was proven at the Flux, ChatClient, DB, HTTP, and provider layers—and what remains out of scope.
 
-**Tiêu chí đạt:** cả ba kết thúc được test tách biệt, CI không bị treo, không có assertion xanh giả do `take(1)` hoặc `onErrorResume`, history không bị ghi partial như final trái policy, có kiểm soát quyền, xóa và retry.
+**Pass criteria:** all three termination outcomes are tested separately, CI never hangs, zero false positives from `take(1)` or `onErrorResume`, history never saves partials as finals against policy, and permissions, deletion, and retries are controlled.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. `thenCancel()` có nhận `onComplete` từ nguồn không?**
+**1. Does `thenCancel()` receive `onComplete` from the source?**
 
-Không. Nó chủ động gửi `cancel` của subscriber. Không được diễn giải thành publisher đã hoàn tất.
+No. It actively sends subscriber `cancel`. Never interpret it as the publisher completing.
 
-**2. Vì sao `Flux.just("A")` không thích hợp để kiểm tra hủy?**
+**2. Why is `Flux.just("A")` unsuitable for testing cancellation?**
 
-Nguồn có thể `onComplete` ngay sau A. Dùng `Flux.concat(Flux.just("A"), Flux.never())` để bảo đảm còn phần pending khi cancel.
+The source can emit `onComplete` right after A. Use `Flux.concat(Flux.just("A"), Flux.never())` so work remains pending when cancelling.
 
-**3. `verify(Duration)` có làm publisher gửi TimeoutException không?**
+**3. Does `verify(Duration)` make the publisher emit a TimeoutException?**
 
-Không. Đây là giới hạn đợi của test. Operator `timeout(Duration)` mới có thể phát `onError(TimeoutException)`.
+No. It is merely the test's wait deadline. Only the `timeout(Duration)` operator emits `onError(TimeoutException)`.
 
-**4. Vì sao `take(1).verifyComplete()` không chứng minh model kết thúc?**
+**4. Why does `take(1).verifyComplete()` not prove the model finished?**
 
-Vì `take(1)` có thể hủy upstream sau một phần tử, rồi phát complete ở downstream.
+Because `take(1)` cancels upstream after one element and emits `onComplete` downstream itself.
 
-**5. `onErrorResume` có ảnh hưởng gì tới test lỗi?**
+**5. How does `onErrorResume` affect error tests?**
 
-Nó có thể thay error bằng fallback value rồi complete; test downstream không còn thấy `onError` gốc.
+It can replace the error with a fallback value and complete; downstream tests no longer observe the original `onError`.
 
-**6. Có thể kiểm thử ChatClient mà không dùng API key thật không?**
+**6. Can you test ChatClient without a real API key?**
 
-Có. Mock `ChatModel.stream(Prompt)` trả `Flux<ChatResponse>` định trước và kiểm thử `ChatClient.stream()`.
+Yes. Mock `ChatModel.stream(Prompt)` to return a deterministic `Flux<ChatResponse>` and test `ChatClient.stream()`.
 
-**7. Tại sao không kiểm tra đúng từng chunk của provider thật?**
+**7. Why shouldn't you assert exact chunk splits from a live provider?**
 
-Ranh giới chunk thay đổi theo model, SDK, mạng và format. Với provider thật, ưu tiên kiểm tra nội dung tổng và metadata có hợp đồng rõ.
+Chunk boundaries vary across models, SDKs, networks, and formats. With live providers, prefer asserting aggregated text and contracted metadata.
 
-**8. Cancel có chắc provider ngừng tính tiền không?**
+**8. Does cancel guarantee the provider stopped billing?**
 
-Không. Reactor cancel không bảo đảm provider đã dừng xử lý hoặc các thao tác ngoài Reactor được hoàn tác.
+No. Reactor cancellation does not guarantee the provider halted execution or external work rolled back.
 
-**9. `onComplete` có đồng nghĩa ChatMemoryRepository đã commit không?**
+**9. Does `onComplete` always mean `ChatMemoryRepository` committed?**
 
-Không trong mọi pipeline. Cần test riêng trạng thái repository và đồng bộ với lifecycle Advisor/transaction.
+Not in every pipeline. Explicitly test repository state and synchronization with Advisor/transaction lifecycles.
 
-**10. Vì sao `conversationId` phải được backend kiểm tra?**
+**10. Why must `conversationId` be validated by the backend?**
 
-Nó chỉ là khóa chọn memory, không phải bằng chứng quyền truy cập. Phải kiểm tra owner/tenant trước retrieval và write.
+It is only a lookup key for memory, not proof of access. Verify owner/tenant before retrieval and writes.
 
-**11. Vì sao không dùng `doOnNext` lưu mỗi chunk như một assistant message?**
+**11. Why shouldn't you use `doOnNext` to save every chunk as an assistant message?**
 
-Khi error/cancel, message partial có thể bị nhầm là final, làm sai mạch hội thoại và tăng token context.
+On error/cancel, partial messages can be mistaken for finals, corrupting conversation flow and inflating token context.
 
-**12. Điều gì ngăn late write khi user xóa giữa stream?**
+**12. What prevents late writes when a user deletes mid-stream?**
 
-Fencing tại ranh giới ghi dựa trên trạng thái/epoch/version bền vững, không phải chỉ hủy subscription.
+Fencing at the write boundary backed by durable state/epoch/version—not subscription cancellation alone.
 
-**13. Vì sao hai subscription có thể tăng gấp đôi số lời gọi model?**
+**13. Why can two subscriptions double model calls?**
 
-Một cold publisher có thể thực thi pipeline lại cho mỗi subscriber, dẫn tới nhiều request và có thể ghi memory trùng.
+A cold publisher re-runs the pipeline for each subscriber, issuing duplicate requests and potentially duplicating memory writes.
 
-**14. `PublisherProbe` kiểm tra điều gì?**
+**14. What does `PublisherProbe` verify?**
 
-Nguồn thử đã được subscribe, request/cancel theo kỳ vọng; không chứng minh một provider bên ngoài đã hoàn toàn rollback.
+That the test source was subscribed, requested, and cancelled as expected; it does not prove an external provider rolled back completely.
 
-**15. Khi nào dùng `withVirtualTime`?**
+**15. When should you use `withVirtualTime`?**
 
-Khi pipeline dùng Reactor scheduler/timer được tạo trong lambda, như `interval` hoặc `delay`, không phải thời gian mạng/provider thật.
+When the pipeline uses Reactor schedulers/timers created inside the lambda, such as `interval` or `delay`—not live network or provider latency.
 
-**16. Có nên tự động retry khi streaming đã phát nhiều chunk?**
+**16. Should you automatically retry after streaming several chunks?**
 
-Không mặc định. Retry có thể phát nội dung trùng, tốn thêm chi phí hoặc thực hiện tool lần nữa. Cần contract resume/idempotency.
+Not by default. Retrying can emit duplicate content, add cost, or re-run tools. Design explicit resume/idempotency contracts.
 
-**17. Khi test memory với StreamAdvisor, chỉ nhìn final text đủ chưa?**
+**17. When testing memory with a `StreamAdvisor`, is checking final text enough?**
 
-Chưa. Phải kiểm tra repository/session log, scope, thứ tự message và trạng thái complete/error/cancel thực tế.
+No. Check the repository/session log, scoping, message ordering, and actual complete/error/cancel outcomes.
 
-## 22. Kết luận và tài liệu tham khảo
+## 22. Conclusion and references
 
-Kiểm thử streaming không chỉ xác nhận “bot trả đúng lời giải”. Với Spring AI gắn bộ nhớ, **cách publisher kết thúc quyết định trạng thái và các nghĩa vụ vận hành**:
+Streaming tests go beyond confirming “the bot returned the right answer.” In memory-backed Spring AI apps, **how a publisher terminates dictates state and operational duties**:
 
-- **Complete:** nguồn đã kết thúc; kiểm tra chunk/text và commit memory thực tế.
-- **Error:** có thể đã stream một phần; không coi partial là final, phải quan sát nguyên nhân và retry policy.
-- **Cancel:** subscriber chủ động dừng; kiểm tra cancel propagation nhưng không đánh đồng với rollback/provider đã dừng.
-- **Memory:** `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, Session Memory và Vector Store có lifecycle khác nhau; phải xác minh từng kho.
-- **Bảo mật, chi phí và tính nhất quán:** mỗi subscription, retry, tool loop, vector retrieval có thể tốn tài nguyên; cần ACL, idempotency và deletion fence.
+- **Complete:** the source finished; inspect chunks/text and real memory commits.
+- **Error:** partial output may have emitted; never treat partials as finals, and inspect root causes and retry policies.
+- **Cancel:** the subscriber stopped early; verify cancel propagation without equating it to rollback or provider shutdown.
+- **Memory:** `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, Session Memory, and Vector Stores have distinct lifecycles; verify each store explicitly.
+- **Security, cost, and consistency:** every subscription, retry, tool loop, and vector retrieval consumes resources; enforce ACLs, idempotency, and deletion fences.
 
-Một workflow đáng tin là: **Flux unit tests → ChatClient fake model → Memory/StreamAdvisor tests → repository/HTTP integration → provider canary và race tests**. Mỗi cấp có phạm vi bảo đảm rõ, không dùng một test StepVerifier xanh để kết luận toàn hệ thống đã an toàn.
+A reliable workflow is: **Flux unit tests → fake-model ChatClient → Memory/StreamAdvisor tests → repository/HTTP integration → provider canaries and race tests**. Each tier has a clear guarantee scope; never treat one green StepVerifier unit test as proof the whole system is safe.
 
-### Nguồn chính thức
+### Official sources
 
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, virtual time và publisher probe.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, virtual time, and `PublisherProbe`.
 - [Project Reactor — StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): `create`, `thenCancel`, `expectError`, `verify`.
 - [Project Reactor — StepVerifier.Step Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.Step.html): `expectNext`, `thenRequest`, `thenAwait`, `expectNoEvent`.
-- [Project Reactor — PublisherProbe](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): xác minh subscribe/cancel.
+- [Project Reactor — PublisherProbe](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): verifying subscribe/cancel.
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient.stream().content()/chatResponse()/chatClientResponse()`.
-- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel.stream(Prompt)`, `ChatResponse` và `Generation`.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, streaming chain và response aggregation.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): Memory Advisor, conversation ID, ChatMemoryRepository và API migration.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only events và view.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): session advisor lifecycle và scheduler.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, MessageChatMemoryAdvisor và vị trí Advisor.
-
+- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel.stream(Prompt)`, `ChatResponse`, and `Generation`.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, streaming chains, and response aggregation.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): Memory Advisors, conversation IDs, `ChatMemoryRepository`, and API migration.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only events and views.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): session advisor lifecycle and schedulers.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loops, `MessageChatMemoryAdvisor`, and Advisor order.

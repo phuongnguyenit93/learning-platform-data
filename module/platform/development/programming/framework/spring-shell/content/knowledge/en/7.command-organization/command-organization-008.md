@@ -1,24 +1,24 @@
-# Giữ tên, tùy chọn và kiểu kết quả ổn định cho bên gọi script
+# Keeping Command Names, Options, and Output Types Stable for Script Callers
 
-## 1. Command là một hợp đồng công khai
+## 1. A command is a public contract
 
-Một command có thể được gọi trực tiếp bởi người vận hành, nhưng cũng có thể trở thành một phần của script, pipeline CI/CD hoặc một công cụ tự động hóa khác. Khi một script đã gọi `inventory show --sku=SKU-001`, tên command, tên option, cách hiểu giá trị và định dạng kết quả đều trở thành giao diện mà bên gọi phụ thuộc vào.
+A command may be invoked directly by an operator, yet it can also become part of a script, CI/CD pipeline, or another automation tool. Once a script calls `inventory show --sku=SKU-001`, the command name, option names, value interpretation, and output format all become an interface the caller depends on.
 
-Vì vậy, thiết kế CLI cần xem xét cả người dùng tương tác lẫn chương trình gọi tự động. Một hợp đồng command ổn định gồm năm phần:
+Therefore, CLI design must consider both interactive users and automated callers. A stable command contract consists of five parts:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 |---|---|
-| Tên command | Bên gọi phải nhập từ nào và cấu trúc command có ổn định không? |
-| Đầu vào | Option, argument, kiểu dữ liệu, giá trị mặc định và quy tắc validation là gì? |
-| Kết quả | Thành công trả về định dạng nào, có schema và kiểu dữ liệu ra sao? |
-| Trạng thái | Script nhận biết thành công, lỗi đầu vào và lỗi nghiệp vụ bằng cách nào? |
-| Tương thích | Khi cần thay đổi, bên gọi cũ có tiếp tục hoạt động được không? |
+| Command name | Which words must the caller type, and is the command structure stable? |
+| Input | What are the options, arguments, data types, default values, and validation rules? |
+| Output | On success, what format, schema, and data types are returned? |
+| Status | How do scripts distinguish success, input errors, and business errors? |
+| Compatibility | When changes are needed, will existing callers continue working? |
 
-Spring Shell cung cấp cơ chế khai báo command, phân tích option/argument, chuyển đổi kiểu, trợ giúp và xử lý trạng thái. Ứng dụng vẫn cần quyết định phần nào của hành vi được cam kết ổn định qua các phiên bản.
+Spring Shell provides mechanisms for declaring commands, parsing options/arguments, type conversion, help, and status handling. The application still needs to decide which parts of its behavior are committed to remain stable across releases.
 
-## 2. Đặt tên command có cấu trúc và có thể duy trì
+## 2. Name commands with structure and maintainability
 
-Nên chọn tên command mô tả rõ đối tượng và hành động. Một quy ước thường dễ mở rộng là **danh từ trước, động từ sau**:
+Choose command names that clearly describe the target object and action. A convention that scales well is **noun first, verb second**:
 
 ~~~text
 inventory list
@@ -28,7 +28,7 @@ inventory update
 inventory delete
 ~~~
 
-Các command liên quan có thể được đặt trong cùng một nhóm trợ giúp:
+Related commands can be placed in the same help group:
 
 ~~~java
 @Component
@@ -36,130 +36,130 @@ class InventoryCommands {
 
     @Command(
             name = "inventory show",
-            description = "Hiển thị thông tin sản phẩm",
+            description = "Display product details",
             group = "Inventory")
     public String show(/* options */) {
-        // Xử lý command
+        // Handle command
         return "...";
     }
 }
 ~~~
 
-Trong Spring Shell 4.x, tên command có thể khai báo tường minh qua thuộc tính `name` của `@Command`. Hãy khai báo rõ tên thay vì phụ thuộc vào tên phương thức Java được suy ra tự động. Tên phương thức có thể thay đổi khi refactor nội bộ, trong khi tên command là một phần giao diện mà script đang sử dụng.
+In Spring Shell 4.x, the command name can be declared explicitly via `@Command`'s `name` attribute. Declare names explicitly instead of relying on automatically derived Java method names. Method names may change during internal refactoring, whereas the command name is part of the interface used by scripts.
 
-Một số nguyên tắc đặt tên:
+Naming principles:
 
-- Dùng cùng một cấu trúc cho các command cùng loại, ví dụ `user list`, `user show`, `user disable`.
-- Dùng từ đầy đủ, dễ hiểu; tránh viết tắt tùy tiện hoặc tên gần giống nhau như `update` và `upgrade` nếu hai thao tác dễ bị nhầm.
-- Không đổi ý nghĩa của command đã phát hành. Nếu cần hành vi mới, cân nhắc thêm command mới.
-- Khai báo alias tường minh khi cần duy trì tên cũ trong giai đoạn chuyển đổi. Không dựa vào việc tự động chấp nhận mọi tiền tố viết tắt.
-- Ghi rõ command nào dành cho người dùng tương tác và command nào có thể gọi từ script nếu hai cách dùng có yêu cầu khác nhau.
+- Use the same structure across commands of the same kind, such as `user list`, `user show`, `user disable`.
+- Use full, clear words; avoid arbitrary abbreviations or look-alike names such as `update` and `upgrade` if the two operations are easy to confuse.
+- Do not change the meaning of a released command. If new behavior is needed, consider adding a new command.
+- Declare explicit aliases when preserving an old name during a transition period. Do not rely on automatically accepting arbitrary prefix abbreviations.
+- Document clearly which commands are meant for interactive users and which can be invoked from scripts if the two usages have different requirements.
 
-Ví dụ giữ alias cho tên cũ trong lúc chuyển đổi:
+Example keeping an alias for an old name during transition:
 
 ~~~java
 @Command(
         name = "inventory show",
         alias = {"product show"},
-        description = "Hiển thị thông tin sản phẩm",
+        description = "Display product details",
         group = "Inventory",
-        help = "Dùng inventory show --sku=<mã-sản-phẩm> để xem chi tiết.")
+        help = "Use inventory show --sku=<product-sku> to view details.")
 public String show(/* options */) {
     return "...";
 }
 ~~~
 
-Alias `product show` vẫn gọi cùng command. Hãy thông báo tên mới trong trợ giúp và tài liệu, sau đó lên kế hoạch loại bỏ alias theo chính sách tương thích đã công bố. Không nên xóa alias ngay trong một bản phát hành nhỏ nếu script của người dùng vẫn có thể phụ thuộc vào nó.
+The `product show` alias still invokes the same command. Announce the new name in help and documentation, then schedule removal of the alias according to a published compatibility policy. Do not drop an alias abruptly in a minor release if user scripts may still depend on it.
 
-## 3. Ưu tiên option có tên rõ ràng
+## 3. Prefer clear named options
 
-Spring Shell phân biệt **option** và **argument**:
+Spring Shell distinguishes **options** from **arguments**:
 
-- Option là dữ liệu có tên, ví dụ `--sku=SKU-001` hoặc `--format=json`.
-- Argument là dữ liệu theo vị trí, ví dụ `inventory show SKU-001`.
+- Options are named inputs, such as `--sku=SKU-001` or `--format=json`.
+- Arguments are positional inputs, such as `inventory show SKU-001`.
 
-Option có tên thường phù hợp hơn cho script vì cú pháp thể hiện rõ ý nghĩa của từng giá trị. Nếu thêm một tham số mới, script hiện tại ít bị ảnh hưởng hơn so với việc thay đổi thứ tự các argument.
+Named options are usually better suited for scripts because the syntax explicitly shows the meaning of each value. When adding a new parameter, existing scripts are far less disrupted than when changing the order of positional arguments.
 
-Ví dụ khai báo command với option:
+Example declaring a command with options:
 
 ~~~java
-@Command(name = "inventory show", description = "Hiển thị thông tin sản phẩm")
+@Command(name = "inventory show", description = "Display product details")
 public String show(
         @Option(longName = "sku", required = true,
-                description = "Mã sản phẩm cần xem") String sku,
+                description = "Product SKU to inspect") String sku,
         @Option(longName = "format", defaultValue = "plain",
-                description = "Định dạng kết quả: plain hoặc json") String format) {
-    // Xử lý dữ liệu
+                description = "Output format: plain or json") String format) {
+    // Process data
     return "...";
 }
 ~~~
 
-Người gọi có thể truyền option theo hai dạng:
+Callers can pass options in two forms:
 
 ~~~text
 inventory show --sku=SKU-001 --format=json
 inventory show --sku SKU-001 --format json
 ~~~
 
-Spring Shell 4.x cũng cho phép option và argument xuất hiện theo thứ tự khác nhau. Tuy nhiên, hãy chọn một kiểu viết thống nhất trong tài liệu và script mẫu để mọi người dễ đọc.
+Spring Shell 4.x also allows options and arguments to appear in different orders. Nevertheless, pick one consistent style in documentation and sample scripts so everyone can read them easily.
 
-Giá trị có khoảng trắng cần được đặt trong dấu nháy, ví dụ `--name="Lan Nguyen"`. Với option boolean, cú pháp Spring Shell yêu cầu truyền giá trị tường minh để parser phân biệt option với argument, ví dụ `--enabled=true` hoặc `--enabled=false`; không giả định rằng chỉ cần viết `--enabled` là đủ. Các tên ngắn không thể ghép thành một nhóm như `-abc`, vì vậy script nên gọi từng option theo cú pháp đã công bố.
+Values containing spaces must be quoted, such as `--name="Lan Nguyen"`. For boolean options, Spring Shell syntax requires an explicit value so the parser distinguishes options from arguments, such as `--enabled=true` or `--enabled=false`; do not assume writing `--enabled` alone suffices. Short names cannot be bundled together like `-abc`, so scripts should pass each option according to the documented syntax.
 
-### Khi nào dùng argument?
+### When to use arguments?
 
-Argument phù hợp với một giá trị chính, luôn có cùng vị trí và khó gây nhầm lẫn, chẳng hạn đường dẫn tệp hoặc mã đối tượng trong một lệnh đơn giản. Với command có nhiều tham số, hãy ưu tiên option có tên.
+Arguments fit a single primary value that always stays in the same position and is unambiguous, such as a file path or object identifier in a simple command. For commands with multiple parameters, prefer named options.
 
-Nếu dùng argument, khai báo rõ chỉ số và mô tả:
+When using arguments, declare index and description clearly:
 
 ~~~java
 @Command(name = "inventory show")
 public String show(
-        @Argument(index = 0, description = "Mã sản phẩm") String sku) {
-    return "Đang xem " + sku;
+        @Argument(index = 0, description = "Product SKU") String sku) {
+    return "Viewing " + sku;
 }
 ~~~
 
-Không đổi thứ tự hoặc ý nghĩa của argument đã phát hành. Nếu cần thêm đầu vào mới, thêm option có tên thường ít rủi ro hơn việc chèn một argument vào giữa danh sách vị trí.
+Do not change the order or meaning of released arguments. When adding a new input, adding a named option is much less risky than inserting a new positional argument into the middle of an existing argument list.
 
-## 4. Giữ tên option, kiểu và giá trị mặc định nhất quán
+## 4. Keep option names, types, and default values consistent
 
-Tên option là một phần của giao diện script. Hãy chọn tên dài có ý nghĩa, dùng cùng một tên cho cùng một khái niệm trong toàn ứng dụng và chỉ thêm tên ngắn khi nó thực sự thuận tiện cho người dùng tương tác.
+Option names are part of the script interface. Choose meaningful long names, use the same name for the same concept across the entire application, and add short names only when genuinely convenient for interactive users.
 
-| Quy ước | Ví dụ |
+| Convention | Example |
 |---|---|
-| Mã định danh | `--sku`, `--user-id`, `--order-id` |
-| Định dạng kết quả | `--format=plain`, `--format=json` |
-| Phân trang | `--limit=50`, `--offset=0` |
-| Lọc dữ liệu | `--status=active`, `--from=2026-01-01` |
-| Hành vi an toàn | `--dry-run=true`, `--force=true` |
+| Identifiers | `--sku`, `--user-id`, `--order-id` |
+| Output format | `--format=plain`, `--format=json` |
+| Pagination | `--limit=50`, `--offset=0` |
+| Filtering | `--status=active`, `--from=2026-01-01` |
+| Safety flags | `--dry-run=true`, `--force=true` |
 
-Không dùng cùng một option name cho các kiểu dữ liệu hoặc ý nghĩa khác nhau giữa những command tương tự. Ví dụ, `--limit` nên luôn biểu thị số lượng bản ghi tối đa, không nên là thời gian chờ ở command khác.
+Do not reuse the same option name with different data types or meanings across similar commands. For example, `--limit` should always represent the maximum record count, never a timeout in another command.
 
-### Kiểu dữ liệu và quy tắc chuyển đổi
+### Data types and conversion rules
 
-Chọn kiểu Java phù hợp với miền giá trị:
+Pick Java types matching the value domain:
 
-- `String` cho mã, tên, đường dẫn hoặc nội dung văn bản.
-- `int` hoặc `long` cho số đếm và giới hạn có miền giá trị nguyên.
-- `BigDecimal` cho giá trị tiền tệ hoặc số thập phân cần độ chính xác.
-- `LocalDate` cho ngày lịch không có múi giờ.
-- `Instant` cho thời điểm tuyệt đối.
-- Enum hoặc một tập giá trị đã kiểm soát cho trạng thái có miền giá trị hữu hạn.
+- `String` for codes, names, paths, or text content.
+- `int` or `long` for counts and limits within integer ranges.
+- `BigDecimal` for monetary amounts or decimal numbers requiring exact precision.
+- `LocalDate` for calendar dates without a time zone.
+- `Instant` for absolute timestamps.
+- An enum or controlled set of values for statuses with a finite domain.
 
-Không thay đổi kiểu hoặc cách diễn giải option đã phát hành một cách âm thầm. Chẳng hạn, nếu `--limit` trước đây nhận số nguyên, không chuyển nó thành chuỗi có cú pháp khác mà không có giai đoạn chuyển đổi. Hãy quy định rõ định dạng ngày, múi giờ, đơn vị đo và miền giá trị hợp lệ.
+Do not silently change the type or interpretation of a released option. For example, if `--limit` previously accepted an integer, do not turn it into a string with different syntax without a transition plan. Specify date formats, time zones, units of measurement, and valid ranges explicitly.
 
-### Giá trị mặc định là hành vi công khai
+### Default values are public behavior
 
-Giá trị mặc định ảnh hưởng trực tiếp đến kết quả của script bỏ qua option. Nếu thay `--format` mặc định từ `plain` sang `json`, script cũ có thể nhận đầu ra khác dù không sửa câu lệnh. Vì vậy:
+Default values directly affect scripts that omit the option. Changing the default of `--format` from `plain` to `json` can break existing scripts without any change to their command lines. Therefore:
 
-- Chọn giá trị mặc định có ý nghĩa và ghi trong help.
-- Không thay đổi mặc định của option đã phát hành trong bản cập nhật tương thích nếu thay đổi đó ảnh hưởng đến output hoặc trạng thái.
-- Nếu cần hành vi mới, thêm option hoặc command mới, hoặc yêu cầu bên gọi chọn giá trị tường minh.
-- Với option có tác động lớn, tránh mặc định khiến thao tác phá hủy dữ liệu hoặc thay đổi hệ thống.
+- Choose sensible defaults and document them in help.
+- Do not change the default of a released option in a compatible update if that change alters output or state.
+- If new behavior is needed, add a new option or command, or require callers to specify the value explicitly.
+- For high-impact options, avoid defaults that cause destructive actions or alter system state.
 
-## 5. Ví dụ: command có đầu vào và output ổn định
+## 5. Example: a command with stable input and output
 
-Ví dụ dưới đây định nghĩa một hợp đồng đơn giản cho `inventory show`. Bên gọi luôn truyền mã sản phẩm bằng `--sku`; định dạng mặc định là `plain`, còn script có thể yêu cầu JSON bằng `--format=json`.
+The example below defines a clean contract for `inventory show`. Callers always pass the product SKU with `--sku`; the default format is `plain`, while scripts can request JSON via `--format=json`.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
@@ -183,18 +183,18 @@ class InventoryCommands {
 
     @Command(
             name = "inventory show",
-            description = "Hiển thị thông tin sản phẩm",
+            description = "Display product details",
             group = "Inventory",
-            help = "Ví dụ: inventory show --sku=SKU-001 --format=json")
+            help = "Example: inventory show --sku=SKU-001 --format=json")
     public String show(
             @Option(longName = "sku", required = true,
-                    description = "Mã sản phẩm") String sku,
+                    description = "Product SKU") String sku,
             @Option(longName = "format", defaultValue = "plain",
-                    description = "Định dạng kết quả: plain hoặc json") String format)
+                    description = "Output format: plain or json") String format)
             throws JsonProcessingException {
 
         if (sku == null || !sku.matches("[A-Z0-9-]+")) {
-            throw new IllegalArgumentException("--sku phải gồm chữ in hoa, số hoặc dấu gạch ngang");
+            throw new IllegalArgumentException("--sku must consist of uppercase letters, digits, or hyphens");
         }
 
         Product product = productService.findBySku(sku);
@@ -206,11 +206,11 @@ class InventoryCommands {
 
         return switch (format.toLowerCase(Locale.ROOT)) {
             case "plain" -> "SKU: " + output.sku()
-                    + "\nTên: " + output.name()
-                    + "\nSố lượng khả dụng: " + output.availableQuantity();
+                    + "\nName: " + output.name()
+                    + "\nAvailable quantity: " + output.availableQuantity();
             case "json" -> objectMapper.writeValueAsString(output);
             default -> throw new IllegalArgumentException(
-                    "--format chỉ nhận plain hoặc json");
+                    "--format accepts only plain or json");
         };
     }
 }
@@ -224,76 +224,76 @@ record ProductOutput(
 }
 ~~~
 
-Các điểm đáng chú ý:
+Notable points:
 
-1. `name = "inventory show"` cố định tên command, không phụ thuộc tên phương thức Java.
-2. `--sku` là option bắt buộc và có kiểm tra định dạng trước khi gọi service.
-3. `--format` có giá trị mặc định `plain`; miền giá trị được giới hạn thành `plain` hoặc `json`.
-4. Kết quả JSON dùng DTO riêng, có tên field và thứ tự field được công bố.
-5. `schemaVersion` cho phép bên gọi nhận biết phiên bản cấu trúc output khi hợp đồng dữ liệu cần tiến hóa.
+1. `name = "inventory show"` fixes the command name independently of the Java method name.
+2. `--sku` is a required option and validates its format before calling the service.
+3. `--format` defaults to `plain`; allowed values are constrained to `plain` or `json`.
+4. JSON output uses a dedicated DTO with published field names and field order.
+5. `schemaVersion` lets callers detect the output structure version when the data contract needs to evolve.
 
-Trong ứng dụng thật, cần định nghĩa rõ định dạng mã sản phẩm theo nghiệp vụ. Biểu thức kiểm tra trong ví dụ chỉ là quy ước minh họa, không phải quy tắc chung cho mọi hệ thống.
+In a real application, define the SKU format according to business rules. The regex check in the example is an illustrative convention, not a universal rule for every system.
 
-Ví dụ cần Jackson trên classpath để Spring Boot cung cấp `ObjectMapper`. `Product`, `ProductService` và `ProductNotFoundException` là các kiểu miền nghiệp vụ của ứng dụng mẫu, cần được định nghĩa trong project thực tế.
+The example requires Jackson on the classpath so Spring Boot provides `ObjectMapper`. `Product`, `ProductService`, and `ProductNotFoundException` are sample application domain types that must be defined in an actual project.
 
-## 6. Định nghĩa output cho con người và cho máy
+## 6. Define output for humans and for machines
 
-Output mặc định thường phục vụ người vận hành. Script cần một định dạng có thể phân tích ổn định. Có thể cung cấp hai chế độ rõ ràng:
+Default output usually serves human operators. Scripts need a format that can be parsed reliably. You can offer two clear modes:
 
-| Chế độ | Mục đích | Đặc điểm |
+| Mode | Purpose | Characteristics |
 |---|---|---|
-| `plain` | Người dùng đọc trực tiếp | Có nhãn, xuống dòng và cách trình bày dễ hiểu. |
-| `json` | Script hoặc hệ thống khác xử lý | Có cấu trúc, tên field và kiểu dữ liệu rõ ràng. |
+| `plain` | Direct human reading | Has labels, line breaks, and readable formatting. |
+| `json` | Processing by scripts or other systems | Structured, with clear field names and data types. |
 
-Ví dụ gọi từ terminal:
+Terminal invocation examples:
 
 ~~~powershell
 java -jar inventory-cli.jar inventory show --sku=SKU-001 --format=plain
 java -jar inventory-cli.jar inventory show --sku=SKU-001 --format=json
 ~~~
 
-Output plain:
+Plain output:
 
 ~~~text
 SKU: SKU-001
-Tên: Bàn phím cơ
-Số lượng khả dụng: 18
+Name: Mechanical Keyboard
+Available quantity: 18
 ~~~
 
-Output JSON:
+JSON output:
 
 ~~~json
-{"schemaVersion":1,"sku":"SKU-001","name":"Bàn phím cơ","availableQuantity":18}
+{"schemaVersion":1,"sku":"SKU-001","name":"Mechanical Keyboard","availableQuantity":18}
 ~~~
 
-Khi đã công bố JSON cho script, hãy coi tên field, kiểu dữ liệu, ý nghĩa null, đơn vị và cách biểu diễn thời gian là hợp đồng. Không đổi `availableQuantity` từ số nguyên sang chuỗi chỉ để dễ trình bày. Không đổi `sku` thành `productCode` mà không có kế hoạch tương thích.
+Once JSON is published for scripts, treat field names, data types, null semantics, units, and timestamp representations as part of the contract. Do not change `availableQuantity` from an integer to a string just for display formatting. Do not rename `sku` to `productCode` without a compatibility plan.
 
-### Không trộn dữ liệu với thông báo tiến trình
+### Do not mix data with progress messages
 
-Nếu stdout chứa JSON, một banner khởi động, dòng tiến trình hoặc thông báo debug xen giữa sẽ khiến script không thể phân tích kết quả. Hãy giữ luồng dữ liệu chính chỉ chứa payload đã cam kết. Chuyển log và thông báo chẩn đoán sang cơ chế logging hoặc luồng lỗi riêng theo cấu hình ứng dụng.
+If stdout contains JSON, an interleaved startup banner, progress line, or debug message makes it impossible for scripts to parse the result. Keep the primary output stream restricted to the committed payload. Route logs and diagnostics to the logging mechanism or a separate error stream according to application configuration.
 
-Với kết quả dài, hãy cân nhắc định dạng JSON Lines (mỗi dòng một JSON object) nếu script cần xử lý theo luồng. Chỉ chọn JSON Lines khi đây là định dạng được công bố rõ ràng; không tự ý chuyển từ một JSON object sang nhiều dòng sau khi bên gọi đã phụ thuộc vào cấu trúc cũ.
+For large results, consider JSON Lines (one JSON object per line) if scripts need streaming processing. Only choose JSON Lines when it is the explicitly documented format; do not switch from a single JSON object to multi-line output after callers already depend on the original structure.
 
-Không dùng `toString()` mặc định của entity hoặc record làm định dạng máy đọc. Hãy tạo DTO output riêng để tránh việc thêm field nội bộ hoặc thay đổi cách triển khai Java vô tình làm thay đổi dữ liệu script nhận được.
+Do not use an entity or record's default `toString()` as a machine-readable format. Create a dedicated output DTO so adding internal fields or changing Java implementation details does not accidentally alter the data scripts receive.
 
-## 7. Thiết kế mã thoát cho script
+## 7. Design exit codes for scripts
 
-Nội dung hiển thị cho biết điều gì đã xảy ra; mã thoát cho biết tiến trình thành công hay thất bại. Script thường dựa vào mã thoát để quyết định có chạy bước tiếp theo hay dừng pipeline.
+Output text tells what happened; exit codes tell whether the process succeeded or failed. Scripts typically rely on exit codes to decide whether to run the next step or halt a pipeline.
 
-Trong Spring Shell 4.x, `Command.execute(CommandContext)` trả về `ExitStatus`. `ExitStatus` có mã và mô tả, với các trạng thái có sẵn như `OK`, `USAGE_ERROR`, `EXECUTION_ERROR` và `AVAILABILITY_ERROR`. Khi chạy non-interactive, shell runner sử dụng trạng thái thực thi để xác định mã kết thúc của tiến trình.
+In Spring Shell 4.x, `Command.execute(CommandContext)` returns `ExitStatus`. `ExitStatus` carries a code and description, with built-in statuses such as `OK`, `USAGE_ERROR`, `EXECUTION_ERROR`, and `AVAILABILITY_ERROR`. In non-interactive mode, the shell runner uses the execution status to determine the process exit code.
 
-Một quy ước mã thoát dành cho ứng dụng có thể như sau:
+An example exit code convention for an application might look like:
 
-| Mã | Ý nghĩa | Hành động của script |
+| Code | Meaning | Script action |
 |---:|---|---|
-| `0` | Thành công | Tiếp tục bước tiếp theo. |
-| `1` | Lỗi thực thi không dự kiến | Dừng pipeline và ghi log. |
-| `2` | Cú pháp hoặc dữ liệu đầu vào không hợp lệ | Báo lỗi cấu hình hoặc yêu cầu sửa tham số. |
-| `4` | Không tìm thấy tài nguyên theo yêu cầu | Xử lý nhánh nghiệp vụ tương ứng. |
+| `0` | Success | Proceed to the next step. |
+| `1` | Unexpected execution error | Stop the pipeline and log the failure. |
+| `2` | Invalid syntax or input data | Report configuration error or request parameter fix. |
+| `4` | Requested resource not found | Handle the corresponding business branch. |
 
-Đây là ví dụ quy ước của ứng dụng; các mã `1`, `2` và `4` là chính sách do ứng dụng chọn, không phải lời khẳng định rằng mọi cấu hình Spring Shell đều dùng cùng bảng mã mặc định. Hãy công bố bảng mã thực tế và giữ ổn định qua các lần phát hành. Tránh dùng mã khác nhau cho cùng một loại lỗi ở các command tương tự.
+This is an example application convention; codes `1`, `2`, and `4` reflect application-chosen policy, not a claim that all Spring Shell setups use the exact same default table. Publish your actual exit code table and keep it stable across releases. Avoid using different codes for the same kind of error across similar commands.
 
-Có thể dùng `ExitStatusExceptionMapper` để chuyển ngoại lệ thành trạng thái phù hợp:
+You can use `ExitStatusExceptionMapper` to map exceptions to appropriate statuses:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -308,41 +308,41 @@ class CliExitConfiguration {
     ExitStatusExceptionMapper cliExitStatusMapper() {
         return exception -> {
             if (exception instanceof IllegalArgumentException) {
-                return new ExitStatus(2, "Dữ liệu đầu vào không hợp lệ");
+                return new ExitStatus(2, "Invalid input data");
             }
             if (exception instanceof ProductNotFoundException) {
-                return new ExitStatus(4, "Không tìm thấy sản phẩm");
+                return new ExitStatus(4, "Product not found");
             }
-            return new ExitStatus(1, "Lỗi thực thi command");
+            return new ExitStatus(1, "Command execution error");
         };
     }
 }
 ~~~
 
-Gắn mapper vào command bằng tên bean:
+Attach the mapper to a command by bean name:
 
 ~~~java
 @Command(
         name = "inventory show",
-        description = "Hiển thị thông tin sản phẩm",
+        description = "Display product details",
         exitStatusExceptionMapper = "cliExitStatusMapper")
 public String show(/* options */) {
-    // Tìm sản phẩm và tạo output
+    // Look up product and build output
     return "...";
 }
 ~~~
 
-Đừng bắt mọi ngoại lệ rồi trả `ExitStatus.OK`. Làm như vậy khiến pipeline nghĩ rằng command thành công dù nghiệp vụ thất bại. Hãy phân biệt lỗi đầu vào, lỗi nghiệp vụ dự kiến và lỗi hạ tầng; ghi log đủ để chẩn đoán nhưng không đưa stack trace hoặc thông tin bí mật vào payload thường.
+Never catch every exception and return `ExitStatus.OK`. Doing so tricks pipelines into thinking the command succeeded even when the operation failed. Distinguish input errors, expected business errors, and infrastructure failures; log enough detail for diagnostics without putting stack traces or secrets into standard output payloads.
 
-## 8. Chạy theo cách có thể tự động hóa
+## 8. Run in an automation-friendly way
 
-Spring Shell hỗ trợ interactive và non-interactive mode. Với Spring Shell 4.x, interactive mode được bật mặc định kể cả khi tiến trình nhận tham số dòng lệnh. Để chạy một command từ tham số tiến trình, đặt:
+Spring Shell supports interactive and non-interactive modes. In Spring Shell 4.x, interactive mode is enabled by default even when the process receives command-line arguments. To execute a command from process arguments, set:
 
 ~~~properties
 spring.shell.interactive.enabled=false
 ~~~
 
-Có thể cấu hình trong `application.properties`, sau đó gọi:
+This can be configured in `application.properties`, then invoked as:
 
 ~~~powershell
 java -jar inventory-cli.jar inventory show --sku=SKU-001 --format=json
@@ -351,7 +351,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 java -jar inventory-cli.jar inventory show --sku=SKU-001 --format=json
@@ -361,38 +361,38 @@ if [ "$status" -ne 0 ]; then
 fi
 ~~~
 
-Đối với script, command cần nhận đủ dữ liệu qua option/argument, cấu hình hoặc input được định nghĩa rõ ràng. Không yêu cầu người dùng trả lời prompt tương tác giữa pipeline. Nếu thiếu dữ liệu bắt buộc, trả lỗi có ý nghĩa và hướng dẫn cách truyền option tương ứng.
+For scripts, commands must obtain all required data from options/arguments, configuration, or clearly defined input streams. Do not ask users to answer interactive prompts in the middle of a pipeline. If required data is missing, fail with a clear error explaining how to pass the corresponding option.
 
-## 9. Thay đổi hợp đồng mà không làm hỏng script
+## 9. Evolve contracts without breaking scripts
 
-Khi một CLI được sử dụng trong môi trường tự động hóa, thay đổi nhỏ cũng có thể làm hỏng một quy trình ở nơi bạn không kiểm soát. Hãy áp dụng các nguyên tắc sau:
+When a CLI is used in automation, even a small change can break a workflow outside your control. Apply these principles:
 
-- **Ưu tiên thay đổi bổ sung:** thêm option mới có giá trị mặc định hợp lý hoặc thêm command mới trước khi loại bỏ giao diện cũ.
-- **Không tái sử dụng tên option:** nếu `--status` đã có nghĩa là trạng thái sản phẩm, không đổi nó thành trạng thái đồng bộ.
-- **Không đổi ý nghĩa mặc định âm thầm:** thay đổi mặc định có thể làm script chạy ra kết quả khác dù dòng lệnh không thay đổi.
-- **Duy trì alias có thời hạn:** khi đổi tên command, giữ alias cũ, thông báo tên mới trong help và tài liệu, sau đó loại bỏ theo mốc phiên bản đã công bố.
-- **Phiên bản hóa schema output:** thêm field theo hướng tương thích khi có thể; nếu thay đổi cấu trúc không tương thích, cung cấp schema version hoặc format version mới.
-- **Công bố mã thoát:** không thay mã của lỗi hiện có sang một ý nghĩa khác.
-- **Kiểm thử script mẫu:** lưu các ví dụ gọi CLI như một phần của tài liệu hoặc bộ kiểm thử tích hợp để phát hiện thay đổi hợp đồng.
+- **Prefer additive changes:** add new options with sensible defaults or add new commands before removing old interfaces.
+- **Do not repurpose option names:** if `--status` already means product status, do not change it to mean sync status.
+- **Do not silently change defaults:** changing defaults can alter script results even when the command line stays identical.
+- **Maintain time-boxed aliases:** when renaming a command, keep the old alias, announce the new name in help and documentation, and remove it at a published release milestone.
+- **Version output schemas:** add fields backward-compatibly when possible; for breaking structural changes, introduce a new schema version or format version.
+- **Publish exit codes:** do not reassign an existing error code to a different meaning.
+- **Test sample scripts:** keep CLI invocation examples as part of your documentation or integration test suite to catch contract regressions.
 
-Nếu cần thay đổi không tương thích, hãy thông báo trước, nêu rõ cách chuyển đổi và cho người dùng thời gian cập nhật script. Có thể hỗ trợ song song command hoặc schema cũ và mới trong một giai đoạn.
+When a breaking change is unavoidable, announce it in advance, document the migration path clearly, and give users time to update scripts. You can support old and new commands or schemas in parallel during a transition window.
 
-## 10. Kiểm thử hợp đồng command
+## 10. Test the command contract
 
-Kiểm thử cần xác nhận cả cú pháp và dữ liệu mà script thực sự nhận được. Với Spring Shell, có thể dùng `@ShellTest`, `ShellTestClient` và `ShellAssertions` để gửi command và kiểm tra nội dung output.
+Tests should verify both the syntax and the exact data scripts receive. With Spring Shell, you can use `@ShellTest`, `ShellTestClient`, and `ShellAssertions` to issue commands and inspect output content.
 
-Một bộ kiểm thử hợp đồng nên bao gồm:
+A contract test suite should cover:
 
-1. **Tên command:** tên chính được đăng ký; alias cũ vẫn hoạt động trong giai đoạn hỗ trợ.
-2. **Option bắt buộc:** thiếu `--sku` phải tạo lỗi sử dụng có thể nhận biết.
-3. **Kiểu và validation:** mã không đúng định dạng hoặc `--limit` ngoài miền cho phép phải bị từ chối.
-4. **Giá trị mặc định:** gọi không truyền `--format` phải cho kết quả đúng theo mặc định đã công bố.
-5. **Output plain:** nhãn và thứ tự trường phù hợp với giao diện dành cho người dùng.
-6. **Output JSON:** parse được bằng JSON parser; field, kiểu dữ liệu và `schemaVersion` khớp hợp đồng.
-7. **Exit code:** thành công trả mã `0`; lỗi đầu vào và lỗi nghiệp vụ trả đúng mã đã công bố ở non-interactive mode.
-8. **Không có output phụ:** payload JSON không bị trộn với banner, prompt hoặc thông báo tiến trình.
+1. **Command name:** the primary name is registered; old aliases still work during their support window.
+2. **Required options:** omitting `--sku` produces a recognizable usage error.
+3. **Types and validation:** malformed codes or out-of-range `--limit` values are rejected.
+4. **Default values:** invoking without `--format` yields the published default output.
+5. **Plain output:** labels and field ordering match the human-facing output.
+6. **JSON output:** parses with a JSON parser; field names, types, and `schemaVersion` match the contract.
+7. **Exit codes:** success returns `0`; input and business errors return the documented non-zero codes in non-interactive mode.
+8. **No stray output:** JSON payloads are not mixed with banners, prompts, or progress messages.
 
-Ví dụ kiểm tra cấu trúc JSON bằng Jackson:
+Example verifying JSON structure with Jackson:
 
 ~~~java
 JsonNode json = objectMapper.readTree(output);
@@ -402,26 +402,26 @@ assertThat(json.path("sku").asText()).isEqualTo("SKU-001");
 assertThat(json.path("availableQuantity").isInt()).isTrue();
 ~~~
 
-Không chỉ so sánh một chuỗi JSON đầy đủ nếu thứ tự field không phải cam kết của schema. Hãy parse JSON rồi kiểm tra tên field, kiểu và giá trị. Nếu thứ tự field có ý nghĩa với một giao thức riêng, phải ghi rõ và kiểm thử điều đó.
+Do not rely solely on full JSON string comparison unless field order is an explicit guarantee of the schema. Parse the JSON and assert field names, types, and values. If field order matters for a specific protocol, document and test it explicitly.
 
-## 11. Danh sách kiểm tra trước khi phát hành CLI
+## 11. Pre-release CLI checklist
 
-Trước khi công bố một command cho script sử dụng, hãy xác nhận:
+Before publishing a command for script usage, verify:
 
-- Tên command được khai báo tường minh và không phụ thuộc tên phương thức Java.
-- Tên option dài, kiểu dữ liệu, giá trị mặc định và quy tắc validation được ghi trong help.
-- Argument theo vị trí được giữ tối thiểu và không đổi thứ tự sau khi phát hành.
-- Alias cũ và chính sách deprecation được công bố khi đổi tên.
-- Định dạng plain/JSON được chọn rõ ràng; JSON có DTO và schema version.
-- Mã thoát phản ánh đúng kết quả thực thi và ổn định cho bên gọi.
-- Chế độ non-interactive không chờ prompt và không trộn dữ liệu với thông báo tiến trình.
-- Kiểm thử bao phủ cú pháp, output, lỗi và mã thoát.
+- Command names are declared explicitly and do not depend on Java method names.
+- Long option names, data types, default values, and validation rules are documented in help.
+- Positional arguments are kept minimal and never reordered after release.
+- Old aliases and deprecation policies are published whenever renaming.
+- Plain/JSON formats are cleanly separated; JSON uses a dedicated DTO and schema version.
+- Exit codes accurately reflect execution outcomes and stay stable for callers.
+- Non-interactive mode never waits on prompts and never mixes payload data with progress messages.
+- Tests cover syntax, output, errors, and exit codes.
 
-## Kết luận
+## Conclusion
 
-Một command dùng trong script cần được thiết kế như giao diện công khai. Tên command, option, kiểu dữ liệu, giá trị mặc định, định dạng output và mã thoát đều ảnh hưởng đến bên gọi. Hãy đặt tên rõ ràng, ưu tiên option có tên, cung cấp output máy đọc với schema được kiểm soát, ánh xạ lỗi sang mã thoát ổn định và duy trì tương thích khi thay đổi. Những quy tắc này giúp CLI của Spring Shell hoạt động đáng tin cậy trong terminal, script và pipeline tự động hóa.
+A command used in scripts should be designed as a public interface. Command names, options, data types, defaults, output formats, and exit codes all affect callers. Name commands clearly, prefer named options, provide machine-readable output with a controlled schema, map errors to stable exit codes, and preserve compatibility across changes. These practices help Spring Shell CLIs run reliably across terminals, scripts, and automation pipelines.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell 4.x – Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html)

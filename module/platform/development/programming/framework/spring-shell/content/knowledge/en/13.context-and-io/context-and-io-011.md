@@ -1,12 +1,12 @@
-# Thiết kế lớp xuất dữ liệu để có thể kiểm thử độc lập với terminal
+# Designing Output Classes to Be Testable Independently of the Terminal
 
-Một command Spring Shell thường phải hiển thị dữ liệu cho người dùng: danh sách bản ghi, báo cáo, trạng thái hoặc kết quả thao tác. Nếu lớp định dạng dữ liệu tự gọi `System.out`, lấy `Terminal` hoặc phụ thuộc trực tiếp vào `CommandContext`, việc kiểm thử sẽ cần dựng môi trường shell hoặc can thiệp vào luồng output toàn cục.
+A Spring Shell command often needs to display data to users: lists of records, reports, status updates, or operation results. If the formatting class calls `System.out` itself, retrieves `Terminal`, or depends directly on `CommandContext`, testing it will require spinning up a shell environment or intercepting global output streams.
 
-Thiết kế dễ kiểm thử hơn là tách phần tạo nội dung khỏi phần kết nối với terminal. Lớp xuất dữ liệu nhận một đích ghi trừu tượng của Java như `Writer`; command Spring Shell truyền writer lấy từ context. Khi kiểm thử đơn vị, có thể truyền `StringWriter` để thu nội dung vào bộ nhớ và so sánh kết quả mà không cần khởi động terminal.
+A more testable design separates content generation from terminal wiring. The output class accepts a standard Java writing abstraction such as `Writer`; the Spring Shell command passes in the writer obtained from the context. During unit testing, you can pass a `StringWriter` to capture content in memory and assert on the result without starting a terminal.
 
-## Vấn đề khi gắn lớp xuất dữ liệu với terminal
+## The Problem with Coupling Output Classes to the Terminal
 
-Một lớp có trách nhiệm định dạng báo cáo không cần biết báo cáo đang được gửi đến đâu. Nếu lớp đó trực tiếp dùng `System.out` hoặc JLine `Terminal`, nó bị gắn với môi trường chạy cụ thể:
+A class responsible for formatting a report does not need to know where the report is being sent. If that class directly uses `System.out` or JLine `Terminal`, it becomes tied to a specific runtime environment:
 
 ```java
 public class CustomerReportPrinter {
@@ -22,67 +22,67 @@ public class CustomerReportPrinter {
 }
 ```
 
-Đoạn mã trên có thể chạy trong terminal, nhưng bài kiểm thử khó kiểm tra output nếu không redirect `System.out`. Redirect một luồng toàn cục còn có thể ảnh hưởng các test chạy song song hoặc các thành phần khác đang ghi log. Nếu lớp gọi `Terminal` hoặc `CommandContext` trực tiếp, test đơn vị còn phải tạo những đối tượng thuộc hạ tầng Spring Shell/JLine dù mục tiêu chỉ là xác minh định dạng.
+The code above works inside a terminal, yet tests struggle to verify output without redirecting `System.out`. Redirecting a global stream can also interfere with parallel tests or other components writing logs. If the class touches `Terminal` or `CommandContext` directly, unit tests must construct Spring Shell/JLine infrastructure objects even when the only goal is verifying formatting.
 
-Những dấu hiệu cho thấy lớp output đang phụ thuộc quá chặt vào terminal:
+Signs that an output class is overly coupled to the terminal:
 
-- Lớp tự lấy `System.out` hoặc `System.err`.
-- Lớp tự tạo hoặc inject JLine `Terminal` chỉ để ghi văn bản.
-- Lớp nghiệp vụ nhận `CommandContext` dù chỉ cần in một báo cáo.
-- Test phải khởi động shell chỉ để xác nhận tiêu đề, cột hoặc nội dung một dòng.
-- Lớp output giữ writer của một lần chạy trong field để dùng ở những lần gọi sau.
+- The class accesses `System.out` or `System.err` directly.
+- The class creates or injects JLine `Terminal` merely to write text.
+- A business class accepts `CommandContext` just to print a report.
+- Tests must boot the shell solely to assert on headers, columns, or a single line's content.
+- An output class stores one invocation's writer in a field for reuse in later calls.
 
-Mục tiêu là để lớp xuất dữ liệu chỉ quan tâm nội dung cần ghi và hợp đồng của đích ghi; command chịu trách nhiệm nối hợp đồng đó với Spring Shell.
+The goal is for the output class to care only about the content to write and the destination writer's contract; the command is responsible for bridging that contract to Spring Shell.
 
-## Tách thành phần nghiệp vụ, định dạng và adapter terminal
+## Separating Business Logic, Formatting, and Terminal Adapter
 
-Một luồng xuất dữ liệu có thể chia thành ba phần:
+An output pipeline can be split into three parts:
 
-1. **Service nghiệp vụ** truy vấn hoặc chuẩn bị dữ liệu, ví dụ danh sách khách hàng.
-2. **Lớp định dạng/xuất dữ liệu** biến các đối tượng thành văn bản theo một định dạng ổn định và ghi vào một `Writer` được truyền vào.
-3. **Command adapter** lấy writer từ `CommandContext`, gọi lớp xuất dữ liệu rồi flush output theo vòng đời của shell.
+1. **Business service** queries or prepares data, such as a list of customers.
+2. **Formatting/output class** turns objects into text in a stable format and writes to a supplied `Writer`.
+3. **Command adapter** obtains the writer from `CommandContext`, invokes the output class, and flushes output per the shell lifecycle.
 
 ```mermaid
 flowchart TD
-    U[Người dùng gọi command] --> C[Spring Shell command adapter]
+    U[User invokes command] --> C[Spring Shell command adapter]
     C --> S[CustomerService]
-    S --> M[Danh sách CustomerReportRow]
+    S --> M[List of CustomerReportRow]
     M --> W[CustomerReportWriter]
-    C -->|truyền outputWriter| W
+    C -->|passes outputWriter| W
     W --> O[Writer]
-    O --> T[Terminal hoặc shell output]
-    O --> F[Writer của file]
-    O --> X[StringWriter trong unit test]
+    O --> T[Terminal or shell output]
+    O --> F[File writer]
+    O --> X[StringWriter in unit test]
 ```
 
-`CustomerReportWriter` không cần biết đích ghi là terminal, file hay bộ nhớ. Các môi trường này đều có thể được biểu diễn bằng `java.io.Writer`. Nhờ vậy, cùng một logic định dạng có thể được tái sử dụng trong command, tác vụ xuất file hoặc kiểm thử.
+`CustomerReportWriter` does not need to know whether the target is a terminal, a file, or memory. All of those environments can be represented by `java.io.Writer`. As a result, the same formatting logic can be reused in commands, file exports, or tests.
 
-## Spring Shell cung cấp writer ở đâu?
+## Where Does Spring Shell Provide the Writer?
 
-Trong Spring Shell 4.x, `CommandContext` là record chứa dữ liệu runtime của lần gọi command. Một thành phần của record là `PrintWriter outputWriter`, truy cập qua `context.outputWriter()`.
+In Spring Shell 4.x, `CommandContext` is a record holding runtime data for a command invocation. One component of the record is `PrintWriter outputWriter`, accessed via `context.outputWriter()`.
 
 ```java
 @Command(name = "hello")
 public void hello(CommandContext context) {
-    context.outputWriter().println("Xin chào!");
+    context.outputWriter().println("Hello!");
     context.outputWriter().flush();
 }
 ```
 
-Tài liệu Spring Shell khuyến nghị dùng `PrintWriter` lấy từ `CommandContext` để ghi output của command. Cách này cho phép shell quản lý luồng xuất; ghi trực tiếp `System.out` đi qua stream toàn cục của JDK và có thể bỏ qua output writer mà shell cung cấp.
+Spring Shell documentation recommends using the `PrintWriter` obtained from `CommandContext` to write command output. This lets the shell manage the output stream; writing straight to `System.out` hits the JDK's global stream and can bypass the shell-provided output writer.
 
-Trong Spring Shell 3.4.x, cách truy cập khác: `CommandContext` cung cấp JLine `Terminal`, và có thể lấy writer bằng `context.getTerminal().writer()`. Với target kiểu `Consumer`, context được truyền vào target cũng cung cấp terminal để ghi output. Khi nâng lên 4.x, dùng `context.outputWriter()`; không sao chép nguyên cách truy cập terminal của 3.x vào API 4.x.
+In Spring Shell 3.4.x, access differs: `CommandContext` provides the JLine `Terminal`, and you obtain the writer via `context.getTerminal().writer()`. For `Consumer` targets, the context passed to the target also provides the terminal for writing output. When upgrading to 4.x, use `context.outputWriter()`; do not copy 3.x terminal access calls verbatim into the 4.x API.
 
-| Phiên bản | Cách lấy writer từ command context |
+| Version | How to Obtain Writer from Command Context |
 |---|---|
 | Spring Shell 3.4.x | `context.getTerminal().writer()` |
 | Spring Shell 4.x | `context.outputWriter()` |
 
-`PrintWriter` kế thừa `Writer`, vì vậy có thể truyền `context.outputWriter()` vào một lớp chỉ nhận `Writer`. Đây là ranh giới đơn giản giúp lớp xuất dữ liệu không cần import bất kỳ kiểu nào của Spring Shell hoặc JLine.
+`PrintWriter` extends `Writer`, so you can pass `context.outputWriter()` into any class expecting a `Writer`. This creates a clean boundary where the output class does not need to import any Spring Shell or JLine types.
 
-## Thiết kế CustomerReportWriter nhận Writer
+## Designing CustomerReportWriter to Accept a Writer
 
-Giả sử service trả về một danh sách dòng báo cáo:
+Suppose a service returns a list of report rows:
 
 ```java
 public record CustomerReportRow(
@@ -92,7 +92,7 @@ public record CustomerReportRow(
 }
 ```
 
-Lớp xuất dữ liệu nhận danh sách và một `Writer`. Ví dụ dưới đây tạo output dạng các cột phân cách bằng tab. Để một ô không làm vỡ cấu trúc dòng/cột, dấu gạch chéo ngược, tab và ký tự xuống dòng trong dữ liệu được escape theo quy ước của báo cáo.
+The output class accepts the list and a `Writer`. The example below produces tab-separated column output. To prevent cell values from breaking row/column structure, backslashes, tabs, and newline characters in data are escaped according to the report's convention.
 
 ```java
 import java.io.IOException;
@@ -132,15 +132,15 @@ public class CustomerReportWriter {
 }
 ```
 
-Lớp này có một trách nhiệm: chuyển dữ liệu báo cáo thành các ký tự theo định dạng đã chọn. Nó không tạo terminal, không đọc `System.out`, không lấy bean `CommandContext` và không giữ `Writer` trong field. Mỗi lần gọi, caller cung cấp đích ghi của lần đó.
+This class has a single responsibility: converting report data into characters according to the chosen format. It creates no terminal, never touches `System.out`, does not accept `CommandContext`, and stores no `Writer` in a field. On each call, the caller provides the destination for that run.
 
-`write()` không đóng hoặc flush `destination`. Vòng đời của writer thuộc về nơi tạo ra nó:
+`write()` neither closes nor flushes `destination`. The writer's lifecycle belongs to whoever created it:
 
-- Command dùng writer do Spring Shell cung cấp và flush khi hoàn tất output.
-- Test dùng `StringWriter` và đọc nội dung sau khi gọi.
-- Tác vụ ghi file mở writer bằng try-with-resources và đóng nó ở nơi quản lý file.
+- The command uses the Spring Shell-provided writer and flushes when output is complete.
+- Tests use `StringWriter` and read its contents after the call.
+- A file-writing task opens the writer with try-with-resources and closes it where the file is managed.
 
-Ví dụ dùng writer để tạo file UTF-8:
+Example using the writer to generate a UTF-8 file:
 
 ```java
 try (Writer fileWriter = Files.newBufferedWriter(
@@ -149,11 +149,11 @@ try (Writer fileWriter = Files.newBufferedWriter(
 }
 ```
 
-Ở ví dụ này, `CustomerReportWriter` không cần biết file được mở bằng `Files.newBufferedWriter`. Nó chỉ ghi vào hợp đồng `Writer`; đoạn code mở file chịu trách nhiệm chọn charset và đóng tài nguyên.
+In this example, `CustomerReportWriter` does not need to know the file was opened via `Files.newBufferedWriter`. It only writes to the `Writer` contract; the code opening the file handles charset selection and closing the resource.
 
-## Command adapter kết nối writer với Spring Shell
+## Command Adapter Connecting the Writer to Spring Shell
 
-Command adapter là nơi duy nhất cần biết `CommandContext`. Nó lấy dữ liệu từ service, chuyển writer của shell cho lớp xuất dữ liệu và flush sau khi ghi:
+The command adapter is the only place that needs to know about `CommandContext`. It fetches data from the service, passes the shell's writer to the output class, and flushes after writing:
 
 ```java
 import java.io.IOException;
@@ -175,7 +175,7 @@ public class CustomerReportCommands {
         this.reportWriter = reportWriter;
     }
 
-    @Command(name = "customer-report", description = "Hiển thị báo cáo khách hàng")
+    @Command(name = "customer-report", description = "Display customer report")
     public void report(CommandContext context) throws IOException {
         var rows = customerService.findReportRows();
         reportWriter.write(rows, context.outputWriter());
@@ -184,13 +184,13 @@ public class CustomerReportCommands {
 }
 ```
 
-`CustomerService` là service nghiệp vụ của ứng dụng và `findReportRows()` trả về `List<CustomerReportRow>`. Phương thức command đóng vai trò adapter: nó biết Spring Shell cung cấp writer ở đâu, nhưng không tự định dạng từng cột.
+`CustomerService` is the application's business service and `findReportRows()` returns `List<CustomerReportRow>`. The command method acts as an adapter: it knows where Spring Shell supplies the writer, without formatting columns itself.
 
-`PrintWriter` có đặc điểm là không ném lại `IOException` từ một số thao tác ghi; nó ghi nhận lỗi nội bộ. Với ứng dụng cần phát hiện lỗi output, có thể kiểm tra `checkError()` sau khi flush và chuyển lỗi thành phản hồi phù hợp. Không nên để lớp định dạng tự đóng writer của shell.
+`PrintWriter` does not rethrow `IOException` from certain write operations; it records errors internally. In applications that need to detect output errors, check `checkError()` after flushing and translate failures into an appropriate response. Never let the formatting class close the shell's writer itself.
 
-## Kiểm thử đơn vị bằng StringWriter
+## Unit Testing with StringWriter
 
-`StringWriter` là một `Writer` ghi dữ liệu vào chuỗi trong bộ nhớ. Test có thể khởi tạo `CustomerReportWriter` trực tiếp, truyền danh sách giả và `StringWriter`, sau đó so sánh nội dung. Test này không cần Spring context, command registry, JLine hay terminal.
+`StringWriter` is a `Writer` that writes into an in-memory string. Tests can instantiate `CustomerReportWriter` directly, pass a dummy list and a `StringWriter`, and assert on the resulting text. This test requires no Spring context, command registry, JLine, or terminal.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -224,11 +224,11 @@ class CustomerReportWriterTests {
 }
 ```
 
-Test xác minh trực tiếp hợp đồng output: thứ tự cột, tiêu đề, dữ liệu và ký tự xuống dòng. Khi test thất bại, có thể nhìn thấy chính xác chuỗi được tạo mà không phải phân tích ảnh terminal.
+The test directly verifies the output contract: column order, header, row data, and line separators. When a test fails, you see the exact generated string without inspecting terminal screenshots.
 
-### Kiểm tra danh sách rỗng
+### Testing an Empty List
 
-Danh sách không có bản ghi vẫn cần có hành vi xác định. Với thiết kế hiện tại, writer xuất tiêu đề và không xuất dòng dữ liệu:
+A list with zero records still needs defined behavior. Under the current design, the writer outputs the header and no data rows:
 
 ```java
 @Test
@@ -242,11 +242,11 @@ void writesOnlyHeaderWhenThereAreNoRows() throws Exception {
 }
 ```
 
-Nếu yêu cầu sản phẩm muốn hiển thị `Không có dữ liệu`, hãy đưa quy tắc đó vào formatter/writer và thêm test tương ứng. Điều quan trọng là output rỗng phải có hành vi được định nghĩa, không phụ thuộc terminal.
+If product requirements call for displaying `No data available`, put that rule into the formatter/writer and add a corresponding test. The key is that empty output must have well-defined behavior independent of the terminal.
 
-### Kiểm tra ký tự đặc biệt
+### Testing Special Characters
 
-Giá trị có tab hoặc xuống dòng có thể làm sai cấu trúc bảng nếu không được xử lý. Test có thể xác nhận quy tắc escape:
+Values containing tabs or newlines can break table structure if left unhandled. Tests can verify escaping rules:
 
 ```java
 @Test
@@ -263,13 +263,13 @@ void escapesTabsAndNewLinesInsideCells() throws Exception {
 }
 ```
 
-Các quy tắc escape trong ví dụ là định dạng text riêng của ứng dụng. Nếu output cần tuân thủ CSV, JSON hoặc một chuẩn trao đổi dữ liệu khác, hãy dùng thư viện chuyên dụng cho định dạng đó thay vì tự tạo bộ escape gần giống chuẩn.
+The escaping rules in the example are an application-specific text format. If output must conform to CSV, JSON, or another interchange standard, use a dedicated library for that format rather than rolling a homegrown near-standard escaper.
 
-## Kiểm thử command adapter bằng ShellTestClient
+## Testing the Command Adapter with ShellTestClient
 
-Unit test của writer chứng minh phần định dạng độc lập với terminal. Tuy nhiên, nó không kiểm tra Spring Shell đã đăng ký command, gọi đúng service và nối `CommandContext.outputWriter()` vào writer hay chưa. Đó là trách nhiệm của kiểm thử tích hợp.
+Writer unit tests prove that formatting is independent of the terminal. However, they do not verify that Spring Shell registered the command, invoked the right service, and wired `CommandContext.outputWriter()` to the writer. That is the job of integration tests.
 
-Spring Shell 4.x cung cấp `@ShellTest`, `ShellTestClient`, `ShellScreen` và `ShellAssertions` để chạy command như người dùng nhập và kiểm tra nội dung hiển thị.
+Spring Shell 4.x provides `@ShellTest`, `ShellTestClient`, `ShellScreen`, and `ShellAssertions` to execute commands as a user would and inspect displayed content.
 
 ```java
 import static org.springframework.shell.test.ShellAssertions.assertThat;
@@ -299,21 +299,21 @@ class CustomerReportCommandTests {
 }
 ```
 
-`CustomerCliTestConfiguration` là cấu hình test đăng ký command, writer và một `CustomerService` giả trả về dữ liệu cố định. Test này kiểm tra đường đi từ câu lệnh đến output của shell. Nó không cần mở terminal thật.
+`CustomerCliTestConfiguration` is a test configuration registering the command, writer, and a stub `CustomerService` returning fixed data. This test exercises the path from command invocation to shell output without needing a real terminal.
 
-Nên chia kiểm thử thành hai tầng:
+Split tests into layers:
 
-| Tầng test | Thành phần kiểm tra | Công cụ/đích ghi |
+| Test Layer | Components Verified | Tool / Output Target |
 |---|---|---|
-| Unit test | Quy tắc định dạng và ghi nội dung | `StringWriter` |
-| Integration test | Đăng ký command, service injection và kết nối output context | `@ShellTest`, `ShellTestClient` |
-| End-to-end test | Hành vi tiến trình và môi trường terminal thực tế | Chạy ứng dụng như tiến trình và capture output |
+| Unit test | Formatting rules and content generation | `StringWriter` |
+| Integration test | Command registration, service injection, and output context wiring | `@ShellTest`, `ShellTestClient` |
+| End-to-end test | Process behavior and real terminal environment | Run the app as a process and capture output |
 
-Không cần chạy end-to-end cho mọi thay đổi định dạng. Chỉ thêm test đầu cuối khi yêu cầu phụ thuộc vào đặc tính thực của terminal, ví dụ màu ANSI, căn chỉnh theo chiều rộng cửa sổ, di chuyển con trỏ hoặc hành vi tương tác.
+Do not run end-to-end tests for every formatting tweak. Only add end-to-end tests when requirements depend on real terminal properties, such as ANSI colors, window-width alignment, cursor movement, or interactive behavior.
 
-## Khi nào nên trả về String thay vì nhận Writer?
+## When to Return String Instead of Accepting a Writer?
 
-Không phải mọi command đều cần một lớp ghi trực tiếp vào writer. Nếu output nhỏ và có thể tạo hoàn chỉnh trong bộ nhớ, một formatter thuần trả về `String` còn đơn giản hơn:
+Not every command needs a class writing directly to a writer. If output is small and can be assembled cleanly in memory, a pure formatter returning `String` is even simpler:
 
 ```java
 public class CustomerReportFormatter {
@@ -333,7 +333,7 @@ public class CustomerReportFormatter {
 }
 ```
 
-Command chỉ cần ghi kết quả:
+The command simply writes the result:
 
 ```java
 @Command(name = "customer-report")
@@ -344,89 +344,89 @@ public void report(CommandContext context) {
 }
 ```
 
-Test formatter có thể gọi `format()` và so sánh chuỗi trả về. Cách này dễ đọc và phù hợp với báo cáo nhỏ hoặc output có kích thước vừa phải.
+Formatter tests can call `format()` and compare the returned string. This approach is easy to read and works well for small reports or moderately sized output.
 
-| Thiết kế | Ưu điểm | Phù hợp khi |
+| Design | Advantage | Best Fit |
 |---|---|---|
-| `format(...) -> String` | Đơn giản, thuần logic, test rất dễ | Output nhỏ, cần tạo toàn bộ nội dung trước khi ghi |
-| `write(..., Writer)` | Ghi tuần tự, không cần giữ toàn bộ output trong một String | Báo cáo lớn, xuất file hoặc output có thể dài |
-| Inject `PrintWriter`/`Terminal` vào formatter | Dễ gọi trực tiếp trong một command nhưng gắn với môi trường shell | Chỉ phù hợp với adapter hoặc lớp trình bày thật sự cần API terminal |
+| `format(...) -> String` | Simple, pure logic, trivial to test | Small output where building the full text up front is fine |
+| `write(..., Writer)` | Writes sequentially without holding entire output in one String | Large reports, file exports, or potentially long output |
+| Injecting `PrintWriter`/`Terminal` into formatter | Easy to call directly in one command, but coupled to shell environment | Only suitable for adapters or presentation layers genuinely needing terminal APIs |
 
-Nếu formatter trả về `String`, tránh để formatter tự gọi `System.out`. Nếu writer class nhận `Writer`, tránh để nó tự tạo `StringWriter` nội bộ rồi mới ghi lại; caller đã chọn đích ghi và nên kiểm soát nó.
+If a formatter returns `String`, keep it from calling `System.out` itself. If a writer class takes a `Writer`, keep it from creating an internal `StringWriter` just to copy it out afterward; the caller chose the destination and should control it.
 
-## Không lưu writer của command trong bean singleton
+## Do Not Store a Command's Writer in a Singleton Bean
 
-Các bean Spring mặc định thường có scope singleton. Một writer lấy từ `CommandContext` thuộc về lần thực thi command cụ thể. Không lưu writer đó vào field của một bean singleton để tái sử dụng:
+Spring beans are singleton-scoped by default. A writer obtained from `CommandContext` belongs to one specific command execution. Never store that writer in a field of a singleton bean for reuse:
 
 ```java
-// Không nên: writer thuộc một lần gọi command nhưng bị giữ lại trong bean.
+// Do not do this: writer belongs to a single command call yet is retained in the bean.
 private Writer currentWriter;
 ```
 
-Thiết kế đúng là nhận writer như một tham số của phương thức `write()` ở mỗi lần gọi. Nhờ đó, hai lần thực thi độc lập có thể dùng hai writer khác nhau và test không bị chia sẻ trạng thái output.
+The right design accepts the writer as a method parameter of `write()` on each call. That way, two independent executions can use two different writers and tests never share output state.
 
-Tương tự, không đóng `context.outputWriter()` trong lớp xuất dữ liệu. Spring Shell quản lý writer của phiên shell. Đóng writer ở giữa phiên có thể khiến các command tiếp theo không ghi được output.
+Likewise, never close `context.outputWriter()` inside the output class. Spring Shell manages the shell session's writer. Closing it mid-session can prevent subsequent commands from writing output.
 
-## Phân biệt output nội dung và hiệu ứng terminal
+## Distinguishing Content Output from Terminal Effects
 
-Một số output chỉ là dữ liệu văn bản; một số khác điều khiển cách terminal hiển thị:
+Some output is pure textual data; other output controls how the terminal renders it:
 
-| Loại output | Ví dụ | Nơi nên xử lý |
+| Output Type | Examples | Where to Handle |
 |---|---|---|
-| Nội dung thuần | Tiêu đề, dòng dữ liệu, thông báo | Formatter/writer độc lập terminal |
-| Định dạng dữ liệu | TSV, CSV, JSON, bảng văn bản | Formatter chuyên biệt hoặc thư viện định dạng |
-| Màu sắc, con trỏ, màn hình động | ANSI color, progress bar, terminal UI | Adapter trình bày phụ thuộc terminal/JLine |
-| Output file | Báo cáo UTF-8, file export | Adapter mở file và truyền `Writer` vào formatter |
+| Plain content | Headers, data rows, messages | Terminal-independent formatter/writer |
+| Structured format | TSV, CSV, JSON, plain-text tables | Dedicated formatter or formatting library |
+| Colors, cursor, dynamic screen | ANSI colors, progress bars, terminal UI | Presentation adapter depending on terminal/JLine |
+| File output | UTF-8 reports, file exports | Adapter opens the file and passes `Writer` to formatter |
 
-Nếu lớp định dạng phải quyết định màu sắc, chiều rộng terminal hoặc vị trí con trỏ, nó đang nhận trách nhiệm của lớp giao diện. Có thể tách một `TerminalPresenter` riêng để áp dụng màu/hiệu ứng sau khi formatter tạo nội dung cơ bản. Unit test formatter không cần kiểm tra ANSI; test presenter có thể dùng writer giả hoặc kiểm thử tích hợp theo nhu cầu.
+If a formatting class decides colors, terminal width, or cursor coordinates, it is taking on UI responsibilities. You can extract a separate `TerminalPresenter` to apply colors/effects after the formatter produces the core content. Formatter unit tests need not check ANSI codes; presenter tests can use mock writers or integration tests as needed.
 
-## Xử lý lỗi khi ghi output
+## Handling Errors When Writing Output
 
-Khi lớp xuất dữ liệu nhận `Writer`, các thao tác ghi có thể phát sinh `IOException`. Lớp này nên khai báo lỗi cho caller quyết định cách xử lý, thay vì tự in stack trace hoặc tự thoát tiến trình.
+When an output class accepts a `Writer`, write operations can throw `IOException`. The class should propagate the error so the caller decides how to handle it, instead of printing stack traces or exiting the process itself.
 
-Với `StringWriter`, test thường không gặp lỗi I/O. Với file writer, lỗi có thể xảy ra do quyền truy cập, ổ đĩa hoặc thiết bị. Với `PrintWriter` do Spring Shell cung cấp, lỗi I/O được ghi nhận trong writer; có thể dùng `checkError()` sau khi flush nếu ứng dụng cần xác minh việc ghi.
+With `StringWriter`, tests rarely hit I/O errors. With file writers, errors can arise from permissions, disk space, or devices. With Spring Shell's `PrintWriter`, I/O errors are recorded inside the writer; use `checkError()` after flushing if the application needs to verify writes succeeded.
 
-Trách nhiệm nên được phân chia như sau:
+Responsibilities should be divided as follows:
 
-- Writer/formatter phát sinh hoặc chuyển tiếp lỗi ghi.
-- Command adapter quyết định cách biến lỗi thành phản hồi của shell.
-- Service nghiệp vụ không cần biết terminal hoặc writer cụ thể.
-- Test xác minh output đúng và kiểm tra cách xử lý lỗi ở tầng phù hợp.
+- The writer/formatter raises or propagates write errors.
+- The command adapter decides how to turn errors into shell responses.
+- Business services stay unaware of specific terminals or writers.
+- Tests verify both expected output and error handling at the appropriate layer.
 
-Không ghi thông báo lỗi vào cùng một luồng output dữ liệu máy đọc nếu command đang xuất CSV/JSON cho pipeline. Trong trường hợp đó, dùng một kênh lỗi riêng hoặc trả mã trạng thái phù hợp để tránh làm hỏng định dạng đầu ra.
+Never write error messages into the same machine-readable output stream if a command emits CSV/JSON to a pipeline. In that case, use a separate error channel or return an appropriate status code so the output format is not corrupted.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Test phải redirect `System.out` | Lớp xuất dữ liệu tự ghi vào stream toàn cục | Truyền `Writer` hoặc trả về `String` |
-| Unit test cần khởi tạo Spring Shell | Formatter phụ thuộc `CommandContext` hoặc `Terminal` | Chuyển phụ thuộc shell vào command adapter |
-| Output chỉ xuất hiện sau khi command khác chạy | Writer chưa được flush trong adapter | Flush `context.outputWriter()` sau khi ghi |
-| Command sau không in được dữ liệu | Lớp writer đã đóng writer do shell quản lý | Không đóng writer được truyền vào; chỉ caller sở hữu tài nguyên mới đóng |
-| Hai lệnh ghi lẫn nội dung | Bean singleton giữ writer của lần gọi trước hoặc dùng biến static | Truyền writer theo từng lần gọi, không giữ trong field |
-| Dữ liệu có tab/xuống dòng làm vỡ cột | Chưa xác định quy tắc escape | Escape theo định dạng hoặc dùng thư viện CSV/JSON chuẩn |
-| Test định dạng qua ShellTestClient quá phức tạp | Dùng integration test để kiểm tra chi tiết chuỗi | Kiểm tra định dạng bằng `StringWriter`; dùng ShellTestClient chỉ kiểm tra adapter |
-| Dùng `getTerminal()` trong code 4.x | Sao chép API truy cập output của 3.x | Dùng `CommandContext.outputWriter()` trong 4.x |
+| Tests must redirect `System.out` | Output class writes directly to global stream | Pass a `Writer` or return `String` |
+| Unit tests must boot Spring Shell | Formatter depends on `CommandContext` or `Terminal` | Move shell dependencies into the command adapter |
+| Output only appears after another command runs | Writer was not flushed in the adapter | Flush `context.outputWriter()` after writing |
+| Subsequent commands fail to print output | Writer class closed the shell-managed writer | Do not close a passed-in writer; only the resource owner closes |
+| Two commands interleave output | Singleton bean kept a prior call's writer or used a static field | Pass the writer per invocation instead of holding it in a field |
+| Data with tabs/newlines breaks columns | Missing escaping rules | Escape according to format or use standard CSV/JSON libraries |
+| Formatting tests via ShellTestClient are overly complex | Using integration tests to verify string details | Test formatting with `StringWriter`; use ShellTestClient only for the adapter |
+| Using `getTerminal()` in 4.x code | Copying 3.x output access API | Use `CommandContext.outputWriter()` in 4.x |
 
-## Quy trình thiết kế và kiểm thử
+## Design and Testing Workflow
 
-Khi xây dựng command có output phức tạp, có thể đi theo trình tự sau:
+When building a command with complex output, follow this sequence:
 
-1. Xác định dữ liệu cần hiển thị và định dạng mà người dùng hoặc script mong đợi.
-2. Tách dữ liệu nghiệp vụ khỏi cách trình bày; service trả model thay vì ghi ra terminal.
-3. Chọn formatter trả `String` nếu output nhỏ hoặc writer nhận `Writer` nếu cần ghi tuần tự.
-4. Giữ `CommandContext` trong command adapter và truyền `context.outputWriter()` vào lớp xuất dữ liệu.
-5. Để command adapter flush writer; không để lớp xuất dữ liệu đóng writer do caller sở hữu.
-6. Viết unit test với `StringWriter` cho header, dữ liệu, danh sách rỗng, ký tự đặc biệt và lỗi định dạng.
-7. Viết integration test với `@ShellTest` và `ShellTestClient` để xác minh command thực sự gửi output vào shell.
-8. Chỉ kiểm thử end-to-end với terminal thật khi output phụ thuộc màu, con trỏ, kích thước cửa sổ hoặc hành vi JLine.
+1. Identify the data to display and the format expected by human users or scripts.
+2. Separate business data from presentation; services return models instead of writing to the terminal.
+3. Choose a formatter returning `String` for small output or a writer accepting `Writer` for streaming writes.
+4. Keep `CommandContext` inside the command adapter and pass `context.outputWriter()` into the output class.
+5. Let the command adapter flush the writer; never let the output class close a caller-owned writer.
+6. Write unit tests with `StringWriter` covering headers, rows, empty lists, special characters, and formatting edge cases.
+7. Write integration tests with `@ShellTest` and `ShellTestClient` to verify the command actually sends output to the shell.
+8. Only add end-to-end tests with a real terminal when output depends on colors, cursor control, window dimensions, or JLine behavior.
 
-Khi định dạng được tách khỏi terminal, test có thể kiểm tra nội dung một cách nhanh và ổn định. Command adapter vẫn tận dụng output writer do Spring Shell quản lý, còn cùng một lớp xuất dữ liệu có thể được dùng cho file hoặc một đích ghi khác mà không phải thay đổi logic định dạng.
+When formatting is decoupled from the terminal, tests can verify content quickly and reliably. The command adapter still leverages the output writer managed by Spring Shell, while the exact same output class can target files or any other writer without changing formatting logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): khuyến nghị dùng `PrintWriter` lấy từ `CommandContext` và flush sau khi ghi.
-- [Spring Shell 4.0.3 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): record context với `PrintWriter outputWriter()`.
-- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient`, `ShellScreen` và `ShellAssertions`.
-- [Spring Shell 4.0.3 API — ShellTestClient](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): gửi command và nhận screen output trong test.
-- [Spring Shell 3.4.3 — Writing](https://docs.spring.io/spring-shell/reference/3.4/commands/writing.html): truy cập writer qua JLine `Terminal` trong mô hình 3.x.
+- [Spring Shell 4.0.4 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): recommends using `PrintWriter` from `CommandContext` and flushing after writing.
+- [Spring Shell 4.0.3 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): context record with `PrintWriter outputWriter()`.
+- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient`, `ShellScreen`, and `ShellAssertions`.
+- [Spring Shell 4.0.3 API — ShellTestClient](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): sending commands and capturing screen output in tests.
+- [Spring Shell 3.4.3 — Writing](https://docs.spring.io/spring-shell/reference/3.4/commands/writing.html): accessing the writer via JLine `Terminal` in the 3.x model.

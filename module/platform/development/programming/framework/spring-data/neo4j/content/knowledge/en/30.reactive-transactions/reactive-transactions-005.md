@@ -1,12 +1,12 @@
-# Phân biệt lỗi, hoàn thành và hủy subscription đối với giao dịch
+# Distinguishing Error, Completion, and Subscription Cancellation for Transactions
 
-Trong Spring Data Neo4j (SDN) reactive, một transaction không kết thúc ngay khi method service trả về `Mono` hoặc `Flux`. Publisher chỉ mô tả công việc; transaction thực sự được mở và thực thi khi có subscriber tiêu thụ publisher. Kết quả cuối cùng phụ thuộc vào tín hiệu mà transaction boundary quan sát được: hoàn thành (`onComplete`), lỗi (`onError`) hay hủy subscription (`cancel`).
+In reactive Spring Data Neo4j (SDN), a transaction does not end as soon as a service method returns a `Mono` or `Flux`. The publisher only describes the work; the transaction is actually opened and executed when a subscriber consumes the publisher. The final outcome depends on the signal observed at the transaction boundary: completion (`onComplete`), error (`onError`), or subscription cancellation (`cancel`).
 
-Ba tín hiệu này có ý nghĩa khác nhau. Hoàn thành bình thường cho phép commit; lỗi đi vào quy tắc rollback của cơ chế quản lý transaction; cancellation khiến Spring rollback từ phiên bản 5.3 vì transaction chưa được xác nhận hoàn tất. Một số operator Reactor như `take`, `next` và `timeout` có thể phát sinh cancellation mà code gọi không nhận ra. Hiểu rõ thứ tự operator quanh transaction boundary là điều cần thiết để tránh commit dữ liệu dở dang hoặc rollback ngoài dự kiến.
+These three signals have different meanings. Normal completion allows commit; errors enter the transaction management rollback rules; cancellation causes Spring to roll back since version 5.3 because the transaction has not been confirmed as completed. Some Reactor operators such as `take`, `next`, and `timeout` can trigger cancellation without the calling code realizing it. Understanding operator ordering around the transaction boundary is essential to avoid committing partial data or triggering unexpected rollbacks.
 
-## 1. Transaction reactive bắt đầu khi publisher được subscribe
+## 1. A reactive transaction starts when the publisher is subscribed to
 
-Một method reactive thường trả về publisher mà chưa chạy câu lệnh Cypher:
+A reactive method typically returns a publisher without running any Cypher query yet:
 
 ```java
 @Transactional
@@ -17,35 +17,35 @@ public Mono<Void> register(Person person) {
 }
 ```
 
-Khi gọi `register(person)`, Spring tạo publisher có ranh giới transaction. Khi subscriber subscribe publisher được trả về, Spring mới mở transaction và thực thi các thao tác reactive trong Reactor chain. Khi chain kết thúc, Spring xử lý transaction theo tín hiệu kết thúc.
+When `register(person)` is called, Spring creates a publisher with a transaction boundary. Only when a subscriber subscribes to the returned publisher does Spring open the transaction and execute the reactive operations in the Reactor chain. When the chain ends, Spring handles the transaction according to the termination signal.
 
-Điều này dẫn tới ba hệ quả:
+This leads to three consequences:
 
-- Nếu publisher không bao giờ được subscribe, các thao tác database chưa chạy và transaction chưa được mở.
-- Mỗi lần subscribe vào một publisher reactive lạnh có thể thực thi lại các thao tác và tạo một transaction mới. Không subscribe lặp ngoài ý muốn với publisher ghi dữ liệu.
-- Transaction reactive được gắn với Reactor Context. Các thao tác cần cùng transaction phải nằm trong cùng chain và giữ được context đó.
+- If the publisher is never subscribed to, no database operations run and no transaction is opened.
+- Each subscription to a cold reactive publisher can re-execute the operations and create a new transaction. Do not accidentally subscribe repeatedly to a write-performing publisher.
+- Reactive transactions are bound to the Reactor Context. Operations that must share the same transaction must reside in the same chain and preserve that context.
 
-Với SDN, repository reactive thường kế thừa `ReactiveNeo4jRepository`; các thao tác repository, `ReactiveNeo4jTemplate` và `ReactiveNeo4jClient` có thể tham gia transaction do `ReactiveNeo4jTransactionManager` quản lý.
+With SDN, reactive repositories typically extend `ReactiveNeo4jRepository`; repository operations, `ReactiveNeo4jTemplate`, and `ReactiveNeo4jClient` can participate in transactions managed by `ReactiveNeo4jTransactionManager`.
 
-## 2. Ba tín hiệu kết thúc và kết quả transaction
+## 2. The three termination signals and transaction outcomes
 
-Reactive Streams định nghĩa hai tín hiệu terminal là `onComplete` và `onError`; `cancel` là yêu cầu từ subscriber để dừng publisher. Transaction boundary của Spring phản ứng với cả ba trạng thái:
+Reactive Streams defines two terminal signals, `onComplete` and `onError`; `cancel` is a request from the subscriber to stop the publisher. Spring's transaction boundary reacts to all three states:
 
-| Tín hiệu transaction boundary nhận được | Ý nghĩa | Kết quả thông thường |
+| Signal received by the transaction boundary | Meaning | Typical outcome |
 |---|---|---|
-| `onComplete` | Chuỗi công việc hoàn tất bình thường | Commit, trừ khi transaction đã được đánh dấu rollback-only |
-| `onError` | Chuỗi công việc kết thúc bằng lỗi | Rollback theo rollback rule của transaction; `TransactionalOperator` thực hiện rollback khi lỗi được truyền tới nó |
-| `cancel` | Subscriber dừng tiêu thụ trước khi publisher hoàn tất | Rollback từ Spring Framework 5.3 trở lên |
+| `onComplete` | The work chain completed normally | Commit, unless the transaction has been marked rollback-only |
+| `onError` | The work chain ended with an error | Rollback according to transaction rollback rules; `TransactionalOperator` rolls back when an error reaches it |
+| `cancel` | Subscriber stopped consuming before the publisher completed | Rollback in Spring Framework 5.3 and later |
 
-Với `Mono<T>`, một kết quả thành công thường phát `onNext(value)` rồi `onComplete`. Với `Mono<Void>`, không có `onNext`; tín hiệu `onComplete` biểu thị công việc hoàn tất. Với `Flux<T>`, publisher có thể phát nhiều `onNext` trước khi phát `onComplete`.
+With `Mono<T>`, a successful result typically emits `onNext(value)` followed by `onComplete`. With `Mono<Void>`, there is no `onNext`; the `onComplete` signal indicates the work is done. With `Flux<T>`, the publisher can emit multiple `onNext` signals before emitting `onComplete`.
 
-Nhận được một hoặc nhiều phần tử `onNext` không có nghĩa transaction đã commit. Chỉ khi transaction boundary nhận được tín hiệu hoàn tất phù hợp và quá trình commit thành công, thay đổi mới được xác nhận.
+Receiving one or more `onNext` items does not mean the transaction has committed. Only when the transaction boundary receives the appropriate completion signal and the commit succeeds are the changes confirmed.
 
-## 3. onComplete — hoàn thành bình thường và commit
+## 3. onComplete — normal completion and commit
 
-Khi toàn bộ thao tác trong chain hoàn tất bình thường, publisher phát `onComplete`. Spring gọi commit trên reactive transaction manager, trừ khi transaction đã được đánh dấu rollback-only hoặc quá trình commit gặp lỗi.
+When all operations in the chain complete normally, the publisher emits `onComplete`. Spring invokes commit on the reactive transaction manager, unless the transaction was marked rollback-only or commit itself fails.
 
-Ví dụ service lưu node và ghi audit trong cùng transaction:
+Example service saving a node and writing an audit record in the same transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -73,13 +73,13 @@ public class PersonRegistrationService {
 }
 ```
 
-Giả sử `recordCreated` trả về `Mono<Void>` và dùng cùng reactive transaction manager. Khi lưu người và ghi audit đều thành công, chain phát `onComplete`; transaction được commit. `.then()` chờ publisher ghi audit hoàn tất rồi mới phát completion.
+Assume `recordCreated` returns `Mono<Void>` and uses the same reactive transaction manager. When saving the person and writing the audit both succeed, the chain emits `onComplete`; the transaction is committed. `.then()` waits for the audit write publisher to finish before emitting completion.
 
-Không dùng `subscribe()` bên trong method service để chạy một phần công việc rồi trả về publisher khác. Publisher được tách ra có thể chạy ngoài transaction hoặc chạy sau khi transaction đã hoàn tất.
+Do not call `subscribe()` inside a service method to run part of the work and then return a different publisher. A detached publisher may run outside the transaction or after the transaction has already finished.
 
-## 4. onError — lỗi được truyền tới transaction boundary
+## 4. onError — error propagated to the transaction boundary
 
-Khi một thao tác phát `onError`, chain kết thúc bằng lỗi. Với `@Transactional`, Spring áp dụng rollback rule của annotation. Mặc định, `RuntimeException` và `Error` kích hoạt rollback; checked exception không kích hoạt rollback theo mặc định. Có thể khai báo `rollbackFor` cho checked exception cần rollback.
+When an operation emits `onError`, the chain ends with an error. With `@Transactional`, Spring applies the annotation's rollback rules. By default, `RuntimeException` and `Error` trigger rollback; checked exceptions do not trigger rollback by default. You can declare `rollbackFor` for checked exceptions that require rollback.
 
 ```java
 @Transactional
@@ -90,9 +90,9 @@ public Mono<Void> register(Person person) {
 }
 ```
 
-`IllegalStateException` là unchecked exception. Khi lỗi được truyền ra khỏi publisher của method, transaction interceptor nhận lỗi và rollback những thay đổi thuộc transaction đó.
+`IllegalStateException` is an unchecked exception. When the error propagates out of the method's publisher, the transaction interceptor receives it and rolls back the changes belonging to that transaction.
 
-Nếu lỗi là checked exception:
+If the error is a checked exception:
 
 ```java
 import java.io.IOException;
@@ -104,23 +104,23 @@ public Mono<Void> importPerson(Person person) {
 }
 ```
 
-Khi dùng `@Transactional`, cần kiểm tra rollback rule của phiên bản Spring Framework đang chạy. Spring Framework 6.2 trở lên còn hỗ trợ cấu hình mặc định rollback với tất cả exception qua `@EnableTransactionManagement(rollbackOn = RollbackOn.ALL_EXCEPTIONS)`; cấu hình này áp dụng ở cấp transaction annotation infrastructure.
+When using `@Transactional`, check the rollback rules of your Spring Framework version. Spring Framework 6.2 and later also support configuring default rollback for all exceptions via `@EnableTransactionManagement(rollbackOn = RollbackOn.ALL_EXCEPTIONS)`; this setting applies at the transaction annotation infrastructure level.
 
-Với `TransactionalOperator`, khi lỗi được truyền tới operator, operator thực hiện rollback path. Nếu cần xử lý lỗi nghiệp vụ nhưng vẫn rollback, có thể đánh dấu rollback-only trong callback trước khi khôi phục kết quả.
+With `TransactionalOperator`, when an error reaches the operator, the operator executes the rollback path. If you need to handle a business error while still rolling back, you can mark rollback-only inside the callback before recovering to a result.
 
-## 5. Phân biệt doOnError, onErrorMap và onErrorResume
+## 5. Distinguishing doOnError, onErrorMap, and onErrorResume
 
-Các operator xử lý lỗi không có cùng tác động tới tín hiệu mà transaction boundary nhận được:
+Error-handling operators do not all have the same impact on the signal received by the transaction boundary:
 
-| Operator | Hành vi | Transaction boundary thường nhận |
+| Operator | Behavior | What the transaction boundary usually receives |
 |---|---|---|
-| `doOnError` | Chỉ quan sát/log lỗi, không tiêu thụ lỗi | `onError` |
-| `onErrorMap` | Đổi exception sang loại khác rồi truyền tiếp | `onError` với exception mới |
-| `onErrorResume` | Chuyển sang publisher thay thế | Có thể là `onComplete` nếu publisher thay thế hoàn tất bình thường |
-| `onErrorReturn` | Thay lỗi bằng một giá trị thành công | `onComplete` sau giá trị thay thế |
-| `onErrorComplete` | Biến lỗi thành completion | `onComplete` |
+| `doOnError` | Only observes/logs the error; does not consume it | `onError` |
+| `onErrorMap` | Transforms the exception into another type and propagates it | `onError` with the new exception |
+| `onErrorResume` | Switches to a fallback publisher | May be `onComplete` if the fallback publisher completes normally |
+| `onErrorReturn` | Replaces the error with a success value | `onComplete` after the fallback value |
+| `onErrorComplete` | Converts the error into a completion | `onComplete` |
 
-`doOnError` phù hợp để ghi log hoặc metric mà không thay đổi outcome:
+`doOnError` is suitable for logging or metrics without changing the outcome:
 
 ```java
 return writePerson(person)
@@ -128,7 +128,7 @@ return writePerson(person)
     .as(transactionalOperator::transactional);
 ```
 
-`onErrorMap` vẫn truyền lỗi tới transaction boundary:
+`onErrorMap` still propagates the error to the transaction boundary:
 
 ```java
 return writePerson(person)
@@ -139,13 +139,13 @@ return writePerson(person)
     .as(transactionalOperator::transactional);
 ```
 
-Ngược lại, `onErrorResume` có thể làm transaction boundary thấy một completion bình thường. Vị trí đặt operator quyết định transaction có nhìn thấy lỗi hay không; phần tiếp theo giải thích cụ thể.
+By contrast, `onErrorResume` can make the transaction boundary see a normal completion. Operator placement determines whether the transaction sees the error; the next section explains this specifically.
 
-## 6. onErrorResume bên trong hay bên ngoài transaction boundary
+## 6. onErrorResume inside vs. outside the transaction boundary
 
-Hai đoạn code dưới đây có semantics khác nhau.
+The two code snippets below have different semantics.
 
-### Khôi phục lỗi bên trong transaction
+### Error recovery inside the transaction
 
 ```java
 Mono<Void> result = writePerson(person)
@@ -156,11 +156,11 @@ Mono<Void> result = writePerson(person)
     .as(transactionalOperator::transactional);
 ```
 
-`onErrorResume` nằm trước transaction boundary. Khi xảy ra `BusinessRuleException`, operator thay lỗi bằng `Mono.empty()`. Transactional operator nhận `onComplete`, do đó đi theo nhánh commit nếu transaction chưa bị đánh dấu rollback-only và database vẫn cho phép commit.
+`onErrorResume` sits before the transaction boundary. When `BusinessRuleException` occurs, the operator replaces the error with `Mono.empty()`. The transactional operator receives `onComplete` and therefore takes the commit path unless the transaction was marked rollback-only or the database rejects the commit.
 
-Điều này có thể đúng nếu lỗi chỉ là một trường hợp nghiệp vụ được chấp nhận và các thay đổi trước đó cần được giữ. Nhưng nếu đã ghi một phần dữ liệu và yêu cầu rollback toàn bộ, không được chỉ nuốt lỗi rồi trả `Mono.empty()`.
+This can be appropriate if the error is simply an accepted business case and earlier changes should be kept. However, if partial data was written and a full rollback is required, do not simply swallow the error and return `Mono.empty()`.
 
-### Khôi phục lỗi sau transaction boundary
+### Error recovery after the transaction boundary
 
 ```java
 Mono<Void> result = writePerson(person)
@@ -171,18 +171,18 @@ Mono<Void> result = writePerson(person)
     });
 ```
 
-Ở đây `TransactionalOperator` nhận lỗi trước. Nó rollback transaction rồi mới truyền lỗi xuống `onErrorResume` phía sau. Publisher cuối cùng có thể hoàn tất bình thường để caller nhận kết quả fallback, nhưng transaction đã rollback.
+Here `TransactionalOperator` receives the error first. It rolls back the transaction before forwarding the error to the downstream `onErrorResume`. The final publisher can still complete normally so the caller receives a fallback result, while the transaction has been rolled back.
 
-Với method `@Transactional`, quy tắc tương tự áp dụng theo ranh giới proxy:
+With `@Transactional` methods, the same rule applies relative to the proxy boundary:
 
-- Nếu method service tự `onErrorResume` và trả publisher hoàn tất bình thường, interceptor chỉ nhìn thấy completion.
-- Nếu caller đặt `onErrorResume` sau khi gọi method transactional, transaction interceptor đã quan sát lỗi và xử lý rollback trước khi caller khôi phục.
+- If the service method uses `onErrorResume` internally and returns a normally completing publisher, the interceptor only sees completion.
+- If the caller places `onErrorResume` after calling the transactional method, the transaction interceptor has already observed the error and processed the rollback before the caller recovers.
 
-Không nên chọn vị trí dựa trên thói quen. Hãy quyết định rõ lỗi đó có được phép giữ các thay đổi đã thực hiện hay phải rollback toàn bộ.
+Do not pick placement out of habit. Decide explicitly whether that error is allowed to keep prior changes or must roll back everything.
 
-## 7. Đánh dấu rollback-only khi cần khôi phục kết quả
+## 7. Marking rollback-only when recovering to a result
 
-Đôi khi service cần trả một kết quả nghiệp vụ bình thường nhưng vẫn muốn rollback các thay đổi đã thực hiện. Với `TransactionalOperator`, dùng callback API để đánh dấu transaction rollback-only:
+Sometimes a service must return a normal business result while still rolling back the changes already made. With `TransactionalOperator`, use the callback API to mark the transaction rollback-only:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -200,29 +200,29 @@ public Mono<RegistrationResult> register(Person person) {
 }
 ```
 
-Ở đây lỗi được chuyển thành một `RegistrationResult` để caller có thể xử lý; `setRollbackOnly()` bảo đảm transaction vẫn đi theo nhánh rollback khi callback hoàn tất. `execute(...)` trả về `Flux<T>`, vì vậy `.single()` phù hợp khi callback được thiết kế để phát đúng một kết quả.
+Here the error is converted into a `RegistrationResult` so the caller can handle it; `setRollbackOnly()` ensures the transaction still takes the rollback path when the callback finishes. `execute(...)` returns `Flux<T>`, so `.single()` fits when the callback is designed to emit exactly one result.
 
-Nếu không cần khôi phục lỗi thành kết quả nghiệp vụ, cách đơn giản nhất là để lỗi truyền ra ngoài transaction boundary. Chỉ dùng rollback-only khi có yêu cầu cụ thể về việc trả kết quả bình thường sau khi rollback.
+If you do not need to recover an error into a business result, the simplest approach is to let the error propagate outside the transaction boundary. Only use rollback-only when there is a specific requirement to return a normal result after rolling back.
 
-## 8. cancel — subscriber dừng trước khi publisher hoàn tất
+## 8. cancel — subscriber stops before the publisher completes
 
-Cancellation không phải `onError` và cũng không phải `onComplete`. Subscriber gửi yêu cầu `cancel()` để dừng nhận dữ liệu. Publisher không gửi một terminal signal mới về phía subscriber để giải thích lý do dừng.
+Cancellation is neither `onError` nor `onComplete`. The subscriber sends a `cancel()` request to stop receiving data. The publisher does not send a new terminal signal back to the subscriber to explain why it stopped.
 
-Spring Framework xử lý cancellation bằng rollback từ phiên bản 5.3. Lý do là transaction không thể biết subscriber dừng vì đã đủ dữ liệu, vì người dùng không còn quan tâm, vì timeout hay vì một thành phần upstream gặp sự cố. Rollback tạo kết quả xác định: transaction chỉ commit khi publisher hoàn tất đầy đủ.
+Spring Framework handles cancellation with rollback since version 5.3. The reason is that the transaction cannot know whether the subscriber stopped because it got enough data, because the user lost interest, because of a timeout, or because an upstream component encountered an issue. Rollback produces deterministic behavior: a transaction commits only when the publisher completes in full.
 
-Các tình huống thường tạo cancellation:
+Situations that commonly produce cancellation:
 
-- `take(n)` dừng sau khi nhận đủ n phần tử.
-- `next()` chỉ lấy phần tử đầu tiên từ một `Flux`.
-- `timeout(...)` dừng upstream khi hết thời gian.
-- Client HTTP đóng kết nối trong khi WebFlux đang stream response.
-- Subscriber tự gọi `dispose()` hoặc `cancel()`.
+- `take(n)` stops after receiving n elements.
+- `next()` takes only the first element from a `Flux`.
+- `timeout(...)` stops upstream when the duration expires.
+- An HTTP client closes the connection while WebFlux is streaming a response.
+- A subscriber explicitly calls `dispose()` or `cancel()`.
 
-Nếu transaction bao quanh một `Flux` nhiều phần tử, cần tiêu thụ toàn bộ output để transaction hoàn tất. Nhận được phần tử đầu tiên không có nghĩa toàn bộ transaction đã commit.
+If a transaction wraps a multi-element `Flux`, the full output must be consumed for the transaction to complete. Receiving the first element does not mean the entire transaction has committed.
 
-## 9. Operator take và next có thể làm rollback ngoài dự kiến
+## 9. take and next operators can cause unexpected rollback
 
-Giả sử repository trả về `Flux<Person>` và publisher đó đang được bao quanh bởi transaction:
+Suppose a repository returns `Flux<Person>` and that publisher is wrapped in a transaction:
 
 ```java
 Flux<Person> transactionalPeople = personRepository.findAll()
@@ -231,9 +231,9 @@ Flux<Person> transactionalPeople = personRepository.findAll()
 return transactionalPeople.take(10);
 ```
 
-`take(10)` nằm downstream của transaction publisher. Khi nhận đủ 10 phần tử, nó hủy subscription upstream. Transaction boundary nhận cancellation và rollback theo semantics của Spring Framework 5.3 trở lên.
+`take(10)` sits downstream of the transactional publisher. Once it receives 10 elements, it cancels the upstream subscription. The transaction boundary receives the cancellation and rolls back according to Spring Framework 5.3+ semantics.
 
-Tương tự:
+Similarly:
 
 ```java
 return personRepository.findAll()
@@ -241,9 +241,9 @@ return personRepository.findAll()
     .next();
 ```
 
-`next()` chỉ cần một phần tử nên hủy phần còn lại của publisher được bao transaction. Không dùng cách này nếu mục tiêu là đọc toàn bộ stream trong một transaction.
+`next()` only needs one element and therefore cancels the remainder of the transaction-wrapped publisher. Do not use this pattern if the goal is to read the whole stream inside a transaction.
 
-Thứ tự operator cũng quan trọng. Nếu đặt `take(10)` trước transaction boundary:
+Operator order matters too. If you place `take(10)` before the transaction boundary:
 
 ```java
 return personRepository.findAll()
@@ -251,13 +251,13 @@ return personRepository.findAll()
     .as(transactionalOperator::transactional);
 ```
 
-Transaction boundary chỉ nhìn thấy publisher `take(10)` hoàn tất bình thường sau 10 phần tử; nó không nhận cancellation mà `take` gửi ngược lên nguồn. Do đó transaction có thể commit phần công việc của publisher đã giới hạn. Với truy vấn chỉ đọc, điều này thường chỉ có nghĩa là đọc 10 phần tử. Với một pipeline ghi nhiều phần tử, đây có thể là một transaction hợp lệ chỉ gồm 10 phần tử đầu, nhưng cần được thiết kế có chủ đích.
+The transaction boundary only sees the `take(10)` publisher complete normally after 10 elements; it does not receive the cancellation that `take` sends upstream to the source. Therefore the transaction can commit the work of the bounded publisher. For read-only queries, this usually just means reading 10 items. For a multi-element write pipeline, this could form a valid transaction covering only the first 10 items, though it must be designed intentionally.
 
-Nếu chỉ cần một bản ghi, hãy dùng method repository trả về `Mono<T>`, `findFirst...`, `findById` hoặc query Cypher có `LIMIT 1` thay vì mở transaction cho một `Flux` lớn rồi gọi `next()` ở phía sau.
+If you only need a single record, use a repository method returning `Mono<T>`, `findFirst...`, `findById`, or a Cypher query with `LIMIT 1` instead of opening a transaction for a large `Flux` and calling `next()` downstream.
 
-## 10. timeout và client disconnect
+## 10. timeout and client disconnect
 
-`timeout(Duration)` có thể phát timeout error xuống downstream và hủy subscription upstream. Khi timeout nằm sau transactional publisher, transaction boundary nhận cancellation và rollback:
+`timeout(Duration)` can emit a timeout error downstream and cancel the upstream subscription. When `timeout` sits after a transactional publisher, the transaction boundary receives cancellation and rolls back:
 
 ```java
 return writePerson(person)
@@ -265,13 +265,13 @@ return writePerson(person)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Tình huống này có hai tín hiệu ở hai phía: downstream có thể nhận `TimeoutException`, còn transaction publisher upstream nhận cancellation. Không chỉ nhìn exception ở controller để suy luận transaction đã commit hay rollback.
+This situation produces two signals on opposite sides: downstream may receive `TimeoutException`, while the upstream transactional publisher receives cancellation. Do not rely solely on the controller exception to infer whether the transaction committed or rolled back.
 
-Trong WebFlux, một endpoint trả `Flux<T>` có thể giữ transaction mở trong suốt quá trình stream dữ liệu tới client. Nếu client ngắt kết nối trước khi stream hoàn tất, cancellation có thể làm transaction rollback. Tránh dùng một transaction dài để stream dữ liệu lớn cho client; cân nhắc chia batch hoặc kết thúc transaction trước khi truyền dữ liệu ra mạng.
+In WebFlux, an endpoint returning `Flux<T>` can hold a transaction open for as long as data is streamed to the client. If the client disconnects before the stream finishes, cancellation can cause the transaction to roll back. Avoid using a single long-lived transaction to stream large datasets to clients; consider batching or finishing the transaction before streaming over the network.
 
-## 11. Đọc hết Flux mà không gom toàn bộ vào bộ nhớ
+## 11. Reading an entire Flux without buffering everything in memory
 
-Nếu cần xử lý mọi phần tử, hãy nối thao tác xử lý vào chain và đợi nguồn hoàn tất. `then()` bỏ qua giá trị phát ra nhưng vẫn chờ publisher hoàn tất:
+If you need to process every element, chain the processing operation and wait for the source to complete. `then()` ignores emitted values while still waiting for the publisher to finish:
 
 ```java
 public Mono<Void> rebuildSearchIndex() {
@@ -282,15 +282,15 @@ public Mono<Void> rebuildSearchIndex() {
 }
 ```
 
-`concatMap` xử lý từng phần tử theo thứ tự và chờ publisher xử lý hiện tại hoàn tất trước khi chuyển sang phần tử kế tiếp. `.then()` chỉ phát completion sau khi toàn bộ nguồn đã hoàn tất. Vì vậy transaction boundary có thể commit sau khi mọi cập nhật chỉ mục đã hoàn tất.
+`concatMap` processes each element in order and waits for the current processing publisher to complete before moving to the next element. `.then()` emits completion only after the entire source has finished. Therefore the transaction boundary can commit after all index updates complete.
 
-Không dùng `collectList()` chỉ để tránh cancellation nếu tập dữ liệu lớn; operator này giữ toàn bộ kết quả trong bộ nhớ. Nếu cần xử lý rất nhiều bản ghi, hãy chia theo page/window hoặc batch và đặt transaction theo từng batch khi semantics nghiệp vụ cho phép.
+Do not use `collectList()` just to avoid cancellation if the dataset is large; that operator holds the entire result in memory. If you need to process a huge number of records, split into pages/windows or batches and place transactions per batch when business semantics allow.
 
-## 12. Retry và transaction boundary
+## 12. Retries and the transaction boundary
 
-Retry có thể tạo subscription mới. Vị trí của `retryWhen` quyết định mỗi lần thử có transaction riêng hay nhiều lần thử nằm trong cùng một transaction.
+Retries can create new subscriptions. The placement of `retryWhen` determines whether each attempt gets its own transaction or multiple attempts run inside the same transaction.
 
-Đặt retry bên ngoài transaction publisher:
+Placing retry outside the transactional publisher:
 
 ```java
 public Mono<Void> saveWithRetry(Person person) {
@@ -301,9 +301,9 @@ public Mono<Void> saveWithRetry(Person person) {
 }
 ```
 
-Mỗi lần retry subscribe lại publisher transaction, nên lần thử mới có thể mở transaction mới sau khi lần trước rollback. Dùng `Mono.defer` để tạo lại pipeline cho mỗi subscription.
+Each retry resubscribes to the transactional publisher, so a new attempt can open a new transaction after the previous attempt rolled back. Use `Mono.defer` to recreate the pipeline for each subscription.
 
-Nếu đặt retry bên trong transaction boundary:
+If you place retry inside the transaction boundary:
 
 ```java
 return writePerson(person)
@@ -311,13 +311,13 @@ return writePerson(person)
     .as(transactionalOperator::transactional);
 ```
 
-Các lần thử được thực hiện bên trong cùng transaction boundary. Sau một lỗi database, transaction có thể đã bị đánh dấu rollback hoặc không còn ở trạng thái có thể tiếp tục. Không mặc định rằng retry nội bộ sẽ tạo transaction mới.
+Attempts execute inside the same transaction boundary. After a database error, the transaction may already be marked for rollback or no longer be in a usable state to continue. Do not assume an inner retry will create a new transaction.
 
-Chỉ retry lỗi transient có thể phục hồi. Ghi dữ liệu cần idempotent hoặc có khóa nghiệp vụ để tránh tạo dữ liệu trùng khi lần thử trước đã hoàn tất ở database nhưng client chưa nhận được kết quả xác nhận.
+Only retry transient, recoverable failures. Write operations should be idempotent or guarded by a business key to avoid creating duplicate data when an earlier attempt succeeded in the database but the client did not receive confirmation.
 
-## 13. Quan sát outcome bằng doFinally và doOnCancel
+## 13. Observing outcomes with doFinally and doOnCancel
 
-Reactor cung cấp `doFinally` để quan sát loại tín hiệu kết thúc:
+Reactor provides `doFinally` to observe the termination signal type:
 
 ```java
 return writePerson(person)
@@ -331,9 +331,9 @@ return writePerson(person)
     });
 ```
 
-`doFinally` hữu ích cho log và metric vì nó phân biệt completion, error và cancel. Callback này chỉ quan sát tín hiệu; nó không thay đổi kết quả transaction và không thay thế `setRollbackOnly()`.
+`doFinally` is useful for logging and metrics because it distinguishes completion, error, and cancellation. This callback only observes the signal; it does not alter the transaction outcome and does not replace `setRollbackOnly()`.
 
-Có thể dùng `doOnCancel` để ghi nhận cancellation riêng:
+You can use `doOnCancel` to record cancellations specifically:
 
 ```java
 return repository.findAll()
@@ -341,13 +341,13 @@ return repository.findAll()
     .doOnCancel(() -> log.warn("Person stream was cancelled"));
 ```
 
-Không gọi thao tác ghi database mới trong `doFinally` hoặc `doOnCancel` rồi kỳ vọng chúng nằm trong transaction vừa kết thúc. Transaction đã đi vào giai đoạn hoàn tất hoặc cleanup.
+Do not invoke new database write operations inside `doFinally` or `doOnCancel` expecting them to participate in the transaction that just ended. The transaction has already entered its completion or cleanup phase.
 
-## 14. Kiểm thử completion, error và cancellation
+## 14. Testing completion, error, and cancellation
 
-Với reactive code, `StepVerifier` giúp điều khiển subscription và terminal signal. Test cần xác minh cả tín hiệu downstream và trạng thái graph sau khi transaction kết thúc.
+In reactive code, `StepVerifier` helps control subscriptions and terminal signals. Tests should verify both downstream signals and the graph state after the transaction finishes.
 
-### Kiểm thử completion dẫn tới commit
+### Testing completion leading to commit
 
 ```java
 StepVerifier.create(service.register(person))
@@ -358,9 +358,9 @@ StepVerifier.create(personRepository.findById(person.getId()))
     .verifyComplete();
 ```
 
-Test này xác nhận publisher hoàn tất và node đã được lưu. Trong test thực tế, cần truy vấn trạng thái audit để xác nhận cả nhóm thay đổi cùng commit.
+This test verifies that the publisher completed and the node was saved. In a real test, also query the audit state to verify that the entire group of changes committed together.
 
-### Kiểm thử error dẫn tới rollback
+### Testing error leading to rollback
 
 ```java
 StepVerifier.create(service.registerAndFail(person))
@@ -371,9 +371,9 @@ StepVerifier.create(personRepository.findById(person.getId()))
     .verifyComplete();
 ```
 
-`registerAndFail` cần phát sinh unchecked exception sau thao tác ghi nhưng trước khi transaction hoàn tất. Sau khi publisher kết thúc bằng lỗi, truy vấn lại để xác nhận node không tồn tại.
+`registerAndFail` should emit an unchecked exception after the write operation but before the transaction finishes. After the publisher terminates with an error, query again to confirm the node does not exist.
 
-### Kiểm thử cancellation
+### Testing cancellation
 
 ```java
 StepVerifier.create(service.writeManyAndStream())
@@ -383,77 +383,77 @@ StepVerifier.create(service.writeManyAndStream())
     .verify();
 ```
 
-Sau cancellation, kiểm tra database để xác nhận các thay đổi thuộc transaction đã rollback. Không chỉ kiểm tra rằng subscriber đã dừng nhận dữ liệu; cần xác minh trạng thái Neo4j sau cleanup.
+After cancellation, inspect the database to verify that changes belonging to the transaction were rolled back. Do not merely check that the subscriber stopped receiving items; verify Neo4j's state after cleanup.
 
-### Kiểm thử lỗi được khôi phục
+### Testing recovered errors
 
-Viết hai test cho hai vị trí `onErrorResume`:
+Write two tests for the two `onErrorResume` placements:
 
-1. Khôi phục lỗi bên trong transaction và xác nhận completion đi vào commit path.
-2. Khôi phục lỗi bên ngoài transaction và xác nhận transaction đã rollback trước khi fallback được phát ra.
+1. Recover from the error inside the transaction and verify that completion enters the commit path.
+2. Recover from the error outside the transaction and verify that the transaction rolled back before the fallback was emitted.
 
-Đây là cách kiểm tra dễ phát hiện lỗi do đặt operator sai vị trí.
+This is a straightforward check to catch bugs caused by placing operators in the wrong position.
 
-## 15. Bảng quyết định cho các operator phổ biến
+## 15. Decision table for common operators
 
-| Operator/tình huống | Tín hiệu transaction boundary có thể nhận | Lưu ý |
+| Operator/scenario | Signal the transaction boundary may receive | Notes |
 |---|---|---|
-| `doOnError` | `onError` | Chỉ log/metric; không tiêu thụ lỗi |
-| `onErrorMap` | `onError` | Lỗi vẫn được truyền tiếp; rollback rule vẫn áp dụng |
-| `onErrorResume` trước boundary | `onComplete` nếu fallback hoàn tất | Transaction có thể commit nếu không rollback-only |
-| `onErrorResume` sau boundary | Boundary đã nhận lỗi trước đó | Fallback chạy sau khi transaction xử lý rollback |
-| `onErrorComplete` trước boundary | `onComplete` | Không còn lỗi để boundary xử lý |
-| `take(n)` sau boundary | `cancel` khi đủ n phần tử | Rollback từ Spring 5.3+ |
-| `next()` sau boundary | `cancel` sau phần tử đầu | Rollback từ Spring 5.3+ |
-| `timeout()` sau boundary | `cancel` tới upstream transaction | Transaction rollback; downstream thường nhận timeout error |
-| Subscriber tiêu thụ hết `Flux` | `onComplete` | Commit nếu không rollback-only |
-| Subscriber tự cancel | `cancel` | Rollback từ Spring 5.3+ |
-| `retryWhen` ngoài boundary | Mỗi lần thử resubscribe transaction publisher | Mỗi lần thử có thể dùng transaction mới |
+| `doOnError` | `onError` | Logs/metrics only; does not consume the error |
+| `onErrorMap` | `onError` | Error still propagates; rollback rules still apply |
+| `onErrorResume` before boundary | `onComplete` if fallback completes | Transaction may commit unless marked rollback-only |
+| `onErrorResume` after boundary | Boundary already received the error | Fallback runs after the transaction handles rollback |
+| `onErrorComplete` before boundary | `onComplete` | No error remains for the boundary to handle |
+| `take(n)` after boundary | `cancel` once n items arrive | Rollback in Spring 5.3+ |
+| `next()` after boundary | `cancel` after first item | Rollback in Spring 5.3+ |
+| `timeout()` after boundary | `cancel` sent to upstream transaction | Transaction rolls back; downstream usually gets timeout error |
+| Subscriber consumes entire `Flux` | `onComplete` | Commit unless rollback-only |
+| Subscriber cancels manually | `cancel` | Rollback in Spring 5.3+ |
+| `retryWhen` outside boundary | Each attempt resubscribes to transactional publisher | Each attempt can use a new transaction |
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common pitfalls and resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ghi một phần rồi vẫn commit | `onErrorResume` đã nuốt lỗi trước transaction boundary | Để lỗi truyền ra, chuyển recovery ra ngoài boundary hoặc gọi rollback-only |
-| Chỉ đọc một phần Flux nhưng transaction rollback | `take`/`next` gây cancellation downstream | Dùng query có giới hạn trả `Mono`/`Flux` hữu hạn hoặc tiêu thụ hết stream |
-| Client nhận fallback nhưng dữ liệu đã rollback | `onErrorResume` đặt sau transaction boundary | Đây là semantics hợp lệ; phân biệt kết quả API với outcome database |
-| Checked exception không rollback | `@Transactional` dùng rollback rule mặc định | Khai báo `rollbackFor` hoặc cấu hình mặc định rollback tất cả exception nếu phiên bản hỗ trợ |
-| Timeout gây rollback dù không thấy lỗi database | `timeout` cancel upstream transaction publisher | Đặt timeout phù hợp và hiểu cancellation semantics |
-| Retry không phục hồi được transaction | Retry nằm bên trong boundary hoặc transaction đã rollback-only | Đặt retry ngoài transaction để mỗi lần thử có transaction mới |
-| Transaction chạy nhưng không hoàn tất | Publisher chưa được subscribe hoặc chain bị tách | Trả publisher từ service và nối toàn bộ thao tác vào chain |
-| Metric chỉ ghi nhận lỗi, không phân biệt cancel | Chỉ dùng `doOnError` | Dùng `doFinally` để phân biệt `ON_COMPLETE`, `ON_ERROR`, `CANCEL` |
-| WebFlux giữ transaction lâu khi stream response | Transaction bao quanh publisher dài và phụ thuộc tốc độ client | Dùng batch/window hoặc kết thúc transaction trước khi stream ra mạng |
+| Partial write still commits | `onErrorResume` swallowed the error before the transaction boundary | Let error propagate, move recovery outside the boundary, or call rollback-only |
+| Only reading part of a Flux causes transaction rollback | `take`/`next` triggers downstream cancellation | Use a bounded query returning `Mono`/finite `Flux` or consume the whole stream |
+| Client receives fallback while data rolled back | `onErrorResume` is placed after the transaction boundary | This is valid semantics; distinguish API response from database outcome |
+| Checked exception does not roll back | `@Transactional` uses default rollback rules | Declare `rollbackFor` or configure default rollback on all exceptions if supported |
+| Timeout causes rollback with no database error seen | `timeout` cancels the upstream transactional publisher | Set appropriate timeouts and understand cancellation semantics |
+| Retry cannot recover the transaction | Retry is inside the boundary or transaction is already rollback-only | Place retry outside the transaction so each attempt gets a fresh transaction |
+| Transaction runs but does not finish | Publisher was not subscribed to or chain was detached | Return publisher from service and chain all operations together |
+| Metrics only record errors and miss cancels | Only using `doOnError` | Use `doFinally` to distinguish `ON_COMPLETE`, `ON_ERROR`, `CANCEL` |
+| WebFlux holds transaction open while streaming response | Transaction wraps a long publisher dependent on client speed | Use batching/windowing or finish the transaction before streaming over the network |
 
-## 17. Quy trình thiết kế transaction reactive an toàn
+## 17. Process for designing safe reactive transactions
 
-1. Xác định những thao tác Neo4j nào phải commit hoặc rollback cùng nhau.
-2. Đặt `@Transactional` hoặc `TransactionalOperator` quanh đúng publisher chứa các thao tác đó.
-3. Quyết định rõ lỗi nào phải rollback; cấu hình rollback rule cho checked exception nếu cần.
-4. Không nuốt lỗi trước transaction boundary nếu vẫn cần rollback.
-5. Nếu cần trả fallback sau rollback, đặt recovery sau boundary hoặc đánh dấu rollback-only trong callback.
-6. Kiểm tra operator có thể cancel như `take`, `next`, `timeout` và vị trí của chúng so với boundary.
-7. Với `Flux`, tiêu thụ toàn bộ output nếu muốn transaction hoàn tất bình thường.
-8. Đặt retry bên ngoài boundary khi mỗi lần thử cần transaction mới.
-9. Dùng `doFinally` để quan sát outcome, không dùng hook quan sát để điều khiển commit/rollback.
-10. Kiểm thử completion, error, cancellation và trạng thái graph sau mỗi tình huống.
+1. Identify which Neo4j operations must commit or roll back together.
+2. Place `@Transactional` or `TransactionalOperator` around the exact publisher containing those operations.
+3. Explicitly decide which errors must roll back; configure rollback rules for checked exceptions if needed.
+4. Do not swallow errors before the transaction boundary if rollback is still required.
+5. If you must return a fallback after rollback, place recovery after the boundary or mark rollback-only inside the callback.
+6. Check operators that can cancel such as `take`, `next`, and `timeout` and their placement relative to the boundary.
+7. With `Flux`, consume the full output if the transaction should complete normally.
+8. Place retries outside the boundary when each attempt requires a new transaction.
+9. Use `doFinally` to observe outcomes; do not use observation hooks to control commit/rollback.
+10. Test completion, error, cancellation, and graph state after each scenario.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-1. Vì sao gọi một method trả về `Mono` chưa có nghĩa transaction đã bắt đầu?
-2. Khác biệt giữa `onComplete`, `onError` và `cancel` là gì?
-3. Vì sao `onNext` không chứng minh transaction đã commit?
-4. `doOnError` khác `onErrorResume` như thế nào đối với tín hiệu mà transaction boundary nhận?
-5. Điều gì xảy ra khi `onErrorResume` được đặt trước transaction boundary?
-6. Làm thế nào để trả fallback nhưng vẫn rollback transaction?
-7. Vì sao `take(10)` sau transactional publisher có thể làm rollback?
-8. Vì sao Spring Framework 5.3 thay đổi cách xử lý cancellation thành rollback?
-9. Vì sao retry ngoài transaction boundary thường an toàn hơn retry bên trong cùng một transaction?
-10. Làm thế nào dùng `doFinally` để phân biệt completion, error và cancellation?
+1. Why does calling a method returning a `Mono` not mean the transaction has started?
+2. What is the difference between `onComplete`, `onError`, and `cancel`?
+3. Why does `onNext` not prove that a transaction has committed?
+4. How does `doOnError` differ from `onErrorResume` with respect to the signal received by the transaction boundary?
+5. What happens when `onErrorResume` is placed before the transaction boundary?
+6. How can you return a fallback while still rolling back the transaction?
+7. Why can `take(10)` after a transactional publisher cause a rollback?
+8. Why did Spring Framework 5.3 change cancellation handling to rollback?
+9. Why is retrying outside the transaction boundary generally safer than retrying inside the same transaction?
+10. How do you use `doFinally` to distinguish completion, error, and cancellation?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — Programmatic Transaction Management: TransactionalOperator và Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
-- [Spring Framework — Using @Transactional với reactive return types](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
-- [Spring Framework — Rollback rules cho @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)
+- [Spring Framework — Programmatic Transaction Management: TransactionalOperator and Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
+- [Spring Framework — Using @Transactional with reactive return types](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
+- [Spring Framework — Rollback rules for @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)
 - [Spring Data Neo4j — Reactive Transactions](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)

@@ -1,43 +1,43 @@
-# Phân biệt bảo mật phương thức Reactive với filter của WebFlux
+# Distinguishing Reactive Method Security from WebFlux Filters
 
-Một request `GET /api/reports/r-1` có thể đi qua bộ lọc HTTP vì người dùng đã đăng nhập, nhưng vẫn bị từ chối khi gọi một service yêu cầu quyền `SCOPE_reports.read`. Ngược lại, một phương thức service có `@PreAuthorize` hoạt động đúng không chứng minh rằng URL tương ứng đã được bảo vệ khỏi request chưa xác thực. Hai lớp này kiểm tra bảo mật tại **hai ranh giới thực thi khác nhau**.
+A `GET /api/reports/r-1` request may pass through the HTTP filter because the user is logged in, yet still be denied when invoking a service requiring the `SCOPE_reports.read` authority. Conversely, a working `@PreAuthorize` on a service method does not prove that the corresponding URL is protected against unauthenticated requests. These two layers enforce security at **two different execution boundaries**.
 
-Bài thuộc chương **Phương thức Reactive** của module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Trọng tâm là **Spring WebFlux**, `SecurityWebFilterChain`, `@EnableReactiveMethodSecurity`, `@PreAuthorize`, Reactor `SecurityContext`, `WebTestClient` và `StepVerifier`. Công cụ `@WithMockUser`, `mockUser()`, `mockJwt()` và OAuth2/OIDC giả lập sẽ được dùng đúng phạm vi: tạo danh tính thử nghiệm để kiểm tra quyền, không tự xác minh token hay mật khẩu.
+This lesson belongs to the **Reactive Methods** chapter of the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. The focus is **Spring WebFlux**, `SecurityWebFilterChain`, `@EnableReactiveMethodSecurity`, `@PreAuthorize`, Reactor `SecurityContext`, `WebTestClient`, and `StepVerifier`. `@WithMockUser`, `mockUser()`, `mockJwt()`, and simulated OAuth2/OIDC tools are used strictly within their scope: creating test identities to verify permissions, without verifying tokens or passwords themselves.
 
-## 1. Hai ranh giới bảo mật khác nhau
+## 1. Two Distinct Security Boundaries
 
-| Tiêu chí | Bảo mật HTTP WebFlux | Bảo mật phương thức Reactive |
+| Criterion | WebFlux HTTP Security | Reactive Method Security |
 | --- | --- | --- |
-| Thành phần chính | `SecurityWebFilterChain` và các `WebFilter` của Spring Security | Interceptor/AOP bảo vệ các phương thức Spring bean |
-| Kích hoạt | Cấu hình `ServerHttpSecurity.authorizeExchange(...)` | `@EnableReactiveMethodSecurity` và các annotation như `@PreAuthorize` |
-| Điểm kiểm tra | Request đi vào ứng dụng trước khi controller xử lý | Khi một phương thức được bảo vệ được gọi qua bean/proxy |
-| Dữ liệu dùng để quyết định | Path, HTTP method, Authentication, authorities, request context | Authentication trong Reactor Context, tên phương thức, tham số, biểu thức hoặc policy |
-| Phạm vi | Các request HTTP đi qua security filter chain tương ứng | Các lời gọi tới phương thức được bảo vệ, kể cả không bắt nguồn từ HTTP nếu có security context |
-| Test phù hợp | `WebTestClient` gửi GET/POST/DELETE và assert `200`/`401`/`403` | Test gọi Spring service bean rồi dùng `StepVerifier` xác nhận kết quả hoặc `AccessDeniedException` |
-| Điều chưa được chứng minh nếu chỉ test lớp này | Không xác nhận một method annotation đã được kích hoạt | Không xác nhận URL, CSRF, HTTP entry point hoặc toàn bộ WebFilterChain |
+| Primary component | `SecurityWebFilterChain` and Spring Security `WebFilter`s | AOP interceptors protecting Spring bean methods |
+| Activation | `ServerHttpSecurity.authorizeExchange(...)` configuration | `@EnableReactiveMethodSecurity` and annotations like `@PreAuthorize` |
+| Enforcement point | Requests entering the application before controller handling | When a protected method is called through a bean/proxy |
+| Decision inputs | Path, HTTP method, Authentication, authorities, request context | Authentication in Reactor Context, method name, parameters, expressions, or policies |
+| Scope | HTTP requests passing through the matching security filter chain | Calls to protected methods, including non-HTTP calls if a security context is present |
+| Appropriate tests | `WebTestClient` sending GET/POST/DELETE and asserting `200`/`401`/`403` | Tests invoking the Spring service bean and using `StepVerifier` to assert results or `AccessDeniedException` |
+| What remains unproven if testing only this layer | Does not confirm method annotations are active | Does not verify URLs, CSRF, HTTP entry points, or the full WebFilterChain |
 
-Không nên coi hai lớp là hai cách thay thế cho nhau. HTTP layer có thể chặn URL không thuộc vùng cho phép, còn method layer bảo vệ nghiệp vụ khi service được gọi qua nhiều nơi: HTTP controller, service khác, tác vụ nội bộ hoặc entry point mới sau này.
+Do not view these two layers as interchangeable alternatives. The HTTP layer can block unauthorized URLs, while the method layer protects business logic when the service is invoked from multiple entry points: HTTP controllers, other services, internal jobs, or future endpoints.
 
 ~~~mermaid
 flowchart TD
     A["HTTP GET /api/reports/r-1"] --> B["SecurityWebFilterChain"]
-    B --> C{"Path/HTTP method và Authentication có được phép?"}
-    C -->|Không có danh tính| U["401 khi cần đăng nhập"]
-    C -->|Thiếu quyền HTTP| F["403 Forbidden"]
-    C -->|Qua HTTP policy| D["ReportController"]
+    B --> C{"Are path/HTTP method and Authentication permitted?"}
+    C -->|No identity| U["401 when login is required"]
+    C -->|Missing HTTP permission| F["403 Forbidden"]
+    C -->|Passes HTTP policy| D["ReportController"]
     D --> E["ReportService.read(id)"]
-    E --> M{"@PreAuthorize thỏa quyền service?"}
-    M -->|Không| G["AccessDeniedException -> HTTP 403 thường gặp"]
-    M -->|Có| H["Mono/Flux thực thi nghiệp vụ"]
-    H --> I["HTTP 200 với kết quả"]
-    J["Tác vụ khác gọi ReportService.read(id)"] --> E
+    E --> M{"Does @PreAuthorize pass service permissions?"}
+    M -->|No| G["AccessDeniedException -> typical HTTP 403"]
+    M -->|Yes| H["Mono/Flux executes business logic"]
+    H --> I["HTTP 200 with result"]
+    J["Another task calls ReportService.read(id)"] --> E
 ~~~
 
-Mã HTTP trong sơ đồ là kết quả điển hình với một API dùng HTTP Basic/Bearer và exception handling thông thường. Tùy cấu hình, lỗi thiếu authentication có thể chuyển hướng đăng nhập hoặc có phản hồi khác. Một lời gọi service trực tiếp không có khái niệm status HTTP: nó trả publisher hoặc phát ra lỗi Reactive.
+The HTTP codes in the diagram represent typical outcomes for APIs using HTTP Basic/Bearer and standard exception handling. Depending on configuration, missing authentication may redirect to login or return another response. Direct service calls have no HTTP status concept: they return a publisher or emit a Reactive error.
 
-## 2. Reactor SecurityContext: danh tính đi theo subscriber
+## 2. Reactor SecurityContext: Identity Follows the Subscriber
 
-WebFlux xử lý bất đồng bộ, có thể chuyển thread trong quá trình thực hiện. `SecurityContextHolder` dạng thread-local của môi trường Servlet không phải nơi ứng dụng Reactive nên đọc Authentication. Spring Security lưu thông tin bảo mật trong **Reactor Context**; `ReactiveSecurityContextHolder.getContext()` trả `Mono<SecurityContext>` để truy cập theo kiểu non-blocking.
+WebFlux processes requests asynchronously and may switch threads during execution. Servlet's thread-local `SecurityContextHolder` is not where Reactive applications should read Authentication. Spring Security stores security info in the **Reactor Context**; `ReactiveSecurityContextHolder.getContext()` returns `Mono<SecurityContext>` for non-blocking access.
 
 ~~~java
 Mono<String> currentPrincipalName() {
@@ -48,9 +48,9 @@ Mono<String> currentPrincipalName() {
 }
 ~~~
 
-Trong môi trường không có security context, publisher có thể hoàn thành rỗng. Một ứng dụng an toàn không nên coi trường hợp này là một principal mặc định có quyền. Khi viết kiểm thử method security, điều quan trọng là **Reactor Context phải hiện diện tại thời điểm publisher được subscribe**, không chỉ khi phương thức tạo ra `Mono` được gọi.
+When there is no security context, the publisher may complete empty. A secure application must never treat this case as a default authorized principal. When writing method security tests, what matters is that **the Reactor Context is present at the time the publisher is subscribed to**, not just when the method creating the `Mono` is invoked.
 
-Ví dụ một test nhỏ tự cung cấp Authentication vào Reactor Context:
+Example of a small test supplying Authentication to the Reactor Context directly:
 
 ~~~java
 Authentication alice = UsernamePasswordAuthenticationToken.authenticated(
@@ -69,18 +69,18 @@ StepVerifier.create(observedName)
     .verifyComplete();
 ~~~
 
-Đoạn này sử dụng `org.springframework.security.authentication.UsernamePasswordAuthenticationToken`, `org.springframework.security.core.authority.SimpleGrantedAuthority` và `reactor.test.StepVerifier`. Nó minh họa truyền context, **chưa kiểm tra HTTP hoặc annotation**.
+This snippet uses `org.springframework.security.authentication.UsernamePasswordAuthenticationToken`, `org.springframework.security.core.authority.SimpleGrantedAuthority`, and `reactor.test.StepVerifier`. It demonstrates context propagation, **without testing HTTP or annotations yet**.
 
-## 3. Ứng dụng mẫu: một HTTP policy và hai method policy
+## 3. Sample Application: One HTTP Policy and Two Method Policies
 
-Ta xây dựng API báo cáo để thấy khác biệt rõ ràng:
+We build a reports API to highlight the distinction clearly:
 
-- `GET /api/health` công khai.
-- `GET /api/reports/{id}` yêu cầu **đã xác thực** ở WebFilterChain, rồi `ReportService.read` yêu cầu thêm `SCOPE_reports.read`.
-- `DELETE /api/reports/{id}` yêu cầu `ROLE_ADMIN` ở WebFilterChain, rồi `ReportService.delete` yêu cầu thêm `ROLE_SUPERVISOR` ở method security.
-- Các đường dẫn khác bị từ chối.
+- `GET /api/health` is public.
+- `GET /api/reports/{id}` requires **authenticated** at the WebFilterChain, then `ReportService.read` additionally requires `SCOPE_reports.read`.
+- `DELETE /api/reports/{id}` requires `ROLE_ADMIN` at the WebFilterChain, then `ReportService.delete` additionally requires `ROLE_SUPERVISOR` at method security.
+- Other paths are denied.
 
-Với Spring Boot WebFlux, dependencies minh họa:
+With Spring Boot WebFlux, illustrative dependencies:
 
 ~~~kotlin
 dependencies {
@@ -92,7 +92,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình dùng Basic authentication và dữ liệu người dùng riêng cho bài học. Điều này giúp kiểm thử ranh giới WebFilter/method mà không cần authorization server ngoài:
+The configuration uses Basic authentication and dedicated lesson users. This allows testing WebFilter/method boundaries without an external authorization server:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -150,11 +150,11 @@ class ReportSecurityConfig {
 }
 ~~~
 
-`{noop}` chỉ dùng với mật khẩu giả trong test/demo; không lưu mật khẩu production như vậy. Với test request HTTP, chính `MapReactiveUserDetailsService` này xác minh username/password. Còn `mockUser()` cung cấp Authentication giả lập để tập trung vào phân quyền.
+`{noop}` is only for mock passwords in tests/demos; never store production passwords like this. For real HTTP credential tests, this `MapReactiveUserDetailsService` verifies username/password. Meanwhile `mockUser()` supplies a simulated Authentication to focus on authorization.
 
-Ở các rule trên, `hasRole("ADMIN")` mặc định kiểm tra authority `ROLE_ADMIN`. `hasAuthority("SCOPE_reports.read")` trong service sẽ kiểm tra đúng chuỗi authority được cung cấp. Scope OAuth2 và role không tự động tương đương.
+In the rules above, `hasRole("ADMIN")` checks the `ROLE_ADMIN` authority by default. `hasAuthority("SCOPE_reports.read")` in the service checks the exact authority string provided. OAuth2 scopes and roles are not automatically equivalent.
 
-### Controller chỉ định tuyến và gọi service
+### Controller Only Routes and Invokes the Service
 
 ~~~java
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -191,7 +191,7 @@ class ReportController {
 }
 ~~~
 
-### Service kiểm tra quyền ở ranh giới phương thức
+### Service Enforces Permissions at the Method Boundary
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -213,29 +213,29 @@ class ReportService {
 }
 ~~~
 
-Hai phương thức trên là minh họa hành vi; `delete` chỉ trả chuỗi và không thực sự xóa database. Khi áp dụng vào hệ thống có dữ liệu thật, cần thêm quy tắc chủ sở hữu/tenant nếu nghiệp vụ đòi hỏi và kiểm soát thao tác ghi an toàn.
+Both methods illustrate behavior; `delete` simply returns a string without actually deleting from a database. When applying this to systems with real data, add owner/tenant rules if business requirements dictate and guard write operations safely.
 
-`@EnableReactiveMethodSecurity` đăng ký method-security interceptor. `@PreAuthorize` được đánh giá khi method được gọi qua **Spring-managed bean/proxy** trong security context thích hợp. Nó vẫn có thể bảo vệ service khi service được gọi từ một nơi không phải controller. Việc có annotation trong source **chưa đủ** nếu bean không được Spring quản lý hoặc cấu hình chưa bật method security.
+`@EnableReactiveMethodSecurity` registers the method-security interceptor. `@PreAuthorize` is evaluated when the method is invoked through a **Spring-managed bean/proxy** with a suitable security context. It continues protecting the service even when called from somewhere other than a controller. Having the annotation in source code **is not enough** if the bean is unmanaged by Spring or method security configuration is disabled.
 
-## 4. Ma trận tách lỗi HTTP layer và method layer
+## 4. Matrix Separating HTTP-Layer vs. Method-Layer Errors
 
-| Request | Danh tính/authority | WebFilterChain | Method security | Kết quả HTTP thường gặp |
+| Request | Identity/Authorities | WebFilterChain | Method Security | Typical HTTP Outcome |
 | --- | --- | --- | --- | --- |
-| GET /api/health | Anonymous | `permitAll` | Không có annotation | `200` |
-| GET /api/reports/r-1 | Anonymous | Chặn vì chưa đăng nhập | Không tới service | `401` |
-| GET /api/reports/r-1 | viewer: `ROLE_USER` | Cho qua vì đã xác thực | Từ chối vì thiếu `SCOPE_reports.read` | `403` |
-| GET /api/reports/r-1 | reader: `ROLE_USER`, `SCOPE_reports.read` | Cho qua | Cho qua | `200` |
-| DELETE /api/reports/r-1 | reader: `ROLE_USER`, `SCOPE_reports.read` | Từ chối vì thiếu `ROLE_ADMIN` | Không tới service | `403` |
-| DELETE /api/reports/r-1 | admin: `ROLE_ADMIN` | Cho qua | Từ chối vì thiếu `ROLE_SUPERVISOR` | `403` |
-| DELETE /api/reports/r-1 | superadmin: `ROLE_ADMIN`, `ROLE_SUPERVISOR` | Cho qua | Cho qua | `200` |
+| GET /api/health | Anonymous | `permitAll` | No annotation | `200` |
+| GET /api/reports/r-1 | Anonymous | Blocked because unauthenticated | Does not reach service | `401` |
+| GET /api/reports/r-1 | viewer: `ROLE_USER` | Allowed because authenticated | Denied for missing `SCOPE_reports.read` | `403` |
+| GET /api/reports/r-1 | reader: `ROLE_USER`, `SCOPE_reports.read` | Allowed | Allowed | `200` |
+| DELETE /api/reports/r-1 | reader: `ROLE_USER`, `SCOPE_reports.read` | Denied for missing `ROLE_ADMIN` | Does not reach service | `403` |
+| DELETE /api/reports/r-1 | admin: `ROLE_ADMIN` | Allowed | Denied for missing `ROLE_SUPERVISOR` | `403` |
+| DELETE /api/reports/r-1 | superadmin: `ROLE_ADMIN`, `ROLE_SUPERVISOR` | Allowed | Allowed | `200` |
 
-Hai dòng `DELETE` đều trả `403` nhưng do **hai nguyên nhân khác nhau**. Chỉ nhìn status code không chỉ ra lớp nào đã chặn. Để chứng minh chính sách đúng, cần các đối chứng dương và các test gọi trực tiếp service trong phần sau.
+Both `DELETE` rows return `403` yet for **two different reasons**. Looking at the status code alone does not reveal which layer blocked the request. To prove the policies are right, you need positive control tests and direct service tests as shown below.
 
-Một request không có authentication ở endpoint chỉ cần `authenticated()` thường nhận `401` với HTTP Basic hoặc Bearer API. Trong form login, có thể nhận redirect thay vì `401`. Một service method bị từ chối trực tiếp sẽ phát lỗi `AccessDeniedException` trong Reactive publisher, không tự tạo status HTTP.
+An unauthenticated request to an endpoint requiring only `authenticated()` usually receives `401` with HTTP Basic or Bearer APIs. With form login, it may receive a redirect instead of `401`. A directly denied service method emits `AccessDeniedException` in the Reactive publisher rather than generating an HTTP status by itself.
 
-## 5. WebTestClient: kiểm tra cả filter và annotation qua HTTP
+## 5. WebTestClient: Testing Both Filters and Annotations Over HTTP
 
-`WebTestClient` cùng `spring-security-test` có thể tạo principal và authorities giả lập bằng `mockUser()`, nhờ đó từng test tập trung vào một điều kiện phân quyền. Trong Spring Boot WebFlux, cấu hình test minh họa:
+`WebTestClient` with `spring-security-test` can create simulated principals and authorities via `mockUser()`, allowing each test to isolate one authorization condition. In Spring Boot WebFlux, an illustrative test setup:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -324,15 +324,15 @@ class ReportHttpSecurityTest {
 }
 ~~~
 
-Thêm import `org.springframework.security.core.authority.SimpleGrantedAuthority` cho lớp test trên. Test `readerWithScopePassesBothLayers` chứng minh filter và method đều cho phép request; hai test `readerCannotDelete...` và `adminPassesHttpRuleButFailsServiceRule` tách lần lượt điều kiện WebFilterChain và annotation. Cả hai có thể trả `403`, nên lý do thất bại được suy ra từ chính sách đã dựng và từ các đối chứng thành công, không đơn giản từ status.
+Add the import `org.springframework.security.core.authority.SimpleGrantedAuthority` for the test class above. The `readerWithScopePassesBothLayers` test proves both the filter and method allow the request; `readerCannotDelete...` and `adminPassesHttpRuleButFailsServiceRule` isolate the WebFilterChain rule and annotation rule respectively. Both can return `403`, so the failure reason is deduced from the configured policies and positive controls rather than from the status code alone.
 
-`csrf()` được gắn vào các request DELETE vì cấu hình WebFlux mẫu vẫn bật CSRF. Nếu bỏ CSRF token, request có thể bị chặn `403` trước khi tới rule `hasRole("ADMIN")` hay `@PreAuthorize`. Một bài test âm tính khi đó có thể xanh do sai lý do. Khi kiểm thử stateless Bearer API đã chủ động tắt CSRF theo thiết kế, hãy dùng đúng security chain của API đó.
+`csrf()` is attached to DELETE requests because the sample WebFlux configuration still has CSRF enabled. Without a CSRF token, requests can be blocked with `403` before reaching `hasRole("ADMIN")` or `@PreAuthorize`. A negative test could then pass for the wrong reason. When testing stateless Bearer APIs that intentionally disable CSRF by design, use that API's actual security chain.
 
-`mockUser()` **không xác minh password** qua `MapReactiveUserDetailsService`. Nó đặt principal đã authenticated vào request test để cô lập điều kiện authorization. Muốn kiểm tra authentication và phân quyền qua HTTP thật, dùng header Basic hoặc Bearer theo cơ chế của ứng dụng.
+`mockUser()` **does not verify passwords** against `MapReactiveUserDetailsService`. It injects an authenticated principal into the test request to isolate authorization conditions. To test authentication and authorization over real HTTP, send Basic or Bearer headers per your application's mechanism.
 
-## 6. StepVerifier: kiểm tra riêng method security không cần HTTP
+## 6. StepVerifier: Testing Method Security Independently Without HTTP
 
-Khi gọi service trực tiếp, không có `SecurityWebFilterChain` xử lý path. Vì thế ta có thể chứng minh annotation vẫn thực hiện công việc của nó độc lập với HTTP:
+When calling the service directly, no `SecurityWebFilterChain` inspects the path. Thus we can prove annotations still enforce rules independently of HTTP:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -385,21 +385,21 @@ class ReportReactiveMethodSecurityTest {
 }
 ~~~
 
-Ví dụ này sử dụng **bean `ReportService` được inject từ Spring**, có bật `@EnableReactiveMethodSecurity`. `@WithMockUser` của Spring Security Test giúp cung cấp security context cho publisher trong test; `StepVerifier` thực hiện subscription và xác nhận giá trị hoặc lỗi thực sự được phát ra.
+This example uses a **Spring-injected `ReportService` bean**, with `@EnableReactiveMethodSecurity` enabled. Spring Security Test's `@WithMockUser` supplies the security context to the publisher under test; `StepVerifier` subscribes and verifies the emitted value or error.
 
-Ca `methodAllowsDeleteWithoutCheckingHttpAdminRole` là bằng chứng quan trọng: user chỉ có `ROLE_SUPERVISOR` gọi `reports.delete(...)` trực tiếp **thành công** vì method annotation yêu cầu đúng role ấy; nếu cùng user gọi HTTP DELETE thì WebFilterChain cần thêm `ROLE_ADMIN` và sẽ từ chối. Hai chính sách không tự động hợp nhất ở mọi nơi.
+The `methodAllowsDeleteWithoutCheckingHttpAdminRole` case is crucial evidence: a user holding only `ROLE_SUPERVISOR` calling `reports.delete(...)` directly **succeeds** because the method annotation requires that exact role; if the same user sends an HTTP DELETE, the WebFilterChain additionally requires `ROLE_ADMIN` and denies it. The two policies do not automatically merge everywhere.
 
-Không nên kiểm tra method security bằng việc chỉ gọi `reports.read("r-1")` rồi dừng; một publisher Reactive phải được subscribe mới thực thi toàn bộ chain. `StepVerifier` giúp làm rõ cả trường hợp thành công, phát lỗi và hoàn thành rỗng.
+Never test method security by calling `reports.read("r-1")` and stopping; a Reactive publisher must be subscribed to in order to execute the full chain. `StepVerifier` makes success, error, and empty-completion outcomes explicit.
 
-Nếu muốn bảo vệ mọi lời gọi service bằng cả điều kiện ADMIN và SUPERVISOR, hãy đặt **cả hai điều kiện trong method policy** (hoặc một policy chung), thay vì giả định nó luôn được gọi từ URL đã bảo vệ. Điều này quan trọng khi service được tái sử dụng bởi scheduled job, consumer hoặc service khác.
+If you want every service call protected by both ADMIN and SUPERVISOR conditions, put **both conditions in the method policy** (or a shared policy), instead of assuming it is always called from a protected URL. This matters when the service is reused by scheduled jobs, message consumers, or other services.
 
-### Không có HTTP thì không có mã 401/403
+### Without HTTP There Are No 401/403 Codes
 
-`AccessDeniedException` từ một method test là exception trong luồng Reactive. `401`/`403` chỉ xuất hiện khi exception đó được xử lý trong bối cảnh web qua Spring Security exception translation hoặc handler của ứng dụng. Nếu gọi service trực tiếp từ mã ngoài HTTP, chính caller phải quyết định xử lý lỗi thế nào.
+`AccessDeniedException` in a method test is an exception in the Reactive stream. `401`/`403` only arise when that exception is handled in a web context via Spring Security exception translation or application handlers. If calling a service directly from non-HTTP code, the caller itself decides how to handle the error.
 
-## 7. Gửi HTTP Basic thật để kiểm tra đường xác thực
+## 7. Sending Real HTTP Basic Credentials to Test the Authentication Path
 
-Với `MapReactiveUserDetailsService` ở mục 3, dùng header `Authorization: Basic ...` sẽ đi qua bộ lọc xác thực HTTP thay vì chỉ giả lập danh tính:
+With `MapReactiveUserDetailsService` from Section 3, sending an `Authorization: Basic ...` header traverses the HTTP authentication filter rather than merely mocking identity:
 
 ~~~java
 @Test
@@ -428,20 +428,20 @@ void correctViewerPasswordStillLacksServiceScope() {
 }
 ~~~
 
-Đưa các phương thức trên vào lớp `ReportHttpSecurityTest`. Trường hợp mật khẩu sai giúp phân biệt lỗi **authentication** từ provider với lỗi **authorization** ở method. Ca viewer có mật khẩu đúng mà thiếu scope cho thấy authentication thành công không tự động cấp quyền nghiệp vụ.
+Add these methods to `ReportHttpSecurityTest`. The wrong-password case distinguishes **authentication** failures from the provider vs. **authorization** failures at the method. The viewer case with the right password yet missing scope shows that successful authentication does not automatically grant business permissions.
 
-Ví dụ vẫn chỉ kiểm tra user store in-memory. Một hệ thống LDAP, OAuth2 Login hoặc JWT Resource Server cần kiểm thử thêm connector/decoder thật khi mục tiêu là chứng minh toàn bộ quá trình xác thực.
+The example still tests an in-memory user store. LDAP, OAuth2 Login, or JWT Resource Server setups require additional tests exercising real connectors/decoders when the goal is proving the full authentication process.
 
-## 8. JWT, OAuth2 và OIDC giả lập không thay thế security flow
+## 8. Simulated JWT, OAuth2, and OIDC Do Not Replace Security Flows
 
-Trong WebFlux Resource Server, `mockJwt()` tạo `JwtAuthenticationToken` phục vụ test:
+In a WebFlux Resource Server, `mockJwt()` creates a `JwtAuthenticationToken` for tests:
 
 ~~~java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockJwt;
 
-// Đặt đoạn này trong test context bật JWT Resource Server.
+// Place this in a test context with JWT Resource Server enabled.
 WebTestClient jwtReaderClient = client.mutateWith(
     mockJwt()
         .jwt(jwt -> jwt.subject("reader"))
@@ -452,107 +452,107 @@ jwtReaderClient.get().uri("/api/reports/r-1")
     .expectStatus().isOk();
 ~~~
 
-Vì `mockJwt()` đặt sẵn authentication, kết quả có thể chứng minh hai chính sách WebFilter/method xét đúng authorities, nhưng **không chứng minh** một JWT đã ký thật được decode. Không ghép snippet này vào test context chỉ bật HTTP Basic rồi kết luận Resource Server hoạt động. Để kiểm chứng chữ ký, issuer, audience và `exp`, phải gửi JWT thật qua `Authorization: Bearer ...` và cho `ReactiveJwtDecoder` chạy.
+Because `mockJwt()` pre-populates authentication, the result proves WebFilter/method policies check the right authorities, but **does not prove** a real signed JWT gets decoded. Never drop this snippet into a test context that only enables HTTP Basic and conclude Resource Server works. To verify signatures, issuer, audience, and `exp`, send a real JWT via `Authorization: Bearer ...` and let `ReactiveJwtDecoder` execute.
 
-Spring Security Test cũng có `mockOAuth2Login()` và `mockOidcLogin()` dành cho request với danh tính OAuth2/OIDC đã giả lập. Chúng giúp tập trung vào phân quyền method và HTTP, nhưng không chạy authorization code, PKCE, xác minh ID token hay trao đổi token với nhà cung cấp danh tính. Khi muốn kiểm tra OAuth2 Client hoặc OIDC Login thực, cần test tích hợp riêng với provider được kiểm soát.
+Spring Security Test also provides `mockOAuth2Login()` and `mockOidcLogin()` for requests with simulated OAuth2/OIDC identities. They keep focus on method and HTTP authorization, without running authorization code, PKCE, ID token verification, or token exchange with an identity provider. When testing real OAuth2 Client or OIDC Login, write dedicated integration tests with a controlled provider.
 
-Scope OAuth2 theo convention thường được ánh xạ thành authority `SCOPE_reports.read`. Nó **không tự trở thành `ROLE_ADMIN` hoặc `ROLE_SUPERVISOR`**. Để chuyển từ JWT/opaque token claims sang role nghiệp vụ, cần một converter rõ ràng và test đúng converter ấy.
+By convention, OAuth2 scopes typically map to `SCOPE_reports.read`. They **do not automatically become `ROLE_ADMIN` or `ROLE_SUPERVISOR`**. Mapping JWT/opaque token claims into business roles requires an explicit converter and tests covering that converter.
 
-## 9. Những trường hợp method security không được áp dụng như mong đợi
+## 9. Cases Where Method Security Does Not Apply as Expected
 
-### Chưa bật @EnableReactiveMethodSecurity
+### Missing @EnableReactiveMethodSecurity
 
-Một phương thức có `@PreAuthorize` trong source không đủ để kích hoạt bảo vệ; cần cấu hình `@EnableReactiveMethodSecurity` trong application/test context. Nếu annotation chưa được áp dụng, phép kiểm tra role không chạy và service có thể trả kết quả bình thường dù principal không đủ quyền.
+Having `@PreAuthorize` on a method in source code is not enough to activate protection; `@EnableReactiveMethodSecurity` must be configured in the application/test context. If the annotation is inactive, role checks never run and the service can return normal results even for unauthorized principals.
 
-Việc có test WebFilterChain trả `401` ở một endpoint không chứng minh method interceptor đã được bật. Nên có ít nhất một test gọi trực tiếp service bằng `@WithMockUser` không đủ quyền và kỳ vọng `AccessDeniedException`.
+Having a WebFilterChain test return `401` on an endpoint does not prove method interceptors are enabled. Include at least one test invoking the service directly with an unauthorized `@WithMockUser` expecting `AccessDeniedException`.
 
-### Gọi object bằng new thay vì Spring bean
+### Instantiating Objects with new Instead of a Spring Bean
 
 ~~~java
-// Đây chỉ là object Java thông thường, không đi qua method-security proxy.
+// This is just a plain Java object; it does not go through the method-security proxy.
 ReportService direct = new ReportService();
 
-// Lời gọi này không tự kiểm tra @PreAuthorize.
+// This call does not automatically enforce @PreAuthorize.
 Mono<String> result = direct.read("r-1");
 ~~~
 
-Đối tượng trên không được Spring quản lý, nên annotation không được thực thi. Muốn test method security, inject `ReportService` từ Spring context hoặc lấy đúng bean đã được Spring tạo proxy. Đừng để một test trực tiếp `new` service rồi kết luận annotation bảo vệ thành công.
+That object is not Spring-managed, so annotations are not enforced. To test method security, inject `ReportService` from the Spring context or obtain the Spring-proxied bean. Never instantiate a service directly with `new` in a test and claim annotation protection works.
 
-### Self-invocation trong cùng bean
+### Self-Invocation Within the Same Bean
 
-Giả sử service có phương thức `getInternalReport()` gọi một phương thức `securedRead()` được annotate ngay trong cùng class. Với cơ chế proxy, lời gọi `this.securedRead()` có thể không đi qua interceptor, nên không thực hiện `@PreAuthorize` như một caller từ bên ngoài. Đây là lỗi kiến trúc thường gặp khi dùng AOP security.
+Suppose a service has a `getInternalReport()` method calling an annotated `securedRead()` method in the same class. With proxy mechanisms, `this.securedRead()` may bypass the interceptor, failing to enforce `@PreAuthorize` as an external call would. This is a common architectural pitfall with AOP security.
 
-Nếu cần bảo vệ ranh giới đó, cân nhắc tách phương thức cần bảo vệ sang một Spring bean riêng, gọi qua bean/proxy, hoặc đưa phép kiểm tra chính sách vào logic service một cách rõ ràng.
+If that boundary needs protection, consider moving the protected method to a separate Spring bean, invoking through the bean/proxy, or enforcing policy checks explicitly inside service logic.
 
-### Reactor Context bị mất hoặc subscription khác
+### Lost Reactor Context or Separate Subscriptions
 
-Publisher Reactive chỉ thực thi khi có subscription. Việc tự tạo callback, kết thúc pipeline bằng `subscribe()` ở một nơi khác, hoặc phối hợp cơ chế bất đồng bộ bên ngoài Reactor có thể khiến security context không được truyền như dự kiến. Với các operator Reactor tiêu chuẩn, context được truyền theo cơ chế Reactor, không nhất thiết mất khi đơn thuần đổi scheduler.
+Reactive publishers execute only upon subscription. Creating manual callbacks, ending a pipeline with `subscribe()` elsewhere, or coordinating async mechanisms outside Reactor can prevent the security context from propagating as expected. With standard Reactor operators, context propagates per Reactor rules and is not automatically lost simply by switching schedulers.
 
-Khi viết test, dùng `StepVerifier` subscribe ngay trên publisher và thiết lập đúng identity. Nếu không dùng `@WithMockUser`, có thể dùng `contextWrite(ReactiveSecurityContextHolder.withAuthentication(authentication))` trong một test được kiểm soát như ở mục 2.
+When writing tests, use `StepVerifier` directly on the publisher and configure identity properly. If not using `@WithMockUser`, use `contextWrite(ReactiveSecurityContextHolder.withAuthentication(authentication))` in a controlled test as in Section 2.
 
-### Phương thức không trả Publisher
+### Methods Not Returning a Publisher
 
-Reactive method security được thiết kế để làm việc với Reactive streams và Reactor Context. Với một ứng dụng WebFlux có các phương thức imperative hoặc blocking, cần hiểu rõ phiên bản/cách cấu hình hỗ trợ method-security tương ứng. Đừng chuyển một method Reactive sang trả giá trị đồng bộ rồi mặc định interceptor vẫn thực thi với cùng ngữ nghĩa context.
+Reactive method security is designed for Reactive streams and Reactor Context. For WebFlux applications containing imperative or blocking methods, verify how your version/configuration supports method security for those signatures. Never switch a Reactive method to return a synchronous value and assume the interceptor still executes with identical context semantics.
 
-### Không đi qua Spring Security filter chain trong HTTP test
+### Bypassing the Spring Security Filter Chain in HTTP Tests
 
-Nếu dựng `WebTestClient` chỉ gắn trực tiếp vào controller hoặc handler mà không tích hợp Spring Security, request có thể không chạy `SecurityWebFilterChain`. Khi cần kiểm thử filter, dùng `@SpringBootTest` với `@AutoConfigureWebTestClient` để tải đúng ứng dụng, hoặc dùng `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()` trên WebFlux application context có cấu hình bảo mật.
+If you build `WebTestClient` bound directly to a controller or handler without Spring Security integration, requests may never execute `SecurityWebFilterChain`. When filters must be tested, use `@SpringBootTest` with `@AutoConfigureWebTestClient` to load the full application, or `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()` on a WebFlux application context with security configuration.
 
-Test chỉ chạy controller có thể vẫn gọi một service có `@PreAuthorize` và trả `403`. Kết quả đó chứng minh method security ở service, nhưng không đủ để kết luận HTTP matcher, CSRF hoặc authentication filter đã được áp dụng.
+A controller-only test may still invoke a `@PreAuthorize` service and return `403`. That proves service method security, yet is insufficient to conclude HTTP matchers, CSRF, or authentication filters are active.
 
-## 10. Khi cả hai lớp có điều kiện khác nhau, chọn nơi đặt quy tắc
+## 10. When Both Layers Have Different Rules, Choosing Where to Place Policies
 
-Một quy tắc API thường phù hợp với WebFilterChain khi nó gắn chặt với HTTP, ví dụ:
+An API rule generally fits WebFilterChain when it is tightly tied to HTTP, for example:
 
-- Endpoint công khai hay yêu cầu đăng nhập.
-- Giới hạn `GET`, `POST`, `DELETE` trên từng path.
-- Cơ chế Bearer/Basic, CSRF, CORS, session và authentication entry point.
+- Public endpoints vs. requiring login.
+- Restricting `GET`, `POST`, `DELETE` per path.
+- Bearer/Basic mechanisms, CSRF, CORS, sessions, and authentication entry points.
 
-Một quy tắc thường phù hợp với method security hoặc domain policy khi nó cần bảo vệ **nghiệp vụ được gọi từ nhiều nơi**, ví dụ:
+A rule generally fits method security or domain policies when it must protect **business logic invoked from multiple places**, for example:
 
-- Chỉ nhân viên có quyền phê duyệt mới được gọi `approveInvoice(...)`.
-- Chỉ một số scopes mới được xuất dữ liệu nhạy cảm.
-- Một phương thức service chỉ được phép thực hiện trên tài nguyên của tenant hoặc chủ sở hữu hiện tại.
+- Only employees with approval authority may call `approveInvoice(...)`.
+- Only certain scopes may export sensitive data.
+- A service method may operate only on resources belonging to the current tenant or owner.
 
-Hai lớp có thể bổ sung nhau. Nhưng khi một yêu cầu nghiệp vụ phải giữ đúng dù không còn HTTP controller, **không được chỉ dựa vào WebFilterChain**. Đối với logic chủ sở hữu phức tạp, một policy/domain service kiểm tra principal và dữ liệu từ database đáng tin cậy có thể dễ bảo trì hơn việc nhồi mọi điều kiện vào expression.
+The two layers can complement each other. However, when a business rule must hold even outside an HTTP controller, **never rely solely on WebFilterChain**. For complex ownership logic, a policy/domain service checking the principal and trusted database records can be easier to maintain than stuffing every condition into expressions.
 
-Một điểm khác biệt nữa là **thứ tự đánh giá**. Request thường phải vượt qua WebFilterChain mới tới controller/service; nếu bị chặn ở HTTP layer thì method security không có cơ hội chạy. Ngược lại, một lời gọi service trực tiếp không có HTTP request sẽ chỉ đi qua các cơ chế ở ranh giới method và business layer.
+Another difference is **evaluation order**. Requests normally pass WebFilterChain before reaching controllers/services; if blocked at the HTTP layer, method security never runs. Conversely, direct non-HTTP service calls pass only through method-boundary and business-layer checks.
 
-## 11. Ma trận kiểm thử để tránh các test "xanh sai lý do"
+## 11. Test Matrix to Avoid "Green for the Wrong Reason" Tests
 
-| Câu hỏi kiểm chứng | Thiết lập tốt nhất | Bằng chứng nên thu |
+| Verification Question | Best Setup | Evidence to Collect |
 | --- | --- | --- |
-| URL có yêu cầu đăng nhập không? | Gửi request không credentials bằng WebTestClient | `401`/redirect đúng hợp đồng |
-| Path GET có được phép nhưng DELETE bị chặn không? | Dùng cùng principal, thay HTTP method | Kết quả từng method theo policy |
-| WebFilterChain có yêu cầu ADMIN không? | DELETE với user chỉ có SUPERVISOR và CSRF hợp lệ | `403` trước khi vào service |
-| Method có yêu cầu SUPERVISOR không? | Gọi service bean bằng `@WithMockUser(roles="ADMIN")` | `AccessDeniedException` |
-| Hai lớp cùng cho phép không? | DELETE với ADMIN + SUPERVISOR và CSRF hợp lệ | `200`, body thành công |
-| Method security có thực sự bật không? | Gọi service bean trực tiếp với scope thiếu | Publisher phát `AccessDeniedException` |
-| HTTP Basic có xác thực mật khẩu không? | Gửi header Basic đúng/sai | `200`/`401` theo dữ liệu user store |
-| JWT có được decode, xác minh chữ ký không? | Bearer JWT ký thật qua decoder trong một test riêng | Token hợp lệ thành công, token sai chữ ký nhận `401` |
-| Service có hoạt động khi không bắt nguồn từ HTTP không? | Test direct bean + Reactor Context | Chính sách method vẫn được thực thi |
-| CSRF có làm sai kết quả test phân quyền không? | Gửi CSRF hợp lệ với request thay đổi dữ liệu | `403` xuất phát từ chính sách cần test |
+| Does the URL require login? | Send unauthenticated request via WebTestClient | `401`/redirect per contract |
+| Is GET permitted on a path while DELETE is blocked? | Same principal, vary HTTP method | Per-method outcomes matching policy |
+| Does WebFilterChain require ADMIN? | DELETE with user having only SUPERVISOR and valid CSRF | `403` before entering service |
+| Does the method require SUPERVISOR? | Call service bean with `@WithMockUser(roles="ADMIN")` | `AccessDeniedException` |
+| Do both layers allow together? | DELETE with ADMIN + SUPERVISOR and valid CSRF | `200`, success body |
+| Is method security actually enabled? | Call service bean directly with missing scope | Publisher emits `AccessDeniedException` |
+| Does HTTP Basic verify passwords? | Send valid/invalid Basic headers | `200`/`401` per user store data |
+| Are JWTs decoded and signatures verified? | Real signed Bearer JWT via decoder in a separate test | Valid token succeeds, bad signature gets `401` |
+| Does the service work when not originating from HTTP? | Direct bean test + Reactor Context | Method policy still enforced |
+| Is CSRF distorting authorization tests? | Send valid CSRF on state-changing requests | `403` originates from the policy under test |
 
-**Đối chứng dương quan trọng ngang test âm tính.** Nếu tất cả GET đều `403` do security context lỗi, test “viewer bị cấm” vẫn xanh dù WebFilter hoặc method policy đang cấu hình sai. Luôn có test reader được `200` với `SCOPE_reports.read` và superadmin được `200` với đủ hai role.
+**Positive controls are just as critical as negative tests.** If all GETs return `403` due to a broken security context, a "viewer is forbidden" test still passes even when the WebFilter or method policy is misconfigured. Always test that `reader` gets `200` with `SCOPE_reports.read` and `superadmin` gets `200` with both roles.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. **Tắt method security trong một test context riêng.** Giữ rule GET chỉ `authenticated()` ở WebFilterChain. Gửi viewer đã đăng nhập và quan sát method `@PreAuthorize` không còn chặn khi interceptor không được kích hoạt. Khôi phục cấu hình và chứng minh test bắt đầu trả `403`.
-2. **Tắt rule HTTP trong một test context riêng.** Cho phép HTTP DELETE nhưng giữ `@PreAuthorize("hasRole('SUPERVISOR')")`. Gửi admin không có SUPERVISOR và xác minh vẫn bị chặn bởi service.
-3. **Đảo hai role.** Dùng user chỉ có SUPERVISOR gọi HTTP DELETE (bị WebFilterChain chặn), rồi gọi trực tiếp `ReportService.delete` bằng `StepVerifier` (được method cho qua). Giải thích vì sao kết quả khác nhau.
-4. **Thử dùng `new ReportService()`.** So sánh với bean inject từ Spring và giải thích vai trò của method interceptor/proxy; không xem thử nghiệm `new` là bằng chứng bảo mật production.
-5. **Kiểm tra CSRF.** Bỏ `csrf()` khỏi test DELETE và quan sát kết quả. Thêm lại CSRF rồi so sánh test âm tính/dương tính để xác nhận đang kiểm tra đúng lớp.
-6. **So sánh mock và Basic thật.** Kiểm tra một reader bằng `mockUser().authorities(...)` và một reader qua Basic header, sau đó thử mật khẩu sai. Giải thích vì sao mock không phát hiện lỗi xác thực.
-7. **Chuyển sang JWT Resource Server.** Dùng `mockJwt()` để kiểm tra authorities tại HTTP và method, rồi dùng JWT ký thật qua `ReactiveJwtDecoder` trong test khác để kiểm tra `401` do chữ ký sai/hết hạn.
-8. **Thêm owner vào business policy.** Cho `read(id)` chỉ trả báo cáo thuộc principal hiện tại; dùng `Mono<Boolean>` của reactive repository và kiểm tra cả `Mono.empty()`, `Mono.error(...)` lẫn owner sai.
-9. **Kiểm tra self-invocation.** Thêm một method gọi method có `@PreAuthorize` trong cùng bean; so sánh kết quả với lời gọi qua bean riêng, rồi điều chỉnh thiết kế để policy luôn được thực thi.
-10. **Tách lớp test theo trách nhiệm.** Viết một suite WebTestClient cho filter + HTTP behavior và một suite StepVerifier cho method boundary. Ghi rõ mỗi suite chứng minh điều gì và còn giới hạn gì.
+1. **Disable method security in an isolated test context.** Keep the WebFilterChain GET rule at `authenticated()`. Send a logged-in viewer and observe that `@PreAuthorize` no longer blocks when the interceptor is disabled. Restore the config and confirm the test starts returning `403`.
+2. **Relax the HTTP rule in an isolated test context.** Permit HTTP DELETE while keeping `@PreAuthorize("hasRole('SUPERVISOR')")`. Send an admin without SUPERVISOR and confirm the service still blocks it.
+3. **Swap the two roles.** Use a user with only SUPERVISOR to call HTTP DELETE (blocked by WebFilterChain), then call `ReportService.delete` directly via `StepVerifier` (allowed by method). Explain why the outcomes differ.
+4. **Try `new ReportService()`.** Compare with the Spring-injected bean and explain the role of the method interceptor/proxy; never treat a `new` experiment as production security proof.
+5. **Check CSRF.** Remove `csrf()` from a DELETE test and observe the outcome. Re-add CSRF and compare negative/positive tests to confirm you are testing the intended layer.
+6. **Compare mocks and real Basic.** Test `reader` with `mockUser().authorities(...)` and via a Basic header, then try a wrong password. Explain why mocks do not detect authentication errors.
+7. **Switch to JWT Resource Server.** Use `mockJwt()` to check authorities at HTTP and method layers, then send real signed JWTs through `ReactiveJwtDecoder` in another test to verify `401` on invalid signatures/expiration.
+8. **Add owner to business policy.** Make `read(id)` return only reports owned by the current principal; use a reactive repository's `Mono<Boolean>` and test `Mono.empty()`, `Mono.error(...)`, and wrong owner.
+9. **Test self-invocation.** Add a method calling a `@PreAuthorize` method in the same bean; compare with calling through a separate bean, then adjust design so the policy always applies.
+10. **Split test suites by responsibility.** Write a WebTestClient suite for filters + HTTP behavior and a StepVerifier suite for method boundaries. Document what each suite proves and what limitations remain.
 
-### Kết quả cần đạt
+### Target Outcomes
 
-Sau bài học, người học cần giải thích được: **WebFilterChain bảo vệ request HTTP**, còn **Reactive method security bảo vệ lời gọi Spring bean trong Reactor security context**. Hai lớp có thể cùng chặn một request nhưng vì các điều kiện khác nhau. Kiểm thử có chất lượng phải phân biệt `401` do xác thực thất bại, `403` do thiếu quyền HTTP hoặc method, và `AccessDeniedException` trong một publisher được kiểm thử trực tiếp. `mockUser()`, `@WithMockUser` và `mockJwt()` hỗ trợ kiểm thử phân quyền; khi yêu cầu xác minh authentication thực tế, phải bổ sung request HTTP Basic/Bearer qua filter/provider/decoder tương ứng.
+After this lesson, learners should be able to explain: **WebFilterChain protects HTTP requests**, while **Reactive method security protects Spring bean calls inside the Reactor security context**. Both layers can block the same request for different reasons. High-quality testing distinguishes `401` from authentication failures, `403` from HTTP or method permission failures, and `AccessDeniedException` in a directly tested publisher. `mockUser()`, `@WithMockUser`, and `mockJwt()` aid authorization testing; when real authentication verification is required, supplement them with HTTP Basic/Bearer requests through the corresponding filter/provider/decoder.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Reactive HTTP Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html)
 - [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html)

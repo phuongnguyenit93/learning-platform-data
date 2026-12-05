@@ -1,54 +1,54 @@
-# Ẩn lệnh khỏi trợ giúp theo khả năng của phiên bản
+# Hiding Commands from Help Based on Version Capabilities
 
-Một ứng dụng Spring Shell có thể chứa các command dành cho bảo trì, chẩn đoán, hỗ trợ vận hành hoặc thử nghiệm nội bộ. Những lệnh này vẫn cần được đăng ký để người có trách nhiệm sử dụng, nhưng không nhất thiết phải xuất hiện trong danh sách `help` hoặc gợi ý hoàn thành dành cho người dùng thông thường. Spring Shell có metadata `hidden` để biểu thị command như vậy; cách khai báo phụ thuộc phiên bản và mô hình đăng ký.
+A Spring Shell application may contain commands meant for maintenance, diagnostics, operational support, or internal testing. These commands still need to be registered for authorized operators, yet do not necessarily need to appear in `help` listings or completion suggestions for regular users. Spring Shell provides `hidden` metadata to mark such commands; how you declare it depends on the version and registration model.
 
-Điểm quan trọng là **ẩn command chỉ hạn chế khả năng khám phá**. Người biết chính xác tên lệnh và các đối số vẫn có thể gọi command. Vì vậy, `hidden` không thay thế kiểm tra quyền truy cập trong ứng dụng.
+A crucial point is that **hiding a command only limits discoverability**. Anyone who knows the exact command name and arguments can still invoke it. Therefore, `hidden` does not replace access control checks in the application.
 
-## Hidden command ảnh hưởng đến những gì?
+## What does a hidden command affect?
 
-Trong tài liệu Spring Shell 3.2.x–3.4.x, một command được đánh dấu hidden bị loại khỏi các bề mặt khám phá sau:
+In Spring Shell 3.2.x–3.4.x documentation, a command marked hidden is excluded from the following discovery surfaces:
 
-- Danh sách command của `help`.
-- Trang trợ giúp chi tiết khi người dùng yêu cầu `help <command>`; shell phản hồi như command không tồn tại.
-- Gợi ý hoàn thành command trong phiên tương tác.
+- The `help` command listing.
+- The detailed help page when a user runs `help <command>`; the shell responds as if the command does not exist.
+- Command completion suggestions in an interactive session.
 - Bash completion.
 
-Command vẫn tồn tại trong cấu trúc đăng ký và vẫn có thể thực thi nếu người dùng biết tên cùng các tùy chọn cần thiết. Do đó, ẩn command không đồng nghĩa với xóa command khỏi ứng dụng, làm command unavailable hoặc chặn lời gọi.
+The command still exists in the registration structure and can still be executed if the user knows its name and required options. Consequently, hiding a command is not the same as removing it from the application, making it unavailable, or blocking invocation.
 
 ```mermaid
 flowchart TD
-    A[Command được đăng ký] --> B{Metadata hidden?}
-    B -- Không --> C[Hiển thị trong help và completion]
-    B -- Có --> D[Ẩn khỏi các bề mặt khám phá được hỗ trợ]
-    C --> E[Người dùng tra cứu tên command]
-    D --> F[Người dùng cần biết tên command]
-    E --> G[Parser phân giải command]
+    A[Command is registered] --> B{Hidden metadata?}
+    B -- No --> C[Shown in help and completion]
+    B -- Yes --> D[Hidden from supported discovery surfaces]
+    C --> E[User looks up command name]
+    D --> F[User must know command name]
+    E --> G[Parser resolves command]
     F --> G
-    G --> H{Command tồn tại và khả dụng?}
-    H -- Có --> I[Thực thi command]
-    H -- Không --> J[Trả thông báo phù hợp]
+    G --> H{Command exists and is available?}
+    H -- Yes --> I[Execute command]
+    H -- No --> J[Return appropriate message]
 ```
 
-Sơ đồ cho thấy metadata hidden không xóa command khỏi registry và không tự ngăn parser phân giải tên. Khi kiểm thử, cần kiểm tra riêng việc ẩn khỏi help/completion và khả năng thực thi bằng tên đầy đủ.
+The diagram shows that `hidden` metadata neither removes the command from the registry nor prevents the parser from resolving its name. When testing, verify hiding from help/completion separately from direct execution by full name.
 
-## Chọn cách khai báo theo phiên bản
+## Choosing a declaration approach by version
 
-Khả năng ẩn bằng annotation đã thay đổi giữa các bản Spring Shell. Không nên suy ra rằng một thuộc tính có trong Javadoc của một bản mới cũng được hỗ trợ trong mọi bản cũ.
+Support for hiding via annotations has changed across Spring Shell releases. Do not assume an attribute present in Javadoc for a newer release is supported in every older version.
 
-| Phiên bản được tài liệu xác nhận | Mô hình programmatic | Mô hình annotation |
+| Documented version | Programmatic model | Annotation model |
 |---|---|---|
-| Spring Shell 3.0.x–3.3.x, gồm tài liệu 3.2.8 và 3.3.4 | `CommandRegistration.Builder.hidden()` hoặc `hidden(true)` | Tài liệu ghi rõ hidden command chưa được hỗ trợ bằng annotation-based configuration |
-| Spring Shell 3.4.1 | `CommandRegistration.Builder.hidden()` hoặc `hidden(true)` | Tài liệu 3.4.1 vẫn ghi chưa hỗ trợ bằng annotation |
-| Spring Shell 3.4.3 | `CommandRegistration.Builder.hidden()` hoặc `hidden(true)` | Đã hỗ trợ; dùng `hidden = true` trong `@Command` để ẩn khỏi help listing |
-| Spring Shell 4.0.x | `Command.Builder.hidden(true)` hoặc constructor `AbstractCommand` có tham số `hidden` | `@Command(hidden = true)` có trong API; annotation 4.0.3 nhắm đến method (`@Target(METHOD)`) |
+| Spring Shell 3.0.x–3.3.x, including 3.2.8 and 3.3.4 docs | `CommandRegistration.Builder.hidden()` or `hidden(true)` | Docs explicitly state hidden commands are not yet supported via annotation-based configuration |
+| Spring Shell 3.4.1 | `CommandRegistration.Builder.hidden()` or `hidden(true)` | 3.4.1 docs still state not yet supported via annotations |
+| Spring Shell 3.4.3 | `CommandRegistration.Builder.hidden()` or `hidden(true)` | Supported; use `hidden = true` in `@Command` to hide from help listings |
+| Spring Shell 4.0.x | `Command.Builder.hidden(true)` or `AbstractCommand` constructor taking `hidden` | `@Command(hidden = true)` exists in API; 4.0.3 annotation targets methods (`@Target(METHOD)`) |
 
-Các mốc 3.4.1 và 3.4.3 cho thấy phải kiểm tra cả phiên bản vá. Nếu dự án đang dùng 3.4.x, hãy mở tài liệu đúng bản đang khai báo trong dependency management. Với Spring Shell 2.1.x, không dùng ví dụ hidden của 3.x/4.x nếu chưa xác minh API của bản 2.1.x cụ thể; tài liệu 2.1.1 không trình bày tính năng hidden command theo mô hình ở các bản sau.
+The 3.4.1 and 3.4.3 milestones show why checking patch versions matters. If a project uses 3.4.x, open the documentation for the exact version declared in dependency management. For Spring Shell 2.1.x, do not reuse 3.x/4.x hidden examples without verifying the specific 2.1.x API; the 2.1.1 documentation does not describe hidden commands under the later model.
 
-## Spring Shell 3.0.x–3.4.1: dùng CommandRegistration.Builder
+## Spring Shell 3.0.x–3.4.1: use CommandRegistration.Builder
 
-Ở các bản 3.0.x, 3.1.x, 3.2.x, 3.3.x và 3.4.1, tài liệu hidden command hướng dẫn dùng mô hình programmatic. Gọi `hidden()` hoặc `hidden(true)` trên `CommandRegistration.Builder` để đánh dấu registration.
+In versions 3.0.x, 3.1.x, 3.2.x, 3.3.x, and 3.4.1, hidden command documentation instructs using the programmatic model. Call `hidden()` or `hidden(true)` on `CommandRegistration.Builder` to mark the registration.
 
-Ví dụ đăng ký command chẩn đoán bằng bean:
+Example registering a diagnostic command as a bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -62,44 +62,44 @@ class InternalCommandConfiguration {
     CommandRegistration diagnosticsCommand() {
         return CommandRegistration.builder()
                 .command("diagnostics")
-                .description("Hiển thị thông tin chẩn đoán")
+                .description("Display diagnostic information")
                 .hidden()
                 .withTarget()
-                    .function(context -> "Thông tin chẩn đoán nội bộ")
+                    .function(context -> "Internal diagnostic information")
                     .and()
                 .build();
     }
 }
 ```
 
-`CommandRegistration` mô tả command, metadata và target thực thi. Khi bean được Spring Shell phát hiện và đăng ký vào `CommandCatalog`, thuộc tính hidden được giữ trong registration. Có thể dùng `.hidden(true)` để thể hiện rõ giá trị boolean hoặc `.hidden(false)` khi muốn hiển thị command.
+`CommandRegistration` describes the command, metadata, and execution target. When Spring Shell discovers the bean and registers it in `CommandCatalog`, the hidden attribute is retained in the registration. You can use `.hidden(true)` to make the boolean explicit or `.hidden(false)` when you want the command visible.
 
-Ví dụ đặt trạng thái bằng điều kiện cấu hình:
+Example setting state conditionally from configuration:
 
 ```java
 boolean hideDiagnostics = true;
 
 CommandRegistration registration = CommandRegistration.builder()
         .command("diagnostics")
-        .description("Hiển thị thông tin chẩn đoán")
+        .description("Display diagnostic information")
         .hidden(hideDiagnostics)
         .withTarget()
-            .function(context -> "Thông tin chẩn đoán nội bộ")
+            .function(context -> "Internal diagnostic information")
             .and()
         .build();
 ```
 
-Điều kiện này chỉ minh họa cách truyền giá trị vào builder. Trong ứng dụng thật, có thể lấy giá trị từ cấu hình Spring, profile hoặc feature flag. Hãy xác định rõ ai được phép bật tính năng và tránh để một cấu hình công khai vô tình phơi bày command nội bộ.
+This condition merely illustrates passing a value to the builder. In a real application, the value can come from Spring configuration, a profile, or a feature flag. Clearly define who can enable the feature and avoid letting a public configuration accidentally expose internal commands.
 
-### Vì sao không dùng @Command(hidden = true) ở các bản này?
+### Why not use @Command(hidden = true) in these versions?
 
-Tài liệu Spring Shell 3.2.8, 3.3.4 và 3.4.1 ghi rõ hidden command chưa được hỗ trợ với annotation-based configuration. Một số API annotation của các bản sau có thêm thuộc tính `hidden`, nhưng điều đó không làm cho ví dụ mới tương thích ngược với các bản cũ.
+Spring Shell 3.2.8, 3.3.4, and 3.4.1 documentation explicitly states that hidden commands are not yet supported with annotation-based configuration. Even though later annotation APIs added a `hidden` attribute, that does not make newer examples backward-compatible with older releases.
 
-Nếu dự án đang ở một trong các bản này, hãy chuyển riêng command cần ẩn sang đăng ký programmatic bằng `CommandRegistration`. Không thêm một thuộc tính annotation rồi kỳ vọng nó được xử lý khi phiên bản đang chạy chưa hỗ trợ.
+If your project is on one of these versions, move only the commands that need to be hidden to programmatic registration via `CommandRegistration`. Do not add an annotation attribute expecting it to take effect when the running version does not support it yet.
 
-## Spring Shell 3.4.3: hidden bằng annotation
+## Spring Shell 3.4.3: hiding with annotations
 
-Từ tài liệu Spring Shell 3.4.3, hidden command đã được hỗ trợ trong annotation-based configuration. Có thể đặt `hidden = true` trực tiếp trên method `@Command`:
+As of Spring Shell 3.4.3 documentation, hidden commands are supported in annotation-based configuration. You can set `hidden = true` directly on a `@Command` method:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -110,20 +110,20 @@ class DiagnosticsCommands {
 
     @Command(
             command = "diagnostics",
-            description = "Hiển thị thông tin chẩn đoán",
+            description = "Display diagnostic information",
             hidden = true
     )
     public String diagnostics() {
-        return "Thông tin chẩn đoán nội bộ";
+        return "Internal diagnostic information";
     }
 }
 ```
 
-Trong Spring Shell 3.4.3, `hidden = true` được tài liệu mô tả là ẩn command khỏi danh sách trợ giúp. Hãy chạy thử `help` và kiểm tra completion trong phiên bản thực tế nếu yêu cầu sản phẩm cần ẩn ở tất cả bề mặt khám phá. Cách kiểm tra này đặc biệt hữu ích khi nâng từ 3.4.1, nơi tài liệu còn ghi annotation-based hidden chưa được hỗ trợ.
+In Spring Shell 3.4.3, `hidden = true` is documented as hiding the command from the help listing. Test `help` and completion in the actual running version if your product requires hiding across all discovery surfaces. This check is especially helpful when upgrading from 3.4.1, where docs still stated annotation-based hiding was unsupported.
 
-## Spring Shell 4.0.x: annotation và programmatic API
+## Spring Shell 4.0.x: annotation and programmatic APIs
 
-Spring Shell 4.0.x có thuộc tính `hidden` trên annotation `org.springframework.shell.core.command.annotation.Command`. Có thể dùng annotation trên method command:
+Spring Shell 4.0.x provides the `hidden` attribute on `org.springframework.shell.core.command.annotation.Command`. You can use the annotation on a command method:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -134,18 +134,18 @@ class DiagnosticsCommands {
 
     @Command(
             name = "diagnostics",
-            description = "Hiển thị thông tin chẩn đoán",
+            description = "Display diagnostic information",
             hidden = true
     )
     public String diagnostics() {
-        return "Thông tin chẩn đoán nội bộ";
+        return "Internal diagnostic information";
     }
 }
 ```
 
-Trong API 4.0.3, `@Command` được khai báo với `@Target(METHOD)`. Vì vậy, hãy đặt `hidden = true` trên method command; không chuyển nguyên ví dụ class-level của annotation model 3.4.x sang 4.0.x.
+In the 4.0.3 API, `@Command` is declared with `@Target(METHOD)`. Therefore, place `hidden = true` on command methods; do not carry class-level examples from the 3.4.x annotation model straight into 4.0.x.
 
-Nếu đăng ký command bằng code, `Command.Builder` có phương thức `hidden(boolean)`:
+If registering commands in code, `Command.Builder` provides `hidden(boolean)`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -159,87 +159,87 @@ class InternalCommandConfiguration {
     Command diagnosticsCommand() {
         return Command.builder()
                 .name("diagnostics")
-                .description("Hiển thị thông tin chẩn đoán")
+                .description("Display diagnostic information")
                 .hidden(true)
                 .execute(context -> {
                     context.outputWriter()
-                            .println("Thông tin chẩn đoán nội bộ");
+                            .println("Internal diagnostic information");
                 });
     }
 }
 ```
 
-`Command.Builder.execute(Consumer<CommandContext>)` tạo một command thực thi phần thân lambda. `hidden(true)` lưu metadata ẩn trên command. API 4.x cũng có `AbstractCommand` với constructor nhận tham số `hidden`, nếu ứng dụng cần một lớp command chuyên biệt thay vì builder.
+`Command.Builder.execute(Consumer<CommandContext>)` creates a command that executes the lambda body. `hidden(true)` stores the hidden metadata on the command. The 4.x API also offers `AbstractCommand` with a constructor taking `hidden` if the application needs a specialized command class instead of the builder.
 
-`Command.isHidden()` cho phép đọc trạng thái hidden từ command. Trong mô hình 4.x, command vẫn được quản lý bởi `CommandRegistry`; hidden là metadata của command chứ không phải thao tác xóa command khỏi registry.
+`Command.isHidden()` lets you inspect the hidden status of a command. In the 4.x model, the command remains managed by `CommandRegistry`; `hidden` is command metadata rather than an operation that removes the command from the registry.
 
-## Ẩn, unavailable và unregister là ba việc khác nhau
+## Hiding, unavailability, and unregistering are three distinct concepts
 
-Ba cơ chế này phục vụ những mục đích khác nhau:
+These three mechanisms serve different purposes:
 
-| Cơ chế | Ý nghĩa | Có thể gọi bằng tên đã biết? |
+| Mechanism | Meaning | Callable by known name? |
 |---|---|---|
-| Hidden | Giảm khả năng khám phá trong help/completion theo hỗ trợ của phiên bản | Có; hidden command vẫn có thể thực thi |
-| Availability | Command đã đăng ký nhưng chưa được phép chạy trong trạng thái hiện tại | Không thể thực thi khi availability không đạt; shell có thể giải thích lý do |
-| Unregister | Gỡ command khỏi catalog/registry | Không thể phân giải command cho đến khi đăng ký lại |
+| Hidden | Reduces discoverability in help/completion per version support | Yes; hidden commands can still execute |
+| Availability | Command is registered but not currently permitted to run in the present state | Cannot execute when unavailable; shell can explain why |
+| Unregister | Removes the command from the catalog/registry | Cannot resolve command until registered again |
 
-Ví dụ: `diagnostics` có thể luôn tồn tại nhưng bị ẩn với người dùng thông thường; `download` có thể hiện trong help nhưng chỉ chạy sau khi kết nối; một command theo feature flag có thể được đăng ký khi bật tính năng và gỡ đăng ký khi tắt. Chọn đúng cơ chế giúp phản hồi của shell khớp với trạng thái thực tế.
+For example: `diagnostics` may always exist yet remain hidden from regular users; `download` may appear in help yet only run after connecting; a feature-flagged command may be registered when the flag turns on and unregistered when turned off. Picking the right mechanism keeps shell responses aligned with actual system state.
 
-## Hidden command không phải cơ chế bảo mật
+## Hidden commands are not a security mechanism
 
-Không dùng hidden để bảo vệ thao tác nhạy cảm như xóa dữ liệu, xuất thông tin cá nhân, thay đổi quyền hoặc chạy lệnh quản trị. Người dùng có thể biết tên command qua tài liệu cũ, lịch sử terminal, log, mã nguồn hoặc được người khác cung cấp. Tài liệu Spring Shell cũng nói rõ hidden command có thể được gọi nếu biết tên và các tùy chọn.
+Never use `hidden` to protect sensitive operations such as deleting data, exporting personal information, changing permissions, or running administrative actions. Users can discover command names through old documentation, terminal history, logs, source code, or colleagues. Spring Shell documentation explicitly warns that hidden commands remain executable if the caller knows the name and options.
 
-Nếu command cần giới hạn người dùng, hãy kiểm tra quyền tại lớp bảo mật hoặc service trước khi thực hiện nghiệp vụ. Ví dụ, command quản trị có thể kiểm tra principal/role hoặc quyền của tài khoản hiện tại; việc kiểm tra này phải chạy cả khi command được gọi trực tiếp bằng tên đầy đủ.
+If a command must restrict users, enforce authorization in the security layer or service before running business logic. For instance, an admin command can check the current principal, role, or account permissions; this check must execute even when the command is invoked directly by its full name.
 
-Nếu command không nên tồn tại trong một cấu hình triển khai, hãy cân nhắc không tạo bean hoặc không đăng ký command ở cấu hình đó. Nếu command cần biến mất trong lúc ứng dụng đang chạy, dùng thao tác unregister theo API registry/catalog của phiên bản. Hidden chỉ nên dùng khi mục tiêu là giữ command có sẵn nhưng không quảng bá trong trải nghiệm khám phá.
+If a command should not exist in a specific deployment profile, consider not creating its bean or not registering the command in that configuration. If a command must disappear while the application is running, unregister it through the version's registry/catalog API. Only use `hidden` when the goal is keeping a command available without advertising it in discovery surfaces.
 
-## Kiểm thử command đã ẩn
+## Testing hidden commands
 
-Không dừng ở việc kiểm tra annotation hoặc builder đã nhận `hidden = true`. Hãy kiểm thử hành vi người dùng nhìn thấy:
+Do not stop at verifying that the annotation or builder accepted `hidden = true`. Test the user-visible behavior:
 
-1. Chạy `help` và xác nhận command ẩn không xuất hiện trong danh sách.
-2. Chạy `help diagnostics` và xác nhận kết quả theo hành vi hidden của phiên bản.
-3. Nhấn Tab ở đầu dòng hoặc sau tiền tố liên quan và xác nhận command ẩn không được gợi ý nếu phiên bản hỗ trợ ẩn khỏi completion.
-4. Nếu ứng dụng cung cấp Bash completion, tạo lại script completion và xác nhận command ẩn không xuất hiện.
-5. Gõ chính xác `diagnostics` để xác nhận command vẫn thực thi khi thiết kế yêu cầu giữ khả năng gọi trực tiếp.
-6. Kiểm tra command có alias; xác nhận alias cũng không bị lộ trong danh sách/gợi ý khi hidden được áp dụng.
-7. Kiểm tra quyền truy cập độc lập với hidden bằng một tài khoản không đủ quyền.
-8. Chạy lại các kiểm tra sau khi nâng phiên bản Spring Shell, nhất là khi chuyển qua mốc 3.4.3 hoặc 4.0.x.
+1. Run `help` and verify the hidden command does not appear in the listing.
+2. Run `help diagnostics` and confirm the response matches the version's hidden behavior.
+3. Press Tab at the start of the line or after a relevant prefix and verify the hidden command is not suggested if your version supports hiding from completion.
+4. If the application generates Bash completion, regenerate the completion script and confirm the hidden command is omitted.
+5. Type `diagnostics` directly to confirm the command still executes when the design requires preserving direct invocation.
+6. Check commands with aliases; confirm aliases are not exposed in listings or suggestions when hidden is applied.
+7. Test access control independently of `hidden` using an unprivileged account.
+8. Re-run these checks after upgrading Spring Shell, especially when crossing 3.4.3 or 4.0.x milestones.
 
-Với Spring Shell 3.4.3, tài liệu annotation hidden nêu rõ việc ẩn khỏi help listing; cần kiểm tra thêm completion theo bản vá đang chạy nếu đây là tiêu chí nghiệm thu. Với programmatic hidden ở tài liệu 3.2.x–3.4.x, tài liệu mô tả đầy đủ help listing, detailed help, interactive completion và Bash completion.
+For Spring Shell 3.4.3, the annotation-based hidden docs state hiding from help listings; check completion behavior on your exact patch version if that is an acceptance criterion. For programmatic hiding in 3.2.x–3.4.x docs, documentation covers help listings, detailed help, interactive completion, and Bash completion.
 
-## Lỗi thường gặp
+## Common issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| `hidden` không có tác dụng với `@Command` | Phiên bản 3.x đang dùng chưa hỗ trợ annotation-based hidden | Dùng `CommandRegistration.Builder.hidden()` hoặc nâng lên bản có hỗ trợ |
-| Không biên dịch được `.hidden()` | Đang dùng nhầm API hoặc version | Kiểm tra package và Javadoc đúng phiên bản; 4.x dùng `Command.Builder.hidden(boolean)` |
-| Command không xuất hiện trong help và cũng không thể gọi | Command chưa được đăng ký, bị unregister hoặc không khả dụng | Kiểm tra registry/catalog và availability riêng biệt |
-| Command bị lộ qua alias | Kiểm tra alias chưa được ẩn/đăng ký theo cùng metadata hoặc completion cache cũ | Kiểm tra alias trong registry và tạo lại Bash completion |
-| Nghĩ rằng hidden ngăn người dùng chạy lệnh | Nhầm khả năng khám phá với phân quyền | Bổ sung kiểm tra quyền trong service hoặc security layer |
-| Nâng từ 3.4.1 lên 3.4.3 nhưng help thay đổi | Phiên bản mới đã hỗ trợ hidden qua annotation | Kiểm tra lại output help và completion sau nâng cấp |
+| `hidden` has no effect on `@Command` | Running 3.x version does not support annotation-based hiding yet | Use `CommandRegistration.Builder.hidden()` or upgrade to a supporting release |
+| `.hidden()` fails to compile | Wrong API or version in use | Check packages and Javadoc for your version; 4.x uses `Command.Builder.hidden(boolean)` |
+| Command neither appears in help nor executes | Command was not registered, was unregistered, or is unavailable | Inspect registry/catalog and availability separately |
+| Command leaks via an alias | Alias was not hidden/registered with the same metadata, or completion cache is stale | Inspect aliases in registry and regenerate Bash completion |
+| Expecting `hidden` to block unauthorized users | Confusing discoverability with authorization | Add permission checks in the service or security layer |
+| Help output changes after upgrading from 3.4.1 to 3.4.3 | Newer patch version supports annotation-based hiding | Re-verify help output and completion after upgrading |
 
-## Quy trình chọn cách ẩn command
+## Workflow for choosing how to hide a command
 
-Khi bắt đầu triển khai, hãy làm theo trình tự sau:
+When implementing a hidden command, follow these steps:
 
-1. Xác định phiên bản Spring Shell thực tế từ dependency hoặc BOM.
-2. Xác định command đang dùng annotation model hay programmatic model.
-3. Mở tài liệu hidden command và Javadoc đúng phiên bản.
-4. Nếu là 3.0.x–3.4.1, dùng `CommandRegistration.Builder.hidden()` cho command cần ẩn.
-5. Nếu là 3.4.3, có thể dùng `@Command(hidden = true)` theo tài liệu annotation-based hidden.
-6. Nếu là 4.0.x, dùng `@Command(hidden = true)` trên method hoặc `Command.Builder.hidden(true)` trong programmatic model.
-7. Kiểm thử help, detailed help, completion và lời gọi trực tiếp; bổ sung authorization nếu command có tác động nhạy cảm.
+1. Determine the exact Spring Shell version from dependencies or BOM.
+2. Identify whether the command uses the annotation model or programmatic model.
+3. Open the hidden command documentation and Javadoc for that exact version.
+4. If on 3.0.x–3.4.1, use `CommandRegistration.Builder.hidden()` for commands to hide.
+5. If on 3.4.3, you can use `@Command(hidden = true)` per the annotation-based hidden documentation.
+6. If on 4.0.x, use `@Command(hidden = true)` on methods or `Command.Builder.hidden(true)` in the programmatic model.
+7. Test help, detailed help, completion, and direct invocation; add authorization checks if the command performs sensitive operations.
 
-## Tài liệu tham khảo theo phiên bản
+## Version-specific references
 
-- [Spring Shell 3.2.8 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.2/commands/hidden.html): hidden qua `CommandRegistration.Builder`; annotation-based configuration chưa được hỗ trợ.
-- [Spring Shell 3.3.4 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.3/commands/hidden.html): hành vi ẩn khỏi help, detailed help, interactive completion và Bash completion.
-- [Spring Shell 3.4.1 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.4/commands/hidden.html): mốc tài liệu còn ghi annotation-based configuration chưa được hỗ trợ.
-- [Spring Shell 3.4.3 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.4/commands/hidden.html): annotation-based hidden được hỗ trợ bằng `@Command(hidden = true)`.
-- [Spring Shell 3.4.2-SNAPSHOT API — Command annotation](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Command.html): Javadoc mô tả thuộc tính hidden ở phạm vi TYPE/METHOD và cách kế thừa xuống method mapping; kiểm tra lại với bản phát hành ổn định cụ thể trước khi dựa vào hành vi này.
-- [Spring Shell 2.1.1 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.1.1/site/reference/htmlsingle/): tài liệu dòng 2.1.x để đối chiếu API legacy; không áp dụng ví dụ hidden của các bản mới nếu API chưa xác nhận.
-- [Spring Shell 4.0.3 API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính `hidden` và phạm vi METHOD trong API 4.0.x.
-- [Spring Shell 4.0.3 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): constructor nhận cờ hidden và phương thức `isHidden()`.
-- [Spring Shell 4.0.4 API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): phương thức `hidden(boolean)` cho đăng ký programmatic.
-- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): phương thức `isHidden()`.
+- [Spring Shell 3.2.8 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.2/commands/hidden.html): hidden via `CommandRegistration.Builder`; annotation-based configuration not yet supported.
+- [Spring Shell 3.3.4 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.3/commands/hidden.html): hiding behavior across help, detailed help, interactive completion, and Bash completion.
+- [Spring Shell 3.4.1 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.4/commands/hidden.html): doc milestone still noting annotation-based configuration is not supported.
+- [Spring Shell 3.4.3 — Hidden Command](https://docs.spring.io/spring-shell/reference/3.4/commands/hidden.html): annotation-based hiding supported via `@Command(hidden = true)`.
+- [Spring Shell 3.4.2-SNAPSHOT API — Command annotation](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Command.html): Javadoc describing `hidden` at TYPE/METHOD scope and inheritance to method mappings; verify against a specific stable release before relying on this behavior.
+- [Spring Shell 2.1.1 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.1.1/site/reference/htmlsingle/): 2.1.x reference for checking legacy APIs; do not apply hidden examples from newer versions without verifying the API.
+- [Spring Shell 4.0.3 API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): `hidden` attribute and METHOD target scope in the 4.0.x API.
+- [Spring Shell 4.0.3 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): constructor accepting the hidden flag and `isHidden()` method.
+- [Spring Shell 4.0.4 API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): `hidden(boolean)` method for programmatic registration.
+- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): `isHidden()` method.

@@ -1,32 +1,32 @@
-# Link cho POST
+# Links for POST
 
-Trong REST API, `POST` thường được dùng để tạo một tài nguyên mới trong collection hoặc gửi một lệnh làm thay đổi trạng thái nghiệp vụ. Khi client cần thực hiện thao tác đó, server có thể công bố một hypermedia link trỏ tới endpoint POST. Link giúp client khám phá điểm vào; **affordance** gắn với link có thể mô tả thêm phương thức HTTP và dữ liệu request mà thao tác yêu cầu.
+In a REST API, `POST` is commonly used to create a new resource in a collection or to send a command that triggers a business state change. When a client needs to perform such an operation, the server can expose a hypermedia link pointing to the POST endpoint. The link helps the client discover the entry point; an **affordance** attached to the link can additionally describe the HTTP method and request data the operation requires.
 
-Spring HATEOAS hỗ trợ tạo link từ mapping controller bằng `linkTo(...)` và `methodOn(...)`, sau đó gắn affordance bằng `andAffordance(...)`. Cách này giúp representation công bố khả năng tạo tài nguyên hoặc thực hiện một lệnh ngay tại thời điểm hành động khả dụng.
+Spring HATEOAS supports building links from controller mappings with `linkTo(...)` and `methodOn(...)`, and then attaching affordances with `andAffordance(...)`. This lets a representation advertise the ability to create a resource or execute a command whenever the action is available.
 
-## Vì sao cần link cho POST?
+## Why Do We Need Links for POST?
 
-Một client có thể biết URI `/orders` dùng để đọc collection, nhưng không nên phải tự đoán rằng gửi `POST` tới URI đó sẽ tạo đơn hàng. Server có thể công bố một link với relation mang ý nghĩa tạo đơn hàng, ví dụ `https://api.example.com/rels/create-order`.
+A client may know that the URI `/orders` is used to read the collection, yet it should not have to guess that sending a `POST` to that URI creates an order. The server can publish a link with a relation signifying order creation, such as `https://api.example.com/rels/create-order`.
 
-Link thường chứa hai thông tin cơ bản:
+A link typically contains two basic pieces of information:
 
-- **Relation (`rel`):** ý nghĩa của link, chẳng hạn tạo đơn hàng hoặc gửi yêu cầu phê duyệt.
-- **Href:** URI đích mà client sẽ gửi request.
+- **Relation (`rel`):** the meaning of the link, such as creating an order or submitting an approval request.
+- **Href:** the target URI to which the client will send the request.
 
-Tuy nhiên, link thông thường chỉ chỉ ra đích và quan hệ. Nó không tự mô tả đầy đủ rằng client phải dùng `POST`, request body có trường nào, trường nào bắt buộc hoặc media type nào được chấp nhận. Khi client cần thông tin này, hãy gắn affordance với link và chọn định dạng hypermedia có thể biểu diễn affordance, ví dụ HAL-FORMS.
+However, a plain link only indicates the target and relationship. It does not by itself fully describe that the client must use `POST`, which fields the request body has, which fields are required, or which media types are accepted. When clients need this information, attach an affordance to the link and choose a hypermedia format capable of representing affordances, such as HAL-FORMS.
 
-`POST` có thể dùng trong hai tình huống thường gặp:
+`POST` can be used in two common scenarios:
 
-| Tình huống | Ví dụ | Link có thể công bố |
+| Scenario | Example | Link That Can Be Published |
 | --- | --- | --- |
-| Tạo phần tử mới trong collection | Tạo đơn hàng mới từ `/orders` | Relation tạo đơn hàng trên collection representation |
-| Gửi lệnh hoặc tạo tài nguyên con | Yêu cầu hủy hoặc phê duyệt đơn hàng | Relation nghiệp vụ trên representation của đơn hàng |
+| Create a new element in a collection | Create a new order from `/orders` | An order-creation relation on the collection representation |
+| Send a command or create a sub-resource | Request cancellation or approval of an order | A domain relation on the order's representation |
 
-Relation cho thao tác nghiệp vụ nên có ý nghĩa ổn định. Với API công khai, có thể dùng extension relation URI do tổ chức kiểm soát, chẳng hạn `https://api.example.com/rels/create-order`. Không nên buộc client suy ra hành động chỉ từ đường dẫn hoặc tên method trong controller.
+Relations for business operations should have stable semantics. For public APIs, you can use an extension relation URI controlled by your organization, such as `https://api.example.com/rels/create-order`. Do not force clients to infer actions solely from paths or controller method names.
 
-## Tạo link POST bằng Spring HATEOAS
+## Creating POST Links with Spring HATEOAS
 
-Giả sử controller có endpoint GET để liệt kê đơn hàng và endpoint POST để tạo đơn hàng. Có thể tạo link tới phương thức POST bằng `methodOn(...)`:
+Suppose a controller has a GET endpoint to list orders and a POST endpoint to create an order. You can create a link to the POST method using `methodOn(...)`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -50,13 +50,13 @@ class OrderLinks {
 }
 ```
 
-`create(null)` là lời gọi mô phỏng để Spring HATEOAS đọc mapping của phương thức. Nó không gọi nghiệp vụ tạo đơn hàng và không gửi request body. Tham số `null` được dùng ở đây vì URI của endpoint POST không phụ thuộc nội dung body; kiểu request body vẫn được khai báo trên chữ ký phương thức controller để framework có thể đọc metadata phù hợp.
+`create(null)` is a simulated invocation so Spring HATEOAS can read the method's mapping. It does not invoke order-creation business logic and does not send a request body. The `null` argument is used here because the POST endpoint's URI does not depend on body contents; the request body type is still declared in the controller method signature so the framework can inspect the relevant metadata.
 
-`withRel(CREATE_ORDER)` gắn ý nghĩa tạo đơn hàng cho link. `andAffordance(afford(...))` gắn mô tả tương tác dựa trên mapping của phương thức POST. Nếu chỉ cần công bố điểm vào và client đã biết hợp đồng request từ một tài liệu khác, link thường có thể đủ; affordance hữu ích khi muốn client khám phá tương tác từ representation.
+`withRel(CREATE_ORDER)` attaches the order-creation semantics to the link. `andAffordance(afford(...))` attaches an interaction description based on the POST method's mapping. If you only need to expose the entry point and the client already knows the request contract from another document, a regular link may suffice; affordances are useful when you want clients to discover interactions from the representation.
 
-## Công bố link trên collection representation
+## Publishing the Link on the Collection Representation
 
-Link tạo mới thường nằm trên representation của collection vì thao tác tạo một phần tử mới thuộc về collection đó. Ví dụ assembler có thể tạo `CollectionModel` như sau:
+Creation links typically reside on the collection representation because creating a new element belongs to that collection. For example, an assembler can build a `CollectionModel` like this:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -89,13 +89,13 @@ class OrderCollectionAssembler {
 }
 ```
 
-`OrderRepresentation` và `OrderController` là kiểu thuộc ứng dụng minh họa. Collection có link `self` để client truy cập lại danh sách và link `create-order` để khám phá thao tác tạo mới. Nếu người gọi không có quyền tạo đơn hàng hoặc hệ thống tạm thời không nhận đơn, server có thể không công bố affordance tạo mới trong representation hiện tại.
+`OrderRepresentation` and `OrderController` are types from the illustrative application. The collection includes a `self` link so clients can revisit the list and a `create-order` link to discover the creation operation. If the caller lacks permission to create orders or the system is temporarily not accepting orders, the server can omit the creation affordance from the current representation.
 
-Không nên thêm link POST tạo đơn hàng vào từng `EntityModel<OrderRepresentation>` nếu thao tác thực chất tạo một phần tử mới trong collection. Nếu POST là thao tác trên một đơn hàng cụ thể, ví dụ gửi lệnh phê duyệt, relation đó phù hợp hơn khi đặt trên representation của chính đơn hàng.
+Do not add an order-creation POST link onto every individual `EntityModel<OrderRepresentation>` if the operation actually creates a new item in the collection. If POST operates on a specific order, such as submitting an approval command, that relation is better placed on that order's own representation.
 
-## Controller xử lý POST và trả về tài nguyên mới
+## Controller Handling POST and Returning the New Resource
 
-Endpoint POST nhận dữ liệu, gọi service để tạo tài nguyên rồi trả `201 Created`. Response nên có `Location` trỏ tới tài nguyên mới và representation có link `self`:
+The POST endpoint receives data, calls a service to create the resource, and returns `201 Created`. The response should include a `Location` pointing to the new resource and a representation with a `self` link:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -123,13 +123,13 @@ ResponseEntity<EntityModel<OrderRepresentation>> create(
 }
 ```
 
-Đoạn code giả định controller có `orderService`, `assembler` và endpoint `one(id)`; `CreateOrderRequest` là DTO đầu vào. `ResponseEntity.created(location)` tạo response `201 Created` và đặt header `Location`. Assembler gắn self link vào representation của tài nguyên mới. Với Spring Boot 3, validation API dùng namespace `jakarta.validation`; dự án Spring Boot 2 dùng namespace `javax.validation` tương ứng.
+This snippet assumes the controller has `orderService`, `assembler`, and an `one(id)` endpoint; `CreateOrderRequest` is the input DTO. `ResponseEntity.created(location)` creates a `201 Created` response and sets the `Location` header. The assembler attaches the self link to the new resource's representation. With Spring Boot 3, the validation API uses the `jakarta.validation` namespace; Spring Boot 2 projects use the corresponding `javax.validation` namespace.
 
-POST tạo tài nguyên thường trả `201 Created`. Nếu thao tác chỉ được tiếp nhận để xử lý bất đồng bộ và chưa có kết quả cuối cùng, `202 Accepted` có thể phù hợp hơn; response nên công bố link trạng thái công việc nếu client cần theo dõi tiến trình.
+A POST that creates a resource typically returns `201 Created`. If the operation is only accepted for asynchronous processing and has no final result yet, `202 Accepted` may be more appropriate; the response should expose a job status link if the client needs to track progress.
 
-## Affordance mô tả method và request body
+## Affordances Describing Method and Request Body
 
-Affordance gắn metadata tương tác với một link. Với link tạo đơn hàng, affordance có thể cho biết thao tác dùng `POST` và cần một representation đầu vào có cấu trúc như:
+An affordance associates interaction metadata with a link. For an order creation link, an affordance can indicate that the operation uses `POST` and requires an input representation structured like:
 
 ```java
 import java.util.List;
@@ -146,13 +146,13 @@ public record CreateOrderItem(
 ) {}
 ```
 
-Kiểu request body là một phần quan trọng của chữ ký controller. Khi Spring HATEOAS xây affordance, framework có thể sử dụng thông tin từ mapping, tham số, kiểu dữ liệu và metadata có sẵn để mô tả tương tác. Những chi tiết như trường bắt buộc, giới hạn hoặc mô tả nghiệp vụ có thể cần validation annotation, metadata bổ sung hoặc cấu hình riêng tùy media type.
+The request body type is an important part of the controller signature. When Spring HATEOAS builds an affordance, the framework can use information from mappings, parameters, data types, and available metadata to describe the interaction. Details such as required fields, constraints, or business descriptions may require validation annotations, additional metadata, or specific configuration depending on the media type.
 
-Affordance không thay thế validation phía server. Dù client đọc được form và gửi đúng cấu trúc, server vẫn phải kiểm tra dữ liệu, quyền và các quy tắc nghiệp vụ khi nhận POST.
+Affordances do not replace server-side validation. Even if a client reads the form and sends a matching structure, the server must still validate the data, permissions, and business rules when receiving the POST.
 
-## HAL JSON và HAL-FORMS
+## HAL JSON and HAL-FORMS
 
-HAL JSON là định dạng phổ biến để biểu diễn dữ liệu và link. Một link POST thông thường có thể xuất hiện dưới `_links`:
+HAL JSON is a popular format for representing data and links. A typical POST link might appear under `_links`:
 
 ```json
 {
@@ -167,9 +167,9 @@ HAL JSON là định dạng phổ biến để biểu diễn dữ liệu và lin
 }
 ```
 
-Representation trên công bố điểm vào tạo đơn hàng. Tuy nhiên, chỉ từ `href` và relation, client không thể biết đầy đủ request body hoặc method nếu không có hợp đồng bổ sung.
+The representation above exposes the entry point to create an order. However, from `href` and relation alone, the client cannot know the full request body or method without a supplementary contract.
 
-HAL-FORMS mở rộng cách biểu diễn để mô tả form/template tương tác. Một response minh họa có thể có dạng:
+HAL-FORMS extends the representation to describe interactive forms/templates. An illustrative response might look like:
 
 ```json
 {
@@ -207,34 +207,34 @@ HAL-FORMS mở rộng cách biểu diễn để mô tả form/template tương t
 }
 ```
 
-Đây là ví dụ minh họa rút gọn về cấu trúc HAL-FORMS; template name và các thuộc tính thực tế phụ thuộc affordance, cấu hình serializer và metadata mà ứng dụng cung cấp. Client đọc template để biết method, content type và các property được công bố, rồi gửi request tới `href` tương ứng. Khi cần kiểm tra hợp đồng thực tế, hãy xem response được Spring HATEOAS serialize thay vì giả định mọi DTO sẽ tự động sinh đầy đủ mọi ràng buộc giao diện.
+This is a simplified illustrative example of HAL-FORMS structure; the actual template name and properties depend on the affordance, serializer configuration, and metadata provided by the application. The client reads the template to learn the method, content type, and exposed properties, and then sends the request to the corresponding `href`. When checking the actual contract, inspect the response serialized by Spring HATEOAS rather than assuming every DTO will automatically emit every UI constraint.
 
-Trong Spring HATEOAS, có thể yêu cầu HAL-FORMS bằng media type `application/prs.hal-forms+json` khi ứng dụng đã bật hỗ trợ hypermedia tương ứng. Với Spring Boot, kiểm tra dependency và auto-configuration của phiên bản đang dùng; với cấu hình thủ công, bật loại hypermedia HAL-FORMS phù hợp.
+In Spring HATEOAS, HAL-FORMS can be requested via the `application/prs.hal-forms+json` media type when the application has enabled the corresponding hypermedia support. With Spring Boot, check the dependencies and auto-configuration for your version; with manual configuration, enable the appropriate HAL-FORMS hypermedia type.
 
-## Luồng client sử dụng POST link
+## Client Flow Using a POST Link
 
-Một client hypermedia có thể thực hiện quy trình sau:
+A hypermedia client can follow this workflow:
 
-1. Gửi GET tới entry point hoặc collection resource với `Accept` phù hợp, ví dụ `application/prs.hal-forms+json`.
-2. Đọc `_links` và tìm relation tạo đơn hàng đã được API công bố.
-3. Nếu representation có affordance/template, đọc method, content type và các trường đầu vào được mô tả.
-4. Thu thập dữ liệu từ người dùng hoặc từ quy trình ứng dụng, kiểm tra các trường theo metadata đã nhận.
-5. Gửi POST tới `href` với content type và body tương ứng.
-6. Xử lý response, thường là `201 Created`, đọc `Location` và representation mới cùng self link.
+1. Send GET to the entry point or collection resource with an appropriate `Accept` header, such as `application/prs.hal-forms+json`.
+2. Read `_links` and locate the order-creation relation exposed by the API.
+3. If the representation includes an affordance/template, read the described method, content type, and input fields.
+4. Collect data from the user or application flow, validating fields against the received metadata.
+5. Send POST to the `href` with the corresponding content type and body.
+6. Handle the response, typically `201 Created`, reading `Location` and the new representation along with its self link.
 
-Client không nên tự ghép `/orders` chỉ vì biết đây là collection. Nếu relation không xuất hiện, client có thể hiểu thao tác không được công bố trong trạng thái hoặc ngữ cảnh hiện tại. Khi link có mặt nhưng affordance không được hỗ trợ, client cần dùng hợp đồng tương thích đã biết hoặc bỏ qua thao tác đó.
+Clients should not hardcode `/orders` just because they know it is the collection. If the relation does not appear, the client can interpret the operation as unavailable in the current state or context. When the link is present but affordances are not supported, the client needs to use a known compatible contract or skip the operation.
 
-## Bảo mật và tính lặp lại của POST
+## Security and Repeatability of POST
 
-Sự xuất hiện của link POST chỉ là thông tin điều hướng, không phải quyền được cấp. Endpoint phải xác thực người gọi, kiểm tra quyền tạo tài nguyên, xác thực body và thực thi quy tắc nghiệp vụ. Người dùng vẫn có thể gửi request trực tiếp dù representation không công bố link.
+The presence of a POST link is merely navigation information, not granted permission. The endpoint must authenticate the caller, check resource creation permissions, validate the body, and enforce business rules. A user can still send requests directly even when the representation omits the link.
 
-Theo ngữ nghĩa HTTP, POST thường không idempotent: gửi lại cùng request có thể tạo nhiều tài nguyên hoặc thực hiện hành động nhiều lần. Client không nên tự động retry POST sau lỗi mạng mà không có chiến lược rõ ràng. Với thao tác cần chống tạo trùng, API có thể hỗ trợ idempotency key hoặc một mã yêu cầu duy nhất theo hợp đồng riêng.
+By HTTP semantics, POST is generally not idempotent: resending the same request can create multiple resources or perform an action multiple times. Clients should not blindly retry POST after network errors without a clear strategy. For operations requiring duplicate protection, the API can support an idempotency key or a unique request identifier per a dedicated contract.
 
-Ngoài ra, cần giới hạn kích thước body, validate các ID tham chiếu, tránh tin cậy giá trị do client gửi để xác định chủ sở hữu và bảo đảm response không làm lộ dữ liệu mà người gọi không được phép xem.
+Additionally, limit body size, validate referenced IDs, avoid trusting client-supplied values to determine ownership, and ensure responses do not leak data the caller is not permitted to see.
 
-## Kiểm thử link và affordance POST
+## Testing POST Links and Affordances
 
-Nên kiểm thử cả link trong representation và hành vi endpoint POST. Ví dụ với MockMvc, xác nhận collection có link tạo mới:
+Test both the links in representations and the behavior of the POST endpoint. For example, with MockMvc, verify the collection includes the creation link:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -249,15 +249,15 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
         "$._links['https://api.example.com/rels/create-order'].href").exists());
 ```
 
-Với HAL-FORMS, kiểm tra template và method theo cấu trúc thực tế mà ứng dụng trả về. Với endpoint POST, kiểm tra status `201`, header `Location`, self link của tài nguyên mới và response body. Bổ sung trường hợp người dùng không có quyền tạo để xác nhận link không được công bố, đồng thời xác nhận endpoint vẫn từ chối request trực tiếp khi thiếu quyền.
+With HAL-FORMS, verify the template and method against the actual structure returned by the application. For the POST endpoint, verify status `201`, the `Location` header, the new resource's self link, and the response body. Add a test case where the user lacks creation permission to verify the link is omitted, while confirming the endpoint still rejects direct unauthorized requests.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- **Chỉ công bố href:** client không biết method hoặc body nếu hợp đồng không mô tả affordance hay tài liệu tương ứng.
-- **Đặt link sai cấp:** link tạo phần tử mới bị gắn vào từng phần tử thay vì collection.
-- **Dùng relation mơ hồ:** client không hiểu link là tạo mới hay thực hiện một hành động khác.
-- **Không trả Location:** client khó nhận biết URI của tài nguyên vừa được tạo theo quy ước HTTP.
-- **Dựa vào link để phân quyền:** endpoint vẫn phải kiểm tra quyền độc lập.
-- **Retry POST không kiểm soát:** có thể tạo tài nguyên trùng hoặc lặp tác động nghiệp vụ.
+- **Exposing only `href`:** clients do not know the method or body if the contract lacks affordances or corresponding documentation.
+- **Placing the link at the wrong level:** attaching a link to create a new element onto each item instead of the collection.
+- **Using ambiguous relations:** clients cannot tell whether a link creates a new resource or performs another action.
+- **Not returning `Location`:** clients have trouble identifying the newly created resource's URI per HTTP conventions.
+- **Relying on links for authorization:** endpoints must still enforce permissions independently.
+- **Uncontrolled POST retries:** can create duplicate resources or repeat business side effects.
 
-Link cho POST giúp client khám phá điểm vào tạo tài nguyên hoặc gửi lệnh. Kết hợp relation có ý nghĩa, affordance phù hợp, HAL-FORMS khi cần mô tả request body, response `201 Created` với `Location` và kiểm thử qua HTTP, Spring HATEOAS giúp hợp đồng API thể hiện rõ những tương tác mà server đang cung cấp.
+Links for POST help clients discover entry points to create resources or send commands. Combining meaningful relations, suitable affordances, HAL-FORMS when describing request bodies, `201 Created` responses with `Location`, and HTTP tests, Spring HATEOAS helps the API contract clearly express the interactions the server provides.

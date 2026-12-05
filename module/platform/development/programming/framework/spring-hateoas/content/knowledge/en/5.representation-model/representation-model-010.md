@@ -1,27 +1,27 @@
-# Chọn kiểu model
+# Choosing a model type
 
-Khi xây dựng API với Spring HATEOAS, cùng một loại dữ liệu có thể được trả về theo nhiều cách. Một endpoint đọc một đơn hàng cần biểu diễn một resource đơn; endpoint danh sách cần biểu diễn một collection; endpoint tìm kiếm có phân trang cần thêm metadata trang; còn một biểu diễn có cấu trúc riêng có thể cần lớp model do ứng dụng định nghĩa. Chọn đúng kiểu model giúp response có cấu trúc rõ ràng và các liên kết hypermedia được đặt ở đúng cấp.
+When building an API with Spring HATEOAS, the same kind of data can be returned in multiple ways. An endpoint reading a single order needs to represent a single resource; a list endpoint needs to represent a collection; a paginated search endpoint needs page metadata; and a representation with a custom structure may need an application-defined model class. Choosing the right model type keeps the response structure clear and places hypermedia links at the proper level.
 
-Spring HATEOAS cung cấp bốn kiểu thường gặp: `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel`. Chúng có mục đích khác nhau. `RepresentationModel` là nền tảng để tạo biểu diễn tùy chỉnh; `EntityModel` bọc một đối tượng; `CollectionModel` bọc tập hợp; `PagedModel` mở rộng biểu diễn tập hợp với metadata phân trang.
+Spring HATEOAS provides four common types: `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`. They serve different purposes. `RepresentationModel` is the foundation for creating custom representations; `EntityModel` wraps a single object; `CollectionModel` wraps a collection; `PagedModel` extends the collection representation with pagination metadata.
 
-## Bắt đầu từ hình dạng response
+## Starting from the response shape
 
-Trước khi chọn class, hãy xác định client cần nhận một đối tượng, nhiều đối tượng hay một trang dữ liệu. Đồng thời xác định representation có cần các trường riêng, link ở cấp phần tử hay link ở cấp collection.
+Before picking a class, determine whether the client needs to receive one object, multiple objects, or a page of data. Also determine whether the representation needs custom fields, element-level links, or collection-level links.
 
-| Nhu cầu API | Kiểu model thường phù hợp | Ví dụ |
+| API need | Typically appropriate model type | Example |
 | --- | --- | --- |
-| Một DTO hoặc đối tượng đơn lẻ kèm link | `EntityModel<T>` | Chi tiết một đơn hàng |
-| Một representation có trường riêng và link | Lớp kế thừa `RepresentationModel<T>` | Model đơn hàng có `statusLabel`, `canCancel` hoặc dữ liệu trình bày được tính toán |
-| Một tập hợp phần tử không có metadata phân trang | `CollectionModel<T>` | Danh sách kết quả nhỏ hoặc danh sách trạng thái |
-| Một tập hợp có trang hiện tại, kích thước và tổng số phần tử | `PagedModel<T>` | Danh sách đơn hàng có phân trang |
+| A single DTO or object with links | `EntityModel<T>` | Details of one order |
+| A representation with custom fields and links | Subclass of `RepresentationModel<T>` | Order model with `statusLabel`, `canCancel`, or computed presentation data |
+| A collection of items without pagination metadata | `CollectionModel<T>` | Small list of results or list of statuses |
+| A collection with current page, size, and total items | `PagedModel<T>` | Paginated list of orders |
 
-Các kiểu này không phải bốn lựa chọn thay thế hoàn toàn cho nhau. `EntityModel` và model tùy chỉnh phù hợp với một resource đơn; `CollectionModel` và `PagedModel` phù hợp với tập hợp. Một collection còn có thể chứa các `EntityModel` hoặc model tùy chỉnh để mỗi phần tử có link riêng.
+These types are not four mutually exclusive alternatives for every case. `EntityModel` and custom models suit a single resource; `CollectionModel` and `PagedModel` suit collections. A collection can also hold `EntityModel` instances or custom models so that each element has its own links.
 
-## `EntityModel<T>`: bọc một đối tượng có sẵn
+## `EntityModel<T>`: wrapping an existing object
 
-Chọn `EntityModel<T>` khi ứng dụng đã có DTO hoặc projection phù hợp và chỉ cần thêm hypermedia. Kiểu này giúp tránh tạo một lớp Java mới cho mỗi response đơn giản.
+Choose `EntityModel<T>` when the application already has a suitable DTO or projection and only needs to add hypermedia. This type avoids creating a new Java class for every simple response.
 
-Giả sử API có DTO:
+Suppose the API has a DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -35,7 +35,7 @@ public record OrderView(
 }
 ```
 
-Controller có thể trả về `EntityModel<OrderView>`:
+A controller can return `EntityModel<OrderView>`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -77,22 +77,22 @@ class OrderController {
 }
 ```
 
-`EntityModel.of(content, links...)` giữ DTO làm phần dữ liệu và gắn các link vào model. Với HAL, dữ liệu thường xuất hiện ở các thuộc tính JSON thông thường còn liên kết nằm trong `_links`.
+`EntityModel.of(content, links...)` keeps the DTO as the data portion and attaches links to the model. With HAL, data typically appears as regular JSON properties while links live inside `_links`.
 
-Nên chọn `EntityModel` khi:
+Choose `EntityModel` when:
 
-- DTO đã thể hiện đầy đủ các trường client cần.
-- Phần khác biệt của response chủ yếu là các link hypermedia.
-- Không cần một kiểu representation riêng có hành vi hoặc trường trình bày bổ sung.
-- Muốn tái sử dụng DTO ở nhiều endpoint mà không gắn logic link vào DTO.
+- The DTO already expresses all the fields the client needs.
+- The difference in the response is mainly the hypermedia links.
+- No separate representation type with additional behavior or presentation fields is needed.
+- You want to reuse the DTO across multiple endpoints without coupling link logic into the DTO.
 
-Không nên bọc một model đã là `RepresentationModel` vào `EntityModel` lần nữa. Ví dụ, `EntityModel<OrderModel>` thường là một lớp bọc dư thừa nếu `OrderModel` đã kế thừa `RepresentationModel` và tự mang link. Chọn một lớp đại diện cho resource để tránh cấu trúc lồng nhau khó hiểu.
+Do not wrap a model that is already a `RepresentationModel` inside `EntityModel` again. For instance, `EntityModel<OrderModel>` is usually a redundant wrapper if `OrderModel` already extends `RepresentationModel` and carries links itself. Choose one class to represent the resource to avoid confusing nested structures.
 
-## `RepresentationModel<T>`: tạo representation tùy chỉnh
+## `RepresentationModel<T>`: creating custom representations
 
-Chọn lớp kế thừa `RepresentationModel` khi response cần cấu trúc riêng ngoài việc bọc một DTO. Ví dụ, API muốn công bố `statusLabel`, số lượng dòng hàng hoặc một giá trị trình bày được tính toán từ dữ liệu nghiệp vụ.
+Choose a subclass extending `RepresentationModel` when the response needs a custom structure beyond wrapping a DTO. For example, the API wants to expose `statusLabel`, line-item count, or a presentation value computed from business data.
 
-`RepresentationModel` dùng generic tự tham chiếu, thường được gọi là *self type*. Tham số generic biểu thị chính lớp model để các phương thức như `add(Link...)` có thể trả về kiểu cụ thể. Nó không phải kiểu payload được bọc bên trong như generic của `EntityModel<T>`.
+`RepresentationModel` uses a self-referential generic, commonly called a *self type*. The generic parameter represents the model class itself so methods like `add(Link...)` can return the concrete type. It is not the wrapped payload type like the generic parameter of `EntityModel<T>`.
 
 ```java
 import java.math.BigDecimal;
@@ -108,7 +108,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
     private BigDecimal total;
 
     protected OrderModel() {
-        // Constructor không tham số có thể hữu ích cho một số cấu hình serializer.
+        // A no-arg constructor can be useful for certain serializer configurations.
     }
 
     public OrderModel(UUID id, String status, String statusLabel,
@@ -137,7 +137,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Controller tạo model tùy chỉnh rồi thêm link:
+The controller constructs the custom model and adds links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -155,22 +155,22 @@ model.add(linkTo(methodOn(OrderController.class).one(order.id()))
 return model;
 ```
 
-Ở đây `OrderModel` sở hữu các trường của representation và các link. Client nhận một cấu trúc được thiết kế cho API mà không cần biết domain entity được tổ chức ra sao.
+Here `OrderModel` owns the representation fields and the links. Clients receive a structure designed for the API without needing to know how the domain entity is organized.
 
-Nên chọn model tùy chỉnh khi:
+Choose a custom model when:
 
-- Representation có trường tổng hợp hoặc trường trình bày không thuộc DTO hiện tại.
-- Nhiều endpoint cần dùng chung một hình dạng response ổn định.
-- Muốn kiểm soát rõ trường nào được công bố và cách đặt tên trường.
-- Có nhu cầu tạo một kiểu model có ý nghĩa trong hợp đồng API.
+- The representation has computed or presentation fields that do not belong on the existing DTO.
+- Multiple endpoints need to share a stable response shape.
+- You want explicit control over which fields are exposed and how they are named.
+- There is a need to define a meaningful model type in the API contract.
 
-Không nên tạo lớp riêng chỉ để thay đổi tên biến nội bộ hoặc thêm một link đơn lẻ. Những trường hợp đó thường có thể dùng DTO kết hợp `EntityModel`.
+Do not create a dedicated class solely to rename an internal variable or add a single link. Those cases can usually use a DTO combined with `EntityModel`.
 
-## `CollectionModel<T>`: biểu diễn tập hợp
+## `CollectionModel<T>`: representing collections
 
-Chọn `CollectionModel<T>` khi response chứa nhiều phần tử và cần có thể thêm link ở cấp collection. Một collection có thể rỗng mà vẫn mang các link như `self`, `create` hoặc `search`.
+Choose `CollectionModel<T>` when a response contains multiple items and needs to be able to add collection-level links. A collection can be empty while still carrying links such as `self`, `create`, or `search`.
 
-Ví dụ, danh sách đơn hàng có thể chứa `EntityModel<OrderView>` để mỗi phần tử có link riêng:
+For example, a list of orders can contain `EntityModel<OrderView>` so that each element has its own links:
 
 ```java
 import java.util.List;
@@ -190,9 +190,9 @@ CollectionModel<EntityModel<OrderView>> all() {
 }
 ```
 
-`toModel` ở đây là phương thức chuyển một `OrderView` thành `EntityModel<OrderView>`. Cấu trúc generic `CollectionModel<EntityModel<OrderView>>` nói rõ rằng collection chứa các phần tử có model riêng, còn collection cũng có link riêng.
+`toModel` here is a method converting one `OrderView` into `EntityModel<OrderView>`. The generic structure `CollectionModel<EntityModel<OrderView>>` explicitly states that the collection contains elements with their own models, while the collection itself also has its own links.
 
-Có thể dùng `CollectionModel<OrderView>` nếu từng phần tử không cần link riêng:
+You can use `CollectionModel<OrderView>` if individual elements do not need their own links:
 
 ```java
 CollectionModel<OrderView> model = CollectionModel.of(
@@ -200,15 +200,15 @@ CollectionModel<OrderView> model = CollectionModel.of(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Lựa chọn giữa hai dạng phụ thuộc vào hợp đồng cần công bố. Nếu client cần điều hướng từ từng đơn hàng đến chi tiết hoặc thao tác tương ứng, hãy bọc từng phần tử bằng `EntityModel` hoặc model tùy chỉnh. Nếu collection chỉ là danh sách dữ liệu tham chiếu đơn giản, model cho từng phần tử có thể không cần thiết.
+Choosing between the two forms depends on the contract to expose. If clients need to navigate from each order to its details or corresponding actions, wrap each element in `EntityModel` or a custom model. If the collection is only a simple list of reference data, a per-element model may not be necessary.
 
-## `PagedModel<T>`: biểu diễn tập hợp có phân trang
+## `PagedModel<T>`: representing paginated collections
 
-Chọn `PagedModel<T>` khi API trả về một trang trong collection lớn. Ngoài các phần tử, response cần công bố metadata như kích thước trang, số trang hiện tại, tổng số phần tử và tổng số trang. Các link điều hướng giúp client chuyển trang mà không cần tự ghép URL.
+Choose `PagedModel<T>` when the API returns one page of a larger collection. In addition to elements, the response needs to expose metadata such as page size, current page number, total elements, and total pages. Navigation links help clients change pages without constructing URLs manually.
 
-`PagedModel<T>` là một dạng collection model có thêm metadata trang. Generic `T` chỉ kiểu phần tử trong trang; ví dụ `PagedModel<EntityModel<OrderView>>` là một trang mà từng đơn hàng có representation và link riêng.
+`PagedModel<T>` is a form of collection model with added page metadata. The generic `T` indicates the element type in the page; for example, `PagedModel<EntityModel<OrderView>>` is a page where each order has its own representation and links.
 
-Có thể tạo `PagedModel` trực tiếp từ phần tử và `PageMetadata`:
+You can construct `PagedModel` directly from elements and `PageMetadata`:
 
 ```java
 import java.util.List;
@@ -230,29 +230,29 @@ return PagedModel.of(content, metadata,
     linkTo(methodOn(OrderController.class).all(pageable)).withSelfRel());
 ```
 
-Ví dụ giả định `page` là một `Page<Order>` hoặc `Page<OrderView>` từ Spring Data, `pageable` là tham số phân trang và `toModel` tạo `EntityModel<OrderView>`. Trong ứng dụng Spring Data, `PagedResourcesAssembler` (tên API vẫn được dùng trong Spring Data) có thể chuyển `Page` thành `PagedModel` và sử dụng `RepresentationModelAssembler` để ánh xạ phần tử. Cách đó giúp giảm mã tạo metadata và các link phân trang.
+The example assumes `page` is a Spring Data `Page<Order>` or `Page<OrderView>`, `pageable` is the pagination parameter, and `toModel` creates `EntityModel<OrderView>`. In Spring Data applications, `PagedResourcesAssembler` (the API name still used in Spring Data) can convert a `Page` into a `PagedModel` and use a `RepresentationModelAssembler` to map elements. That reduces boilerplate for creating metadata and pagination links.
 
-Khi thiết kế response phân trang, cần thống nhất quy tắc `page` bắt đầu từ 0 hay 1, `size` tối đa, thứ tự sắp xếp và ý nghĩa `totalElements`. Client nên theo link `next` hoặc `prev` mà server cung cấp, thay vì tự đoán cấu trúc URL.
+When designing paginated responses, agree on whether `page` starts at 0 or 1, maximum `size`, sort order, and the meaning of `totalElements`. Clients should follow the `next` or `prev` links provided by the server instead of guessing URL structures.
 
-## Chọn generic đúng cho từng model
+## Choosing the right generic for each model
 
-Các kiểu generic trong Spring HATEOAS có ý nghĩa khác nhau. Đây là điểm dễ nhầm khi mới sử dụng thư viện:
+Generic types in Spring HATEOAS have distinct meanings. This is a common source of confusion when starting out with the library:
 
-| Khai báo | Generic biểu thị | Cách đọc |
+| Declaration | What the generic represents | How to read it |
 | --- | --- | --- |
-| `RepresentationModel<OrderModel>` | Kiểu self của lớp model | `OrderModel` là một representation tùy chỉnh có link. |
-| `EntityModel<OrderView>` | Kiểu dữ liệu được bọc | Một `OrderView` được bọc cùng link. |
-| `CollectionModel<EntityModel<OrderView>>` | Kiểu của mỗi phần tử trong collection | Collection gồm nhiều đơn hàng, mỗi đơn có model riêng. |
-| `PagedModel<EntityModel<OrderView>>` | Kiểu phần tử trong trang | Một trang đơn hàng, mỗi phần tử có link riêng. |
-| `RepresentationModelAssembler<Order, EntityModel<OrderView>>` | Kiểu nguồn và kiểu model đích | Chuyển một đối tượng `Order` thành `EntityModel<OrderView>`. |
+| `RepresentationModel<OrderModel>` | Self type of the model class | `OrderModel` is a custom representation with links. |
+| `EntityModel<OrderView>` | Wrapped data type | One `OrderView` wrapped together with links. |
+| `CollectionModel<EntityModel<OrderView>>` | Type of each element in the collection | A collection of multiple orders, each with its own model. |
+| `PagedModel<EntityModel<OrderView>>` | Element type in the page | A page of orders, each item with its own links. |
+| `RepresentationModelAssembler<Order, EntityModel<OrderView>>` | Source type and target model type | Converts an `Order` object into `EntityModel<OrderView>`. |
 
-Ví dụ, generic trong `RepresentationModel<OrderModel>` không chứa `OrderView`. Nếu cần giữ dữ liệu `OrderView` mà không tạo lớp model mới, dùng `EntityModel<OrderView>`. Nếu cần trường riêng, tạo `OrderModel extends RepresentationModel<OrderModel>` và khai báo trực tiếp các trường đó.
+For example, the generic in `RepresentationModel<OrderModel>` does not hold `OrderView`. If you want to hold `OrderView` data without creating a new model class, use `EntityModel<OrderView>`. If you need custom fields, create `OrderModel extends RepresentationModel<OrderModel>` and declare those fields directly.
 
-## Dùng assembler khi cần chọn model nhất quán
+## Using assemblers when consistent model selection is needed
 
-Khi nhiều endpoint cùng trả một loại resource, `RepresentationModelAssembler` giúp gom logic ánh xạ. Kiểu nguồn `S` thường là domain object hoặc DTO; kiểu đích `D` là một kiểu kế thừa `RepresentationModel`.
+When multiple endpoints return the same resource type, `RepresentationModelAssembler` helps centralize mapping logic. The source type `S` is usually a domain object or DTO; the target type `D` is a type extending `RepresentationModel`.
 
-Ví dụ assembler bọc DTO bằng `EntityModel`:
+Example of an assembler wrapping a DTO with `EntityModel`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -275,9 +275,9 @@ class OrderModelAssembler
 }
 ```
 
-Controller có thể tiêm assembler qua constructor rồi sử dụng `toModel(...)` cho một phần tử. Với collection, có thể dùng `toCollectionModel(...)` hoặc tạo `CollectionModel` thủ công nếu cần link riêng ở cấp collection. Với trang dữ liệu, kết hợp assembler với `PagedResourcesAssembler` để giữ cách biểu diễn phần tử nhất quán.
+Controllers can inject the assembler via constructor and use `toModel(...)` for a single element. For collections, use `toCollectionModel(...)` or construct `CollectionModel` manually if custom collection-level links are needed. For paginated data, combine the assembler with `PagedResourcesAssembler` to keep item representations consistent.
 
-Assembler cũng có thể trả về model tùy chỉnh:
+An assembler can also return a custom model:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -304,13 +304,13 @@ class OrderModelAssembler
 }
 ```
 
-Ví dụ thứ hai giả định domain `Order` có các getter tương ứng và `OrderModel` đã được định nghĩa ở phần trước. Khi dùng model tùy chỉnh, assembler trả trực tiếp `OrderModel`; không cần bọc nó vào `EntityModel<OrderModel>`.
+The second example assumes the `Order` domain object has the corresponding getters and `OrderModel` was defined in the previous section. When using a custom model, the assembler returns `OrderModel` directly; do not wrap it in `EntityModel<OrderModel>`.
 
-## Cấu trúc HAL theo kiểu model
+## HAL structure by model type
 
-Các kiểu model khác nhau tạo ra những hình dạng response khác nhau. Với HAL, link được đặt trong `_links`; collection thường dùng `_embedded` để chứa các phần tử nhúng.
+Different model types produce different response shapes. With HAL, links are placed in `_links`; collections typically use `_embedded` to hold embedded elements.
 
-`EntityModel<OrderView>` có dạng đơn giản:
+`EntityModel<OrderView>` has a simple shape:
 
 ```json
 {
@@ -324,7 +324,7 @@ Các kiểu model khác nhau tạo ra những hình dạng response khác nhau. 
 }
 ```
 
-`CollectionModel<EntityModel<OrderView>>` có thể được biểu diễn như sau:
+`CollectionModel<EntityModel<OrderView>>` can be represented as follows:
 
 ```json
 {
@@ -346,26 +346,26 @@ Các kiểu model khác nhau tạo ra những hình dạng response khác nhau. 
 }
 ```
 
-Tên relation trong `_embedded` có thể được cấu hình qua `@Relation` hoặc cơ chế relation provider. Không nên để client phụ thuộc vào tên mặc định được suy ra từ class Java nếu tên đó không phải hợp đồng đã thống nhất. Hãy công bố và kiểm thử relation nhúng.
+Relation names in `_embedded` can be configured via `@Relation` or a relation provider mechanism. Do not let clients depend on default names derived from Java classes if those names are not part of an agreed contract. Publish and test embedded relations.
 
-`PagedModel` bổ sung phần metadata trang và các link điều hướng. Hình dạng JSON cụ thể phụ thuộc cấu hình serializer và media type đang dùng. Client nên dựa trên các field metadata và relation mà API công bố thay vì phụ thuộc vào cách thư viện nội bộ tuần tự hóa class.
+`PagedModel` adds page metadata and navigation links. The exact JSON shape depends on serializer configuration and the active media type. Clients should rely on the metadata fields and relations published by the API rather than depending on how internal libraries serialize classes.
 
-## Quy trình quyết định
+## Decision workflow
 
-Khi thiết kế một endpoint mới, có thể chọn model theo trình tự sau:
+When designing a new endpoint, you can choose the model in this order:
 
-1. **Endpoint trả về một resource?** Nếu có DTO phù hợp và chỉ cần thêm link, chọn `EntityModel<DTO>`.
-2. **Representation có các trường riêng?** Nếu có, tạo lớp kế thừa `RepresentationModel<YourModel>`.
-3. **Endpoint trả về nhiều phần tử?** Chọn `CollectionModel<T>` và xác định mỗi phần tử có cần link riêng hay không.
-4. **Collection có phân trang?** Chọn `PagedModel<T>` hoặc dùng `PagedResourcesAssembler` với `Page` của Spring Data.
-5. **Logic ánh xạ được dùng ở nhiều nơi?** Tách sang `RepresentationModelAssembler<S, D>`.
-6. **Có hành động phụ thuộc trạng thái?** Thêm link hoặc affordance có điều kiện trong assembler/model builder; vẫn kiểm tra điều kiện ở endpoint.
+1. **Does the endpoint return a single resource?** If a suitable DTO exists and you only need to add links, choose `EntityModel<DTO>`.
+2. **Does the representation have custom fields?** If so, create a class extending `RepresentationModel<YourModel>`.
+3. **Does the endpoint return multiple items?** Choose `CollectionModel<T>` and decide whether each element needs its own links.
+4. **Is the collection paginated?** Choose `PagedModel<T>` or use `PagedResourcesAssembler` with a Spring Data `Page`.
+5. **Is the mapping logic used in multiple places?** Extract it into a `RepresentationModelAssembler<S, D>`.
+6. **Are there state-dependent actions?** Add conditional links or affordances in the assembler/model builder; still validate conditions at the endpoint.
 
-Quyết định nên dựa trên hợp đồng client cần dùng, không dựa trên số lượng class muốn tạo trong code. Model đơn giản giúp API dễ đọc; model tùy chỉnh chỉ nên xuất hiện khi nó giải quyết nhu cầu biểu diễn cụ thể.
+Decisions should be driven by the contract clients need to consume, not by how many classes you want to create in code. Simple models make the API easy to read; custom models should appear only when they solve a specific presentation need.
 
-## Kiểm thử lựa chọn model và hợp đồng response
+## Testing model selection and response contracts
 
-Kiểm thử nên xác nhận cấu trúc response mà client sử dụng, bao gồm dữ liệu, relation và metadata phân trang. Ví dụ với `MockMvc`, kiểm tra endpoint đơn hàng trả về HAL có `self` và `orders`:
+Tests should verify the response structure consumed by clients, including data, relations, and pagination metadata. For example, with `MockMvc`, verify that the order endpoint returns HAL containing `self` and `orders`:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -376,7 +376,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ```
 
-Với collection, kiểm tra link ở cấp collection và phần tử nhúng:
+For collections, verify collection-level links and embedded elements:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -386,7 +386,7 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orderViewList").isArray());
 ```
 
-Với trang dữ liệu, kiểm tra metadata và link điều hướng theo cấu trúc đã công bố, ví dụ:
+For paginated data, verify metadata and navigation links according to the published structure, for example:
 
 ```java
 mockMvc.perform(get("/api/orders?page=0&size=10")
@@ -397,33 +397,33 @@ mockMvc.perform(get("/api/orders?page=0&size=10")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Tên embedded relation và đường dẫn metadata trong ví dụ cần khớp với cấu hình thực tế của ứng dụng. Hãy kiểm tra response đã serialize và cố định hợp đồng mong muốn trong test; không sao chép các JSON path ví dụ nếu serializer của dự án công bố cấu trúc khác.
+Embedded relation names and metadata paths in the examples must match the application's actual configuration. Inspect the serialized response and lock down the expected contract in tests; do not copy example JSON paths if your project's serializer outputs a different structure.
 
-Ngoài cấu trúc, cần kiểm thử các trường hợp collection rỗng, trang đầu/trang cuối, resource không tồn tại và hành động không khả dụng theo trạng thái. Nếu dùng assembler, kiểm thử riêng việc ánh xạ domain object sang model để phát hiện link sai hoặc trường dữ liệu bị lộ.
+Beyond structure, test empty collections, first/last pages, missing resources, and actions unavailable due to state. When using an assembler, separately test mapping domain objects to models to catch broken links or leaked data fields.
 
-## Lỗi thường gặp khi chọn model
+## Common mistakes when choosing a model
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Dùng `EntityModel` cho một collection | Một wrapper đơn bị dùng sai mục đích, khó biểu diễn link ở cấp tập hợp. | Dùng `CollectionModel` hoặc `PagedModel`. |
-| Dùng `CollectionModel` cho trang dữ liệu lớn | Client thiếu metadata trang và link điều hướng chuẩn. | Dùng `PagedModel` hoặc `PagedResourcesAssembler`. |
-| Hiểu generic của `RepresentationModel<T>` là payload | Khai báo self type sai hoặc cố bọc dữ liệu theo cách không cần thiết. | Dùng generic tự tham chiếu là lớp model; dùng `EntityModel<T>` nếu cần generic payload. |
-| Bọc model tùy chỉnh trong `EntityModel` thêm lần nữa | Representation lồng nhau và có thể sinh JSON khó hiểu. | Trả trực tiếp lớp kế thừa `RepresentationModel`. |
-| Trả `List<DTO>` khi cần hypermedia ở cấp collection | Không có nơi rõ ràng để đặt link `self`, `next` hoặc action ở cấp collection. | Trả `CollectionModel` hoặc `PagedModel`. |
-| Đưa logic tạo link vào nhiều controller | Relation và URL dễ không nhất quán giữa các endpoint. | Dùng `RepresentationModelAssembler` hoặc một model builder dùng chung. |
-| Kiểm thử class Java thay vì response thực tế | Lỗi serializer, embedded relation hoặc media type không được phát hiện. | Dùng MockMvc/WebTestClient kiểm tra response HAL đã serialize. |
+| Using `EntityModel` for a collection | Misuses a single-item wrapper, making collection-level links awkward to express. | Use `CollectionModel` or `PagedModel`. |
+| Using `CollectionModel` for large paginated datasets | Clients lack page metadata and standard navigation links. | Use `PagedModel` or `PagedResourcesAssembler`. |
+| Interpreting `RepresentationModel<T>`'s generic as the payload | Declares the wrong self type or tries to wrap data unnecessarily. | Use the model class as the self-referential generic; use `EntityModel<T>` for generic payloads. |
+| Wrapping a custom model in `EntityModel` again | Creates nested representations and confusing JSON. | Return the `RepresentationModel` subclass directly. |
+| Returning `List<DTO>` when collection-level hypermedia is needed | Leaves no clear place for `self`, `next`, or collection-level action links. | Return `CollectionModel` or `PagedModel`. |
+| Placing link-building logic in multiple controllers | Relations and URLs easily diverge across endpoints. | Use `RepresentationModelAssembler` or a shared model builder. |
+| Testing Java classes instead of actual responses | Misses serializer, embedded relation, or media type bugs. | Use MockMvc/WebTestClient to verify serialized HAL responses. |
 
-## Ghi nhớ
+## Key takeaways
 
-- `EntityModel<T>` bọc một đối tượng có sẵn cùng link; generic `T` là kiểu payload.
-- `RepresentationModel<T>` là nền tảng cho model tùy chỉnh; generic `T` là self type của model.
-- `CollectionModel<T>` biểu diễn một tập hợp và link ở cấp collection; từng phần tử có thể là DTO, `EntityModel` hoặc model tùy chỉnh.
-- `PagedModel<T>` biểu diễn tập hợp có metadata phân trang và link điều hướng.
-- `RepresentationModelAssembler<S, D>` giúp ánh xạ một kiểu nguồn thành kiểu representation đích một cách nhất quán.
-- Chọn model dựa trên hình dạng response và hợp đồng client cần sử dụng; tránh bọc lồng nhau hoặc tạo lớp riêng không cần thiết.
-- Kiểm thử JSON HAL đã serialize, relation, link, embedded data và metadata trang để bảo vệ hợp đồng API.
+- `EntityModel<T>` wraps an existing object with links; generic `T` is the payload type.
+- `RepresentationModel<T>` is the foundation for custom models; generic `T` is the model's self type.
+- `CollectionModel<T>` represents a collection and collection-level links; each element can be a DTO, `EntityModel`, or custom model.
+- `PagedModel<T>` represents a collection with pagination metadata and navigation links.
+- `RepresentationModelAssembler<S, D>` maps a source type to a target representation type consistently.
+- Choose models based on response shape and the contract clients need; avoid redundant nesting or unnecessary custom classes.
+- Test serialized HAL JSON, relations, links, embedded data, and page metadata to protect the API contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – RepresentationModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html)

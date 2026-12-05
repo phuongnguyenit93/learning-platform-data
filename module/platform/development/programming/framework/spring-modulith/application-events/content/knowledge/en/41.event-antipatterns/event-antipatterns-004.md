@@ -1,27 +1,27 @@
-# Listener chứa quá nhiều trách nhiệm
+# Listeners Holding Too Many Responsibilities
 
-Trong Spring Modulith, application event giúp module phát thông báo một sự kiện nghiệp vụ đã xảy ra và để module khác phản ứng thông qua listener. Listener là điểm tiếp nhận event, nhưng rất dễ trở thành nơi chứa toàn bộ logic: đọc và kiểm tra dữ liệu, áp dụng quy tắc nghiệp vụ, cập nhật nhiều aggregate, gọi REST API, gửi email, ghi audit, retry và xử lý lỗi.
+In Spring Modulith, application events allow a module to announce that a business event has occurred and let other modules react through listeners. A listener is the entry point for an event, yet it easily becomes the place holding all logic: reading and validating data, applying business rules, updating multiple aggregates, calling REST APIs, sending emails, recording audits, retrying, and handling errors.
 
-Đây là anti-pattern **Listener chứa quá nhiều trách nhiệm**. Khi listener vừa làm nhiệm vụ tiếp nhận event vừa điều phối mọi chi tiết của use case, lớp này trở nên khó hiểu, khó kiểm thử và khó thay đổi. Cách tổ chức tốt hơn là để listener làm adapter mỏng: chuyển event thành lời gọi tới application service hoặc process manager có trách nhiệm rõ ràng. Quy tắc nghiệp vụ thuộc domain model/domain service; truy cập dữ liệu thuộc repository; tích hợp bên ngoài thuộc outbound port và adapter.
+This is the **Listeners Holding Too Many Responsibilities** anti-pattern. When a listener both receives the event and orchestrates every detail of the use case, the class becomes hard to understand, hard to test, and hard to change. A better structure is to keep the listener as a thin adapter: translate the event into a call to an application service or process manager with clear responsibilities. Business rules belong in the domain model/domain service; data access belongs in repositories; external integrations belong in outbound ports and adapters.
 
-## 1. Vì sao listener dễ phình to?
+## 1. Why listeners easily bloat
 
-Listener thường là nơi đầu tiên nhận thấy một luồng nghiệp vụ mới. Khi thêm yêu cầu, nhóm phát triển có thể tiếp tục nối logic vào method hiện tại vì mọi dữ liệu cần thiết đều có sẵn ở đó. Sau một thời gian, listener có thể vừa:
+A listener is often the first place where a new business flow becomes visible. When requirements are added, developers may keep appending logic to the existing method because all the needed data is already right there. Over time, a listener can end up doing all of the following at once:
 
-- Kiểm tra payload và tra cứu entity.
-- Kiểm tra quyền hoặc điều kiện nghiệp vụ.
-- Tính toán giá, phí, hạn mức hoặc trạng thái.
-- Thay đổi nhiều aggregate hoặc bảng dữ liệu.
-- Gọi dịch vụ thanh toán, vận chuyển hoặc HTTP API.
-- Gửi email, notification và ghi audit.
-- Quản lý retry, timeout, compensation và trạng thái quy trình.
-- Ghi log, metric và xử lý mọi loại exception.
+- Validating payloads and looking up entities.
+- Checking permissions or business preconditions.
+- Calculating prices, fees, limits, or statuses.
+- Mutating multiple aggregates or database tables.
+- Calling payment, shipping, or HTTP APIs.
+- Sending emails, notifications, and writing audit logs.
+- Managing retries, timeouts, compensation, and workflow state.
+- Logging, recording metrics, and handling every type of exception.
 
-Một listener có nhiều dòng code chưa chắc đã sai. Vấn đề nằm ở việc nó sở hữu nhiều lý do thay đổi và nhiều chính sách độc lập. Khi quy tắc tính giá thay đổi, khi API đối tác đổi, hoặc khi chính sách retry đổi, cùng một listener đều phải sửa.
+A listener with many lines of code is not automatically wrong. The problem lies in owning multiple reasons to change and multiple independent policies. When pricing rules change, when a partner API changes, or when a retry policy changes, the exact same listener has to be modified.
 
-## 2. Ví dụ anti-pattern
+## 2. Anti-pattern example
 
-Giả sử Orders phát `OrderPlaced`, và module Fulfillment nhận event để xác nhận địa chỉ, tính phí vận chuyển, tạo shipment, gửi email và ghi audit.
+Suppose Orders publishes `OrderPlaced`, and the Fulfillment module receives the event to verify the address, calculate shipping fees, create a shipment, send an email, and record an audit log.
 
 ```java
 @Component
@@ -55,55 +55,55 @@ class OrderPlacedListener {
 }
 ```
 
-Đoạn code minh họa có nhiều vấn đề:
+This illustrative code has several problems:
 
-1. Listener tự điều phối toàn bộ use case và biết chi tiết của nhiều dependency.
-2. Quy tắc chuyển trạng thái đơn hàng nằm lẫn với HTTP integration và gửi email.
-3. Một lỗi email có thể làm listener thất bại dù shipment đã được tạo.
-4. Retry toàn bộ method có thể tạo shipment lần thứ hai nếu lần trước đã thành công ở hệ thống ngoài.
-5. Transaction của listener có thể kéo dài trong khi chờ nhiều network call.
-6. Unit test phải mock quá nhiều collaborator để kiểm tra một hành vi đơn giản.
-7. Thay đổi nhà cung cấp email hoặc vận chuyển buộc phải sửa lớp tiếp nhận event.
+1. The listener orchestrates the entire use case itself and knows the details of many dependencies.
+2. Order state transition rules are mixed together with HTTP integration and email sending.
+3. An email failure can cause the listener to fail even though the shipment was already created.
+4. Retrying the entire method can create a second shipment if the previous attempt already succeeded on the external system.
+5. The listener's transaction can stay open while waiting on multiple network calls.
+6. Unit tests have to mock too many collaborators just to verify a simple behavior.
+7. Changing the email or shipping provider forces edits to the event-receiving class.
 
-Listener đang trở thành một application service, domain service, integration adapter và workflow coordinator cùng lúc.
+The listener has become an application service, domain service, integration adapter, and workflow coordinator all at once.
 
-## 3. Nhận diện listener đang ôm quá nhiều trách nhiệm
+## 3. Identifying a listener taking on too many responsibilities
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-| Dấu hiệu | Hệ quả |
+| Sign | Consequence |
 |---|---|
-| Constructor có nhiều client/repository không liên quan | Lớp phụ thuộc vào nhiều chính sách khác nhau |
-| Method listener dài, có nhiều nhánh nghiệp vụ | Khó hiểu luồng chính và khó kiểm tra từng nhánh |
-| Listener tự tạo transaction hoặc quản lý nhiều transaction | Ranh giới nhất quán dữ liệu khó xác định |
-| Có nhiều `try/catch` cho từng dịch vụ ngoài | Retry và xử lý lỗi bị phân tán |
-| Có logic tính toán domain trực tiếp | Quy tắc nghiệp vụ khó tái sử dụng và kiểm thử độc lập |
-| Một listener xử lý nhiều event không cùng mục đích | Cohesion thấp, thay đổi một use case ảnh hưởng use case khác |
-| Test cần dựng cả broker, email, HTTP server và database để kiểm tra quy tắc | Business logic bị dính vào infrastructure |
-| Cùng một đoạn logic xuất hiện trong nhiều listener | Quy tắc bị phân tán và dễ lệch nhau |
+| Constructor takes many unrelated clients/repositories | The class depends on many distinct policies |
+| Long listener method with many business branches | Hard to follow the main flow and hard to test each branch |
+| Listener creates transactions itself or manages multiple transactions | Data consistency boundaries are hard to determine |
+| Multiple `try/catch` blocks per external service | Retry and error handling are scattered |
+| Direct domain calculation logic inside the listener | Business rules are hard to reuse and test independently |
+| One listener handles multiple unrelated events | Low cohesion; changing one use case affects others |
+| Tests need broker, email, HTTP server, and database just to check rules | Business logic is coupled to infrastructure |
+| The same logic snippet appears across multiple listeners | Rules are duplicated and prone to drift |
 
-Không dùng số dependency hoặc số dòng code làm tiêu chí duy nhất. Một listener có thể gọi hai service nhưng vẫn có cohesion tốt nếu chúng cùng thực hiện một phản ứng đơn giản. Ngược lại, listener ngắn nhưng gọi một facade khổng lồ có thể chỉ che giấu sự phức tạp.
+Do not use dependency count or line count as the sole criterion. A listener might call two services and still have high cohesion if they collaborate on one simple reaction. Conversely, a short listener calling one giant facade may simply be hiding complexity.
 
-## 4. Tách trách nhiệm theo vai trò
+## 4. Separating responsibilities by role
 
-Một cấu trúc dễ duy trì thường phân chia như sau:
+A maintainable structure typically divides responsibilities as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Event listener | Nhận event, trích xuất định danh và gọi use case phù hợp |
-| Application service | Điều phối một use case trong module, xác định transaction boundary |
-| Domain model/domain service | Bảo vệ invariant và thực hiện quy tắc nghiệp vụ |
-| Repository | Đọc/ghi aggregate hoặc dữ liệu do module sở hữu |
-| Outbound port | Khai báo nhu cầu gọi hệ thống bên ngoài bằng contract của module |
-| Infrastructure adapter | Thực thi port bằng HTTP, broker, email hoặc SDK cụ thể |
-| Process manager/Saga | Theo dõi quy trình nhiều bước, trạng thái chờ, timeout và compensation |
-| Observability component | Ghi log, metric và trace theo convention chung |
+| Event listener | Receive event, extract identifiers, and invoke the appropriate use case |
+| Application service | Orchestrate one use case within the module, define transaction boundaries |
+| Domain model/domain service | Protect invariants and execute business rules |
+| Repository | Read/write aggregates or data owned by the module |
+| Outbound port | Declare external system needs using the module's own contract |
+| Infrastructure adapter | Implement ports using HTTP, brokers, email, or specific SDKs |
+| Process manager/Saga | Track multi-step workflows, waiting states, timeouts, and compensation |
+| Observability component | Record logs, metrics, and traces following shared conventions |
 
-Không cần tạo một class cho mỗi dòng code. Hãy tách khi một nhóm hành vi có lý do thay đổi riêng, có transaction/failure boundary riêng hoặc cần được kiểm thử độc lập.
+You do not need a separate class for every line of code. Split when a group of behaviors has its own reason to change, its own transaction/failure boundary, or needs independent testing.
 
-## 5. Refactor thành listener mỏng
+## 5. Refactoring into a thin listener
 
-Listener sau refactor chỉ chuyển event thành lời gọi use case:
+After refactoring, the listener only translates the event into a use case call:
 
 ```java
 @Component
@@ -122,7 +122,7 @@ class OrderPlacedListener {
 }
 ```
 
-Application service sở hữu luồng xử lý trong module Fulfillment:
+The application service owns the processing flow inside the Fulfillment module:
 
 ```java
 @Service
@@ -161,15 +161,15 @@ class StartFulfillment {
 }
 ```
 
-Ví dụ cho thấy listener không biết cách kiểm tra địa chỉ hoặc tạo shipment. Tuy nhiên, `@Transactional` không nên bao trùm một network call kéo dài trong triển khai thực tế nếu việc đó giữ database connection/lock không cần thiết. Phần tiếp theo sẽ làm rõ cách đặt transaction và xử lý tích hợp ngoài.
+The example shows that the listener does not know how to verify addresses or create shipments. However, `@Transactional` should not wrap a long-running network call in real implementations if doing so holds database connections/locks unnecessarily. The following sections clarify how to place transaction boundaries and handle external integrations.
 
-Tên interface trong ví dụ là contract do module Fulfillment định nghĩa. Adapter HTTP hoặc SDK cụ thể triển khai các interface đó. Application service phụ thuộc vào port, không phụ thuộc trực tiếp vào vendor client.
+The interface names in the example are contracts defined by the Fulfillment module. Specific HTTP or SDK adapters implement those interfaces. The application service depends on ports, not directly on vendor clients.
 
-## 6. Đặt quy tắc nghiệp vụ vào domain model
+## 6. Putting business rules in the domain model
 
-Application service điều phối use case, nhưng không nên biến nó thành nơi chứa toàn bộ quy tắc. Các invariant của Fulfillment nên được biểu diễn trong aggregate hoặc domain service.
+The application service orchestrates the use case, but should not become the dumping ground for every rule. Fulfillment invariants should be expressed in the aggregate or domain service.
 
-Ví dụ:
+Example:
 
 ```java
 public class Fulfillment {
@@ -189,24 +189,24 @@ public class Fulfillment {
 }
 ```
 
-Domain model quyết định transition có hợp lệ hay không. Listener không nên tự kiểm tra rồi thay đổi nhiều field trực tiếp. Nếu event được giao lại, aggregate có thể từ chối transition lặp hoặc application service có thể nhận diện thao tác đã hoàn tất bằng idempotency key.
+The domain model decides whether a transition is valid. The listener should not check conditions itself and mutate multiple fields directly. If an event is redelivered, the aggregate can reject duplicate transitions or the application service can detect an already-completed operation via an idempotency key.
 
-Không chuyển logic sang domain model chỉ để làm listener ngắn hơn. Quy tắc nào thuộc domain thì đặt ở domain; thao tác điều phối, gọi repository và phối hợp port thuộc application layer.
+Do not move logic into the domain model solely to make the listener shorter. Rules that belong to the domain go in the domain; orchestration, repository calls, and port coordination belong in the application layer.
 
-## 7. Không biến listener thành process manager
+## 7. Do not turn a listener into a process manager
 
-Một listener có thể cần khởi động quy trình nhiều bước. Nếu nó giữ trạng thái trong field, chờ callback, quản lý timeout, retry và compensation bằng các nhánh `if/else`, nó đang thực hiện vai trò process manager/Saga mà không có mô hình trạng thái rõ ràng.
+A listener may need to kick off a multi-step workflow. If it holds state in fields, waits for callbacks, and manages timeouts, retries, and compensation with `if/else` branches, it is performing the role of a process manager/Saga without an explicit state model.
 
-Ví dụ quy trình fulfillment:
+Example fulfillment workflow:
 
-1. Xác minh địa chỉ.
-2. Yêu cầu giữ tồn kho.
-3. Chờ `InventoryReserved`.
-4. Yêu cầu tạo shipment.
-5. Chờ `ShipmentCreated`.
-6. Thông báo kết quả.
+1. Verify address.
+2. Request inventory reservation.
+3. Wait for `InventoryReserved`.
+4. Request shipment creation.
+5. Wait for `ShipmentCreated`.
+6. Notify outcome.
 
-Đây là quy trình có nhiều event, có thể kéo dài qua nhiều transaction. Nên lưu process state với trạng thái như `WAITING_FOR_INVENTORY`, `WAITING_FOR_SHIPMENT`, `COMPLETED` và `FAILED`. Mỗi listener nhận event chỉ gọi một transition/use case của process manager.
+This is a multi-event workflow that can span multiple transactions. Store process state with statuses such as `WAITING_FOR_INVENTORY`, `WAITING_FOR_SHIPMENT`, `COMPLETED`, and `FAILED`. Each listener receiving an event simply invokes a transition/use case on the process manager.
 
 ```java
 @Component
@@ -225,13 +225,13 @@ class InventoryReservedListener {
 }
 ```
 
-Process manager chịu trách nhiệm kiểm tra process ID, version, transition, timeout và command tiếp theo. Việc tách này giúp workflow có thể phục hồi sau restart và được kiểm thử bằng các event đầu vào/đầu ra rõ ràng.
+The process manager is responsible for checking process ID, version, transitions, timeouts, and the next command. This separation allows workflows to recover after restarts and be tested with clear input/output events.
 
-## 8. Xử lý dịch vụ ngoài bằng outbound port
+## 8. Handling external services through outbound ports
 
-Listener chứa quá nhiều trách nhiệm thường gọi thẳng `RestClient`, `WebClient`, `JavaMailSender` hoặc SDK của nhà cung cấp. Điều đó khiến logic nghiệp vụ phụ thuộc vào chi tiết hạ tầng.
+Listeners with too many responsibilities often call `RestClient`, `WebClient`, `JavaMailSender`, or vendor SDKs directly. That couples business logic to infrastructure details.
 
-Định nghĩa port theo ngôn ngữ nghiệp vụ:
+Define the port in business terms:
 
 ```java
 public interface ShipmentCreator {
@@ -239,7 +239,7 @@ public interface ShipmentCreator {
 }
 ```
 
-Adapter triển khai port bằng HTTP client:
+The adapter implements the port using an HTTP client:
 
 ```java
 @Component
@@ -263,26 +263,26 @@ class HttpShipmentCreator implements ShipmentCreator {
 }
 ```
 
-URL chỉ là ví dụ. Trong ứng dụng thực, base URL, authentication, timeout và retry policy lấy từ cấu hình an toàn. Adapter chuyển lỗi transport thành exception hoặc result theo contract đã định nghĩa; nó không tự quyết định trạng thái nghiệp vụ cuối cùng.
+The URL is illustrative only. In a real application, base URL, authentication, timeouts, and retry policies come from secure configuration. The adapter translates transport errors into exceptions or results per the defined contract; it does not decide the final business state itself.
 
-Port giúp unit test application service bằng fake, đồng thời cho phép thay adapter mà không đổi listener hoặc domain model.
+Ports make it easy to unit-test application services with fakes while allowing adapters to be swapped without modifying listeners or the domain model.
 
-## 9. Tránh giữ transaction trong lúc chờ network
+## 9. Avoiding holding transactions while waiting on the network
 
-Một transaction database nên ngắn và bảo vệ các thay đổi cần atomicity. Nếu listener mở transaction rồi gọi ba dịch vụ HTTP tuần tự, connection và lock có thể bị giữ trong thời gian chờ network.
+A database transaction should be short and protect changes that require atomicity. If a listener opens a transaction and then makes three sequential HTTP calls, connections and locks can be held throughout the network wait.
 
-Một cách tổ chức thường phù hợp:
+A commonly suitable structure:
 
-1. Transaction ngắn tạo hoặc cập nhật process state thành `PENDING` và ghi command/outbox.
-2. Dispatcher gửi command ra ngoài sau commit.
-3. Khi nhận kết quả, listener gọi application service trong transaction riêng.
-4. Service cập nhật state và ghi event tiếp theo/outbox cùng transaction.
+1. A short transaction creates or updates process state to `PENDING` and writes a command/outbox record.
+2. A dispatcher sends the command externally after commit.
+3. Upon receiving the result, a listener calls an application service in a separate transaction.
+4. The service updates state and writes the next event/outbox entry in the same transaction.
 
-Nếu nghiệp vụ yêu cầu gọi đồng bộ, vẫn cần giới hạn timeout và chỉ giữ transaction khi thực sự cần. Không đặt `@Transactional` ở listener một cách máy móc; xác định transaction boundary ở application service và persistence operation.
+If business requirements demand a synchronous call, still enforce timeouts and hold transactions only when truly necessary. Do not place `@Transactional` on listeners mechanically; define transaction boundaries at application services and persistence operations.
 
-## 10. Không nuốt exception trong listener
+## 10. Do not swallow exceptions in listeners
 
-Listener nhiều trách nhiệm thường có nhiều `try/catch`. Một anti-pattern phổ biến là log exception rồi kết thúc method bình thường:
+Overloaded listeners often contain many `try/catch` blocks. A common anti-pattern is logging an exception and letting the method finish normally:
 
 ```java
 @ApplicationModuleListener
@@ -295,9 +295,9 @@ void on(OrderPlaced event) {
 }
 ```
 
-Khi method kết thúc bình thường, infrastructure có thể xem listener đã hoàn tất. Publication có thể được đánh dấu hoàn thành dù nghiệp vụ chưa được xử lý. Nếu lỗi cần retry, hãy để exception đi tới cơ chế quản lý publication hoặc chuyển sang trạng thái lỗi bền vững theo policy.
+When the method returns normally, the infrastructure may consider the listener finished. The publication can be marked completed even though the business work was never processed. If an error needs retrying, let the exception propagate to the publication management mechanism or transition to a durable error state according to policy.
 
-Có thể bắt exception để bổ sung ngữ cảnh rồi ném lại:
+You can catch an exception to add context and then rethrow it:
 
 ```java
 @ApplicationModuleListener
@@ -316,13 +316,13 @@ void on(OrderPlaced event) {
 }
 ```
 
-Không phải mọi exception đều nên retry. Lỗi nghiệp vụ như địa chỉ không được hỗ trợ nên được biểu diễn thành kết quả nghiệp vụ; lỗi tạm thời như network timeout có thể retry có giới hạn; lỗi payload/schema cần quarantine hoặc can thiệp. Phân loại này thuộc policy của use case/infrastructure, không nên bị rải khắp listener.
+Not every exception should be retried. Business errors such as an unsupported address should be modeled as business outcomes; transient errors such as network timeouts can be retried with bounds; payload/schema errors require quarantine or intervention. This classification belongs to use-case/infrastructure policy, not scattered across listeners.
 
-## 11. Idempotency là trách nhiệm của use case
+## 11. Idempotency is the use case's responsibility
 
-Listener có thể được gọi lại do retry, restart hoặc publication recovery. Nếu listener gọi một application service không idempotent, side effect vẫn có thể bị lặp dù listener rất ngắn.
+A listener can be invoked again due to retries, restarts, or publication recovery. If a listener calls a non-idempotent application service, side effects can still repeat even when the listener itself is very short.
 
-Application service nên nhận event ID hoặc command ID để bảo vệ tác động:
+The application service should accept an event ID or command ID to guard against duplicate effects:
 
 ```java
 @Transactional
@@ -336,15 +336,15 @@ public void handle(OrderPlaced event) {
 }
 ```
 
-`insertIfAbsent` phải dựa trên unique constraint và thao tác database nguyên tử. Inbox record và thay đổi nghiệp vụ cần commit cùng transaction. Nếu service gọi hệ thống ngoài, dùng idempotency key ổn định hoặc outbox/operation state; transaction database không thể rollback một request đã được hệ thống ngoài chấp nhận.
+`insertIfAbsent` must rely on a unique constraint and an atomic database operation. The inbox record and business state changes must commit in the same transaction. If the service calls an external system, use a stable idempotency key or outbox/operation state; a database transaction cannot roll back a request already accepted by an external system.
 
-Listener không nên tự giữ một `Set<UUID>` trong memory để chống trùng vì trạng thái đó mất sau restart và không phối hợp giữa nhiều instance.
+Listeners should not maintain an in-memory `Set<UUID>` for deduplication because that state is lost on restart and does not coordinate across multiple instances.
 
-## 12. Tách notification và audit khỏi use case chính
+## 12. Separating notifications and audits from the main use case
 
-Gửi email và ghi audit thường có failure policy khác với việc tạo fulfillment. Nếu email provider lỗi, có thể retry notification mà không cần tạo shipment lần nữa. Nếu audit là yêu cầu bắt buộc, độ bền vững và fail-open/fail-closed cần được xác định riêng.
+Sending emails and writing audits usually have different failure policies from creating a fulfillment. If the email provider fails, notifications can be retried without creating the shipment again. If auditing is mandatory, its durability and fail-open/fail-closed behavior must be defined separately.
 
-Có thể phát event sau khi trạng thái nghiệp vụ đã commit:
+Events can be published once business state commits:
 
 ```java
 @Transactional
@@ -362,63 +362,63 @@ public void markShipmentCreated(UUID fulfillmentId, ShipmentId shipmentId) {
 }
 ```
 
-Notification module và Audit module có thể nghe `ShipmentCreated` theo contract riêng. Chúng tự quản lý retry, dedup và storage của mình. Nếu cần bảo đảm publication qua restart, cấu hình Event Publication Registry persistence hoặc outbox phù hợp; `publishEvent()` đơn thuần không phải broker và không tự bảo đảm delivery bền vững.
+The Notification module and Audit module can listen to `ShipmentCreated` under separate contracts. They manage their own retries, deduplication, and storage. If publication durability across restarts is needed, configure Event Publication Registry persistence or an appropriate outbox; `publishEvent()` alone is not a broker and does not guarantee durable delivery by itself.
 
-Không phát event phụ chỉ để chia method thành nhiều listener nếu các bước vẫn cần atomicity trong cùng một use case. Hãy xác định ranh giới nghiệp vụ và failure semantics trước khi tách.
+Do not emit extra events just to split a method into multiple listeners if the steps still require atomicity within a single use case. Determine business boundaries and failure semantics before splitting.
 
-## 13. Khi nào một listener có thể xử lý nhiều event?
+## 13. When can a single listener handle multiple events?
 
-Một class listener có thể có nhiều method nhận các event cùng một capability nếu chúng có chung mục đích và cùng lý do thay đổi. Ví dụ, `PaymentResultListener` nhận `PaymentAuthorized` và `PaymentDeclined`, rồi gọi hai use case tương ứng trong module Payments/Orders.
+A listener class may have multiple methods receiving events for the same capability if they share a purpose and the same reason to change. For example, `PaymentResultListener` receives `PaymentAuthorized` and `PaymentDeclined`, and calls two corresponding use cases in the Payments/Orders module.
 
-Nên tách class khi:
+Split classes when:
 
-- Event thuộc các capability hoặc module khác nhau.
-- Transaction/failure policy khác nhau.
-- Một nhóm event cần executor, security hoặc observability riêng.
-- Các method có nhiều dependency không liên quan.
-- Thay đổi một event thường xuyên gây xung đột với nhóm event khác.
+- Events belong to different capabilities or modules.
+- Transaction/failure policies differ.
+- A group of events requires a separate executor, security context, or observability.
+- Methods have many unrelated dependencies.
+- Changes to one event frequently conflict with another group of events.
 
-Không cần một listener class cho mỗi event theo quy tắc cứng. Hãy dùng cohesion và lý do thay đổi để quyết định. Một class có hai method ngắn, cùng một mục đích, có thể rõ ràng hơn hai class một method không có ranh giới trách nhiệm thực sự.
+There is no rigid rule requiring one listener class per event. Use cohesion and reasons to change to decide. One class with two short methods serving a single purpose can be clearer than two single-method classes lacking a real responsibility boundary.
 
-## 14. Transaction phase và `@ApplicationModuleListener`
+## 14. Transaction phase and `@ApplicationModuleListener`
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để biểu diễn listener ở ranh giới module. Annotation này được thiết kế cho xử lý bất đồng bộ và transaction riêng theo semantics của phiên bản Spring Modulith/Spring Framework tương ứng; trong các phiên bản phổ biến, nó kết hợp async execution, transactional event listener sau commit và propagation `REQUIRES_NEW`.
+Spring Modulith provides `@ApplicationModuleListener` to express listeners at module boundaries. This annotation is designed for asynchronous execution and a separate transaction according to the semantics of the corresponding Spring Modulith/Spring Framework version; in common versions, it combines async execution, a post-commit transactional event listener, and `REQUIRES_NEW` propagation.
 
-Điều này không có nghĩa mọi lỗi tự động được retry vô hạn. Cần cấu hình executor, transaction manager và Event Publication Registry persistence phù hợp với phiên bản đang dùng. Listener bất đồng bộ cũng không truyền exception về caller đã publish event như lời gọi đồng bộ.
+This does not mean every error is automatically retried forever. You must configure the executor, transaction manager, and Event Publication Registry persistence appropriate for the version in use. An asynchronous listener also does not propagate exceptions back to the caller that published the event like a synchronous call would.
 
-Nếu dùng `@TransactionalEventListener`, chọn phase phù hợp như `AFTER_COMMIT` khi listener chỉ xử lý thay đổi đã commit. Nếu listener cần ghi dữ liệu, dùng transaction mới phù hợp. Tránh gắn nhiều annotation có semantics chồng lấn lên cùng method khi chưa hiểu cách chúng kết hợp.
+If using `@TransactionalEventListener`, pick the right phase such as `AFTER_COMMIT` when the listener should only process committed changes. If the listener needs to write data, use an appropriate new transaction. Avoid stacking multiple annotations with overlapping semantics on the same method without understanding how they interact.
 
-## 15. Event Publication Registry không thay thế thiết kế trách nhiệm
+## 15. Event Publication Registry does not replace responsibility design
 
-Event Publication Registry theo dõi publication tới listener được Spring Modulith quản lý. Với persistence implementation phù hợp, registry lưu trạng thái publication và giúp phát hiện công việc chưa hoàn tất sau lỗi/restart.
+The Event Publication Registry tracks publications to listeners managed by Spring Modulith. With an appropriate persistence implementation, the registry stores publication state and helps detect incomplete work after failures or restarts.
 
-Registry giúp phục hồi publication, nhưng không làm cho listener dễ bảo trì hơn. Nếu listener chứa nhiều side effect không idempotent, replay có thể tạo lỗi lặp. Nếu listener nuốt exception, registry có thể nhận thấy method hoàn tất bình thường dù use case thất bại.
+The registry aids publication recovery, but it does not make a listener easier to maintain. If a listener contains many non-idempotent side effects, replay can cause repeated errors. If a listener swallows exceptions, the registry may observe the method completing normally even though the use case failed.
 
-Một listener mỏng kết hợp application service idempotent giúp recovery rõ ràng:
+A thin listener combined with an idempotent application service makes recovery clean:
 
-- Listener nhận event và chuyển tới use case.
-- Use case bảo vệ invariant và transaction.
-- Outbound side effect được tách qua port/outbox hoặc process manager.
-- Exception cần retry được truyền tới infrastructure.
-- Publication chỉ hoàn tất theo lifecycle thành công của listener.
+- The listener receives the event and forwards it to the use case.
+- The use case protects invariants and transactions.
+- Outbound side effects are isolated behind ports/outboxes or a process manager.
+- Retryable exceptions propagate to the infrastructure.
+- Publications complete only upon the listener's successful lifecycle.
 
-Không cập nhật trực tiếp bảng registry để đánh dấu publication lỗi là hoàn tất. Dùng API recovery được hỗ trợ trong phiên bản Spring Modulith đang sử dụng.
+Do not update registry tables directly to mark failed publications as completed. Use the recovery APIs supported in your Spring Modulith version.
 
-## 16. Kiểm thử listener sau khi refactor
+## 16. Testing listeners after refactoring
 
-Tách trách nhiệm giúp kiểm thử từng tầng với phạm vi rõ ràng:
+Separating responsibilities makes each layer testable with clear scope:
 
-| Tầng test | Điều cần kiểm tra |
+| Test layer | What to verify |
 |---|---|
-| Listener unit test | Event được chuyển tới đúng use case với đúng ID/dữ liệu |
-| Application service test | Use case điều phối đúng thứ tự và xử lý kết quả |
-| Domain test | Invariant và state transition đúng |
-| Repository integration test | Persistence, unique constraint và transaction đúng |
-| Adapter test | HTTP/email/broker mapping và error translation |
-| Module integration test | Event được publish/nhận qua module boundary |
-| Recovery test | Listener failure, publication retry và idempotency |
+| Listener unit test | Event is forwarded to the right use case with the right ID/data |
+| Application service test | Use case orchestrates the right order and handles outcomes |
+| Domain test | Invariants and state transitions are correct |
+| Repository integration test | Persistence, unique constraints, and transactions work properly |
+| Adapter test | HTTP/email/broker mapping and error translation |
+| Module integration test | Events are published/received across module boundaries |
+| Recovery test | Listener failure, publication retry, and idempotency |
 
-Listener unit test có thể rất nhỏ:
+A listener unit test can be very small:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -441,57 +441,57 @@ class OrderPlacedListenerTests {
 }
 ```
 
-Test này xác minh listener chỉ đóng vai trò adapter. Nó không chứng minh transaction, publication registry hoặc broker behavior; những hành vi đó cần integration test riêng.
+This test verifies that the listener acts solely as an adapter. It does not prove transaction, publication registry, or broker behavior; those behaviors require dedicated integration tests.
 
-## 17. Kiểm thử transaction, duplicate và failure
+## 17. Testing transactions, duplicates, and failures
 
-Application service cần test các trường hợp:
+Application services should be tested for:
 
-- Event hợp lệ tạo đúng trạng thái fulfillment.
-- Event duplicate không tạo shipment/reservation lần hai.
-- Hai event khác ID nhưng cùng payload được xử lý theo business rule.
-- Lỗi domain không để lại thay đổi một phần.
-- Lỗi database rollback cả Inbox và business state.
-- Lỗi hệ thống ngoài được phân loại và chuyển thành trạng thái/retry phù hợp.
-- Event đến muộn không làm process quay về trạng thái cũ.
-- Notification thất bại không khiến shipment được tạo lại.
+- A valid event creates the expected fulfillment state.
+- Duplicate events do not create a shipment or reservation twice.
+- Two events with different IDs but identical payloads are handled according to business rules.
+- Domain errors leave no partial state changes.
+- Database errors roll back both the Inbox record and business state.
+- External system errors are classified and mapped to appropriate state/retries.
+- Late-arriving events do not revert a process to an older state.
+- Notification failures do not trigger shipment recreation.
 
-Với async listener, dùng Spring Modulith `Scenario` hoặc Awaitility để chờ kết quả có timeout, không dùng `Thread.sleep()` cố định. Với concurrency/unique constraint, test trên database phù hợp thay vì chỉ mock repository.
+For async listeners, use Spring Modulith `Scenario` or Awaitility to await results with a timeout rather than fixed `Thread.sleep()`. For concurrency and unique constraints, test against an appropriate database instead of only mocking repositories.
 
-## 18. Quan sát mà không nhồi logging vào listener
+## 18. Observing without cramming logging into listeners
 
-Observability cần nhất quán nhưng không nên khiến mọi listener tự xây logging framework riêng. Dùng convention hoặc component chung để ghi:
+Observability needs to be consistent without making every listener build its own logging framework. Use a shared convention or component to record:
 
-- Event ID, event type và correlation ID.
-- Module/listener hoặc use case được gọi.
-- Aggregate/process ID và version khi cần.
-- Kết quả xử lý, duration và attempt nếu có.
-- Exception type/root cause khi thất bại.
+- Event ID, event type, and correlation ID.
+- Module/listener or use case invoked.
+- Aggregate/process ID and version when needed.
+- Processing outcome, duration, and attempt number if available.
+- Exception type/root cause on failure.
 
-Metric hữu ích gồm processing duration, listener failure, publication incomplete, retry count, duplicate count và process backlog. Không dùng event ID/order ID làm metric label có cardinality cao; giữ định danh chi tiết trong log/trace.
+Useful metrics include processing duration, listener failures, incomplete publications, retry counts, duplicate counts, and process backlog. Do not use event IDs or order IDs as high-cardinality metric labels; keep detailed identifiers in logs/traces.
 
-Nếu cần bổ sung ngữ cảnh rồi ném lại exception, listener có thể ghi log một lần ở boundary phù hợp. Tránh mọi tầng đều log cùng stack trace gây nhiễu. Không log toàn bộ event payload nếu có dữ liệu nhạy cảm.
+If context needs to be added before rethrowing an exception, the listener can log once at the appropriate boundary. Avoid logging the same stack trace at every layer and creating noise. Do not log full event payloads if they contain sensitive data.
 
-## 19. Quy trình refactor an toàn
+## 19. Safe refactoring workflow
 
-Khi listener đã lớn, không nhất thiết phải viết lại toàn bộ luồng trong một lần. Có thể refactor từng bước:
+When a listener has grown large, you do not have to rewrite the entire flow at once. Refactor incrementally:
 
-1. Liệt kê trách nhiệm và side effect hiện tại của listener.
-2. Xác định invariant, transaction boundary và failure policy của từng phần.
-3. Viết characterization test cho hành vi hiện tại, gồm duplicate và lỗi quan trọng.
-4. Trích xuất use case/application service với tên theo hành động nghiệp vụ.
-5. Chuyển quy tắc invariant vào aggregate/domain service.
-6. Đưa HTTP, email, broker và SDK ra outbound port/adapter.
-7. Tách quy trình nhiều bước sang process manager/Saga nếu cần lưu trạng thái qua nhiều event.
-8. Giữ listener chỉ làm nhiệm vụ nhận event và delegate.
-9. Kiểm tra transaction, idempotency, retry và publication recovery sau mỗi bước.
-10. Xóa logic cũ sau khi test xác nhận đường mới có cùng semantics.
+1. List the listener's current responsibilities and side effects.
+2. Identify invariants, transaction boundaries, and failure policies for each part.
+3. Write characterization tests for current behavior, including duplicates and key errors.
+4. Extract a use case/application service named after the business action.
+5. Move invariant rules into the aggregate/domain service.
+6. Move HTTP, email, broker, and SDK calls behind outbound ports/adapters.
+7. Extract multi-step workflows into a process manager/Saga if state must persist across events.
+8. Keep the listener strictly responsible for receiving the event and delegating.
+9. Verify transactions, idempotency, retries, and publication recovery after each step.
+10. Delete the old logic once tests confirm the new path has identical semantics.
 
-Đừng tách class chỉ để giảm số dòng. Mỗi abstraction mới cần có tên thể hiện trách nhiệm và ranh giới kiểm thử hoặc thay đổi cụ thể.
+Do not split classes just to shrink line counts. Every new abstraction should have a name reflecting a concrete responsibility and a clear testing or change boundary.
 
-## 20. Ví dụ cấu trúc package theo module
+## 20. Example module package structure
 
-Một module Fulfillment có thể tổ chức:
+A Fulfillment module can be organized as:
 
 ```text
 fulfillment/
@@ -514,38 +514,38 @@ fulfillment/
     └── EmailNotificationAdapter.java
 ```
 
-Đây là một cách tổ chức tham khảo, không phải cấu trúc bắt buộc của Spring Modulith. Điều quan trọng là package nội bộ được đóng gói, module khác chỉ sử dụng API/event contract được công bố và adapter hạ tầng không làm rò chi tiết ra domain.
+This is a reference layout, not a mandatory Spring Modulith structure. What matters is that internal packages are encapsulated, other modules only consume published API/event contracts, and infrastructure adapters do not leak details into the domain.
 
-## 21. Các cách sửa sai thường gặp
+## 21. Common flawed fixes
 
-| Cách sửa | Vì sao chưa đủ |
+| Fix attempt | Why it is insufficient |
 |---|---|
-| Chuyển toàn bộ code sang một `EventHandlerHelper` | Chỉ đổi tên lớp, trách nhiệm vẫn dồn vào một nơi |
-| Tạo một service cho mỗi method | Tăng số lớp nhưng không tạo cohesion hoặc boundary có ý nghĩa |
-| Bắt mọi exception rồi log | Có thể làm publication được đánh dấu hoàn tất nhầm |
-| Dùng `@Async` để làm listener nhẹ | Chỉ thay execution thread, không tách trách nhiệm |
-| Đưa mọi logic vào domain service | Có thể làm domain phụ thuộc infrastructure hoặc điều phối use case không phù hợp |
-| Tách mỗi side effect thành event mới | Có thể tạo nhiều transaction và trạng thái trung gian không cần thiết |
-| Giữ mọi thao tác trong một transaction | Kéo dài transaction và làm mờ failure boundary |
-| Thêm retry mà không có idempotency | Side effect có thể lặp khi xử lý lại |
+| Moving all code into an `EventHandlerHelper` | Just renames the class; responsibilities remain lumped in one place |
+| Creating one service per method | Increases class count without creating meaningful cohesion or boundaries |
+| Catching every exception and logging it | Can cause publications to be mistakenly marked as completed |
+| Using `@Async` to make the listener "lightweight" | Only changes the execution thread; does not separate responsibilities |
+| Putting all logic into a domain service | Can couple the domain to infrastructure or improperly orchestrate use cases |
+| Splitting every side effect into a new event | Can create unnecessary transactions and intermediate states |
+| Keeping all operations in one transaction | Lengthens transactions and blurs failure boundaries |
+| Adding retries without idempotency | Side effects can repeat upon reprocessing |
 
-Refactor tốt cần làm rõ ai sở hữu quy tắc, ai điều phối use case, ai giao tiếp với hệ thống ngoài và cách phục hồi khi một bước thất bại.
+A good refactoring clarifies who owns rules, who orchestrates use cases, who talks to external systems, and how recovery works when a step fails.
 
-## 22. Checklist thiết kế listener
+## 22. Listener design checklist
 
-- [ ] Listener có một mục đích rõ: tiếp nhận event và gọi use case phù hợp.
-- [ ] Listener không chứa quy tắc domain hoặc cập nhật nhiều aggregate trực tiếp.
-- [ ] Listener không phụ thuộc trực tiếp vào nhiều vendor client/SDK.
-- [ ] Application service điều phối use case và xác định transaction boundary.
-- [ ] Domain model bảo vệ invariant và state transition.
-- [ ] Outbound integration được đặt sau port/adapter phù hợp.
-- [ ] Workflow nhiều bước có process state/process manager khi cần.
-- [ ] Transaction không bị giữ trong lúc chờ network không cần thiết.
-- [ ] Consumer idempotent với duplicate delivery và retry.
-- [ ] Exception cần retry không bị nuốt; lỗi nghiệp vụ có kết quả rõ.
-- [ ] Notification/audit có failure policy độc lập với use case chính.
-- [ ] Event Publication Registry/outbox được cấu hình theo yêu cầu durability.
-- [ ] Có unit test cho listener/use case/domain và integration test cho transaction/recovery.
-- [ ] Log, metric và trace có convention chung, không lặp hoặc lộ payload nhạy cảm.
+- [ ] Listener has one clear purpose: receive the event and invoke the appropriate use case.
+- [ ] Listener contains no domain rules and does not mutate multiple aggregates directly.
+- [ ] Listener does not depend directly on multiple vendor clients/SDKs.
+- [ ] Application service orchestrates the use case and defines transaction boundaries.
+- [ ] Domain model protects invariants and state transitions.
+- [ ] Outbound integrations sit behind appropriate ports/adapters.
+- [ ] Multi-step workflows have process state/process managers when needed.
+- [ ] Transactions are not held unnecessarily while waiting on network calls.
+- [ ] Consumers are idempotent under duplicate delivery and retries.
+- [ ] Retryable exceptions are not swallowed; business errors produce clear outcomes.
+- [ ] Notifications/audits have failure policies independent of the primary use case.
+- [ ] Event Publication Registry/outbox is configured according to durability requirements.
+- [ ] Unit tests cover listener/use case/domain and integration tests cover transactions/recovery.
+- [ ] Logs, metrics, and traces follow a shared convention without duplicating or leaking sensitive payloads.
 
-Listener là cổng tiếp nhận application event, không phải nơi chứa mọi quy tắc và side effect của hệ thống. Trong Spring Modulith, giữ listener mỏng, chuyển điều phối sang application service, bảo vệ invariant trong domain model và tách tích hợp ngoài qua port/adapter giúp module dễ kiểm thử và thay đổi. Với quy trình nhiều bước, process manager cùng transaction boundary, idempotency và Event Publication Registry tạo nền tảng phục hồi rõ ràng mà không biến listener thành một khối xử lý khó kiểm soát.
+A listener is the intake gate for application events, not the place to house every rule and side effect in the system. In Spring Modulith, keeping listeners thin, moving orchestration to application services, protecting invariants in the domain model, and isolating external integrations behind ports/adapters make modules easier to test and evolve. For multi-step workflows, a process manager combined with clear transaction boundaries, idempotency, and the Event Publication Registry provides a solid recovery foundation without turning listeners into unmanageable blocks of code.

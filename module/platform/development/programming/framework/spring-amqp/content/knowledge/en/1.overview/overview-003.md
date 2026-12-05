@@ -1,19 +1,19 @@
-# Hàng đợi công việc, phát–đăng ký và yêu cầu–phản hồi
+# Work Queues, Publish–Subscribe, and Request–Reply
 
-Trong hệ thống bất đồng bộ, cùng là “gửi một message qua RabbitMQ” nhưng cách tổ chức **exchange, queue, binding và consumer** quyết định điều gì sẽ xảy ra: một tác vụ được một worker xử lý, một sự kiện được nhiều hệ thống nhận, hay một lời gọi cần lấy kết quả trả về. Đây là ba kiểu giao tiếp thường gặp khi tích hợp RabbitMQ bằng **Spring AMQP** với `RabbitTemplate` và `@RabbitListener`.
+In an asynchronous system, "sending a message through RabbitMQ" is always the basic action, yet how you organize **exchanges, queues, bindings, and consumers** determines what actually happens: whether one task is processed by a single worker, an event is delivered to multiple systems, or a call waits for a returned result. These are the three common communication patterns when integrating RabbitMQ via **Spring AMQP** with `RabbitTemplate` and `@RabbitListener`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **work queue**, **publish–subscribe** và **request–reply (RPC)** theo mục đích và số lượng bên nhận.
-- Thiết kế exchange, queue và binding phù hợp với từng kiểu giao tiếp.
-- Hiểu cách `RabbitTemplate` gửi message và `@RabbitListener` tiêu thụ message trong Spring AMQP.
-- Nhận diện các giới hạn về xác nhận xử lý, giao lại message, timeout và khả năng chịu lỗi.
+- Distinguish **work queue**, **publish–subscribe**, and **request–reply (RPC)** by purpose and recipient count.
+- Design exchanges, queues, and bindings suited to each communication pattern.
+- Understand how `RabbitTemplate` sends messages and `@RabbitListener` consumes them in Spring AMQP.
+- Identify constraints around processing confirmations, redelivery, timeouts, and fault tolerance.
 
-> Các ví dụ sử dụng Spring Boot và `spring-boot-starter-amqp`. Payload là `String` để tập trung vào cơ chế định tuyến; khi triển khai nghiệp vụ, nên dùng định dạng có schema rõ ràng (ví dụ JSON), kiểm soát phiên bản sự kiện và cấu hình message converter phù hợp.
+> These examples use Spring Boot and `spring-boot-starter-amqp`. Payloads use `String` to focus on routing mechanics; in production business implementations, use an explicit schema format (such as JSON), enforce event versioning, and configure an appropriate message converter.
 
-## 1. Nền tảng chung: message đi qua đâu?
+## 1. Shared Foundation: Where Does a Message Go?
 
-Với RabbitMQ, producer thông thường **publish vào exchange**, exchange dùng binding để định tuyến đến một hoặc nhiều queue, rồi broker phân phối message từ mỗi queue đến consumer.
+With RabbitMQ, producers normally **publish to an exchange**, the exchange uses bindings to route to one or more queues, and the broker delivers messages from each queue to consumers.
 
 ```mermaid
 flowchart LR
@@ -24,31 +24,31 @@ flowchart LR
     Q2 --> C2[Consumer B]
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `RabbitTemplate` | API phía ứng dụng để publish và, khi cần, chờ reply. |
-| **Exchange** | Nhận message và xác định những queue đích theo loại exchange và binding. |
-| **Binding** | Liên kết exchange với queue; có thể chứa routing key hoặc pattern. |
-| **Queue** | Giữ message cho đến khi được tiêu thụ hoặc bị loại bỏ theo chính sách. |
-| `@RabbitListener` | Khai báo phương thức nhận message từ một queue qua listener container. |
+| `RabbitTemplate` | Application-side API to publish and, when needed, await a reply. |
+| **Exchange** | Receives messages and determines target queues based on exchange type and bindings. |
+| **Binding** | Links an exchange to a queue; may contain a routing key or pattern. |
+| **Queue** | Holds messages until consumed or evicted according to policy. |
+| `@RabbitListener` | Declares a method that receives messages from a queue via a listener container. |
 
-Ví dụ dùng **direct exchange**: producer gửi với routing key `email.send`; binding có cùng key chuyển message vào `work.email.q`. Với **fanout exchange**, mọi queue được binding đều nhận một bản sao, không cần dựa vào routing key.
+Example using a **direct exchange**: the producer sends with routing key `email.send`; a binding with the same key routes the message into `work.email.q`. With a **fanout exchange**, every bound queue receives a copy regardless of routing key.
 
-Ba mô hình khác nhau ở cách bố trí queue, chứ không phải ở chỗ phải dùng ba thư viện khác nhau:
+The three patterns differ in how queues are arranged, not in requiring three different libraries:
 
-| Tiêu chí | Hàng đợi công việc (work queue) | Phát–đăng ký (publish–subscribe) | Yêu cầu–phản hồi (request–reply) |
+| Criterion | Work Queue | Publish–Subscribe | Request–Reply |
 | --- | --- | --- | --- |
-| Nhu cầu | Chia việc cho nhiều worker | Thông báo cùng sự kiện cho nhiều bên | Gửi yêu cầu và lấy kết quả |
-| Topology điển hình | Một queue, nhiều consumer cạnh tranh | Một exchange, nhiều queue theo subscriber | Request queue và đường reply |
-| Mỗi message đến ai? | Một consumer tại một thời điểm trong queue | Một lần đến mỗi queue được binding; trong từng queue các consumer vẫn cạnh tranh | Một request handler và một reply cho client tương ứng |
-| Quan hệ thời gian | Producer không cần chờ worker | Publisher không cần chờ subscriber | Client thường chờ reply hoặc timeout |
-| Ví dụ | Gửi email, tạo thumbnail | `OrderCreated` cho kế toán và thông báo | Hỏi kết quả định giá từ dịch vụ khác |
+| Need | Distribute jobs across workers | Notify multiple parties of the same event | Send a request and obtain a result |
+| Typical topology | One queue, competing consumers | One exchange, multiple queues per subscriber | Request queue and reply path |
+| Who receives each message? | One consumer at a time within the queue | Once per bound queue; within each queue consumers still compete | One request handler and one reply to the corresponding client |
+| Timing relationship | Producer does not wait for worker | Publisher does not wait for subscribers | Client usually waits for reply or timeout |
+| Example | Sending emails, generating thumbnails | `OrderCreated` for accounting and notifications | Querying pricing results from another service |
 
-## 2. Work queue: chia công việc giữa các worker
+## 2. Work Queue: Sharing Work Across Workers
 
-### 2.1. Cơ chế
+### 2.1. Mechanism
 
-Khi nhiều instance `@RabbitListener` cùng lắng nghe **một queue**, RabbitMQ phân phối message giữa các consumer đó. Một message đã giao cho consumer A sẽ không đồng thời được giao cho B trong lần giao đó. Nếu A không xác nhận và kết nối bị ngắt, broker có thể giao lại cho B.
+When multiple `@RabbitListener` instances listen on **one queue**, RabbitMQ distributes messages across those consumers. A message delivered to consumer A will not simultaneously be delivered to B on that delivery. If A fails to acknowledge and its connection drops, the broker can redeliver it to B.
 
 ```mermaid
 flowchart LR
@@ -59,9 +59,9 @@ flowchart LR
     Q --> W3[Worker 3]
 ```
 
-Ví dụ: dịch vụ đặt hàng đẩy công việc gửi email xác nhận; một nhóm worker xử lý từng email. Thêm worker giúp tăng khả năng xử lý, nhưng **không** biến mỗi công việc thành một thông báo gửi cho tất cả worker.
+Example: the order service enqueues confirmation email jobs; a pool of workers processes each email. Adding workers increases throughput, but **does not** turn each job into a broadcast delivered to every worker.
 
-### 2.2. Khai báo topology
+### 2.2. Declaring the Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -94,9 +94,9 @@ class WorkQueueConfig {
 }
 ```
 
-Trong một ứng dụng Spring Boot được cấu hình Spring AMQP thông thường, các bean `Queue`, `Exchange` và `Binding` có thể được `RabbitAdmin` khai báo với broker khi kết nối. `durable` giúp **định nghĩa queue** tồn tại qua broker restart; để bảo vệ message còn cần xét delivery mode, publisher confirms, loại queue và cấu hình broker.
+In a standard Spring Boot application configured with Spring AMQP, `Queue`, `Exchange`, and `Binding` beans can be declared to the broker by `RabbitAdmin` on connection. `durable` keeps the **queue definition** across broker restarts; protecting messages themselves also requires evaluating delivery mode, publisher confirms, queue type, and broker configuration.
 
-### 2.3. Gửi việc và nhận việc
+### 2.3. Enqueuing and Consuming Jobs
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -124,22 +124,22 @@ import org.springframework.stereotype.Component;
 class EmailWorker {
     @RabbitListener(queues = "work.email.q", concurrency = "2-5")
     public void sendEmail(String emailJobId) {
-        // Tra cứu công việc, gửi email và ghi nhận kết quả.
-        // Nếu có lỗi, ném exception để cơ chế xử lý lỗi tiếp nhận.
-        System.out.println("Đã xử lý email job: " + emailJobId);
+        // Look up the job, send the email, and record the result.
+        // If an error occurs, throw an exception for the error handler to process.
+        System.out.println("Processed email job: " + emailJobId);
     }
 }
 ```
 
-`concurrency = "2-5"` minh họa một listener chạy từ 2 đến 5 consumer với **simple listener container**. Nhiều instance ứng dụng khác nhau cũng có thể cùng tiêu thụ queue này. Cần điều chỉnh concurrency, prefetch và giới hạn hệ thống đích thay vì mặc định càng nhiều consumer càng tốt.
+`concurrency = "2-5"` illustrates a listener running 2 to 5 consumers with the **simple listener container**. Separate application instances can also consume from the same queue. Tune concurrency, prefetch, and downstream system limits rather than assuming more consumers is always better.
 
-**Điểm dễ nhầm:** chế độ xác nhận `AUTO` của Spring AMQP có nghĩa listener container **tự gửi ACK sau khi phương thức xử lý thành công**; không có nghĩa RabbitMQ bỏ qua cơ chế ACK. Nếu phương thức ném exception, hành vi reject/requeue/retry phụ thuộc cấu hình listener và error handler. Một công việc có thể bị xử lý lại, vì vậy thao tác như gửi email hoặc trừ tiền cần cơ chế chống thực thi trùng theo ID nghiệp vụ.
+**Common pitfall:** Spring AMQP's `AUTO` acknowledgement mode means the listener container **automatically sends an ACK after the handler method succeeds**; it does not mean RabbitMQ disables ACKs. If the method throws an exception, reject/requeue/retry behavior depends on listener and error handler configuration. A job may be processed more than once, so side effects like sending emails or charging money need idempotency protection keyed by business ID.
 
-## 3. Publish–subscribe: mỗi bên đăng ký nhận sự kiện
+## 3. Publish–Subscribe: Each Party Subscribes to Events
 
-### 3.1. Cơ chế
+### 3.1. Mechanism
 
-Khi một đơn hàng được tạo, các hệ thống kế toán, thông báo và phân tích có thể đều cần biết sự kiện `OrderCreated`. Nếu tất cả cùng tiêu thụ **một queue**, chúng sẽ chia nhau message và có bên không nhận được sự kiện. Mỗi nhóm subscriber cần **queue riêng**, cùng bind vào exchange phát sự kiện.
+When an order is created, accounting, notification, and analytics systems may all need to know about the `OrderCreated` event. If they all consume from **one queue**, they split the messages and some systems miss events. Each subscriber group needs its **own queue**, bound to the event-emitting exchange.
 
 ```mermaid
 flowchart LR
@@ -150,9 +150,9 @@ flowchart LR
     QN --> N[Notification service]
 ```
 
-Một lần publish tạo ra một bản message ở **mỗi queue đang được bind**. Khi có nhiều instance Accounting cùng đọc `accounting.orders.q`, chúng tiếp tục cạnh tranh xử lý **bản message trong queue kế toán**; hệ thống Notifications vẫn nhận bản của mình.
+A single publish places a copy of the message into **each bound queue**. When multiple Accounting instances read from `accounting.orders.q`, they still compete to process **the copy in the accounting queue**; Notifications still receives its own copy.
 
-### 3.2. Khai báo fanout exchange và queue riêng
+### 3.2. Declaring a Fanout Exchange and Separate Queues
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -197,7 +197,7 @@ class OrderEventsConfig {
 }
 ```
 
-Publisher phát sự kiện một lần; fanout exchange **bỏ qua routing key** (tham số `""` bên dưới):
+The publisher emits the event once; the fanout exchange **ignores the routing key** (the `""` argument below):
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -206,40 +206,40 @@ rabbitTemplate.convertAndSend(
         "{\"type\":\"OrderCreated\",\"orderId\":\"O-17\"}");
 ```
 
-Hai service có thể có những listener độc lập:
+Two services can have independent listeners:
 
 ```java
 @RabbitListener(queues = "accounting.orders.q")
 public void recordOrder(String eventJson) {
-    // Phân tích payload và cập nhật sổ kế toán.
+    // Parse the payload and update the accounting ledger.
 }
 
 @RabbitListener(queues = "notifications.orders.q")
 public void notifyCustomer(String eventJson) {
-    // Phân tích payload và gửi thông báo.
+    // Parse the payload and send the notification.
 }
 ```
 
-Trong thực tế, hai phương thức trên thường nằm ở **hai ứng dụng khác nhau**; mỗi service chỉ cần sở hữu cấu hình queue và listener của mình. Việc đặt chung ở đây giúp nhìn rõ sự khác biệt về topology.
+In practice, these two methods usually live in **two separate applications**; each service only needs to own its own queue configuration and listener. Placing them together here makes the topology contrast clear.
 
-### 3.3. Khi nào dùng topic exchange?
+### 3.3. When to Use a Topic Exchange?
 
-`FanoutExchange` phát cho **mọi queue được bind**, bất kể loại sự kiện. Nếu subscriber chỉ muốn một phần sự kiện, dùng `TopicExchange` và binding pattern:
+`FanoutExchange` broadcasts to **every bound queue**, regardless of event type. If a subscriber only wants a subset of events, use a `TopicExchange` and binding patterns:
 
-| Routing key được publish | Binding pattern | Có khớp? |
+| Published Routing Key | Binding Pattern | Matches? |
 | --- | --- | --- |
-| `order.created` | `order.*` | Có |
-| `order.cancelled` | `order.*` | Có |
-| `payment.completed` | `order.*` | Không |
-| `order.created.eu` | `order.#` | Có |
+| `order.created` | `order.*` | Yes |
+| `order.cancelled` | `order.*` | Yes |
+| `payment.completed` | `order.*` | No |
+| `order.created.eu` | `order.#` | Yes |
 
-Trong topic binding, `*` khớp đúng **một từ**, còn `#` khớp **không hoặc nhiều từ** ngăn cách bằng dấu chấm. Dù là fanout hay topic, **mỗi subscriber cần queue riêng** nếu muốn nhận độc lập. RabbitMQ không lưu sự kiện cho một subscriber chưa có queue được bind tại thời điểm publish, trừ khi hệ thống có cơ chế lưu/định tuyến khác.
+In topic bindings, `*` matches exactly **one word**, while `#` matches **zero or more words** separated by dots. Whether using fanout or topic, **each subscriber needs its own queue** to receive events independently. RabbitMQ does not retain events for a subscriber whose queue was not bound at publish time, unless another storage or routing mechanism is in place.
 
-## 4. Request–reply: hỏi và đợi kết quả
+## 4. Request–Reply: Ask and Wait for a Result
 
-### 4.1. Cơ chế
+### 4.1. Mechanism
 
-Đôi khi producer cần kết quả từ dịch vụ xử lý: ví dụ hỏi giá vận chuyển trước khi xác nhận đơn. Với **request–reply**, client publish một request và chờ server gửi reply tương ứng. Ở phía client, thao tác này có thể trông đồng bộ mặc dù cả hai chiều đều đi qua AMQP.
+Sometimes a producer needs a result from a processing service—for example, querying shipping rates before confirming an order. With **request–reply**, the client publishes a request and waits for the server to send back the corresponding reply. On the client side, this operation can look synchronous even though both directions travel over AMQP.
 
 ```mermaid
 sequenceDiagram
@@ -250,18 +250,18 @@ sequenceDiagram
     C->>X: Request + reply-to + correlation
     X->>Q: Route request
     Q->>S: Deliver request
-    S-->>C: Reply qua đích reply-to
-    Note over C: Ghép reply với request hoặc timeout
+    S-->>C: Reply via reply-to destination
+    Note over C: Correlate reply with request or timeout
 ```
 
-Hai thuộc tính AMQP có ý nghĩa quan trọng:
+Two AMQP properties are essential:
 
-- `replyTo`: địa chỉ để server gửi phản hồi về.
-- `correlationId`: mã giúp client ghép response với request gốc, nhất là khi có nhiều request đồng thời.
+- `replyTo`: the address where the server sends the response.
+- `correlationId`: an identifier allowing the client to match responses to original requests, especially under concurrent calls.
 
-Khi sử dụng `RabbitTemplate.convertSendAndReceive(...)`, Spring AMQP quản lý cơ chế reply/correlation cần thiết cho lời gọi. Với RabbitMQ có hỗ trợ **Direct Reply-to**, template thường dùng `amq.rabbitmq.reply-to` để nhận phản hồi mà không phải tự tạo một reply queue riêng. Chi tiết tùy cấu hình và phiên bản; không nên tự hard-code pseudo-queue này vào topology ứng dụng.
+When using `RabbitTemplate.convertSendAndReceive(...)`, Spring AMQP manages the reply/correlation mechanics for the call. When RabbitMQ supports **Direct Reply-to**, the template commonly uses `amq.rabbitmq.reply-to` to receive responses without creating a dedicated reply queue. Details depend on configuration and versions; do not hard-code this pseudo-queue directly into application topology.
 
-### 4.2. Request queue và server trả kết quả
+### 4.2. Request Queue and Reply-Producing Server
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -302,15 +302,15 @@ import org.springframework.stereotype.Component;
 class PricingRpcHandler {
     @RabbitListener(queues = "pricing.rpc.q")
     public String calculate(String productCode) {
-        // Demo: nghiệp vụ thực tế sẽ tra cứu và tính toán.
+        // Demo: real business logic would look up data and calculate.
         return productCode + ":100000";
     }
 }
 ```
 
-Với một listener có kiểu trả về như trên, hạ tầng Spring AMQP gửi giá trị trả về đến địa chỉ reply của request. Trong ví dụ, request và response đều là `String`, phù hợp với bộ chuyển đổi message mặc định.
+With a listener that returns a value as shown above, Spring AMQP's infrastructure sends the return value to the request's reply address. In this example, both request and response are `String`, matching the default message converter.
 
-### 4.3. Client gửi request và nhận reply
+### 4.3. Client Sending Request and Receiving Reply
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -329,14 +329,14 @@ class PricingRpcClient {
                 "pricing.rpc.x", "pricing.calculate", productCode);
 
         if (!(reply instanceof String result)) {
-            throw new IllegalStateException("Không nhận được reply hợp lệ");
+            throw new IllegalStateException("Did not receive a valid reply");
         }
         return result;
     }
 }
 ```
 
-Có thể đặt thời hạn chờ reply trong cấu hình Spring Boot:
+A reply timeout can be configured in Spring Boot settings:
 
 ```yaml
 spring:
@@ -345,25 +345,25 @@ spring:
       reply-timeout: 3s
 ```
 
-Khi quá hạn, `convertSendAndReceive(...)` có thể trả về `null`. **Timeout không chứng minh server chưa xử lý**: server có thể đã hoàn tất nghiệp vụ nhưng phản hồi đến quá muộn, hoặc reply bị mất. Vì vậy, retry RPC có nguy cơ kích hoạt nghiệp vụ hai lần; server cần idempotency hoặc cơ chế tra cứu trạng thái theo request ID cho tác vụ có tác dụng phụ.
+When the timeout expires, `convertSendAndReceive(...)` may return `null`. **A timeout does not prove the server never processed the request**: the server may have completed the business logic but replied too late, or the reply may have been lost. Therefore, retrying RPC calls risks triggering business operations twice; the server needs idempotency or status lookup by request ID for operations with side effects.
 
-Đừng dùng RPC chỉ vì muốn giữ phong cách gọi hàm đồng bộ. Nếu tác vụ chạy lâu hoặc client không cần kết quả tức thì, hãy gửi command vào work queue và thông báo tiến độ/kết quả qua event, callback hay kho trạng thái.
+Do not use RPC merely to preserve a synchronous function-call style. If a task runs long or the client does not need an immediate result, push a command onto a work queue and communicate progress or outcomes via events, callbacks, or a status store.
 
-## 5. Độ tin cậy áp dụng cho cả ba mô hình
+## 5. Reliability Applies to All Three Patterns
 
-Lựa chọn topology chỉ trả lời **ai nhận message**. Nó chưa đảm bảo message không mất, không lặp hay được xử lý thành công. Khi xây dựng ứng dụng Spring AMQP đáng tin cậy, cần phân biệt các lớp sau:
+Choosing a topology only answers **who receives messages**. It does not yet guarantee that messages will not be lost, duplicated, or processed unsuccessfully. When building reliable Spring AMQP applications, distinguish the following layers:
 
-| Vấn đề | Biện pháp và giới hạn |
+| Issue | Measure and Limitation |
 | --- | --- |
-| Broker khởi động lại | Queue/exchange bền vững và message persistent giúp bảo toàn dữ liệu theo khả năng của broker; cân nhắc loại queue, chính sách lưu trữ và replication. |
-| Publisher muốn biết broker đã nhận | Bật **publisher confirms**. Confirm xác nhận việc publish ở phía broker, **không** xác nhận xử lý nghiệp vụ bởi consumer. |
-| Message không được route vào queue | Kiểm tra binding; dùng `mandatory` + publisher returns hoặc alternate exchange theo nhu cầu. Confirm đơn thuần không có nghĩa message đã đến queue mong muốn. |
-| Worker chết trước ACK | Broker có thể giao lại message chưa ACK. Xử lý theo **at-least-once**, lưu ID và làm nghiệp vụ idempotent. |
-| Consumer xử lý lỗi liên tục | Thiết kế retry có giới hạn, backoff và dead-letter queue; tránh requeue vô hạn gây vòng lặp nóng. |
-| Backlog tăng | Theo dõi số message ready/unacked, consumer count, throughput và thời gian chờ; điều chỉnh prefetch/concurrency dựa trên năng lực thực tế. |
-| RPC chờ quá lâu | Đặt timeout; phân biệt lỗi timeout với kết quả nghiệp vụ thất bại; dự phòng reply đến muộn. |
+| Broker restart | Durable queues/exchanges and persistent messages help preserve data within broker capabilities; also consider queue type, storage policy, and replication. |
+| Publisher wants to know broker received it | Enable **publisher confirms**. Confirms verify broker-side publishing, **not** consumer business processing. |
+| Message not routed to any queue | Verify bindings; use `mandatory` + publisher returns or an alternate exchange as needed. A confirm alone does not prove the message reached the intended queue. |
+| Worker crashes before ACK | Broker can redeliver unacked messages. Design for **at-least-once** delivery, persist IDs, and make business logic idempotent. |
+| Consumer fails continuously | Design bounded retries, backoff, and a dead-letter queue; avoid infinite requeuing causing hot loops. |
+| Growing backlog | Monitor ready/unacked counts, consumer count, throughput, and latency; tune prefetch/concurrency based on actual capacity. |
+| RPC waiting too long | Set timeouts; distinguish timeouts from failed business results; account for late replies. |
 
-Một cấu hình minh họa cho **simple listener container** khi đang thử nghiệm work queue:
+An illustrative configuration for the **simple listener container** when testing a work queue:
 
 ```yaml
 spring:
@@ -374,36 +374,36 @@ spring:
         acknowledge-mode: auto
 ```
 
-`prefetch: 10` giới hạn số message chưa được ACK có thể được cấp trước cho consumer theo cách RabbitMQ áp dụng prefetch; nó ảnh hưởng đến phân phối tải, bộ nhớ và thời gian message nằm trong worker. Không có một con số tối ưu cho mọi tác vụ.
+`prefetch: 10` limits the number of unacknowledged messages that can be pre-delivered to a consumer as RabbitMQ applies prefetch; it affects load distribution, memory usage, and how long messages sit inside a worker. No single value is optimal for every workload.
 
-**Phân biệt ba loại “xác nhận”:** publisher confirm từ broker, consumer ACK với broker, và xác nhận nghiệp vụ thành công giữa các service. Chúng giải quyết những rủi ro khác nhau. Không mô hình nào trong ba mô hình ở bài này tự cung cấp ngữ nghĩa **exactly once** cho thao tác kinh doanh.
+**Distinguish three kinds of "confirmation":** publisher confirms from the broker, consumer ACKs to the broker, and business-level success confirmations across services. They address different risks. None of the three patterns in this lesson provides end-to-end **exactly-once** semantics for business operations on its own.
 
-## 6. Tình huống chọn mô hình
+## 6. Scenarios for Choosing a Pattern
 
-Giả sử một hệ thống thương mại điện tử cần xử lý việc tạo đơn:
+Suppose an e-commerce system needs to handle order creation:
 
-1. **Tạo PDF hóa đơn** mất vài giây và có thể tăng số worker: đưa command `invoice.generate` vào **work queue**; các worker cùng lắng nghe queue để chia tải.
-2. **Đơn hàng đã tạo** cần thông báo cho kế toán, kho và marketing: publish `OrderCreated` qua **publish–subscribe**; mỗi hệ thống có queue riêng và tự quản lý lỗi của mình.
-3. **Xác định mức phí ngay trên màn hình thanh toán** cần kết quả trong thời hạn ngắn: có thể dùng **request–reply** với timeout rõ ràng; nếu dịch vụ tính phí chậm hoặc không sẵn sàng, ứng dụng phải có cách phản hồi phù hợp cho người dùng.
+1. **Generating an invoice PDF** takes several seconds and can scale with more workers: push the `invoice.generate` command into a **work queue**; workers listen on the queue to share the load.
+2. **Order created** needs to notify accounting, inventory, and marketing: publish `OrderCreated` via **publish–subscribe**; each system has its own queue and handles its own errors.
+3. **Determining fees right on the checkout screen** requires a result within a short deadline: **request–reply** can be used with an explicit timeout; if the pricing service is slow or unavailable, the application must respond gracefully to the user.
 
-Không có mâu thuẫn khi cùng một hệ thống dùng cả ba: **work queue** để phân phối công việc, **publish–subscribe** để phân phối sự kiện, **request–reply** cho những tương tác cần kết quả trực tiếp.
+There is no conflict in using all three within the same system: **work queues** to distribute tasks, **publish–subscribe** to distribute events, and **request–reply** for interactions needing direct results.
 
-### Thực hành tự kiểm chứng
+### Self-Verification Experiments
 
-| Thử nghiệm | Cách làm | Điều cần quan sát |
+| Experiment | How to Run | What to Observe |
 | --- | --- | --- |
-| Chia tải | Chạy hai instance `EmailWorker`, gửi 10 job vào một queue | Tổng số job xử lý là 10 lần nếu không có lỗi/giao lại; mỗi instance nhận một phần, không phải mỗi instance nhận đủ 10. |
-| Phát sự kiện | Bind hai queue riêng vào fanout exchange, publish ba sự kiện | Mỗi queue có ba bản message nếu đã bind trước khi publish. |
-| Consumer offline | Dừng subscriber sau khi queue durable của nó được tạo, rồi publish | Message có thể tích lại trong queue của subscriber; subscriber khác vẫn tiêu thụ bình thường. |
-| RPC timeout | Cho handler xử lý lâu hơn `reply-timeout` | Client hết hạn chờ dù server vẫn có thể tiếp tục xử lý. |
-| Xử lý lại | Làm worker lỗi trước ACK và quan sát chính sách retry/requeue | Có thể nhận lại cùng message; cần thiết kế idempotency và giới hạn retry. |
+| Load sharing | Run two `EmailWorker` instances and send 10 jobs to one queue | Total processed jobs is 10 assuming no errors/redeliveries; each instance gets a subset, not all 10 each. |
+| Event broadcasting | Bind two separate queues to a fanout exchange and publish three events | Each queue holds three message copies if bound before publishing. |
+| Offline consumer | Stop one subscriber after its durable queue is created, then publish | Messages accumulate in that subscriber's queue; the other subscriber keeps consuming normally. |
+| RPC timeout | Make the handler sleep longer than `reply-timeout` | The client times out even though the server may still finish processing. |
+| Reprocessing | Trigger a failure in the worker before ACK and observe retry/requeue policy | The same message can be redelivered; idempotency and retry limits are required. |
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao hai hệ thống cùng đọc một queue không tương đương với publish–subscribe?
-2. Nếu một fanout exchange không có queue nào được bind tại thời điểm publish, điều gì có thể xảy ra với message?
-3. `@RabbitListener` xử lý thành công có đảm bảo producer nhận biết nghiệp vụ đã hoàn tất không?
-4. Vì sao timeout khi `convertSendAndReceive(...)` không đủ để quyết định gửi lại request một cách an toàn?
-5. Khi cần gửi sự kiện `order.created` chỉ cho các subscriber quan tâm tới đơn hàng, bạn sẽ dùng exchange/binding nào?
+1. Why do two systems reading from the same queue not constitute publish–subscribe?
+2. If a fanout exchange has no bound queues at publish time, what happens to the message?
+3. Does a successful `@RabbitListener` execution guarantee that the producer knows the business task completed?
+4. Why is a timeout in `convertSendAndReceive(...)` insufficient to safely decide to resend a request?
+5. When sending `order.created` only to subscribers interested in orders, which exchange and binding would you use?
 
-Nắm được **mối quan hệ giữa exchange, queue, binding và consumer** là nền tảng để chọn đúng mô hình giao tiếp. Các chủ đề tiếp theo như ACK, publisher confirms, retry, dead-letter, giao dịch và giám sát sẽ bổ sung lớp bảo vệ cần thiết để vận hành những mô hình này trong thực tế.
+Understanding the **relationship between exchanges, queues, bindings, and consumers** is the foundation for choosing the right communication pattern. Upcoming topics such as ACKs, publisher confirms, retries, dead-lettering, transactions, and monitoring will add the safeguards needed to operate these patterns in production.

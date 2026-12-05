@@ -1,83 +1,83 @@
-# Blue-green cho batch worker
+# Blue-Green Deployment for Batch Workers
 
-> **Chương:** Triển khai  
-> **Phạm vi:** Spring Batch Scaling Operations — mở rộng xử lý dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning, remote chunking và mô hình phân tán; chú trọng thread safety, khả năng retry/restart, đo nút thắt và vận hành an toàn.
+> **Chapter:** Deployment  
+> **Scope:** Spring Batch Scaling Operations — scaling large data processing via multi-threaded steps, parallel steps, partitioning, remote chunking, and distributed models; emphasizing thread safety, retry/restart capability, bottleneck measurement, and safe operations.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **blue-green deployment** giải quyết vấn đề gì khi triển khai *batch worker*, và vì sao chuyển đổi worker phức tạp hơn chuyển đổi HTTP server.
-2. Phân biệt cách cắt chuyển cho job đơn tiến trình, multi-threaded step, remote chunking và remote partitioning.
-3. Thiết kế quy trình **đưa bản green lên → ngừng nhận việc mới ở blue → xử lý nốt việc đang chạy → chuyển luồng việc → quan sát → thu hồi blue**.
-4. Xác định điều kiện bảo toàn `JobRepository`, `ExecutionContext`, transaction, message acknowledgment, retry/restart và tính idempotent.
-5. Xây dựng tiêu chí go/no-go và rollback dựa trên dữ liệu vận hành, thay vì chỉ dựa vào trạng thái pod `Ready`.
+1. Explain what **blue-green deployment** solves when deploying *batch workers*, and why switching workers is harder than switching HTTP servers.
+2. Distinguish cutover strategies for single-process jobs, multi-threaded steps, remote chunking, and remote partitioning.
+3. Design the workflow: **bring green up → stop blue from accepting new work → drain in-flight work → switch work routing → observe → retire blue**.
+4. Identify conditions preserving `JobRepository`, `ExecutionContext`, transactions, message acknowledgments, retry/restart, and idempotency.
+5. Establish data-driven go/no-go and rollback criteria rather than relying solely on pod `Ready` status.
 
-## 1. Blue-green có nghĩa gì đối với batch worker?
+## 1. What does blue-green mean for batch workers?
 
-Blue-green là cách duy trì đồng thời **hai bản triển khai** của một thành phần:
+Blue-green means running **two deployments** of a component side by side:
 
-- **Blue:** phiên bản đang phục vụ workload sản xuất.
-- **Green:** phiên bản mới đã triển khai, được kiểm tra và sẵn sàng tiếp quản.
+- **Blue:** the version currently serving production workloads.
+- **Green:** the newly deployed version, verified and ready to take over.
 
-Khi green đủ điều kiện, hệ thống chuyển việc mới sang green. Blue được giữ lại trong một khoảng thời gian để hoàn tất việc đang xử lý hoặc phục vụ rollback. Mục tiêu là hạn chế gián đoạn, làm rõ ranh giới phiên bản và giảm thời gian phục hồi khi phát hiện lỗi.
+Once green qualifies, the system shifts new work to green. Blue stays alive temporarily to finish in-flight tasks or serve as a rollback target. The goal is minimizing disruption, clarifying version boundaries, and cutting recovery time if defects emerge.
 
-Với web server, ranh giới thường là HTTP request. Với batch, một đơn vị công việc có thể tồn tại từ vài giây đến nhiều giờ và trải qua **chunk transaction, checkpoint, partition, message, job execution**. Một pod khỏe mạnh không bảo đảm rằng công việc cũ đã hoàn tất, cũng không bảo đảm mọi record đã được ghi đúng một lần.
+For web servers, the unit boundary is usually an HTTP request. For batch, a unit of work can span seconds to hours and traverse **chunk transactions, checkpoints, partitions, messages, and job executions**. A healthy pod never guarantees old work finished, nor that every record was written exactly once.
 
-Ví dụ: job nhập 20 triệu giao dịch chia thành 80 partition. Blue đang xử lý 15 partition và có một partition vừa ghi dữ liệu nghiệp vụ nhưng chưa gửi được thông báo hoàn thành. Nếu triển khai green rồi xóa ngay blue, partition đó có thể bị chạy lại. Khi writer không idempotent, hệ thống có nguy cơ sinh bản ghi trùng, dù green chạy bình thường.
+Example: a job imports 20 million transactions split across 80 partitions. Blue is running 15 partitions, and one partition just committed business data without sending its completion notification yet. Deploying green and immediately deleting blue can cause that partition to rerun. Without an idempotent writer, duplicates appear even though green itself works fine.
 
-**Quy tắc trọng tâm:** chuyển phiên bản nhận **việc mới** và xử lý **việc đang chạy** là hai quyết định khác nhau.
+**Core rule:** switching which version receives **new work** and handling **in-flight work** are two separate decisions.
 
-### Các thành phần cần phân biệt
+### Components to distinguish
 
-| Thành phần | Trách nhiệm | Điều cần bảo toàn khi triển khai |
+| Component | Responsibility | What must be preserved during deployment |
 |---|---|---|
-| **Job launcher / scheduler** | Khởi chạy `Job` với `JobParameters` | Không khởi chạy nhầm job trùng hoặc bỏ lỡ lịch |
-| **Manager** (khi xử lý phân tán) | Phân công partition hoặc gửi chunk request | Routing, correlation, trạng thái phân công và phản hồi |
-| **Worker** | Nhận và thực thi một đơn vị xử lý | In-flight work, acknowledgment, transaction và khả năng retry |
-| **JobRepository** | Lưu `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` | Tính nhất quán, khả năng tương thích schema và restart |
-| **Broker / queue** (nếu có) | Chuyển request và reply | Độ bền message, consumer ownership, redelivery và ordering cần thiết |
-| **Kho dữ liệu nghiệp vụ** | Chứa kết quả của reader/processor/writer | Ràng buộc duy nhất, idempotency và tính toàn vẹn |
+| **Job launcher / scheduler** | Launches `Job` with `JobParameters` | Avoid accidental duplicate launches or missed schedules |
+| **Manager** (when distributed) | Assigns partitions or dispatches chunk requests | Routing, correlation, assignment state, and replies |
+| **Worker** | Receives and executes a unit of work | In-flight work, acknowledgments, transactions, and retryability |
+| **`JobRepository`** | Persists `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` | Consistency, schema compatibility, and restartability |
+| **Broker / queue** (if present) | Transfers requests and replies | Message durability, consumer ownership, redelivery, and required ordering |
+| **Business data store** | Holds reader/processor/writer output | Unique constraints, idempotency, and integrity |
 
-Không đồng nhất màu triển khai với trạng thái Spring Batch: blue/green là **phiên bản ứng dụng**; `STARTED`, `COMPLETED`, `FAILED`, `STOPPED` là **trạng thái thực thi** trong metadata.
+Never conflate deployment colors with Spring Batch statuses: blue/green are **application versions**; `STARTED`, `COMPLETED`, `FAILED`, and `STOPPED` are **execution statuses** in metadata.
 
-## 2. Phân loại workload trước khi chọn phương án cắt chuyển
+## 2. Classify the workload before choosing a cutover strategy
 
-Tên gọi “batch worker” có thể chỉ những tiến trình rất khác nhau. Cách triển khai an toàn phụ thuộc vào **ai giữ trạng thái** và **ai gửi việc**.
+The term "batch worker" spans very different processes. Safe rollout depends on **who holds state** and **who dispatches work**.
 
-| Mô hình Spring Batch | Vị trí xử lý | Điểm cắt chuyển an toàn được ưu tiên | Rủi ro điển hình |
+| Spring Batch model | Where execution runs | Preferred safe cutover boundary | Typical risk |
 |---|---|---|---|
-| Job một tiến trình | Reader/processor/writer trong cùng process | Giữa **hai JobExecution**; để job blue hoàn tất rồi chuyển lần chạy kế tiếp sang green | Hủy process giữa chunk, checkpoint chưa được lưu |
-| Multi-threaded step | Nhiều luồng trong một process | Sau khi step/job blue kết thúc hoặc dừng có kiểm soát | Reader/writer không thread-safe, transaction ở các thread khác nhau |
-| Parallel steps | Nhiều step đồng thời trong một job | Sau khi các step đang chạy đạt trạng thái cuối hợp lệ | Một nhánh hoàn tất trong khi nhánh khác còn chạy |
-| **Remote chunking** | Manager đọc dữ liệu, gửi chunk đến worker xử lý/ghi | Ngừng manager gửi chunk mới cho blue; drain tất cả chunk và reply còn treo, sau đó route sang green | Message redelivery, mất reply, ghi trùng |
-| **Remote partitioning** | Manager chia partition; worker thực thi step của từng partition | Gắn phiên bản worker theo **lứa partition / JobExecution**; hoàn tất partition cũ trước khi điều hướng mới | Partition được chạy lại, metadata/correlation lệch phiên bản |
+| Single-process job | Reader/processor/writer in one process | Between **two `JobExecution`s**; let blue finish, then run the next execution on green | Killing process mid-chunk; unsaved checkpoint |
+| Multi-threaded step | Multiple threads in one process | After blue step/job finishes or stops cleanly | Non-thread-safe reader/writer; cross-thread transactions |
+| Parallel steps | Concurrent steps in one job | After active steps reach valid terminal states | One branch finishes while another still runs |
+| **Remote chunking** | Manager reads data and sends chunks to workers | Stop manager from sending new chunks to blue; drain all pending chunks and replies, then route to green | Message redelivery, lost replies, duplicate writes |
+| **Remote partitioning** | Manager splits partitions; workers run each partition step | Pin worker version per **partition cohort / `JobExecution`**; finish old partitions before routing new ones | Re-running partitions; version-skewed metadata/correlation |
 
-Với remote chunking hoặc remote partitioning, khả năng scale ngang không tự cung cấp **quy tắc định tuyến theo phiên bản**. Phải thiết kế routing và cơ chế drain ở tầng manager, listener hoặc hạ tầng messaging.
+With remote chunking or remote partitioning, horizontal scalability does not automatically provide **version-aware routing rules**. You must design routing and draining at the manager, listener, or messaging layer.
 
-### Trường hợp nên ưu tiên chuyển giữa hai lần chạy job
+### When to prefer cutting over between job runs
 
-Nếu job ngắn, có lịch rõ ràng và không cần chuyển khi đang chạy, đây thường là cách đơn giản nhất: blue kết thúc `JobExecution` hiện tại, scheduler chuyển sang green cho **lần khởi chạy tiếp theo**. Lúc này không cần trộn worker khác phiên bản trong cùng một job.
+If jobs are short, follow a clear schedule, and do not require mid-run cutover, this is simplest: blue completes its active `JobExecution`, and the scheduler switches to green for **the next launch**. No mixed-version workers ever coexist within one job.
 
-Nếu job kéo dài hàng giờ và SLA buộc phải triển khai giữa đợt xử lý, cần bổ sung cơ chế drain, affinity theo job/partition, retry và xử lý message còn treo. Blue-green khi đó là một **giao thức vận hành**, không chỉ là thay `image tag`.
+If jobs run for hours and SLAs force mid-batch deployments, add draining, job/partition affinity, retries, and handling of orphaned messages. Blue-green then becomes an **operational protocol**, not just swapping an `image tag`.
 
-## 3. Những bất biến bắt buộc giữ đúng
+## 3. Invariants that must hold
 
-Một thiết kế khả thi nên chứng minh được các bất biến dưới đây.
+A viable design must prove the following invariants.
 
-**Bất biến 1 — Một đơn vị công việc có thể được nhận lại nhưng không được làm sai dữ liệu.** Broker thường có cơ chế giao lại khi worker lỗi hoặc chưa xác nhận message. Tính đúng đắn cần dựa vào idempotent writer, unique constraint, upsert hoặc bảng dedup có transaction phù hợp; không dựa vào lời hứa “message được gửi đúng một lần”.
+**Invariant 1 — A work unit may be redelivered, yet must never corrupt data.** Brokers routinely redeliver when workers crash or fail to ACK. Correctness must rest on idempotent writers, unique constraints, upserts, or transactional deduplication tables—never on assuming "messages deliver only once."
 
-**Bất biến 2 — Checkpoint và kết quả nghiệp vụ phải có quan hệ rõ ràng.** Spring Batch lưu trạng thái vào `JobRepository`, còn kết quả có thể nằm ở một database hay dịch vụ khác. Nếu hai thao tác không thuộc cùng transaction, phải xác định hậu quả khi một bên commit còn bên kia thất bại. Có thể dùng outbox/inbox, khóa định danh nghiệp vụ và quy trình reconciliation.
+**Invariant 2 — Checkpoints and business outputs must have an explicit relationship.** Spring Batch persists state to `JobRepository`, while outputs may live in another database or service. If they do not share a transaction, define what happens when one commits and the other fails. Use outbox/inbox patterns, unique business keys, and reconciliation procedures.
 
-**Bất biến 3 — Không chạy hai bộ phát việc độc lập cho cùng logic job một cách vô ý.** Một `JobInstance` được định danh bằng `jobName` cộng các `JobParameters` được đánh dấu *identifying*. Không tùy tiện thêm `run.id` hoặc đổi parameter chỉ để vượt qua lỗi trùng job; như vậy có thể vô tình tạo instance mới và xử lý lại toàn bộ dữ liệu.
+**Invariant 3 — Never accidentally run two independent dispatchers for the same logical job.** A `JobInstance` is identified by `jobName` plus *identifying* `JobParameters`. Never arbitrarily append `run.id` or tweak parameters just to bypass duplicate-job errors; doing so creates a new instance and reprocesses the entire dataset.
 
-**Bất biến 4 — Mỗi request/reply phải được liên kết đúng execution.** Giữ được `jobExecutionId`, `stepExecutionId`, partition name, correlation ID và phiên bản giao thức. Trong remote partitioning, worker phải cập nhật đúng step execution đã được manager phân phối.
+**Invariant 4 — Every request/reply must bind to the right execution.** Preserve `jobExecutionId`, `stepExecutionId`, partition name, correlation ID, and protocol version. In remote partitioning, workers must update the exact `StepExecution` dispatched by the manager.
 
-**Bất biến 5 — Green phải hiểu dữ liệu và message có thể còn lại từ blue.** Thay đổi schema, serializer, kiểu dữ liệu trong `ExecutionContext`, tên `Step`, cấu trúc dữ liệu partition hoặc tên queue đều có thể làm restart lỗi. Hai phiên bản phải tương thích trong suốt thời gian tồn tại song song, hoặc phải cách ly workload theo phiên bản.
+**Invariant 5 — Green must understand data and messages left behind by blue.** Changes to schemas, serializers, `ExecutionContext` types, `Step` names, partition data structures, or queue names can break restarts. Both versions must stay compatible during overlap, or workloads must be strictly isolated by version.
 
-**Bất biến 6 — Có bằng chứng blue đã hết việc trước khi thu hồi.** `Ready=false` hay `replicas=0` đơn lẻ không đủ. Cần biết listener đã ngừng lấy message mới, in-flight count đã về 0, transaction đã kết thúc, trạng thái partition/reply đã được ghi nhận và không còn message chưa phân loại.
+**Invariant 6 — Confirm blue has finished all work before retiring it.** `Ready=false` or `replicas=0` alone is insufficient. Verify listeners stopped pulling new messages, in-flight counts hit 0, transactions settled, partition/reply states persisted, and zero unclassified messages remain.
 
-### Ranh giới transaction khi có broker
+### Transaction boundary with a broker
 
 ```mermaid
 sequenceDiagram
@@ -85,31 +85,31 @@ sequenceDiagram
     participant Q as Broker
     participant W as Worker blue
     participant D as Business DB
-    M->>Q: Gửi chunk/partition (correlationId)
-    Q->>W: Phân phối công việc
-    W->>D: Ghi kết quả trong transaction
-    D-->>W: Commit thành công
-    Note over W,Q: Worker có thể lỗi trước khi ack/reply
-    W--xQ: Ack hoặc reply bị mất
-    Q->>W: Giao lại theo chính sách broker
-    W->>D: Thử xử lý lại cùng khóa nghiệp vụ
-    D-->>W: Upsert/dedup an toàn
+    M->>Q: Send chunk/partition (correlationId)
+    Q->>W: Deliver work
+    W->>D: Write result in transaction
+    D-->>W: Commit succeeds
+    Note over W,Q: Worker may fail before ack/reply
+    W--xQ: Ack or reply lost
+    Q->>W: Redeliver per broker policy
+    W->>D: Retry with same business key
+    D-->>W: Safe upsert/dedup
 ```
 
-Sơ đồ cho thấy *kết quả đã commit* không đồng nghĩa *broker đã nhận ack/reply*. Không thể suy ra exactly-once chỉ từ Spring Batch hoặc từ một lượt triển khai blue-green. Cần đặt idempotency tại nơi ghi kết quả và đối soát thực tế.
+The diagram shows that *committed results* do not imply *the broker received the ACK/reply*. Exactly-once cannot be inferred from Spring Batch or a blue-green rollout. Enforce idempotency at write targets and run real reconciliations.
 
-## 4. Hai kiến trúc chuyển luồng thường dùng
+## 4. Two common traffic-switching architectures
 
-### Phương án A — Queue hoặc route riêng cho từng màu
+### Option A — Dedicated queues or routes per color
 
 ```mermaid
 flowchart LR
     SCH[Scheduler / Job launcher] --> M[Batch manager]
-    M --> R{Route của công việc mới}
-    R -->|Trước cutover| QB[(work.blue)]
-    R -->|Sau cutover| QG[(work.green)]
-    QB --> WB[Blue workers\nDRAINING sau cutover]
-    QG --> WG[Green workers\nACTIVE sau cutover]
+    M --> R{Route for new work}
+    R -->|Before cutover| QB[(work.blue)]
+    R -->|After cutover| QG[(work.green)]
+    QB --> WB[Blue workers\nDRAINING after cutover]
+    QG --> WG[Green workers\nACTIVE after cutover]
     WB --> DB[(Business DB)]
     WG --> DB
     WB --> JR[(JobRepository)]
@@ -118,39 +118,39 @@ flowchart LR
     WG -. reply/correlation .-> M
 ```
 
-Manager chỉ gửi **work item mới** vào route đã chọn; blue vẫn được giữ để hoàn thành queue cũ. Phải tính cả **reply route**: manager đang chạy phải nhận được phản hồi từ cả hai phiên bản trong giai đoạn drain. Tên queue trong sơ đồ là ví dụ, không phải tên queue mặc định do Spring Batch tự tạo.
+The manager routes only **new work items** onto the active route; blue stays alive to finish its legacy queue. Account for the **reply route** too: the running manager must accept replies from both versions while draining. Queue names in the diagram are examples, not built-in Spring Batch defaults.
 
-Ưu điểm là có ranh giới rõ ràng, thuận tiện đo queue depth và rollback đối với work item chưa bắt đầu. Đổi lại, ứng dụng cần triển khai cấu hình routing, quy tắc ownership và giám sát hai queue.
+Benefits include clean boundaries, easy queue-depth tracking, and straightforward rollback for unstarted items. Trade-offs include implementing routing rules, ownership policies, and monitoring two queues.
 
-### Phương án B — Chung queue, bật/tắt việc nhận mới tại consumer
+### Option B — Shared queue, toggling intake at the consumer
 
-Các worker cùng nghe `work.requests`, nhưng bản blue phải **ngừng poll/listen** và xử lý hết in-flight trước khi green nhận. Trình tự chuyển quyền phải được điều phối; nếu chạy hai version đồng thời trên cùng queue, broker có thể phân phối ngẫu nhiên message cho cả hai version.
+All workers listen to `work.requests`, yet blue must **stop polling/listening** and drain in-flight tasks before green starts consuming. Handover order must be orchestrated; running both versions simultaneously on one queue lets the broker distribute messages arbitrarily across both versions.
 
-Phương án này chỉ hợp lý khi giao thức và dữ liệu **tương thích xuyên phiên bản** hoặc khi cơ chế consumer ownership được kiểm soát chặt. Một số broker hoặc listener container có chức năng `pause`/stop, nhưng cách dừng và xử lý message đã prefetch khác nhau theo adapter. Cần kiểm tra hành vi thực của broker đang dùng.
+This option works only when protocols and data are **cross-version compatible** or consumer ownership is tightly controlled. Some brokers/listener containers offer `pause`/stop controls, though shutdown and prefetched message behavior vary by adapter. Test your actual broker's behavior.
 
-**Lưu ý với Kubernetes:** đổi selector của `Service` chỉ thay đổi lưu lượng đi qua Service. Nó **không tự dừng một RabbitMQ/Kafka consumer** đang kết nối trực tiếp tới broker. Với worker kiểu kéo message, phải ngắt listener hoặc chuyển subscription/queue bằng chính cơ chế ứng dụng/broker.
+**Kubernetes note:** changing a `Service` selector only shifts Service-routed traffic. It **does not stop a RabbitMQ/Kafka consumer** holding an outbound connection to the broker. For pull-based workers, stop listeners or switch subscriptions/queues via application or broker mechanisms.
 
-## 5. Kiểm tra tính tương thích trước khi tạo green
+## 5. Compatibility checks before creating green
 
-Không nên đưa green nhận production work nếu chưa trả lời được những câu hỏi sau.
+Never let green touch production work before answering these questions:
 
-| Vùng kiểm tra | Câu hỏi cần chứng minh | Biện pháp điển hình |
+| Check area | Question to prove | Typical safeguard |
 |---|---|---|
-| **JobRepository** | Blue và green có đọc/ghi được schema metadata hiện có không? | Migration dạng expand → dùng song song → contract sau |
-| **Job/step identity** | Tên job, tên step và identifying parameters có thay đổi không? | Giữ ổn định định danh trong cùng vòng đời restart |
-| **ExecutionContext** | Dữ liệu checkpoint serialize từ blue có được green đọc khi restart không? | Định dạng ổn định, migration hoặc giữ restart trên blue |
-| **Message contract** | Message/reply có đổi field, serializer, content type không? | Version hóa payload, giữ backward compatibility hoặc route riêng |
-| **Business schema** | Green ghi dữ liệu có làm blue rollback/retry thất bại không? | Dual-compatible DB schema, tránh xóa cột quá sớm |
-| **Writer semantics** | Khi redelivery, writer có cập nhật trùng bản ghi không? | Business key, unique constraint, upsert, dedup |
-| **Hạ tầng** | Đủ CPU, memory, connection pool, broker consumers cho hai màu không? | Capacity planning theo số worker/partition thực tế |
-| **Security** | Green có đúng secret, network policy, quyền DB/broker không? | Startup, connection và permission smoke test |
-| **Observability** | Có lọc được log/metric theo `release`, `job`, `step` không? | Nhãn `release=blue/green`, correlation ID |
+| **`JobRepository`** | Can both blue and green read/write the current metadata schema? | Expand → run in parallel → contract migrations |
+| **Job/step identity** | Did job names, step names, or identifying parameters change? | Keep identifiers fixed across restart lifecycles |
+| **`ExecutionContext`** | Can green read blue-serialized checkpoints on restart? | Stable format, migration, or keep restarts on blue |
+| **Message contract** | Did messages/replies change fields, serializers, or content types? | Version payloads, preserve backward compatibility, or isolate routes |
+| **Business schema** | Will green writes break blue rollbacks or retries? | Dual-compatible DB schema; avoid dropping columns early |
+| **Writer semantics** | On redelivery, will writers double-update records? | Business keys, unique constraints, upserts, dedup |
+| **Infrastructure** | Enough CPU, memory, connection pools, and broker consumers for both colors? | Capacity planning across real worker/partition counts |
+| **Security** | Does green have valid secrets, network policies, and DB/broker grants? | Startup, connectivity, and permission smoke tests |
+| **Observability** | Can logs/metrics filter by `release`, `job`, and `step`? | `release=blue/green` labels and correlation IDs |
 
-Nếu green làm đổi `ItemReader` hoặc `ItemProcessor` theo cách thay đổi ý nghĩa dữ liệu, **không nên chạy lẫn hai phiên bản trong cùng một JobExecution**. Giữ blue xử lý xong execution cũ và cấp một cohort dữ liệu độc lập cho green.
+If green alters `ItemReader` or `ItemProcessor` in a way that changes business meaning, **never mix both versions inside the same `JobExecution`**. Let blue finish its execution and start green on an independent data cohort.
 
-### Contract tối thiểu của một work item
+### Minimum contract for a work item
 
-Ví dụ payload minh họa cho **remote partitioning**; field thực tế phụ thuộc message converter và cách tích hợp mà dự án chọn:
+Illustrative payload for **remote partitioning**; actual fields depend on your message converter and integration wiring:
 
 ```json
 {
@@ -165,64 +165,64 @@ Ví dụ payload minh họa cho **remote partitioning**; field thực tế phụ
 }
 ```
 
-Không nên dùng mỗi `releaseRoute` làm khóa chống trùng: chạy lại cùng partition trên phiên bản khác vẫn là **cùng đơn vị nghiệp vụ**. Khóa idempotency phải gắn với dữ liệu hoặc operation được phép thực thi một lần về mặt logic.
+Never use `releaseRoute` alone as a deduplication key: rerunning the same partition on another release is still **the same business unit**. Idempotency keys must bind to the data or logical operation permitted to execute once.
 
-## 6. Runbook blue-green an toàn
+## 6. Safe blue-green runbook
 
-### Pha 0 — Chọn ranh giới cutover
+### Phase 0 — Choose the cutover boundary
 
-Xác định trước điểm mà hệ thống sẽ **ngừng giao việc mới** cho blue:
+Define upfront where the system **stops assigning new work** to blue:
 
-- Theo **JobExecution** (an toàn và dễ giải thích nhất cho scheduled job).
-- Theo **nhóm partition** có version affinity (khi manager kiểm soát được route).
-- Theo **chunk dispatch boundary**, chỉ khi manager và hai nhóm worker cùng hiểu protocol và kiểm soát được reply.
+- By **`JobExecution`** (safest and easiest to reason about for scheduled jobs).
+- By **partition cohort** with version affinity (when the manager controls routing).
+- By **chunk dispatch boundary**, only when the manager and both worker pools share the protocol and track replies cleanly.
 
-Đặt tiêu chí hoàn thành rõ ràng: số work item đã dispatch, đã ack, đã reply, đã commit và đang in-flight phải được đối chiếu; không chỉ nhìn queue depth.
+Define concrete completion criteria: dispatched, ACKed, replied, committed, and in-flight counts must all reconcile—never look only at queue depth.
 
-### Pha 1 — Preflight và triển khai green ở chế độ chưa nhận production work
+### Phase 1 — Preflight and deploy green idle (no production intake)
 
-1. Ghi lại release ID, job đang chạy, `JobExecution`/`StepExecution` hoạt động, độ sâu queue, consumer count và throughput hiện tại.
-2. Xác nhận schema/database/message contract tương thích, cấu hình retry/skip, resource limits, thread pool, `gridSize`, JDBC connection pool và broker prefetch.
-3. Deploy green với queue/route riêng hoặc listener **disabled**. Với worker không nghe request HTTP, health probe chỉ xác nhận ứng dụng khỏe, không chứng minh đã được phép tiêu thụ message.
-4. Smoke test bằng workload nhỏ **cách ly với production**: một execution giả lập, message có correlation ID, ghi/rollback/retry, đo kết quả business.
-5. Xác nhận green không tự chạy `Job` khi khởi động nếu vai trò của nó chỉ là remote worker. Nếu dùng Spring Boot tự động launch jobs, cấu hình rõ `spring.batch.job.enabled=false` ở worker và để scheduler/manager sở hữu việc khởi chạy.
+1. Snapshot release IDs, running jobs, active `JobExecution`/`StepExecution`s, queue depths, consumer counts, and baseline throughput.
+2. Confirm schema/database/message compatibility, retry/skip settings, resource limits, thread pools, `gridSize`, JDBC pools, and broker prefetch.
+3. Deploy green on an isolated queue/route or with listeners **disabled**. For non-HTTP workers, health probes confirm process health—not permission to consume messages.
+4. Smoke-test on a small **production-isolated workload**: one synthetic execution, correlated messages, write/rollback/retry paths, and business output verification.
+5. Confirm green does not auto-run `Job` on startup when acting solely as a remote worker. If Spring Boot auto-launches jobs, explicitly set `spring.batch.job.enabled=false` on workers so only the scheduler/manager owns launches.
 
-### Pha 2 — Quiesce blue
+### Phase 2 — Quiesce blue
 
-“Quiesce” nghĩa là ngừng nhận công việc mới mà **không ngắt vô điều kiện công việc đang chạy**.
+"Quiesce" means halting new intake **without abruptly killing in-flight work**.
 
-Với route riêng, manager thay `activeRoute=blue` thành `green` **tại ranh giới đã xác định**; giữ consumer blue tiếp tục xử lý queue blue đến khi hết. Với queue chung, tạm ngừng cấp mới cho blue qua cơ chế stop/pause listener được thiết kế và kiểm tra trước; không đổi queue chung giữa hai version nếu payload không tương thích.
+With dedicated routes, the manager flips `activeRoute=blue` to `green` **at the chosen boundary**, keeping blue consumers draining the blue queue until empty. With a shared queue, pause blue intake via a pre-tested listener stop/pause hook; never share one queue across versions with incompatible payloads.
 
-Đối với job đơn tiến trình hoặc multi-threaded, vô hiệu hóa lịch chạy mới ở blue, để `JobExecution` hiện tại hoàn thành. Nếu buộc phải dừng giữa chừng, sử dụng khả năng stop/restart có kiểm soát của Spring Batch và chỉ coi là an toàn khi reader/writer/checkpoint hỗ trợ restart chính xác. Không xem SIGTERM là một thao tác rollback dữ liệu.
+For single-process or multi-threaded jobs, disable new schedules on blue and let the active `JobExecution` finish. If forced to halt mid-run, use Spring Batch's controlled stop/restart only when readers/writers/checkpoints support exact restarts. Never treat `SIGTERM` as a data rollback operation.
 
-### Pha 3 — Drain in-flight
+### Phase 3 — Drain in-flight work
 
-Đợi công việc blue đã nhận hoàn tất:
+Wait for blue's already-accepted work to settle:
 
-- Không còn chunk/partition đang `STARTED` mà không có lý do hợp lệ.
-- Các transaction ghi dữ liệu đã commit/rollback; ack/reply tương ứng đã được xử lý.
-- Các message unacked, pending reply và dead-letter đã được phân loại.
-- `JobRepository` phản ánh trạng thái StepExecution/JobExecution phù hợp.
+- Zero chunks/partitions left in `STARTED` without valid explanation.
+- All data-write transactions committed or rolled back; matching ACKs/replies processed.
+- Unacked messages, pending replies, and dead-letter items classified.
+- `JobRepository` reflects accurate `StepExecution`/`JobExecution` statuses.
 
-Với **remote partitioning**, kiểm tra trạng thái từng partition, kể cả partition lỗi cần retry. Với **remote chunking**, kiểm tra cả request lẫn reply, vì worker có thể ghi thành công trước khi manager nhận reply.
+In **remote partitioning**, inspect every partition's status, including failed ones awaiting retry. In **remote chunking**, check both requests and replies, as workers can commit before the manager receives replies.
 
-Khi hết thời hạn drain, **không được suy luận “hết timeout là thành công”**. Ghi nhận execution/message chưa xong, quyết định giữ blue lâu hơn, fail deployment hoặc khởi động quy trình retry/reconciliation đã kiểm thử.
+If the drain deadline expires, **never assume "timeout = success."** Record unfinished executions/messages and decide whether to extend blue's drain, fail the deployment, or trigger tested retry/reconciliation procedures.
 
-### Pha 4 — Kích hoạt green có kiểm soát
+### Phase 4 — Activate green safely
 
-Chuyển manager/scheduler hoặc queue routing sang green, rồi cho green bắt đầu nhận cohort mới. Có thể tăng từ một ít worker lên số replica mục tiêu nếu cơ chế phân phối workload cho phép; đo throughput, lỗi và data consistency trước khi tăng tải.
+Switch manager/scheduler or queue routing to green and let green accept a new cohort. Ramp up from a few workers to target replicas if work distribution allows; verify throughput, error rates, and data consistency before scaling load.
 
-Trong môi trường remote partitioning, **manager và worker phải đồng ý** về step name, partition payload, repository và reply channel. Không chỉ thay container image của worker rồi giả định manager cũ luôn tương thích.
+In remote partitioning, **manager and workers must agree** on step names, partition payloads, repository, and reply channels. Never swap only the worker container image assuming an older manager stays compatible.
 
-### Pha 5 — Xác nhận dữ liệu và thu hồi blue
+### Phase 5 — Verify data and retire blue
 
-Quan sát ít nhất một chu kỳ workload đại diện. Đối chiếu input count, output count, skip/retry count, kết quả business, số partition completed/failed và backlog broker. Sau đó mới scale blue về 0 hoặc gỡ release blue khi không còn execution cần phiên bản đó để restart.
+Observe at least one representative workload cycle. Reconcile input counts, output counts, skip/retry counts, business outcomes, completed/failed partitions, and broker backlogs. Only then scale blue to 0 or decommission it once no execution needs that version for restarts.
 
-Lưu lịch sử release → `JobExecution` → partition/chunk route để phân tích sự cố. Nếu cần thời gian rollback dài, tiếp tục giữ image/config blue và schema tương thích với blue.
+Retain release → `JobExecution` → partition/chunk route history for incident triage. If a long rollback window is needed, keep blue's image/config and backward-compatible schemas intact.
 
-## 7. Cấu hình triển khai minh họa trên Kubernetes
+## 7. Illustrative Kubernetes deployment config
 
-Ví dụ sau sử dụng **hai Deployment và hai queue logic** cho remote worker. `BATCH_WORK_QUEUE` là biến cấu hình **do ứng dụng tự định nghĩa và ánh xạ vào listener**; Spring Batch không tự cung cấp tên property này.
+The example uses **two Deployments and two logical queues** for remote workers. `BATCH_WORK_QUEUE` is **an application-defined env var mapped to a listener**; Spring Batch does not provide this property natively.
 
 ```yaml
 apiVersion: apps/v1
@@ -280,18 +280,18 @@ spec:
             limits: {memory: "1536Mi"}
 ```
 
-Trong ví dụ, green có thể khởi chạy và kiểm tra kết nối mà không nhận production work, **nếu manager vẫn chỉ dispatch vào `settlement.work.blue`**. Khi cutover, manager ngừng phát lệnh mới vào blue và định tuyến lệnh mới vào green; blue vẫn được giữ sống để drain. Để cấu hình có tác dụng, cần tự viết/định cấu hình consumer tương ứng và triển khai chuyển route một cách nhất quán.
+Here green can boot and pass connectivity checks without consuming production work **as long as the manager dispatches only to `settlement.work.blue`**. At cutover, the manager stops sending new items to blue and routes new ones to green, leaving blue up to drain. To make this work, implement matching consumer bindings and consistent route switching.
 
-**Không sao chép nguyên các con số** `replicas=3`, `terminationGracePeriodSeconds=300`, CPU/memory vào production mà chưa đo. Thời gian xử lý partition dài hơn 300 giây có thể khiến Kubernetes cưỡng bức dừng container; lúc đó cơ chế retry/restart phải tiếp nhận phần việc chưa hoàn tất.
+**Never copy numbers blindly** (`replicas=3`, `terminationGracePeriodSeconds=300`, CPU/memory) into production without measuring. Partitions taking over 300 seconds can cause Kubernetes to force-kill containers, forcing retries/restarts to recover unfinished work.
 
-### Ví dụ routing logic ở manager
+### Example routing logic in the manager
 
-Đây là **pseudocode**, không phải API Spring Batch có sẵn:
+This is **pseudocode**, not a built-in Spring Batch API:
 
 ```java
 void dispatch(WorkItem item) {
-    // Chốt route tại thời điểm phân công work item.
-    // Với JobExecution cần version affinity, lấy route đã gắn cho execution.
+    // Lock route when assigning the work item.
+    // For JobExecutions requiring version affinity, look up the execution's pinned route.
     String route = executionRouteStore.routeOf(item.jobExecutionId());
     String destination = switch (route) {
         case "blue" -> "settlement.work.blue";
@@ -302,39 +302,39 @@ void dispatch(WorkItem item) {
 }
 ```
 
-`executionRouteStore` phải có tính bền vững và chính sách chuyển đổi rõ ràng. Nếu cho phép dispatch route thay đổi giữa các chunk của một `JobExecution`, phải chứng minh được cả hai worker tương thích về business logic, checkpoint và reply. Nếu không, **khóa route theo JobExecution** là lựa chọn dễ kiểm soát hơn.
+`executionRouteStore` must be durable with explicit transition rules. If a single `JobExecution` is allowed to switch routes across chunks, prove both workers agree on business logic, checkpoints, and replies. Otherwise, **pinning the route per `JobExecution`** is far easier to control.
 
-### Graceful shutdown cần sự phối hợp của ứng dụng
+### Graceful shutdown requires application coordination
 
-Khi nhận tín hiệu dừng, listener phải ngừng nhận message mới, xử lý và xác nhận những message in-flight theo chính sách broker, rồi mới thoát. Nếu một message không thể hoàn tất trước grace period, nó có thể được giao lại; writer phải chịu được redelivery.
+On shutdown signal, listeners must halt new message intake, finish and acknowledge in-flight messages per broker policy, and then exit. If a message cannot finish within the grace period, it may be redelivered; writers must tolerate redelivery.
 
-`preStop`, readiness probe, `terminationGracePeriodSeconds` và Spring context shutdown giúp vận hành có trật tự, nhưng **không thay thế** quy trình drain và đối soát. Với Kafka cần hiểu consumer group, rebalance, offset commit; với RabbitMQ cần hiểu manual ack, prefetch và requeue. Không mặc định hai broker có cùng ngữ nghĩa.
+`preStop`, readiness probes, `terminationGracePeriodSeconds`, and Spring context shutdown keep operations orderly, yet **do not replace** draining and reconciliation. For Kafka, understand consumer groups, rebalances, and offset commits; for RabbitMQ, understand manual ACKs, prefetch, and requeuing. Never assume both brokers share identical semantics.
 
-## 8. Retry, restart và rollback trong Spring Batch
+## 8. Retry, restart, and rollback in Spring Batch
 
-### Retry tại worker khác với restart toàn Job
+### Worker retries differ from whole-Job restarts
 
-- **Retry:** thử lại thao tác thất bại theo chính sách, ví dụ lỗi mạng tạm thời trong một partition hoặc chunk. Phải tránh retry vô hạn với lỗi dữ liệu không thể phục hồi.
-- **Restart:** tiếp tục xử lý một `JobInstance` thất bại/đã dừng từ checkpoint hợp lệ bằng một `JobExecution` mới. Job/step phải được thiết kế restartable và metadata còn đầy đủ.
-- **Redelivery:** broker gửi lại message chưa được ack; đây không mặc nhiên là Spring Batch restart và có thể xảy ra sau khi business transaction đã commit.
-- **Rollback triển khai:** ngừng nhận việc mới ở green rồi quay route sang blue. Thao tác này **không tự hoàn tác** dữ liệu green đã ghi và cũng không phục hồi memory state từ pod đã chết.
+- **Retry:** re-attempting a failed operation per policy, such as a transient network error in a chunk/partition. Never retry unrecoverable data errors infinitely.
+- **Restart:** resuming a failed/stopped `JobInstance` from a valid checkpoint under a new `JobExecution`. Jobs/steps must be restartable with intact metadata.
+- **Redelivery:** broker resending an unACKed message; this is not automatically a Spring Batch restart and can occur after a business transaction committed.
+- **Deployment rollback:** halting new intake on green and switching routing back to blue. This **does not undo** rows green already wrote, nor restore in-memory state from terminated pods.
 
-Các thao tác Spring Batch như `JobOperator.stop(...)` và `JobOperator.restart(...)` phải được dùng theo trạng thái thực tế và cấu hình job; lệnh stop có thể là bất đồng bộ, không nên coi việc gửi lệnh là bằng chứng job đã `STOPPED`.
+Spring Batch operations like `JobOperator.stop(...)` and `JobOperator.restart(...)` must match real state and job settings; stop requests can be asynchronous, so issuing stop does not prove the job is already `STOPPED`.
 
-### Bốn tình huống cần thiết kế từ trước
+### Four scenarios to design upfront
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Blue chết **trước** khi business transaction commit | Work item còn dang dở | Rollback transaction, redelivery hoặc restart từ checkpoint |
-| Blue commit DB nhưng chết **trước** ack/reply | Ghi dữ liệu lần thứ hai | Writer idempotent và đối soát message |
-| Green ghi theo schema mới, sau đó phải rollback về blue | Blue không đọc/ghi được schema mới | Expand/contract migration, kiểm thử tương thích hai chiều |
-| Job green bị lỗi một nửa | Partition hoàn thành xen kẽ partition thất bại | Kiểm tra StepExecution, chỉ restart phần có thể chạy lại; không đổi job parameters tùy tiện |
+| Blue dies **before** business transaction commits | Work item unfinished | Transaction rollback, redelivery, or checkpoint restart |
+| Blue commits DB yet dies **before** ACK/reply | Double write | Idempotent writer and message reconciliation |
+| Green writes under new schema, then rolls back to blue | Blue cannot read/write new schema | Expand/contract migrations; two-way compatibility testing |
+| Green job fails partway through | Mix of completed and failed partitions | Inspect `StepExecution`s; restart only eligible parts without changing job parameters |
 
-Một phần rollback có thể đòi hỏi **roll-forward** hoặc hotfix green nếu dữ liệu đã được green biến đổi theo cách blue không hiểu. Vì thế, “rollback trong một cú click” chỉ đúng khi đã chứng minh được khả năng tương thích cả code, database và metadata.
+Some rollbacks require **rolling forward** or hotfixing green if green mutated data into shapes blue cannot parse. Thus "one-click rollback" holds true only when compatibility across code, database, and metadata is proven.
 
-### Ví dụ idempotent writer
+### Idempotent writer example
 
-Giả sử partition xử lý giao dịch đã có `transaction_id` duy nhất. Một phương án ghi kết quả trong PostgreSQL:
+Suppose partitions process transactions carrying unique `transaction_id` values. One PostgreSQL write pattern:
 
 ```sql
 CREATE TABLE settlement_result (
@@ -349,107 +349,107 @@ ON CONFLICT (transaction_id)
 DO UPDATE SET amount = EXCLUDED.amount;
 ```
 
-Với nghiệp vụ cho phép cập nhật cùng transaction ID như trên, redelivery không tạo thêm dòng. Tuy nhiên, `DO UPDATE` **không tự bảo đảm** side effect gửi email, gọi API hay chuyển tiền không lặp lại; các side effect đó cần idempotency key riêng, outbox hoặc cơ chế dedup phía nhận. Cũng phải xác định liệu cập nhật amount có hợp lệ về mặt nghiệp vụ; nếu không, dùng điều kiện bất biến hoặc báo lỗi xung đột.
+Where business rules allow updating the same transaction ID, redeliveries create no extra rows. However, `DO UPDATE` **does not prevent** repeating emails, API calls, or money transfers; external side effects need separate idempotency keys, outboxes, or receiver-side deduplication. Also verify whether overwriting `amount` is valid; if not, enforce immutability checks or raise conflict errors.
 
-## 9. Đo và quyết định go/no-go bằng số liệu
+## 9. Measuring and making data-driven go/no-go decisions
 
-Blue-green nên đi cùng **baseline trước cutover** và so sánh **sau cutover** trên workload tương đương. Thời gian chạy job dài/ngắn chịu ảnh hưởng của số record, độ lệch kích thước partition, I/O, contention và tài nguyên DB; so sánh đơn thuần “job hôm qua vs hôm nay” có thể gây hiểu nhầm.
+Blue-green needs a **pre-cutover baseline** and **post-cutover comparison** on comparable workloads. Job duration varies with record count, partition skew, I/O, contention, and DB resources; comparing "yesterday's job vs. today's job" naively can mislead.
 
-| Chỉ báo | Nơi lấy dữ liệu | Tín hiệu cần chú ý |
+| Indicator | Data source | Signal to watch |
 |---|---|---|
-| `JobExecution`/ `StepExecution` theo status | Spring Batch metadata | Số execution `STARTED` bất thường sau drain, tăng `FAILED` |
-| Read/write/filter/skip/retry counts | Batch metrics/metadata | Chênh lệch record, tăng retry/skip so với baseline |
-| In-flight requests, pending replies | Manager/worker instrumentation | Không về 0 ở blue; reply không khớp correlation |
-| Queue lag, unacked, DLQ | Broker metrics | Backlog tăng dù consumer green đang chạy |
-| Throughput records/s và p95 chunk/partition latency | App metrics/tracing | Green xử lý chậm, partition skew |
-| CPU, heap, GC, thread pool, JDBC pool | Runtime/Kubernetes/DB | Saturation, wait time tăng, số connection vượt ngưỡng |
-| Duplicate key, reconciliation mismatch | Business DB/đối soát | Output trùng/mất hoặc sai tổng tiền, tổng record |
-| Version/release của execution | Log/metric có nhãn release | Khó xác định job nào thuộc blue/green |
+| `JobExecution` / `StepExecution` by status | Spring Batch metadata | Unexpected `STARTED` executions lingering post-drain; rising `FAILED` |
+| Read/write/filter/skip/retry counts | Batch metrics/metadata | Record discrepancies; rising retries/skips vs. baseline |
+| In-flight requests, pending replies | Manager/worker instrumentation | Blue failing to reach 0; unmatched reply correlation |
+| Queue lag, unacked, DLQ | Broker metrics | Backlog climbing even with green consumers active |
+| Throughput (records/s) and p95 chunk/partition latency | App metrics/tracing | Green lagging or partition skew |
+| CPU, heap, GC, thread pool, JDBC pool | Runtime/Kubernetes/DB | Saturation, rising wait times, connections hitting cap |
+| Duplicate keys, reconciliation mismatches | Business DB/reconciliation | Duplicate/missing outputs or wrong monetary/record totals |
+| Execution release/version | Logs/metrics tagged with release | Inability to distinguish blue vs. green runs |
 
-Ví dụ ngưỡng **minh họa**, cần thay bằng SLO đã đo của hệ thống: không tăng `FAILED` và DLQ, tổng tiền đầu ra khớp đầu vào, blue in-flight về 0, throughput green đạt ít nhất 90% baseline trên cùng dataset class, và p95 partition latency không vượt 1,5 lần baseline trong cửa sổ quan sát quy định.
+**Illustrative** thresholds (replace with your measured SLOs): zero increase in `FAILED` and DLQ counts, output totals match input totals, blue in-flight drops to 0, green throughput reaches at least 90% of baseline on the same dataset class, and p95 partition latency stays under 1.5× baseline within the observation window.
 
-### Công thức đối soát cơ bản
+### Basic reconciliation formulas
 
-Tùy nghiệp vụ, có thể kiểm tra:
+Depending on business rules, verify:
 
 ```text
-Số item đầu vào đủ điều kiện
-  = số item đã ghi thành công
-  + số item bị filter hợp lệ
-  + số item bị skip được phê duyệt
+Eligible input items
+  = successfully written items
+  + validly filtered items
+  + approved skipped items
 
-Tổng tiền nguồn theo kỳ xử lý
-  = tổng tiền kết quả theo cùng khóa/kỳ
+Source monetary total per period
+  = output monetary total by same key/period
 ```
 
-Các công thức chỉ đúng khi định nghĩa rõ record có thể fan-out/fan-in, business rule lọc và quan hệ một-nhiều. Với remote partitioning, còn cần kiểm tra **phủ đủ dải partition**, không có overlap hoặc khoảng trống ngoài thiết kế.
+Formulas hold only when fan-out/fan-in ratios, filtering rules, and one-to-many relations are explicitly modeled. For remote partitioning, also check **full partition coverage** with zero unintended overlaps or gaps.
 
-## 10. Ví dụ thực tế: chuyển worker xử lý settlement
+## 10. Real-world example: cutting over settlement workers
 
-Hệ thống xử lý dữ liệu settlement mỗi đêm, khoảng **12 triệu giao dịch**, dùng remote partitioning với 64 partition. Blue `v1.4` đang xử lý ngày D; green `v1.5` bổ sung bộ quy tắc kiểm tra dữ liệu và metric.
+A nightly settlement pipeline processes ~12 million transactions via remote partitioning across 64 partitions. Blue `v1.4` is processing day D; green `v1.5` adds validation rules and new metrics.
 
-### Quyết định kiến trúc
+### Architectural decisions
 
-1. **Giữ toàn bộ 64 partition của execution ngày D ở blue.** Các partition đã khởi chạy có thể cần restart bằng cùng semantics và `ExecutionContext`.
-2. **Deploy green song song** nhưng chỉ smoke test trên dữ liệu biệt lập; green không nhận partition ngày D.
-3. Manager chuyển phiên bản mặc định cho **JobExecution ngày D+1** sau khi xác minh blue đã kết thúc, hoặc chỉ khi có tuyến dữ liệu độc lập và business rule cho phép xử lý song song.
-4. Các execution được ghi nhãn `release` để dễ truy vết. Nếu ngày D thất bại và phải restart, tiếp tục route sang blue hoặc dùng quy trình migrate đã kiểm chứng.
-5. Sau khi kết quả ngày D+1 ở green được đối soát (count, tổng tiền, skip/retry, latency), giữ hoặc thu hồi blue theo nhu cầu restart/rollback.
+1. **Keep all 64 partitions of day D's execution on blue.** Already-started partitions may require restarts under identical semantics and `ExecutionContext`.
+2. **Deploy green alongside** for smoke tests on isolated data only; green receives zero day-D partitions.
+3. The manager switches the default version for **day D+1's `JobExecution`** after confirming blue finished—or only if independent data pipelines and business rules allow parallel runs.
+4. Tag executions with `release` for traceability. If day D fails and must restart, keep routing to blue or use a tested migration path.
+5. Once day D+1 outputs on green reconcile (counts, totals, skips/retries, latency), retain or retire blue per restart/rollback needs.
 
-Ví dụ này ưu tiên **affinity theo JobExecution** vì an toàn hơn việc phát 32 partition sang blue và 32 partition sang green trong cùng một execution. Hai phiên bản chỉ nên phối hợp trong cùng execution nếu thực sự cần và đã chứng minh giao thức cùng logic dữ liệu tương thích.
+This example favors **`JobExecution`-level affinity**, which is safer than splitting 32 partitions to blue and 32 to green inside one execution. Mix two versions within one execution only when truly needed and protocol plus data semantics are proven compatible.
 
-### Khi có lỗi lúc cutover
+### Handling errors during cutover
 
-Giả sử green đột ngột gây `DuplicateKeyException` cho 5 partition. Không cần xóa metadata, tạo `run.id` mới hay khởi chạy lại toàn bộ 12 triệu dòng. Đầu tiên ngừng dispatch partition mới tới green, kiểm tra uniqueness/retry và trạng thái của 5 `StepExecution`, rồi quyết định restart cùng JobInstance hoặc sửa lỗi và tiếp tục theo cơ chế đã thiết kế. Nếu cần rollback app, phải chắc chắn blue đọc được schema và checkpoint do green để lại.
+Suppose green suddenly throws `DuplicateKeyException` on 5 partitions. Do not wipe metadata, invent a new `run.id`, or rerun all 12 million rows. First halt dispatching new partitions to green, inspect uniqueness/retries and the 5 `StepExecution` states, then restart the same `JobInstance` or fix and resume per design. If rolling back the app, verify blue can read any schemas and checkpoints left by green.
 
-## 11. Những lỗi triển khai thường gặp
+## 11. Common deployment mistakes
 
-| Cách làm sai | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 |---|---|---|
-| Đổi Kubernetes Service selector và tin rằng consumer đã chuyển | Consumer chủ động kéo từ broker, không phụ thuộc HTTP Service | Điều phối listener/queue/route |
-| Scale blue về 0 ngay sau khi green Ready | Blue có thể còn transaction và message in-flight | Quiesce, drain, kiểm chứng rồi mới scale |
-| Cả hai scheduler cùng chạy job theo lịch | Có thể chạy trùng hoặc tranh chấp tài nguyên dù metadata chặn một số trường hợp | Chỉ định một chủ sở hữu lịch và cơ chế leader/fencing phù hợp |
-| Đổi tên step/partition trong bản green không kiểm tra restart | Metadata cũ không còn khớp execution mới | Giữ identity ổn định hoặc thiết kế migration |
-| Dùng job parameter mới để chạy lại lỗi | Tạo JobInstance khác và có thể xử lý trùng | Restart cùng instance theo cơ chế Batch |
-| Tin queue depth = 0 nghĩa là hết việc | Message có thể unacked, đang xử lý hoặc chờ reply | Quan sát in-flight, pending reply, status |
-| Bỏ qua schema DB sau khi deploy green | Blue không còn tương thích khi rollback | Expand/contract và kiểm tra backward compatibility |
-| Tăng replicas mà không đo database/broker | Hết connection, lock contention, tăng retry | Tune dựa trên throughput, pool và partition skew |
-| Chỉ kiểm tra thành công về mặt hệ thống | Dữ liệu vẫn có thể thiếu/trùng | Business reconciliation, unique key và báo cáo chênh lệch |
+| Changing Kubernetes Service selector assuming consumers switched | Pull-based consumers connect directly to the broker, bypassing HTTP Services | Coordinate listeners, queues, and routing |
+| Scaling blue to 0 right when green becomes Ready | Blue may still hold active transactions and in-flight messages | Quiesce, drain, verify, then scale down |
+| Running two schedulers on the same cron | Risks duplicate launches or resource contention even if metadata blocks some cases | Assign one schedule owner with leader/fencing controls |
+| Renaming steps/partitions in green without testing restarts | Legacy metadata no longer matches new execution definitions | Keep identities stable or build migrations |
+| Passing new job parameters to rerun failed runs | Creates a new `JobInstance`, risking duplicate processing | Restart the same instance via Batch mechanisms |
+| Treating queue depth = 0 as work finished | Messages may sit unacked, processing, or awaiting replies | Monitor in-flight tasks, pending replies, and statuses |
+| Ignoring DB schemas after deploying green | Breaks blue compatibility on rollback | Use expand/contract migrations and test backward compatibility |
+| Scaling replicas without measuring DB/broker | Exhausts connections, spikes lock contention and retries | Tune from throughput, pools, and partition skew |
+| Checking only technical/system success | Data may still have missing or duplicate records | Run business reconciliation, unique keys, and discrepancy reports |
 
-## 12. Checklist thực thi
+## 12. Execution checklist
 
-Trước khi cấp quyền cho green nhận dữ liệu thật, hãy xác nhận:
+Before granting green production data, verify:
 
-- [ ] Đã xác định loại workload, ranh giới cutover và ownership của scheduler/manager.
-- [ ] Đã đo baseline: throughput, latency, retry/skip, in-flight, queue depth và tài nguyên.
-- [ ] Green tương thích với JobRepository, ExecutionContext, message contract và business DB trong khoảng chạy song song.
-- [ ] Có cách ngừng **nhận việc mới** ở blue và vẫn hoàn thành **việc đang chạy**.
-- [ ] Có cơ chế idempotency, redelivery handling và reconciliation.
-- [ ] Có version affinity nếu một JobExecution không được trộn logic giữa hai release.
-- [ ] Đã thử restart của job/partition và hành vi khi worker chết sau commit nhưng trước ack.
-- [ ] Có metric/log theo `release`, `jobExecutionId`, `stepExecutionId`, correlation ID.
-- [ ] Đã xác định giới hạn drain, ngưỡng go/no-go và phương án khi hết drain timeout.
-- [ ] Đã thử rollback với schema mới, cả khi green đã xử lý được một phần dữ liệu.
-- [ ] Chỉ thu hồi blue sau khi in-flight, reply và trạng thái execution đã đối soát.
+- [ ] Workload type, cutover boundary, and scheduler/manager ownership are defined.
+- [ ] Baseline measured: throughput, latency, retries/skips, in-flight counts, queue depth, and resource usage.
+- [ ] Green stays compatible with `JobRepository`, `ExecutionContext`, message contracts, and business DB during overlap.
+- [ ] Blue can stop **accepting new work** while finishing **in-flight work**.
+- [ ] Idempotency, redelivery handling, and reconciliation are in place.
+- [ ] Version affinity prevents mixing logic across two releases inside one `JobExecution` when unsafe.
+- [ ] Tested job/partition restarts and worker crashes between DB commit and broker ACK.
+- [ ] Logs/metrics include `release`, `jobExecutionId`, `stepExecutionId`, and correlation IDs.
+- [ ] Drain deadlines, go/no-go thresholds, and drain-timeout procedures are defined.
+- [ ] Tested rollback against the new schema, including after green has processed partial data.
+- [ ] Blue is retired only after in-flight items, replies, and execution statuses reconcile.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Green đã `Ready`, queue blue có depth bằng 0. Có thể xóa blue ngay không?
+**Q1.** Green is `Ready` and blue's queue depth is 0. Can blue be deleted immediately?
 
-**Gợi ý:** Chưa đủ bằng chứng. Có thể vẫn còn message unacked, prefetch, chunk đang xử lý, reply đang bay hoặc step execution chưa kết thúc. Cần đối chiếu broker, worker, manager và JobRepository.
+**Hint:** Not enough proof. Unacked/prefetched messages, active chunks, in-flight replies, or unfinished `StepExecution`s may remain. Cross-check broker, workers, manager, and `JobRepository`.
 
-**Câu 2.** Hai version có thể cùng tiêu thụ từ một queue được không?
+**Q2.** Can two versions consume from the same queue concurrently?
 
-**Gợi ý:** Về kỹ thuật có thể, nhưng chỉ an toàn khi protocol, serializer, business semantics và checkpoint tương thích; khi không tương thích cần route riêng và quy tắc ownership.
+**Hint:** Technically yes, but safely only when protocols, serializers, business semantics, and checkpoints are cross-compatible; otherwise isolate routes and enforce ownership.
 
-**Câu 3.** Sau khi worker commit business DB, kết nối broker rơi trước ack. Bản green nhận lại message cần làm gì?
+**Q3.** After committing to the business DB, a worker loses its broker connection before ACKing. What must green do upon receiving the redelivered message?
 
-**Gợi ý:** Dùng cùng business idempotency key để phát hiện/ghi lại an toàn, gửi ack/reply theo cơ chế phù hợp, đối soát transaction và metadata; không giả định “chưa ack” đồng nghĩa “chưa ghi”.
+**Hint:** Use the same business idempotency key to detect/handle safely, send the appropriate ACK/reply, and reconcile transactions and metadata—never equate "unACKed" with "uncommitted."
 
-**Câu 4.** Rollback blue có đồng nghĩa đảo ngược những dòng green đã ghi?
+**Q4.** Does rolling back to blue revert rows already written by green?
 
-**Gợi ý:** Không. Rollback triển khai đổi phiên bản thực thi cho công việc tiếp theo. Hoàn nguyên dữ liệu là một bài toán nghiệp vụ và transaction riêng.
+**Hint:** No. Deployment rollback only switches which version executes subsequent work. Reverting committed data is a separate business and transactional problem.
 
-## Tóm tắt kiến thức
+## Summary
 
-Blue-green cho Spring Batch worker chỉ đáng tin cậy khi hệ thống kiểm soát được **dispatch mới, công việc in-flight, checkpoint, retry/redelivery và độ tương thích dữ liệu**. Đối với job có state, phương án mặc định dễ kiểm chứng nhất là giữ worker theo phiên bản trong suốt một `JobExecution`, chuyển execution kế tiếp sang green, và chỉ thu hồi blue sau khi đã đối soát cả trạng thái Batch lẫn kết quả nghiệp vụ. Khi buộc phải chuyển giữa execution, cần thiết kế thêm routing, drain, idempotency và rollback cho từng kiểu remote chunking hoặc remote partitioning.
+Blue-green for Spring Batch workers is reliable only when **new dispatches, in-flight work, checkpoints, retries/redeliveries, and data compatibility** are all controlled. For stateful jobs, the easiest verifiable default is keeping workers pinned per `JobExecution`, switching the next execution to green, and retiring blue only after reconciling both Batch state and business outputs. When mid-execution cutover is unavoidable, engineer explicit routing, draining, idempotency, and rollback paths tailored to remote chunking or remote partitioning.

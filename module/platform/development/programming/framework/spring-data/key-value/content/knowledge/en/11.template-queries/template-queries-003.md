@@ -1,24 +1,24 @@
-# Tạo điều kiện bằng Predicate với bộ máy truy vấn hỗ trợ
+# Creating Conditions with Predicate and a Supporting Query Engine
 
-Spring Data KeyValue cho phép đóng gói điều kiện truy vấn trong một KeyValueQuery rồi chuyển điều kiện đó đến QueryEngine do adapter sử dụng. Khi query engine hỗ trợ java.util.function.Predicate, ứng dụng có thể viết điều kiện bằng lambda hoặc method reference, sau đó dùng KeyValueOperations để tìm, đếm hoặc kiểm tra sự tồn tại của entity phù hợp.
+Spring Data KeyValue allows wrapping a query condition in a KeyValueQuery and passing that condition to the QueryEngine used by the adapter. When the query engine supports java.util.function.Predicate, the application can write conditions using lambdas or method references, and then use KeyValueOperations to find, count, or check the existence of matching entities.
 
-Điểm quan trọng là kiểu điều kiện trong KeyValueQuery phải tương thích với query engine. PredicateQueryEngine xử lý các truy vấn chứa Java Predicate; SpELQueryEngine xử lý điều kiện SpEL. Việc tạo một lambda đúng kiểu Java chưa đủ nếu adapter đang được cấu hình với engine chỉ hiểu một dạng criteria khác.
+The critical point is that the condition type inside KeyValueQuery must be compatible with the query engine. PredicateQueryEngine handles queries containing a Java Predicate; SpELQueryEngine handles SpEL conditions. Writing a correctly typed Java lambda is not enough if the adapter is configured with an engine that only understands a different criteria format.
 
-## Vai trò của KeyValueQuery và QueryEngine
+## Role of KeyValueQuery and QueryEngine
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Predicate&lt;T&gt; | Mô tả điều kiện trả về true hoặc false cho một đối tượng |
-| KeyValueQuery&lt;T&gt; | Đóng gói criteria cùng tùy chọn sort, offset và giới hạn số hàng |
-| QueryEngine | Diễn giải criteria và thực thi truy vấn trên adapter |
-| PredicateQueryEngine | Query engine thực thi KeyValueQuery có criteria là Java Predicate |
-| KeyValueAdapter | Cung cấp dữ liệu trong keyspace cho query engine |
-| KeyValueOperations | API để ứng dụng gọi find, count và exists |
-| KeyValueTemplate | Triển khai KeyValueOperations, điều phối truy vấn xuống adapter |
+| Predicate&lt;T&gt; | Describes a condition returning true or false for an object |
+| KeyValueQuery&lt;T&gt; | Encapsulates criteria along with sort, offset, and row limit options |
+| QueryEngine | Interprets criteria and executes the query on the adapter |
+| PredicateQueryEngine | Query engine that executes KeyValueQuery with Java Predicate criteria |
+| KeyValueAdapter | Provides data in the keyspace to the query engine |
+| KeyValueOperations | API for the application to call find, count, and exists |
+| KeyValueTemplate | KeyValueOperations implementation that coordinates queries down to the adapter |
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ~~~mermaid
 flowchart TD
@@ -27,16 +27,16 @@ flowchart TD
     C --> D["KeyValueTemplate"]
     D --> E["KeyValueAdapter"]
     E --> F["PredicateQueryEngine"]
-    F --> G["Lấy value trong keyspace"]
-    G --> H["Đánh giá Predicate"]
-    H --> I["Kết quả phù hợp"]
+    F --> G["Read values in keyspace"]
+    G --> H["Evaluate Predicate"]
+    H --> I["Matching results"]
 ~~~
 
-Query engine là thành phần quyết định cách criteria được diễn giải. Adapter có thể cung cấp query engine mặc định hoặc được cấu hình với engine khác. Vì vậy, cần chọn engine tương ứng với loại criteria mà ứng dụng tạo ra.
+The query engine determines how criteria are interpreted. An adapter may provide a default query engine or be configured with a different one. Therefore, you must choose an engine that matches the criteria type produced by the application.
 
-## Cấu hình adapter dùng PredicateQueryEngine
+## Configuring an Adapter to Use PredicateQueryEngine
 
-Ví dụ sau cấu hình MapKeyValueAdapter với PredicateQueryEngine, sau đó tạo KeyValueTemplate và công bố bean dưới interface KeyValueOperations:
+The following example configures MapKeyValueAdapter with PredicateQueryEngine, then creates a KeyValueTemplate and exposes the bean under the KeyValueOperations interface:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,13 +69,13 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-Constructor của MapKeyValueAdapter nhận loại Map nền và query engine. Trong ví dụ, ConcurrentHashMap là cấu trúc lưu trữ, còn PredicateQueryEngine là thành phần thực thi criteria dạng Predicate. Nếu dùng một adapter khác, hãy kiểm tra adapter đó có hỗ trợ hoặc cho phép đăng ký query engine tương ứng hay không.
+The constructor of MapKeyValueAdapter accepts the underlying Map type and the query engine. In this example, ConcurrentHashMap is the storage structure, while PredicateQueryEngine is the component that executes Predicate-based criteria. If you use a different adapter, check whether it supports or allows registering the corresponding query engine.
 
-Tài liệu Template API mô tả SpELQueryEngine là lựa chọn mặc định khi không tùy chỉnh query engine. Do đó, khi muốn truyền Java Predicate qua KeyValueQuery, hãy cấu hình engine tương thích như ví dụ. Không dùng một predicate lambda với adapter đang chỉ được cấu hình cho criteria SpEL.
+The Template API documentation describes SpELQueryEngine as the default choice when no custom query engine is configured. Consequently, when you want to pass a Java Predicate through KeyValueQuery, configure a compatible engine as shown above. Do not use a predicate lambda with an adapter configured only for SpEL criteria.
 
-## Khai báo entity mẫu
+## Declaring a Sample Entity
 
-Giả sử ứng dụng quản lý sản phẩm:
+Suppose the application manages products:
 
 ~~~java
 import java.math.BigDecimal;
@@ -109,15 +109,15 @@ public class Product {
         return active;
     }
 
-    // Constructor và setter được lược bỏ.
+    // Constructors and setters are omitted.
 }
 ~~~
 
-Metadata @KeySpace("products") cho biết namespace của entity. Khi truy vấn với kiểu Product.class, KeyValueTemplate dùng mapping metadata để xác định keyspace và chỉ trả về các phần tử có thể gán cho kiểu được yêu cầu.
+The @KeySpace("products") metadata specifies the entity's namespace. When querying with Product.class, KeyValueTemplate uses the mapping metadata to identify the keyspace and returns only elements assignable to the requested type.
 
-## Tạo Predicate bằng lambda
+## Creating a Predicate with a Lambda
 
-Một Java Predicate nhận một đối tượng và trả về giá trị boolean. Ví dụ, tìm sản phẩm đang hoạt động thuộc danh mục books và có giá không vượt quá giới hạn:
+A Java Predicate takes an object and returns a boolean value. For example, to find active products in the books category whose price does not exceed a limit:
 
 ~~~java
 import java.math.BigDecimal;
@@ -129,7 +129,7 @@ Predicate<Product> criteria = product ->
         && product.getPrice().compareTo(new BigDecimal("500000")) <= 0;
 ~~~
 
-Có thể tách điều kiện thành các predicate nhỏ để tái sử dụng và kết hợp bằng and, or hoặc negate:
+You can break conditions into smaller reusable predicates and combine them using and, or, or negate:
 
 ~~~java
 Predicate<Product> active = Product::isActive;
@@ -140,11 +140,11 @@ Predicate<Product> affordable =
 Predicate<Product> criteria = active.and(inBooks).and(affordable);
 ~~~
 
-Cách kết hợp này giúp điều kiện dài dễ đọc hơn và cho phép kiểm thử từng phần. Predicate nên tập trung vào việc kiểm tra dữ liệu, không thay đổi trạng thái của entity hoặc thực hiện side effect trong logic nghiệp vụ.
+This composition makes long conditions easier to read and allows testing each part individually. A predicate should focus on checking data and should not mutate entity state or perform side effects in business logic.
 
-## Đóng gói Predicate trong KeyValueQuery
+## Wrapping a Predicate in KeyValueQuery
 
-Sau khi tạo điều kiện, truyền predicate vào constructor của KeyValueQuery:
+After creating the condition, pass the predicate to the KeyValueQuery constructor:
 
 ~~~java
 import java.util.function.Predicate;
@@ -155,19 +155,19 @@ KeyValueQuery<Predicate<Product>> query =
         new KeyValueQuery<>(criteria);
 ~~~
 
-KeyValueQuery giữ criteria và cũng cung cấp các thuộc tính truy vấn khác như sort, offset và số hàng tối đa. Kiểu generic của query phản ánh loại criteria mà query engine cần xử lý.
+KeyValueQuery holds the criteria and also provides other query properties such as sort, offset, and maximum row count. The query's generic type reflects the criteria type that the query engine needs to process.
 
-Sau đó, dùng KeyValueOperations.find để lấy các sản phẩm phù hợp:
+Next, use KeyValueOperations.find to retrieve matching products:
 
 ~~~java
 Iterable<Product> products = operations.find(query, Product.class);
 ~~~
 
-Kết quả là một Iterable&lt;Product&gt;. Nếu không có phần tử khớp, API trả về iterable rỗng. Có thể chuyển thành List khi ứng dụng cần truy cập theo chỉ số hoặc xử lý nhiều lần, nhưng cần cân nhắc lượng dữ liệu được giữ trong bộ nhớ.
+The result is an Iterable&lt;Product&gt;. If no elements match, the API returns an empty iterable. You can convert it to a List when the application needs indexed access or multiple passes, while keeping in mind the amount of data held in memory.
 
-## Tìm, đếm và kiểm tra tồn tại
+## Finding, Counting, and Checking Existence
 
-Một query có thể được dùng cho nhiều mục đích:
+A single query can be used for multiple purposes:
 
 ~~~java
 Iterable<Product> matches = operations.find(query, Product.class);
@@ -177,15 +177,15 @@ long total = operations.count(query, Product.class);
 boolean anyMatch = operations.exists(query, Product.class);
 ~~~
 
-- find(query, Product.class) trả về các entity khớp điều kiện.
-- count(query, Product.class) trả về số entity khớp điều kiện.
-- exists(query, Product.class) cho biết có ít nhất một entity phù hợp hay không.
+- find(query, Product.class) returns the entities matching the condition.
+- count(query, Product.class) returns the number of entities matching the condition.
+- exists(query, Product.class) indicates whether at least one matching entity exists.
 
-Nếu chỉ cần biết có kết quả hay không, dùng exists thay vì lấy toàn bộ danh sách. Nếu cần số lượng, dùng count thay vì tải entity rồi tự đếm. Cả ba thao tác đều nhận cùng một kiểu KeyValueQuery, giúp tránh việc định nghĩa lại điều kiện ở nhiều nơi.
+If you only need to know whether results exist, use exists instead of fetching the entire list. If you need the count, use count instead of loading entities and counting them manually. All three operations accept the same KeyValueQuery type, avoiding redefining the condition in multiple places.
 
-## Phân trang và sắp xếp
+## Pagination and Sorting
 
-KeyValueQuery có các tùy chọn skip, limit và orderBy. Ví dụ về cách biểu diễn offset và giới hạn:
+KeyValueQuery provides skip, limit, and orderBy options. Example illustrating offset and limit:
 
 ~~~java
 KeyValueQuery<Predicate<Product>> query =
@@ -194,20 +194,20 @@ KeyValueQuery<Predicate<Product>> query =
                 .limit(20);
 ~~~
 
-Khả năng áp dụng sort phụ thuộc vào sort accessor và query engine được cấu hình. Nếu cần sắp xếp theo thuộc tính entity, hãy xác minh adapter có sort accessor tương thích và kiểm thử kết quả trên phiên bản đang dùng. Đừng giả định mọi query engine tùy chỉnh đều hỗ trợ cùng kiểu sort.
+Whether sorting can be applied depends on the configured sort accessor and query engine. If you need to sort by entity properties, verify that the adapter has a compatible sort accessor and test the results on the version in use. Do not assume every custom query engine supports the same sort style.
 
-Khi phân trang, nên chọn một thứ tự xác định và có tiêu chí phụ duy nhất nếu nhiều phần tử có cùng giá trị sort. Offset pagination cũng có thể dịch chuyển kết quả khi dữ liệu thay đổi giữa các lần gọi. Predicate chỉ xác định phần tử khớp điều kiện; nó không tự tạo snapshot ổn định cho nhiều trang.
+When paginating, choose a deterministic ordering and include a unique secondary criterion if multiple elements share the same sort value. Offset pagination can also shift results if data changes between calls. A Predicate only determines which elements match the condition; it does not create a stable snapshot across multiple pages.
 
-## Predicate trực tiếp và query method của Repository
+## Direct Predicate vs. Repository Query Methods
 
-Hai cách sử dụng có thể cùng dựa trên cơ chế Predicate nhưng khác cách tạo criteria:
+Both approaches can rely on the Predicate mechanism while differing in how criteria are created:
 
-| Cách dùng | Cách tạo điều kiện | Điểm gọi |
+| Usage | How Condition Is Created | Call Site |
 |---|---|---|
-| Template trực tiếp | Ứng dụng tự tạo java.util.function.Predicate và bọc trong KeyValueQuery | operations.find(query, Product.class) |
-| Derived query của Map Repository | PredicateQueryCreator phân tích tên phương thức và tham số | repository.findByCategoryAndActiveTrue(...) |
+| Direct Template | The application creates java.util.function.Predicate and wraps it in KeyValueQuery | operations.find(query, Product.class) |
+| Map Repository derived query | PredicateQueryCreator parses the method name and parameters | repository.findByCategoryAndActiveTrue(...) |
 
-Map repositories mặc định dùng PredicateQueryCreator để tạo điều kiện từ tên phương thức. Ví dụ:
+Map repositories use PredicateQueryCreator by default to create conditions from method names. For example:
 
 ~~~java
 import java.util.List;
@@ -221,28 +221,28 @@ public interface ProductRepository
 }
 ~~~
 
-Tên phương thức được phân tích thành property path và các điều kiện. Query engine phải hiểu được kiểu criteria do query creator tạo ra. Nếu tùy chỉnh QueryCreator hoặc QueryEngine qua @EnableMapRepositories, hai thành phần phải tương thích với nhau; cấu hình lệch kiểu criteria có thể khiến truy vấn thất bại khi khởi tạo hoặc thực thi.
+The method name is parsed into property paths and conditions. The query engine must understand the criteria type produced by the query creator. If you customize QueryCreator or QueryEngine via @EnableMapRepositories, both components must be compatible; a mismatched criteria configuration can cause queries to fail at startup or execution time.
 
-## Phân biệt Java Predicate và Querydsl Predicate
+## Distinguishing Java Predicate from Querydsl Predicate
 
-Tên Predicate cũng xuất hiện trong Querydsl, nhưng đó là một API khác:
+The name Predicate also appears in Querydsl, but that is a different API:
 
-- java.util.function.Predicate&lt;T&gt; là interface Java có phương thức test(T), dùng trực tiếp với PredicateQueryEngine và KeyValueQuery.
-- com.querydsl.core.types.Predicate là kiểu điều kiện của Querydsl, được dùng với QuerydslPredicateExecutor và phần tích hợp QuerydslKeyValuePredicateExecutor.
+- java.util.function.Predicate&lt;T&gt; is the Java interface with a test(T) method, used directly with PredicateQueryEngine and KeyValueQuery.
+- com.querydsl.core.types.Predicate is Querydsl's condition type, used with QuerydslPredicateExecutor and the QuerydslKeyValuePredicateExecutor integration.
 
-Querydsl integration của Spring Data KeyValue sử dụng CollQuery để áp dụng predicate lên dữ liệu dạng collection. PredicateQueryEngine của Template và Querydsl Predicate Executor là hai đường thực thi khác nhau. Không truyền một Querydsl Predicate vào KeyValueQuery đang được cấu hình cho java.util.function.Predicate nếu chưa có lớp chuyển đổi hoặc query engine tương thích.
+Spring Data KeyValue's Querydsl integration uses CollQuery to apply predicates over collection-backed data. Template's PredicateQueryEngine and the Querydsl Predicate Executor are two different execution paths. Do not pass a Querydsl Predicate into a KeyValueQuery configured for java.util.function.Predicate without a compatible adapter layer or query engine.
 
-## SpELQueryEngine và PredicateQueryEngine
+## SpELQueryEngine and PredicateQueryEngine
 
-| Tiêu chí | SpELQueryEngine | PredicateQueryEngine |
+| Criterion | SpELQueryEngine | PredicateQueryEngine |
 |---|---|---|
-| Criteria | Biểu thức Spring Expression Language | java.util.function.Predicate |
-| Cách viết | Chuỗi biểu thức như price <= 500000 | Lambda hoặc method reference |
-| Đóng gói | KeyValueQuery&lt;String&gt; hoặc criteria SpEL tương ứng | KeyValueQuery&lt;Predicate&lt;Product&gt;&gt; |
-| Điều kiện sử dụng | Adapter có SpELQueryEngine | Adapter có PredicateQueryEngine |
-| Điểm cần chú ý | Truy cập thuộc tính theo yêu cầu SpEL, thường cần getter/setter | Predicate phải kiểm tra đúng kiểu đối tượng và xử lý null rõ ràng |
+| Criteria | Spring Expression Language expression | java.util.function.Predicate |
+| How it's written | Expression string such as price <= 500000 | Lambda or method reference |
+| Wrapping | KeyValueQuery&lt;String&gt; or corresponding SpEL criteria | KeyValueQuery&lt;Predicate&lt;Product&gt;&gt; |
+| Usage requirement | Adapter with SpELQueryEngine | Adapter with PredicateQueryEngine |
+| Key consideration | Accesses properties per SpEL rules, usually requiring getters/setters | Predicate must check the right object type and handle null explicitly |
 
-Ví dụ SpEL:
+SpEL example:
 
 ~~~java
 KeyValueQuery<String> query =
@@ -251,7 +251,7 @@ KeyValueQuery<String> query =
 Iterable<Product> products = operations.find(query, Product.class);
 ~~~
 
-Ví dụ Predicate:
+Predicate example:
 
 ~~~java
 Predicate<Product> criteria =
@@ -261,54 +261,54 @@ KeyValueQuery<Predicate<Product>> query = new KeyValueQuery<>(criteria);
 Iterable<Product> products = operations.find(query, Product.class);
 ~~~
 
-Hai đoạn mã biểu diễn cùng ý định nghiệp vụ nhưng dùng hai loại criteria khác nhau. Chỉ dùng dạng phù hợp với query engine được đăng ký trên adapter.
+These two snippets express the same business intent using two different criteria types. Use only the form suited to the query engine registered on the adapter.
 
-## Giới hạn và lưu ý hiệu năng
+## Limitations and Performance Considerations
 
-Predicate giúp biểu diễn điều kiện linh hoạt bằng Java, nhưng không đồng nghĩa với một truy vấn được đẩy xuống backend như SQL. Với Map adapter, cần xem xét chi phí đánh giá predicate trên tập dữ liệu trong keyspace và không giả định có index cho mọi thuộc tính.
+Predicates let you express conditions flexibly in Java, but they are not equivalent to queries pushed down to a backend like SQL. With the Map adapter, consider the cost of evaluating the predicate over the dataset in the keyspace and do not assume indexes exist for every property.
 
-Một số điểm cần kiểm tra:
+Some points to check:
 
-1. **Kích thước keyspace:** điều kiện càng phải xét nhiều value thì chi phí truy vấn càng tăng.
-2. **Tính null-safe:** getter có thể trả về null; predicate cần xử lý rõ trước khi gọi phương thức trên giá trị đó.
-3. **Kiểu dữ liệu:** dùng phép so sánh phù hợp, ví dụ BigDecimal.compareTo cho tiền thay vì so sánh chuỗi.
-4. **Side effect:** tránh sửa object hoặc trạng thái bên ngoài trong Predicate.test, vì query engine có thể đánh giá nhiều lần hoặc theo thứ tự không được đảm bảo.
-5. **Thread safety:** không chia sẻ predicate có trạng thái mutable giữa nhiều truy vấn đồng thời nếu chưa có đồng bộ phù hợp.
-6. **Sort và paging:** xác minh sort accessor, thứ tự kết quả và hành vi khi dữ liệu thay đổi giữa các trang.
-7. **Backend khác:** query engine và adapter riêng có thể có cách tối ưu hoặc giới hạn khác; phải kiểm thử với backend thật.
+1. **Keyspace size:** the more values a condition must inspect, the higher the query cost.
+2. **Null safety:** getters may return null; the predicate must handle that explicitly before calling methods on the value.
+3. **Data types:** use appropriate comparisons, such as BigDecimal.compareTo for currency rather than string comparison.
+4. **Side effects:** avoid modifying objects or external state inside Predicate.test, because the query engine may evaluate it multiple times or in an unspecified order.
+5. **Thread safety:** do not share a predicate holding mutable state across concurrent queries without proper synchronization.
+6. **Sorting and paging:** verify the sort accessor, result ordering, and behavior when data changes between pages.
+7. **Other backends:** dedicated query engines and adapters may have different optimizations or limits; always test against the real backend.
 
-Nếu predicate được đánh giá trong ứng dụng trên toàn bộ value, một truy vấn nhỏ về số lượng kết quả vẫn có thể cần xét nhiều phần tử. Với dữ liệu lớn hoặc truy vấn thường xuyên, cân nhắc adapter có query engine tận dụng khả năng lọc/index của backend, hoặc mô hình dữ liệu hỗ trợ truy cập trực tiếp hơn.
+If the predicate is evaluated in-process over all values, a query returning only a few results may still have to inspect many entries. For large datasets or frequent queries, consider an adapter whose query engine leverages backend filtering/indexing, or a data model supporting more direct access.
 
-## Kiểm thử Predicate query
+## Testing Predicate Queries
 
-Một kiểm thử nên tạo dữ liệu bao gồm cả trường hợp khớp và không khớp:
+Tests should include data covering both matching and non-matching cases:
 
-| ID | Category | Price | Active | Kết quả mong đợi |
+| ID | Category | Price | Active | Expected Result |
 |---|---|---:|---|---|
-| P-01 | books | 120000 | true | Khớp |
-| P-02 | books | 650000 | true | Không khớp vì vượt giới hạn giá |
-| P-03 | games | 180000 | true | Không khớp vì khác danh mục |
-| P-04 | books | 200000 | false | Không khớp vì không hoạt động |
+| P-01 | books | 120000 | true | Matches |
+| P-02 | books | 650000 | true | Does not match because price exceeds limit |
+| P-03 | games | 180000 | true | Does not match because category differs |
+| P-04 | books | 200000 | false | Does not match because inactive |
 
-Kiểm tra ít nhất các trường hợp:
+Verify at least these cases:
 
-1. find trả đúng P-01.
-2. count trả về 1.
-3. exists trả về true.
-4. Predicate không khớp phần tử nào thì find trả iterable rỗng và exists trả false.
-5. Giá trị thuộc tính null được xử lý theo quy tắc của predicate.
-6. Query engine được cấu hình là PredicateQueryEngine; chạy cùng query với SpELQueryEngine để xác nhận không dùng nhầm criteria.
-7. Nếu có sort hoặc paging, kiểm tra thứ tự, offset, giới hạn và dữ liệu thay đổi giữa các lần gọi.
+1. find returns only P-01.
+2. count returns 1.
+3. exists returns true.
+4. When the Predicate matches no items, find returns an empty iterable and exists returns false.
+5. Null property values are handled according to the predicate's rules.
+6. The configured query engine is PredicateQueryEngine; running the same query with SpELQueryEngine confirms the wrong criteria type is not mistakenly used.
+7. If sorting or paging is used, verify ordering, offset, limit, and behavior when data changes between calls.
 
-Kiểm thử tích hợp nên khởi tạo adapter, template và mapping context như môi trường chạy thật. Một unit test chỉ kiểm tra lambda không chứng minh cấu hình query engine hoặc keyspace đã đúng.
+Integration tests should initialize the adapter, template, and mapping context just like the real runtime environment. A unit test that only tests the lambda does not prove that the query engine or keyspace configuration is correct.
 
-## Tài liệu tham khảo
+## References
 
 - [Template API - Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Map Repositories - Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [PredicateQueryEngine API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/PredicateQueryEngine.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueOperations.html)
 
-## Kết luận
+## Conclusion
 
-Để truy vấn bằng Predicate qua Template, hãy tạo java.util.function.Predicate, bọc nó trong KeyValueQuery và gọi find, count hoặc exists qua KeyValueOperations. Adapter phải dùng PredicateQueryEngine hoặc query engine khác hiểu đúng kiểu criteria đó. Hãy phân biệt Predicate này với SpEL criteria và Querydsl Predicate, xử lý null rõ ràng, tránh side effect trong lambda và kiểm thử chi phí truy vấn trên quy mô dữ liệu thực tế.
+To query with a Predicate via the Template, create a java.util.function.Predicate, wrap it in KeyValueQuery, and invoke find, count, or exists through KeyValueOperations. The adapter must use PredicateQueryEngine or another query engine that understands that exact criteria type. Distinguish this Predicate from SpEL criteria and Querydsl Predicate, handle null explicitly, avoid side effects in lambdas, and test query costs at realistic data scales.

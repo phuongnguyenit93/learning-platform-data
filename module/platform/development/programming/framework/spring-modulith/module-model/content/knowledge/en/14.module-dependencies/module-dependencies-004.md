@@ -1,12 +1,12 @@
-# Dependency từ Spring bean injection
+# Dependencies from Spring Bean Injection
 
-Trong một ứng dụng Spring Boot, các mô-đun thường phối hợp với nhau thông qua Spring bean. Một bean thuộc mô-đun `orders` có thể cần gọi dịch vụ của mô-đun `inventory` để kiểm tra số lượng sản phẩm trước khi tạo đơn hàng. Điểm tiêm phụ thuộc (dependency injection) thể hiện quan hệ đó ngay trong mã nguồn: mô-đun `orders` cần một kiểu được cung cấp bởi `inventory`.
+In a Spring Boot application, modules often collaborate with each other through Spring beans. A bean in the `orders` module may need to call a service in the `inventory` module to check product quantities before creating an order. The dependency injection point expresses that relationship right in the source code: the `orders` module needs a type provided by `inventory`.
 
-Spring Modulith phân tích các dependency giữa các lớp để xây dựng mô hình mô-đun. Vì vậy, kiểu được tham chiếu tại constructor, field, setter hoặc tham số phương thức `@Bean` có thể làm phát sinh quan hệ phụ thuộc giữa hai mô-đun. Dependency injection là cách phổ biến để biểu đạt quan hệ này trong ứng dụng Spring; nó không tự làm cho package nội bộ trở thành API công khai.
+Spring Modulith analyzes dependencies between classes to build the module model. Therefore, types referenced in constructors, fields, setters, or `@Bean` method parameters can give rise to dependency relationships between two modules. Dependency injection is a common way to express this relationship in a Spring application; it does not by itself turn an internal package into a public API.
 
-## 1. Ví dụ hai mô-đun phối hợp qua Spring bean
+## 1. Example of two modules collaborating via a Spring bean
 
-Giả sử ứng dụng có cấu trúc package:
+Suppose the application has the following package structure:
 
 ```text
 com.acme.shop
@@ -20,7 +20,7 @@ com.acme.shop
         └── InventoryService.java
 ```
 
-Mô-đun `inventory` công khai một hợp đồng trong package gốc:
+The `inventory` module exposes a contract in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -31,7 +31,7 @@ public interface Inventory {
 }
 ```
 
-Implementation được đặt trong package nội bộ:
+The implementation is placed in an internal package:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -44,13 +44,13 @@ public class InventoryService implements Inventory {
 
     @Override
     public boolean isAvailable(String productId, int quantity) {
-        // Đọc số lượng tồn kho từ hệ thống lưu trữ.
+        // Read stock quantity from the storage system.
         return true;
     }
 }
 ```
 
-Mô-đun `orders` tiêm interface `Inventory` qua constructor:
+The `orders` module injects the `Inventory` interface via its constructor:
 
 ```java
 package com.acme.shop.orders;
@@ -73,20 +73,20 @@ public class OrderService {
 }
 ```
 
-Quan hệ phụ thuộc đi từ mô-đun sử dụng dịch vụ sang mô-đun cung cấp hợp đồng:
+The dependency relationship goes from the module using the service to the module providing the contract:
 
 ```mermaid
 flowchart LR
-    orders[orders] -->|tiêm Inventory| inventory[inventory]
+    orders[orders] -->|injects Inventory| inventory[inventory]
 ```
 
-Ở runtime, Spring tìm một bean triển khai `Inventory` để truyền vào constructor của `OrderService`. Trong mô hình kiến trúc, `orders` phụ thuộc vào kiểu `com.acme.shop.inventory.Inventory`. Vì kiểu này thuộc package gốc công khai của `inventory`, mô-đun tiêu thụ chỉ cần biết hợp đồng mà không cần tham chiếu `InventoryService` nội bộ.
+At runtime, Spring looks up a bean implementing `Inventory` to pass into `OrderService`'s constructor. In the architectural model, `orders` depends on the type `com.acme.shop.inventory.Inventory`. Because this type belongs to `inventory`'s public root package, the consuming module only needs to know the contract without referencing the internal `InventoryService`.
 
-Ví dụ giả định ứng dụng quét component từ package gốc `com.acme.shop`, nên Spring tìm thấy `InventoryService`. Nếu cấu hình component scan không bao phủ package chứa implementation, Spring có thể không tìm được bean khi khởi động; đó là vấn đề cấu hình DI ở runtime, khác với việc xác định dependency trong mô hình mô-đun.
+This example assumes the application performs component scanning from the root package `com.acme.shop`, so Spring discovers `InventoryService`. If component scan configuration does not cover the package containing the implementation, Spring may fail to find the bean at startup; that is a runtime DI configuration issue, distinct from determining dependencies in the module model.
 
-## 2. Khai báo dependency được phép
+## 2. Declaring allowed dependencies
 
-Nếu muốn giới hạn những mô-đun mà `orders` được phép phụ thuộc, khai báo quy tắc trong `package-info.java` của mô-đun:
+If you want to restrict which modules `orders` is allowed to depend on, declare the rule in the module's `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -95,13 +95,13 @@ Nếu muốn giới hạn những mô-đun mà `orders` được phép phụ thu
 package com.acme.shop.orders;
 ```
 
-`allowedDependencies = "inventory"` cho phép mô-đun `orders` phụ thuộc vào mô-đun `inventory`. Khi `OrderService` tham chiếu interface `Inventory`, quan hệ đó nằm trong allow-list. Nếu `orders` đã khai báo `allowedDependencies`, một dependency tới mô-đun khác không có trong danh sách sẽ bị xem là vi phạm khi kiểm tra kiến trúc.
+`allowedDependencies = "inventory"` permits the `orders` module to depend on the `inventory` module. When `OrderService` references the `Inventory` interface, that relationship is in the allow-list. Once `orders` declares `allowedDependencies`, a dependency on another module not in the list is treated as a violation during architectural verification.
 
-Khai báo này chỉ điều chỉnh mô-đun đích được phép phụ thuộc. Nó không mở toàn bộ package nội bộ của `inventory` cho các mô-đun khác. Quy tắc API công khai và quy tắc dependency được phép vẫn được kiểm tra riêng.
+This declaration only governs which target modules are allowed as dependencies. It does not open all internal packages of `inventory` to other modules. Public API rules and allowed dependency rules are still checked separately.
 
-## 3. Vì sao nên tiêm interface công khai
+## 3. Why you should inject public interfaces
 
-Hãy xem cách viết sau:
+Look at the following way of writing it:
 
 ```java
 package com.acme.shop.orders;
@@ -120,26 +120,26 @@ public class OrderService {
 }
 ```
 
-`InventoryService` có thể được khai báo `public` theo quy tắc truy cập Java, nhưng nó vẫn nằm trong package `inventory.internal`. Việc tiêm trực tiếp kiểu này làm `orders` phụ thuộc vào chi tiết triển khai của `inventory` và vượt qua boundary của mô-đun. `ApplicationModules.verify()` có thể báo lỗi truy cập package nội bộ.
+`InventoryService` may be declared `public` according to Java access rules, yet it still resides in the `inventory.internal` package. Injecting this type directly makes `orders` depend on an implementation detail of `inventory` and crosses the module boundary. `ApplicationModules.verify()` can report an internal package access violation.
 
-Cách sửa là tiêm `Inventory`, interface được công khai ở package gốc. Nhờ vậy, `inventory` có thể thay đổi lớp triển khai, cách truy cập cơ sở dữ liệu hoặc cơ chế cache mà không buộc `orders` phải biết các chi tiết đó.
+The fix is to inject `Inventory`, the interface exposed in the root package. This allows `inventory` to change its implementation class, database access approach, or caching mechanism without forcing `orders` to know those details.
 
-Nếu hợp đồng được công khai qua một Named Interface nằm trong package con, mô-đun tiêu thụ cần phụ thuộc vào đúng named interface đó. Ví dụ, allow-list có thể dùng `inventory::spi` khi package `inventory.spi` đã được công khai dưới tên `spi`.
+If the contract is exposed through a Named Interface located in a subpackage, the consuming module must depend on that exact named interface. For example, the allow-list can use `inventory::spi` when the `inventory.spi` package has been exposed under the name `spi`.
 
-## 4. Các hình thức Spring bean injection và dependency
+## 4. Forms of Spring bean injection and dependencies
 
-Spring hỗ trợ nhiều cách tiêm phụ thuộc. Về mặt thiết kế mô-đun, điểm quan trọng là kiểu thuộc mô-đun nào đang được tham chiếu tại điểm tích hợp.
+Spring supports multiple ways of injecting dependencies. From a modular design perspective, what matters is which module's type is being referenced at the integration point.
 
-| Hình thức | Ví dụ | Ý nghĩa đối với dependency |
+| Form | Example | Meaning for dependencies |
 |---|---|---|
-| Constructor injection | `OrderService(Inventory inventory)` | Thể hiện rõ dependency bắt buộc trong constructor |
-| Setter injection | `setInventory(Inventory inventory)` | Thể hiện dependency qua tham số setter |
-| Field injection | `@Autowired Inventory inventory` | Field tham chiếu kiểu thuộc mô-đun khác |
-| Tham số phương thức `@Bean` | `orderFacade(Inventory inventory)` | Configuration bean cần một bean có kiểu `Inventory` |
+| Constructor injection | `OrderService(Inventory inventory)` | Explicitly expresses the required dependency in the constructor |
+| Setter injection | `setInventory(Inventory inventory)` | Expresses the dependency via a setter parameter |
+| Field injection | `@Autowired Inventory inventory` | Field references a type belonging to another module |
+| `@Bean` method parameter | `orderFacade(Inventory inventory)` | Configuration bean requires a bean of type `Inventory` |
 
-Ví dụ khai báo bean qua phương thức `@Bean`:
+Example of declaring a bean via a `@Bean` method:
 
-Đây là cách đăng ký thay thế cho `@Service` trên `OrderService` ở ví dụ trước. Nếu dùng cấu hình này, hãy bỏ `@Service` khỏi lớp `OrderService` để tránh đăng ký hai bean cùng loại.
+This is an alternative registration approach to `@Service` on `OrderService` in the earlier example. If using this configuration, remove `@Service` from the `OrderService` class to avoid registering two beans of the same type.
 
 ```java
 package com.acme.shop.orders;
@@ -158,13 +158,13 @@ class OrderConfiguration {
 }
 ```
 
-Phương thức cấu hình cần một bean kiểu `Inventory`, nên quan hệ phụ thuộc giữa `orders` và `inventory` vẫn tồn tại. Việc chuyển từ constructor injection sang khai báo `@Bean` không xóa dependency giữa hai mô-đun.
+The configuration method requires a bean of type `Inventory`, so the dependency relationship between `orders` and `inventory` still exists. Switching from constructor injection to a `@Bean` declaration does not remove the dependency between the two modules.
 
-Constructor injection thường dễ đọc và kiểm thử hơn vì dependency bắt buộc được thể hiện ngay trên constructor, đồng thời có thể giữ field ở trạng thái `final`. Dù dùng hình thức nào, hãy ưu tiên tham chiếu API công khai của mô-đun cung cấp.
+Constructor injection is usually easier to read and test because required dependencies are expressed directly on the constructor, and fields can be kept `final`. Whichever form you use, prefer referencing the providing module's public API.
 
-## 5. Kiểm tra dependency bằng ApplicationModules
+## 5. Verifying dependencies with ApplicationModules
 
-Tạo một bài kiểm tra kiến trúc để xác minh quan hệ mô-đun:
+Create an architecture test to verify module relationships:
 
 ```java
 package com.acme.shop;
@@ -181,44 +181,44 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra mô hình mô-đun được Spring Modulith phát hiện, bao gồm các dependency giữa mô-đun, quyền truy cập API và chu trình phụ thuộc. Khi có vi phạm, bài test thất bại và cung cấp thông tin để xác định kiểu hoặc package gây ra quan hệ không hợp lệ.
+`verify()` checks the module model detected by Spring Modulith, including inter-module dependencies, API access permissions, and dependency cycles. When a violation occurs, the test fails and provides information to identify the type or package causing the invalid relationship.
 
-Nên giữ bài kiểm tra này trong CI để thay đổi ở constructor, field hoặc cấu hình `@Bean` không âm thầm tạo thêm dependency ngoài dự kiến. Bài kiểm tra kiến trúc cũng giúp phát hiện việc một mô-đun bắt đầu tham chiếu package nội bộ của mô-đun khác.
+Keep this test in CI so that changes to constructors, fields, or `@Bean` configurations do not silently introduce unintended dependencies. An architecture test also helps catch cases where one module begins referencing another module's internal package.
 
-Lưu ý rằng `ApplicationModules.verify()` kiểm tra cấu trúc dependency từ mã nguồn và mô hình lớp. Nó không thay thế việc khởi động Spring `ApplicationContext` để xác nhận mọi bean đều được tạo thành công. Một bài kiểm tra kiến trúc có thể pass trong khi ứng dụng vẫn gặp lỗi runtime như thiếu bean, có nhiều bean không phân giải được hoặc cấu hình component scan không phù hợp. Với luồng nghiệp vụ quan trọng, hãy có thêm integration test khởi động context và gọi hành vi cần kiểm chứng.
+Note that `ApplicationModules.verify()` checks dependency structure from source code and the class model. It does not replace booting the Spring `ApplicationContext` to confirm that all beans are instantiated successfully. An architecture test can pass while the application still hits runtime errors such as missing beans, multiple unresolvable beans, or improper component scan configuration. For critical business flows, add integration tests that start the context and exercise the behavior being verified.
 
-## 6. Những trường hợp dễ tạo dependency ngoài ý muốn
+## 6. Cases prone to unintended dependencies
 
-**Tiêm implementation nội bộ.** Nếu constructor của bean trong `orders` nhận `InventoryService` thay vì `Inventory`, dependency đi thẳng vào package triển khai. Hãy chuyển điểm tiêm về interface công khai.
+**Injecting an internal implementation.** If a bean constructor in `orders` accepts `InventoryService` instead of `Inventory`, the dependency goes straight into the implementation package. Move the injection point back to the public interface.
 
-**Tham chiếu kiểu trong cấu hình.** Một lớp `@Configuration` thuộc `orders` có thể tạo dependency tới `inventory` thông qua kiểu tham số của phương thức `@Bean`. Đặt cấu hình ở mô-đun phù hợp và giữ hợp đồng được tham chiếu ở API công khai.
+**Referencing types in configuration.** A `@Configuration` class in `orders` can create a dependency on `inventory` through a `@Bean` method parameter type. Place configuration in the appropriate module and keep referenced contracts in the public API.
 
-**Tiêm ngược giữa hai mô-đun.** Nếu `orders` tiêm bean từ `inventory` và `inventory` lại tiêm bean từ `orders`, đồ thị mô-đun hình thành chu trình. Constructor injection còn có thể khiến Spring không khởi tạo được các bean trong chu trình đó. Hãy xem lại quyền sở hữu nghiệp vụ, tách hợp đồng dùng chung vào vị trí phù hợp hoặc cân nhắc giao tiếp qua sự kiện khi phù hợp với yêu cầu xử lý.
+**Mutual injection between two modules.** If `orders` injects a bean from `inventory` and `inventory` injects a bean from `orders`, the module graph forms a cycle. Constructor injection can also prevent Spring from instantiating the beans in that cycle. Review business ownership, extract a shared contract to an appropriate location, or consider event-based communication when suited to processing requirements.
 
-**Dùng `@Qualifier` để chọn bean.** `@Qualifier` và `@Primary` giúp Spring chọn implementation khi có nhiều bean cùng kiểu. Chúng không xóa quan hệ phụ thuộc kiến trúc tới mô-đun sở hữu kiểu được tham chiếu và cũng không cấp quyền truy cập package nội bộ.
+**Using `@Qualifier` to select a bean.** `@Qualifier` and `@Primary` help Spring choose an implementation when multiple beans share the same type. They do not remove the architectural dependency on the module owning the referenced type, nor do they grant access to internal packages.
 
-## 7. Quy trình thiết kế dependency qua bean injection
+## 7. Workflow for designing dependencies via bean injection
 
-Khi một mô-đun cần dùng dịch vụ của mô-đun khác, hãy thực hiện theo trình tự:
+When a module needs to use a service from another module, follow this sequence:
 
-1. Xác định mô-đun sở hữu nghiệp vụ và hợp đồng mà mô-đun tiêu thụ cần dùng.
-2. Đặt hợp đồng trong package gốc công khai hoặc Named Interface phù hợp của mô-đun cung cấp.
-3. Tạo bean triển khai hợp đồng trong package triển khai nội bộ.
-4. Tiêm hợp đồng qua constructor hoặc khai báo dependency qua phương thức `@Bean`.
-5. Nếu mô-đun nguồn có allow-list, thêm đúng tên mô-đun hoặc Named Interface vào `allowedDependencies`.
-6. Chạy `ApplicationModules.verify()` để kiểm tra boundary và dependency graph.
-7. Chạy integration test để xác nhận Spring có thể phân giải bean và luồng nghiệp vụ hoạt động.
+1. Identify the module owning the business capability and the contract the consuming module needs to use.
+2. Place the contract in the public root package or an appropriate Named Interface of the providing module.
+3. Create the bean implementing the contract in an internal implementation package.
+4. Inject the contract via constructor or declare the dependency via a `@Bean` method.
+5. If the source module has an allow-list, add the exact module name or Named Interface to `allowedDependencies`.
+6. Run `ApplicationModules.verify()` to check boundaries and the dependency graph.
+7. Run integration tests to confirm Spring can resolve the bean and the business flow works.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercise
 
-Với hai mô-đun `orders` và `inventory`, hãy đánh giá các trường hợp sau:
+Given two modules `orders` and `inventory`, evaluate the following cases:
 
-| Trường hợp | Kết quả mong đợi | Giải thích |
+| Case | Expected result | Explanation |
 |---|---|---|
-| `OrderService` constructor nhận `inventory.Inventory` và `orders` cho phép `inventory` | Hợp lệ | Dependency đi qua API công khai và nằm trong allow-list |
-| `OrderService` constructor nhận `inventory.internal.InventoryService` | Vi phạm boundary | Mô-đun tiêu thụ tham chiếu package nội bộ |
-| `OrderConfiguration` có phương thức `@Bean` nhận tham số `Inventory` | Có dependency tới `inventory` | Kiểu tham số cấu hình vẫn thể hiện quan hệ giữa mô-đun |
-| `orders` và `inventory` tiêm bean của nhau | Chu trình dependency | Hai mô-đun phụ thuộc lẫn nhau |
-| Dùng `@Qualifier` để chọn một `Inventory` bean | Dependency vẫn tồn tại | Qualifier chọn bean, không thay đổi boundary |
+| `OrderService` constructor accepts `inventory.Inventory` and `orders` allows `inventory` | Valid | Dependency goes through the public API and is in the allow-list |
+| `OrderService` constructor accepts `inventory.internal.InventoryService` | Boundary violation | Consuming module references an internal package |
+| `OrderConfiguration` has a `@Bean` method accepting an `Inventory` parameter | Has dependency on `inventory` | Configuration parameter type still expresses an inter-module relationship |
+| `orders` and `inventory` inject beans from each other | Dependency cycle | The two modules depend on each other |
+| Using `@Qualifier` to select an `Inventory` bean | Dependency still exists | Qualifier selects a bean; it does not alter boundaries |
 
-Hãy thử thay kiểu constructor từ `Inventory` sang `InventoryService`, rồi chạy lại bài kiểm tra kiến trúc để quan sát khác biệt. Sau đó khôi phục interface công khai và chạy integration test để xác nhận Spring có thể tiêm bean triển khai. Qua bài tập, bạn cần phân biệt được dependency ở cấp mô-đun, khả năng phân giải bean ở runtime và quyền truy cập API của mô-đun cung cấp.
+Try changing the constructor type from `Inventory` to `InventoryService`, then re-run the architecture test to observe the difference. Afterward, restore the public interface and run an integration test to confirm Spring can inject the implementation bean. Through this exercise, you should be able to distinguish module-level dependencies, runtime bean resolution, and API access permissions of the providing module.

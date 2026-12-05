@@ -1,105 +1,105 @@
-# Gọi script bằng cú pháp của phiên bản đang sử dụng
+# Invoking Scripts Using the Syntax of Your Running Version
 
-Spring Shell có thể chạy một chuỗi command được lưu trong file. Cách này phù hợp khi cần khởi tạo dữ liệu thử nghiệm, cấu hình môi trường, thực hiện một quy trình vận hành lặp lại hoặc chạy nhiều thao tác từ CI. Một file script thường chứa từng command theo thứ tự thực hiện; shell đọc từng dòng và chuyển nó qua parser giống như khi người dùng nhập command trong terminal.
+Spring Shell can run a sequence of commands stored in a file. This approach is suitable when you need to initialize test data, configure an environment, perform a repeated operational workflow, or run multiple steps from CI. A script file typically contains commands in execution order; the shell reads each line and passes it through the parser just as when a user types commands in the terminal.
 
-Cú pháp gọi script thay đổi giữa Spring Shell 3.x và 4.x. Trong 3.4.x, command dựng sẵn `script` nhận đường dẫn file như một positional argument. Trong 4.x, command này nhận đường dẫn qua option `--file`. Spring Shell 4.0.4 còn hỗ trợ tham chiếu tài nguyên Spring như `classpath:` và `file:`. Ngoài command `script` trong REPL, cả hai thế hệ đều có cách chạy file từ đối số khởi động với tiền tố `@`, nhưng cơ chế runner và cấu hình chế độ chạy khác nhau.
+The syntax for invoking a script changed between Spring Shell 3.x and 4.x. In 3.4.x, the built-in `script` command takes the file path as a positional argument. In 4.x, this command takes the path via the `--file` option. Spring Shell 4.0.4 also supports Spring resource references such as `classpath:` and `file:`. Beyond the `script` command in the REPL, both generations provide a way to run a file from startup arguments with the `@` prefix, though the runner mechanism and execution-mode configuration differ.
 
-## File script có cấu trúc như thế nào?
+## How Is a Script File Structured?
 
-Một script Spring Shell là file văn bản chứa các command mà ứng dụng đã đăng ký. Ví dụ `bootstrap.shell`:
+A Spring Shell script is a text file containing commands that the application has registered. For example, `bootstrap.shell`:
 
 ```text
-// Kiểm tra ứng dụng trước khi cấu hình
+// Check the application before configuring
 system status
 
-// Tạo dữ liệu ban đầu
+// Create initial data
 customer create --code CUS-100001 --name "Nguyen Van An"
 customer create --code CUS-100002 --name "Tran Thi Binh"
 
-// Xem lại dữ liệu
+// Review the data
 customer list
 ```
 
-Các dòng command được thực thi theo thứ tự trong file. Dòng bắt đầu bằng `//` là comment và được bỏ qua. Với dữ liệu có khoảng trắng, hãy dùng dấu nháy như khi nhập trực tiếp trong shell. Tên command, option, argument và giá trị phải đúng với những gì ứng dụng đang đăng ký.
+Command lines are executed in the order they appear in the file. Lines starting with `//` are comments and are ignored. For data containing spaces, use quotes just as when typing directly in the shell. Command names, options, arguments, and values must match what the application has registered.
 
-Một số lưu ý khi viết script:
+Some guidelines when writing scripts:
 
-- Mỗi dòng nên chứa một command hoàn chỉnh để dễ đọc và chẩn đoán lỗi.
-- Không thêm prompt như `shell:>` vào file; chỉ ghi command.
-- Dùng comment `//` để giải thích mục đích của từng nhóm lệnh.
-- Dùng đường dẫn và tên option đúng với môi trường chạy script.
-- Không ghi mật khẩu, token hoặc bí mật trực tiếp vào file script nếu file có thể bị commit hoặc chia sẻ.
+- Keep one complete command per line for readability and easier error diagnosis.
+- Do not include prompts such as `shell:>` in the file; write only commands.
+- Use `//` comments to explain the purpose of each group of commands.
+- Use paths and option names that match the target execution environment.
+- Do not write passwords, tokens, or secrets directly into script files if the file may be committed or shared.
 
-Spring Shell 3.4.x hỗ trợ nối dòng khi dòng kết thúc bằng dấu gạch chéo ngược `\`. Ví dụ:
+Spring Shell 3.4.x supports line continuation when a line ends with a backslash `\`. For example:
 
 ```text
 customer create --code CUS-100003 \
   --name "Le Minh Chau" \
-  --note "Khách hàng doanh nghiệp"
+  --note "Enterprise customer"
 ```
 
-Tài liệu Spring Shell 4.0.4 mô tả file script theo nguyên tắc một command trên mỗi dòng và comment `//`. Để script dễ chuyển đổi giữa các phiên bản, hãy ưu tiên viết command trên một dòng và không phụ thuộc vào nối dòng nếu chưa kiểm tra parser của bản đang dùng.
+The Spring Shell 4.0.4 documentation describes script files with the rule of one command per line and `//` comments. To make scripts easy to port across versions, prefer writing each command on a single line and do not rely on line continuation without verifying the parser in your running version.
 
-## Gọi script bên trong shell tương tác
+## Invoking a Script Inside the Interactive Shell
 
-Khi shell đã khởi động và đang hiển thị prompt, người dùng có thể gọi command dựng sẵn `script`. Cú pháp của command này là điểm khác biệt quan trọng giữa hai thế hệ.
+Once the shell has started and is displaying a prompt, users can invoke the built-in `script` command. The syntax of this command is an important difference between the two generations.
 
-### Spring Shell 3.4.x: đường dẫn là positional argument
+### Spring Shell 3.4.x: The Path Is a Positional Argument
 
-Trong Spring Shell 3.4.x, command `script` nhận một file cục bộ như đối số vị trí:
+In Spring Shell 3.4.x, the `script` command takes a local file as a positional argument:
 
 ```text
 shell:> script ./scripts/bootstrap.shell
 ```
 
-Trên Windows, ví dụ:
+On Windows, for example:
 
 ```text
 shell:> script "C:\work\spring-shell\scripts\bootstrap.shell"
 ```
 
-Đường dẫn tương đối được phân giải theo working directory của tiến trình. Có thể dùng đường dẫn tuyệt đối khi script được gọi từ nhiều thư mục khác nhau. Đặt đường dẫn trong dấu nháy nếu nó chứa khoảng trắng.
+Relative paths are resolved against the process working directory. You can use an absolute path when the script is invoked from different directories. Wrap the path in quotes if it contains spaces.
 
-Không viết `script --file ...` theo cú pháp 4.x khi đang dùng 3.4.x. Ở nhánh 3.4, phương thức command nhận một tham số `File`, nên đường dẫn được truyền trực tiếp như positional argument.
+Do not write `script --file ...` using 4.x syntax when running 3.4.x. On the 3.4 branch, the command method takes a `File` parameter, so the path is passed directly as a positional argument.
 
-### Spring Shell 4.x: dùng option `--file`
+### Spring Shell 4.x: Use the `--file` Option
 
-Trong Spring Shell 4.x, file được truyền qua option có tên:
+In Spring Shell 4.x, the file is passed via a named option:
 
 ```text
 shell:> script --file /absolute/path/to/bootstrap.shell
 ```
 
-Trên Windows:
+On Windows:
 
 ```text
 shell:> script --file "C:\work\spring-shell\scripts\bootstrap.shell"
 ```
 
-Spring Shell 4.0.3 mô tả đường dẫn file tuyệt đối. Từ Spring Shell 4.0.4, option `--file` còn chấp nhận Spring resource reference:
+Spring Shell 4.0.3 documents absolute file paths. Starting in Spring Shell 4.0.4, the `--file` option also accepts Spring resource references:
 
 ```text
 shell:> script --file classpath:scripts/bootstrap.shell
 shell:> script --file file:/opt/my-app/scripts/bootstrap.shell
 ```
 
-`classpath:` phù hợp khi script được đóng gói cùng ứng dụng trong classpath, chẳng hạn bên trong JAR. `file:` tham chiếu file trên filesystem. Khi dùng resource reference, hãy bảo đảm tài nguyên thực sự có trong artifact hoặc đường dẫn file tồn tại ở máy chạy ứng dụng.
+`classpath:` is suitable when the script is packaged with the application on the classpath, such as inside a JAR. `file:` references a file on the filesystem. When using resource references, make sure the resource is actually present in the artifact or the file path exists on the machine running the application.
 
-Không nhầm `script --file ...` với cú pháp chạy script từ đối số khởi động có tiền tố `@`. Đây là command được nhập trong REPL; người dùng có thể gọi nó sau khi shell đã khởi động và đang tương tác.
+Do not confuse `script --file ...` with the `@`-prefixed startup argument syntax for running a script. This is a command typed inside the REPL; users can invoke it after the shell has started and is interactive.
 
-## So sánh nhanh cú pháp `script`
+## Quick Comparison of `script` Syntax
 
-| Phiên bản | Cách gọi trong REPL | Loại đường dẫn được tài liệu hỗ trợ |
+| Version | Invocation in REPL | Documented path types supported |
 | --- | --- | --- |
-| Spring Shell 3.4.x | `script ./scripts/bootstrap.shell` | File cục bộ |
-| Spring Shell 4.0.0–4.0.3 | `script --file /absolute/path/bootstrap.shell` | Đường dẫn filesystem tuyệt đối |
-| Spring Shell 4.0.4+ | `script --file /absolute/path/bootstrap.shell` | Đường dẫn tuyệt đối hoặc resource `classpath:`/`file:` |
+| Spring Shell 3.4.x | `script ./scripts/bootstrap.shell` | Local file |
+| Spring Shell 4.0.0–4.0.3 | `script --file /absolute/path/bootstrap.shell` | Absolute filesystem path |
+| Spring Shell 4.0.4+ | `script --file /absolute/path/bootstrap.shell` | Absolute path or `classpath:`/`file:` resource |
 
-Nếu chưa chắc phiên bản đang chạy, dùng `version` trong shell hoặc kiểm tra dependency đã resolve trong Maven/Gradle. Không dựa vào phiên bản Spring Boot để đoán cú pháp Spring Shell vì hai dependency có thể được nâng cấp độc lập.
+If you are unsure which version is running, run `version` in the shell or check the resolved dependency in Maven/Gradle. Do not rely on the Spring Boot version to guess the Spring Shell syntax, because the two dependencies can be upgraded independently.
 
-## Chạy script ngay khi khởi động ứng dụng bằng `@file`
+## Running a Script at Application Startup with `@file`
 
-Ngoài việc nhập command `script` trong REPL, Spring Shell có thể đọc script từ đối số của tiến trình. Cách gọi này hữu ích cho batch job, CI hoặc tác vụ tự động không cần mở prompt tương tác. Tên file được đặt sau ký tự `@`:
+In addition to entering the `script` command in the REPL, Spring Shell can read a script from process arguments. This invocation method is useful for batch jobs, CI, or automated tasks that do not need to open an interactive prompt. The file name is placed after the `@` character:
 
 ```text
 @/absolute/path/to/bootstrap.shell
@@ -107,9 +107,9 @@ Ngoài việc nhập command `script` trong REPL, Spring Shell có thể đọc 
 
 ### Spring Shell 3.4.x: `ScriptShellRunner`
 
-Trong 3.4.x, `ScriptShellRunner` kiểm tra đối số tiến trình bắt đầu bằng `@`. Nếu tìm thấy, runner đọc file script, thực thi các command rồi kết thúc thay vì mở REPL.
+In 3.4.x, `ScriptShellRunner` inspects process arguments starting with `@`. If found, the runner reads the script file, executes the commands, and exits instead of opening the REPL.
 
-Ví dụ cấu hình bật script runner trong `application.yml`:
+Example configuration enabling the script runner in `application.yml`:
 
 ```yaml
 spring:
@@ -118,35 +118,35 @@ spring:
       enabled: true
 ```
 
-Khởi chạy JAR:
+Launching the JAR:
 
 ```bash
 java -jar app.jar @/opt/my-app/scripts/bootstrap.shell
 ```
 
-Trên Windows PowerShell, đặt đối số có tiền tố `@` trong dấu nháy để truyền nguyên chuỗi cho tiến trình Java:
+On Windows PowerShell, wrap the `@`-prefixed argument in quotes to pass the literal string to the Java process:
 
 ```powershell
 java -jar app.jar '@C:\work\spring-shell\scripts\bootstrap.shell'
 ```
 
-Từ Spring Shell 3.3.x, việc bật các `ShellRunner` có thay đổi so với những bản trước. `spring.shell.script.enabled` là thuộc tính dành cho `ScriptShellRunner`; đừng mặc định runner này luôn hoạt động chỉ vì command `script` xuất hiện trong `help`. Nếu ứng dụng không nhận đối số `@file`, hãy kiểm tra cấu hình runner và phiên bản 3.x đang sử dụng.
+Starting in Spring Shell 3.3.x, how `ShellRunner` implementations are enabled changed compared to earlier releases. `spring.shell.script.enabled` is the property for `ScriptShellRunner`; do not assume this runner is always active just because the `script` command appears in `help`. If the application does not accept `@file` arguments, check the runner configuration and the exact 3.x version in use.
 
 ### Spring Shell 4.x: `NonInteractiveShellRunner`
 
-Trong 4.x, `NonInteractiveShellRunner` xử lý cả command đơn và file script được chỉ định bằng tiền tố `@`. Ví dụ:
+In 4.x, `NonInteractiveShellRunner` handles both single commands and script files specified with the `@` prefix. For example:
 
 ```bash
 java -jar app.jar @/opt/my-app/scripts/bootstrap.shell
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -jar app.jar '@C:\work\spring-shell\scripts\bootstrap.shell'
 ```
 
-Điểm cần chú ý là Spring Shell 4 mặc định bật chế độ interactive, kể cả khi tiến trình được khởi chạy với đối số. Để các đối số được xử lý theo chế độ non-interactive, đặt:
+A key point to note is that Spring Shell 4 enables interactive mode by default, even when the process is launched with arguments. To have arguments processed in non-interactive mode, set:
 
 ```yaml
 spring:
@@ -155,25 +155,25 @@ spring:
       enabled: false
 ```
 
-Khi đó, `NonInteractiveShellRunner` có thể nhận command hoặc script từ đối số khởi động. Đây là khác biệt quan trọng khi chuyển một lệnh tự động hóa từ 3.x sang 4.x: cú pháp `@file` vẫn có, nhưng runner chịu trách nhiệm và cách chọn chế độ chạy đã thay đổi.
+With that setting, `NonInteractiveShellRunner` can receive a command or script from startup arguments. This is an important difference when migrating an automation command from 3.x to 4.x: the `@file` syntax still exists, but the responsible runner and how execution mode is selected have changed.
 
-### Phân biệt hai cách bật script
+### Distinguishing the Two Ways to Enable Scripts
 
-Không trộn các thuộc tính dưới đây:
+Do not mix up the properties below:
 
-| Thuộc tính | Vai trò | Phiên bản liên quan |
+| Property | Role | Relevant version |
 | --- | --- | --- |
-| `spring.shell.script.enabled` | Bật/tắt `ScriptShellRunner` nhận đối số `@file` | Spring Shell 3.x |
-| `spring.shell.interactive.enabled` | Chọn shell interactive hay `NonInteractiveShellRunner` | Spring Shell 4.x; cũng có trong cấu hình runner 3.x |
-| `spring.shell.command.script.enabled` | Bật/tắt command dựng sẵn `script` trong REPL | Các bản có standard script command |
+| `spring.shell.script.enabled` | Enables/disables `ScriptShellRunner` handling `@file` arguments | Spring Shell 3.x |
+| `spring.shell.interactive.enabled` | Selects interactive shell or `NonInteractiveShellRunner` | Spring Shell 4.x; also present in 3.x runner configuration |
+| `spring.shell.command.script.enabled` | Enables/disables the built-in `script` command in the REPL | Versions with the standard script command |
 
-Command `script` trong REPL và runner xử lý `@file` là hai cơ chế riêng. Tắt command `script` không đồng nghĩa với việc tắt mọi cách chạy script từ đối số khởi động; ngược lại, bật command `script` cũng không tự động bật runner `@file`.
+The `script` command in the REPL and the runner handling `@file` are two separate mechanisms. Disabling the `script` command does not mean disabling all ways of running scripts from startup arguments; conversely, enabling the `script` command does not automatically enable the `@file` runner.
 
-## Chạy một command đơn và chạy một file script
+## Running a Single Command vs. Running a Script File
 
-Trong chế độ non-interactive, ứng dụng có thể thực thi một command từ đối số tiến trình hoặc đọc nhiều command từ file. Ví dụ Spring Shell 4:
+In non-interactive mode, the application can execute one command from process arguments or read multiple commands from a file. Spring Shell 4 example:
 
-Trước đó, cấu hình ứng dụng ở chế độ non-interactive trong `application.yml`:
+First, configure the application in non-interactive mode in `application.yml`:
 
 ```yaml
 spring:
@@ -182,32 +182,32 @@ spring:
       enabled: false
 ```
 
-Sau đó gọi một command hoặc một file script:
+Then invoke a single command or a script file:
 
 ```bash
-# Một command
+# Single command
 java -jar app.jar customer list
 
-# Một file script gồm nhiều command
+# A script file containing multiple commands
 java -jar app.jar @/opt/my-app/scripts/bootstrap.shell
 ```
 
-Một command đơn phù hợp khi scheduler hoặc CI chỉ cần một thao tác. File script phù hợp khi nhiều bước cần chạy tuần tự trong cùng một lần khởi động shell. Với script dài, hãy chia thành các file theo mục đích và ghi rõ thứ tự gọi trong pipeline.
+A single command is suitable when a scheduler or CI only needs one operation. A script file is suitable when multiple steps need to run sequentially within a single shell startup. For long scripts, split them into files by purpose and clearly document the invocation order in the pipeline.
 
-## Ví dụ hoàn chỉnh cho hai phiên bản
+## Complete Example for Both Versions
 
-Giả sử có file `scripts/release-check.shell`:
+Suppose you have the file `scripts/release-check.shell`:
 
 ```text
-// Xác nhận ứng dụng và dữ liệu
+// Verify the application and data
 system status
 customer list
 
-// Kiểm tra trạng thái đơn hàng
+// Check order status
 order list --status PAID --limit 20
 ```
 
-Gọi trong REPL:
+Invoking in the REPL:
 
 ```text
 # Spring Shell 3.4.x
@@ -217,61 +217,61 @@ script ./scripts/release-check.shell
 script --file /absolute/path/to/scripts/release-check.shell
 ```
 
-Gọi khi khởi động ứng dụng:
+Invoking at application startup:
 
 ```bash
-# Spring Shell 3.4.x: cần bật ScriptShellRunner trong cấu hình
+# Spring Shell 3.4.x: ScriptShellRunner must be enabled in configuration
 java -jar app.jar @/opt/my-app/scripts/release-check.shell
 
-# Spring Shell 4.x: application.yml đã đặt spring.shell.interactive.enabled=false
+# Spring Shell 4.x: application.yml has spring.shell.interactive.enabled=false
 java -jar app.jar @/opt/my-app/scripts/release-check.shell
 ```
 
-Hai ví dụ khởi động trên dùng file trong filesystem. Nếu muốn đóng gói script trong JAR, hãy dùng `classpath:` với command `script --file` của Spring Shell 4.0.4+; không suy ra rằng runner `@file` cũng nhận Spring resource reference chỉ từ khả năng đó.
+The two startup examples above use files on the filesystem. If you want to package the script inside a JAR, use `classpath:` with Spring Shell 4.0.4+'s `script --file` command; do not infer from that capability that the `@file` runner also accepts Spring resource references.
 
-## Những lỗi thường gặp khi gọi script
+## Common Errors When Invoking Scripts
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| 3.4.x báo thừa option khi gọi `script --file ...` | Command 3.4.x nhận file như positional argument | Gọi `script ./path/file` |
-| 4.x báo thiếu option khi gọi `script ./path/file` | Command 4.x yêu cầu option `--file` | Gọi `script --file /absolute/path/file` |
-| Không tìm thấy file | Đường dẫn tương đối được tính từ working directory khác dự kiến | Dùng đường dẫn tuyệt đối hoặc kiểm tra working directory |
-| `classpath:` không hoạt động ở 4.0.3 | Hỗ trợ classpath reference được bổ sung từ 4.0.4 | Nâng lên 4.0.4+ hoặc dùng file tuyệt đối |
-| `@file` không kích hoạt trong 3.4.x | `ScriptShellRunner` chưa được bật | Kiểm tra `spring.shell.script.enabled=true` |
-| 4.x mở REPL thay vì chạy đối số | Chế độ interactive vẫn đang bật | Đặt `spring.shell.interactive.enabled=false` |
-| File được đọc nhưng command không chạy | Tên command, option hoặc cú pháp trong file không hợp lệ | Chạy từng dòng trong REPL và sửa theo `help` |
-| Script chạy ở máy dev nhưng thất bại trong CI | Working directory, file hoặc quyền truy cập khác nhau | Dùng path xác định và cấp quyền cần thiết |
-| Script không chạy command mong đợi sau một lỗi | Hành vi tiếp tục/dừng có thể phụ thuộc runner và loại lỗi | Kiểm thử lỗi thực tế và xác định rõ bước kiểm tra sau mỗi command |
+| 3.4.x reports an unexpected/extra option for `script --file ...` | The 3.4.x command takes the file as a positional argument | Run `script ./path/file` |
+| 4.x reports a missing option for `script ./path/file` | The 4.x command requires the `--file` option | Run `script --file /absolute/path/file` |
+| File not found | Relative path resolved from an unexpected working directory | Use an absolute path or check the working directory |
+| `classpath:` does not work in 4.0.3 | Classpath reference support was added in 4.0.4 | Upgrade to 4.0.4+ or use an absolute file path |
+| `@file` does not trigger in 3.4.x | `ScriptShellRunner` is not enabled | Check `spring.shell.script.enabled=true` |
+| 4.x opens the REPL instead of running arguments | Interactive mode is still enabled | Set `spring.shell.interactive.enabled=false` |
+| File is read but commands do not run | Command names, options, or syntax in the file are invalid | Run each line in the REPL and fix according to `help` |
+| Script works on dev machine but fails in CI | Working directory, file location, or permissions differ | Use deterministic paths and grant required permissions |
+| Script does not run expected commands after an error | Continue/stop behavior can depend on the runner and error type | Test actual errors and define clear verification steps after each command |
 
-## Kiểm thử script trước khi tự động hóa
+## Testing Scripts Before Automation
 
-Trước khi đưa file vào CI hoặc scheduler, hãy chạy thử trong đúng phiên bản Spring Shell và môi trường triển khai:
+Before putting a file into CI or a scheduler, test it in the exact Spring Shell version and deployment environment:
 
-1. Xác nhận command `script` xuất hiện trong `help` nếu dùng REPL.
-2. Dùng đúng cú pháp theo major/minor version để gọi file.
-3. Kiểm tra working directory, đường dẫn tuyệt đối, quyền đọc file và resource có được đóng gói hay không.
-4. Xác nhận comment, dòng trống, quote và các dòng lệnh nhiều option được parser xử lý đúng.
-5. Thử một command thành công, một command có đầu vào sai và một trường hợp file không tồn tại.
-6. Nếu gọi từ tiến trình tự động, kiểm tra cả output lẫn process exit code trên đúng phiên bản đang chạy.
-7. Chạy lại script để xác định thao tác có an toàn khi thực hiện lặp hay cần bước kiểm tra trước khi tạo/cập nhật dữ liệu.
+1. Confirm the `script` command appears in `help` if using the REPL.
+2. Use the exact syntax for your major/minor version to invoke the file.
+3. Check the working directory, absolute paths, file read permissions, and whether resources are packaged.
+4. Confirm comments, blank lines, quotes, and multi-option command lines are handled properly by the parser.
+5. Test a succeeding command, a command with invalid input, and a missing-file case.
+6. If invoking from an automated process, verify both output and process exit code on the exact running version.
+7. Re-run the script to determine whether operations are safe to repeat or need checks before creating/updating data.
 
-Không dùng dữ liệu production hoặc bí mật thật khi thử một script chưa được kiểm tra. Nếu script có thao tác thay đổi dữ liệu, hãy dùng môi trường thử nghiệm và xác nhận kết quả trước khi đưa vào lịch chạy tự động.
+Do not use production data or real secrets when testing an unverified script. If a script performs data-modifying operations, use a test environment and verify results before putting it on an automated schedule.
 
-## Checklist chọn cú pháp đúng phiên bản
+## Checklist for Choosing Version-Appropriate Syntax
 
-- [ ] Xác định chính xác phiên bản Spring Shell trong dependency đã resolve.
-- [ ] Nếu dùng 3.4.x trong REPL, gọi `script <file>`.
-- [ ] Nếu dùng 4.x trong REPL, gọi `script --file <file>`.
-- [ ] Nếu dùng `classpath:` hoặc `file:` với `--file`, xác nhận đang ở 4.0.4+.
-- [ ] Nếu dùng `@file` trong 3.4.x, bật `spring.shell.script.enabled`.
-- [ ] Nếu dùng `@file` trong 4.x, đặt `spring.shell.interactive.enabled=false`.
-- [ ] Phân biệt thuộc tính runner với thuộc tính bật/tắt command `script`.
-- [ ] Kiểm thử file trong đúng working directory, OS và môi trường chạy.
-- [ ] Xác minh kết quả, lỗi và mã thoát trước khi đưa vào CI/scheduler.
+- [ ] Identify the exact Spring Shell version in resolved dependencies.
+- [ ] If using 3.4.x in the REPL, invoke `script <file>`.
+- [ ] If using 4.x in the REPL, invoke `script --file <file>`.
+- [ ] If using `classpath:` or `file:` with `--file`, confirm you are on 4.0.4+.
+- [ ] If using `@file` in 3.4.x, enable `spring.shell.script.enabled`.
+- [ ] If using `@file` in 4.x, set `spring.shell.interactive.enabled=false`.
+- [ ] Distinguish runner properties from the property that enables/disables the `script` command.
+- [ ] Test the file in the exact working directory, OS, and runtime environment.
+- [ ] Verify results, errors, and exit codes before putting into CI/scheduler.
 
-Khi gọi script, hãy xác định trước mình đang dùng command trong REPL hay runner nhận đối số lúc khởi động. Sau đó áp dụng cú pháp tương ứng: `script <file>` cho 3.4.x, `script --file <file>` cho 4.x, và cấu hình runner phù hợp nếu dùng `@file`. Điều này giúp script chạy nhất quán khi phát triển, triển khai và tự động hóa.
+When invoking a script, first determine whether you are using the command inside the REPL or a runner accepting startup arguments. Then apply the corresponding syntax: `script <file>` for 3.4.x, `script --file <file>` for 4.x, and the appropriate runner configuration if using `@file`. This keeps scripts running consistently across development, deployment, and automation.
 
-## Tài liệu tham khảo
+## References
 
 - [Script Command – Spring Shell 4.0.4](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
 - [Script Command – Spring Shell 3.4.x](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/script.html)

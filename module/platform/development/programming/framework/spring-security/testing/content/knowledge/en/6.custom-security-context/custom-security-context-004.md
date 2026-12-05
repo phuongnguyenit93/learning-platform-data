@@ -1,37 +1,37 @@
-# Gán authorities rõ ràng theo chính sách kiểm thử
+# Assigning Explicit Authorities According to Test Policy
 
-## 1. Kiểm thử quyền phải bắt đầu từ chính sách của ứng dụng
+## 1. Permission Testing Must Start from the Application's Policy
 
-Một người dùng đã đăng nhập chưa chắc được phép thực hiện mọi hành động. Trong hệ thống hóa đơn, người đọc có thể xem hóa đơn nhưng không được phát hành hóa đơn; nhân viên tài chính có thể ghi nhận thanh toán nhưng không được quản lý người dùng. Nếu một test chỉ tạo `@WithMockUser` với role mặc định rồi xác nhận endpoint trả `200`, test có thể vô tình cấp nhiều quyền hơn kịch bản thực tế và bỏ sót lỗ hổng phân quyền.
+A logged-in user is not automatically permitted to perform every action. In an invoicing system, a reader can view invoices but cannot issue invoices; a finance staff member can record payments but cannot manage users. If a test simply sets `@WithMockUser` with a default role and verifies the endpoint returns `200`, the test may accidentally grant more permissions than the real scenario and miss an authorization vulnerability.
 
-Spring Security biểu diễn quyền thông qua `GrantedAuthority`. Một `Authentication` có thể mang nhiều authority; các biểu thức như `hasAuthority`, `hasAnyAuthority`, `hasRole` và `hasAnyRole` sử dụng chúng để quyết định cho phép hay từ chối. Khi kiểm thử, ta cần gán **đúng tập quyền tối thiểu cho từng kịch bản**, rồi kiểm tra cả hành động được phép và hành động phải bị từ chối.
+Spring Security represents permissions through `GrantedAuthority`. An `Authentication` can carry multiple authorities; expressions like `hasAuthority`, `hasAnyAuthority`, `hasRole`, and `hasAnyRole` use them to decide whether to allow or deny access. When testing, we must assign the **exact minimal set of permissions for each scenario**, then test both allowed actions and actions that must be denied.
 
-Trong module **SPRING_SECURITY_TESTING**, nội dung này kết nối `SecurityContext` tùy biến với kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài học tập trung vào cách biến chính sách nghiệp vụ thành authorities rõ ràng trong test, phân biệt role/scope/authority, và xác minh rằng quyền không bị cấp thừa.
+Within the **SPRING_SECURITY_TESTING** module, this topic connects a custom `SecurityContext` to verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on translating business policy into explicit authorities in tests, distinguishing roles/scopes/authorities, and ensuring permissions are never over-granted.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc policy của ứng dụng và xác định authority cần có cho mỗi hành động.
-- Phân biệt role có tiền tố `ROLE_`, authority tùy biến và scope OAuth2/JWT có tiền tố `SCOPE_`.
-- Tạo annotation/factory kiểm thử nhận danh sách authorities tường minh, mặc định không cấp quyền.
-- Kiểm tra ma trận được phép/bị từ chối bằng `MockMvc` hoặc `WebTestClient`.
-- Nhận diện lỗi do sai chuỗi authority, sai role prefix, mapping scope hoặc cấu hình security chưa được áp dụng.
+- Read an application's policy and determine the authorities required for each action.
+- Distinguish roles prefixed with `ROLE_`, custom authorities, and OAuth2/JWT scopes prefixed with `SCOPE_`.
+- Create a test annotation/factory that takes an explicit list of authorities, granting no permissions by default.
+- Test an allowed/denied matrix using `MockMvc` or `WebTestClient`.
+- Identify errors caused by mismatched authority strings, role prefixes, scope mappings, or unapplied security configurations.
 
-## 2. Role, authority, permission và scope
+## 2. Role, Authority, Permission, and Scope
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related, not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ | Cách kiểm tra phổ biến |
+| Concept | Meaning | Example | Common check |
 | --- | --- | --- | --- |
-| Role | Nhóm vai trò, thường gom nhiều trách nhiệm | `FINANCE`, `SUPPORT` | `hasRole('FINANCE')` |
-| Authority | Quyền mà Spring Security so sánh trực tiếp | `invoice:read`, `invoice:issue` | `hasAuthority('invoice:read')` |
-| Permission | Quyền nghiệp vụ theo cách gọi của ứng dụng; thường được ánh xạ thành authority | `invoice:read` hoặc `document:approve` | Thường là `hasAuthority(...)` hoặc policy service |
-| OAuth2 scope | Phạm vi được cấp cho access token | `invoice.read` | Resource Server thường ánh xạ thành `SCOPE_invoice.read` |
+| Role | A role group, typically bundling multiple responsibilities | `FINANCE`, `SUPPORT` | `hasRole('FINANCE')` |
+| Authority | A permission string that Spring Security compares directly | `invoice:read`, `invoice:issue` | `hasAuthority('invoice:read')` |
+| Permission | Application-domain permission terminology; usually mapped to an authority | `invoice:read` or `document:approve` | Typically `hasAuthority(...)` or a policy service |
+| OAuth2 scope | Scope granted to an access token | `invoice.read` | Resource Server usually maps this to `SCOPE_invoice.read` |
 
-`GrantedAuthority` là hợp đồng mà Spring Security dùng để biểu diễn một quyền. `SimpleGrantedAuthority` là triển khai đơn giản lưu một chuỗi authority. Các chuỗi được so sánh chính xác; `invoice:read`, `INVOICE:READ` và `invoice.read` là ba giá trị khác nhau.
+`GrantedAuthority` is the contract Spring Security uses to represent a permission. `SimpleGrantedAuthority` is a straightforward implementation holding a single authority string. Strings are compared literally; `invoice:read`, `INVOICE:READ`, and `invoice.read` are three distinct values.
 
-### 2.1. `hasRole` và `hasAuthority` không thay thế tùy ý cho nhau
+### 2.1. `hasRole` and `hasAuthority` Are Not Interchangeable
 
-Theo cấu hình mặc định, `hasRole('FINANCE')` kiểm tra authority `ROLE_FINANCE`. Ta không truyền tiền tố `ROLE_` vào đối số của `hasRole`:
+Under the default configuration, `hasRole('FINANCE')` checks for the `ROLE_FINANCE` authority. You do not pass the `ROLE_` prefix into `hasRole`:
 
 ```java
 @PreAuthorize("hasRole('FINANCE')")
@@ -40,7 +40,7 @@ public void issueInvoice() {
 }
 ```
 
-Ngược lại, `hasAuthority` so sánh nguyên văn chuỗi được truyền:
+By contrast, `hasAuthority` compares the exact string passed to it:
 
 ```java
 @PreAuthorize("hasAuthority('invoice:issue')")
@@ -49,68 +49,68 @@ public void issueInvoice() {
 }
 ```
 
-Với test:
+In tests:
 
 ```java
 @WithMockUser(roles = "FINANCE")
-void financeRole() { /* authority là ROLE_FINANCE */ }
+void financeRole() { /* authority is ROLE_FINANCE */ }
 
 @WithMockUser(authorities = "invoice:issue")
-void invoiceIssuePermission() { /* authority là invoice:issue */ }
+void invoiceIssuePermission() { /* authority is invoice:issue */ }
 ```
 
-Trong `@WithMockUser`, chọn `roles` hoặc `authorities` theo policy. `roles` được Spring thêm tiền tố role mặc định; `authorities` được dùng nguyên văn. Không dùng cả hai thuộc tính trong cùng một annotation. Nếu ứng dụng cấu hình role prefix khác bằng `GrantedAuthorityDefaults`, hãy để test phản ánh đúng cấu hình đó.
+In `@WithMockUser`, pick `roles` or `authorities` according to the policy. `roles` gets the default role prefix prepended by Spring; `authorities` is used verbatim. Do not use both attributes in the same annotation. If the application configures a custom role prefix via `GrantedAuthorityDefaults`, make sure tests reflect that exact configuration.
 
-### 2.2. Scope của JWT không tự đồng nghĩa với permission của ứng dụng
+### 2.2. A JWT Scope Is Not Automatically Equivalent to an Application Permission
 
-Với OAuth2 Resource Server, `JwtGrantedAuthoritiesConverter` mặc định đọc các scope trong claim `scope` hoặc `scp` và tạo authority có tiền tố `SCOPE_`. Ví dụ scope `invoice.read` thường thành `SCOPE_invoice.read`. Do đó:
+In an OAuth2 Resource Server, the default `JwtGrantedAuthoritiesConverter` reads scopes from the `scope` or `scp` claim and produces authorities prefixed with `SCOPE_`. For example, the scope `invoice.read` usually becomes `SCOPE_invoice.read`. Therefore:
 
-- `hasAuthority('SCOPE_invoice.read')` kiểm tra authority theo mapping mặc định.
-- `hasAuthority('invoice:read')` kiểm tra một quyền ứng dụng khác, cần converter hoặc mapping riêng nếu được ánh xạ từ claim.
-- `hasRole('FINANCE')` không tự khớp với scope `invoice.read`.
+- `hasAuthority('SCOPE_invoice.read')` checks the authority under the default mapping.
+- `hasAuthority('invoice:read')` checks a separate application permission, which requires a custom converter or mapping if derived from claims.
+- `hasRole('FINANCE')` does not automatically match the `invoice.read` scope.
 
-Không nên tự đổi tên scope thành permission chỉ trong test để làm cho test xanh. Test phải phản ánh chính sách và converter đang chạy trong ứng dụng.
+Do not rename scopes into permissions solely inside tests to make tests pass. Tests must mirror the policy and converter running in the application.
 
-## 3. Chuyển chính sách thành ma trận kiểm thử
+## 3. Turning Policy into a Test Matrix
 
-Giả sử ứng dụng quản lý hóa đơn cho nhiều tenant. Chính sách đọc hóa đơn như sau:
+Suppose an application manages invoices for multiple tenants. The policy for reading invoices is:
 
-1. Request phải có người dùng đã xác thực.
-2. Authentication phải mang principal có `tenantId`.
-3. Người dùng phải có authority `invoice:read`.
-4. Tenant trong principal phải trùng tenant được yêu cầu.
+1. The request must have an authenticated user.
+2. The authentication must carry a principal with a `tenantId`.
+3. The user must have the `invoice:read` authority.
+4. The principal's tenant must match the requested tenant.
 
-Chính sách phát hành hóa đơn yêu cầu `invoice:issue` và tenant phải khớp. Không có role mặc định nào được coi là đủ quyền nếu policy không nói như vậy.
+The policy for issuing invoices requires `invoice:issue` and a matching tenant. No default role is considered sufficient unless the policy explicitly states so.
 
-Trước khi viết test, lập ma trận:
+Before writing tests, build a matrix:
 
-| Ca | Authorities được cấp | Tenant trong principal | Hành động | Kỳ vọng |
+| Case | Granted authorities | Principal's tenant | Action | Expected |
 | --- | --- | --- | --- | --- |
-| Người đọc đúng tenant | `invoice:read` | `tenant-a` | Đọc `tenant-a` | Cho phép |
-| Người chỉ có quyền phát hành | `invoice:issue` | `tenant-a` | Đọc `tenant-a` | Từ chối |
-| Người không có quyền | Rỗng | `tenant-a` | Đọc `tenant-a` | Từ chối |
-| Có quyền nhưng sai tenant | `invoice:read` | `tenant-b` | Đọc `tenant-a` | Từ chối |
-| Có role tổng quát nhưng thiếu permission | `ROLE_FINANCE` | `tenant-a` | Đọc `tenant-a` | Từ chối nếu policy không ánh xạ role này |
-| Chưa xác thực | Không có | Không có | Đọc `tenant-a` | Từ chối tại authentication entry point |
+| Reader in matching tenant | `invoice:read` | `tenant-a` | Read `tenant-a` | Allowed |
+| User with only issue permission | `invoice:issue` | `tenant-a` | Read `tenant-a` | Denied |
+| User with no permissions | Empty | `tenant-a` | Read `tenant-a` | Denied |
+| Has permission but wrong tenant | `invoice:read` | `tenant-b` | Read `tenant-a` | Denied |
+| Has general role but lacks permission | `ROLE_FINANCE` | `tenant-a` | Read `tenant-a` | Denied if policy does not map this role |
+| Unauthenticated | None | None | Read `tenant-a` | Denied at authentication entry point |
 
-Ma trận buộc ta kiểm tra cả **điều kiện đủ** và **điều kiện cần**. Nếu chỉ có ca người đọc đúng tenant trả `200`, test chưa chứng minh người thiếu quyền hoặc thuộc tenant khác bị chặn.
+The matrix forces us to test both **sufficient** and **necessary** conditions. If only the matching-tenant reader case returns `200`, the tests have not proved that users lacking permissions or belonging to another tenant are blocked.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Đã xác thực?}
-    B -- Không --> U[401 theo entry point]
-    B -- Có --> C{Có invoice:read?}
-    C -- Không --> F[403 Forbidden]
-    C -- Có --> D{Principal có tenant?}
-    D -- Không --> F
-    D -- Có --> E{Tenant principal trùng tenant yêu cầu?}
-    E -- Không --> F
-    E -- Có --> G[200 OK]
+    A[HTTP request] --> B{Authenticated?}
+    B -- No --> U[401 per entry point]
+    B -- Yes --> C{Has invoice:read?}
+    C -- No --> F[403 Forbidden]
+    C -- Yes --> D{Principal has tenant?}
+    D -- No --> F
+    D -- Yes --> E{Principal tenant matches requested tenant?}
+    E -- No --> F
+    E -- Yes --> G[200 OK]
 ```
 
-## 4. Định nghĩa danh tính và policy cho ví dụ
+## 4. Defining Identity and Policy for the Example
 
-Để minh họa, principal chỉ giữ định danh người dùng và tenant. Đặt `InvoicePrincipal.java` trong `src/main/java/com/example/security`:
+For illustration, the principal holds only the user identifier and tenant. Place `InvoicePrincipal.java` in `src/main/java/com/example/security`:
 
 ```java
 package com.example.security;
@@ -122,10 +122,10 @@ public record InvoicePrincipal(String userId, String tenantId)
 
     public InvoicePrincipal {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId bắt buộc");
+            throw new IllegalArgumentException("userId is required");
         }
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId bắt buộc");
+            throw new IllegalArgumentException("tenantId is required");
         }
     }
 
@@ -136,7 +136,7 @@ public record InvoicePrincipal(String userId, String tenantId)
 }
 ```
 
-Định nghĩa tên authority dùng trong ứng dụng ở `InvoiceAuthorities.java`:
+Define the authority names used in the application in `InvoiceAuthorities.java`:
 
 ```java
 package com.example.security;
@@ -152,9 +152,9 @@ public final class InvoiceAuthorities {
 }
 ```
 
-Việc gom tên quyền vào một nơi giảm lỗi đánh máy trong code Java. Các biểu thức SpEL như `hasAuthority('invoice:read')` vẫn phải dùng đúng chuỗi tương ứng. Nếu muốn tránh chuỗi lặp trong SpEL, có thể tham chiếu hằng số Java bằng biểu thức `T(com.example.security.InvoiceAuthorities).READ`, miễn là package và class có thể được SpEL truy cập trong ứng dụng.
+Centralizing permission names in one place reduces typos in Java code. SpEL expressions such as `hasAuthority('invoice:read')` still need the exact string. If you want to avoid repeating strings in SpEL, you can reference Java constants via `T(com.example.security.InvoiceAuthorities).READ`, provided the package and class are accessible to SpEL in the application.
 
-Tạo component kiểm tra tenant trong `InvoiceTenantPolicy.java`:
+Create the tenant-checking component in `InvoiceTenantPolicy.java`:
 
 ```java
 package com.example.security;
@@ -174,9 +174,9 @@ public class InvoiceTenantPolicy {
 }
 ```
 
-Component này chỉ kiểm tra principal và tenant. Authority `invoice:read` được kiểm tra riêng bằng `hasAuthority`, giúp test xác định rõ nguyên nhân từ chối là thiếu quyền hay sai tenant.
+This component checks only the principal and tenant. The `invoice:read` authority is checked separately with `hasAuthority`, making it clear in tests whether a denial was caused by missing permission or a tenant mismatch.
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 package com.example.security;
@@ -207,15 +207,15 @@ public class InvoiceController {
 }
 ```
 
-`@P("tenantId")` cung cấp tên tham số cho biểu thức SpEL. Bật method security bằng `@EnableMethodSecurity`; nếu không, `@PreAuthorize` có thể không được thực thi. Ứng dụng cũng cần `SecurityFilterChain` bảo vệ request chưa xác thực. Với HTTP Basic entry point mặc định, request anonymous thường nhận `401`; người đã xác thực nhưng thiếu quyền hoặc sai tenant nhận `403`.
+`@P("tenantId")` supplies the parameter name for the SpEL expression. Enable method security with `@EnableMethodSecurity`; otherwise `@PreAuthorize` may not execute. The application also needs a `SecurityFilterChain` protecting unauthenticated requests. With the default HTTP Basic entry point, anonymous requests typically receive `401`, while authenticated users lacking permissions or having the wrong tenant receive `403`.
 
-## 5. Tạo annotation/factory gán authorities tường minh
+## 5. Creating an Annotation and Factory for Explicit Authorities
 
-`@WithMockUser` phù hợp nếu chỉ cần username và authority đơn giản. Khi test cần principal có tenant hoặc thuộc tính miền, tạo annotation riêng để tập quyền của từng kịch bản được khai báo trực tiếp.
+`@WithMockUser` works well if you only need a simple username and authorities. When tests need a principal with a tenant or domain attributes, create a custom annotation so each scenario's permission set is declared directly.
 
-### 5.1. Annotation chỉ cấp quyền khi test yêu cầu
+### 5.1. An Annotation That Grants Permissions Only When Requested by the Test
 
-Đặt `WithInvoiceUser.java` trong `src/test/java/com/example/security`:
+Place `WithInvoiceUser.java` in `src/test/java/com/example/security`:
 
 ```java
 package com.example.security;
@@ -236,16 +236,16 @@ public @interface WithInvoiceUser {
 
     String tenantId() default "tenant-a";
 
-    // Không cấp quyền mặc định: mỗi test phải nêu rõ quyền cần có.
+    // No default authorities: each test must explicitly state the required permissions.
     String[] authorities() default {};
 }
 ```
 
-Đặt mặc định `authorities = {}` có chủ đích. Khi một test quên khai báo quyền, người dùng được tạo ra không có authority và test sẽ không vô tình vượt qua policy nhờ quyền mặc định. Đây là cách áp dụng nguyên tắc **least privilege** ngay trong fixture kiểm thử.
+Setting `authorities = {}` by default is intentional. When a test forgets to declare permissions, the created user has no authorities and the test will not accidentally pass a policy due to default permissions. This applies the principle of **least privilege** directly inside the test fixture.
 
-### 5.2. Factory chuyển chuỗi thành `GrantedAuthority`
+### 5.2. Factory Converting Strings to `GrantedAuthority`
 
-Đặt `WithInvoiceUserFactory.java`:
+Create `WithInvoiceUserFactory.java`:
 
 ```java
 package com.example.security;
@@ -285,11 +285,11 @@ public final class WithInvoiceUserFactory
 }
 ```
 
-Factory tạo một `SecurityContext` mới, một principal và đúng danh sách authorities được khai báo trên annotation. `SimpleGrantedAuthority` giữ nguyên chuỗi sau khi loại bỏ khoảng trắng đầu/cuối; `distinct()` tránh lặp quyền. Trong dự án thực, có thể chọn từ chối chuỗi rỗng thay vì lọc nếu muốn fixture sai cấu hình thất bại ngay. Dù chọn cách nào, không tự thêm `ROLE_` hoặc `SCOPE_` vào permission tùy biến.
+The factory constructs a new `SecurityContext`, a principal, and the exact list of authorities declared on the annotation. `SimpleGrantedAuthority` preserves the string verbatim after trimming leading/trailing whitespace; `distinct()` avoids duplicate authorities. In a real project, you can choose to reject empty strings rather than filtering them if you want misconfigured fixtures to fail fast. Either way, do not automatically prepend `ROLE_` or `SCOPE_` to custom permissions.
 
-`UsernamePasswordAuthenticationToken.authenticated(...)` tạo authentication đã xác thực cho mục đích kiểm thử. Nếu production yêu cầu một subtype khác như `JwtAuthenticationToken` hay custom token, factory phải tạo đúng subtype đó; bài này giả định controller chỉ cần `Authentication` chuẩn cùng `InvoicePrincipal`.
+`UsernamePasswordAuthenticationToken.authenticated(...)` creates an authenticated token for testing purposes. If production requires a different subtype such as `JwtAuthenticationToken` or a custom token, the factory must build that exact subtype; this lesson assumes the controller only needs a standard `Authentication` paired with `InvoicePrincipal`.
 
-### 5.3. Cách khai báo tập quyền ngay trên test
+### 5.3. Declaring the Authority Set Directly on Tests
 
 ```java
 @Test
@@ -305,11 +305,11 @@ void issuerDoesNotAutomaticallyRead() { /* ... */ }
 void userWithoutPermissionIsDenied() { /* ... */ }
 ```
 
-Tên test diễn đạt policy; danh sách quyền cho biết chính xác người dùng được cấp gì. Quyền `invoice:issue` không tự bao hàm `invoice:read`, trừ khi ứng dụng cấu hình role hierarchy hoặc policy mapping để quan hệ đó tồn tại. Test nên mô tả đúng quan hệ quyền thực tế thay vì tự giả định quyền kế thừa.
+The test names express the policy; the authority lists state exactly what the user is granted. The `invoice:issue` permission does not imply `invoice:read` unless the application configures a role hierarchy or policy mapping establishing that relationship. Tests should reflect actual permission relationships rather than assuming inheritance.
 
-## 6. Kiểm chứng policy bằng `MockMvc`
+## 6. Verifying the Policy with `MockMvc`
 
-Thêm các dependency test phù hợp, ví dụ với Gradle và Spring Boot:
+Add the appropriate test dependencies, for example with Gradle and Spring Boot:
 
 ```gradle
 dependencies {
@@ -318,7 +318,7 @@ dependencies {
 }
 ```
 
-Ví dụ test dưới đây giả định có controller, policy, annotation và factory ở trên; Spring Boot cấu hình `MockMvc` cùng security filters:
+The test example below assumes the controller, policy, annotation, and factory above are present; Spring Boot configures `MockMvc` with security filters:
 
 ```java
 package com.example.security;
@@ -378,11 +378,11 @@ class InvoiceAuthorityTests {
 }
 ```
 
-Các kết quả trên dựa trên HTTP Basic entry point và method security của cấu hình ví dụ. Nếu ứng dụng dùng login page hoặc custom `AuthenticationEntryPoint`, status của anonymous có thể là redirect hoặc phản hồi riêng. Không gán nhầm `401` với `403`: `401` là chưa có authentication hợp lệ; `403` là request đã được xác thực nhưng không được phép theo policy.
+These outcomes assume the HTTP Basic entry point and method security from the example configuration. If an application uses a login page or a custom `AuthenticationEntryPoint`, the status for anonymous requests might be a redirect or a custom response. Do not confuse `401` with `403`: `401` means no valid authentication is present; `403` means the request is authenticated but disallowed by policy.
 
-### 6.1. Kiểm tra authority thực tế được factory tạo
+### 6.1. Inspecting the Actual Authorities Created by the Factory
 
-Khi test trả status không như mong đợi, hãy xác minh context trước:
+When a test returns an unexpected status, verify the context first:
 
 ```java
 @Test
@@ -401,11 +401,11 @@ void factoryGanDungAuthorities() {
 }
 ```
 
-Phương thức này nằm trong test có Spring Test; cần static import `assertThat` từ AssertJ và import `Authentication`, `GrantedAuthority`, `SecurityContextHolder`. Nó xác minh dữ liệu được cấp, không thay thế test HTTP: filter chain, method security và policy tenant vẫn cần được kiểm chứng ở các ca request.
+This method lives inside a Spring Test-enabled class; it needs a static import of `assertThat` from AssertJ and imports for `Authentication`, `GrantedAuthority`, and `SecurityContextHolder`. It verifies the populated data rather than replacing HTTP tests: the filter chain, method security, and tenant policy still must be tested via request tests.
 
-### 6.2. Request-scoped authority với `MockMvc`
+### 6.2. Request-Scoped Authorities with `MockMvc`
 
-Nếu chỉ một request cần authority riêng và không cần principal miền, dùng request post-processor:
+If only a single request needs a specific authority and no domain principal is required, use a request post-processor:
 
 ```java
 mvc.perform(get("/api/public-report")
@@ -414,32 +414,32 @@ mvc.perform(get("/api/public-report")
     .andExpect(status().isOk());
 ```
 
-Đoạn này cần static import `SecurityMockMvcRequestPostProcessors.user`. `user()` tạo người dùng mock theo request; `.authorities(...)` gán authority nguyên văn. Khi endpoint cần `InvoicePrincipal`, hãy dùng `authentication(...)` với token có principal đúng hoặc annotation/factory riêng ở trên. Nếu dựng `MockMvc` thủ công, áp dụng `.apply(springSecurity())` để gắn Spring Security filter chain.
+This snippet needs static import `SecurityMockMvcRequestPostProcessors.user`. `user()` creates a per-request mock user; `.authorities(...)` assigns authorities verbatim. When an endpoint expects `InvoicePrincipal`, use `authentication(...)` with a token carrying the proper principal or the custom annotation/factory above. If building `MockMvc` manually, apply `.apply(springSecurity())` to attach the Spring Security filter chain.
 
-## 7. Quyền theo role và role hierarchy
+## 7. Role-Based Permissions and Role Hierarchy
 
-Một số hệ thống muốn quản lý role ở mức nhóm và ánh xạ chúng thành quyền chi tiết. Ví dụ `ROLE_FINANCE_MANAGER` có thể bao gồm `invoice:read` và `invoice:issue`. Spring Security hỗ trợ `RoleHierarchy`; tuy nhiên, việc hierarchy có hiệu lực còn phụ thuộc cách ứng dụng cấu hình và nơi kiểm tra quyền.
+Some systems prefer managing roles at a group level and mapping them to fine-grained permissions. For instance, `ROLE_FINANCE_MANAGER` might include `invoice:read` and `invoice:issue`. Spring Security supports `RoleHierarchy`; however, whether the hierarchy takes effect depends on how the application configures it and where permissions are checked.
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-| Chiến lược | Cách biểu diễn | Điều test cần chứng minh |
+| Strategy | Representation | What tests must prove |
 | --- | --- | --- |
-| Cấp quyền chi tiết trực tiếp | Authentication chứa `invoice:read`, `invoice:issue` | Mỗi test chỉ nhận đúng quyền của hành động đang xét |
-| Cấp role rồi suy ra quyền qua hierarchy/mapping | Authentication chứa `ROLE_FINANCE_MANAGER` | Cấu hình hierarchy thực sự suy ra các quyền mong muốn; role không được tự động cấp thêm quyền ngoài policy |
+| Grant fine-grained permissions directly | Authentication contains `invoice:read`, `invoice:issue` | Each test receives only the exact permission for the action under test |
+| Grant a role and derive permissions via hierarchy/mapping | Authentication contains `ROLE_FINANCE_MANAGER` | The hierarchy configuration actually derives the expected permissions; the role does not grant extra permissions outside policy |
 
-Nếu production có role hierarchy, viết test tích hợp để kiểm tra quan hệ kế thừa. Một unit test chỉ tạo `SimpleGrantedAuthority("ROLE_FINANCE_MANAGER")` không tự chứng minh `invoice:read` đã được suy ra. Nếu test policy trực tiếp, có thể cấp authority hiệu lực đã được chuyển đổi; nếu test cấu hình hierarchy, phải chạy qua thành phần hierarchy đang dùng.
+If production uses a role hierarchy, write integration tests to verify the inheritance relationship. A unit test that merely constructs `SimpleGrantedAuthority("ROLE_FINANCE_MANAGER")` does not automatically prove `invoice:read` is derived. When testing policies directly, you can supply the resolved effective authorities; when testing the hierarchy configuration, run through the actual hierarchy component in use.
 
-Đừng gán đồng thời cả `ROLE_ADMIN` và mọi permission vào fixture nếu policy production chỉ cấp role rồi ánh xạ. Fixture quá rộng có thể che giấu lỗi mapping hoặc khiến một endpoint vượt qua nhờ quyền thừa.
+Do not grant both `ROLE_ADMIN` and all fine-grained permissions in a fixture if production policy only assigns the role and relies on mapping. Overly broad fixtures can mask mapping bugs or allow an endpoint to pass due to excess permissions.
 
-## 8. JWT scope và authority trong kiểm thử Resource Server
+## 8. JWT Scopes and Authorities in Resource Server Tests
 
-Khi endpoint được bảo vệ bằng JWT, cần xác định policy mong đợi **scope authority** hay **permission tùy biến**. Ví dụ endpoint dùng:
+When an endpoint is protected by JWT, determine whether the policy expects a **scope authority** or a **custom permission**. For example, if the endpoint uses:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_invoice.read')")
 ```
 
-thì test phải cung cấp đúng `SCOPE_invoice.read`. Với `MockMvc`, helper `jwt()` cho phép dựng request có `JwtAuthenticationToken`:
+then tests must supply the exact `SCOPE_invoice.read`. With `MockMvc`, the `jwt()` helper constructs a request with a `JwtAuthenticationToken`:
 
 ```java
 mvc.perform(get("/api/jwt/invoices")
@@ -451,9 +451,9 @@ mvc.perform(get("/api/jwt/invoices")
     .andExpect(status().isOk());
 ```
 
-Đây là ví dụ cho endpoint Resource Server dùng JWT. Cần static import `SecurityMockMvcRequestPostProcessors.jwt`, import `SimpleGrantedAuthority` và bảo đảm `MockMvc` có security filters. Khi truyền `.authorities(...)` một cách tường minh, test đang kiểm tra policy với authority đã cấp; nó **không chứng minh** claim `scope` đã được converter ánh xạ đúng.
+This example is for a Resource Server endpoint using JWT. It requires static importing `SecurityMockMvcRequestPostProcessors.jwt`, importing `SimpleGrantedAuthority`, and ensuring `MockMvc` has security filters attached. When passing `.authorities(...)` explicitly, the test checks the policy against the supplied authority; it **does not prove** that the `scope` claim is mapped correctly by the converter.
 
-Muốn kiểm tra converter mặc định, có thể kiểm tra riêng kết quả của `JwtGrantedAuthoritiesConverter`:
+To test the default converter, you can test the output of `JwtGrantedAuthoritiesConverter` separately:
 
 ```java
 Jwt jwt = Jwt.withTokenValue("test-token")
@@ -469,13 +469,13 @@ assertThat(authorities)
         .contains("SCOPE_invoice.read", "SCOPE_profile");
 ```
 
-Đây là test ánh xạ claim sang authority; cần import `Jwt`, `JwtGrantedAuthoritiesConverter`, `Collection`, `GrantedAuthority` và AssertJ. Nếu ứng dụng cài converter tùy chỉnh, hãy test bean/converter thực tế thay vì khởi tạo converter mặc định trong test. Mock JWT cũng không xác minh chữ ký, issuer hoặc audience; những kiểm tra xác thực token cần test riêng.
+This tests the claim-to-authority mapping; it requires importing `Jwt`, `JwtGrantedAuthoritiesConverter`, `Collection`, `GrantedAuthority`, and AssertJ. If the application registers a custom converter, test the actual bean/converter instead of instantiating the default converter in the test. Mock JWTs also do not verify signatures, issuer, or audience; those token-validation checks require separate tests.
 
-## 9. Reactive: gán authorities cho từng request `WebTestClient`
+## 9. Reactive: Assigning Authorities per `WebTestClient` Request
 
-Trong WebFlux, context bảo mật được truyền qua Reactor Context. Dùng `WebTestClient` cùng Spring Security Test để gắn authentication và authorities cho request.
+In WebFlux, the security context travels through the Reactor Context. Use `WebTestClient` with Spring Security Test to attach authentication and authorities to each request.
 
-Nếu chỉ cần một người dùng mock có authority đơn giản:
+If you only need a mock user with simple authorities:
 
 ```java
 webTestClient.mutateWith(mockUser()
@@ -485,7 +485,7 @@ webTestClient.mutateWith(mockUser()
         .expectStatus().isOk();
 ```
 
-Nếu endpoint cần principal miền, tạo authentication với principal và authorities tương ứng rồi dùng `mockAuthentication`:
+If the endpoint requires a domain principal, build an authentication with the matching principal and authorities and use `mockAuthentication`:
 
 ```java
 Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
@@ -499,54 +499,54 @@ webTestClient.mutateWith(mockAuthentication(authentication))
         .expectStatus().isOk();
 ```
 
-Hai ví dụ giả định route Reactive và policy tương ứng tồn tại. Cần static import `mockUser`/`mockAuthentication` từ `SecurityMockServerConfigurers`. Khi tạo client từ application context, áp dụng `springSecurity()` trong lúc dựng `WebTestClient`. Với reactive method security, bật `@EnableReactiveMethodSecurity`; nếu dùng `@WithSecurityContext` cho reactive test, bảo đảm `ReactorContextTestExecutionListener` được tích hợp. Không dựa vào ThreadLocal của `SecurityContextHolder` để truyền danh tính qua reactive pipeline.
+Both examples assume matching Reactive routes and policies exist. Statically import `mockUser`/`mockAuthentication` from `SecurityMockServerConfigurers`. When creating the client from an application context, apply `springSecurity()` while building `WebTestClient`. For reactive method security, enable `@EnableReactiveMethodSecurity`; if using `@WithSecurityContext` in reactive tests, ensure `ReactorContextTestExecutionListener` is integrated. Do not rely on `SecurityContextHolder`'s ThreadLocal to propagate identity across a reactive pipeline.
 
-## 10. Lỗi thường gặp khi gán authorities
+## 10. Common Mistakes When Assigning Authorities
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| `hasAuthority('invoice:read')` bị từ chối dù test có `roles = "FINANCE"` | Role sinh `ROLE_FINANCE`, không tự tương đương `invoice:read` | Xác định mapping role-permission trong ứng dụng; cấp authority đúng hoặc test hierarchy |
-| `hasRole('FINANCE')` bị từ chối với `authorities = "FINANCE"` | `hasRole` mặc định tìm `ROLE_FINANCE` | Dùng `roles = "FINANCE"` hoặc cấp nguyên văn `ROLE_FINANCE` cho authorities |
-| JWT có scope nhưng policy không nhận | Authority thực tế là `SCOPE_invoice.read`, policy lại tìm `invoice:read` | Kiểm tra converter và thống nhất policy |
-| Test luôn được phép dù bỏ quyền | Fixture cấp authority mặc định quá rộng hoặc có role hierarchy | Đặt mặc định authority rỗng, assert danh sách quyền thực tế |
-| Test thất bại vì khoảng trắng hoặc sai chữ hoa/thường | Authority được so sánh theo chuỗi chính xác | Dùng hằng số, tránh nhập tay và kiểm tra output của factory |
-| Request thiếu quyền trả `200` | Method security chưa bật hoặc filter chain không được gắn | Kiểm tra `@EnableMethodSecurity`, `@AutoConfigureMockMvc`, `.apply(springSecurity())` |
-| Anonymous trả `403` thay vì `401` | Entry point/access-denied handler hoặc cơ chế xác thực của app khác ví dụ | Kiểm tra `AuthenticationEntryPoint` và cấu hình HTTP |
-| POST có quyền vẫn trả `403` | Thiếu CSRF token trong ứng dụng bật CSRF | Dùng `.with(csrf())` để kiểm tra riêng authorization |
-| Test WebFlux không nhận authority | Authentication chưa được đặt trong Reactor Context hoặc client thiếu security configurer | Dùng `mutateWith(...)`, `springSecurity()` và cấu hình reactive phù hợp |
+| `hasAuthority('invoice:read')` denied despite `roles = "FINANCE"` | Role generates `ROLE_FINANCE`, not automatically equal to `invoice:read` | Check the app's role-to-permission mapping; grant the right authority or test the hierarchy |
+| `hasRole('FINANCE')` denied with `authorities = "FINANCE"` | `hasRole` looks for `ROLE_FINANCE` by default | Use `roles = "FINANCE"` or pass `ROLE_FINANCE` verbatim to authorities |
+| JWT has `scope` but policy rejects it | Actual authority is `SCOPE_invoice.read`, while policy checks `invoice:read` | Inspect the converter and align the policy |
+| Test always passes even when permissions are removed | Fixture grants overly broad default authorities or a role hierarchy applies | Default authorities to empty and assert the actual granted list |
+| Test fails due to whitespace or case mismatch | Authorities are compared by exact string match | Use constants, avoid manual typing, and inspect factory output |
+| Request lacking permission returns `200` | Method security not enabled or filter chain not attached | Check `@EnableMethodSecurity`, `@AutoConfigureMockMvc`, `.apply(springSecurity())` |
+| Anonymous returns `403` instead of `401` | Entry point/access-denied handler or app auth config differs from example | Inspect `AuthenticationEntryPoint` and HTTP configuration |
+| Authorized POST still returns `403` | Missing CSRF token in an app with CSRF enabled | Use `.with(csrf())` to test authorization independently |
+| WebFlux test does not receive authority | Authentication not in Reactor Context or client lacks security configurer | Use `mutateWith(...)`, `springSecurity()`, and proper reactive config |
 
-Một quy tắc thực hành hữu ích là luôn assert danh sách authority trong fixture quan trọng. Nếu policy yêu cầu `invoice:read`, assert chính xác rằng authentication có `invoice:read`; không chỉ assert `isAuthenticated() == true`.
+A useful rule of thumb is to assert the authority list in important fixtures. If the policy requires `invoice:read`, assert explicitly that the authentication contains `invoice:read`, rather than merely asserting `isAuthenticated() == true`.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Mở rộng ứng dụng hóa đơn với hai endpoint:
+Extend the invoicing application with two endpoints:
 
-- `GET /api/tenants/{tenantId}/invoices` yêu cầu `invoice:read`.
-- `POST /api/tenants/{tenantId}/invoices` yêu cầu `invoice:issue` và CSRF hợp lệ nếu CSRF đang bật.
+- `GET /api/tenants/{tenantId}/invoices` requiring `invoice:read`.
+- `POST /api/tenants/{tenantId}/invoices` requiring `invoice:issue` and a valid CSRF token if CSRF is enabled.
 
-Viết tối thiểu các ca sau bằng `MockMvc`:
+Write at least the following cases using `MockMvc`:
 
-1. Người dùng chỉ có `invoice:read` đọc được hóa đơn đúng tenant.
-2. Người dùng chỉ có `invoice:read` không phát hành được hóa đơn.
-3. Người dùng chỉ có `invoice:issue` phát hành được nhưng không mặc định đọc được.
-4. Người dùng có đủ authority nhưng tenant sai bị từ chối.
-5. Người dùng không có authority bị từ chối ở cả hai endpoint.
-6. Người dùng anonymous bị chặn ở authentication entry point.
-7. Một test riêng kiểm tra role hierarchy nếu ứng dụng quy định `ROLE_FINANCE_MANAGER` bao gồm hai quyền trên.
-8. Một test POST có authority nhưng thiếu CSRF token bị từ chối vì CSRF; thêm `.with(csrf())` để xác nhận ca authorization thành công.
+1. A user with only `invoice:read` can read invoices for the matching tenant.
+2. A user with only `invoice:read` cannot issue invoices.
+3. A user with only `invoice:issue` can issue invoices but cannot read them by default.
+4. A user with the right authority but wrong tenant is denied.
+5. A user with no authorities is denied on both endpoints.
+6. An anonymous user is blocked at the authentication entry point.
+7. A dedicated test verifying role hierarchy if the application defines `ROLE_FINANCE_MANAGER` as including both permissions above.
+8. A POST test with the authority but without a CSRF token is rejected for CSRF; add `.with(csrf())` to confirm the authorization check succeeds.
 
-Sau đó chuyển một endpoint sang WebFlux và lặp lại ít nhất một ca được phép, một ca thiếu quyền và một ca sai tenant với `WebTestClient`.
+Next, port one endpoint to WebFlux and repeat at least one allowed case, one missing-permission case, and one wrong-tenant case with `WebTestClient`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao `roles = "FINANCE"` không tự thỏa mãn `hasAuthority('invoice:read')`?
-- Tại sao annotation kiểm thử nên mặc định `authorities = {}`?
-- Nếu `jwt()` test truyền `.authorities(...)` tường minh, điều gì đã được kiểm tra và điều gì chưa được kiểm tra về claim `scope`?
-- Khi nào nên cấp role, khi nào nên cấp permission trực tiếp trong test?
-- Vì sao test cần cả ca `200` và `403` thay vì chỉ kiểm tra endpoint từ chối?
-- Một request `POST` bị `403` có thể do thiếu authority hoặc thiếu CSRF; làm thế nào phân biệt hai nguyên nhân?
+- Why does `roles = "FINANCE"` not automatically satisfy `hasAuthority('invoice:read')`?
+- Why should a test annotation default `authorities = {}`?
+- If a `jwt()` test passes `.authorities(...)` explicitly, what has been tested and what remains untested regarding the `scope` claim?
+- When should you grant a role versus granting a permission directly in tests?
+- Why do tests need both `200` and `403` cases instead of only verifying that an endpoint denies access?
+- A `POST` request returning `403` could be due to missing authority or missing CSRF; how do you distinguish the two causes?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — `@WithMockUser` and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
@@ -555,4 +555,4 @@ Sau đó chuyển một endpoint sang WebFlux và lặp lại ít nhất một c
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 - [Spring Security — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html)
 
-Một ca kiểm thử phân quyền có giá trị khi authority được cấp xuất phát từ chính sách, tập quyền trong fixture được xác định rõ, và các tình huống thiếu quyền hoặc sai phạm vi đều bị từ chối. Hãy xem `Authentication` như một tập quyền cụ thể gắn với một danh tính đã xác thực; kiểm tra quyền và tenant độc lập để phát hiện cả lỗi cấp quyền thừa lẫn lỗi truy cập chéo tenant.
+An authorization test is valuable when the granted authorities come directly from policy, the fixture's permission set is explicitly scoped, and scenarios with missing permissions or out-of-scope access are all rejected. Treat `Authentication` as a concrete permission set bound to a verified identity; test permissions and tenants independently to catch both over-privileged grants and cross-tenant access bugs.

@@ -1,11 +1,11 @@
-# Kiểm thử hành vi thật trên trình duyệt ngoài việc kiểm tra chuỗi header
+# Testing Real Browser Behavior Beyond Checking Header Strings
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Header đúng chưa chứng minh browser bảo vệ đúng
+## 1. The Right Header Does Not Prove the Browser Protects Properly
 
-Giả sử ứng dụng Spring Boot có integration test:
+Suppose a Spring Boot application has an integration test:
 
 ~~~java
 mockMvc.perform(get("/dashboard"))
@@ -15,114 +15,114 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Test PASS chứng minh server có trả một chuỗi chứa `script-src 'self'`. Nhưng nó **không chứng minh**:
+A PASS proves the server returns a string containing `script-src 'self'`. However, it **does not prove**:
 
-- JavaScript ngoài cùng origin thực sự tải và chạy.
-- Script inline không được cấp phép, event handler hoặc `eval` đã bị trình duyệt chặn.
-- CSS, ảnh, font, kết nối API và biểu mẫu hợp lệ không bị chính sách làm hỏng.
-- HTML cuối cùng qua reverse proxy/CDN có CSP giống response do Spring phát.
-- Một CSP thực thi khác có đang giao với policy này hay không.
-- Nonce/hash trong header có khớp **HTML mà browser thực sự nhận** hay không.
-- Browser hỗ trợ directive cụ thể và thực thi ở phiên bản mục tiêu hay không.
+- Same-origin external JavaScript actually loads and executes.
+- Unauthorized inline scripts, event handlers, or `eval` are blocked by the browser.
+- Valid CSS, images, fonts, API connections, and forms are not broken by the policy.
+- Final HTML passing through a reverse proxy/CDN carries the same CSP as Spring's response.
+- No other enforcing CSP intersects with this policy.
+- Nonces/hashes in headers match the **HTML the browser actually receives**.
+- Browsers support the specific directives and enforce them on target versions.
 
-**Content Security Policy (CSP) là chính sách được browser thực thi trong ngữ cảnh tài liệu.** Spring Security giúp phát header, còn hành vi của trình duyệt cần được kiểm tra riêng. Chỉ thấy một header cũng không chứng minh ứng dụng không có lỗ hổng XSS.
+**Content Security Policy (CSP) is a policy enforced by the browser in the document's context.** Spring Security helps emit headers, while browser behavior must be tested separately. Merely seeing a header also does not prove an application has no XSS vulnerabilities.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Thiết kế một bộ kiểm thử có **hành vi hợp lệ** và **hành vi cần bị từ chối**.
-2. Kết hợp MockMvc/WebTestClient, DevTools, `SecurityPolicyViolationEvent` và trình duyệt tự động.
-3. Kiểm tra các nhóm `script-src`, `style-src`, `img-src`, `connect-src`, `form-action`, `base-uri` và những trường hợp nonce/hash.
-4. Phân biệt Report-Only với CSP thực thi và với các lỗi CORS, CSRF, authentication, HTTP hoặc mạng.
-5. Chẩn đoán khác biệt giữa Servlet, WebFlux, origin, CDN, cache và trình duyệt thật.
+1. Design a test suite covering both **allowed behaviors** and **behaviors that must be denied**.
+2. Combine MockMvc/WebTestClient, DevTools, `SecurityPolicyViolationEvent`, and browser automation.
+3. Verify `script-src`, `style-src`, `img-src`, `connect-src`, `form-action`, `base-uri`, and nonce/hash cases.
+4. Distinguish Report-Only from enforcing CSP and from CORS, CSRF, authentication, HTTP, or network errors.
+5. Diagnose differences across Servlet, WebFlux, origin, CDN, cache, and real browsers.
 
-## 2. Ba tầng bằng chứng cần kết hợp
+## 2. Three Layers of Evidence to Combine
 
-Một bộ test chất lượng cần trả lời ba câu hỏi khác nhau:
+A quality test suite must answer three distinct questions:
 
-| Tầng | Điều được kiểm tra | Công cụ điển hình | Giới hạn |
+| Layer | What Is Verified | Typical Tools | Limitations |
 |---|---|---|---|
-| **A. Response server** | Route HTML có đúng header CSP? | MockMvc, WebTestClient, HTTP client | Không chạy JS/CSS hoặc chứng minh browser chặn |
-| **B. Hành vi browser** | Mã chạy/bị chặn, request được thử gửi, giao diện thay đổi | DevTools, Playwright/Selenium | Chưa chứng minh toàn bộ nghiệp vụ và server an toàn |
-| **C. Chức năng end-to-end** | Đăng nhập, API, form, upload, checkout hoạt động sau khi bật CSP? | Browser E2E và log backend | Không phủ mọi biến thể tấn công |
+| **A. Server response** | Does the HTML route carry the right CSP header? | MockMvc, WebTestClient, HTTP clients | Does not run JS/CSS or prove browser blocking |
+| **B. Browser behavior** | Code runs/is blocked, requests are attempted, UI changes | DevTools, Playwright/Selenium | Does not verify full business logic or server security |
+| **C. End-to-end functionality** | Do login, APIs, forms, uploads, and checkout still work with CSP on? | Browser E2E and backend logs | Does not cover every attack variant |
 
 ~~~mermaid
 flowchart TD
-    A[Xác định hành vi được phép và bị cấm] --> B[Kiểm tra header HTML]
-    B --> C[Chạy browser]
-    C --> D[Đo hiệu ứng DOM và network]
-    D --> E[Đọc CSP violation, Console, status]
-    E --> F{Bằng chứng khớp kỳ vọng?}
-    F -- Không --> G[Phân biệt CSP, CORS, CSRF, auth, cache, lỗi mạng]
+    A[Define allowed and forbidden behaviors] --> B[Verify HTML headers]
+    B --> C[Run browser]
+    C --> D[Measure DOM and network effects]
+    D --> E[Read CSP violations, Console, status]
+    E --> F{Does evidence match expectations?}
+    F -- No --> G[Distinguish CSP, CORS, CSRF, auth, cache, network errors]
     G --> B
-    F -- Có --> H[Kiểm tra nghiệp vụ và browser mục tiêu]
+    F -- Yes --> H[Verify business flows and target browsers]
 ~~~
 
-Một phép thử vững chắc có **ít nhất hai dấu hiệu**. Ví dụ khối script không tạo hiệu ứng trên DOM **và** có violation `script-src` với `disposition: "enforce"`. Chỉ thấy script không chạy có thể là do HTTP 404 hoặc JavaScript lỗi cú pháp.
+A solid test requires **at least two signals**. For example, the script block produces no DOM effect **and** a `script-src` violation fires with `disposition: "enforce"`. Seeing only that a script did not run could be caused by HTTP 404 or a JavaScript syntax error.
 
-Ngược lại, trang “chạy bình thường” không chứng minh CSP đang chặn nguồn nguy hiểm; có thể ứng dụng đang dùng `Content-Security-Policy-Report-Only` hoặc `'unsafe-inline'`.
+Conversely, a page "running normally" does not prove CSP blocks dangerous sources; the application might be running `Content-Security-Policy-Report-Only` or `'unsafe-inline'`.
 
-## 3. Lập ma trận kỳ vọng trước khi chạy browser
+## 3. Building an Expectation Matrix Before Running the Browser
 
-Chọn một policy minh họa cho trang kiểm thử ở `http://localhost:8080`:
+Choose an illustrative policy for a test page at `http://localhost:8080`:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Policy này cố ý dùng JavaScript/CSS từ file cùng origin, không cho inline script/handler, không cho ảnh hoặc API ngoài origin và không dùng object/embed.
+This policy intentionally uses same-origin JS/CSS files, disallows inline scripts/handlers, disallows cross-origin images or APIs, and disallows object/embed.
 
-| Ca | Thử gì? | Theo CSP phải thế nào? | Bằng chứng nên lấy |
+| Case | What to Test? | What Should CSP Do? | Evidence to Capture |
 |---|---|---|---|
-| S1 | JS `/js/csp-lab.js` | Cho phép | Script cập nhật DOM |
-| S2 | `<script>` inline không nonce/hash | Chặn | Không tạo hiệu ứng + violation |
-| S3 | `onclick` inline | Chặn | Click không chạy handler + violation |
-| C1 | CSS file `/css/csp-lab.css` | Cho phép | Computed style đúng |
-| C2 | `<style>` inline | Chặn | Computed style giữ giá trị đối chứng + violation |
-| I1 | Ảnh cùng origin | Cho phép | `naturalWidth > 0` và HTTP thành công |
-| I2 | Ảnh ngoài `img-src` | Chặn | Violation `img-src`, không chỉ ảnh trống |
-| N1 | `fetch("/csp-lab/ping")` | Cho phép | Response hợp lệ + DOM đổi |
-| N2 | `fetch` tới host ngoài `connect-src` | Chặn | Violation `connect-src` |
-| F1 | Form cùng origin | Được phép về mặt CSP | HTTP gửi thành công nếu CSRF/auth phù hợp |
-| F2 | Form khác origin | Chặn | Violation `form-action` và không submit ngoài |
+| S1 | JS `/js/csp-lab.js` | Allow | Script updates DOM |
+| S2 | Inline `<script>` without nonce/hash | Block | No effect + violation |
+| S3 | Inline `onclick` | Block | Click does not run handler + violation |
+| C1 | CSS file `/css/csp-lab.css` | Allow | Expected computed style |
+| C2 | Inline `<style>` | Block | Computed style keeps baseline value + violation |
+| I1 | Same-origin image | Allow | `naturalWidth > 0` and HTTP success |
+| I2 | Image outside `img-src` | Block | `img-src` violation, not merely a blank image |
+| N1 | `fetch("/csp-lab/ping")` | Allow | Valid response + DOM updates |
+| N2 | `fetch` to host outside `connect-src` | Block | `connect-src` violation |
+| F1 | Same-origin form | Allowed by CSP | HTTP submits cleanly if CSRF/auth align |
+| F2 | Cross-origin form | Block | `form-action` violation and no external submit |
 
-Khi mở rộng test, thêm tình huống cho nonce, hash, WebSocket, `base-uri`, `frame-src`/`frame-ancestors`, Report-Only và cache. Đừng đưa mọi hành vi vào một test duy nhất vì sẽ khó xác định nguyên nhân khi thất bại.
+When expanding tests, add cases for nonces, hashes, WebSockets, `base-uri`, `frame-src`/`frame-ancestors`, Report-Only, and caching. Do not cram every behavior into a single test, as failures become hard to isolate.
 
-## 4. Trang lab có cả phép thử dương tính và âm tính
+## 4. A Lab Page with Both Positive and Negative Controls
 
-Ví dụ HTML dùng trong môi trường **có quyền kiểm soát**:
+Example HTML for use in **an environment you control**:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <title>CSP Browser Lab</title>
   <link rel="stylesheet" href="/css/csp-lab.css">
 
-  <!-- Khối CSS cố tình vi phạm style-src -->
+  <!-- CSS block intentionally violating style-src -->
   <style>.inline-style-target { color: rgb(220, 38, 38); }</style>
 </head>
 <body>
-  <h1>Kiểm thử CSP</h1>
-  <p id="external-status">chưa chạy</p>
-  <p class="inline-style-target">Màu chữ đối chứng</p>
+  <h1>Testing CSP</h1>
+  <p id="external-status">not run yet</p>
+  <p class="inline-style-target">Reference text color</p>
 
   <button id="inline-button" type="button"
           onclick="document.documentElement.dataset.inlineHandler='executed'">
     Inline handler
   </button>
 
-  <button id="same-origin-fetch" type="button">Fetch nội bộ</button>
-  <button id="outside-fetch" type="button">Fetch ngoài danh sách</button>
+  <button id="same-origin-fetch" type="button">Same-origin fetch</button>
+  <button id="outside-fetch" type="button">Unlisted fetch</button>
 
-  <img id="allowed-image" src="/images/csp-ok.svg" alt="Ảnh hợp lệ">
+  <img id="allowed-image" src="/images/csp-ok.svg" alt="Valid image">
   <img id="blocked-image"
        src="https://outside.example.invalid/pixel.png"
-       alt="Ảnh ngoài allowlist">
+       alt="Unlisted image">
 
   <script src="/js/csp-lab.js" defer></script>
 
-  <!-- Script không nonce/hash, phải bị chặn trong policy thực thi -->
+  <!-- Script without nonce/hash; must be blocked under enforcing policy -->
   <script>
     document.documentElement.dataset.inlineScript = "executed";
   </script>
@@ -130,14 +130,14 @@ Ví dụ HTML dùng trong môi trường **có quyền kiểm soát**:
 </html>
 ~~~
 
-Tệp CSS mẫu:
+Sample CSS file:
 
 ~~~css
 /* /css/csp-lab.css */
 .inline-style-target { color: rgb(0, 0, 0); }
 ~~~
 
-Ảnh hợp lệ mà demo cần phục vụ tại `/images/csp-ok.svg`:
+Valid image the demo must serve at `/images/csp-ok.svg`:
 
 ~~~xml
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
@@ -145,7 +145,7 @@ Tệp CSS mẫu:
 </svg>
 ~~~
 
-JavaScript đáng tin từ `/js/csp-lab.js`:
+Trusted JavaScript from `/js/csp-lab.js`:
 
 ~~~javascript
 document.getElementById("external-status").textContent = "external ok";
@@ -172,13 +172,13 @@ document.getElementById("outside-fetch")
   });
 ~~~
 
-Địa chỉ `outside.example.invalid` là host mô phỏng không có dịch vụ thật, giúp tránh gửi dữ liệu đến hệ thống ngoài. Vì host này có thể thất bại do DNS ngay cả khi CSP cho phép, **không dùng riêng việc request thất bại làm bằng chứng CSP**. Cần có violation tương ứng. Với ca kiểm tra request được phép, dùng một endpoint thực sự do đội phát triển kiểm soát.
+`outside.example.invalid` is a simulated host with no real service, preventing accidental data transmission to external systems. Since that host can fail DNS even if CSP permits it, **never use request failure alone as CSP evidence**. A matching violation is required. For allowed request tests, use an actual endpoint controlled by the team.
 
-**Giải thích các đối chứng:** script ngoài được phép cập nhật `#external-status`; script inline bị chặn không được đặt `dataset.inlineScript`; click inline handler không được đặt `dataset.inlineHandler`. CSS ngoài đặt màu đen, còn khối CSS inline cố định đặt màu đỏ; nếu inline bị chặn, computed style giữ màu đen. Ảnh hợp lệ chỉ được coi là positive control khi đã phục vụ đúng file và trả HTTP thành công.
+**Explaining the controls:** the allowed external script updates `#external-status`; the blocked inline script must not set `dataset.inlineScript`; clicking the inline handler must not set `dataset.inlineHandler`. External CSS sets black text, whereas the inline CSS block sets red text; if inline is blocked, computed style stays black. The valid image counts as a positive control only when the file is actually served with HTTP success.
 
-## 5. Cấu hình Spring Security Servlet cho trang lab
+## 5. Configuring Spring Security Servlet for the Lab Page
 
-Ví dụ Spring MVC/Servlet. Nếu dự án đã có authorization hoặc nhiều security chain, cần hợp nhất quy tắc này theo kiến trúc thật, không tạo một chain thứ hai cạnh tranh:
+Spring MVC/Servlet example. If the project already has authorization or multiple security chains, merge these rules into the real architecture rather than creating a second competing chain:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -222,13 +222,13 @@ public class CspLabServletSecurity {
             )
         );
 
-        // Không tắt CSRF, CORS, HSTS hoặc session protection để thử CSP.
+        // Do not disable CSRF, CORS, HSTS, or session protection to test CSP.
         return http.build();
     }
 }
 ~~~
 
-Controller cho HTML và endpoint ping:
+Controller for the HTML page and ping endpoint:
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -251,11 +251,11 @@ public class CspLabController {
 }
 ~~~
 
-Chỉ những response đi qua security chain tương ứng mới nhận header từ cấu hình đó. Header CSP trên `/csp-lab/ping` (JSON hoặc text) **không tự đặt chính sách cho HTML**; phải xác minh riêng response của `GET /csp-lab`.
+Only responses passing through the matching security chain receive headers from that configuration. A CSP header on `/csp-lab/ping` (JSON or text) **does not set the policy for HTML**; verify the `GET /csp-lab` response separately.
 
-## 6. Cấu hình Spring Security Reactive/WebFlux
+## 6. Spring Security Reactive/WebFlux Configuration
 
-Với Reactive/WebFlux, dùng `ServerHttpSecurity` và `SecurityWebFilterChain`:
+With Reactive/WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -303,9 +303,9 @@ public class CspLabReactiveSecurity {
 }
 ~~~
 
-Trang HTML và endpoint ping tương ứng được phục vụ bằng controller/view Reactive trong ứng dụng. Ý nghĩa CSP **không thay đổi** giữa Servlet và WebFlux vì browser thực thi chính sách. Nếu frontend HTML do CDN cung cấp còn WebFlux chỉ trả JSON/SSE, CSP phải xuất **trên HTML từ CDN**, không chỉ trên API.
+The HTML page and ping endpoint are served by Reactive controllers/views in the application. CSP semantics **do not change** between Servlet and WebFlux because the browser enforces the policy. If frontend HTML is served by a CDN while WebFlux returns only JSON/SSE, CSP must be emitted **on HTML from the CDN**, not solely on the API.
 
-## 7. MockMvc/WebTestClient: xác minh header đúng phạm vi
+## 7. MockMvc/WebTestClient: Verifying Headers Within Scope
 
 Servlet:
 
@@ -341,45 +341,45 @@ webTestClient.get()
     );
 ~~~
 
-Hai test này chỉ xác minh **giá trị header**. Chúng chưa chạy engine CSS, chưa thực thi JavaScript và chưa chứng minh browser từ chối request ngoài allowlist. Khi route cần đăng nhập, test phải tạo authentication hợp lệ để kiểm tra đúng response HTML, thay vì chỉ nhận 302/401/403.
+These two tests only verify **header values**. They do not run a CSS engine, execute JavaScript, or prove the browser rejects requests outside the allowlist. When a route requires login, tests must set up valid authentication to inspect the actual HTML response rather than simply receiving 302/401/403.
 
-Nên dùng test server để phát hiện sai tên header, thiếu directive, policy biến đổi ngoài dự kiến hoặc cấu hình nhầm chain. Sau đó dùng browser để xác minh **hành vi** và **tác động nghiệp vụ**.
+Use server tests to catch wrong header names, missing directives, unexpected policy mutations, or misconfigured chains. Then use browsers to verify **runtime behavior** and **business impact**.
 
-## 8. Quan sát thủ công bằng DevTools
+## 8. Manual Observation with DevTools
 
-Trong môi trường lab:
+In the lab environment:
 
-1. Mở trang `/csp-lab` bằng browser cần hỗ trợ và bật DevTools.
-2. Ở **Network**, chọn request loại **Document**. Đọc đầy đủ `Content-Security-Policy` và `Content-Security-Policy-Report-Only`. Không nhầm CSP trên script/API với CSP của trang HTML.
-3. Xem `csp-lab.js`, `csp-lab.css` và `csp-ok.svg` có thật sự tải thành công không.
-4. Kiểm tra `#external-status`: file JavaScript được phép phải đổi nội dung thành `external ok`.
-5. Kiểm tra thuộc tính `document.documentElement.dataset.inlineScript`: không được có giá trị `executed`.
-6. Bấm nút inline handler: `dataset.inlineHandler` phải tiếp tục không có giá trị.
-7. Ở **Computed Styles**, xem màu của `.inline-style-target`. Chính sách mẫu chặn khối style inline nên màu được khai báo trong tệp CSS ngoài được áp dụng.
-8. Bấm hai nút fetch; đối chiếu Network và Console, phân biệt request nội bộ được phép với host ngoài không được phép.
-9. Ghi lại browser/version, directive thực sự gây violation và trạng thái `report`/`enforce`.
+1. Open `/csp-lab` in a supported browser and open DevTools.
+2. In **Network**, select the **Document** request. Read both `Content-Security-Policy` and `Content-Security-Policy-Report-Only` in full. Do not confuse CSP on scripts/APIs with the HTML page's CSP.
+3. Check whether `csp-lab.js`, `csp-lab.css`, and `csp-ok.svg` actually loaded successfully.
+4. Check `#external-status`: the allowed JavaScript file must update its text to `external ok`.
+5. Check `document.documentElement.dataset.inlineScript`: it must remain unset (not `executed`).
+6. Click the inline handler button: `dataset.inlineHandler` must remain unset.
+7. In **Computed Styles**, inspect the color of `.inline-style-target`. The sample policy blocks the inline style block, so the color declared in the external CSS file applies.
+8. Click both fetch buttons; cross-check Network and Console to distinguish the permitted same-origin request from the unauthorized external host.
+9. Record the browser/version, the directive actually triggering the violation, and the `report`/`enforce` status.
 
-Một thông báo có thể trông như:
+A message might look like:
 
 ~~~text
 Refused to execute inline script because it violates
 the following Content Security Policy directive: "script-src 'self'".
 ~~~
 
-Tuy nhiên, **chuỗi Console không phải giao diện ổn định giữa trình duyệt**. Câu chữ và định dạng thay đổi theo Chromium, Firefox, WebKit hoặc phiên bản. Với test tự động, nên dựa vào hiệu ứng DOM/network và dữ liệu vi phạm có cấu trúc.
+However, **Console strings are not a stable API across browsers**. Wording and formatting differ across Chromium, Firefox, WebKit, and versions. For automated tests, rely on DOM/network effects and structured violation data.
 
-### Những suy luận thiếu bằng chứng
+### Unsubstantiated Inferences
 
-- **“Script không chạy, vậy CSP đã chặn.”** Script có thể không chạy vì HTTP 404, JavaScript syntax error, MIME sai hoặc lỗi import.
-- **“Trang không bị lỗi, vậy CSP chặt.”** Trang có thể đang dùng Report-Only hoặc policy cho phép cả code đáng tin lẫn code bị chèn.
-- **“Có lỗi Failed to fetch, vậy connect-src đã chặn.”** CORS, DNS, TLS, proxy hoặc server có thể là nguyên nhân.
-- **“Không có Console warning, vậy không có vi phạm.”** Listener/logging, browser support và cách filter Console có thể khác nhau.
+- **"The script didn't run, so CSP blocked it."** A script can fail to run due to HTTP 404, JavaScript syntax errors, wrong MIME type, or import errors.
+- **"The page has no errors, so CSP is strict."** The page might be using Report-Only or a policy allowing both trusted and injected code.
+- **"There's a Failed to fetch error, so connect-src blocked it."** CORS, DNS, TLS, proxies, or servers could be the cause.
+- **"No Console warning appeared, so no violation occurred."** Listener/logging, browser support, and Console filters can differ.
 
-Đó là lý do phép thử cần **đối chứng dương tính, đối chứng âm tính và tín hiệu vi phạm**, không chỉ một quan sát.
+That is why tests need **positive controls, negative controls, and violation signals**, not just a single observation.
 
-## 9. SecurityPolicyViolationEvent: đọc vi phạm dưới dạng dữ liệu
+## 9. SecurityPolicyViolationEvent: Reading Violations as Structured Data
 
-Browser có thể phát sự kiện `securitypolicyviolation` khi một chính sách CSP được đánh giá là bị vi phạm. Listener minh họa:
+Browsers can fire a `securitypolicyviolation` event whenever a CSP policy is evaluated as violated. Illustrative listener:
 
 ~~~javascript
 document.addEventListener("securitypolicyviolation", event => {
@@ -395,27 +395,27 @@ document.addEventListener("securitypolicyviolation", event => {
 });
 ~~~
 
-| Trường | Cung cấp thông tin gì? | Lưu ý khi test |
+| Field | What Information It Provides | Testing Notes |
 |---|---|---|
-| `effectiveDirective` | Directive thực tế quyết định kiểm tra | Hữu ích khi có `script-src-elem`/`-attr` hoặc fallback |
-| `violatedDirective` | Directive được browser báo vi phạm | Có thể khác dạng chuẩn hóa giữa browser |
-| `blockedURI` | Đích hoặc kiểu nội dung bị chặn | Không giả định có toàn URL, query hay dữ liệu nhạy cảm |
-| `disposition` | `"enforce"` hoặc `"report"` | Phân biệt thực thi và quan sát |
-| `originalPolicy` | Chuỗi policy đã tạo vi phạm | Quan trọng nếu response có nhiều CSP |
-| `sourceFile`, `lineNumber` | Vị trí nguồn browser cung cấp | Có thể không có hoặc không chính xác |
-| `sample` | Mẫu nội dung trong những trường hợp có reporting sample | Có thể rỗng; hạn chế thu dữ liệu nhạy cảm |
+| `effectiveDirective` | Directive that actually governed the check | Helpful when `script-src-elem`/`-attr` or fallbacks apply |
+| `violatedDirective` | Directive reported by the browser as violated | Formatting may vary across browsers |
+| `blockedURI` | Blocked destination or content type | Do not assume full URLs, queries, or sensitive data appear |
+| `disposition` | `"enforce"` or `"report"` | Separates enforcement from observation |
+| `originalPolicy` | Policy string that produced the violation | Important when a response carries multiple CSPs |
+| `sourceFile`, `lineNumber` | Source location provided by browser | May be absent or imprecise |
+| `sample` | Content snippet when reporting samples are enabled | May be empty; avoid collecting sensitive data |
 
-**Thời điểm gắn listener rất quan trọng.** Nếu listener được thêm trong file JavaScript `defer`, browser có thể đã gặp khối script inline bị chặn trước đó; sự kiện sớm có thể bị bỏ lỡ. Với ca thử thủ công, đưa listener vào một script ngoài hợp lệ chạy sớm. Với automation, có thể dùng `page.addInitScript` để cài thiết bị đo trước khi trang chạy.
+**When the listener is attached matters greatly.** If the listener is added inside a `defer` JavaScript file, the browser may already have encountered a blocked inline script block earlier; early events can be missed. For manual tests, place the listener in a valid early-running external script. For automation, `page.addInitScript` can install instrumentation before the page runs.
 
-Việc Playwright cài listener bằng browser instrumentation **không chứng minh script instrumentation được CSP cấp phép như script của trang**. Nó chỉ giúp test thu sự kiện; các ca chứng minh source list phải dùng script thực sự tải theo đường ứng dụng.
+Installing a listener via Playwright browser instrumentation **does not prove instrumentation scripts are permitted by CSP as page scripts**. It merely lets the test capture events; tests proving source lists must use scripts actually loaded along the application path.
 
-Ngoài ra, hỗ trợ các trường, tần suất và loại sự kiện có thể khác nhau theo browser/phiên bản. Không yêu cầu một số lượng cố định nếu trang tạo nhiều violation đồng thời.
+Additionally, field support, event frequency, and event types can vary by browser/version. Do not assert exact fixed counts when a page triggers multiple simultaneous violations.
 
-## 10. Playwright: tự động kiểm thử hành vi script
+## 10. Playwright: Automating Script Behavior Tests
 
-Playwright có thể điều khiển các browser thật và kiểm tra DOM/network. Ví dụ dùng JavaScript với `@playwright/test`; backend vẫn là Spring Boot Java. Các đoạn sau là **mẫu bài học**, không phải lệnh cần chạy trong STEP 4.
+Playwright can drive real browsers and inspect DOM/network state. Examples below use JavaScript with `@playwright/test`; the backend remains Java Spring Boot. These snippets are **lesson examples**, not mandatory commands to run.
 
-### 10.1. Gắn listener từ trước khi trang tải
+### 10.1. Attaching the Listener Before the Page Loads
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -436,12 +436,12 @@ test.beforeEach(async ({ page }) => {
 });
 ~~~
 
-`window.__cspEvents` là dữ liệu test được chuẩn bị cho document, **không phải API sản phẩm**. Nếu trang có iframe, route nhiều document hoặc client navigation, cần xác định đúng document và thời điểm sự kiện được thu.
+`window.__cspEvents` is test instrumentation prepared for the document, **not a production API**. If a page contains iframes, multi-document routes, or client-side navigation, track which document and timestamp produced each event.
 
-### 10.2. Script ngoài hoạt động, script inline bị chặn
+### 10.2. External Script Runs, Inline Script Is Blocked
 
 ~~~javascript
-test("script ngoài chạy, script inline không nonce bị chặn", async ({ page }) => {
+test("external script runs while un-nonced inline script is blocked", async ({ page }) => {
   const response = await page.goto("http://localhost:8080/csp-lab");
   expect(response).not.toBeNull();
   expect(response.status()).toBe(200);
@@ -464,12 +464,12 @@ test("script ngoài chạy, script inline không nonce bị chặn", async ({ pa
 });
 ~~~
 
-Đây là tổ hợp **positive control + negative control + violation event**. Nó mạnh hơn kiểm tra một mình chuỗi header hoặc chỉ kiểm tra biến không được đặt.
+This combines **positive control + negative control + violation event**. It is far stronger than checking header strings alone or checking only that a variable stayed unset.
 
-### 10.3. Inline event handler bị chặn
+### 10.3. Inline Event Handler Is Blocked
 
 ~~~javascript
-test("inline onclick bị từ chối", async ({ page }) => {
+test("inline onclick is refused", async ({ page }) => {
   await page.goto("http://localhost:8080/csp-lab");
 
   await page.locator("#inline-button").click();
@@ -487,12 +487,12 @@ test("inline onclick bị từ chối", async ({ page }) => {
 });
 ~~~
 
-Ở browser hỗ trợ CSP Level 3, `script-src-attr` điều khiển event handler. Khi directive đó không được hỗ trợ hoặc không có, `script-src` có thể quyết định hành vi theo fallback. Vì vậy test cho phép hai tên directive khi điều tra nhiều browser; bài test bảo mật vẫn đòi hỏi handler **không chạy**.
+In browsers supporting CSP Level 3, `script-src-attr` governs event handlers. When unsupported or omitted, `script-src` governs via fallback. Thus the test allows either directive name across browsers; the security assertion still demands that the handler **never executes**.
 
-### 10.4. Fetch được phép và fetch ngoài allowlist
+### 10.4. Allowed Fetch and Unlisted Fetch
 
 ~~~javascript
-test("connect-src cho nội bộ và chặn nguồn ngoài", async ({ page }) => {
+test("connect-src allows same-origin and blocks external source", async ({ page }) => {
   await page.goto("http://localhost:8080/csp-lab");
 
   await page.locator("#same-origin-fetch").click();
@@ -513,12 +513,12 @@ test("connect-src cho nội bộ và chặn nguồn ngoài", async ({ page }) =>
 });
 ~~~
 
-Lưu ý: `outsideFetch === "failed"` **không đủ** để khẳng định CSP hoạt động. Host minh họa không có DNS hợp lệ, nên cần violation `connect-src` với `disposition: "enforce"` như test trên.
+Note: `outsideFetch === "failed"` **is insufficient** to conclude CSP acted. Because the sample host has no valid DNS, you need the `connect-src` violation with `disposition: "enforce"` as asserted above.
 
-### 10.5. CSS và ảnh hợp lệ
+### 10.5. Valid CSS and Images
 
 ~~~javascript
-test("CSS ngoài và ảnh cùng origin hoạt động", async ({ page }) => {
+test("external CSS and same-origin image work", async ({ page }) => {
   await page.goto("http://localhost:8080/csp-lab");
 
   const color = await page.locator(".inline-style-target")
@@ -537,29 +537,29 @@ test("CSS ngoài và ảnh cùng origin hoạt động", async ({ page }) => {
 });
 ~~~
 
-Màu đen được đặt trong **tệp CSS ngoài**, còn khối inline đặt màu đỏ. Vì vậy computed style cho thấy sự khác biệt khi inline CSS bị chặn. Fixture phải ổn định: nếu stylesheet ngoài bị 404 hoặc một CSS khác ghi đè, test cần điều chỉnh trước khi kết luận.
+Black text comes from **the external CSS file**, while the inline block specifies red. Computed style therefore shows the difference when inline CSS is blocked. Fixtures must be stable: if the external stylesheet 404s or another CSS rule overrides it, fix the fixture before drawing conclusions.
 
-Tương tự, `naturalWidth > 0` chỉ có ý nghĩa khi file `/images/csp-ok.svg` tồn tại và browser tải thành công. Một `img` trống do 404 không chứng minh `img-src` chặn; muốn kiểm tra ảnh ngoài allowlist, phải xem violation `img-src` riêng.
+Similarly, `naturalWidth > 0` is meaningful only when `/images/csp-ok.svg` exists and loads cleanly. An empty `img` due to 404 does not prove `img-src` blocked it; to test an unlisted image, check the dedicated `img-src` violation.
 
-## 11. Report-Only phải có bài test với kỳ vọng khác enforcement
+## 11. Report-Only Must Have Tests with Different Expectations from Enforcement
 
-Đổi header của trang lab sang:
+Switch the lab page header to:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; report-uri /_csp/report
 ~~~
 
-Nếu **không có CSP thực thi khác**:
+When **no other enforcing CSP exists**:
 
-- Khối script inline có thể chạy dù candidate policy báo vi phạm.
-- `onclick` inline có thể chạy và tạo violation `disposition: "report"`.
-- Tài nguyên ngoài allowlist có thể được thử tải, dù candidate policy báo vi phạm.
-- Browser có thể gửi report bất đồng bộ đến collector, nhưng không bảo đảm mỗi violation tạo đúng một POST.
+- The inline script block can execute even while the candidate policy reports a violation.
+- Inline `onclick` can execute and emit a violation with `disposition: "report"`.
+- Resources outside the allowlist can be attempted even while the candidate policy reports violations.
+- Browsers may send reports asynchronously to the collector, without guaranteeing one POST per violation.
 
-Ví dụ test trên một môi trường lab riêng, giả định `localhost:8081` chỉ phát CSP Report-Only:
+Example test in a dedicated lab setup, assuming `localhost:8081` emits only Report-Only CSP:
 
 ~~~javascript
-test("Report-Only ghi nhận nhưng không chặn script", async ({ page }) => {
+test("Report-Only logs without blocking script", async ({ page }) => {
   const response = await page.goto("http://localhost:8081/csp-lab");
 
   const reportOnly = response.headers()[
@@ -580,30 +580,30 @@ test("Report-Only ghi nhận nhưng không chặn script", async ({ page }) => {
 });
 ~~~
 
-`localhost:8081` là một **cấu hình server test riêng phải chuẩn bị trước**, không được Playwright tự tạo. Nếu trang có thêm một CSP thực thi chặn inline, test kỳ vọng script chạy sẽ không đúng; đó là vấn đề môi trường/đường header, không phải lỗi của cơ chế Report-Only.
+`localhost:8081` is a **separate test server configuration prepared in advance**, not created automatically by Playwright. If the page also carries an enforcing CSP blocking inline code, expecting the script to run will fail; that is an environment/header-pipeline issue, not a bug in Report-Only.
 
-**Không nên dùng số HTTP POST gửi về collector làm điều kiện bắt buộc cho từng vi phạm.** Reporting có thể bị gộp, giới hạn, gửi muộn hoặc không hỗ trợ ở một browser. Nên test browser theo hành vi và sự kiện; test collector theo integration riêng, rồi có một smoke test reporting end-to-end ở browser mục tiêu khi phù hợp.
+**Never require an exact HTTP POST count at the collector per violation.** Reporting may be batched, throttled, delayed, or unsupported in a browser. Test browsers via runtime behavior and events; test collectors via dedicated integration tests, supplemented by an end-to-end reporting smoke test in target browsers when appropriate.
 
-## 12. Nonce: kiểm thử sự khớp trong cùng response và tính mới
+## 12. Nonce: Testing Same-Response Matching and Freshness
 
-Test chỉ có:
+A test checking only:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-REQUEST_VALUE'
 ~~~
 
-không chứng minh nonce đang hoạt động an toàn. Cần kiểm tra:
+does not prove nonces work securely. Verify:
 
-1. Nonce thật được sinh ngẫu nhiên mạnh, mới cho **mỗi response HTML cần nonce**.
-2. CSP header và thẻ `<script>`/`<style>` tin cậy có **cùng nonce** trong response ấy.
-3. Script với nonce khớp chạy, script không có nonce hoặc nonce sai bị chặn.
-4. Hai request HTML độc lập có nonce khác nhau với xác suất rất cao.
-5. Proxy/cache không dùng lại một HTML có nonce cũ hoặc thay header mà không thay body.
+1. A real nonce is generated with strong randomness, fresh for **each HTML response needing a nonce**.
+2. The CSP header and trusted `<script>`/`<style>` tags share **the same nonce** in that response.
+3. Scripts with a matching nonce run; scripts lacking a nonce or with a wrong nonce are blocked.
+4. Two independent HTML requests produce different nonces with overwhelming probability.
+5. Proxies/caches never replay HTML carrying a stale nonce or swap headers without updating the body.
 
-Ví dụ Playwright giả định có route `/csp-nonce-lab` sinh nonce động:
+Playwright example assuming `/csp-nonce-lab` generates dynamic nonces:
 
 ~~~javascript
-test("header và HTML cùng nonce; response sau có nonce mới", async ({ page }) => {
+test("header and HTML share nonce; subsequent response gets fresh nonce", async ({ page }) => {
   const first = await page.goto("http://localhost:8080/csp-nonce-lab");
   const policyA = first.headers()["content-security-policy"];
   const htmlA = await first.text();
@@ -613,7 +613,7 @@ test("header và HTML cùng nonce; response sau có nonce mới", async ({ page 
   const nonceA = matchA[1];
   expect(htmlA).toContain('nonce="' + nonceA + '"');
 
-  // Reload phải thực sự lấy HTTP response mới; kiểm soát cache của route.
+  // Reload must fetch a genuinely new HTTP response; control route caching.
   const second = await page.reload();
   const policyB = second.headers()["content-security-policy"];
   const htmlB = await second.text();
@@ -626,208 +626,208 @@ test("header và HTML cùng nonce; response sau có nonce mới", async ({ page 
 });
 ~~~
 
-Đây là test **quan hệ header–HTML**; cần thêm test script có nonce **thực sự chạy**, script không nonce bị chặn. Hai CSP thực thi khác nhau có thể khiến script nonce khớp một policy vẫn bị policy còn lại chặn.
+This tests the **header–HTML contract**; pair it with tests confirming nonced scripts **actually execute** and un-nonced scripts are blocked. Two different enforcing CSPs can cause a script whose nonce matches one policy to still be blocked by the other.
 
-**Lưu ý đặc thù DOM:** một số browser che giá trị nonce khi gọi `element.getAttribute("nonce")`; thuộc tính IDL `element.nonce` có thể cho giá trị phù hợp. So sánh với HTML **nguyên response** như trên giúp tránh nhầm với cách trình duyệt biểu diễn thuộc tính.
+**DOM quirk note:** some browsers mask nonce values from `element.getAttribute("nonce")`; the IDL property `element.nonce` may expose it as expected. Comparing against **raw response HTML** as above avoids browser attribute-hiding quirks.
 
-Với HTML động chứa nonce, nên kiểm soát shared cache. Hai request độc lập không nên nhận lại nguyên một HTML đã cache với nonce cũ; việc quay lại trang bằng *back-forward cache* có thể khôi phục document hiện có chứ không chứng minh server đã gửi response mới.
+For dynamic HTML containing nonces, govern shared caching. Two independent requests must never receive the exact same cached HTML carrying an old nonce; revisiting a page via *back-forward cache* can restore an existing document rather than proving the server sent a fresh response.
 
-## 13. Hash: nội dung thực tế phải khớp từng ký tự
+## 13. Hash: Actual Content Must Match Character-for-Character
 
-Với script cố định:
+For a static script:
 
 ~~~html
 <script>window.appReady = true;</script>
 ~~~
 
-server có thể khai báo CSP hash:
+the server can declare a CSP hash:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'sha256-ACTUAL_BASE64_DIGEST'
 ~~~
 
-`ACTUAL_BASE64_DIGEST` là **placeholder**, phải được thay bằng digest Base64 thật của chuỗi `window.appReady = true;`. Hash không gồm thẻ mở/đóng, không phải dạng hex. Khi template formatter, minifier, CDN hoặc build tool thêm whitespace hay đổi code, digest có thể không còn khớp.
+`ACTUAL_BASE64_DIGEST` is a **placeholder** and must be replaced with the real Base64 digest of `window.appReady = true;`. Hashes exclude opening/closing tags and are not hex strings. When template formatters, minifiers, CDNs, or build tools add whitespace or alter code, digests can stop matching.
 
-| Phép thử | Kết quả cần xác minh trên browser |
+| Test | What to Verify in the Browser |
 |---|---|
-| Script inline có nội dung đúng hash | Chạy nếu không có policy khác chặn |
-| Nội dung thay đổi mà policy chưa đổi hash | Bị chặn nếu không có cách cho phép khác |
-| Hash đặt trong `script-src` nhưng có `script-src-elem` riêng | Phải xem directive thực sự kiểm soát script |
-| Hash của `<script>` nhưng `onclick` không được cấp phép | Handler vẫn bị chặn |
-| CDN thay nội dung script inline sau build | Có thể gây lỗi CSP trên đường public |
+| Inline script whose content matches the hash | Runs if no other policy blocks it |
+| Content changes while policy keeps old hash | Blocked if no other allowance applies |
+| Hash placed in `script-src` while `script-src-elem` is separate | Must inspect the directive actually governing scripts |
+| Hash of `<script>` while `onclick` is unauthorized | Handler remains blocked |
+| CDN alters inline script content post-build | Can trigger CSP failures on public paths |
 
-Một server-side integration test có thể băm lại nội dung trong **HTML đã render** và đối chiếu CSP. Nhưng browser test vẫn cần xác minh script thực thi trong ca đúng hash và bị chặn trong ca lệch hash. Chỉ thấy `'sha256-'` trong header không đủ.
+A server-side integration test can re-hash content inside **rendered HTML** and match it against CSP. Still, browser tests are required to confirm execution on matching hashes and blocking on mismatched hashes. Simply seeing `'sha256-'` in the header is insufficient.
 
-## 14. Test đúng loại tài nguyên và directive thực sự có hiệu lực
+## 14. Testing the Exact Resource Type and Effective Directive
 
-CSP kiểm soát nhiều nhóm tài nguyên và hành vi khác nhau. Không suy ra từ tên host rằng mọi request đều dùng cùng một directive:
+CSP governs distinct resource types and behaviors. Never infer from a hostname that all requests go through the same directive:
 
-| Hành vi | Directive CSP cần xem | Dấu hiệu browser phù hợp |
+| Behavior | CSP Directive to Inspect | Appropriate Browser Signal |
 |---|---|---|
-| `<script src>` | `script-src-elem` → `script-src` → `default-src` | Script chạy/bị từ chối |
-| `<script>` inline | `script-src-elem` → `script-src` | Inline code có/không có hiệu ứng |
-| `onclick`/`onerror` | `script-src-attr` → `script-src` | Handler chạy/bị từ chối |
+| `<script src>` | `script-src-elem` → `script-src` → `default-src` | Script runs / is refused |
+| Inline `<script>` | `script-src-elem` → `script-src` | Inline code effect / no effect |
+| `onclick`/`onerror` | `script-src-attr` → `script-src` | Handler runs / is refused |
 | Stylesheet/`<style>` | `style-src-elem` → `style-src` | Computed style |
-| `style="..."` | `style-src-attr` → `style-src` | Style attribute có/không hiệu lực |
-| `<img>` và CSS background image | `img-src` → `default-src` | Ảnh hiển thị, violation phù hợp |
-| Font `@font-face` | `font-src` → `default-src` | Font thực sự tải và được sử dụng |
-| `fetch`/XHR | `connect-src` → `default-src` | Violation kết nối + Network |
-| WebSocket/SSE/Beacon | `connect-src` → `default-src` | Browser cho/không cho kết nối |
-| HTML form submit | `form-action` | Submit đến đích hợp lệ/không hợp lệ |
-| `<base href>` | `base-uri` | `document.baseURI` và URL tương đối |
-| Iframe tải bởi trang | `frame-src` và fallback tương ứng | Frame xuất hiện/bị chặn |
-| Trang bị website khác nhúng | `frame-ancestors` | Trang cha được/không được nhúng |
+| `style="..."` | `style-src-attr` → `style-src` | Style attribute applies / fails |
+| `<img>` and CSS background image | `img-src` → `default-src` | Image displays, matching violation |
+| `@font-face` font | `font-src` → `default-src` | Font actually downloads and renders |
+| `fetch`/XHR | `connect-src` → `default-src` | Connection violation + Network |
+| WebSocket/SSE/Beacon | `connect-src` → `default-src` | Browser allows / blocks connection |
+| HTML form submit | `form-action` | Submits to valid / invalid destination |
+| `<base href>` | `base-uri` | `document.baseURI` and relative URLs |
+| Iframe loaded by page | `frame-src` and matching fallback | Frame loads / is blocked |
+| Page embedded by another website | `frame-ancestors` | Parent page can / cannot frame it |
 
-Lưu ý: `base-uri`, `form-action` và `frame-ancestors` **không tự fallback từ `default-src`**. Vì thế test chỉ kiểm tra `default-src 'none'` không chứng minh các hành vi này bị giới hạn.
+Note: `base-uri`, `form-action`, and `frame-ancestors` **do not fall back from `default-src`**. Hence tests checking only `default-src 'none'` do not prove those behaviors are restricted.
 
-### 14.1. WebSocket và SSE
+### 14.1. WebSocket and SSE
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 const ws = new WebSocket("wss://events.example.net/live");
 const events = new EventSource("https://api.example.net/events");
 ~~~
 
-Hai kết nối thuộc phạm vi `connect-src`. Khi chúng **không** nằm trong allowlist, test nên kiểm tra violation. Khi đã được CSP cho phép, browser vẫn có thể không kết nối do proxy không hỗ trợ WebSocket upgrade, WSS/TLS, CORS của SSE, authentication hoặc server từ chối Origin.
+Both connections fall under `connect-src`. When they are **not** in the allowlist, tests should verify violations. Once allowed by CSP, the browser can still fail to connect if a proxy breaks WebSocket upgrades, WSS/TLS fails, SSE lacks CORS, authentication fails, or the server rejects `Origin`.
 
-**CSP ở frontend không thay thế kiểm tra Origin trên WebSocket server.** Một website khác không chịu CSP của ứng dụng bạn. Nếu thử cross-site WebSocket hijacking trong lab, kiểm tra quyết định từ server riêng biệt với CSP của trang đang phát kết nối.
+**Frontend CSP does not replace Origin validation on WebSocket servers.** Another website is not subject to your app's CSP. When testing cross-site WebSocket hijacking in a lab, verify the server's rejection decision independently of the connecting page's CSP.
 
-### 14.2. Font và canvas
+### 14.2. Fonts and Canvas
 
-Một CDN font đã được `font-src` cho phép vẫn có thể bị **CORS** chặn. Ảnh cross-origin đã được `img-src` cho phép và hiển thị trên trang vẫn có thể khiến canvas bị *tainted* nếu JavaScript cố đọc pixel mà ảnh không được tải theo chế độ CORS phù hợp.
+A font CDN allowed by `font-src` can still be blocked by **CORS**. A cross-origin image allowed by `img-src` and displayed visibly on the page can still *taint* a canvas if JavaScript attempts pixel reads without loading the image under proper CORS mode.
 
-Test nên tách:
+Tests should separate:
 
-1. CSP cho phép URL tài nguyên hay không.
-2. Browser có tải được response HTTP đúng định dạng hay không.
-3. CORS/khả năng đọc dữ liệu có được phép hay không.
-4. Giao diện/nghiệp vụ đã dùng tài nguyên thành công hay chưa.
+1. Whether CSP permits the resource URL.
+2. Whether the browser fetches a properly formatted HTTP response.
+3. Whether CORS/data-reading permissions succeed.
+4. Whether the UI/feature actually uses the resource successfully.
 
-## 15. Test form-action và base-uri trên những trang riêng
+## 15. Testing form-action and base-uri on Dedicated Pages
 
-Hai directive này đặc biệt dễ bị bỏ qua vì chúng không có fallback từ `default-src`.
+These two directives are especially easy to overlook because they have no fallback from `default-src`.
 
-### 15.1. Form submit
+### 15.1. Form Submit
 
-Trang demo:
+Demo page:
 
 ~~~html
 <form id="internal-form" action="/csp-lab/submit" method="post">
   <input name="memo" value="demo">
-  <button type="submit">Gửi nội bộ</button>
+  <button type="submit">Submit internal</button>
 </form>
 
 <form id="outside-form"
       action="https://outside.example.invalid/submit"
       method="post">
   <input name="memo" value="demo">
-  <button type="submit">Gửi ngoài origin</button>
+  <button type="submit">Submit external</button>
 </form>
 ~~~
 
-Với `form-action 'self'`, browser không được phép submit tới host ngoài allowlist. Kết quả cần được chứng minh bằng **violation `form-action`**, không phải riêng việc browser không điều hướng do host test không tồn tại.
+With `form-action 'self'`, the browser is forbidden from submitting to hosts outside the allowlist. Prove the result with a **`form-action` violation**, not merely because navigation failed on a non-existent test host.
 
-Một nút `<button formaction="...">` có thể thay đích submit so với `action` của form. Nếu sản phẩm dùng thuộc tính này, phải thử cả đích thực sự được chọn.
+A `<button formaction="...">` can override the form's `action` destination. If the product uses that attribute, test every effective chosen destination.
 
-**CSP không phải CSRF protection.** Một POST cùng origin có thể được CSP cho phép nhưng Spring Security trả HTTP 403 vì thiếu CSRF token. Với test nghiệp vụ hợp lệ, chuẩn bị token và authentication phù hợp, không tắt CSRF toàn ứng dụng chỉ để làm test xanh.
+**CSP is not CSRF protection.** A same-origin POST can be allowed by CSP yet receive HTTP 403 from Spring Security due to a missing CSRF token. For valid functional tests, supply proper tokens and authentication rather than disabling CSRF app-wide just to make tests pass.
 
 ### 15.2. Base URI
 
-Một trang test có:
+A test page has:
 
 ~~~html
 <head>
   <base href="https://outside.example.invalid/assets/">
 </head>
 <body>
-  <a id="relative-link" href="help">Trợ giúp</a>
+  <a id="relative-link" href="help">Help</a>
 </body>
 ~~~
 
-Với `base-uri 'none'`, browser không được dùng base URL của thẻ này. Test nên đọc `document.baseURI`, địa chỉ đã phân giải của liên kết và violation `base-uri`. Không chỉ kiểm tra thẻ `<base>` có mặt trong DOM: CSP có thể từ chối việc **áp dụng** base URL nhưng không xóa phần tử.
+With `base-uri 'none'`, the browser must not apply this tag's base URL. Tests should inspect `document.baseURI`, the link's resolved address, and the `base-uri` violation. Do not merely check whether `<base>` exists in the DOM: CSP can refuse **applying** the base URL without deleting the element.
 
-Để thử nhất quán, dùng tài liệu chỉ có một thẻ `<base>` cần kiểm tra. Nếu đã có một thẻ base trước đó, việc thêm thẻ khác về sau có thể không ảnh hưởng URL do quy tắc thứ tự của HTML.
+For consistent testing, use a document containing only the single `<base>` tag under test. If an earlier base tag already exists, adding another later may have no URL effect due to HTML ordering rules.
 
-## 16. frame-src và frame-ancestors là hai hướng kiểm thử khác nhau
+## 16. frame-src and frame-ancestors Test Two Opposite Directions
 
 ~~~text
-Trang A --<iframe src=B>--> Trang B
-    frame-src của A kiểm soát A tải B.
-    frame-ancestors của B kiểm soát ai được phép nhúng B.
+Page A --<iframe src=B>--> Page B
+    A's frame-src controls whether A loads B.
+    B's frame-ancestors controls who is allowed to embed B.
 ~~~
 
-Nếu trang B trả:
+If Page B returns:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-hãy tạo trang A ở một origin thử nghiệm được kiểm soát và thử nhúng B. Kết quả mong đợi: browser từ chối hiển thị B trong frame theo `frame-ancestors`.
+host Page A on a controlled test origin and attempt to embed B. Expected outcome: the browser refuses to render B inside the frame due to `frame-ancestors`.
 
-**Thiết kế đối chứng:** nếu trang A đồng thời có `frame-src 'none'`, chính A đã ngăn việc tải iframe trước khi chính sách của B được đánh giá đầy đủ. Muốn đánh giá `frame-ancestors` của B, trang A phải có policy cho phép thử nhúng.
+**Control setup:** if Page A simultaneously has `frame-src 'none'`, A itself blocks loading the iframe before B's policy is fully evaluated. To verify B's `frame-ancestors`, Page A must have a policy allowing the embedding attempt.
 
-`frame-ancestors` phải được kiểm thử bằng **CSP thực thi**. Không suy rằng việc không thấy report trong Report-Only chứng minh bảo vệ chống clickjacking có hiệu lực.
+`frame-ancestors` must be tested using **enforcing CSP**. Never assume that seeing no reports in Report-Only proves clickjacking protection works.
 
-## 17. Phân biệt CSP với lỗi mạng và các cơ chế Spring Security khác
+## 17. Separating CSP from Network Errors and Other Spring Security Mechanisms
 
-| Triệu chứng | Dấu hiệu CSP | Những nguyên nhân khác cần kiểm tra |
+| Symptom | CSP Signal | Other Causes to Check |
 |---|---|---|
-| `fetch` thất bại | `connect-src` violation có `enforce` | CORS, DNS, TLS, server 401/403/500 |
-| WebSocket không mở | `connect-src` violation | Upgrade proxy, WSS, Origin, authentication |
-| Form POST thất bại | `form-action` violation | CSRF token, quyền, route, server |
-| JS không chạy | `script-src` hoặc `script-src-elem` violation | MIME sai, 404, module import lỗi, syntax error |
-| Handler không chạy | `script-src-attr` violation | Click không xảy ra, code có lỗi |
-| CSS không áp dụng | `style-src` violation | CSS selector, specificity, 404 |
-| Font không hiện | `font-src` violation | CORS font, thiếu glyph, file lỗi |
-| Ảnh không hiện | `img-src` violation | CDN 404, URL ký hết hạn, file hỏng |
-| Iframe trắng | `frame-src`/`frame-ancestors` violation | `X-Frame-Options`, iframe sandbox, HTTP error |
-| HTTPS page tải HTTP | Có thể có policy CSP liên quan | Browser chặn mixed content độc lập |
+| `fetch` fails | `connect-src` violation with `enforce` | CORS, DNS, TLS, server 401/403/500 |
+| WebSocket fails to open | `connect-src` violation | Proxy upgrade, WSS, Origin, authentication |
+| Form POST fails | `form-action` violation | CSRF token, permissions, route, server |
+| JS does not run | `script-src` or `script-src-elem` violation | Wrong MIME, 404, module import failure, syntax error |
+| Handler does not run | `script-src-attr` violation | Click did not fire, buggy code |
+| CSS does not apply | `style-src` violation | CSS selector, specificity, 404 |
+| Font missing | `font-src` violation | Font CORS, missing glyphs, broken file |
+| Image missing | `img-src` violation | CDN 404, expired signed URL, corrupt file |
+| Blank iframe | `frame-src`/`frame-ancestors` violation | `X-Frame-Options`, iframe sandbox, HTTP error |
+| HTTPS page loads HTTP | Related CSP policy may exist | Browser blocks mixed content independently |
 
-Một vài cơ chế cùng tác động. Ví dụ CSP của HTML có `connect-src 'self'` không cho API bên ngoài, nên dù API CORS đã cấu hình đúng thì browser vẫn không kết nối. Ngược lại, thêm API vào `connect-src` không tự sửa header CORS của API.
+Several mechanisms interact at once. For instance, if HTML's CSP has `connect-src 'self'` disallowing an external API, the browser still will not connect even if API CORS is configured properly. Conversely, adding the API to `connect-src` does not fix missing CORS headers on the API.
 
-Đối với response HTML qua reverse proxy TLS, hãy phân biệt origin công khai của browser với địa chỉ upstream nội bộ. `'self'` được browser xét theo origin của tài liệu đang mở, không phải theo tên container Spring trong mạng nội bộ.
+For HTML responses behind a TLS reverse proxy, distinguish the browser's public origin from internal upstream addresses. `'self'` is evaluated by the browser against the open document's origin, not against internal Spring container names.
 
-**Không tắt CORS, CSRF, HSTS, cookie/session protection hoặc HTTP firewall để giải quyết một thất bại của bài test CSP.** Cần xác định nguyên nhân thật, sau đó sửa đúng lớp.
+**Never disable CORS, CSRF, HSTS, cookie/session protection, or HTTP firewall to resolve a failing CSP test.** Pinpoint the real root cause and fix the right layer.
 
-## 18. Test qua proxy/CDN: vì sao origin PASS nhưng public FAIL?
+## 18. Testing Behind Proxies/CDNs: Why Origin PASSES Yet Public FAILS?
 
-Spring Security có thể trả:
+Spring Security might return:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-ONE_RESPONSE_NONCE'
 ~~~
 
-trong khi proxy thêm:
+while the proxy adds:
 
 ~~~http
 Content-Security-Policy: script-src 'self'
 ~~~
 
-Nếu browser nhận **hai CSP thực thi**, script inline có nonce hợp lệ với policy thứ nhất vẫn có thể bị policy thứ hai chặn. Một test MockMvc chỉ thấy CSP ở Spring sẽ không phát hiện trường hợp này.
+If the browser receives **two enforcing CSPs**, an inline script carrying a valid nonce for the first policy can still be blocked by the second policy. A MockMvc test inspecting only Spring's CSP will miss this issue.
 
-| Điểm đo | Phương pháp | Điều cần xác minh |
+| Measurement Point | Method | What to Verify |
 |---|---|---|
-| **Origin** | MockMvc, WebTestClient hoặc HTTP tới upstream trong staging | Header do Spring sinh |
-| **Public path** | Playwright, DevTools, HTTP client qua proxy/CDN | Tất cả CSP cuối cùng và body HTML được phục vụ |
-| **Cache hit** | GET lặp có kiểm soát, theo dõi cache metadata | HTML và header cùng version, không tái dùng nonce trái thiết kế |
-| **Cache miss** | Request qua edge với cache đã kiểm soát | Kết quả nhất quán với origin |
-| **Trang lỗi** | 404/500, login, redirect | Trang HTML đích vẫn có bảo vệ phù hợp |
+| **Origin** | MockMvc, WebTestClient, or HTTP to staging upstream | Headers emitted by Spring |
+| **Public path** | Playwright, DevTools, HTTP client via proxy/CDN | All final CSPs and served HTML body |
+| **Cache hit** | Controlled repeated GETs monitoring cache metadata | HTML and header share version; no unintended nonce reuse |
+| **Cache miss** | Request through edge with controlled cache state | Matches origin output |
+| **Error pages** | 404/500, login, redirects | Target HTML pages still carry proper protection |
 
-### Hai lỗi cache nonce thường gặp
+### Two Common Nonce Caching Bugs
 
-1. **CDN phát lại toàn bộ header và body** có nonce cũ: script có thể vẫn chạy, nhưng nonce không còn mới cho từng response được phục vụ.
-2. **CDN trả body cũ nhưng proxy thay header nonce mới**: thẻ script có nonce cũ không khớp CSP, nên bị từ chối.
+1. **CDN replays both headers and body** with an old nonce: the script may keep running, yet the nonce is no longer fresh per served response.
+2. **CDN serves stale body while proxy swaps in a new nonce header**: script tags carry the old nonce that mismatches CSP and get rejected.
 
-Kiểm tra bằng hai **HTTP request HTML mới thật sự**, không dùng việc quay lại trang từ *back-forward cache* rồi suy ra server đã phục vụ response mới.
+Verify with two **genuinely new HTML HTTP requests**, rather than navigating back via *back-forward cache* and assuming the server returned a fresh response.
 
-### ETag và 304
+### ETag and 304
 
-Khi browser nhận `304 Not Modified`, nó có thể kết hợp metadata của response với nội dung đã cache theo quy tắc HTTP. Đừng chỉ đọc response 304 không body rồi kết luận nonce/hash khớp hay không. Cần xác định **HTML thực được browser sử dụng**, policy cuối cùng và cache version.
+When the browser receives `304 Not Modified`, it can combine response metadata with cached body content per HTTP rules. Never inspect a bodyless 304 response alone and conclude whether nonces/hashes match. Identify **the actual HTML used by the browser**, the final policy, and the cache version.
 
-Với HTML cá nhân hóa có nonce, cân nhắc tránh shared cache bằng cache policy phù hợp (ví dụ `Cache-Control: no-store` khi hệ thống yêu cầu). Với HTML tĩnh và script ngoài hoặc CSP hash cho code cố định, cache thường đơn giản hơn.
+For personalized HTML carrying nonces, consider avoiding shared caches via appropriate cache policies (e.g., `Cache-Control: no-store` when required). For static HTML with external scripts or CSP hashes on immutable code, caching is generally simpler.
 
-### Multiple policies và Report-Only
+### Multiple Policies and Report-Only
 
 ~~~http
 Content-Security-Policy: script-src 'self' https://static.example.net
@@ -835,121 +835,121 @@ Content-Security-Policy: script-src 'self'
 Content-Security-Policy-Report-Only: script-src 'none'
 ~~~
 
-Script từ CDN có thể bị chính sách thực thi thứ hai chặn dù chính sách thứ nhất cho. Policy Report-Only chỉ ghi nhận theo phạm vi hỗ trợ. Khi test, cần ghi toàn bộ header và `disposition`, không chỉ lấy một giá trị và giả định “header cuối cùng ghi đè header trước”.
+A script from the CDN can be blocked by the second enforcing policy even though the first allows it. The Report-Only policy only logs within its supported scope. When testing, record all headers and `disposition` values rather than reading one value and assuming "the last header overrides earlier ones."
 
-## 19. Tổ chức test CI và giảm trường hợp giả
+## 19. Organizing CI Tests and Reducing Flakiness
 
-Nên tách các lớp thử nghiệm theo thời điểm và chi phí:
+Separate test tiers by timing and cost:
 
-| Loại test | Khi nào chạy | Điểm quan trọng |
+| Test Type | When to Run | Key Focus |
 |---|---|---|
-| Header unit/integration | Mỗi thay đổi security config | Route HTML, header type, directive |
-| Browser smoke | Mỗi frontend build | JS/CSS/ảnh hợp lệ hoạt động, inline bị chặn |
-| Browser CSP matrix | Trước rollout chính sách | Các directive và nhiều trình duyệt |
-| Nonce/hash contract | Khi đổi SSR/template/build/cache | Header–body cùng response; nonce mới; hash đúng |
-| Proxy/CDN integration | Trên staging trước production | CSP cuối cùng, 200/302/404/304, cache |
-| Luồng nghiệp vụ E2E | Trước/sau enforcement | Login, checkout, upload, API, SSO |
+| Header unit/integration | Every security config change | HTML routes, header types, directives |
+| Browser smoke | Every frontend build | Valid JS/CSS/images work; inline blocked |
+| Browser CSP matrix | Before policy rollout | Directives across multiple browsers |
+| Nonce/hash contract | When changing SSR/templates/build/cache | Header–body same response; fresh nonce; valid hash |
+| Proxy/CDN integration | On staging before production | Final CSP, 200/302/404/304, caching |
+| End-to-end business flows | Before/after enforcement | Login, checkout, upload, API, SSO |
 
-Playwright có thể cấu hình các engine Chromium, Firefox, WebKit cho những browser mà sản phẩm hỗ trợ. Tuy nhiên, **độ hỗ trợ của CSP Level 3, Reporting API và chi tiết sự kiện có thể khác nhau**. Không giả định một test PASS trên Chromium đại diện mọi browser.
+Playwright can target Chromium, Firefox, and WebKit engines for the browsers your product supports. However, **support for CSP Level 3, the Reporting API, and event details can differ**. Never assume a PASS on Chromium represents every browser.
 
-Để giảm flaky test:
+To reduce flaky tests:
 
-- Dùng fixture tài nguyên và endpoint do nhóm phát triển quản lý; không phụ thuộc CDN công khai để kiểm tra positive control.
-- Không assert nguyên văn chuỗi Console hoặc thứ tự các sự kiện violation khi trang tải song song.
-- Không dùng sleep cố định thay cho việc chờ trạng thái DOM, request hoặc sự kiện.
-- Không yêu cầu collector nhận đúng một POST với mỗi violation vì báo cáo có thể gửi bất đồng bộ hoặc bị gộp.
-- Thiết lập test data và quyền truy cập phù hợp; không dùng tài khoản sản xuất hoặc dữ liệu nhạy cảm thật.
-- Test nonce phải kiểm soát cache và đọc đúng HTTP response mới.
-- Đặt tên test theo bằng chứng thật, ví dụ `blocksUnapprovedInlineScript`, không đặt `preventsEveryXss`.
-- Khi test frame/cross-origin/WebSocket, dùng môi trường test nhiều origin có cấu hình rõ ràng.
+- Use fixtures and endpoints managed by your team; never depend on public CDNs for positive controls.
+- Never assert exact Console strings or violation event ordering during parallel loads.
+- Never use fixed sleeps instead of waiting for DOM state, requests, or events.
+- Never require collectors to receive exactly one POST per violation, since reports can arrive asynchronously or batched.
+- Set up proper test data and permissions; never use production accounts or real sensitive data.
+- Nonce tests must control caching and inspect genuinely fresh HTTP responses.
+- Name tests after real evidence, e.g., `blocksUnapprovedInlineScript`, not `preventsEveryXss`.
+- When testing frames/cross-origin/WebSockets, use a clearly configured multi-origin test setup.
 
-## 20. Chẩn đoán test sai và điều chỉnh đúng nguyên nhân
+## 20. Diagnosing Flawed Tests and Fixing Root Causes
 
-| Kết quả quan sát | Nguy cơ kết luận sai | Cách kiểm chứng lại |
+| Observed Result | Risk of Wrong Conclusion | How to Re-Verify |
 |---|---|---|
-| Header chứa `script-src 'self'` | Tưởng inline chắc chắn bị chặn | Đo DOM và violation thực thi |
-| Script không chạy | Tưởng CSP đã bảo vệ | Kiểm tra request JS, 404, syntax, MIME và Console |
-| Fetch ngoài thất bại | Tưởng do `connect-src` | Kiểm tra `effectiveDirective` và `disposition` |
-| Ảnh ngoài không hiển thị | Tưởng do `img-src` | Kiểm tra CSP event và Network |
-| Listener không nhận event | Tưởng không có vi phạm | Đăng ký sớm; kiểm tra browser support |
-| Report-Only báo vi phạm | Tưởng đã chặn | Test hiệu ứng và enforced CSP riêng |
-| CSP collector không nhận POST | Tưởng policy không hoạt động | Kiểm tra collector, báo cáo async, browser support |
-| Nonce đúng với một header | Tưởng script chắc chắn chạy | Kiểm tra CSP thứ hai và thực thi browser |
-| Back navigation giữ nonce cũ | Tưởng CDN dùng lại nonce | Phân biệt bfcache với HTTP reload |
-| CSS inline không làm đổi giao diện | Tưởng style bị chặn | Dùng computed style đối chứng và violation |
-| Form cùng origin trả 403 | Tưởng `form-action` chặn | Kiểm tra CSRF/authorization ở server |
-| Origin test PASS, public FAIL | Tưởng Spring code sai | Kiểm tra proxy, CDN, cache và error page |
-| Trên một browser PASS | Tưởng đã đủ hỗ trợ | Thử browser mục tiêu khác |
-| Nhiều report từ URL lạ | Tưởng cần thêm domain vào CSP | Xác minh tính năng, extension và độ tin cậy nguồn |
+| Header contains `script-src 'self'` | Assuming inline scripts are definitely blocked | Measure DOM and enforcing violations |
+| Script does not run | Assuming CSP protected the page | Check JS request, 404, syntax, MIME, and Console |
+| External fetch fails | Assuming `connect-src` blocked it | Check `effectiveDirective` and `disposition` |
+| External image fails to show | Assuming `img-src` blocked it | Check CSP events and Network |
+| Listener captures no events | Assuming no violation happened | Attach early; check browser support |
+| Report-Only reports violation | Assuming it already blocked | Test runtime effect and enforcing CSP separately |
+| CSP collector gets no POST | Assuming policy is inactive | Check collector, async reporting, browser support |
+| Nonce matches one header | Assuming script definitely runs | Check for a second CSP and browser execution |
+| Back navigation keeps old nonce | Assuming CDN reused nonces | Distinguish bfcache from HTTP reload |
+| Inline CSS fails to change UI | Assuming style was blocked | Use reference computed style and violation |
+| Same-origin form returns 403 | Assuming `form-action` blocked it | Check CSRF/authorization on server |
+| Origin test PASSES, public FAILS | Assuming Spring code is wrong | Inspect proxy, CDN, cache, and error pages |
+| PASSES on one browser | Assuming coverage is complete | Test other target browsers |
+| Many reports from odd URLs | Assuming domain needs adding to CSP | Verify features, extensions, and source trust |
 
-### Quy trình debug bốn bước
+### Four-Step Debugging Workflow
 
-1. **Xác định hành vi:** mã không chạy, request thất bại, trang không hiển thị hay luồng nghiệp vụ lỗi?
-2. **Đọc nguyên nhân có cấu trúc:** `effectiveDirective`, `disposition`, status HTTP, lỗi Console và network.
-3. **Chọn đối chứng:** cùng loại tài nguyên ở nguồn được cấp phép có hoạt động không?
-4. **Theo đường response:** HTML, security chain, proxy, cache, trình duyệt và phiên bản policy nào tạo kết quả?
+1. **Identify the behavior:** did code fail to run, a request fail, the page fail to render, or a business flow break?
+2. **Read structured causes:** `effectiveDirective`, `disposition`, HTTP status, Console errors, and network traces.
+3. **Use controls:** does the exact same resource type from an allowed source work?
+4. **Trace the response path:** which HTML, security chain, proxy, cache, browser, and policy version produced the result?
 
-Chỉ sau đó quyết định sửa code, CSP source list, cấu hình API hay hạ tầng. Đặc biệt không tự động thêm domain xuất hiện trong violation vào allowlist.
+Only then decide whether to update code, CSP source lists, API settings, or infrastructure. Above all, never automatically add domains seen in violations to allowlists.
 
-## 21. Mẫu báo cáo kết quả kiểm thử bảo mật
+## 21. Sample Security Test Report Template
 
-Để kiểm tra có thể review, báo cáo nên ghi rõ môi trường và bằng chứng:
+For reviewable testing, reports should specify environment and evidence:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Route | `GET /csp-lab` |
-| Môi trường | Staging qua reverse proxy |
-| Browser | Chromium bản CI đã cấu hình |
-| CSP thực thi | `script-src 'self'; script-src-attr 'none'` |
-| Report-Only | Không hoặc phiên bản candidate riêng |
-| Đối chứng dương tính | JS cùng origin đặt `external-status = external ok` |
-| Đối chứng âm tính | Script inline không đặt `dataset.inlineScript` |
+| Environment | Staging behind reverse proxy |
+| Browser | Configured CI Chromium build |
+| Enforcing CSP | `script-src 'self'; script-src-attr 'none'` |
+| Report-Only | None, or separate candidate version |
+| Positive control | Same-origin JS sets `external-status = external ok` |
+| Negative control | Inline script does not set `dataset.inlineScript` |
 | CSP violation | `script-src-elem`/`script-src`, `disposition: "enforce"` |
-| Kết quả API nội bộ | GET ping HTTP 200, giao diện đổi trạng thái |
-| Kết luận | PASS cho **các hành vi đã định nghĩa**, không bảo đảm chống mọi XSS |
+| Internal API result | GET ping HTTP 200, UI updates status |
+| Conclusion | PASS for **defined behaviors**, does not guarantee against all XSS |
 
-Nếu FAIL, ghi thêm header CSP cuối cùng, URL route, browser/version, resource/network status, chính sách nào đã chặn và khác biệt giữa origin/public path. Không log token, cookie, thông tin cá nhân hoặc toàn bộ query string không cần thiết.
+If FAIL, also record the final CSP headers, route URL, browser/version, resource/network status, which policy blocked it, and differences between origin and public paths. Never log tokens, cookies, personal data, or unnecessary full query strings.
 
-**Một browser test PASS không chứng minh toàn bộ hệ thống an toàn:** JavaScript được cấp phép vẫn có thể chứa DOM XSS, endpoint cùng origin có thể thiếu authorization, và các kênh khác (ảnh, form, iframe) có thể cần directive riêng. CSP phải được kết hợp với kiểm tra code, escape/sanitize HTML, CORS, CSRF, HSTS, HTTP firewall và session protection.
+**A passing browser test does not prove the entire system is secure:** authorized JavaScript can still contain DOM XSS, same-origin endpoints can lack authorization, and other channels (images, forms, iframes) may require dedicated directives. CSP must combine with code review, HTML escaping/sanitization, CORS, CSRF, HSTS, HTTP firewall, and session protection.
 
-## 22. Bài thực hành tổng hợp
+## 22. Capstone Practice Exercise
 
-**Bối cảnh:** Một dashboard Spring Boot có test header CSP PASS, nhưng production đôi lúc chặn script và đôi lúc không. Hãy dùng trình duyệt thật để tìm nguyên nhân và chứng minh chính sách.
+**Context:** A Spring Boot dashboard has passing CSP header tests, yet production occasionally blocks scripts and occasionally does not. Use real browsers to find the cause and prove the policy.
 
-1. Dựng `/csp-lab` với script ngoài, script inline, handler inline, CSS ngoài/inline, ảnh hợp lệ và nút fetch.
-2. Cấu hình CSP thực thi qua Spring Security **Servlet**, rồi tạo cấu hình tương đương bằng **WebFlux**. Không tắt CSRF/CORS/session.
-3. Viết MockMvc/WebTestClient kiểm tra header của route HTML và giải thích test header chưa đủ.
-4. Mở DevTools, ghi lại hiệu ứng của từng loại tài nguyên và violation tương ứng.
-5. Dùng Playwright tự động xác nhận script ngoài chạy, inline script/handler bị chặn, fetch nội bộ thành công và fetch ngoài allowlist tạo violation.
-6. Tạo môi trường Report-Only riêng; so sánh `disposition: "report"` với `"enforce"` và kết quả script inline.
-7. Thêm trang nonce động; đọc header và HTML của **cùng response** và kiểm tra hai HTTP response độc lập có nonce khác nhau.
-8. Tạo script inline cố định với CSP hash; sửa whitespace mà chưa cập nhật hash để tạo ca âm tính.
-9. Thử `form-action`/`base-uri` trên trang riêng. Phân biệt form submit bị CSP chặn với POST trả 403 do CSRF.
-10. Thử iframe hoặc WebSocket nếu hệ thống có tính năng liên quan; kiểm tra cả chính sách browser và quyết định của server.
-11. Chạy đường public qua proxy/CDN test, tạo tình huống hai CSP thực thi hoặc cache body/header nonce không đồng bộ và xác định vì sao origin test không phát hiện.
-12. Tạo bảng báo cáo với browser, header thực nhận, hành vi, sự kiện CSP và kết quả E2E của các chức năng quan trọng.
+1. Build `/csp-lab` with an external script, inline script, inline handler, external/inline CSS, valid image, and fetch buttons.
+2. Configure enforcing CSP via Spring Security **Servlet**, then create an equivalent setup with **WebFlux**. Do not disable CSRF/CORS/session protections.
+3. Write MockMvc/WebTestClient tests checking the HTML route header and explain why header tests alone are insufficient.
+4. Open DevTools and record the runtime effect of each resource type alongside matching violations.
+5. Use Playwright to automatically assert that the external script runs, inline scripts/handlers are blocked, same-origin fetch succeeds, and unlisted fetch triggers a violation.
+6. Set up a separate Report-Only environment; compare `disposition: "report"` against `"enforce"` and inline script execution outcomes.
+7. Add a dynamic nonce page; read headers and HTML from **the same response** and verify two independent HTTP requests get distinct nonces.
+8. Create a static inline script with a CSP hash; alter whitespace without updating the hash to build a negative test case.
+9. Test `form-action`/`base-uri` on dedicated pages. Distinguish CSP-blocked form submissions from 403 POSTs caused by CSRF.
+10. Test iframes or WebSockets if relevant to the system; check both browser policy and server decisions.
+11. Route traffic through a test proxy/CDN public path, create two enforcing CSPs or desynchronized nonce body/headers, and show why origin-only tests missed it.
+12. Produce a summary report table with browser, received headers, behavior, CSP events, and E2E outcomes for critical features.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao assertion `containsString("script-src 'self'")` chưa chứng minh script inline bị chặn?
-2. Một script không chạy có thể do những lỗi nào ngoài CSP?
-3. Vì sao test cần cả script cùng origin chạy và script inline không được phép bị từ chối?
-4. `SecurityPolicyViolationEvent` có những trường nào giúp phân biệt enforcing với Report-Only?
-5. Vì sao listener đăng ký muộn có thể bỏ lỡ vi phạm lúc parser xử lý HTML?
-6. Vì sao một host không tồn tại không phải đối chứng đủ mạnh cho `connect-src`?
-7. Khi `script-src-attr` vắng hoặc không được browser hỗ trợ, directive nào có thể đóng vai trò fallback?
-8. Vì sao khi test nonce phải so sánh header và body của **cùng HTTP response**?
-9. Back/forward cache có khác HTTP cache hit như thế nào trong bài test nonce?
-10. Hash của script inline có thể mất khớp sau build/minify vì nguyên nhân gì?
-11. `form-action` có thay thế CSRF token không? Vì sao?
-12. `frame-src` và `frame-ancestors` kiểm soát hai hướng nhúng khác nhau như thế nào?
-13. Vì sao không bắt buộc collector phải nhận đúng một report cho mỗi vi phạm?
-14. Khi origin PASS nhưng browser qua CDN FAIL, cần kiểm tra những tầng nào?
-15. Một CSP thực thi thứ hai có thể từ chối script được policy thứ nhất cho phép không?
-16. Vì sao test trên một browser không đủ để kết luận CSP Level 3 hoạt động trên mọi browser?
+1. Why does `containsString("script-src 'self'")` fail to prove inline scripts are blocked?
+2. What errors other than CSP can prevent a script from running?
+3. Why do tests need both a same-origin script running and an unpermitted inline script being rejected?
+4. Which `SecurityPolicyViolationEvent` fields help distinguish enforcement from Report-Only?
+5. Why can a late-registered listener miss violations during HTML parsing?
+6. Why is a non-existent host not strong enough negative evidence for `connect-src`?
+7. When `script-src-attr` is absent or unsupported by a browser, which directive acts as fallback?
+8. Why must nonce tests compare headers and body from **the exact same HTTP response**?
+9. How does back/forward cache differ from an HTTP cache hit in nonce testing?
+10. Why can an inline script hash break after a build/minification step?
+11. Does `form-action` replace CSRF tokens? Why or why not?
+12. How do `frame-src` and `frame-ancestors` govern opposite embedding directions?
+13. Why should collectors not be required to receive exactly one report per violation?
+14. When origin PASSES yet browser-via-CDN FAILS, which layers should be inspected?
+15. Can a second enforcing CSP reject a script permitted by the first policy?
+16. Why is testing in a single browser insufficient to conclude CSP Level 3 works across all browsers?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**Kiểm tra chuỗi CSP header là cần thiết, nhưng không đủ.** Một bài kiểm thử CSP đáng tin phải chứng minh **tài nguyên hợp lệ hoạt động, hành vi không được cấp phép bị browser từ chối và chính sách thật sự nằm trên response HTML**. Hãy kết hợp MockMvc/WebTestClient với DevTools, `SecurityPolicyViolationEvent`, Playwright và kiểm thử nghiệp vụ. Violation có `disposition: "report"` chỉ cho biết quan sát; test enforcement phải xác nhận hành vi bị chặn thật.
+**Checking CSP header strings is necessary, yet insufficient.** A trustworthy CSP test suite must prove **legitimate resources work, unauthorized behaviors are rejected by browsers, and the policy actually sits on HTML responses**. Combine MockMvc/WebTestClient with DevTools, `SecurityPolicyViolationEvent`, Playwright, and functional testing. A violation with `disposition: "report"` only indicates observation; enforcement tests must verify real blocking.
 
-Khi dùng nonce/hash, kiểm tra **header và HTML của cùng response**, sau đó xác minh hành vi browser. Khi có reverse proxy/CDN hoặc nhiều CSP, hãy test **đường public cuối cùng** và cache, không chỉ cấu hình Spring. Phân biệt CSP với CORS, CSRF, authentication, DNS, HTTPS/HSTS và lỗi HTTP. Trong `SPRING_SECURITY_HTTP_PROTECTION`, CSP là lớp giảm thiểu rủi ro cần đi cùng xử lý HTML an toàn, HTTP firewall và bảo vệ session, không phải bằng chứng rằng mọi kiểu XSS đều đã bị loại trừ.
+When using nonces/hashes, inspect **both header and HTML from the same response**, then verify browser behavior. With reverse proxies/CDNs or multiple CSPs, test the **final public path** and caching, not just Spring configuration. Distinguish CSP from CORS, CSRF, authentication, DNS, HTTPS/HSTS, and HTTP errors. Within `SPRING_SECURITY_HTTP_PROTECTION`, CSP is a risk-mitigation layer complementing safe HTML handling, HTTP firewalls, and session protection—never proof that all XSS has been eliminated.

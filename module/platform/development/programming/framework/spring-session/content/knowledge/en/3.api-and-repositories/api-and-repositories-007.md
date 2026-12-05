@@ -1,44 +1,44 @@
-# ReactiveSessionRepository và hợp đồng bất đồng bộ
+# ReactiveSessionRepository and the Asynchronous Contract
 
-Spring Session cung cấp một lớp trừu tượng để ứng dụng quản lý phiên người dùng qua một kho lưu trữ. Với ứng dụng Servlet, mã ứng dụng thường làm việc qua `HttpSession` và một `SessionRepository` đồng bộ. Với ứng dụng reactive dùng Spring WebFlux, lớp tương ứng là `WebSession` và repository có hợp đồng bất đồng bộ là `ReactiveSessionRepository`.
+Spring Session provides an abstraction for applications to manage user sessions via a repository. In Servlet applications, application code typically interacts with `HttpSession` and a synchronous `SessionRepository`. In reactive applications using Spring WebFlux, the corresponding layer is `WebSession` and the repository has an asynchronous contract: `ReactiveSessionRepository`.
 
-`ReactiveSessionRepository` mô tả cách tạo, tìm, lưu và xóa một phiên bằng Reactor `Mono`. Hợp đồng này cho phép WebFlux kết hợp thao tác session với các thao tác I/O khác mà không phải chặn event loop để chờ kho dữ liệu. Khi chạy nhiều instance, các instance có thể cùng dùng một repository reactive đặt trên kho chia sẻ, chẳng hạn Redis được truy cập qua client reactive.
+`ReactiveSessionRepository` describes how to create, find, save, and delete a session using Reactor `Mono`. This contract lets WebFlux compose session operations with other I/O operations without blocking the event loop while waiting on the data store. When running multiple instances, all instances can share a reactive repository backed by a shared store, such as Redis accessed through a reactive client.
 
-Điểm quan trọng là `ReactiveSessionRepository` chỉ định nghĩa cách ứng dụng trao đổi với kho phiên. Nó không tự biến một kho dữ liệu đồng bộ thành kho reactive, cũng không tự cung cấp transaction nghiệp vụ hay bảo đảm mọi cập nhật session đồng thời đều được tuần tự hóa.
+Crucially, `ReactiveSessionRepository` only defines how the application communicates with the session store. It does not magically turn a synchronous data store into a reactive one, nor does it provide business transactions or serialize all concurrent session updates on its own.
 
-## 1. Phân biệt API Servlet và API reactive
+## 1. Distinguishing Servlet API and Reactive API
 
-Hai mô hình có mục tiêu giống nhau nhưng thuộc hai ngăn xếp web khác nhau:
+Both models share the same goal but belong to two different web stacks:
 
-| Thành phần | Ứng dụng Servlet | Ứng dụng reactive WebFlux |
+| Component | Servlet Application | WebFlux Reactive Application |
 |---|---|---|
-| API phiên ở tầng web | `HttpSession` | `WebSession` |
+| Web-layer session API | `HttpSession` | `WebSession` |
 | Repository | `SessionRepository<S>` | `ReactiveSessionRepository<S>` |
-| Kiểu trả về thao tác repository | Giá trị trực tiếp hoặc `void` | `Mono<S>` hoặc `Mono<Void>` |
-| Mô hình I/O | Thường là đồng bộ, có thể dùng thread cho request | Kết hợp publisher, tránh chặn event loop |
-| Cách tích hợp | Filter Servlet của Spring Session | `WebSessionManager` và session store của WebFlux |
+| Repository operation return type | Direct value or `void` | `Mono<S>` or `Mono<Void>` |
+| I/O model | Typically synchronous, may use a thread per request | Publisher composition, avoids blocking the event loop |
+| Integration mechanism | Spring Session Servlet filter | WebFlux `WebSessionManager` and session store |
 
-Không nên lấy `HttpSession` làm API của controller WebFlux. Controller reactive thường nhận `WebSession`; framework quản lý việc tìm phiên, bắt đầu phiên, lưu thay đổi và kết thúc phiên theo vòng đời của request. `ReactiveSessionRepository` nằm phía dưới lớp tích hợp đó, chịu trách nhiệm lưu trữ đối tượng phiên.
+Do not treat `HttpSession` as a WebFlux controller API. Reactive controllers typically accept `WebSession`; the framework manages finding the session, starting a session, saving changes, and ending the session across the request lifecycle. `ReactiveSessionRepository` sits beneath that integration layer, responsible for persisting session objects.
 
-Sơ đồ tổng quát:
+High-level diagram:
 
 ```mermaid
 flowchart TD
-    C[Trình duyệt và cookie phiên] --> W[WebFlux WebSessionManager]
+    C[Browser and session cookie] --> W[WebFlux WebSessionManager]
     W --> S[WebSession]
     S --> R[ReactiveSessionRepository]
-    R --> D[(Kho dữ liệu reactive dùng chung)]
+    R --> D[(Shared reactive data store)]
     D --> R
     R --> S
     S --> W
     W --> C
 ```
 
-Khi request đến, lớp quản lý phiên lấy mã phiên từ cookie, yêu cầu repository tìm dữ liệu và tạo `WebSession` cho request. Khi request kết thúc, các thay đổi cần lưu được chuyển thành thao tác repository. Tên cookie, cờ bảo mật và cách phát hành cookie được cấu hình ở lớp web/session phù hợp; repository không phải nơi tạo ra cookie HTTP.
+When a request arrives, the session management layer extracts the session ID from the cookie, asks the repository to look up data, and builds a `WebSession` for the request. When the request completes, changes needing persistence are translated into repository operations. Cookie name, security flags, and cookie issuance are configured at the appropriate web/session layer; the repository is not where HTTP cookies are created.
 
-## 2. Hợp đồng của ReactiveSessionRepository
+## 2. The ReactiveSessionRepository Contract
 
-Interface cốt lõi có dạng tổng quát như sau:
+The core interface has the following generic shape:
 
 ```java
 public interface ReactiveSessionRepository<S extends Session> {
@@ -53,46 +53,46 @@ public interface ReactiveSessionRepository<S extends Session> {
 }
 ```
 
-`S` là kiểu session cụ thể triển khai hợp đồng `Session`. `Mono` biểu diễn một kết quả có thể phát ra tối đa một phần tử, hoàn tất mà không có phần tử hoặc kết thúc bằng lỗi. Bốn phương thức có trách nhiệm khác nhau:
+`S` is the concrete session type implementing the `Session` contract. `Mono` represents a result that can emit at most one item, complete without emitting an item, or terminate with an error. The four methods have distinct responsibilities:
 
-| Phương thức | Ý nghĩa | Cách hiểu kết quả |
+| Method | Meaning | How to Interpret the Result |
 |---|---|---|
-| `createSession()` | Tạo một đối tượng session mới với định danh và thông tin vòng đời ban đầu | `Mono<S>` phát ra session mới; việc tạo đối tượng chưa đồng nghĩa session đã được lưu bền vững |
-| `save(session)` | Ghi trạng thái session vào kho hoặc cập nhật trạng thái đã tồn tại | `Mono<Void>` hoàn tất khi thao tác lưu kết thúc theo cam kết của repository |
-| `findById(id)` | Tìm session theo định danh | Phát ra session nếu tìm thấy và còn hợp lệ; `Mono.empty()` nếu không có session phù hợp |
-| `deleteById(id)` | Xóa session theo định danh | `Mono<Void>` báo thời điểm thao tác xóa hoàn tất hoặc phát lỗi nếu thao tác thất bại |
+| `createSession()` | Creates a new session object with an identifier and initial lifecycle info | `Mono<S>` emits the new session; creating the object does not mean it is durably saved yet |
+| `save(session)` | Writes session state to the store or updates existing state | `Mono<Void>` completes when the save finishes according to the repository's guarantees |
+| `findById(id)` | Looks up a session by identifier | Emits the session if found and valid; `Mono.empty()` if no matching session exists |
+| `deleteById(id)` | Deletes a session by identifier | `Mono<Void>` signals when deletion completes or emits an error if the operation fails |
 
-Thông thường, `createSession()` tạo đối tượng trong bộ nhớ và trả về nó; ứng dụng hoặc lớp tích hợp tiếp tục đặt thuộc tính rồi gọi `save`. Vì vậy, không được xem một session vừa tạo là đã tồn tại trong kho cho đến khi chuỗi lưu hoàn tất.
+Normally, `createSession()` constructs the object in memory and returns it; the application or integration layer then sets attributes and calls `save`. Therefore, never assume a newly created session exists in the store until the save pipeline completes.
 
-`findById` không tìm thấy phiên thường được biểu diễn bằng `Mono.empty()`, không phải bằng một phần tử `null`. Nếu kho dữ liệu không truy cập được, dữ liệu không giải tuần tự hóa được hoặc xảy ra lỗi I/O, publisher nên kết thúc bằng `onError`. Hai trường hợp này có ý nghĩa khác nhau: phiên không tồn tại là trạng thái nghiệp vụ có thể dự kiến; lỗi kho dữ liệu là sự cố cần được xử lý và quan sát riêng.
+When `findById` does not find a session, it is represented by `Mono.empty()`, not by emitting a `null` element. If the data store is unreachable, data cannot be deserialized, or an I/O error occurs, the publisher should terminate with `onError`. These two cases have different meanings: a non-existent session is an expected business state; a store failure is an operational incident that must be handled and observed separately.
 
-`save` và `deleteById` trả về `Mono<Void>` vì kết quả chính là việc thao tác hoàn tất. Không có đối tượng session nào được phát ra từ hai publisher này. Muốn trả tiếp dữ liệu đã có trong chuỗi, dùng các toán tử như `thenReturn` hoặc `then`.
+`save` and `deleteById` return `Mono<Void>` because the primary outcome is operation completion. Neither publisher emits a session object. To pass along data already present in the chain, use operators such as `thenReturn` or `then`.
 
-## 3. Vòng đời và dữ liệu trong Session
+## 3. Lifecycle and Data Inside a Session
 
-Đối tượng `Session` mang dữ liệu cần thiết để duy trì phiên, bao gồm:
+A `Session` object carries the data needed to maintain a session, including:
 
-- Định danh session.
-- Thời điểm tạo và thời điểm truy cập gần nhất.
-- Khoảng thời gian không hoạt động tối đa (`maxInactiveInterval`).
-- Các thuộc tính dạng cặp tên–giá trị.
-- Trạng thái hết hạn và các thao tác thay đổi thuộc tính.
+- Session identifier.
+- Creation timestamp and last accessed timestamp.
+- Maximum inactivity interval (`maxInactiveInterval`).
+- Attributes as name–value pairs.
+- Expiration status and attribute-modification operations.
 
-Ví dụ, một session có thể lưu `app.user.context`, `app.cart.id` hoặc trạng thái của một quy trình nhiều bước. Dữ liệu nên nhỏ, có kiểu ổn định và phù hợp với serializer của repository. Với dữ liệu nghiệp vụ lớn hoặc cần tồn tại độc lập với session, hãy lưu trong kho nghiệp vụ và chỉ giữ mã tham chiếu trong session.
+For example, a session might store `app.user.context`, `app.cart.id`, or the state of a multi-step workflow. Data should be small, stably typed, and compatible with the repository's serializer. For large business data or data that must outlive the session, store it in a business repository and keep only a reference ID in the session.
 
-Repository cần phối hợp với vòng đời phiên:
+The repository must coordinate with the session lifecycle:
 
-1. Khi tạo phiên, cấp định danh phù hợp và thiết lập thông tin thời gian ban đầu.
-2. Khi lưu, ghi các thuộc tính cùng thông tin hết hạn theo chính sách của session.
-3. Khi tìm, không trả lại một session đã hết hạn như thể nó còn hợp lệ.
-4. Khi xóa, loại bỏ dữ liệu session và các dữ liệu phụ liên quan mà implementation quản lý.
-5. Khi phiên được gia hạn, cập nhật thời hạn lưu trữ theo `maxInactiveInterval` và chính sách làm mới thời gian truy cập.
+1. On creation, assign a suitable identifier and set initial timestamp metadata.
+2. On save, persist attributes together with expiration metadata according to session policy.
+3. On lookup, never return an expired session as though it were still valid.
+4. On deletion, remove session data and any auxiliary data managed by the implementation.
+5. On extension, update storage expiration according to `maxInactiveInterval` and access-time refresh policy.
 
-Thời gian hết hạn ở tầng session và thời điểm dọn dữ liệu vật lý trong kho có thể không trùng nhau. Ví dụ, Redis có thể tự xóa khóa theo TTL sau một khoảng thời gian; một số repository khác có thể cần tác vụ dọn dữ liệu. Ứng dụng không nên dựa vào việc dữ liệu vật lý biến mất ngay đúng thời điểm hết hạn để quyết định quyền truy cập. Repository và lớp quản lý session phải kiểm tra tính hợp lệ trước khi sử dụng phiên.
+Session-layer expiration time and physical data cleanup time in the store may not coincide. For example, Redis may automatically evict keys by TTL after a period; other repositories may rely on cleanup jobs. Applications should not rely on physical data disappearing at the exact moment of expiration to make access control decisions. The repository and session management layer must validate eligibility before using a session.
 
-## 4. Kết hợp repository bằng Reactor
+## 4. Composing Repository Operations with Reactor
 
-Với API reactive, mỗi thao tác được biểu diễn trong một chuỗi publisher. Ví dụ dưới đây minh họa service tạo session mới, lưu mã giỏ hàng và trả về ID sau khi lưu thành công:
+With the reactive API, each operation is expressed inside a publisher chain. The example below demonstrates a service creating a new session, saving a cart ID, and returning the ID once saved successfully:
 
 ```java
 import org.springframework.session.MapSession;
@@ -125,7 +125,7 @@ public class ReactiveCartSessionService {
             String sessionId, String cartId) {
         return sessions.findById(sessionId)
                 .switchIfEmpty(Mono.error(
-                        new IllegalArgumentException("Session không tồn tại")))
+                        new IllegalArgumentException("Session does not exist")))
                 .flatMap(session -> {
                     session.setAttribute(CART_ID, cartId);
                     return sessions.save(session)
@@ -139,24 +139,24 @@ public class ReactiveCartSessionService {
 }
 ```
 
-Ví dụ dùng `MapSession` để minh họa kiểu session; cấu hình ứng dụng phải cung cấp một bean `ReactiveSessionRepository` có cùng kiểu generic. `MapSession` cùng repository dạng map phù hợp cho kiểm thử hoặc môi trường đơn giản trong bộ nhớ. Muốn chia sẻ session giữa nhiều instance, cần một implementation kết nối tới kho dùng chung.
+This example uses `MapSession` to illustrate the session type; application configuration must provide a `ReactiveSessionRepository` bean with the matching generic type. `MapSession` and map-backed repositories suit testing or simple in-memory environments. To share sessions across multiple instances, use an implementation connecting to a shared store.
 
-Trong `createCartSession`, `flatMap` nhận session được phát ra từ `createSession`, thêm thuộc tính rồi nối thao tác `save`. `thenReturn` chỉ phát ra ID sau khi publisher lưu hoàn tất. Nếu thao tác lưu lỗi, publisher kết thúc bằng lỗi và ID không được phát ra như thể session đã được tạo thành công.
+In `createCartSession`, `flatMap` receives the session emitted by `createSession`, adds an attribute, and chains `save`. `thenReturn` emits the ID only after the save publisher completes. If saving fails, the publisher terminates with an error and the ID is not emitted as though session creation succeeded.
 
-Trong `updateCartSession`, `switchIfEmpty` chuyển trường hợp không tìm thấy session thành lỗi nghiệp vụ. Khi repository phát lỗi kết nối hoặc lỗi giải tuần tự hóa, lỗi đó vẫn truyền qua chuỗi và không bị nhầm thành trường hợp session không tồn tại.
+In `updateCartSession`, `switchIfEmpty` turns the session-not-found case into a business error. When the repository emits a connection or deserialization error, that error propagates through the chain instead of being mistaken for a missing session.
 
-## 5. Mono là hợp đồng bất đồng bộ, không phải một giá trị đã có
+## 5. Mono Is an Asynchronous Contract, Not an Available Value
 
-Khi một phương thức trả về `Mono<S>`, caller đang nhận một mô tả về kết quả tương lai, không phải session đã được lấy đồng bộ. Điều này ảnh hưởng đến cách viết code:
+When a method returns `Mono<S>`, the caller receives a description of a future result, not a synchronously fetched session. This shapes how code is written:
 
-- Dùng `map` để biến đổi giá trị đã được phát ra mà không tạo publisher mới.
-- Dùng `flatMap` khi bước tiếp theo cũng trả về `Mono` hoặc một publisher khác.
-- Dùng `then` khi chỉ quan tâm thao tác trước hoàn tất rồi mới chạy thao tác tiếp theo.
-- Dùng `thenReturn(value)` khi muốn phát ra một giá trị cố định sau khi thao tác trước hoàn tất.
-- Dùng `switchIfEmpty` để định nghĩa hành vi khi publisher hoàn tất mà không phát ra phần tử.
-- Dùng `onErrorResume` hoặc `onErrorMap` để xử lý hoặc chuyển đổi lỗi theo loại lỗi cụ thể.
+- Use `map` to transform an emitted value without creating a new publisher.
+- Use `flatMap` when the next step also returns a `Mono` or another publisher.
+- Use `then` when you only care that the previous operation completed before running the next one.
+- Use `thenReturn(value)` when you want to emit a fixed value after the prior operation completes.
+- Use `switchIfEmpty` to define behavior when a publisher completes without emitting an item.
+- Use `onErrorResume` or `onErrorMap` to handle or translate errors by specific error type.
 
-Ví dụ:
+Example:
 
 ```java
 public Mono<SessionView> getSessionView(String id) {
@@ -168,15 +168,15 @@ public Mono<SessionView> getSessionView(String id) {
 }
 ```
 
-Đoạn code trên chưa thực hiện thao tác đọc ngay tại thời điểm gọi phương thức. Với publisher dạng cold thường gặp trong các API truy cập dữ liệu reactive, thao tác bắt đầu khi có subscription. Tuy nhiên, tính cold hay hot là thuộc tính của publisher cụ thể; không nên tự suy đoán hành vi của một implementation nếu tài liệu không cam kết điều đó.
+The code above does not execute the read at the moment the method is invoked. With cold publishers common in reactive data access APIs, the operation begins upon subscription. However, cold vs. hot semantics are properties of a specific publisher; do not assume an implementation's behavior unless its documentation guarantees it.
 
-Trong controller WebFlux, hãy trả publisher về cho framework để nó quản lý subscription và ghi response. Không tự gọi `subscribe()` bên trong controller hoặc service để chạy thao tác rồi trả về ngay. Làm như vậy sẽ tách thao tác lưu khỏi vòng đời request, khiến lỗi khó truyền tới caller và có thể trả response trước khi dữ liệu được lưu.
+In a WebFlux controller, return the publisher to the framework so it manages subscription and writes the response. Do not manually call `subscribe()` inside a controller or service to fire off an operation and return immediately. Doing so detaches persistence from the request lifecycle, hides errors from the caller, and risks returning a response before data is saved.
 
-Không gọi `block()` trên event loop của WebFlux để chờ repository. `block()` biến chuỗi reactive thành lời gọi chờ đồng bộ, có thể làm nghẽn thread phục vụ nhiều request. Nếu phải tích hợp một API blocking, cần cô lập thao tác đó khỏi event loop và xem đây là một ranh giới blocking có chi phí vận hành rõ ràng.
+Do not call `block()` on the WebFlux event loop to wait on the repository. `block()` turns the reactive pipeline into a synchronous wait, risking stalling threads serving many requests. If you must integrate a blocking API, isolate that call off the event loop and treat it as a blocking boundary with explicit operational cost.
 
-## 6. Tích hợp với WebSession trong WebFlux
+## 6. Integrating with WebSession in WebFlux
 
-Ở tầng controller, ứng dụng thường thao tác với `WebSession` thay vì gọi repository trực tiếp. Ví dụ:
+At the controller layer, applications typically work with `WebSession` instead of calling the repository directly. Example:
 
 ```java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -200,63 +200,63 @@ public class CartController {
 }
 ```
 
-Ví dụ minh họa thao tác với thuộc tính của `WebSession`; ứng dụng cần bổ sung xác thực quyền sở hữu giỏ hàng và kiểm tra dữ liệu đầu vào. Lớp quản lý session của WebFlux phối hợp với session store để lưu các thay đổi theo vòng đời request. Không cần gọi `ReactiveSessionRepository.save` trực tiếp trong controller nếu ứng dụng đang dùng tích hợp `WebSession` tiêu chuẩn.
+This example illustrates working with `WebSession` attributes; the application still needs to validate cart ownership and input values. WebFlux's session management layer coordinates with the session store to save changes across the request lifecycle. You do not need to call `ReactiveSessionRepository.save` directly in controllers if the application uses standard `WebSession` integration.
 
-Khi tự cấu hình repository, cần đăng ký implementation reactive và bật cấu hình tích hợp Spring Session phù hợp với phiên bản Spring Session đang dùng. `WebSessionManager` sử dụng session store để tải và lưu `WebSession`. Cấu hình phải nhất quán trên mọi instance: cùng kho dữ liệu, serializer tương thích, tên cookie và chính sách thời hạn phù hợp.
+When configuring a repository manually, register the reactive implementation and enable the Spring Session integration configuration matching your Spring Session version. `WebSessionManager` uses the session store to load and save `WebSession`. Configuration must be consistent across all instances: same data store, compatible serializer, cookie name, and appropriate expiration policy.
 
-Đừng nhầm `WebSession` với `HttpSession`: hai kiểu này thuộc hai API web khác nhau. Nếu ứng dụng cần gọi một dịch vụ đồng bộ hoặc thư viện Servlet từ WebFlux, phải đánh giá ranh giới blocking và không chuyển trực tiếp `HttpSession` vào chuỗi reactive.
+Do not confuse `WebSession` with `HttpSession`: these two types belong to two different web APIs. If an application needs to call a synchronous service or Servlet library from WebFlux, evaluate the blocking boundary and never pass `HttpSession` directly into a reactive pipeline.
 
-## 7. Chọn implementation và kho lưu trữ
+## 7. Choosing an Implementation and Data Store
 
-`ReactiveSessionRepository` là hợp đồng; implementation quyết định dữ liệu được lưu ở đâu và I/O có thực sự không chặn hay không.
+`ReactiveSessionRepository` is the contract; the implementation determines where data is stored and whether I/O is genuinely non-blocking.
 
-| Lựa chọn | Đặc điểm | Khi phù hợp |
+| Option | Characteristics | When Suitable |
 |---|---|---|
-| Repository map trong bộ nhớ | Dữ liệu chỉ nằm trong tiến trình, mất khi ứng dụng dừng và không chia sẻ giữa instance | Kiểm thử, demo hoặc môi trường đơn giản |
-| Repository trên Redis reactive | Có thể dùng kho Redis chung và client reactive; hỗ trợ chia sẻ session giữa nhiều instance | Ứng dụng WebFlux cần lưu trữ session phân tán và I/O reactive |
-| Repository tự triển khai | Tự định nghĩa cách ánh xạ session sang kho dữ liệu và bảo đảm hợp đồng `Mono` | Khi có kho dữ liệu reactive hoặc yêu cầu lưu trữ riêng |
+| In-memory map repository | Data stays inside the process, is lost on shutdown, and is not shared across instances | Testing, demos, or simple environments |
+| Reactive Redis repository | Can use a shared Redis store and reactive client; supports sharing sessions across multiple instances | WebFlux applications needing distributed session storage and reactive I/O |
+| Custom repository implementation | Defines custom mapping from session to store and upholds the `Mono` contract | When using another reactive data store or custom persistence requirements |
 
-Spring Session JDBC tiêu chuẩn cung cấp repository đồng bộ cho ngăn xếp Servlet. Không nên mặc định rằng chỉ cần bọc thao tác JDBC trong `Mono` là đã có một repository không chặn. Nếu bắt buộc gọi JDBC blocking từ ứng dụng reactive, có thể cô lập lời gọi trên scheduler dành cho tác vụ blocking, nhưng I/O vẫn blocking và cần giới hạn tải, timeout, pool kết nối cũng như back-pressure ở ranh giới đó. Khi yêu cầu là reactive end-to-end, hãy chọn kho và driver reactive hoặc triển khai repository trên một API lưu trữ thực sự reactive.
+Standard Spring Session JDBC provides a synchronous repository for the Servlet stack. Do not assume simply wrapping JDBC calls in a `Mono` creates a non-blocking repository. If you are forced to invoke blocking JDBC from a reactive application, you can isolate the call on a scheduler meant for blocking work, yet the I/O remains blocking and requires load limits, timeouts, connection pool sizing, and backpressure at that boundary. When end-to-end reactive behavior is required, choose a genuinely reactive store and driver, or implement the repository on a truly reactive storage API.
 
-Khi chọn implementation, kiểm tra ít nhất các điểm sau:
+When choosing an implementation, check at least the following:
 
-- Repository có dùng client và driver không chặn cho các thao tác I/O hay không.
-- Cách cấp ID session và cách bảo vệ ID.
-- Serializer có thể đọc dữ liệu được ghi bởi mọi instance đang chạy hay không.
-- Cách áp dụng `maxInactiveInterval`, gia hạn TTL và dọn session hết hạn.
-- Cách xử lý lỗi kết nối, timeout, lỗi tuần tự hóa và kho dữ liệu tạm thời không sẵn sàng.
-- Cách ghi nhận metrics, log và sự kiện vòng đời nếu ứng dụng cần quan sát session.
-- Cách triển khai rolling update khi session cũ vẫn tồn tại trong kho.
+- Does the repository use a non-blocking client and driver for I/O operations?
+- How are session IDs generated and protected?
+- Can the serializer read data written by every running instance?
+- How are `maxInactiveInterval`, TTL renewal, and expired session cleanup applied?
+- How are connection errors, timeouts, serialization errors, and temporary store unavailability handled?
+- How are metrics, logs, and lifecycle events emitted if the application needs session observability?
+- How are rolling updates handled while older sessions remain in the store?
 
-## 8. Triển khai một ReactiveSessionRepository tùy chỉnh
+## 8. Implementing a Custom ReactiveSessionRepository
 
-Khi tự viết repository, cần giữ hợp đồng nhất quán cho cả bốn phương thức. Một implementation không nên phát `null`, chặn thread để chờ I/O hoặc nuốt lỗi khiến caller hiểu nhầm rằng thao tác đã thành công.
+When writing a custom repository, keep the contract consistent across all four methods. An implementation must never emit `null`, block threads waiting for I/O, or swallow errors such that the caller mistakenly believes an operation succeeded.
 
-Các nguyên tắc triển khai:
+Implementation guidelines:
 
-1. **Tạo session:** cấp ID duy nhất, khởi tạo thời gian tạo và thời gian không hoạt động theo cấu hình, trả về một publisher chứa session mới.
-2. **Lưu session:** tuần tự hóa thuộc tính theo định dạng ổn định, ghi dữ liệu và áp dụng TTL tương ứng. Publisher chỉ hoàn tất khi thao tác lưu đạt mức hoàn tất mà implementation cam kết.
-3. **Tìm session:** đọc theo ID, giải tuần tự hóa, kiểm tra hết hạn và phát `Mono.empty()` nếu session không còn tồn tại hoặc không còn hợp lệ.
-4. **Xóa session:** xóa dữ liệu phiên và các chỉ mục liên quan nếu có; phát lỗi khi kho không thực hiện được thao tác.
-5. **Quản lý lỗi:** chuyển lỗi I/O, lỗi serializer và lỗi cấu hình thành tín hiệu `onError` có ngữ nghĩa rõ ràng; không biến mọi lỗi thành `Mono.empty()`.
-6. **Quản lý thời hạn:** bảo đảm TTL trong kho phù hợp với `maxInactiveInterval`, đồng thời xử lý trường hợp dữ liệu đã hết hạn nhưng chưa được dọn vật lý.
-7. **An toàn khi nhiều instance:** dùng cấu trúc dữ liệu và thao tác kho phù hợp để các instance có thể đọc cùng định dạng và nhìn thấy cập nhật theo cam kết của kho.
+1. **Create session:** generate a unique ID, initialize creation time and inactivity interval per configuration, and return a publisher emitting the new session.
+2. **Save session:** serialize attributes in a stable format, write data, and apply the corresponding TTL. The publisher completes only when the save reaches the durability/completion level promised by the implementation.
+3. **Find session:** read by ID, deserialize, check expiration, and emit `Mono.empty()` if the session no longer exists or is invalid.
+4. **Delete session:** remove session data and related index entries if any; emit an error if the store fails to execute the deletion.
+5. **Error management:** translate I/O, serializer, and configuration errors into clear `onError` signals; do not convert all errors into `Mono.empty()`.
+6. **Expiration management:** ensure store TTL aligns with `maxInactiveInterval`, while also handling data that has expired logically before physical cleanup occurs.
+7. **Multi-instance safety:** use store data structures and operations that allow instances to read the same format and observe updates according to the store's guarantees.
 
-Đối với Redis, hãy cân nhắc cách ghi session và TTL được thực hiện cùng nhau. Nếu ghi nội dung thành công nhưng cập nhật TTL thất bại, hoặc ngược lại, dữ liệu có thể tồn tại lâu hơn dự kiến hoặc mất sớm. Tùy yêu cầu, cần dùng thao tác nguyên tử hoặc transaction mà Redis và implementation hỗ trợ.
+For Redis, consider how writing the session and setting its TTL are executed together. If writing the payload succeeds while updating the TTL fails, or vice versa, data may linger longer than intended or vanish early. Depending on requirements, use atomic operations or transactions supported by Redis and the implementation.
 
-## 9. Lỗi, timeout và hủy subscription
+## 9. Errors, Timeouts, and Subscription Cancellation
 
-Publisher reactive có ba kết quả thường gặp:
+Reactive publishers have three common outcomes:
 
-| Tín hiệu | Ý nghĩa trong thao tác session | Hành vi ứng dụng nên cân nhắc |
+| Signal | Meaning in Session Operations | Application Behavior to Consider |
 |---|---|---|
-| `onNext` rồi `onComplete` | Đã có session hoặc thao tác đã hoàn tất | Tiếp tục luồng xử lý |
-| `onComplete` không có `onNext` | Không tìm thấy session hoặc không có kết quả | Xử lý như session không tồn tại nếu đúng ngữ cảnh |
-| `onError` | Lỗi kết nối, timeout, serializer, cấu hình hoặc lỗi implementation | Phân loại lỗi, ghi nhận và trả phản hồi phù hợp |
+| `onNext` then `onComplete` | Session found or operation completed | Continue processing flow |
+| `onComplete` without `onNext` | Session not found or no result | Handle as non-existent session if appropriate |
+| `onError` | Connection, timeout, serializer, configuration, or implementation error | Categorize error, log/observe, and return an appropriate response |
 
-Ví dụ, không nên viết `onErrorResume(error -> Mono.empty())` cho mọi lỗi khi tìm session. Làm vậy có thể biến sự cố Redis thành thông báo người dùng chưa có phiên, che giấu lỗi vận hành và dẫn đến việc tạo session mới ngoài ý muốn. Chỉ chuyển lỗi thành empty hoặc fallback khi đã xác định loại lỗi và hành vi dự phòng an toàn.
+For example, do not write `onErrorResume(error -> Mono.empty())` for all errors when looking up a session. Doing so can turn a Redis outage into a message saying the user has no session, masking operational incidents and triggering unintended new session creation. Convert errors to empty or fallback only for explicitly identified error types with safe fallback semantics.
 
-Có thể đặt timeout cho một thao tác repository trong chuỗi reactive:
+You can attach a timeout to a repository operation in the reactive chain:
 
 ```java
 public Mono<MapSession> findSession(String id) {
@@ -265,29 +265,29 @@ public Mono<MapSession> findSession(String id) {
 }
 ```
 
-Timeout ở tầng Reactor giới hạn thời gian chờ của publisher tại vị trí đặt toán tử. Nó không tự bảo đảm rằng lệnh đã gửi tới kho dữ liệu bị hủy hoặc không có side effect. Cần cấu hình timeout ở cả client kết nối và driver theo khả năng của chúng.
+A Reactor-level timeout bounds how long the publisher waits at that operator. It does not automatically guarantee that a command already dispatched to the data store is canceled or had no side effects. Configure timeouts at both the connection client and driver according to their capabilities.
 
-Khi caller hủy subscription, publisher có thể nhận tín hiệu cancellation và ngừng công việc nếu implementation hỗ trợ. Tuy nhiên, nếu thao tác ghi đã tới kho dữ liệu, việc hủy phía ứng dụng không đảm bảo dữ liệu chưa được ghi. Vì vậy, không suy luận rằng request bị ngắt đồng nghĩa thao tác lưu đã được rollback. Với thao tác cần tính nhất quán, hãy thiết kế transaction, idempotency hoặc bước xác minh trạng thái phù hợp ở tầng dữ liệu/nghiệp vụ.
+When a caller cancels a subscription, the publisher can receive a cancellation signal and stop work if the implementation supports it. However, if a write operation has already reached the data store, application-side cancellation does not guarantee nothing was written. Therefore, never assume a dropped request means a save was rolled back. For operations requiring consistency, design transactions, idempotency, or state verification at the data/business layer.
 
-## 10. Đồng thời và tính nhất quán
+## 10. Concurrency and Consistency
 
-Reactive chỉ mô tả cách biểu diễn và phối hợp I/O. Nó không có nghĩa các thao tác trên cùng một session tự động chạy tuần tự hoặc được khóa độc quyền.
+Reactive describes how I/O is expressed and composed. It does not mean operations on the same session automatically run sequentially or hold exclusive locks.
 
-Giả sử hai request gần như đồng thời cùng gọi `findById("S1")`. Cả hai nhận một trạng thái ban đầu có `cartCount = 1`. Request A tăng thành `2` rồi lưu; request B cũng tăng bản sao của nó thành `2` rồi lưu sau đó. Giá trị cuối có thể vẫn là `2`, dù người dùng đã gửi hai thao tác tăng. Đây là lỗi cập nhật mất dữ liệu.
+Suppose two nearly simultaneous requests both call `findById("S1")`. Both receive an initial state with `cartCount = 1`. Request A increments to `2` and saves; request B also increments its copy to `2` and saves afterward. The final value may remain `2`, even though the user sent two increment requests. This is a lost update bug.
 
-Để xử lý:
+To handle this:
 
-- Đưa các thay đổi quan trọng như số lượng giỏ hàng, hạn mức hoặc trạng thái đơn hàng vào kho nghiệp vụ có transaction, optimistic locking hoặc thao tác nguyên tử.
-- Nếu repository hỗ trợ versioning hoặc compare-and-set, dùng phiên bản để phát hiện xung đột và định nghĩa cách retry an toàn.
-- Tránh giữ object mutable trong nhiều nhánh publisher cùng cập nhật. Tạo bản cập nhật rõ ràng và lưu có kiểm soát.
-- Không retry mù quáng một thao tác có side effect nếu chưa biết thao tác trước đã được kho thực hiện hay chưa. Thiết kế idempotency key hoặc kiểm tra trạng thái trước khi lặp lại.
-- Với dữ liệu giao diện có thể chấp nhận cập nhật cuối cùng thắng, ghi rõ chính sách đó và kiểm thử hành vi thực tế.
+- Move critical state changes such as cart item quantities, quotas, or order statuses into a business store with transactions, optimistic locking, or atomic operations.
+- If the repository supports versioning or compare-and-set, use versions to detect conflicts and define safe retry behavior.
+- Avoid mutating shared mutable objects across concurrent publisher branches. Create clean updates and save deliberately.
+- Never blindly retry an operation with side effects without knowing whether the store already applied the prior attempt. Design idempotency keys or check state before retrying.
+- For UI-only data where last-write-wins is acceptable, document that policy explicitly and test real behavior.
 
-Nếu hai instance dùng chung Redis, việc cả hai đều truy cập được session không có nghĩa thao tác đọc–sửa–ghi trên toàn bộ session là nguyên tử. Hãy kiểm tra bảo đảm cụ thể của repository và kho dữ liệu, rồi đặt tính nhất quán ở đúng nơi cần thiết.
+If two instances share Redis, both being able to access the session does not mean a read–modify–write across the whole session is atomic. Check the concrete guarantees of the repository and data store, and enforce consistency where needed.
 
-## 11. Kiểm thử hợp đồng reactive
+## 11. Testing the Reactive Contract
 
-Kiểm thử cần xác minh cả giá trị phát ra lẫn tín hiệu hoàn tất hoặc lỗi. Reactor cung cấp `StepVerifier` để kiểm tra publisher mà không cần gọi `block()` trong test:
+Tests must verify both emitted values and completion or error signals. Reactor provides `StepVerifier` to assert publishers without calling `block()` in tests:
 
 ```java
 StepVerifier.create(service.createCartSession("CART-42"))
@@ -295,7 +295,7 @@ StepVerifier.create(service.createCartSession("CART-42"))
         .verifyComplete();
 ```
 
-Với trường hợp không tìm thấy session:
+For the session-not-found case:
 
 ```java
 when(repository.findById("missing"))
@@ -306,49 +306,49 @@ StepVerifier.create(service.updateCartSession("missing", "CART-42"))
         .verify();
 ```
 
-Ví dụ thứ hai giả định repository là mock được cấu hình trong test. Cần bổ sung kiểm tra rằng `save` không được gọi khi session không tồn tại.
+The second example assumes the repository is a mock configured in the test. You should also verify that `save` is not called when the session does not exist.
 
-Các trường hợp nên có trong bộ kiểm thử:
+Scenarios to include in a test suite:
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Tạo session | Có ID hợp lệ và trạng thái ban đầu đúng |
-| Lưu rồi tìm lại | Thuộc tính được giữ nguyên sau round-trip qua repository |
-| Tìm ID không tồn tại | Trả `Mono.empty()` theo hợp đồng |
-| Kho dữ liệu phát lỗi | Lỗi được truyền tới caller và không bị đổi thành không tìm thấy |
-| Xóa session | Sau khi xóa, lần tìm tiếp theo không còn session |
-| Hết hạn | Session hết hạn không được dùng lại; TTL được áp dụng đúng |
-| Serializer thay đổi | Dữ liệu cũ được đọc hoặc xử lý theo chiến lược chuyển đổi |
-| Nhiều instance | Session được tạo ở instance A có thể được đọc ở instance B |
-| Đồng thời | Xung đột cập nhật được xử lý theo chính sách đã chọn |
-| Hủy hoặc timeout | Ứng dụng không giả định rằng side effect ở kho chắc chắn đã bị hủy |
+| Create session | Valid ID and expected initial state |
+| Save then retrieve | Attributes remain intact after round-trip through the repository |
+| Look up non-existent ID | Returns `Mono.empty()` per contract |
+| Store emits error | Error propagates to caller and is not converted to not-found |
+| Delete session | Subsequent lookups no longer return the session |
+| Expiration | Expired sessions are not reused; TTL is applied properly |
+| Serializer changes | Older data is read or handled according to migration strategy |
+| Multiple instances | Session created on instance A can be read on instance B |
+| Concurrency | Update conflicts are handled according to the chosen policy |
+| Cancellation or timeout | Application does not assume store side effects were rolled back |
 
-Mock repository phù hợp để kiểm tra logic service và cách xử lý tín hiệu. Để xác minh tính reactive và khả năng chia sẻ thực tế, cần integration test với datastore và driver được triển khai, chẳng hạn Redis reactive trong môi trường kiểm thử. Nên đo cả timeout, connection pool, tải đồng thời và hành vi khi kho tạm thời mất kết nối.
+Mock repositories work well for testing service logic and signal handling. To verify true reactivity and cross-instance sharing, write integration tests against the deployed data store and driver, such as reactive Redis in a test environment. Also measure timeouts, connection pools, concurrent load, and behavior during transient store disconnections.
 
-## 12. Lỗi thường gặp khi dùng ReactiveSessionRepository
+## 12. Common Mistakes When Using ReactiveSessionRepository
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi `block()` trên event loop | Chặn thread phục vụ nhiều request, làm giảm khả năng mở rộng | Kết hợp publisher bằng `flatMap`, `map`, `then` |
-| Gọi `subscribe()` trong service rồi trả về ngay | Mất liên kết lỗi và kết quả với vòng đời request | Trả `Mono` cho caller hoặc framework quản lý |
-| Cho rằng `createSession()` đã lưu session | Request khác có thể không tìm thấy session | Gọi và chờ `save` hoàn tất trong cùng chuỗi |
-| Nhầm `Mono.empty()` với lỗi kho | Xử lý sai tình trạng session và che giấu sự cố | Phân biệt `onComplete` rỗng với `onError` |
-| Bọc JDBC blocking trong `Mono` rồi gọi là reactive | Event loop vẫn có thể bị chặn nếu không cô lập đúng cách | Dùng driver reactive hoặc cô lập blocking trên scheduler phù hợp |
-| Cho rằng reactive đồng nghĩa cập nhật nguyên tử | Nhiều request có thể ghi đè nhau | Dùng transaction, versioning hoặc thao tác nguyên tử ở kho nghiệp vụ |
-| Nuốt mọi lỗi bằng fallback rỗng | Mất khả năng phát hiện datastore outage | Chỉ xử lý fallback cho lỗi đã phân loại |
-| Không kiểm thử TTL và serializer | Session có thể hết hạn sai hoặc không đọc được sau triển khai | Integration test trên datastore thật và kiểm tra tương thích dữ liệu |
+| Calling `block()` on the event loop | Blocks threads serving many requests, hurting scalability | Compose publishers with `flatMap`, `map`, `then` |
+| Calling `subscribe()` inside a service and returning immediately | Detaches errors and completion from the request lifecycle | Return `Mono` for the caller or framework to manage |
+| Assuming `createSession()` already saved the session | Another request may fail to find the session | Call and await `save` completion within the same chain |
+| Confusing `Mono.empty()` with a store error | Mishandles session state and hides outages | Distinguish empty `onComplete` from `onError` |
+| Wrapping blocking JDBC in `Mono` and calling it reactive | Event loop can still be blocked if not isolated properly | Use a reactive driver or isolate blocking on a suitable scheduler |
+| Assuming reactive equals atomic updates | Multiple requests can overwrite each other | Use transactions, versioning, or atomic operations in a business store |
+| Swallowing all errors with an empty fallback | Loses visibility into datastore outages | Fall back only on explicitly classified errors |
+| Skipping TTL and serializer tests | Sessions may expire wrongly or fail to deserialize after deployment | Run integration tests against a real datastore and check data compatibility |
 
-## 13. Quy trình chọn và tích hợp repository
+## 13. Process for Selecting and Integrating a Repository
 
-Khi thiết kế session cho một ứng dụng WebFlux, hãy thực hiện lần lượt:
+When designing sessions for a WebFlux application, proceed step by step:
 
-1. Xác nhận ứng dụng thực sự dùng WebFlux và `WebSession`; xác định nơi session được tạo, đọc và kết thúc.
-2. Chọn `ReactiveSessionRepository` phù hợp với datastore và driver. Kiểm tra I/O có thực sự không chặn.
-3. Xác định kiểu `Session`, serializer, tên thuộc tính và phiên bản schema được mọi instance hỗ trợ.
-4. Thiết lập timeout, TTL, cookie và chính sách bảo mật cho session ID.
-5. Viết service kết hợp `Mono` mà không tự subscribe hoặc block trên event loop.
-6. Định nghĩa cách xử lý session không tồn tại, lỗi kho, timeout và cancellation.
-7. Xác định dữ liệu nào được phép cập nhật trong session và dữ liệu nghiệp vụ nào cần transaction riêng.
-8. Kiểm thử hợp đồng bằng `StepVerifier`, sau đó kiểm thử tích hợp với datastore và nhiều instance.
+1. Confirm the application genuinely uses WebFlux and `WebSession`; identify where sessions are created, read, and ended.
+2. Select a `ReactiveSessionRepository` matching your datastore and driver. Verify whether I/O is truly non-blocking.
+3. Define the `Session` type, serializer, attribute names, and schema version supported by all instances.
+4. Establish timeout, TTL, cookie, and session ID security policies.
+5. Write services composing `Mono` without manually subscribing or blocking on the event loop.
+6. Define how missing sessions, store errors, timeouts, and cancellations are handled.
+7. Separate data allowed to be updated in the session from business data requiring its own transactions.
+8. Test the contract with `StepVerifier`, then run integration tests against the datastore and across multiple instances.
 
-Một repository reactive tốt cung cấp các thao tác session có tín hiệu hoàn tất và lỗi rõ ràng, sử dụng I/O không chặn, quản lý thời hạn đúng và giữ định dạng dữ liệu tương thích giữa các instance. Khi kết hợp đúng với `WebSession` và Reactor, ứng dụng Spring WebFlux có thể duy trì trạng thái người dùng qua nhiều request mà không phải chặn event loop trong lúc chờ kho session.
+A well-designed reactive repository delivers session operations with clear completion and error signals, uses non-blocking I/O, manages expiration properly, and keeps data formats compatible across instances. When combined cleanly with `WebSession` and Reactor, a Spring WebFlux application can preserve user state across requests without blocking the event loop while waiting on the session store.

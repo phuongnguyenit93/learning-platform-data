@@ -1,29 +1,29 @@
-# Tùy chỉnh attributes, authorities và thuộc tính định danh trong OAuth2/OIDC Login
+# Customizing Attributes, Authorities, and Identifying Attributes in OAuth2/OIDC Login
 
-## 1. Bài toán thực tế và mục tiêu
+## 1. Real-World Problem and Objectives
 
-Một ứng dụng Spring Security cho phép đăng nhập qua nhà cung cấp danh tính (Identity Provider, IdP). Sau khi người dùng đăng nhập, ứng dụng cần hiển thị tên, tìm tài khoản nội bộ và quyết định ai được xem báo cáo hoặc quản trị. Tuy nhiên, dữ liệu mà IdP trả về có thể không giống mô hình người dùng của ứng dụng:
+A Spring Security application allows users to log in through an Identity Provider (IdP). After login, the application needs to display a name, look up an internal account, and decide who can view reports or administer the system. However, the data returned by the IdP may not match the application's user model:
 
-- Nhà cung cấp A trả `sub`, `name` và `email`; nhà cung cấp B trả thêm `user_name` hoặc `employee_id`.
-- Quyền có thể nằm ở `scope` của access token, claim `app_roles` trong ID Token, UserInfo hoặc hệ thống nội bộ.
-- Một màn hình muốn hiển thị `preferred_username`, trong khi khóa định danh ổn định nên dựa trên `iss` và `sub`.
-- Controller và lớp phân quyền cần kiểm tra cả trường hợp có quyền, thiếu quyền, thiếu claim và nhiều nhà cung cấp.
+- Provider A returns `sub`, `name`, and `email`; Provider B also returns `user_name` or `employee_id`.
+- Permissions may live in the access token's `scope`, an `app_roles` claim in the ID Token, UserInfo, or an internal system.
+- One screen wants to display `preferred_username`, while a stable identifier key should rely on `iss` and `sub`.
+- Controllers and the authorization layer must test cases with permissions, missing permissions, missing claims, and multiple providers.
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta dùng `spring-security-test` để kiểm chứng các tình huống trên ở mức HTTP. Trọng tâm của bài là **đăng nhập OAuth2/OIDC trên Servlet với MockMvc**, đồng thời nêu cách tương ứng trên Reactive/WebFlux với WebTestClient. Bài học không giả định rằng một principal giả lập đã trải qua việc trao đổi authorization code với IdP.
+In the **SPRING_SECURITY_TESTING** module, we use `spring-security-test` to verify these scenarios at the HTTP level. The focus of this lesson is **OAuth2/OIDC login on Servlet with MockMvc**, while also showing the Reactive/WebFlux equivalent with WebTestClient. The lesson does not assume that a mock principal went through an authorization code exchange with an IdP.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `OAuth2User.getAttributes()`, các claim của `OidcIdToken`/`OidcUserInfo` và `Authentication.getAuthorities()`.
-2. Chọn thuộc tính định danh của principal, đồng thời giữ khóa liên kết tài khoản nội bộ an toàn.
-3. Tạo principal OAuth2/OIDC có attributes, claims và authorities tùy chỉnh trong test.
-4. Dùng MockMvc để xác minh truy cập được phép/bị từ chối theo authority thực sự gắn vào `Authentication`.
-5. Kiểm thử riêng logic chuyển claim thành authority; biết vì sao `oauth2Login()`/`oidcLogin()` giả lập không tự kiểm thử toàn bộ quy trình mapping của production.
+1. Distinguish `OAuth2User.getAttributes()`, `OidcIdToken`/`OidcUserInfo` claims, and `Authentication.getAuthorities()`.
+2. Choose the principal's identifying attribute while keeping the internal account linking key safe.
+3. Construct OAuth2/OIDC principals with custom attributes, claims, and authorities in tests.
+4. Use MockMvc to verify access allowed or denied based on the authorities actually attached to `Authentication`.
+5. Test claim-to-authority mapping logic separately; understand why mock `oauth2Login()`/`oidcLogin()` does not automatically test the entire production mapping pipeline.
 
-## 2. Ba thứ không được nhầm lẫn
+## 2. Three Things Not to Confuse
 
-### 2.1. Attributes và OIDC claims là dữ liệu về người dùng
+### 2.1. Attributes and OIDC Claims Are User Data
 
-Với OAuth2 Login không dùng OpenID Connect, principal thường là `OAuth2User`. Dữ liệu nhận từ UserInfo được biểu diễn dưới dạng `Map<String, Object>`:
+In OAuth2 Login without OpenID Connect, the principal is typically `OAuth2User`. Data received from UserInfo is represented as a `Map<String, Object>`:
 
 ```java
 String providerId = user.getAttribute("sub");
@@ -31,49 +31,49 @@ String displayName = user.getAttribute("name");
 String email = user.getAttribute("email");
 ```
 
-Trên OIDC, principal là `OidcUser` (cũng là một `OAuth2User`). Nó có thể truy cập riêng:
+In OIDC, the principal is `OidcUser` (which is also an `OAuth2User`). It can access each source separately:
 
 ```java
 String subject = oidcUser.getIdToken().getSubject();
 String issuer = oidcUser.getIdToken().getIssuer().toString();
 String email = oidcUser.getEmail();
 
-// UserInfo có thể không hiện diện ở một số cấu hình.
+// UserInfo may not be present in some configurations.
 OidcUserInfo info = oidcUser.getUserInfo();
 String department = info == null ? null : info.getClaimAsString("department");
 ```
 
-**ID Token** xác nhận danh tính cho OIDC client; **access token** dùng khi gọi tài nguyên được bảo vệ. Không dùng access token thay ID Token để chứng minh đăng nhập OIDC. Việc một claim có trong `getAttributes()` không có nghĩa nó đã được chọn làm khóa định danh hoặc quyền trong Spring Security.
+The **ID Token** proves identity to the OIDC client; the **access token** is used when calling protected resources. Do not use an access token in place of an ID Token to prove OIDC login. The fact that a claim exists in `getAttributes()` does not mean it has been chosen as the identifying key or as an authority in Spring Security.
 
-### 2.2. Authorities là đầu vào của quyết định phân quyền
+### 2.2. Authorities Are the Input to Authorization Decisions
 
-Ứng dụng Spring Security thường kiểm tra các chuỗi `GrantedAuthority#getAuthority()`:
+Spring Security applications typically check `GrantedAuthority#getAuthority()` strings:
 
-| Thành phần | Ví dụ | Ý nghĩa trong ứng dụng |
+| Component | Example | Meaning in the Application |
 | --- | --- | --- |
-| Attribute | `email = "user@example.test"` | Thông tin hồ sơ, không tự cấp quyền |
-| ID Token claim | `app_roles = ["report-viewer"]` | Nguồn dữ liệu có thể dùng để mapping sau khi đã tin cậy và kiểm tra |
-| Authority từ scope | `SCOPE_profile` | Quyền đại diện cho scope; không đồng nghĩa vai trò quản trị |
-| Authority vai trò | `ROLE_REPORT_VIEWER` | Chuỗi được `hasRole("REPORT_VIEWER")` kiểm tra |
-| Authority tùy biến | `reports:read` | Dùng trực tiếp với `hasAuthority("reports:read")` |
+| Attribute | `email = "user@example.test"` | Profile information; does not automatically grant permissions |
+| ID Token claim | `app_roles = ["report-viewer"]` | Data source usable for mapping once trusted and validated |
+| Scope-derived authority | `SCOPE_profile` | Authority representing a scope; not synonymous with an admin role |
+| Role authority | `ROLE_REPORT_VIEWER` | String checked by `hasRole("REPORT_VIEWER")` |
+| Custom authority | `reports:read` | Used directly with `hasAuthority("reports:read")` |
 
-`hasRole("ADMIN")` theo mặc định tìm `ROLE_ADMIN`; `hasAuthority("ADMIN")` tìm chính xác chuỗi `ADMIN`. Một attribute có tên `role` hoặc một claim `app_roles` **không tự động trở thành** `ROLE_*`. Cần mapping tường minh.
+`hasRole("ADMIN")` looks for `ROLE_ADMIN` by default; `hasAuthority("ADMIN")` looks for the exact string `ADMIN`. An attribute named `role` or an `app_roles` claim **does not automatically become** `ROLE_*`. Explicit mapping is required.
 
-### 2.3. Principal name không nhất thiết là mã định danh bền vững
+### 2.3. The Principal Name Is Not Necessarily a Durable Identifier
 
-`Authentication.getName()` trên OAuth2 Login thường lấy từ `OAuth2User.getName()`. `DefaultOAuth2User` sử dụng khóa `nameAttributeKey` được cấu hình; `DefaultOidcUser` thường dùng `sub` theo mặc định nhưng có thể nhận tên claim khác.
+`Authentication.getName()` in OAuth2 Login usually comes from `OAuth2User.getName()`. `DefaultOAuth2User` uses the configured `nameAttributeKey`; `DefaultOidcUser` usually uses `sub` by default but can take another claim name.
 
-| Giá trị | Phù hợp để | Cảnh báo |
+| Value | Suitable For | Warning |
 | --- | --- | --- |
-| `preferred_username`, `user_name` | Hiển thị hoặc lấy tên đăng nhập theo hợp đồng IdP | Có thể đổi theo thời gian |
-| `email` | Liên lạc, hiển thị | Có thể đổi, bị chuyển nhượng; `email_verified` không bảo đảm tính bất biến |
-| `sub` | Nhận diện subject trong ngữ cảnh OIDC issuer/client | Không xem `sub` là duy nhất trên mọi IdP |
-| `iss` + `sub` | Khóa liên kết danh tính OIDC trong hệ thống dùng nhiều issuer | Cần kiểm chứng ID Token qua luồng thật và quy ước dữ liệu đa client/pairwise subject |
-| Internal user ID | Phân quyền và dữ liệu nội bộ sau khi liên kết | Phải ánh xạ từ danh tính IdP đã được xác minh |
+| `preferred_username`, `user_name` | Display or getting a login name per IdP contract | Can change over time |
+| `email` | Contact, display | Can change or be reassigned; `email_verified` does not guarantee immutability |
+| `sub` | Identifying the subject within an OIDC issuer/client context | Do not treat `sub` as unique across all IdPs |
+| `iss` + `sub` | OIDC identity linking key in systems using multiple issuers | Requires verifying the ID Token in a real flow and accounting for multi-client/pairwise subject data conventions |
+| Internal user ID | Authorization and internal data after linking | Must be mapped from a verified IdP identity |
 
-Khi một công ty dùng nhiều IdP, chỉ lưu `sub` có thể gây trùng tên định danh giữa hai issuer. Trong OIDC, thiết kế phổ biến là liên kết bằng cặp **issuer + subject** rồi ánh xạ tới mã người dùng nội bộ. Việc đổi `getName()` sang `preferred_username` phục vụ hiển thị **không nên tự động thay khóa liên kết tài khoản**.
+When a company uses multiple IdPs, storing only `sub` can cause identifier collisions across two issuers. In OIDC, a common design is to link by the **issuer + subject** pair and map it to an internal user ID. Changing `getName()` to `preferred_username` for display **should not automatically change the account linking key**.
 
-## 3. Luồng mapping trong ứng dụng thật
+## 3. Mapping Flow in a Real Application
 
 ```mermaid
 flowchart LR
@@ -86,18 +86,18 @@ flowchart LR
     G --> H["Authorization rules"]
 ```
 
-Các điểm cấu hình có mục đích khác nhau:
+Configuration points serve different purposes:
 
-| Nhu cầu | Vị trí cấu hình |
+| Need | Configuration Point |
 | --- | --- |
-| Chọn tên principal cho OAuth2 UserInfo | `ClientRegistration.providerDetails.userInfoEndpoint.userNameAttributeName` |
-| Thêm, chuẩn hóa hoặc lọc attributes sau khi gọi UserInfo | `OAuth2UserService<OAuth2UserRequest, OAuth2User>` |
-| Tùy chỉnh OIDC user theo ID Token và UserInfo | `OAuth2UserService<OidcUserRequest, OidcUser>`, thường ủy quyền cho `OidcUserService` |
-| Đổi authorities từ dữ liệu đã có trong principal | `GrantedAuthoritiesMapper` |
-| Tra quyền từ hệ thống khác bằng access token | Delegating `OAuth2UserService`/`OidcUserService`, có timeout và chính sách lỗi rõ ràng |
-| Giả lập HTTP request đã đăng nhập trong test | `oauth2Login()` và `oidcLogin()` của `spring-security-test` |
+| Choose the principal name for OAuth2 UserInfo | `ClientRegistration.providerDetails.userInfoEndpoint.userNameAttributeName` |
+| Add, normalize, or filter attributes after calling UserInfo | `OAuth2UserService<OAuth2UserRequest, OAuth2User>` |
+| Customize the OIDC user from ID Token and UserInfo | `OAuth2UserService<OidcUserRequest, OidcUser>`, typically delegating to `OidcUserService` |
+| Transform authorities from data already on the principal | `GrantedAuthoritiesMapper` |
+| Look up permissions from another system using an access token | Delegating `OAuth2UserService`/`OidcUserService`, with clear timeouts and error policies |
+| Simulate an authenticated HTTP request in tests | `oauth2Login()` and `oidcLogin()` from `spring-security-test` |
 
-Ví dụ chọn thuộc tính UserInfo làm tên principal của provider `partner` (đặt trong cấu hình Spring Boot):
+Example of choosing a UserInfo attribute as the principal name for the `partner` provider (placed in Spring Boot configuration):
 
 ```yaml
 spring:
@@ -109,9 +109,9 @@ spring:
             user-name-attribute: user_name
 ```
 
-Cấu hình này cần nằm trong `ClientRegistration` gắn với provider phù hợp và phải có claim `user_name` thực sự được trả về. Nó chủ yếu áp dụng cho tên principal OAuth2 UserInfo; với OIDC, hãy kiểm tra cách `OidcUserService` xây dựng `DefaultOidcUser` và ưu tiên định danh bền vững `sub` cho liên kết tài khoản.
+This configuration must sit on the `ClientRegistration` tied to the appropriate provider, and the `user_name` claim must actually be returned. It applies primarily to the OAuth2 UserInfo principal name; for OIDC, check how `OidcUserService` builds `DefaultOidcUser` and prefer the durable identifier `sub` for account linking.
 
-Một `SecurityFilterChain` cho Servlet có thể bảo vệ hai endpoint bằng authority như sau:
+A Servlet `SecurityFilterChain` can protect two endpoints by authority as follows:
 
 ```java
 @Bean
@@ -128,7 +128,7 @@ SecurityFilterChain security(HttpSecurity http) throws Exception {
 }
 ```
 
-Để thử chiến lược mapping trong **luồng login thật**, có thể đăng ký `GrantedAuthoritiesMapper`:
+To try a mapping strategy in the **real login flow**, you can register a `GrantedAuthoritiesMapper`:
 
 ```java
 @Bean
@@ -139,8 +139,8 @@ GrantedAuthoritiesMapper appAuthorities() {
 
         for (GrantedAuthority source : sourceAuthorities) {
             if (source instanceof OidcUserAuthority oidc) {
-                // Chỉ dùng claim này khi IdP đã được tin cậy
-                // và hợp đồng issuer/client xác định app_roles.
+                // Only use this claim when the IdP is trusted
+                // and the issuer/client contract defines app_roles.
                 Object claim = oidc.getIdToken().getClaim("app_roles");
                 if (claim instanceof Collection<?> roles
                         && roles.contains("report-viewer")) {
@@ -154,9 +154,9 @@ GrantedAuthoritiesMapper appAuthorities() {
 }
 ```
 
-Mapper trên giữ các authority hiện có và chỉ bổ sung `ROLE_REPORT_VIEWER` khi một claim hợp lệ chứa giá trị được phép. Nếu đang map quyền cho nhiều tenant, cần xác minh cả issuer, client và tenant mà ứng dụng chấp nhận; **không ánh xạ quyền quản trị chỉ vì chuỗi "admin" xuất hiện ở thuộc tính tùy ý**.
+The mapper above preserves existing authorities and only adds `ROLE_REPORT_VIEWER` when a valid claim contains an allowed value. If mapping permissions for multiple tenants, verify the issuer, client, and tenant that the application accepts; **do not map admin privileges merely because the string "admin" appears in an arbitrary attribute**.
 
-Trong Spring Security Servlet, có thể gắn mapper tường minh bằng:
+In Spring Security Servlet, you can wire the mapper explicitly with:
 
 ```java
 http.oauth2Login(oauth2 -> oauth2
@@ -164,11 +164,11 @@ http.oauth2Login(oauth2 -> oauth2
         .userAuthoritiesMapper(appAuthorities())));
 ```
 
-Ở đây `appAuthorities()` đại diện cho bean/method mapper đã định nghĩa. Trong ứng dụng có cấu hình riêng, nên inject bean mapper thay vì tự tạo lại một instance ngoài container. Đối với mapping có gọi API hoặc database bên ngoài, hãy dùng `OAuth2UserService`/`OidcUserService` phù hợp, kiểm soát timeout và xử lý lỗi theo chính sách.
+Here `appAuthorities()` represents the defined mapper bean/method. In an application with its own configuration, inject the mapper bean rather than instantiating a duplicate outside the container. For mappings that call external APIs or databases, use an appropriate `OAuth2UserService`/`OidcUserService`, enforce timeouts, and handle errors according to policy.
 
-## 4. Chuẩn bị endpoint để kiểm thử bằng MockMvc
+## 4. Preparing Endpoints for Testing with MockMvc
 
-Giả sử một ứng dụng Servlet Spring Boot có `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-client`, `spring-boot-starter-test` và `spring-security-test`. Ở Spring Boot 3.x, có thể khai báo:
+Suppose a Servlet Spring Boot application has `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-client`, `spring-boot-starter-test`, and `spring-security-test`. In Spring Boot 3.x, you can declare:
 
 ```groovy
 dependencies {
@@ -180,10 +180,10 @@ dependencies {
 }
 ```
 
-Trong test context cần ít nhất một `ClientRegistration` (có thể khai báo provider giả dành riêng cho test) để `oauth2Login()` của ứng dụng khởi tạo được. Chẳng hạn:
+In the test context, at least one `ClientRegistration` is needed (a mock provider dedicated to tests can be declared) so the application's `oauth2Login()` can initialize. For example:
 
 ```yaml
-# application-test.yml: địa chỉ giả, không gọi IdP khi dùng mock login
+# application-test.yml: mock addresses, no IdP calls when using mock login
 spring:
   security:
     oauth2:
@@ -203,9 +203,9 @@ spring:
             user-name-attribute: sub
 ```
 
-Đây là thông số giả phục vụ bài test, **không phải IdP thật**. Với Spring Boot 4.x, các starter dành cho MVC test có thể được tách gói và package import auto-configuration của `@AutoConfigureMockMvc` khác Boot 3; dùng API tương ứng với phiên bản trong dự án.
+These are mock settings for the test, **not a real IdP**. With Spring Boot 4.x, starters for MVC testing may be split into separate modules and the `@AutoConfigureMockMvc` auto-configuration import package differs from Boot 3; use the API corresponding to your project's version.
 
-Tạo các endpoint quan sát danh tính và quyền:
+Create endpoints to observe identity and permissions:
 
 ```java
 @RestController
@@ -233,11 +233,11 @@ class ProfileController {
 }
 ```
 
-Controller trên chỉ có vai trò làm probe trong bài học. Mọi endpoint `/api/profile/**` đều yêu cầu đăng nhập theo `SecurityFilterChain` ở mục 3; riêng `/api/profile/admin` cần `ROLE_ADMIN`. Với hệ thống thực, bạn có thể đặt yêu cầu tương đương ở method security bằng `@PreAuthorize`.
+The controller above only acts as a probe in this lesson. Every `/api/profile/**` endpoint requires login per the `SecurityFilterChain` in section 3; `/api/profile/admin` additionally requires `ROLE_ADMIN`. In a real system, you can place equivalent requirements at method security using `@PreAuthorize`.
 
-## 5. MockMvc: giả lập OAuth2 Login với attributes tùy chỉnh
+## 5. MockMvc: Simulating OAuth2 Login with Custom Attributes
 
-Thay vì tạo `UsernamePasswordAuthenticationToken` bằng `@WithMockUser`, sử dụng `oauth2Login()` để request mang principal kiểu `OAuth2User` và `OAuth2AuthenticationToken`. Các test sau dùng `@SpringBootTest`, `@AutoConfigureMockMvc` và cấu hình ở mục 3–4:
+Instead of creating a `UsernamePasswordAuthenticationToken` with `@WithMockUser`, use `oauth2Login()` so the request carries an `OAuth2User` principal and an `OAuth2AuthenticationToken`. The following tests use `@SpringBootTest`, `@AutoConfigureMockMvc`, and the configuration from sections 3–4:
 
 ```java
 import java.util.Map;
@@ -276,7 +276,7 @@ class OAuth2ProfileTest {
     @Test
     void merelyAddingUserNameAttributeDoesNotChangePrincipalName()
             throws Exception {
-        // Test helper mặc định vẫn chọn name attribute là "sub".
+        // The default test helper still selects "sub" as the name attribute.
         mvc.perform(get("/api/profile/name")
                 .with(oauth2Login()
                     .attributes(attrs ->
@@ -319,18 +319,18 @@ class OAuth2ProfileTest {
 }
 ```
 
-**Phân tích các assertion:**
+**Analyzing the assertions:**
 
-- `attributes(...)` thêm/sửa dữ liệu thuộc principal giả; controller thực sự đọc được từ `@AuthenticationPrincipal OAuth2User`.
-- Giá trị `user_name` có trong attributes **không tự đổi** `OAuth2User.getName()`; ví dụ thứ ba phải tạo `DefaultOAuth2User` với khóa định danh `user_name`.
-- `authorities(...)` tạo tập authority cho request test. `ROLE_ADMIN` đáp ứng `hasAuthority("ROLE_ADMIN")`; `SCOPE_profile` thì không.
-- `oauth2Login()` cũng cung cấp `OAuth2AuthorizedClient` giả trong repository của test để phục vụ mã lấy authorized client; không nên suy ra access token giả đã được IdP xác minh.
+- `attributes(...)` adds/edits data on the mock principal; the controller genuinely reads it from `@AuthenticationPrincipal OAuth2User`.
+- Having `user_name` in attributes **does not automatically change** `OAuth2User.getName()`; the third example must construct a `DefaultOAuth2User` with the identifying key `user_name`.
+- `authorities(...)` creates the authority set for the test request. `ROLE_ADMIN` satisfies `hasAuthority("ROLE_ADMIN")`; `SCOPE_profile` does not.
+- `oauth2Login()` also provides a mock `OAuth2AuthorizedClient` in the test repository for code that retrieves an authorized client; do not infer that the mock access token was verified by an IdP.
 
-Nếu controller chỉ dùng `Principal#getName()` mà không phụ thuộc API OAuth2, `@WithMockUser` vẫn phù hợp cho một test phân quyền đơn giản. Khi mã dùng `OAuth2User`, `OidcUser` hoặc custom claim, hãy dùng bộ hỗ trợ OAuth2/OIDC đúng kiểu principal.
+If a controller only uses `Principal#getName()` without depending on the OAuth2 API, `@WithMockUser` is still suitable for a simple authorization test. When code uses `OAuth2User`, `OidcUser`, or custom claims, use the OAuth2/OIDC helper matching the principal type.
 
-## 6. MockMvc: OIDC Login với ID Token, UserInfo và tên principal
+## 6. MockMvc: OIDC Login with ID Token, UserInfo, and Principal Name
 
-Với OIDC, nguồn claim cần phân biệt rõ: ID Token có `sub` và các claim xác thực danh tính; UserInfo trả thêm dữ liệu hồ sơ. `oidcLogin()` của spring-security-test cho phép tùy biến từng phần:
+With OIDC, claim sources must be clearly distinguished: the ID Token carries `sub` and identity-authentication claims; UserInfo returns additional profile data. `oidcLogin()` in `spring-security-test` lets you customize each part:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -398,24 +398,24 @@ class OidcProfileTest {
 }
 ```
 
-Hai assertion cuối cho thấy **tên của principal** và **subject của ID Token** là hai khái niệm riêng. Với OAuth2 Login không OIDC, dùng `DefaultOAuth2User`; với OIDC, dùng `DefaultOidcUser` để giữ ID Token, UserInfo và name claim nhất quán.
+The last two assertions show that **principal name** and **ID Token subject** are two separate concepts. For non-OIDC OAuth2 Login, use `DefaultOAuth2User`; for OIDC, use `DefaultOidcUser` to keep the ID Token, UserInfo, and name claim consistent.
 
-Khi kiểm thử kết hợp claims, hãy tạo fixture minh bạch:
+When testing combinations of claims, create transparent fixtures:
 
-| Trường hợp | Fixture | Điều cần khẳng định |
+| Case | Fixture | What to Assert |
 | --- | --- | --- |
-| Có `preferred_username` | Thêm claim vào ID Token | Tên hiển thị đúng khi custom principal chọn claim này |
-| Thiếu `preferred_username` | ID Token chỉ có `sub` | Ứng dụng có fallback rõ ràng; không gây 500 |
-| Có `external_id` ở UserInfo | Dùng `userInfo(info -> info.claim(...))` | Controller nhận đúng giá trị |
-| `email_verified=false` | ID Token hoặc UserInfo đặt false | Logic nghiệp vụ không tự coi email là đã xác minh |
-| `app_roles` không đúng kiểu | Claim là chuỗi thay vì mảng | Mapping không cấp quyền ngoài dự kiến |
-| Hai issuer có cùng `sub` | Fixture có `iss` khác nhau | Liên kết tài khoản phân biệt hai danh tính |
+| Has `preferred_username` | Add claim to ID Token | Display name is right when custom principal selects this claim |
+| Missing `preferred_username` | ID Token has only `sub` | Application has a clear fallback; does not cause 500 |
+| Has `external_id` in UserInfo | Use `userInfo(info -> info.claim(...))` | Controller reads the expected value |
+| `email_verified=false` | ID Token or UserInfo sets false | Business logic does not treat the email as verified |
+| `app_roles` has wrong type | Claim is a string instead of an array | Mapping does not grant unexpected authorities |
+| Two issuers with same `sub` | Two fixtures with different `iss` | Account linking distinguishes the two identities |
 
-Giả lập một ID Token bằng `idToken(...)` **không chạy bộ xác minh JWT chữ ký, issuer, audience, nonce hay token endpoint**. Các kiểm tra đó thuộc test của OAuth2/OIDC authentication flow thật hoặc môi trường tích hợp IdP.
+Mocking an ID Token with `idToken(...)` **does not run JWT signature, issuer, audience, nonce, or token endpoint verification**. Those checks belong in tests of the real OAuth2/OIDC authentication flow or an IdP integration environment.
 
-## 7. Kiểm thử logic claim → authority riêng biệt
+## 7. Testing Claim → Authority Logic Separately
 
-Đây là ranh giới rất dễ tạo test “xanh” giả. Giả sử production có mapper đọc `app_roles` và cấp `ROLE_REPORT_VIEWER`. Test sau:
+This is a boundary where false "green" tests are easily written. Suppose production has a mapper that reads `app_roles` and grants `ROLE_REPORT_VIEWER`. The following test:
 
 ```java
 mvc.perform(get("/api/profile/admin")
@@ -424,9 +424,9 @@ mvc.perform(get("/api/profile/admin")
     .andExpect(status().isOk());
 ```
 
-chỉ chứng minh rằng endpoint cho phép một Authentication **đã được cấp sẵn** `ROLE_ADMIN`. Nó **không chứng minh** mapper của production đã chuyển đúng claim thành authority, vì `oidcLogin()` đặt SecurityContext giả và bỏ qua bước gọi `OidcUserService`/`GrantedAuthoritiesMapper` của login thật.
+only proves that the endpoint allows an `Authentication` that **already has** `ROLE_ADMIN`. It **does not prove** that the production mapper converted the claim into an authority, because `oidcLogin()` sets a mock `SecurityContext` and skips calling `OidcUserService`/`GrantedAuthoritiesMapper` from real login.
 
-Với mapper ở mục 3, hãy kiểm tra trực tiếp:
+For the mapper in section 3, test it directly:
 
 ```java
 import java.util.List;
@@ -443,7 +443,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class MappingAssertions {
 
-    // Inject mapper bean thật từ application context.
+    // Inject the real mapper bean from the application context.
     @Autowired GrantedAuthoritiesMapper mapper;
 
     @Test
@@ -478,21 +478,21 @@ class MappingAssertions {
 }
 ```
 
-Đoạn test dùng `@SpringBootTest` để lấy mapper bean thực từ application context đã cấu hình ở mục 3. Nếu muốn chạy nhanh hơn, có thể tách logic mapping thành một lớp thuần Java rồi unit test trực tiếp mà không cần khởi động toàn bộ Spring container.
+The test snippet uses `@SpringBootTest` to obtain the real mapper bean from the application context configured in section 3. To run faster, you can extract the mapping logic into a plain Java class and unit-test it directly without starting the entire Spring container.
 
-Đối với OAuth2 không OIDC, mapper có thể nhận `OAuth2UserAuthority` và đọc `getAttributes()`. Đối với OIDC, mapper có thể nhận `OidcUserAuthority` để đọc `getIdToken()`/`getUserInfo()`. Trong một số trường hợp scope cũng được biểu diễn bằng các authority `SCOPE_*`. Không nên giả định mọi authority truyền vào mapper đều là `OidcUserAuthority`.
+For non-OIDC OAuth2, the mapper can receive `OAuth2UserAuthority` and read `getAttributes()`. For OIDC, the mapper can receive `OidcUserAuthority` to read `getIdToken()`/`getUserInfo()`. In some cases scopes are also represented as `SCOPE_*` authorities. Do not assume every authority passed into the mapper is an `OidcUserAuthority`.
 
-Quy tắc thực hành an toàn:
+Safe practice rules:
 
-1. Chỉ đọc role/permission từ issuer, client, token và claim mà ứng dụng tin cậy; xác định allowlist giá trị.
-2. Không coi `scope=openid` hoặc `email_verified=true` là quyền admin.
-3. Giữ các authority cần thiết, tránh vô tình xóa scope khi thay danh sách authority.
-4. Khi thiếu claim, sai kiểu dữ liệu hoặc kho quyền gặp lỗi, áp dụng chính sách không cấp thêm quyền.
-5. Test kết quả mapping **và** test HTTP authorization sau khi Authentication mang các authority kết quả.
+1. Only read roles/permissions from issuers, clients, tokens, and claims that the application trusts; define an allowlist of values.
+2. Do not treat `scope=openid` or `email_verified=true` as admin privileges.
+3. Preserve necessary authorities; avoid accidentally dropping scopes when replacing the authority list.
+4. When claims are missing, have the wrong data type, or the permission store errors out, apply a fail-closed policy that grants no extra authorities.
+5. Test the mapping output **and** test HTTP authorization when `Authentication` carries the resulting authorities.
 
-## 8. Trường hợp cần tùy chỉnh OAuth2UserService hoặc OidcUserService
+## 8. When to Customize OAuth2UserService or OidcUserService
 
-`GrantedAuthoritiesMapper` nhận bộ authority đã sinh và có thể truy cập dữ liệu trong `OAuth2UserAuthority`/`OidcUserAuthority`. Tuy nhiên, khi phải gọi API phân quyền của công ty bằng access token hoặc chuẩn hóa mô hình nhiều IdP, hãy xem xét một `OAuth2UserService` tùy chỉnh:
+`GrantedAuthoritiesMapper` receives the generated authorities and can inspect data in `OAuth2UserAuthority`/`OidcUserAuthority`. However, when you must call a company authorization API with an access token or normalize a multi-IdP model, consider a custom `OAuth2UserService`:
 
 ```java
 OAuth2UserService<OAuth2UserRequest, OAuth2User> customUserService =
@@ -503,8 +503,8 @@ OAuth2UserService<OAuth2UserRequest, OAuth2User> customUserService =
         Map<String, Object> attrs =
             new HashMap<>(delegate.getAttributes());
 
-        // Giả sử hợp đồng IdP có external_id đáng tin cậy.
-        // Validate kiểu/định dạng, rồi chuẩn hóa vào thuộc tính nội bộ.
+        // Assume the IdP contract includes a trusted external_id.
+        // Validate type/format, then normalize into an internal attribute.
         Object raw = attrs.get("external_id");
         if (raw instanceof String value && !value.isBlank()) {
             attrs.put("linked_external_id", value);
@@ -515,7 +515,7 @@ OAuth2UserService<OAuth2UserRequest, OAuth2User> customUserService =
     };
 ```
 
-Đăng ký với:
+Register with:
 
 ```java
 http.oauth2Login(oauth2 -> oauth2
@@ -523,13 +523,13 @@ http.oauth2Login(oauth2 -> oauth2
         .userService(customUserService)));
 ```
 
-Ví dụ chỉ minh họa cấu trúc. Để production hoạt động, cần bảo đảm claim chọn làm khóa (ở đây `sub`) luôn tồn tại, xác định nguồn thuộc tính có đáng tin cậy hay không, xử lý lỗi UserInfo và không âm thầm gán lại người dùng khác. Với IdP dùng khóa khác, chọn khóa theo `ClientRegistration` thay vì hardcode `"sub"`.
+This example only illustrates the structure. For production readiness, ensure the key claim chosen (here `sub`) always exists, verify whether the attribute source is trusted, handle UserInfo errors, and never silently reassign to another user. For IdPs using a different key, select the key based on `ClientRegistration` rather than hardcoding `"sub"`.
 
-Trên OIDC, không thay `OidcUser` bằng `DefaultOAuth2User` vì như vậy sẽ mất API ID Token/UserInfo mà controller có thể cần. Hãy ủy quyền cho `OidcUserService` rồi dựng lại `DefaultOidcUser` với `OidcIdToken`, `OidcUserInfo` và tên principal mong muốn. Những test có `oidcLogin().oidcUser(...)` kiểm tra **hành vi downstream của principal đã tùy chỉnh**; để kiểm tra chính service, cần test service với request/response hợp lệ hoặc một IdP giả có token và UserInfo endpoint.
+In OIDC, do not replace `OidcUser` with `DefaultOAuth2User`, as doing so loses the ID Token/UserInfo API that controllers may need. Delegate to `OidcUserService` and rebuild a `DefaultOidcUser` with `OidcIdToken`, `OidcUserInfo`, and the desired principal name. Tests with `oidcLogin().oidcUser(...)` verify **downstream behavior of the customized principal**; to test the service itself, test the service with valid requests/responses or a mock IdP exposing token and UserInfo endpoints.
 
-## 9. Tương ứng trên Reactive/WebFlux với WebTestClient
+## 9. Reactive/WebFlux Equivalent with WebTestClient
 
-Trong ứng dụng dùng `SecurityWebFilterChain`, đừng mang nguyên `HttpSecurity`, `MockMvc` hoặc `SecurityMockMvcRequestPostProcessors` sang WebFlux. `spring-security-test` có các mutator phù hợp cho `WebTestClient`:
+In an application using `SecurityWebFilterChain`, do not copy `HttpSecurity`, `MockMvc`, or `SecurityMockMvcRequestPostProcessors` verbatim into WebFlux. `spring-security-test` provides appropriate mutators for `WebTestClient`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -537,7 +537,7 @@ import static org.springframework.security.test.web.reactive.server
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockOidcLogin;
 
-// client đã được cấu hình với springSecurity().
+// client is already configured with springSecurity().
 client.mutateWith(mockOAuth2Login()
         .attributes(attrs ->
             attrs.put("external_id", "person-104")))
@@ -560,7 +560,7 @@ client.mutateWith(mockOidcLogin()
     .expectBody(String.class).isEqualTo("oidc-person-204");
 ```
 
-Đây là **mẫu gọi test**, đòi hỏi controller/route WebFlux tương ứng và `WebTestClient` đã liên kết Spring Security (ví dụ `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`). Đoạn code không nhằm chạy bên trong ứng dụng Servlet `MockMvc` của các mục trước.
+These are **test-call patterns** that require corresponding WebFlux controllers/routes and a `WebTestClient` wired with Spring Security (e.g., `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`). The snippet is not meant to run inside the Servlet `MockMvc` application from earlier sections.
 
 | Servlet | Reactive |
 | --- | --- |
@@ -570,67 +570,67 @@ client.mutateWith(mockOidcLogin()
 | `.with(oauth2Login().attributes(...))` | `.mutateWith(mockOAuth2Login().attributes(...))` |
 | `.andExpect(status().isForbidden())` | `.expectStatus().isForbidden()` |
 
-Cả hai tầng đều có thể kiểm chứng quyết định phân quyền của request đã được giả lập xác thực, nhưng không tự đi qua OIDC authorization code flow.
+Both stacks can verify authorization decisions for requests with mocked authentication, but neither goes through the OIDC authorization code flow on its own.
 
-## 10. Bộ ca kiểm thử khuyến nghị
+## 10. Recommended Test Case Suite
 
-| Ca | Đầu vào test | Kết quả mong đợi |
+| Case | Test Input | Expected Outcome |
 | --- | --- | --- |
-| OAuth2 có custom attribute | `attributes(external_id=...)` | Controller đọc đúng ID của provider |
-| Đổi tên principal | `DefaultOAuth2User` với `nameAttributeKey=user_name` | `Authentication.getName()` theo `user_name` |
-| Chỉ thêm user_name | Thêm attribute nhưng vẫn dùng name key mặc định | Không đổi tên principal ngoài dự kiến |
-| OIDC subject | `oidcLogin().idToken(sub=...)` | `OidcUser.getIdToken().getSubject()` đúng |
-| OIDC có UserInfo | `userInfo(...)` | Claim được đọc đúng ở vị trí mong đợi |
-| OIDC tên hiển thị khác subject | `DefaultOidcUser` chọn `preferred_username` | `getName()` và `getIdToken().getSubject()` khác nhau, đều đúng |
-| Có quyền | `ROLE_ADMIN` | Endpoint admin cho phép |
-| Thiếu quyền | Chỉ `SCOPE_profile` | Endpoint admin trả 403 |
-| Role claim hợp lệ | Mapper nhận `app_roles=["report-viewer"]` | Tạo `ROLE_REPORT_VIEWER` |
-| Role claim không hợp lệ | Claim trống, sai kiểu hoặc giá trị lạ | Không cấp `ROLE_REPORT_VIEWER` |
-| Thiếu thông tin định danh | Thiếu khóa cấu hình, thiếu `sub` hoặc issuer | Từ chối hoặc trả lỗi có kiểm soát theo policy |
-| Trùng `sub` khác issuer | Hai fixture khác `iss` | Không liên kết nhầm tài khoản |
-| Cross-tenant role | Role đúng chữ nhưng tenant không khớp | Không được nhận quyền của tenant khác |
-| Client registration khác | `clientRegistration(...)` theo client đích | Authorized client và logic client-aware nhất quán |
+| OAuth2 with custom attribute | `attributes(external_id=...)` | Controller reads the provider ID properly |
+| Custom principal name | `DefaultOAuth2User` with `nameAttributeKey=user_name` | `Authentication.getName()` follows `user_name` |
+| Only adding `user_name` | Add attribute while keeping default name key | Principal name does not change unexpectedly |
+| OIDC subject | `oidcLogin().idToken(sub=...)` | `OidcUser.getIdToken().getSubject()` is right |
+| OIDC with UserInfo | `userInfo(...)` | Claim is read from the expected source |
+| OIDC display name differs from subject | `DefaultOidcUser` selects `preferred_username` | `getName()` and `getIdToken().getSubject()` differ, both right |
+| Has authority | `ROLE_ADMIN` | Admin endpoint allows access |
+| Missing authority | Only `SCOPE_profile` | Admin endpoint returns 403 |
+| Valid role claim | Mapper receives `app_roles=["report-viewer"]` | Produces `ROLE_REPORT_VIEWER` |
+| Invalid role claim | Empty, wrong type, or unknown value claim | Does not grant `ROLE_REPORT_VIEWER` |
+| Missing identifier info | Missing configured key, missing `sub`, or issuer | Rejects or returns a controlled error per policy |
+| Same `sub`, different issuer | Two fixtures with different `iss` | Account linking does not confuse accounts |
+| Cross-tenant role | Matching role string but mismatched tenant | Does not receive permissions of another tenant |
+| Different client registration | `clientRegistration(...)` per target client | Authorized client and client-aware logic stay consistent |
 
-Với endpoint phân quyền theo method security, thêm ít nhất một ca qua `@PreAuthorize`. Với endpoint chỉ cho phép người dùng đăng nhập, thêm ca anonymous; expected status có thể là redirect (login entry point) hoặc 401 tùy cấu hình, không mặc định tất cả phải là 403.
+For endpoints protected with method security, add at least one case covering `@PreAuthorize`. For endpoints requiring login, add an anonymous case; the expected status may be a redirect (login entry point) or 401 depending on configuration—do not assume all must be 403.
 
-## 11. Những lỗi phổ biến khi viết test
+## 11. Common Mistakes When Writing Tests
 
-**1. Dùng `@WithMockUser` cho controller yêu cầu `OidcUser`.** Principal giả là một loại khác, nên controller không nhận đúng dữ liệu OIDC. Dùng `oidcLogin()` hoặc cấu hình một `OidcUser` cụ thể.
+**1. Using `@WithMockUser` for a controller expecting `OidcUser`.** The mock principal is a different type, so the controller does not receive valid OIDC data. Use `oidcLogin()` or configure a specific `OidcUser`.
 
-**2. Đặt `app_roles` vào attributes rồi mong `hasRole` cho phép.** Claim không tự sinh `GrantedAuthority`. Kiểm tra mapper riêng; sau đó tạo Authentication với authorities mong đợi và kiểm tra HTTP authorization.
+**2. Putting `app_roles` in attributes and expecting `hasRole` to allow access.** Claims do not automatically generate `GrantedAuthority`. Test the mapper separately; then build an `Authentication` with the expected authorities and test HTTP authorization.
 
-**3. Thêm `user_name` rồi tưởng `getName()` đổi ngay.** Cần cấu hình name attribute trong provider hoặc tự xây `DefaultOAuth2User`/`DefaultOidcUser` với khóa mong muốn.
+**3. Adding `user_name` and assuming `getName()` changes immediately.** You must configure the name attribute on the provider or build `DefaultOAuth2User`/`DefaultOidcUser` with the desired key.
 
-**4. Đổi `getName()` thành email rồi lấy email làm định danh nội bộ.** Email có thể thay đổi. Với OIDC, dùng `iss` + `sub` sau khi xác minh token thật, liên kết sang mã người dùng nội bộ.
+**4. Changing `getName()` to email and using email as the internal identifier.** Emails can change. For OIDC, use `iss` + `sub` after verifying the real token and link it to an internal user ID.
 
-**5. Chỉ test trường hợp quyền được cấp.** Không có ca thiếu quyền sẽ không phát hiện lỗi map nhầm `SCOPE_*` sang `ROLE_*` hoặc cấp quyền mặc định quá rộng.
+**5. Testing only the granted-permission case.** Without a missing-permission case, you will not catch bugs that mis-map `SCOPE_*` to `ROLE_*` or grant overly broad default permissions.
 
-**6. Dùng `oauth2Login()` để kết luận endpoint callback xác minh chữ ký token đúng.** Test helper bỏ qua việc trao đổi code, gọi UserInfo và xác minh IdP. Cần một kiểm thử tích hợp với authorization server mô phỏng hoặc môi trường IdP phù hợp.
+**6. Using `oauth2Login()` to conclude the callback endpoint verifies token signatures properly.** The test helper skips code exchange, UserInfo calls, and IdP verification. You need an integration test with a mock authorization server or appropriate IdP environment.
 
-**7. Thay toàn bộ authority bằng danh sách mới.** Có thể làm mất scope và authority hợp lệ khác. Xác định chính sách rõ: bảo toàn, bổ sung hay loại bỏ từng loại; test cả authority nguồn và kết quả.
+**7. Replacing the entire authority collection with a new list.** This can drop valid scopes and other authorities. Define a clear policy—preserve, add, or remove each kind—and test both source and resulting authorities.
 
-**8. Đọc claim mà không kiểm tra kiểu.** IdP có thể thay đổi schema hoặc thiếu claim. Đừng cast trực tiếp `(List<String>)` khi dữ liệu chưa được kiểm tra; nên ràng buộc kiểu và cho kết quả từ chối an toàn.
+**8. Reading claims without type checking.** An IdP may change schemas or omit claims. Do not cast directly to `(List<String>)` on unchecked data; validate types and fail safely.
 
-**9. Trộn OAuth2 Login với Resource Server JWT.** `oauth2Login()`/`oidcLogin()` dành cho user login; `jwt()` hoặc `mockJwt()` trong test phục vụ bearer JWT của resource server. Chúng tạo các kiểu Authentication và quy trình khác nhau.
+**9. Mixing OAuth2 Login with Resource Server JWT.** `oauth2Login()`/`oidcLogin()` are for user login; `jwt()` or `mockJwt()` in tests are for Resource Server bearer JWTs. They create different `Authentication` types and flows.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Chuẩn hóa profile.** Tạo endpoint trả `external_id` của `OAuth2User`; viết test `oauth2Login().attributes(...)` để kiểm tra giá trị có/không có và dữ liệu sai kiểu. Không log toàn bộ token hoặc thông tin cá nhân.
+**Exercise 1 — Normalize profile.** Create an endpoint returning `external_id` from `OAuth2User`; write `oauth2Login().attributes(...)` tests for present, missing, and wrong-typed values. Do not log full tokens or personal data.
 
-**Bài 2 — Chọn tên định danh.** Tạo `DefaultOAuth2User` có cả `sub` và `user_name`, cấu hình `nameAttributeKey=user_name`. Viết thêm test chỉ thêm attribute để chứng minh tên principal chưa thay đổi.
+**Exercise 2 — Choose identifying name.** Create a `DefaultOAuth2User` with both `sub` and `user_name`, configuring `nameAttributeKey=user_name`. Add a test that only adds the attribute to prove the principal name has not changed.
 
-**Bài 3 — OIDC subject và tên hiển thị.** Tạo `DefaultOidcUser` từ ID Token có `sub` và `preferred_username`. Assert `getName()` theo tên hiển thị nhưng `getIdToken().getSubject()` vẫn là subject ban đầu.
+**Exercise 3 — OIDC subject and display name.** Create a `DefaultOidcUser` from an ID Token containing `sub` and `preferred_username`. Assert `getName()` reflects the display name while `getIdToken().getSubject()` remains the original subject.
 
-**Bài 4 — Quyền của ứng dụng.** Viết `GrantedAuthoritiesMapper` chỉ cấp `ROLE_REPORT_VIEWER` khi claim `app_roles` hợp lệ. Unit test cả có role, thiếu role, sai kiểu; HTTP test endpoint bảo vệ với và không có authority.
+**Exercise 4 — Application authorities.** Write a `GrantedAuthoritiesMapper` that grants `ROLE_REPORT_VIEWER` only when the `app_roles` claim is valid. Unit-test present role, missing role, and wrong type; HTTP-test the protected endpoint with and without the authority.
 
-**Bài 5 — So sánh Servlet và Reactive.** Dùng `MockMvc` với `oauth2Login()` và `WebTestClient` với `mockOAuth2Login()` trên hai ứng dụng/fixture tương đương. Kiểm tra quyền từ chối được thể hiện rõ bằng 403, không chỉ kiểm tra một endpoint công khai trả 200.
+**Exercise 5 — Compare Servlet and Reactive.** Use `MockMvc` with `oauth2Login()` and `WebTestClient` with `mockOAuth2Login()` on two equivalent apps/fixtures. Verify denied access clearly produces 403, rather than only testing a public endpoint returning 200.
 
-Tiêu chí đạt: bài test chứng minh được **giá trị attribute/claim**, **tên principal**, **authority đã mapping** và **quyết định cho phép hoặc từ chối truy cập**. Người học giải thích được chính xác phần nào là giả lập SecurityContext và phần nào phải được kiểm chứng qua IdP/authorization code flow thật.
+Passing criteria: tests demonstrate **attribute/claim values**, **principal name**, **mapped authorities**, and **allow or deny access decisions**. Learners can explain accurately which parts are `SecurityContext` mocks and which parts must be verified via a real IdP/authorization code flow.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Login()`, `oidcLogin()`, claims, authorities và custom principal.
-- [Spring Security — Advanced OAuth2 Login Configuration (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/advanced.html): `GrantedAuthoritiesMapper` và `OAuth2UserService`/`OidcUserService`.
-- [Spring Security — Testing OAuth 2.0 with WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockOAuth2Login()`, `mockOidcLogin()` trên Reactive.
-- [Spring Security — Advanced OAuth2 Login Configuration (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/advanced.html): mapping authorities trong WebFlux.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): các claim `iss`, `sub`, `aud`, ID Token và tính chất định danh OIDC.
+- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Login()`, `oidcLogin()`, claims, authorities, and custom principals.
+- [Spring Security — Advanced OAuth2 Login Configuration (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/advanced.html): `GrantedAuthoritiesMapper` and `OAuth2UserService`/`OidcUserService`.
+- [Spring Security — Testing OAuth 2.0 with WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockOAuth2Login()`, `mockOidcLogin()` in Reactive.
+- [Spring Security — Advanced OAuth2 Login Configuration (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/advanced.html): mapping authorities in WebFlux.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `iss`, `sub`, `aud` claims, ID Token, and OIDC identity properties.

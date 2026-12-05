@@ -1,39 +1,39 @@
-# Phân biệt sự kiện miền, lifecycle event và callback
+# Distinguishing Domain Events, Lifecycle Events, and Callbacks
 
-## 1. Một lần xác nhận đơn hàng có nhiều loại thông báo
+## 1. One order confirmation involves several kinds of notifications
 
-Một ứng dụng bán hàng có hành vi `confirm()` để xác nhận đơn hàng. Sau đó ứng dụng lưu đơn hàng vào database. Trong cùng luồng xử lý, bạn có thể gặp ba tên gọi:
+A sales application has a `confirm()` behavior to confirm an order. Then the application saves the order to the database. Within that same flow, you may encounter three names:
 
-- `OrderConfirmed`: đơn hàng đã được xác nhận theo quy tắc nghiệp vụ.
-- `AfterSaveEvent<Order>`: hạ tầng lưu trữ vừa đi qua một bước lưu entity.
-- `BeforeConvertCallback<Order>`: một điểm framework gọi code để chuẩn bị entity trước khi chuyển đổi sang biểu diễn lưu trữ.
+- `OrderConfirmed`: the order has been confirmed according to business rules.
+- `AfterSaveEvent<Order>`: the persistence infrastructure just passed through an entity-saving step.
+- `BeforeConvertCallback<Order>`: an extension point where the framework invokes code to prepare the entity before converting it to the storage representation.
 
-Ba tên gọi này trả lời các câu hỏi khác nhau. Nếu dùng thông báo sau mỗi lần lưu để gửi email xác nhận, một lần cập nhật ghi chú cũng có thể gửi lại email dù người dùng không xác nhận đơn hàng lần nữa.
+These three names answer different questions. If you use the post-save notification to send confirmation emails, updating a note might send the email again even though the user never re-confirmed the order.
 
-Bài thuộc chương **Sự kiện aggregate** của module **SPRING_DATA_COMMONS**. Mục tiêu là chọn đúng nơi cho ý nghĩa nghiệp vụ, thông báo về vòng đời persistence và thao tác can thiệp vào entity; đồng thời hiểu giới hạn của từng cơ chế khi có transaction hoặc xử lý bất đồng bộ.
+This lesson belongs to the **Aggregate Events** chapter of the **SPRING_DATA_COMMONS** module. The goal is to choose the right place for business meaning, persistence lifecycle notifications, and entity interception hooks, while understanding the limits of each mechanism with transactions or asynchronous processing.
 
-## 2. Phân biệt theo ý nghĩa và theo cơ chế gọi
+## 2. Distinguishing by meaning and by invocation mechanism
 
-Sự kiện miền được phân loại theo **ý nghĩa nghiệp vụ**. Lifecycle event được phân loại theo **bước vòng đời lưu trữ**. Callback mô tả **cách framework gọi một điểm mở rộng**. Vì vậy, đây không phải ba khái niệm hoàn toàn loại trừ nhau: một lifecycle callback cũng là callback, và phương thức listener nhận event cũng được framework gọi.
+Domain events are categorized by **business meaning**. Lifecycle events are categorized by **persistence lifecycle step**. Callbacks describe **how the framework invokes an extension point**. Thus, these are not three mutually exclusive concepts: a lifecycle callback is also a callback, and an event listener method is also invoked by the framework.
 
-Trong bài, khi nói **EntityCallback**, ta chỉ API điểm mở rộng của Spring Data, không dùng từ callback để gom mọi phương thức framework gọi lại.
+In this lesson, when saying **EntityCallback**, we refer specifically to Spring Data's extension-point API, rather than using the word callback to lump together every framework-invoked method.
 
-| Tiêu chí | Sự kiện miền của aggregate | Lifecycle event của store | Spring Data EntityCallback |
+| Criterion | Aggregate domain event | Store lifecycle event | Spring Data EntityCallback |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Điều gì đã xảy ra trong nghiệp vụ? | Hạ tầng đang ở bước persistence nào? | Cần kiểm tra hoặc chuẩn bị entity tại checkpoint nào? |
-| Ví dụ | `OrderConfirmed` | MongoDB `AfterSaveEvent<Order>` | MongoDB `BeforeConvertCallback<Order>` |
-| Nơi xác định ý nghĩa | Mô hình và quy tắc của ứng dụng | Module lưu trữ | Hợp đồng callback của module |
-| Dữ liệu quan tâm trong mẫu | Event ID, order ID, thời điểm xác nhận | Entity và thông tin thao tác lưu | Entity đang được xử lý, collection và dữ liệu liên quan |
-| Vai trò của kết quả trả về | Payload thông báo cho người nhận | Listener không trả entity thay thế qua hợp đồng event | Có thể trả entity được dùng ở bước tiếp theo |
-| Điều không thể suy ra chỉ từ tên | Transaction đã commit | Một thay đổi nghiệp vụ cụ thể đã xảy ra | Một sự kiện nghiệp vụ cần được công bố |
+| Primary question | What happened in the business domain? | Which persistence step is the infrastructure at? | At which checkpoint should the entity be inspected or prepared? |
+| Example | `OrderConfirmed` | MongoDB `AfterSaveEvent<Order>` | MongoDB `BeforeConvertCallback<Order>` |
+| Where meaning is defined | Application's model and rules | Storage module | Module's callback contract |
+| Data of interest in examples | Event ID, order ID, confirmation timestamp | Entity and save operation details | Entity being processed, collection, and related data |
+| Role of return value | Payload notifying recipients | Listener does not return a replacement entity via the event contract | Can return the entity used in the next step |
+| What cannot be inferred from the name alone | That the transaction committed | That a specific business change occurred | That a business event should be published |
 
-Các phần sau dùng API thực tế để làm rõ bảng này. Không lựa chọn cơ chế chỉ vì class hoặc annotation có chữ `Event`, `Before` hay `After`.
+The following sections use real APIs to clarify this table. Do not choose a mechanism merely because a class or annotation contains `Event`, `Before`, or `After`.
 
-## 3. Sự kiện miền: mô tả một việc có ý nghĩa với nghiệp vụ
+## 3. Domain events: describing something meaningful to the business
 
-`OrderConfirmed` nên được tạo vì một đơn hàng chuyển sang trạng thái đã xác nhận. Nó không nên được tạo chỉ vì một mapper chuyển object sang document hoặc vì một thao tác save được gọi.
+`OrderConfirmed` should be created because an order transitioned to confirmed status. It should not be created just because a mapper converted an object to a document or because a save operation was called.
 
-Một payload minh họa:
+An illustrative payload:
 
 ```java
 import java.time.Instant;
@@ -46,54 +46,54 @@ public record OrderConfirmed(
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-- `eventId` định danh lần xảy ra sự kiện.
-- `orderId` giúp người nhận biết aggregate liên quan.
-- `occurredAt` là thời điểm hành vi xác nhận được ứng dụng ghi nhận.
+- `eventId` identifies the event occurrence.
+- `orderId` lets recipients identify the related aggregate.
+- `occurredAt` is when the confirmation behavior was recorded by the application.
 
-Payload không chứa `MongoTemplate`, tên collection hoặc toàn bộ persistence context. Người nhận có thể hiểu ý nghĩa xác nhận đơn hàng mà không cần biết database được dùng.
+The payload does not contain `MongoTemplate`, the collection name, or the entire persistence context. Recipients can understand the meaning of confirming an order without knowing which database is used.
 
-Spring Data Commons hỗ trợ lấy sự kiện từ phương thức `@DomainEvents` trên aggregate và dọn sau phát hành bằng `@AfterDomainEventPublication`. Phương thức cung cấp sự kiện không nhận tham số, có thể trả một sự kiện hoặc collection. Cơ chế được kích hoạt qua các lời gọi repository được hỗ trợ như `save` và `saveAll`. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
+Spring Data Commons supports retrieving events from a `@DomainEvents` method on the aggregate and clearing them after publication via `@AfterDomainEventPublication`. The event-providing method takes no arguments and can return a single event or a collection. The mechanism is triggered through supported repository calls such as `save` and `saveAll`. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
 
-Cần phân biệt **thời điểm ghi nhận** với **thời điểm phát hành**: phương thức domain có thể thêm sự kiện vào danh sách trước khi repository thực hiện lưu. Sự kiện đang nằm trong danh sách chờ chưa tự chứng minh dữ liệu đã được ghi thành công.
+Distinguish **recording time** from **publication time**: a domain method can add an event to the list before the repository performs the save. An event sitting in the pending list does not by itself prove data was written successfully.
 
-## 4. Lifecycle event: thông báo về một bước của persistence
+## 4. Lifecycle events: notifying about a persistence step
 
-Spring Data MongoDB có các thông báo như trước chuyển đổi, trước lưu, sau lưu và sau chuyển đổi từ document về entity. Chúng được xử lý qua hạ tầng application events, chẳng hạn listener kế thừa `AbstractMongoEventListener`. Đây là thông tin gắn với luồng mapping và lưu trữ. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
+Spring Data MongoDB has notifications such as before conversion, before save, after save, and after converting from a document back to an entity. They are processed through the application event infrastructure, for instance by a listener extending `AbstractMongoEventListener`. This information is tied to the mapping and persistence flow. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
 
-Ví dụ `AfterSaveEvent<Order>` cho biết có một bước lưu trong luồng MongoDB tương ứng. Từ thông báo đó, bạn chưa biết nguyên nhân nghiệp vụ là:
+For example, `AfterSaveEvent<Order>` indicates a save step happened in the corresponding MongoDB flow. From that notification, you do not know whether the business cause was:
 
-- Tạo đơn hàng nháp.
-- Xác nhận đơn hàng.
-- Sửa địa chỉ giao hàng.
-- Cập nhật một thuộc tính kỹ thuật của document.
+- Creating a draft order.
+- Confirming the order.
+- Updating the shipping address.
+- Updating a technical field on the document.
 
-Tên event kỹ thuật không cung cấp đủ thông tin để phân biệt bốn việc trên. Nếu một listener nhìn thấy `confirmed=true` trên entity rồi luôn phát `OrderConfirmed`, nó vẫn chưa chứng minh trạng thái vừa chuyển từ chưa xác nhận sang đã xác nhận trong lần lưu này.
+A technical event name does not provide enough information to distinguish those four actions. If a listener sees `confirmed=true` on the entity and always emits `OrderConfirmed`, it still has not proven the status transitioned from unconfirmed to confirmed during this save.
 
-Lifecycle event hữu ích khi cần quan sát hoạt động persistence hoặc tích hợp với hạ tầng ở bước cụ thể. Trong ví dụ của bài, listener sau lưu chỉ ghi log kỹ thuật; hành vi xác nhận vẫn thuộc aggregate.
+Lifecycle events are useful when you need to observe persistence activity or integrate with infrastructure at a specific step. In this lesson's example, the after-save listener only logs technical diagnostics; confirmation behavior remains inside the aggregate.
 
-Không giả định mỗi object con đều có cùng thông báo như root. Tài liệu MongoDB mô tả lifecycle events chủ yếu cho root và nêu quy tắc riêng cho document references. Khi cần xử lý cấu trúc nhúng, hãy kiểm tra phạm vi module thực sự hỗ trợ. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
+Do not assume every child object gets the same notifications as the root. MongoDB documentation describes lifecycle events primarily for roots and states separate rules for document references. When dealing with embedded structures, check the scope actually supported by the module. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
 
-## 5. EntityCallback: một bước trong chuỗi xử lý entity
+## 5. EntityCallback: a step in the entity processing pipeline
 
-Entity callbacks cung cấp checkpoint có thứ tự trong chuỗi xử lý và có thể trả entity đã được điều chỉnh. API đồng bộ và reactive được tách riêng; callback cụ thể thường do từng module định nghĩa. Đây là cơ chế được tài liệu Commons khuyến nghị cho việc sửa entity, đặc biệt khi cần thay instance bất biến. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
+Entity callbacks provide ordered checkpoints in the processing pipeline and can return a modified entity. Synchronous and reactive APIs are separated; concrete callbacks are typically defined by each module. This is the mechanism recommended by Commons documentation for modifying entities, especially when replacing immutable instances. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
 
-Ví dụ, MongoDB `BeforeConvertCallback<T>` nhận entity cùng tên collection và trả entity để chuyển đổi. [API BeforeConvertCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeConvertCallback.html).
+For example, MongoDB's `BeforeConvertCallback<T>` receives the entity along with the collection name and returns the entity for conversion. [BeforeConvertCallback API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeConvertCallback.html).
 
-Một callback như vậy có thể phù hợp để áp dụng giá trị kỹ thuật mặc định mà mapping cần. Nó cần trả đúng object dùng cho bước tiếp theo. Với entity bất biến, việc tạo object mới rồi trả lại object cũ sẽ làm mất thay đổi vừa tính.
+Such a callback can be suitable for applying default technical values required by mapping. It must return the object to be used in the next step. With immutable entities, creating a new object and returning the old one discards the newly computed changes.
 
-Checkpoint cũng quyết định dữ liệu nào còn có thể thay đổi. Trong MongoDB `BeforeSaveCallback`, entity đã được chuyển thành `Document`; thay đổi dữ liệu persistent ở giai đoạn này cần xét document, thay vì mong sửa field entity sẽ được chuyển đổi lại. Muốn sửa persistent properties trước conversion, dùng checkpoint phù hợp như `BeforeConvertCallback`. [API BeforeSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
+The checkpoint also determines what data can still be mutated. In MongoDB's `BeforeSaveCallback`, the entity has already been converted into a `Document`; modifying persistent data at this stage requires inspecting the document, rather than expecting entity field edits to be re-converted. To modify persistent properties before conversion, use an appropriate checkpoint like `BeforeConvertCallback`. [BeforeSaveCallback API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/BeforeSaveCallback.html).
 
-Đây là lý do không coi mọi callback có chữ `Before` là tương đương. Cần đọc chữ ký và vị trí callback trong pipeline của đúng module.
+This is why you should not treat every callback starting with `Before` as equivalent. Read the signature and pipeline position in the exact module's docs.
 
-## 6. Ví dụ hoàn chỉnh với ba trách nhiệm riêng
+## 6. Complete example with three separate responsibilities
 
-Các ví dụ dùng Java 17 và Spring Data MongoDB đồng bộ có phiên bản tương thích. Đặt mỗi public type trong tệp Java riêng thuộc cùng package `example.events`; các đoạn mã lược dòng package. Ứng dụng cần cấu hình kết nối MongoDB, quét repository và quét các component minh họa.
+The examples use Java 17 and a compatible version of synchronous Spring Data MongoDB. Place each public type in its own Java file under the `example.events` package; the snippets omit the package line. The application needs MongoDB connection configuration, repository scanning, and component scanning for the illustrative beans.
 
-### 6.1. Aggregate ghi nhận việc xác nhận
+### 6.1. Aggregate recording confirmation
 
-Để giảm mã quản lý hàng đợi, mẫu dùng `AbstractAggregateRoot`, lớp tiện ích cung cấp `registerEvent`, phương thức cung cấp sự kiện và cơ chế dọn. [API AbstractAggregateRoot](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AbstractAggregateRoot.html).
+To reduce queue-management boilerplate, the example uses `AbstractAggregateRoot`, a convenience class providing `registerEvent`, the event provider method, and the cleanup mechanism. [AbstractAggregateRoot API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AbstractAggregateRoot.html).
 
 ```java
 import java.time.Instant;
@@ -122,7 +122,7 @@ public class Order extends AbstractAggregateRoot<Order> {
 
     public static Order draft(String orderId) {
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("orderId bắt buộc");
+            throw new IllegalArgumentException("orderId is required");
         }
 
         Order order = new Order();
@@ -131,7 +131,7 @@ public class Order extends AbstractAggregateRoot<Order> {
     }
 
     public void confirm(Instant occurredAt) {
-        Objects.requireNonNull(occurredAt, "occurredAt bắt buộc");
+        Objects.requireNonNull(occurredAt, "occurredAt is required");
         if (confirmed) {
             return;
         }
@@ -165,11 +165,11 @@ public class Order extends AbstractAggregateRoot<Order> {
 }
 ```
 
-`confirm()` là nơi mẫu này quyết định phát sinh `OrderConfirmed`. `initializeStorageSchemaVersion()` chỉ chuẩn bị một giá trị kỹ thuật cho document; nó không xác nhận đơn hàng và không thêm domain event.
+`confirm()` is where this example decides to raise `OrderConfirmed`. `initializeStorageSchemaVersion()` only prepares a technical value for the document; it does not confirm the order and adds no domain event.
 
-`pendingEventCount()` là phương thức hỗ trợ quan sát trong bài thực hành. Ứng dụng không cần dùng kích thước hàng đợi như một trạng thái nghiệp vụ hoặc bằng chứng transaction thành công.
+`pendingEventCount()` is a helper method to observe state in the practice exercise. An application should not use queue size as business state or proof of transaction success.
 
-### 6.2. Callback chuẩn bị dữ liệu trước conversion
+### 6.2. Callback preparing data before conversion
 
 ```java
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -186,11 +186,11 @@ public class OrderStorageDefaults implements BeforeConvertCallback<Order> {
 }
 ```
 
-Đây là callback đồng bộ dành cho API MongoDB đồng bộ. Bean được ứng dụng đăng ký để hạ tầng tìm thấy; chỉ viết một class triển khai interface nhưng không đưa vào cấu hình phù hợp chưa đủ chứng minh callback sẽ chạy.
+This is a synchronous callback for synchronous MongoDB APIs. The bean is registered by the application so infrastructure discovers it; writing a class implementing the interface without including it in proper configuration does not prove the callback will run.
 
-Nếu đổi sang repository reactive, cần chọn callback reactive tương ứng và để thay đổi nằm trong publisher được thực thi. Không dùng `block()` để cố biến callback đồng bộ thành một mắt xích reactive.
+If switching to reactive repositories, choose the corresponding reactive callback and keep mutations inside the executed publisher. Never use `block()` to force a synchronous callback into a reactive chain.
 
-### 6.3. Listener quan sát lifecycle event
+### 6.3. Listener observing lifecycle events
 
 ```java
 import org.springframework.data.mongodb.core.mapping.event.AbstractMongoEventListener;
@@ -212,9 +212,9 @@ public class OrderPersistenceObserver extends AbstractMongoEventListener<Order> 
 }
 ```
 
-Listener này thông báo về persistence. Nó không gửi email xác nhận và không suy ra hành vi nghiệp vụ chỉ từ việc entity được lưu.
+This listener notifies about persistence. It does not send confirmation emails and does not infer business behavior merely from the entity being saved.
 
-### 6.4. Listener nhận sự kiện miền
+### 6.4. Listener receiving domain events
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -235,9 +235,9 @@ public class OrderConfirmationObserver {
 }
 ```
 
-Payload là record thông thường, không cần kế thừa `ApplicationEvent`. Spring hỗ trợ phát object và bọc payload khi cần. Tuy nhiên, hợp đồng publisher chỉ mô tả chuyển giao cho multicaster, không tự cam kết kiểu hoặc thời điểm thực thi mọi listener. [API ApplicationEventPublisher](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
+The payload is a plain record; it does not need to extend `ApplicationEvent`. Spring supports publishing arbitrary objects and wraps payloads when necessary. However, the publisher contract only describes handing off to the multicaster; it does not automatically commit to listener type or execution timing. [ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html).
 
-### 6.5. Lưu nhiều lần để thấy sự khác biệt
+### 6.5. Saving multiple times to see the difference
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -246,7 +246,7 @@ public interface OrderRepository extends CrudRepository<Order, String> {
 }
 ```
 
-Với `repository` là bean đã cấu hình:
+With `repository` as a configured bean:
 
 ```java
 Order draft = repository.save(Order.draft("order-42"));
@@ -257,106 +257,106 @@ Order confirmed = repository.save(draft);
 Order savedAgain = repository.save(confirmed);
 ```
 
-Trong cấu hình minh họa có bật lifecycle notifications và lượt xử lý thành công, kỳ vọng:
+In the illustrative configuration with lifecycle notifications enabled and a successful run, the expectations are:
 
-| Thao tác | Ý nghĩa miền mới | Công việc persistence |
+| Operation | New domain meaning | Persistence work |
 | --- | --- | --- |
-| Lưu bản nháp | Chưa có `OrderConfirmed` | Callback chuẩn bị schema version; observer thấy lượt lưu |
-| Gọi `confirm()` rồi lưu | Có một `OrderConfirmed` | Hạ tầng vẫn thực hiện các bước lưu tương ứng |
-| Lưu lại instance đã được xử lý | Không có xác nhận mới | Một lượt lưu khác không tự trở thành một lần xác nhận |
+| Save draft | No `OrderConfirmed` yet | Callback prepares schema version; observer sees the save |
+| Call `confirm()` then save | One `OrderConfirmed` | Infrastructure still performs corresponding save steps |
+| Save the already processed instance again | No new confirmation | Another save does not become another confirmation |
 
-Hành vi của mẫu không có nghĩa mọi hệ thống phải bỏ qua lần gọi xác nhận thứ hai. Đó là quy tắc do ứng dụng minh họa chọn; mô hình thực tế có thể từ chối hoặc xử lý command lặp theo hợp đồng riêng.
+The sample's behavior does not mean every system must silently ignore a second confirmation call. That is a rule chosen by the illustrative app; a real model might reject or handle repeated commands per its own contract.
 
-## 7. Nhìn một luồng xử lý mà không trộn các mốc
+## 7. Viewing a processing flow without mixing milestones
 
-Với mẫu repository đồng bộ, có thể hình dung đường thành công theo sơ đồ rút gọn:
+With the synchronous repository sample, the happy path can be pictured via this simplified diagram:
 
 ```text
-Hành vi domain
-  -> đổi trạng thái và ghi nhận OrderConfirmed
+Domain behavior
+  -> change state and record OrderConfirmed
 
 repository.save(...)
-  -> các checkpoint trước conversion và trước ghi
-     -> lifecycle notifications và entity callbacks tương ứng
-  -> ghi dữ liệu
-  -> các checkpoint sau ghi
-  -> cơ chế repository công bố domain events đang chờ
-  -> dọn danh sách sự kiện theo cơ chế aggregate
+  -> pre-conversion and pre-write checkpoints
+     -> corresponding lifecycle notifications and entity callbacks
+  -> write data
+  -> post-write checkpoints
+  -> repository mechanism publishes pending domain events
+  -> aggregate mechanism clears event list
 ```
 
-Mã nguồn tham chiếu của cơ chế domain events gọi thao tác repository trước rồi công bố sự kiện từ aggregate trong đối số. Đây là chi tiết cần đối chiếu với phiên bản dự án, nhất là khi custom repository hoặc callback trả một instance khác. [Mã nguồn EventPublishingRepositoryProxyPostProcessor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
+The reference source code for the domain events mechanism invokes the repository operation first and then publishes events from the aggregate argument. This detail should be checked against your project's version, especially when custom repositories or callbacks return a different instance. [EventPublishingRepositoryProxyPostProcessor source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/core/support/EventPublishingRepositoryProxyPostProcessor.java).
 
-Sơ đồ không quy định vị trí commit transaction và không mô tả thứ tự hoàn tất của các listener bất đồng bộ. Với một instance được thay thế giữa các bước, hãy kiểm tra riêng object dùng cho persistence, object trả về và object còn giữ hàng đợi domain events.
+This diagram does not specify transaction commit placement and does not describe completion order for asynchronous listeners. When an instance is replaced between steps, inspect separately which object is used for persistence, which object is returned, and which object holds the domain event queue.
 
-Tài liệu EntityCallback cũng phân biệt việc công bố store events với việc thực thi callback trong chuỗi. Nếu event listener được cấu hình chạy ở thread khác, thời điểm công bố event không đồng nghĩa listener đã xử lý xong trước bước tiếp theo. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
+EntityCallback documentation also distinguishes publishing store events from executing callbacks in the chain. If an event listener is configured to run on another thread, event publication timing does not mean the listener finished before the next step. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
 
-## 8. Chọn vị trí theo trách nhiệm cần thực hiện
+## 8. Choosing the location by the responsibility to fulfill
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ hoặc kỹ thuật cần giải quyết:
+Start from the business or technical question that needs solving:
 
-| Nhu cầu | Vị trí phù hợp để bắt đầu thiết kế |
+| Need | Suitable place to start designing |
 | --- | --- |
-| Kiểm tra đơn hàng có được xác nhận hay không | Hành vi domain và quy tắc ứng dụng |
-| Ghi nhận đơn hàng vừa được xác nhận | Domain event phát sinh từ thay đổi hợp lệ |
-| Chuẩn bị giá trị kỹ thuật trước mapping | Entity callback tại checkpoint phù hợp |
-| Quan sát số lượt lưu hoặc nạp dữ liệu | Lifecycle observer hoặc công cụ quan sát persistence phù hợp |
-| Dọn hàng đợi domain events sau công bố | Cơ chế `@AfterDomainEventPublication` hoặc lớp tiện ích đang dùng |
-| Chỉ phản ứng sau commit thành công | Listener gắn với transaction và cấu hình transaction tương ứng |
+| Check whether an order may be confirmed | Domain behavior and application rules |
+| Record that an order was just confirmed | Domain event raised from a valid transition |
+| Prepare technical values before mapping | Entity callback at the appropriate checkpoint |
+| Observe save or load counts | Lifecycle observer or suitable persistence observability tool |
+| Clear domain event queue after publication | `@AfterDomainEventPublication` mechanism or support class in use |
+| React only after successful commit | Transaction-bound listener and corresponding transaction setup |
 
-Không đặt việc kiểm tra quyền xác nhận đơn hàng vào một observer sau lưu chỉ vì observer đang nhận được entity. Khi đó, domain có thể đã bị đổi trước khi observer nhận thông tin.
+Do not place order-confirmation authorization checks inside an after-save observer simply because the observer receives the entity. By then, the domain may already have been mutated before the observer saw it.
 
-Cũng không gọi `confirm()` từ một callback chung trước mỗi lần lưu. Callback có thể được dùng ở những luồng lưu khác, chẳng hạn nhập dữ liệu hoặc sửa metadata; việc chuẩn bị persistence không phải bằng chứng người dùng yêu cầu xác nhận.
+Nor should you call `confirm()` from a generic pre-save callback. The callback can be triggered by other save flows, such as data imports or metadata fixes; preparing persistence is not evidence that the user requested confirmation.
 
-Một cách tự kiểm tra hữu ích: nếu thay MongoDB bằng một store khác, quy tắc xác nhận đơn hàng có còn đúng không? Nếu có, quy tắc đó nên được diễn đạt ở mô hình hoặc tầng ứng dụng, thay vì phụ thuộc tên một callback MongoDB.
+A useful self-check: if MongoDB were replaced with another store, would the order confirmation rule still hold? If yes, that rule belongs in the domain model or application layer rather than depending on a MongoDB callback name.
 
-## 9. Sự kiện sau lưu không tự đồng nghĩa sau commit
+## 9. After-save events do not automatically mean after-commit
 
-MongoDB `AfterSaveCallback` là checkpoint sau khi lưu document; tên gọi ấy mô tả bước persistence, không tuyên bố kết quả của một transaction ngoài đang bao quanh lời gọi. [API AfterSaveCallback](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterSaveCallback.html).
+MongoDB's `AfterSaveCallback` is a checkpoint after saving a document; that name describes a persistence step, not the outcome of an outer transaction wrapping the call. [AfterSaveCallback API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/event/AfterSaveCallback.html).
 
-`@TransactionalEventListener` gắn listener với phase transaction, mặc định là `AFTER_COMMIT`. Khi không có transaction phù hợp, mặc định listener không chạy; `fallbackExecution` có thể thay đổi chính sách đó. [Spring Framework: Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+`@TransactionalEventListener` binds a listener to a transaction phase, defaulting to `AFTER_COMMIT`. When no matching transaction is active, the listener does not run by default; `fallbackExecution` can change that policy. [Spring Framework: Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-Giả sử ứng dụng có transaction ngoài được cấu hình đúng:
+Suppose the application has a properly configured outer transaction:
 
 ```text
-Bắt đầu transaction ngoài
+Begin outer transaction
   -> confirm()
-  -> save và các persistence hooks
-  -> công bố OrderConfirmed
-  -> service tiếp tục xử lý
-Commit hoặc rollback transaction ngoài
+  -> save and persistence hooks
+  -> publish OrderConfirmed
+  -> service continues processing
+Commit or rollback outer transaction
 ```
 
-Ở luồng này, việc đã thấy log sau lưu hoặc listener thường đã nhận `OrderConfirmed` chưa đủ kết luận transaction ngoài đã commit. Nếu tác vụ chỉ được thực hiện sau commit, cần dùng hợp đồng phù hợp và kiểm tra rằng event được phát trong transaction mà listener có thể tham gia.
+In this flow, seeing an after-save log or a regular listener receiving `OrderConfirmed` is not enough to conclude the outer transaction committed. If a task must run only after commit, use the appropriate contract and verify that the event is published inside a transaction the listener can participate in.
 
-Các ví dụ MongoDB ở phần 6 không tự tạo một transaction ngoài. Chỉ đổi annotation của listener sang `@TransactionalEventListener` mà không có hạ tầng transaction phù hợp có thể khiến người học không thấy listener chạy.
+The MongoDB examples in section 6 do not automatically create an outer transaction. Simply changing a listener annotation to `@TransactionalEventListener` without suitable transaction infrastructure may leave learners wondering why the listener never runs.
 
-Với tác vụ gửi sang hệ thống khác, cần xác định thêm yêu cầu lưu bền, retry và xử lý trùng. Một callback hoặc application event trong bộ nhớ không tự cung cấp bằng chứng bên ngoài đã nhận thành công.
+For tasks sending data to another system, explicitly define durability, retry, and deduplication requirements. An in-memory callback or application event does not provide proof that the external side received it successfully.
 
-## 10. Khả năng của từng module phải được kiểm tra riêng
+## 10. Each module's capabilities must be checked separately
 
-### 10.1. Commons định nghĩa abstraction, module định nghĩa checkpoint
+### 10.1. Commons defines the abstraction, modules define checkpoints
 
-Không có một chữ ký `BeforeSaveCallback` duy nhất dùng nguyên cho mọi store. Package, tham số và dữ liệu có thể thay đổi ở mỗi module. Khi import một interface, hãy kiểm tra nó thuộc MongoDB, Relational hay API khác.
+There is no single universal `BeforeSaveCallback` signature used unchanged across all stores. Packages, parameters, and data can vary per module. When importing an interface, check whether it belongs to MongoDB, Relational, or another API.
 
-Với Spring Data JDBC, tài liệu mô tả lifecycle events cho aggregate root và các callback theo trình tự chuyển aggregate thành kế hoạch SQL rồi thực thi. Checkpoint trước conversion và trước save có ý nghĩa khác nhau; không dùng vị trí đặt ID của một store làm quy tắc chung cho store khác. [Spring Data JDBC: Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html).
+For Spring Data JDBC, documentation describes lifecycle events for aggregate roots and callbacks following the sequence of turning an aggregate into a SQL plan and executing it. Before-conversion and before-save checkpoints have distinct meanings; do not turn one store's ID-assignment point into a universal rule for another store. [Spring Data JDBC: Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html).
 
-### 10.2. Callback JPA là một hệ hợp đồng khác
+### 10.2. JPA callbacks are a different contract system
 
-Jakarta Persistence có các lifecycle callback như `@PrePersist`, `@PostPersist`, `@PreUpdate` và `@PostLoad`, do persistence provider gọi theo quy tắc JPA. Phương thức có thể nằm trên entity hoặc entity listener với chữ ký tương ứng. [Jakarta Persistence: Lifecycle Callback Methods](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#lifecycle-callback-methods).
+Jakarta Persistence defines lifecycle callbacks such as `@PrePersist`, `@PostPersist`, `@PreUpdate`, and `@PostLoad`, invoked by the persistence provider under JPA rules. Methods can live on the entity or an entity listener with the corresponding signature. [Jakarta Persistence: Lifecycle Callback Methods](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#lifecycle-callback-methods).
 
-Không đồng nhất `@PrePersist` với một bean triển khai MongoDB `BeforeConvertCallback`. Chúng cùng là điểm can thiệp vào vòng đời nhưng thuộc hai hệ mapping và hai hợp đồng gọi khác nhau. Một annotation JPA cũng không tự tạo Spring application event có payload nghiệp vụ.
+Do not equate `@PrePersist` with a bean implementing MongoDB's `BeforeConvertCallback`. Both are lifecycle hooks, but they belong to two different mapping systems and two different invocation contracts. A JPA annotation also does not automatically create a Spring application event with a business payload.
 
-### 10.3. Repository proxy khác đường ghi trực tiếp
+### 10.3. Repository proxies differ from direct write paths
 
-Tài liệu domain events của Commons liệt kê các thao tác repository nhận aggregate; `deleteById` không có cùng cơ chế vì implementation có thể xóa mà không nạp aggregate. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
+Commons' domain events documentation lists repository operations accepting aggregates; `deleteById` does not share the same mechanism because implementations can delete without loading the aggregate. [Spring Data Commons: Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html).
 
-Nếu dùng template, raw driver, query update hoặc bulk operation, hãy kiểm tra từng đường thực thi. Một đường có persistence callbacks không tự chứng minh nó cũng công bố danh sách `@DomainEvents` qua repository proxy. Ngược lại, công bố một domain event thủ công không tự kích hoạt toàn bộ lifecycle lưu entity.
+If using templates, raw drivers, update queries, or bulk operations, inspect each execution path. A path having persistence callbacks does not prove it also publishes the `@DomainEvents` list via repository proxies. Conversely, manually publishing a domain event does not trigger the full entity-saving lifecycle.
 
-## 11. Kiểm thử để phân biệt ý nghĩa và điểm kích hoạt
+## 11. Testing to distinguish meaning and trigger points
 
-### 11.1. Kiểm thử domain không cần database
+### 11.1. Testing domain logic without a database
 
-Test JUnit Jupiter dưới đây đặt cùng package với các class minh họa:
+The JUnit Jupiter test below belongs in the same package as the illustrative classes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -394,36 +394,36 @@ public class OrderEventMeaningTest {
 }
 ```
 
-Test thứ hai gọi callback trực tiếp để kiểm tra trách nhiệm của code. Nó chưa chứng minh callback được Spring đăng ký hoặc repository thực sự gọi callback tại checkpoint mong muốn.
+The second test calls the callback directly to verify the code's responsibility. It does not prove Spring registered the callback or that the repository actually invokes it at the expected checkpoint.
 
-### 11.2. Kiểm thử tích hợp qua đúng API
+### 11.2. Integration testing through the real API
 
-Trong ứng dụng thử nghiệm có store và component thật, cần kiểm tra thêm:
+In a test application with a real store and components, also verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Lưu đơn hàng nháp | Có bước chuẩn bị persistence, chưa có xác nhận miền |
-| Xác nhận rồi save | Listener miền nhận đúng event ID và order ID |
-| Save lại sau lượt thành công | Persistence có thể tiếp tục, domain event cũ không được phát lại từ hàng đợi |
-| Đọc lại document | Schema version đã được lưu, không chỉ đổi trong bộ nhớ |
-| Dùng callback trả instance mới | Instance dùng cho bước tiếp theo chứa thay đổi mong muốn |
-| Callback hoặc listener báo lỗi | Kiểm tra lỗi trả về và kết quả transaction thực tế |
-| Transaction ngoài rollback | Phân biệt listener thường với listener sau commit |
-| Listener xử lý bất đồng bộ | Không suy thứ tự hoàn tất chỉ từ log công bố event |
-| Ghi qua template hoặc API trực tiếp | Xác định cơ chế nào thực sự được gọi |
+| Save draft order | Persistence preparation runs, no domain confirmation yet |
+| Confirm then save | Domain listener receives the expected event ID and order ID |
+| Save again after successful pass | Persistence may proceed, old domain event is not re-published from queue |
+| Re-read document | Schema version was persisted, not just mutated in memory |
+| Using a callback returning a new instance | Instance used in subsequent steps contains desired changes |
+| Callback or listener throws an error | Check thrown error and actual transaction outcome |
+| Outer transaction rolls back | Distinguish regular listeners from post-commit listeners |
+| Listener runs asynchronously | Do not infer completion order solely from event publication logs |
+| Write via template or direct API | Identify which mechanism is actually invoked |
 
-Các ví dụ kiểm thử trong bài là hướng dẫn thực hành, không phải báo cáo đã chạy trên dự án. Khi điều tra sai khác, ghi rõ module, phiên bản, API ghi, loại listener và cấu hình transaction thay vì chỉ ghi tên entity.
+The test examples in this lesson are practice guides, not reports executed against a project. When investigating discrepancies, record the module, version, write API, listener type, and transaction configuration rather than only the entity name.
 
-## 12. Bài tập phân loại và áp dụng
+## 12. Classification and application exercise
 
-Với mỗi yêu cầu dưới đây, chọn nơi triển khai và giải thích dữ liệu đầu vào cần có:
+For each requirement below, choose where to implement it and explain the required input data:
 
-1. Từ chối xác nhận đơn hàng chưa đủ điều kiện nghiệp vụ.
-2. Ghi nhận một lần xác nhận hợp lệ bằng event có ID riêng.
-3. Bổ sung phiên bản cấu trúc document trước conversion.
-4. Ghi log sau một lượt lưu để hỗ trợ chẩn đoán persistence.
-5. Thực hiện phản ứng chỉ khi transaction chứa thay đổi đã commit.
+1. Reject confirming an order that does not meet business conditions.
+2. Record a valid confirmation using an event with its own ID.
+3. Populate a document schema version before conversion.
+4. Log after a save pass to aid persistence diagnostics.
+5. Execute a reaction only when the transaction containing the change has committed.
 
-Sau đó chạy luồng lưu nháp, xác nhận và lưu lại như phần 6. Đối chiếu log nghiệp vụ với log persistence: một hành vi xác nhận có thể đi cùng nhiều checkpoint kỹ thuật, còn một lần save có thể không có sự kiện xác nhận mới.
+Then run the draft-save, confirm, and re-save flow from section 6. Compare business logs with persistence logs: one confirmation behavior may coincide with multiple technical checkpoints, while a save operation may produce no new confirmation event.
 
-Một lời giải rõ ràng chỉ ra được ý nghĩa nghiệp vụ, điểm kích hoạt, instance dữ liệu được dùng và ranh giới transaction. Khi bốn điều đó đã rõ, domain events, lifecycle events và callbacks có thể phối hợp mà không bị dùng thay cho nhau một cách tùy tiện.
+A clear solution identifies the business meaning, trigger point, data instance used, and transaction boundary. Once those four things are clear, domain events, lifecycle events, and callbacks can work together without being arbitrarily substituted for one another.

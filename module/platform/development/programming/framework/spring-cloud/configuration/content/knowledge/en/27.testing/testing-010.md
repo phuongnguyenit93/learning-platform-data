@@ -1,58 +1,58 @@
-# Giữ kiểm thử độc lập, che bí mật và dọn tài nguyên sau khi chạy
+# Keeping Tests Independent, Masking Secrets, and Cleaning Up Resources
 
-Kiểm thử Spring Cloud Config thường cần nhiều thành phần cùng lúc: Config Server, Git repository, Config Client, message broker, Vault hoặc một dịch vụ giả lập. Nếu bài kiểm thử dùng chung repository, cổng mạng, credential hay dữ liệu giữa các lần chạy, kết quả có thể phụ thuộc vào thứ tự test hoặc trạng thái máy của người chạy. Test có thể pass trên máy lập trình viên nhưng thất bại trong CI, hoặc để lại tiến trình và dữ liệu làm ảnh hưởng lần chạy sau.
+Testing Spring Cloud Config often involves multiple components simultaneously: Config Server, a Git repository, Config Client, a message broker, Vault, or a mock service. If tests share repositories, network ports, credentials, or data across runs, results can depend on test execution order or the state of the runner's machine. Tests might pass on a developer's laptop yet fail in CI, or leave behind processes and data that corrupt subsequent runs.
 
-Một bộ kiểm thử đáng tin cậy cần ba nguyên tắc: **cô lập dữ liệu và hạ tầng**, **dùng bí mật giả và che đầu ra**, **dọn mọi tài nguyên do test tạo ra**. Với Spring Cloud Config, điều này đặc biệt quan trọng vì cấu hình được nạp sớm trong startup và có thể chứa credential. Bài học này trình bày cách dựng test fixture riêng cho từng test, cấp port động, quản lý lifecycle của container và mock server, đồng thời tránh để secret xuất hiện trong Git fixture, log hoặc báo cáo kiểm thử.
+A reliable test suite requires three principles: **isolating data and infrastructure**, **using dummy secrets and masking output**, and **cleaning up all test-created resources**. With Spring Cloud Config, this is especially critical because configuration is loaded early during startup and may contain credentials. This lesson explains how to build isolated fixtures per test, allocate dynamic ports, manage container and mock server lifecycles, and prevent secrets from appearing in Git fixtures, logs, or test reports.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế test độc lập với thứ tự chạy và trạng thái môi trường bên ngoài.
-- Tạo Git repository tạm, commit và file cấu hình riêng cho mỗi test hoặc test class.
-- Dùng `@TempDir`, random port và `@DynamicPropertySource` để tránh xung đột tài nguyên.
-- Khởi chạy Config Server, Config Client, mock server hoặc Testcontainers với lifecycle rõ ràng.
-- Phân biệt test unit, slice test và integration test để chọn đúng mức hạ tầng.
-- Dùng secret giả, không dùng credential production trong test.
-- Tránh rò rỉ bí mật qua log, assertion message, test report, HTTP trace và Actuator.
-- Dọn repository, container, file, process, listener và context sau khi test kết thúc.
-- Xử lý test song song, timeout và lỗi giữa chừng mà không để lại tài nguyên.
+- Design tests independent of execution order and external environment state.
+- Create temporary Git repositories, commits, and configuration files isolated per test or test class.
+- Use `@TempDir`, random ports, and `@DynamicPropertySource` to avoid resource conflicts.
+- Start Config Server, Config Client, mock servers, or Testcontainers with explicit lifecycles.
+- Distinguish unit tests, slice tests, and integration tests to choose the right infrastructure level.
+- Use dummy secrets instead of production credentials in tests.
+- Prevent secret leaks across logs, assertion messages, test reports, HTTP traces, and Actuator.
+- Clean up repositories, containers, files, processes, listeners, and contexts after tests finish.
+- Handle parallel tests, timeouts, and mid-test failures without leaking resources.
 
-## 2. Ba nguyên tắc của một test độc lập
+## 2. Five Principles of an Independent Test
 
-Một test độc lập phải tự tạo hoặc nhận một fixture có thể tái lập và không dựa vào trạng thái còn sót lại từ test khác.
+An independent test must create or receive a reproducible fixture and never rely on leftover state from another test.
 
-| Nguyên tắc | Cách áp dụng | Lỗi cần tránh |
+| Principle | How to Apply | Pitfalls to Avoid |
 | --- | --- | --- |
-| Cô lập dữ liệu | Temp directory, repository riêng, namespace riêng, test profile riêng | Hai test cùng ghi một thư mục Git hoặc cùng sửa một znode |
-| Cô lập kết nối | Random port, container network riêng, mock endpoint cục bộ | Hard-code cổng `8888`, gọi Config Server staging hoặc Git production |
-| Cô lập danh tính | Credential giả và token ngắn hạn của môi trường test | Dùng token Vault, Git PAT hoặc password thật |
-| Tái lập | Fixture có nội dung và revision xác định | Phụ thuộc branch `main` đang thay đổi trên remote |
-| Dọn dẹp | Lifecycle hook, try-with-resources và temporary directory | Để lại container, tiến trình, file clone hoặc listener |
+| Data isolation | Temp directories, dedicated repositories, dedicated namespaces, dedicated test profiles | Two tests writing to the same Git directory or modifying the same znode |
+| Connection isolation | Random ports, isolated container networks, local mock endpoints | Hardcoding port `8888`, calling staging Config Server or production Git |
+| Identity isolation | Dummy credentials and short-lived test-environment tokens | Using real Vault tokens, Git PATs, or passwords |
+| Reproducibility | Fixtures with deterministic contents and revisions | Depending on a moving `main` branch on a remote |
+| Cleanup | Lifecycle hooks, try-with-resources, and temporary directories | Leaving behind containers, processes, cloned files, or listeners |
 
-Một test không độc lập nếu chỉ chạy được sau một test khác đã tạo dữ liệu. Không dùng thứ tự test như một cơ chế setup ngầm.
+A test is not independent if it only passes after another test creates data. Never use test execution order as an implicit setup mechanism.
 
-## 3. Chọn đúng mức kiểm thử
+## 3. Choosing the Right Testing Level
 
-Không phải mọi test đều cần khởi động Config Server và Git backend thật.
+Not every test needs to spin up a real Config Server and Git backend.
 
-| Loại test | Phạm vi | Hạ tầng nên dùng |
+| Test Type | Scope | Recommended Infrastructure |
 | --- | --- | --- |
-| Unit test | Logic chọn cấu hình, mapping, validation, fallback | Mock `Environment`, repository interface hoặc collaborator |
-| Spring context test | Binding `@ConfigurationProperties`, profile và bean wiring | Spring TestContext với property test riêng |
-| Config Server integration test | Git backend, application/profile/label và Environment response | Config Server thật với Git repository tạm |
-| Config Client integration test | Config Data import, kết nối server và property binding | Config Server local hoặc mock HTTP server |
-| End-to-end test | Server, backend, client và refresh cùng hoạt động | Hạ tầng test cô lập, có thể dùng Testcontainers |
+| Unit test | Config selection logic, mapping, validation, fallbacks | Mock `Environment`, repository interfaces, or collaborators |
+| Spring context test | `@ConfigurationProperties` binding, profiles, and bean wiring | Spring TestContext with dedicated test properties |
+| Config Server integration test | Git backend, application/profile/label, and Environment response | Real Config Server with a temporary Git repository |
+| Config Client integration test | Config Data import, server connectivity, and property binding | Local Config Server or mock HTTP server |
+| End-to-end test | Server, backend, client, and refresh working together | Isolated test infrastructure, optionally using Testcontainers |
 
-Chỉ dùng test end-to-end cho luồng mà unit/context test không chứng minh được. Khởi động nhiều container cho một phép kiểm tra binding đơn giản làm test chậm và tăng số điểm có thể lỗi.
+Only use end-to-end tests for flows that unit/context tests cannot prove. Starting multiple containers for a simple binding check slows tests down and increases points of failure.
 
-## 4. Tạo Git repository tạm cho từng test
+## 4. Creating a Temporary Git Repository per Test
 
-Git backend của Config Server cần một repository có thể đọc. Trong test, nên tạo repository dưới thư mục tạm thay vì trỏ vào repository thật hoặc remote dùng chung.
+Config Server's Git backend requires a readable repository. In tests, create repositories under a temporary directory rather than pointing to a real repository or shared remote.
 
-JUnit 5 cung cấp `@TempDir`. JUnit tạo thư mục tạm cho test và tự xóa sau khi test hoặc test class hoàn tất theo phạm vi injection.
+JUnit 5 provides `@TempDir`. JUnit creates a temporary directory for the test and deletes it automatically after the test or test class finishes, depending on injection scope.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.file.Path;
@@ -70,15 +70,15 @@ class ConfigRepositoryFixtureTest {
         Path workingTree = temporaryDirectory.resolve("config-work");
         Path bareRepository = temporaryDirectory.resolve("config-repo.git");
 
-        // Tạo working tree và bare repository tại đây.
-        // Không ghi vào repository của dự án hoặc thư mục dùng chung.
+        // Create working tree and bare repository here.
+        // Do not write to the project's repository or shared directories.
     }
 }
 ```
 
-### Tạo repository bằng Git CLI
+### Creating a Repository with the Git CLI
 
-Có thể dùng `ProcessBuilder` để chạy Git CLI nếu CI đã cài Git. Mỗi test nên có working directory riêng, Git identity giả và remote cục bộ.
+You can use `ProcessBuilder` to run the Git CLI if Git is installed in CI. Each test should have its own working directory, dummy Git identity, and local remote.
 
 ```java
 static void runGit(Path workingDirectory, String... arguments)
@@ -106,9 +106,9 @@ static void runGit(Path workingDirectory, String... arguments)
 }
 ```
 
-Đây là helper minh họa. Trong code thực tế, cần đặt timeout cho process, tránh lệnh có thể chờ vô hạn và xử lý việc đọc output/stderr để không deadlock. Không đưa credential vào command line vì process list hoặc log CI có thể làm lộ giá trị. Fixture nên dùng `file://` hoặc path cục bộ, không cần token.
+This is an illustrative helper. In real code, set a process timeout, avoid commands that could hang indefinitely, and handle output/stderr reading to avoid deadlocks. Never pass credentials on the command line because process lists or CI logs can expose values. Fixtures should use `file://` or local paths requiring no tokens.
 
-Ví dụ các bước setup:
+Example setup steps:
 
 ```java
 Path work = temporaryDirectory.resolve("work");
@@ -132,17 +132,17 @@ runGit(work, "remote", "add", "origin", bare.toString());
 runGit(work, "push", "-u", "origin", "main");
 ```
 
-Các lệnh trên cần được điều chỉnh theo phiên bản Git và môi trường chạy. Nếu muốn Config Server clone từ bare remote, dùng URI file được tạo từ `bare.toUri()`. Không ghép chuỗi `file://` bằng tay khi đường dẫn có ký tự đặc biệt.
+Adjust the commands above to your Git version and runtime environment. If Config Server should clone from the bare remote, use the file URI produced by `bare.toUri()`. Never manually concatenate `file://` strings when paths may contain special characters.
 
-### Vì sao mỗi test cần repository riêng?
+### Why Does Every Test Need Its Own Repository?
 
-Nếu test A push commit mới lên branch `main`, test B có thể đọc commit đó thay vì fixture ban đầu. Khi chạy song song, một test có thể đang checkout branch trong lúc test khác cập nhật ref. Repository riêng loại bỏ cạnh tranh này và giúp mỗi test xác định chính xác commit/tag/branch mà nó muốn kiểm tra.
+If test A pushes a new commit to `main`, test B may read that commit instead of the original fixture. Under parallel execution, one test may be checking out a branch while another test updates refs. Dedicated repositories eliminate this contention and let each test control the exact commit/tag/branch under test.
 
-## 5. Dùng random port thay vì hard-code cổng
+## 5. Using Random Ports Instead of Hardcoding Ports
 
-Hai test chạy đồng thời không nên cùng bind cổng cố định `8888` hoặc `8080`. Cổng có thể đã bị tiến trình khác sử dụng hoặc bị test khác chiếm.
+Two concurrently running tests must never bind the same fixed port `8888` or `8080`. The port may already be used by another process or claimed by another test.
 
-Với Spring Boot integration test:
+With Spring Boot integration tests:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -154,20 +154,20 @@ class ConfigServerHttpTest {
     @Test
     void servesEnvironment() {
         URI uri = URI.create("http://localhost:" + port + "/orders/dev/main");
-        // Gửi HTTP request và kiểm tra response.
+        // Send HTTP request and verify response.
     }
 }
 ```
 
-`RANDOM_PORT` để Spring Boot chọn cổng khả dụng cho test server. Client test phải dùng giá trị được inject, không giả định cổng mặc định.
+`RANDOM_PORT` lets Spring Boot choose an available port for the test server. Client tests must use the injected value rather than assuming a default port.
 
-Nếu test tự khởi tạo mock server, container hoặc socket, hãy dùng API random port của công cụ đó và đóng server trong lifecycle teardown. Không tự dò một cổng trống bằng cách mở rồi đóng socket trước khi server bind; có thể xảy ra race condition giữa hai thao tác.
+If a test starts its own mock server, container, or socket, use that tool's random port API and close the server during lifecycle teardown. Do not probe for a free port by opening and closing a socket before the server binds; a race condition can occur between the two operations.
 
-## 6. Truyền thuộc tính động bằng `@DynamicPropertySource`
+## 6. Passing Dynamic Properties with `@DynamicPropertySource`
 
-Config Server trong test thường chạy ở random port. `@DynamicPropertySource` cho phép đăng ký thuộc tính động từ fixture hoặc container cho các bean và thành phần đọc thuộc tính trong quá trình tạo Spring context.
+In tests, Config Server typically runs on a random port. `@DynamicPropertySource` lets you register dynamic properties from a fixture or container for beans and components reading properties during Spring context creation.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 @SpringBootTest(
@@ -196,9 +196,9 @@ class OrdersConfigClientTest {
 }
 ```
 
-Đây là cấu trúc minh họa; `ConfigServerFixture` đại diện cho fixture do test tạo. `@DynamicPropertySource` phù hợp với thuộc tính mà bean đọc trong quá trình tạo context. Không mặc định rằng nó có thể cung cấp `spring.config.import` hoặc mọi thuộc tính được Config Data resolver đọc rất sớm; các giá trị đó cần có trước giai đoạn xử lý Config Data.
+This is an illustrative structure; `ConfigServerFixture` represents a test-created fixture. `@DynamicPropertySource` works well for properties read by beans during context creation. Do not assume it can supply `spring.config.import` or properties read very early by the Config Data resolver; those values must be available before the Config Data processing phase.
 
-Nếu cần truyền URL random port vào Config Data import, có thể khởi chạy client sau khi fixture server đã sẵn sàng và truyền import location qua command-line arguments của `SpringApplication`:
+If a random port URL must be passed into Config Data import, start the client after the fixture server is ready and supply the import location via `SpringApplication` command-line arguments:
 
 ```java
 try (ConfigServerFixture server = ConfigServerFixture.start()) {
@@ -210,20 +210,20 @@ try (ConfigServerFixture server = ConfigServerFixture.start()) {
             "--spring.profiles.active=test",
             "--spring.config.import=configserver:" + server.baseUrl())) {
         OrdersProperties properties = context.getBean(OrdersProperties.class);
-        // Assertion trên cấu hình đã được nạp từ Config Server.
+        // Assertions on configuration loaded from Config Server.
     }
 }
 ```
 
-Command-line arguments được đưa vào Environment trước khi Spring Boot xử lý Config Data. Trong test thực tế, hãy truyền thêm các thuộc tính test cần thiết và bảo đảm `ConfigServerFixture.close()` dừng server sau khi client context đã đóng.
+Command-line arguments are added to the Environment before Spring Boot processes Config Data. In real tests, pass any additional required test properties and ensure `ConfigServerFixture.close()` stops the server after the client context has closed.
 
-Không thay `spring.config.import` bằng URL production hoặc staging trong test. Nếu URL được đọc quá sớm, cần dùng cơ chế cung cấp property trước khi Config Data loader chạy.
+Never replace `spring.config.import` with production or staging URLs in tests. If a URL is read too early, use a mechanism that supplies properties before the Config Data loader executes.
 
-## 7. Cô lập profile và property source
+## 7. Isolating Profiles and Property Sources
 
-Test phải chỉ rõ application name, active profile, label và mọi override cần thiết. Tránh để môi trường của máy developer quyết định profile ngầm.
+Tests must explicitly specify application name, active profile, label, and any required overrides. Avoid letting the developer machine's environment implicitly dictate profiles.
 
-Ví dụ test properties:
+Example test properties:
 
 ```java
 @SpringBootTest(properties = {
@@ -235,22 +235,22 @@ class OrdersConfigurationTest {
 }
 ```
 
-Khi test Config Client với Config Data import, cần kiểm tra thứ tự property source thực tế. `@SpringBootTest(properties=...)`, `@DynamicPropertySource`, `@TestPropertySource`, system properties và environment variables có thể có độ ưu tiên khác nhau. Đừng chỉ nhìn file YAML để kết luận giá trị cuối cùng.
+When testing Config Client with Config Data import, inspect the actual property source ordering. `@SpringBootTest(properties=...)`, `@DynamicPropertySource`, `@TestPropertySource`, system properties, and environment variables can have different priorities. Do not guess the final value solely by reading YAML files.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng profile `test` hoặc profile fixture riêng, không dùng `prod`.
-- Không phụ thuộc `SPRING_PROFILES_ACTIVE` đang có trên máy CI.
-- Đặt application name tường minh để request đúng context.
-- Dùng label/branch/tag được tạo riêng trong fixture.
-- Không để test cùng sửa `System.setProperty` mà không khôi phục giá trị cũ.
-- Nếu test cần thay `Environment`, tạo context mới hoặc khôi phục property source trong `finally`.
+- Use a `test` profile or a dedicated fixture profile, never `prod`.
+- Do not depend on `SPRING_PROFILES_ACTIVE` set on the CI machine.
+- Set the application name explicitly so requests hit the right context.
+- Use labels/branches/tags created specifically inside the fixture.
+- Do not let tests call `System.setProperty` without restoring previous values.
+- If a test must modify the `Environment`, create a fresh context or restore property sources in `finally`.
 
-## 8. Dùng Testcontainers cho hạ tầng thật
+## 8. Using Testcontainers for Real Infrastructure
 
-Khi cần kiểm tra tương tác với ZooKeeper, Vault, RabbitMQ, Kafka hoặc Git service, Testcontainers có thể khởi chạy dịch vụ trong container dùng cho test.
+When testing interactions with ZooKeeper, Vault, RabbitMQ, Kafka, or a Git service, Testcontainers can launch services in test-only containers.
 
-Ví dụ RabbitMQ:
+RabbitMQ example:
 
 ```java
 @Testcontainers
@@ -270,33 +270,33 @@ class ConfigBusIntegrationTest {
 }
 ```
 
-Ví dụ cần được điều chỉnh theo phiên bản Testcontainers và module RabbitMQ đang dùng. Nên pin image tag cụ thể đã được kiểm thử, không dùng `latest`, để CI có kết quả tái lập.
+Adjust the example to the Testcontainers version and RabbitMQ module in use. Pin a specific tested image tag instead of `latest` so CI produces reproducible results.
 
-Testcontainers quản lý vòng đời container thông qua JUnit integration. Với static `@Container`, container thường được chia sẻ trong phạm vi test class; với instance field, container có thể được khởi tạo/dừng theo từng test. Chọn phạm vi phù hợp với yêu cầu cô lập.
+Testcontainers manages container lifecycles through its JUnit integration. With a static `@Container`, the container is generally shared within the test class scope; with an instance field, the container can be started/stopped per test. Choose the scope matching your isolation requirements.
 
-Không bật reusable containers trên CI nếu test yêu cầu trạng thái sạch. Container tái sử dụng có thể giữ volume, queue, topic hoặc secret từ lần chạy trước. Nếu dùng shared container để giảm thời gian, mỗi test vẫn phải tạo namespace, database/schema, queue hoặc dữ liệu có tên duy nhất và xóa sau khi hoàn tất.
+Do not enable reusable containers in CI when tests require clean state. Reused containers can retain volumes, queues, topics, or secrets from previous runs. If sharing a container to save time, each test must still create uniquely named namespaces, databases/schemas, queues, or data and delete them afterward.
 
-## 9. Mock server khi không cần backend thật
+## 9. Mocking Servers When a Real Backend Is Unnecessary
 
-Không phải test Config Client nào cũng cần một Config Server thật. Với test logic xử lý response HTTP hoặc lỗi kết nối, có thể dùng WireMock hoặc mock web server.
+Not every Config Client test needs a real Config Server. For tests covering HTTP response handling or connection errors, WireMock or a mock web server can be used.
 
-Các trường hợp phù hợp:
+Appropriate cases:
 
-- Kiểm tra client gửi đúng application/profile/label.
-- Kiểm tra response Environment có property source như mong đợi.
-- Kiểm tra HTTP 401/403, 404, 5xx hoặc timeout.
-- Kiểm tra retry/backoff và xử lý lỗi tạm thời.
-- Kiểm tra response lỗi hoặc JSON không hợp lệ.
+- Checking that the client sends the right application/profile/label.
+- Checking that the Environment response contains the expected property sources.
+- Testing HTTP 401/403, 404, 5xx, or timeouts.
+- Testing retry/backoff and transient error handling.
+- Testing error responses or malformed JSON.
 
-Mock server cần chạy trên random port và được đóng sau test. Stub phải được reset giữa các test để request mapping của test trước không ảnh hưởng test sau.
+Mock servers must run on a random port and be stopped after the test. Stubs must be reset between tests so request mappings from earlier tests do not affect later ones.
 
-Không mock mọi thứ trong một bài test rồi kết luận Git backend hoặc Config Data integration hoạt động. Cần có một số integration test nhỏ dùng Config Server và Git thật trong fixture để xác nhận các thành phần kết nối đúng.
+Do not mock everything in one test and conclude that Git backend or Config Data integration works. Keep a small set of integration tests using a real Config Server and Git fixture to verify components connect properly.
 
-## 10. Dùng secret giả trong test
+## 10. Using Dummy Secrets in Tests
 
-Test không cần credential production để chứng minh cơ chế cấu hình hoạt động. Dùng giá trị giả rõ ràng và không thể dùng để truy cập hệ thống thật.
+Tests do not need production credentials to prove configuration mechanisms work. Use clearly fake values that cannot access any real system.
 
-Ví dụ:
+Example:
 
 ```yaml
 payments:
@@ -305,83 +305,83 @@ payments:
   password: test-password-not-valid
 ```
 
-Giá trị giả nên có prefix như `TEST_ONLY`, `DUMMY` hoặc `NOT_A_REAL_SECRET` để dễ nhận biết. Không dùng một chuỗi trông giống token thật được copy từ môi trường thật.
+Dummy values should carry prefixes such as `TEST_ONLY`, `DUMMY`, or `NOT_A_REAL_SECRET` for easy identification. Never use a string resembling a real token copied from a live environment.
 
-Với test Vault, tạo Vault dev/test instance hoặc mock backend và cấp policy/token dùng riêng cho test. Token cần quyền tối thiểu và vòng đời ngắn. Không dùng root token hoặc token production chỉ vì test cần đọc một secret.
+For Vault tests, spin up a Vault dev/test instance or mock backend and issue test-only policies/tokens. Tokens should have least privilege and short lifetimes. Never use a root token or production token just because a test needs to read a secret.
 
-Với test Git authentication, dùng repository cục bộ hoặc credential giả. Không nhúng PAT vào remote URL vì URL có thể xuất hiện trong log, exception hoặc process arguments.
+For Git authentication tests, use local repositories or dummy credentials. Never embed PATs in remote URLs because URLs can appear in logs, exceptions, or process arguments.
 
-## 11. Che bí mật trong log và báo cáo kiểm thử
+## 11. Masking Secrets in Logs and Test Reports
 
-Một test có thể vô tình in secret trong nhiều nơi:
+A test can accidentally print secrets in many places:
 
-- Log ứng dụng khi bind `@ConfigurationProperties` hoặc debug `Environment`.
+- Application logs while binding `@ConfigurationProperties` or debugging `Environment`.
 - HTTP request/response logging.
-- Assertion failure message.
-- Exception message có URL chứa credential.
-- CI test report, screenshot hoặc artifact.
-- Actuator `/env`, `/configprops` và endpoint chẩn đoán.
-- Trace span attributes hoặc metric tags.
+- Assertion failure messages.
+- Exception messages containing URLs with credentials.
+- CI test reports, screenshots, or artifacts.
+- Actuator `/env`, `/configprops`, and diagnostic endpoints.
+- Trace span attributes or metric tags.
 
-Không log toàn bộ object cấu hình nếu nó có trường password/token. Thay vào đó, log tên application, profile, release ID và kết quả kiểm tra không nhạy cảm.
+Never log an entire configuration object if it has password/token fields. Instead, log application name, profile, release ID, and non-sensitive check outcomes.
 
-Ví dụ assertion an toàn:
+Safe assertion example:
 
 ```java
 assertThat(properties.getApiKey()).isNotBlank();
 assertThat(properties.getApiKey()).startsWith("TEST_ONLY");
 ```
 
-Tránh assertion message đưa trực tiếp giá trị secret vào output:
+Avoid assertion messages that interpolate secret values directly into output:
 
 ```java
-// Không nên: failure message có thể in giá trị nhạy cảm.
+// Not recommended: failure message may print sensitive values.
 assertThat(actualSecret)
         .as("API key was %s", actualSecret)
         .isEqualTo(expectedSecret);
 ```
 
-Nếu cần so sánh secret, báo kết quả chung hoặc fingerprint không thể đảo ngược theo chính sách nội bộ. Không dùng hash yếu của secret ngắn làm bằng chứng bảo mật; giá trị entropy thấp có thể bị dò từ điển.
+If secrets must be compared, report a generic outcome or an irreversible fingerprint per internal policy. Do not use weak hashes of short secrets as security evidence; low-entropy values can be dictionary-attacked.
 
-### Không bật log quá chi tiết trong CI
+### Avoid Overly Verbose Logging in CI
 
-Các logger HTTP, Spring Environment hoặc Vault client ở mức DEBUG/TRACE có thể in header, payload và metadata nhạy cảm. Chỉ bật tạm thời trong môi trường cô lập, có redaction và giới hạn quyền xem log. Tắt sau khi điều tra.
+HTTP, Spring Environment, or Vault client loggers at DEBUG/TRACE levels can print headers, payloads, and sensitive metadata. Enable them only temporarily in isolated environments with redaction and restricted log access. Turn them off after investigation.
 
-### Actuator trong test
+### Actuator in Tests
 
-Không expose `/actuator/env` hoặc `/actuator/configprops` rộng rãi chỉ để assertion. Nếu test cần kiểm tra giá trị, inject `Environment` hoặc properties bean trực tiếp trong test và chỉ assert các trường cần thiết. Nếu bắt buộc kiểm tra endpoint, dùng cấu hình security test và kiểm tra response không chứa secret.
+Do not broadly expose `/actuator/env` or `/actuator/configprops` merely for assertions. If a test needs to inspect values, inject `Environment` or the properties bean directly in the test and assert only the needed fields. If testing an endpoint is mandatory, use test security settings and verify the response contains no secrets.
 
-## 12. Dọn tài nguyên bằng lifecycle rõ ràng
+## 12. Cleaning Up Resources with Explicit Lifecycles
 
-Mọi tài nguyên do test tạo phải có owner và điểm đóng cụ thể.
+Every resource created by a test must have a clear owner and closing point.
 
-| Tài nguyên | Cách tạo | Cách dọn |
+| Resource | How It Is Created | How It Is Cleaned Up |
 | --- | --- | --- |
-| Thư mục/file fixture | `@TempDir` hoặc `Files.createTempDirectory` | JUnit tự dọn với `@TempDir`; nếu tự tạo thì xóa trong `finally` |
-| Git process | `ProcessBuilder` | Đặt timeout, destroy process nếu cần và chờ process kết thúc |
-| Git repository/clone | Thư mục tạm riêng | Xóa thư mục sau khi server/context đã đóng |
-| Embedded server | `@SpringBootTest` hoặc test fixture | JUnit/Spring context đóng; custom server gọi `stop()`/`close()` |
-| Mock HTTP server | WireMock/MockWebServer | `stop()` sau test và reset stub |
-| Container | Testcontainers | JUnit extension dừng container; xóa volume/data nếu được tạo riêng |
-| Executor/thread | ExecutorService | `shutdown()`, chờ termination rồi `shutdownNow()` nếu quá hạn |
-| Listener/subscription | Event listener hoặc broker consumer | Unregister/close subscription và connection |
-| System property | `System.setProperty` | Khôi phục giá trị cũ trong `finally` |
+| Fixture directory/files | `@TempDir` or `Files.createTempDirectory` | JUnit cleans `@TempDir` automatically; manually created dirs deleted in `finally` |
+| Git process | `ProcessBuilder` | Set timeout, destroy process if needed, and wait for termination |
+| Git repository/clone | Dedicated temp directory | Delete directory after server/context has closed |
+| Embedded server | `@SpringBootTest` or test fixture | Closed by JUnit/Spring context; custom servers call `stop()`/`close()` |
+| Mock HTTP server | WireMock/MockWebServer | `stop()` after test and reset stubs |
+| Container | Testcontainers | JUnit extension stops container; remove volumes/data if created separately |
+| Executor/threads | `ExecutorService` | `shutdown()`, await termination, then `shutdownNow()` if timed out |
+| Listener/subscription | Event listener or broker consumer | Unregister/close subscriptions and connections |
+| System property | `System.setProperty` | Restore prior value in `finally` |
 
-### Dùng try-with-resources
+### Using try-with-resources
 
-Với object triển khai `AutoCloseable`, ưu tiên try-with-resources:
+For objects implementing `AutoCloseable`, prefer try-with-resources:
 
 ```java
 try (ConfigServerFixture server = ConfigServerFixture.start()) {
-    // Chạy test khi fixture còn hoạt động.
+    // Run test while fixture is active.
 }
 ```
 
-Khi block kết thúc, `close()` được gọi kể cả khi assertion ném exception. Đây là cách tốt hơn việc chỉ gọi cleanup ở cuối test vì cleanup cuối test có thể không chạy khi test thất bại sớm.
+When the block exits, `close()` is called even if an assertion throws an exception. This is better than calling cleanup only at the end of the test, which can be skipped when a test fails early.
 
-### Dùng `@AfterEach` và `@AfterAll`
+### Using `@AfterEach` and `@AfterAll`
 
-JUnit lifecycle hook phù hợp với resource không thể biểu diễn bằng try-with-resources:
+JUnit lifecycle hooks suit resources that cannot be expressed with try-with-resources:
 
 ```java
 class ConfigFixtureTest {
@@ -403,56 +403,56 @@ class ConfigFixtureTest {
 }
 ```
 
-Nếu nhiều resource phụ thuộc nhau, dọn theo thứ tự ngược với lúc tạo: dừng client trước, đóng server, đóng broker/container, rồi xóa thư mục repository. Không xóa repository trong khi Config Server vẫn có thể đọc nó.
+When multiple resources depend on one another, clean up in reverse creation order: stop the client first, close the server, stop the broker/container, and then delete the repository directory. Never delete a repository while Config Server might still be reading from it.
 
-## 13. Quản lý Spring ApplicationContext và `@DirtiesContext`
+## 13. Managing Spring ApplicationContext and `@DirtiesContext`
 
-Spring TestContext cache application context để tăng tốc. Việc này có thể khiến bean singleton hoặc static state tồn tại giữa nhiều test method.
+Spring TestContext caches application contexts to speed up execution. This can allow singleton beans or static state to persist across multiple test methods.
 
-Nếu test thay đổi singleton state, system property hoặc context theo cách không thể khôi phục, có thể dùng `@DirtiesContext` để đánh dấu context cần đóng và tạo lại. Tuy nhiên, annotation này làm test chậm và không phải giải pháp mặc định cho mọi test.
+If a test mutates singleton state, system properties, or context state in an unrecoverable way, `@DirtiesContext` can mark the context to be closed and recreated. However, this annotation slows tests down and should not be the default solution for every test.
 
-Ưu tiên:
+Prefer:
 
-- Không mutate singleton bean state trong test nếu có thể.
-- Dùng fixture riêng và reset state sau mỗi test.
-- Tạo context mới khi test thực sự cần một cấu hình startup khác.
-- Dùng `@DirtiesContext` có phạm vi hẹp khi test làm bẩn context và không thể khôi phục.
-- Không dùng static mutable field để chia sẻ cấu hình giữa test class.
+- Avoiding mutating singleton bean state in tests whenever possible.
+- Using dedicated fixtures and resetting state after each test.
+- Creating a distinct context when a test genuinely needs different startup configuration.
+- Applying `@DirtiesContext` with narrow scope when a test dirties the context irrecoverably.
+- Avoiding static mutable fields to share configuration across test classes.
 
-`@DynamicPropertySource` thường được xử lý khi context được tạo. Nếu một static property source thay đổi giữa các test nhưng context được cache, context có thể tiếp tục dùng giá trị cũ. Khi cần giá trị startup khác nhau, hãy dùng context configuration khác, context lifecycle riêng hoặc cơ chế reset phù hợp.
+`@DynamicPropertySource` is typically evaluated when the context is created. If a static property source changes between tests while the context is cached, the context may keep using old values. When different startup values are needed, use a distinct context configuration, separate context lifecycle, or proper reset mechanism.
 
-## 14. Test song song không được tranh chấp tài nguyên
+## 14. Parallel Tests Must Not Contend for Resources
 
-JUnit có thể chạy test song song; Maven/Gradle cũng có thể chạy nhiều fork. Cần thiết kế tên tài nguyên riêng cho mỗi test.
+JUnit can run tests in parallel; Maven/Gradle can also run multiple forks. Design dedicated resource names for each test.
 
-Ví dụ:
+Examples:
 
-- Mỗi test có temp directory riêng.
-- Mỗi test tạo Git repository và branch riêng.
-- Dùng random port thay vì `8888` cố định.
-- Tạo queue/topic/database schema với suffix duy nhất.
-- Không dùng một znode path chung có thể bị test khác xóa.
-- Không thay đổi cùng một `System` property ở nhiều test song song.
-- Không dùng một Vault path chung cho test chạy đồng thời.
+- Each test gets its own temp directory.
+- Each test creates its own Git repository and branch.
+- Use random ports instead of a fixed `8888`.
+- Create queues/topics/database schemas with unique suffixes.
+- Do not use a shared znode path that another test could delete.
+- Do not mutate the same `System` property across parallel tests.
+- Do not share a Vault path across concurrently running tests.
 
-Nếu cần dùng một container chung để tiết kiệm thời gian, dữ liệu bên trong phải có namespace riêng theo test ID và được xóa sau khi hoàn tất. Nếu không thể bảo đảm cô lập, tắt parallel execution cho nhóm test đó và ghi rõ lý do.
+If sharing a container to save time, data inside must be namespaced by test ID and removed upon completion. If isolation cannot be guaranteed, disable parallel execution for that test group and document the reason.
 
-Không dùng `Thread.sleep()` để chờ Config Server hoặc Bus. Dùng Awaitility hoặc polling có timeout để đợi điều kiện cụ thể, ví dụ endpoint readiness, property revision mới hoặc event ACK. Polling phải có deadline để test không treo vô hạn.
+Do not use `Thread.sleep()` to wait for Config Server or Bus. Use Awaitility or polling with timeouts to wait for concrete conditions, such as endpoint readiness, a new property revision, or event ACKs. Polling must have a deadline so tests do not hang forever.
 
-## 15. Kiểm tra cleanup ngay cả khi test thất bại
+## 15. Ensuring Cleanup Even When Tests Fail
 
-Cleanup phải chạy khi:
+Cleanup must run when:
 
-- Assertion thất bại.
-- Startup Config Server ném exception.
-- Git clone thất bại.
-- Container không ready.
-- Test timeout hoặc bị interrupt.
-- Một test bị skip sau khi fixture đã được tạo một phần.
+- An assertion fails.
+- Config Server startup throws an exception.
+- Git cloning fails.
+- A container fails to become ready.
+- A test times out or is interrupted.
+- A test is skipped after the fixture was partially created.
 
-Thiết kế fixture nên có trạng thái khởi tạo từng phần và `close()` an toàn khi một số thành phần chưa được tạo.
+Fixtures should be designed to tolerate partial initialization and make `close()` safe when some components were never created.
 
-Ví dụ:
+Example:
 
 ```java
 final class ConfigServerFixture implements AutoCloseable {
@@ -475,111 +475,111 @@ final class ConfigServerFixture implements AutoCloseable {
             }
         }
 
-        // Chỉ xóa repository sau khi process/server đã dừng.
-        // @TempDir có thể tự quản lý thư mục nếu fixture được tạo bên trong nó.
+        // Only delete repository after process/server has stopped.
+        // @TempDir can manage the directory automatically if the fixture is created inside it.
     }
 }
 ```
 
-Đây là khung minh họa; code thật cần quản lý timeout và lỗi cleanup sao cho không che mất exception gốc của test. Nếu cleanup thất bại, hãy ghi rõ resource nào chưa đóng, nhưng không in credential hoặc secret.
+This is an illustrative skeleton; real code should handle timeouts and cleanup errors so they do not mask the original test exception. If cleanup fails, log clearly which resource failed to close, without printing credentials or secrets.
 
-## 16. Dọn dữ liệu backend và trạng thái ngoài JVM
+## 16. Cleaning Up Backend Data and Out-of-JVM State
 
-Một số trạng thái không nằm trong thư mục test:
+Some state lives outside the test directory:
 
-- RabbitMQ queue/exchange.
-- Kafka topic/consumer group.
-- ZooKeeper znode.
-- Vault KV path hoặc token.
-- Database row/schema.
-- Git branch/tag trong remote test.
-- Service registry registration.
+- RabbitMQ queues/exchanges.
+- Kafka topics/consumer groups.
+- ZooKeeper znodes.
+- Vault KV paths or tokens.
+- Database rows/schemas.
+- Git branches/tags in a test remote.
+- Service registry registrations.
 
-Các resource này phải có namespace hoặc prefix riêng, ví dụ `test-${randomId}`. Sau test, xóa đúng namespace do test tạo. Không dùng lệnh xóa wildcard trên một mount, topic hoặc namespace dùng chung.
+These resources must have dedicated namespaces or prefixes, such as `test-${randomId}`. After the test, delete only the namespace created by that test. Never run wildcard deletions across a shared mount, topic, or namespace.
 
-Với ZooKeeper, tạo znode dưới test root riêng và chỉ xóa root đó sau khi client session đã đóng. Với Vault, dùng mount/namespace test hoặc path có prefix riêng; thu hồi token sau khi test. Với database, dùng transaction rollback khi phù hợp hoặc schema/database tạm.
+With ZooKeeper, create znodes under a dedicated test root and delete that root only after client sessions have closed. With Vault, use a test mount/namespace or uniquely prefixed path; revoke tokens after the test. With databases, use transaction rollbacks where appropriate or temporary schemas/databases.
 
-Nếu backend test chạy trong container dùng một lần, ưu tiên xóa cả container và volume thay vì cố tái sử dụng trạng thái đã biết là bẩn.
+If test backends run in disposable containers, prefer destroying both the container and volumes rather than trying to reuse state known to be dirty.
 
-## 17. Tránh phụ thuộc mạng và môi trường thật
+## 17. Avoiding Dependencies on Real Networks and Environments
 
-Test chạy mặc định không nên gọi:
+Default tests should never call:
 
-- Git remote production hoặc public repository không được kiểm soát.
-- Config Server staging/production.
-- Vault thật chứa secret vận hành.
-- ZooKeeper ensemble dùng chung.
-- Message broker dùng chung với workload thật.
-- DNS hoặc API bên ngoài không ổn định.
+- Production Git remotes or uncontrolled public repositories.
+- Staging/production Config Servers.
+- Real Vault instances holding operational secrets.
+- Shared ZooKeeper ensembles.
+- Message brokers shared with live workloads.
+- Unstable external DNS or APIs.
 
-Nếu cần kiểm tra tích hợp với dịch vụ bên ngoài, tạo một nhóm smoke test riêng, có credential test và được chạy theo pipeline có chủ đích. Đừng để unit/integration test thông thường phụ thuộc VPN, tài khoản người dùng hoặc trạng thái dịch vụ của team khác.
+If integration with external services must be tested, create a separate smoke test group with test credentials and run it in an intentional pipeline. Never let ordinary unit/integration tests depend on VPNs, user accounts, or another team's service availability.
 
-Khi dùng Testcontainers, CI runner phải có Docker hoặc runtime tương thích. Nếu không có, cấu hình test profile riêng để bỏ qua nhóm container integration test có điều kiện, nhưng không được âm thầm đánh dấu test đã chạy thành công. Báo rõ nhóm test nào bị skip.
+When using Testcontainers, CI runners must have Docker or a compatible runtime. If absent, configure a dedicated test profile to conditionally skip the container integration test group, rather than silently marking those tests as passed. Report clearly which test group was skipped.
 
-## 18. Ma trận kiểm thử độc lập cho Spring Cloud Config
+## 18. Independent Testing Matrix for Spring Cloud Config
 
-| Tình huống | Fixture | Điều cần xác minh | Cleanup |
+| Scenario | Fixture | What to Verify | Cleanup |
 | --- | --- | --- | --- |
-| Git label selection | Git bare repository tạm với branch/tag/commit riêng | Config Server trả đúng revision theo label | Xóa temp repository sau khi server dừng |
-| Profile precedence | Các file application/profile trong repo tạm | Giá trị cụ thể ghi đè giá trị chung đúng thứ tự | Xóa fixture directory |
-| Config Client startup | Config Server local với random port | `spring.config.import` nạp đúng property | Đóng context/server |
-| Config Server unavailable | Mock server hoặc port test không có listener | Required import fail; optional import theo fallback | Dừng mock server, đóng context |
-| Refresh | Repo tạm có commit mới hoặc mock response mới | Client nhận revision mới và bean xử lý đúng | Đóng Bus/mock server, xóa repo |
-| Bus propagation | RabbitMQ/Kafka container riêng | Event đến đúng client instance | Dừng consumer, container và xóa queue/topic |
-| Vault backend | Vault test container/dev server | ACL giới hạn đúng path và secret giả được đọc | Thu hồi token, xóa test path/container |
-| ZooKeeper backend | ZooKeeper test container | Client đọc đúng context và ACL | Đóng session, xóa test root/container |
-| Secret masking | Secret giả trong fixture | Log/report không chứa giá trị | Xóa file/log artifact theo chính sách |
+| Git label selection | Temporary bare Git repository with dedicated branch/tag/commit | Config Server returns the right revision for the label | Delete temp repository after server stops |
+| Profile precedence | Application/profile files in temp repo | Specific values override shared values in the right order | Delete fixture directory |
+| Config Client startup | Local Config Server on random port | `spring.config.import` loads properties properly | Close context/server |
+| Config Server unavailable | Mock server or test port with no listener | Mandatory import fails; optional import falls back | Stop mock server, close context |
+| Refresh | Temp repo with new commit or updated mock response | Client picks up new revision and beans handle it properly | Close Bus/mock server, delete repo |
+| Bus propagation | Dedicated RabbitMQ/Kafka container | Event reaches the intended client instances | Stop consumers, container, and delete queues/topics |
+| Vault backend | Vault test container/dev server | ACL restricts paths properly and dummy secrets are read | Revoke tokens, delete test paths/container |
+| ZooKeeper backend | ZooKeeper test container | Client reads the right context and ACLs | Close session, delete test root/container |
+| Secret masking | Dummy secrets in fixture | Logs/reports contain no secret values | Delete log/artifact files per policy |
 
-## 19. Quy trình xây dựng một test fixture có thể tái sử dụng
+## 19. Workflow for Building a Reusable Test Fixture
 
-1. **Xác định phạm vi:** chọn unit, context, integration hay end-to-end test.
-2. **Liệt kê dependency:** Git, Config Server, broker, Vault, ZooKeeper hoặc database nào thực sự cần.
-3. **Chọn fixture riêng:** temp directory, random port, container hoặc mock server.
-4. **Tạo dữ liệu giả:** application name, profile, label, secret và revision test-only.
-5. **Cấu hình động:** truyền URL/port/credential test qua `@DynamicPropertySource` hoặc cơ chế phù hợp.
-6. **Đợi readiness:** chỉ chạy assertion khi server/backend thực sự sẵn sàng.
-7. **Thực hiện assertion:** kiểm tra response, binding, refresh và hành vi cần thiết.
-8. **Che đầu ra:** lọc secret khỏi log, exception, report và trace.
-9. **Đóng tài nguyên:** dùng try-with-resources, JUnit lifecycle hoặc Testcontainers extension.
-10. **Xác minh dọn dẹp:** bảo đảm process, container, port, file và backend namespace đã được giải phóng.
-11. **Chạy lặp và song song:** chạy test độc lập nhiều lần để phát hiện phụ thuộc thứ tự.
+1. **Define scope:** choose unit, context, integration, or end-to-end test.
+2. **List dependencies:** identify which of Git, Config Server, broker, Vault, ZooKeeper, or database are truly needed.
+3. **Choose isolated fixtures:** temp directories, random ports, containers, or mock servers.
+4. **Create dummy data:** test-only application names, profiles, labels, secrets, and revisions.
+5. **Configure dynamically:** pass test URLs/ports/credentials via `@DynamicPropertySource` or an appropriate mechanism.
+6. **Wait for readiness:** run assertions only once servers/backends are genuinely ready.
+7. **Run assertions:** verify responses, binding, refresh, and required behavior.
+8. **Mask outputs:** filter secrets out of logs, exceptions, reports, and traces.
+9. **Close resources:** use try-with-resources, JUnit lifecycles, or Testcontainers extensions.
+10. **Verify cleanup:** confirm processes, containers, ports, files, and backend namespaces have been released.
+11. **Run repeatedly and in parallel:** execute isolated tests multiple times to uncover ordering dependencies.
 
-## 20. Những lỗi thường gặp
+## 20. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Test pass riêng nhưng fail khi chạy cả suite | Chia sẻ file, port, system property hoặc singleton state | Tạo fixture riêng và reset state sau mỗi test |
-| Test fail ngẫu nhiên trên CI | Cổng cố định, timing hoặc dependency mạng | Dùng random port, readiness polling và mock/local backend |
-| Config Server trả commit không mong đợi | Git repository/branch dùng chung bị test khác sửa | Tạo bare repo riêng trong `@TempDir` |
-| Test chạy lần hai thất bại | Container, znode, queue hoặc file còn sót | Bổ sung cleanup idempotent và namespace riêng |
-| Test report chứa password/token | Assertion hoặc log in giá trị cấu hình | Dùng secret giả, redact output và chỉ assert presence/format |
-| Config Client không dùng URL random port | Import location được cung cấp sau Config Data bootstrap hoặc context cache giữ giá trị cũ | Cung cấp import location trước Config Data processing và quản lý context lifecycle |
-| Test song song xóa dữ liệu của nhau | Dùng chung path/schema/topic | Thêm test ID vào tên tài nguyên và cleanup đúng namespace |
-| Test treo khi server không khởi động | Không có startup timeout hoặc process không được đóng | Đặt deadline và cleanup process/container khi setup lỗi |
-| `@DirtiesContext` làm suite quá chậm | Dùng annotation ở phạm vi rộng | Giảm phạm vi, reset fixture hoặc tách test context |
-| Cleanup che mất lỗi assertion ban đầu | `close()` ném exception ghi đè lỗi gốc | Thu thập cleanup error riêng và giữ exception gốc làm nguyên nhân chính |
+| Tests pass individually but fail in the full suite | Shared files, ports, system properties, or singleton state | Create dedicated fixtures and reset state after each test |
+| Tests fail intermittently in CI | Fixed ports, timing, or network dependencies | Use random ports, readiness polling, and mock/local backends |
+| Config Server returns unexpected commits | Shared Git repository/branch modified by another test | Create dedicated bare repos inside `@TempDir` |
+| Second test run fails | Leftover containers, znodes, queues, or files | Add idempotent cleanup and dedicated namespaces |
+| Test reports contain passwords/tokens | Assertions or logs print configuration values | Use dummy secrets, redact output, and assert only presence/format |
+| Config Client ignores random port URL | Import location supplied after Config Data bootstrap or cached context holds old value | Supply import location before Config Data processing and manage context lifecycles |
+| Parallel tests delete each other's data | Shared paths/schemas/topics | Include test ID in resource names and clean up only the matching namespace |
+| Tests hang when server fails to start | No startup timeout or unclosed process | Set deadlines and clean up processes/containers on setup failure |
+| `@DirtiesContext` makes suite too slow | Annotation applied too broadly | Narrow scope, reset fixtures, or split test contexts |
+| Cleanup hides original assertion failure | `close()` throws an exception overriding the root error | Collect cleanup errors separately and preserve the original exception as primary cause |
 
-## 21. Checklist trước khi đưa test vào CI
+## 21. Pre-CI Test Checklist
 
-- [ ] Test không phụ thuộc thứ tự chạy hoặc dữ liệu từ test khác.
-- [ ] Git repository, branch, tag và commit fixture được tạo riêng.
-- [ ] Config Server/mock server dùng random port.
-- [ ] URL và port được truyền động trước khi Config Client load Config Data.
-- [ ] Profile, application name và label được khai báo tường minh.
-- [ ] Không gọi Git, Vault, ZooKeeper, broker hoặc Config Server production/staging.
-- [ ] Credential trong test đều là giá trị giả hoặc credential test-only.
-- [ ] Log, assertion, exception, trace và report không chứa secret.
-- [ ] Actuator endpoint nhạy cảm không được expose ngoài phạm vi test.
-- [ ] Container image được pin version cụ thể.
-- [ ] Container, process, executor, listener và context có lifecycle rõ ràng.
-- [ ] Temporary directory và backend namespace được dọn cả khi test fail.
-- [ ] Test parallel không tranh chấp port, branch, path, queue hoặc token.
-- [ ] Có timeout cho startup, HTTP request, process và asynchronous assertion.
-- [ ] Không dùng `Thread.sleep()` thay cho chờ điều kiện có deadline.
-- [ ] Đã chạy test lặp lại và kiểm tra không còn resource sau suite.
-- [ ] Nhóm test bị skip do thiếu Docker/hạ tầng được báo rõ, không giả thành pass.
+- [ ] Tests do not depend on execution order or data from other tests.
+- [ ] Git repository, branch, tag, and commit fixtures are created in isolation.
+- [ ] Config Server/mock servers use random ports.
+- [ ] URLs and ports are passed dynamically before Config Client loads Config Data.
+- [ ] Profile, application name, and label are declared explicitly.
+- [ ] No calls to production/staging Git, Vault, ZooKeeper, brokers, or Config Servers.
+- [ ] All test credentials are dummy values or test-only credentials.
+- [ ] Logs, assertions, exceptions, traces, and reports contain no secrets.
+- [ ] Sensitive Actuator endpoints are not exposed outside test scope.
+- [ ] Container images are pinned to specific versions.
+- [ ] Containers, processes, executors, listeners, and contexts have explicit lifecycles.
+- [ ] Temporary directories and backend namespaces are cleaned up even when tests fail.
+- [ ] Parallel tests do not contend for ports, branches, paths, queues, or tokens.
+- [ ] Timeouts exist for startup, HTTP requests, processes, and asynchronous assertions.
+- [ ] `Thread.sleep()` is never used instead of condition polling with deadlines.
+- [ ] Tests were run repeatedly and verified to leave no dangling resources after the suite.
+- [ ] Test groups skipped due to missing Docker/infrastructure are reported explicitly, never faked as passes.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html)
 - [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html)

@@ -1,56 +1,56 @@
-# Rò rỉ thông tin qua link
+# Information Leakage Through Links
 
-Một API quản lý khách hàng có thể trả link đến hồ sơ, lịch sử giao dịch hoặc thao tác hoàn tiền. Nếu URI chứa email, số điện thoại, mã định danh nhạy cảm, token truy cập hoặc tham số tìm kiếm riêng tư, những giá trị này có thể xuất hiện trong access log, browser history, hệ thống phân tích, cache và HTTP `Referer`. Ngay cả khi API dùng HTTPS, thông tin trong URL vẫn có thể được lưu tại các thành phần đầu cuối.
+A customer management API might return links to profiles, transaction history, or refund operations. If a URI contains an email address, phone number, sensitive identifier, access token, or private search parameter, those values can end up in access logs, browser history, analytics systems, caches, and HTTP `Referer` headers. Even when the API uses HTTPS, data in the URL can still be stored by endpoints and intermediaries.
 
-Trong Spring HATEOAS, link là một phần của representation và cũng là dữ liệu được công bố cho client. Rò rỉ có thể xảy ra ở `href`, query template, relation name, title, embedded resource hoặc host được tạo sai. Cần xem toàn bộ response hypermedia như một bề mặt công bố dữ liệu: chỉ đưa thông tin mà client hiện tại được phép biết, không đặt bí mật vào URL, và vẫn kiểm tra quyền tại endpoint đích.
+In Spring HATEOAS, a link is part of the representation and is also data exposed to the client. Leakage can happen in `href`, query templates, relation names, titles, embedded resources, or an improperly generated host. Treat the entire hypermedia response as a data-publishing surface: include only information the current client is allowed to know, never place secrets in URLs, and always enforce authorization at the target endpoint.
 
-## Những gì có thể bị lộ qua link?
+## What can be leaked through links?
 
-Một link có nhiều thành phần và mỗi thành phần có thể tiết lộ một loại thông tin:
+A link has several components, and each can expose a different kind of information:
 
-| Thành phần | Ví dụ | Rủi ro |
+| Component | Example | Risk |
 | --- | --- | --- |
-| Path | `/api/users/mai.nguyen@example.com` | Lộ thông tin cá nhân hoặc định danh nội bộ. |
-| Query | `?phone=090...&status=REVIEW` | Lộ dữ liệu tìm kiếm, thông tin cá nhân hoặc trạng thái nghiệp vụ. |
-| Token | `?access_token=...` | Lộ bearer credential; người có URL có thể sử dụng quyền của token. |
-| Capability URL | `/download?signature=...` | Link có thể hoạt động như một chìa khóa truy cập tài nguyên. |
-| Host/port | `http://orders-db-02.internal:8080/...` | Tiết lộ topology, hostname hoặc môi trường nội bộ. |
-| Relation/title | `acme:fraud-investigation`, title `Tài khoản bị khóa` | Tiết lộ workflow, trạng thái hoặc sự tồn tại của dữ liệu nhạy cảm. |
-| Embedded resource | `_embedded.customer` chứa email và địa chỉ | Dữ liệu có thể bị lộ dù client không theo bất kỳ link nào. |
+| Path | `/api/users/mai.nguyen@example.com` | Exposes personal information or internal identifiers. |
+| Query | `?phone=090...&status=REVIEW` | Exposes search criteria, personal information, or business status. |
+| Token | `?access_token=...` | Exposes bearer credentials; anyone holding the URL can use the token's permissions. |
+| Capability URL | `/download?signature=...` | The link itself can act as a key granting resource access. |
+| Host/port | `http://orders-db-02.internal:8080/...` | Reveals internal topology, hostnames, or environments. |
+| Relation/title | `acme:fraud-investigation`, title `Account locked` | Reveals workflows, status, or the existence of sensitive data. |
+| Embedded resource | `_embedded.customer` containing email and address | Data can leak even if the client never follows any link. |
 
-Rò rỉ không chỉ xảy ra khi link được mở. URL có thể được ghi lại hoặc sao chép ngay khi response được tạo, hiển thị trong UI, đưa vào log hoặc chuyển qua hệ thống trung gian.
+Leakage does not happen only when a link is opened. A URL can be logged or copied the moment the response is produced, rendered in a UI, written to logs, or forwarded through intermediate systems.
 
-## Vì sao URL dễ làm lộ dữ liệu?
+## Why URLs easily leak data
 
-URI được thiết kế để định danh tài nguyên và có thể xuất hiện trong nhiều nơi trong quá trình xử lý HTTP. Một request như:
+URIs are designed to identify resources and can appear in many places during HTTP processing. A request like:
 
 ```http
 GET /api/customers/search?email=mai.nguyen@example.com&status=REVIEW HTTP/1.1
 Host: api.example.com
 ```
 
-có thể được ghi lại trong:
+can be recorded in:
 
-- Access log của ứng dụng, reverse proxy, API gateway, WAF hoặc CDN.
-- APM, distributed tracing, request diagnostics và error report.
-- Browser history, bookmark, clipboard, ảnh chụp màn hình hoặc ticket hỗ trợ.
-- HTTP `Referer` khi trình duyệt điều hướng đến tài nguyên khác, tùy Referrer Policy.
-- Cache key và dữ liệu lưu tại browser/proxy/CDN.
-- Analytics hoặc hệ thống theo dõi click link.
+- Access logs of the application, reverse proxy, API gateway, WAF, or CDN.
+- APM, distributed tracing, request diagnostics, and error reports.
+- Browser history, bookmarks, clipboards, screenshots, or support tickets.
+- HTTP `Referer` headers when the browser navigates to another resource, depending on Referrer Policy.
+- Cache keys and cached data in browsers, proxies, and CDNs.
+- Analytics or link-click tracking systems.
 
-HTTPS mã hóa dữ liệu trên đường truyền giữa các điểm TLS, nhưng không ngăn máy chủ, proxy kết thúc TLS, browser hoặc hệ thống logging nhìn thấy URI sau khi giải mã. URL encoding, Base64 hoặc đổi tên query parameter cũng không phải biện pháp bảo mật.
+HTTPS encrypts data in transit between TLS endpoints, but it does not prevent servers, TLS-terminating proxies, browsers, or logging systems from seeing the URI after decryption. URL encoding, Base64, or renaming query parameters is not a security measure either.
 
-## Không đặt credential trong URL
+## Do not place credentials in URLs
 
-Không đưa bearer access token, session ID, API key, password hoặc reset token vào path hay query parameter. Ví dụ sau có nguy cơ nghiêm trọng:
+Never put bearer access tokens, session IDs, API keys, passwords, or reset tokens in paths or query parameters. The following example poses a serious risk:
 
 ```http
 GET /api/orders?access_token=eyJhbGciOi... HTTP/1.1
 ```
 
-Bearer token là thông tin xác thực: ai có token có thể sử dụng quyền mà token cấp. RFC 6750 khuyến nghị truyền bearer token bằng HTTP `Authorization` header; truyền token trong URI không được khuyến nghị vì URI thường được ghi log.
+A bearer token is a credential: anyone holding the token can exercise the permissions it grants. RFC 6750 recommends transmitting bearer tokens in the HTTP `Authorization` header; passing tokens in URIs is discouraged because URIs are frequently logged.
 
-Hãy dùng:
+Use:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -58,25 +58,25 @@ Authorization: Bearer <access-token>
 Accept: application/hal+json
 ```
 
-Trong Spring HATEOAS, `href` chỉ nên chứa URI cần thiết để định vị resource hoặc action. Cơ chế xác thực được client gửi trong header theo chính sách bảo mật của API, không gắn vào từng link.
+In Spring HATEOAS, `href` should contain only the URI needed to locate the resource or action. Authentication credentials are sent by the client in headers per the API's security policy, not embedded into individual links.
 
-Không dùng URL fragment như `#token=...` để thay thế một cơ chế truyền credential an toàn. Fragment không được gửi trong HTTP request target, nhưng vẫn có thể bị lưu trong browser history, đọc bởi script trên trang hoặc lộ qua công cụ phía client.
+Do not use URL fragments such as `#token=...` as a substitute for a secure credential transport mechanism. Fragments are not sent in the HTTP request target, yet they can still be stored in browser history, read by scripts on the page, or exposed via client-side tools.
 
-## Path và query parameter cũng có thể chứa dữ liệu nhạy cảm
+## Paths and query parameters can also contain sensitive data
 
-Không chỉ token mới cần tránh trong URL. Email, số điện thoại, số giấy tờ, địa chỉ, từ khóa tìm kiếm riêng tư, mã hồ sơ y tế hoặc trạng thái tài khoản cũng có thể là dữ liệu nhạy cảm.
+Tokens are not the only values to keep out of URLs. Emails, phone numbers, ID numbers, addresses, private search terms, medical record numbers, or account statuses can also be sensitive data.
 
-Ví dụ nên tránh:
+Examples to avoid:
 
 ```text
 /api/customers/mai.nguyen@example.com
 /api/identity-checks?nationalId=079xxxxxxxxx
-/api/orders?search=khach-hang-no-xau
+/api/orders?search=high-risk-customers
 ```
 
-Ưu tiên định danh tài nguyên không mang trực tiếp PII, nhưng không xem ID khó đoán là biện pháp phân quyền. UUID hoặc ID ngẫu nhiên vẫn có thể bị chia sẻ, ghi log hoặc lộ qua response; endpoint luôn phải kiểm tra authorization.
+Prefer resource identifiers that do not directly carry PII, while never treating hard-to-guess IDs as an authorization mechanism. UUIDs or random IDs can still be shared, logged, or exposed in responses; endpoints must always enforce authorization.
 
-Với truy vấn có điều kiện nhạy cảm hoặc quá dài, cân nhắc một search operation dùng `POST` với request body và trả về search resource hoặc kết quả có link điều hướng:
+For queries with sensitive or overly long criteria, consider a search operation using `POST` with a request body that returns a search resource or results with navigation links:
 
 ```http
 POST /api/order-searches HTTP/1.1
@@ -89,36 +89,36 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Server có thể trả `201 Created` cùng `Location` hoặc một representation có link đến search resource. Đây là một thiết kế ứng dụng; `POST` không có semantics safe như `GET` và cần quy định rõ về tạo search resource, lưu trữ, quyền truy cập, idempotency và cache. Dữ liệu trong body cũng có thể bị logging middleware ghi lại, nên vẫn phải cấu hình redaction cho request body.
+The server can return `201 Created` with `Location` or a representation linking to the search resource. This is an application design choice; `POST` does not have the safe semantics of `GET` and requires clear rules for search resource creation, retention, access permissions, idempotency, and caching. Body data can also be recorded by logging middleware, so request body redaction must still be configured.
 
-## Capability URL là một dạng credential
+## Capability URLs are a form of credential
 
-Một số link được thiết kế có chủ ý để người nắm URL có thể thực hiện một hành động mà không cần đăng nhập lại, ví dụ:
+Some links are intentionally designed so whoever holds the URL can perform an action without logging in again, such as:
 
-- Link đặt lại mật khẩu.
-- Link xác nhận email hoặc lời mời tham gia.
-- Link tải tài liệu riêng tư có chữ ký.
-- Link chia sẻ tạm thời đến một file.
+- Password reset links.
+- Email confirmation or invitation links.
+- Signed download links for private documents.
+- Temporary file-sharing links.
 
-Đây là *capability URL*: quyền truy cập được mang theo chính URL. Nếu sử dụng, phải xem toàn bộ URL như một bí mật tương đương credential. Người nhận nhầm hoặc hệ thống ghi lại URL có thể sử dụng capability đó.
+These are *capability URLs*: access permission is carried by the URL itself. If used, the entire URL must be treated as a secret equivalent to a credential. An unintended recipient or a system logging the URL can exercise that capability.
 
-Giảm thiểu rủi ro bằng cách:
+Mitigate the risk by:
 
-1. Tạo token ngẫu nhiên bằng bộ sinh số an toàn mật mã, đủ entropy.
-2. Giới hạn token vào đúng resource và một hành động cụ thể.
-3. Đặt thời hạn ngắn, có thể thu hồi và dùng một lần nếu phù hợp.
-4. Lưu hash của token ở server thay vì lưu token rõ khi kiến trúc cho phép.
-5. Không chuyển tiếp capability sang host khác hoặc redirect đến URL do người dùng tùy ý cung cấp.
-6. Tránh tải nội dung bên thứ ba trên trang đích có token; đặt `Referrer-Policy: no-referrer`.
-7. Redact token khỏi access log, proxy log, tracing, analytics và error report.
-8. Không cache response chứa capability; dùng `Cache-Control: no-store`.
-9. Sau khi xác thực capability, cân nhắc đổi nó lấy session ngắn hạn rồi redirect đến URL sạch không còn token.
+1. Generating random tokens with a cryptographically secure random number generator with sufficient entropy.
+2. Scoping the token to the exact resource and a single specific action.
+3. Setting a short expiration, supporting revocation, and making tokens single-use when appropriate.
+4. Storing a hash of the token on the server rather than plaintext when the architecture permits.
+5. Never forwarding capabilities to other hosts or redirecting to arbitrary user-supplied URLs.
+6. Avoiding third-party content on the landing page carrying the token; setting `Referrer-Policy: no-referrer`.
+7. Redacting tokens from access logs, proxy logs, tracing, analytics, and error reports.
+8. Never caching responses containing capabilities; using `Cache-Control: no-store`.
+9. After validating a capability, considering exchanging it for a short-lived session and redirecting to a clean URL without the token.
 
-Signed URL của object storage cũng là bearer capability. Chữ ký không làm URL trở nên vô hại; cần giới hạn object, method, thời hạn và quyền. Không đưa signed URL vào log hoặc gửi nó đến bên thứ ba.
+Object-storage signed URLs are also bearer capabilities. A signature does not make a URL harmless; restrict the object, HTTP method, expiration, and permissions. Never log signed URLs or send them to third parties.
 
-## Link có thể tiết lộ trạng thái và capability
+## Links can reveal state and capabilities
 
-Trong hypermedia, sự hiện diện hoặc vắng mặt của một relation có thể tiết lộ trạng thái nghiệp vụ. Ví dụ:
+In hypermedia, the presence or absence of a relation can reveal business state. For example:
 
 ```json
 {
@@ -132,111 +132,111 @@ Trong hypermedia, sự hiện diện hoặc vắng mặt của một relation c�
 }
 ```
 
-Ngay cả khi response không chứa trường `status`, các relation `approve` hoặc `fraud-review` vẫn có thể tiết lộ trạng thái hoặc quy trình nội bộ. `title`, `name`, CURIE, URI template và các thuộc tính link khác cũng có thể tiết lộ metadata.
+Even if the response omits the `status` field, relations such as `approve` or `fraud-review` can still disclose internal state or workflows. `title`, `name`, CURIEs, URI templates, and other link attributes can likewise expose metadata.
 
-Chỉ công bố link mà principal hiện tại được phép biết. Nếu tên relation tiết lộ quá nhiều chi tiết nội bộ, xem xét một relation capability ít nhạy cảm hơn hoặc cung cấp capability qua một representation được phân quyền chặt chẽ. Tuy nhiên, không đổi nghĩa relation chỉ để che giấu dữ liệu; cần giữ hợp đồng rõ ràng cho client được phép sử dụng nó.
+Advertise only the links the current principal is allowed to know. If a relation name discloses too many internal details, consider a less sensitive capability relation or expose the capability through a strictly authorized representation. However, do not alter relation meanings just to hide data; preserve a clear contract for clients authorized to use them.
 
-Ẩn link không phải authorization. Client có thể giữ response cũ hoặc tự tạo request đến target. Endpoint đích phải xác thực, phân quyền và kiểm tra trạng thái mới nhất khi nhận request.
+Hiding links is not authorization. A client may retain an old response or craft a request directly to the target. The target endpoint must authenticate, authorize, and check the latest state upon receiving the request.
 
-## Kiểm soát dữ liệu trong HAL và embedded resource
+## Controlling data in HAL and embedded resources
 
-Một response HAL có thể lộ dữ liệu trong nhiều vị trí:
+A HAL response can expose data in several places:
 
-- `_links.*.href`: path, query, token hoặc host.
-- `_links.*.title`: mô tả nhạy cảm hoặc trạng thái nội bộ.
-- `_links.curies`: namespace và tên relation riêng.
-- `_embedded.*`: dữ liệu của resource liên quan.
-- `page` và URI template: filter, sort hoặc cấu trúc truy vấn.
+- `_links.*.href`: path, query, token, or host.
+- `_links.*.title`: sensitive descriptions or internal states.
+- `_links.curies`: namespaces and private relation names.
+- `_embedded.*`: data from related resources.
+- `page` and URI templates: filters, sorting, or query structure.
 
-Đừng cho rằng chỉ `href` mới cần kiểm tra. Embedded resource phải được serialize từ DTO/projection được phép công bố, không serialize toàn bộ entity JPA hoặc object domain có field nhạy cảm.
+Do not assume only `href` needs inspection. Embedded resources must be serialized from DTOs/projections cleared for publication, never by serializing full JPA entities or domain objects containing sensitive fields.
 
-Ví dụ, một item đơn hàng chỉ cần hiển thị tên người nhận đã được phép xem. Không nhúng email đăng nhập, số giấy tờ hoặc địa chỉ đầy đủ nếu client không cần chúng. Tạo DTO như `OrderSummary` hoặc `CustomerReference` giúp kiểm soát chính xác field xuất hiện trong response.
+For example, an order item only needs to display a recipient name the caller is allowed to view. Do not embed login emails, ID numbers, or full addresses if the client does not need them. Creating DTOs such as `OrderSummary` or `CustomerReference` lets you control exactly which fields appear in the response.
 
-URI template cũng có thể tiết lộ khả năng tìm kiếm và tên filter. Đó thường là thông tin hợp đồng hữu ích, nhưng không nên đưa giá trị nhạy cảm mặc định vào template hoặc query string. Nếu template hỗ trợ filter riêng tư, endpoint vẫn phải phân quyền và bảo vệ log.
+URI templates can also disclose search capabilities and filter names. That is usually helpful contract metadata, yet sensitive default values must not be placed into templates or query strings. If a template supports private filters, the endpoint must still enforce authorization and protect logs.
 
-## Không để link tiết lộ hạ tầng nội bộ
+## Do not let links reveal internal infrastructure
 
-Ứng dụng sau reverse proxy có thể nhận request nội bộ tại `http://orders-service:8080` trong khi client truy cập `https://api.example.com/shop`. Nếu link builder dùng sai request context, response có thể tiết lộ hostname nội bộ, port hoặc đường dẫn triển khai.
+An application behind a reverse proxy might receive internal requests at `http://orders-service:8080` while clients access `https://api.example.com/shop`. If the link builder uses the wrong request context, responses can expose internal hostnames, ports, or deployment paths.
 
-Ví dụ link không nên công bố:
+Example link that should not be advertised:
 
 ```text
 http://orders-service.internal:8080/api/orders/ord-1042
 ```
 
-Link công khai nên dùng origin và prefix mà client thực sự truy cập:
+Public links should use the origin and prefix clients actually access:
 
 ```text
 https://api.example.com/shop/api/orders/ord-1042
 ```
 
-Trong Spring MVC, `WebMvcLinkBuilder` dựa trên request context. Khi chạy sau proxy, cấu hình forwarded-header handling phù hợp để tạo URI công khai. Chỉ tin `Forwarded` hoặc `X-Forwarded-*` do proxy đáng tin cậy ghi đè; không chấp nhận giá trị host do client Internet tự gửi để dựng link.
+In Spring MVC, `WebMvcLinkBuilder` relies on the request context. When running behind a proxy, configure forwarded-header handling appropriately to generate public URIs. Trust `Forwarded` or `X-Forwarded-*` headers only when overwritten by a trusted proxy; never accept host values supplied arbitrarily by Internet clients to build links.
 
-Nếu link được tạo trong batch job hoặc không có HTTP request hiện tại, dùng public base URI lấy từ cấu hình đáng tin cậy thay vì suy ra host từ dữ liệu người dùng.
+If links are generated in a batch job or without a current HTTP request, use a public base URI from trusted configuration rather than deriving hosts from user data.
 
-## HTTP Referer và Referrer-Policy
+## HTTP Referer and Referrer-Policy
 
-Khi trình duyệt điều hướng từ một trang sang tài nguyên khác, nó có thể gửi header `Referer` chứa thông tin về URL nguồn. Nội dung header phụ thuộc `Referrer-Policy` của trang và quy tắc trình duyệt. Chính sách mặc định phổ biến hiện nay thường giảm thông tin khi đi cross-origin, nhưng vẫn có thể gửi path và query trong một số điều kiện cùng origin.
+When a browser navigates from one page to another resource, it may send a `Referer` header containing information about the source URL. The header's content depends on the page's `Referrer-Policy` and browser rules. Common modern defaults typically strip details on cross-origin navigations, yet can still send paths and queries under certain same-origin conditions.
 
-Nếu URL có thể chứa capability hoặc dữ liệu nhạy cảm, không dựa vào default của browser. Có thể gửi:
+If a URL might contain a capability or sensitive data, do not rely on browser defaults. You can send:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Header này là chính sách referrer cho document/browser context được response tạo ra. Hãy đặt nó trên HTML landing page hoặc document hiển thị và follow capability link; với browser `fetch`, cũng cần kiểm tra referrer policy của trang và request. Không giả định chỉ thêm header vào một JSON API response sẽ bảo vệ mọi request phát sinh từ một trang khác. `strict-origin` là lựa chọn khác khi chỉ muốn chia sẻ origin trong điều kiện phù hợp, nhưng không bảo vệ khỏi browser history, logs hoặc analytics của chính ứng dụng.
+This header sets the referrer policy for the document/browser context created by the response. Place it on HTML landing pages or documents that display and follow capability links; with browser `fetch`, also inspect the referrer policy of the page and the request. Do not assume adding the header to a JSON API response alone protects every request originating from another page. `strict-origin` is another option when you only want to share the origin under appropriate conditions, though it does not protect against browser history, server logs, or the application's own analytics.
 
-Đặt `Referrer-Policy` là một lớp giảm thiểu bổ sung. Biện pháp chính vẫn là không đưa credential hoặc dữ liệu nhạy cảm vào URI.
+Setting `Referrer-Policy` is an additional mitigation layer. The primary defense remains keeping credentials and sensitive data out of URIs.
 
-## Logging, tracing và redaction
+## Logging, tracing, and redaction
 
-Các hệ thống log thường ghi request line hoặc full URL để hỗ trợ chẩn đoán. Với API hypermedia, link được click cũng có thể được thu thập bởi analytics hoặc tracing.
+Logging systems routinely record request lines or full URLs to aid diagnostics. In hypermedia APIs, clicked links may also be collected by analytics or tracing.
 
-Hãy rà soát các lớp sau:
+Review the following layers:
 
-- Reverse proxy, ingress, API gateway và load balancer.
-- Servlet container và application access log.
-- Spring request logging, filters và interceptors.
-- APM, distributed tracing, error tracking và audit log.
-- Frontend analytics, session replay và crash reporting.
-- Hệ thống support ticket, chat hoặc email chứa URL do người dùng gửi.
+- Reverse proxies, ingress, API gateways, and load balancers.
+- Servlet container and application access logs.
+- Spring request logging, filters, and interceptors.
+- APM, distributed tracing, error tracking, and audit logs.
+- Frontend analytics, session replay, and crash reporting.
+- Support ticket, chat, or email systems containing user-submitted URLs.
 
-Chỉ log những trường cần thiết. Nếu cần ghi URI, bỏ query hoặc redact các parameter nhạy cảm như `token`, `signature`, `code`, `email`, `phone` và `nationalId`. Danh sách redaction phải theo domain thực tế; không chỉ dựa trên tên parameter vì dữ liệu nhạy cảm có thể được đặt dưới tên khác.
+Log only necessary fields. If URIs must be logged, strip queries or redact sensitive parameters such as `token`, `signature`, `code`, `email`, `phone`, and `nationalId`. Redaction lists should reflect the actual domain; do not rely solely on parameter names because sensitive data may appear under different keys.
 
-Không ghi toàn bộ request/response body của endpoint nhạy cảm vào log mặc định. Nếu cần audit, ghi actor, action, resource ID đã được kiểm soát và kết quả thay vì credential hoặc payload bí mật.
+Do not log entire request/response bodies of sensitive endpoints by default. When auditing is needed, record the verified actor, action, resource ID, and outcome rather than credentials or secret payloads.
 
-## Cache và response chứa link theo người dùng
+## Caching and responses with user-specific links
 
-Root resource hoặc item representation có thể chứa link phụ thuộc quyền, tenant hoặc trạng thái của user. Nếu response đó bị shared cache dùng lại cho người khác, link có thể tiết lộ capability hoặc URI thuộc phạm vi của user trước.
+A root resource or item representation can include links that depend on the user's permissions, tenant, or state. If that response is reused by a shared cache for another user, the links can leak capabilities or URIs belonging to the previous user's scope.
 
-Với response chứa dữ liệu cá nhân, capability hoặc link phụ thuộc principal, cân nhắc:
+For responses containing personal data, capabilities, or principal-dependent links, consider:
 
 ```http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-`no-store` yêu cầu cache không lưu response; `private` có thể dùng khi cho phép private cache của user nhưng cấm shared cache lưu response. Chọn chính sách theo độ nhạy dữ liệu và khả năng cache thực tế. Không dựa vào `Vary: Authorization` như biện pháp duy nhất để bảo vệ dữ liệu.
+`no-store` instructs caches not to store the response; `private` can be used when allowing a user's private cache while forbidding shared caches from storing it. Choose the policy based on data sensitivity and actual caching behavior. Do not rely on `Vary: Authorization` as the sole safeguard for protecting data.
 
-Nếu response công khai và có thể cache, hãy bảo đảm các link trong đó thực sự công khai, không phụ thuộc session hoặc tenant. Cache key phải phản ánh các biến ảnh hưởng đến representation; nhưng tốt hơn là không đưa response cá nhân vào shared cache nếu không có thiết kế cache an toàn rõ ràng.
+If a response is public and cacheable, ensure the links inside it are genuinely public and independent of session or tenant. Cache keys must reflect all variables affecting the representation, though keeping personalized responses out of shared caches altogether is safer unless you have an explicit, verified cache design.
 
-## Kiểm soát cross-origin khi client follow link
+## Controlling cross-origin behavior when clients follow links
 
-Một hypermedia link có thể trỏ sang host khác. Client không nên gửi `Authorization`, cookie hoặc header nội bộ đến mọi origin chỉ vì response chứa một `href`.
+A hypermedia link can point to a different host. Clients must not send `Authorization`, cookies, or internal headers to every origin simply because a response contains an `href`.
 
-Client cần:
+Clients should:
 
-- Kiểm tra scheme và origin đích theo chính sách tin cậy.
-- Không gửi credential đến host chưa được cho phép.
-- Giới hạn redirect và kiểm tra origin sau mỗi redirect.
-- Không tự động tải link bên ngoài nếu không cần thiết.
-- Tránh hiển thị link capability trong analytics, referrer hoặc nội dung bên thứ ba.
+- Validate the target scheme and origin against a trust policy.
+- Never send credentials to unapproved hosts.
+- Limit redirects and re-check the origin after every redirect.
+- Avoid automatically prefetching external links when unnecessary.
+- Avoid exposing capability links in analytics, referrers, or third-party content.
 
-Đối với server-side client, kiểm tra origin cũng giúp giảm nguy cơ SSRF khi target URI đến từ dữ liệu không đáng tin cậy. Chỉ follow scheme và host được phép; không cho phép link tùy ý đến loopback, private network hoặc metadata endpoint của hạ tầng.
+For server-side clients, origin validation also reduces SSRF risk when target URIs come from untrusted data. Follow only allowed schemes and hosts; disallow arbitrary links to loopback, private networks, or infrastructure metadata endpoints.
 
-## Tạo link an toàn trong Spring HATEOAS
+## Building links safely in Spring HATEOAS
 
-Hãy tạo URI từ mapping controller và dữ liệu đã xác thực, không ghép URL từ input tùy ý. Chỉ thêm action link khi actor hiện tại có quyền và trạng thái resource cho phép:
+Construct URIs from controller mappings and validated data rather than concatenating URLs from arbitrary input. Add action links only when the current actor has permission and the resource state allows it:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -271,28 +271,28 @@ class OrderModelAssembler {
 }
 ```
 
-Ví dụ giả định `CurrentUser`, `OrderAuthorization`, `OrderView`, `OrderRelations` và controller action `cancel(UUID)` là các kiểu của ứng dụng. Assembler chỉ công bố link cancel khi actor được phép và đơn hàng đang ở trạng thái phù hợp. Endpoint `cancel` vẫn phải kiểm tra lại quyền và trạng thái ngay trước khi thay đổi dữ liệu.
+The example assumes `CurrentUser`, `OrderAuthorization`, `OrderView`, `OrderRelations`, and controller action `cancel(UUID)` are application types. The assembler advertises the cancel link only when the actor is permitted and the order is in an eligible state. The `cancel` endpoint must still re-verify permissions and state immediately before modifying data.
 
-Không truyền token, email, số giấy tờ hoặc secret vào tham số `methodOn(...)` chỉ để chúng xuất hiện trong `href`. Nếu endpoint cần dữ liệu đầu vào nhạy cảm, truyền qua body của request được bảo vệ và kiểm soát logging.
+Do not pass tokens, emails, ID numbers, or secrets as arguments to `methodOn(...)` just so they appear in `href`. When an endpoint requires sensitive input data, transmit it in the body of a protected request with controlled logging.
 
-## Không tin host hoặc URL do request tự khai báo
+## Do not trust request-declared hosts or URLs
 
-Tránh các mẫu sau:
+Avoid patterns like these:
 
 ```java
-// Không dùng Host/X-Forwarded-Host chưa được tin cậy để dựng link.
+// Do not use untrusted Host/X-Forwarded-Host to build links.
 String href = "https://" + request.getHeader("X-Forwarded-Host")
     + "/api/orders/" + orderId;
 
-// Không ghép query từ dữ liệu bí mật.
+// Do not concatenate sensitive data into queries.
 String searchHref = "/api/customers?email=" + customerEmail;
 ```
 
-Hãy dùng `WebMvcLinkBuilder` với forwarded headers được cấu hình qua proxy đáng tin cậy; hoặc dùng base URI cố định từ cấu hình nếu link được tạo ngoài request context. Đối với query, chỉ đưa các filter không nhạy cảm cần thiết cho client; mã hóa URI không làm dữ liệu trở nên bí mật.
+Use `WebMvcLinkBuilder` with forwarded headers configured through a trusted proxy, or use a fixed base URI from configuration when links are built outside a request context. For queries, include only non-sensitive filters needed by the client; URI encoding does not make data secret.
 
-## Kiểm thử rò rỉ thông tin trong response
+## Testing for information leakage in responses
 
-Kiểm thử security link nên xem xét toàn bộ representation, không chỉ một link cụ thể. Ví dụ, response của một API có dữ liệu nhạy cảm không được chứa access token hoặc email riêng tư trong body, link hay header:
+Security-link testing should inspect the entire representation, not just one specific link. For instance, a response from an API handling sensitive data must not contain access tokens or private emails in the body, links, or headers:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -315,11 +315,11 @@ assertThat(body).doesNotContain(customerEmail);
 assertThat(body).doesNotContain("access_token=");
 ```
 
-Test giả định email không được phép xuất hiện trong representation này. Nếu email là field công khai của một endpoint khác, hãy xác định rõ hợp đồng dữ liệu thay vì áp dụng một assertion chung cho mọi response.
+The test assumes email is not allowed to appear in this representation. If email is a public field on another endpoint, define clear data contracts rather than applying a single assertion uniformly across every response.
 
-### Kiểm tra link action theo quyền
+### Checking action links by permission
 
-Với user không có quyền hủy đơn, response không nên công bố action link; request trực tiếp đến endpoint vẫn phải bị từ chối:
+For a user without order-cancellation permission, the response should omit the action link, and direct requests to the endpoint must still be rejected:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -341,11 +341,11 @@ mockMvc.perform(post("/api/orders/{id}/cancellation", orderId)
     .andExpect(status().isForbidden());
 ```
 
-Đoạn test giả định Spring Security Test được cấu hình, user `reader` không có quyền cancel và endpoint POST được bảo vệ. Test thứ hai rất quan trọng: ẩn link chỉ cải thiện affordance, không phải hàng rào authorization.
+This test assumes Spring Security Test is configured, user `reader` lacks cancel permission, and the POST endpoint is protected. The second test is critical: hiding links only improves affordance, not the authorization barrier.
 
-### Kiểm tra response headers
+### Checking response headers
 
-Với response có capability hoặc dữ liệu nhạy cảm, kiểm tra chính sách cache và referrer:
+For responses containing capabilities or sensitive data, verify cache and referrer policies:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -359,47 +359,47 @@ mockMvc.perform(get("/api/password-resets/{token}", resetToken))
     .andExpect(header().string("Referrer-Policy", "no-referrer"));
 ```
 
-Đây là ví dụ cho endpoint capability và landing response; trong hệ thống thực tế, không nhất thiết token phải nằm trên path nếu có thể đổi sang quy trình an toàn hơn. Nếu endpoint chỉ trả JSON, kiểm tra `Cache-Control` tại endpoint và kiểm tra `Referrer-Policy` trên document/landing page thực sự điều hướng đến link. Giá trị token trong test phải là fixture giả, không ghi token thật vào test report.
+This is an example for a capability endpoint and landing response; in real systems, the token does not necessarily need to appear in the path if a safer flow can be used. If the endpoint returns only JSON, verify `Cache-Control` at the endpoint and check `Referrer-Policy` on the actual document/landing page navigating to the link. Token values in tests must be dummy fixtures; never print real tokens into test reports.
 
-### Kiểm tra host và proxy headers
+### Checking host and proxy headers
 
-Trong môi trường có reverse proxy, gửi request test với `Host` hoặc forwarded header không đáng tin cậy và xác nhận link chỉ dùng public host đã cấu hình. Kiểm thử cần phản ánh proxy thực tế: proxy phải ghi đè forwarded header từ client, còn ứng dụng chỉ tin các proxy nằm trong trust boundary.
+In environments with a reverse proxy, send test requests with untrusted `Host` or forwarded headers and confirm links use only the configured public host. Tests should reflect real proxy behavior: the proxy must overwrite client-supplied forwarded headers, and the application must trust only proxies inside the trust boundary.
 
-### Kiểm tra log và telemetry
+### Checking logs and telemetry
 
-Unit test response không đủ để chứng minh token đã được redact khỏi access log, tracing hoặc analytics. Cần kiểm tra cấu hình logging ở gateway, servlet container, application và APM; có thể dùng integration test để xác nhận các trường nhạy cảm không xuất hiện trong event được ghi. Không ghi chính secret vào test report hoặc CI output.
+Unit-testing responses is not enough to prove tokens are redacted from access logs, tracing, or analytics. Verify logging configurations at the gateway, servlet container, application, and APM; integration tests can confirm sensitive fields do not appear in recorded events. Never write actual secrets into test reports or CI output.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Đưa access token vào query string | Token có thể bị ghi vào log, history, referrer và cache. | Dùng `Authorization` header. |
-| Đưa PII vào path/query | Dữ liệu cá nhân bị sao chép qua nhiều hệ thống. | Dùng identifier không mang PII; dùng body cho search nhạy cảm khi phù hợp. |
-| Nghĩ HTTPS che giấu URL khỏi log | Proxy và server kết thúc TLS vẫn thấy URI. | Redact ở mọi lớp logging và không đặt secret trong URL. |
-| Coi UUID là cơ chế bảo mật | ID vẫn có thể bị lộ hoặc chia sẻ. | Authorization ở từng endpoint. |
-| Coi capability URL như link thông thường | Người có URL có thể dùng quyền của nó. | Scope hẹp, TTL ngắn, one-time/revocable, no-store và redaction. |
-| Chỉ kiểm tra `_links` mà bỏ qua `_embedded` | PII vẫn có thể lộ trong embedded representation. | Dùng DTO/projection và kiểm thử toàn bộ response. |
-| Công bố action link cho mọi user | Lộ capability hoặc trạng thái nội bộ. | Điều kiện hóa link theo quyền/trạng thái và bảo vệ endpoint. |
-| Chỉ ẩn link để bảo mật | Client có thể gọi target trực tiếp. | Kiểm tra authorization tại endpoint. |
-| Tin `X-Forwarded-Host` từ client | Link có thể trỏ đến host giả mạo. | Chỉ tin proxy đáng tin cậy và ghi đè header. |
-| Cache response theo user trong shared cache | Link riêng tư có thể bị trả cho user khác. | `private` hoặc `no-store` theo độ nhạy; thiết kế cache key đúng. |
-| Không kiểm soát Referer | URL capability có thể bị gửi sang trang khác. | `Referrer-Policy: no-referrer` và loại bỏ secret khỏi URL. |
+| Putting access tokens in query strings | Tokens can be recorded in logs, history, referrers, and caches. | Use the `Authorization` header. |
+| Putting PII in paths/queries | Personal data gets copied across multiple systems. | Use non-PII identifiers; use request bodies for sensitive searches when appropriate. |
+| Assuming HTTPS hides URLs from logs | Proxies and TLS-terminating servers still see the URI. | Redact at every logging layer and keep secrets out of URLs. |
+| Treating UUIDs as a security mechanism | IDs can still be leaked or shared. | Enforce authorization at every endpoint. |
+| Treating capability URLs like ordinary links | Anyone holding the URL can exercise its permissions. | Narrow scope, short TTL, one-time/revocable, no-store, and redaction. |
+| Inspecting `_links` while ignoring `_embedded` | PII can still leak inside embedded representations. | Use DTOs/projections and test the entire response. |
+| Advertising action links to every user | Leaks capabilities or internal state. | Condition links on permissions/state and protect endpoints. |
+| Relying on hidden links for security | Clients can call targets directly. | Enforce authorization at the endpoint. |
+| Trusting `X-Forwarded-Host` from clients | Links can point to forged hosts. | Trust only trusted proxies and overwrite headers. |
+| Caching user-specific responses in shared caches | Private links can be served to another user. | Use `private` or `no-store` by sensitivity; design cache keys properly. |
+| Ignoring Referer controls | Capability URLs can be sent to other pages. | Set `Referrer-Policy: no-referrer` and remove secrets from URLs. |
 
-## Ghi nhớ
+## Key takeaways
 
-- Mọi thành phần của hypermedia response đều có thể tiết lộ dữ liệu: `href`, relation, title, CURIE, URI template và `_embedded`.
-- Không đặt bearer token, session ID, password hoặc API key trong path/query; dùng `Authorization` header.
-- PII và filter nhạy cảm cũng có thể lộ qua URL; cân nhắc POST search với body khi phù hợp và vẫn redaction body logs.
-- Capability URL là credential dạng bearer; giới hạn scope, thời hạn, số lần dùng và khả năng thu hồi.
-- HTTPS bảo vệ đường truyền nhưng không che URL khỏi browser, proxy, server log, tracing hoặc cache.
-- Chỉ công bố action link theo quyền/trạng thái; endpoint vẫn phải authorize mỗi request.
-- Kiểm soát dữ liệu trong `_embedded`, relation name, title và URI template.
-- Không để link lộ host/port nội bộ; cấu hình forwarded headers và chỉ tin proxy đáng tin cậy.
-- Dùng `Referrer-Policy` và `Cache-Control` phù hợp cho response nhạy cảm; redaction log ở mọi tầng.
-- Client chỉ gửi credential đến origin tin cậy khi follow link; server-side client cần chống SSRF.
-- Kiểm thử response, headers, quyền, host, logs và telemetry; không chỉ kiểm tra một `href`.
+- Every part of a hypermedia response can disclose data: `href`, relations, titles, CURIEs, URI templates, and `_embedded`.
+- Never place bearer tokens, session IDs, passwords, or API keys in paths/queries; use the `Authorization` header.
+- PII and sensitive filters can also leak via URLs; consider POST search with a body when appropriate and still redact body logs.
+- Capability URLs are bearer credentials; limit scope, lifetime, usage count, and revocability.
+- HTTPS protects data in transit, yet does not hide URLs from browsers, proxies, server logs, tracing, or caches.
+- Advertise action links only by permission/state; endpoints must still authorize every request.
+- Control data inside `_embedded`, relation names, titles, and URI templates.
+- Do not let links expose internal hosts/ports; configure forwarded headers and trust only trusted proxies.
+- Use appropriate `Referrer-Policy` and `Cache-Control` for sensitive responses; redact logs at every layer.
+- Clients should send credentials only to trusted origins when following links; server-side clients must guard against SSRF.
+- Test responses, headers, permissions, hosts, logs, and telemetry; do not check only a single `href`.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6750 – OAuth 2.0 Bearer Token Usage, Section 2.3](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.3)
 - [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)

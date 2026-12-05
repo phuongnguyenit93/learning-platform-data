@@ -1,21 +1,21 @@
-# Bỏ qua content negotiation
+# Ignoring content negotiation
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể nhận diện lỗi bỏ qua content negotiation trong REST API Spring HATEOAS, phân biệt vai trò của `Accept` và `Content-Type`, khai báo representation được hỗ trợ bằng `produces` và `consumes`, xử lý HAL, HAL-FORMS và Problem Details theo đúng media type, hiểu phản hồi 406/415, cấu hình cache variation và viết kiểm thử MockMvc để bảo vệ hợp đồng media type.
+After this lesson, you will be able to recognize the mistake of ignoring content negotiation in a Spring HATEOAS REST API, distinguish the roles of `Accept` and `Content-Type`, declare supported representations with `produces` and `consumes`, handle HAL, HAL-FORMS, and Problem Details with their proper media types, understand 406/415 responses, configure cache variation, and write MockMvc tests to protect the media type contract.
 
-## 1. Content negotiation là gì?
+## 1. What is content negotiation?
 
-Content negotiation là quá trình client và server thống nhất representation được trao đổi trong một HTTP request. Cùng một tài nguyên có thể được biểu diễn theo nhiều định dạng. Ví dụ, endpoint order có thể cung cấp HAL JSON cho client cần hypermedia và HAL-FORMS cho client cần khám phá form template.
+Content negotiation is the process by which a client and server agree on the representation exchanged for an HTTP request. The same resource can be represented in multiple formats. For example, an order endpoint can provide HAL JSON for clients needing hypermedia and HAL-FORMS for clients needing form template discovery.
 
-Client thể hiện định dạng response có thể xử lý bằng request header `Accept`:
+The client indicates the response formats it can process using the `Accept` request header:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Server chọn một representation được endpoint và bộ chuyển đổi nội dung hỗ trợ, sau đó công bố định dạng thực tế bằng response header `Content-Type`:
+The server selects a representation supported by the endpoint and message converters, then announces the actual format in the `Content-Type` response header:
 
 ```http
 HTTP/1.1 200 OK
@@ -32,26 +32,26 @@ Content-Type: application/hal+json
 }
 ```
 
-Content negotiation giúp client biết cách diễn giải body trước khi xử lý các field và link. Đây là một phần của hợp đồng API, không phải chi tiết trình bày có thể bỏ qua.
+Content negotiation lets the client know how to interpret the body before processing fields and links. It is part of the API contract, not an optional presentation detail.
 
-Trong Spring HATEOAS, bỏ qua negotiation có thể dẫn đến các lỗi như:
+In Spring HATEOAS, ignoring negotiation can lead to problems such as:
 
-- Client yêu cầu HAL nhưng nhận JSON DTO không có `_links`.
-- Client yêu cầu HAL-FORMS nhưng server trả HAL JSON.
-- Client gửi request body bằng media type không được endpoint chấp nhận.
-- Cache dùng nhầm representation giữa các request có `Accept` khác nhau.
-- Tài liệu API công bố một media type nhưng runtime lại trả định dạng khác.
+- The client requests HAL but receives a plain JSON DTO without `_links`.
+- The client requests HAL-FORMS but the server returns HAL JSON.
+- The client sends a request body in a media type not accepted by the endpoint.
+- Caches serve the wrong representation across requests with different `Accept` headers.
+- API documentation advertises one media type while runtime returns a different format.
 
-## 2. Phân biệt Accept và Content-Type
+## 2. Distinguishing Accept and Content-Type
 
-Hai header này mô tả hai hướng khác nhau của trao đổi HTTP:
+These two headers describe two different directions of an HTTP exchange:
 
-| Header | Nằm ở đâu? | Ý nghĩa |
+| Header | Where does it appear? | Meaning |
 |---|---|---|
-| `Accept` | Request | Client cho biết các media type response mà nó có thể xử lý |
-| `Content-Type` | Request hoặc response | Media type của body đang được gửi |
+| `Accept` | Request | Client declares which response media types it can handle |
+| `Content-Type` | Request or response | Media type of the body being sent |
 
-Ví dụ client gửi JSON để tạo order và muốn nhận HAL:
+Example of a client sending JSON to create an order and wanting HAL in response:
 
 ```http
 POST /orders HTTP/1.1
@@ -60,33 +60,33 @@ Accept: application/hal+json
 
 {
   "customerId": "customer-7",
-  "note": "Giao sau 17 giờ"
+  "note": "Deliver after 17:00"
 }
 ```
 
-Server nhận body `application/json`, xử lý dữ liệu rồi trả response `application/hal+json`. Không có yêu cầu hai header phải cùng giá trị.
+The server receives an `application/json` body, processes the data, and returns an `application/hal+json` response. There is no requirement that the two headers have the same value.
 
-Một anti-pattern phổ biến là chỉ nhìn `Content-Type` của request rồi dùng nó để quyết định định dạng response. Cách đó bỏ qua `Accept`, khiến client không thể yêu cầu representation mà nó hỗ trợ.
+A common anti-pattern is inspecting only the request `Content-Type` and using it to determine the response format. Doing so ignores `Accept`, preventing the client from requesting the representation it supports.
 
-Một lỗi khác là dùng `Accept` để mô tả định dạng body gửi lên. Nếu client gửi JSON, header mô tả body đó phải là `Content-Type: application/json`.
+Another mistake is using `Accept` to describe the uploaded body format. If the client sends JSON, the header describing that body must be `Content-Type: application/json`.
 
-## 3. Media type là một phần của hợp đồng hypermedia
+## 3. Media types are part of the hypermedia contract
 
-JSON chỉ mô tả cú pháp dữ liệu. Media type cho biết cách diễn giải representation và các quy ước được áp dụng.
+JSON describes only data syntax. A media type specifies how to interpret the representation and which conventions apply.
 
-Các media type thường gặp trong Spring HATEOAS:
+Common media types in Spring HATEOAS include:
 
-| Media type | Mục đích | Đặc điểm |
+| Media type | Purpose | Characteristics |
 |---|---|---|
-| `application/hal+json` | HAL JSON | Links trong `_links`, tài nguyên nhúng trong `_embedded` |
-| `application/prs.hal-forms+json` | HAL-FORMS | HAL links và form templates trong `_templates` |
-| `application/json` | JSON thông thường | Data properties theo schema ứng dụng |
-| `application/problem+json` | Problem Details | Mô tả lỗi theo RFC 9457 |
-| `application/vnd.acme.order-v2+json` | Vendor-specific representation | Hợp đồng riêng do API định nghĩa |
+| `application/hal+json` | HAL JSON | Links in `_links`, embedded resources in `_embedded` |
+| `application/prs.hal-forms+json` | HAL-FORMS | HAL links and form templates in `_templates` |
+| `application/json` | Plain JSON | Data properties per application schema |
+| `application/problem+json` | Problem Details | Error description per RFC 9457 |
+| `application/vnd.acme.order-v2+json` | Vendor-specific representation | Custom contract defined by the API |
 
-Ví dụ hai body đều là JSON nhưng không cùng hợp đồng:
+Consider two bodies that are both JSON yet follow different contracts:
 
-**JSON thông thường**
+**Plain JSON**
 
 ```json
 {
@@ -112,13 +112,13 @@ Ví dụ hai body đều là JSON nhưng không cùng hợp đồng:
 }
 ```
 
-Nếu endpoint được tài liệu hóa là HAL, client có quyền mong đợi cấu trúc HAL khi server trả `application/hal+json`. Trả JSON thuần nhưng gắn nhãn HAL là vi phạm hợp đồng; trả HAL nhưng gắn nhãn `application/json` cũng khiến client và công cụ trung gian không thể dựa vào metadata chính xác.
+If an endpoint is documented as HAL, clients have the right to expect HAL structure when the server returns `application/hal+json`. Returning plain JSON labeled as HAL violates the contract; returning HAL labeled as `application/json` prevents clients and intermediaries from relying on accurate metadata.
 
-Đừng chỉ kiểm tra body parse được thành JSON. Hãy kiểm tra `Content-Type` và cấu trúc hypermedia cùng nhau.
+Do not check only that the body parses as JSON. Verify both `Content-Type` and hypermedia structure together.
 
-## 4. Anti-pattern: luôn trả một media type bất kể Accept
+## 4. Anti-pattern: always returning one media type regardless of Accept
 
-Một controller có thể ép response về `application/hal+json`:
+A controller might hard-force the response to `application/hal+json`:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -131,17 +131,17 @@ public ResponseEntity<OrderModel> getOrder(@PathVariable UUID id) {
 }
 ```
 
-Cách này bỏ qua `Accept`. Nếu client chỉ chấp nhận `application/problem+json`, XML hoặc một representation khác mà endpoint không cung cấp, server vẫn cố trả HAL. Client có thể không đọc được body dù request đã khai báo khả năng hỗ trợ.
+This ignores `Accept`. If a client accepts only `application/problem+json`, XML, or another representation not provided by the endpoint, the server still forces HAL. The client may fail to parse the body even though the request clearly declared what it supports.
 
-Khi endpoint chỉ hỗ trợ một media type, hãy công bố điều đó bằng `produces` và để Spring MVC thực hiện mapping theo `Accept`. Khi endpoint hỗ trợ nhiều media type, chỉ khai báo những format mà converter thực sự có thể ghi.
+When an endpoint supports only one media type, declare it with `produces` and let Spring MVC route based on `Accept`. When an endpoint supports multiple media types, declare only formats that registered converters can actually serialize.
 
-Không tự đặt `Content-Type` tùy ý để che giấu việc converter chưa hỗ trợ media type đó.
+Do not manually force `Content-Type` to mask the fact that no converter supports that media type.
 
-## 5. Khai báo response media type bằng produces
+## 5. Declaring response media types with produces
 
-`produces` xác định media type response mà handler hỗ trợ. Spring MVC dùng điều kiện này khi chọn handler dựa trên `Accept`.
+`produces` specifies the response media types supported by a handler. Spring MVC uses this condition when matching a handler against `Accept`.
 
-Ví dụ endpoint chỉ trả HAL JSON:
+Example of an endpoint returning only HAL JSON:
 
 ```java
 import java.util.UUID;
@@ -174,11 +174,11 @@ public class OrderController {
 }
 ```
 
-Client yêu cầu `application/hal+json` sẽ được xử lý bởi handler phù hợp. Nếu client yêu cầu `application/xml` trong khi endpoint chỉ hỗ trợ HAL, Spring MVC thường trả 406 Not Acceptable.
+A client requesting `application/hal+json` is handled by the matching handler. If a client requests `application/xml` while the endpoint supports only HAL, Spring MVC typically returns 406 Not Acceptable.
 
-`produces` làm rõ hợp đồng ngay tại mapping, dễ đọc và dễ kiểm thử. Tuy vậy, annotation không tự tạo converter. Ứng dụng vẫn cần cấu hình Spring HATEOAS và message converter tương ứng.
+`produces` makes the contract explicit right on the mapping, making it easy to read and test. Still, the annotation does not register converters on its own. The application must also configure Spring HATEOAS and the corresponding message converters.
 
-Nếu endpoint thực sự hỗ trợ cả HAL và HAL-FORMS, có thể khai báo:
+If an endpoint genuinely supports both HAL and HAL-FORMS, it can declare:
 
 ```java
 @GetMapping(
@@ -193,11 +193,11 @@ public OrderModel getOrder(@PathVariable UUID id) {
 }
 ```
 
-Ví dụ trên chỉ đúng khi ứng dụng đã đăng ký hypermedia support và converter có thể serialize model thành từng format được công bố. Hãy xác minh bằng integration test cho mỗi `Accept` được hỗ trợ. Đừng thêm media type vào mảng `produces` chỉ để tài liệu trông phong phú hơn.
+This works only when the application has registered hypermedia support and converters can serialize the model into each advertised format. Verify each supported `Accept` header with integration tests. Do not add media types to `produces` merely to make documentation look richer.
 
-## 6. Khai báo request media type bằng consumes
+## 6. Declaring request media types with consumes
 
-`consumes` xác định media type của request body mà handler chấp nhận. Ví dụ endpoint nhận JSON và trả HAL:
+`consumes` specifies the request body media types accepted by a handler. Example of an endpoint accepting JSON and returning HAL:
 
 ```java
 import jakarta.validation.Valid;
@@ -226,47 +226,47 @@ public ResponseEntity<OrderModel> createOrder(
 }
 ```
 
-Ví dụ giả định các lớp `Order`, `OrderModel`, `OrderModelAssembler`, `OrderService` và `CreateOrderRequest` đã được định nghĩa. `consumes` giới hạn định dạng body đầu vào; `produces` giới hạn định dạng body đầu ra.
+This example assumes `Order`, `OrderModel`, `OrderModelAssembler`, `OrderService`, and `CreateOrderRequest` are defined. `consumes` restricts the input body format; `produces` restricts the output body format.
 
-Nếu client gửi `Content-Type: text/plain`, handler không chấp nhận body đó và Spring MVC thường trả 415 Unsupported Media Type.
+If a client sends `Content-Type: text/plain`, the handler does not accept that body and Spring MVC typically returns 415 Unsupported Media Type.
 
-Đừng bỏ `consumes` khi endpoint có hợp đồng request body rõ ràng và ứng dụng cần từ chối media type ngoài dự kiến. Tuy nhiên, cũng đừng khai báo quá hẹp nếu API thực sự hỗ trợ nhiều định dạng đầu vào, ví dụ JSON và vendor JSON media type.
+Do not omit `consumes` when an endpoint has an explicit request body contract and needs to reject unexpected media types. Conversely, do not make it overly narrow if the API genuinely supports multiple input formats, such as plain JSON and a vendor JSON media type.
 
-## 7. Đọc quality factor trong Accept
+## 7. Reading quality factors in Accept
 
-Client có thể gửi nhiều media type kèm quality factor `q` để thể hiện mức ưu tiên:
+Clients can send multiple media types with quality factors `q` to indicate preference order:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/prs.hal-forms+json;q=1.0, application/hal+json;q=0.8
 ```
 
-Giá trị `q` nằm trong khoảng từ 0 đến 1. Giá trị cao hơn thể hiện mức ưu tiên cao hơn. `q=0` có nghĩa client không chấp nhận media type đó.
+The `q` value ranges from 0 to 1. Higher values indicate higher preference. `q=0` means the client does not accept that media type.
 
-Ví dụ:
+Example:
 
 ```http
 Accept: application/hal+json;q=0.9, application/json;q=0.5
 ```
 
-Client ưu tiên HAL JSON hơn JSON thông thường. Nếu server hỗ trợ cả hai, negotiation có thể chọn HAL theo mức ưu tiên đó, miễn là mapping và converter đáp ứng.
+The client prefers HAL JSON over plain JSON. If the server supports both, negotiation can pick HAL according to that preference, provided mappings and converters support it.
 
-Các dạng wildcard thường gặp:
+Common wildcard forms:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `*/*` | Chấp nhận mọi media type |
-| `application/*` | Chấp nhận mọi subtype trong nhóm application |
-| `application/hal+json` | Chỉ định cụ thể HAL JSON |
-| `application/hal+json;q=0` | Không chấp nhận HAL JSON |
+| `*/*` | Accepts any media type |
+| `application/*` | Accepts any subtype under application |
+| `application/hal+json` | Explicitly specifies HAL JSON |
+| `application/hal+json;q=0` | Rejects HAL JSON |
 
-Khi `Accept` bị bỏ qua, HTTP mặc định xem client không đưa ra giới hạn định dạng cụ thể; trong nhiều trường hợp, request tương đương chấp nhận mọi media type. Server sẽ chọn representation mặc định theo mapping và cấu hình của nó. Nếu client cần một format cụ thể, nên gửi `Accept` rõ ràng.
+When `Accept` is omitted, HTTP treats the client as placing no specific format constraint; in many cases, the request effectively accepts any media type. The server chooses a default representation according to its mappings and configuration. If a client requires a specific format, it should send an explicit `Accept` header.
 
-Không tự parse chuỗi `Accept` bằng `contains("hal")` hoặc so sánh chuỗi thủ công. Header có thể chứa nhiều media type, wildcard, parameter và quality factor. Hãy để Spring MVC và `ContentNegotiationManager` xử lý quy tắc HTTP.
+Do not parse the `Accept` string yourself using `contains("hal")` or manual string comparisons. The header can contain multiple media types, wildcards, parameters, and quality factors. Let Spring MVC and `ContentNegotiationManager` enforce HTTP rules.
 
-## 8. Cấu hình hypermedia format thực sự được hỗ trợ
+## 8. Configuring genuinely supported hypermedia formats
 
-Spring HATEOAS cung cấp cấu hình cho các hypermedia format. Ví dụ đăng ký HAL và HAL-FORMS:
+Spring HATEOAS provides configuration for hypermedia formats. Example registering HAL and HAL-FORMS:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -282,36 +282,36 @@ public class HypermediaConfiguration {
 }
 ```
 
-Trong ứng dụng Spring Boot, một số cấu hình HAL có thể đã được auto-configuration đăng ký. Hãy kiểm tra cấu hình thực tế và phiên bản Spring HATEOAS trước khi thêm cấu hình tường minh để tránh đăng ký converter trùng lặp.
+In a Spring Boot application, some HAL configuration may already be registered by auto-configuration. Inspect your actual configuration and Spring HATEOAS version before adding explicit configuration to avoid registering duplicate converters.
 
-Nguyên tắc cần nhớ:
+Key principles:
 
-- `produces` công bố media type mà handler hỗ trợ.
-- Hypermedia configuration đăng ký format và converter cần thiết.
-- Representation model phải chứa đúng metadata cho format được chọn.
-- Response `Content-Type` phải khớp format thực tế được serialize.
+- `produces` advertises the media types supported by the handler.
+- Hypermedia configuration registers the required formats and converters.
+- Representation models must include the metadata expected by the chosen format.
+- Response `Content-Type` must match the format actually serialized.
 
-Một endpoint không thực sự hỗ trợ HAL-FORMS thì không nên quảng bá `application/prs.hal-forms+json`. Nếu model không có affordance hoặc template, response có thể không mang lại khả năng mà client HAL-FORMS kỳ vọng.
+An endpoint that does not truly support HAL-FORMS should not advertise `application/prs.hal-forms+json`. If the model lacks affordances or templates, the response will fail to provide the capabilities HAL-FORMS clients expect.
 
-## 9. Phân biệt 406 và 415
+## 9. Distinguishing 406 and 415
 
-Hai lỗi negotiation thường bị nhầm:
+Two negotiation errors are commonly confused:
 
-| Status | Nguyên nhân | Header cần xem |
+| Status | Cause | Header to inspect |
 |---|---|---|
-| 406 Not Acceptable | Server không thể cung cấp response representation phù hợp với `Accept` | `Accept` |
-| 415 Unsupported Media Type | Server không chấp nhận media type của request body | `Content-Type` |
+| 406 Not Acceptable | Server cannot produce a response representation matching `Accept` | `Accept` |
+| 415 Unsupported Media Type | Server does not accept the media type of the request body | `Content-Type` |
 
-Ví dụ 406:
+Example 406:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/xml
 ```
 
-Nếu endpoint chỉ cung cấp HAL JSON, Spring MVC thường không tìm được handler/converter phù hợp và trả 406.
+If the endpoint only serves HAL JSON, Spring MVC normally finds no matching handler/converter and returns 406.
 
-Ví dụ 415:
+Example 415:
 
 ```http
 POST /orders HTTP/1.1
@@ -321,15 +321,15 @@ Accept: application/hal+json
 order-42
 ```
 
-Endpoint chỉ nhận `application/json`, nên request body `text/plain` không phù hợp.
+The endpoint accepts only `application/json`, so a `text/plain` request body is unacceptable.
 
-Đừng trả 400 cho mọi lỗi negotiation. 400 mô tả request không hợp lệ nói chung; 406 và 415 chỉ ra cụ thể vấn đề lựa chọn representation hoặc media type body.
+Do not return 400 for every negotiation failure. 400 describes a malformed request in general; 406 and 415 specifically pinpoint representation selection or body media type issues.
 
-Hành vi lỗi cuối cùng còn phụ thuộc cấu hình exception handling, message converter và security filter. Nếu API chuẩn hóa lỗi bằng Problem Details, hãy kiểm thử cả status lẫn error body thực tế.
+Final error behavior also depends on exception handling, message converters, and security filters. If the API standardizes errors with Problem Details, test both the status code and the actual error body.
 
-## 10. Problem Details cũng cần content negotiation rõ ràng
+## 10. Problem Details also requires clear content negotiation
 
-API HATEOAS thường trả HAL cho thành công và Problem Details cho lỗi. Đây là hai loại representation khác nhau:
+HATEOAS APIs commonly return HAL for success and Problem Details for errors. These are two distinct representation types:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -337,67 +337,67 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Đơn hàng được yêu cầu không tồn tại."
+  "detail": "The requested order does not exist."
 }
 ```
 
-Đừng gắn `application/hal+json` cho Problem Details chỉ vì toàn bộ API sử dụng Spring HATEOAS. `application/problem+json` là media type riêng với schema riêng.
+Do not label Problem Details as `application/hal+json` merely because the rest of the API uses Spring HATEOAS. `application/problem+json` is its own media type with its own schema.
 
-Cần quyết định và tài liệu hóa cách API trả lỗi khi request có `Accept: application/hal+json` nhưng lỗi được biểu diễn bằng `application/problem+json`. Tùy cấu hình, ứng dụng có thể chủ động phát Problem Details như error format đã định nghĩa, hoặc negotiation có thể khiến body lỗi không được trả như dự kiến. Không giả định `@RestControllerAdvice` tự xử lý mọi trường hợp, đặc biệt lỗi từ Spring Security filter chain.
+Decide and document how the API returns errors when a request sends `Accept: application/hal+json` while errors are represented as `application/problem+json`. Depending on configuration, the application may intentionally emit Problem Details as its defined error format, or negotiation might prevent the error body from rendering as expected. Do not assume `@RestControllerAdvice` handles every case automatically, especially errors coming from the Spring Security filter chain.
 
-Các test nên xác nhận:
+Tests should verify:
 
-- HTTP status đúng.
-- `Content-Type` của error response đúng với hợp đồng.
-- Body có `type`, `title`, `status`, `detail` cần thiết.
-- `status` trong body khớp HTTP status.
-- Error handler không làm mất các header HTTP quan trọng như `WWW-Authenticate` đối với 401.
+- Correct HTTP status.
+- Error response `Content-Type` matches the contract.
+- Body includes required `type`, `title`, `status`, and `detail`.
+- `status` in the body matches the HTTP status.
+- Error handlers do not drop important HTTP headers such as `WWW-Authenticate` on 401.
 
-## 11. Không dùng query parameter để thay thế Accept
+## 11. Do not use query parameters to replace Accept
 
-Một số API dùng query parameter như `?format=hal` hoặc `?format=json` để chọn response. Cách này có thể tồn tại trong một hệ thống legacy, nhưng nếu dùng làm cơ chế duy nhất thì nó bỏ qua content negotiation chuẩn của HTTP.
+Some APIs use query parameters such as `?format=hal` or `?format=json` to select a response format. This may exist in legacy systems, but using it as the primary mechanism bypasses standard HTTP content negotiation.
 
-Ví dụ cách làm dễ tạo hai nguồn sự thật:
+Example that easily creates two conflicting sources of truth:
 
 ```http
 GET /orders/42?format=hal
 Accept: application/json
 ```
 
-Client gửi `Accept: application/json` nhưng query parameter lại yêu cầu HAL. Server có thể không biết header hay query parameter được ưu tiên. Cache cũng phải tính đến query string và cấu hình cache key chính xác.
+The client sends `Accept: application/json` while the query parameter asks for HAL. The server may be ambiguous about whether header or query parameter takes precedence. Caches must also include the query string and configure cache keys accurately.
 
-Nếu API cần hỗ trợ query parameter vì lý do tương thích, hãy định nghĩa rõ precedence, giá trị mặc định, status lỗi và tác động đến cache. Với API mới, ưu tiên dùng `Accept` để thương lượng response media type.
+If the API must support a query parameter for compatibility, clearly define precedence, defaults, error statuses, and cache implications. For new APIs, prefer `Accept` to negotiate response media types.
 
-Tương tự, đừng dùng phần mở rộng `.json` hoặc `.hal` trong URI làm cơ chế duy nhất nếu API đã có thể dùng header negotiation. URI nên định danh tài nguyên; `Accept` lựa chọn representation của tài nguyên đó.
+Similarly, avoid `.json` or `.hal` URI extensions as the sole format selector when header negotiation is available. URIs should identify resources; `Accept` selects the representation of that resource.
 
-## 12. Không nhầm versioning với content negotiation
+## 12. Do not confuse versioning with content negotiation
 
-Một media type có thể mang vendor-specific version:
+A media type may carry a vendor-specific version:
 
 ```http
 Accept: application/vnd.acme.order-v2+json
 ```
 
-Đây là một chiến lược versioning qua media type. Tuy nhiên, không phải mọi media type đều là version. `application/hal+json` xác định format HAL; nó không có nghĩa API đang ở version 1.
+This is a versioning strategy via media type. However, not every media type implies a version. `application/hal+json` identifies the HAL format; it does not mean the API is at version 1.
 
-Nếu API version bằng URI (`/v1/orders`) nhưng format là HAL, request có thể là:
+If the API versions via URI (`/v1/orders`) while using HAL format, a request looks like:
 
 ```http
 GET /v1/orders/42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Version nằm trong URI, representation format nằm trong `Accept`. Tài liệu phải mô tả rõ hai khái niệm để client không suy diễn version từ media type.
+Version lives in the URI, while representation format lives in `Accept`. Documentation must explain both concepts clearly so clients do not infer versions from media types.
 
-Nếu response thay đổi theo vendor media type được gửi trong `Accept`, cache cần phân biệt các variant theo `Vary: Accept`.
+If responses vary by vendor media type sent in `Accept`, caches must separate variants via `Vary: Accept`.
 
-## 13. Vary: Accept và cache
+## 13. Vary: Accept and caching
 
-Khi cùng một URI có thể trả HAL hoặc HAL-FORMS tùy `Accept`, response cần công bố `Vary: Accept` để cache biết response phụ thuộc request header đó.
+When the same URI can return either HAL or HAL-FORMS depending on `Accept`, the response must advertise `Vary: Accept` so caches know the response depends on that request header.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -405,9 +405,9 @@ Content-Type: application/hal+json
 Vary: Accept
 ```
 
-Nếu thiếu `Vary: Accept`, shared cache có thể lưu HAL response rồi trả lại cho request khác yêu cầu HAL-FORMS, hoặc ngược lại.
+Without `Vary: Accept`, a shared cache could store a HAL response and serve it to another request asking for HAL-FORMS, or vice versa.
 
-Trong Spring MVC, có thể thêm header qua `ResponseEntity`:
+In Spring MVC, you can add the header via `ResponseEntity`:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -418,13 +418,13 @@ return ResponseEntity.ok()
         .body(model);
 ```
 
-Chỉ thêm header thực sự ảnh hưởng lựa chọn representation. Nếu response còn phụ thuộc `Accept-Language` hoặc một header version, hãy đưa các header đó vào `Vary` theo đúng thiết kế.
+Include only headers that genuinely influence representation selection. If the response also depends on `Accept-Language` or a version header, include those headers in `Vary` according to your design.
 
-`Vary` không thay thế chính sách bảo mật cache. Representation phụ thuộc người dùng vẫn cần `Cache-Control: private` hoặc `no-store` theo yêu cầu bảo mật. Không dùng `Vary: Authorization` như giải pháp duy nhất để bảo vệ dữ liệu cá nhân.
+`Vary` does not replace cache security policies. User-specific representations still require `Cache-Control: private` or `no-store` per security requirements. Never rely on `Vary: Authorization` alone to protect private data.
 
-## 14. Content negotiation trong kiểm thử MockMvc
+## 14. Content negotiation in MockMvc tests
 
-Kiểm thử phải xác nhận cả request header, status, response `Content-Type` và cấu trúc body. Ví dụ test endpoint trả HAL:
+Tests should verify request headers, status codes, response `Content-Type`, and body structure. Example testing a HAL endpoint:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -447,7 +447,7 @@ void returnsHalWhenClientAcceptsHal() throws Exception {
 }
 ```
 
-Test client yêu cầu XML:
+Test client requesting XML:
 
 ```java
 import org.springframework.http.MediaType;
@@ -460,7 +460,7 @@ void rejectsUnsupportedAcceptHeader() throws Exception {
 }
 ```
 
-Test request body có media type sai:
+Test request body with the wrong media type:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -475,11 +475,11 @@ void rejectsUnsupportedRequestContentType() throws Exception {
 }
 ```
 
-Các ví dụ giả định controller khai báo `produces`/`consumes`, converter đã được cấu hình và test context có service/assembler cần thiết. Nếu exception advice chuyển 406 hoặc 415 thành Problem Details, test nên bổ sung assertion về `Content-Type` và các member của Problem Details.
+These examples assume the controller declares `produces`/`consumes`, converters are configured, and the test context provides the required service/assembler. If exception advice converts 406 or 415 into Problem Details, tests should also assert `Content-Type` and Problem Details members.
 
-## 15. Kiểm thử nhiều media type và quality factor
+## 15. Testing multiple media types and quality factors
 
-Nếu endpoint công bố HAL và HAL-FORMS, hãy kiểm tra từng representation được chấp nhận:
+If an endpoint advertises HAL and HAL-FORMS, test each accepted representation:
 
 ```java
 @Test
@@ -492,7 +492,7 @@ void returnsHalFormsWhenClientRequestsHalForms() throws Exception {
 }
 ```
 
-Có thể kiểm tra lựa chọn theo quality factor bằng cách gửi nhiều media type:
+You can test quality-factor selection by sending multiple media types:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -511,22 +511,22 @@ void honorsClientMediaTypePreference() throws Exception {
 }
 ```
 
-Test quality factor chỉ có ý nghĩa khi cả hai format thực sự được hỗ trợ, converter và mapping đều được cấu hình, và không có server-side preference khác làm thay đổi kết quả. Hãy xem response thực tế là bằng chứng, không suy luận từ annotation.
+Quality-factor tests are meaningful only when both formats are truly supported, converters and mappings are configured, and no other server-side preference overrides the outcome. Treat the actual response as evidence rather than inferring from annotations.
 
-Nếu endpoint chỉ hỗ trợ HAL, một request `Accept` chứa HAL-FORMS với `q=1.0` và HAL với `q=0.5` có thể chọn HAL vì đó là lựa chọn được hỗ trợ có chất lượng phù hợp. Nếu mọi media type được hỗ trợ đều bị loại bởi `q=0`, request không có representation phù hợp.
+If an endpoint supports only HAL, an `Accept` header listing HAL-FORMS with `q=1.0` and HAL with `q=0.5` may select HAL because it is the supported option with an acceptable quality. If every supported media type is excluded with `q=0`, the request has no acceptable representation.
 
-## 16. Kiểm thử response header và cấu trúc nhất quán
+## 16. Testing response headers and structural consistency
 
-Một contract test tốt không chỉ xác nhận response có status 200. Hãy xác nhận:
+A strong contract test checks more than HTTP 200. Verify:
 
-- `Content-Type` đúng media type đã yêu cầu hoặc được thương lượng.
-- Body tuân theo cấu trúc của media type đó.
-- HAL response có `_links` theo hợp đồng.
-- HAL-FORMS response có `_templates` khi API công bố affordance tương ứng.
-- `Vary: Accept` có mặt khi representation phụ thuộc `Accept`.
-- Lỗi 406/415 có status và error representation phù hợp với chính sách API.
+- `Content-Type` matches the requested or negotiated media type.
+- The body conforms to that media type's structure.
+- HAL responses include `_links` per contract.
+- HAL-FORMS responses include `_templates` when the API publishes corresponding affordances.
+- `Vary: Accept` is present when the representation varies by `Accept`.
+- 406/415 errors return statuses and error representations consistent with API policy.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -543,52 +543,52 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Nếu response có thể chứa links tùy theo quyền, test thêm các principal khác nhau và xác nhận link tương ứng chỉ xuất hiện đúng ngữ cảnh. Content negotiation và authorization là hai phần độc lập của hợp đồng.
+If responses include permission-dependent links, also test with different principals and verify each link appears only in the proper context. Content negotiation and authorization are two independent parts of the contract.
 
-## 17. Những lỗi thường gặp khi bỏ qua negotiation
+## 17. Common mistakes when ignoring negotiation
 
-**Luôn trả `application/hal+json`.** Server bỏ qua `Accept`. Dùng `produces` và chỉ công bố format được hỗ trợ.
+**Always returning `application/hal+json`.** The server ignores `Accept`. Use `produces` and advertise only genuinely supported formats.
 
-**Dùng `Accept` để mô tả request body.** Server không kiểm tra đúng media type đầu vào. Dùng `Content-Type` và `consumes`.
+**Using `Accept` to describe the request body.** The server fails to validate the incoming media type properly. Use `Content-Type` and `consumes`.
 
-**Gắn nhãn HAL cho JSON thuần.** Client tìm `_links` nhưng không có. Kiểm tra cả `Content-Type` và body.
+**Labeling plain JSON as HAL.** Clients look for `_links` and find none. Verify both `Content-Type` and body structure.
 
-**Công bố HAL-FORMS nhưng không có converter.** Runtime không thể serialize format đã cam kết. Kiểm thử converter trong ứng dụng thực.
+**Advertising HAL-FORMS without a converter.** Runtime fails to serialize the promised format. Test converters in a real application context.
 
-**Parse `Accept` bằng chuỗi con.** Bỏ qua wildcard, quality factor và parameters. Dùng content negotiation của Spring MVC.
+**Parsing `Accept` via substring matching.** Misses wildcards, quality factors, and parameters. Rely on Spring MVC content negotiation.
 
-**Trả 400 cho cả 406 và 415.** Client mất thông tin nguyên nhân. Trả status phù hợp với negotiation failure.
+**Returning 400 for both 406 and 415.** Clients lose diagnostic information about the failure cause. Return status codes specific to the negotiation failure.
 
-**Chỉ kiểm tra response body parse được.** JSON hợp lệ vẫn có thể sai media type hoặc thiếu hypermedia semantics. Kiểm tra header và cấu trúc.
+**Checking only that the response body parses as JSON.** Valid JSON can still carry the wrong media type or lack hypermedia semantics. Assert headers and structure.
 
-**Không công bố `Vary: Accept`.** Cache có thể trả HAL cho request HAL-FORMS hoặc ngược lại. Đánh dấu header làm thay đổi response variant.
+**Omitting `Vary: Accept`.** Caches may serve HAL to HAL-FORMS requests or vice versa. Mark headers that alter response variants.
 
-**Dùng query parameter để chọn format mà không có quy tắc ưu tiên.** Header và query có thể mâu thuẫn. Ưu tiên negotiation theo HTTP hoặc tài liệu hóa rõ cơ chế legacy.
+**Using query parameters for format selection without precedence rules.** Headers and query parameters can conflict. Prefer HTTP header negotiation or clearly document legacy behavior.
 
-**Nhầm format với version.** Client gửi sai media type khi API version nằm trong URI. Tài liệu hóa riêng version và representation format.
+**Confusing format with version.** Clients send the wrong media type when API versioning lives in the URI. Document version and representation format separately.
 
-**Cho rằng mọi lỗi đều đi qua `@RestControllerAdvice`.** Security filter hoặc lỗi negotiation có thể phát sinh ngoài controller. Kiểm thử toàn bộ filter chain và exception handling.
+**Assuming every error passes through `@RestControllerAdvice`.** Security filters or negotiation failures can occur outside controllers. Test the full filter chain and exception handling.
 
-## 18. Nguyên tắc thiết kế
+## 18. Design principles
 
-- Dùng `Accept` để thương lượng response representation.
-- Dùng `Content-Type` để mô tả request body đang gửi.
-- Dùng `produces` và `consumes` để công bố media type của handler.
-- Chỉ khai báo HAL, HAL-FORMS hoặc vendor media type khi converter thực sự hỗ trợ.
-- Tôn trọng wildcard và quality factor; không tự parse `Accept` bằng chuỗi con.
-- Phân biệt 406 với 415.
-- Trả đúng `Content-Type` cho HAL, HAL-FORMS và Problem Details.
-- Xác định chính sách error representation khi negotiation thất bại.
-- Thêm `Vary: Accept` khi cùng URI trả nhiều representation theo `Accept`.
-- Không nhầm API version với media type.
-- Kiểm thử status, response header, cấu trúc body và cache variation bằng MockMvc/integration test.
-- Giữ tài liệu OpenAPI đồng bộ với behavior runtime.
+- Use `Accept` to negotiate response representations.
+- Use `Content-Type` to describe the request body being sent.
+- Use `produces` and `consumes` to declare handler media types.
+- Declare HAL, HAL-FORMS, or vendor media types only when converters actually support them.
+- Honor wildcards and quality factors; never parse `Accept` manually with substrings.
+- Distinguish 406 from 415.
+- Return accurate `Content-Type` values for HAL, HAL-FORMS, and Problem Details.
+- Define an error representation policy for negotiation failures.
+- Include `Vary: Accept` when the same URI serves multiple representations by `Accept`.
+- Do not confuse API version with media type.
+- Test status codes, response headers, body structure, and cache variation with MockMvc/integration tests.
+- Keep OpenAPI documentation synchronized with runtime behavior.
 
-## Kết luận
+## Conclusion
 
-Bỏ qua content negotiation khiến client không thể tin cậy vào media type để diễn giải representation và có thể nhận sai định dạng dù request đã khai báo rõ khả năng hỗ trợ. Trong Spring HATEOAS, hãy phân biệt `Accept` với `Content-Type`, dùng `produces` và `consumes`, cấu hình converter cho HAL hoặc HAL-FORMS, xử lý 406/415 đúng nghĩa và công bố `Vary: Accept` khi cần. MockMvc contract tests phải kiểm tra cả response header lẫn cấu trúc hypermedia để bảo đảm tài liệu và runtime luôn khớp nhau.
+Ignoring content negotiation prevents clients from trusting media types to interpret representations and can return the wrong format even when the request explicitly declared what it supports. In Spring HATEOAS, distinguish `Accept` from `Content-Type`, use `produces` and `consumes`, configure converters for HAL or HAL-FORMS, return 406/415 accurately, and emit `Vary: Accept` when applicable. MockMvc contract tests should verify both response headers and hypermedia structure so documentation and runtime behavior always agree.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 - [Spring Framework Reference – Message Converters](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html)
@@ -598,4 +598,3 @@ Bỏ qua content negotiation khiến client không thể tin cậy vào media ty
 - [RFC 9110 – 406 Not Acceptable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7)
 - [RFC 9110 – 415 Unsupported Media Type](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.16)
 - [RFC 9111 – HTTP Caching, Vary](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1)
-

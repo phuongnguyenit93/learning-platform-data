@@ -1,30 +1,30 @@
-# Self link và canonical URL
+# Self Links and Canonical URLs
 
-Trong REST API, **self link** là liên kết có quan hệ self, trỏ đến chính tài nguyên đang được biểu diễn. Nó cho client biết URI mà client có thể dùng để tham chiếu lại tài nguyên. Với Spring HATEOAS, self link thường được tạo bằng phương thức withSelfRel() và dựa trên mapping của controller.
+In a REST API, a **self link** is a link with the `self` relation pointing to the resource currently being represented. It tells the client the URI it can use to reference the resource again. With Spring HATEOAS, a self link is usually created via the `withSelfRel()` method based on controller mappings.
 
-**Canonical URL** là URI ưu tiên để định danh hoặc truy cập một tài nguyên khi tài nguyên đó có nhiều URI tương đương, chẳng hạn alias, đường dẫn cũ hoặc nhiều cách định tuyến. Trong hypermedia, có thể công bố URI ưu tiên bằng relation chuẩn canonical. Self link và canonical link có thể trỏ đến cùng một URI, nhưng chúng trả lời hai câu hỏi khác nhau: self chỉ ra tài nguyên hiện tại; canonical chỉ ra URI được xem là phiên bản chuẩn khi có nhiều URI thay thế.
+A **canonical URL** is the preferred URI for identifying or accessing a resource when that resource has multiple equivalent URIs, such as aliases, legacy paths, or multiple routing options. In hypermedia, you can publish this preferred URI using the standard `canonical` relation. The self link and canonical link may point to the same URI, yet they answer two different questions: `self` identifies the current resource; `canonical` indicates which URI is considered the standard version when alternative URIs exist.
 
-Trong Spring HATEOAS, hai loại link này được biểu diễn bằng Link và LinkRelation. Khi serialize HAL JSON, relation trở thành key trong _links. Bài học này giải thích cách chọn và tạo self link, khi nào nên công bố canonical URL, cách xử lý alias và redirect, cùng cách kiểm thử hợp đồng hypermedia.
+In Spring HATEOAS, both links are represented with `Link` and `LinkRelation`. When serialized to HAL JSON, the relation becomes a key inside `_links`. This lesson explains how to choose and generate self links, when to publish canonical URLs, how to handle aliases and redirects, and how to test the hypermedia contract.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích ý nghĩa của relation self và canonical.
-- Phân biệt URI của request hiện tại với URI chuẩn của tài nguyên.
-- Tạo self link bằng linkTo, methodOn và withSelfRel().
-- Công bố canonical link bằng IanaLinkRelations.CANONICAL.
-- Thiết kế alias, redirect và URI ổn định cho tài nguyên.
-- Kiểm thử self link và canonical link trong HAL JSON.
+- Explain the meaning of the `self` and `canonical` relations.
+- Distinguish the current request URI from a resource's canonical URI.
+- Create self links using `linkTo`, `methodOn`, and `withSelfRel()`.
+- Publish canonical links using `IanaLinkRelations.CANONICAL`.
+- Design aliases, redirects, and stable URIs for resources.
+- Test self links and canonical links in HAL JSON.
 
-## Self link là gì?
+## What is a self link?
 
-Self link là liên kết có relation self, trỏ đến tài nguyên mà response đang mô tả. Đây là một trong những link cơ bản của hypermedia vì nó cho client biết URI để truy cập lại tài nguyên hiện tại.
+A self link is a link with the `self` relation pointing to the resource that the response describes. It is one of the foundational hypermedia links because it gives the client the URI to re-access the current resource.
 
-Ví dụ response của một đơn hàng:
+Example response for an order:
 
 ~~~json
 {
   "id": 42,
-  "description": "Bàn phím cơ",
+  "description": "Mechanical keyboard",
   "status": "PAID",
   "_links": {
     "self": {
@@ -34,13 +34,13 @@ Ví dụ response của một đơn hàng:
 }
 ~~~
 
-Trong ví dụ, self là relation và href là URI của đơn hàng. Client có thể theo link này để tải lại biểu diễn mới nhất hoặc tham chiếu tài nguyên trong luồng tương tác.
+In this example, `self` is the relation and `href` is the order's URI. Clients can follow this link to reload the latest representation or reference the resource in an interaction flow.
 
-Self link không phải một trường dữ liệu nghiệp vụ như id hay status. Nó thuộc phần hypermedia của representation. Việc có self link giúp client không cần tự ghép /orders/ với ID để tạo URI.
+A self link is not a domain data field like `id` or `status`. It belongs to the hypermedia section of the representation. Including a self link frees clients from manually concatenating `/orders/` with an ID to build the URI.
 
-### Tạo self link trong Spring HATEOAS
+### Creating a self link in Spring HATEOAS
 
-Spring HATEOAS cung cấp WebMvcLinkBuilder để tạo link từ mapping của controller. Cách thường dùng là kết hợp linkTo, methodOn và withSelfRel():
+Spring HATEOAS provides `WebMvcLinkBuilder` to build links from controller mappings. The common pattern combines `linkTo`, `methodOn`, and `withSelfRel()`:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -54,25 +54,25 @@ EntityModel<OrderResponse> toModel(OrderResponse order) {
 }
 ~~~
 
-Trong đó:
+Here:
 
-- methodOn(OrderController.class).one(order.id()) tạo lời gọi mô phỏng để Spring HATEOAS đọc mapping và tham số của method.
-- linkTo(...) xây URI theo mapping đó.
-- withSelfRel() gắn relation chuẩn self cho link.
+- `methodOn(OrderController.class).one(order.id())` creates a simulated call so Spring HATEOAS can inspect the method's mapping and arguments.
+- `linkTo(...)` builds the URI from that mapping.
+- `withSelfRel()` attaches the standard `self` relation to the link.
 
-methodOn không gửi HTTP request và không thực thi nghiệp vụ của controller như một lần gọi API thật. Nó cung cấp thông tin method để link builder suy ra URI.
+`methodOn` does not send an HTTP request and does not execute controller business logic like a real API invocation. It supplies method metadata so the link builder can derive the URI.
 
-Nếu mapping controller thay đổi, link được tạo từ mapping sẽ theo đường dẫn mới. Điều này giảm lỗi do lặp lại chuỗi URL ở nhiều nơi.
+If the controller mapping changes, links generated from the mapping automatically follow the new path. This reduces errors caused by duplicating URL strings in multiple places.
 
-### Self link ở item và collection
+### Self links on items and collections
 
-Self link có thể xuất hiện ở nhiều cấp:
+Self links can appear at multiple levels:
 
-- EntityModel<T> thường có self link đến item.
-- CollectionModel<T> thường có self link đến collection.
-- PagedModel<T> có self link đến trang hiện tại, bao gồm các tham số phân trang liên quan.
+- `EntityModel<T>` typically carries a self link to the item.
+- `CollectionModel<T>` typically carries a self link to the collection.
+- `PagedModel<T>` carries a self link to the current page, including the relevant pagination parameters.
 
-Ví dụ collection đơn hàng:
+Example of an order collection:
 
 ~~~java
 CollectionModel<EntityModel<OrderResponse>> all() {
@@ -86,26 +86,26 @@ CollectionModel<EntityModel<OrderResponse>> all() {
 }
 ~~~
 
-Link self của collection trỏ đến endpoint danh sách; link self của từng item trỏ đến endpoint chi tiết tương ứng. Client cần đọc đúng cấp để không nhầm URI của collection với URI của một item.
+The collection's `self` link points to the list endpoint; each item's `self` link points to its corresponding detail endpoint. Clients must read the right level so they do not confuse the collection URI with an individual item URI.
 
-## Canonical URL là gì?
+## What is a canonical URL?
 
-Một tài nguyên có thể được truy cập bằng nhiều URI. Điều này có thể xảy ra khi:
+A single resource can be accessible via multiple URIs. This can happen when:
 
-- API cung cấp alias thân thiện như /customers/me bên cạnh /customers/42.
-- Đường dẫn cũ vẫn được hỗ trợ sau khi API đổi cấu trúc.
-- Một tài nguyên có cả URI lồng nhau và URI độc lập.
-- Hệ thống có nhiều host hoặc route tương đương qua gateway.
-- Một nội dung có các URL khác nhau do tham số không làm thay đổi danh tính tài nguyên.
+- The API exposes a friendly alias such as `/customers/me` alongside `/customers/42`.
+- A legacy path remains supported after an API restructuring.
+- A resource has both a nested URI and a standalone URI.
+- The system exposes multiple equivalent hosts or routes through a gateway.
+- Content has differing URLs due to parameters that do not alter the resource's identity.
 
-Canonical URL là URI được công bố như địa chỉ ưu tiên trong số các URI tương đương. Relation canonical của IANA được dùng để chỉ ra phiên bản hoặc URI được ưu tiên của tài nguyên.
+A canonical URL is the URI published as the preferred address among equivalent URIs. The IANA `canonical` relation is used to indicate the preferred version or URI of a resource.
 
-Ví dụ, khách hàng hiện tại có thể truy cập qua alias /customers/me, trong khi URI chuẩn của khách hàng là /customers/42:
+For example, the current customer may be accessible via the `/customers/me` alias, while the customer's canonical URI is `/customers/42`:
 
 ~~~json
 {
   "id": 42,
-  "name": "Nguyễn An",
+  "name": "An Nguyen",
   "_links": {
     "self": {
       "href": "https://api.example.com/customers/me"
@@ -117,44 +117,44 @@ Ví dụ, khách hàng hiện tại có thể truy cập qua alias /customers/me
 }
 ~~~
 
-Ở đây:
+Here:
 
-- self phản ánh URI đang được dùng để truy cập biểu diễn hiện tại.
-- canonical công bố URI ổn định được chọn làm địa chỉ chuẩn của tài nguyên.
+- `self` reflects the URI currently used to access this representation.
+- `canonical` publishes the stable URI chosen as the resource's canonical address.
 
-Đây là một cách thiết kế hợp lệ khi API muốn giữ alias nhưng vẫn giúp client biết URI chuẩn. Nếu alias không cần thiết, API có thể chuyển hướng sang URI chuẩn thay vì duy trì hai địa chỉ trong thời gian dài.
+This is a valid design when an API wants to retain an alias while still informing clients of the canonical URI. If an alias is unnecessary, the API can redirect to the canonical URI instead of maintaining two long-lived addresses.
 
-## Phân biệt self link và canonical link
+## Distinguishing self links and canonical links
 
-Hai relation này có thể cùng trỏ đến một URI, nhưng semantics không giống nhau:
+These two relations can point to the same URI, yet their semantics are different:
 
-| Khía cạnh | self | canonical |
+| Aspect | self | canonical |
 | --- | --- | --- |
-| Ý nghĩa | URI tham chiếu đến tài nguyên đang được biểu diễn | URI được ưu tiên khi có nhiều URI tương đương |
-| Mục đích | Cho client biết tài nguyên hiện tại ở đâu | Cho client biết địa chỉ chuẩn của tài nguyên |
-| Có bắt buộc không? | Thường được công bố trong representation tài nguyên | Tùy API; hữu ích khi có alias hoặc URI thay thế |
-| Có thể trỏ đến cùng URI? | Có | Có |
-| Ví dụ | /customers/me | /customers/42 |
+| Meaning | Reference URI for the resource currently represented | Preferred URI when multiple equivalent URIs exist |
+| Purpose | Tells the client where the current resource lives | Tells the client the resource's canonical address |
+| Is it required? | Commonly published in resource representations | API-dependent; useful when aliases or alternate URIs exist |
+| Can they point to the same URI? | Yes | Yes |
+| Example | /customers/me | /customers/42 |
 
-Nếu tài nguyên chỉ có một URI ổn định, self link thường là đủ. Không cần thêm canonical link trùng hệt chỉ để tăng số lượng link. Canonical có ý nghĩa nhất khi API thực sự muốn công bố một URI ưu tiên giữa nhiều URI có thể truy cập cùng tài nguyên.
+If a resource has only one stable URI, a self link is usually sufficient. There is no need to add an identical `canonical` link merely to increase the link count. `canonical` is most meaningful when the API genuinely wants to advertise one preferred URI among multiple URIs that reach the same resource.
 
-### Canonical không phải redirect
+### Canonical is not a redirect
 
-Canonical link chỉ là thông tin hypermedia về URI được ưu tiên. Nó không tự chuyển request, không buộc client phải đi theo và không thay thế cơ chế redirect HTTP.
+A canonical link is purely hypermedia metadata about the preferred URI. It does not automatically forward requests, force clients to follow it, or replace HTTP redirect mechanisms.
 
-Nếu API muốn mọi request đến alias được chuyển sang URI chuẩn, server có thể trả redirect như 301 Moved Permanently hoặc 308 Permanent Redirect tùy ngữ nghĩa và yêu cầu giữ method. Nếu API muốn tiếp tục phục vụ alias nhưng chỉ gợi ý URI chuẩn, có thể trả response bình thường kèm relation canonical.
+If the API wants all requests to an alias forwarded to the canonical URI, the server can return a redirect such as `301 Moved Permanently` or `308 Permanent Redirect` depending on semantics and method preservation requirements. If the API wants to keep serving the alias while hinting at the canonical URI, it can return a normal response with the `canonical` relation.
 
-Hai cách này có tác động khác nhau đến client và cache. Hãy chọn chính sách rõ ràng, tránh vừa chuyển hướng vừa công bố alias như thể đó là địa chỉ lâu dài nếu điều đó gây khó hiểu cho người tiêu thụ API.
+These two strategies have different impacts on clients and caches. Choose a clear policy and avoid both redirecting and advertising an alias as though it were a permanent address if that confuses API consumers.
 
-### Canonical trong API và canonical cho trang web
+### Canonical in APIs vs. canonical for web pages
 
-Relation canonical cũng được dùng trong HTML hoặc HTTP Link header để chỉ ra phiên bản ưu tiên của một tài nguyên web. Trong REST API, ý nghĩa cốt lõi vẫn là công bố URI chuẩn. Tuy nhiên, client API có thể dùng relation để điều hướng hoặc lưu tham chiếu; không nên mặc định mọi client sẽ xử lý nó giống trình thu thập dữ liệu tìm kiếm.
+The `canonical` relation is also used in HTML or HTTP `Link` headers to designate the preferred version of a web resource. In REST APIs, the core meaning remains publishing the canonical URI. However, API clients can use the relation for navigation or storing references; do not assume every client handles it the same way a search crawler does.
 
-Canonical không phải cơ chế versioning. Nếu /v1/customers/42 và /v2/customers/42 đại diện cho hai hợp đồng API khác nhau, việc chọn version mặc định cần được xác định bằng chính sách versioning. Không dùng canonical để che giấu khác biệt không tương thích giữa các phiên bản.
+`canonical` is not a versioning mechanism. If `/v1/customers/42` and `/v2/customers/42` represent two different API contracts, selecting the default version should be governed by a versioning policy. Do not use `canonical` to paper over incompatible differences between versions.
 
-## Công bố canonical link bằng Spring HATEOAS
+## Publishing a canonical link with Spring HATEOAS
 
-Spring HATEOAS cung cấp hằng số IanaLinkRelations.CANONICAL để tạo relation chuẩn:
+Spring HATEOAS provides the `IanaLinkRelations.CANONICAL` constant to create the standard relation:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -164,7 +164,7 @@ Link canonical = Link.of("/customers/42")
     .withRel(IanaLinkRelations.CANONICAL);
 ~~~
 
-Có thể dùng link builder để tạo canonical URI dựa trên mapping controller:
+You can use the link builder to create the canonical URI from controller mappings:
 
 ~~~java
 Link canonical = linkTo(methodOn(CustomerController.class)
@@ -172,18 +172,18 @@ Link canonical = linkTo(methodOn(CustomerController.class)
     .withRel(IanaLinkRelations.CANONICAL);
 ~~~
 
-Trong thực tế, canonical link nên được tạo từ một quy tắc định danh ổn định. Nếu cùng tài nguyên có nhiều alias, tất cả alias nên công bố cùng một canonical URI để client có kết quả nhất quán.
+In practice, the canonical link should be generated from a stable identification rule. If the same resource has multiple aliases, every alias should publish the same canonical URI so clients observe consistent behavior.
 
-## Ví dụ: alias và canonical URL cho khách hàng hiện tại
+## Example: alias and canonical URL for the current customer
 
-Giả sử API hỗ trợ hai endpoint:
+Suppose an API supports two endpoints:
 
-- /customers/me: lấy khách hàng gắn với danh tính đã xác thực.
-- /customers/{id}: lấy khách hàng theo định danh công khai.
+- `/customers/me`: retrieves the customer tied to the authenticated identity.
+- `/customers/{id}`: retrieves a customer by public identifier.
 
-Endpoint /customers/me là alias thuận tiện. URI chuẩn của tài nguyên vẫn là /customers/{id}.
+The `/customers/me` endpoint is a convenient alias. The resource's canonical URI remains `/customers/{id}`.
 
-DTO và service:
+DTO and service:
 
 ~~~java
 import java.util.Optional;
@@ -196,7 +196,7 @@ public interface CustomerService {
 }
 ~~~
 
-Controller có thể trả self link đến alias hiện tại và canonical link đến URI theo ID:
+The controller can return a self link pointing to the current alias and a canonical link pointing to the ID-based URI:
 
 ~~~java
 import java.security.Principal;
@@ -247,14 +247,14 @@ class CustomerController {
 }
 ~~~
 
-Ví dụ giả định service đã kiểm tra danh tính hiện tại và trả DTO phù hợp. current(null) là lời gọi mô phỏng để tạo link; tham số Principal không tham gia vào URI. Trong một số cấu hình, có thể dùng phương thức builder khác để tạo link đến endpoint không có tham số URI; điều quan trọng là link được sinh từ mapping thay vì ghép chuỗi thủ công.
+This example assumes the service has verified the current identity and returns an appropriate DTO. `current(null)` is a simulated invocation for link creation; the `Principal` parameter does not participate in the URI. Under some configurations, you can use another builder method to construct a link to an endpoint without URI parameters; what matters is generating the link from mappings instead of manual string concatenation.
 
-Response HAL của /customers/me có thể có dạng:
+The HAL response from `/customers/me` might look like this:
 
 ~~~json
 {
   "id": 42,
-  "name": "Nguyễn An",
+  "name": "An Nguyen",
   "_links": {
     "self": {
       "href": "https://api.example.com/customers/me"
@@ -266,48 +266,48 @@ Response HAL của /customers/me có thể có dạng:
 }
 ~~~
 
-Client có thể tiếp tục dùng self link để gọi lại alias, hoặc dùng canonical link khi cần lưu URI chuẩn của tài nguyên. Endpoint theo ID cũng công bố self link đến URI chuẩn của nó.
+Clients can keep using the `self` link to call the alias again, or use the `canonical` link when they need to store the resource's canonical URI. The ID-based endpoint also publishes a `self` link to its canonical URI.
 
-Trong code production, nếu việc gọi current(null) không phù hợp với chữ ký controller hoặc cấu hình tham số, có thể dùng phương thức builder phù hợp với mapping hoặc tạo link từ method không phụ thuộc principal. Không truyền thông tin xác thực của người dùng vào URI.
+In production code, if calling `current(null)` does not fit your controller signature or parameter configuration, use a builder approach suited to your mapping or build the link from a method that does not depend on `Principal`. Never pass user credentials into a URI.
 
-## Thiết kế URI chuẩn ổn định
+## Designing stable canonical URIs
 
-Canonical URL chỉ hữu ích nếu nó thực sự ổn định. Hãy chọn định danh không phụ thuộc thuộc tính có thể thay đổi như tên hiển thị, email hoặc trạng thái.
+A canonical URL is only helpful if it is truly stable. Choose identifiers that do not depend on mutable attributes such as display name, email, or status.
 
 ~~~text
-Không ổn định: /customers/nguyen-an
-Ổn định hơn:  /customers/42
-Hoặc:        /customers/8f2c6d80-6c6d-4a22-9c4d-7d4d20a0d101
+Unstable:    /customers/an-nguyen
+More stable: /customers/42
+Or:          /customers/8f2c6d80-6c6d-4a22-9c4d-7d4d20a0d101
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng ID công khai có vòng đời ổn định.
-- Không để canonical URI phụ thuộc vào tên hiển thị hoặc thông tin cá nhân có thể đổi.
-- Giữ nhất quán chữ hoa/chữ thường, dấu gạch, dấu slash cuối và encoding.
-- Xác định host, scheme và prefix bên ngoài khi ứng dụng chạy sau reverse proxy hoặc API gateway.
-- Nếu đổi cấu trúc URI, công bố canonical URI mới và duy trì alias/redirect theo chính sách tương thích.
-- Không tái sử dụng URI cũ cho tài nguyên khác nếu client có thể giữ tham chiếu cũ.
+- Use public IDs with a stable lifecycle.
+- Do not let canonical URIs depend on display names or mutable personal details.
+- Maintain consistent casing, hyphens, trailing slashes, and encoding.
+- Determine the external host, scheme, and prefix when running behind a reverse proxy or API gateway.
+- If the URI structure changes, publish the new canonical URI and keep aliases/redirects per compatibility policy.
+- Never reuse an old URI for a different resource if clients might still hold old references.
 
-### URI tuyệt đối và reverse proxy
+### Absolute URIs and reverse proxies
 
-Self hoặc canonical link có thể là URI tương đối hoặc tuyệt đối tùy hợp đồng API và cấu hình. URI tuyệt đối gồm scheme, host và path; URI tương đối có thể được client phân giải dựa trên URI của response.
+A self or canonical link can be a relative or absolute URI depending on the API contract and configuration. An absolute URI includes scheme, host, and path; a relative URI can be resolved by clients against the response's base URI.
 
-Trong môi trường production, ứng dụng có thể chạy sau reverse proxy. Nếu Spring không nhận biết đúng forwarded headers, link tạo ra có thể dùng host nội bộ, port nội bộ hoặc scheme http thay vì địa chỉ HTTPS công khai.
+In production environments, the application often runs behind a reverse proxy. If Spring does not recognize forwarded headers properly, generated links may contain an internal host, internal port, or `http` scheme instead of the public HTTPS address.
 
-Hãy cấu hình forwarded headers và proxy đáng tin cậy theo môi trường triển khai. Dùng link builder để lấy URI từ request context; không tự tin cậy Host hoặc forwarded header do client tùy ý gửi nếu hạ tầng chưa xác thực chúng.
+Configure forwarded headers and trusted proxies for your deployment environment. Use link builders to obtain the URI from the request context; never blindly trust `Host` or forwarded headers sent arbitrarily by clients unless the infrastructure validates them.
 
-## Canonical URL và các biến thể biểu diễn
+## Canonical URLs and representation variants
 
-Một tài nguyên có thể có nhiều representation tùy media type, ngôn ngữ hoặc tham số trình bày. Cần phân biệt:
+A single resource can have multiple representations depending on media type, language, or presentation parameters. Distinguish between:
 
-- Nhiều URI cùng trỏ đến một tài nguyên.
-- Một URI cung cấp nhiều representation qua content negotiation.
-- Nhiều tài nguyên khác nhau có dữ liệu tương tự.
+- Multiple URIs pointing to the same resource.
+- A single URI serving multiple representations via content negotiation.
+- Different resources that hold similar data.
 
-Nếu cùng một URI trả JSON hoặc XML theo header Accept, self link vẫn có thể trỏ đến URI đó; Content-Type của response cho biết representation hiện tại. Nếu API công bố URI thay thế cho định dạng khác, relation alternate có thể phù hợp hơn canonical.
+If the same URI returns JSON or XML based on the `Accept` header, the self link can still point to that URI; the response `Content-Type` indicates the current representation. If the API publishes an alternate URI for a different format, the `alternate` relation may be more appropriate than `canonical`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -324,47 +324,47 @@ Ví dụ:
 }
 ~~~
 
-Không nên gắn canonical cho mọi biến thể chỉ vì chúng mô tả cùng dữ liệu. Canonical nói URI nào được ưu tiên; alternate nói có một cách biểu diễn hoặc tài nguyên thay thế.
+Avoid marking every variant with `canonical` just because they describe the same underlying data. `canonical` states which URI is preferred; `alternate` indicates an alternative representation or resource.
 
-### Query parameters và canonical policy
+### Query parameters and canonical policy
 
-Query parameters có thể thay đổi ngữ nghĩa của tài nguyên được yêu cầu. Ví dụ /orders?page=0&size=20 và /orders?page=1&size=20 là hai trang khác nhau của cùng collection. Self link của mỗi trang cần giữ đúng page và size hiện tại.
+Query parameters can alter the semantics of the requested resource. For example, `/orders?page=0&size=20` and `/orders?page=1&size=20` are two different pages of the same collection. Each page's self link must preserve the current `page` and `size`.
 
-Ngược lại, tham số theo dõi không làm thay đổi nội dung, như một số tracking parameter, có thể không cần nằm trong canonical URI nếu chính sách API xác định chúng là phụ trợ. Không loại bỏ query parameters một cách máy móc: filter, sort, page, locale hoặc tham số ảnh hưởng đến representation có thể là phần thiết yếu của URI hiện tại.
+Conversely, tracking parameters that do not change content, such as certain analytics parameters, may not belong in a canonical URI if the API policy treats them as auxiliary. Do not strip query parameters mechanically: filter, sort, page, locale, or any parameter affecting the representation can be an essential part of the current URI.
 
-## Self link, canonical và khả năng tiến hóa API
+## Self links, canonical links, and API evolution
 
-Self link giúp client luôn biết URI của tài nguyên trong response hiện tại. Canonical link giúp API công bố URI chuẩn khi nhiều route cùng đại diện một tài nguyên. Kết hợp hai relation có thể hỗ trợ thay đổi cấu trúc route mà vẫn giữ client hoạt động.
+Self links ensure clients always know the URI of the resource in the current response. Canonical links let an API advertise the canonical URI when multiple routes represent one resource. Combining both relations can support route restructuring while keeping clients working.
 
-Ví dụ, API có thể giữ /customers/me cho trải nghiệm tiện lợi trong khi canonical URI vẫn là /customers/42. Sau này, API có thể ngừng alias và trả redirect sang URI chuẩn. Client đã được thiết kế để đọc canonical link có thể cập nhật tham chiếu theo hợp đồng.
+For example, an API can keep `/customers/me` for convenience while the canonical URI remains `/customers/42`. Later, the API can retire the alias and return redirects to the canonical URI. Clients designed to read the `canonical` link can update their references per the contract.
 
-Khi thay đổi URI:
+When changing URIs:
 
-1. Xác định URI chuẩn mới và semantics của tài nguyên.
-2. Công bố canonical link mới trong response alias hoặc response chuyển tiếp.
-3. Duy trì URI cũ bằng alias hoặc redirect trong thời gian chuyển đổi phù hợp.
-4. Kiểm thử link từ các entry point và client đã biết.
-5. Chỉ ngừng alias khi chính sách tương thích cho phép.
+1. Define the new canonical URI and resource semantics.
+2. Publish the new `canonical` link in alias or transition responses.
+3. Maintain the old URI via alias or redirect during an appropriate migration window.
+4. Test links from known entry points and clients.
+5. Retire the alias only when the compatibility policy permits.
 
-Canonical link không thay thế versioning hoặc quản lý breaking changes. Nếu schema response hoặc semantics thay đổi không tương thích, cần có chiến lược phiên bản API riêng.
+Canonical links do not replace versioning or breaking-change management. If the response schema or semantics change incompatibly, you need a dedicated API versioning strategy.
 
-## Bảo mật khi công bố self và canonical
+## Security when publishing self and canonical links
 
-Self link và canonical link là URI công khai trong response. Không xem việc client không biết URI là một lớp bảo vệ.
+Self links and canonical links are public URIs in the response. Do not treat a client's lack of knowledge of a URI as a security layer.
 
-- Luôn xác thực và phân quyền ở server cho từng request.
-- Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm vào URI.
-- Không công bố canonical URI vượt qua ranh giới tenant hoặc quyền truy cập.
-- Đảm bảo alias /me chỉ phân giải theo principal đã xác thực, không nhận ID của người khác từ client.
-- Không dùng canonical link để vô tình tiết lộ định danh nội bộ hoặc đường dẫn quản trị.
+- Always authenticate and authorize every request on the server.
+- Never place tokens, passwords, or sensitive data in URIs.
+- Never expose canonical URIs across tenant boundaries or access privileges.
+- Ensure the `/me` alias resolves strictly from the authenticated principal, never accepting another user's ID from the client.
+- Avoid using canonical links in ways that accidentally leak internal identifiers or admin routes.
 
-Nếu cùng một tài nguyên có URI riêng theo tenant, hãy xác định canonical URI trong đúng phạm vi tenant và kiểm tra quyền trước khi tạo response.
+If the same resource has tenant-specific URIs, determine the canonical URI within the proper tenant scope and check permissions before building the response.
 
-## Kiểm thử self link và canonical link
+## Testing self links and canonical links
 
-Kiểm thử cần xác minh relation và URI đích. Với endpoint chuẩn, self link thường trỏ đến item. Với endpoint alias, self link có thể trỏ đến alias còn canonical link trỏ đến URI chuẩn.
+Tests must verify both the relations and target URIs. On a standard endpoint, the self link typically points to the item. On an alias endpoint, the self link may point to the alias while the canonical link points to the canonical URI.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -402,36 +402,36 @@ class CustomerControllerTest {
 }
 ~~~
 
-Test giả định cấu hình test xác thực principal customer-user và dữ liệu ánh xạ đến khách hàng ID 42. Nếu host hoặc prefix thay đổi theo môi trường, kiểm tra phần path hoặc phân tích URI thay vì cố định toàn bộ host.
+This test assumes test configuration authenticates the `customer-user` principal and test data maps it to customer ID `42`. If host or prefix varies by environment, assert the path portion or parse the URI rather than hardcoding the full host.
 
-Nên bổ sung test cho:
+Additional tests to include:
 
-1. Endpoint chuẩn /customers/42 có self link đến chính tài nguyên.
-2. Endpoint alias /customers/me công bố canonical link đến URI chuẩn.
-3. Alias và URI chuẩn trả cùng tài nguyên trong phạm vi quyền phù hợp.
-4. Redirect hoạt động đúng nếu API chọn chuyển hướng alias.
-5. Query parameters có ý nghĩa được giữ trong self link của collection hoặc trang.
-6. Link tuyệt đối dùng đúng scheme, host và prefix sau reverse proxy.
-7. Người dùng không có quyền không thể truy cập tài nguyên bằng cách thay URI.
+1. Standard endpoint `/customers/42` has a self link pointing to the resource itself.
+2. Alias endpoint `/customers/me` publishes a canonical link pointing to the canonical URI.
+3. Both the alias and canonical URI return the same resource within appropriate permission boundaries.
+4. Redirects behave properly if the API chooses to redirect aliases.
+5. Meaningful query parameters are preserved in collection or page self links.
+6. Absolute links use the right scheme, host, and prefix behind a reverse proxy.
+7. Unauthorized users cannot access resources by altering the URI.
 
-## Những sai lầm thường gặp
+## Common pitfalls
 
-**Nghĩ self và canonical luôn giống nhau.** Chúng có thể trỏ cùng URI, nhưng self xác định tài nguyên hiện tại còn canonical chỉ ra URI ưu tiên giữa nhiều URI tương đương.
+**Assuming `self` and `canonical` are always identical.** They may point to the same URI, yet `self` identifies the current resource whereas `canonical` designates the preferred URI among multiple equivalents.
 
-**Nghĩ canonical link tự chuyển hướng request.** Canonical chỉ công bố URI được ưu tiên. Muốn chuyển hướng, server phải trả status redirect phù hợp.
+**Assuming a `canonical` link redirects requests automatically.** `canonical` only advertises the preferred URI. To redirect, the server must return an appropriate redirect status.
 
-**Tạo link bằng cách nối chuỗi.** Cách này dễ sai khi mapping, path variable, context path hoặc proxy thay đổi. Dùng linkTo, methodOn và URI builder.
+**Building links by string concatenation.** This breaks easily when mappings, path variables, context paths, or proxies change. Use `linkTo`, `methodOn`, and URI builders.
 
-**Dùng tên hoặc email làm canonical ID.** Các thuộc tính đó có thể đổi hoặc chứa thông tin cá nhân. Hãy dùng định danh ổn định và công khai phù hợp.
+**Using names or emails as canonical IDs.** Those attributes can change or contain personal data. Use stable, suitably public identifiers instead.
 
-**Bỏ query parameters quan trọng khỏi self link.** Filter, sort và page có thể làm thay đổi kết quả. Self link phải tham chiếu đúng representation hoặc truy vấn hiện tại.
+**Dropping important query parameters from self links.** Filter, sort, and page parameters can alter results. The self link must refer to the exact current representation or query.
 
-**Coi canonical là cơ chế bảo mật.** URI có thể bị chia sẻ hoặc đoán được. Server vẫn phải kiểm tra quyền truy cập cho từng request.
+**Treating canonical as a security mechanism.** URIs can be shared or guessed. The server must still enforce access control on every request.
 
-**Dùng canonical để giải quyết versioning.** Canonical không thay thế chính sách versioning và không làm các thay đổi schema không tương thích trở nên an toàn.
+**Using canonical to solve versioning.** `canonical` does not replace a versioning policy and does not make incompatible schema changes safe.
 
-## Kết luận
+## Conclusion
 
-Self link cho client biết URI của tài nguyên đang được biểu diễn. Canonical link công bố URI ưu tiên khi tài nguyên có nhiều URI tương đương. Trong Spring HATEOAS, dùng withSelfRel() cho self link và IanaLinkRelations.CANONICAL cho canonical link; tạo URI bằng mapping controller để tránh phụ thuộc vào chuỗi đường dẫn viết tay.
+A self link tells clients the URI of the resource currently being represented. A canonical link publishes the preferred URI when a resource has multiple equivalent URIs. In Spring HATEOAS, use `withSelfRel()` for self links and `IanaLinkRelations.CANONICAL` for canonical links; build URIs from controller mappings to avoid relying on handwritten path strings.
 
-Khi API chỉ có một URI ổn định, self link thường là đủ. Khi có alias hoặc route thay thế, canonical link giúp client nhận biết địa chỉ chuẩn. Hãy xác định rõ chính sách redirect, giữ URI ổn định, cấu hình proxy đúng và kiểm thử cả relation lẫn URI để hợp đồng hypermedia có thể tiến hóa an toàn.
+When an API has only one stable URI, a self link is usually enough. When aliases or alternative routes exist, canonical links help clients recognize the standard address. Define redirect policies clearly, keep URIs stable, configure proxies properly, and test both relations and URIs so the hypermedia contract can evolve safely.

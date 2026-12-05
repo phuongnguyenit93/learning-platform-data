@@ -1,64 +1,64 @@
-# Truy vấn suy diễn, truy vấn có annotation và named query
+# Derived Queries, Annotated Queries, and Named Queries
 
-Một phương thức repository như `findByStatus(...)` chỉ mô tả thao tác ứng dụng muốn thực hiện. Để chạy được, Spring Data còn phải xác định truy vấn đến từ đâu, gắn tham số như thế nào và giao việc thực thi cho loại kho dữ liệu đang dùng. Trong chương **Chiến lược truy vấn** của **SPRING_DATA_COMMONS**, bài này phân biệt ba cách cung cấp truy vấn: suy diễn từ tên phương thức, khai báo bằng annotation và khai báo dưới một tên để repository tra cứu.
+A repository method such as `findByStatus(...)` only describes the operation the application wants to perform. To execute it, Spring Data still has to determine where the query comes from, how to bind parameters, and hand execution off to the underlying data store. In the **Query Strategies** chapter of **SPRING_DATA_COMMONS**, this lesson distinguishes the three ways of supplying a query: deriving from the method name, declaring via an annotation, and declaring under a name for the repository to look up.
 
-Mục tiêu là chọn được cách biểu đạt phù hợp, hiểu điều gì xảy ra khi một truy vấn khai báo bị thiếu và tránh áp dụng nhầm khả năng của JPA cho tất cả module Spring Data. Các ví dụ còn kết nối truy vấn với phân trang, sắp xếp và việc duy trì hợp đồng của repository.
+The goal is to choose the right way to express a query, understand what happens when a declared query is missing, and avoid mistakenly applying JPA-specific capabilities to all Spring Data modules. The examples also connect queries with pagination, sorting, and preserving the repository contract.
 
-## 1. Phân biệt abstraction chung và khả năng của từng kho dữ liệu
+## 1. Distinguishing Shared Abstractions from Store-Specific Capabilities
 
-Spring Data Commons cung cấp các abstraction dùng chung như `Repository`, metadata của phương thức truy vấn, tham số, `Pageable`, `Sort` và `QueryLookupStrategy`. Module tích hợp với kho dữ liệu cụ thể quyết định ngôn ngữ truy vấn, annotation nào được hiểu và những chiến lược tra cứu nào được hỗ trợ.
+Spring Data Commons provides shared abstractions such as `Repository`, query method metadata, parameters, `Pageable`, `Sort`, and `QueryLookupStrategy`. The module integrating with a specific data store decides the query language, which annotations are understood, and which lookup strategies are supported.
 
-| Cách cung cấp truy vấn | Nguồn mô tả điều kiện | Điểm mạnh | Giới hạn cần nhớ |
+| Query Supply Approach | Source Describing Conditions | Strengths | Limits to Remember |
 | --- | --- | --- | --- |
-| Truy vấn suy diễn, hay derived query | Tên phương thức và tham số | Gọn với bộ lọc đơn giản, gắn trực tiếp với mô hình thuộc tính | Tên dài khi điều kiện phức tạp; toán tử thực tế phụ thuộc module |
-| Truy vấn có annotation | Metadata ngay trên phương thức, chẳng hạn `@Query` của module đang dùng | Thấy phương thức và nội dung truy vấn cùng một chỗ | Cú pháp, khả năng binding, phân trang và truy vấn ghi phụ thuộc module |
-| Named query | Khai báo truy vấn dưới một tên và tra cứu bằng tên đó | Tái sử dụng hoặc quản lý truy vấn ở vị trí riêng | Cần giữ tên khai báo và quy ước tra cứu khớp nhau; không phải mọi kho dữ liệu hỗ trợ cùng cơ chế |
+| Derived query | Method name and parameters | Concise for simple filters, tied directly to model properties | Long names when conditions grow complex; actual operators depend on the module |
+| Annotated query | Metadata directly on the method, such as the current module's `@Query` | Method signature and query content appear together | Syntax, binding capabilities, pagination, and write queries depend on the module |
+| Named query | Query declared under a name and looked up by that name | Reuses or manages queries in a separate location | Must keep declaration names and lookup conventions aligned; not all stores support the same mechanism |
 
-Không tồn tại một annotation `@Query` trong Commons có thể dùng thay thế cho mọi kho dữ liệu. Ví dụ, `org.springframework.data.jpa.repository.Query` thuộc Spring Data JPA; annotation cùng tên của module khác không vì cùng tên mà có cùng ngữ nghĩa.
+There is no single `@Query` annotation in Commons that works interchangeably across all data stores. For instance, `org.springframework.data.jpa.repository.Query` belongs to Spring Data JPA; an annotation with the same short name in another module does not share the same semantics just because the name matches.
 
-Tương tự, `@NamedQuery` là cơ chế của JPA, không phải một annotation repository phổ quát của Spring Data Commons. Các ví dụ JPQL, `@NamedQuery` và `@EnableJpaRepositories` bên dưới đều được đánh dấu là **ví dụ Spring Data JPA**. Khi dùng một module khác, cần đối chiếu khả năng và quy ước của module đó.
+Similarly, `@NamedQuery` is a JPA mechanism, not a universal repository annotation in Spring Data Commons. The JPQL, `@NamedQuery`, and `@EnableJpaRepositories` examples below are all marked as **Spring Data JPA examples**. When using another module, check that module's own capabilities and conventions.
 
-> Chuyển một interface sang module lưu trữ khác không tự chuyển đổi được chuỗi JPQL, SQL, tên trường vật lý hoặc cơ chế named query. Phần abstraction có thể giống nhau trong khi ngữ nghĩa truy vấn vẫn khác.
+> Moving an interface to a different store module does not automatically convert JPQL strings, SQL, physical field names, or named query mechanisms. The abstraction may look the same while the query semantics remain different.
 
-## 2. Một phương thức repository được giải quyết như thế nào?
+## 2. How Is a Repository Method Resolved?
 
-Có thể hình dung quy trình cho một phương thức truy vấn như sau:
+You can picture the workflow for a query method as follows:
 
 ```text
-Phương thức truy vấn trên repository
+Query method on the repository
                 |
                 v
-Chiến lược tìm truy vấn của module
+Module's query lookup strategy
                 |
-                +--> Tìm khai báo: annotation / named query / nguồn được hỗ trợ
+                +--> Look up declaration: annotation / named query / supported source
                 |
-                +--> Phân tích tên phương thức, nếu chiến lược cho phép
-                |
-                v
-Gắn các tham số điều kiện và xử lý Pageable / Sort
+                +--> Parse method name, if permitted by the strategy
                 |
                 v
-Thực thi qua công nghệ lưu trữ cụ thể
+Bind condition parameters and handle Pageable / Sort
                 |
                 v
-Chuyển kết quả về kiểu trả về của phương thức
+Execute via the specific storage technology
+                |
+                v
+Convert results to the method's return type
 ```
 
-Đây là mô hình khái niệm, không phải cam kết rằng mỗi bước chỉ xảy ra tại thời điểm gọi phương thức. Việc phân giải và kiểm tra truy vấn thường gắn với khởi tạo repository; thời điểm phát hiện lỗi còn phụ thuộc chế độ bootstrap, module và provider.
+This is a conceptual model, not a guarantee that every step happens only at method invocation time. Query resolution and validation are typically tied to repository initialization; when an error is detected also depends on bootstrap mode, the module, and the provider.
 
-Cũng cần phân biệt **phương thức truy vấn** với các phương thức đã có implementation từ repository cơ sở hoặc repository fragment. Ví dụ, khi kế thừa `CrudRepository`, `findById(ID)` là thao tác có sẵn với ngữ nghĩa định danh, không nên xem nó như một tên tùy ý để suy diễn lại điều kiện.
+You also need to distinguish **query methods** from methods that already have implementations from the base repository or a repository fragment. For example, when extending `CrudRepository`, `findById(ID)` is a built-in operation with identifier semantics, and should not be treated as an arbitrary name to re-derive conditions from.
 
-## 3. Mô hình xuyên suốt bài học
+## 3. Running Model Throughout the Lesson
 
-Giả sử ứng dụng cần đọc đơn hàng với các thuộc tính Java sau:
+Suppose an application needs to read orders with the following Java properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh đơn hàng |
-| `customerEmail` | `String` | Email khách hàng |
-| `status` | `OrderStatus` | Trạng thái nghiệp vụ |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `total` | `BigDecimal` | Tổng tiền |
+| `id` | `Long` | Order identifier |
+| `customerEmail` | `String` | Customer email |
+| `status` | `OrderStatus` | Business status |
+| `createdAt` | `Instant` | Creation timestamp |
+| `total` | `BigDecimal` | Total amount |
 
 ```java
 public enum OrderStatus {
@@ -66,7 +66,7 @@ public enum OrderStatus {
 }
 ```
 
-Trong các ví dụ JPA, lớp domain có tên `PurchaseOrder`, entity cũng có tên `PurchaseOrder`, còn bảng vật lý là `purchase_orders`. Ví dụ phần mapping, đã lược bỏ constructor và accessor:
+In the JPA examples, the domain class is named `PurchaseOrder`, the entity is also named `PurchaseOrder`, and the physical table is `purchase_orders`. Example mapping, omitting constructors and accessors:
 
 ```java
 import jakarta.persistence.Column;
@@ -97,23 +97,23 @@ public class PurchaseOrder {
 
     private BigDecimal total;
 
-    // Bổ sung constructor không tham số theo yêu cầu JPA và các accessor.
+    // Add a no-arg constructor as required by JPA and the accessors.
 }
 ```
 
-Ba lớp tên cần được giữ riêng:
+Three layers of names must be kept separate:
 
-- Tên thuộc tính Java, ví dụ `createdAt`, dùng khi suy diễn phương thức và khi truyền `Sort` theo thuộc tính.
-- Tên entity và thuộc tính entity, ví dụ `PurchaseOrder` và `o.createdAt`, dùng trong JPQL.
-- Tên bảng và cột, ví dụ `purchase_orders` và `created_at`, dùng trong SQL native.
+- Java property names, such as `createdAt`, used when deriving from method names and passing `Sort` by property.
+- Entity names and entity property names, such as `PurchaseOrder` and `o.createdAt`, used in JPQL.
+- Table and column names, such as `purchase_orders` and `created_at`, used in native SQL.
 
-Đây là nền tảng để đọc đúng các ví dụ sau; chúng là những phương án khai báo thay thế để minh họa, không yêu cầu đặt mọi phương án vào cùng một repository.
+This is the foundation for reading the subsequent examples accurately; they are alternative declaration options for illustration, not a requirement to place every option in a single repository.
 
-## 4. Truy vấn suy diễn: lấy tên phương thức làm mô tả
+## 4. Derived Queries: Using the Method Name as the Description
 
-### 4.1. Ví dụ bộ lọc đơn giản
+### 4.1. Simple Filter Example
 
-Ví dụ Spring Data JPA sử dụng interface `Repository` của Commons:
+Spring Data JPA example using Commons' `Repository` interface:
 
 ```java
 import java.time.Instant;
@@ -131,19 +131,19 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ý nghĩa của tên phương thức:
+Meaning of the method name:
 
-| Thành phần | Cách đọc |
+| Component | How to Read It |
 | --- | --- |
-| `find` | Thực hiện truy vấn đọc |
-| `By` | Bắt đầu phần điều kiện |
-| `Status` | So sánh thuộc tính `status` với tham số tương ứng |
-| `And` | Kết hợp hai điều kiện bằng AND |
-| `CreatedAtGreaterThanEqual` | So sánh `createdAt >= since` |
+| `find` | Perform a read query |
+| `By` | Begins the criteria section |
+| `Status` | Compares the `status` property with the corresponding parameter |
+| `And` | Combines two conditions with AND |
+| `CreatedAtGreaterThanEqual` | Compares `createdAt >= since` |
 
-`Pageable` là tham số đặc biệt để điều khiển phân trang và sắp xếp; nó không phải giá trị thứ ba trong biểu thức lọc. Các tham số điều kiện thông thường phải khớp với thứ tự và số lượng đối số mà các toán tử trong tên cần dùng.
+`Pageable` is a special parameter controlling pagination and sorting; it is not a third value in the filter expression. Regular condition parameters must match the order and count of arguments required by the operators in the method name.
 
-Ví dụ gọi:
+Invocation example:
 
 ```java
 import java.time.Instant;
@@ -163,11 +163,11 @@ Page<PurchaseOrder> page = repository
                 pageable);
 ```
 
-Chỉ số trang bắt đầu từ `0`. Điều kiện phụ `id` giúp thứ tự xác định hơn khi nhiều đơn hàng có cùng `createdAt`; nó không tạo ra snapshot dữ liệu. Khi dữ liệu thay đổi giữa các lần đọc trang, phân trang theo offset vẫn có thể bị dịch chuyển.
+Page indices start at `0`. The secondary sort field `id` makes ordering more deterministic when multiple orders share the same `createdAt`; it does not create a data snapshot. When data changes between page reads, offset-based pagination can still shift.
 
-### 4.2. Những tên thường gặp
+### 4.2. Common Method Names
 
-Các ví dụ dưới đây phù hợp để minh họa với Spring Data JPA và các thuộc tính đã nêu:
+The examples below illustrate usage with Spring Data JPA and the properties listed earlier:
 
 ```java
 List<PurchaseOrder> findByCustomerEmailIgnoreCase(String email);
@@ -180,33 +180,33 @@ List<PurchaseOrder> findTop5ByStatusOrderByCreatedAtDescIdDesc(
         OrderStatus status);
 ```
 
-- `IgnoreCase` yêu cầu so sánh không phân biệt hoa thường trên thuộc tính chuỗi; chi tiết SQL, collation và khả năng tận dụng chỉ mục cần xem ở kho dữ liệu thực tế.
-- `existsBy...` biểu đạt nhu cầu kiểm tra tồn tại, giúp caller không phải tải danh sách chỉ để gọi `isEmpty()`.
-- `countBy...` biểu đạt phép đếm, không phải tải entity rồi đếm trong bộ nhớ.
-- `Top5` giới hạn kết quả; `OrderByCreatedAtDescIdDesc` khai báo thứ tự tĩnh trong tên.
+- `IgnoreCase` requests case-insensitive comparison on a string property; exact SQL details, collation, and index usability must be checked against the actual data store.
+- `existsBy...` expresses an existence check, sparing callers from loading a list just to call `isEmpty()`.
+- `countBy...` expresses a counting operation, rather than loading entities and counting in memory.
+- `Top5` limits results; `OrderByCreatedAtDescIdDesc` declares static ordering in the name.
 
-Không suy từ các ví dụ này rằng mọi module hỗ trợ mọi keyword. Một tên phương thức được parser nhận diện vẫn cần module lưu trữ có khả năng thực hiện toán tử tương ứng.
+Do not conclude from these examples that every module supports every keyword. Even if the parser recognizes a method name, the store module must still be able to execute the corresponding operator.
 
-### 4.3. Giới hạn của cách đặt tên
+### 4.3. Limits of Naming Conventions
 
-Tên phương thức phản ánh cấu trúc thuộc tính, không phải văn bản mô tả nghiệp vụ tự do. Với truy vấn suy diễn, đổi tên `createdAt` thành `submittedAt` đòi hỏi cập nhật các phương thức tham chiếu đến thuộc tính đó. Java compiler có thể vẫn biên dịch interface cũ vì tên phương thức vốn là một chuỗi định danh hợp lệ; lỗi xuất hiện khi framework phân tích nó.
+Method names reflect property structure, not free-form business prose. With derived queries, renaming `createdAt` to `submittedAt` requires updating methods referencing that property. The Java compiler may still compile the old interface because the method name is a valid Java identifier; the error surfaces when the framework parses it.
 
-Tên dài không phải lỗi tự thân, nhưng những yêu cầu sau thường là dấu hiệu nên chọn truy vấn khai báo hoặc một abstraction truy vấn phù hợp khác:
+A long name is not an error in itself, but the following requirements are usually signs that you should choose a declared query or another suitable query abstraction:
 
-- Nhiều nhóm AND/OR với cách đặt ngoặc cần thể hiện rõ.
-- Join, aggregation, subquery hoặc phép tính không diễn đạt rõ bằng tên.
-- Nhiều bộ lọc tùy chọn khiến số tổ hợp phương thức tăng nhanh.
-- Người đọc phải giải mã một tên quá dài để hiểu điều kiện nghiệp vụ.
+- Multiple AND/OR groups needing explicit parentheses.
+- Joins, aggregations, subqueries, or expressions not clearly expressible in a name.
+- Many optional filters causing a combinatorial explosion of method names.
+- Readers having to decode an overly long name to understand business rules.
 
-Với parser chuẩn của Spring Data, biểu thức dạng `AOrBAndC` được nhóm theo các phần OR, trong mỗi phần là các điều kiện AND: `A OR (B AND C)`. Tên phương thức không cung cấp dấu ngoặc tùy ý để yêu cầu `(A OR B) AND C`. Khi cách nhóm điều kiện quan trọng, một truy vấn có biểu thức rõ ràng sẽ dễ kiểm tra hơn.
+With Spring Data's standard parser, an expression like `AOrBAndC` is grouped by OR parts, with AND conditions inside each part: `A OR (B AND C)`. Method names do not provide arbitrary parentheses to ask for `(A OR B) AND C`. When condition grouping matters, a query with an explicit expression is easier to verify.
 
-Một tập bộ lọc động lớn cũng không tự biến thành bài toán nên viết một `@Query` khổng lồ. Tùy module, có thể cần repository fragment, Query by Example, Specification hoặc một API dựng truy vấn khác. Chúng là các hướng mở rộng, không phải tính năng có sẵn đồng nhất ở mọi repository.
+A large set of dynamic filters also does not automatically mean writing one gigantic `@Query`. Depending on the module, you may need a repository fragment, Query by Example, Specification, or another query-building API. These are extension avenues, not uniformly available features across every repository.
 
-## 5. Truy vấn bằng annotation: đặt nội dung truy vấn cạnh phương thức
+## 5. Annotated Queries: Placing Query Content Next to the Method
 
-### 5.1. Ví dụ JPQL trong Spring Data JPA
+### 5.1. JPQL Example in Spring Data JPA
 
-Khi cần thể hiện điều kiện trực tiếp, có thể dùng annotation `@Query` của JPA module:
+When conditions need to be expressed directly, you can use the JPA module's `@Query` annotation:
 
 ```java
 import java.time.Instant;
@@ -240,17 +240,17 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ở đây tên `searchOrders` không cần mã hóa các điều kiện lọc. Phần mô tả điều kiện nằm trong `@Query`; tên phương thức có thể diễn đạt vai trò nghiệp vụ ngắn gọn hơn.
+Here, the name `searchOrders` does not need to encode filter conditions. The condition description lives inside `@Query`; the method name can state its business role more concisely.
 
-`PurchaseOrder` là tên entity, còn `createdAt` là tên thuộc tính entity. Đây là JPQL, không phải câu SQL đọc trực tiếp bảng `purchase_orders`.
+`PurchaseOrder` is the entity name, and `createdAt` is the entity property name. This is JPQL, not a SQL query reading the `purchase_orders` table directly.
 
-`@Param("status")` và `@Param("since")` nối tham số Java với placeholder có tên trong truy vấn. Cách viết tường minh này giúp người đọc không phải phụ thuộc vào việc build có giữ tên tham số Java hay không. Có thể có cơ chế suy ra tên tham số tùy cấu hình, nhưng không cần dựa vào nó trong ví dụ này.
+`@Param("status")` and `@Param("since")` link Java parameters to named placeholders in the query. Writing this explicitly frees readers from depending on whether the build preserves Java parameter names. Parameter name inference may be available depending on configuration, but there is no need to rely on it in this example.
 
-`countQuery` được viết rõ để thể hiện việc tính tổng số bản ghi cho `Page`. Với một truy vấn đơn giản, Spring Data JPA có thể suy ra truy vấn đếm; khả năng đó không bảo đảm đúng cho mọi phép join, `distinct`, grouping hoặc SQL native.
+`countQuery` is written explicitly to show total record counting for `Page`. For a simple query, Spring Data JPA can derive a count query; that capability is not guaranteed for every join, `distinct`, grouping, or native SQL query.
 
-### 5.2. Đừng nhầm truy vấn khai báo với ghép chuỗi
+### 5.2. Do Not Confuse Declared Queries with String Concatenation
 
-Giá trị do người dùng nhập cần đi qua binding tham số. Không nối email, trạng thái hay chuỗi tìm kiếm trực tiếp vào nội dung câu truy vấn.
+User-supplied values must go through parameter binding. Never concatenate an email, status, or search string directly into the query text.
 
 ```java
 @Query("""
@@ -261,11 +261,11 @@ Giá trị do người dùng nhập cần đi qua binding tham số. Không nố
 List<PurchaseOrder> findForEmail(@Param("email") String email);
 ```
 
-Binding truyền một giá trị theo cơ chế truy vấn. Nó không có nghĩa caller có thể truyền tên bảng, tên cột hoặc một đoạn `order by` bất kỳ vào placeholder giá trị. Với sắp xếp do người dùng lựa chọn, tầng ứng dụng nên ánh xạ các lựa chọn hợp lệ sang tên thuộc tính đã cho phép rồi tạo `Sort`.
+Binding passes a value according to the query mechanism. It does not mean the caller can pass a table name, column name, or arbitrary `order by` fragment into a value placeholder. For user-selected sorting, the application layer should map valid choices onto allowed property names and then construct a `Sort`.
 
-### 5.3. SQL native là một lựa chọn riêng của JPA module
+### 5.3. Native SQL Is a JPA-Module-Specific Option
 
-Ví dụ tối giản, trả danh sách và không phân trang:
+Minimal example, returning a list without pagination:
 
 ```java
 @Query(
@@ -279,19 +279,19 @@ Ví dụ tối giản, trả danh sách và không phân trang:
 List<PurchaseOrder> findUsingSql(@Param("status") String status);
 ```
 
-Ví dụ giả định cột `status` lưu đúng tên enum dạng chuỗi và ánh xạ entity phù hợp với kết quả SQL. SQL dùng tên bảng/cột vật lý, còn JPQL dùng mô hình entity. Chọn SQL native đồng nghĩa phải xem xét cú pháp cơ sở dữ liệu, kiểu dữ liệu và việc ánh xạ kết quả.
+This example assumes the `status` column stores the exact enum name as a string and that entity mapping matches the SQL result. SQL uses physical table and column names, whereas JPQL uses the entity model. Choosing native SQL means accounting for database dialect syntax, data types, and result mapping.
 
-Hỗ trợ phân trang, sắp xếp động và suy ra count query cho SQL native phụ thuộc khả năng phân tích truy vấn, phiên bản module và hình dạng câu SQL. Không nên chuyển một ví dụ JPQL sang `nativeQuery = true` rồi mặc định mọi hành vi vẫn giữ nguyên.
+Support for pagination, dynamic sorting, and count-query derivation for native SQL depends on query parsing capabilities, module version, and the shape of the SQL statement. Do not flip a JPQL example to `nativeQuery = true` and assume every behavior remains identical.
 
-Annotation cũng không tự biến truy vấn đọc thành truy vấn cập nhật. Chẳng hạn, bulk update/delete trong Spring Data JPA có yêu cầu riêng về `@Modifying`, transaction và trạng thái persistence context. Đó là một loại thao tác khác với các ví dụ đọc trong bài.
+Nor does the annotation automatically turn a read query into a write query. For instance, bulk updates or deletes in Spring Data JPA have separate requirements around `@Modifying`, transactions, and persistence context state. That is a different kind of operation from the read examples in this lesson.
 
-## 6. Named query: khai báo một lần và tra cứu qua tên
+## 6. Named Queries: Declare Once and Look Up by Name
 
-### 6.1. Khai báo bằng cơ chế JPA
+### 6.1. Declaring via the JPA Mechanism
 
-Named query là một truy vấn có định danh, không đơn thuần là một phương thức Java có tên dễ đọc. Ví dụ Spring Data JPA sử dụng `@NamedQuery` của Jakarta Persistence.
+A named query is an identified query, not merely a Java method with a readable name. The Spring Data JPA example uses Jakarta Persistence's `@NamedQuery`.
 
-Đặt annotation sau lên lớp `PurchaseOrder` ở phần mô hình; những trường và mapping đã có vẫn giữ nguyên:
+Place the following annotation on the `PurchaseOrder` class from the model; keep the existing fields and mappings intact:
 
 ```java
 import jakarta.persistence.Entity;
@@ -311,11 +311,11 @@ import jakarta.persistence.Table;
         """
 )
 public class PurchaseOrder {
-    // Giữ các trường, mapping, constructor và accessor của mô hình ở trên.
+    // Keep the fields, mappings, constructors, and accessors from the model above.
 }
 ```
 
-Đây là JPQL. Nếu khai báo named native query thì phải dùng cơ chế tương ứng của JPA và xử lý các yêu cầu ánh xạ SQL riêng.
+This is JPQL. If declaring a named native query, you must use the corresponding JPA mechanism and handle the separate SQL mapping requirements.
 
 Repository:
 
@@ -334,17 +334,17 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong quy ước tra cứu thông thường của Spring Data JPA, tên được tìm là:
+Under Spring Data JPA's standard lookup convention, the name searched for is:
 
 ```text
-<Tên lớp domain đơn giản>.<Tên phương thức repository>
+<Simple domain class name>.<Repository method name>
 
 PurchaseOrder.findForReview
 ```
 
-Ở ví dụ này, lớp domain và entity có cùng tên nên dễ đối chiếu. Không thay tên lớp domain bằng tên bảng SQL trong định danh tra cứu. Nếu dùng tên entity tùy biến khác tên lớp, cũng cần phân biệt quy ước đặt tên named query với tên entity xuất hiện trong JPQL.
+In this example, the domain class and entity share the same name, making correspondence straightforward. Do not replace the domain class name with the SQL table name in the lookup identifier. If using a custom entity name different from the class name, also distinguish the named-query naming convention from the entity name appearing in JPQL.
 
-Spring Data JPA còn cho phép chỉ rõ tên truy vấn qua annotation của module:
+Spring Data JPA also lets you specify the query name explicitly via the module's annotation:
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -355,40 +355,40 @@ List<PurchaseOrder> findForReview(
         @Param("minTotal") BigDecimal minTotal);
 ```
 
-`name` ở đây trỏ tới một khai báo đã tồn tại. Nó không tạo nội dung truy vấn thay cho khai báo `@NamedQuery`.
+Here, `name` points to an existing declaration. It does not create query content in place of the `@NamedQuery` declaration.
 
-### 6.2. Chỗ đặt khai báo và phạm vi tái sử dụng
+### 6.2. Declaration Placement and Reuse Scope
 
-Trong JPA, named query có thể được khai báo bằng annotation trên entity hoặc bằng mapping XML được persistence unit nạp. Đó là cơ chế của JPA; những nguồn named query khác mà một module Spring Data hỗ trợ cần được xem theo module tương ứng.
+In JPA, a named query can be declared via an annotation on the entity or via XML mappings loaded by the persistence unit. That is a JPA mechanism; other named-query sources supported by a given Spring Data module must be checked per module.
 
-Lợi ích của việc đặt tên là có thể tham chiếu cùng một khai báo từ nhiều chỗ theo cơ chế được hỗ trợ. Tuy nhiên, chuỗi tên và placeholder vẫn tạo ra một hợp đồng cần duy trì:
+The benefit of naming is being able to reference the same declaration from multiple places through supported mechanisms. However, the name string and placeholders still form a contract to maintain:
 
-- Đổi tên phương thức có thể làm thay đổi tên tra cứu theo quy ước.
-- Đổi tên khai báo cần cập nhật nơi tham chiếu tường minh.
-- Đổi điều kiện hoặc kiểu tham số phải cập nhật mọi caller chịu ảnh hưởng.
-- Named query của JPA có phạm vi theo persistence unit, nên không coi tên đó là tên riêng cục bộ của một interface repository.
+- Renaming the method can change the convention-based lookup name.
+- Renaming the declaration requires updating explicit references.
+- Changing conditions or parameter types requires updating all affected callers.
+- JPA named queries are scoped to the persistence unit, so do not treat that name as private and local to a single repository interface.
 
-Tách truy vấn khỏi repository giúp tổ chức khai báo, nhưng người đọc cần đi tới vị trí khai báo để hiểu toàn bộ hành vi. Với một câu truy vấn chỉ dùng ở một phương thức, đặt `@Query` ngay trên phương thức thường dễ theo dõi hơn.
+Separating queries from the repository helps organize declarations, though readers must navigate to the declaration site to see the full behavior. For a query used by only one method, placing `@Query` right on the method is often easier to follow.
 
-### 6.3. Tránh đặt cùng một truy vấn ở hai nơi
+### 6.3. Avoid Putting the Same Query in Two Places
 
-Trong Spring Data JPA, chuỗi truy vấn khai báo trực tiếp bằng `@Query` trên phương thức được ưu tiên hơn named query tương ứng. Vì vậy, nếu thêm `@Query` nhưng vẫn giữ một named query cùng mục đích, việc sửa named query có thể không làm phương thức đó đổi hành vi như người bảo trì tưởng.
+In Spring Data JPA, a query string declared directly with `@Query` on a method takes precedence over a corresponding named query. Therefore, if you add `@Query` while keeping a named query for the same purpose, editing the named query may not change the method's behavior as a maintainer might assume.
 
-Đây là quy tắc của JPA module, không phải một thứ tự ưu tiên phổ quát cho mọi kho dữ liệu. Một phương thức nên có một nguồn mô tả điều kiện rõ ràng; chỉ giữ nhiều nguồn khi có lý do cụ thể và kiểm thử cho hành vi mong muốn.
+This is a rule of the JPA module, not a universal precedence order across all data stores. A method should have one clear source describing its conditions; only keep multiple sources when there is a specific reason and tests for the expected behavior.
 
-## 7. Query lookup strategy: quyết định tìm khai báo hay tạo từ tên
+## 7. Query Lookup Strategy: Deciding Between Looking Up Declarations or Deriving from Names
 
-Commons định nghĩa các lựa chọn trong `QueryLookupStrategy.Key`. Module repository quyết định việc triển khai và hỗ trợ các lựa chọn đó.
+Commons defines the options in `QueryLookupStrategy.Key`. The repository module determines their implementation and support.
 
-| Chiến lược | Hành vi khái niệm | Khi không tìm thấy truy vấn khai báo |
+| Strategy | Conceptual Behavior | When No Declared Query Is Found |
 | --- | --- | --- |
-| `CREATE` | Tạo truy vấn từ tên phương thức | Không dùng bước tìm khai báo làm nguồn giải quyết truy vấn; tên phải diễn đạt được truy vấn |
-| `USE_DECLARED_QUERY` | Chỉ dùng truy vấn đã khai báo qua cơ chế được hỗ trợ | Thất bại thay vì chuyển sang suy diễn |
-| `CREATE_IF_NOT_FOUND` | Tìm truy vấn khai báo trước, nếu không có thì tạo từ tên | Thử suy diễn; thất bại nếu tên không tạo được truy vấn hợp lệ |
+| `CREATE` | Creates query from method name | Does not use the declaration lookup step as the query resolution source; the name must express the query |
+| `USE_DECLARED_QUERY` | Uses only a query declared via a supported mechanism | Fails instead of falling back to derivation |
+| `CREATE_IF_NOT_FOUND` | Looks up a declared query first; if absent, derives from the name | Attempts derivation; fails if the name cannot produce a valid query |
 
-Ở Spring Data JPA, `CREATE_IF_NOT_FOUND` là lựa chọn mặc định khi không cấu hình khác. Không lấy điều này để giả định mọi module và mọi cấu hình repository đều hành xử giống nhau.
+In Spring Data JPA, `CREATE_IF_NOT_FOUND` is the default when nothing else is configured. Do not take this to mean every module and every repository configuration behaves identically.
 
-Ví dụ cấu hình cho **Spring Data JPA**, với package của ứng dụng chỉ mang tính minh họa:
+Configuration example for **Spring Data JPA**, with an illustrative application package:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -404,140 +404,140 @@ public class OrderRepositoryConfiguration {
 }
 ```
 
-Cấu hình này chỉ biểu đạt chiến lược của các repository được cấu hình quét ở đây; ứng dụng vẫn cần thiết lập hạ tầng JPA phù hợp. Nếu chọn `USE_DECLARED_QUERY`, những phương thức truy vấn thuộc phạm vi cấu hình phải có khai báo thích hợp. Những implementation đã được cung cấp bởi repository cơ sở hoặc fragment không biến thành derived query chỉ vì có cấu hình này.
+This configuration only expresses the strategy for the repositories scanned here; the application still needs appropriate JPA infrastructure setup. If `USE_DECLARED_QUERY` is chosen, query methods within the configured scope must have appropriate declarations. Implementations already provided by the base repository or fragments do not turn into derived queries just because this setting is present.
 
-### 7.1. Không tìm thấy khác với tìm thấy nhưng sai
+### 7.1. Not Found Is Different from Found but Invalid
 
-Xét hai tình huống:
+Consider two situations:
 
-1. Không có named query cần tìm: `CREATE_IF_NOT_FOUND` có thể chuyển sang suy diễn tên phương thức.
-2. Đã có truy vấn khai báo nhưng cú pháp, thuộc tính hoặc binding sai: không được xem fallback như cách tự bỏ qua khai báo lỗi để thử một truy vấn khác.
+1. The expected named query is missing: `CREATE_IF_NOT_FOUND` can fall back to deriving from the method name.
+2. A declared query exists, but its syntax, property, or binding is wrong: fallback must not be treated as a way to silently ignore a broken declaration and try a different query.
 
-Fallback là chính sách lựa chọn nguồn truy vấn, không phải cơ chế phục hồi mọi lỗi truy vấn. Một số lỗi được phát hiện lúc tạo repository hoặc entity manager; một số lỗi phụ thuộc provider hoặc dữ liệu chỉ xuất hiện khi thực thi.
+Fallback is a query-source selection policy, not a recovery mechanism for all query errors. Some errors are caught when building repositories or the entity manager; provider- or data-dependent errors only surface at execution time.
 
-### 7.2. Fallback có thể che một khai báo bị thiếu
+### 7.2. Fallback Can Mask a Missing Declaration
 
-Giả sử dự định dùng named query cho phương thức:
+Suppose a named query is intended for the method:
 
 ```java
 List<PurchaseOrder> findByStatus(OrderStatus status);
 ```
 
-Nhưng named query `PurchaseOrder.findByStatus` chưa được nạp. Với `CREATE_IF_NOT_FOUND`, phương thức vẫn có thể chạy bằng điều kiện suy diễn `status = ?`. Nếu named query dự định còn có một điều kiện nghiệp vụ khác, chẳng hạn `total > 0`, hành vi suy diễn không tương đương hành vi mong muốn.
+However, the named query `PurchaseOrder.findByStatus` was not loaded. With `CREATE_IF_NOT_FOUND`, the method can still run using the derived condition `status = ?`. If the intended named query also had another business filter, such as `total > 0`, the derived behavior does not match the intended behavior.
 
-Ngược lại, `findForReview(status, minTotal)` trong ví dụ named query không phải tên đã mã hóa đầy đủ điều kiện theo grammar suy diễn. Khi khai báo tương ứng bị thiếu, không có cơ sở để kỳ vọng fallback tự hiểu ý nghĩa “cần xem xét”.
+Conversely, `findForReview(status, minTotal)` in the named query example does not encode full conditions under the derivation grammar. When its corresponding declaration is missing, there is no reason to expect fallback to understand what "for review" means.
 
-Nếu yêu cầu của một nhóm repository là mọi truy vấn đều phải khai báo, `USE_DECLARED_QUERY` có thể giúp phát hiện thiếu khai báo. Quyết định này cần tính đến toàn bộ phương thức truy vấn trong phạm vi cấu hình, thay vì đổi chiến lược chỉ để chữa một phương thức đơn lẻ.
+If a repository group requires every query to be explicitly declared, `USE_DECLARED_QUERY` helps catch missing declarations. This decision should consider every query method in the configuration scope rather than changing the strategy just to patch a single method.
 
-## 8. Những hợp đồng không thay đổi theo cách khai báo
+## 8. Contracts That Do Not Change with Declaration Style
 
-### 8.1. Tham số và số lượng kết quả
+### 8.1. Parameters and Result Cardinality
 
-Chọn derived query, `@Query` hay named query chỉ quyết định nguồn mô tả truy vấn. Kiểu trả về vẫn phải khớp số lượng kết quả và ý định của caller.
+Choosing derived query, `@Query`, or named query only determines the source of the query description. The return type still must match the result count and caller intent.
 
-| Kiểu trả về tiêu biểu | Ý định | Điều cần kiểm tra |
+| Typical Return Type | Intent | What to Check |
 | --- | --- | --- |
-| `List<PurchaseOrder>` | Nhiều kết quả | Danh sách không giới hạn có thể tải lượng dữ liệu lớn |
-| `Optional<PurchaseOrder>` | Không có hoặc một kết quả | Nếu dữ liệu khớp nhiều hàng, không tự chọn hàng đầu tiên |
-| `Page<PurchaseOrder>` | Một trang và metadata tổng số | Có thể cần thêm truy vấn đếm |
-| `Slice<PurchaseOrder>` | Một lát và thông tin còn lát tiếp hay không | Không cung cấp tổng số như `Page`; thường lấy thêm phần tử để xác định còn dữ liệu |
-| `boolean` với truy vấn tồn tại | Chỉ cần biết có hay không | Cần chọn dạng truy vấn mà module hỗ trợ đúng ý định này |
+| `List<PurchaseOrder>` | Multiple results | Unbounded lists can load large volumes of data |
+| `Optional<PurchaseOrder>` | Zero or one result | If data matches multiple rows, it does not silently pick the first row |
+| `Page<PurchaseOrder>` | A page and total count metadata | May require an additional count query |
+| `Slice<PurchaseOrder>` | A slice and whether a next slice exists | Does not provide a total count like `Page`; typically fetches an extra element to detect remaining data |
+| `boolean` with existence query | Only need to know yes or no | Choose a query form supported by the module for this intent |
 
-`Optional` không áp đặt uniqueness lên cơ sở dữ liệu. Nếu email phải duy nhất theo nghiệp vụ, cần một ràng buộc thích hợp hoặc thiết kế dữ liệu bảo đảm điều đó. Khi mục tiêu thật sự là lấy đơn mới nhất, hãy diễn đạt giới hạn và thứ tự một cách tường minh, chẳng hạn một derived query dạng `findFirstBy...OrderBy...` được module hỗ trợ.
+`Optional` does not enforce uniqueness in the database. If email must be unique per business rules, use an appropriate constraint or data design to guarantee it. When the real goal is to retrieve the latest order, express the limit and ordering explicitly, such as a derived query like `findFirstBy...OrderBy...` if supported by the module.
 
-### 8.2. Phân trang và sắp xếp
+### 8.2. Pagination and Sorting
 
-`Pageable` đã chứa cả thông tin trang lẫn `Sort`. Không thiết kế một phương thức đồng thời nhận `Pageable` và một tham số `Sort` riêng để điều khiển cùng truy vấn.
+`Pageable` already holds both page information and `Sort`. Do not design a method that accepts both `Pageable` and a separate `Sort` parameter to control the same query.
 
-Với truy vấn join quan hệ một-nhiều, một entity gốc có thể tạo nhiều dòng trung gian. Vì vậy:
+For queries joining a one-to-many relationship, a single root entity can produce multiple intermediate rows. Therefore:
 
-- Kích thước kết quả không phải lúc nào cũng đồng nhất với số entity gốc theo cách đếm đơn giản.
-- Count query phải đếm đúng đơn vị nghiệp vụ cần hiển thị.
-- `distinct`, fetch join và phân trang có các tương tác riêng cần đánh giá theo module/provider.
+- Result size is not always identical to the root entity count under a naive count.
+- The count query must count the right business unit being displayed.
+- `distinct`, fetch joins, and pagination have specific interactions that must be evaluated per module and provider.
 
-Chuyển một phương thức từ derived query sang truy vấn viết tay không được làm mất bộ lọc ở count query hoặc thay đổi thứ tự trang ngoài ý định.
+Converting a method from a derived query to a hand-written query must not drop filters from the count query or unintentionally alter page ordering.
 
-### 8.3. Projection và auditing vẫn là những vấn đề riêng
+### 8.3. Projections and Auditing Remain Separate Concerns
 
-Thay entity bằng projection thay đổi hình dạng kết quả mà repository phải ánh xạ. Với truy vấn viết tay, cần bảo đảm cột, alias hoặc biểu thức constructor phù hợp kiểu projection và cơ chế ánh xạ của module; annotation không tự làm mọi kết quả trở nên tương thích với mọi projection.
+Replacing an entity with a projection changes the result shape the repository must map. With hand-written queries, make sure columns, aliases, or constructor expressions fit the projection type and the module's mapping mechanism; an annotation does not make every result compatible with every projection.
 
-Auditing ghi metadata như người tạo hoặc thời điểm tạo khi hạ tầng và mapping được cấu hình thích hợp. Nó không tự thêm điều kiện lọc người dùng, tenant, quyền truy cập hay trạng thái xóa mềm vào mọi truy vấn. Nếu một điều kiện như vậy là bắt buộc, phải thể hiện hoặc cấu hình nó bằng cơ chế có hiệu lực với loại truy vấn đang dùng.
+Auditing records metadata such as creator or creation timestamp when infrastructure and mappings are configured appropriately. It does not automatically add user, tenant, access-control, or soft-delete filters to every query. If such a filter is mandatory, express or configure it via a mechanism effective for the query type in use.
 
-## 9. Chọn cách khai báo theo tình huống
+## 9. Choosing a Declaration Style by Scenario
 
-| Tình huống | Điểm bắt đầu hợp lý | Lý do |
+| Scenario | Reasonable Starting Point | Reason |
 | --- | --- | --- |
-| Tìm theo email hoặc trạng thái với ít điều kiện | Derived query | Tên ngắn, đọc được trực tiếp |
-| Điều kiện có nhóm logic hoặc join cần viết rõ | Annotation truy vấn của module | Câu truy vấn nằm cạnh hợp đồng phương thức |
-| Hệ thống JPA đã quản lý truy vấn theo tên trong entity/XML | Named query | Phù hợp cách quản lý khai báo sẵn có |
-| Nhiều nơi cần tham chiếu một khai báo JPA theo tên | Named query | Có định danh chung để tham chiếu và bảo trì |
-| Bộ lọc động có nhiều tổ hợp tùy chọn | API dựng truy vấn hoặc fragment được module hỗ trợ | Tránh bùng nổ tên phương thức và chuỗi điều kiện khó bảo trì |
-| Cần cú pháp đặc thù cơ sở dữ liệu | Cơ chế truy vấn native của module | Cho phép thể hiện yêu cầu đặc thù, đồng thời phải xử lý tính phụ thuộc kho dữ liệu |
-| Nhóm repository bắt buộc có khai báo truy vấn | Xem xét `USE_DECLARED_QUERY` trong phạm vi phù hợp | Thiếu khai báo cần bị phát hiện, không tự suy diễn sang hành vi khác |
+| Look up by email or status with few conditions | Derived query | Short name, directly readable |
+| Conditions with logic grouping or joins needing clarity | Module query annotation | Query sits right next to the method contract |
+| JPA system already managing queries by name in entities/XML | Named query | Fits existing declaration management |
+| Multiple places need to reference one JPA declaration by name | Named query | Shared identifier for reference and maintenance |
+| Dynamic filters with many optional combinations | Module-supported query builder API or fragment | Avoids method-name explosion and hard-to-maintain condition strings |
+| Need database-specific syntax | Module's native query mechanism | Allows specialized expressions while managing store dependency |
+| Repository group requires explicit query declarations | Consider `USE_DECLARED_QUERY` in the appropriate scope | Missing declarations must be detected, not silently derived into different behavior |
 
-Không có cơ sở để kết luận named query luôn nhanh hơn `@Query`, hoặc derived query luôn tạo truy vấn kém hơn viết tay. Chi phí thực tế đến từ truy vấn được tạo, dữ liệu, chỉ mục, cách tải quan hệ, số lượt truy cập và kế hoạch thực thi của hệ quản trị. Cách khai báo là một quyết định về diễn đạt và quản lý truy vấn; hiệu năng phải được đánh giá trên truy vấn thực tế.
+There is no basis for concluding that named queries are always faster than `@Query`, or that derived queries always generate worse queries than hand-written ones. Actual cost comes from the generated query, data, indexes, relation loading, round-trips, and the database engine's execution plan. Declaration style is a decision about expressing and managing queries; performance must be evaluated on the actual query.
 
-## 10. Các lỗi dễ gặp và hướng kiểm tra
+## 10. Common Mistakes and How to Check Them
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Không tìm thấy thuộc tính trong derived query | Gõ sai hoặc dùng tên cột SQL trong tên phương thức | So với thuộc tính Java và đường dẫn thuộc tính thực tế |
-| `@Query` không có tác dụng như dự kiến | Import annotation không thuộc module đang dùng | Xem đầy đủ package import và loại repository |
-| JPQL báo entity hoặc thuộc tính không tồn tại | Dùng tên bảng/cột vật lý trong JPQL | Phân biệt `PurchaseOrder.createdAt` với `purchase_orders.created_at` |
-| Tham số không được bind | Placeholder và `@Param` lệch tên hoặc thiếu đối số | Đối chiếu từng placeholder với chữ ký phương thức |
-| Named query không được tìm thấy | Sai tên, sai quy ước hoặc khai báo chưa được persistence unit nạp | Đối chiếu tên domain, tên phương thức và nguồn khai báo |
-| Thêm named query nhưng hành vi không đổi | Có `@Query` trực tiếp đang được ưu tiên trong JPA | Xác định nguồn truy vấn thực sự được sử dụng |
-| Repository vẫn chạy dù thiếu named query | `CREATE_IF_NOT_FOUND` suy diễn thành công | Kiểm tra chiến lược tra cứu và tính tương đương của điều kiện |
-| `Page` có tổng số sai | Count query thiếu điều kiện hoặc đếm sai do join | So sánh bộ lọc và đơn vị đếm với truy vấn lấy dữ liệu |
-| Truy vấn dự kiến một kết quả nhưng bị lỗi | Dữ liệu thực tế khớp nhiều hàng | Xem lại uniqueness hoặc cách giới hạn có thứ tự |
+| Property not found in derived query | Typo or SQL column name used in method name | Compare against Java properties and actual property paths |
+| `@Query` does not behave as expected | Imported annotation does not belong to the active module | Inspect full package imports and repository type |
+| JPQL reports missing entity or property | Physical table/column names used in JPQL | Distinguish `PurchaseOrder.createdAt` from `purchase_orders.created_at` |
+| Parameter is not bound | Placeholder and `@Param` name mismatch or missing argument | Match every placeholder against the method signature |
+| Named query not found | Wrong name, wrong convention, or declaration not loaded by persistence unit | Check domain name, method name, and declaration source |
+| Added named query but behavior did not change | Direct `@Query` takes precedence in JPA | Determine which query source is actually being used |
+| Repository still runs despite missing named query | `CREATE_IF_NOT_FOUND` succeeded in deriving from name | Check lookup strategy and condition equivalence |
+| `Page` has wrong total count | Count query missing filters or miscounting due to joins | Compare filters and counting unit with the data query |
+| Single-result query fails | Actual data matches multiple rows | Review uniqueness or ordered limiting |
 
-Cách cô lập vấn đề nên đi từ hợp đồng của phương thức: đang dùng module nào, truy vấn lấy từ nguồn nào, tham số nào được bind, kỳ vọng bao nhiêu kết quả và framework thực sự gửi gì tới kho dữ liệu. Chỉ đọc tên phương thức sẽ không đủ để chẩn đoán một phương thức có khai báo riêng.
+Isolating an issue should start from the method contract: which module is in use, which source provides the query, which parameters are bound, how many results are expected, and what the framework actually sends to the data store. Reading only the method name is not enough to diagnose a method that has a custom declaration.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài 1: Chọn cách biểu đạt
+### Exercise 1: Choosing an Expression Style
 
-Với từng yêu cầu, chọn một điểm bắt đầu và giải thích:
+For each requirement, pick a starting point and explain why:
 
-1. Tìm đơn hàng theo `customerEmail`, không phân biệt hoa thường.
-2. Tìm đơn có trạng thái `PAID`, tổng tiền từ một ngưỡng cho trước, đồng thời thỏa `(email = :email OR createdAt >= :since)`.
-3. Một persistence unit JPA đã có truy vấn `PurchaseOrder.findForReview`; cần đưa truy vấn này qua repository.
+1. Find orders by `customerEmail`, case-insensitively.
+2. Find orders with status `PAID`, total above a given threshold, and satisfying `(email = :email OR createdAt >= :since)`.
+3. A JPA persistence unit already has the query `PurchaseOrder.findForReview`; it needs to be exposed through the repository.
 
-Gợi ý đáp án:
+Answer hints:
 
-- Yêu cầu 1 phù hợp với `findByCustomerEmailIgnoreCase`, sau khi xác nhận ngữ nghĩa so sánh và khả năng hỗ trợ của module.
-- Yêu cầu 2 nên thể hiện rõ dấu ngoặc bằng truy vấn khai báo hoặc một API dựng điều kiện phù hợp. Nếu dùng JPQL, `OrderStatus.PAID` có thể được truyền thành tham số enum thay vì ghép chuỗi.
-- Yêu cầu 3 phù hợp với named query theo quy ước hoặc một tham chiếu tên tường minh. Cần giữ đúng hợp đồng tham số của khai báo hiện có.
+- Requirement 1 fits `findByCustomerEmailIgnoreCase`, after confirming comparison semantics and module support.
+- Requirement 2 should express parentheses explicitly with a declared query or an appropriate criteria-building API. If using JPQL, `OrderStatus.PAID` can be passed as an enum parameter instead of string concatenation.
+- Requirement 3 fits a convention-based named query or an explicit name reference. Keep the parameter contract of the existing declaration intact.
 
-### Bài 2: Dự đoán chiến lược tra cứu
+### Exercise 2: Predicting Lookup Strategy Outcomes
 
-Giả sử một phương thức truy vấn không có implementation riêng và module hỗ trợ cả ba chiến lược. Điền kết quả cho các trường hợp sau:
+Assume a query method with no custom implementation and a module supporting all three strategies. Fill in the outcome for the following cases:
 
-| Tình huống | Kết quả cần dự đoán |
+| Scenario | Predicted Outcome |
 | --- | --- |
-| `CREATE`, tên phương thức suy diễn hợp lệ | Tạo truy vấn từ tên |
-| `USE_DECLARED_QUERY`, không có khai báo | Thất bại khi phân giải truy vấn |
-| `CREATE_IF_NOT_FOUND`, không có khai báo nhưng tên hợp lệ | Chuyển sang tạo từ tên |
-| `CREATE_IF_NOT_FOUND`, tìm thấy khai báo có lỗi | Không xem fallback là cơ chế bỏ qua lỗi khai báo |
-| `CREATE_IF_NOT_FOUND`, thiếu khai báo và tên không suy diễn được | Thất bại; framework không hiểu ý nghiệp vụ từ tên tự do |
+| `CREATE`, valid derivable method name | Creates query from name |
+| `USE_DECLARED_QUERY`, no declaration | Fails during query resolution |
+| `CREATE_IF_NOT_FOUND`, no declaration, valid name | Falls back to deriving from name |
+| `CREATE_IF_NOT_FOUND`, found declaration with errors | Do not treat fallback as ignoring declaration errors |
+| `CREATE_IF_NOT_FOUND`, missing declaration and unparseable name | Fails; framework cannot infer business intent from free-form names |
 
-### Bài 3: Xác định hành vi cần kiểm thử khi chuyển cách khai báo
+### Exercise 3: Identifying Behaviors to Test When Switching Declaration Style
 
-Chuyển phương thức suy diễn theo trạng thái và thời điểm tạo ở phần 4 sang `@Query` ở phần 5. Khi tích hợp vào một ứng dụng JPA, các kiểm thử có ý nghĩa cần chứng minh:
+Switch the derived method filtering by status and creation time in Section 4 to `@Query` in Section 5. When integrating into a JPA application, meaningful tests should prove that:
 
-1. Đơn khác trạng thái không lọt vào kết quả.
-2. Đơn có `createdAt` bằng đúng `since` được lấy, đơn sớm hơn thì không.
-3. Thứ tự theo `createdAt`, rồi `id`, vẫn đúng khi nhiều đơn trùng thời điểm.
-4. `totalElements` phản ánh cùng bộ lọc với nội dung trang.
-5. Một trang không có kết quả trả nội dung rỗng và metadata phù hợp.
+1. Orders with other statuses do not enter the results.
+2. Orders with `createdAt` equal to `since` are included, while earlier ones are not.
+3. Ordering by `createdAt`, then `id`, remains correct when multiple orders share the same timestamp.
+4. `totalElements` reflects the same filters as the page content.
+5. A page with no matching results returns empty content and appropriate metadata.
 
-Nếu hệ thống chọn named query để thêm điều kiện nghiệp vụ, cần thêm trường hợp chứng minh điều kiện riêng đó thật sự được áp dụng. Chỉ kiểm tra repository khởi tạo thành công không đủ để phát hiện một fallback hợp lệ về kỹ thuật nhưng sai ý định.
+If the system chooses a named query to add a business filter, add a test case proving that extra filter actually takes effect. Checking only that the repository initializes successfully is not enough to catch a technically valid fallback that violates business intent.
 
-## 12. Các điểm cần nhớ
+## 12. Key Takeaways
 
-- Derived query diễn đạt truy vấn qua tên phương thức; sự hỗ trợ toán tử vẫn thuộc module lưu trữ cụ thể.
-- Annotation truy vấn đặt nội dung gần phương thức; cần dùng đúng annotation và ngôn ngữ của module.
-- Named query dùng một định danh để tra cứu khai báo; tên, tham số và nguồn nạp khai báo là một phần của hợp đồng.
-- `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND` quyết định cách tìm nguồn truy vấn, không tự sửa một khai báo sai.
-- Phân trang, sắp xếp, cardinality, projection và các điều kiện nghiệp vụ bắt buộc phải giữ đúng khi thay đổi cách khai báo.
-- Commons cung cấp nền tảng chung; JPQL, named query JPA và khả năng native là những chi tiết phải xét theo module và kho dữ liệu thực tế.
+- Derived queries express queries through method names; operator support still belongs to the specific store module.
+- Annotated queries place query content near the method; use the right annotation and language for the module.
+- Named queries use an identifier to look up a declaration; the name, parameters, and declaration source are part of the contract.
+- `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND` govern how the query source is located, not auto-fixing a broken declaration.
+- Pagination, sorting, cardinality, projections, and mandatory business filters must remain accurate when changing declaration styles.
+- Commons provides the shared foundation; JPQL, JPA named queries, and native capabilities are details to evaluate per module and actual data store.

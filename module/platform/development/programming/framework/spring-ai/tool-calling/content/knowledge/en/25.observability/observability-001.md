@@ -1,30 +1,30 @@
-# Theo dõi một yêu cầu qua lượt gọi mô hình và các lần thực thi công cụ
+# Tracing a Request Across Model Calls and Tool Executions
 
-Một yêu cầu tới assistant có thể tạo ra nhiều hoạt động trước khi người dùng thấy câu trả lời. Ứng dụng gửi câu hỏi cho mô hình, mô hình yêu cầu tra cứu đơn hàng và giao vận, `ToolCallingManager` thực thi hai `ToolCallback`, rồi mô hình nhận kết quả để tổng hợp câu trả lời. Nếu câu trả lời chậm hoặc sai, chỉ xem thời gian xử lý của HTTP endpoint sẽ không biết phần nào gây ra vấn đề.
+A single request to an assistant can trigger multiple activities before the user sees an answer. The application sends a question to the model, the model requests order and shipping lookups, `ToolCallingManager` executes two `ToolCallback`s, and then the model receives the results to synthesize an answer. If the answer is slow or wrong, looking only at the HTTP endpoint's processing time will not reveal which part caused the issue.
 
-Spring AI 2.x tích hợp với **Micrometer Observation** trong hệ sinh thái Spring để ghi nhận metrics, traces và kết nối log với trace. Trong **SPRING_AI_TOOL_CALLING**, mô hình chỉ tạo tool call; ứng dụng chịu trách nhiệm thực thi callback, kiểm tra quyền, xử lý lỗi và điều phối các lượt tiếp theo. Muốn quan sát đầy đủ, cần đo cả **yêu cầu tổng thể**, **mỗi lượt gọi mô hình**, **mỗi lần thực thi công cụ** và **các bước nghiệp vụ bên trong callback**.
+Spring AI 2.x integrates with **Micrometer Observation** in the Spring ecosystem to record metrics, traces, and correlate logs with traces. In **SPRING_AI_TOOL_CALLING**, the model only generates tool calls; the application is responsible for executing callbacks, checking permissions, handling errors, and orchestrating subsequent turns. For full observability, you need to measure the **overall request**, **each model call**, **each tool execution**, and **the business steps inside the callback**.
 
-Bài học dùng API của Spring AI **2.1.0** làm mốc. Ta sẽ theo dõi một yêu cầu từ khi vào `ChatClient` đến khi có kết quả cuối, phân biệt trace/span/metric/log, nối correlation ID xuyên các lớp, cấu hình Micrometer/OpenTelemetry, quan sát vòng lặp `ToolCallingAdvisor`, xử lý streaming, đo token và bảo vệ thông tin nhạy cảm trong telemetry.
+This lesson uses the Spring AI **2.1.0** API as a baseline. We will trace a request from entering `ChatClient` to the final result, distinguish trace/span/metric/log, propagate correlation IDs across layers, configure Micrometer/OpenTelemetry, observe the `ToolCallingAdvisor` loop, handle streaming, measure tokens, and protect sensitive information in telemetry.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ lại đường đi của một yêu cầu qua `ChatClient`, advisor, `ChatModel`, `ToolCallingManager` và callback.
-- Phân biệt `traceId`, `spanId`, `requestId`, `conversationId` và `toolCallId`.
-- Đọc các observation `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `spring.ai.tool`.
-- Tạo span ở tầng workflow và truyền thông tin tương quan vào `ToolContext`.
-- Quan sát từng iteration mà vẫn giữ vòng lặp tự động của `ToolCallingAdvisor`.
-- Theo dõi latency, token usage, lỗi, retry, số tool call và kết quả nghiệp vụ.
-- Xử lý correlation trong streaming, tác vụ bất đồng bộ và pause/resume.
-- Kiểm thử telemetry mà không cần gọi model provider thật hoặc xuất dữ liệu nhạy cảm.
+- Map out the path of a request through `ChatClient`, advisors, `ChatModel`, `ToolCallingManager`, and callbacks.
+- Distinguish `traceId`, `spanId`, `requestId`, `conversationId`, and `toolCallId`.
+- Read the `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, and `spring.ai.tool` observations.
+- Create workflow-level spans and pass correlation info into `ToolContext`.
+- Observe individual iterations while preserving the automatic loop of `ToolCallingAdvisor`.
+- Track latency, token usage, errors, retries, tool call counts, and business outcomes.
+- Handle correlation in streaming, asynchronous tasks, and pause/resume flows.
+- Test telemetry without calling a real model provider or exporting sensitive data.
 
-## 1. Một yêu cầu có thể chứa nhiều lượt mô hình
+## 1. A Single Request Can Contain Multiple Model Turns
 
-Người dùng hỏi: “Đơn hàng ORD-104 đang giao tới đâu và đã thanh toán chưa?”. Ứng dụng có hai công cụ `orders_get_status` và `payments_get_status`.
+The user asks: "Where is order ORD-104 in transit and has it been paid?". The application has two tools: `orders_get_status` and `payments_get_status`.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as HTTP / Application Service
     participant C as ChatClient + Advisors
     participant M as ChatModel
@@ -32,107 +32,107 @@ sequenceDiagram
     participant O as Order Tool
     participant P as Payment Tool
 
-    U->>H: Câu hỏi
+    U->>H: Question
     H->>C: prompt().call()
-    C->>M: Lượt mô hình 1 + tool definitions
-    M-->>C: ToolCall order-1 và payment-2
+    C->>M: Model turn 1 + tool definitions
+    M-->>C: ToolCall order-1 and payment-2
     C->>TM: executeToolCalls(...)
     TM->>O: orders_get_status
-    O-->>TM: Đang vận chuyển
+    O-->>TM: In transit
     TM->>P: payments_get_status
-    P-->>TM: Đã thanh toán
-    TM-->>C: Tool responses có ID tương ứng
-    C->>M: Lượt mô hình 2 + tool responses
-    M-->>C: Câu trả lời cuối
+    P-->>TM: Paid
+    TM-->>C: Tool responses with matching IDs
+    C->>M: Model turn 2 + tool responses
+    M-->>C: Final answer
     C-->>H: Final ChatResponse
-    H-->>U: Hiển thị kết quả
+    H-->>U: Display result
 ```
 
-Về mặt logic, đây là **một request ứng dụng**, **hai model calls** và **hai tool executions**. Một lần gọi `ChatClient.call()` không đồng nghĩa chỉ có một request đến nhà cung cấp mô hình. Nếu callback lại gọi thêm service HTTP hoặc database, các lần truy cập đó cũng ảnh hưởng tới thời gian tổng.
+Logically, this is **one application request**, **two model calls**, and **two tool executions**. A single `ChatClient.call()` invocation does not mean only one request to the model provider. If a callback also calls additional HTTP services or databases, those accesses also affect total latency.
 
-`DefaultToolCallingManager` của Spring AI xử lý các tool call trong một batch theo thứ tự; việc mô hình trả hai call trong một response không tự làm callback chạy song song. Khi đọc timeline, cần xem các khoảng thời gian nối tiếp, lồng nhau và song song theo thực tế, không cộng mọi span duration một cách máy móc.
+Spring AI's `DefaultToolCallingManager` processes tool calls within a batch sequentially; the model returning two calls in a single response does not automatically make callbacks run in parallel. When reading a timeline, examine sequential, nested, and parallel intervals according to actual execution rather than mechanically summing all span durations.
 
-## 2. Trace, span, metric và log giải quyết bài toán gì?
+## 2. What Problems Do Trace, Span, Metric, and Log Solve?
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| **Trace** | Một yêu cầu đi qua những bước nào? | Request → model 1 → tool A → tool B → model 2 |
-| **Span** | Một bước mất bao lâu và có liên quan tới bước nào? | `gen_ai.client.operation` hoặc `spring.ai.tool` |
-| **Metric** | Hệ thống hoạt động ra sao trên nhiều request? | P95 latency, tổng token, số lỗi tool theo tên |
-| **Log** | Sự kiện chi tiết nào đã xảy ra? | Tool A trả `NOT_FOUND`, proposal bị từ chối |
-| **Business event** | Hành động nghiệp vụ nào được phép, thực hiện hoặc bị từ chối? | `REFUND_APPROVED`, `PERMISSION_DENIED` |
+| **Trace** | Which steps did a request go through? | Request → model 1 → tool A → tool B → model 2 |
+| **Span** | How long did a step take and how does it relate to other steps? | `gen_ai.client.operation` or `spring.ai.tool` |
+| **Metric** | How is the system performing across many requests? | P95 latency, total tokens, tool error count by name |
+| **Log** | What detailed event occurred? | Tool A returned `NOT_FOUND`, proposal rejected |
+| **Business event** | Which business action was allowed, executed, or denied? | `REFUND_APPROVED`, `PERMISSION_DENIED` |
 
-Trace phù hợp khi điều tra **một** yêu cầu cụ thể. Metrics phù hợp với xu hướng và cảnh báo **hàng nghìn** yêu cầu. Log chứa ngữ cảnh giải thích; business audit chứa sự kiện cần truy vết theo yêu cầu nghiệp vụ. Không xem trace hoặc DEBUG log là hệ thống audit lâu dài có tính toàn vẹn.
+Traces are suited for investigating **one** specific request. Metrics are suited for trends and alerting across **thousands** of requests. Logs contain explanatory context; business audits contain events requiring traceability for business compliance. Do not treat traces or DEBUG logs as a durable, tamper-evident audit system.
 
-## 3. Phân biệt các định danh tương quan
+## 3. Distinguishing Correlation Identifiers
 
-Các ID có phạm vi khác nhau:
+Different IDs have different scopes:
 
-| ID | Phạm vi | Ai tạo? | Nên dùng ở đâu? |
+| ID | Scope | Created By | Where Should It Be Used? |
 |---|---|---|---|
-| `traceId` | Một đường thực thi phân tán | Hệ thống tracing | Trace backend, log correlation |
-| `spanId` | Một bước trong trace | Tracing instrumentation | Span và parent/child relationship |
-| `requestId` | Một lần người dùng gửi yêu cầu | Ứng dụng hoặc API gateway | Log, request status, hỗ trợ người dùng |
-| `conversationId` | Nhiều lượt trong cùng hội thoại | Ứng dụng/session memory | Tìm lịch sử, nối nhiều request theo thời gian |
-| `workflowId` | Quy trình có thể pause/resume hoặc chạy nhiều bước | Ứng dụng nghiệp vụ | Checkpoint, audit, điều phối giữa các request |
-| `toolCallId` | Một yêu cầu tool mà mô hình phát ra | Model/provider | Ghép `AssistantMessage.ToolCall` và tool response |
+| `traceId` | One distributed execution path | Tracing system | Trace backend, log correlation |
+| `spanId` | One step within a trace | Tracing instrumentation | Spans and parent/child relationships |
+| `requestId` | One user request submission | Application or API gateway | Logs, request status, user support |
+| `conversationId` | Multiple turns within the same conversation | Application/session memory | History lookup, linking multiple requests over time |
+| `workflowId` | A process that can pause/resume or span multiple steps | Business application | Checkpoints, audit, cross-request orchestration |
+| `toolCallId` | One tool request emitted by the model | Model/provider | Pairing `AssistantMessage.ToolCall` and tool response |
 
-Một `conversationId` có thể chứa nhiều `requestId` và **nhiều trace**. Một tool call có thể thuộc một iteration cụ thể, nhưng `toolCallId` không phải `traceId`. Đừng dùng ID do mô hình tự tạo để thay thế danh tính caller hoặc bằng chứng quyền truy cập.
+A single `conversationId` can contain many `requestId`s and **many traces**. A tool call may belong to a specific iteration, but `toolCallId` is not a `traceId`. Never use a model-generated ID as a substitute for caller identity or proof of access permission.
 
-Với công cụ nhạy cảm, correlation ID nên là mã opaque do server sinh hoặc đã được gateway xác thực. Tránh ghi user ID, email, nội dung câu hỏi hoặc tenant ID thô làm tên metric hay nhãn có cardinality cao.
+For sensitive tools, correlation IDs should be opaque server-generated IDs or gateway-validated identifiers. Avoid recording raw user IDs, emails, question contents, or raw tenant IDs as metric names or high-cardinality labels.
 
-## 4. Cây span minh họa cho một yêu cầu
+## 4. Illustrative Span Tree for a Request
 
-Khi hệ thống tracing và các thành phần được cấu hình đúng, giao diện trace có thể hiển thị một cấu trúc tương tự:
+When the tracing system and components are properly configured, the trace UI may display a structure like this:
 
 ```text
 HTTP POST /assistant/ask                     traceId=T
 └── app.ai.request                          workflow=order_status
-    └── spring.ai.chat.client               một lần gọi ChatClient
+    └── spring.ai.chat.client               single ChatClient invocation
         └── spring.ai.advisor               ToolCallingAdvisor
-            ├── gen_ai.client.operation     model lượt 1
+            ├── gen_ai.client.operation     model turn 1
             ├── spring.ai.tool              orders_get_status, id=order-1
-            │   └── HTTP / DB               truy cập dịch vụ đơn hàng
+            │   └── HTTP / DB               order service access
             ├── spring.ai.tool              payments_get_status, id=payment-2
-            │   └── HTTP / DB               truy cập dịch vụ thanh toán
-            └── gen_ai.client.operation     model lượt 2
+            │   └── HTTP / DB               payment service access
+            └── gen_ai.client.operation     model turn 2
 ```
 
-Đây là **sơ đồ khái niệm**, không phải cam kết về chính xác số lượng span hay thứ tự parent của mọi adapter. Các advisor tạo span lồng nhau, một tool có thể gọi service khác, và streaming/SDK có thể chuyển thread làm thay đổi cấu trúc trace. Hãy xác minh cấu trúc thực tế bằng backend tracing của ứng dụng.
+This is a **conceptual diagram**, not a guarantee of the exact span count or parent ordering for every adapter. Advisors create nested spans, a tool may call other services, and streaming/SDKs may switch threads, altering the trace structure. Verify the actual structure using your application's tracing backend.
 
-Một request mất 3 giây không thể được giải thích bằng cách cộng tất cả span duration: span cha thường bao gồm thời gian của span con. Để xác định điểm chậm, hãy nhìn timeline/waterfall và thời gian xử lý riêng của từng hoạt động.
+A 3-second request cannot be explained by adding up all span durations: parent spans usually include the duration of their child spans. To pinpoint bottlenecks, look at the timeline/waterfall and each operation's self-time.
 
-## 5. Các observation chuẩn Spring AI 2.1.0
+## 5. Standard Spring AI 2.1.0 Observations
 
-Spring AI cung cấp những observation chính dưới đây:
+Spring AI provides the following core observations:
 
-| Observation | Thời điểm | Thông tin cần xem |
+| Observation | When | Information to Inspect |
 |---|---|---|
-| `spring.ai.chat.client` | Mỗi lần gọi `ChatClient.call()` hoặc `stream()` | Thời gian tổng của client và advisor chain |
-| `spring.ai.advisor` | Khi chạy từng advisor | Tên/order advisor, thời gian gồm các advisor bên trong |
-| `gen_ai.client.operation` | Mỗi lần gọi `ChatModel.call()` hoặc `stream()` | Provider, model, usage, finish reason và latency |
-| `spring.ai.tool` | Khi callback thực thi trong tool calling | Tên công cụ, tool call ID, duration và trace context |
+| `spring.ai.chat.client` | Every `ChatClient.call()` or `stream()` call | Total duration of the client and advisor chain |
+| `spring.ai.advisor` | When each advisor runs | Advisor name/order, duration including inner advisors |
+| `gen_ai.client.operation` | Every `ChatModel.call()` or `stream()` call | Provider, model, usage, finish reason, and latency |
+| `spring.ai.tool` | When a callback executes during tool calling | Tool name, tool call ID, duration, and trace context |
 
-Một số thuộc tính cụ thể từ convention mặc định:
+Some specific attributes from the default conventions:
 
-| Span/metric | Key | Ý nghĩa |
+| Span/Metric | Key | Meaning |
 |---|---|---|
-| ChatClient | `spring.ai.chat.client.stream` | Có đang dùng streaming hay không |
-| ChatClient | `spring.ai.chat.client.conversation.id` | ID hội thoại nếu dùng memory và có cung cấp |
-| ChatClient | `spring.ai.chat.client.tool.names` | Tên công cụ được cung cấp cho client |
-| Advisor | `spring.ai.advisor.name` | Tên advisor |
-| ChatModel | `gen_ai.system` | Nhà cung cấp model |
-| ChatModel | `gen_ai.request.model` | Model được yêu cầu |
-| ChatModel | `gen_ai.response.finish_reasons` | Lý do model kết thúc mỗi generation |
-| ChatModel | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | Token của model exchange |
-| Tool | `spring.ai.tool.definition.name` | Tên callback |
-| Tool | `spring.ai.tool.call.id` | ID tool call do model trả về |
+| ChatClient | `spring.ai.chat.client.stream` | Whether streaming is used |
+| ChatClient | `spring.ai.chat.client.conversation.id` | Conversation ID if memory is used and provided |
+| ChatClient | `spring.ai.chat.client.tool.names` | Names of tools provided to the client |
+| Advisor | `spring.ai.advisor.name` | Advisor name |
+| ChatModel | `gen_ai.system` | Model provider |
+| ChatModel | `gen_ai.request.model` | Requested model |
+| ChatModel | `gen_ai.response.finish_reasons` | Reason the model finished each generation |
+| ChatModel | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | Tokens of the model exchange |
+| Tool | `spring.ai.tool.definition.name` | Callback name |
+| Tool | `spring.ai.tool.call.id` | Tool call ID returned by the model |
 
-Trong convention, các thuộc tính **low-cardinality** có thể xuất hiện ở metrics và traces; **high-cardinality** được dành cho traces. `spring.ai.tool.call.id`, `conversationId`, `requestId`, raw arguments hoặc tên tài nguyên cá biệt không nên trở thành tag của một time series có số tổ hợp không giới hạn.
+By convention, **low-cardinality** attributes can appear in metrics and traces; **high-cardinality** attributes are reserved for traces. `spring.ai.tool.call.id`, `conversationId`, `requestId`, raw arguments, or individual resource identifiers should not become tags on a time series with an unbounded number of combinations.
 
-## 6. Cấu hình Micrometer, Actuator và tracing
+## 6. Configuring Micrometer, Actuator, and Tracing
 
-Spring AI dùng observability của Spring. Cần có Actuator, registry hoặc exporter, tracing bridge và một backend để thực sự nhìn thấy dữ liệu. Với Spring Boot **4.x**, Gradle có thể dùng các dependency tương ứng:
+Spring AI uses Spring's observability infrastructure. You need Actuator, a registry or exporter, a tracing bridge, and a backend to actually view the data. With Spring Boot **4.x**, Gradle can use the corresponding dependencies:
 
 ```groovy
 dependencies {
@@ -142,15 +142,15 @@ dependencies {
 }
 ```
 
-Đây là ví dụ cho môi trường Spring Boot 4.x; nếu ứng dụng dùng phiên bản Boot khác, chọn bộ starter/bridge tương ứng với version đó. Cần cấu hình OTLP endpoint/backend như Tempo, Jaeger hoặc OpenTelemetry Collector. Việc có dependency không tự bảo đảm trace đã được xuất thành công.
+This is an example for a Spring Boot 4.x environment; if the application uses a different Boot version, choose the starter/bridge matching that version. You must configure an OTLP endpoint/backend such as Tempo, Jaeger, or OpenTelemetry Collector. Having the dependencies alone does not guarantee traces are successfully exported.
 
-Ví dụ `application.yml` ở môi trường demo:
+Example `application.yml` in a demo environment:
 
 ```yaml
 management:
   tracing:
     sampling:
-      probability: 1.0  # 100% chỉ cho môi trường kiểm thử
+      probability: 1.0  # 100% for testing environments only
   endpoints:
     web:
       exposure:
@@ -172,26 +172,26 @@ spring:
         include-content: false
 ```
 
-Trong production, giảm sampling theo lưu lượng và nhu cầu điều tra. Chỉ mở Actuator endpoint cho mạng/identity phù hợp và cấu hình exporter theo chính sách hạ tầng. Spring Boot hỗ trợ `management.tracing.sampling.probability`; một trace có thể không xuất hiện trong backend khi sampling dưới 100%, nhưng metrics vẫn nên được dùng để đánh giá xu hướng tổng thể.
+In production, reduce sampling according to traffic volume and investigation needs. Only expose Actuator endpoints to appropriate networks/identities and configure exporters according to infrastructure policies. Spring Boot supports `management.tracing.sampling.probability`; a trace may not appear in the backend when sampling is below 100%, but metrics should still be used to evaluate overall trends.
 
-## 7. Các khóa telemetry không nên chứa nội dung nhạy cảm
+## 7. Telemetry Keys That Should Not Contain Sensitive Content
 
-Spring AI **không export prompt/completion và tool arguments/result theo mặc định** vì nội dung có thể chứa dữ liệu cá nhân hoặc bí mật. Những cấu hình dưới đây mặc định `false`:
+Spring AI **does not export prompts/completions and tool arguments/results by default** because the content may contain personal data or secrets. These settings default to `false`:
 
-| Property | Nếu bật sẽ làm gì? |
+| Property | What Does Enabling It Do? |
 |---|---|
-| `spring.ai.chat.client.observations.log-prompt` | Ghi prompt của ChatClient |
-| `spring.ai.chat.client.observations.log-completion` | Ghi completion của ChatClient |
-| `spring.ai.chat.observations.log-prompt` | Ghi prompt của ChatModel |
-| `spring.ai.chat.observations.log-completion` | Ghi completion của ChatModel |
-| `spring.ai.chat.observations.include-error-logging` | Bổ sung nội dung log lỗi của model |
-| `spring.ai.tools.observations.include-content` | Đưa tool arguments và result vào observation |
+| `spring.ai.chat.client.observations.log-prompt` | Logs the ChatClient prompt |
+| `spring.ai.chat.client.observations.log-completion` | Logs the ChatClient completion |
+| `spring.ai.chat.observations.log-prompt` | Logs the ChatModel prompt |
+| `spring.ai.chat.observations.log-completion` | Logs the ChatModel completion |
+| `spring.ai.chat.observations.include-error-logging` | Includes model error log content |
+| `spring.ai.tools.observations.include-content` | Includes tool arguments and results in observations |
 
-Không bật các cờ này đại trà ở production để gỡ lỗi nhanh. Nếu cần chẩn đoán một trường hợp được phép, hãy dùng môi trường cách ly, dữ liệu giả hoặc redaction ở nguồn, sampling giới hạn và thời gian lưu ngắn. Không log nguyên `ToolContext`, header `Authorization`, cookie, nội dung RAG, thông tin thanh toán hoặc câu hỏi người dùng mặc định.
+Do not enable these flags broadly in production for quick debugging. If you must diagnose an authorized case, use an isolated environment, synthetic data or source-level redaction, limited sampling, and short retention. Never log raw `ToolContext`, `Authorization` headers, cookies, RAG content, payment details, or user questions by default.
 
-## 8. Tạo một span nghiệp vụ bao quanh `ChatClient`
+## 8. Creating a Business Span Around `ChatClient`
 
-Span ứng dụng giúp trả lời một yêu cầu thuộc workflow nào và toàn bộ thời gian xử lý (bao gồm logic ngoài Spring AI) ra sao. Dùng `ObservationRegistry` của Micrometer:
+An application span helps answer which workflow a request belongs to and what the total processing time is (including logic outside Spring AI). Use Micrometer's `ObservationRegistry`:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -233,13 +233,13 @@ public class OrderAssistant {
 }
 ```
 
-`app.ai.request` là tên observation tự định nghĩa; `workflow=order_lookup` là nhãn có số giá trị giới hạn. `requestKey` là ID riêng của ứng dụng, được đưa xuống callback bằng `ToolContext` để tương quan log/audit, **không** dùng làm metric label. Khi request đến qua HTTP đã được Spring Boot instrument, observation ứng dụng có thể nằm trong trace HTTP đang hoạt động.
+`app.ai.request` is a custom observation name; `workflow=order_lookup` is a low-cardinality label. `requestKey` is an application-specific ID passed down to callbacks via `ToolContext` to correlate logs/audits, **not** used as a metric label. When a request arrives over HTTP instrumented by Spring Boot, the application observation can join the active HTTP trace.
 
-Ví dụ trên dùng `.call()` blocking. Với `.stream()`, không đặt một `Flux` lazy vào `Observation.observe(() -> flux)` rồi coi span đã đo toàn bộ thời gian: phương thức có thể kết thúc trước lúc subscription chạy. Phải gắn lifecycle quan sát với **subscription, completion, error và cancel** của Flux.
+The example above uses blocking `.call()`. With `.stream()`, do not wrap a lazy `Flux` inside `Observation.observe(() -> flux)` and assume the span measures the full duration: the method may return before subscription runs. You must bind the observation lifecycle to the Flux's **subscription, completion, error, and cancellation**.
 
-## 9. Truyền correlation ID tới callback qua `ToolContext`
+## 9. Passing Correlation IDs to Callbacks via `ToolContext`
 
-`ToolContext` là dữ liệu ứng dụng đưa tới callback nhưng không đưa cho mô hình như tool arguments. Nó phù hợp để truyền `requestKey`, principal đã xác thực và metadata phục vụ audit:
+`ToolContext` is application data passed to callbacks without being exposed to the model as tool arguments. It is suitable for passing `requestKey`, the authenticated principal, and audit metadata:
 
 ```java
 @Component
@@ -256,16 +256,16 @@ public class OrderReadTools {
 
     @Tool(
         name = "orders_get_status",
-        description = "Tra cứu trạng thái đơn hàng trong phạm vi người gọi có quyền xem"
+        description = "Look up order status within the scope the caller is authorized to view"
     )
     public OrderStatusView getStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext context) {
 
         String requestKey = (String) context.getContext().get("requestKey");
         CallerContext caller = (CallerContext) context.getContext().get("caller");
 
-        // Service luôn xác thực lại quyền trên đơn hàng, không tin model arguments.
+        // The service always re-verifies permission on the order, never trusting model arguments.
         OrderStatusView result = orderService.getVisibleStatus(orderId, caller);
         log.info("tool=orders_get_status requestKey={} outcome=SUCCESS", requestKey);
         return result;
@@ -273,11 +273,11 @@ public class OrderReadTools {
 }
 ```
 
-Không để mô hình tự truyền `traceId`, `tenantId`, `role` hoặc `requestKey` trong input schema để phục vụ phân quyền. Tracing ID có thể được phát từ Micrometer Tracing; `requestKey` của ứng dụng chỉ là ID bổ sung để tìm log và nối sang workflow store. Thao tác đọc trạng thái vẫn phải kiểm tra quyền, kể cả khi được model đề xuất hợp lệ.
+Do not let the model pass `traceId`, `tenantId`, `role`, or `requestKey` in the input schema for authorization purposes. Tracing IDs can be emitted by Micrometer Tracing; the application's `requestKey` is only an auxiliary ID for finding logs and linking to a workflow store. Read operations must still check permissions even when validly proposed by the model.
 
-## 10. Lấy trace ID phục vụ điều tra
+## 10. Retrieving the Trace ID for Investigation
 
-Nếu Micrometer Tracing đã được cấu hình, có thể lấy trace hiện tại để ghi trong một sự kiện log có cấu trúc:
+If Micrometer Tracing is configured, you can retrieve the current trace to include in a structured log event:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -289,19 +289,19 @@ public String currentTraceId(Tracer tracer) {
 }
 ```
 
-`currentSpan()` có thể là `null`, ví dụ khi không có trace hiện hành, propagation bị mất hoặc test không bật tracer. Không tự tạo giá trị `traceId` giả rồi gắn vào context như một trace hợp lệ. Spring Boot có thể đưa trace/span ID vào log correlation khi tracing được cấu hình; hãy kiểm tra format log thực tế trước khi viết middleware bổ sung.
+`currentSpan()` can be `null`, for example when there is no active trace, propagation was lost, or tests do not enable a tracer. Do not generate a fake `traceId` value and attach it to the context as if it were a valid trace. Spring Boot can automatically include trace/span IDs in log correlation when tracing is configured; check your actual log format before writing custom middleware.
 
-Một ID dễ tìm trong log giúp liên kết các bước, nhưng **nó không tự tạo ra parent-child span**. Muốn có distributed trace thực, phải có observation/tracing context được propagate đúng giữa các thread và qua HTTP.
+A searchable ID in logs helps link steps together, but **it does not automatically create parent-child spans**. To get a real distributed trace, observation/tracing context must be properly propagated across threads and over HTTP.
 
-## 11. Theo dõi từng iteration trong vòng lặp tự động
+## 11. Tracking Each Iteration in the Automatic Loop
 
-`ToolCallingAdvisor` là recursive advisor. Nó tự gửi tool definitions tới model, nhận tool call, gọi `ToolCallingManager`, cập nhật conversation history rồi gọi model tiếp. Thứ tự mặc định là `Ordered.HIGHEST_PRECEDENCE + 300`.
+`ToolCallingAdvisor` is a recursive advisor. It automatically sends tool definitions to the model, receives tool calls, invokes `ToolCallingManager`, updates conversation history, and calls the model again. Its default order is `Ordered.HIGHEST_PRECEDENCE + 300`.
 
-Advisor nằm **trước** `ToolCallingAdvisor` chạy quanh toàn bộ vòng lặp; advisor nằm **sau** (có order lớn hơn) được gọi lại ở từng iteration. Đặt một advisor quan sát ở order `HIGHEST_PRECEDENCE + 400` để đo mỗi model round mà không cần tắt vòng lặp tự động.
+Advisors placed **before** `ToolCallingAdvisor` run around the entire loop; advisors placed **after** it (with a higher order value) are invoked again on each iteration. Place an observability advisor at order `Ordered.HIGHEST_PRECEDENCE + 400` to measure each model round without disabling the automatic loop.
 
-`spring.ai.advisor` đã đo thời gian advisor. Chỉ thêm metric riêng khi cần biểu diễn outcome của từng vòng (`tool_calls`, `final`, `empty`, `error`) hoặc theo dõi chỉ tiêu nghiệp vụ đặc biệt.
+`spring.ai.advisor` already measures advisor duration. Add custom metrics only when you need to represent each round's outcome (`tool_calls`, `final`, `empty`, `error`) or track specialized business metrics.
 
-## 12. Ví dụ `CallAdvisor` đo từng lượt
+## 12. Example `CallAdvisor` Measuring Each Turn
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -354,7 +354,7 @@ public final class RoundMetricsAdvisor implements CallAdvisor {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -362,90 +362,90 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ```
 
-Với vị trí này, `RoundMetricsAdvisor` quan sát phần chain bên trong tại **mỗi model round**. Metric `app.ai.round.duration` bao gồm phần advisor/model downstream mà nó bao quanh, không phải một phép đo độc lập chính xác chỉ của HTTP model. Để xem thời gian model thuần theo instrumentation, dùng span `gen_ai.client.operation`.
+In this position, `RoundMetricsAdvisor` observes the inner chain on **each model round**. The `app.ai.round.duration` metric includes downstream advisors/models that it wraps, rather than being an isolated measurement of just the model HTTP call. To view pure model time per instrumentation, inspect the `gen_ai.client.operation` span.
 
-Ví dụ chỉ triển khai `CallAdvisor` cho blocking mode. Nếu ứng dụng dùng `.stream()`, cần triển khai thêm `StreamAdvisor`; bộ đếm vòng phải ghi khi một iteration **hoàn tất**, thay vì tăng một lần cho mỗi streaming chunk.
+The example only implements `CallAdvisor` for blocking mode. If the application uses `.stream()`, you must also implement `StreamAdvisor`; the round counter must record when an iteration **completes**, rather than incrementing once per streaming chunk.
 
-## 13. Theo dõi tool call riêng với lượt mô hình
+## 13. Tracking Tool Calls Separately from Model Turns
 
-`spring.ai.tool` span đo việc thực thi công cụ. Trong trace, các key hữu ích gồm `spring.ai.tool.definition.name` và `spring.ai.tool.call.id`; có thể xem duration và exception nếu callback báo lỗi.
+The `spring.ai.tool` span measures tool execution. In traces, useful keys include `spring.ai.tool.definition.name` and `spring.ai.tool.call.id`; you can inspect duration and exceptions if the callback fails.
 
-Không dùng `spring.ai.tool.call.id` làm low-cardinality metric label vì mỗi lượt thường tạo ID mới. Dùng tên công cụ và nhóm outcome như `success`, `business_rejected`, `timeout`, `permission_denied` ở một metric ứng dụng có giá trị giới hạn.
+Do not use `spring.ai.tool.call.id` as a low-cardinality metric label because every turn usually generates a new ID. Use the tool name and outcome categories such as `success`, `business_rejected`, `timeout`, `permission_denied` in a bounded application metric.
 
-Ví dụ một callback trả `NOT_FOUND` là **một lần thực thi thành công về mặt kỹ thuật** nhưng kết quả nghiệp vụ là không tìm thấy. Nếu chỉ dựa vào exception hoặc HTTP status, dashboard có thể xem nó là `success`. Hãy đo cả hai khía cạnh:
+For example, a callback returning `NOT_FOUND` is **a technically successful execution**, yet the business outcome is not found. If you rely solely on exceptions or HTTP status, dashboards may classify it as `success`. Measure both dimensions:
 
-| Kết quả | Technical status | Business outcome |
+| Result | Technical Status | Business Outcome |
 |---|---|---|
-| Đơn hàng được tìm thấy | `success` | `found` |
-| Đơn hàng không tồn tại | `success` | `not_found` |
-| Người gọi không có quyền | `denied` hoặc exception | `permission_denied` |
-| Service ngoài timeout | `error` | `temporarily_unavailable` |
-| Người dùng không phê duyệt tool | Tool chưa chạy | `approval_denied` |
+| Order found | `success` | `found` |
+| Order does not exist | `success` | `not_found` |
+| Caller lacks permission | `denied` or exception | `permission_denied` |
+| External service timeout | `error` | `temporarily_unavailable` |
+| User declined tool approval | Tool did not run | `approval_denied` |
 
-Khi `ToolExecutionExceptionProcessor` chuyển lỗi callback thành một chuỗi trả cho mô hình, request vẫn có thể kết thúc bằng câu trả lời bình thường. Do đó, chỉ đo HTTP response 200 hoặc exception của `ChatClient` sẽ bỏ sót một số lỗi tool. Cần phát sự kiện outcome ở service/adapter hoặc ở nơi xử lý kết quả, không suy luận hoàn toàn từ câu trả lời cuối.
+When `ToolExecutionExceptionProcessor` converts a callback error into a string returned to the model, the request may still finish with a normal answer. Therefore, checking only HTTP 200 responses or `ChatClient` exceptions will miss some tool errors. Emit outcome events in the service/adapter or wherever results are processed, rather than inferring everything from the final answer.
 
-## 14. Đo token qua nhiều model calls
+## 14. Measuring Tokens Across Multiple Model Calls
 
-Mỗi lần gọi model có thể tiêu thụ input/output tokens. Spring AI 2.1.0 dùng metric:
+Each model call can consume input/output tokens. Spring AI 2.1.0 uses the metric:
 
 ```text
 gen_ai.client.token.usage
 ```
 
-Metric này đo token theo **từng lần gọi `ChatModel`**. Trong trace, các key có thể gồm `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens`; thông tin cache input tokens có thể xuất hiện nếu provider cung cấp.
+This metric measures tokens **per `ChatModel` call**. In traces, keys can include `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens`; cached input token details may appear if provided by the provider.
 
-Với vòng lặp có hai model calls, tổng chi phí hội thoại không thể suy từ lượt cuối. `ToolCallingAdvisor` trong Spring AI 2.1.0 **cộng dồn token usage** của các lượt để `ChatResponse` cuối phản ánh tổng của vòng lặp, thay vì chỉ lượt cuối. Các recursive advisor tùy chỉnh cũng cần tích lũy usage; Spring AI cung cấp `UsageAccumulator` cho mục đích này.
+For a loop with two model calls, total conversation cost cannot be inferred from the final turn. `ToolCallingAdvisor` in Spring AI 2.1.0 **accumulates token usage** across turns so the final `ChatResponse` reflects the total for the loop rather than only the last turn. Custom recursive advisors also need to accumulate usage; Spring AI provides `UsageAccumulator` for this purpose.
 
-Nếu tự điều phối bằng `ChatModel` và `ToolCallingManager`, ứng dụng phải tự tổng hợp usage qua các lần gọi. Khi provider không trả usage hoặc streaming kết thúc bất thường, đánh dấu dữ liệu thiếu hoặc ước lượng riêng có nguồn rõ ràng; không tự coi số token thiếu là 0.
+If orchestrating manually with `ChatModel` and `ToolCallingManager`, the application must aggregate usage across calls itself. When a provider does not return usage or streaming ends abnormally, mark the data as missing or record a clearly labeled separate estimate; never treat missing token counts as 0.
 
-**Chi phí tiền** còn phụ thuộc model, bảng giá theo thời gian, cached input, output và chính sách nhà cung cấp. Hãy lưu model identifier và thời điểm áp giá ở tầng billing/reporting. Không gửi raw prompt chỉ để tính chi phí nếu usage do provider đã có.
+**Monetary cost** also depends on the model, time-varying pricing tables, cached input, output, and provider policies. Store the model identifier and pricing timestamp in the billing/reporting layer. Do not store raw prompts just to calculate costs if provider usage is already available.
 
-## 15. Đọc span theo timeline, tránh cộng trùng thời gian
+## 15. Reading Spans by Timeline, Avoiding Double Counting
 
-Ví dụ timeline minh họa cho một request 3.8 giây:
+Illustrative timeline for a 3.8-second request:
 
-| Mốc | Hoạt động | Khoảng thời gian |
+| Interval | Activity | Duration |
 |---|---|---:|
 | 0–1.1 s | Model round 1 | 1.1 s |
 | 1.1–1.5 s | `orders_get_status` | 0.4 s |
 | 1.5–2.3 s | `payments_get_status` | 0.8 s |
 | 2.3–3.6 s | Model round 2 | 1.3 s |
-| 3.6–3.8 s | Chuẩn bị và trả HTTP response | 0.2 s |
+| 3.6–3.8 s | Preparing and returning HTTP response | 0.2 s |
 
-Các con số trên là giả định để luyện đọc waterfall. `spring.ai.chat.client` có thể bao trùm nhiều bước trên, còn `spring.ai.advisor` lồng trong nó. Không cộng duration của chúng vào tổng một lần nữa.
+These numbers are hypothetical for practicing waterfall reading. `spring.ai.chat.client` may enclose many of these steps, with `spring.ai.advisor` nested inside it. Do not add their durations into the total a second time.
 
-Nếu thấy p95 latency tăng, hãy kiểm tra:
+If p95 latency increases, check:
 
-1. Số model rounds trong một request có tăng không?
-2. Thời gian model round tăng, hay callback/backend chậm?
-3. Có nhiều retry, timeout hoặc call limit hits không?
-4. Tool response quá lớn khiến model input tokens của lượt tiếp theo tăng không?
-5. Có thread pool/HTTP connection pool bị nghẽn không?
+1. Has the number of model rounds per request increased?
+2. Did model round time increase, or are callbacks/backends slow?
+3. Are there more retries, timeouts, or call limit hits?
+4. Are tool responses too large, inflating model input tokens on the next turn?
+5. Is a thread pool or HTTP connection pool saturated?
 
-Trace chỉ cho biết tương quan và thời gian; để chứng minh nguyên nhân, đối chiếu metrics, log và chỉ số downstream.
+Traces only show correlation and timing; to prove root cause, cross-reference metrics, logs, and downstream indicators.
 
-## 16. Streaming: đếm completion, không đếm chunk như request
+## 16. Streaming: Count Completions, Not Chunks as Requests
 
-Với `ChatClient.stream()`, một request có thể phát hàng trăm chunk. Chúng là các phần của cùng một model exchange, không phải hàng trăm model calls.
+With `ChatClient.stream()`, a single request can emit hundreds of chunks. They are parts of the same model exchange, not hundreds of model calls.
 
-Các mốc có ích cho streaming:
+Useful milestones for streaming:
 
-- `request_received`: ứng dụng bắt đầu xử lý.
-- `model_round_started`: bắt đầu một round.
-- `first_token`: nhận chunk text đầu tiên (time to first token, TTFT).
-- `tool_call_complete`: mô hình đã phát tool call hoàn chỉnh.
-- `tool_execution_started` và `tool_execution_finished`.
-- `stream_completed`, `stream_error` hoặc `stream_cancelled`.
+- `request_received`: the application starts processing.
+- `model_round_started`: a round begins.
+- `first_token`: first text chunk received (time to first token, TTFT).
+- `tool_call_complete`: the model has emitted a complete tool call.
+- `tool_execution_started` and `tool_execution_finished`.
+- `stream_completed`, `stream_error`, or `stream_cancelled`.
 
-Một số provider phát tool-call arguments thành nhiều `ToolCallPart` partial. Chỉ ghi sự kiện `tool_call_complete` khi model adapter đã tổng hợp call đầy đủ; không parse fragment như JSON hoàn chỉnh hoặc tính mỗi fragment là một lần gọi tool.
+Some providers emit tool-call arguments across multiple partial `ToolCallPart`s. Only record a `tool_call_complete` event once the model adapter has assembled the full call; do not parse fragments as complete JSON or count each fragment as a tool call.
 
-Thời gian của một reactive stream phải gắn với subscription. Sử dụng toán tử như `doOnSubscribe`, `doOnNext`, `doOnError` và `doFinally` cho các sự kiện tương ứng, nhưng giữ state trong phạm vi một subscription để hai client không dùng chung bộ đếm. Nếu cần làm việc với response tổng hợp, Spring AI có `ChatClientMessageAggregator` để gom các chunk trước khi kiểm tra tool calls hoặc final usage.
+The duration of a reactive stream must be tied to subscription. Use operators such as `doOnSubscribe`, `doOnNext`, `doOnError`, and `doFinally` for the corresponding events, while keeping state scoped to a single subscription so two clients never share counters. If you need to work with the aggregated response, Spring AI provides `ChatClientMessageAggregator` to assemble chunks before inspecting tool calls or final usage.
 
-Nếu người dùng đóng kết nối SSE, cancellation có thể làm stream dừng. Nó không chứng minh callback đang blocking đã bị hủy hoặc side effect đã rollback. Ghi trạng thái `cancelled` riêng và để service kiểm tra cancellation token nếu nghiệp vụ yêu cầu.
+If the user closes the SSE connection, cancellation may stop the stream. It does not prove an in-progress blocking callback was aborted or that side effects were rolled back. Record a separate `cancelled` status and let the service inspect cancellation tokens if business logic requires it.
 
-## 17. Truyền trace qua HTTP và tác vụ bất đồng bộ
+## 17. Propagating Traces Over HTTP and Async Tasks
 
-Khi callback gọi downstream service bằng `RestClient` hoặc `WebClient`, nên dùng builder đã được Spring Boot auto-configure để trace context được propagate qua header phù hợp, thường là `traceparent` theo W3C Trace Context.
+When callbacks call downstream services using `RestClient` or `WebClient`, use the Spring Boot auto-configured builder so trace context is propagated via the appropriate header, typically `traceparent` per W3C Trace Context.
 
 ```java
 @Bean
@@ -454,35 +454,35 @@ RestClient orderServiceClient(RestClient.Builder builder) {
 }
 ```
 
-Nếu tự xây `RestClient`/`WebClient` bỏ qua builder auto-configure, context tracing có thể không được tự động truyền. Với Kafka, executor, `CompletableFuture` hoặc Reactor, kiểm tra cơ chế context propagation của môi trường đang dùng, ví dụ Micrometer Context Propagation, Reactor context và executor/task decorator phù hợp.
+If you construct `RestClient`/`WebClient` directly and bypass the auto-configured builder, tracing context may not propagate automatically. For Kafka, executors, `CompletableFuture`, or Reactor, check the context propagation mechanism for your runtime, such as Micrometer Context Propagation, Reactor context, and an appropriate executor/task decorator.
 
-Không copy toàn bộ MDC hoặc `ToolContext` sang thread khác mà không kiểm tra: có thể vô tình đưa danh tính hoặc token từ request này sang request khác. Một callback đi qua nhiều hệ thống nên truyền correlation và caller security context bằng cơ chế được hỗ trợ, còn hệ thống nhận vẫn phải xác thực quyền độc lập.
+Do not copy the entire MDC or `ToolContext` to another thread without inspection: you could accidentally leak an identity or token from one request into another. A callback spanning multiple systems should pass correlation and caller security context through supported mechanisms, while the receiving system must still authenticate and authorize independently.
 
-Lưu ý trong Spring AI 2.1.0: tài liệu observability ghi nhận một giới hạn cụ thể với OpenAI streaming — HTTP-layer span được tạo nhưng có thể không nằm dưới chat-model span do SDK chuyển sang `ForkJoinPool.commonPool()`. Nếu trace waterfall thiếu quan hệ parent ở đường này, cần kiểm tra giới hạn instrumentation/SDK trước khi kết luận request không đi qua HTTP.
+Note in Spring AI 2.1.0: the observability documentation notes a specific limitation with OpenAI streaming — the HTTP-layer span is created but may not sit under the chat-model span because the SDK switches to `ForkJoinPool.commonPool()`. If the trace waterfall lacks parent linkage on this path, check instrumentation/SDK limitations before concluding the request did not go over HTTP.
 
-## 18. Pause, confirmation và resume tạo nhiều trace
+## 18. Pause, Confirmation, and Resume Create Multiple Traces
 
-Một công cụ có `requiresConfirmation = true` có thể khiến `ToolCallingAdvisor` dừng để ứng dụng hỏi người dùng. Người dùng có thể phê duyệt sau nhiều phút, nhiều giờ hoặc vào một request khác.
+A tool with `requiresConfirmation = true` can cause `ToolCallingAdvisor` to pause so the application can ask the user. The user may approve minutes later, hours later, or in a different request.
 
-Không giữ một span hay HTTP connection mở trong suốt thời gian chờ người dùng. Nên tạo các trace riêng:
+Do not hold a span or HTTP connection open while waiting for the user. Create separate traces instead:
 
 ```text
-Trace A: request tạo đề xuất
+Trace A: proposal creation request
   app.ai.request → model → tool confirmation required → PAUSED
 
-   (thời gian chờ approval: đo bằng business timestamp)
+   (approval wait time: measured via business timestamps)
 
-Trace B: request người dùng phê duyệt
+Trace B: user approval request
   approval endpoint → reauthorize → execute tool → resume model → COMPLETED
 ```
 
-Lưu `workflowId`, `proposalId`, request IDs và trace IDs trong workflow store/audit với phân quyền phù hợp. Khi resume, có thể tạo span link tới trace trước nếu tracing stack hỗ trợ, nhưng không mặc định Spring AI tự liên kết hai trace qua khoảng chờ. Ghi thêm metric `approval_wait_duration` được tính từ thời điểm pause và approve, thay vì coi đó là model latency.
+Store `workflowId`, `proposalId`, request IDs, and trace IDs in the workflow store/audit with proper authorization. Upon resume, you can create a span link to the previous trace if your tracing stack supports it, but do not assume Spring AI automatically links two traces across the wait interval. Also record an `approval_wait_duration` metric computed from pause and approval timestamps, rather than counting it as model latency.
 
-Ứng dụng xác thực approver và khôi phục paused response từ server. Correlation tốt giúp điều tra; nó không thay thế anti-replay, idempotency hoặc quyền thực thi.
+The application verifies the approver and restores the paused response from the server. Good correlation aids investigation; it does not replace anti-replay, idempotency, or execution authorization.
 
-## 19. Logs có cấu trúc cho một tool call
+## 19. Structured Logs for a Tool Call
 
-Một log tốt có thể giúp liên kết trace và kết quả nghiệp vụ mà không cần chứa arguments nguyên văn:
+A good log entry helps connect traces and business outcomes without containing verbatim arguments:
 
 ```json
 {
@@ -496,76 +496,76 @@ Một log tốt có thể giúp liên kết trace và kết quả nghiệp vụ 
 }
 ```
 
-`requestKey` trong ví dụ đã được rút gọn chỉ để minh họa; thực tế dùng ID opaque do server sinh. Nếu log backend đã tự thêm `traceId` và `spanId`, không cần ghi hai ID đó thủ công trong mọi message. `toolCallId` có thể ghi ở trace hoặc audit có kiểm soát, nhưng không dùng làm metric tag.
+`requestKey` in this example is shortened for illustration; in practice use a server-generated opaque ID. If the log backend already attaches `traceId` and `spanId`, you do not need to log those two IDs manually in every message. `toolCallId` may be recorded in traces or controlled audits, but should not be used as a metric tag.
 
-Đề xuất sự kiện nghiệp vụ chuẩn hóa:
+Suggested standardized business events:
 
-| Event | Khi phát | Trường an toàn nên giữ |
+| Event | When Emitted | Safe Fields to Retain |
 |---|---|---|
-| `ai.request.started` | Nhận yêu cầu | requestKey, workflow type, timestamp |
-| `ai.model.round.finished` | Một round hoàn tất | model, iteration index, finish reason, usage nếu có |
-| `tool.execution.finished` | Callback hoàn tất | tool name, outcome code, duration |
-| `tool.execution.rejected` | Authorization từ chối | tool name, reason code, policy version |
-| `ai.request.paused` | Chờ xác nhận | workflowId tham chiếu ở kho kiểm toán, reason |
-| `ai.request.finished` | Trả kết quả hoặc lỗi | duration, outcome, round count, total usage |
+| `ai.request.started` | Request received | requestKey, workflow type, timestamp |
+| `ai.model.round.finished` | A round completes | model, iteration index, finish reason, usage if available |
+| `tool.execution.finished` | Callback completes | tool name, outcome code, duration |
+| `tool.execution.rejected` | Authorization denied | tool name, reason code, policy version |
+| `ai.request.paused` | Waiting for confirmation | workflowId reference in audit store, reason |
+| `ai.request.finished` | Result or error returned | duration, outcome, round count, total usage |
 
-Đảm bảo log và metric không tiết lộ câu hỏi, thông tin hồ sơ, secret hoặc kết quả công cụ. Sự kiện audit có thể yêu cầu lưu nhiều trường hơn log vận hành, nhưng phải có phân quyền và retention riêng.
+Ensure logs and metrics do not disclose questions, profile data, secrets, or tool outputs. Audit events may require storing more fields than operational logs, but must have separate access control and retention.
 
-## 20. Dashboard nên bắt đầu từ những chỉ số nào?
+## 20. Which Metrics Should a Dashboard Start With?
 
-Một dashboard cho tool calling có thể dùng các nhóm sau:
+A tool-calling dashboard can use the following groups:
 
-| Mục tiêu | Chỉ số đề xuất | Phân nhóm hợp lý |
+| Goal | Suggested Metric | Reasonable Grouping |
 |---|---|---|
-| Trải nghiệm người dùng | P50/P95/P99 latency của request | Workflow type, environment |
-| Hiệu quả vòng lặp | Số model rounds/request | Workflow type, outcome |
-| Chi phí | Input/output/cache tokens | Provider, model |
-| Hiệu quả chọn tool | Tool calls/request và tỉ lệ không cần tool | Workflow type, tool name |
-| Chất lượng thực thi | Tool success/error/rejected rate | Tool name, outcome code |
-| Độ ổn định | Timeout/retry/limit-exceeded | Tool category, error class |
-| Người duyệt | Pause rate, approval wait duration, deny rate | Action category |
+| User experience | Request P50/P95/P99 latency | Workflow type, environment |
+| Loop efficiency | Model rounds/request | Workflow type, outcome |
+| Cost | Input/output/cache tokens | Provider, model |
+| Tool selection efficiency | Tool calls/request and no-tool rate | Workflow type, tool name |
+| Execution quality | Tool success/error/rejected rate | Tool name, outcome code |
+| Reliability | Timeout/retry/limit-exceeded | Tool category, error class |
+| Approver | Pause rate, approval wait duration, deny rate | Action category |
 | Streaming | TTFT, completion/cancel/error rate | Model, workflow type |
 
-Đừng tạo một metric riêng theo từng conversation, user, order, prompt hoặc tool-call ID. Hãy đưa ID duy nhất vào tracing/log có kiểm soát và dùng nhóm giá trị hữu hạn ở metric tags.
+Do not create a separate metric per conversation, user, order, prompt, or tool-call ID. Keep unique IDs in controlled traces/logs and use bounded value sets in metric tags.
 
-Khi đo các tỉ lệ, xác định rõ mẫu số. Ví dụ, `tool_error_rate` theo **số lần thực thi tool** khác với `request_failure_rate` theo **số request của người dùng**. Một request có ba callback và một callback lỗi có thể vẫn trả lời thành công một phần; hai chỉ số này không giống nhau.
+When measuring rates, clearly define the denominator. For example, `tool_error_rate` over **number of tool executions** differs from `request_failure_rate` over **number of user requests**. A request with three callbacks where one fails may still return a partially successful answer; these two metrics are not identical.
 
-## 21. Cảnh báo và cách điều tra sự cố
+## 21. Alerts and Incident Investigation
 
-Một số tình huống gợi ý:
+Suggested troubleshooting scenarios:
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | Check First |
 |---|---|
-| Request p95 tăng | Waterfall trace: model, tool, downstream hay advisor nào chậm |
-| Chi phí token tăng | Số round và input tokens mỗi round; tool result/history có dài hơn không |
-| Tool error rate tăng | Tên tool, mã lỗi service, timeout và quyền truy cập |
-| HTTP 200 nhưng assistant trả “không thể tra cứu” | Có tool error được exception processor chuyển thành result không |
-| Stream ngắt sớm | Client disconnect, provider error, timeout, cancellation |
-| Không thấy tool span | Tool có thật sự chạy không, instrumentation, sampling hoặc context propagation |
-| Không thấy model HTTP span dưới chat span | SDK/streaming thread hop, propagation và backend trace links |
-| Cùng hành động được thực thi hai lần | Tool call IDs, retry, idempotency và workflow ledger |
+| Request p95 increases | Trace waterfall: which of model, tool, downstream, or advisor is slow |
+| Token cost increases | Round count and input tokens per round; whether tool results/history grew |
+| Tool error rate increases | Tool name, service error codes, timeouts, and access permissions |
+| HTTP 200 but assistant replies "unable to look up" | Whether a tool error was converted into a result by the exception processor |
+| Stream terminates early | Client disconnect, provider error, timeout, cancellation |
+| Missing tool spans | Whether the tool actually ran, instrumentation, sampling, or context propagation |
+| Missing model HTTP span under chat span | SDK/streaming thread hop, propagation, and backend trace links |
+| Same action executed twice | Tool call IDs, retries, idempotency, and workflow ledger |
 
-Nếu cần điều tra một request cụ thể, tìm `requestKey` hoặc trace ID trong log trước, mở trace rồi kiểm tra từng `gen_ai.client.operation` và `spring.ai.tool`. Đối chiếu tool result với audit của service; không chỉ dựa vào final answer của mô hình.
+To investigate a specific request, look up `requestKey` or trace ID in logs first, open the trace, and inspect each `gen_ai.client.operation` and `spring.ai.tool`. Cross-check tool results against service audits; do not rely solely on the model's final answer.
 
-## 22. Kiểm thử telemetry với model và callback giả
+## 22. Testing Telemetry with Fake Models and Callbacks
 
-Kiểm thử observability nên khẳng định các **sự kiện có ý nghĩa**, không chỉ kiểm tra code có gọi `log.info`.
+Observability tests should assert **meaningful events**, not merely check that code called `log.info`.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to Assert |
 |---|---|
-| Model trả final answer ngay | Một model round, không có tool execution |
-| Model trả hai tool calls rồi final answer | Hai model rounds và hai tool executions |
-| Tool trả `NOT_FOUND` | Technical success nhưng business outcome là `not_found` |
-| Callback ném RuntimeException và lỗi được đưa về model | Tool failure được ghi nhận dù outer request có thể 200 |
-| Callback timeout | Có span/metric lỗi và mã timeout nhất quán |
-| Provider không trả token usage | Tổng usage không bị ghi sai thành 0 chắc chắn |
-| `.stream()` có 200 chunk | Không ghi 200 model rounds |
-| Người dùng hủy stream | Có trạng thái `cancelled`, không báo hoàn thành giả |
-| Confirmation pause/resume | Hai request/trace có workflow correlation đúng |
-| Không có quyền truy cập đơn hàng | Không log nội dung nhạy cảm, có business outcome `denied` |
-| Tracing bị sampling | Metrics vẫn có và test không giả định trace luôn được export |
+| Model returns final answer immediately | One model round, no tool execution |
+| Model returns two tool calls then final answer | Two model rounds and two tool executions |
+| Tool returns `NOT_FOUND` | Technical success, but business outcome is `not_found` |
+| Callback throws RuntimeException and error goes back to model | Tool failure is recorded even though outer request may return 200 |
+| Callback timeout | Error span/metric recorded with a consistent timeout code |
+| Provider omits token usage | Total usage is not falsely recorded as a definite 0 |
+| `.stream()` has 200 chunks | Does not record 200 model rounds |
+| User cancels stream | `cancelled` status recorded, no false completion reported |
+| Confirmation pause/resume | Two requests/traces with proper workflow correlation |
+| No permission to access order | Sensitive content not logged, business outcome `denied` recorded |
+| Tracing is sampled | Metrics still exist and tests do not assume every trace is exported |
 
-Ví dụ unit test cho custom advisor với `SimpleMeterRegistry` và fake `CallAdvisorChain`:
+Example unit test for a custom advisor using `SimpleMeterRegistry` and a fake `CallAdvisorChain`:
 
 ```java
 @Test
@@ -573,7 +573,7 @@ void recordsOneRoundForFinalResponse() {
     SimpleMeterRegistry meters = new SimpleMeterRegistry();
     RoundMetricsAdvisor advisor = new RoundMetricsAdvisor(meters);
 
-    // Fixture của test: nextCall trả ChatClientResponse có final answer, không có tool call.
+    // Test fixture: nextCall returns a ChatClientResponse with a final answer and no tool calls.
     CallAdvisorChain chain = fakeChainReturning(finalChatClientResponse());
     advisor.adviseCall(testRequest(), chain);
 
@@ -582,57 +582,57 @@ void recordsOneRoundForFinalResponse() {
 }
 ```
 
-`fakeChainReturning`, `finalChatClientResponse`, `testRequest` là test fixtures do ứng dụng xây dựng. Với integration test, dùng một fake `ChatModel` lần đầu trả tool call, lần sau trả final response; callback giả ghi nhận số lần thực thi. Kiểm tra đúng quan hệ giữa rounds, tool calls, token usage và các observation, đồng thời xác nhận không có raw arguments trong span khi `include-content=false`.
+`fakeChainReturning`, `finalChatClientResponse`, and `testRequest` are test fixtures built by the application. For integration tests, use a fake `ChatModel` that returns a tool call on the first invocation and a final response on the next; a fake callback records execution count. Verify the exact relationship between rounds, tool calls, token usage, and observations, while confirming no raw arguments appear in spans when `include-content=false`.
 
-Có thể dùng `TestObservationRegistry` của Micrometer để thu observation in-memory, `SimpleMeterRegistry` để kiểm tra metrics, và một test tracer/exporter trong môi trường cách ly để kiểm tra parent/child relation. Không phải gọi model provider thật mới kiểm thử được chuỗi sự kiện.
+You can use Micrometer's `TestObservationRegistry` to capture observations in-memory, `SimpleMeterRegistry` to assert metrics, and a test tracer/exporter in an isolated environment to verify parent/child relationships. You do not need to call a real model provider to test the event sequence.
 
-## 23. Những lỗi quan sát thường gặp
+## 23. Common Observability Pitfalls
 
-| Lỗi | Vì sao gây sai lệch? | Cách xử lý |
+| Pitfall | Why Is It Misleading? | How to Fix It |
 |---|---|---|
-| Đếm `.call()` bằng số model requests | Một tool loop có thể gọi model nhiều lần | Dùng `gen_ai.client.operation` và per-round counter |
-| Cộng thời gian span cha và con | Thời gian bị đếm trùng | Đọc timeline, exclusive duration hoặc critical path |
-| Ghi prompt và arguments nguyên văn | Lộ dữ liệu cá nhân/secret | Giữ các cờ content logging tắt, redact có chọn lọc |
-| Dùng request ID làm metric tag | Cardinality tăng không giới hạn | Dùng workflow type/tool name/outcome; ID ở trace/log |
-| Không thấy trace trong production | Sampling, exporter hoặc propagation | Xác minh config và metrics, không kết luận thiếu request |
-| Đếm mỗi streaming chunk là một lượt | Thổi phồng số model calls | Đếm aggregated iteration hoặc terminal signal |
-| Chỉ xem exception ở outer HTTP | Tool error có thể thành tool response | Ghi outcome ở callback/service |
-| Chỉ ghi final token usage của manual loop | Bỏ sót các round trước | Cộng usage từng `ChatModel` call |
-| Để cùng một span mở khi chờ approval | Traces kéo dài và giữ tài nguyên | Tách pause/resume, liên kết bằng workflow ID |
-| Mất trace khi chuyển thread | Context không được propagate | Dùng builder/instrumentation và reactive/task context đúng cách |
+| Counting `.call()` as model requests | A tool loop can call the model multiple times | Use `gen_ai.client.operation` and a per-round counter |
+| Summing parent and child span durations | Time gets double-counted | Read timelines, exclusive duration, or critical path |
+| Logging prompts and arguments verbatim | Leaks personal data/secrets | Keep content logging flags off, redact selectively |
+| Using request ID as a metric tag | Cardinality grows unbounded | Use workflow type/tool name/outcome; keep IDs in traces/logs |
+| Missing traces in production | Sampling, exporter, or propagation | Verify config and metrics; don't conclude requests are missing |
+| Counting each streaming chunk as a turn | Inflates model call counts | Count aggregated iterations or terminal signals |
+| Checking exceptions only at outer HTTP | Tool errors can become tool responses | Record outcomes in callbacks/services |
+| Recording only final token usage of a manual loop | Misses earlier rounds | Sum usage across every `ChatModel` call |
+| Keeping the same span open while awaiting approval | Long-lived traces that hold resources | Split pause/resume and link via workflow ID |
+| Losing trace across thread switches | Context is not propagated | Use builders/instrumentation and reactive/task context properly |
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- Có Actuator, observation registry và backend metrics/tracing phù hợp.
-- Xác minh các observation `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `spring.ai.tool` xuất hiện như mong đợi.
-- Đặt workflow-level observation bao quanh yêu cầu thực sự, không bao quanh việc tạo Flux lazy.
-- Ghi requestKey opaque, dùng traceId/spanId của tracing, không tự sinh traceId giả.
-- Phân biệt request, conversation, workflow và tool-call IDs.
-- Giữ `ToolContext` riêng cho correlation và principal được server xác thực.
-- Giới hạn low-cardinality metric tags; để ID cá biệt ở trace/log có kiểm soát.
-- Tắt prompt/completion/arguments/results logging theo mặc định.
-- Đo cả technical result và business outcome của callback.
-- Khi cần per-round events, đặt advisor quan sát sau `ToolCallingAdvisor` trong advisor chain.
-- Không cộng span duration lồng nhau; không đếm streaming chunks thành model requests.
-- Đo token theo model call và tính tổng qua các vòng; xử lý provider thiếu usage.
-- Truyền trace context qua HTTP/async bằng instrumentation tương thích.
-- Với pause/resume, liên kết nhiều request qua workflow store thay vì giữ span chờ.
-- Kiểm thử một vòng, nhiều vòng, partial success, timeout, stream cancel và confirmation.
+- Have Actuator, an observation registry, and suitable metrics/tracing backends in place.
+- Verify that `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, and `spring.ai.tool` observations appear as expected.
+- Wrap workflow-level observations around actual request execution, not around lazy Flux creation.
+- Log an opaque `requestKey` and use tracing `traceId`/`spanId`; do not generate fake `traceId`s.
+- Distinguish request, conversation, workflow, and tool-call IDs.
+- Reserve `ToolContext` for correlation and server-authenticated principals.
+- Restrict metric tags to low-cardinality values; keep unique IDs in controlled traces/logs.
+- Disable prompt/completion/arguments/results logging by default.
+- Measure both technical results and business outcomes of callbacks.
+- When per-round events are needed, place the observability advisor after `ToolCallingAdvisor` in the advisor chain.
+- Do not sum nested span durations; do not count streaming chunks as model requests.
+- Measure tokens per model call and sum across rounds; handle providers missing usage data.
+- Propagate trace context across HTTP/async boundaries with compatible instrumentation.
+- For pause/resume, link multiple requests via a workflow store instead of keeping a span open while waiting.
+- Test single-round, multi-round, partial success, timeout, stream cancel, and confirmation flows.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Một `ChatClient.call()` có thể bao gồm nhiều `ChatModel` calls và nhiều `ToolCallback` executions.
-- `spring.ai.chat.client` nhìn ở mức client; `gen_ai.client.operation` nhìn mỗi model call; `spring.ai.tool` nhìn từng tool execution.
-- `ToolCallingAdvisor` là recursive advisor; advisor nằm bên trong vòng lặp có thể quan sát từng round.
-- Spring AI 2.1.0 tích lũy token usage qua các round của vòng tool gọi tự động.
-- `traceId`, `requestId`, `conversationId` và `toolCallId` không đồng nghĩa; hãy dùng chúng theo đúng phạm vi.
-- Tool error có thể được xử lý thành tool response mà outer HTTP request vẫn thành công; cần business outcome metrics.
-- Streaming, async và pause/resume đòi hỏi quản lý observation lifecycle và context propagation rõ ràng.
-- Nội dung prompt và tool arguments/results mặc định không được export; giữ chính sách này trừ trường hợp kiểm thử có kiểm soát.
+- A single `ChatClient.call()` can involve multiple `ChatModel` calls and multiple `ToolCallback` executions.
+- `spring.ai.chat.client` looks at the client level; `gen_ai.client.operation` looks at each model call; `spring.ai.tool` looks at each tool execution.
+- `ToolCallingAdvisor` is a recursive advisor; an advisor inside the loop can observe each round.
+- Spring AI 2.1.0 accumulates token usage across rounds of the automatic tool-calling loop.
+- `traceId`, `requestId`, `conversationId`, and `toolCallId` are not interchangeable; use each within its proper scope.
+- Tool errors can be converted into tool responses while the outer HTTP request still succeeds; business outcome metrics are essential.
+- Streaming, async, and pause/resume require explicit observation lifecycle management and context propagation.
+- Prompt content and tool arguments/results are not exported by default; keep this policy unless performing controlled testing.
 
-Khi điều tra một yêu cầu tool calling, hãy bắt đầu từ trace của request, xem lần lượt các model rounds, callback executions và downstream calls rồi đối chiếu metrics cùng log nghiệp vụ. Một mô hình quan sát hiệu quả cho biết **điều gì được gọi, khi nào, kéo dài bao lâu, kết quả gì và tốn bao nhiêu tài nguyên**, trong khi vẫn giữ nội dung nhạy cảm ngoài hệ thống telemetry mặc định.
+When investigating a tool-calling request, start from the request's trace, inspect model rounds, callback executions, and downstream calls in order, then cross-reference metrics and business logs. An effective observability model tells you **what was called, when, how long it took, what happened, and how many resources it consumed**, while keeping sensitive content out of default telemetry.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)

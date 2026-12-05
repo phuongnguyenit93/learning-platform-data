@@ -1,74 +1,74 @@
-# Kiểm thử nạp cấu hình bắt buộc, tùy chọn và fail-fast
+# Testing Required, Optional, and Fail-Fast Configuration Loading
 
-Một ứng dụng Spring có thể không nạp được cấu hình vì nguồn không tồn tại, thiếu quyền, mất kết nối hoặc dữ liệu không hợp lệ. Những tình huống này cần có kỳ vọng khác nhau. Nếu gom tất cả thành “không đọc được thì dùng mặc định”, ứng dụng có thể khởi động với một cấu hình mà đội triển khai chưa từng chấp thuận.
+A Spring application can fail to load configuration because a source does not exist, lacks permissions, loses connectivity, or contains invalid data. These situations require different expectations. If everything is collapsed into “use defaults whenever unreadable”, the application might start with a configuration the deployment team never approved.
 
-Bài học thuộc chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**. Nội dung tập trung vào cách kiểm thử chính sách nạp ConfigMap, Secret và các nguồn cấu hình mà Spring sử dụng. Các phép thử được nối với RBAC, trạng thái khởi động của Pod và yêu cầu cập nhật cấu hình; DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher chỉ tham gia khi kịch bản thực sự cần chúng.
+This lesson belongs to the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module. It focuses on how to test loading policies for ConfigMaps, Secrets, and configuration sources consumed by Spring. Tests connect directly to RBAC, Pod startup state, and configuration update requirements; DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher only participate when a scenario actually requires them.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nguồn bắt buộc, giá trị bắt buộc và tính năng có thể vắng mặt.
-- Kiểm thử `optional:` trên đường nạp Config Data thực.
-- Kiểm tra fail-fast mà không nhầm nguồn rỗng với lỗi truy cập API.
-- Thiết kế ma trận test cho thiếu nguồn, HTTP 403, timeout và dữ liệu sai.
-- Kiểm soát retry, thời gian chờ và bằng chứng quan sát khi chạy trên Kubernetes.
+- Distinguish required sources, required values, and optional-to-omit features.
+- Test `optional:` along the real Config Data loading path.
+- Verify fail-fast without confusing an empty source with an API access error.
+- Design a test matrix for missing sources, HTTP 403, timeouts, and invalid data.
+- Control retries, wait durations, and observable evidence when running on Kubernetes.
 
-## 1. Viết chính sách trước khi viết test
+## 1. Write the Policy Before Writing Tests
 
-Giả sử dịch vụ `catalog` có:
+Suppose the `catalog` service has:
 
-- Cấu hình định tuyến bắt buộc để biết service cần gọi.
-- Một mã phiên bản cấu hình để nhận diện đầu vào.
-- Cờ bật gợi ý sản phẩm, mặc định tắt nếu nguồn bổ sung chưa tồn tại.
-- Credential bắt buộc nếu một chức năng cần xác thực được bật.
+- Required routing configuration so it knows which service to call.
+- A configuration revision marker to identify inputs.
+- A product-recommendations toggle, defaulting to off if the supplementary source does not yet exist.
+- Required credentials whenever a feature requiring authentication is enabled.
 
-Câu “cấu hình là tùy chọn” chưa đủ rõ. Cần trả lời tùy chọn ở lớp nào:
+Saying “configuration is optional” is not clear enough. You must answer optional at which layer:
 
-| Lớp | Ví dụ | Điều cần xác định |
+| Layer | Example | What Must Be Defined |
 | --- | --- | --- |
-| Nguồn Config Data | File được import có thể chưa tồn tại | Có bỏ qua lỗi không tìm thấy location/resource không? |
-| Tài nguyên Kubernetes | ConfigMap hoặc Secret có thể chưa được tạo | Cơ chế đọc API/mount xử lý sự vắng mặt ra sao? |
-| Giá trị ứng dụng | `service-id` không được thiếu | Giá trị mặc định hoặc validation nào áp dụng? |
-| Tính năng | Gợi ý sản phẩm có thể tắt | Khi nguồn vắng, hành vi fallback nào được chấp nhận? |
+| Config Data source | Imported file might not exist yet | Should location/resource-not-found errors be ignored? |
+| Kubernetes resource | ConfigMap or Secret might not be created yet | How does the API/mount reader handle absence? |
+| Application value | `service-id` must not be missing | Which default value or validation applies? |
+| Feature | Product recommendations can stay off | When the source is absent, what fallback behavior is acceptable? |
 
-Một nguồn tùy chọn vẫn có thể chứa dữ liệu không hợp lệ khi nó xuất hiện. Một nguồn bắt buộc vẫn có thể tồn tại nhưng thiếu khóa nghiệp vụ cần thiết.
+An optional source can still contain invalid data once it appears. A required source can still exist yet lack a needed business key.
 
-Vì vậy, mỗi kịch bản test nên ghi:
+Therefore, each test scenario should state:
 
 ~~~text
-Đường nạp: file import / Kubernetes API / volume / biến môi trường
-Đầu vào: tồn tại, thiếu, bị từ chối, timeout hoặc sai dữ liệu
-Chính sách: cho phép fallback hay dừng khởi động
-Kết quả mong đợi: trạng thái ứng dụng và giá trị thực sự được dùng
-Bằng chứng: exception/cause, yêu cầu API, bean cấu hình hoặc trạng thái container
+Loading path: file import / Kubernetes API / volume / environment variable
+Input: present, missing, denied, timeout, or invalid data
+Policy: allow fallback or halt startup
+Expected outcome: application state and actual effective values
+Evidence: exception/cause, API requests, configuration bean, or container state
 ~~~
 
-Không coi “test không ném exception” là đủ nếu chưa biết ứng dụng đã dùng cấu hình nào.
+Do not treat “the test threw no exception” as sufficient without knowing which configuration the application actually used.
 
-## 2. Phân biệt optional, fail-fast và validation
+## 2. Distinguishing optional, fail-fast, and Validation
 
-Luồng khởi động có thể được mô tả:
+The startup flow can be described as:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu nạp nguồn"] --> B{"Đường nạp tìm thấy nguồn?"}
-    B -->|Không| C["Xử lý theo hợp đồng của loader và nguồn"]
-    B -->|Có| D["Đọc và parse dữ liệu"]
-    C --> E{"Được phép tiếp tục?"}
-    E -->|Không| F["Khởi động thất bại"]
-    E -->|Có| G["Tập thuộc tính còn lại và fallback"]
-    D --> H{"Đọc/parse thành công?"}
-    H -->|Không| I["Chính sách lỗi, fail-fast và retry"]
+    A["Start loading source"] --> B{"Did loading path find the source?"}
+    B -->|No| C["Handle per loader and source contract"]
+    B -->|Yes| D["Read and parse data"]
+    C --> E{"Allowed to continue?"}
+    E -->|No| F["Startup fails"]
+    E -->|Yes| G["Remaining property set and fallbacks"]
+    D --> H{"Read/parse succeeded?"}
+    H -->|No| I["Error policy, fail-fast, and retry"]
     I --> E
-    H -->|Có| G
-    G --> J["Binding và validation"]
-    J --> K{"Dữ liệu ứng dụng hợp lệ?"}
-    K -->|Không| F
-    K -->|Có| L["Ứng dụng khởi động với cấu hình đã xác định"]
+    H -->|Yes| G
+    G --> J["Binding and validation"]
+    J --> K{"Is application data valid?"}
+    K -->|No| F
+    K -->|Yes| L["Application starts with resolved configuration"]
 ~~~
 
-### 2.1. `optional:` thuộc hợp đồng Config Data
+### 2.1. `optional:` Belongs to the Config Data Contract
 
-Với nguồn file của Spring Boot:
+For Spring Boot file sources:
 
 ~~~yaml
 spring:
@@ -76,42 +76,42 @@ spring:
     import: "optional:file:/etc/catalog/extra.properties"
 ~~~
 
-Tiền tố `optional:` cho phép tiếp tục khi location/resource tương ứng không tìm thấy. Nó không có nghĩa mọi exception đều bị bỏ qua, cũng không bảo đảm bean cấu hình sẽ hợp lệ sau đó.
+The `optional:` prefix allows startup to continue when the corresponding location/resource is not found. It does not mean every exception is ignored, nor does it guarantee the configuration bean will pass validation afterward.
 
-Ví dụ:
+For example:
 
-- File tùy chọn vắng, các giá trị bắt buộc đã có ở nguồn khác: có thể khởi động.
-- File tùy chọn vắng, giá trị bắt buộc không còn nguồn nào cấp: validation vẫn có thể làm khởi động thất bại.
-- File tồn tại nhưng YAML lỗi hoặc một giá trị không chuyển kiểu được: phải kiểm tra lỗi tương ứng.
+- Optional file absent, required values provided by another source: startup can succeed.
+- Optional file absent, required value has no remaining source: validation can still fail startup.
+- File exists with broken YAML or an unconvertible value: the corresponding failure must be verified.
 
-Đây là phạm vi của [Spring Boot — Optional Locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.optional). Khi dùng loader của hệ thống bên ngoài, phải kiểm tra thêm cách loader đó biểu diễn lỗi; không suy mọi lỗi mạng đều là “not found”.
+This belongs to [Spring Boot — Optional Locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.optional). When using an external system's loader, also check how that loader represents errors; do not treat every network failure as “not found”.
 
-### 2.2. Fail-fast của Spring Cloud Kubernetes
+### 2.2. Spring Cloud Kubernetes Fail-Fast
 
-Các thuộc tính chính sách riêng cho hai loại nguồn là:
+The policy properties dedicated to the two source kinds are:
 
 ~~~properties
 spring.cloud.kubernetes.config.fail-fast=true
 spring.cloud.kubernetes.secrets.fail-fast=true
 ~~~
 
-Chúng điều khiển cách xử lý lỗi khi đọc nguồn tương ứng qua cơ chế của Spring Cloud Kubernetes. Không nhầm với `spring.cloud.config.fail-fast`, vốn thuộc Spring Cloud Config.
+They govern error handling when reading the respective sources via Spring Cloud Kubernetes. Do not confuse them with `spring.cloud.config.fail-fast`, which belongs to Spring Cloud Config.
 
-Fail-fast cũng không đồng nghĩa “không bao giờ thử lại”. Nếu retry được cấu hình và kích hoạt, việc dừng có thể diễn ra sau các lần thử được phép. Tài liệu [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html) mô tả các thuộc tính fail-fast và retry liên quan.
+Fail-fast also does not mean “never retry”. If retry is configured and active, halting may happen after permitted attempts complete. [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html) documents the relevant fail-fast and retry properties.
 
-### 2.3. Validation kiểm tra dữ liệu cuối cùng
+### 2.3. Validation Checks the Final Data
 
-Ví dụ `@NotBlank` trên `serviceId` yêu cầu bean không được nhận chuỗi thiếu hoặc trắng. Nó không xác nhận giá trị đó đến từ ConfigMap nào.
+For example, `@NotBlank` on `serviceId` requires the bean not to receive a missing or blank string. It does not verify which ConfigMap supplied that value.
 
-Nếu máy CI vô tình cấp một `service-id` hợp lệ qua biến môi trường, validation có thể vượt qua dù nguồn dự định dùng chưa được nạp. Test cần kiểm tra giá trị marker riêng và cô lập nguồn ngoài khi muốn xác nhận đường nạp.
+If a CI machine accidentally supplies a valid `service-id` via an environment variable, validation can pass even when the intended source was never loaded. Tests must check a dedicated marker value and isolate external sources when verifying the loading path.
 
-## 3. Chuẩn bị bộ test theo từng lớp
+## 3. Preparing Layered Test Suites
 
-Các ví dụ Spring Boot bên dưới dùng **Java 17 trở lên, Spring Boot 3.5.x, JUnit Jupiter và AssertJ**. Phần kiểm thử core của Spring Cloud Kubernetes tham chiếu cụ thể **mã nguồn v3.3.0** để làm rõ hành vi và API được dùng trong ví dụ.
+The Spring Boot examples below use **Java 17 or higher, Spring Boot 3.5.x, JUnit Jupiter, and AssertJ**. The Spring Cloud Kubernetes core tests specifically reference **v3.3.0 source code** to clarify the behavior and APIs used in the examples.
 
-Dự án thực tế cần chốt bộ phiên bản Spring Boot/Spring Cloud/Spring Cloud Kubernetes tương thích. Những test chạm API hỗ trợ nội bộ của thư viện cần được xem lại khi nâng cấp; không coi hành vi của một tag là cam kết cho mọi bản sau.
+A real project must lock down a compatible Spring Boot/Spring Cloud/Spring Cloud Kubernetes version set. Tests touching internal library support APIs should be reviewed on upgrades; do not treat one tag's behavior as a promise for every future release.
 
-Các dependency cơ bản trong dự án đã có dependency management của Spring Boot:
+Basic dependencies in a project using Spring Boot dependency management:
 
 ~~~xml
 <dependency>
@@ -126,17 +126,17 @@ Các dependency cơ bản trong dự án đã có dependency management của Sp
 </dependency>
 ~~~
 
-Chia bằng chứng thành ba lớp:
+Split evidence across three layers:
 
-| Lớp test | Có thực hiện | Chưa chứng minh |
+| Test Layer | What It Executes | What Remains Unproven |
 | --- | --- | --- |
-| Spring Boot Config Data | Nạp file thật trong thư mục tạm, khởi động và bind bean | Kubernetes API, RBAC |
-| Core nạp nguồn của Spring Cloud Kubernetes | Chạy mã xử lý named source với supplier được điều khiển | HTTP client, danh tính ServiceAccount, đường bootstrap đầy đủ |
-| Tích hợp API hoặc cluster | Chạy client/loader thực với tình huống API xác định | Hành vi mọi môi trường nếu chưa có bằng chứng tương ứng |
+| Spring Boot Config Data | Loads real files in temp directory, starts up, and binds bean | Kubernetes API, RBAC |
+| Spring Cloud Kubernetes source-loading core | Executes named-source handling code with controlled supplier | HTTP client, ServiceAccount identity, full bootstrap path |
+| API or cluster integration | Runs real client/loader with defined API scenarios | Behavior in other environments without matching evidence |
 
-Để kiểm thử quá trình import, ví dụ dùng `SpringApplication` thay vì chỉ đưa thuộc tính trực tiếp vào một context nhỏ. [SpringApplication](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html) đi qua quá trình chuẩn bị môi trường của Spring Boot, nơi Config Data được xử lý.
+To test the import process, the example uses `SpringApplication` instead of injecting properties directly into a minimal context. [SpringApplication](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html) goes through Spring Boot's environment preparation phase, where Config Data is processed.
 
-## 4. Mô hình cấu hình ứng dụng để quan sát kết quả
+## 4. Application Configuration Model for Observing Results
 
 ~~~java
 package com.example.catalog.config;
@@ -162,18 +162,18 @@ public record CatalogRuntimeProperties(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `service-id` và `config-revision` là giá trị bắt buộc.
-- `recommendations-enabled` có fallback xác định là `false`.
-- `config-revision` là marker không nhạy cảm để kiểm tra nguồn có được nạp và ghi đè hay không.
-- Các khóa `catalog.runtime.*` do ứng dụng định nghĩa; chúng chưa tự cấu hình client discovery hoặc load balancing.
+- `service-id` and `config-revision` are required values.
+- `recommendations-enabled` has an explicit fallback of `false`.
+- `config-revision` is a non-sensitive marker to verify whether a source was loaded and overridden.
+- The `catalog.runtime.*` keys are application-defined; they do not automatically configure discovery or load-balancing clients.
 
-Marker giúp quan sát nhưng chưa tự xác thực nguồn. Nếu có nhiều nguồn có thể cấp cùng marker, test vẫn phải kiểm soát nguồn và thứ tự ưu tiên.
+Markers aid observation but do not authenticate the source by themselves. If multiple sources can supply the same marker, tests must still control sources and precedence.
 
-## 5. Test nguồn file bắt buộc và tùy chọn qua Config Data thực
+## 5. Testing Required and Optional File Sources via Real Config Data
 
-Bộ test dưới đây tạo file fixture bằng `@TempDir`. Mỗi kịch bản nạp một base file được chỉ định rõ, không dựa vào `application.yaml` của thư mục đang chạy.
+The test suite below creates fixture files with `@TempDir`. Each scenario loads an explicitly specified base file without relying on `application.yaml` from the current working directory.
 
 ~~~java
 package com.example.catalog.config;
@@ -390,53 +390,53 @@ class ConfigDataLoadingPolicyTest {
 }
 ~~~
 
-### 5.1. Vì sao test bắt buộc vẫn cấp local hợp lệ?
+### 5.1. Why Does the Required Test Still Supply Valid Local Values?
 
-Test `requiredMissingSourceFailsEvenWhenLocalValuesAreValid` cố ý cấp đủ giá trị nghiệp vụ ở local. Kỳ vọng vẫn là thất bại vì location được import là bắt buộc.
+The `requiredMissingSourceFailsEvenWhenLocalValuesAreValid` test intentionally supplies complete business values locally. The expectation is still failure because the imported location is required.
 
-Nhờ đó, test kiểm tra đúng hợp đồng nạp nguồn, thay vì chỉ thất bại tình cờ do thiếu một trường sau khi loader đã bỏ qua nguồn.
+That ensures the test checks the source-loading contract itself, rather than failing coincidentally due to a missing field after the loader skipped the source.
 
-Với nguồn file, [ConfigDataNotFoundException](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/config/ConfigDataNotFoundException.html) là kiểu cha của các lỗi không tìm thấy location hoặc resource. Dùng kiểu cha ở đây tránh gắn test vào một lớp con không cần thiết.
+For file sources, [ConfigDataNotFoundException](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/config/ConfigDataNotFoundException.html) is the parent type for location- or resource-not-found errors. Using the parent type here avoids coupling the test to an unnecessary subclass.
 
-### 5.2. Vì sao cần cả optional vắng và optional hiện diện?
+### 5.2. Why Are Both Absent and Present Optional Cases Needed?
 
-Nếu chỉ thử nguồn tùy chọn vắng, một loader chưa bao giờ đọc nguồn đó cũng có thể cho kết quả test tương tự.
+If you only test an absent optional source, a loader that never reads that source at all would produce the exact same test result.
 
-Test optional hiện diện kiểm tra marker và cờ tính năng đã thay đổi. Hai test dữ liệu sai xác nhận `optional:` không bị hiểu thành “bỏ qua mọi lỗi khi nguồn xuất hiện”.
+The present-optional test verifies that the marker and feature toggle actually changed. The two invalid-data tests confirm `optional:` is not treated as “ignore every error when the source appears”.
 
-Test malformed YAML có mục tiêu khác test binding: parser chưa đọc được tài liệu thì chưa đến bước chuyển một giá trị sang boolean.
+The malformed YAML test targets a different boundary than the binding test: when the parser cannot read the document, execution never reaches converting a value into a boolean.
 
-### 5.3. Cô lập test khỏi môi trường cá nhân
+### 5.3. Isolating Tests from Personal Environments
 
-Helper loại system properties và biến môi trường khỏi `Environment` của application test, không sửa dữ liệu toàn cục của tiến trình. Nó dùng base file tuyệt đối trong thư mục tạm và không mở web server.
+The helper removes system properties and environment variables from the test application's `Environment` without modifying global process state. It uses an absolute base file in a temporary directory and does not start a web server.
 
-Các cờ tắt Kubernetes trong helper chỉ dành cho nhóm test nguồn file. Không dùng cùng helper với cờ đó để rồi kết luận đường `kubernetes:` đã được kiểm thử.
+The Kubernetes-disabling flags in the helper apply solely to this file-source test group. Never reuse the same helper with those flags and claim the `kubernetes:` path was tested.
 
-Đối với dự án có thêm environment post-processor hoặc listener riêng, tiếp tục kiểm soát những thành phần đó. Tránh để test chính sách file vô tình đọc kubeconfig hoặc gọi API bên ngoài.
+For projects with custom environment post-processors or listeners, keep controlling those components as well. Avoid letting file-policy tests accidentally read kubeconfig or call external APIs.
 
-## 6. Không tìm thấy ConfigMap chưa chắc là lỗi fail-fast
+## 6. Missing ConfigMap Is Not Automatically a Fail-Fast Error
 
-Không nên chuyển nguyên kỳ vọng của nguồn `file:` sang `kubernetes:`.
+Do not copy `file:` source expectations verbatim onto `kubernetes:`.
 
-Trong mã Spring Cloud Kubernetes **v3.3.0**, `NamedSourceData.compute(...)` trả nguồn rỗng nếu supplier không tìm thấy tên nguồn nào. Nhánh này không ném exception chỉ vì `failFast=true`. Khi supplier phát sinh exception, `ConfigUtils.onException(...)` mới quyết định ném lỗi tiếp hay ghi nhận để bỏ qua.
+In Spring Cloud Kubernetes **v3.3.0** source code, `NamedSourceData.compute(...)` returns an empty source if the supplier finds none of the named sources. That branch does not throw an exception merely because `failFast=true`. Only when the supplier throws an exception does `ConfigUtils.onException(...)` decide whether to rethrow or log and skip.
 
-Bạn có thể xem trực tiếp [NamedSourceData v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java) và [ConfigUtils v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+You can inspect [NamedSourceData v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java) and [ConfigUtils v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java) directly.
 
-Hệ quả cho thiết kế test:
+Consequences for test design:
 
-- Cần có một case “API trả thành công nhưng không có ConfigMap tên đã yêu cầu”.
-- Cần một case riêng “đọc API phát sinh lỗi”.
-- Không dùng `fail-fast=true` như bằng chứng duy nhất rằng mọi tài nguyên có tên trong cấu hình bắt buộc phải tồn tại.
-- Nếu giá trị là bắt buộc với ứng dụng, bổ sung validation và tránh fallback vô tình che việc thiếu nguồn.
-- Nếu yêu cầu là bắt buộc đúng tài nguyên nguồn, cần kiểm tra sự hiện diện/nguồn gốc theo thiết kế, không chỉ kiểm tra một chuỗi cuối cùng khác rỗng.
+- Include a case for “API succeeds, yet the named ConfigMap does not exist”.
+- Include a separate case for “reading the API raises an error”.
+- Do not use `fail-fast=true` as sole proof that every named resource in config must exist.
+- If a value is mandatory for the application, add validation and avoid accidental fallbacks hiding missing sources.
+- If the requirement mandates the exact source resource exist, check presence/provenance per design rather than merely checking that a final string is non-empty.
 
-Đây là hành vi được chỉ ra cho tag tham chiếu. Khi nâng phiên bản hoặc đổi giữa Fabric8 và Kubernetes Java Client, chạy lại test đặc tả hành vi trên đường dùng thật.
+This behavior applies to the referenced tag. When upgrading versions or switching between Fabric8 and Kubernetes Java Client, re-run behavioral spec tests along the real path.
 
-### 6.1. Test xử lý nguồn bằng mã core của thư viện
+### 6.1. Testing Source Handling with Library Core Code
 
-Nhóm test dưới đây cần `spring-cloud-kubernetes-commons` trong test classpath, với version được chốt theo bộ dependency của dự án. Có thể đã có artifact này qua starter config; không thêm một bản khác xung đột với dependency đang dùng.
+The test group below needs `spring-cloud-kubernetes-commons` on the test classpath, pinned by the project's dependency set. It may already be present transitively via the config starter; do not add a conflicting version.
 
-Ví dụ dùng API của v3.3.0:
+Example using v3.3.0 APIs:
 
 ~~~java
 package com.example.catalog.config;
@@ -519,25 +519,25 @@ class NamedSourceFailurePolicyTest {
 }
 ~~~
 
-Những test này thực thi phần xử lý named source của Spring Cloud Kubernetes với supplier được điều khiển. Chúng không tự viết lại thuật toán fail-fast trong một hàm giả của ứng dụng.
+These tests execute Spring Cloud Kubernetes's named-source handling with a controlled supplier. They do not reimplement fail-fast logic inside a fake application function.
 
-Tuy nhiên, supplier giả chưa phải HTTP client. Exception mô phỏng không chứng minh việc chuyển HTTP 403 hay timeout thành exception trên client thực. Test không fail-fast cũng chưa khởi động application context; nó chỉ xác nhận đường xử lý này không cung cấp khóa nghiệp vụ mong đợi khi lỗi đọc xảy ra.
+However, a fake supplier is not an HTTP client. A simulated exception does not prove converting HTTP 403 or timeouts into exceptions on the real client. The non-fail-fast test also does not start an application context; it only confirms this processing path supplies no expected business key when a read failure occurs.
 
-Đối với source rỗng, test thứ ba thể hiện rõ lý do cần tách “không tìm thấy nguồn” khỏi “lỗi đọc nguồn”. Không đổi assertion thành “phải ném lỗi” chỉ dựa vào tên fail-fast.
+For empty sources, the third test demonstrates why “source not found” must be separated from “source read error”. Do not change the assertion to “must throw” solely because of the name fail-fast.
 
-### 6.2. Không suy `optional:kubernetes:` là chính sách bỏ mọi lỗi
+### 6.2. Do Not Assume `optional:kubernetes:` Ignores All Errors
 
-Spring Cloud Kubernetes có Config Data loader riêng. Ở tag tham chiếu, [KubernetesConfigDataLoader](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/KubernetesConfigDataLoader.java) gọi các property source locator để lấy dữ liệu.
+Spring Cloud Kubernetes has its own Config Data loader. At the reference tag, [KubernetesConfigDataLoader](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/KubernetesConfigDataLoader.java) invokes property source locators to fetch data.
 
-Tiền tố optional ở location không tự biến mọi exception từ locator thành `ConfigDataNotFoundException`. Một lỗi ném ra do fail-fast và một nguồn không tìm thấy có thể đi qua các nhánh khác nhau.
+The `optional:` prefix on the location does not automatically convert every exception from the locator into `ConfigDataNotFoundException`. An exception thrown by fail-fast and a missing source can follow different branches.
 
-Vì vậy, với cặp chính sách `optional:kubernetes:` và `fail-fast=true`, cần chạy case lỗi API trên đúng version/client rồi kiểm tra cause và kết quả. Không gán kỳ vọng “optional luôn thắng” hoặc “fail-fast luôn xác nhận nguồn tồn tại” mà chưa có phép thử tương ứng.
+Therefore, for the `optional:kubernetes:` and `fail-fast=true` pair, run an API-error case on your exact version/client and inspect the cause and result. Do not assume “optional always wins” or “fail-fast always confirms the source exists” without running the corresponding test.
 
-## 7. Kiểm thử đường nạp Kubernetes thực
+## 7. Testing the Real Kubernetes Loading Path
 
-### 7.1. Cấu hình đầu vào của một nhóm test ConfigMap
+### 7.1. Input Configuration for a ConfigMap Test Group
 
-Cấu hình minh họa cho test tích hợp chỉ đọc ConfigMap:
+Illustrative configuration for a ConfigMap-only integration test:
 
 ~~~yaml
 spring:
@@ -561,93 +561,93 @@ spring:
         enabled: false
 ~~~
 
-Các tham số chọn nguồn và chính sách lỗi cần có trước lúc loader đọc nguồn: đặt trong cấu hình khởi động, biến môi trường hoặc tham số được quản lý phù hợp. Chỉ đặt `fail-fast` trong chính ConfigMap đang không đọc được không thể thay thế việc cấp chính sách từ trước.
+Source-selection parameters and error policies must be present before the loader reads the source: place them in startup configuration, environment variables, or appropriately managed arguments. Putting `fail-fast` only inside the unreadable ConfigMap itself cannot supply the policy beforehand.
 
-Ví dụ này cố ý:
+This example deliberately:
 
-- Chỉ định namespace và tên nguồn.
-- Tắt nguồn theo profile để giảm những lần tìm kiếm ngoài kịch bản.
-- Tắt Secret và discovery trong nhóm test đang tập trung ConfigMap.
-- Tắt retry để quan sát một lỗi đọc mà không cộng thêm vòng thử lại.
+- Specifies namespace and source name.
+- Disables profile-specific sources to minimize out-of-scenario lookups.
+- Disables Secrets and discovery in a ConfigMap-focused test group.
+- Disables retry so a read error is observed without extra retry loops.
 
-Nếu chạy test API ngoài cluster, bảo đảm điều kiện lựa chọn loader Kubernetes thực sự được thỏa mãn. Với môi trường mock đã kiểm soát, có thể cần đặt cloud platform Kubernetes theo cơ chế phiên bản đó; việc này chỉ chọn đường xử lý, không tự tạo kết nối hoặc quyền Kubernetes.
+If running API tests outside a cluster, verify that the Kubernetes loader selection condition is genuinely satisfied. In controlled mock environments, you may need to set the Kubernetes cloud platform using that version's mechanism; that only selects the code path without creating real Kubernetes connectivity or permissions.
 
-Sử dụng Config Data hoặc legacy bootstrap theo một cách rõ ràng. Tài liệu [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html) lưu ý không trộn hai cơ chế tải nguồn này.
+Use either Config Data or legacy bootstrap clearly. [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html) notes not to mix these two loading mechanisms.
 
-### 7.2. Ma trận cho API stub hoặc cluster thử nghiệm
+### 7.2. Matrix for API Stubs or Test Clusters
 
-| Mã case | Đầu vào | Kỳ vọng cần kiểm tra |
+| Case ID | Input | Expectation to Verify |
 | --- | --- | --- |
-| K1 | Nguồn tồn tại, dữ liệu đúng | Khởi động thành công; bean có marker riêng của nguồn |
-| K2 | API thành công, nguồn được chọn không có | Ghi nhận hành vi loader; giá trị bắt buộc còn thiếu phải bị từ chối theo hợp đồng ứng dụng |
-| K3 | Nguồn tồn tại nhưng thiếu khóa bắt buộc | Không nhầm “tìm thấy tài nguyên” với cấu hình đủ dữ liệu |
-| K4 | API trả 403, fail-fast bật, retry tắt | Không hoàn tất khởi động; cause xác nhận lỗi phân quyền |
-| K5 | Cùng lỗi 403, fail-fast tắt, fallback hợp lệ | Có thể tiếp tục theo đường được hỗ trợ; xác nhận đúng fallback và dấu hiệu nguồn lỗi |
-| K6 | Fail-fast tắt nhưng không có dữ liệu bắt buộc | Validation vẫn từ chối; không gán lỗi này cho fail-fast |
-| K7 | API không đáp ứng trong thời gian cho phép | Lỗi có giới hạn thời gian; nguyên nhân không bị báo nhầm là thiếu ConfigMap |
-| K8 | HTTP 5xx rồi phục hồi trong ngân sách retry | Số lần thử và marker cuối cùng đúng theo kịch bản |
-| K9 | Import optional kết hợp lỗi API | Kết quả được kiểm tra theo đúng cặp optional/fail-fast và implementation đang dùng |
-| K10 | Nguồn optional có dữ liệu sai | Không tiếp tục với dữ liệu không hợp lệ ngoài chính sách được định nghĩa |
+| K1 | Source exists, valid data | Startup succeeds; bean holds the source's dedicated marker |
+| K2 | API succeeds, target source absent | Record loader behavior; missing required values must be rejected per application contract |
+| K3 | Source exists yet lacks required key | Do not confuse “resource found” with complete configuration |
+| K4 | API returns 403, fail-fast on, retry off | Startup does not complete; cause confirms authorization failure |
+| K5 | Same 403 error, fail-fast off, valid fallback | Can continue via supported path; confirm exact fallback and error-source indicator |
+| K6 | Fail-fast off yet required data absent | Validation still rejects; do not attribute this failure to fail-fast |
+| K7 | API unresponsive within allowed window | Time-bounded failure; root cause not misreported as missing ConfigMap |
+| K8 | HTTP 5xx then recovers within retry budget | Attempt count and final marker match scenario |
+| K9 | Optional import combined with API error | Outcome verified under exact optional/fail-fast pair and active implementation |
+| K10 | Optional source contains invalid data | Does not continue with invalid data outside defined policy |
 
-K5 phải có dữ liệu local hợp lệ vì mục tiêu là quan sát chính sách đọc nguồn, không để validation vô tình chặn trước khi phân biệt được kết quả. K6 cố ý bỏ fallback bắt buộc để kiểm tra lớp bảo vệ phía sau.
+K5 must have valid local data because the goal is observing the source-reading policy without validation accidentally blocking before outcomes can be distinguished. K6 intentionally omits required fallbacks to test the downstream safety layer.
 
-Để kiểm tra “nguồn bắt buộc đúng tên đã được nạp”, dùng marker chỉ có trong fixture nguồn đó và kiểm tra thêm dấu vết truy vấn. Nếu chính sách yêu cầu chứng minh nguồn gốc, marker đơn thuần vẫn cần được nối với metadata của nguồn và cơ chế quan sát phù hợp.
+To verify “the exact named required source loaded”, use a marker unique to that source fixture and inspect query traces too. When policy requires proving provenance, a plain marker still needs to be tied to source metadata and proper observability.
 
-### 7.3. Stub đúng endpoint mà client thực sử dụng
+### 7.3. Stub the Exact Endpoint the Real Client Uses
 
-Một test có thể cấu hình stub `GET /.../configmaps/catalog-required` nhưng client đang `LIST` các ConfigMap trong namespace rồi lọc tên. Khi đó, stub chưa tác động đến đường đi cần kiểm tra.
+A test might stub `GET /.../configmaps/catalog-required` while the client actually `LIST`s ConfigMaps in the namespace and filters by name. In that case, the stub never affects the path under test.
 
-Ở đường Fabric8 của tag v3.3.0 tham chiếu, [Fabric8ConfigMapsCache](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigMapsCache.java) đọc danh sách ConfigMap theo namespace. API stub cần xử lý request thực mà client gửi.
+In the Fabric8 path of reference tag v3.3.0, [Fabric8ConfigMapsCache](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigMapsCache.java) lists ConfigMaps by namespace. API stubs must handle the real requests sent by the client.
 
-Khi triển khai test:
+When implementing tests:
 
-1. Cố định namespace, profile và danh tính thử.
-2. Trỏ client vào API thử nghiệm bằng cấu hình được hỗ trợ ở phiên bản đó.
-3. Kiểm soát các lần discovery hoặc truy vấn phụ nếu client thực hiện chúng.
-4. Ghi lại method/path/status của request liên quan.
-5. Xác nhận request đọc cấu hình thực sự đã xảy ra.
-6. Kiểm tra trạng thái khởi động và giá trị bean hoặc cause lỗi.
-7. Dọn client, server và cache/tài nguyên test theo vòng đời của bộ fixture.
+1. Pin namespace, profile, and test identity.
+2. Point the client to the test API using configuration supported by that version.
+3. Control discovery calls or secondary queries if the client issues them.
+4. Record method/path/status of relevant requests.
+5. Verify the config-read request actually occurred.
+6. Assert startup state and bean values or failure causes.
+7. Clean up clients, servers, and test caches/resources per fixture lifecycle.
 
-Đối với list thành công nhưng không có đối tượng được chọn, trả một danh sách hợp lệ thiếu tên nguồn tương ứng. Đừng dùng HTTP 404 để đại diện cho mọi trường hợp thiếu một object nếu client không gọi endpoint lấy riêng object đó.
+For a successful list lacking the target object, return a valid list omitting that source name. Do not use HTTP 404 to represent every missing-object case if the client does not call the single-object GET endpoint.
 
-API stub mô phỏng phản hồi 403 có thể kiểm tra xử lý lỗi của client/loader. Nó chưa chứng minh RoleBinding thật trên cluster đã từ chối đúng ServiceAccount.
+An API stub simulating 403 tests client/loader error handling. It does not prove a real RoleBinding on the cluster denied the right ServiceAccount.
 
-## 8. Kiểm tra RBAC và Secret ở lớp phù hợp
+## 8. Testing RBAC and Secrets at the Right Layer
 
-### 8.1. Quyền đọc cấu hình phải thuộc đúng danh tính
+### 8.1. Config-Read Permissions Must Belong to the Right Identity
 
-Tách hai tài khoản thử:
+Separate two test accounts:
 
-- ServiceAccount được cấp quyền đọc cấu hình cần thiết trong namespace test.
-- ServiceAccount không có quyền đọc cấu hình đó, để tạo case từ chối thật.
+- A ServiceAccount granted config-read permissions required in the test namespace.
+- A ServiceAccount lacking those read permissions, to create a real denial case.
 
-Không chạy application bằng kubeconfig quản trị rồi dùng kết quả đó để kết luận ServiceAccount có quyền.
+Do not run the application with an administrative kubeconfig and conclude the ServiceAccount has permissions.
 
-Quyền phải phù hợp request thực. Với client đọc bằng danh sách ở ví dụ Fabric8 tham chiếu, cấp mỗi `get` theo một `resourceNames` cụ thể chưa đáp ứng request `list` namespace. Khi đổi implementation hoặc chế độ đọc ở phiên bản khác, kiểm tra lại hợp đồng quyền thay vì sao chép Role cũ.
+Permissions must match actual requests. With the list-based client in the reference Fabric8 example, granting only `get` on a specific `resourceNames` entry does not satisfy a namespace `list` request. When changing implementations or read modes in other versions, re-verify the permission contract instead of copying an old Role blindly.
 
-Role/RoleBinding và danh tính chịu kiểm tra được mô tả trong [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Roles/RoleBindings and subject identities are documented in [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 8.2. Secret có chính sách và đường cấp dữ liệu riêng
+### 8.2. Secrets Have Separate Policies and Delivery Paths
 
-Test Secret cần xem các thuộc tính `spring.cloud.kubernetes.secrets.*`, không chỉ bật fail-fast của ConfigMap.
+Secret tests must check `spring.cloud.kubernetes.secrets.*` properties, not just ConfigMap fail-fast.
 
-Đối với đọc Secret qua API, xác nhận tính năng đọc API thực sự đã bật và danh tính được cấp quyền tương ứng. Chỉ đặt `secrets.fail-fast=true` chưa chứng minh ứng dụng đã cố đọc Secret. Xem [Spring Cloud Kubernetes — Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+For Secret reads via the API, confirm API reading is actually enabled and the identity holds corresponding permissions. Setting `secrets.fail-fast=true` alone does not prove the application attempted to read Secrets. See [Spring Cloud Kubernetes — Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Nếu Secret được cấp qua volume hoặc biến môi trường, test đường đó riêng. Dữ liệu fixture phải là giá trị giả; không dùng credential thật để kiểm tra thông báo validation hoặc log.
+If Secrets are delivered via volumes or environment variables, test that path separately. Fixture data must be synthetic; never use real credentials to test validation messages or logs.
 
-Với dữ liệu bắt buộc:
+For required data:
 
-- Thiếu cả Secret là một case.
-- Secret có nhưng thiếu key là một case khác.
-- Key có nhưng dữ liệu không hợp lệ là case thứ ba.
-- Credential đúng định dạng nhưng bị dịch vụ đích từ chối thuộc test tích hợp với dịch vụ đó.
+- Missing the entire Secret is one case.
+- Secret present yet missing the key is another case.
+- Key present yet invalid data is a third case.
+- Well-formed credentials rejected by the target service belong in integration tests with that service.
 
-Kết quả test cần tránh hiển thị giá trị Secret trong assertion, property source hoặc exception được thu thập làm artifact.
+Test outputs should avoid exposing Secret values in assertions, property sources, or collected exception artifacts.
 
-## 9. Optional ở manifest Kubernetes là một cơ chế khác
+## 9. `optional` in Kubernetes Manifests Is a Separate Mechanism
 
-Ví dụ tham chiếu biến môi trường từ ConfigMap:
+Example environment variable reference from a ConfigMap:
 
 ~~~yaml
 env:
@@ -659,7 +659,7 @@ env:
         optional: false
 ~~~
 
-Ví dụ nguồn volume được khai báo có thể vắng:
+Example volume source declared as optional:
 
 ~~~yaml
 volumes:
@@ -669,122 +669,122 @@ volumes:
       optional: true
 ~~~
 
-Hai thuộc tính `optional` trên thuộc về việc Kubernetes chuẩn bị container/volume. Chúng không phải `optional:` của Spring Boot hoặc `fail-fast` của Spring Cloud Kubernetes.
+These two `optional` attributes belong to Kubernetes container/volume preparation. They are not Spring Boot's `optional:` or Spring Cloud Kubernetes's `fail-fast`.
 
-Khi thiếu một tham chiếu không optional, container có thể chưa được tạo hoặc chưa khởi động ứng dụng. Trường hợp đó không có exception fail-fast từ JVM vì Spring chưa chạy.
+When a non-optional reference is missing, the container may never be created or the application may never start. In that case, there is no JVM fail-fast exception because Spring never ran.
 
-Với nguồn volume optional, ứng dụng vẫn phải có chính sách cho file hoặc khóa vắng. Kubernetes cho phép thiếu nguồn chưa đồng nghĩa các `@ConfigurationProperties` của ứng dụng đã có giá trị hợp lệ.
+With an optional volume source, the application still needs a policy for missing files or keys. Kubernetes allowing a missing source does not mean the application's `@ConfigurationProperties` already hold valid values.
 
-Hành vi tham chiếu nguồn được mô tả trong [Kubernetes — Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) và [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Reference behavior is described in [Kubernetes — Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) and [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Khi đọc kết quả một test triển khai, phân biệt:
+When interpreting deployment test outcomes, distinguish:
 
-| Quan sát | Lớp cần điều tra trước |
+| Observation | Layer to Investigate First |
 | --- | --- |
-| Container waiting vì không có ConfigMap/Secret/key | Kubelet và tham chiếu trong Pod spec |
-| JVM đã chạy rồi thoát vì lỗi nguồn cấu hình | Đường bootstrap/load của Spring |
-| Nguồn đọc được nhưng validation từ chối | Hợp đồng dữ liệu ứng dụng |
-| Ứng dụng chạy nhưng chưa Ready | Readiness và điều kiện phục vụ thực tế |
+| Container waiting due to missing ConfigMap/Secret/key | Kubelet and Pod spec references |
+| JVM started then exited on config source error | Spring bootstrap/loading path |
+| Source readable yet rejected by validation | Application data contract |
+| Application running yet not Ready | Readiness and actual serving conditions |
 
-Không cho case “mong fail-fast” vượt qua chỉ vì Pod không Ready do image không pull được.
+Never let an “expected fail-fast” case pass merely because the Pod stayed unready due to an image pull failure.
 
-## 10. Retry có giới hạn và ngân sách thời gian
+## 10. Bounded Retries and Time Budgets
 
-Trước tiên, test fail-fast với retry tắt để nhận diện lỗi gốc. Sau đó mới thêm nhóm test retry:
+First, test fail-fast with retries disabled to identify the base error. Only then add retry tests:
 
-- API lỗi một số lần rồi trả dữ liệu hợp lệ.
-- API tiếp tục lỗi đến khi hết lượt.
-- API chậm hoặc timeout.
-- Lỗi xác định không có khả năng tự phục hồi, chẳng hạn quyền 403 chưa được sửa.
+- API fails a few times then returns valid data.
+- API keeps failing until retries exhaust.
+- API is slow or times out.
+- Deterministic unrecoverable errors, such as unfixed 403 permissions.
 
-Ngân sách khởi động có thể ước lượng:
+Startup budget can be estimated as:
 
 ~~~text
-Thời gian nạp cấu hình
-    ≈ tổng thời gian các request
-      + tổng thời gian backoff
-      + thời gian xử lý và khởi tạo còn lại
+Configuration loading time
+    ≈ total request durations
+      + total backoff durations
+      + remaining processing and initialization time
 ~~~
 
-Đặt timeout cho từng request, giới hạn retry và deadline cho test. Một deadline chỉ bao quanh bước chờ Pod không thay thế timeout của client; ứng dụng có thể vẫn bị mắc ở một request đang chờ.
+Configure per-request timeouts, retry limits, and a test deadline. A deadline wrapping only the Pod wait step does not replace client timeouts; the application can still remain stuck on one hanging request.
 
-Với API stub, số request toàn bộ có thể gồm truy vấn phụ hoặc lần gọi theo profile. Đếm chính xác loại request đang kiểm tra, không mặc định tổng request của server bằng số lần retry của một nguồn.
+With API stubs, total requests may include secondary queries or profile lookups. Count the exact request type under test; never assume total server hits equal one source's retry count.
 
-Khi chạy trên Kubernetes, startup/liveness probe phải phù hợp ngân sách được thiết kế. Nếu probe làm chết container trước khi loader hoàn tất chu kỳ thử hợp lệ, test đang quan sát việc bị giết bởi probe, không phải kết quả hết retry của loader.
+When running on Kubernetes, startup/liveness probes must fit the designed budget. If a probe kills the container before the loader finishes its valid retry cycle, the test is observing probe termination rather than loader retry exhaustion.
 
-“Fail-fast” cần được diễn đạt thành kỳ vọng quan sát được, chẳng hạn không hoàn tất khởi động sau lỗi đọc không được chấp nhận và kết thúc trong ngân sách đã đặt. Không dùng một con số mili giây tuyệt đối tùy ý để kiểm tra toàn bộ quá trình khởi động trên mọi máy CI.
+“Fail-fast” must be expressed as an observable expectation—such as failing to complete startup after an unacceptable read error and terminating within the set budget. Never assert an arbitrary hard millisecond ceiling for whole-process startup across all CI hosts.
 
-## 11. Thu thập bằng chứng và chống kết quả xanh giả
+## 11. Collecting Evidence and Avoiding False Greens
 
-### 11.1. Kiểm tra thành công
+### 11.1. Verifying Success
 
-Một case thành công nên kiểm tra:
+A passing case should verify:
 
-- Application context hoặc ứng dụng đã hoàn tất khởi động.
-- Các giá trị bean đúng với nguồn dự định, có marker riêng.
-- Fallback đúng nếu kịch bản cho phép thiếu nguồn.
-- Các tính năng dùng cấu hình cần thiết thực sự có thể hoạt động.
-- Nếu chạy trên Pod, trạng thái readiness và danh tính instance được ghi nhận.
+- The application context or application finished starting.
+- Bean values match the intended source, with a distinct marker.
+- Fallbacks match when the scenario permits missing sources.
+- Features relying on required configuration can actually operate.
+- If running in a Pod, readiness status and instance identity are recorded.
 
-Không chỉ kiểm tra một property có tồn tại trong `Environment`: thành phần sử dụng có thể chưa bind hoặc vẫn giữ một giá trị đã tạo trước.
+Do not merely check that a property exists in `Environment`: the consuming component might not have bound it or may retain a previously constructed value.
 
-### 11.2. Kiểm tra thất bại
+### 11.2. Verifying Failure
 
-Một case thất bại cần chỉ rõ:
+A failing case should pinpoint:
 
 ~~~text
-Giai đoạn: chuẩn bị container / nạp nguồn / binding / validation
-Nguyên nhân: nguồn không có / 403 / timeout / parse / giá trị không hợp lệ
-Chính sách: import, fail-fast và retry đang dùng
-Bằng chứng: cause hoặc phản hồi API, trạng thái tiến trình/container
-Thời gian: bắt đầu và kết thúc trong ngân sách của test
+Phase: container prep / source loading / binding / validation
+Cause: missing source / 403 / timeout / parse / invalid value
+Policy: active import, fail-fast, and retry settings
+Evidence: cause or API response, process/container state
+Timing: started and terminated within test budget
 ~~~
 
-Với unit/integration test trong JVM, kiểm tra kiểu cause và thuộc tính liên quan. Với API stub, giữ method/path/status và số request cần thiết. Với cluster, giữ Pod spec đã render, UID, trạng thái container, event và log đã loại dữ liệu nhạy cảm.
+For in-JVM unit/integration tests, inspect cause types and relevant properties. For API stubs, retain method/path/status and necessary request counts. For clusters, retain rendered Pod specs, UIDs, container states, events, and logs scrubbed of sensitive data.
 
-Không dùng một đoạn log chung như “Application failed” làm bằng chứng duy nhất. Không coi hết thời gian chờ Ready là thành công cho một test âm; test phải phân biệt fail-fast với lỗi image, thiếu tài nguyên hoặc không được scheduling.
+Do not use a generic log line like “Application failed” as sole evidence. Never treat timing out waiting for Ready as success for a negative test; tests must distinguish fail-fast from image errors, resource shortages, or scheduling failures.
 
-### 11.3. Tránh che lỗi bằng fixture
+### 11.3. Avoiding Error-Masking Fixtures
 
-| Cách test dễ che lỗi | Điều chỉnh |
+| Test Habit That Masks Bugs | Adjustment |
 | --- | --- |
-| Luôn cấp mọi khóa bằng thuộc tính test ưu tiên cao | Chỉ cấp những giá trị mà kịch bản chủ đích có |
-| Dùng cùng marker ở local và remote | Dùng marker khác nhau để nhận biết kết quả |
-| Giả lập 404 cho client đang list | Stub đúng request và dạng phản hồi thực |
-| Chỉ assert context thất bại | Kiểm tra cause và giai đoạn tương ứng |
-| Chỉ thử optional vắng | Thêm optional hiện diện và dữ liệu sai |
-| Dùng quyền quản trị cho mọi case | Chạy đúng danh tính cần kiểm tra |
-| Dựa vào profile hoặc kubeconfig trên máy cá nhân | Chỉ định fixture, client và môi trường test |
-| Viết lại logic fail-fast trong mock rồi test mock đó | Chạy loader/core thực và giữ phần mô phỏng ở ranh giới I/O |
+| Always supplying every key via high-priority test properties | Supply only values the scenario intentionally provides |
+| Using the same marker locally and remotely | Use distinct markers to identify outcomes |
+| Mocking 404 for a client that lists resources | Stub the real request and response shape |
+| Asserting only that context failed | Assert cause and corresponding phase |
+| Testing only absent optional sources | Add present optional and invalid-data cases |
+| Running every case with admin privileges | Run with the exact identity under test |
+| Relying on personal machine profiles or kubeconfig | Pin fixtures, client, and test environment |
+| Rewriting fail-fast logic inside a mock and testing the mock | Execute real loader/core and keep simulation at the I/O boundary |
 
-Nếu dùng nhiều test chạy song song, cấp namespace hoặc tên tài nguyên riêng, không chia sẻ trạng thái retry, dữ liệu fixture hoặc cache ngoài dự kiến.
+When running multiple tests in parallel, allocate separate namespaces or resource names; never share retry state, fixture data, or caches unexpectedly.
 
-## 12. Phạm vi liên quan tới discovery, load balancing và watcher
+## 12. Scope Related to Discovery, Load Balancing, and Watcher
 
-Một ứng dụng có thể chỉ cần nạp ConfigMap lúc khởi động. Không bắt buộc bật thêm DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher để thực hiện các test chính sách nạp này.
+An application may only need to load ConfigMaps at startup. Enabling DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher is unnecessary to run these loading-policy tests.
 
-Khi ứng dụng dùng các tính năng đó, thêm test theo đúng trách nhiệm:
+When an application uses those features, add tests aligned with each responsibility:
 
-| Tính năng | Điều cần kiểm tra thêm |
+| Feature | Additional Things to Verify |
 | --- | --- |
-| DiscoveryClient | Namespace và quyền đọc nguồn discovery; tìm đúng instance |
-| Spring Cloud LoadBalancer | Cấu hình được dùng bởi client thực; chọn/gọi backend phù hợp |
-| Configuration Watcher | Phát hiện và thông báo thay đổi; kết quả áp dụng của từng replica |
-| Sức khỏe Pod | Phân biệt startup, readiness và việc có thể phục vụ nghiệp vụ |
+| DiscoveryClient | Namespace and discovery read permissions; finding the right instances |
+| Spring Cloud LoadBalancer | Configuration consumed by the real client; selecting/calling valid backends |
+| Configuration Watcher | Detecting and notifying changes; per-replica application results |
+| Pod Health | Distinguishing startup, readiness, and actual business serving |
 
-Fail-fast khi khởi động không tự định nghĩa cách xử lý một cập nhật cấu hình sai sau đó. Nếu ứng dụng đang dùng bản A rồi watcher thông báo bản B không hợp lệ, cần test riêng ứng dụng giữ A, báo lỗi, cần restart hay hành xử theo cơ chế khác đã thiết kế.
+Fail-fast at startup does not automatically define how an invalid configuration update later is handled. If the application runs version A and Watcher signals invalid version B, write a separate test verifying whether the app retains A, logs errors, requires a restart, or follows another designed mechanism.
 
-Không giả định việc validation từ chối B sẽ tự rollback mọi thành phần về A như một giao dịch. Hành vi cập nhật phải được quan sát ở bean, tài nguyên sử dụng cấu hình và từng Pod.
+Do not assume Bean Validation rejecting B transactionally rolls every component back to A. Update behavior must be observed on beans, config-consuming resources, and each Pod.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Exercise and Completion Criteria
 
-1. Viết chính sách cho một nguồn bắt buộc và một nguồn optional của ứng dụng.
-2. Chạy bộ test Config Data với nguồn có, thiếu và dữ liệu sai trong dự án thử nghiệm phù hợp.
-3. Kiểm tra test bắt buộc vẫn từ chối nguồn thiếu ngay cả khi local có dữ liệu hợp lệ.
-4. Kiểm tra optional vắng dùng đúng fallback, optional hiện diện được nạp và optional không bỏ qua lỗi dữ liệu sai.
-5. Đặc tả hành vi nguồn rỗng và lỗi đọc của version Spring Cloud Kubernetes đang dùng.
-6. Thêm test tích hợp API hoặc cluster cho lỗi 403, timeout và dữ liệu bắt buộc thiếu.
-7. Kiểm tra retry trong một nhóm riêng có ngân sách thời gian hữu hạn.
-8. Ghi rõ bằng chứng nào thuộc loader, validation, RBAC, container startup và readiness.
+1. Document policies for one required source and one optional source of your application.
+2. Run the Config Data test suite with present, missing, and invalid-data sources in an appropriate sample project.
+3. Verify the required-source test still rejects a missing source even when local data is valid.
+4. Verify absent optional uses the right fallback, present optional loads, and optional does not ignore invalid-data errors.
+5. Specify empty-source vs. read-error behavior for your active Spring Cloud Kubernetes version.
+6. Add API or cluster integration tests for 403 errors, timeouts, and missing required data.
+7. Test retries in a separate group with a finite time budget.
+8. Document which evidence belongs to loader, validation, RBAC, container startup, and readiness.
 
-Bài thực hành đạt mục tiêu khi mỗi tình huống thiếu hoặc lỗi cấu hình có một kỳ vọng rõ, phép thử quan sát đúng đường nạp và kết quả không bị nguồn fallback ngoài dự kiến che mất. Những nguồn được phép vắng phải dẫn tới một hành vi đã thiết kế; những điều kiện bắt buộc không đạt phải được phát hiện ở đúng lớp chịu trách nhiệm.
+The exercise meets its goal when every missing- or bad-config scenario has a clear expectation, tests observe the true loading path, and outcomes are not masked by unexpected fallback sources. Permitted absences must lead to a designed behavior; unmet mandatory conditions must be caught at the exact responsible layer.

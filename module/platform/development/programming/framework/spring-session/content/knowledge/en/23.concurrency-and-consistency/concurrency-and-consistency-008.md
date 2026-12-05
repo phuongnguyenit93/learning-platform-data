@@ -1,92 +1,92 @@
-# Tránh dùng phiên làm nguồn duy nhất cho số dư, tồn kho hoặc bất biến nghiệp vụ
+# Avoid Using the Session as the Sole Source of Truth for Balances, Inventory, or Business Invariants
 
-Spring Session giúp ứng dụng chia sẻ trạng thái phiên giữa nhiều instance bằng Redis, JDBC hoặc một repository khác. Điều đó giải quyết việc khôi phục `HttpSession`/`WebSession` khi request tiếp theo đến một node khác. Tuy nhiên, session vẫn là trạng thái phục vụ tương tác của người dùng; nó không phải nơi bảo đảm tính đúng đắn của giao dịch nghiệp vụ.
+Spring Session helps applications share session state across multiple instances using Redis, JDBC, or another repository. That solves restoring `HttpSession`/`WebSession` when a subsequent request hits a different node. However, a session remains state for user interaction; it is not the place to guarantee correctness of business transactions.
 
-Không lưu số dư tài khoản, số lượng tồn kho, hạn mức, trạng thái thanh toán hoặc bất biến quan trọng chỉ trong session rồi xem đó là dữ liệu chuẩn. Session có thể hết hạn, bị invalidate, bị xóa, bị ghi đè bởi request đồng thời hoặc không lưu thành công. Hai request có thể cùng đọc một snapshot cũ rồi ghi lại các giá trị khác nhau. Một kho session dùng chung không tự cung cấp transaction nghiệp vụ, khóa cập nhật hay cơ chế hợp nhất thay đổi.
+Never store account balances, inventory quantities, limits, payment statuses, or critical invariants solely in the session and treat them as authoritative data. Sessions can expire, be invalidated, be deleted, be overwritten by concurrent requests, or fail to save. Two requests can read the same stale snapshot and write back different values. A shared session store does not automatically provide business transactions, update locks, or change-merging mechanisms.
 
-Nguồn dữ liệu chuẩn (source of truth) cho số dư, tồn kho và trạng thái nghiệp vụ cần nằm trong kho dữ liệu có mô hình nhất quán phù hợp, thường là database quan hệ với transaction, constraint và các thao tác cập nhật nguyên tử. Session có thể giữ mã tham chiếu, lựa chọn tạm thời hoặc dữ liệu giao diện để cải thiện trải nghiệm; trước khi thực hiện giao dịch, server phải đọc và xác nhận dữ liệu chuẩn.
+The authoritative source (source of truth) for balances, inventory, and business state must reside in a datastore with an appropriate consistency model—typically a relational database with transactions, constraints, and atomic update operations. The session may hold reference IDs, temporary choices, or UI data to improve the experience; before executing a transaction, the server must read and validate against the authoritative source.
 
-## 1. Phân biệt trạng thái phiên và trạng thái nghiệp vụ
+## 1. Distinguishing Session State and Business State
 
-Session được thiết kế để duy trì ngữ cảnh giữa nhiều request của cùng một client. Ví dụ, ứng dụng có thể lưu:
+A session is designed to maintain context across multiple requests from the same client. For example, an application may store:
 
-- mã giỏ hàng đang thao tác;
-- mã quy trình wizard và bước giao diện hiện tại;
-- ngôn ngữ hoặc tùy chọn hiển thị;
-- mã tham chiếu đến báo giá hoặc đơn hàng đã được tạo ở database;
-- một số dữ liệu tạm thời có thể tính lại hoặc tải lại.
+- the active shopping cart ID;
+- the wizard flow ID and current UI step;
+- language or display preferences;
+- a reference ID to a quote or order already created in the database;
+- ephemeral data that can be recomputed or reloaded.
 
-Các giá trị sau cần có nguồn dữ liệu nghiệp vụ đáng tin cậy:
+The following values require a reliable business data source:
 
-- số dư và số tiền có thể chi tiêu;
-- số lượng hàng còn bán được;
-- số lượng đã giữ chỗ hoặc đã phân bổ;
-- giá, thuế, chiết khấu và tổng tiền phải thanh toán;
-- hạn mức tín dụng, quota hoặc giới hạn sử dụng;
-- trạng thái đơn hàng, thanh toán, hoàn tiền và chuyển khoản;
-- quan hệ sở hữu tài nguyên và quyền phê duyệt.
+- balances and spendable funds;
+- sellable inventory quantities;
+- reserved or allocated quantities;
+- prices, taxes, discounts, and payable totals;
+- credit limits, quotas, or usage limits;
+- order, payment, refund, and transfer statuses;
+- resource ownership relationships and approval permissions.
 
-| Dữ liệu | Có thể đặt trong session? | Nguồn chuẩn nên là |
+| Data | Can It Be Placed in the Session? | Authoritative Source Should Be |
 |---|---|---|
-| `cartId` | Có, như mã tham chiếu | Bảng giỏ hàng và chi tiết giỏ hàng |
-| `selectedLocale` | Có | Tùy chọn người dùng hoặc session |
-| `displayedCartTotal` | Chỉ để hiển thị tạm thời, phải tính lại | Giá hiện hành, thuế và chiết khấu trong database/dịch vụ giá |
-| `availableQuantity` | Không dùng làm giá trị quyết định bán hàng | Bản ghi tồn kho và reservation |
-| `accountBalance` | Không dùng làm số dư có thể chi tiêu | Ledger/số dư được cập nhật trong transaction |
-| `lastOrderId` | Có, như liên kết điều hướng | Bảng đơn hàng |
-| `isAdmin` | Không dùng làm quyền | `Authentication` và chính sách phân quyền phía server |
+| `cartId` | Yes, as a reference ID | Cart and cart-item tables |
+| `selectedLocale` | Yes | User preference or session |
+| `displayedCartTotal` | Only for temporary display; must be recalculated | Current prices, taxes, and discounts in database/pricing service |
+| `availableQuantity` | Do not use as the sales-deciding value | Inventory and reservation records |
+| `accountBalance` | Do not use as spendable balance | Ledger/balance updated in a transaction |
+| `lastOrderId` | Yes, as a navigation link | Orders table |
+| `isAdmin` | Do not use as authorization | `Authentication` and server-side authorization policies |
 
-Một thuộc tính có thể được cache trong session để giảm số lần tải dữ liệu, nhưng cache phải được coi là bản sao có thể cũ. Khi thực hiện thao tác quan trọng, server phải xác nhận lại với nguồn chuẩn.
+An attribute may be cached in the session to reduce data fetches, but a cache must be treated as a potentially stale copy. When performing critical operations, the server must re-validate against the authoritative source.
 
-## 2. Vì sao session không bảo đảm bất biến nghiệp vụ?
+## 2. Why Doesn't a Session Guarantee Business Invariants?
 
-Một bất biến nghiệp vụ là điều kiện phải luôn đúng sau mọi giao dịch hợp lệ. Ví dụ:
+A business invariant is a condition that must always hold after every valid transaction. Examples:
 
-- số lượng tồn kho không được âm;
-- số dư khả dụng không được thấp hơn mức cho phép;
-- một yêu cầu thanh toán không được ghi nhận thành công hai lần;
-- một mã voucher chỉ được sử dụng tối đa số lần quy định;
-- một đơn hàng không được chuyển từ `CANCELLED` sang `SHIPPED` nếu không có quy trình hợp lệ.
+- inventory quantity must never be negative;
+- available balance must not drop below allowed limits;
+- a payment request must not be recorded as successful twice;
+- a voucher code may be used at most the allowed number of times;
+- an order must not transition from `CANCELLED` to `SHIPPED` without a valid workflow.
 
-Session không phù hợp để bảo vệ các bất biến này vì:
+Sessions are unsuitable for enforcing these invariants because:
 
-1. **Nhiều request đồng thời:** hai request có thể cùng khôi phục một session trước khi request nào lưu thay đổi.
-2. **Nhiều instance:** Redis/JDBC giúp các node dùng chung dữ liệu, nhưng không tự khóa toàn bộ session hoặc hợp nhất object đã được đọc ở các thời điểm khác nhau.
-3. **Thời điểm lưu:** thay đổi session thường được lưu ở điểm flush/save do filter hoặc WebSession lifecycle quản lý. Thời điểm đó có thể khác transaction của service nghiệp vụ.
-4. **Hết hạn và logout:** session có thể bị xóa trong khi dữ liệu nghiệp vụ cần tiếp tục tồn tại.
-5. **Lỗi kho session:** Redis hoặc database session có thể không sẵn sàng; điều đó không được phép làm sai số dư hay tồn kho.
-6. **Retry request:** client có thể gửi lại request khi timeout mà không biết giao dịch trước đã commit hay chưa.
-7. **Thay đổi phiên bản:** session attribute có thể không tương thích khi rolling deployment, trong khi dữ liệu nghiệp vụ cần được bảo toàn lâu dài.
+1. **Concurrent requests:** two requests can restore the same session before either saves changes.
+2. **Multiple instances:** Redis/JDBC lets nodes share data, but it does not automatically lock the whole session or merge objects read at different times.
+3. **Save timing:** session changes are usually persisted at a flush/save point managed by the filter or `WebSession` lifecycle. That moment may differ from the business service transaction.
+4. **Expiration and logout:** the session can be deleted while business data must continue to exist.
+5. **Session store failures:** Redis or the session database may become unavailable; that must never corrupt balances or inventory.
+6. **Request retries:** clients may resend a request on timeout without knowing whether the previous transaction committed.
+7. **Version changes:** session attributes may become incompatible during rolling deployments, whereas business data must be preserved long term.
 
-Spring Session giải quyết lưu trữ và khôi phục session. Nó không biến session thành một aggregate có transaction, không cung cấp optimistic locking cho từng quy tắc nghiệp vụ và không bảo đảm một thao tác chỉ xảy ra một lần.
+Spring Session solves session storage and restoration. It does not turn a session into a transactional aggregate, provide optimistic locking per business rule, or guarantee an operation executes only once.
 
-## 3. Ví dụ lost update khi giữ tồn kho trong session
+## 3. Lost Update Example When Holding Inventory in the Session
 
-Giả sử kho có 1 sản phẩm và hai người dùng cùng mở trang mua hàng. Cả hai session đều lưu `availableQuantity = 1`.
+Suppose stock has 1 item and two users open the checkout page simultaneously. Both sessions store `availableQuantity = 1`.
 
 ```mermaid
 sequenceDiagram
-    participant A as Session của người mua A
-    participant B as Session của người mua B
+    participant A as Buyer A's Session
+    participant B as Buyer B's Session
     participant R as Session repository
-    participant DB as Database nghiệp vụ
-    A->>R: Đọc availableQuantity = 1
-    B->>R: Đọc availableQuantity = 1
-    A->>A: Trừ 1, còn 0
-    B->>B: Trừ 1, còn 0
-    A->>R: Lưu availableQuantity = 0
-    B->>R: Lưu availableQuantity = 0
-    Note over A,B: Cả hai request đều nghĩ mình đã giữ được sản phẩm
-    Note over DB: Không có cập nhật tồn kho nguyên tử nào được thực hiện
+    participant DB as Business database
+    A->>R: Read availableQuantity = 1
+    B->>R: Read availableQuantity = 1
+    A->>A: Subtract 1, leaves 0
+    B->>B: Subtract 1, leaves 0
+    A->>R: Save availableQuantity = 0
+    B->>R: Save availableQuantity = 0
+    Note over A,B: Both requests believe they reserved the item
+    Note over DB: No atomic inventory update was executed
 ```
 
-Kết quả cuối session có thể là `0`, nhưng hai người mua đều đã được thông báo thành công. Giá trị cuối cùng nhìn có vẻ hợp lý không chứng minh bất biến được bảo vệ. Session không có thông tin đủ để quyết định request nào được quyền mua sản phẩm cuối cùng.
+The final session value may be `0`, yet both buyers were told they succeeded. A plausible-looking final number does not prove the invariant held. The session lacks the context to decide which request had the right to buy the last item.
 
-Nếu tồn kho được lưu trong database, hai request phải cạnh tranh trên cùng một bản ghi hoặc một reservation resource. Database có thể tuần tự hóa cập nhật trên hàng đó và điều kiện cập nhật quyết định chỉ một request thành công.
+If inventory is stored in the database, both requests must contend on the same record or a reservation resource. The database can serialize updates on that row, and the update condition ensures only one request succeeds.
 
-## 4. Cập nhật tồn kho bằng câu lệnh nguyên tử
+## 4. Updating Inventory with an Atomic Statement
 
-Một cách đơn giản là dùng câu lệnh cập nhật có điều kiện. Ví dụ với bảng `inventory`:
+A straightforward approach is a conditional update statement. Example with an `inventory` table:
 
 ```sql
 UPDATE inventory
@@ -96,14 +96,14 @@ WHERE sku = :sku
   AND available_quantity >= :quantity;
 ```
 
-Ứng dụng kiểm tra số hàng được cập nhật:
+The application checks the updated row count:
 
-- `1`: database đã trừ được số lượng yêu cầu; tiếp tục tạo reservation hoặc order trong cùng transaction.
-- `0`: SKU không tồn tại hoặc số lượng khả dụng không đủ; trả kết quả từ chối phù hợp.
+- `1`: the database deducted the requested quantity; proceed to create the reservation or order in the same transaction.
+- `0`: SKU does not exist or available stock is insufficient; return an appropriate rejection.
 
-Điều kiện `available_quantity >= :quantity` được đánh giá cùng thao tác cập nhật. Hai transaction cạnh tranh trên cùng hàng không thể cùng trừ một đơn vị cuối cùng thành công nếu database thực thi câu lệnh nguyên tử đúng theo transaction semantics của nó.
+The condition `available_quantity >= :quantity` is evaluated together with the update operation. Two transactions contending on the same row cannot both deduct the final unit if the database executes the statement atomically per its transaction semantics.
 
-Ví dụ service Spring dùng `JdbcTemplate`:
+Example Spring service using `JdbcTemplate`:
 
 ```java
 @Service
@@ -140,9 +140,9 @@ public class InventoryService {
 }
 ```
 
-Ví dụ giả định `ReservationRepository` dùng cùng database và transaction manager. Nếu tạo reservation thất bại, exception làm transaction rollback, bao gồm cả thao tác trừ tồn kho. Trong production, `requestId` cũng cần được bảo vệ bằng unique constraint/idempotency để retry không tạo reservation trùng.
+The example assumes `ReservationRepository` uses the same database and transaction manager. If creating the reservation fails, the exception rolls back the transaction, including the inventory deduction. In production, `requestId` must also be protected by a unique constraint/idempotency check so retries do not create duplicate reservations.
 
-Thêm constraint ở database như một lớp bảo vệ cuối:
+Add a database constraint as a final line of defense:
 
 ```sql
 ALTER TABLE inventory
@@ -150,47 +150,47 @@ ADD CONSTRAINT inventory_available_nonnegative
 CHECK (available_quantity >= 0);
 ```
 
-Constraint bảo vệ dữ liệu ngay cả khi có code path khác quên kiểm tra. Không chỉ dựa vào validation trong controller hoặc giá trị `availableQuantity` của session.
+Constraints protect data even if another code path forgets to check. Never rely solely on controller validation or a session's `availableQuantity` value.
 
-## 5. Giữ chỗ tồn kho là dữ liệu nghiệp vụ có thời hạn
+## 5. Inventory Reservations Are Time-Bounded Business Data
 
-Giỏ hàng có thể nằm trong session, nhưng thao tác giữ hàng cần bản ghi reservation riêng. Một reservation thường có:
+The cart can reside in the session, but reserving stock requires a separate reservation record. A reservation typically includes:
 
-- ID duy nhất;
-- SKU và số lượng;
-- người dùng hoặc đơn hàng liên quan;
-- trạng thái `ACTIVE`, `CONFIRMED`, `RELEASED` hoặc `EXPIRED`;
-- thời điểm tạo và thời điểm hết hạn;
-- mã idempotency hoặc khóa nghiệp vụ.
+- a unique ID;
+- SKU and quantity;
+- associated user or order;
+- status `ACTIVE`, `CONFIRMED`, `RELEASED`, or `EXPIRED`;
+- creation timestamp and expiration timestamp;
+- an idempotency key or business key.
 
-TTL của session không phải TTL của reservation. Người dùng có thể đóng trình duyệt hoặc logout trong khi reservation vẫn phải được giải phóng theo chính sách. Ngược lại, session có thể còn hiệu lực sau khi reservation đã hết hạn.
+Session TTL is not reservation TTL. A user may close the browser or log out while a reservation still must be released according to policy. Conversely, a session may remain valid after a reservation has already expired.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Transaction giảm `available_quantity` và tạo reservation `ACTIVE` với `expires_at`.
-2. Khi thanh toán thành công, transaction chuyển reservation sang `CONFIRMED` và tạo order/fulfillment theo quy tắc.
-3. Nếu hết thời hạn mà chưa xác nhận, một job nghiệp vụ chuyển reservation sang `EXPIRED` và hoàn số lượng về kho bằng transaction.
-4. Nếu người dùng hủy, chuyển trạng thái sang `RELEASED` và hoàn số lượng đúng một lần.
+1. A transaction decrements `available_quantity` and creates an `ACTIVE` reservation with `expires_at`.
+2. When payment succeeds, a transaction transitions the reservation to `CONFIRMED` and creates order/fulfillment records per rules.
+3. If time runs out without confirmation, a business job transitions the reservation to `EXPIRED` and returns the quantity to inventory inside a transaction.
+4. If the user cancels, transition status to `RELEASED` and restore quantity exactly once.
 
-Job giải phóng reservation phải có điều kiện trạng thái để không hoàn kho hai lần. Ví dụ, chỉ cập nhật hàng `ACTIVE` sang `EXPIRED`; chỉ transaction nào thực sự đổi được một hàng mới được tăng lại số lượng khả dụng.
+The reservation-release job must apply a status condition so stock is never restored twice. For instance, update only rows moving from `ACTIVE` to `EXPIRED`; only the transaction that actually updates one row increments available quantity back.
 
-## 6. Số dư tài khoản phải có nguồn chuẩn riêng
+## 6. Account Balances Must Have Their Own Authoritative Source
 
-Không lưu `balance = 1000000` trong session rồi trừ tiền ở đó. Hai request rút tiền đồng thời có thể cùng đọc số dư cũ và cùng cho phép rút, hoặc một request có thể ghi đè kết quả của request kia.
+Do not store `balance = 1000000` in the session and deduct money there. Two concurrent withdrawal requests could read the stale balance and both allow withdrawal, or one request could overwrite the other's result.
 
-Với hệ thống tài chính, nguồn chuẩn thường là sổ cái (ledger) ghi nhận các bút toán bất biến. Mỗi giao dịch chuyển tiền tạo các entry cân bằng giữa tài khoản nguồn và đích. Số dư hiển thị có thể là tổng từ ledger hoặc một projection được cập nhật trong cùng transaction.
+For financial systems, the authoritative source is typically a ledger recording immutable entries. Each transfer creates balanced entries between source and destination accounts. The displayed balance can be summed from the ledger or stored in a projection updated inside the same transaction.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng `BigDecimal` hoặc đơn vị tiền nguyên nhỏ nhất (minor units) thay vì `float`/`double`.
-- Gắn số tiền với currency; không cộng các loại tiền khác nhau nếu chưa có quy tắc chuyển đổi.
-- Ghi debit và credit trong cùng transaction.
-- Dùng khóa ngoại và constraint để bảo vệ liên kết ledger.
-- Dùng unique transaction/reference ID để chống ghi nhận cùng giao dịch hai lần.
-- Không cho phép số dư âm nếu chính sách tài khoản không cho phép; thực hiện kiểm tra ngay trong transaction.
-- Ghi audit trail và không sửa/xóa bút toán lịch sử tùy tiện; dùng bút toán đảo khi cần điều chỉnh.
+- Use `BigDecimal` or smallest integer currency units (minor units) instead of `float`/`double`.
+- Bind amounts to currency; never add different currencies without explicit conversion rules.
+- Record debit and credit entries within the same transaction.
+- Use foreign keys and constraints to protect ledger integrity.
+- Use unique transaction/reference IDs to prevent recording the same transaction twice.
+- Disallow negative balances when account policy forbids them; enforce checks directly inside the transaction.
+- Maintain an audit trail and never arbitrarily edit/delete historical entries; issue reversing entries when adjustments are needed.
 
-Ví dụ cập nhật số dư khả dụng bằng điều kiện nguyên tử:
+Example updating available balance via an atomic conditional update:
 
 ```sql
 UPDATE account_balance
@@ -201,11 +201,11 @@ WHERE account_id = :accountId
   AND available_amount >= :amount;
 ```
 
-Chỉ khi đúng một hàng được cập nhật, service mới tiếp tục ghi ledger debit/credit trong cùng transaction. Constraint `CHECK (available_amount >= 0)` có thể bảo vệ thêm nếu mô hình nghiệp vụ cấm âm. Trong hệ thống thực tế, cần xác định rõ cách xử lý phí, hạn mức, pending amount, hold và giao dịch đang chờ; một cột số dư đơn giản có thể chưa đủ mô hình.
+Only when exactly one row is updated does the service proceed to write debit/credit ledger entries in the same transaction. A `CHECK (available_amount >= 0)` constraint provides extra protection if negative balances are prohibited. In real systems, explicitly model fees, limits, pending amounts, holds, and in-flight transactions; a single balance column may not capture the full domain.
 
-## 7. Transaction database bảo vệ điều gì?
+## 7. What Do Database Transactions Protect?
 
-`@Transactional` tạo ranh giới commit/rollback cho các thao tác tham gia cùng transaction manager. Ví dụ, cập nhật tồn kho, tạo reservation và ghi outbox record có thể cùng commit hoặc cùng rollback nếu chúng dùng chung database resource.
+`@Transactional` establishes commit/rollback boundaries for operations participating in the same transaction manager. For example, updating inventory, creating a reservation, and writing an outbox record can commit or roll back together if they share the same database resource.
 
 ```java
 @Transactional
@@ -217,57 +217,57 @@ public Order placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Để tính nguyên tử có hiệu lực:
+For atomicity to hold:
 
-- các repository phải dùng cùng transaction manager hoặc một cơ chế giao dịch phân tán được thiết kế rõ;
-- phương thức phải được gọi qua Spring proxy theo cách `@Transactional` có hiệu lực;
-- không commit thủ công một phần công việc trước khi các bước cần thiết hoàn tất;
-- exception và rollback rules phải phù hợp với loại lỗi;
-- không thực hiện lời gọi mạng dài trong khi giữ database lock nếu có thể tránh.
+- repositories must share the same transaction manager or use an explicitly designed distributed transaction mechanism;
+- the method must be invoked through the Spring proxy so `@Transactional` takes effect;
+- do not manually commit partial work before required steps finish;
+- exception and rollback rules must match the failure modes;
+- avoid long network calls while holding database locks whenever possible.
 
-Transaction database không tự bao trùm Redis session store. Ngay cả khi Spring Session JDBC dùng cùng database, session save thường diễn ra theo vòng đời filter/response và có thể xảy ra sau khi transaction service kết thúc. Không giả định cập nhật `HttpSession` và ghi order cùng commit chỉ vì cả hai có thể dùng JDBC.
+Database transactions do not automatically span a Redis session store. Even when Spring Session JDBC uses the same database, session saving typically follows the filter/response lifecycle and may run after the service transaction finishes. Do not assume `HttpSession` updates and order inserts commit together merely because both can use JDBC.
 
-## 8. Không dùng session TTL để quyết định tính hợp lệ của giao dịch
+## 8. Do Not Use Session TTL to Determine Transaction Validity
 
-Session TTL chỉ nói rằng một phiên có thể không còn được khôi phục sau một khoảng không hoạt động. Nó không phải thời hạn của đơn hàng, reservation, hóa đơn hoặc giao dịch thanh toán.
+Session TTL only states that a session may no longer be restored after a period of inactivity. It is not the deadline for an order, reservation, invoice, or payment transaction.
 
-Ví dụ:
+Examples:
 
-- Người dùng tạo order rồi đóng browser. Order vẫn cần tồn tại và được xử lý.
-- Người dùng logout trong khi thanh toán đang chờ xác nhận. Backend vẫn phải nhận callback hợp lệ và cập nhật trạng thái order.
-- Session hết hạn không có nghĩa reservation tự động được hoàn kho trừ khi có job nghiệp vụ thực hiện chuyển trạng thái.
-- Session còn hiệu lực không có nghĩa giá trong giỏ hàng vẫn còn hiệu lực hoặc số lượng còn đủ.
+- A user places an order and closes the browser. The order must still exist and be processed.
+- A user logs out while a payment is awaiting confirmation. The backend must still accept valid callbacks and update order status.
+- Session expiration does not automatically return reserved stock unless a business job performs the state transition.
+- An active session does not mean prices in the cart are still valid or inventory remains sufficient.
 
-Đặt thời hạn nghiệp vụ trong database bằng `expires_at`, trạng thái và job xử lý tương ứng. Job phải idempotent và dùng transaction/điều kiện trạng thái để không áp dụng một chuyển đổi hai lần.
+Store business deadlines in the database using `expires_at`, status columns, and corresponding processing jobs. Jobs must be idempotent and use transactions/status conditions so no transition executes twice.
 
-## 9. Dùng session như cache hoặc ngữ cảnh giỏ hàng an toàn
+## 9. Using the Session Safely as a Cache or Cart Context
 
-Session có thể lưu mã giỏ hàng:
+The session can store the cart ID:
 
 ```java
 HttpSession session = request.getSession(true);
 session.setAttribute("cartId", cart.getId());
 ```
 
-Khi checkout, server tải giỏ hàng từ database theo `cartId`, kiểm tra quyền sở hữu, giá hiện hành, trạng thái sản phẩm, thuế, voucher và tồn kho. Không lấy tổng tiền hoặc đơn giá từ session làm kết quả cuối.
+At checkout, the server loads the cart from the database by `cartId`, verifies ownership, current prices, product availability, taxes, vouchers, and inventory. Never take the total or unit prices from the session as the final authoritative figures.
 
-Một payload checkout có thể chứa `cartId`, địa chỉ giao hàng và lựa chọn vận chuyển. Server phải kiểm tra địa chỉ có thuộc quyền sử dụng của principal hay không; tính phí và giá từ dữ liệu tin cậy; rồi reserve stock trong transaction. Nếu giỏ hàng đã thay đổi hoặc giá hết hiệu lực, trả lỗi nghiệp vụ yêu cầu người dùng xác nhận lại.
+A checkout payload might contain `cartId`, shipping address, and shipping method. The server must verify the address belongs to the principal, compute fees and totals from trusted data, and reserve stock inside a transaction. If the cart changed or prices expired, return a business error asking the user to reconfirm.
 
-Nếu cache một giá trị trong session để hiển thị nhanh, lưu kèm version hoặc timestamp để biết nó cũ đến đâu. Cache không được phép quyết định một giao dịch khi chưa xác thực lại nguồn chuẩn.
+If caching a value in the session for fast display, store a version or timestamp alongside it to know how stale it is. A cache must never authorize a transaction without re-validating against the authoritative source.
 
-## 10. Idempotency khi client retry
+## 10. Idempotency When Clients Retry
 
-Client có thể gửi lại request vì timeout, mất mạng hoặc không nhận được response dù transaction đã commit. Nếu endpoint tạo order hoặc chuyển tiền không idempotent, retry có thể tạo hai giao dịch.
+Clients may resend requests due to timeouts, network drops, or missed responses even though the transaction already committed. If an order-creation or transfer endpoint is not idempotent, retries can create two transactions.
 
-Một mẫu phổ biến là idempotency key:
+A common pattern is an idempotency key:
 
-1. Client tạo một key duy nhất cho một ý định giao dịch và gửi trong request.
-2. Server lưu key cùng operation, principal, hash payload và kết quả trong database.
-3. Unique constraint ngăn cùng key được xử lý như một giao dịch mới lần thứ hai.
-4. Nếu key đã tồn tại với cùng payload, trả lại kết quả đã ghi nhận.
-5. Nếu cùng key nhưng payload khác, từ chối vì client đang tái sử dụng key sai mục đích.
+1. The client generates a unique key for a transaction intent and sends it with the request.
+2. The server stores the key along with operation, principal, payload hash, and result in the database.
+3. A unique constraint prevents the same key from being processed as a new transaction a second time.
+4. If the key already exists with the same payload, return the recorded result.
+5. If the same key arrives with a different payload, reject it because the client is misusing the key.
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -280,26 +280,26 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Ghi idempotency record và cập nhật dữ liệu nghiệp vụ trong cùng transaction. Nếu chỉ lưu key trong session, session có thể hết hạn, bị xóa hoặc request khác có thể không thấy cập nhật; unique constraint trong database mới là hàng rào chống trùng ở cấp hệ thống.
+Insert the idempotency record and update business data within the same transaction. Storing keys only in the session fails if the session expires, is deleted, or another request misses the update; a database unique constraint is the system-level deduplication barrier.
 
-## 11. Outbox cho sự kiện sau commit
+## 11. Outbox for Post-Commit Events
 
-Sau khi tạo order hoặc giữ tồn kho, ứng dụng có thể cần phát message cho dịch vụ vận chuyển, thanh toán hoặc thông báo. Gửi message trực tiếp trước khi transaction commit có nguy cơ hệ thống khác nhận một sự kiện cho giao dịch sau đó rollback. Gửi sau commit mà tiến trình chết trước khi gửi có thể làm mất sự kiện.
+After creating an order or reserving inventory, the application may need to emit messages to shipping, payment, or notification services. Publishing a message directly before transaction commit risks another system receiving an event for a transaction that later rolls back. Publishing after commit risks losing the event if the process crashes right before sending.
 
-Transactional outbox giải quyết vấn đề này bằng cách ghi business data và outbox record trong cùng transaction. Worker đọc outbox, gửi message rồi đánh dấu đã xử lý. Worker phải chịu được gửi lặp; consumer cũng cần idempotency.
+The transactional outbox solves this by writing business data and an outbox record in the same transaction. A worker reads the outbox, publishes the message, and marks it processed. The worker must tolerate duplicate sends; consumers must also be idempotent.
 
-Session có thể lưu `lastOrderId` để giao diện hiển thị liên kết đến order. Nó không thay thế outbox, không chứng minh message đã gửi và không phải nhật ký giao dịch.
+The session may store `lastOrderId` so the UI shows a link to the order. It does not replace an outbox, prove a message was sent, or act as a transaction log.
 
-## 12. Optimistic locking và pessimistic locking
+## 12. Optimistic Locking and Pessimistic Locking
 
-Khi cập nhật dữ liệu cạnh tranh, có hai kỹ thuật thường dùng:
+When updating contended data, two techniques are commonly used:
 
-| Kỹ thuật | Cách hoạt động | Phù hợp khi |
+| Technique | How It Works | Appropriate When |
 |---|---|---|
-| Optimistic locking | Mỗi hàng có version; update chỉ thành công nếu version chưa đổi | Xung đột không quá thường xuyên và có thể retry an toàn |
-| Pessimistic locking | Database khóa hàng, ví dụ `SELECT ... FOR UPDATE`, cho transaction hiện tại | Cần tuần tự hóa thao tác trên tài nguyên nóng và transaction ngắn |
+| Optimistic locking | Each row has a version; update succeeds only if the version hasn't changed | Conflicts are relatively infrequent and safe retries are possible |
+| Pessimistic locking | Database locks the row, e.g. `SELECT ... FOR UPDATE`, for the active transaction | Operations on hot resources must be serialized and transactions are short |
 
-Với JPA, có thể dùng `@Version`:
+With JPA, you can use `@Version`:
 
 ```java
 @Entity
@@ -314,23 +314,23 @@ public class InventoryItem {
 }
 ```
 
-Nếu hai transaction cùng đọc version 4, transaction commit trước sẽ cập nhật version lên 5. Transaction còn lại không thể update với version cũ và nhận lỗi optimistic locking. Ứng dụng có thể tải lại và thử lại nếu nghiệp vụ cho phép; retry phải bắt đầu trong transaction mới và không lặp tác dụng phụ bên ngoài.
+If two transactions both read version 4, the first to commit updates the version to 5. The other cannot update against the stale version and receives an optimistic locking failure. The application can reload and retry if business rules permit; retries must start in a new transaction without repeating external side effects.
 
-Pessimistic locking có thể dùng `SELECT ... FOR UPDATE` trong transaction ngắn. Không giữ khóa trong lúc chờ người dùng, gọi API thanh toán hoặc gửi email. Nếu transaction dài, lock contention và deadlock có thể làm giảm throughput.
+Pessimistic locking can use `SELECT ... FOR UPDATE` inside short transactions. Never hold locks while waiting for users, calling payment APIs, or sending emails. If transactions run long, lock contention and deadlocks degrade throughput.
 
-## 13. Vì sao distributed session store không phải distributed lock?
+## 13. Why Is a Distributed Session Store Not a Distributed Lock?
 
-Spring Session lưu session dùng chung để nhiều instance có thể đọc cùng dữ liệu. Điều đó không có nghĩa repository khóa session trong suốt thời gian controller xử lý. Hai node vẫn có thể khôi phục cùng snapshot, xử lý độc lập rồi lưu thay đổi.
+Spring Session shares sessions so multiple instances can read the same data. That does not mean the repository locks the session throughout controller execution. Two nodes can still restore the same snapshot, process independently, and save changes.
 
-Không dùng việc “cùng session ID” như một khóa mutex. Nếu nghiệp vụ thực sự cần khóa phân tán, chọn cơ chế lock có lease/timeout, fencing token và xử lý crash rõ ràng; tuy nhiên, ưu tiên transaction và constraint của database khi bất biến nằm trong database đó. Distributed lock không thay thế constraint cuối cùng vì lease có thể hết hạn trong lúc worker cũ vẫn tiếp tục chạy.
+Never treat "having the same session ID" as a mutex lock. If a business flow genuinely needs a distributed lock, pick a locking mechanism with leases/timeouts, fencing tokens, and explicit crash handling; however, prefer database transactions and constraints whenever the invariant lives in that database. Distributed locks do not replace final database constraints because a lease can expire while a stale worker keeps running.
 
-Đối với tồn kho, conditional update và constraint `CHECK` thường đơn giản hơn việc khóa cả session. Với số dư, ledger và transaction cung cấp lịch sử và tính kiểm toán tốt hơn một lock quanh session attribute.
+For inventory, conditional updates and `CHECK` constraints are usually simpler than locking the whole session. For balances, ledgers and transactions provide far better history and auditability than locking around a session attribute.
 
-## 14. Không trộn dữ liệu từ session với quyền truy cập tài nguyên
+## 14. Do Not Mix Session Data with Resource Access Permissions
 
-Session có thể chứa `cartId`, `draftId` hoặc `lastOrderId`, nhưng server vẫn phải kiểm tra tài nguyên đó thuộc principal hiện tại. Không tin `ownerId`, `accountId` hoặc `role` do client gửi. Dùng `Authentication` để xác định principal, sau đó truy vấn tài nguyên với điều kiện ownership hoặc authorization phù hợp.
+The session may hold `cartId`, `draftId`, or `lastOrderId`, yet the server must still verify the resource belongs to the current principal. Never trust `ownerId`, `accountId`, or `role` sent by the client. Use `Authentication` to identify the principal, then query the resource with appropriate ownership or authorization predicates.
 
-Ví dụ:
+Example:
 
 ```java
 @PreAuthorize("hasAuthority('ORDER_READ')")
@@ -341,70 +341,70 @@ public OrderView findMyOrder(UUID orderId, AppPrincipal principal) {
 }
 ```
 
-Trong ví dụ, `principal` đến từ `Authentication` đã được Spring Security xác thực. Truy vấn ràng buộc cả order ID và owner ID nên không trả dữ liệu của người khác chỉ vì client biết một mã order.
+In this example, `principal` comes from the `Authentication` verified by Spring Security. The query binds both order ID and owner ID so it never exposes another user's data merely because the client knows an order ID.
 
-## 15. Lỗi khi session store và business database không đồng bộ
+## 15. Failures When Session Store and Business Database Go Out of Sync
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Tình huống | Điều có thể xảy ra | Cách thiết kế đúng |
+| Situation | What Can Happen | Proper Design |
 |---|---|---|
-| Business transaction commit, session save thất bại | Order đã tạo nhưng `lastOrderId` chưa được lưu | Truy vấn order theo principal ở request sau; dùng idempotency khi retry |
-| Session lưu trạng thái checkout, database rollback | Session nói đang ở bước tiếp theo dù order chưa được tạo | Đọc trạng thái order từ database và dựng lại UI |
-| Redis mất dữ liệu session | Người dùng phải xác thực lại hoặc khôi phục ngữ cảnh | Business records vẫn tồn tại và có thể tải lại sau xác thực |
-| Session hết hạn khi reservation còn active | Reservation vẫn giữ hàng | Job reservation riêng giải phóng theo `expires_at` |
-| Hai request cập nhật session đồng thời | Một thuộc tính ghi đè thay đổi khác | Đưa invariant vào transaction/atomic update ở business store |
-| Client retry sau timeout | Cùng nghiệp vụ có thể được gửi hai lần | Idempotency key với unique constraint |
-| Role trong session cũ | Người dùng giữ authority đã bị thu hồi | Thu hồi/làm mới SecurityContext và kiểm tra quyền hiện hành |
+| Business transaction commits, session save fails | Order was created, but `lastOrderId` was not saved | Query orders by principal on the next request; use idempotency on retries |
+| Session saves checkout step, database rolls back | Session claims next step even though order wasn't created | Read order status from database and rebuild UI state |
+| Redis loses session data | User must re-authenticate or restore context | Business records still exist and reload after authentication |
+| Session expires while reservation is active | Reservation still holds stock | Dedicated reservation job releases stock based on `expires_at` |
+| Two requests update session concurrently | One attribute overwrites another change | Move invariants into business-store transactions/atomic updates |
+| Client retries after timeout | Same operation may be submitted twice | Idempotency key with unique constraint |
+| Stale role in session | User retains a revoked authority | Revoke/refresh `SecurityContext` and verify current permissions |
 
-Điểm mấu chốt là mỗi hệ thống có thể thất bại độc lập. Không thiết kế logic dựa trên giả định session store và business database luôn cùng commit hoặc cùng rollback.
+The key takeaway is that each system can fail independently. Never design logic assuming the session store and business database always commit or roll back together.
 
-## 16. Kiểm thử đồng thời và bất biến
+## 16. Testing Concurrency and Invariants
 
-Test cần kiểm tra trạng thái cuối trong database, không chỉ response hoặc session attribute. Ví dụ tồn kho ban đầu có 10 đơn vị; gửi 50 request đồng thời, mỗi request reserve 1 đơn vị. Kết quả mong đợi là đúng 10 reservation thành công, 40 request bị từ chối và tồn kho không âm.
+Tests must verify final database state, not just HTTP responses or session attributes. For example, initial stock is 10 units; send 50 concurrent requests each reserving 1 unit. Expected result: exactly 10 reservations succeed, 40 requests are rejected, and stock is non-negative.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-| Ca kiểm thử | Cách thực hiện | Bất biến cần xác nhận |
+| Test Case | How to Execute | Invariant to Verify |
 |---|---|---|
-| Cạnh tranh tồn kho | Nhiều request reserve cùng SKU | `available_quantity >= 0`; tổng reservation không vượt số có thể bán |
-| Cạnh tranh số dư | Nhiều lệnh debit cùng tài khoản | Không vượt số dư/hạn mức theo chính sách |
-| Retry cùng request | Gửi lại cùng idempotency key nhiều lần | Chỉ một giao dịch nghiệp vụ được ghi nhận |
-| Hai session cùng user | Hai browser/session cùng checkout | Kết quả được quyết định bởi database, không bởi snapshot session |
-| Session save lỗi | Cho business commit rồi làm session store unavailable | Dữ liệu nghiệp vụ vẫn nhất quán; lỗi session được xử lý riêng |
-| Business rollback | Gây lỗi sau khi trừ tồn kho nhưng trước khi tạo reservation | Cả hai thay đổi trong cùng transaction rollback |
-| Reservation hết hạn | Chạy cleanup reservation nhiều lần | Hàng chỉ được giải phóng một lần |
-| Hai instance | Gửi request qua node A và B | Constraint và transaction vẫn giữ bất biến |
-| Logout/session expiry | Xóa session trong lúc order đang xử lý | Trạng thái order không phụ thuộc session còn sống |
-| Optimistic conflict | Hai transaction cùng cập nhật version | Một transaction bị conflict và retry theo quy tắc |
+| Inventory contention | Multiple requests reserve the same SKU | `available_quantity >= 0`; total reservations do not exceed sellable stock |
+| Balance contention | Multiple debits on the same account | Does not violate balance/limit policy |
+| Retried request | Resend the same idempotency key multiple times | Only one business transaction is recorded |
+| Two sessions for one user | Two browsers/sessions check out simultaneously | Outcome is decided by the database, not session snapshots |
+| Session save failure | Let business commit, then make session store unavailable | Business data remains consistent; session error handled separately |
+| Business rollback | Induce failure after inventory deduction before reservation insert | Both changes in the same transaction roll back |
+| Expired reservation | Run reservation cleanup multiple times | Stock is released only once |
+| Two instances | Send requests across nodes A and B | Constraints and transactions still preserve invariants |
+| Logout/session expiry | Delete session while order is processing | Order status does not depend on session staying alive |
+| Optimistic conflict | Two transactions update version concurrently | One transaction hits conflict and retries per rules |
 
-Một bài test tải có thể dùng barrier để nhiều worker bắt đầu gần như cùng lúc. Sau khi hoàn tất, đọc trực tiếp các bảng nghiệp vụ và tính tổng để xác nhận bất biến. Đừng chỉ kiểm tra 10 response thành công; hãy xác minh số reservation, ledger entries và tồn kho thực tế.
+A load test can use a barrier so multiple workers start almost simultaneously. After completion, read business tables directly and sum totals to confirm invariants. Do not check only that 10 responses succeeded; verify actual reservation counts, ledger entries, and inventory.
 
-## 17. Quan sát và vận hành
+## 17. Observability and Operations
 
-Theo dõi các chỉ số ở cả hai lớp:
+Monitor metrics at both layers:
 
-**Session layer:** số phiên hoạt động, tỷ lệ session lookup/save lỗi, Redis latency hoặc JDBC latency, số phiên hết hạn, kích thước thuộc tính, serialization failure và lỗi giữa các instance.
+**Session layer:** active sessions, session lookup/save failure rates, Redis or JDBC latency, expired sessions, attribute sizes, serialization failures, and cross-instance errors.
 
-**Business layer:** số giao dịch thành công/từ chối, số lần optimistic conflict, deadlock, lock wait, constraint violation, idempotency replay, reservation backlog và độ trễ transaction.
+**Business layer:** succeeded/rejected transactions, optimistic conflict counts, deadlocks, lock waits, constraint violations, idempotency replays, reservation backlogs, and transaction latencies.
 
-Không log session ID, cookie, token hoặc số dư nhạy cảm. Dùng correlation ID/request ID và mã giao dịch nghiệp vụ để liên kết log. Nếu session save thất bại sau khi business commit, metric cần phân biệt rõ hai kết quả thay vì chỉ ghi request thành công/thất bại chung.
+Never log session IDs, cookies, tokens, or sensitive balances. Use correlation IDs/request IDs and business transaction IDs to tie logs together. If session saving fails after business commit, metrics must clearly distinguish the two outcomes instead of logging a generic request success/failure.
 
-Khi có sự cố, xác định nguồn chuẩn trước khi sửa dữ liệu. Không copy số dư hoặc tồn kho từ session vào database để “khôi phục” vì session có thể chứa snapshot cũ. Khôi phục từ ledger, transaction log, backup hoặc hệ thống nghiệp vụ có thẩm quyền.
+During incidents, identify the authoritative source before repairing data. Never copy balances or inventory from sessions back into the database to "recover," as sessions may contain stale snapshots. Recover from ledgers, transaction logs, backups, or authoritative business systems.
 
-## 18. Nguyên tắc thiết kế
+## 18. Design Principles
 
-- Dùng Spring Session cho ngữ cảnh tương tác, không dùng làm nguồn duy nhất cho số dư, tồn kho, hạn mức hoặc trạng thái giao dịch.
-- Lưu dữ liệu nghiệp vụ chuẩn trong database hoặc service sở hữu invariant.
-- Thực hiện kiểm tra và cập nhật trong một transaction phù hợp.
-- Dùng conditional update, optimistic/pessimistic locking và constraint để bảo vệ dữ liệu cạnh tranh.
-- Dùng reservation record có trạng thái và thời hạn riêng; không đồng nhất reservation TTL với session TTL.
-- Dùng ledger/audit cho số dư và giao dịch tài chính; tránh kiểu dấu phẩy động cho tiền.
-- Dùng idempotency key được bảo vệ bằng unique constraint cho request có thể retry.
-- Ghi outbox cùng transaction khi cần phát sự kiện bền vững sau commit.
-- Chỉ lưu mã tham chiếu hoặc cache tạm trong session; xác nhận lại dữ liệu chuẩn trước khi checkout/charge/approve.
-- Không xem shared session repository là distributed lock hoặc transaction nghiệp vụ.
-- Không giả định Spring Session save và `@Transactional` service tự động commit cùng nhau.
-- Kiểm thử concurrency, failure, retry và nhiều instance bằng cách xác minh dữ liệu cuối trong business database.
+- Use Spring Session for interaction context, never as the sole source of truth for balances, inventory, limits, or transaction status.
+- Store authoritative business data in the database or service that owns the invariant.
+- Perform checks and updates inside an appropriate transaction.
+- Use conditional updates, optimistic/pessimistic locking, and constraints to guard contended data.
+- Use reservation records with dedicated statuses and deadlines; never equate reservation TTL with session TTL.
+- Use ledgers/auditing for balances and financial transactions; avoid floating-point types for money.
+- Use idempotency keys enforced by unique constraints for retryable requests.
+- Write outbox records in the same transaction when durable post-commit events are needed.
+- Store only reference IDs or temporary caches in the session; re-validate authoritative data before checkout/charge/approve.
+- Never treat a shared session repository as a distributed lock or business transaction.
+- Never assume Spring Session saves and `@Transactional` services commit together automatically.
+- Test concurrency, failures, retries, and multiple instances by verifying final state in the business database.
 
-Spring Session giúp duy trì ngữ cảnh người dùng giữa các request và instance, nhưng các bất biến như số dư không âm, tồn kho không âm hay một giao dịch chỉ được ghi nhận một lần phải được bảo vệ tại nơi sở hữu dữ liệu nghiệp vụ. Hãy để session giữ tham chiếu và trạng thái giao diện; để transaction, constraint, ledger, idempotency và cơ chế đồng bộ của database quyết định kết quả giao dịch. Khi session hết hạn hoặc không thể lưu, dữ liệu nghiệp vụ vẫn phải đúng và có thể được khôi phục từ nguồn chuẩn.
+Spring Session helps maintain user context across requests and instances, but invariants like non-negative balances, non-negative inventory, or exactly-once transaction recording must be protected where business data lives. Let the session hold references and UI state; let database transactions, constraints, ledgers, idempotency, and synchronization mechanisms decide transaction outcomes. Even when a session expires or fails to save, business data must remain accurate and recoverable from its authoritative source.

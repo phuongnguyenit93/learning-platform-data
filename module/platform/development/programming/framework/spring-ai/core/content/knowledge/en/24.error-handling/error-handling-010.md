@@ -1,134 +1,134 @@
-# Thiết kế thông báo lỗi hữu ích và che thông tin nhạy cảm
+# Designing Helpful Error Messages and Masking Sensitive Information
 
-Khi một tính năng Spring AI gặp lỗi, người dùng cần biết điều gì đã xảy ra và có thể làm gì tiếp theo. Đội vận hành lại cần đủ thông tin để tìm nguyên nhân ở ứng dụng, provider hoặc workflow. Hai nhu cầu này khác nhau: thông báo gửi cho người dùng phải ngắn gọn, ổn định và an toàn; dữ liệu chẩn đoán nội bộ cần chi tiết hơn nhưng vẫn phải được lọc, giới hạn quyền truy cập và thời gian lưu.
+When a Spring AI feature fails, users need to know what happened and what they can do next. Operations teams, meanwhile, need enough information to trace the root cause in the application, provider, or workflow. These two needs differ: user-facing messages must be concise, stable, and safe; internal diagnostic data needs greater detail while still being sanitized, access-controlled, and retention-limited.
 
-Nếu trả nguyên exception của provider, ứng dụng có thể làm lộ API endpoint nội bộ, model deployment, request ID, prompt fragment, URL có token hoặc chi tiết tài khoản. Nếu chỉ trả “Đã xảy ra lỗi”, người dùng không biết nên sửa input, thử lại hay liên hệ hỗ trợ. Cách thiết kế tốt là ánh xạ lỗi kỹ thuật sang mã lỗi nghiệp vụ ổn định, tạo thông báo có thể hành động, gắn correlation ID và chỉ đưa dữ liệu đã được cho phép vào response/log.
+If raw provider exceptions are returned, the application can leak internal API endpoints, model deployments, request IDs, prompt fragments, URLs containing tokens, or account details. Conversely, returning only "An error occurred" leaves users unsure whether to fix input, retry, or contact support. Good design maps technical failures into stable business error codes, crafts actionable messages, attaches a correlation ID, and includes only permitted data in responses and logs.
 
-Bài học này hướng dẫn thiết kế hợp đồng lỗi cho ứng dụng Spring AI, phân loại lỗi provider/model, xây dựng response bằng Spring Boot, che dữ liệu nhạy cảm, liên kết request để hỗ trợ điều tra và kiểm thử để ngăn rò rỉ thông tin.
+This lesson explains how to design error contracts for Spring AI applications, classify provider/model failures, build responses with Spring Boot, mask sensitive data, correlate requests for investigation, and test against information leaks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thông tin lỗi dành cho người dùng với thông tin chẩn đoán nội bộ.
-- Thiết kế mã lỗi ổn định và thông báo có thể hành động.
-- Chọn HTTP status phù hợp với lỗi validation, quota, provider và hệ thống.
-- Ánh xạ exception Spring AI/provider sang lỗi ứng dụng.
-- Dùng `ProblemDetail` và `@RestControllerAdvice` để chuẩn hóa error response.
-- Tạo correlation ID để người dùng và support có thể tham chiếu cùng một sự cố.
-- Nhận diện và che API key, token, prompt, PII, URL và provider metadata nhạy cảm.
-- Tránh trả exception message hoặc stack trace trực tiếp cho client.
-- Thiết kế redaction theo allowlist và kiểm thử log/response không rò rỉ dữ liệu.
+- Distinguish user-facing error information from internal diagnostic information.
+- Design stable error codes and actionable messages.
+- Select HTTP statuses suited for validation, quota, provider, and system errors.
+- Map Spring AI/provider exceptions to application errors.
+- Use `ProblemDetail` and `@RestControllerAdvice` to standardize error responses.
+- Generate correlation IDs so users and support can reference the same incident.
+- Identify and mask API keys, tokens, prompts, PII, URLs, and sensitive provider metadata.
+- Avoid returning raw exception messages or stack traces directly to clients.
+- Design allowlist-based redaction and test that logs/responses do not leak data.
 
-## 1. Hai đối tượng nhận thông tin lỗi
+## 1. Two Audiences Receiving Error Information
 
-Một lỗi AI thường cần hai dạng thông tin khác nhau.
+An AI failure typically requires two distinct forms of information.
 
-| Nội dung | Người dùng/API client | Đội phát triển/vận hành |
+| Content | User / API Client | Development / Operations Team |
 |---|---|---|
-| Mục tiêu | Hiểu trạng thái và bước tiếp theo | Tìm nguyên nhân và khắc phục |
-| Mã lỗi | Mã ổn định, có tài liệu | Error category và exception type nội bộ |
-| Thông báo | Ngắn, dễ hiểu, không chứa chi tiết hạ tầng | Ngữ cảnh kỹ thuật đã lọc |
-| Provider/model | Thường chỉ hiển thị profile thân thiện nếu cần | Provider, model profile, attempt, status an toàn |
-| Correlation ID | Có thể hiển thị để liên hệ hỗ trợ | Dùng để tìm log/trace |
-| Prompt/response | Không trả lại ngoài hợp đồng tính năng | Chỉ lưu nếu được phép và đã bảo vệ |
-| Stack trace | Không | Chỉ trong hệ thống nội bộ có kiểm soát, tránh cause message nhạy cảm |
+| Goal | Understand status and next steps | Find root cause and remediate |
+| Error code | Stable, documented code | Error category and internal exception type |
+| Message | Short, clear, free of infrastructure details | Sanitized technical context |
+| Provider/model | Usually only a friendly profile if needed | Provider, model profile, attempt, safe status |
+| Correlation ID | Can be shown to contact support | Used to locate logs/traces |
+| Prompt/response | Never echoed outside feature contract | Stored only if authorized and protected |
+| Stack trace | Never | Only in access-controlled internal systems, avoiding sensitive cause messages |
 
-Ví dụ, provider trả 429 do rate limit. Người dùng có thể nhận:
+For example, suppose the provider returns 429 due to rate limiting. The user might receive:
 
 ```json
 {
   "code": "AI_PROVIDER_BUSY",
-  "message": "Dịch vụ AI đang bận. Vui lòng thử lại sau ít phút.",
+  "message": "The AI service is currently busy. Please try again in a few minutes.",
   "correlationId": "op-7f31",
   "retryable": true
 }
 ```
 
-Đội vận hành có thể tra cứu correlation ID để xem provider profile, HTTP status, attempt count, thời gian và error category. Response không cần tiết lộ tên endpoint, quota nội bộ hoặc nội dung exception gốc.
+Operations can look up the correlation ID to inspect the provider profile, HTTP status, attempt count, duration, and error category. The response never needs to expose endpoint names, internal quotas, or raw exception text.
 
-## 2. Thiết kế hợp đồng lỗi ổn định
+## 2. Designing a Stable Error Contract
 
-Không để API contract phụ thuộc vào exception class của provider. Nếu đổi provider hoặc nâng phiên bản SDK, exception type/message có thể thay đổi. Hãy ánh xạ chúng sang một tập mã lỗi do ứng dụng quản lý.
+Do not tie the API contract to provider exception classes. Switching providers or upgrading SDK versions can change exception types and messages. Map them to an application-managed set of error codes.
 
-### Mã lỗi nên ổn định
+### Error Codes Should Be Stable
 
-Ví dụ:
+Examples:
 
-| Mã lỗi | Ý nghĩa | Hành động gợi ý |
+| Error Code | Meaning | Suggested Action |
 |---|---|---|
-| `AI_INVALID_INPUT` | Input không hợp lệ hoặc vượt giới hạn | Sửa nội dung/độ dài đầu vào |
-| `AI_OUTPUT_INVALID` | Model output không đáp ứng schema hoặc validation | Thử lại với input rõ hơn hoặc gửi yêu cầu khác |
-| `AI_PROVIDER_BUSY` | Provider đang bận hoặc rate limited | Thử lại sau thời gian được hướng dẫn |
-| `AI_PROVIDER_UNAVAILABLE` | Provider tạm thời không khả dụng | Thử lại sau hoặc dùng tính năng khác |
-| `AI_REQUEST_TIMEOUT` | Tác vụ vượt thời gian cho phép | Rút gọn yêu cầu hoặc kiểm tra trạng thái operation |
-| `AI_QUOTA_EXCEEDED` | User/tenant đã hết quota | Kiểm tra gói sử dụng hoặc thời điểm reset |
-| `AI_CONTENT_REJECTED` | Nội dung không được policy chấp nhận | Điều chỉnh nội dung theo quy định |
-| `AI_FEATURE_UNAVAILABLE` | Tính năng/model capability hiện không sẵn sàng | Chọn tác vụ khác hoặc thử lại sau |
-| `AI_INTERNAL_ERROR` | Lỗi nội bộ không phân loại được | Liên hệ hỗ trợ với correlation ID |
+| `AI_INVALID_INPUT` | Input invalid or exceeds limits | Adjust input content or length |
+| `AI_OUTPUT_INVALID` | Model output failed schema or validation | Retry with clearer input or submit a different request |
+| `AI_PROVIDER_BUSY` | Provider is busy or rate limited | Retry after the indicated wait time |
+| `AI_PROVIDER_UNAVAILABLE` | Provider is temporarily unavailable | Try again later or use another feature |
+| `AI_REQUEST_TIMEOUT` | Task exceeded allowed time | Shorten request or check operation status |
+| `AI_QUOTA_EXCEEDED` | User/tenant exhausted quota | Check usage plan or reset window |
+| `AI_CONTENT_REJECTED` | Content rejected by policy | Revise content per guidelines |
+| `AI_FEATURE_UNAVAILABLE` | Feature/model capability currently unavailable | Choose another task or try again later |
+| `AI_INTERNAL_ERROR` | Unclassified internal error | Contact support with correlation ID |
 
-Mã lỗi cần được version hóa và ghi trong tài liệu API. Không tái sử dụng một mã cũ cho ý nghĩa khác vì client có thể dựa vào mã để hiển thị hướng dẫn hoặc quyết định retry.
+Error codes should be versioned and documented in API docs. Never repurpose an old code for a different meaning, because clients may key UI guidance or retry decisions on those codes.
 
-### Mã lỗi và HTTP status có vai trò khác nhau
+### Error Codes and HTTP Statuses Play Different Roles
 
-HTTP status mô tả kết quả ở tầng giao thức; `code` mô tả lỗi cụ thể của ứng dụng. Một số mapping thường dùng:
+HTTP status describes the protocol-level outcome; `code` describes the application-specific error. Common mappings:
 
-| HTTP status | Trường hợp thường gặp |
+| HTTP Status | Typical Cases |
 |---|---|
-| `400 Bad Request` | Request body sai định dạng hoặc tham số không hợp lệ |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ thông tin xác thực của người gọi API |
-| `403 Forbidden` | Người gọi không có quyền sử dụng tính năng/tài nguyên |
-| `404 Not Found` | Resource/operation không tồn tại hoặc không được phép tiết lộ |
-| `409 Conflict` | Trạng thái operation không cho phép thao tác hiện tại |
-| `413 Content Too Large` | Input/media vượt giới hạn kích thước |
-| `422 Unprocessable Content` | Cấu trúc hợp lệ nhưng không đáp ứng quy tắc nghiệp vụ, nếu API dùng status này |
-| `429 Too Many Requests` | Rate limit hoặc quota của người gọi bị vượt |
-| `502 Bad Gateway` | Ứng dụng nhận phản hồi upstream không hợp lệ hoặc lỗi gateway phù hợp |
-| `503 Service Unavailable` | Tính năng/provider tạm thời không khả dụng |
-| `504 Gateway Timeout` | Upstream không phản hồi trong thời hạn gateway |
-| `500 Internal Server Error` | Lỗi nội bộ không dự kiến |
+| `400 Bad Request` | Malformed request body or invalid parameters |
+| `401 Unauthorized` | Missing or invalid API caller credentials |
+| `403 Forbidden` | Caller lacks permission to use the feature/resource |
+| `404 Not Found` | Resource/operation does not exist or may not be disclosed |
+| `409 Conflict` | Operation state forbids the current action |
+| `413 Content Too Large` | Input/media exceeds size limits |
+| `422 Unprocessable Content` | Valid structure but violates business rules, if the API uses this status |
+| `429 Too Many Requests` | Caller rate limit or quota exceeded |
+| `502 Bad Gateway` | Application received an invalid upstream response or matching gateway failure |
+| `503 Service Unavailable` | Feature/provider temporarily unavailable |
+| `504 Gateway Timeout` | Upstream failed to respond within gateway timeout |
+| `500 Internal Server Error` | Unexpected internal failure |
 
-Không ánh xạ mọi lỗi provider thành cùng một status mà bỏ qua ngữ nghĩa. Ví dụ, provider 429 có thể có nghĩa quota upstream của ứng dụng đã hết, không phải quota của end user; khi đó response client cần thể hiện dịch vụ tạm thời bận và không khẳng định người dùng đã vượt quota cá nhân.
+Do not collapse all provider errors into one status regardless of semantics. For example, a provider 429 may mean the application's upstream quota is exhausted rather than the end user's quota; in that case, the client response should reflect a temporarily busy service rather than claiming the user exceeded their personal quota.
 
-## 3. Viết thông báo lỗi có thể hành động
+## 3. Writing Actionable Error Messages
 
-Thông báo hữu ích trả lời ba câu hỏi:
+A helpful message answers three questions:
 
-1. Điều gì đã xảy ra ở mức người dùng có thể hiểu?
-2. Người dùng có thể làm gì tiếp theo?
-3. Nếu cần hỗ trợ, họ cung cấp mã tham chiếu nào?
+1. What happened in terms the user can understand?
+2. What can the user do next?
+3. If support is needed, what reference code should they share?
 
-### Ví dụ thông báo tốt
+### Examples of Good Messages
 
-| Tình huống | Thông báo phù hợp |
+| Scenario | Appropriate Message |
 |---|---|
-| Input quá dài | “Nội dung vượt giới hạn cho phép. Hãy rút ngắn văn bản hoặc chia thành các phần nhỏ hơn.” |
-| File không hỗ trợ | “Định dạng tệp này chưa được hỗ trợ. Hãy tải lên PDF hoặc văn bản.” |
-| Provider bận | “Dịch vụ AI đang bận. Vui lòng thử lại sau ít phút.” |
-| Timeout | “Yêu cầu mất quá nhiều thời gian và chưa có kết quả. Hãy kiểm tra trạng thái tác vụ trước khi gửi lại.” |
-| Output không hợp lệ | “Chưa thể tạo kết quả theo định dạng yêu cầu. Hãy thử diễn đạt lại hoặc gửi yêu cầu khác.” |
-| Hết quota | “Bạn đã sử dụng hết hạn mức AI của kỳ hiện tại. Hãy kiểm tra hạn mức hoặc thời điểm làm mới.” |
-| Lỗi không xác định | “Không thể hoàn tất yêu cầu lúc này. Hãy liên hệ hỗ trợ và cung cấp mã tham chiếu.” |
+| Input too long | "Content exceeds the allowed limit. Please shorten the text or split it into smaller parts." |
+| Unsupported file | "This file format is not supported yet. Please upload a PDF or text file." |
+| Provider busy | "The AI service is currently busy. Please try again in a few minutes." |
+| Timeout | "The request took too long and has no result yet. Please check task status before resending." |
+| Invalid output | "Unable to generate a result in the requested format. Please rephrase or submit a different request." |
+| Quota exhausted | "You have used all of your AI quota for the current period. Please check your quota or reset time." |
+| Unknown error | "Unable to complete the request at this time. Please contact support and provide the reference code." |
 
-### Những thông báo nên tránh
+### Messages to Avoid
 
-- “OpenAI error 429: insufficient_quota for org ...” — tiết lộ chi tiết provider/account và gây nhầm lẫn về quota của ai.
-- “NullPointerException at AiService.java:87” — lộ chi tiết triển khai, không hướng dẫn người dùng.
-- “Invalid API key sk-...” — có thể làm lộ credential.
-- “Prompt rejected: [toàn bộ prompt]” — lặp lại nội dung người dùng có thể nhạy cảm.
-- “Something went wrong” — không có bước tiếp theo hoặc mã tham chiếu.
+- "OpenAI error 429: insufficient_quota for org ..." — exposes provider/account details and creates confusion over whose quota was hit.
+- "NullPointerException at AiService.java:87" — leaks implementation details and gives no user guidance.
+- "Invalid API key sk-..." — risks exposing credentials.
+- "Prompt rejected: [full prompt]" — echoes potentially sensitive user input.
+- "Something went wrong" — provides neither next steps nor a reference code.
 
-Thông báo không cần nói dối hoặc che giấu trạng thái. Hãy mô tả đúng ở mức phù hợp, ví dụ “dịch vụ tạm thời không khả dụng” thay vì khẳng định “bạn đã gửi sai yêu cầu” khi lỗi đến từ provider.
+Messages do not need to lie or disguise state. Describe issues accurately at an appropriate level—for example, "service temporarily unavailable" rather than claiming "you sent a bad request" when the fault lies with the provider.
 
-### Không khuyến khích retry một cách máy móc
+### Avoid Encouraging Mechanical Retries
 
-Chỉ hiển thị `retryable: true` khi retry có ý nghĩa và an toàn theo policy. Với lỗi validation, authentication, moderation refusal hoặc output contract sai do input, gửi lại nguyên request thường không giúp ích. Với timeout, kết quả phía provider có thể chưa rõ; client nên kiểm tra operation status hoặc dùng idempotency key trước khi gửi lại.
+Only surface `retryable: true` when retrying makes sense and is safe under policy. For validation errors, authentication failures, moderation refusals, or input-driven output contract failures, resending the exact request rarely helps. For timeouts, the provider-side outcome may be unknown; clients should check operation status or use an idempotency key before resending.
 
-## 4. Chuẩn hóa response bằng `ProblemDetail`
+## 4. Standardizing Responses with `ProblemDetail`
 
-Spring Framework hỗ trợ `ProblemDetail` để biểu diễn lỗi HTTP theo định dạng Problem Details. Ứng dụng có thể dùng `@RestControllerAdvice` để ánh xạ exception sang response thống nhất.
+Spring Framework supports `ProblemDetail` to represent HTTP errors following the Problem Details format. Applications can use `@RestControllerAdvice` to map exceptions into uniform responses.
 
-Ví dụ một factory tạo problem response:
+Example factory producing problem responses:
 
 ```java
 public record ApiError(
@@ -158,9 +158,9 @@ public class ApiProblemFactory {
 }
 ```
 
-Các property mở rộng như `code`, `correlationId` và `retryable` thuộc hợp đồng API của ứng dụng. Không đưa exception object, provider response body hoặc prompt vào `ProblemDetail`.
+Extension properties like `code`, `correlationId`, and `retryable` form part of the application's API contract. Never put exception objects, provider response bodies, or prompts inside `ProblemDetail`.
 
-### Xử lý lỗi tập trung
+### Centralized Exception Handling
 
 ```java
 @RestControllerAdvice
@@ -184,7 +184,7 @@ public class AiExceptionHandler {
         String id = correlationIds.current();
         ApiError apiError = new ApiError(
             "AI_QUOTA_EXCEEDED",
-            "Bạn đã sử dụng hết hạn mức AI của kỳ hiện tại.",
+            "You have exhausted your AI quota for the current period.",
             id,
             false
         );
@@ -201,7 +201,7 @@ public class AiExceptionHandler {
 
         ApiError apiError = new ApiError(
             "AI_PROVIDER_UNAVAILABLE",
-            "Dịch vụ AI tạm thời không khả dụng. Vui lòng thử lại sau.",
+            "The AI service is temporarily unavailable. Please try again later.",
             id,
             true
         );
@@ -217,7 +217,7 @@ public class AiExceptionHandler {
 
         ApiError apiError = new ApiError(
             "AI_INTERNAL_ERROR",
-            "Không thể hoàn tất yêu cầu lúc này. Hãy liên hệ hỗ trợ và cung cấp mã tham chiếu.",
+            "Unable to complete the request at this time. Please contact support and provide the reference code.",
             id,
             false
         );
@@ -227,129 +227,129 @@ public class AiExceptionHandler {
 }
 ```
 
-Đây là ví dụ khung; các exception ứng dụng, `CorrelationIdProvider` và constructor cần được định nghĩa trong dự án. Trong handler tổng quát, code mẫu chỉ ghi exception class, không truyền throwable vào logger vì cause/message có thể chứa dữ liệu nhạy cảm. Nếu cần stack trace để điều tra, dùng kênh nội bộ được bảo vệ và redaction đã kiểm thử. Không để handler tổng quát nuốt các lỗi framework cần được xử lý theo hợp đồng riêng.
+This is a skeletal example; application exceptions, `CorrelationIdProvider`, and constructors must be defined in your project. In the catch-all handler, the sample logs only the exception class without passing the throwable to the logger because cause/message text may contain sensitive data. When stack traces are needed for investigation, use a protected internal channel with tested redaction. Never let a catch-all handler swallow framework errors that must follow their own contract.
 
-### Không trả `error.getMessage()` trực tiếp
+### Do Not Return `error.getMessage()` Directly
 
-Đoạn sau không an toàn:
+The following is unsafe:
 
 ```java
-// Không nên
+// Avoid
 return ResponseEntity.internalServerError()
     .body(Map.of("message", error.getMessage()));
 ```
 
-Message có thể chứa endpoint, header, input fragment hoặc response body. Hãy ánh xạ exception sang message do ứng dụng định nghĩa, như trong `ApiProblemFactory`.
+The message can contain endpoints, headers, input fragments, or response bodies. Map exceptions to application-defined messages, as in `ApiProblemFactory`.
 
-## 5. Phân loại lỗi Spring AI và provider
+## 5. Classifying Spring AI and Provider Errors
 
-Lỗi từ Spring AI/provider adapter nên được phân loại thành nhóm nội bộ trước khi tạo response.
+Errors from Spring AI/provider adapters should be classified into internal categories before building a response.
 
-| Nhóm lỗi | Ví dụ nguyên nhân | Mã lỗi/API behavior gợi ý |
+| Error Category | Example Causes | Suggested Error Code / API Behavior |
 |---|---|---|
-| Input validation | Prompt rỗng, media quá lớn, vượt context budget | `AI_INVALID_INPUT`, 400/413 |
-| Authentication upstream | API key của ứng dụng sai/hết hạn | `AI_PROVIDER_UNAVAILABLE` hoặc mã cấu hình nội bộ; 503/500 tùy semantics |
-| Permission/configuration | Model deployment không được cấp quyền hoặc không tồn tại | `AI_FEATURE_UNAVAILABLE`, 503; cảnh báo vận hành |
-| Rate limit upstream | Provider 429 | `AI_PROVIDER_BUSY`, 503 hoặc 429 theo hợp đồng API |
+| Input validation | Empty prompt, oversized media, context budget exceeded | `AI_INVALID_INPUT`, 400/413 |
+| Upstream authentication | Invalid/expired application API key | `AI_PROVIDER_UNAVAILABLE` or internal config code; 503/500 per semantics |
+| Permission/configuration | Model deployment unauthorized or non-existent | `AI_FEATURE_UNAVAILABLE`, 503; alert operations |
+| Upstream rate limit | Provider 429 | `AI_PROVIDER_BUSY`, 503 or 429 per API contract |
 | Provider server error | 5xx/upstream unavailable | `AI_PROVIDER_UNAVAILABLE`, 503/502 |
-| Timeout | Provider không trả kết quả trong deadline | `AI_REQUEST_TIMEOUT`, 504 hoặc status API đã quy định |
-| Output conversion | JSON/structured output không parse được | `AI_OUTPUT_INVALID`, 502/422 tùy lỗi thuộc upstream hay nghiệp vụ |
-| Content refusal | Model từ chối theo safety policy | Trả trạng thái từ chối theo contract, không giả làm lỗi hạ tầng |
+| Timeout | Provider missed deadline | `AI_REQUEST_TIMEOUT`, 504 or designated API status |
+| Output conversion | Unparseable JSON/structured output | `AI_OUTPUT_INVALID`, 502/422 depending on upstream vs. business fault |
+| Content refusal | Model refused under safety policy | Return refusal status per contract; do not disguise as infrastructure error |
 | Internal bug | Null state, invariant violation | `AI_INTERNAL_ERROR`, 500 |
 
-Mapping chính xác phụ thuộc provider và loại endpoint. Không dùng một `catch (Exception)` duy nhất để trả 503 cho mọi lỗi: input sai, quyền bị từ chối, model refusal và provider outage cần hành vi khác nhau.
+Exact mappings depend on the provider and endpoint type. Never use one `catch (Exception)` returning 503 for every error: bad input, denied permissions, model refusals, and provider outages demand different behaviors.
 
-### Không tiết lộ lỗi cấu hình nội bộ cho người dùng
+### Do Not Expose Internal Configuration Errors to Users
 
-API key của server sai là lỗi vận hành, không phải lỗi xác thực của người dùng API. Không trả 401 cho client nếu client đã đăng nhập hợp lệ nhưng credential upstream của ứng dụng bị lỗi. Ghi error category nội bộ, cảnh báo người vận hành và trả thông báo dịch vụ không khả dụng phù hợp.
+An invalid server API key is an operational error, not an API user authentication error. Never return 401 to a client that is legitimately logged in merely because the application's upstream credential failed. Record the internal error category, alert operators, and return an appropriate service-unavailable message.
 
-## 6. Correlation ID để hỗ trợ điều tra
+## 6. Correlation IDs to Aid Investigation
 
-Correlation ID giúp người dùng gửi một mã tham chiếu mà support có thể dùng để tìm sự kiện nội bộ. ID nên được tạo hoặc xác thực ở backend, không dùng raw input tùy ý làm ID nội bộ.
+A correlation ID lets users share a reference code that support can use to locate internal events. The ID should be generated or validated on the backend; never accept arbitrary raw input directly as an internal ID.
 
-Một response lỗi có thể gồm:
+An error response might look like:
 
 ```json
 {
   "type": "about:blank",
   "title": "AI service unavailable",
   "status": 503,
-  "detail": "Dịch vụ AI tạm thời không khả dụng. Vui lòng thử lại sau.",
+  "detail": "The AI service is temporarily unavailable. Please try again later.",
   "code": "AI_PROVIDER_UNAVAILABLE",
   "correlationId": "op-7f31",
   "retryable": true
 }
 ```
 
-Client có thể hiển thị correlation ID trong phần chi tiết lỗi hoặc gửi kèm khi liên hệ hỗ trợ. Log nội bộ dùng cùng ID để liên kết request, provider attempt và các bước workflow.
+Clients can display the correlation ID in error details or send it when contacting support. Internal logs use the same ID to connect the request, provider attempts, and workflow steps.
 
-### Không biến correlation ID thành quyền truy cập
+### Never Turn a Correlation ID into an Access Credential
 
-Correlation ID chỉ là mã tham chiếu, không phải bearer token và không được dùng để cho phép người gọi đọc log hoặc truy cập operation của người khác. Endpoint tra cứu trạng thái operation vẫn phải kiểm tra quyền của caller và tenant.
+A correlation ID is strictly a reference identifier, not a bearer token, and must never authorize a caller to read logs or access someone else's operations. Operation status lookup endpoints must still verify caller and tenant authorization.
 
-## 7. Che thông tin nhạy cảm trong response
+## 7. Masking Sensitive Information in Responses
 
-Thiết kế response theo nguyên tắc allowlist: chỉ thêm các trường đã xác định là an toàn. Đừng sao chép nguyên provider error object rồi cố gắng xóa vài field nguy hiểm bằng blacklist.
+Design responses using an allowlist principle: include only fields verified to be safe. Never copy an entire provider error object and try to strip a few dangerous fields via a blocklist.
 
-### Dữ liệu không nên xuất hiện trong error response
+### Data That Must Never Appear in Error Responses
 
-- API key, bearer token, refresh token, cookie và Authorization header.
-- Prompt, system instruction, conversation history và model completion thô.
-- Retrieved documents, private source text và tool arguments.
-- PII như email, số điện thoại, địa chỉ, mã khách hàng hoặc thông tin tài khoản nếu không cần cho thông báo.
-- Internal hostname, IP, filesystem path, class name và stack trace.
-- Provider request/response body thô.
-- URL có query parameter hoặc signed URL chứa token.
-- Secret trong environment/configuration.
+- API keys, bearer tokens, refresh tokens, cookies, and Authorization headers.
+- Raw prompts, system instructions, conversation histories, and model completions.
+- Retrieved documents, private source text, and tool arguments.
+- PII such as emails, phone numbers, addresses, customer IDs, or account details unless strictly needed for the message.
+- Internal hostnames, IPs, filesystem paths, class names, and stack traces.
+- Raw provider request/response bodies.
+- URLs with query parameters or signed URLs containing tokens.
+- Secrets from environment/configuration.
 
-### Thông tin có thể trả nếu được kiểm soát
+### Information That May Be Returned Under Control
 
-- Mã lỗi ứng dụng ổn định.
-- Thông báo thân thiện, không chứa dữ liệu nguồn.
+- Stable application error code.
+- Friendly message containing no source data.
 - HTTP status.
-- Correlation ID do backend tạo.
-- `retryable` hoặc `retryAfterSeconds` nếu policy xác định được.
-- Field validation đã được chuẩn hóa, không echo nguyên input nhạy cảm.
+- Backend-generated correlation ID.
+- `retryable` or `retryAfterSeconds` when determined by policy.
+- Normalized validation field metadata without echoing sensitive input.
 
-### Không echo input trong validation error
+### Do Not Echo Input in Validation Errors
 
-Thay vì trả:
+Instead of returning:
 
 ```json
 {
   "field": "prompt",
-  "rejectedValue": "Nội dung riêng tư của người dùng ..."
+  "rejectedValue": "User's private content ..."
 }
 ```
 
-Hãy trả:
+Return:
 
 ```json
 {
   "code": "AI_INVALID_INPUT",
-  "message": "Nội dung vượt giới hạn cho phép.",
+  "message": "Content exceeds the allowed limit.",
   "field": "prompt",
   "constraint": "MAX_LENGTH"
 }
 ```
 
-Chỉ trả tên field và loại constraint khi không tiết lộ cấu trúc nội bộ hoặc dữ liệu người dùng. Không đưa `rejectedValue` vào response.
+Return field names and constraint types only when doing so reveals neither internal structure nor user data. Never include `rejectedValue` in the response.
 
-## 8. Che thông tin nhạy cảm trong log
+## 8. Masking Sensitive Information in Logs
 
-Log nội bộ có thể chi tiết hơn response, nhưng vẫn phải áp dụng data minimization. Đừng giả định “log nội bộ” đồng nghĩa an toàn tuyệt đối: log thường được chuyển qua agent, collector, dashboard, archive và hệ thống cảnh báo.
+Internal logs can carry more detail than public responses, yet still must follow data minimization. Never assume "internal logs" equal total safety: logs commonly flow through agents, collectors, dashboards, archives, and alerting pipelines.
 
-### Log metadata thay vì payload
+### Log Metadata Instead of Payloads
 
-Thay vì ghi:
+Instead of logging:
 
 ```java
-// Không nên
+// Avoid
 log.error("Provider request failed: prompt={}, response={}",
     promptText, providerResponse);
 ```
 
-Ghi:
+Log:
 
 ```java
 log.warn(
@@ -361,138 +361,138 @@ log.warn(
 );
 ```
 
-Nếu cần debug payload, dùng dữ liệu tổng hợp trong môi trường test hoặc một cơ chế capture riêng đã được phê duyệt, có redaction, access control và retention ngắn. Không bật dump payload toàn cục trong production.
+When payload debugging is needed, use synthetic data in test environments or a dedicated, approved capture mechanism with redaction, access controls, and short retention. Never enable global payload dumping in production.
 
-### Redaction theo loại dữ liệu
+### Data-Type-Specific Redaction
 
-Một số trường cần xử lý đặc biệt:
+Certain fields need special handling:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 |---|---|
-| API key/token | Không log; nếu vô tình lộ, thu hồi/rotate ngay |
-| Email/phone | Loại bỏ hoặc mask theo policy |
-| Account/customer ID | Dùng surrogate/pseudonymous ID khi cần liên kết |
-| Prompt/response | Không log mặc định; chỉ capture có mục đích và quyền |
-| URL | Loại query string và credential; cân nhắc chỉ log host/path đã allowlist |
-| Provider request ID | Chỉ lưu nếu không chứa secret và được phép dùng cho support |
-| Exception message | Chuẩn hóa thành error category; không ghi raw message mặc định |
+| API key/token | Never log; if accidentally exposed, revoke/rotate immediately |
+| Email/phone | Remove or mask per policy |
+| Account/customer ID | Use surrogate/pseudonymous IDs when linking is needed |
+| Prompt/response | Never log by default; capture only with explicit purpose and authorization |
+| URL | Strip query strings and credentials; consider logging only allowlisted host/path |
+| Provider request ID | Retain only if free of secrets and permitted for support |
+| Exception message | Normalize into an error category; do not log raw messages by default |
 
-Masking không tự động làm dữ liệu vô danh. Ví dụ email chỉ che một phần vẫn có thể nhận diện được người dùng trong tập dữ liệu nhỏ.
+Masking does not automatically anonymize data. For example, a partially masked email address can still uniquely identify a user in a small dataset.
 
-## 9. Thiết kế error message cho các luồng AI cụ thể
+## 9. Designing Error Messages for Specific AI Flows
 
-### Structured output không hợp lệ
+### Invalid Structured Output
 
-Nếu model trả JSON sai schema, không gửi parser exception hoặc response text thô cho client. Có thể trả:
+If the model returns JSON violating the schema, do not send parser exceptions or raw response text to the client. You can return:
 
 ```json
 {
   "code": "AI_OUTPUT_INVALID",
-  "message": "Chưa thể tạo kết quả theo định dạng yêu cầu. Hãy thử lại với yêu cầu rõ ràng hơn.",
+  "message": "Unable to produce a result in the requested format. Please try again with a clearer request.",
   "correlationId": "op-7f31",
   "retryable": false
 }
 ```
 
-Log nội bộ có thể ghi schema version, model profile, lỗi validation category và attempt. Không log toàn bộ completion nếu chưa được phép.
+Internal logs can record schema version, model profile, validation error category, and attempt. Do not log full completions unless authorized.
 
-### RAG không tìm thấy tài liệu
+### RAG Finds No Documents
 
-Không phải lúc nào retrieval rỗng cũng là lỗi hệ thống. Có thể trả kết quả nghiệp vụ bình thường như “Không tìm thấy tài liệu phù hợp trong nguồn dữ liệu bạn được phép truy cập”. Tránh tiết lộ rằng tài liệu tồn tại ở tenant khác hoặc tiết lộ tên file riêng tư.
+Empty retrieval is not always a system error. Return a normal business response such as "No matching documents were found in the data sources you are authorized to access." Avoid revealing that documents exist in another tenant or exposing private filenames.
 
-### Moderation từ chối nội dung
+### Moderation Refuses Content
 
-Thông báo nên nêu nội dung không thể xử lý theo policy và hướng dẫn người dùng điều chỉnh. Không trả raw category detail nếu nó có thể tiết lộ policy nội bộ hoặc suy diễn thông tin nhạy cảm. Phân biệt refusal hợp lệ với moderation provider unavailable.
+The message should state that the content cannot be processed under policy and guide the user on how to adjust it. Do not return raw category details if they could expose internal policies or let users infer sensitive criteria. Distinguish valid refusals from an unavailable moderation provider.
 
-### Tool call thất bại
+### Tool Call Fails
 
-Nếu model đề xuất tool nhưng backend không cho phép, trả thông báo theo quyền nghiệp vụ, không lộ tên tool nội bộ hoặc arguments. Nếu external tool timeout, trả trạng thái chưa hoàn tất và operation reference nếu có; tránh tuyên bố hành động đã thất bại hoàn toàn khi trạng thái phía hệ thống ngoài chưa rõ.
+If the model proposes a tool that the backend disallows, return a message aligned with business permissions without exposing internal tool names or arguments. If an external tool times out, return an incomplete status and operation reference if available; avoid declaring the action completely failed when external state remains uncertain.
 
-### Streaming bị lỗi giữa chừng
+### Streaming Fails Mid-Stream
 
-Nếu stream đã gửi một phần nội dung rồi provider lỗi, protocol của ứng dụng cần phát một error event có mã ổn định và correlation ID. Không gửi stack trace hoặc provider body trong SSE. Client cần biết stream kết thúc do lỗi/cancel, không nên ghép phần output lỗi với generation mới mà không đánh dấu ranh giới.
+If a stream already emitted partial content and then the provider errors, the application protocol should emit an error event with a stable code and correlation ID. Never send stack traces or provider bodies over SSE. Clients need to know the stream ended due to an error/cancellation and must not merge failed partial output with a fresh generation without marking boundaries.
 
-## 10. Hướng dẫn retry và `Retry-After` trong error response
+## 10. Retry Guidance and `Retry-After` in Error Responses
 
-Nếu request có thể retry, response có thể thêm `retryable` và `retryAfterSeconds`. Chỉ gửi thời gian retry khi backend có cơ sở từ provider `Retry-After` hoặc policy backoff đã tính; không đưa raw header hoặc provider message.
+When a request is retryable, the response can add `retryable` and `retryAfterSeconds`. Only send a retry delay when the backend has a sound basis from the provider's `Retry-After` header or computed backoff policy; do not pass through raw headers or provider messages.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "code": "AI_PROVIDER_BUSY",
-  "message": "Dịch vụ AI đang bận. Vui lòng thử lại sau.",
+  "message": "The AI service is currently busy. Please try again later.",
   "correlationId": "op-7f31",
   "retryable": true,
   "retryAfterSeconds": 12
 }
 ```
 
-Không khuyến khích client retry vô hạn. Có thể dùng HTTP `Retry-After` header nếu phù hợp với hợp đồng API, đồng thời giữ số lần retry và deadline tổng ở backend. Với timeout có kết quả không rõ, client nên kiểm tra operation status hoặc dùng idempotency key trước khi gửi lại.
+Do not encourage unlimited client retries. You may include an HTTP `Retry-After` header when appropriate for the API contract while keeping attempt caps and overall deadlines enforced on the backend. For timeouts with uncertain outcomes, clients should inspect operation status or use an idempotency key before resending.
 
-## 11. Ngăn rò rỉ qua exception chain và framework
+## 11. Preventing Leaks Across Exception Chains and Frameworks
 
-Ngay cả khi controller trả message an toàn, dữ liệu vẫn có thể lộ ở nơi khác:
+Even when the controller returns safe messages, data can leak elsewhere:
 
-- Default error handler của framework trả exception detail trong môi trường cấu hình sai.
-- Validation framework echo `rejectedValue`.
-- Logback ghi toàn bộ throwable/cause message.
-- HTTP client wire logging in request/response headers.
-- APM agent capture body hoặc exception attributes.
-- Error tracking SDK gửi local variables hoặc request payload.
-- Test report ghi assertion expected/actual chứa prompt.
+- Default framework error handlers returning exception details in misconfigured environments.
+- Validation frameworks echoing `rejectedValue`.
+- Logback printing entire throwable/cause messages.
+- HTTP client wire logging printing request/response headers.
+- APM agents capturing bodies or exception attributes.
+- Error-tracking SDKs shipping local variables or request payloads.
+- Test reports printing expected/actual assertions containing prompts.
 
-Hãy kiểm tra toàn bộ đường đi của exception và cấu hình logging/APM. Trong production, tắt hiển thị stack trace/message nội bộ cho client; bật cấu hình chi tiết chỉ trong môi trường phát triển có dữ liệu giả.
+Audit the entire exception path and logging/APM configurations. In production, disable client-visible stack traces and internal messages; enable verbose output only in development environments using synthetic data.
 
-### Error tracking có kiểm soát
+### Controlled Error Tracking
 
-Nếu dùng hệ thống error tracking, cấu hình:
+If using an error tracking system, configure:
 
-- Scrub Authorization, cookie, API key và signed URL.
-- Không capture prompt/completion hoặc request body mặc định.
-- Giới hạn breadcrumb và local variable capture.
-- Dùng allowlist cho metadata cần chẩn đoán.
-- Giới hạn quyền truy cập, retention và export.
-- Kiểm thử payload thực tế được gửi tới hệ thống tracking.
+- Scrub Authorization, cookies, API keys, and signed URLs.
+- Disable default capture of prompts/completions or request bodies.
+- Limit breadcrumbs and local variable capture.
+- Use an allowlist for diagnostic metadata.
+- Restrict access, retention, and exports.
+- Test actual payloads transmitted to the tracking system.
 
-## 12. Correlation giữa response, log và trace
+## 12. Correlating Responses, Logs, and Traces
 
-Một response lỗi an toàn vẫn cần đủ khả năng điều tra. Correlation ID nên xuất hiện trong:
+A safe error response must still remain investigable. Correlation IDs should appear in:
 
-- Error response body hoặc response header.
-- Application log event.
-- Provider attempt log đã lọc.
-- Distributed trace nếu hệ thống tracing được bật.
-- Operation record nếu workflow chạy nền.
+- Error response body or response header.
+- Application log events.
+- Sanitized provider attempt logs.
+- Distributed traces if tracing is enabled.
+- Operation records if the workflow runs asynchronously.
 
-Không nhất thiết dùng cùng một field name trong mọi hệ thống, nhưng cần mapping rõ. Correlation ID không được dùng làm metric label có cardinality cao.
+Field names need not be identical across every system, provided mappings are clear. Correlation IDs must never be used as high-cardinality metric labels.
 
-Ví dụ log nội bộ:
+Internal log example:
 
 ```text
 WARN ai.provider.failed correlationId=op-7f31 providerProfile=chat-primary attempt=2 errorType=RATE_LIMITED status=429
 ERROR ai.request.failed correlationId=op-7f31 errorCode=AI_PROVIDER_BUSY outcome=failed
 ```
 
-Log cho biết provider bị rate limit và request cuối cùng thất bại. Người dùng chỉ thấy mã lỗi, thông báo và correlation ID.
+The logs show that the provider hit a rate limit and the request ultimately failed. Users see only the error code, message, and correlation ID.
 
-## 13. Kiểm thử error response và redaction
+## 13. Testing Error Responses and Redaction
 
-Thiết kế thông báo lỗi và che dữ liệu phải được kiểm thử tự động. Không chỉ kiểm tra HTTP status; hãy kiểm tra toàn bộ response body và log capture.
+Error messaging and data masking must be tested automatically. Do not assert only HTTP status; assert the full response body and captured logs.
 
-### Kiểm thử mapping exception
+### Testing Exception Mapping
 
-- Input validation trả đúng status và `AI_INVALID_INPUT`.
-- Provider 429 ánh xạ đúng mã lỗi theo contract.
-- Provider 5xx/timeout trả message an toàn.
-- Authentication upstream không bị trả nhầm thành 401 của người dùng.
-- Moderation refusal được phân biệt với provider outage.
-- Structured output parse error không làm lộ raw completion.
-- Unexpected exception trả `AI_INTERNAL_ERROR` và correlation ID.
+- Input validation returns the right status and `AI_INVALID_INPUT`.
+- Provider 429 maps to the right contract error code.
+- Provider 5xx/timeouts return safe messages.
+- Upstream authentication failure is never mistakenly returned as a user 401.
+- Moderation refusals are distinguished from provider outages.
+- Structured output parse errors do not leak raw completions.
+- Unexpected exceptions return `AI_INTERNAL_ERROR` and a correlation ID.
 
-### Kiểm thử không rò rỉ dữ liệu
+### Testing Zero Data Leakage
 
-Dùng dữ liệu sentinel tổng hợp như:
+Use synthetic sentinel values such as:
 
 ```text
 TEST_API_KEY_DO_NOT_LEAK
@@ -501,17 +501,17 @@ TEST_PROMPT_PRIVATE_CONTENT
 TEST_SIGNED_URL_TOKEN
 ```
 
-Đưa sentinel vào exception message, prompt fixture và provider stub response. Sau đó xác nhận:
+Inject sentinels into exception messages, prompt fixtures, and stub provider responses. Then assert:
 
-- Response body không chứa sentinel.
-- Response header không chứa credential.
-- Log capture không chứa raw secret/prompt/PII.
-- Test report không echo giá trị nhạy cảm.
-- Correlation ID vẫn có mặt để hỗ trợ điều tra.
+- Response bodies contain no sentinels.
+- Response headers contain no credentials.
+- Captured logs contain no raw secrets/prompts/PII.
+- Test reports do not echo sensitive values.
+- Correlation IDs remain present to aid investigation.
 
-Không dùng secret thật làm sentinel. Test nên kiểm tra cả log message lẫn throwable/cause nếu logger hoặc appender lưu stack trace.
+Never use real secrets as sentinels. Tests should inspect both log messages and throwables/causes if loggers or appenders record stack traces.
 
-### Ví dụ kiểm thử controller advice
+### Controller Advice Test Example
 
 ```java
 @WebMvcTest(AiExceptionHandler.class)
@@ -522,56 +522,56 @@ class AiExceptionHandlerTest {
 
     @Test
     void providerFailureReturnsSafeProblem() throws Exception {
-        // Arrange một endpoint test ném AiProviderUnavailableException.
-        // Act gọi endpoint và kiểm tra status/body.
+        // Arrange a test endpoint that throws AiProviderUnavailableException.
+        // Act by calling the endpoint and verifying status/body.
         mockMvc.perform(get("/test/provider-error"))
             .andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.code")
                 .value("AI_PROVIDER_UNAVAILABLE"))
             .andExpect(jsonPath("$.correlationId").exists())
             .andExpect(jsonPath("$.detail")
-                .value("Dịch vụ AI tạm thời không khả dụng. Vui lòng thử lại sau."))
+                .value("The AI service is temporarily unavailable. Please try again later."))
             .andExpect(content().string(not(containsString("TEST_API_KEY_DO_NOT_LEAK"))));
     }
 }
 ```
 
-Đây là skeleton test; cần cung cấp endpoint fixture, mock `CorrelationIdProvider` và import matcher phù hợp. Nếu `ProblemDetail` serialize field mở rộng theo cấu hình Jackson, điều chỉnh JSON path theo response thực tế.
+This is a test skeleton; provide the endpoint fixture, mock `CorrelationIdProvider`, and appropriate matcher imports. If `ProblemDetail` serializes extension fields differently under your Jackson configuration, adjust JSON paths to match the real response.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Trả `exception.getMessage()` cho client | Lộ provider detail, URL, prompt hoặc secret | Ánh xạ sang mã và message ứng dụng |
-| Trả stack trace trong response | Lộ cấu trúc code và thông tin nội bộ | Chỉ trả error code, safe detail và correlation ID |
-| Dùng cùng một mã cho mọi lỗi | Client không biết sửa input hay thử lại | Mã lỗi ổn định theo nhóm nguyên nhân |
-| Gọi lỗi upstream là lỗi xác thực user | Người dùng nhận hướng dẫn sai | Phân biệt credential của caller và credential provider |
-| Echo rejected input | Lộ prompt/PII trong response | Chỉ trả field và constraint đã chuẩn hóa |
-| Log toàn bộ provider response | Rò dữ liệu qua log collector | Log metadata và error category |
-| Dùng blacklist redaction | Bỏ sót field nhạy cảm mới | Response/log theo allowlist |
-| Hiển thị `retryable=true` cho mọi lỗi | Client retry vô ích hoặc lặp side effect | Chỉ đánh dấu khi retry an toàn và có ý nghĩa |
-| Dùng correlation ID như token truy cập | Tạo lỗ hổng IDOR | Luôn kiểm tra authorization độc lập |
-| Coi moderation refusal là provider failure | Retry/fallback sai policy | Tách policy outcome khỏi hạ tầng failure |
+| Returning `exception.getMessage()` to clients | Leaks provider details, URLs, prompts, or secrets | Map to application error codes and messages |
+| Returning stack traces in responses | Exposes code structure and internal details | Return only error code, safe detail, and correlation ID |
+| Using one code for every error | Clients cannot tell whether to fix input or retry | Use stable error codes per root-cause group |
+| Treating upstream auth errors as user auth errors | Users receive misleading instructions | Separate caller credentials from provider credentials |
+| Echoing rejected input | Leaks prompts/PII in responses | Return only normalized field and constraint names |
+| Logging full provider responses | Data leaks through log collectors | Log metadata and error categories |
+| Using blocklist redaction | Misses newly added sensitive fields | Build responses/logs via allowlists |
+| Setting `retryable=true` on every error | Clients retry futilely or duplicate side effects | Mark retryable only when safe and meaningful |
+| Treating correlation IDs as access tokens | Creates IDOR vulnerabilities | Always enforce independent authorization checks |
+| Treating moderation refusals as provider failures | Retries/fallbacks violate policy | Separate policy outcomes from infrastructure failures |
 
-## 15. Quy trình triển khai error handling an toàn
+## 15. Secure Error-Handling Implementation Process
 
-Khi xây dựng error handling cho một tính năng Spring AI, có thể làm theo thứ tự:
+When building error handling for a Spring AI feature, proceed in order:
 
-1. Liệt kê lỗi có thể xuất hiện ở input, model, provider, RAG, moderation, tool và workflow.
-2. Tạo error taxonomy và mã lỗi ứng dụng ổn định.
-3. Quy định HTTP status, message, retryability và hành động client cho từng mã.
-4. Tạo exception ứng dụng để tách business error khỏi provider exception.
-5. Dùng `@RestControllerAdvice`/`ProblemDetail` để chuẩn hóa response.
-6. Tạo correlation ID ở backend và liên kết với log/trace/operation.
-7. Chỉ serialize field được allowlist; không trả exception, prompt hoặc provider body.
-8. Redact log, APM và error tracking; giới hạn retention và quyền truy cập.
-9. Phân biệt refusal, validation, quota, timeout, provider outage và internal bug.
-10. Xác định retryability và `Retry-After` theo policy, không dựa vào message tự do.
-11. Kiểm thử response, header, log, trace và test report bằng sentinel data.
-12. Rà soát hợp đồng lỗi khi đổi provider, model profile hoặc API version.
+1. Inventory potential errors across input, model, provider, RAG, moderation, tools, and workflows.
+2. Define an error taxonomy and stable application error codes.
+3. Specify HTTP status, message, retryability, and client actions per code.
+4. Create application exceptions to decouple business errors from provider exceptions.
+5. Use `@RestControllerAdvice`/`ProblemDetail` to standardize responses.
+6. Generate correlation IDs on the backend and link them across logs/traces/operations.
+7. Serialize only allowlisted fields; never return exceptions, prompts, or provider bodies.
+8. Redact logs, APM, and error tracking; restrict retention and access.
+9. Separate refusals, validation, quotas, timeouts, provider outages, and internal bugs.
+10. Determine retryability and `Retry-After` from policy, not free-form message strings.
+11. Test responses, headers, logs, traces, and test reports with sentinel data.
+12. Re-review error contracts whenever changing providers, model profiles, or API versions.
 
-## Kết luận
+## Conclusion
 
-Thông báo lỗi tốt giúp người dùng hiểu trạng thái và bước tiếp theo, đồng thời cho đội vận hành một mã tham chiếu để điều tra. Trong Spring AI, hãy ánh xạ lỗi từ `ChatClient`, `ChatModel` và provider sang error code do ứng dụng quản lý; dùng HTTP status đúng ngữ nghĩa; chuẩn hóa response bằng `ProblemDetail` hoặc hợp đồng API tương đương; và tạo correlation ID để liên kết response với log/trace.
+Well-designed error messages tell users the status and next steps while giving operations a reference code to investigate. In Spring AI, map errors from `ChatClient`, `ChatModel`, and providers to application-managed error codes; choose semantically accurate HTTP statuses; standardize responses with `ProblemDetail` or an equivalent API contract; and generate correlation IDs linking responses to logs and traces.
 
-Che dữ liệu theo allowlist và data minimization: không trả hoặc log API key, raw prompt, completion, PII, provider body hay stack trace. Phân biệt lỗi đầu vào, quota, provider outage, model refusal và lỗi nội bộ để đưa ra hướng dẫn phù hợp. Cuối cùng, kiểm thử cả response lẫn log bằng dữ liệu sentinel để bảo đảm thông tin nhạy cảm không thoát ra ngoài khi hệ thống gặp lỗi.
+Mask data via allowlists and data minimization: never return or log API keys, raw prompts, completions, PII, provider bodies, or stack traces. Distinguish input errors, quotas, provider outages, model refusals, and internal bugs to provide accurate guidance. Finally, test both responses and logs with sentinel data to verify sensitive information never escapes when the system fails.

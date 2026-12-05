@@ -1,76 +1,76 @@
-# Read rate so với process rate trong Spring Batch: đo thông lượng đúng và tìm nút thắt
+# Read Rate vs. Process Rate in Spring Batch: Measuring Throughput Properly and Finding Bottlenecks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu không chỉ là tăng số thread mà còn phải xác định **đâu là công đoạn giới hạn tốc độ của toàn job**. Một cách chẩn đoán phổ biến là so sánh **read rate** (tốc độ đọc item) với **process rate** (tốc độ xử lý item). Tuy nhiên, nếu định nghĩa và đo sai, hai chỉ số này có thể dẫn tới quyết định mở rộng kiến trúc không hiệu quả hoặc phá tính đúng của dữ liệu.
+In the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is not merely to add more threads, but to determine **which stage limits the speed of the entire job**. A common diagnostic approach is comparing **read rate** (how fast items are read) against **process rate** (how fast items are processed). However, if defined or measured incorrectly, these two metrics can lead to ineffective scaling choices or compromise data correctness.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa read rate, process rate, output/write rate theo đơn vị và cửa sổ đo nhất quán.
-- Phân biệt **số item duy nhất**, **số lượt gọi** và **số lần thử lại** khi có filter, skip, retry, rollback và restart.
-- Giải thích vì sao trong chunk-oriented step **tuần tự**, read rate và process rate thường gần bằng nhau ngay cả khi processor xử lý rất chậm.
-- Nhìn đúng ý nghĩa chênh lệch read/process trong một pipeline **thật sự bất đồng bộ** có queue/backpressure.
-- Dùng latency, queue depth, CPU, database pool, retry rate và transaction time để chỉ ra bottleneck.
-- Instrument reader/processor với Micrometer mà **không làm mất hợp đồng `ItemStream` và checkpoint**.
-- Thiết kế benchmark và kiểm thử trước khi dùng multi-threaded step, partitioning hoặc remote chunking.
-- Chọn biện pháp tăng throughput phù hợp với tài nguyên thật, đồng thời giữ thread safety, idempotency và restartability.
+- Define read rate, process rate, and output/write rate using consistent units and measurement windows.
+- Distinguish between **unique items**, **invocation counts**, and **retry attempts** in the presence of filtering, skipping, retries, rollbacks, and restarts.
+- Explain why in a **sequential** chunk-oriented step, read rate and process rate are usually nearly equal even when the processor is very slow.
+- Correctly interpret read/process divergence in a **truly asynchronous** pipeline with queues and backpressure.
+- Use latency, queue depth, CPU, database pool metrics, retry rate, and transaction time to pinpoint bottlenecks.
+- Instrument readers/processors with Micrometer **without breaking the `ItemStream` and checkpoint contract**.
+- Design benchmarks and tests before adopting multi-threaded steps, partitioning, or remote chunking.
+- Select throughput improvements that fit real resource limits while preserving thread safety, idempotency, and restartability.
 
-> **Phạm vi:** Ví dụ dùng Spring Batch **5.2.x**, Java 17+, Spring Framework 6 và Micrometer. “Read rate so với process rate” là **phân tích hiệu năng ở cấp stage**, không phải tên hai thuộc tính mặc định có sẵn trên mọi `StepExecution`. `StepExecution` có `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`… nhưng **không có một `processRate` chuẩn duy nhất** đáp ứng mọi mục đích.
+> **Scope:** Examples use Spring Batch **5.2.x**, Java 17+, Spring Framework 6, and Micrometer. "Read rate vs. process rate" is **stage-level performance analysis**, not the names of two built-in properties available on every `StepExecution`. `StepExecution` exposes `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, etc., but **there is no single universal `processRate` metric** for all purposes.
 
-## 1. Đầu tiên: read, process, write không phải một phép đếm
+## 1. First: Read, Process, and Write Are Not One Counter
 
-Chunk-oriented processing thường có pipeline:
+Chunk-oriented processing typically forms a pipeline:
 
 ```mermaid
 flowchart LR
     S[("Input snapshot")] --> R["ItemReader.read"]
     R --> P["ItemProcessor.process"]
-    P --> F{"Trả null?"}
-    F -->|Có| X["Filter"]
-    F -->|Không| W["ItemWriter.write"]
+    P --> F{"Returns null?"}
+    F -->|Yes| X["Filter"]
+    F -->|No| W["ItemWriter.write"]
     W --> DB[("Business sink")]
     DB --> C["Commit chunk"]
 ```
 
-Một item đầu vào có thể:
+An input item can:
 
-- Được reader trả về thành công rồi processor biến đổi thành output.
-- Bị **filter** vì processor trả về `null`; không tới writer.
-- Gặp exception được phép **skip** theo chính sách fault tolerance.
-- Được đọc hoặc xử lý **nhiều lần** do rollback/retry/restart.
-- Được writer nhận nhưng **không tạo row mới** vì writer dùng UPSERT hoặc `ON CONFLICT DO NOTHING`.
-- Gây side effect ngoài transaction trước khi step lỗi; số lần gọi không bằng số lần commit thực.
+- Be returned successfully by the reader and transformed into an output by the processor.
+- Be **filtered** when the processor returns `null`; it never reaches the writer.
+- Throw an exception that is **skipped** under the fault-tolerance policy.
+- Be read or processed **multiple times** due to rollbacks, retries, or restarts.
+- Be passed to the writer yet **produce no new row** because the writer uses an UPSERT or `ON CONFLICT DO NOTHING`.
+- Cause external side effects outside the transaction before the step fails; invocation counts do not equal actual committed counts.
 
-Vì vậy, cần quyết định đang đo **lượt thực thi của stage** hay **tiến độ nghiệp vụ đã commit**.
+Therefore, you must decide whether you are measuring **stage execution attempts** or **committed business progress**.
 
-### Các loại số đếm
+### Types of Counters
 
-| Chỉ số | Định nghĩa hữu ích | Lưu ý |
+| Metric | Useful Definition | Notes |
 | --- | --- | --- |
-| `reader.successful_calls` | Số lần `read()` trả item khác `null` trong kỳ đo | Có thể tính lại một item nếu rollback/restart |
-| `reader.eof_calls` | Số lần `read()` trả `null` để báo kết thúc | Không phải một item; đừng cộng vào read rate |
-| `processor.attempts` | Số lượt gọi `process(item)` | Có thể vượt số item duy nhất do retry |
-| `processor.emitted` | Số lượt trả output khác `null` | Không chứng minh output đã commit |
-| `processor.filtered` | Số lượt trả `null` | Khác với lỗi skip; có thể xảy ra lại sau rollback |
-| `processor.errors` | Số lượt ném exception | Có thể retry, không nhất thiết step FAILED |
-| `writer.received_items` | Số output items trong các lượt gọi writer | Có thể bao gồm những lần transaction rollback |
-| `business.committed_items` | Số business key/operation đã commit trong sink | Phải xác định qua DB/outbox/nguồn chân lý |
-| `StepExecution.readCount` | Số item được framework ghi nhận đã đọc trong tiến độ step | Semantics framework và rollback khác tổng các raw `read()` calls |
-| `StepExecution.writeCount` | Số item đã được framework ghi nhận ở phía writer | Không bằng số row INSERT mới nếu writer có UPSERT |
+| `reader.successful_calls` | Number of times `read()` returns a non-`null` item during the measurement window | May count an item again upon rollback/restart |
+| `reader.eof_calls` | Number of times `read()` returns `null` to signal end-of-input | Not an item; do not add to read rate |
+| `processor.attempts` | Number of `process(item)` invocations | Can exceed unique items due to retries |
+| `processor.emitted` | Number of non-`null` outputs returned | Does not prove outputs are committed |
+| `processor.filtered` | Number of `null` returns | Distinct from error skips; may recur after rollback |
+| `processor.errors` | Number of exceptions thrown | May be retried; does not necessarily mean step `FAILED` |
+| `writer.received_items` | Number of output items across writer calls | May include calls whose transactions rolled back |
+| `business.committed_items` | Number of business keys/operations committed in the sink | Must be verified via DB/outbox/source of truth |
+| `StepExecution.readCount` | Number of items recorded by the framework as read in step progress | Framework and rollback semantics differ from raw `read()` calls |
+| `StepExecution.writeCount` | Number of items recorded by the framework on the writer side | Not equal to newly `INSERT`ed rows if the writer performs UPSERTs |
 
-**Ví dụ:** 1.000 input, 100 item bị filter; processor được gọi cho 1.000 item, writer nhận 900 output, trong khi chỉ 870 row mới được insert vì 30 row đã tồn tại. Ba con số 1.000, 900 và 870 **đều có thể đúng**, nhưng mô tả các đại lượng khác nhau.
+**Example:** 1,000 inputs, 100 items filtered; the processor is invoked for 1,000 items, the writer receives 900 outputs, while only 870 new rows are inserted because 30 rows already existed. All three numbers—1,000, 900, and 870—**can be accurate**, because they describe different quantities.
 
-## 2. Định nghĩa read rate và process rate có đơn vị
+## 2. Defining Read Rate and Process Rate with Explicit Units
 
-Với một cửa sổ thời gian `[t_0,t_1]`, đặt:
+For a time window `[t_0,t_1]`, let:
 
-- `N_r`: số lượt `read()` trả item khác `null` trong cửa sổ.
-- `N_p`: số lượt `process(item)` được gọi trong cửa sổ.
-- `N_e`: số lượt processor trả output khác `null`.
-- `N_c`: số business item đã commit được xác nhận trong cửa sổ.
-- `Δt = t_1 - t_0`, đo bằng giây.
+- `N_r`: number of `read()` calls returning a non-`null` item in the window.
+- `N_p`: number of `process(item)` calls invoked in the window.
+- `N_e`: number of times the processor returns a non-`null` output.
+- `N_c`: number of confirmed committed business items in the window.
+- `Δt = t_1 - t_0`, measured in seconds.
 
-Khi đó:
+Then:
 
 ```text
 read_rate_attempt    = delta(reader.successful_calls) / delta_seconds
@@ -78,36 +78,36 @@ process_rate_attempt = delta(processor.attempts)       / delta_seconds
 emit_rate_attempt    = delta(processor.emitted)        / delta_seconds
 commit_rate_business = delta(committed_business_keys)  / delta_seconds
 
-Đơn vị: item/giây hoặc attempt/giây (phải ghi rõ).
+Units: items/second or attempts/second (must be stated explicitly).
 ```
 
-Một hệ thống có 120.000 item được xử lý trong 240 giây có **end-to-end throughput** khoảng:
+A system processing 120,000 items in 240 seconds has an **end-to-end throughput** of roughly:
 
 ```text
-120.000 / 240 = 500 item/giây
+120,000 / 240 = 500 items/second
 ```
 
-Đây là **tốc độ trung bình trong 240 giây**, không nói processor có năng lực cực đại 500 item/giây. Thời gian có thể bao gồm đọc, xử lý, ghi, commit, GC, chờ kết nối DB và các overhead khác.
+This is the **average rate over 240 seconds**; it does not mean the processor's peak capacity is 500 items/second. That duration may include reading, processing, writing, committing, GC, DB connection waits, and other overheads.
 
-### Ba thước đo khác nhau, không được trộn
+### Three Different Measures—Do Not Mix Them
 
-| Góc nhìn | Công thức/nguồn | Phù hợp để |
+| Perspective | Formula / Source | Best Used For |
 | --- | --- | --- |
-| **Rate theo cửa sổ** | `delta(counter) / delta(seconds)` | Dashboard throughput, đột biến chậm/lỗi |
-| **Rate toàn execution** | `delta(total processed) / wall-clock duration` | SLA, so sánh các lần benchmark |
-| **Latency mỗi call** | `Timer`/`System.nanoTime()` quanh `read/process/write` | Phân tích thời gian stage và p95/p99 |
+| **Windowed rate** | `delta(counter) / delta(seconds)` | Throughput dashboards, detecting slowdowns or error spikes |
+| **Whole-execution rate** | `delta(total processed) / wall-clock duration` | SLAs, comparing benchmark runs |
+| **Per-call latency** | `Timer`/`System.nanoTime()` around `read/process/write` | Stage timing breakdown and p95/p99 analysis |
 
-**Không** lấy `StepExecution.readCount` đã tích lũy từ đầu job rồi chia cho “thời gian 10 giây gần nhất”; tử và mẫu không cùng cửa sổ. Với counter tăng theo thời gian, dùng **delta trong cùng cửa sổ** hoặc các hàm rate tương ứng trong monitoring backend.
+**Do not** take cumulative `StepExecution.readCount` from the start of the job and divide by "the last 10 seconds"; the numerator and denominator do not share the same window. For monotonically increasing counters, use the **delta over the same window** or the corresponding rate functions in your monitoring backend.
 
-### Read throughput không phải database fetch capacity
+### Read Throughput Is Not Database Fetch Capacity
 
-Một `JdbcPagingItemReader` có thể lấy 500 row bằng một query rồi trả từng item qua nhiều lần `read()`. `read rate` đo số item được giao cho Batch pipeline; **không trực tiếp là số SQL queries/giây, số byte/giây hay năng lực tối đa của DB**.
+A `JdbcPagingItemReader` may fetch 500 rows in one query and then return one item per `read()` call. `read rate` measures items handed into the Batch pipeline; **it is not directly SQL queries/second, bytes/second, or maximum DB capacity**.
 
-Với file reader, đọc item cũng có thể gồm parse, validation hoặc I/O buffering. Khi so các reader khác nhau, hãy ghi rõ stage boundary bạn đo.
+For file readers, reading an item may also include parsing, validation, or I/O buffering. When comparing different readers, state the exact stage boundary being measured.
 
-## 3. Bẫy lớn: chunk step tuần tự có hai rate gần bằng nhau
+## 3. The Big Trap: Sequential Chunk Steps Have Nearly Equal Rates
 
-Giả sử pipeline chạy tuần tự, không filter/retry:
+Suppose the pipeline runs sequentially without filtering or retries:
 
 ```mermaid
 sequenceDiagram
@@ -127,186 +127,186 @@ sequenceDiagram
     W-->>S: commit transaction
 ```
 
-Reader **không liên tục đọc độc lập** trong khi processor chạy. Cùng một thread phải chờ processor và writer để đi tiếp trong chu trình chunk. Do đó, nếu đo ở mức toàn step:
+The reader **does not continuously read independently** while the processor runs. The same thread must wait for the processor and writer to advance through the chunk cycle. Consequently, when measured at the step level:
 
 ```text
 read_rate_observed ~= process_rate_observed
 ```
 
-Điều này vẫn đúng khi processor cực chậm! Processor mất 20 ms/item và reader chỉ mất 0,1 ms/item thì **tốc độ quan sát** của cả hai có thể gần `50 item/giây`, chứ không phải reader tự chạy 10.000 item/giây.
+This holds true even when the processor is extremely slow! If the processor takes 20 ms/item and the reader takes only 0.1 ms/item, the **observed rate** of both may be close to `50 items/second`—not 10,000 items/second for the reader.
 
-**Kết luận:** Trong local chunking tuần tự, **read rate ≈ process rate không chứng minh reader và processor có cùng hiệu năng**, cũng không chứng minh không có bottleneck.
+**Conclusion:** In sequential local chunking, **`read rate ≈ process rate` does not prove the reader and processor have equal capacity**, nor does it prove there is no bottleneck.
 
-### Ví dụ minh họa: 120.000 item trong 240 giây
+### Illustrative Example: 120,000 Items in 240 Seconds
 
-Giả sử profiling của một chạy tuần tự cho thấy tổng thời gian các stage:
+Suppose profiling a sequential run shows the following total time per stage:
 
-| Công đoạn | Tổng thời gian minh họa | Tỉ lệ wall time gần đúng |
+| Stage | Illustrative Total Time | Approximate Share of Wall Time |
 | --- | ---: | ---: |
-| Reader | 36 giây | 15% |
-| Processor | 168 giây | 70% |
-| Writer + commit + overhead còn lại | 36 giây | 15% |
-| **Tổng** | **240 giây** | **100%** |
+| Reader | 36 seconds | 15% |
+| Processor | 168 seconds | 70% |
+| Writer + commit + remaining overhead | 36 seconds | 15% |
+| **Total** | **240 seconds** | **100%** |
 
-Khi ấy observed `readRate` và `processRate` đều gần **500 item/s**. Nhưng **processor** là thành phần chiếm phần lớn wall time; tăng tốc reader không chắc giúp job nhanh đáng kể.
+Here, observed `readRate` and `processRate` are both near **500 items/s**. Yet the **processor** accounts for most of the wall time; speeding up the reader alone is unlikely to yield major job speedups.
 
-Nếu chia riêng số item cho tổng thời gian **stage thực sự hoạt động** (chỉ để hình dung năng lực, không phải throughput độc lập được đảm bảo):
+If you divide item count by each stage's **active time** (purely to visualize capacity, not as a guaranteed standalone throughput):
 
 ```text
-Reader active-time average    = 120.000 / 36  ~= 3.333 item/s
-Processor active-time average = 120.000 / 168 ~=   714 item/s
+Reader active-time average    = 120,000 / 36  ~= 3,333 items/s
+Processor active-time average = 120,000 / 168 ~=   714 items/s
 ```
 
-Hai con số trên không phải hai rate mà pipeline tuần tự đang phát ra cùng lúc. Chúng chỉ là **ước lượng dựa trên tổng thời gian stage**. Cache, độ song song, CPU pressure, transaction và batch effect có thể khiến năng lực thực tế khi tách stage thay đổi.
+These two numbers are not rates emitted simultaneously by the sequential pipeline. They are simply **estimates derived from stage active times**. Caching, parallelism, CPU pressure, transactions, and batching effects can alter actual throughput when stages are decoupled.
 
-### Dùng service time để khoanh vùng
+### Using Service Time to Narrow Down the Bottleneck
 
-Ký hiệu:
+Notation:
 
 ```text
-L_read    = mean latency của một read call trả item
-L_process = mean latency của một process call
-L_write   = mean wall time ghi + commit cho mỗi chunk
-B         = kích thước chunk hữu hiệu
+L_read    = mean latency of one read call returning an item
+L_process = mean latency of one process call
+L_write   = mean wall time to write + commit per chunk
+B         = effective chunk size
 
-Tối giản ở pipeline tuần tự:
+Simplified sequential pipeline model:
 T_per_item ~= L_read + L_process + L_write / B + overhead
 throughput ~= 1 / T_per_item
 ```
 
-Đây là **mô hình gần đúng**; filter, skip, retry, EOF, reader prefetch, commit metadata và batch JDBC làm nó sai lệch. Dùng số đo thực tế để hiệu chỉnh, không lấy công thức làm SLA.
+This is an **approximate model**; filtering, skipping, retries, EOF, reader prefetching, metadata commits, and JDBC batching cause deviations. Calibrate with real measurements rather than treating the formula as an SLA.
 
-## 4. Với pipeline bất đồng bộ, chênh lệch rate mới có ý nghĩa backlog
+## 4. In Asynchronous Pipelines, Rate Divergence Signals Backlog
 
-Khi producer (reader/manager) và consumer (processor/worker) **thật sự hoạt động độc lập**, có một queue hoặc buffer ở giữa:
+When the producer (reader/manager) and consumer (processor/worker) **truly operate independently**, there is a queue or buffer between them:
 
 ```mermaid
 flowchart LR
-    R["Reader / Producer<br/>1.500 item/s"] --> Q[("Bounded queue<br/>backlog N")]
-    Q --> P["Processor pool<br/>900 item/s"]
+    R["Reader / Producer<br/>1,500 items/s"] --> Q[("Bounded queue<br/>backlog N")]
+    Q --> P["Processor pool<br/>900 items/s"]
     P --> W["Writer / Commit"]
 ```
 
-Nếu trong một cửa sổ ổn định reader tạo trung bình **1.500 item/s**, còn processor hoàn tất **900 item/s**, thì:
+If during a steady window the reader produces an average of **1,500 items/s** while the processor completes **900 items/s**, then:
 
 ```text
 backlog_growth ~= incoming_rate - completed_rate
-               ~= 1.500 - 900
-               ~= 600 item/giây
+               ~= 1,500 - 900
+               ~= 600 items/second
 ```
 
-Trong 3 phút, nếu queue không có giới hạn và không drop:
+Over 3 minutes, if the queue is unbounded and drops nothing:
 
 ```text
-600 item/s * 180 s = 108.000 item backlog tăng thêm
+600 items/s * 180 s = 108,000 items of added backlog
 ```
 
-Nhưng **production không nên dùng queue vô hạn**. Với **bounded queue và backpressure**, khi queue đầy, producer phải chậm lại hoặc bị từ chối; observed read/submit rate dần bị kéo xuống gần mức consumer phục vụ được.
+However, **production should not use unbounded queues**. With a **bounded queue and backpressure**, once the queue fills, the producer must slow down or be rejected; the observed read/submit rate is pulled down toward what the consumer can sustain.
 
-### Phân biệt ba trạng thái
+### Distinguishing Three States
 
-| Trạng thái | Read/arrival rate so với process completion rate | Cách diễn giải |
+| State | Read/Arrival Rate vs. Process Completion Rate | Interpretation |
 | --- | --- | --- |
-| Queue đang tăng | `read > process` | Producer nhanh hơn consumer; backlog và latency tăng |
-| Steady state, queue gần ổn định | `read ≈ process` | Dòng vào/ra cân bằng; vẫn có thể backlog tồn tại lớn |
-| Queue đang được xả | `read < process` | Consumer xử lý nhanh hơn nguồn đưa vào; queue giảm |
+| Queue growing | `read > process` | Producer is faster than consumer; backlog and latency are rising |
+| Steady state, queue roughly stable | `read ≈ process` | Inflow and outflow match; a large standing backlog may still exist |
+| Queue draining | `read < process` | Consumer drains faster than source arrives; queue is shrinking |
 
-**Điều kiện để áp dụng công thức:** Hai counter phải đếm **cùng loại đơn vị công việc qua cùng boundary**, trong cùng thời gian và không bỏ qua retry/filter/redelivery. Nếu reader đếm input item nhưng worker process counter đếm attempts, một request được redeliver làm phép trừ không còn là tốc độ tăng backlog thật.
+**Conditions for applying this formula:** Both counters must count the **same unit of work across the same boundary**, over the same time window, without conflating retries, filters, or redeliveries. If the reader counts input items while the worker process counter counts attempts, redelivered requests prevent the difference from representing true backlog growth.
 
-### Little's Law và thời gian chờ
+### Little's Law and Wait Time
 
-Ở trạng thái ổn định với công việc không bị mất:
+In steady state with no lost work:
 
 ```text
 L = lambda * W
 
-L      = số item trung bình đang ở trong hệ thống/queue theo phạm vi đo
-lambda = thông lượng hoàn tất ổn định (item/giây)
-W      = thời gian trung bình item lưu ở phạm vi đó (giây)
+L      = average number of items in the system/queue over the measured scope
+lambda = steady-state completion throughput (items/second)
+W      = average time an item spends in that scope (seconds)
 ```
 
-Ví dụ queue có trung bình 4.000 item chờ, worker hoàn tất 800 item/s, thời gian chờ **trung bình** do queue xấp xỉ `4.000/800 = 5 giây`, khi các giả định steady state và cùng phạm vi được đáp ứng.
+For example, if a queue holds an average of 4,000 waiting items and workers complete 800 items/s, the **average** queue wait time is roughly `4,000 / 800 = 5 seconds`, provided steady-state and scope assumptions hold.
 
-**Không dùng Little's Law** khi arrival rate dao động cực mạnh, queue đang phình liên tục hoặc counter xử lý lại item nhiều lần mà chưa xác định rõ “item” là gì.
+**Do not apply Little's Law** when the arrival rate fluctuates wildly, the queue is growing without bound, or counters reprocess items repeatedly without clearly defining what counts as an "item".
 
-## 5. Spring Batch không có hai stage chạy độc lập chỉ vì thêm TaskExecutor
+## 5. Adding a TaskExecutor Does Not Automatically Make Spring Batch Two Independent Stages
 
-### 5.1. Chunk-oriented step tuần tự
+### 5.1. Sequential Chunk-Oriented Step
 
-Reader và processor thường chạy nối tiếp trong thread của chunk. Số lượt đọc/xử lý gần tương ứng, trừ EOF, filter/skip/retry. Đo latency để tìm bottleneck.
+Reader and processor normally run sequentially on the chunk's thread. Read and process counts match closely except for EOF, filters, skips, and retries. Measure latency to locate the bottleneck.
 
-### 5.2. Multi-threaded step
+### 5.2. Multi-Threaded Step
 
-Khi `StepBuilder.taskExecutor(taskExecutor)` được cấu hình trong Spring Batch 5.2, các **chunk** có thể được thực thi trên nhiều thread, nhưng **reader/processor/writer của cùng một chunk vẫn thuộc chunk execution**, không mặc nhiên biến thành ba stage độc lập với ba queue.
+When `StepBuilder.taskExecutor(taskExecutor)` is configured in Spring Batch 5.2, **chunks** can execute on multiple threads, yet **reader/processor/writer within a chunk still belong to that chunk execution**—they do not automatically become three independent stages connected by three queues.
 
 ```mermaid
 flowchart TB
-    S["Một StepExecution"] --> E["TaskExecutor"]
+    S["One StepExecution"] --> E["TaskExecutor"]
     E --> A["Thread A: read → process → write → commit"]
     E --> B["Thread B: read → process → write → commit"]
     E --> C["Thread C: read → process → write → commit"]
 ```
 
-Vì vậy, **tăng thread count không tự tạo read rate và process rate độc lập**. Reader stateful phải được audit concurrency và checkpoint. `@StepScope` là per StepExecution, **không phải per-thread** trong multi-threaded step.
+Therefore, **increasing thread count does not create independent read and process rates**. Stateful readers must be audited for concurrency and checkpointing. `@StepScope` is per `StepExecution`, **not per-thread** in a multi-threaded step.
 
-### 5.3. Local partitioning
+### 5.3. Local Partitioning
 
-`Partitioner` chia input thành các phần độc lập, mỗi worker có `StepExecution`/`ExecutionContext` riêng. Các partition chạy đồng thời nhưng mỗi partition có thể vẫn xử lý chunk theo chuỗi read → process → write.
+A `Partitioner` splits input into independent partitions, giving each worker its own `StepExecution`/`ExecutionContext`. Partitions run concurrently, though each partition still typically executes chunks in a read → process → write cycle.
 
-Khi đó nên đo **rate theo partition** và **aggregate rate theo job**; đừng suy từ một partition nhanh rằng toàn pipeline không bị skew.
+Here you should measure **per-partition rate** and **job-level aggregate rate**; do not infer from one fast partition that the pipeline has no skew.
 
-### 5.4. Remote chunking
+### 5.4. Remote Chunking
 
-Trong remote chunking, manager **đọc và gửi chunk** qua broker; worker **xử lý và ghi** trên các JVM/process khác. Read/submit rate ở manager và process/commit rate ở worker mới thực sự được tách bởi transport.
+In remote chunking, the manager **reads and sends chunks** over a broker, while workers **process and write** in separate JVMs/processes. Only here are the manager's read/submit rate and the workers' process/commit rate genuinely decoupled by transport.
 
-Cần đồng thời quan sát:
+Observe simultaneously:
 
-- Manager reader successful item/s và chunk request/s.
-- Broker queue depth, lag, message size, redelivery và DLQ.
-- Worker process attempts/s, output items/s và **committed business keys/s**.
-- Request/reply round-trip, manager in-flight chunks và timeout.
-- Sự cố worker đã commit nhưng reply chưa về; không coi readRate > replyRate là “worker chắc chắn chưa xử lý”.
+- Manager reader successful items/s and chunk requests/s.
+- Broker queue depth, lag, message size, redeliveries, and DLQ.
+- Worker process attempts/s, output items/s, and **committed business keys/s**.
+- Request/reply round-trip time, manager in-flight chunks, and timeouts.
+- Cases where a worker committed but the reply has not arrived; do not assume `readRate > replyRate` means "the worker definitely has not processed it yet".
 
-### 5.5. Remote partitioning
+### 5.5. Remote Partitioning
 
-Remote partitioning điều phối **StepExecution của partition** tới worker. Không áp dụng công thức “manager đọc 1.500 item/s, worker xử lý 900 item/s” nếu reader thực sự nằm ở từng worker. Hãy đo rate tại **worker/partition**, cùng định nghĩa và cửa sổ, rồi tổng hợp theo đúng tập partition.
+Remote partitioning dispatches **partition `StepExecution`s** to workers. Do not apply a "manager reads 1,500 items/s, worker processes 900 items/s" mental model when the reader actually lives inside each worker. Measure rates at the **worker/partition** level using a consistent definition and window, then aggregate across the exact set of partitions.
 
-## 6. Measurement contract: cần cố định trước khi đo
+## 6. Measurement Contract: Lock Down Definitions Before Measuring
 
-Một thiết kế metric hữu ích có thể định nghĩa:
+A clean metric design can define:
 
-| Metric logic | Đơn vị | Đếm khi | Phạm vi |
+| Logical Metric | Unit | Counted When | Scope |
 | --- | --- | --- | --- |
-| `reader.items` | successful call trả input item | `ItemReader.read()` trả non-null | Stage attempt, không phải committed |
-| `reader.errors` | lần lỗi | `read()` ném exception | Stage attempt |
-| `reader.duration` | seconds per invocation | Bắt đầu/kết thúc một `read()` | Bao gồm read EOF/error nếu dùng finally |
-| `processor.attempts` | invocation | Vào `process(item)` | Cả retry/replay |
-| `processor.emitted` | invocation | Trả item non-null | Có thể rollback sau đó |
-| `processor.filtered` | invocation | Trả `null` | Filter, không phải skip |
-| `processor.errors` | invocation | `process` ném exception | Retry vẫn tính attempt |
-| `processor.duration` | seconds | Trong `process(item)` | Cần phân tích p95/p99, mean |
-| `writer.duration` | seconds per chunk | Quanh `ItemWriter.write(Chunk)` | Chưa bao gồm commit nếu chỉ đo write |
-| `chunk.transaction.duration` | seconds per chunk | Bao gồm write + commit boundary đã xác định | Phụ thuộc cách instrument |
-| `business.committed` | committed business key/operation | DB/outbox sau commit và đối soát | Nguồn chân lý nghiệp vụ |
+| `reader.items` | successful call returning an input item | `ItemReader.read()` returns non-null | Stage attempt, not committed |
+| `reader.errors` | error count | `read()` throws an exception | Stage attempt |
+| `reader.duration` | seconds per invocation | Start/end of a `read()` call | Includes EOF/error reads if recorded in `finally` |
+| `processor.attempts` | invocation | Entering `process(item)` | Includes retries/replays |
+| `processor.emitted` | invocation | Returning non-null item | May still roll back later |
+| `processor.filtered` | invocation | Returning `null` | Filter, not skip |
+| `processor.errors` | invocation | `process` throws an exception | Retries still count as attempts |
+| `processor.duration` | seconds | Inside `process(item)` | Analyze p95/p99 and mean |
+| `writer.duration` | seconds per chunk | Around `ItemWriter.write(Chunk)` | Excludes commit if measuring only `write` |
+| `chunk.transaction.duration` | seconds per chunk | Covers write + defined commit boundary | Depends on instrumentation placement |
+| `business.committed` | committed business key/operation | DB/outbox after commit and reconciliation | Business source of truth |
 
-**Không lấy số lần `afterRead` trực tiếp làm business committed count.** Event listener có thể được gọi cho các item sau đó bị rollback. Tương tự, `afterProcess` có thể được gọi lại sau retry hoặc trả `null` do filter.
+**Do not treat `afterRead` counts directly as committed business counts.** Listeners may fire for items that are later rolled back. Likewise, `afterProcess` may be invoked again on retry or receive `null` from filtering.
 
-### Rate window nhất quán
+### Consistent Rate Windows
 
-Để so read và process:
+To compare reading and processing:
 
-1. Cùng **job name, step name, run/snapshot và tập worker** (hoặc ghi rõ phạm vi aggregate).
-2. Cùng **cửa sổ thời gian** và timezone/clock source; không lấy read ở phút trước và process ở phút sau.
-3. Cùng đơn vị: **item**, không lấy `requests/s` so trực tiếp với `items/s` nếu mỗi request chứa nhiều item.
-4. Phân biệt **attempts** với **unique committed items**.
-5. Ghi nhận warm-up, EOF, stop, backpressure, retry và thời gian worker idle.
-6. Quan sát queue/in-flight để giải thích chênh lệch trong hệ phân tán.
+1. Same **job name, step name, run/snapshot, and worker set** (or clearly state the aggregation scope).
+2. Same **time window** and timezone/clock source; do not compare reads from minute `t-1` with processing from minute `t`.
+3. Same unit: **items**, not comparing `requests/s` directly against `items/s` when each request carries multiple items.
+4. Distinguish **attempts** from **unique committed items**.
+5. Account for warm-up, EOF, stops, backpressure, retries, and worker idle time.
+6. Monitor queue/in-flight counts to explain gaps in distributed setups.
 
-## 7. Instrument Java bằng Micrometer mà không phá restart
+## 7. Instrumenting Java with Micrometer Without Breaking Restart
 
-Một trong các cách an toàn là **decorator**: đo thời gian, count attempts, nhưng giữ nguyên business behavior của delegate. Với reader có state, decorator phải chuyển tiếp đầy đủ `ItemStream.open/update/close` để Spring Batch vẫn quản lý checkpoint đúng.
+One safe pattern is a **decorator**: measure duration and count attempts while keeping the delegate's business behavior intact. For stateful readers, the decorator must forward `ItemStream.open/update/close` completely so Spring Batch continues managing checkpoints properly.
 
-### 7.1. Decorator reader giữ `ItemStream`
+### 7.1. Reader Decorator Preserving `ItemStream`
 
 ```java
 public final class MeteredItemStreamReader<T>
@@ -375,17 +375,17 @@ public final class MeteredItemStreamReader<T>
 }
 ```
 
-**Ý nghĩa:**
+**Key points:**
 
-- `readItems` chỉ tăng khi delegate trả item khác `null`.
-- `readEof` đếm EOF riêng; không cộng vào rate input.
-- `readErrors` đếm những exception mà decorator quan sát. Nếu xảy ra `Error` thay vì `Exception`, timer vẫn ghi qua `finally` nhưng error counter trên không bao quát trường hợp đó.
-- `Timer` đo elapsed của từng `read()`, kể cả EOF/error; để tính **latency của item thành công**, có thể dùng timer riêng cho từng outcome.
-- `ItemStream` được forward; khác với wrapper chỉ implement `ItemReader` khiến delegate có thể mất callback checkpoint khi không được đăng ký.
+- `readItems` increments only when the delegate returns a non-`null` item.
+- `readEof` counts EOF separately; do not add it to input rate.
+- `readErrors` counts exceptions observed by the decorator. If an `Error` is thrown instead of an `Exception`, the timer still records via `finally`, though the error counter above does not cover it.
+- `Timer` records elapsed time of every `read()` call, including EOF/errors; to track **successful item latency**, use separate timers per outcome.
+- `ItemStream` is forwarded; unlike a wrapper that implements only `ItemReader`, which can cause the delegate to miss checkpoint callbacks unless registered separately.
 
-**Cảnh báo concurrency:** Các meter của Micrometer thường hỗ trợ cập nhật đồng thời; điều đó **không khiến delegate reader thread-safe**. `JdbcPagingItemReader`/cursor vẫn cần đánh giá thread safety, ordering và restartability khi gắn `TaskExecutor`.
+**Concurrency warning:** Micrometer meters are generally thread-safe for concurrent updates; that **does not make the delegate reader thread-safe**. `JdbcPagingItemReader` or cursor readers still require auditing for thread safety, ordering, and restartability when attaching a `TaskExecutor`.
 
-### 7.2. Decorator processor đếm attempts, filter, error
+### 7.2. Processor Decorator Counting Attempts, Filters, and Errors
 
 ```java
 public final class MeteredItemProcessor<I, O>
@@ -445,19 +445,19 @@ public final class MeteredItemProcessor<I, O>
 }
 ```
 
-Với code này:
+With this code:
 
 ```text
 process_attempts = process_emitted + process_filtered + process_errors
 ```
 
-Đẳng thức phản ánh các đường trả về của **wrapper ví dụ** khi không có `Error`/đường thoát đặc biệt hoặc lỗi của instrumentation; không phải invariant phổ quát của mọi StepExecution. Nếu delegate throw, wrapper đếm một attempt và một error, nhưng Batch có thể retry lần sau.
+This identity reflects the return paths of the **example wrapper** assuming no `Error`, abnormal exit, or instrumentation failure; it is not a universal invariant of every `StepExecution`. If the delegate throws, the wrapper records one attempt and one error, while Batch may retry it afterward.
 
-**Không tính `process_attempts` là số business items duy nhất.** Khi rollback, cùng input có thể đi vào processor lần nữa.
+**Do not treat `process_attempts` as the count of unique business items.** On rollback, the same input may enter the processor again.
 
-### 7.3. Nối wrapper vào Spring Batch Step
+### 7.3. Wiring the Wrappers into a Spring Batch Step
 
-Ví dụ `Payment` và `PreparedPayment` là hai DTO của ứng dụng; `paymentReaderDelegate` đã được cấu hình với paging query, `name(...)` và `saveState(true)` phù hợp.
+Suppose `Payment` and `PreparedPayment` are application DTOs, and `paymentReaderDelegate` is configured with a paging query, `name(...)`, and `saveState(true)`.
 
 ```java
 @Bean("meteredPaymentReader")
@@ -499,45 +499,45 @@ Step throughputStep(
 }
 ```
 
-Trong dự án thật:
+In a real project:
 
-- Các đoạn `@Bean` nằm trong class `@Configuration`.
-- `paymentReaderDelegate`, `paymentProcessorDelegate`, `paymentWriter`, DTO và registry là bean/type ứng dụng tự cung cấp.
-- Bean reader delegate có `@StepScope` nếu phụ thuộc JobParameters; không tạo reader singleton có mutable cursor cho nhiều job song song.
-- Bảo đảm chỉ **wrapper** được đăng ký lifecycle tại Step, hoặc có chủ đích quản lý delegate; tránh vô tình gọi `open/update/close` hai lần vì đăng ký trùng.
-- Wrapper processor ở ví dụ giả định delegate là stateless. Nếu delegate mutable, đo metric không giải quyết race.
-- Các meter dùng tag ít cardinality để tránh bùng nổ time series.
+- `@Bean` definitions belong inside a `@Configuration` class.
+- `paymentReaderDelegate`, `paymentProcessorDelegate`, `paymentWriter`, DTOs, and `MeterRegistry` are beans/types provided by the application.
+- Give the reader delegate `@StepScope` if it depends on `JobParameters`; never share a singleton reader with a mutable cursor across concurrent jobs.
+- Ensure only the **wrapper** is registered for Step lifecycle callbacks, or manage delegate lifecycle intentionally to avoid invoking `open/update/close` twice from duplicate registration.
+- The processor wrapper example assumes the delegate is stateless. If the delegate holds mutable state, adding metrics does not fix race conditions.
+- Keep meter tag cardinality low to prevent time-series explosion.
 
-**Cũng cần đo writer và thời gian commit**, vì `processDuration` nhỏ nhưng job chậm có thể do `writer.write`, transaction/JobRepository hoặc chờ DB pool. Có thể dùng `ChunkListener`/metrics ở tầng step để đo chunk end-to-end; cần xác định chính xác callback đo bắt đầu/kết thúc so với commit khi diễn giải.
+**Also measure the writer and commit time**, because low `processDuration` alongside a slow job can stem from `writer.write`, transactions/`JobRepository`, or waiting on the DB pool. A `ChunkListener` or step-level metrics can measure end-to-end chunk duration; note precisely where start/end callbacks sit relative to commit when interpreting numbers.
 
-## 8. Lấy rate từ metric: tránh so nhầm timer với counter
+## 8. Deriving Rates from Metrics: Do Not Confuse Timers with Counters
 
-Nếu ứng dụng export Micrometer sang Prometheus, một Counter logic như `batch.stage.items` thường được biểu diễn thành một series counter với tên và suffix theo quy ước registry/exporter.
+If the application exports Micrometer to Prometheus, a logical Counter like `batch.stage.items` is typically exposed as a counter series named and suffixed per registry/exporter conventions.
 
-Ví dụ **minh họa**, sau khi kiểm tra tên series thật tại endpoint metrics:
+**Illustrative** examples, after verifying actual series names at your metrics endpoint:
 
 ```promql
-# Attempts đọc item thành công mỗi giây, trung bình trong 5 phút.
+# Successful item read attempts per second, averaged over 5 minutes.
 sum(rate(batch_stage_items_total{
   stage="read",outcome="item"
 }[5m]))
 
-# Attempts xử lý mỗi giây.
+# Process attempts per second.
 sum(rate(batch_stage_items_total{
   stage="process",outcome="attempt"
 }[5m]))
 
-# Output từ processor mỗi giây.
+# Outputs emitted by processor per second.
 sum(rate(batch_stage_items_total{
   stage="process",outcome="emitted"
 }[5m]))
 ```
 
-**Không copy mù tên series.** Tên `batch_stage_items_total` là ví dụ theo convention; exporter Micrometer/Prometheus, common tags và phiên bản có thể khiến tên thực tế khác. Trước khi dựng dashboard, xem `/actuator/prometheus` hoặc hệ thống metric đang chạy.
+**Do not copy series names blindly.** `batch_stage_items_total` is a convention-based example; Micrometer/Prometheus exporter versions and common tags may alter actual names. Inspect `/actuator/prometheus` or your live metrics backend before building dashboards.
 
-### Timer hỗ trợ chẩn đoán latency
+### Timers Help Diagnose Latency
 
-Timer có thể export tổng thời gian và count; nếu backend tạo các series thích hợp, mean latency trên cửa sổ có thể tính:
+A `Timer` can export total time and count; if the backend exposes the corresponding series, mean latency over a window can be computed as:
 
 ```text
 mean_latency_seconds
@@ -545,24 +545,24 @@ mean_latency_seconds
        / rate(timer_count[5m])
 ```
 
-Nên dùng API/backend query đúng series. p95/p99 chỉ có ý nghĩa nếu registry cấu hình histogram/percentile phù hợp; **không lấy p95 latency nhân với số item để dự báo tổng thời gian** như phép tính chính xác.
+Use your monitoring backend's API to query the exact series. p95/p99 percentiles are meaningful only if the registry is configured with histograms/percentiles; **do not multiply p95 latency by item count to forecast total runtime** as an exact calculation.
 
-### Đừng tag mọi payment ID hoặc execution ID
+### Do Not Tag Every Payment ID or Execution ID
 
-**Tránh** gắn `paymentId`, `jobExecutionId`, `traceId` hoặc `runKey` không giới hạn vào mọi Counter/Timer: cardinality sẽ tăng theo số item/execution và làm monitoring thành bottleneck.
+**Avoid** attaching unbounded `paymentId`, `jobExecutionId`, `traceId`, or `runKey` tags to every Counter/Timer: cardinality will scale with items/executions and turn monitoring into a bottleneck.
 
-Ưu tiên tags có miền giá trị hữu hạn:
+Prefer tags with bounded value domains:
 
-- `job_name`, `step_name` từ danh mục ít thay đổi.
+- `job_name`, `step_name` from a slowly changing catalog.
 - `stage=read|process|write`.
 - `outcome=item|eof|error|filtered|emitted`.
-- `worker_role=manager|worker` nếu cần so sánh.
+- `worker_role=manager|worker` when comparing roles.
 
-Thông tin ID chi tiết nên nằm trong structured logs/traces và database audit; chỉ dùng per-run metrics khi số run đồng thời và retention được kiểm soát.
+Detailed IDs belong in structured logs/traces and audit databases; use per-run metrics only when concurrent runs and retention are strictly bounded.
 
-## 9. So counter framework với counter instrumentation
+## 9. Comparing Framework Counters vs. Instrumentation Counters
 
-Giả sử một step chạy trên 10.000 input item, có 1.000 filter và một chunk rollback rồi retry thành công. Nếu dùng wrapper, có thể thấy:
+Suppose a step runs over 10,000 input items, filters 1,000, and rolls back one chunk before retrying successfully. With wrappers, you might observe:
 
 ```text
 reader.successful_calls  > StepExecution.readCount
@@ -570,25 +570,25 @@ processor.attempts       > StepExecution.readCount
 processor.filtered       >= StepExecution.filterCount
 
 business.committed_rows != StepExecution.writeCount
-(trong một số writer như UPSERT)
+(with certain writers such as UPSERT)
 ```
 
-Dấu `>`/`>=` trong ví dụ là **khả năng có thể xảy ra** do replay/attempt; không có bảo đảm mọi step fault-tolerant đều thể hiện các bất đẳng thức đó. Framework có thể buffer input và retry processor không cần gọi reader lại, hoặc rollback logic có thể thay đổi số đếm.
+The `>`/`>=` relations above show **possible outcomes** from replays/attempts; there is no guarantee every fault-tolerant step exhibits those exact inequalities. The framework may buffer inputs and retry the processor without re-calling the reader, or rollback handling may adjust counters differently.
 
-Vì sao khác?
+Why do they differ?
 
-| Nguồn số | Thời điểm quan sát | Đặc tính |
+| Source | Observation Point | Characteristics |
 | --- | --- | --- |
-| Decorator ở `read/process` | Ngay khi method được gọi | Attempt-level, có thể đếm cả lần rollback |
-| `StepExecution.readCount` | Framework ghi nhận vào StepExecution | Phản ánh tiến độ execution, checkpoint/commit semantics |
-| `StepExecution.filterCount` | Framework nhận filter từ processor | Không thay cho lỗi skip |
-| `StepExecution.writeCount` | Framework đếm output qua writer | Không phải số INSERT mới |
-| SQL `COUNT(DISTINCT business_key)` | Đọc sink đã commit | Phản ánh tập khóa nghiệp vụ theo transaction/query |
-| Message worker reply | Worker báo xử lý theo protocol | Có thể đến trễ/mất reply sau worker commit |
+| Decorator on `read/process` | Immediately when method is called | Attempt-level; may include rolled-back calls |
+| `StepExecution.readCount` | Recorded by framework on `StepExecution` | Reflects execution progress and checkpoint/commit semantics |
+| `StepExecution.filterCount` | Framework counts processor filters | Separate from error skips |
+| `StepExecution.writeCount` | Framework counts outputs passed to writer | Not the count of newly inserted rows |
+| SQL `COUNT(DISTINCT business_key)` | Querying committed sink | Reflects committed business keys per transaction/query |
+| Worker reply messages | Worker reports per protocol | Replies may arrive late or be lost after worker commit |
 
-Cần báo cáo rõ nguồn đo để không có tranh luận kiểu “readCount là 10.000 nhưng metric process attempts là 10.080, vậy mất 80 item”. Có thể đó chỉ là **80 lượt gọi thêm** do retry.
+Document the metric source clearly so no one argues "readCount is 10,000 while process attempts is 10,080, so 80 items were lost." Those 80 calls may simply be **extra attempts** from retries.
 
-### Chỉ số business cuối cùng
+### Final Business Metric
 
 ```sql
 SELECT COUNT(*) AS committed_items
@@ -596,53 +596,53 @@ FROM processed_payment
 WHERE run_key = :runKey;
 ```
 
-SQL trên chỉ là nguồn chân lý số **row** của business sink theo run; nếu một item hợp lệ có nhiều output rows, hoặc writer filter/aggregate, cần đối soát bằng business key và định nghĩa logic phù hợp.
+This SQL query only measures the **row** count in the business sink for a run; if a valid item produces multiple output rows, or if the writer filters/aggregates, reconcile using business keys and the appropriate logical definition.
 
-## 10. Tìm bottleneck: đọc, xử lý hay ghi?
+## 10. Finding the Bottleneck: Read, Process, or Write?
 
-Khi read rate thấp, **đừng tự động kết luận reader chậm**. Vì chunk step tuần tự, reader cũng chậm theo processor hoặc writer.
+When read rate is low, **do not automatically conclude the reader is slow**. In a sequential chunk step, the reader slows down whenever the processor or writer is slow.
 
-### Ma trận tín hiệu
+### Signal Matrix
 
-| Dấu hiệu | Giả thuyết hợp lý | Cần đo thêm |
+| Signal | Plausible Hypothesis | What to Measure Next |
 | --- | --- | --- |
-| Read rate thấp; `read()` latency cao | Reader/DB/source là bottleneck | Query plan, round trips, index, I/O wait, DB pool |
-| Read rate thấp; `process()` latency cao | Processor CPU/API/serialization chậm | CPU profile, p95 process, thread blocking, API quota |
-| Read và process attempts gần nhau; writer/commit latency rất cao | Sink, transaction hoặc JobRepository bão hòa | DB locks, batch SQL, transaction time, commit count |
-| Read > process trong pipeline async, queue tăng | Worker process capacity thiếu | Consumer active, backlog, queue age, errors |
-| Read rate tăng nhưng business committed rate không tăng | Filter, retry, rollback, duplicate, slow writer | Outcome counters, transaction, unique conflicts |
-| Rate tăng khi thêm workers rồi giảm | Saturation/overhead | CPU, GC, connection pool, contention |
-| Một partition chậm, các partition đã xong | Data skew hoặc hot key | Per-partition rate, input size, locks |
-| Manager read nhanh nhưng remote reply chậm | Broker lag/worker processing/reply bottleneck | Request queue, in-flight, worker commit, late reply |
+| Low read rate; high `read()` latency | Reader/DB/source is the bottleneck | Query plan, round trips, indexes, I/O wait, DB pool |
+| Low read rate; high `process()` latency | Processor CPU/API/serialization is slow | CPU profile, p95 process time, thread blocking, API quota |
+| Read and process attempts are close; writer/commit latency is very high | Sink, transaction, or `JobRepository` is saturated | DB locks, batch SQL, transaction time, commit count |
+| Read > process in an async pipeline; queue growing | Insufficient worker processing capacity | Active consumers, backlog, queue age, errors |
+| Read rate rises but business committed rate stays flat | Filtering, retries, rollbacks, duplicates, slow writer | Outcome counters, transactions, unique conflicts |
+| Rate rises as workers are added, then drops | Saturation / contention overhead | CPU, GC, connection pool, lock contention |
+| One partition lags while others finish | Data skew or hot keys | Per-partition rate, input size, locks |
+| Manager reads fast while remote replies lag | Broker lag / worker processing / reply bottleneck | Request queue, in-flight count, worker commit, late replies |
 
-### Ví dụ chẩn đoán từng loại
+### Diagnostic Examples by Category
 
-**Trường hợp A — Reader bị nghẽn:** `readDuration` p95 cao, DB query chờ index scan, CPU processor gần như rảnh. Tăng processor threads không giải quyết được upstream. Tối ưu predicate, index, page size, số round trips, connection pool phù hợp.
+**Case A — Reader-bound:** High p95 `readDuration`, DB query waiting on index scans, processor CPU mostly idle. Adding processor threads will not fix upstream slowness. Optimize predicates, indexes, page size, round trips, and connection pool sizing.
 
-**Trường hợp B — Processor nặng CPU:** `processDuration` chiếm phần lớn tổng wall, CPU core đang bão hòa; reader có latency thấp. Có thể tăng parallelism nếu có core dư hoặc giảm tính toán/serialization, nhưng phải kiểm tra thread safety và tính độc lập item.
+**Case B — CPU-heavy processor:** `processDuration` dominates wall time and CPU cores are saturated while reader latency is low. Increase parallelism if cores are available or reduce computation/serialization, after verifying thread safety and item independence.
 
-**Trường hợp C — Processor gọi external API:** p99 process cao, CPU thấp nhưng network latency lớn và quota QPS thấp. Tăng thread có thể cải thiện ở mức vừa phải đến khi API quota bão hòa; sau đó tăng chỉ tạo timeout/retry storm. Dùng concurrency limit và backoff theo hợp đồng API.
+**Case C — Processor calling an external API:** High p99 process latency, low CPU, high network latency, and tight QPS quota. Adding threads helps modestly until API quota saturates; beyond that, more threads cause timeout/retry storms. Enforce concurrency limits and backoff matching the API contract.
 
-**Trường hợp D — Writer/DB bão hòa:** `processDuration` thấp nhưng chunk commit rất lâu, DB pool pending cao và lock wait lớn. Tăng chunk concurrency có thể làm chậm thêm. Ưu tiên batch insert, transaction tuning, index, partition key hoặc giảm contention.
+**Case D — Writer/DB saturation:** Low `processDuration` but very slow chunk commits, high DB pool pending wait, and heavy lock waits. Raising chunk concurrency may slow things down further. Prioritize batch inserts, transaction tuning, indexes, partition keys, or reducing contention.
 
-## 11. Tính năng lực khi mở rộng concurrency
+## 11. Estimating Capacity When Scaling Concurrency
 
-Để ước lượng thô, dùng **Little's Law/concurrency-latency** dưới tải ổn định:
+For a rough estimate under steady load, use **Little's Law / concurrency-latency**:
 
 ```text
 throughput <= effective_parallelism / mean_service_time
 
-Ví dụ:
-mean_process_service_time = 20 ms = 0,020 s
+Example:
+mean_process_service_time = 20 ms = 0.020 s
 effective_parallelism     = 4 workers
 
-Năng lực processor lý tưởng (chưa tính contention):
-4 / 0,020 = 200 process attempts/giây
+Ideal processor capacity (excluding contention):
+4 / 0.020 = 200 process attempts/second
 ```
 
-Đây là **cận ước lượng theo mean latency** ở trạng thái ổn định, không phải bảo đảm thực tế. Khi worker chia sẻ DB pool, CPU, cache/lock hoặc API quota, latency có thể tăng khi concurrency tăng và throughput thấp hơn.
+This is an **upper bound estimate from mean latency** in steady state, not a real-world guarantee. When workers share a DB pool, CPU, caches/locks, or API quotas, latency often rises with concurrency and throughput falls short.
 
-### Độ song song hiệu quả khác pool size
+### Effective Parallelism Differs from Pool Size
 
 ```text
 effective_parallelism <= min(
@@ -654,29 +654,29 @@ effective_parallelism <= min(
 )
 ```
 
-Các đại lượng có đơn vị/semantics khác nhau nên công thức `min` là **mô hình minh họa cho bottleneck**, không phải phép tính thực thi theo giá trị raw. Cần chuyển quota/CPU/DB sang capacity cùng đơn vị trước khi so.
+Because these terms have different units and semantics, the `min` expression is an **illustrative bottleneck model**, not a literal calculation on raw numbers. Convert quota/CPU/DB limits into comparable capacity units before comparing.
 
-Ví dụ executor có `maxPoolSize=16` nhưng database pool chỉ có 6 connection dùng chung nhiều job: không thể giả định 16 chunk đều tiến triển ổn định. Kéo dài transaction có thể giữ connection lâu hơn, làm pending queue tăng.
+For instance, an executor with `maxPoolSize=16` cannot sustain 16 concurrent chunks if the shared database pool only has 6 connections across multiple jobs. Longer transactions hold connections longer and grow the pending queue.
 
-### Chunk size và rate
+### Chunk Size and Rates
 
-- Chunk nhỏ: commit thường xuyên, tăng metadata/transaction overhead, giảm rollback work; có thể làm throughput thấp.
-- Chunk lớn: giảm số commit nhưng tăng memory, lock hold time và chi phí retry khi fail.
-- `pageSize` của reader là số row đọc theo page, **khác `chunkSize`**; có thể benchmark kết hợp.
-- Nếu processor filter nhiều item, kích thước output chunk nhỏ hơn số input.
-- Trong remote chunking, chunk lớn tăng payload size, broker pressure và worker processing time; reply timeout phải được đo theo workload thật.
+- Small chunks: frequent commits, higher metadata/transaction overhead, smaller rollback scope; can limit throughput.
+- Large chunks: fewer commits, but higher memory footprint, longer lock hold times, and larger retry scope on failure.
+- Reader `pageSize` is rows fetched per page, **distinct from `chunkSize`**; benchmark combinations.
+- When the processor filters many items, output chunk size is smaller than input chunk size.
+- In remote chunking, large chunks increase payload size, broker pressure, and worker processing time; reply timeouts must be tuned against real workloads.
 
-## 12. Quá trình benchmark có kiểm soát
+## 12. Controlled Benchmarking Process
 
-Benchmark có giá trị khi **so cùng input, cùng output contract và cùng môi trường tài nguyên**.
+Benchmarks are meaningful only when comparing **the same input, the same output contract, and the same resource environment**.
 
-### 12.1. Chốt baseline
+### 12.1. Establish a Baseline
 
-Chọn một input snapshot cố định, ví dụ 500.000 payment, seed trong DB test/benchmark có index và phân phối amount giống production. Chạy local chunk step **tuần tự** trước, không bật `TaskExecutor`, ghi thời gian end-to-end và tỷ lệ lỗi/skip.
+Pick a fixed input snapshot—e.g., 500,000 payments—seeded in a test/benchmark DB with production-like indexes and amount distributions. Run the local chunk step **sequentially** first without a `TaskExecutor`, recording end-to-end duration and error/skip rates.
 
-### 12.2. Thu số liệu ở cùng cửa sổ
+### 12.2. Collect Metrics in the Same Window
 
-Trong mỗi phép thử, ghi:
+For each test run, record:
 
 ```text
 job_execution_id, job_instance_id, snapshot_id
@@ -689,50 +689,50 @@ DB_pool_active/pending, CPU, GC, API_QPS, broker_queue_depth
 output_business_keys, missing_keys, duplicate_keys
 ```
 
-Các trường `p50/p95/p99` chỉ tồn tại nếu instrumentation thu thập phân phối đủ tốt. Không dùng mỗi `p95` để tính throughput; vẫn cần item count và wall time.
+`p50/p95/p99` fields exist only if instrumentation captures distributions properly. Do not use `p95` alone to compute throughput; you still need item counts and wall time.
 
-### 12.3. Tăng concurrency theo nấc, không đồng thời đổi mọi tham số
+### 12.3. Step Up Concurrency Gradually—Do Not Change Everything at Once
 
-Ví dụ kế hoạch:
+Example plan:
 
-| Run | Cấu hình | Mục tiêu |
+| Run | Configuration | Goal |
 | --- | --- | --- |
-| B0 | 1 thread, chunk 200 | Baseline correctness, xác định bottleneck |
-| B1 | 1 thread, chunk 500 | Đo ảnh hưởng commit interval |
-| B2 | 2 chunk threads, chunk 500 | Kiểm thử concurrency ở mức thấp |
-| B3 | 4 chunk threads, chunk 500 | Kiểm tra bottleneck mới và DB pool |
-| B4 | Local partitioning, 4 partitions | So sánh mô hình reader state riêng |
-| B5 | Remote workers có queue bounded | Kiểm tra manager/worker backlog, reply latency |
+| B0 | 1 thread, chunk 200 | Baseline correctness, identify bottleneck |
+| B1 | 1 thread, chunk 500 | Measure commit interval impact |
+| B2 | 2 chunk threads, chunk 500 | Test low-level concurrency |
+| B3 | 4 chunk threads, chunk 500 | Check new bottlenecks and DB pool |
+| B4 | Local partitioning, 4 partitions | Compare isolated reader state model |
+| B5 | Remote workers with bounded queue | Inspect manager/worker backlog, reply latency |
 
-**Chỉ chạy B2/B3 nếu reader/writer và checkpoint thật sự phù hợp multi-threaded step.** Nếu không có bảo đảm restart, bỏ qua hướng đó và thử local partitioning trên input chia được.
+**Only run B2/B3 if the reader/writer and checkpointing are genuinely safe for a multi-threaded step.** Without restartability guarantees, skip that path and test local partitioning on splittable input.
 
-### 12.4. Bảng kết quả minh họa
+### 12.4. Illustrative Results Table
 
-| Config | Input/s end-to-end | Processor mean | DB pool pending | Ghi chú |
+| Config | End-to-End Input/s | Processor Mean | DB Pool Pending | Notes |
 | --- | ---: | ---: | --- | --- |
-| 1 thread | 420 | 1,8 ms | thấp | Baseline |
-| 2 threads | 770 | 1,9 ms | thấp | Cải thiện |
-| 4 threads | 1.210 | 2,3 ms | vừa | Gần điểm tối ưu |
-| 8 threads | 1.150 | 3,7 ms | cao | Contention tăng |
-| 4 partitions | 1.260 | 2,2 ms | vừa | Reader cô lập tốt hơn |
+| 1 thread | 420 | 1.8 ms | low | Baseline |
+| 2 threads | 770 | 1.9 ms | low | Improved |
+| 4 threads | 1,210 | 2.3 ms | medium | Near sweet spot |
+| 8 threads | 1,150 | 3.7 ms | high | Contention rising |
+| 4 partitions | 1,260 | 2.2 ms | medium | Better reader isolation |
 
-Số liệu là **giả định minh họa cách đọc benchmark**, không phải kết quả chính thức của Spring Batch. Một cấu hình có input/s cao hơn nhưng rollback/duplicate hoặc restart lỗi **không được coi là tối ưu**.
+These figures are **hypothetical to illustrate reading benchmark output**, not official Spring Batch results. A configuration with higher input/s that suffers rollbacks, duplicates, or broken restarts **must not be considered optimal**.
 
-### 12.5. So sánh bằng throughput đúng nghĩa
+### 12.5. Compare Using True Business Throughput
 
 ```text
-Throughput business tốt = số item nghiệp vụ hợp lệ
-                          đã xử lý và commit đúng
-                          / wall-clock duration
+Good business throughput = valid business items
+                           processed and committed correctly
+                           / wall-clock duration
 ```
 
-Nếu test A ghi 1.000.000 item nhưng 5% lỗi/duplicate và test B ghi 950.000 item đúng theo chính sách, không nên kết luận A tốt hơn chỉ vì `readCount` cao. Chỉ so các run đã **PASS invariant nghiệp vụ**.
+If test A writes 1,000,000 items with 5% errors/duplicates while test B writes 950,000 items cleanly per policy, do not declare A better based on a higher `readCount`. Compare only runs that **PASS all business invariants**.
 
-## 13. Testing: công thức, filter và retry
+## 13. Testing: Formulas, Filters, and Retries
 
-### 13.1. Unit test reader meter
+### 13.1. Unit Testing the Reader Meter
 
-Một fake `ItemStreamReader` trả ba items rồi EOF:
+A fake `ItemStreamReader` returning three items then EOF:
 
 ```java
 final class InMemoryReader implements ItemStreamReader<Integer> {
@@ -783,9 +783,9 @@ void countsOnlyNonNullReaderItems() throws Exception {
 }
 ```
 
-Ví dụ reader giả lập **không hỗ trợ restart thực**; nó chỉ dùng để test meter đếm item và EOF. Với reader sản xuất, phải test `ItemStream.open/update/close` với `ExecutionContext` và restart.
+This mock reader **does not test real restartability**; it only verifies item and EOF meter counts. For production readers, test `ItemStream.open/update/close` with `ExecutionContext` across restarts.
 
-### 13.2. Unit test processor filter và exception
+### 13.2. Unit Testing Processor Filters and Exceptions
 
 ```java
 @Test
@@ -825,121 +825,121 @@ void separatesAttemptsEmitsFiltersAndErrors() throws Exception {
 }
 ```
 
-Test này bảo đảm **semantics của instrumentation**, chưa chứng minh metering/reporting không có side effect khi một chunk rollback. Cần integration tests.
+This test verifies **instrumentation semantics**, not whether metering/reporting causes side effects when a chunk rolls back. Integration tests are required.
 
-### 13.3. Integration test rollback/restart
+### 13.3. Integration Testing Rollback/Restart
 
-Dùng `@SpringBatchTest`, database test bền qua hai lần launch, input snapshot bất biến và writer fail-once:
+Use `@SpringBatchTest`, a test database persisted across two launches, an immutable input snapshot, and a fail-once writer:
 
-1. Cho chunk đầu commit, chunk sau ném lỗi trước commit.
-2. Xác nhận lần đầu `JobExecution` `FAILED` và DB chỉ có rows của chunk đã commit.
-3. Restart **cùng identifying JobParameters**; lần hai `COMPLETED`.
-4. Kiểm tra `StepExecution.readCount`/`writeCount` theo semantics và **tập business keys cuối**.
-5. So metrics attempts: có thể lớn hơn số item duy nhất do replay/retry.
-6. Không reset `SimpleMeterRegistry` hay DB metadata giữa hai launches nếu test cần quan sát aggregate attempts và restart.
+1. Let the first chunk commit, then throw an error in a later chunk before commit.
+2. Verify the first `JobExecution` ends `FAILED` and the DB contains only rows from committed chunks.
+3. Restart with the **same identifying `JobParameters`**; the second run ends `COMPLETED`.
+4. Verify `StepExecution.readCount`/`writeCount` semantics and the **final set of business keys**.
+5. Compare attempt metrics: they may exceed unique items due to replays/retries.
+6. Do not reset `SimpleMeterRegistry` or DB metadata between launches if the test observes aggregate attempts across restarts.
 
-Điểm kiểm tra quan trọng nhất là **unique committed business keys đúng**; không ép `processor.attempts == readCount` cho kịch bản retry.
+The most important assertion is that **unique committed business keys are exact**; do not assert `processor.attempts == readCount` in retry scenarios.
 
-### 13.4. Test async bounded queue
+### 13.4. Testing Async Bounded Queues
 
-Nếu kiến trúc thực sự có producer–queue–consumer, chạy test với consumer xử lý chậm có chủ đích:
+If the architecture genuinely has a producer–queue–consumer setup, test with an intentionally slow consumer:
 
-- Producer submit 100 items/giây, consumer xử lý 60 items/giây.
-- Queue capacity 50; xác minh queue tăng đến ngưỡng rồi producer bị **backpressure**/block theo hợp đồng.
-- Không mất item hoặc tăng memory vô hạn.
-- Khi tắt producer, consumer có thể xả hết queue.
-- Khi worker crash, cơ chế redelivery + idempotency khôi phục đúng business keys.
+- Producer submits 100 items/second; consumer processes 60 items/second.
+- Queue capacity is 50; verify the queue fills to threshold and the producer experiences **backpressure**/blocking per contract.
+- Zero lost items and no unbounded memory growth.
+- When the producer stops, the consumer drains the queue completely.
+- When a worker crashes, redelivery + idempotency restore exact business keys.
 
-**Lưu ý:** Đây là test của kiến trúc async thật, không phải test mặc định của `StepBuilder.taskExecutor`; thêm executor không tự tạo queue giữa reader và processor.
+**Note:** This tests a true async architecture, not `StepBuilder.taskExecutor`; adding an executor does not create a queue between reader and processor.
 
-## 14. Rủi ro hiệu năng khi đo metric sai
+## 14. Performance Risks of Improper Metric Collection
 
-### Logging mọi item
+### Logging Every Item
 
 ```java
-// Không nên ghi INFO log mỗi item cho job hàng triệu bản ghi.
+// Avoid logging INFO per item in jobs with millions of records.
 log.info("Processed payment {}", paymentId);
 ```
 
-Hàng triệu log có thể thành **bottleneck mới**, còn log chứa ID nghiệp vụ có thể gây rủi ro dữ liệu. Dùng metrics aggregate, sampling logs và trace theo một số item lỗi khi cần.
+Millions of log lines can become **the new bottleneck**, and logs containing business IDs may pose data security risks. Use aggregate metrics, sampled logs, and targeted traces on failing items when needed.
 
-### Timer không đại diện cho transaction
+### Timers Do Not Represent Transactions
 
-Đo riêng `processor.process` có thể cho p95 1 ms, nhưng chunk commit 2 giây vì lock DB. Không dựa vào processor timer để kết luận toàn job phải nhanh. Cần đo **write/commit/transaction boundary** và JobRepository.
+Measuring `processor.process` alone may show a 1 ms p95 while chunk commits take 2 seconds due to DB locks. Do not rely on a processor timer to conclude the whole job must be fast. Measure **write/commit/transaction boundaries** and `JobRepository`.
 
-### Counter toàn JVM không phải per-run
+### JVM-Wide Counters Are Not Per-Run
 
-Micrometer counter thường tích lũy suốt vòng đời registry/process. Nếu hai job cùng chạy hoặc process được dùng lại, counter có thể là tổng của nhiều JobExecution. Đừng lấy raw global counter rồi khẳng định đó là throughput của một run; lọc bằng tag **ít cardinality**, hoặc ghi snapshot counter ở đầu/cuối run khi không có run khác chồng và có khả năng so sánh hợp lệ.
+Micrometer counters accumulate over the lifetime of the registry/process. If two jobs run concurrently or the process handles multiple runs, a counter may sum multiple `JobExecution`s. Do not read a raw global counter and claim it is single-run throughput; filter with **low-cardinality** tags or snapshot counters at run start/end when no overlapping runs exist.
 
-### Sai khác do retries
+### Distortion from Retries
 
-Một lỗi DB làm processor được gọi thêm 50 lần không có nghĩa job xử lý thêm 50 item nghiệp vụ. Nếu dùng attempts/s để quyết định capacity mà bỏ qua business committed/s, retry storm có thể tạo **ảo giác throughput tăng**.
+A DB error causing the processor to run 50 extra times does not mean 50 more business items were processed. Relying on `attempts/s` for capacity sizing while ignoring `business committed/s` lets a retry storm create the **illusion of rising throughput**.
 
-### Ngẫu nhiên do JIT, GC và input cache
+### Noise from JIT, GC, and Input Caches
 
-Chạy lần đầu có thể chậm hơn do cold start, class loading, JIT, DB buffer cache. Benchmark cần warm-up phù hợp, nhiều lần lặp, giữ snapshot/SQL plan và báo phân phối kết quả thay vì chỉ một con số đẹp nhất.
+Cold runs can be slower due to cold start, class loading, JIT compilation, and cold DB buffer caches. Benchmarks require proper warm-up, multiple iterations, consistent snapshots/SQL plans, and reporting distributions rather than a single best number.
 
-## 15. Ma trận quyết định scaling dựa trên read/process metrics
+## 15. Scaling Decision Matrix Based on Read/Process Metrics
 
-| Quan sát được chứng minh | Biện pháp nên thử trước | Biện pháp nên tránh |
+| Verified Observation | Try First | Avoid |
 | --- | --- | --- |
-| Reader latency cao, DB I/O nghẽn | Index/query/page size, pool, snapshot layout | Tăng processor threads mù |
-| Processor CPU nặng, items độc lập, còn CPU cores | Stateless processor, tăng song song có giới hạn, partitioning | Chia sẻ mutable field hoặc cursor không an toàn |
-| Processor gọi API chậm/quota thấp | Concurrency limit, batching/timeout/backoff, cache hợp lệ | Retry vô hạn, pool cực lớn |
-| Writer/commit latency cao | JDBC batching, transaction tuning, giảm hot row | Tăng thread gây thêm lock contention |
-| Async queue tăng liên tục | Tăng consumer capacity khi hạ tầng cho phép, backpressure | Queue vô hạn |
-| Manager remote chunk read nhanh, worker reply chậm | Worker processing/DB/broker metrics, kiểm tra late reply | Giả định mọi request chưa reply là chưa commit |
-| Các partition lệch workload | Đổi partition key/grid size có kế hoạch và kiểm thử restart | Đổi mapping partition giữa restart mà không đánh giá context |
-| Filter cao nhưng processor nhanh | Kiểm tra business rule và output rate | Nhầm output rate thấp thành worker chậm |
-| Retry/rollback tăng khi concurrency tăng | Giảm concurrency, fix deadlock và idempotency | Dùng attempts/s làm KPI duy nhất |
-| Read ≈ process trong step tuần tự | Đo stage latency và writer/commit | Kết luận không có bottleneck |
+| High reader latency, DB I/O bound | Indexes/queries/page size, pool tuning, snapshot layout | Blindly adding processor threads |
+| CPU-heavy processor, independent items, spare CPU cores | Stateless processor, bounded parallelism, partitioning | Sharing mutable fields or unsafe cursors |
+| Processor calls slow / low-quota API | Concurrency limit, batching/timeouts/backoff, valid caching | Unbounded retries, huge thread pools |
+| High writer/commit latency | JDBC batching, transaction tuning, reducing hot rows | Adding threads that worsen lock contention |
+| Async queue growing steadily | Increase consumer capacity if infra allows, enforce backpressure | Unbounded queues |
+| Remote chunk manager reads fast, worker replies lag | Inspect worker processing/DB/broker metrics, handle late replies | Assuming every un-replied request is uncommitted |
+| Skewed workload across partitions | Adjust partition key/grid size thoughtfully and test restarts | Changing partition mapping across restarts without evaluating context |
+| High filter rate with fast processor | Check business rules and output rate | Mistaking low output rate for slow workers |
+| Retries/rollbacks rise with concurrency | Reduce concurrency, fix deadlocks and idempotency | Using `attempts/s` as the sole KPI |
+| `Read ≈ process` in sequential step | Measure per-stage latency and writer/commit | Concluding there is no bottleneck |
 
-## 16. Checklist vận hành production
+## 16. Production Operations Checklist
 
-- [ ] Định nghĩa rõ read rate/process rate là **attempt** hay **unique committed item**, đơn vị và cửa sổ đo.
-- [ ] Phân biệt readCount/writeCount/filterCount/skipCount với method invocation counters.
-- [ ] Không suy từ `read rate ≈ process rate` rằng reader và processor có cùng năng lực trong chunk step tuần tự.
-- [ ] Đo reader latency, processor latency, writer latency và chunk commit duration.
-- [ ] Ghi nhận filter, skip, retry, rollback và restart làm attempts khác business output.
-- [ ] Với async pipeline, có queue depth, queue age, arrival/completion rates và backpressure rõ ràng.
-- [ ] Với remote chunking, tách manager send/read, broker lag, worker commit và reply; xử lý late replies.
-- [ ] Với partitioning, đo từng partition và tổng toàn job; kiểm tra data skew và partition naming ổn định.
-- [ ] Instrument `ItemStream` qua wrapper nhưng vẫn forward `open/update/close`.
-- [ ] Không bật multi-threaded step nếu reader/writer hoặc checkpoint chưa chứng minh an toàn.
-- [ ] Meter tags có cardinality kiểm soát; không gắn mọi paymentId/runId lên time series.
-- [ ] Benchmark trên cùng snapshot, cùng output contract và cùng tài nguyên; đo nhiều lần có warm-up.
-- [ ] Bảo vệ business sink bằng idempotency/unique key và đối soát item đã commit sau mỗi run.
-- [ ] Tăng concurrency theo nấc, theo dõi CPU, GC, DB pool, locks, API QPS và queue pressure.
-- [ ] Có ngưỡng rollback cấu hình khi throughput giảm hoặc lỗi/retry/duplicate tăng.
-- [ ] Chọn kiến trúc theo bottleneck thật: local chunking, multi-threaded, parallel steps, local/remote partitioning hoặc remote chunking khi phù hợp.
+- [ ] Clearly define read rate/process rate as **attempts** or **unique committed items**, including units and window.
+- [ ] Distinguish `readCount`/`writeCount`/`filterCount`/`skipCount` from method invocation counters.
+- [ ] Never infer from `read rate ≈ process rate` that reader and processor have equal capacity in a sequential chunk step.
+- [ ] Measure reader latency, processor latency, writer latency, and chunk commit duration.
+- [ ] Account for filters, skips, retries, rollbacks, and restarts causing attempts to differ from business outputs.
+- [ ] For async pipelines, monitor queue depth, queue age, arrival/completion rates, and explicit backpressure.
+- [ ] For remote chunking, separate manager send/read, broker lag, worker commits, and replies; handle late replies.
+- [ ] For partitioning, measure per partition and job total; check data skew and stable partition naming.
+- [ ] Instrument `ItemStream` via wrappers while forwarding `open/update/close`.
+- [ ] Never enable multi-threaded steps unless reader/writer and checkpoints are proven thread-safe.
+- [ ] Keep meter tag cardinality bounded; never put every `paymentId`/`runId` on time series.
+- [ ] Benchmark on identical snapshots, output contracts, and resources across multiple warmed-up runs.
+- [ ] Protect business sinks with idempotency/unique keys and reconcile committed items after every run.
+- [ ] Scale concurrency incrementally while monitoring CPU, GC, DB pools, locks, API QPS, and queue pressure.
+- [ ] Have configuration rollback thresholds ready if throughput drops or errors/retries/duplicates rise.
+- [ ] Pick the scaling pattern matching the real bottleneck: local chunking, multi-threaded step, parallel steps, local/remote partitioning, or remote chunking.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Vì sao processor chậm mà read rate và process rate của một chunk step tuần tự vẫn xấp xỉ nhau?** Vì reader và processor chạy nối tiếp trong vòng lặp xử lý item; reader phải chờ processor và writer để pipeline tiến lên.
+**1. Why are read rate and process rate nearly identical in a sequential chunk step even when the processor is slow?** Because reader and processor execute sequentially inside the item-processing loop; the reader must wait for the processor and writer for the pipeline to advance.
 
-**2. Khi nào read rate lớn hơn process rate thực sự gợi ý backlog?** Khi producer và consumer là các stage độc lập có queue/buffer ở giữa, rate tính cho cùng đơn vị công việc và cùng cửa sổ đo, đồng thời queue/in-flight được xác minh là đang tăng.
+**2. When does `read rate > process rate` genuinely indicate a backlog?** When producer and consumer are independent stages with a queue/buffer between them, both rates count the same unit of work over the same window, and queue/in-flight depth is confirmed to be growing.
 
-**3. `processor.attempts` có thể lớn hơn `StepExecution.readCount` không?** Có, do retry/rollback hoặc việc processor được gọi lại; phải xác định semantics cụ thể.
+**3. Can `processor.attempts` exceed `StepExecution.readCount`?** Yes, due to retries, rollbacks, or re-invocations of the processor; you must understand the exact semantics.
 
-**4. Filter bằng cách trả `null` có làm processor chậm đi không?** Không nhất thiết. Nó khiến emitted/output rate thấp hơn input/attempt rate; cần đo process latency riêng.
+**4. Does filtering by returning `null` slow down the processor?** Not necessarily. It makes the emitted/output rate lower than the input/attempt rate; measure process latency separately.
 
-**5. Tăng `TaskExecutor` có làm reader và processor thành hai microservices async độc lập?** Không. Trong multi-threaded chunk step, mỗi chunk vẫn chạy read → process → write theo cơ chế step; các chunk mới có thể chạy đồng thời.
+**5. Does adding a `TaskExecutor` turn reader and processor into two independent async microservices?** No. In a multi-threaded chunk step, each chunk still runs read → process → write under step mechanics; multiple chunks simply run concurrently.
 
-**6. Nếu writer sử dụng UPSERT, `writeCount` có bằng số row mới không?** Không nhất thiết. Writer có thể ghi cập nhật một row đã tồn tại; đối soát qua business sink.
+**6. If the writer uses UPSERT, does `writeCount` equal the number of new rows?** Not necessarily. The writer may update existing rows; reconcile against the business sink.
 
-**7. Timer `processDuration` nhỏ nhưng job chậm, nên xem gì?** Writer/commit latency, DB pool, row locks, reader I/O, metadata commits và external systems.
+**7. If the `processDuration` timer is small yet the job is slow, what should you inspect?** Writer/commit latency, DB pools, row locks, reader I/O, metadata commits, and external systems.
 
-**8. Tại sao phải giữ `ItemStream` khi bọc reader bằng meter decorator?** Vì `open/update/close` liên quan tới checkpoint và restart. Một wrapper chỉ implement `ItemReader` có thể làm delegate không nhận lifecycle nếu không được đăng ký riêng.
+**8. Why must `ItemStream` be preserved when wrapping a reader in a meter decorator?** Because `open/update/close` manage checkpoints and restartability. A wrapper implementing only `ItemReader` may prevent the delegate from receiving lifecycle callbacks unless registered separately.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): vòng đời chunk, reader/processor/writer và commit interval.
-- [Spring Batch 5.2 — Batch Domain](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `StepExecution`, các counters và checkpoint/JobRepository.
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): tích hợp quan sát/metrics của Spring Batch.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded step, partitioning và remote chunking.
-- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): `open/update/close` và restartability.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` và integration testing.
-- [Micrometer — Concepts, Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter rate và metric naming.
-- [Micrometer — Concepts, Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo latency, distribution và time units.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): chunk lifecycle, reader/processor/writer, and commit interval.
+- [Spring Batch 5.2 — Batch Domain](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `StepExecution`, counters, and checkpoints/`JobRepository`.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): Spring Batch observability and metrics integration.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, and remote chunking.
+- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): `open/update/close` and restartability.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` and integration testing.
+- [Micrometer — Concepts, Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter rates and metric naming.
+- [Micrometer — Concepts, Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): latency measurement, distributions, and time units.
 
-**Điều cần nhớ:** **Read rate và process rate là hai góc nhìn khác nhau về dòng item, không phải hai con số tự động chỉ ra bottleneck.** Trong chunk-oriented step tuần tự, chúng thường cùng bị giới hạn bởi **công đoạn chậm nhất của cả pipeline**. Muốn tối ưu Spring Batch cho workload lớn, hãy đo **stage latency, writer/commit, retry/filter, queue/backpressure và business committed throughput** trong cùng cửa sổ, rồi chọn cách scale phù hợp. Mọi cải thiện throughput phải đi kèm **thread safety, checkpoint, retry/restart và kết quả nghiệp vụ chính xác**.
+**Key Takeaway:** **Read rate and process rate are two perspectives on item flow, not two numbers that automatically pinpoint a bottleneck.** In a sequential chunk-oriented step, both are limited together by **the slowest stage of the entire pipeline**. To optimize Spring Batch for large workloads, measure **stage latency, writer/commit times, retries/filters, queue/backpressure, and committed business throughput** within the same window, then choose the appropriate scaling strategy. Every throughput gain must preserve **thread safety, checkpointing, retry/restart semantics, and accurate business results**.

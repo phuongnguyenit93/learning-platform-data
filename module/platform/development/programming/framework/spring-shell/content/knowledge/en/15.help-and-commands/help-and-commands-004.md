@@ -1,32 +1,32 @@
-# Mô tả ngắn, trợ giúp chi tiết và nhãn tham số
+# Short Descriptions, Detailed Help, and Parameter Labels
 
-Một command tốt cần tự giải thích được cách sử dụng. Khi người dùng gõ `help`, họ cần nhận ra lệnh phù hợp qua một mô tả ngắn. Khi gõ `help <command>`, họ cần biết cú pháp, tham số, kiểu dữ liệu và giá trị mặc định. Trong phần synopsis, một nhãn như `FILE`, `USERNAME` hoặc `YYYY-MM-DD` giúp người dùng hiểu giá trị cần truyền mà không phải đoán từ tên kiểu Java.
+A well-designed command should explain how to use it on its own. When users type `help`, they need to recognize the right command from a short description. When they type `help <command>`, they need to see syntax, parameters, data types, and default values. In the synopsis, a label such as `FILE`, `USERNAME`, or `YYYY-MM-DD` helps users understand what value to pass without guessing from a Java type name.
 
-Spring Shell cung cấp các thuộc tính `description` và `help` cho command, cùng mô tả cho từng argument và option. Một số phiên bản còn hỗ trợ nhãn riêng cho option. Cần phân biệt tính năng theo phiên bản: Spring Shell 3.4 có `label` trong API option mới, trong khi API annotation và model `CommandOption` của Spring Shell 4.0.3 không còn thuộc tính này. Bài học sẽ chỉ rõ cách dùng và giới hạn của từng dòng phiên bản.
+Spring Shell provides `description` and `help` attributes for commands, along with descriptions for each argument and option. Some versions also support dedicated option labels. It is important to distinguish features by version: Spring Shell 3.4 includes `label` in the new option API, whereas Spring Shell 4.0.3's annotation API and `CommandOption` model no longer have this attribute. This lesson explains the usage and limits of each release line.
 
-## 1. Ba lớp thông tin trong trợ giúp
+## 1. Three Layers of Help Information
 
-Trợ giúp của một command thường có ba lớp:
+A command's help typically has three layers:
 
-| Lớp thông tin | Mục đích | Nơi khai báo |
+| Layer | Purpose | Where declared |
 |---|---|---|
-| Mô tả ngắn | Giúp người dùng nhận ra command trong danh sách | `@Command(description = ...)` hoặc `Command.Builder.description(...)` |
-| Trợ giúp chi tiết | Giải thích cú pháp, lưu ý và ví dụ gọi lệnh | `@Command(help = ...)` hoặc `Command.Builder.help(...)` |
-| Thông tin tham số | Giải thích argument/option và gợi ý giá trị cần nhập | `@Argument(description = ...)`, `@Option(description = ...)`; nhãn option `label` ở Spring Shell 3.4 |
+| Short description | Helps users recognize the command in a listing | `@Command(description = ...)` or `Command.Builder.description(...)` |
+| Detailed help | Explains syntax, caveats, and invocation examples | `@Command(help = ...)` or `Command.Builder.help(...)` |
+| Parameter details | Explains arguments/options and hints at expected values | `@Argument(description = ...)`, `@Option(description = ...)`; option `label` in Spring Shell 3.4 |
 
-Ba lớp này bổ sung cho nhau. Description nên ngắn để danh sách command dễ quét. Help nên hướng dẫn người dùng thực hiện một tác vụ cụ thể. Mô tả và nhãn tham số nên giải thích từng giá trị ngay cạnh cú pháp.
+These three layers complement one another. Description should be brief so command lists are easy to scan. Help should guide users through a concrete task. Parameter descriptions and labels should explain each value right next to the syntax.
 
-## 2. Khám phá trợ giúp bằng lệnh help
+## 2. Discovering Help with the help Command
 
-Spring Shell cung cấp built-in command `help` với ba cách dùng chính:
+Spring Shell provides the built-in `help` command with three main usages:
 
-| Cách gọi | Kết quả |
+| Invocation | Result |
 |---|---|
-| `help` | Liệt kê command đã đăng ký cùng mô tả ngắn |
-| `help report export` | Hiển thị tên command, synopsis, argument, option, kiểu, trạng thái bắt buộc và mặc định |
-| `report export --help` hoặc `report export -h` | Hiển thị chuỗi trợ giúp ngắn do command khai báo |
+| `help` | Lists registered commands with short descriptions |
+| `help report export` | Displays command name, synopsis, arguments, options, types, required status, and defaults |
+| `report export --help` or `report export -h` | Displays the short help string declared by the command |
 
-Ví dụ danh sách command:
+Example command listing:
 
 ~~~text
 AVAILABLE COMMANDS
@@ -39,7 +39,7 @@ User Management
     user create: Create a user account
 ~~~
 
-Ví dụ trợ giúp chi tiết:
+Example detailed help:
 
 ~~~text
 NAME
@@ -58,11 +58,11 @@ OPTIONS
         [Optional, default = csv]
 ~~~
 
-Đây là output minh họa. Nội dung và cách căn lề thực tế phụ thuộc metadata command, template help và phiên bản Spring Shell.
+This is an illustrative output. Actual content and alignment depend on command metadata, the help template, and the Spring Shell version.
 
-## 3. Viết mô tả ngắn bằng description
+## 3. Writing Short Descriptions with description
 
-Với command khai báo bằng annotation, `@Command` có thuộc tính `description`. Mô tả này xuất hiện trong danh sách `help`.
+For commands declared with annotations, `@Command` has a `description` attribute. This description appears in the `help` listing.
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -76,23 +76,23 @@ class ReportCommands {
             description = "Export a report to a file"
     )
     public String export() {
-        return "Đã xuất báo cáo.";
+        return "Report exported.";
     }
 }
 ~~~
 
-Một description hữu ích thường trả lời hai câu hỏi: command làm gì và tác động lên đối tượng nào?
+A useful description usually answers two questions: what does the command do, and what target does it act on?
 
-| Mô tả chưa rõ | Mô tả rõ hơn |
+| Unclear description | Clearer description |
 |---|---|
 | `Process data` | `Import customer records from a CSV file` |
 | `Run report` | `Export a sales report to a file` |
 | `User operation` | `Disable a user account` |
 | `Check` | `Show the current connection status` |
 
-Nên dùng động từ cụ thể như `Create`, `Export`, `List`, `Validate`, `Connect` hoặc `Delete`. Tránh đưa toàn bộ hướng dẫn vào description vì danh sách command sẽ dài và khó quét.
+Use concrete verbs such as `Create`, `Export`, `List`, `Validate`, `Connect`, or `Delete`. Avoid stuffing full usage guides into `description`, because the command list will become long and hard to scan.
 
-`value` là alias của `description`, vì vậy hai cách khai báo sau có cùng ý nghĩa:
+`value` is an alias for `description`, so these two declarations mean the same thing:
 
 ~~~java
 @Command(name = "report export", description = "Export a report")
@@ -102,19 +102,19 @@ Nên dùng động từ cụ thể như `Create`, `Export`, `List`, `Validate`, 
 @Command(name = "report export", value = "Export a report")
 ~~~
 
-Nên dùng `description` trong code để thể hiện rõ mục đích của thuộc tính.
+Prefer `description` in code to make the attribute's intent explicit.
 
-## 4. Viết trợ giúp chi tiết bằng help
+## 4. Writing Detailed Help with help
 
-Thuộc tính `help` của `@Command` là chuỗi được hiển thị khi người dùng gọi `--help` hoặc `-h` trên command. Nội dung nên tập trung vào cách sử dụng:
+The `help` attribute on `@Command` is the string displayed when a user passes `--help` or `-h` to the command. Its content should focus on usage:
 
-- Mục đích và kết quả của command.
-- Dòng Usage có thể sao chép.
-- Ý nghĩa của các lựa chọn quan trọng.
-- Ví dụ cho cách gọi thường gặp.
-- Lưu ý về điều kiện hoặc tác động của thao tác.
+- Purpose and outcome of the command.
+- A copyable Usage line.
+- Meaning of important choices.
+- Examples of common invocations.
+- Notes on prerequisites or side effects of the operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Command(
@@ -133,33 +133,33 @@ public String export(/* parameters */) {
 }
 ~~~
 
-Người dùng có thể xem phần này bằng:
+Users can view this section with:
 
 ~~~text
 report export --help
 report export -h
 ~~~
 
-Help string là văn bản do ứng dụng viết. Spring Shell không tự đồng bộ nội dung Usage trong chuỗi này với chữ ký phương thức. Khi thay đổi tên option, trạng thái bắt buộc hoặc giá trị mặc định, hãy cập nhật ví dụ và kiểm tra lại chúng.
+The help string is application-authored text. Spring Shell does not automatically synchronize the Usage line inside this string with the method signature. When you change option names, required flags, or default values, update the examples and test them again.
 
-## 5. Mô tả argument và option
+## 5. Describing Arguments and Options
 
-Chi tiết của `help <command>` được xây dựng từ metadata tham số.
+Details in `help <command>` are built from parameter metadata.
 
-Với argument, `@Argument` cung cấp:
+For arguments, `@Argument` provides:
 
-- `index`: vị trí argument, bắt đầu từ 0.
-- `description`: giải thích ý nghĩa của giá trị.
-- `defaultValue`: giá trị dùng khi argument được bỏ qua.
+- `index`: zero-based argument position.
+- `description`: explains the meaning of the value.
+- `defaultValue`: value used when the argument is omitted.
 
-Với option trong Spring Shell 4.x, `@Option` cung cấp:
+For options in Spring Shell 4.x, `@Option` provides:
 
-- `longName` và `shortName`: tên dài và tên ngắn.
-- `description`: mô tả ngắn của option.
-- `required`: đánh dấu option bắt buộc.
-- `defaultValue`: giá trị mặc định.
+- `longName` and `shortName`: long and short names.
+- `description`: short description of the option.
+- `required`: marks an option as required.
+- `defaultValue`: default value.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -195,25 +195,25 @@ public String export(
 }
 ~~~
 
-Các mô tả nên giải thích ý nghĩa cho người dùng, không chỉ lặp lại tên biến. Ví dụ, `Destination path for the exported file` hữu ích hơn `The output`.
+Descriptions should explain meaning to the user rather than merely repeating variable names. For example, `Destination path for the exported file` is more helpful than `The output`.
 
-## 6. Nhãn option trong Spring Shell 3.4
+## 6. Option Labels in Spring Shell 3.4
 
-Nhãn tham số là từ hoặc cụm từ thay cho tên kiểu dữ liệu trong synopsis. Ví dụ, thay vì chỉ hiển thị:
+A parameter label is a word or phrase shown in place of the data type name in the synopsis. For instance, instead of only showing:
 
 ~~~text
 report export --output String
 ~~~
 
-trợ giúp có thể hiển thị:
+help can display:
 
 ~~~text
 report export --output FILE
 ~~~
 
-`FILE` cho người dùng biết giá trị cần nhập là đường dẫn file. Tương tự, có thể dùng `USERNAME`, `EMAIL`, `YYYY-MM-DD`, `PORT` hoặc `FORMAT`.
+`FILE` tells users that the expected input is a file path. Similarly, you can use `USERNAME`, `EMAIL`, `YYYY-MM-DD`, `PORT`, or `FORMAT`.
 
-Spring Shell 3.4 hỗ trợ nhãn option qua API option mới:
+Spring Shell 3.4 supports option labels via the new option API:
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -236,7 +236,7 @@ class ReportCommands {
 }
 ~~~
 
-Nhãn cũng có thể được đặt bằng API programmatic `CommandRegistration`:
+Labels can also be set via the programmatic `CommandRegistration` API:
 
 ~~~java
 import org.springframework.shell.command.CommandRegistration;
@@ -250,10 +250,10 @@ builder.withOption()
         .description("Destination file")
         .and();
 
-// Bổ sung target và metadata cần thiết trước khi gọi builder.build().
+// Add the target and required metadata before calling builder.build().
 ~~~
 
-Khi người dùng gọi `help report export`, nhãn được dùng trong synopsis và phần option thay cho tên kiểu mặc định. Ví dụ:
+When the user runs `help report export`, the label is used in the synopsis and options section instead of the default type name. Example:
 
 ~~~text
 SYNOPSIS
@@ -265,28 +265,28 @@ OPTIONS
         [Mandatory]
 ~~~
 
-Nhãn chỉ ảnh hưởng cách trợ giúp mô tả giá trị. Nó không đổi tên option, không thay đổi cách parser đọc dữ liệu và không tự thực hiện validation. Người dùng vẫn nhập:
+A label only affects how help describes the value. It does not rename the option, change how the parser reads input, or perform validation on its own. Users still type:
 
 ~~~text
 report export --output=reports/monthly.csv
 ~~~
 
-Nhãn nên ngắn, viết hoa và thể hiện loại giá trị mong đợi. Tránh dùng câu dài hoặc lặp lại toàn bộ description.
+Labels should be short, uppercase, and indicate the expected kind of value. Avoid long sentences or repeating the entire description.
 
-## 7. Lưu ý quan trọng khi dùng Spring Shell 4.x
+## 7. Important Notes When Using Spring Shell 4.x
 
-Không nên sao chép thuộc tính `label` từ ví dụ Spring Shell 3.4 vào annotation 4.x mà không kiểm tra API.
+Do not copy the `label` attribute from Spring Shell 3.4 examples into 4.x annotations without checking the API.
 
-Trong Spring Shell 4.0.3:
+In Spring Shell 4.0.3:
 
-- `org.springframework.shell.core.command.annotation.Option` có `shortName`, `longName`, `description`, `required` và `defaultValue`.
-- Annotation này không có thuộc tính `label`.
-- `CommandOption` là record chứa tên, description, required, default value, value và type; record này cũng không có trường label.
-- `@Argument` có `index`, `description` và `defaultValue`, không có label.
+- `org.springframework.shell.core.command.annotation.Option` has `shortName`, `longName`, `description`, `required`, and `defaultValue`.
+- This annotation does not have a `label` attribute.
+- `CommandOption` is a record holding name, description, required, default value, value, and type; this record has no label field either.
+- `@Argument` has `index`, `description`, and `defaultValue`, with no label.
 
-`@Command` của Spring Shell 3.4 cũng khác API 4.x: bản 3.4 dùng thuộc tính `command` để đặt tên và không có thuộc tính `help`. Trong 3.4, trang `help <command>` được dựng từ metadata đăng ký; nhãn option giúp synopsis dễ hiểu hơn. Thuộc tính `name` và `help` trong các ví dụ 4.x thuộc API mới của dòng 4.
+Spring Shell 3.4's `@Command` also differs from the 4.x API: 3.4 uses the `command` attribute for naming and has no `help` attribute. In 3.4, the `help <command>` page is built from registration metadata; option labels make the synopsis easier to read. The `name` and `help` attributes in the 4.x examples belong to the new 4.x API.
 
-Vì vậy, code dùng `@Option(label = "FILE")` của Spring Shell 3.4 sẽ không biên dịch khi chuyển nguyên trạng sang annotation API 4.x. Trong 4.x, hãy diễn đạt gợi ý giá trị qua `description` và cung cấp cú pháp rõ trong `@Command(help = ...)`:
+Therefore, code using `@Option(label = "FILE")` from Spring Shell 3.4 will not compile if ported directly to the 4.x annotation API. In 4.x, convey value hints through `description` and give clear syntax in `@Command(help = ...)`:
 
 ~~~java
 @Command(
@@ -312,20 +312,20 @@ public String export(
 }
 ~~~
 
-Trong ví dụ 4.x, `FILE` là gợi ý được viết trong help và description, không phải metadata label riêng của parser. Điều này giúp tài liệu vẫn dễ hiểu mà không sử dụng API không tồn tại trong phiên bản đang chạy.
+In the 4.x example, `FILE` is a hint written into help and description, not dedicated parser label metadata. This keeps documentation easy to understand without referencing APIs that do not exist in the running version.
 
-| Phiên bản | Cách mô tả command và nhãn option |
+| Version | How commands and option labels are described |
 |---|---|
-| Spring Shell 3.4 API annotation mới | `@Command(command = ...)`; `@Option(label = "FILE")` |
-| Spring Shell 3.4 API programmatic | `CommandRegistration.OptionSpec.label("FILE")` |
-| Spring Shell 3.4 legacy annotation | Không hỗ trợ label theo tài liệu 3.4 |
-| Spring Shell 4.0.3 | `@Command(name = ..., help = ...)`; không có `label` trong `@Option`/`CommandOption`, dùng description và help string |
+| Spring Shell 3.4 new annotation API | `@Command(command = ...)`; `@Option(label = "FILE")` |
+| Spring Shell 3.4 programmatic API | `CommandRegistration.OptionSpec.label("FILE")` |
+| Spring Shell 3.4 legacy annotations | Label not supported according to 3.4 docs |
+| Spring Shell 4.0.3 | `@Command(name = ..., help = ...)`; no `label` on `@Option`/`CommandOption`, use description and help string |
 
-Khi nâng cấp, rà soát import package. Annotation 3.4 dùng `org.springframework.shell.command.annotation`, còn annotation 4.x dùng `org.springframework.shell.core.command.annotation`. Chỉ đổi package import mà giữ nguyên thuộc tính `label` vẫn không giải quyết được vì API 4.x đã thay đổi.
+When upgrading, review package imports. 3.4 annotations use `org.springframework.shell.command.annotation`, while 4.x annotations use `org.springframework.shell.core.command.annotation`. Changing only the package import while keeping `label` will still fail because the 4.x API changed.
 
-## 8. Mô tả command bằng Command.Builder
+## 8. Describing Commands with Command.Builder
 
-Với command đăng ký bằng bean `Command`, có thể đặt mô tả và trợ giúp qua builder:
+For commands registered as `Command` beans, descriptions and help can be set through the builder:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -352,25 +352,25 @@ class ReportCommandConfiguration {
 }
 ~~~
 
-Trong Spring Shell 4.x, builder có các thuộc tính `description(...)`, `help(...)`, `group(...)`, `aliases(...)`, `arguments(...)` và `options(...)`. Model option của builder không cung cấp label riêng; hãy dùng description và help string để giải thích giá trị.
+In Spring Shell 4.x, the builder provides `description(...)`, `help(...)`, `group(...)`, `aliases(...)`, `arguments(...)`, and `options(...)`. The builder's option model does not provide a separate label; use descriptions and help strings to explain expected values.
 
-## 9. Quy tắc viết description, help và label
+## 9. Guidelines for Writing description, help, and label
 
-Một quy ước thống nhất giúp trợ giúp dễ đọc:
+Consistent conventions make help easy to read:
 
-| Thành phần | Nên viết | Nên tránh |
+| Element | Write | Avoid |
 |---|---|---|
-| Description | Một câu ngắn, bắt đầu bằng động từ | Đoạn văn dài hoặc câu chung chung |
-| Help | Usage, lưu ý quan trọng, ví dụ chạy được | Lặp lại description mà không thêm hướng dẫn |
-| Argument description | Ý nghĩa và thứ tự của giá trị | Tên biến Java không giải thích |
-| Option description | Mục đích, định dạng hoặc tập giá trị | Chỉ lặp lại tên option |
-| Label (3.4) | `FILE`, `EMAIL`, `PORT`, `YYYY-MM-DD` | Câu dài hoặc giá trị ví dụ cụ thể |
+| Description | One short sentence starting with a verb | Long paragraphs or vague sentences |
+| Help | Usage, important notes, runnable examples | Repeating description without adding guidance |
+| Argument description | Meaning and order of the value | Unexplained Java variable names |
+| Option description | Purpose, format, or allowed value set | Merely repeating the option name |
+| Label (3.4) | `FILE`, `EMAIL`, `PORT`, `YYYY-MM-DD` | Long sentences or concrete example values |
 
-Đối với label, chọn tên loại dữ liệu hoặc vai trò của giá trị. `FILE` phù hợp để chỉ một đường dẫn; `OUTPUT_PATH` phù hợp khi cần phân biệt đường dẫn đầu ra với file đầu vào. Không dùng `reports/monthly.csv` làm label vì đó là giá trị mẫu, không phải tên loại tham số.
+For labels, choose the data type name or role of the value. `FILE` fits a path; `OUTPUT_PATH` fits when distinguishing an output path from an input file. Do not use `reports/monthly.csv` as a label because that is a sample value, not a parameter type name.
 
-## 10. Kiểm tra trợ giúp bằng ShellTestClient
+## 10. Testing Help with ShellTestClient
 
-Khi viết test, xác nhận cả mô tả ngắn lẫn nội dung trợ giúp. Ví dụ:
+When writing tests, verify both short descriptions and detailed help content. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -417,34 +417,34 @@ class ReportCommandsHelpTests {
 }
 ~~~
 
-Với Spring Shell 3.4, có thể thêm assertion cho nhãn `FILE` trong synopsis. Với 4.x, kiểm tra phần description và help string có chứa gợi ý giá trị mong đợi. Nên xác nhận các cụm từ quan trọng thay vì so sánh toàn bộ output, vì template có thể thay đổi cách căn lề.
+With Spring Shell 3.4, you can add an assertion for the `FILE` label in the synopsis. With 4.x, check that the description and help string contain the expected value hint. Assert key phrases rather than comparing full output strings, because templates may alter whitespace and alignment.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Danh sách `help` thiếu mô tả | Chưa khai báo `description` | Thêm mô tả ngắn vào `@Command` hoặc builder |
-| `help <command>` thiếu thông tin tham số | Thiếu description trên argument/option | Bổ sung `@Argument(description = ...)` và `@Option(description = ...)` |
-| `--help` chỉ hiển thị nội dung sơ sài | Help string quá ngắn hoặc chưa có Usage | Bổ sung cú pháp, lưu ý và ví dụ |
-| Synopsis hiển thị kiểu `String` khó hiểu | Chưa đặt label ở phiên bản có hỗ trợ | Với 3.4 dùng `label`; với 4.x dùng description và help string |
-| `@Option(label = "FILE")` không biên dịch | Đang dùng annotation API của Spring Shell 4.x | Bỏ thuộc tính label, chuyển gợi ý sang description/help |
-| Nhãn xuất hiện nhưng parser không thay đổi | Label chỉ ảnh hưởng output trợ giúp | Tiếp tục dùng tên option thật khi gọi command |
-| Ví dụ trong help không chạy | Tên option hoặc tham số đã đổi nhưng help chưa cập nhật | Chạy thử từng ví dụ và đồng bộ với metadata |
-| Help quá dài | Description chứa nội dung hướng dẫn chi tiết | Chuyển nội dung dài sang help string hoặc tài liệu riêng |
+| `help` list is missing descriptions | `description` is not declared | Add a short description to `@Command` or the builder |
+| `help <command>` lacks parameter info | Missing descriptions on arguments/options | Add `@Argument(description = ...)` and `@Option(description = ...)` |
+| `--help` displays barebones text | Help string is too short or lacks Usage | Add syntax, caveats, and examples |
+| Synopsis shows confusing `String` type | Label not set on a version that supports it | Use `label` in 3.4; use description and help string in 4.x |
+| `@Option(label = "FILE")` fails to compile | Using the Spring Shell 4.x annotation API | Remove `label`, move the hint into description/help |
+| Label appears but parser does not change | Label only affects help output | Continue using the real option name when invoking the command |
+| Examples in help fail | Option names or parameters changed without updating help | Run every example and keep it synced with metadata |
+| Help is overly long | Description contains detailed instructions | Move long content to the help string or separate docs |
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercise
 
-Tạo command `user import` với yêu cầu:
+Create a `user import` command with these requirements:
 
 - Description: `Import user records from a CSV file`.
-- Help: có Usage và hai ví dụ, một ví dụ cơ bản và một ví dụ chỉ định chế độ kiểm tra trước.
-- Argument đầu tiên là tên nhóm người dùng, có description rõ ràng.
-- Option `--file` bắt buộc, mô tả là đường dẫn file CSV đầu vào.
-- Option `--mode` có mặc định `validate`, chỉ nhận `validate` hoặc `import`.
-- Với Spring Shell 3.4, đặt label option `--file` thành `FILE`.
-- Với Spring Shell 4.x, diễn đạt gợi ý `FILE` trong description và help string.
+- Help: includes Usage and two examples, one basic and one specifying pre-validation mode.
+- First argument is the user group name, with a clear description.
+- Option `--file`, required, described as the input CSV file path.
+- Option `--mode`, defaults to `validate`, accepts only `validate` or `import`.
+- In Spring Shell 3.4, set the `--file` option label to `FILE`.
+- In Spring Shell 4.x, convey the `FILE` hint in description and help string.
 
-Thử các lệnh:
+Try these commands:
 
 ~~~text
 help
@@ -454,15 +454,15 @@ user import customers --file=data/customers.csv
 user import customers --file=data/customers.csv --mode=import
 ~~~
 
-Sau đó tự kiểm tra:
+Afterwards, self-check:
 
-1. Description có ngắn và nói đúng hành động không?
-2. Help string có Usage và ví dụ chạy được không?
-3. `help user import` có mô tả đúng argument và option không?
-4. Label `FILE` có xuất hiện đúng trong Spring Shell 3.4 không?
-5. Khi dùng Spring Shell 4.x, code có tránh thuộc tính `label` không tồn tại không?
+1. Is the description short and accurate about the action?
+2. Does the help string include Usage and runnable examples?
+3. Does `help user import` accurately describe arguments and options?
+4. Does the `FILE` label appear properly in Spring Shell 3.4?
+5. When using Spring Shell 4.x, does the code avoid the nonexistent `label` attribute?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 – Built-in Help](https://docs.spring.io/spring-shell/reference/commands/builtin/help.html)
 - [Spring Shell 4.0.3 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

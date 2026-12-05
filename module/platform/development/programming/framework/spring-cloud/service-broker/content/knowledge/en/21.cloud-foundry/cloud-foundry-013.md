@@ -1,31 +1,31 @@
-# Chia sẻ service instance giữa các space và ảnh hưởng đến phân quyền
+# Sharing Service Instances Across Spaces and Impact on Authorization
 
-Trong Cloud Foundry, một service instance thường được tạo trong một space và được quản lý theo vòng đời tại space đó. Khi nhiều ứng dụng ở các space khác nhau cần dùng cùng một dịch vụ, nền tảng có thể chia sẻ service instance từ space sở hữu sang các space tiêu thụ. Cách này cho phép nhiều nhóm dùng chung một tài nguyên đã cấp phát, đồng thời vẫn giữ một định danh instance và một nơi quản lý vòng đời.
+In Cloud Foundry, a service instance is typically created in one space and has its lifecycle managed within that space. When multiple applications in different spaces need to use the same service, the platform can share the service instance from the owning space to consuming spaces. This allows multiple teams to share a single provisioned resource while keeping one instance identity and one place for lifecycle management.
 
-Chia sẻ service instance ảnh hưởng trực tiếp đến phân quyền. Space sở hữu (owner space) chịu trách nhiệm quản lý instance; space được chia sẻ (consumer/shared space) có thể nhìn thấy và tạo binding cho ứng dụng theo quyền được cấp. Quyền sử dụng một binding không đồng nghĩa với quyền update, unshare hoặc deprovision instance. Service broker cần hiểu sự khác biệt giữa nơi sở hữu instance và nơi phát sinh binding để cấp credentials đúng consumer, thu hồi đúng quyền và không xóa nhầm tài nguyên dùng chung.
+Sharing a service instance directly affects authorization. The owner space is responsible for managing the instance; a shared space (consumer/shared space) can view it and create bindings for applications according to granted permissions. Permission to use a binding is not synonymous with permission to update, unshare, or deprovision the instance. The service broker must understand the difference between where an instance is owned and where bindings originate so it issues credentials to the right consumer, revokes the exact permissions, and avoids mistakenly deleting a shared resource.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, Cloud Foundry điều phối quan hệ chia sẻ ở control plane. Broker vẫn quản lý một service instance theo OSB API, nhưng có thể nhận nhiều binding được tạo từ các space khác nhau. Vì vậy, dữ liệu context và consumer identity của từng binding phải được lưu riêng.
+With `SPRING_CLOUD_SERVICE_BROKER`, Cloud Foundry coordinates sharing relationships at the control plane. The broker still manages a single service instance under the OSB API, yet can receive multiple bindings created from different spaces. Consequently, each binding's context data and consumer identity must be persisted separately.
 
-## 1. Service instance sharing giải quyết vấn đề gì?
+## 1. What Problem Does Service Instance Sharing Solve?
 
-Giả sử một tổ chức có hai space:
+Suppose an organization has two spaces:
 
-- `platform-data`: space của nhóm nền tảng, nơi tạo service instance PostgreSQL `orders-db`.
-- `orders-prod`: space chạy backend production, cần kết nối đến `orders-db`.
+- `platform-data`: the platform team's space, where the PostgreSQL service instance `orders-db` is created.
+- `orders-prod`: the space running the production backend, which needs to connect to `orders-db`.
 
-Nếu không có chia sẻ, nhóm backend có thể phải yêu cầu tạo một database khác trong `orders-prod`. Điều này làm tăng tài nguyên, chi phí, dữ liệu phải đồng bộ và công việc vận hành. Khi service instance sharing được bật, owner space có thể chia sẻ `orders-db` sang `orders-prod`. Ứng dụng trong `orders-prod` sau đó bind đến instance đã được chia sẻ.
+Without sharing, the backend team might have to request another database in `orders-prod`. This increases resource usage, cost, data synchronization complexity, and operational overhead. When service instance sharing is enabled, the owner space can share `orders-db` to `orders-prod`. Applications in `orders-prod` then bind to the shared instance.
 
 ```mermaid
 flowchart TD
     subgraph Org[Cloud Foundry Organization]
         subgraph Owner[Owner space: platform-data]
             I[Service instance: orders-db]
-            B1[Binding của công cụ quản trị]
+            B1[Admin tool binding]
             I --> B1
         end
         subgraph Consumer[Shared space: orders-prod]
             A[Application: orders-api]
-            B2[Binding của orders-api]
+            B2[orders-api binding]
             A --> B2
         end
     end
@@ -33,50 +33,50 @@ flowchart TD
     B2 --> I
 ```
 
-Điểm quan trọng là `orders-db` vẫn là một instance. Chia sẻ không tạo thêm database, không nhân đôi service instance và không tự động sao chép dữ liệu. Nó mở rộng phạm vi space có thể sử dụng instance theo chính sách của foundation.
+The key point is that `orders-db` remains a single instance. Sharing does not create another database, duplicate the service instance, or automatically replicate data. It expands the set of spaces permitted to use the instance according to foundation policies.
 
-## 2. Phân biệt owner space và consumer space
+## 2. Distinguishing Owner Space from Consumer Space
 
-Hai vai trò space có trách nhiệm khác nhau:
+The two space roles carry different responsibilities:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Owner space | Space nơi service instance được tạo và quản lý | `platform-data` |
-| Shared/consumer space | Space được cấp quyền sử dụng instance | `orders-prod` |
-| Service instance | Tài nguyên dịch vụ duy nhất được chia sẻ | `orders-db` |
-| Consumer application | Ứng dụng bind đến instance trong consumer space | `orders-api` |
-| Service binding | Quan hệ và credentials dành cho một consumer | Binding của `orders-api` |
+| Owner space | Space where the service instance is created and managed | `platform-data` |
+| Shared/consumer space | Space granted permission to use the instance | `orders-prod` |
+| Service instance | Single shared service resource | `orders-db` |
+| Consumer application | Application binding to the instance in the consumer space | `orders-api` |
+| Service binding | Relationship and credentials for a consumer | Binding of `orders-api` |
 
-Owner space giữ quyền quản lý vòng đời instance theo mô hình Cloud Foundry. Consumer space sử dụng instance trong phạm vi được chia sẻ và có thể tạo binding cho ứng dụng nếu có quyền phù hợp. Người dùng ở consumer space không tự động trở thành owner và không nhận quyền quản trị tài nguyên provider.
+The owner space retains authority over the instance's lifecycle under Cloud Foundry's model. Consumer spaces use the instance within the shared scope and can create bindings for applications if properly authorized. Users in a consumer space do not automatically become owners and do not receive administrative privileges over provider resources.
 
-Đối với broker, cần lưu owner context khi provision và consumer context cho từng binding. Không ghi đè owner space bằng space của ứng dụng vừa bind.
+For the broker, store the owner context at provision time and the consumer context per binding. Never overwrite the owner space with the space of an application that just bound.
 
-## 3. Điều kiện nền tảng để bật service instance sharing
+## 3. Platform Prerequisites for Enabling Service Instance Sharing
 
-Service instance sharing là tính năng do Cloud Foundry foundation cung cấp. Hành vi thực tế phụ thuộc phiên bản Cloud Controller, cấu hình operator, feature flag và phiên bản CF CLI/API.
+Service instance sharing is a feature provided by the Cloud Foundry foundation. Actual behavior depends on Cloud Controller version, operator configuration, feature flags, and CF CLI/API version.
 
-Trước khi triển khai, quản trị viên nền tảng cần xác nhận:
+Before rolling out, platform administrators must confirm:
 
-- Foundation có hỗ trợ service instance sharing hay không.
-- Tính năng sharing đã được operator bật hay chưa; một số foundation quản lý bằng feature flag `service_instance_sharing`.
-- Service instance thuộc loại được phép chia sẻ theo phiên bản nền tảng.
-- Owner và consumer space thuộc phạm vi tổ chức mà foundation cho phép chia sẻ; cơ chế Cloud Foundry phổ biến là chia sẻ giữa các space trong cùng organization.
-- Người thực hiện có role phù hợp ở source space và target space.
-- Service broker và plan tương ứng đáp ứng các yêu cầu của nền tảng khi có nhiều consumer.
+- Whether the foundation supports service instance sharing.
+- Whether sharing has been enabled by the operator; some foundations control it with the `service_instance_sharing` feature flag.
+- Whether the service instance type is permitted to be shared in that platform version.
+- Whether the owner and consumer spaces lie within the organizational scope permitted by the foundation; the common Cloud Foundry mechanism is sharing across spaces within the same organization.
+- Whether the operator holds appropriate roles in both source and target spaces.
+- Whether the service broker and corresponding plan satisfy platform requirements for multiple consumers.
 
-Nếu tính năng sharing chưa bật, lệnh `cf share-service` có thể bị từ chối dù service instance và broker đều hoạt động bình thường. Đây là khác biệt giữa khả năng của control plane và khả năng provision/bind của broker.
+If sharing is disabled, `cf share-service` can be rejected even when the service instance and broker both work normally. This is the difference between control-plane capability and the broker's provision/bind capabilities.
 
-## 4. Chia sẻ service instance bằng CF CLI
+## 4. Sharing a Service Instance with CF CLI
 
-Giả sử người vận hành đã target đúng foundation và organization. Để chia sẻ instance `orders-db` từ space hiện tại sang `orders-prod`, dùng lệnh:
+Suppose an operator has targeted the right foundation and organization. To share `orders-db` from the current space to `orders-prod`, run:
 
 ```bash
 cf share-service orders-db -s orders-prod
 ```
 
-Lệnh này tạo quan hệ chia sẻ giữa instance và target space. Nó không gọi một lệnh provision mới đến broker. Sau khi chia sẻ thành công, người dùng có quyền trong `orders-prod` có thể nhìn thấy instance và bind ứng dụng theo policy của nền tảng.
+This command creates a sharing relationship between the instance and the target space. It does not send a new provision command to the broker. Once sharing succeeds, authorized users in `orders-prod` can see the instance and bind applications according to platform policy.
 
-Để kiểm tra:
+To inspect:
 
 ```bash
 cf target
@@ -84,57 +84,57 @@ cf services
 cf service orders-db
 ```
 
-Kết quả hiển thị phụ thuộc space đang target và phiên bản CF CLI. Trong owner space, người vận hành kiểm tra instance gốc và danh sách shared spaces theo thông tin mà CLI/API cung cấp. Trong consumer space, instance được chia sẻ có thể xuất hiện trong danh sách service instance có thể bind.
+Displayed output depends on the targeted space and CF CLI version. In the owner space, operators inspect the original instance and list of shared spaces as surfaced by the CLI/API. In the consumer space, the shared instance appears in the list of bindable service instances.
 
-Để gỡ chia sẻ khỏi target space:
+To unshare from the target space:
 
 ```bash
 cf unshare-service orders-db -s orders-prod
 ```
 
-Trước khi unshare, cần kiểm tra binding còn tồn tại trong target space. Một số phiên bản hoặc trạng thái nền tảng có thể từ chối unshare khi instance vẫn được bind; hãy gỡ binding theo quy trình của ứng dụng trước rồi thử lại. Không giả định unshare sẽ tự động thu hồi mọi credential tại provider nếu control plane chưa hoàn tất vòng đời binding.
+Before unsharing, check for remaining bindings in the target space. Some platform versions or states reject unsharing while the instance is still bound; remove bindings following the application's workflow first and retry. Never assume unsharing automatically revokes all provider credentials if the control plane has not finished the binding lifecycle.
 
-## 5. Chia sẻ khác với service access và catalog visibility
+## 5. Sharing Differs from Service Access and Catalog Visibility
 
-Cloud Foundry có nhiều lớp quyền thường bị nhầm lẫn:
+Cloud Foundry has multiple permission layers that are often confused:
 
-| Cơ chế | Quyết định điều gì? | Có tạo quyền dùng một instance cụ thể không? |
+| Mechanism | What Does It Decide? | Grants Access to a Specific Instance? |
 |---|---|---|
-| Catalog visibility/service access | Tổ chức có được nhìn thấy hoặc được cấp quyền sử dụng offering/plan trong marketplace không | Không |
-| Service instance sharing | Một service instance đã tạo có được hiển thị cho space khác trong phạm vi được phép không | Có, với instance cụ thể |
-| Service binding | Ứng dụng/consumer được cấp thông tin kết nối và quyền truy cập nào | Có, ở cấp consumer |
-| Organization/space RBAC | Người dùng được thực hiện hành động quản trị nào | Không tự tạo binding hoặc credential |
+| Catalog visibility/service access | Whether an org can see or use an offering/plan in the marketplace | No |
+| Service instance sharing | Whether an already-created service instance is visible to another space within permitted scope | Yes, for that specific instance |
+| Service binding | Which connection details and permissions an app/consumer receives | Yes, at consumer level |
+| Organization/space RBAC | Which administrative actions a user may perform | Does not automatically create bindings or credentials |
 
-Ví dụ, bật service access cho plan PostgreSQL làm cho organization có thể chọn plan đó khi tạo instance. Nó không tự chia sẻ `orders-db` hiện có sang `orders-prod`. Ngược lại, chia sẻ `orders-db` không làm mọi plan trong catalog trở nên nhìn thấy hoặc cho phép consumer space tạo thêm instance tùy ý.
+For example, enabling service access for a PostgreSQL plan allows an organization to pick that plan when creating an instance. It does not share an existing `orders-db` to `orders-prod`. Conversely, sharing `orders-db` does not make every plan in the catalog visible or let a consumer space create arbitrary new instances.
 
-Broker cần phân biệt các lớp này khi điều tra lỗi: không nhìn thấy offering là vấn đề catalog/access; nhìn thấy instance nhưng không bind được có thể là sharing/RBAC/bindability; bind thành công nhưng kết nối thất bại có thể là credentials, network hoặc provider policy.
+The broker must separate these layers when investigating errors: missing offerings are a catalog/access issue; seeing an instance yet failing to bind may be sharing/RBAC/bindability; binding successfully yet failing to connect may be credentials, networking, or provider policy.
 
-## 6. Ảnh hưởng đến OSB service instance
+## 6. Impact on the OSB Service Instance
 
-Trong OSB API, service instance có một `instance_id` do nền tảng quản lý. Việc chia sẻ trong Cloud Foundry không nên được broker diễn giải thành một lần provision thứ hai với ID khác. Broker tiếp tục quản lý cùng instance và provider resource.
+In the OSB API, a service instance has a single platform-managed `instance_id`. Sharing in Cloud Foundry must not be interpreted by the broker as a second provision with a different ID. The broker continues managing the same instance and provider resource.
 
-Điều này có một số hệ quả:
+This has several implications:
 
-- Provision được thực hiện trong owner space và tạo một instance record.
-- Quan hệ shared space do Cloud Foundry control plane quản lý.
-- Consumer space có thể gửi yêu cầu bind đến cùng service instance ID.
-- Broker tạo binding record riêng cho từng `binding_id` và consumer.
-- Update/deprovision instance vẫn chịu quyền và vòng đời của owner, không phải quyền mặc định của mọi consumer.
-- Unshare là thay đổi quan hệ chia sẻ ở nền tảng; nó không tương đương deprovision.
+- Provisioning occurs in the owner space and creates one instance record.
+- Shared-space relationships are managed by the Cloud Foundry control plane.
+- Consumer spaces can send bind requests targeting the same service instance ID.
+- The broker creates a separate binding record for each `binding_id` and consumer.
+- Instance updates/deprovisioning remain subject to owner rights and lifecycle, not default permissions of every consumer.
+- Unsharing changes a sharing relationship on the platform; it is not equivalent to deprovisioning.
 
-Broker không nên tự tạo bản sao database hoặc tự nhân đôi `service_instance_id` chỉ vì nhận thấy một binding đến từ space khác. Việc nhân bản sẽ phá vỡ semantics của sharing và có thể dẫn đến dữ liệu phân tán ngoài ý muốn.
+The broker must never create a copy of the database or duplicate `service_instance_id` simply because it sees a binding arriving from another space. Duplication breaks sharing semantics and can cause unintended split data.
 
-## 7. Context của owner và consumer trong request
+## 7. Owner and Consumer Context in Requests
 
-OSB API cho phép nền tảng truyền `context` trong request. Với Cloud Foundry, context thường chứa thông tin nền tảng như organization và space; binding request có thể mang context của consumer đang yêu cầu bind. Cấu trúc cụ thể phụ thuộc phiên bản Cloud Foundry và cách tích hợp.
+The OSB API allows the platform to pass `context` in requests. For Cloud Foundry, `context` usually carries platform information such as organization and space; a binding request may carry the context of the consumer requesting the bind. Exact structure depends on Cloud Foundry version and integration setup.
 
-Broker nên phân biệt:
+The broker should distinguish:
 
-- **Provision context:** ngữ cảnh nơi instance được tạo; dùng để lưu owner organization/space đã xác minh.
-- **Binding context:** ngữ cảnh của consumer thực hiện bind; có thể là một space được chia sẻ.
-- **Bind resource:** thông tin resource tiêu thụ, ví dụ `app_guid` khi binding cho ứng dụng.
+- **Provision context:** the context where the instance was created; used to store verified owner organization/space.
+- **Binding context:** the context of the consumer performing the bind; may be a shared space.
+- **Bind resource:** consumer resource details, such as `app_guid` when binding an application.
 
-Ví dụ model nội bộ:
+Example internal models:
 
 ```java
 public record CloudFoundrySpaceRef(
@@ -155,13 +155,13 @@ public record BindingConsumerContext(
 }
 ```
 
-Đây là model minh họa. Adapter cần đọc context từ đúng request model của Spring Cloud Open Service Broker và xác minh nguồn dữ liệu theo trust boundary. Không dùng organization/space GUID do client tùy ý gửi làm bằng chứng quyền sở hữu.
+These are illustrative models. The adapter must read context from the appropriate Spring Cloud Open Service Broker request model and verify data origin across the trust boundary. Never use arbitrary client-supplied organization/space GUIDs as proof of ownership.
 
-## 8. Binding từ consumer space
+## 8. Binding from a Consumer Space
 
-Khi ứng dụng trong `orders-prod` bind đến `orders-db` đã được chia sẻ, Cloud Foundry chuyển request binding đến broker theo OSB API. Broker cần xử lý như một binding mới trên cùng instance.
+When an application in `orders-prod` binds to the shared `orders-db`, Cloud Foundry forwards the binding request to the broker via the OSB API. The broker must process it as a new binding on the same instance.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 sequenceDiagram
@@ -174,68 +174,68 @@ sequenceDiagram
     CF-->>U: Shared successfully
     U->>CF: cf bind-service orders-api orders-db
     CF->>B: PUT service_bindings (instance_id, binding_id, consumer context)
-    B->>DB: Xác minh instance và lưu binding intent
-    B->>P: Tạo principal riêng cho consumer
+    B->>DB: Verify instance and save binding intent
+    B->>P: Create dedicated principal for consumer
     P-->>B: Principal/credential
-    B->>DB: Lưu binding và secret reference
+    B->>DB: Save binding and secret reference
     B-->>CF: Binding response
-    CF-->>U: Binding hoàn tất
+    CF-->>U: Binding complete
 ```
 
-Broker cần kiểm tra service instance tồn tại, đang ở trạng thái cho phép bind và plan hỗ trợ binding. Consumer context phải được lưu cùng binding để audit, áp dụng policy và thu hồi đúng quyền khi unbind.
+The broker must check that the service instance exists, is in a bindable state, and its plan supports binding. Consumer context must be persisted alongside the binding for auditing, policy enforcement, and accurate revocation on unbind.
 
-Không phải mọi service đều cần tạo một user database mới cho mỗi binding; một số provider có cơ chế policy hoặc token riêng. Tuy nhiên, nếu credentials được chia sẻ giữa các consumer, broker phải hiểu tác động khi một consumer bị thu hồi. Credential riêng theo binding thường giúp phân quyền và thu hồi chính xác hơn.
+Not every service requires creating a new database user per binding; some providers use dedicated policy or token mechanisms. However, if credentials are shared among consumers, the broker must understand the impact when one consumer is revoked. Per-binding credentials generally make authorization and revocation far more precise.
 
-## 9. Phân quyền người dùng Cloud Foundry
+## 9. Cloud Foundry User Permissions
 
-Chia sẻ instance không thay thế RBAC của Cloud Foundry. Người dùng cần role phù hợp để chia sẻ hoặc sử dụng instance. Quyền chính xác có thể thay đổi theo phiên bản foundation và cấu hình, nhưng mô hình vận hành thường là:
+Instance sharing does not replace Cloud Foundry RBAC. Users need appropriate roles to share or consume an instance. Exact permissions vary by foundation version and configuration, though the typical operational model is:
 
-| Chủ thể | Quyền cần thiết | Giới hạn |
+| Actor | Required Permission | Limitation |
 |---|---|---|
-| Operator/foundation admin | Bật tính năng sharing và quản trị cấu hình nền tảng | Quyền quản trị cấp foundation |
-| Space Developer ở owner space | Quản lý instance và thực hiện share theo policy | Không tự có quyền quản trị toàn organization |
-| Space Developer ở consumer space | Quản lý ứng dụng và bind instance đã được chia sẻ | Không trở thành owner của instance |
-| Space Auditor | Xem thông tin theo quyền audit | Không được mặc định bind, update hoặc unshare |
-| Org Manager | Quản lý tổ chức/role theo quyền được cấp | Không thay thế mọi kiểm tra ownership của broker |
+| Operator/foundation admin | Enable sharing feature and administer platform config | Foundation-level administrative privileges |
+| Space Developer in owner space | Manage the instance and initiate sharing per policy | Does not automatically gain org-wide admin rights |
+| Space Developer in consumer space | Manage applications and bind shared instances | Does not become the instance owner |
+| Space Auditor | Read information per audit permissions | Cannot by default bind, update, or unshare |
+| Org Manager | Manage organization/roles per granted rights | Does not replace all broker ownership checks |
 
-Trong thực tế, thao tác share có thể yêu cầu người dùng có quyền phù hợp ở cả source và target space. Hãy kiểm tra yêu cầu RBAC của phiên bản Cloud Foundry đang vận hành trước khi xây dựng runbook. Không cấp `OrgManager` hoặc quyền admin chỉ để xử lý một thao tác share nếu role thấp hơn đáp ứng được.
+In practice, sharing operations may require the user to hold appropriate permissions in both source and target spaces. Verify the RBAC requirements of your active Cloud Foundry version before writing runbooks. Do not grant `OrgManager` or admin rights just to perform a share if lower roles suffice.
 
-### Quy tắc phân quyền quan trọng
+### Key Authorization Rules
 
-- Người có quyền bind ở consumer space chỉ được tạo binding cho ứng dụng mà họ quản lý.
-- Quyền bind không tự cấp quyền xem secret của binding khác.
-- Quyền sử dụng shared instance không tự cấp quyền update plan hoặc deprovision.
-- Quyền unshare thuộc người có quyền quản lý quan hệ chia sẻ tại owner space.
-- Broker vẫn phải xác thực nền tảng và kiểm tra ownership của instance/binding theo dữ liệu đáng tin cậy.
+- A user permitted to bind in the consumer space can create bindings only for applications they manage.
+- Permission to bind does not automatically grant access to inspect secrets of other bindings.
+- Permission to use a shared instance does not automatically grant permission to update plans or deprovision.
+- Unshare permission belongs to users authorized to manage sharing relationships in the owner space.
+- The broker must still authenticate the platform and verify instance/binding ownership from trustworthy data.
 
-## 10. Credentials và cách ly giữa các space
+## 10. Credentials and Isolation Across Spaces
 
-Chia sẻ service instance không có nghĩa mọi consumer dùng chung một credential. Khi `orders-api` và `reporting-job` ở hai space khác nhau cùng bind đến `orders-db`, broker nên lưu hai binding record độc lập.
+Sharing a service instance does not mean every consumer shares one credential. When `orders-api` and `reporting-job` in two different spaces both bind to `orders-db`, the broker should store two independent binding records.
 
-Ví dụ:
+Example:
 
-| Binding | Consumer space | Provider principal | Quyền |
+| Binding | Consumer Space | Provider Principal | Permission |
 |---|---|---|---|
-| `binding-api` | `orders-prod` | `orders_api_user` | Đọc/ghi schema orders |
-| `binding-report` | `analytics` | `report_reader` | Chỉ đọc view báo cáo |
+| `binding-api` | `orders-prod` | `orders_api_user` | Read/write on `orders` schema |
+| `binding-report` | `analytics` | `report_reader` | Read-only on reporting views |
 
-Khi `orders-api` unbind, broker chỉ thu hồi `orders_api_user`. Credential của `report_reader` vẫn hoạt động. Nếu dùng chung một user/password cho tất cả consumer, broker không thể thu hồi riêng một binding mà không làm gián đoạn các consumer còn lại.
+When `orders-api` unbinds, the broker revokes only `orders_api_user`. Credentials for `report_reader` keep working. If one user/password is shared across all consumers, the broker cannot revoke a single binding without disrupting remaining consumers.
 
-Credentials phải được phân phối qua cơ chế binding của nền tảng, lưu secret reference an toàn và không đưa consumer space thành một phần của secret path theo cách có thể gây nhầm lẫn tenant. Có thể đưa consumer identity vào metadata/audit nhưng cần kiểm tra quyền truy cập dữ liệu.
+Credentials must be distributed through the platform's binding mechanism, store secret references safely, and avoid embedding consumer space into secret paths in ways that could confuse tenants. Consumer identity can be placed in metadata/audits while still enforcing data access checks.
 
-## 11. Ảnh hưởng của share và unshare đến lifecycle
+## 11. Impact of Share and Unshare on the Lifecycle
 
-Chia sẻ và gỡ chia sẻ là thay đổi quan hệ giữa instance với space, không phải thao tác tạo/xóa tài nguyên provider.
+Sharing and unsharing change relationships between an instance and spaces, rather than creating/deleting provider resources.
 
-Một lifecycle điển hình:
+A typical lifecycle:
 
-1. Owner tạo instance trong `platform-data`.
-2. Owner chia sẻ instance sang `orders-prod`.
-3. Consumer bind ứng dụng `orders-api`.
-4. Broker tạo credential riêng và lưu binding.
-5. Consumer unbind khi ứng dụng ngừng sử dụng.
-6. Owner gỡ chia sẻ khỏi `orders-prod` khi không còn consumer cần dùng.
-7. Owner deprovision instance nếu dịch vụ không còn cần thiết ở bất kỳ space nào.
+1. Owner creates the instance in `platform-data`.
+2. Owner shares the instance to `orders-prod`.
+3. Consumer binds the `orders-api` application.
+4. Broker creates dedicated credentials and persists the binding.
+5. Consumer unbinds when the application stops using the service.
+6. Owner unshares from `orders-prod` when no consumer needs it.
+7. Owner deprovisions the instance if the service is no longer needed in any space.
 
 ```mermaid
 stateDiagram-v2
@@ -248,25 +248,25 @@ stateDiagram-v2
     Deprovisioned --> [*]
 ```
 
-Đây là state model khái niệm. Một instance có thể được chia sẻ với nhiều space cùng lúc và có nhiều binding trong mỗi space. Do đó, mô hình thực tế nên lưu quan hệ `shared_spaces` và các binding riêng thay vì một cờ boolean `is_shared`.
+This is a conceptual state model. One instance can be shared with multiple spaces simultaneously and have multiple bindings in each space. Therefore, real implementations should store a `shared_spaces` relationship and separate bindings rather than a boolean `is_shared` flag.
 
-## 12. Unshare không phải unbind hoặc deprovision
+## 12. Unshare Is Not Unbind or Deprovision
 
-Ba thao tác có tác động khác nhau:
+These three operations have different effects:
 
-| Thao tác | Tác động | Ai thường thực hiện? |
+| Operation | Effect | Who Typically Performs It? |
 |---|---|---|
-| Unbind | Thu hồi credential/quyền của một consumer binding | Người quản lý ứng dụng trong consumer space |
-| Unshare | Gỡ quan hệ chia sẻ giữa instance và một consumer space | Người có quyền quản lý instance ở owner space |
-| Deprovision | Xóa service instance và tài nguyên provider | Owner theo RBAC và policy của nền tảng |
+| Unbind | Revokes credentials/permissions of one consumer binding | Application manager in the consumer space |
+| Unshare | Removes sharing relationship between an instance and a consumer space | User authorized to manage the instance in the owner space |
+| Deprovision | Deletes the service instance and provider resources | Owner per platform RBAC and policy |
 
-Unshare không nên được hiểu là lệnh yêu cầu broker xóa database. Nó cũng không nhất thiết tự gọi OSB `DELETE service_binding` cho mọi binding. Nền tảng có thể yêu cầu các binding phải được gỡ trước khi unshare hoặc áp dụng quy tắc cụ thể theo phiên bản. Vì vậy, runbook nên liệt kê và unbind consumer bindings trước, xác nhận không còn phụ thuộc rồi mới unshare.
+Unshare must not be interpreted as a command telling the broker to delete the database. Nor does it necessarily automatically call OSB `DELETE service_binding` for every binding. The platform may require bindings to be removed before unsharing or enforce version-specific rules. Therefore, runbooks should list and unbind consumer bindings first, confirm no dependencies remain, and only then unshare.
 
-Deprovision cần kiểm tra mọi quan hệ chia sẻ và binding còn tồn tại. Nếu instance vẫn được consumer space sử dụng, xóa instance có thể gây outage cho nhiều ứng dụng. Broker nên dựa vào request hợp lệ của nền tảng và state nội bộ, đồng thời xử lý lỗi provider nếu tài nguyên vẫn có binding/consumer dependency.
+Deprovisioning must check all remaining sharing relationships and bindings. If an instance is still used by consumer spaces, deleting it can cause a multi-application outage. The broker should rely on valid platform requests and internal state, and handle provider errors if the resource still has binding/consumer dependencies.
 
-## 13. Cách lưu ownership và shared-space mapping trong broker
+## 13. Persisting Ownership and Shared-Space Mappings in the Broker
 
-Một mô hình dữ liệu nên tách instance ownership, quan hệ chia sẻ và consumer binding:
+A data model should separate instance ownership, sharing relationships, and consumer bindings:
 
 ```mermaid
 erDiagram
@@ -303,172 +303,172 @@ erDiagram
     }
 ```
 
-Đây là schema gợi ý cho metadata nội bộ, không phải các bảng mà Cloud Foundry yêu cầu broker tạo. Nếu Cloud Controller là source of truth cho shared-space relationship, broker chỉ lưu snapshot cần thiết cho audit/policy và phải có cách đồng bộ khi share/unshare thay đổi ngoài broker.
+This is a suggested internal metadata schema, not tables that Cloud Foundry requires the broker to create. If Cloud Controller is the source of truth for shared-space relationships, the broker stores only snapshots needed for auditing/policy and must have a way to synchronize when share/unshare changes outside the broker.
 
-Các ràng buộc cần cân nhắc:
+Constraints to consider:
 
-- `instance_id` chỉ có một owner record.
-- Một instance có thể được chia sẻ đến nhiều consumer space; cặp `(instance_id, consumer_space_guid)` cần duy nhất.
-- Mỗi `binding_id` gắn với một instance và một consumer context.
-- Provider principal/secret reference phải được liên kết với binding cụ thể.
-- Unshare không xóa owner mapping hoặc provider resource mapping.
-- Deprovision chỉ hoàn tất sau khi tài nguyên thực sự được thu hồi theo policy.
+- `instance_id` has exactly one owner record.
+- One instance can be shared to many consumer spaces; `(instance_id, consumer_space_guid)` pairs must be unique.
+- Each `binding_id` belongs to one instance and one consumer context.
+- Provider principal/secret reference must be tied to a specific binding.
+- Unsharing does not delete owner mappings or provider resource mappings.
+- Deprovisioning completes only after resources are genuinely reclaimed per policy.
 
-## 14. Broker có nên tự quản lý thao tác share/unshare?
+## 14. Should the Broker Manage Share/Unshare Operations Directly?
 
-Trong Cloud Foundry, share/unshare thường là thao tác control plane được thực hiện qua CF CLI/API. Không nên tự thêm một endpoint OSB không chuẩn hoặc tạo một service instance mới để mô phỏng sharing.
+In Cloud Foundry, share/unshare are normally control-plane operations performed through the CF CLI/API. Do not invent a non-standard OSB endpoint or create a new service instance to simulate sharing.
 
-Broker vẫn cần chuẩn bị cho hệ quả của sharing:
+The broker must still prepare for the effects of sharing:
 
-- Chấp nhận nhiều binding cho cùng instance từ nhiều consumer space nếu service/plan hỗ trợ.
-- Lưu consumer context riêng theo binding.
-- Kiểm tra binding request có liên quan đến instance hợp lệ và tenant được phép.
-- Cấp credentials theo consumer và policy.
-- Không để consumer space thay đổi owner metadata.
-- Xử lý unbind của từng consumer độc lập.
-- Có thể phát hiện hoặc đối soát shared-space relationships nếu tích hợp nền tảng cung cấp thông tin đó.
+- Accept multiple bindings on the same instance from multiple consumer spaces if the service/plan supports it.
+- Persist consumer context per binding.
+- Verify binding requests reference a valid instance and authorized tenant.
+- Issue credentials tailored to consumer and policy.
+- Prevent consumer spaces from altering owner metadata.
+- Handle unbinding for each consumer independently.
+- Detect or reconcile shared-space relationships if platform integration supplies that data.
 
-Nếu một foundation có extension hoặc broker-specific API để thông báo share/unshare, triển khai adapter riêng theo contract đã được thống nhất. Không coi extension đó là endpoint chuẩn của OSB API.
+If a foundation offers an extension or broker-specific API to notify share/unshare events, implement a dedicated adapter per the agreed contract. Never treat that extension as a standard OSB API endpoint.
 
-## 15. Catalog, bindability và plan policy
+## 15. Catalog, Bindability, and Plan Policies
 
-Service instance sharing không tự làm cho một service offering bindable. Broker vẫn công bố `bindable` trong catalog và nền tảng kiểm tra capability theo service/plan.
+Service instance sharing does not automatically make a service offering bindable. The broker still advertises `bindable` in the catalog, and the platform enforces capabilities per service/plan.
 
-Các khái niệm cần phân biệt:
+Concepts to keep distinct:
 
-- `bindable`: service có hỗ trợ tạo binding hay không.
-- Plan: cấu hình và quyền sử dụng dịch vụ được cung cấp.
-- Service access: organization có thể nhìn thấy/sử dụng offering và plan hay không.
-- Instance sharing: một instance đã tạo được dùng từ space khác hay không.
-- Binding policy: consumer nào được cấp quyền và credential gì.
+- `bindable`: whether the service supports creating bindings.
+- Plan: configuration and usage rights offered by the service.
+- Service access: whether an organization can see/use the offering and plan.
+- Instance sharing: whether an already-created instance can be used from another space.
+- Binding policy: which permissions and credentials a consumer receives.
 
-Nếu một plan không bindable, chia sẻ instance không làm plan đó bindable. Nếu organization chưa được cấp service access, share instance cũng không nên được dùng như cách vòng qua chính sách marketplace. Broker và operator cần giữ các lớp policy độc lập.
+If a plan is not `bindable`, sharing an instance does not make it bindable. If an organization has not been granted service access, instance sharing should also not be used to bypass marketplace policies. Brokers and operators must keep these policy layers independent.
 
-## 16. Context update và thông tin consumer thay đổi
+## 16. Context Updates and Changing Consumer Details
 
-Trong môi trường chia sẻ, context của owner và consumer có thể khác nhau. Không nên cập nhật context của instance mỗi khi có binding mới từ consumer space.
+In a shared environment, owner context and consumer context can differ. Do not overwrite the instance's context every time a new binding arrives from a consumer space.
 
-Ví dụ:
+For example:
 
-- Instance context lúc provision: owner organization `org-platform`, owner space `platform-data`.
+- Instance context at provision: owner organization `org-platform`, owner space `platform-data`.
 - Binding A: consumer organization `org-platform`, space `orders-prod`, app `app-81`.
 - Binding B: consumer organization `org-platform`, space `analytics`, app `app-92`.
 
-Broker nên giữ context provision như metadata sở hữu instance. Mỗi binding lưu consumer context riêng. Nếu service hỗ trợ cập nhật context instance theo OSB API, việc update phải theo contract và policy riêng; không dùng binding context để ghi đè owner context.
+The broker should preserve provision context as instance ownership metadata. Each binding stores its own consumer context. If a service supports instance context updates per the OSB API, updates must follow dedicated contracts and policies; never use binding context to overwrite owner context.
 
-Khi consumer app được chuyển sang space khác hoặc binding được tạo lại, broker cần cập nhật mapping binding theo request mới và thu hồi principal cũ khi binding cũ được unbind. Không giả định app GUID hoặc space GUID là bất biến trong toàn bộ vòng đời.
+When a consumer app moves to another space or a binding is recreated, the broker must update binding mappings per the new request and revoke the old principal when the old binding is unbound. Do not assume app GUIDs or space GUIDs are immutable over the entire lifecycle.
 
-## 17. Rủi ro phân quyền khi chia sẻ
+## 17. Authorization Risks When Sharing
 
-Chia sẻ instance làm tăng số consumer có thể tiếp cận một tài nguyên. Nếu policy không rõ, có thể xảy ra các rủi ro:
+Sharing an instance increases the number of consumers able to reach a resource. Without clear policies, risks arise:
 
-- Consumer được bind nhưng nhận credential có quyền quá rộng.
-- Người dùng ở target space xem hoặc thao tác dữ liệu của owner ngoài phạm vi cần thiết.
-- Broker nhầm consumer space với owner space và cho phép update/deprovision sai quyền.
-- Một binding bị xóa làm thu hồi credential dùng chung của nhiều space.
-- Unshare khi binding còn tồn tại làm consumer mất kết nối bất ngờ.
-- Deprovision instance khi vẫn còn shared-space dependencies gây outage diện rộng.
-- Metadata owner/consumer bị ghi đè do xử lý context không phân biệt.
+- Consumers bind and receive overly broad credentials.
+- Users in target spaces view or manipulate owner data beyond what is needed.
+- The broker confuses consumer space with owner space and allows unauthorized updates/deprovisioning.
+- Deleting one binding revokes credentials shared by multiple spaces.
+- Unsharing while bindings still exist causes sudden consumer connection loss.
+- Deprovisioning an instance while shared-space dependencies remain causes widespread outages.
+- Owner/consumer metadata gets overwritten due to indiscriminate context handling.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-- Xác minh owner và consumer từ nguồn context đáng tin cậy.
-- Cấp principal riêng theo binding hoặc scope có thể thu hồi độc lập.
-- Tách quyền bind khỏi quyền update/deprovision/unshare.
-- Lưu audit cho share/unshare nếu nền tảng cung cấp event hoặc API visibility.
-- Kiểm tra shared-space relationship và binding trước khi xóa instance.
-- Dùng tenant/space-aware authorization trong broker.
-- Không đưa credentials vào log, CLI transcript hoặc output hỗ trợ.
+- Verify owner and consumer from trustworthy context sources.
+- Issue dedicated principals per binding or independently revocable scopes.
+- Separate bind rights from update/deprovision/unshare rights.
+- Audit share/unshare events if the platform provides event or API visibility.
+- Check shared-space relationships and bindings before deleting an instance.
+- Enforce tenant/space-aware authorization inside the broker.
+- Never include credentials in logs, CLI transcripts, or support output.
 
-## 18. Xử lý lỗi và trạng thái không nhất quán
+## 18. Handling Errors and Inconsistent States
 
-Một số tình huống có thể xảy ra:
+Several situations can occur:
 
-| Tình huống | Nguyên nhân có thể | Hướng xử lý |
+| Situation | Possible Cause | Remediation |
 |---|---|---|
-| `cf share-service` bị từ chối | Sharing chưa bật, role thiếu hoặc target space không hợp lệ | Kiểm tra feature flag, foundation version và RBAC |
-| Consumer không nhìn thấy instance | Share relationship chưa được tạo hoặc đang target sai space/org | Kiểm tra `cf target`, owner space và trạng thái share |
-| Bind từ consumer space thất bại | Instance không bindable, plan/policy không phù hợp, context không hợp lệ | Kiểm tra catalog, binding capability và broker logs |
-| Broker cho rằng consumer là owner | Dùng binding context ghi đè provision context | Tách owner metadata và consumer metadata |
-| Unshare không thành công | Còn binding hoặc điều kiện control plane chưa thỏa | Kiểm kê binding, unbind trước nếu cần |
-| Owner deprovision bị lỗi | Instance còn dependency hoặc provider từ chối xóa | Kiểm tra shared spaces/bindings và provider state |
-| Một consumer mất kết nối sau unbind | Credential không được thu hồi/phân phối đúng | Kiểm tra binding record và principal tương ứng |
+| `cf share-service` rejected | Sharing disabled, missing roles, or invalid target space | Check feature flag, foundation version, and RBAC |
+| Consumer cannot see instance | Share relationship not created or targeting wrong space/org | Check `cf target`, owner space, and sharing state |
+| Bind from consumer space fails | Instance not bindable, incompatible plan/policy, invalid context | Check catalog, binding capability, and broker logs |
+| Broker treats consumer as owner | Binding context overwrote provision context | Separate owner metadata and consumer metadata |
+| Unshare fails | Bindings remain or control-plane precondition unmet | Inventory bindings and unbind first if needed |
+| Owner deprovision fails | Instance still has dependencies or provider refuses deletion | Check shared spaces/bindings and provider state |
+| One consumer loses connectivity after unbind | Credentials not revoked/distributed properly | Check binding records and corresponding principals |
 
-Khi Cloud Controller đã thay đổi share relationship nhưng broker chưa có thông tin mới, broker cần xem control plane là nguồn sự thật cho quan hệ chia sẻ. Nếu broker giữ cache, cần TTL/synchronization và cách xử lý khi cache stale.
+When Cloud Controller has updated sharing relationships while the broker lacks fresh data, treat the control plane as the source of truth for sharing relationships. If the broker caches state, enforce TTL/synchronization and handle stale caches cleanly.
 
-## 19. Kiểm thử service instance sharing
+## 19. Testing Service Instance Sharing
 
-Nên tạo một integration test với ít nhất hai space trong cùng organization:
+Create an integration test with at least two spaces in the same organization:
 
-1. Tạo owner space và consumer space.
-2. Tạo service instance trong owner space.
-3. Chia sẻ instance sang consumer space.
-4. Xác minh consumer nhìn thấy instance đã chia sẻ.
-5. Bind một application trong consumer space.
-6. Xác minh broker nhận đúng instance ID và consumer context.
-7. Kiểm tra binding credentials có scope đúng và được lưu riêng.
-8. Tạo binding thứ hai từ một consumer khác và xác minh không dùng chung principal ngoài policy.
-9. Unbind consumer thứ nhất và xác minh consumer thứ hai vẫn hoạt động.
-10. Thử update/deprovision từ consumer space và xác minh bị giới hạn theo RBAC/control plane.
-11. Gỡ binding còn lại, unshare instance và xác minh quan hệ shared-space đã bị xóa.
-12. Deprovision từ owner space và xác minh provider resource được thu hồi.
+1. Create an owner space and a consumer space.
+2. Create a service instance in the owner space.
+3. Share the instance to the consumer space.
+4. Verify the consumer sees the shared instance.
+5. Bind an application in the consumer space.
+6. Verify the broker receives the right instance ID and consumer context.
+7. Verify binding credentials are properly scoped and persisted separately.
+8. Create a second binding from another consumer and verify principals are not shared outside policy.
+9. Unbind the first consumer and verify the second consumer keeps working.
+10. Attempt update/deprovision from the consumer space and verify RBAC/control plane blocks it.
+11. Remove remaining bindings, unshare the instance, and verify the shared-space relationship is gone.
+12. Deprovision from the owner space and verify provider resources are reclaimed.
 
-Ma trận test bổ sung:
+Additional test matrix:
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| User thiếu role ở owner space | Không thể share instance |
-| User thiếu role ở target space | Không thể thực hiện share theo policy |
-| Target space ngoài phạm vi cho phép | Control plane từ chối |
-| Instance không bindable | Không tạo binding chỉ vì đã share |
-| Consumer context khác owner context | Hai context được lưu đúng vai trò |
-| Hai consumer cùng bind | Có hai binding mapping độc lập |
-| Unbind một consumer | Chỉ thu hồi quyền của binding đó |
-| Unshare khi còn binding | Xử lý theo quy tắc nền tảng, không âm thầm bỏ qua binding |
-| Deprovision khi còn shared dependency | Không xóa nhầm instance đang được dùng |
-| Cache share relationship cũ | Có cơ chế refresh/đối soát |
+| User lacks role in owner space | Cannot share instance |
+| User lacks role in target space | Cannot perform share per policy |
+| Target space outside permitted scope | Control plane rejects |
+| Non-bindable instance | Does not allow binding merely because it is shared |
+| Consumer context differs from owner context | Both contexts stored with exact roles |
+| Two consumers bind | Two independent binding mappings exist |
+| Unbind one consumer | Revokes only that binding's permissions |
+| Unshare while bindings remain | Handled per platform rules without silently ignoring bindings |
+| Deprovision while shared dependencies remain | Does not accidentally delete an instance in active use |
+| Stale share relationship cache | Refresh/reconciliation mechanism exists |
 
-## 20. Runbook vận hành share và unshare
+## 20. Share and Unshare Operational Runbook
 
-Một quy trình vận hành có thể áp dụng:
+An operational workflow you can follow:
 
-### Trước khi share
+### Before Sharing
 
-- Xác nhận instance đang hoạt động và thuộc đúng owner space.
-- Xác nhận target space trong cùng phạm vi organization mà foundation hỗ trợ.
-- Kiểm tra plan bindable, network connectivity và policy dữ liệu.
-- Xác nhận người thực hiện có role ở source/target space.
-- Thông báo cho nhóm owner và consumer về trách nhiệm vận hành.
+- Confirm the instance is healthy and in the right owner space.
+- Confirm the target space is within the organizational scope supported by the foundation.
+- Check plan bindability, network connectivity, and data policies.
+- Confirm the operator holds roles in source and target spaces.
+- Notify owner and consumer teams of operational responsibilities.
 
-### Khi share
+### When Sharing
 
-- Target đúng organization và owner space.
-- Chạy `cf share-service SERVICE_INSTANCE -s TARGET_SPACE`.
-- Kiểm tra quan hệ chia sẻ qua CLI/API được foundation hỗ trợ.
-- Chuyển sang target space và xác nhận instance có thể được nhìn thấy.
-- Thực hiện bind bằng tài khoản có quyền phù hợp.
-- Kiểm tra ứng dụng kết nối và audit binding.
+- Target the right organization and owner space.
+- Run `cf share-service SERVICE_INSTANCE -s TARGET_SPACE`.
+- Verify the sharing relationship via foundation-supported CLI/API.
+- Switch to the target space and confirm the instance is visible.
+- Execute binding with an appropriately authorized account.
+- Verify application connectivity and audit the binding.
 
-### Trước khi unshare
+### Before Unsharing
 
-- Liệt kê ứng dụng và binding đang dùng instance ở target space.
-- Phối hợp consumer ngừng sử dụng và unbind.
-- Xác nhận provider principal của các binding đã được thu hồi đúng.
-- Chạy `cf unshare-service SERVICE_INSTANCE -s TARGET_SPACE`.
-- Kiểm tra target space không còn quan hệ chia sẻ.
-- Giữ nguyên owner instance và các shared space khác.
+- List applications and bindings using the instance in the target space.
+- Coordinate with consumers to stop usage and unbind.
+- Confirm provider principals for those bindings were properly revoked.
+- Run `cf unshare-service SERVICE_INSTANCE -s TARGET_SPACE`.
+- Verify the target space no longer holds a sharing relationship.
+- Keep the owner instance and other shared spaces intact.
 
-### Trước khi deprovision
+### Before Deprovisioning
 
-- Xác nhận không còn consumer space cần instance.
-- Gỡ tất cả share relationships theo policy.
-- Kiểm tra binding và operation đang chạy.
-- Deprovision từ owner space bằng quyền hợp lệ.
-- Xác minh provider resource đã được thu hồi và broker mapping được cập nhật.
+- Confirm no consumer spaces still need the instance.
+- Remove all share relationships per policy.
+- Check remaining bindings and in-flight operations.
+- Deprovision from the owner space with valid permissions.
+- Verify provider resources were reclaimed and broker mappings updated.
 
-## 21. Ví dụ xử lý binding trong Spring service broker
+## 21. Example Binding Handling in a Spring Service Broker
 
-Adapter có thể chuẩn hóa request binding thành command nội bộ chứa instance ID và consumer context:
+The adapter can normalize binding requests into an internal command carrying instance ID and consumer context:
 
 ```java
 public record BindConsumerCommand(
@@ -482,7 +482,7 @@ public record BindConsumerCommand(
 }
 ```
 
-Khi xử lý command, use case cần:
+When handling the command, the use case should:
 
 ```java
 public Mono<BindingResult> bind(BindConsumerCommand command) {
@@ -497,40 +497,40 @@ public Mono<BindingResult> bind(BindConsumerCommand command) {
 }
 ```
 
-Đây là ví dụ cấu trúc. Trong triển khai thật, owner space nên được đọc từ instance record đã lưu lúc provision; không lấy lại từ command của consumer. `authorizationPolicy` cần dùng thông tin đã xác thực từ Cloud Foundry adapter hoặc API phù hợp, không chỉ kiểm tra chuỗi GUID có tồn tại.
+This is a structural example. In real implementations, owner space must be read from the instance record persisted during provisioning, never taken from the consumer's command. `authorizationPolicy` must rely on authenticated information from a Cloud Foundry adapter or appropriate API, not merely check whether a GUID string is non-empty.
 
-Nếu Cloud Foundry là nguồn duy nhất quản lý share relationship, broker có thể dựa vào việc control plane đã cho phép bind và chỉ áp dụng các policy nghiệp vụ của riêng broker. Nếu broker có yêu cầu cách ly bổ sung, cần xác minh consumer space qua một nguồn đáng tin cậy trước khi cấp credential.
+If Cloud Foundry is the sole source managing sharing relationships, the broker can rely on the control plane having allowed the bind and enforce only the broker's own business policies. If the broker imposes additional isolation requirements, verify consumer space via a trustworthy source before issuing credentials.
 
-## 22. Checklist thiết kế phân quyền
+## 22. Authorization Design Checklist
 
-Trước khi đưa sharing vào production, hãy xác nhận:
+Before enabling sharing in production, verify:
 
-- [ ] Service instance có một owner space rõ ràng.
-- [ ] Danh sách shared spaces được quản lý theo control plane và có thể đối soát.
-- [ ] Service access/catalog visibility không bị nhầm với instance sharing.
-- [ ] RBAC cho share, bind, unshare, update và deprovision được phân biệt.
-- [ ] Broker lưu owner context và consumer context riêng.
-- [ ] Mỗi binding có mapping và credentials phù hợp consumer.
-- [ ] Unbind thu hồi đúng principal, không ảnh hưởng binding khác.
-- [ ] Unshare không bị xem là deprovision.
-- [ ] Deprovision kiểm tra shared-space dependencies và binding.
-- [ ] Audit ghi nhận consumer space và actor theo chính sách.
-- [ ] Integration test có ít nhất hai space và nhiều consumer.
-- [ ] Runbook xử lý role thiếu, sharing chưa bật, unshare và resource orphan.
+- [ ] The service instance has one clear owner space.
+- [ ] The list of shared spaces is managed by the control plane and reconcilable.
+- [ ] Service access/catalog visibility is not confused with instance sharing.
+- [ ] RBAC for share, bind, unshare, update, and deprovision is clearly separated.
+- [ ] The broker persists owner context and consumer context separately.
+- [ ] Each binding has consumer-appropriate mappings and credentials.
+- [ ] Unbind revokes the exact principal without affecting other bindings.
+- [ ] Unshare is not treated as deprovision.
+- [ ] Deprovision checks shared-space dependencies and bindings.
+- [ ] Audits record consumer space and actor per policy.
+- [ ] Integration tests cover at least two spaces and multiple consumers.
+- [ ] Runbooks handle missing roles, disabled sharing, unsharing, and orphaned resources.
 
-## 23. Trình tự triển khai cho service broker
+## 23. Implementation Sequence for a Service Broker
 
-Khi tích hợp service instance sharing của Cloud Foundry, có thể thực hiện theo trình tự:
+When integrating Cloud Foundry service instance sharing, follow this sequence:
 
-1. Xác nhận foundation hỗ trợ và đã bật service instance sharing.
-2. Kiểm tra RBAC yêu cầu ở owner space và consumer space.
-3. Tạo instance trong owner space và lưu owner context bền vững.
-4. Chia sẻ instance bằng CF CLI/API của foundation.
-5. Bind ứng dụng từ consumer space và kiểm tra request context OSB.
-6. Lưu consumer identity riêng cho từng binding, không ghi đè owner metadata.
-7. Cấp credentials theo nguyên tắc least privilege và binding isolation.
-8. Kiểm thử unbind, unshare và deprovision theo đúng thứ tự lifecycle.
-9. Đối soát share relationship, binding record và provider principals.
-10. Thiết lập audit, monitoring và runbook cho các tình huống RBAC hoặc sharing lỗi.
+1. Confirm the foundation supports and has enabled service instance sharing.
+2. Verify required RBAC in owner space and consumer space.
+3. Create the instance in the owner space and persist owner context durably.
+4. Share the instance using the foundation's CF CLI/API.
+5. Bind applications from consumer spaces and inspect OSB request context.
+6. Store consumer identity per binding without overwriting owner metadata.
+7. Issue credentials following least privilege and binding isolation.
+8. Test unbind, unshare, and deprovision in proper lifecycle order.
+9. Reconcile share relationships, binding records, and provider principals.
+10. Set up auditing, monitoring, and runbooks for RBAC or sharing errors.
 
-Service instance sharing cho phép nhiều space sử dụng cùng một tài nguyên mà vẫn giữ quyền sở hữu và quản lý tập trung. Để triển khai an toàn, Cloud Foundry control plane phải quản lý quan hệ chia sẻ, broker phải tách owner context khỏi consumer context, và mỗi binding phải có quyền/credentials độc lập. Khi phân biệt rõ catalog access, share, bind, unbind và deprovision, nền tảng có thể tái sử dụng tài nguyên mà không mở rộng quyền quá mức hoặc làm gián đoạn consumer khác.
+Service instance sharing lets multiple spaces use one shared resource while keeping centralized ownership and management. To deploy it safely, the Cloud Foundry control plane must manage sharing relationships, the broker must separate owner context from consumer context, and each binding must have independent permissions and credentials. By clearly distinguishing catalog access, share, bind, unbind, and deprovision, platforms can reuse resources without over-granting permissions or disrupting other consumers.

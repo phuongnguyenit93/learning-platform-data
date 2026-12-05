@@ -1,35 +1,35 @@
-# Phạm vi áp dụng chính sách trên từng security chain
+# Scope of Policy Application Across Each Security Chain
 
-> **Chương:** Cấu hình và phiên bản  
+> **Chapter:** Configuration and Versions  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Phạm vi:** Thiết kế, triển khai và kiểm thử phạm vi bảo vệ HTTP/trình duyệt của Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session, xác thực và phân quyền. Bài học bao quát **Servlet/Spring MVC** lẫn **Reactive/WebFlux** với nhiều security chain.  
-> **Định hướng phiên bản:** Lambda DSL ở Spring Security 6.5/7.x; luôn kiểm tra phiên bản thực tế, cách matcher diễn giải path và các API theo dòng Spring Boot đã resolve.
+> **Scope:** Designing, implementing, and testing the scope of Spring Security HTTP/browser protections: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions, authentication, and authorization. This lesson covers both **Servlet/Spring MVC** and **Reactive/WebFlux** with multiple security chains.  
+> **Version guidance:** Lambda DSL in Spring Security 6.5/7.x; always verify actual versions, how matchers interpret paths, and APIs for the resolved Spring Boot line.
 
-## 1. Vì sao phải hiểu phạm vi của từng chain?
+## 1. Why understand the scope of each chain?
 
-Một dịch vụ có API cho SPA/mobile và trang quản trị chạy trong browser:
+A service has an API for SPAs/mobile clients and an admin UI running in a browser:
 
-- `/api/**` sử dụng OAuth2 Resource Server/Bearer JWT; không dựa vào cookie session.
-- `/admin/**` sử dụng form login, cookie/session và CSRF token.
-- `/public/**` công khai nhưng vẫn cần security headers.
-- `/login`, `/logout` và `/error` phục vụ luồng web.
+- `/api/**` uses OAuth2 Resource Server / Bearer JWT; it does not rely on session cookies.
+- `/admin/**` uses form login, cookies/sessions, and CSRF tokens.
+- `/public/**` is open, yet still needs security headers.
+- `/login`, `/logout`, and `/error` serve web flows.
 
-Nếu lập trình viên chỉ tạo một chain `securityMatcher("/api/**")` rồi đặt `anyRequest().authenticated()`, điều đó **không có nghĩa** toàn ứng dụng cần đăng nhập. `/admin/**` nằm ngoài chain ấy; nếu không có chain khác phù hợp, Spring Security không bảo vệ request đó.
+If a developer only creates one chain `securityMatcher("/api/**")` with `anyRequest().authenticated()`, that does **not** mean the whole application requires login. `/admin/**` lies outside that chain; without another matching chain, Spring Security does not protect those requests.
 
-Ngược lại, một API chain có `csrf.disable()` nhưng matcher quá rộng có thể “nuốt” request browser trước khi browser chain được xét. Lúc ấy không chỉ CSRF mà cả CORS, CSP, HSTS, authentication mechanism và session behavior cũng bị áp nhầm.
+Conversely, an API chain with `csrf.disable()` and an overly broad matcher can swallow browser requests before the browser chain is ever considered. When that happens, not only CSRF, but also CORS, CSP, HSTS, authentication mechanisms, and session behavior are misapplied.
 
-**Nguyên tắc:** Security chain xác định tập filter/web-filter được chạy trên request, không chỉ một nhóm URL authorization. Spring Security chọn **chain phù hợp đầu tiên**, không cộng gộp các chain lại.
+**Principle:** A security chain determines the entire set of filters/web filters run on a request, not merely one group of URL authorization rules. Spring Security selects the **first matching chain**, rather than merging chains together.
 
-### Kết quả học tập
+### Learning outcomes
 
-1. Phân biệt rõ chain matcher và rule matcher.
-2. Dự đoán chain qua `@Order` và xử lý ranh giới của `/api/**`.
-3. Cấu hình riêng CSRF/CORS/CSP/HSTS/session trên từng chain theo threat model.
-4. Tạo fallback chain và bảo vệ login/logout, public assets, endpoints quản trị.
-5. Viết cấu hình Servlet và Reactive đúng interface.
-6. Kiểm thử đường vào đúng chain, request bị từ chối và hành vi bảo vệ ở HTTPS/proxy.
+1. Clearly distinguish chain matchers from rule matchers.
+2. Predict chain selection via `@Order` and handle `/api/**` boundaries.
+3. Configure CSRF/CORS/CSP/HSTS/sessions per chain according to threat model.
+4. Create a fallback chain and protect login/logout, public assets, and admin endpoints.
+5. Write Servlet and Reactive configurations using the right interfaces.
+6. Test routing into the intended chain, rejected requests, and protection behavior over HTTPS/proxies.
 
-## 2. Quy trình chọn chain và chọn quyền
+## 2. Chain selection and authorization rule selection flow
 
 ```text
 HTTP request /api/admin/report
@@ -38,35 +38,35 @@ HTTP request /api/admin/report
 Container / ingress / URL normalization
         |
         v
-FilterChainProxy (Servlet) hoặc WebFilterChainProxy (Reactive)
+FilterChainProxy (Servlet) or WebFilterChainProxy (Reactive)
         |
-        +-- @Order(1): Chain API securityMatcher("/api/**") ?
-        |      Có -> chỉ chạy filter của API chain
-        |             -> CORS API, CSRF API, Bearer JWT, headers API
+        +-- @Order(1): API Chain securityMatcher("/api/**") ?
+        |      Yes -> run only the API chain's filters
+        |             -> API CORS, API CSRF, Bearer JWT, API headers
         |             -> authorize /api/admin/** -> SCOPE_admin
         |
-        +-- Nếu không match:
-        +-- @Order(2): Browser chain (match mọi URL còn lại)
-               -> CSRF browser, form login, session, headers browser
+        +-- If no match:
+        +-- @Order(2): Browser chain (matches all remaining URLs)
+               -> browser CSRF, form login, session, browser headers
                -> authorize /admin/** -> ROLE_ADMIN
                -> public URL -> permitAll
-               -> URL khác -> authenticated
+               -> other URLs -> authenticated
 
-Nếu không chain nào match: request không được Spring Security
-bảo vệ bằng những filters của các chain đó.
+If no chain matches: the request is not protected by Spring Security
+using the filters of those chains.
 ```
 
-**Hai lần khớp khác nhau:**
+**Two distinct matching steps:**
 
-| Cấp lựa chọn | Servlet | Reactive | Điều được quyết định |
+| Selection level | Servlet | Reactive | What it decides |
 | --- | --- | --- | --- |
-| **Chọn chain** | `HttpSecurity.securityMatcher(...)` | `ServerHttpSecurity.securityMatcher(ServerWebExchangeMatcher)` | Toàn bộ cơ chế security của chain có tham gia không |
-| **Chọn rule quyền trong chain** | `authorizeHttpRequests(a -> a.requestMatchers(...))` | `authorizeExchange(a -> a.pathMatchers(...))` | Cấp/từ chối quyền truy cập |
-| **Rule còn lại** | `anyRequest()` | `anyExchange()` | Chỉ áp cho request đã vào chain |
-| **Thứ tự chain** | `@Order` | `@Order` | Chain được xét trước |
-| **Thứ tự rule** | Theo thứ tự khai báo | Theo thứ tự khai báo | Rule phù hợp đầu tiên quyết định |
+| **Select chain** | `HttpSecurity.securityMatcher(...)` | `ServerHttpSecurity.securityMatcher(ServerWebExchangeMatcher)` | Whether this chain's entire security mechanism participates |
+| **Select rule within chain** | `authorizeHttpRequests(a -> a.requestMatchers(...))` | `authorizeExchange(a -> a.pathMatchers(...))` | Grant/deny access |
+| **Catch-all rule** | `anyRequest()` | `anyExchange()` | Applies only to requests that entered the chain |
+| **Chain order** | `@Order` | `@Order` | Which chain is evaluated first |
+| **Rule order** | Declaration order | Declaration order | First matching rule decides |
 
-Ví dụ Servlet:
+Servlet example:
 
 ```java
 http
@@ -78,59 +78,59 @@ http
     );
 ```
 
-`anyRequest().authenticated()` trong ví dụ chỉ áp dụng các request **đã match `/api/**`**. Nó không bảo vệ `/admin/report` ở ngoài `/api/**`.
+`anyRequest().authenticated()` in this snippet applies only to requests that **already matched `/api/**`**. It does not protect `/admin/report` outside `/api/**`.
 
-### Thế nào là “first match wins”?
+### What is "first match wins"?
 
-Nếu Chain A có `@Order(1)` và `securityMatcher("/**")`, nó nhận tất cả request trước Chain B `@Order(2)` dù B có matcher `/api/**` cụ thể hơn. Spring Security **không tự chọn chain có pattern cụ thể nhất**. Phải đặt chain hẹp trước fallback chain rộng.
+If Chain A has `@Order(1)` and `securityMatcher("/**")`, it captures every request before Chain B at `@Order(2)` even if Chain B has a more specific `/api/**` matcher. Spring Security **does not automatically pick the chain with the most specific pattern**. Narrow chains must be ordered ahead of broad fallback chains.
 
-Thứ tự rule trong `authorizeHttpRequests` cũng có nghĩa: `requestMatchers("/**").permitAll()` đặt trước `requestMatchers("/admin/**").hasRole("ADMIN")` làm rule admin không còn hiệu lực theo ý định.
+Rule order inside `authorizeHttpRequests` also matters: `requestMatchers("/**").permitAll()` placed before `requestMatchers("/admin/**").hasRole("ADMIN")` renders the admin rule ineffective.
 
-## 3. Nhận diện phạm vi thật của từng lớp phòng vệ
+## 3. Identifying the real scope of each protection layer
 
-| Bảo vệ | Thường được cấu hình ở đâu? | Phạm vi thực sự |
+| Protection | Where is it typically configured? | Actual scope |
 | --- | --- | --- |
-| Authorization HTTP | `authorizeHttpRequests`/`authorizeExchange` | Các rule trong **chain đã chọn** |
-| Form login, HTTP Basic, Resource Server | `formLogin`, `httpBasic`, `oauth2ResourceServer` | Authentication filters trong chain |
-| CSRF | `csrf(...)` và CSRF request matcher | Chain được chọn, rồi matcher method/exception của CSRF |
-| CORS | `cors(...)` cùng `CorsConfigurationSource` | Chain được chọn và URL/origin/method của CORS source |
-| Security headers | `headers(...)` | Response đi qua chain có header writer |
-| CSP | `headers(...contentSecurityPolicy...)` | Response của chain được cấu hình; không phải mặc định toàn ứng dụng |
-| HSTS | Header writer hoặc reverse proxy | Header xuất hiện ở response HTTPS; browser áp chính sách theo **host** |
-| Session/security context | `sessionManagement`, context repository | Cấu hình chain + session infrastructure của container/web stack |
-| Login/logout URLs | Các filter của `formLogin`/`logout` | Chỉ hoạt động nếu request URL vào chain cung cấp endpoint |
-| Strict HTTP firewall | `FilterChainProxy`/`WebFilterChainProxy` | Thường ở mức pipeline bảo mật trước rule, không phải URL authorization |
-| Servlet `web.ignoring()` | `WebSecurityCustomizer` | Request bỏ qua Spring Security filters |
-| Method security | `@EnableMethodSecurity` và method annotations | Quyết định khi gọi method, không thay CSRF/headers/chain |
-| CDN/ingress/TLS | Hạ tầng triển khai | Ngoài Spring Security filter chain |
+| HTTP authorization | `authorizeHttpRequests`/`authorizeExchange` | Rules inside the **selected chain** |
+| Form login, HTTP Basic, Resource Server | `formLogin`, `httpBasic`, `oauth2ResourceServer` | Authentication filters inside the chain |
+| CSRF | `csrf(...)` and CSRF request matchers | Selected chain, then CSRF method/exception matchers |
+| CORS | `cors(...)` with `CorsConfigurationSource` | Selected chain and URL/origin/methods of the CORS source |
+| Security headers | `headers(...)` | Responses passing through a chain with header writers |
+| CSP | `headers(...contentSecurityPolicy...)` | Responses of the configured chain; not an app-wide default |
+| HSTS | Header writer or reverse proxy | Emitted on HTTPS responses; browsers enforce policy by **host** |
+| Session/security context | `sessionManagement`, context repository | Chain config + container/web-stack session infrastructure |
+| Login/logout URLs | `formLogin`/`logout` filters | Work only if request URLs route into the chain providing those endpoints |
+| Strict HTTP firewall | `FilterChainProxy`/`WebFilterChainProxy` | Usually pipeline-level before rules, not URL authorization |
+| Servlet `web.ignoring()` | `WebSecurityCustomizer` | Requests bypass Spring Security filters |
+| Method security | `@EnableMethodSecurity` and method annotations | Checked at method invocation; does not replace CSRF/headers/chains |
+| CDN/ingress/TLS | Deployment infrastructure | Outside the Spring Security filter chain |
 
-Không nên gọi mọi cơ chế “global”. Một request chỉ vào API chain sẽ **không tự nhận CSP của browser chain**. Ngược lại, HTTP firewall hay ingress không trở thành per-chain chỉ vì nó bảo vệ URL.
+Do not call every mechanism "global." A request routed solely into an API chain will **not automatically receive the browser chain's CSP**. Conversely, an HTTP firewall or ingress does not become per-chain merely because it guards URLs.
 
-### `permitAll()` không phải `web.ignoring()`
+### `permitAll()` is not `web.ignoring()`
 
-`permitAll()` bỏ qua yêu cầu authorization nhưng request vẫn đi qua Spring Security chain và có thể được xử lý bởi CSRF, CORS và header writers tương ứng. `web.ignoring()` của Servlet bỏ qua cả Security filter chain; nếu Spring Security vốn ghi `X-Content-Type-Options`, CSP hoặc HSTS cho asset, các header đó có thể không còn. Với public assets, ưu tiên `permitAll()` khi cần bảo vệ ở mức headers.
+`permitAll()` skips the authorization requirement while keeping requests inside the Spring Security chain so CSRF, CORS, and header writers still run. Servlet's `web.ignoring()` bypasses the entire Security filter chain; if Spring Security wrote `X-Content-Type-Options`, CSP, or HSTS for an asset, those headers disappear. For public assets, prefer `permitAll()` when header-level protection is desired.
 
-## 4. Phân tích yêu cầu: API Bearer và browser cookie
+## 4. Requirements analysis: Bearer API vs. browser cookies
 
-Trước khi tách chain, viết một bảng hợp đồng bảo mật:
+Before splitting chains, write a security contract table:
 
-| Nhóm endpoint | Auth | Quyền | CSRF | CORS | Session/headers |
+| Endpoint group | Auth | Permission | CSRF | CORS | Session/headers |
 | --- | --- | --- | --- | --- | --- |
-| GET `/api/public/**` | Không bắt buộc | `permitAll` chỉ cho GET | Theo API threat model | SPA origin | API response policy |
-| `/api/admin/**` | Bearer JWT | `SCOPE_admin` | Không yêu cầu nếu **Bearer-only thật sự** | SPA origin | Stateless |
-| `/api/**` còn lại | Bearer JWT | Authenticated | Như trên | SPA origin | Stateless |
-| `/public/**` | Có thể ẩn danh | `permitAll` | POST vẫn có CSRF nếu cookie/session | Browser origin | Browser CSP và headers |
-| `/admin/**` | Form login | `ROLE_ADMIN` | Bật | Browser origin | Cookie/session |
-| `/login` và `/logout` | Form login/session | Theo flow | Bật cho các POST phù hợp | Browser origin | Login/logout trong browser chain |
-| URL còn lại | Browser hoặc client phù hợp | Authenticated/deny rõ ràng | Theo fallback | Theo fallback | Không lọt khỏi Security |
+| GET `/api/public/**` | Optional | `permitAll` for GET only | Per API threat model | SPA origin | API response policy |
+| `/api/admin/**` | Bearer JWT | `SCOPE_admin` | Not required if **truly Bearer-only** | SPA origin | Stateless |
+| Remaining `/api/**` | Bearer JWT | Authenticated | Same as above | SPA origin | Stateless |
+| `/public/**` | Anonymous allowed | `permitAll` | POST still needs CSRF if cookie/session | Browser origin | Browser CSP and headers |
+| `/admin/**` | Form login | `ROLE_ADMIN` | Enabled | Browser origin | Cookie/session |
+| `/login` and `/logout` | Form login/session | Per flow | Enabled for applicable POSTs | Browser origin | Login/logout inside browser chain |
+| Remaining URLs | Suitable browser or client | Explicit authenticated/deny | Per fallback | Per fallback | Never escape Security |
 
-**Điều kiện:** Việc tắt CSRF trong API chain ở bài này chỉ hợp lý khi API **không dựa vào credential tự động gắn bởi trình duyệt** (session cookie hoặc HTTP Basic trình duyệt tự gửi). Không suy từ chữ REST hoặc JWT rằng toàn bộ ứng dụng đều miễn CSRF. Nếu API vẫn chấp nhận cookie, giữ CSRF hoặc phân luồng authentication theo thiết kế có kiểm thử.
+**Condition:** Disabling CSRF in the API chain here is only justified when the API **does not rely on credentials automatically attached by browsers** (session cookies or browser-cached HTTP Basic). Never infer from the words REST or JWT that the whole app is exempt from CSRF. If the API still accepts cookies, keep CSRF or separate authentication flows with thorough tests.
 
-## 5. Servlet: tạo hai `SecurityFilterChain` với phạm vi độc lập
+## 5. Servlet: creating two `SecurityFilterChain` beans with independent scope
 
-Ví dụ Spring MVC/Servlet dưới đây có hai chain: API Bearer JWT với `STATELESS`, browser form login có CSRF. Để chạy production cần `spring-security-oauth2-resource-server`, JWT decoder/issuer cấu hình đúng, các controller và nguồn user cho form login.
+The Spring MVC/Servlet example below defines two chains: a Bearer JWT API with `STATELESS`, and a form-login browser chain with CSRF. Running in production requires `spring-security-oauth2-resource-server`, a properly configured JWT decoder/issuer, controllers, and a user source for form login.
 
-### 5.1. Cấu hình chain theo Lambda DSL
+### 5.1. Chain configuration in the Lambda DSL
 
 ```java
 package com.example.security.servlet;
@@ -166,7 +166,7 @@ public class ServletMultiChainSecurity {
                 .anyRequest().authenticated()
             )
             .cors(cors -> cors.configurationSource(apiCors))
-            // CHỈ dành cho API Bearer-only, không auth cookie/browser:
+            // ONLY for Bearer-only APIs without auth cookies/browser sessions:
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
@@ -193,7 +193,7 @@ public class ServletMultiChainSecurity {
             throws Exception {
 
         http
-            // Không có securityMatcher -> fallback cho mọi URL còn lại
+            // No securityMatcher -> fallback for all remaining URLs
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/", "/login", "/error", "/public/**")
                     .permitAll()
@@ -217,20 +217,20 @@ public class ServletMultiChainSecurity {
 }
 ```
 
-**Sáu điều cần ghi nhớ:**
+**Six key takeaways:**
 
-1. API chain chỉ match `/api/**`; `/admin/**` và `/login` được browser fallback nhận.
-2. `@Order(1)` được xét trước `@Order(2)`. Fallback không có matcher hẹp.
-3. `SCOPE_admin` của JWT khác `ROLE_ADMIN` của browser form. Hai authentication mechanisms không tự kết hợp.
-4. `csrf.disable()` có phạm vi chain API; browser chain vẫn yêu cầu CSRF token cho unsafe methods.
-5. `SessionCreationPolicy.STATELESS` chỉ áp trên API chain và không tự biến toàn bộ ứng dụng thành stateless.
-6. CORS, CSP, login/logout và session được cấu hình riêng. API chain không kế thừa browser CSP.
+1. The API chain matches only `/api/**`; `/admin/**` and `/login` go to the browser fallback.
+2. `@Order(1)` runs before `@Order(2)`. The fallback has no narrow matcher.
+3. JWT's `SCOPE_admin` differs from browser form's `ROLE_ADMIN`. The two authentication mechanisms do not automatically combine.
+4. `csrf.disable()` is scoped to the API chain; the browser chain still requires CSRF tokens on unsafe methods.
+5. `SessionCreationPolicy.STATELESS` applies only to the API chain and does not automatically make the whole app stateless.
+6. CORS, CSP, login/logout, and sessions are configured separately. The API chain does not inherit the browser CSP.
 
-Không đưa `csrf.disable()` vào browser chain chỉ để xử lý POST 403. Hãy xem token, cookie, login/logout và CSRF request handler của đúng phiên bản.
+Never put `csrf.disable()` into the browser chain just to get past a POST 403. Inspect tokens, cookies, login/logout, and the CSRF request handler for your exact version.
 
-### 5.2. Hai nguồn CORS, chỉ định tường minh theo chain
+### 5.2. Two CORS sources, assigned explicitly per chain
 
-Với nhiều `CorsConfigurationSource`, Spring Security có thể không biết phải chọn nguồn nào. Mỗi chain nên nhận đúng source bằng `cors.configurationSource(...)`. Ví dụ **Servlet**:
+With multiple `CorsConfigurationSource` beans, Spring Security may not know which one to pick. Each chain should receive its source explicitly via `cors.configurationSource(...)`. **Servlet** example:
 
 ```java
 package com.example.security.servlet;
@@ -276,68 +276,68 @@ class ServletCorsSources {
 }
 ```
 
-Ở đây `UrlBasedCorsConfigurationSource` thuộc package `org.springframework.web.cors`, **không phải** package reactive. API preflight chỉ nhận origin `https://spa.example.com`; browser preflight, nếu có, dùng `https://web.example.com`. Source browser đăng ký `/**` không “lan” vào API chain, vì chính API chain dùng source riêng.
+Here `UrlBasedCorsConfigurationSource` is from `org.springframework.web.cors`, **not** the reactive package. API preflights accept only `https://spa.example.com`; browser preflights, if any, use `https://web.example.com`. Even though the browser source registers `/**`, it does not bleed into the API chain because the API chain uses its own explicit source.
 
-`allowCredentials(false)` không làm JWT mất hiệu lực trên non-browser clients; Bearer token vẫn được Resource Server xác minh. Với browser gửi header `Authorization`, origin phải được phép và preflight `Access-Control-Allow-Headers` cần hỗ trợ `Authorization`.
+`allowCredentials(false)` does not break JWTs on non-browser clients; Bearer tokens are still verified by the Resource Server. For browsers sending an `Authorization` header, the origin must be allowed and preflight `Access-Control-Allow-Headers` must permit `Authorization`.
 
-### 5.3. Tình huống ba chain: API, admin riêng và fallback
+### 5.3. Three-chain scenario: API, dedicated admin, and fallback
 
-Nếu `/admin/**` cần authentication entry point/CSP khác phần web còn lại, có thể tạo một chain riêng:
+If `/admin/**` requires a different authentication entry point or CSP from the rest of the web app, you can add a dedicated chain:
 
 ```text
 @Order(1)  /api/**       Bearer-only API
-@Order(2)  /admin/**     Admin form/session, CSRF, CSP chặt
-@Order(3)  fallback     Public + web còn lại
+@Order(2)  /admin/**     Admin form/session, CSRF, strict CSP
+@Order(3)  fallback     Public + remaining web
 ```
 
-Nhưng lúc này cần quyết định **login/logout URL thuộc chain nào**. `/login` ở ngoài `/admin/**` nên form login filter trong admin chain không tự xử lý `POST /login`. Có thể đặt form login tại `/admin/login` và tự cung cấp GET login page, hoặc duy trì flow login ở fallback có thiết kế session/authentication rõ ràng. Việc tách thêm chain phải tạo **lợi ích bảo mật đủ lớn** để bù phức tạp về URL, CORS, CSRF và session.
+At that point, you must decide **which chain owns the login/logout URLs**. `/login` lies outside `/admin/**`, so a form login filter inside the admin chain will not automatically handle `POST /login`. You can place form login at `/admin/login` and serve the GET login page yourself, or keep login in the fallback with a clearly designed session/authentication setup. Adding another chain should deliver enough **security benefit** to justify the added URL, CORS, CSRF, and session complexity.
 
-## 6. Dự đoán chain cho các request cụ thể
+## 6. Predicting the matched chain for concrete requests
 
-Với hai chain ở mục 5:
+With the two chains from section 5:
 
-| Request | Chain | Kỳ vọng về bảo mật |
+| Request | Chain | Security expectation |
 | --- | --- | --- |
-| GET `/api/public/ping`, không JWT | API | GET public được phép, vẫn chịu CORS/headers API |
-| POST `/api/public/ping`, không JWT | API | Rule GET public không áp; cần auth theo `anyRequest` |
-| GET `/api/orders`, không JWT | API | Thường 401 với Bearer entry point |
-| GET `/api/admin/report`, scope thiếu | API | Thường 403 |
-| GET `/api/admin/report`, `SCOPE_admin` | API | Qua authorization, tùy handler |
-| POST `/api/orders`, JWT hợp lệ | API | Theo threat model không cần CSRF, vẫn cần auth/quyền |
-| GET `/public/help`, không login | Browser | Public, vẫn có security headers của browser |
-| GET `/admin/report`, USER | Browser | 403 vì thiếu `ROLE_ADMIN` |
-| POST `/orders`, user login, thiếu token | Browser | 403 do CSRF |
-| POST `/orders`, user login, token đúng | Browser | Qua CSRF; quyền và handler xét tiếp |
+| GET `/api/public/ping`, no JWT | API | Public GET allowed; still subject to API CORS/headers |
+| POST `/api/public/ping`, no JWT | API | Public GET rule does not apply; auth required by `anyRequest` |
+| GET `/api/orders`, no JWT | API | Usually 401 with Bearer entry point |
+| GET `/api/admin/report`, missing scope | API | Usually 403 |
+| GET `/api/admin/report`, `SCOPE_admin` | API | Passes authorization, depends on handler |
+| POST `/api/orders`, valid JWT | API | No CSRF required per threat model; auth/permission still checked |
+| GET `/public/help`, logged out | Browser | Public, still receives browser security headers |
+| GET `/admin/report`, USER | Browser | 403 due to missing `ROLE_ADMIN` |
+| POST `/orders`, logged-in user, missing token | Browser | 403 due to CSRF |
+| POST `/orders`, logged-in user, valid token | Browser | Passes CSRF; authorization and handler evaluated next |
 | GET `/login` | Browser | Form login endpoint/template |
-| POST `/login`, thiếu token | Browser | Bị CSRF từ chối |
-| POST `/logout`, có token hợp lệ | Browser | Logout filter xử lý |
-| GET `/unknown`, không login | Browser | Không bị lọt khỏi Spring Security |
+| POST `/login`, missing token | Browser | Rejected by CSRF |
+| POST `/logout`, valid token | Browser | Handled by logout filter |
+| GET `/unknown`, logged out | Browser | Does not escape Spring Security |
 
-Status cuối cùng có thể là 200, 201, 204, 302, 401, 403 hoặc 404 tùy endpoint, entry point và authentication state. **Không chỉ kiểm tra HTTP status**; nên kiểm tra selected chain, quyền, headers và CSRF riêng để biết vì sao request được cho phép hoặc bị từ chối.
+The final HTTP status may be 200, 201, 204, 302, 401, 403, or 404 depending on endpoints, entry points, and authentication state. **Do not inspect only the HTTP status**; verify the matched chain, permissions, headers, and CSRF separately to understand why a request was allowed or denied.
 
-## 7. Phạm vi chính sách khi dùng `permitAll`, `denyAll` và fallback
+## 7. Policy scope with `permitAll`, `denyAll`, and fallback chains
 
-### `permitAll` cho public asset
+### `permitAll` for public assets
 
-`permitAll()` chỉ cho qua bước authorization. CSRF tiếp tục kiểm tra unsafe methods nếu chain yêu cầu; các security headers mặc định hoặc CSP tùy chỉnh vẫn có thể được ghi. Vì vậy `GET /public/logo.svg` công khai không đồng nghĩa “bypass tất cả bảo vệ”.
+`permitAll()` only skips authorization. CSRF continues checking unsafe methods if the chain requires it; default security headers or custom CSP can still be written. Thus public `GET /public/logo.svg` does not mean "bypass all protection."
 
-### `denyAll` tại fallback
+### `denyAll` in the fallback
 
-Một hệ thống API-only có thể đặt fallback `anyRequest().denyAll()` để từ chối mọi route ngoài danh sách đã biết. Khi có browser form login, fallback cần cho phép chính xác `/login`, `/error` và những URL thực sự cần thiết trước `denyAll`, nếu không flow bị khóa. `denyAll` có hiệu lực **chỉ khi request vào fallback chain**.
+An API-only system can set fallback `anyRequest().denyAll()` to reject every route outside known prefixes. When browser form login is present, the fallback must permit exact `/login`, `/error`, and genuinely needed URLs ahead of `denyAll`, or the flow breaks. `denyAll` takes effect **only when a request reaches the fallback chain**.
 
-### HTTP method và thứ tự
+### HTTP method and ordering
 
-`requestMatchers(HttpMethod.GET, "/api/public/**").permitAll()` chỉ mở GET. `POST` cùng URL đi đến rule tiếp theo, nhưng vẫn chịu CSRF hoặc xác thực tùy chain. Đừng đặt `requestMatchers("/**").permitAll()` trước các rule admin rồi kỳ vọng rule cụ thể được ưu tiên tự động.
+`requestMatchers(HttpMethod.GET, "/api/public/**").permitAll()` opens only GET. A `POST` to the same URL moves on to subsequent rules and remains subject to CSRF or authentication per the chain. Never place `requestMatchers("/**").permitAll()` ahead of admin rules expecting specific rules to win automatically.
 
-### Chain hẹp phải có fallback
+### A narrow chain must have a fallback
 
-Chỉ có `securityMatcher("/api/**")` mà không có chain nào khác có thể để `/admin/**`, `/login` và `/actuator/**` không được Spring Security bảo vệ. Khi tự tạo custom chain, **không trông chờ Spring Boot luôn sinh fallback security chain**. Hãy kiểm tra cả application context/management context, nhất là khi Actuator chạy cổng riêng.
+Having only `securityMatcher("/api/**")` with no other chain can leave `/admin/**`, `/login`, and `/actuator/**` unprotected by Spring Security. When defining custom chains, **do not assume Spring Boot always generates a fallback security chain**. Check both the application context and management context, especially when Actuator runs on a separate port.
 
-## 8. Reactive/WebFlux: phạm vi tương đương, API khác Servlet
+## 8. Reactive/WebFlux: equivalent scope, different APIs from Servlet
 
-WebFlux dùng `ServerHttpSecurity`, `SecurityWebFilterChain` và `ServerWebExchangeMatcher`. Có thể xây cùng mô hình API Bearer + browser fallback nhưng **không tái sử dụng** các bean Servlet.
+WebFlux uses `ServerHttpSecurity`, `SecurityWebFilterChain`, and `ServerWebExchangeMatcher`. You can build the same Bearer API + browser fallback pattern, yet **never reuse** Servlet beans.
 
-### 8.1. Hai `SecurityWebFilterChain` riêng biệt
+### 8.1. Two separate `SecurityWebFilterChain` beans
 
 ```java
 package com.example.security.reactive;
@@ -420,13 +420,13 @@ public class ReactiveMultiChainSecurity {
 }
 ```
 
-- `ServerWebExchangeMatchers.pathMatchers` chọn **chain**, còn `pathMatchers` bên trong `authorizeExchange` quyết định **authorization**.
-- `NoOpServerSecurityContextRepository` thể hiện ý định không lưu SecurityContext vào WebSession cho API Bearer. Nó không cấm các component khác sử dụng `WebSession`.
-- Form login Reactive có cơ chế `WebSession` và `ServerSecurityContextRepository` của WebFlux, không phải `HttpSession`.
-- CSRF Reactive dùng `CsrfWebFilter` và `ServerCsrfTokenRepository`. Với browser session cần lưu/lấy token và xử lý token lifecycle theo phiên bản.
-- Test `mockJwt()` không thay việc tích hợp JWT decoder/issuer thực trong production.
+- `ServerWebExchangeMatchers.pathMatchers` selects the **chain**, while `pathMatchers` inside `authorizeExchange` decides **authorization**.
+- `NoOpServerSecurityContextRepository` expresses the intent not to store `SecurityContext` in `WebSession` for the Bearer API. It does not prohibit other components from using `WebSession`.
+- Reactive form login uses WebFlux's `WebSession` and `ServerSecurityContextRepository`, not `HttpSession`.
+- Reactive CSRF uses `CsrfWebFilter` and `ServerCsrfTokenRepository`. For browser sessions, handle token storage/retrieval and version-specific token lifecycles properly.
+- `mockJwt()` in tests does not replace wiring a real JWT decoder/issuer in production.
 
-### 8.2. Hai CORS source riêng của WebFlux
+### 8.2. Two separate WebFlux CORS sources
 
 ```java
 package com.example.security.reactive;
@@ -472,25 +472,25 @@ class ReactiveCorsSources {
 }
 ```
 
-`UrlBasedCorsConfigurationSource` của WebFlux thuộc `org.springframework.web.cors.reactive`; loại Servlet thuộc `org.springframework.web.cors`. Chúng trùng tên nhưng không thay thế nhau. Những ví dụ Servlet và Reactive trong bài **phải chạy ở hai ứng dụng độc lập**, không đăng ký mọi bean vào cùng một context rồi kỳ vọng hai stacks xử lý request song song.
+WebFlux's `UrlBasedCorsConfigurationSource` lives in `org.springframework.web.cors.reactive`; Servlet's lives in `org.springframework.web.cors`. They share a name, not interchangeability. The Servlet and Reactive examples in this lesson **must run in two independent applications**; do not register all beans in one context expecting both stacks to handle requests in parallel.
 
-## 9. CSRF là một lớp chọn request *bên trong chain*
+## 9. CSRF is a request-selection layer *inside a chain*
 
-### 9.1. CSRF và authorization khác nhau
+### 9.1. CSRF and authorization are distinct
 
-Một endpoint `POST /public/feedback` dùng form không yêu cầu đăng nhập vẫn có thể phải gửi CSRF token nếu nó nằm trong browser chain với CSRF bật. `permitAll()` không thay đổi yêu cầu CSRF.
+An endpoint `POST /public/feedback` serving an unauthenticated form may still require a CSRF token if it lives in a browser chain with CSRF enabled. `permitAll()` does not alter CSRF requirements.
 
-Ở chain API Bearer-only, ví dụ dùng `csrf(csrf -> csrf.disable())`. Nếu API vẫn nhận session cookie/credential browser tự gửi, đây có thể là lỗ hổng; phải thiết kế lại thay vì sao chép ngoại lệ. Không kết luận “đó là REST API nên không cần CSRF”.
+In the Bearer-only API chain, the example uses `csrf(csrf -> csrf.disable())`. If the API still accepts session cookies or browser-auto-sent credentials, that creates a vulnerability; redesign instead of blindly copying the exception. Never conclude "it's a REST API so it doesn't need CSRF."
 
-### 9.2. Ba lựa chọn khác nhau
+### 9.2. Three distinct options
 
-**Giữ CSRF mặc định ở browser:**
+**Keep default CSRF on the browser chain:**
 
 ```java
 http.csrf(Customizer.withDefaults());
 ```
 
-**Bỏ qua đúng một webhook Servlet được xác thực bằng chữ ký độc lập:**
+**Exclude a single Servlet webhook authenticated with an independent signature:**
 
 ```java
 http.csrf(csrf -> csrf
@@ -498,7 +498,7 @@ http.csrf(csrf -> csrf
 );
 ```
 
-**Tắt ở chain Bearer-only đã được đánh giá:**
+**Disable on an evaluated Bearer-only chain:**
 
 ```java
 http
@@ -506,47 +506,47 @@ http
     .csrf(csrf -> csrf.disable());
 ```
 
-Đây là **ba phương án thiết kế độc lập**, không đặt cả ba liên tiếp trong một chain. Webhook phải kiểm tra chữ ký/HMAC, timestamp và chống replay; miễn CSRF không có nghĩa cho phép anonymous thực thi tùy ý.
+These are **three independent design choices**; do not stack all three sequentially in one chain. Webhooks must verify signatures/HMAC, timestamps, and replay protection; CSRF exemption does not allow arbitrary anonymous execution.
 
-Ngoài chain matcher còn có **CSRF request matcher**. Với CSRF mặc định, HTTP methods an toàn như GET, HEAD, OPTIONS, TRACE không yêu cầu token; POST/PUT/PATCH/DELETE thường cần token. Một POST có user hợp lệ có thể bị 403 do CSRF, không phải do role.
+In addition to the chain matcher, there is a **CSRF request matcher**. Under default CSRF, safe HTTP methods like GET, HEAD, OPTIONS, and TRACE do not require tokens; POST/PUT/PATCH/DELETE generally do. A POST from an authenticated user can return 403 due to CSRF rather than roles.
 
 ```text
 POST /orders
    |
    v
-Chọn Browser chain
+Select Browser chain
    |
    v
-CSRF filter có được cài ở chain không?
+Is the CSRF filter installed in the chain?
    |
    v
-Request matcher của CSRF yêu cầu token?
+Does the CSRF request matcher require a token?
    |
-   +-- Có: token thiếu/sai -> 403
-   |        token hợp lệ -> tiếp tục authentication/authorization
+   +-- Yes: missing/invalid token -> 403
+   |        valid token -> proceed to authentication/authorization
    |
-   +-- Không: tiếp tục các bước khác
+   +-- No: continue to remaining steps
 ```
 
-Spring Security 6+ sử dụng deferred token và bảo vệ BREACH, vì vậy SPA cookie/session cần đúng cơ chế nhận token, nhất là sau login/logout. Cấu hình CSRF phải được kiểm thử theo phiên bản và client thực tế, không chỉ dựa vào việc `csrf(Customizer.withDefaults())` có xuất hiện trong code.
+Spring Security 6+ uses deferred tokens and BREACH protection, so cookie/session SPAs need the right token-retrieval mechanism, especially after login/logout. Verify CSRF behavior for your exact version and real client rather than assuming `csrf(Customizer.withDefaults())` in source code covers everything.
 
-## 10. CORS theo chain: phải tính tới preflight
+## 10. Per-chain CORS: account for preflights
 
-### 10.1. Bảng origin và phạm vi
+### 10.1. Origin and scope matrix
 
-| Request | Chain | Origin | Quyết định CORS dự kiến |
+| Request | Chain | Origin | Expected CORS decision |
 | --- | --- | --- | --- |
-| OPTIONS `/api/orders` | API | `https://spa.example.com` | Được xét theo API allowlist |
-| OPTIONS `/api/orders` | API | `https://web.example.com` | Không tự được phép vì browser chain cho phép origin này |
-| OPTIONS `/admin/report` | Browser | `https://web.example.com` | Theo browser allowlist |
-| OPTIONS `/admin/report` | Browser | `https://spa.example.com` | Không tự có quyền credentialed CORS |
-| GET `/public/help` không `Origin` | Browser | Không có | Không cần `Access-Control-Allow-Origin` vô điều kiện |
+| OPTIONS `/api/orders` | API | `https://spa.example.com` | Evaluated against API allowlist |
+| OPTIONS `/api/orders` | API | `https://web.example.com` | Not automatically permitted just because browser chain allows it |
+| OPTIONS `/admin/report` | Browser | `https://web.example.com` | Evaluated against browser allowlist |
+| OPTIONS `/admin/report` | Browser | `https://spa.example.com` | Does not automatically get credentialed CORS |
+| GET `/public/help` without `Origin` | Browser | None | No unconditional `Access-Control-Allow-Origin` needed |
 
-CORS là chính sách do browser thực thi; client `curl`/mobile không bị giới hạn bởi trình duyệt CORS. Server vẫn phải xác thực và phân quyền mọi request nhạy cảm.
+CORS is enforced by browsers; `curl`/mobile clients are not restricted by browser CORS. The server must still authenticate and authorize every sensitive request.
 
-### 10.2. OPTIONS dễ rơi ngoài chain
+### 10.2. OPTIONS requests easily fall outside the intended chain
 
-Preflight thường không có session cookie:
+Preflights usually lack session cookies:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -556,58 +556,58 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Cần để CORS được xử lý trước authentication phù hợp. Nếu chain chỉ chọn method POST (thay vì chọn path `/api/**` không giới hạn method), preflight OPTIONS có thể rơi sang chain khác và không nhận CORS source của API.
+Ensure CORS runs before authentication as appropriate. If a chain matches only method POST (instead of path `/api/**` across all methods), `OPTIONS` preflights can fall through to another chain and miss the API's CORS source.
 
-Đừng dùng `requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()` như cách thay thế toàn bộ cấu hình CORS. Browser vẫn cần allow-origin, allow-methods, allow-headers và credentials policy tương ứng.
+Do not use `requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()` as a wholesale replacement for CORS configuration. Browsers still require matching allow-origin, allow-methods, allow-headers, and credentials policies.
 
-### 10.3. CORS ngoài chain
+### 10.3. CORS outside the chain
 
-CORS còn có thể được xử lý ở Spring MVC, WebFlux router, một Servlet `CorsFilter`/Reactive `CorsWebFilter` global hoặc reverse proxy. Nếu nhiều lớp cùng ghi header, response có thể có giá trị `Access-Control-Allow-Origin` trùng lặp, cache sai theo `Origin` hoặc policy trái ngược. Hãy xác định một nguồn policy đáng tin và kiểm thử qua đường HTTP public.
+CORS can also be handled in Spring MVC, WebFlux routers, a global Servlet `CorsFilter`/Reactive `CorsWebFilter`, or a reverse proxy. If multiple layers emit headers, responses may contain duplicate `Access-Control-Allow-Origin` values, mis-cached responses across origins, or conflicting policies. Establish a single authoritative policy source and test over public HTTP.
 
-Khi CORS response thay đổi theo Origin, cần quan sát `Vary` phù hợp để cache không chia sẻ nhầm response giữa origin khác nhau. `allowCredentials=true` không được kết hợp với wildcard `*` trong `Access-Control-Allow-Origin`.
+When CORS responses vary by `Origin`, verify appropriate `Vary` headers so caches do not leak one origin's response to another. `allowCredentials=true` must never be combined with wildcard `*` in `Access-Control-Allow-Origin`.
 
-## 11. Security headers, CSP và HSTS theo chain
+## 11. Security headers, CSP, and HSTS per chain
 
-### 11.1. CSP và các header writer
+### 11.1. CSP and header writers
 
-Spring Security quản lý những security headers mặc định như cache control, `X-Content-Type-Options: nosniff`, frame options và HSTS trên HTTPS (tùy phiên bản/cấu hình). **CSP không được Spring Security thêm mặc định**; ứng dụng tự đưa ra policy.
+Spring Security manages default security headers such as cache control, `X-Content-Type-Options: nosniff`, frame options, and HTTPS HSTS (per version/config). **CSP is not added by default by Spring Security**; the application provides its own policy.
 
-| Response | Chain | CSP ví dụ |
+| Response | Chain | Example CSP |
 | --- | --- | --- |
 | GET `/api/public/ping` | API | `default-src 'none'; frame-ancestors 'none'` |
-| GET `/api/admin/report` | API | Cùng API CSP |
+| GET `/api/admin/report` | API | Same API CSP |
 | GET `/public/help` | Browser | `default-src 'self'; object-src 'none'; frame-ancestors 'none'` |
-| GET `/admin/report` | Browser | Cùng browser CSP |
-| Asset do CDN phục vụ riêng | Không qua Spring Security app | Cần policy ở CDN/edge nếu cần |
-| Servlet URL `web.ignoring()` | Bỏ qua Spring Security | Không nhận headers do Spring Security viết |
+| GET `/admin/report` | Browser | Same browser CSP |
+| Asset served separately by CDN | Bypasses Spring Security app | Needs policy at CDN/edge if desired |
+| Servlet URL in `web.ignoring()` | Bypasses Spring Security | Receives no Spring Security headers |
 
-Với SPA do CDN phục vụ, CSP `connect-src` trên response **trang HTML** cần cho phép API origin nếu giao diện gọi API khác origin. CSP gắn vào response JSON của API không thay thế CSP của trang HTML do CDN cung cấp.
+For CDN-served SPAs, CSP `connect-src` on the **HTML document** response must permit the API origin if the UI calls a cross-origin API. CSP attached to JSON API responses does not replace CSP on HTML pages served by the CDN.
 
-### 11.2. HSTS: cấu hình theo chain nhưng browser nhớ theo host
+### 11.2. HSTS: configured per chain, remembered per host by browsers
 
-HSTS `Strict-Transport-Security` được đưa vào **HTTPS response** theo cấu hình bảo vệ. Tuy nhiên, sau khi được browser ghi nhớ, HSTS áp dụng ở **mức hostname** (và có thể mọi subdomain), không phải chỉ riêng `/api/**` hay `/admin/**`.
+`Strict-Transport-Security` is added to **HTTPS responses** according to protection config. However, once remembered by a browser, HSTS applies at the **hostname level** (and optionally all subdomains), not separately to `/api/**` vs. `/admin/**`.
 
-Điều này tạo một yêu cầu vận hành: nếu API và browser cùng hostname, tránh cấu hình max-age/includeSubDomains khác nhau giữa các chain. Có thể quản lý HSTS tập trung tại edge hoặc đảm bảo policy nhất quán trên các chain; phải kiểm tra HTTPS public khi TLS terminate ở proxy.
+This creates an operational requirement: if API and browser share a hostname, avoid conflicting `max-age`/`includeSubDomains` settings across chains. You can centralize HSTS at the edge or keep policies consistent across chains; always verify over public HTTPS when TLS terminates at a proxy.
 
-Không bật `includeSubDomains` hoặc `preload` tùy tiện. HSTS trên `http://localhost:8080` không xuất hiện không chứng minh sản phẩm public HTTPS thiếu HSTS.
+Do not enable `includeSubDomains` or `preload` casually. Missing HSTS on `http://localhost:8080` does not prove public HTTPS production lacks HSTS.
 
-### 11.3. Header mất khi chain không match
+### 11.3. Headers disappearing when no chain matches
 
-Một response có `X-Content-Type-Options` không đủ chứng minh authorization đúng, vì proxy cũng có thể thêm header. Ngược lại, nếu một URL không nhận CSP mong đợi, có thể request vào **chain khác**, bị `web.ignoring()` hoặc được CDN phục vụ trực tiếp. Dùng kết hợp request log, role tests và đối chiếu response để chẩn đoán.
+Seeing `X-Content-Type-Options` in a response does not prove authorization ran properly, since a proxy can also add headers. Conversely, if a URL lacks an expected CSP, the request may have hit a **different chain**, been excluded via `web.ignoring()`, or been served directly by a CDN. Combine request logs, role tests, and response checks to diagnose.
 
-## 12. Session, login/logout và authentication entry points
+## 12. Sessions, login/logout, and authentication entry points
 
-### 12.1. Stateful và stateless
+### 12.1. Stateful and stateless
 
-Ở Servlet, API chain có thể chọn `SessionCreationPolicy.STATELESS` để Spring Security không sử dụng `HttpSession` cho SecurityContext; browser chain dùng `HttpSession` để duy trì form login. Ở Reactive, API chain có thể chọn `NoOpServerSecurityContextRepository`, còn browser dùng `WebSession`.
+In Servlet, an API chain can use `SessionCreationPolicy.STATELESS` so Spring Security does not use `HttpSession` for `SecurityContext`, while the browser chain uses `HttpSession` to retain form login. In Reactive, an API chain can use `NoOpServerSecurityContextRepository`, while the browser chain uses `WebSession`.
 
-Không tự cho rằng `STATELESS` sẽ cấm mọi code trong ứng dụng tạo session/cookie. Session store, cookie `Secure`/`HttpOnly`/`SameSite`, timeout và session fixation còn phụ thuộc hạ tầng container, Spring Session, WebSession và cấu hình khác.
+Do not assume `STATELESS` forbids all application code from creating sessions/cookies. Session stores, `Secure`/`HttpOnly`/`SameSite` cookies, timeouts, and session fixation also depend on container infrastructure, Spring Session, `WebSession`, and other configurations.
 
-### 12.2. Filter-provided endpoints phải thuộc matcher
+### 12.2. Filter-provided endpoints must belong to the matcher
 
-Giả sử chain chỉ match `/secured/**` nhưng bật form login mặc định ở `/login`. `POST /login` có thể không được filter chain đó xử lý; URL có thể 404 hoặc đi vào chain khác mà không có login filter.
+Suppose a chain matches only `/secured/**` while enabling default form login at `/login`. `POST /login` may never be handled by that filter chain; the URL can 404 or route into another chain without a login filter.
 
-Một ví dụ Servlet dùng login URL thuộc chain:
+Servlet example keeping the login URL inside the chain:
 
 ```java
 http
@@ -626,48 +626,48 @@ http
     );
 ```
 
-Khi tự chọn `loginPage`, ứng dụng phải cung cấp **GET `/secured/login`** bằng controller/template; form login filter vẫn xử lý POST theo `loginProcessingUrl`. Browser request POST login/logout cần CSRF phù hợp. Không tự coi filter endpoints là global đối với tất cả chain.
+When specifying a custom `loginPage`, the application must serve **GET `/secured/login`** via a controller/template; the form login filter still handles POST at `loginProcessingUrl`. Browser POST login/logout requests need proper CSRF tokens. Never assume filter endpoints are global across all chains.
 
-### 12.3. Status khác nhau không phải nhất thiết là lỗi
+### 12.3. Different status codes are not necessarily bugs
 
-| Loại chain | Chưa đăng nhập, gọi private URL | User đã xác thực nhưng thiếu quyền |
+| Chain type | Unauthenticated request to private URL | Authenticated user lacking permission |
 | --- | --- | --- |
-| Resource Server Bearer | Thường 401 + Bearer challenge | Thường 403 |
-| HTTP Basic | Thường 401 + Basic challenge | Thường 403 |
-| Form login | Thường 302 chuyển đến trang login | Thường 403 |
+| Resource Server Bearer | Usually 401 + Bearer challenge | Usually 403 |
+| HTTP Basic | Usually 401 + Basic challenge | Usually 403 |
+| Form login | Usually 302 redirect to login page | Usually 403 |
 
-Entry point/exception handler/`Accept` header có thể làm response khác ví dụ. Một test chỉ assert “mọi anonymous trả 401” dễ đánh giá sai browser chain hoạt động đúng bằng redirect login.
+Entry points, exception handlers, and `Accept` headers can produce responses differing from examples. A test asserting "all anonymous requests return 401" will misjudge a properly working browser chain that redirects to login.
 
-## 13. Không nhầm cơ chế toàn pipeline với cấu hình của chain
+## 13. Do not confuse pipeline-wide mechanisms with per-chain config
 
 ### HTTP firewall
 
-Servlet `StrictHttpFirewall` thường xử lý request bất thường trong `FilterChainProxy` trước khi authorization matcher được xét. Reactive `StrictServerWebExchangeFirewall` là cơ chế tương ứng riêng cho WebFlux. Khi nhận `RequestRejectedException` hoặc response 400 do path sai chuẩn, không suy rằng rule role đã được áp đúng — có thể request bị chặn trước bước phân quyền.
+Servlet's `StrictHttpFirewall` typically screens malformed requests in `FilterChainProxy` before authorization matchers run. Reactive's `StrictServerWebExchangeFirewall` is the separate WebFlux equivalent. When seeing `RequestRejectedException` or a 400 from a malformed path, do not assume a role rule was enforced—the request may have been rejected before authorization.
 
 ### Method security
 
-`@PreAuthorize` và method security chỉ kiểm tra một lời gọi method đã được bảo vệ; chúng không thay thế CSRF, CORS, headers, session hay việc mọi URL nhạy cảm đi vào đúng HTTP chain. Có thể dùng như defense in depth nhưng không dùng làm lý do chấp nhận chain bị bỏ sót.
+`@PreAuthorize` and method security only check invocations of protected methods; they do not replace CSRF, CORS, headers, sessions, or ensuring every sensitive URL enters the right HTTP chain. Use them as defense in depth, never as an excuse to leave a chain uncovered.
 
 ### Management context
 
-Spring Boot Actuator ở management port riêng có thể hoạt động trong application context khác. Fallback chain trên application port không tự chứng minh management port đã an toàn. Kiểm tra exposure, auth và network policy trên cổng management thật.
+Spring Boot Actuator on a dedicated management port can run in a separate application context. A fallback chain on the main application port does not automatically prove the management port is secure. Verify exposure, authentication, and network policy directly on the real management port.
 
-### Path mapping, servlet context và reverse proxy
+### Path mapping, servlet context, and reverse proxies
 
-Security matcher thường xét URL mà backend nhận **sau** ingress rewrite. Nếu public `/portal/api/orders` được proxy đổi thành backend `/api/orders`, thiết kế chain cần dựa trên path thực được matcher nhìn thấy. Spring Security 7 Servlet dùng `PathPatternRequestMatcher` cho string patterns và loại bỏ context path khỏi phần matcher; Security 6.x có thể chọn MVC/Ant matcher tùy cấu hình. Kiểm thử bằng HTTP public lẫn integration test backend.
+Security matchers normally evaluate the URL received by the backend **after** ingress rewrites. If public `/portal/api/orders` is rewritten by a proxy to backend `/api/orders`, chain design must match the path the matcher actually sees. Spring Security 7 Servlet uses `PathPatternRequestMatcher` for string patterns and strips the context path; Security 6.x may choose MVC/Ant matchers depending on configuration. Test both public HTTP and backend integration tests.
 
-Những URL cần thử gồm `/api`, `/api/`, `/api-v2/orders`, `/admin/report/`, duplicate slash, encoded slash, semicolon, path traversal, `ERROR`/`FORWARD` dispatch khi phù hợp. Không nới firewall để sửa bypass khi chưa biết proxy/container/router xử lý path ra sao.
+URLs to test include `/api`, `/api/`, `/api-v2/orders`, `/admin/report/`, duplicate slashes, encoded slashes, semicolons, path traversal, and `ERROR`/`FORWARD` dispatches where applicable. Never relax the firewall to fix a bypass before knowing how proxy, container, and router interpret paths.
 
-## 14. Kiểm thử Servlet: chứng minh đúng chain, không chỉ HTTP status
+## 14. Testing Servlet: prove the right chain, not just HTTP status
 
-Mỗi test nên chứng minh hai điều:
+Each test should prove two things:
 
-1. Request thuộc **đúng chain** theo URL và `@Order`.
-2. Chính sách **đúng cho chain đó** thực sự được áp dụng: auth, CSRF, CORS, CSP, session.
+1. The request enters the **right chain** based on URL and `@Order`.
+2. The **right policy for that chain** takes effect: auth, CSRF, CORS, CSP, sessions.
 
-Giả sử `MockMvc mvc` đã gắn Spring Security filter chain; ứng dụng có controller `GET /api/admin/report`, `GET /admin/report`, `GET /api/public/ping`, `GET /public/help`, `POST /api/orders` và `POST /orders`. Những endpoint hợp lệ trả HTTP 200 trong môi trường test.
+Assume `MockMvc mvc` is wired with Spring Security filter chains and the app has controllers for `GET /api/admin/report`, `GET /admin/report`, `GET /api/public/ping`, `GET /public/help`, `POST /api/orders`, and `POST /orders`, returning HTTP 200 when valid in the test environment.
 
-### 14.1. Authorization API và browser khác nhau
+### 14.1. API and browser authorization differ
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -699,9 +699,9 @@ void servletAuthorizationDependsOnSelectedChain() throws Exception {
 }
 ```
 
-`jwt()` của `spring-security-test` tạo ngữ cảnh JWT cho test, **không** chứng minh JWT issuer, signature, audience, expiration và production decoder đang đúng. Cần thêm các test tích hợp JWT thật hoặc cấu hình test decoder chuyên biệt. Nếu controller không tồn tại, 404 không chứng minh authorization đúng.
+`jwt()` from `spring-security-test` creates a JWT context for tests; it does **not** prove the production JWT issuer, signature, audience, expiration, and decoder are correct. Add real JWT integration tests or dedicated decoder tests. If no controller exists, a 404 does not prove authorization works.
 
-### 14.2. CSRF bị tắt ở API chain nhưng bật ở browser
+### 14.2. CSRF disabled on API chain yet enabled on browser chain
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -709,11 +709,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 @Test
 void servletBrowserRequiresCsrfWhileBearerApiDoesNot() throws Exception {
-    // API Bearer-only: request không có CSRF token nhưng có JWT mock hợp lệ.
+    // Bearer-only API: request without CSRF token, using a valid mock JWT.
     mvc.perform(post("/api/orders").with(jwt()))
         .andExpect(status().isOk());
 
-    // Browser chain: đã có user nhưng thiếu CSRF token.
+    // Browser chain: authenticated user, missing CSRF token.
     mvc.perform(post("/orders").with(user("viewer")))
         .andExpect(status().isForbidden());
 
@@ -724,9 +724,9 @@ void servletBrowserRequiresCsrfWhileBearerApiDoesNot() throws Exception {
 }
 ```
 
-Giả định endpoint cho phép người dùng trong fixture và trả 200 khi hợp lệ. Nếu trả 201/204, chỉnh expected status; đừng tắt CSRF để cho test qua. Thêm test `with(csrf().useInvalidToken())` để bảo đảm token sai vẫn bị chặn.
+This assumes the endpoint authorizes the fixture user and returns 200 when valid. If it returns 201/204, update the expected status; never disable CSRF just to make a test pass. Add a test with `with(csrf().useInvalidToken())` to confirm invalid tokens remain blocked.
 
-### 14.3. CSP và CORS phải phân biệt chain
+### 14.3. CSP and CORS must distinguish chains
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -758,23 +758,23 @@ void servletCorsOriginDoesNotLeakAcrossChains() throws Exception {
 }
 ```
 
-Một origin bị CORS từ chối có thể nhận 403; điều quan trọng là **không được cấp quyền CORS cho origin lạ**. Đừng bắt buộc negative test phải trả một status duy nhất khi policy/exception handler có thể thay đổi. Phải gắn `springSecurity()` nếu khởi tạo `MockMvc` thủ công; test chỉ gọi controller mà bỏ security filters có thể báo kết quả sai.
+A CORS-rejected origin may return 403; the critical invariant is **never granting CORS access to a disallowed origin**. Do not force negative tests to assert a single status code when policy/exception handlers may vary. Apply `springSecurity()` when constructing `MockMvc` manually; tests invoking controllers without security filters give misleading results.
 
-### 14.4. Ranh giới `/api` và nhiều phiên bản matcher
+### 14.4. `/api` boundaries and matcher versions
 
-Tối thiểu kiểm tra:
+At minimum, test:
 
 - `/api`, `/api/`, `/api/orders`.
-- `/api-v2/orders`, `/admin/report` và `/unknown`.
+- `/api-v2/orders`, `/admin/report`, and `/unknown`.
 - `/admin/report/`, `/ADMIN/report`.
-- GET/POST/OPTIONS trên cùng path.
-- Request public path và backend path khác nhau sau proxy rewrite.
+- GET/POST/OPTIONS on the same path.
+- Different public vs. backend paths after proxy rewrites.
 
-Không suy từ chuỗi `/api/**` rằng `/api-v2/**` được bảo vệ bởi API chain. Với `/api` và `/api/`, phải xác minh matcher cụ thể và controller routing của phiên bản đã resolve. Một request 404 vì handler không match **chưa chứng minh** URL đã qua đúng security chain.
+Do not assume from `/api/**` that `/api-v2/**` is covered by the API chain. For `/api` and `/api/`, check the exact matcher and controller routing in your resolved version. A 404 because no handler matched does **not** prove the URL passed through the intended security chain.
 
-## 15. Kiểm thử Reactive: cùng contract, dùng `WebTestClient`
+## 15. Testing Reactive: same contract using `WebTestClient`
 
-Với `WebTestClient client` bind vào `ApplicationContext` và áp dụng `springSecurity()`, có thể kiểm tra cùng bộ hợp đồng:
+With `WebTestClient client` bound to `ApplicationContext` and `springSecurity()` applied, you can verify the same contract:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -821,7 +821,7 @@ void reactiveApiAndBrowserUseDifferentPolicies() {
 }
 ```
 
-Đây là snippet nằm trong một test đã khai báo `client` và có các handler tương ứng. Có thể tạo client như sau:
+This snippet belongs in a test with `client` declared and matching handlers wired. You can build the client as follows:
 
 ```java
 WebTestClient client = WebTestClient
@@ -831,31 +831,31 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`mockJwt()`, `mockUser()` và `csrf()` làm việc trong test context; chúng không đăng nhập vào server từ xa. Khi test production-like, dùng token thật được cấp bởi issuer kiểm thử và kiểm tra login, cookie, CORS/HSTS qua HTTPS/ingress.
+`mockJwt()`, `mockUser()`, and `csrf()` operate inside the test context; they do not authenticate against a remote server. In production-like testing, use real tokens issued by a test issuer and test login, cookies, and CORS/HSTS over HTTPS/ingress.
 
-### 15.1. Ma trận dùng chung giữa Servlet và Reactive
+### 15.1. Shared matrix between Servlet and Reactive
 
-| Tình huống | Servlet: MockMvc | Reactive: WebTestClient | Hợp đồng cần chứng minh |
+| Scenario | Servlet: MockMvc | Reactive: WebTestClient | Contract to prove |
 | --- | --- | --- | --- |
-| GET API public | `get("/api/public/ping")` | `get().uri(...)` | Ẩn danh có thể đọc |
-| GET API admin thiếu scope | `with(jwt().authorities(...))` | `mutateWith(mockJwt().authorities(...))` | Bị từ chối |
-| GET browser admin thiếu role | `with(user(...).roles("USER"))` | `mutateWith(mockUser(...).roles("USER"))` | Bị từ chối |
-| POST API Bearer không CSRF | `with(jwt())` | `mutateWith(mockJwt())` | Hợp lệ theo threat model |
-| POST browser thiếu token | `with(user(...))` | `mutateWith(mockUser(...))` | 403 |
-| POST browser có token | `with(csrf())` | `mutateWith(csrf())` | Qua CSRF |
-| OPTIONS preflight | `options(...).header(...)` | `options().uri(...).header(...)` | Đúng CORS source cho chain |
-| CSP hai chain | `header().string(...)` | `expectHeader().valueEquals(...)` | Chính sách đúng response |
-| HSTS HTTPS | `secure(true)` và HTTPS public | Secure exchange/HTTPS public | HSTS đúng hostname |
-| Login/logout | Form filters/session | Reactive web filters/WebSession | URL nằm trong chain phù hợp |
+| GET public API | `get("/api/public/ping")` | `get().uri(...)` | Anonymous reads allowed |
+| GET admin API missing scope | `with(jwt().authorities(...))` | `mutateWith(mockJwt().authorities(...))` | Denied |
+| GET browser admin missing role | `with(user(...).roles("USER"))` | `mutateWith(mockUser(...).roles("USER"))` | Denied |
+| POST Bearer API without CSRF | `with(jwt())` | `mutateWith(mockJwt())` | Allowed per threat model |
+| POST browser missing token | `with(user(...))` | `mutateWith(mockUser(...))` | 403 |
+| POST browser with token | `with(csrf())` | `mutateWith(csrf())` | Passes CSRF |
+| OPTIONS preflight | `options(...).header(...)` | `options().uri(...).header(...)` | Right CORS source for chain |
+| Dual-chain CSP | `header().string(...)` | `expectHeader().valueEquals(...)` | Policy matches response |
+| HTTPS HSTS | `secure(true)` and public HTTPS | Secure exchange / public HTTPS | HSTS consistent per host |
+| Login/logout | Form filters/session | Reactive web filters/`WebSession` | URL belongs to right chain |
 
-Đừng so sánh mọi status bằng nhau theo kiểu máy móc nếu API Bearer trả 401 còn form login chuyển hướng 302. Kiểm tra **đúng quyết định bảo mật** và nguồn gốc status.
+Do not mechanically assert identical status codes if a Bearer API returns 401 while form login redirects with 302. Verify the **security decision** and where the status originates.
 
-## 16. Quan sát HTTP thực tế qua proxy và TLS
+## 16. Observing real HTTP through proxy and TLS
 
-### 16.1. Preflight CORS
+### 16.1. CORS preflight
 
 ```bash
-# Dùng endpoint staging thật do bạn quản lý; URL dưới đây chỉ là ví dụ.
+# Use real staging endpoints you manage; URLs below are examples only.
 curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Origin: https://spa.example.com" \
   -H "Access-Control-Request-Method: POST" \
@@ -866,164 +866,164 @@ curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Access-Control-Request-Method: POST"
 ```
 
-Preflight đầu phải được xét theo API CORS allowlist; preflight sau không được cấp origin sai. Với CORS credentialed, kiểm tra `Access-Control-Allow-Credentials` và không cho `Access-Control-Allow-Origin: *`.
+The first preflight must follow the API CORS allowlist; the second must not grant access to a wrong origin. With credentialed CORS, check `Access-Control-Allow-Credentials` and disallow `Access-Control-Allow-Origin: *`.
 
-### 16.2. Headers và HTTPS
+### 16.2. Headers and HTTPS
 
 ```bash
 curl -i "https://api.example.com/api/public/ping"
 curl -i "https://api.example.com/public/help"
 ```
 
-Quan sát `Content-Security-Policy` riêng, `X-Content-Type-Options` và `Strict-Transport-Security`. HSTS cần đo trên **HTTPS public** chứ không chỉ backend HTTP. CDN/proxy có thể thêm/xóa header; nếu frontend HTML được phục vụ từ CDN, kiểm tra CSP trên URL CDN/frontend thực sự.
+Inspect `Content-Security-Policy` separately, `X-Content-Type-Options`, and `Strict-Transport-Security`. HSTS must be measured on **public HTTPS**, not solely on backend HTTP. CDNs/proxies can add/remove headers; if frontend HTML is served by a CDN, inspect CSP on the actual CDN/frontend URL.
 
-Đừng in session cookie/JWT thật ra báo cáo chia sẻ. Dùng account/test tokens được cấp phép. Trên PowerShell, gọi `curl.exe` nếu `curl` bị ánh xạ sang `Invoke-WebRequest`.
+Never print real session cookies/JWTs into shared reports. Use authorized test accounts/tokens. On PowerShell, call `curl.exe` if `curl` is aliased to `Invoke-WebRequest`.
 
-## 17. Chẩn đoán các lỗi do sai phạm vi chain
+## 17. Diagnosing errors caused by wrong chain scope
 
-### Lỗi 1 — `/admin/**` vẫn truy cập được dù API chain có `anyRequest().authenticated()`
+### Issue 1 — `/admin/**` stays accessible even though the API chain has `anyRequest().authenticated()`
 
-**Nguyên nhân:** chain chỉ match `/api/**`, không có fallback, hoặc một chain khác được chọn trước với `permitAll` rộng.
+**Cause:** the chain matches only `/api/**` with no fallback, or another higher-priority chain matches first with a broad `permitAll`.
 
-**Cách điều tra:** liệt kê các bean chain, matcher và `@Order`; thử `/admin/**` với user USER và ADMIN; kiểm tra fallback bao phủ URL đó. Không giả định Boot sẽ tự tạo fallback khi có custom chains.
+**How to investigate:** list chain beans, matchers, and `@Order`; test `/admin/**` with USER and ADMIN; check the fallback covering that URL. Never assume Boot auto-generates a fallback when custom chains exist.
 
-### Lỗi 2 — Browser POST không cần CSRF sau khi thêm Bearer API
+### Issue 2 — Browser POST stops requiring CSRF after adding a Bearer API
 
-**Nguyên nhân:** `csrf.disable()` của API được áp vào chain quá rộng, hoặc browser chain cũng đã tắt CSRF.
+**Cause:** the API's `csrf.disable()` was applied to an overly broad chain, or the browser chain also disabled CSRF.
 
-**Cách điều tra:** xác nhận `securityMatcher` và selected chain của POST, rồi thử token thiếu/sai/đúng. Không tắt CSRF toàn app để xử lý vấn đề CORS.
+**How to investigate:** confirm `securityMatcher` and the selected chain for the POST, then test missing/invalid/valid tokens. Never disable CSRF app-wide to work around CORS issues.
 
-### Lỗi 3 — OPTIONS preflight 401 mặc dù Bearer JWT hợp lệ khi POST
+### Issue 3 — OPTIONS preflight returns 401 even though POST with Bearer JWT works
 
-**Nguyên nhân:** preflight thường không gửi cookie/token; CORS source không được xử lý trước authentication, proxy chặn OPTIONS hoặc chain matcher theo method loại trừ OPTIONS.
+**Cause:** preflights omit cookies/tokens; CORS source is not handled before authentication, a proxy blocks OPTIONS, or a method-restricted chain matcher excludes OPTIONS.
 
-**Cách điều tra:** gửi `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` đầy đủ; kiểm tra API CORS source, `@Order` và cả ingress.
+**How to investigate:** send full `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`; inspect the API CORS source, `@Order`, and ingress.
 
-### Lỗi 4 — CSP trên API đúng nhưng trang HTML không có CSP
+### Issue 4 — API CSP is right, but HTML pages lack CSP
 
-**Nguyên nhân:** chỉ API chain cấu hình CSP, browser chain không cấu hình, hoặc HTML do CDN phục vụ ngoài Spring.
+**Cause:** only the API chain configures CSP, the browser chain omits it, or HTML is served by a CDN outside Spring.
 
-**Cách điều tra:** kiểm tra từng response theo URL thực, nơi phát HTML và CSP `connect-src`. CORS phía API không thay thế CSP trên frontend.
+**How to investigate:** inspect each response by real URL, where HTML is served, and CSP `connect-src`. Backend API CORS does not replace frontend CSP.
 
-### Lỗi 5 — `GET /login` trả 404 khi chuyển form login sang chain `/admin/**`
+### Issue 5 — `GET /login` returns 404 after moving form login to the `/admin/**` chain
 
-**Nguyên nhân:** login endpoint mặc định ngoài chain; filter ở admin chain không xử lý `/login`.
+**Cause:** the default login endpoint lies outside the chain; filters on the admin chain do not handle `/login`.
 
-**Cách điều tra:** thiết kế login URL thuộc matcher hoặc để form login ở fallback browser chain; nếu dùng `loginPage` custom phải tự cung cấp GET HTML.
+**How to investigate:** put login URLs inside the matcher or keep form login on the fallback browser chain; if using a custom `loginPage`, serve GET HTML yourself.
 
-### Lỗi 6 — API Bearer tạo session hoặc browser login không duy trì được
+### Issue 6 — Bearer API creates sessions, or browser login fails to persist
 
-**Nguyên nhân:** session/context repository hoặc entry point bị cấu hình sai chain. Browser route có thể vào stateless chain; API có thể vô tình dùng session repository.
+**Cause:** session/context repositories or entry points are configured on the wrong chain. Browser routes may hit the stateless chain, or the API may accidentally use a session repository.
 
-**Cách điều tra:** kiểm tra cookie, `SessionCreationPolicy` Servlet hoặc `ServerSecurityContextRepository` Reactive, login/logout và request sau authentication.
+**How to investigate:** inspect cookies, Servlet `SessionCreationPolicy` or Reactive `ServerSecurityContextRepository`, login/logout, and post-auth requests.
 
-### Lỗi 7 — HSTS có trên `/admin/**` nhưng không có trên `/api/**`
+### Issue 7 — HSTS is present on `/admin/**` but missing on `/api/**`
 
-**Nguyên nhân:** API chain tắt headers/HSTS, cấu hình HSTS khác nhau hoặc request bị backend nhìn là HTTP do proxy.
+**Cause:** the API chain disabled headers/HSTS, HSTS settings differ, or the backend sees requests as plain HTTP behind a proxy.
 
-**Cách điều tra:** đo HTTPS public cho cả hai URL, thống nhất HSTS ở mức host hoặc edge, kiểm tra trusted forwarded headers.
+**How to investigate:** measure public HTTPS on both URLs, unify HSTS at the host or edge level, and verify trusted forwarded headers.
 
-### Lỗi 8 — URL đã `denyAll` nhưng vẫn trả 200
+### Issue 8 — A URL marked `denyAll` still returns 200
 
-**Nguyên nhân:** request không vào chain có `denyAll` hoặc một chain khác được ưu tiên trước; cũng có thể ingress rewrite khiến path backend khác path dự kiến.
+**Cause:** requests never enter the chain containing `denyAll`, or a higher-priority chain matched first; or ingress rewrote the path differently from what backend expects.
 
-**Cách điều tra:** kiểm tra chain selection trước authorization, kiểm tra URL public/backend, thử variant dấu slash và encoded path.
+**How to investigate:** verify chain selection before authorization, inspect public vs. backend URLs, and test slash/encoded variants.
 
-### Lỗi 9 — Preflight cho origin browser được cấp trên API dù không mong đợi
+### Issue 9 — Preflight for a browser origin is unexpectedly allowed on the API
 
-**Nguyên nhân:** CORS source khác chain bị áp nhầm; nguồn CORS global ở proxy/controller quá rộng; hoặc response bị cache sai theo Origin.
+**Cause:** another chain's CORS source was applied by mistake; an overly broad global CORS source exists at the proxy/controller; or responses are mis-cached by `Origin`.
 
-**Cách điều tra:** so sánh preflight trên `/api/**` và `/admin/**`, kiểm tra nguồn header và `Vary`; không cấp credential CORS cho origin ngoài allowlist.
+**How to investigate:** compare preflights on `/api/**` and `/admin/**`, check header sources and `Vary`; never grant credentialed CORS to off-allowlist origins.
 
-### Lỗi 10 — Actuator lộ endpoint nhạy cảm khi management port khác app port
+### Issue 10 — Actuator exposes sensitive endpoints when the management port differs from the app port
 
-**Nguyên nhân:** management context/port có cấu hình riêng; fallback ở application port không bảo vệ mọi đường đi.
+**Cause:** the management context/port has its own configuration; the application port's fallback chain does not protect all paths.
 
-**Cách điều tra:** test đúng cổng management, endpoint exposure, authentication và network policies; không suy từ kết quả security test của app port.
+**How to investigate:** test the real management port directly, endpoint exposure, authentication, and network policies; never infer from security tests on the app port.
 
-## 18. Quy trình rà soát khi thêm hoặc nâng cấp security chain
+## 18. Review checklist when adding or upgrading security chains
 
-1. **Khóa phiên bản:** ghi JDK, Spring Boot, Spring Framework, Spring Security và loại web stack thực sự được chọn; kiểm tra dependency graph, không suy từ một dependency khai báo.
-2. **Vẽ inventory URL:** API, browser, admin, login/logout, webhook, actuator, error, public và static assets.
-3. **Liệt kê các chain:** `@Order`, `securityMatcher`, cơ chế xác thực, CSRF, CORS source, CSP/HSTS và session policy.
-4. **Dự đoán chain selection:** với mỗi URL ghi chain đầu tiên sẽ match; tìm URL không chain nào match và matcher rộng che matcher hẹp.
-5. **Đối chiếu authorization:** sắp xếp rule từ cụ thể đến tổng quát; thử cả user hợp lệ, thiếu quyền, anonymous.
-6. **Thử unsafe HTTP methods:** phân biệt CSRF token thiếu/sai, authorization 403, preflight OPTIONS và việc JWT/cookie được gửi.
-7. **Kiểm tra per-chain headers:** CSP, `nosniff` và HSTS ở response có thực; nếu có CDN, xem nơi phát header.
-8. **Kiểm tra login/logout/session:** endpoint có thuộc chain chứa filter, cookie flags, rotation, expiry và entry point.
-9. **Kiểm tra URL normalization:** context path, servlet path, trailing slash, encoded slash, semicolon và ingress rewrite; không tùy tiện nới firewall.
-10. **Kiểm tra management context:** nếu Actuator chạy port riêng, test ngay tại cổng đó.
-11. **Rà soát migration:** Spring Security 5.x dùng `antMatchers`/adapter cũ, 6.x dùng bean/Lambda DSL và matcher mới, 7.x thay đổi cách PathPattern matcher trên Servlet; chạy lại regression tests sau nâng major.
-12. **Kiểm tra qua HTTPS public:** phản hồi CORS, CSP, HSTS, redirect, cookie và proxy; đừng dừng ở mock tests.
+1. **Lock versions:** record JDK, Spring Boot, Spring Framework, Spring Security, and the actual selected web stack; inspect the dependency graph rather than guessing from one declared dependency.
+2. **Inventory URLs:** API, browser, admin, login/logout, webhooks, actuator, error, public, and static assets.
+3. **List all chains:** `@Order`, `securityMatcher`, auth mechanisms, CSRF, CORS sources, CSP/HSTS, and session policies.
+4. **Predict chain selection:** for every URL record the first chain that matches; look for unmatched URLs and broad matchers shadowing narrow ones.
+5. **Verify authorization:** order rules from specific to general; test authorized, under-privileged, and anonymous users.
+6. **Test unsafe HTTP methods:** distinguish missing/invalid CSRF tokens, 403 authorization, OPTIONS preflight, and JWT/cookie transmission.
+7. **Check per-chain headers:** CSP, `nosniff`, and HSTS in real responses; if a CDN exists, check where headers originate.
+8. **Check login/logout/sessions:** endpoints reside inside chains containing their filters; verify cookie flags, rotation, expiry, and entry points.
+9. **Check URL normalization:** context path, servlet path, trailing slashes, encoded slashes, semicolons, and ingress rewrites; never loosen the firewall casually.
+10. **Check management context:** if Actuator runs on a separate port, test directly on that port.
+11. **Review migration notes:** Spring Security 5.x used `antMatchers`/old adapters, 6.x moved to beans/Lambda DSL and newer matchers, 7.x changed Servlet `PathPattern` matching; re-run regression tests after major upgrades.
+12. **Verify over public HTTPS:** CORS, CSP, HSTS, redirects, cookies, and proxies; do not stop at mock tests.
 
-### Manifest mẫu cho review
+### Sample review manifest
 
-| Thuộc tính | API chain | Browser chain |
+| Property | API chain | Browser chain |
 | --- | --- | --- |
 | Order | 1 | 2 |
-| Chain matcher | `/api/**` | Fallback mọi request |
+| Chain matcher | `/api/**` | Fallback for all requests |
 | Auth | JWT Resource Server | Form login |
 | Anonymous/public | GET `/api/public/**` | `/public/**`, login, error |
-| Quyền nhạy cảm | `SCOPE_admin` | `ROLE_ADMIN` |
-| CSRF | Tắt có điều kiện: Bearer-only | Bật |
-| CORS | SPA origin, no credentialed CORS | Browser origin, credentialed nếu cần |
+| Sensitive role/scope | `SCOPE_admin` | `ROLE_ADMIN` |
+| CSRF | Conditionally disabled: Bearer-only | Enabled |
+| CORS | SPA origin, non-credentialed | Browser origin, credentialed if needed |
 | CSP | API response policy | HTML/browser policy |
-| HSTS | Thống nhất theo host | Thống nhất theo host |
-| Session | Stateless security context | Session/WebSession |
-| Login/logout | Không có form endpoints | `/login`, `/logout` |
-| Negative tests | JWT thiếu scope; path ngoài API | User thiếu role, POST thiếu CSRF |
+| HSTS | Consistent per host | Consistent per host |
+| Session | Stateless security context | Session/`WebSession` |
+| Login/logout | No form endpoints | `/login`, `/logout` |
+| Negative tests | JWT missing scope; paths outside API | User missing role, POST missing CSRF |
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài tập 1 — Chain selection
+### Exercise 1 — Chain selection
 
-Một ứng dụng có chain `@Order(1)` match `/api/**` và fallback chain `@Order(2)` không có matcher. Hãy xác định chain cho `/api/orders`, `/api/public/ping`, `/admin/report`, `/unknown`, `/login`, `/api-v2/orders`. Vì sao `anyRequest().authenticated()` của chain API không bảo vệ `/admin/report`?
+An app has an `@Order(1)` chain matching `/api/**` and an `@Order(2)` fallback chain with no matcher. Determine which chain handles `/api/orders`, `/api/public/ping`, `/admin/report`, `/unknown`, `/login`, and `/api-v2/orders`. Why does `anyRequest().authenticated()` in the API chain fail to protect `/admin/report`?
 
-### Bài tập 2 — Sửa CSRF bị mở quá rộng
+### Exercise 2 — Fixing overly broad CSRF disablement
 
-Nhóm đổi API chain thành `securityMatcher("/**")` nhưng vẫn `csrf.disable()`. Browser chain `@Order(2)` vẫn bật CSRF. Hãy giải thích vì sao browser chain có thể không bao giờ được chọn, sửa matcher và thêm test browser POST thiếu token phải bị 403.
+A team changed the API chain to `securityMatcher("/**")` while keeping `csrf.disable()`. The `@Order(2)` browser chain still enables CSRF. Explain why the browser chain may never be selected, fix the matcher, and add a test confirming browser POST without a token returns 403.
 
-### Bài tập 3 — Hai nguồn CORS
+### Exercise 3 — Two CORS sources
 
-Frontend SPA `https://spa.example.com` dùng Bearer JWT gọi `/api/**`. Trang quản trị `https://web.example.com` dùng session cookie gọi `/admin/**`. Viết hai `CorsConfigurationSource` Servlet và ánh xạ source vào đúng chain; test OPTIONS từ origin được phép và origin sai. Làm lại cho WebFlux bằng đúng package reactive.
+SPA `https://spa.example.com` calls `/api/**` using Bearer JWTs. Admin UI `https://web.example.com` calls `/admin/**` using session cookies. Write two Servlet `CorsConfigurationSource` beans and wire each to its chain; test OPTIONS from allowed and disallowed origins. Repeat for WebFlux using the reactive package.
 
-### Bài tập 4 — Login endpoint nằm sai chain
+### Exercise 4 — Login endpoint in the wrong chain
 
-Form login được khai báo trong chain chỉ match `/secured/**`, URL processing mặc định `/login`. Giải thích vì sao POST `/login` có thể không hoạt động; cấu hình `/secured/login` cùng GET login page và CSRF đúng.
+Form login is declared inside a chain matching only `/secured/**`, keeping the default `/login` processing URL. Explain why `POST /login` may fail; configure `/secured/login` with a GET login page and valid CSRF.
 
-### Bài tập 5 — Servlet và Reactive cùng contract
+### Exercise 5 — Servlet and Reactive sharing a contract
 
-Xây hai ứng dụng độc lập với API JWT và browser form, dùng `MockMvc` và `WebTestClient`. Tạo regression tests cho JWT thiếu scope, browser thiếu ADMIN, CSRF thiếu token, CORS sai origin, CSP khác chain và fallback endpoint.
+Build two independent apps with a JWT API and browser form login using `MockMvc` and `WebTestClient`. Write regression tests for JWT missing scope, browser missing ADMIN, missing CSRF token, disallowed CORS origin, per-chain CSP, and fallback endpoints.
 
-### Bài tập 6 — HSTS, reverse proxy và Actuator
+### Exercise 6 — HSTS, reverse proxy, and Actuator
 
-Public URL `https://example.com/portal/api/orders` được ingress rewrite thành backend `/api/orders`. Actuator phục vụ cổng quản lý khác. Hãy xác định security matcher tại backend, kiểm tra HSTS trên HTTPS public và kiểm tra bảo mật của management port. Vì sao fallback app chain không tự chứng minh Actuator context an toàn?
+Public URL `https://example.com/portal/api/orders` is rewritten by ingress to backend `/api/orders`. Actuator runs on a separate management port. Determine the backend security matcher, verify HSTS over public HTTPS, and audit management-port security. Why does the app's fallback chain not automatically prove the Actuator context is safe?
 
-## 20. Checklist trước khi merge hoặc triển khai
+## 20. Pre-merge / pre-deployment checklist
 
-- [ ] Biết chính xác thứ tự và chain matcher của tất cả `SecurityFilterChain`/`SecurityWebFilterChain`.
-- [ ] Có fallback chain bao phủ URL ngoài các nhóm đặc biệt, hoặc quyết định deny rõ ràng được kiểm thử.
-- [ ] Không có chain ưu tiên cao với matcher rộng che mất chain khác.
-- [ ] Phân biệt `securityMatcher` với `requestMatchers`/`pathMatchers` và `anyRequest`/`anyExchange`.
-- [ ] Public URL dùng `permitAll` khi vẫn cần CSRF/headers; không dùng `web.ignoring` ngoài chủ đích.
-- [ ] CSRF chỉ miễn ở API Bearer-only đã đánh giá; browser cookie/session vẫn có token đúng.
-- [ ] CORS source tường minh theo chain; preflight OPTIONS từ origin hợp lệ và không hợp lệ đều được kiểm thử.
-- [ ] CSP/headers được quan sát ở đúng response; HSTS thống nhất theo hostname trên HTTPS public.
-- [ ] Session, login/logout URLs, authentication mechanism và JWT decoder được kiểm thử riêng.
-- [ ] Có test ranh giới URL, HTTP methods, dispatcher type, encoded path và ingress rewrite.
-- [ ] HTTP firewall vẫn chặt, không nới chỉ để vượt qua lỗi 400/403.
-- [ ] Actuator/management port có security và exposure policy riêng nếu cần.
-- [ ] Có manifest chain và regression tests chạy sau mỗi nâng cấp Spring Security/Boot.
+- [ ] Exact ordering and chain matchers are known for all `SecurityFilterChain`/`SecurityWebFilterChain` beans.
+- [ ] A fallback chain covers URLs outside special groups, or an explicit deny policy is tested.
+- [ ] No high-priority chain with a broad matcher shadows other chains.
+- [ ] `securityMatcher` is clearly distinguished from `requestMatchers`/`pathMatchers` and `anyRequest`/`anyExchange`.
+- [ ] Public URLs use `permitAll` when CSRF/headers are still needed; `web.ignoring` is never used unintentionally.
+- [ ] CSRF is disabled only on evaluated Bearer-only APIs; browser cookie/session flows enforce valid tokens.
+- [ ] CORS sources are explicit per chain; OPTIONS preflights from allowed and disallowed origins are tested.
+- [ ] CSP/headers appear on the right responses; HSTS is consistent per hostname over public HTTPS.
+- [ ] Sessions, login/logout URLs, auth mechanisms, and JWT decoders are tested individually.
+- [ ] Tests cover boundary URLs, HTTP methods, dispatcher types, encoded paths, and ingress rewrites.
+- [ ] HTTP firewall remains strict and is not relaxed just to work around 400/403 errors.
+- [ ] Actuator/management port has dedicated security and exposure policies where applicable.
+- [ ] A chain manifest and regression test suite run after every Spring Security/Boot upgrade.
 
-## Nguồn tham khảo chính thức
+## Official references
 
-1. [Spring Security — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — nhiều chain, `securityMatcher`, fallback, `@Order`, endpoint do filter cung cấp.
-2. [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, thứ tự và chọn chain trên WebFlux.
-3. [Spring Security — Servlet Request Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html) và [Reactive Request Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html) — rule matchers và lựa chọn quyền.
-4. [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) và [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — preflight và nguồn CORS theo chain/stack.
-5. [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) và [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — CSRF token, request matchers và ngoại lệ.
-6. [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) và [Reactive Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — security headers, CSP/HSTS.
-7. [Spring Security — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html) và [Reactive HTTP Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — normalized paths và xử lý request bất thường.
-8. [Spring Security — Servlet MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html) và [Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — test đúng security filters.
+1. [Spring Security — Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — multiple chains, `securityMatcher`, fallback, `@Order`, and filter-provided endpoints.
+2. [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `SecurityWebFilterChain`, ordering, and chain selection in WebFlux.
+3. [Spring Security — Servlet Request Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html) and [Reactive Request Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html) — rule matchers and permission selection.
+4. [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) and [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — preflights and per-chain/per-stack CORS sources.
+5. [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) and [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) — CSRF tokens, request matchers, and exceptions.
+6. [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) and [Reactive Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — security headers, CSP/HSTS.
+7. [Spring Security — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html) and [Reactive HTTP Firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html) — normalized paths and handling malformed requests.
+8. [Spring Security — Servlet MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html), and [Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html) — testing with real security filters.
 
-**Câu hỏi tự đánh giá:** Vì sao `anyRequest().authenticated()` trong một chain chỉ match `/api/**` không bảo vệ `/admin/**`? `csrf.disable()` thuộc chain API có làm tắt CSRF ở browser chain không, với điều kiện matcher đúng? Tại sao CORS origin được phép ở browser chain không tự được phép ở API chain? Và vì sao HSTS tuy có header writer riêng từng chain lại có tác động ở mức hostname trên trình duyệt?
+**Self-assessment:** Why does `anyRequest().authenticated()` in a chain matching only `/api/**` fail to protect `/admin/**`? Does `csrf.disable()` on the API chain disable CSRF on the browser chain when matchers are correct? Why is a CORS origin allowed on the browser chain not automatically allowed on the API chain? And why does HSTS, despite per-chain header writers, take effect at the hostname level in browsers?

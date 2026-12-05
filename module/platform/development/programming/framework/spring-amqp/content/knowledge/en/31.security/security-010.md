@@ -1,10 +1,10 @@
-# Che payload, token và thông tin nhận diện khỏi log
+# Redacting Payloads, Tokens, and Identifiers from Logs
 
-## 1. Vì sao bảo mật log là một phần của bảo mật RabbitMQ?
+## 1. Why Is Log Security Part of RabbitMQ Security?
 
-Trong chương **Bảo mật** của **Spring AMQP**, chúng ta không chỉ bảo vệ kết nối RabbitMQ bằng TLS hay phân quyền exchange/queue. Ứng dụng còn phải bảo vệ **dữ liệu mà chính nó ghi ra log**. Một service có thể dùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding đúng cách, nhưng vẫn làm lộ token hoặc dữ liệu cá nhân khi debug một message thất bại.
+In the **Security** chapter of **Spring AMQP**, we do not merely protect the RabbitMQ connection with TLS or exchange/queue permissions. An application must also protect **the data it writes to its own logs**. A service can use `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings properly yet still leak tokens or personal data when debugging a failed message.
 
-Xét consumer nhận sự kiện thanh toán có cấu trúc minh họa:
+Consider a consumer receiving a payment event with this illustrative structure:
 
 ```json
 {
@@ -16,7 +16,7 @@ Xét consumer nhận sự kiện thanh toán có cấu trúc minh họa:
 }
 ```
 
-Nếu developer viết:
+If a developer writes:
 
 ```java
 @RabbitListener(queues = "payments.requests")
@@ -26,40 +26,40 @@ public void handle(Message message) {
 }
 ```
 
-thì log có thể chứa body, message properties và headers tùy cách `toString()` biểu diễn message. Ngay cả khi logger chỉ chạy trên máy nội bộ, dữ liệu này có thể được chuyển tiếp đến log aggregator, hệ thống quan sát, nền tảng báo lỗi, bản sao lưu và tài khoản của nhiều nhóm vận hành.
+the log may expose body, message properties, and headers depending on how `toString()` formats the message. Even when the logger only writes on an internal host, those logs can be shipped to log aggregators, observability systems, error trackers, backups, and multiple operations teams' accounts.
 
-**Mục tiêu:** ghi đủ thông tin để chẩn đoán **message nào, tuyến nào, trạng thái gì, lỗi loại nào, mất bao lâu**, nhưng không ghi nguyên payload, token, mật khẩu, định danh cá nhân hoặc bí mật cấu hình.
+**Goal:** log enough context to diagnose **which message, which route, what status, what error category, and how long it took**, without logging raw payloads, tokens, passwords, personal identifiers, or configuration secrets.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại dữ liệu được phép và không được phép ghi log trong producer, listener, error handler, retry và DLQ.
-2. Thiết kế **structured logging với allowlist** thay vì dump object/header rồi thử che bằng regex.
-3. Tạo trường correlation không mang dữ liệu nhạy cảm; dùng HMAC để tạo mã tham chiếu giả danh khi thật sự cần.
-4. Tránh rò rỉ qua exception, `MDC`, tracing baggage, publisher confirms/returns và framework debug logs.
-5. Viết test phát hiện token/PII xuất hiện ở log, kiểm chứng trên toàn tuyến từ `RabbitTemplate` tới `@RabbitListener`.
-6. Áp dụng kiểm soát truy cập, retention và quy trình phản ứng khi log đã chứa dữ liệu nhạy cảm.
+1. Classify data allowed and disallowed in logs across producers, listeners, error handlers, retries, and DLQs.
+2. Design **structured logging with an allowlist** instead of dumping objects/headers and attempting regex scrubbing.
+3. Generate correlation fields free of sensitive data; use HMAC for pseudonymized references when truly needed.
+4. Prevent leaks through exceptions, `MDC`, tracing baggage, publisher confirms/returns, and framework debug logs.
+5. Write tests that detect tokens/PII appearing in logs across the full path from `RabbitTemplate` to `@RabbitListener`.
+6. Apply access controls, retention policies, and incident response procedures when logs already contain sensitive data.
 
-## 2. Những gì cần được che hoặc loại khỏi log
+## 2. What Must Be Masked or Excluded from Logs
 
-Không phải mọi trường đều có cùng mức độ nhạy cảm. Hãy xây danh mục dữ liệu trước khi instrument message:
+Not every field carries the same sensitivity. Build a data inventory before instrumenting messages:
 
-| Nhóm | Ví dụ trong RabbitMQ | Quy tắc log đề xuất |
+| Category | Examples in RabbitMQ | Recommended logging rule |
 |---|---|---|
-| **Bí mật xác thực** | `Authorization: Bearer ...`, JWT, API key, refresh token, cookie session | **Không bao giờ ghi giá trị**; chỉ có thể ghi `auth_present=true/false` nếu cần |
-| **Mật khẩu/khóa** | Mật khẩu RabbitMQ, URI chứa credentials, private key, HMAC key | **Không ghi**; không đưa vào exception hay cấu hình được dump |
-| **PII trực tiếp** | Email, số điện thoại, tên, địa chỉ, số định danh | Mặc định **không ghi**; khi cần correlation dùng token nội bộ hoặc pseudonym |
-| **Dữ liệu tài chính/y tế** | Số tài khoản, thẻ, chẩn đoán, lịch sử giao dịch | Không ghi payload; phân quyền và bảo vệ dữ liệu nguồn |
-| **Định danh gián tiếp** | `customerId`, `orderId`, `userId`, IP, deviceId | Đánh giá tính liên kết và rủi ro; ưu tiên ID sự kiện ngẫu nhiên |
-| **Payload nghiệp vụ** | JSON/Avro/byte[], `Message.getBody()` | Không dump nguyên body; có thể ghi loại sự kiện, mã kết quả |
-| **Metadata không tin cậy** | Headers tùy biến, routing key có chứa customer ID, message ID bên ngoài | Không log nguyên bản; chỉ chọn trường và validate định dạng |
-| **Thông tin vận hành đã duyệt** | Mã event type từ enum, alias queue, thời lượng, kết quả, mã lỗi | Có thể ghi theo allowlist và giới hạn kích thước |
+| **Authentication secrets** | `Authorization: Bearer ...`, JWTs, API keys, refresh tokens, session cookies | **Never log values**; log only `auth_present=true/false` if needed |
+| **Passwords/keys** | RabbitMQ passwords, URIs with credentials, private keys, HMAC keys | **Never log**; exclude from exceptions and dumped configuration |
+| **Direct PII** | Email, phone number, name, address, national ID | **Do not log** by default; use internal tokens or pseudonyms when correlation is needed |
+| **Financial/health data** | Account numbers, card numbers, diagnoses, transaction history | Never log payloads; enforce authorization and protect source data |
+| **Indirect identifiers** | `customerId`, `orderId`, `userId`, IP, `deviceId` | Assess linkability and risk; prefer random event IDs |
+| **Business payloads** | JSON/Avro/`byte[]`, `Message.getBody()` | Never dump raw bodies; log event type and outcome code |
+| **Untrusted metadata** | Custom headers, routing keys carrying customer IDs, external message IDs | Never log verbatim; select approved fields and validate formats |
+| **Approved operational info** | Enum event types, queue aliases, duration, status, error codes | Safe to log via allowlist with size bounds |
 
-**Quan trọng:** Một `correlationId` hay `messageId` cũng có thể chứa email hoặc token vì publisher tự đặt giá trị. Đừng mặc định các trường có tên “metadata” là an toàn. Với mọi dữ liệu do client, đối tác hoặc producer không kiểm soát truyền tới, áp dụng cùng nguyên tắc kiểm tra và giới hạn như payload.
+**Important:** A `correlationId` or `messageId` can also contain an email or token because publishers set those values themselves. Never assume fields labeled "metadata" are safe. Apply the same validation and bounds to any data sent by clients, partners, or uncontrolled producers as to payloads.
 
-### 2.1. Những câu lệnh dễ vô tình ghi lộ dữ liệu
+### 2.1. Statements That Accidentally Leak Data
 
 ```java
-// Không nên sử dụng trong log production:
+// Do not use in production logs:
 log.debug("AMQP payload={}", new String(message.getBody(), UTF_8));
 log.info("Headers={}", message.getMessageProperties().getHeaders());
 log.error("Listener failed: message={}", message, exception);
@@ -69,29 +69,29 @@ log.info("Bearer token={}", accessToken);
 log.info("Failed request: {}", exception.getMessage());
 ```
 
-Không cần thấy được dữ liệu bí mật ngay trong mã nguồn mới có rủi ro: `orderDto.toString()` có thể được IDE hoặc Lombok sinh tự động, `exception.getMessage()` có thể chứa một phần payload/SQL/URL, còn `returnedMessage` thường mang bản sao message gửi không route được.
+Secrets do not need to appear literally in source code to leak: `orderDto.toString()` may be auto-generated by an IDE or Lombok, `exception.getMessage()` may embed payload/SQL/URL snippets, and `returnedMessage` usually carries a copy of an unroutable outbound message.
 
-### 2.2. Không chỉ log ứng dụng
+### 2.2. Beyond Application Logs
 
 ```mermaid
 flowchart LR
     P["Producer / RabbitTemplate"] --> B["Exchange + Queue"]
     B --> C["@RabbitListener"]
     C --> DB[("Database")]
-    P -. "publisher confirm/return" .-> LG["Log / Tracing / Error tracking"]
+    P -. "publisher confirm/return" .-> LG["Logs / Tracing / Error tracking"]
     C -. "payload, headers, exceptions" .-> LG
-    B -. "DLQ, broker tracing, management" .-> SEC["Dữ liệu nhạy cảm ngoài log"]
+    B -. "DLQ, broker tracing, management" .-> SEC["Sensitive data outside logs"]
     LG --> A["Aggregator / SIEM / Backup"]
-    A --> U["Người có quyền đọc"]
+    A --> U["Authorized readers"]
 ```
 
-Che log tại listener không tự che dữ liệu trong **DLQ**, log broker, plugin tracing, packet capture hay APM. DLQ lưu message gốc và headers (tùy cơ chế dead-letter); đây vẫn là dữ liệu cần bảo vệ bằng quyền truy cập, encryption, retention và quy trình replay riêng.
+Redacting logs in a listener does not hide data in **DLQs**, broker logs, tracing plugins, packet captures, or APMs. A DLQ stores the original message and headers (per dead-letter behavior); that remains sensitive data needing access control, encryption, retention limits, and controlled replay workflows.
 
-## 3. Nguyên tắc thiết kế: log theo allowlist, không theo denylist
+## 3. Design Principle: Log by Allowlist, Not Denylist
 
-**Denylist** bắt đầu từ một object chứa tất cả thông tin, rồi xóa các field như `password`, `token`, `email`. Cách này dễ bỏ sót tên mới (`authorizationHeader`, `refreshJwt`, `metadata.secret`), các trường lồng nhau, dữ liệu base64 hoặc stacktrace.
+A **denylist** starts from an object holding everything and removes fields like `password`, `token`, or `email`. This easily misses new field names (`authorizationHeader`, `refreshJwt`, `metadata.secret`), nested fields, Base64 blobs, or stack traces.
 
-**Allowlist** tạo một **bản ghi log mới** chỉ gồm các trường đã được phê duyệt:
+An **allowlist** builds a **brand-new log record** containing only approved fields:
 
 ```json
 {
@@ -104,32 +104,32 @@ Che log tại listener không tự che dữ liệu trong **DLQ**, log broker, pl
 }
 ```
 
-Không có `customerEmail`, `accessToken`, `paymentReference` hoặc payload nguyên văn trong record log. Giá trị `messageRef` ở ví dụ là UUID ngẫu nhiên do hệ thống tạo, **không phải** khách hàng ID. Nếu producer có thể gửi ID tùy ý, phải validate định dạng trước khi log hoặc thay bằng giá trị như `invalid_id`.
+No `customerEmail`, `accessToken`, `paymentReference`, or verbatim payload appears in the log record. The `messageRef` in the example is a system-generated random UUID, **not** a customer ID. If producers can supply arbitrary IDs, validate the format before logging or replace invalid values with something like `invalid_id`.
 
-### 3.1. Một hợp đồng log tối thiểu
+### 3.1. A Minimal Log Contract
 
-| Trường | Nguồn | Cách kiểm soát |
+| Field | Source | Control |
 |---|---|---|
-| `event` | Mã sự kiện của logger, ví dụ `amqp_consume_failed` | Enum/hằng số trong code |
-| `queue` | Alias logic của queue | Hằng số nội bộ, không dùng routing key tùy ý |
-| `eventType` | Header `eventType` | Map vào enum allowlist; các giá trị khác thành `OTHER` |
-| `messageRef` | UUID phát bởi producer tin cậy | Validate UUID canonical; không dùng email/orderId |
-| `status` | `RECEIVED`, `PROCESSED`, `FAILED` | Enum do ứng dụng định nghĩa |
-| `errorCode` | `BAD_SCHEMA`, `STORE_TEMPORARY` | Mã lỗi tĩnh, không dùng `exception.getMessage()` |
-| `elapsedMs` | Stopwatch monotonic | Chỉ số số học, không chứa payload |
-| `bodySizeBand` | Kích thước body theo khoảng | Chỉ bật nếu hữu ích và được duyệt; kích thước chính xác có thể là metadata nhạy cảm |
+| `event` | Logger event code, e.g., `amqp_consume_failed` | Enum/constant in code |
+| `queue` | Logical queue alias | Internal constant, never arbitrary routing keys |
+| `eventType` | `eventType` header | Map against allowlist enum; anything else becomes `OTHER` |
+| `messageRef` | UUID generated by trusted producer | Validate canonical UUID; never use email/`orderId` |
+| `status` | `RECEIVED`, `PROCESSED`, `FAILED` | Application-defined enum |
+| `errorCode` | `BAD_SCHEMA`, `STORE_TEMPORARY` | Static error code, never `exception.getMessage()` |
+| `elapsedMs` | Monotonic stopwatch | Numeric metric, payload-free |
+| `bodySizeBand` | Bucketed body size | Enable only if useful and approved; exact sizes can be sensitive metadata |
 
-Ngoài bảo mật, allowlist giúp **cardinality** thấp hơn khi làm metrics/monitoring. Không dùng email, token hay payload làm label của Prometheus/Micrometer: ngoài rò rỉ còn khiến số time series tăng không kiểm soát.
+Beyond security, allowlists keep **cardinality** low for metrics/monitoring. Never put emails, tokens, or payloads into Prometheus/Micrometer labels: besides leaking data, it causes unbounded time-series explosion.
 
-### 3.2. Chống log injection
+### 3.2. Preventing Log Injection
 
-Message headers là đầu vào có thể bị kẻ khác kiểm soát. Nếu ghi thẳng một chuỗi chứa `\n`, `\r` hoặc mã ANSI vào text log, attacker có thể tạo dòng log giả hoặc gây nhiễu giao diện.
+Message headers are inputs controlled by external senders. Writing a string containing `\n`, `\r`, or ANSI escape sequences straight into text logs lets an attacker forge log lines or corrupt terminal/UI displays.
 
-Hãy dùng giá trị từ enum/allowlist, giới hạn chiều dài, và để structured logger xử lý escaping. Việc dùng `log.info("value={}", untrustedText)` **không đủ** bảo vệ trong mọi formatter: nó vẫn ghi nguyên nội dung; khi ghi theo format text, newline có thể tách dòng. **Không coi parameterized logging là redaction**.
+Use enum/allowlist values, cap lengths, and let a structured logger handle escaping. Parameterized logging such as `log.info("value={}", untrustedText)` **is not sufficient** across all formatters: it still logs the exact string, and in text formats newlines break lines. **Never equate parameterized logging with redaction.**
 
-## 4. Ví dụ Java: SafeAmqpAudit không nhận payload
+## 4. Java Example: `SafeAmqpAudit` Never Accepts Payloads
 
-Thay vì truyền cả `Message`/DTO cho logger, tách một lớp audit chỉ lấy các trường an toàn. Ví dụ dưới đây dùng **SLF4J** đã có trong ứng dụng Spring Boot thông dụng. Một UUID ngẫu nhiên trong `messageId` được phép dùng làm mã tham chiếu **sau khi validate**; ID liên quan người dùng cần xem xét riêng.
+Instead of passing full `Message`/DTO objects to a logger, isolate an audit component that accepts only safe fields. The example below uses **SLF4J**, already present in standard Spring Boot apps. A random UUID in `messageId` is allowed as a reference **after validation**; user-linked IDs require separate review.
 
 ```java
 import java.util.Set;
@@ -209,19 +209,19 @@ enum FailureCode {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. Logger chỉ có các phương thức nhận **message ID, mã lỗi, loại sự kiện và chỉ số**; không có phương thức `logBody(byte[])`.
-2. `eventType` chỉ được ghi nếu nằm trong tập mã được chấp nhận. Giá trị lạ không được đưa nguyên văn vào log.
-3. `messageId` phải là **UUID canonical**. Nếu chứa email, token hoặc ký tự điều khiển, log ghi `invalid_id`.
-4. `FailureCode` là enum cố định, không bao giờ thay bằng `ex.getMessage()`.
-5. Kích thước body được chia theo khoảng, giúp quan sát message quá lớn mà không ghi raw size; nếu chính kích thước cũng nhạy cảm, bỏ trường này.
+1. The logger only exposes methods accepting **message ID, error code, event type, and numeric metrics**; there is no `logBody(byte[])` method.
+2. `eventType` is logged only if present in the approved set. Unknown values never enter logs verbatim.
+3. `messageId` must be a **canonical UUID**. If it holds an email, token, or control characters, the log records `invalid_id`.
+4. `FailureCode` is a fixed enum, never replaced with `ex.getMessage()`.
+5. Body size is bucketed into bands, making oversized messages observable without recording exact raw byte sizes; if even size bands are sensitive, drop that field.
 
-**Hạn chế có chủ đích:** Logger an toàn tại mã ứng dụng không bảo đảm thư viện bên dưới, error handler mặc định, APM hoặc một logger khác không ghi raw message. Cần kiểm soát cả đường đi của exception và cấu hình/framework logs.
+**Intentional limitation:** a safe application logger does not prevent underlying libraries, default error handlers, APMs, or another logger from printing raw messages. Control exception propagation paths and framework log settings as well.
 
-## 5. @RabbitListener: log an toàn mà vẫn xử lý lỗi đúng
+## 5. `@RabbitListener`: Logging Safely While Handling Errors Properly
 
-Một listener điển hình nhận `Message` để lấy body và metadata. **Không gọi `toString()` hoặc log JSON body** khi sự kiện bị lỗi; phân loại exception và ghi một mã lỗi cố định.
+A typical listener accepts `Message` to inspect body and metadata. **Never call `toString()` or log JSON bodies** when an event fails; classify exceptions and log a fixed error code.
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -256,11 +256,11 @@ public class SafeOrderListener {
             audit.completed(rawId, elapsedMs);
         } catch (InvalidOrderEventException invalid) {
             audit.failed(rawId, FailureCode.BAD_SCHEMA);
-            // Chỉ dùng mã an toàn; không kèm raw payload/cause nhạy cảm.
+            // Use only a safe code; omit raw payload or sensitive cause.
             throw new AmqpRejectAndDontRequeueException("BAD_SCHEMA");
         } catch (TemporaryStoreException temporary) {
             audit.failed(rawId, FailureCode.STORE_TEMPORARY);
-            // Retry policy của container phải hữu hạn, có backoff.
+            // Container retry policy must be bounded with backoff.
             throw new SafeTransientProcessingException("STORE_TEMPORARY");
         }
     }
@@ -286,35 +286,35 @@ class SafeTransientProcessingException extends RuntimeException {
 }
 ```
 
-Các interface trên là **hợp đồng cần triển khai** theo domain; mã minh họa tập trung vào logging boundary. Phần `processOnce` phải hoàn tất transaction và deduplicate theo `eventId` trước khi listener trả về bình thường. `TemporaryStoreException` phải được tạo **chỉ khi đúng là lỗi có thể retry**, không bọc mọi exception thành lỗi tạm thời.
+These interfaces are **contracts to implement** per domain; the snippet focuses on the logging boundary. `processOnce` must commit the transaction and deduplicate by `eventId` before the listener returns normally. `TemporaryStoreException` must be thrown **only for truly retryable errors**, never wrapping every exception as transient.
 
-**Lưu ý về exception cause:** Nếu một exception chứa SQL parameters, body JSON, URL có token hoặc giá trị bí mật trong `getMessage()`, việc log `log.error("...", ex)` có thể rò dữ liệu. Ví dụ trên ném exception có **mã lỗi an toàn** mà không nối cause nhạy cảm vào nhánh log chung. Đổi lại, để phục vụ điều tra sâu, hệ thống cần telemetry đã phân loại hoặc một kênh chẩn đoán có kiểm soát đặc biệt; **không sao chép raw cause** vào log aggregator phổ thông.
+**Note on exception causes:** If an exception embeds SQL parameters, JSON bodies, tokenized URLs, or secrets in `getMessage()`, calling `log.error("...", ex)` leaks data. The example throws exceptions carrying **safe error codes** without attaching sensitive causes to general logs. For deep diagnostics, use classified telemetry or a strictly controlled diagnostic channel; **never copy raw causes** into general log aggregators.
 
-### 5.1. Lỗi xảy ra trước khi vào method listener
+### 5.1. Errors Occurring Before Entering the Listener Method
 
-Nếu cấu hình `@RabbitListener` nhận một DTO và conversion thất bại, lỗi có thể xảy ra **trước khi method được gọi**. Cấu hình logger trong method vì thế không đủ. Một số lỗi container/converter được `ConditionalRejectingErrorHandler` coi là fatal; các exception có thể được bọc thành `ListenerExecutionFailedException` kèm thông tin message gây lỗi.
+If `@RabbitListener` accepts a DTO and conversion fails, the error happens **before the method is invoked**. Logging inside the method alone is therefore insufficient. Some container/converter errors are treated as fatal by `ConditionalRejectingErrorHandler`; exceptions may be wrapped in `ListenerExecutionFailedException` carrying the offending message.
 
-Spring AMQP hỗ trợ `RabbitListenerErrorHandler` được chọn qua `@RabbitListener(errorHandler = "...")`. Handler có quyền truy cập **AMQP Message gốc**, message đã convert (có thể `null` khi conversion hỏng) và exception. Đây chính là nơi có thể vô tình dump toàn bộ body nếu viết:
+Spring AMQP supports `RabbitListenerErrorHandler` selected via `@RabbitListener(errorHandler = "...")`. That handler receives the **original AMQP `Message`**, the converted message (possibly `null` if conversion failed), and the exception. This is an easy spot to accidentally dump the whole body if you write:
 
 ```java
-// KHÔNG dùng:
+// DO NOT USE:
 log.error("failedMessage={} exception={}", amqpMessage, exception);
 ```
 
-Nếu viết custom error handler, chỉ log `FailureCode`, queue alias và trace ID an toàn. Phải tiếp tục ném/hoàn tất theo chính sách ack/retry phù hợp; **không nuốt exception** khiến container ack message lỗi. Cần kiểm tra **thực tế** version Spring AMQP đang dùng vì container cũng có thể tự ghi exception khi error handler ném lỗi. Redaction tại code của bạn là một lớp phòng vệ, không phải bảo đảm duy nhất.
+When writing a custom error handler, log only `FailureCode`, queue alias, and a safe trace ID. Continue throwing/completing per your ack/retry policy; **never swallow exceptions** and cause the container to ack broken messages. Verify behavior on your **actual Spring AMQP version**, because the container itself can log exceptions rethrown by an error handler. Redaction in your own code is one defense layer, not the sole guarantee.
 
-### 5.2. Retry và dead-letter không được thay thế bằng log nguyên message
+### 5.2. Never Replace Retries and Dead-Lettering with Raw Message Logs
 
-- **Lỗi nghiệp vụ cuối cùng** như “đơn đã hủy” nên ghi kết quả `REJECTED` có cấu trúc rồi ack nếu hợp đồng domain coi đó là kết quả hợp lệ.
-- **Payload sai schema** có thể reject không requeue và dead-letter nếu đã cấu hình DLX; không retry mãi một message không thể parse.
-- **Lỗi hạ tầng tạm thời** nên retry hữu hạn với backoff, sau đó chuyển sang kênh lỗi phù hợp. Không đưa exception chứa token vào diagnostic log của retry interceptor.
-- **DLQ vẫn chứa message gốc** và có thể cả token/PII trong body/headers. Redaction log không tự xóa dữ liệu này. Giới hạn người truy cập, thời gian lưu, replay và khả năng xuất message qua RabbitMQ Management UI.
+- **Terminal business errors** like "order already cancelled" should record a structured `REJECTED` outcome and ack if the domain contract treats that as valid completion.
+- **Schema-invalid payloads** should reject without requeue and dead-letter when a DLX is configured; never retry an unparseable message forever.
+- **Transient infrastructure errors** should use bounded retries with backoff, then route to an appropriate error channel. Keep token-bearing exceptions out of retry interceptor diagnostic logs.
+- **The DLQ still holds the original message** and potentially tokens/PII in body/headers. Log redaction does not remove that data. Restrict access, retention, replay, and message export via the RabbitMQ Management UI.
 
-## 6. RabbitTemplate và publisher confirms/returns cũng có thể làm lộ payload
+## 6. `RabbitTemplate` and Publisher Confirms/Returns Can Also Leak Payloads
 
-Khi gửi qua `RabbitTemplate`, publisher có thể nhận confirm, nack hoặc returned message khi routing thất bại. Returned message mang body/properties của message gửi, vì vậy **không log nguyên `ReturnedMessage`**.
+When sending via `RabbitTemplate`, publishers can receive confirms, nacks, or returned messages if routing fails. Returned messages carry the sent body and properties, so **never log raw `ReturnedMessage` objects**.
 
-Ví dụ producer dùng `CorrelationData` với ID ngẫu nhiên để đối soát, đồng thời log **kết quả** chứ không log message:
+Example producer using `CorrelationData` with a random ID for reconciliation, logging **outcomes** rather than messages:
 
 ```java
 import java.util.UUID;
@@ -337,7 +337,7 @@ public class SafeOrderPublisher {
     }
 
     public void send(byte[] jsonBody) {
-        // Event ID ngẫu nhiên, không nhúng customerId/token/email.
+        // Random event ID; never embed customerId/token/email.
         String eventId = UUID.randomUUID().toString();
         Message message = MessageBuilder.withBody(jsonBody)
                 .setContentType(MessageProperties.CONTENT_TYPE_JSON)
@@ -355,18 +355,18 @@ public class SafeOrderPublisher {
             } else if (!confirm.isAck()) {
                 audit.failed(eventId, FailureCode.UNKNOWN);
             } else if (correlation.getReturned() != null) {
-                // Tuyệt đối không log correlation.getReturned()!
+                // NEVER log correlation.getReturned()!
                 audit.failed(eventId, FailureCode.UNKNOWN);
             } else {
-                // Ghi publish CONFIRMED ở metric/outbox riêng.
-                // Không đồng nghĩa consumer đã xử lý nghiệp vụ.
+                // Record CONFIRMED publish in separate metrics/outbox.
+                // Does not mean consumer finished business processing.
             }
         });
     }
 }
 ```
 
-Ví dụ cần bật **publisher confirms** và **publisher returns/mandatory** trong cấu hình tương ứng nếu muốn theo dõi đầy đủ:
+This example requires **publisher confirms** and **publisher returns/mandatory** enabled in config for full tracking:
 
 ```yaml
 spring:
@@ -377,49 +377,49 @@ spring:
       mandatory: true
 ```
 
-Publisher confirm và returned message thuộc đường truyền broker; nếu future timeout, kết quả có thể chưa xác định. Khi retry cần giữ **event ID nghiệp vụ ban đầu**. Đoạn demo tạo UUID ở `send` chỉ phù hợp cho một sự kiện mới; với outbox hoặc publish retry, caller phải cấp event ID ổn định **từ lúc tạo sự kiện**, không sinh UUID khác cho mỗi attempt.
+Publisher confirms and returned messages belong to the broker hop; if the future times out, the outcome is uncertain. Retries must keep **the original business event ID**. Generating a UUID inside `send` fits only a brand-new event; with an outbox or publish retries, the caller must assign a stable event ID **when creating the event**, not generate a fresh UUID per attempt.
 
-**Không dùng `CorrelationData.id` chứa access token** hoặc customer email. Khi framework, observability hay callback log correlation ID, metadata đó có thể bị thu thập. Nếu event ID có thể mang dữ liệu tùy ý từ người gửi, validate hoặc tạo ID nội bộ.
+**Never embed access tokens or customer emails in `CorrelationData.id`.** When frameworks, observability tools, or callbacks log correlation IDs, that metadata gets harvested. If an event ID can carry arbitrary sender input, validate it or generate internal IDs.
 
-## 7. Header, MDC và tracing: rò rỉ ngoài body
+## 7. Headers, `MDC`, and Tracing: Leaks Outside the Body
 
-### 7.1. Chỉ truyền header cần thiết
+### 7.1. Send Only Necessary Headers
 
-`MessageProperties.getHeaders()` có thể chứa `Authorization`, `X-Api-Key`, `sessionId`, `customerEmail`, `tenantId` hoặc thuộc tính tùy biến. Với producer:
+`MessageProperties.getHeaders()` might carry `Authorization`, `X-Api-Key`, `sessionId`, `customerEmail`, `tenantId`, or custom attributes. On the producer:
 
 ```java
-// Không nên:
+// Avoid:
 message.getMessageProperties().setHeader("Authorization", bearerToken);
 
-// Tốt hơn: chỉ gửi metadata thực sự cần thiết cho xử lý.
+// Better: send only metadata truly needed for processing.
 message.getMessageProperties().setHeader("eventType", "ORDER_CREATED");
 message.getMessageProperties().setHeader("schemaVersion", 1);
 ```
 
-Nếu một downstream phải xác thực với dịch vụ khác, hãy sử dụng credential riêng/short-lived token lấy từ secret manager theo nguyên tắc least privilege, thay vì lan truyền bearer token của người dùng qua nhiều queue khi không cần thiết. Trường hợp hợp đồng **bắt buộc** mang thông tin nhạy cảm, bảo vệ dữ liệu ở application layer và đảm bảo mọi điểm log, DLQ, tracing và quyền broker được đánh giá.
+If downstream services must authenticate to other systems, obtain dedicated least-privilege or short-lived credentials from a secret manager instead of propagating user bearer tokens unnecessarily across queues. Where contracts **mandate** carrying sensitive values, protect them at the application layer and audit every log, DLQ, trace, and broker permission boundary.
 
-### 7.2. MDC không phải kho dữ liệu an toàn
+### 7.2. `MDC` Is Not a Safe Data Store
 
-`MDC` thường được đưa tự động vào **mọi dòng log** theo pattern/structured logging. Chỉ đặt trace ID không nhạy cảm và bảo đảm dọn sau xử lý:
+`MDC` values are typically injected automatically into **every log line** by patterns or structured logging. Place only non-sensitive trace IDs in `MDC` and guarantee cleanup afterward:
 
 ```java
 import org.slf4j.MDC;
 
 try (MDC.MDCCloseable ignored =
         MDC.putCloseable("trace_id", safeTraceId)) {
-    // Thực hiện nghiệp vụ, log không có customer/email/token.
-} // MDC entry được dọn khi thoát scope.
+    // Run business logic; logs contain no customer/email/token.
+} // MDC entry is cleared when leaving scope.
 ```
 
-Không đặt `accessToken`, email, userId trực tiếp vào MDC, tracing baggage, span attributes hoặc metric tags. Dữ liệu trong baggage có thể được propagate qua nhiều service và lưu ở nền tảng observability. Khi dùng executor, không giả định MDC được tự truyền và dọn đúng giữa thread; phải kiểm soát context propagation và không để dữ liệu phiên trước rò sang phiên tiếp theo.
+Never place `accessToken`, emails, or `userId` directly into `MDC`, tracing baggage, span attributes, or metric tags. Baggage data propagates across many services and persists in observability backends. When using executors, do not assume `MDC` propagates and cleans up automatically across threads; explicitly manage context propagation so one session's data never leaks into another.
 
-### 7.3. Tracing theo định danh vô hại
+### 7.3. Tracing with Benign Identifiers
 
-Để đối soát, tạo `traceId`/`eventId` là UUID ngẫu nhiên không mang ý nghĩa cá nhân; tách nó khỏi `customerId`. Nếu cần tương quan nhiều event của cùng khách hàng, hãy hỏi liệu **giữ một token giả danh ổn định** có thật sự cần thiết hay không. Token giả danh vẫn có thể là dữ liệu cá nhân theo phạm vi pháp lý/khả năng liên kết, cần chính sách truy cập và thời hạn lưu.
+For correlation, generate `traceId`/`eventId` as random UUIDs devoid of personal meaning; decouple them from `customerId`. When correlating multiple events for the same customer, ask whether **keeping a stable pseudonym token** is truly necessary. Pseudonymous tokens may still count as personal data under legal/linkability criteria and require access and retention controls.
 
-## 8. Khi thật sự cần đối chiếu customerId: HMAC thay vì ghi ID thô
+## 8. When Correlating by `customerId` Is Truly Necessary: HMAC Instead of Raw IDs
 
-Một số hệ thống cần biết “hai lỗi có thuộc cùng khách hàng không” mà không muốn ghi `customerId`. Không nên log `SHA-256(customerId)` trực tiếp nếu ID có không gian giá trị nhỏ hoặc có thể đoán: attacker có thể thử từ điển. Hãy dùng **HMAC-SHA256 với khóa bí mật** do hệ thống quản lý, và chỉ xuất phần mã giả danh nếu yêu cầu cho phép.
+Some systems need to know "do these two errors belong to the same customer?" without logging raw `customerId`. Do not log plain `SHA-256(customerId)` if IDs come from a small or guessable space: attackers can run dictionary attacks. Use **HMAC-SHA256 with a system-managed secret key**, outputting only a pseudonymized tag if approved.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -431,7 +431,7 @@ import javax.crypto.SecretKey;
 public final class CustomerPseudonym {
     private final SecretKey key;
 
-    // Key được cấp từ secret manager; KHÔNG hardcode và KHÔNG ghi log.
+    // Key comes from secret manager; NEVER hardcode and NEVER log.
     public CustomerPseudonym(SecretKey key) {
         this.key = key;
     }
@@ -445,8 +445,8 @@ public final class CustomerPseudonym {
             mac.init(key);
             byte[] digest = mac.doFinal(
                     customerId.getBytes(StandardCharsets.UTF_8));
-            // 12 byte đầu chỉ để giảm độ dài log;
-            // đánh giá collision theo quy mô dữ liệu thực tế.
+            // First 12 bytes only to shorten log output;
+            // evaluate collision risk for your actual data scale.
             return HexFormat.of().formatHex(digest, 0, 12);
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("PSEUDONYM_UNAVAILABLE");
@@ -455,19 +455,19 @@ public final class CustomerPseudonym {
 }
 ```
 
-Thực hành vận hành:
+Operational practices:
 
-- Khóa HMAC đủ mạnh, lưu trong secret manager, **khác** khóa ký JWT/khóa mã hóa dữ liệu.
-- Xác định phạm vi và cách **rotation**: đổi khóa làm thay đổi pseudonym; đừng giữ khóa mãi chỉ vì muốn correlate log vô hạn.
-- Mã giả danh không giúp che payload ở các logger khác. Dùng nó chỉ trên trường đã phân loại và có mục đích quan sát cụ thể.
-- Không dùng HMAC để “làm an toàn” access token hoặc password: **tốt nhất không log bất kỳ biểu diễn nào của bí mật xác thực**.
-- Nếu log hệ thống cần truy ngược tới dữ liệu người dùng, việc liên kết phải thông qua dịch vụ được phân quyền, không nhúng khả năng giải ngược vào log aggregator.
+- Use a strong HMAC key stored in a secret manager, **separate** from JWT signing keys or data encryption keys.
+- Define scope and **rotation**: rotating the key changes pseudonyms; do not keep a key forever solely for infinite log correlation.
+- Pseudonymization does not redact payloads in other loggers. Apply it strictly to classified fields for specific observability goals.
+- Never use HMAC to "make access tokens or passwords safe to log": **never log any representation of authentication secrets**.
+- If system logs must trace back to user records, perform re-identification only through an authorized lookup service rather than embedding reversal capabilities in the log aggregator.
 
-## 9. Cấu hình logging và log pipeline
+## 9. Logging Configuration and the Log Pipeline
 
-### 9.1. Cấp độ log trong Spring Boot
+### 9.1. Spring Boot Log Levels
 
-Ở production, không mở `TRACE`/`DEBUG` rộng cho `org.springframework.amqp`, `com.rabbitmq.client` hoặc logger nghiệp vụ có khả năng dump message. Ví dụ:
+In production, never leave broad `TRACE`/`DEBUG` enabled on `org.springframework.amqp`, `com.rabbitmq.client`, or business loggers capable of dumping messages. Example:
 
 ```yaml
 logging:
@@ -478,9 +478,9 @@ logging:
     com.example.orders: INFO
 ```
 
-**Giảm log level không phải redaction**. Một logger `ERROR` vẫn có thể lộ thông tin khi log cả exception hoặc message. Phải kiểm tra nội dung từng đường log quan trọng và dùng allowlist tại nguồn. Nếu cần mở debug tạm thời, sử dụng quy trình phê duyệt, giới hạn thời gian và kiểm chứng dữ liệu được ghi.
+**Lowering log levels is not redaction.** An `ERROR` logger can still leak secrets when logging full exceptions or messages. Audit every critical log path and enforce allowlists at the source. If temporary debug logging is required, use formal approval, time-boxing, and verify what gets written.
 
-Spring Boot các phiên bản hỗ trợ structured logging có thể xuất JSON theo định dạng như Logstash/ECS/GELF:
+Spring Boot versions supporting structured logging can emit JSON in formats like Logstash/ECS/GELF:
 
 ```yaml
 logging:
@@ -489,25 +489,25 @@ logging:
       console: logstash
 ```
 
-Ví dụ chỉ áp dụng khi Spring Boot version đang dùng hỗ trợ thuộc tính trên. **JSON/structured logging tự nó không tự động che secret**. Một field đã rò trong log text sẽ vẫn rò khi xuất JSON nếu không được loại bỏ từ nguồn; cấu hình `logging.structured.json.exclude` chỉ hữu ích cho các field rõ ràng mà formatter hỗ trợ, không giải được payload đã được chèn trong `message` string.
+Use this property only when your Spring Boot version supports it. **JSON/structured logging does not automatically redact secrets.** Any field leaked in text logs still leaks in JSON unless excluded at the source; `logging.structured.json.exclude` helps only for explicit top-level formatter fields, not payloads interpolated inside a `message` string.
 
-### 9.2. Defense in depth ở aggregator
+### 9.2. Defense in Depth at the Aggregator
 
-- **Application:** chỉ tạo event log an toàn theo allowlist, không truyền payload/header/exception raw.
-- **Framework:** kiểm tra listener error handler, converter failure, retry recoverer, publisher callbacks, `Message.toString()` và mức log của thư viện.
-- **Agent/collector:** có filter/detector cho chuỗi bí mật như JWT, bearer token, email; dùng để cảnh báo và chặn bổ sung, **không dùng thay allowlist**.
-- **Log store:** mã hóa khi truyền/lưu, role-based access, audit đọc log, retention, chính sách xóa và phân loại dữ liệu.
-- **Ops:** kiểm tra export/support bundles, màn hình debug, screenshot, crash dump, backup và sự cố chia sẻ log ra bên ngoài.
+- **Application:** emit only allowlist-compliant log events, never passing raw payloads/headers/exceptions.
+- **Framework:** audit listener error handlers, converter failures, retry recoverers, publisher callbacks, `Message.toString()`, and library log levels.
+- **Agent/collector:** run filters/detectors for patterns like JWTs, bearer tokens, and emails for extra alerting/blocking—**never as a replacement for allowlists**.
+- **Log store:** enforce encryption in transit/at rest, RBAC, log-read auditing, retention, deletion policies, and data classification.
+- **Ops:** audit support bundles/exports, debug screens, screenshots, crash dumps, backups, and external log sharing.
 
-Chỉ dựa vào regex ở collector rất dễ lọt secret trong JSON lồng nhau, URL-encoding, base64, exception cause hoặc field mới. Collector filter là một **lớp bổ sung**, không phải hợp đồng bảo mật chính.
+Relying solely on collector regexes easily misses secrets inside nested JSON, URL-encoding, Base64, exception causes, or new fields. Collector filters are an **extra layer**, not the primary security contract.
 
-## 10. Kiểm thử: chứng minh không có token/PII trong log
+## 10. Testing: Proving No Tokens/PII Appear in Logs
 
-Một test quan trọng nhất là tạo **payload cố tình chứa canary secret và PII giả** rồi tìm trong log output. Dùng dữ liệu test vô hại, **không dùng token thực của môi trường**.
+One of the highest-value tests sends **payloads intentionally carrying canary secrets and dummy PII**, then scans all log output. Use harmless test strings—**never real environment tokens**.
 
-### 10.1. Unit test với Logback ListAppender
+### 10.1. Unit Test with Logback `ListAppender`
 
-Ví dụ dưới đây giả định Logback classic ở test runtime, dùng JUnit 5 và Spring AMQP:
+The example below assumes Logback classic on the test runtime, using JUnit 5 and Spring AMQP:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -570,76 +570,76 @@ class SafeAmqpAuditTest {
 }
 ```
 
-Test này chỉ xác minh **một logger**. Để bảo vệ thực tế, cần integration test với `@RabbitListener`, JSON converter, retry và container error handler; đồng thời thu thập **toàn bộ** console/file log sau khi gửi message malformed hoặc cố tình làm fail publish.
+This test only verifies **one logger**. For real protection, write integration tests covering `@RabbitListener`, JSON converters, retries, and container error handlers; capture **all** console/file logs after sending malformed messages or triggering failed publishes.
 
-### 10.2. Bộ kiểm thử tình huống thực tế
+### 10.2. Real-World Scenario Test Matrix
 
-| Kịch bản | Dữ liệu giả dùng để thử | Kết quả mong đợi |
+| Scenario | Dummy test input | Expected result |
 |---|---|---|
-| Listener nhận message hợp lệ | Body có email/token giả, headers chứa `Authorization` | Chỉ xuất event type/UUID/queue alias đã duyệt |
-| JSON conversion lỗi trước listener | Body chứa chuỗi giả bí mật rồi phá JSON | Log lỗi có mã `BAD_SCHEMA`, không dump body |
-| Error handler ném exception | Exception message cố tình có token giả | Container/error log không lộ nội dung exception gốc |
-| Publisher return do routing key sai | Body chứa dữ liệu giả nhạy cảm | Log mã `UNROUTABLE` và event ID, không dump `ReturnedMessage` |
-| Retry hết lần, dead-letter | Message lỗi có PII trong body | Không lộ trong log; DLQ được phân quyền và có retention |
-| MDC/tracing | Header giả mang email hoặc token | Không xuất token/email vào MDC, span attributes, baggage |
-| App shutdown/restart | Unacked message được redeliver | Không in raw message; idempotency không tạo side effect trùng |
-| Log injection | Header chứa newline, ANSI và chuỗi rất dài | Giá trị không được log nguyên bản; không tạo dòng giả |
+| Listener receives valid message | Body has dummy email/token; headers carry `Authorization` | Logs only approved event type/UUID/queue alias |
+| JSON conversion fails pre-listener | Body embeds dummy secret string then malformed JSON | Logs `BAD_SCHEMA` code without dumping body |
+| Error handler throws exception | Exception message intentionally embeds dummy token | Container/error logs do not expose original exception message |
+| Publisher return on bad routing key | Body holds sensitive dummy data | Logs `UNROUTABLE` code and event ID, never dumps `ReturnedMessage` |
+| Retries exhausted, dead-lettered | Failing message carries PII in body | Zero leaks in logs; DLQ is access-controlled with retention |
+| MDC/tracing | Spoofed header carries email or token | Token/email never enters MDC, span attributes, or baggage |
+| App shutdown/restart | Unacked message redelivered | No raw message logged; idempotency prevents duplicate side effects |
+| Log injection | Header contains newlines, ANSI codes, and long text | Value is not logged verbatim; no forged log lines |
 
-Đặc biệt hãy test **từng phiên bản framework khi nâng cấp**, vì cách thư viện format exception hoặc metadata có thể thay đổi. Không có kết quả “không thấy secret ở một log line” nào bảo đảm mọi plugin, agent và collector đều sạch.
+Especially re-test **on every framework upgrade**, since how libraries format exceptions or metadata can change. Observing "no secret on one log line" does not guarantee every plugin, agent, and collector is clean.
 
-### 10.3. Phát hiện rò rỉ ở pipeline
+### 10.3. Detecting Leaks Across the Pipeline
 
-Trong staging, có thể sử dụng chuỗi canary dễ nhận diện và truy vấn chúng trên **console log, collector, log index, trace export và error tracker**. Nếu tìm thấy, ghi lại nguồn sinh, đường truyền và quyền truy cập; không sao chép canary hoặc bí mật thực vào ticket công khai. Cần kiểm tra sampling: nếu log/tracing được lấy mẫu, test phải bảo đảm event cần kiểm tra đã được capture.
+In staging, inject recognizable canary strings and query for them across **console logs, collectors, log indexes, trace exports, and error trackers**. If found, record the origin, path, and access scope; never paste canaries or real secrets into public tickets. Check sampling settings: if logs/traces are sampled, ensure test runs capture the inspected events.
 
-## 11. Khi đã lỡ ghi token hoặc PII vào log
+## 11. When Tokens or PII Have Already Been Logged
 
-Redaction mới **không xóa dữ liệu cũ**. Cần quy trình phản ứng:
+New redaction **does not erase historical logs**. Follow an incident response workflow:
 
-1. **Ngăn phát sinh thêm:** tắt code dump body/header hoặc thay bằng allowlist, giới hạn debug logging; đánh giá tác động đến xử lý message và DLQ.
-2. **Đánh giá loại dữ liệu và phạm vi:** token, PII, dữ liệu tài chính, khoảng thời gian, hệ thống nào đã nhận log/trace/backup; chỉ lưu thông tin phân loại an toàn khi điều tra.
-3. **Vô hiệu hóa/rotate bí mật đã lộ** như access token, API key, credentials nếu phù hợp; đánh giá quyền mà token đó cho phép.
-4. **Hạn chế truy cập và xử lý bản sao:** log aggregator, cache, backup, ảnh chụp, crash report, support ticket; xóa theo chính sách và yêu cầu pháp lý, không phá bằng chứng cần bảo toàn.
-5. **Thông báo/đánh giá nghĩa vụ:** phối hợp nhóm bảo mật, pháp chế, vận hành theo quy trình xử lý sự cố và các yêu cầu áp dụng.
-6. **Bổ sung regression test và guardrail** để lỗi không tái diễn, đánh giá các điểm log tương tự của các consumer/producer khác.
+1. **Stop further exposure:** disable body/header-dumping code or replace with allowlists, restrict debug logging; assess impacts on message handling and DLQs.
+2. **Assess data types and blast radius:** tokens, PII, financial data, time window, and which log/trace/backup systems ingested them; store only safe classification notes during investigation.
+3. **Revoke/rotate exposed secrets** such as access tokens, API keys, and credentials as appropriate; review what permissions those tokens granted.
+4. **Restrict access and remediate copies:** log aggregators, caches, backups, snapshots, crash reports, and support tickets; purge per policy and legal rules without destroying required forensic evidence.
+5. **Notify/evaluate compliance obligations:** coordinate security, legal, and operations per incident response procedures and applicable regulations.
+6. **Add regression tests and guardrails** so the leak cannot recur, and audit similar log points in other consumers and producers.
 
-Không nên chỉ “grep rồi xóa một dòng” ở máy đang chạy: dữ liệu đã có thể nằm ở nhiều hệ thống downstream. Việc xóa cũng cần tuân thủ yêu cầu lưu trữ/bằng chứng và được thực hiện bởi người có thẩm quyền.
+Never simply "grep and delete a line" on a running host: the data may already live in downstream systems. Deletion must also respect retention/evidence rules and be executed by authorized personnel.
 
-## 12. Checklist đưa vào production
+## 12. Production Readiness Checklist
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 |---|---|
-| Hợp đồng log | Mỗi loại event đã có schema log allowlist, có người chịu trách nhiệm duyệt? |
-| Payload và headers | Có nơi nào log `getBody()`, `Message.toString()`, `getHeaders()`, DTO nguyên vẹn? |
-| Secrets | Có bearer/API key/password/JWT/cookie trong body, headers, MDC, exception? |
-| Correlation | Message ID/trace ID do ứng dụng tạo ngẫu nhiên và validate? |
-| Error path | Converter lỗi, `@RabbitListener` lỗi, retry/DLQ, returned messages có test rò rỉ? |
-| Framework levels | DEBUG/TRACE có giới hạn và được đánh giá; thay đổi config có audit? |
-| Observability | Tracing baggage/span tags và metrics labels có chỉ chứa dữ liệu được duyệt? |
-| DLQ/broker | Queue DLQ, management UI, broker tracing và export có quyền truy cập/retention? |
-| Pipeline | Collector, aggregator, archive, backup được mã hóa, phân quyền và có retention? |
-| Incident response | Có quy trình rotate credentials và xử lý log cũ nếu lộ thông tin? |
+| Log contract | Does every event type have an approved allowlist log schema with an assigned owner? |
+| Payloads and headers | Does anything log `getBody()`, `Message.toString()`, `getHeaders()`, or raw DTOs? |
+| Secrets | Could bearer tokens/API keys/passwords/JWTs/cookies enter bodies, headers, MDC, or exceptions? |
+| Correlation | Are message IDs/trace IDs randomly generated by the app and validated? |
+| Error paths | Are converter errors, `@RabbitListener` failures, retry/DLQ, and returned messages tested for leaks? |
+| Framework levels | Are `DEBUG`/`TRACE` restricted and reviewed; are config changes audited? |
+| Observability | Do tracing baggage/span tags and metric labels contain only approved fields? |
+| DLQ/broker | Do DLQs, management UI, broker tracing, and exports enforce access control and retention? |
+| Pipeline | Are collectors, aggregators, archives, and backups encrypted, access-controlled, and retention-bounded? |
+| Incident response | Is there a runbook to rotate credentials and remediate old logs after exposure? |
 
-## 13. Câu hỏi ôn tập và bài tập
+## 13. Review Questions and Exercises
 
-1. Vì sao `log.info("{}", message)` nguy hiểm dù message chỉ là một object Java? `Message.toString()` và headers có thể mang gì?
-2. Tại sao **denylist regex** không đủ để che token và PII? Hãy thiết kế schema log allowlist cho event `OrderPaid`.
-3. Phân biệt một `eventId` là UUID ngẫu nhiên với `customerId` làm correlation key. Khi nào UUID vẫn cần được đánh giá quyền riêng tư?
-4. Exception ở bước JSON conversion trước khi listener chạy có thể được ghi bởi lớp nào? Bạn sẽ kiểm chứng thế nào?
-5. `RabbitTemplate` nhận returned message có payload nhạy cảm. Hãy đề xuất 4 trường an toàn để log khi unroutable.
-6. Vì sao không nên đưa bearer token vào `MDC` hoặc tracing baggage, ngay cả khi log business không in token?
-7. Trong trường hợp cần correlate theo `customerId`, vì sao HMAC với khóa bí mật thường tốt hơn hash thường? Những rủi ro nào vẫn còn?
-8. DLQ có body chứa PII. Nếu log đã được redact, có được xem DLQ là an toàn chưa? Cần những biện pháp gì?
-9. Viết test với token và email giả cho cả đường **receive success**, **conversion failure**, **publisher return** và **retry exhausted**.
-10. Nếu phát hiện access token thực đã lọt vào log aggregator, hãy nêu cách chặn phát sinh mới, xác định phạm vi và xử lý token đã lộ.
+1. Why is `log.info("{}", message)` dangerous even though `message` is just a Java object? What can `Message.toString()` and headers contain?
+2. Why are **regex denylists** insufficient to hide tokens and PII? Design an allowlist log schema for an `OrderPaid` event.
+3. Distinguish a random UUID `eventId` from `customerId` as a correlation key. When does a UUID still require privacy evaluation?
+4. Which layer logs exceptions thrown during JSON conversion before the listener method runs? How would you verify it?
+5. `RabbitTemplate` receives a returned message carrying a sensitive payload. Propose 4 safe fields to log on unroutable events.
+6. Why should bearer tokens never enter `MDC` or tracing baggage, even if business logs do not print the token?
+7. When correlating by `customerId` is necessary, why is keyed HMAC usually better than a plain hash? What risks remain?
+8. A DLQ contains bodies with PII. If application logs are redacted, is the DLQ safe? What controls are needed?
+9. Write tests using dummy tokens and emails across **receive success**, **conversion failure**, **publisher return**, and **retry exhausted** paths.
+10. If a real access token is found in a log aggregator, outline how to stop new leaks, scope exposure, and handle the compromised token.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên log, sanitization, chống log injection, bảo vệ log store.
-- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler`, `ListenerExecutionFailedException` và xử lý lỗi trước/sau listener.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, reject/requeue và exception.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): returned message, publish confirmation và callback.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): log levels, MDC, structured logging và định dạng output.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): phân quyền broker, virtual host, tài khoản.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): bảo vệ đường truyền tới broker, **không thay thế log redaction**.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): what not to log, sanitization, preventing log injection, protecting log stores.
+- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler`, `ListenerExecutionFailedException`, and pre/post-listener error handling.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, reject/requeue, and exceptions.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): returned messages, publish confirmations, and callbacks.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): log levels, MDC, structured logging, and output formatting.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): broker permissions, virtual hosts, and accounts.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): transport encryption to the broker—**does not replace log redaction**.
 
-**Ghi nhớ:** Bảo vệ RabbitMQ bằng TLS và quyền truy cập là cần thiết nhưng không đủ. Khi dùng `RabbitTemplate` và `@RabbitListener`, mọi body, token, header, message ID, exception và dữ liệu tracing phải được coi là **không an toàn để log mặc định**. Cách vững chắc nhất là tạo **schema log allowlist**, dùng ID vô hại, hạn chế dữ liệu quan sát, kiểm thử các đường lỗi/DLQ và bảo vệ log pipeline bằng quyền truy cập, retention cùng quy trình ứng phó sự cố.
+**Key takeaway:** Securing RabbitMQ with TLS and access permissions is necessary yet insufficient. When using `RabbitTemplate` and `@RabbitListener`, all bodies, tokens, headers, message IDs, exceptions, and tracing data must be treated as **unsafe to log by default**. The most reliable defense is defining an **allowlist log schema**, using benign IDs, bounding observability data, testing error/DLQ paths, and protecting the log pipeline with access control, retention policies, and incident response procedures.

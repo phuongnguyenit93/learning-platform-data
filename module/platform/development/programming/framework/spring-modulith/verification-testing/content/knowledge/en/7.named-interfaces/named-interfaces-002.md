@@ -1,12 +1,12 @@
-# Đặt tên và mô tả named interface
+# Naming and describing named interfaces
 
-Một **named interface** trong Spring Modulith là một phần API của application module được gắn **tên logic** để các module khác tham chiếu một cách tường minh. Đặt tên tốt giúp người đọc nhận ra **module cung cấp năng lực gì**; mô tả tốt giúp họ biết **được phép dùng những kiểu nào, dùng để làm gì và phải tuân thủ hợp đồng nào**. Trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, đây là bước cần thiết để chuyển thiết kế module thành quy tắc phụ thuộc có thể kiểm chứng bằng `ApplicationModules` và CI.
+A **named interface** in Spring Modulith is a portion of an application module's API assigned a **logical name** so other modules can reference it explicitly. Good naming helps readers immediately recognize **what capability a module provides**; good descriptions help them know **which types are permitted, what they are for, and which contracts must be followed**. In the **SPRING_MODULITH_VERIFICATION_TESTING** track, this is a necessary step to turn module design into dependency rules verifiable by `ApplicationModules` and CI.
 
-Tên named interface không phải tên một Java `interface` cụ thể, không phải đường dẫn REST và cũng không phải cơ chế bảo mật runtime. Nó là **định danh cho một nhóm kiểu công khai** trong mô hình kiến trúc Spring Modulith.
+A named interface's name is not the name of a specific Java `interface`, not a REST path, and not a runtime security mechanism. It is an **identifier for a group of public types** within the Spring Modulith architectural model.
 
-## 1. Ba lớp tên cần phân biệt
+## 1. Three naming layers to distinguish
 
-Giả sử ứng dụng có module `order` và `inventory`. `inventory` cần tra cứu đơn hàng nhưng không cần biết cách `order` lưu dữ liệu. Chúng ta đặt tên phần API tra cứu là `queries`:
+Suppose an application has modules `order` and `inventory`. `inventory` needs to look up orders without knowing how `order` stores data. We name this lookup API part `queries`:
 
 ```java
 // src/main/java/com/acme/shop/order/api/queries/package-info.java
@@ -14,85 +14,85 @@ Giả sử ứng dụng có module `order` và `inventory`. `inventory` cần tr
 package com.acme.shop.order.api.queries;
 ```
 
-Khi đó, ba tên sau có vai trò khác nhau:
+Then the following three names play different roles:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Element | Example | Meaning |
 | --- | --- | --- |
-| **Tên application module** | `order` | Chủ sở hữu API, thường lấy từ package module theo cấu hình mặc định |
-| **Tên named interface** | `queries` | Nhóm hợp đồng mà module `order` chủ động công bố |
-| **Tên đầy đủ trong ràng buộc phụ thuộc** | `order::queries` | Đích mà module tiêu thụ cho phép trong `allowedDependencies` |
+| **Application module name** | `order` | Owner of the API, usually derived from the module package by default |
+| **Named interface name** | `queries` | Contract group explicitly exposed by the `order` module |
+| **Full name in dependency constraints** | `order::queries` | Target allowed by a consuming module in `allowedDependencies` |
 
-Package `com.acme.shop.order.api.queries` là **vị trí chứa mã Java**. Chuỗi `queries` là **tên kiến trúc** ghi trong `@NamedInterface`. Khi đặt `@NamedInterface("queries")` trên package, những kiểu public thích hợp trong package đó được đưa vào named interface. Việc đặt package tên `queries` tự nó **chưa** khai báo named interface; annotation mới thể hiện ý định công bố API.
+The package `com.acme.shop.order.api.queries` is the **location of the Java code**. The string `queries` is the **architectural name** recorded in `@NamedInterface`. Placing `@NamedInterface("queries")` on the package puts eligible public types in that package into the named interface. Naming a package `queries` by itself does **not** declare a named interface; the annotation expresses the intent to expose the API.
 
-Tên package và tên named interface **có thể khác nhau**, chẳng hạn package `order.publicapi.readmodel` vẫn có thể công bố `@NamedInterface("queries")`. Tuy nhiên, nếu không có lý do đặc biệt, đặt chúng gần nghĩa nhau giúp mã nguồn dễ khám phá hơn.
+The package name and the named interface name **can differ**—for example, the package `order.publicapi.readmodel` can still expose `@NamedInterface("queries")`. However, unless there is a special reason, keeping them closely aligned makes the codebase easier to discover.
 
-> **Phân biệt:** package gốc của application module tạo thành **API mặc định** (unnamed interface). Named interface cho phép công bố thêm API trong những package con được chọn, thay vì chuyển toàn bộ mã dùng chung lên package gốc.
+> **Distinction:** the root package of an application module forms its **default API** (unnamed interface). Named interfaces allow exposing additional APIs in selected subpackages rather than moving all shared code up to the root package.
 
-## 2. Chọn tên theo năng lực và ngữ nghĩa của hợp đồng
+## 2. Choose names based on capability and contract semantics
 
-Một cái tên tốt nên trả lời được câu hỏi: *“Nếu module khác được phụ thuộc vào giao diện này, nó sẽ được làm loại việc gì?”*
+A good name should answer the question: *"If another module is allowed to depend on this interface, what kind of work will it be able to do?"*
 
-### Các tiêu chí thực hành
+### Practical criteria
 
-1. **Diễn tả đúng một mục đích.** `queries` thể hiện thao tác đọc; `events` thể hiện các kiểu sự kiện để module khác quan sát; `reservations` thể hiện hợp đồng đặt giữ hàng.
-2. **Ngắn nhưng đủ phân biệt.** Ưu tiên một hoặc hai từ có nghĩa trong miền nghiệp vụ; tránh tên dài như `allPublicTypesUsedByOtherModules`.
-3. **Ổn định theo thời gian.** Tên xuất hiện trong cấu hình phụ thuộc của các module tiêu thụ; đổi tên có thể làm các phép kiểm chứng kiến trúc thất bại.
-4. **Nhất quán toàn hệ thống.** Cùng loại hợp đồng nên dùng cách gọi tương tự giữa các module; đừng để `events`, `messages`, `signals` mang cùng nghĩa nếu không có chủ đích.
-5. **Không hứa phạm vi rộng hơn thực tế.** `everything`, `shared`, `commons` hoặc `api` thường quá chung chung, dễ trở thành nơi chứa kiểu bất kỳ.
-6. **Dễ đọc trong cú pháp phụ thuộc.** `order::queries` cho biết quan hệ rõ ràng hơn `order::v2x` hoặc `order::misc`.
+1. **Express a single clear purpose.** `queries` indicates read operations; `events` indicates event types for other modules to observe; `reservations` indicates stock reservation contracts.
+2. **Short yet distinguishable.** Prefer one or two domain-meaningful words; avoid long names like `allPublicTypesUsedByOtherModules`.
+3. **Stable over time.** The name appears in dependency configurations of consuming modules; renaming it can cause architectural verification tests to fail.
+4. **System-wide consistency.** Similar kinds of contracts should use similar naming across modules; do not let `events`, `messages`, and `signals` mean the same thing without deliberate intent.
+5. **Do not promise broader scope than reality.** `everything`, `shared`, `commons`, or `api` are often too generic and easily become dumping grounds for arbitrary types.
+6. **Readable in dependency syntax.** `order::queries` conveys the relationship more clearly than `order::v2x` or `order::misc`.
 
-Đây là các **quy ước thiết kế đề xuất**, không phải danh sách từ khóa được Spring Modulith bắt buộc. Trong dự án Java, tên chữ thường ASCII như `queries`, `events`, `reporting` thường thuận tiện khi thống nhất tên package, annotation và `allowedDependencies`.
+These are **recommended design conventions**, not a list of keywords enforced by Spring Modulith. In Java projects, lowercase ASCII names such as `queries`, `events`, and `reporting` are typically convenient for aligning package names, annotations, and `allowedDependencies`.
 
-| Nhu cầu giao tiếp | Tên nên cân nhắc | Tên dễ gây hiểu nhầm | Vì sao? |
+| Communication need | Names to consider | Misleading names | Why? |
 | --- | --- | --- | --- |
-| Module khác tra cứu trạng thái đơn hàng | `queries`, `orderQueries` | `utils` | Nêu rõ hợp đồng đọc dữ liệu thay vì một nhóm tiện ích mơ hồ |
-| Module khác đăng ký phản ứng với sự kiện | `events` | `internalEvents` | Công bố sự kiện có chủ đích; `internal` mâu thuẫn với vai trò API |
-| Module khác đặt giữ hàng | `reservations` | `service` | Nêu được năng lực nghiệp vụ, không chỉ loại kỹ thuật |
-| Module khác gọi cổng tích hợp đã xác định | `integration`, `partners` | `all` | Giới hạn rõ nhóm người dùng và mục đích hợp đồng |
+| Other modules look up order status | `queries`, `orderQueries` | `utils` | Clearly states a read-data contract instead of a vague bag of utilities |
+| Other modules subscribe to react to events | `events` | `internalEvents` | Intentionally exposes events; `internal` contradicts an API role |
+| Other modules reserve inventory | `reservations` | `service` | Expresses a business capability, not merely a technical artifact kind |
+| Other modules call a defined integration port | `integration`, `partners` | `all` | Clearly bounds the audience and purpose of the contract |
 
-Không có một cách đặt tên đúng cho mọi dự án. Ví dụ `events` có thể phù hợp nếu tất cả sự kiện đều được công bố cho các module nội bộ; nếu sự kiện dành cho các đối tác với chính sách ổn định riêng, tên cụ thể hơn như `partnerEvents` có thể diễn đạt đúng ranh giới hơn.
+There is no single naming scheme that fits every project. For instance, `events` may fit if all events are exposed to internal modules; if events target partners with their own stability policy, a more specific name like `partnerEvents` may convey the boundary better.
 
-## 3. Mô tả named interface: viết hợp đồng, không chỉ diễn giải tên
+## 3. Describing a named interface: document the contract, not just the name
 
-Annotation `@NamedInterface("queries")` dùng để đánh dấu **tên và thành viên của API**. Nó không thay thế cho tài liệu mô tả hành vi. Muốn người khác biết giao diện có phục vụ đúng nhu cầu hay không, hãy tài liệu hóa các yếu tố sau:
+The `@NamedInterface("queries")` annotation marks the **name and members of the API**. It does not replace behavioral documentation. To let others know whether an interface serves their needs, document the following aspects:
 
-| Mục cần mô tả | Câu hỏi cần trả lời | Ví dụ cho `order::queries` |
+| Item to describe | Question to answer | Example for `order::queries` |
 | --- | --- | --- |
-| **Mục đích** | Cung cấp năng lực nghiệp vụ nào? | Tra cứu trạng thái và thông tin tối thiểu của đơn hàng |
-| **Người tiêu thụ** | Module nào có lý do phụ thuộc? | `inventory`, `shipping` |
-| **Các kiểu công bố** | API gồm interface, record, sự kiện nào? | `OrderQueries`, `OrderView` |
-| **Đầu vào/đầu ra** | Định danh, DTO và điều kiện hợp lệ ra sao? | Tìm bằng `orderId`; trả `Optional<OrderView>` |
-| **Ngữ nghĩa hành vi** | Chỉ đọc hay gây tác dụng phụ? | Không chỉnh sửa trạng thái đơn hàng |
-| **Lỗi và trường hợp biên** | Không tìm thấy, lỗi tích hợp xử lý thế nào? | Không tìm thấy trả `Optional.empty()` |
-| **Bảo đảm/tính nhất quán** | Có cần dữ liệu tức thời, idempotency hay thứ tự sự kiện không? | Ghi rõ giới hạn nhất quán nếu có |
-| **Giới hạn phạm vi** | Điều gì không được phép sử dụng? | Không lộ repository, entity JPA hoặc cơ chế thanh toán |
-| **Chủ sở hữu và thay đổi** | Ai phê duyệt thay đổi hợp đồng? | Nhóm quản lý module `order`; CI kiểm tra phụ thuộc |
+| **Purpose** | What business capability is provided? | Looking up order status and minimal order details |
+| **Consumers** | Which modules have a valid reason to depend on it? | `inventory`, `shipping` |
+| **Exposed types** | Which interfaces, records, and events form the API? | `OrderQueries`, `OrderView` |
+| **Inputs/outputs** | What are the identifiers, DTOs, and validity conditions? | Lookup by `orderId`; returns `Optional<OrderView>` |
+| **Behavioral semantics** | Read-only or side-effecting? | Does not modify order state |
+| **Errors and edge cases** | How are not-found or integration errors handled? | Returns `Optional.empty()` when not found |
+| **Guarantees/consistency** | Are immediate consistency, idempotency, or event ordering required? | State consistency limits explicitly if applicable |
+| **Scope limits** | What must not be used or exposed? | Do not expose repositories, JPA entities, or payment internals |
+| **Owner and changes** | Who approves contract changes? | `order` module maintainers; CI checks dependencies |
 
-Không nhất thiết chép toàn bộ bảng vào từng file. Với một API nhỏ, **JavaDoc ở `package-info.java`** nêu mục đích và giới hạn, còn **JavaDoc trên kiểu public** nêu rõ từng thao tác là một cách tổ chức thực tế.
+It is not necessary to copy the entire table into every file. For a small API, **JavaDoc on `package-info.java`** stating purpose and limits, combined with **JavaDoc on public types** specifying each operation, is a practical structure.
 
-### Ví dụ mô tả trực tiếp trên package
+### Example description directly on the package
 
 ```java
 /**
- * API truy vấn đơn hàng cho các module nội bộ như inventory và shipping.
+ * Order query API for internal modules such as inventory and shipping.
  *
- * <p>Chỉ công bố thông tin cần thiết để kiểm tra điều kiện nghiệp vụ.
- * Không công bố entity JPA, repository, trạng thái thanh toán chi tiết
- * hoặc các thao tác cập nhật đơn hàng.
+ * <p>Exposes only the information needed to check business conditions.
+ * Does not expose JPA entities, repositories, detailed payment state,
+ * or order mutation operations.
  *
- * <p>Hợp đồng công khai gồm OrderQueries và OrderView.
+ * <p>Public contract consists of OrderQueries and OrderView.
  */
 @org.springframework.modulith.NamedInterface("queries")
 package com.acme.shop.order.api.queries;
 ```
 
-Trong cùng package, đặt hai kiểu công khai:
+In the same package, place the two public types:
 
 ```java
 // OrderView.java
 package com.acme.shop.order.api.queries;
 
-/** Dữ liệu đọc tối thiểu mà module khác được phép biết về đơn hàng. */
+/** Minimal read model that other modules are allowed to know about an order. */
 public record OrderView(String orderId, String status) {}
 ```
 
@@ -102,26 +102,26 @@ package com.acme.shop.order.api.queries;
 
 import java.util.Optional;
 
-/** Hợp đồng đọc đơn hàng, không thực hiện thao tác thay đổi dữ liệu. */
+/** Read-only order contract that performs no data mutation operations. */
 public interface OrderQueries {
 
     /**
-     * Tìm đơn hàng theo định danh.
+     * Find an order by its identifier.
      *
-     * @param orderId định danh đơn hàng, không được rỗng
-     * @return thông tin đơn hàng nếu tồn tại; ngược lại là Optional.empty()
+     * @param orderId order identifier, must not be blank
+     * @return order details if present; otherwise Optional.empty()
      */
     Optional<OrderView> findById(String orderId);
 }
 ```
 
-`OrderView` được đặt **cùng phần API được công bố** vì nó xuất hiện trong chữ ký public của `OrderQueries`. Nếu khai báo `findById()` trả `order.internal.OrderEntity`, module tiêu thụ sẽ phải biết một kiểu nội bộ; hợp đồng trở nên rò rỉ và có thể vi phạm ranh giới kiến trúc.
+`OrderView` is placed in **the same exposed API** because it appears in the public signature of `OrderQueries`. If `findById()` were declared to return `order.internal.OrderEntity`, consuming modules would have to know about an internal type; the contract would leak and could violate architectural boundaries.
 
-Việc mô tả “chỉ đọc” là **cam kết hành vi cần được kiểm thử**: `@NamedInterface` và `ApplicationModules.verify()` chỉ kiểm tra cấu trúc phụ thuộc, không tự bảo đảm rằng implementation không cập nhật database.
+Describing an operation as "read-only" is a **behavioral commitment that must be tested**: `@NamedInterface` and `ApplicationModules.verify()` only inspect dependency structure and do not guarantee that the implementation does not update the database.
 
-## 4. Một module có thể công bố nhiều named interface
+## 4. A module can expose multiple named interfaces
 
-Cùng một module `order` có thể cho hai nhóm người dùng khác nhau hai phần API: truy vấn đồng bộ và sự kiện. Hãy tách tên và mô tả theo **mục đích tiêu thụ**:
+The same `order` module can offer two different consumer groups two separate API surfaces: synchronous queries and events. Separate names and descriptions by **consumption purpose**:
 
 ```text
 com.acme.shop
@@ -143,21 +143,21 @@ com.acme.shop
     └── InventoryReservationService.java
 ```
 
-Tại `order/api/events/package-info.java`:
+In `order/api/events/package-info.java`:
 
 ```java
 /**
- * Các sự kiện nghiệp vụ đã được order xác nhận và công bố để
- * các module khác phản ứng độc lập.
+ * Business events confirmed and published by order so that
+ * other modules can react independently.
  *
- * <p>Payload chỉ chứa dữ liệu công khai cần thiết cho người tiêu thụ.
- * Sự kiện cho biết việc đã xảy ra, không phải lệnh gọi ngược vào order.
+ * <p>Payloads contain only the public data needed by consumers.
+ * Events represent facts that occurred, not callbacks into order.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.api.events;
 ```
 
-Kiểu sự kiện thuộc named interface:
+The event type belonging to the named interface:
 
 ```java
 // OrderConfirmed.java
@@ -165,28 +165,28 @@ package com.acme.shop.order.api.events;
 
 import java.time.Instant;
 
-/** Thông báo đơn hàng đã chuyển sang trạng thái xác nhận. */
+/** Notification that an order has transitioned to confirmed status. */
 public record OrderConfirmed(String orderId, Instant occurredAt) {}
 ```
 
-Hai named interface có tên **khác nhau**, được công bố bởi **cùng chủ sở hữu**:
+Two named interfaces have **distinct names**, exposed by **the same owner**:
 
-| Giao diện | Dùng để | Điều không nên chứa |
+| Interface | Used for | What it should not contain |
 | --- | --- | --- |
-| `order::queries` | Hỏi trạng thái, lấy dữ liệu đọc có kiểm soát | Entity lưu trữ, thao tác chỉnh sửa, truy vấn SQL |
-| `order::events` | Công bố sự kiện nghiệp vụ cho listener của module khác | Spring repository, adapter, lệnh cập nhật nội bộ |
+| `order::queries` | Querying state, obtaining controlled read data | Persistence entities, mutation operations, SQL queries |
+| `order::events` | Publishing domain events for listeners in other modules | Spring repositories, adapters, internal update commands |
 
-`OrderQueryAdapter` và `OrderRepository` vẫn nằm ở `order.internal`. Chúng có thể hiện thực API hoặc phát sự kiện, nhưng **không phải là một phần của giao diện được công bố**.
+`OrderQueryAdapter` and `OrderRepository` remain in `order.internal`. They may implement the API or publish events, but **are not part of the exposed interface**.
 
-### Khi nào nên tách, khi nào nên gộp?
+### When to split and when to combine?
 
-Tách thành hai named interface khi nhóm người tiêu thụ, nhịp thay đổi hoặc chính sách phụ thuộc khác nhau. Ví dụ `shipping` chỉ quan tâm `order::events`, còn `inventory` cần thêm `order::queries`. Gộp khi các kiểu luôn thay đổi và được tiêu thụ như một hợp đồng thống nhất; tách quá nhỏ làm cấu hình khó theo dõi.
+Split into two named interfaces when consumer groups, change cadences, or dependency policies differ. For example, `shipping` only cares about `order::events`, whereas `inventory` also needs `order::queries`. Combine when types always evolve together and are consumed as one cohesive contract; over-splitting makes configuration hard to track.
 
-Không nên tạo tên `read`, `write`, `events` một cách máy móc cho mọi module. Hãy dựa vào **ranh giới nghiệp vụ có người tiêu thụ thực sự**.
+Do not mechanically create `read`, `write`, and `events` names for every module. Base them on **business boundaries that have real consumers**.
 
-## 5. Thử tên bằng một quy tắc phụ thuộc thực tế
+## 5. Testing names with an actual dependency rule
 
-Tên tốt phải có ích khi đọc một khai báo phụ thuộc. Module `inventory` cần cả hai API của `order`:
+Good names should be informative when reading a dependency declaration. The `inventory` module needs both APIs from `order`:
 
 ```java
 // src/main/java/com/acme/shop/inventory/package-info.java
@@ -199,51 +199,51 @@ Tên tốt phải có ích khi đọc một khai báo phụ thuộc. Module `inv
 package com.acme.shop.inventory;
 ```
 
-Điều này diễn đạt: *inventory chỉ được biết các API tra cứu và sự kiện mà order công bố*. Nó **không** tự cấp quyền truy cập toàn bộ lớp public thuộc `order`, và không cho phép dùng `order.internal.OrderRepository`.
+This states: *inventory may only know about the query and event APIs that order exposes*. It does **not** automatically grant access to all public classes in `order`, and does not permit using `order.internal.OrderRepository`.
 
 ```mermaid
 flowchart LR
-    subgraph I["inventory (module tiêu thụ)"]
+    subgraph I["inventory (consuming module)"]
         S["InventoryReservationService"]
     end
-    subgraph O["order (module cung cấp)"]
+    subgraph O["order (providing module)"]
         Q["queries: OrderQueries, OrderView"]
         E["events: OrderConfirmed"]
         N["internal: OrderRepository, adapters"]
     end
     S -->|"order::queries"| Q
     S -->|"order::events"| E
-    S -. "không công bố" .-> N
+    S -. "not exposed" .-> N
 ```
 
-Một phần việc của code review là đọc `allowedDependencies` và hỏi: “Chỉ nhìn vào tên `order::queries` và `order::events`, ta có hiểu vì sao `inventory` cần chúng không?” Nếu câu trả lời là không, cân nhắc đặt lại tên hoặc tách hợp đồng.
+Part of code review is reading `allowedDependencies` and asking: "Just by looking at the names `order::queries` and `order::events`, do we understand why `inventory` needs them?" If the answer is no, consider renaming or splitting the contract.
 
-### Phân biệt ràng buộc kiến trúc và mô tả bằng văn bản
+### Distinguishing architectural constraints from written documentation
 
-- `@NamedInterface("queries")` cho Spring Modulith biết **những kiểu thuộc giao diện tên gì**.
-- `@ApplicationModule(allowedDependencies = "order::queries")` cho Spring Modulith biết **module tiêu thụ được tham chiếu giao diện nào**.
-- JavaDoc và tài liệu thiết kế cho **con người** biết **ý nghĩa và cam kết** của giao diện.
-- Unit/integration test xác nhận **implementation thực hiện đúng cam kết**.
+- `@NamedInterface("queries")` tells Spring Modulith **which types belong to which named interface**.
+- `@ApplicationModule(allowedDependencies = "order::queries")` tells Spring Modulith **which interface the consuming module is allowed to reference**.
+- JavaDoc and design docs tell **humans** the **meaning and commitments** of the interface.
+- Unit/integration tests confirm **the implementation fulfills those commitments**.
 
-Mô tả tốt không thay thế annotation. Ngược lại, annotation hợp lệ cũng không đủ để người tiêu thụ đoán chính sách dữ liệu, tính nhất quán hoặc lỗi nghiệp vụ.
+Good descriptions do not replace annotations. Conversely, valid annotations alone are not enough for consumers to guess data policies, consistency, or business error handling.
 
-## 6. Đặt tên không đúng tạo ra lỗi gì?
+## 6. What problems does poor naming cause?
 
-| Tình huống | Hậu quả | Cách sửa |
+| Situation | Consequence | Fix |
 | --- | --- | --- |
-| `@NamedInterface("api")` bao trùm nhiều năng lực không liên quan | Không biết module nào cần phần nào; thay đổi một phần ảnh hưởng rộng | Tách các phần có người tiêu thụ khác nhau, ví dụ `queries` và `events` |
-| `@NamedInterface("helpers")` chứa entity hoặc repository | Module khác bắt đầu phụ thuộc vào chi tiết triển khai | Thiết kế DTO/hợp đồng nghiệp vụ, chuyển lớp nội bộ trở về `internal` |
-| Package tên `queries` nhưng không có `@NamedInterface` | Subpackage trong module đóng chưa trở thành API được công bố | Đặt annotation trên `package-info.java` tương ứng |
-| Annotation đặt tên `query`, nhưng `allowedDependencies` ghi `order::queries` | Tham chiếu tên named interface không khớp | Thống nhất đúng chuỗi tên ở cả hai phía |
-| Đổi `queries` thành `readApi` mà quên cập nhật module tiêu thụ | Quy tắc kiến trúc cũ không còn trỏ tới tên đang được công bố | Tìm các tham chiếu `order::queries`, cập nhật có kiểm soát và chạy test kiến trúc |
-| Trả `OrderEntity` trong API công bố | Rò rỉ kiểu nội bộ và khiến module khác bị ràng buộc vào persistence | Công bố `OrderView` hoặc kiểu dữ liệu phù hợp bên trong API |
-| Đặt tên `events` nhưng nội dung chủ yếu là lệnh chỉnh sửa đơn hàng | Tên và ngữ nghĩa bất nhất; người dùng sai cách | Đổi thiết kế hợp đồng hoặc chia thành giao diện phù hợp hơn |
+| `@NamedInterface("api")` covers many unrelated capabilities | Unclear which module needs which part; changing one part has wide impact | Split parts with distinct consumers, e.g., `queries` and `events` |
+| `@NamedInterface("helpers")` contains entities or repositories | Other modules start depending on implementation details | Design DTOs/domain contracts, move internal classes back to `internal` |
+| Package named `queries` without `@NamedInterface` | Subpackage in a closed module is not yet an exposed API | Place the annotation on the corresponding `package-info.java` |
+| Annotation named `query`, while `allowedDependencies` writes `order::queries` | Named interface reference does not match | Align the exact string name on both sides |
+| Renaming `queries` to `readApi` without updating consumers | Old architectural rules no longer point to an exposed name | Search for `order::queries` references, update carefully, and run architecture tests |
+| Returning `OrderEntity` in an exposed API | Leaks internal types and couples other modules to persistence | Expose `OrderView` or an appropriate data type inside the API |
+| Named `events` while contents are mostly order-mutation commands | Name and semantics clash; consumers misuse it | Redesign the contract or split into more accurate interfaces |
 
-Một nguyên tắc hữu ích: **đừng sửa lỗi phụ thuộc bằng cách mở rộng API vô hạn**. Nếu chỉ một module cần đọc trạng thái đơn hàng, hãy cung cấp một hợp đồng đọc phù hợp; đừng biến toàn bộ `order.internal` thành API.
+A useful principle: **do not fix dependency errors by widening the API endlessly**. If another module only needs to read order status, provide an appropriate read contract; do not turn all of `order.internal` into an API.
 
-## 7. Kiểm chứng tên và ranh giới bằng `ApplicationModules`
+## 7. Verifying names and boundaries with `ApplicationModules`
 
-Ví dụ có lớp khởi động `com.acme.shop.ShopApplication` được gắn `@SpringBootApplication`. Tạo test JUnit:
+Suppose the startup class `com.acme.shop.ShopApplication` is annotated with `@SpringBootApplication`. Create a JUnit test:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -261,59 +261,59 @@ class ModulithArchitectureTest {
 }
 ```
 
-Phép kiểm chứng này có thể phát hiện vi phạm ranh giới module đóng, `allowedDependencies` và các vòng phụ thuộc. Dưới đây là các tình huống để kiểm tra quy tắc hiện tại của `inventory`:
+This verification can detect closed-module boundary violations, `allowedDependencies` violations, and dependency cycles. Below are scenarios to check `inventory`'s current rules:
 
-| Tham chiếu từ `inventory` tới `order` | Kết quả mong đợi | Giải thích |
+| Reference from `inventory` to `order` | Expected result | Explanation |
 | --- | --- | --- |
-| `order.api.queries.OrderQueries` | Hợp lệ | Được công bố qua `order::queries` và nằm trong danh sách cho phép |
-| `order.api.events.OrderConfirmed` | Hợp lệ | Được công bố qua `order::events` và nằm trong danh sách cho phép |
-| `order.internal.OrderRepository` | Vi phạm | Là kiểu nội bộ, không được công bố |
-| API mặc định ở package gốc `order` | Vi phạm nếu không cho phép thêm | Danh sách chỉ cho phép hai named interface |
-| `order::newApi` chỉ được nhắc trong `allowedDependencies` | Không làm API tự xuất hiện | Phải có named interface tương ứng do `order` công bố |
+| `order.api.queries.OrderQueries` | Valid | Exposed via `order::queries` and listed in the allowlist |
+| `order.api.events.OrderConfirmed` | Valid | Exposed via `order::events` and listed in the allowlist |
+| `order.internal.OrderRepository` | Violation | Internal type, not exposed |
+| Default API in `order`'s root package | Violation if not additionally allowed | Allowlist permits only the two named interfaces |
+| `order::newApi` only mentioned in `allowedDependencies` | Does not create an API automatically | Must have a matching named interface exposed by `order` |
 
-Các dòng trên là **kỳ vọng kiểm chứng thiết kế**, không phải kết quả chạy test thực tế trong bài này. Khi chủ động tạo trường hợp lỗi, nhớ giữ kiểu Java có thể truy cập về mặt ngôn ngữ (chẳng hạn `public`) để nhìn thấy lỗi **kiến trúc** thay vì chỉ dừng ở lỗi biên dịch.
+The rows above represent **design verification expectations**, not actual test execution output in this lesson. When intentionally creating failure cases, remember to keep the Java type language-accessible (e.g., `public`) so you see the **architectural** error rather than stopping at a compile error.
 
-Đặt test `verify()` trong suite chạy bởi CI, ví dụ `./gradlew test` hoặc Maven test tương ứng. Khi đổi tên một named interface, chạy test trước và sau thay đổi để phát hiện nơi còn phụ thuộc vào tên cũ. Sau đó dùng `@ApplicationModuleTest`, test sự kiện và test database/tích hợp để kiểm tra hành vi của những hợp đồng đã công bố; chúng bổ sung cho phép kiểm chứng cấu trúc.
+Place the `verify()` test in the suite executed by CI, such as `./gradlew test` or the corresponding Maven test command. When renaming a named interface, run tests before and after the change to locate places still depending on the old name. Then use `@ApplicationModuleTest`, event tests, and database/integration tests to verify behavior of the exposed contracts; they complement structural verification.
 
-## 8. Quản lý vòng đời của tên và mô tả
+## 8. Managing the lifecycle of names and descriptions
 
-Tên `order::queries` là một phần của **hợp đồng kiến trúc**. Mỗi module tiêu thụ có thể ghi nguyên tên này trong `allowedDependencies`, nên việc đổi tên cần được xem như một thay đổi ảnh hưởng người dùng API.
+The name `order::queries` is part of the **architectural contract**. Every consuming module may write this exact name in `allowedDependencies`, so renaming should be treated as a change affecting API consumers.
 
-Một quy trình thay đổi an toàn:
+A safe change workflow:
 
-1. **Xác định nhu cầu:** giao diện thật sự đổi ý nghĩa hay chỉ đổi cách đặt tên? Nếu chỉ tài liệu chưa rõ, ưu tiên cập nhật JavaDoc.
-2. **Liệt kê các module tiêu thụ:** tìm tham chiếu tên đầy đủ cũ (ví dụ `order::queries`) và các imports của kiểu API.
-3. **Thiết kế hợp đồng mới:** làm rõ các public types, dữ liệu trả về và chính sách sử dụng; tránh đưa kiểu `internal` ra ngoài.
-4. **Cập nhật đồng bộ:** sửa khai báo `@NamedInterface`, `allowedDependencies`, phần mã tiêu thụ, ví dụ và tài liệu khi thực sự đổi tên hoặc cấu trúc.
-5. **Chạy quality gate:** test kiến trúc, test module, test sự kiện và test tích hợp liên quan; yêu cầu các thay đổi vượt qua trước khi hợp nhất.
-6. **Truyền đạt ý nghĩa:** ghi rõ tên mới, lý do đổi, khác biệt hợp đồng và người chịu trách nhiệm duy trì.
+1. **Clarify the need:** did the interface genuinely change meaning, or only its naming? If documentation is simply unclear, prefer updating JavaDoc.
+2. **List consuming modules:** search for references to the old full name (e.g., `order::queries`) and imports of the API types.
+3. **Design the new contract:** clarify public types, return data, and usage policies; avoid leaking `internal` types.
+4. **Update in sync:** update `@NamedInterface` declarations, `allowedDependencies`, consumer code, examples, and documentation when genuinely changing names or structure.
+5. **Run the quality gate:** run architecture tests, module tests, event tests, and relevant integration tests; require all checks to pass before merging.
+6. **Communicate the meaning:** clearly state the new name, reason for the change, contract differences, and who maintains it.
 
-Giữ tên tương đối ổn định, nhưng **không hy sinh ranh giới chỉ vì muốn giữ một giao diện quá rộng**. Nếu `queries` dần kiêm luôn tạo lệnh, hãy đánh giá lại trách nhiệm và tách ra khi đã có người tiêu thụ cần ranh giới riêng.
+Keep names relatively stable, yet **do not sacrifice boundaries just to preserve an overly broad interface**. If `queries` gradually takes on command creation as well, re-evaluate responsibilities and split when consumers need distinct boundaries.
 
-## 9. Bài thực hành: thiết kế danh mục API của `order`
+## 9. Practice exercise: designing `order`'s API catalog
 
-Giả sử ứng dụng có ba module: `order`, `inventory`, `shipping` với các nhu cầu:
+Suppose an application has three modules: `order`, `inventory`, and `shipping` with these needs:
 
-- `inventory` cần kiểm tra một đơn hàng đã xác nhận hay chưa.
-- `shipping` chỉ cần phản ứng khi đơn hàng được xác nhận.
-- Không module nào được phép truy cập repository hoặc entity lưu trữ của `order`.
+- `inventory` needs to check whether an order has been confirmed.
+- `shipping` only needs to react when an order is confirmed.
+- Neither module is allowed to access `order`'s repositories or persistence entities.
 
-Hãy tự thực hiện:
+Carry out the following on your own:
 
-1. **Đặt tên hai named interface** và giải thích vì sao `queries` và `events` phù hợp với hai kiểu tương tác. Nếu chọn tên khác, cần bảo vệ được ý nghĩa và tính nhất quán.
-2. **Viết JavaDoc cho hai `package-info.java`** gồm mục đích, đối tượng tiêu thụ, public types và điều không được tiết lộ.
-3. **Thiết kế hợp đồng:** `OrderQueries.findById(String)` trả về `Optional<OrderView>`; `OrderConfirmed` chứa `orderId` và thời điểm phát sinh.
-4. **Khai báo giới hạn:** `inventory` được dùng `order::queries`; `shipping` được dùng `order::events`. Chỉ cho phép thêm interface khi có nhu cầu đã được giải thích.
-5. **Chạy test kiến trúc:** xác minh trạng thái hợp lệ; sau đó thử import `OrderRepository` từ một module tiêu thụ để chứng minh ranh giới đang được kiểm chứng.
-6. **Đổi tên có kiểm soát:** giả sử `queries` thành `orderQueries`, liệt kê những chỗ cần cập nhật trước khi làm và các phép thử phải chạy sau đó.
+1. **Name two named interfaces** and explain why `queries` and `events` suit the two interaction styles. If you choose other names, justify their clarity and consistency.
+2. **Write JavaDoc for both `package-info.java` files** covering purpose, intended consumers, public types, and what must not be exposed.
+3. **Design the contracts:** `OrderQueries.findById(String)` returns `Optional<OrderView>`; `OrderConfirmed` contains `orderId` and timestamp.
+4. **Declare constraints:** `inventory` may use `order::queries`; `shipping` may use `order::events`. Only allow additional interfaces when justified.
+5. **Run architecture tests:** verify the valid state; then try importing `OrderRepository` from a consuming module to prove the boundary is enforced.
+6. **Controlled rename:** suppose `queries` changes to `orderQueries`; list all places needing updates beforehand and the tests to run afterwards.
 
-**Tiêu chí hoàn thành:** Người đọc mã có thể nhìn vào `order::queries` hoặc `order::events` để hiểu năng lực được công bố; JavaDoc mô tả được hành vi và giới hạn; phép thử kiến trúc từ chối phụ thuộc vào phần nội bộ; các test hành vi xác nhận hợp đồng như mong đợi.
+**Completion criteria:** Code readers can look at `order::queries` or `order::events` and understand the exposed capability; JavaDoc describes behavior and boundaries; architecture tests reject dependencies on internals; behavioral tests confirm the contracts work as expected.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Đặt tên** named interface để xác định một năng lực nghiệp vụ rõ ràng, dễ đọc khi xuất hiện dưới dạng `module::interface`. **Mô tả** nó như một hợp đồng có mục đích, người tiêu thụ, kiểu công khai, đầu vào/đầu ra, giới hạn và quy tắc thay đổi. **Kiểm chứng** nó bằng `@NamedInterface`, `allowedDependencies` và `ApplicationModules.verify()`; dùng các bài test module, sự kiện và tích hợp để bảo đảm nội dung mô tả phản ánh hành vi thật.
+**Name** a named interface to identify a clear business capability that reads naturally in the form `module::interface`. **Describe** it as a contract with purpose, consumers, public types, inputs/outputs, boundaries, and change rules. **Verify** it with `@NamedInterface`, `allowedDependencies`, and `ApplicationModules.verify()`; use module, event, and integration tests to ensure descriptions match real behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Fundamentals, Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

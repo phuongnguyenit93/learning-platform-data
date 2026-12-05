@@ -1,68 +1,68 @@
-# CodecRegistry và ánh xạ kiểu tại lớp Driver trong Spring Data Cassandra
+# CodecRegistry and Driver-Layer Type Mapping in Spring Data Cassandra
 
-Khi ứng dụng **Spring Data Cassandra** ghi một entity bằng repository hoặc CassandraTemplate, dữ liệu Java phải được biến đổi thành những giá trị mà **Apache Cassandra Java Driver** có thể mã hóa theo giao thức CQL. Chiều đọc đi ngược lại: driver giải mã dữ liệu trả về thành các kiểu Java được hỗ trợ, rồi Spring Data ánh xạ chúng vào entity. Thành phần trung tâm cho việc tìm codec ở **lớp driver** là `CodecRegistry`.
+When a **Spring Data Cassandra** application writes an entity via a repository or `CassandraTemplate`, Java data must be transformed into values that the **Apache Cassandra Java Driver** can encode using the CQL protocol. The read path goes in reverse: the driver decodes returned data into supported Java types, and then Spring Data maps them into entities. The central component for resolving codecs at the **driver layer** is `CodecRegistry`.
 
-Bài này thuộc chương **Chuyển đổi kiểu** của `SPRING_DATA_CASSANDRA`, tập trung vào cách driver chọn `TypeCodec`, các ánh xạ mặc định, `ExtraTypeCodecs`, codec tự viết, cách đăng ký codec và sự khác biệt với `CassandraCustomConversions` của Spring Data. Hiểu ranh giới này giúp xử lý lỗi conversion, thiết kế bảng đúng với CQL, dùng paging/consistency hiệu quả và tránh đưa quy tắc dữ liệu nghiệp vụ vào sai tầng.
+This lesson belongs to the **Type Conversion** chapter of `SPRING_DATA_CASSANDRA`, focusing on how the driver selects `TypeCodec`, default mappings, `ExtraTypeCodecs`, custom codecs, codec registration, and how this differs from Spring Data's `CassandraCustomConversions`. Understanding this boundary helps resolve conversion errors, design tables properly for CQL, use paging and consistency effectively, and avoid placing domain data rules in the wrong layer.
 
-Các đoạn mã minh họa **Java Driver 4.x** với namespace `com.datastax.oss.driver.api...`; tên class và cách tích hợp Spring Boot có thể khác giữa các dòng phiên bản. Hãy kiểm tra dependency thực tế trước khi sao chép vào dự án.
+The code snippets illustrate **Java Driver 4.x** under the `com.datastax.oss.driver.api...` namespace; class names and Spring Boot integration details may vary across version lines. Check your actual dependencies before copying snippets into a project.
 
-## 1. CodecRegistry nằm ở đâu trong đường đọc và ghi?
+## 1. Where does CodecRegistry sit in the read and write paths?
 
-Codec là bộ chuyển đổi giữa **một kiểu CQL** và **một kiểu Java**. Ví dụ, CQL `text` thường tương ứng `String`; `timestamp` thường tương ứng `Instant`. Driver cần biết cách biểu diễn giá trị thành byte trên giao thức Cassandra và ngược lại.
+A codec converts between **a CQL type** and **a Java type**. For example, CQL `text` typically maps to `String`; `timestamp` typically maps to `Instant`. The driver needs to know how to serialize values into bytes on the Cassandra protocol and deserialize them back.
 
 ```mermaid
 flowchart LR
-    A["Entity / DTO Java"] --> B["Spring Data: MappingCassandraConverter"]
+    A["Java Entity / DTO"] --> B["Spring Data: MappingCassandraConverter"]
     B --> C["Driver: CqlSession + CodecRegistry"]
     C --> D["TypeCodec: encode"]
     D --> E["CQL protocol / Cassandra"]
     E --> F["TypeCodec: decode"]
     F --> G["Driver: Row"]
     G --> H["Spring Data: MappingCassandraConverter"]
-    H --> I["Entity Java"]
+    H --> I["Java Entity"]
 ```
 
-Đường đi trên là **mô hình khái quát**. Với thao tác dùng trực tiếp `CqlSession`, `PreparedStatement` và `Row`, ứng dụng có thể gọi codec **mà không đi qua Spring Data mapping**. Với repository, Spring Data có thể chuyển domain object thành kiểu được driver hỗ trợ trước khi codec xử lý.
+The flow above is a **conceptual model**. For operations using `CqlSession`, `PreparedStatement`, and `Row` directly, the application can invoke codecs **without going through Spring Data mapping**. With repositories, Spring Data may convert domain objects into driver-supported types before codecs process them.
 
-Để phân biệt:
+To distinguish the layers:
 
-| Tầng | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 |---|---|---|
-| **Cassandra schema** | Định nghĩa cột, key và CQL type | `status text`, `created_at timestamp` |
-| **Java Driver / CodecRegistry** | Chọn `TypeCodec` và encode/decode CQL ↔ Java | `text` ↔ `String`; `text` ↔ enum nếu đăng ký codec |
-| **Spring Data Cassandra / MappingCassandraConverter** | Mapping hàng thành entity, property/constructor, Spring converters | `@Column("status")`, `Converter<String, OrderState>` |
-| **Ứng dụng** | Quy tắc domain, validate, chuẩn hóa giá trị | Mã `P` có nghĩa “đã thanh toán” |
+| **Cassandra schema** | Defines columns, keys, and CQL types | `status text`, `created_at timestamp` |
+| **Java Driver / CodecRegistry** | Selects `TypeCodec` and encodes/decodes CQL ↔ Java | `text` ↔ `String`; `text` ↔ enum if a codec is registered |
+| **Spring Data Cassandra / MappingCassandraConverter** | Maps rows into entities, property/constructor binding, Spring converters | `@Column("status")`, `Converter<String, OrderState>` |
+| **Application** | Domain rules, validation, value normalization | Code `P` means "paid" |
 
-**Codec không thiết kế lại schema.** Nếu bảng có partition key `(tenant_id, bucket_day)`, việc cài codec mới không cho phép tìm kiếm hiệu quả chỉ bằng `status`. Partition key, clustering key, consistency và paging vẫn tuân theo mô hình dữ liệu phân tán.
+**Codecs do not redesign schemas.** If a table has partition key `(tenant_id, bucket_day)`, installing a new codec will not allow efficient lookups by `status` alone. Partition keys, clustering keys, consistency, and paging still follow the distributed data model.
 
-## 2. Các ánh xạ mặc định thường gặp
+## 2. Common default mappings
 
-Driver đã tích hợp nhiều codec cho kiểu cơ bản; không cần đăng ký codec cho mọi trường.
+The driver includes built-in codecs for basic types; you do not need to register a codec for every field.
 
-| CQL type | Kiểu Java thường dùng ở Driver 4.x | Lưu ý |
+| CQL type | Common Java type in Driver 4.x | Notes |
 |---|---|---|
-| `text`, `varchar` | `String` | Dữ liệu ký tự; đừng nhầm với JSON object tự ánh xạ |
-| `ascii` | `String` | CQL `ascii` giới hạn bộ ký tự so với `text` |
-| `boolean` | `Boolean` / `boolean` | Null cần kiểm tra riêng với primitive |
-| `int` | `Integer` / `int` | Số nguyên 32 bit |
-| `bigint` | `Long` / `long` | Số nguyên 64 bit; cũng phân biệt với counter semantics |
-| `varint` | `BigInteger` | Số nguyên độ dài tùy ý |
-| `decimal` | `BigDecimal` | Hợp cho tiền cần giữ phần thập phân, với quy ước độ chính xác |
-| `float`, `double` | `Float`, `Double` | Không nên dùng cho số tiền cần chính xác tuyệt đối |
-| `uuid`, `timeuuid` | `UUID` | `timeuuid` có ràng buộc giá trị/ý nghĩa riêng |
-| `timestamp` | `Instant` | Thời điểm tuyệt đối; không lưu múi giờ gốc |
-| `date` | `LocalDate` | Ngày lịch, không chứa giờ |
-| `time` | `LocalTime` | Giờ trong ngày, không chứa ngày/múi giờ |
-| `blob` | `ByteBuffer` | Cần chú ý `position`, `limit` và dữ liệu nhị phân |
-| `inet` | `InetAddress` | IPv4/IPv6 theo kiểu CQL |
-| `list<text>` | `List<String>` | Tập hợp có kiểu phần tử rõ ràng |
-| `set<uuid>` | `Set<UUID>` | Tính chất set theo CQL |
-| `map<text,int>` | `Map<String, Integer>` | Khóa và giá trị có codec phù hợp |
-| UDT / tuple | `UdtValue` / `TupleValue` | Muốn domain object trực tiếp thường cần mapping thêm |
+| `text`, `varchar` | `String` | Character data; do not confuse with auto-mapped JSON objects |
+| `ascii` | `String` | CQL `ascii` restricts the character set compared to `text` |
+| `boolean` | `Boolean` / `boolean` | Null requires explicit checking for primitives |
+| `int` | `Integer` / `int` | 32-bit integer |
+| `bigint` | `Long` / `long` | 64-bit integer; also distinguish from counter semantics |
+| `varint` | `BigInteger` | Arbitrary-precision integer |
+| `decimal` | `BigDecimal` | Suitable for monetary values needing decimals, with explicit precision rules |
+| `float`, `double` | `Float`, `Double` | Unsuitable for monetary amounts requiring exact precision |
+| `uuid`, `timeuuid` | `UUID` | `timeuuid` has distinct value/meaning constraints |
+| `timestamp` | `Instant` | Absolute point in time; does not store original timezone |
+| `date` | `LocalDate` | Calendar date without time of day |
+| `time` | `LocalTime` | Time of day without date or timezone |
+| `blob` | `ByteBuffer` | Pay attention to `position`, `limit`, and binary data |
+| `inet` | `InetAddress` | IPv4/IPv6 matching the CQL type |
+| `list<text>` | `List<String>` | Collection with an explicit element type |
+| `set<uuid>` | `Set<UUID>` | Set semantics per CQL |
+| `map<text,int>` | `Map<String, Integer>` | Keys and values with matching codecs |
+| UDT / tuple | `UdtValue` / `TupleValue` | Mapping directly to domain objects usually requires extra mapping |
 
-Các loại trên là ví dụ phổ biến của driver, không phải lời hứa rằng mọi biến thể Java như `LocalDateTime`, `ZonedDateTime` hay `byte[]` đều có codec mặc định phù hợp cùng một CQL type. Một số ánh xạ thay thế được cung cấp bởi `ExtraTypeCodecs`.
+The types above are common driver examples, not a promise that every Java variant such as `LocalDateTime`, `ZonedDateTime`, or `byte[]` has a default codec for the same CQL type. Some alternative mappings are provided by `ExtraTypeCodecs`.
 
-Ví dụ đọc trực tiếp từ `Row`:
+Example of reading directly from a `Row`:
 
 ```java
 UUID orderId = row.getUuid("order_id");
@@ -71,26 +71,26 @@ String status = row.getString("status");
 BigDecimal total = row.getBigDecimal("total_amount");
 ```
 
-Các giá trị được driver giải mã bằng codec tương ứng. Không cần viết `new MyStringCodec()` để đọc `text` thành `String`.
+Values are decoded by the driver using their corresponding codecs. You do not need to write `new MyStringCodec()` to read `text` as a `String`.
 
-## 3. CodecRegistry chọn codec bằng cách nào?
+## 3. How does CodecRegistry select a codec?
 
-Driver lưu các codec có sẵn và codec tùy chỉnh trong `CodecRegistry`. Về mặt khái niệm, một phép tra cứu phải trả lời hai câu hỏi:
+The driver stores built-in and custom codecs in `CodecRegistry`. Conceptually, a lookup answers two questions:
 
-1. **CQL type** của giá trị/cột là gì, ví dụ `text`?
-2. **Java type** mà caller mong muốn là gì, ví dụ `String`, `OrderStatus` hay `List<OrderStatus>`?
+1. What is the **CQL type** of the value/column, e.g., `text`?
+2. What is the **Java type** expected by the caller, e.g., `String`, `OrderStatus`, or `List<OrderStatus>`?
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
-CQL text + Java String          → codec mặc định
-CQL text + Java OrderStatus     → codec tùy chỉnh, nếu đã đăng ký
-CQL blob + Java ByteBuffer      → codec mặc định
-CQL blob + Java byte[]          → codec thay thế, nếu đã đăng ký
+CQL text + Java String          → default codec
+CQL text + Java OrderStatus     → custom codec, if registered
+CQL blob + Java ByteBuffer      → default codec
+CQL blob + Java byte[]          → alternative codec, if registered
 CQL text + Java UnsupportedType → CodecNotFoundException
 ```
 
-Ví dụ API tra cứu trực tiếp:
+Direct lookup API example:
 
 ```java
 import com.datastax.oss.driver.api.core.type.DataTypes;
@@ -104,29 +104,29 @@ TypeCodec<String> defaultTextCodec =
     codecs.codecFor(DataTypes.TEXT, GenericType.STRING);
 ```
 
-Trong thao tác đọc/ghi thông thường, **không cần tự gọi `codecFor`**; driver tìm codec khi dùng các phương thức `get...`, `set...` hoặc khi bind giá trị.
+In normal read/write operations, **there is no need to call `codecFor` manually**; the driver resolves codecs when you call `get...`, `set...`, or bind values.
 
-Điểm cần biết: driver ưu tiên **codec tích hợp** rồi mới đến những codec tùy chỉnh. Không nên đăng ký một codec `text` ↔ `String` mới và kỳ vọng nó sẽ thay thế `TypeCodecs.TEXT`. Nếu cần biểu diễn CQL `text` bằng một kiểu domain mới, hãy dùng Java type khác (ví dụ `OrderStatus`) hoặc truyền **codec instance cụ thể** tới `get`/`set` ở nơi driver cho phép.
+Important detail: the driver checks **built-in codecs** before custom codecs. Do not register a new `text` ↔ `String` codec expecting it to override `TypeCodecs.TEXT`. If you need to represent CQL `text` with a new domain type, use a distinct Java type (such as `OrderStatus`) or pass a **specific codec instance** to `get`/`set` where the driver API permits.
 
-### Kiểu tham số hóa và GenericType
+### Parameterized types and GenericType
 
-Java xóa thông tin generic ở runtime trong nhiều trường hợp. Với `List<Price>` hoặc `Optional<UUID>`, `List.class` không đủ để mô tả kiểu phần tử. Driver sử dụng `GenericType<T>`:
+Java erases generic type information at runtime in many cases. For `List<Price>` or `Optional<UUID>`, `List.class` is not enough to describe element types. The driver uses `GenericType<T>`:
 
 ```java
 import com.datastax.oss.driver.api.core.type.reflect.GenericType;
 
 GenericType<List<String>> namesType = GenericType.listOf(String.class);
 
-// Với nested generic phức tạp:
+// For complex nested generics:
 GenericType<Map<String, List<UUID>>> complicated =
     new GenericType<Map<String, List<UUID>>>() {};
 ```
 
-Các ví dụ cần import `java.util.List`, `Map`, `UUID` tương ứng. Một số API driver đã có phương thức tiện dụng như `row.getList("tags", String.class)` và `boundStatement.setList(...)`; dùng `GenericType` khi cần mô tả đầy đủ kiểu phức tạp hoặc codec tùy chỉnh.
+These examples require importing `java.util.List`, `Map`, and `UUID`. Several driver APIs offer convenience methods like `row.getList("tags", String.class)` and `boundStatement.setList(...)`; use `GenericType` when describing complex types or custom codecs completely.
 
-## 4. Ví dụ CQL: log theo tài khoản và ngày
+## 4. CQL example: account event logs by day
 
-Giả sử hệ thống lưu sự kiện với mức cảnh báo bằng mã chuỗi. Chọn bảng phục vụ mẫu truy vấn **sự kiện gần đây của một tài khoản trong một ngày**:
+Suppose a system stores events with severity levels represented by string codes. Choose a table serving the query pattern **recent events for an account on a given day**:
 
 ```sql
 CREATE TABLE events_by_account_day (
@@ -141,7 +141,7 @@ CREATE TABLE events_by_account_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-`(account_id, bucket_day)` là partition key tổng hợp. `occurred_at` và `event_id` là clustering columns. Ví dụ truy vấn:
+`(account_id, bucket_day)` is the composite partition key. `occurred_at` and `event_id` are clustering columns. Example query:
 
 ```sql
 SELECT occurred_at, event_id, severity, tags, payload
@@ -151,11 +151,11 @@ WHERE account_id = ?
 LIMIT 20;
 ```
 
-Dấu `?` là bind parameter trong driver; khi chạy `cqlsh` thủ công cần thay bằng literal CQL. Cột `severity` có kiểu CQL `text`, nhưng ứng dụng muốn làm việc với enum Java để tránh truyền chuỗi tùy ý.
+`?` placeholders are bind parameters in the driver; when running `cqlsh` manually, replace them with CQL literals. The `severity` column has CQL type `text`, while the application wants to work with a Java enum to avoid passing arbitrary strings.
 
-## 5. Dùng ExtraTypeCodecs cho enum: giải pháp có sẵn
+## 5. Using ExtraTypeCodecs for enums: the built-in option
 
-Driver 4.x cung cấp một số codec thay thế qua `ExtraTypeCodecs`. Với enum có tên không thay đổi, cách đơn giản là ánh xạ **tên enum ↔ CQL text**:
+Driver 4.x provides several alternative codecs via `ExtraTypeCodecs`. For an enum whose names do not change, a simple option is mapping **enum name ↔ CQL text**:
 
 ```java
 public enum Severity {
@@ -163,7 +163,7 @@ public enum Severity {
 }
 ```
 
-Đăng ký codec khi tạo session:
+Register the codec when building the session:
 
 ```java
 import java.net.InetSocketAddress;
@@ -178,12 +178,12 @@ CqlSession session = CqlSession.builder()
     .build();
 ```
 
-Đây là minh họa **session do ứng dụng tự tạo**, giả định Cassandra local đang chạy, `dc1` đúng tên DC và keyspace `codec_lab` đã tồn tại. Với Spring Boot auto-configuration, nên đăng ký codec trên **session builder được Boot quản lý** thay vì tạo session thứ hai không cần thiết.
+This illustrates an **application-managed session**, assuming local Cassandra is running, `dc1` matches the DC name, and keyspace `codec_lab` exists. With Spring Boot auto-configuration, register codecs on the **Boot-managed session builder** rather than creating an unnecessary second session.
 
-Sau khi đăng ký, đọc/ghi `severity` bằng kiểu enum:
+Once registered, read/write `severity` using the enum type:
 
 ```java
-// Một PreparedStatement đã được tạo từ INSERT phù hợp.
+// A PreparedStatement created from an appropriate INSERT.
 BoundStatement insert = prepared.boundStatementBuilder()
     .setUuid("account_id", accountId)
     .setLocalDate("bucket_day", bucketDay)
@@ -196,18 +196,18 @@ BoundStatement insert = prepared.boundStatementBuilder()
 
 session.execute(insert);
 
-// Từ Row lấy ra sau SELECT tương ứng:
+// From the Row retrieved by the matching SELECT:
 Severity severity = row.get("severity", Severity.class);
 String rawSeverity = row.getString("severity"); // "WARN"
 ```
 
-Các biến `prepared`, `accountId`, `bucketDay`, `occurredAt`, `eventId`, `tags`, `payloadBytes`, `row` được chuẩn bị ở phần code bao quanh. `payloadBytes` có kiểu `ByteBuffer`. Trong dự án thực tế, nên tạo `PreparedStatement` bằng `session.prepare(...)` trước khi bind theo tên cột.
+The variables `prepared`, `accountId`, `bucketDay`, `occurredAt`, `eventId`, `tags`, `payloadBytes`, and `row` are prepared in surrounding code. `payloadBytes` has type `ByteBuffer`. In real projects, create `PreparedStatement` via `session.prepare(...)` before binding by column name.
 
-**Lưu ý giới hạn:** `enumNamesOf` lưu `Severity.name()`. Nếu đổi `WARN` thành `WARNING`, dữ liệu cũ lưu chuỗi `WARN` có thể không đọc được thành enum mới. Nếu tên enum có thể đổi, dùng mã lưu trữ ổn định và một codec mapping rõ ràng.
+**Caveat:** `enumNamesOf` stores `Severity.name()`. If `WARN` is renamed to `WARNING`, legacy data storing `"WARN"` can no longer be read into the new enum. If enum constant names might change, store stable codes and write an explicit mapping codec.
 
-## 6. Khi cần mã lưu trữ ổn định: viết MappingCodec
+## 6. When you need stable storage codes: writing a MappingCodec
 
-Giả sử CQL `status text` lưu các mã ngắn `N`, `P`, `C`, còn Java dùng enum có tên dễ hiểu. Có thể viết `MappingCodec<String, OrderStatus>`: lớp này tái sử dụng codec `String` của driver để xử lý byte và chỉ tự định nghĩa phép đổi **String ↔ OrderStatus**.
+Suppose CQL `status text` stores short codes `N`, `P`, `C`, while Java uses an enum with descriptive names. You can write `MappingCodec<String, OrderStatus>`: it reuses the driver's `String` codec to handle bytes and defines only the **String ↔ OrderStatus** translation.
 
 ```java
 public enum OrderStatus {
@@ -262,29 +262,29 @@ public final class OrderStatusCodec
 }
 ```
 
-Đăng ký `new OrderStatusCodec()` bằng `addTypeCodecs(...)`. Khi `Row` chứa `status = 'P'`, lệnh `row.get("status", OrderStatus.class)` cho `OrderStatus.PAID`. Khi bind `OrderStatus.CANCELLED` vào cột CQL `text`, codec ghi mã `C`.
+Register `new OrderStatusCodec()` with `addTypeCodecs(...)`. When a `Row` contains `status = 'P'`, calling `row.get("status", OrderStatus.class)` returns `OrderStatus.PAID`. When binding `OrderStatus.CANCELLED` to a CQL `text` column, the codec writes `'C'`.
 
-Ưu điểm: đổi tên hằng Java `PAID` mà vẫn giữ `code = "P"` sẽ không làm thay đổi định dạng dữ liệu trên đĩa. Nhược điểm: phải có quy tắc xử lý **mã không biết**, dữ liệu cũ, null và compatibility khi thêm trạng thái mới.
+Advantage: renaming the Java constant `PAID` while keeping `code = "P"` will not change the on-disk data format. Trade-off: you must define policies for **unknown codes**, legacy data, nulls, and compatibility when adding new states.
 
-`MappingCodec` phù hợp khi có sẵn codec “inner” (ở đây là `TypeCodecs.TEXT`) và một phép chuyển đổi sang kiểu “outer” của domain. Nó giảm rủi ro khi tự thao tác byte hoặc protocol version.
+`MappingCodec` fits when an "inner" codec already exists (here `TypeCodecs.TEXT`) along with a conversion to your domain "outer" type. It reduces the risk of manipulating raw bytes or protocol versions manually.
 
-### Khi nào phải triển khai TypeCodec trực tiếp?
+### When must you implement TypeCodec directly?
 
-Nếu không có codec bên trong phù hợp, có thể triển khai `TypeCodec<T>` để định nghĩa:
+If no suitable inner codec exists, you can implement `TypeCodec<T>` to define:
 
-- `getCqlType()`: kiểu CQL codec xử lý.
-- `getJavaType()`: kiểu Java codec xử lý (dùng `GenericType<T>`).
-- `encode(T value, ProtocolVersion version)`: Java → `ByteBuffer` theo protocol.
+- `getCqlType()`: the CQL type handled by the codec.
+- `getJavaType()`: the Java type handled by the codec (using `GenericType<T>`).
+- `encode(T value, ProtocolVersion version)`: Java → `ByteBuffer` per protocol.
 - `decode(ByteBuffer bytes, ProtocolVersion version)`: `ByteBuffer` → Java.
-- `format(T value)`, `parse(String literal)`: biểu diễn dạng literal CQL và ngược lại.
+- `format(T value)`, `parse(String literal)`: CQL literal representation and back.
 
-Hãy xử lý null, các giá trị biên, protocol version và tính thread-safe đúng hợp đồng API. Nếu chỉ cần đổi mã chuỗi sang enum hoặc value object, dùng `MappingCodec` thường dễ duy trì hơn tự mã hóa byte.
+Handle nulls, boundary values, protocol versions, and thread safety according to the API contract. If you only need to translate string codes into enums or value objects, `MappingCodec` is usually easier to maintain than manual byte encoding.
 
-## 7. Khởi tạo, đăng ký và tra cứu codec
+## 7. Initializing, registering, and looking up codecs
 
-Có hai cách phổ biến trong Java Driver 4.x.
+There are two common approaches in Java Driver 4.x.
 
-### 7.1. Đăng ký khi tạo session — nên ưu tiên
+### 7.1. Registering at session creation — preferred
 
 ```java
 CqlSession session = CqlSession.builder()
@@ -298,9 +298,9 @@ CqlSession session = CqlSession.builder()
     .build();
 ```
 
-Lợi ích: tất cả đường ghi/đọc dùng session này nhìn thấy codec trước khi request đầu tiên được gửi. Với ứng dụng nhiều thread, nên giữ codec **không có trạng thái mutable theo request**, tái sử dụng trong suốt vòng đời session và đóng session đúng lúc.
+Benefit: all read/write paths using this session see the codecs before the first request is sent. In multithreaded applications, keep codecs **free of per-request mutable state**, reuse the session for its lifetime, and close it cleanly on shutdown.
 
-### 7.2. Đăng ký lúc chạy — chỉ khi có lý do
+### 7.2. Registering at runtime — only with good reason
 
 ```java
 import com.datastax.oss.driver.api.core.type.codec.registry.MutableCodecRegistry;
@@ -311,9 +311,9 @@ MutableCodecRegistry registry =
 registry.register(new OrderStatusCodec());
 ```
 
-Driver 4.x có registry mutable, nhưng cách cast này phụ thuộc registry implementation; cần kiểm tra nếu ứng dụng thay thế registry mặc định. Đăng ký runtime sau khi đã có luồng truy vấn có thể làm hành vi chuyển đổi khó dự đoán hơn; nên ưu tiên đăng ký khi tạo session hoặc trước khi phục vụ request.
+Driver 4.x uses a mutable registry, yet this cast depends on the registry implementation; verify if the application swaps out the default registry. Runtime registration after queries have already started can make conversion behavior harder to predict; prefer registering when building the session or before serving requests.
 
-### 7.3. Truy vấn codec bằng cặp kiểu
+### 7.3. Querying a codec by type pair
 
 ```java
 CodecRegistry registry = session.getContext().getCodecRegistry();
@@ -322,11 +322,11 @@ TypeCodec<OrderStatus> statusCodec =
     registry.codecFor(DataTypes.TEXT, GenericType.of(OrderStatus.class));
 ```
 
-Nếu chưa đăng ký `OrderStatusCodec` tương ứng hoặc đăng ký sai cặp kiểu, driver có thể ném `CodecNotFoundException`. Đừng chỉ kiểm tra “có codec nào đó cho text” vì mặc định `text` ↔ `String` vẫn tồn tại. Phải kiểm tra **đúng kiểu Java mong muốn**.
+If a matching `OrderStatusCodec` is not registered or was registered with the wrong type pair, the driver may throw `CodecNotFoundException`. Do not merely check "does any codec exist for text" because the default `text` ↔ `String` codec always exists. Verify the **exact expected Java type**.
 
-## 8. Dùng codec trực tiếp khác gì dùng registry?
+## 8. Using a codec directly vs. using the registry
 
-Thông thường `Row` và `BoundStatement` tìm codec qua registry bằng kiểu Java:
+Normally `Row` and `BoundStatement` look up codecs via the registry using the Java type:
 
 ```java
 OrderStatus status = row.get("status", OrderStatus.class);
@@ -334,7 +334,7 @@ BoundStatement updated =
     boundStatement.set("status", OrderStatus.PAID, OrderStatus.class);
 ```
 
-Một số API cũng nhận **codec instance trực tiếp**, bỏ qua tra cứu registry:
+Some APIs also accept an **explicit codec instance directly**, bypassing registry lookup:
 
 ```java
 OrderStatusCodec explicitCodec = new OrderStatusCodec();
@@ -345,17 +345,17 @@ BoundStatement updated =
     boundStatement.set("status", OrderStatus.PAID, explicitCodec);
 ```
 
-Cách này hữu ích khi chỉ có một cột muốn áp dụng ánh xạ khác hoặc cần thực nghiệm codec. Nhưng caller phải tự đảm bảo codec có thể xử lý kiểu CQL của cột. Nếu cột thật là `int` trong khi codec khai `text`, truyền codec cụ thể không thể làm hai kiểu tương thích về mặt schema.
+This is useful when only one column needs an alternative mapping or when testing a codec. However, the caller must ensure the codec handles the column's actual CQL type. If the real column is `int` while the codec declares `text`, passing an explicit codec cannot make the two schema types compatible.
 
-Với API trả về immutable statement, `set(...)` thường trả về một `BoundStatement` mới; phải giữ giá trị được trả hoặc dùng `boundStatementBuilder()`. Chỉ gọi setter mà bỏ qua kết quả có thể không tạo statement cuối như mong muốn.
+With APIs returning immutable statements, `set(...)` typically returns a new `BoundStatement`; capture the returned value or use `boundStatementBuilder()`. Calling a setter and ignoring its return value will not produce the desired final statement.
 
-## 9. Collection, UDT, tuple, blob và JSON
+## 9. Collections, UDTs, tuples, blobs, and JSON
 
-CodecRegistry xử lý được nhiều kiểu phức tạp nhờ các codec có sẵn, codec cho phần tử và những ánh xạ được đăng ký.
+`CodecRegistry` handles many complex types via built-in codecs, element codecs, and registered mappings.
 
-### Collection và kiểu tham số hóa
+### Collections and parameterized types
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 CREATE TABLE products_by_id (
@@ -365,7 +365,7 @@ CREATE TABLE products_by_id (
 );
 ```
 
-Ở driver:
+In the driver:
 
 ```java
 Set<String> tags = row.getSet("tags", String.class);
@@ -373,13 +373,13 @@ Map<String, String> attrs =
     row.getMap("attributes", String.class, String.class);
 ```
 
-Khi dùng custom codec cho kiểu phần tử, cần đảm bảo CQL collection tương ứng và `GenericType`/element type token đúng. Một `List<OrderStatus>` có thông tin kiểu khác `List<String>`; hai kiểu không hoán đổi cho nhau chỉ vì cùng dùng `list<text>`.
+When using a custom codec for element types, ensure the CQL collection matches and the `GenericType`/element type tokens are exact. A `List<OrderStatus>` carries different type information from `List<String>`; the two are not interchangeable merely because both use `list<text>`.
 
-**Đừng tự giả định null collection và collection rỗng luôn khác nhau trên giao thức.** Với các phiên bản/giao thức CQL, biểu diễn collection rỗng, unset và null có những giới hạn/ngữ nghĩa riêng. Kiểm tra round-trip với đúng dữ liệu và phiên bản server/driver.
+**Do not assume null collections and empty collections always differ on the wire.** Across CQL versions/protocols, empty collections, unset values, and nulls have specific constraints and semantics. Test round trips with realistic data and your exact server/driver versions.
 
-### Blob: ByteBuffer khác byte[]
+### Blobs: ByteBuffer vs. byte[]
 
-CQL `blob` được driver ánh xạ mặc định sang `ByteBuffer`. Nếu muốn dùng `byte[]`, driver có `ExtraTypeCodecs.BLOB_TO_ARRAY`:
+CQL `blob` maps by default to `ByteBuffer`. If you want `byte[]`, the driver provides `ExtraTypeCodecs.BLOB_TO_ARRAY`:
 
 ```java
 CqlSession session = CqlSession.builder()
@@ -387,31 +387,31 @@ CqlSession session = CqlSession.builder()
     .addTypeCodecs(ExtraTypeCodecs.BLOB_TO_ARRAY)
     .build();
 
-// Cột payload có kiểu blob:
+// The payload column has type blob:
 byte[] payload = row.get("payload", byte[].class);
 ```
 
-Đây là trích đoạn API, cần điền đầy đủ cấu hình kết nối trước khi chạy. Với `ByteBuffer`, nên hiểu `remaining()`, `position()`, `limit()` và liệu thao tác có thay đổi vị trí đọc hay không. Với blob lớn, việc tạo `byte[]` có thể làm phát sinh bản sao dữ liệu trong bộ nhớ; cân nhắc kích thước và giới hạn yêu cầu.
+This is an API snippet; fill in full connection settings before running. With `ByteBuffer`, understand `remaining()`, `position()`, `limit()`, and whether reads advance the buffer position. For large blobs, creating `byte[]` copies data in memory; consider payload sizes and request limits.
 
-### UDT và tuple
+### UDTs and tuples
 
-Driver thông thường có thể trả **`UdtValue`** cho user-defined type và **`TupleValue`** cho tuple. Muốn chuyển một UDT sang domain object, có thể:
+The driver normally returns **`UdtValue`** for user-defined types and **`TupleValue`** for tuples. To convert a UDT into a domain object, you can:
 
-1. Đọc `UdtValue` bằng driver và tự mapping field.
-2. Dùng `MappingCodec<UdtValue, Address>` nếu có codec inner và kiểu UDT đúng.
-3. Dùng mapping/converter của Spring Data Cassandra khi thao tác qua entity.
+1. Read `UdtValue` with the driver and map fields manually.
+2. Use `MappingCodec<UdtValue, Address>` given an inner codec and matching UDT type.
+3. Use Spring Data Cassandra mapping/converters when operating through entities.
 
-**UDT có tên và schema theo keyspace**, nên codec UDT phải được gắn với metadata `UserDefinedType` thích hợp; không nên dùng một codec của keyspace này để mặc định đọc UDT đồng tên nhưng schema khác trong keyspace khác.
+**UDTs are scoped by name and schema to a keyspace**, so a UDT codec must be bound to the appropriate `UserDefinedType` metadata; do not reuse a codec from one keyspace to read a same-named UDT with a different schema in another keyspace.
 
-### JSON trong cột text
+### JSON in a text column
 
-`ExtraTypeCodecs.json(MyType.class)` có thể serialize object thành JSON lưu trong CQL `text` khi các dependency cần thiết đã có. Điều này tiện cho dữ liệu phụ trợ, nhưng Cassandra **không tự hiểu JSON ấy như những cột có thể partition/filter hiệu quả**. Không dùng một cột JSON khổng lồ để thay cho thiết kế bảng theo truy vấn cần filter, sort, paging và partition key rõ ràng.
+`ExtraTypeCodecs.json(MyType.class)` can serialize objects to JSON stored in CQL `text` when required dependencies are present. This is convenient for auxiliary payloads, but Cassandra **does not understand that JSON as efficiently partitionable or filterable columns**. Do not use a giant JSON column as a substitute for query-driven table design requiring clear filtering, sorting, paging, and partition keys.
 
-## 10. Spring Boot: đưa codec vào CqlSession đúng chỗ
+## 10. Spring Boot: registering codecs on the right CqlSession
 
-Khi dùng Spring Boot, một `CqlSession` thường được auto-configure và chia sẻ cho CassandraTemplate/repository. Nếu tự tạo một session khác chỉ để đăng ký codec, code dùng session tự tạo có thể chạy nhưng repository vẫn dùng session do Boot quản lý, dẫn đến **hành vi chuyển đổi không nhất quán**.
+In Spring Boot, a single `CqlSession` is typically auto-configured and shared by `CassandraTemplate` and repositories. If you manually create a separate session just to register codecs, code using your manual session may work while repositories continue using Boot's managed session, leading to **inconsistent conversion behavior**.
 
-Với **Spring Boot 3.x** có `CqlSessionBuilderCustomizer`, có thể cấu hình:
+With **Spring Boot 3.x** offering `CqlSessionBuilderCustomizer`, you can configure:
 
 ```java
 import org.springframework.boot.autoconfigure.cassandra.CqlSessionBuilderCustomizer;
@@ -432,7 +432,7 @@ class CassandraCodecConfiguration {
 }
 ```
 
-Đây là một điểm mở rộng cho **session builder của Boot**. `application.yml` vẫn cấu hình connection:
+This is an extension point for **Boot's session builder**. `application.yml` still configures the connection:
 
 ```yaml
 spring:
@@ -443,28 +443,28 @@ spring:
     keyspace-name: codec_lab
 ```
 
-**Cần đối chiếu đúng Spring Boot version:** namespace của API auto-configuration có thể thay đổi ở các dòng mới; nếu dự án dùng một cấu hình `CqlSession` thủ công hoặc có nhiều session, phải đăng ký codec trên **đúng session** mà CassandraTemplate/repository dùng. Không chỉ nhìn thấy một bean `OrderStatusCodec` rồi cho rằng driver tự quét và đăng ký nó.
+**Verify against your exact Spring Boot version:** auto-configuration namespaces may change in newer releases; if the project configures `CqlSession` manually or uses multiple sessions, register codecs on the **exact session** used by `CassandraTemplate`/repositories. Do not just see an `OrderStatusCodec` bean and assume the driver automatically scans and registers it.
 
-## 11. Driver codec và Spring Data custom converter là hai cơ chế khác nhau
+## 11. Driver codecs and Spring Data custom converters are two different mechanisms
 
-Đây là điểm dễ nhầm nhất trong bài.
+This is the easiest point to confuse in this lesson.
 
-**Driver codec** đổi `CQL type ↔ Java type` tại ranh giới giao thức. **Spring Data converter** đổi một Java value/domain object thành một Java value/đối tượng mà mapping layer muốn dùng trước hoặc sau khi giao tiếp với driver.
+**Driver codecs** convert `CQL type ↔ Java type` at the protocol boundary. **Spring Data converters** convert a Java value/domain object into another Java value/object desired by the mapping layer before or after talking to the driver.
 
-Ví dụ cùng một cột `status text`:
+For the same `status text` column:
 
 ```text
-Hướng A — thao tác trực tiếp với Java Driver:
+Path A — direct Java Driver operations:
   status text ↔ CodecRegistry/OrderStatusCodec ↔ OrderStatus
 
-Hướng B — entity qua Spring Data:
+Path B — entity via Spring Data:
   status text ↔ TypeCodecs.TEXT ↔ String
                 ↔ Spring @ReadingConverter/@WritingConverter ↔ OrderStatus
 ```
 
-Không có nghĩa mọi repository luôn đi theo đúng Hướng B; Spring Data có mapping mặc định cho enum và các kiểu domain. Tuy nhiên, **đăng ký driver codec không phải lời bảo đảm Spring Data sẽ truyền enum trực tiếp vào driver để codec đó được chọn**. Spring Data có thể chuyển enum sang `String` trước đó, khiến driver dùng `TypeCodecs.TEXT` mặc định.
+This does not mean every repository always follows Path B strictly; Spring Data has default mappings for enums and domain types. However, **registering a driver codec does not guarantee Spring Data will pass the enum directly to the driver so that codec is selected**. Spring Data may convert the enum to a `String` beforehand, causing the driver to use the default `TypeCodecs.TEXT`.
 
-Nếu yêu cầu là đổi **mã nghiệp vụ** `N` ↔ `OrderStatus.NEW` trên entity Spring Data, hãy xem `CassandraCustomConversions`:
+If the requirement is mapping **business codes** `N` ↔ `OrderStatus.NEW` on Spring Data entities, use `CassandraCustomConversions`:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -492,9 +492,9 @@ public class OrderStatusWriteConverter
 }
 ```
 
-Hai converter chỉ có tác dụng khi được đăng ký vào **`CassandraCustomConversions` / `MappingCassandraConverter`** mà ứng dụng đang dùng. Chúng **không phải TypeCodec** và không tự xuất hiện trong `session.getContext().getCodecRegistry()`.
+These two converters only take effect when registered in the **`CassandraCustomConversions` / `MappingCassandraConverter`** used by the application. They are **not `TypeCodec`s** and do not automatically appear in `session.getContext().getCodecRegistry()`.
 
-Ví dụ cấu hình theo API `CassandraCustomConversions.create(...)` ở các dòng Spring Data hỗ trợ:
+Example configuration using `CassandraCustomConversions.create(...)` in Spring Data versions that support it:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -514,93 +514,93 @@ class CassandraConversionConfiguration {
 }
 ```
 
-Ở một số phiên bản, việc đăng ký custom conversions có thể dùng phương thức/constructor khác; đối chiếu đúng dòng Spring Data và cơ chế auto-configuration. Tránh đăng ký cả driver codec lẫn Spring converters cho **cùng ánh xạ** mà không biết đường nào sẽ chạy, bởi hai cơ chế có thể cho kết quả khác khi mã lỗi hoặc enum đổi tên.
+In some versions, registering custom conversions uses different methods/constructors; verify against your Spring Data line and auto-configuration setup. Avoid registering both a driver codec and Spring converters for the **same mapping** without knowing which path runs, as the two mechanisms may behave differently on error codes or enum renames.
 
-| Khi nào cần | Ưu tiên xem |
+| When you need | Check first |
 |---|---|
-| Đọc `Row` trực tiếp thành kiểu tùy chỉnh | `TypeCodec` / `ExtraTypeCodecs` / `CodecRegistry` |
-| Bind `BoundStatement` trực tiếp với value object | Driver codec |
-| Mapping property của `@Table` theo logic domain | Spring Data custom converter |
-| DTO dùng trong API, không gắn Cassandra | Mapping tầng ứng dụng |
-| Có UDT và yêu cầu mapping phức tạp | So sánh codec UDT với Spring Data UDT mapping, kiểm thử cả hai chiều |
+| Read `Row` directly into a custom type | `TypeCodec` / `ExtraTypeCodecs` / `CodecRegistry` |
+| Bind `BoundStatement` directly with a value object | Driver codec |
+| Map `@Table` properties with domain logic | Spring Data custom converter |
+| API DTOs not tied to Cassandra | Application-layer mapping |
+| UDTs with complex mapping requirements | Compare UDT codec vs. Spring Data UDT mapping; test both directions |
 
-## 12. Những lỗi chuyển đổi thường gặp
+## 12. Common conversion errors
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Possible causes | What to check |
 |---|---|---|
-| `CodecNotFoundException` khi `row.get(..., SomeType.class)` | Chưa đăng ký codec hoặc sai cặp CQL/Java type | Kiểm tra registry của đúng session, kiểu cột thực tế, `GenericType` |
-| `getString("status")` chạy nhưng `get("status", OrderStatus.class)` lỗi | Có codec `text↔String`, chưa có `text↔OrderStatus` | Đăng ký codec cho enum hoặc dùng converter ở đúng tầng |
-| Đăng ký codec nhưng repository vẫn ghi enum name | Spring Data đã convert enum thành `String` trước khi bind | Kiểm tra CQL và mapping converter; cấu hình Spring converter |
-| Enum đọc lỗi sau đổi tên hằng | Dữ liệu lưu tên `Enum.name()` cũ | Dùng mã lưu trữ ổn định hoặc migration có kiểm soát |
-| Timestamp bị lệch giờ trên UI | Nhầm `Instant` với `LocalDateTime`/timezone | Chuẩn hóa UTC và chuyển timezone ở biên ứng dụng |
-| `blob` bị thiếu byte | Xử lý sai `ByteBuffer.position/limit` | Kiểm tra buffer và cách copy byte |
-| Lỗi collection hoặc nested generic | Thiếu element codec/type token | Xác định kiểu đầy đủ bằng `GenericType` hoặc `getList` tương ứng |
-| `UdtValue` không thành POJO | Chưa có codec/mapping UDT hoặc schema không khớp | Kiểm tra UDT metadata theo keyspace và converter |
-| `IllegalArgumentException` với trạng thái lạ | Codec/domain decoder chưa biết mã mới | Định nghĩa chính sách backward compatibility, test dữ liệu cũ |
-| Chỉ lỗi ở production | Driver/Spring version hoặc schema khác local | So phiên bản resolved, keyspace, CQL schema và startup config |
+| `CodecNotFoundException` on `row.get(..., SomeType.class)` | Codec unregistered or wrong CQL/Java type pair | Check registry on the right session, actual column type, `GenericType` |
+| `getString("status")` works yet `get("status", OrderStatus.class)` fails | `text↔String` codec exists, missing `text↔OrderStatus` | Register enum codec or use a converter at the right layer |
+| Registered codec yet repository still writes enum name | Spring Data converted enum to `String` before binding | Check CQL and mapping converter; configure Spring converters |
+| Enum read fails after constant rename | Legacy data stores old `Enum.name()` | Use stable storage codes or controlled migrations |
+| Timestamps shifted by hours in UI | Confusing `Instant` with `LocalDateTime`/timezone | Store normalized UTC and convert timezone at the app boundary |
+| `blob` missing bytes | Mishandling `ByteBuffer.position/limit` | Check buffer state and byte copying logic |
+| Collection or nested generic errors | Missing element codec/type token | Specify full type with `GenericType` or matching `getList` |
+| `UdtValue` does not map to POJO | Missing UDT codec/mapping or schema mismatch | Check keyspace-scoped UDT metadata and converters |
+| `IllegalArgumentException` on unfamiliar status | Codec/domain decoder does not know new code | Define backward-compatibility policy, test legacy data |
+| Fails only in production | Driver/Spring version or schema differs from local | Compare resolved versions, keyspace, CQL schema, and startup config |
 
-Lỗi conversion **khác** lỗi mô hình truy vấn. Nếu Cassandra trả `InvalidQueryException` do thiếu partition key, thêm `TypeCodec` sẽ không giải quyết. Nếu ứng dụng gặp timeout ở consistency level đã chọn, đó cũng không phải dấu hiệu trực tiếp rằng một codec bị lỗi.
+Conversion errors **differ from** query-model errors. If Cassandra throws `InvalidQueryException` due to a missing partition key, adding a `TypeCodec` will not fix it. If the application hits timeouts at the chosen consistency level, that is not a direct symptom of a broken codec either.
 
-## 13. Tính đúng đắn và hiệu năng khi triển khai codec
+## 13. Correctness and performance when implementing codecs
 
-Một codec lỗi có thể làm **ghi sai dữ liệu bền vững** hoặc đọc sai mà không dễ phát hiện. Vì thế cần các ràng buộc:
+A buggy codec can **persist corrupted data** or misread values silently. Enforce these constraints:
 
-1. **Deterministic:** cùng đầu vào phải tạo cùng định dạng lưu trữ. Mã trạng thái không phụ thuộc `Locale.getDefault()` hoặc thứ tự enum.
-2. **Backward compatibility:** mã mới phải có chiến lược đọc dữ liệu cũ; đừng tự đổi format mà không có migration.
-3. **Null handling:** phân biệt null, chuỗi rỗng, giá trị chưa biết; lỗi domain cần rõ ràng.
-4. **Thread safety:** codec đăng ký trên session có thể được nhiều thread dùng đồng thời; tránh lưu trạng thái request vào field mutable.
-5. **Memory:** tránh tạo bản sao `byte[]`, `String` hay JSON lớn không cần thiết trên hot path.
-6. **Prepared statements:** ưu tiên prepared/bound statements để driver biết kiểu cột khi bind, tái sử dụng truy vấn và tránh ghép literal CQL bằng chuỗi.
-7. **Observability:** log lỗi conversion có ngữ cảnh bảng/cột/loại dữ liệu, nhưng không log dữ liệu nhạy cảm hoặc payload đầy đủ.
-8. **Deployment:** nâng cấp codec phải cùng kế hoạch rollout với schema và phiên bản ứng dụng khác đang đọc cùng dữ liệu.
+1. **Deterministic:** the same input must produce the same stored format. Status codes must not depend on `Locale.getDefault()` or enum ordinal order.
+2. **Backward compatibility:** new code must have a strategy to read old data; never change formats without a migration.
+3. **Null handling:** distinguish null, empty string, and unknown values; domain errors should be explicit.
+4. **Thread safety:** codecs registered on a session can be used concurrently by many threads; avoid mutable per-request state in fields.
+5. **Memory:** avoid unnecessary copies of `byte[]`, `String`, or large JSON payloads on hot paths.
+6. **Prepared statements:** prefer prepared/bound statements so the driver knows column types when binding, reuses queries, and avoids string-concatenated CQL literals.
+7. **Observability:** log conversion errors with table/column/type context, without logging sensitive data or full payloads.
+8. **Deployment:** coordinate codec upgrades with schema rollouts and other application versions reading the same data.
 
-Codec nhanh hơn vài microsecond không bù được một truy vấn đọc sai partition hoặc lạm dụng `ALLOW FILTERING`. Với Cassandra phân tán, chi phí thực tế còn nằm ở partition key, replication/consistency, paging state, network, tombstone và compaction.
+A codec a few microseconds faster cannot compensate for a query hitting the wrong partition or abusing `ALLOW FILTERING`. In distributed Cassandra, real costs also lie in partition keys, replication/consistency, paging state, network, tombstones, and compaction.
 
-## 14. Bài lab kiểm tra registry và round-trip
+## 14. Lab for testing registry and round trips
 
-Hãy thực hiện trên **keyspace test riêng**, không dùng keyspace production:
+Run this on a **dedicated test keyspace**, never a production keyspace:
 
-1. Khởi động một Cassandra test node, tạo keyspace `codec_lab` (RF=1) và bảng `events_by_account_day` ở mục 4.
-2. Tạo `CqlSession` với `ExtraTypeCodecs.enumNamesOf(Severity.class)`; chuẩn bị `INSERT` bằng `session.prepare(...)`.
-3. Ghi `Severity.WARN`, đọc raw bằng `row.getString("severity")` rồi bằng `row.get("severity", Severity.class)`.
-4. Kiểm tra giá trị raw bằng `"WARN"`, giá trị enum bằng `Severity.WARN`.
-5. Đăng ký thêm `OrderStatusCodec` cho một cột `status text` ở **bảng test khác**; ghi `OrderStatus.PAID`, xác minh raw value là `"P"` và Java value là `OrderStatus.PAID`.
-6. Thử đọc dữ liệu `status = 'X'` để xem policy xử lý mã không biết; với ví dụ hiện tại sẽ nhận `IllegalArgumentException`.
-7. Thử khi chưa đăng ký codec: `row.getString(...)` vẫn hoạt động, còn `row.get(..., OrderStatus.class)` có thể ném `CodecNotFoundException`.
-8. Nếu tích hợp Spring Data, gọi cùng truy vấn qua repository/CassandraTemplate và kiểm tra liệu Spring converter hay driver codec được sử dụng.
+1. Start a test Cassandra node, create keyspace `codec_lab` (RF=1) and table `events_by_account_day` from Section 4.
+2. Create a `CqlSession` with `ExtraTypeCodecs.enumNamesOf(Severity.class)`; prepare an `INSERT` using `session.prepare(...)`.
+3. Write `Severity.WARN`, then read raw via `row.getString("severity")` and via `row.get("severity", Severity.class)`.
+4. Verify the raw value is `"WARN"` and the enum value is `Severity.WARN`.
+5. Additionally register `OrderStatusCodec` for a `status text` column on **another test table**; write `OrderStatus.PAID` and verify the raw value is `"P"` and Java value is `OrderStatus.PAID`.
+6. Try reading `status = 'X'` to observe your unknown-code handling policy; with the current example it throws `IllegalArgumentException`.
+7. Test without registering the codec: `row.getString(...)` still works, while `row.get(..., OrderStatus.class)` throws `CodecNotFoundException`.
+8. If integrating Spring Data, execute the same query via repository/`CassandraTemplate` and verify whether Spring converters or driver codecs are invoked.
 
-Bảng kết quả mong đợi:
+Expected results table:
 
-| Phép thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| `text` đọc bằng `getString` | Chuỗi CQL gốc |
-| `text` đọc thành `Severity` sau đăng ký enum codec | Enum có tên trùng chuỗi |
-| `status='P'` qua `OrderStatusCodec` | `OrderStatus.PAID` |
-| `OrderStatus.CANCELLED` được bind qua codec | CQL lưu `'C'` |
-| Truy cập custom Java type khi không có codec | `CodecNotFoundException` (nếu không có ánh xạ khác) |
-| Mã lạ `'X'` với codec ở mục 6 | Lỗi xác định từ `OrderStatus.fromCode` |
-| Spring Data ghi qua entity với converter riêng | Kiểm tra được mã CQL đúng theo converter cấu hình |
+| `text` read with `getString` | Original CQL string |
+| `text` read as `Severity` after registering enum codec | Enum matching the string name |
+| `status='P'` via `OrderStatusCodec` | `OrderStatus.PAID` |
+| `OrderStatus.CANCELLED` bound via codec | CQL stores `'C'` |
+| Accessing custom Java type with no codec | `CodecNotFoundException` (if no other mapping exists) |
+| Unknown code `'X'` with codec from Section 6 | Deterministic error from `OrderStatus.fromCode` |
+| Spring Data write via entity with custom converters | CQL stores the exact code produced by configured converter |
 
-**Đừng dùng `schema-action: RECREATE` trên dữ liệu cần giữ** để thử codec; thao tác đó có thể drop/recreate bảng. Lab chỉ yêu cầu schema CQL đã tạo sẵn và một số hàng test.
+**Never use `schema-action: RECREATE` on data you want to keep** just to test a codec; that action can drop and recreate tables. The lab only requires a pre-created CQL schema and a few test rows.
 
-## 15. Checklist trước khi quyết định thêm codec
+## 15. Checklist before adding a codec
 
-1. Cột CQL và Java type mong muốn đã rõ ràng chưa?
-2. Driver có `TypeCodecs` mặc định hoặc `ExtraTypeCodecs` phù hợp chưa?
-3. Có cần ánh xạ ở **driver** hay chỉ cần converter ở **Spring Data mapping**?
-4. Codec đã được đăng ký trên **đúng CqlSession** mà repository/CassandraTemplate dùng chưa?
-5. `codecFor(cqlType, javaType)` có tìm được codec đúng không?
-6. Kiểu generic, UDT, tuple và collection đã có type token/schema phù hợp chưa?
-7. Null, mã lạ, dữ liệu cũ và mã lưu trữ tương lai đã được kiểm thử chưa?
-8. Prepared statement, paging, consistency level và access pattern Cassandra vẫn được giữ đúng chưa?
-9. Test round-trip có kiểm tra **giá trị CQL thực sự được lưu**, không chỉ so sánh hai object Java chưa?
-10. Khi nâng Spring Boot/Spring Data/driver, đã đối chiếu API và chạy lại integration test chưa?
+1. Are the CQL column and desired Java type clearly defined?
+2. Does the driver already have suitable built-in `TypeCodecs` or `ExtraTypeCodecs`?
+3. Is mapping needed at the **driver** layer or only as a converter at the **Spring Data mapping** layer?
+4. Is the codec registered on the **exact `CqlSession`** used by repositories and `CassandraTemplate`?
+5. Does `codecFor(cqlType, javaType)` locate the right codec?
+6. Do generics, UDTs, tuples, and collections have matching type tokens/schemas?
+7. Have nulls, unknown codes, legacy data, and future storage codes been tested?
+8. Are prepared statements, paging, consistency levels, and Cassandra access patterns still preserved?
+9. Do round-trip tests inspect the **actual stored CQL value**, rather than only comparing two Java objects?
+10. When upgrading Spring Boot/Spring Data/driver, have APIs been verified and integration tests re-run?
 
-**Điểm cần nhớ:** `CodecRegistry` làm việc ở **lớp Java Driver** và chọn codec theo **cặp CQL type–Java type** để encode/decode. `MappingCassandraConverter` và `CassandraCustomConversions` làm việc ở **lớp Spring Data** để ánh xạ entity/domain. Chọn đúng tầng chuyển đổi giúp mã dễ kiểm chứng và không làm lẫn logic domain với biểu diễn giao thức, trong khi thiết kế bảng theo truy vấn và khóa phân vùng vẫn quyết định hiệu năng đọc/ghi trên Cassandra.
+**Key takeaway:** `CodecRegistry` operates at the **Java Driver layer** and selects codecs by **CQL type–Java type pairs** for encoding and decoding. `MappingCassandraConverter` and `CassandraCustomConversions` operate at the **Spring Data layer** to map entities and domain objects. Choosing the right conversion layer keeps code testable and prevents mixing domain logic with protocol representation, while query-driven table design and partition keys continue to govern read/write performance in Cassandra.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4.18.1 — Custom Codecs](https://apache.github.io/cassandra-java-driver/4.18.1/core/custom_codecs/): `TypeCodec`, `MappingCodec`, `ExtraTypeCodecs`, `addTypeCodecs` và `MutableCodecRegistry`.
-- [Apache Cassandra Java Driver — CodecRegistry API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/type/codec/registry/CodecRegistry.html): các biến thể `codecFor` theo kiểu CQL/Java.
+- [Apache Cassandra Java Driver 4.18.1 — Custom Codecs](https://apache.github.io/cassandra-java-driver/4.18.1/core/custom_codecs/): `TypeCodec`, `MappingCodec`, `ExtraTypeCodecs`, `addTypeCodecs`, and `MutableCodecRegistry`.
+- [Apache Cassandra Java Driver — CodecRegistry API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/type/codec/registry/CodecRegistry.html): `codecFor` overloads by CQL/Java type.
 - [Spring Data Cassandra — Custom Conversions](https://docs.spring.io/spring-data/cassandra/reference/cassandra/converters.html): `@ReadingConverter`, `@WritingConverter`, `CassandraCustomConversions`.
-- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình `spring.cassandra.*` và tùy biến `CqlSessionBuilder`.
+- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): configuring `spring.cassandra.*` and customizing `CqlSessionBuilder`.

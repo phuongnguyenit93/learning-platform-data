@@ -1,79 +1,79 @@
-# Phân biệt bằng chứng một node với kiểm thử nhất quán trên cụm nhiều node trong Spring Data Cassandra
+# Distinguishing Single-Node Evidence from Multi-Node Cluster Consistency Testing in Spring Data Cassandra
 
-Một bài kiểm thử **Spring Data Cassandra** chạy xanh trên một container Cassandra là tín hiệu tốt: entity được ánh xạ đúng, repository gọi được CQL, dữ liệu đọc lại theo partition key và xử lý ngoại lệ cơ bản hoạt động. Nhưng kết quả đó **chưa chứng minh** ứng dụng xử lý đúng khi dữ liệu nằm trên nhiều replica, một node ngừng hoạt động, coordinator thay đổi hoặc hai client cập nhật cùng lúc qua các node khác nhau.
+A passing **Spring Data Cassandra** test on a single Cassandra container is a good sign: entities map properly, repositories issue CQL, data reads back by partition key, and basic exception handling works. Yet that result **does not prove** the application behaves properly when data spans multiple replicas, a node goes down, the coordinator changes, or two clients update concurrently through different nodes.
 
-Trong chương **Kiểm thử**, bài này hướng dẫn cách diễn giải phạm vi bằng chứng, tổ chức kiểm thử từ một node đến cụm nhiều node, xây dựng tình huống về replication, consistency level, LWT, paging và lỗi mạng, đồng thời báo cáo kết quả với giới hạn kết luận rõ ràng. Đây là phần thực hành gắn với thiết kế bảng theo truy vấn và mô hình dữ liệu phân tán của module `SPRING_DATA_CASSANDRA`.
+In the **Testing** chapter, this lesson explains how to interpret evidence boundaries, structure tests from a single node up to a multi-node cluster, build scenarios covering replication, consistency levels, LWTs, paging, and network faults, and report results with explicit scope limits. This is practical guidance tied to query-driven table design and distributed data modeling in the `SPRING_DATA_CASSANDRA` module.
 
-## 1. Một bài kiểm thử thực sự chứng minh điều gì?
+## 1. What Does a Test Actually Prove?
 
-Kiểm thử chỉ hỗ trợ những kết luận tương ứng với **mô hình hệ thống, dữ liệu, lỗi và cách đo** đã được thực thi. Cần tách bốn tầng:
+Tests support only the conclusions matching the **system model, data, faults, and measurements** actually executed. Separate four layers:
 
-| Tầng kiểm thử | Môi trường | Có thể chứng minh | Chưa thể kết luận |
+| Test Layer | Environment | Can Prove | Cannot Yet Conclude |
 | --- | --- | --- | --- |
-| **Unit test** | Mock repository, mapper hoặc service | Quy tắc nghiệp vụ, ranh giới thời gian, phân loại exception, nhánh retry | Cassandra có thực thi CQL/mapping/LWT đúng hay không |
-| **Integration test một node** | Một Cassandra thực, thường qua Testcontainers; RF=1 | Cấu trúc bảng, key mapping, CQL, repository, `CassandraTemplate`, paging cơ bản, TTL và LWT trong một node | Replica phân tán, mất node, quorum nhiều replica, đồng thuận dưới lỗi mạng |
-| **Integration test cụm nhiều node** | Nhiều node thực sự thuộc **cùng một cluster**, keyspace với RF phù hợp | Ứng dụng dưới nhiều coordinator/replica, tính khả dụng khi node lỗi, hành vi consistency, LWT cạnh tranh | Tự động chứng minh mọi phân vùng mạng, mọi thời điểm, mọi data center chưa thử |
-| **Thử nghiệm chịu lỗi/vận hành** | Cụm với fault injection, quan sát trace/metric, tải và thời gian đủ lớn | Hành vi ứng dụng trong các lỗi được kiểm soát, tải cao, hồi phục/đối soát | Bảo đảm tuyệt đối ngoài phạm vi topology, cấu hình và lỗi đã mô phỏng |
+| **Unit tests** | Mocked repositories, mappers, or services | Business rules, time boundaries, exception classification, retry branches | Whether Cassandra executes CQL/mapping/LWT accurately |
+| **Single-node integration tests** | One real Cassandra instance, usually via Testcontainers; RF=1 | Table structure, key mapping, CQL, repositories, `CassandraTemplate`, basic paging, TTL, and single-node LWTs | Distributed replicas, node loss, multi-replica quorum, consensus under network faults |
+| **Multi-node cluster integration tests** | Multiple real nodes in **the same cluster**, keyspace with appropriate RF | App behavior across multiple coordinators/replicas, availability under node loss, consistency behavior, contended LWTs | Automatically proving every network partition, every timing window, or untested datacenters |
+| **Fault-tolerance / operational testing** | Cluster with fault injection, trace/metric observation, sufficient load and duration | App behavior under controlled faults, heavy load, recovery/reconciliation | Absolute guarantees outside the simulated topology, configuration, and faults |
 
-**Ví dụ cách phát biểu đúng:**
+**Example of an accurate statement:**
 
-> “`ResourceRepository.findById()` đọc đúng entity có composite partition key trên Cassandra một node, với schema và bản ghi kiểm thử đã tạo.”
+> "`ResourceRepository.findById()` reads the entity with a composite partition key accurately on single-node Cassandra, given the created schema and test record."
 
-Không nên biến kết quả đó thành “repository bảo đảm đọc nhất quán khi một replica mất kết nối”. Hai câu nói kiểm tra **hai đặc tính khác nhau**.
+Never turn that result into "the repository guarantees consistent reads when a replica disconnects." Those two statements test **two different properties**.
 
-### 1.1. Nhận diện bằng chứng trực tiếp và suy luận
+### 1.1. Separating Direct Evidence from Inference
 
-| Quan sát | Kết luận có cơ sở | Kết luận vượt quá bằng chứng |
+| Observation | Sound Conclusion | Overreach Beyond Evidence |
 | --- | --- | --- |
-| `save()` rồi `findById()` trả cùng giá trị trên RF=1 | Mapping và đường đọc/ghi hoạt động trong ca thử | Giá trị luôn được đọc mới nhất từ mọi replica |
-| LWT `IF version = 1` trả `[applied]=false` ở lần ghi thứ hai trên một node | Điều kiện CAS đã được đánh giá trong môi trường này | LWT vẫn hoạt động đúng khi coordinator hoặc replica gặp sự cố |
-| Truy vấn `LOCAL_QUORUM` thành công khi cả ba node khỏe | Cụm đáp ứng truy vấn với cấu hình CL đã gửi | Cụm vẫn sẵn sàng nếu có hai replica mất kết nối |
-| `LOCAL_QUORUM` thành công khi một node của nhóm replica dừng | Còn đủ replica cho quorum trong tình huống đã tạo | Mọi thao tác đều an toàn trước mọi lỗi mạng hoặc toàn DC bị mất |
-| Hai LWT tranh chấp cùng key qua hai coordinator, chỉ một được áp dụng | Ghi có điều kiện loại trừ nhau trong ca đồng thời này | Mọi hiệu ứng ngoài Cassandra cũng được thực thi chính xác một lần |
+| `save()` then `findById()` returns the same value on RF=1 | Mapping and read/write path work in this test case | The latest value is always read from every replica |
+| LWT `IF version = 1` returns `[applied]=false` on a second write on one node | The CAS condition was evaluated in this environment | LWT continues working properly when a coordinator or replica fails |
+| `LOCAL_QUORUM` query succeeds while all three nodes are healthy | The cluster satisfies the query with the sent CL config | The cluster stays available if two replicas disconnect |
+| `LOCAL_QUORUM` succeeds when one node in the replica set is down | Sufficient replicas remain for quorum in the constructed scenario | Every operation is safe against any network fault or full-DC loss |
+| Two LWTs contend on the same key via two coordinators; only one applies | Conditional writes are mutually exclusive in this concurrency case | All side effects outside Cassandra also execute exactly once |
 
-## 2. Nền tảng cần hiểu trước khi thiết kế test cụm
+## 2. Foundations to Understand Before Designing Cluster Tests
 
-### 2.1. Partition key, replication factor và consistency level
+### 2.1. Partition Keys, Replication Factor, and Consistency Level
 
-Partition key quyết định partition và tập replica lưu dữ liệu. **Replication factor (RF)** là số replica dự kiến trong một data center cho keyspace phù hợp; **consistency level (CL)** là số replica hoặc mức phản hồi cần thiết cho một thao tác. Nhiều node trong Docker **chưa đủ**: chúng phải gia nhập cùng cluster và keyspace thực sự có RF đúng.
+The partition key determines the partition and replica set storing the data. **Replication factor (RF)** is the target replica count in a datacenter for the keyspace; **consistency level (CL)** is the number of replicas or acknowledgement level required for an operation. Merely running multiple containers in Docker is **not enough**: they must join the same cluster and the keyspace must actually use the right RF.
 
-Ví dụ một data center `dc1` với **3 node, RF=3**:
+Example of a datacenter `dc1` with **3 nodes, RF=3**:
 
-| CL trong một DC | Yêu cầu thông thường với RF=3 | Khi chỉ còn hai replica có thể trả lời |
+| CL Within One DC | Typical Requirement at RF=3 | When Only Two Replicas Can Respond |
 | --- | --- | --- |
-| `ONE` | 1 phản hồi replica | Có thể đáp ứng nếu truy cập được replica thích hợp |
-| `LOCAL_QUORUM` | Đa số replica ở DC cục bộ: `floor(3/2)+1 = 2` | Có thể đáp ứng |
-| `ALL` | Đủ 3 replica | Không đáp ứng được nếu một replica không thể trả lời |
+| `ONE` | 1 replica response | Can succeed if an eligible replica is reachable |
+| `LOCAL_QUORUM` | Majority of replicas in local DC: `floor(3/2)+1 = 2` | Can succeed |
+| `ALL` | All 3 replicas | Fails if even one replica cannot respond |
 
-Với **RF=1**, `QUORUM` về mặt số học chỉ yêu cầu **một** replica. Dùng `QUORUM` trong test một node không biến nó thành bài kiểm thử quorum phân tán. Ngược lại, thiết lập RF=3 khi chỉ có một node khả dụng thường khiến thao tác yêu cầu quorum/ALL không đủ replica; điều này cũng không phải bằng chứng rằng cơ chế nhiều node đã được kiểm thử.
+With **RF=1**, `QUORUM` arithmetically requires only **one** replica. Using `QUORUM` in a single-node test does not turn it into a distributed quorum test. Conversely, setting RF=3 when only one node is available causes quorum/`ALL` operations to fail for lacking replicas; nor is that proof that multi-node mechanics were tested.
 
-Trong Cassandra, dữ liệu được hòa giải theo timestamp và trạng thái replica, có thể phát sinh khác biệt tạm thời. Với RF=3, đọc và ghi đều dùng quorum thường có giao nhau về replica, nhưng **không nên diễn giải một cách vô điều kiện** là mọi thao tác đọc đều tuyến tính hóa được trước mọi ghi đồng thời. Phải xét kiểu thao tác, timestamp, lỗi mạng, repair và điều kiện cạnh tranh. Nếu cần *compare-and-set* theo trạng thái hoặc phiên bản, phải sử dụng LWT/optimistic locking theo giao thức tương ứng.
+In Cassandra, data is reconciled via timestamps and replica state, which can yield temporary divergence. With RF=3, quorum reads and writes generally overlap on a replica, yet **you should not unconditionally assume** every read linearizes cleanly ahead of every concurrent write. You must account for operation types, timestamps, network faults, repairs, and contention conditions. If *compare-and-set* on state or version is required, use LWT/optimistic locking per its protocol.
 
-### 2.2. Hai loại nhất quán cần tách riêng
+### 2.2. Two Kinds of Consistency to Separate
 
-- **Consistency của đọc/ghi thông thường** (`ONE`, `LOCAL_QUORUM`, `ALL`...): liên quan số replica cần phản hồi và sự đánh đổi giữa tính khả dụng, độ trễ và độ mới của dữ liệu.
-- **Serial consistency của LWT** (`SERIAL`, `LOCAL_SERIAL`): liên quan giao thức đồng thuận cho thao tác điều kiện `IF`. Một LWT còn có consistency level thông thường cho pha ghi/đọc. Cần cấu hình và kiểm thử cả hai khi kết luận về LWT.
+- **Regular read/write consistency** (`ONE`, `LOCAL_QUORUM`, `ALL`, etc.): governs how many replicas must respond and the trade-off between availability, latency, and data freshness.
+- **LWT serial consistency** (`SERIAL`, `LOCAL_SERIAL`): governs the consensus protocol for `IF` conditional operations. An LWT also has a regular consistency level for its read/write phase. Configure and test both when drawing conclusions about LWTs.
 
-`@Version` của Spring Data Cassandra có thể triển khai optimistic locking qua mutation có điều kiện. Một test xung đột `@Version` trên một node hữu ích để kiểm tra phiên bản và exception, nhưng chưa đủ để đánh giá sự cố Paxos hoặc trường hợp nhiều coordinator. Việc dùng repository, `CassandraTemplate` hoặc CQL trực tiếp cũng cần được phân biệt vì mỗi đường ghi có thể có cấu hình CL hoặc giao thức kiểm soát version khác nhau.
+Spring Data Cassandra's `@Version` can implement optimistic locking via conditional mutations. A `@Version` conflict test on a single node is useful for checking versions and exceptions, but is insufficient to evaluate Paxos failures or multi-coordinator cases. Using repositories, `CassandraTemplate`, or direct CQL must also be distinguished because each write path may use different CL settings or version-checking protocols.
 
-## 3. Lớp bằng chứng một node: thiết kế và giới hạn
+## 3. Single-Node Evidence Layer: Design and Limits
 
-### 3.1. Các mục tiêu nên đặt cho Testcontainers một node
+### 3.1. Goals to Set for Single-Node Testcontainers
 
-Tập trung vào các hợp đồng **có thể xác định tại một node**:
+Focus on contracts **verifiable on a single node**:
 
-1. Mapping `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@Column`, kiểu `UUID`, `Instant`, collection, enum/converter.
-2. Repository và `CassandraTemplate` thực sự đọc/ghi đúng khóa, không tạo partition hoặc truy vấn không mong muốn.
-3. CQL hợp lệ với schema thực; kiểm tra `INSERT`, `UPDATE`, `DELETE`, truy vấn theo khóa và điều kiện `IF`.
-4. Biên trang của `Slice`/`Pageable` hoặc paging state của driver, kiểm tra các hàng không bị trùng/thiếu trong **tập dữ liệu ổn định**.
-5. TTL và timestamp: test hết hạn theo thời gian có giới hạn; không yêu cầu tombstone phải được compaction ngay.
-6. Thao tác `@Version` hoặc LWT thất bại vì phiên bản cũ và được dịch thành lỗi nghiệp vụ phù hợp.
+1. `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@Column` mappings, `UUID`, `Instant`, collections, enums/converters.
+2. Repositories and `CassandraTemplate` reading/writing exact keys without generating unintended partitions or queries.
+3. CQL validity against real schemas; checking `INSERT`, `UPDATE`, `DELETE`, key lookups, and `IF` conditions.
+4. `Slice`/`Pageable` boundaries or driver paging state, ensuring no duplicate/missing rows on a **stable dataset**.
+5. TTL and timestamps: bounded expiration checks; do not demand immediate SSTable compaction of tombstones.
+6. `@Version` or LWT operations failing due to stale versions and translating to appropriate domain errors.
 
-Không dùng `@DataCassandraTest` với repository giả lập làm bằng chứng rằng Cassandra thật đã chạy. Một test Spring slice hoặc `@SpringBootTest` chỉ chứng minh tương tác thực khi nó thật sự kết nối đến container Cassandra đang hoạt động.
+Never use `@DataCassandraTest` with mocked repositories as proof that real Cassandra ran. A Spring slice test or `@SpringBootTest` proves real interaction only when it connects to a live Cassandra container.
 
-### 3.2. Ví dụ integration test với một Cassandra thực
+### 3.2. Example Integration Test with One Real Cassandra Instance
 
-Ví dụ dưới dùng JUnit 5, Java Driver 4 và module Cassandra của Testcontainers. Package `CassandraContainer` có thể khác nhau giữa các major version Testcontainers; cần ghim dependency theo stack của dự án.
+The example below uses JUnit 5, Java Driver 4, and Testcontainers' Cassandra module. The `CassandraContainer` package can differ across Testcontainers major versions; pin dependencies to match your project stack.
 
 ```java
 @Testcontainers
@@ -119,13 +119,13 @@ class SingleNodeCassandraIT {
 }
 ```
 
-Với Spring Boot, nối `spring.cassandra.contact-points`, `spring.cassandra.local-datacenter` và keyspace/schema tương ứng qua `@DynamicPropertySource` (tên property phụ thuộc phiên bản Spring Boot). Sau đó dùng repository/service thật để kiểm tra mapping và hành vi `@Version`. Khi test chỉ dùng `CqlSession` trực tiếp như ví dụ, kết luận chỉ bao gồm driver và CQL, **chưa trực tiếp xác nhận** mapping repository.
+With Spring Boot, wire `spring.cassandra.contact-points`, `spring.cassandra.local-datacenter`, and the corresponding keyspace/schema via `@DynamicPropertySource` (property names depend on Spring Boot version). Then use real repositories/services to verify mapping and `@Version` behavior. When a test uses `CqlSession` directly as shown above, conclusions cover only the driver and CQL, **not directly confirming** repository mapping.
 
-Đây là bằng chứng: *câu CQL và round-trip dữ liệu hoạt động với keyspace RF=1 và một node*. Nó không mô phỏng mất replica, coordinator chuyển node, gossip, hinted handoff, read repair hoặc sự cố giữa các pha LWT trên nhiều replica.
+This provides evidence that *the CQL statements and data round-trip work with an RF=1 keyspace and one node*. It does not simulate replica loss, coordinator failover, gossip, hinted handoff, read repair, or failures between LWT phases across multiple replicas.
 
-### 3.3. Kiểm thử LWT tại một node vẫn có ích
+### 3.3. Single-Node LWT Tests Remain Useful
 
-Khởi tạo `status='PENDING', version=1`, chạy hai mutation điều kiện trên cùng key:
+Initialize `status='PENDING', version=1` and run two conditional mutations on the same key:
 
 ```sql
 UPDATE evidence_one.orders_by_id
@@ -133,16 +133,16 @@ SET status = 'CONFIRMED', version = 2
 WHERE tenant_id = ? AND order_id = ?
 IF status = 'PENDING' AND version = 1;
 
--- Chạy lại đúng mutation ở trên: điều kiện version = 1 không còn đúng.
+-- Rerun the exact mutation above: the condition version = 1 is no longer true.
 ```
 
-Kỳ vọng lần đầu `[applied]=true`, lần sau `[applied]=false`. Test này kiểm tra quy tắc CAS cơ bản; nó **không** kiểm tra hai lệnh đến từ hai coordinator khác nhau hoặc lỗi giữa quá trình đồng thuận. Nếu cần chứng minh lỗi domain được map đúng, hãy test lớp service nhận `[applied]=false` hay `OptimisticLockingFailureException` và trả `409 Conflict` (hoặc hợp đồng API khác), nhưng ghi rõ đây là kiểm thử dịch lỗi.
+Expect `[applied]=true` first, then `[applied]=false`. This test checks basic CAS rules; it does **not** test two commands arriving from two distinct coordinators or failures mid-consensus. If you need to prove domain error mapping works, test the service layer receiving `[applied]=false` or `OptimisticLockingFailureException` and returning `409 Conflict` (or another API contract), explicitly noting this tests error translation.
 
-## 4. Dựng cụm nhiều node để kiểm thử consistency
+## 4. Building a Multi-Node Cluster for Consistency Testing
 
-### 4.1. Những điều kiện phải chứng minh trước khi chạy test
+### 4.1. Preconditions to Prove Before Running Tests
 
-Một môi trường tối thiểu để thử quorum trong **một data center** gồm ba node Cassandra thuộc **cùng cluster**, với keyspace sử dụng `NetworkTopologyStrategy` và RF=3 ở `dc1`:
+A minimal environment to test quorum within **one datacenter** has three Cassandra nodes belonging to **the same cluster**, with a keyspace using `NetworkTopologyStrategy` and RF=3 in `dc1`:
 
 ```sql
 CREATE KEYSPACE consistency_lab
@@ -161,20 +161,20 @@ CREATE TABLE consistency_lab.orders_by_id (
 );
 ```
 
-Tên `dc1` là ví dụ; phải kiểm tra tên data center thực tế và dùng đúng trong schema và cấu hình driver. Khi dựng bằng Docker Compose, Testcontainers hoặc cluster test độc lập, xác nhận:
+`dc1` is an example name; inspect the real datacenter name and match it across both the schema and driver config. When deploying via Docker Compose, Testcontainers, or an independent test cluster, verify:
 
-1. **Ba process khác nhau, ba node thực** (không phải ba kết nối đến cùng một container).
-2. Các node có chung cluster name, seed discovery đúng, snitch và data center được khai báo nhất quán.
-3. `nodetool status` hiển thị ba node **UN (Up/Normal)** trước khi ghi và sau khi cluster ổn định; không lấy việc container đã báo `running` làm điều kiện readiness duy nhất.
-4. `system_schema.keyspaces` xác nhận replication strategy và RF; kiểm tra lại sau tạo schema.
-5. Driver đã nhận metadata topology của cluster và có thể nối nhiều coordinator; đặt `local-datacenter` đúng.
-6. Cấu hình consistency, timeout và retry policy được lưu kèm kết quả test. Không dựa vào CL mặc định nếu đang kiểm tra đặc tính của một CL cụ thể.
+1. **Three distinct processes, three real nodes** (not three connections to the same container).
+2. Nodes share the same cluster name, proper seed discovery, and consistent snitch/datacenter declarations.
+3. `nodetool status` shows all three nodes **UN (Up/Normal)** before writing and after cluster stabilization; never treat container `running` status as the sole readiness check.
+4. `system_schema.keyspaces` confirms the replication strategy and RF; re-verify after schema creation.
+5. The driver has received cluster topology metadata and can reach multiple coordinators; set `local-datacenter` accurately.
+6. Consistency, timeout, and retry configurations are recorded alongside test outcomes. Never rely on default CL when testing properties of a specific CL.
 
-Một cụm ba node cùng DC không đủ để kết luận về **mất cả data center** hoặc so sánh `SERIAL` với `LOCAL_SERIAL` trên nhiều data center. Những mục tiêu đó cần topology ít nhất hai DC với replication và routing phù hợp.
+A three-node single-DC cluster is not enough to draw conclusions about **losing an entire datacenter** or comparing `SERIAL` vs. `LOCAL_SERIAL` across datacenters. Those goals require a topology with at least two DCs and matching replication and routing.
 
-### 4.2. Cấu hình consistency tại chính câu lệnh được thử
+### 4.2. Configuring Consistency on the Exact Statement Under Test
 
-Ví dụ Java Driver 4: yêu cầu LWT so sánh `status` và `version` trên một partition, đồng thời nêu cả regular CL và serial CL:
+Java Driver 4 example: requesting an LWT comparing `status` and `version` on a partition while specifying both regular CL and serial CL:
 
 ```java
 SimpleStatement cas = SimpleStatement.builder(
@@ -194,205 +194,205 @@ assertNotNull(result);
 boolean applied = result.getBoolean("[applied]");
 ```
 
-Trong bài test, giá trị `expectedVersion` nên được truyền từ phiên bản đã đọc, không hardcode như `1L`; đoạn trên dùng giá trị cố định chỉ để minh họa cú pháp. Các writer của cùng một invariant phải tuân thủ cùng giao thức CAS/version. Nếu một service còn dùng `UPDATE` không điều kiện, không thể kết luận invariant được bảo vệ chỉ vì test LWT của service khác đi qua.
+In tests, `expectedVersion` should come from the version actually read, not hardcoded as `1L`; the snippet above uses fixed values solely to illustrate syntax. All writers sharing an invariant must follow the same CAS/version protocol. If one service still runs unconditional `UPDATE`s, you cannot claim the invariant is protected merely because another service's LWT tests pass.
 
-Đối với read/write thông thường, đặt `setConsistencyLevel(...)` trên câu `SELECT`/`INSERT` tương ứng. Kiểm tra cả mã gửi câu lệnh, thông số request, kết quả driver và log/metric; một ứng dụng có thể có execution profile hoặc cấu hình repository khác với đoạn CQL chạy thủ công.
+For normal reads/writes, call `setConsistencyLevel(...)` on the corresponding `SELECT`/`INSERT` statement. Inspect application code sending statements, request settings, driver outcomes, and logs/metrics; an application may use execution profiles or repository settings that differ from a manual CQL snippet.
 
-## 5. Ma trận thí nghiệm consistency cho RF=3, một DC
+## 5. Consistency Experiment Matrix for RF=3, Single DC
 
-Mỗi kịch bản phải có **dữ liệu đầu vào, lỗi được tiêm, CL thực tế, kết quả mong đợi và giới hạn kết luận**. Giả sử ba replica A/B/C của partition được thử đều ở `dc1`:
+Each scenario must record **input data, injected fault, actual CL, expected outcome, and conclusion limits**. Assume the three replicas A/B/C for the tested partition all reside in `dc1`:
 
-| Kịch bản | Thiết lập và thao tác | Kết quả dự kiến | Kết luận hợp lệ |
+| Scenario | Setup and Operation | Expected Outcome | Valid Conclusion |
 | --- | --- | --- | --- |
-| **A. Cụm khỏe** | A/B/C đều UN; ghi rồi đọc với `LOCAL_QUORUM` | Đọc/ghi thành công | CL được cấu hình hoạt động khi cụm khỏe |
-| **B. Một replica dừng** | Dừng C, đợi phát hiện trạng thái; đọc/ghi qua A/B với `LOCAL_QUORUM` | Vẫn có thể thành công vì còn 2/3 replica | Quorum duy trì khả dụng trong lỗi một replica đã mô phỏng |
-| **C. ALL mất một replica** | C dừng; thao tác `ALL` | Không thể nhận đủ ba phản hồi, có thể báo unavailable hoặc timeout | `ALL` đánh đổi khả dụng khi thiếu replica |
-| **D. Hai replica dừng** | Chỉ còn A; thử `LOCAL_QUORUM` và `ONE` qua coordinator còn kết nối | `LOCAL_QUORUM` không đủ quorum; `ONE` có thể đáp ứng | Sự khác nhau về số replica yêu cầu |
-| **E. Hai writer tranh chấp** | Hai client qua coordinator khác nhau cùng gửi CAS `IF version=1` trên cùng partition | Nếu cả hai nhận kết quả xác định, đúng một lần `[applied]=true` | CAS bảo vệ invariant trong kịch bản cạnh tranh đã chạy |
-| **F. Timeout LWT** | Làm chậm/ngắt kết nối trong lúc gửi CAS | Có thể không xác định được lệnh đã áp dụng chưa | Cần đối soát, không suy ra rollback từ timeout |
-| **G. Hồi phục node** | Khôi phục C, quan sát trạng thái/repair và kiểm tra dữ liệu | Kết quả phụ thuộc đường ghi và cơ chế đồng bộ; cần xác minh hội tụ | Cụm hội tụ trong điều kiện và khoảng quan sát thực tế |
+| **A. Healthy cluster** | A/B/C all UN; write then read with `LOCAL_QUORUM` | Read/write succeed | Configured CL works when cluster is healthy |
+| **B. One replica down** | Stop C, wait for state detection; read/write via A/B with `LOCAL_QUORUM` | Can still succeed with 2/3 replicas alive | Quorum maintains availability under simulated single-replica loss |
+| **C. `ALL` loses one replica** | C down; run operation at `ALL` | Cannot get three responses; raises unavailable or timeout | `ALL` trades off availability when a replica is missing |
+| **D. Two replicas down** | Only A remains; try `LOCAL_QUORUM` and `ONE` via reachable coordinator | `LOCAL_QUORUM` lacks quorum; `ONE` can respond | Difference in required replica counts |
+| **E. Two contending writers** | Two clients via different coordinators send CAS `IF version=1` on same partition | When both get deterministic replies, exactly one returns `[applied]=true` | CAS protects the invariant in the executed contention scenario |
+| **F. LWT timeout** | Delay/drop connection while sending CAS | May be unable to determine if command applied | Reconciliation required; do not infer rollback from timeout |
+| **G. Node recovery** | Restart C, observe state/repair and inspect data | Outcome depends on write path and sync mechanism; verify convergence | Cluster converges under observed conditions and window |
 
-Đừng viết assertion cứng “`ONE` chắc chắn đọc dữ liệu cũ” khi không kiểm soát replica được đọc. Đọc ở `ONE` **có thể** gặp dữ liệu cũ, nhưng nếu replica được chọn đã cập nhật thì đọc sẽ trả dữ liệu mới. Muốn kiểm tra trường hợp đọc stale, phải điều khiển đường mạng/replica nhận ghi và replica phục vụ đọc hoặc thu thập bằng chứng cụ thể về replica được chọn.
+Never write a rigid assertion like "`ONE` must read stale data" without controlling which replica serves the read. Reading at `ONE` **can** hit stale data, yet if the chosen replica already received the update, the read returns fresh data. To test stale reads deterministically, control network paths/replicas receiving writes vs. serving reads, or gather concrete evidence of which replica responded.
 
-Tương tự, khi một thao tác `ALL` bị timeout hoặc unavailable, **không được coi đó là bằng chứng dữ liệu chưa được ghi trên bất kỳ replica nào**. Một số replica có thể đã nhận mutation trước khi client nhận lỗi.
+Similarly, when an `ALL` operation times out or reports unavailable, **never treat that as proof no replica received the write**. Some replicas may already have applied the mutation before the client received an error.
 
-### 5.1. Làm cho thử nghiệm lỗi node có thể tái lập
+### 5.1. Making Node-Failure Experiments Repeatable
 
-Đối với môi trường Docker có tên node rõ ràng, quy trình minh họa:
+For a Docker environment with explicit node names, an illustrative procedure:
 
 ```text
-1. Xác nhận A, B, C đang Up/Normal và keyspace RF=3.
-2. Ghi dữ liệu ban đầu với LOCAL_QUORUM và kiểm tra version.
-3. Ngắt C (ví dụ: dừng container cassandra-c trong môi trường lab).
-4. Chờ driver/topology nhận biết C không còn khả dụng.
-5. Gửi SELECT/UPDATE với LOCAL_QUORUM; ghi lại kết quả và latency.
-6. Gửi SELECT/UPDATE với ALL; ghi lại loại lỗi, không giả định rollback.
-7. Khởi động lại C, chờ cluster phục hồi; xác minh trạng thái và dữ liệu.
-8. Dọn dữ liệu test có kiểm soát; không dùng kết quả từ lần chạy trước.
+1. Verify A, B, C are Up/Normal and keyspace has RF=3.
+2. Write initial data with LOCAL_QUORUM and check version.
+3. Disconnect C (e.g., stop container cassandra-c in the lab environment).
+4. Wait for the driver/topology to recognize C is unavailable.
+5. Send SELECT/UPDATE with LOCAL_QUORUM; record outcomes and latency.
+6. Send SELECT/UPDATE with ALL; record error types, never assume rollback.
+7. Restart C, wait for cluster recovery; verify node state and data.
+8. Clean up test data in a controlled manner; do not reuse results from prior runs.
 ```
 
-Khởi động/dừng node không giống **network partition** chỉ cô lập một chiều hoặc làm trễ các thông điệp giữa coordinator/replica. Muốn kiểm tra các lỗi đó, dùng công cụ fault injection có khả năng chặn/độ trễ mạng theo đường kết nối và ghi rõ cấu hình. Thử nghiệm lỗi hạ tầng cần chạy trong cluster test riêng, không phá hủy cluster dùng chung.
+Stopping/starting a node is not the same as an asymmetric **network partition** that isolates one direction or delays messages between coordinator and replicas. To test those faults, use fault-injection tooling capable of dropping/delaying traffic per network path and document the setup. Run infrastructure fault tests in a dedicated test cluster, never disrupting shared clusters.
 
-### 5.2. Tránh điều kiện chờ gây test chập chờn
+### 5.2. Avoiding Flaky Wait Conditions
 
-`Thread.sleep(5000)` không đảm bảo Cassandra đã nhận metadata hoặc replica đã sẵn sàng. Dùng polling có deadline và điều kiện rõ ràng:
+`Thread.sleep(5000)` does not guarantee Cassandra has propagated metadata or replicas are ready. Use bounded polling with explicit conditions:
 
-- Trước thử nghiệm: đợi số node UN đúng, schema đã lan truyền và CQL probe thành công.
-- Sau khi tiêm lỗi: đợi driver coi node không khả dụng hoặc xác minh request tới nó thất bại theo kế hoạch.
-- Sau khi phục hồi: đợi node trở về UN, đường đọc theo CL yêu cầu hoạt động; khi cần đối soát dùng cơ chế repair và quan sát theo đúng cấu hình.
-- Ghi lại cả **thời gian đạt điều kiện** và lần chạy timeout; không xóa thất bại bằng retry vô hạn.
+- Before testing: wait for the expected UN node count, schema agreement, and a passing CQL probe.
+- After injecting faults: wait until the driver marks the node unavailable or confirm requests to it fail as planned.
+- After recovery: wait until the node returns to UN and reads at the required CL succeed; use repair/reconciliation and observe under exact configuration when needed.
+- Record both **time to reach condition** and any timeout failures; never paper over failures with unbounded retries.
 
-Mục tiêu là tái lập cùng một kiểu lỗi và đo được hành vi, không phải làm bài test “đôi lúc xanh” bằng cách tăng thời gian ngủ tùy ý.
+The goal is reproducing the exact same failure mode and measuring behavior, not making tests "occasionally green" by inflating sleep durations.
 
-## 6. Kiểm thử LWT và `@Version` qua nhiều coordinator
+## 6. Testing LWT and `@Version` Across Multiple Coordinators
 
-### 6.1. Tạo xung đột có kiểm soát
+### 6.1. Creating Controlled Contention
 
-Với booking `PENDING, version=7`, hai client A/B cùng đọc trạng thái và chuẩn bị hai ý định loại trừ nhau:
+Given a booking at `PENDING, version=7`, two clients A/B read the state and prepare mutually exclusive intents:
 
 ```text
-             cùng snapshot: status=PENDING, version=7
+             same snapshot: status=PENDING, version=7
                 /                              \
     Client A / coordinator A        Client B / coordinator B
        Confirm (IF 7)                  Cancel (IF 7)
                 \                              /
-              Một mutation được áp dụng thành công
-              Mutation còn lại không đạt điều kiện
+              One mutation applied successfully
+              Other mutation failed the condition
 ```
 
-Kịch bản thực hiện:
+Execution steps:
 
-1. Tạo một bản ghi riêng cho từng test với `status='PENDING'`, `version=7`.
-2. Cho hai client **đọc xong cùng snapshot** trước khi mở cổng đồng bộ (ví dụ `CountDownLatch`), tránh dùng `sleep` để giả định đồng thời.
-3. Điều khiển/ràng buộc việc định tuyến nếu yêu cầu **hai coordinator khác nhau**; kiểm chứng bằng trace/driver log/topology. Chỉ mở hai `CqlSession` không tự chứng minh coordinator khác nhau.
-4. Gửi hai câu `UPDATE ... IF status='PENDING' AND version=7` với kết quả mới `CONFIRMED` hoặc `CANCELLED`, tăng version thành 8.
-5. Khi cả hai trả lời xác định, kiểm tra chính xác **một `[applied]=true`**, một `[applied]=false`; đọc trạng thái cuối và xác nhận chỉ có một chuyển trạng thái hợp lệ.
-6. Nếu có timeout, chuyển sang nhánh **unknown outcome**; không gán timeout thành `[applied]=false`.
+1. Create a unique record per test with `status='PENDING'`, `version=7`.
+2. Have both clients **finish reading the same snapshot** before opening a synchronization gate (e.g., `CountDownLatch`), avoiding `sleep` to fake concurrency.
+3. Control/constrain routing if requiring **two distinct coordinators**; verify via tracing/driver logs/topology. Simply opening two `CqlSession` instances does not prove different coordinators were picked.
+4. Send two `UPDATE ... IF status='PENDING' AND version=7` statements setting `CONFIRMED` or `CANCELLED` and incrementing version to 8.
+5. When both return deterministic replies, assert **exactly one `[applied]=true`** and one `[applied]=false`; read final state and confirm only one valid transition took place.
+6. If a timeout occurs, transition to the **unknown outcome** branch; never classify a timeout as `[applied]=false`.
 
-Với đường Spring Data Cassandra dùng `@Version`, cùng ý tưởng nhưng mỗi client giữ một bản entity có version cũ, gọi `repository.save()` và kiểm tra một thao tác được chấp nhận, thao tác kia báo optimistic-lock conflict. Để chứng minh điều kiện nhiều node, phải chạy qua cluster thật và xác minh đường đi của hai lời gọi; test repository trên một node chỉ kiểm tra behavior cục bộ của optimistic locking.
+With Spring Data Cassandra's `@Version`, the same idea applies except each client holds an entity instance with the stale version, calls `repository.save()`, and asserts one succeeds while the other throws an optimistic-lock conflict. To prove multi-node behavior, run against a real cluster and verify routing for both calls; single-node repository tests check only local optimistic-locking mechanics.
 
-### 6.2. Timeout, retry và idempotency
+### 6.2. Timeouts, Retries, and Idempotency
 
-Khi một LWT timeout sau khi gửi, có thể xảy ra ba tình huống: chưa được xử lý, đang được xử lý hoặc đã được áp dụng nhưng mất phản hồi. Không được retry bằng cách bỏ `IF` hoặc tự thay version cho đến khi “thành công”; việc đó có thể phá trạng thái nghiệp vụ.
+When an LWT times out after submission, three states are possible: not yet processed, currently in progress, or applied with a lost response. Never retry by dropping `IF` or bumping the version blindly until it "succeeds"; that breaks business state invariants.
 
-Thiết kế test cần thêm `command_id` ổn định khi nghiệp vụ có khả năng gửi lặp, đọc lại nguồn theo khóa và kiểm tra **lệnh nào** đã thực sự thắng. Một cột `command_id` cuối cùng không phải sổ cái idempotency vĩnh viễn nếu các lệnh sau có thể ghi đè; những hệ thống cần đối soát lâu dài cần lưu lịch sử lệnh với retention được xác định.
+Design tests with a stable `command_id` whenever business workflows may resend requests, read back the authoritative source by key, and check **which command** actually won. A single latest `command_id` column is not a permanent idempotency ledger if later commands overwrite it; systems needing long-term reconciliation must persist command history with defined retention.
 
-Trong bài test, xác nhận ba điều:
+In tests, assert three things:
 
-- Không có hai command khác nhau cùng được coi là đã thắng một chuyển trạng thái loại trừ nhau.
-- Retry của cùng command không tạo tác động nghiệp vụ mới nếu hợp đồng quy định thao tác idempotent.
-- Khi chưa thể xác định kết quả, API trả trạng thái tạm thời hoặc có quy trình đối soát; không báo “đã thất bại chắc chắn” chỉ vì driver timeout.
+- Never allow two distinct commands to both appear as winners of mutually exclusive state transitions.
+- Retrying the same command creates no new business side effects when the contract defines idempotency.
+- When outcomes remain undetermined, the API returns a pending/indeterminate state or triggers reconciliation; never report "definitively failed" solely due to a driver timeout.
 
-LWT chỉ đảm bảo phần thay đổi có điều kiện trong Cassandra theo phạm vi hỗ trợ. Nó không làm cho gửi email, thanh toán, publish message hoặc cập nhật nhiều bảng trở thành giao dịch nguyên tử. Nếu test có side effect, cần thêm outbox, deduplication hoặc đối soát và kiểm tra riêng.
+LWT guarantees conditional updates only within its supported Cassandra scope. It does not make sending emails, charging payments, publishing messages, or updating multiple tables an atomic transaction. When tests involve side effects, add outbox, deduplication, or reconciliation mechanisms and test them separately.
 
-## 7. Đọc nhất quán, dữ liệu stale, paging và bảng theo truy vấn
+## 7. Consistent Reads, Stale Data, Paging, and Query-Driven Tables
 
-### 7.1. Đừng dùng một lần `SELECT` để kết luận hội tụ
+### 7.1. Never Use a Single `SELECT` to Conclude Convergence
 
-Giả sử ghi ở `ONE` được replica A nhận, trong khi B/C chưa cập nhật do lỗi mạng. Một lần đọc ở `ONE` có thể đi tới A và trả dữ liệu mới; lần khác có thể đi tới B và trả dữ liệu cũ. **Một lần đọc thành công không chứng minh tất cả replica đã đồng bộ.**
+Suppose a write at `ONE` reaches replica A while B/C lag due to network faults. One read at `ONE` might hit A and return fresh data; another might hit B and return stale data. **One successful read does not prove all replicas have converged.**
 
-Để thí nghiệm có ý nghĩa, lưu: key/partition được thử, CL của mỗi read/write, coordinator, trạng thái replica, timestamp dữ liệu (nếu thích hợp), lỗi/timeout và phạm vi đồng bộ. Cần quan sát đủ nhiều lần, hoặc dùng fault injection có kiểm soát đường đọc; không biến kết quả ngẫu nhiên thành bảo đảm thiết kế.
+For meaningful experiments, record: tested key/partition, CL of each read/write, coordinator, replica states, data timestamps (when relevant), errors/timeouts, and convergence window. Observe enough iterations or use controlled read-path fault injection; never turn lucky timing into a design guarantee.
 
-Quá trình hội tụ phụ thuộc cơ chế đồng bộ, hinted handoff, read repair/anti-entropy repair và thời gian node lỗi. Test kiểm tra “hội tụ sau 10 giây” chỉ có nghĩa dưới đúng workload và cấu hình đó; không thể biến một số giây cố định thành SLA chung cho Cassandra nếu không có cơ sở vận hành.
+Convergence depends on sync mechanisms, hinted handoff, read repair/anti-entropy repair, and node outage duration. A test checking "converges within 10 seconds" is meaningful only under that exact workload and configuration; never turn a fixed second count into a universal Cassandra SLA without operational grounding.
 
-### 7.2. Bảng phục vụ truy vấn không có giao dịch chung
+### 7.2. Query-Driven Tables Have No Shared Transaction
 
-Một ứng dụng có thể có `orders_by_id` (nguồn trạng thái) và `orders_by_customer` (phục vụ danh sách). Cập nhật hai bảng, kể cả với `LOCAL_QUORUM`, không mặc nhiên tạo **giao dịch phân tán nguyên tử** giữa các partition hoặc bảng. Khi một thao tác trên bảng nguồn thành công nhưng cập nhật bảng đọc lỗi, giao diện danh sách có thể hiển thị dữ liệu trễ.
+An application might maintain `orders_by_id` (source of truth) and `orders_by_customer` (list projection). Updating two tables—even with `LOCAL_QUORUM`—does not automatically form an **atomic distributed transaction** across partitions or tables. When the source table write succeeds while the list-table update fails, the list UI can display lagged state.
 
-Tách hai bộ test:
+Separate two test groups:
 
-| Mục tiêu | Bằng chứng cần |
+| Goal | Evidence Needed |
 | --- | --- |
-| Đường đọc theo khóa trong bảng nguồn | Read/write với full partition key, CL được ghi nhận |
-| Đồng bộ bảng danh sách | Tạo lỗi giữa hai mutation, kiểm tra retry/đối soát và ranh giới trễ cho phép |
-| Hành động quan trọng dựa trên trạng thái mới nhất | Service xác minh trạng thái nguồn trước khi thực hiện tác động |
-| Paging một danh sách | Dữ liệu ổn định khi kiểm tra số hàng; test riêng khi dữ liệu thay đổi giữa các trang |
+| Key lookup path in source table | Read/write with full partition key, recorded CL |
+| List-table synchronization | Inject failure between the two mutations; verify retry/reconciliation and acceptable lag bounds |
+| Critical actions relying on latest state | Service verifies authoritative source state before executing side effects |
+| Paging a list | Static data when asserting row counts; separate tests when data mutates mid-pagination |
 
-### 7.3. Paging không phải snapshot phân tán
+### 7.3. Paging Is Not a Distributed Snapshot
 
-Paging state của driver và phân trang Spring Data giúp lấy kết quả theo từng phần, **không phải snapshot bất biến** xuyên suốt nhiều lần đọc. Khi có mutation giữa trang 1 và trang 2, kết quả có thể khác giả định của test dữ liệu tĩnh. Kiểm thử ít nhất hai kiểu:
+Driver paging state and Spring Data pagination fetch results incrementally, **not as an immutable snapshot** across multiple reads. When mutations occur between page 1 and page 2, results can differ from static-data test expectations. Test at least two patterns:
 
-1. **Dữ liệu cố định:** đủ nhiều hàng trong các partition phù hợp, kiểm tra thứ tự theo clustering key, kích thước trang và không trùng/mất hàng theo hợp đồng.
-2. **Dữ liệu đổi giữa các trang:** thêm/xóa/cập nhật hàng trong khi phân trang; xác định UI/API chấp nhận thay đổi nào, có continuation token hay cần mô hình snapshot riêng.
+1. **Static data:** enough rows in appropriate partitions, verifying clustering-key order, page sizes, and no duplicate/missing rows per contract.
+2. **Data mutating between pages:** insert/delete/update rows mid-traversal; verify which changes the UI/API tolerates, how continuation tokens behave, or whether a dedicated snapshot model is required.
 
-Không đánh giá consistency của nhiều replica chỉ bằng cách một lần duyệt đủ trang trên Testcontainers một node. Các bảng thiết kế theo truy vấn, partition lớn, tombstone và tải đồng thời cũng cần thử nghiệm hiệu năng độc lập phù hợp với cấu hình cluster thật.
+Never evaluate multi-replica consistency merely by iterating all pages once on single-node Testcontainers. Query-driven tables, large partitions, tombstones, and concurrent load also need independent performance testing aligned with real cluster settings.
 
-## 8. Xây dựng test suite theo mục tiêu bằng chứng
+## 8. Building Test Suites Around Evidence Goals
 
-Một tổ chức phù hợp là chạy nhanh bài đơn node ở mỗi thay đổi, và chạy cluster/fault test trong pipeline hoặc môi trường chuyên biệt với thời gian và tài nguyên đủ dùng:
+A practical structure runs fast single-node checks on every change and runs cluster/fault tests in dedicated pipelines or environments with sufficient time and resources:
 
-| Nhóm bài test | Tần suất gợi ý | Điều kiện PASS chính |
+| Test Group | Suggested Cadence | Key PASS Criteria |
 | --- | --- | --- |
-| Unit test domain/error mapping | Mỗi commit | Quy tắc, mã lỗi, retry/idempotency theo hợp đồng |
-| Cassandra one-node integration | Mỗi PR nếu hạ tầng cho phép | CQL/schema/mapping/repository/query/paging/TTL/LWT cơ bản |
-| Multi-node RF=3 consistency | PR thay đổi đường ghi/CL hoặc nightly | Kịch bản quorum, coordinator, tranh chấp version và lỗi replica như đã định nghĩa |
-| Fault injection có network delay/partition | Theo lịch, trước thay đổi vận hành quan trọng | Outcome unknown, hồi phục, đối soát, khả năng phục vụ dưới lỗi được kiểm soát |
-| Multi-DC test | Khi ứng dụng chạy nhiều DC | Routing, RF theo DC, CL/serial CL và chiến lược failover xuyên DC |
+| Domain / error-mapping unit tests | Every commit | Business rules, error codes, retry/idempotency per contract |
+| Cassandra one-node integration | Every PR if infra permits | Basic CQL/schema/mapping/repository/query/paging/TTL/LWT |
+| Multi-node RF=3 consistency | PRs changing write paths/CL, or nightly | Defined quorum, coordinator, version-contention, and replica-loss scenarios |
+| Fault injection with network delay/partition | Scheduled, before major operational changes | Unknown outcomes, recovery, reconciliation, service behavior under controlled faults |
+| Multi-DC tests | When app spans multiple DCs | Routing, per-DC RF, CL/serial CL, and cross-DC failover strategies |
 
-Các tên test nên nêu **bằng chứng được thực thi**. Ví dụ `saveAndReadWithRfOne`, `localQuorumWithOneReplicaDown`, `concurrentCasAcrossTwoCoordinators`, `unknownOutcomeAfterCoordinatorTimeout` phản ánh phạm vi rõ hơn `cassandraConsistencyIsCorrect`.
+Test names should state the **evidence actually executed**. Names like `saveAndReadWithRfOne`, `localQuorumWithOneReplicaDown`, `concurrentCasAcrossTwoCoordinators`, and `unknownOutcomeAfterCoordinatorTimeout` communicate scope far better than `cassandraConsistencyIsCorrect`.
 
-Không yêu cầu mọi lỗi mạng xuất hiện ngẫu nhiên trong CI. Dùng dữ liệu và fault có thể điều khiển, ID duy nhất cho từng ca, cleanup sau test, deadline cố định và lưu log có cấu trúc. Tránh `TRUNCATE` bảng được dùng chung khi nhiều suite chạy song song; ưu tiên keyspace/test ID riêng để tránh nhiễu chéo.
+Do not rely on random network faults appearing by chance in CI. Use deterministic data and controlled faults, unique IDs per case, post-test cleanup, fixed deadlines, and structured logs. Avoid calling `TRUNCATE` on shared tables when suites run in parallel; prefer isolated keyspaces/test IDs to prevent cross-talk.
 
-## 9. Bảng thu thập bằng chứng sau mỗi lần chạy
+## 9. Evidence Capture Sheet After Each Run
 
-Một báo cáo kiểm thử nhất quán cần đủ thông tin để người khác **tái hiện và phản biện kết luận**:
+A consistency test report needs enough detail for others to **reproduce and critique conclusions**:
 
-| Trường | Ví dụ giá trị cần ghi |
+| Field | Example Values to Record |
 | --- | --- |
-| Build/phiên bản | Git revision, Spring Boot/Spring Data Cassandra, Cassandra, Java Driver |
-| Topology | 3 node, cùng cluster, `dc1`; số node UN trước/sau test |
+| Build / versions | Git revision, Spring Boot/Spring Data Cassandra, Cassandra, Java Driver |
+| Topology | 3 nodes, same cluster, `dc1`; UN node counts before/after test |
 | Replication | `NetworkTopologyStrategy`, `dc1: 3` |
-| Partition và dữ liệu | Tenant/order ID riêng cho test; version ban đầu, trạng thái cuối |
-| Request | CQL hoặc method repository, regular CL, serial CL, coordinator nếu xác minh được |
-| Fault | Node C dừng tại bước nào, độ trễ/chặn kết nối, thời gian lỗi kéo dài |
-| Kết quả | Thành công, `[applied]`, exception, timeout, số lần retry |
-| Quan sát | p95/p99 latency nếu đo tải, driver node state, log Cassandra, trace/metrics |
-| Phục hồi | Node trở lại UN, truy vấn sau hồi phục, repair/đối soát nếu có |
-| Phạm vi kết luận | Một DC RF=3, một kiểu fault, một mức tải, chưa bao phủ đa DC |
+| Partition and data | Test-specific tenant/order ID; initial version, final state |
+| Request | CQL or repository method, regular CL, serial CL, coordinator if identified |
+| Fault | Which step stopped Node C, injected latency/block, fault duration |
+| Outcome | Success, `[applied]`, exceptions, timeouts, retry counts |
+| Observations | p95/p99 latency if load-measured, driver node states, Cassandra logs, traces/metrics |
+| Recovery | Node back to UN, post-recovery queries, repair/reconciliation if executed |
+| Conclusion scope | Single DC RF=3, single fault type, single load level; multi-DC untested |
 
-Ví dụ cách ghi kết luận có giới hạn:
+Example of a bounded conclusion statement:
 
-> “Trong cụm ba node cùng `dc1`, keyspace RF=3, thao tác `LOCAL_QUORUM` vẫn hoàn tất khi một replica được dừng trước khi gửi request; thao tác `ALL` không lấy đủ phản hồi. Test chưa mô phỏng network partition bất đối xứng hoặc lỗi đồng thời hai replica.”
+> "In a three-node cluster in `dc1` with an RF=3 keyspace, `LOCAL_QUORUM` operations continued completing when one replica was stopped prior to sending requests; `ALL` operations failed to collect sufficient responses. The test did not simulate asymmetric network partitions or simultaneous two-replica loss."
 
-Đây là kết luận hữu ích, có thể tái lập và phù hợp với kiến trúc. Không gọi tên một SLA độ trễ hoặc mức chịu lỗi rộng hơn nếu chưa đo.
+This is a useful, reproducible conclusion aligned with architecture. Never claim a broader latency SLA or fault-tolerance guarantee without measuring it.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “Testcontainers một node chạy xanh nên consistency đã đúng” | Một node không có replica độc lập để thử quorum và mất node | Đặt nhãn one-node integration, thêm cluster RF=3 |
-| “Tạo ba Cassandra container là cụm ba node” | Container có thể thuộc ba cluster riêng | Kiểm tra cluster membership, data center, UN và replication |
-| “CL `QUORUM` trên RF=1 xác nhận strong consistency nhiều replica” | Quorum RF=1 chỉ cần một replica | Thử đúng RF và topology sản xuất |
-| “Đọc `ONE` bắt buộc thấy stale sau một lần ghi” | Kết quả tùy replica được đọc và trạng thái đồng bộ | Tiêm lỗi/kiểm soát routing và quan sát replica |
-| “`ALL` timeout tức ghi chưa xảy ra” | Một số replica có thể đã nhận mutation | Đối soát lệnh, xử lý unknown outcome |
-| “Hai CqlSession bảo đảm hai coordinator khác nhau” | Driver tự chọn coordinator theo load balancing | Xác minh route bằng tracing/metric hoặc cấu hình lab |
-| “Một test CAS trên một node đã chứng minh Paxos chịu lỗi” | Chưa có node/đường mạng thất bại | Thêm contention và fault trên nhiều replica |
-| “`@Version` bảo vệ cả lệnh CQL thủ công” | Ghi không điều kiện có thể bỏ qua kiểm tra version | Thống nhất giao thức cho mọi writer |
-| “Paging là ảnh chụp dữ liệu cố định” | Dữ liệu có thể đổi giữa các lần fetch | Kiểm thử riêng trạng thái dữ liệu tĩnh và động |
-| “`Thread.sleep` đủ lâu là cluster đã sẵn sàng” | Thời gian khởi động và schema agreement thay đổi | Poll readiness có deadline và kiểm chứng schema |
+| "Single-node Testcontainers passed, so consistency is right" | One node has no independent replicas to test quorum or node loss | Label as one-node integration; add an RF=3 cluster |
+| "Spinning up three Cassandra containers makes a three-node cluster" | Containers may form three separate clusters | Check cluster membership, datacenter, UN status, and replication |
+| "CL `QUORUM` at RF=1 proves multi-replica strong consistency" | Quorum of RF=1 requires only one replica | Test with production-like RF and topology |
+| "Reading at `ONE` must observe stale data after one write" | Result depends on which replica is queried and sync state | Inject faults/control routing and inspect replica logs |
+| "`ALL` timed out, so the write never happened" | Some replicas may already have received the mutation | Reconcile commands and handle unknown outcomes |
+| "Two `CqlSession`s guarantee two different coordinators" | The driver chooses coordinators via load balancing | Verify routing via tracing/metrics or lab configuration |
+| "One CAS test on one node proves Paxos fault tolerance" | No node or network path failed | Add multi-replica contention and fault injection |
+| "`@Version` protects manual CQL commands too" | Unconditional writes can bypass version checks | Standardize the protocol across all writers |
+| "Paging is a fixed data snapshot" | Data can change between page fetches | Test static and mutating data states separately |
+| "`Thread.sleep` long enough means the cluster is ready" | Startup and schema agreement times vary | Poll readiness with deadlines and verify schema |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-**Bối cảnh:** dịch vụ dùng Spring Data Cassandra lưu yêu cầu đặt chỗ theo `(tenant_id, booking_id)`. Hai endpoint `confirm` và `cancel` chỉ được thực hiện khi `status='PENDING'`. Để giảm xung đột, service sử dụng LWT `IF status='PENDING' AND version=?`; bảng danh sách được cập nhật sau khi lệnh nguồn thành công.
+**Context:** a service uses Spring Data Cassandra to store reservations by `(tenant_id, booking_id)`. Two endpoints `confirm` and `cancel` are allowed only when `status='PENDING'`. To guard against conflicts, the service uses LWT `IF status='PENDING' AND version=?`; the list table is updated after the authoritative command succeeds.
 
-Thiết kế ba mức bằng chứng:
+Design three evidence tiers:
 
-1. **Một node:** chứng minh mapping khóa ghép, một lần `confirm` thành công, lần `cancel` với version cũ bị từ chối; service phân loại thành `409` theo quy tắc domain.
-2. **Ba node, RF=3:** hai client đọc cùng version và gửi lệnh tới hai coordinator khác nhau; xác nhận một CAS thành công, một CAS không được áp dụng. Dừng một replica và đo `LOCAL_QUORUM`/`ALL` theo ma trận.
-3. **Sự cố giữa các bước:** gây timeout LWT hoặc lỗi ghi bảng danh sách; xác nhận API không báo thành công giả, không tạo side effect lặp và có đường đối soát/truy vấn nguồn để hoàn tất.
+1. **Single node:** prove composite key mapping, one `confirm` succeeding, and a `cancel` with an old version being rejected; the service maps it to `409` per domain rules.
+2. **Three nodes, RF=3:** two clients read the same version and submit commands to two different coordinators; verify one CAS succeeds and one is not applied. Stop one replica and measure `LOCAL_QUORUM`/`ALL` per the matrix.
+3. **Mid-flow failures:** induce an LWT timeout or list-table write failure; verify the API neither reports false success nor creates duplicate side effects, and provides reconciliation/source-query recovery to completion.
 
-Với mỗi mức, viết câu kết luận **chỉ nói về những thuộc tính đã thực sự được quan sát**. Nếu mức thứ ba không kiểm soát được lỗi network theo cách tái lập, ghi rõ giới hạn và lên lịch test chuyên biệt thay vì coi một lần chạy xanh là bằng chứng hoàn chỉnh.
+For each tier, write a conclusion sentence **referencing only properties actually observed**. If the third tier cannot control network faults reproducibly, state that limitation explicitly and schedule dedicated testing instead of treating one passing run as complete proof.
 
-## 12. Checklist trước khi chấp nhận kết quả kiểm thử
+## 12. Checklist Before Accepting Test Results
 
-- Mục tiêu kiểm thử nêu rõ đang kiểm tra mapping, business rule, consistency, LWT, availability hay recovery.
-- Số node, cluster membership, topology DC, RF và trạng thái UN được kiểm chứng thực tế.
-- Regular CL và serial CL của từng truy vấn quan trọng được xác định, không chỉ suy từ cấu hình mặc định.
-- Bài test xung đột có cùng snapshot/version, điều khiển bắt đầu và xác minh coordinator khi kết luận về multi-node.
-- Có ca success, conflict, unavailable/timeout và outcome chưa xác định; lỗi hạ tầng không bị map nhầm thành conflict.
-- Mọi retry của mutation nhạy cảm được ràng buộc bằng idempotency và trạng thái nghiệp vụ.
-- Đường đọc theo partition key, bảng danh sách, paging và cập nhật nhiều bảng được kiểm tra theo hợp đồng riêng.
-- Readiness và recovery dùng điều kiện đo được với deadline; lưu đủ log/metric để tái lập.
-- Báo cáo nêu rõ cấu hình cụm, kịch bản lỗi, điều đã quan sát và điều **chưa** kiểm chứng.
+- Test objectives specify whether mapping, business rules, consistency, LWT, availability, or recovery is under test.
+- Node count, cluster membership, DC topology, RF, and UN status are actually verified.
+- Regular CL and serial CL of each critical query are explicitly set, not merely inferred from defaults.
+- Contention tests share the same starting snapshot/version, synchronize start timing, and verify coordinators when making multi-node claims.
+- Success, conflict, unavailable/timeout, and unknown-outcome scenarios are covered; infrastructure errors are never misclassified as conflicts.
+- All retries of sensitive mutations are bounded by idempotency and business state.
+- Partition-key lookups, list tables, paging, and multi-table updates are tested under their respective contracts.
+- Readiness and recovery rely on measurable conditions with deadlines; sufficient logs/metrics are retained for reproduction.
+- Reports document cluster setup, fault scenarios, observed facts, and what has **not** yet been verified.
 
-**Kết luận:** kiểm thử một node của Spring Data Cassandra là nền tảng cần thiết để chứng minh CQL, mapping, repository, `CassandraTemplate` và xử lý lỗi cục bộ. Muốn tuyên bố ứng dụng hoạt động đúng dưới replication, quorum, nhiều coordinator hoặc sự cố phân tán, phải thực thi các trường hợp đó trên **cụm nhiều node có RF, CL và fault được kiểm soát**. Giá trị của bài test nằm ở mức độ khớp giữa lời khẳng định và bằng chứng đã đo được.
+**Conclusion:** single-node testing of Spring Data Cassandra is an essential foundation for proving CQL, mapping, repositories, `CassandraTemplate`, and local error handling. To claim an application operates properly under replication, quorum, multiple coordinators, or distributed failures, execute those scenarios on a **multi-node cluster with controlled RF, CL, and faults**. A test's value lies in how tightly its claims match the measured evidence.

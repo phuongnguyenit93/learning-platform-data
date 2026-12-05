@@ -1,32 +1,32 @@
-# Chuyển kết quả SDK sang mô hình dữ liệu ứng dụng
+# Mapping SDK Results to Application Data Models
 
-Trong **Spring Data Couchbase**, Repository và `CouchbaseTemplate` thường che giấu nhiều chi tiết chuyển đổi: entity Java có `@Document`, `@Id`, `@Field`, `@Version`, custom conversion và các quy ước đọc/ghi. Khi mở rộng sang **Couchbase Java SDK trực tiếp**, ứng dụng có nhiều kiểu kết quả khác nhau: `GetResult`, `QueryResult`, `AnalyticsResult`, `SearchResult`, `LookupInResult`, `CounterResult` và các dạng reactive của chúng.
+In **Spring Data Couchbase**, Repository and `CouchbaseTemplate` typically hide many conversion details: Java entities carry `@Document`, `@Id`, `@Field`, `@Version`, custom conversions, and read/write conventions. When extending directly with the **Couchbase Java SDK**, the application receives several distinct result types: `GetResult`, `QueryResult`, `AnalyticsResult`, `SearchResult`, `LookupInResult`, `CounterResult`, and their reactive counterparts.
 
-Mỗi kết quả chứa **hình dạng dữ liệu và metadata riêng**. Một document đọc bằng KV khác một row `SELECT`, một nhóm `GROUP BY` không phải entity, còn Search hit chủ yếu là **ID + score + optional stored fields**. Nếu chuyển đổi bằng cách ép kiểu bừa hoặc đưa partial projection vào `repository.save(...)`, ứng dụng có thể mất field, bỏ qua CAS, lộ dữ liệu tenant khác hoặc diễn giải sai số tiền/thời gian.
+Each result carries **its own data shape and metadata**. A document read via KV differs from a `SELECT` row, a `GROUP BY` group is not an entity, and a Search hit is primarily **ID + score + optional stored fields**. Converting them by naive casting or passing partial projections to `repository.save(...)` can drop fields, bypass CAS, expose another tenant's data, or misinterpret money and timestamps.
 
-Bài này thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, Repository, `CouchbaseTemplate` và SQL++; hiểu bucket/scope/collection, index, TTL, CAS, transaction và reactive API để cân bằng hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer with document mapping, Repository, `CouchbaseTemplate`, and SQL++; and understanding buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to balance performance, consistency, and operability.
 
-> **Nguyên tắc:** **SDK result ≠ domain entity ≠ API response.** Hãy xây một lớp adapter/mapper có hợp đồng rõ: đọc raw result, phân loại metadata, chuẩn hóa kiểu dữ liệu, kiểm tra bất biến và quyền truy cập, rồi trả **read model/DTO** có ý nghĩa nghiệp vụ. Chỉ dùng entity đầy đủ cho luồng ghi khi thực sự có đủ dữ liệu và phiên bản phù hợp.
+> **Principle:** **SDK result ≠ domain entity ≠ API response.** Build an adapter/mapper layer with an explicit contract: read raw results, separate metadata, normalize data types, validate invariants and access rights, and return meaningful **read models/DTOs**. Only use full entities for write flows when all required fields and the matching version are actually present.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **KV document**, **SQL++ row**, **Analytics aggregate**, **Search hit**, **sub-document result** và **counter result**.
-2. Đọc `GetResult.contentAsObject()`, `contentAs(Class<T>)` và `cas()`; hiểu ID/CAS không nhất thiết nằm trong JSON body.
-3. Đọc `QueryResult.rowsAsObject()`, `rowsAs(Class<T>)`, `rowsAs(TypeRef<T>)` và `metaData()`.
-4. Ánh xạ `SELECT` có alias, `SELECT RAW`, nested fields, projection và `GROUP BY` sang DTO phù hợp.
-5. Phân biệt SDK `JsonSerializer`/`Transcoder` với Spring Data `CouchbaseConverter`/`@Field`/`@Version`.
-6. Xử lý `MISSING`, `NULL`, số JSON, enum lạ, chuỗi ngày/giờ và tiền tệ mà không âm thầm thay đổi ý nghĩa.
-7. Ánh xạ `SearchResult` thành hit DTO và quyết định khi nào hydrate current document bằng KV.
-8. Ánh xạ `AnalyticsResult` thành báo cáo tổng hợp, không cố gắng biến row thành entity có CAS.
-9. Kết hợp mapper với `Flux`/`Mono` mà không blocking event loop hoặc gom vô hạn dữ liệu.
-10. Thiết kế lỗi decode/validation, tenant authorization, schema evolution, pagination và integration tests theo hợp đồng.
-11. Tách DTO API, domain model, entity persistence và diagnostic metadata để code dễ thay đổi.
+1. Distinguish **KV documents**, **SQL++ rows**, **Analytics aggregates**, **Search hits**, **sub-document results**, and **counter results**.
+2. Read `GetResult.contentAsObject()`, `contentAs(Class<T>)`, and `cas()`; understand why ID and CAS do not necessarily live inside the JSON body.
+3. Read `QueryResult.rowsAsObject()`, `rowsAs(Class<T>)`, `rowsAs(TypeRef<T>)`, and `metaData()`.
+4. Map aliased `SELECT`, `SELECT RAW`, nested fields, projections, and `GROUP BY` results into appropriate DTOs.
+5. Distinguish SDK `JsonSerializer`/`Transcoder` from Spring Data `CouchbaseConverter`/`@Field`/`@Version`.
+6. Handle `MISSING`, `NULL`, JSON numbers, unknown enums, date/time strings, and currencies without silently altering meaning.
+7. Map `SearchResult` into hit DTOs and decide when to hydrate current documents via KV.
+8. Map `AnalyticsResult` into summary reports without attempting to turn rows into CAS-tracked entities.
+9. Combine mappers with `Flux`/`Mono` without blocking the event loop or buffering unbounded data.
+10. Design decode/validation errors, tenant authorization, schema evolution, pagination, and contract integration tests.
+11. Separate API DTOs, domain models, persistence entities, and diagnostic metadata so code stays easy to change.
 
-## 2. Một nguồn dữ liệu, nhiều hình dạng kết quả
+## 2. One Data Source, Multiple Result Shapes
 
-Giả sử collection vận hành:
+Suppose the operational collection is:
 
 ~~~text
 Bucket: shop
@@ -36,14 +36,14 @@ Collection: products
 Key: product::tenant-01::sku-1001
 ~~~
 
-Body JSON:
+JSON body:
 
 ~~~json
 {
   "tenantId": "tenant-01",
   "type": "product",
   "sku": "sku-1001",
-  "name": "Cà phê rang mộc Đà Lạt",
+  "name": "Da Lat Natural Roast Coffee",
   "priceCents": 145000,
   "currency": "VND",
   "active": true,
@@ -52,32 +52,32 @@ Body JSON:
 }
 ~~~
 
-Từ dữ liệu này, ứng dụng có thể cần:
+From this data, the application might need:
 
-- **Entity để chỉnh sửa**: đầy đủ field và CAS/version.
-- **Card tìm kiếm**: `id`, `name`, `priceCents`, `currency`, không cần mọi metadata nội bộ.
-- **Báo cáo theo category**: một row/category và tổng số sản phẩm.
-- **Search hit**: ID, relevance score, highlight, sau đó hydrate nếu cần giá hiện hành.
-- **Đáp án cho API public**: chỉ những thuộc tính client được phép xem.
+- **Entity for editing**: complete fields plus CAS/version.
+- **Search card**: `id`, `name`, `priceCents`, `currency`, without all internal metadata.
+- **Category report**: one row per category with total product count.
+- **Search hit**: ID, relevance score, highlights, then hydrated if current price is required.
+- **Public API response**: only the attributes clients are permitted to view.
 
-Các mô hình này không nên bị ép thành **một class Product duy nhất**.
+These models must not be crammed into **a single `Product` class**.
 
-## 3. Bản đồ các kiểu kết quả của Java SDK
+## 3. Map of Java SDK Result Types
 
-| Nguồn | Đối tượng SDK | Dữ liệu chính | Metadata cần phân biệt | Đích phù hợp |
+| Source | SDK Object | Primary Data | Metadata to Distinguish | Suitable Target |
 | --- | --- | --- | --- | --- |
-| KV `get` | `GetResult` | Body một document | `cas()`, expiry nếu request | Entity snapshot, DTO |
-| KV replica get | `GetReplicaResult` | Một bản active/replica | `isReplica()`, CAS | Preview có thể cũ |
-| SQL++ | `QueryResult` | Danh sách row JSON | `QueryMetaData`, warnings, metrics | DTO/projection |
-| Analytics | `AnalyticsResult` | Rows phân tích | `AnalyticsMetaData` | Report DTO |
-| Full-Text Search | `SearchResult` | Search hits, score | `SearchMetaData`, partial errors | Search hit DTO |
-| Sub-document lookup | `LookupInResult` | Giá trị ở các path | CAS, vị trí spec | Field DTO |
-| KV binary counter | `CounterResult` | Số sau mutation | CAS của mutation | Scalar result |
-| KV mutation | `MutationResult` | Không phải entity body | CAS, mutation token nếu có | Acknowledgement |
+| KV `get` | `GetResult` | Single document body | `cas()`, expiry if requested | Entity snapshot, DTO |
+| KV replica get | `GetReplicaResult` | Active or replica copy | `isReplica()`, CAS | Possibly stale preview |
+| SQL++ | `QueryResult` | List of JSON rows | `QueryMetaData`, warnings, metrics | DTO / projection |
+| Analytics | `AnalyticsResult` | Analytical rows | `AnalyticsMetaData` | Report DTO |
+| Full-Text Search | `SearchResult` | Search hits, scores | `SearchMetaData`, partial errors | Search hit DTO |
+| Sub-document lookup | `LookupInResult` | Values at requested paths | CAS, spec index | Field DTO |
+| KV binary counter | `CounterResult` | Post-mutation number | Mutation CAS | Scalar result |
+| KV mutation | `MutationResult` | Not an entity body | CAS, mutation token if available | Acknowledgement |
 
-**Không tồn tại một quy tắc chuyển đổi chung** “gọi `contentAsObject()` rồi cast sang entity” cho tất cả các API này.
+**There is no universal conversion rule** like "call `contentAsObject()` and cast to an entity" across all these APIs.
 
-## 4. Tách bốn tầng mô hình
+## 4. Separating Four Model Layers
 
 ~~~text
 Couchbase Server (source JSON / KV metadata)
@@ -88,17 +88,17 @@ Java SDK result (GetResult / QueryResult / SearchResult)
           v
 Persistence adapter + mapper (type conversion + validation + auth)
           |
-          +----> Persistence snapshot (đủ body + CAS, dùng cho write)
+          +----> Persistence snapshot (full body + CAS, for writes)
           |
           +----> Application read model (ProductCard, RevenueByCategory)
           |
           +----> Query diagnostics (requestId, elapsed, warnings)
           |
           v
-Application service / API response đã lọc trường
+Application service / filtered API response
 ~~~
 
-Một kiến trúc rõ ràng có thể có:
+A clean architecture might define:
 
 ~~~java
 public record ProductCard(
@@ -119,9 +119,9 @@ public record CategorySummary(
         long productCount) {}
 ~~~
 
-Các record là **read/write models của ứng dụng**, không phải một entity `@Document` tự động. Có thể thêm validation ở constructor/factory hoặc domain service. Khi chuyển từ persistence đến API, **có thể cần một lớp DTO khác** nếu public contract khác.
+These records are **application read/write models**, not automatic `@Document` entities. Validation can live in constructors, factories, or domain services. Moving from persistence to the HTTP layer **may call for yet another DTO** if the public contract differs.
 
-## 5. Đọc KV bằng `GetResult.contentAsObject()`
+## 5. Reading KV via `GetResult.contentAsObject()`
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -142,23 +142,23 @@ public ProductCard getCard(
 }
 ~~~
 
-Đây là ví dụ tối giản và cần validation trước production.
+This is a minimal example and needs validation before production.
 
-Điểm quan trọng:
+Key points:
 
-- `Collection.get(id)` đọc document theo **đúng bucket/scope/collection**.
-- `id` được truyền cho KV get; document key không nhất thiết nằm trong body.
-- `GetResult.contentAsObject()` giải mã body JSON object.
-- `getLong(...)` trả kiểu wrapper `Long`; nếu thiếu/null, unboxing sang `long` có thể ném `NullPointerException`.
-- Nếu body là JSON array, scalar hoặc non-JSON document, `contentAsObject()` không phải decoding phù hợp.
-- Các `getString`/`getLong` có semantics JSON, không tự áp dụng annotation `@Field` của entity Java.
-- SDK result là **snapshot tại thời điểm get**, không khóa document khỏi bị writer khác sửa sau đó.
+- `Collection.get(id)` reads the document from the **exact bucket/scope/collection**.
+- `id` is supplied to KV get; the document key does not have to live inside the JSON body.
+- `GetResult.contentAsObject()` decodes a JSON object body.
+- `getLong(...)` returns boxed `Long`; if missing or null, unboxing to `long` throws `NullPointerException`.
+- If the body is a JSON array, scalar, or non-JSON document, `contentAsObject()` is the wrong decoder.
+- `getString`/`getLong` follow stored JSON field semantics—they do not automatically apply Java entity `@Field` annotations.
+- An SDK result is a **point-in-time snapshot at get time**; it does not lock the document against other writers.
 
-Nên tách mapping thành method riêng để unit-test không cần Couchbase.
+Extract mapping into a dedicated method so unit tests do not require a live Couchbase server.
 
-## 6. Tách mapper thuần khỏi thao tác IO
+## 6. Separating Pure Mappers from I/O Operations
 
-Một mapper dễ kiểm thử:
+A testable mapper:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -206,7 +206,7 @@ public final class ProductCardMapper {
 }
 ~~~
 
-Đây là **mức kiểm tra tối thiểu**, chưa bảo vệ đầy đủ trước số JSON sai kiểu/rounding; phần sau sẽ dùng validation chặt hơn.
+This is **minimal validation** and does not yet guard fully against non-integer JSON numbers or rounding; later sections tighten numeric validation.
 
 SDK adapter:
 
@@ -222,11 +222,11 @@ public ProductCard findCard(
 }
 ~~~
 
-Mapper thuần có thể test với `JsonObject.create()`, giúp phát hiện lỗi field alias, NULL, số và enum mà không phải chạy server.
+Pure mappers can be tested using `JsonObject.create()`, catching field aliases, `NULL`, numbers, and enums without running a server.
 
-## 7. `GetResult.contentAs(Class<T>)` và giới hạn của POJO mapping
+## 7. `GetResult.contentAs(Class<T>)` and POJO Mapping Limits
 
-SDK hỗ trợ:
+The SDK supports:
 
 ~~~java
 GetResult result = products.get(id);
@@ -235,7 +235,7 @@ ProductBody body =
         result.contentAs(ProductBody.class);
 ~~~
 
-Giả sử:
+Assuming:
 
 ~~~java
 public record ProductBody(
@@ -247,23 +247,23 @@ public record ProductBody(
         Boolean active) {}
 ~~~
 
-Với serializer tương thích Java record và schema JSON phù hợp, SDK có thể deserialize trực tiếp body thành record/POJO. Điều này giảm code map thủ công.
+With a serializer supporting Java records and a matching JSON schema, the SDK can deserialize the body straight into a record or POJO, reducing manual mapping boilerplate.
 
-**Nhưng không suy ra:**
+**However, do not assume:**
 
-1. ID được tự điền từ document key nếu body không có field `id`.
-2. CAS được tự điền vào property có `@Version`.
-3. Spring Data `@Field("product_name")` tự đổi JSON field sang property `name`.
-4. Spring Data auditing/callback/custom converters đã chạy.
-5. Validation domain đã tự được thực thi.
-6. Mọi nullable field trở thành hợp lệ khi DTO có kiểu primitive.
-7. Serializer của SDK giống chính xác Spring Boot `ObjectMapper` đã cấu hình.
+1. ID is populated from the document key if the body lacks an `id` field.
+2. CAS is populated into a `@Version` property.
+3. Spring Data `@Field("product_name")` maps the JSON field onto a `name` property automatically.
+4. Spring Data auditing, callbacks, or custom converters ran.
+5. Domain validation was enforced automatically.
+6. Nullable fields are safe when the DTO uses primitive types.
+7. The SDK serializer matches your configured Spring Boot `ObjectMapper` identically.
 
-Nếu cần ID và CAS, hãy tạo **wrapper snapshot** từ `GetResult` và key, thay vì cố nhét mọi thứ vào body.
+When ID and CAS are required, wrap them in a **snapshot record** built from `GetResult` and the key rather than forcing everything into the body.
 
-## 8. CAS và document key thuộc metadata, không phải body JSON
+## 8. CAS and Document Keys Belong to Metadata, Not the JSON Body
 
-`GetResult.cas()` trả token CAS của document ở thời điểm read:
+`GetResult.cas()` returns the document's CAS token at read time:
 
 ~~~java
 public record ProductSnapshot(
@@ -283,15 +283,15 @@ public ProductSnapshot readSnapshot(
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `id` xác định document trong collection.
-- `cas` phục vụ optimistic locking khi muốn write có điều kiện.
-- `body` là dữ liệu JSON, có thể là immutable DTO.
-- CAS **không** phải đồng hồ timestamp/sequence giữa các documents.
-- Khi trả DTO qua API, cân nhắc dùng opaque version/ETag có policy, không lộ nội bộ không cần thiết.
+- `id` identifies the document inside the collection.
+- `cas` enables optimistic locking on conditional writes.
+- `body` holds the JSON payload and can be an immutable DTO.
+- CAS is **not** a cross-document timestamp or sequence clock.
+- When returning DTOs via an API, consider an opaque version/ETag per policy rather than exposing internal details unnecessarily.
 
-Ví dụ update:
+Update example:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -302,11 +302,11 @@ products.replace(
         replaceOptions().cas(snapshot.cas()));
 ~~~
 
-Đây là **full-document replace có điều kiện**. Nếu body chỉ là projection thiếu field, không dùng nó làm `updatedFullBody` vì sẽ mất dữ liệu không có trong DTO.
+This is a **conditional full-document replace**. If the body came from a partial projection missing fields, never pass it as `updatedFullBody` or omitted data will be lost.
 
-## 9. TTL metadata chỉ sẵn khi yêu cầu đúng
+## 9. TTL Metadata Is Available Only When Requested Properly
 
-SDK `GetResult` có khả năng trả `expiryTime()`, nhưng thông tin expiry **không tự xuất hiện trong mọi `get`**.
+SDK `GetResult` can return `expiryTime()`, but expiry metadata **does not appear automatically on every `get`**.
 
 ~~~java
 import static com.couchbase.client.java.kv.GetOptions.getOptions;
@@ -319,30 +319,30 @@ Optional<Instant> expiresAt =
         result.expiryTime();
 ~~~
 
-Các chi tiết:
+Details:
 
-- `withExpiry(true)` yêu cầu trả expiry metadata khi hỗ trợ.
-- `Optional.empty()` cần được xử lý theo ngữ nghĩa của SDK và expiry hiện tại; không coi thiếu metadata là ngày 1970 hoặc thời điểm hiện hành.
-- TTL không phải một field JSON bắt buộc có tên `expiresAt`.
-- Đọc expiry rồi write lại phải cân nhắc `preserveExpiry`/mutation option nếu nghiệp vụ cần giữ thời hạn.
-- Nếu document hết hạn/xóa giữa GET và WRITE, CAS/version và error handling vẫn cần thiết.
+- `withExpiry(true)` requests expiry metadata when supported.
+- `Optional.empty()` must be handled per SDK semantics and current expiry—never treat absent metadata as 1970 or "now."
+- TTL is not a mandatory JSON field named `expiresAt`.
+- Reading expiry and writing back requires evaluating `preserveExpiry` or mutation expiry options if business logic preserves lifetime.
+- If the document expires or is deleted between GET and WRITE, CAS/version checks and error handling remain essential.
 
-Trong nhiều use case card hiển thị, không cần đọc TTL; chỉ lấy metadata nếu ứng dụng dùng nó.
+For simple card displays, skip reading TTL; fetch expiry metadata only when the application actually uses it.
 
-## 10. SDK serializer/transcoder khác Spring Data converter
+## 10. SDK Serializer/Transcoder vs. Spring Data Converter
 
-Có **hai tầng** cần phân biệt:
+There are **two distinct layers**:
 
-| Tầng | Thành phần | Công việc |
+| Layer | Component | Responsibility |
 | --- | --- | --- |
-| Couchbase Java SDK | `Transcoder`, `JsonSerializer` | Chuyển bytes/JSON thành kiểu Java hoặc ngược lại |
-| Spring Data Couchbase | `CouchbaseConverter`, mapping context, custom conversions | Mapping entity, annotation, ID/CAS, lifecycle qua Spring Data |
-| Ứng dụng | Mapper/assembler/domain factory | Validation, authorization, business representation |
-| HTTP/API | JSON serializer của Web framework | Chuyển API DTO thành JSON response |
+| Couchbase Java SDK | `Transcoder`, `JsonSerializer` | Converts bytes/JSON to Java types and back |
+| Spring Data Couchbase | `CouchbaseConverter`, mapping context, custom conversions | Entity mapping, annotations, ID/CAS, Spring Data lifecycle |
+| Application | Mapper / assembler / domain factory | Validation, authorization, business representation |
+| HTTP / API | Web framework JSON serializer | Serializes API DTOs into HTTP JSON responses |
 
-SDK mặc định dùng `JsonTranscoder` và serializer JSON; việc cấu hình một Jackson `ObjectMapper` phù hợp sẽ hỗ trợ POJO/record. Nhưng **điều này không chứng minh SDK dùng chung mọi conversion rule** với Spring Data.
+By default, the SDK uses `JsonTranscoder` and a JSON serializer; configuring a compatible Jackson `ObjectMapper` supports POJOs and records. Still, **that does not mean the SDK shares all conversion rules** with Spring Data.
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 @Document
@@ -363,7 +363,7 @@ public class ProductEntity {
 }
 ~~~
 
-Nếu JSON body thực tế chứa `product_name`, SDK raw:
+If the stored JSON body contains `product_name`, raw SDK reads:
 
 ~~~java
 String storedName =
@@ -371,16 +371,16 @@ String storedName =
                 .getString("product_name");
 ~~~
 
-**Không** mặc định:
+**Not** by default:
 
 ~~~java
 String wrong =
         result.contentAsObject().getString("name");
 ~~~
 
-Nếu cần tái sử dụng conversion của Spring Data, hãy sử dụng các API mapping chính thức theo phiên bản hoặc giữ đường Repository/Template; **đừng tự đoán** chữ ký `MappingCouchbaseConverter.read(...)` hay lẫn lộn `ObjectMapper` với domain conversion.
+To reuse Spring Data conversions, use official version-verified mapping APIs or stay on Repository/Template paths; **never guess** `MappingCouchbaseConverter.read(...)` signatures or confuse `ObjectMapper` with domain conversion.
 
-## 11. Đường SDK direct trong Spring-managed ứng dụng
+## 11. Direct SDK Path in a Spring-Managed Application
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -412,15 +412,15 @@ public final class ProductSdkReadAdapter {
 }
 ~~~
 
-`Cluster` do Spring Boot/Spring Data hoặc configuration của ứng dụng quản lý. Không gọi `Cluster.connect(...)` trong mỗi request và không `disconnect()` trong adapter.
+`Cluster` is managed by Spring Boot/Spring Data or application configuration. Never call `Cluster.connect(...)` per request and never call `disconnect()` inside the adapter.
 
-Sử dụng collection handle đúng **bucket/scope/collection**. Cùng chuỗi document key ở collection khác vẫn là document khác; một mapper đúng field nhưng đọc nhầm collection vẫn cho kết quả sai hoặc lộ dữ liệu.
+Ensure the collection handle points to the exact **bucket/scope/collection**. The same document key in a different collection is a different document; a mapper with exact field names reading the wrong collection will still yield wrong or leaked data.
 
-`ProductCardMapper` trong ví dụ cần được khai báo thành Spring bean (ví dụ `@Component`) hoặc tạo qua configuration, vì constructor adapter yêu cầu inject nó.
+In this example, `ProductCardMapper` must be registered as a Spring bean (e.g. `@Component`) or provided via configuration, since the adapter constructor injects it.
 
-## 12. SQL++ result shape: `SELECT` không giống KV document body
+## 12. SQL++ Result Shape: `SELECT` Differs from KV Document Bodies
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT META(p).id AS id,
@@ -434,12 +434,12 @@ ORDER BY p.name ASC, META(p).id ASC
 LIMIT $limit;
 ~~~
 
-Một SQL++ result row:
+A SQL++ result row:
 
 ~~~json
 {
   "id": "product::tenant-01::sku-1001",
-  "name": "Cà phê rang mộc Đà Lạt",
+  "name": "Da Lat Natural Roast Coffee",
   "priceCents": 145000,
   "currency": "VND"
 }
@@ -456,13 +456,13 @@ QueryResult result =
 List<JsonObject> rows = result.rowsAsObject();
 ~~~
 
-Đây là **các rows được dựng bởi query**, không phải body nguyên bản từ KV get. `META(p).id AS id` là một **projection tường minh** để mang document key vào row. Nó không tự mang CAS trừ khi query và mapping có yêu cầu tương ứng.
+These are **query-constructed rows**, not raw KV document bodies. `META(p).id AS id` is an **explicit projection** bringing the document key into the row. It does not carry CAS unless explicitly projected and handled.
 
-Không giả định alias `id` tồn tại chỉ vì document nguồn có ID.
+Never assume an `id` alias exists just because the source document has a key.
 
-## 13. Alias SQL++ là hợp đồng của mapper
+## 13. SQL++ Aliases Are Part of the Mapper Contract
 
-Nếu query viết:
+If the query selects:
 
 ~~~sql
 SELECT p.name AS displayName,
@@ -471,38 +471,38 @@ FROM `shop`.`catalog`.`products` AS p
 LIMIT 10;
 ~~~
 
-thì result shape là:
+the result shape is:
 
 ~~~json
 {
-  "displayName": "Cà phê rang mộc Đà Lạt",
+  "displayName": "Da Lat Natural Roast Coffee",
   "amount": 145000
 }
 ~~~
 
-Code đọc:
+Reading code:
 
 ~~~java
 String label = row.getString("displayName");
 Long amount = row.getLong("amount");
 ~~~
 
-Không đọc:
+Do not read:
 
 ~~~java
 String wrong = row.getString("name");
 ~~~
 
-Vì field đó không có trong projection dù source document có `name`.
+because `name` is absent from the projection even though the source document has `name`.
 
-Nên đặt alias ổn định để mapper không bị ảnh hưởng khi nguồn JSON đổi field. Khi đổi alias, cập nhật **SQL++ statement, mapper, DTO contract và integration tests** cùng lúc.
+Choose stable aliases so mappers stay insulated if source JSON fields change. Whenever aliases change, update **the SQL++ statement, mapper, DTO contract, and integration tests** together.
 
-## 14. `SELECT p`, `SELECT RAW p` và projection phẳng
+## 14. `SELECT p`, `SELECT RAW p`, and Flat Projections
 
-Ba dạng SQL++ có thể khác JSON result shape:
+Three SQL++ forms produce distinct JSON shapes:
 
 ~~~sql
--- Object có trường "p", bên trong là document body.
+-- Object with field "p", containing the document body.
 SELECT p
 FROM `shop`.`catalog`.`products` AS p
 LIMIT 1;
@@ -512,13 +512,13 @@ LIMIT 1;
 {
   "p": {
     "tenantId": "tenant-01",
-    "name": "Cà phê rang mộc Đà Lạt"
+    "name": "Da Lat Natural Roast Coffee"
   }
 }
 ~~~
 
 ~~~sql
--- Raw body, không có lớp wrapper "p".
+-- Raw body, without the "p" wrapper.
 SELECT RAW p
 FROM `shop`.`catalog`.`products` AS p
 LIMIT 1;
@@ -527,12 +527,12 @@ LIMIT 1;
 ~~~json
 {
   "tenantId": "tenant-01",
-  "name": "Cà phê rang mộc Đà Lạt"
+  "name": "Da Lat Natural Roast Coffee"
 }
 ~~~
 
 ~~~sql
--- Projection phẳng với alias riêng.
+-- Flat projection with explicit aliases.
 SELECT META(p).id AS id,
        p.name AS name
 FROM `shop`.`catalog`.`products` AS p
@@ -542,17 +542,17 @@ LIMIT 1;
 ~~~json
 {
   "id": "product::tenant-01::sku-1001",
-  "name": "Cà phê rang mộc Đà Lạt"
+  "name": "Da Lat Natural Roast Coffee"
 }
 ~~~
 
-Với `SELECT p`, mapper cần lấy `row.getObject("p")`. Với `SELECT RAW p`, mapper đọc trực tiếp `row.getString("name")`. Với projection phẳng, đọc các aliases đã định nghĩa.
+With `SELECT p`, the mapper must unwrap `row.getObject("p")`. With `SELECT RAW p`, the mapper reads `row.getString("name")` directly. With a flat projection, it reads the declared aliases.
 
-**Đừng đổi giữa ba câu query rồi chỉ giữ nguyên code mapper**, vì đó là thay đổi contract dữ liệu.
+**Never switch between these three query forms without updating the mapper**, as doing so changes the data contract.
 
-## 15. `SELECT RAW` scalar không phải `JsonObject`
+## 15. `SELECT RAW` Scalars Are Not `JsonObject`s
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT RAW COUNT(1)
@@ -560,7 +560,7 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.tenantId = $tenantId;
 ~~~
 
-Kết quả là một **giá trị số** (scalar), không phải row `{"count": ...}`. SDK hỗ trợ deserialize rows sang kiểu tương ứng:
+The result is a **numeric value** (scalar), not a `{"count": ...}` object. The SDK supports deserializing rows directly to that type:
 
 ~~~java
 QueryResult result = cluster.query(
@@ -572,9 +572,9 @@ List<Long> totals = result.rowsAs(Long.class);
 long count = totals.isEmpty() ? 0L : totals.get(0);
 ~~~
 
-Câu `COUNT(1)` không có `GROUP BY` thường trả một row; trong production, nên assert shape/row count theo contract thay vì ngầm coi kết quả rỗng là 0 trong mọi trường hợp lỗi.
+`COUNT(1)` without `GROUP BY` normally returns one row; in production, assert expected row count/shape per contract instead of silently defaulting an empty list to 0 across all failure modes.
 
-Nếu muốn một object row rõ alias:
+If you prefer an object row with an explicit alias:
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -587,9 +587,9 @@ Long count = result.rowsAsObject()
         .get(0).getLong("total");
 ~~~
 
-Hai cách có hình dạng khác nhau; chọn một cách và test chính xác.
+The two forms have different shapes; pick one and test it explicitly.
 
-## 16. `GROUP BY` tạo aggregate DTO, không tạo entity
+## 16. `GROUP BY` Produces Aggregate DTOs, Not Entities
 
 ~~~sql
 SELECT p.category AS category,
@@ -600,7 +600,7 @@ GROUP BY p.category
 ORDER BY productCount DESC, category ASC;
 ~~~
 
-Ví dụ rows:
+Example rows:
 
 ~~~json
 [
@@ -624,36 +624,36 @@ List<CategorySummary> summaries =
                 .toList();
 ~~~
 
-Mỗi row là **một nhóm**, không phải một document nguồn. Nhóm không có một ID/CAS duy nhất để `repository.save(...)` trở lại Product entity.
+Each row is **a group**, not a source document. A group has no single ID or CAS to `repository.save(...)` back into a `Product` entity.
 
-`QueryMetaData.metrics().resultCount()` (nếu được bật) là số result rows của query, **không phải tổng số documents góp vào các nhóm**. Nếu cần tổng số sản phẩm, đọc alias `productCount` hoặc query count phù hợp.
+`QueryMetaData.metrics().resultCount()` (if enabled) reports the query's result row count, **not the total documents aggregated across groups**. To read total products, read the `productCount` alias or run an appropriate count query.
 
-## 17. `MISSING` và `NULL` không nên bị gộp âm thầm
+## 17. `MISSING` and `NULL` Should Not Collapse Silently
 
-JSON và SQL++ có các trạng thái khác nhau:
+JSON and SQL++ distinguish several states:
 
-- Field **vắng** trong object/`MISSING`.
-- Field có mặt với **JSON `null`**.
-- Field có giá trị hợp lệ (kể cả `0`, `false` hoặc chuỗi rỗng).
-- Field có kiểu không hợp lệ, ví dụ `"145000"` là string thay vì number.
+- Field **absent** from the object (`MISSING`).
+- Field present with **JSON `null`**.
+- Field with a valid value (including `0`, `false`, or `""`).
+- Field with an invalid type, such as `"145000"` as a string instead of a number.
 
-Với SDK `JsonObject`:
+With SDK `JsonObject`:
 
 ~~~java
 boolean exists = row.containsKey("discountCents");
 Object raw = row.get("discountCents");
 ~~~
 
-| `containsKey` | `get` | Ý nghĩa |
+| `containsKey` | `get` | Meaning |
 | --- | --- | --- |
-| false | null | Field vắng |
-| true | null hoặc biểu diễn JSON-null tùy đường giải mã | Có field JSON null; kiểm tra theo SDK/serializer đang dùng |
-| true | Number | Có giá trị số |
-| true | String | Có chuỗi, không tự là tiền |
+| false | null | Field absent |
+| true | null or JSON-null representation depending on decoder | Field present with JSON null; verify per SDK/serializer |
+| true | Number | Numeric value present |
+| true | String | String value present; not automatically money |
 
-Với SDK có hằng `JsonValue.NULL`/`JsonNull`, hãy kiểm tra kiểu giá trị thực tế sau decode, không chỉ dựa trên `raw == null` để kết luận field vắng hay null. Chính `containsKey` giúp phân biệt việc **có tên field** với **không có tên field**.
+When using SDKs with `JsonValue.NULL`/`JsonNull` constants, inspect the decoded runtime type rather than assuming `raw == null` distinguishes absent from null. `containsKey` distinguishes **key present** from **key absent**.
 
-**Không** viết:
+**Do not** write:
 
 ~~~java
 long discount = row.getLong("discountCents") == null
@@ -661,15 +661,15 @@ long discount = row.getLong("discountCents") == null
         : row.getLong("discountCents");
 ~~~
 
-nếu 0, missing và null có ý nghĩa khác nhau. Đó là **quyết định domain**: chỉ default 0 khi schema/contract quy định vắng field đồng nghĩa không có giảm giá.
+if 0, missing, and null mean different things. Defaulting to 0 is a **domain decision**: only do so when the schema contract specifies an absent field means zero discount.
 
-Nếu muốn biết “không biết mức giảm”, dùng `Long` nullable hoặc một value object với trạng thái riêng; tránh dùng primitive `long` để nuốt thiếu dữ liệu.
+If you need to distinguish "unknown discount," use nullable `Long` or a dedicated state value object instead of hiding missing data in a primitive `long`.
 
-## 18. Thẩm định kiểu số: `getLong` có thể chuyển đổi mất chính xác
+## 18. Numeric Validation: `getLong` Can Silently Truncate
 
-SDK `JsonObject.getLong(...)` trả kiểu `Long` và có thể chuyển đổi từ một số numeric JSON khác; tài liệu lưu ý một số chuyển đổi có thể **truncation/rounding**.
+SDK `JsonObject.getLong(...)` returns `Long` and can convert from other JSON numeric types; documentation notes that certain conversions can **truncate or round**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~json
 {
@@ -677,22 +677,22 @@ Ví dụ nguy hiểm:
 }
 ~~~
 
-Nếu bạn đọc thành `long` mà không kiểm tra schema, một giá trị không hợp lệ về đơn vị cents có thể bị làm tròn/cắt.
+Reading directly as `long` without schema validation can silently truncate or round an invalid cents amount.
 
-Đối với tiền/quota/billing, cần xác nhận:
+For money, quotas, or billing, verify:
 
-1. JSON source lưu **số nguyên** khi field contract là cents.
-2. Giá trị nằm trong `Long.MIN_VALUE...Long.MAX_VALUE` và miền nghiệp vụ.
-3. Không có fractional part hoặc NaN/Infinity.
-4. Không chấp nhận numeric string chỉ bằng ép kiểu ngầm.
-5. Không trộn field cents với decimal currency amount.
-6. Không cộng/sum vượt miền số mà không phát hiện.
+1. Source JSON stores an **integer** when the field contract is cents.
+2. Values stay within `Long.MIN_VALUE...Long.MAX_VALUE` and business bounds.
+3. No fractional parts, `NaN`, or `Infinity`.
+4. Numeric strings are not accepted via implicit coercion.
+5. Cents fields are never mixed with decimal currency amounts.
+6. Sums never overflow silently.
 
-Một mapper chặt hơn có thể kiểm tra kiểu số trong quá trình validation trước khi dùng `getLong`.
+A stricter mapper should inspect the raw numeric type during validation before calling `getLong`.
 
-## 19. Tiền tệ: tách đơn vị lưu và định dạng hiển thị
+## 19. Currencies: Separate Storage Units from Display Formatting
 
-Ví dụ entity lưu:
+Example stored entity:
 
 ~~~json
 {
@@ -701,9 +701,9 @@ Ví dụ entity lưu:
 }
 ~~~
 
-Tên `priceCents` trong ví dụ là **đơn vị số nguyên do hệ thống định nghĩa**; không suy rằng mọi đồng tiền đều có 2 decimal places.
+Here `priceCents` is a **system-defined integer minor unit**; do not assume every currency uses two decimal places.
 
-Một value object:
+A value object:
 
 ~~~java
 public record Money(
@@ -729,11 +729,11 @@ public record ProductPrice(
         Money amount) {}
 ~~~
 
-Nếu muốn chuyển minor units thành `BigDecimal` để hiển thị, phải lấy **currency exponent** theo chính sách đã thống nhất (VND có cách diễn giải khác USD). Không luôn dùng `BigDecimal.valueOf(cents, 2)` cho mọi currency.
+To convert minor units into `BigDecimal` for display, look up the **currency exponent** per agreed policy (VND differs from USD). Never blindly call `BigDecimal.valueOf(cents, 2)` for every currency.
 
-Khi có SQL++ `SUM`/Analytics aggregation, hãy validate kiểu/overflow và **group theo currency hoặc quy đổi theo tỷ giá có provenance**; không lấy tổng nhiều currency rồi gọi là doanh thu chuẩn.
+With SQL++ `SUM`/Analytics aggregations, validate types/overflow and **group by currency or convert using rates with provenance**; never sum multiple currencies together and call it valid revenue.
 
-## 20. Ngày và timezone: lưu trữ khác cách hiển thị
+## 20. Dates and Timezones: Storage Differs from Display
 
 JSON:
 
@@ -743,7 +743,7 @@ JSON:
 }
 ~~~
 
-Nếu contract lưu chuỗi ISO-8601 UTC, mapper:
+When the contract stores ISO-8601 UTC strings, the mapper:
 
 ~~~java
 import java.time.Instant;
@@ -767,61 +767,61 @@ public Instant requireInstant(
 }
 ~~~
 
-Những bẫy:
+Pitfalls:
 
-- Không dùng timezone mặc định của pod để diễn giải một local date không có offset.
-- `Instant` thể hiện mốc thời gian tuyệt đối, không chứa timezone hiển thị của user.
-- Nếu source lưu epoch millis, phải chuyển theo **đúng đơn vị**, không nhầm seconds/milliseconds.
-- `createdAt`, `updatedAt` có thể mang schema từ hệ thống cũ; version hóa khi thay format.
-- Dữ liệu ngày dùng cho group theo ngày phải quy định timezone.
-- Khi reactive stream lớn, parsing timestamp là CPU work ở client; đo hiệu năng nhưng không đánh đổi validation.
+- Never use the pod's default timezone to interpret an offset-less local date.
+- `Instant` represents an absolute instant in time, not a user's display timezone.
+- If sources store epoch millis, convert with the **exact unit**—never mix seconds and milliseconds.
+- `createdAt` and `updatedAt` may carry legacy system formats; version formats when changing them.
+- Dates used for daily grouping must specify the exact timezone.
+- On large reactive streams, timestamp parsing is client CPU work; benchmark without sacrificing validation.
 
-## 21. Enum lạ và schema tiến hóa
+## 21. Unknown Enums and Schema Evolution
 
-Giả sử `category` lưu `COFFEE`/`TEA`, nhưng tương lai bổ sung `MATCHA`.
+Suppose `category` currently stores `COFFEE`/`TEA`, and later adds `MATCHA`.
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 Category category = Category.valueOf(
         row.getString("category"));
 ~~~
 
-Một enum lạ có thể ném `IllegalArgumentException`, làm thất bại cả stream nếu không xử lý theo policy.
+An unrecognized enum throws `IllegalArgumentException`, failing the whole stream if unhandled by policy.
 
-Các chiến lược:
+Strategies:
 
-1. **Fail fast**: khi một field domain phải nằm trong một tập được khóa (ví dụ trạng thái giao dịch).
-2. **UNKNOWN fallback**: hợp lý cho analytics/UI preview nếu hợp đồng cho phép.
-3. **Raw value giữ nguyên**: dùng string ở read model để client tương thích forward.
-4. **Versioned enum**: mapping theo `schemaVersion` của document.
-5. **Quarantine** các document sai schema trong batch import, có cảnh báo chất lượng dữ liệu.
+1. **Fail fast**: when a domain field must belong to a closed set (such as transaction statuses).
+2. **`UNKNOWN` fallback**: reasonable for analytics or UI previews when the contract permits it.
+3. **Preserve raw string**: keep a string in the read model for forward compatibility.
+4. **Versioned enum**: map according to the document's `schemaVersion`.
+5. **Quarantine** malformed documents in batch imports with data-quality alerts.
 
-**Không cho unknown status của thanh toán mặc định thành `PAID` hay `ACTIVE`.** Việc default chỉ hợp lệ khi đã được domain định nghĩa.
+**Never default an unknown payment status to `PAID` or `ACTIVE`.** Defaults are valid only when explicitly defined by the domain.
 
-## 22. Nested JSON và mảng: đừng mất shape
+## 22. Nested JSON and Arrays: Preserve the Shape
 
 Document:
 
 ~~~json
 {
-  "name": "Cà phê rang mộc",
+  "name": "Natural Roast Coffee",
   "seller": {
     "id": "seller-10",
-    "displayName": "Nông trại A"
+    "displayName": "Farm A"
   },
   "tags": ["arabica", "da-lat"]
 }
 ~~~
 
-`JsonObject` có:
+`JsonObject` exposes:
 
 ~~~java
 JsonObject seller = body.getObject("seller");
 JsonArray tags = body.getArray("tags");
 ~~~
 
-Một DTO:
+A DTO:
 
 ~~~java
 public record SellerView(
@@ -833,20 +833,20 @@ public record ProductDetail(
         List<String> tags) {}
 ~~~
 
-Khi map:
+When mapping:
 
-- Kiểm tra `seller` có tồn tại và đúng object không.
-- Với `tags`, kiểm tra từng phần tử là string (không chỉ cast cả `JsonArray` sang `List<String>` mà chưa xác minh).
-- Tránh expose toàn bộ nested object nếu nó chứa trường nội bộ.
-- Mảng lớn cần giới hạn response/heap.
-- Mối quan hệ bằng foreign key document ID **không tự được hydrate** bởi SDK `contentAsObject()`.
-- Nếu dùng SQL++ `UNNEST`, một document có thể sinh nhiều result rows; đừng nhầm row count với document count.
+- Verify `seller` exists and is an object.
+- For `tags`, validate each element is a string (do not blindly cast a `JsonArray` to `List<String>` unchecked).
+- Avoid exposing entire nested objects if they contain internal fields.
+- Bound large arrays for response size and heap safety.
+- Foreign-key document ID relationships **are not auto-hydrated** by SDK `contentAsObject()`.
+- With SQL++ `UNNEST`, one document can produce multiple rows; do not confuse row count with document count.
 
-Mappers của ứng dụng giúp xác định rõ shape mong muốn và xử lý schema thiếu thành lỗi có thể chẩn đoán.
+Application mappers define expected shapes clearly and convert schema gaps into diagnosable errors.
 
-## 23. Map trực tiếp SQL++ row bằng `rowsAs(Class<T>)`
+## 23. Direct SQL++ Row Mapping via `rowsAs(Class<T>)`
 
-Nếu tên alias và property Java khớp, SDK có thể deserialize trực tiếp:
+When aliases match Java properties, the SDK can deserialize directly:
 
 ~~~java
 public record ProductCard(
@@ -872,23 +872,23 @@ List<ProductCard> cards =
         result.rowsAs(ProductCard.class);
 ~~~
 
-Ưu điểm: ít boilerplate, tên trường tường minh, phù hợp DTO nhỏ có schema ổn định.
+Benefits: minimal boilerplate, explicit field names, well suited for small DTOs with stable schemas.
 
-Nhưng phải thẩm định:
+Yet verify:
 
-1. SDK `JsonSerializer` có hỗ trợ Java records/constructor/annotations đang dùng không?
-2. Alias `id`, `name`, `priceCents`, `currency` có khớp property Java không?
-3. Field thiếu/null với primitive `long` xử lý ra sao?
-4. Có dữ liệu numeric ngoài range/decimal fraction không?
-5. Constructor của DTO có validate invariant không, hay serializer có thể tạo instance không hợp lệ?
-6. Các field bổ sung/trường không biết được serializer xử lý thế nào?
-7. Conversion từ `Date`/`Instant`/enum được cấu hình ở SDK, không giả định trùng Spring converter.
+1. Does the SDK `JsonSerializer` support your Java records, constructors, and annotations?
+2. Do aliases `id`, `name`, `priceCents`, and `currency` match Java property names?
+3. How are missing/null fields handled with primitive `long`?
+4. Could out-of-range or decimal numeric values appear?
+5. Does the DTO constructor validate invariants, or can the serializer instantiate invalid states?
+6. How does the serializer treat extra or unknown fields?
+7. `Date`/`Instant`/enum conversions follow SDK configuration—do not assume they match Spring's converter.
 
-`rowsAs(Class<T>)` giúp **deserialize**, không chứng nhận **hợp lệ nghiệp vụ**. Với dữ liệu tài chính/bảo mật, mapping thủ công có validate có thể an toàn và dễ kiểm thử hơn.
+`rowsAs(Class<T>)` performs **deserialization**, not **business validation**. For financial or security-critical data, manual mapping with explicit validation can be safer and easier to test.
 
-## 24. Dùng `TypeRef<T>` khi Java generic type quan trọng
+## 24. Using `TypeRef<T>` When Java Generics Matter
 
-SDK hỗ trợ `TypeRef` cho generic targets:
+The SDK supports `TypeRef` for generic targets:
 
 ~~~java
 import com.couchbase.client.java.codec.TypeRef;
@@ -898,9 +898,9 @@ List<Map<String, Object>> rows = result.rowsAs(
         new TypeRef<Map<String, Object>>() {});
 ~~~
 
-Lưu ý `rowsAs` luôn trả **một List các rows**; trong ví dụ, `TypeRef<Map<String,Object>>` là **kiểu của từng row**, không phải `TypeRef<List<Map<...>>>` của toàn response.
+Note that `rowsAs` always returns **a `List` of rows**; here `TypeRef<Map<String, Object>>` is **the per-row type**, not `TypeRef<List<Map<...>>>` for the entire response.
 
-Tương tự với KV JSON array:
+Similarly for a KV JSON array:
 
 ~~~java
 GetResult result = collection.get(id);
@@ -909,13 +909,13 @@ List<String> tags = result.contentAs(
         new TypeRef<List<String>>() {});
 ~~~
 
-Ví dụ thứ hai chỉ đúng khi **toàn bộ KV body** là một JSON array of strings. Nếu body là object `{"tags":[...]}`, phải chọn DTO object hoặc đọc `contentAsObject().getArray("tags")`.
+The second example works only when **the entire KV body** is a JSON array of strings. If the body is `{"tags": [...]}`, use a DTO object or read `contentAsObject().getArray("tags")`.
 
-Không dùng raw generic `Map` rồi ép kiểu sâu không kiểm tra; Java type erasure và JSON numeric representation dễ tạo `ClassCastException` muộn hơn ở business layer.
+Avoid decoding into raw generic `Map` and deep-casting unchecked; Java type erasure and JSON number representations easily trigger delayed `ClassCastException` bugs in business logic.
 
-## 25. SQL++ joins, `SELECT` objects và kết quả lồng nhau
+## 25. SQL++ Joins, `SELECT` Objects, and Nested Results
 
-Truy vấn liên kết Product và Seller có thể trả:
+A query joining `Product` and `Seller` might return:
 
 ~~~sql
 SELECT META(p).id AS productId,
@@ -928,17 +928,17 @@ WHERE p.tenantId = $tenantId
 LIMIT 20;
 ~~~
 
-Kết quả có thể là:
+Result row:
 
 ~~~json
 {
   "productId": "product::tenant-01::sku-1001",
-  "productName": "Cà phê rang mộc",
-  "sellerName": "Nông trại A"
+  "productName": "Natural Roast Coffee",
+  "sellerName": "Farm A"
 }
 ~~~
 
-Một mapper:
+A mapper:
 
 ~~~java
 public record ProductWithSeller(
@@ -954,22 +954,22 @@ ProductWithSeller convert(JsonObject row) {
 }
 ~~~
 
-Với `LEFT JOIN`, `sellerName` có thể `MISSING` hoặc null nếu không có Seller tương ứng. Quyết định hiển thị `"Chưa xác định"` hay lỗi tùy nghiệp vụ; không ép DTO này thành entity Product hoặc Seller rồi save.
+With `LEFT JOIN`, `sellerName` can be `MISSING` or null if no matching Seller exists. Decide per business rules whether to display `"Unknown"` or raise an error; never coerce this DTO into a `Product` or `Seller` entity and save it.
 
-Mỗi JOIN có thể nhân số rows nếu join key không duy nhất; việc map một row thành một DTO không tự sửa sai cardinality, duplicate, missing hoặc quyền tenant phía Seller. Áp predicate tenant/authorization trên **mọi nguồn**.
+Any JOIN can multiply rows if join keys are non-unique; mapping one row to one DTO does not fix cardinality bugs, duplicates, missing records, or Seller-side tenant isolation. Enforce tenant/authorization predicates on **every source**.
 
-## 26. Search hit: ID và score không phải entity
+## 26. Search Hits: ID and Score Are Not Entities
 
-Search Service trả `SearchResult` gồm các hit (`SearchRow`). Một hit có:
+The Search Service returns `SearchResult` containing hits (`SearchRow`). Each hit provides:
 
-- `id()`: document key được index.
-- `score()`: điểm liên quan của query.
-- `index()`: tên Search index.
-- `fieldsAs(JsonObject.class)`: các stored fields được yêu cầu.
-- `fragments()`: highlights nếu có.
-- Metadata riêng `SearchMetaData`, có thể có partial errors.
+- `id()`: indexed document key.
+- `score()`: query relevance score.
+- `index()`: Search index name.
+- `fieldsAs(JsonObject.class)`: requested stored fields.
+- `fragments()`: highlights if requested.
+- Dedicated `SearchMetaData`, potentially containing partial errors.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.couchbase.client.java.search.SearchResult;
@@ -1003,29 +1003,29 @@ public List<ProductSearchHit> mapHits(
 }
 ~~~
 
-**Tiền đề:** Search query đã yêu cầu `fields("name")` và Search index mapping đã bật **store** cho trường name. Nếu không, `fieldsAs(...)` không tự truy vấn KV để lấy `name`.
+**Prerequisite:** the Search query must request `fields("name")` and the Search index mapping must enable **store** on `name`. Otherwise `fieldsAs(...)` will not fetch `name` from KV automatically.
 
-Điểm `score` có thể đổi giữa query/index state. Không dùng nó làm CAS, timestamp, số thứ tự cố định hay business priority tuyệt đối. `fragments()` dùng để trình bày, không dùng làm body để ghi trở lại.
+`score` can change across queries and index states. Never use it as CAS, a timestamp, a permanent sequence number, or an absolute business priority. `fragments()` are for display only—never write them back as document bodies.
 
-## 27. Search stored fields cần được xem là dữ liệu có thể cũ
+## 27. Search Stored Fields Must Be Treated as Potentially Stale
 
-Một Search hit có `priceCents=145000` trong stored fields, nhưng Product nguồn có thể vừa được đổi giá thành 150000 và Search index chưa ingest mutation.
+A Search hit may hold `priceCents=145000` in stored fields while the source Product was already updated to 150000 and the Search index has not ingested the mutation yet.
 
-Với UI preview có thể stale, việc dùng stored fields tiết kiệm KV gets. Nhưng nếu hiển thị **giá checkout**, phải kiểm tra giá hiện hành ở đường dữ liệu nghiệp vụ tại bước chốt.
+For UI previews where brief staleness is fine, stored fields save KV gets. When displaying **checkout prices**, always verify current pricing from the authoritative business path before committing.
 
-Hai chiến lược:
+Two strategies:
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Pros | Tradeoffs |
 | --- | --- | --- |
-| Chỉ dùng stored fields từ Search | Ít network KV gets, response nhanh | Có thể stale, field phải được store |
-| Search để lấy IDs rồi KV hydrate | Có thể xác minh body/authorization hiện hành | N+1 KV gets, có race giữa hai bước |
-| Search + chỉ hydrate một số fields quan trọng | Cân bằng chi phí | Mapping phức tạp, contract rõ field nào authoritative |
+| Use stored fields from Search only | Fewer KV gets, fast responses | Potentially stale; fields must be stored |
+| Search for IDs, then KV hydrate | Verifies current body and authorization | N+1 KV gets; race between the two steps |
+| Search + hydrate only critical fields | Balances cost | More complex mapping; must define authoritative fields clearly |
 
-Không coi Search hit trả về đầy đủ `ProductEntity` chỉ vì index có `name`, `price` và `category`. Một Search index không mang mọi annotation, CAS và lifecycle của Spring Data.
+Never treat a Search hit as a complete `ProductEntity` simply because the index stores `name`, `price`, and `category`. A Search index carries none of Spring Data's annotations, CAS, or lifecycle.
 
-## 28. Hydration từ Search IDs sang DTO hiện hành
+## 28. Hydrating Search IDs into Current DTOs
 
-Luồng:
+Flow:
 
 ~~~text
 Search query -> [ProductHit(id, score), ...]
@@ -1040,7 +1040,7 @@ Search query -> [ProductHit(id, score), ...]
               Search response
 ~~~
 
-Một record:
+A record:
 
 ~~~java
 public record RankedProductCard(
@@ -1051,7 +1051,7 @@ public record RankedProductCard(
         double score) {}
 ~~~
 
-Hydration đồng bộ **giới hạn số hits**:
+Synchronous hydration **with bounded hit count**:
 
 ~~~java
 public List<RankedProductCard> hydrateHits(
@@ -1078,18 +1078,18 @@ public List<RankedProductCard> hydrateHits(
 }
 ~~~
 
-Đây là ví dụ **shape mapping**, chưa xử lý đủ:
+This illustrates **shape mapping** only; it still needs handling for:
 
-- Hit đã bị xóa/TTL hết hạn → `DocumentNotFoundException`.
-- Product vừa chuyển `active=false` hoặc đổi tenant/schema → phải re-check.
-- Search index có nhiều collections → `hit.id()` không đủ để biết cần hydrate collection nào.
-- Mỗi hit thêm một KV get → N+1 reads, cần bounded concurrency nếu nhiều hits.
-- Nếu các KV gets thất bại, API phải quy định partial results hay fail; không tùy tiện bỏ lỗi.
-- Không tin index score/ID như một proof authorization.
+- Deleted or TTL-expired hits → `DocumentNotFoundException`.
+- Products that switched to `active=false` or changed tenant/schema → must re-check.
+- Multi-collection Search indexes → `hit.id()` alone does not identify which collection to hydrate.
+- One KV get per hit → N+1 reads requiring bounded concurrency when hit counts grow.
+- If KV gets fail, the API must define partial-result vs. fail behavior instead of dropping errors.
+- Never trust an index score or ID as authorization proof.
 
-Với async hydration, chú ý **bảo toàn thứ tự relevance** bằng `flatMapSequential`/`concatMap` nếu UI yêu cầu; `flatMap` có thể đảo thứ tự theo completion.
+With async hydration, preserve **relevance order** using `flatMapSequential`/`concatMap` when required by the UI; `flatMap` can reorder by completion time.
 
-## 29. Analytics rows là kết quả phân tích, không phải entity
+## 29. Analytics Rows Are Analytical Results, Not Entities
 
 Analytics SDK:
 
@@ -1129,15 +1129,15 @@ List<ChannelRevenue> reports =
                 .toList();
 ~~~
 
-Một `ChannelRevenue` là **một nhóm** trong Analytical query, không có ID/CAS chung của các Order nguồn. `AnalyticsMetaData` mô tả truy vấn, không biến row aggregate thành entity có thể `save`.
+A `ChannelRevenue` represents **one group** in an analytical query and has no shared ID or CAS for source Orders. `AnalyticsMetaData` describes query execution—it does not turn an aggregate row into a saveable entity.
 
-Cũng có `AnalyticsResult.rowsAs(ChannelRevenue.class)` khi serializer/schema tương thích. Nhưng vẫn cần kiểm tra currency, số lớn, NULL/MISSING, loại nhóm và quyền tenant.
+`AnalyticsResult.rowsAs(ChannelRevenue.class)` is also available when serializer and schema align. Even then, validate currencies, large numbers, `NULL`/`MISSING`, group types, and tenant isolation.
 
-**Analytics ingestion có thể trễ** so với Data Service. Mapping sang DTO không làm dữ liệu tức thời mới lên, và `AnalyticsScanConsistency` không tạo snapshot bất biến xuyên nhiều báo cáo theo mặc định.
+**Analytics ingestion can lag** behind the Data Service. Mapping to a DTO does not make data instantaneously fresh, and `AnalyticsScanConsistency` does not create an immutable snapshot across multiple reports by default.
 
-## 30. Sub-document `lookupIn` trả từng path theo thứ tự spec
+## 30. Sub-Document `lookupIn` Returns Paths by Spec Position
 
-Couchbase sub-document lookup đọc một phần JSON document, ví dụ chỉ cần tên và trạng thái:
+Couchbase sub-document lookup reads partial JSON documents—for example, only `name` and `active`:
 
 ~~~java
 import com.couchbase.client.java.kv.LookupInResult;
@@ -1155,20 +1155,20 @@ Boolean active = result.contentAs(1, Boolean.class);
 long cas = result.cas();
 ~~~
 
-Lưu ý:
+Notes:
 
-1. Index `0` và `1` là vị trí **spec trong request**, không phải tên field.
-2. `LookupInResult` không tự tạo entity Product đầy đủ.
-3. Nếu path thiếu, phải xét semantics của `LookupInResult.exists(index)` hoặc lỗi path theo SDK/version.
-4. `result.cas()` là CAS của document tại thời điểm lookup, không phải một CAS trên từng field.
-5. Có thể dùng sub-document lookup để giảm payload nhưng không áp dụng trực tiếp Spring converter/annotation.
-6. Không dùng kết quả hai field làm full body của `repository.save(...)`.
+1. Indexes `0` and `1` refer to **spec positions in the request**, not field names.
+2. `LookupInResult` does not build a full `Product` entity.
+3. For missing paths, check `LookupInResult.exists(index)` or path-error semantics for your SDK version.
+4. `result.cas()` is the document's CAS at lookup time, not a per-field CAS.
+5. Sub-document lookup shrinks payload, yet bypasses Spring converters and annotations.
+6. Never pass a two-field result as a full body to `repository.save(...)`.
 
-Sub-document mutation (`mutateIn`) cũng có result theo spec index, nhưng đó là **kết quả mutation** với semantics riêng; không hoán đổi với `LookupInResult`.
+Sub-document mutations (`mutateIn`) also return results indexed by spec position, but those are **mutation results** with their own semantics—do not confuse them with `LookupInResult`.
 
-## 31. KV counter và binary result là scalar, không phải JSON object
+## 31. KV Counters and Binary Results Are Scalars, Not JSON Objects
 
-Ví dụ:
+Example:
 
 ~~~java
 import static com.couchbase.client.java.kv.IncrementOptions.incrementOptions;
@@ -1180,18 +1180,18 @@ long after = counters.binary()
         .content();
 ~~~
 
-`CounterResult.content()` là giá trị số **sau mutation**. Full-document KV counter có dạng non-JSON theo semantics Couchbase; không gọi `contentAsObject()` hay map nó vào entity JSON có `@Document`.
+`CounterResult.content()` returns the post-mutation numeric value. Full-document KV counters are non-JSON under Couchbase semantics; never call `contentAsObject()` or map them to `@Document` JSON entities.
 
-Cần nhớ:
+Remember:
 
-- Full-document counter dùng miền **unsigned 64-bit** theo server.
-- Java `long` signed có thể hiển thị giá trị lớn như số âm.
-- Khi cần biểu diễn unsigned, dùng `Long.toUnsignedString(raw)` và policy range phù hợp.
-- Decrement KV full-document chặn tại 0, khác JSON sub-document counter signed.
-- Counter một key nguyên tử không đảm bảo event đúng một lần khi timeout/retry.
-- Một scalar counter không có tenant/createdAt/metadata fields trong body JSON.
+- Full-document counters use an **unsigned 64-bit** range on the server.
+- Signed Java `long` displays very large unsigned values as negative numbers.
+- When unsigned representation is needed, use `Long.toUnsignedString(raw)` with explicit range policies.
+- KV full-document `decrement` clamps at 0, unlike signed JSON sub-document counters.
+- Single-key counter atomicity does not ensure exactly-once event counting across timeouts/retries.
+- A scalar counter holds no `tenant`, `createdAt`, or metadata fields inside a JSON body.
 
-Một DTO phù hợp:
+An appropriate DTO:
 
 ~~~java
 public record VisitCount(
@@ -1199,11 +1199,11 @@ public record VisitCount(
         String unsignedValue) {}
 ~~~
 
-`unsignedValue` là biểu diễn decimal string khi domain cần giữ trọn unsigned range; trong ứng dụng giới hạn dưới `Long.MAX_VALUE`, có thể chọn `long` với validation rõ.
+`unsignedValue` holds a decimal string when the domain needs the full unsigned range; if values are bounded below `Long.MAX_VALUE`, `long` with explicit validation works cleanly.
 
-## 32. Metadata result không nên trộn vào DTO nghiệp vụ một cách vô thức
+## 32. Never Mix Query Metadata Thoughtlessly into Business DTOs
 
-Với SQL++:
+With SQL++:
 
 ~~~java
 QueryResult result = cluster.query(statement, options);
@@ -1212,17 +1212,17 @@ var rows = result.rowsAsObject();
 var metadata = result.metaData();
 ~~~
 
-`QueryMetaData` có `requestId`, `clientContextId`, `status`, `warnings`, `metrics()` và profiling tùy options.
+`QueryMetaData` provides `requestId`, `clientContextId`, `status`, `warnings`, `metrics()`, and profiling depending on options.
 
-Các thuộc tính đó phục vụ:
+These fields serve:
 
-- Quan sát latency/throughput của query.
-- Truy vết request trong logs.
-- Phân tích index/query plan.
-- Phân loại warning/errors.
-- Đối chiếu thông tin consistency/trace.
+- Monitoring query latency and throughput.
+- Tracing requests in logs.
+- Analyzing indexes and query plans.
+- Classifying warnings and errors.
+- Correlating consistency and trace context.
 
-Chúng **không thuộc ProductCard hoặc ChannelRevenue**. Một thiết kế có thể trả:
+They **do not belong inside `ProductCard` or `ChannelRevenue`**. A wrapper design might look like:
 
 ~~~java
 public record QueryEnvelope<T>(
@@ -1231,13 +1231,13 @@ public record QueryEnvelope<T>(
         int warningCount) {}
 ~~~
 
-Nhưng chỉ expose metadata ra controller/API nếu hợp đồng yêu cầu. Public API thường nên trả DTO business và một subset metadata an toàn (ví dụ pagination), còn requestId và diagnostic đặt vào logs/traces nội bộ.
+Only expose metadata to controllers/APIs if the contract explicitly demands it. Public APIs normally return business DTOs plus safe metadata (like pagination), while routing `requestId` and diagnostics to internal logs and traces.
 
-Khi SDK error/timeout, có thể **không có `QueryMetaData` thành công**; xử lý exception/ErrorContext riêng, không giả định luôn có envelope.
+On SDK errors or timeouts, **no successful `QueryMetaData`** may exist; handle exceptions and `ErrorContext` separately without assuming an envelope is always available.
 
-## 33. Phân trang: `items`, `hasNext` và `total` khác nhau
+## 33. Pagination: `items`, `hasNext`, and `total` Differ
 
-Một Search/SQL++ data query với `LIMIT 21` để phục vụ pageSize=20 có thể trả 21 rows. Mapper:
+A Search/SQL++ query using `LIMIT 21` for `pageSize=20` may return 21 rows. Mapper:
 
 ~~~java
 public record SliceWindow<T>(
@@ -1261,42 +1261,42 @@ public <T> SliceWindow<T> toSlice(
 }
 ~~~
 
-**Tiền đề**: query thực sự yêu cầu `LIMIT pageSize+1` và OFFSET/keyset tính đúng theo `pageSize` ban đầu. `hasNext` chỉ phản ánh **lần đọc hiện tại**, không tạo snapshot giữa nhiều trang.
+**Prerequisite**: the query must actually request `LIMIT pageSize + 1` with OFFSET/keyset calculated from the original `pageSize`. `hasNext` reflects **the current read only**, not a cross-page snapshot.
 
-Nếu cần tổng số item theo filter, thường phải chạy `COUNT` riêng. `QueryMetrics.resultCount()` chỉ là số rows query trả, không phải total. Với `GROUP BY`, tổng cho `Page<AggregateDto>` là số nhóm, không phải số documents nguồn.
+If you need the total count matching a filter, run a separate `COUNT` query. `QueryMetrics.resultCount()` counts returned rows, not total matching items. With `GROUP BY`, the total for `Page<AggregateDto>` is the number of groups, not source documents.
 
-Đừng dựng `PageImpl<>(items, pageable, result.metaData().metrics().resultCount())` như thể resultCount là total source documents.
+Never construct `PageImpl<>(items, pageable, result.metaData().metrics().resultCount())` as though `resultCount` were total source documents.
 
-## 34. Khi nào nên trả `Optional` hoặc outcome riêng?
+## 34. When to Return `Optional` vs. Explicit Outcomes
 
-Một DAO có thể gặp:
+A DAO may encounter:
 
-1. Document key thực sự không tồn tại.
-2. Document tồn tại nhưng thiếu field tùy chọn.
-3. Document tồn tại với field JSON null.
-4. Document có field sai kiểu.
-5. SDK không đọc được do network/permission.
-6. Query trả 0 rows hợp lệ.
-7. Search trả hits nhưng có partial errors.
-8. Analytics index chưa ingest source mutation.
+1. Document key genuinely does not exist.
+2. Document exists but omits an optional field.
+3. Document exists with a JSON `null` field.
+4. Document has a mistyped field.
+5. SDK read fails due to network or permissions.
+6. Query returns 0 valid rows.
+7. Search returns hits alongside partial errors.
+8. Analytics index has not yet ingested a source mutation.
 
-Không nên biểu diễn tất cả bằng `Optional.empty()`.
+Never collapse all of these into `Optional.empty()`.
 
-| Tình huống | Biểu diễn ứng dụng phù hợp |
+| Scenario | Suitable Application Representation |
 | --- | --- |
-| KV not found, endpoint cho phép thiếu | `Optional<ProductCard>` hoặc domain NotFound |
-| Optional field thiếu/null | Nullable field / explicit field state theo policy |
-| Schema sai | Mapping/validation exception, quarantine |
-| SDK timeout/permission | Technical failure được phân loại |
-| Query 0 rows | List rỗng hợp lệ |
-| Search partial errors | Partial result có nhãn hoặc fail theo completeness contract |
-| Analytics stale | Freshness/asOf policy riêng, không giả 404 |
+| KV not found, endpoint allows absence | `Optional<ProductCard>` or domain NotFound |
+| Optional field missing/null | Nullable field / explicit field state per policy |
+| Schema mismatch | Mapping/validation exception, quarantine |
+| SDK timeout/permission | Classified technical failure |
+| Query with 0 rows | Valid empty list |
+| Search partial errors | Labeled partial result or fail per completeness contract |
+| Stale Analytics | Dedicated freshness/`asOf` policy, never fake 404 |
 
-Khi map batch read, dùng per-key outcomes thay vì nuốt toàn bộ `DocumentNotFoundException` và mọi lỗi khác thành `Mono.empty()`.
+When mapping batch reads, return per-key outcomes instead of swallowing `DocumentNotFoundException` and all other errors into `Mono.empty()`.
 
-## 35. Reactive mapping: `Flux` đúng nơi, không `block()`
+## 35. Reactive Mapping: Use `Flux` Properly Without `block()`
 
-Với Spring WebFlux:
+With Spring WebFlux:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -1322,38 +1322,38 @@ public Flux<ProductCard> streamCards(
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Câu `statement` đã có **`LIMIT` hoặc phạm vi tập dữ liệu có kiểm soát** khi API trả danh sách.
-- `mapper.fromJson` là hàm đồng bộ nhẹ, không gọi `block()` hoặc network bên trong.
-- Nếu mapper ném validation exception, stream phát `onError`; caller phải có policy rõ.
-- Reactive không biến SQL++ thành transaction/snapshot.
-- Không `collectList()` hàng triệu rows.
-- Nếu cần client-facing API list nhỏ, `collectList()` có thể hợp lý sau server-side limit.
-- Không gọi `subscribe()` trong service rồi trả response trước khi kết quả tới.
+- `statement` must already enforce **`LIMIT` or a controlled dataset bound** when returning API lists.
+- `mapper.fromJson` must be lightweight and synchronous—never call `block()` or network I/O inside it.
+- If the mapper throws a validation exception, the stream emits `onError`; callers must define a clear policy.
+- Reactive execution does not turn SQL++ into a transaction or snapshot.
+- Never call `collectList()` on millions of rows.
+- For small client-facing lists, `collectList()` can make sense after a server-side limit.
+- Never call `subscribe()` inside a service and return early before results arrive.
 
-### Metadata của reactive query
+### Reactive Query Metadata
 
-`ReactiveQueryResult.metaData()` trả `Mono<QueryMetaData>`. Metadata thường chỉ sẵn sàng **sau khi rows được tiêu thụ**. Nếu cần cả rows lẫn metadata cho một response nhỏ, consume rows trước, sau đó mới lấy metadata, không ép metadata phải có trước.
+`ReactiveQueryResult.metaData()` returns `Mono<QueryMetaData>`. Metadata is normally ready **only after rows are consumed**. When a small response needs both rows and metadata, consume rows first and read metadata afterward—never demand metadata beforehand.
 
-## 36. Reactive hydration nhiều Search hits cần giữ thứ tự
+## 36. Reactive Hydration of Search Hits Must Preserve Order
 
-Nếu Search trả hits theo relevance:
+When Search returns hits ranked by relevance:
 
 ~~~text
 A(score=3.9), B(score=3.2), C(score=2.4)
 ~~~
 
-và bạn dùng:
+and you write:
 
 ~~~java
 Flux.fromIterable(hits)
         .flatMap(hit -> getCurrentCard(hit.id()), 16);
 ~~~
 
-KV GET có thể trả B, C trước A; UI sẽ mất relevance order.
+KV GETs can return B and C before A, destroying UI relevance order.
 
-Sử dụng:
+Use:
 
 ~~~java
 Flux<RankedProductCard> ordered =
@@ -1367,32 +1367,32 @@ Flux<RankedProductCard> ordered =
                         16);
 ~~~
 
-`getCurrentCard(...)` là **helper ứng dụng** trả `Mono<ProductCard>`, không phải phương thức SDK tự có.
+`getCurrentCard(...)` is an **application helper** returning `Mono<ProductCard>`, not a built-in SDK method.
 
-Lưu ý:
+Notes:
 
-- `flatMapSequential` bảo toàn **thứ tự kết quả**, không tạo snapshot của các KV reads.
-- Khi một ID đã bị xóa, cần chính sách bỏ qua hoặc lỗi có ghi nhận; không để 404 làm cả stream sai ngữ nghĩa nếu UI cho phép partial.
-- Khi một Product khác tenant hoặc inactive, phải fail closed hoặc loại khỏi API theo contract.
-- Nếu Search index có nhiều collections, định tuyến hydrate theo keyspace đáng tin, không chỉ ID.
-- Giới hạn concurrency và số hits; một page 20 hits không nên tự bắn hàng nghìn requests.
-- Không lấy stale Search field làm source-of-truth cho giá hoặc quyền.
+- `flatMapSequential` preserves **output ordering**, not a snapshot across KV reads.
+- When an ID was deleted, decide whether to skip or log/error; do not let one 404 break the whole stream if UI tolerates partial hits.
+- When a Product belongs to another tenant or is inactive, fail closed or filter out per contract.
+- If a Search index spans multiple collections, route hydration by trusted keyspace, not ID alone.
+- Bound concurrency and hit counts; a 20-hit page must never fan out thousands of requests.
+- Never treat stale Search fields as source of truth for prices or permissions.
 
-## 37. Mapper không được vượt ranh giới quyền truy cập
+## 37. Mappers Must Never Bypass Access Boundaries
 
-Ví dụ SDK trả body:
+Suppose the SDK reads body:
 
 ~~~json
 {
   "tenantId": "tenant-01",
-  "name": "Cà phê",
+  "name": "Coffee",
   "priceCents": 145000,
   "costPriceCents": 90000,
-  "internalNotes": "Nhà cung cấp hợp đồng riêng"
+  "internalNotes": "Private-contract supplier"
 }
 ~~~
 
-DTO public chỉ nên chứa:
+The public DTO should expose only:
 
 ~~~java
 public record PublicProduct(
@@ -1401,46 +1401,46 @@ public record PublicProduct(
         long priceCents) {}
 ~~~
 
-Nếu trả `JsonObject` thẳng từ controller, client có thể nhìn thấy `costPriceCents`/`internalNotes` dù SQL++/SDK đọc thành công.
+Returning raw `JsonObject` straight from a controller leaks `costPriceCents` and `internalNotes` even though the SQL++/SDK read succeeded.
 
-Quy tắc:
+Rules:
 
-1. Tenant lấy từ authenticated context, không tin `tenantId` trong request.
-2. Query phải lọc tenant, và get theo ID cũng phải authorize.
-3. Mapper chuyển sang **allowlisted fields**, không serialize raw body.
-4. Không dùng `row.toMap()` rồi trả toàn bộ map nếu chưa lọc.
-5. Không expose Search highlights/stored fields của tenant khác.
-6. Không trộn diagnostic metadata, PII và sensitive errors vào DTO public.
-7. Không cho user tự chọn field names/sort expressions mà không có allowlist.
-8. Nếu app dùng một SDK account có quyền rộng, business authorization vẫn bắt buộc.
-9. Test cả trường hợp key nằm đúng định dạng nhưng thuộc tenant khác.
+1. Extract the tenant from the authenticated context—never trust a request-supplied `tenantId`.
+2. Queries must filter by tenant, and key-based gets must also authorize access.
+3. Mappers project **allowlisted fields**—never serialize raw document bodies.
+4. Never call `row.toMap()` and return the full map unfiltered.
+5. Never expose Search highlights or stored fields belonging to another tenant.
+6. Never mix diagnostic metadata, PII, or sensitive errors into public DTOs.
+7. Never let users pick arbitrary field names or sort expressions without an allowlist.
+8. Even when the app uses a broad SDK service account, business authorization remains mandatory.
+9. Test keys with valid format that belong to a different tenant.
 
-**Chuyển đổi dữ liệu là một điểm thực thi bảo mật**, không chỉ là thao tác kỹ thuật.
+**Data mapping is a security enforcement boundary**, not merely a technical conversion step.
 
-## 38. Schema evolution và versioned mapper
+## 38. Schema Evolution and Versioned Mappers
 
-Dữ liệu JSON có thể có:
+Stored JSON may contain:
 
 ~~~json
 {
   "schemaVersion": 1,
-  "product_name": "Cà phê",
+  "product_name": "Coffee",
   "priceCents": 145000
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
   "schemaVersion": 2,
-  "name": "Cà phê",
+  "name": "Coffee",
   "priceCents": 145000,
   "currency": "VND"
 }
 ~~~
 
-Nếu ứng dụng hỗ trợ cả hai:
+If the application supports both:
 
 ~~~java
 public ProductCard mapVersioned(
@@ -1460,42 +1460,42 @@ public ProductCard mapVersioned(
 }
 ~~~
 
-`mapV1`/`mapV2` là **mappers ứng dụng** phải được hiện thực và kiểm thử, không phải SDK API.
+`mapV1`/`mapV2` are **application mappers** that must be implemented and tested, not SDK APIs.
 
-Đừng rải fallback như `getString("name") != null ? ... : getString("product_name")` khắp code; điều đó có thể vô tình coi field null hợp lệ là thiếu, hoặc che migration chưa hoàn tất.
+Avoid scattering fallbacks like `getString("name") != null ? ... : getString("product_name")` across the codebase; doing so can mistake valid null values for missing fields or mask incomplete migrations.
 
-Ưu tiên một nơi sở hữu translation theo version, test fixtures có đủ versions và kế hoạch loại bỏ support cũ. Khi thay field JSON của Spring Data `@Field`, cập nhật cả SDK raw mapper.
+Centralize versioned translation in one place, maintain test fixtures covering all versions, and plan retirement of legacy schemas. Whenever Spring Data `@Field` mappings change, update raw SDK mappers too.
 
-## 39. Khi nào chọn converter tùy chỉnh thay mapper thủ công?
+## 39. When to Choose a Custom Serializer vs. Manual Mapper
 
-Có hai hướng chính:
+Two main approaches:
 
-**A. Mapper tường minh ở adapter**
+**A. Explicit mapper in the adapter**
 
-Phù hợp khi:
+Best when:
 
-- Result chỉ có vài field/aliases.
-- DTO khác entity.
-- Cần validation nghiêm ngặt cho tiền/ngày/trạng thái.
-- Cần versioning/schema evolution.
-- Một service đọc cả KV, SQL++ và Search hits với shapes khác nhau.
-- Cần kiểm soát tuyệt đối field expose và lỗi từng item.
+- Results contain just a few fields or aliases.
+- DTOs differ from entities.
+- Strict validation is needed for money, dates, or statuses.
+- Versioning or schema evolution is required.
+- One service reads KV, SQL++, and Search hits with varied shapes.
+- Tight control over exposed fields and per-item errors is critical.
 
-**B. `JsonSerializer`/`Transcoder` tùy chỉnh của SDK**
+**B. Custom SDK `JsonSerializer`/`Transcoder`**
 
-Phù hợp khi:
+Best when:
 
-- Có quy ước serialization JSON chung cho rất nhiều DTO/POJO.
-- Cần hỗ trợ Java time/custom modules hoặc JSON library khác.
-- Có yêu cầu non-JSON document hay raw bytes.
-- Đã đo performance và xác định serialization là bottleneck.
-- Team có khả năng quản lý serializer ở toàn cluster/environment.
+- Many DTOs/POJOs share uniform JSON serialization conventions.
+- Support for Java time, custom modules, or an alternate JSON library is needed.
+- Non-JSON documents or raw byte formats are required.
+- Profiling proves serialization is a real bottleneck.
+- The team can govern serializer configuration across the cluster/environment.
 
-Một custom SDK serializer **vẫn không tự thay thế Spring Data entity mapping** và các callbacks. Đừng viết serializer riêng chỉ để bỏ qua validation ở adapter; serializer giải quyết bytes/objects, còn **ý nghĩa domain** nằm ở lớp ứng dụng.
+A custom SDK serializer **still does not replace Spring Data entity mapping** or callbacks. Never write a custom serializer just to bypass adapter validation; serializers handle bytes and objects, while **domain semantics** belong in the application layer.
 
-## 40. Non-JSON documents và `RawJsonTranscoder`
+## 40. Non-JSON Documents and `RawJsonTranscoder`
 
-Couchbase có thể lưu non-JSON string/binary. SDK cho phép custom transcoders:
+Couchbase can store non-JSON strings and binary payloads. The SDK supports custom transcoders:
 
 ~~~java
 import com.couchbase.client.java.codec.RawJsonTranscoder;
@@ -1508,9 +1508,9 @@ GetResult result = collection.get(
 String json = result.contentAs(String.class);
 ~~~
 
-`RawJsonTranscoder` trong ví dụ yêu cầu dữ liệu được lưu theo **JSON common flag** và trả raw JSON; bạn phải giải mã/validate chuỗi theo serializer phù hợp nếu cần DTO.
+`RawJsonTranscoder` requires data stored with the **JSON common flag** and returns raw JSON text; decode and validate the string with an appropriate serializer if a DTO is needed.
 
-Với raw binary:
+For raw binary:
 
 ~~~java
 import com.couchbase.client.java.codec.RawBinaryTranscoder;
@@ -1523,30 +1523,30 @@ GetResult result = collection.get(
 byte[] bytes = result.contentAs(byte[].class);
 ~~~
 
-Không gọi `contentAsObject()` trên binary data rồi kỳ vọng một JSON object. SQL++, Search và Analytics chủ yếu làm việc với JSON data, không biến raw binary documents thành fields searchable/queryable mặc định.
+Never call `contentAsObject()` on binary data expecting a JSON object. SQL++, Search, and Analytics primarily operate on JSON data and do not automatically make raw binary documents searchable or queryable.
 
-**Không chọn RawJsonTranscoder để “tăng tốc” mọi entity** khi chưa biết chuẩn flags, serializer và mapping của hệ thống. Sai transcoder có thể làm application decode sai hoặc vô tình thay định dạng khi ghi.
+**Do not adopt `RawJsonTranscoder` to "speed up" every entity** without verifying flags, serializers, and system mappings. Using the wrong transcoder can break decoding or silently alter storage format on writes.
 
-## 41. Lỗi mapping: không đổi thành danh sách rỗng
+## 41. Mapping Errors: Never Turn Failures into Empty Lists
 
-Các lỗi có thể xảy ra:
+Possible failure modes:
 
-| Tầng | Ví dụ | Xử lý đúng |
+| Layer | Example | Proper Handling |
 | --- | --- | --- |
-| KV | `DocumentNotFoundException` | NotFound theo contract |
-| KV/SQL++ | Timeout/permission | Technical failure, không giả dữ liệu thiếu |
-| SDK decoding | `DecodingFailureException` | Mapping/schema error |
-| JSON shape | `SELECT p` nhưng mapper đợi `name` top-level | Sửa SQL++/mapper |
-| Numeric | `priceCents` là decimal/overflow | Validation failure |
-| Date | Timestamp sai format/timezone | Validation failure |
-| Enum | Giá trị mới không hỗ trợ | Version policy hoặc quarantine |
-| Search | Hit thiếu stored field | Fix index mapping/hydrate |
-| Search | Partial `metaData().errors()` | Có thể incomplete result, policy rõ |
-| Analytics | Ingestion lag | Freshness policy, không thay lỗi mapping |
-| Security | Row khác tenant | Fail closed/audit |
-| Reactive | Mapper throw | Pipeline error, không nuốt bằng `Mono.empty()` chung |
+| KV | `DocumentNotFoundException` | NotFound per contract |
+| KV/SQL++ | Timeout / permission error | Technical failure; never pretend data is absent |
+| SDK decoding | `DecodingFailureException` | Mapping / schema error |
+| JSON shape | `SELECT p` while mapper expects top-level `name` | Fix SQL++ or mapper |
+| Numeric | `priceCents` is decimal or overflows | Validation failure |
+| Date | Timestamp has invalid format/timezone | Validation failure |
+| Enum | Unsupported new value | Version policy or quarantine |
+| Search | Hit lacks stored field | Fix index mapping or hydrate |
+| Search | Non-empty `metaData().errors()` | Potentially incomplete result; follow explicit policy |
+| Analytics | Ingestion lag | Freshness policy; do not confuse with mapping error |
+| Security | Row from another tenant | Fail closed and audit |
+| Reactive | Mapper throws | Propagate pipeline error; never swallow with global `Mono.empty()` |
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 try {
@@ -1558,65 +1558,65 @@ try {
 }
 ~~~
 
-Một response rỗng có thể là business result hợp lệ. Nuốt mọi exception khiến lỗi schema/permission thành “không có hàng nào” và rất khó đối soát.
+An empty response can be a legitimate business result. Swallowing all exceptions disguises schema or permission bugs as "zero rows" and makes reconciliation nearly impossible.
 
-Nếu nghiệp vụ cho phép bỏ qua một số records hỏng (import best-effort), hãy tạo **per-row outcome** gồm source key/row index, error category và quarantine/checkpoint; không âm thầm mất dữ liệu.
+If business rules permit skipping malformed records (best-effort import), emit **per-row outcomes** with source key/row index, error category, and quarantine/checkpointing—never drop records silently.
 
-## 42. Hiệu năng và memory khi chuyển đổi
+## 42. Performance and Memory During Conversion
 
-`QueryResult.rowsAsObject()`/`rowsAs(...)` của **blocking SDK** trả `List` và có thể materialize nhiều row ở client. Với API giới hạn nhỏ, điều này dễ dùng. Với báo cáo hàng triệu rows:
+`QueryResult.rowsAsObject()`/`rowsAs(...)` in the **blocking SDK** returns a `List` and materializes all rows on the client. For small bounded APIs this is convenient; for multi-million-row reports:
 
-- Đặt `LIMIT`/paging/batching ở query nếu phù hợp.
-- Sử dụng reactive `rowsAsObject()`/`rowsAs(Class<T>)` để stream rows.
-- Đừng `collectList()` một stream không giới hạn.
-- Mapper phải là pure/lightweight; nếu gọi KV bên trong, cần bounded concurrency.
-- Chọn projection nhỏ để tránh decode field không dùng.
-- Tránh decode `JsonObject` → map → JSON string → POJO → API JSON nhiều lần nếu không cần.
-- Khi chọn direct `rowsAs(Class<T>)`, đo giảm allocation thật thay vì giả định luôn nhanh hơn.
-- Dữ liệu tiền/số lớn phải ưu tiên correctness trước micro-optimization.
-- Log body JSON lớn dễ tạo PII leakage và tăng tải CPU/IO.
+- Enforce `LIMIT`, paging, or batching in the query where appropriate.
+- Use reactive `rowsAsObject()`/`rowsAs(Class<T>)` to stream rows.
+- Never call `collectList()` on an unbounded stream.
+- Keep mappers pure and lightweight; if calling KV inside, bound concurrency.
+- Use slim projections to avoid decoding unused fields.
+- Avoid redundant conversions (`JsonObject` → map → JSON string → POJO → API JSON).
+- When choosing direct `rowsAs(Class<T>)`, benchmark actual allocation savings rather than assuming it is always faster.
+- For money and large numbers, prioritize correctness ahead of micro-optimizations.
+- Logging large JSON bodies risks PII leaks and adds CPU/I/O overhead.
 
-### Kiểm tra location bottleneck
+### Locating Bottlenecks
 
-| Thấy chậm ở đâu? | Kiểm tra |
+| Where Is Slowness Observed? | What to Inspect |
 | --- | --- |
-| Query server | GSI/index, `EXPLAIN`, metrics, scan consistency |
-| JSON decoding | Serializer/mapper CPU, allocations/GC |
-| Hydration | Số KV gets, concurrency, not-found rate |
-| Reactive stream | Backpressure, slow consumers, cancellation |
+| Query server | GSI/indexes, `EXPLAIN`, metrics, scan consistency |
+| JSON decoding | Serializer/mapper CPU, allocations, GC |
+| Hydration | KV get count, concurrency, not-found rate |
+| Reactive stream | Backpressure, slow consumers, cancellations |
 | HTTP response | JSON serialization, payload bytes, client network |
-| Search | Index lag, Search query scoring/facets/partial errors |
+| Search | Index lag, scoring/facets cost, partial errors |
 | Analytics | Ingestion lag, query compute, datasets |
 
-Không đổi SDK serializer để sửa một query đang full scan. Không tăng concurrency vô hạn khi bottleneck là hotspot hoặc payload lớn.
+Never swap SDK serializers to fix a full-scan query, and never raise concurrency indefinitely when the bottleneck is a hotspot or oversized payload.
 
-## 43. Unit test mapper theo bảng dữ liệu
+## 43. Table-Driven Mapper Unit Tests
 
-Với `ProductCardMapper`, viết test cho các fixtures:
+For `ProductCardMapper`, test fixtures such as:
 
-| Case | JSON input | Kỳ vọng |
+| Case | JSON Input | Expected Outcome |
 | --- | --- | --- |
-| Chuẩn | `name` string, `priceCents` integer, `currency` string | DTO đúng |
-| Thiếu name | Không có `name` | Validation error |
+| Standard | string `name`, integer `priceCents`, string `currency` | Valid DTO |
+| Missing name | No `name` | Validation error |
 | Null name | `"name":null` | Validation error |
-| Empty name | `"name":""` | Validation error nếu policy |
-| Missing price | Không có `priceCents` | Validation error |
-| Fractional price | `"priceCents":10.5` | Bị từ chối, không làm tròn |
-| Numeric string | `"priceCents":"100"` | Bị từ chối nếu contract numeric |
-| Negative price | `"priceCents":-1` | Bị từ chối |
-| Currency unknown | `"currency":"XYZ"` | Xác minh policy |
+| Empty name | `"name":""` | Validation error per policy |
+| Missing price | No `priceCents` | Validation error |
+| Fractional price | `"priceCents":10.5` | Rejected, not rounded |
+| Numeric string | `"priceCents":"100"` | Rejected if numeric contract enforced |
+| Negative price | `"priceCents":-1` | Rejected |
+| Unknown currency | `"currency":"XYZ"` | Verify policy |
 | Unknown category | `"category":"MATCHA"` | Version/enum policy |
 | Invalid date | `"createdAt":"tomorrow"` | Validation error |
-| V1/V2 schema | Tên field khác nhau | Dùng versioned mapper |
-| Extra sensitive field | `internalNotes` có mặt | Không xuất hiện trong DTO API |
+| V1/V2 schema | Different field names | Handled by versioned mapper |
+| Extra sensitive field | `internalNotes` present | Omitted from public API DTO |
 
-Ví dụ unit test trực tiếp:
+Direct unit test example:
 
 ~~~java
 @Test
 void mapsNormalProductCard() {
     JsonObject json = JsonObject.create()
-            .put("name", "Cà phê")
+            .put("name", "Coffee")
             .put("priceCents", 145000L)
             .put("currency", "VND");
 
@@ -1628,46 +1628,46 @@ void mapsNormalProductCard() {
 }
 ~~~
 
-Các imports JUnit/SDK và declaration classes cần đặt theo cấu trúc code project thực tế. Unit test mapper **không cần Couchbase Server**, nhưng không thay integration test converter/SDK đầy đủ.
+Adapt JUnit/SDK imports and class declarations to your project layout. Mapper unit tests **do not require Couchbase Server**, yet do not replace full converter/SDK integration tests.
 
-## 44. Integration test SDK, Spring Data và JSON schema
+## 44. Integration Tests for SDK, Spring Data, and JSON Schema
 
-Bộ test nên có các ca:
+The suite should include:
 
-1. **KV**: insert một JSON Product, SDK get → DTO đúng, ID từ key, CAS từ `GetResult`.
-2. **Spring Repository**: save entity có `@Field("product_name")`, đọc bằng SDK raw field đúng; đọc lại Repository thấy domain property khớp.
-3. **Optimistic locking**: SDK snapshot CAS → writer khác update → replace với CAS cũ phải conflict.
-4. **Expiry**: nếu yêu cầu, get `withExpiry(true)`; kiểm tra mapping expiry metadata rõ ràng.
-5. **SQL++**: `SELECT` alias object, `SELECT p`, `SELECT RAW p`, `SELECT RAW COUNT` và `GROUP BY` cho đúng shape.
-6. **Numeric**: các kiểu JSON integer/decimal/overflow; không để mất precision do unboxing/coercion.
-7. **Nested**: optional seller/tags, NULL/MISSING, JSON arrays và unknown enum.
-8. **Search**: index có stored field, mapper đọc score/ID; index thiếu stored field có policy hydrate.
-9. **Search freshness**: vừa update giá/active, Search stale hit nhưng KV hydration kiểm tra hiện hành.
-10. **Analytics**: aggregate DTO và ingestion lag khác Query Service.
-11. **Multi-tenant**: key tồn tại ở tenant khác, mapper không rò rỉ dữ liệu.
-12. **Reactive**: rows được chuyển sang Flux đúng thứ tự theo contract, lỗi mapper propagate.
-13. **Metadata**: Query/Analytics/Search không bị ép cùng một schema metadata.
-14. **Wrong keyspace**: cùng ID ở hai collections không bị đọc nhầm.
-15. **Error**: timeout/permission không bị convert thành empty DTO.
+1. **KV**: insert a Product JSON, read via SDK `get` → correct DTO, ID from key, CAS from `GetResult`.
+2. **Spring Repository**: save an entity with `@Field("product_name")`, verify raw field via SDK, read back via Repository and confirm domain property matches.
+3. **Optimistic locking**: SDK snapshot CAS → concurrent writer updates → replace with stale CAS must conflict.
+4. **Expiry**: when needed, read with `withExpiry(true)` and verify explicit expiry metadata mapping.
+5. **SQL++**: aliased `SELECT`, `SELECT p`, `SELECT RAW p`, `SELECT RAW COUNT`, and `GROUP BY` return expected shapes.
+6. **Numeric**: JSON integers, decimals, and overflows; no silent precision loss from unboxing or coercion.
+7. **Nested**: optional seller/tags, `NULL`/`MISSING`, JSON arrays, and unknown enums.
+8. **Search**: index with stored fields maps ID/score; index without stored fields triggers hydration policy.
+9. **Search freshness**: after updating `active`/price, Search may return stale hits while KV hydration enforces live state.
+10. **Analytics**: aggregate DTOs and ingestion lag distinct from Query Service.
+11. **Multi-tenant**: key exists in another tenant; mapper never leaks data.
+12. **Reactive**: rows convert to `Flux` in contracted order and mapper errors propagate cleanly.
+13. **Metadata**: Query, Analytics, and Search are never forced into one shared metadata schema.
+14. **Wrong keyspace**: identical IDs across two collections never cross-read.
+15. **Errors**: timeouts and permission failures never turn into empty DTOs.
 
-Test trên Couchbase thật/phiên bản khóa để xác minh SDK serializer và Spring mapping. Không chỉ kiểm thử Java mapper rồi kết luận end-to-end đã đúng.
+Run tests against real Couchbase with pinned versions to verify SDK serializers and Spring mappings—never rely solely on Java mapper unit tests to claim end-to-end correctness.
 
-## 45. Case study: lỗi mất dữ liệu do dùng projection làm entity
+## 45. Case Study: Data Loss from Saving a Projection as an Entity
 
-Một service có document:
+Suppose a service stores:
 
 ~~~json
 {
   "tenantId": "tenant-01",
-  "name": "Cà phê",
+  "name": "Coffee",
   "priceCents": 145000,
   "currency": "VND",
-  "description": "Rang mộc",
+  "description": "Natural roast",
   "inventory": 99
 }
 ~~~
 
-Để tiết kiệm bandwidth, developer query:
+To save bandwidth, a developer queries:
 
 ~~~sql
 SELECT META(p).id AS id,
@@ -1677,147 +1677,146 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE META(p).id = $id;
 ~~~
 
-Rồi dựng một `ProductEntity` với ba field và gọi:
+Then constructs a `ProductEntity` with those three fields and calls:
 
 ~~~java
 repository.save(partialEntity);
 ~~~
 
-**Rủi ro:** những fields `currency`, `description`, `inventory` không nằm trong projection có thể bị mất/ghi đè tùy converter/save semantics. CAS/version cũng có thể thiếu hoặc không khớp.
+**Risk:** `currency`, `description`, and `inventory` were absent from the projection and can be wiped or overwritten depending on converter/save semantics. CAS/version may also be missing or mismatched.
 
-Thiết kế đúng hơn:
+Better design:
 
-- Dùng projection thành **ProductCard/read-only DTO**, không save.
-- Khi cần chỉnh sửa, dùng Repository/Template để đọc entity **đầy đủ** với `@Version`, sau đó update theo domain.
-- Hoặc dùng SDK `mutateIn` cho path cụ thể, hoặc CAS replace full body với validation.
-- Đảm bảo tenant authorization tại thời điểm mutation.
-- Test thay đổi cạnh tranh và các fields không nằm trên UI.
+- Map projections to **ProductCard / read-only DTOs**—never save them.
+- When editing is needed, load the **full** entity with `@Version` via Repository/Template, then apply domain updates.
+- Or use SDK `mutateIn` for specific paths, or full-body CAS replace with full validation.
+- Enforce tenant authorization at mutation time.
+- Test concurrent updates and fields absent from the UI.
 
-**Bài học:** Tối ưu projection là tối ưu **đường đọc**. Nó không tự trở thành một aggregate/entity hợp lệ để ghi.
+**Lesson:** Projection optimization is a **read-path** optimization. It never turns a partial view into a valid write aggregate/entity.
 
-## 46. Checklist code review
+## 46. Code Review Checklist
 
-### Định nghĩa kết quả
+### Result Definitions
 
-- [ ] Phân biệt KV `GetResult`, SQL++ `QueryResult`, Analytics `AnalyticsResult` và Search `SearchResult`.
-- [ ] DTO có tên/phạm vi rõ; không ép aggregate/search hit thành entity.
-- [ ] ID, CAS, expiry và query diagnostics được lấy từ đúng nguồn metadata.
-- [ ] `SELECT` aliases và DTO fields được kiểm thử chung.
-- [ ] `SELECT RAW` scalar/object/array được decode theo đúng shape.
-- [ ] Mapper định nghĩa null/missing/default rõ, không unbox bừa.
-- [ ] Số tiền/decimal/timezone/enum được validate theo domain.
-- [ ] Nested JSON và relationship có schema/authorization cụ thể.
+- [ ] Clearly distinguishes KV `GetResult`, SQL++ `QueryResult`, Analytics `AnalyticsResult`, and Search `SearchResult`.
+- [ ] DTOs have clear names and scopes; aggregates and Search hits are never forced into entities.
+- [ ] ID, CAS, expiry, and query diagnostics come from the proper metadata sources.
+- [ ] `SELECT` aliases and DTO fields are tested together.
+- [ ] `SELECT RAW` scalars, objects, and arrays decode per their exact shape.
+- [ ] Mappers handle null, missing, and defaults explicitly without unsafe unboxing.
+- [ ] Money, decimals, timezones, and enums are validated per domain rules.
+- [ ] Nested JSON and relationships have explicit schemas and authorization checks.
 
-### Spring Data và an toàn ghi
+### Spring Data and Write Safety
 
-- [ ] SDK serializer khác Spring `CouchbaseConverter` được hiểu đúng.
-- [ ] `@Field`, `@Version`, auditing và TTL không bị giả định tự chạy trên raw SDK.
-- [ ] Không save partial projection thành entity full document.
-- [ ] Khi ghi có điều kiện, dùng CAS/transaction theo invariant.
-- [ ] Không return raw `JsonObject` chứa field nội bộ trong API.
-- [ ] Tenant authorization được thực thi cho cả query và KV hydration.
-- [ ] Error decode/permission không bị nuốt thành empty list.
+- [ ] Team accounts for differences between SDK serializers and Spring `CouchbaseConverter`.
+- [ ] `@Field`, `@Version`, auditing, and TTL are never assumed to auto-run on raw SDK calls.
+- [ ] Partial projections are never saved as full entities.
+- [ ] Conditional writes use CAS or transactions per invariants.
+- [ ] Raw `JsonObject` containing internal fields is never returned from APIs.
+- [ ] Tenant authorization is enforced on both queries and KV hydration.
+- [ ] Decoding and permission errors are never swallowed into empty lists.
 
-### Reactive, observability và QA
+### Reactive, Observability, and QA
 
-- [ ] Reactive mapping không block event-loop.
-- [ ] Query/stream có server-side limit hoặc batch strategy.
-- [ ] Async hydration giữ relevance order khi cần.
-- [ ] Search partial errors/freshness được kiểm tra.
-- [ ] Analytics ingestion lag không nhầm với lỗi mapping.
-- [ ] Metrics không gắn PII/document ID vào high-cardinality labels.
-- [ ] Có unit tests cho schema variations và integration tests trên Couchbase thật.
-- [ ] Có test tương thích serializer/SDK và Spring Data versions đang dùng.
+- [ ] Reactive mapping never blocks the event loop.
+- [ ] Queries/streams enforce server-side limits or batching strategies.
+- [ ] Async hydration preserves relevance order when needed.
+- [ ] Search partial errors and freshness are handled explicitly.
+- [ ] Analytics ingestion lag is never mistaken for a mapping bug.
+- [ ] Metrics never attach PII or document IDs as high-cardinality labels.
+- [ ] Unit tests cover schema variants and integration tests run against real Couchbase.
+- [ ] Compatibility tests cover your pinned serializer, SDK, and Spring Data versions.
 
-## 47. Bài tập thực hành
+## 47. Hands-On Exercise
 
-**Phần A — KV mapper**
+**Part A — KV Mapper**
 
-1. Tạo `shop.catalog.products` và seed ít nhất 10 Product có tên tiếng Việt, tiền VND, currency và createdAt UTC.
-2. Tạo `ProductCardMapper` với validation name/price/currency.
-3. Dùng Spring-managed `Cluster` và `Collection.get(id)`.
-4. Trả `ProductCard`, lấy ID từ document key, không từ body không tồn tại.
-5. Tạo `ProductSnapshot` gồm body và CAS; thử replace kèm CAS.
-6. Thử document thiếu name/price, field null và price decimal.
-7. Đọc expiry metadata với `withExpiry(true)` nếu deployment hỗ trợ.
-8. So SDK raw mapping với Spring Data `@Field`/`@Version`.
+1. Create `shop.catalog.products` and seed at least 10 Products with Vietnamese names, VND currency, and UTC `createdAt`.
+2. Build `ProductCardMapper` validating name, price, and currency.
+3. Use the Spring-managed `Cluster` and `Collection.get(id)`.
+4. Return `ProductCard`, taking the ID from the document key rather than a non-existent body field.
+5. Build `ProductSnapshot` containing body and CAS; test conditional replace with CAS.
+6. Test documents missing name/price, containing null fields, or having decimal prices.
+7. Read expiry metadata via `withExpiry(true)` if supported by your deployment.
+8. Compare raw SDK mapping with Spring Data `@Field`/`@Version`.
 
-**Phần B — SQL++ và Analytics**
+**Part B — SQL++ and Analytics**
 
-1. Viết query projection có `META(p).id AS id`.
-2. Ánh xạ bằng `rowsAsObject()` và thử `rowsAs(ProductCard.class)`.
-3. So `SELECT p`, `SELECT RAW p` và projection phẳng.
-4. Dùng `SELECT RAW COUNT(*)`, đọc scalar thay vì JsonObject.
-5. Chạy `GROUP BY category`, trả `CategorySummary` không phải entity.
-6. Chạy một Analytics aggregate; ghi rõ ingest freshness và report DTO.
-7. Xác nhận `QueryMetrics.resultCount` không phải business total.
+1. Write a projection query including `META(p).id AS id`.
+2. Map via `rowsAsObject()` and compare with `rowsAs(ProductCard.class)`.
+3. Compare `SELECT p`, `SELECT RAW p`, and a flat projection.
+4. Use `SELECT RAW COUNT(*)` and decode the scalar rather than a `JsonObject`.
+5. Run `GROUP BY category` returning `CategorySummary`, not an entity.
+6. Run an Analytics aggregate; document ingestion freshness and the report DTO.
+7. Confirm `QueryMetrics.resultCount` is not the business total.
 
-**Phần C — Search/hydration**
+**Part C — Search and Hydration**
 
-1. Tạo FTS index có stored field name và query 20 hits.
-2. Chuyển hit thành `ProductSearchHit(id,score,name)`.
-3. Bỏ stored field name, áp dụng policy KV hydrate.
-4. Giả lập stale index sau cập nhật active/price; hydrate current body và kiểm tra quyền.
-5. Dùng reactive `flatMapSequential` để giữ thứ tự Search relevance.
-6. Ghi nhận partial Search errors khi cần kết quả đầy đủ.
-7. Không đưa `fragments` HTML trực tiếp vào DOM không sanitize.
+1. Create an FTS index with stored field `name` and query 20 hits.
+2. Map hits to `ProductSearchHit(id, score, name)`.
+3. Remove `name` from stored fields and implement KV hydration.
+4. Simulate a stale index after updating `active`/price; hydrate current bodies and re-check permissions.
+5. Use reactive `flatMapSequential` to preserve Search relevance order.
+6. Check partial Search errors whenever completeness is required.
+7. Never insert HTML `fragments` into the DOM without sanitization.
 
-**Phần D — Kiểm thử chất lượng và bảo mật**
+**Part D — Quality and Security Testing**
 
-1. Viết bảng test missing/null/number/enum/timezone.
-2. Viết schemaVersion V1/V2 mapper, kiểm thử migration.
-3. Dùng một key ở tenant khác và xác minh không bị trả.
-4. Kiểm tra DTO public không chứa costPrice/internalNotes.
-5. Thử query SQL++ sai alias và quan sát mapping failure.
-6. Thử decoder/serializer khác nhau ở SDK và Spring Data.
-7. Thử query lớn và quan sát heap/GC với blocking vs reactive.
-8. Viết ADR chọn mapper tường minh hay SDK direct DTO mapping cho từng use case.
+1. Write a table-driven test suite covering missing/null/number/enum/timezone cases.
+2. Build a `schemaVersion` V1/V2 mapper and test migration.
+3. Test a key belonging to another tenant and verify it is never returned.
+4. Verify public DTOs omit `costPrice` and `internalNotes`.
+5. Test a SQL++ query with a wrong alias and observe the mapping failure.
+6. Test differing SDK vs. Spring Data decoders/serializers.
+7. Run large queries and observe heap/GC under blocking vs. reactive execution.
+8. Write an ADR deciding between explicit mappers and direct SDK DTO mapping per use case.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. KV `GetResult` khác SQL++ `QueryResult` ở những thành phần nào?
-2. Vì sao document ID và CAS không nhất thiết nằm trong body JSON?
-3. `contentAs(ProductBody.class)` có tự chạy Spring Data `@Field`/`@Version` không?
-4. `SELECT p` và `SELECT RAW p` khác JSON shape thế nào?
-5. Khi nào dùng `rowsAsObject()` và khi nào `rowsAs(Class<T>)`?
-6. `TypeRef<Map<String,Object>>` trong `rowsAs` biểu diễn kiểu gì?
-7. Vì sao `SELECT RAW COUNT(1)` không đọc bằng `getLong("total")` trên JsonObject?
-8. `MISSING` và `NULL` khác nhau ra sao trong mapper?
-9. `getLong` có thể nguy hiểm thế nào nếu JSON số có phần thập phân?
-10. Vì sao không nên tự dùng `BigDecimal.valueOf(cents,2)` cho mọi currency?
-11. Tại sao timezone của pod không nên là quy tắc phân loại ngày nghiệp vụ?
-12. Search `fieldsAs(JsonObject.class)` lấy trường từ đâu?
-13. Search hit có chứa CAS của entity để `repository.save` ngay không?
-14. Vì sao KV hydrate sau Search cần kiểm tra lại active/tenant/price?
-15. Analytics `GROUP BY` tạo một row cho một document hay một nhóm?
-16. `LookupInResult.contentAs(index, ...)` đọc từ đâu?
-17. `CounterResult.content()` có phải một JSON object không?
-18. Reactive `flatMap` hydration có giữ relevance order không?
-19. Vì sao `collectList()` trên result lớn gây memory pressure?
-20. Lỗi mapping có nên đổi thành list rỗng không?
-21. SchemaVersion giúp xử lý migration và unknown fields thế nào?
-22. Vì sao partial projection không nên đưa vào `repository.save(...)`?
-23. Cần test gì để bảo đảm SDK direct không làm lộ dữ liệu tenant khác?
-24. Khi nào nên chọn custom SDK serializer thay mapper ứng dụng?
+1. In what components does KV `GetResult` differ from SQL++ `QueryResult`?
+2. Why do document ID and CAS not necessarily live inside the JSON body?
+3. Does `contentAs(ProductBody.class)` automatically apply Spring Data `@Field`/`@Version`?
+4. How do `SELECT p` and `SELECT RAW p` differ in JSON shape?
+5. When should you use `rowsAsObject()` vs. `rowsAs(Class<T>)`?
+6. What does `TypeRef<Map<String, Object>>` represent in `rowsAs`?
+7. Why cannot `SELECT RAW COUNT(1)` be read with `getLong("total")` on a `JsonObject`?
+8. How do `MISSING` and `NULL` differ inside a mapper?
+9. How can `getLong` be dangerous if a JSON number contains decimals?
+10. Why should `BigDecimal.valueOf(cents, 2)` never be applied blindly to every currency?
+11. Why must a pod's local timezone never govern business date bucketing?
+12. Where does Search `fieldsAs(JsonObject.class)` obtain its fields?
+13. Does a Search hit contain an entity CAS ready for `repository.save`?
+14. Why must KV hydration after Search re-verify `active`, tenant, and price?
+15. Does Analytics `GROUP BY` emit one row per document or one row per group?
+16. Where does `LookupInResult.contentAs(index, ...)` read from?
+17. Is `CounterResult.content()` a JSON object?
+18. Does reactive `flatMap` hydration preserve relevance ordering?
+19. Why does `collectList()` on large results cause memory pressure?
+20. Should mapping errors be turned into empty lists?
+21. How does `schemaVersion` help manage migrations and unknown fields?
+22. Why must partial projections never be passed to `repository.save(...)`?
+23. What tests ensure direct SDK reads never leak another tenant's data?
+24. When should you prefer a custom SDK serializer over an application mapper?
 
-## 48. Tài liệu chính thức và đối chiếu phiên bản
+## 48. Official Documentation and Version Cross-Check
 
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult`, CAS, expiry và document read.
-- [Java SDK API — GetResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetResult.html): `contentAsObject`, `contentAs(Class)`, `contentAs(TypeRef)`, `cas` và `expiryTime`.
-- [Java SDK API — JsonObject](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/json/JsonObject.html): `getLong`, `getString`, `containsKey`, null và JSON type conversions.
-- [Couchbase Java SDK — Transcoders and Non-JSON Documents](https://docs.couchbase.com/java-sdk/current/howtos/transcoders-nonjson.html): `JsonTranscoder`, `JsonSerializer`, `RawJsonTranscoder`, custom Jackson và binary formats.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryResult`, parameterized query, query options và reactive rows.
-- [Java SDK API — QueryResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryResult.html): `rowsAsObject`, `rowsAs(Class)`, `rowsAs(TypeRef)` và `metaData`.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult`, CAS, expiry, and document reads.
+- [Java SDK API — GetResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/GetResult.html): `contentAsObject`, `contentAs(Class)`, `contentAs(TypeRef)`, `cas`, and `expiryTime`.
+- [Java SDK API — JsonObject](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/json/JsonObject.html): `getLong`, `getString`, `containsKey`, null, and JSON type conversions.
+- [Couchbase Java SDK — Transcoders and Non-JSON Documents](https://docs.couchbase.com/java-sdk/current/howtos/transcoders-nonjson.html): `JsonTranscoder`, `JsonSerializer`, `RawJsonTranscoder`, custom Jackson, and binary formats.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryResult`, parameterized queries, query options, and reactive rows.
+- [Java SDK API — QueryResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryResult.html): `rowsAsObject`, `rowsAs(Class)`, `rowsAs(TypeRef)`, and `metaData`.
 - [Java SDK API — TypeRef](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/codec/TypeRef.html): generic JSON deserialization.
-- [Couchbase Java SDK — Analytics](https://docs.couchbase.com/java-sdk/current/howtos/analytics-using-sdk.html): `AnalyticsResult`, `rowsAs` và Analytics metadata.
-- [Couchbase Java SDK — Search](https://docs.couchbase.com/java-sdk/current/howtos/full-text-searching-with-sdk.html): `SearchResult`, `SearchRow`, `fieldsAs`, highlights và partial errors.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `LookupInResult`, path index và CAS.
-- [Couchbase Java SDK — Async and Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive queries, streaming, backpressure và bounded KV fan-out.
-- [Spring Data Couchbase — Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document/entity mapping, metadata và annotations.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity reads, optimistic locking và lifecycle.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate` và mapping khi cần API thấp tầng.
+- [Couchbase Java SDK — Analytics](https://docs.couchbase.com/java-sdk/current/howtos/analytics-using-sdk.html): `AnalyticsResult`, `rowsAs`, and Analytics metadata.
+- [Couchbase Java SDK — Search](https://docs.couchbase.com/java-sdk/current/howtos/full-text-searching-with-sdk.html): `SearchResult`, `SearchRow`, `fieldsAs`, highlights, and partial errors.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `LookupInResult`, path indexes, and CAS.
+- [Couchbase Java SDK — Async and Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive queries, streaming, backpressure, and bounded KV fan-out.
+- [Spring Data Couchbase — Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document/entity mapping, metadata, and annotations.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity reads, optimistic locking, and lifecycle.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate` and mapping when lower-level APIs are needed.
 
-**Lưu ý theo phiên bản:** Ví dụ hướng tới **Couchbase Java SDK 3.x** cùng Spring Data Couchbase tương thích. Tên package/lớp, deserialization behavior, `@Field`/converter, `GetOptions.withExpiry` và `LookupInResult` phụ thuộc dependency/Server đang khóa. Khi đưa vào dự án, hãy xác minh import, JSON schema, serializer, RBAC và integration test trên deployment thực tế. Content QA chuyên môn/biên dịch đầy đủ thuộc giai đoạn kiểm thử sau bước viết bài.
+**Version notes:** Examples target **Couchbase Java SDK 3.x** with compatible Spring Data Couchbase releases. Package/class names, deserialization behavior, `@Field`/converters, `GetOptions.withExpiry`, and `LookupInResult` depend on your pinned dependencies and Server version. Before adopting in production, verify imports, JSON schemas, serializers, RBAC, and integration tests on a real deployment. Technical/editorial Content QA takes place in the testing phase after authoring.
 
-> **Ghi nhớ:** Không chuyển mọi SDK result thành entity. Với KV, giữ **ID và CAS từ metadata**; với SQL++, hiểu **alias và `SELECT RAW` shape**; với Analytics, map **aggregate DTO**; với Search, giữ **hit ID/score** và hydrate khi cần nguồn hiện hành. Phân biệt SDK serialization với Spring Data conversion, validate missing/null/number/timezone, không save partial projection, không lộ field nhạy cảm và không nuốt lỗi mapping. **Một adapter rõ ràng là ranh giới giữ dữ liệu đúng và ứng dụng dễ vận hành.**
-
+> **Key Takeaway:** Never convert every SDK result into an entity. For KV, take **ID and CAS from metadata**; for SQL++, understand **aliases and `SELECT RAW` shapes**; for Analytics, map **aggregate DTOs**; for Search, keep **hit IDs/scores** and hydrate when live state is needed. Distinguish SDK serialization from Spring Data conversion, validate missing/null/numeric/timezone values, never save partial projections, never expose sensitive fields, and never swallow mapping errors. **A clean adapter is the boundary keeping data accurate and applications maintainable.**

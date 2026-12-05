@@ -1,194 +1,194 @@
-# RAG là gì và giải quyết hạn chế nào của mô hình ngôn ngữ
+# What is RAG and Which Language Model Limitations Does It Solve?
 
-Một trợ lý AI có thể giải thích khái niệm lập trình rất tốt nhưng lại không biết quy định nghỉ phép mới nhất của công ty, tài liệu thiết kế nội bộ hoặc trạng thái của một đơn hàng vừa được cập nhật. Những thông tin này có thể chưa từng xuất hiện trong dữ liệu huấn luyện của mô hình, nằm trong hệ thống riêng của tổ chức hoặc thay đổi sau thời điểm mô hình được huấn luyện. Nếu yêu cầu mô hình tự trả lời, nó có thể đoán dựa trên những gì có vẻ hợp lý và trình bày suy đoán đó như một sự thật.
+An AI assistant can explain programming concepts very well, yet not know a company's latest leave policy, internal design documents, or the status of an order that was just updated. This information may never have appeared in the model's training data, may reside in an organization's private systems, or may have changed after the model was trained. If asked to answer on its own, the model might guess based on what sounds plausible and present that speculation as fact.
 
-Retrieval-Augmented Generation (RAG), hay sinh nội dung có tăng cường truy xuất, là một cách thiết kế ứng dụng để giải quyết bài toán này. Trước khi mô hình tạo câu trả lời, ứng dụng tìm những đoạn thông tin phù hợp từ nguồn tri thức được phép sử dụng, đưa chúng vào ngữ cảnh của yêu cầu rồi mới gọi mô hình. Nhờ vậy, câu trả lời có cơ sở từ dữ liệu mà ứng dụng kiểm soát, có thể cập nhật mà không cần huấn luyện lại mô hình và có thể đi kèm thông tin nguồn để người dùng kiểm chứng.
+Retrieval-Augmented Generation (RAG) is an application design pattern for solving this problem. Before the model generates an answer, the application retrieves relevant pieces of information from authorized knowledge sources, places them into the request context, and then invokes the model. As a result, the answer is grounded in data controlled by the application, can be updated without retraining the model, and can include source references so users can verify it.
 
-RAG là nền tảng quan trọng khi xây dựng ứng dụng hỏi đáp trên tài liệu doanh nghiệp với Spring AI. Tuy nhiên, RAG không tự động làm cho mọi câu trả lời trở nên đúng. Chất lượng của hệ thống còn phụ thuộc vào tài liệu đầu vào, cách chia đoạn, khả năng truy xuất, cách xây dựng ngữ cảnh, mô hình sinh và cơ chế đánh giá, bảo vệ dữ liệu.
+RAG is an important foundation when building question-answering applications over enterprise documents with Spring AI. However, RAG does not automatically make every answer correct. System quality still depends on input documents, chunking strategy, retrieval capability, context construction, the generative model, and evaluation and data protection mechanisms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích RAG và phân biệt hai giai đoạn truy xuất thông tin, sinh câu trả lời.
-- Nhận diện các hạn chế của mô hình ngôn ngữ mà RAG có thể hỗ trợ xử lý.
-- Mô tả luồng dữ liệu từ tài liệu nguồn đến câu trả lời có dẫn nguồn.
-- Giải thích vai trò của embedding, vector store, retriever và mô hình ngôn ngữ.
-- Nhận biết những trường hợp RAG vẫn có thể trả lời sai hoặc làm lộ dữ liệu.
-- Liên hệ các khái niệm RAG với những thành phần thường dùng trong Spring AI.
+- Explain RAG and distinguish between its two stages: information retrieval and answer generation.
+- Identify the limitations of language models that RAG can help address.
+- Describe the data flow from source documents to an answer with citations.
+- Explain the roles of embeddings, the vector store, the retriever, and the language model.
+- Recognize cases where RAG can still produce wrong answers or leak data.
+- Relate RAG concepts to commonly used components in Spring AI.
 
-## Mô hình ngôn ngữ gặp hạn chế gì khi ứng dụng vào dữ liệu thực tế?
+## What Limitations Do Language Models Face When Applied to Real-World Data?
 
-Mô hình ngôn ngữ lớn (Large Language Model, viết tắt là LLM) học cách dự đoán và tạo chuỗi ngôn ngữ dựa trên các mẫu trong dữ liệu huấn luyện. Quá trình đó giúp mô hình có khả năng diễn đạt, tổng hợp và suy luận trên nhiều chủ đề. Nhưng bản thân mô hình không mặc nhiên có quyền truy cập vào mọi dữ liệu mà một ứng dụng cần.
+A Large Language Model (LLM) learns to predict and generate language sequences based on patterns in its training data. That process gives the model the ability to articulate, synthesize, and reason across many topics. However, the model itself does not inherently have access to all the data an application needs.
 
-### Kiến thức có giới hạn theo dữ liệu huấn luyện
+### Knowledge Bounded by Training Data
 
-Kiến thức được lưu trong tham số của mô hình phản ánh dữ liệu mà mô hình đã được huấn luyện hoặc tinh chỉnh. Dữ liệu đó có thể không bao gồm tài liệu riêng của một doanh nghiệp, một phiên bản API vừa phát hành hoặc thay đổi mới nhất của một quy trình.
+The knowledge stored in a model's parameters reflects the data on which the model was trained or fine-tuned. That data may exclude an enterprise's private documents, a newly released API version, or the latest update to a process.
 
-Ví dụ, một nhân viên hỏi: “Quy trình phê duyệt hoàn tiền hiện tại yêu cầu ai xác nhận?”. Mô hình có thể biết các quy trình hoàn tiền phổ biến, nhưng không thể suy ra chính xác quy định nội bộ nếu chưa được cung cấp tài liệu tương ứng. Một câu trả lời nghe hợp lý vẫn có thể sai với chính sách đang có hiệu lực.
+For example, an employee asks: “Who is required to confirm in the current refund approval process?”. The model may know common refund processes, but it cannot accurately infer internal rules if it has not been provided the corresponding documentation. A linguistically plausible answer can still contradict the policy currently in effect.
 
-### Không tự biết dữ liệu riêng hoặc dữ liệu đang thay đổi
+### No Automatic Awareness of Private or Changing Data
 
-Nhiều nguồn tri thức chỉ tồn tại trong hệ thống của tổ chức: tài liệu trên kho nội bộ, hướng dẫn vận hành, cơ sở dữ liệu sản phẩm, hợp đồng, hồ sơ hỗ trợ khách hàng hoặc wiki kỹ thuật. Dữ liệu cũng có thể thay đổi hằng ngày.
+Many knowledge sources exist only within an organization's systems: documents in internal repositories, operational guides, product databases, contracts, customer support records, or technical wikis. Data can also change daily.
 
-Muốn mô hình biết những dữ liệu này, ứng dụng phải đưa thông tin phù hợp vào phiên làm việc hoặc kết nối mô hình với một công cụ có quyền truy cập dữ liệu. RAG là một mẫu kiến trúc phổ biến để thực hiện việc đó với tài liệu và kho tri thức có thể tìm kiếm.
+For the model to know this data, the application must inject the relevant information into the session or connect the model to a tool with data access. RAG is a common architectural pattern for doing this with documents and searchable knowledge bases.
 
-### Có thể tạo ra thông tin không được nguồn hỗ trợ
+### Potential to Generate Information Unsupported by Sources
 
-LLM được tối ưu để tạo văn bản mạch lạc, không phải để bảo đảm mọi mệnh đề đều có bằng chứng. Khi câu hỏi thiếu dữ kiện, ngữ cảnh mơ hồ hoặc kiến thức của mô hình không đủ, mô hình có thể tạo ra chi tiết không có trong nguồn. Hiện tượng này thường được gọi là hallucination (ảo giác).
+LLMs are optimized to produce coherent text, not to guarantee that every statement is backed by evidence. When a question lacks facts, the context is ambiguous, or the model's knowledge is insufficient, the model can invent details not present in the source. This phenomenon is commonly called hallucination.
 
-Việc yêu cầu mô hình “hãy luôn trả lời chính xác” không cung cấp thêm bằng chứng. Muốn giảm nguy cơ bịa thông tin, ứng dụng cần đưa dữ liệu đáng tin cậy vào ngữ cảnh, yêu cầu mô hình bám sát dữ liệu đó và kiểm tra câu trả lời khi cần.
+Instructing the model to “always answer accurately” does not provide additional evidence. To reduce the risk of fabricating information, the application must supply reliable data in the context, instruct the model to adhere strictly to that data, and verify the response when needed.
 
-### Khó kiểm chứng nguồn gốc câu trả lời
+### Difficulty Verifying Answer Provenance
 
-Một câu trả lời tự sinh thường không cho biết mệnh đề cụ thể đến từ tài liệu, phiên bản hoặc vị trí nào. Trong các tình huống như hỗ trợ khách hàng, tài chính, vận hành hay tuân thủ, người dùng cần kiểm tra căn cứ trước khi hành động.
+A generated answer usually does not indicate which specific document, version, or section a claim comes from. In scenarios such as customer support, finance, operations, or compliance, users need to verify the evidence before taking action.
 
-RAG có thể giữ lại metadata của đoạn được truy xuất, chẳng hạn tên tài liệu, phiên bản, mục, trang hoặc đường dẫn. Ứng dụng có thể dùng thông tin này để tạo dẫn nguồn. Dẫn nguồn chỉ hữu ích khi nó thực sự trỏ đến bằng chứng hỗ trợ nội dung trả lời; gắn một đường dẫn bất kỳ vào cuối câu trả lời chưa đủ để chứng minh tính đúng đắn.
+RAG can preserve metadata for each retrieved passage, such as document name, version, section, page, or path. The application can use this information to produce citations. Citations are only useful when they actually point to evidence supporting the answer content; appending an arbitrary link at the end of a response is not enough to prove correctness.
 
-| Hạn chế của cách chỉ gọi LLM | RAG hỗ trợ như thế nào |
+| Limitation of Calling an LLM Alone | How RAG Helps |
 | --- | --- |
-| Mô hình không biết tài liệu nội bộ | Truy xuất các đoạn liên quan từ kho tri thức được kết nối |
-| Kiến thức có thể cũ | Cập nhật hoặc lập chỉ mục lại nguồn dữ liệu mà không phải huấn luyện lại mô hình |
-| Câu trả lời có thể thiếu căn cứ | Cung cấp đoạn nguồn làm ngữ cảnh và giữ metadata để tạo dẫn nguồn |
-| Khó trả lời câu hỏi phụ thuộc vào một bộ tài liệu cụ thể | Giới hạn ngữ cảnh vào tập tài liệu và bộ lọc phù hợp với yêu cầu |
-| Không thể biết tài liệu nào đang được dùng | Ghi nhận tài liệu và đoạn đã truy xuất để kiểm tra, quan sát và đánh giá |
+| The model does not know internal documents | Retrieves relevant passages from connected knowledge bases |
+| Knowledge may become outdated | Updates or re-indexes data sources without retraining the model |
+| Answers may lack grounding | Supplies source passages as context and preserves metadata for citations |
+| Hard to answer questions tied to a specific document set | Constrains context to the document set and filters appropriate to the request |
+| Cannot tell which documents were used | Records retrieved documents and passages for inspection, observability, and evaluation |
 
-RAG không mở rộng kiến thức của mô hình theo nghĩa thay đổi tham số. Nó giúp ứng dụng cung cấp đúng thông tin vào đúng thời điểm gọi mô hình.
+RAG does not expand a model's knowledge in the sense of altering its parameters. It enables the application to supply the right information at the exact time the model is called.
 
-## RAG hoạt động như thế nào?
+## How Does RAG Work?
 
-RAG kết hợp hai hoạt động:
+RAG combines two operations:
 
-1. **Retrieval – truy xuất:** tìm những dữ liệu có liên quan đến câu hỏi từ một hoặc nhiều nguồn tri thức.
-2. **Generation – sinh nội dung:** đưa câu hỏi cùng dữ liệu vừa tìm được vào mô hình ngôn ngữ để tạo câu trả lời.
+1. **Retrieval:** finding data relevant to the question from one or more knowledge sources.
+2. **Generation:** passing the question along with the retrieved data to a language model to produce an answer.
 
-Phần “Augmented” (tăng cường) là ngữ cảnh bổ sung được đưa vào yêu cầu gửi cho mô hình. Mô hình vẫn thực hiện việc tạo ngôn ngữ, nhưng có thêm bằng chứng bên ngoài thay vì chỉ dựa vào kiến thức đã học trong quá trình huấn luyện.
+The “Augmented” part refers to the additional context included in the request sent to the model. The model still performs language generation, but with external evidence instead of relying solely on knowledge learned during training.
 
-Có thể hình dung luồng tổng quát như sau:
+The overall flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu và nguồn tri thức"] --> B["Đọc, làm sạch, chuẩn hóa"]
-    B --> C["Chia tài liệu thành các đoạn"]
-    C --> D["Tạo embedding"]
-    D --> E[("Vector store / chỉ mục tìm kiếm")]
+    A["Documents and knowledge sources"] --> B["Read, clean, normalize"]
+    B --> C["Split documents into chunks"]
+    C --> D["Generate embeddings"]
+    D --> E[("Vector store / search index")]
 
-    Q["Câu hỏi của người dùng"] --> P["Chuẩn hóa câu hỏi"]
-    P --> V["Tạo embedding cho câu hỏi"]
-    V --> R["Truy xuất các đoạn phù hợp"]
+    Q["User question"] --> P["Normalize question"]
+    P --> V["Generate question embedding"]
+    V --> R["Retrieve relevant chunks"]
     E --> R
-    R --> F["Lọc, xếp hạng và chọn ngữ cảnh"]
-    F --> G["Ghép câu hỏi với ngữ cảnh"]
-    G --> L["Mô hình ngôn ngữ"]
-    L --> O["Câu trả lời và dẫn nguồn"]
+    R --> F["Filter, rank, and select context"]
+    F --> G["Combine question with context"]
+    G --> L["Language model"]
+    L --> O["Answer and citations"]
 ~~~
 
-Sơ đồ thể hiện hai luồng có thời điểm khác nhau. Việc chuẩn bị tài liệu thường diễn ra trước khi người dùng đặt câu hỏi, còn truy xuất và sinh câu trả lời diễn ra khi có yêu cầu. Tách hai luồng giúp ứng dụng không phải đọc và xử lý lại toàn bộ tài liệu ở mỗi lần hỏi.
+The diagram shows two flows occurring at different times. Document preparation typically runs before users ask questions, whereas retrieval and answer generation happen at request time. Separating these two flows keeps the application from having to read and reprocess every document on each query.
 
-### Giai đoạn chuẩn bị tri thức
+### Knowledge Preparation Stage
 
-**1. Thu thập và đọc dữ liệu.** Ứng dụng lấy tài liệu từ các nguồn được cho phép, ví dụ PDF, Word, HTML, Markdown, trang wiki hoặc cơ sở dữ liệu. Bộ đọc tài liệu chuyển nội dung thành dạng mà pipeline có thể xử lý. Với PDF scan hoặc ảnh, có thể cần OCR; với bảng, biểu mẫu và tài liệu nhiều cột, cần kiểm tra việc trích xuất để không làm sai thứ tự hoặc mất quan hệ giữa các trường.
+**1. Ingest and read data.** The application fetches documents from authorized sources, such as PDF, Word, HTML, Markdown, wiki pages, or databases. A document reader converts the content into a form the pipeline can process. For scanned PDFs or images, OCR may be required; for tables, forms, and multi-column documents, extraction must be checked so reading order or relationships between fields are not lost.
 
-**2. Làm sạch và chuẩn hóa.** Loại bỏ phần lặp không có giá trị như đầu trang, chân trang hoặc ký tự lỗi; chuẩn hóa khoảng trắng và định dạng; giữ lại cấu trúc tiêu đề, mục, bảng khi chúng mang ý nghĩa. Cần lưu metadata như mã tài liệu, tên nguồn, phiên bản, ngày hiệu lực, bộ phận sở hữu và phạm vi quyền truy cập. Không nên xóa metadata quá sớm vì chúng hỗ trợ lọc, dẫn nguồn và điều tra khi có sự cố.
+**2. Clean and normalize.** Remove repetitive noise such as headers, footers, or corrupted characters; normalize whitespace and formatting; and retain headings, sections, and table structures when they carry meaning. Metadata such as document ID, source name, version, effective date, owning department, and access scope should be preserved. Do not strip metadata prematurely, as it supports filtering, citations, and incident investigation.
 
-**3. Chia nhỏ tài liệu (chunking).** Một tài liệu dài thường được chia thành các đoạn nhỏ hơn để truy xuất chính xác và đưa vào giới hạn ngữ cảnh của mô hình. Nếu đoạn quá dài, nó có thể chứa nhiều chủ đề khiến kết quả tìm kiếm kém tập trung. Nếu đoạn quá ngắn, thông tin phụ thuộc lẫn nhau có thể bị tách rời, chẳng hạn một điều khoản bị tách khỏi tiêu đề hoặc điều kiện áp dụng.
+**3. Split documents into chunks (chunking).** A long document is typically divided into smaller chunks for accurate retrieval and to fit within the model's context limit. If a chunk is too long, it may span multiple topics and dilute search focus. If a chunk is too short, interdependent details can be separated—for instance, a clause separated from its heading or applicability conditions.
 
-Kích thước đoạn nên dựa trên cấu trúc và cách người dùng đặt câu hỏi. Có thể chia theo tiêu đề, đoạn văn, mục, trang hoặc kết hợp giới hạn token. Một phần nội dung chồng lấn giữa hai đoạn (overlap) đôi khi giúp giữ ngữ cảnh ở ranh giới, nhưng overlap quá lớn làm tăng dung lượng chỉ mục và có thể khiến cùng một thông tin xuất hiện nhiều lần trong kết quả.
+Chunk size should be based on document structure and how users ask questions. You can split by headings, paragraphs, sections, pages, or combine with token limits. Overlapping content between adjacent chunks (overlap) sometimes helps preserve boundary context, though excessive overlap increases index size and can cause the same information to appear multiple times in results.
 
-**4. Tạo embedding.** Embedding là biểu diễn nội dung thành một vector số trong không gian nhiều chiều. Các đoạn có ý nghĩa gần nhau thường có vector gần nhau theo một thước đo tương đồng. Nhờ đó, hệ thống có thể tìm đoạn liên quan về mặt ngữ nghĩa ngay cả khi câu hỏi không dùng đúng từ ngữ của tài liệu.
+**4. Generate embeddings.** An embedding represents content as a numeric vector in a multi-dimensional space. Passages with similar meanings typically have vectors close to one another under a similarity metric. This allows the system to find semantically related passages even when the question does not use the exact wording of the document.
 
-Embedding không phải bản tóm tắt và cũng không xác nhận nội dung là đúng. Chất lượng tìm kiếm phụ thuộc vào mô hình embedding, ngôn ngữ, miền dữ liệu, cách chia đoạn và cách diễn đạt câu hỏi. Mô hình embedding dùng để lập chỉ mục và mô hình embedding dùng để truy vấn cần tương thích về không gian vector; thay mô hình có thể đòi hỏi tạo lại embedding cho dữ liệu cũ.
+An embedding is neither a summary nor a verification of factual accuracy. Search quality depends on the embedding model, language, domain, chunking strategy, and question phrasing. The embedding model used for indexing and the embedding model used for querying must share a compatible vector space; changing models may require re-embedding existing data.
 
-**5. Lưu chỉ mục.** Vector của các đoạn cùng nội dung và metadata được đưa vào vector store hoặc một hệ thống tìm kiếm có hỗ trợ vector. Vector store cung cấp khả năng thêm dữ liệu, tìm kiếm theo độ tương đồng và thường hỗ trợ lọc theo metadata. Tùy bài toán, ứng dụng có thể kết hợp tìm kiếm vector với tìm kiếm từ khóa hoặc truy vấn dữ liệu có cấu trúc.
+**5. Store in an index.** Vectors for the chunks along with their content and metadata are stored in a vector store or a search engine with vector support. A vector store provides data ingestion, similarity search, and often metadata filtering. Depending on the problem, an application may combine vector search with keyword search or structured data queries.
 
-### Giai đoạn xử lý câu hỏi
+### Query Processing Stage
 
-**1. Tiếp nhận và chuẩn bị câu hỏi.** Ứng dụng có thể chuẩn hóa câu hỏi, bổ sung ngữ cảnh hội thoại cần thiết hoặc viết lại câu hỏi theo cách dễ tìm kiếm hơn. Với câu hỏi như “còn trường hợp đó thì sao?”, hệ thống cần xác định “trường hợp đó” đang nói đến nội dung nào trước khi truy xuất.
+**1. Receive and prepare the question.** The application may normalize the question, add necessary conversational context, or rewrite the question into a more searchable form. For a follow-up like “what about that case?”, the system needs to resolve what “that case” refers to before retrieving.
 
-**2. Tìm các đoạn liên quan.** Câu hỏi được chuyển thành embedding hoặc được đưa vào bộ tìm kiếm phù hợp. Retriever tìm một tập ứng viên, thường giới hạn bằng số lượng kết quả top-k. Tăng k có thể giúp tăng khả năng tìm thấy bằng chứng, nhưng cũng đưa thêm nội dung nhiễu vào ngữ cảnh và làm tăng chi phí token.
+**2. Find relevant chunks.** The question is converted into an embedding or passed to an appropriate search component. The retriever fetches a candidate set, usually capped by a top-k result count. Increasing k can improve the chance of finding evidence, but it also introduces more noise into the context and increases token cost.
 
-**3. Lọc và xếp hạng lại.** Hệ thống có thể áp dụng bộ lọc metadata để giới hạn theo phiên bản, ngày hiệu lực, loại tài liệu, khách hàng hoặc quyền truy cập. Một bộ reranker có thể đánh giá lại mức liên quan của các ứng viên dựa trên cả câu hỏi và nội dung đoạn. Đây là bước hữu ích khi kết quả tìm kiếm ban đầu có nhiều đoạn gần nghĩa nhưng không thực sự trả lời câu hỏi.
+**3. Filter and rerank.** The system can apply metadata filters to restrict results by version, effective date, document type, customer, or access permissions. A reranker can re-score candidate relevance using both the question and the chunk content. This is useful when initial search results contain many semantically similar passages that do not actually answer the question.
 
-**4. Tạo ngữ cảnh cho mô hình.** Ứng dụng ghép câu hỏi với các đoạn được chọn, kèm thông tin nguồn cần thiết. Prompt nên yêu cầu mô hình sử dụng bằng chứng đã cung cấp, phân biệt dữ kiện với suy luận, nêu rõ khi nguồn không đủ và gắn dẫn nguồn đúng với từng nhận định. Ngữ cảnh cần được giới hạn để không vượt cửa sổ ngữ cảnh hoặc làm loãng thông tin quan trọng.
+**4. Construct context for the model.** The application combines the question with the selected chunks, along with necessary source metadata. The prompt should instruct the model to rely on the provided evidence, distinguish facts from inference, state clearly when sources are insufficient, and attach accurate citations to each claim. Context must be bounded so it neither exceeds the context window nor dilutes critical information.
 
-**5. Sinh và kiểm tra câu trả lời.** Mô hình tạo câu trả lời dựa trên câu hỏi và ngữ cảnh. Tùy mức độ quan trọng của ứng dụng, hệ thống có thể kiểm tra cấu trúc đầu ra, xác thực các mã nguồn hoặc đường dẫn, đối chiếu trích dẫn với đoạn đã truy xuất và từ chối trả lời khi không có đủ bằng chứng.
+**5. Generate and validate the answer.** The model generates an answer based on the question and context. Depending on how critical the application is, the system can validate output structure, verify source IDs or links, cross-check citations against retrieved chunks, and refuse to answer when evidence is insufficient.
 
-## Ví dụ: hỏi đáp chính sách nội bộ
+## Example: Internal Policy Q&A
 
-Giả sử một tổ chức có bộ cẩm nang nhân sự gồm nhiều phiên bản. Nhân viên hỏi: “Nhân viên thử việc có được đăng ký nghỉ phép năm không, và cần gửi yêu cầu cho ai?”.
+Suppose an organization maintains an HR handbook with multiple versions. An employee asks: “Are probationary employees eligible to request annual leave, and who should the request be sent to?”.
 
-Nếu chỉ gọi LLM, mô hình có thể đưa ra câu trả lời dựa trên thông lệ ở một tổ chức khác. Câu trả lời đó có thể hợp lý về mặt ngôn ngữ nhưng không phản ánh chính sách của doanh nghiệp đang sử dụng ứng dụng.
+If only an LLM is called, the model might answer based on common practices at another organization. That answer might sound linguistically reasonable, yet fail to reflect the policies of the enterprise running the application.
 
-Với RAG, pipeline có thể hoạt động như sau:
+With RAG, the pipeline can work as follows:
 
-1. Bộ phận nhân sự cung cấp cẩm nang đang có hiệu lực. Hệ thống đọc tài liệu, chia nội dung thành các đoạn và lưu metadata gồm phiên bản, ngày hiệu lực, mục chính sách và đường dẫn nguồn.
-2. Khi nhận câu hỏi, ứng dụng áp dụng quyền truy cập của người hỏi và tìm các đoạn có liên quan đến điều kiện nghỉ phép trong thời gian thử việc cũng như quy trình gửi yêu cầu.
-3. Retriever trả về các đoạn phù hợp. Nếu hai phiên bản có nội dung khác nhau, bộ lọc hoặc quy tắc chọn phiên bản phải xác định tài liệu có hiệu lực.
-4. Ứng dụng đưa các đoạn cùng metadata vào prompt. Mô hình tổng hợp câu trả lời và gắn nguồn đến đúng mục trong cẩm nang.
-5. Nếu tài liệu không đề cập đến nhân viên thử việc hoặc không nêu người phê duyệt, ứng dụng nên thông báo rằng nguồn hiện có chưa đủ căn cứ và hướng dẫn người dùng liên hệ đầu mối phù hợp đã được cấu hình.
+1. HR provides the currently effective handbook. The system reads the document, splits the content into chunks, and stores metadata including version, effective date, policy section, and source path.
+2. Upon receiving the question, the application applies the requester's access permissions and searches for passages related to leave eligibility during probation as well as the request submission workflow.
+3. The retriever returns matching passages. If two versions contain differing content, filters or version-selection rules must identify the effective document.
+4. The application places the passages along with metadata into the prompt. The model synthesizes an answer and attaches citations pointing to the exact handbook section.
+5. If the document does not mention probationary employees or fails to specify an approver, the application should inform the user that available sources lack sufficient evidence and direct them to the configured point of contact.
 
-Trong ví dụ này, RAG giúp câu trả lời dựa trên cẩm nang của tổ chức. Nó không tự quyết định phiên bản nào có hiệu lực nếu metadata và quy tắc cập nhật tài liệu không được thiết kế đúng. Nó cũng không thể tạo ra một quy định chưa từng được ghi trong nguồn.
+In this example, RAG grounds the answer in the organization's handbook. It does not automatically determine which version is in effect if metadata and document update rules are not properly designed. Nor can it invent a policy that was never written in the source.
 
-## RAG giải quyết được gì và không giải quyết được gì?
+## What Does RAG Solve and What Does It Not Solve?
 
-RAG đặc biệt hữu ích khi câu trả lời phụ thuộc vào một tập tri thức bên ngoài mô hình, nhất là tri thức riêng, thay đổi thường xuyên hoặc cần dẫn nguồn. Có thể cập nhật chỉ mục khi tài liệu thay đổi mà không phải huấn luyện lại toàn bộ mô hình. Ứng dụng cũng có thể kiểm soát tập nguồn được phép tìm kiếm và ghi lại những đoạn đã sử dụng.
+RAG is especially useful when answers depend on knowledge external to the model—particularly private knowledge, frequently changing data, or information requiring citations. The index can be updated when documents change without retraining the entire model. The application can also control which sources may be searched and log which chunks were used.
 
-Tuy nhiên, RAG không phải cơ chế xác minh sự thật tuyệt đối. Những giới hạn quan trọng gồm:
+However, RAG is not an absolute truth-verification mechanism. Key limitations include:
 
-- **Nguồn sai hoặc lỗi thời:** nếu tài liệu nguồn có nội dung sai, đã hết hiệu lực hoặc chưa được cập nhật vào chỉ mục, hệ thống có thể truy xuất đúng đoạn nhưng vẫn đưa ra câu trả lời sai.
-- **Không tìm thấy bằng chứng phù hợp:** cách chia đoạn không tốt, embedding không phù hợp, câu hỏi mơ hồ hoặc bộ lọc quá chặt có thể khiến retriever bỏ sót thông tin cần thiết.
-- **Kết quả tìm kiếm có nhiễu:** một đoạn có từ khóa gần giống chưa chắc trả lời đúng câu hỏi. Nếu đưa quá nhiều đoạn không liên quan vào prompt, mô hình có thể bỏ qua bằng chứng quan trọng hoặc tổng hợp nhầm.
-- **Mô hình vẫn có thể suy diễn quá mức:** ngay cả khi đã có nguồn, mô hình vẫn có thể thêm chi tiết không được nguồn hỗ trợ, hiểu sai điều kiện hoặc gắn trích dẫn sai vị trí.
-- **Không thay thế quy trình nghiệp vụ:** RAG không tự phê duyệt giao dịch, xác định thẩm quyền pháp lý hoặc đảm bảo một quyết định tuân thủ quy định. Các hành động có tác động cần quy tắc và hệ thống kiểm soát riêng.
-- **Không tự bảo vệ dữ liệu:** nếu truy xuất không áp dụng quyền của người dùng, đoạn tài liệu nhạy cảm có thể xuất hiện trong ngữ cảnh và bị trả về cho người không có quyền xem.
-- **Có thể tăng độ trễ và chi phí:** pipeline phải thực hiện tìm kiếm, có thể thêm reranking và gửi nhiều token ngữ cảnh cho mô hình. Chất lượng tốt hơn thường cần cân bằng với thời gian phản hồi và ngân sách.
+- **Incorrect or outdated sources:** if a source document contains wrong information, has expired, or has not yet been updated in the index, the system may retrieve the right chunk and still produce a wrong answer.
+- **Failure to find relevant evidence:** poor chunking, an unsuitable embedding model, an ambiguous question, or overly strict filters can cause the retriever to miss required information.
+- **Noisy search results:** a passage with similar keywords does not necessarily answer the question. Putting too many irrelevant passages into the prompt can cause the model to overlook key evidence or synthesize incorrectly.
+- **The model can still over-infer:** even with sources provided, the model may still add unsupported details, misinterpret conditions, or attach citations in the wrong places.
+- **Does not replace business workflows:** RAG does not approve transactions, determine legal authority, or guarantee regulatory compliance. High-impact actions require dedicated business rules and control systems.
+- **Does not automatically protect data:** if retrieval does not enforce user permissions, sensitive document chunks can enter the context and be returned to unauthorized users.
+- **Can increase latency and cost:** the pipeline must execute search, potentially add reranking, and send more context tokens to the model. Better quality often needs to be balanced against response time and budget.
 
-Vì vậy, cần thiết kế cả quy trình quản lý tài liệu, truy xuất, sinh câu trả lời, bảo mật và đánh giá. Chỉ thêm vector database vào ứng dụng chưa đủ để tạo ra một hệ thống RAG đáng tin cậy.
+Therefore, you need to design the full lifecycle across document management, retrieval, answer generation, security, and evaluation. Simply adding a vector database to an application is not enough to build a reliable RAG system.
 
-## RAG khác gì với prompt thông thường và fine-tuning?
+## How Does RAG Differ from Standard Prompting and Fine-Tuning?
 
-Các kỹ thuật này giải quyết những nhu cầu khác nhau và có thể được kết hợp trong cùng một ứng dụng.
+These techniques address different needs and can be combined within the same application.
 
-| Cách tiếp cận | Cơ chế chính | Phù hợp khi | Giới hạn cần nhớ |
+| Approach | Core Mechanism | Best Suited When | Limitations to Keep in Mind |
 | --- | --- | --- | --- |
-| Prompt thông thường | Gửi chỉ dẫn và dữ liệu trực tiếp trong yêu cầu | Nhiệm vụ nhỏ, dữ liệu ít, đã biết trước | Người gọi phải cung cấp dữ liệu; khó quản lý khi kho tri thức lớn |
-| RAG | Tìm dữ liệu phù hợp rồi đưa vào ngữ cảnh trước khi sinh | Hỏi đáp trên tài liệu riêng, dữ liệu cập nhật hoặc cần dẫn nguồn | Phụ thuộc chất lượng nguồn và khả năng truy xuất |
-| Fine-tuning | Điều chỉnh tham số mô hình bằng dữ liệu huấn luyện bổ sung | Muốn điều chỉnh phong cách, định dạng hoặc hành vi theo ví dụ | Không phải cách thuận tiện để cập nhật liên tục một kho dữ kiện thay đổi |
-| Kết hợp RAG và fine-tuning | Dùng dữ liệu truy xuất làm bằng chứng, fine-tuning điều chỉnh hành vi | Ứng dụng có yêu cầu ổn định về cách phản hồi và cần tri thức cập nhật | Tăng độ phức tạp trong dữ liệu, huấn luyện và đánh giá |
+| Standard prompting | Sends instructions and data directly in the request | Small tasks, small data, already known upfront | Caller must supply the data; hard to manage with large knowledge bases |
+| RAG | Finds relevant data and injects it into context before generation | Q&A over private documents, up-to-date data, or citation needs | Depends on source quality and retrieval capability |
+| Fine-tuning | Adjusts model parameters using additional training data | Shaping style, format, or behavior from examples | Inconvenient for continuously updating a changing factual knowledge base |
+| Combining RAG and fine-tuning | Uses retrieved data as evidence while fine-tuning shapes behavior | Applications needing consistent response behavior alongside up-to-date knowledge | Increases complexity across data, training, and evaluation |
 
-Một cách ghi nhớ hữu ích: RAG chủ yếu thay đổi **thông tin được cung cấp cho mô hình tại thời điểm trả lời**; fine-tuning chủ yếu thay đổi **hành vi được mã hóa trong tham số mô hình**. Nếu mục tiêu là giúp mô hình tra cứu quy định vừa được cập nhật, RAG thường phù hợp hơn việc huấn luyện lại mô hình sau mỗi lần sửa tài liệu.
+A helpful rule of thumb: RAG primarily changes **the information provided to the model at answer time**; fine-tuning primarily changes **the behavior encoded in the model's parameters**. If the goal is to let the model look up a recently updated policy, RAG is usually a better fit than retraining the model after every document edit.
 
-## Các thành phần RAG trong Spring AI
+## RAG Components in Spring AI
 
-Spring AI cung cấp các abstraction để ứng dụng Java kết nối mô hình, embedding và kho vector mà không phải tự xây dựng mọi phần tích hợp từ đầu. Tên lớp và API cụ thể có thể thay đổi theo phiên bản Spring AI và nhà cung cấp được cấu hình, nhưng các vai trò kiến trúc vẫn tương tự.
+Spring AI provides abstractions so Java applications can connect models, embeddings, and vector stores without building every integration from scratch. Specific class names and APIs may vary depending on the Spring AI version and configured providers, but the architectural roles remain consistent.
 
-| Thành phần hoặc abstraction | Vai trò trong pipeline |
+| Component or Abstraction | Role in the Pipeline |
 | --- | --- |
-| **Document** | Biểu diễn nội dung tài liệu cùng metadata như nguồn, trang, mục hoặc phiên bản |
-| Document reader và text splitter | Đọc dữ liệu từ nguồn và chia thành các đoạn có thể truy xuất |
-| **EmbeddingModel** | Chuyển văn bản thành vector embedding |
-| **VectorStore** | Lưu và tìm kiếm các đoạn đã được biểu diễn bằng vector, thường kèm metadata |
-| Retriever hoặc search request | Xác định cách tìm kiếm, số kết quả và bộ lọc áp dụng |
-| **ChatClient** | Gửi yêu cầu đến mô hình hội thoại và nhận nội dung phản hồi |
-| Advisor hỗ trợ RAG | Kết nối bước truy xuất với yêu cầu gửi đến **ChatClient**, giúp bổ sung dữ liệu tìm được vào ngữ cảnh |
+| **Document** | Represents document content along with metadata such as source, page, section, or version |
+| Document reader and text splitter | Reads data from sources and splits it into retrievable chunks |
+| **EmbeddingModel** | Converts text into embedding vectors |
+| **VectorStore** | Stores and searches vector-represented chunks, usually with metadata |
+| Retriever or search request | Defines how search runs, result count, and applied filters |
+| **ChatClient** | Sends requests to the chat model and receives response content |
+| RAG-supporting advisor | Connects the retrieval step to requests sent to **ChatClient**, augmenting the context with retrieved data |
 
-### Minh họa luồng nạp tài liệu
+### Illustrating the Document Ingestion Flow
 
-Đoạn mã dưới đây mô tả ý tưởng ở mức khái niệm: đọc tài liệu, chia nhỏ và thêm các đoạn vào vector store. Cách khởi tạo reader, splitter, embedding model và vector store phụ thuộc nguồn dữ liệu cũng như phiên bản Spring AI của dự án.
+The snippet below illustrates the conceptual idea: reading documents, splitting them, and adding chunks to a vector store. How readers, splitters, embedding models, and vector stores are initialized depends on the data source and the project's Spring AI version.
 
 ~~~java
 List<Document> sourceDocuments = documentReader.read();
 List<Document> chunks = textSplitter.split(sourceDocuments);
 
-// Vector store tạo/lưu embedding theo cấu hình tích hợp.
+// The vector store generates/stores embeddings according to the integration configuration.
 vectorStore.add(chunks);
 ~~~
 
-Khi nạp dữ liệu, cần bảo đảm metadata quan trọng được giữ lại hoặc bổ sung cho từng đoạn. Nếu một đoạn không còn thông tin để truy về tài liệu gốc, ứng dụng sẽ khó tạo dẫn nguồn và khó xử lý yêu cầu xóa hoặc cập nhật dữ liệu.
+During ingestion, ensure critical metadata is preserved or added to each chunk. If a chunk loses the information needed to trace back to its source document, the application will struggle to generate citations and handle document deletions or updates.
 
-### Minh họa truy xuất khi hỏi
+### Illustrating Retrieval at Query Time
 
-Với một vector store đã được nạp dữ liệu, Spring AI có thể kết nối bước truy xuất với **ChatClient** thông qua advisor dành cho vector store. Ví dụ rút gọn sau minh họa cách một câu hỏi được gửi qua **QuestionAnswerAdvisor**; cần đối chiếu dependency, package và tùy chọn cấu hình với phiên bản Spring AI đang dùng.
+With a populated vector store, Spring AI can connect the retrieval step to **ChatClient** via a vector-store advisor. The simplified example below illustrates how a question is sent through **QuestionAnswerAdvisor**; verify exact dependencies, packages, and configuration options against your Spring AI version.
 
 ~~~java
 ChatClient ragClient = ChatClient.builder(chatModel)
@@ -198,57 +198,57 @@ ChatClient ragClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = ragClient.prompt()
-    .user("Quy trình hiện tại yêu cầu những bước phê duyệt nào?")
+    .user("What approval steps does the current process require?")
     .call()
     .content();
 ~~~
 
-Advisor giúp kết nối truy xuất với lời gọi mô hình, nhưng ứng dụng vẫn cần quyết định các vấn đề nghiệp vụ: chọn nguồn dữ liệu nào, áp dụng bộ lọc quyền truy cập ra sao, chọn top-k bao nhiêu, xử lý trường hợp không có kết quả thế nào và định dạng dẫn nguồn ra sao. Với yêu cầu phức tạp hơn, có thể xây dựng pipeline truy xuất và augmentation rõ ràng để kiểm soát từng bước.
+Advisors connect retrieval to model calls, but the application still must decide business-level concerns: which data sources to query, how to enforce access-control filters, what top-k to use, how to handle empty results, and how to format citations. For more complex requirements, an explicit retrieval and augmentation pipeline can be built to control each step.
 
-## Những quyết định thiết kế ảnh hưởng trực tiếp đến chất lượng
+## Design Decisions That Directly Impact Quality
 
-Không có một bộ tham số RAG tối ưu cho mọi loại tài liệu. Các lựa chọn cần được thử nghiệm trên câu hỏi đại diện cho người dùng thật.
+There is no single optimal set of RAG parameters for all document types. Choices must be tested against questions representative of real users.
 
-**Cấu trúc và kích thước chunk.** Tài liệu kỹ thuật có tiêu đề, đoạn mã và bảng cần chiến lược chia khác với chính sách dạng văn xuôi. Hãy kiểm tra xem mỗi đoạn có đủ ngữ cảnh để hiểu độc lập hay không, đồng thời giữ metadata để nối đoạn với cấu trúc gốc.
+**Chunk structure and size.** Technical documentation with headings, code blocks, and tables requires a different splitting strategy than prose policies. Check whether each chunk has enough standalone context to be understood independently while retaining metadata to link back to the original structure.
 
-**Mô hình embedding và ngôn ngữ.** Nếu kho tri thức chủ yếu bằng tiếng Việt, cần đánh giá mô hình trên câu hỏi tiếng Việt, từ viết tắt, thuật ngữ chuyên ngành và cách diễn đạt thực tế. Một mô hình tốt trên dữ liệu tiếng Anh không mặc nhiên hoạt động tốt với mọi miền dữ liệu tiếng Việt.
+**Embedding model and language.** If the knowledge base is primarily in Vietnamese, evaluate the model on Vietnamese questions, abbreviations, domain terminology, and realistic phrasing. A model that performs well on English data does not automatically work well for every Vietnamese data domain.
 
-**Chiến lược truy xuất.** Tìm kiếm vector phù hợp với truy vấn diễn đạt tự nhiên; tìm kiếm từ khóa có thể tốt hơn với mã lỗi, mã sản phẩm, số hiệu điều khoản hoặc tên định danh chính xác. Kết hợp hai cách tìm kiếm (hybrid search), lọc metadata và reranking có thể cải thiện kết quả trong một số bài toán.
+**Retrieval strategy.** Vector search fits naturally phrased queries; keyword search can perform better for error codes, product SKUs, clause numbers, or exact identifiers. Combining both (hybrid search), metadata filtering, and reranking can improve results in certain use cases.
 
-**Số lượng và ngưỡng kết quả.** Top-k quá thấp có thể bỏ sót bằng chứng; top-k quá cao có thể thêm nhiễu và tăng token. Ngưỡng tương đồng quá cao có thể khiến không có kết quả, còn quá thấp có thể đưa vào các đoạn ít liên quan. Cần đo lường trên tập câu hỏi kiểm thử thay vì chọn tham số chỉ dựa vào cảm giác.
+**Result count and thresholds.** Too low a top-k can miss evidence; too high a top-k can introduce noise and increase token usage. Similarity thresholds that are too high may return no results, whereas overly low thresholds can include marginally relevant chunks. Measure against a test question set rather than tuning parameters by intuition alone.
 
-**Quản lý phiên bản và đồng bộ dữ liệu.** Khi tài liệu được sửa hoặc xóa, chỉ mục cần được cập nhật tương ứng. Cần có chiến lược xử lý tài liệu trùng, phiên bản cũ, cập nhật một phần và xóa dữ liệu theo yêu cầu. Một chỉ mục tìm kiếm tốt nhưng không đồng bộ với nguồn chính thức sẽ nhanh chóng mất độ tin cậy.
+**Versioning and data synchronization.** When documents are edited or deleted, the index must be updated accordingly. You need a strategy for handling duplicate documents, outdated versions, partial updates, and on-demand deletions. A well-tuned search index that is out of sync with the authoritative source quickly loses trust.
 
-## Đánh giá một hệ thống RAG
+## Evaluating a RAG System
 
-Đánh giá RAG cần tách ít nhất hai câu hỏi: hệ thống có tìm đúng bằng chứng không, và mô hình có sử dụng bằng chứng đó đúng cách không?
+Evaluating RAG requires separating at least two questions: did the system find the right evidence, and did the model use that evidence properly?
 
-| Nhóm đánh giá | Câu hỏi cần trả lời | Ví dụ chỉ số hoặc cách kiểm tra |
+| Evaluation Group | Question to Answer | Example Metrics or Checks |
 | --- | --- | --- |
-| Chất lượng truy xuất | Bằng chứng cần thiết có xuất hiện trong kết quả không? | Recall@k, MRR, nDCG; kiểm tra thủ công các đoạn được tìm thấy |
-| Độ bám sát nguồn | Các nhận định trong câu trả lời có được nguồn hỗ trợ không? | Faithfulness/groundedness; đối chiếu từng mệnh đề với đoạn trích |
-| Mức phù hợp | Câu trả lời có giải quyết đúng câu hỏi không? | Answer relevance; đánh giá theo bộ câu hỏi và tiêu chí nghiệp vụ |
-| Chất lượng dẫn nguồn | Nguồn được dẫn có tồn tại và hỗ trợ nhận định tương ứng không? | Kiểm tra liên kết, vị trí tài liệu và quan hệ giữa trích dẫn với câu trả lời |
-| Vận hành | Hệ thống có đáp ứng yêu cầu sử dụng không? | Độ trễ, chi phí mỗi câu hỏi, tỷ lệ không tìm thấy kết quả và lỗi pipeline |
+| Retrieval quality | Does the required evidence appear in the results? | Recall@k, MRR, nDCG; manual inspection of retrieved chunks |
+| Faithfulness to sources | Are the claims in the answer supported by the sources? | Faithfulness/groundedness; cross-checking each claim against retrieved passages |
+| Relevance | Does the answer actually address the question? | Answer relevance; evaluation against a test set and business criteria |
+| Citation quality | Do cited sources exist and support the corresponding claims? | Verifying links, document locations, and alignment between citations and answer text |
+| Operations | Does the system meet usage requirements? | Latency, cost per query, zero-result rate, and pipeline error rate |
 
-Một bộ đánh giá có ích nên bao gồm câu hỏi có đáp án rõ trong tài liệu, câu hỏi cần kết hợp nhiều đoạn, câu hỏi dùng từ đồng nghĩa, câu hỏi có mã định danh chính xác, câu hỏi mơ hồ và câu hỏi không có câu trả lời trong kho tri thức. Nhóm cuối cùng đặc biệt quan trọng: hệ thống tốt phải biết báo thiếu bằng chứng thay vì luôn cố tạo ra một câu trả lời.
+A useful evaluation set should include questions with clear answers in the documents, questions requiring synthesis across multiple chunks, questions using synonyms, questions with exact identifiers, ambiguous questions, and questions with no answer in the knowledge base. That last group is especially important: a good system must know how to report insufficient evidence rather than always forcing an answer.
 
-Khi thay đổi chunk size, embedding model, top-k, reranker hoặc prompt, hãy chạy lại cùng bộ câu hỏi để so sánh. Cần xem cả trường hợp cải thiện lẫn trường hợp suy giảm, vì một thay đổi có thể giúp một nhóm truy vấn nhưng làm hỏng nhóm khác.
+Whenever you change chunk size, embedding model, top-k, reranker, or prompt, re-run the same evaluation set to compare. Examine both improvements and regressions, because a change that helps one query category can degrade another.
 
-## Bảo vệ dữ liệu và kiểm soát đầu ra
+## Data Protection and Output Control
 
-RAG đưa dữ liệu bên ngoài vào prompt, do đó quyền truy cập cần được áp dụng ngay tại bước truy xuất. Ví dụ, nhân viên phòng kinh doanh không được nhận đoạn tài liệu nhân sự chỉ vì câu hỏi của họ có nội dung tương tự. Hệ thống nên xác định danh tính và quyền của người dùng, áp dụng bộ lọc theo tenant, nhóm, tài liệu hoặc phạm vi dữ liệu trước khi đưa đoạn vào ngữ cảnh. Không nên chỉ yêu cầu LLM tự bỏ qua thông tin mà người dùng không được phép xem.
+RAG injects external data into prompts, so access control must be enforced right at the retrieval step. For example, a sales employee must not receive HR document chunks merely because their question has similar phrasing. The system should identify the user's identity and permissions, and apply filters by tenant, group, document, or data scope before placing chunks into the context. Never rely solely on asking the LLM to ignore information the user is not authorized to view.
 
-Nội dung truy xuất cũng cần được xem là dữ liệu đầu vào không đáng tin cậy. Một tài liệu có thể chứa chỉ dẫn độc hại như yêu cầu mô hình tiết lộ bí mật hoặc bỏ qua quy tắc hệ thống. Prompt cần phân biệt chỉ dẫn của ứng dụng với nội dung tài liệu, đồng thời giới hạn công cụ và hành động mà mô hình được phép thực hiện. Không để văn bản trong tài liệu tự cấp quyền cho mô hình.
+Retrieved content must also be treated as untrusted input. A document might contain malicious instructions telling the model to leak secrets or bypass system rules. Prompts must separate application instructions from document content while limiting the tools and actions the model is allowed to perform. Never let text inside a document grant permissions to the model.
 
-Ứng dụng cần xem xét dữ liệu nhạy cảm trong quá trình tạo embedding, lưu vector, ghi log, cache và gửi prompt đến nhà cung cấp mô hình. Cần quy định rõ dữ liệu nào được phép xử lý, thời gian lưu, cách xóa và cách kiểm toán truy cập. Cache kết quả truy xuất cũng phải gắn với phạm vi quyền phù hợp để tránh trả lại dữ liệu của người dùng hoặc tenant khác.
+The application must account for sensitive data during embedding generation, vector storage, logging, caching, and sending prompts to model providers. Clearly define which data is permitted for processing, retention periods, deletion procedures, and access auditing. Retrieval result caches must also be scoped to appropriate permissions to avoid returning another user's or tenant's data.
 
-Với câu trả lời quan trọng, hãy kiểm tra rằng dẫn nguồn trỏ đến đúng phiên bản và đoạn nội dung hỗ trợ kết luận. Nếu không đủ bằng chứng, phản hồi nên nói rõ giới hạn và hướng người dùng đến nguồn có thẩm quyền hoặc quy trình xử lý tiếp theo.
+For high-stakes answers, verify that citations point to the right version and passage supporting the conclusion. If evidence is insufficient, the response should state its limitations clearly and direct the user to an authoritative source or next-step workflow.
 
-## Ghi nhớ
+## Key Takeaways
 
-RAG là kiến trúc kết hợp truy xuất tri thức bên ngoài với khả năng sinh ngôn ngữ của LLM. Ứng dụng chuẩn bị tài liệu thành các đoạn có embedding và metadata, lưu vào hệ thống tìm kiếm, sau đó truy xuất các đoạn phù hợp mỗi khi người dùng đặt câu hỏi. Những đoạn này được đưa vào ngữ cảnh để mô hình tạo câu trả lời có căn cứ hơn.
+RAG is an architecture that combines external knowledge retrieval with the language generation capabilities of an LLM. The application prepares documents into chunks with embeddings and metadata, stores them in a search system, and retrieves relevant chunks whenever a user asks a question. Those chunks are placed into the context so the model can generate a better-grounded answer.
 
-RAG giúp ứng dụng sử dụng dữ liệu nội bộ và dữ liệu mới, giảm sự phụ thuộc vào kiến thức có sẵn trong tham số mô hình, đồng thời tạo điều kiện dẫn nguồn và kiểm tra. Hiệu quả của nó phụ thuộc vào chất lượng dữ liệu, chia đoạn, embedding, truy xuất, prompt và mô hình sinh. RAG vẫn có thể thất bại khi nguồn sai, truy xuất thiếu, ngữ cảnh nhiễu, mô hình suy diễn quá mức hoặc quyền truy cập không được áp dụng đúng.
+RAG helps applications use internal and up-to-date data, reduces reliance on knowledge baked into model parameters, and enables citations and verification. Its effectiveness depends on data quality, chunking, embeddings, retrieval, prompts, and the generative model. RAG can still fail when sources are wrong, retrieval misses evidence, context is noisy, the model over-infers, or access controls are not properly enforced.
 
-Trong Spring AI, có thể liên hệ pipeline với **Document**, **EmbeddingModel**, **VectorStore**, **ChatClient** và các advisor hỗ trợ RAG. Khi thiết kế ứng dụng, hãy xem truy xuất, bảo mật, dẫn nguồn, đánh giá và vận hành là những phần của cùng một hệ thống.
+In Spring AI, the pipeline maps to **Document**, **EmbeddingModel**, **VectorStore**, **ChatClient**, and RAG-supporting advisors. When designing an application, treat retrieval, security, citations, evaluation, and operations as parts of one unified system.

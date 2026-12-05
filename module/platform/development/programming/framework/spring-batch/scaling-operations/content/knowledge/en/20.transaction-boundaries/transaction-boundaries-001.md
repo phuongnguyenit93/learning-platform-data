@@ -1,119 +1,119 @@
-# Transaction của chunk local trong Spring Batch
+# Local Chunk Transactions in Spring Batch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Tuy nhiên, tăng concurrency trước khi hiểu transaction rất dễ dẫn tới tình trạng **job báo lỗi nhưng một phần dữ liệu đã được ghi**, **retry tạo tác dụng phụ trùng lặp**, hoặc **restart bỏ sót bản ghi**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large datasets using multi-threaded steps, parallel steps, partitioning, and distributed models. However, increasing concurrency before understanding transactions easily leads to situations where **a job reports failure while partial data has already been written**, **retries produce duplicate side effects**, or **restarts skip records**.
 
-Bài này thuộc chương **Transaction boundary** và tập trung vào **transaction của chunk local**: một chunk xử lý trong cùng ứng dụng/JVM, được Spring Batch điều phối bằng transaction manager đã gắn với step. Từ đó ta phân tích điều gì thay đổi khi nhiều chunk đồng thời chạy cục bộ và khi chuyển sang các kiến trúc mở rộng khác.
+This lesson belongs to the **Transaction boundary** chapter and focuses on **local chunk transactions**: a chunk processed within the same application/JVM, coordinated by Spring Batch using the transaction manager attached to the step. From there, we analyze what changes when multiple chunks run concurrently locally and when moving to other scaling architectures.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Xác định thời điểm bắt đầu, commit và rollback transaction của một chunk; phân biệt transaction của chunk với phạm vi toàn step/job.
-- Giải thích khác biệt giữa **ranh giới transaction trong Spring Batch** và **khả năng rollback thực tế của nguồn/đích**.
-- Dự đoán trạng thái dữ liệu sau lỗi, retry, skip và restart, kể cả khi các chunk hoàn thành khác thứ tự.
-- Cấu hình chunk transaction bằng Spring Batch 5.x, biết tác động của isolation, timeout và propagation.
-- Đo contention, deadlock, thời gian commit và chọn chunk size/concurrency theo tài nguyên thực tế.
+- Identify when a chunk transaction starts, commits, and rolls back; distinguish a chunk transaction from the entire step/job scope.
+- Explain the difference between **the transaction boundary in Spring Batch** and **the actual rollback capability of sources/targets**.
+- Predict data state after errors, retries, skips, and restarts, even when chunks complete out of order.
+- Configure chunk transactions in Spring Batch 5.x, understanding the impact of isolation, timeout, and propagation.
+- Measure contention, deadlocks, and commit duration, and choose chunk size/concurrency based on actual resources.
 
-> **Phạm vi:** “Local” ở đây nghĩa là các tác vụ chunk chạy trong một JVM. Nó **không mặc nhiên có nghĩa** tất cả hệ thống tham gia đều nằm trong một transaction ACID. Một local step vẫn có thể gọi API, đọc file, ghi message hoặc truy cập nhiều cơ sở dữ liệu.
+> **Scope:** “Local” here means chunk operations run within a single JVM. It **does not automatically mean** all participating systems are inside a single ACID transaction. A local step can still call APIs, read files, publish messages, or access multiple databases.
 
-## 2. Transaction boundary nằm ở đâu?
+## 2. Where Does the Transaction Boundary Lie?
 
-### 2.1. Khối công việc của một chunk
+### 2.1. The Unit of Work of a Chunk
 
-Với một chunk-oriented step có commit interval là 100, luồng ý niệm thường như sau:
+For a chunk-oriented step with a commit interval of 100, the conceptual flow is typically as follows:
 
-1. Step mở transaction thông qua `PlatformTransactionManager` được cấu hình.
-2. `ItemReader` lấy các item của chunk; `ItemProcessor` xử lý hoặc lọc từng item.
-3. `ItemWriter` ghi tập kết quả của chunk.
-4. Các thành phần `ItemStream` thích hợp cập nhật trạng thái checkpoint, và Spring Batch cập nhật metadata liên quan tới chunk.
-5. Nếu toàn bộ phần việc bắt buộc trong transaction thành công, Spring Batch commit; nếu lỗi yêu cầu rollback, transaction rollback và xử lý tiếp theo tùy chính sách lỗi.
+1. The step opens a transaction via the configured `PlatformTransactionManager`.
+2. `ItemReader` retrieves the items for the chunk; `ItemProcessor` processes or filters each item.
+3. `ItemWriter` writes the resulting set of the chunk.
+4. Eligible `ItemStream` components update checkpoint state, and Spring Batch updates chunk-related metadata.
+5. If all required work inside the transaction succeeds, Spring Batch commits; if an error requires rollback, the transaction rolls back and subsequent handling depends on the error policy.
 
 ```mermaid
 flowchart TB
-    A["Bắt đầu transaction của chunk"] --> B["read() nhiều item"]
-    B --> C["process() từng item"]
-    C --> D["write() kết quả của chunk"]
-    D --> E["Cập nhật trạng thái / checkpoint phù hợp"]
-    E --> F{"Thành công?"}
-    F -- "Có" --> G["COMMIT chunk"]
-    F -- "Không" --> H["ROLLBACK chunk"]
-    G --> I["Chunk kế tiếp"]
-    H --> J["Retry / skip / fail theo cấu hình"]
+    A["Begin chunk transaction"] --> B["read() multiple items"]
+    B --> C["process() each item"]
+    C --> D["write() chunk results"]
+    D --> E["Update appropriate state / checkpoint"]
+    E --> F{"Succeeded?"}
+    F -- "Yes" --> G["COMMIT chunk"]
+    F -- "No" --> H["ROLLBACK chunk"]
+    G --> I["Next chunk"]
+    H --> J["Retry / skip / fail per configuration"]
 ```
 
-Đây là **mô hình logic** của chunk thành công. Khi bật fault tolerance, Spring Batch có thể chạy lại các thao tác, phân tách xử lý lỗi và kiểm soát rollback theo cấu hình. Việc gọi `read()` bên trong transaction cũng **không** bảo đảm thao tác đọc có thể được hoàn tác đối với mọi loại reader.
+This is the **logical model** of a successful chunk. When fault tolerance is enabled, Spring Batch can re-run operations, isolate error handling, and control rollbacks according to configuration. Calling `read()` inside a transaction also does **not** guarantee that the read operation can be undone for every type of reader.
 
-### 2.2. Transaction của chunk khác transaction của job
+### 2.2. Chunk Transactions Differ from Job Transactions
 
-Giả sử một step xử lý 1.000 item và cấu hình `chunk(100, transactionManager)`, không có item bị lọc hoặc skip:
+Suppose a step processes 1,000 items and is configured with `chunk(100, transactionManager)`, with no items filtered or skipped:
 
-| Đơn vị | Phạm vi | Có transaction riêng? |
+| Unit | Scope | Has its own transaction? |
 | --- | --- | --- |
-| Job | Điều phối các step từ đầu đến cuối | Không có một transaction DB chung mặc định bao trùm toàn job |
-| Step | Chạy một tập chunk và lưu tiến độ | Không có một transaction chung mặc định bao trùm mọi chunk |
-| Chunk 1 | Item 1–100 | Có: transaction T1 |
-| Chunk 2 | Item 101–200 | Có: transaction T2 |
+| Job | Coordinates steps from start to finish | No default single DB transaction spanning the entire job |
+| Step | Executes a set of chunks and persists progress | No default single transaction spanning all chunks |
+| Chunk 1 | Items 1–100 | Yes: transaction T1 |
+| Chunk 2 | Items 101–200 | Yes: transaction T2 |
 | … | … | … |
-| Chunk 10 | Item 901–1.000 | Có: transaction T10 |
+| Chunk 10 | Items 901–1,000 | Yes: transaction T10 |
 
-Nếu T1–T4 đã commit và T5 rollback khiến step thất bại, kết quả của T1–T4 **không tự động bị hoàn tác**. Đó là hành vi thiết kế bình thường của batch processing. Khi restart, hệ thống phải tiếp tục một cách đúng đắn dựa trên dữ liệu đã commit và trạng thái lưu được.
+If T1–T4 have committed and T5 rolls back causing the step to fail, the results of T1–T4 **are not automatically undone**. That is the normal design behavior of batch processing. On restart, the system must resume correctly based on committed data and persisted state.
 
-Một transaction có thể chứa nhiều câu SQL và tác động tới nhiều bảng **trong cùng tài nguyên transaction**. Tuy vậy, không nên suy ra rằng “mọi lệnh gọi trong read/process/write đều thuộc một transaction ACID duy nhất” nếu chúng dùng những tài nguyên độc lập.
+A transaction can contain multiple SQL statements and affect multiple tables **within the same transactional resource**. However, you should not infer that “every call inside read/process/write belongs to a single ACID transaction” if they use independent resources.
 
-### 2.3. Vì sao commit theo chunk?
+### 2.3. Why Commit by Chunk?
 
-Đặt commit interval quá nhỏ thường làm tăng số lần commit và overhead; đặt quá lớn có thể kéo dài thời gian giữ lock, tăng lượng dữ liệu rollback và áp lực bộ nhớ.
+Setting the commit interval too small generally increases the number of commits and overhead; setting it too large can prolong lock retention, increase the amount of data to roll back, and raise memory pressure.
 
-Ví dụ 1 triệu item:
+Example with 1 million items:
 
-| Chunk size | Số chunk xấp xỉ | Đánh đổi chính |
+| Chunk size | Approximate number of chunks | Main trade-off |
 | ---: | ---: | --- |
-| 20 | 50.000 | Transaction ngắn nhưng chi phí commit/metadata có thể cao |
-| 200 | 5.000 | Cân bằng tùy workload |
-| 2.000 | 500 | Ít commit hơn nhưng transaction dài và rollback đắt hơn |
+| 20 | 50,000 | Short transactions, but commit/metadata overhead can be high |
+| 200 | 5,000 | Balanced depending on workload |
+| 2,000 | 500 | Fewer commits, but longer transactions and more expensive rollbacks |
 
-Các con số giả định không có lọc, skip hoặc thay đổi kích thước chunk. **Không có chunk size tối ưu cố định**: phải đo bằng dữ liệu, DB, query và mức song song thực tế.
+These numbers assume no filtering, skipping, or dynamic chunk size changes. **There is no fixed optimal chunk size**: it must be measured against actual data, DB, queries, and concurrency level.
 
-## 3. Điều gì thật sự được commit/rollback?
+## 3. What Actually Gets Committed/Rolled Back?
 
-Câu hỏi quan trọng nhất không phải “writer có chạy trong chunk không?”, mà là **“tài nguyên writer sử dụng có tham gia transaction do step mở không?”**
+The most important question is not “does the writer run inside a chunk?”, but **“does the resource used by the writer participate in the transaction opened by the step?”**
 
-### 3.1. Cùng một relational database và transaction manager
+### 3.1. Same Relational Database and Transaction Manager
 
-Với một JDBC writer sử dụng cùng `DataSource`/transaction manager phù hợp với step, các lệnh ghi SQL trong transaction có thể được commit hoặc rollback cùng nhau.
+With a JDBC writer using the same `DataSource`/transaction manager matching the step, SQL writes within the transaction can be committed or rolled back together.
 
-Ví dụ chunk cập nhật 100 bản ghi vào một database:
+Example: a chunk updates 100 records in a single database:
 
-- 99 câu cập nhật thành công; câu thứ 100 lỗi, lỗi không bị skip hoặc retry thành công.
-- Khi transaction rollback, 99 câu cập nhật trước đó cũng bị rollback **nếu thực sự cùng tham gia transaction**.
-- Những chunk đã commit trước đó vẫn tồn tại trong DB.
+- 99 updates succeed; the 100th fails, and the error is neither skipped nor retried successfully.
+- When the transaction rolls back, the previous 99 updates are also rolled back **if they truly participate in the same transaction**.
+- Previously committed chunks remain in the DB.
 
-Đây là trường hợp phù hợp để tận dụng tính atomic của transaction DB. Nếu reader cũng đọc từ DB đó, việc đọc lại dữ liệu và quản lý cursor/checkpoint vẫn cần xét riêng.
+This is the ideal case for leveraging DB transaction atomicity. If the reader also reads from that DB, re-reading data and managing cursor/checkpoint state still need separate consideration.
 
-### 3.2. Nhiều DB hoặc transaction manager không đồng nhất
+### 3.2. Multiple DBs or Mismatched Transaction Managers
 
-Một chunk dùng `DataSourceTransactionManager` cho DB A nhưng processor hoặc writer lại dùng connection DB B không được enlist vào transaction A. Khi T1 rollback, thao tác đã commit riêng ở DB B **không nhất thiết rollback**.
+A chunk uses `DataSourceTransactionManager` for DB A, while the processor or writer uses a DB B connection not enlisted in transaction A. When T1 rolls back, operations committed separately on DB B **do not necessarily roll back**.
 
-Tương tự, `@Transactional(propagation = REQUIRES_NEW)` ở một service con có thể mở transaction độc lập, commit trước outer chunk transaction. Nếu chunk rollback sau đó, transaction con đã commit vẫn còn. `REQUIRES_NEW` không phải cách làm “an toàn hơn” cho mọi writer; nó thay đổi ranh giới commit.
+Similarly, `@Transactional(propagation = REQUIRES_NEW)` on a sub-service can open an independent transaction that commits before the outer chunk transaction. If the chunk rolls back afterward, the committed inner transaction remains. `REQUIRES_NEW` is not a “safer” approach for every writer; it changes the commit boundary.
 
-Transaction phân tán (ví dụ XA/JTA) có thể điều phối nhiều tài nguyên tương thích nhưng tăng đáng kể độ phức tạp, yêu cầu hạ tầng và khả năng vận hành. Trong nhiều pipeline, thiết kế idempotent và transactional outbox đơn giản hơn là cố buộc mọi hệ thống vào một transaction phân tán.
+Distributed transactions (e.g., XA/JTA) can coordinate multiple compatible resources, but they significantly increase complexity, infrastructure requirements, and operational overhead. In many pipelines, idempotent design and a transactional outbox are simpler than forcing all systems into a single distributed transaction.
 
-### 3.3. File, API, message và side effect ngoài transaction DB
+### 3.3. Files, APIs, Messages, and Side Effects Outside the DB Transaction
 
-| Hoạt động | Khi DB transaction rollback | Thiết kế cần bổ sung |
+| Operation | When DB transaction rolls back | Additional design needed |
 | --- | --- | --- |
-| `JdbcBatchItemWriter` dùng cùng DB transaction | Các thay đổi SQL thuộc transaction có thể rollback | Đảm bảo dùng cùng nguồn kết nối và manager phù hợp |
-| Ghi file trực tiếp | Bytes đã ghi không tự động biến mất | Ghi file tạm, kiểm tra và công bố sau khi hoàn tất; cơ chế dọn dẹp |
-| Gọi HTTP API | Yêu cầu thành công không bị đảo ngược vì DB rollback | Idempotency key, retry có kiểm soát, đối soát |
-| Gửi email/SMS | Có thể đã gửi ra ngoài | Hàng đợi/outbox, khóa chống gửi trùng |
-| Publish message độc lập | Message có thể đã được gửi dù DB rollback | Outbox, transaction của broker nếu thích hợp, xử lý trùng ở consumer |
-| Cập nhật cache ngoài DB | Cache có thể phản ánh dữ liệu chưa commit | Cập nhật sau commit hoặc invalidation có kiểm soát |
+| `JdbcBatchItemWriter` using the same DB transaction | SQL changes within the transaction can roll back | Ensure the same connection source and matching manager are used |
+| Direct file writing | Written bytes do not disappear automatically | Write to a temporary file, verify and publish upon completion; cleanup mechanism |
+| Calling an HTTP API | Successful requests are not reversed by DB rollback | Idempotency key, controlled retries, reconciliation |
+| Sending email/SMS | May have already been sent externally | Queue/outbox, deduplication lock |
+| Publishing messages independently | Messages may have already been sent despite DB rollback | Outbox, broker transactions if appropriate, consumer-side deduplication |
+| Updating external cache | Cache may reflect uncommitted data | Update after commit or controlled invalidation |
 
-**Ví dụ:** Processor gọi API thu phí, sau đó writer ghi báo cáo vào DB. API đã trừ tiền nhưng writer lỗi và transaction DB rollback. Restart chunk có thể gọi API lần nữa. Vấn đề không thể được giải quyết chỉ bằng cách tăng retry; cần khóa idempotency theo nghiệp vụ, tách side effect và cơ chế đối soát.
+**Example:** A processor calls a billing API, then the writer inserts a report into the DB. The API has already charged the customer, but the writer fails and the DB transaction rolls back. Restarting the chunk may call the API again. This issue cannot be solved merely by increasing retries; it requires business-level idempotency keys, separation of side effects, and a reconciliation mechanism.
 
-## 4. Ví dụ cấu hình một chunk local trong Spring Batch 5.x
+## 4. Example Configuration of a Local Chunk in Spring Batch 5.x
 
-Đoạn code sau minh họa cách xác lập ranh giới transaction. Các interface `Order`, `OrderRow` và các bean reader/processor/writer là thành phần nghiệp vụ cần được triển khai riêng. Cấu hình giả định writer dùng tài nguyên transaction phù hợp với `orderTransactionManager`.
+The following code illustrates how to define a transaction boundary. The `Order`, `OrderRow` interfaces/types and the reader/processor/writer beans are business components to be implemented separately. The configuration assumes the writer uses a transactional resource compatible with `orderTransactionManager`.
 
 ```java
 @Configuration
@@ -138,15 +138,15 @@ public class OrderBatchStepConfig {
 }
 ```
 
-Trong Spring Batch 5.x, lệnh `chunk(200, orderTransactionManager)` xác định transaction manager dùng cho chunk. Ví dụ này **chưa** bật nhiều luồng; mặc định chunk-oriented step chạy tuần tự theo các chunk.
+In Spring Batch 5.x, `chunk(200, orderTransactionManager)` specifies the transaction manager used for the chunk. This example **does not** enable multiple threads yet; by default, a chunk-oriented step runs chunks sequentially.
 
-Nếu cần quản lý thời gian giao dịch, có thể gắn `TransactionAttribute` phù hợp:
+If you need to manage transaction timing, you can attach an appropriate `TransactionAttribute`:
 
 ```java
 DefaultTransactionAttribute txAttribute = new DefaultTransactionAttribute();
 txAttribute.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
 txAttribute.setIsolationLevel(TransactionDefinition.ISOLATION_DEFAULT);
-txAttribute.setTimeout(120); // giây; giá trị minh họa
+txAttribute.setTimeout(120); // seconds; illustrative value
 
 Step step = new StepBuilder("importOrdersStep", jobRepository)
         .<Order, OrderRow>chunk(200, orderTransactionManager)
@@ -157,32 +157,32 @@ Step step = new StepBuilder("importOrdersStep", jobRepository)
         .build();
 ```
 
-**Cần hiểu các tham số:**
+**Understanding the parameters:**
 
-- `PROPAGATION_REQUIRED`: tham gia transaction hiện có hoặc mở mới nếu chưa có. Khi gọi service có annotation `@Transactional`, propagation của service có thể làm thay đổi phạm vi transaction; cần xem toàn bộ call chain.
-- `ISOLATION_DEFAULT`: sử dụng mức isolation mặc định của DB. Mức phù hợp phụ thuộc tính nhất quán yêu cầu, đọc dữ liệu đồng thời và hiện tượng lock/deadlock.
-- `timeout = 120`: giới hạn thời gian transaction nếu transaction manager/tài nguyên hỗ trợ. Không đồng nghĩa mọi truy vấn SQL hay mọi lời gọi HTTP sẽ tự dừng chính xác sau 120 giây; cần cấu hình timeout ở các client liên quan.
-- `chunk(200, …)`: đặt số item đọc cho mỗi chunk theo chính sách chunk processing, **không** phải số transaction đồng thời.
+- `PROPAGATION_REQUIRED`: joins an existing transaction or opens a new one if none exists. When calling a service annotated with `@Transactional`, the service's propagation may alter the transaction scope; you must inspect the entire call chain.
+- `ISOLATION_DEFAULT`: uses the DB's default isolation level. The appropriate level depends on consistency requirements, concurrent reads, and locking/deadlock behavior.
+- `timeout = 120`: limits transaction duration if supported by the transaction manager/resource. It does not mean every SQL query or HTTP call will automatically abort at exactly 120 seconds; timeouts must also be configured on the relevant clients.
+- `chunk(200, …)`: sets the number of items read per chunk according to chunk processing policy, **not** the number of concurrent transactions.
 
-Không nên bọc toàn bộ `JobLauncher.run(...)` trong một transaction ứng dụng kéo dài để “đảm bảo atomic toàn job”. Cách này có thể giữ lock lâu, phá vỡ ý nghĩa commit theo chunk và gây khó khăn cho restart.
+You should not wrap the entire `JobLauncher.run(...)` call in a long-running application transaction to “guarantee job-wide atomicity”. Doing so can hold locks for a long time, defeat the purpose of chunk-based commits, and complicate restarts.
 
-## 5. Rollback, retry, skip và restart hoạt động ra sao?
+## 5. How Do Rollback, Retry, Skip, and Restart Work?
 
-### 5.1. Không cấu hình fault tolerance
+### 5.1. Without Fault Tolerance Configured
 
-Giả sử chunk 1 ghi thành công 200 item, chunk 2 xử lý thêm 200 item nhưng writer gặp lỗi:
+Suppose chunk 1 successfully writes 200 items, and chunk 2 processes another 200 items, but the writer encounters an error:
 
 ```text
 Chunk 1: BEGIN -> read/process/write(200) -> COMMIT
 Chunk 2: BEGIN -> read/process/write(200) -> ERROR -> ROLLBACK
-Step: FAILED (nếu lỗi không được xử lý tiếp)
+Step: FAILED (if the error is not handled further)
 ```
 
-Sau khi step FAILED, 200 item chunk 1 vẫn có thể ở database đích. Còn item trong chunk 2 có thể được xử lý lại khi restart, tùy cơ chế reader và checkpoint. Tính “chính xác một lần” của từng side effect **không tự phát sinh** từ chunk transaction.
+After the step becomes FAILED, the 200 items from chunk 1 may still reside in the target database. Items in chunk 2 may be reprocessed on restart, depending on the reader and checkpoint mechanism. “Exactly-once” semantics for every side effect **do not emerge automatically** from chunk transactions.
 
-### 5.2. Retry là thử lại thao tác; rollback là hoàn tác tài nguyên
+### 5.2. Retry Re-attempts Operations; Rollback Undoes Resources
 
-Spring Batch hỗ trợ fault-tolerant chunk step. Ví dụ chỉ retry loại lỗi truy cập dữ liệu tạm thời:
+Spring Batch supports fault-tolerant chunk steps. For example, retrying only transient data access errors:
 
 ```java
 return new StepBuilder("importOrdersStep", jobRepository)
@@ -196,184 +196,184 @@ return new StepBuilder("importOrdersStep", jobRepository)
         .build();
 ```
 
-`TransientDataAccessException` là một họ exception của Spring DataAccess. Việc chọn loại exception retry phải phù hợp với driver và nguyên nhân thực tế. Giới hạn retry tránh lặp vô hạn khi DB ngừng hoạt động hoặc dữ liệu luôn vi phạm ràng buộc.
+`TransientDataAccessException` is a family of exceptions in Spring DataAccess. Choosing which exception types to retry must match the driver and actual root causes. A retry limit prevents infinite loops when the DB is down or data consistently violates constraints.
 
-Trong các nhánh xử lý lỗi, Spring Batch có thể rollback và thử lại item/chunk theo các quy tắc của fault-tolerant step. Vì vậy, processor và writer cần chịu được việc **cùng logic có thể được gọi nhiều lần**. Retry không hứa sẽ không có side effect trùng khi có hệ thống bên ngoài transaction.
+In error-handling branches, Spring Batch may roll back and retry items/chunks according to fault-tolerant step rules. Therefore, processors and writers must tolerate **the same logic being invoked multiple times**. Retry does not promise zero duplicate side effects when systems exist outside the transaction.
 
-### 5.3. Skip không phải bỏ qua rollback
+### 5.3. Skip Does Not Mean Skipping Rollback
 
-Nếu nghiệp vụ cho phép bỏ bản ghi không hợp lệ, có thể sử dụng skip policy với exception phù hợp. Tuy nhiên, khi writer gặp lỗi, framework có thể cần rollback và xử lý lại để cô lập item lỗi; việc skip không đồng nghĩa phần còn lại của chunk đầu tiên luôn được commit nguyên trạng.
+If the business logic allows dropping invalid records, a skip policy with appropriate exceptions can be used. However, when the writer fails, the framework may need to roll back and reprocess to isolate the faulty item; skipping does not mean the rest of the initial chunk is always committed as-is.
 
-Đối với dữ liệu tài chính hoặc nghiệp vụ đòi hỏi toàn vẹn, cần quyết định rõ **lỗi nào được skip** và cách lưu lại input lỗi để kiểm toán. Không nên skip mọi `Exception` chỉ để job hiện trạng thái `COMPLETED`.
+For financial or integrity-critical data, you must explicitly decide **which errors may be skipped** and how to persist invalid inputs for auditing. Never skip every `Exception` just so the job finishes with `COMPLETED` status.
 
-### 5.4. Restart cần cả checkpoint và idempotency
+### 5.4. Restart Requires Both Checkpoint and Idempotency
 
-Spring Batch lưu thông tin `JobExecution`, `StepExecution` và `ExecutionContext` qua `JobRepository`. Với reader triển khai `ItemStream`, trạng thái đọc có thể được lưu tại checkpoint phù hợp, giúp tiếp tục sau lỗi.
+Spring Batch stores `JobExecution`, `StepExecution`, and `ExecutionContext` via `JobRepository`. For a reader implementing `ItemStream`, read state can be persisted at appropriate checkpoints to allow resuming after failure.
 
-Nhưng có hai điều cần tách bạch:
+However, two things must be separated:
 
-1. **Checkpoint đúng:** trạng thái đã lưu phản ánh nguồn dữ liệu và những gì thực sự được commit. Reader dùng cursor, trang dữ liệu hoặc biến mutable phải đáp ứng contract restart.
-2. **Ghi lặp an toàn:** nếu một item được thực hiện lại, unique key, UPSERT có kiểm soát hoặc idempotency key phải ngăn kết quả nghiệp vụ bị nhân đôi.
+1. **Accurate checkpoint:** saved state reflects the data source and what was actually committed. Readers using cursors, paginated queries, or mutable variables must satisfy the restart contract.
+2. **Safe repeated writes:** if an item is re-executed, a unique key, controlled UPSERT, or idempotency key must prevent business outcomes from being duplicated.
 
-Nếu repository metadata và dữ liệu nghiệp vụ ở **hai hệ thống transaction độc lập**, đừng mặc nhiên giả định cập nhật checkpoint và commit nghiệp vụ là atomic tuyệt đối. Cần thử nghiệm kịch bản crash ở sát thời điểm commit, đặc biệt với nguồn/đích có side effect bên ngoài.
+If the metadata repository and business data reside in **two independent transaction systems**, do not assume checkpoint updates and business commits are strictly atomic. You must test crash scenarios right around commit time, especially with sources/targets that have external side effects.
 
-## 6. Transaction boundary khi chạy nhiều chunk đồng thời
+## 6. Transaction Boundaries When Running Multiple Chunks Concurrently
 
-### 6.1. Multi-threaded step trong cùng JVM
+### 6.1. Multi-threaded Step in the Same JVM
 
-Khi thêm `TaskExecutor`, một step có thể xử lý nhiều chunk trên nhiều worker thread. **Mỗi chunk vẫn có transaction riêng**, không có một transaction chung của tất cả worker.
+When adding a `TaskExecutor`, a step can process multiple chunks across multiple worker threads. **Each chunk still has its own transaction**; there is no single shared transaction across all workers.
 
 ```mermaid
 flowchart TB
-    S["Một StepExecution / TaskExecutor"] --> A["Worker A: Chunk A"]
+    S["One StepExecution / TaskExecutor"] --> A["Worker A: Chunk A"]
     S --> B["Worker B: Chunk B"]
     S --> C["Worker C: Chunk C"]
     A --> TA["Tx A: BEGIN → COMMIT"]
     B --> TB["Tx B: BEGIN → ROLLBACK"]
     C --> TC["Tx C: BEGIN → COMMIT"]
-    TA --> R["DB đích: các commit độc lập"]
+    TA --> R["Target DB: independent commits"]
     TB --> R
     TC --> R
 ```
 
-Ví dụ thực tế:
+Practical example:
 
-| Thời điểm | Worker A | Worker B | Worker C |
+| Time | Worker A | Worker B | Worker C |
 | --- | --- | --- | --- |
-| t1 | T_A bắt đầu | T_B bắt đầu | T_C bắt đầu |
-| t2 | Ghi, chưa commit | Bị deadlock | Ghi xong, commit |
-| t3 | Commit | Rollback, retry hoặc fail | Đã hoàn tất |
+| t1 | T_A begins | T_B begins | T_C begins |
+| t2 | Writes, not yet committed | Hits deadlock | Finishes writing, commits |
+| t3 | Commits | Rolls back, retries, or fails | Already completed |
 
-Không thể dựa vào thứ tự “chunk A trước B trước C” để suy ra thứ tự commit. Nếu B thất bại, A và C đã commit thường **vẫn giữ nguyên kết quả**.
+You cannot rely on the order “chunk A before B before C” to deduce commit order. If B fails, A and C, which have already committed, usually **retain their results**.
 
-Cần phân biệt **song song ở cấp chunk** với **an toàn luồng**:
+You must distinguish **chunk-level concurrency** from **thread safety**:
 
-- `TaskExecutor` không khiến `ItemReader`, `ItemProcessor`, `ItemWriter` hoặc `ItemStream` tự trở thành thread-safe.
-- Một reader dùng chung có cursor/counter mutable có thể đọc thiếu hoặc trùng dù writer rollback đúng.
-- `@StepScope` không đảm bảo mỗi worker thread có một instance reader độc lập; scope được quản lý theo step context.
-- Concurrency làm tăng số transaction đang mở, connection DB sử dụng và khả năng deadlock/lock contention.
+- `TaskExecutor` does not automatically make `ItemReader`, `ItemProcessor`, `ItemWriter`, or `ItemStream` thread-safe.
+- A shared reader with a mutable cursor/counter can miss or duplicate reads even if the writer rolls back properly.
+- `@StepScope` does not guarantee each worker thread gets an independent reader instance; the scope is managed per step context.
+- Concurrency increases the number of open transactions, DB connections consumed, and the likelihood of deadlocks/lock contention.
 
-Nếu cần transaction và checkpoint độc lập cho từng dải ID/file, local partitioning thường có ranh giới state dễ kiểm soát hơn so với multi-threaded step chia sẻ reader.
+If independent transactions and checkpoints per ID range/file are required, local partitioning typically offers more controllable state boundaries than a multi-threaded step sharing a single reader.
 
-### 6.2. Parallel steps và partitioning
+### 6.2. Parallel Steps and Partitioning
 
-**Parallel steps:** Hai step độc lập chạy song song; mỗi step quản lý các chunk/transaction của mình. Thành công của step A không bị tự động rollback chỉ vì step B thất bại. Nếu chúng cập nhật chung bảng, phải cân nhắc khóa, race condition và thứ tự ghi.
+**Parallel steps:** Two independent steps run in parallel; each step manages its own chunks/transactions. Step A's success is not automatically rolled back just because Step B fails. If they update the same tables, locking, race conditions, and write ordering must be considered.
 
-**Local partitioning:** Manager step chia dữ liệu thành các partition. Mỗi partition có `StepExecution` và thường có `ExecutionContext` riêng; các worker step chạy chunk theo transaction của mình. Điều này tạo ranh giới dữ liệu rõ hơn khi partition theo dải ID, thời gian hoặc file, nhưng commit của các partition vẫn độc lập, không có transaction chung bao trùm toàn job.
+**Local partitioning:** The manager step splits data into partitions. Each partition has its own `StepExecution` and usually its own `ExecutionContext`; worker steps run chunks in their own transactions. This creates clearer data boundaries when partitioning by ID range, time, or file, though partition commits remain independent with no job-wide shared transaction.
 
-**Remote partitioning/remote chunking:** Khi có worker nằm ở process khác, transaction của worker thường chỉ bao trùm tài nguyên tại worker đó. Việc chuyển thông điệp qua middleware không tự biến transaction DB của manager và worker thành một transaction phân tán. Cần thiết kế delivery semantics, idempotency, retry, acknowledgements và recovery ở cấp hệ thống.
+**Remote partitioning/remote chunking:** When workers run in separate processes, a worker's transaction typically covers only resources local to that worker. Passing messages through middleware does not automatically turn the manager's and workers' DB transactions into a distributed transaction. System-level delivery semantics, idempotency, retries, acknowledgements, and recovery must be designed explicitly.
 
-## 7. Nút thắt, contention và isolation
+## 7. Bottlenecks, Contention, and Isolation
 
-Tăng số worker hoặc chunk size có thể tăng throughput cho workload I/O-bound, nhưng cũng có thể làm transaction dài và xung đột nhiều hơn.
+Increasing workers or chunk size can improve throughput for I/O-bound workloads, but it can also lengthen transactions and increase contention.
 
-| Vấn đề | Dấu hiệu | Cách xử lý |
+| Issue | Symptoms | Mitigation |
 | --- | --- | --- |
-| Transaction giữ lock quá lâu | Lock wait tăng, throughput giảm | Giảm chunk size, tối ưu SQL/index, hạn chế thao tác chậm trong transaction |
-| Deadlock giữa các worker | Exception deadlock, rollback/retry tăng | Ghi bảng/row theo thứ tự nhất quán, tách dải khóa, giảm concurrency |
-| Connection pool cạn | Chờ lấy connection, timeout | Xem số worker đồng thời, pool size, các query và job khác cùng dùng DB |
-| Isolation quá mạnh | Block đọc/ghi, contention cao | Đánh giá yêu cầu consistency, thử mức isolation thích hợp và kiểm thử anomaly |
-| Isolation quá yếu | Non-repeatable read/phantom tùy DB | Ổn định tập input, dùng điều kiện truy vấn và khóa nghiệp vụ phù hợp |
-| API chậm ngay trong transaction | Transaction mở lâu dù DB ít công việc | Tách lời gọi ngoài transaction hoặc thiết kế outbox, timeout cho client |
-| Ghi cùng business key | Unique violation, overwrite lẫn nhau | Chia partition theo key, unique constraint và chính sách upsert xác định |
+| Transaction holds locks too long | Increased lock wait, reduced throughput | Reduce chunk size, optimize SQL/indexes, limit slow operations inside transactions |
+| Deadlocks between workers | Deadlock exceptions, rising rollbacks/retries | Write to tables/rows in consistent order, separate lock ranges, reduce concurrency |
+| Connection pool exhaustion | Waiting for connections, timeouts | Review concurrent worker count, pool size, and other queries/jobs sharing the DB |
+| Isolation too strict | Read/write blocking, high contention | Evaluate consistency requirements, test an appropriate isolation level and check for anomalies |
+| Isolation too weak | Non-repeatable reads/phantoms depending on DB | Stabilize input set, use proper query predicates and business locks |
+| Slow API calls inside transaction | Transaction stays open long despite little DB work | Move external calls outside the transaction or use an outbox, configure client timeouts |
+| Writing the same business key | Unique violations, mutual overwrites | Partition by key, use unique constraints and deterministic upsert policies |
 
-### Isolation và tập input ổn định
+### Isolation and a Stable Input Set
 
-Mức isolation của DB quyết định những thay đổi đồng thời có thể được nhìn thấy như thế nào; tên mức isolation giống nhau không có nghĩa mọi DB triển khai giống hệt.
+The DB isolation level determines how concurrent changes are visible; identical isolation level names do not guarantee identical implementations across all DBs.
 
-Ví dụ step đọc bảng `orders` theo trang rồi cập nhật trạng thái các row. Nếu truy vấn trang dùng offset và đồng thời lọc ra các row “đã xử lý”, tập kết quả có thể dịch chuyển, dẫn đến đọc thiếu. Đây là lỗi **thiết kế truy vấn và nguồn dữ liệu**, không giải quyết chỉ bằng transaction manager.
+For example, a step reads the `orders` table page by page and then updates row statuses. If the paged query uses an offset while simultaneously filtering out “processed” rows, the result set can shift, causing missed reads. This is a **query and data-source design bug**, not something solvable by the transaction manager alone.
 
-Một số cách giảm rủi ro là dùng snapshot/input cố định cho lần chạy, sort key ổn định, phân vùng theo ID hoặc dùng keyset pagination. Phải kiểm tra với đặc tính reader và DB cụ thể.
+Ways to mitigate this include using a fixed snapshot/input for the run, stable sort keys, partitioning by ID, or keyset pagination. These must be verified against the specific reader and DB behavior.
 
-### Chọn timeout theo mục tiêu vận hành
+### Choosing Timeouts Based on Operational Targets
 
-Transaction timeout nên đủ để một chunk hoàn thành trong điều kiện bình thường nhưng có giới hạn khi mắc kẹt. Cần đo p95/p99 latency của chunk, quan sát transaction lâu bất thường và định nghĩa cảnh báo. Timeout quá thấp làm tăng rollback/retry; timeout quá cao khiến lock bị giữ lâu lúc gặp sự cố.
+Transaction timeout should be long enough for a chunk to finish under normal conditions, yet bounded when stuck. Measure p95/p99 chunk latency, monitor abnormally long transactions, and define alerts. A timeout that is too low increases rollbacks/retries; one that is too high holds locks longer during incidents.
 
-## 8. Tình huống nghiệp vụ: tính tổng doanh thu theo ngày
+## 8. Business Scenario: Daily Revenue Aggregation
 
-**Yêu cầu:** Có 3 triệu dòng giao dịch nguồn; batch tạo `daily_revenue` theo khóa `(business_date, merchant_id)`. Có thể scale tới 4 worker. Khi job bị ngắt, hệ thống phải restart và kết quả cuối phải khớp với tập nguồn.
+**Requirement:** There are 3 million source transaction rows; the batch produces `daily_revenue` keyed by `(business_date, merchant_id)`. It can scale up to 4 workers. When the job is interrupted, the system must restart and the final output must match the source dataset.
 
-### Thiết kế chưa an toàn
+### Unsafe Design
 
-- Reader lấy từng trang của tập đang bị sửa trong lúc job chạy, không có thứ tự ổn định.
-- Processor gọi API bên ngoài để cập nhật điểm thưởng và không truyền idempotency key.
-- Writer insert vào bảng báo cáo nhưng không có unique constraint.
-- Chạy 4 worker; nếu một chunk rollback sau khi API đã phản hồi thành công, restart có thể gọi API lần nữa.
+- The reader fetches pages from a dataset being modified while the job runs, without a stable ordering.
+- The processor calls an external API to update reward points without passing an idempotency key.
+- The writer inserts into the report table without a unique constraint.
+- Running 4 workers; if a chunk rolls back after the API has returned success, a restart may call the API again.
 
-Trong tình huống này, transaction DB của chunk có thể vẫn hoạt động hoàn hảo, nhưng kết quả toàn hệ thống **không nhất quán**.
+In this scenario, chunk DB transactions may function properly, yet the overall system state becomes **inconsistent**.
 
-### Thiết kế có thể kiểm chứng
+### Verifiable Design
 
-1. Chốt phạm vi input cho `business_date`, đảm bảo cách phân trang hoặc phân vùng không bỏ sót khi bảng nguồn thay đổi.
-2. Dùng khóa nghiệp vụ duy nhất cho báo cáo, viết lại cùng input không sinh thêm record trái mong đợi. Nếu tính tổng theo nhóm, tránh thực hiện `current_total = current_total + amount` lặp lại mà không có cơ chế chống trùng.
-3. Để công việc có thể commit cùng DB trong transaction chunk khi thích hợp. Nếu cần gọi API hoặc gửi sự kiện, ghi một **outbox record** cùng transaction DB rồi cho tiến trình khác gửi theo chính sách idempotent.
-4. Chạy baseline 1 worker; kiểm tra logic đúng và restart sau khi tiêm lỗi. Sau đó thử 2 và 4 worker khi reader/writer đã được đánh giá thread-safe hoặc mỗi partition có state độc lập.
-5. Đối soát tập khóa, tổng tiền, số lần gọi API/message, tỷ lệ rollback, thời gian transaction, deadlock và thời gian job.
+1. Lock down the input scope for `business_date`, ensuring pagination or partitioning does not skip rows if the source table changes.
+2. Use a unique business key for the report so rewriting the same input does not generate unexpected extra records. When aggregating totals by group, avoid repeatedly executing `current_total = current_total + amount` without deduplication protection.
+3. Let work commit together in the DB within the chunk transaction where appropriate. If API calls or events are needed, write an **outbox record** in the same DB transaction and let another process dispatch it idempotently.
+4. Run a 1-worker baseline; verify correctness and restart behavior after fault injection. Then test 2 and 4 workers once reader/writer thread safety is validated or each partition has independent state.
+5. Reconcile the key set, total amounts, API/message call counts, rollback rate, transaction duration, deadlocks, and job runtime.
 
-**Kịch bản tiêm lỗi:** Cho worker B gặp DB timeout trước commit; A và C đã commit. Restart cùng `JobInstance` hợp lệ, kiểm tra mọi key nghiệp vụ và số tổng ở `daily_revenue`. Kết quả đúng phải **không thiếu, không trùng, không cộng dồn hai lần**, bất kể thứ tự chunk đã commit.
+**Fault injection scenario:** Cause worker B to hit a DB timeout before commit while A and C have already committed. Restart the same valid `JobInstance`, then check every business key and sum in `daily_revenue`. The correct result must have **no missing records, no duplicates, and no double counting**, regardless of chunk commit order.
 
-## 9. Chọn mô hình giao dịch theo kiến trúc
+## 9. Choosing a Transaction Model by Architecture
 
-| Tình huống | Ranh giới phù hợp | Lưu ý |
+| Scenario | Suitable boundary | Notes |
 | --- | --- | --- |
-| JDBC đọc/ghi một DB, item độc lập | Transaction DB theo chunk | Tận dụng commit/rollback của cùng tài nguyên; vẫn kiểm tra checkpoint |
-| Cùng DB, throughput tăng bằng nhiều thread | Transaction riêng cho từng chunk song song | Reader/writer thread-safe, giới hạn connection, tránh deadlock |
-| Mỗi nhóm ID/file có thể xử lý riêng | Transaction theo chunk của từng partition | `StepExecution` và trạng thái riêng giúp kiểm soát restart |
-| Nhiều nhánh nghiệp vụ độc lập | Parallel steps, transaction chunk theo từng step | Không có rollback nguyên job |
-| DB + gọi HTTP/event | DB chunk transaction + outbox/idempotency | API/event không tự rollback cùng DB |
-| Nhiều DB cần atomicity chặt | Cân nhắc JTA/XA **chỉ nếu thực sự cần và được hỗ trợ** | Chi phí vận hành và recovery cao |
-| Worker phân tán qua nhiều máy | Transaction cục bộ của worker + delivery/retry/idempotency | Không mặc nhiên có distributed ACID |
+| JDBC read/write single DB, independent items | DB transaction per chunk | Leverages commit/rollback on the same resource; still verify checkpoints |
+| Same DB, increasing throughput via multiple threads | Separate transaction per concurrent chunk | Thread-safe reader/writer, connection limits, deadlock avoidance |
+| Each ID group/file can be processed independently | Chunk transaction per partition | Separate `StepExecution` and state simplify restart control |
+| Multiple independent business branches | Parallel steps, chunk transaction per step | No whole-job rollback |
+| DB + HTTP/event calls | DB chunk transaction + outbox/idempotency | APIs/events do not automatically roll back with the DB |
+| Multiple DBs requiring strict atomicity | Consider JTA/XA **only if truly needed and supported** | High operational and recovery cost |
+| Workers distributed across machines | Worker-local transactions + delivery/retry/idempotency | No built-in distributed ACID by default |
 
-Không nên chọn kiến trúc chỉ dựa trên sơ đồ luồng xử lý. Hãy bắt đầu từ yêu cầu: **cái gì phải commit cùng nhau, cái gì có thể chạy lại, và bao nhiêu dữ liệu đã commit được chấp nhận khi job fail?** Những câu trả lời này quyết định ranh giới transaction thích hợp.
+Do not choose an architecture solely from a flow diagram. Start from the requirements: **what must commit together, what can be re-executed, and how much committed partial data is acceptable when a job fails?** These answers determine the right transaction boundary.
 
-## 10. Checklist kiểm thử và quan sát vận hành
+## 10. Testing and Operational Observability Checklist
 
-Trước khi tăng concurrency hoặc thay đổi commit interval, chuẩn bị các bằng chứng sau:
+Before increasing concurrency or changing the commit interval, prepare the following verification evidence:
 
-| Nhóm kiểm tra | Tiêu chí có thể xác minh |
+| Verification area | Verifiable criteria |
 | --- | --- |
-| Commit/rollback | Một lỗi SQL cuối chunk có rollback các câu SQL cùng transaction không? |
-| Retry | Lỗi tạm thời có được retry đúng giới hạn? Processor/writer có chịu được gọi lặp? |
-| Restart | Sau crash sát thời điểm commit, chạy lại có tạo thiếu/trùng hoặc side effect lặp không? |
-| Checkpoint | `ExecutionContext` và trạng thái reader có phản ánh dữ liệu đã commit? |
-| Thread safety | Với nhiều worker, thứ tự đọc/ghi và state chia sẻ có gây race condition không? |
-| Pool và lock | Active connections, connection wait, lock wait, deadlocks ở mức nào? |
-| Hiệu năng | Throughput, thời gian chunk p95/p99, commit/rollback count thay đổi ra sao? |
-| Tính đúng nghiệp vụ | Count, checksum hoặc tập business key có khớp dữ liệu kỳ vọng? |
-| Khả năng vận hành | Có log theo job/step/chunk, cảnh báo lỗi, ngưỡng retry và hướng dẫn recovery? |
+| Commit/rollback | Does an SQL error at the end of a chunk roll back earlier SQL statements in the same transaction? |
+| Retry | Are transient errors retried up to the configured limit? Can processor/writer tolerate repeated invocations? |
+| Restart | After a crash right near commit time, does rerunning cause missing/duplicate data or repeated side effects? |
+| Checkpoint | Do `ExecutionContext` and reader state reflect committed data? |
+| Thread safety | With multiple workers, do read/write ordering and shared state cause race conditions? |
+| Pool and locks | What are the levels of active connections, connection waits, lock waits, and deadlocks? |
+| Performance | How do throughput, p95/p99 chunk duration, and commit/rollback counts change? |
+| Business correctness | Do counts, checksums, or business key sets match expected data? |
+| Operability | Are there job/step/chunk logs, error alerts, retry thresholds, and recovery runbooks? |
 
-**Thí nghiệm nhỏ:** Dùng 10.000 item và chunk size 100 trên một DB thử nghiệm. Cho writer cố tình ném exception ở chunk thứ năm sau khi thực hiện một số lệnh SQL nhưng trước commit. Xác minh chỉ dữ liệu của bốn chunk đã commit xuất hiện tại DB. Sau đó thử retry/restart với writer idempotent và đo chênh lệch khi tăng worker từ 1 lên 4. Khi bật concurrency, không nên giả định “chunk thứ năm” theo ID là transaction thất bại thứ năm vì thứ tự hoàn tất có thể khác nhau.
+**Small experiment:** Use 10,000 items with a chunk size of 100 on a test DB. Have the writer deliberately throw an exception on the fifth chunk after executing several SQL statements but before commit. Verify that only data from the four committed chunks appears in the DB. Then test retry/restart with an idempotent writer and measure differences when scaling workers from 1 to 4. With concurrency enabled, do not assume the “fifth chunk” by ID is the fifth transaction to fail, as completion order may differ.
 
-Khi phân tích số liệu, `commitCount`/`rollbackCount` trong `StepExecution` là chỉ báo tiến độ và lỗi giao dịch, **không thay thế** việc đối soát kết quả thực tế tại DB hoặc hệ thống đích.
+When analyzing metrics, `commitCount`/`rollbackCount` in `StepExecution` indicate progress and transaction failures, **and do not replace** reconciling actual results in the DB or target systems.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“Một job chạy xong hoặc thất bại như một transaction duy nhất.”** Sai trong chunk-oriented processing thông thường. Các chunk đã commit có thể giữ lại dữ liệu dù chunk sau làm step fail.
+**“A job succeeds or fails as a single transaction.”** False in typical chunk-oriented processing. Committed chunks retain their data even if a later chunk causes the step to fail.
 
-**“Processor nằm trong chunk nên mọi thao tác của nó đều rollback.”** Không đúng với API, file, email hay service tự mở transaction độc lập.
+**“The processor runs inside a chunk, so everything it does rolls back.”** Not true for APIs, files, emails, or services that open their own independent transactions.
 
-**“Retry sẽ khắc phục dữ liệu bị lặp.”** Retry giúp vượt lỗi tạm thời; nếu thao tác không idempotent, retry có thể tạo bản ghi hoặc side effect trùng.
+**“Retry will fix duplicate data.”** Retry helps overcome transient errors; if operations are not idempotent, retries can produce duplicate records or side effects.
 
-**“Step chạy bốn thread thì có một transaction xử lý bốn chunk.”** Mỗi chunk được thực thi theo ranh giới transaction của chính nó. Những chunk khác có thể commit trong khi một chunk rollback.
+**“A step running four threads has one transaction processing four chunks.”** Each chunk executes within its own transaction boundary. Other chunks may commit while one chunk rolls back.
 
-**“Chunk size càng lớn càng nhanh.”** Không chắc. Thời gian giữ lock, contention, memory và chi phí rollback có thể khiến throughput tệ hơn.
+**“Larger chunk sizes are always faster.”** Not necessarily. Lock retention, contention, memory usage, and rollback cost can degrade throughput.
 
-**“Thêm partitioning sẽ bảo đảm atomicity toàn job.”** Partitioning tách workload và trạng thái; commit của mỗi chunk ở mỗi partition vẫn độc lập.
+**“Adding partitioning guarantees job-wide atomicity.”** Partitioning separates workloads and state; commits for each chunk in each partition remain independent.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Questions
 
-1. Một step có 12 chunk; 7 chunk đã commit và chunk thứ 8 lỗi khiến step FAILED. Có tự động rollback bảy chunk đầu không? Vì sao?
-2. Tại sao gọi REST API trong processor có thể gây giao dịch nghiệp vụ bị thực hiện hai lần dù DB writer dùng cùng transaction manager với step?
-3. Khi chạy multi-threaded step, điều gì bảo đảm các chunk đã commit trước vẫn không bị ảnh hưởng bởi rollback của chunk khác? Những rủi ro nào vẫn còn?
-4. Nếu đang đọc dữ liệu bằng truy vấn phân trang trên bảng được cập nhật đồng thời, chỉ tăng isolation level có luôn tránh được bỏ sót hay không?
-5. Một hệ thống cần ghi DB và phát sự kiện cho consumer. Bạn sẽ đặt ranh giới chunk transaction ở đâu và xử lý delivery/retry như thế nào?
+1. A step has 12 chunks; 7 chunks have committed and the 8th chunk fails, causing the step to become FAILED. Are the first seven chunks automatically rolled back? Why?
+2. Why can calling a REST API inside a processor cause a business operation to execute twice even when the DB writer uses the same transaction manager as the step?
+3. When running a multi-threaded step, what ensures previously committed chunks remain unaffected by another chunk's rollback? What risks remain?
+4. If reading data via paginated queries on a concurrently updated table, does merely raising the isolation level always prevent skipped rows?
+5. A system needs to write to a DB and emit events to consumers. Where would you place the chunk transaction boundary and how would you handle delivery/retries?
 
-**Gợi ý cho câu 2:** API thường nằm ngoài transaction DB của chunk. Nếu API thành công nhưng writer DB rollback, thử lại chunk có thể phát sinh một lệnh API thứ hai. Nên thiết kế idempotency hoặc transactional outbox theo yêu cầu nghiệp vụ.
+**Hint for question 2:** APIs typically lie outside the chunk's DB transaction. If the API succeeds but the DB writer rolls back, retrying the chunk can issue a second API call. Design idempotency or a transactional outbox according to business requirements.
 
-## 13. Tóm tắt cần nhớ
+## 13. Key Takeaways
 
-- **Chunk transaction** là đơn vị commit/rollback của chunk-oriented step; một job và một step thông thường chứa nhiều transaction độc lập.
-- Transaction manager chỉ điều phối những tài nguyên thực sự tham gia transaction đó. Đừng đồng nhất “code chạy trong chunk” với “mọi side effect đều rollback”.
-- Retry, skip và restart đòi hỏi reader/checkpoint đúng và writer/idempotency an toàn, đặc biệt khi có API, file hoặc nhiều DB.
-- Khi scale bằng multi-threaded step, parallel steps hay partitioning, ranh giới transaction không tự hợp nhất; số transaction đồng thời và nguy cơ contention tăng.
-- Hãy đo thời gian transaction, lock, connection, rollback, throughput **cùng với độ đúng của dữ liệu** trước khi thay đổi chunk size hoặc số worker.
+- A **chunk transaction** is the commit/rollback unit of a chunk-oriented step; a typical job and step contain many independent transactions.
+- The transaction manager coordinates only the resources that actually participate in that transaction. Do not equate “code running in a chunk” with “all side effects roll back”.
+- Retry, skip, and restart require accurate readers/checkpoints and safe writers/idempotency, especially when APIs, files, or multiple DBs are involved.
+- When scaling via multi-threaded steps, parallel steps, or partitioning, transaction boundaries do not merge automatically; the number of concurrent transactions and risk of contention increase.
+- Measure transaction duration, locks, connections, rollbacks, and throughput **alongside data correctness** before changing chunk size or worker count.

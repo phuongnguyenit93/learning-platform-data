@@ -1,24 +1,24 @@
-# Gửi token qua header khi tải tệp bằng JavaScript
+# Sending the Token in a Header When Uploading Files with JavaScript
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, việc tải tệp từ trình duyệt phải phối hợp giữa **CSRF protection**, xác thực qua phiên, phân quyền, giới hạn tài nguyên và kiểm tra nội dung tệp. Khi dùng JavaScript để upload bằng `fetch` hoặc `XMLHttpRequest`, ta có thể đặt **CSRF token trong một HTTP header** thay vì chỉ trông chờ hidden input nằm trong multipart body. Lựa chọn này có lợi thế quan trọng: Spring Security có thể kiểm tra token từ header **trước khi bộ giải mã multipart ở tầng ứng dụng cần đọc file**.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, browser file uploads must coordinate **CSRF protection**, session authentication, authorization, resource limits, and file content validation. When using JavaScript to upload via `fetch` or `XMLHttpRequest`, you can place the **CSRF token in an HTTP header** rather than relying solely on a hidden input inside the multipart body. This choice brings a key advantage: Spring Security can validate the token from the header **before the application-layer multipart decoder has to read the file**.
 
-Bài thuộc chương **CSRF và biểu mẫu**, tập trung vào quy trình thực hành trên **Spring MVC/Servlet**, với ví dụ WebFlux/Reactive tương ứng. Mục tiêu không phải tắt CSRF để upload hoạt động, mà là gửi token đúng cách, giữ được các lớp bảo vệ HTTP khác như CORS, security headers/CSP/HSTS, HTTP firewall và quản lý session, đồng thời kiểm thử các trường hợp lỗi một cách có kiểm soát.
+This lesson belongs to the **CSRF and Forms** chapter and focuses on the practical workflow in **Spring MVC/Servlet**, alongside a corresponding WebFlux/Reactive example. The goal is not to disable CSRF to make uploads work, but to send the token properly, preserve other HTTP protection layers such as CORS, security headers/CSP/HSTS, HTTP firewall, and session management, and test failure cases in a controlled way.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích tại sao CSRF token trong HTTP header thuận lợi hơn token chỉ có trong multipart body khi tải file bằng JavaScript.
-- Render đúng `_csrf.token` và `_csrf.headerName` từ Spring Security, hoặc lấy chúng qua GET endpoint cùng origin.
-- Tạo `FormData` từ biểu mẫu, dùng `fetch` với CSRF header và cookie phiên, **không tự khai báo multipart Content-Type**.
-- Phân biệt lỗi CSRF 403, chưa đăng nhập/redirect, thiếu quyền, CORS preflight, lỗi multipart 400/415 và vượt giới hạn kích thước 413.
-- Tích hợp tiến trình upload bằng `XMLHttpRequest` khi cần hiển thị phần trăm dữ liệu đã gửi.
-- Kiểm thử header CSRF bằng MockMvc, kiểm tra HTML render và xác minh thứ tự xử lý trong servlet container thực.
-- Triển khai nguyên tắc tương tự trên WebFlux và đánh giá việc upload chia phần, retry, idempotency và lưu trữ an toàn.
+- Explain why a CSRF token in an HTTP header is more advantageous than a token only inside the multipart body when uploading files with JavaScript.
+- Render `_csrf.token` and `_csrf.headerName` from Spring Security, or retrieve them via a same-origin GET endpoint.
+- Build `FormData` from a form, call `fetch` with the CSRF header and session cookie, **without manually setting a multipart `Content-Type`**.
+- Distinguish CSRF 403 errors, unauthenticated/redirects, missing permissions, CORS preflights, multipart 400/415 errors, and 413 size limit errors.
+- Integrate upload progress tracking with `XMLHttpRequest` when displaying upload percentage.
+- Test header-based CSRF with MockMvc, verify rendered HTML, and confirm processing order in a real servlet container.
+- Apply the same principles on WebFlux and evaluate chunked uploads, retries, idempotency, and secure storage.
 
-## 2. Vì sao phải chuyển token vào header?
+## 2. Why Move the Token into a Header?
 
-Một form HTML có file sử dụng `enctype="multipart/form-data"`. Request chứa các phần (*part*) cho trường văn bản, file và có thể cả CSRF token:
+An HTML form with a file input uses `enctype="multipart/form-data"`. The request contains *parts* for text fields, files, and potentially the CSRF token:
 
 ```http
 POST /upload HTTP/1.1
@@ -28,77 +28,77 @@ Content-Type: multipart/form-data; boundary=----example
 ------example
 Content-Disposition: form-data; name="description"
 
-Báo cáo
+Report
 ------example
 Content-Disposition: form-data; name="_csrf"
 
-<csrf-token-trong-body>
+<csrf-token-in-body>
 ------example
 Content-Disposition: form-data; name="document"; filename="report.txt"
 Content-Type: text/plain
 
-<noi-dung-tep>
+<file-content>
 ------example--
 ```
 
-Vấn đề: `CsrfFilter` cần kiểm tra CSRF trước khi chấp nhận POST. Nhưng để lấy `_csrf` từ **part trong body**, hệ thống có thể phải phân tích multipart trước. Nếu `MultipartFilter` được đặt trước Spring Security, một request sai CSRF vẫn có thể tiêu thụ disk/RAM và tạo temporary file trước khi bị trả 403.
+The problem: `CsrfFilter` needs to validate CSRF before accepting the POST. Yet to extract `_csrf` from **a part in the body**, the system may have to parse multipart first. If `MultipartFilter` is placed before Spring Security, a request with an invalid CSRF token can still consume disk/RAM and write temporary files before receiving 403.
 
-Khi JavaScript gửi token qua header:
+When JavaScript sends the token in a header:
 
 ```http
 POST /upload HTTP/1.1
 Cookie: JSESSIONID=<session-cookie>
-X-CSRF-TOKEN: <token-do-spring-security-render>
+X-CSRF-TOKEN: <token-rendered-by-spring-security>
 Content-Type: multipart/form-data; boundary=----example
 
 ------example
 Content-Disposition: form-data; name="document"; filename="report.txt"
 Content-Type: text/plain
 
-<noi-dung-tep>
+<file-content>
 ------example--
 ```
 
-`CsrfFilter` có thể kiểm tra header trước khi ứng dụng đọc body để tìm `_csrf`. **Tên header có thể được tùy chỉnh**, vì vậy nên lấy qua `CsrfToken.getHeaderName()` thay vì mặc định viết cố định `X-CSRF-TOKEN`.
+`CsrfFilter` can inspect the header before the application reads the body looking for `_csrf`. **The header name can be customized**, so retrieve it via `CsrfToken.getHeaderName()` instead of hardcoding `X-CSRF-TOKEN`.
 
-### 2.1. Hai đường đi HTTP
+### 2.1. Two HTTP Paths
 
 ```mermaid
 flowchart TB
-    subgraph Body["Token chỉ nằm trong multipart body"]
-      A1["POST multipart"] --> A2["Bộ giải mã multipart đọc body"]
-      A2 --> A3["Có thể dùng RAM / tạo file tạm"]
-      A3 --> A4["CsrfFilter đọc tham số _csrf"]
+    subgraph Body["Token only inside multipart body"]
+      A1["POST multipart"] --> A2["Multipart decoder reads body"]
+      A2 --> A3["May use RAM / write temp files"]
+      A3 --> A4["CsrfFilter reads _csrf parameter"]
       A4 --> A5["Authentication / authorization"]
-      A5 --> A6["Controller upload"]
+      A5 --> A6["Upload controller"]
     end
-    subgraph Header["Token được gửi qua header"]
-      B1["POST + CSRF header"] --> B2["CsrfFilter đọc header"]
+    subgraph Header["Token sent via header"]
+      B1["POST + CSRF header"] --> B2["CsrfFilter reads header"]
       B2 --> B3["Authentication / authorization"]
-      B3 --> B4["Multipart resolver / controller đọc file"]
+      B3 --> B4["Multipart resolver / controller reads file"]
     end
 ```
 
-Thứ tự ở phần **Header** là mục tiêu khi không có multipart filter chạy sớm. Nếu ứng dụng **đã đăng ký `MultipartFilter` trước Spring Security**, việc bổ sung CSRF header **không tự đảo ngược** thứ tự đó: filter vẫn có thể parse multipart trước. Khi chuyển thiết kế sang header, hãy rà soát đăng ký filter và bỏ cấu hình parsing sớm nếu không còn cần cho các form HTML thuần.
+The order shown under **Header** is the target when no multipart filter runs early. If the application **already registered `MultipartFilter` before Spring Security**, adding a CSRF header **does not automatically reverse** that order: the filter can still parse multipart first. When migrating to headers, audit filter registrations and remove early parsing configuration if it is no longer needed for plain HTML forms.
 
-Ngoài ra, ingress proxy, API gateway và servlet container có thể buffer body trước khi request tới Spring Security. Header CSRF giúp tối ưu điểm kiểm tra trong ứng dụng, **không loại bỏ nhu cầu giới hạn upload tại proxy/container**.
+Additionally, an ingress proxy, API gateway, or servlet container may buffer the body before the request reaches Spring Security. A CSRF header optimizes the check point inside the application, **without eliminating the need for upload limits at the proxy/container**.
 
-### 2.2. CSRF, authentication và kiểm tra file là ba tầng riêng
+### 2.2. CSRF, Authentication, and File Validation Are Three Separate Layers
 
-| Tầng | Kiểm tra | CSRF header có giải quyết không? |
+| Layer | Check | Does the CSRF Header Solve This? |
 | --- | --- | --- |
-| CSRF | Request thay đổi trạng thái có token hợp lệ của ngữ cảnh bảo mật? | **Có** — đây là mục đích của header. |
-| Authentication | Request có người dùng/phiên hợp lệ? | **Không** — token không phải thông tin đăng nhập. |
-| Authorization | Người dùng được phép upload vào tài nguyên đích? | **Không** — cần kiểm tra role/owner. |
-| Multipart decoding | Body đúng định dạng/boundary và trong giới hạn? | **Không** — dùng parser và cấu hình giới hạn. |
-| File validation | Loại file, kích thước, nội dung, tên file, virus? | **Không** — thực hiện ở service/storage. |
-| Idempotency | Request lặp có tạo tài nguyên trùng không? | **Không** — dùng operation/upload ID và persistence. |
+| CSRF | Does the state-changing request carry a valid token for the security context? | **Yes** — that is the header's purpose. |
+| Authentication | Does the request have a valid user/session? | **No** — the token is not a login credential. |
+| Authorization | Is the user permitted to upload to the target resource? | **No** — requires role/ownership checks. |
+| Multipart decoding | Is the body well-formed/valid boundary and within limits? | **No** — handled by parser and limit configuration. |
+| File validation | File type, size, contents, filename, malware? | **No** — enforced in service/storage. |
+| Idempotency | Do repeated requests create duplicate resources? | **No** — requires operation/upload ID and persistence. |
 
-Kẻ tấn công không cần CSRF token để tiêu tốn băng thông ở mạng hoặc gửi request lớn tới ingress. Vì vậy, rate limit và size limit phải tồn tại độc lập với CSRF.
+An attacker does not need a CSRF token to consume network bandwidth or send large requests to ingress. Therefore, rate limits and size limits must exist independently of CSRF.
 
-## 3. Chuẩn bị ứng dụng Spring MVC/Servlet
+## 3. Preparing a Spring MVC/Servlet Application
 
-Giả sử dự án Spring Boot có những dependency:
+Assume a Spring Boot project with these dependencies:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -135,11 +135,11 @@ public class UploadSecurityConfig {
 }
 ```
 
-`/upload` yêu cầu đã đăng nhập ở cả GET và POST. Spring Security tiếp tục yêu cầu CSRF token cho POST. `/api/csrf` được chuẩn bị cho lựa chọn endpoint GET ở phần sau; nó cũng cần authentication. Trong ví dụ dùng form login mặc định nên không cần tự viết controller xác thực.
+`/upload` requires authentication for both GET and POST. Spring Security continues requiring a CSRF token for POST. `/api/csrf` is prepared for the GET endpoint option later in this lesson; it also requires authentication. The example uses default form login so no custom authentication controller is needed.
 
-Đây là cấu hình **dành cho Servlet**. Khi ứng dụng thật có nhiều `SecurityFilterChain`, cần kiểm tra GET render token và POST upload đi qua chain/repository/handler tương ứng; không nên để GET thuộc chain này nhưng POST thuộc chain khác mà không có thiết kế rõ ràng.
+This configuration is **for Servlet**. When a real application has multiple `SecurityFilterChain` beans, verify that the GET rendering the token and the POST upload pass through compatible chains, repositories, and handlers; avoid routing GET through one chain and POST through another without an explicit design.
 
-### 3.2. Controller nhận multipart
+### 3.2. Controller Receiving Multipart
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -173,23 +173,23 @@ public class UploadController {
 
         if (document.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Cần chọn một file");
+                    "A file must be selected");
         }
 
-        // Đây chỉ là demo tiếp nhận multipart, chưa lưu tệp lâu dài.
-        // Hệ thống thật cần validate MIME, magic bytes, giới hạn,
-        // quyền thao tác và storage an toàn trước khi chấp nhận.
+        // This is only a multipart-receipt demo and does not persist files long-term.
+        // Real systems must validate MIME, magic bytes, limits,
+        // permissions, and safe storage before accepting.
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new UploadReceipt(document.getSize(), "RECEIVED"));
     }
 }
 ```
 
-Trong ví dụ, `name="document"` trên input phải khớp tham số `@RequestParam("document")`. Controller trả HTTP 201 để xác minh request đã qua security và được ánh xạ tới controller. **Trạng thái RECEIVED không chứng minh file an toàn hoặc đã được lưu bền vững**.
+In this example, `name="document"` on the input must match `@RequestParam("document")`. The controller returns HTTP 201 to confirm the request passed security and mapped to the controller. **The `RECEIVED` status does not prove the file is safe or durably stored**.
 
-### 3.3. Giới hạn upload ngay từ cấu hình
+### 3.3. Configuring Upload Limits Right Away
 
-Ví dụ `application.properties`:
+Example `application.properties`:
 
 ```properties
 spring.servlet.multipart.enabled=true
@@ -197,39 +197,39 @@ spring.servlet.multipart.max-file-size=5MB
 spring.servlet.multipart.max-request-size=6MB
 ```
 
-Các giới hạn 5 MB/6 MB là ví dụ cho bài học; production phải chọn theo nghiệp vụ, dung lượng máy, proxy và số lượng request đồng thời. Không tăng kích thước lên vô hạn chỉ để tránh lỗi. Với các hệ thống dùng S3 hoặc object storage, cần xem thêm quota, giới hạn presigned upload và chính sách ghi file.
+The 5 MB / 6 MB limits are examples for this lesson; production must choose limits based on business needs, host capacity, proxies, and concurrent requests. Never raise size limits to unlimited just to avoid errors. For systems using S3 or object storage, also consider quotas, presigned upload limits, and write policies.
 
-## 4. Render token và tên header bằng Thymeleaf
+## 4. Rendering the Token and Header Name with Thymeleaf
 
-Với Spring MVC và Spring Security, thuộc tính request `_csrf` thường cung cấp `CsrfToken`. Ta đưa **token** và **header name** ra HTML để JavaScript đọc:
+With Spring MVC and Spring Security, the `_csrf` request attribute typically provides `CsrfToken`. Expose the **token** and **header name** in HTML for JavaScript to read:
 
-Tạo `src/main/resources/templates/upload.html`:
+Create `src/main/resources/templates/upload.html`:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Tải tài liệu</title>
+    <title>Upload Document</title>
 
-    <!-- Giá trị từ CsrfToken của request hiện tại -->
+    <!-- Values from the current request's CsrfToken -->
     <meta name="_csrf" th:content="${_csrf.token}">
     <meta name="_csrf_header" th:content="${_csrf.headerName}">
 </head>
 <body>
-    <h1>Tải tài liệu</h1>
+    <h1>Upload Document</h1>
 
     <form id="uploadForm"
           th:action="@{/upload}"
           method="post"
           enctype="multipart/form-data">
-        <label for="description">Mô tả</label>
+        <label for="description">Description</label>
         <input id="description" name="description" type="text">
 
-        <label for="document">Tệp đính kèm</label>
+        <label for="document">Attachment</label>
         <input id="document" name="document" type="file" required>
 
-        <button type="submit">Tải lên</button>
+        <button type="submit">Upload</button>
     </form>
 
     <p id="uploadMessage" role="status" aria-live="polite"></p>
@@ -239,43 +239,43 @@ Tạo `src/main/resources/templates/upload.html`:
 </html>
 ```
 
-`th:action="@{/upload}"` tính URL đúng context path, còn `th:content` render token/header từ Spring Security. Đặt JavaScript thành file tĩnh `src/main/resources/static/js/upload.js` là cách tổ chức được mô tả trong bài; **đây chỉ là đường dẫn của ví dụ, không yêu cầu tạo file đó trong repository hiện tại**.
+`th:action="@{/upload}"` computes the URL with the right context path, while `th:content` renders the token/header from Spring Security. Placing JavaScript in a static file `src/main/resources/static/js/upload.js` is the structure described in this lesson; **this is only an illustrative path for the example and does not require creating that file in the current repository**.
 
-Với template server-rendered và CSP chặn inline script, sử dụng external script (và chỉ cho phép nguồn tin cậy) giúp duy trì chính sách CSP hợp lý. Tuy nhiên, **CSP không thay thế CSRF**; đồng thời lỗi XSS có thể đọc token trong DOM và thực hiện request với quyền của người dùng.
+With server-rendered templates and a CSP that blocks inline scripts, using an external script (and allowing only trusted sources) helps maintain a sound CSP policy. However, **CSP does not replace CSRF**; at the same time, an XSS vulnerability can read the token from the DOM and issue requests with the user's privileges.
 
-Khi render đúng, HTML có thể tương tự:
+When rendered properly, the HTML will look similar to:
 
 ```html
-<meta name="_csrf" content="<gia-tri-token-hien-tai>">
+<meta name="_csrf" content="<current-token-value>">
 <meta name="_csrf_header" content="X-CSRF-TOKEN">
 
 <form id="uploadForm"
       action="/upload"
       method="post"
       enctype="multipart/form-data">
-    <!-- các trường dữ liệu -->
-    <input type="hidden" name="_csrf" value="<token-auto-tu-thymeleaf>">
+    <!-- form fields -->
+    <input type="hidden" name="_csrf" value="<auto-token-from-thymeleaf>">
 </form>
 ```
 
-Dòng hidden input có thể được Thymeleaf tự thêm qua `CsrfRequestDataValueProcessor` bởi form POST sử dụng `th:action`. **Không cần xóa input đó để header hoạt động**. Khi request mang CSRF header hợp lệ, bộ lọc có thể đọc header trước khi parse multipart body, miễn là không có filter khác đã parse body trước.
+The hidden input line may be added automatically by Thymeleaf via `CsrfRequestDataValueProcessor` because the POST form uses `th:action`. **There is no need to remove that input for the header approach to work**. When a request carries a valid CSRF header, the filter can read the header before parsing the multipart body, provided no other filter has already parsed the body first.
 
-Không hardcode giá trị token. Với Spring Security 6, giá trị token được expose qua request có thể được **mask** nhằm giảm nguy cơ BREACH. Hai lần GET cùng session có thể cho hai chuỗi khác nhau mà token kỳ vọng tại repository chưa đổi.
+Never hardcode token values. In Spring Security 6, the token value exposed on the request may be **masked** to mitigate BREACH attacks. Two GETs in the same session can return two different strings even though the expected token in the repository has not changed.
 
-## 5. Gửi upload bằng fetch và FormData
+## 5. Submitting Uploads with fetch and FormData
 
-### 5.1. Bốn điểm bắt buộc
+### 5.1. Four Mandatory Rules
 
-1. `event.preventDefault()` ngăn browser tự submit form qua một request thứ hai.
-2. `new FormData(form)` lấy toàn bộ field (gồm file) và tạo body multipart thích hợp.
-3. `headers: { [csrfHeaderName]: csrfToken }` đặt token **vào request header**.
-4. **Không đặt `Content-Type` thủ công**; browser cần tự tạo `multipart/form-data; boundary=...` chính xác.
+1. `event.preventDefault()` prevents the browser from natively submitting the form via a second request.
+2. `new FormData(form)` collects all fields (including files) and constructs the proper multipart body.
+3. `headers: { [csrfHeaderName]: csrfToken }` puts the token **into the request header**.
+4. **Do not set `Content-Type` manually**; the browser must auto-generate the exact `multipart/form-data; boundary=...`.
 
-Đối với cùng origin, `fetch` dùng `credentials: "same-origin"` để gửi cookie phiên. Đừng gửi session cookie hoặc CSRF token trong URL.
+On the same origin, `fetch` uses `credentials: "same-origin"` to send session cookies. Never send session cookies or CSRF tokens in the URL.
 
-### 5.2. JavaScript hoàn chỉnh
+### 5.2. Complete JavaScript
 
-Nội dung dự kiến cho `/js/upload.js`:
+Intended contents for `/js/upload.js`:
 
 ```javascript
 const form = document.getElementById("uploadForm");
@@ -292,7 +292,7 @@ function readCsrfFromPage() {
         'meta[name="_csrf_header"]')?.content;
 
     if (!token || !headerName) {
-        throw new Error("Trang chưa có thông tin CSRF hợp lệ");
+        throw new Error("Page does not contain valid CSRF details");
     }
 
     return { token, headerName };
@@ -307,14 +307,14 @@ form.addEventListener("submit", async (event) => {
 
     const file = fileInput.files?.[0];
     if (!file) {
-        statusNode.textContent = "Hãy chọn tệp để tải lên.";
+        statusNode.textContent = "Please select a file to upload.";
         return;
     }
 
-    // Kiểm tra này chỉ hỗ trợ UX; server vẫn phải giới hạn size.
+    // This check only helps UX; the server must still enforce size limits.
     const maxBytes = 5 * 1024 * 1024;
     if (file.size > maxBytes) {
-        statusNode.textContent = "Tệp vượt giới hạn 5 MB.";
+        statusNode.textContent = "File exceeds the 5 MB limit.";
         return;
     }
 
@@ -323,16 +323,16 @@ form.addEventListener("submit", async (event) => {
         csrf = readCsrfFromPage();
     } catch {
         statusNode.textContent =
-            "Thông tin bảo mật không có sẵn. Hãy mở lại trang.";
+            "Security details are unavailable. Please reopen the page.";
         return;
     }
 
-    // FormData giữ nguyên file và các trường form.
+    // FormData preserves the file and form fields.
     const body = new FormData(form);
 
     uploading = true;
     submitButton.disabled = true;
-    statusNode.textContent = "Đang tải lên...";
+    statusNode.textContent = "Uploading...";
 
     try {
         const response = await fetch(form.action, {
@@ -342,47 +342,47 @@ form.addEventListener("submit", async (event) => {
                 [csrf.headerName]: csrf.token
             },
             body
-            // Không tự đặt Content-Type.
+            // Do not set Content-Type manually.
         });
 
         if (response.redirected || response.status === 401) {
             statusNode.textContent =
-                "Có thể bạn cần đăng nhập lại rồi mở trang upload mới.";
+                "You may need to log in again and open a fresh upload page.";
             return;
         }
 
         if (response.status === 403) {
             statusNode.textContent =
-                "Yêu cầu bị từ chối. Hãy kiểm tra quyền hoặc " +
-                "mở trang mới để lấy CSRF token phù hợp.";
+                "Request rejected. Please check permissions or " +
+                "open a fresh page to obtain a valid CSRF token.";
             return;
         }
 
         if (response.status === 413) {
             statusNode.textContent =
-                "Tệp hoặc toàn bộ request vượt giới hạn server.";
+                "The file or total request exceeds server limits.";
             return;
         }
 
         if (response.status === 400 || response.status === 415) {
             statusNode.textContent =
-                "Dữ liệu file hoặc định dạng request không hợp lệ.";
+                "Invalid file data or request format.";
             return;
         }
 
         if (!response.ok) {
             statusNode.textContent =
-                "Tải lên thất bại, HTTP " + response.status;
+                "Upload failed, HTTP " + response.status;
             return;
         }
 
         const receipt = await response.json();
         statusNode.textContent =
-            "Server đã tiếp nhận " + receipt.receivedBytes + " byte.";
+            "Server received " + receipt.receivedBytes + " bytes.";
     } catch {
         statusNode.textContent =
-            "Mất kết nối. Chưa xác định được kết quả tải lên; " +
-            "hãy kiểm tra trước khi gửi lại.";
+            "Connection lost. Upload outcome is unknown; " +
+            "please check before resubmitting.";
     } finally {
         uploading = false;
         submitButton.disabled = false;
@@ -390,16 +390,16 @@ form.addEventListener("submit", async (event) => {
 });
 ```
 
-Đoạn code tránh double submit trong cùng trang khi một request đang chạy; **nó không bảo đảm upload chỉ được thực hiện một lần trên server**. Với retry sau timeout, cần upload ID, trạng thái giao dịch và idempotency nếu nghiệp vụ đòi hỏi.
+This snippet prevents double-submits within the same page while a request is in flight; **it does not guarantee the upload executes only once on the server**. For retries after timeouts, use an upload ID, transaction state, and idempotency if business rules require it.
 
-Trạng thái HTTP 403 có thể do **CSRF** hoặc **authorization**. Không gọi endpoint cấp token liên tục cho mọi 403; chỉ làm điều đó khi xác định nguyên nhân liên quan CSRF/session, đồng thời không mất dữ liệu đã chọn nếu người dùng còn trong cùng trang.
+HTTP 403 can come from **CSRF** or **authorization**. Do not repeatedly call a token endpoint for every 403; only do so when the cause relates to CSRF/session, while keeping selected inputs intact if the user stays on the same page.
 
-### 5.3. Vì sao không đặt Content-Type?
+### 5.3. Why Not Set Content-Type?
 
-Đây là ví dụ **sai**:
+Here is an **incorrect** example:
 
 ```javascript
-// Sai: thiếu boundary của multipart.
+// Wrong: missing multipart boundary.
 await fetch("/upload", {
     method: "POST",
     headers: {
@@ -410,9 +410,9 @@ await fetch("/upload", {
 });
 ```
 
-Với multipart, Content-Type cần chứa `boundary` trùng với chuỗi phân cách do browser tạo ra. Khi dùng `FormData`, để browser đặt header này. Nếu tự gán `multipart/form-data` không có boundary, multipart parser có thể trả 400/415 hoặc lỗi body.
+With multipart, `Content-Type` must include a `boundary` matching the delimiter generated by the browser. When using `FormData`, let the browser set this header. Manually assigning `multipart/form-data` without a boundary can cause the multipart parser to return 400/415 or fail reading the body.
 
-Đây là cách **đúng**:
+Here is the **correct** way:
 
 ```javascript
 const payload = new FormData(form);
@@ -426,16 +426,16 @@ await fetch(form.action, {
 });
 ```
 
-Không cần chuyển file thành Base64 hay JSON để gửi qua `fetch`; `FormData` cho phép browser gửi file theo chuẩn multipart.
+You do not need to convert files to Base64 or JSON to send them via `fetch`; `FormData` lets the browser transmit files using standard multipart encoding.
 
-### 5.4. Nếu chỉ muốn gửi file mà không có form HTML
+### 5.4. Sending a File Without an HTML Form
 
-`FormData` cũng có thể tạo thủ công:
+`FormData` can also be built programmatically:
 
 ```javascript
 const payload = new FormData();
 payload.append("document", fileInput.files[0]);
-payload.append("description", "Tài liệu của người dùng");
+payload.append("description", "User document");
 
 const { token, headerName } = readCsrfFromPage();
 
@@ -447,13 +447,13 @@ const result = await fetch("/upload", {
 });
 ```
 
-Trong trường hợp này CSRF token chỉ cần nằm ở header, không cần thêm part `_csrf`. Nhưng GET trang phải thực sự cung cấp token hợp lệ theo request handler/repository của ứng dụng.
+In this case, the CSRF token only needs to be in the header—no `_csrf` part is required. Still, the GET page must supply a valid token matching the application's request handler and repository.
 
-## 6. Upload progress bằng XMLHttpRequest
+## 6. Upload Progress with XMLHttpRequest
 
-`fetch` trong trình duyệt không cung cấp API tiến độ **upload** đơn giản và nhất quán như `xhr.upload.onprogress`. Nếu cần thanh tiến trình, có thể sử dụng `XMLHttpRequest`. Nguyên tắc CSRF vẫn vậy: đặt tên header/token trước `send(FormData)`.
+Browser `fetch` does not provide a simple, consistent **upload** progress API comparable to `xhr.upload.onprogress`. When a progress bar is needed, use `XMLHttpRequest`. The CSRF rule remains identical: set the header name and token before calling `send(FormData)`.
 
-Ví dụ đoạn code có thể thay cho listener `fetch` (không cài đồng thời hai listener submit):
+Example snippet that can replace the `fetch` listener (do not attach both submit listeners simultaneously):
 
 ```javascript
 function uploadWithProgress(form, onProgress, onComplete) {
@@ -464,7 +464,7 @@ function uploadWithProgress(form, onProgress, onComplete) {
     xhr.open("POST", form.action);
     xhr.setRequestHeader(csrf.headerName, csrf.token);
 
-    // Với cùng origin, cookie được gửi theo cơ chế bình thường.
+    // On the same origin, cookies are sent normally.
     xhr.upload.addEventListener("progress", (event) => {
         if (!event.lengthComputable) return;
 
@@ -478,7 +478,7 @@ function uploadWithProgress(form, onProgress, onComplete) {
         const contentType =
             xhr.getResponseHeader("Content-Type") || "";
 
-        // Tránh hiểu nhầm HTML login sau redirect là upload thành công.
+        // Avoid mistaking redirected login HTML for a successful upload.
         const successfulJson =
             xhr.status >= 200 &&
             xhr.status < 300 &&
@@ -504,15 +504,15 @@ function uploadWithProgress(form, onProgress, onComplete) {
 }
 ```
 
-`event.loaded / event.total` phản ánh **dữ liệu đã gửi từ client**, không nhất thiết là file đã được quét, kiểm tra hoặc lưu bền vững ở server. Đạt 100% upload network không đồng nghĩa nghiệp vụ đã hoàn thành. Muốn hiển thị tiến độ xử lý ở backend, cần endpoint trạng thái riêng theo upload ID.
+`event.loaded / event.total` reflects **bytes sent by the client**, not necessarily that the file has been scanned, validated, or durably saved on the server. Reaching 100% network upload does not mean backend processing is finished. To show backend processing progress, expose a separate status endpoint keyed by upload ID.
 
-Nếu upload qua origin khác, `xhr.withCredentials`, CORS và cookie có yêu cầu riêng; không bật cross-origin credentials tùy tiện. Với ví dụ cùng origin, browser tự đính kèm cookie phù hợp.
+If uploading across origins, `xhr.withCredentials`, CORS, and cookies have separate requirements; never enable cross-origin credentials indiscriminately. In this same-origin example, the browser attaches the matching cookie automatically.
 
-## 7. Lấy CSRF token qua endpoint GET khi không có Thymeleaf HTML
+## 7. Fetching the CSRF Token via a GET Endpoint Without Thymeleaf HTML
 
-Một ứng dụng SPA hoặc một trang không render trực tiếp `_csrf` có thể cần endpoint **GET /api/csrf**. Endpoint này không thực hiện upload hoặc thay đổi dữ liệu; nó cấp thông tin token hiện tại cho JavaScript. Trong ví dụ, endpoint yêu cầu user đã xác thực.
+An SPA or a page that does not render `_csrf` directly may need a **GET /api/csrf** endpoint. This endpoint performs no upload or data mutation; it simply supplies current token details to JavaScript. In the example, it requires an authenticated user.
 
-### 7.1. Servlet: đọc token từ request
+### 7.1. Servlet: Reading the Token from the Request
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -537,7 +537,7 @@ public class CsrfEndpoint {
 
         if (token == null) {
             throw new IllegalStateException(
-                    "Không có CSRF token trong request");
+                    "No CSRF token present in request");
         }
 
         return ResponseEntity.ok()
@@ -550,21 +550,21 @@ public class CsrfEndpoint {
 }
 ```
 
-`getToken()` sẽ kích hoạt việc lấy token khi Spring Security sử dụng **deferred token loading**. Token phải lấy từ request hiện hành do handler expose; không tự truy vấn repository rồi gửi **raw token** vào header nếu cấu hình handler đang đòi giá trị đã được masking.
+`getToken()` triggers resolution when Spring Security uses **deferred token loading**. The token must come from the current request as exposed by the handler; never query the repository directly and put a **raw token** in the header when the configured handler expects a masked value.
 
-Phản hồi mẫu:
+Sample response:
 
 ```json
 {
   "parameterName": "_csrf",
   "headerName": "X-CSRF-TOKEN",
-  "token": "token-cho-request-hien-tai"
+  "token": "token-for-current-request"
 }
 ```
 
-Đây chỉ là dữ liệu minh họa, không phải token dùng được. Response nên có `Cache-Control: no-store` và không để shared proxy/CDN cache kết quả theo URL chung.
+This is illustrative data only, not a usable token. The response should include `Cache-Control: no-store` and must never be cached by shared proxies/CDNs across requests.
 
-### 7.2. JavaScript nhận token trước upload
+### 7.2. JavaScript Fetching the Token Before Uploading
 
 ```javascript
 async function loadCsrf() {
@@ -578,12 +578,12 @@ async function loadCsrf() {
     const type = response.headers.get("Content-Type") || "";
     if (!response.ok || response.redirected ||
         !type.includes("application/json")) {
-        throw new Error("Chưa thể lấy token; có thể cần đăng nhập.");
+        throw new Error("Unable to obtain token; login may be required.");
     }
 
     const result = await response.json();
     if (!result.headerName || !result.token) {
-        throw new Error("Token response không đầy đủ.");
+        throw new Error("Token response is incomplete.");
     }
     return result;
 }
@@ -601,55 +601,55 @@ async function uploadFile(file, csrf) {
 }
 ```
 
-Hàm `loadCsrf()` có thể được gọi khi khởi tạo UI hoặc sau khi authentication/session thay đổi. Không cần lấy token mới trước **mỗi** request nếu repository và phiên vẫn phù hợp; polling GET token quá thường xuyên có thể làm tăng traffic hoặc ảnh hưởng idle timeout.
+`loadCsrf()` can be called during UI initialization or after authentication/session changes. There is no need to fetch a new token before **every** request if the repository and session remain valid; polling GET token too frequently increases traffic and can interfere with idle timeouts.
 
-**Cảnh báo:** Nếu GET endpoint bị redirect tới trang login, `fetch` có thể theo redirect và nhận HTML status 200. Vì vậy cần kiểm tra Content-Type/`response.redirected`, không chỉ `response.ok`. Sau login, lấy token cho phiên mới rồi mới thử lại.
+**Warning:** If the GET endpoint redirects to a login page, `fetch` may follow the redirect and receive HTML with status 200. Therefore, inspect `Content-Type` and `response.redirected`, not just `response.ok`. After logging in, obtain a token for the new session before retrying.
 
-### 7.3. CookieCsrfTokenRepository và SPA handler
+### 7.3. CookieCsrfTokenRepository and the SPA Handler
 
-Một số SPA dùng `CookieCsrfTokenRepository` để client đọc cookie `XSRF-TOKEN` và gửi qua `X-XSRF-TOKEN`. Trong Spring Security 6, cơ chế token request handler mặc định có thể áp dụng XOR/BREACH masking cho token expose ở request. **Giá trị cookie thô không nhất thiết tương thích trực tiếp với cách handler mặc định giải token từ header**.
+Some SPAs use `CookieCsrfTokenRepository` so the client reads an `XSRF-TOKEN` cookie and sends `X-XSRF-TOKEN`. In Spring Security 6, the default token request handler applies XOR/BREACH masking to request-exposed tokens. **A raw cookie value is not necessarily directly compatible with how the default handler resolves header tokens**.
 
-Nếu muốn triển khai double-submit cookie/SPA theo tài liệu Spring Security, cần xem mẫu `SpaCsrfTokenRequestHandler` cùng cách xử lý token sau authentication/logout. Không chuyển sang `CookieCsrfTokenRepository.withHttpOnlyFalse()` chỉ để “hết 403” khi chưa đánh giá XSS và cách JavaScript đọc cookie. Với ứng dụng server-rendered, token trong meta hoặc GET endpoint như trên thường là đường tích hợp dễ kiểm soát hơn.
+If implementing double-submit cookie/SPA support per Spring Security documentation, review the `SpaCsrfTokenRequestHandler` pattern along with token handling after authentication/logout. Never switch to `CookieCsrfTokenRepository.withHttpOnlyFalse()` just to "make 403 go away" without evaluating XSS risks and how JavaScript reads cookies. For server-rendered applications, tokens in meta tags or a GET endpoint as above are usually easier to control.
 
-## 8. Trường hợp session đổi trong lúc upload
+## 8. When the Session Changes Mid-Upload
 
-CSRF token trong header gắn với **ngữ cảnh bảo mật** mà server mong đợi. Ví dụ:
+The CSRF token in the header is tied to the **security context** expected by the server. Example:
 
 ```text
-Tab A: GET /upload → render token A, session S
-Tab B: logout hoặc session S hết hạn
-Tab A: POST /upload, header token A + cookie cũ
-       → Có thể bị CSRF 403 hoặc xử lý session/auth khác
-User login lại → GET /upload hoặc GET /api/csrf → token thích hợp
-User kiểm tra trạng thái upload rồi chủ động gửi request mới
+Tab A: GET /upload → renders token A, session S
+Tab B: logs out or session S expires
+Tab A: POST /upload, header token A + old cookie
+       → May return CSRF 403 or trigger session/auth handling
+User logs in again → GET /upload or GET /api/csrf → valid token
+User checks upload status and intentionally sends a new request
 ```
 
-Nếu upload thất bại, **đừng tự động thử lại chỉ vì token cũ bị 403**. Cần xác định request bị chặn trước controller hay đã đi vào xử lý (đặc biệt khi lỗi mạng/timeout xảy ra lúc server đang ghi file). Với upload lớn hoặc thao tác tốn phí, server nên có upload ID để truy vấn kết quả trước khi retry.
+If an upload fails, **do not automatically retry solely because an old token got 403**. Determine whether the request was blocked before the controller or already entered processing (especially when network errors/timeouts occur while the server is writing a file). For large uploads or costly actions, the server should expose an upload ID to query outcome before retrying.
 
-| Kết quả | Ý nghĩa khả dĩ | Xử lý |
+| Outcome | Possible Meaning | Action |
 | --- | --- | --- |
-| 403 | CSRF sai/thiếu hoặc authorization từ chối | Dựa trên log/mã lỗi phân biệt nguồn từ chối; không refresh vô hạn. |
-| 401 hoặc redirect login | Chưa đăng nhập/phiên đã thay đổi | Login lại và GET token mới trước POST. |
-| 400 | Thiếu `document`, multipart malformed, validation lỗi | Kiểm tra FormData, boundary, file và thông báo server. |
-| 413 | File/request quá lớn với giới hạn server/proxy | Chọn file phù hợp; không nới limits vô hạn. |
-| 415 | Content-Type không được hỗ trợ | Kiểm tra `multipart/form-data` và mapping controller. |
-| 5xx | Xử lý backend/storage có lỗi | Kiểm tra log, trạng thái upload; không tự retry nếu chưa xác định kết quả. |
-| Lỗi mạng (status không có) | Response thất lạc, server có thể đã xử lý | Tra upload ID/transaction trước khi gửi lại. |
+| 403 | Invalid/missing CSRF or authorization denial | Distinguish rejection source via logs/error codes; do not refresh endlessly. |
+| 401 or login redirect | Unauthenticated / session changed | Log in again and GET a fresh token before POSTing. |
+| 400 | Missing `document`, malformed multipart, validation error | Inspect `FormData`, boundary, file, and server error message. |
+| 413 | File/request exceeds server or proxy limits | Pick an appropriate file; never raise limits indefinitely. |
+| 415 | Unsupported `Content-Type` | Check `multipart/form-data` and controller mapping. |
+| 5xx | Backend/storage processing error | Check logs and upload status; do not auto-retry without checking outcome. |
+| Network error (no status) | Response lost; server may already have processed it | Query upload ID/transaction status before resending. |
 
-## 9. CORS, cookie, CSP và các lớp bảo vệ khác
+## 9. CORS, Cookies, CSP, and Other Protection Layers
 
-### 9.1. Same-origin nên là mặc định
+### 9.1. Same-Origin Should Be the Default
 
-Khi trang và API upload ở cùng origin:
+When the page and upload API share the same origin:
 
-- `fetch(..., credentials:"same-origin")` gửi cookie đúng ngữ cảnh.
-- Header CSRF được đọc từ meta/endpoint có cùng origin.
-- Không cần thêm CORS policy chỉ để upload cùng origin.
-- Form action dùng `th:action` để xử lý đúng context path.
+- `fetch(..., credentials: "same-origin")` sends cookies in the right context.
+- The CSRF header is read from same-origin meta tags/endpoints.
+- No extra CORS policy is needed just for same-origin uploads.
+- The form action uses `th:action` to resolve the context path accurately.
 
-Nếu frontend ở origin khác, custom CSRF header thường làm browser phát **CORS preflight OPTIONS**. Preflight có thể bị chặn nếu security chain không cấu hình CORS trước authentication phù hợp. Khi đó request upload POST có thể chưa được gửi tới server, khác với CSRF 403.
+If the frontend lives on a different origin, a custom CSRF header normally causes the browser to send a **CORS preflight OPTIONS** request. The preflight can be blocked if the security chain does not configure CORS ahead of authentication appropriately. In that case, the upload POST may never even be sent to the server, which differs from a CSRF 403.
 
-Một cấu hình CORS Servlet minh họa cho **origin đáng tin cậy cụ thể**:
+An illustrative Servlet CORS configuration for **a specific trusted origin**:
 
 ```java
 import java.util.List;
@@ -680,29 +680,29 @@ public class UploadCorsConfig {
 }
 ```
 
-Để sử dụng bean này, security chain cần gọi `http.cors(Customizer.withDefaults())`. Đây là mẫu tối thiểu để hiểu allowlist, **không phải lời khuyên mặc định bật cross-origin credentialed upload**: nếu origin khác site, cookie `SameSite`/`Secure`, browser restrictions và authentication strategy cũng phải tương thích. Không đặt `allowedOrigins("*")` cùng credentials, không mở rộng origin cho một frontend chưa được tin cậy.
+To activate this bean, the security chain must call `http.cors(Customizer.withDefaults())`. This is a minimal allowlist pattern, **not a blanket recommendation to enable cross-origin credentialed uploads**: if origins are cross-site, `SameSite`/`Secure` cookies, browser restrictions, and authentication strategy must also align. Never set `allowedOrigins("*")` with credentials, and never open origins to untrusted frontends.
 
-### 9.2. CSRF header không thay thế các lớp bảo vệ khác
+### 9.2. A CSRF Header Does Not Replace Other Defenses
 
-Cần phối hợp:
+Combine it with:
 
-- **HTTPS + HSTS:** tránh gửi cookie và nội dung tệp qua HTTP không mã hóa.
-- **Cookie flags:** `Secure`, `HttpOnly`, `SameSite` theo threat model và proxy.
-- **CSP + HTML encoding:** giảm XSS; XSS trong trang có thể đọc CSRF token trong DOM và chủ động gửi upload.
-- **HTTP firewall:** chặn request bất thường, path/encoding không hợp lệ tùy cấu hình.
-- **Authorization:** xác nhận người dùng có quyền với thư mục/đối tượng lưu đích.
-- **File security:** kiểm tra loại file thực tế, tên file, nội dung độc hại, quota, retention và quyền tải về.
-- **Session management:** timeout, login/logout token lifecycle và nhiều tab.
+- **HTTPS + HSTS:** prevent cookies and file contents from traversing unencrypted HTTP.
+- **Cookie flags:** `Secure`, `HttpOnly`, and `SameSite` aligned with your threat model and proxies.
+- **CSP + HTML encoding:** mitigate XSS; XSS on the page can read the CSRF token from the DOM and initiate uploads itself.
+- **HTTP firewall:** block malformed requests and invalid paths/encodings per configuration.
+- **Authorization:** verify the user has rights to the target folder/object.
+- **File security:** check actual file type, filename, malicious content, quotas, retention, and download permissions.
+- **Session management:** timeouts, login/logout token lifecycle, and multi-tab handling.
 
-Không lưu CSRF token vào URL/query, log, localStorage hoặc nơi chia sẻ rộng để frontend tiện truy cập. Token đưa vào meta tag chỉ nên phục vụ script đáng tin trong trang, và chính sách chống XSS phải được áp dụng đầy đủ.
+Never store CSRF tokens in URLs/queries, logs, `localStorage`, or widely shared storage for frontend convenience. Tokens exposed in meta tags should only be consumed by trusted scripts on the page, backed by full XSS defenses.
 
-## 10. Multipart upload qua WebFlux/Reactive
+## 10. Multipart Uploads in WebFlux/Reactive
 
-Trong WebFlux, Spring Security sử dụng `CsrfWebFilter` thay vì `CsrfFilter`. Repository mặc định thường dựa trên `WebSession`; token được expose dưới dạng `Mono<CsrfToken>` trong `ServerWebExchange`.
+In WebFlux, Spring Security uses `CsrfWebFilter` instead of `CsrfFilter`. The default repository is typically backed by `WebSession`; the token is exposed as `Mono<CsrfToken>` on `ServerWebExchange`.
 
-Phương pháp **CSRF header cùng FormData** vẫn áp dụng về nguyên tắc: nếu token được gửi qua header và CSRF handler đọc từ header, hệ thống không cần parse multipart chỉ để tìm hidden CSRF field.
+The **CSRF header with FormData** approach still holds in principle: when the token arrives in a header and the CSRF handler reads from headers, the system does not need to parse multipart just to look for a hidden CSRF field.
 
-### 10.1. Reactive security chain
+### 10.1. Reactive Security Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -728,9 +728,9 @@ public class ReactiveUploadSecurityConfig {
 }
 ```
 
-Đây là cấu hình cho **ứng dụng WebFlux riêng**, không ghép tùy tiện với `HttpSecurity` Servlet ở mục 3. Các lớp multipart của WebFlux khác Servlet: không dùng `MultipartFilter` hay `spring.servlet.multipart.*` để điều khiển parser Reactive.
+This configuration is for a **separate WebFlux application**; never mix it carelessly with Servlet `HttpSecurity` from Section 3. WebFlux multipart classes differ from Servlet: do not use `MultipartFilter` or `spring.servlet.multipart.*` to control the Reactive parser.
 
-### 10.2. Endpoint lấy token Reactive
+### 10.2. Reactive Token Endpoint
 
 ```java
 import org.springframework.http.CacheControl;
@@ -753,7 +753,7 @@ public class ReactiveCsrfEndpoint {
 
         if (tokenPublisher == null) {
             return Mono.error(new IllegalStateException(
-                    "CSRF token publisher chưa được expose"));
+                    "CSRF token publisher has not been exposed"));
         }
 
         return tokenPublisher.map(token -> ResponseEntity.ok()
@@ -764,9 +764,9 @@ public class ReactiveCsrfEndpoint {
 }
 ```
 
-Không cast `Mono<CsrfToken>` sang token đồng bộ hoặc gọi `block()` trong event loop. Endpoint chỉ cung cấp token; nó không xác thực lại một user đã hết phiên.
+Never cast `Mono<CsrfToken>` to a synchronous token or call `block()` on the event loop. This endpoint only provides the token; it does not re-authenticate a user whose session expired.
 
-### 10.3. Endpoint upload WebFlux (minh họa)
+### 10.3. WebFlux Upload Endpoint (Illustrative)
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -788,23 +788,23 @@ public class ReactiveUploadController {
     Mono<ResponseEntity<UploadReceipt>> upload(
             @RequestPart("document") FilePart document) {
 
-        // Minh họa endpoint đã vượt security và được route.
-        // Chưa tiêu thụ, kiểm tra hay lưu nội dung FilePart.
+        // Illustrates an endpoint that passed security and was routed.
+        // Has not consumed, validated, or saved FilePart contents yet.
         return Mono.just(ResponseEntity.status(HttpStatus.CREATED)
                 .body(new UploadReceipt("ROUTED")));
     }
 }
 ```
 
-Trong ứng dụng thật, phải **tiêu thụ và xử lý `FilePart` một cách Reactive** (chẳng hạn truyền đến storage pipeline hỗ trợ backpressure), giới hạn codec/part memory/disk, kiểm tra nội dung và chỉ xác nhận upload thành công sau khi đã lưu thật. Không trả 201 như demo nếu nghiệp vụ vẫn chưa tiếp nhận thành công.
+In a real application, you must **consume and process `FilePart` reactively** (e.g., streaming to a backpressure-aware storage pipeline), bound codec/part memory/disk usage, validate contents, and only confirm upload success after durable storage completes. Never return 201 as in the demo before business ingestion succeeds.
 
-WebFlux có `ServerCsrfTokenRequestAttributeHandler.setTokenFromMultipartDataEnabled(true)` nếu ứng dụng bắt buộc đọc CSRF hidden field từ multipart body. **Mặc định tùy chọn này tắt**; khi dùng header thì không cần bật. Nếu bật, hệ thống có thể phải parse multipart body trước khi CSRF được chấp nhận, gây đánh đổi tài nguyên. Đó là một phương án riêng, không phải yêu cầu của luồng gửi header.
+WebFlux provides `ServerCsrfTokenRequestAttributeHandler.setTokenFromMultipartDataEnabled(true)` if an application is required to read a hidden CSRF field from the multipart body. **This option is off by default**; when using headers, there is no need to enable it. Enabling it can force the system to parse the multipart body before CSRF is accepted, introducing resource trade-offs. That is a separate option, not a requirement of the header-based flow.
 
-## 11. Kiểm thử CSRF header với MockMvc
+## 11. Testing Header-Based CSRF with MockMvc
 
-`spring-security-test` có `csrf().asHeader()` để thêm token vào **header** của test request. Điều này đặc biệt phù hợp để kiểm chứng controller upload không cần token trong body.
+`spring-security-test` provides `csrf().asHeader()` to attach the token to the test request's **header**. This is especially suited for testing upload controllers that do not require the token in the body.
 
-### 11.1. Test Servlet
+### 11.1. Servlet Tests
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -877,128 +877,128 @@ class UploadHeaderCsrfTests {
 }
 ```
 
-Trong test này, `.with(csrf().asHeader())` tạo token hợp lệ được Spring Security Test đưa vào header. Nó **không chứng minh** JavaScript của người dùng đã đọc meta tag đúng hay browser tạo boundary chính xác. Test GET kiểm tra view có metadata CSRF; để xác minh toàn bộ luồng upload, cần dùng trình duyệt hoặc integration test với HTTP server thật.
+In this test, `.with(csrf().asHeader())` generates a valid token and puts it into the header via Spring Security Test. It **does not prove** that client JavaScript reads the meta tags properly or that the browser builds a valid boundary. The GET test checks that the view includes CSRF metadata; to verify the full upload pipeline, test with a browser or an integration test against a real HTTP server.
 
-### 11.2. Phân biệt header test với test field body
+### 11.2. Distinguishing Header Tests from Body Field Tests
 
-So sánh hai cách trong MockMvc:
+Compare the two styles in MockMvc:
 
 ```java
-// CSRF ở parameter body (mặc định của test postprocessor)
+// CSRF in body parameter (default for test postprocessor)
 mvc.perform(multipart("/upload")
         .file(sampleFile())
         .with(user("learner"))
         .with(csrf()));
 
-// CSRF ở HTTP header
+// CSRF in HTTP header
 mvc.perform(multipart("/upload")
         .file(sampleFile())
         .with(user("learner"))
         .with(csrf().asHeader()));
 ```
 
-Cả hai có thể vượt kiểm tra CSRF khi MockMvc đã dựng sẵn multipart request. Chúng kiểm tra **cách Spring Security đọc token từ test request**, không tự kiểm tra thứ tự `MultipartFilter` trong container. Đó là lý do phải thử request HTTP thực tế khi bài toán chính là **tránh parse multipart trước security**.
+Both pass CSRF validation when MockMvc constructs the multipart request in memory. They verify **how Spring Security reads the token from the test request**, without testing `MultipartFilter` ordering in a container. That is why testing real HTTP requests is essential when the main goal is **avoiding multipart parsing before security**.
 
-### 11.3. Kiểm tra end-to-end với trình duyệt
+### 11.3. End-to-End Verification in the Browser
 
-Thử trong môi trường phát triển:
+Test in development:
 
-1. Đăng nhập, mở `GET /upload`; kiểm tra HTML response có meta `_csrf` và `_csrf_header`.
-2. Submit bằng `fetch`. Trong DevTools Network, xác nhận POST có cookie phiên, header CSRF và body multipart với boundary.
-3. Đảm bảo `Content-Type` do browser sinh có `boundary=...`, không phải chuỗi do JavaScript tự đặt.
-4. Tắt header CSRF rồi submit. Kỳ vọng 403 mặc định và không ghi file nghiệp vụ.
-5. Thay header bằng token sai, giữ cookie; kỳ vọng 403.
-6. Đăng xuất ở tab khác hoặc để session hết hạn, thử upload từ trang cũ; xác minh lỗi rồi GET form/token mới sau đăng nhập.
-7. Gửi file quá `max-file-size`; xem response từ proxy/container/MultipartResolver. Nó có thể là 400, 413 hoặc mã khác theo hệ thống, không mặc định là 403.
-8. Nếu từng cấu hình `MultipartFilter` trước security, kiểm tra lại filter registration và tài nguyên tạm để xác minh đường header không bị parser sớm ngoài ý muốn.
-9. Thử mất kết nối khi upload; kiểm tra trạng thái lưu file trước khi retry.
+1. Log in, open `GET /upload`; verify the HTML response includes the `_csrf` and `_csrf_header` meta tags.
+2. Submit via `fetch`. In DevTools Network, confirm the POST carries the session cookie, CSRF header, and multipart body with boundary.
+3. Confirm the browser-generated `Content-Type` includes `boundary=...`, not a string manually set by JavaScript.
+4. Omit the CSRF header and submit. Expect 403 by default and no business file write.
+5. Replace the header with an invalid token while keeping the cookie; expect 403.
+6. Log out in another tab or let the session expire, then try uploading from the old page; verify the error and GET a fresh form/token after logging in.
+7. Send a file exceeding `max-file-size`; inspect the response from proxy/container/MultipartResolver. It may be 400, 413, or another system code—not necessarily 403.
+8. If `MultipartFilter` was previously configured before security, check filter registrations and temp storage to verify the header path is not triggering premature parsing unexpectedly.
+9. Simulate a connection drop during upload; check file save status before retrying.
 
-Không đưa cookie, token thật hoặc nội dung file nhạy cảm vào issue tracker và log kiểm thử.
+Never place real cookies, tokens, or sensitive file contents into issue trackers or test logs.
 
-## 12. Xử lý upload lớn, chia phần và retry
+## 12. Handling Large Uploads, Chunking, and Retries
 
-### 12.1. Mỗi request thay đổi trạng thái đều cần CSRF
+### 12.1. Every State-Changing Request Requires CSRF
 
-Với upload chia chunk:
+For chunked uploads:
 
 ```text
-POST /upload-sessions       + CSRF header  → cấp uploadId
-PATCH /upload-sessions/{id} + CSRF header  → gửi từng chunk
-POST /upload-sessions/{id}/finish + CSRF header → hoàn tất
-GET /upload-sessions/{id}  (đọc trạng thái, thường không cần CSRF)
+POST /upload-sessions       + CSRF header  → issues uploadId
+PATCH /upload-sessions/{id} + CSRF header  → sends each chunk
+POST /upload-sessions/{id}/finish + CSRF header → completes upload
+GET /upload-sessions/{id}  (reads status, normally does not need CSRF)
 ```
 
-Các method `POST`/`PATCH` vẫn thuộc phạm vi CSRF mặc định khi endpoint có cookie session, ngay cả khi mỗi chunk chỉ là một phần của file. Hãy bảo đảm mỗi request gửi token phù hợp với **phiên hiện tại**, và khi login/logout/session đổi thì không tiếp tục gửi chunk bằng token cũ.
+`POST`/`PATCH` methods still fall under default CSRF rules when endpoints use session cookies, even though each chunk is only part of a file. Ensure every request sends a token matching **the current session**, and when login/logout/session changes, stop sending chunks with an old token.
 
-### 12.2. Không dùng CSRF token làm upload ID
+### 12.2. Never Use a CSRF Token as an Upload ID
 
-CSRF token dùng để chống request giả mạo; nó không đại diện cho một phiên upload cụ thể. Upload server-side cần `uploadId`/operation ID riêng, gắn với principal, quyền truy cập, file metadata, số chunk, version và thời hạn hết hiệu lực. Nếu client retry chunk, service phải nhận biết đã xử lý chunk đó để không ghi trùng.
+A CSRF token defends against forged requests; it does not represent a specific upload session. Server-side uploads need a dedicated `uploadId`/operation ID tied to the principal, access permissions, file metadata, chunk numbers, version, and expiration. If the client retries a chunk, the service must recognize that the chunk was already processed to avoid duplicate writes.
 
-Việc disable nút trong UI và gửi header đúng không thay thế **idempotency** ở tầng lưu trữ. Với multipart upload tới object storage bằng URL đã ký, request **trực tiếp đến bên cung cấp storage** có cơ chế xác thực khác với request tới ứng dụng Spring Security; không gửi session cookie/CSRF token của ứng dụng tới một origin storage bên thứ ba trừ khi kiến trúc đã được thiết kế rõ. Hạn chế thời gian sống, kích thước, method và quyền của presigned URL.
+Disabling UI buttons and sending the right header does not replace **idempotency** at the storage layer. For direct multipart uploads to object storage using presigned URLs, requests **going straight to the storage provider** use a different authentication mechanism than requests to your Spring Security app; never send your app's session cookies or CSRF tokens to a third-party storage origin unless explicitly architected for it. Restrict presigned URLs by lifetime, size, HTTP method, and permissions.
 
-### 12.3. Trạng thái khi mạng thất bại
+### 12.3. State When the Network Fails
 
-Khi `fetch` ném lỗi vì mạng, không thể chắc server có lưu tệp hay chưa. Nếu request đã qua CSRF và bắt đầu ghi object, response có thể bị mất sau khi xử lý thành công. Trước khi retry, nên GET trạng thái bằng upload ID, sau đó quyết định gửi lại chunk hoặc hoàn tất. Với chunk streaming, nên dùng checksum/content hash và đối chiếu kích thước để phát hiện hỏng dữ liệu.
+When `fetch` throws due to a network error, you cannot be sure whether the server saved the file. If the request passed CSRF and began writing the object, the response may have been lost after processing succeeded. Before retrying, GET the status by upload ID, then decide whether to resend the chunk or finalize. For chunk streaming, use checksums/content hashes and size verification to detect corruption.
 
-## 13. File security và giới hạn tài nguyên
+## 13. File Security and Resource Limits
 
-Gửi CSRF qua header giúp filter không phải parse multipart **để tìm token**, nhưng không đủ để ngăn tệp độc hại hay upload quá lớn.
+Sending CSRF in a header keeps the filter from having to parse multipart **just to locate the token**, yet that alone cannot stop malicious files or oversized uploads.
 
-| Nguy cơ | Biện pháp bổ sung |
+| Risk | Additional Mitigation |
 | --- | --- |
-| Nhiều upload đồng thời làm đầy RAM/disk | Giới hạn file/request size ở gateway/container, giới hạn concurrency và quota tạm. |
-| File name chứa `../` hoặc ký tự điều khiển | Sinh storage key trên server; không dùng `getOriginalFilename()` làm đường dẫn trực tiếp. |
-| File giả PDF/ảnh | Kiểm tra extension, MIME khai báo và signature/magic bytes; quét nội dung nếu cần. |
-| Upload script/HTML/SVG độc hại | Không phục vụ file từ cùng origin một cách không kiểm soát; dùng download disposition, CSP/sandbox và kiểm tra nội dung. |
-| Người dùng upload vào tài nguyên không thuộc quyền | Kiểm tra chủ sở hữu ở service, không chỉ user đã authenticated. |
-| Tệp tạm tồn tại sau lỗi | Xác minh cleanup ở multipart resolver/container với lỗi parse, CSRF, timeout và client disconnect. |
-| Upload retry tạo bản sao trùng | Upload ID/idempotency key và transaction/storage constraints. |
-| Người dùng rời trang khi upload | UX xác nhận chưa hoàn tất, endpoint trạng thái và TTL cleanup. |
+| Many concurrent uploads exhausting RAM/disk | Limit file/request sizes at gateway/container, concurrency limits, and temporary quotas. |
+| Filenames containing `../` or control characters | Generate storage keys on the server; never use `getOriginalFilename()` directly as a path. |
+| Spoofed PDF/image files | Validate extension, declared MIME type, and file signatures/magic bytes; scan content as needed. |
+| Uploading malicious scripts/HTML/SVG | Never serve uploaded files unchecked from the same origin; use download disposition, CSP/sandboxing, and content inspection. |
+| User uploading to another user's resource | Verify ownership in the service layer, not merely that the user is authenticated. |
+| Temporary files lingering after errors | Verify cleanup in multipart resolver/container for parse errors, CSRF rejections, timeouts, and disconnects. |
+| Upload retries creating duplicate copies | Upload ID/idempotency keys and transaction/storage constraints. |
+| User leaving page mid-upload | Prompt about unfinished upload, provide status endpoints, and enforce TTL cleanup. |
 
-Đặc biệt, không nên lưu trực tiếp file do người dùng gửi vào web root hoặc thư mục static. Dùng vùng private storage với metadata/quyền rõ ràng. Nếu có tải tệp về, endpoint download phải kiểm soát quyền và trả `Content-Type`/`Content-Disposition` phù hợp.
+In particular, never store user-uploaded files directly inside the web root or static directories. Use private storage with explicit metadata and access rules. When supporting downloads, the download endpoint must enforce authorization and return safe `Content-Type`/`Content-Disposition` headers.
 
-## 14. Bảng chẩn đoán
+## 14. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| HTML upload được render nhưng JavaScript POST 403 | Thiếu header CSRF, token cũ hoặc cookie khác phiên | Kiểm tra meta tags, Network Request Headers và cookie; làm mới phiên khi cần. |
-| Header có mặt nhưng server vẫn 403 | Handler/repository không khớp, token raw với XOR, quyền thiếu | So sánh handler cấu hình, principal và log CSRF (không ghi token). |
-| Form thuần với hidden input hoạt động, fetch lại không | JS không đọc đúng headerName/token | Đọc `_csrf.headerName` / `_csrf.token` từ server, không hardcode. |
-| Fetch trả 400/415 | Set `Content-Type: multipart/form-data` thủ công thiếu boundary | Để browser tạo multipart boundary tự động. |
-| Fetch trả HTML login status 200 | Browser theo redirect sau khi session hết hạn | Kiểm tra `response.redirected`/Content-Type; login và lấy token mới. |
-| POST từ origin khác không gửi được | CORS preflight bị chặn hoặc credentials/cookie không phù hợp | Kiểm tra OPTIONS và allowlist CORS; không tắt CSRF. |
-| GET token trả chuỗi khác mỗi lần | XOR masking/BREACH protection | Không kết luận repository đã đổi token; test POST thật. |
-| Upload có header nhưng vẫn ghi file tạm trước 403 | MultipartFilter hoặc proxy/container parse/buffer trước security | Rà filter order và ingress; áp size/rate/quota limits. |
-| Upload lỗi 413 | File/request vượt giới hạn | Kiểm tra size policy ở proxy/container/Spring. |
-| XHR báo 100% nhưng file chưa có | 100% chỉ là byte đã gửi, backend xử lý chưa xong | Truy vấn trạng thái nghiệp vụ/upload ID. |
-| Upload lặp file sau retry | Không có idempotency/upload state | Bổ sung operation ID và đối chiếu server. |
-| Reactive multipart body-only 403 | WebFlux mặc định không đọc token từ multipart body | Với JavaScript gửi header; khi cần body-only cấu hình handler và kiểm thử tài nguyên. |
+| Upload HTML renders, yet JavaScript POST returns 403 | Missing CSRF header, stale token, or wrong-session cookie | Check meta tags, Network Request Headers, and cookies; refresh session if needed. |
+| Header is present, yet server still returns 403 | Handler/repository mismatch, raw token sent to XOR handler, missing permissions | Compare configured handlers, principal, and CSRF logs (without logging tokens). |
+| Plain form with hidden input works, `fetch` fails | JS not reading `headerName`/`token` properly | Read `_csrf.headerName` / `_csrf.token` from server; never hardcode. |
+| `fetch` returns 400/415 | Manually set `Content-Type: multipart/form-data` without boundary | Let the browser generate the multipart boundary automatically. |
+| `fetch` returns login HTML with status 200 | Browser followed redirect after session expired | Check `response.redirected`/`Content-Type`; log in and get a new token. |
+| Cross-origin POST cannot be sent | Blocked CORS preflight or mismatched credentials/cookies | Inspect OPTIONS and CORS allowlist; do not disable CSRF. |
+| Token GET returns a different string each time | XOR masking/BREACH protection | Do not assume repository rotated the token; test with an actual POST. |
+| Header upload still writes temp files before 403 | `MultipartFilter` or proxy/container parses/buffers before security | Audit filter order and ingress; enforce size/rate/quota limits. |
+| Upload fails with 413 | File/request exceeded limits | Check size policy across proxy, container, and Spring. |
+| XHR reports 100% yet file is not ready | 100% only reflects bytes sent; backend processing is unfinished | Poll business/upload ID status. |
+| Duplicate files after retry | Missing idempotency/upload state | Add operation IDs and server reconciliation. |
+| Reactive multipart body-only returns 403 | WebFlux does not read tokens from multipart bodies by default | With JavaScript, send a header; when body-only is required, configure handler and test resources. |
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercise
 
-**Bối cảnh:** Hệ thống nội bộ dùng Spring MVC, Thymeleaf, session cookie và Spring Security. Người dùng upload tài liệu tối đa 5 MB bằng nút JavaScript. Ứng dụng cần chặn CSRF mà không phải parse multipart body trước security chỉ để đọc token.
+**Context:** An internal system uses Spring MVC, Thymeleaf, session cookies, and Spring Security. Users upload documents up to 5 MB via a JavaScript button. The app must block CSRF without parsing the multipart body before security just to read the token.
 
-1. Tạo trang `GET /upload` hiển thị file input, meta `_csrf` và `_csrf_header` do server render.
-2. Tạo `POST /upload` nhận `MultipartFile`, giữ CSRF và authentication bật.
-3. Viết `fetch + FormData`, đặt header động theo `_csrf.headerName`. Không tự gán multipart Content-Type.
-4. Xác minh request trong DevTools có CSRF header, cookie phiên và Content-Type với boundary.
-5. Thử bỏ/sửa header khi upload một file hợp lệ: POST bị từ chối 403, controller không chạy.
-6. Thử upload quá 5 MB, file rỗng, file có tên bất thường; kiểm tra thông báo và giới hạn phía server.
-7. Thêm hiển thị tiến độ bằng `XMLHttpRequest` nếu cần, giải thích vì sao 100% bytes sent chưa chứng minh xử lý thành công.
-8. Thử logout ở tab khác rồi upload từ tab cũ; hướng dẫn đăng nhập lại, GET token mới và chủ động gửi lại.
-9. Viết MockMvc tests có `csrf().asHeader()`, thiếu token và token sai, đồng thời test HTML có meta tags.
-10. Nếu dùng WebFlux, viết endpoint token bất đồng bộ với `Mono<CsrfToken>`, giữ CSRF header và không bật phân tích body chỉ để tìm token.
-11. Phác thảo upload chunk: mỗi POST/PATCH mang CSRF header, server có upload ID và idempotency riêng.
+1. Create `GET /upload` displaying a file input plus server-rendered `_csrf` and `_csrf_header` meta tags.
+2. Create `POST /upload` accepting `MultipartFile`, keeping CSRF and authentication enabled.
+3. Write `fetch + FormData`, setting the header dynamically from `_csrf.headerName`. Do not assign multipart `Content-Type` manually.
+4. Verify in DevTools that the request contains the CSRF header, session cookie, and `Content-Type` with a boundary.
+5. Omit or alter the header while uploading a valid file: POST is rejected with 403 and the controller does not execute.
+6. Test uploading over 5 MB, empty files, and unusual filenames; verify messages and server-side limits.
+7. Add progress display with `XMLHttpRequest` if needed, explaining why 100% bytes sent does not prove backend processing succeeded.
+8. Log out in another tab and try uploading from the old tab; guide the user to re-login, GET a fresh token, and actively resubmit.
+9. Write MockMvc tests covering `csrf().asHeader()`, missing token, and invalid token, plus HTML tests checking meta tags.
+10. If using WebFlux, write an asynchronous token endpoint with `Mono<CsrfToken>`, keeping header-based CSRF without enabling body parsing just to locate tokens.
+11. Sketch chunked uploads: every POST/PATCH carries the CSRF header, while the server maintains a dedicated upload ID and idempotency.
 
-**Đạt yêu cầu** khi người học chứng minh được header giúp Spring Security kiểm tra CSRF trước khi ứng dụng cần phân tích multipart, xử lý đúng cookie và boundary, kiểm thử được luồng bình thường/lỗi, và không nhầm CSRF với phân quyền hay kiểm tra nội dung tệp.
+**Completion criteria:** The learner demonstrates how headers allow Spring Security to validate CSRF before the application needs to parse multipart, handles cookies and boundaries accurately, tests both normal and failure flows, and never confuses CSRF with authorization or file content validation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Servlet CSRF (Multipart và JavaScript)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): cách đặt token trong header, multipart form và đánh đổi `MultipartFilter`.
-- [Spring Security — Servlet CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf().asHeader()` và `useInvalidToken()` trong MockMvc.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `Mono<CsrfToken>` và cơ chế xử lý token.
-- [Spring Security — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): test request CSRF với `WebTestClient`.
-- [Spring Framework — Multipart Resolver](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html): xử lý multipart trên Servlet.
-- [MDN — FormData](https://developer.mozilla.org/en-US/docs/Web/API/FormData): gửi file qua JavaScript.
-- [MDN — Using FormData Objects](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects): multipart boundary và gửi FormData bằng Fetch/XHR.
-- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): kiểm tra file, storage, file size và an toàn tải tệp.
+- [Spring Security — Servlet CSRF (Multipart and JavaScript)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): placing tokens in headers, multipart forms, and `MultipartFilter` trade-offs.
+- [Spring Security — Servlet CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf().asHeader()` and `useInvalidToken()` in MockMvc.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `Mono<CsrfToken>`, and token handling.
+- [Spring Security — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): testing CSRF requests with `WebTestClient`.
+- [Spring Framework — Multipart Resolver](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html): multipart handling in Servlet.
+- [MDN — FormData](https://developer.mozilla.org/en-US/docs/Web/API/FormData): sending files via JavaScript.
+- [MDN — Using FormData Objects](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects): multipart boundaries and submitting `FormData` with Fetch/XHR.
+- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): file validation, storage, file size, and upload security.

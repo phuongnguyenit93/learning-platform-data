@@ -1,35 +1,35 @@
-# Tham số retry khi import được đặt trong tệp theo profile
+# Retry Parameters When the Import Is Placed in a Profile-Specific File
 
-Spring Cloud Config Client thường cần lấy cấu hình từ Config Server ngay trong giai đoạn khởi động ứng dụng. Khi Config Server vừa khởi động, mạng chưa ổn định hoặc kết nối tạm thời bị gián đoạn, request đầu tiên có thể thất bại dù server sẽ sẵn sàng sau vài giây. Retry giúp client thử lại theo khoảng chờ tăng dần trước khi kết luận không thể lấy cấu hình.
+Spring Cloud Config Client typically needs to fetch configuration from Config Server right during application startup. When Config Server is still starting up, the network is unstable, or the connection is temporarily disrupted, the first request may fail even though the server will become ready a few seconds later. Retry helps the client try again using an increasing wait interval before concluding configuration cannot be fetched.
 
-Với Spring Boot Config Data, client khai báo nguồn cấu hình từ Config Server bằng `spring.config.import`. Khi muốn cấu hình retry cho một import, các tham số retry cần được đặt trực tiếp trên chuỗi import dưới dạng query parameter. Nếu import nằm trong file theo profile, ví dụ `application-staging.yml`, các tham số này cũng nằm ngay trong giá trị `spring.config.import` của file đó.
+With Spring Boot Config Data, the client declares the Config Server configuration source using `spring.config.import`. When you want to configure retry for an import, the retry parameters must be placed directly on the import string as query parameters. If the import resides in a profile-specific file, such as `application-staging.yml`, those parameters also reside directly inside that file's `spring.config.import` value.
 
-Điểm này quan trọng vì Config Server chưa cung cấp được cấu hình từ xa trước khi import thành công. Nếu đặt retry chỉ trong cấu hình remote mà client phải tải về, client không thể dùng chính dữ liệu chưa tải được để biết cần retry như thế nào.
+This point matters because Config Server cannot provide remote configuration before the import succeeds. If retry is placed only inside the remote configuration the client has yet to download, the client cannot use data it has not downloaded to know how to retry.
 
-## 1. Retry diễn ra ở giai đoạn nào?
+## 1. At What Stage Does Retry Occur?
 
-Khi ứng dụng dùng Config Data API, Spring Boot đọc cấu hình ban đầu, xác định các nguồn được import rồi yêu cầu Config Server cung cấp Environment theo application, profile và label. Nếu request thất bại do lỗi tạm thời, cơ chế retry có thể thử lại trước khi quá trình nạp Config Data kết thúc.
+When an application uses the Config Data API, Spring Boot reads initial configuration, identifies imported sources, and then requests Config Server to provide the Environment by application, profile, and label. If the request fails due to a transient error, the retry mechanism can try again before Config Data loading finishes.
 
-Ví dụ luồng khởi động:
+Example startup flow:
 
 ```mermaid
 flowchart TD
-    A[Khởi động Spring Boot] --> B[Đọc application.yml và profile]
-    B --> C[Đọc spring.config.import]
-    C --> D[Gọi Spring Cloud Config Server]
-    D --> E{Lấy cấu hình thành công?}
-    E -->|Có| F[Tiếp tục tạo Environment]
-    E -->|Không, còn lượt thử| G[Chờ theo backoff]
+    A[Spring Boot starts up] --> B[Read application.yml and profiles]
+    B --> C[Read spring.config.import]
+    C --> D[Call Spring Cloud Config Server]
+    D --> E{Configuration fetched?}
+    E -->|Yes| F[Continue building Environment]
+    E -->|No, retries left| G[Wait per backoff]
     G --> D
-    E -->|Hết lượt thử| H[Áp dụng fail-fast hoặc optional policy]
-    F --> I[Khởi tạo bean và ứng dụng]
+    E -->|Retries exhausted| H[Apply fail-fast or optional policy]
+    F --> I[Initialize beans and application]
 ```
 
-Retry trong import chủ yếu xử lý việc lấy cấu hình ở giai đoạn nạp Config Data. Nó không tự động biến mọi lời gọi HTTP về sau, mọi thao tác refresh hay mọi truy vấn nghiệp vụ thành request có retry. Các luồng runtime khác cần chính sách retry riêng.
+Retry in an import primarily handles fetching configuration during the Config Data loading phase. It does not automatically turn subsequent HTTP calls, refresh operations, or business queries into retried requests. Other runtime flows require their own retry policies.
 
-## 2. Đặt retry parameters trực tiếp trong `spring.config.import`
+## 2. Placing Retry Parameters Directly in `spring.config.import`
 
-Ví dụ import từ Config Server với retry:
+Example import from Config Server with retry:
 
 ```yaml
 spring:
@@ -37,23 +37,23 @@ spring:
     import: "configserver:https://config.example.internal?fail-fast=true&max-attempts=8&initial-interval=1000&max-interval=5000&multiplier=1.5"
 ```
 
-Các query parameter trong ví dụ có ý nghĩa:
+Meaning of the query parameters in the example:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `fail-fast=true` | Yêu cầu quá trình lấy cấu hình thất bại rõ ràng nếu không thể kết nối sau các lần thử |
-| `max-attempts=8` | Giới hạn số lần thử kết nối theo cấu hình retry |
-| `initial-interval=1000` | Khoảng chờ ban đầu giữa các lần thử, tính bằng mili giây |
-| `max-interval=5000` | Giới hạn trên của khoảng chờ, tính bằng mili giây |
-| `multiplier=1.5` | Hệ số tăng khoảng chờ sau mỗi lần thử |
+| `fail-fast=true` | Requires configuration loading to fail explicitly if connection cannot be established after retries |
+| `max-attempts=8` | Caps the number of connection attempts per the retry configuration |
+| `initial-interval=1000` | Initial wait interval between attempts, in milliseconds |
+| `max-interval=5000` | Upper bound of the wait interval, in milliseconds |
+| `multiplier=1.5` | Multiplier applied to the wait interval after each attempt |
 
-Khoảng chờ tăng theo hệ số multiplier và không vượt quá max interval. Cách tăng dần này tránh việc nhiều client liên tục gọi Config Server với tần suất cao trong lúc backend đang phục hồi.
+The wait interval increases by the multiplier factor without exceeding max interval. This gradual increase prevents many clients from repeatedly hitting Config Server at high frequency while the backend is recovering.
 
-Các giá trị trong ví dụ là lựa chọn minh họa, không phải thông số bắt buộc cho mọi hệ thống. Hãy chọn số lần thử và khoảng chờ dựa trên thời gian khởi động Config Server, timeout mạng, ngân sách thời gian khởi động của ứng dụng và chính sách triển khai.
+The values in the example are illustrative choices, not mandatory settings for every system. Choose attempt counts and wait intervals based on Config Server startup duration, network timeouts, the application's startup time budget, and deployment policy.
 
-## 3. Đặt import trong file cấu hình theo profile
+## 3. Placing the Import in Profile-Specific Configuration Files
 
-Spring Boot có thể nạp file cấu hình theo profile, chẳng hạn:
+Spring Boot can load profile-specific configuration files, such as:
 
 ```text
 application.yml
@@ -62,7 +62,7 @@ application-staging.yml
 application-production.yml
 ```
 
-Nếu mỗi môi trường dùng Config Server hoặc chính sách retry khác nhau, có thể đặt `spring.config.import` trong file profile tương ứng. Ví dụ, `application-staging.yml`:
+If each environment uses a different Config Server or retry policy, you can place `spring.config.import` in the corresponding profile file. For example, `application-staging.yml`:
 
 ```yaml
 spring:
@@ -70,7 +70,7 @@ spring:
     import: "configserver:https://config-staging.example.internal?fail-fast=true&max-attempts=8&initial-interval=1000&max-interval=5000&multiplier=1.5"
 ```
 
-Và `application-production.yml`:
+And `application-production.yml`:
 
 ```yaml
 spring:
@@ -78,27 +78,27 @@ spring:
     import: "configserver:https://config.example.internal?fail-fast=true&max-attempts=12&initial-interval=1500&max-interval=10000&multiplier=2.0"
 ```
 
-Khi profile `staging` hoạt động, Spring Boot nạp import trong `application-staging.yml`; khi profile `production` hoạt động, import trong `application-production.yml` được dùng. Mỗi chuỗi import tự mang tham số retry của chính nguồn Config Server đó.
+When the `staging` profile is active, Spring Boot loads the import in `application-staging.yml`; when the `production` profile is active, the import in `application-production.yml` is used. Each import string carries the retry parameters for that specific Config Server source.
 
-Kích hoạt profile từ cấu hình không phụ thuộc profile, biến môi trường hoặc tham số khởi chạy, ví dụ:
+Activate the profile from profile-independent configuration, an environment variable, or startup arguments, for example:
 
 ```bash
 SPRING_PROFILES_ACTIVE=staging
 ```
 
-Hoặc:
+Or:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=production
 ```
 
-Không khai báo `spring.profiles.active` bên trong file profile-specific như `application-production.yml`; file đó chỉ được nạp sau khi profile đã được chọn. Profile là điều kiện chọn cấu hình, còn retry parameters là tùy chọn của import được chọn.
+Do not declare `spring.profiles.active` inside a profile-specific file such as `application-production.yml`; that file is only loaded after the profile has already been selected. The profile is the condition selecting the configuration, while retry parameters are options on the selected import.
 
-## 4. Vì sao query parameters phải đi cùng import?
+## 4. Why Must Query Parameters Accompany the Import?
 
-Config Data cần biết cách truy cập Config Server ngay trong lúc xây dựng Environment. Các thuộc tính retry đặt trong nguồn remote chỉ có thể được đọc sau khi client đã kết nối thành công và nhận cấu hình. Vì vậy, với Config Data import, cách đáng tin cậy để gắn chính sách retry cho một import là truyền chúng ngay trong URL import.
+Config Data needs to know how to access Config Server while constructing the Environment. Retry properties placed in the remote source can only be read after the client has successfully connected and received configuration. Therefore, for a Config Data import, the reliable way to attach a retry policy to an import is to pass them directly in the import URL.
 
-Ví dụ dưới đây không phải cách cấu hình retry cho Config Data import:
+The example below is not how to configure retry for a Config Data import:
 
 ```yaml
 spring:
@@ -113,7 +113,7 @@ spring:
     import: "configserver:https://config.example.internal"
 ```
 
-Với Config Data API, không nên dựa vào các key `spring.cloud.config.retry.*` trong cùng file để thay thế query parameters trên import. Hãy cấu hình trực tiếp như sau:
+With the Config Data API, do not rely on `spring.cloud.config.retry.*` keys in the same file to replace query parameters on the import. Configure it directly like this:
 
 ```yaml
 spring:
@@ -121,11 +121,11 @@ spring:
     import: "configserver:https://config.example.internal?fail-fast=true&max-attempts=8&initial-interval=1000&max-interval=5000&multiplier=1.5"
 ```
 
-Các thuộc tính `spring.cloud.config.retry.*` thường gặp trong hướng dẫn dùng cơ chế bootstrap legacy. Cần phân biệt cách cấu hình theo cơ chế khởi tạo đang sử dụng; không trộn hai mô hình mà không kiểm tra tài liệu đúng phiên bản Spring Boot và Spring Cloud.
+The `spring.cloud.config.retry.*` properties are commonly seen in guides using the legacy bootstrap mechanism. Distinguish the configuration style based on the initialization mechanism in use; do not mix the two models without checking documentation for the exact Spring Boot and Spring Cloud versions.
 
-## 5. Dependency cần có để bật retry
+## 5. Dependencies Required to Enable Retry
 
-Retry của Config Client dựa trên Spring Retry và Spring AOP. Với Gradle, khai báo các dependency tương ứng:
+Config Client retry relies on Spring Retry and Spring AOP. With Gradle, declare the corresponding dependencies:
 
 ```groovy
 dependencies {
@@ -135,7 +135,7 @@ dependencies {
 }
 ```
 
-Nếu dự án dùng Gradle Kotlin DSL:
+If the project uses Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -145,31 +145,31 @@ dependencies {
 }
 ```
 
-Nên để Spring Cloud BOM quản lý phiên bản thư viện Spring Cloud và dùng dependency management phù hợp của dự án cho Spring Boot. Tránh tự ghim các phiên bản không tương thích với release train đang chạy.
+Let the Spring Cloud BOM manage Spring Cloud library versions and use your project's appropriate dependency management for Spring Boot. Avoid pinning versions incompatible with the running release train.
 
-Chỉ thêm dependency không có nghĩa mọi lỗi đều sẽ được retry. Import cần được cấu hình với chính sách fail-fast/retry phù hợp và client phải dùng đúng cơ chế Config Data được phiên bản thư viện hỗ trợ.
+Merely adding dependencies does not mean every error will be retried. The import must be configured with an appropriate fail-fast/retry policy, and the client must use the Config Data mechanism supported by the library version.
 
-## 6. Chọn số lần thử và khoảng chờ
+## 6. Choosing Attempt Count and Wait Intervals
 
-Một chính sách retry nên cân bằng giữa khả năng chờ Config Server phục hồi và thời gian tối đa mà ứng dụng được phép khởi động.
+A retry policy should balance giving Config Server time to recover against the maximum time the application is allowed to take starting up.
 
-| Tình huống | Hướng lựa chọn |
+| Scenario | Selection approach |
 |---|---|
-| Config Server thường khởi động chậm hơn client vài giây | Tăng số lần thử vừa đủ và đặt khoảng chờ ban đầu phù hợp |
-| Mạng nội bộ có gián đoạn ngắn | Dùng backoff tăng dần để tránh gọi dồn dập |
-| Backend Git thỉnh thoảng phản hồi chậm | Đặt timeout và max interval theo độ trễ quan sát được |
-| Ứng dụng chạy trong môi trường cần khởi động nhanh | Giữ ngân sách retry thấp, báo lỗi sớm khi quá thời gian cho phép |
-| Config Server không sẵn sàng kéo dài | Retry chỉ trì hoãn thất bại; cần giải quyết availability hoặc quyết định fallback |
+| Config Server typically starts a few seconds slower than clients | Increase attempt count moderately and set a suitable initial interval |
+| Internal network has brief interruptions | Use increasing backoff to avoid hammering the server |
+| Git backend occasionally responds slowly | Set timeouts and max interval based on observed latency |
+| Application runs in an environment requiring fast startup | Keep retry budget low and fail early when exceeding allowed time |
+| Config Server is unavailable for an extended period | Retry only delays failure; address availability or decide on fallback |
 
-Tổng thời gian retry phụ thuộc số lần thử, thời gian mỗi request, các khoảng chờ và timeout kết nối. Ví dụ, 8 lần thử với request timeout 10 giây có thể kéo dài lâu hơn nhiều so với 8 khoảng chờ 1 giây. Vì vậy, hãy tính cả thời gian chờ HTTP và thời gian backoff trong startup budget.
+Total retry time depends on the attempt count, per-request duration, wait intervals, and connection timeouts. For example, 8 attempts with a 10-second request timeout can take far longer than eight 1-second wait intervals. Therefore, account for both HTTP wait time and backoff intervals in your startup budget.
 
-Không nên tăng `max-attempts` lên một con số rất lớn để che giấu Config Server thiếu tính sẵn sàng. Retry giúp vượt qua lỗi tạm thời; nó không sửa được URL sai, DNS sai, chứng thư TLS hết hạn hoặc credential không hợp lệ.
+Do not raise `max-attempts` to a huge number to mask a lack of Config Server availability. Retry helps survive transient errors; it cannot fix wrong URLs, wrong DNS, expired TLS certificates, or invalid credentials.
 
-## 7. `fail-fast` và tiền tố `optional:`
+## 7. `fail-fast` and the `optional:` Prefix
 
-Hai lựa chọn này thể hiện cách ứng dụng phản ứng khi Config Server không thể cung cấp cấu hình.
+These two options govern how the application reacts when Config Server cannot supply configuration.
 
-**Cấu hình bắt buộc:**
+**Mandatory configuration:**
 
 ```yaml
 spring:
@@ -177,9 +177,9 @@ spring:
     import: "configserver:https://config.example.internal?fail-fast=true&max-attempts=8&initial-interval=1000&max-interval=5000&multiplier=1.5"
 ```
 
-Ứng dụng thử lại theo chính sách rồi thất bại nếu không lấy được cấu hình bắt buộc. Cách này phù hợp khi remote config chứa endpoint, policy hoặc giá trị cần thiết để ứng dụng chạy an toàn.
+The application retries according to the policy and then fails if mandatory configuration cannot be retrieved. This is suitable when remote config holds endpoints, policies, or values essential for the application to run safely.
 
-**Cấu hình tùy chọn có fallback đã thiết kế:**
+**Optional configuration with designed fallback:**
 
 ```yaml
 spring:
@@ -187,35 +187,35 @@ spring:
     import: "optional:configserver:https://config.example.internal?fail-fast=true&max-attempts=5&initial-interval=1000&max-interval=3000&multiplier=1.5"
 ```
 
-Tiền tố `optional:` cho phép ứng dụng tiếp tục khi nguồn import không sẵn sàng theo quy tắc của Config Data. Khi muốn retry trước khi bỏ qua nguồn tùy chọn, vẫn khai báo `fail-fast=true` và các tham số retry trên import; sau khi hết lượt thử, optional policy quyết định ứng dụng có được tiếp tục hay không theo hành vi của phiên bản đang dùng. Hãy kiểm thử kết hợp này trên release train thực tế. Chỉ sử dụng khi file local hoặc giá trị mặc định đã đủ để ứng dụng hoạt động đúng. Phải kiểm tra các key bắt buộc trước khi nhận traffic; nếu thiếu cấu hình quan trọng, ứng dụng cần báo lỗi rõ thay vì chạy với giá trị mặc định không an toàn.
+The `optional:` prefix lets the application continue when the import source is unavailable according to Config Data rules. When you want to retry before skipping an optional source, still declare `fail-fast=true` and the retry parameters on the import; once attempts are exhausted, the optional policy decides whether the application can proceed according to your version's behavior. Test this combination on your actual release train. Only use it when local files or default values are sufficient for the application to work properly. Required keys must be validated before accepting traffic; if critical configuration is missing, the application should fail clearly rather than running with unsafe defaults.
 
-Không xem `optional:` là cách thay thế retry. Retry xử lý các lần thử lại trong quá trình lấy nguồn; optional quyết định ứng dụng có được phép tiếp tục khi nguồn không thể nạp hay không. Nếu cấu hình là bắt buộc, bỏ `optional:` và xác minh fail-fast.
+Do not view `optional:` as a substitute for retry. Retry handles re-attempts while fetching the source; optional decides whether the application is permitted to continue when the source cannot be loaded. If configuration is mandatory, omit `optional:` and verify fail-fast.
 
-## 8. Tổ chức import theo môi trường
+## 8. Organizing Imports by Environment
 
-Với một Config Server cho mỗi môi trường, cách đơn giản nhất là để mỗi file profile-specific khai báo một import tương ứng. Như vậy, endpoint và retry policy được chọn cùng profile đang hoạt động.
+With one Config Server per environment, the simplest approach is letting each profile-specific file declare its corresponding import. That way, endpoint and retry policy are selected alongside the active profile.
 
-Nếu một ứng dụng cần nhiều import Config Data, mỗi location có thể có yêu cầu riêng về optionality, endpoint và retry. Hãy dùng cú pháp nhiều location được hỗ trợ bởi phiên bản Spring Boot đang chạy, gắn tham số vào đúng chuỗi import và kiểm tra thứ tự property source. Không nên xem nhiều Config Server import tự động là cơ chế failover hoặc load balancing; cần thiết kế rõ nguồn có thẩm quyền và cách xử lý khi một nguồn thành công còn nguồn khác thất bại.
+If an application needs multiple Config Data imports, each location can have its own optionality, endpoint, and retry requirements. Use the multi-location syntax supported by the running Spring Boot version, attach parameters to the right import string, and inspect property source ordering. Do not treat multiple Config Server imports as automatic failover or load balancing; explicitly design which source is authoritative and how to handle one source succeeding while another fails.
 
-Khi đặt import trong file profile-specific, nên giữ URL và retry policy gắn với môi trường tương ứng. Ví dụ staging có thể dùng endpoint staging và thời gian chờ ngắn; production có thể có retry budget khác dựa trên SLO khởi động. Thay đổi chính sách retry cần được review cùng thay đổi endpoint và fallback.
+When placing imports in profile-specific files, keep URLs and retry policies aligned with their respective environments. For example, staging may use the staging endpoint and shorter wait times; production may have a different retry budget based on startup SLOs. Changes to retry policies should be reviewed alongside endpoint and fallback changes.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Client không retry khi Config Server khởi động chậm | Retry parameters đặt ở `spring.cloud.config.retry.*` thay vì query trên Config Data import | Đưa `fail-fast` và các tham số retry vào chuỗi `spring.config.import` |
-| File profile-specific không được áp dụng | Profile chưa được kích hoạt hoặc tên file không khớp | Kiểm tra `SPRING_PROFILES_ACTIVE` và tên `application-{profile}.yml` |
-| Client retry quá lâu rồi mới thất bại | `max-attempts`, timeout hoặc max interval quá lớn | Tính startup budget và giảm retry budget phù hợp |
-| Ứng dụng tiếp tục dù không lấy được cấu hình | Import được đánh dấu `optional:` và local fallback cho phép khởi động | Kiểm tra key bắt buộc và quyết định nguồn có thật sự tùy chọn không |
-| Retry không giải quyết lỗi `401` hoặc `403` | Credential hoặc quyền truy cập sai | Sửa authentication/authorization; tránh lặp request vô ích |
-| Client không kết nối được dù URL đúng | DNS, TLS, firewall, proxy hoặc timeout | Kiểm tra network path và chứng thư từ đúng runtime của ứng dụng |
-| Thay đổi retry trong remote config không có tác dụng | Client cần chính sách retry trước khi remote config được nạp | Đặt tham số ở import cục bộ được chọn trước khi kết nối |
+| Client does not retry when Config Server starts slowly | Retry parameters placed in `spring.cloud.config.retry.*` instead of query params on Config Data import | Move `fail-fast` and retry parameters into the `spring.config.import` string |
+| Profile-specific file is not applied | Profile is not activated or filename does not match | Check `SPRING_PROFILES_ACTIVE` and `application-{profile}.yml` naming |
+| Client retries for too long before failing | `max-attempts`, timeout, or max interval is too large | Calculate startup budget and reduce retry budget accordingly |
+| Application continues despite failing to fetch configuration | Import is marked `optional:` and local fallback allows startup | Check required keys and decide if the source is truly optional |
+| Retry does not resolve `401` or `403` errors | Wrong credentials or permissions | Fix authentication/authorization; avoid pointless repeated requests |
+| Client cannot connect even though URL is right | DNS, TLS, firewall, proxy, or timeout | Check network path and certificates from the application's actual runtime |
+| Changing retry in remote config has no effect | Client needs retry policy before remote config is loaded | Place parameters on the local import selected before connecting |
 
-Khi điều tra, hãy ghi nhận profile đang hoạt động, chuỗi import đã chọn, HTTP status và số lần thử. Không ghi credential hoặc response cấu hình đầy đủ vào log. Nếu cần xác minh server trả đúng profile/label, dùng kiểm tra API an toàn và chỉ xuất metadata cần thiết.
+When investigating, record the active profile, the selected import string, HTTP status, and attempt count. Do not write credentials or full configuration responses into logs. If you need to verify the server returns the right profile/label, use a safe API check and output only necessary metadata.
 
-## 10. Ví dụ hoàn chỉnh cho `order-service`
+## 10. Complete Example for `order-service`
 
-Giả sử `order-service` dùng chung tên ứng dụng và chỉ khác endpoint Config Server theo môi trường.
+Suppose `order-service` uses a shared application name and differs only in the Config Server endpoint per environment.
 
 `application.yml`:
 
@@ -241,45 +241,45 @@ spring:
     import: "configserver:https://config.example.internal?fail-fast=true&max-attempts=12&initial-interval=1500&max-interval=10000&multiplier=2.0"
 ```
 
-Triển khai staging với:
+Deploy staging with:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=staging
 ```
 
-Triển khai production với:
+Deploy production with:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=production
 ```
 
-Khi staging khởi động, nó dùng Config Server staging cùng retry policy 8 lần thử tối đa theo cấu hình. Production dùng endpoint production với retry budget riêng. Cả hai vẫn gửi application name `order-service`; profile được chọn từ môi trường triển khai và Config Server trả cấu hình tương ứng.
+When staging starts, it uses the staging Config Server with the configured 8-attempt max retry policy. Production uses the production endpoint with its own retry budget. Both still send the application name `order-service`; the profile is selected from the deployment environment and Config Server returns the corresponding configuration.
 
-## 11. Checklist triển khai
+## 11. Deployment Checklist
 
-Trước khi đưa retry policy vào môi trường thật, hãy kiểm tra:
+Before rolling a retry policy into a live environment, verify:
 
-- [ ] Dự án dùng Config Data import và phiên bản Spring Boot/Spring Cloud tương thích.
-- [ ] `spring.config.import` nằm trong file chung hoặc file profile-specific phù hợp.
-- [ ] Retry parameters được gắn trực tiếp vào chuỗi import bằng query parameters.
-- [ ] Có dependency Spring Retry và Spring AOP theo hướng dẫn phiên bản đang dùng.
-- [ ] Profile được kích hoạt từ nguồn cấu hình không phụ thuộc profile.
-- [ ] Đã quyết định Config Server là bắt buộc hay optional.
-- [ ] Tổng thời gian retry phù hợp với startup budget.
-- [ ] Đã thử tình huống server chậm, timeout, 401/403 và DNS/TLS failure.
-- [ ] Log chỉ chứa metadata vận hành cần thiết, không chứa credential hoặc response secrets.
-- [ ] Các key bắt buộc được xác thực trước khi ứng dụng nhận traffic.
+- [ ] Project uses Config Data import and compatible Spring Boot/Spring Cloud versions.
+- [ ] `spring.config.import` resides in the common file or appropriate profile-specific files.
+- [ ] Retry parameters are attached directly to the import string as query parameters.
+- [ ] Spring Retry and Spring AOP dependencies are present per the guide for your version.
+- [ ] Profile is activated from a profile-independent configuration source.
+- [ ] Decided whether Config Server is mandatory or optional.
+- [ ] Total retry time fits within the startup budget.
+- [ ] Tested slow server, timeout, 401/403, and DNS/TLS failure scenarios.
+- [ ] Logs contain only necessary operational metadata, no credentials or response secrets.
+- [ ] Mandatory keys are validated before the application accepts traffic.
 
-## 12. Mục tiêu cần đạt sau bài học
+## 12. Learning Outcomes After This Lesson
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được thời điểm Config Client thực hiện retry khi import cấu hình từ xa.
-- Viết được `spring.config.import` có query parameters retry.
-- Đặt import và retry policy trong `application-{profile}.yml` phù hợp với từng môi trường.
-- Phân biệt cách khai báo retry của Config Data API với cơ chế bootstrap legacy.
-- Giải thích vai trò của `fail-fast`, `optional:`, max attempts và exponential backoff.
-- Chọn retry budget dựa trên timeout và thời gian khởi động cho phép.
-- Chẩn đoán được trường hợp retry không có tác dụng do cấu hình sai, thiếu dependency hoặc lỗi authentication/network.
+- Explain when Config Client executes retries while importing remote configuration.
+- Write `spring.config.import` with retry query parameters.
+- Place imports and retry policies in `application-{profile}.yml` appropriate for each environment.
+- Distinguish Config Data API retry declarations from the legacy bootstrap mechanism.
+- Explain the roles of `fail-fast`, `optional:`, max attempts, and exponential backoff.
+- Choose a retry budget based on timeouts and allowed startup time.
+- Diagnose cases where retry has no effect due to misconfiguration, missing dependencies, or authentication/network errors.
 
-**Tự kiểm tra:** `order-service` dùng `application-production.yml` để import Config Server production. Hãy viết chuỗi import có `fail-fast=true`, 10 lần thử tối đa, khoảng chờ đầu 1 giây, tối đa 8 giây và multiplier 2.0. Giải thích vì sao đặt các tham số này trong remote config là quá muộn, và khi nào có thể dùng tiền tố `optional:`.
+**Self-check:** `order-service` uses `application-production.yml` to import the production Config Server. Write an import string with `fail-fast=true`, a maximum of 10 attempts, an initial wait of 1 second, a maximum wait of 8 seconds, and a multiplier of 2.0. Explain why placing these parameters in remote config is too late, and when the `optional:` prefix can be used.

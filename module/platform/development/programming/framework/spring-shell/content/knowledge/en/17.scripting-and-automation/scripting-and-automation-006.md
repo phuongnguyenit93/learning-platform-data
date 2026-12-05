@@ -1,39 +1,39 @@
-# Xác định chính sách dừng hoặc tiếp tục sau lỗi
+# Determining a Stop-or-Continue Policy After Errors
 
-Một tệp script Spring Shell có thể chạy nhiều command theo thứ tự. Nhưng khi một command thất bại, quy trình nên dừng ngay, tiếp tục các bước còn lại hay chỉ bỏ qua những bước phụ thuộc vào kết quả lỗi? Câu trả lời phụ thuộc vào nghiệp vụ và hậu quả của từng bước.
+A Spring Shell script file can execute multiple commands sequentially. However, when a command fails, should the workflow stop immediately, continue with the remaining steps, or skip only the steps that depend on the failed result? The answer depends on the business logic and the consequences of each step.
 
-Spring Shell cung cấp cơ chế thực thi command, `ExitStatus` và ánh xạ exception. Các thành phần này giúp báo lỗi có cấu trúc, nhưng không thay thế việc thiết kế chính sách cho toàn bộ workflow. Bài này hướng dẫn chọn chính sách, phân biệt lỗi command với mã thoát của tiến trình, triển khai workflow có thể dừng hoặc tiếp tục và kiểm thử hành vi automation.
+Spring Shell provides command execution mechanisms, `ExitStatus`, and exception mapping. These components help report structured errors, but they do not replace designing a policy for the overall workflow. This lesson guides you through choosing a policy, distinguishing command errors from process exit codes, implementing workflows that can stop or continue, and testing automation behavior.
 
-Bài sử dụng API Spring Shell 4.x và tài liệu phiên bản 4.0.4.
+This lesson uses the Spring Shell 4.x API and version 4.0.4 documentation.
 
-## 1. Xác định ý nghĩa của lỗi trước khi chọn chính sách
+## 1. Identify What an Error Means Before Choosing a Policy
 
-Không phải lỗi nào cũng cần xử lý giống nhau. Hãy phân loại lỗi theo khả năng phục hồi và ảnh hưởng tới các bước sau:
+Not all errors should be handled the same way. Classify errors by recoverability and impact on subsequent steps:
 
-| Loại lỗi | Ví dụ | Cách xử lý thường phù hợp |
+| Error type | Example | Typically appropriate handling |
 |---|---|---|
-| Lỗi đầu vào | Thiếu option, UUID sai định dạng, ngày không hợp lệ | Dừng bước hiện tại; yêu cầu sửa input |
-| Lỗi cấu hình | Thiếu endpoint, credential sai, file cấu hình không đọc được | Thường dừng workflow vì các bước sau không thể chạy đúng |
-| Lỗi phụ thuộc | Không kết nối được database trước khi migrate | Dừng các bước phụ thuộc; có thể tiếp tục bước độc lập |
-| Lỗi tạm thời | Timeout, dịch vụ từ xa trả lỗi tạm thời | Có thể retry có giới hạn; sau retry thất bại mới áp dụng chính sách dừng/tiếp tục |
-| Lỗi nghiệp vụ | Bản ghi không tồn tại, trạng thái không cho phép thao tác | Dừng hoặc ghi nhận và tiếp tục tùy mục tiêu của batch |
-| Lỗi không mong đợi | Null pointer, lỗi lập trình, invariant bị phá vỡ | Thường dừng để tránh tạo thêm tác động khó dự đoán |
+| Input error | Missing option, malformed UUID, invalid date | Stop the current step; require fixing input |
+| Configuration error | Missing endpoint, invalid credentials, unreadable config file | Usually stop the workflow because later steps cannot run properly |
+| Dependency error | Unable to connect to the database before migrating | Stop dependent steps; independent steps may continue |
+| Transient error | Timeout, remote service returning a temporary error | May retry with limits; apply stop/continue policy only after retries fail |
+| Business error | Record does not exist, state forbids operation | Stop or log and continue depending on the batch's goal |
+| Unexpected error | Null pointer, programming bug, broken invariant | Usually stop to avoid unpredictable side effects |
 
-Một command thất bại không nhất thiết có nghĩa toàn bộ script phải dừng. Ví dụ, khi nhập danh sách 100 tài khoản, có thể cần bỏ qua 3 tài khoản không hợp lệ và xử lý 97 tài khoản còn lại. Ngược lại, nếu bước tạo backup thất bại thì bước xóa dữ liệu cũ không nên tiếp tục.
+One failing command does not automatically mean the whole script must stop. For instance, when importing a list of 100 accounts, you may need to skip 3 invalid accounts and process the remaining 97. Conversely, if a backup step fails, a step that deletes old data must not continue.
 
-## 2. Chọn chính sách cho workflow
+## 2. Choose a Policy for the Workflow
 
-Ba chính sách thường gặp:
+Three common policies:
 
-| Chính sách | Hành vi | Trường hợp sử dụng |
+| Policy | Behavior | Use cases |
 |---|---|---|
-| `STOP_ON_ERROR` (fail-fast) | Dừng ở lỗi đầu tiên; không chạy bước sau | Triển khai, migration, thao tác có phụ thuộc chặt hoặc nguy cơ gây hỏng dữ liệu |
-| `CONTINUE_ON_ERROR` | Ghi nhận lỗi của bước hiện tại rồi chạy các bước còn lại | Batch độc lập, kiểm tra nhiều đối tượng hoặc thu thập kết quả từ nhiều nguồn |
-| `CONTINUE_INDEPENDENT` | Tiếp tục bước không phụ thuộc vào bước lỗi; bỏ qua bước phụ thuộc | Workflow có nhiều nhánh hoặc đồ thị phụ thuộc |
+| `STOP_ON_ERROR` (fail-fast) | Stop at the first error; do not run subsequent steps | Deployments, migrations, operations with tight dependencies or risk of data corruption |
+| `CONTINUE_ON_ERROR` | Record the current step's error and run the remaining steps | Independent batches, checking multiple objects, or collecting results from multiple sources |
+| `CONTINUE_INDEPENDENT` | Continue steps independent of the failed step; skip dependent steps | Workflows with multiple branches or a dependency graph |
 
-Không chọn `CONTINUE_ON_ERROR` chỉ vì muốn script “chạy cho xong”. Nếu bước sau dùng dữ liệu mà bước trước chưa tạo được, tiếp tục có thể làm tình trạng tệ hơn. Hãy lập bảng phụ thuộc trước khi quyết định.
+Do not choose `CONTINUE_ON_ERROR` just because you want the script to "finish running." If a later step uses data that an earlier step failed to produce, continuing can make things worse. Build a dependency table before deciding.
 
-Ví dụ workflow triển khai:
+Example deployment workflow:
 
 ```text
 validate configuration
@@ -51,17 +51,17 @@ validate configuration
       smoke test
 ```
 
-Nếu `backup` thất bại, `migrate DB` và `deploy app` không nên chạy. Với một batch gửi thông báo cho nhiều người nhận độc lập, lỗi ở một người nhận có thể được ghi lại rồi tiếp tục người tiếp theo.
+If `backup` fails, `migrate DB` and `deploy app` should not run. For a batch sending notifications to multiple independent recipients, an error for one recipient can be logged and processing can move on to the next recipient.
 
-## 3. Spring Shell thực thi script theo thứ tự
+## 3. Spring Shell Executes Scripts Sequentially
 
-Built-in command `script --file` đọc các command từ tệp, mỗi dòng một command, rồi thực thi theo thứ tự xuất hiện. Dòng chú thích bắt đầu bằng `//` được bỏ qua. Có thể gọi trong interactive shell:
+The built-in `script --file` command reads commands from a file, one command per line, and executes them in the order they appear. Comment lines starting with `//` are ignored. You can invoke it inside an interactive shell:
 
 ```text
 script --file ./scripts/maintenance.shell
 ```
 
-Hoặc chạy tệp qua `NonInteractiveShellRunner` bằng đối số `@file` khi khởi động ứng dụng:
+Or run the file via `NonInteractiveShellRunner` using the `@file` argument when starting the application:
 
 ```bash
 java -jar admin-cli.jar \
@@ -69,34 +69,34 @@ java -jar admin-cli.jar \
   @./scripts/maintenance.shell
 ```
 
-Tài liệu Spring Shell 4.0.4 mô tả thứ tự thực thi của các dòng script, nhưng không công bố một option built-in để chọn `stop-on-error` hoặc `continue-on-error`. Vì vậy, không tự giả định rằng một cờ như `--continue-on-error` có sẵn hoặc mọi loại lỗi đều được xử lý giống nhau. Nếu chính sách này quan trọng với production, hãy kiểm thử đúng phiên bản và cách chạy mà ứng dụng sử dụng; nếu cần hành vi chắc chắn, triển khai workflow command hoặc bộ điều phối riêng.
+The Spring Shell 4.0.4 documentation describes sequential execution of script lines, but does not advertise a built-in option to select `stop-on-error` or `continue-on-error`. Therefore, do not assume a flag like `--continue-on-error` exists or that all error types are handled identically. If this policy matters in production, test the exact version and invocation method used by your application; when deterministic behavior is required, implement a dedicated workflow command or orchestrator.
 
-Phân biệt hai cách chạy:
+Distinguish the two invocation modes:
 
-- `script --file` chạy trong shell session hiện tại.
-- `@file` chạy file qua `NonInteractiveShellRunner` khi khởi động ứng dụng; cần tắt interactive mode trong Spring Shell 4.
+- `script --file` runs inside the current shell session.
+- `@file` runs the file via `NonInteractiveShellRunner` when the application starts; interactive mode must be disabled in Spring Shell 4.
 
-Hai cách không tạo transaction chung cho toàn bộ tệp. Nếu dòng đầu đã cập nhật database hoặc hệ thống từ xa rồi dòng tiếp theo lỗi, Spring Shell không tự hoàn tác tác động trước đó.
+Neither approach creates a shared transaction across the entire file. If the first line updates a database or remote system and the next line fails, Spring Shell does not automatically undo earlier side effects.
 
-## 4. Phân biệt exception, ExitStatus và process exit code
+## 4. Distinguish Exceptions, ExitStatus, and Process Exit Code
 
-Spring Shell 4 dùng `ExitStatus` để biểu diễn kết quả của một command. Nó có mã và mô tả. Nếu command ném exception, exception được truyền lên shell theo mặc định; `ExitStatusExceptionMapper` có thể ánh xạ exception thành một `ExitStatus` phù hợp.
+Spring Shell 4 uses `ExitStatus` to represent the outcome of a command. It contains a code and a description. If a command throws an exception, the exception propagates to the shell by default; an `ExitStatusExceptionMapper` can map the exception to an appropriate `ExitStatus`.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-| Kết quả | Phạm vi | Ai sử dụng |
+| Outcome | Scope | Consumer |
 |---|---|---|
-| Exception | Một lần thực thi command | Shell hoặc exception mapper |
-| `ExitStatus` | Kết quả command trong Spring Shell | Command execution pipeline và thông báo lỗi |
-| Mã thoát tiến trình (JVM process exit code) | Toàn bộ lần chạy ứng dụng | Bash, PowerShell, CI/CD, scheduler hoặc chương trình gọi JAR |
+| Exception | A single command execution | Shell or exception mapper |
+| `ExitStatus` | Command outcome inside Spring Shell | Command execution pipeline and error reporting |
+| Process exit code (JVM process exit code) | The entire application run | Bash, PowerShell, CI/CD, scheduler, or program invoking the JAR |
 
-`ExitStatusExceptionMapper` chỉ ánh xạ exception thành trạng thái command. Cấu hình mapper không tự cấu hình mã thoát của JVM. Nếu automation bên ngoài cần biết tiến trình thành công hay thất bại, ứng dụng phải kết nối kết quả workflow với cơ chế exit code của Spring Boot và kiểm thử mã trả về thực tế.
+`ExitStatusExceptionMapper` only maps exceptions to command status. Configuring a mapper does not automatically configure the JVM's exit code. If external automation needs to know whether the process succeeded or failed, the application must bridge the workflow outcome to Spring Boot's exit code mechanism and verify the actual return code.
 
-Ngoài ra, không nên mặc định rằng chỉ cần command trả một `ExitStatus` khác 0 thì built-in script sẽ tự dừng. Tài liệu `script` mô tả thứ tự thực thi; cần kiểm thử riêng cách phiên bản đang dùng xử lý status khác 0 và exception.
+In addition, do not assume that merely returning a non-zero `ExitStatus` from a command automatically halts the built-in script. The `script` documentation describes execution order; test separately how your running version handles non-zero statuses and exceptions.
 
-## 5. Ánh xạ exception thành trạng thái command
+## 5. Mapping Exceptions to Command Status
 
-Với command khai báo bằng annotation, có thể tham chiếu một bean `ExitStatusExceptionMapper` qua thuộc tính `exitStatusExceptionMapper`:
+For annotation-based commands, you can reference an `ExitStatusExceptionMapper` bean via the `exitStatusExceptionMapper` attribute:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -113,13 +113,13 @@ class WorkflowErrorConfiguration {
             if (exception instanceof WorkflowFailedException) {
                 return new ExitStatus(20, exception.getMessage());
             }
-            return new ExitStatus(30, "Lỗi thực thi workflow");
+            return new ExitStatus(30, "Workflow execution error");
         };
     }
 }
 ```
 
-Command sử dụng mapper theo tên bean:
+The command references the mapper by bean name:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -139,7 +139,7 @@ class ReleaseCommands {
 
     @Command(
         name = "release run",
-        description = "Chạy quy trình phát hành",
+        description = "Run the release workflow",
         exitStatusExceptionMapper = "workflowFailureMapper"
     )
     public String run(
@@ -153,9 +153,9 @@ class ReleaseCommands {
 }
 ```
 
-Trong ví dụ, command chỉ ném `WorkflowFailedException` sau khi workflow đã tổng hợp kết quả. Mapper chuyển lỗi đó thành status có mã `20`; lỗi thực thi khác được ánh xạ thành `30`. Mã số là quy ước của ứng dụng, hãy định nghĩa bảng mã ổn định và tránh để lộ thông tin bí mật trong mô tả lỗi.
+In this example, the command throws `WorkflowFailedException` only after the workflow has aggregated results. The mapper converts that failure into a status with code `20`; other execution errors map to `30`. Numeric codes are an application convention—define a stable code table and avoid exposing secrets in error descriptions.
 
-Exception nghiệp vụ có thể là một kiểu riêng:
+The business exception can be a dedicated type:
 
 ```java
 class WorkflowFailedException extends RuntimeException {
@@ -166,11 +166,11 @@ class WorkflowFailedException extends RuntimeException {
 }
 ```
 
-## 6. Triển khai `STOP_ON_ERROR` và `CONTINUE_ON_ERROR` trong workflow riêng
+## 6. Implementing `STOP_ON_ERROR` and `CONTINUE_ON_ERROR` in a Custom Workflow
 
-Khi cần chính sách xác định, hãy đưa các bước nghiệp vụ vào một service điều phối. Mỗi bước trả về thành công hoặc phát sinh exception; service ghi lại kết quả và quyết định có chạy bước kế tiếp hay không.
+When you need a deterministic policy, place the business steps into an orchestration service. Each step either succeeds or throws an exception; the service records the outcome and decides whether to run the next step.
 
-Định nghĩa chính sách và kết quả:
+Define the policy and result types:
 
 ```java
 import java.util.List;
@@ -198,7 +198,7 @@ record WorkflowReport(List<StepResult> steps) {
 }
 ```
 
-Service thực thi các bước theo chính sách:
+The service executes steps according to the policy:
 
 ```java
 import java.util.ArrayList;
@@ -237,11 +237,11 @@ class ReleaseWorkflow {
         return new WorkflowReport(List.copyOf(results));
     }
 
-    private void validate() { /* kiểm tra cấu hình */ }
-    private void backup() { /* tạo backup */ }
+    private void validate() { /* validate configuration */ }
+    private void backup() { /* create backup */ }
     private void migrate() { /* migrate database */ }
-    private void deploy() { /* triển khai ứng dụng */ }
-    private void verify() { /* kiểm tra sau triển khai */ }
+    private void deploy() { /* deploy application */ }
+    private void verify() { /* post-deployment verification */ }
 
     private static String safeMessage(RuntimeException exception) {
         return exception.getMessage() == null
@@ -251,17 +251,17 @@ class ReleaseWorkflow {
 }
 ```
 
-Đây là ví dụ cấu trúc: các method `validate`, `backup`, `migrate`, `deploy` và `verify` cần được triển khai bằng service thực tế. `Runnable` phù hợp khi các bước phát sinh unchecked exception; nếu service dùng checked exception, hãy khai báo một functional interface riêng có `throws Exception` và bắt loại exception tương ứng.
+This is a structural example: the `validate`, `backup`, `migrate`, `deploy`, and `verify` methods must be implemented with real services. `Runnable` fits when steps throw unchecked exceptions; if services throw checked exceptions, declare a custom functional interface with `throws Exception` and catch the appropriate exception types.
 
-Với `STOP_ON_ERROR`, vòng lặp dừng ngay sau bước lỗi đầu tiên. Với `CONTINUE_ON_ERROR`, service ghi nhận lỗi rồi chạy các bước còn lại. Cuối cùng, `WorkflowReport` chứa cả kết quả thành công lẫn thất bại để command hiển thị một báo cáo tổng hợp.
+With `STOP_ON_ERROR`, the loop stops immediately after the first failing step. With `CONTINUE_ON_ERROR`, the service records the error and runs the remaining steps. Finally, `WorkflowReport` contains both succeeded and failed outcomes so the command can display a summary report.
 
-Không dùng cách tiếp tục này cho các bước có phụ thuộc bắt buộc. Ví dụ, nếu `backup` thất bại thì `migrate` và `deploy` không nên tiếp tục chỉ vì policy là `CONTINUE_ON_ERROR`. Với workflow có phụ thuộc, hãy thêm trạng thái `SKIPPED` và kiểm tra điều kiện tiên quyết của từng bước.
+Do not use this continue behavior for steps with hard dependencies. For instance, if `backup` fails, `migrate` and `deploy` must not proceed merely because the policy is `CONTINUE_ON_ERROR`. For workflows with dependencies, add a `SKIPPED` status and check each step's preconditions.
 
-## 7. Ghi nhận lỗi nhưng không làm mất kết quả của các bước sau
+## 7. Recording Errors Without Losing Outcomes of Later Steps
 
-Khi tiếp tục sau lỗi, báo cáo cần thể hiện rõ bước nào đã chạy, bước nào thất bại và bước nào chưa được chạy. Không chỉ in một thông báo chung như “workflow có lỗi”.
+When continuing after an error, the report must clearly indicate which steps ran, which failed, and which were not executed. Do not merely print a generic message like "workflow had errors."
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 OK      validate - completed
@@ -273,7 +273,7 @@ SKIPPED verify   - deployment did not run
 Workflow completed with 1 failure and 3 skipped steps.
 ```
 
-Với batch độc lập, kết quả có thể như sau:
+For an independent batch, output might look like:
 
 ```text
 OK      account-001 - synchronized
@@ -284,11 +284,11 @@ OK      account-004 - synchronized
 Processed 4 accounts: 3 succeeded, 1 failed.
 ```
 
-Ghi nhận ít nhất các trường: định danh bước/đối tượng, thời điểm, trạng thái, thông báo an toàn và mã lỗi. Không ghi password, token hoặc nội dung bí mật vào log.
+Record at least these fields: step/item identifier, timestamp, status, safe message, and error code. Never write passwords, tokens, or secret content to logs.
 
-## 8. Dùng `ExitCodeGenerator` để trả mã thoát tiến trình
+## 8. Using `ExitCodeGenerator` to Return a Process Exit Code
 
-Nếu workflow chạy trong ứng dụng Spring Boot và CI cần đọc mã thoát của tiến trình, có thể lưu kết quả tổng hợp trong một bean triển khai `ExitCodeGenerator`:
+If the workflow runs inside a Spring Boot application and CI needs to inspect the process exit code, you can store the aggregated outcome in a bean implementing `ExitCodeGenerator`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -312,7 +312,7 @@ class WorkflowExitCode implements ExitCodeGenerator {
 }
 ```
 
-Command ghi nhận kết quả trước khi ném lỗi để mapper có thể báo status command:
+The command records the outcome before throwing an exception so the mapper can report the command status:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -346,7 +346,7 @@ class ReleaseCommands {
 }
 ```
 
-Để trả mã đó về hệ điều hành, điểm vào Spring Boot có thể dùng `SpringApplication.exit` và truyền kết quả cho `System.exit`:
+To return that code to the operating system, the Spring Boot entry point can use `SpringApplication.exit` and pass its result to `System.exit`:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -365,21 +365,21 @@ class AdminCliApplication {
 }
 ```
 
-Mẫu này dành cho ứng dụng CLI chạy xong rồi kết thúc. Với interactive shell, `SpringApplication.run` chỉ hoàn tất sau khi shell runner kết thúc. Không gọi `System.exit` từ method command; giữ việc kết thúc tiến trình ở điểm vào ứng dụng để command còn có thể kiểm thử và tái sử dụng.
+This pattern is for a CLI application that runs and exits. For an interactive shell, `SpringApplication.run` only completes after the shell runner exits. Never call `System.exit` from a command method; keep process termination in the application entry point so commands remain testable and reusable.
 
-`ExitCodeGenerator` xác định mã thoát của tiến trình khi `SpringApplication.exit` được gọi. Hãy chạy JAR thật trong test tích hợp và xác nhận mã trả về; không suy luận mã tiến trình chỉ từ thông báo `ExitStatus` trên màn hình.
+`ExitCodeGenerator` determines the process exit code when `SpringApplication.exit` is invoked. Run the actual JAR in an integration test and verify the return code; do not infer the process exit code solely from the `ExitStatus` message printed on screen.
 
-## 9. Dùng orchestrator bên ngoài khi cần điều khiển từng process
+## 9. Using an External Orchestrator When Per-Process Control Is Needed
 
-Một lựa chọn khác là để Bash, PowerShell hoặc CI gọi từng command bằng một JVM riêng. Cách này cho phép orchestrator đọc process exit code sau mỗi bước và tự quyết định dừng hay tiếp tục.
+Another option is to have Bash, PowerShell, or CI invoke each command in a separate JVM. This allows the orchestrator to read the process exit code after each step and decide whether to stop or continue.
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 #!/usr/bin/env bash
 
 JAR="target/admin-cli.jar"
-POLICY="continue" # hoặc stop
+POLICY="continue" # or stop
 FAILURES=0
 
 run_step() {
@@ -408,21 +408,21 @@ echo "All steps completed successfully"
 exit 0
 ```
 
-Mỗi `run_step` tạo một JVM mới. Vì vậy, state singleton trong Spring context không được chia sẻ giữa các bước; nếu cần truyền dữ liệu, hãy dùng file, database, artifact hoặc một cơ chế lưu trữ chung. Cách này phù hợp khi các command độc lập và ứng dụng đã trả process exit code đúng.
+Each `run_step` spawns a new JVM. Consequently, singleton state inside the Spring context is not shared between steps; if data must be passed along, use a file, database, artifact, or shared storage mechanism. This approach suits independent commands when the application already returns proper process exit codes.
 
-Trên Windows, có thể viết cùng logic trong PowerShell bằng cách gọi `java.exe` rồi kiểm tra `$LASTEXITCODE` ngay sau mỗi lần gọi. Đừng dùng `$?` thay cho `$LASTEXITCODE` để kiểm tra mã thoát của chương trình native.
+On Windows, you can write the same logic in PowerShell by invoking `java.exe` and checking `$LASTEXITCODE` immediately after each call. Do not use `$?` instead of `$LASTEXITCODE` to inspect the exit code of a native program.
 
-## 10. Retry, continue và rollback là ba quyết định khác nhau
+## 10. Retry, Continue, and Rollback Are Three Different Decisions
 
-Khi một bước lỗi, có thể cân nhắc ba hành động:
+When a step errors, three actions can be considered:
 
-- **Retry:** chạy lại cùng bước vì lỗi có khả năng tạm thời. Cần giới hạn số lần, thời gian chờ và loại lỗi được retry.
-- **Continue:** chạy bước khác dù bước hiện tại thất bại. Chỉ an toàn khi bước sau độc lập hoặc đã có quy tắc bỏ qua phụ thuộc.
-- **Rollback/compensation:** hoàn tác hoặc thực hiện hành động bù cho thay đổi đã thành công trước đó. Script không tự cung cấp rollback chung cho nhiều command.
+- **Retry:** re-run the same step because the failure is likely transient. You must cap the attempt count, backoff duration, and eligible error types.
+- **Continue:** run other steps even though the current step failed. Safe only when subsequent steps are independent or dependency-skipping rules are in place.
+- **Rollback/compensation:** undo or perform a compensating action for changes that already succeeded earlier. Scripts do not automatically provide cross-command rollback.
 
-Trước khi retry hoặc cho phép chạy lại toàn bộ script, hãy xem command có idempotent hay không. Một command tạo người dùng mới có thể tạo bản ghi trùng khi chạy lại; command cập nhật cấu hình theo giá trị đích có thể an toàn hơn. Nếu không thể bảo đảm idempotency, hãy lưu execution ID hoặc trạng thái bước để tránh thực hiện side effect hai lần.
+Before retrying or allowing a whole script to re-run, check whether the command is idempotent. A command that creates a new user may create duplicate records on retry; a command that updates configuration to a target value may be safer. When idempotency cannot be guaranteed, store an execution ID or step status to avoid applying side effects twice.
 
-Với workflow nhiều bước, có thể cần một chiến lược bù trừ:
+For multi-step workflows, a compensation strategy may be needed:
 
 ```text
 create deployment record  -> success
@@ -433,85 +433,85 @@ activate deployment       -> failure
 deactivate partial record / mark deployment FAILED
 ```
 
-Đây là logic nghiệp vụ do ứng dụng thiết kế. Không coi việc dừng script là rollback; các thay đổi đã ghi ra hệ thống vẫn tồn tại.
+This is business logic designed by the application. Do not mistake stopping a script for a rollback; changes already persisted to systems still remain.
 
-## 11. Kiểm thử chính sách lỗi
+## 11. Testing the Error Policy
 
-Hãy kiểm thử cả kết quả từng bước lẫn kết quả tổng thể. Bộ test tối thiểu:
+Test both individual step results and the overall outcome. Minimum test suite:
 
-| Ca kiểm thử | STOP_ON_ERROR | CONTINUE_ON_ERROR |
+| Test case | STOP_ON_ERROR | CONTINUE_ON_ERROR |
 |---|---|---|
-| Tất cả bước thành công | Chạy tất cả; exit code 0 | Chạy tất cả; exit code 0 |
-| Bước đầu thất bại | Dừng ngay; ghi nhận lỗi | Ghi lỗi; tiếp tục bước sau |
-| Bước giữa thất bại | Không chạy các bước sau | Tiếp tục các bước còn lại |
-| Nhiều bước thất bại | Ghi nhận lỗi đầu tiên đã gặp | Ghi nhận toàn bộ lỗi |
-| Bước sau phụ thuộc bước lỗi | Dừng workflow | Phải đánh dấu bước phụ thuộc `SKIPPED` |
-| Lỗi parse/command không tồn tại | Báo lỗi đầu vào; không thực hiện bước nghiệp vụ | Chính sách cho lỗi parse cần được kiểm thử riêng |
-| Exception được mapper xử lý | Kiểm tra `ExitStatus` command | Kiểm tra `ExitStatus` và việc workflow có tiếp tục theo thiết kế không |
-| Process kết thúc | Kiểm tra mã thoát thực tế | Mã thoát tổng hợp phải khác 0 nếu có bất kỳ bước thất bại nào |
+| All steps succeed | Run all; exit code 0 | Run all; exit code 0 |
+| First step fails | Stop immediately; record error | Record error; continue next steps |
+| Middle step fails | Do not run later steps | Continue remaining steps |
+| Multiple steps fail | Record the first error encountered | Record all errors |
+| Later step depends on failed step | Stop workflow | Must mark dependent step `SKIPPED` |
+| Parse error / unknown command | Report input error; do not run business steps | Policy for parse errors must be tested separately |
+| Exception handled by mapper | Verify command `ExitStatus` | Verify `ExitStatus` and whether workflow continues as designed |
+| Process terminates | Verify actual exit code | Aggregated exit code must be non-zero if any step failed |
 
-Ngoài unit test cho service điều phối, cần có integration test chạy đúng Spring Shell version và cách khởi động dự kiến:
+Beyond unit tests for the orchestration service, include integration tests running the exact Spring Shell version and intended startup mode:
 
-1. Chạy `script --file` trong interactive shell với command lỗi ở đầu, giữa và cuối file.
-2. Chạy cùng kịch bản bằng `@file` và `NonInteractiveShellRunner`.
-3. Kiểm tra riêng exception và command trả status khác 0.
-4. Kiểm tra `ExitStatusExceptionMapper` được gọi đúng command.
-5. Khởi chạy JAR như một process riêng, đọc exit code từ hệ điều hành.
-6. Xác nhận side effect của các bước trước vẫn còn hoặc đã được bù trừ theo thiết kế.
-7. Xác nhận không có secret trong output và log.
+1. Run `script --file` in an interactive shell with a failing command at the start, middle, and end of the file.
+2. Run the same scenarios using `@file` and `NonInteractiveShellRunner`.
+3. Separately test thrown exceptions and commands returning a non-zero status.
+4. Verify `ExitStatusExceptionMapper` is invoked for the intended command.
+5. Launch the JAR as a separate process and read the exit code from the OS.
+6. Confirm side effects of earlier steps either remain or are compensated as designed.
+7. Confirm no secrets appear in output or logs.
 
-Spring Shell 4.0.2 đã sửa một lỗi khiến exit code của non-interactive runner luôn bằng 0. Dù dùng phiên bản mới, vẫn cần kiểm thử mã thoát với JAR thực tế để phát hiện cấu hình bootstrap hoặc exit-code bridge chưa đúng.
+Spring Shell 4.0.2 fixed a bug that caused the non-interactive runner's exit code to always be 0. Even on newer versions, still test exit codes with the actual JAR to catch misconfigured bootstrap logic or exit-code bridges.
 
-## 12. Quy trình lựa chọn chính sách
+## 12. Process for Selecting a Policy
 
-Trước khi viết script production, hãy trả lời theo thứ tự:
+Before writing a production script, answer these questions in order:
 
-1. Bước này có side effect không? Nếu có, side effect có thể lặp lại an toàn không?
-2. Những bước nào phụ thuộc vào kết quả của bước này?
-3. Lỗi nào có thể retry và giới hạn retry là gì?
-4. Khi một bước độc lập thất bại, có cần xử lý các đối tượng còn lại không?
-5. Làm thế nào tổng hợp kết quả để người vận hành biết tất cả lỗi?
-6. CI cần nhận mã thoát nào nếu một hoặc nhiều bước thất bại?
-7. Nếu workflow dừng giữa chừng, có cách tiếp tục hoặc bù trừ không?
+1. Does this step have side effects? If so, can those side effects be repeated safely?
+2. Which steps depend on the outcome of this step?
+3. Which errors are retryable and what is the retry limit?
+4. When an independent step fails, should the remaining items still be processed?
+5. How should results be aggregated so operators see every error?
+6. What exit code should CI receive if one or more steps fail?
+7. If the workflow stops midway, is there a way to resume or compensate?
 
-Với một quy trình phụ thuộc tuần tự như backup → migrate → deploy, chọn fail-fast và có bước kiểm tra trước. Với batch các bản ghi độc lập, chọn continue-on-error, tổng hợp lỗi và trả process exit code khác 0 nếu có bản ghi thất bại. Với workflow có nhánh phụ thuộc, dùng trạng thái `SUCCESS`, `FAILED`, `SKIPPED` thay vì một cờ boolean duy nhất.
+For a sequentially dependent workflow like backup → migrate → deploy, choose fail-fast with pre-flight validation steps. For a batch of independent records, choose continue-on-error, aggregate failures, and return a non-zero process exit code if any record failed. For a workflow with dependency branches, use `SUCCESS`, `FAILED`, and `SKIPPED` statuses instead of a single boolean flag.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Xây dựng workflow `release run` gồm các bước `validate`, `backup`, `migrate`, `deploy` và `verify`.
+Build a `release run` workflow consisting of `validate`, `backup`, `migrate`, `deploy`, and `verify` steps.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Khai báo option `--on-error` nhận `STOP_ON_ERROR` hoặc `CONTINUE_ON_ERROR`.
-2. Tạo một lỗi có chủ ý ở bước `backup`.
-3. Chạy với `STOP_ON_ERROR`; xác nhận `migrate`, `deploy` và `verify` không chạy.
-4. Chạy với `CONTINUE_ON_ERROR`; ghi nhận lỗi backup và chạy các bước còn lại nếu chúng độc lập.
-5. Thêm dependency để `migrate` và `deploy` bị đánh dấu `SKIPPED` khi backup thất bại.
-6. Tạo `WorkflowReport` chứa tên bước, trạng thái và thông báo lỗi.
-7. Ánh xạ `WorkflowFailedException` sang `ExitStatus` qua `ExitStatusExceptionMapper`.
-8. Kết nối kết quả tổng hợp với Spring Boot `ExitCodeGenerator`.
-9. Chạy JAR như process riêng và xác nhận exit code là 0 khi thành công, khác 0 khi có bước thất bại.
-10. Viết test cho lỗi đầu tiên, nhiều lỗi, retry, bước bị bỏ qua và side effect đã hoàn tất trước khi workflow dừng.
+1. Declare an `--on-error` option accepting `STOP_ON_ERROR` or `CONTINUE_ON_ERROR`.
+2. Introduce an intentional failure in the `backup` step.
+3. Run with `STOP_ON_ERROR`; verify `migrate`, `deploy`, and `verify` do not execute.
+4. Run with `CONTINUE_ON_ERROR`; record the backup failure and run the remaining steps if they are independent.
+5. Add dependencies so `migrate` and `deploy` are marked `SKIPPED` when backup fails.
+6. Create a `WorkflowReport` containing step name, status, and error message.
+7. Map `WorkflowFailedException` to `ExitStatus` via `ExitStatusExceptionMapper`.
+8. Connect the aggregated result to Spring Boot's `ExitCodeGenerator`.
+9. Run the JAR as a separate process and verify the exit code is 0 on success and non-zero when any step fails.
+10. Write tests for first-step failure, multiple failures, retries, skipped steps, and side effects completed before the workflow stopped.
 
-**Kết quả cần nộp:** mã nguồn workflow, bảng phụ thuộc, hai lần chạy với hai chính sách, báo cáo tổng hợp, kết quả test và mã thoát tiến trình.
+**Deliverables:** workflow source code, dependency table, two runs demonstrating both policies, summary report, test results, and process exit codes.
 
-## 14. Checklist trước khi phát hành script automation
+## 14. Pre-Release Checklist for Automation Scripts
 
-- [ ] Đã phân loại lỗi đầu vào, cấu hình, phụ thuộc, tạm thời và lỗi không mong đợi.
-- [ ] Đã chọn rõ `STOP_ON_ERROR`, `CONTINUE_ON_ERROR` hoặc `CONTINUE_INDEPENDENT`.
-- [ ] Đã xác định quan hệ phụ thuộc giữa các bước.
-- [ ] Không giả định built-in script có cờ stop/continue nếu phiên bản không công bố.
-- [ ] Đã kiểm thử riêng `script --file` và `@file` nếu ứng dụng dùng cả hai.
-- [ ] Đã phân biệt exception, `ExitStatus` và process exit code.
-- [ ] Exception mapper có thông báo an toàn và mã lỗi ổn định.
-- [ ] Workflow tổng hợp tất cả bước thành công, thất bại và bị bỏ qua.
-- [ ] Retry có giới hạn và chỉ áp dụng cho lỗi phù hợp.
-- [ ] Command có side effect được thiết kế idempotent hoặc có cơ chế chống chạy lặp.
-- [ ] Có phương án rollback/compensation nếu nghiệp vụ cần.
-- [ ] Mã thoát của JAR đã được kiểm thử từ CI hoặc shell hệ điều hành.
-- [ ] Log không chứa password, token hoặc dữ liệu nhạy cảm.
+- [ ] Classified input, configuration, dependency, transient, and unexpected errors.
+- [ ] Explicitly selected `STOP_ON_ERROR`, `CONTINUE_ON_ERROR`, or `CONTINUE_INDEPENDENT`.
+- [ ] Identified dependency relationships between steps.
+- [ ] Did not assume built-in `script` has stop/continue flags unless documented by the version.
+- [ ] Tested `script --file` and `@file` separately if the application uses both.
+- [ ] Distinguished exceptions, `ExitStatus`, and process exit codes.
+- [ ] Exception mapper provides safe messages and stable error codes.
+- [ ] Workflow aggregates all succeeded, failed, and skipped steps.
+- [ ] Retries are bounded and applied only to eligible errors.
+- [ ] Commands with side effects are designed idempotently or guarded against duplicate runs.
+- [ ] Rollback/compensation plan exists if required by business rules.
+- [ ] JAR exit codes have been verified from CI or an OS shell.
+- [ ] Logs contain no passwords, tokens, or sensitive data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference — Script](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
 - [Spring Shell Reference — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html)

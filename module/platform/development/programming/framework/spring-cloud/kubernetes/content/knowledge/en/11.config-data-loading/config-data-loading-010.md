@@ -1,54 +1,54 @@
-# Xác minh nguồn gốc thuộc tính đã có trong Environment
+# Verify the Origin of Properties Present in Environment
 
-## 1. Vì sao cần xác minh sau khi nạp Config Data?
+## 1. Why Verify After Config Data Loading?
 
-Trong module `SPRING_CLOUD_KUBERNETES`, ConfigMap và Secret cung cấp cấu hình cho ứng dụng Spring chạy trên Kubernetes. Sau khi cấu hình đã đi vào `Environment`, câu hỏi thực tế không chỉ là thuộc tính có tồn tại hay không, mà còn là giá trị nào đang có hiệu lực và nguồn nào cung cấp giá trị đó.
+In the `SPRING_CLOUD_KUBERNETES` module, ConfigMaps and Secrets supply configuration to Spring applications running on Kubernetes. Once configuration has entered `Environment`, the practical question is not only whether a property exists, but also which value is effective and which source supplies that value.
 
-Ví dụ, nhóm vận hành đặt `payment.retries=4` trong ConfigMap, nhưng ứng dụng lại dùng `7`. Điều này chưa đủ để kết luận Spring Cloud Kubernetes đọc sai ConfigMap. Một biến môi trường, đối số khởi chạy hoặc nguồn cấu hình khác có thể đang ghi đè khóa đó.
+For example, operations sets `payment.retries=4` in a ConfigMap, yet the application uses `7`. That alone is not enough to conclude Spring Cloud Kubernetes read the ConfigMap incorrectly. An environment variable, startup argument, or another configuration source may be overriding that key.
 
-Bài thuộc chương **Nạp Config Data**, tập trung vào việc thu thập bằng chứng cho một khóa cụ thể. Cách kiểm tra này cũng giúp phân biệt vấn đề cấu hình với vấn đề DiscoveryClient, Spring Cloud LoadBalancer, quyền RBAC, sức khỏe Pod hoặc luồng cập nhật của Configuration Watcher.
+This lesson belongs to the **Config Data Loading** chapter and focuses on collecting evidence for a specific key. This verification method also helps distinguish configuration issues from issues with DiscoveryClient, Spring Cloud LoadBalancer, RBAC permissions, Pod health, or Configuration Watcher's update flow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định giá trị hiệu lực mà `Environment` trả về cho một thuộc tính.
-- Tìm các `PropertySource` cùng cung cấp thuộc tính và nhận ra nguồn đang thắng.
-- Đọc metadata `origin` khi có, đồng thời hiểu giới hạn khi nguồn không cung cấp metadata này.
-- Đối chiếu bằng chứng trong tiến trình Java với Pod, ConfigMap, Secret và thời điểm quan sát.
-- Kiểm tra một thuộc tính mà không xuất toàn bộ cấu hình hoặc giá trị bí mật.
+- Determine the effective value `Environment` returns for a property.
+- Find the `PropertySource` instances supplying that property and identify the winning source.
+- Read `origin` metadata when available, while understanding limitations when a source does not provide it.
+- Correlate evidence inside the Java process with the Pod, ConfigMap, Secret, and observation timestamp.
+- Inspect a single property without dumping the entire configuration or secret values.
 
-Ví dụ dùng Java 17, Spring Boot 3.2 và Spring Cloud Kubernetes 3.1 làm phạm vi minh họa. Dùng release train/BOM tương thích với bộ phiên bản của dự án; tên nguồn và hình dạng chi tiết của đầu ra có thể khác giữa các phiên bản hoặc Kubernetes client.
+The examples use Java 17, Spring Boot 3.2, and Spring Cloud Kubernetes 3.1 as their illustrative scope. Use the release train/BOM compatible with your project's versions; source names and exact output shapes may vary across versions or Kubernetes clients.
 
-## 2. Bốn loại thông tin thường bị nhầm lẫn
+## 2. Four Pieces of Information Often Confused
 
-| Thông tin | Câu hỏi được trả lời | Giới hạn |
+| Information | Question answered | Limitation |
 | --- | --- | --- |
-| Giá trị hiệu lực | Lần đọc thuộc tính này hiện trả về gì? | Một con số đúng chưa chứng minh nó đến từ nguồn mong muốn |
-| Tên `PropertySource` | Nguồn Spring nào cung cấp ứng viên hoặc giá trị đang thắng? | Có thể chỉ là nguồn tổng hợp hay biến môi trường |
-| Metadata `origin` | Thư viện có lưu vị trí ban đầu của giá trị không? | Có thể không tồn tại; không phải nguồn nào cũng có dòng/cột |
-| Nguồn Kubernetes phía trước | ConfigMap/Secret nào, namespace nào và Pod nào tham gia? | Phải đối chiếu thêm manifest, định danh và thời điểm nạp |
+| Effective value | What does reading this property currently return? | A right-looking number does not prove it came from the intended source |
+| `PropertySource` name | Which Spring source provides a candidate or the winning value? | May be only a composite source or environment variable |
+| `origin` metadata | Did the library record the original location of the value? | May not exist; not every source has a line/column |
+| Upstream Kubernetes source | Which ConfigMap/Secret, namespace, and Pod are involved? | Must cross-check manifests, identity, and loading time |
 
-`Environment` tập hợp các nguồn để tra cứu thuộc tính. Nó không phải bản sao của một ConfigMap duy nhất. Với một khóa đơn giản, cần xem cả kết quả tra cứu và thứ tự các nguồn liên quan, thay vì chỉ mở tệp `application.yml` trong mã nguồn.
+`Environment` aggregates sources for property lookup. It is not a copy of a single ConfigMap. For even a simple key, inspect both the lookup result and the ordering of involved sources rather than merely opening `application.yml` in source control.
 
-Một chuỗi đối chiếu hữu ích là:
+A useful verification chain is:
 
 ```mermaid
 flowchart LR
-    A[Chọn một Pod và thời điểm] --> B[Đọc khóa qua Environment]
-    B --> C[Xác định PropertySource đang thắng]
-    C --> D[Đọc origin nếu được cung cấp]
-    D --> E[Đối chiếu đường dữ liệu Kubernetes]
-    E --> F[So sánh với cấu hình bean đang dùng]
+    A[Pick a specific Pod and timestamp] --> B[Read key via Environment]
+    B --> C[Identify winning PropertySource]
+    C --> D[Read origin if provided]
+    D --> E[Trace Kubernetes data path]
+    E --> F[Compare with config held by beans]
 ```
 
-Đặc biệt, một marker như `diagnostics.config-revision=cm-r1` chỉ giúp nhận diện dữ liệu liên quan đến marker đó. Nó không chứng minh mọi khóa nghiệp vụ khác đều lấy từ cùng nguồn: `payment.retries` vẫn có thể bị ghi đè riêng.
+In particular, a marker like `diagnostics.config-revision=cm-r1` only helps identify data associated with that marker. It does not prove every other business key came from the same source: `payment.retries` can still be overridden individually.
 
-## 3. Chuẩn bị một tình huống có kết quả đối chiếu rõ ràng
+## 3. Prepare a Scenario with Clear Comparison Outcomes
 
-### 3.1. Giả định của môi trường thực hành
+### 3.1. Lab Environment Assumptions
 
-Có một ứng dụng Spring Boot web tên `payment-service`, namespace thực hành `config-lab` và ServiceAccount được phép đọc ConfigMap cần dùng. Ứng dụng dùng starter Kubernetes config đúng với họ client đã chọn. Phần Actuator cần thêm `spring-boot-starter-actuator`.
+Assume a Spring Boot web application named `payment-service`, a practice namespace `config-lab`, and a ServiceAccount permitted to read the required ConfigMap. The application uses the Kubernetes config starter matching the chosen client family. The Actuator part requires adding `spring-boot-starter-actuator`.
 
-Ví dụ dependency dùng Kubernetes Java Client:
+Example dependencies using the Kubernetes Java Client:
 
 ```xml
 <dependency>
@@ -61,11 +61,11 @@ Ví dụ dependency dùng Kubernetes Java Client:
 </dependency>
 ```
 
-Các dependency trên bổ sung cho ứng dụng web đã có, không phải toàn bộ tệp build. Phiên bản do cấu hình quản lý dependency tương thích của dự án quyết định.
+These dependencies supplement an existing web application rather than forming a complete build file. Versions are governed by your project's compatible dependency management configuration.
 
-### 3.2. Cấu hình local và import
+### 3.2. Local Configuration and Import
 
-Đặt các thông tin sau trong cấu hình ứng dụng:
+Place the following settings in application configuration:
 
 ```yaml
 spring:
@@ -88,11 +88,11 @@ payment:
   retries: 2
 ```
 
-Trong phạm vi Spring Cloud Kubernetes 3.1, `"kubernetes:"` yêu cầu nạp nguồn Kubernetes; tên ConfigMap được chọn bằng thuộc tính cấu hình tương ứng. Ví dụ này chỉ dùng đường Config Data, không đồng thời bật đường bootstrap. Xem [Kubernetes PropertySource, nhánh 3.1](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+Within Spring Cloud Kubernetes 3.1, `"kubernetes:"` requests loading Kubernetes sources; the ConfigMap name is selected by the corresponding configuration property. This example uses only the Config Data path and does not simultaneously enable the bootstrap path. See [Kubernetes PropertySource, 3.1 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-Việc tắt nguồn theo profile trong ví dụ giúp phép thử chỉ tập trung vào ConfigMap được chỉ định, kể cả khi bật thêm profile chẩn đoán ở phần sau.
+Disabling profile-specific sources in the example keeps the test focused strictly on the designated ConfigMap, even when enabling a diagnostics profile later.
 
-### 3.3. ConfigMap phía Kubernetes
+### 3.3. ConfigMap on Kubernetes
 
 ```yaml
 apiVersion: v1
@@ -108,49 +108,49 @@ data:
       config-revision: cm-r1
 ```
 
-Giữ một khóa YAML chứa cấu hình nghiệp vụ để phép thử dễ đọc. Trong ConfigMap phức tạp, dữ liệu trực tiếp, tài liệu theo profile và nhiều nguồn có thể cùng định nghĩa một khóa. Spring Cloud Kubernetes mô tả các cách ánh xạ và thứ tự nội bộ đó tại [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+Keeping one YAML key holding business configuration makes the test easy to read. In complex ConfigMaps, direct data, profile documents, and multiple sources can all define the same key. Spring Cloud Kubernetes describes those mappings and internal precedence at [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-Với đúng dữ liệu trên, không có override bổ sung, dự đoán cho lần khởi động cơ sở là `payment.retries=4`. Đây là kỳ vọng cần kiểm chứng trong tiến trình, không phải kết quả đã thực thi sẵn.
+With this exact data and no extra overrides, the prediction for the baseline startup is `payment.retries=4`. This is an expectation to verify in the running process, not an already-executed result.
 
-### 3.4. Tạo một override dễ nhận biết
+### 3.4. Create an Easily Distinguishable Override
 
-Ở lượt thử tiếp theo, thêm biến môi trường vào container ứng dụng và tạo Pod mới theo quy trình triển khai:
+In the next test pass, add an environment variable to the application container and create a new Pod via your deployment workflow:
 
 ```yaml
-# Trích đoạn trong spec.template.spec.containers của Deployment
+# Excerpt in Deployment's spec.template.spec.containers
 - name: payment-service
   env:
     - name: PAYMENT_RETRIES
       value: "7"
 ```
 
-Lượt này dự đoán `payment.retries=7`. Trong thứ tự cấu hình thông thường của Spring Boot, biến môi trường có ưu tiên cao hơn Config Data; dữ liệu import cũng có quan hệ ưu tiên với tài liệu khai báo import. Xem [externalized configuration của Spring Boot 3.2](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
+This pass predicts `payment.retries=7`. In Spring Boot's standard configuration order, environment variables have higher precedence than Config Data; imported data also has a defined precedence relation to the document declaring the import. See [Spring Boot 3.2 externalized configuration](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
 
-Hai số khác nhau, `4` và `7`, giúp phát hiện nguồn ghi đè. Nếu mọi nguồn đều đặt cùng số `4`, kiểm tra giá trị cuối cùng sẽ không phân biệt được chúng.
+Two distinct numbers, `4` and `7`, help reveal the overriding source. If all sources set the same number `4`, checking only the final value cannot tell them apart.
 
-## 4. Cố định đúng Pod trước khi xem cấu hình
+## 4. Pin the Exact Pod Before Inspecting Configuration
 
-Khi Deployment có nhiều replica, các Pod có thể thuộc những lần rollout khác nhau. Gửi nhiều yêu cầu qua Service có thể tạo ra kết quả khó so sánh nếu mỗi lần trúng một Pod khác.
+When a Deployment has multiple replicas, Pods may belong to different rollouts. Sending multiple requests through a Service can yield hard-to-compare results if each request hits a different Pod.
 
-Trong PowerShell, chọn một tên Pod thực tế rồi dùng nhất quán:
+In PowerShell, pick one concrete Pod name and use it consistently:
 
 ```powershell
 kubectl -n config-lab get pods -l app=payment-service -o wide
 
-$podName = 'payment-service-THAY-BANG-TEN-POD-THUC'
+$podName = 'payment-service-REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n config-lab get pod $podName -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,START:.status.startTime,SA:.spec.serviceAccountName'
 kubectl -n config-lab logs $podName -c payment-service --tail=100
 ```
 
-Lệnh đầu giả định Deployment dùng nhãn `app=payment-service`; thay selector theo nhãn thực tế nếu khác. Ghi lại namespace, tên Pod, UID, container, image đang chạy và thời điểm thu thập bằng chứng. Tên Pod là điểm bắt đầu thuận tiện, còn UID giúp tránh nhầm định danh khi đối tượng được tạo lại.
+The first command assumes the Deployment uses label `app=payment-service`; adjust the selector if your label differs. Record namespace, Pod name, UID, container, running image, and evidence collection timestamp. Pod name is a convenient starting point, while UID prevents identity confusion when an object is recreated.
 
-Không lấy việc `kubectl get configmap` chạy thành công bằng tài khoản vận hành làm bằng chứng rằng ServiceAccount của ứng dụng cũng có quyền đọc. Đó là hai danh tính khác nhau. Tương tự, trạng thái `Running` hoặc một health check thành công không mô tả nguồn gốc từng thuộc tính.
+Do not treat `kubectl get configmap` succeeding under an operator account as proof that the application's ServiceAccount also has read permissions. They are two separate identities. Similarly, `Running` status or a passing health check does not describe the origin of individual properties.
 
-## 5. Cách thứ nhất: dùng Actuator để hỏi một khóa
+## 5. First Approach: Use Actuator to Query One Key
 
-### 5.1. Chuẩn bị endpoint trong phạm vi chẩn đoán
+### 5.1. Prepare the Endpoint Within Diagnostic Scope
 
-Cấu hình bổ sung dưới đây dành cho môi trường thực hành. Cổng quản trị khác cổng web ứng dụng và chỉ lắng nghe loopback trong Pod:
+The additional configuration below is for the practice environment. The management port differs from the application web port and listens only on loopback inside the Pod:
 
 ```yaml
 management:
@@ -166,29 +166,29 @@ management:
       show-values: never
 ```
 
-Cấu hình này có thể đặt trong `application-config-diagnostics.yml` và bật bằng profile `config-diagnostics`. Nếu đặt trong tệp cấu hình đang tồn tại, ghép đúng cây thuộc tính thay vì tạo hai khóa `management` trùng nhau.
+This configuration can be placed in `application-config-diagnostics.yml` and enabled via the `config-diagnostics` profile. If placed in an existing configuration file, merge cleanly into the property tree rather than creating duplicate `management` keys.
 
-Trong phạm vi Spring Boot 3.2, `show-values: never` giữ giá trị ở dạng đã che. Exposure qua HTTP, quyền truy cập endpoint và chính sách hiển thị giá trị là các thiết lập cần phân biệt. Địa chỉ quản trị riêng chỉ áp dụng khi dùng cổng quản trị khác cổng chính. Xem [Actuator: sanitization và cổng quản trị](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html).
+Within Spring Boot 3.2, `show-values: never` keeps values masked. HTTP exposure, endpoint access control, and value visibility policy are distinct settings to keep separate. A separate management address applies only when using a management port different from the main server port. See [Actuator: sanitization and management port](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html).
 
-Nếu ứng dụng có Spring Security hoặc chuỗi bảo mật riêng, request còn phải đáp ứng cơ chế xác thực/phân quyền của ứng dụng. Giữ cổng này ngoài Service/Ingress công khai; người thực hành kết nối tới Pod đã chọn bằng port-forward theo quyền Kubernetes của mình.
+If the application has Spring Security or a custom security filter chain, requests must also satisfy the application's authentication/authorization rules. Keep this port off public Services/Ingresses; practitioners connect to the chosen Pod via port-forward under their Kubernetes permissions.
 
-### 5.2. Truy vấn đúng một thuộc tính
+### 5.2. Query Exactly One Property
 
-Ở terminal thứ nhất, giữ tiến trình port-forward đang chạy:
+In the first terminal, keep the port-forward process running:
 
 ```powershell
 kubectl -n config-lab port-forward pod/$podName 19091:9091
 ```
 
-Ở terminal thứ hai:
+In the second terminal:
 
 ```powershell
 curl.exe --silent --show-error http://127.0.0.1:19091/actuator/env/payment.retries
 ```
 
-Endpoint `GET /actuator/env/{property.name}` tập trung vào một thuộc tính. Trong phạm vi API đang minh họa, `property.source` cho biết tên nguồn của giá trị được chọn; `propertySources` liệt kê các nguồn theo độ ưu tiên, kèm thông tin thuộc tính ở từng nguồn nếu có. `origin` là thông tin tùy nguồn. Xem [Actuator Environment API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env.retrieving-single-property).
+The `GET /actuator/env/{property.name}` endpoint focuses on a single property. Within the documented API, `property.source` identifies the source name of the selected value; `propertySources` lists sources in precedence order, along with property details in each source where present. `origin` is source-dependent information. See [Actuator Environment API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env.retrieving-single-property).
 
-Đầu ra sau là JSON rút gọn minh họa cho lượt có override `PAYMENT_RETRIES=7`. Hai tên nguồn trong dấu `<...>` là nhãn giải thích, không phải chuỗi tên cố định của thư viện:
+The output below is abbreviated illustrative JSON for the run with the `PAYMENT_RETRIES=7` override. The two source names in `<...>` are descriptive placeholders, not fixed library strings:
 
 ```json
 {
@@ -206,13 +206,13 @@ Endpoint `GET /actuator/env/{property.name}` tập trung vào một thuộc tín
       }
     },
     {
-      "name": "<nguon ConfigMap payment-runtime cua client dang dung>",
+      "name": "<payment-runtime ConfigMap source for the client in use>",
       "property": {
         "value": "******"
       }
     },
     {
-      "name": "<nguon application.yml dong goi trong ung dung>",
+      "name": "<application.yml source packaged in the application>",
       "property": {
         "value": "******"
       }
@@ -221,27 +221,27 @@ Endpoint `GET /actuator/env/{property.name}` tập trung vào một thuộc tín
 }
 ```
 
-Từ đầu ra này có thể kết luận nguồn Spring đang thắng là `systemEnvironment`. Không thể đọc số `7` từ chuỗi `******`; số hiệu lực cần được xác minh qua cách quan sát được cho phép, chẳng hạn đoạn chẩn đoán giới hạn ở khóa không nhạy cảm bên dưới.
+From this output you can conclude the winning Spring source is `systemEnvironment`. You cannot read the number `7` from `******`; the effective number must be verified through an authorized observation method, such as the diagnostic snippet restricted to a non-sensitive key below.
 
-Nguồn ConfigMap có mặt nhưng đứng sau nguồn biến môi trường không có nghĩa ConfigMap chưa nạp. Ngược lại, `propertySources` có tên nguồn ConfigMap nhưng không có khóa đang tìm cũng chưa chứng minh khóa đó đã được ánh xạ thành công.
+Seeing the ConfigMap source present behind the environment variable source does not mean the ConfigMap failed to load. Conversely, seeing the ConfigMap source name in `propertySources` without the queried key under it does not prove that key was mapped successfully.
 
-### 5.3. Đọc `origin` đúng mức độ chắc chắn
+### 5.3. Read `origin` with the Right Degree of Certainty
 
-Với cấu hình tệp, `origin` có thể mô tả tài nguyên cùng vị trí dòng/cột. Với nguồn khác, nó có thể chỉ ra biến môi trường hoặc không được cung cấp. Không tự gán một số dòng trong ConfigMap chỉ vì nguồn đó bắt đầu từ YAML.
+For file-based configuration, `origin` can describe the resource along with line/column coordinates. For other sources, it may point to an environment variable or not be supplied at all. Do not invent a ConfigMap line number merely because the source originated from YAML.
 
-Ba câu kết luận cần phân biệt:
+Distinguish three conclusions:
 
-- “Khóa có ứng viên ở nguồn ConfigMap” dựa vào kết quả tra cứu khóa tại nguồn.
-- “Giá trị hiệu lực do nguồn ConfigMap cung cấp” cần thêm bằng chứng nguồn đang thắng.
-- “Ứng viên đó đến từ vị trí cụ thể trong tài nguyên” cần metadata chi tiết hoặc đối chiếu bổ sung phù hợp.
+- "The key has a candidate in the ConfigMap source" relies on the key lookup result in that source.
+- "The effective value is supplied by the ConfigMap source" additionally requires proof that source is winning.
+- "That candidate came from a specific location inside the resource" requires detailed metadata or matching supplemental verification.
 
-Nếu thiếu `origin`, ghi nhận giới hạn đó. Không coi thiếu metadata là đồng nghĩa thiếu giá trị.
+If `origin` is absent, note that limitation. Do not equate missing metadata with a missing value.
 
-## 6. Cách thứ hai: kiểm tra bằng Java mà không xuất toàn bộ Environment
+## 6. Second Approach: Inspect via Java Without Dumping the Whole Environment
 
-### 6.1. Chỉ chọn một khóa không nhạy cảm
+### 6.1. Select Only One Non-Sensitive Key
 
-Đoạn cấu hình dưới đây dành cho `payment.retries` trong môi trường thực hành. Đặt lớp trong package được ứng dụng quét hoặc đăng ký bằng `@Import`. Bật profile `config-diagnostics` khi cần chạy chẩn đoán.
+The configuration snippet below targets `payment.retries` in the practice environment. Place the class in a package scanned by the application or register it via `@Import`. Enable the `config-diagnostics` profile when running diagnostics.
 
 ```java
 package example.payment;
@@ -317,96 +317,96 @@ public class PropertyOriginDiagnostics {
 }
 ```
 
-Phép đọc `getProperty(KEY, Integer.class)` không truyền giá trị mặc định. Nhờ vậy, nếu không có khóa, ví dụ không tự biến một giá trị dự phòng thành “cấu hình đã được nạp”. Nếu dữ liệu không thể chuyển thành số nguyên, cần điều tra lỗi chuyển kiểu thay vì kết luận đó là một số hợp lệ.
+The `getProperty(KEY, Integer.class)` call passes no default value. Consequently, if the key is absent, the snippet does not turn a fallback into "loaded configuration." If the data cannot convert to an integer, investigate the type conversion error rather than assuming it is a valid number.
 
-Các dòng `candidate` giữ thứ tự duyệt của những nguồn cùng trả về giá trị cho khóa đang xét. Trường `raw` biểu diễn giá trị tại nguồn; giá trị `effective` là kết quả tra cứu/chuyển kiểu qua `Environment`. Mã chỉ đọc dữ liệu, không sắp xếp lại hay bổ sung `PropertySource`.
+The `candidate` lines preserve traversal order of sources returning a value for the queried key. The `raw` field shows the value at that source; `effective` is the result of lookup/type conversion through `Environment`. The code only reads data; it neither reorders nor adds `PropertySource` instances.
 
-`ConfigurableEnvironment.getPropertySources()` cho phép truy cập tập nguồn của môi trường. Tham khảo [API ConfigurableEnvironment](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/ConfigurableEnvironment.html).
+`ConfigurableEnvironment.getPropertySources()` provides access to the environment's source collection. Refer to the [ConfigurableEnvironment API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/ConfigurableEnvironment.html).
 
-### 6.2. Vì sao xử lý nguồn tổng hợp và nguồn hỗ trợ binding?
+### 6.2. Why Handle Composite Sources and Binding-Support Sources?
 
-`CompositePropertySource` chứa các nguồn con. Nếu chỉ in tên nguồn ngoài cùng, kết quả có thể dừng ở tên nhóm thay vì chỉ ra nguồn con chứa thuộc tính. Hàm `collectSources` đi xuống các nguồn con và giữ thứ tự duyệt; xem [CompositePropertySource API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/CompositePropertySource.html).
+A `CompositePropertySource` contains child sources. Printing only the outer source name may stop at a group name instead of pointing to the child source holding the property. `collectSources` descends into child sources while preserving traversal order; see [CompositePropertySource API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/CompositePropertySource.html).
 
-Spring Boot còn gắn nguồn hỗ trợ configuration property vào `Environment`. Nó là lớp thích nghi phục vụ tra cứu và binding, không phải một ConfigMap mới. Mã dùng `isAttachedConfigurationPropertySource` để tránh báo lớp thích nghi này như một nguồn dữ liệu độc lập; xem [ConfigurationPropertySources API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html).
+Spring Boot also attaches a configuration-property support source to `Environment`. It is an adapter for lookup and binding, not a new ConfigMap. The code uses `isAttachedConfigurationPropertySource` to avoid reporting that adapter as an independent data source; see [ConfigurationPropertySources API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html).
 
-Không dùng tên chuỗi của lớp thích nghi để kết luận nguồn gốc nghiệp vụ. Khi gặp wrapper hoặc nguồn tùy biến khác, cần hiểu cách nó ủy quyền tra cứu; đoạn mã này không phải bộ phân tích mọi triển khai `PropertySource` có thể tồn tại.
+Do not use the string name of an adapter class to conclude business provenance. When encountering other wrappers or custom sources, understand how they delegate lookups; this snippet is not an analyzer for every `PropertySource` implementation that may exist.
 
-### 6.3. Vì sao `OriginLookup` có thể trả về `null`?
+### 6.3. Why Can `OriginLookup` Return `null`?
 
-`OriginLookup` là khả năng bổ sung của nguồn. Lời gọi tĩnh `OriginLookup.getOrigin(source, key)` có thể trả `null` khi nguồn không hỗ trợ hoặc không xác định được origin; nó không cam kết mọi nguồn đều giữ thông tin vị trí. Xem [OriginLookup API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/origin/OriginLookup.html).
+`OriginLookup` is an optional capability of a source. The static call `OriginLookup.getOrigin(source, key)` may return `null` when a source does not support or cannot determine an origin; it does not promise every source retains location info. See [OriginLookup API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/origin/OriginLookup.html).
 
-Vì vậy, `raw=4` đi cùng `origin=<not-provided>` là một quan sát hợp lệ. Vẫn có thể dùng tên nguồn, khóa và dữ liệu quan sát được để đối chiếu, nhưng không ghi thêm dòng/cột hoặc phiên bản tài nguyên mà chương trình chưa cung cấp.
+Therefore, `raw=4` paired with `origin=<not-provided>` is a valid observation. You can still use source name, key, and observed data for correlation, without inventing line/column numbers or resource versions the program did not supply.
 
-### 6.4. Diễn giải kết quả của lượt có override
+### 6.4. Interpret the Output of the Override Run
 
-Log minh họa, đã lược timestamp và dùng nhãn giải thích cho tên nguồn phụ thuộc client:
+Illustrative log, with timestamps omitted and descriptive placeholders for client-dependent source names:
 
 ```text
 key=payment.retries effective=7 profiles=[config-diagnostics]
 candidate=1 source=systemEnvironment raw=7 origin=System Environment Property "PAYMENT_RETRIES"
-candidate=2 source=<nguon ConfigMap> raw=4 origin=<not-provided>
-candidate=3 source=<nguon application.yml> raw=2 origin=<vi tri tep neu co>
+candidate=2 source=<ConfigMap source> raw=4 origin=<not-provided>
+candidate=3 source=<application.yml source> raw=2 origin=<file location if available>
 ```
 
-Kết luận cho dữ liệu thực hành này:
+Conclusions for this practice dataset:
 
-1. Khóa đã có trong môi trường vì lần đọc không dùng fallback trả về số `7`.
-2. ConfigMap có cung cấp một ứng viên `4`, nên không nên chữa bằng cách thêm lại import.
-3. Biến môi trường cung cấp ứng viên ưu tiên cao hơn; Actuator xác nhận `systemEnvironment` đang thắng.
-4. Giá trị local `2` vẫn tồn tại trong một nguồn nhưng không phải giá trị đang được chọn.
+1. The key exists in the environment because a fallback-free read returned `7`.
+2. The ConfigMap does supply a candidate `4`, so do not try to fix this by re-adding the import.
+3. The environment variable supplies a higher-precedence candidate; Actuator confirms `systemEnvironment` wins.
+4. The local value `2` still exists in one source, but is not the selected value.
 
-Đoạn mã là chẩn đoán ở thời điểm `ApplicationRunner` chạy. Nó không tự chạy lại mỗi khi Configuration Watcher phát sự kiện, và sẽ không chạy nếu ứng dụng thất bại trước giai đoạn runner. Trong trường hợp lỗi khởi động sớm, dùng lỗi gốc và thông tin binding đã có trong log để điều tra.
+This code diagnoses at the moment `ApplicationRunner` executes. It does not re-run automatically whenever Configuration Watcher emits an event, and it will not run if the application fails before the runner phase. For early startup failures, use the root error and binding info already in logs to investigate.
 
-## 7. Khóa chuẩn, biến môi trường và giá trị có placeholder
+## 7. Canonical Keys, Environment Variables, and Placeholder Values
 
-### 7.1. Hỏi cùng một khóa ở mọi bước
+### 7.1. Query the Same Key at Every Step
 
-Trong ví dụ, khóa chuẩn dùng trong Spring là `payment.retries`, còn biến môi trường là `PAYMENT_RETRIES`. `System.getenv("payment.retries")` không phải phép thay thế cho `environment.getProperty("payment.retries")`: nó chỉ hỏi môi trường hệ điều hành theo tên được truyền vào.
+In the example, the canonical key used in Spring is `payment.retries`, while the environment variable is `PAYMENT_RETRIES`. `System.getenv("payment.retries")` is not a substitute for `environment.getProperty("payment.retries")`: it merely asks the OS environment for the literal name passed in.
 
-Spring hỗ trợ ánh xạ tên biến môi trường qua `SystemEnvironmentPropertySource`, bao gồm các biến thể chữ hoa và dấu gạch dưới. Vì thế một nguồn có thể trả về ứng viên cho `payment.retries` dù tên biến thật là `PAYMENT_RETRIES`. Xem [SystemEnvironmentPropertySource API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/SystemEnvironmentPropertySource.html).
+Spring supports mapping environment variable names via `SystemEnvironmentPropertySource`, including uppercase and underscore variants. Thus a source can return a candidate for `payment.retries` even though the actual variable name is `PAYMENT_RETRIES`. See [SystemEnvironmentPropertySource API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/core/env/SystemEnvironmentPropertySource.html).
 
-Đừng yêu cầu tên thô ở mọi nguồn phải giống hệt nhau rồi kết luận một nguồn “không có khóa”. Khi kiểm tra đối tượng cấu hình có binding phức tạp, cần xét thêm quy tắc tên và cơ chế binding của Spring Boot.
+Do not require raw names across all sources to be identical and then conclude a source "lacks the key." When inspecting configuration objects with complex binding, also consider Spring Boot's naming rules and binding mechanisms.
 
-### 7.2. Giá trị thô khác với giá trị đã resolve
+### 7.2. Raw Values Differ from Resolved Values
 
-Xét một cấu hình local thay thế cho phép thử:
+Consider an alternative local configuration for a test:
 
 ```yaml
 payment:
   retries: ${PAYMENT_RETRY_OVERRIDE:2}
 ```
 
-Nếu nguồn này thắng, giá trị thô có thể là biểu thức placeholder, trong khi lần đọc qua `Environment` trả về số sau khi giải placeholder và chuyển kiểu. Lúc này cần lần theo cả khóa `payment.retries` và đầu vào `PAYMENT_RETRY_OVERRIDE`.
+If this source wins, the raw value may be a placeholder expression, whereas reading via `Environment` returns the number after placeholder resolution and type conversion. In that case, trace both the `payment.retries` key and the `PAYMENT_RETRY_OVERRIDE` input.
 
-Origin của biểu thức không tự mô tả toàn bộ chuỗi đầu vào được sử dụng để tính giá trị sau cùng. Chỉ mở rộng việc tra cứu tới những đầu vào đã được cho phép kiểm tra; không biến chẩn đoán một khóa thành việc in toàn bộ môi trường.
+The origin of the expression does not by itself describe the full chain of inputs used to compute the final value. Expand lookups only to inputs authorized for inspection; never turn diagnosing one key into printing the entire environment.
 
-Một bẫy khác là gọi:
+Another trap is calling:
 
 ```java
 Integer retries = environment.getProperty("payment.retries", Integer.class, 2);
 ```
 
-Số `2` có thể là fallback của lời gọi. Nó không chứng minh có `payment.retries=2` trong một nguồn. Tương tự, mặc định trong biểu thức `@Value` hoặc trong đối tượng cấu hình cần được phân biệt với dữ liệu thật sự có trong `Environment`.
+The `2` may be the call's fallback. It does not prove `payment.retries=2` exists in any source. Similarly, defaults in `@Value` expressions or inside configuration objects must be distinguished from data actually present in `Environment`.
 
-## 8. Truy ngược từ nguồn Spring về đường dữ liệu Kubernetes
+## 8. Trace Back from Spring Sources to the Kubernetes Data Path
 
-### 8.1. Đọc qua Spring Cloud Kubernetes API integration
+### 8.1. Reading via Spring Cloud Kubernetes API Integration
 
-Với đường nạp ở phần 3, ứng dụng biết trước tên `payment-runtime` và namespace `config-lab`, rồi client đọc ConfigMap và tạo nguồn thuộc tính. Bằng chứng nên bao gồm tên nguồn đang thấy trong Spring, khóa, dữ liệu ConfigMap và thời điểm ứng dụng nạp.
+With the loading path in Section 3, the application knows the name `payment-runtime` and namespace `config-lab` up front, and the client reads the ConfigMap and creates a property source. Evidence should include the source name seen in Spring, the key, ConfigMap data, and when the application loaded it.
 
-Có thể xem metadata của đối tượng để ghi nhận quan sát hiện tại:
+You can inspect the object's metadata to record the current observation:
 
 ```powershell
 kubectl -n config-lab get configmap payment-runtime -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,RV:.metadata.resourceVersion'
 ```
 
-`resourceVersion` ở đây là metadata của đối tượng đang được đọc lúc chạy lệnh. Nó không tự chứng minh tiến trình Java đã nạp chính phiên bản đó. Nếu thư viện không đưa thông tin này vào nguồn hoặc log, ghi rõ chưa có bằng chứng liên kết phiên bản; có thể thiết kế thêm marker phiên bản không nhạy cảm cho quy trình triển khai.
+`resourceVersion` here is metadata of the object read when running the command. It does not by itself prove the Java process loaded that exact version. If the library does not include this info in the source or logs, explicitly note the lack of version-correlation evidence; you can design a non-sensitive version marker into your deployment workflow.
 
-Nếu nguồn dự kiến không xuất hiện, mới quay lại kiểm tra starter, import, cờ bật nguồn, tên, namespace, ServiceAccount và lỗi API. Nếu nguồn có mặt và có khóa nhưng bị ghi đè, tập trung điều tra nguồn có ưu tiên cao hơn.
+If the expected source does not appear, go back and inspect starter, import, source enablement flags, name, namespace, ServiceAccount, and API errors. If the source is present with the key yet overridden, focus investigation on higher-precedence sources.
 
-### 8.2. ConfigMap được đưa vào biến môi trường
+### 8.2. ConfigMap Injected into Environment Variables
 
-Một đường khác dùng Kubernetes để đưa giá trị vào môi trường container. Ví dụ ConfigMap riêng:
+Another path uses Kubernetes to place values into the container environment. Example standalone ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -418,7 +418,7 @@ data:
   retries: "7"
 ```
 
-Trích đoạn container tương ứng, thay cho biến môi trường literal ở lượt thử trước:
+Corresponding container snippet, replacing the literal environment variable in the earlier test pass:
 
 ```yaml
 - name: payment-service
@@ -430,83 +430,83 @@ Trích đoạn container tương ứng, thay cho biến môi trường literal �
           key: retries
 ```
 
-Từ phía Spring, nguồn trực tiếp vẫn là `systemEnvironment`. Muốn biết ConfigMap phía trước, phải đối chiếu `env[].valueFrom.configMapKeyRef` của đúng container trong đúng Pod. Nếu dùng `envFrom`, kiểm tra danh sách nguồn được tham chiếu và cách đặt tên biến tương ứng. Kubernetes mô tả các cách đưa ConfigMap vào container tại [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
+From Spring's side, the direct source remains `systemEnvironment`. To find the upstream ConfigMap, inspect `env[].valueFrom.configMapKeyRef` on the exact container in the exact Pod. If using `envFrom`, check the referenced source list and resulting variable naming. Kubernetes documents ways to pass ConfigMaps into containers at [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
 
-Đường `configMapKeyRef` không đòi ứng dụng Java tự gọi Kubernetes API để lấy giá trị đó. Do vậy, việc không có `PropertySource` mang tên ConfigMap không chứng minh dữ liệu không xuất phát từ ConfigMap ở tầng Kubernetes.
+The `configMapKeyRef` path does not require the Java application to call the Kubernetes API itself to fetch that value. Therefore, the absence of a `PropertySource` named after the ConfigMap does not prove the data did not originate from a ConfigMap at the Kubernetes layer.
 
-Cũng không coi một giá trị `application.yaml` bên trong ConfigMap được đưa qua `envFrom` là tương đương với việc Spring Cloud Kubernetes phân tích tài liệu YAML đó. Hai tuyến nạp có hợp đồng dữ liệu khác nhau.
+Also do not treat an `application.yaml` value inside a ConfigMap injected via `envFrom` as equivalent to Spring Cloud Kubernetes parsing that YAML document. The two loading pipelines have different data contracts.
 
-### 8.3. Secret và tệp mount
+### 8.3. Secrets and Mounted Files
 
-Nếu Secret đi qua `secretKeyRef`, nguồn trực tiếp mà Spring nhìn thấy có thể vẫn là biến môi trường. Nếu Secret được mount thành tệp và nạp qua file hoặc `configtree:`, bằng chứng trực tiếp liên quan tới nguồn tệp. Nếu Spring Cloud Kubernetes đọc Secret qua API, đó là một tuyến khác với các thiết lập và RBAC riêng.
+If a Secret passes through `secretKeyRef`, the direct source Spring sees may still be environment variables. If a Secret is mounted as files and loaded via `file:` or `configtree:`, direct evidence relates to the file source. If Spring Cloud Kubernetes reads Secrets via API, that is a separate path with its own settings and RBAC.
 
-Trong nhánh Spring Cloud Kubernetes 3.1, bật nguồn Secret và bật đọc Secret qua API là hai quyết định cần phân biệt; API không được bật mặc định. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/secrets-propertysource.html).
+In the Spring Cloud Kubernetes 3.1 branch, enabling Secret sources and enabling reading Secrets via the API are two decisions to distinguish; the API is not enabled by default. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/secrets-propertysource.html).
 
-Với khóa bí mật, ưu tiên kiểm tra tồn tại, tên nguồn, đường truy cập và kết quả validation được phép công bố. Không sao chép giá trị Secret, bản giải mã hoặc fingerprint của bí mật vào báo cáo chỉ để chứng minh nguồn gốc. Fingerprint cũng không phải bằng chứng đầy đủ về tài nguyên đã cấp giá trị.
+For secret keys, prefer verifying existence, source name, access path, and publishable validation outcomes. Never copy Secret values, decoded text, or secret fingerprints into reports merely to prove provenance. A fingerprint is also not complete proof of which resource supplied the value.
 
-## 9. Giá trị trong Environment chưa chắc là giá trị bean đang sử dụng
+## 9. A Value in Environment Is Not Necessarily What the Bean Uses
 
-Một thuộc tính có thể được đọc nhiều thời điểm và qua nhiều cách:
+A property can be read at different times and through different mechanisms:
 
-| Cách sử dụng | Điều cần đối chiếu |
+| Usage style | What to verify |
 | --- | --- |
-| Đọc trực tiếp `environment.getProperty(...)` | Kết quả của lần đọc ở thời điểm quan sát |
-| Inject bằng `@Value` | Giá trị đã inject vào bean và vòng đời bean đó |
-| Bind bằng `@ConfigurationProperties` | Đầu vào binding, kiểu dữ liệu và đối tượng đã bind |
-| Sao chép sang trường hoặc cache riêng | Thời điểm sao chép và cơ chế cập nhật của ứng dụng |
+| Direct read `environment.getProperty(...)` | Result of reading at the observation timestamp |
+| Injected via `@Value` | Value injected into the bean and that bean's lifecycle |
+| Bound via `@ConfigurationProperties` | Binding inputs, data types, and the bound object |
+| Copied to a custom field or cache | Copy timing and the application's update mechanism |
 
-Nếu đã cho phép endpoint `configprops` phục vụ chẩn đoán, có thể hỏi prefix liên quan, chẳng hạn `GET /actuator/configprops/payment`. Đầu ra mô tả các bean `@ConfigurationProperties`; phần `inputs` có thể hỗ trợ đối chiếu giá trị và origin được dùng khi binding. Nó không phải danh sách mọi bean có `@Value`. Giữ chính sách che dữ liệu và quyền truy cập tương ứng.
+If the `configprops` endpoint is permitted for diagnostics, you can query the relevant prefix, such as `GET /actuator/configprops/payment`. Output describes `@ConfigurationProperties` beans; the `inputs` section can help cross-check values and origins used during binding. It is not a list of every bean using `@Value`. Maintain corresponding data masking and access-control policies.
 
-Ví dụ phát hiện Environment đang trả về `7` nhưng một đối tượng nghiệp vụ vẫn giữ `4` cần dẫn tới câu hỏi về thời điểm bind, refresh hoặc cache. Đổi thứ tự `PropertySource` lúc này chưa chắc giải quyết đúng nguyên nhân và có thể tạo sai khác mới.
+For example, discovering Environment returns `7` while a business object still holds `4` points to questions about binding timing, refresh, or caching. Changing `PropertySource` ordering at that point may not address the root cause and can introduce new discrepancies.
 
-Với đối tượng chứa list/map hoặc nhiều thuộc tính, không dùng một khóa đơn lẻ để khẳng định nguồn của toàn bộ đối tượng. Phạm vi chẩn đoán trong bài là một thuộc tính số nguyên cụ thể.
+For objects containing lists/maps or multiple properties, do not use a single key to assert the provenance of the whole object. The diagnostic scope in this lesson is a single integer property.
 
-## 10. Đặt bằng chứng vào đúng thời điểm cập nhật
+## 10. Place Evidence at the Exact Update Timestamp
 
-Xét ba quan sát:
+Consider three observations:
 
 ```text
-T0: Pod khởi động và nạp payment.retries=4
-T1: ConfigMap trong cluster được sửa thành payment.retries=5
-T2: Người vận hành đọc Environment của Pod cũ
+T0: Pod starts and loads payment.retries=4
+T1: ConfigMap in the cluster is edited to payment.retries=5
+T2: Operator reads Environment of the old Pod
 ```
 
-Nếu tại T2 Pod vẫn trả về `4`, chưa thể kết luận việc chọn nguồn đã sai. Cần kiểm tra dữ liệu mới đã đi vào tiến trình hay chưa và có nguồn ghi đè nào đang thắng không.
+If at T2 the Pod still returns `4`, you cannot conclude source selection was wrong. Check whether new data has entered the process and whether an overriding source is winning.
 
-Configuration Watcher có thể thông báo thay đổi qua HTTP refresh hoặc Spring Cloud Bus theo cấu hình triển khai. Sự thay đổi của đối tượng Kubernetes, thông báo refresh, cập nhật nguồn trong tiến trình và khả năng bean nhận cấu hình mới là những mắt xích cần đối chiếu riêng. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can notify changes via HTTP refresh or Spring Cloud Bus depending on deployment configuration. Kubernetes object changes, refresh notifications, in-process source updates, and a bean's ability to accept new configuration are separate links to verify independently. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong phép thử chỉ xét lần nạp ban đầu, tạo Pod mới là cách đối chiếu dễ kiểm soát. Khi kiểm tra refresh, phải giữ nguyên Pod cần theo dõi, ghi thời điểm và so sánh nguồn/giá trị trước sau. Nếu `PAYMENT_RETRIES=7` vẫn còn, ConfigMap có thể được cập nhật thành công nhưng giá trị hiệu lực của khóa vẫn là `7`.
+In tests covering only initial loading, creating a new Pod is an easy-to-control baseline. When testing refresh, keep the same Pod under observation, record timestamps, and compare sources/values before and after. If `PAYMENT_RETRIES=7` remains present, the ConfigMap may have updated successfully yet the key's effective value remains `7`.
 
-## 11. Quy trình điều tra theo kết quả quan sát
+## 11. Investigation Workflow Based on Observed Evidence
 
-| Bằng chứng quan sát | Nhận định phù hợp | Bước tiếp theo |
+| Observed evidence | Appropriate finding | Next step |
 | --- | --- | --- |
-| Environment không trả giá trị, lời gọi không có fallback | Chưa thấy khóa theo phép tra cứu đó | Kiểm tra tên chuẩn, profile, ánh xạ và các nguồn dự kiến |
-| Có khóa trong nguồn ConfigMap, nguồn khác đang thắng | Nạp được ứng viên nhưng có override | Điều tra biến môi trường, đối số hoặc nguồn ưu tiên cao hơn |
-| Có giá trị và tên nguồn, không có `origin` | Metadata chi tiết chưa được cung cấp | Dùng bằng chứng nguồn hiện có; không tự thêm dòng/cột |
-| Origin là `PAYMENT_RETRIES`, Pod dùng `configMapKeyRef` | Spring nhận qua môi trường, Kubernetes có nguồn phía trước | Đối chiếu tham chiếu của đúng container/Pod |
-| ConfigMap hiện tại là `5`, tiến trình còn `4` | Hai quan sát có thể thuộc thời điểm nạp khác nhau | Xác minh lần khởi động hoặc toàn bộ luồng refresh |
-| Environment mới, bean còn giá trị cũ | Nguồn đọc và đối tượng sử dụng chưa đồng bộ | Điều tra binding, vòng đời và cache |
-| Endpoint trả `401` hoặc `403` | Đường quan sát chưa được cấp quyền phù hợp | Kiểm tra xác thực/phân quyền; chưa kết luận về thuộc tính |
-| Endpoint trả `404` | Cần kiểm tra đường dẫn, cổng và exposure endpoint | Xác nhận endpoint khả dụng trước khi diễn giải dữ liệu |
-| Chỉ thấy giá trị `******` | Dữ liệu đang được che khi hiển thị | Dùng metadata và phép kiểm tra giới hạn được cho phép |
+| Environment returns no value, fallback-free call | Key not found under that lookup | Check canonical name, profile, mappings, and expected sources |
+| Key exists in ConfigMap source, another source wins | Candidate loaded, but overridden | Investigate env vars, arguments, or higher-precedence sources |
+| Value and source name present, no `origin` | Detailed metadata not supplied | Use available source evidence; do not invent line/column |
+| Origin is `PAYMENT_RETRIES`, Pod uses `configMapKeyRef` | Spring reads from env; Kubernetes has upstream source | Inspect reference on the exact container/Pod |
+| ConfigMap currently `5`, process still `4` | Two observations may belong to different load times | Verify startup time or the entire refresh flow |
+| Environment updated, bean still holds old value | Reader source and consumer object out of sync | Investigate binding, lifecycle, and caching |
+| Endpoint returns `401` or `403` | Observation path lacks appropriate permissions | Check auth/authz; draw no conclusions about the property yet |
+| Endpoint returns `404` | Check path, port, and endpoint exposure | Confirm endpoint availability before interpreting data |
+| Only `******` visible | Data is masked on display | Use metadata and permitted scoped checks |
 
-Không sửa RBAC chỉ vì giá trị không như kỳ vọng nếu ứng viên ConfigMap đã có trong môi trường. Không thêm DiscoveryClient hay Spring Cloud LoadBalancer để xử lý một xung đột cấu hình. Mỗi hành động nên gắn với bằng chứng về mắt xích thực sự bị lỗi.
+Do not modify RBAC just because a value differs from expectations if the ConfigMap candidate is already in the environment. Do not add DiscoveryClient or Spring Cloud LoadBalancer to resolve a configuration conflict. Every action should align with evidence of the link that actually failed.
 
-## 12. Bài thực hành và mẫu kết luận có thể kiểm chứng
+## 12. Exercise and Verifiable Conclusion Template
 
-Thực hiện các lượt sau trên môi trường thực hành, giữ một thay đổi chính trong mỗi lượt:
+Run the following passes in the lab environment, keeping one main change per pass:
 
-| Lượt | Điều kiện | Điều cần chứng minh |
+| Pass | Condition | What to prove |
 | --- | --- | --- |
-| A | Local là `2`, ConfigMap là `4`, không override | Giá trị hiệu lực là `4` và nguồn đang thắng liên quan đến ConfigMap đã chọn |
-| B | Thêm `PAYMENT_RETRIES=7`, tạo Pod mới | Giá trị hiệu lực là `7`, nguồn thắng là môi trường; ConfigMap vẫn có ứng viên `4` |
-| C | Hai nguồn cùng đặt `4` | Giá trị cuối không đủ phân biệt; cần tên nguồn đang thắng |
-| D | Bỏ override; sửa dữ liệu ConfigMap rồi so sánh Pod cũ và Pod mới | Bằng chứng gắn đúng Pod và thời điểm nạp |
-| E | Đưa `7` qua `configMapKeyRef` thay cho literal | Nguồn trực tiếp là môi trường, nguồn phía Kubernetes phải truy thêm từ tham chiếu |
+| A | Local is `2`, ConfigMap is `4`, no override | Effective value is `4` and winning source relates to the selected ConfigMap |
+| B | Add `PAYMENT_RETRIES=7`, create a new Pod | Effective value is `7`, winning source is env; ConfigMap still has candidate `4` |
+| C | Both sources set `4` | Final value alone cannot distinguish them; winning source name is required |
+| D | Remove override; edit ConfigMap data then compare old Pod vs. new Pod | Evidence tied to exact Pod and load timestamp |
+| E | Pass `7` via `configMapKeyRef` instead of literal | Direct source is env; upstream Kubernetes source must be traced from the reference |
 
-Khi kết thúc lượt B, một kết luận đủ rõ có thể viết như sau:
+At the end of pass B, a clear conclusion can be written as:
 
-> Tại thời điểm quan sát, trong Pod và container đã ghi nhận, `payment.retries` đọc qua Environment trả về `7`. Actuator cho biết nguồn được chọn là `systemEnvironment`; origin chỉ ra biến `PAYMENT_RETRIES`. Nguồn ConfigMap vẫn có ứng viên `4` nhưng không thắng. Chưa có bằng chứng rằng bean đã bind trước đó cũng đang dùng `7` nếu chưa đối chiếu riêng.
+> At the observation timestamp, inside the recorded Pod and container, `payment.retries` read via Environment returned `7`. Actuator reported the selected source as `systemEnvironment`; origin pointed to the `PAYMENT_RETRIES` variable. The ConfigMap source still held candidate `4` but did not win. There is no proof that a previously bound bean also uses `7` without checking it separately.
 
-Mẫu kết luận này mô tả điều đã quan sát và giới hạn của bằng chứng. Khi áp dụng cho hệ thống thật, bổ sung UID Pod, phiên bản image, thời điểm, tên nguồn thực tế và metadata tài nguyên có thể xác minh; giữ giá trị bí mật ngoài nội dung báo cáo.
+This conclusion template describes what was observed and the limits of the evidence. When applying to a real system, include Pod UID, image version, timestamp, actual source names, and verifiable resource metadata; keep secret values out of report contents.

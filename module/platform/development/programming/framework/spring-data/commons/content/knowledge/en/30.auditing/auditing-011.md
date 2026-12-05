@@ -1,15 +1,15 @@
-# Phân biệt dấu vết lần sửa gần nhất với lịch sử thay đổi đầy đủ
+# Distinguishing Last-Modified Metadata from Complete Change History
 
-## 1. Hai câu hỏi khác nhau về cùng một bản ghi
+## 1. Two different questions about the same record
 
-Trong chương **Auditing** của module **SPRING_DATA_COMMONS**, các abstraction auditing giúp ứng dụng gắn thông tin người thực hiện và thời gian vào dữ liệu được lưu. Tuy nhiên, cần phân biệt hai câu hỏi:
+In the **Auditing** chapter of the **SPRING_DATA_COMMONS** module, auditing abstractions help an application attach actor and timestamp information to persisted data. However, two questions must be kept distinct:
 
-1. **Ai sửa bản ghi này gần nhất, vào lúc nào?**
-2. **Bản ghi này đã thay đổi qua những bước nào, mỗi bước đổi gì, do ai và vì sao?**
+1. **Who modified this record most recently, and when?**
+2. **Through what steps did this record change, what changed at each step, by whom, and why?**
 
-Các field như `lastModifiedBy` và `lastModifiedAt` chủ yếu trả lời câu hỏi thứ nhất. Câu hỏi thứ hai cần một cơ chế lưu lịch sử có phạm vi và hợp đồng rõ ràng.
+Fields such as `lastModifiedBy` and `lastModifiedAt` primarily answer the first question. The second question requires a history mechanism with an explicit scope and contract.
 
-Ví dụ, một đơn hàng đang có:
+For example, an order currently holds:
 
 ~~~text
 status         = CANCELLED
@@ -17,74 +17,74 @@ lastModifiedBy = user:42
 lastModifiedAt = 2026-03-10T09:30:00Z
 ~~~
 
-Từ ba giá trị này, chưa thể biết:
+From these three values alone, you cannot tell:
 
-- Trạng thái trước khi hủy là gì.
-- Ai đã phê duyệt đơn hàng trước đó.
-- Đơn hàng từng được sửa bao nhiêu lần.
-- Người hủy nhập lý do gì.
-- Có lần thử cập nhật nào bị từ chối hay không.
-- Việc hủy có phát sinh từ giao diện, tác vụ nền hay một luồng tích hợp.
+- What the status was before cancellation.
+- Who approved the order earlier.
+- How many times the order was edited.
+- What reason the canceller entered.
+- Whether any update attempts were rejected.
+- Whether cancellation originated from the UI, a background job, or an integration flow.
 
-Một bản ghi hiện tại có thể là kết quả của nhiều chuỗi thay đổi khác nhau. Muốn phân biệt các chuỗi đó, hệ thống phải lưu thêm bằng chứng về từng thay đổi cần theo dõi.
+A current record can be the outcome of many different change sequences. To distinguish those sequences, the system must persist additional evidence for every change it promises to track.
 
-## 2. Auditing của Spring Data thường bổ sung metadata hiện tại
+## 2. Spring Data auditing normally populates current metadata
 
-Spring Data Commons cung cấp các annotation và abstraction dùng chung cho auditing. Việc bật auditing, điểm gọi callback hoặc listener và khả năng hỗ trợ cụ thể thuộc module lưu trữ được sử dụng.
+Spring Data Commons provides shared annotations and abstractions for auditing. Enabling auditing, callback or listener hooks, and exact capabilities belong to the storage module in use.
 
-Các annotation thường gặp:
+Commonly used annotations:
 
-| Annotation | Ý nghĩa thường dùng | Có tự lưu mọi giá trị cũ không? |
+| Annotation | Typical meaning | Does it automatically store all prior values? |
 | --- | --- | --- |
-| `@CreatedBy` | Người thực hiện khi bản ghi được tạo | Không |
-| `@CreatedDate` | Thời điểm bản ghi được tạo | Không |
-| `@LastModifiedBy` | Người thực hiện trong lần xử lý sửa gần nhất qua auditing | Không |
-| `@LastModifiedDate` | Thời điểm trong lần xử lý sửa gần nhất qua auditing | Không |
+| `@CreatedBy` | Actor when the record was created | No |
+| `@CreatedDate` | Timestamp when the record was created | No |
+| `@LastModifiedBy` | Actor in the most recent audited modification pass | No |
+| `@LastModifiedDate` | Timestamp in the most recent audited modification pass | No |
 
-`AuditorAware<T>` cung cấp danh tính cho hạ tầng auditing đồng bộ. `DateTimeProvider` cung cấp thời gian. Chúng là nguồn metadata, không phải một kho chứa các phiên bản trước đây của entity.
+`AuditorAware<T>` supplies identity to synchronous auditing infrastructure. `DateTimeProvider` supplies timestamps. They are metadata sources, not a repository of previous entity versions.
 
-Ví dụ, nếu `lastModifiedBy` lần lượt nhận ba giá trị:
+For example, if `lastModifiedBy` receives three values in succession:
 
 ~~~text
 user:10 → user:18 → user:42
 ~~~
 
-thì field hiện tại thường chỉ giữ `user:42`. Hai giá trị trước không tự được chuyển sang một bảng lịch sử nhờ annotation đó.
+the current field normally keeps only `user:42`. The two prior values are not automatically copied into a history table by that annotation.
 
-Tương tự, một class nhúng chứa bốn field audit giúp tổ chức metadata trong model. Việc nhúng metadata không tự tạo thêm lịch sử.
+Similarly, an embedded class holding the four audit fields helps organize metadata in the model. Embedding metadata does not generate extra history.
 
-### 2.1. Từ “audit” không có một nghĩa duy nhất
+### 2.1. The word "audit" does not have a single meaning
 
-Trong trao đổi kỹ thuật, “audit” có thể chỉ:
+In technical discussions, "audit" can refer to:
 
-- Metadata tạo và sửa trên bản ghi hiện tại.
-- Một bảng lưu các lần đổi trạng thái nghiệp vụ.
-- Các revision của entity.
-- Nhật ký đăng nhập, truy cập và thao tác bị từ chối.
-- Một luồng thay đổi lấy từ database.
+- Creation and modification metadata on the current record.
+- A table storing business state transitions.
+- Entity revisions.
+- Login, access, and denied-operation logs.
+- A change stream captured from the database.
 
-Vì vậy, yêu cầu “bật audit cho đơn hàng” còn thiếu thông tin. Cần chuyển nó thành câu hỏi cụ thể, chẳng hạn: “Lưu người và thời điểm sửa gần nhất” hoặc “Lưu mọi lần chuyển trạng thái đã commit, kèm trạng thái trước, sau và lý do”.
+Therefore, a requirement to "enable auditing for orders" is underspecified. Translate it into concrete questions, such as "store the most recent modifier and timestamp" or "store every committed state transition along with before/after states and reason."
 
-### 2.2. Giới hạn của một lần “sửa gần nhất”
+### 2.2. Limits of a single "last modified" snapshot
 
-Metadata phản ánh đường ghi thực tế có tích hợp auditing. Không nên diễn giải nó thành lời bảo đảm rằng mọi thay đổi trong database đều đã được ghi nhận.
+Metadata reflects actual write paths integrated with auditing. Do not interpret it as a guarantee that every change in the database was captured.
 
-Ví dụ, một lệnh bulk update, native SQL, script vận hành hoặc thao tác trực tiếp qua driver có thể không đi qua cùng callback hay listener của entity.
+For instance, a bulk update, native SQL, operational script, or direct driver write may not traverse the same entity callbacks or listeners.
 
-Ngoài ra, thời điểm auditing lấy timestamp không tự đồng nghĩa thời điểm transaction commit. `lastModifiedAt` cũng không tự chứng minh rằng người dùng đã thay đổi một field nghiệp vụ cụ thể.
+Furthermore, the instant auditing captures a timestamp does not automatically equal the transaction commit instant. Nor does `lastModifiedAt` prove that the user changed a specific business field.
 
-## 3. Quan sát một chuỗi thay đổi
+## 3. Observing a sequence of changes
 
-Giả sử hệ thống thực hiện các thao tác sau và mỗi thao tác đều commit thành công:
+Suppose the system executes the following operations and each commits successfully:
 
-| Mốc | Người thực hiện | Thao tác | Trạng thái sau thao tác |
+| Instant | Actor | Operation | Status after operation |
 | --- | --- | --- | --- |
-| t0 | user:10 | Tạo đơn hàng | DRAFT |
-| t1 | user:18 | Duyệt đơn hàng | APPROVED |
-| t2 | user:18 | Đổi địa chỉ giao hàng | APPROVED |
-| t3 | user:42 | Hủy do khách yêu cầu | CANCELLED |
+| t0 | user:10 | Create order | DRAFT |
+| t1 | user:18 | Approve order | APPROVED |
+| t2 | user:18 | Change shipping address | APPROVED |
+| t3 | user:42 | Cancel per customer request | CANCELLED |
 
-Nếu chỉ có bản ghi hiện tại và metadata audit, sau t3 ta có thể thấy:
+With only the current record and audit metadata, after t3 you may see:
 
 ~~~text
 id             = 501
@@ -95,83 +95,83 @@ lastModifiedBy = user:42
 lastModifiedAt = t3
 ~~~
 
-Thông tin về t1 và t2 không xuất hiện trong các field này.
+Information about t1 and t2 does not appear in these fields.
 
-Một bảng lịch sử nghiệp vụ có thể lưu:
+A business history table might store:
 
 | orderId | action | before | after | actorId | occurredAt | reason |
 | --- | --- | --- | --- | --- | --- | --- |
-| 501 | CREATE | — | DRAFT | user:10 | t0 | Tạo đơn mới |
-| 501 | APPROVE | DRAFT | APPROVED | user:18 | t1 | Đã xác nhận điều kiện bán |
-| 501 | CHANGE_ADDRESS | Địa chỉ A | Địa chỉ B | user:18 | t2 | Khách đổi điểm nhận |
-| 501 | CANCEL | APPROVED | CANCELLED | user:42 | t3 | Khách yêu cầu hủy |
+| 501 | CREATE | — | DRAFT | user:10 | t0 | Create new order |
+| 501 | APPROVE | DRAFT | APPROVED | user:18 | t1 | Confirmed sales terms |
+| 501 | CHANGE_ADDRESS | Address A | Address B | user:18 | t2 | Customer changed delivery point |
+| 501 | CANCEL | APPROVED | CANCELLED | user:42 | t3 | Customer requested cancellation |
 
-Đây là một ví dụ về cấu trúc thông tin, không phải một bảng tự được Spring Data Commons sinh ra.
+This is an illustrative information structure, not a table automatically generated by Spring Data Commons.
 
-Nếu hệ thống chỉ lưu các lần chuyển trạng thái, sự kiện đổi địa chỉ ở t2 sẽ không có trong lịch sử đó. Muốn gọi lịch sử là “đầy đủ”, phải nói rõ nó đầy đủ đối với loại thay đổi nào.
+If the system records only status transitions, the address change at t2 will not appear in that history. To call a history "complete," specify which kinds of changes it covers.
 
-## 4. Ba lớp dữ liệu thường cùng tồn tại
+## 4. Three layers of data that commonly coexist
 
 ~~~mermaid
 flowchart LR
-    A["Lệnh nghiệp vụ"] --> B["Kiểm tra quyền và quy tắc"]
-    B --> C["Trạng thái hiện tại"]
-    C --> D["Metadata tạo và sửa"]
-    B --> E["Lịch sử thay đổi đã chấp nhận"]
-    A --> F["Nhật ký vận hành hoặc bảo mật theo yêu cầu"]
+    A["Business command"] --> B["Permission and rule checks"]
+    B --> C["Current state"]
+    C --> D["Creation and modification metadata"]
+    B --> E["Accepted change history"]
+    A --> F["Operational or security log as required"]
 ~~~
 
-Các lớp này có mục đích riêng:
+These layers serve distinct purposes:
 
-| Lớp | Nội dung điển hình | Câu hỏi phù hợp |
+| Layer | Typical content | Appropriate question |
 | --- | --- | --- |
-| Trạng thái hiện tại | Giá trị đang có hiệu lực | Đơn hàng hiện ở trạng thái nào? |
-| Metadata audit hiện tại | Người tạo, thời gian tạo, người sửa gần nhất, thời gian sửa gần nhất | Ai chạm vào bản ghi gần nhất? |
-| Lịch sử thay đổi | Các lần thay đổi trong phạm vi được theo dõi | Trước đây đơn hàng đã ở những trạng thái nào? |
-| Nhật ký thao tác hoặc bảo mật | Yêu cầu, kết quả, lỗi hoặc thao tác bị từ chối theo chính sách | Ai đã thử thực hiện hành động này? |
+| Current state | Currently effective values | What state is the order in right now? |
+| Current audit metadata | Creator, creation time, last modifier, last modification time | Who touched the record most recently? |
+| Change history | Changes within the tracked scope | What states has the order been in previously? |
+| Operational or security log | Requests, outcomes, errors, or policy-denied attempts | Who attempted to perform this action? |
 
-Một yêu cầu bị từ chối do thiếu quyền không tạo ra trạng thái mới của đơn hàng. Nếu cần lưu lần thử đó, phải có một hợp đồng nhật ký phù hợp; không thể suy nó ra từ bảng trạng thái hiện tại hoặc chỉ từ lịch sử các thay đổi đã commit.
+A request rejected due to missing permissions produces no new order state. If you need to record that attempt, you need an appropriate logging contract; you cannot infer it from the current-state table or solely from a history of committed changes.
 
-## 5. Chọn cơ chế theo câu hỏi cần trả lời
+## 5. Choosing a mechanism by the question you must answer
 
-| Cơ chế | Điểm mạnh | Giới hạn cần hiểu |
+| Mechanism | Strengths | Limitations to understand |
 | --- | --- | --- |
-| Field auditing của Spring Data | Metadata tạo và sửa trên entity | Không tự lưu giá trị trước và toàn bộ chuỗi thay đổi |
-| Bảng lịch sử nghiệp vụ | Ghi hành động, lý do, actor và dữ liệu liên quan theo ngôn ngữ nghiệp vụ | Phải thiết kế và bao phủ các đường thay đổi đã cam kết |
-| Revision của ORM, chẳng hạn Hibernate Envers trong hệ sinh thái JPA | Theo dõi phiên bản của các entity hoặc thuộc tính được cấu hình audit | Phụ thuộc cấu hình và đường ghi được cơ chế đó hỗ trợ; không tự có lý do nghiệp vụ |
-| CDC từ database | Quan sát thay đổi dữ liệu theo khả năng của database và connector | Danh tính người dùng ứng dụng, ý định và lý do thường cần bổ sung; dữ liệu trước thay đổi phụ thuộc cấu hình |
-| Trigger hoặc khả năng temporal của database | Đặt cơ chế theo dõi gần nơi dữ liệu thay đổi | Phụ thuộc database, cấu hình và cách truyền ngữ cảnh từ ứng dụng |
-| Event sourcing | Dùng chuỗi event làm nguồn sự thật để xây dựng trạng thái | Là một lựa chọn kiến trúc; cần thiết kế event, tương thích schema và quá trình dựng lại trạng thái |
-| Application log | Hỗ trợ chẩn đoán và tương quan xử lý | Muốn dùng làm hồ sơ lịch sử phải thiết kế thêm độ bền, cấu trúc, lưu giữ và truy vấn |
+| Spring Data field auditing | Creation and modification metadata on the entity | Does not automatically store prior values or the full change sequence |
+| Business history table | Records action, reason, actor, and relevant data in domain terms | Must be designed and must cover all committed change paths |
+| ORM revisions, such as Hibernate Envers in the JPA ecosystem | Tracks versions of configured audited entities or properties | Depends on configuration and write paths supported by that mechanism; lacks business reasons by default |
+| Database CDC | Observes data changes per database and connector capabilities | Application user identity, intent, and reason often need supplementation; before-images depend on configuration |
+| Database triggers or temporal tables | Places tracking close to where data changes | Depends on database, configuration, and how application context is passed |
+| Event sourcing | Uses an event stream as the source of truth to build state | An architectural choice; requires event design, schema compatibility, and state reconstruction |
+| Application logs | Supports diagnostics and processing correlation | Using logs as a historical record requires durability, structure, retention, and query design |
 
-Không có lựa chọn nào tự trả lời tất cả câu hỏi chỉ nhờ tên gọi. Ví dụ, CDC có thể cho biết một cột đổi từ A sang B, nhưng database có thể chỉ thấy tài khoản kết nối dùng chung thay vì người dùng cuối.
+No option answers every question by name alone. For instance, CDC can tell you a column changed from A to B, yet the database may see only a shared connection pool account instead of the end user.
 
-Ngược lại, một bảng event nghiệp vụ mô tả tốt “khách yêu cầu hủy” nhưng có thể không bao phủ một script SQL thay đổi trực tiếp địa chỉ.
+Conversely, a business event table describes "customer requested cancellation" well, yet may miss a SQL script directly altering an address.
 
-## 6. Xác định hợp đồng của lịch sử trước khi viết code
+## 6. Defining the history contract before writing code
 
-Một hợp đồng hữu ích nên nêu rõ:
+A useful contract should specify:
 
-1. **Phạm vi:** entity nào, field nào, loại thao tác nào được lưu.
-2. **Kết quả được ghi nhận:** thay đổi đã commit, lần thử thao tác hay cả hai.
-3. **Ngữ cảnh:** actor, thời điểm, nguồn thao tác, lý do và mã tương quan nào cần có.
-4. **Thứ tự:** theo từng entity, transaction hay một luồng xử lý cụ thể.
-5. **Độ bền:** dữ liệu lịch sử được commit và lưu giữ như thế nào.
-6. **Cách đọc:** cần timeline, so sánh hai phiên bản hay phục dựng trạng thái ở một mốc.
+1. **Scope:** which entities, fields, and operation types are recorded.
+2. **Recorded outcomes:** committed changes, attempted operations, or both.
+3. **Context:** which actor, timestamp, origin, reason, and correlation ID are required.
+4. **Ordering:** per entity, per transaction, or per specific processing flow.
+5. **Durability:** how history data is committed and retained.
+6. **Read patterns:** whether you need a timeline, diffing two versions, or reconstructing state at a point in time.
 
-Ví dụ hợp đồng hẹp nhưng rõ:
+Example of a narrow yet clear contract:
 
-> Với mọi lần chuyển trạng thái đơn hàng qua application service và commit thành công, lưu trạng thái trước, trạng thái sau, actor, lý do và thời điểm xử lý trong cùng transaction với bản ghi đơn hàng.
+> For every order status transition executed through the application service and committed successfully, store the before status, after status, actor, reason, and processing timestamp in the same transaction as the order record.
 
-Hợp đồng này chưa tuyên bố ghi mọi field của đơn hàng, mọi thao tác SQL ngoài ứng dụng hoặc mọi lần truy cập. Phạm vi cụ thể giúp thiết kế đúng và kiểm chứng được.
+This contract does not claim to capture every order field, external SQL operations outside the application, or every read access. An explicit scope enables accurate design and verification.
 
-## 7. Ví dụ JPA: bản ghi hiện tại vẫn cần metadata audit
+## 7. JPA example: the current record still needs audit metadata
 
-Ví dụ dưới đây minh họa một ứng dụng **Spring Data JPA** sử dụng Jakarta Persistence. Phần cấu hình datasource, quét entity và repository thuộc ứng dụng sử dụng ví dụ.
+The example below illustrates a **Spring Data JPA** application using Jakarta Persistence. Datasource configuration, entity scanning, and repository configuration belong to the application using the example.
 
-Các public type được đặt trong các file Java riêng. Mục tiêu là minh họa sự kết hợp giữa metadata hiện tại và lịch sử chuyển trạng thái, không phải cung cấp một ứng dụng chạy độc lập.
+Public types are placed in separate Java files. The goal is to illustrate combining current metadata with status-transition history, not to provide a standalone runnable application.
 
-### 7.1. Trạng thái nghiệp vụ
+### 7.1. Business status
 
 ~~~java
 public enum OrderStatus {
@@ -181,7 +181,7 @@ public enum OrderStatus {
 }
 ~~~
 
-### 7.2. Entity hiện tại
+### 7.2. Current entity
 
 ~~~java
 import java.time.Instant;
@@ -253,13 +253,13 @@ public class OrderRecord {
 }
 ~~~
 
-`@Version` phục vụ kiểm soát cập nhật đồng thời. Nó không tự tạo một kho chứa phiên bản cũ.
+`@Version` serves concurrent update control. It does not automatically create a store of old versions.
 
-Ngay cả khi giá trị version tăng từ 5 lên 6, bản ghi hiện tại vẫn không tự chứa dữ liệu của version 5. Version cũng không phải timestamp và không cho biết người thực hiện hay lý do thay đổi.
+Even when `version` increments from 5 to 6, the current record still does not retain version 5's data. Nor is `version` a timestamp, and it does not tell you who performed the change or why.
 
-### 7.3. Nguồn actor và thời gian
+### 7.3. Actor and time sources
 
-Ứng dụng cung cấp một abstraction cho danh tính đang thực hiện thao tác:
+The application provides an abstraction for the identity performing the operation:
 
 ~~~java
 public interface CurrentActor {
@@ -268,11 +268,11 @@ public interface CurrentActor {
 }
 ~~~
 
-Implementation phải lấy danh tính từ ngữ cảnh đã xác thực hoặc ngữ cảnh tác vụ hệ thống đáng tin cậy. Ví dụ có thể dùng `user:42` hoặc `system:order-expiry-job` theo quy ước của ứng dụng.
+Implementations must resolve identity from an authenticated context or trusted system-task context. Examples might use `user:42` or `system:order-expiry-job` per application conventions.
 
-Không lấy `actorId` do client tự khai trong request body rồi coi đó là bằng chứng danh tính.
+Never accept a client-declared `actorId` in the request body and treat it as proof of identity.
 
-Cấu hình auditing minh họa:
+Illustrative auditing configuration:
 
 ~~~java
 import java.time.Clock;
@@ -311,13 +311,13 @@ public class OrderAuditingConfiguration {
 }
 ~~~
 
-Ví dụ giả định có một bean `CurrentActor` hợp lệ và một bean `Clock` phù hợp để inject. Nếu ứng dụng có nhiều clock, cần chọn dependency bằng qualifier hoặc cấu hình tương ứng.
+The example assumes a valid `CurrentActor` bean and a suitable `Clock` bean are available for injection. If the application has multiple clocks, select the dependency via qualifier or matching configuration.
 
-`requireActorId()` có hợp đồng trả danh tính hợp lệ hoặc báo lỗi. Nếu ứng dụng cho phép thao tác không có actor, phải thiết kế rõ cách biểu diễn trường hợp đó thay vì âm thầm giả danh một người dùng hệ thống.
+`requireActorId()` has a contract to return a valid identity or fail. If the application permits operations without an actor, design how that case is represented explicitly rather than silently impersonating a system user.
 
-## 8. Một entity khác lưu từng lần chuyển trạng thái
+## 8. A separate entity recording each status transition
 
-Lịch sử cần một bản ghi riêng cho mỗi thay đổi trong phạm vi đã chọn:
+History needs a dedicated record for each change within the chosen scope:
 
 ~~~java
 import java.time.Instant;
@@ -383,17 +383,17 @@ public class OrderStatusChange {
 }
 ~~~
 
-Ở đây, `occurredAt` có nghĩa là thời điểm ứng dụng ghi nhận việc chuyển trạng thái. Nó không được định nghĩa là thời điểm database commit.
+Here, `occurredAt` means when the application recorded the status transition. It is not defined as the database commit time.
 
-Entity lịch sử dùng giá trị actor và thời gian tường minh vì chúng là nội dung của sự kiện nghiệp vụ đang được lưu. Chỉ gắn `@CreatedDate` lên một bảng lịch sử không tự xác định được trạng thái trước, trạng thái sau hoặc lý do.
+The history entity uses explicit actor and timestamp values because they are the payload of the business event being recorded. Merely placing `@CreatedDate` on a history table does not determine the before state, after state, or reason.
 
-`orderId` được biểu diễn như một định danh scalar để ví dụ không vô tình gắn vòng đời lịch sử với cascade xóa của entity hiện tại. Trong thiết kế thực tế, vẫn phải quyết định rõ foreign key, chính sách xóa và khả năng đọc lịch sử sau khi bản ghi chính bị xóa.
+`orderId` is modeled as a scalar identifier so the example does not inadvertently couple history lifetime to delete cascades on the current entity. In a real design, still make explicit decisions about foreign keys, deletion policies, and reading history after the primary record is deleted.
 
-Không có setter công khai giúp hạn chế sửa nhầm qua model này, nhưng chưa tạo ra bảo đảm bất biến ở database. Quyền ghi, API và chính sách lưu giữ vẫn cần phù hợp với yêu cầu lịch sử.
+Having no public setters helps prevent accidental edits through this model, though it does not create an immutability guarantee in the database. Write privileges, APIs, and retention policies must still align with history requirements.
 
-## 9. Ghi trạng thái và lịch sử trong cùng transaction
+## 9. Writing state and history in the same transaction
 
-Repository minh họa:
+Illustrative repositories:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -411,7 +411,7 @@ public interface OrderStatusChangeRepository
 }
 ~~~
 
-Application service thực hiện một thay đổi và lưu thông tin tương ứng:
+The application service executes a change and saves the corresponding records:
 
 ~~~java
 import java.time.Clock;
@@ -473,8 +473,8 @@ public class OrderService {
 
         order.changeStatus(target);
 
-        // Flush kiểm tra việc cập nhật và optimistic locking.
-        // Transaction tại đây vẫn chưa commit.
+        // Flush checks the update and optimistic locking.
+        // The transaction is not committed at this point yet.
         orders.flush();
 
         changes.save(new OrderStatusChange(
@@ -489,75 +489,75 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ giả định các repository dùng cùng database và cùng transaction manager, service được gọi qua cơ chế transaction của Spring, và kiểm tra quyền nghiệp vụ đã được áp dụng tại ranh giới phù hợp của ứng dụng.
+The example assumes both repositories use the same database and transaction manager, the service is invoked through Spring's transaction proxy, and business authorization checks have been enforced at an appropriate application boundary.
 
-`OrderRecord` được tải trong transaction và đang được JPA quản lý. Việc đổi field được ghi qua dirty checking; không cần gọi lại `save` chỉ để làm entity đang managed trở nên managed.
+`OrderRecord` is loaded inside the transaction and managed by JPA. Field changes are persisted via dirty checking; there is no need to call `save` again merely to keep an already-managed entity managed.
 
-### 9.1. Điều gì được bảo đảm bởi thiết kế transaction này?
+### 9.1. What does this transaction design guarantee?
 
-Nếu transaction commit thành công, cập nhật trạng thái và bản ghi lịch sử được lưu cùng nhau trong phạm vi database đó.
+If the transaction commits successfully, the status update and history record are persisted together within that database scope.
 
-Nếu việc lưu lịch sử thất bại và transaction rollback, cập nhật trạng thái trong cùng transaction cũng phải rollback. Một lần `flush()` thành công trước đó không biến cập nhật thành dữ liệu đã commit độc lập.
+If saving the history record fails and the transaction rolls back, the status update in the same transaction must also roll back. A prior successful `flush()` does not turn the update into independently committed data.
 
-Nếu optimistic locking phát hiện xung đột, transaction thay đổi này không được coi là một thay đổi thành công. Lịch sử của transaction bị rollback cũng không được xuất hiện như một thay đổi đã commit.
+If optimistic locking detects a conflict, this change transaction does not count as a successful change. History from the rolled-back transaction must likewise never appear as a committed change.
 
-Những kết luận trên phụ thuộc việc transaction thực sự được cấu hình đúng và lỗi không bị xử lý theo cách làm thay đổi quy tắc rollback. Chúng không tự mở rộng sang một database thứ hai hoặc một lời gọi mạng.
+These conclusions depend on transactions actually being configured properly and exceptions not being handled in ways that alter rollback rules. They do not automatically extend across a second database or a network call.
 
-### 9.2. Timestamp lịch sử có bằng lastModifiedAt không?
+### 9.2. Does the history timestamp equal lastModifiedAt?
 
-Không nhất thiết. Auditing lấy thời gian ở điểm lifecycle của nó; service lấy thời gian khi tạo bản ghi lịch sử. Cùng dùng một `Clock` không có nghĩa hai lần đọc trả cùng một Instant.
+Not necessarily. Auditing reads time at its lifecycle point; the service reads time when creating the history record. Sharing one `Clock` does not mean two reads return the exact same `Instant`.
 
-Nếu nghiệp vụ cần một timestamp chung cho cả thay đổi và metadata, phải thiết kế nguồn thời gian theo phạm vi thao tác và nối nó vào đúng các thành phần sử dụng. Không nên mặc định có sự bằng nhau tuyệt đối.
+If the business requires a single shared timestamp across both the change and metadata, design an operation-scoped time source and wire it into the exact components that use it. Do not assume exact equality by default.
 
-### 9.3. Những gì ví dụ chủ động quy định
+### 9.3. What the example deliberately specifies
 
-- Chỉ ghi lịch sử **chuyển trạng thái**.
-- Gọi lại với trạng thái hiện tại không tạo bản ghi lịch sử mới.
-- Chuyển trạng thái không hợp lệ phát sinh lỗi.
-- `requestId` dùng để tương quan xử lý; chưa được thiết kế thành khóa idempotency.
-- Danh tính actor phải ổn định trong ngữ cảnh một thao tác.
+- Record only **status transitions**.
+- Re-submitting the current status produces no new history record.
+- Invalid status transitions throw an error.
+- `requestId` is for processing correlation; it is not yet designed as an idempotency key.
+- Actor identity must remain stable within the scope of one operation.
 
-Nếu muốn ghi cả các lần yêu cầu trùng, các lần bị từ chối hoặc các lần retry, cần một mô hình ghi nhận phù hợp với các kết quả đó. Không nên trộn chúng với các thay đổi đã commit mà thiếu field phân biệt.
+If you also want to record duplicate requests, rejected attempts, or retries, you need a recording model designed for those outcomes. Do not mix them with committed changes without an explicit discriminator field.
 
-## 10. Lịch sử phải bao phủ các đường ghi đã cam kết
+## 10. History must cover all committed write paths
 
-Một application service đúng chưa đủ nếu các đường khác vẫn có thể thay đổi dữ liệu ngoài hợp đồng.
+A correct application service is insufficient if other paths can still mutate data outside the contract.
 
-| Đường thay đổi | Câu hỏi cần đặt ra |
+| Change path | Question to ask |
 | --- | --- |
-| API thông thường | Có đi qua service ghi lịch sử không? |
-| Tác vụ nền | Có actor hệ thống và cùng quy tắc lịch sử không? |
-| Import hoặc đồng bộ dữ liệu | Có phân biệt thời điểm sự kiện gốc với thời điểm nhập không? |
-| Bulk update | Có bỏ qua entity auditing và logic ghi lịch sử của service không? |
-| Native SQL hoặc driver trực tiếp | Cơ chế nào ghi nhận những thay đổi này? |
-| Migration hoặc sửa dữ liệu vận hành | Có lưu mục đích, người thực hiện và phạm vi thay đổi theo yêu cầu không? |
-| Xóa dữ liệu | Lịch sử có còn tồn tại và có đủ dữ liệu cần đọc lại không? |
+| Normal API | Does it go through the history-recording service? |
+| Background jobs | Do they have a system actor and follow the same history rules? |
+| Data imports or syncs | Do they distinguish original event time from import time? |
+| Bulk updates | Do they bypass entity auditing and service history logic? |
+| Native SQL or direct driver | What mechanism records those changes? |
+| Migrations or operational data fixes | Are purpose, operator actor, and change scope recorded as required? |
+| Data deletion | Does history remain intact with enough data to read back? |
 
-Ví dụ, nếu một bulk update chuyển hàng nghìn đơn sang `CANCELLED` mà không đi qua `OrderService`, bảng `order_status_change` trong ví dụ không tự được điền.
+For example, if a bulk update moves thousands of orders to `CANCELLED` without going through `OrderService`, the `order_status_change` table in the example will not be populated automatically.
 
-Có thể chọn hạn chế các đường ghi, mở rộng service ghi lịch sử, hoặc bổ sung cơ chế ở ORM/database theo nhu cầu. Điều cần giữ là một hợp đồng có thể kiểm chứng cho toàn bộ phạm vi đã hứa.
+You can restrict write paths, extend the history service, or add ORM/database mechanisms as needed. What must hold is a verifiable contract across the entire promised scope.
 
-### 10.1. Xóa mềm và xóa cứng
+### 10.1. Soft delete and hard delete
 
-Xóa mềm giữ lại bản ghi hiện tại với một dấu hiệu như `deleted = true`. Nếu dấu hiệu đó bị bật rồi tắt nhiều lần, chỉ giữ giá trị hiện tại vẫn không cho biết toàn bộ chuỗi xóa và khôi phục.
+Soft delete keeps the current record with a flag such as `deleted = true`. If that flag is toggled on and off multiple times, keeping only the current flag still fails to show the full sequence of deletions and restorations.
 
-Xóa cứng loại bỏ bản ghi chính. Nếu lịch sử bị cascade delete cùng bản ghi đó, hệ thống có thể mất đúng thông tin cần tra cứu sau khi xóa.
+Hard delete removes the primary record. If history is cascade-deleted alongside that record, the system can lose the exact information needed for post-delete lookups.
 
-Muốn đọc lại trạng thái trước xóa, chỉ lưu một event `DELETE` với ID có thể chưa đủ. Cần xác định phải giữ những field nào, snapshot nào hoặc revision nào theo hợp đồng và thời hạn lưu giữ.
+To read back pre-deletion state, merely saving a `DELETE` event with the ID may not suffice. Decide which fields, snapshots, or revisions must be kept per contract and retention period.
 
-## 11. “Đầy đủ” còn phụ thuộc mức chi tiết
+## 11. "Complete" also depends on granularity
 
-### 11.1. Lưu snapshot
+### 11.1. Storing snapshots
 
-Mỗi lần ghi lưu một ảnh chụp của các field được theo dõi.
+Each write saves a snapshot of tracked fields.
 
-Ưu điểm là đọc một phiên bản tương đối trực tiếp. Đổi lại, dữ liệu có thể lặp lại nhiều và schema lịch sử phải được hiểu khi model thay đổi.
+The advantage is relatively straightforward version reads. In return, data can repeat heavily and the history schema must be understood as models evolve.
 
-Một snapshot không chứa địa chỉ sẽ không giúp phục dựng địa chỉ cũ, dù các field khác được lưu đầy đủ.
+A snapshot omitting the address will not help reconstruct an old address, even if other fields are stored completely.
 
-### 11.2. Lưu phần thay đổi
+### 11.2. Storing field-level diffs
 
-Mỗi bản ghi lưu field đã thay đổi và giá trị trước, sau.
+Each record stores the changed field along with its before and after values.
 
 ~~~text
 entityId = 501
@@ -566,197 +566,197 @@ before   = Address A
 after    = Address B
 ~~~
 
-Cách này mô tả khác biệt trực tiếp, nhưng cần quy tắc cho null, collection, giá trị bị che, thay đổi kiểu dữ liệu và thứ tự áp dụng.
+This describes differences directly, yet requires rules for `null`s, collections, masked values, data type changes, and application order.
 
-Chỉ so sánh object trước và sau ở một lớp không có đủ ngữ cảnh có thể ghi nhận sai hoặc thiếu thay đổi, nhất là với quan hệ và giá trị được database sinh ra.
+Merely comparing before and after objects at a layer lacking full context can record inaccurate or incomplete diffs, especially for relationships and database-generated values.
 
-### 11.3. Lưu event nghiệp vụ
+### 11.3. Storing business events
 
-Ví dụ `OrderApproved`, `ShippingAddressChanged`, `OrderCancelled` diễn tả ý nghĩa hành động.
+For example, `OrderApproved`, `ShippingAddressChanged`, and `OrderCancelled` express action semantics.
 
-Event có thể chứa lý do và ngữ cảnh mà một phép so sánh cột không suy ra được. Tuy nhiên, event chỉ phục dựng được những gì hợp đồng dữ liệu của nó cho phép.
+Events can capture reasons and context that column comparisons cannot infer. However, an event can reconstruct only what its data contract permits.
 
-Ghi một số event bên cạnh bảng hiện tại chưa tự biến hệ thống thành event sourcing. Với event sourcing, chuỗi event được thiết kế làm nguồn sự thật; trạng thái được dựng từ chuỗi đó theo các quy tắc tương ứng.
+Writing a few events alongside a current-state table does not automatically turn a system into event sourcing. In event sourcing, the event stream is designed as the source of truth; state is derived from that stream under explicit rules.
 
-### 11.4. Một transaction có thể chứa nhiều thay đổi
+### 11.4. One transaction can contain multiple changes
 
-Giả sử trong một transaction, code đổi một field từ A sang B rồi từ B sang C trước khi persistence thực hiện ghi cuối cùng.
+Suppose within one transaction, code changes a field from A to B and then from B to C before persistence performs the final write.
 
-- Một cơ chế theo dõi trạng thái được lưu có thể chỉ quan sát A sang C.
-- Logic ghi event ở từng bước có thể lưu cả A sang B và B sang C.
+- A mechanism tracking persisted state may observe only A to C.
+- Step-by-step event-writing logic may record both A to B and B to C.
 
-Không nên yêu cầu hai mô hình tự có cùng mức chi tiết. Cần quyết định hệ thống quan tâm các bước nghiệp vụ được chấp nhận hay chỉ trạng thái bền vững cuối cùng của transaction.
+Do not expect both models to yield identical granularity automatically. Decide whether the system cares about individual accepted business steps or only the transaction's final durable state.
 
-## 12. Actor, thời gian và thứ tự là ba khái niệm khác nhau
+## 12. Actor, time, and ordering are three distinct concepts
 
-### 12.1. Danh tính ổn định
+### 12.1. Stable identity
 
-Lưu `actorId` ổn định thường phù hợp hơn việc chỉ lưu tên hiển thị. Tên có thể đổi hoặc không còn tồn tại sau này.
+Storing a stable `actorId` is usually better than storing only a display name. Names can change or cease to exist later.
 
-Nếu cần tái hiện tên tại thời điểm thao tác, có thể lưu thêm một snapshot tên theo chính sách dữ liệu. Không nên chỉ dựa vào join với hồ sơ người dùng hiện tại rồi coi đó là thông tin lịch sử tại thời điểm xảy ra sự kiện.
+If you need to display the name as it existed at operation time, store a name snapshot as well per data policy. Do not rely solely on joining against the current user profile and treat that as historical info at event time.
 
-### 12.2. Các loại thời gian
+### 12.2. Types of timestamps
 
-Phân biệt:
+Distinguish:
 
-- **Thời gian sự kiện nghiệp vụ:** hành động gốc được xác định là xảy ra lúc nào.
-- **Thời gian xử lý:** ứng dụng tiếp nhận hoặc xử lý hành động lúc nào.
-- **Thời gian lưu nhận:** hệ thống lịch sử lưu được bản ghi lúc nào.
-- **Thời gian commit:** transaction hoàn tất lúc nào theo cơ chế liên quan.
+- **Business event time:** when the original action is defined to have occurred.
+- **Processing time:** when the application received or processed the action.
+- **Recorded time:** when the history system persisted the record.
+- **Commit time:** when the transaction completed per the underlying mechanism.
 
-Với dữ liệu nhập trễ từ hệ thống khác, các mốc này có thể cách xa nhau. Một field `timestamp` không có định nghĩa sẽ gây nhầm khi truy vấn timeline.
+With late-arriving data from external systems, these timestamps can be far apart. An undefined `timestamp` field causes confusion when querying timelines.
 
-### 12.3. Timestamp không phải thứ tự duy nhất
+### 12.3. Timestamps are not a unique ordering
 
-Hai thay đổi có thể có cùng timestamp do độ chính xác lưu trữ. Đồng hồ ở các máy cũng có thể lệch hoặc được điều chỉnh.
+Two changes can share the same timestamp due to storage precision. Clocks across machines can also drift or be adjusted.
 
-Vì vậy, không dùng riêng `lastModifiedAt` hoặc `occurredAt` để chứng minh thứ tự tuyệt đối của mọi thay đổi.
+Therefore, do not rely on `lastModifiedAt` or `occurredAt` alone to prove strict total ordering of all changes.
 
-Nếu cần thứ tự theo từng entity, có thể thiết kế sequence hoặc revision tương ứng và xử lý đồng thời rõ ràng. Một ID được sinh ở database có thể giúp phân biệt bản ghi, nhưng không nên tự suy thứ tự commit toàn cục chỉ từ giá trị ID.
+If per-entity ordering is needed, design a corresponding sequence or revision along with explicit concurrency handling. A database-generated ID can distinguish records, yet you should not infer global commit order solely from ID values.
 
-`@Version` hỗ trợ phát hiện cập nhật đồng thời trên entity theo cơ chế của store. Muốn dùng version làm thông tin tương quan với lịch sử, phải lưu và kiểm chứng quy tắc ánh xạ đó một cách tường minh.
+`@Version` helps detect concurrent entity updates per the store's mechanism. To use version to correlate with history, store and verify that mapping rule explicitly.
 
-## 13. Đưa lịch sử sang hệ thống khác cần xử lý ranh giới commit
+## 13. Sending history to another system requires handling commit boundaries
 
-Giả sử ứng dụng cập nhật database rồi gửi một thông điệp sang hệ thống lưu lịch sử bên ngoài:
+Suppose an application updates its database and then sends a message to an external history system:
 
 ~~~text
-1. Cập nhật đơn hàng.
+1. Update order.
 2. Commit database.
-3. Gửi thông điệp lịch sử.
+3. Send history message.
 ~~~
 
-Nếu tiến trình dừng giữa bước 2 và 3, dữ liệu hiện tại đã đổi nhưng thông điệp chưa được gửi.
+If the process stops between steps 2 and 3, current data has changed while the message was never sent.
 
-Đổi thứ tự gửi trước commit lại có rủi ro hệ thống bên ngoài nhận một thay đổi mà transaction chính sau đó rollback.
+Reversing the order to send before committing risks the external system receiving a change whose primary transaction later rolls back.
 
-Một callback sau commit giúp chọn thời điểm xử lý, nhưng tự nó không tạo ra một bản ghi giao việc bền vững để phục hồi khi tiến trình lỗi.
+An after-commit callback helps pick execution timing, yet on its own does not create a durable delivery record for recovery if the process crashes.
 
-Mẫu **transactional outbox** giải quyết ranh giới này bằng cách lưu dữ liệu hiện tại và bản ghi cần phát trong cùng local transaction. Một tiến trình riêng đọc outbox rồi gửi đi.
+The **transactional outbox** pattern resolves this boundary by persisting current data and the outbound record inside the same local transaction. A separate process reads the outbox and dispatches messages.
 
-Các điểm vẫn phải thiết kế:
+Aspects that still require design:
 
-- Retry khi gửi thất bại.
-- Nhận diện thông điệp trùng bằng event ID hoặc cơ chế tương ứng.
-- Thứ tự cần giữ theo entity hoặc luồng.
-- Theo dõi độ trễ và các bản ghi chưa được xử lý.
-- Khả năng đọc lịch sử khi hệ thống nhận đang cập nhật chậm.
+- Retries on delivery failure.
+- Duplicate detection via event ID or matching mechanism.
+- Ordering guarantees per entity or stream.
+- Monitoring lag and unprocessed records.
+- Reading history while the downstream receiver lags behind.
 
-Outbox không tự bảo đảm việc gửi và xử lý chỉ xảy ra đúng một lần ở mọi thành phần. Consumer cần có chiến lược idempotency phù hợp.
+An outbox does not automatically guarantee end-to-end exactly-once delivery and processing across every component. Consumers still need an appropriate idempotency strategy.
 
-Nếu chỉ cần lịch sử trong cùng database, không nhất thiết phải thêm một pipeline thông điệp. Chọn ranh giới lưu trữ theo nhu cầu thực tế.
+If history is needed only inside the same database, adding a messaging pipeline is unnecessary. Choose storage boundaries based on real requirements.
 
-## 14. Bất biến, sửa sai và dữ liệu nhạy cảm
+## 14. Immutability, corrections, and sensitive data
 
-Một bảng được quy ước chỉ thêm bản ghi giúp giữ diễn biến, nhưng quy ước trong Java chưa ngăn được người có quyền SQL sửa hoặc xóa trực tiếp.
+An append-only table convention preserves change progression, yet Java conventions do not prevent someone with SQL privileges from editing or deleting rows directly.
 
-Tùy yêu cầu, cần kết hợp quyền truy cập, hạn chế API cập nhật lịch sử, kiểm soát vận hành và chính sách lưu giữ. Không nên gọi dữ liệu là “không thể bị can thiệp” chỉ vì entity không có setter.
+Depending on requirements, combine access controls, restricted history-mutation APIs, operational controls, and retention policies. Do not call data "tamper-proof" simply because the entity lacks setters.
 
-Nếu lịch sử ghi sai một chi tiết nghiệp vụ, có thể cần một bản ghi hiệu chỉnh tham chiếu đến bản ghi cũ, thay vì sửa âm thầm rồi làm mất dấu vết sửa sai. Quy tắc cụ thể phụ thuộc hợp đồng của hệ thống.
+If history records an incorrect business detail, you may need a compensating correction record referencing the old record rather than silently editing and erasing the correction trail. Exact rules depend on the system contract.
 
-Không tự động sao chép mọi field vào lịch sử. Ví dụ, không cần giữ mật khẩu, token hoặc bí mật xác thực cũ để chứng minh người dùng đã thay đổi cấu hình.
+Do not blindly copy every field into history. For instance, do not retain old passwords, tokens, or authentication secrets just to prove a user changed settings.
 
-Với dữ liệu cá nhân, cần xác định field được lưu, quyền xem, thời hạn lưu giữ và cách xử lý yêu cầu xóa hoặc ẩn dữ liệu. Một bảng lịch sử nhân bản toàn bộ dữ liệu chính sẽ mở rộng cả phạm vi dữ liệu cần quản lý.
+For personal data, define which fields are stored, who can view them, retention periods, and how erasure or anonymization requests are handled. A history table duplicating all primary data expands the entire scope of regulated data to manage.
 
-## 15. Đọc lịch sử khác với đọc entity hiện tại
+## 15. Reading history differs from reading current entities
 
-Repository của entity hiện tại phục vụ trạng thái đang có hiệu lực. Repository lịch sử phục vụ timeline hoặc dữ liệu ở các mốc trước đó.
+The current-entity repository serves currently active state. The history repository serves timelines or data at earlier points.
 
-### 15.1. Phân trang và sắp xếp
+### 15.1. Pagination and sorting
 
-Khi hiển thị timeline, cần một thứ tự xác định, chẳng hạn theo `occurredAt` và một khóa phân biệt phù hợp.
+When displaying a timeline, use a deterministic ordering, such as `occurredAt` paired with an appropriate tie-breaker key.
 
-Chỉ sort theo timestamp có thể khiến các dòng cùng mốc xuất hiện theo thứ tự không ổn định. Với lịch sử lớn và có bản ghi mới liên tục, lựa chọn phân trang theo offset hay cursor phải phù hợp với yêu cầu đọc.
+Sorting by timestamp alone can make rows sharing an instant appear in unstable order. For large, continuously growing histories, choose offset or cursor pagination to match read requirements.
 
-Thứ tự hiển thị ổn định giúp giao diện nhất quán; nó vẫn không tự là bằng chứng thứ tự commit tuyệt đối.
+Stable display order keeps the UI consistent; it still does not prove absolute commit order.
 
-### 15.2. Projection
+### 15.2. Projections
 
-Một projection cho timeline có thể chỉ lấy action, actor, thời gian và phần mô tả thay đổi để giảm lượng dữ liệu trả về.
+A timeline projection might select only action, actor, timestamp, and change summary to reduce payload size.
 
-Projection chỉ chọn dữ liệu đã tồn tại trong kho nguồn. Nó không tạo lại các phiên bản cũ đã bị ghi đè trên bản ghi hiện tại.
+Projections only select data already present in the backing store. They do not recreate old versions overwritten on the current record.
 
-Tương tự, derived query hoặc Query by Example không thể tìm một trạng thái trước đây nếu hệ thống chưa từng lưu trạng thái đó trong một nguồn lịch sử có thể truy vấn.
+Likewise, derived queries or Query by Example cannot find a previous state if the system never stored that state in a queryable history source.
 
-### 15.3. Truy vấn “trạng thái tại thời điểm T”
+### 15.3. Point-in-time "state at time T" queries
 
-Một danh sách các lần đổi trạng thái có thể đủ để xác định trạng thái theo hợp đồng của timeline đó. Nó chưa chắc đủ để dựng toàn bộ địa chỉ, giá tiền và các dòng hàng tại T.
+A list of status transitions may suffice to determine status under that timeline's contract. It may not suffice to rebuild full addresses, prices, and line items at time T.
 
-Muốn phục dựng một entity hoàn chỉnh, cần baseline, dữ liệu thay đổi bao phủ đủ field, thứ tự áp dụng và quy tắc khi schema phát triển. Nếu dùng revision hoặc snapshot, cũng cần hiểu phạm vi dữ liệu mà cơ chế đó thực sự lưu.
+Reconstructing a full entity requires a baseline, change data covering all necessary fields, application order, and rules for schema evolution. If using revisions or snapshots, understand exactly which data scope that mechanism persists.
 
-## 16. Áp dụng đúng giới hạn của từng store
+## 16. Applying within each store's boundaries
 
-Spring Data Commons cung cấp abstraction chung, nhưng không phải một hệ thống lịch sử dữ liệu dùng thống nhất cho mọi store.
+Spring Data Commons supplies shared abstractions, not a uniform data-history system across all stores.
 
-| Phạm vi | Điều cần kiểm tra |
+| Scope | What to verify |
 | --- | --- |
-| Spring Data JPA | Listener auditing, flush, transaction, optimistic locking và đường bulk/native update |
-| Spring Data MongoDB | Callback auditing, khả năng transaction trong cấu hình đang dùng và cách lưu lịch sử giữa các document |
-| Spring Data JDBC | Ranh giới aggregate, đường ghi và khả năng lưu lịch sử trong transaction tương ứng |
-| Spring Data R2DBC | Callback reactive, transaction reactive và việc truyền actor trong ngữ cảnh xử lý |
-| Store khác | Auditing có được hỗ trợ ở đường ghi đang dùng không; khả năng transaction và lịch sử cụ thể là gì |
+| Spring Data JPA | Auditing listener, flush, transactions, optimistic locking, and bulk/native update paths |
+| Spring Data MongoDB | Auditing callbacks, transaction capabilities in the active topology, and how history is stored across documents |
+| Spring Data JDBC | Aggregate boundaries, write paths, and saving history within the same transaction |
+| Spring Data R2DBC | Reactive callbacks, reactive transactions, and propagating actor through execution context |
+| Other stores | Whether auditing is supported on the write path in use; exact transaction and history capabilities |
 
-Ví dụ JPA dùng `orders.flush()` ở trên không phải một công thức chuyển nguyên xi sang mọi module.
+The JPA example using `orders.flush()` above is not a recipe to copy verbatim to every module.
 
-Trong xử lý reactive, cũng không nên mặc định danh tính nằm trong một `ThreadLocal` sẽ luôn có mặt ở điểm lấy auditor. Ngữ cảnh actor và việc thực thi pipeline phải được thiết kế theo hạ tầng reactive tương ứng.
+In reactive processing, likewise do not assume an identity in a `ThreadLocal` will always be present where the auditor is resolved. Actor context and pipeline execution must be designed around the reactive infrastructure.
 
-## 17. Các tình huống cần kiểm chứng
+## 17. Scenarios to verify
 
-Bảng sau là tiêu chí thiết kế kiểm thử cho cơ chế lịch sử, không phải báo cáo rằng các kiểm thử đã được chạy:
+The following table provides test-design criteria for a history mechanism, not a report that these tests were executed:
 
-| Tình huống | Kết quả cần kiểm chứng theo hợp đồng mẫu |
+| Scenario | Expected outcome under sample contract |
 | --- | --- |
-| Một lần chuyển trạng thái hợp lệ commit thành công | Có trạng thái mới và đúng một bản ghi lịch sử tương ứng |
-| Hai lần chuyển trạng thái thành công nối tiếp | Giữ được cả hai bản ghi lịch sử, metadata hiện tại phản ánh lần cuối |
-| Lưu lịch sử thất bại | Transaction rollback, trạng thái chính không được commit riêng |
-| Cập nhật entity xung đột version | Không có lịch sử đã commit cho transaction cập nhật thất bại |
-| Yêu cầu giữ nguyên trạng thái | Không thêm bản ghi theo quy tắc no-op của ví dụ |
-| Chuyển trạng thái không hợp lệ | Không có thay đổi trạng thái đã commit; nhật ký lần thử tùy hợp đồng riêng |
-| Xóa hoặc khôi phục bản ghi | Lịch sử được giữ và truy cập theo chính sách đã xác định |
-| Tác vụ nền thực hiện thay đổi | Actor hệ thống được ghi đúng, không mượn danh người dùng cũ |
-| Đường bulk update hoặc import | Có bằng chứng nó nằm trong hoặc ngoài phạm vi lịch sử đã công bố |
-| Hai bản ghi lịch sử cùng timestamp | Truy vấn timeline có thứ tự phân biệt theo thiết kế |
-| Outbox gửi lại một event | Consumer xử lý trùng theo quy tắc idempotency |
+| Valid status transition commits successfully | New state and exactly one matching history record exist |
+| Two consecutive valid status transitions | Both history records preserved; current metadata reflects the latest one |
+| Saving history fails | Transaction rolls back; primary state is not committed independently |
+| Entity update hits version conflict | No committed history for the failed update transaction |
+| Request keeps current status | No record added per the example's no-op rule |
+| Invalid status transition | No committed state change; attempt log depends on separate contract |
+| Record deletion or restoration | History retained and accessible per defined policy |
+| Background job performs a change | System actor recorded accurately without borrowing an old user identity |
+| Bulk update or import path | Documented evidence of whether it sits inside or outside published history scope |
+| Two history records share a timestamp | Timeline query maintains deterministic ordering per design |
+| Outbox re-sends an event | Consumer handles duplicate per idempotency rules |
 
-Đối với transaction và optimistic locking, cần kiểm chứng qua đường persistence thực tế phù hợp. Một mock repository chỉ trả object không đủ chứng minh tính nguyên tử của các lần ghi trong database.
+For transactions and optimistic locking, verify through the actual persistence path. A mock repository returning objects does not prove database write atomicity.
 
-Để kiểm thử thời gian, có thể inject clock xác định. Tuy nhiên, clock chỉ kiểm soát những thành phần thực sự sử dụng nó; không tự kiểm soát timestamp do database hoặc hệ thống bên ngoài sinh ra.
+For time testing, inject a deterministic clock. Still, the clock controls only components that actually use it; it does not control timestamps generated by the database or external systems.
 
-## 18. Những kết luận dễ nhầm
+## 18. Misleading conclusions
 
-**“Có bốn annotation auditing là có lịch sử đầy đủ.”**
+**"Having the four auditing annotations means having complete history."**
 
-Các annotation cung cấp metadata tạo và sửa. Muốn giữ các giá trị trước và chuỗi thay đổi, cần một cơ chế lịch sử riêng phù hợp.
+The annotations supply creation and modification metadata. Retaining prior values and the sequence of changes requires an appropriate dedicated history mechanism.
 
-**“Version tăng nên có thể đọc lại version cũ.”**
+**"Because version increments, I can read back old versions."**
 
-Version trên entity hiện tại phục vụ cơ chế cập nhật đồng thời. Đọc lại phiên bản cũ cần dữ liệu lịch sử đã được lưu.
+Version on the current entity serves concurrent update control. Reading old versions requires persisted history data.
 
-**“Có log là luôn biết dữ liệu trước đây.”**
+**"Having logs means we always know prior data."**
 
-Chỉ biết được nếu log thực sự chứa đủ dữ liệu, được lưu bền vững, giữ đủ lâu và có thể truy vấn theo hợp đồng cần dùng.
+Only if logs actually contain complete data, are durably stored, retained long enough, and queryable under the required contract.
 
-**“Sử dụng Envers hoặc CDC thì mọi loại thay đổi và mọi lý do đều tự có.”**
+**"Using Envers or CDC automatically captures every kind of change and every reason."**
 
-Phải đối chiếu phạm vi theo dõi, đường ghi, cấu hình và dữ liệu ngữ cảnh. Lý do nghiệp vụ không tự xuất hiện từ một thay đổi cột.
+Verify tracking scope, write paths, configuration, and contextual data. Business reasons do not appear automatically from a column change.
 
-**“Chỉ thêm bảng history vào service là toàn hệ thống đã được bao phủ.”**
+**"Adding a history table to the service covers the entire system."**
 
-Cần kiểm tra cả tác vụ nền, import, bulk update, SQL trực tiếp, migration và các đường xóa trong phạm vi đã cam kết.
+Check background jobs, imports, bulk updates, direct SQL, migrations, and deletion paths within the promised scope.
 
-**“Metadata sửa gần nhất không còn cần khi đã có history.”**
+**"Last-modified metadata is no longer needed once history exists."**
 
-Metadata vẫn hữu ích cho màn hình danh sách, truy vấn vận hành và hiển thị nhanh. Lịch sử phục vụ các câu hỏi về diễn biến, phiên bản và ngữ cảnh thay đổi.
+Metadata remains useful for list screens, operational queries, and quick display. History serves questions about progression, versions, and change context.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Self-check questions
 
-1. Một đơn hàng có `lastModifiedBy = user:42`. Có thể suy ra mọi người từng sửa đơn hàng không? Vì sao?
-2. Nếu chỉ lưu các lần chuyển trạng thái, hệ thống có phục dựng được địa chỉ giao hàng cũ không?
-3. Tại sao `@Version` không thay thế bảng revision hoặc lịch sử?
-4. Nếu cập nhật trạng thái commit trước rồi mới gửi thông điệp lịch sử, điểm mất dữ liệu nằm ở đâu?
-5. Vì sao lỗi lưu lịch sử trong cùng transaction cần làm thay đổi chính rollback theo hợp đồng mẫu?
-6. Một thao tác bị từ chối cần nằm trong lịch sử trạng thái đã commit hay một loại nhật ký khác?
-7. Tại sao timestamp giống nhau không nhất thiết là hai bản ghi trùng?
-8. Khi chuyển từ JPA sang một store khác, những giả định nào về auditing và transaction phải được kiểm tra lại?
+1. An order has `lastModifiedBy = user:42`. Can you deduce everyone who ever edited the order? Why or why not?
+2. If you store only status transitions, can the system reconstruct an old shipping address?
+3. Why does `@Version` not replace a revision or history table?
+4. If the status update commits first and the history message is sent afterward, where can data loss occur?
+5. Why should a history write failure inside the same transaction roll back the primary change under the sample contract?
+6. Should a rejected operation live in the committed-state history or in a different kind of log?
+7. Why do identical timestamps not necessarily indicate duplicate records?
+8. When moving from JPA to another store, which assumptions about auditing and transactions must be re-verified?
 
-Điểm cần giữ khi thiết kế repository và auditing là xác định câu hỏi dữ liệu trước: metadata hiện tại cho biết dấu vết tạo và sửa gần nhất; lịch sử cần lưu riêng những thay đổi mà hệ thống cam kết có thể giải thích hoặc phục dựng về sau.
+The key principle when designing repositories and auditing is to define the data questions first: current metadata provides creation and most recent modification traces; history must separately record the changes the system commits to explaining or reconstructing later.

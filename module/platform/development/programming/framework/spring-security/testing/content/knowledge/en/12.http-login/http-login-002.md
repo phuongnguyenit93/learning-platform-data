@@ -1,53 +1,53 @@
-# Thông tin đúng, sai và không có thông tin xác thực
+# Valid, Invalid, and Missing Credentials
 
-Khi kiểm thử đăng nhập HTTP, cần phân biệt ba tình huống: request gửi **thông tin xác thực hợp lệ**, request gửi **thông tin xác thực không hợp lệ**, và request **không gửi thông tin xác thực**. Cả hai trường hợp sau thường bị từ chối, nhưng chúng đi qua các nhánh xử lý khác nhau. Ngoài ra, request đã xác thực thành công vẫn có thể bị từ chối vì thiếu quyền. Vì vậy, chỉ nhìn một mã HTTP mà không biết request đã gửi credentials nào sẽ dễ dẫn đến kết luận sai.
+When testing HTTP login, you must distinguish three scenarios: a request sending **valid credentials**, a request sending **invalid credentials**, and a request **sending no credentials**. Both of the latter cases are typically rejected, yet they follow different processing branches. Furthermore, a request that authenticates successfully can still be rejected due to insufficient permissions. Therefore, looking only at an HTTP status code without knowing what credentials the request sent easily leads to wrong conclusions.
 
-Bài học thuộc chương **Đăng nhập qua HTTP** của module `SPRING_SECURITY_TESTING`, chuyên kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca kiểm thử được phép hoặc bị từ chối. Bài này tập trung vào HTTP Basic trên Servlet với `MockMvc`, sau đó đối chiếu với form login và chỉ ra cách phân biệt authentication failure với authorization/CSRF failure.
+This lesson belongs to the **HTTP Login** chapter of the `SPRING_SECURITY_TESTING` module, which focuses on verifying real authentication, authorization, and HTTP protection using `spring-security-test` across Servlet and Reactive applications. Learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied test cases. This lesson focuses on HTTP Basic on Servlet with `MockMvc`, then contrasts it with form login and shows how to distinguish an authentication failure from an authorization/CSRF failure.
 
-## 1. Ba trạng thái credentials cần kiểm thử
+## 1. Three Credential States to Test
 
-Với một endpoint yêu cầu đăng nhập, hãy tạo tối thiểu ba ca độc lập:
+For an endpoint that requires login, create at least three independent test cases:
 
-| Trạng thái request | Ví dụ | Kết quả điển hình với HTTP Basic |
+| Request State | Example | Typical HTTP Basic Result |
 | --- | --- | --- |
-| Credentials đúng | Username tồn tại, password khớp | Authentication thành công; tiếp tục xét quyền |
-| Credentials sai | Username không tồn tại hoặc password không khớp | `401 Unauthorized` |
-| Không có credentials | Không có header `Authorization` | `401 Unauthorized` khi endpoint yêu cầu đăng nhập |
+| Valid credentials | Username exists, password matches | Authentication succeeds; proceed to authorization check |
+| Invalid credentials | Username does not exist or password does not match | `401 Unauthorized` |
+| Missing credentials | No `Authorization` header | `401 Unauthorized` when the endpoint requires login |
 
-Có thêm một trường hợp cần tách riêng: credentials đúng nhưng người dùng thiếu authority. Đây là **authorization failure**, thường nhận `403 Forbidden`, không phải authentication failure.
+There is one more case to isolate: valid credentials, but the user lacks the required authority. This is an **authorization failure**, which usually returns `403 Forbidden`, not an authentication failure.
 
-Một ma trận đầy đủ cho endpoint riêng tư thường gồm:
+A complete matrix for a private endpoint typically includes:
 
-1. Alice gửi password đúng và đủ quyền: được truy cập.
-2. Alice gửi password sai: bị từ chối ở bước xác thực.
-3. Username không tồn tại: bị từ chối ở bước xác thực.
-4. Request không gửi credentials: bị yêu cầu xác thực.
-5. Alice xác thực đúng nhưng thiếu role: bị từ chối ở bước phân quyền.
-6. Admin xác thực đúng và có role cần thiết: được truy cập.
+1. Alice sends the correct password and has sufficient permissions: access granted.
+2. Alice sends the wrong password: rejected at the authentication step.
+3. Non-existent username: rejected at the authentication step.
+4. Request sends no credentials: prompted for authentication.
+5. Alice authenticates properly but lacks the required role: rejected at the authorization step.
+6. Admin authenticates properly and has the required role: access granted.
 
-## 2. HTTP Basic xử lý credentials như thế nào?
+## 2. How Does HTTP Basic Process Credentials?
 
-HTTP Basic gửi username và password trong header:
+HTTP Basic sends the username and password in a header:
 
 ```http
 Authorization: Basic <base64(username:password)>
 ```
 
-Base64 chỉ là cách mã hóa biểu diễn dữ liệu, không phải mã hóa bảo mật. Ứng dụng thực tế phải sử dụng HTTPS để bảo vệ credentials khi truyền qua mạng.
+Base64 is only a data representation encoding, not security encryption. Production applications must use HTTPS to protect credentials over the network.
 
-Trong ứng dụng Servlet, luồng xử lý cơ bản gồm:
+In a Servlet application, the basic processing flow consists of:
 
-1. Client gửi request có header `Authorization: Basic ...`.
-2. `BasicAuthenticationFilter` đọc và phân tích header.
-3. Filter tạo authentication request và chuyển tới `AuthenticationManager`.
-4. Provider phù hợp, thường là `DaoAuthenticationProvider`, tải người dùng qua `UserDetailsService`.
-5. `PasswordEncoder` so sánh password gửi lên với password đã lưu.
-6. Nếu hợp lệ, một `Authentication` đã xác thực được đặt vào `SecurityContext`.
-7. Authorization rules kiểm tra authority/role trước khi cho request vào controller.
+1. The client sends a request with the `Authorization: Basic ...` header.
+2. `BasicAuthenticationFilter` reads and parses the header.
+3. The filter creates an authentication request and passes it to `AuthenticationManager`.
+4. A matching provider, typically `DaoAuthenticationProvider`, loads the user via `UserDetailsService`.
+5. `PasswordEncoder` compares the submitted password against the stored password.
+6. If valid, an authenticated `Authentication` is placed into the `SecurityContext`.
+7. Authorization rules check authorities/roles before letting the request reach the controller.
 
-Nếu header không có, filter không có credentials để xác thực. Khi endpoint yêu cầu người dùng đã đăng nhập, authorization xử lý request anonymous và `ExceptionTranslationFilter` gọi `AuthenticationEntryPoint` để yêu cầu xác thực. Với cấu hình HTTP Basic mặc định, phản hồi thường là `401` kèm header `WWW-Authenticate`.
+If the header is absent, the filter has no credentials to authenticate. When the endpoint requires an authenticated user, authorization handles the anonymous request and `ExceptionTranslationFilter` invokes `AuthenticationEntryPoint` to request authentication. With default HTTP Basic configuration, the response is typically `401` with a `WWW-Authenticate` header.
 
-Nếu header có nhưng password sai, `BasicAuthenticationFilter` nhận lỗi xác thực và chuyển tới entry point. Kết quả cũng thường là `401`, nhưng nguyên nhân là credentials đã được gửi và bị từ chối.
+If the header is present but the password is wrong, `BasicAuthenticationFilter` catches the authentication error and delegates to the entry point. The result is also usually `401`, but the cause is that credentials were submitted and rejected.
 
 ```mermaid
 sequenceDiagram
@@ -64,26 +64,26 @@ sequenceDiagram
     P->>U: loadUserByUsername()
     U-->>P: UserDetails
     P->>E: matches(raw, encoded)
-    alt Password đúng
+    alt Correct password
         E-->>P: true
         P-->>M: Authenticated Authentication
         M-->>B: Authentication
-        B->>Z: Tiếp tục filter chain
-        Z-->>C: Cho phép hoặc 403 theo authority
-    else Password sai / user không hợp lệ
-        E-->>P: false hoặc lỗi xác thực
+        B->>Z: Continue filter chain
+        Z-->>C: Allow or 403 by authority
+    else Wrong password / invalid user
+        E-->>P: false or authentication error
         P-->>B: AuthenticationException
         B-->>C: 401 Unauthorized
     end
 ```
 
-Sơ đồ mô tả luồng có credentials Basic. Với request không có header, nhánh Basic authentication không tạo authentication; khi endpoint yêu cầu đăng nhập, entry point được gọi ở bước xử lý truy cập.
+The diagram describes the flow with Basic credentials. For a request without the header, the Basic authentication branch does not create an authentication; when the endpoint requires login, the entry point is called during access handling.
 
-## 3. Cấu hình ứng dụng mẫu với HTTP Basic
+## 3. Sample Application Configuration with HTTP Basic
 
-Ta dùng một người dùng Alice có role `USER` và một người dùng Root có role `ADMIN`. Endpoint `GET /api/profile` yêu cầu đăng nhập; `GET /api/admin` chỉ cho phép ADMIN; `GET /api/public` công khai.
+Let's use a user Alice with the `USER` role and a user Root with the `ADMIN` role. Endpoint `GET /api/profile` requires authentication; `GET /api/admin` allows only ADMIN; `GET /api/public` is public.
 
-Ví dụ cấu hình Spring Security:
+Example Spring Security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -136,7 +136,7 @@ class HttpBasicSecurityConfiguration {
 }
 ```
 
-Ở đây `DelegatingPasswordEncoder` mã hóa password khi tạo dữ liệu người dùng. Test sẽ gửi password gốc qua HTTP Basic; provider dùng encoder để so khớp với giá trị đã lưu. Đây là ví dụ in-memory để minh họa. Ứng dụng thực tế thường tải người dùng từ database hoặc một identity store khác.
+Here `DelegatingPasswordEncoder` encodes passwords when creating user data. Tests send the raw password via HTTP Basic; the provider uses the encoder to match against the stored value. This is an in-memory example for illustration. Production applications typically load users from a database or another identity store.
 
 Controller:
 
@@ -165,11 +165,11 @@ class HttpBasicController {
 }
 ```
 
-Controller chỉ được gọi sau khi request vượt qua các filter và quy tắc truy cập. Việc controller nhận được `Authentication` ở đây không tự chứng minh credentials đã được xác minh; test phải cho thấy request đã đi qua HTTP Basic filter với header phù hợp.
+The controller is invoked only after the request passes through the filters and access rules. That the controller receives an `Authentication` here does not by itself prove credentials were verified; tests must show that the request went through the HTTP Basic filter with the appropriate header.
 
-## 4. Cấu hình MockMvc để chạy filter chain
+## 4. Configuring MockMvc to Run the Filter Chain
 
-Thêm dependency `spring-security-test` trong test scope nếu dự án chưa có:
+Add the `spring-security-test` dependency in the test scope if the project does not have it yet:
 
 ```xml
 <dependency>
@@ -179,7 +179,7 @@ Thêm dependency `spring-security-test` trong test scope nếu dự án chưa c�
 </dependency>
 ```
 
-Với Spring Boot, cấu hình thường dùng:
+With Spring Boot, a common configuration is:
 
 ```java
 @SpringBootTest
@@ -191,7 +191,7 @@ class HttpBasicAuthenticationTests {
 }
 ```
 
-`@AutoConfigureMockMvc` mặc định đăng ký các servlet filter của application context. Nếu tự dựng `MockMvc`, phải tích hợp Spring Security:
+`@AutoConfigureMockMvc` registers the servlet filters from the application context by default. If building `MockMvc` manually, you must integrate Spring Security:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -203,11 +203,11 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ```
 
-Không dùng `@AutoConfigureMockMvc(addFilters = false)` cho các test đang cần xác minh HTTP Basic. Nếu filter chain bị tắt, test có thể chỉ kiểm tra controller mà không hề chạy `BasicAuthenticationFilter`, `AuthenticationManager` hoặc authorization rules.
+Do not use `@AutoConfigureMockMvc(addFilters = false)` for tests that need to verify HTTP Basic. If the filter chain is disabled, tests may exercise only the controller without running `BasicAuthenticationFilter`, `AuthenticationManager`, or authorization rules at all.
 
-## 5. Gửi credentials đúng bằng httpBasic(...)
+## 5. Sending Valid Credentials with httpBasic(...)
 
-`SecurityMockMvcRequestPostProcessors.httpBasic(username, password)` tạo header HTTP Basic cho request. Nó khác với `user(username)`: `httpBasic(...)` cung cấp credentials để filter xử lý, còn `user(...)` gắn sẵn một danh tính đã xác thực cho request test.
+`SecurityMockMvcRequestPostProcessors.httpBasic(username, password)` creates an HTTP Basic header for the request. It differs from `user(username)`: `httpBasic(...)` supplies credentials for the filter to process, whereas `user(...)` attaches a pre-authenticated identity to the test request.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -225,13 +225,13 @@ void validCredentialsAuthenticateAlice() throws Exception {
 }
 ```
 
-Request này đi qua `BasicAuthenticationFilter`. Nếu filter chain dùng `UserDetailsService` và `PasswordEncoder` ở cấu hình ứng dụng, test kiểm tra được credentials mà ứng dụng chấp nhận.
+This request goes through `BasicAuthenticationFilter`. If the filter chain uses the `UserDetailsService` and `PasswordEncoder` in the application configuration, the test verifies the credentials accepted by the application.
 
-Để kết luận chính xác, không gắn thêm `@WithMockUser`, `.with(user(...))`, `.with(authentication(...))` hoặc `.with(securityContext(...))` vào cùng test. Những fixture đó có thể chuẩn bị sẵn authentication và làm bài test không còn cô lập đường xác thực Basic mà ta muốn chứng minh.
+To draw accurate conclusions, do not attach `@WithMockUser`, `.with(user(...))`, `.with(authentication(...))`, or `.with(securityContext(...))` to the same test. Those fixtures can prepare an authentication in advance and prevent the test from isolating the Basic authentication path we want to prove.
 
-## 6. Gửi password sai và username không tồn tại
+## 6. Sending a Wrong Password and a Non-Existent Username
 
-Khi username tồn tại nhưng password sai, provider không xác thực được credentials. Với HTTP Basic mặc định, request nhận `401 Unauthorized`:
+When the username exists but the password is wrong, the provider fails to authenticate the credentials. With default HTTP Basic, the request receives `401 Unauthorized`:
 
 ```java
 @Test
@@ -242,7 +242,7 @@ void wrongPasswordIsRejected() throws Exception {
 }
 ```
 
-Khi username không tồn tại, `UserDetailsService` không tải được tài khoản phù hợp và provider cũng từ chối:
+When the username does not exist, `UserDetailsService` cannot load a matching account and the provider also rejects it:
 
 ```java
 @Test
@@ -253,13 +253,13 @@ void unknownUsernameIsRejected() throws Exception {
 }
 ```
 
-Cả hai trường hợp thường có cùng mã `401`. Ứng dụng không nên tiết lộ ra ngoài liệu username tồn tại hay password sai; thông báo lỗi có thể được chuẩn hóa để tránh dò tìm tài khoản.
+Both cases typically return the same `401` status. An application should not disclose whether the username exists or the password is wrong; error messages can be standardized to prevent account enumeration.
 
-Ngoài hai trường hợp trên, cơ chế xác thực có thể từ chối người dùng bị khóa, bị vô hiệu hóa hoặc credentials hết hạn. Nếu ứng dụng có chính sách đó, bổ sung test tương ứng qua cùng filter/provider thực tế.
+Beyond these two cases, the authentication mechanism may reject locked users, disabled users, or expired credentials. If the application enforces such policies, add corresponding tests through the same real filter/provider.
 
-## 7. Không gửi credentials: request anonymous
+## 7. Sending No Credentials: Anonymous Request
 
-Để kiểm tra request không có thông tin xác thực, đừng gắn bất kỳ request post-processor nào tạo danh tính:
+To test a request without credentials, do not attach any request post-processor that creates an identity:
 
 ```java
 @Test
@@ -269,16 +269,16 @@ void missingCredentialsCannotReadPrivateProfile() throws Exception {
 }
 ```
 
-Ở đây request không có header `Authorization`, không có `user(...)` và không có context được test gắn sẵn. Vì `/api/profile` yêu cầu `authenticated()`, Spring Security xử lý request như anonymous và HTTP Basic entry point yêu cầu credentials.
+Here the request has no `Authorization` header, no `user(...)`, and no test-attached context. Because `/api/profile` requires `authenticated()`, Spring Security treats the request as anonymous and the HTTP Basic entry point requests credentials.
 
-Một số điểm cần lưu ý:
+A few points to keep in mind:
 
-- Request không gửi credentials khác với request gửi password sai. Trường hợp đầu không có authentication attempt từ Basic header; trường hợp sau có attempt nhưng thất bại.
-- Nếu test method gắn `@WithMockUser`, request có thể đã có context mặc định. Không dùng annotation đó trong test cần chứng minh hành vi khi thiếu credentials.
-- Nếu `MockMvc` được cấu hình `defaultRequest(...with(user(...)))`, request không có `.with(...)` vẫn có thể kế thừa fixture. Hãy dùng client không có default identity hoặc chủ động kiểm tra cấu hình test.
-- Endpoint `permitAll()` cho phép request không credentials. Điều đó không có nghĩa endpoint được bảo vệ đã chấp nhận anonymous.
+- A request sending no credentials differs from a request sending a wrong password. The former has no authentication attempt from a Basic header; the latter has an attempt that fails.
+- If a test method is annotated with `@WithMockUser`, the request may already have a default context. Do not use that annotation in tests meant to prove behavior when credentials are missing.
+- If `MockMvc` is configured with `defaultRequest(...with(user(...)))`, a request without `.with(...)` can still inherit that fixture. Use a client without a default identity or explicitly verify the test configuration.
+- A `permitAll()` endpoint allows requests without credentials. That does not mean protected endpoints accept anonymous access.
 
-Có thể kiểm tra endpoint công khai:
+You can test the public endpoint:
 
 ```java
 @Test
@@ -289,16 +289,16 @@ void publicEndpointDoesNotRequireCredentials() throws Exception {
 }
 ```
 
-Một chi tiết hữu ích: nếu endpoint `permitAll()` nhận request có header Basic sai, `BasicAuthenticationFilter` vẫn có thể thử xác thực header đó trước khi authorization xét `permitAll()`. Khi credentials được gửi nhưng không hợp lệ, request có thể bị trả `401`. Vì vậy, public endpoint không đồng nghĩa ứng dụng phải bỏ qua một header xác thực sai được client chủ động gửi.
+A useful detail: if a `permitAll()` endpoint receives a request with a bad Basic header, `BasicAuthenticationFilter` may still attempt to authenticate that header before authorization evaluates `permitAll()`. When credentials are sent but invalid, the request can receive `401`. Thus, a public endpoint does not mean the application ignores invalid authentication headers deliberately sent by a client.
 
-## 8. Phân biệt 401 với 403
+## 8. Distinguishing 401 from 403
 
-`401 Unauthorized` và `403 Forbidden` biểu thị hai giai đoạn khác nhau:
+`401 Unauthorized` and `403 Forbidden` represent two different stages:
 
-- `401`: request chưa được xác thực hoặc credentials bị từ chối; client cần cung cấp credentials hợp lệ.
-- `403`: request đã được xác thực nhưng không có authority cần thiết, hoặc bị một cơ chế bảo vệ khác từ chối.
+- `401`: the request has not been authenticated or credentials were rejected; the client must supply valid credentials.
+- `403`: the request has been authenticated but lacks the required authority, or was rejected by another protection mechanism.
 
-Ví dụ Alice gửi password đúng nhưng chỉ có role USER, nên không được truy cập `/api/admin`:
+For example, Alice sends the correct password but only has the USER role, so she cannot access `/api/admin`:
 
 ```java
 @Test
@@ -318,22 +318,22 @@ void adminCredentialsCanAccessAdminEndpoint() throws Exception {
 }
 ```
 
-Ma trận tổng hợp:
+Summary matrix:
 
-| Request | Credentials | Authentication | Authorization | Kết quả HTTP |
+| Request | Credentials | Authentication | Authorization | HTTP Result |
 | --- | --- | --- | --- | --- |
-| GET profile | Alice/password đúng | Thành công | `authenticated()` đạt | `200` |
-| GET profile | Alice/password sai | Thất bại | Chưa đến bước quyền | `401` |
-| GET profile | Username không tồn tại | Thất bại | Chưa đến bước quyền | `401` |
-| GET profile | Không gửi header | Anonymous | Không đạt `authenticated()` | `401` |
-| GET admin | Alice/password đúng | Thành công | Thiếu `ROLE_ADMIN` | `403` |
-| GET admin | Root/password đúng | Thành công | Có `ROLE_ADMIN` | `200` |
+| GET profile | Alice/correct password | Succeeded | `authenticated()` satisfied | `200` |
+| GET profile | Alice/wrong password | Failed | Did not reach authorization | `401` |
+| GET profile | Non-existent username | Failed | Did not reach authorization | `401` |
+| GET profile | No header sent | Anonymous | Failed `authenticated()` | `401` |
+| GET admin | Alice/correct password | Succeeded | Missing `ROLE_ADMIN` | `403` |
+| GET admin | Root/correct password | Succeeded | Has `ROLE_ADMIN` | `200` |
 
-Không suy ra rằng mọi `403` đều do thiếu role. CSRF filter, method security hoặc logic nghiệp vụ như kiểm tra tenant/ownership cũng có thể từ chối request.
+Do not assume every `403` is caused by a missing role. The CSRF filter, method security, or business logic such as tenant/ownership checks can also reject a request.
 
-## 9. Kiểm tra header WWW-Authenticate và nội dung lỗi
+## 9. Verifying the WWW-Authenticate Header and Error Content
 
-Với HTTP Basic entry point mặc định, phản hồi yêu cầu xác thực thường có header `WWW-Authenticate` để client biết cơ chế cần dùng. Có thể kiểm tra header này nếu đó là hợp đồng của API:
+With the default HTTP Basic entry point, an authentication challenge response usually includes the `WWW-Authenticate` header so the client knows which scheme to use. You can assert this header if it is part of the API contract:
 
 ```java
 import static org.hamcrest.Matchers.startsWith;
@@ -350,15 +350,15 @@ void missingCredentialsReturnsBasicChallenge() throws Exception {
 }
 ```
 
-Body lỗi có thể rỗng hoặc theo định dạng do ứng dụng tùy chỉnh. Đừng gắn chặt test vào chuỗi lỗi nội bộ của provider nếu API không cam kết nội dung đó. Thường nên kiểm tra status, challenge header và các trường lỗi công khai mà API thực sự cam kết.
+The error body may be empty or follow an application-defined format. Do not tightly couple tests to internal provider error strings if the API does not guarantee that content. Usually you should assert the status, challenge header, and public error fields that the API actually commits to.
 
-Nếu ứng dụng có `AuthenticationEntryPoint` riêng, header và body có thể khác. Khi đó, cập nhật test theo entry point đã cấu hình thay vì kỳ vọng mặc định HTTP Basic.
+If the application defines a custom `AuthenticationEntryPoint`, the headers and body may differ. In that case, update tests to match the configured entry point rather than default HTTP Basic expectations.
 
-## 10. POST và CSRF: tránh nhầm lỗi bảo vệ request với lỗi credentials
+## 10. POST and CSRF: Avoiding Confusion Between Request Protection and Credential Errors
 
-HTTP Basic và CSRF là hai cơ chế khác nhau. Nếu ứng dụng bật CSRF mặc định, request thay đổi trạng thái như POST/PUT/PATCH/DELETE có thể bị từ chối trước khi ta quan sát được kết quả authorization mà mình muốn kiểm tra.
+HTTP Basic and CSRF are two separate mechanisms. If the application enables default CSRF protection, state-changing requests such as POST/PUT/PATCH/DELETE may be rejected before you can observe the authorization result you intended to test.
 
-Khi mục tiêu là kiểm tra credentials và quyền trên POST, thêm CSRF token hợp lệ:
+When the goal is to test credentials and permissions on a POST request, add a valid CSRF token:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -377,22 +377,22 @@ void validBasicCredentialsAndCsrfCanReachProtectedPost()
 }
 ```
 
-Đoạn trên giả định ứng dụng có endpoint POST được cấu hình yêu cầu quyền phù hợp và trả `201 Created`. Tách riêng các ca:
+The snippet above assumes the application has a POST endpoint configured with the appropriate permission requirements and returning `201 Created`. Keep these cases separate:
 
-| Credentials | CSRF | Mục tiêu/kết quả |
+| Credentials | CSRF | Goal/Result |
 | --- | --- | --- |
-| Hợp lệ, đủ quyền | Hợp lệ | Xác nhận request có thể được phép |
-| Hợp lệ, đủ quyền | Thiếu/sai | Xác nhận CSRF từ chối |
-| Hợp lệ, thiếu quyền | Hợp lệ | Xác nhận authorization từ chối |
-| Sai hoặc thiếu | Hợp lệ | Xác nhận authentication failure |
+| Valid, sufficient permissions | Valid | Verify request can be permitted |
+| Valid, sufficient permissions | Missing/invalid | Verify CSRF rejects it |
+| Valid, insufficient permissions | Valid | Verify authorization rejects it |
+| Invalid or missing | Valid | Verify authentication failure |
 
-Không kết luận password sai chỉ từ một response `403` của POST thiếu CSRF. Với HTTP Basic, lỗi credentials thường dẫn đến `401`; với CSRF, request có thể bị chặn bằng `403`.
+Do not conclude that a password is wrong solely from a `403` response on a POST missing CSRF. With HTTP Basic, credential errors typically lead to `401`; with CSRF, requests can be blocked with `403`.
 
-## 11. Đối chiếu với form login
+## 11. Contrasting with Form Login
 
-Form login cũng xử lý username/password, nhưng cách gửi dữ liệu và phản hồi mặc định khác HTTP Basic. Form login thường nhận POST tới `/login` với các tham số `username` và `password`. Khi thành công, success handler mặc định thường redirect; khi thất bại, failure handler mặc định cũng redirect về trang login với tham số lỗi.
+Form login also processes username/password, but how data is sent and the default responses differ from HTTP Basic. Form login typically accepts a POST to `/login` with `username` and `password` parameters. On success, the default success handler usually redirects; on failure, the default failure handler also redirects back to the login page with an error parameter.
 
-Cấu hình form login là một lựa chọn riêng trong filter chain:
+Configuring form login is a separate option in the filter chain:
 
 ```java
 @Bean
@@ -406,7 +406,7 @@ SecurityFilterChain formLoginChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Test login thành công qua form:
+Testing successful login via form:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -437,63 +437,63 @@ void formLoginWithCorrectCredentialsCreatesUsableSession()
 }
 ```
 
-Test này kiểm tra credentials qua form login filter, sau đó gửi lại cùng session để chứng minh context được khôi phục. Với MockMvc, session không tự được duy trì như trình duyệt; cần lấy và gắn lại `MockHttpSession`.
+This test verifies credentials through the form login filter, then sends the same session again to prove the context is restored. With MockMvc, sessions are not automatically persisted like in a browser; you must retrieve and reattach the `MockHttpSession`.
 
-Với credentials sai hoặc thiếu ở form login, phản hồi mặc định thường là redirect tới trang login (ví dụ `302` với `?error`) thay vì `401` như HTTP Basic. Nếu ứng dụng dùng success/failure handler tùy chỉnh, kiểm tra response theo hợp đồng đã cấu hình.
+With wrong or missing credentials in form login, the default response is usually a redirect to the login page (for example `302` with `?error`) instead of `401` like HTTP Basic. If the application uses custom success/failure handlers, verify responses according to the configured contract.
 
-| Cơ chế | Dữ liệu request | Sai credentials thường trả | Thành công thường trả |
+| Mechanism | Request Data | Wrong Credentials Typically Return | Success Typically Returns |
 | --- | --- | --- | --- |
-| HTTP Basic | Header `Authorization` | `401` | Tiếp tục endpoint, thường `200` |
-| Form login | POST `/login`, fields username/password | Redirect `302` tới login error | Redirect `302`, session có thể lưu context |
+| HTTP Basic | `Authorization` header | `401` | Proceeds to endpoint, usually `200` |
+| Form login | POST `/login`, username/password fields | Redirect `302` to login error | Redirect `302`, session may store context |
 
-Không dùng test HTTP Basic để kết luận form login hoạt động, hoặc ngược lại. Mỗi cơ chế có filter và entry point/handler riêng.
+Do not use HTTP Basic tests to conclude form login works, or vice versa. Each mechanism has its own filter and entry point/handler.
 
-## 12. Vì sao không dùng @WithMockUser trong test credentials?
+## 12. Why Not Use @WithMockUser in Credential Tests?
 
-`@WithMockUser` tạo sẵn authentication cho test method/class. Nó phù hợp để kiểm tra authorization hoặc logic controller với một principal đã xác thực, nhưng nó bỏ qua việc gửi password qua HTTP.
+`@WithMockUser` creates a pre-built authentication for a test method/class. It is suitable for testing authorization or controller logic with an authenticated principal, but it bypasses sending passwords over HTTP.
 
-Tương tự:
+Similarly:
 
-- `.with(user("alice"))` gắn principal giả lập vào request.
-- `.with(authentication(auth))` gắn authentication do test tạo.
-- `.with(jwt())` chuẩn bị JWT authentication giả lập.
-- `@WithUserDetails` tải principal từ `UserDetailsService`, nhưng không thực hiện password matching qua login filter.
+- `.with(user("alice"))` attaches a mock principal to the request.
+- `.with(authentication(auth))` attaches a test-created authentication.
+- `.with(jwt())` prepares a mocked JWT authentication.
+- `@WithUserDetails` loads a principal from `UserDetailsService`, but does not perform password matching through the login filter.
 
-Các công cụ đó không sai; chúng chỉ trả lời câu hỏi khác. Dùng chúng cho test authorization, và dùng `.with(httpBasic(...))` hoặc POST form login để kiểm tra đường xác thực username/password.
+Those tools are not wrong; they simply answer a different question. Use them for authorization tests, and use `.with(httpBasic(...))` or POST form login to test the username/password authentication path.
 
-Một nguyên tắc đơn giản: **test đang chứng minh cơ chế xác thực thì không cấp sẵn kết quả xác thực cho chính request đó**.
+A simple rule: **a test proving an authentication mechanism must not pre-supply the authentication result to that very request**.
 
-## 13. Các lỗi thường gặp và cách đọc kết quả
+## 13. Common Mistakes and How to Interpret Results
 
-### Chỉ kiểm tra credentials đúng
+### Testing Only Valid Credentials
 
-Nếu chỉ có test thành công, ta chưa biết filter chain từ chối password sai hoặc request thiếu credentials. Bổ sung negative cases cho password sai, username không tồn tại và request không header.
+If you only have passing tests, you do not yet know whether the filter chain rejects wrong passwords or requests lacking credentials. Add negative cases for wrong passwords, non-existent usernames, and requests without headers.
 
-### Dùng mock user trong test HTTP Basic
+### Using Mock Users in HTTP Basic Tests
 
-Nếu gắn `@WithMockUser` hoặc `.with(user(...))` vào test có mục tiêu xác minh HTTP Basic, test có thể thành công mà Basic filter/provider không cần xử lý password. Loại bỏ fixture đó khỏi nhóm test authentication.
+If you attach `@WithMockUser` or `.with(user(...))` to a test meant to verify HTTP Basic, the test can pass without the Basic filter/provider ever processing a password. Remove those fixtures from authentication test groups.
 
-### Tắt filter chain
+### Disabling the Filter Chain
 
-`addFilters = false` hoặc gọi trực tiếp controller khiến test không đi qua HTTP Basic filter. Bảo đảm MockMvc dùng security filter chain của application context.
+`addFilters = false` or calling the controller directly prevents the test from going through the HTTP Basic filter. Ensure MockMvc uses the application context's security filter chain.
 
-### Nhầm 401 và 403
+### Confusing 401 and 403
 
-`401` thường liên quan credentials thiếu/sai hoặc request chưa xác thực. `403` thường là đã xác thực nhưng thiếu quyền, hoặc bị CSRF/logic nghiệp vụ từ chối. Xác định filter/tầng tạo response trước khi sửa test.
+`401` usually relates to missing/wrong credentials or an unauthenticated request. `403` usually means authenticated but lacking permissions, or rejected by CSRF/business logic. Identify which filter/layer produced the response before changing the test.
 
-### Quên CSRF ở POST form login
+### Forgetting CSRF on Form Login POST
 
-Nếu CSRF đang bật, POST login cũng cần token. Thiếu token có thể dẫn đến `403` trước khi kiểm tra username/password. Dùng `.with(csrf())` để cô lập kết quả credentials.
+If CSRF is enabled, the login POST also requires a token. Missing the token can lead to `403` before checking username/password. Use `.with(csrf())` to isolate the credentials outcome.
 
-### Chỉ nhìn body controller
+### Looking Only at the Controller Body
 
-Body chứa username chứng minh controller nhận principal trong request đó. Để chứng minh password được kiểm tra, phải gửi credentials qua cơ chế HTTP và có negative test cho credentials sai.
+A body containing the username proves the controller received a principal in that request. To prove the password was checked, credentials must be sent through the HTTP mechanism with negative tests for invalid credentials.
 
-## 14. Ranh giới với WebTestClient và Reactive
+## 14. Boundary with WebTestClient and Reactive
 
-Các ví dụ HTTP Basic ở trên dùng Servlet stack và `MockMvc`. Với WebFlux, kiểm thử qua `WebTestClient` và cấu hình Reactive Security. Nếu mục tiêu là kiểm tra credentials thực, request cần gửi thông tin xác thực qua cơ chế Reactive mà ứng dụng cấu hình; không dùng `mutateWith(mockUser(...))` để kết luận password đã được xác minh.
+The HTTP Basic examples above use the Servlet stack and `MockMvc`. For WebFlux, test via `WebTestClient` and Reactive Security configuration. If the goal is to verify real credentials, requests must send credentials through the Reactive mechanism configured by the application; do not use `mutateWith(mockUser(...))` to conclude a password was verified.
 
-Ví dụ dưới đây chỉ minh họa hình thức gửi Basic header từ WebTestClient; ứng dụng phải có WebFlux Security chain bật HTTP Basic và provider tương ứng:
+The example below only illustrates the form of sending a Basic header from `WebTestClient`; the application must have a WebFlux Security chain enabling HTTP Basic and the corresponding provider:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -511,27 +511,27 @@ webTestClient.get()
     .expectBody(String.class).isEqualTo("hello-alice");
 ```
 
-Thêm các request tương tự với password sai và không có header để kiểm tra hai trường hợp bị từ chối. Với Reactive Resource Server JWT, gửi Bearer token qua filter chain nếu muốn kiểm tra decoder; `mockJwt()` chỉ phù hợp để kiểm tra controller/authorization sau khi authentication đã được giả lập.
+Add similar requests with a wrong password and with no header to verify both rejection cases. With Reactive Resource Server JWT, send a Bearer token through the filter chain if you want to verify the decoder; `mockJwt()` is only suitable for testing controller/authorization behavior after authentication has been mocked.
 
-## 15. Bài tập: lập ma trận thông tin xác thực
+## 15. Exercise: Building a Credentials Matrix
 
-Giả sử API có ba endpoint:
+Suppose an API has three endpoints:
 
 - `GET /api/public`: `permitAll()`.
 - `GET /api/profile`: `authenticated()`.
 - `GET /api/admin`: `hasRole("ADMIN")`.
 
-Người dùng Alice có role USER và Root có role ADMIN. Hãy viết test cho các trường hợp:
+User Alice has role USER and Root has role ADMIN. Write tests for the following cases:
 
-1. Alice/password đúng truy cập profile: được phép.
-2. Alice/password sai truy cập profile: `401`.
-3. Username không tồn tại truy cập profile: `401`.
-4. Request không gửi Authorization header truy cập profile: `401`.
-5. Alice/password đúng truy cập admin: `403`.
-6. Root/password đúng truy cập admin: được phép.
-7. Request không credentials truy cập public: được phép.
-8. Request public gửi header Basic với password sai: quan sát hành vi của Basic filter và giải thích vì sao header xác thực sai có thể vẫn bị từ chối.
-9. Thêm POST endpoint, tách ca CSRF thiếu/sai khỏi ca credentials và quyền không hợp lệ.
-10. Nếu ứng dụng dùng form login, viết bộ test tương ứng và so sánh redirect của failure handler với challenge của HTTP Basic.
+1. Alice/correct password accesses profile: permitted.
+2. Alice/wrong password accesses profile: `401`.
+3. Non-existent username accesses profile: `401`.
+4. Request without Authorization header accesses profile: `401`.
+5. Alice/correct password accesses admin: `403`.
+6. Root/correct password accesses admin: permitted.
+7. Request without credentials accesses public: permitted.
+8. Request to public sending a Basic header with a wrong password: observe the Basic filter's behavior and explain why an invalid authentication header can still be rejected.
+9. Add a POST endpoint, separating missing/invalid CSRF cases from invalid credentials and insufficient permission cases.
+10. If the application uses form login, write the corresponding test suite and compare the failure handler redirect against the HTTP Basic challenge.
 
-Khi hoàn thành, mỗi test phải nêu rõ **request đã gửi credentials gì**, **filter nào xử lý**, **authentication thành công hay thất bại**, **authority có đủ không**, và **thành phần nào tạo response**. Nhờ đó, các ca thông tin đúng, sai và không có thông tin xác thực sẽ kiểm chứng đúng hành vi đăng nhập HTTP của ứng dụng.
+When finished, each test must clearly state **what credentials the request sent**, **which filter handled it**, **whether authentication succeeded or failed**, **whether authorities were sufficient**, and **which component produced the response**. That way, valid, invalid, and missing credential cases accurately verify the application's HTTP login behavior.

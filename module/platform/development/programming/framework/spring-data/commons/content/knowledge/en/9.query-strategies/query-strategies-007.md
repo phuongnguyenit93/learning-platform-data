@@ -1,20 +1,20 @@
-# Bind theo tên, theo vị trí và annotation `@Param`
+# Named Binding, Positional Binding, and the `@Param` Annotation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một query method có thể nhận nhiều tham số Java, trong khi câu truy vấn dùng tên hoặc số thứ tự để đánh dấu chỗ cần điền giá trị. Parameter binding là bước liên kết hai phía này. Nếu liên kết sai, ứng dụng có thể báo lỗi hoặc trả về dữ liệu sai dù câu truy vấn vẫn hợp lệ.
+A query method can accept multiple Java parameters, while the query uses names or position numbers to mark where values should be filled in. Parameter binding is the step that links these two sides. If the link is wrong, the application can throw an error or return wrong data even when the query itself is valid.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt binding của derived query với placeholder trong truy vấn khai báo.
-- Đọc và viết truy vấn bind theo tên hoặc theo vị trí.
-- Dùng đúng `org.springframework.data.repository.query.Param` và giải thích giới hạn của annotation này.
-- Nhận diện khác biệt cú pháp giữa các module Spring Data.
-- Xử lý có chủ đích các trường hợp `null`, collection, `LIKE`, phân trang và sắp xếp.
+- Distinguish derived query binding from placeholders in declared queries.
+- Read and write queries using named or positional binding.
+- Use `org.springframework.data.repository.query.Param` correctly and explain its limits.
+- Recognize syntax differences across Spring Data modules.
+- Handle `null`, collections, `LIKE`, pagination, and sorting intentionally.
 
-## 1. Binding nối giá trị Java với tham số truy vấn
+## 1. Binding Connects Java Values to Query Parameters
 
-Giả sử domain `Customer` có các thuộc tính:
+Assume the `Customer` domain model has these properties:
 
 ```text
 Customer
@@ -26,39 +26,39 @@ Customer
 └── createdAt: Instant
 ```
 
-Ứng dụng muốn tìm khách hàng thuộc một tenant và có email cụ thể:
+The application wants to find customers belonging to a tenant with a specific email:
 
 ```text
-Lời gọi Java
+Java call
     tenantId = "tenant-a"
     email    = "an@example.com"
             │
             ▼
-Câu truy vấn có hai chỗ nhận giá trị
+Query with two value slots
     tenantId = :tenantId
     email    = :email
             │
             ▼
-Bộ máy truy vấn nhận câu truy vấn và các giá trị đã bind
+Query engine receives the query and bound values
 ```
 
-Các giá trị phải đi vào đúng chỗ. Nếu `tenantId` và `email` đều có kiểu `String`, trình biên dịch không thể phát hiện việc đảo nhầm ý nghĩa của chúng.
+Values must go into the right slots. If `tenantId` and `email` are both `String`, the compiler cannot catch accidentally swapping their meanings.
 
-Trong Spring Data, cần tách ba phần:
+In Spring Data, separate three parts:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 | --- | --- | --- |
-| Chữ ký phương thức Java | `search(String tenantId, String email)` | Khai báo những đầu vào phương thức nhận |
-| Biểu thức truy vấn | `c.tenantId = :tenantId` | Mô tả điều kiện và vị trí nhận giá trị |
-| Metadata binding | `@Param("tenantId")` | Liên kết tham số Java với tên trong truy vấn, khi store hỗ trợ |
+| Java method signature | `search(String tenantId, String email)` | Declares the inputs the method accepts |
+| Query expression | `c.tenantId = :tenantId` | Describes the condition and value slot |
+| Binding metadata | `@Param("tenantId")` | Links a Java parameter to a name in the query, when supported by the store |
 
-Spring Data Commons cung cấp abstraction và metadata về tham số repository. Việc đọc ngôn ngữ truy vấn, hiểu placeholder và đưa giá trị xuống backend do module lưu trữ cùng công nghệ truy cập dữ liệu tương ứng thực hiện.
+Spring Data Commons provides the abstractions and repository parameter metadata. Reading the query language, understanding placeholders, and sending values down to the backend are handled by the store module and the corresponding data access technology.
 
-Vì vậy, không có quy tắc chung rằng mọi repository Spring Data đều dùng cùng một ký hiệu placeholder hoặc cùng một số bắt đầu.
+Therefore, there is no universal rule that every Spring Data repository uses the same placeholder symbol or starting index.
 
-## 2. Derived query không phải truy vấn có placeholder viết tay
+## 2. Derived Queries Do Not Have Hand-Written Placeholders
 
-Với derived query, bạn mô tả điều kiện bằng tên phương thức:
+With a derived query, you describe conditions through the method name:
 
 ```java
 interface CustomerRepository extends Repository<Customer, Long> {
@@ -68,24 +68,24 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ cần import `java.util.List` và `org.springframework.data.repository.Repository`, cùng một domain `Customer` đã được mapping theo store. Nó giả định store hỗ trợ derived query tương ứng.
+This example requires importing `java.util.List` and `org.springframework.data.repository.Repository`, plus a `Customer` domain mapped for the store. It assumes the store supports the corresponding derived query.
 
-Ở đây, bạn không viết `:tenantId`, `?1` hay `?0`. Store phân tích tên phương thức và ghép các giá trị bindable với các phần điều kiện theo hợp đồng của derived query.
+Here, you do not write `:tenantId`, `?1`, or `?0`. The store parses the method name and pairs bindable values with condition segments according to the derived query contract.
 
-Trong ví dụ, giá trị bindable đầu tiên phục vụ điều kiện `TenantId`; giá trị tiếp theo phục vụ `Email`. Đổi tên biến Java không tự đổi thứ tự điều kiện trong tên phương thức.
+In the example, the first bindable value serves the `TenantId` condition; the next value serves `Email`. Renaming Java variables does not reorder the conditions in the method name.
 
 ```java
-// Chữ ký gây hiểu nhầm: tên biến không khớp vai trò theo thứ tự điều kiện.
+// Misleading signature: variable names do not match roles in condition order.
 List<Customer> findByTenantIdAndEmail(String email, String tenantId);
 ```
 
-Đây không phải cách yêu cầu Spring Data ghép email trước rồi tự tìm lại tenant theo tên biến. Với dạng derived query này, bạn phải giữ thứ tự tham số phù hợp với thứ tự các phần điều kiện. Thêm `@Param` không biến nó thành một truy vấn khai báo có named parameter.
+This is not a way to ask Spring Data to match email first and then match tenant by variable name. With this derived query form, keep parameter order aligned with the order of condition segments. Adding `@Param` does not turn it into a declared query with named parameters.
 
-Khi cần kiểm soát rõ tên placeholder, hãy dùng một cơ chế declared query mà store hỗ trợ, thay vì dựa vào cách đặt tên biến của derived query.
+When you need explicit control over placeholder names, use a declared query mechanism supported by the store rather than relying on derived query variable naming.
 
-## 3. Bind theo tên với `@Param`
+## 3. Named Binding with `@Param`
 
-### 3.1. Ví dụ riêng cho Spring Data JPA
+### 3.1. Spring Data JPA-Specific Example
 
 ```java
 import java.util.List;
@@ -107,42 +107,42 @@ interface JpaCustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Đây là truy vấn JPQL, giả định entity có tên `Customer` và các thuộc tính `tenantId`, `email`. Ví dụ cần môi trường JPA được cấu hình đầy đủ; nó không phải truy vấn chung có thể đưa nguyên sang MongoDB.
+This is a JPQL query, assuming an entity named `Customer` with properties `tenantId` and `email`. The example requires a fully configured JPA environment; it is not a generic query that can be copied verbatim to MongoDB.
 
-Bảng ánh xạ cho lời gọi:
+Mapping table for the call:
 
 ```java
 repository.search("tenant-a", "an@example.com");
 ```
 
-| Tham số Java | Metadata | Placeholder JPQL | Giá trị |
+| Java Parameter | Metadata | JPQL Placeholder | Value |
 | --- | --- | --- | --- |
 | `tenantId` | `@Param("tenantId")` | `:tenantId` | `"tenant-a"` |
 | `email` | `@Param("email")` | `:email` | `"an@example.com"` |
 
-Giá trị trong `@Param` không chứa dấu `:`. Dấu `:` thuộc cú pháp placeholder của JPQL; tên liên kết là `tenantId` hoặc `email`.
+The value inside `@Param` does not include the `:` prefix. The `:` belongs to JPQL placeholder syntax; the binding name is `tenantId` or `email`.
 
-### 3.2. Tên annotation phải khớp tên placeholder
+### 3.2. Annotation Name Must Match Placeholder Name
 
-Ví dụ lỗi:
+Broken example:
 
 ```java
 @Query("select c from Customer c where c.email = :email")
 List<Customer> search(@Param("mail") String email);
 ```
 
-Câu truy vấn yêu cầu tên `email`, trong khi annotation cung cấp tên `mail`. Việc biến Java vẫn có tên `email` không làm cho annotation sai trở nên đúng.
+The query expects the name `email`, whereas the annotation supplies `mail`. Having the Java variable still named `email` does not make the mismatched annotation correct.
 
-Cách sửa là thống nhất tên:
+The fix is to make the names match:
 
 ```java
 @Query("select c from Customer c where c.email = :email")
 List<Customer> search(@Param("email") String email);
 ```
 
-Hãy coi tên placeholder là một phần của hợp đồng phương thức và kiểm tra chính tả nhất quán, kể cả chữ hoa và chữ thường.
+Treat placeholder names as part of the method contract and verify spelling consistently, including letter case.
 
-### 3.3. Một giá trị có thể xuất hiện ở nhiều vị trí trong truy vấn
+### 3.3. One Value Can Appear in Multiple Positions in a Query
 
 ```java
 @Query("""
@@ -155,43 +155,43 @@ List<Customer> searchByEmailOrLastName(
         @Param("term") String term);
 ```
 
-Hai lần xuất hiện của `:term` nhận cùng một giá trị. Không cần khai báo hai tham số Java cho cùng một đầu vào chỉ vì placeholder được sử dụng hai lần.
+Both occurrences of `:term` receive the same value. You do not need to declare two Java parameters for a single input just because the placeholder appears twice.
 
-Điều kiện tenant bao ngoài nhóm `Or`, nên cả nhánh email lẫn nhánh họ đều bị giới hạn trong cùng tenant. Binding đúng không thể thay thế việc viết đúng cấu trúc điều kiện.
+The tenant condition wraps the `Or` group, so both the email branch and the last-name branch are scoped to the same tenant. Correct binding cannot replace writing the right condition structure.
 
-## 4. Annotation `@Param` thực sự làm gì?
+## 4. What Does the `@Param` Annotation Actually Do?
 
-Package cần dùng cho tham số repository là:
+The package to use for repository parameters is:
 
 ```java
 import org.springframework.data.repository.query.Param;
 ```
 
-`@Param` cung cấp tên cho một tham số phương thức để cơ chế truy vấn có thể liên kết tên đó với named parameter, khi module lưu trữ và loại truy vấn hỗ trợ.
+`@Param` gives a name to a method parameter so the query mechanism can link that name to a named parameter, when supported by the store module and query type.
 
-Nó không tự thực hiện các công việc sau:
+It does not automatically do any of the following:
 
-- Tạo ra câu truy vấn khi chưa có một cơ chế query method phù hợp.
-- Chuyển JPQL thành SQL hoặc đổi cú pháp MongoDB thành JPQL.
-- Xác thực tenant, kiểm tra quyền hoặc kiểm tra định dạng email.
-- Chọn tên bảng, tên cột, tên thuộc tính hoặc chiều sắp xếp từ một giá trị đầu vào.
-- Biến `null` thành điều kiện tùy chọn hay tự quyết định cách xử lý collection rỗng.
+- Create a query when no suitable query method mechanism is present.
+- Convert JPQL to SQL or MongoDB syntax to JPQL.
+- Validate the tenant, check permissions, or validate email format.
+- Pick a table name, column name, property name, or sort direction from an input value.
+- Turn `null` into an optional filter or decide how to handle empty collections.
 
-Đặc biệt, đừng nhầm các annotation có tên gần giống:
+In particular, do not confuse similarly named annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `org.springframework.data.repository.query.Param` | Đặt tên cho tham số repository phục vụ binding |
-| `org.springframework.web.bind.annotation.RequestParam` | Nhận tham số từ HTTP request ở tầng web |
-| `org.springframework.web.bind.annotation.PathVariable` | Nhận giá trị từ đường dẫn HTTP |
+| `org.springframework.data.repository.query.Param` | Names a repository parameter for binding |
+| `org.springframework.web.bind.annotation.RequestParam` | Extracts an HTTP request parameter in the web layer |
+| `org.springframework.web.bind.annotation.PathVariable` | Extracts a value from the HTTP URL path |
 
-Một tham số HTTP có tên `email` không tự tạo ra metadata binding cho tham số repository. Controller, service và repository là các hợp đồng khác nhau; giá trị phải được truyền qua các tầng có chủ đích.
+An HTTP parameter named `email` does not automatically generate binding metadata for a repository parameter. Controllers, services, and repositories are separate contracts; values must be passed deliberately across layers.
 
-## 5. Bind theo vị trí
+## 5. Positional Binding
 
-### 5.1. JPA dùng các vị trí như `?1`, `?2`
+### 5.1. JPA Uses Positions Such as `?1`, `?2`
 
-Ví dụ riêng cho Spring Data JPA:
+Spring Data JPA-specific example:
 
 ```java
 @Query("""
@@ -202,28 +202,28 @@ Ví dụ riêng cho Spring Data JPA:
 List<Customer> search(String tenantId, String email);
 ```
 
-Trong JPQL, positional parameter bắt đầu từ `1`:
+In JPQL, positional parameters start at `1`:
 
 ```text
-?1 ← giá trị bindable thứ nhất: tenantId
-?2 ← giá trị bindable thứ hai: email
+?1 ← first bindable value: tenantId
+?2 ← second bindable value: email
 ```
 
-Không cần `@Param` để đặt tên cho các vị trí trên. Annotation đặt tên cũng không phải công cụ để hoán đổi ý nghĩa của `?1` và `?2`.
+`@Param` is not needed to name these positions. Nor is a naming annotation a tool for swapping the meanings of `?1` and `?2`.
 
-Nếu bạn đổi chữ ký thành:
+If you change the signature to:
 
 ```java
 List<Customer> search(String email, String tenantId);
 ```
 
-thì phải kiểm tra và cập nhật các vị trí trong câu truy vấn, đồng thời cập nhật nơi gọi. Nếu giữ nguyên câu truy vấn, giá trị email sẽ đi vào điều kiện tenant và ngược lại.
+then you must inspect and update the positions in the query as well as update call sites. If the query stays unchanged, the email value goes into the tenant condition and vice versa.
 
-Một query method có thể tiếp tục biên dịch sau thay đổi sai này, vì hai tham số cùng kiểu `String`. Đây là rủi ro về ngữ nghĩa, không phải lỗi kiểu Java.
+A query method can continue to compile after this mistaken change because both parameters have type `String`. This is a semantic risk, not a Java type error.
 
-### 5.2. MongoDB dùng các placeholder như `?0`, `?1`
+### 5.2. MongoDB Uses Placeholders Such as `?0`, `?1`
 
-Ví dụ riêng cho Spring Data MongoDB:
+Spring Data MongoDB-specific example:
 
 ```java
 import java.util.List;
@@ -238,47 +238,47 @@ interface MongoCustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Trong cú pháp truy vấn này:
+In this query syntax:
 
 ```text
-?0 ← giá trị bindable thứ nhất: tenantId
-?1 ← giá trị bindable thứ hai: email
+?0 ← first bindable value: tenantId
+?1 ← second bindable value: email
 ```
 
-Import `@Query` ở đây thuộc module MongoDB. Nó khác với `org.springframework.data.jpa.repository.Query` dù tên đơn giản của annotation giống nhau.
+The `@Query` import here belongs to the MongoDB module. It differs from `org.springframework.data.jpa.repository.Query` even though the simple annotation name is identical.
 
-Không đưa quy tắc `?0` sang JPQL. Cũng không đổi các placeholder MongoDB thành `:tenantId` chỉ bằng cách thêm `@Param` rồi kỳ vọng cú pháp named parameter của JPA sẽ hoạt động.
+Do not carry the `?0` rule over to JPQL. Nor change MongoDB placeholders to `:tenantId` merely by adding `@Param` and expecting JPA's named parameter syntax to work.
 
-### 5.3. Bảng đối chiếu phạm vi
+### 5.3. Scope Comparison Table
 
-| Ngữ cảnh | Cách biểu đạt đầu vào trong ví dụ | Điểm cần nhớ |
+| Context | How Inputs Are Expressed in Examples | Key Point to Remember |
 | --- | --- | --- |
-| Derived query | Tên như `findByTenantIdAndEmail` | Điều kiện được suy diễn; không có placeholder viết tay |
-| JPA JPQL, theo tên | `:tenantId`, `:email` | Có thể liên kết qua `@Param` |
-| JPA JPQL, theo vị trí | `?1`, `?2` | Đánh số bắt đầu từ `1` |
-| MongoDB `@Query` trong ví dụ | `?0`, `?1` | Đánh số bắt đầu từ `0` |
-| Native SQL hoặc store khác | Phụ thuộc module, provider và loại truy vấn | Phải xác nhận đúng cú pháp và mức hỗ trợ |
+| Derived query | Name like `findByTenantIdAndEmail` | Conditions are derived; no hand-written placeholders |
+| JPA JPQL, named | `:tenantId`, `:email` | Can be linked via `@Param` |
+| JPA JPQL, positional | `?1`, `?2` | Numbering starts at `1` |
+| MongoDB `@Query` in example | `?0`, `?1` | Numbering starts at `0` |
+| Native SQL or other stores | Depends on module, provider, and query type | Must confirm exact syntax and level of support |
 
-Ngay trong JPA, không nên suy rộng mọi khả năng của named parameter trong JPQL sang native SQL trên mọi provider. Native query còn phụ thuộc provider và database; tính hỗ trợ không chỉ do Commons quyết định.
+Even within JPA, do not extrapolate all JPQL named-parameter capabilities to native SQL across every provider. Native queries also depend on the provider and database; support is not determined by Commons alone.
 
-## 6. So sánh binding theo tên và theo vị trí
+## 6. Comparing Named Binding and Positional Binding
 
-| Tiêu chí | Theo tên | Theo vị trí |
+| Criterion | Named | Positional |
 | --- | --- | --- |
-| Liên kết chính | Tên placeholder và metadata tên tham số | Số thứ tự của tham số bindable |
-| Khả năng đọc | Dễ thấy ý nghĩa với nhiều tham số | Ngắn với truy vấn ít tham số |
-| Đổi thứ tự khai báo Java | Có thể giữ nguyên truy vấn nếu liên kết tên vẫn đúng | Phải rà soát lại các vị trí |
-| Đổi tên placeholder | Phải đổi metadata liên kết tương ứng | Không có tên placeholder để đổi |
-| Rủi ro thường gặp | Lệch tên, sai annotation, mất metadata tên | Đảo thứ tự, nhầm chỉ số bắt đầu |
-| Khả năng áp dụng | Cần store và loại truy vấn hỗ trợ | Cú pháp và chỉ số cũng phụ thuộc store |
+| Primary link | Placeholder name and parameter name metadata | Ordinal index of bindable parameter |
+| Readability | Easier to see intent with many parameters | Concise for queries with few parameters |
+| Reordering Java declarations | Query can stay unchanged if name links remain right | Must re-check all positions |
+| Renaming placeholders | Must update matching binding metadata | No placeholder name to rename |
+| Common pitfalls | Name mismatch, wrong annotation, missing name metadata | Swapped order, wrong starting index |
+| Applicability | Requires store and query type support | Syntax and base index also depend on the store |
 
-Với truy vấn nhiều tham số cùng kiểu, named binding thường làm ý định rõ hơn. Tuy vậy, nó chỉ bảo vệ mối liên kết giữa tham số repository và truy vấn. Nếu nơi gọi truyền nhầm hai giá trị `String`, `@Param` không thể nhận ra đó là email được đưa vào biến tenant.
+For queries with many parameters of the same type, named binding usually makes intent clearer. Even so, it only guards the link between repository parameters and the query. If a call site swaps two `String` values, `@Param` cannot detect that an email was passed into the tenant variable.
 
-Nên chọn một phong cách thống nhất trong cùng một truy vấn. Không trộn `:email` với `?1` để giải quyết sự nhầm lẫn; nhiều cơ chế truy vấn không cho phép trộn, và cách viết đó cũng làm hợp đồng khó kiểm tra hơn.
+Pick one consistent style within a single query. Do not mix `:email` with `?1` to work around confusion; many query engines forbid mixing, and doing so makes the contract harder to verify.
 
-## 7. Khi nào có thể bỏ `@Param`?
+## 7. When Can `@Param` Be Omitted?
 
-Một số module, chẳng hạn Spring Data JPA, có thể liên kết named parameter bằng tên tham số Java khi metadata tên được giữ lại và cơ chế đó được hỗ trợ.
+Some modules, such as Spring Data JPA, can bind named parameters using Java parameter names when name metadata is retained and the mechanism is supported.
 
 ```java
 @Query("""
@@ -289,29 +289,29 @@ Một số module, chẳng hạn Spring Data JPA, có thể liên kết named pa
 List<Customer> search(String tenantId, String email);
 ```
 
-Để cách viết này có cơ sở, cần bảo đảm quá trình biên dịch lưu tên tham số, chẳng hạn sử dụng tùy chọn Java `-parameters`, và module đang dùng hỗ trợ phát hiện tên cho loại truy vấn đó.
+For this style to be sound, ensure compilation preserves parameter names—such as enabling Java's `-parameters` flag—and that the active module supports name discovery for that query type.
 
-Đừng dựa vào việc IDE hiển thị được tên biến để kết luận file bytecode triển khai cũng chứa metadata phù hợp. Cấu hình build ở máy cá nhân và môi trường triển khai có thể khác nhau.
+Do not rely on your IDE displaying variable names to conclude that the deployed bytecode contains the required metadata. Build settings on a personal machine and in deployment environments can differ.
 
-Có hai lựa chọn rõ ràng:
+There are two clear options:
 
-1. Dùng `@Param` để ghi trực tiếp tên binding tại chữ ký repository.
-2. Bỏ annotation khi nhóm phát triển đã quy định, duy trì và xác minh cơ chế lưu tên tham số trong build.
+1. Use `@Param` to state the binding name directly on the repository signature.
+2. Omit the annotation when the team has standardized, maintained, and verified parameter-name retention in the build.
 
-Khi dùng `@Param`, tên biến Java có thể đổi mà tên binding vẫn giữ nguyên:
+When using `@Param`, the Java variable name can change while the binding name stays the same:
 
 ```java
 @Query("select c from Customer c where c.email = :email")
 List<Customer> search(@Param("email") String normalizedEmail);
 ```
 
-Placeholder vẫn là `:email`; giá trị đến từ biến `normalizedEmail`. Đây có thể là lựa chọn hợp lý khi muốn tên biến thể hiện dữ liệu đã được xử lý ở tầng gọi. Annotation không tự chuẩn hóa giá trị đó.
+The placeholder stays `:email`; the value comes from `normalizedEmail`. This can be a reasonable choice when you want the variable name to reflect data already processed by the caller. The annotation does not normalize that value itself.
 
-## 8. Tham số đặc biệt không phải giá trị trong điều kiện
+## 8. Special Parameters Are Not Condition Values
 
-`Pageable` và `Sort` là những abstraction của Commons dùng để mô tả phân trang và thứ tự. Chúng không phải các giá trị nghiệp vụ để bind vào một điều kiện như `email = ...`.
+`Pageable` and `Sort` are Commons abstractions used to describe pagination and ordering. They are not business values to bind into a condition like `email = ...`.
 
-Ví dụ JPA với named parameter:
+JPA example with a named parameter:
 
 ```java
 @Query("""
@@ -324,15 +324,15 @@ Page<Customer> findActiveCustomers(
         Pageable pageable);
 ```
 
-Ví dụ cần import `Page` và `Pageable` từ `org.springframework.data.domain`. Chỉ `tenantId` xuất hiện như một named parameter. `Pageable` được cơ chế repository xử lý theo vai trò đặc biệt của nó.
+This example requires importing `Page` and `Pageable` from `org.springframework.data.domain`. Only `tenantId` appears as a named parameter. `Pageable` is handled by the repository mechanism according to its special role.
 
-Không thêm `@Param("pageable")` với mong muốn truyền nguyên đối tượng này vào SQL hoặc JPQL. Thay vào đó, đặt điều kiện trong truy vấn và để repository áp dụng cơ chế phân trang được store hỗ trợ.
+Do not add `@Param("pageable")` hoping to pass the whole object into SQL or JPQL. Instead, write the conditions in the query and let the repository apply store-supported pagination.
 
-Khi dùng positional binding, cần xét danh sách **tham số bindable**, không đếm mù mọi tham số Java bao gồm cả `Pageable` và `Sort`. Đặt các tham số đặc biệt ở cuối chữ ký giúp người đọc dễ phân biệt hai nhóm.
+When using positional binding, count only the **bindable parameters**, rather than blindly counting all Java parameters including `Pageable` and `Sort`. Placing special parameters at the end of the signature helps readers tell the two groups apart.
 
-### 8.1. Truy vấn dữ liệu và truy vấn đếm phải nhất quán
+### 8.1. Data Query and Count Query Must Stay Consistent
 
-Với một `Page`, store có thể cần thêm truy vấn đếm. Trong JPA, có thể khai báo rõ `countQuery` khi phù hợp:
+For a `Page`, the store may need an extra count query. In JPA, you can declare `countQuery` explicitly when appropriate:
 
 ```java
 @Query(
@@ -352,15 +352,15 @@ Page<Customer> findActiveCustomers(
         Pageable pageable);
 ```
 
-Các bộ lọc của dữ liệu trang và tổng số phải biểu đạt cùng phạm vi. Nếu truy vấn dữ liệu lọc tenant nhưng truy vấn đếm bỏ quên tenant, số tổng có thể sai và còn làm lộ thông tin về phạm vi dữ liệu khác.
+Filters in the page data query and total count query must express the same scope. If the data query filters by tenant while the count query forgets the tenant, the total count can be wrong and even leak information about another data scope.
 
-Không cần khai báo `countQuery` thủ công cho mọi truy vấn đơn giản; ví dụ nhằm làm rõ trách nhiệm khi bạn chủ động cung cấp hai câu truy vấn. Chi phí và việc có cần thực hiện phép đếm còn tùy store và tình huống lấy trang.
+You do not need to write `countQuery` manually for every simple query; the example clarifies responsibility when you explicitly supply both queries. Cost and whether counting runs also depend on the store and pagination scenario.
 
-## 9. Những giá trị cần quy ước riêng
+## 9. Values That Require Explicit Conventions
 
-### 9.1. `null` không tự có nghĩa là “bỏ qua bộ lọc”
+### 9.1. `null` Does Not Automatically Mean "Skip Filter"
 
-Với declared query JPA:
+With a JPA declared query:
 
 ```java
 @Query("""
@@ -373,9 +373,9 @@ List<Customer> search(
         @Param("email") String email);
 ```
 
-Truyền `null` cho email không tự biến điều kiện thành “mọi email”. Trong ngữ nghĩa truy vấn quan hệ, so sánh bằng với `null` không tương đương `IS NULL`.
+Passing `null` for email does not automatically turn the condition into "any email". In relational query semantics, equality comparison with `null` is not equivalent to `IS NULL`.
 
-Nếu yêu cầu là “email không có thì bỏ lọc email”, phải biểu đạt rõ:
+If the requirement is "if email is absent, skip the email filter", state it explicitly:
 
 ```java
 @Query("""
@@ -388,13 +388,13 @@ List<Customer> searchWithOptionalEmail(
         @Param("email") String email);
 ```
 
-Đây là một lựa chọn ngữ nghĩa cụ thể, không phải quy tắc tự động của `@Param`. Nó vẫn giữ điều kiện tenant bắt buộc. Cần đánh giá tính phù hợp và kế hoạch thực thi của biểu thức với database đang dùng.
+This is a concrete semantic choice, not an automatic rule of `@Param`. It still keeps the mandatory tenant condition. Evaluate the suitability and execution plan of this expression against your database.
 
-Nếu yêu cầu là “tìm khách hàng có email bị thiếu”, điều kiện cần hướng đến `c.email is null`, là một yêu cầu khác. Derived query và các store khác có thể có quy tắc xử lý `null` riêng; không sao chép máy móc hành vi của declared JPQL sang mọi query method.
+If the requirement is "find customers with a missing email", the condition should target `c.email is null`, which is a different requirement. Derived queries and other stores may have their own `null`-handling rules; do not mechanically copy declared JPQL behavior onto every query method.
 
-### 9.2. Collection nên được bind như collection
+### 9.2. Collections Should Be Bound as Collections
 
-Ví dụ JPA:
+JPA example:
 
 ```java
 @Query("""
@@ -407,20 +407,20 @@ List<Customer> findByEmailSet(
         @Param("emails") Collection<String> emails);
 ```
 
-Ví dụ cần import `java.util.Collection`. Hãy truyền một collection giá trị, không tự nối email thành chuỗi phân cách bằng dấu phẩy để đưa vào một placeholder.
+This example requires importing `java.util.Collection`. Pass a collection of values rather than joining emails into a comma-separated string for a single placeholder.
 
-Với collection rỗng, hãy quyết định hợp đồng nghiệp vụ trước. Chẳng hạn, “tập email rỗng nghĩa là không có kết quả” có thể được xử lý ở tầng gọi bằng cách trả một danh sách rỗng. Đừng để collection rỗng vô tình mang nghĩa “bỏ bộ lọc và lấy mọi khách hàng”.
+For empty collections, decide the business contract upfront. For instance, "an empty email set means no results" can be handled at the call site by returning an empty list. Do not let an empty collection accidentally mean "drop the filter and return all customers".
 
-Cách mở rộng collection và hỗ trợ tập rỗng phụ thuộc module, provider và database. Binding không loại bỏ các giới hạn như số lượng tham số tối đa của backend.
+How collections expand and whether empty sets are supported depend on the module, provider, and database. Binding does not eliminate backend limits such as maximum parameter counts.
 
-### 9.3. `LIKE` vẫn có ngữ nghĩa wildcard
+### 9.3. `LIKE` Still Has Wildcard Semantics
 
-Bind giá trị vào một biểu thức `LIKE` không tự làm cho ký tự `%` hoặc `_` trở thành ký tự thường. Có hai yêu cầu khác nhau:
+Binding a value into a `LIKE` expression does not automatically make `%` or `_` literal characters. There are two different requirements:
 
-- Cho phép người gọi cung cấp pattern tìm kiếm.
-- Tìm nguyên văn một đoạn văn bản có thể chứa ký tự wildcard.
+- Allowing the caller to supply a search pattern.
+- Searching literally for a string that may contain wildcard characters.
 
-Ví dụ JPA tìm theo pattern:
+JPA example searching by pattern:
 
 ```java
 @Query("""
@@ -433,7 +433,7 @@ List<Customer> searchLastName(
         @Param("pattern") String pattern);
 ```
 
-Nếu muốn tìm một đoạn văn bản theo nghĩa nguyên văn, có thể chuẩn bị pattern theo quy ước escape vừa khai báo:
+If you want to search for a text snippet literally, prepare the pattern using the escape convention just declared:
 
 ```java
 static String escapeLikeLiteral(String input) {
@@ -442,48 +442,48 @@ static String escapeLikeLiteral(String input) {
                 .replace("_", "!_");
 }
 
-// keyword phải được xử lý null theo hợp đồng của tầng gọi.
+// keyword must have null handling per the caller's contract.
 String pattern = "%" + escapeLikeLiteral(keyword) + "%";
 List<Customer> customers = repository.searchLastName(tenantId, pattern);
 ```
 
-Đây là xử lý ngữ nghĩa pattern, tách biệt với việc bind tham số an toàn. Quy tắc phân biệt hoa thường và collation vẫn do hệ thống truy vấn thực tế quyết định.
+This handles pattern semantics separately from safe parameter binding. Case-sensitivity and collation rules are still governed by the underlying query engine.
 
-## 10. Bind giá trị không phải chèn cấu trúc truy vấn
+## 10. Value Binding Is Not Query Structure Injection
 
-Một placeholder thông thường đại diện cho một giá trị, chẳng hạn email, mốc thời gian hoặc mã tenant. Nó không đại diện cho một đoạn cú pháp tùy ý.
+A normal placeholder represents a value, such as an email, timestamp, or tenant code. It does not represent an arbitrary syntax fragment.
 
-Ví dụ sau không phải cách chọn thuộc tính để sắp xếp:
+The following example is not a way to select a property to sort by:
 
 ```java
-// Không dùng cách này để yêu cầu sắp xếp theo thuộc tính từ đầu vào.
+// Do not use this approach to sort by an input property.
 @Query("select c from Customer c order by :property")
 List<Customer> sortByProperty(@Param("property") String property);
 ```
 
-Ngay cả khi một provider chấp nhận biểu thức đó, `:property` vẫn là một giá trị được bind, không phải tên thuộc tính được thay thế vào cây truy vấn. Nó không có nghĩa là `order by c.email` khi truyền chuỗi `"email"`.
+Even if a provider accepts that expression, `:property` remains a bound value, not a property name substituted into the query tree. Passing `"email"` does not turn it into `order by c.email`.
 
-Khi store và loại truy vấn hỗ trợ, hãy dùng `Sort` hoặc `Pageable` cho thứ tự động. Ở biên nhận dữ liệu bên ngoài, có thể ánh xạ một tập lựa chọn hữu hạn sang thuộc tính đã biết:
+When supported by the store and query type, use `Sort` or `Pageable` for dynamic ordering. At the boundary receiving external inputs, map a finite set of choices onto known properties:
 
 ```text
-Lựa chọn giao diện   Thuộc tính domain
-moi-nhat         →  createdAt
-ho               →  lastName
+UI choice        Domain property
+newest       →   createdAt
+last-name    →   lastName
 ```
 
-Nếu cần thay đổi join, tập cột, toán tử hoặc cấu trúc điều kiện, hãy dùng API xây dựng truy vấn hay fragment tùy biến phù hợp với store. Không nối trực tiếp các đoạn đầu vào chưa được kiểm soát vào câu truy vấn.
+If you need to change joins, column sets, operators, or condition structures, use a query-building API or custom fragment suited to the store. Never concatenate untrusted input fragments directly into the query.
 
-### 10.1. Binding và an toàn dữ liệu
+### 10.1. Binding and Data Safety
 
-Với một câu truy vấn có cấu trúc cố định, bind giá trị giúp backend xử lý đầu vào như dữ liệu thay vì diễn giải nó thành một đoạn cú pháp truy vấn. Ví dụ, một chuỗi có dấu nháy không cần được nối trực tiếp vào JPQL.
+With a fixed-structure query, value binding makes the backend treat input as data rather than interpreting it as query syntax. For example, a string containing quotes does not need to be concatenated directly into JPQL.
 
-Tuy vậy, binding không xác nhận người gọi được phép truy cập tenant đã truyền vào. Service vẫn phải xác định tenant từ ngữ cảnh đã được tin cậy hoặc kiểm tra quyền phù hợp. Nếu người gọi được tự do chọn tenant khác, câu truy vấn bind hoàn toàn đúng vẫn có thể trả dữ liệu không được phép.
+However, binding does not verify that the caller is authorized to access the passed-in tenant. The service layer must still obtain the tenant from a trusted context or perform appropriate authorization checks. If the caller can freely pick another tenant, a cleanly bound query can still return unauthorized data.
 
-Tương tự, binding không tự bảo đảm mọi nhánh `Or` đều có điều kiện tenant. Cấu trúc truy vấn và nguồn giá trị đều phải đúng.
+Similarly, binding does not ensure every `Or` branch includes the tenant condition. Both the query structure and the source of values must be right.
 
-## 11. Refactor chữ ký mà không làm sai liên kết
+## 11. Refactoring Signatures Without Breaking Links
 
-Giả sử truy vấn theo tên dùng hai tham số:
+Suppose a named-parameter query uses two parameters:
 
 ```java
 @Query("""
@@ -496,7 +496,7 @@ List<Customer> search(
         @Param("email") String email);
 ```
 
-Nếu thật sự cần đổi thứ tự khai báo:
+If you genuinely need to reorder the declarations:
 
 ```java
 List<Customer> search(
@@ -504,70 +504,70 @@ List<Customer> search(
         @Param("tenantId") String tenantId);
 ```
 
-thì liên kết trong câu truy vấn vẫn đúng nhờ tên. Nhưng nơi gọi phải đổi tương ứng:
+the query links remain valid thanks to the names. Yet call sites must be updated to match:
 
 ```java
-// Theo chữ ký mới: email trước, tenant sau.
+// Per the new signature: email first, tenant second.
 repository.search("an@example.com", "tenant-a");
 ```
 
-Vì cả hai tham số là `String`, một nơi gọi chưa được sửa vẫn có thể biên dịch. Named binding không bảo vệ bạn khỏi lỗi truyền đối số ở tầng Java.
+Because both parameters are `String`, an un-updated call site still compiles. Named binding does not protect you from passing arguments in the wrong order at the Java layer.
 
-Một quy trình refactor hợp lý là:
+A sound refactoring process is:
 
-1. Xác định phương thức đang là derived query hay declared query.
-2. Với declared query, xác định binding theo tên hay theo vị trí.
-3. Cập nhật annotation hoặc chỉ số theo lựa chọn mới.
-4. Cập nhật nơi gọi theo chữ ký Java mới.
-5. Xác minh bằng dữ liệu có thể phân biệt việc đảo email và tenant.
+1. Identify whether the method is a derived query or a declared query.
+2. For a declared query, identify whether binding is named or positional.
+3. Update annotations or position indices to reflect the new choice.
+4. Update call sites to match the new Java signature.
+5. Verify with data capable of distinguishing swapped email and tenant values.
 
-Đối với API repository có quá nhiều tham số cùng kiểu, nên cân nhắc tổ chức lại yêu cầu truy vấn trong một implementation tùy biến hoặc API truy vấn động được store hỗ trợ. Chỉ bọc các giá trị vào một object không làm cho mọi `@Query` tự hiểu cách bind từng thuộc tính của object đó.
+For repository APIs with too many parameters of the same type, consider reorganizing the query request into a custom implementation or a dynamic query API supported by the store. Merely wrapping values inside an object does not make every `@Query` automatically know how to bind each property of that object.
 
-## 12. Chẩn đoán lỗi theo biểu hiện
+## 12. Diagnosing Errors by Symptom
 
-| Biểu hiện | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Possibilities to Check | How to Resolve |
 | --- | --- | --- |
-| Không tìm thấy named parameter | Tên trong `@Param` lệch với truy vấn | Đối chiếu từng placeholder với metadata tham số |
-| Named binding chỉ lỗi ở môi trường triển khai | Build không giữ metadata tên khi bỏ `@Param` | Kiểm tra tùy chọn biên dịch hoặc dùng annotation rõ ràng |
-| Lỗi chỉ số tham số | Nhầm `?0` và `?1`, thiếu đối số hoặc sai thứ tự | Xác định module, ngôn ngữ truy vấn và tham số bindable |
-| Truy vấn chạy nhưng không có kết quả | Hai tham số cùng kiểu bị đảo hoặc giá trị không đúng | Kiểm tra lời gọi Java và bảng ánh xạ binding |
-| Truy vấn lọt dữ liệu ngoài tenant | Cấu trúc điều kiện hoặc nguồn tenant sai | Kiểm tra nhánh `Or` và ngữ cảnh xác định tenant |
-| Truyền `null` không bỏ bộ lọc | Truy vấn chưa định nghĩa ngữ nghĩa tùy chọn | Viết rõ điều kiện hoặc tách cách xây dựng truy vấn |
-| Collection rỗng gây lỗi | Backend hoặc provider không hỗ trợ dạng sinh ra | Quy định và xử lý tập rỗng trước khi gọi |
-| Kết quả `LIKE` rộng hơn mong muốn | Đầu vào chứa wildcard có ý nghĩa | Phân biệt pattern với tìm nguyên văn và escape phù hợp |
-| `Pageable` bị hiểu thành tham số dữ liệu | Chữ ký hoặc kỳ vọng binding sai | Giữ vai trò tham số đặc biệt, dùng API phân trang |
-| Tổng số trang không khớp dữ liệu | `countQuery` khác bộ lọc hoặc binding | Đối chiếu điều kiện và tham số giữa hai truy vấn |
+| Named parameter not found | `@Param` name mismatches the query | Match each placeholder against parameter metadata |
+| Named binding only fails in deployment | Build strips parameter name metadata when `@Param` is omitted | Check compiler flags or use explicit annotations |
+| Parameter index error | Confusing `?0` and `?1`, missing argument, or wrong order | Confirm module, query language, and bindable parameters |
+| Query runs but returns no results | Two parameters of the same type swapped or wrong value | Inspect Java call site and binding mapping |
+| Query leaks data outside the tenant | Wrong condition structure or untrusted tenant source | Inspect `Or` branches and tenant resolution context |
+| Passing `null` does not skip filter | Query does not define optional semantics | Write condition explicitly or adjust query construction |
+| Empty collection throws error | Backend or provider does not support generated form | Define and handle empty sets before calling |
+| `LIKE` returns broader results than expected | Input contains active wildcards | Separate pattern search from literal search and escape properly |
+| `Pageable` treated as a data parameter | Wrong signature or wrong binding expectation | Preserve special-parameter role and use paging APIs |
+| Total pages mismatch data | `countQuery` has different filters or bindings | Compare conditions and parameters across both queries |
 
-Nhiều lỗi được phát hiện khi repository hoặc truy vấn được chuẩn bị, nhưng không nên hứa rằng mọi lỗi binding đều xuất hiện ngay lúc khởi động. Cấu hình khởi tạo trì hoãn, loại truy vấn, provider và dữ liệu thực có thể khiến lỗi chỉ xuất hiện khi thực thi.
+Many errors are caught when the repository or query is prepared, though you should not promise every binding error surfaces at startup. Lazy initialization, query type, provider, and actual data can defer errors until execution time.
 
-Khi xem log để chẩn đoán, cần quan sát cả cấu trúc truy vấn lẫn vai trò của giá trị, tránh chỉ kết luận rằng “câu truy vấn chạy được”. Các giá trị như email hoặc định danh tenant có thể là dữ liệu nhạy cảm; dùng dữ liệu kiểm thử để quan sát ánh xạ khi có thể.
+When reading logs to diagnose issues, inspect both the query structure and the role of values, avoiding simply concluding "the query ran". Values such as emails or tenant IDs may be sensitive data; use test data to observe mappings whenever possible.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Tên biến hay tên annotation?
+### Exercise 1: Variable Name or Annotation Name?
 
 ```java
 @Query("select c from Customer c where c.email = :email")
 List<Customer> search(@Param("mail") String email);
 ```
 
-Binding này có đúng không?
+Is this binding correct?
 
-**Gợi ý đáp án:** Không. Metadata đặt tên là `mail`, còn truy vấn yêu cầu `email`. Cần đổi `@Param("mail")` thành `@Param("email")`, hoặc đổi placeholder cho nhất quán. Tên biến Java không sửa được tên annotation đã khai báo sai.
+**Answer Hint:** No. Metadata names the parameter `mail`, whereas the query expects `email`. Change `@Param("mail")` to `@Param("email")`, or align the placeholder name. The Java variable name does not override a mismatched annotation name.
 
-### Bài 2: Hai kiểu đánh số
+### Exercise 2: Two Numbering Conventions
 
-Một truy vấn JPA dùng `?1`, `?2`; một truy vấn MongoDB dùng `?0`, `?1`. Có nên chuẩn hóa cả hai về cùng chỉ số bắt đầu chỉ vì chúng cùng thuộc Spring Data không?
+A JPA query uses `?1`, `?2`; a MongoDB query uses `?0`, `?1`. Should both be normalized to the same starting index just because both belong to Spring Data?
 
-**Gợi ý đáp án:** Không. Chỉ số thuộc cú pháp và cơ chế binding của từng module. Commons không biến chúng thành một ngôn ngữ chung.
+**Answer Hint:** No. Indexing belongs to each module's syntax and binding mechanism. Commons does not merge them into one shared language.
 
-### Bài 3: Đổi thứ tự tham số
+### Exercise 3: Reordering Parameters
 
-Một JPQL query dùng `:tenantId` và `:email`, mỗi tham số được gắn `@Param` đúng tên. Nếu đổi thứ tự khai báo Java mà vẫn giữ annotation đúng với từng giá trị, có cần đổi truy vấn không? Có cần đổi nơi gọi không?
+A JPQL query uses `:tenantId` and `:email`, each annotated with the matching `@Param`. If you swap their order in the Java declaration while keeping each annotation paired with its parameter, does the query need to change? Do call sites need to change?
 
-**Gợi ý đáp án:** Truy vấn không cần đổi chỉ vì thứ tự mới; liên kết vẫn theo tên. Nơi gọi phải tuân theo thứ tự của chữ ký Java mới. Hai tham số cùng kiểu có thể bị truyền nhầm mà vẫn biên dịch.
+**Answer Hint:** The query does not need to change solely because of the new order; linking still works by name. Call sites must follow the new Java signature order. Two parameters of the same type can still be passed in the wrong order while compiling cleanly.
 
-### Bài 4: Tham số đặc biệt
+### Exercise 4: Special Parameter
 
 ```java
 Page<Customer> search(
@@ -575,21 +575,21 @@ Page<Customer> search(
         Pageable pageable);
 ```
 
-Câu truy vấn có bắt buộc chứa `:pageable` không?
+Must the query contain `:pageable`?
 
-**Gợi ý đáp án:** Không. `Pageable` được repository xử lý theo vai trò phân trang; nó không phải một giá trị điều kiện thông thường. Ví dụ giả định store và loại truy vấn hỗ trợ hợp đồng này.
+**Answer Hint:** No. `Pageable` is handled by the repository for pagination; it is not a regular condition value. This example assumes the store and query type support this contract.
 
-### Bài 5: Kiểm tra ánh xạ bằng dữ liệu
+### Exercise 5: Verifying Mappings with Data
 
-Bạn cần xác minh một truy vấn tìm email trong tenant. Hãy chọn dữ liệu sao cho có cùng email ở hai tenant, một email khác trong cùng tenant và một lời gọi không có kết quả.
+You need to verify a query searching for an email within a tenant. Choose data such that the same email exists in two tenants, a different email exists in the same tenant, and one call has no matches.
 
-**Gợi ý đáp án:** Kết quả phải phụ thuộc đồng thời vào tenant và email. Bộ dữ liệu đó có thể phát hiện thiếu điều kiện tenant, đảo tham số hoặc bind nhầm tên tốt hơn một ca duy nhất chứa đúng một khách hàng.
+**Answer Hint:** The result must depend simultaneously on tenant and email. That dataset detects missing tenant conditions, swapped arguments, or misbound names far better than a single test case with just one customer.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Trước khi đọc placeholder, xác định đúng store, import `@Query` và loại truy vấn.
-- Derived query ghép giá trị theo cấu trúc điều kiện; named binding của declared query là một cơ chế khác.
-- `@Param` đặt tên binding, không tự tạo truy vấn hay đổi cấu trúc truy vấn.
-- Với JPQL, các ví dụ positional dùng `?1`; với MongoDB `@Query`, các ví dụ dùng `?0` cho giá trị đầu tiên.
-- `Pageable` và `Sort` là tham số đặc biệt; `null`, collection rỗng và wildcard cần hợp đồng riêng.
-- Binding đúng cần đi cùng logic điều kiện đúng, nguồn tenant đáng tin cậy và lời gọi Java truyền đúng ý nghĩa của từng đối số.
+- Before reading placeholders, confirm the store, `@Query` import, and query type.
+- Derived queries pair values by condition structure; declared query named binding is a separate mechanism.
+- `@Param` supplies the binding name; it does not create queries or alter query structure.
+- In JPQL, positional examples use `?1`; in MongoDB `@Query`, examples use `?0` for the first value.
+- `Pageable` and `Sort` are special parameters; `null`, empty collections, and wildcards need explicit contracts.
+- Correct binding must be paired with correct condition logic, trusted tenant sources, and Java calls passing arguments with the right meaning.

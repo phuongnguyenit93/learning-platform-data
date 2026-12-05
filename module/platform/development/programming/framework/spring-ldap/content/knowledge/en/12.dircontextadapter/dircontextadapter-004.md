@@ -1,24 +1,24 @@
-# setAttributeValue và setAttributeValues trong DirContextAdapter
+# setAttributeValue and setAttributeValues in DirContextAdapter
 
-Khi ứng dụng Spring LDAP cần tạo hoặc cập nhật một entry, việc sửa thuộc tính trực tiếp bằng JNDI `Attributes`/`ModificationItem` có thể dài dòng: phải xây đúng kiểu giá trị, tính toán thuộc tính nào đổi và gửi các thay đổi lên LDAP server. **`DirContextAdapter`** cung cấp các phương thức tiện ích để thao tác attribute, trong đó **`setAttributeValue(String, Object)`** đặt một giá trị và **`setAttributeValues(String, Object[])`** đặt toàn bộ tập giá trị của một attribute.
+When a Spring LDAP application needs to create or update an entry, modifying attributes directly via JNDI `Attributes`/`ModificationItem` can be verbose: you have to construct the right value types, determine which attributes changed, and send the changes to the LDAP server. **`DirContextAdapter`** provides convenience methods for manipulating attributes, among which **`setAttributeValue(String, Object)`** sets a single value and **`setAttributeValues(String, Object[])`** sets the entire value set of an attribute.
 
-Hai phương thức dễ bị dùng nhầm. Ví dụ, muốn **thêm** email thứ hai vào `mail` mà gọi `setAttributeValue("mail", ...)` sẽ đặt lại attribute với một giá trị, thay vì giữ nguyên những giá trị cũ. Ngược lại, khi tạo entry có nhiều `objectClass`, chỉ gọi setter đơn trị sẽ không biểu diễn đủ cấu trúc schema.
+The two methods are easily confused. For example, wanting to **add** a second email to `mail` and calling `setAttributeValue("mail", ...)` resets the attribute to a single value instead of keeping the old ones. Conversely, when creating an entry with multiple `objectClass` values, calling only a single-value setter will not represent the schema structure properly.
 
-Bài này thuộc chương **DirContextAdapter** của module **Spring LDAP**. Trọng tâm là ngữ nghĩa đặt giá trị đơn/nhiều, quá trình tạo và cập nhật entry bằng `LdapTemplate`, cơ chế theo dõi thay đổi, ràng buộc schema và cách kiểm thử thao tác an toàn.
+This lesson belongs to the **DirContextAdapter** chapter of the **Spring LDAP** module. It focuses on the semantics of setting single vs. multiple values, the flow of creating and updating entries with `LdapTemplate`, the change-tracking mechanism, schema constraints, and how to test operations safely.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `setAttributeValue`, `setAttributeValues`, `addAttributeValue` và `removeAttributeValue`.
-- Chọn setter phù hợp với attribute đơn trị hoặc nhiều giá trị theo LDAP schema.
-- Tạo entry mới bằng `DirContextAdapter` và `LdapTemplate.bind(...)`.
-- Đọc entry hiện có bằng `lookupContext(...)`, thay thuộc tính rồi gọi `modifyAttributes(...)`.
-- Giải thích `getModificationItems()`, update mode và quy tắc bỏ qua thay đổi thứ tự trên multi-valued attribute.
-- Xử lý việc xóa attribute, giá trị null, DN typed value, thuộc tính nhị phân, ACL/TLS và lỗi schema.
-- Viết unit test và integration test kiểm tra entry sau khi ghi.
+- Distinguish `setAttributeValue`, `setAttributeValues`, `addAttributeValue`, and `removeAttributeValue`.
+- Choose the appropriate setter for single-valued or multi-valued attributes per the LDAP schema.
+- Create new entries using `DirContextAdapter` and `LdapTemplate.bind(...)`.
+- Read an existing entry with `lookupContext(...)`, update attributes, and call `modifyAttributes(...)`.
+- Explain `getModificationItems()`, update mode, and the rule that ignores order changes on multi-valued attributes.
+- Handle attribute removal, null values, DN typed values, binary attributes, ACL/TLS, and schema errors.
+- Write unit tests and integration tests to verify entries after writing.
 
-## 1. Dữ liệu mẫu: một entry có thuộc tính đơn và nhiều giá trị
+## 1. Sample Data: An Entry with Single-Valued and Multi-Valued Attributes
 
-Giả sử LDAP server chứa entry:
+Suppose the LDAP server contains this entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -35,32 +35,32 @@ mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-Ví dụ này giả định `ContextSource.base = "dc=example,dc=org"`. Khi gọi Spring LDAP, DN của entry tương đối với base context là `uid=lan,ou=people`.
+This example assumes `ContextSource.base = "dc=example,dc=org"`. When calling Spring LDAP, the entry's DN relative to the base context is `uid=lan,ou=people`.
 
-| Attribute | Giá trị trong ví dụ | Cách thao tác phù hợp |
+| Attribute | Value in example | Appropriate manipulation |
 | --- | --- | --- |
-| `uid` | `lan` | Thông thường đặt một giá trị theo quy ước ứng dụng |
-| `sn` | `Nguyen` | Cần giữ hợp lệ vì `person` yêu cầu `sn` |
-| `displayName` | `Lan N.` | Có thể thay toàn bộ bằng một giá trị |
-| `description` | `Engineer` | Có thể chứa nhiều giá trị theo schema, dù ví dụ chỉ dùng một |
-| `mail` | Hai email | Dùng setter nhiều giá trị nếu muốn thay **toàn bộ tập** |
-| `objectClass` | Bốn tên object class | Dùng setter nhiều giá trị khi **tạo** entry |
+| `uid` | `lan` | Usually set a single value per application convention |
+| `sn` | `Nguyen` | Must remain valid because `person` requires `sn` |
+| `displayName` | `Lan N.` | Can be replaced entirely with a single value |
+| `description` | `Engineer` | Can hold multiple values per schema, though the example uses one |
+| `mail` | Two emails | Use the multi-value setter if you want to replace the **entire set** |
+| `objectClass` | Four object class names | Use the multi-value setter when **creating** the entry |
 
-**Số giá trị hợp lệ do schema quyết định**, không do tên của setter. Một số attribute LDAP cho phép nhiều giá trị; một số được đánh dấu `SINGLE-VALUE`. `setAttributeValue` không thể ép schema đa trị thành đơn trị, cũng như `setAttributeValues` không cho phép đặt nhiều giá trị cho attribute được schema giới hạn một giá trị.
+**The valid number of values is decided by the schema**, not by the setter's name. Some LDAP attributes permit multiple values; some are marked `SINGLE-VALUE`. `setAttributeValue` cannot force a multi-valued schema to become single-valued, nor does `setAttributeValues` allow setting multiple values for an attribute restricted to a single value by the schema.
 
-## 2. DirContextAdapter nằm ở đâu trong Spring LDAP?
+## 2. Where Does DirContextAdapter Fit in Spring LDAP?
 
-`DirContextAdapter` thuộc gói `org.springframework.ldap.core` và triển khai `DirContextOperations`. Nó lưu các attribute cùng thông tin DN, có API đọc và sửa attribute, đồng thời có thể tạo danh sách thay đổi phù hợp với JNDI.
+`DirContextAdapter` belongs to the `org.springframework.ldap.core` package and implements `DirContextOperations`. It stores attributes along with DN information, provides APIs to read and modify attributes, and can generate a JNDI-compatible list of changes.
 
 ```text
-Ứng dụng / Repository
+Application / Repository
          │
-         ├─ Tạo mới ── new DirContextAdapter(dn)
+         ├─ Create new ─ new DirContextAdapter(dn)
          │                       │ setAttributeValue(s)
          │                       ▼
          │                LdapTemplate.bind(ctx)
          │
-         └─ Cập nhật ── LdapTemplate.lookupContext(dn)
+         └─ Update ───── LdapTemplate.lookupContext(dn)
                                  │
                                  ▼
                          DirContextOperations
@@ -76,35 +76,35 @@ Ví dụ này giả định `ContextSource.base = "dc=example,dc=org"`. Khi gọ
                             LDAP server
 ```
 
-Trong cấu hình thường dùng, `DefaultDirObjectFactory` của Spring LDAP tạo `DirContextAdapter` khi lookup/search một entry. API trả về `DirContextOperations` để code thao tác ở mức interface.
+In a typical configuration, Spring LDAP's `DefaultDirObjectFactory` creates a `DirContextAdapter` when looking up or searching an entry. The API returns `DirContextOperations` so code works at the interface level.
 
-Phân biệt **thay đổi trong adapter** và **ghi lên server**:
+Distinguish **changes in the adapter** from **writes to the server**:
 
-1. Gọi `setAttributeValue(...)` hoặc `setAttributeValues(...)` thay dữ liệu trên object adapter.
-2. Khi adapter ở **update mode**, nó ghi nhận sự khác biệt so với thuộc tính ban đầu để cung cấp `ModificationItem[]`.
-3. Chỉ khi gọi `ldapTemplate.modifyAttributes(ctx)` (hoặc API modify phù hợp) mới yêu cầu LDAP server cập nhật.
-4. Với entry mới, `ldapTemplate.bind(ctx)` tạo entry bằng tập attribute đã điền, không phải cập nhật entry tồn tại.
+1. Calling `setAttributeValue(...)` or `setAttributeValues(...)` changes data on the adapter object.
+2. When the adapter is in **update mode**, it tracks differences from the initial attributes to provide `ModificationItem[]`.
+3. Only when `ldapTemplate.modifyAttributes(ctx)` (or an appropriate modify API) is called is the LDAP server asked to update.
+4. For a new entry, `ldapTemplate.bind(ctx)` creates the entry with the populated attributes; it does not update an existing entry.
 
-**Không gọi setter rồi nghĩ LDAP server đã thay đổi ngay.** `DirContextAdapter` là lớp thích nghi/lưu trạng thái thuộc tính; không phải lời gọi ghi từ xa cho từng setter.
+**Do not call a setter and assume the LDAP server has already changed.** `DirContextAdapter` is an adapter/state holder for attributes; each setter is not a remote write call.
 
-## 3. Hai phương thức chính và ý nghĩa khác nhau
+## 3. The Two Main Methods and Their Different Meanings
 
 ### 3.1. setAttributeValue(String name, Object value)
 
-Dùng khi muốn đặt **một giá trị** cho attribute:
+Use when you want to set **a single value** for an attribute:
 
 ```java
 context.setAttributeValue("displayName", "Lan Nguyen");
 context.setAttributeValue("sn", "Nguyen");
 ```
 
-Ý nghĩa là đặt attribute có tên tương ứng thành giá trị mới. Nếu attribute trước đó có nhiều giá trị, **không coi đây là hành động thêm một value**. Với attribute cần giữ toàn bộ những giá trị hiện có, phải xác định rõ là đang thay toàn bộ hay thêm một giá trị riêng.
+This means setting the named attribute to the new value. If the attribute previously had multiple values, **do not treat this as adding a value**. For attributes whose existing values must be preserved, be explicit about whether you are replacing everything or adding a single value.
 
-Đối số `value` có kiểu `Object`, vì LDAP/JNDI có attribute giá trị chuỗi, byte array hoặc giá trị kiểu DN. Kiểu dữ liệu thực tế phải tương thích với syntax của attribute trên directory server.
+The `value` argument has type `Object` because LDAP/JNDI has string attributes, byte arrays, or DN-typed values. The actual data type must be compatible with the attribute's syntax on the directory server.
 
 ### 3.2. setAttributeValues(String name, Object[] values)
 
-Dùng khi muốn đặt **toàn bộ tập giá trị**:
+Use when you want to set the **entire set of values**:
 
 ```java
 context.setAttributeValues(
@@ -113,9 +113,9 @@ context.setAttributeValues(
 );
 ```
 
-Nếu `mail` đang có `old@example.org`, nhưng mảng mới **không chứa** địa chỉ cũ, adapter sẽ tính toán thay đổi để trạng thái mong muốn là tập giá trị mới. Phương thức này **không phải phép hợp (union) tự động** giữa mảng mới và dữ liệu cũ.
+If `mail` currently has `old@example.org`, and the new array **does not contain** that old address, the adapter computes changes so that the desired state is the new set of values. This method is **not an automatic union** between the new array and the old data.
 
-Đặt các giá trị `objectClass` khi tạo entry:
+Setting `objectClass` values when creating an entry:
 
 ```java
 context.setAttributeValues(
@@ -129,30 +129,30 @@ context.setAttributeValues(
 );
 ```
 
-Các object class xác định ràng buộc schema. Với `inetOrgPerson`, bộ dữ liệu mẫu có `cn` và `sn` như yêu cầu từ lớp `person`; `uid`, `mail`, `displayName` là những attribute phù hợp với ví dụ. Tùy server, schema có thể bổ sung ràng buộc khác.
+The object classes define schema constraints. With `inetOrgPerson`, the sample dataset includes `cn` and `sn` as required by the `person` class; `uid`, `mail`, and `displayName` are attributes appropriate for the example. Depending on the server, the schema may enforce additional constraints.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| API | Điều muốn diễn đạt | Ví dụ |
+| API | Intent expressed | Example |
 | --- | --- | --- |
-| `setAttributeValue(name, value)` | Đặt một giá trị mới cho attribute | Đổi `displayName` |
-| `setAttributeValues(name, values)` | Đặt **tập giá trị đầy đủ** của attribute | Thay hai email bằng ba email mới |
-| `addAttributeValue(name, value)` | **Thêm** một giá trị vào attribute đang có | Thêm một email/phần tử nhóm |
-| `removeAttributeValue(name, value)` | **Bỏ** một giá trị cụ thể | Loại một email, giữ email khác |
-| `setAttributeValues(name, emptyArray)` | Loại bỏ attribute khỏi tập thuộc tính | Xóa attribute tùy chọn `mail` |
+| `setAttributeValue(name, value)` | Set one new value for the attribute | Change `displayName` |
+| `setAttributeValues(name, values)` | Set the **full value set** of the attribute | Replace two emails with three new emails |
+| `addAttributeValue(name, value)` | **Add** one value to an existing attribute | Add an email/group member |
+| `removeAttributeValue(name, value)` | **Remove** a specific value | Remove one email, keep others |
+| `setAttributeValues(name, emptyArray)` | Remove the attribute from the attribute set | Delete optional `mail` attribute |
 
-> Tên Java `setAttributeValues` ở số nhiều **không có nghĩa** mọi attribute đều được lưu dưới dạng có thứ tự hoặc cho phép nhiều giá trị. Tính hợp lệ của số lượng, syntax, object class và matching rule vẫn do LDAP schema/server quyết định.
+> The plural Java name `setAttributeValues` **does not mean** every attribute is stored in ordered form or allows multiple values. Cardinality validity, syntax, object classes, and matching rules are still determined by the LDAP schema/server.
 
-## 4. Phân biệt thay thế toàn bộ với thêm/bớt một value
+## 4. Distinguishing Full Replacement from Adding/Removing One Value
 
-Ban đầu một entry có:
+Initially an entry has:
 
 ```ldif
 mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-Nếu muốn **thay toàn bộ danh sách** bằng một địa chỉ:
+If you want to **replace the entire list** with one address:
 
 ```java
 context.setAttributeValues("mail", new String[] {
@@ -160,65 +160,65 @@ context.setAttributeValues("mail", new String[] {
 });
 ```
 
-Trạng thái mong muốn sau khi ghi là `mail` chỉ có `lan.new@example.org`.
+The desired state after writing is that `mail` only contains `lan.new@example.org`.
 
-Nếu muốn **giữ hai địa chỉ cũ và thêm một địa chỉ**:
+If you want to **keep the two old addresses and add one more**:
 
 ```java
 context.addAttributeValue("mail", "lan.other@example.org");
 ```
 
-Nếu muốn **chỉ bỏ** địa chỉ `lan.work@example.org`:
+If you want to **remove only** `lan.work@example.org`:
 
 ```java
 context.removeAttributeValue("mail", "lan.work@example.org");
 ```
 
-Nếu gọi:
+If you call:
 
 ```java
-// KHÔNG phù hợp với yêu cầu "thêm email":
+// NOT suitable for an "add email" requirement:
 context.setAttributeValue("mail", "lan.other@example.org");
 ```
 
-thì đó là yêu cầu **đặt attribute thành một value**, không phải giữ nguyên các value hiện có rồi thêm. Đây là lỗi nghiệp vụ dễ xảy ra khi một màn hình chỉ gửi phần dữ liệu thay đổi, còn adapter bị dùng như thao tác “append”.
+that is a request to **set the attribute to one value**, not keep existing values and append. This is an easy business bug to introduce when a UI screen sends only the changed slice while the adapter is treated like an "append" operation.
 
-**Chọn hành vi theo hợp đồng API**:
+**Choose behavior according to the API contract**:
 
-- Dạng **PUT/replace**: client gửi toàn bộ danh sách email mong muốn → dùng `setAttributeValues`.
-- Dạng **add one**: client gửi một email cần thêm → dùng `addAttributeValue`.
-- Dạng **remove one**: client gửi một email cần bỏ → dùng `removeAttributeValue`.
+- **PUT/replace** style: client sends the full desired email list → use `setAttributeValues`.
+- **Add one** style: client sends one email to add → use `addAttributeValue`.
+- **Remove one** style: client sends one email to remove → use `removeAttributeValue`.
 
-Không suy ra danh sách thiếu phần tử là “muốn xóa” nếu client vốn chỉ gửi các giá trị một phần. Ranh giới giữa **không cập nhật**, **thay toàn bộ** và **xóa attribute** phải được mô tả rõ ở tầng nghiệp vụ.
+Do not infer that missing list items mean "delete" when the client only sends partial values. The boundary between **no update**, **replace all**, and **delete attribute** must be clearly defined at the business layer.
 
-## 5. Xóa một attribute: mảng rỗng và null
+## 5. Removing an Attribute: Empty Array and Null
 
-Theo hợp đồng của `DirContextAdapter.setAttributeValues`, nếu đối số mảng là `null` hoặc có **độ dài bằng 0**, attribute tương ứng sẽ bị xóa khỏi trạng thái adapter:
+Per the contract of `DirContextAdapter.setAttributeValues`, if the array argument is `null` or has **length 0**, the corresponding attribute is removed from the adapter's state:
 
 ```java
-// Cách tường minh để bỏ tất cả giá trị mail:
+// Explicit way to remove all mail values:
 context.setAttributeValues("mail", new String[0]);
 
-// Cũng là yêu cầu xóa attribute theo hợp đồng của setAttributeValues:
+// Also requests attribute removal per setAttributeValues contract:
 context.setAttributeValues("mail", (Object[]) null);
 ```
 
-Khi adapter là entry đã lookup và ở update mode, thay đổi này được đưa vào danh sách modification để gửi tới server sau `modifyAttributes`. **Xóa một attribute tùy chọn khác với đặt nó thành chuỗi rỗng**:
+When the adapter is a looked-up entry in update mode, this change is included in the modification list to send to the server upon `modifyAttributes`. **Deleting an optional attribute differs from setting it to an empty string**:
 
 ```java
-// Không phải cách biểu diễn "không còn attribute":
+// Not the way to represent "attribute no longer exists":
 context.setAttributeValue("displayName", "");
 ```
 
-Chuỗi rỗng có thể không hợp lệ theo LDAP syntax, bị server từ chối hoặc mang ngữ nghĩa khác với việc attribute không tồn tại. Không dùng nó thay cho yêu cầu xóa.
+An empty string may be invalid under LDAP syntax, rejected by the server, or carry a different meaning from an absent attribute. Do not use it in place of removal.
 
-Với `setAttributeValue(name, null)`, đừng dựa vào giả định tự phát rằng mọi phiên bản/provider xử lý giống nhau. Nếu nghiệp vụ cần xóa attribute, dùng **`setAttributeValues(name, new Object[0])`** là cách rõ ràng, được mô tả trong API và dễ kiểm thử.
+For `setAttributeValue(name, null)`, do not rely on unverified assumptions that every version/provider handles it identically. If business logic needs to delete an attribute, using **`setAttributeValues(name, new Object[0])`** is explicit, documented in the API, and easy to test.
 
-**Không xóa các attribute bắt buộc** như `cn`/`sn` của `person` chỉ vì form gửi giá trị rỗng. Server có thể trả lỗi schema/object class và entry sẽ không được cập nhật như mong muốn.
+**Do not delete required attributes** like `person`'s `cn`/`sn` just because a form submitted an empty value. The server may return a schema/objectClass error and the entry will not be updated as expected.
 
-## 6. Tạo entry mới với setAttributeValue(s) và bind
+## 6. Creating a New Entry with setAttributeValue(s) and bind
 
-Ví dụ tạo user mới trong `ou=people,dc=example,dc=org`. Giả sử `ContextSource.base = "dc=example,dc=org"` và entry cha `ou=people` đã tồn tại.
+Example of creating a new user in `ou=people,dc=example,dc=org`. Assume `ContextSource.base = "dc=example,dc=org"` and the parent entry `ou=people` already exists.
 
 ```java
 import javax.naming.Name;
@@ -269,40 +269,40 @@ public final class PeopleWriter {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. `LdapNameBuilder` tạo DN đúng cấu trúc và escape giá trị RDN (ví dụ `uid` có dấu phẩy). Tránh ghép chuỗi không kiểm soát thành DN.
-2. `new DirContextAdapter(dn)` tạo adapter cho **entry mới**. Tại đây, setter chuẩn bị tập thuộc tính cho `bind`.
-3. `setAttributeValues("objectClass", ...)` đặt các object class liên quan. Đây là attribute nhiều giá trị.
-4. `setAttributeValue` đặt một giá trị cho `uid`, `cn` và `sn` của entry mẫu.
-5. `setAttributeValues("mail", emails)` đặt toàn bộ email nếu mảng không rỗng. Vì `mail` là optional trong ví dụ, mảng rỗng nghĩa là **không thêm attribute mail** lúc tạo.
-6. **`ldapTemplate.bind(context)`** mới thực hiện yêu cầu tạo entry. Nếu DN đã tồn tại hoặc schema/ACL không cho phép, server sẽ trả lỗi phù hợp.
+1. `LdapNameBuilder` constructs a well-formed DN and escapes RDN values (e.g., a `uid` containing commas). Avoid uncontrolled string concatenation for DNs.
+2. `new DirContextAdapter(dn)` creates an adapter for a **new entry**. Here, setters prepare the attribute set for `bind`.
+3. `setAttributeValues("objectClass", ...)` sets the relevant object classes. This is a multi-valued attribute.
+4. `setAttributeValue` sets a single value for `uid`, `cn`, and `sn` on the sample entry.
+5. `setAttributeValues("mail", emails)` sets all emails if the array is non-empty. Since `mail` is optional in this example, an empty array means **do not add the mail attribute** upon creation.
+6. **`ldapTemplate.bind(context)`** is what actually submits the entry creation request. If the DN already exists or schema/ACL disallows it, the server returns an appropriate error.
 
-**Ví dụ chỉ là một thao tác tạo entry**. Ứng dụng production cần kiểm tra dữ liệu đầu vào (định dạng/giới hạn độ dài, trùng lặp, kích thước), dùng account có quyền tạo trong đúng OU, TLS và cơ chế xử lý lỗi/giám sát.
+**The example is only an entry-creation operation.** Production applications need input validation (format/length limits, duplicates, size), an account authorized to create entries in the target OU, TLS, and error-handling/monitoring mechanisms.
 
-### Đừng hiểu “đã gọi set” là “đã gửi bind”
+### Do Not Mistake "Called Setters" for "Sent Bind"
 
-Bạn có thể tạo một `DirContextAdapter`, điền hàng chục attribute rồi chưa gọi `bind`: LDAP server lúc đó **chưa có entry mới**. Tương tự, nếu `bind` thất bại, đừng báo thành công chỉ vì các setter trước đó chạy không ném exception.
+You can create a `DirContextAdapter`, populate dozens of attributes, and never call `bind`: the LDAP server at that point **does not have the new entry**. Likewise, if `bind` fails, do not report success merely because the preceding setters ran without throwing an exception.
 
-## 7. Cập nhật entry đã tồn tại bằng lookupContext và modifyAttributes
+## 7. Updating an Existing Entry with lookupContext and modifyAttributes
 
-Với entry đã có trên server, quy trình là:
+For an entry already on the server, the workflow is:
 
 ```text
-1. Xác định DN đúng
+1. Determine the exact DN
          ↓
 2. ldapTemplate.lookupContext(dn)
          ↓
-3. setAttributeValue(s) trên context đang ở update mode
+3. setAttributeValue(s) on context in update mode
          ↓
-4. Context ghi nhận ModificationItem[]
+4. Context records ModificationItem[]
          ↓
 5. ldapTemplate.modifyAttributes(context)
          ↓
-6. Đọc lại entry để xác minh khi cần
+6. Re-read entry to verify when needed
 ```
 
-Ví dụ Java cập nhật tên hiển thị và **thay toàn bộ** email:
+Java example updating display name and **replacing all** emails:
 
 ```java
 import javax.naming.Name;
@@ -333,31 +333,31 @@ public final class PersonUpdateRepository {
             .add("uid", uid)
             .build();
 
-        // Đọc entry hiện có và baseline cho modification tracking.
+        // Read existing entry and establish baseline for modification tracking.
         DirContextOperations context = ldapTemplate.lookupContext(dn);
 
         context.setAttributeValue("displayName", newDisplayName);
         context.setAttributeValues("mail", desiredEmails);
 
-        // Gửi các thay đổi được adapter tính toán tới server.
+        // Send changes computed by the adapter to the server.
         ldapTemplate.modifyAttributes(context);
     }
 }
 ```
 
-Trong phương thức trên, hợp đồng nghiệp vụ là **replace toàn bộ hồ sơ email**:
+In the method above, the business contract is **replace the entire email profile**:
 
-- `desiredEmails = {"new@example.org"}` → chỉ còn địa chỉ mới (nếu server chấp nhận).
-- `desiredEmails = {}` → bỏ attribute `mail`.
-- `desiredEmails = null` → **bị từ chối ở tầng ứng dụng**; không vô tình xóa mail khi caller quên gửi trường.
+- `desiredEmails = {"new@example.org"}` → only the new address remains (if accepted by the server).
+- `desiredEmails = {}` → removes the `mail` attribute.
+- `desiredEmails = null` → **rejected at the application layer**; avoids accidentally wiping mail when the caller omits the field.
 
-Nếu nghiệp vụ chỉ muốn **bổ sung một email**, dùng `context.addAttributeValue("mail", email)` thay cho `setAttributeValues(...)`.
+If the business logic only wants to **append one email**, use `context.addAttributeValue("mail", email)` instead of `setAttributeValues(...)`.
 
-**Quan trọng:** `lookupContext(dn)` lấy entry ở dạng có thể theo dõi thay đổi; trong cấu hình Spring LDAP mặc định, adapter của entry được lookup ở update mode. Nếu tự khởi tạo adapter từ dữ liệu có sẵn để gửi qua `modifyAttributes`, bạn phải kiểm tra DN và bật `setUpdateMode(true)` đúng cách; không đơn giản lấy `new DirContextAdapter(dn)` rồi xem đó là entry đã đọc từ server.
+**Important:** `lookupContext(dn)` fetches the entry in a change-trackable form; in Spring LDAP's default configuration, the looked-up entry's adapter is in update mode. If you manually instantiate an adapter from existing data to pass to `modifyAttributes`, you must verify the DN and enable `setUpdateMode(true)` properly; do not simply create `new DirContextAdapter(dn)` and treat it as an entry read from the server.
 
-## 8. Cơ chế theo dõi thay đổi và ModificationItem[]
+## 8. Change Tracking Mechanism and ModificationItem[]
 
-Một điểm mạnh của `DirContextAdapter` là thực hiện việc tính **chênh lệch thuộc tính**. Với entry ở update mode, adapter có thể ghi nhận các thao tác sửa và tạo một mảng `javax.naming.directory.ModificationItem[]`:
+A major strength of `DirContextAdapter` is computing **attribute diffs**. For an entry in update mode, the adapter records edits and produces a `javax.naming.directory.ModificationItem[]`:
 
 ```java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
@@ -367,46 +367,46 @@ context.setAttributeValues("mail", new String[] {
 });
 
 ModificationItem[] changes = context.getModificationItems();
-// Mảng changes mô tả phần thay đổi đang chờ gửi lên server.
+// The changes array describes the pending modifications to send to the server.
 
 ldapTemplate.modifyAttributes(context);
 ```
 
-Đoạn minh họa ở trong class/method đã có `ldapTemplate`, `dn`, đồng thời cần import `javax.naming.directory.ModificationItem`. Hãy xem `changes` như **phần mô tả thay đổi**, không tự khẳng định mảng luôn có một mục `REPLACE_ATTRIBUTE` cho mỗi setter.
+This snippet assumes a class/method that already has `ldapTemplate` and `dn`, and requires importing `javax.naming.directory.ModificationItem`. Treat `changes` as a **description of pending changes**, and do not assert that the array always contains one `REPLACE_ATTRIBUTE` item per setter.
 
-Tùy dữ liệu cũ và mới, adapter có thể sinh:
+Depending on old and new data, the adapter may generate:
 
-| Kiểu JNDI ModificationItem | Ý nghĩa |
+| JNDI ModificationItem Type | Meaning |
 | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | Thêm giá trị/thuộc tính |
-| `DirContext.REMOVE_ATTRIBUTE` | Loại giá trị/thuộc tính |
-| `DirContext.REPLACE_ATTRIBUTE` | Thay tập giá trị của thuộc tính |
+| `DirContext.ADD_ATTRIBUTE` | Add values/attribute |
+| `DirContext.REMOVE_ATTRIBUTE` | Remove values/attribute |
+| `DirContext.REPLACE_ATTRIBUTE` | Replace attribute's value set |
 
-Nếu giá trị mới không khác giá trị hiện tại, adapter có thể **không phát sinh modification** cho attribute đó. Với nhiều giá trị, nó có thể tính **thêm hoặc loại những value thay đổi**, thay vì thay toàn bộ attribute. Cách tính chi tiết phụ thuộc kiểu attribute, equality và cấu hình adapter.
+If the new value does not differ from the current value, the adapter may **generate no modification** for that attribute. For multi-valued attributes, it may compute **additions or removals for only the changed values**, rather than replacing the entire attribute. Exact diff calculation depends on attribute types, equality semantics, and adapter configuration.
 
-Vì vậy, unit test nên xác minh **trạng thái mong muốn** và chỉ khẳng định loại/count modification khi API đã cam kết rõ. Đừng viết business logic phụ thuộc việc mỗi setter luôn tạo đúng một `ModificationItem`.
+Therefore, unit tests should verify the **desired state** and only assert modification types/counts when explicitly guaranteed by the API. Do not write business logic that depends on every setter always generating exactly one `ModificationItem`.
 
-### Update mode khác new-entry mode
+### Update Mode vs. New-Entry Mode
 
-| Trạng thái | Đặc điểm |
+| State | Characteristics |
 | --- | --- |
-| **New entry / bind** | Dựng tập attribute ban đầu bằng setters rồi dùng `bind` |
-| **Existing entry / modify** | Đọc baseline, bật update mode, setters được so với giá trị trước để tính chênh lệch |
+| **New entry / bind** | Build the initial attribute set with setters, then call `bind` |
+| **Existing entry / modify** | Read baseline, enable update mode, setters are compared against prior values to compute diffs |
 
-`setUpdateMode(true)` trên một object **không tự tải dữ liệu cũ** từ server. Muốn cập nhật một entry hiện hữu theo kiểu diff, điểm xuất phát tốt nhất thường là `lookupContext(dn)`.
+Calling `setUpdateMode(true)` on an object **does not automatically load old data** from the server. To update an existing entry via diff tracking, the best starting point is usually `lookupContext(dn)`.
 
-Một phương thức tên `update()` trên adapter dùng để đồng bộ lại trạng thái nội bộ và quên các modification đã tính; **không được nhầm** nó với lời gọi cập nhật LDAP server. Việc ghi từ xa phải đi qua `modifyAttributes(...)` hoặc API modify tương ứng.
+A method named `update()` on the adapter re-synchronizes internal state and discards computed modifications; **do not confuse** it with an LDAP server update call. Remote writes must go through `modifyAttributes(...)` or an equivalent modify API.
 
-## 9. Thứ tự của multi-valued attribute và orderMatters
+## 9. Multi-Valued Attribute Ordering and orderMatters
 
-LDAP attribute nhiều giá trị **thông thường không bảo đảm thứ tự**. Chẳng hạn:
+Multi-valued LDAP attributes **usually do not guarantee order**. For example:
 
 ```ldif
 mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-Nếu ứng dụng chỉ đảo thứ tự hai phần tử:
+If the application merely swaps the order of the two elements:
 
 ```java
 context.setAttributeValues("mail", new String[] {
@@ -414,9 +414,9 @@ context.setAttributeValues("mail", new String[] {
 });
 ```
 
-Theo hợp đồng mặc định của `setAttributeValues(name, values)`, **việc chỉ đổi thứ tự không làm phát sinh thay đổi** khi adapter so sánh trong update mode. Điều đó phù hợp với ngữ nghĩa tập giá trị không có thứ tự.
+Under the default contract of `setAttributeValues(name, values)`, **reordering alone produces no change** when the adapter compares values in update mode. That matches the semantics of an unordered value set.
 
-Spring LDAP còn có overload:
+Spring LDAP also provides an overload:
 
 ```java
 context.setAttributeValues(
@@ -426,15 +426,15 @@ context.setAttributeValues(
 );
 ```
 
-Khi đặt `orderMatters = true`, adapter tính thay đổi kể cả khi chỉ đổi thứ tự. **Điều này không bảo đảm LDAP server sẽ lưu/trả giá trị theo thứ tự mới**, và không biến attribute LDAP thông thường thành một danh sách có thứ tự được schema cam kết.
+When `orderMatters = true`, the adapter records a change even if only the order changed. **This does not guarantee the LDAP server will store or return values in the new order**, nor does it turn a standard LDAP attribute into a schema-enforced ordered list.
 
-Với `mail` hoặc `cn`, mặc định `orderMatters = false` thường phù hợp hơn. Nếu nghiệp vụ cần một email chính, hãy mô hình hóa rõ thuộc tính/trạng thái ưu tiên; đừng lấy “phần tử đầu tiên” sau khi đọc từ directory.
+For `mail` or `cn`, the default `orderMatters = false` is usually better. If business logic requires a primary email, explicitly model that attribute or priority state; do not pick the "first element" after reading from the directory.
 
-## 10. Attribute chứa DN và khả năng so sánh bằng Name
+## 10. Attributes Containing DNs and Name-Based Comparison
 
-Một số thuộc tính, như `member` trong nhiều schema group, chứa **DN của entry khác**. Chuỗi DN có thể khác nhau về chữ hoa/chữ thường hoặc cách escape nhưng vẫn biểu diễn cùng tên theo quy tắc DN.
+Some attributes, such as `member` in many group schemas, contain **DNs of other entries**. DN strings can differ in casing or escaping while still representing the same name under DN rules.
 
-`DirContextAdapter` hỗ trợ giá trị kiểu `javax.naming.Name` trong các setter/add/remove, và dùng **ngữ nghĩa so sánh DN** khi tính thay đổi. Ví dụ minh họa:
+`DirContextAdapter` supports `javax.naming.Name` values in setters/add/remove methods and uses **DN comparison semantics** when computing changes. Illustrative example:
 
 ```java
 import javax.naming.Name;
@@ -446,79 +446,79 @@ Name memberDn = LdapUtils.newLdapName(
 groupContext.addAttributeValue("member", memberDn);
 ```
 
-Trong đó `groupContext` là một `DirContextOperations` đã lấy từ entry nhóm. API có thể nhận biết một DN khác cách viết nhưng tương đương về tên; nhờ vậy giảm nguy cơ thêm giá trị lặp do khác biệt biểu diễn.
+Here `groupContext` is a `DirContextOperations` obtained from the group entry. The API can recognize a DN written differently yet equivalent in name, thereby reducing the risk of adding duplicate values due to formatting differences.
 
-Tuy nhiên:
+However:
 
-- Tên attribute `member` và object class của group phải hợp lệ theo schema của LDAP server.
-- Truyền `Name` giúp việc so sánh DN, **không bảo đảm** entry được nhắc đến tồn tại hoặc người gọi có quyền sửa group.
-- Nếu dữ liệu đang lưu không phải chuỗi DN hợp lệ, một số phép so sánh typed `Name` có thể gây `IllegalArgumentException`.
-- DN ở `member` là **giá trị attribute**, khác với DN của chính entry group.
+- The `member` attribute name and the group's object class must be valid per the LDAP server's schema.
+- Passing `Name` aids DN comparison; it **does not guarantee** the referenced entry exists or that the caller has permission to modify the group.
+- If stored data is not a valid DN string, some typed `Name` comparisons can throw `IllegalArgumentException`.
+- The DN inside `member` is an **attribute value**, distinct from the DN of the group entry itself.
 
-Không dùng so sánh chuỗi Java để áp quy tắc equality của DN trong các trường hợp cần độ chính xác về tên.
+Do not use plain Java string comparison to enforce DN equality rules where name accuracy matters.
 
-## 11. Binary attribute và kiểu Object
+## 11. Binary Attributes and Object Types
 
-Hai setter nhận `Object`/`Object[]`, vì thế chúng không chỉ dành cho chuỗi. Chẳng hạn attribute ảnh `jpegPhoto` có thể chứa dữ liệu nhị phân:
+Both setters accept `Object`/`Object[]`, so they are not limited to strings. For instance, the `jpegPhoto` attribute can hold binary data:
 
 ```java
 byte[] photoBytes = loadValidatedPhotoBytes();
 context.setAttributeValue("jpegPhoto", photoBytes.clone());
 ```
 
-Đây là đoạn minh họa trong code có phương thức `loadValidatedPhotoBytes()` do ứng dụng tự triển khai; không phải API có sẵn của Spring LDAP.
+This snippet assumes an application-implemented `loadValidatedPhotoBytes()` method; it is not a built-in Spring LDAP API.
 
-**Một `byte[]` là một giá trị nhị phân**, không phải mỗi byte là một giá trị của attribute. Cần kiểm soát:
+**One `byte[]` is one binary value**, not one byte per attribute value. You must verify:
 
-1. Schema có cho phép attribute `jpegPhoto` và đúng object class không?
-2. JNDI provider có trả/nhận kiểu `byte[]` như mong đợi không?
-3. Dữ liệu ảnh đã được kiểm tra định dạng, kích thước và quyền truy cập chưa?
-4. Có cần defensive copy khi truyền hoặc lưu mảng mutable không?
-5. Có đang ghi log byte array hoặc dữ liệu cá nhân mà không cần thiết không?
+1. Does the schema allow the `jpegPhoto` attribute and the proper object class?
+2. Does the JNDI provider return/accept `byte[]` as expected?
+3. Has the image data been validated for format, size, and access permissions?
+4. Is a defensive copy needed when passing or storing a mutable array?
+5. Are byte arrays or personal data being unnecessarily logged?
 
-Không chuyển tùy tiện ảnh sang `String` hoặc để dữ liệu nhị phân lớn đi vào mọi truy vấn đọc hồ sơ. Tương tự, các attribute số, thời gian hoặc DN cần tuân theo LDAP syntax/matching rule tương ứng.
+Do not arbitrarily convert photos to `String` or include large binary attributes in every profile-read query. Likewise, numeric, timestamp, or DN attributes must follow their respective LDAP syntaxes and matching rules.
 
-## 12. Schema, DN, ACL và những giới hạn khi cập nhật
+## 12. Schema, DN, ACLs, and Update Limitations
 
-**Setter trên adapter không vượt qua ràng buộc LDAP server.** Ví dụ:
+**Setters on the adapter do not bypass LDAP server constraints.** For example:
 
-- `objectClass` cần tương thích với nhau và với các attribute MUST/MAY của entry.
-- `SINGLE-VALUE` không cho phép lưu nhiều giá trị như một danh sách.
-- Xóa attribute bắt buộc có thể gây lỗi schema.
-- Giá trị RDN cần được xử lý đặc biệt khi đổi tên entry.
-- ACL có thể cho phép đọc nhưng **không cho phép modify/bind**.
-- Attribute operational hoặc server-managed có thể bị từ chối khi client cố ghi.
+- `objectClass` values must be compatible with each other and with the entry's MUST/MAY attributes.
+- `SINGLE-VALUE` disallows storing multiple values as a list.
+- Removing a required attribute can trigger a schema error.
+- RDN values require special handling when renaming an entry.
+- ACLs may allow reading while **forbidding modify/bind**.
+- Operational or server-managed attributes may be rejected if a client attempts to write them.
 
-### Không dùng setter để rename entry
+### Do Not Use Setters to Rename an Entry
 
-Nếu DN là `uid=lan,ou=people,dc=example,dc=org`, thay:
+If the DN is `uid=lan,ou=people,dc=example,dc=org`, changing:
 
 ```java
 context.setAttributeValue("uid", "lan2");
 ```
 
-**không tự chuyển tên entry** thành `uid=lan2,ou=people,...`. Đổi DN/RDN phải dùng thao tác rename/modrdn phù hợp, ví dụ API `LdapTemplate.rename(...)`, đồng thời tuân theo ràng buộc giữ giá trị RDN của server. Không dùng setters như cơ chế đổi vị trí entry.
+**does not automatically rename the entry** to `uid=lan2,ou=people,...`. Changing a DN/RDN requires an appropriate rename/modrdn operation, such as `LdapTemplate.rename(...)`, while respecting the server's RDN preservation constraints. Do not use setters as an entry-relocation mechanism.
 
-### Cẩn thận với dữ liệu đọc thiếu
+### Beware of Incomplete Read Data
 
-Nếu adapter được tạo từ lookup/search chỉ trả **một số attribute**, dữ liệu không được load có thể bị hiểu là vắng mặt trong baseline. Việc xóa hoặc tính diff cho attribute operational/server-managed có thể không tạo thay đổi như mong đợi, hoặc gây lỗi khi ghi.
+If an adapter is built from a lookup/search returning only **a subset of attributes**, unloaded data may be interpreted as absent from the baseline. Deleting or diffing operational/server-managed attributes may not generate expected modifications or may fail on write.
 
-Trước khi sửa một attribute:
+Before modifying an attribute:
 
-1. Bảo đảm entry được lookup với đủ attribute liên quan đến thao tác.
-2. Xác nhận quyền đọc và ghi của bind account.
-3. Không suy ra “không tồn tại attribute” chỉ vì projection/ACL không trả nó.
-4. Với operational attribute cần xử lý đặc biệt, cân nhắc overload lookup yêu cầu attribute cụ thể hoặc tạo `ModificationItem[]` rõ ràng theo hợp đồng API.
+1. Ensure the entry is looked up with all attributes relevant to the operation.
+2. Verify read and write permissions of the bind account.
+3. Do not conclude an attribute "does not exist" merely because projection/ACLs omitted it.
+4. For operational attributes requiring special handling, consider a lookup overload requesting specific attributes or constructing explicit `ModificationItem[]` per the API contract.
 
-### Kết nối và đặc tính vận hành
+### Connections and Operational Characteristics
 
-Dùng **LDAPS hoặc StartTLS** đã xác minh chứng chỉ, bảo vệ mật khẩu bind và giới hạn quyền ghi theo OU/attribute. Không ghi mật khẩu, DN nhạy cảm, ảnh hoặc dữ liệu hồ sơ vào log nếu không có lý do nghiệp vụ.
+Use **LDAPS or StartTLS** with verified certificates, protect bind credentials, and scope write permissions by OU/attribute. Do not log passwords, sensitive DNs, photos, or profile data without a business justification.
 
-Một lần `modifyAttributes(context)` gửi các thay đổi của entry theo ngữ nghĩa LDAP Modify. Tuy nhiên, **nhiều lần modify trên nhiều entry không tạo thành giao dịch phân tán tự động**. Nếu phải phối hợp cập nhật nhiều entry hoặc hệ thống khác, thiết kế xử lý lỗi/retry phù hợp; không xem thay đổi local trong adapter là bằng chứng server đã commit.
+A single `modifyAttributes(context)` call submits the entry's changes under LDAP Modify semantics. However, **multiple modify calls across multiple entries do not form an automatic distributed transaction**. If updates must be coordinated across multiple entries or external systems, design appropriate error handling/retries; do not treat local adapter changes as proof the server committed.
 
-## 13. Unit test setter và cơ chế diff
+## 13. Unit Testing Setters and the Diff Mechanism
 
-Các phương thức của `DirContextAdapter` có thể được kiểm thử **không cần LDAP server** bằng JNDI `BasicAttributes` và JUnit 5. Dưới đây là một số test tập trung vào API, không mock network:
+`DirContextAdapter` methods can be unit tested **without an LDAP server** using JNDI `BasicAttributes` and JUnit 5. Below are API-focused tests without network mocking:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -608,55 +608,55 @@ class DirContextAdapterSetterTest {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Test đầu xác nhận setter thay đổi **object trong bộ nhớ**, không xác nhận LDAP đã nhận dữ liệu.
-- Test hai xác nhận `setAttributeValues` lưu được tập giá trị nhiều phần tử.
-- Test ba tạo adapter có dữ liệu ban đầu và bật update mode, rồi kiểm tra có modification khi giá trị đổi.
-- Test bốn xác nhận mặc định không coi **đảo thứ tự** multi-value là thay đổi.
-- Test năm kiểm tra loại bỏ attribute tùy chọn bằng mảng rỗng.
+- The first test confirms the setter updates the **in-memory object**, not that LDAP received the data.
+- The second test confirms `setAttributeValues` stores a multi-element value set.
+- The third test constructs an adapter with initial data, enables update mode, and verifies modifications exist when a value changes.
+- The fourth test confirms that **reordering** multi-valued items is not treated as a change by default.
+- The fifth test checks removing an optional attribute via an empty array.
 
-Nếu phiên bản Spring LDAP hoặc Java khác, cần chạy test trên dependencies thật của dự án. Các unit test này **không thay thế** kiểm thử schema, ACL, kết nối và dữ liệu trên LDAP server.
+If using a different Spring LDAP or Java version, run tests against the project's actual dependencies. These unit tests **do not replace** testing schema, ACLs, connectivity, and data against an LDAP server.
 
-## 14. Integration test với directory thử nghiệm
+## 14. Integration Testing with a Test Directory
 
-Chuẩn bị một LDAP server thử nghiệm hoặc embedded LDAP có schema phù hợp, entry cha `ou=people,dc=example,dc=org` và tài khoản bind được phép thao tác trên nhánh test. Một bộ kiểm thử tích hợp nên gồm:
+Prepare a test LDAP server or embedded LDAP with an appropriate schema, parent entry `ou=people,dc=example,dc=org`, and a bind account authorized to operate on the test branch. An integration test suite should include:
 
-1. **Create:** gọi `ldapTemplate.bind(ctx)` với `objectClass` nhiều giá trị, `cn`, `sn`, `uid`; lookup lại và xác minh entry tồn tại.
-2. **Replace single:** thay `displayName` bằng `setAttributeValue` rồi `modifyAttributes`, đọc lại giá trị mới.
-3. **Replace multi:** thay hai email bằng một email; xác minh email cũ không còn.
-4. **Add one:** dùng `addAttributeValue("mail", ...)` và xác minh email cũ vẫn được giữ.
-5. **Remove one:** dùng `removeAttributeValue`; xác minh chỉ giá trị được chọn bị loại.
-6. **Remove entire optional attribute:** dùng `setAttributeValues("mail", new String[0])` rồi modify, xác minh `mail` vắng mặt.
-7. **Schema:** thử đặt nhiều giá trị vào một attribute `SINGLE-VALUE` hoặc xóa `sn`; server phải áp dụng ràng buộc và báo lỗi thích hợp.
-8. **DN:** đổi giá trị `uid` bằng setter không được kỳ vọng tự đổi DN; thử rename bằng API đúng trong một test riêng.
-9. **ACL/TLS:** user chỉ đọc không sửa được entry; chứng chỉ TLS/bind sai phải gây lỗi, không được báo ghi thành công.
-10. **Order:** thay vị trí các giá trị email không được dùng làm kiểm thử thứ tự trả về; so sánh như **tập giá trị**.
+1. **Create:** call `ldapTemplate.bind(ctx)` with multi-valued `objectClass`, `cn`, `sn`, `uid`; look up again and verify the entry exists.
+2. **Replace single:** update `displayName` with `setAttributeValue` then `modifyAttributes`; re-read the new value.
+3. **Replace multi:** replace two emails with one email; verify the old email is gone.
+4. **Add one:** use `addAttributeValue("mail", ...)` and verify old emails are retained.
+5. **Remove one:** use `removeAttributeValue`; verify only the selected value is removed.
+6. **Remove entire optional attribute:** use `setAttributeValues("mail", new String[0])` then modify; verify `mail` is absent.
+7. **Schema:** try setting multiple values on a `SINGLE-VALUE` attribute or removing `sn`; the server must enforce constraints and return an appropriate error.
+8. **DN:** changing `uid` via a setter must not be expected to rename the DN; test renaming with the proper API in a separate test.
+9. **ACL/TLS:** a read-only user must not be able to modify entries; invalid TLS certificates/bind credentials must fail and never report a successful write.
+10. **Order:** changing the position of email values must not be used to test returned order; compare as **value sets**.
 
-Khi kiểm thử các trường hợp lỗi, chỉ dùng OU và dữ liệu **không phục vụ production**. Không cố viết vào directory dùng chung hoặc thực hiện thử nghiệm phá schema trên dữ liệu thật.
+When testing error cases, use only **non-production** OUs and data. Do not attempt to write to a shared directory or run schema-breaking tests on real data.
 
-## 15. Lỗi thường gặp và cách chẩn đoán
+## 15. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Muốn thêm email nhưng email cũ biến mất | Dùng `setAttributeValue` hoặc `setAttributeValues` với tập không đầy đủ | Dùng `addAttributeValue` hoặc gửi đủ tập giá trị |
-| Gọi setter xong lookup vẫn thấy dữ liệu cũ | Chưa gọi `modifyAttributes` hoặc `bind` thất bại | Phân biệt thay đổi local và ghi lên server |
-| `getModificationItems()` rỗng | Giá trị không đổi, đảo thứ tự multi-value hoặc adapter chưa ở update mode | Kiểm tra baseline, mode và giá trị trước/sau |
-| Không đổi được `sn`/`cn` | Schema/RDN/ACL không cho phép thay theo cách đó | Kiểm tra MUST, RDN và quyền |
-| Đặt `""` để xóa thuộc tính nhưng server từ chối | Chuỗi rỗng khác attribute không tồn tại | Dùng `setAttributeValues(name, new Object[0])` cho attribute optional |
-| Xóa attribute bằng mảng rỗng không tác động như dự kiến | Attribute không được load trong baseline hoặc server-managed | Kiểm tra projection/ACL, cân nhắc `ModificationItem` |
-| Việc đảo thứ tự mail không được ghi | `setAttributeValues` mặc định bỏ qua thứ tự | Đây thường là hành vi đúng; không giả định LDAP lưu thứ tự |
-| Thêm member cùng DN nhưng khác cách viết | Giá trị DN nên so sánh theo tên | Dùng `Name` typed value khi thích hợp |
-| `setAttributeValue("uid", ...)` không đổi DN | Setter không phải thao tác rename | Dùng API rename/modrdn |
-| Update lỗi dù account đọc được entry | Quyền đọc không có nghĩa quyền sửa | Kiểm tra ACL cho attribute/OU |
-| Bind thất bại dù thuộc tính trông đúng | Entry cha thiếu, DN trùng, schema thiếu object class/MUST | Kiểm tra DIT, schema và mã lỗi LDAP |
-| Thay `objectClass` làm mất các attribute bắt buộc | Đặt lại danh sách objectClass không hợp lệ | Không cập nhật mù quáng; hiểu schema trước |
+| Wanted to add an email, but old emails disappeared | Used `setAttributeValue` or `setAttributeValues` with an incomplete set | Use `addAttributeValue` or pass the full value set |
+| Lookup after setter still shows old data | Forgot `modifyAttributes` or `bind` failed | Separate local changes from server writes |
+| `getModificationItems()` is empty | Value unchanged, multi-value reordered, or adapter not in update mode | Check baseline, mode, and before/after values |
+| Cannot change `sn`/`cn` | Schema/RDN/ACL disallows changing it that way | Check MUST attributes, RDN, and permissions |
+| Set `""` to delete attribute, but server rejected | Empty string differs from absent attribute | Use `setAttributeValues(name, new Object[0])` for optional attributes |
+| Deleting attribute with empty array had no expected effect | Attribute not loaded in baseline or server-managed | Check projection/ACLs, consider `ModificationItem` |
+| Reordering `mail` was not persisted | `setAttributeValues` ignores order by default | Usually expected behavior; do not assume LDAP stores order |
+| Added member with same DN but different formatting | DN values should be compared by name semantics | Use `Name` typed values where appropriate |
+| `setAttributeValue("uid", ...)` did not change DN | Setter is not a rename operation | Use rename/modrdn API |
+| Update fails even though account can read entry | Read permission does not imply write permission | Check ACLs for the attribute/OU |
+| Bind fails even though attributes look right | Missing parent entry, duplicate DN, schema missing object class/MUST | Check DIT, schema, and LDAP error code |
+| Changing `objectClass` broke required attributes | Reset an invalid `objectClass` list | Do not update blindly; understand the schema first |
 
-Một lỗi cần đặc biệt chú ý khi tích hợp form: **phân biệt trường không xuất hiện và trường được gửi rỗng**. Với yêu cầu patch một profile, không nên gọi `setAttributeValues("mail", new String[0])` chỉ vì request không có key `mail`. Hành động đó sẽ **xóa hết email** khi ứng dụng thực sự muốn giữ nguyên.
+One bug needing special attention in form integration: **distinguishing an omitted field from an explicitly cleared field**. For a profile patch request, do not call `setAttributeValues("mail", new String[0])` just because the request lacks a `mail` key. Doing so would **wipe all emails** when the application actually intended to leave them untouched.
 
-## 16. Bài thực hành tự kiểm tra
+## 16. Self-Check Exercise
 
-Cho entry:
+Given the entry:
 
 ```ldif
 dn: uid=mai,ou=people,dc=example,dc=org
@@ -672,53 +672,53 @@ mail: mai@example.org
 mail: mai.team@example.org
 ```
 
-Giả sử `ContextSource.base = "dc=example,dc=org"` và bạn đã lấy `DirContextOperations ctx = ldapTemplate.lookupContext(dn)`, với `dn = uid=mai,ou=people`.
+Assume `ContextSource.base = "dc=example,dc=org"` and you obtained `DirContextOperations ctx = ldapTemplate.lookupContext(dn)`, where `dn = uid=mai,ou=people`.
 
-**Câu 1.** Muốn đổi `displayName` thành `Mai Pham`, nên dùng phương thức nào?
+**Question 1.** To change `displayName` to `Mai Pham`, which method should you use?
 
-**Câu 2.** Muốn giữ email cũ và thêm `mai.new@example.org`, nên dùng phương thức nào?
+**Question 2.** To keep the existing emails and add `mai.new@example.org`, which method should you use?
 
-**Câu 3.** Muốn thay cả hai email cũ bằng đúng `mai.primary@example.org`, dùng phương thức nào?
+**Question 3.** To replace both old emails with strictly `mai.primary@example.org`, which method should you use?
 
-**Câu 4.** Muốn xóa hoàn toàn attribute `mail`, lời gọi nào rõ ràng nhất?
+**Question 4.** To completely delete the `mail` attribute, what is the clearest call?
 
-**Câu 5.** Sau khi gọi setter trên `ctx`, còn thiếu bước gì để thay đổi được gửi tới LDAP server?
+**Question 5.** After calling setters on `ctx`, what step is still missing to send the changes to the LDAP server?
 
-**Câu 6.** Vì sao không nên gọi `setAttributeValue("uid", "mai2")` để đổi DN?
+**Question 6.** Why shouldn't you call `setAttributeValue("uid", "mai2")` to change the DN?
 
-**Câu 7.** Khi đặt lại `objectClass`, vì sao phải giữ các class và attribute phù hợp schema?
+**Question 7.** When resetting `objectClass`, why must you keep classes and attributes compliant with the schema?
 
-**Câu 8.** Nếu đảo vị trí hai email bằng `setAttributeValues` mặc định, có cần phát sinh modification không?
+**Question 8.** If you swap the positions of two emails using the default `setAttributeValues`, should a modification be generated?
 
-**Câu 9.** Khi thuộc tính `mail` không được trả về lúc lookup, có thể kết luận entry không có email để xóa không?
+**Question 9.** When `mail` was not returned during lookup, can you conclude the entry has no emails to delete?
 
-**Câu 10.** Unit test dùng `DirContextAdapter` tại bộ nhớ có chứng minh LDAP server sẽ chấp nhận sửa attribute không?
+**Question 10.** Does an in-memory unit test using `DirContextAdapter` prove the LDAP server will accept the attribute edit?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. `ctx.setAttributeValue("displayName", "Mai Pham")`: đặt một giá trị mới.
-2. `ctx.addAttributeValue("mail", "mai.new@example.org")`: thêm một value, không thay cả tập.
-3. `ctx.setAttributeValues("mail", new String[] {"mai.primary@example.org"})`: đặt tập giá trị đầy đủ mới.
-4. `ctx.setAttributeValues("mail", new String[0])`: yêu cầu xóa attribute tùy chọn.
-5. Gọi `ldapTemplate.modifyAttributes(ctx)`; setter chỉ chuẩn bị thay đổi trong adapter.
-6. Thay giá trị attribute không tự đổi RDN/DN; thao tác rename/modrdn cần API riêng và tuân schema.
-7. Schema quyết định objectClass/MUST/MAY, xóa nhầm có thể khiến entry không hợp lệ và bị server từ chối.
-8. Không; overload mặc định bỏ qua khác biệt chỉ do thứ tự. LDAP multi-valued attribute thường không có thứ tự được bảo đảm.
-9. Không. Attribute có thể bị loại khỏi projection hoặc bị ACL che; cần xác nhận dữ liệu và quyền trước khi xóa.
-10. Không. Unit test chỉ kiểm tra hành vi của Java adapter; phải integration test trên server đại diện để xác minh schema, ACL và TLS.
+1. `ctx.setAttributeValue("displayName", "Mai Pham")`: sets a single new value.
+2. `ctx.addAttributeValue("mail", "mai.new@example.org")`: adds one value without replacing the whole set.
+3. `ctx.setAttributeValues("mail", new String[] {"mai.primary@example.org"})`: sets the full new value set.
+4. `ctx.setAttributeValues("mail", new String[0])`: requests removal of an optional attribute.
+5. Call `ldapTemplate.modifyAttributes(ctx)`; setters only prepare changes inside the adapter.
+6. Changing an attribute value does not automatically change the RDN/DN; rename/modrdn requires a dedicated API and schema compliance.
+7. The schema defines objectClass/MUST/MAY; accidental removal can make the entry invalid and rejected by the server.
+8. No; the default overload ignores order-only differences. Multi-valued LDAP attributes generally have no guaranteed order.
+9. No. The attribute might have been excluded from the projection or hidden by ACLs; verify data and permissions before deleting.
+10. No. Unit tests only verify Java adapter behavior; you must run integration tests on a representative server to verify schema, ACLs, and TLS.
 
-## 17. Tổng kết và tài liệu tham khảo
+## 17. Summary and References
 
-**`setAttributeValue`** dùng để đặt một giá trị mới cho attribute; **`setAttributeValues`** dùng để đặt **toàn bộ tập giá trị**. Khi muốn thêm hoặc bỏ một giá trị riêng lẻ, hãy dùng `addAttributeValue` hoặc `removeAttributeValue` thay vì vô tình thay toàn bộ tập. Mảng rỗng với `setAttributeValues` là cách rõ ràng để xóa một attribute tùy chọn, trong khi giá trị null từ form phải được xử lý theo hợp đồng nghiệp vụ.
+**`setAttributeValue`** sets a single new value for an attribute; **`setAttributeValues`** sets the **entire value set**. When adding or removing an individual value, use `addAttributeValue` or `removeAttributeValue` instead of accidentally replacing the whole set. Passing an empty array to `setAttributeValues` is an explicit way to delete an optional attribute, while null values from forms must be handled according to the business contract.
 
-Trong Spring LDAP, `DirContextAdapter` giữ thuộc tính và hỗ trợ tính `ModificationItem[]` khi ở update mode. Tạo entry mới cần `bind`, còn cập nhật entry đã đọc cần `lookupContext` → setters → `modifyAttributes`. Việc ghi dữ liệu vẫn chịu ràng buộc schema, ACL, DN/RDN, kiểu attribute, TLS và hành vi của LDAP server.
+In Spring LDAP, `DirContextAdapter` holds attributes and helps compute `ModificationItem[]` in update mode. Creating a new entry requires `bind`, whereas updating an already-read entry requires `lookupContext` → setters → `modifyAttributes`. Data writes remain subject to schema constraints, ACLs, DN/RDN rules, attribute types, TLS, and LDAP server behavior.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): tạo entry, cập nhật và cơ chế tính modification.
-- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): `setAttributeValue`, `setAttributeValues`, update mode và `getModificationItems`.
-- [Spring LDAP — DirContextOperations API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextOperations.html): phương thức thay đổi và truy xuất attribute trên context.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind`, `lookupContext` và `modifyAttributes`.
-- [Spring LDAP — Pooling and Connection Security](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, kết nối bảo mật và quản lý tài nguyên.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, objectClass, attribute type và syntax.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Add, Modify, ModifyDN và lỗi server.
+- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html): creating entries, updating, and modification calculation.
+- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): `setAttributeValue`, `setAttributeValues`, update mode, and `getModificationItems`.
+- [Spring LDAP — DirContextOperations API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextOperations.html): methods to modify and retrieve attributes on a context.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind`, `lookupContext`, and `modifyAttributes`.
+- [Spring LDAP — Pooling and Connection Security](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, secure connections, and resource management.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, objectClass, attribute types, and syntaxes.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Add, Modify, ModifyDN, and server errors.

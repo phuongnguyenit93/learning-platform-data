@@ -1,30 +1,30 @@
-# Số lần thử, khoảng chờ tăng dần và giới hạn tổng thời gian
+# Attempt Counts, Increasing Backoff Intervals, and Total Time Limits
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring AMQP**, **RabbitTemplate** gửi message qua exchange, routing key và binding tới queue RabbitMQ; **@RabbitListener** xử lý message bất đồng bộ. Khi dịch vụ phụ thuộc như database, API vận chuyển hoặc cổng thanh toán tạm thời gặp lỗi, consumer thường **thử lại (retry)** để không bỏ cuộc trước một sự cố ngắn.
+In **Spring AMQP**, **RabbitTemplate** sends messages through exchanges, routing keys, and bindings to RabbitMQ queues; **@RabbitListener** processes messages asynchronously. When a dependency such as a database, shipping API, or payment gateway temporarily fails, consumers usually **retry** so they do not give up on a brief outage.
 
-Nhưng retry không phải cứ lặp đến khi thành công. Một chính sách đúng cần trả lời **ba câu hỏi riêng biệt**:
+Yet retrying does not mean looping until success. A sound policy must answer **three distinct questions**:
 
-1. **Thử bao nhiêu lần?** Ví dụ tổng cộng tối đa **5 attempts**, bao gồm lần đầu.
-2. **Chờ bao lâu giữa hai lần?** Ví dụ **exponential backoff** bắt đầu 500 ms, nhân đôi và giới hạn 8 giây; có thể thêm **jitter**.
-3. **Cho phép mất tổng cộng bao lâu?** Ví dụ công việc phải hoàn tất hoặc chuyển sang phục hồi trước **deadline 10 giây**; đây không phải điều tự suy ra từ số attempts.
+1. **How many times to try?** For instance, at most **5 attempts** in total, including the initial run.
+2. **How long to wait between two attempts?** For instance, **exponential backoff** starting at 500 ms, doubling up to an 8-second cap, optionally with **jitter**.
+3. **How long is allowed in total?** For instance, work must finish or transition to recovery before a **10-second deadline**; this cannot be inferred from the attempt count alone.
 
-Bài thuộc chương **Thử lại thông điệp**, dùng ví dụ **OrderCreated** và **OrderService → RabbitMQ → NotificationService** để minh họa **Spring Retry**, listener retry, ACK/NACK, dead-letter, giới hạn thời gian, idempotency và observability.
+This lesson belongs to the **Message Retries** chapter and uses **OrderCreated** and **OrderService → RabbitMQ → NotificationService** to illustrate **Spring Retry**, listener retries, ACK/NACK, dead-lettering, time limits, idempotency, and observability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **attempt** với **retry**, hiểu chính xác **maxAttempts**.
-- Tính lịch chờ của exponential backoff, max interval và tổng thời gian xấp xỉ.
-- Thiết kế **retry budget** theo cả số lần thử và deadline, phân biệt **timeout chính sách retry** với **timeout của một lần gọi**.
-- Cấu hình **RetryInterceptorBuilder** cho Spring AMQP, hoặc **RetryTemplate** với **CompositeRetryPolicy + TimeoutRetryPolicy**.
-- Chọn **stateless/stateful retry**, retry trong container hay qua broker, tránh requeue hot loop.
-- Chuyển message hết ngân sách sang **DLQ/parking queue** hoặc một quy trình phục hồi bền vững.
-- Kiểm thử lỗi tạm thời, lỗi vĩnh viễn, sự cố broker và duplicate sau retry.
+- Distinguish an **attempt** from a **retry**, and understand **`maxAttempts`** accurately.
+- Calculate exponential backoff schedules, `maxInterval`, and approximate total durations.
+- Design a **retry budget** covering both attempt count and deadline, distinguishing **retry policy timeout** from **single-call timeout**.
+- Configure **`RetryInterceptorBuilder`** for Spring AMQP, or **`RetryTemplate`** with **`CompositeRetryPolicy + TimeoutRetryPolicy`**.
+- Choose **stateless/stateful retry**, in-container vs. broker-based retry, and avoid tight requeue hot loops.
+- Route budget-exhausted messages to a **DLQ/parking queue** or durable recovery workflow.
+- Test transient errors, permanent errors, broker failures, and duplicates after retries.
 
-## 1. Retry giải quyết vấn đề gì, không giải quyết vấn đề gì?
+## 1. What Does Retry Solve, and What Does It Not Solve?
 
-Giả sử Order Service publish event **OrderCreated(eventId=e-101)** vào exchange **orders.events**, định tuyến tới queue **notification.orders**. Notification Service nhận event rồi cập nhật dữ liệu và gửi thông báo.
+Suppose Order Service publishes **OrderCreated(eventId=e-101)** to exchange **orders.events**, routed to queue **notification.orders**. Notification Service consumes the event, updates data, and sends a notification.
 
 ~~~mermaid
 flowchart LR
@@ -33,49 +33,49 @@ flowchart LR
     Q --> C["@RabbitListener<br/>Notification Service"]
     C --> DB[("Database")]
     C --> API["Email/API provider"]
-    C -.->|"thất bại tạm thời"| R["Retry có giới hạn"]
-    R -.->|"thử lại"| C
-    R -->|"cạn budget"| D[("DLQ / parking queue")]
+    C -.->|"transient failure"| R["Bounded retry"]
+    R -.->|"retry"| C
+    R -->|"budget exhausted"| D[("DLQ / parking queue")]
 ~~~
 
-Các lỗi phổ biến:
+Common failure cases:
 
-| Trường hợp | Bản chất | Có thể retry? |
+| Case | Nature | Retryable? |
 | --- | --- | --- |
-| Database trả timeout tạm thời | Transient, có thể phục hồi | Có, sau backoff và trong ngân sách |
-| API ngoài trả HTTP 503 hoặc rate limit | Transient/overload | Có, tôn trọng Retry-After và giới hạn gọi |
-| Kết nối RabbitMQ vừa mất | Infrastructure | Container tự recovery connection; retry nghiệp vụ cần phân biệt |
-| JSON sai cú pháp | Permanent đối với message hiện tại | Không retry cùng payload vô hạn |
-| schemaVersion chưa hỗ trợ | Contract chưa tương thích | Cách ly, sửa producer/consumer rồi replay |
-| Tenant không có quyền thực hiện lệnh | Permanent hoặc cần điều tra | Không retry mù quáng |
-| Email đã được gửi nhưng response timeout | **Kết quả bất định** | Chỉ retry an toàn nếu có idempotency/reconciliation |
-| Message được publish trùng vì mất publisher confirm | Duplicate event | Consumer phải idempotent; retry không tự chống trùng |
+| Database returns temporary timeout | Transient, recoverable | Yes, after backoff and within budget |
+| External API returns HTTP 503 or rate limit | Transient/overload | Yes, respecting Retry-After and call limits |
+| RabbitMQ connection just dropped | Infrastructure | Container handles connection recovery; business retry must distinguish |
+| Syntactically invalid JSON | Permanent for the current message | Do not endlessly retry the same payload |
+| Unsupported `schemaVersion` | Incompatible contract | Quarantine, fix producer/consumer, then replay |
+| Tenant lacks permission for command | Permanent or needs investigation | Do not retry blindly |
+| Email was sent yet response timed out | **Uncertain outcome** | Safe to retry only with idempotency/reconciliation |
+| Message published twice due to lost publisher confirm | Duplicate event | Consumer must be idempotent; retry does not deduplicate |
 
-**Retry không sửa payload sai, không tự thêm quyền truy cập, và không bảo đảm exactly-once.** Retry làm tăng xác suất xử lý thành công với lỗi có thể phục hồi, đồng thời làm tăng lưu lượng và khả năng trùng nếu không kiểm soát.
+**Retry does not fix malformed payloads, grant missing permissions, or guarantee exactly-once delivery.** Retry raises the odds of succeeding on recoverable failures while increasing traffic and duplication potential if left unchecked.
 
-### Retry có thể xảy ra ở nhiều tầng
+### Retries Can Happen at Multiple Layers
 
 ~~~text
-Producer retry: RabbitTemplate publish lại khi lỗi gửi / confirm bất định
+Producer retry: RabbitTemplate republishes on send error / uncertain confirm
     ↓
-Broker: queue giao message cho consumer
+Broker: queue delivers message to consumer
     ↓
-Consumer local retry: Spring Retry gọi lại handler trong một delivery
+Consumer local retry: Spring Retry re-invokes handler within one delivery
     ↓
-Broker redelivery: NACK/requeue hoặc channel mất khiến message giao lại
+Broker redelivery: NACK/requeue or channel drop causes redelivery
     ↓
-Retry queue / scheduler: delay rồi chuyển message về work queue
+Retry queue / scheduler: waits then moves message back to work queue
 ~~~
 
-Mỗi tầng có **đơn vị đếm và trạng thái riêng**. Không được cộng nhầm maxAttempts ở Spring Retry với delivery count của RabbitMQ hoặc số lượt retry của publisher.
+Each layer has **its own counter and state**. Never mistakenly add `maxAttempts` in Spring Retry together with RabbitMQ delivery counts or publisher retry counts.
 
-## 2. Số lần thử: maxAttempts bao gồm lần đầu
+## 2. Attempt Counts: `maxAttempts` Includes the Initial Attempt
 
-Đây là lỗi cấu hình rất thường gặp:
+This is a very common configuration mistake:
 
-**maxAttempts=4** nghĩa là **tổng cộng nhiều nhất bốn lời gọi xử lý**: lần đầu **#1** và tối đa ba lượt retry **#2–#4**.
+**maxAttempts=4** means **at most four total processing invocations**: initial run **#1** plus up to three retries **#2–#4**.
 
-| maxAttempts | Lần xử lý ban đầu | Số lượt retry tối đa sau lần đầu |
+| maxAttempts | Initial attempt | Max retries after initial attempt |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 1 | 1 |
@@ -83,178 +83,178 @@ Mỗi tầng có **đơn vị đếm và trạng thái riêng**. Không được
 | 4 | 1 | 3 |
 | 5 | 1 | 4 |
 
-Với một callback thất bại ở tất cả lượt:
+For a callback failing on every attempt:
 
 ~~~text
-attempt #1: thất bại → chờ
-attempt #2: thất bại → chờ
-attempt #3: thất bại → chờ
-attempt #4: thất bại → hết maxAttempts, chuyển recoverer
+attempt #1: fail -> wait
+attempt #2: fail -> wait
+attempt #3: fail -> wait
+attempt #4: fail -> maxAttempts exhausted, invoke recoverer
 ~~~
 
-**Không chờ thêm backoff sau attempt cuối cùng** nếu retry policy đã hết lượt.
+**No extra backoff wait occurs after the final attempt** once the retry policy is exhausted.
 
-### Phân biệt maxAttempts với các cấu hình “maxRetries”
+### Distinguishing `maxAttempts` from “maxRetries” Settings
 
-Một số tài liệu/API cũ dùng tên **maxRetries**. Cách diễn đạt của tên này có thể gây nhầm với **maxAttempts**. Khi triển khai, ưu tiên API **RetryInterceptorBuilder.maxAttempts(int)** và tài liệu đúng phiên bản; không tự suy từ tên property rằng “5 retries” luôn có nghĩa “5 attempts”.
+Some older docs or newer APIs use **`maxRetries`**. Its phrasing can be confused with **`maxAttempts`**. When implementing, check **`RetryInterceptorBuilder.maxAttempts(int)`** and the documentation for your exact version; never assume from a property name that “5 retries” always means “5 attempts”.
 
-### Nếu xử lý thành công sớm
+### When Processing Succeeds Early
 
-Với **maxAttempts=5**, nếu attempt #2 thành công, hệ thống chỉ chạy **hai** attempt. Không phải lúc nào cũng phải thực hiện đủ năm lượt.
+With **maxAttempts=5**, if attempt #2 succeeds, the system runs only **two** attempts. It does not always execute all five rounds.
 
-Nếu lỗi thuộc nhóm **không retry được**, policy có thể dừng ngay attempt đầu, dù maxAttempts còn dư.
+If the failure belongs to a **non-retryable** group, the policy can stop right on the first attempt even with `maxAttempts` remaining.
 
-## 3. Khoảng chờ tăng dần: fixed, exponential và jitter
+## 3. Increasing Wait Intervals: Fixed, Exponential, and Jitter
 
-Không đặt backoff nghĩa là nhiều lần thử có thể xảy ra liên tục, làm tăng tải đúng lúc hệ thống phụ thuộc đang lỗi.
+Omitting backoff means retries fire back-to-back, piling load onto a dependency right when it is failing.
 
-### 3.1. Fixed backoff
+### 3.1. Fixed Backoff
 
-Với initialInterval=1 giây và không tăng dần:
+With `initialInterval=1 second` and no multiplier:
 
 ~~~text
 attempt 1 ──1s──> attempt 2 ──1s──> attempt 3 ──1s──> attempt 4
 ~~~
 
-Dễ dự đoán, phù hợp cho một số sự cố ngắn nhưng **nhiều instance có thể đồng bộ retry** cùng lúc.
+Predictable and suitable for some brief glitches, yet **multiple instances can synchronize retries** at once.
 
-### 3.2. Exponential backoff
+### 3.2. Exponential Backoff
 
-Đặt:
+Set:
 
 - **initialInterval = 500 ms**
 - **multiplier = 2.0**
-- **maxInterval = 8.000 ms**
+- **maxInterval = 8,000 ms**
 - **maxAttempts = 6**
 
-Với lượt chờ thứ **k** (giữa attempt k và attempt k+1, tính k từ 1):
+For wait interval **k** (between attempt k and attempt k+1, starting at k = 1):
 
 \[
 d_k = \min(\text{maxInterval},\ \text{initialInterval}\times \text{multiplier}^{k-1})
 \]
 
-| Sau attempt thất bại | Chờ trước attempt tiếp | Vì sao? |
+| After failed attempt | Wait before next attempt | Why? |
 | --- | ---: | --- |
 | #1 | 500 ms | Initial interval |
-| #2 | 1.000 ms | 500 × 2 |
-| #3 | 2.000 ms | 1.000 × 2 |
-| #4 | 4.000 ms | 2.000 × 2 |
-| #5 | 8.000 ms | Đạt maxInterval |
-| #6 | Không chờ | Hết maxAttempts |
+| #2 | 1,000 ms | 500 × 2 |
+| #3 | 2,000 ms | 1,000 × 2 |
+| #4 | 4,000 ms | 2,000 × 2 |
+| #5 | 8,000 ms | Reached `maxInterval` |
+| #6 | No wait | `maxAttempts` exhausted |
 
-**Tổng thời gian chỉ để ngủ** nếu cả 6 attempt thất bại: **0,5 + 1 + 2 + 4 + 8 = 15,5 giây**. Đây **chưa phải tổng thời gian xử lý**, bởi mỗi attempt còn thực thi code, chờ database, network và overhead khác.
+**Total sleep time alone** if all 6 attempts fail: **0.5 + 1 + 2 + 4 + 8 = 15.5 seconds**. This is **not yet total processing time**, because each attempt also executes code, waits on the database, network, and other overhead.
 
 ~~~mermaid
 flowchart LR
-    A1["Attempt 1"] -->|"0,5 s"| A2["Attempt 2"]
+    A1["Attempt 1"] -->|"0.5 s"| A2["Attempt 2"]
     A2 -->|"1 s"| A3["Attempt 3"]
     A3 -->|"2 s"| A4["Attempt 4"]
     A4 -->|"4 s"| A5["Attempt 5"]
     A5 -->|"8 s"| A6["Attempt 6"]
-    A6 --> F["Success hoặc recover"]
+    A6 --> F["Success or recover"]
 ~~~
 
-### 3.3. Max interval khác max elapsed time
+### 3.3. `maxInterval` Is Not `maxElapsedTime`
 
-**maxInterval=8.000 ms** chỉ giới hạn **một khoảng chờ**; nó không giới hạn tổng thời gian hoặc số lượt thử.
+**maxInterval=8,000 ms** only caps **a single wait interval**; it does not cap total duration or number of attempts.
 
-Nếu còn thêm nhiều attempts, mỗi khoảng chờ tiếp theo có thể tiếp tục ở mức tối đa 8 giây, khiến tổng thời gian tăng lớn.
+If more attempts remain, each subsequent wait can keep hitting the 8-second cap, growing total duration substantially.
 
-### 3.4. Jitter: tránh nhiều consumer thử lại cùng lúc
+### 3.4. Jitter: Preventing Many Consumers from Retrying Together
 
-Khi RabbitMQ hoặc database phục hồi, hàng chục instance có thể cùng retry theo các mốc **0,5s → 1s → 2s → 4s**. Chúng vô tình tạo **thundering herd** lên dependency.
+When RabbitMQ or the database recovers, dozens of instances may retry in lockstep at **0.5s → 1s → 2s → 4s**. They accidentally create a **thundering herd** against the dependency.
 
-**Jitter** thêm tính ngẫu nhiên có kiểm soát vào thời gian chờ:
+**Jitter** adds controlled randomness to wait intervals:
 
-- **Full jitter:** lấy số ngẫu nhiên trong đoạn từ 0 đến delay đã tính.
-- **Equal/proportional jitter:** giữ delay trong khoảng, chẳng hạn ±20% quanh giá trị lý thuyết.
-- **Decorrelated jitter:** điều chỉnh delay dựa trên khoảng trước, có giới hạn.
+- **Full jitter:** random value between 0 and the computed delay.
+- **Equal/proportional jitter:** keeps delay within a band, such as ±20% around the nominal value.
+- **Decorrelated jitter:** computes delay from the previous interval within bounds.
 
-Công thức ví dụ khi dùng proportional jitter:
+Example formula using proportional jitter:
 
 \[
-d'_k = d_k \times U(0{,}8,\ 1{,}2)
+d'_k = d_k \times U(0.8,\ 1.2)
 \]
 
-Trong đó **U(a,b)** là lấy ngẫu nhiên trong khoảng **a đến b**. Chọn **maxInterval** sau jitter nếu yêu cầu trần tuyệt đối cho mỗi khoảng chờ.
+Where **U(a,b)** draws a random number between **a and b**. Apply **`maxInterval`** after jitter if you need an absolute ceiling on every wait.
 
-**Jitter làm tổng thời gian không còn xác định trước chính xác.** Vì vậy budget tổng cần dựa trên **thời gian thực** (deadline), không dựa vào cộng một lịch sleep cố định.
+**Jitter makes total duration non-deterministic upfront.** Therefore, total budgets should rely on **real elapsed time** (a deadline), not summing a fixed sleep schedule.
 
-## 4. Giới hạn tổng thời gian: tại sao maxAttempts không đủ?
+## 4. Total Time Limits: Why `maxAttempts` Alone Is Not Enough
 
-Giả sử **maxAttempts=5**, backoff **0,5s, 1s, 2s, 4s**, và mỗi attempt chiếm **700 ms** nếu thất bại.
+Suppose **maxAttempts=5**, backoff **0.5s, 1s, 2s, 4s**, and each failing attempt takes **700 ms**.
 
-| Attempt | Bắt đầu xấp xỉ | Kết thúc xấp xỉ | Thời gian đợi tiếp |
+| Attempt | Approx. start | Approx. end | Next wait |
 | --- | ---: | ---: | ---: |
-| #1 | 0,0s | 0,7s | 0,5s |
-| #2 | 1,2s | 1,9s | 1,0s |
-| #3 | 2,9s | 3,6s | 2,0s |
-| #4 | 5,6s | 6,3s | 4,0s |
-| #5 | 10,3s | 11,0s | Không |
+| #1 | 0.0s | 0.7s | 0.5s |
+| #2 | 1.2s | 1.9s | 1.0s |
+| #3 | 2.9s | 3.6s | 2.0s |
+| #4 | 5.6s | 6.3s | 4.0s |
+| #5 | 10.3s | 11.0s | None |
 
-**Tổng thời gian ~11 giây**, dù số attempts chỉ là 5. Nếu nghiệp vụ quy định **deadline 8 giây**, attempt #5 **không nên được khởi chạy** theo chính sách có kiểm soát.
+**Total elapsed time is ~11 seconds**, even though `maxAttempts` is only 5. If the business mandates an **8-second deadline**, attempt #5 **should not be started** under a well-controlled policy.
 
-### 4.1. Hai ràng buộc độc lập
+### 4.1. Two Independent Constraints
 
-Một retry policy có trách nhiệm thường dùng cả:
+A responsible retry policy typically combines both:
 
-- **Attempt budget:** tối đa **N** lượt xử lý.
-- **Elapsed-time budget:** từ lần thử đầu đến lúc dừng không vượt quá một mốc thời gian hoặc thời hạn nghiệp vụ cho phép.
+- **Attempt budget:** at most **N** processing attempts.
+- **Elapsed-time budget:** time from the first attempt until stopping does not exceed a time window or allowed business deadline.
 
-Còn có ràng buộc thứ ba rất quan trọng:
+There is also a critical third constraint:
 
-- **Per-attempt timeout:** giới hạn riêng cho một lần gọi DB/HTTP; nếu một lần gọi treo 60 giây, maxAttempts=5 và backoff đẹp vẫn vô nghĩa đối với yêu cầu deadline 10 giây.
+- **Per-attempt timeout:** limit on a single DB/HTTP call; if one call hangs for 60 seconds, `maxAttempts=5` and tidy backoff mean nothing against a 10-second deadline.
 
-Tổng thời gian xấp xỉ:
+Approximate total duration:
 
 \[
 T_{\text{total}} \approx \sum_{i=1}^{A} T_{\text{attempt},i}
 + \sum_{i=1}^{A-1} d_i + T_{\text{overhead}}
 \]
 
-Trong đó **A** là số lần thử thực tế, không vượt quá maxAttempts; **d_i** là khoảng chờ trước lần thử tiếp; **overhead** gồm chuyển đổi, log, transaction, scheduling và network.
+Where **A** is actual attempts executed (never exceeding `maxAttempts`), **d_i** is the wait before the next attempt, and **overhead** covers serialization, logging, transactions, scheduling, and networking.
 
-### 4.2. Deadline của một callback khác deadline của toàn event
+### 4.2. Callback Deadline Differs from Whole-Event Deadline
 
-| Phạm vi | Ví dụ | Ai quản lý? |
+| Scope | Example | Who manages it? |
 | --- | --- | --- |
-| **Một lần gọi API** | HTTP timeout 1 giây | HTTP client / DB driver |
-| **Một phiên Spring Retry** | Nhiều attempt trong 6 giây | RetryTemplate/RetryPolicy |
-| **Một lần giao message từ queue** | Handler được phép chạy 8 giây | Listener pipeline và workload |
-| **Toàn vòng đời event** | Event phải xử lý trước giờ giao hàng | DB/job state, durable deadline |
-| **Toàn bộ workflow** | Đặt hàng → thanh toán → thông báo trong 5 phút | Workflow/saga/orchestrator |
+| **Single API call** | 1-second HTTP timeout | HTTP client / DB driver |
+| **Single Spring Retry session** | Multiple attempts within 6 seconds | `RetryTemplate`/`RetryPolicy` |
+| **Single queue message delivery** | Handler allowed 8 seconds | Listener pipeline and workload |
+| **Full event lifecycle** | Event must finish before delivery cutoff | DB/job state, durable deadline |
+| **Entire workflow** | Order → payment → notification within 5 minutes | Workflow/saga/orchestrator |
 
-**TimeoutRetryPolicy** hoặc deadline trong một **RetryTemplate** thường **bắt đầu khi retry context được mở**, và có thể được tạo mới ở lần delivery khác. Nó **không tự giới hạn thời gian xuyên các lần broker redelivery hoặc qua restart**.
+**TimeoutRetryPolicy** or a deadline inside **`RetryTemplate`** normally **starts when the retry context opens** and can start anew on another delivery. It **does not automatically bound time across broker redeliveries or restarts**.
 
-Nếu yêu cầu “event này sau 2 phút phải chuyển sang xử lý thủ công dù consumer đã restart nhiều lần”, hãy lưu **firstFailureAt/deadlineAt** bền vững (hoặc hợp đồng message được xác thực) và kiểm tra qua từng attempt.
+If the requirement states “this event must escalate to manual handling after 2 minutes even if the consumer restarted multiple times,” persist **`firstFailureAt/deadlineAt`** durably (or use a validated message contract) and check it on every attempt.
 
-### 4.3. Không phải một cơ chế ngắt cưỡng bức
+### 4.3. Not a Preemptive Kill Switch
 
-**TimeoutRetryPolicy** kiểm tra thời gian khi quyết định **có cho phép attempt tiếp theo**; nó **không tự ngắt một HTTP request đang kẹt** và không bảo đảm một sleep đang chờ bị ngắt đúng mili-giây khi deadline hết.
+**TimeoutRetryPolicy** checks elapsed time when deciding **whether to permit the next attempt**; it **does not abort a stuck HTTP request** and does not guarantee waking a sleep on the exact millisecond the deadline expires.
 
-Muốn thời hạn tổng nghiêm ngặt, cần thêm timeout ở **dependency client**, cơ chế hủy được hỗ trợ, kiểm tra **remaining budget trước mỗi lượt** và xử lý khi không còn đủ thời gian.
+For strict total deadlines, add timeouts on **dependency clients**, supported cancellation hooks, check **remaining budget before each attempt**, and handle insufficient remaining time cleanly.
 
-## 5. Quy tắc dừng theo cả số lần, lỗi và deadline
+## 5. Stopping Rules Combining Attempts, Error Type, and Deadline
 
-Một quyết định retry tốt cần có thứ tự rõ ràng:
+A sound retry decision needs a clear order of checks:
 
 ~~~mermaid
 flowchart TD
-    S["Attempt thất bại"] --> E{"Lỗi permanent?"}
-    E -->|"Có"| P["Không retry<br/>DLQ/parking/manual"]
-    E -->|"Không"| N{"Đã chạm maxAttempts?"}
-    N -->|"Có"| P
-    N -->|"Không"| T{"Deadline đã qua?"}
-    T -->|"Có"| P
-    T -->|"Chưa"| B["Tính exponential backoff + jitter"]
-    B --> W{"Còn đủ thời gian<br/>cho sleep + attempt?"}
-    W -->|"Không"| P
-    W -->|"Có"| SL["Chờ có giới hạn"]
-    SL --> R["Attempt tiếp theo"]
+    S["Attempt failed"] --> E{"Permanent error?"}
+    E -->|"Yes"| P["Do not retry<br/>DLQ/parking/manual"]
+    E -->|"No"| N{"Reached maxAttempts?"}
+    N -->|"Yes"| P
+    N -->|"No"| T{"Deadline passed?"}
+    T -->|"Yes"| P
+    T -->|"No"| B["Compute exponential backoff + jitter"]
+    B --> W{"Enough time left<br/>for sleep + attempt?"}
+    W -->|"No"| P
+    W -->|"Yes"| SL["Wait bounded interval"]
+    SL --> R["Next attempt"]
     R --> S
 ~~~
 
-Một thuật toán khái niệm:
+A conceptual algorithm:
 
 ~~~text
 maxAttempts  = 5
@@ -280,19 +280,19 @@ else:
         scheduleNextAttempt(now + delay)
 ~~~
 
-**minimumTimeForNextAttempt** là ước lượng/giới hạn thiết kế để tránh lập lịch lượt không có cơ hội hoàn tất trước hạn. Đó không phải API tự có trong RabbitMQ. Nếu deadline cực kỳ nghiêm ngặt, hãy truyền **remaining** tới timeout của từng lệnh DB/HTTP và chấp nhận rằng một số thư viện không hỗ trợ hủy ngay.
+**minimumTimeForNextAttempt** is a design estimate/guard to avoid scheduling an attempt with no chance of finishing before the deadline. It is not a built-in RabbitMQ API. For ultra-strict deadlines, pass **remaining** into each DB/HTTP call timeout while recognizing that not all libraries support immediate cancellation.
 
-### Permanent và transient phải được phân loại trước khi tính backoff
+### Permanent vs. Transient Must Be Classified Before Computing Backoff
 
-Không nên thử lại message sai schema 5 lần với tổng 15 giây chờ. Ngược lại, nếu DB mất kết nối 300 ms, có thể giải quyết sau một khoảng chờ ngắn. Nhóm lỗi thường được nhận biết qua **exception class**, **error code** và hợp đồng nghiệp vụ, không dựa duy nhất vào chuỗi exception message.
+Never retry a schema-invalid message 5 times across 15 seconds of sleeping. Conversely, a 300 ms DB disconnect may resolve after one brief wait. Error classes are typically identified via **exception class**, **error code**, and business contracts—never solely by matching exception message strings.
 
-## 6. Spring AMQP: retry listener bằng RetryInterceptorBuilder
+## 6. Spring AMQP: Listener Retries via `RetryInterceptorBuilder`
 
-Với **@RabbitListener** đồng bộ, Spring AMQP tích hợp Spring Retry thông qua **RetryOperationsInterceptor** gắn vào **advice chain** của container.
+For synchronous **@RabbitListener** endpoints, Spring AMQP integrates Spring Retry via a **RetryOperationsInterceptor** attached to the container's **advice chain**.
 
-Ví dụ **Spring Boot 3.x + Spring AMQP 3.x**, giả định có **spring-boot-starter-amqp** và thư viện **Spring Retry** trên classpath.
+Example targeting **Spring Boot 3.x + Spring AMQP 3.x**, assuming **spring-boot-starter-amqp** and **Spring Retry** on the classpath.
 
-### 6.1. Spring Retry theo số lần và exponential backoff
+### 6.1. Spring Retry with Attempt Count and Exponential Backoff
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -329,17 +329,17 @@ public class NotificationRetryConfig {
 }
 ~~~
 
-**Đọc đúng cấu hình:**
+**Reading the configuration accurately:**
 
-- **stateless()**: thử nhiều lần **trong cùng invocation của interceptor**, đơn giản khi không cần rollback một outer transaction đang có.
-- **maxAttempts(5)**: tối đa **5 lượt xử lý**, bao gồm lần đầu.
-- **backOffOptions(500L, 2.0, 8_000L)**: độ trễ **0,5 → 1 → 2 → 4 giây** giữa năm attempts; max 8 giây là trần mỗi khoảng chờ nếu cần thêm lượt.
-- **RejectAndDontRequeueRecoverer**: khi cạn retry, ném chỉ thị **reject không requeue** để RabbitMQ có thể dead-letter message nếu queue đã cấu hình DLX.
-- **AUTO**: container ACK khi xử lý/recovery được coi thành công; khi recoverer ném reject, đi theo nhánh reject thay vì ACK bình thường.
+- **stateless()**: retries multiple times **within the same interceptor invocation**, simple when no outer transaction needs rolling back.
+- **maxAttempts(5)**: at most **5 processing executions**, including the initial run.
+- **backOffOptions(500L, 2.0, 8_000L)**: waits of **0.5 → 1 → 2 → 4 seconds** across five attempts; 8 seconds caps each interval if more attempts were configured.
+- **RejectAndDontRequeueRecoverer**: once retries exhaust, emits **reject without requeue** so RabbitMQ can dead-letter the message if the queue has a DLX configured.
+- **AUTO**: container ACKs when processing/recovery counts as complete; when the recoverer throws reject, it follows the reject branch instead of normal ACK.
 
-**Ví dụ này chưa đặt giới hạn tổng thời gian.** Dù chỉ có 5 attempts, nếu mỗi attempt timeout 20 giây thì tổng elapsed có thể rất lớn. Các phần kế tiếp bổ sung **elapsed-time policy** và timeout của từng dependency.
+**This example does not yet enforce a total time limit.** Even with only 5 attempts, if each attempt times out after 20 seconds, total elapsed time grows large. Later sections add **elapsed-time policies** and per-dependency timeouts.
 
-### 6.2. Listener thực thi nghiệp vụ
+### 6.2. Listener Executing Business Logic
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -362,22 +362,22 @@ public class NotificationConsumer {
 }
 ~~~
 
-**OrderCreated** và **NotificationService** là phần nghiệp vụ do ứng dụng định nghĩa. Listener muốn nhận DTO JSON cần **JSON MessageConverter phù hợp** trong factory (hoặc annotation converter) và cùng contract với publisher. Nếu chưa có converter, đoạn ví dụ có thể không giải mã được body như mong muốn.
+**OrderCreated** and **NotificationService** are application-defined business components. To receive JSON DTOs, the listener needs a matching **JSON `MessageConverter`** on the factory (or annotation converter) aligned with the publisher's contract. Without a converter, the snippet will not decode JSON bodies as intended.
 
-**Không nuốt lỗi rồi return:** nếu service bắt exception, chỉ log mà không ném tiếp hoặc không lưu job phục hồi bền vững, interceptor sẽ nghĩ lần xử lý đó đã thành công, và container có thể ACK.
+**Do not swallow errors and return:** if the service catches exceptions, logs them, and neither rethrows nor persists a durable recovery job, the interceptor treats the attempt as successful and the container may ACK.
 
-### 6.3. Retry tại listener không phải broker redelivery
+### 6.3. Listener Retry Is Not Broker Redelivery
 
-Với **stateless interceptor**, một message có thể được xử lý 5 lần **trước khi container quyết định ACK/NACK cho một lần delivery**. RabbitMQ không nhất thiết gửi lại message năm lần. Vì vậy:
+With a **stateless interceptor**, a message can be processed 5 times **before the container decides ACK/NACK on a single delivery**. RabbitMQ does not necessarily redeliver the message five times. Therefore:
 
-- **retry attempt count của interceptor** khác số broker deliveries.
-- **redelivered flag** có thể vẫn false trong tất cả local retries.
-- **x-death** không tăng theo những lần retry nội bộ đó.
-- Trong thời gian sleep/backoff, consumer thread có thể bị giữ; cần tính vào throughput/concurrency.
+- **Interceptor retry attempt count** differs from broker delivery count.
+- **`redelivered` flag** can remain `false` across all local retries.
+- **`x-death`** does not increment during those internal retries.
+- During sleep/backoff, the consumer thread may remain occupied; factor this into throughput and concurrency sizing.
 
-## 7. Spring Boot YAML: retry đơn giản
+## 7. Spring Boot YAML: Simple Retry Configuration
 
-Spring Boot hỗ trợ cấu hình retry cho listener container do Boot tự quản lý.
+Spring Boot supports configuring retries on Boot-managed listener containers.
 
 ~~~yaml
 spring:
@@ -398,19 +398,19 @@ spring:
           max-interval: 8s
 ~~~
 
-Với các version Spring Boot 3.x hỗ trợ những property này, cấu hình mô tả **maxAttempts + exponential backoff** ở listener. Đây **không phải** cấu hình retry phía publisher; producer dùng nhóm **spring.rabbitmq.template.retry**.
+On Spring Boot 3.x versions supporting these properties, this configures **`maxAttempts` + exponential backoff** on the listener. This **does not** configure publisher retries; producers use **`spring.rabbitmq.template.retry`**.
 
-**Cần kiểm tra việc recover sau cạn lượt:** một số cơ chế mặc định có thể **log và consume/discard** message sau khi recovery xử lý exception, chứ không tự đưa vào DLQ. Nếu muốn broker dead-letter, chọn **recoverer từ chối requeue** hoặc cấu hình error handling cụ thể. Đừng suy luận rằng cứ bật retry và có DLX thì mọi message cạn retry chắc chắn nằm trong DLQ.
+**Check post-exhaustion recovery:** some default mechanisms may **log and consume/discard** messages after recovery handles the exception, rather than routing them to a DLQ. If you want broker dead-lettering, configure a **reject-without-requeue recoverer** or explicit error handling. Never assume enabling retry with a DLX guarantees exhausted messages land in the DLQ.
 
-**Giới hạn của YAML trên:** không có một thuộc tính chung mặc định trong nhóm này bảo đảm **deadline tổng theo event** hay **per-attempt HTTP/DB timeout**. Nếu cần giới hạn tổng, hãy bổ sung chính sách code và/hoặc bền vững.
+**Limitations of the YAML above:** there is no single built-in property in this block enforcing a **per-event total deadline** or **per-attempt HTTP/DB timeout**. If total bounds are needed, enforce them in code and/or durable state.
 
-**Lưu ý:** Nếu tự tạo factory **notificationListenerFactory** và advice chain như mục 6, những property Boot ở trên không tự nhất thiết áp dụng vào custom factory. Không vô tình bật cả **Boot retry** và **custom interceptor** nếu cả hai có thể chạy trong cùng pipeline, gây nhân bội số lần thử.
+**Note:** If you define your own custom **`notificationListenerFactory`** and advice chain as in section 6, these Boot properties do not automatically apply to your custom factory. Avoid accidentally enabling both **Boot retry** and a **custom interceptor** in the same pipeline, which would multiply attempts.
 
-## 8. Giới hạn elapsed time trong Spring Retry
+## 8. Limiting Elapsed Time in Spring Retry
 
-Spring Retry có **TimeoutRetryPolicy** để giới hạn thời gian một **retry context** được phép tiếp tục retry, và **CompositeRetryPolicy** để kết hợp nó với **SimpleRetryPolicy** (số attempts).
+Spring Retry provides **`TimeoutRetryPolicy`** to bound how long a **retry context** may keep retrying, and **`CompositeRetryPolicy`** to combine it with **`SimpleRetryPolicy`** (attempt count).
 
-### 8.1. Ví dụ kết hợp số attempts và elapsed-time policy
+### 8.1. Example Combining Attempt Count and Elapsed-Time Policy
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -431,10 +431,10 @@ public class OrderRetryBudgetConfiguration {
         attemptPolicy.setMaxAttempts(5);
 
         TimeoutRetryPolicy timePolicy = new TimeoutRetryPolicy();
-        timePolicy.setTimeout(7_000L); // 7 giây tính từ lúc mở retry context.
+        timePolicy.setTimeout(7_000L); // 7 seconds from opening the retry context.
 
         CompositeRetryPolicy combined = new CompositeRetryPolicy();
-        combined.setOptimistic(false); // AND: mọi policy phải cho retry.
+        combined.setOptimistic(false); // AND: every policy must allow retrying.
         combined.setPolicies(new RetryPolicy[] {
                 attemptPolicy, timePolicy
         });
@@ -452,17 +452,17 @@ public class OrderRetryBudgetConfiguration {
 }
 ~~~
 
-**Giải thích quan trọng:**
+**Key explanations:**
 
-1. **SimpleRetryPolicy** giới hạn **tổng số lần retry callback có thể được gọi**.
-2. **TimeoutRetryPolicy** chỉ cho phép thêm attempt khi **retry context chưa hết thời gian**.
-3. **CompositeRetryPolicy.setOptimistic(false)** là kết hợp kiểu **AND**: nếu một policy không cho tiếp tục, retry dừng.
-4. **ExponentialBackOffPolicy** điều khiển sleep, không quyết định còn attempt hay deadline.
-5. **7 giây là thời hạn của một retry context**, không tự tồn tại xuyên restart hoặc lần broker redelivery mới.
+1. **`SimpleRetryPolicy`** bounds **total times the retry callback can be invoked**.
+2. **`TimeoutRetryPolicy`** only permits another attempt while **the retry context has not timed out**.
+3. **`CompositeRetryPolicy.setOptimistic(false)`** combines policies with **AND**: if any policy disallows continuation, retrying stops.
+4. **`ExponentialBackOffPolicy`** governs sleep duration, not whether attempts or deadline remain.
+5. **7 seconds is the lifespan of one retry context**, and does not automatically persist across restarts or new broker redeliveries.
 
-**TimeoutRetryPolicy không phải watchdog:** nó không tự hủy một DB query hay HTTP request đã chạy quá lâu. Cũng không bảo đảm dừng đúng mốc 7 giây nếu đang ở một lần attempt/sleep không được ngắt. Muốn strict deadline, phải phối hợp timeout từng dependency và kiểm tra remaining time trước sleep/attempt.
+**`TimeoutRetryPolicy` is not a watchdog:** it does not abort an already slow DB query or HTTP request. Nor does it guarantee stopping at the exact 7-second mark if already mid-attempt or in an uninterrupted sleep. For strict deadlines, pair it with per-dependency timeouts and check remaining time before sleeping/attempting.
 
-### 8.2. Sử dụng RetryTemplate trong handler có recovery rõ ràng
+### 8.2. Using `RetryTemplate` in a Handler with Explicit Recovery
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -488,7 +488,7 @@ public class RetryingOrderProcessor {
                     return null;
                 },
                 context -> {
-                    // Hết budget -> container AUTO sẽ reject không requeue.
+                    // Budget exhausted -> AUTO container rejects without requeue.
                     throw new AmqpRejectAndDontRequeueException(
                             "Order processing retry budget exhausted",
                             context.getLastThrowable());
@@ -497,51 +497,51 @@ public class RetryingOrderProcessor {
 }
 ~~~
 
-Listener gọi **retryingOrderProcessor.process(event)** và **không bật thêm một listener retry interceptor khác cho cùng xử lý**, nếu không muốn xếp nhiều tầng retry gây số lượt thử khó kiểm soát.
+The listener invokes **`retryingOrderProcessor.process(event)`** and **does not also attach another listener retry interceptor to the same flow**, avoiding stacked retry layers with hard-to-control attempt counts.
 
-**OrderService** là interface/lớp nghiệp vụ do ứng dụng định nghĩa. Ví dụ minh họa outcome khi hết ngân sách; chưa bao gồm **chính sách lọc exception transient/permanent** và **per-call timeout**, cần triển khai thêm trong hệ thống thật.
+**`OrderService`** is an application-defined business interface/class. The example demonstrates budget-exhaustion handling; it omits **transient/permanent exception filtering** and **per-call timeouts**, which should be added in real systems.
 
-### 8.3. Chỉ retry lỗi có thể phục hồi
+### 8.3. Only Retry Recoverable Errors
 
-Một SimpleRetryPolicy mặc định có thể retry nhiều loại exception. Trong ứng dụng thật cần phân loại **theo exception type** (và cause chain), không để **InvalidOrderSchemaException** hoặc **AuthorizationException** mất 7 giây rồi vẫn thất bại.
+A default `SimpleRetryPolicy` may retry many exception types. In real applications, classify **by exception type** (and cause chain) so **`InvalidOrderSchemaException`** or **`AuthorizationException`** does not waste 7 seconds before failing anyway.
 
-Spring Retry có **ExceptionClassifierRetryPolicy** hoặc **SimpleRetryPolicy** với cấu hình retryable exceptions và khả năng traverse causes. Spring AMQP thường gói lỗi từ method listener trong **ListenerExecutionFailedException**, nên khi đặt retry interceptor ngoài method cần xem nguyên nhân sâu hơn exception wrapper; không chỉ so class top-level.
+Spring Retry provides **`ExceptionClassifierRetryPolicy`** or **`SimpleRetryPolicy`** with configured retryable exceptions and cause traversal. Spring AMQP commonly wraps listener exceptions in **`ListenerExecutionFailedException`**, so any retry interceptor outside the method must inspect deeper causes rather than matching only the top-level wrapper class.
 
-Một policy hợp lý:
+A reasonable policy:
 
-| Lỗi | Retryable? | Lý do |
+| Error | Retryable? | Reason |
 | --- | --- | --- |
-| **TransientDataAccessException** | Có | DB có thể phục hồi |
-| **SocketTimeoutException** từ dependency | Tùy | Có thể là kết quả bất định; cần idempotency |
-| **HTTP 429** | Có điều kiện | Tôn trọng Retry-After và rate limit |
-| **HTTP 503** | Có | Lỗi tạm thời |
-| **IllegalArgumentException** do schema sai | Không | Retry cùng message không làm dữ liệu đúng |
-| **MessageConversionException** | Không | Body/type header cần sửa |
-| **AccessDeniedException** do policy cố định | Không | Cần sửa quyền hoặc dữ liệu |
-| **BusinessRuleRejectedException** | Thường không | Quyết định nghiệp vụ đã rõ |
+| **`TransientDataAccessException`** | Yes | DB may recover |
+| **`SocketTimeoutException`** from dependency | Depends | Outcome may be uncertain; needs idempotency |
+| **`HTTP 429`** | Conditionally | Respect `Retry-After` and rate limits |
+| **`HTTP 503`** | Yes | Transient outage |
+| **`IllegalArgumentException`** from bad schema | No | Retrying the same message will not fix data |
+| **`MessageConversionException`** | No | Body/type headers need fixing |
+| **`AccessDeniedException`** from fixed policy | No | Permissions or data need fixing |
+| **`BusinessRuleRejectedException`** | Usually no | Business decision is already clear |
 
-Đừng phân loại một lỗi “timeout” là hoàn toàn an toàn để gọi lại **payment/charge** nếu provider có thể đã thực hiện lệnh. Với API có side effect, luôn dùng **idempotency key**, trạng thái bền vững và reconciliation khi kết quả bất định.
+Never classify a “timeout” on **payment/charge** calls as completely safe to replay if the provider may have executed the request. For APIs with side effects, always use **idempotency keys**, durable state, and reconciliation on uncertain outcomes.
 
-## 9. Tổng thời gian của event qua nhiều delivery: cần storage bền vững
+## 9. Total Event Time Across Multiple Deliveries: Needs Durable Storage
 
-Giới hạn **maxAttempts=5** trong Spring Retry áp dụng **một retry context/invocation**, không tự đếm mọi lần broker redelivery hoặc restart process.
+A **`maxAttempts=5`** limit in Spring Retry applies to **one retry context/invocation**; it does not count across broker redeliveries or process restarts.
 
-Xem tình huống:
+Consider this scenario:
 
 ~~~text
-T0  Broker giao eventId=e-101 → consumer A
-T1  Spring Retry chạy 5 attempts, hết budget, message requeue
-T2  Broker giao lại e-101 → consumer B, context retry mới
-T3  Consumer B lại được 5 attempts
-T4  Broker connection reset → consumer C nhận lại
+T0  Broker delivers eventId=e-101 -> consumer A
+T1  Spring Retry runs 5 attempts, exhausts budget, message requeues
+T2  Broker redelivers e-101 -> consumer B, fresh retry context
+T3  Consumer B gets 5 attempts again
+T4  Broker connection resets -> consumer C receives it again
 ...
 ~~~
 
-Nếu thiếu hạn mức bền vững, **maxAttempts=5 vẫn có thể tạo rất nhiều lần xử lý toàn cục**.
+Without a durable cap, **`maxAttempts=5` can still produce many executions globally**.
 
-### 9.1. Thiết kế durable retry state
+### 9.1. Designing Durable Retry State
 
-Một bảng minh họa:
+An illustrative table:
 
 ~~~sql
 CREATE TABLE consumer_retry_state (
@@ -557,117 +557,117 @@ CREATE TABLE consumer_retry_state (
 );
 ~~~
 
-**consumer_name + event_id** phân biệt những consumer group độc lập. Nếu Notification và Analytics đều cần xử lý event, chúng không nên dùng chung một bản ghi trạng thái khiến service này chặn service kia.
+**`consumer_name + event_id`** separates independent consumer groups. If both Notification and Analytics process the event, they should not share a single state row where one blocks the other.
 
-Quy trình dispatcher/worker:
+Dispatcher/worker flow:
 
-1. Lưu **firstFailureAt, deadlineAt** khi lỗi xuất hiện lần đầu, không reset mỗi lần restart.
-2. Khi nhận lại event, lock/claim trạng thái để tránh hai instance tự tăng số attempts đồng thời.
-3. Nếu **now >= deadlineAt** hoặc **totalAttempts >= maxTotalAttempts**, chuyển **NEEDS_ATTENTION/QUARANTINED**.
-4. Tính next delay có cap + jitter, **không đặt nextAttemptAt sau deadline**.
-5. Chỉ đánh dấu **COMPLETED** sau khi tác động nghiệp vụ đã commit hoặc nhiệm vụ tiếp theo được lưu bền vững.
-6. Dùng **idempotency key** để xử lý khi broker hoặc publisher giao lại.
+1. Store **`firstFailureAt`, `deadlineAt`** on the very first failure; never reset them on restart.
+2. When re-receiving the event, lock/claim state so two instances cannot increment `totalAttempts` concurrently.
+3. If **`now >= deadlineAt`** or **`totalAttempts >= maxTotalAttempts`**, transition to **`NEEDS_ATTENTION/QUARANTINED`**.
+4. Compute the next delay with cap + jitter, **never scheduling `nextAttemptAt` past `deadlineAt`**.
+5. Mark **`COMPLETED`** only after business effects commit or the follow-up job is durably persisted.
+6. Use an **idempotency key** to handle broker or publisher redeliveries.
 
-Đây là thiết kế **cross-delivery**. Không nên chỉ dùng một biến **static AtomicInteger** trong JVM để giới hạn tổng attempts: nó mất sau restart và không phối hợp giữa nhiều instance.
+This is a **cross-delivery** design. Never use an in-JVM **`static AtomicInteger`** to bound total attempts: it resets on restart and does not coordinate across instances.
 
-### 9.2. Message TTL không phải deadline xử lý nghiệp vụ
+### 9.2. Message TTL Is Not a Business Processing Deadline
 
-RabbitMQ **message TTL** có thể khiến message **chờ trong queue** hết hạn và dead-letter. Nhưng:
+RabbitMQ **message TTL** can expire messages **waiting in a queue** and dead-letter them. However:
 
-- TTL không có nghĩa broker ngắt một handler đã nhận delivery khi thời hạn nghiệp vụ hết.
-- TTL của retry queue điều khiển **thời gian chờ trong queue**, không tự hiểu deadlineAt của event.
-- Event có thể rời retry queue sau TTL nhưng vẫn phải chờ backlog work queue.
-- Tổng thời gian phải gồm **queue wait, processing, backoff, redelivery và outbound calls**.
+- TTL does not tell the broker to abort a handler already holding a delivery when a business deadline expires.
+- A retry queue's TTL controls **queue wait time**, not the event's `deadlineAt`.
+- An event can leave the retry queue after TTL yet still wait behind a work queue backlog.
+- Total duration must sum **queue wait, processing, backoff, redelivery, and outbound calls**.
 
-Nếu business SLA tính từ lúc **order được tạo**, hãy lưu **occurredAt/deadlineAt** trong bản ghi đáng tin cậy và kiểm tra trước khi thực hiện tác động ngoài, không chỉ trước khi schedule.
+If a business SLA starts when **an order is created**, persist **`occurredAt/deadlineAt`** in a reliable record and check it before executing external side effects, not merely before scheduling.
 
-## 10. Local retry, broker retry và delayed retry khác nhau
+## 10. Local Retry, Broker Retry, and Delayed Retry Differ
 
-| Phương án | Thời gian đợi diễn ra ở đâu? | Có giữ consumer thread? | Budget qua restart | Lưu ý |
+| Option | Where does waiting happen? | Holds consumer thread? | Budget across restarts | Notes |
 | --- | --- | --- | --- | --- |
-| **RetryTemplate trong listener** | Trong JVM, sleep/backoff | Thường **có** | Không, nếu không tự lưu state | Dễ dùng cho lỗi ngắn, vài lượt |
-| **NACK/requeue ngay** | Broker giao lại sớm | Không sleep trong handler | Không tự có maxAttempts | Dễ tạo hot loop |
-| **TTL retry queue + DLX** | Message chờ trên broker | Không giữ thread local | Queue bền vững tùy cấu hình | Cần nhiều delay tier hoặc scheduler, tránh cycle |
-| **Durable DB scheduler** | DB lưu nextAttemptAt | Không giữ thread local | Có, nếu thiết kế đúng | Phức tạp hơn, dễ thực thi deadline toàn event |
-| **Native delayed retry của quorum queue phiên bản hỗ trợ** | Broker giữ trạng thái delay | Không giữ thread local | Theo tính năng broker | Có thể là **linear backoff**, không đồng nhất exponential |
+| **`RetryTemplate` inside listener** | In JVM via sleep/backoff | Usually **yes** | No, unless state is persisted manually | Easy for brief outages and a few attempts |
+| **Immediate NACK/requeue** | Broker redelivers quickly | No handler sleep | No built-in `maxAttempts` | Easily creates a hot loop |
+| **TTL retry queue + DLX** | Message waits on broker | Does not hold local thread | Durable queues per config | Needs delay tiers or scheduler; avoid cycles |
+| **Durable DB scheduler** | DB stores `nextAttemptAt` | Does not hold local thread | Yes, when designed properly | More complex; enforces whole-event deadlines easily |
+| **Native delayed retry on supported quorum queues** | Broker tracks delay state | Does not hold local thread | Per broker feature | May use **linear backoff**, not necessarily exponential |
 
-### 10.1. Local retry: cho sự cố ngắn
+### 10.1. Local Retry: For Brief Glitches
 
-Ví dụ: transaction bị deadlock một lần, database kẹt 200 ms. Retry ngắn trong listener với vài attempts có thể thành công nhanh, không phải đưa message qua nhiều queue.
+Example: a transaction hits a single deadlock or the database stalls for 200 ms. A short local retry in the listener can succeed quickly without routing messages across queues.
 
-Nhược điểm: thời gian sleep **giữ chỗ consumer**, khiến throughput giảm và tăng unacked khi broker vẫn chưa nhận ACK.
+Drawback: sleep time **occupies a consumer slot**, lowering throughput and raising `unacked` counts while the broker awaits ACK.
 
-### 10.2. Retry queue: cho thời gian đợi dài
+### 10.2. Retry Queue: For Longer Waits
 
-Ví dụ dependency email provider bị 503 và cần chờ 30 giây, vài phút. Thường không nên giữ một consumer thread ngủ dài trong listener. Có thể:
-- reject/dead-letter sang retry queue có TTL;
-- khi TTL hết, DLX đưa lại work queue;
-- hoặc dùng ứng dụng re-publish với **publisher confirms** và lịch bền vững.
+Example: an email provider returns 503 and needs 30 seconds or several minutes. Tying up a listener thread sleeping that long is usually undesirable. You can:
+- reject/dead-letter to a retry queue with TTL;
+- when TTL expires, DLX routes back to the work queue;
+- or have the application republish with **publisher confirms** and a durable schedule.
 
 ~~~mermaid
 flowchart LR
     W[("work queue")] --> C["Consumer"]
-    C -->|"lỗi tạm, chuyển retry"| R[("retry queue<br/>TTL / delayed delivery")]
-    R -->|"hết thời gian, DLX"| X{"return exchange"}
+    C -->|"transient error, move to retry"| R[("retry queue<br/>TTL / delayed delivery")]
+    R -->|"expired, DLX"| X{"return exchange"}
     X --> W
-    C -->|"vượt maxAttempts / deadline"| D[("parking DLQ")]
+    C -->|"exceeded maxAttempts / deadline"| D[("parking DLQ")]
 ~~~
 
-Sơ đồ là mô hình, **không tự hoạt động chỉ nhờ vẽ**. Phải khai báo exchange, binding, queue, TTL và dead-letter rules chính xác; tránh một DLX cycle không giới hạn và thiết kế đường quarantine.
+This diagram is a pattern; **drawing it does not make it work automatically**. You must declare exact exchanges, bindings, queues, TTLs, and dead-letter rules, prevent unbounded DLX cycles, and design a quarantine exit.
 
-### 10.3. Native quorum delayed retry: chú ý phiên bản
+### 10.3. Native Quorum Delayed Retry: Check Versions
 
-Các phiên bản **RabbitMQ 4.3 trở lên** có hỗ trợ **delayed retry cho quorum queue** với các tùy chọn cấu hình broker; backoff native trong tính năng này là **linear theo delivery count**, **không phải exponential 2^n** của Spring Retry. Khi dùng, phải kiểm tra loại queue, broker version, **x-delayed-retry-type**, delay min/max và semantics của return/failure.
+**RabbitMQ 4.3+** supports **delayed retry for quorum queues** with broker configuration options; native backoff in this feature is **linear with delivery count**, **not Spring Retry's 2^n exponential backoff**. When using it, verify queue type, broker version, **`x-delayed-retry-type`**, min/max delays, and return/failure semantics.
 
-Không áp các tham số quorum này sang **classic queue hoặc stream queue** rồi kỳ vọng cùng cơ chế.
+Do not apply quorum-specific arguments to **classic queues or stream queues** expecting identical behavior.
 
-### 10.4. Cẩn thận với x-death và retry_count
+### 10.4. Be Careful with `x-death` and `retry_count`
 
-**x-death** do broker cập nhật khi message đi qua dead-lettering; nó **không đếm mọi local retry** và không thay thế số attempts trong DB.
+**`x-death`** is updated by the broker during dead-lettering; it **does not count local retries** and does not replace DB attempt counters.
 
-Từ **Spring AMQP 3.2**, có **retry_count** trong MessageProperties để hỗ trợ các luồng ứng dụng tự republish, vì **RabbitMQ 4.0** không coi giá trị **x-death do client tự gửi** là lịch sử broker đáng tin. Nếu dùng retry across deliveries, hãy thống nhất ai sở hữu counter, khi nào increment, tránh spoofing và reset sau requeue/restart.
+Starting in **Spring AMQP 3.2**, **`retry_count`** in `MessageProperties` helps application-driven republish flows, because **RabbitMQ 4.0** does not trust client-supplied **`x-death`** values as authentic broker history. When retrying across deliveries, establish who owns the counter, when it increments, and guard against spoofing or resets across requeues/restarts.
 
-## 11. Sau khi hết budget: làm gì với message?
+## 11. After the Budget Runs Out: What Should Happen to the Message?
 
-**Hết attempts hoặc deadline không có nghĩa nên xóa dữ liệu nghiệp vụ.** Hãy xác định trạng thái cuối an toàn cho từng loại sự kiện.
+**Exhausting attempts or hitting a deadline does not mean deleting business data.** Define a safe terminal state for each event type.
 
-### 11.1. Recoverer và đường tới DLQ
+### 11.1. Recoverers and the Path to the DLQ
 
-Trong Spring AMQP, một **MessageRecoverer** có thể xử lý message sau khi Spring Retry cạn lượt:
+In Spring AMQP, a **`MessageRecoverer`** handles the message once Spring Retry exhausts attempts:
 
-| Recoverer / hành vi | Kết quả |
+| Recoverer / behavior | Result |
 | --- | --- |
-| **RejectAndDontRequeueRecoverer** | Ném chỉ thị reject không requeue; broker dead-letter **nếu queue có DLX phù hợp** |
-| **RepublishMessageRecoverer** | Ứng dụng publish một message mới tới error exchange/queue | Không phải broker DLX tự động; cần theo dõi publish |
-| **RepublishMessageRecovererWithConfirms** | Republish với publisher confirms ở các version hỗ trợ | Giảm rủi ro mất message khi republish |
-| Recoverer chỉ **log rồi return** | Container có thể coi lỗi đã được xử lý và ACK | Không mặc nhiên có message trong DLQ |
-| Không có recoverer phù hợp | Phụ thuộc mặc định, container error handler và reject/requeue | Không nên dựa vào ngầm định cho dữ liệu quan trọng |
+| **`RejectAndDontRequeueRecoverer`** | Signals reject without requeue; broker dead-letters **if queue has a valid DLX** |
+| **`RepublishMessageRecoverer`** | App publishes a new message to an error exchange/queue | Not automatic broker DLX; requires tracking the publish |
+| **`RepublishMessageRecovererWithConfirms`** | Republishes with publisher confirms in supported versions | Reduces message-loss risk when republishing |
+| Recoverer merely **logs and returns** | Container may treat error as handled and ACK | Message will not enter a DLQ by default |
+| No proper recoverer | Depends on defaults, container error handler, and reject/requeue | Should not rely on implicit defaults for critical data |
 
-**ACK do recoverer đã “xử lý” lỗi không đồng nghĩa email/DB nghiệp vụ đã thành công**. Nếu recoverer ghi lỗi bền vững vào parking queue/DB rồi return, hành vi ACK có thể hợp lý. Nếu nó chỉ ghi log, bạn có thể làm mất trách nhiệm xử lý.
+**An ACK because the recoverer “handled” the error does not mean the email or business DB succeeded.** If the recoverer durably persists the failure into a parking queue/DB before returning, ACKing may make sense. If it only logs, you can silently lose processing accountability.
 
-### 11.2. Phân tầng trạng thái
+### 11.2. Status Tiering
 
-Một thiết kế thường có:
-- **PENDING**: cần xử lý.
-- **RETRY_SCHEDULED**: transient error và còn budget.
-- **IN_PROGRESS**: worker đã claim.
-- **COMPLETED**: tác động đã commit.
-- **QUARANTINED/NEEDS_ATTENTION**: hết budget, lỗi permanent hoặc cần operator.
-- **EXPIRED**: quá hạn nghiệp vụ theo policy rõ ràng.
+A typical design includes:
+- **PENDING**: ready to process.
+- **RETRY_SCHEDULED**: transient failure with remaining budget.
+- **IN_PROGRESS**: claimed by a worker.
+- **COMPLETED**: business effect committed.
+- **QUARANTINED/NEEDS_ATTENTION**: budget exhausted, permanent failure, or needs operator intervention.
+- **EXPIRED**: business deadline passed per explicit policy.
 
-Dữ liệu lỗi cần gồm **eventId, consumerName, error category, totalAttempts, firstFailureAt, deadlineAt, lastAttemptAt** và chỉ những metadata không nhạy cảm cần thiết.
+Failure records should include **`eventId`, `consumerName`, error category, `totalAttempts`, `firstFailureAt`, `deadlineAt`, `lastAttemptAt`** and only necessary non-sensitive metadata.
 
-**DLQ cần quy trình vận hành**: cảnh báo, điều tra root cause, cho phép replay sau khi sửa code/schema, giữ eventId ổn định và bảo vệ idempotency.
+**DLQs require an operational process**: alerts, root-cause investigation, controlled replay after code/schema fixes, stable `eventId` preservation, and idempotency protection.
 
-## 12. Retry, ACK và idempotency phối hợp thế nào?
+## 12. How Do Retry, ACK, and Idempotency Work Together?
 
-Trong **AcknowledgeMode.AUTO**:
+In **`AcknowledgeMode.AUTO`**:
 
-1. Listener nhận message nhưng broker vẫn coi delivery **unacked**.
-2. Retry interceptor có thể gọi lại handler nhiều lần trong một delivery.
-3. Handler thành công: container ACK theo policy.
-4. Retry cạn: recoverer/container quyết định ACK, reject không requeue hoặc requeue.
-5. Nếu connection chết khi ACK chưa tới broker, message có thể được giao lại.
+1. Listener receives the message while the broker keeps the delivery **unacked**.
+2. Retry interceptor can re-invoke the handler multiple times within one delivery.
+3. Handler succeeds: container ACKs per policy.
+4. Retries exhaust: recoverer/container decides ACK, reject without requeue, or requeue.
+5. If the connection drops before ACK reaches the broker, the message can be redelivered.
 
 ~~~mermaid
 sequenceDiagram
@@ -680,18 +680,18 @@ sequenceDiagram
     Note over C: backoff 500ms
     C->>D: attempt 2
     D-->>C: COMMIT success
-    C--xB: ACK mất do connection drop
+    C--xB: ACK lost due to connection drop
     B->>C: redeliver e-101
-    C->>D: attempt mới trên delivery mới
+    C->>D: fresh attempt on new delivery
     D-->>C: duplicate eventId, no-op
     C-->>B: ACK
 ~~~
 
-**Ngay cả local retry đã thành công, message vẫn có thể redeliver** vì ACK bị mất. Nếu mỗi retry tạo một payment mới, tác động có thể bị nhân đôi.
+**Even after a local retry succeeds, the message can still redeliver** if the ACK is lost. If each retry issues a new payment, side effects can duplicate.
 
-### 12.1. Transactional idempotency
+### 12.1. Transactional Idempotency
 
-Một bảng PostgreSQL tối giản:
+A minimal PostgreSQL table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -730,7 +730,7 @@ public class IdempotentOrderProcessor {
             "notification-projection", event.eventId());
 
         if (inserted == 0) {
-            return; // Không lặp lại tác động DB.
+            return; // Do not repeat DB side effects.
         }
 
         repository.apply(event);
@@ -738,168 +738,168 @@ public class IdempotentOrderProcessor {
 }
 ~~~
 
-**OrderProjectionRepository** là thành phần ứng dụng phải triển khai. Bản ghi processed_events và thay đổi projection **phải ở cùng database transaction**; nếu repository thất bại, transaction rollback cả dấu processed.
+**`OrderProjectionRepository`** must be implemented by your application. The `processed_events` row and the projection change **must share the same database transaction**; if `repository` fails, the transaction rolls back the processed marker too.
 
-### 12.2. External side effects
+### 12.2. External Side Effects
 
-Gửi email, thanh toán hoặc webhook ra ngoài DB không thể được rollback chỉ bằng transaction địa phương. Một timeout không nói chắc API đã hoàn tất hay chưa. Vì vậy:
-- tạo **notification/payment job** có eventId/idempotency key ổn định;
-- dùng idempotency key provider khi có;
-- lưu trạng thái job để reconcile kết quả bất định;
-- không retry một payment charge như hàm thuần vô hại.
+Sending emails, charging payments, or firing webhooks outside the DB cannot be rolled back by a local DB transaction alone. A timeout does not clarify whether the API finished. Therefore:
+- create a **notification/payment job** with a stable `eventId`/idempotency key;
+- pass provider idempotency keys where supported;
+- persist job status to reconcile uncertain outcomes;
+- never retry a payment charge as if it were a harmless pure function.
 
-**Retry có backoff không phải giải pháp thay thế cho idempotency.**
+**Retry with backoff is not a substitute for idempotency.**
 
-## 13. Sizing: tính tổng thời gian và sức tải
+## 13. Sizing: Calculating Total Time and Capacity
 
-Giả sử một consumer có:
-- **maxAttempts=5**
-- **initialInterval=500 ms**
-- **multiplier=2**, **maxInterval=8 s**
+Suppose a consumer has:
+- **`maxAttempts=5`**
+- **`initialInterval=500 ms`**
+- **`multiplier=2`**, **`maxInterval=8 s`**
 - **per-attempt timeout=1 s**
-- **deadline của phiên retry=10 s**
+- **retry session deadline=10 s**
 
-Nếu mọi attempt dùng hết 1 giây, lịch lý thuyết khi chưa giới hạn elapsed:
+If every attempt uses the full 1 second, the theoretical schedule without an elapsed limit is:
 
-| Attempt | Bắt đầu | Kết thúc | Delay trước lượt sau |
+| Attempt | Start | End | Delay before next |
 | --- | ---: | ---: | ---: |
-| #1 | 0s | 1s | 0,5s |
-| #2 | 1,5s | 2,5s | 1s |
-| #3 | 3,5s | 4,5s | 2s |
-| #4 | 6,5s | 7,5s | 4s |
-| #5 | 11,5s | 12,5s | — |
+| #1 | 0s | 1s | 0.5s |
+| #2 | 1.5s | 2.5s | 1s |
+| #3 | 3.5s | 4.5s | 2s |
+| #4 | 6.5s | 7.5s | 4s |
+| #5 | 11.5s | 12.5s | — |
 
-Ở **deadline 10 giây**, attempt #5 sẽ bắt đầu quá muộn. Policy có thể dừng sau attempt #4 hoặc sau một lần kiểm tra timeout tùy cách triển khai. **Không được viết SLA rằng tổng runtime chắc chắn không vượt 10 giây** chỉ nhờ TimeoutRetryPolicy.
+With a **10-second deadline**, attempt #5 would start too late. The policy may stop after attempt #4 or on a timeout check depending on implementation. **Never promise an SLA that total runtime strictly cannot exceed 10 seconds** based solely on `TimeoutRetryPolicy`.
 
-### Tác động tới throughput
+### Impact on Throughput
 
-Với **concurrency=4** và mọi consumer đều sleep backoff 4 giây, cả bốn slot có thể tạm thời không nhận công việc mới. Trong khi đó queue ready tăng, unacked có thể giữ nhiều message đã giao.
+With **`concurrency=4`** and every consumer sleeping in a 4-second backoff, all four slots can temporarily stop accepting new work. Meanwhile, `ready` queue depth grows and `unacked` holds already-delivered messages.
 
-| Dấu hiệu | Khả năng |
+| Symptom | Likely cause |
 | --- | --- |
-| queue ready tăng, thread phần lớn đang sleep | Local backoff giữ consumer quá lâu |
-| unacked tăng và ACK rate giảm | Listener chậm, prefetch lớn hoặc retry lâu |
-| DB CPU tăng khi dependency vừa phục hồi | Retry storm thiếu jitter |
-| Nhiều message vào DLQ đúng lúc outage dài | Budget quá ngắn so với recovery window |
-| Latency P99 lớn dù số attempts ít | Per-attempt timeout quá cao |
-| Cùng eventId có nhiều tác động | Thiếu idempotency |
-| Attempt budget thường chạm nhưng deadline còn rộng | Cần điều tra loại lỗi/chính sách retry |
+| `ready` climbs, threads mostly sleeping | Local backoff holds consumers too long |
+| `unacked` rises and ACK rate drops | Slow listener, high prefetch, or long retries |
+| DB CPU spikes right as dependency recovers | Retry storm lacking jitter |
+| Many messages enter DLQ during a long outage | Budget too short for the recovery window |
+| High P99 latency despite few attempts | Per-attempt timeout too high |
+| Same `eventId` produces multiple side effects | Missing idempotency |
+| Attempt budget hit often while deadline has plenty left | Need to inspect error types/retry policy |
 
-### Khi nào chuyển từ local retry sang delayed retry?
+### When to Move from Local Retry to Delayed Retry?
 
-Không có ngưỡng tuyệt đối cho mọi hệ thống. Một hướng thực hành:
-- Sự cố **vài trăm mili-giây đến vài giây**, xử lý nhanh, số lượt nhỏ: local retry hợp lý.
-- Sự cố **hàng chục giây đến phút**, có nhiều message cạnh tranh: dùng broker delay hoặc durable scheduler để nhả consumer thread.
-- Sự cố **dài/không rõ khi nào hồi phục**: quarantine hoặc durable work queue với lịch retry, cảnh báo và operator policy.
+There is no universal threshold across all systems. Practical guidance:
+- Outages of **hundreds of milliseconds to a few seconds**, fast handlers, small attempt counts: local retry makes sense.
+- Outages of **tens of seconds to minutes**, with many competing messages: use broker delays or a durable scheduler to free consumer threads.
+- **Long/unknown recovery windows**: quarantine or durable work queues with retry schedules, alerts, and operator policies.
 
-## 14. Quan sát retry budget và xác minh SLA
+## 14. Observing Retry Budgets and Verifying SLAs
 
-Nên có các metric tách biệt:
+Track distinct metrics:
 
-| Metric | Định nghĩa | Dùng để làm gì? |
+| Metric | Definition | What is it for? |
 | --- | --- | --- |
-| **retry_attempt_total** | Tổng số lần thực thi handler do retry | Tính retry amplification |
-| **retry_exhausted_total** | Hết attempts hoặc elapsed budget | Tìm lỗi kéo dài |
-| **retry_delay_seconds** | Khoảng chờ giữa attempts | Kiểm tra backoff/jitter |
-| **event_age_seconds** | Thời gian từ event phát sinh đến hiện tại | Quan sát deadline nghiệp vụ |
-| **event_deadline_missed_total** | Event quá thời hạn xử lý | Cảnh báo SLA |
-| **dependency_timeout_total** | Timeout của DB/HTTP theo dependency | Xác định bottleneck |
-| **listener_processing_seconds** | Thời gian xử lý/attempt | Tuning timeout và concurrency |
-| **queue_ready / queue_unacked** | Backlog và delivery chưa ACK | Đánh giá ảnh hưởng ngủ/backoff |
-| **DLQ depth** | Event hết budget/permanent | Cần operator xử lý |
-| **duplicate_event_total** | EventId đã xử lý xuất hiện lại | Đo redelivery/publisher retry |
-| **publisher_confirm_nack / return** | Lỗi phía publish | Không nhầm với consumer retries |
+| **`retry_attempt_total`** | Total handler executions due to retries | Measure retry amplification |
+| **`retry_exhausted_total`** | Exhausted attempt or elapsed budgets | Spot prolonged failures |
+| **`retry_delay_seconds`** | Wait interval between attempts | Verify backoff/jitter |
+| **`event_age_seconds`** | Elapsed time since event creation | Monitor business deadlines |
+| **`event_deadline_missed_total`** | Events exceeding processing deadlines | SLA alerting |
+| **`dependency_timeout_total`** | DB/HTTP timeouts per dependency | Identify bottlenecks |
+| **`listener_processing_seconds`** | Processing duration per attempt | Tune timeouts and concurrency |
+| **`queue_ready` / `queue_unacked`** | Backlog and unACKed deliveries | Assess impact of sleep/backoff |
+| **DLQ depth** | Events hitting budget or permanent failure | Needs operator attention |
+| **`duplicate_event_total`** | Previously processed `eventId` seen again | Measure redelivery/publisher retries |
+| **`publisher_confirm_nack` / `return`** | Publish-side failures | Avoid confusing with consumer retries |
 
-Một log retry có cấu trúc nên gồm **eventId, consumerName, deliveryId nếu cần chẩn đoán, attemptNumber, maxAttempts, elapsedMs, deadlineAt, nextDelayMs, errorCategory, decision**. Không log raw payload chứa dữ liệu cá nhân.
+A structured retry log should include **`eventId`, `consumerName`, `deliveryId` (if helpful for diagnostics), `attemptNumber`, `maxAttempts`, `elapsedMs`, `deadlineAt`, `nextDelayMs`, `errorCategory`, `decision`**. Never log raw payloads containing personal data.
 
-**Phân biệt thời gian wall-clock và monotonic:** trong một JVM, đo elapsed bằng nguồn monotonic phù hợp sẽ ổn định hơn thay đổi đồng hồ hệ thống; với durable deadlineAt qua nhiều process, lưu timestamp UTC và xử lý khả năng clock skew giữa các node.
+**Distinguish wall-clock vs. monotonic time:** inside a single JVM, measuring elapsed durations with a monotonic source is resilient against system clock jumps; for durable `deadlineAt` across processes, store UTC timestamps and account for potential clock skew between nodes.
 
-### Cảnh báo định lượng
+### Quantitative Alerts
 
-Ví dụ một service cần xử lý event trong 30 giây:
-- cảnh báo khi **oldest pending event > 20 giây**;
-- cảnh báo khi **deadline missed > 0 trong cửa sổ theo dõi**;
-- cảnh báo khi **retry_attempt_total tăng nhanh nhưng success không tăng**;
-- cảnh báo khi **DLQ depth** tăng hoặc job không được claim.
+For a service expected to process events within 30 seconds:
+- alert when **`oldest pending event > 20 seconds`**;
+- alert when **`deadline missed > 0`** within the observation window;
+- alert when **`retry_attempt_total` spikes while successes do not grow**;
+- alert when **DLQ depth** climbs or jobs remain unclaimed.
 
-Đây là **ngưỡng minh họa**, phải điều chỉnh theo SLA thực tế, tải và loại tác vụ.
+These are **illustrative thresholds** and must be tuned to your actual SLA, traffic, and workload type.
 
-## 15. Kiểm thử chính sách bằng sự cố có kiểm soát
+## 15. Testing Policies with Controlled Fault Injection
 
-### Bài 1 — Đếm đúng maxAttempts
+### Exercise 1 — Counting `maxAttempts` Accurately
 
-Cấu hình **maxAttempts=4**, handler luôn ném một exception retryable. Ghi số lần method được gọi và khẳng định **chỉ có tối đa bốn attempts**, không phải năm. Sau đó cho thành công ở attempt #2 và kiểm tra không chạy thêm.
+Configure **`maxAttempts=4`** with a handler that always throws a retryable exception. Record method invocations and verify **at most four attempts** execute, not five. Then make attempt #2 succeed and confirm no further attempts run.
 
-### Bài 2 — Tính lịch exponential
+### Exercise 2 — Computing an Exponential Schedule
 
-Chọn **initialInterval=200 ms**, **multiplier=3**, **maxInterval=1.000 ms**, **maxAttempts=6**. Tính các khoảng chờ: **200, 600, 1.000, 1.000, 1.000 ms**; tổng **3,8 giây** nếu cả sáu attempts đều thất bại. Đo thời gian thực và giải thích sai lệch do overhead/scheduling.
+Pick **`initialInterval=200 ms`**, **`multiplier=3`**, **`maxInterval=1,000 ms`**, **`maxAttempts=6`**. Compute waits: **200, 600, 1,000, 1,000, 1,000 ms**; totaling **3.8 seconds** if all six attempts fail. Measure real elapsed time and explain variance from overhead/scheduling.
 
-### Bài 3 — Deadline độc lập số lần
+### Exercise 3 — Deadline Independent of Attempt Count
 
-Cho mỗi attempt giả lập mất 700 ms, dùng lịch **0,5, 1, 2, 4 giây** và **maxAttempts=5**. Với deadline **8 giây**, xác định attempts nào có thể bắt đầu và kết thúc trong hạn. Tại sao maxAttempts=5 chưa đủ giới hạn tổng elapsed?
+Simulate each attempt taking 700 ms, using waits **0.5, 1, 2, 4 seconds** and **`maxAttempts=5`**. With an **8-second deadline**, determine which attempts can start and finish within budget. Why is `maxAttempts=5` insufficient to bound total elapsed time?
 
-### Bài 4 — TimeoutRetryPolicy không ngắt HTTP call
+### Exercise 4 — `TimeoutRetryPolicy` Does Not Abort an HTTP Call
 
-Tạo một callback gọi HTTP client giả lập treo 20 giây, **RetryTemplate timeout policy=5 giây**. Quan sát behavior và bổ sung timeout 1 giây cho client. Giải thích sự khác nhau giữa **retry context timeout** với **per-attempt timeout**.
+Create a callback invoking a mock HTTP client that hangs for 20 seconds, with **`RetryTemplate` timeout policy=5 seconds**. Observe behavior and add a 1-second client timeout. Explain the difference between **retry context timeout** and **per-attempt timeout**.
 
-### Bài 5 — Poison message
+### Exercise 5 — Poison Message
 
-Publish JSON sai cú pháp, dùng JSON converter và listener retry policy. Chứng minh lỗi permanent không nên ngủ qua nhiều backoff. Cấu hình error handler/recoverer để reject không requeue và kiểm tra DLQ trên queue test.
+Publish malformed JSON using a JSON converter and listener retry policy. Show why permanent errors should not sleep through multiple backoffs. Configure an error handler/recoverer to reject without requeue and inspect the DLQ on the test queue.
 
-### Bài 6 — Retry nội bộ so với redelivery
+### Exercise 6 — Internal Retry vs. Redelivery
 
-Dùng Spring Retry stateless **maxAttempts=3**. Trong một lần delivery, cho handler lỗi hai lần rồi thành công lần ba. Ghi **retry attempt count**, **RabbitMQ redelivery flag** và **x-death**. Tại sao ba attempts không có nghĩa ba broker deliveries?
+Use stateless Spring Retry **`maxAttempts=3`**. Within one delivery, make the handler fail twice and succeed on the third try. Record **retry attempt count**, **RabbitMQ `redelivered` flag**, and **`x-death`**. Why do three attempts not mean three broker deliveries?
 
-### Bài 7 — Backoff với jitter
+### Exercise 7 — Backoff with Jitter
 
-Chạy 20 consumer mock cùng nhận HTTP 503. So sánh retry schedule cố định và schedule có jitter. Đếm số request đồng thời ở các mốc khôi phục, giải thích tác dụng giảm thundering herd.
+Run 20 mock consumers receiving HTTP 503 simultaneously. Compare a fixed retry schedule against a jittered schedule. Count concurrent requests at recovery checkpoints and explain how jitter mitigates thundering herds.
 
-### Bài 8 — Cross-delivery budget
+### Exercise 8 — Cross-Delivery Budget
 
-Lưu **firstFailureAt, deadlineAt, totalAttempts** ở DB. Cố tình restart worker sau một local retry session rồi tiếp tục. Kiểm tra tổng attempts không bị reset theo restart, và event quá hạn chuyển QUARANTINED.
+Persist **`firstFailureAt`, `deadlineAt`, `totalAttempts`** in the DB. Intentionally restart the worker after one local retry session and continue. Verify total attempts do not reset on restart, and expired events transition to `QUARANTINED`.
 
-### Bài 9 — Idempotency sau ACK thất lạc
+### Exercise 9 — Idempotency After a Lost ACK
 
-Để handler ghi DB thành công rồi mất connection trước ACK. Khi broker redeliver, consumer phát hiện eventId đã xử lý qua unique constraint, bỏ qua tác động và ACK an toàn. Đối chiếu việc chỉ giới hạn retry bằng maxAttempts có ngăn tác động trùng hay không.
+Have the handler commit to the DB and drop the connection before ACK. When the broker redelivers, the consumer detects `eventId` was already processed via a unique constraint, skips side effects, and ACKs safely. Compare whether capping `maxAttempts` alone prevents duplicate effects.
 
-### Bài 10 — Chọn kiến trúc cho sự cố dài
+### Exercise 10 — Choosing an Architecture for a Long Outage
 
-Giả sử email provider outage **10 phút**, Notification Service có **50 consumers**, hàng trăm nghìn message. Đề xuất local retries rất ngắn, broker delayed retry/durable scheduler, budget theo SLA, DLQ, idempotency và dashboard. Giải thích vì sao giữ 50 thread sleep nhiều phút là một lựa chọn tồi.
+Suppose an email provider suffers a **10-minute outage**, Notification Service has **50 consumers**, and hundreds of thousands of messages arrive. Propose very brief local retries, broker delayed retries/durable scheduler, SLA budgets, DLQs, idempotency, and dashboards. Explain why sleeping 50 threads for minutes is a poor choice.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Với maxAttempts=5, số lượt retry thêm sau lần đầu tối đa là bao nhiêu?
-2. Exponential backoff **initial=500ms, multiplier=2, maxInterval=4s** tạo chuỗi chờ thế nào?
-3. **maxInterval** có giống **maxElapsedTime** không?
-4. Vì sao tổng thời gian xử lý phải cộng cả **attempt duration** và **sleep/backoff**?
-5. TimeoutRetryPolicy có ngắt được một JDBC query đã kẹt 60 giây hay không?
-6. Vì sao CompositeRetryPolicy theo logic **AND** phù hợp khi cần cả giới hạn số lần và elapsed?
-7. Tại sao maxAttempts của một stateless retry context không tự giới hạn toàn bộ số broker redelivery?
-8. Retry nội bộ có làm **x-death** tăng không? Khi nào x-death thay đổi?
-9. Khi nào dùng **RejectAndDontRequeueRecoverer**? Nó có tự tạo DLQ không?
-10. Vì sao recoverer chỉ log rồi return có thể làm message bị ACK thay vì dead-letter?
-11. Tại sao lỗi HTTP timeout của payment API có thể yêu cầu idempotency key?
-12. Khi nào nên chuyển từ local backoff sang retry queue hoặc durable scheduler?
-13. **RabbitMQ 4.3 quorum delayed retry** có mặc nhiên exponential 2^n như Spring Retry không?
-14. Vì sao cần lưu deadlineAt bên ngoài JVM nếu SLA phải tồn tại qua restart?
-15. Cần những metric nào để biết một outage đã tạo retry storm?
-16. Nếu một event đã được DB commit nhưng ACK mất, giới hạn maxAttempts có giúp chống ghi trùng không?
-17. Nên làm gì khi event đã hết cả attempts và deadline nhưng vẫn cần điều tra?
-18. Có nên bật cả Boot listener retry và custom listener retry interceptor cho cùng endpoint không? Vì sao?
+1. With `maxAttempts=5`, what is the maximum number of additional retries after the initial attempt?
+2. What wait sequence does exponential backoff **`initial=500ms, multiplier=2, maxInterval=4s`** produce?
+3. Is **`maxInterval`** the same as **`maxElapsedTime`**?
+4. Why must total processing time include both **attempt durations** and **sleep/backoff**?
+5. Can `TimeoutRetryPolicy` interrupt a JDBC query stuck for 60 seconds?
+6. Why is `CompositeRetryPolicy` with **AND** logic suited when you need both attempt and elapsed-time limits?
+7. Why does `maxAttempts` on one stateless retry context not cap total broker redeliveries?
+8. Does internal local retry increment **`x-death`**? When does `x-death` change?
+9. When should you use **`RejectAndDontRequeueRecoverer`**? Does it create a DLQ automatically?
+10. Why can a recoverer that only logs and returns cause the message to be ACKed instead of dead-lettered?
+11. Why might an HTTP timeout on a payment API require an idempotency key?
+12. When should you switch from local backoff to a retry queue or durable scheduler?
+13. Does **RabbitMQ 4.3 quorum delayed retry** default to 2^n exponential backoff like Spring Retry?
+14. Why must `deadlineAt` be persisted outside the JVM if SLAs must survive restarts?
+15. Which metrics reveal that an outage triggered a retry storm?
+16. If an event already committed to the DB yet the ACK was lost, does capping `maxAttempts` prevent duplicate writes?
+17. What should happen to an event that exhausted both attempts and deadline yet still needs investigation?
+18. Should you enable both Boot listener retry and a custom listener retry interceptor on the same endpoint? Why or why not?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retry, stateless/stateful, recoverer, dead-letter và exception classification.
-- [Spring AMQP 3.2 API — RetryInterceptorBuilder](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.html): maxAttempts, backOffOptions, retryOperations và recoverer.
-- [Spring Retry 2.0 — TimeoutRetryPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/TimeoutRetryPolicy.html): thời hạn trong một retry context, không cưỡng bức dừng callback.
-- [Spring Retry — CompositeRetryPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/CompositeRetryPolicy.html): kết hợp nhiều điều kiện RetryPolicy.
-- [Spring Retry — ExponentialBackOffPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): initialInterval, multiplier và maxInterval.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal conversion và reject semantics.
-- [Spring Boot — AMQP Support](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): listener/template retry properties và cấu hình factory.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, redelivery và publisher confirms.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject, TTL, DLX, x-death và giới hạn dead-letter.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery-limit, delayed retry theo version và các semantics của quorum.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): retries, stateless/stateful, recoverers, dead-lettering, and exception classification.
+- [Spring AMQP 3.2 API — RetryInterceptorBuilder](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.html): `maxAttempts`, `backOffOptions`, `retryOperations`, and recoverers.
+- [Spring Retry 2.0 — TimeoutRetryPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/TimeoutRetryPolicy.html): timeout within one retry context; does not forcibly abort callbacks.
+- [Spring Retry — CompositeRetryPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/CompositeRetryPolicy.html): combining multiple `RetryPolicy` conditions.
+- [Spring Retry — ExponentialBackOffPolicy API](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): `initialInterval`, `multiplier`, and `maxInterval`.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal conversion and reject semantics.
+- [Spring Boot — AMQP Support](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): listener/template retry properties and factory configuration.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, redelivery, and publisher confirms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject, TTL, DLX, `x-death`, and dead-letter limits.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): `delivery-limit`, version-specific delayed retry, and quorum semantics.
 
 ---
 
-**Ghi nhớ:** Một chính sách retry đáng tin cậy phải kiểm soát **ba thứ khác nhau**: **maxAttempts** (tổng số lần xử lý, gồm lần đầu), **backoff** (khoảng chờ tăng dần có cap/jitter) và **deadline tổng** (giới hạn elapsed time/SLA). **MaxAttempts không giới hạn thời gian**, **maxInterval không phải maxElapsedTime**, và **TimeoutRetryPolicy không tự ngắt một attempt đang treo**. Với Spring AMQP, chọn đúng **stateless/stateful retry, recoverer, ACK/NACK, DLQ**, đồng thời ghi **deadline bền vững qua redelivery/restart** khi nghiệp vụ yêu cầu. **Retry không thay thế idempotency**: message có thể được giao hoặc xử lý lại kể cả sau khi một attempt đã thành công.
+**Remember:** A reliable retry policy must control **three distinct things**: **`maxAttempts`** (total processing runs, including the first), **backoff** (increasing waits with cap/jitter), and **total deadline** (elapsed-time/SLA cap). **`maxAttempts` does not cap time**, **`maxInterval` is not `maxElapsedTime`**, and **`TimeoutRetryPolicy` does not abort a hung attempt**. With Spring AMQP, choose the right **stateless/stateful retry, recoverer, ACK/NACK, and DLQ**, and persist **durable deadlines across redeliveries/restarts** when business rules require them. **Retry does not replace idempotency**: messages can still be redelivered or reprocessed even after one attempt already succeeded.

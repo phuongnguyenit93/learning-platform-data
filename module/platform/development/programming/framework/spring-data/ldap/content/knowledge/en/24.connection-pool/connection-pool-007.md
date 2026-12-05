@@ -1,121 +1,121 @@
-# Thu hồi kết nối hỏng và phản ứng với `CommunicationException` trong pool LDAP
+# Evicting Broken Connections and Reacting to `CommunicationException` in an LDAP Pool
 
-## 1. Vì sao một pool còn kết nối nhưng ứng dụng vẫn báo lỗi?
+## 1. Why does a pool still have connections yet the application reports errors?
 
-Trong **Spring Data LDAP**, `LdapRepository` và `LdapTemplate` thực hiện tra cứu, CRUD và ánh xạ entry từ directory. Entry được định danh bằng **DN** (*Distinguished Name*), có `objectClass` và các thuộc tính hợp lệ theo schema. Phần kết nối nằm phía dưới repository: Spring LDAP dùng `ContextSource` để lấy `DirContext`/`LdapContext` của JNDI và giao tiếp với LDAP server.
+In **Spring Data LDAP**, `LdapRepository` and `LdapTemplate` execute lookups, CRUD operations, and entry mapping from a directory. An entry is identified by its **DN** (*Distinguished Name*), has an `objectClass`, and holds schema-valid attributes. The connection layer sits underneath the repository: Spring LDAP uses `ContextSource` to acquire a JNDI `DirContext`/`LdapContext` and communicate with the LDAP server.
 
-Để giảm chi phí tạo kết nối và bind lặp lại, ứng dụng có thể dùng **LDAP connection pool**. Nhưng một `DirContext` từng hoạt động không nhất thiết còn dùng được sau vài phút idle. Trong thực tế có thể xảy ra:
+To reduce repeated connection setup and bind costs, an application can use an **LDAP connection pool**. However, a `DirContext` that worked earlier is not guaranteed to remain usable after several minutes of sitting idle. In practice, any of the following can happen:
 
-- Firewall, load balancer hoặc NAT đóng kết nối TCP không hoạt động.
-- LDAP server restart, failover hoặc chủ động đóng phiên.
-- Đường mạng bị gián đoạn khi Search/Modify đang chạy.
-- DNS hoặc địa chỉ server thay đổi giữa các đợt triển khai.
-- Credential, chính sách tài khoản hoặc TLS configuration thay đổi.
-- Một tiến trình đã giữ context lâu hơn vòng đời mà pool dự kiến.
+- A firewall, load balancer, or NAT closes idle TCP connections.
+- The LDAP server restarts, fails over, or actively closes sessions.
+- The network path drops while a Search/Modify is in flight.
+- DNS or server addresses change between deployments.
+- Credentials, account policies, or TLS configurations change.
+- A process holds a context longer than the lifecycle the pool expects.
 
-Lúc đó, pool có thể có **idle context** nhưng một thao tác kế tiếp mới phát hiện socket đã chết và báo `CommunicationException`.
+At that point, the pool may hold **idle contexts**, yet the next operation discovers the socket is dead and throws `CommunicationException`.
 
-Bài học tập trung vào hai trách nhiệm tách biệt:
+This lesson focuses on two distinct responsibilities:
 
-1. **Quản lý kết nối:** phát hiện và **loại bỏ `DirContext` không còn đáng tin**, không cho context hỏng quay về hàng đợi idle để phục vụ request sau.
-2. **Quản lý nghiệp vụ:** xử lý kết quả thao tác vừa thất bại một cách đúng đắn, gồm timeout, retry giới hạn, idempotency và tình huống **không biết LDAP server đã ghi thành công hay chưa**.
+1. **Connection management:** detecting and **evicting unreliable `DirContext` instances**, preventing broken contexts from returning to the idle queue to serve future requests.
+2. **Business-level handling:** properly handling the outcome of the failed operation, including timeouts, bounded retries, idempotency, and scenarios where **it is unknown whether the LDAP server persisted the write**.
 
-> **Nguyên tắc cốt lõi:** Loại bỏ kết nối hỏng giúp lần mượn sau có cơ hội nhận kết nối khỏe. Nó **không** chứng minh thao tác trước thất bại trên server và **không** có nghĩa mọi lệnh ghi đều được phép tự động chạy lại.
+> **Core principle:** Evicting a broken connection gives the next borrow a chance to obtain a healthy connection. It does **not** prove the previous operation failed on the server, and it does **not** mean every write operation is safe to replay automatically.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Trình bày vòng đời `ContextSource` → pool → `LdapTemplate`/repository → JNDI → LDAP server.
-- Phân biệt `javax.naming.CommunicationException` và `org.springframework.ldap.CommunicationException`.
-- Cấu hình `PooledContextSource` dựa trên Commons Pool 2, tự loại context lỗi và kiểm tra kết nối.
-- Hiểu khác biệt giữa `testOnBorrow`, `testOnReturn`, `testWhileIdle` và timeout.
-- Quyết định khi nào retry một **Search/Lookup**, và khi nào phải **đối soát trạng thái** trước khi retry CRUD.
-- Thiết kế kiểm thử có ngắt kết nối, server restart và quan sát số lượng active/idle context mà không làm rò rỉ dữ liệu.
+- Explain the `ContextSource` → pool → `LdapTemplate`/repository → JNDI → LDAP server lifecycle.
+- Distinguish `javax.naming.CommunicationException` from `org.springframework.ldap.CommunicationException`.
+- Configure a Commons Pool 2-based `PooledContextSource` with automatic faulty-context eviction and connection validation.
+- Understand the differences between `testOnBorrow`, `testOnReturn`, `testWhileIdle`, and timeouts.
+- Decide when to retry a **Search/Lookup**, and when you must **reconcile state** before retrying CRUD writes.
+- Design tests with connection drops, server restarts, and active/idle context observation without leaking sensitive data.
 
-## 2. Vị trí của pool trong kiến trúc Spring Data LDAP
+## 2. Where the pool sits in the Spring Data LDAP architecture
 
-Một ứng dụng Spring Boot có thể có chuỗi xử lý:
+A Spring Boot application may have the following call chain:
 
 ~~~mermaid
 flowchart TD
     A["REST API / Batch / Service"] --> B["LdapRepository proxy"]
     A --> C["LdapTemplate"]
     B --> C
-    C --> D["ContextSource được pool hóa"]
+    C --> D["Pooled ContextSource"]
     D --> E{"Borrow DirContext"}
     E --> F["Pool: idle / active / validation"]
-    F --> G["LdapContextSource bên dưới"]
+    F --> G["Underlying LdapContextSource"]
     G --> H["JNDI LDAP provider"]
     H --> I["LDAP server: Search / Modify / Add / Delete"]
     I --> H
     H --> F
-    F --> J["Return nếu khỏe, invalidate nếu hỏng"]
+    F --> J["Return if healthy, invalidate if broken"]
 ~~~
 
-Mỗi tầng có trách nhiệm khác nhau:
+Each layer has a distinct responsibility:
 
-| Thành phần | Trách nhiệm | Không tự bảo đảm |
+| Component | Responsibility | Does not guarantee on its own |
 | --- | --- | --- |
-| `LdapRepository` | Repository CRUD, query methods, ODM mapping | Không cung cấp kết nối khỏe vĩnh viễn hay transaction nhiều entry |
-| `LdapTemplate` | Gọi thao tác LDAP, quản lý context/callback, chuyển đổi exception | Không tự động thực hiện lại thao tác ghi không an toàn |
-| `ContextSource` | Cấp context có cấu hình URL/base DN/bind identity | Không bảo đảm server luôn đang chạy |
-| `PooledContextSource` | Cho mượn, nhận lại, validate và loại context hỏng | Không biết nghiệp vụ đã commit hay chưa |
-| JNDI `DirContext` | Thực hiện LDAP operation qua kết nối và provider | Không phải một Java object bất biến trước lỗi mạng |
-| LDAP server | Áp dụng schema, ACL, giới hạn và state của entry | Không cam kết idempotency chung cho mọi Add/Modify/Delete |
+| `LdapRepository` | Repository CRUD, query methods, ODM mapping | Does not provide immortal connections or multi-entry transactions |
+| `LdapTemplate` | Invokes LDAP operations, manages context/callbacks, translates exceptions | Does not automatically replay unsafe writes |
+| `ContextSource` | Issues contexts configured with URL/base DN/bind identity | Does not guarantee the server is always up |
+| `PooledContextSource` | Lends, reclaims, validates, and evicts broken contexts | Does not know whether business state committed |
+| JNDI `DirContext` | Executes LDAP operations via connection and provider | Not a Java object immune to network failures |
+| LDAP server | Enforces schema, ACLs, limits, and entry state | Does not guarantee universal idempotency for Add/Modify/Delete |
 
-Nếu cấu hình base DN là `dc=example,dc=org`, repository có thể đọc entry `uid=alice,ou=people`. Nhưng pool **không thay đổi DN**, LDAP filter hay quyền truy cập: nó chỉ thay đổi cách một operation lấy và trả kết nối.
+If the base DN is configured as `dc=example,dc=org`, the repository can read `uid=alice,ou=people`. Yet the pool **does not change DNs**, LDAP filters, or access permissions: it only changes how an operation acquires and returns connections.
 
-### 2.1. Trạng thái kết nối khác trạng thái LDAP entry
+### 2.1. Connection state vs. LDAP entry state
 
-Giả sử service đang thay `mail` của Alice:
+Suppose a service is updating Alice's `mail`:
 
 ~~~text
 DN: uid=alice,ou=people,dc=example,dc=org
 
-Trước thao tác:
+Before operation:
   mail: old@example.org
 
-Yêu cầu Modify:
+Modify request:
   REPLACE mail -> new@example.org
 ~~~
 
-Nếu socket đứt khi chờ response, hai tình huống có thể trông giống nhau ở phía client:
+If the socket drops while waiting for the response, two scenarios look identical to the client:
 
-- **Tình huống A:** Request chưa tới server; `mail` chưa đổi.
-- **Tình huống B:** Server đã thay `mail` thành công nhưng response bị mất.
+- **Scenario A:** The request never reached the server; `mail` is unchanged.
+- **Scenario B:** The server updated `mail` successfully, but the response was lost.
 
-Cả hai có thể tạo lỗi giao tiếp. Vì vậy, dù pool đã loại context lỗi, ứng dụng **chưa biết trạng thái nghiệp vụ**. Phải đọc lại hoặc dùng cơ chế đối soát trước khi quyết định chạy lại một thao tác ghi.
+Both produce a communication error. Thus, even after the pool evicts the broken context, the application **still does not know the business state**. You must re-read or use a reconciliation mechanism before deciding to replay a write.
 
-## 3. `CommunicationException` xuất hiện ở tầng nào?
+## 3. At which layer does `CommunicationException` appear?
 
-### 3.1. JNDI exception và Spring LDAP exception
+### 3.1. JNDI exception vs. Spring LDAP exception
 
-JNDI dùng:
+JNDI uses:
 
 ~~~java
 javax.naming.CommunicationException
 ~~~
 
-Spring LDAP có runtime exception phản chiếu:
+Spring LDAP has a mirrored runtime exception:
 
 ~~~java
 org.springframework.ldap.CommunicationException
 ~~~
 
-Trong một đường gọi điển hình, `LdapTemplate` sẽ chuyển đổi exception của JNDI thành exception thuộc hierarchy Spring LDAP. Bởi vậy, service dùng `LdapTemplate` hoặc repository thường bắt **`org.springframework.ldap.CommunicationException`**, còn cơ chế pool kiểm tra lỗi trên **`DirContext` bên dưới** có thể nhìn thấy **`javax.naming.CommunicationException`**.
+In a typical call path, `LdapTemplate` translates JNDI exceptions into Spring LDAP's exception hierarchy. Therefore, services using `LdapTemplate` or repositories usually catch **`org.springframework.ldap.CommunicationException`**, while the pooling layer inspecting errors on the **underlying `DirContext`** sees **`javax.naming.CommunicationException`**.
 
 ~~~text
-Socket read/write lỗi
-  -> JNDI DirContext ném javax.naming.CommunicationException
-  -> Pool wrapper thấy lỗi ở context và đánh dấu hỏng
-  -> LdapTemplate chuyển lỗi thành Spring LDAP exception
-  -> Repository/Service nhận org.springframework.ldap.CommunicationException
+Socket read/write error
+  -> JNDI DirContext throws javax.naming.CommunicationException
+  -> Pool wrapper observes context error and marks it broken
+  -> LdapTemplate translates error to Spring LDAP exception
+  -> Repository/Service receives org.springframework.ldap.CommunicationException
 ~~~
 
-Đây là luồng thường gặp, không phải cam kết mọi exception mạng đều đi qua cùng một đường chính xác. Khi lỗi phát sinh **ngay trong lúc mượn/tạo context**, ứng dụng còn có thể thấy `DataAccessResourceFailureException`, lỗi timeout hoặc exception bọc khác. Khi chẩn đoán, hãy ghi nhận **loại exception ngoài cùng và root cause**, tránh suy luận chỉ từ một tên lớp.
+This is the typical flow, not a promise that every network error travels the exact same path. When an error occurs **while borrowing or creating a context**, the application may also see `DataAccessResourceFailureException`, timeout exceptions, or other wrapped exceptions. When diagnosing, record **both the outermost exception type and the root cause**, avoiding assumptions from a single class name.
 
-Ví dụ bắt lỗi ở service:
+Example of catching the error in a service:
 
 ~~~java
 import org.springframework.ldap.CommunicationException;
@@ -140,157 +140,157 @@ public final class DirectoryReader {
                 }
             );
         } catch (CommunicationException ex) {
-            // Ghi metadata vận hành có kiểm soát và báo lỗi lên lớp gọi.
-            // Không tự coi đây là "entry không tồn tại".
+            // Log controlled operational metadata and propagate error to caller.
+            // Never treat this as "entry does not exist".
             throw ex;
         }
     }
 }
 ~~~
 
-Ví dụ trên **không tự thực hiện retry**. Nó nhấn mạnh sự khác biệt giữa lỗi giao tiếp và một kết quả Search rỗng hợp lệ.
+The example above **does not retry automatically**. It highlights the distinction between a communication failure and a valid empty Search result.
 
-### 3.2. Không phải mọi LDAP exception đều là kết nối hỏng
+### 3.2. Not every LDAP exception means a broken connection
 
-| Dấu hiệu | Bản chất thường gặp | Có nên coi là context hỏng? |
+| Symptom | Typical nature | Should it be treated as a broken context? |
 | --- | --- | --- |
-| JNDI `CommunicationException` | Giao tiếp mạng/kết nối thất bại | **Có**, loại context là hướng xử lý chuẩn của pool |
-| LDAP `invalidCredentials` (49) | Bind DN/password hoặc trạng thái account | Không mặc định; cần sửa credential/policy |
-| LDAP `insufficientAccessRights` (50) | ACL từ chối Search/Modify | Không; không retry với admin account |
-| LDAP `noSuchObject` (32) | DN hoặc search base không tồn tại/không nhìn thấy | Không; xác minh DN/schema/scope |
-| LDAP `objectClassViolation` (65) | Entry không phù hợp schema | Không; sửa dữ liệu/`objectClass` |
-| LDAP `unavailable` (52) | Server từ chối hoặc chưa sẵn sàng | Cần phân loại và kiểm tra; không đồng nghĩa mọi context hỏng |
-| LDAP `busy` (51) | Server đang quá tải | Backoff và kiểm soát tải; không nhất thiết là socket chết |
-| SSL handshake/PKIX error | Truststore, CA, hostname, giao thức TLS | Không lặp vô hạn; sửa cấu hình bảo mật |
-| Hết thời gian mượn pool | Cạn active contexts hoặc context không trả | Kiểm tra pool saturation/leak; không mặc định LDAP server mất kết nối |
-| Lỗi parse/mapping ODM | `@Entry`, `@Attribute`, conversion | Không; cần xử lý mapping, không reset pool |
+| JNDI `CommunicationException` | Network/connection communication failure | **Yes**, evicting the context is the standard pool action |
+| LDAP `invalidCredentials` (49) | Bind DN/password or account state | Not by default; fix credentials/policy |
+| LDAP `insufficientAccessRights` (50) | ACL denied Search/Modify | No; never retry with an admin account |
+| LDAP `noSuchObject` (32) | DN or search base missing/invisible | No; verify DN/schema/scope |
+| LDAP `objectClassViolation` (65) | Entry violates schema | No; fix data/`objectClass` |
+| LDAP `unavailable` (52) | Server refused or not ready | Classify and inspect; not necessarily all contexts broken |
+| LDAP `busy` (51) | Server overloaded | Backoff and throttle load; not necessarily a dead socket |
+| SSL handshake/PKIX error | Truststore, CA, hostname, TLS protocol | Do not loop endlessly; fix security config |
+| Pool borrow timeout | Active contexts exhausted or leaked | Check pool saturation/leaks; do not assume LDAP server disconnected |
+| ODM parse/mapping error | `@Entry`, `@Attribute`, conversion | No; fix mapping, do not reset the pool |
 
-Pool nên phân loại **lỗi kết nối** ở tầng transport, không loại sạch mọi connection mỗi khi ứng dụng không tìm thấy entry. Ngược lại, thao tác nghiệp vụ không được coi một `CommunicationException` là danh sách rỗng, vì có thể che một sự cố LDAP đang ảnh hưởng phân quyền.
+The pool should classify **transport-layer connection errors** rather than wiping out every connection whenever the application fails to find an entry. Conversely, business logic must never treat a `CommunicationException` as an empty list, as doing so can mask an LDAP outage affecting authorization.
 
-## 4. Pool thực hiện thu hồi kết nối như thế nào?
+## 4. How does the pool evict broken connections?
 
-### 4.1. Borrow → use → return hoặc invalidate
+### 4.1. Borrow → use → return or invalidate
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> New: Pool tạo context
-    New --> Idle: Khởi tạo thành công
+    [*] --> New: Pool creates context
+    New --> Idle: Initialization succeeds
     Idle --> Validation: Borrow + testOnBorrow
-    Validation --> Active: Hợp lệ
-    Validation --> Invalid: Validation thất bại
-    Active --> Idle: close() và context còn khỏe
-    Active --> Invalid: Lỗi giao tiếp được phân loại non-transient
-    Idle --> Invalid: Eviction / validation khi idle
-    Invalid --> Closed: Pool loại bỏ và đóng connection
-    Closed --> New: Lần cần mượn tiếp, tạo mới
+    Validation --> Active: Valid
+    Validation --> Invalid: Validation fails
+    Active --> Idle: close() and context is healthy
+    Active --> Invalid: Communication error classified as non-transient
+    Idle --> Invalid: Eviction / validation while idle
+    Invalid --> Closed: Pool evicts and closes connection
+    Closed --> New: Next borrow creates new
 ~~~
 
-Trong pool, ứng dụng nhận một **wrapper** của `DirContext`. Khi `LdapTemplate` kết thúc thao tác và giải phóng context, wrapper sẽ **trả context về pool** nếu còn hợp lệ. Với context đã bị đánh dấu lỗi, pool sẽ **không đưa lại vào tập idle hợp lệ**.
+With a pool, the application receives a **`DirContext` wrapper**. When `LdapTemplate` finishes the operation and releases the context, the wrapper **returns the context to the pool** if it is still valid. For a context marked as broken, the pool **will not place it back into the valid idle queue**.
 
-Có hai điểm dễ nhầm:
+Two common pitfalls:
 
-1. `close()` trên **pooled wrapper** thường mang nghĩa **trả đối tượng về pool**, không phải luôn đóng socket vật lý.
-2. `close()` sau một lỗi được pool nhận biết có thể dẫn tới **discard/physical close** thay vì reuse.
+1. `close()` on a **pooled wrapper** normally means **return the object to the pool**, not always close the physical socket.
+2. `close()` after an error recognized by the pool can trigger **discard/physical close** instead of reuse.
 
-Không tự đóng connection vật lý nằm bên dưới wrapper bằng một API ngoài luồng mà không hiểu cơ chế pool, cũng không bỏ `close()` vì “đã có pool”: quên trả context gây **leak số active contexts**.
+Do not forcibly close the underlying physical connection via an out-of-band API without understanding pool mechanics, and never omit `close()` thinking "the pool handles it": forgetting to return contexts **leaks active contexts**.
 
-### 4.2. `nonTransientExceptions`: loại hỏng ngay, không cần chờ validation
+### 4.2. `nonTransientExceptions`: evict immediately without waiting for validation
 
-Spring LDAP cung cấp `PoolingContextSource` (Commons Pool đời cũ) và `PooledContextSource` (Commons Pool 2). Các lớp này cho cấu hình tập **`nonTransientExceptions`**: nếu một thao tác trên pooled `DirContext` ném exception thuộc tập này, wrapper xem context không thể tái sử dụng.
+Spring LDAP provides `PoolingContextSource` (legacy Commons Pool) and `PooledContextSource` (Commons Pool 2). These classes let you configure **`nonTransientExceptions`**: if an operation on a pooled `DirContext` throws an exception in this set, the wrapper considers the context non-reusable.
 
-Theo tài liệu Spring LDAP, mặc định có **`javax.naming.CommunicationException`**. Đây là cơ chế *eager invalidation*:
+Per Spring LDAP documentation, **`javax.naming.CommunicationException`** is included by default. This is *eager invalidation*:
 
 ~~~text
 context.search(...) -> javax.naming.CommunicationException
         |
         v
-Pool wrapper đánh dấu context FAILED
+Pool wrapper marks context FAILED
         |
         v
-LdapTemplate giải phóng context
+LdapTemplate releases context
         |
         v
-Context hỏng bị loại, không trả về idle queue
+Broken context is evicted, not returned to idle queue
 ~~~
 
-Điều này có nghĩa **không cần viết thủ công `catch` ở từng repository method để “xóa socket hỏng”** khi pool và đường gọi được cấu hình đúng. Tuy nhiên:
+This means you **do not need manual `catch` blocks on every repository method to "delete dead sockets"** when the pool and call path are wired properly. However:
 
-- Cơ chế nhận biết chỉ áp dụng cho exception mà **pooled wrapper thực sự quan sát được**.
-- Một connection có thể chết **khi đang idle** mà chưa phát sinh exception; phải kết hợp validation.
-- Nếu ứng dụng giữ context ngoài `LdapTemplate`, phải thực hiện lifecycle/close đúng.
-- Tùy phiên bản JDK/provider, một số lỗi có thể xuất hiện dưới lớp exception khác; chỉ mở rộng `nonTransientExceptions` sau khi có **bằng chứng và test**.
-- Không cấu hình mọi `NamingException` là non-transient một cách mù quáng, vì lỗi schema/ACL không nói rằng connection không sử dụng được.
+- Detection applies only to exceptions that **the pooled wrapper actually observes**.
+- A connection can die **while idle** without throwing an exception yet; combine this with validation.
+- If the application holds contexts outside `LdapTemplate`, it must execute proper lifecycle/`close()` handling.
+- Depending on the JDK/provider version, some failures may surface under different exception classes; expand `nonTransientExceptions` only with **evidence and tests**.
+- Never blindly configure every `NamingException` as non-transient, since schema/ACL errors do not mean the connection is unusable.
 
-### 4.3. Vì sao không chỉ dựa vào một lần `isRunning()`/TCP probe?
+### 4.3. Why not rely solely on an `isRunning()`/TCP probe?
 
-Một cổng TCP đang mở không chứng minh rằng:
+An open TCP port does not prove that:
 
-- Session LDAP đã bind đúng danh tính.
-- Context trong pool còn đủ quyền.
-- Server có thể thực hiện Search với timeout mong muốn.
-- Dữ liệu/schema hoặc nhánh base đã có.
-- TLS certificate được tin cậy và kết nối chưa hết hiệu lực.
+- The LDAP session is bound with the right identity.
+- The pooled context still holds sufficient permissions.
+- The server can execute a Search within the expected timeout.
+- The data/schema or base branch is available.
+- The TLS certificate is trusted and the session has not expired.
 
-Kiểm tra tính khả dụng của **một LDAP operation nhỏ** thường cho tín hiệu tốt hơn so với chỉ kiểm tra cổng mạng.
+Checking the health of **a small LDAP operation** generally provides a stronger signal than checking only a network port.
 
-## 5. Chọn loại pool: JDK native hay Spring LDAP?
+## 5. Choosing the pool type: JDK native or Spring LDAP?
 
-Java JNDI LDAP provider có pooling nội bộ, Spring LDAP có pooling ở tầng `ContextSource`.
+The Java JNDI LDAP provider has internal pooling, while Spring LDAP provides pooling at the `ContextSource` layer.
 
-| Tiêu chí | JNDI native pooling | Spring LDAP pooling |
+| Criterion | JNDI native pooling | Spring LDAP pooling |
 | --- | --- | --- |
-| Bật bằng | Thuộc tính JNDI và `AbstractContextSource.setPooled(true)` | Bọc một `ContextSource` bằng pool context source |
-| Phạm vi cấu hình | Nhiều phần là system properties của JVM | Có thể cấu hình cho `ContextSource` riêng |
-| Validation khi mượn | Khả năng tùy chỉnh hạn chế | `testOnBorrow` qua `DirContextValidator` |
-| Kiểm tra idle | Khả năng kiểm soát hạn chế | `testWhileIdle`, eviction interval |
-| Loại context khi lỗi | Phụ thuộc JNDI/provider | Có chính sách `nonTransientExceptions` |
-| Quan sát pool | Hạn chế theo provider | Active/idle/waiters với Pool 2 |
-| TLS/StartTLS | Có hạn chế tương thích đáng kể | Vẫn cần kiểm chứng cấu hình và lifecycle TLS |
+| Enabled via | JNDI properties and `AbstractContextSource.setPooled(true)` | Wrapping a `ContextSource` in a pooled context source |
+| Configuration scope | Largely JVM system properties | Configurable per `ContextSource` |
+| Validation on borrow | Limited customization | `testOnBorrow` via `DirContextValidator` |
+| Idle checks | Limited control | `testWhileIdle`, eviction interval |
+| Eviction on error | Depends on JNDI/provider | Supports `nonTransientExceptions` policy |
+| Pool observability | Limited by provider | Active/idle/waiters with Pool 2 |
+| TLS/StartTLS | Significant compatibility limitations | Still requires verifying TLS config and lifecycle |
 
-Tài liệu Spring LDAP lưu ý `AbstractContextSource.setPooled(true)` bật **native Java LDAP pooling**, mặc định là `false`, và không phù hợp với các cấu hình TLS mà tài liệu nêu. Với nhu cầu validation/maintenance, thường ưu tiên **Spring LDAP `PooledContextSource`**, có kiểm thử với phiên bản thực tế.
+Spring LDAP's documentation notes that `AbstractContextSource.setPooled(true)` enables **native Java LDAP pooling**, which defaults to `false` and is unsuitable for the TLS configurations documented there. When validation and maintenance are required, **Spring LDAP `PooledContextSource`** is generally preferred and should be tested against your actual version.
 
-**Không bật cả hai cơ chế pool một cách vô thức.** Một pool lồng trong pool khác làm khó dự đoán lifetime, kiểm tra context, credential rotation và số kết nối đang mở. Khi dùng Spring LDAP pool, hãy để `setPooled(false)` ở `LdapContextSource` bên dưới trừ khi đã có thiết kế được kiểm chứng riêng.
+**Do not enable both pooling mechanisms unknowingly.** Nesting one pool inside another makes lifetime, context validation, credential rotation, and open connection counts hard to predict. When using Spring LDAP pooling, keep `setPooled(false)` on the underlying `LdapContextSource` unless you have a specifically verified design.
 
-### 5.1. Commons Pool 1 và Commons Pool 2 có API khác nhau
+### 5.1. Commons Pool 1 and Commons Pool 2 have different APIs
 
-Hai package có tên khá giống:
+Two packages look very similar:
 
 ~~~java
-// Spring LDAP pooling cũ, dựa trên Commons Pool 1:
+// Legacy Spring LDAP pooling, based on Commons Pool 1:
 org.springframework.ldap.pool.factory.PoolingContextSource
 
-// Spring LDAP pooling dựa trên Commons Pool 2:
+// Spring LDAP pooling based on Commons Pool 2:
 org.springframework.ldap.pool2.factory.PooledContextSource
 org.springframework.ldap.pool2.factory.PoolConfig
 ~~~
 
-Các setter cấu hình **không giống hệt nhau**. Ví dụ:
+Configuration setters **are not identical**. For example:
 
-- `PoolingContextSource` cũ có các setter như `setMaxActive(...)` và `setTestOnBorrow(...)`.
-- `PooledContextSource` dùng **`PoolConfig`** với `setMaxTotalPerKey(...)`, `setMaxWaitMillis(...)`, `setTestOnBorrow(...)`, v.v.
+- Legacy `PoolingContextSource` has setters like `setMaxActive(...)` and `setTestOnBorrow(...)`.
+- `PooledContextSource` uses **`PoolConfig`** with `setMaxTotalPerKey(...)`, `setMaxWaitMillis(...)`, `setTestOnBorrow(...)`, etc.
 
-Không copy nguyên mã cấu hình của một package sang package kia. Bài này sử dụng **Commons Pool 2** ở phần cấu hình Java.
+Do not copy configuration code verbatim from one package to the other. This lesson uses **Commons Pool 2** in the Java configuration section.
 
-## 6. Cấu hình Spring Boot + `PooledContextSource` + validation
+## 6. Configuring Spring Boot + `PooledContextSource` + validation
 
-Giả sử LDAP test/production đã có naming context `dc=example,dc=org`, user ở `ou=people` và một bind identity được cấp quyền phù hợp.
+Suppose the test/production LDAP directory has naming context `dc=example,dc=org`, users under `ou=people`, and a bind identity with appropriate permissions.
 
-### 6.1. Dependency và thuộc tính kết nối
+### 6.1. Dependencies and connection properties
 
-Trong Gradle Kotlin DSL, với phiên bản Spring LDAP/Boot tương thích:
+In Gradle Kotlin DSL, with compatible Spring LDAP/Boot versions:
 
 ~~~kotlin
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-ldap")
 
-    // Spring LDAP pool2 dựa trên Apache Commons Pool 2.
+    // Spring LDAP pool2 based on Apache Commons Pool 2.
     implementation("org.apache.commons:commons-pool2")
 }
 ~~~
 
-Hãy xác minh package `org.springframework.ldap.pool2` hiện diện trong phiên bản Spring LDAP đang dùng và phiên bản của Commons Pool 2 tương thích với dependency management. Không ghi cứng một version ngẫu nhiên khi dự án đã dùng Spring Boot BOM.
+Verify that the `org.springframework.ldap.pool2` package exists in your Spring LDAP version and that the Commons Pool 2 version aligns with your dependency management. Do not hardcode an arbitrary version when the project already uses the Spring Boot BOM.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -301,11 +301,11 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Không để mật khẩu thật ở source code hoặc file commit. Kênh cung cấp credential phải phù hợp secret store của môi trường chạy.
+Never put real passwords in source code or committed files. Credential delivery must match the runtime environment's secret store.
 
-### 6.2. Bean configuration minh họa bằng Java
+### 6.2. Illustrative Java bean configuration
 
-Đây là cấu hình **chủ động tạo** raw `LdapContextSource`, pool và `LdapTemplate` để tránh nhầm về việc bean nào sử dụng pool:
+This configuration **explicitly creates** the raw `LdapContextSource`, the pool, and `LdapTemplate` to avoid any ambiguity about which bean uses the pool:
 
 ~~~java
 import java.util.HashMap;
@@ -339,7 +339,7 @@ public class LdapPoolingConfiguration {
         source.setUserDn(bindDn);
         source.setPassword(bindPassword);
 
-        // Tránh vô tình dùng JNDI native pool bên trong Spring pool.
+        // Avoid accidentally using native JNDI pooling inside Spring pool.
         source.setPooled(false);
 
         Map<String, Object> environment = new HashMap<>();
@@ -362,7 +362,7 @@ public class LdapPoolingConfiguration {
 
         PoolConfig config = new PoolConfig();
 
-        // Thông số minh họa, phải đo tải thực tế trước khi chốt.
+        // Illustrative parameters; must load-test before finalizing.
         config.setMaxTotal(16);
         config.setMaxTotalPerKey(8);
         config.setMaxIdlePerKey(4);
@@ -370,7 +370,7 @@ public class LdapPoolingConfiguration {
         config.setMaxWaitMillis(2000);
         config.setBlockWhenExhausted(true);
 
-        // Phát hiện connection chết trước khi trao cho ứng dụng.
+        // Detect dead connections before handing to application.
         config.setTestOnBorrow(true);
         config.setTestWhileIdle(true);
         config.setTimeBetweenEvictionRunsMillis(30_000);
@@ -382,8 +382,8 @@ public class LdapPoolingConfiguration {
             new DefaultDirContextValidator()
         );
 
-        // Mặc định đã coi JNDI CommunicationException là non-transient.
-        // Không cần tự ghi đè nonTransientExceptions khi chưa có lý do.
+        // Already treats JNDI CommunicationException as non-transient by default.
+        // No need to override nonTransientExceptions without a specific reason.
         return pooled;
     }
 
@@ -397,88 +397,88 @@ public class LdapPoolingConfiguration {
 }
 ~~~
 
-**Giải thích các quyết định cấu hình:**
+**Explanation of configuration choices:**
 
-1. `LdapContextSource` là nguồn kết nối **bên dưới** và không bật JNDI native pool.
-2. `PooledContextSource` bọc nguồn này, quản lý borrowed/idle contexts bằng Commons Pool 2.
-3. `@Primary` hỗ trợ injection theo type khi có nhiều `ContextSource`; `@Qualifier` giúp chọn rõ một bean.
-4. Bean `ldapTemplate` được khởi tạo **trên pooled context source**, nên repository sử dụng cùng bean template (khi Spring Data LDAP được wiring tương ứng) cũng dùng pool.
-5. `DefaultDirContextValidator` thực hiện kiểm tra LDAP nhỏ khi validation được bật.
-6. `setMaxWaitMillis(2000)` giới hạn **thời gian đợi pool có context rảnh**, không phải thời gian LDAP Search.
-7. `connect.timeout` và `read.timeout` là **môi trường của JNDI LDAP provider**, áp dụng cho tạo kết nối và chờ dữ liệu tương ứng; cần kiểm chứng theo JDK/provider thực tế.
-8. Giá trị `maxTotal`, `maxTotalPerKey`, `maxIdlePerKey`, interval và timeout chỉ minh họa, không phải khuyến nghị chung cho mọi tải.
+1. `LdapContextSource` is the **underlying** connection source with native JNDI pooling disabled.
+2. `PooledContextSource` wraps it and manages borrowed/idle contexts via Commons Pool 2.
+3. `@Primary` supports by-type injection when multiple `ContextSource` beans exist; `@Qualifier` selects a specific bean explicitly.
+4. The `ldapTemplate` bean is built **on the pooled context source**, so repositories using that same template bean (when Spring Data LDAP is wired accordingly) also use the pool.
+5. `DefaultDirContextValidator` runs a small LDAP check whenever validation is enabled.
+6. `setMaxWaitMillis(2000)` caps **waiting for an available context in the pool**, not the duration of an LDAP Search.
+7. `connect.timeout` and `read.timeout` are **JNDI LDAP provider environment properties** applying to connection establishment and response waiting respectively; verify them on your target JDK/provider.
+8. Values for `maxTotal`, `maxTotalPerKey`, `maxIdlePerKey`, intervals, and timeouts are illustrative only, not universal recommendations for every workload.
 
-**Điểm cần kiểm tra khi dùng Spring Boot:** Việc tự khai báo `ContextSource`/`LdapTemplate` có thể khiến một phần auto-configuration **back off**. Nếu repository không dùng bean `"ldapTemplate"` này, kiểm tra lại tên bean, `@EnableLdapRepositories(ldapTemplateRef="ldapTemplate")` khi cần, package scan và các cấu hình custom khác. Không để hai `LdapTemplate` kết nối hai directory khác nhau mà thiếu `@Qualifier`.
+**What to check with Spring Boot:** manually declaring `ContextSource`/`LdapTemplate` can cause parts of auto-configuration to **back off**. If repositories do not pick up this `"ldapTemplate"` bean, check bean names, `@EnableLdapRepositories(ldapTemplateRef="ldapTemplate")` when needed, package scanning, and other custom configs. Never leave two `LdapTemplate` beans targeting different directories without `@Qualifier`.
 
-Đoạn Java giả định dự án đã có Spring Data LDAP và các class pool2 đúng phiên bản; nếu không, điều chỉnh dependency/version theo BOM chứ không đổi import tùy ý để “biên dịch xanh”.
+The Java snippet assumes the project already has matching versions of Spring Data LDAP and pool2 classes; otherwise adjust dependencies/versions via the BOM rather than tweaking imports arbitrarily just to "make it compile."
 
-## 7. `testOnBorrow`, `testOnReturn` và `testWhileIdle`
+## 7. `testOnBorrow`, `testOnReturn`, and `testWhileIdle`
 
-Một pool có thể kiểm tra connection tại ba thời điểm:
+A pool can validate connections at three points:
 
-| Cơ chế | Kiểm tra khi nào? | Lợi ích | Chi phí/giới hạn |
+| Mechanism | When does it check? | Benefit | Cost/limitation |
 | --- | --- | --- | --- |
-| `testOnBorrow` | Trước khi cấp context cho thao tác | Loại idle context đã chết trước Search | Tăng round-trip LDAP mỗi lần borrow được validate |
-| `testOnReturn` | Khi context được trả về pool | Phát hiện lỗi trước khi lưu idle | Tăng chi phí hoàn trả; không thay eager invalidation |
-| `testWhileIdle` | Trong đợt kiểm tra idle theo lịch | Dọn dần context chết do server/network timeout | Không bảo đảm phát hiện ngay trước lần borrow |
-| `testOnCreate` (Pool 2) | Khi context vừa được tạo | Bảo đảm mới tạo xong có thể chạy validation | Tăng thời gian tạo context |
+| `testOnBorrow` | Before lending the context for an operation | Evicts dead idle contexts before Search | Adds an LDAP round-trip on each validated borrow |
+| `testOnReturn` | When the context is returned to the pool | Detects errors before storing in idle | Adds return overhead; does not replace eager invalidation |
+| `testWhileIdle` | During scheduled idle check runs | Gradually cleans up contexts killed by server/network timeouts | Does not guarantee immediate detection right before borrow |
+| `testOnCreate` (Pool 2) | Right after a context is created | Ensures newly created contexts pass validation | Increases context creation time |
 
-**Kết hợp thường có lý:** `testOnBorrow=true` để giảm stale connection phát sinh ở request đầu sau idle, và `testWhileIdle=true` để dọn bớt idle trước khi traffic quay lại. Có thể cân nhắc `testOnReturn` theo kết quả đo tải, nhưng không phải cứ bật mọi cờ là luôn tốt hơn.
+**Commonly sensible combination:** `testOnBorrow=true` to minimize stale connections hitting the first request after idle, and `testWhileIdle=true` to prune idle contexts before traffic returns. You can evaluate `testOnReturn` based on load measurements, though enabling every flag is not automatically better.
 
-### 7.1. `DefaultDirContextValidator` thực sự làm gì?
+### 7.1. What does `DefaultDirContextValidator` actually do?
 
-Theo tài liệu Spring LDAP, validator mặc định thực hiện một **LDAP Search nhỏ** với:
+According to Spring LDAP documentation, the default validator runs a **lightweight LDAP Search** with:
 
-- Base rỗng tương đối với context.
-- Filter gần dạng `(objectClass=*)`.
-- Giới hạn trả về một entry, thuộc tính tối thiểu.
-- Timeout ngắn theo `SearchControls` của validator.
+- An empty base relative to the context.
+- A filter similar to `(objectClass=*)`.
+- Result limit of one entry, minimal attributes.
+- A short timeout via the validator's `SearchControls`.
 
-Kết quả có entry hoặc một phản hồi phù hợp được validator coi là hợp lệ; exception hoặc không có kết quả có thể khiến validation thất bại.
+Receiving an entry or valid response is treated as valid; an exception or empty result can cause validation to fail.
 
-**Một phép validation không phải thử quyền CRUD.** Nó chỉ kiểm tra context còn tương tác được với directory theo điều kiện validation. Cần đặc biệt chú ý:
+**A validation check is not a CRUD permission test.** It only verifies the context can still interact with the directory under the validation criteria. Pay close attention to:
 
-- Base DN phải tồn tại và tài khoản dịch vụ **được phép search/read** tại nơi validator kiểm tra.
-- Nếu ACL ngăn đọc entry base, validation có thể báo **false negative** dù query nghiệp vụ trên OU khác vẫn hoạt động.
-- Một Search ngắn thành công **không bảo đảm** thao tác tiếp theo sẽ thành công; kết nối có thể chết ngay sau validation.
-- Các server với referral hoặc schema đặc biệt có thể cần validator tùy chỉnh.
+- The base DN must exist and the service account must be **allowed to search/read** where the validator checks.
+- If ACLs forbid reading the base entry, validation can report **false negatives** even when business queries on another OU succeed.
+- A passing short Search **does not guarantee** the next operation will succeed; the connection could drop immediately after validation.
+- Servers with referrals or specialized schemas may require a custom validator.
 
-Không “sửa” false negative bằng cách cấp tài khoản ứng dụng quyền quản trị toàn directory. Thay vào đó, điều chỉnh validation base/filter để đọc **một entry sức khỏe cho phép**, hoặc cấu hình quyền đọc tối thiểu được duyệt.
+Never "fix" false negatives by granting the application account full directory admin privileges. Instead, adjust the validation base/filter to read **an authorized health entry**, or grant minimal approved read access.
 
-### 7.2. Cấu hình eviction interval theo đặc điểm hạ tầng
+### 7.2. Tuning the eviction interval to your infrastructure
 
-Giả sử load balancer đóng idle connection sau 5 phút, còn pool giữ tối đa 30 phút. Nếu không có validation, một connection chết có thể nằm trong idle queue một thời gian dài.
+Suppose the load balancer drops idle connections after 5 minutes while the pool retains them up to 30 minutes. Without validation, dead connections can linger in the idle queue for a long time.
 
-Các lựa chọn:
+Options:
 
-- `testWhileIdle` kết hợp eviction interval nhỏ hơn idle timeout đã biết.
-- `testOnBorrow` để kiểm tra ngay trước request.
-- Giới hạn `minEvictableIdleTimeMillis` phù hợp để không giữ idle context quá lâu.
-- Giảm số lượng idle contexts nếu traffic không ổn định.
+- `testWhileIdle` paired with an eviction interval shorter than the known idle timeout.
+- `testOnBorrow` to validate right before a request.
+- A reasonable `minEvictableIdleTimeMillis` so contexts do not stay idle too long.
+- Lowering the idle context count when traffic is bursty or irregular.
 
-Không tự đặt eviction chạy liên tục với khoảng rất nhỏ: sẽ tạo nhiều LDAP Search validation, tăng tải directory và có thể làm vấn đề nặng hơn. Các thông số cần được xác định từ **latency, số request đồng thời, idle timeout của mạng, giới hạn server và số pod**.
+Never set the evictor to run continuously at tiny intervals: that generates excessive validation LDAP Searches, increases directory load, and can worsen issues. Tune parameters using **latency, concurrency, network idle timeouts, server limits, and pod count**.
 
-## 8. Ba loại timeout phải được phân biệt
+## 8. Three timeout layers that must be distinguished
 
-Một request `LdapRepository.findById(Name)` có thể phải chờ ở nhiều tầng.
+A single `LdapRepository.findById(Name)` call can wait across multiple layers.
 
 ~~~mermaid
 flowchart LR
-    A["Gọi repository"] --> B["Đợi mượn context từ pool"]
-    B --> C["Tạo TCP/TLS/bind nếu cần"]
+    A["Call repository"] --> B["Wait to borrow context from pool"]
+    B --> C["Create TCP/TLS/bind if needed"]
     C --> D["LDAP Search/Lookup/Modify"]
-    D --> E["Xử lý entry và trả context"]
+    D --> E["Process entry and return context"]
 ~~~
 
-| Timeout | Thường cấu hình ở đâu? | Ý nghĩa |
+| Timeout | Where is it typically configured? | Meaning |
 | --- | --- | --- |
-| **Pool borrow wait** | `PoolConfig.setMaxWaitMillis(...)` | Đợi context rảnh trong pool khi đã đạt giới hạn |
-| **Connect timeout** | `com.sun.jndi.ldap.connect.timeout` | Thời gian thiết lập kết nối JNDI LDAP; kiểm tra TLS/bind tổng thể theo môi trường |
-| **Read timeout** | `com.sun.jndi.ldap.read.timeout` | Thời gian chờ phản hồi LDAP theo JNDI provider |
-| **SearchControls time limit** | `SearchControls.setTimeLimit(...)` hoặc query builder | Hạn chế thời gian tìm kiếm ở tầng Search, không thay timeout mạng |
-| **Deadline nghiệp vụ** | Controller/service/batch runner | Ngân sách thời gian tổng thể của một request/batch |
+| **Pool borrow wait** | `PoolConfig.setMaxWaitMillis(...)` | Waiting for a free context when the pool hits its limit |
+| **Connect timeout** | `com.sun.jndi.ldap.connect.timeout` | JNDI LDAP connection setup duration; verify overall TLS/bind behavior in your environment |
+| **Read timeout** | `com.sun.jndi.ldap.read.timeout` | Waiting for an LDAP response per the JNDI provider |
+| **SearchControls time limit** | `SearchControls.setTimeLimit(...)` or query builder | Limits search duration at the Search layer; does not replace network timeouts |
+| **Business deadline** | Controller/service/batch runner | Overall time budget for a request or batch |
 
-Ví dụ:
+Example:
 
 ~~~text
 Pool borrow wait:        2 s
@@ -487,41 +487,41 @@ LDAP read timeout:       5 s
 Business deadline:       8 s
 ~~~
 
-Các con số không được cộng máy móc thành SLA; một request có thể mượn context có sẵn hoặc phải tạo mới, có thể phát sinh validation và retry. Một chuỗi retry có thể vượt deadline nếu không có ngân sách **end-to-end**.
+Do not mechanically add numbers into an SLA; a request may reuse an existing context or create a new one, and may incur validation and retries. A retry chain can blow past the deadline without an **end-to-end** budget.
 
-Nếu pool đã cạn, exception **không nhất thiết là `CommunicationException`**; có thể là lỗi acquire/`DataAccessResourceFailureException` hoặc exception của Commons Pool. Đừng xử lý “cạn pool” bằng cách tạo vòng retry vô hạn, vì sẽ tăng số request chờ và làm sập downstream.
+When the pool is exhausted, the exception **is not necessarily `CommunicationException`**; it may be an acquire failure/`DataAccessResourceFailureException` or a Commons Pool exception. Never handle "pool exhausted" with an infinite retry loop, which piles up waiting requests and overwhelms downstream services.
 
-### 8.1. Vì sao tăng pool size không chữa được network outage?
+### 8.1. Why raising pool size cannot fix a network outage
 
-Khi LDAP server không truy cập được, tăng `maxTotal` từ 16 lên 160 chỉ khiến **nhiều kết nối mới cùng thất bại**, tăng timeout, FD, CPU và số thread chờ. Cần phân biệt:
+When the LDAP server is unreachable, raising `maxTotal` from 16 to 160 only causes **more new connections to fail simultaneously**, increasing timeouts, file descriptors, CPU, and blocked threads. Distinguish:
 
-- **Saturation do traffic hợp lệ:** active luôn cao, waiting tăng, LDAP latency ổn.
-- **Leak context:** active tăng nhưng không giảm khi request hoàn tất.
-- **Network/server outage:** communication error tăng, validator fail, tốc độ tạo connection thất bại cao.
+- **Saturation from legitimate traffic:** active stays high, waiting climbs, LDAP latency steady.
+- **Context leak:** active grows and does not fall when requests finish.
+- **Network/server outage:** communication errors spike, validators fail, new connection failure rate is high.
 
-Ba trường hợp có phương án xử lý khác nhau; không thể chữa hết bằng một nút tăng pool.
+Each of the three cases requires a different remediation; none can be universally solved by turning up pool size.
 
-## 9. Retry đúng tầng: read có thể thử lại, write cần đối soát
+## 9. Retrying at the right layer: reads may retry, writes need reconciliation
 
-### 9.1. Phân loại thao tác
+### 9.1. Classifying operations
 
-| Thao tác | Được phép retry tự động? | Ghi chú |
+| Operation | Automatic retry allowed? | Notes |
 | --- | --- | --- |
-| `lookup`/`findById` | **Có điều kiện**, retry giới hạn | Là phép đọc; vẫn có thể đọc trạng thái mới trên replica khác |
-| Search có filter an toàn | **Có điều kiện** | Giới hạn thời gian, kích thước và số lần; không coi lỗi thành kết quả rỗng |
-| LDAP Compare | **Có điều kiện** | Không thay đổi state, nhưng phụ thuộc trạng thái và ACL |
-| `Add` | **Không retry mù** | Server có thể đã tạo entry; lần hai trả `entryAlreadyExists` |
-| `Modify` | **Không retry mù** | Server có thể đã áp dụng; `ADD_ATTRIBUTE` có thể bị lỗi khi lặp |
-| `Delete` | **Không retry mù** | Server có thể đã xóa; lần hai trả `noSuchObject` |
-| `ModifyDN`/rename | **Không retry mù** | DN cũ/mới có thể đã thay đổi, tham chiếu cần đối soát |
-| Nhiều entry hoặc group update | **Cần workflow idempotent/compensation** | Không có transaction nhiều entry mặc định |
-| Paged Results với cookie | **Không tự nối tiếp bằng connection mới** | Cookie có thể không hợp lệ nếu connection/server thay đổi |
+| `lookup`/`findById` | **Conditionally**, bounded retries | Read operation; may still read newer state on another replica |
+| Search with safe filter | **Conditionally** | Bound time, size, and attempts; never treat errors as empty results |
+| LDAP Compare | **Conditionally** | Does not mutate state, though dependent on state and ACLs |
+| `Add` | **Never blindly retry** | Server may have created the entry; second try returns `entryAlreadyExists` |
+| `Modify` | **Never blindly retry** | Server may have applied it; `ADD_ATTRIBUTE` may fail on repeat |
+| `Delete` | **Never blindly retry** | Server may have deleted it; second try returns `noSuchObject` |
+| `ModifyDN`/rename | **Never blindly retry** | Old/new DN may have changed; references need reconciliation |
+| Multi-entry or group updates | **Needs idempotent/compensation workflow** | No built-in multi-entry transactions |
+| Paged Results with cookie | **Do not resume blindly on a new connection** | Cookie may be invalid if the connection/server changes |
 
-**Một retry của phép đọc** không phải “lấy lại dữ liệu đang bị mất”. Nó là một lần Search mới qua một context mới hoặc vừa được xác minh. Kết quả có thể khác nếu directory thay đổi hoặc replication trễ.
+**A read retry** does not "recover lost packets." It issues a fresh Search over a new or newly validated context. Results can differ if the directory changed or replication lags.
 
-### 9.2. Ví dụ read retry giới hạn theo exception
+### 9.2. Example of a bounded read retry on exception
 
-Đây là một ví dụ Java cố tình chỉ retry **lookup read-only** tối đa hai lần, khi nhận **Spring LDAP `CommunicationException`**:
+This Java example intentionally retries **only a read-only lookup** at most twice upon receiving **Spring LDAP `CommunicationException`**:
 
 ~~~java
 import javax.naming.Name;
@@ -559,38 +559,38 @@ public final class RetryingDirectoryLookup {
                     throw ex;
                 }
 
-                // Backoff rất nhỏ để minh họa; trong hệ thống thật nên
-                // dùng Retry/Circuit Breaker với jitter + deadline.
+                // Tiny backoff for illustration; in real systems
+                // use Retry/Circuit Breaker with jitter + deadline.
                 try {
                     Thread.sleep(150L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(
-                        "Lookup bị hủy khi chờ retry", interrupted
+                        "Lookup interrupted while waiting to retry", interrupted
                     );
                 }
             }
         }
 
-        throw new AssertionError("Vòng retry bất khả đạt");
+        throw new AssertionError("Unreachable retry loop");
     }
 }
 ~~~
 
-**Phạm vi ví dụ:**
+**Scope of this example:**
 
-- Code thực hiện **đọc** từ `LdapTemplate`, không retry Add/Modify/Delete.
-- `LdapNameBuilder` dựng DN an toàn; `uid` là dữ liệu DN, không phải raw LDAP filter.
-- Một `CommunicationException` từ lần đọc đầu được phép **truyền qua đường giải phóng context của `LdapTemplate`**; pool sẽ loại connection lỗi theo chính sách.
-- Lần đọc kế tiếp **mượn context mới/khỏe** từ pool, nhưng vẫn có thể thất bại nếu LDAP server đang outage.
-- `Thread.sleep` chỉ để minh họa backoff; tránh chặn quá nhiều request thread trong ứng dụng chịu tải lớn.
-- Hệ thống thực cần giới hạn số retry theo **deadline**, thêm jitter, circuit breaker, rate limiting và xử lý gián đoạn (`InterruptedException`).
+- The code performs a **read** via `LdapTemplate` and never retries Add/Modify/Delete.
+- `LdapNameBuilder` constructs the DN safely; `uid` is DN data, not a raw LDAP filter.
+- A `CommunicationException` on the first read is allowed to **propagate through `LdapTemplate`'s context release path**; the pool evicts the broken connection per policy.
+- The subsequent read **borrows a new/healthy context** from the pool, though it can still fail during an LDAP server outage.
+- `Thread.sleep` is only for illustrating backoff; avoid blocking too many request threads in high-concurrency apps.
+- Production systems must bound retries by **deadline**, add jitter, circuit breakers, rate limiting, and proper interruption handling (`InterruptedException`).
 
-**Không bắt `Exception` chung rồi retry mọi lỗi.** Lỗi schema, ACL, credential hoặc parse dữ liệu không tự hết nếu thử lại cùng request.
+**Never catch generic `Exception` and retry everything.** Schema, ACL, credential, or parsing errors will not resolve by replaying the same request.
 
-### 9.3. Write timeout: phân biệt trạng thái “không xác định”
+### 9.3. Write timeout: distinguishing the "unknown" state
 
-Giả sử thực hiện:
+Suppose we execute:
 
 ~~~java
 ldapTemplate.modifyAttributes(
@@ -604,23 +604,23 @@ ldapTemplate.modifyAttributes(
 );
 ~~~
 
-Nếu nhận `CommunicationException`, client không biết server đã apply Modify hay chưa. Cách xử lý an toàn hơn:
+If a `CommunicationException` occurs, the client does not know whether the server applied the Modify. A safer approach:
 
-1. **Đánh dấu kết quả là chưa xác định**, không khẳng định thành công/thất bại.
-2. Để pool loại context lỗi và lấy context khỏe ở lần truy cập tiếp theo.
-3. **Đọc lại đúng entry** bằng bind identity được phép; chú ý read-after-write có thể bị trễ trên replica.
-4. So sánh trạng thái quan sát được với **trạng thái đích** và chính sách đồng bộ.
-5. Nếu đã đạt trạng thái đích, có thể xem yêu cầu nghiệp vụ hoàn tất mà không gửi lặp.
-6. Nếu chưa đạt hoặc không đọc được chắc chắn, áp dụng retry có kiểm soát, cơ chế assertion/conditional update hoặc chuyển sang hàng đợi đối soát.
-7. Ghi audit/trace theo request ID, **không log mật khẩu hoặc dữ liệu nhạy cảm**.
+1. **Mark the outcome as unknown**, claiming neither success nor failure.
+2. Let the pool evict the faulty context and acquire a healthy context on the next access.
+3. **Re-read the exact entry** with an authorized bind identity; note that read-after-write may lag on replicas.
+4. Compare the observed state against the **target state** and sync policy.
+5. If the target state is already reached, the business request can be considered complete without resending.
+6. If not reached or unreadable with certainty, apply controlled retry, assertion/conditional update mechanisms, or route to a reconciliation queue.
+7. Record audit/trace logs keyed by request ID, **never logging passwords or sensitive data**.
 
-Một `REPLACE_ATTRIBUTE` với cùng giá trị có thể tạo trạng thái cuối tương tự khi chạy hai lần; nhưng không được suy rộng rằng mọi **side effect** và mọi lệnh LDAP đều idempotent. `ADD_ATTRIBUTE`, thay đổi nhóm, rename, quy trình nhiều entry và event downstream có rủi ro khác.
+A `REPLACE_ATTRIBUTE` with the same value may yield a similar end state if executed twice; however, never generalize that all **side effects** and LDAP commands are idempotent. `ADD_ATTRIBUTE`, group membership edits, renames, multi-entry workflows, and downstream events carry different risks.
 
-**Pool recovery** và **business reconciliation** là hai bước riêng, kể cả khi cùng xảy ra trong một request.
+**Pool recovery** and **business reconciliation** are two separate steps, even when both occur inside one request.
 
-## 10. Repository CRUD, lỗi và tính nhất quán
+## 10. Repository CRUD, failures, and consistency
 
-Trong Spring Data LDAP, một entity ODM có thể khai báo:
+In Spring Data LDAP, an ODM entity may be declared as:
 
 ~~~java
 import javax.naming.Name;
@@ -672,7 +672,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 var person = repository.findById(
@@ -680,39 +680,39 @@ var person = repository.findById(
 );
 ~~~
 
-repository sử dụng hạ tầng Spring LDAP, vì vậy **nguyên tắc kiểm soát context lỗi và retry read** ở bài vẫn áp dụng.
+the repository uses Spring LDAP infrastructure, so the **broken-context handling and read-retry principles** in this lesson still apply.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish carefully:
 
-- `findById` là lookup **theo DN**, không phải search theo `uid` trên toàn directory.
-- `save(entity)` có thể tạo/sửa entry theo trạng thái DN và mapping; không phải SQL upsert tổng quát.
-- `deleteById` không tự làm sạch tham chiếu nhóm (`member`, `uniqueMember`).
-- `saveAll` không tự có transaction nhiều entry.
-- Nếu một lần `save` thất bại vì communication, không biết chắc entry đã được thêm/sửa hay chưa.
-- Khi Directory có replica, Search ở node khác sau thao tác ghi có thể thấy dữ liệu cũ do replication.
+- `findById` is a **DN lookup**, not a directory-wide search by `uid`.
+- `save(entity)` creates or updates an entry based on DN state and mapping; it is not a generic SQL upsert.
+- `deleteById` does not automatically clean up group references (`member`, `uniqueMember`).
+- `saveAll` does not automatically provide multi-entry transactions.
+- If a `save` fails due to communication, you cannot be sure whether the entry was added/modified.
+- When the directory has replicas, searching another node right after a write may return stale data due to replication lag.
 
-**Không biến một lỗi giao tiếp thành `Optional.empty()` hoặc `false` cho `existsById`**. Trong hệ thống kiểm tra quyền LDAP group, lỗi mạng không được coi là “người dùng hợp lệ, cứ cho phép”, và một lỗi kiểm tra quyền phải được xử lý theo chính sách fail-safe.
+**Never turn a communication failure into `Optional.empty()` or `false` for `existsById`.** In an LDAP group authorization check, a network failure must never be interpreted as "valid user, proceed", and an authorization check failure must obey a fail-safe policy.
 
-## 11. Một số trường hợp pooling đặc biệt cần chú ý
+## 11. Special pooling edge cases to watch out for
 
-### 11.1. Pool của service account khác xác thực từng người dùng
+### 11.1. Service-account pools vs. per-user authentication
 
-`PooledContextSource` giả định các read-only contexts được mượn từ cùng kiểu môi trường/bind identity, và tương tự với read-write contexts. Nếu dùng `AuthenticationSource` thay đổi DN/password theo từng request người dùng, một pool dùng chung có thể **vô tình tái sử dụng context của người đầu tiên cho người khác**.
+`PooledContextSource` assumes read-only contexts share the same environment/bind identity, and likewise for read-write contexts. If an `AuthenticationSource` changes DN/password per user request, a shared pool can **accidentally reuse the first user's context for someone else**.
 
-Ví dụ không an toàn về thiết kế:
+Unsafe design example:
 
 ~~~text
-HTTP request của Alice -> bind credentials Alice -> mượn context
-HTTP request của Bob   -> bind credentials Bob   -> mượn lại context Alice?
+Alice's HTTP request -> bind Alice's credentials -> borrow context
+Bob's HTTP request   -> bind Bob's credentials   -> reuse Alice's context?
 ~~~
 
-Đừng bọc một `LdapContextSource` dùng **per-user dynamic AuthenticationSource** trong shared pool nếu chưa có cơ chế phân tách credential đúng và được thư viện hỗ trợ. Spring LDAP cũng ghi rõ hạn chế này trong tài liệu pooling.
+Never wrap an `LdapContextSource` using a **per-user dynamic `AuthenticationSource`** in a shared pool without a proper credential-isolation mechanism supported by the library. Spring LDAP explicitly documents this limitation in its pooling guide.
 
-Với service account cố định chỉ search/read danh bạ, pooling có thể phù hợp. Với **end-user authentication**, dùng cơ chế LDAP authentication/Spring Security phù hợp và bảo đảm mỗi credential được xác minh đúng cách, không được tái sử dụng phiên của người khác.
+For a fixed service account performing directory searches/reads, pooling is appropriate. For **end-user authentication**, use a proper LDAP authentication / Spring Security mechanism ensuring every credential is verified independently without reusing another user's session.
 
-### 11.2. Read-only và read-write contexts
+### 11.2. Read-only and read-write contexts
 
-`ContextSource` có:
+`ContextSource` provides:
 
 ~~~java
 getReadOnlyContext()
@@ -720,61 +720,61 @@ getReadWriteContext()
 getContext(principal, credentials)
 ~~~
 
-Pool có thể duy trì số lượng context theo **loại read-only/read-write**, nhưng cần nhớ:
+The pool can maintain separate context counts per **read-only/read-write key**, but remember:
 
-- `getReadOnlyContext()` không tạo ACL mới trên server; quyền thực tế phụ thuộc **bind account**.
-- Nếu cùng một service account có quyền ghi, một read-only context API không tự chứng minh mọi operation ghi bị từ chối.
-- Việc pool phân tách read/write **không tự tách credential** khi cả hai cùng dựa vào cùng cấu hình.
-- Các phép thử validation phải phù hợp với loại context và chính sách ACL.
+- `getReadOnlyContext()` does not create a new ACL on the server; actual permissions depend on the **bind account**.
+- If the same service account holds write rights, a read-only context API does not guarantee writes are rejected.
+- Pool read/write separation **does not isolate credentials** when both rely on the same configuration.
+- Validation checks must align with context type and ACL policies.
 
-Spring LDAP `ContextSource.getContext(principal, credentials)` phục vụ các tình huống xác thực bằng danh tính tường minh và không dùng native JNDI pooling theo mô tả API. Không lấy kết quả của service bind để kết luận credential của người dùng cuối đúng.
+Spring LDAP's `ContextSource.getContext(principal, credentials)` is intended for explicit-identity authentication and bypasses native JNDI pooling per API docs. Never infer end-user credential validity from a service bind result.
 
-### 11.3. LDAP controls và Paged Results cookie
+### 11.3. LDAP controls and Paged Results cookies
 
-Khi đọc nhiều trang bằng **Simple Paged Results Control** (RFC 2696), cookie do server phát hành có thể cần **cùng underlying LDAP connection** trong chuỗi trang.
+When reading multiple pages with **Simple Paged Results Control** (RFC 2696), the server-issued cookie may require the **same underlying LDAP connection** across the page sequence.
 
-Ví dụ sai về tư duy:
+Faulty mental model:
 
 ~~~text
-Search page 1 qua connection A -> cookie X
-Connection A lỗi, pool loại A
-Search page 2 qua connection B -> gửi cookie X
-=> Không được giả định cookie X còn hợp lệ
+Search page 1 via connection A -> cookie X
+Connection A fails, pool evicts A
+Search page 2 via connection B -> sends cookie X
+=> Cannot assume cookie X is still valid
 ~~~
 
-Nếu đường kết nối bị hỏng ở giữa, cách an toàn hơn là **hủy chuỗi paging hiện tại** và khởi động lại từ đầu, có idempotency/đối soát khi xử lý batch.
+If the connection drops mid-sequence, the safer approach is to **abort the current paging sequence** and restart from the beginning, applying idempotency/reconciliation when processing batches.
 
-Spring LDAP có `SingleContextSource.doWithSingleContext(...)` để giữ cùng một connection cho chuỗi paging trong callback. Nếu dùng pool cùng LDAP controls, cần kiểm tra API/implementation của từng phiên bản. Spring LDAP cung cấp **`MutablePooledContextSource`** (Commons Pool 2) cho tình huống cần thay đổi request controls như paging; không tự cho rằng mọi `PooledContextSource` wrapper đều hỗ trợ việc thiết lập control giống `LdapContext` thông thường.
+Spring LDAP offers `SingleContextSource.doWithSingleContext(...)` to hold the same connection across the paging sequence inside a callback. When combining pooling with LDAP controls, verify the API/implementation for your exact version. Spring LDAP provides **`MutablePooledContextSource`** (Commons Pool 2) for scenarios needing mutable request controls such as paging; never assume every `PooledContextSource` wrapper supports setting controls like a raw `LdapContext`.
 
-**Lưu ý:** Giữ cùng connection không biến paging thành một snapshot transaction. Khi directory thay đổi giữa các trang, kết quả vẫn có thể trùng hoặc thiếu entry tùy server.
+**Note:** Holding the same connection does not turn paging into a snapshot transaction. If the directory mutates between pages, results can still contain duplicates or miss entries depending on the server.
 
-### 11.4. LDAPS và StartTLS
+### 11.4. LDAPS and StartTLS
 
-- **LDAPS** thường dùng `ldaps://host:636`, thiết lập TLS ngay khi mở socket.
-- **StartTLS** nâng cấp một LDAP connection trước khi bind; một URL `ldap://` **không tự bật** StartTLS.
-- JNDI native pooling có những hạn chế về TLS; không dùng `setPooled(true)` như cách “tối ưu” chung cho các kết nối TLS.
-- Với Spring LDAP pooling, vẫn phải bảo đảm certificate, truststore, hostname, cipher/policy và vòng đời TLS hoạt động đúng.
-- Nếu một request thay đổi trạng thái TLS/bind hoặc request controls trên context, phải kiểm tra rằng state đó được **reset phù hợp** trước khi trả context vào pool, hoặc dùng connection không pool cho tình huống này.
+- **LDAPS** typically uses `ldaps://host:636`, establishing TLS immediately when opening the socket.
+- **StartTLS** upgrades an LDAP connection prior to binding; an `ldap://` URL **does not enable** StartTLS on its own.
+- Native JNDI pooling has TLS limitations; do not set `setPooled(true)` as a blanket "optimization" for TLS connections.
+- With Spring LDAP pooling, you must still verify certificates, truststores, hostnames, ciphers/policies, and the TLS lifecycle work properly.
+- If a request alters TLS/bind state or request controls on a context, verify that state is **properly reset** before returning the context to the pool, or use an unpooled connection for that case.
 
-**Không tắt xác thực chứng chỉ** hoặc dùng `TrustManager` tin tất cả để giảm lỗi connection. `CommunicationException` phát sinh do lỗi trust/handshake cần được giải quyết bằng cấu hình TLS, không phải bằng retry liên tục.
+**Never disable certificate verification** or use a trust-all `TrustManager` to reduce connection errors. A `CommunicationException` caused by trust/handshake errors must be fixed in TLS configuration, not by endless retries.
 
-### 11.5. Đổi mật khẩu service account
+### 11.5. Service account password rotation
 
-Một pool đã thiết lập LDAP bind với credential cũ có thể giữ connection hoạt động trong khi secret đã luân chuyển. Việc thay environment variable hoặc giá trị cấu hình không nhất thiết làm các context đã tồn tại **được bind lại**.
+A pool already bound with old credentials can keep connections active even after a secret rotates. Updating an environment variable or config value does not automatically cause existing contexts to **rebind**.
 
-Khi rotate credential:
+When rotating credentials:
 
-1. Chuẩn bị thay đổi/secret mới và cửa sổ chuyển đổi được phê duyệt.
-2. Bảo đảm `LdapContextSource` nhận cấu hình mới qua **recreate bean/rollout** hoặc cơ chế rotation được thiết kế.
-3. Loại hoặc drain các context cũ theo vòng đời quản lý pool.
-4. Xác minh bind/search với credential mới trước khi đưa request production.
-5. Thu hồi credential cũ theo chính sách, kiểm tra metric lỗi xác thực.
+1. Prepare the new secret/change and an approved cutover window.
+2. Ensure `LdapContextSource` picks up the new configuration via **bean recreation/rollout** or a designed rotation mechanism.
+3. Evict or drain old contexts per pool lifecycle management.
+4. Verify bind/search with the new credentials before serving production traffic.
+5. Revoke old credentials per policy and monitor authentication error metrics.
 
-Đừng cố biến `invalidCredentials` thành `CommunicationException` hoặc giữ session với credential cũ mãi mãi để bỏ qua rotation.
+Never try to treat `invalidCredentials` as `CommunicationException` or keep sessions alive indefinitely on old credentials to bypass rotation.
 
-## 12. Quan sát pool: không chỉ đo số lần Search thành công
+## 12. Observing the pool: measure more than successful Search counts
 
-Với `PooledContextSource` của Commons Pool 2, có thể thu thập:
+With Commons Pool 2's `PooledContextSource`, you can collect:
 
 ~~~java
 int active = pooledContextSource.getNumActive();
@@ -785,65 +785,64 @@ int activeRead = pooledContextSource.getNumActiveRead();
 int activeWrite = pooledContextSource.getNumActiveWrite();
 ~~~
 
-Đây là ví dụ **đặt trong bean/monitor có tham chiếu tới `PooledContextSource` được inject**; không phải một API controller cần công khai số kết nối cho mọi người dùng.
+This example belongs **inside a bean/monitor with a reference to the injected `PooledContextSource`**; never expose a public controller endpoint broadcasting connection counts to arbitrary users.
 
-Những số liệu hữu ích:
+Useful metrics:
 
-| Metric | Đọc thế nào? | Cảnh báo khi |
+| Metric | How to read it | Alert when |
 | --- | --- | --- |
-| `active` | Context đang được mượn | Tăng sát giới hạn và giữ cao bất thường |
-| `idle` | Context sẵn sàng trong pool | Cao lâu dù ít traffic hoặc giảm liên tục bất thường |
-| `waiters` | Luồng chờ mượn context | Tăng cùng độ trễ API |
-| `activeRead` / `activeWrite` | Phân bố loại context | Một loại cạn nhưng loại kia còn rảnh |
-| Số lần validation fail | Kết nối idle/borrow không hợp lệ | Đột biến sau network change hoặc restart |
-| `CommunicationException` rate | Giao tiếp LDAP thất bại | Tăng trên nhiều pod/server |
-| Connect/read timeout rate | Không tạo/đọc connection trong hạn | Spike theo endpoint, AZ hoặc hạ tầng mạng |
-| Pool borrow latency | Mất bao lâu để lấy context | Tăng khi saturation hoặc validator chậm |
-| LDAP operation latency | Thời gian Search/Modify thực | Tăng do server/load/query |
-| JVM threads/FDs | Tài nguyên tiến trình | Tăng không giảm, nghi context leak |
+| `active` | Currently borrowed contexts | Approaches limit and stays unusually high |
+| `idle` | Ready contexts in the pool | High for long periods despite low traffic, or drops abnormally |
+| `waiters` | Threads waiting to borrow a context | Rises alongside API latency |
+| Validation failure count | Invalid idle/borrow connections | Spikes after network changes or restarts |
+| `CommunicationException` rate | Failed LDAP communications | Rises across multiple pods/servers |
+| Connect/read timeout rate | Unable to connect/read within limits | Spikes per endpoint, AZ, or network segment |
+| Pool borrow latency | How long acquiring a context takes | Rises during saturation or slow validators |
+| LDAP operation latency | Actual Search/Modify duration | Rises due to server/load/queries |
+| JVM threads/FDs | Process resources | Grows without dropping, indicating a context leak |
 
-**Chú ý:** Spring LDAP pool cung cấp một số phương thức đếm active/idle/waiters, nhưng metric validation failures, latency và per-exception rate có thể cần thêm instrumentation qua Micrometer/JMX/log. Đừng tuyên bố mặc định mọi metric đã được xuất ra actuator.
+**Note:** Spring LDAP's pool exposes counters for active/idle/waiters, but validation failures, latencies, and per-exception rates may require additional instrumentation via Micrometer/JMX/logs. Do not claim all metrics are exported to Actuator automatically.
 
-### 12.1. Phân biệt ba dạng sự cố khi đọc dashboard
+### 12.1. Distinguishing three incident patterns on dashboards
 
-**Pool cạn do tải:**
+**Pool exhaustion from load:**
 
 ~~~text
 active = maxTotal
 idle   = 0
-waiters tăng
-communication error thấp
-LDAP latency tăng hoặc ổn định ở mức cao
+waiters increasing
+communication errors low
+LDAP latency increasing or steady high
 ~~~
 
-**Stale connections sau idle:**
+**Stale connections after idle:**
 
 ~~~text
-idle nhiều trước giờ cao điểm
-request đầu tiên sau idle gặp CommunicationException
-invalidated contexts tăng
-request kế tiếp qua context mới có thể thành công
+high idle before peak hours
+first request after idle hits CommunicationException
+invalidated contexts increase
+next request via new context may succeed
 ~~~
 
-**Directory outage thực sự:**
+**Actual directory outage:**
 
 ~~~text
-communication/timeout tăng đồng loạt
-new connection fail
-validation fail
-retry cũng thất bại
-circuit breaker cần bảo vệ server và request threads
+communication/timeouts surge together
+new connections fail
+validation fails
+retries also fail
+circuit breaker must protect server and request threads
 ~~~
 
-Những mẫu này chỉ là **dấu hiệu chẩn đoán**, không phải thuật toán phát hiện lỗi tự động. Cần kết hợp log server, network telemetry, trạng thái DNS/LB và chính sách retry.
+These patterns are **diagnostic signals**, not automated fault-detection algorithms. Combine them with server logs, network telemetry, DNS/LB health, and retry policies.
 
-## 13. Kiểm thử khôi phục sau kết nối hỏng
+## 13. Testing recovery after broken connections
 
-Unit test một repository được mock **không thể chứng minh** pool thực sự loại socket chết. Muốn kiểm tra, cần LDAP server thật trong môi trường test: embedded LDAP hoặc container với mạng có thể gây lỗi.
+Mocked repository unit tests **cannot prove** the pool actually evicts dead sockets. To verify it, you need a real LDAP server in the test environment: an embedded LDAP server or container with fault-injectable networking.
 
-### 13.1. Một integration test cơ bản với pool đã cấu hình
+### 13.1. Basic integration test with a configured pool
 
-Giả sử directory test có `dc=example,dc=org` và `ou=people`. Có thể kiểm tra:
+Suppose the test directory has `dc=example,dc=org` and `ou=people`. You can verify:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -873,87 +872,87 @@ class LdapPoolSmokeIT {
 
         assertThat(dc).isEqualTo("example");
 
-        // Với test chạy đơn luồng và không có request LDAP khác:
+        // With single-threaded test and no other LDAP requests:
         assertThat(pool.getNumActive()).isZero();
         assertThat(pool.getNumIdle()).isGreaterThanOrEqualTo(0);
     }
 }
 ~~~
 
-Test này chỉ chứng minh **đường Spring LDAP dùng pooled context source và giải phóng context sau lookup**, không chứng minh thu hồi context hỏng. Môi trường test cần cấu hình `LdapPoolingConfiguration` và có entry root; nếu embedded server tự tạo root, không nạp trùng trong LDIF fixture.
+This test only proves **Spring LDAP uses the pooled context source and releases the context after lookup**; it does not prove faulty-context eviction. The test environment must configure `LdapPoolingConfiguration` and provide the root entry; if an embedded server creates the root automatically, do not load it twice in an LDIF fixture.
 
-### 13.2. Fault injection: ngắt kết nối khi có idle context
+### 13.2. Fault injection: dropping a connection while idle contexts exist
 
-Kịch bản test nên triển khai với **LDAP container + network fault proxy** (ví dụ Testcontainers/Toxiproxy hoặc công cụ kiểm soát TCP test được phê duyệt):
+Implement the test scenario using an **LDAP container + network fault proxy** (e.g., Testcontainers/Toxiproxy or an approved TCP test control tool):
 
-1. Khởi động LDAP container cùng schema và fixture test.
-2. Khởi động ứng dụng với `PooledContextSource`, `testOnBorrow=true`.
-3. Thực hiện một Lookup thành công rồi trả context về pool, kiểm tra `idle > 0`.
-4. Làm cho connection cũ không còn dùng được: restart container hoặc cắt TCP qua proxy.
-5. Khôi phục endpoint và mạng, tránh thay đổi hostname/port mà `ContextSource` dùng.
-6. Thực hiện Lookup mới; validation có thể **phát hiện và loại stale connection**, rồi pool tạo/mượn context khỏe.
-7. Kiểm tra kết quả cuối cùng, exception rate, `active/idle`, và việc không giữ vô hạn context chết.
-8. Đảm bảo test chạy trong **môi trường LDAP dành riêng**, không thao tác ngắt kết nối directory dùng chung.
+1. Start the LDAP container with test schema and fixtures.
+2. Start the application with `PooledContextSource` and `testOnBorrow=true`.
+3. Run a successful Lookup and return the context to the pool; verify `idle > 0`.
+4. Invalidate the existing connection: restart the container or cut TCP via the proxy.
+5. Restore the endpoint and network without changing the hostname/port used by `ContextSource`.
+6. Execute a new Lookup; validation should **detect and evict the stale connection**, and the pool creates/borrows a healthy context.
+7. Verify the final result, exception rate, `active/idle`, and that dead contexts are not retained forever.
+8. Ensure tests run against an **isolated LDAP environment**, never disconnecting a shared directory.
 
-Trong thực tế, một số lỗi chỉ được nhận biết **khi operation bắt đầu**, nên có thể có **một lần thất bại** dù đã bật validation. Không viết assert “không bao giờ có CommunicationException” vì validator không thể ngăn mọi race giữa kiểm tra và thao tác.
+In practice, some failures are only detected **once an operation starts**, so **one failure may still occur** even with validation enabled. Never assert "zero `CommunicationException`s ever" because a validator cannot prevent races between validation and execution.
 
-### 13.3. Fault injection: cắt kết nối giữa một thao tác ghi
+### 13.3. Fault injection: cutting the connection mid-write
 
-Bài test khó hơn và quan trọng hơn:
+A harder and more important test:
 
 ~~~text
-Thời điểm A: Client gửi Modify mail=updated@example.org
-Thời điểm B: Network proxy làm mất response
-Thời điểm C: Client nhận CommunicationException
-Thời điểm D: Client nhận kết nối mới và đọc lại entry
+Time A: Client sends Modify mail=updated@example.org
+Time B: Network proxy drops response
+Time C: Client receives CommunicationException
+Time D: Client obtains new connection and re-reads entry
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Context đã lỗi bị **đánh dấu/loại** khỏi pool.
-- Service nhận một kết quả **không xác định** nếu không biết thao tác đã được server xử lý.
-- Luồng nghiệp vụ đọc lại trạng thái hoặc đưa vào đối soát.
-- **Không** tự động gửi lại tất cả `ADD_ATTRIBUTE`, `DELETE`, `ModifyDN` mà không kiểm tra state.
-- Khi test kết thúc, các entry test được cleanup đúng và pool không còn active context bị leak.
+- The failed context is **marked/evicted** from the pool.
+- The service receives an **unknown** outcome if it cannot tell whether the server processed the write.
+- Business logic re-reads the state or queues it for reconciliation.
+- It **never** automatically replays all `ADD_ATTRIBUTE`, `DELETE`, or `ModifyDN` calls without checking state.
+- At test end, test entries are cleaned up properly and the pool has no leaked active contexts.
 
-Có thể mô phỏng lỗi trước/sau server xử lý và chứng minh ứng dụng đưa ra quyết định khác nhau dựa trên **trạng thái quan sát được**. Nếu không kiểm soát được chính xác vị trí mất packet, cần kết hợp test integration với **unit test state machine** cho nhánh “không biết server đã commit”.
+You can simulate failures before vs. after server execution and prove the application makes different decisions based on **observed state**. If exact packet-drop timing is hard to control, combine integration tests with a **state-machine unit test** covering the "unknown server commit" branch.
 
-### 13.4. Kiểm thử failover, replica và TLS
+### 13.4. Testing failover, replicas, and TLS
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Server restart trong thời gian idle | Connection cũ bị loại khi borrow/operation, không tái dùng vô hạn |
-| Network outage kéo dài | Retry giới hạn, không bão hòa pool và thread |
-| Pool maxTotal bị chiếm hết | Borrow timeout và lỗi rõ ràng, không treo vô hạn |
-| Lookup trong lúc lỗi mạng | Không bị chuyển thành “không tìm thấy” |
-| Modify nhận mất response | Đối soát trạng thái đích trước retry |
-| Replica trả dữ liệu cũ | Không kết luận Modify thất bại chỉ từ một lần đọc replica trễ |
-| Group membership update | Không tự retry thêm thành viên khi kết quả không xác định |
-| Rotation service password | Context cũ được drain/recreate, credential mới được xác minh |
-| TLS truststore sai | Thao tác bị từ chối; không cấu hình trust-all |
-| Paged Search mất connection | Hủy cookie/page chain và bắt đầu lại có kiểm soát |
-| Context leak trong custom JNDI code | `active` được trả về bình thường sau `close()` |
-| Validator base không có quyền đọc | Phát hiện false negative, không cấp admin permission để chữa |
+| Server restarts while idle | Old connections are evicted on borrow/operation, never reused endlessly |
+| Prolonged network outage | Bounded retries, no pool or thread saturation |
+| Pool `maxTotal` exhausted | Borrow timeout and clear error, no infinite hang |
+| Lookup during network error | Not translated into "not found" |
+| Modify loses response | Target state reconciled before retrying |
+| Replica returns stale data | Do not conclude Modify failed from a single lagging replica read |
+| Group membership update | Do not auto-retry adding a member when outcome is unknown |
+| Service password rotation | Old contexts drained/recreated, new credential verified |
+| Invalid TLS truststore | Operation rejected; no trust-all configuration |
+| Paged Search loses connection | Cookie/page chain aborted and restarted under control |
+| Context leak in custom JNDI code | `active` returns to normal after `close()` |
+| Validator base lacks read permission | False negative detected without granting admin permissions as a workaround |
 
-## 14. Runbook chẩn đoán `CommunicationException` trong production
+## 14. Production runbook for diagnosing `CommunicationException`
 
-Khi rate lỗi tăng, ưu tiên **khoanh vùng theo tầng** trước khi thay cấu hình.
+When error rates climb, **isolate layer by layer** before changing configuration.
 
-### Bước 1 — Ghi lại mẫu lỗi
+### Step 1 — Capture the failure pattern
 
-Thu thập:
+Collect:
 
-- Thời điểm, endpoint LDAP, pod/instance và loại request.
-- Outer Spring exception, **root cause** và thông điệp lỗi đã làm sạch.
-- Các thao tác bị ảnh hưởng: chỉ Search hay cả Modify/Bind?
-- Latency, timeout, pool active/idle/waiters.
-- Có restart LDAP, failover, thay firewall/CA, rotation credential hay deploy gần đây không?
+- Timestamp, LDAP endpoint, pod/instance, and request type.
+- Outer Spring exception, **root cause**, and sanitized error message.
+- Affected operations: Search only, or Modify/Bind as well?
+- Latency, timeouts, pool active/idle/waiters.
+- Any recent LDAP restarts, failovers, firewall/CA changes, credential rotations, or deployments?
 
-Không log bind password, raw control/cookie, full DN nhạy cảm hoặc toàn bộ entry.
+Never log bind passwords, raw controls/cookies, sensitive full DNs, or complete entries.
 
-### Bước 2 — Xác minh endpoint và TLS
+### Step 2 — Verify endpoint and TLS
 
-Kiểm tra DNS, host, port và certificate bằng công cụ vận hành phù hợp. Một lệnh ví dụ cho LDAPS:
+Check DNS, host, port, and certificates with appropriate operational tools. Example command for LDAPS:
 
 ~~~bash
 openssl s_client \
@@ -964,9 +963,9 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Lệnh yêu cầu file CA đã được xác minh. TLS handshake thành công **chưa** chứng minh bind/ACL và Search thành công.
+The command requires a verified CA file. A successful TLS handshake **does not yet** prove bind/ACL and Search succeed.
 
-### Bước 3 — Kiểm tra bind và LDAP Search thật
+### Step 3 — Test real bind and LDAP Search
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -976,88 +975,88 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn dc objectClass
 ~~~
 
-Dùng cùng loại danh tính và endpoint mà ứng dụng thực sự sử dụng. Nếu tìm kiếm thành công từ host quản trị nhưng thất bại từ pod, kiểm tra network path, proxy/load balancer, DNS, truststore của JVM và credential được cấp cho pod.
+Use the same identity and endpoint the application actually uses. If the search succeeds from an admin host but fails from a pod, inspect the network path, proxy/load balancer, DNS, JVM truststore, and pod credentials.
 
-### Bước 4 — Phân loại pool hay server
+### Step 4 — Separate pool issues from server issues
 
-- **Chỉ hỏng sau idle:** nghi stale connections và validation.
-- **Mọi connection mới đều hỏng:** nghi server/network/TLS/credential; tăng pool size không giúp.
-- **Active cao, waiters tăng:** nghi pool saturation hoặc context leak.
-- **Chỉ lỗi trong một code path:** kiểm tra cách mượn/đóng context, controls và transaction handling.
-- **Chỉ lỗi sau failover:** kiểm tra DNS/LB, cổng, cookie paging và consistency giữa replica.
+- **Fails only after idle:** suspect stale connections and validation.
+- **Every new connection fails:** suspect server/network/TLS/credentials; increasing pool size will not help.
+- **High active, rising waiters:** suspect pool saturation or a context leak.
+- **Fails in only one code path:** inspect how contexts are borrowed/closed, controls, and transaction handling.
+- **Fails only after failover:** inspect DNS/LB, ports, paging cookies, and replica consistency.
 
-### Bước 5 — Thực hiện biện pháp khắc phục đúng tầng
+### Step 5 — Apply remediation at the right layer
 
-- Điều chỉnh `testOnBorrow`, idle eviction và timeouts **sau khi** xác định stale connection là nguyên nhân.
-- Áp dụng retry có giới hạn cho read, không retry write mù quáng.
-- Khởi tạo lại pool/pod nếu credential/truststore hoặc endpoint thay đổi mà các context cũ không thể cập nhật.
-- Sửa ACL/schema riêng biệt nếu LDAP server trả lỗi logic; không xóa toàn bộ pool mỗi khi gặp `noSuchObject`.
-- Khi outage kéo dài, dùng circuit breaker/giảm tải và cảnh báo; không tạo bão kết nối.
-- Sau khi phục hồi, kiểm tra dữ liệu downstream đã ghi dở và reconciliation.
+- Tune `testOnBorrow`, idle eviction, and timeouts **after** confirming stale connections are the root cause.
+- Apply bounded retries to reads; never blindly retry writes.
+- Re-initialize pools/pods if credentials, truststores, or endpoints changed and old contexts cannot update.
+- Fix ACLs/schemas separately if the LDAP server returns logical errors; do not flush the entire pool on `noSuchObject`.
+- During prolonged outages, use circuit breakers/load shedding and alerting; never trigger connection storms.
+- After recovery, inspect partially written downstream data and run reconciliation.
 
-## 15. Những sai lầm dễ mắc
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Chỉ bật pool và tin connection luôn khỏe | Idle context chết được mượn lại | Dùng validation và eager invalidation |
-| Bắt Spring exception rồi tự `close()` mọi raw context khác | Lifecycle bị rối hoặc đóng nhầm context | Để `LdapTemplate`/pool quản lý wrapper đúng |
-| Coi lỗi LDAP 49/50 là communication | Retry vô ích, che vấn đề credential/ACL | Phân loại theo error type/result code |
-| Retry mọi `save()`/`delete()` ngay sau timeout | Trùng thao tác, xóa sai hoặc state không xác định | Đối soát trạng thái đích và idempotency |
-| `catch(Exception)` trả list rỗng | Che outage thành không có dữ liệu | Chuyển lỗi đến policy nghiệp vụ |
-| `setPooled(true)` cùng Spring pool không kiểm chứng | Hai lớp pooling, khó kiểm soát TLS và lifecycle | Chọn chiến lược pooling rõ ràng |
-| Dùng `PoolingContextSource` Pool 1 setter cho Pool 2 | Lỗi API/config | Dùng `PooledContextSource` + `PoolConfig` |
-| Bật validation nhưng không cấu hình validator | Validation không hoạt động hoặc setup sai | `setDirContextValidator(...)` |
-| Validation Search vào DN bị ACL chặn | False negative, loại context khỏe | Điều chỉnh validation base/quyền tối thiểu |
-| Tăng `maxTotal` khi server outage | Tăng request đang treo và tài nguyên | Timeout, backoff, circuit breaker |
-| Dùng shared pool cho per-user credentials | Rủi ro tái sử dụng danh tính không đúng | Tách luồng xác thực người dùng |
-| Dùng cookie paging sau connection đổi | Dữ liệu thiếu hoặc Search lỗi | Restart paging có kiểm soát |
-| Đổi secret nhưng giữ pool cũ vô hạn | Session bind không đồng bộ credential | Drain/recreate pool theo quy trình rotation |
-| Bỏ qua metrics active/idle/waiters | Không phát hiện leak hoặc saturation | Giám sát pool và request latency |
+| Enabling a pool and assuming connections stay healthy | Dead idle contexts get borrowed again | Use validation and eager invalidation |
+| Catching Spring exceptions and manually calling `close()` on other raw contexts | Corrupts lifecycle or closes the wrong context | Let `LdapTemplate`/pool manage wrappers properly |
+| Treating LDAP 49/50 errors as communication failures | Pointless retries masking credential/ACL bugs | Classify by error type/result code |
+| Retrying every `save()`/`delete()` immediately after timeout | Duplicate ops, wrong deletes, or unknown state | Reconcile target state and idempotency |
+| `catch(Exception)` returning an empty list | Masks an outage as missing data | Propagate failure per business policy |
+| Enabling `setPooled(true)` alongside Spring pool unverified | Two pool layers, hard to control TLS and lifecycle | Pick one clear pooling strategy |
+| Using Pool 1 `PoolingContextSource` setters with Pool 2 | API/config errors | Use `PooledContextSource` + `PoolConfig` |
+| Enabling validation without setting a validator | Validation inactive or misconfigured | `setDirContextValidator(...)` |
+| Validation Search targeting an ACL-blocked DN | False negatives evicting healthy contexts | Adjust validation base or least-privilege read access |
+| Raising `maxTotal` during a server outage | More hung requests and wasted resources | Timeouts, backoff, circuit breakers |
+| Using a shared pool for per-user credentials | Risk of cross-user identity reuse | Separate user authentication flows |
+| Reusing a paging cookie after a connection swap | Missing data or Search failures | Restart paging cleanly under control |
+| Rotating secrets while keeping the old pool forever | Bound sessions out of sync with new credentials | Drain/recreate pool per rotation procedure |
+| Ignoring active/idle/waiters metrics | Blind to leaks or saturation | Monitor pool metrics and request latency |
 
-## 16. Bài tập thực hành và câu hỏi tự kiểm tra
+## 16. Practice exercises and self-check questions
 
-1. Tại sao một `DirContext` đang idle có thể hỏng dù `PooledContextSource` vẫn báo `idle > 0`?
-2. `javax.naming.CommunicationException` khác `org.springframework.ldap.CommunicationException` ở tầng nào?
-3. Trong Spring LDAP pooling, vì sao `CommunicationException` nằm trong `nonTransientExceptions` mặc định?
-4. Khi wrapper nhận lỗi được phân loại non-transient, context hỏng có được trả về idle queue không?
-5. Vì sao `close()` trên pooled wrapper không nhất thiết đóng TCP socket?
-6. Khi nào dùng `testOnBorrow` và `testWhileIdle`? Những chi phí bổ sung là gì?
-7. Một validator báo lỗi do ACL chặn entry base: vì sao tăng số retry không giải quyết được?
-8. `setMaxWaitMillis(2000)` là read timeout, connect timeout hay thời gian đợi mượn context?
-9. Vì sao tăng `maxTotal` có thể làm sự cố LDAP outage tệ hơn?
-10. Sự khác biệt giữa JNDI native pooling và Spring LDAP Pool 2 là gì?
-11. Vì sao không nên bật native `setPooled(true)` trong một cấu hình Spring LDAP pool mà chưa kiểm tra tác động?
-12. Một Search gặp `CommunicationException`: những điều kiện nào cho phép thử lại, và khi nào phải dừng?
-13. Một `Modify` mất response: ứng dụng đã biết entry được cập nhật hay chưa?
-14. Vì sao retry lệnh `ADD_ATTRIBUTE` vào `uniqueMember` có thể tạo lỗi dù lần đầu đã thành công?
-15. Tại sao token Simple Paged Results không được tự động dùng với connection khác sau failover?
-16. Vì sao `PooledContextSource` dùng cho một `AuthenticationSource` thay đổi theo từng người có thể không an toàn?
-17. Hãy đề xuất cách đo pool saturation khác với stale connection.
-18. Test nào có thể chứng minh một connection hỏng bị loại mà không gây gián đoạn LDAP production?
-19. Trong quy trình đổi mật khẩu service account, vì sao cần drain/recreate pooled contexts?
-20. Vì sao một kết quả `findById()` không tìm thấy không được dùng thay cho lỗi `CommunicationException`?
-21. Nếu `testOnBorrow` thành công nhưng Search ngay sau đó vẫn lỗi, lý do hợp lệ nào có thể xảy ra?
-22. Hãy đề xuất policy retry/backoff cho directory read-only API với giới hạn latency 1 giây.
-23. Khi một request Update user và Update group thất bại giữa chừng, tại sao cần bù trừ và đối soát?
-24. Một LDAP server hỗ trợ LDAPS nhưng Java nhận PKIX error: thay đổi gì là đúng, thay đổi gì làm mất bảo mật?
+1. Why can an idle `DirContext` become broken even when `PooledContextSource` still reports `idle > 0`?
+2. At which layer does `javax.naming.CommunicationException` differ from `org.springframework.ldap.CommunicationException`?
+3. In Spring LDAP pooling, why is `CommunicationException` in the default `nonTransientExceptions` set?
+4. When the wrapper encounters an exception classified as non-transient, is the broken context returned to the idle queue?
+5. Why does `close()` on a pooled wrapper not necessarily close the TCP socket?
+6. When should you use `testOnBorrow` vs. `testWhileIdle`? What are the added costs?
+7. A validator fails because an ACL blocks the base entry: why won't increasing retry counts fix it?
+8. Is `setMaxWaitMillis(2000)` a read timeout, a connect timeout, or a context-borrow wait time?
+9. Why can increasing `maxTotal` make an LDAP outage worse?
+10. What is the difference between native JNDI pooling and Spring LDAP Pool 2?
+11. Why shouldn't native `setPooled(true)` be left enabled inside a Spring LDAP pool configuration without testing its effects?
+12. A Search hits `CommunicationException`: under what conditions is a retry allowed, and when must it stop?
+13. A `Modify` loses its response: does the application know whether the entry was updated?
+14. Why can retrying an `ADD_ATTRIBUTE` on `uniqueMember` fail even if the first attempt succeeded?
+15. Why cannot a Simple Paged Results token automatically be reused on another connection after failover?
+16. Why can wrapping a per-user `AuthenticationSource` in `PooledContextSource` be unsafe?
+17. Propose how to measure pool saturation separately from stale connections.
+18. What test can prove a broken connection is evicted without disrupting production LDAP?
+19. During service account password rotation, why must pooled contexts be drained/recreated?
+20. Why must a "not found" result from `findById()` never be substituted for a `CommunicationException`?
+21. If `testOnBorrow` passes yet the immediately following Search fails, what valid reasons could explain it?
+22. Propose a retry/backoff policy for a read-only directory API with a 1-second latency budget.
+23. When a request updating a user and updating a group fails halfway, why are compensation and reconciliation needed?
+24. An LDAP server supports LDAPS, yet Java hits a PKIX error: what fix is correct, and what change compromises security?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Thu hồi kết nối hỏng** trong Spring Data LDAP không thực hiện tại `LdapRepository` mà ở **hạ tầng Spring LDAP/JNDI pooling**. Khi pooled `DirContext` gặp `javax.naming.CommunicationException`, Spring LDAP có thể đánh dấu context không thể tái sử dụng và loại nó khỏi pool. Các cơ chế `testOnBorrow` và `testWhileIdle` giúp phát hiện kết nối hỏng trong thời gian idle; `DefaultDirContextValidator` cung cấp một phép LDAP Search nhỏ để xác minh context.
+**Evicting broken connections** in Spring Data LDAP happens not inside `LdapRepository`, but in the **Spring LDAP/JNDI pooling infrastructure**. When a pooled `DirContext` encounters `javax.naming.CommunicationException`, Spring LDAP marks the context non-reusable and removes it from the pool. `testOnBorrow` and `testWhileIdle` help detect connections that broke while idle; `DefaultDirContextValidator` provides a lightweight LDAP Search to verify contexts.
 
-Tuy nhiên, loại socket hỏng **không giải quyết tính đúng đắn của thao tác vừa lỗi**. Search/Lookup có thể retry giới hạn trên connection mới, còn Add/Modify/Delete/rename cần xem kết quả **không xác định**, đối soát trạng thái và chỉ retry theo hợp đồng idempotency. Khi dùng LDAP controls, StartTLS, nhiều bind identities hoặc đọc dữ liệu qua replica, phải xác minh vòng đời context, cookie và tính nhất quán riêng.
+However, evicting dead sockets **does not determine the outcome of the failed operation**. Search/Lookup may perform bounded retries on a fresh connection, whereas Add/Modify/Delete/rename must treat the result as **unknown**, reconcile state, and only retry under an idempotency contract. When using LDAP controls, StartTLS, multiple bind identities, or reading via replicas, verify context lifecycles, cookies, and consistency separately.
 
-Một cấu hình đáng tin cậy cần có: **timeout phân tầng, pool size có giới hạn, connection validation, eager invalidation, retry có kiểm soát, bảo mật TLS/credential và đo active/idle/waiters**. Các yếu tố này giúp repository và `LdapTemplate` truy cập directory ổn định mà không che giấu lỗi schema, ACL hoặc nghiệp vụ.
+A reliable configuration requires: **layered timeouts, bounded pool sizes, connection validation, eager invalidation, controlled retries, TLS/credential security, and active/idle/waiter metrics**. Together, these keep repositories and `LdapTemplate` accessing the directory reliably without masking schema, ACL, or business errors.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html).
-- [Spring LDAP Reference — Connection Configuration và JNDI Native Pooling](https://docs.spring.io/spring-ldap/reference/configuration.html).
+- [Spring LDAP Reference — Connection Configuration and Native JNDI Pooling](https://docs.spring.io/spring-ldap/reference/configuration.html).
 - [Spring LDAP API — `PooledContextSource` (Commons Pool 2)](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/PooledContextSource.html).
 - [Spring LDAP API — `PoolConfig`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/PoolConfig.html).
 - [Spring LDAP API — `DefaultDirContextValidator`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/validation/DefaultDirContextValidator.html).
 - [Spring LDAP API — `MutablePooledContextSource` (request controls)](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/MutablePooledContextSource.html).
 - [Spring LDAP API — `CommunicationException` hierarchy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/CommunicationException.html).
 - [Spring LDAP API — `ContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html).
-- [RFC 4511 — LDAPv3 Protocol, operations và result codes](https://www.rfc-editor.org/rfc/rfc4511).
+- [RFC 4511 — LDAPv3 Protocol, operations and result codes](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 2696 — Simple Paged Results Control](https://www.rfc-editor.org/rfc/rfc2696).

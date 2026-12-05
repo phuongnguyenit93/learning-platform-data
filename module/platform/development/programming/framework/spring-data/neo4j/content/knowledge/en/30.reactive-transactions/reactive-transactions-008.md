@@ -1,32 +1,32 @@
-# Phân trang reactive bằng Cypher và phép đếm riêng khi cần
+# Reactive Pagination with Cypher and a Separate Count When Needed
 
-Khi truy vấn graph trả về nhiều kết quả, ứng dụng reactive cần giới hạn số hàng được đọc cho mỗi lần gọi. Với Spring Data Neo4j (SDN), có thể viết Cypher dùng `ORDER BY`, `SKIP` và `LIMIT`, nhận nội dung dưới dạng `Flux<T>`, rồi kết hợp một truy vấn đếm riêng nếu giao diện cần tổng số phần tử. Cách làm này giữ luồng xử lý reactive từ database tới service và cho phép kiểm soát chính xác cách phân trang trên graph.
+When a graph query returns many results, a reactive application needs to limit how many rows are read per call. With Spring Data Neo4j (SDN), you can write Cypher using `ORDER BY`, `SKIP`, and `LIMIT`, receive the content as a `Flux<T>`, and combine a separate count query if the UI requires the total number of elements. This keeps the processing flow reactive from the database to the service and gives you precise control over how pagination works on the graph.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng `Person`, `Movie` và `ACTED_IN` để phân trang người theo điều kiện phim, đếm đúng số node gốc sau khi traversal có thể tạo nhiều hàng, và lựa chọn giữa `Page`, `Slice` cùng keyset pagination.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, and `ACTED_IN` to paginate people by movie criteria, accurately count root nodes after traversals that may multiply rows, and choose between `Page`, `Slice`, and keyset pagination.
 
-## 1. Phân trang reactive gồm những phần nào?
+## 1. What parts make up reactive pagination?
 
-Một trang dữ liệu có thể bao gồm hai loại thông tin:
+A page of data can contain two kinds of information:
 
-- **Content:** các entity hoặc DTO trong phạm vi trang hiện tại.
-- **Metadata:** số trang, kích thước trang, offset, có trang tiếp theo hay không và tổng số kết quả.
+- **Content:** the entities or DTOs within the current page scope.
+- **Metadata:** page number, page size, offset, whether a next page exists, and total result count.
 
-Với truy vấn reactive, phần content thường được phát dưới dạng `Flux<T>`. Nếu cần đóng gói kết quả thành một trang có metadata, service có thể thu thập đúng số hàng của một trang rồi bọc danh sách đó trong `PageImpl<T>` hoặc `SliceImpl<T>`, trả về dưới dạng `Mono<Page<T>>` hoặc `Mono<Slice<T>>`.
+In reactive queries, the content is typically emitted as a `Flux<T>`. If you need to package the result as a page with metadata, the service can collect the exact number of rows for one page and wrap that list in a `PageImpl<T>` or `SliceImpl<T>`, returning `Mono<Page<T>>` or `Mono<Slice<T>>`.
 
-| Kiểu kết quả | Nội dung | Metadata |
+| Result type | Content | Metadata |
 |---|---|---|
-| `Flux<T>` | Phát từng phần tử theo reactive streams | Không có số trang hay tổng số |
-| `Mono<List<T>>` | Một danh sách đã thu thập | Chỉ có content |
-| `Mono<Slice<T>>` | Content của trang | Có `hasNext`, không có tổng số |
-| `Mono<Page<T>>` | Content của trang | Có `totalElements`, `totalPages` và thông tin trang |
+| `Flux<T>` | Emits each element via reactive streams | No page number or total count |
+| `Mono<List<T>>` | A collected list | Content only |
+| `Mono<Slice<T>>` | Page content | Has `hasNext`, no total count |
+| `Mono<Page<T>>` | Page content | Has `totalElements`, `totalPages`, and page details |
 
-`Page` và `Slice` là kiểu bao kết quả đồng bộ của Spring Data Commons; đặt chúng bên trong `Mono` giúp phương thức service vẫn giữ hợp đồng reactive. `ReactiveNeo4jOperations` cung cấp `findAll(...)` trả `Flux<T>` và `count(...)` trả `Mono<Long>`, phù hợp để ghép hai truy vấn mà không cần chặn luồng bằng `block()`.
+`Page` and `Slice` are synchronous result wrappers from Spring Data Commons; wrapping them inside `Mono` preserves the reactive contract of the service method. `ReactiveNeo4jOperations` provides `findAll(...)` returning `Flux<T>` and `count(...)` returning `Mono<Long>`, making it suitable for combining both queries without blocking the flow with `block()`.
 
-## 2. Vì sao cần viết Cypher phân trang tường minh?
+## 2. Why write explicit pagination Cypher?
 
-Trong một truy vấn graph, một node có thể xuất hiện trên nhiều hàng trung gian khi `MATCH` qua relationship. Nếu mục tiêu là phân trang các node `Person`, ta phải loại bản sao của `Person` trước khi áp dụng `SKIP` và `LIMIT`.
+In a graph query, a single node can appear across multiple intermediate rows when `MATCH` traverses relationships. If the goal is to paginate `Person` nodes, duplicates of `Person` must be eliminated before applying `SKIP` and `LIMIT`.
 
-Ví dụ tìm những người từng tham gia phim phát hành từ năm 2000:
+Example finding people who acted in movies released from the year 2000 onward:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -38,13 +38,13 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-`WITH DISTINCT p` đảm bảo một người chỉ chiếm một vị trí trong tập kết quả trước khi phân trang. Nếu bỏ `DISTINCT`, một người tham gia ba phim phù hợp có thể xuất hiện ba lần và chiếm ba vị trí của cùng một trang.
+`WITH DISTINCT p` ensures each person occupies only one position in the result set before pagination. Without `DISTINCT`, a person who acted in three matching movies could appear three times and take up three slots on the same page.
 
-Các tham số `$skip` và `$limit` được bind từ code. Với trang thứ nhất kích thước 20, `skip = 0`, `limit = 20`; trang thứ hai có `skip = 20`, `limit = 20`.
+The `$skip` and `$limit` parameters are bound from code. For the first page of size 20, `skip = 0`, `limit = 20`; for the second page, `skip = 20`, `limit = 20`.
 
-## 3. Thứ tự ổn định là điều kiện bắt buộc
+## 3. A stable sort order is mandatory
 
-Neo4j không bảo đảm thứ tự của các hàng nếu truy vấn không có `ORDER BY`. Khi phân trang, cần sắp xếp bằng một hoặc nhiều property có ý nghĩa nghiệp vụ, và nên thêm khóa phụ duy nhất để phá hòa.
+Neo4j does not guarantee row ordering if a query has no `ORDER BY`. When paginating, sort by one or more meaningful business properties, and include a unique secondary key as a tie-breaker.
 
 ```cypher
 RETURN p
@@ -53,18 +53,18 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-Trong ví dụ, nhiều người có thể trùng `name`; `personId` duy nhất giúp xác định thứ tự giữa những người đó. Chỉ sắp xếp theo tên có thể khiến các node cùng tên đổi vị trí giữa các lần truy vấn.
+In this example, multiple people may share the same `name`; the unique `personId` determines a consistent order among them. Sorting only by name can cause nodes with identical names to swap positions between queries.
 
-Nếu thứ tự cần do người dùng chọn, không nối trực tiếp tên property hoặc `ASC`/`DESC` từ request vào Cypher. Hãy ánh xạ lựa chọn qua whitelist trong ứng dụng, rồi chỉ ghép identifier đã được kiểm soát. Giá trị lọc, offset và limit vẫn nên truyền bằng named parameter.
+If sorting is user-selectable, do not concatenate property names or `ASC`/`DESC` directly from the request into Cypher. Map selections through an allowlist in the application and interpolate only validated identifiers. Filter values, offset, and limit should still be passed as named parameters.
 
-## 4. Phân trang entity bằng ReactiveNeo4jOperations
+## 4. Paginating entities with ReactiveNeo4jOperations
 
-`ReactiveNeo4jOperations` cung cấp các overload:
+`ReactiveNeo4jOperations` provides these overloads:
 
-- `findAll(cypher, parameters, domainType)` trả `Flux<T>`.
-- `count(cypher, parameters)` trả `Mono<Long>`.
+- `findAll(cypher, parameters, domainType)` returning `Flux<T>`.
+- `count(cypher, parameters)` returning `Mono<Long>`.
 
-Vì vậy, có thể inject abstraction này vào service và dùng Cypher riêng cho phần content lẫn phần count:
+Therefore, you can inject this abstraction into a service and use dedicated Cypher queries for both content and count:
 
 ```java
 import java.util.List;
@@ -140,30 +140,30 @@ public class PersonPagingService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `findAll(...)` thực thi Cypher lấy đúng phần content và ánh xạ node `p` thành `Person`.
-2. `collectList()` chỉ thu thập tối đa `pageSize` entity, vì Cypher đã có `LIMIT`.
-3. `count(...)` thực thi truy vấn riêng, trả về một `Mono<Long>`.
-4. `flatMap` đợi content hoàn tất rồi mới thực thi count, sau đó tạo `PageImpl`.
-5. `@Transactional(readOnly = true)` đặt hai thao tác đọc trong transaction reactive nếu ứng dụng đã cấu hình `ReactiveNeo4jTransactionManager`.
+1. `findAll(...)` runs Cypher to retrieve only the page content and maps node `p` to `Person`.
+2. `collectList()` collects at most `pageSize` entities, because Cypher already applies `LIMIT`.
+3. `count(...)` executes a separate query, returning a `Mono<Long>`.
+4. `flatMap` waits for content to finish before running count, then builds `PageImpl`.
+5. `@Transactional(readOnly = true)` places both read operations in a reactive transaction if the application has configured `ReactiveNeo4jTransactionManager`.
 
-Việc nối tuần tự qua `flatMap` giúp tránh phát hai statement đồng thời trên cùng reactive transaction. Phương thức vẫn trả `Mono<Page<Person>>`; không gọi `subscribe()` hoặc `block()` bên trong service.
+Sequential chaining via `flatMap` avoids issuing two concurrent statements on the same reactive transaction. The method still returns `Mono<Page<Person>>`; do not call `subscribe()` or `block()` inside the service.
 
-Ở ví dụ này, `Person` là entity `@Node("Person")` có các property `name` và `personId`. Query custom phải trả node `p` để SDN ánh xạ thành entity; nếu chỉ trả `p.name`, kết quả là scalar chứ không phải `Person`.
+In this example, `Person` is a `@Node("Person")` entity with `name` and `personId` properties. The custom query must return the node `p` for SDN to map it into an entity; returning only `p.name` produces a scalar rather than a `Person`.
 
-Khi gọi service, có thể tạo `Pageable` bằng `PageRequest.of(pageNumber, pageSize)`. Trong ví dụ, `ORDER BY` đã được cố định trong Cypher; `Pageable.getSort()` không tự động được chèn vào câu query do `ReactiveNeo4jOperations.findAll(...)` thực thi. Nếu cần sort động, hãy chuyển các lựa chọn sort hợp lệ qua whitelist và tạo phần `ORDER BY` từ những identifier đã kiểm soát. Có thể truyền `Sort.unsorted()` trong `PageRequest` để làm rõ rằng thứ tự do Cypher quyết định.
+When calling the service, you can construct `Pageable` using `PageRequest.of(pageNumber, pageSize)`. In this example, `ORDER BY` is fixed in Cypher; `Pageable.getSort()` is not automatically injected into the query executed by `ReactiveNeo4jOperations.findAll(...)`. If dynamic sorting is required, pass valid sort choices through an allowlist and construct the `ORDER BY` clause from validated identifiers. You can pass `Sort.unsorted()` in `PageRequest` to make it clear that Cypher controls the ordering.
 
-## 5. count query phải đếm đúng tập kết quả logic
+## 5. The count query must count the exact logical result set
 
-Truy vấn content và truy vấn count phải đại diện cho cùng một tập kết quả. Những điều kiện làm thay đổi tập entity phải được giữ tương ứng ở cả hai câu Cypher:
+The content query and the count query must represent the same result set. Conditions that alter the entity set must be kept consistent across both Cypher queries:
 
-- Cùng label và relationship pattern.
-- Cùng predicate `WHERE`.
-- Cùng điều kiện tenant, trạng thái, quyền truy cập hoặc thời gian.
-- Cùng semantics về node gốc duy nhất hoặc nhóm kết quả.
+- Same labels and relationship patterns.
+- Same `WHERE` predicates.
+- Same tenant, status, access permission, or time filters.
+- Same semantics for unique root nodes or result groups.
 
-Với ví dụ tìm `Person` qua `ACTED_IN`, câu count đúng là:
+For the example finding `Person` via `ACTED_IN`, the right count query is:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -171,15 +171,15 @@ WHERE m.released >= $fromYear
 RETURN count(DISTINCT p);
 ```
 
-Không dùng `count(*)` nếu mục tiêu là số người duy nhất. `count(*)` đếm hàng trung gian; `count(p)` cũng đếm giá trị `p` trên từng hàng và có thể đếm lặp cùng node. `count(DISTINCT p)` đếm mỗi node Person một lần.
+Do not use `count(*)` when the goal is the number of unique people. `count(*)` counts intermediate rows; `count(p)` also counts non-null `p` values per row and can double-count the same node. `count(DISTINCT p)` counts each Person node once.
 
-Ví dụ có ba người, trong đó người A tham gia ba phim, người B tham gia một phim và người C tham gia một phim. Truy vấn `MATCH` tạo năm hàng nhưng chỉ có ba người. Nội dung trang cần chứa ba người duy nhất và count query phải trả `3`.
+Suppose there are three people, where person A acted in three movies, person B acted in one movie, and person C acted in one movie. The `MATCH` produces five rows, yet there are only three people. The page content should contain three unique people and the count query must return `3`.
 
-## 6. Nếu Page chứa DTO nhóm, hãy đếm số nhóm
+## 6. If a Page contains grouped DTOs, count the number of groups
 
-Không phải trang nào cũng đại diện một node gốc. Nếu truy vấn trả một dòng cho mỗi phim cùng số diễn viên, `Page<MovieSummary>` đại diện các nhóm theo `Movie`, do đó count query phải đếm số phim duy nhất.
+Not every page represents a single root node. If a query returns one row per movie with its actor count, `Page<MovieSummary>` represents groups by `Movie`, so the count query must count unique movies.
 
-Truy vấn content:
+Content query:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -202,7 +202,7 @@ WHERE m.released >= $fromYear
 RETURN count(DISTINCT m);
 ```
 
-`count(*)` trên các relationship đầu vào sẽ đếm số credit, không phải số nhóm/phim. Với nhóm phức tạp được xác định bởi nhiều property, hãy đếm các tổ hợp nhóm duy nhất. Ví dụ:
+`count(*)` over the incoming relationships would count credits rather than unique groups/movies. For complex groups defined by multiple properties, count the unique group combinations. For example:
 
 ```cypher
 CALL {
@@ -214,11 +214,11 @@ CALL {
 RETURN count(*) AS totalGroups;
 ```
 
-Truy vấn này đếm số tổ hợp `(personId, releaseYear)` duy nhất. Phần subquery phải mô tả đúng tập nhóm mà query content trả về.
+This query counts the number of distinct `(personId, releaseYear)` combinations. The subquery must accurately describe the same set of groups returned by the content query.
 
-## 7. Kết hợp content và count bằng reactive chain
+## 7. Combining content and count with a reactive chain
 
-Một cách viết tổng quát hơn là tách hai publisher thành biến rồi ghép tuần tự:
+A more general pattern is assigning both publishers to variables and chaining them sequentially:
 
 ```java
 Mono<List<Person>> content = neo4j
@@ -234,13 +234,13 @@ return content.flatMap(items ->
 );
 ```
 
-Không dùng `.block()` để lấy kết quả count trước khi tạo `Page`. `block()` phá vỡ luồng reactive và có thể chặn event-loop thread. Cũng không cần gọi `.subscribe()` thủ công; caller, WebFlux hoặc test sẽ subscribe publisher.
+Do not use `.block()` to obtain the count result before constructing `Page`. `block()` breaks the reactive flow and can block an event-loop thread. There is also no need to call `.subscribe()` manually; the caller, WebFlux, or test will subscribe to the publisher.
 
-Có thể dùng `Mono.zip(content, total)` nếu hai truy vấn độc lập và không nằm trong cùng reactive transaction. Khi cả hai cùng tham gia một transaction, nối tuần tự thường dễ kiểm soát hơn vì tránh chạy hai query đồng thời trên cùng transaction/session.
+You can use `Mono.zip(content, total)` if both queries are independent and not running inside the same reactive transaction. When both participate in a single transaction, sequential chaining is usually easier to control because it avoids executing two queries concurrently on the same transaction/session.
 
-## 8. Dùng Slice khi không cần tổng số
+## 8. Use Slice when total count is not needed
 
-Nếu giao diện chỉ cần biết còn dữ liệu để tải tiếp hay không, không cần thực thi count query. Hãy yêu cầu `pageSize + 1` hàng:
+If the UI only needs to know whether more data is available to load, there is no need to run a count query. Request `pageSize + 1` rows:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -252,7 +252,7 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-Code tạo `Slice<Person>`:
+Code to build `Slice<Person>`:
 
 ```java
 import java.util.ArrayList;
@@ -290,26 +290,26 @@ public Mono<Slice<Person>> findPeopleSlice(
 }
 ```
 
-Nếu truy vấn trả về nhiều hơn `pageSize` hàng, hàng thừa chỉ dùng để xác định `hasNext`; nó không được đưa vào content. Cách này tránh count query và phù hợp với nút “Tải thêm” hoặc infinite scrolling.
+If the query returns more than `pageSize` rows, the extra row is used solely to determine `hasNext`; it is excluded from content. This avoids the count query and fits "Load more" buttons or infinite scrolling.
 
-Không cần dùng `PageImpl` nếu giao diện không hiển thị tổng số trang. Count query có thể tốn kém khi graph lớn hoặc predicate đi qua nhiều relationship.
+Do not use `PageImpl` if the UI does not display the total page count. A count query can be expensive when the graph is large or predicates traverse many relationships.
 
-## 9. Chọn Page, Slice hay Flux
+## 9. Choosing Page, Slice, or Flux
 
-| Nhu cầu | Kiểu trả về nên cân nhắc | Truy vấn database |
+| Need | Return type to consider | Database queries |
 |---|---|---|
-| Hiển thị tổng số phần tử và tổng số trang | `Mono<Page<T>>` | Một query content và một query count |
-| Chỉ cần biết có trang kế tiếp | `Mono<Slice<T>>` | Một query lấy `pageSize + 1` hàng |
-| Xử lý luồng dữ liệu mà không cần metadata trang | `Flux<T>` | Một query có filter/limit phù hợp |
-| Chỉ cần danh sách nhỏ trong một lần gọi | `Mono<List<T>>` | Một query có `LIMIT` |
+| Display total items and total pages | `Mono<Page<T>>` | One content query and one count query |
+| Only need to know if a next page exists | `Mono<Slice<T>>` | One query fetching `pageSize + 1` rows |
+| Stream data without page metadata | `Flux<T>` | One query with appropriate filter/limit |
+| Only need a small list in a single call | `Mono<List<T>>` | One query with `LIMIT` |
 
-Không nên luôn dùng `Page` cho mọi endpoint. Nếu người dùng chỉ tải tiếp từng phần, `Slice` thường đủ và tránh được chi phí count.
+Avoid defaulting to `Page` for every endpoint. If users only load chunks incrementally, `Slice` is usually sufficient and avoids count overhead.
 
-## 10. Phân trang offset và chi phí của SKIP
+## 10. Offset pagination and the cost of SKIP
 
-Offset pagination dùng `SKIP` để bỏ qua các hàng trước vị trí cần lấy. Cách này dễ ánh xạ từ `Pageable.getOffset()`, nhưng càng đi tới trang sâu, database càng phải xử lý nhiều hàng trước khi trả phần content.
+Offset pagination uses `SKIP` to discard rows prior to the requested position. This maps easily from `Pageable.getOffset()`, yet the deeper the page, the more rows the database must process before returning content.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person)
@@ -319,15 +319,15 @@ SKIP 50000
 LIMIT 20;
 ```
 
-Ngay cả khi chỉ trả 20 hàng, Neo4j vẫn cần xác định và bỏ qua 50.000 hàng trước đó theo thứ tự yêu cầu. Với offset lớn, thời gian truy vấn có thể tăng đáng kể.
+Even when returning only 20 rows, Neo4j still must identify and skip the preceding 50,000 rows in the requested order. With large offsets, query latency can grow substantially.
 
-Offset pagination phù hợp với danh sách có số trang vừa phải và cho phép người dùng nhảy trực tiếp tới một trang. Với dữ liệu rất lớn hoặc luồng tải tiếp liên tục, hãy cân nhắc keyset pagination.
+Offset pagination fits lists with a moderate number of pages where users need to jump directly to a specific page. For very large datasets or continuous load-more feeds, consider keyset pagination.
 
-## 11. Keyset pagination theo khóa sắp xếp
+## 11. Keyset pagination by sort key
 
-Keyset pagination dùng giá trị của phần tử cuối cùng trong trang trước làm cursor. Thay vì bỏ qua N hàng, query tiếp theo tìm các node đứng sau cursor theo cùng thứ tự.
+Keyset pagination uses the values of the last element in the previous page as a cursor. Instead of skipping N rows, the next query finds nodes that follow the cursor in the same sort order.
 
-Ví dụ sắp xếp theo `name`, sau đó `personId`:
+Example sorting by `name`, then `personId`:
 
 ```cypher
 MATCH (p:Person)
@@ -339,21 +339,21 @@ ORDER BY p.name ASC, p.personId ASC
 LIMIT $limit;
 ```
 
-Ở trang đầu, `lastName` và `lastPersonId` là `null`. Ở trang tiếp theo, truyền hai giá trị từ node cuối cùng của trang trước. Khóa cursor phải bao gồm đầy đủ các tiêu chí sắp xếp để xác định một vị trí duy nhất.
+On the first page, `lastName` and `lastPersonId` are `null`. On subsequent pages, pass both values from the last node of the previous page. The cursor key must include all sort criteria to identify a unique position.
 
-Keyset pagination có các đặc điểm:
+Keyset pagination has these characteristics:
 
-- Không phải quét bỏ toàn bộ các hàng trước offset.
-- Ít bị xáo trộn bởi việc thêm node đứng trước cursor so với offset pagination.
-- Không thuận tiện để nhảy trực tiếp tới trang số 100.
-- Thường không cung cấp `totalPages`; nếu cần tổng số, vẫn phải chạy count query riêng.
-- Nếu property sắp xếp của node thay đổi trong khi người dùng chuyển trang, node có thể di chuyển qua cursor và gây lặp hoặc bỏ sót.
+- Avoids scanning and discarding all rows before an offset.
+- Less sensitive to shifts caused by inserting nodes before the cursor compared to offset pagination.
+- Not convenient for jumping directly to page 100.
+- Typically does not provide `totalPages`; if a total count is needed, a separate count query is still required.
+- If a node's sort property changes while the user pages through, the node can cross the cursor and appear twice or be skipped.
 
-Với sort key phức tạp hoặc nhiều chiều, cursor cần chứa mọi giá trị sort key và khóa phụ duy nhất.
+For complex or multi-column sort keys, the cursor must include every sort key value plus the unique tie-breaker key.
 
-## 12. Bảo đảm count và content dùng cùng điều kiện
+## 12. Ensuring count and content use the same filters
 
-Một lỗi thường gặp là query content lọc theo năm phát hành nhưng query count quên điều kiện đó:
+A common mistake is filtering by release year in the content query while forgetting that filter in the count query:
 
 ```cypher
 // Content
@@ -364,12 +364,12 @@ RETURN p
 ORDER BY p.name, p.personId
 SKIP $skip LIMIT $limit;
 
-// Sai: count đang đếm mọi Person có ACTED_IN.
+// Wrong: count is counting every Person with ACTED_IN.
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
 RETURN count(DISTINCT p);
 ```
 
-Count query đúng phải giữ predicate:
+The right count query must preserve the predicate:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -377,32 +377,32 @@ WHERE m.released >= $fromYear
 RETURN count(DISTINCT p);
 ```
 
-Nếu query content có thêm điều kiện quyền truy cập, tenant hoặc trạng thái, count query cũng phải giữ cùng điều kiện. Nếu không, `totalElements` có thể lớn hơn hoặc nhỏ hơn số entity thực sự được phép hiển thị.
+If the content query adds access control, tenant, or status conditions, the count query must apply the exact same conditions. Otherwise, `totalElements` can be larger or smaller than the entities actually eligible for display.
 
-Không đưa `SKIP`, `LIMIT` hoặc `ORDER BY` của trang vào count query. Count phải đo toàn bộ tập kết quả logic trước khi giới hạn trang.
+Do not include page-level `SKIP`, `LIMIT`, or `ORDER BY` in the count query. Count must measure the entire logical result set before page slicing.
 
-## 13. Count và content trong reactive transaction
+## 13. Count and content inside a reactive transaction
 
-Có thể đặt phương thức trả `Mono<Page<T>>` trong `@Transactional(readOnly = true)` để các query tham gia reactive transaction:
+You can place a method returning `Mono<Page<T>>` inside `@Transactional(readOnly = true)` so both queries participate in a reactive transaction:
 
 ```java
 @Transactional(readOnly = true)
 public Mono<Page<Person>> findPeopleWithRecentCredits(
         int fromYear,
         Pageable pageable) {
-    // Query content, sau đó query count và tạo PageImpl.
+    // Query content, then query count and create PageImpl.
 }
 ```
 
-Ứng dụng phải cấu hình `ReactiveNeo4jTransactionManager`; client/template và transaction manager phải dùng cùng Driver cùng database selection. Publisher cần được trả về caller để Spring quản lý transaction qua Reactor context.
+The application must configure `ReactiveNeo4jTransactionManager`; the client/template and transaction manager must share the same Driver and database selection. The publisher must be returned to the caller so Spring manages the transaction via the Reactor context.
 
-Một transaction giúp hai query thuộc cùng một đơn vị giao dịch, nhưng isolation mặc định của Neo4j là `READ_COMMITTED`. Vì vậy, nếu transaction khác ghi dữ liệu đồng thời, query content và count chạy ở hai thời điểm khác nhau vẫn có thể quan sát các trạng thái đã commit khác nhau. `Page` có thể tạm thời chứa content và total không khớp tuyệt đối trong thời gian có ghi đồng thời.
+A transaction groups both queries into a single transactional unit, yet Neo4j's default isolation is `READ_COMMITTED`. Therefore, if another transaction writes data concurrently, the content and count queries running at slightly different times can still observe different committed states. `Page` may temporarily show a slight mismatch between content and total during concurrent writes.
 
-Nếu nghiệp vụ cần một ảnh chụp dữ liệu nhất quán cho nhiều lần đọc, cần thiết kế kiểm soát đồng thời phù hợp ở tầng graph. Không giả định chỉ thêm `@Transactional(readOnly = true)` là tạo snapshot isolation.
+If business logic requires a consistent snapshot across multiple reads, design appropriate concurrency control at the graph layer. Do not assume merely adding `@Transactional(readOnly = true)` provides snapshot isolation.
 
-## 14. Kiểm thử bằng dữ liệu có relationship nhân dòng
+## 14. Testing with data that multiplies rows via relationships
 
-Hãy tạo graph trong đó một người tham gia nhiều phim:
+Create a graph where one person acted in multiple movies:
 
 ```cypher
 CREATE
@@ -419,7 +419,7 @@ CREATE
   (c)-[:ACTED_IN]->(m2);
 ```
 
-So sánh số hàng và số node duy nhất:
+Compare row count and unique node count:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -429,77 +429,77 @@ RETURN count(*) AS matchedRows,
        count(DISTINCT p) AS uniquePeople;
 ```
 
-Kết quả kỳ vọng:
+Expected result:
 
-| Giá trị | Kết quả |
+| Metric | Result |
 |---|---:|
 | `matchedRows` | 5 |
 | `personValues` | 5 |
 | `uniquePeople` | 3 |
 
-Với `Page<Person>` kích thước 2:
+With `Page<Person>` of size 2:
 
-- Trang đầu có hai người duy nhất.
-- Trang thứ hai có một người duy nhất.
-- `totalElements` của cả hai trang bằng 3.
-- `totalPages` bằng 2.
-- Không có người nào xuất hiện lặp giữa hai trang.
+- The first page has two unique people.
+- The second page has one unique person.
+- `totalElements` on both pages equals 3.
+- `totalPages` equals 2.
+- No person appears twice across the two pages.
 
-Với `Slice<Person>` kích thước 2, query lấy tối đa ba hàng. Trang đầu trả hai người và `hasNext = true`; trang thứ hai trả một người và `hasNext = false`.
+With `Slice<Person>` of size 2, the query fetches up to three rows. The first page returns two people and `hasNext = true`; the second page returns one person and `hasNext = false`.
 
-## 15. Lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Chỉ dùng `LIMIT` mà không có `SKIP` | Mọi request đều lấy trang đầu | Bind offset từ `Pageable.getOffset()` |
-| Không có `ORDER BY` | Thứ tự hàng không được bảo đảm | Sắp xếp rõ ràng trước `SKIP`/`LIMIT` |
-| Chỉ sort theo property không duy nhất | Các hàng bằng giá trị sort có thể đổi vị trí | Thêm khóa phụ duy nhất |
-| Phân trang trước khi `DISTINCT` node gốc | Một node chiếm nhiều vị trí và trang thiếu entity duy nhất | `WITH DISTINCT root` trước `ORDER BY`, `SKIP`, `LIMIT` |
-| Dùng `count(*)` cho Page entity | Đếm hàng trung gian thay vì entity gốc | Dùng `count(DISTINCT root)` |
-| Count query bỏ predicate của content query | `totalElements` không khớp tập kết quả | Giữ cùng điều kiện lọc ở cả hai query |
-| Count query chứa `SKIP`/`LIMIT` | Tổng số chỉ phản ánh một phần trang | Đếm toàn bộ tập kết quả logic |
-| Dùng `Page` dù chỉ cần nút tải tiếp | Phát sinh count query không cần thiết | Dùng `Slice` với `pageSize + 1` |
-| Dùng `collectList()` trước khi giới hạn ở Cypher | Có thể tải toàn bộ graph vào bộ nhớ | Đặt `LIMIT` ở database trước khi thu thập |
-| Dùng offset rất lớn | Query phải bỏ qua nhiều hàng | Cân nhắc keyset pagination |
-| Gọi `.block()` để tạo Page | Chặn luồng reactive | Ghép content và count bằng `flatMap`/`zip` |
-| Dùng `Mono.zip` cho nhiều query trên cùng transaction mà không kiểm tra driver | Có thể phát sinh truy vấn đồng thời trên cùng transaction/session | Nối tuần tự bằng `flatMap` khi dùng chung transaction |
-| Ghép sort field từ request vào Cypher | Rủi ro injection hoặc lỗi cú pháp | Dùng whitelist cho identifier; bind giá trị |
+| Using `LIMIT` without `SKIP` | Every request returns the first page | Bind offset from `Pageable.getOffset()` |
+| Missing `ORDER BY` | Row order is not guaranteed | Sort explicitly before `SKIP`/`LIMIT` |
+| Sorting only by a non-unique property | Rows with equal sort values can change order | Add a unique secondary tie-breaker key |
+| Paginating before `DISTINCT` on the root node | A node occupies multiple slots and pages lack unique entities | `WITH DISTINCT root` before `ORDER BY`, `SKIP`, `LIMIT` |
+| Using `count(*)` for an entity Page | Counts intermediate rows instead of root entities | Use `count(DISTINCT root)` |
+| Count query omits predicates from the content query | `totalElements` mismatches the result set | Keep identical filter predicates in both queries |
+| Count query includes `SKIP`/`LIMIT` | Total reflects only a partial page | Count the entire logical result set |
+| Using `Page` when only a load-more button is needed | Runs an unnecessary count query | Use `Slice` with `pageSize + 1` |
+| Calling `collectList()` before limiting in Cypher | Can load the entire graph into memory | Apply `LIMIT` in the database before collecting |
+| Using very large offsets | Query must skip many rows | Consider keyset pagination |
+| Calling `.block()` to build a Page | Blocks the reactive flow | Combine content and count with `flatMap`/`zip` |
+| Using `Mono.zip` for multiple queries in one transaction without checking driver support | May issue concurrent queries on the same transaction/session | Chain sequentially with `flatMap` when sharing a transaction |
+| Concatenating sort fields from the request into Cypher | Injection risk or syntax errors | Use an allowlist for identifiers; bind values |
 
-## 16. Checklist triển khai phân trang reactive
+## 16. Reactive pagination implementation checklist
 
-- Xác định trang đại diện entity gốc hay nhóm DTO.
-- Viết query content có `ORDER BY`, `SKIP` và `LIMIT`.
-- Thêm khóa phụ duy nhất vào thứ tự sắp xếp.
-- Nếu `MATCH` qua relationship có thể nhân dòng, khử trùng lặp root trước khi phân trang.
-- Viết count query riêng nếu cần tổng số chính xác.
-- Đảm bảo count đếm đúng entity gốc hoặc số nhóm kết quả.
-- Giữ nguyên predicate, tenant và điều kiện quyền truy cập trong count query.
-- Không đưa offset/limit vào count query.
-- Dùng `PageImpl` khi cần tổng số; dùng `SliceImpl` với `pageSize + 1` khi chỉ cần `hasNext`.
-- Giữ dữ liệu dưới dạng `Flux`/`Mono` xuyên suốt, không gọi `subscribe()` hoặc `block()` trong service.
-- Nếu content và count cùng transaction, cân nhắc nối tuần tự các truy vấn.
-- Kiểm thử với graph có một node liên kết nhiều node khác.
-- Đánh giá keyset pagination nếu offset tăng lớn.
-- Dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra hiệu năng trên graph đại diện.
+- Determine whether the page represents root entities or grouped DTOs.
+- Write the content query with `ORDER BY`, `SKIP`, and `LIMIT`.
+- Add a unique secondary key to the sort order.
+- If `MATCH` across relationships can multiply rows, deduplicate the root before paginating.
+- Write a separate count query only when an exact total is required.
+- Ensure the count query counts the exact root entities or result groups.
+- Keep the exact same predicates, tenant filters, and access conditions in the count query.
+- Never put offset/limit in the count query.
+- Use `PageImpl` when total count is needed; use `SliceImpl` with `pageSize + 1` when only `hasNext` is needed.
+- Keep data as `Flux`/`Mono` end-to-end; never call `subscribe()` or `block()` inside the service.
+- If content and count share a transaction, prefer chaining queries sequentially.
+- Test with a graph where one node connects to many other nodes.
+- Evaluate keyset pagination if offsets grow large.
+- Use `EXPLAIN` or `PROFILE` to check performance on a representative graph.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-1. Viết Cypher phân trang `Person` bằng `SKIP` và `LIMIT`, sắp xếp theo `name` và `personId`.
-2. Viết service trả `Mono<Page<Person>>` bằng `ReactiveNeo4jOperations.findAll(...)` và `count(...)`.
-3. Tạo graph có một người tham gia ba phim; so sánh `count(*)` với `count(DISTINCT p)`.
-4. Bỏ `WITH DISTINCT p` khỏi query content và quan sát một người xuất hiện nhiều lần trong trang.
-5. Viết count query có cùng predicate `m.released >= $fromYear` với content query.
-6. Tạo `Slice<Person>` bằng cách truy vấn `pageSize + 1` hàng và tính `hasNext`.
-7. Tạo `Page<MovieSummary>` có một dòng cho mỗi phim; viết count query đếm số phim duy nhất.
-8. Viết query keyset theo `(name, personId)` và dùng node cuối trang trước làm cursor.
-9. So sánh thời gian offset ở trang đầu với một offset lớn trên dữ liệu đủ lớn.
-10. Chạy content query và count query trong `@Transactional(readOnly = true)`; giải thích giới hạn của `READ_COMMITTED` khi có ghi đồng thời.
-11. Dùng `StepVerifier` kiểm tra content, total, totalPages và trường hợp trang cuối rỗng.
-12. Dùng `EXPLAIN`/`PROFILE` để xem tác động của index và `ORDER BY` đối với truy vấn phân trang.
+1. Write Cypher to paginate `Person` using `SKIP` and `LIMIT`, sorted by `name` and `personId`.
+2. Write a service returning `Mono<Page<Person>>` using `ReactiveNeo4jOperations.findAll(...)` and `count(...)`.
+3. Create a graph where one person acted in three movies; compare `count(*)` with `count(DISTINCT p)`.
+4. Remove `WITH DISTINCT p` from the content query and observe a person appearing multiple times on the page.
+5. Write a count query with the same `m.released >= $fromYear` predicate as the content query.
+6. Build `Slice<Person>` by querying `pageSize + 1` rows and computing `hasNext`.
+7. Build `Page<MovieSummary>` with one row per movie; write a count query counting unique movies.
+8. Write a keyset query by `(name, personId)` and use the last node of the previous page as the cursor.
+9. Compare first-page offset latency against a large offset on a sufficiently large dataset.
+10. Run content and count queries inside `@Transactional(readOnly = true)`; explain the limitation of `READ_COMMITTED` under concurrent writes.
+11. Use `StepVerifier` to verify content, total, totalPages, and an empty last page.
+12. Use `EXPLAIN`/`PROFILE` to inspect the impact of indexes and `ORDER BY` on pagination queries.
 
-Khi hoàn thành, bạn cần biết cách giữ content ở dạng reactive, viết Cypher phân trang tường minh và ghép một phép đếm riêng chỉ khi cần metadata tổng số. Điều quan trọng nhất là count query phải đếm đúng tập entity hoặc nhóm logic mà trang đại diện, còn query content phải loại bản sao graph trước khi áp dụng offset và limit.
+Upon completion, you should know how to keep content reactive, write explicit pagination Cypher, and attach a separate count query only when total metadata is required. Most importantly, the count query must count the exact logical entity set or group set represented by the page, while the content query must deduplicate graph rows before applying offset and limit.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — ReactiveNeo4jOperations API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/ReactiveNeo4jOperations.html)
 - [Spring Data Neo4j — ReactiveNeo4jTemplate API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/ReactiveNeo4jTemplate.html)

@@ -1,28 +1,28 @@
-# Auto-configuration của Spring Boot cho driver và Spring Data Neo4j
+# Spring Boot Auto-Configuration for the Driver and Spring Data Neo4j
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Spring Boot auto-configuration chuẩn bị các thành phần cần thiết để ứng dụng kết nối Neo4j.
-- Cấu hình Neo4j Java Driver bằng các thuộc tính **spring.neo4j.\***.
-- Hiểu vai trò của **Driver**, **Neo4jClient**, **Neo4jTemplate**, mapping context, repository và transaction manager.
-- Biết khi nào nên dùng cấu hình mặc định và khi nào cần khai báo bean tùy chỉnh.
-- Chẩn đoán các lỗi cấu hình thường gặp và kiểm tra ứng dụng sau khi khởi động.
+- Explain how Spring Boot auto-configuration prepares the components needed for an application to connect to Neo4j.
+- Configure the Neo4j Java Driver using **spring.neo4j.\*** properties.
+- Understand the roles of **Driver**, **Neo4jClient**, **Neo4jTemplate**, the mapping context, repositories, and the transaction manager.
+- Know when to use the default configuration and when to declare custom beans.
+- Diagnose common configuration errors and verify the application after startup.
 
-## 1. Vì sao cần auto-configuration?
+## 1. Why Is Auto-Configuration Needed?
 
-Một ứng dụng Spring Data Neo4j cần nhiều thành phần phối hợp để chuyển lời gọi Java thành thao tác trên Neo4j. Ở mức cơ bản, ứng dụng cần:
+A Spring Data Neo4j application needs multiple components working together to translate Java calls into operations on Neo4j. At a basic level, the application needs:
 
-- Neo4j Java Driver để mở kết nối và gửi lệnh đến máy chủ Neo4j.
-- Thành phần truy cập dữ liệu như Neo4jClient hoặc Neo4jTemplate.
-- Mapping context và converter để chuyển đổi giữa node/relationship với domain object.
-- Hạ tầng repository để cung cấp các phương thức lưu, tìm và truy vấn entity.
-- Transaction manager để Spring quản lý ranh giới giao dịch.
+- The Neo4j Java Driver to open connections and send commands to the Neo4j server.
+- Data access components such as Neo4jClient or Neo4jTemplate.
+- A mapping context and converters to convert between nodes/relationships and domain objects.
+- Repository infrastructure to provide methods for saving, finding, and querying entities.
+- A transaction manager so Spring can manage transaction boundaries.
 
-Nếu tự tạo từng bean trong mọi ứng dụng, cấu hình sẽ dài và dễ không đồng nhất. Spring Boot auto-configuration dựa trên dependency có trong classpath, cấu hình ứng dụng và các bean đã được khai báo để thiết lập các thành phần phù hợp.
+Manually creating every bean in every application makes configuration verbose and prone to inconsistency. Spring Boot auto-configuration inspects dependencies on the classpath, application properties, and already-declared beans to set up the appropriate components.
 
-Với ứng dụng dùng Spring Boot, dependency khởi đầu thường là:
+For an application using Spring Boot, the starter dependency is typically:
 
 ~~~gradle
 dependencies {
@@ -30,7 +30,7 @@ dependencies {
 }
 ~~~
 
-Hoặc Maven:
+Or Maven:
 
 ~~~xml
 <dependency>
@@ -39,11 +39,11 @@ Hoặc Maven:
 </dependency>
 ~~~
 
-Nên dùng dependency management của Spring Boot để chọn phiên bản tương thích cho Spring Data Neo4j và Neo4j Java Driver. Tránh tự nâng riêng driver hoặc Spring Data Neo4j lên một phiên bản không tương thích với phiên bản Boot đang sử dụng.
+You should rely on Spring Boot's dependency management to select compatible versions for Spring Data Neo4j and the Neo4j Java Driver. Avoid upgrading the driver or Spring Data Neo4j independently to a version that is incompatible with the Boot version in use.
 
-## 2. Kiến trúc các thành phần được cấu hình
+## 2. Architecture of Auto-Configured Components
 
-Luồng tổng quát khi ứng dụng khởi động có thể hình dung như sau:
+The high-level flow when the application starts can be visualized as follows:
 
 ~~~text
 Spring Boot application
@@ -74,25 +74,25 @@ Neo4j Java Driver
              Neo4j database
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has its own responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Driver** | Quản lý kết nối, session và việc gửi lệnh đến Neo4j |
-| **Neo4jClient** | Cung cấp API truy vấn mức thấp hơn, hỗ trợ chạy Cypher và ánh xạ kết quả |
-| **Neo4jTemplate** | Cung cấp thao tác hướng entity và hỗ trợ các tác vụ persistence |
-| Mapping context | Giữ metadata về domain class, node label, ID và property |
-| Entity converter | Chuyển đổi dữ liệu đồ thị thành đối tượng Java và ngược lại |
-| Repository | Cung cấp các thao tác CRUD, truy vấn dẫn xuất và truy vấn khai báo |
-| Transaction manager | Kết hợp giao dịch Neo4j với cơ chế transaction của Spring |
+| **Driver** | Manages connections, sessions, and sending commands to Neo4j |
+| **Neo4jClient** | Provides a lower-level query API, supporting Cypher execution and result mapping |
+| **Neo4jTemplate** | Provides entity-oriented operations and supports persistence tasks |
+| Mapping context | Holds metadata about domain classes, node labels, IDs, and properties |
+| Entity converter | Converts graph data into Java objects and vice versa |
+| Repository | Provides CRUD operations, derived queries, and declarative queries |
+| Transaction manager | Integrates Neo4j transactions with Spring's transaction mechanism |
 
-Đây là sơ đồ khái niệm. Chi tiết bean và cách khởi tạo có thể thay đổi theo phiên bản Spring Boot và Spring Data Neo4j, nhưng vai trò của các thành phần vẫn là nền tảng để đọc và chẩn đoán cấu hình.
+This is a conceptual diagram. Bean details and initialization mechanics can vary across Spring Boot and Spring Data Neo4j versions, but the roles of these components remain the foundation for reading and diagnosing configuration.
 
-## 3. Cấu hình kết nối bằng application.yml
+## 3. Configuring Connections with application.yml
 
-Trong cấu hình mặc định, Spring Boot đọc các thuộc tính dưới namespace **spring.neo4j** để tạo và cấu hình Neo4j Driver.
+By default, Spring Boot reads properties under the **spring.neo4j** namespace to create and configure the Neo4j Driver.
 
-Ví dụ môi trường phát triển chạy Neo4j ở máy cục bộ:
+Example for a development environment running Neo4j locally:
 
 ~~~yaml
 spring:
@@ -103,18 +103,18 @@ spring:
     database: neo4j
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **spring.neo4j.uri**: địa chỉ kết nối đến Neo4j. Cổng Bolt mặc định thường là **7687**.
-- **spring.neo4j.authentication.username**: tài khoản dùng để xác thực.
-- **spring.neo4j.authentication.password**: mật khẩu tương ứng, có thể được cấp qua biến môi trường.
-- **spring.neo4j.database**: database đích khi máy chủ hỗ trợ nhiều database và ứng dụng cần chọn một database cụ thể.
+- **spring.neo4j.uri**: the connection address for Neo4j. The default Bolt port is usually **7687**.
+- **spring.neo4j.authentication.username**: the account used for authentication.
+- **spring.neo4j.authentication.password**: the corresponding password, which can be supplied via an environment variable.
+- **spring.neo4j.database**: the target database when the server supports multiple databases and the application needs to select a specific one.
 
-Một URI thường gặp là **bolt://localhost:7687** khi kết nối trực tiếp đến một máy chủ. Với môi trường cần routing, chẳng hạn cluster, URI dạng **neo4j://** có thể được sử dụng để driver áp dụng cơ chế routing phù hợp. Hãy chọn scheme và cấu hình bảo mật theo cách triển khai Neo4j thực tế.
+A common URI is **bolt://localhost:7687** when connecting directly to a single server. For environments requiring routing, such as a cluster, a **neo4j://** URI can be used so the driver applies the appropriate routing mechanism. Choose the scheme and security configuration according to your actual Neo4j deployment.
 
-Không nên ghi mật khẩu thật vào file cấu hình được commit lên Git. Spring Boot có thể đọc mật khẩu từ biến môi trường **SPRING_NEO4J_AUTHENTICATION_PASSWORD**; cùng cách đó, URI, username và database cũng có thể được cấp qua môi trường triển khai.
+You should not put real passwords into configuration files committed to Git. Spring Boot can read the password from the **SPRING_NEO4J_AUTHENTICATION_PASSWORD** environment variable; in the same way, the URI, username, and database can also be provided through the deployment environment.
 
-Các biến môi trường thường dùng:
+Commonly used environment variables:
 
 ~~~text
 SPRING_NEO4J_URI=neo4j://localhost:7687
@@ -123,33 +123,33 @@ SPRING_NEO4J_AUTHENTICATION_PASSWORD=<secret>
 SPRING_NEO4J_DATABASE=neo4j
 ~~~
 
-Cách này phù hợp với container, máy chủ triển khai và pipeline CI/CD vì thông tin nhạy cảm được quản lý bên ngoài source code.
+This approach works well with containers, deployment servers, and CI/CD pipelines because sensitive information is managed outside the source code.
 
-## 4. Những gì Spring Boot thiết lập từ cấu hình
+## 4. What Spring Boot Sets Up from Configuration
 
-Khi starter có mặt trên classpath và ứng dụng không cung cấp bean thay thế, auto-configuration có thể chuẩn bị các thành phần chính.
+When the starter is present on the classpath and the application does not provide replacement beans, auto-configuration prepares the core components.
 
 ### Neo4j Driver
 
-Driver là điểm kết nối nền tảng. Nó quản lý connection pool và tạo session để thực thi truy vấn. Ứng dụng thông thường nên dùng một Driver được quản lý như bean dùng chung, thay vì tự tạo một driver mới cho mỗi request.
+The Driver is the foundational connection point. It manages the connection pool and creates sessions to execute queries. A typical application should use a single shared Driver managed as a bean, rather than creating a new driver per request.
 
-Các thuộc tính kết nối được đọc từ **spring.neo4j.\***. Driver cần URI, thông tin xác thực và các tùy chọn phù hợp với môi trường. Nếu kết nối thất bại, những lỗi như URI sai, máy chủ chưa chạy, cổng bị chặn hoặc credential không hợp lệ thường xuất hiện ở giai đoạn này.
+Connection properties are read from **spring.neo4j.\***. The Driver requires a URI, authentication credentials, and options appropriate for the environment. If connection fails, errors such as an invalid URI, a stopped server, a blocked port, or invalid credentials typically surface at this stage.
 
-### Neo4jClient và Neo4jTemplate
+### Neo4jClient and Neo4jTemplate
 
-Từ Driver, hạ tầng SDN cung cấp các API để thao tác dữ liệu.
+Built on top of the Driver, the SDN infrastructure provides APIs for data access.
 
-- Dùng **Neo4jClient** khi cần kiểm soát truy vấn Cypher và xử lý kết quả theo dạng record hoặc projection.
-- Dùng **Neo4jTemplate** khi muốn làm việc ở mức entity và các thao tác persistence của Spring Data Neo4j.
-- Dùng repository khi thao tác phù hợp với phương thức CRUD, truy vấn dẫn xuất hoặc một truy vấn Cypher khai báo.
+- Use **Neo4jClient** when you need fine-grained control over Cypher queries and want to handle results as records or projections.
+- Use **Neo4jTemplate** when you want to work at the entity level and use Spring Data Neo4j persistence operations.
+- Use repositories when operations fit CRUD methods, derived queries, or declarative Cypher queries.
 
-Không phải ứng dụng nào cũng cần inject cả ba thành phần. Hãy chọn API theo độ phức tạp của thao tác và mức kiểm soát cần thiết.
+Not every application needs to inject all three components. Choose the API based on operation complexity and the level of control required.
 
-### Mapping context và converter
+### Mapping Context and Converters
 
-SDN cần biết lớp Java nào tương ứng với node nào. Mapping context quản lý metadata từ các domain type; converter sử dụng metadata đó khi chuyển đổi dữ liệu.
+SDN needs to know which Java class corresponds to which node. The mapping context manages metadata from domain types; converters use that metadata when transforming data.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Node("Person")
@@ -162,11 +162,11 @@ public class Person {
 }
 ~~~
 
-Khi repository lưu hoặc đọc Person, SDN dùng metadata để xác định nhãn Person, trường ID và property fullName. Annotation chỉ mô tả mapping; node được ghi xuống database khi ứng dụng thực hiện thao tác ghi.
+When a repository saves or reads a Person, SDN uses metadata to identify the Person label, the ID field, and the fullName property. Annotations only describe the mapping; nodes are written to the database when the application performs write operations.
 
-### Repository infrastructure
+### Repository Infrastructure
 
-Repository được xây dựng từ domain type và ID type:
+A repository is built from a domain type and an ID type:
 
 ~~~java
 public interface PersonRepository
@@ -176,9 +176,9 @@ public interface PersonRepository
 }
 ~~~
 
-Trong ứng dụng Spring Boot thông thường, repository được phát hiện dựa trên package scanning của ứng dụng. Nếu interface nằm dưới package gốc của lớp **@SpringBootApplication**, cấu hình mặc định thường đã đủ.
+In a typical Spring Boot application, repositories are discovered through application package scanning. If the interface resides under the root package of the **@SpringBootApplication** class, the default configuration is usually sufficient.
 
-Nếu repository nằm ngoài phạm vi scan, có thể đặt lớp ứng dụng ở package gốc phù hợp hoặc cấu hình phạm vi repository rõ ràng bằng **@EnableNeo4jRepositories**:
+If repositories live outside the scan scope, you can place the application class in an appropriate root package or explicitly configure the repository scan scope with **@EnableNeo4jRepositories**:
 
 ~~~java
 @Configuration
@@ -189,11 +189,11 @@ public class Neo4jRepositoryConfiguration {
 }
 ~~~
 
-Chỉ cần khai báo rõ phạm vi khi cấu trúc package yêu cầu. Tránh thêm annotation cấu hình lặp lại nếu auto-configuration đã phát hiện repository đúng.
+Only declare explicit scan scopes when the package structure requires it. Avoid adding redundant configuration annotations if auto-configuration already discovers repositories properly.
 
-### Transaction manager
+### Transaction Manager
 
-Spring Data Neo4j tích hợp transaction của Spring với giao dịch Neo4j. Với cấu hình tiêu chuẩn, ứng dụng có thể đánh dấu nghiệp vụ bằng **@Transactional**:
+Spring Data Neo4j integrates Spring transactions with Neo4j transactions. With standard configuration, an application can mark business operations with **@Transactional**:
 
 ~~~java
 @Service
@@ -216,13 +216,13 @@ public class PersonService {
 }
 ~~~
 
-Ranh giới giao dịch nên đặt quanh nghiệp vụ gồm các thao tác cần cùng thành công hoặc rollback. Không cần mở transaction thủ công cho từng lệnh nếu Spring đã quản lý ranh giới phù hợp.
+Transaction boundaries should wrap business operations that need to succeed or roll back together. You do not need to open transactions manually for each command when Spring already manages the appropriate boundary.
 
-Lưu ý rằng **@Transactional** thường được thực thi thông qua proxy Spring. Gọi một phương thức transactional từ một phương thức khác trong cùng instance (self-invocation) có thể bỏ qua proxy và khiến transaction không được áp dụng như mong đợi. Hãy đặt nghiệp vụ transactional ở bean được gọi qua Spring proxy.
+Note that **@Transactional** is typically enforced through a Spring proxy. Calling a transactional method from another method on the same instance (self-invocation) can bypass the proxy and prevent the transaction from being applied as expected. Place transactional logic in beans invoked through a Spring proxy.
 
-## 5. Một ứng dụng Spring Boot tối thiểu
+## 5. A Minimal Spring Boot Application
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ~~~text
 com.example.films
@@ -235,7 +235,7 @@ com.example.films
         PersonService.java
 ~~~
 
-Lớp khởi động:
+Startup class:
 
 ~~~java
 @SpringBootApplication
@@ -259,7 +259,7 @@ public class Person {
     private String fullName;
 
     protected Person() {
-        // Constructor phục vụ cơ chế tạo entity của persistence framework.
+        // Constructor for the persistence framework's entity instantiation mechanism.
     }
 
     public Person(String personId, String fullName) {
@@ -313,13 +313,13 @@ public class PersonService {
 }
 ~~~
 
-Với dependency starter và cấu hình kết nối hợp lệ, Spring Boot có thể tạo các bean cần thiết để inject PersonRepository vào service. Không cần tự khởi tạo Driver, client, template hoặc transaction manager trong ví dụ tiêu chuẩn này.
+With the starter dependency and valid connection configuration, Spring Boot creates the required beans so `PersonRepository` can be injected into the service. There is no need to manually instantiate the Driver, client, template, or transaction manager in this standard example.
 
-## 6. Tách cấu hình theo môi trường
+## 6. Separating Configuration by Environment
 
-Thông tin kết nối ở máy phát triển thường khác môi trường kiểm thử và production. Spring Boot hỗ trợ profile để giữ cấu hình theo từng môi trường.
+Connection details on a development machine usually differ from test and production environments. Spring Boot supports profiles to keep configuration separated by environment.
 
-Ví dụ cấu hình mặc định không chứa mật khẩu:
+Example default configuration without a password:
 
 ~~~yaml
 # application.yml
@@ -333,7 +333,7 @@ spring:
     database: neo4j
 ~~~
 
-Khi chạy profile production, có thể cung cấp các biến môi trường tương ứng:
+When running the production profile, you can supply the corresponding environment variables:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=prod
@@ -343,21 +343,21 @@ SPRING_NEO4J_AUTHENTICATION_PASSWORD=<secret-from-secret-manager>
 SPRING_NEO4J_DATABASE=neo4j
 ~~~
 
-URI **neo4j+s://** yêu cầu kết nối bảo mật theo cơ chế TLS được driver hỗ trợ. Chứng chỉ và trust configuration cần phù hợp với môi trường máy chủ. Không nên tắt kiểm tra chứng chỉ để xử lý tạm thời lỗi kết nối production.
+A **neo4j+s://** URI requires a secure TLS connection as supported by the driver. Certificates and trust configuration must match the server environment. Do not disable certificate verification as a temporary workaround for production connection errors.
 
-Một số nguyên tắc cấu hình:
+Some configuration guidelines:
 
-- Mỗi môi trường dùng URI và credential riêng.
-- Lưu mật khẩu trong secret manager hoặc cơ chế quản lý secret của nền tảng triển khai.
-- Cấp quyền database tối thiểu cần thiết cho tài khoản ứng dụng.
-- Không bật log chứa credential hoặc dữ liệu nhạy cảm.
-- Kiểm tra kết nối từ chính môi trường chạy ứng dụng, vì hostname và network route trong container có thể khác máy phát triển.
+- Use a dedicated URI and credentials for each environment.
+- Store passwords in a secret manager or your deployment platform's secret management system.
+- Grant the application account only the minimum database privileges required.
+- Do not enable logs containing credentials or sensitive data.
+- Verify connectivity from the actual runtime environment, because hostnames and network routes inside containers may differ from your development machine.
 
-## 7. Khi nào cần tùy chỉnh bean Driver?
+## 7. When Do You Need to Customize the Driver Bean?
 
-Cấu hình thuộc tính là đủ cho phần lớn ứng dụng. Tuy nhiên, đôi khi cần cấu hình Driver bằng Java, chẳng hạn để thiết lập một tùy chọn đặc thù, cơ chế xác thực riêng hoặc trust strategy theo hạ tầng.
+Property-based configuration is sufficient for most applications. However, sometimes you need to configure the Driver in Java—for example, to set a specialized option, a custom authentication mechanism, or an infrastructure-specific trust strategy.
 
-Ví dụ khung cấu hình:
+Example configuration skeleton:
 
 ~~~java
 @Configuration
@@ -382,46 +382,46 @@ public class CustomNeo4jDriverConfiguration {
 }
 ~~~
 
-Ví dụ cần các import tương ứng từ Neo4j Driver và Spring, chẳng hạn Driver, GraphDatabase, AuthTokens, Configuration, Bean và Environment. Khi dùng trong dự án thật, hãy bổ sung các tùy chọn kết nối và trust phù hợp với môi trường. Driver là tài nguyên dài hạn và nên được Spring quản lý vòng đời. Không tạo driver mới trong mỗi lần gọi service hoặc request.
+This example requires the corresponding imports from the Neo4j Driver and Spring, such as Driver, GraphDatabase, AuthTokens, Configuration, Bean, and Environment. In a real project, add connection and trust options appropriate for your environment. The Driver is a long-lived resource whose lifecycle should be managed by Spring. Do not create a new driver on every service call or request.
 
-Auto-configuration của Spring Boot thường được thiết kế để lùi lại khi ứng dụng đã cung cấp bean tương ứng. Vì vậy, khi tự khai báo Driver, hãy kiểm tra các bean còn lại mà SDN cần vẫn được tạo từ Driver đó. Nếu tự thay thế thêm Neo4jClient, Neo4jTemplate hoặc transaction manager, bạn cũng phải bảo đảm chúng dùng cùng cấu hình và cùng nguồn kết nối mong muốn.
+Spring Boot auto-configuration is designed to back off when the application already supplies a corresponding bean. Therefore, when declaring a custom Driver, verify that the remaining beans SDN needs are still created from that Driver. If you also replace Neo4jClient, Neo4jTemplate, or the transaction manager, ensure they use the same configuration and desired connection source.
 
-Không nên tùy chỉnh bean chỉ để thay đổi URI, username hoặc password; các thuộc tính **spring.neo4j.\*** đã dành cho mục đích đó. Cấu hình Java nên dành cho nhu cầu mà property không diễn đạt được.
+Do not customize beans merely to change the URI, username, or password; the **spring.neo4j.\*** properties are built for that purpose. Java configuration should be reserved for requirements that properties cannot express.
 
-## 8. Kiểm tra auto-configuration khi ứng dụng khởi động
+## 8. Checking Auto-Configuration at Application Startup
 
-Nếu ứng dụng không khởi động được, nên phân loại lỗi theo từng lớp:
+If the application fails to start, classify the failure layer by layer:
 
-1. **Dependency:** starter có nằm trong runtime classpath không? Phiên bản Spring Boot và SDN có được quản lý đồng bộ không?
-2. **Property binding:** URI và thông tin xác thực có được nạp từ đúng file/profile/biến môi trường không?
-3. **Network và authentication:** ứng dụng có truy cập được hostname, cổng và database không? Tài khoản có đăng nhập được không?
-4. **Bean creation:** Driver, client, template hoặc transaction manager có bị thiếu hay bị khai báo trùng không?
-5. **Repository scanning:** repository có nằm trong phạm vi package scanning và domain type có mapping hợp lệ không?
-6. **Query và mapping:** Cypher có trả về hình dạng dữ liệu phù hợp với kiểu Java khai báo không?
+1. **Dependencies:** Is the starter on the runtime classpath? Are Spring Boot and SDN versions managed consistently?
+2. **Property binding:** Are the URI and authentication credentials loaded from the right file, profile, or environment variables?
+3. **Network and authentication:** Can the application reach the hostname, port, and database? Can the account log in?
+4. **Bean creation:** Are the Driver, client, template, or transaction manager missing or declared multiple times?
+5. **Repository scanning:** Are repositories within the package scanning scope, and do domain types have valid mappings?
+6. **Query and mapping:** Does Cypher return a data shape that matches the declared Java return type?
 
-Có thể bật log cấu hình của Spring Boot trong môi trường phát triển để xem auto-configuration nào được áp dụng hoặc bị bỏ qua. Với condition evaluation report, kiểm tra điều kiện classpath, property và bean hiện có để hiểu lý do một cấu hình không được tạo.
+You can enable Spring Boot configuration logging in development to see which auto-configurations were applied or skipped. Using the condition evaluation report, inspect classpath, property, and existing-bean conditions to understand why a configuration was not created.
 
-Không nên bật debug hoặc log chi tiết một cách tùy tiện trong production nếu log có thể chứa dữ liệu nhạy cảm. Hãy giới hạn phạm vi và thời gian bật chẩn đoán.
+Do not indiscriminately enable debug or verbose logging in production if logs might expose sensitive data. Limit the scope and duration of diagnostics.
 
-Một số lỗi phổ biến:
+Some common errors:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tạo được Driver | URI sai, thiếu cấu hình xác thực hoặc driver không có trong classpath | Kiểm tra starter, property và log khởi tạo |
-| Connection refused | Neo4j chưa chạy, sai cổng hoặc ứng dụng không truy cập được máy chủ | Kiểm tra trạng thái server, network và cổng |
-| Authentication failure | Username/password sai hoặc credential chưa được nạp | Kiểm tra biến môi trường và quyền tài khoản |
-| Không tìm thấy repository bean | Repository nằm ngoài phạm vi scan hoặc cấu hình repository không được kích hoạt | Kiểm tra package của application và repository |
-| No qualifying bean cho API SDN | Auto-configuration bị loại trừ hoặc bean cần thiết đã bị thay thế không đầy đủ | Kiểm tra condition report và các bean tùy chỉnh |
-| Truy vấn chạy nhưng không có kết quả | Sai database, nhãn, property hoặc dữ liệu chưa được tạo | Kiểm tra database đích và chạy Cypher trực tiếp |
-| Lỗi mapping khi đọc kết quả | Kiểu trả về không khớp dữ liệu Cypher trả về | Trả về node phù hợp, projection hoặc DTO tương ứng |
+| Cannot create Driver | Invalid URI, missing authentication config, or driver missing from classpath | Check starter, properties, and startup logs |
+| Connection refused | Neo4j is not running, wrong port, or server is unreachable | Check server status, network, and port |
+| Authentication failure | Incorrect username/password or credentials not loaded | Check environment variables and account permissions |
+| Repository bean not found | Repository is outside scan scope or repository configuration is not enabled | Check application and repository packages |
+| No qualifying bean for SDN API | Auto-configuration excluded or required bean was incompletely replaced | Check the condition report and custom beans |
+| Query runs but returns no results | Wrong database, label, property, or data has not been created | Verify target database and run Cypher directly |
+| Mapping error when reading results | Return type does not match the data returned by Cypher | Return matching nodes, a projection, or an appropriate DTO |
 
-## 9. Kiểm thử cấu hình Neo4j
+## 9. Testing Neo4j Configuration
 
-Kiểm thử cấu hình cần xác nhận cả Spring context và khả năng kết nối đến Neo4j.
+Configuration tests should verify both the Spring context and connectivity to Neo4j.
 
-Với kiểm thử tích hợp toàn ứng dụng, có thể dùng **@SpringBootTest** để khởi tạo context gần với cấu hình chạy thật. Với kiểm thử tập trung vào repository và mapping, Spring Data Neo4j cung cấp test slice **@DataNeo4jTest** ở các phiên bản tương ứng. Test slice chỉ nạp một phần context; nó vẫn cần một Neo4j server hoặc test database phù hợp để thực thi truy vấn.
+For full-application integration tests, you can use **@SpringBootTest** to initialize a context close to the real runtime configuration. For tests focused on repositories and mapping, Spring Data Neo4j provides the **@DataNeo4jTest** test slice in supported versions. A test slice loads only part of the context; it still requires a Neo4j server or compatible test database to execute queries.
 
-Ví dụ kiểm tra repository trong integration test:
+Example testing a repository in an integration test:
 
 ~~~java
 @DataNeo4jTest
@@ -444,27 +444,27 @@ class PersonRepositoryTest {
 }
 ~~~
 
-Ví dụ giả định entity có constructor và getter tương ứng như phần trước. Cấu hình test phải trỏ đến database thử nghiệm có thể truy cập; không dùng database production để chạy test ghi dữ liệu.
+This example assumes the entity has the corresponding constructor and getters shown earlier. Test configuration must point to an accessible test database; never use a production database to run write tests.
 
-Nếu dùng Testcontainers, có thể khởi chạy Neo4j riêng cho test và cung cấp URI/credential của container vào Spring context bằng cơ chế dynamic properties tương ứng với phiên bản Spring Boot và Testcontainers. Cách này giúp test độc lập với Neo4j đang cài trên máy cá nhân.
+If using Testcontainers, you can start a dedicated Neo4j container for tests and provide the container's URI and credentials to the Spring context via the dynamic properties mechanism supported by your Spring Boot and Testcontainers versions. This keeps tests independent of any locally installed Neo4j instance.
 
-## 10. Checklist cấu hình trước khi triển khai
+## 10. Pre-Deployment Configuration Checklist
 
-Trước khi đưa ứng dụng lên môi trường dùng chung, hãy xác nhận:
+Before deploying the application to a shared environment, verify:
 
-- Starter Spring Data Neo4j được khai báo và phiên bản tương thích với Spring Boot.
-- URI trỏ đúng máy chủ và database.
-- Credential được lấy từ nguồn secret an toàn.
-- Tài khoản có quyền vừa đủ cho thao tác của ứng dụng.
-- Repository nằm trong phạm vi scanning.
-- Entity có nhãn và định danh phù hợp.
-- Transaction manager và các thao tác transactional hoạt động theo ranh giới nghiệp vụ.
-- Kiểm thử tích hợp chạy trên database thử nghiệm.
-- Log không làm lộ mật khẩu, token hoặc dữ liệu nhạy cảm.
-- Pool và timeout được đánh giá theo tải thực tế thay vì giữ nguyên cấu hình phát triển một cách máy móc.
+- The Spring Data Neo4j starter is declared and its version is compatible with Spring Boot.
+- The URI points to the correct server and database.
+- Credentials are sourced from a secure secret store.
+- The account has just enough permissions for the application's operations.
+- Repositories are within the scanning scope.
+- Entities have appropriate labels and identifiers.
+- The transaction manager and transactional operations follow business boundaries.
+- Integration tests run against a test database.
+- Logs do not expose passwords, tokens, or sensitive data.
+- Pool and timeout settings are evaluated against real load instead of blindly keeping development defaults.
 
-## Kết luận
+## Conclusion
 
-Spring Boot auto-configuration giảm đáng kể công việc thiết lập Spring Data Neo4j. Với starter phù hợp và các thuộc tính **spring.neo4j.\***, ứng dụng có thể nhận được Driver, client/template, mapping infrastructure, repository và transaction integration mà không phải tự tạo từng bean.
+Spring Boot auto-configuration significantly reduces the effort required to set up Spring Data Neo4j. With the right starter and **spring.neo4j.\*** properties, an application receives the Driver, client/template, mapping infrastructure, repositories, and transaction integration without manually creating each bean.
 
-Hãy bắt đầu bằng cấu hình property và để Boot quản lý vòng đời các thành phần mặc định. Chỉ khai báo bean tùy chỉnh khi có yêu cầu kỹ thuật rõ ràng, đồng thời kiểm tra các thành phần SDN còn lại có dùng đúng Driver. Khi chẩn đoán sự cố, đi từ dependency và property đến kết nối, bean creation, repository scanning rồi mapping/query; cách phân lớp này giúp tìm nguyên nhân nhanh và giữ cấu hình nhất quán giữa các môi trường.
+Start with property configuration and let Boot manage the lifecycle of default components. Declare custom beans only when there is a clear technical requirement, and verify that the remaining SDN components use the right Driver. When troubleshooting, work layer by layer from dependencies and properties to connectivity, bean creation, repository scanning, and finally mapping/queries; this layered approach speeds up root-cause analysis and keeps configuration consistent across environments.

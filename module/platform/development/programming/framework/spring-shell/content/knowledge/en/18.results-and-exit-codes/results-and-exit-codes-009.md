@@ -1,47 +1,47 @@
-# Phân biệt lỗi không tìm thấy lệnh với lỗi trong phương thức xử lý
+# Distinguishing Command-Not-Found Errors from Handler-Method Errors
 
-Khi chạy một ứng dụng Spring Shell, cùng một dòng nhập sai có thể thất bại ở những giai đoạn khác nhau. Người dùng gõ sai tên command thì shell không tìm thấy command để gọi. Người dùng gõ đúng tên nhưng phương thức xử lý gặp lỗi thì command đã được tìm thấy và method đã bắt đầu chạy. Hai trường hợp có nguyên nhân, cơ chế xử lý và cách chẩn đoán khác nhau.
+When running a Spring Shell application, two invalid command lines can fail at completely different stages. If the user mistypes the command name, the shell cannot find a command to invoke. If the user types the right name but the handler method fails, the command was found and the method already started running. These two cases have different causes, handling mechanisms, and diagnostic approaches.
 
-Trong mô hình annotation legacy của Spring Shell 3.x, lỗi không tìm thấy command được biểu diễn bằng `CommandNotFound` và xử lý bởi `CommandNotFoundResultHandler`. Exception phát sinh trong command method đi qua cơ chế exception resolving và result handling. Hiểu rõ ranh giới này giúp chọn đúng nơi tùy biến thông báo, ánh xạ mã thoát và viết kiểm thử.
+In the legacy annotation model of Spring Shell 3.x, a command-not-found error is represented by `CommandNotFound` and handled by `CommandNotFoundResultHandler`. Exceptions thrown inside a command method go through exception resolving and result handling. Understanding this boundary helps you choose the right place to customize messages, map exit codes, and write tests.
 
-Bài học thuộc phạm vi SPRING_SHELL: xây dựng CLI với command, tham số, validation, trợ giúp, tự hoàn thành, kết quả và mã thoát. Nội dung tập trung vào Spring Shell 3.1.x, đồng thời nêu những thay đổi quan trọng trong Spring Shell 4.x để tránh trộn API giữa hai thế hệ.
+This lesson belongs to the SPRING_SHELL scope: building CLIs with commands, parameters, validation, help, completion, results, and exit codes. The content focuses on Spring Shell 3.1.x while highlighting key changes in Spring Shell 4.x to avoid mixing APIs across the two generations.
 
-## 1. Vòng đời xử lý một command
+## 1. Lifecycle of processing a command
 
-Trước khi phân loại lỗi, cần hiểu command đi qua những bước nào:
+Before classifying errors, it helps to understand which steps a command goes through:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập dòng lệnh"] --> B["Parser phân tích token và option"]
-    B --> C["Tìm CommandRegistration"]
-    C --> D{"Có command phù hợp?"}
-    D -- "Không" --> E["CommandNotFound"]
+    A["User enters command line"] --> B["Parser analyzes tokens and options"]
+    B --> C["Find CommandRegistration"]
+    C --> D{"Matching command?"}
+    D -- "No" --> E["CommandNotFound"]
     E --> F["CommandNotFoundResultHandler"]
-    D -- "Có" --> G{"Command khả dụng?"}
-    G -- "Không" --> H["CommandNotCurrentlyAvailable"]
-    G -- "Có" --> I["Resolve và convert tham số"]
-    I --> J{"Tham số hợp lệ?"}
-    J -- "Không" --> K["Parser / conversion / validation error"]
-    J -- "Có" --> L["Gọi command method"]
-    L --> M{"Method thành công?"}
-    M -- "Không" --> N["ExceptionResolver / ThrowableResultHandler"]
-    M -- "Có" --> O["ResultHandler xử lý kết quả"]
+    D -- "Yes" --> G{"Command available?"}
+    G -- "No" --> H["CommandNotCurrentlyAvailable"]
+    G -- "Yes" --> I["Resolve and convert parameters"]
+    I --> J{"Parameters valid?"}
+    J -- "No" --> K["Parser / conversion / validation error"]
+    J -- "Yes" --> L["Invoke command method"]
+    L --> M{"Method succeeded?"}
+    M -- "No" --> N["ExceptionResolver / ThrowableResultHandler"]
+    M -- "Yes" --> O["ResultHandler renders result"]
 ~~~
 
-Có thể chia thành bốn nhóm lỗi chính:
+Errors can be grouped into four main categories:
 
-1. **Không tìm thấy command:** shell không tìm được command registration tương ứng với tên người dùng nhập.
-2. **Không thể chuẩn bị tham số:** command tồn tại nhưng option, argument, kiểu dữ liệu hoặc validation không hợp lệ; method có thể chưa được gọi.
-3. **Command không khả dụng:** command tồn tại nhưng điều kiện trạng thái chưa cho phép thực thi.
-4. **Lỗi trong phương thức xử lý:** command đã được tìm thấy, tham số đã được chuẩn bị và method ném exception khi chạy nghiệp vụ.
+1. **Command not found:** the shell cannot find a command registration matching the name the user entered.
+2. **Unable to prepare parameters:** the command exists, but an option, argument, data type, or validation constraint is invalid; the method may not be invoked at all.
+3. **Command unavailable:** the command exists, but an application state condition does not allow execution yet.
+4. **Error inside the handler method:** the command was found, parameters were prepared, and the method throws an exception while running business logic.
 
-Đề bài tập trung vào nhóm 1 và nhóm 4. Hai nhóm còn lại được trình bày để người đọc không nhầm chúng với hai trường hợp đó.
+This lesson focuses on group 1 and group 4. The other two groups are covered so readers do not confuse them with those two cases.
 
-## 2. Lỗi không tìm thấy command là gì?
+## 2. What is a command-not-found error?
 
-Lỗi không tìm thấy command xảy ra khi Spring Shell không thể ánh xạ dòng nhập thành một command đã đăng ký. Command method không được gọi vì shell chưa tìm được target để thực thi.
+A command-not-found error occurs when Spring Shell cannot map the input line to any registered command. The command method is not invoked because the shell has not found a target to execute.
 
-Ví dụ ứng dụng có command:
+Suppose an application has the command:
 
 ~~~java
 @ShellComponent
@@ -54,48 +54,48 @@ public class ProjectCommands {
 }
 ~~~
 
-Người dùng nhập sai tên:
+The user enters a misspelled name:
 
 ~~~text
 shell:> projcet list
 No command found for 'projcet list'
 ~~~
 
-Tên `projcet list` không khớp command `project list`, vì vậy Spring Shell xử lý tình huống này như command không tồn tại.
+The name `projcet list` does not match the `project list` command, so Spring Shell treats this situation as a non-existent command.
 
-### 2.1. CommandNotFound trong Spring Shell 3.x
+### 2.1. CommandNotFound in Spring Shell 3.x
 
-Trong API Spring Shell 3.1.x, `org.springframework.shell.CommandNotFound` là một `RuntimeException` được tạo khi không có command nào ánh xạ được với input.
+In the Spring Shell 3.1.x API, `org.springframework.shell.CommandNotFound` is a `RuntimeException` created when no command maps to the input.
 
-Exception này lưu một số thông tin hữu ích:
+This exception stores several useful pieces of information:
 
-| Thông tin | Phương thức |
+| Information | Method |
 |---|---|
-| Các từ đã phân tích | `getWords()` |
-| Danh sách registration đã biết tại thời điểm tạo lỗi | `getRegistrations()` |
-| Dòng nhập thô của người dùng | `getText()` |
-| Thông báo lỗi | `getMessage()` |
+| Parsed words | `getWords()` |
+| Known registrations at the time of error creation | `getRegistrations()` |
+| Raw user input line | `getText()` |
+| Error message | `getMessage()` |
 
-Dù `CommandNotFound` kế thừa `RuntimeException`, không nên xem nó là exception do command method ném ra. Nó là tín hiệu của framework cho biết bước tìm command thất bại.
+Although `CommandNotFound` extends `RuntimeException`, do not treat it as an exception thrown by a command method. It is a framework signal indicating that command lookup failed.
 
-### 2.2. Result handler mặc định
+### 2.2. Default result handler
 
-Spring Shell 3.x đăng ký `CommandNotFoundResultHandler` để xử lý kết quả kiểu `CommandNotFound`. Thông báo mặc định có dạng:
+Spring Shell 3.x registers `CommandNotFoundResultHandler` to handle results of type `CommandNotFound`. The default message has the form:
 
 ~~~text
 shell:>missing
 No command found for 'missing'
 ~~~
 
-`CommandNotFoundResultHandler` là một `ResultHandler<CommandNotFound>`. Nó sử dụng `CommandNotFoundMessageProvider` để tạo thông báo hiển thị.
+`CommandNotFoundResultHandler` is a `ResultHandler<CommandNotFound>`. It uses `CommandNotFoundMessageProvider` to produce the displayed message.
 
-Cơ chế này tách việc tìm command khỏi việc định dạng thông báo. Vì vậy, khi muốn đổi câu thông báo “không tìm thấy command”, hãy tùy biến message provider tương ứng. Không dùng `@ExceptionResolver` của command method cho trường hợp này.
+This mechanism separates command lookup from message formatting. Therefore, when you want to change the "command not found" message, customize the corresponding message provider. Do not use a command method's `@ExceptionResolver` for this case.
 
-## 3. Lỗi trong phương thức xử lý là gì?
+## 3. What is an error inside the handler method?
 
-Lỗi trong phương thức xử lý xảy ra sau khi Spring Shell đã tìm thấy command và bắt đầu gọi method được đăng ký.
+An error inside the handler method occurs after Spring Shell has found the command and begun calling the registered method.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
@@ -112,38 +112,38 @@ public class ProjectCommands {
 }
 ~~~
 
-Người dùng nhập:
+The user enters:
 
 ~~~text
 shell:> project show --id 404
 ~~~
 
-Tên command hợp lệ, option `--id` cũng có thể chuyển thành `long`. Spring Shell gọi `show(404)`, sau đó method ném `IllegalStateException`.
+The command name is valid, and the `--id` option converts to `long` as well. Spring Shell calls `show(404)`, and then the method throws `IllegalStateException`.
 
-Đây là lỗi trong quá trình thực thi command. Nó không phải `CommandNotFound`, bởi command `project show` đã được tìm thấy.
+This is an error during command execution. It is not `CommandNotFound`, because the `project show` command was found.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Không tìm thấy bản ghi trong repository.
-- Dịch vụ bên ngoài không phản hồi.
-- Không thể đọc hoặc ghi file.
-- Dữ liệu nghiệp vụ vi phạm điều kiện.
-- Lỗi lập trình như `NullPointerException` hoặc `IllegalStateException`.
-- Một exception từ tầng service được ném lên hoặc bọc trong exception khác.
+- Record not found in the repository.
+- External service not responding.
+- Unable to read or write a file.
+- Business data violates a condition.
+- Programming errors such as `NullPointerException` or `IllegalStateException`.
+- An exception from the service layer propagated directly or wrapped in another exception.
 
-## 4. Phân biệt hai loại lỗi
+## 4. Distinguishing the two error types
 
-| Tiêu chí | Không tìm thấy command | Exception trong command method |
+| Criterion | Command not found | Exception in command method |
 |---|---|---|
-| Giai đoạn xảy ra | Tìm command registration | Sau khi gọi method |
-| Command có tồn tại không? | Không có registration khớp input | Có command registration |
-| Method xử lý có chạy không? | Không | Có |
-| Tín hiệu trong Spring Shell 3.x | `CommandNotFound` | Exception do method hoặc tầng nghiệp vụ ném ra |
-| Bộ xử lý mặc định | `CommandNotFoundResultHandler` | Exception resolver và `ThrowableResultHandler` |
-| Nơi tùy biến thông báo | `CommandNotFoundMessageProvider` | `@ExceptionResolver` hoặc `CommandExceptionResolver` |
-| Hướng điều tra | Tên command, alias, registration, component scan | Stack trace, cause, service, dữ liệu và nghiệp vụ |
+| Stage where it occurs | Looking up command registration | After invoking the method |
+| Does the command exist? | No registration matches the input | A command registration exists |
+| Does the handler method run? | No | Yes |
+| Signal in Spring Shell 3.x | `CommandNotFound` | Exception thrown by the method or business layer |
+| Default handler | `CommandNotFoundResultHandler` | Exception resolvers and `ThrowableResultHandler` |
+| Where to customize the message | `CommandNotFoundMessageProvider` | `@ExceptionResolver` or `CommandExceptionResolver` |
+| Investigation direction | Command name, alias, registration, component scan | Stack trace, cause, service, data, and business logic |
 
-Ví dụ đối chiếu:
+Side-by-side example:
 
 ~~~text
 shell:> project sho
@@ -153,17 +153,17 @@ shell:> project show --id 404
 Project 404 was not found
 ~~~
 
-Dòng đầu không khớp command đã đăng ký. Dòng thứ hai gọi được command và nhận thông báo lỗi nghiệp vụ do exception resolver xử lý.
+The first line matches no registered command. The second line successfully invokes the command and receives a business error message handled by an exception resolver.
 
-## 5. Những trường hợp gần giống nhưng không phải hai lỗi trên
+## 5. Similar cases that are neither of the two errors above
 
-Khi chẩn đoán, cần phân biệt thêm command unavailable và lỗi tham số.
+When diagnosing issues, also distinguish unavailable commands and parameter errors.
 
-### 5.1. Command tồn tại nhưng chưa khả dụng
+### 5.1. Command exists but is not currently available
 
-Spring Shell có thể đăng ký command nhưng tạm thời không cho phép gọi do trạng thái ứng dụng.
+Spring Shell can register a command yet temporarily disallow calling it based on application state.
 
-Ví dụ command `download` chỉ hoạt động sau khi kết nối:
+For example, a `download` command only works after connecting:
 
 ~~~java
 @ShellComponent
@@ -190,50 +190,50 @@ public class RemoteCommands {
 }
 ~~~
 
-Trước khi kết nối:
+Before connecting:
 
 ~~~text
 shell:> download
 Command 'download' exists but is not currently available because you are not connected.
 ~~~
 
-Command `download` vẫn tồn tại và được đăng ký. Nó chỉ chưa khả dụng. Spring Shell 3.x biểu diễn trường hợp này bằng `CommandNotCurrentlyAvailable`.
+The `download` command still exists and is registered. It is simply unavailable. Spring Shell 3.x represents this case with `CommandNotCurrentlyAvailable`.
 
-Không xử lý trường hợp này như command không tìm thấy hoặc lỗi nghiệp vụ trong method. Cần kiểm tra `Availability` và trạng thái ứng dụng.
+Do not treat this case as command-not-found or as a business error inside the method. Check `Availability` and application state.
 
-### 5.2. Command tồn tại nhưng option hoặc argument không hợp lệ
+### 5.2. Command exists but an option or argument is invalid
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:> project show --id abc
 ~~~
 
-Nếu tham số `id` có kiểu `long`, chuỗi `abc` không thể chuyển đổi thành số. Lỗi xảy ra trong quá trình parse hoặc resolve tham số, trước khi method được gọi.
+If the `id` parameter is of type `long`, the string `abc` cannot be converted to a number. The error occurs during parameter parsing or resolution, before the method is invoked.
 
-Tương tự, các tình huống sau không phải lỗi không tìm thấy command:
+Similarly, the following situations are not command-not-found errors:
 
-- Thiếu option bắt buộc.
-- Dùng option không được khai báo.
-- Không chuyển đổi được chuỗi sang kiểu Java.
-- Validation của tham số thất bại.
-- Số lượng argument không đúng arity.
+- Missing required option.
+- Using an undeclared option.
+- Unable to convert a string to a Java type.
+- Parameter validation failure.
+- Wrong number of arguments (arity mismatch).
 
-Spring Shell 3.x có resolver và result handler dành cho các lỗi parsing, conversion và validation. Không bắt những lỗi này bằng một `catch` trong command method vì method có thể chưa được gọi.
+Spring Shell 3.x has resolvers and result handlers dedicated to parsing, conversion, and validation errors. Do not try to catch these errors with a `catch` inside the command method, because the method may not have been invoked.
 
-Với lỗi Bean Validation của tham số, Spring Shell 3.x có `ParameterValidationExceptionResultHandler` để hiển thị lỗi validation trên terminal. Đây vẫn là lỗi ở bước chuẩn bị tham số, trước khi command method thực thi.
+For Bean Validation errors on parameters, Spring Shell 3.x has `ParameterValidationExceptionResultHandler` to display validation errors on the terminal. This is still a failure at the parameter-preparation step, before the command method executes.
 
-### 5.3. Lỗi khi khởi động ứng dụng
+### 5.3. Error during application startup
 
-Nếu Spring không tạo được bean chứa `@ShellComponent`, command có thể không được đăng ký. Người dùng nhập command đó sau khi ứng dụng khởi động có thể nhận lỗi không tìm thấy command.
+If Spring fails to create a bean containing `@ShellComponent`, its commands may not be registered. A user entering that command after the application starts may see a command-not-found error.
 
-Trong trường hợp này, nguyên nhân gốc nằm ở startup hoặc component scanning. Cần kiểm tra log khởi động, package scan, điều kiện auto-configuration và trạng thái bean.
+In that case, the root cause lies in startup or component scanning. Check startup logs, scanned packages, auto-configuration conditions, and bean status.
 
-## 6. Tùy biến thông báo command không tìm thấy
+## 6. Customizing the command-not-found message
 
-Trong Spring Shell 3.x, có thể đăng ký một bean `CommandNotFoundMessageProvider` để thay đổi thông báo mặc định.
+In Spring Shell 3.x, you can register a `CommandNotFoundMessageProvider` bean to change the default message.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -255,24 +255,24 @@ public class ShellErrorConfiguration {
 }
 ~~~
 
-Khi người dùng nhập một command không tồn tại, message provider nhận `ProviderContext` chứa thông tin về input và các command registration đã biết.
+When a user enters a non-existent command, the message provider receives a `ProviderContext` containing details about the input and known command registrations.
 
-Các thông tin có thể dùng trong context gồm:
+Information available in the context includes:
 
-- `commands()`: các từ command đã phân tích.
-- `error()`: lỗi tương ứng, thường là `CommandNotFound`.
-- `registrations()`: các registration được biết tại thời điểm xử lý.
-- `text()`: dòng nhập thô.
+- `commands()`: parsed command words.
+- `error()`: the corresponding error, typically `CommandNotFound`.
+- `registrations()`: registrations known at handling time.
+- `text()`: raw input line.
 
-Chỉ nên đưa thông tin hữu ích cho người dùng vào thông báo. Không cần in toàn bộ danh sách registration hoặc stack trace khi người dùng chỉ gõ sai tên command.
+Include only helpful information for the user in the message. There is no need to print the entire registration list or a stack trace when the user merely mistyped a command name.
 
-Việc tùy biến `CommandNotFoundMessageProvider` chỉ đổi thông báo của lỗi không tìm thấy command. Nó không bắt exception do command method ném ra và không thay thế `CommandExceptionResolver`.
+Customizing `CommandNotFoundMessageProvider` only changes the command-not-found error message. It does not catch exceptions thrown by command methods and does not replace `CommandExceptionResolver`.
 
-## 7. Xử lý exception từ command method bằng @ExceptionResolver
+## 7. Handling exceptions from command methods with @ExceptionResolver
 
-Với command được khai báo bằng `@ShellComponent` và `@ShellMethod`, Spring Shell 3.x cho phép khai báo method xử lý exception bằng `@ExceptionResolver`.
+For commands declared with `@ShellComponent` and `@ShellMethod`, Spring Shell 3.x lets you declare exception-handling methods with `@ExceptionResolver`.
 
-Ví dụ một exception nghiệp vụ:
+Example of a business exception:
 
 ~~~java
 public class ProjectNotFoundException extends RuntimeException {
@@ -290,7 +290,7 @@ public class ProjectNotFoundException extends RuntimeException {
 }
 ~~~
 
-Command ném exception khi không tìm thấy dự án:
+Command throwing an exception when the project is not found:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -315,7 +315,7 @@ public class ProjectCommands {
 }
 ~~~
 
-Thêm exception resolver trong cùng `@ShellComponent`:
+Add an exception resolver in the same `@ShellComponent`:
 
 ~~~java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -331,29 +331,29 @@ public CommandHandlingResult handleProjectNotFound(
 }
 ~~~
 
-Khi `show()` ném `ProjectNotFoundException`, resolver phù hợp có thể chuyển exception thành thông báo thân thiện và mã thoát `4` cho chế độ non-interactive.
+When `show()` throws `ProjectNotFoundException`, a matching resolver can turn the exception into a friendly message and exit code `4` for non-interactive mode.
 
-Điểm quan trọng:
+Key points:
 
-- Method resolver không phải command; không đánh dấu nó bằng `@ShellMethod`.
-- Tham số exception nên khai báo đúng kiểu cần xử lý.
-- `@ExceptionResolver` được dùng cho các method trong command component.
-- Nếu exception được bọc trong một exception khác, Spring Shell có thể dò theo cause chain.
-- Khi có nhiều resolver phù hợp, exception ở cấp gốc thường được ưu tiên hơn exception chỉ xuất hiện trong cause.
+- A resolver method is not a command; do not mark it with `@ShellMethod`.
+- Declare the exact exception parameter type to handle.
+- `@ExceptionResolver` applies to methods within the command component.
+- If an exception is wrapped inside another exception, Spring Shell can search along the cause chain.
+- When multiple resolvers match, a root-level match is normally prioritized over a match appearing only as a cause.
 
-Không nên dùng một resolver bắt mọi `Throwable` rồi trả về thông báo chung cho tất cả lỗi. Làm như vậy dễ che khuất lỗi lập trình và làm mất thông tin chẩn đoán.
+Avoid writing a resolver that catches every `Throwable` and returns a generic message for all errors. Doing so easily hides programming bugs and loses diagnostic details.
 
-## 8. Chọn kết quả và mã thoát trong @ExceptionResolver
+## 8. Choosing the result and exit code in @ExceptionResolver
 
-Trong Spring Shell 3.x, `@ExceptionResolver` hỗ trợ một số kiểu trả về:
+In Spring Shell 3.x, `@ExceptionResolver` supports several return types:
 
-| Kiểu trả về | Ý nghĩa |
+| Return type | Meaning |
 |---|---|
-| `String` | Chuỗi được hiển thị trên shell; mặc định mã thoát là `1` |
-| `CommandHandlingResult` | Cho phép trả thông báo và mã thoát cụ thể |
-| `void` | Resolver được xem là đã xử lý exception; mặc định mã thoát là `0` |
+| `String` | String displayed on the shell; default exit code is `1` |
+| `CommandHandlingResult` | Allows returning an explicit message and exit code |
+| `void` | Resolver is considered to have handled the exception; default exit code is `0` |
 
-Ví dụ trả về chuỗi với mã thoát riêng:
+Example returning a string with a custom exit code:
 
 ~~~java
 import org.springframework.shell.command.annotation.ExitCode;
@@ -366,7 +366,7 @@ public String handleProjectNotFound(ProjectNotFoundException exception) {
 }
 ~~~
 
-Hoặc trả về `CommandHandlingResult`:
+Or returning `CommandHandlingResult`:
 
 ~~~java
 @ExceptionResolver
@@ -379,20 +379,20 @@ public CommandHandlingResult handleProjectNotFound(
 }
 ~~~
 
-Cần đặc biệt chú ý trường hợp resolver trả về `void`: Spring Shell xem exception đã được xử lý và mặc định mã thoát là `0`. Nếu đây vẫn là một lỗi cần báo cho CI hoặc script, hãy chỉ định `@ExitCode` hoặc dùng `CommandHandlingResult` có mã thoát khác `0`.
+Pay special attention when a resolver returns `void`: Spring Shell considers the exception handled and defaults the exit code to `0`. If this is still an error that must be reported to CI or scripts, specify `@ExitCode` or use `CommandHandlingResult` with a non-zero exit code.
 
-`CommandHandlingResult.exitCode()` chỉ có ý nghĩa trong non-interactive mode. Trong REPL tương tác, shell tiếp tục hoạt động và người dùng có thể chạy command tiếp theo.
+`CommandHandlingResult.exitCode()` only matters in non-interactive mode. In the interactive REPL, the shell keeps running and the user can enter the next command.
 
-## 9. Dùng CommandExceptionResolver ở phạm vi ứng dụng hoặc command registration
+## 9. Using CommandExceptionResolver at application or command registration scope
 
-Ngoài `@ExceptionResolver`, Spring Shell 3.x có interface `CommandExceptionResolver` để xử lý exception trong quá trình command processing.
+In addition to `@ExceptionResolver`, Spring Shell 3.x provides the `CommandExceptionResolver` interface to handle exceptions during command processing.
 
-Resolver có thể được đăng ký:
+A resolver can be registered:
 
-- Toàn cục như một Spring bean.
-- Riêng cho một `CommandRegistration`.
+- Globally as a Spring bean.
+- Specifically for a `CommandRegistration`.
 
-Ví dụ resolver toàn cục:
+Example of a global resolver:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -412,14 +412,14 @@ public class CommandErrorConfiguration {
                         4);
             }
 
-            // Trả null để resolver tiếp theo hoặc xử lý mặc định tiếp tục.
+            // Return null so the next resolver or default handling continues.
             return null;
         };
     }
 }
 ~~~
 
-Khi chỉ một command cần resolver riêng, có thể gắn resolver vào `CommandRegistration`:
+When only one command needs a dedicated resolver, attach the resolver to `CommandRegistration`:
 
 ~~~java
 CommandExceptionResolver projectExceptionResolver = exception -> {
@@ -439,24 +439,24 @@ CommandRegistration.builder()
         .build();
 ~~~
 
-Resolver được khai báo cho command được xử lý trước resolver toàn cục. Cách này phù hợp khi quy tắc lỗi chỉ liên quan đến một command hoặc một nhóm command.
+A resolver declared on a command is evaluated before global resolvers. This fits when error rules apply only to a single command or command group.
 
-Không đăng ký đồng thời nhiều resolver có cùng phạm vi và cùng xử lý một exception nếu không cần thiết. Hãy xác định thứ tự ưu tiên rõ ràng để tránh một resolver tổng quát che mất resolver chuyên biệt.
+Avoid registering multiple resolvers at the same scope handling the same exception unless necessary. Define clear precedence so a broad resolver does not shadow a specialized resolver.
 
-## 10. Exception không được xử lý và ThrowableResultHandler
+## 10. Unhandled exceptions and ThrowableResultHandler
 
-Nếu exception không được resolver xử lý, nó tiếp tục đi qua `ResultHandlerService` và được một `ResultHandler` phù hợp hiển thị.
+If an exception is not handled by a resolver, it continues through `ResultHandlerService` and is rendered by a matching `ResultHandler`.
 
-Spring Shell 3.x có `ThrowableResultHandler` để xử lý đối tượng `Throwable`.
+Spring Shell 3.x has `ThrowableResultHandler` to handle `Throwable` objects.
 
-Theo Javadoc:
+According to its Javadoc:
 
-- Thông báo exception được hiển thị bằng màu đỏ.
-- Handler lưu exception gần nhất đã xử lý.
-- Trong interactive mode, người dùng có thể dùng command `stacktrace` để xem chi tiết.
-- Trong non-interactive mode, stack trace được in ra vì không còn phiên shell để chạy command xem chi tiết.
+- The exception message is displayed in red.
+- The handler stores the most recent exception it handled.
+- In interactive mode, users can run the `stacktrace` command to inspect details.
+- In non-interactive mode, the stack trace is printed because there is no shell session left to run an inspection command.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:> project show --id 404
@@ -468,36 +468,36 @@ java.lang.IllegalStateException: Project service is unavailable
     ...
 ~~~
 
-`stacktrace` là command tích hợp trong mô hình Spring Shell 3.x. Nó hiển thị stack trace của lỗi gần nhất, hữu ích khi thông báo ngắn chưa đủ để xác định nguyên nhân.
+`stacktrace` is a built-in command in the Spring Shell 3.x model. It displays the stack trace of the most recent error, which is helpful when a short message is not enough to identify the cause.
 
-Trong môi trường production, cần cân nhắc thông tin nào được phép hiển thị cho người dùng. Stack trace có thể chứa tên class, đường dẫn, thông tin kết nối hoặc chi tiết nội bộ. Có thể giữ thông báo ngắn cho người dùng và ghi chi tiết vào log được bảo vệ.
+In production environments, consider what information is safe to show users. Stack traces can contain class names, file paths, connection info, or internal details. You can keep user-facing messages brief and write details to protected logs.
 
-## 11. Mã thoát mặc định trong Spring Shell 3.x
+## 11. Default exit codes in Spring Shell 3.x
 
-Mã thoát có ý nghĩa rõ nhất khi command chạy ở non-interactive mode, vì tiến trình kết thúc và trả mã cho shell hệ điều hành hoặc CI runner.
+Exit codes are most meaningful when commands run in non-interactive mode, because the process exits and returns a code to the OS shell or CI runner.
 
-Theo tài liệu Spring Shell 3.1.6, mặc định:
+According to the Spring Shell 3.1.6 documentation, the defaults are:
 
-| Kết quả | Mã thoát |
+| Outcome | Exit code |
 |---|---:|
-| Lỗi khi parse option của command | `2` |
-| Lỗi tổng quát | `1` |
-| Không có lỗi | `0` |
+| Error when parsing command options | `2` |
+| General error | `1` |
+| No error | `0` |
 
-Tài liệu cũng cho phép cấu hình ánh xạ exception sang mã thoát cho từng `CommandRegistration`.
+The documentation also supports configuring exception-to-exit-code mappings per `CommandRegistration`.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Lỗi option parsing là lỗi trước khi method chạy.
-- Exception trong method là lỗi thực thi.
-- Command không tìm thấy được xử lý qua result handler chuyên biệt.
-- `CommandHandlingResult` cho phép resolver trả mã thoát cụ thể trong non-interactive mode.
+- Option parsing errors happen before the method runs.
+- Exceptions in the method are execution errors.
+- Command not found is handled through a specialized result handler.
+- `CommandHandlingResult` lets resolvers return explicit exit codes in non-interactive mode.
 
-Tài liệu mô tả rõ mã mặc định cho lỗi option parsing, lỗi tổng quát và thành công; không nên tự suy đoán một mã riêng cho `CommandNotFound` chỉ dựa vào nội dung thông báo. Hãy xác minh mã thoát của phiên bản và runner thực tế bằng process-level test.
+The documentation clearly describes default codes for option parsing errors, general errors, and success; do not guess a custom code for `CommandNotFound` solely from its message text. Verify exit codes for your actual version and runner with a process-level test.
 
-### 11.1. Ánh xạ exception của command registration
+### 11.1. Mapping exceptions on command registration
 
-Với command được đăng ký bằng builder, Spring Shell 3.x hỗ trợ ánh xạ exception sang mã thoát:
+For commands registered via builder, Spring Shell 3.x supports mapping exceptions to exit codes:
 
 ~~~java
 CommandRegistration.builder()
@@ -508,13 +508,13 @@ CommandRegistration.builder()
         .build();
 ~~~
 
-Có thể dùng mapping function để đọc mã từ exception hoặc xử lý nhiều kiểu exception. Tài liệu 3.1.6 ghi rõ cấu hình exit code theo cách này không được khai báo trực tiếp bằng annotation command.
+You can use a mapping function to read codes from exceptions or handle multiple exception types. The 3.1.6 documentation states that this style of exit code configuration is not declared directly via command annotations.
 
-Với command annotation, có thể dùng `@ExceptionResolver`, `@ExitCode` hoặc `CommandHandlingResult` để điều khiển cách xử lý exception.
+For annotated commands, use `@ExceptionResolver`, `@ExitCode`, or `CommandHandlingResult` to control exception handling.
 
-### 11.2. Kiểm tra mã thoát ở hệ điều hành
+### 11.2. Checking exit codes at the OS level
 
-Không chỉ kiểm tra thông báo trên terminal. Trong CI, hãy kiểm tra mã thoát thực tế của process.
+Do not check only terminal messages. In CI, check the actual process exit code.
 
 Bash:
 
@@ -530,22 +530,22 @@ java -jar customer-cli.jar project show --id 404
 $LASTEXITCODE
 ~~~
 
-Nếu test chỉ xác nhận màn hình có chuỗi “Project not found”, test đó chưa chứng minh process đã trả mã thoát như mong đợi.
+If a test only asserts that the screen contains "Project not found", it has not yet proven that the process returned the expected exit code.
 
-## 12. Không dùng exception để thay thế kết quả nghiệp vụ bình thường
+## 12. Do not use exceptions to replace normal business outcomes
 
-Không phải mọi kết quả “không có dữ liệu” đều cần ném exception.
+Not every "no data" outcome needs to throw an exception.
 
-Ví dụ:
+Examples:
 
-- Người dùng tìm một project không tồn tại: có thể là lỗi nghiệp vụ cần xử lý rõ.
-- Người dùng chạy `project list` nhưng chưa có project nào: có thể là kết quả hợp lệ, trả danh sách rỗng.
-- Người dùng nhập tên command sai: là lỗi resolve command của framework.
-- Người dùng truyền option không hợp lệ: là lỗi parse hoặc validation.
+- User looks up a non-existent project: may be a business error requiring explicit handling.
+- User runs `project list` when no projects exist yet: may be a valid result returning an empty list.
+- User types a wrong command name: a framework command-resolution error.
+- User passes an invalid option: a parse or validation error.
 
-Hãy quyết định dựa trên ý nghĩa nghiệp vụ. Exception nên đại diện cho tình huống không thể tiếp tục theo luồng bình thường hoặc một điều kiện lỗi mà caller cần xử lý.
+Decide based on business semantics. An exception should represent a situation where normal flow cannot continue or an error condition that the caller must handle.
 
-Ví dụ kết quả rỗng hợp lệ:
+Example of a valid empty result:
 
 ~~~java
 @ShellMethod("List projects.")
@@ -562,22 +562,22 @@ public String list() {
 }
 ~~~
 
-Nếu method trả chuỗi thông báo như trên, Spring Shell xem đó là kết quả command bình thường. Nó không tự tạo mã lỗi chỉ vì chuỗi có nội dung “No projects found”.
+If the method returns a message string like the one above, Spring Shell treats it as a normal command result. It does not generate an error code just because the string contains "No projects found".
 
-Nếu muốn CI coi một trường hợp là thất bại, hãy dùng exception hoặc cơ chế kết quả/mã thoát có chủ đích.
+If you want CI to treat a condition as a failure, throw an exception or use an intentional result/exit-code mechanism.
 
-## 13. Thiết kế exception để dễ chẩn đoán
+## 13. Designing exceptions for easy diagnostics
 
-Exception trong command method nên chứa đủ thông tin để xác định vấn đề, nhưng không tiết lộ dữ liệu nhạy cảm.
+Exceptions in command methods should carry enough context to diagnose the issue without exposing sensitive data.
 
-Một exception nghiệp vụ có thể có:
+A business exception can include:
 
-- Kiểu exception riêng, ví dụ `ProjectNotFoundException`.
-- Mã hoặc định danh tài nguyên liên quan.
-- Thông báo ngắn, rõ ràng.
-- `cause` gốc nếu exception được bọc từ tầng thấp hơn.
+- A dedicated exception type, such as `ProjectNotFoundException`.
+- The related resource ID or identifier.
+- A short, clear message.
+- The original `cause` if wrapped from a lower layer.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProjectImportException extends RuntimeException {
@@ -588,7 +588,7 @@ public class ProjectImportException extends RuntimeException {
 }
 ~~~
 
-Khi bọc exception:
+When wrapping an exception:
 
 ~~~java
 try {
@@ -601,60 +601,60 @@ catch (IOException exception) {
 }
 ~~~
 
-Giữ `cause` để stack trace vẫn cho biết lỗi gốc. Không tạo exception mới chỉ với thông báo mà bỏ mất cause nếu cần điều tra sự cố.
+Preserve `cause` so the stack trace still points to the root error. Never create a new exception with only a message and drop the cause when incident investigation will need it.
 
-Tránh:
+Avoid:
 
-- Bắt `Exception` rồi bỏ qua.
-- Bắt `Throwable` để che mọi lỗi.
-- Trả chuỗi lỗi như kết quả thành công mà không thiết lập exit status.
-- Ghi log cùng một exception ở nhiều tầng gây trùng stack trace.
-- Đưa mật khẩu, token hoặc thông tin cá nhân vào message.
-- Dùng `System.exit()` bên trong command method để ép tiến trình dừng.
+- Catching `Exception` and ignoring it.
+- Catching `Throwable` to hide every failure.
+- Returning an error string as a normal success result without setting exit status.
+- Logging the same exception at multiple layers, duplicating stack traces.
+- Putting passwords, tokens, or personal information into messages.
+- Calling `System.exit()` inside a command method to force the process to terminate.
 
-## 14. Quy trình chẩn đoán theo triệu chứng
+## 14. Symptom-based diagnostic workflow
 
-Khi người dùng báo một command không chạy, hãy đi theo thứ tự sau.
+When a user reports that a command does not run, follow this order.
 
-### Bước 1: Kiểm tra tên command
+### Step 1: Check the command name
 
-Xác minh tên và alias đã đăng ký. Dùng `help` để xem danh sách command:
+Verify registered names and aliases. Use `help` to list commands:
 
 ~~~text
 shell:> help
 ~~~
 
-Nếu shell trả `No command found`, kiểm tra tên command, alias và việc component có được scan hay không.
+If the shell returns `No command found`, check the command name, aliases, and whether the component was scanned.
 
-### Bước 2: Kiểm tra trạng thái khả dụng
+### Step 2: Check availability status
 
-Nếu command xuất hiện trong help nhưng không chạy, kiểm tra method availability hoặc trạng thái ứng dụng. Command unavailable có thể trả reason thay vì báo command không tồn tại.
+If the command appears in help yet does not run, check the availability method or application state. An unavailable command returns a reason rather than reporting that the command does not exist.
 
-### Bước 3: Kiểm tra option và argument
+### Step 3: Check options and arguments
 
-Xác minh tên option, giá trị bắt buộc, kiểu dữ liệu và validation. Nếu method không được gọi, có thể lỗi xảy ra trong parser hoặc parameter resolver.
+Verify option names, required values, data types, and validation rules. If the method is never invoked, the error likely occurred in the parser or parameter resolver.
 
-### Bước 4: Kiểm tra method có được gọi không
+### Step 4: Check whether the method was invoked
 
-Đặt breakpoint hoặc log ở đầu method. Nếu method đã chạy rồi mới lỗi, điều tra service, repository, file, mạng hoặc logic nghiệp vụ.
+Set a breakpoint or log at the start of the method. If the method ran before failing, investigate the service, repository, file system, network, or business logic.
 
-### Bước 5: Xem exception và cause
+### Step 5: Inspect the exception and cause
 
-Trong REPL, dùng `stacktrace` để xem lỗi gần nhất. Trong non-interactive mode, kiểm tra stack trace và log được ghi ra.
+In the REPL, use `stacktrace` to inspect the latest error. In non-interactive mode, inspect printed stack traces and logs.
 
-### Bước 6: Kiểm tra resolver
+### Step 6: Check resolvers
 
-Xác minh exception có khớp với `@ExceptionResolver` hoặc `CommandExceptionResolver` hay không. Nếu resolver trả `null`, exception tiếp tục qua chuỗi xử lý.
+Verify whether the exception matches an `@ExceptionResolver` or `CommandExceptionResolver`. If a resolver returns `null`, the exception continues through the handling chain.
 
-### Bước 7: Kiểm tra exit code
+### Step 7: Check exit codes
 
-Chạy command trong non-interactive mode và đọc `$?` hoặc `$LASTEXITCODE`. Xác minh mã thoát phù hợp với chính sách ứng dụng.
+Run the command in non-interactive mode and read `$?` or `$LASTEXITCODE`. Verify the exit code matches application policy.
 
-## 15. Kiểm thử lỗi không tìm thấy và lỗi trong method
+## 15. Testing command-not-found and handler-method errors
 
-Nên kiểm thử hai tình huống riêng biệt. Spring Shell 3.1.x cung cấp `spring-shell-test`, `@ShellTest` và `ShellTestClient` để mô phỏng shell.
+Test both scenarios separately. Spring Shell 3.1.x provides `spring-shell-test`, `@ShellTest`, and `ShellTestClient` to simulate the shell.
 
-Ví dụ kiểm thử interactive:
+Example interactive test:
 
 ~~~java
 @ShellTest
@@ -700,49 +700,49 @@ class ProjectCommandErrorTests {
 }
 ~~~
 
-Trong test thứ nhất, command không tồn tại và method không được gọi. Trong test thứ hai, command đã được resolve và exception resolver chuyển exception nghiệp vụ thành thông báo.
+In the first test, the command does not exist and the method is not invoked. In the second test, the command was resolved and the exception resolver converted the business exception into a message.
 
-Nên bổ sung các test khác:
+Add further test cases:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Command typo | Hiển thị thông báo command không tìm thấy |
-| Alias hợp lệ | Alias được resolve như command |
-| Command unavailable | Hiển thị reason từ availability |
-| Option không hợp lệ | Method chưa chạy và parser báo lỗi |
-| Validation thất bại | Hiển thị thông tin validation |
-| Method ném exception | Throwable handler hoặc exception resolver xử lý |
-| Exception được resolver bắt | Thông báo và mã thoát đúng |
-| Exception không được resolver bắt | Stack trace hoặc thông báo mặc định đúng |
-| Non-interactive command lỗi | Process trả exit code đúng |
-| Interactive command lỗi | Shell vẫn có thể nhận command tiếp theo |
+| Command typo | Command-not-found message is shown |
+| Valid alias | Alias resolves just like the command |
+| Unavailable command | Reason from availability is shown |
+| Invalid option | Method has not run and parser reports an error |
+| Validation failure | Validation details are shown |
+| Method throws exception | Throwable handler or exception resolver handles it |
+| Exception caught by resolver | Message and exit code are correct |
+| Exception not caught by resolver | Stack trace or default message is correct |
+| Non-interactive command fails | Process returns the expected exit code |
+| Interactive command fails | Shell can still accept the next command |
 
-Test terminal mô phỏng kiểm tra nội dung hiển thị. Để xác minh exit code của JVM, cần chạy tiến trình non-interactive và đọc mã thoát từ hệ điều hành hoặc viết process-level integration test.
+Simulated terminal tests verify displayed content. To verify the JVM exit code, run a non-interactive process and read the OS exit code or write a process-level integration test.
 
-## 16. Khác biệt trong Spring Shell 4.x
+## 16. Differences in Spring Shell 4.x
 
-Spring Shell 4.x thay đổi API exception handling cùng với command programming model.
+Spring Shell 4.x changes the exception-handling API alongside the command programming model.
 
 | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|
-| `CommandNotFound` trong mô hình legacy | `CommandNotFoundException` trong `CommandExecutor` của command model mới |
+| `CommandNotFound` in the legacy model | `CommandNotFoundException` in `CommandExecutor` of the new command model |
 | `CommandExceptionResolver` | `ExitStatusExceptionMapper` |
 | `CommandHandlingResult` | `ExitStatus` |
-| `@ExceptionResolver` cho component method | `@Command(exitStatusExceptionMapper = "...")` hoặc cấu hình trên builder |
-| `CommandNotFoundMessageProvider` | Hook tùy biến này đã bị loại bỏ trong redesign 4.0 |
+| `@ExceptionResolver` for component methods | `@Command(exitStatusExceptionMapper = "...")` or builder configuration |
+| `CommandNotFoundMessageProvider` | This customization hook was removed in the 4.0 redesign |
 
-Trong API command mới của Spring Shell 4.0.x, `CommandExecutor.execute()` có thể ném:
+In Spring Shell 4.0.x's new command API, `CommandExecutor.execute()` can throw:
 
-- `CommandNotFoundException` nếu command không tìm thấy.
-- `CommandExecutionException` nếu có lỗi trong quá trình thực thi command.
+- `CommandNotFoundException` if the command is not found.
+- `CommandExecutionException` if an error occurs while executing the command.
 
-`CommandExecutionException` có constructor nhận message, cause và từ 4.0.2 có thể nhận exit code trực tiếp.
+`CommandExecutionException` has constructors taking a message, cause, and from 4.0.2 onward can accept an exit code directly.
 
-Spring Shell 4.x dùng `ExitStatusExceptionMapper` để ánh xạ exception thành `ExitStatus`. `ExitStatus` mô tả mã và trạng thái của command; nó không tự động đồng nghĩa với mã thoát của JVM process.
+Spring Shell 4.x uses `ExitStatusExceptionMapper` to map exceptions to `ExitStatus`. `ExitStatus` describes the command's code and status; it does not automatically equal the JVM process exit code.
 
-Đặc biệt, migration guide ghi nhận `CommandNotFoundMessageProvider` và `CommandNotFoundResultHandler` của mô hình 3.x đã bị loại bỏ trong redesign 4.0. Vì vậy, không sao chép cấu hình custom message provider của 3.x sang 4.x.
+In particular, the migration guide notes that 3.x's `CommandNotFoundMessageProvider` and `CommandNotFoundResultHandler` were removed in the 4.0 redesign. Therefore, do not copy 3.x custom message provider configurations directly to 4.x.
 
-Ví dụ khai báo mapper cho command annotation mới:
+Example declaring a mapper for the new annotation command:
 
 ~~~java
 @Command(
@@ -764,46 +764,46 @@ ExitStatusExceptionMapper projectExitStatusMapper() {
 }
 ~~~
 
-Đây là API của mô hình annotation mới trong Spring Shell 4.x. Không dùng nguyên ví dụ này cho ứng dụng 3.x đang dùng `@ShellComponent` và `@ShellMethod`.
+This is the API of the new annotation model in Spring Shell 4.x. Do not copy this example verbatim into a 3.x application using `@ShellComponent` and `@ShellMethod`.
 
-## 17. Những lỗi thường gặp
+## 17. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Tên command sai nhưng resolver nghiệp vụ không chạy | `CommandNotFound` xảy ra trước khi method được gọi | Dùng `CommandNotFoundMessageProvider` trong 3.x |
-| Command tồn tại nhưng method không được gọi | Lỗi option parsing, conversion hoặc validation | Kiểm tra parser và parameter resolver |
-| Command không chạy vì trạng thái | Availability trả unavailable | Kiểm tra method availability và state |
-| Method ném exception nhưng thông báo quá chung | Chưa có resolver chuyên biệt | Tạo exception type và `@ExceptionResolver` |
-| Resolver không bắt được exception | Kiểu exception không khớp hoặc exception nằm trong cause | Kiểm tra root/cause và kiểu tham số resolver |
-| Resolver trả `null` | Resolver chủ động nhường xử lý cho resolver tiếp theo | Kiểm tra thứ tự resolver và xử lý mặc định |
-| Exception được xử lý nhưng exit code bằng 0 | Resolver trả `void` hoặc không chỉ định mã thoát | Trả `CommandHandlingResult` hoặc dùng `@ExitCode` |
-| CI nhận mã thoát không như mong đợi | Chỉ kiểm tra nội dung terminal, chưa kiểm tra process status | Chạy non-interactive process-level test |
-| Dùng `@ExceptionResolver` cho command not found | Sai giai đoạn xử lý | Tùy biến result handler/provider riêng |
-| Dùng API 3.x trong Spring Shell 4 | API exception handling đã thay đổi | Dùng `ExitStatusExceptionMapper` và API mới |
+| Wrong command name, yet business resolver does not run | `CommandNotFound` happens before the method is called | Use `CommandNotFoundMessageProvider` in 3.x |
+| Command exists, yet method is not called | Option parsing, conversion, or validation error | Check the parser and parameter resolvers |
+| Command does not run due to state | Availability returned unavailable | Check the availability method and state |
+| Method throws exception, yet message is too generic | No dedicated resolver | Create an exception type and `@ExceptionResolver` |
+| Resolver fails to catch the exception | Exception type mismatch or exception is inside a cause | Check root/cause and resolver parameter type |
+| Resolver returns `null` | Resolver intentionally delegates to the next resolver | Check resolver ordering and default handling |
+| Exception handled, yet exit code is 0 | Resolver returns `void` or omits an exit code | Return `CommandHandlingResult` or use `@ExitCode` |
+| CI receives an unexpected exit code | Only tested terminal output, not process status | Run a non-interactive process-level test |
+| Using `@ExceptionResolver` for command not found | Wrong handling stage | Customize the dedicated result handler/provider |
+| Using 3.x APIs in Spring Shell 4 | Exception handling API changed | Use `ExitStatusExceptionMapper` and the new API |
 
-## 18. Bài thực hành: phân loại và xử lý lỗi project
+## 18. Hands-on exercise: classifying and handling project errors
 
-Tạo ứng dụng Spring Shell có command:
+Create a Spring Shell application with commands:
 
 ~~~text
 project list
 project show --id <id>
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Đăng ký hai command bằng `@ShellMethod`.
-2. Nhập sai tên command và quan sát `CommandNotFound`.
-3. Tạo `ProjectNotFoundException` khi ID không tồn tại.
-4. Tạo `@ExceptionResolver` xử lý `ProjectNotFoundException`.
-5. Trả thông báo thân thiện cùng mã thoát `4`.
-6. Thử nhập ID không phải số để quan sát lỗi chuyển đổi trước khi method chạy.
-7. Tạo một command unavailable bằng `Availability`.
-8. Viết test riêng cho command not found, method exception, parse error và unavailable.
-9. Chạy non-interactive command và kiểm tra exit code.
-10. Chạy interactive REPL, gây lỗi một lần rồi dùng `stacktrace`.
+1. Register both commands with `@ShellMethod`.
+2. Enter a wrong command name and observe `CommandNotFound`.
+3. Throw `ProjectNotFoundException` when the ID does not exist.
+4. Create an `@ExceptionResolver` handling `ProjectNotFoundException`.
+5. Return a friendly message along with exit code `4`.
+6. Try entering a non-numeric ID to observe the conversion error before the method runs.
+7. Create an unavailable command using `Availability`.
+8. Write separate tests for command not found, method exception, parse error, and unavailable.
+9. Run the command non-interactively and check the exit code.
+10. Run the interactive REPL, trigger an error once, and then run `stacktrace`.
 
-Kịch bản mong đợi:
+Expected scenario:
 
 ~~~text
 shell:> project sho
@@ -819,34 +819,34 @@ shell:> stacktrace
 ...
 ~~~
 
-Sau bài tập, giải thích tại sao ba dòng đầu thuộc ba giai đoạn khác nhau và tại sao không nên dùng một exception resolver duy nhất để xử lý tất cả.
+After the exercise, explain why the first three lines belong to three different stages and why a single exception resolver should not be used to handle all of them.
 
-## 19. Checklist triển khai
+## 19. Implementation checklist
 
-- [ ] Xác định command có registration hay không.
-- [ ] Phân biệt `CommandNotFound` với exception do command method ném ra.
-- [ ] Kiểm tra command unavailable trước khi điều tra logic method.
-- [ ] Kiểm tra parse, conversion và validation riêng với lỗi thực thi.
-- [ ] Dùng `CommandNotFoundMessageProvider` cho thông báo command không tìm thấy trong 3.x.
-- [ ] Dùng `@ExceptionResolver` hoặc `CommandExceptionResolver` cho exception từ command processing.
-- [ ] Giữ exception type riêng cho lỗi nghiệp vụ có thể dự đoán.
-- [ ] Giữ cause khi bọc exception.
-- [ ] Không bắt và nuốt lỗi lập trình.
-- [ ] Chỉ trả mã thoát khác 0 khi command thực sự thất bại.
-- [ ] Không để resolver `void` mặc định biến lỗi thành mã thoát 0 ngoài ý muốn.
-- [ ] Kiểm thử riêng command not found và method exception.
-- [ ] Kiểm tra exit code ở process-level trong non-interactive mode.
-- [ ] Dùng đúng API exception handling theo phiên bản Spring Shell.
+- [ ] Determine whether the command has a registration.
+- [ ] Distinguish `CommandNotFound` from exceptions thrown by a command method.
+- [ ] Check whether a command is unavailable before investigating method logic.
+- [ ] Test parsing, conversion, and validation separately from execution errors.
+- [ ] Use `CommandNotFoundMessageProvider` for command-not-found messages in 3.x.
+- [ ] Use `@ExceptionResolver` or `CommandExceptionResolver` for exceptions from command processing.
+- [ ] Keep dedicated exception types for predictable business errors.
+- [ ] Preserve `cause` when wrapping exceptions.
+- [ ] Never catch and swallow programming bugs.
+- [ ] Return a non-zero exit code only when the command actually fails.
+- [ ] Do not let a default `void` resolver accidentally turn an error into exit code 0.
+- [ ] Test command not found and method exceptions separately.
+- [ ] Check exit codes at the process level in non-interactive mode.
+- [ ] Use the exception-handling API matching your Spring Shell version.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Lỗi không tìm thấy command xảy ra khi Spring Shell không ánh xạ được input tới một command registration. Trong Spring Shell 3.x, framework tạo `CommandNotFound` và dùng `CommandNotFoundResultHandler` để hiển thị thông báo. Command method chưa được gọi trong tình huống này.
+A command-not-found error occurs when Spring Shell cannot map input to a command registration. In Spring Shell 3.x, the framework creates `CommandNotFound` and uses `CommandNotFoundResultHandler` to display a message. The command method is never invoked in this situation.
 
-Exception trong phương thức xử lý xảy ra sau khi command đã được tìm thấy và method bắt đầu chạy. Exception đi qua cơ chế `CommandExceptionResolver`, `@ExceptionResolver` và `ResultHandler`; nếu không được xử lý, `ThrowableResultHandler` hiển thị thông báo lỗi và cung cấp stack trace.
+An exception inside the handler method occurs after the command has been found and the method has started running. The exception flows through `CommandExceptionResolver`, `@ExceptionResolver`, and `ResultHandler`; if unhandled, `ThrowableResultHandler` displays an error message and provides a stack trace.
 
-Hãy xác định đúng giai đoạn xảy ra lỗi trước khi chọn cách xử lý. Việc tách riêng command not found, command unavailable, lỗi tham số và exception nghiệp vụ giúp thông báo chính xác, mã thoát đáng tin cậy và kiểm thử dễ hiểu hơn.
+Identify the exact stage where an error occurs before choosing how to handle it. Separating command-not-found, command-unavailable, parameter errors, and business exceptions keeps messages accurate, exit codes reliable, and tests easy to understand.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference: Exception Handling](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1.6 Reference: Command Not Found](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
@@ -863,4 +863,3 @@ Hãy xác định đúng giai đoạn xảy ra lỗi trước khi chọn cách x
 - [Spring Shell 4.0.3 API: `CommandExecutor`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutor.html)
 - [Spring Shell 4.0.3 API: `CommandExecutionException`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutionException.html)
 - [Spring Shell 4.0.4 Reference: Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html)
-

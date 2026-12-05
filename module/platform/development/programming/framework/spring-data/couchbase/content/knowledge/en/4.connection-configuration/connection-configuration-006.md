@@ -1,29 +1,29 @@
-# Vòng đời và khả năng dùng chung các đối tượng kết nối
+# Lifecycle and Reusability of Connection Objects
 
-## 1. Vì sao vòng đời kết nối ảnh hưởng đến toàn bộ tầng dữ liệu?
+## 1. Why Does Connection Lifecycle Affect the Entire Data Layer?
 
-Trong **Spring Data Couchbase** (module **SPRING_DATA_COUCHBASE**), các thao tác `save()`, `findById()`, truy vấn SQL++ qua repository hoặc `CouchbaseTemplate` đều cần hạ tầng Couchbase phía dưới. Nếu mỗi yêu cầu HTTP tự tạo một kết nối cluster rồi đóng ngay sau truy vấn, hệ thống phải liên tục khởi tạo tài nguyên mạng, xác thực, khám phá topology và dọn dẹp. Nếu một service đóng nhầm kết nối dùng chung, những service khác có thể bắt đầu lỗi dù code của chúng không thay đổi.
+In **Spring Data Couchbase** (module **SPRING_DATA_COUCHBASE**), `save()`, `findById()`, and SQL++ queries via repositories or `CouchbaseTemplate` all rely on the underlying Couchbase infrastructure. If every HTTP request creates its own cluster connection and closes it right after querying, the system must repeatedly allocate network resources, authenticate, discover topology, and tear down. If one service mistakenly closes a shared connection, other services may start failing even though their code has not changed.
 
-Bài học thuộc chương **Cấu hình kết nối**, tập trung vào **ai sở hữu tài nguyên, đối tượng nào nên dùng chung, sử dụng chung an toàn tới mức nào và lúc nào phải đóng**. Các ví dụ giả định Spring Boot 3.x, Spring Data Couchbase tương thích và Couchbase Java SDK 3.x; API nâng cao và cấu hình cụ thể cần đối chiếu theo phiên bản dự án.
+This lesson belongs to the **Connection Configuration** chapter and focuses on **who owns resources, which objects should be shared, how far sharing is safe, and when to close them**. The examples assume Spring Boot 3.x, compatible Spring Data Couchbase, and Couchbase Java SDK 3.x; advanced APIs and specific configuration must be verified against your project's version.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vòng đời của `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, `Collection` và `CouchbaseClientFactory`.
-- Quyết định nên dùng một client dùng chung cho ứng dụng hay cần nhiều cluster/factory riêng.
-- Để Spring Boot quản lý khởi tạo và đóng tài nguyên đúng ranh giới.
-- Nhận diện sự khác nhau giữa **an toàn chia sẻ handle** và **nhất quán khi nhiều request cùng sửa một document**.
-- Thiết kế bước kiểm tra sẵn sàng, quá trình dừng ứng dụng và xử lý lỗi vận hành phù hợp cho cả API đồng bộ và reactive.
+- Distinguish the lifecycles of `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, `Collection`, and `CouchbaseClientFactory`.
+- Decide whether to use one shared client for the application or multiple separate clusters/factories.
+- Let Spring Boot manage initialization and resource shutdown at the right boundaries.
+- Differentiate between **handle sharing thread safety** and **consistency when multiple requests modify the same document**.
+- Design readiness checks, graceful shutdown, and operational error handling suitable for both synchronous and reactive APIs.
 
-> **Nguyên tắc trung tâm:** tạo các đối tượng kết nối lâu sống ở phạm vi ứng dụng, tái sử dụng chúng cho nhiều thao tác và đóng chúng tại ranh giới sở hữu. Mỗi thao tác chỉ tạo dữ liệu yêu cầu, kết quả và ngữ cảnh riêng của nó.
+> **Core principle:** create long-lived connection objects at application scope, reuse them across many operations, and close them at the ownership boundary. Each operation only creates its own request data, results, and per-call context.
 
-## 2. Cây sở hữu và phạm vi của từng đối tượng
+## 2. Ownership Tree and Scope of Each Object
 
-Couchbase Java SDK cung cấp đối tượng kết nối ở nhiều tầng; Spring Data xây dựng repository/template trên những đối tượng đó:
+The Couchbase Java SDK provides connection objects at multiple layers; Spring Data builds repositories/templates on top of them:
 
 ~~~mermaid
 flowchart TD
-    A["Spring ApplicationContext"] --> B["ClusterEnvironment<br/>Thiết lập + tài nguyên SDK"]
-    B --> C["Cluster<br/>Topology + dịch vụ cluster"]
+    A["Spring ApplicationContext"] --> B["ClusterEnvironment<br/>Settings + SDK resources"]
+    B --> C["Cluster<br/>Topology + cluster services"]
     C --> D["Bucket handle"]
     D --> E["Scope handle"]
     E --> F["Collection handle"]
@@ -31,29 +31,29 @@ flowchart TD
     D --> G
     G --> H["CouchbaseTemplate / Converter"]
     H --> I["CouchbaseRepository"]
-    I --> J["Service và các request song song"]
+    I --> J["Services and concurrent requests"]
 ~~~
 
-Sơ đồ thể hiện **mối quan hệ sử dụng**, không khẳng định mọi handle đều sở hữu trực tiếp hoặc tự đóng đối tượng bên dưới. Đặc biệt, việc gọi `cluster.bucket("inventory")` hay `bucket.scope("catalog")` chủ yếu lấy handle; thao tác đó chưa đủ chứng minh tài nguyên ở server sẵn sàng cho đọc/ghi.
+The diagram depicts **usage relationships**, not that every handle directly owns or automatically closes the underlying object. In particular, calling `cluster.bucket("inventory")` or `bucket.scope("catalog")` primarily retrieves a handle; that action alone does not prove the server-side resource is ready for reads/writes.
 
-| Đối tượng | Tầng thư viện | Phạm vi nên dùng | Đóng khi nào? |
+| Object | Library Layer | Recommended Scope | When to Close? |
 | --- | --- | --- | --- |
-| `ClusterEnvironment` | Couchbase Java SDK | Dùng chung cho những cluster tương thích chính sách SDK | Khi tất cả cluster sử dụng nó đã dừng; nếu tự tạo thì tự shutdown |
-| `Cluster` | Couchbase Java SDK | Một client sống lâu cho cluster, credentials và cấu hình tương ứng | Khi owner ngừng sử dụng; gọi `disconnect()` nếu tự tạo |
-| `Bucket` | Couchbase Java SDK | Handle có thể giữ và dùng lại cho nhiều thao tác trong bucket | Không tự đóng như một kết nối độc lập |
-| `Scope` | Couchbase Java SDK | Handle cho scope trong bucket | Theo vòng đời cluster/bucket phía dưới |
-| `Collection` | Couchbase Java SDK | Handle cho tập document cần đọc/ghi | Theo vòng đời client phía dưới |
-| `CouchbaseClientFactory` | Spring Data Couchbase | Hạ tầng chia sẻ bởi template/repository trong ngữ cảnh bucket | Theo vòng đời context/bean do Spring quản lý |
-| `CouchbaseTemplate` / repository | Spring Data Couchbase | Bean dùng chung, thường inject vào các service | Không được tự đóng SDK client khi xử lý request |
-| `GetResult`, `JsonObject`, entity/DTO | Dữ liệu từng thao tác | Biến cục bộ hoặc payload từng yêu cầu | Thu gom theo vòng đời thao tác; không dùng như kết nối toàn cục |
+| `ClusterEnvironment` | Couchbase Java SDK | Shared across clusters with compatible SDK policies | After all clusters using it have stopped; shut down yourself if created manually |
+| `Cluster` | Couchbase Java SDK | One long-lived client per target cluster, credentials, and config | When the owner stops using it; call `disconnect()` if created manually |
+| `Bucket` | Couchbase Java SDK | Handle that can be retained and reused across operations in the bucket | Do not close individually as an independent connection |
+| `Scope` | Couchbase Java SDK | Handle for a scope inside a bucket | Follows the underlying cluster/bucket lifecycle |
+| `Collection` | Couchbase Java SDK | Handle for the set of documents to read/write | Follows the underlying client lifecycle |
+| `CouchbaseClientFactory` | Spring Data Couchbase | Infrastructure shared by templates/repositories within a bucket context | Follows the Spring-managed context/bean lifecycle |
+| `CouchbaseTemplate` / repository | Spring Data Couchbase | Shared beans, typically injected into services | Must never close the SDK client during request handling |
+| `GetResult`, `JsonObject`, entity/DTO | Per-operation data | Local variables or per-request payloads | Reclaimed per operation lifecycle; never used as global connections |
 
-**Dùng chung** trong bảng nghĩa là các handle và client thích hợp cho nhiều thao tác, bao gồm thao tác từ nhiều luồng, theo hợp đồng của SDK. Điều đó **không bảo đảm** mọi đối tượng dữ liệu mutable đi kèm, hay mọi phép cập nhật vào cùng document, đều tự nhiên an toàn trước xung đột nghiệp vụ.
+**Shared** in the table means the handles and clients are suitable for many operations, including concurrent calls from multiple threads, per the SDK contract. That **does not guarantee** that associated mutable data objects or concurrent updates to the same document are automatically safe from business conflicts.
 
-## 3. `ClusterEnvironment`: một nơi quản lý tài nguyên SDK
+## 3. `ClusterEnvironment`: One Place to Manage SDK Resources
 
-`com.couchbase.client.java.env.ClusterEnvironment` gom chính sách và tài nguyên nền của Java SDK, chẳng hạn các cấu hình timeout, TLS, I/O và khả năng quan sát theo phiên bản. Tạo mới environment cho mỗi lời gọi truy vấn khiến ứng dụng phát sinh thêm tài nguyên cần quản lý.
+`com.couchbase.client.java.env.ClusterEnvironment` groups the Java SDK's policies and background resources, such as timeouts, TLS, I/O settings, and version-specific observability. Creating a new environment per query call forces the application to allocate extra resources that must be managed.
 
-Với SDK trực tiếp, cách tạo minh họa:
+With the direct SDK, illustrative creation:
 
 ~~~java
 import java.time.Duration;
@@ -67,21 +67,21 @@ ClusterEnvironment environment = ClusterEnvironment.builder()
         .build();
 ~~~
 
-Environment được cấu hình **trước** khi đưa vào client cần dùng. Tránh thay đổi một cấu hình chung trong lúc request đang chạy và kỳ vọng mọi thao tác đang thực thi đều nhận một chính sách mới.
+The environment is configured **before** being passed to the client that uses it. Avoid mutating a shared configuration while requests are running expecting every in-flight operation to adopt a new policy.
 
-Một environment có thể phục vụ các cluster khác nhau khi yêu cầu SDK tương thích, nhưng không phải mọi hệ thống đều nên ép mọi cluster dùng chung environment. Ví dụ, hai cluster có trust policy hoặc nhu cầu phân vùng tài nguyên khác nhau có thể cần cấu hình riêng. Quyết định dựa trên yêu cầu thực tế và cách SDK quản lý tài nguyên, không dựa trên số lượng collection.
+One environment can serve different clusters when SDK requirements are compatible, though not every system should force all clusters onto one environment. For example, two clusters with different trust policies or resource-isolation needs may require separate configurations. Decide based on real requirements and how the SDK manages resources, not on the number of collections.
 
-### Ai chịu trách nhiệm gọi `shutdown()`?
+### Who Is Responsible for Calling `shutdown()`?
 
-- Nếu **chính ứng dụng** tạo `ClusterEnvironment` bằng builder ở bên ngoài Spring, ứng dụng phải shutdown nó sau khi dừng các cluster đang sử dụng.
-- Nếu **Spring Boot hoặc cấu hình Spring** tạo và sở hữu environment bean, hãy để container thực hiện cơ chế hủy bean khi `ApplicationContext` đóng.
-- Không gọi `environment.shutdown()` trong một repository/service đang còn được các request khác dùng; điều đó có thể làm hỏng những client sử dụng chung tài nguyên môi trường.
+- If **the application itself** creates `ClusterEnvironment` via a builder outside Spring, the application must shut it down after stopping all clusters using it.
+- If **Spring Boot or Spring configuration** creates and owns the environment bean, let the container run bean destruction when `ApplicationContext` closes.
+- Never call `environment.shutdown()` inside a repository/service still used by other requests; doing so can break clients sharing those environment resources.
 
-## 4. `Cluster`: một client sống lâu cho nhiều thao tác
+## 4. `Cluster`: A Long-Lived Client for Many Operations
 
-`com.couchbase.client.java.Cluster` là client SDK cung cấp điểm truy cập tới một Couchbase cluster cùng các dịch vụ như KV và Query. Bạn thường muốn **tái sử dụng** một instance cho cùng endpoint, danh tính đăng nhập và chính sách kết nối trong suốt vòng đời ứng dụng.
+`com.couchbase.client.java.Cluster` is the SDK client providing access to a Couchbase cluster and its services such as KV and Query. You normally want to **reuse** one instance for the same endpoint, login identity, and connection policy throughout the application's lifetime.
 
-Ví dụ kết hợp environment đã có:
+Example combining with an existing environment:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -94,12 +94,12 @@ Cluster cluster = Cluster.connect(
 );
 ~~~
 
-`connectionString`, `username` và `password` nên đến từ cấu hình môi trường/secret. Nếu một ứng dụng có hàng trăm request đồng thời, không cần hàng trăm lời gọi `Cluster.connect()`. Các yêu cầu dùng chung client và SDK điều phối I/O theo cơ chế nội bộ.
+`connectionString`, `username`, and `password` should come from environment configuration/secrets. If an application handles hundreds of concurrent requests, it does not need hundreds of `Cluster.connect()` calls. Requests share the client, and the SDK coordinates I/O internally.
 
-### Sai mẫu: mở cluster trong từng request
+### Anti-Pattern: Opening a Cluster on Every Request
 
 ~~~java
-// VÍ DỤ CẦN TRÁNH
+// EXAMPLE TO AVOID
 public String loadSku(String id) {
     Cluster temporary = Cluster.connect(
             connectionString, username, password
@@ -117,24 +117,24 @@ public String loadSku(String id) {
 }
 ~~~
 
-Dù đoạn code dọn dẹp cluster sau mỗi thao tác, chi phí khởi tạo và đóng tài nguyên sẽ lặp lại theo số request. Trong ứng dụng Spring, nên inject client/factory/template do container quản lý và chỉ thực hiện thao tác trên handle sẵn có.
+Even though the snippet cleans up the cluster after each operation, initialization and teardown overhead repeats for every request. In a Spring application, inject the container-managed client/factory/template and operate only on existing handles.
 
-### Khi nào cần nhiều `Cluster`?
+### When Are Multiple `Cluster` Instances Needed?
 
-Một instance `Cluster` có thể mở nhiều bucket trong **cùng cluster**:
+One `Cluster` instance can open multiple buckets in **the same cluster**:
 
 ~~~java
 var inventoryBucket = cluster.bucket("inventory");
 var ordersBucket = cluster.bucket("orders");
 ~~~
 
-Một cluster handle không đại diện cho một bucket cụ thể. Tuy nhiên, hai endpoint thuộc **hai cluster khác nhau**, hoặc hai danh tính có quyền khác nhau, có thể yêu cầu client riêng. Nếu tạo nhiều cluster, quản lý rõ mối quan hệ mỗi cluster với environment, thông tin xác thực, quota tài nguyên và vòng đời shutdown.
+A cluster handle does not represent a specific bucket. However, endpoints belonging to **two different clusters**, or two identities with distinct permissions, may require separate clients. When creating multiple clusters, explicitly manage each cluster's relationship to its environment, credentials, resource quotas, and shutdown lifecycle.
 
-Không tạo cluster mới chỉ vì một entity dùng collection khác; nhiều collection trong cùng bucket vẫn dùng chung cluster và các hạ tầng tương ứng.
+Do not create a new cluster simply because an entity uses a different collection; multiple collections in the same bucket share the same cluster and underlying infrastructure.
 
-## 5. `Bucket`, `Scope`, `Collection`: handle dùng chung
+## 5. `Bucket`, `Scope`, `Collection`: Reusable Handles
 
-Một đường đi xuống dữ liệu:
+Path down to the data:
 
 ~~~java
 import com.couchbase.client.java.Bucket;
@@ -146,9 +146,9 @@ Scope scope = bucket.scope("catalog");
 Collection products = scope.collection("products");
 ~~~
 
-Những handle này gắn với cùng client phía dưới. Chúng thích hợp để lưu ở field `final` của một service dùng chung hoặc được lấy lại khi cần. Lấy handle mới không tạo một kết nối cluster mới; song cũng không nên nhầm việc lấy handle với thao tác xác minh có tồn tại bucket/scope/collection.
+These handles tie back to the same underlying client. They are suitable to store in `final` fields of a singleton/shared service or retrieve as needed. Obtaining a new handle does not open a new cluster connection; however, do not mistake obtaining a handle for verifying that the bucket/scope/collection actually exists.
 
-Ví dụ service dùng một handle collection:
+Example service holding a collection handle:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -173,40 +173,40 @@ public class ProductRawReader {
 }
 ~~~
 
-Trong code trên:
+In the code above:
 
-1. Spring inject `CouchbaseClientFactory` đã được cấu hình; service không tự gọi `Cluster.connect()`.
-2. Constructor lấy collection handle một lần, trong khi nhiều request có thể gọi `findRaw` trên cùng handle.
-3. Kết quả `JsonObject` là dữ liệu của lời gọi, được trả về cho từng request; không lưu nó vào một field mutable toàn cục.
-4. Đây là truy cập **SDK trực tiếp**. Nó không tự áp dụng các quy tắc mapping entity hoặc `@Version` của Spring Data.
+1. Spring injects the configured `CouchbaseClientFactory`; the service never calls `Cluster.connect()`.
+2. The constructor acquires the collection handle once, while concurrent requests can invoke `findRaw` on the same handle.
+3. The returned `JsonObject` is per-call data returned to each request; do not store it in a global mutable field.
+4. This is **direct SDK** access. It does not automatically apply Spring Data entity mapping rules or `@Version`.
 
-Nếu chỉ cần thao tác entity, `CouchbaseRepository` hoặc `CouchbaseTemplate` thường thể hiện nghiệp vụ rõ hơn.
+If you only need entity operations, `CouchbaseRepository` or `CouchbaseTemplate` usually expresses business intent more cleanly.
 
-### Lưu handle và thay đổi cấu trúc server
+### Cached Handles and Server Structure Changes
 
-Một handle `Collection` trỏ tới tên keyspace đã chọn. Nếu người vận hành xóa rồi tạo lại collection, đổi quyền, thay topology hoặc xoay secret, handle cũ **không biến thành một ánh xạ sang collection khác**. Những thao tác sau đó có thể thất bại và cần phối hợp cập nhật hạ tầng/cấu hình hoặc tái khởi động theo chính sách ứng dụng.
+A `Collection` handle targets the selected keyspace name. If operators drop and recreate a collection, change permissions, alter topology, or rotate secrets, an old handle **does not automatically transform into a valid mapping to a new configuration**. Subsequent operations may fail and require coordinated infrastructure/config updates or restarts per application policy.
 
-Đừng xây dựng cache các handle không giới hạn theo một tên collection do người dùng nhập trực tiếp. Tên bucket/scope/collection cần được kiểm soát ở ranh giới dữ liệu và quyền truy cập.
+Do not build an unbounded cache of handles keyed by arbitrary user-supplied collection names. Bucket/scope/collection names must be controlled at the data and access-control boundaries.
 
-## 6. `CouchbaseClientFactory` và các bean Spring Data sống lâu
+## 6. `CouchbaseClientFactory` and Long-Lived Spring Data Beans
 
-`org.springframework.data.couchbase.core.CouchbaseClientFactory` giúp Spring Data truy cập SDK theo bucket/config của ứng dụng. `CouchbaseTemplate` và các repository thường được tạo từ cùng hạ tầng mapping, converter và client factory.
+`org.springframework.data.couchbase.core.CouchbaseClientFactory` lets Spring Data access the SDK according to the application's bucket/configuration. `CouchbaseTemplate` and repositories are typically constructed from the same mapping, converter, and client factory infrastructure.
 
-Một luồng phụ thuộc điển hình:
+A typical dependency flow:
 
 ~~~mermaid
 flowchart LR
-    A["Bean CouchbaseClientFactory"] --> B["Bean CouchbaseTemplate"]
+    A["CouchbaseClientFactory bean"] --> B["CouchbaseTemplate bean"]
     A --> C["Mapping / Converter"]
     C --> B
     B --> D["Repository proxy"]
-    D --> E["ProductService singleton"]
+    D --> E["Singleton ProductService"]
     E --> F["Request A"]
     E --> G["Request B"]
     E --> H["Request C"]
 ~~~
 
-Không tạo lại factory/template cho từng HTTP request. Dịch vụ nghiệp vụ thường nhận repository bằng **constructor injection**:
+Do not recreate factories/templates per HTTP request. Business services usually receive repositories via **constructor injection**:
 
 ~~~java
 import java.util.Optional;
@@ -227,13 +227,13 @@ public class ProductService {
 }
 ~~~
 
-`ProductRepository` là interface kế thừa `CouchbaseRepository<ProductDocument, String>`. Một entity có thể ánh xạ bằng `@Document`, `@Id`, `@Scope("catalog")` và `@Collection("products")`. Bucket mặc định được cung cấp qua cấu hình Spring Data.
+`ProductRepository` is an interface extending `CouchbaseRepository<ProductDocument, String>`. An entity can map via `@Document`, `@Id`, `@Scope("catalog")`, and `@Collection("products")`. The default bucket is supplied via Spring Data configuration.
 
-**Quan trọng với nhiều bucket:** factory mặc định gắn với ngữ cảnh một bucket. Để sử dụng nhiều bucket, phải thiết kế rõ các factory/template và ràng buộc repository tương ứng. Đổi annotation `@Collection` chỉ thay collection trong bucket đã chọn, không đổi sang một bucket khác.
+**Important for multiple buckets:** the default factory is bound to a single bucket context. To use multiple buckets, explicitly design separate factories/templates and corresponding repository bindings. Changing `@Collection` only switches collections inside the selected bucket, not to a different bucket.
 
-## 7. Để Spring Boot sở hữu kết nối: trường hợp nên ưu tiên
+## 7. Letting Spring Boot Own the Connection: Preferred Approach
 
-Trong ứng dụng thông thường, thêm starter Spring Data Couchbase rồi khai báo:
+In a typical application, add the Spring Data Couchbase starter and declare:
 
 ~~~yaml
 spring:
@@ -246,35 +246,35 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:inventory}"
 ~~~
 
-Spring Boot, với điều kiện classpath và auto-configuration phù hợp, thiết lập các bean SDK/Spring Data cần thiết. Luồng vòng đời nên là:
+Spring Boot, given matching classpath and auto-configuration conditions, sets up the required SDK/Spring Data beans. The lifecycle flow should be:
 
-1. Khi `ApplicationContext` khởi động, container tạo và liên kết những bean cần cho việc truy cập Couchbase.
-2. Service nhận repository/template/factory từ dependency injection.
-3. Nhiều request sử dụng cùng hạ tầng client; mỗi request có tham số, payload và kết quả riêng.
-4. Khi ứng dụng dừng, Spring đóng các bean mà nó quản lý theo cơ chế hủy bean tương ứng.
+1. When `ApplicationContext` starts, the container creates and wires the beans needed for Couchbase access.
+2. Services receive repositories/templates/factories via dependency injection.
+3. Many requests share the same client infrastructure; each request keeps its own parameters, payloads, and results.
+4. When the application stops, Spring closes the beans it manages via their respective destruction hooks.
 
-Điều này cũng áp dụng khi bạn sử dụng `AbstractCouchbaseConfiguration` để chủ động cung cấp cấu hình Spring Data: xác định chính xác bean nào do Spring quản lý và không dọn dẹp lại trong service nghiệp vụ.
+This also applies when you use `AbstractCouchbaseConfiguration` to provide Spring Data configuration explicitly: know precisely which beans Spring manages and never tear them down again inside business services.
 
-### Không gọi `disconnect()` trong service
+### Do Not Call `disconnect()` in Services
 
-Ví dụ sai khi inject một `Cluster` bean dùng chung:
+Wrong example when injecting a shared `Cluster` bean:
 
 ~~~java
-// KHÔNG THỰC HIỆN TRONG PHƯƠNG THỨC NGHIỆP VỤ
+// DO NOT DO THIS INSIDE A BUSINESS METHOD
 public void afterQuery(Cluster sharedCluster) {
     sharedCluster.disconnect();
 }
 ~~~
 
-`disconnect()` ngắt client mà những bean hoặc request khác có thể vẫn sử dụng. Chỉ owner tạo/đăng ký tài nguyên mới phải chịu trách nhiệm dọn dẹp tại ranh giới vòng đời phù hợp.
+`disconnect()` shuts down the client that other beans or requests may still be using. Only the owner that creates/registers the resource should be responsible for cleanup at the appropriate lifecycle boundary.
 
-Không cần viết `@PreDestroy` ở mọi service. Khi auto-configuration đã đăng ký bean cùng cơ chế destroy, việc tự đóng ở một service có thể dẫn tới shutdown sớm hoặc thao tác đóng trùng.
+You do not need `@PreDestroy` in every service. When auto-configuration registers a bean with a destroy method, closing it manually in a service can cause premature shutdown or duplicate close calls.
 
-## 8. Khi phải tự tạo bean: chủ sở hữu đóng theo thứ tự phụ thuộc
+## 8. When Creating Beans Manually: The Owner Closes in Dependency Order
 
-Có những chương trình dùng SDK riêng hoặc cấu hình Spring đặc biệt cần kiểm soát hoàn toàn `ClusterEnvironment` và `Cluster`. Khi tự tạo, nên có một điểm sở hữu thống nhất.
+Some programs use the raw SDK or special Spring configurations that require full control over `ClusterEnvironment` and `Cluster`. When creating them manually, maintain a single clear ownership point.
 
-**Ví dụ ứng dụng SDK độc lập**, không dùng Spring Boot:
+**Standalone SDK application example**, without Spring Boot:
 
 ~~~java
 import java.time.Duration;
@@ -330,13 +330,13 @@ public final class ClientLifecycleExample {
 }
 ~~~
 
-Ở đây ứng dụng **tự tạo cả environment lẫn cluster**. Khi rời chương trình, nó đóng cluster trước, rồi mới shutdown environment ngay cả khi việc đóng cluster phát sinh lỗi. `Bucket`/`Collection` là handle, không có bước disconnect riêng trong ví dụ này.
+Here the application **creates both the environment and the cluster itself**. On exit, it disconnects the cluster first, then shuts down the environment even if closing the cluster throws an error. `Bucket`/`Collection` are handles and do not have separate disconnect steps in this example.
 
-`exists("probe::nonexistent")` là phép kiểm tra KV không ghi dữ liệu; `found=false` vẫn là kết quả hợp lệ nếu collection truy cập được nhưng document không tồn tại. Giá trị ID chỉ là minh họa; môi trường yêu cầu phân quyền đúng collection.
+`exists("probe::nonexistent")` is a non-mutating KV check; `found=false` is still a valid result if the collection is reachable and the document does not exist. The ID value is only illustrative; the environment requires proper permissions on the target collection.
 
-### Khai báo bean thủ công trong Spring
+### Manual Bean Declarations in Spring
 
-Nếu chủ đích sở hữu **toàn bộ** client SDK bằng Spring, có thể đăng ký:
+If you intentionally manage **all** SDK client beans in Spring, you can register:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -368,33 +368,33 @@ public class DirectSdkConfiguration {
 }
 ~~~
 
-Trong trường hợp này, bean `sdkCluster` **phụ thuộc vào** bean `sdkEnvironment`. Khi context bị đóng bình thường, Spring có thể hủy bean phụ thuộc trước rồi mới hủy bean được dùng chung. `destroyMethod` diễn đạt rõ trách nhiệm đóng từng tài nguyên.
+In this case, the `sdkCluster` bean **depends on** the `sdkEnvironment` bean. During normal context shutdown, Spring destroys the dependent bean before destroying the shared dependency. `destroyMethod` explicitly declares each resource's cleanup responsibility.
 
-Đoạn code minh họa **một phương án cấu hình SDK thủ công**. Không thêm nó vào ứng dụng đã có auto-configuration Spring Boot quản lý `Cluster`/`ClusterEnvironment` nếu chưa thiết kế lại hạ tầng, bởi các bean mới có thể thay đổi điều kiện auto-configuration, trùng bean hoặc làm client factory sử dụng đối tượng khác dự định.
+This snippet illustrates **a manual SDK configuration approach**. Do not drop it into an application where Spring Boot auto-configuration already manages `Cluster`/`ClusterEnvironment` without redesigning the infrastructure, because new beans can alter auto-configuration conditions, duplicate beans, or cause the client factory to use an unintended instance.
 
-Nếu một cấu hình thủ công tạo một `ClusterEnvironment` nhưng `Cluster` thực tế lại đến từ bean khác, hãy xác định owner và dependency thực sự trước khi quyết định ai gọi `shutdown()`.
+If a manual configuration creates a `ClusterEnvironment` while the actual `Cluster` comes from a different bean, determine true ownership and dependencies before deciding who calls `shutdown()`.
 
-## 9. Tính an toàn khi nhiều luồng dùng chung: hai vấn đề khác nhau
+## 9. Multi-Threaded Sharing Safety: Two Distinct Concerns
 
-**Vấn đề 1 — client thread safety:** một `Cluster`, `Bucket` hay `Collection` handle được thiết kế để dùng cho các thao tác đồng thời theo hợp đồng SDK. Dùng chung handle giúp giảm chi phí tạo lại tài nguyên. Repository/template thông thường cũng được quản lý như bean dùng chung, miễn không bổ sung state mutable riêng theo request vào những bean đó.
+**Concern 1 — client thread safety:** a `Cluster`, `Bucket`, or `Collection` handle is designed for concurrent operations per the SDK contract. Sharing handles avoids repeated resource allocation. Repositories/templates are likewise managed as shared beans, provided you do not add per-request mutable state to them.
 
-**Vấn đề 2 — xung đột ghi dữ liệu:** hai request có thể đồng thời đọc cùng một document rồi cùng cập nhật. Việc dùng chung client an toàn **không** ngăn trường hợp “last write wins” hoặc lỗi cập nhật đè nhau.
+**Concern 2 — write data conflicts:** two requests can read the same document concurrently and both update it. Thread-safe client sharing **does not** prevent "last write wins" or lost-update overwrites.
 
-Ví dụ diễn biến:
+Example timeline:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant CB as Collection
-    A->>CB: Đọc product::SKU-1 (giá = 100)
-    B->>CB: Đọc product::SKU-1 (giá = 100)
-    A->>CB: Ghi giá = 110
-    B->>CB: Ghi giá = 105
-    Note over A,CB: Không có kiểm soát cạnh tranh ghi: kết quả có thể ghi đè thay đổi trước
+    A->>CB: Read product::SKU-1 (price = 100)
+    B->>CB: Read product::SKU-1 (price = 100)
+    A->>CB: Write price = 110
+    B->>CB: Write price = 105
+    Note over A,CB: Without write concurrency control: results may overwrite earlier changes
 ~~~
 
-Ở Spring Data Couchbase, `@Version` cho phép optimistic locking dựa trên CAS trong những thao tác được Spring Data hỗ trợ:
+In Spring Data Couchbase, `@Version` enables CAS-based optimistic locking in Spring Data-supported operations:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -411,19 +411,19 @@ public class StockDocument {
     @Version
     private Long version;
 
-    // Constructors và accessors theo mapping của dự án.
+    // Constructors and accessors per project mapping.
 }
 ~~~
 
-Khi version/CAS không còn khớp, một thao tác cập nhật có thể bị từ chối theo cơ chế optimistic locking; tầng nghiệp vụ cần quyết định đọc lại, tính toán lại và thử lại khi phù hợp. **Không** sửa xung đột dữ liệu bằng cách tạo `Cluster` riêng cho từng request.
+When the version/CAS no longer matches, an update can be rejected by optimistic locking; the business layer must decide whether to re-read, recompute, and retry when appropriate. **Never** try to fix data conflicts by creating a separate `Cluster` per request.
 
-Tương tự, dữ liệu `JsonObject` có thể thay đổi và các entity mutable không nên được dùng như một biến toàn cục rồi sửa đồng thời. Hãy để chúng thuộc về thao tác/request, hoặc bảo vệ state theo chiến lược lập trình thích hợp.
+Similarly, mutable `JsonObject` instances and mutable entities should not be stored as global variables and mutated concurrently. Keep them scoped to the operation/request, or protect state using appropriate concurrency strategies.
 
-## 10. Vòng đời trong ứng dụng reactive
+## 10. Lifecycle in Reactive Applications
 
-Spring Data Couchbase có các API như `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate`. Couchbase Java SDK cũng có API reactive. Chúng chia sẻ các khái niệm kết nối phía dưới; chuyển sang Reactor không có nghĩa phải khởi tạo một cluster mới cho mỗi `Mono`.
+Spring Data Couchbase provides APIs such as `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`. The Couchbase Java SDK also provides reactive APIs. They share the same underlying connection concepts; switching to Reactor does not mean creating a new cluster for each `Mono`.
 
-Ví dụ sử dụng một `Collection` handle đã giữ trong service:
+Example using a retained `Collection` handle in a service:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -444,25 +444,25 @@ public class ReactiveRawProductReader {
 }
 ~~~
 
-`Mono` cho phép gọi được tổ chức thành pipeline reactive. Trong WebFlux, tránh `block()` trên luồng xử lý bất đồng bộ. Khi request hủy subscription, không nên hiểu việc đó như một lệnh đóng `Cluster`; client vẫn phục vụ các thao tác khác.
+`Mono` allows calls to be composed into a reactive pipeline. In WebFlux, avoid calling `block()` on asynchronous processing threads. When a request cancels a subscription, do not treat that as a command to close `Cluster`; the client continues serving other operations.
 
-Với shutdown, cần ngừng tiếp nhận công việc mới và xử lý các thao tác đang chạy theo quy trình dừng ứng dụng trước khi container đóng SDK resources. Nếu có những task reactive chạy nền vượt khỏi vòng đời request, chính ứng dụng phải quản lý subscription và chính sách dừng tương ứng.
+On shutdown, stop accepting new work and let in-flight operations finish according to the application's shutdown procedure before the container closes SDK resources. If background reactive tasks outlive request lifecycles, the application itself must manage their subscriptions and shutdown policies.
 
-## 11. Khởi tạo và kiểm tra sẵn sàng: tránh xác nhận quá sớm
+## 11. Initialization and Readiness Checks: Avoiding Premature Confirmation
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Bean tồn tại:** Spring đã tạo một `Cluster`, client factory hoặc repository.
-- **Cluster có thể kết nối:** bootstrap, DNS, TLS, xác thực và topology hoạt động.
-- **Bucket/collection có thể đọc:** server có keyspace và tài khoản có quyền KV.
-- **Truy vấn SQL++ chạy được:** có Query service, quyền Query và chỉ mục phù hợp.
-- **Nghiệp vụ đạt yêu cầu:** dữ liệu có độ nhất quán, độ trễ và quy tắc cập nhật phù hợp.
+- **Bean exists:** Spring has created a `Cluster`, client factory, or repository.
+- **Cluster is reachable:** bootstrap, DNS, TLS, authentication, and topology succeed.
+- **Bucket/collection is readable:** the server has the keyspace and the account has KV permissions.
+- **SQL++ queries run:** Query service, Query permissions, and suitable indexes exist.
+- **Business requirements met:** data has appropriate consistency, latency, and update rules.
 
-Gọi `cluster.bucket("inventory")` hoặc tạo bean repository chưa tự động chứng minh tất cả các điều kiện trên.
+Calling `cluster.bucket("inventory")` or creating a repository bean does not automatically prove all conditions above.
 
-### Một phép thử KV đọc không ghi dữ liệu
+### A Non-Mutating KV Read Probe
 
-Trong một môi trường local có thể dùng một `ApplicationRunner` để xác nhận collection truy cập được:
+In a local environment, an `ApplicationRunner` can verify that the collection is accessible:
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -489,79 +489,80 @@ class LocalCouchbaseProbeConfiguration {
 }
 ~~~
 
-Ví dụ giới hạn bằng `@Profile("local")` để tránh làm cho mọi bản triển khai production phụ thuộc vào một probe đồng bộ ở thời điểm khởi động. Trong production, kiểm tra readiness nên có timeout có kiểm soát, hạn chế tần suất và dựa trên các đường truy cập thật sự cần phục vụ.
+The example is scoped with `@Profile("local")` to avoid making every production deployment depend on a synchronous startup probe. In production, readiness checks should use controlled timeouts, bounded frequency, and reflect the actual access paths the service relies on.
 
-**Không dùng `findAll()` làm phép kiểm tra cluster đầu tiên.** Với repository Couchbase, nó có thể liên quan SQL++/index và khiến bạn nhầm lỗi truy vấn với lỗi kết nối. Trước tiên kiểm tra KV theo key, sau đó mới thử query theo thuộc tính.
+**Do not use `findAll()` as the first cluster check.** With Couchbase repositories, it can involve SQL++/indexes and cause you to mistake a query error for a connection error. Verify KV by key first, then test attribute-based queries.
 
-## 12. Vòng đời khi triển khai, đóng ứng dụng và xoay secret
+## 12. Lifecycle During Deployment, Shutdown, and Secret Rotation
 
-Một quy trình vận hành đúng phải xem client dùng chung như một tài nguyên thuộc về cả tiến trình:
+A sound operational workflow treats the shared client as a process-wide resource:
 
 ~~~mermaid
 flowchart LR
-    A["Application startup"] --> B["Tạo client/factory một lần"]
-    B --> C["Readiness có kiểm soát"]
-    C --> D["Phục vụ nhiều request"]
-    D --> E["Bắt đầu shutdown"]
-    E --> F["Ngừng nhận việc mới<br/>xử lý việc đang chạy"]
-    F --> G["Spring đóng bean / SDK resources"]
+    A["Application startup"] --> B["Create client/factory once"]
+    B --> C["Controlled readiness"]
+    C --> D["Serve many requests"]
+    D --> E["Begin shutdown"]
+    E --> F["Stop new work<br/>drain in-flight operations"]
+    F --> G["Spring closes beans / SDK resources"]
 ~~~
 
-Trong triển khai rolling update, instance mới có thể khởi động và đạt readiness trước khi instance cũ dừng. Instance cũ nên ngừng nhận request mới rồi cho những request đang xử lý thời gian hoàn tất phù hợp trước khi đóng client. Nếu một tác vụ dài tiếp tục dùng repository sau khi context đã đóng, lỗi kết nối có thể xuất hiện; cần ràng buộc task đó với lifecycle của ứng dụng.
+During a rolling update, new instances should start and pass readiness before old instances terminate. Old instances should stop accepting new requests and allow in-flight requests sufficient time to complete before closing clients. If a long-running background task keeps using a repository after the context has closed, connection errors will occur; bind such tasks to the application lifecycle.
 
-### Xoay vòng credentials hoặc đổi endpoint
+### Rotating Credentials or Changing Endpoints
 
-Thông tin xác thực và connection string thường được dùng khi tạo client. Thay một biến môi trường ở bên ngoài **không đồng nghĩa** một `Cluster` đang sống tự nhận username/password mới. Cần xác định cơ chế cập nhật kết nối của phiên bản SDK và chiến lược triển khai thực tế; thông thường có thể thay instance ứng dụng bằng cấu hình mới một cách có kiểm soát.
+Credentials and connection strings are normally consumed when creating the client. Changing an external environment variable **does not mean** a running `Cluster` automatically picks up the new username/password. Check the connection-update mechanisms of your SDK version and your actual deployment strategy; typically, instances are replaced in a controlled manner with the updated configuration.
 
-Nếu đổi sang cluster khác, hãy xác minh bucket/scope/collection, quyền RBAC và các index SQL++ trên cluster mới. Đừng giữ một repository gắn với factory của cluster cũ nhưng thay thông tin endpoint ở một vị trí không liên quan.
+If switching to a different cluster, verify the bucket/scope/collection, RBAC permissions, and SQL++ indexes on the new cluster. Do not leave a repository bound to a factory for the old cluster while changing endpoint info in an unrelated place.
 
-### Timeout và retry không thay thế quản lý vòng đời
+### Timeouts and Retries Do Not Replace Lifecycle Management
 
-Timeout quá ngắn có thể tạo lỗi giả khi tải tăng; timeout quá dài có thể giữ tác vụ chờ quá lâu. Retry bừa bãi làm tăng tải lên cluster và có thể lặp thao tác ghi không idempotent. Đánh giá theo loại thao tác KV/Query, khả năng idempotency, CAS và số liệu thực tế; một cluster dùng chung vẫn cần chính sách timeout/retry hợp lý.
+Timeouts that are too short cause false failures under load spikes; timeouts that are too long hold tasks open excessively. Indiscriminate retries amplify cluster load and can repeat non-idempotent writes. Evaluate by KV/Query operation type, idempotency, CAS, and observed metrics; even a well-shared cluster still needs sound timeout and retry policies.
 
-## 13. Những anti-pattern và triệu chứng thường gặp
+## 13. Common Anti-Patterns and Symptoms
 
-| Dấu hiệu | Nguyên nhân cần xem xét | Hướng sửa |
+| Symptom | Cause to Investigate | Direction to Fix |
 | --- | --- | --- |
-| CPU, số connection và thời gian đáp ứng tăng theo số request | Mỗi request tạo `Cluster`/`ClusterEnvironment` | Tạo tài nguyên ở phạm vi ứng dụng, inject lại cho các thao tác |
-| Các repository đồng loạt lỗi sau một lời gọi service | Có code gọi `disconnect()`/`shutdown()` trên tài nguyên chung | Đưa đóng tài nguyên về owner của ứng dụng |
-| Khởi động xong nhưng thao tác KV đầu tiên timeout | Bean được tạo trước khi data path sẵn sàng | Kiểm tra DNS, TLS, RBAC, bucket, Data service và readiness |
-| Đọc từ sai collection hoặc sai bucket | Factory/mapping hoặc profile chọn sai keyspace | Xác minh bucket mặc định và `@Scope`/`@Collection` |
-| Nhiều factory/template gây lỗi inject | Không chỉ rõ bean cho từng bucket/cluster | Đặt tên, qualifier và gắn repository đúng factory |
-| KV chạy nhưng tìm kiếm theo thuộc tính lỗi | Thiếu Query service, quyền hoặc index | Kiểm tra SQL++ và chỉ mục trên đúng collection |
-| Cùng document bị ghi đè khi nhiều request | Không kiểm soát cạnh tranh ghi | Cân nhắc CAS, `@Version`, giao dịch hoặc quy tắc nghiệp vụ |
-| Lỗi ở các tác vụ nền khi ứng dụng đang dừng | Task vẫn chạy sau shutdown client | Buộc task dừng trước giai đoạn đóng SDK |
-| Deployment mới dùng secret cũ | Instance chưa khởi tạo lại client với cấu hình mới | Thiết kế rotation/deployment có readiness và rollback |
-| Mỗi tenant tạo cluster riêng không giới hạn | Thiếu quản lý số lượng client và tài nguyên | Thiết kế vòng đời/giới hạn tài nguyên theo tenant, cluster và quyền |
+| CPU, connection count, and response time grow with request count | Creating `Cluster`/`ClusterEnvironment` per request | Create resources at application scope and inject them for operations |
+| Repositories fail across the board after one service call | Code calls `disconnect()`/`shutdown()` on shared resources | Return resource closing to the application-level owner |
+| Startup completes, then the first KV operation times out | Beans created before the data path is ready | Check DNS, TLS, RBAC, bucket, Data service, and readiness |
+| Reads from wrong collection or wrong bucket | Factory/mapping or profile picks the wrong keyspace | Verify default bucket and `@Scope`/`@Collection` |
+| Multiple factories/templates cause injection errors | Beans not disambiguated per bucket/cluster | Name beans, add qualifiers, and bind repositories to the right factory |
+| KV works, attribute-based search fails | Missing Query service, permissions, or index | Check SQL++ and index on the right collection |
+| Same document overwritten across concurrent requests | Missing write concurrency control | Consider CAS, `@Version`, transactions, or business rules |
+| Background tasks fail during application shutdown | Tasks keep running after client shutdown | Stop background tasks before SDK shutdown phase |
+| New deployment uses old secret | Instance has not re-initialized client with new config | Design rotation/deployment with readiness and rollback |
+| Unbounded per-tenant cluster creation | Missing management of client count and resources | Design lifecycle/resource bounds per tenant, cluster, and permissions |
 
-Để điều tra có hệ thống, hãy đi theo thứ tự **client được tạo ở đâu → ai sở hữu → có bị đóng sớm không → keyspace có đúng không → KV hoạt động không → Query/index hoạt động không**. Cách này giúp tránh thay đổi timeout, chỉ mục hoặc cấu hình TLS khi nguyên nhân thật sự là dọn dẹp client sai thời điểm.
+To investigate systematically, follow the order: **where is the client created → who owns it → is it closed prematurely → is the keyspace right → does KV work → does Query/index work**. This avoids tweaking timeouts, indexes, or TLS configs when the root cause is premature client teardown.
 
-## 14. Bài tập tình huống: từ mã nguồn sang vận hành
+## 14. Practice Exercise: From Source Code to Operations
 
-Một ứng dụng bán hàng dùng bucket `commerce`, scope `catalog`, collection `products`. Nhóm có ba chức năng: đọc sản phẩm bằng ID, cập nhật tồn kho và tìm sản phẩm bằng SKU. Dịch vụ hiện tạo `Cluster.connect(...)` ở mỗi controller action, cuối action gọi `disconnect()`; hệ thống có nhiều request đồng thời.
+A retail application uses bucket `commerce`, scope `catalog`, and collection `products`. The team has three features: reading a product by ID, updating inventory, and finding a product by SKU. The service currently calls `Cluster.connect(...)` in each controller action and `disconnect()` at the end of the action; the system handles many concurrent requests.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Thêm starter Spring Data Couchbase, cấu hình connection string/credentials và bucket theo môi trường.
-2. Inject repository/template hoặc một `CouchbaseClientFactory` dùng chung vào service, rồi truy cập `catalog.products`.
-3. Bỏ lệnh tạo/đóng client trong controller. Để Spring sở hữu tài nguyên và đóng khi ứng dụng kết thúc.
-4. Dùng KV theo ID để xác minh kết nối. Chỉ sau đó kiểm tra truy vấn theo SKU và index phù hợp.
-5. Với cập nhật tồn kho đồng thời, bổ sung chiến lược CAS/optimistic locking và xử lý xung đột.
-6. Khi triển khai rolling update, bảo đảm instance sắp dừng ngừng nhận việc trước khi hạ tầng Couchbase của nó đóng.
+1. Add the Spring Data Couchbase starter and configure connection string/credentials and bucket per environment.
+2. Inject a repository/template or shared `CouchbaseClientFactory` into services, accessing `catalog.products`.
+3. Remove client creation/closing from controllers. Let Spring own the resources and close them when the application shuts down.
+4. Use KV by ID to verify connectivity. Only then test querying by SKU and the appropriate index.
+5. For concurrent inventory updates, add a CAS/optimistic locking strategy and conflict handling.
+6. During rolling updates, ensure terminating instances stop accepting work before their Couchbase infrastructure closes.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao một `Cluster` có thể phục vụ cả ba chức năng trên mà không cần tạo ba kết nối cluster?
-- Khi nào bạn nên dùng một `CouchbaseClientFactory` mới?
-- Vì sao `@Version` không liên quan đến việc một `Collection` handle có dùng chung được giữa các luồng hay không?
-- Ai shutdown `ClusterEnvironment` nếu nó được tạo bằng SDK thuần? Ai quản lý khi Boot tự tạo?
-- Vì sao một kết quả `findById` thành công chưa đảm bảo `findBySku` sẽ hoạt động?
+- Why can one `Cluster` serve all three features without creating three cluster connections?
+- When should you use a separate `CouchbaseClientFactory`?
+- Why is `@Version` unrelated to whether a `Collection` handle can be shared across threads?
+- Who shuts down `ClusterEnvironment` if created with the raw SDK? Who manages it when Boot creates it?
+- Why does a successful `findById` result not guarantee `findBySku` will work?
 
-**Đáp án định hướng:** hạ tầng client được xây cho việc tái sử dụng; factory mới cần khi ngữ cảnh bucket/cluster/config được phân tách có chủ đích. CAS bảo vệ tính đúng đắn của cập nhật dữ liệu, trong khi thread safety bảo vệ việc sử dụng handle. Tài nguyên tự tạo phải tự đóng; bean do Spring quản lý theo lifecycle của context. Tìm theo SKU thường cần SQL++ và index phù hợp, khác với KV theo ID.
+**Guided answers:** the client infrastructure is built for reuse; a new factory is needed when bucket/cluster/config contexts are intentionally separated. CAS protects data update correctness, while thread safety protects handle usage. Self-created resources must be closed manually; Spring-managed beans follow the context lifecycle. Searching by SKU typically requires SQL++ and a suitable index, unlike KV by ID.
 
-## 15. Những nguyên tắc cần nhớ
+**Completion criteria:** accurately explain the relationship among the objects, identify the keyspace `commerce.catalog.products`, write a KV read via repository or SDK, and pinpoint the cause when KV succeeds while a SQL++ query fails.
 
-`ClusterEnvironment` và `Cluster` là tài nguyên SDK có vòng đời dài và phải có owner rõ ràng. `Bucket`, `Scope`, `Collection` là những handle có thể dùng chung để truy cập keyspace tương ứng; `CouchbaseClientFactory`, template và repository giúp Spring Data chia sẻ hạ tầng đó cho nhiều service/request.
+## 15. Principles to Remember
 
-Thiết kế kết nối tốt phải đi cùng thiết kế dữ liệu: dùng đúng bucket/scope/collection, chỉ mục SQL++ cho truy vấn theo thuộc tính, CAS/`@Version` khi có cập nhật cạnh tranh, lựa chọn TTL/giao dịch theo nghiệp vụ và giữ pipeline reactive không blocking khi áp dụng. Khi phân biệt rõ **vòng đời client**, **an toàn đồng thời** và **tính nhất quán dữ liệu**, ứng dụng Couchbase dễ mở rộng, giám sát và dừng an toàn hơn.
+`ClusterEnvironment` and `Cluster` are long-lived SDK resources that must have a clear owner. `Bucket`, `Scope`, and `Collection` are shareable handles to access the corresponding keyspace; `CouchbaseClientFactory`, templates, and repositories allow Spring Data to share that infrastructure across services and requests.
 
+Good connection design pairs with good data design: use the right bucket/scope/collection, SQL++ indexes for attribute queries, CAS/`@Version` for concurrent updates, TTL/transactions per business needs, and non-blocking reactive pipelines where applicable. Clearly distinguishing **client lifecycle**, **concurrency safety**, and **data consistency** makes Couchbase applications easier to scale, monitor, and shut down safely.

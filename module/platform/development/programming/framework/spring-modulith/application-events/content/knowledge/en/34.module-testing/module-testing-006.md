@@ -1,52 +1,52 @@
-# Test event contract
+# Testing event contracts
 
-Application event là một hợp đồng giao tiếp giữa module phát và module nhận. Hợp đồng này mô tả sự kiện nghiệp vụ nào đã xảy ra, dữ liệu nào được công bố, ý nghĩa của từng trường và cách consumer phải diễn giải dữ liệu đó. Nếu producer đổi tên field, thay đổi ý nghĩa event hoặc xóa enum value mà không kiểm tra consumer, các module có thể vẫn biên dịch nhưng lỗi khi chạy hoặc xử lý sai nghiệp vụ.
+An application event is a communication contract between a publishing module and receiving modules. This contract describes what business event occurred, what data is exposed, what each field means, and how consumers must interpret that data. If a producer renames a field, changes event semantics, or removes an enum value without testing consumers, modules may still compile yet fail at runtime or misprocess business logic.
 
-**Test event contract** là nhóm kiểm thử xác minh hợp đồng event được giữ ổn định qua producer, consumer, serialization và các phiên bản ứng dụng. Trong Spring Modulith, kiểm thử cần bảo vệ cả ý nghĩa event, ranh giới module và cách event được công bố tới listener. Khi event được externalize, contract còn bao gồm wire format mà broker và consumer bên ngoài sử dụng.
+**Testing event contracts** refers to the tests that verify event contracts remain stable across producers, consumers, serialization, and application versions. In Spring Modulith, tests must protect event semantics, module boundaries, and how events are published to listeners. When events are externalized, the contract also includes the wire format used by brokers and external consumers.
 
-## 1. Event contract bao gồm những gì?
+## 1. What does an event contract include?
 
-Một event contract không chỉ là chữ ký Java của một class. Nó bao gồm:
+An event contract is more than the Java signature of a class. It includes:
 
-- **Event semantics:** event mô tả sự kiện đã xảy ra, không phải yêu cầu chưa được thực hiện.
-- **Identity:** event ID hoặc định danh tương đương để liên kết retry, replay và audit.
-- **Payload schema:** field, kiểu dữ liệu, nullability, format và ý nghĩa nghiệp vụ.
-- **Time semantics:** thời điểm xảy ra, timezone và độ chính xác timestamp.
-- **Versioning:** cách consumer nhận biết và đọc các phiên bản schema.
-- **Compatibility:** producer và consumer khác phiên bản có thể trao đổi dữ liệu như thế nào.
-- **Delivery expectations:** thời điểm phát, khả năng giao lại, ordering và idempotency.
-- **Security boundary:** dữ liệu nào được phép công bố và ai được quyền nhận.
+- **Event semantics:** the event describes something that already happened, not an unexecuted request.
+- **Identity:** an event ID or equivalent identifier to correlate retries, replays, and audits.
+- **Payload schema:** fields, data types, nullability, format, and business meaning.
+- **Time semantics:** occurrence timestamp, time zone, and timestamp precision.
+- **Versioning:** how consumers recognize and read schema versions.
+- **Compatibility:** how producers and consumers on different versions exchange data.
+- **Delivery expectations:** publishing timing, redelivery behavior, ordering, and idempotency.
+- **Security boundary:** what data is permitted to be published and who is authorized to receive it.
 
-Ví dụ, `OrderPlaced` nên có nghĩa đơn hàng đã được tạo và transaction nguồn đã commit theo quy ước của hệ thống. `PlaceOrder` lại là command yêu cầu tạo đơn. Đặt tên event như thể kết quả đã xảy ra giúp consumer hiểu đúng trạng thái mà event cam kết.
+For example, `OrderPlaced` should mean the order was created and the source transaction committed per system conventions. `PlaceOrder`, on the other hand, is a command requesting order creation. Naming events in the past tense as accomplished facts helps consumers understand the state the event guarantees.
 
-| Thành phần | Câu hỏi kiểm thử |
+| Element | Testing question |
 |---|---|
-| Tên và semantics | Event có mô tả đúng một sự kiện nghiệp vụ đã xảy ra không? |
-| Field bắt buộc | Consumer có nhận đủ dữ liệu cần thiết không? |
-| Field tùy chọn | Giá trị thiếu/null/default có ý nghĩa rõ không? |
-| Identity | Retry có giữ nguyên event ID không? |
-| Version | Consumer có nhận diện và xử lý version không hỗ trợ không? |
-| Serialization | Payload serialize/deserialize có bảo toàn dữ liệu không? |
-| Module API | Consumer chỉ phụ thuộc contract được công bố không? |
-| Delivery | Event được phát đúng transaction phase và có thể phục hồi không? |
+| Name and semantics | Does the event accurately describe a business fact that already occurred? |
+| Required fields | Does the consumer receive all necessary data? |
+| Optional fields | Do missing/null/default values have clear meaning? |
+| Identity | Do retries preserve the event ID? |
+| Version | Does the consumer recognize and reject unsupported versions? |
+| Serialization | Does payload serialize/deserialize preserve all data? |
+| Module API | Do consumers depend only on the exposed contract? |
+| Delivery | Is the event published in the right transaction phase and recoverable? |
 
-## 2. Phân biệt contract nội bộ và wire contract
+## 2. Distinguishing internal contracts from wire contracts
 
-Trong Spring Modulith, một application event có thể chỉ được truyền giữa các module trong cùng JVM. Khi đó, listener nhận object Java và không nhất thiết có serialization. Nếu event được lưu trong Event Publication Registry hoặc externalize sang Kafka/RabbitMQ, một hoặc nhiều serialization boundary xuất hiện.
+In Spring Modulith, an application event may only travel between modules inside the same JVM. In that case, listeners receive Java objects without necessarily crossing a serialization boundary. Once an event is stored in the Event Publication Registry or externalized to Kafka/RabbitMQ, one or more serialization boundaries appear.
 
-Nên phân biệt ba lớp:
+Three layers should be distinguished:
 
-1. **Java event API:** class/record mà module phát và listener nội bộ sử dụng.
-2. **Persistence representation:** định dạng serializer dùng để lưu và khôi phục publication nếu persistence implementation cần lưu payload.
-3. **Wire contract:** bytes, JSON hoặc schema-based message mà broker và consumer bên ngoài trao đổi.
+1. **Java event API:** the class/record used by the publishing module and internal listeners.
+2. **Persistence representation:** the serializer format used to persist and restore publications when the persistence implementation needs to store payloads.
+3. **Wire contract:** the bytes, JSON, or schema-based message exchanged across brokers and external consumers.
 
-Ba lớp có thể dùng chung DTO, nhưng không mặc định phải giống nhau. Một thay đổi package Java có thể không ảnh hưởng wire contract nếu adapter map sang envelope ổn định; ngược lại, đổi JSON field có thể phá consumer dù class Java vẫn tương thích source.
+The three layers can share a DTO, but do not have to be identical by default. A Java package move might not affect the wire contract if an adapter maps to a stable envelope; conversely, renaming a JSON field can break consumers even though the Java class remains source-compatible.
 
-Kiểm thử phải xác định boundary đang bảo vệ. Unit test class Java không chứng minh JSON schema không đổi; round-trip serialization không chứng minh event được publish sau commit; test broker không chứng minh module consumer không truy cập package nội bộ.
+Tests must identify the boundary they protect. Unit-testing a Java class does not prove the JSON schema is unchanged; round-trip serialization does not prove the event is published after commit; a broker test does not prove consumer modules avoid internal packages.
 
-## 3. Thiết kế event contract ổn định
+## 3. Designing stable event contracts
 
-Event nên là dữ liệu bất biến, nhỏ và độc lập với entity/persistence model. Ví dụ:
+Events should be immutable, small, and independent of entity/persistence models. For example:
 
 ```java
 public record OrderPlaced(
@@ -64,26 +64,26 @@ public record OrderLineData(
 ) {}
 ```
 
-Các trường có ý nghĩa rõ ràng:
+The fields carry clear meaning:
 
-- `eventId` định danh một lần phát sinh event và giữ nguyên qua retry/replay.
-- `orderId` liên kết event với aggregate nghiệp vụ.
-- `occurredAt` là thời điểm sự kiện xảy ra, không phải thời điểm consumer nhận.
-- `lines` là snapshot dữ liệu cần cho consumer, không phải JPA entity đang sống.
+- `eventId` identifies a single event occurrence and stays constant across retries/replays.
+- `orderId` links the event to the business aggregate.
+- `occurredAt` is when the event happened, not when a consumer received it.
+- `lines` is a data snapshot required by consumers, not a live JPA entity.
 
-Nếu event được trao đổi qua nhiều module hoặc service, có thể bổ sung `schemaVersion`, `correlationId`, `causationId` hoặc `tenantId` khi các trường này có semantics và nguồn tin cậy rõ ràng. Không thêm metadata chỉ để làm payload dài hơn hoặc phụ thuộc vào object runtime.
+If an event crosses multiple modules or services, fields such as `schemaVersion`, `correlationId`, `causationId`, or `tenantId` can be added when they have clear semantics and authoritative sources. Avoid adding metadata purely to bloat payloads or depending on runtime objects.
 
-Tránh đưa các kiểu sau vào event contract:
+Avoid placing the following types in event contracts:
 
-- JPA entity, Hibernate proxy hoặc lazy collection.
-- `HttpServletRequest`, `Authentication`, `SecurityContext` hoặc `ThreadLocal`.
-- Repository, service, `EntityManager`, stream hoặc file handle.
-- Credential, access token, password hoặc dữ liệu cá nhân không cần thiết.
-- Exception object hoặc class metadata tùy ý.
+- JPA entities, Hibernate proxies, or lazy collections.
+- `HttpServletRequest`, `Authentication`, `SecurityContext`, or `ThreadLocal`.
+- Repositories, services, `EntityManager`, streams, or file handles.
+- Credentials, access tokens, passwords, or unnecessary personal data.
+- Exception objects or arbitrary class metadata.
 
-## 4. Kiểm thử semantics và field bắt buộc
+## 4. Testing semantics and required fields
 
-Kiểm thử producer cần xác minh event được tạo từ trạng thái nghiệp vụ đúng. Ví dụ, sau khi đơn hàng được commit, event phải chứa đúng order ID, tổng tiền/dòng hàng theo contract và thời điểm xảy ra.
+Producer tests should verify that the event is built from the right business state. For instance, after an order commits, the event must carry the right order ID, totals/line items per contract, and timestamp.
 
 ```java
 @Test
@@ -98,20 +98,20 @@ void createsOrderPlacedWithContractFields() {
 }
 ```
 
-Đây là unit test cho factory/producer mapping. Trong ứng dụng thực, cần kiểm tra thêm quy tắc làm tròn tiền, currency, timezone, enum, nullability và các field nhạy cảm. Không chỉ kiểm tra field có giá trị; hãy kiểm tra giá trị có đúng ý nghĩa nghiệp vụ.
+This is a unit test for factory/producer mapping. In real applications, also verify money rounding rules, currency, time zones, enums, nullability, and sensitive fields. Do not check only that a field is populated; verify that its value carries the right business meaning.
 
-Một số assertion quan trọng:
+Key assertions:
 
-- Event type và tên field theo contract đã công bố.
-- Field bắt buộc không null hoặc rỗng ngoài quy tắc.
-- Collection có giới hạn và không chứa phần tử sai.
-- Decimal không bị chuyển qua floating point gây sai số.
-- Timestamp giữ đúng instant và timezone semantics.
-- Event không chứa entity hoặc thông tin không được phép công bố.
+- Event type and field names match the published contract.
+- Required fields are not null or empty outside policy.
+- Collections are bounded and contain no invalid elements.
+- Decimals are not converted through floating point causing precision loss.
+- Timestamps preserve instant and time zone semantics.
+- Events contain no entities or unauthorized data.
 
-## 5. Kiểm thử serialization round-trip
+## 5. Testing serialization round-trips
 
-Round-trip test xác minh object sau khi serialize rồi deserialize vẫn giữ nguyên dữ liệu contract. Với Jackson, có thể dùng mapper được cấu hình giống ứng dụng:
+Round-trip tests verify that an object retains contract data after serialization and deserialization. With Jackson, use a mapper configured identically to the application:
 
 ```java
 @SpringBootTest
@@ -132,22 +132,22 @@ class OrderPlacedSerializationTests {
 }
 ```
 
-Ví dụ giả định event là Java record và mapper có module phù hợp cho các kiểu dữ liệu như `Instant`. Nếu ứng dụng có serializer riêng cho Event Publication Registry hoặc transport adapter, hãy kiểm thử chính serializer đó; inject một `ObjectMapper` khác không chứng minh integration thực sự dùng cùng cấu hình.
+This example assumes the event is a Java record and the mapper includes modules for types such as `Instant`. If the application configures a dedicated serializer for the Event Publication Registry or transport adapters, test that exact serializer; injecting a different `ObjectMapper` does not prove real integration uses the same configuration.
 
-Round-trip test nên bao phủ:
+Round-trip tests should cover:
 
-- UUID, decimal, enum, date/time và Unicode.
-- Field optional có giá trị và không có giá trị.
-- Collection rỗng, một phần tử và kích thước gần giới hạn.
-- Giá trị biên như số lượng bằng 0 hoặc giới hạn nghiệp vụ hợp lệ.
-- Encoding UTF-8 và content type.
-- Không vô tình serialize field nội bộ hoặc dữ liệu nhạy cảm.
+- UUIDs, decimals, enums, dates/times, and Unicode.
+- Optional fields both present and absent.
+- Empty collections, single-element collections, and sizes near limits.
+- Boundary values such as zero quantities or valid business extremes.
+- UTF-8 encoding and content type.
+- Ensuring internal fields or sensitive data are not accidentally serialized.
 
-Round-trip cùng một version chưa đủ để kiểm tra schema evolution. Cần thêm fixture từ các phiên bản đã phát hành.
+Single-version round-trip tests are not enough to verify schema evolution. Include fixtures from previously released versions.
 
-## 6. Kiểm thử schema bằng JSON fixture
+## 6. Testing schemas with JSON fixtures
 
-Với wire contract JSON, có thể lưu payload mẫu trong test source hoặc khai báo inline để kiểm tra consumer đọc được schema đã công bố. Ví dụ payload version 1:
+For JSON wire contracts, store sample payloads in test resources or declare them inline to verify consumers can read published schemas. Example version 1 payload:
 
 ```json
 {
@@ -161,37 +161,37 @@ Với wire contract JSON, có thể lưu payload mẫu trong test source hoặc 
 }
 ```
 
-Consumer contract test có thể xác minh fixture được map về DTO hoặc model nội bộ chính xác. Dùng `JsonNode` hoặc schema validator để kiểm tra field name, kiểu dữ liệu và field bắt buộc mà không phụ thuộc vào thứ tự property trong JSON.
+Consumer contract tests can verify that fixtures map accurately into DTOs or internal models. Use `JsonNode` or a schema validator to check field names, types, and required fields without relying on JSON property order.
 
-Không so sánh JSON bằng chuỗi tuyệt đối nếu thứ tự field và whitespace không phải một phần của contract. So sánh cấu trúc JSON hoặc deserialize rồi assert semantics. Nếu định dạng canonical JSON hoặc chữ ký số yêu cầu byte representation cụ thể, khi đó mới kiểm tra bytes chính xác.
+Do not compare JSON using raw string equality when field order and whitespace are not part of the contract. Compare JSON structure or deserialize and assert semantics. Only assert exact byte representations when canonical JSON or digital signatures require a specific byte layout.
 
-## 7. Schema evolution và compatibility
+## 7. Schema evolution and compatibility
 
-Event có thể tồn tại lâu trong publication registry, outbox, broker hoặc dead-letter queue. Consumer phiên bản mới có thể phải đọc event được tạo bởi producer cũ; consumer cũ cũng có thể tiếp tục chạy trong giai đoạn rolling deployment.
+Events can remain persisted in the publication registry, outbox, broker, or dead-letter queue for a long time. Newer consumer versions may need to read events created by older producers; older consumers may also continue running during rolling deployments.
 
-Hai khái niệm cần phân biệt:
+Distinguish two concepts:
 
-- **Backward compatibility:** reader/consumer mới có thể đọc dữ liệu được writer/producer cũ tạo ra.
-- **Forward compatibility:** reader/consumer cũ có thể đọc dữ liệu do writer/producer mới tạo ra.
+- **Backward compatibility:** newer readers/consumers can read data written by older writers/producers.
+- **Forward compatibility:** older readers/consumers can read data written by newer writers/producers.
 
-Khả năng tương thích thực tế phụ thuộc schema format và cấu hình reader. Ví dụ, thêm field optional có default có thể backward compatible; nhưng consumer Jackson cũ bật strict unknown-property handling có thể từ chối field mới. Do đó, không thể chỉ dựa vào việc field mới có optional hay không.
+Actual compatibility depends on schema format and reader configuration. For instance, adding an optional field with a default can be backward compatible; however, an older Jackson consumer with strict unknown-property handling enabled may reject the new field. Therefore, you cannot rely solely on whether a new field is optional.
 
-| Thay đổi | Rủi ro | Kiểm thử cần có |
+| Change | Risk | Required tests |
 |---|---|---|
-| Thêm field optional | Reader cũ có thể từ chối field lạ | Consumer cũ đọc payload mới |
-| Thêm field bắt buộc | Consumer cũ không có giá trị | Compatibility test và migration plan |
-| Xóa field | Consumer cũ có thể còn phụ thuộc | Consumer cũ với payload mới |
-| Đổi kiểu field | Parse hoặc mapping sai | Fixture cũ/mới và test conversion |
-| Đổi ý nghĩa field | Không lỗi parse nhưng sai nghiệp vụ | Semantic contract test |
-| Xóa enum value | Payload cũ có thể không deserialize | Fixture chứa enum value cũ |
-| Đổi tên event/type | Routing hoặc type resolution hỏng | Test event type và adapter mapping |
-| Đổi package class | Type metadata cũ có thể không resolve | Test đọc publication cũ hoặc mapping ổn định |
+| Adding an optional field | Older readers may reject unknown fields | Older consumer reading new payload |
+| Adding a required field | Older consumers lack the value | Compatibility tests and migration plan |
+| Removing a field | Older consumers may still depend on it | Older consumer with new payload |
+| Changing a field type | Parsing or mapping failures | Old/new fixtures and conversion tests |
+| Changing field semantics | No parse error, but wrong business logic | Semantic contract tests |
+| Removing an enum value | Old payloads may fail deserialization | Fixtures containing old enum values |
+| Renaming event/type | Routing or type resolution breaks | Event type and adapter mapping tests |
+| Changing class package | Old type metadata may fail to resolve | Tests reading old publications or stable mappings |
 
-Nên có `schemaVersion` hoặc versioning mechanism tương đương khi consumer cần chọn mapper khác nhau. Không đổi ý nghĩa field mà vẫn giữ nguyên version. Nếu version không được hỗ trợ, consumer nên từ chối rõ ràng và đưa message vào quy trình lỗi thay vì diễn giải theo schema gần giống.
+Include a `schemaVersion` or equivalent versioning mechanism when consumers must pick different mappers. Never alter a field's meaning while keeping the same version. If a version is unsupported, consumers should reject it explicitly and route the message to error handling rather than interpreting it under a similar schema.
 
-## 8. Kiểm thử fixture từ các phiên bản cũ
+## 8. Testing fixtures from older versions
 
-Một bộ fixture tương thích nên giữ các payload đại diện cho những schema version còn được hỗ trợ. Mỗi lần sửa DTO, serializer hoặc dependency, test consumer mới đọc lại toàn bộ fixture.
+A compatibility fixture suite should preserve representative payloads for every schema version still supported. Whenever DTOs, serializers, or dependencies change, tests for the new consumer should re-read all fixtures.
 
 ```java
 @Test
@@ -213,45 +213,45 @@ void readsPreviouslyPublishedV1Payload() throws Exception {
 }
 ```
 
-`EventEnvelope`, `eventDecoder` và `command` là kiểu/adapter do ứng dụng định nghĩa. Ví dụ minh họa kiểm tra payload cũ qua compatibility mapping; không phải class envelope chuẩn của Spring Modulith.
+`EventEnvelope`, `eventDecoder`, and `command` are application-defined types/adapters. This example illustrates verifying an old payload via a compatibility mapping; it is not a standard Spring Modulith envelope class.
 
-Fixture nên được quản lý như một phần của contract đã phát hành. Không sửa fixture cũ chỉ để làm test pass khi thay đổi mới làm mất tương thích; nếu phải loại bỏ version cũ, cần có bằng chứng rằng không còn publication/message cần đọc và có migration policy rõ ràng.
+Fixtures should be managed as part of the released contract. Do not edit old fixtures solely to make tests pass when a new change breaks compatibility; if an old version must be retired, verify no remaining publications/messages need it and document a clear migration policy.
 
-## 9. Kiểm thử consumer expectations
+## 9. Testing consumer expectations
 
-Producer có thể phát payload hợp lệ về mặt schema nhưng consumer vẫn diễn giải sai semantics. Vì vậy, consumer test cần kiểm tra điều mà consumer kỳ vọng từ event:
+A producer may emit a schema-valid payload while a consumer still misinterprets semantics. Therefore, consumer tests need to verify what the consumer expects from an event:
 
-- Event type nào được xử lý.
-- Field nào là bắt buộc đối với use case.
-- Field optional thiếu được xử lý như thế nào.
-- Enum hoặc reason code không nhận biết được phản ứng ra sao.
-- Event version mới hơn consumer được hỗ trợ có bị từ chối rõ không.
-- Event duplicate hoặc đến sai thứ tự có ảnh hưởng tới state không.
-- Consumer không đọc dữ liệu nội bộ ngoài contract của module phát.
+- Which event types are handled.
+- Which fields are mandatory for the use case.
+- How missing optional fields are handled.
+- How unrecognized enums or reason codes are handled.
+- Whether event versions newer than the consumer supports are explicitly rejected.
+- Whether duplicate or out-of-order events corrupt state.
+- That consumers do not read internal data outside the publisher module's contract.
 
-Không yêu cầu consumer phụ thuộc mọi field của producer. Contract nên nhỏ và mỗi consumer chỉ dựa vào phần cần thiết. Nếu producer thêm field không liên quan, consumer không nên thất bại khi policy cho phép bỏ qua field mở rộng.
+Do not force consumers to depend on every producer field. Contracts should stay small, and each consumer should rely only on what it needs. If a producer adds an unrelated field, consumers should not fail when policy permits ignoring extension fields.
 
-## 10. Kiểm thử event được publish đúng lúc
+## 10. Testing events published at the right time
 
-Event contract còn bao gồm semantics về thời điểm. Với event mô tả thay đổi đã commit, cần kiểm tra event không được xử lý như thành công nếu transaction nguồn rollback.
+An event contract also covers timing semantics. For events describing committed changes, verify the event is not processed as successful if the source transaction rolls back.
 
-Một test service có thể gọi phương thức transactional thật và xác minh event được phát sau commit. Với `@TransactionalEventListener`, có thể kiểm tra nhánh commit và rollback riêng. Nếu test method tự mở transaction rồi rollback mặc định, listener `AFTER_COMMIT` có thể không chạy; hãy thiết kế test để commit transaction một cách chủ động khi cần kiểm tra nhánh thành công.
+A service test can invoke a real transactional method and verify the event is published after commit. With `@TransactionalEventListener`, commit and rollback branches can be tested separately. If a test method opens its own transaction and rolls back by default, `AFTER_COMMIT` listeners may not run; design the test to commit transactions intentionally when testing the success branch.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-1. Transaction commit: event được công bố theo contract.
-2. Transaction rollback: không có event biểu thị thay đổi đã commit.
-3. Listener lỗi sau commit: transaction nguồn vẫn đã commit và publication failure được quan sát riêng.
-4. Event được giao lại: consumer không lặp tác động nghiệp vụ.
-5. Event có nhiều listener: mỗi listener nhận đúng event theo contract và có trạng thái publication phù hợp.
+1. Transaction commits: event is published per contract.
+2. Transaction rolls back: no event representing a committed change is acted upon.
+3. Listener fails after commit: source transaction remains committed and publication failure is observed separately.
+4. Event is redelivered: consumers do not duplicate business side effects.
+5. Event has multiple listeners: each listener receives the right event per contract with independent publication state.
 
-Không gộp kiểm thử event payload với kiểm thử Event Publication Registry. Một test xác minh payload đúng không chứng minh registry phục hồi publication; một test registry không chứng minh field trong payload mang ý nghĩa đúng.
+Do not conflate event payload tests with Event Publication Registry tests. A test verifying a payload does not prove the registry recovers publications; a registry test does not prove payload fields carry the right business meaning.
 
-## 11. Kiểm thử với Spring Modulith `Scenario`
+## 11. Testing with Spring Modulith `Scenario`
 
-Spring Modulith cung cấp test support để kiểm thử tương tác event giữa các module. `@ApplicationModuleTest` dựng test context theo module được chọn; `Scenario` giúp kích hoạt hành động và chờ event mong đợi mà không cần `Thread.sleep`.
+Spring Modulith provides test support for testing event interactions across modules. `@ApplicationModuleTest` builds a test context for the selected module; `Scenario` triggers actions and waits for expected events without `Thread.sleep`.
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleTest
@@ -275,13 +275,13 @@ class OrdersModuleEventTests {
 }
 ```
 
-Đây là ví dụ theo Scenario API của Spring Modulith; kiểu service, cách tạo đơn và assertion cần khớp với module thực tế. Test xác minh event được công bố và có dữ liệu liên quan đúng. Nếu cần kiểm tra toàn bộ field, hãy lấy event trong assertion hoặc kiểm thử event factory/consumer riêng.
+This example follows the Spring Modulith Scenario API; service types, order creation, and assertions should match your actual module. The test verifies the event is published with the right correlated data. If all fields need checking, capture the event in the assertion or test the event factory/consumer separately.
 
-`Scenario` đặc biệt hữu ích cho listener bất đồng bộ vì nó chờ điều kiện event trong thời hạn cấu hình thay vì đoán thời gian bằng sleep. Nó không thay thế kiểm thử serialization hoặc schema fixture.
+`Scenario` is especially useful for asynchronous listeners because it waits for event conditions within a configured timeout instead of guessing durations with sleep. It does not replace serialization or schema fixture tests.
 
-## 12. Ghi nhận application events trong test
+## 12. Recording application events in tests
 
-Với test cần quan sát event được phát trong Spring test context, có thể dùng `@RecordApplicationEvents` và `ApplicationEvents` của Spring Test:
+For tests needing to observe events emitted inside a Spring test context, you can use Spring Test's `@RecordApplicationEvents` and `ApplicationEvents`:
 
 ```java
 @SpringBootTest
@@ -304,13 +304,13 @@ class OrderEventPublicationTests {
 }
 ```
 
-Ví dụ này minh họa quan sát application event trong test context. Cần bảo đảm event được phát trong phạm vi recording và transaction đã đạt phase mong đợi. Với event async, dùng Scenario hoặc cơ chế chờ có điều kiện phù hợp; không đọc collection ngay lập tức rồi kết luận event không được phát.
+This example illustrates observing application events inside a test context. Ensure the event is published within the recording scope and the transaction has reached the intended phase. For async events, use `Scenario` or an appropriate conditional wait; do not read the collection immediately and conclude the event was never published.
 
-## 13. Kiểm thử ranh giới module của event contract
+## 13. Testing module boundaries of event contracts
 
-Event contract nên nằm ở package được module công bố. Consumer chỉ nên import API công khai, không truy cập package nội bộ hoặc entity của producer.
+Event contracts should reside in packages exposed by the module. Consumers should import only public APIs without accessing internal packages or entities of the producer.
 
-Spring Modulith có thể kiểm tra cấu trúc module:
+Spring Modulith can verify module structure:
 
 ```java
 class ModularityTests {
@@ -322,137 +322,137 @@ class ModularityTests {
 }
 ```
 
-Test này kiểm tra quy tắc phụ thuộc module theo cấu trúc Spring Modulith được nhận diện. Nó không tự xác minh event schema hoặc semantics. Nên kết hợp với test contract để phát hiện cả phụ thuộc sai ranh giới lẫn thay đổi payload không tương thích.
+This test checks module dependency rules per the structure recognized by Spring Modulith. It does not automatically validate event schemas or semantics. Combine it with contract tests to catch both boundary violations and incompatible payload changes.
 
-Nếu dùng named interface để công bố package contract, hãy xác minh consumer chỉ truy cập package được phép. Không chuyển DTO event vào package implementation chỉ vì tiện tái sử dụng class nội bộ.
+When using named interfaces to expose contract packages, verify consumers access only permitted packages. Do not move event DTOs into implementation packages merely for the convenience of reusing internal classes.
 
-## 14. Kiểm thử Event Publication Registry
+## 14. Testing the Event Publication Registry
 
-Event Publication Registry theo dõi publication của application event tới listener được quản lý. Với persistence implementation phù hợp, registry có thể lưu publication và trạng thái hoàn tất để nhận biết publication chưa xử lý xong.
+The Event Publication Registry tracks publications of application events to managed listeners. With an appropriate persistence implementation, the registry stores publications and completion states so incomplete publications can be identified.
 
-Contract test và registry test có mục tiêu khác nhau:
+Contract tests and registry tests have different objectives:
 
-| Kiểm thử | Điều cần chứng minh |
+| Test | What to prove |
 |---|---|
-| Event contract | Tên, field, type, semantics và version đúng |
-| Serialization | Payload có thể ghi/đọc theo format đã công bố |
-| Publication lifecycle | Publication được ghi nhận và hoàn tất theo listener lifecycle |
-| Recovery | Publication incomplete có thể được phục hồi theo API được hỗ trợ |
-| Consumer idempotency | Giao lại event không lặp business effect |
+| Event contract | Name, fields, types, semantics, and version are right |
+| Serialization | Payload can be written/read in the published format |
+| Publication lifecycle | Publications are recorded and completed per listener lifecycle |
+| Recovery | Incomplete publications can be recovered using supported APIs |
+| Consumer idempotency | Redelivering an event does not repeat business effects |
 
-Các integration test nên xác minh listener thành công làm publication hoàn tất, listener thất bại không bị đánh dấu hoàn tất nhầm và publication có thể được phục hồi sau restart theo cấu hình. Chi tiết API và persistence behavior phụ thuộc phiên bản Spring Modulith; dùng API công khai tương ứng, không sửa trực tiếp bảng registry.
+Integration tests should confirm that a succeeding listener completes the publication, a failing listener is not mistakenly marked complete, and publications can recover after a restart per configuration. Exact APIs and persistence behavior depend on your Spring Modulith version; use public APIs rather than modifying registry tables directly.
 
-Registry không phải schema registry và không tự quản lý compatibility giữa version của event. Nó theo dõi publication; contract versioning vẫn là trách nhiệm của ứng dụng hoặc hệ thống schema được tích hợp.
+The registry is not a schema registry and does not automatically manage compatibility across event versions. It tracks publications; contract versioning remains the responsibility of the application or an integrated schema system.
 
-## 15. Kiểm thử externalization và broker contract
+## 15. Testing externalization and broker contracts
 
-Nếu event được gửi ra Kafka hoặc RabbitMQ, cần kiểm tra wire contract tại adapter:
+If events are sent to Kafka or RabbitMQ, verify the wire contract at the adapter:
 
-- Destination/topic/exchange và routing key đúng.
-- Message type, content type và schema version đúng.
-- Key/partition key giữ semantics ordering đã chọn.
-- Headers chứa event ID, correlation ID và metadata theo contract.
-- Payload bytes giải mã được bởi consumer tương thích.
-- Publisher confirm/return hoặc send result được xử lý theo policy.
-- Consumer nhận event và áp dụng đúng mapping.
+- Destination/topic/exchange and routing key are right.
+- Message type, content type, and schema version are right.
+- Key/partition key preserves chosen ordering semantics.
+- Headers contain event ID, correlation ID, and metadata per contract.
+- Payload bytes decode properly in compatible consumers.
+- Publisher confirms/returns or send results follow policy.
+- Consumers receive the event and apply the right mapping.
 
-Unit test có thể capture message để kiểm tra mapping; integration test với broker test hoặc Testcontainers xác minh serializer, routing và consumer behavior thực tế. Mock `KafkaTemplate` hoặc `RabbitTemplate` không chứng minh broker đã nhận và route message đúng.
+Unit tests can capture messages to verify mapping; integration tests with a test broker or Testcontainers verify real serializer, routing, and consumer behavior. Mocking `KafkaTemplate` or `RabbitTemplate` does not prove the broker actually received and routed the message properly.
 
-Không dùng một test broker để thay thế mọi contract test. Broker integration kiểm tra transport semantics; fixture schema kiểm tra compatibility; module test kiểm tra ranh giới và event dispatch nội bộ.
+Do not use a single broker test to replace all contract tests. Broker integration verifies transport semantics; schema fixtures verify compatibility; module tests verify boundaries and internal event dispatch.
 
-## 16. Kiểm thử security và dữ liệu nhạy cảm trong contract
+## 16. Testing security and sensitive data in contracts
 
-Event thường được lưu trong registry, broker, log hoặc DLQ lâu hơn request ban đầu. Vì vậy, contract test nên ngăn dữ liệu không được phép xuất hiện:
+Events often persist in registries, brokers, logs, or DLQs longer than the original request. Therefore, contract tests should prevent unauthorized data from appearing:
 
-- Không có password, access token, refresh token hoặc session cookie.
-- Không serialize `SecurityContext` hoặc authentication object.
-- Không phát toàn bộ entity/customer profile nếu consumer chỉ cần ID.
-- Tenant ID phải lấy từ nguồn đã xác thực và có semantics rõ.
-- Field nhạy cảm được mask/tokenize hoặc loại bỏ theo policy.
-- Unknown type metadata không được phép deserialize tùy ý.
+- No passwords, access tokens, refresh tokens, or session cookies.
+- Do not serialize `SecurityContext` or authentication objects.
+- Do not emit entire entities/customer profiles if consumers only need an ID.
+- Tenant IDs must come from authenticated sources with clear semantics.
+- Sensitive fields are masked/tokenized or stripped per policy.
+- Arbitrary unknown type metadata must not be permitted during deserialization.
 
-Có thể serialize event thành JSON trong test rồi kiểm tra không có các field cấm hoặc giá trị nhạy cảm đã biết. Tuy nhiên, test blacklist field không thay thế thiết kế DTO allowlist: contract nhỏ và chỉ chứa field cần thiết là biện pháp chính.
+You can serialize events to JSON in tests and assert the absence of forbidden fields or known sensitive values. Still, field-blacklist tests do not replace allowlist DTO design: keeping contracts small and containing only necessary fields is the primary defense.
 
-## 17. Contract test cho enum, thời gian và số tiền
+## 17. Contract tests for enums, time, and monetary amounts
 
-Một số kiểu dữ liệu có rủi ro tương thích cao:
+Several data types carry high compatibility risk:
 
-| Kiểu dữ liệu | Rủi ro | Quy tắc nên kiểm tra |
+| Data type | Risk | Rules to test |
 |---|---|---|
-| Enum | Đổi/xóa tên làm payload cũ không đọc được | Giữ giá trị đã phát hành hoặc có mapping cũ |
-| `Instant` | Mất timezone/precision khi chuyển text | Dùng UTC/ISO-8601 và test round-trip |
-| `LocalDate` | Bị hiểu nhầm thành timestamp | Giữ semantics ngày lịch, không tự gắn timezone |
-| `BigDecimal` | Sai số nếu chuyển qua `double` | Dùng decimal string/number theo contract đã thống nhất |
-| UUID | Khác format giữa producer/consumer | Kiểm tra canonical representation |
-| Null/optional | Consumer nhầm thiếu field với giá trị rỗng | Định nghĩa rõ missing, null và default |
-| Collection | Payload quá lớn hoặc thứ tự không xác định | Quy định size limit và ordering nếu có ý nghĩa |
+| Enum | Renaming/removing values breaks old payloads | Keep released values or support legacy mapping |
+| `Instant` | Losing time zone/precision during text conversion | Use UTC/ISO-8601 and round-trip tests |
+| `LocalDate` | Misinterpreted as a timestamp | Preserve calendar-date semantics without attaching time zones |
+| `BigDecimal` | Precision loss if converted via `double` | Use decimal string/number per agreed contract |
+| UUID | Format mismatch between producer/consumer | Verify canonical representation |
+| Null/optional | Consumer confuses missing field with empty value | Clearly define missing, null, and default |
+| Collection | Oversized payload or unspecified order | Enforce size limits and ordering when meaningful |
 
-Không dựa vào thứ tự field trong JSON hoặc thứ tự collection nếu contract không bảo đảm. Nếu thứ tự có ý nghĩa nghiệp vụ, producer phải công bố và test điều đó.
+Do not rely on JSON field order or collection order unless the contract guarantees it. If order is business-significant, the producer must publish and test that guarantee.
 
-## 18. Ma trận kiểm thử event contract
+## 18. Event contract test matrix
 
-Một ma trận tổng hợp giúp tránh chỉ kiểm tra happy path:
+A comprehensive matrix helps avoid testing only the happy path:
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Semantics | Producer phát event sau hành động thành công | Event mô tả đúng sự kiện đã xảy ra |
-| Required fields | Thiếu event ID/order ID | Validation/test thất bại rõ ràng |
-| Optional fields | Field tùy chọn không có | Consumer dùng default đúng contract |
-| Round-trip | Serialize rồi deserialize cùng version | Dữ liệu có ý nghĩa được bảo toàn |
-| Backward compatibility | Consumer mới đọc fixture cũ | Mapping thành công hoặc chuyển đổi rõ ràng |
-| Forward compatibility | Consumer cũ nhận payload mới | Bỏ qua field mở rộng hoặc từ chối theo policy đã định |
-| Breaking change | Field đổi kiểu/ý nghĩa | Compatibility test phát hiện |
-| Enum evolution | Payload chứa enum cũ/không biết | Mapping hoặc từ chối có kiểm soát |
-| Transaction | Nguồn rollback | Không phát event mô tả commit thành công |
-| Async dispatch | Listener chạy bất đồng bộ | Test chờ event bằng cơ chế đồng bộ phù hợp |
-| Registry | Listener thất bại | Publication không bị hoàn tất nhầm |
-| Module boundary | Consumer import implementation package | Architecture verification phát hiện |
-| Externalization | Broker message được tạo | Destination, headers và payload đúng |
-| Security | Event có field/secret không được phép | Contract test phát hiện rò rỉ |
+| Semantics | Producer publishes event after successful action | Event accurately describes the occurred fact |
+| Required fields | Missing event ID/order ID | Validation/test fails clearly |
+| Optional fields | Optional field absent | Consumer applies contract default |
+| Round-trip | Serialize then deserialize same version | Meaningful data is preserved |
+| Backward compatibility | New consumer reads old fixture | Mapping succeeds or translates cleanly |
+| Forward compatibility | Old consumer receives new payload | Extension fields ignored or rejected per policy |
+| Breaking change | Field type/meaning changes | Compatibility test catches it |
+| Enum evolution | Payload holds old/unknown enum | Controlled mapping or rejection |
+| Transaction | Source rolls back | No event describing a committed success is emitted |
+| Async dispatch | Listener runs asynchronously | Test awaits event via proper synchronization |
+| Registry | Listener fails | Publication is not mistakenly marked complete |
+| Module boundary | Consumer imports implementation package | Architecture verification catches it |
+| Externalization | Broker message is produced | Destination, headers, and payload are right |
+| Security | Event contains forbidden field/secret | Contract test catches the leak |
 
-## 19. Tổ chức bộ test theo tầng
+## 19. Organizing the test suite by layer
 
-Không cần một integration test lớn cho mọi assertion. Có thể phân chia:
+You do not need one massive integration test for every assertion. Tests can be split into:
 
-1. **Unit test:** event factory, mapping, validation, enum/reason code và semantics.
-2. **Serialization test:** round-trip và schema fixture cũ/mới.
-3. **Module integration test:** event publication, listener interaction và module boundary.
-4. **Persistence/recovery test:** Event Publication Registry, outbox và listener failure.
-5. **Broker integration test:** externalization, serializer, routing, confirm và consumer.
-6. **Architecture test:** dependency chỉ đi qua API package được công bố.
+1. **Unit tests:** event factories, mappings, validation, enums/reason codes, and semantics.
+2. **Serialization tests:** round-trips and old/new schema fixtures.
+3. **Module integration tests:** event publication, listener interactions, and module boundaries.
+4. **Persistence/recovery tests:** Event Publication Registry, outbox, and listener failures.
+5. **Broker integration tests:** externalization, serializers, routing, confirms, and consumers.
+6. **Architecture tests:** dependencies flow only through exposed API packages.
 
-Test tầng thấp chạy nhanh và chỉ ra lỗi cụ thể. Test tích hợp xác minh wiring, transaction và persistence thực. Chọn tầng dựa trên rủi ro; không thay test database concurrency hoặc broker routing bằng mock nếu semantics đó là điều cần chứng minh.
+Low-level tests run fast and pinpoint specific bugs. Integration tests verify wiring, transactions, and real persistence. Choose layers by risk; do not replace database concurrency or broker routing tests with mocks when those semantics are what must be proved.
 
-## 20. Tránh test bất ổn
+## 20. Avoiding flaky tests
 
-Event bất đồng bộ dễ tạo test flaky nếu test giả định listener hoàn tất ngay sau khi publish. Tránh dùng `Thread.sleep()` với thời gian cố định. Dùng `Scenario`, Awaitility hoặc một cơ chế chờ điều kiện có timeout rõ ràng.
+Asynchronous events easily create flaky tests when tests assume listeners finish immediately after publishing. Avoid `Thread.sleep()` with fixed delays. Use `Scenario`, Awaitility, or a conditional waiting mechanism with a clear timeout.
 
-Các nguyên tắc khác:
+Other principles:
 
-- Dùng event ID và test data xác định để tái lập lỗi.
-- Tách transaction test khi cần xác minh commit/rollback thật.
-- Dọn database/Inbox/outbox giữa test hoặc dùng namespace riêng.
-- Không chia sẻ mutable event fixture giữa nhiều test chạy song song.
-- Chờ listener hoàn tất trước khi assert trạng thái bất đồng bộ.
-- Kiểm tra cả timeout để test không treo vô hạn.
-- Không phụ thuộc vào thứ tự test execution.
+- Use deterministic event IDs and test data to reproduce failures.
+- Isolate transaction tests when verifying real commit/rollback behavior.
+- Clean databases/inboxes/outboxes between tests or use isolated namespaces.
+- Do not share mutable event fixtures across parallel tests.
+- Wait for listeners to complete before asserting asynchronous state.
+- Test timeouts so tests do not hang indefinitely.
+- Never depend on test execution order.
 
-## 21. Checklist trước khi phát hành event contract
+## 21. Pre-release checklist for event contracts
 
-- [ ] Event có tên và semantics mô tả sự kiện đã xảy ra.
-- [ ] Contract là DTO/record bất biến, không phải entity hoặc object runtime.
-- [ ] Required/optional/null/default được định nghĩa rõ.
-- [ ] Event ID, aggregate ID, timestamp và correlation metadata có semantics ổn định.
-- [ ] Decimal, date/time, enum và collection có quy ước rõ.
-- [ ] Serialization round-trip được kiểm tra bằng mapper/serializer thực tế.
-- [ ] Fixture của schema version cũ vẫn đọc được.
-- [ ] Breaking change có version/migration plan.
-- [ ] Consumer chỉ phụ thuộc package/API công khai của module phát.
-- [ ] Event được phát đúng transaction phase.
-- [ ] Listener async được kiểm thử bằng cơ chế chờ có timeout.
-- [ ] Publication Registry/recovery được kiểm thử riêng với contract schema.
-- [ ] Externalization adapter kiểm tra destination, headers và payload.
-- [ ] Không có secret hoặc dữ liệu nhạy cảm không cần thiết trong event.
-- [ ] Có kiểm thử module boundary, duplicate delivery và consumer expectations.
+- [ ] Event has a name and semantics describing an already-occurred event.
+- [ ] Contract is an immutable DTO/record, not an entity or runtime object.
+- [ ] Required/optional/null/default behavior is clearly defined.
+- [ ] Event ID, aggregate ID, timestamp, and correlation metadata have stable semantics.
+- [ ] Decimals, dates/times, enums, and collections follow clear conventions.
+- [ ] Serialization round-trip is verified with the real mapper/serializer.
+- [ ] Fixtures from older schema versions remain readable.
+- [ ] Breaking changes have a versioning/migration plan.
+- [ ] Consumers depend only on public packages/APIs of the publishing module.
+- [ ] Events are published in the right transaction phase.
+- [ ] Async listeners are tested using waiting mechanisms with timeouts.
+- [ ] Publication Registry/recovery is tested separately from contract schemas.
+- [ ] Externalization adapters verify destination, headers, and payload.
+- [ ] No secrets or unnecessary sensitive data appear in events.
+- [ ] Module boundaries, duplicate delivery, and consumer expectations are tested.
 
-Test event contract bảo vệ ý nghĩa và hình dạng dữ liệu mà các module dùng để giao tiếp. Trong Spring Modulith, cần kết hợp kiểm thử producer, consumer, serialization fixture, module integration, publication lifecycle và externalization theo đúng từng boundary. Giữ event contract nhỏ, bất biến, có version và tương thích với payload còn tồn tại giúp các module phát triển độc lập mà không làm hỏng luồng application events khi deploy hoặc phục hồi sau sự cố.
+Testing event contracts protects the meaning and shape of the data modules use to communicate. In Spring Modulith, combine producer, consumer, serialization fixture, module integration, publication lifecycle, and externalization tests at their appropriate boundaries. Keeping event contracts small, immutable, versioned, and compatible with lingering payloads allows modules to evolve independently without breaking application event flows during deployments or incident recovery.

@@ -1,79 +1,79 @@
-# Dừng ứng dụng và xác nhận tài nguyên được giải phóng
+# Stopping the Application and Verifying Resource Release
 
-Một ứng dụng Spring Shell không hoàn tất vòng đời chỉ vì người dùng đã nhập xong command cuối cùng. Khi phiên làm việc kết thúc, ứng dụng cần dừng các tác vụ nền, đóng kết nối, giải phóng file và socket, rồi đóng Spring context để tiến trình có thể kết thúc sạch sẽ.
+A Spring Shell application does not complete its lifecycle simply because the user finished entering the last command. When a session ends, the application needs to stop background tasks, close connections, release files and sockets, and close the Spring context so the process can exit cleanly.
 
-Điều này đặc biệt quan trọng với CLI chạy lâu trong môi trường vận hành. Một command có thể mở kết nối cơ sở dữ liệu, tạo executor, khởi động scheduler hoặc ghi dữ liệu tạm. Nếu các tài nguyên đó không được đóng đúng cách, ứng dụng có thể giữ tiến trình sống, làm thất thoát kết nối hoặc để lại file và tác vụ chạy dở.
+This is especially important for CLIs that run long-lived operations in production environments. A command may open a database connection, create an executor, start a scheduler, or write temporary data. If those resources are not closed properly, the application may keep the process alive, leak connections, or leave files and half-finished tasks behind.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết thúc một phiên shell, đóng Spring ApplicationContext và kết thúc tiến trình JVM.
-- Giải thích vai trò của shutdown hook và lifecycle callback trong Spring.
-- Chọn `@PreDestroy`, `@Bean(destroyMethod = ...)` hoặc `SmartLifecycle` cho từng kiểu tài nguyên.
-- Thiết kế quy trình dừng có thời gian chờ, xử lý lỗi và khôi phục interrupt phù hợp.
-- Kiểm thử và xác nhận tài nguyên thực sự được giải phóng khi ứng dụng dừng.
+- Distinguish ending a shell session, closing the Spring ApplicationContext, and terminating the JVM process.
+- Explain the role of shutdown hooks and lifecycle callbacks in Spring.
+- Choose `@PreDestroy`, `@Bean(destroyMethod = ...)`, or `SmartLifecycle` for each resource type.
+- Design a shutdown workflow with timeouts, error handling, and proper interrupt restoration.
+- Test and confirm that resources are genuinely released when the application stops.
 
-## 1. Dừng ứng dụng là một quy trình có nhiều lớp
+## 1. Stopping an Application Is a Multi-Layered Process
 
-Khi sử dụng Spring Shell trong terminal, có ít nhất ba sự kiện cần phân biệt:
+When using Spring Shell in a terminal, at least three events must be distinguished:
 
-1. **Kết thúc phiên shell:** vòng lặp nhận command dừng và ứng dụng không tiếp tục chờ người dùng nhập lệnh.
-2. **Đóng Spring ApplicationContext:** container dừng các bean có vòng đời, gọi các callback hủy và giải phóng những tài nguyên do bean quản lý.
-3. **Kết thúc tiến trình JVM:** tiến trình Java dừng và trả mã thoát cho hệ điều hành.
+1. **Ending the shell session:** the command input loop stops and the application no longer waits for user commands.
+2. **Closing the Spring ApplicationContext:** the container stops lifecycle-aware beans, invokes destruction callbacks, and releases resources managed by beans.
+3. **Terminating the JVM process:** the Java process exits and returns an exit code to the operating system.
 
-Ba sự kiện thường diễn ra nối tiếp nhau trong một lần thoát bình thường, nhưng chúng không phải cùng một thao tác. Một prompt biến mất chưa chứng minh JVM đã kết thúc. Tương tự, một command trả về kết quả thành công không chứng minh các kết nối hoặc executor đã được đóng.
+These three events usually happen sequentially during a normal exit, yet they are not the same operation. A prompt disappearing does not prove the JVM has exited. Similarly, a command returning a successful result does not prove connections or executors have been closed.
 
-Với một ứng dụng Spring Shell chạy như CLI độc lập, luồng dừng mong muốn thường là:
+For a Spring Shell application running as a standalone CLI, the desired shutdown flow is typically:
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu thoát] --> B[Dừng nhận command mới]
-    B --> C[Hoàn tất hoặc hủy công việc đang chạy theo chính sách]
-    C --> D[Đóng Spring ApplicationContext]
-    D --> E[Lifecycle callback giải phóng tài nguyên]
-    E --> F[Tiến trình JVM kết thúc]
-    F --> G[Hệ điều hành nhận exit code]
+    A[User requests exit] --> B[Stop accepting new commands]
+    B --> C[Complete or cancel running work per policy]
+    C --> D[Close Spring ApplicationContext]
+    D --> E[Lifecycle callbacks release resources]
+    E --> F[JVM process exits]
+    F --> G[Operating system receives exit code]
 ```
 
-Tên lệnh thoát và cách điều khiển vòng lặp phụ thuộc cấu hình, phiên bản Spring Shell và cách ứng dụng được khởi chạy. Điều quan trọng là đường thoát phải dẫn đến việc đóng context hoặc một cơ chế quản lý vòng đời tương đương.
+The exit command name and loop control depend on configuration, Spring Shell version, and how the application is launched. What matters is that the exit path leads to closing the context or an equivalent lifecycle management mechanism.
 
-## 2. Những tài nguyên cần được giải phóng
+## 2. Resources That Need to Be Released
 
-Trong CLI, tài nguyên không chỉ là file đang mở. Các loại thường gặp gồm:
+In a CLI, resources are not just open files. Common types include:
 
-| Tài nguyên | Rủi ro nếu không giải phóng | Cách đóng thường dùng |
+| Resource | Risk if Not Released | Common Closing Approach |
 |---|---|---|
-| JDBC connection hoặc connection pool | Giữ kết nối tới cơ sở dữ liệu, làm cạn pool | Đóng connection hoặc pool do bean sở hữu |
-| HTTP client và socket | Giữ socket, thread hoặc connection manager | Gọi `close()` hoặc phương thức shutdown tương ứng |
-| Executor và scheduler | Thread nền tiếp tục chạy, JVM không thoát | Ngừng nhận việc, chờ tác vụ và shutdown executor |
-| File, stream và writer | Giữ file handle, dữ liệu chưa flush | Đóng stream/writer sau khi hoàn tất ghi |
-| Watcher và listener | Tiếp tục nhận sự kiện sau khi ứng dụng dừng | Hủy đăng ký listener và đóng watcher |
-| Tài nguyên tạm | Để lại file, thư mục hoặc lock | Xóa hoặc giải phóng theo chính sách sở hữu |
+| JDBC connection or connection pool | Holds database connections open, exhausts the pool | Close the connection or bean-owned pool |
+| HTTP client and sockets | Holds sockets, threads, or connection managers | Call `close()` or the corresponding shutdown method |
+| Executor and scheduler | Background threads keep running, JVM fails to exit | Stop accepting tasks, await termination, and shut down executor |
+| Files, streams, and writers | Holds file handles, unflushed data | Close streams/writers after writing finishes |
+| Watchers and listeners | Continues receiving events after application stops | Unregister listeners and close watchers |
+| Temporary resources | Leaves files, directories, or locks behind | Delete or release according to ownership policy |
 
-Hãy xác định rõ ai sở hữu từng tài nguyên. Nếu một bean tự tạo executor hoặc client, bean đó thường phải chịu trách nhiệm đóng nó. Nếu tài nguyên được một bean khác quản lý, không nên tự ý đóng tài nguyên dùng chung từ command vì có thể làm hỏng các thao tác còn lại.
+Clearly identify who owns each resource. If a bean creates an executor or client itself, that bean is normally responsible for closing it. If a resource is managed by another bean, do not arbitrarily close a shared resource from a command, as doing so can break remaining operations.
 
-Với tài nguyên chỉ tồn tại trong một thao tác ngắn, ưu tiên cấu trúc `try-with-resources` để đóng ngay khi thao tác kết thúc. Lifecycle của Spring phù hợp hơn với tài nguyên có tuổi thọ gắn với bean hoặc toàn bộ ứng dụng.
+For resources that exist only within a short operation, prefer `try-with-resources` to close immediately when the operation finishes. Spring lifecycles are better suited for resources whose lifetime is tied to a bean or the entire application.
 
-## 3. Spring quản lý vòng đời bean như thế nào?
+## 3. How Does Spring Manage Bean Lifecycles?
 
-Spring container quản lý vòng đời của các bean mà nó tạo và quản lý. Khi `ApplicationContext` được đóng một cách bình thường, container dừng các bean có hỗ trợ lifecycle rồi thực hiện các callback hủy dành cho bean singleton.
+The Spring container manages the lifecycle of the beans it creates and owns. When `ApplicationContext` is closed gracefully, the container stops lifecycle-supporting beans and then runs destruction callbacks for singleton beans.
 
-Một số cơ chế phổ biến:
+Common mechanisms include:
 
-- `@PreDestroy`: đánh dấu phương thức cần chạy trước khi bean bị hủy.
-- `DisposableBean.destroy()`: callback hủy thông qua interface của Spring.
-- `@Bean(destroyMethod = "...")`: chỉ rõ phương thức đóng tài nguyên do bean trả về sở hữu.
-- `AutoCloseable.close()` hoặc `close()` được cấu hình làm destroy method: giải phóng đối tượng có khả năng tự đóng.
-- `Lifecycle` và `SmartLifecycle`: quản lý thành phần cần được start/stop theo vòng đời ứng dụng, có thể phối hợp thứ tự và thời gian dừng.
+- `@PreDestroy`: marks a method to run before the bean is destroyed.
+- `DisposableBean.destroy()`: destruction callback via a Spring interface.
+- `@Bean(destroyMethod = "...")`: explicitly specifies the method to close a resource owned by the returned bean.
+- `AutoCloseable.close()` or `close()` configured as a destroy method: releases self-closing objects.
+- `Lifecycle` and `SmartLifecycle`: manages components that need to start/stop with the application lifecycle, supporting ordered and timed shutdown coordination.
 
-Không cần triển khai tất cả cơ chế cho cùng một bean. Chọn một cách rõ ràng, phù hợp với API tài nguyên và tránh đóng cùng một đối tượng nhiều lần nếu thao tác đóng không idempotent.
+There is no need to implement every mechanism on the same bean. Pick one clear approach matching the resource API, and avoid closing the same object multiple times if closing is not idempotent.
 
-Các callback này chỉ áp dụng cho đối tượng do Spring container quản lý. Bean `prototype` được container tạo rồi giao cho bên gọi, nhưng container không theo dõi để tự động gọi destroy callback khi bên gọi dùng xong. Đối tượng được tạo bằng `new` bên ngoài container cũng không tự động nhận lifecycle callback. Với các trường hợp đó, bên tạo hoặc bên nhận quyền sở hữu phải đóng tài nguyên một cách tường minh.
+These callbacks only apply to objects managed by the Spring container. `prototype` beans are created by the container and handed to the caller, yet the container does not track them to invoke destroy callbacks automatically when the caller finishes. Objects instantiated with `new` outside the container also do not receive lifecycle callbacks automatically. In those cases, the creator or owner must close the resource explicitly.
 
-### 3.1. Dùng `@PreDestroy` cho tài nguyên do bean sở hữu
+### 3.1. Using `@PreDestroy` for Bean-Owned Resources
 
-Ví dụ một bean tạo scheduler để chạy tác vụ nền:
+Example of a bean creating a scheduler to run background tasks:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -108,13 +108,13 @@ public class ReportScheduler {
 }
 ```
 
-Khi context đóng, Spring gọi `stop()` trong giai đoạn hủy bean. Phương thức trước hết ngừng nhận tác vụ mới, chờ tác vụ đang chạy tối đa năm giây, sau đó yêu cầu hủy các tác vụ còn lại. Nếu thread dừng bị interrupt, mã yêu cầu shutdown ngay và khôi phục trạng thái interrupt để tầng gọi phía trên có thể nhận biết.
+When the context closes, Spring invokes `stop()` during bean destruction. The method first stops accepting new tasks, waits up to five seconds for running tasks, and then requests cancellation of remaining tasks. If the stopping thread is interrupted, the code requests immediate shutdown and restores the interrupt status so upper layers can detect it.
 
-Thời gian chờ năm giây chỉ là ví dụ. Ứng dụng cần chọn timeout dựa trên thời gian xử lý thực tế và ngân sách shutdown của môi trường triển khai. `shutdownNow()` chỉ gửi yêu cầu interrupt tới tác vụ; tác vụ phải hợp tác xử lý interrupt thì mới dừng được.
+The five-second wait is only an example. The application must select a timeout based on actual processing duration and the deployment environment's shutdown budget. `shutdownNow()` only sends an interrupt request to tasks; tasks must cooperate by handling interrupts in order to stop.
 
-### 3.2. Khai báo destroy method cho bean tạo từ cấu hình
+### 3.2. Declaring a Destroy Method for Configuration Beans
 
-Khi một phương thức `@Bean` tạo ra đối tượng có `close()`, có thể khai báo rõ phương thức hủy:
+When a `@Bean` method produces an object with `close()`, you can explicitly declare the destroy method:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -130,23 +130,23 @@ public class ClientConfiguration {
 }
 ```
 
-Trong ví dụ, `ManagedReportClient` là lớp giả định có phương thức `close()`. Khi context đóng, Spring gọi phương thức này để giải phóng tài nguyên mà client sở hữu.
+In the example, `ManagedReportClient` is a hypothetical class with a `close()` method. When the context closes, Spring calls this method to release resources owned by the client.
 
-Khai báo `destroyMethod` làm rõ hợp đồng sở hữu tài nguyên ngay tại nơi tạo bean. Cách này hữu ích với thư viện bên ngoài mà ta không thể thêm `@PreDestroy` vào lớp của họ.
+Declaring `destroyMethod` clarifies the resource ownership contract right where the bean is created. This is useful for third-party libraries whose classes cannot be annotated with `@PreDestroy`.
 
-### 3.3. Dùng `SmartLifecycle` cho thành phần cần dừng có phối hợp
+### 3.3. Using `SmartLifecycle` for Coordinated Component Shutdown
 
-Một số thành phần cần được dừng theo trình tự hoặc cần thông báo khi quá trình dừng bất đồng bộ đã hoàn tất. Ví dụ, một worker phải ngừng nhận message mới, xử lý xong message đang chạy rồi mới đóng client kết nối.
+Some components must stop in sequence or signal when an asynchronous shutdown has completed. For example, a worker must stop accepting new messages, finish processing the in-flight message, and only then close the client connection.
 
-Trong trường hợp này, `SmartLifecycle` có thể phù hợp hơn một callback đóng đơn giản. Interface cung cấp cơ chế start/stop và callback cho thao tác dừng bất đồng bộ. Khi triển khai `stop(Runnable callback)`, thành phần phải gọi callback khi đã dừng xong; nếu quên gọi, quá trình đóng context có thể phải chờ đến timeout.
+In this case, `SmartLifecycle` may fit better than a simple close callback. The interface provides start/stop mechanisms and a callback for asynchronous shutdown. When implementing `stop(Runnable callback)`, the component must invoke the callback once stopped; forgetting to invoke it can force context closure to wait until timeout.
 
-`SmartLifecycle` cũng có khái niệm phase để điều phối thứ tự khởi động và dừng giữa các thành phần. Thành phần cần hoạt động trước có thể được khởi động ở phase thấp hơn; khi dừng, thứ tự được đảo ngược. Chỉ dùng phase khi có quan hệ phụ thuộc thực sự, và ghi rõ lý do để người bảo trì hiểu thứ tự đó.
+`SmartLifecycle` also provides the concept of phases to coordinate startup and shutdown order among components. A component that must run earlier can start in a lower phase; at shutdown, the order is reversed. Use phases only when genuine dependencies exist, and document the reason clearly so maintainers understand the ordering.
 
-## 4. Đóng ApplicationContext
+## 4. Closing the ApplicationContext
 
-Các callback hủy chỉ được gọi khi container thực sự đi qua quy trình đóng phù hợp. Với `ConfigurableApplicationContext`, ứng dụng có thể gọi `close()` khi cần kết thúc context một cách tường minh.
+Destruction callbacks are only invoked when the container goes through a proper close sequence. With `ConfigurableApplicationContext`, an application can call `close()` when it needs to terminate the context explicitly.
 
-Ví dụ minh họa với context được tạo trực tiếp:
+Illustrative example with a directly created context:
 
 ```java
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -155,98 +155,98 @@ public class StandaloneRunner {
 
     public static void main(String[] args) {
         try (var context = new AnnotationConfigApplicationContext(AppConfig.class)) {
-            // Khởi tạo hoặc điều phối công việc của ứng dụng.
+            // Initialize or coordinate application work.
         }
-        // Context đã được đóng khi rời khỏi khối try.
+        // Context is closed upon exiting the try block.
     }
 }
 ```
 
-`AnnotationConfigApplicationContext` có thể đóng qua `close()`, vì vậy khối `try-with-resources` giúp bảo đảm thao tác đóng được gọi cả khi phần thân kết thúc bình thường hoặc ném exception. Ví dụ này minh họa quản lý context; một ứng dụng Spring Shell thực tế cần để runtime shell tham gia vào luồng nhận command và kết thúc phiên trước khi context đóng.
+`AnnotationConfigApplicationContext` can be closed via `close()`, so a `try-with-resources` block guarantees closure is called whether the body finishes normally or throws an exception. This example illustrates context management; a real Spring Shell application needs the shell runtime to participate in the command loop and end the session before the context closes.
 
-Với ứng dụng Spring Boot, `SpringApplication` thường quản lý context và đăng ký shutdown hook để đóng context khi JVM đi qua quá trình shutdown bình thường. Nếu ứng dụng thay đổi cấu hình shutdown hook hoặc tự quản lý context, cần xác minh rõ thành phần nào chịu trách nhiệm gọi `close()`.
+In a Spring Boot application, `SpringApplication` typically manages the context and registers a shutdown hook to close the context when the JVM undergoes normal shutdown. If an application alters shutdown hook configuration or manages the context manually, verify clearly which component is responsible for calling `close()`.
 
-Không nên tạo thêm nhiều shutdown hook riêng cho từng bean Spring nếu cùng một công việc đã có thể biểu diễn bằng lifecycle callback. Các hook của JVM không có thứ tự thực thi được bảo đảm giữa chúng; nhiều hook cùng đóng tài nguyên có thể tạo ra race condition.
+Avoid registering extra separate shutdown hooks per Spring bean when the same work can be expressed via lifecycle callbacks. JVM hooks have no guaranteed execution order relative to each other; multiple hooks closing resources concurrently can create race conditions.
 
-## 5. Các cách ứng dụng có thể kết thúc
+## 5. Ways an Application Can Terminate
 
-Một CLI cần xác định những đường thoát mà sản phẩm hỗ trợ và bảo đảm chúng đi qua quy trình cleanup phù hợp.
+A CLI must identify every exit path supported by the product and ensure each passes through an appropriate cleanup sequence.
 
-### 5.1. Người dùng yêu cầu thoát bình thường
+### 5.1. User Requests Normal Exit
 
-Người dùng nhập lệnh thoát mà ứng dụng cung cấp hoặc chọn hành động kết thúc phiên. Runtime dừng nhận command mới, điều phối việc kết thúc phiên và để ứng dụng đóng context. Đây là đường thoát cần được kiểm thử thường xuyên nhất.
+The user enters the exit command provided by the application or triggers session termination. The runtime stops accepting new commands, coordinates session completion, and lets the application close the context. This is the exit path that needs to be tested most frequently.
 
-Không nên mặc định rằng mọi command có tên `exit` hoặc `quit` ở mọi phiên bản và cấu hình đều có cùng hành vi. Hãy xác nhận command thực tế đang dùng kết thúc phiên shell, đóng context hay chỉ trả quyền điều khiển về một lớp gọi bên ngoài.
+Do not assume that every command named `exit` or `quit` across all versions and configurations behaves identically. Verify whether the command in actual use ends the shell session, closes the context, or merely returns control to an outer caller.
 
-### 5.2. JVM nhận yêu cầu shutdown bình thường
+### 5.2. JVM Receives a Normal Shutdown Request
 
-Khi JVM nhận một yêu cầu shutdown bình thường, các shutdown hook đã đăng ký được chạy. Trong cấu hình Spring Boot thông thường, hook do framework đăng ký sẽ yêu cầu đóng context, từ đó kích hoạt quy trình hủy bean.
+When the JVM receives a normal shutdown request, registered shutdown hooks execute. In a typical Spring Boot configuration, the framework-registered hook requests context closure, triggering bean destruction.
 
-Ví dụ, người dùng nhấn `Ctrl+C` trong terminal thường tạo tín hiệu kết thúc có thể được JVM xử lý bằng shutdown sequence. Hành vi chi tiết phụ thuộc hệ điều hành, cách tiến trình được khởi chạy và tín hiệu nhận được.
+For example, pressing `Ctrl+C` in a terminal usually generates a termination signal that the JVM can handle with a shutdown sequence. Exact behavior depends on the operating system, how the process was launched, and the signal received.
 
-### 5.3. Tiến trình bị kết thúc cưỡng bức
+### 5.3. Process Is Forcibly Terminated
 
-Nếu tiến trình bị kết thúc bằng thao tác cưỡng bức như `kill -9`, `Runtime.halt()` hoặc máy bị mất điện, JVM không có cơ hội chạy shutdown hook. Vì vậy không thể dựa vào `@PreDestroy` để bảo đảm cleanup trong mọi sự cố.
+If the process is terminated forcibly—such as via `kill -9`, `Runtime.halt()`, or power loss—the JVM has no opportunity to run shutdown hooks. Therefore, you cannot rely on `@PreDestroy` to guarantee cleanup in all failure scenarios.
 
-Những tài nguyên quan trọng cần có cơ chế an toàn bổ sung: transaction phải có ranh giới commit/rollback phù hợp, file tạm có quy tắc dọn dẹp khi khởi động lần sau, lock có timeout hoặc lease, và thao tác bên ngoài nên có khả năng retry/idempotent khi cần.
+Critical resources need additional safety mechanisms: transactions must have proper commit/rollback boundaries, temporary files need cleanup rules on next startup, locks need timeouts or leases, and external operations should support retries or idempotency where needed.
 
-## 6. Thiết kế một quy trình graceful shutdown
+## 6. Designing a Graceful Shutdown Workflow
 
-Graceful shutdown là quá trình dừng có kiểm soát, cho các thành phần cơ hội hoàn tất hoặc hủy công việc an toàn trước khi tiến trình kết thúc.
+Graceful shutdown is a controlled stop giving components the chance to complete or safely cancel work before the process terminates.
 
-Một quy trình thực tế có thể gồm:
+A practical workflow can include:
 
-1. Chuyển ứng dụng sang trạng thái đang dừng và từ chối command mới.
-2. Ngừng nhận công việc mới từ scheduler, queue hoặc listener.
-3. Chờ các command và tác vụ đang chạy hoàn tất trong thời hạn được cấu hình.
-4. Hủy hoặc đánh dấu thất bại các công việc quá thời hạn theo chính sách nghiệp vụ.
-5. Đóng client, connection pool, file, watcher và executor do ứng dụng sở hữu.
-6. Ghi nhận kết quả shutdown và để tiến trình kết thúc với exit code thích hợp.
+1. Transition the application into a stopping state and reject new commands.
+2. Stop accepting new work from schedulers, queues, or listeners.
+3. Wait for running commands and tasks to finish within a configured timeout.
+4. Cancel or mark overdue work as failed per business policy.
+5. Close application-owned clients, connection pools, files, watchers, and executors.
+6. Record the shutdown outcome and let the process exit with an appropriate exit code.
 
-Không phải ứng dụng nào cũng cần một bộ điều phối riêng cho toàn bộ các bước. Spring lifecycle có thể điều phối nhiều thành phần. Nhiệm vụ của nhà phát triển là xác định công việc nào cần dừng trước, công việc nào phụ thuộc vào tài nguyên khác và thời gian chờ tối đa cho từng bước.
+Not every application needs a custom orchestrator for all these steps. The Spring lifecycle can coordinate many components. The developer's job is to identify which work must stop first, which work depends on other resources, and the maximum wait time for each step.
 
-### 6.1. Dừng nhận việc trước khi đóng tài nguyên
+### 6.1. Stop Accepting Work Before Closing Resources
 
-Giả sử `ReportScheduler` vẫn tạo tác vụ trong lúc connection pool đang đóng. Tác vụ mới có thể thất bại hoặc giữ tiến trình sống. Vì vậy scheduler và listener cần dừng nhận việc trước; sau đó chờ công việc đang chạy; cuối cùng mới đóng các client mà công việc đó sử dụng.
+Suppose `ReportScheduler` continues creating tasks while the connection pool is closing. New tasks could fail or keep the process alive. Therefore, schedulers and listeners must stop accepting work first; then await in-flight work; and finally close the clients used by that work.
 
-Nếu nhiều bean phụ thuộc lẫn nhau, hãy thể hiện quan hệ đó bằng lifecycle phase hoặc cấu trúc sở hữu rõ ràng. Không nên dựa vào thứ tự tình cờ của log để suy luận rằng thứ tự hủy luôn đúng.
+If multiple beans depend on one another, express that relationship through lifecycle phases or explicit ownership structure. Do not rely on accidental log ordering to infer that destruction order is always right.
 
-### 6.2. Đặt timeout và xử lý tác vụ bị treo
+### 6.2. Set Timeouts and Handle Hung Tasks
 
-Mỗi bước chờ cần có giới hạn thời gian. Nếu không, một worker bị treo có thể khiến CLI không bao giờ thoát. Khi hết thời gian, ứng dụng cần quyết định có gửi interrupt, hủy tác vụ, đóng kết nối hay ghi lại trạng thái công việc dở dang.
+Every waiting step needs a time limit. Otherwise, a hung worker could prevent the CLI from ever exiting. When the timeout expires, the application must decide whether to send an interrupt, cancel the task, close connections, or record the incomplete job state.
 
-Interrupt là tín hiệu hợp tác, không phải cơ chế cưỡng bức dừng an toàn cho mọi đoạn mã. Code chạy nền nên kiểm tra interrupt, dùng API có hỗ trợ interrupt và luôn giải phóng tài nguyên trong `finally` hoặc `try-with-resources`.
+Interruption is a cooperative signal, not a forced safe-stop mechanism for arbitrary code. Background code should check for interrupts, use interrupt-aware APIs, and always release resources in `finally` or `try-with-resources`.
 
-### 6.3. Ghi log vừa đủ để điều tra
+### 6.3. Log Enough Detail for Diagnostics
 
-Log shutdown nên cho biết ứng dụng bắt đầu dừng, thành phần nào đã dừng, thành phần nào timeout hoặc lỗi, và thời điểm context đóng xong. Tránh chỉ ghi một dòng `Shutdown complete` trước khi callback cleanup thực sự hoàn tất.
+Shutdown logs should indicate when the application starts stopping, which components stopped, which components timed out or errored, and when the context finished closing. Avoid logging a single `Shutdown complete` line before cleanup callbacks have actually finished.
 
-Không ghi password, token, chuỗi kết nối chứa bí mật hoặc dữ liệu nhạy cảm vào log cleanup. Có thể ghi tên pool, số tác vụ còn chờ và thời lượng đóng mà không tiết lộ thông tin xác thực.
+Do not write passwords, tokens, connection strings containing secrets, or sensitive data into cleanup logs. You can log pool names, pending task counts, and closing durations without exposing credentials.
 
-## 7. Exit code và trạng thái cleanup
+## 7. Exit Codes and Cleanup Status
 
-Exit code là kết quả mà tiến trình trả cho hệ điều hành. Nó giúp script hoặc pipeline biết ứng dụng hoàn thành thành công hay thất bại. Exit code không tự chứng minh rằng mọi tài nguyên đã được giải phóng.
+An exit code is the result a process returns to the operating system. It tells a script or pipeline whether the application succeeded or failed. An exit code alone does not prove that every resource was released.
 
-Ứng dụng cần thống nhất cách ánh xạ kết quả:
+The application needs a consistent mapping of outcomes:
 
-| Kết quả | Cách diễn giải gợi ý |
+| Outcome | Suggested Interpretation |
 |---|---|
-| Công việc thành công và cleanup hoàn tất | Exit code thành công |
-| Công việc thất bại nhưng cleanup hoàn tất | Exit code phản ánh lỗi công việc |
-| Cleanup gặp lỗi quan trọng | Exit code phản ánh lỗi shutdown theo chính sách ứng dụng |
-| Một tác vụ vượt timeout nhưng ứng dụng vẫn thoát | Ghi rõ tác vụ chưa dừng và trả mã theo mức độ ảnh hưởng |
+| Work succeeded and cleanup completed | Success exit code |
+| Work failed but cleanup completed | Exit code reflecting the work failure |
+| Cleanup encountered a critical error | Exit code reflecting shutdown error per application policy |
+| A task timed out yet application still exited | Log the unstopped task clearly and return code by severity |
 
-Trong ứng dụng Spring Boot, có thể sử dụng cơ chế exit code của Boot, chẳng hạn `ExitCodeGenerator` và `SpringApplication.exit(...)`, theo đúng API của phiên bản đang dùng. Hãy xác định thời điểm tính exit code sao cho nó phản ánh được cả kết quả command và kết quả shutdown mà ứng dụng muốn công bố.
+In a Spring Boot application, you can use Boot's exit code mechanism, such as `ExitCodeGenerator` and `SpringApplication.exit(...)`, following the API of the version in use. Determine when the exit code is computed so it reflects both the command result and any shutdown result the application intends to report.
 
-Tránh gọi `System.exit()` ngay bên trong command method hoặc bean nghiệp vụ. Lệnh này tác động tới toàn bộ JVM, làm khó kiểm soát luồng đóng context và gây khó khăn khi kiểm thử. Nếu launcher cần gọi `System.exit(code)`, hãy để việc đó ở lớp ngoài cùng sau khi quy trình đóng context đã được thực hiện và mã thoát đã được xác định.
+Avoid calling `System.exit()` directly inside command methods or business beans. That call affects the entire JVM, makes context shutdown control difficult, and complicates testing. If a launcher needs to call `System.exit(code)`, keep it at the outermost layer after context closure has run and the exit code has been determined.
 
-## 8. Kiểm chứng tài nguyên đã được giải phóng
+## 8. Verifying Resources Were Released
 
-Một thông báo log cho biết callback đã chạy là tín hiệu hữu ích, nhưng chưa đủ để chứng minh tài nguyên bên ngoài đã được giải phóng. Nên kết hợp kiểm thử lifecycle với quan sát trạng thái thực tế.
+A log message indicating a callback ran is a useful signal, yet it is insufficient to prove external resources were released. Combine lifecycle tests with observing actual external state.
 
-### 8.1. Kiểm thử callback khi đóng context
+### 8.1. Testing Callbacks on Context Closure
 
-Ví dụ đơn giản dùng cờ để xác nhận destroy method đã được gọi:
+A simple example using a flag to verify the destroy method was called:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -266,7 +266,7 @@ public class CloseProbe implements AutoCloseable {
 }
 ```
 
-Trong kiểm thử, đăng ký `CloseProbe` thành bean với `@Bean(destroyMethod = "close")`, tạo context, xác nhận cờ đang là `false`, đóng context rồi xác nhận cờ chuyển thành `true`.
+In a test, register `CloseProbe` as a bean with `@Bean(destroyMethod = "close")`, create the context, assert the flag is `false`, close the context, and assert the flag becomes `true`.
 
 ```java
 @Test
@@ -284,98 +284,98 @@ void closesManagedResourceWhenContextCloses() {
 }
 ```
 
-Đây là kiểm thử minh họa cho callback của Spring context. Nó chưa chứng minh một socket, database connection hay file thật đã được đóng; những loại tài nguyên đó cần kiểm thử tích hợp phù hợp.
+This is an illustrative test for a Spring context callback. It does not prove a real socket, database connection, or file was closed; those resource types require appropriate integration tests.
 
-### 8.2. Kiểm thử tích hợp với tài nguyên thật
+### 8.2. Integration Testing with Real Resources
 
-Tùy ứng dụng, có thể xác nhận:
+Depending on the application, you can verify:
 
-- Kết nối cơ sở dữ liệu hoặc connection pool không còn giữ connection sau khi context đóng.
-- Cổng TCP mà ứng dụng mở đã ngừng lắng nghe.
-- File handle được giải phóng và file tạm được xử lý theo chính sách.
-- Thread thuộc executor đã kết thúc sau thời hạn chờ.
-- Listener hoặc consumer đã ngừng nhận message.
-- Process CLI đã kết thúc và mã thoát đúng như hợp đồng.
+- Database connections or connection pools no longer hold active connections after context closure.
+- TCP ports opened by the application have stopped listening.
+- File handles are released and temporary files are handled per policy.
+- Executor threads have terminated within the wait timeout.
+- Listeners or consumers have stopped receiving messages.
+- The CLI process has exited and the exit code matches the contract.
 
-Đối với file, chỉ kiểm tra file có tồn tại hay không có thể không đủ: ứng dụng có thể được thiết kế để giữ file kết quả sau khi thoát. Cần xác định tài nguyên nào phải được xóa, tài nguyên nào phải được giữ lại và ai là chủ sở hữu.
+For files, checking solely whether a file exists may be insufficient: the application may be designed to retain output files after exit. Specify which resources must be deleted, which must be retained, and who owns them.
 
-### 8.3. Kiểm thử đường thoát của cả tiến trình
+### 8.3. Testing Full Process Exit Paths
 
-Một bài kiểm thử end-to-end có thể khởi chạy JAR như tiến trình con, gửi command, gửi lệnh thoát theo giao thức của ứng dụng, chờ tiến trình kết thúc trong timeout rồi xác nhận exit code và các dấu hiệu cleanup.
+An end-to-end test can launch the JAR as a child process, send commands, send an exit instruction following the application's protocol, wait for the process to exit within a timeout, and assert the exit code and cleanup indicators.
 
-Nên có ít nhất các tình huống:
+Include at least these scenarios:
 
-1. Thoát bình thường sau khi command thành công.
-2. Thoát sau khi command ném exception.
-3. Thoát khi có tác vụ nền đang chạy.
-4. Shutdown vượt timeout.
-5. Nhận tín hiệu kết thúc bình thường từ môi trường chạy.
+1. Normal exit after a succeeding command.
+2. Exit after a command throws an exception.
+3. Exit while a background task is running.
+4. Shutdown exceeding the timeout.
+5. Receiving a normal termination signal from the runtime environment.
 
-Không dùng thao tác kết thúc cưỡng bức làm tiêu chí chứng minh cleanup. Có thể kiểm tra riêng hành vi phục hồi sau sự cố cưỡng bức, nhưng đó là một bài toán khác vì shutdown hook không được bảo đảm chạy.
+Do not use forcible termination as a test criterion to prove cleanup. You can separately test crash recovery after forcible termination, which is a different problem since shutdown hooks are not guaranteed to run.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-### Chỉ dừng prompt mà không đóng context
+### Stopping Only the Prompt Without Closing the Context
 
-Phiên shell đã kết thúc nhưng bean vẫn giữ executor hoặc connection. Cần kiểm tra xem đường thoát có thực sự đóng `ApplicationContext` hay chỉ dừng vòng lặp nhận lệnh.
+The shell session has ended, yet beans still hold executors or connections. Check whether the exit path actually closes `ApplicationContext` or merely stops the command loop.
 
-### Đóng tài nguyên quá sớm
+### Closing Resources Too Early
 
-Command đang chạy vẫn cần connection pool nhưng một callback hoặc command khác đã đóng pool. Hãy dừng nhận công việc mới, chờ công việc hiện tại và sau đó mới đóng dependency.
+A running command still needs the connection pool, yet another callback or command already closed the pool. Stop accepting new work, await active work, and only then close dependencies.
 
-### Chờ vô hạn khi shutdown
+### Waiting Indefinitely During Shutdown
 
-Một tác vụ không kết thúc làm JVM tiếp tục sống. Đặt timeout, xử lý interrupt và ghi lại trạng thái công việc chưa hoàn tất.
+A non-terminating task keeps the JVM alive. Set timeouts, handle interrupts, and record the state of incomplete work.
 
-### Dùng shutdown hook riêng cho từng bean
+### Using Separate Shutdown Hooks per Bean
 
-Các hook có thể chạy đồng thời và không có thứ tự xác định. Ưu tiên để Spring quản lý tài nguyên thông qua lifecycle callback.
+Hooks can run concurrently without deterministic ordering. Prefer letting Spring manage resources through lifecycle callbacks.
 
-### Cho rằng `@PreDestroy` chạy trong mọi trường hợp
+### Assuming `@PreDestroy` Runs in Every Scenario
 
-Callback chỉ chạy khi container có cơ hội thực hiện quy trình hủy. `kill -9`, `Runtime.halt()` hoặc mất điện không bảo đảm callback được gọi.
+Callbacks only run when the container gets a chance to execute its destruction sequence. `kill -9`, `Runtime.halt()`, or power loss does not guarantee callbacks run.
 
-### Chỉ kiểm tra log
+### Checking Only Logs
 
-Log có thể ghi trước khi socket hoặc thread thật sự kết thúc. Bổ sung kiểm thử trạng thái tài nguyên và tiến trình ở mức tích hợp.
+Logs can be written before sockets or threads actually finish closing. Add integration-level checks on resource and process state.
 
-## 10. Checklist trước khi phát hành CLI
+## 10. Pre-Release CLI Checklist
 
-- [ ] Mọi đường thoát bình thường đều dẫn đến kết thúc phiên và đóng context.
-- [ ] Mỗi tài nguyên dài hạn có một bean hoặc thành phần chịu trách nhiệm sở hữu và đóng.
-- [ ] Executor và scheduler ngừng nhận việc mới trước khi chờ tác vụ đang chạy.
-- [ ] Các bước chờ có timeout và xử lý interrupt đúng cách.
-- [ ] Các callback cleanup không gọi lệnh kết thúc JVM từ bên trong bean.
-- [ ] Log ghi nhận thời điểm bắt đầu, kết quả và lỗi shutdown mà không lộ bí mật.
-- [ ] Kiểm thử xác nhận callback hủy được gọi khi context đóng.
-- [ ] Kiểm thử tích hợp xác nhận tài nguyên quan trọng thực sự được giải phóng.
-- [ ] Kiểm thử tiến trình xác nhận exit code và thời gian kết thúc.
-- [ ] Có phương án phục hồi cho dữ liệu tạm hoặc công việc dở dang sau sự cố cưỡng bức.
+- [ ] Every normal exit path leads to session termination and context closure.
+- [ ] Every long-lived resource has a responsible owning bean or component to close it.
+- [ ] Executors and schedulers stop accepting new work before awaiting running tasks.
+- [ ] Waiting steps have timeouts and handle interrupts properly.
+- [ ] Cleanup callbacks do not invoke JVM termination calls from inside beans.
+- [ ] Logs record shutdown start, outcome, and errors without exposing secrets.
+- [ ] Tests verify destruction callbacks run when the context closes.
+- [ ] Integration tests verify critical resources are actually released.
+- [ ] Process tests verify exit codes and termination duration.
+- [ ] Recovery plans exist for temporary data or incomplete work after forcible termination.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Vì sao kết thúc prompt Spring Shell chưa đủ để kết luận ứng dụng đã dừng sạch?
+**Question 1.** Why is ending the Spring Shell prompt not enough to conclude the application stopped cleanly?
 
-**Gợi ý trả lời:** Prompt chỉ là giao diện tương tác. Cần xác nhận vòng lặp shell đã kết thúc, Spring context đã đóng, callback cleanup đã chạy và JVM đã thoát.
+**Suggested answer:** The prompt is only the interactive interface. You need to confirm the shell loop ended, the Spring context closed, cleanup callbacks ran, and the JVM exited.
 
-**Câu 2.** Khi nào nên dùng `@PreDestroy` và khi nào nên dùng `@Bean(destroyMethod = "close")`?
+**Question 2.** When should you use `@PreDestroy` and when should you use `@Bean(destroyMethod = "close")`?
 
-**Gợi ý trả lời:** `@PreDestroy` phù hợp với callback trên bean do ta kiểm soát. `destroyMethod` hữu ích khi khai báo bean từ một lớp bên ngoài có phương thức đóng như `close()`.
+**Suggested answer:** `@PreDestroy` fits callbacks on beans you control. `destroyMethod` is useful when declaring a bean from an external class that exposes a closing method like `close()`.
 
-**Câu 3.** Vì sao executor cần ngừng nhận tác vụ mới trước khi connection pool bị đóng?
+**Question 3.** Why must an executor stop accepting new tasks before the connection pool is closed?
 
-**Gợi ý trả lời:** Tác vụ mới có thể vẫn cần connection. Dừng nhận việc và chờ công việc đang chạy giúp tránh sử dụng tài nguyên sau khi tài nguyên đó đã bị đóng.
+**Suggested answer:** New tasks may still need connections. Stopping intake and awaiting running work prevents using a resource after it has already been closed.
 
-**Câu 4.** `@PreDestroy` có được bảo đảm chạy khi tiến trình bị `kill -9` không?
+**Question 4.** Is `@PreDestroy` guaranteed to run when a process receives `kill -9`?
 
-**Gợi ý trả lời:** Không. Kết thúc cưỡng bức không chạy shutdown hook của JVM nên Spring không có cơ hội đóng context và gọi callback.
+**Suggested answer:** No. Forcible termination skips JVM shutdown hooks, so Spring has no chance to close the context and invoke callbacks.
 
-**Câu 5.** Làm thế nào để xác nhận một socket hoặc executor đã được giải phóng?
+**Question 5.** How do you confirm a socket or executor has actually been released?
 
-**Gợi ý trả lời:** Dùng kiểm thử tích hợp hoặc kiểm tra trạng thái thực tế: cổng không còn lắng nghe, thread đã kết thúc, pool không còn connection hoạt động và tiến trình kết thúc trong timeout.
+**Suggested answer:** Use integration tests or inspect actual runtime state: ports are no longer listening, threads have terminated, pools hold no active connections, and the process exits within the timeout.
 
-## Kết luận
+## Conclusion
 
-Dừng một ứng dụng Spring Shell sạch sẽ cần phối hợp giữa việc kết thúc phiên shell, đóng Spring ApplicationContext và kết thúc tiến trình JVM. Spring cung cấp các lifecycle callback như `@PreDestroy`, destroy method và `SmartLifecycle` để bean giải phóng tài nguyên theo đúng vòng đời.
+Stopping a Spring Shell application cleanly requires coordinating shell session termination, Spring ApplicationContext closure, and JVM process exit. Spring provides lifecycle callbacks such as `@PreDestroy`, destroy methods, and `SmartLifecycle` so beans release resources in line with their lifecycle.
 
-Hãy xác định quyền sở hữu tài nguyên, dừng nhận công việc mới, chờ tác vụ đang chạy trong thời hạn hợp lý, đóng context và kiểm chứng trạng thái bên ngoài. Một quy trình shutdown được thiết kế và kiểm thử rõ ràng giúp CLI kết thúc ổn định, tránh giữ thread hoặc kết nối ngoài ý muốn và cung cấp exit code đáng tin cậy cho script vận hành.
+Establish resource ownership, stop accepting new work, await running tasks within reasonable timeouts, close the context, and verify external state. A clearly designed and tested shutdown workflow ensures the CLI exits reliably, avoids lingering threads or connections, and provides trustworthy exit codes for operational scripts.

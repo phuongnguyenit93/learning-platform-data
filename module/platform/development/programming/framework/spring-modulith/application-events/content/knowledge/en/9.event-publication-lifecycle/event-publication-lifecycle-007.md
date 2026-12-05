@@ -1,52 +1,52 @@
-# Đánh dấu publication trong Spring Modulith
+# Marking Publications in Spring Modulith
 
-## 1. Publication được đánh dấu để làm gì?
+## 1. Why are publications marked?
 
-Trong Spring Modulith, **event publication** là việc giao một application event cho **một listener mục tiêu** mà cơ chế quản lý publication có thể theo dõi. Khi event được phát trong transaction nghiệp vụ, event publication registry (nếu đã cấu hình backend phù hợp) giúp ghi nhận công việc cần thực hiện; khi listener hoàn tất thành công, publication tương ứng có thể được **đánh dấu hoàn tất** (*mark completed*).
+In Spring Modulith, an **event publication** represents delivering an application event to a **target listener** that publication-management infrastructure can track. When an event is emitted inside a business transaction, the event publication registry (when backed by a suitable persistence implementation) helps record the pending work; once the listener finishes successfully, the corresponding publication can be **marked completed** (*mark completed*).
 
-Bài học **Đánh dấu publication** thuộc chương **Chu kỳ phát hành**, trong module học `SPRING_MODULITH_APPLICATION_EVENTS`. Mục tiêu chung là xây dựng giao tiếp giữa các module bằng application events: publisher phát sự kiện, listener nhận sau commit, registry lưu dấu tiến độ, và khi lỗi xảy ra hệ thống có thể kiểm tra, retry, kiểm thử và quan sát để tránh thất lạc công việc.
+The **Marking Publications** lesson belongs to the **Event Publication Lifecycle** chapter in the `SPRING_MODULITH_APPLICATION_EVENTS` module. The overarching goal is building inter-module communication with application events: publishers emit events, listeners receive them after commit, the registry records progress, and when errors happen the system can inspect, retry, test, and observe work so nothing is lost.
 
-Hãy xét sự kiện `OrderConfirmed`:
+Consider the `OrderConfirmed` event:
 
-- Module `orders` xác nhận đơn hàng và phát event.
-- Module `notifications` nhận event để gửi thông báo.
-- Module `reporting` nhận event để cập nhật dữ liệu thống kê.
+- The `orders` module confirms an order and emits the event.
+- The `notifications` module receives the event to send a notification.
+- The `reporting` module receives the event to update analytics data.
 
-Hai listener độc lập có hai kết quả riêng. Nếu `notifications` thành công nhưng `reporting` thất bại, ta không thể kết luận “event này đã được xử lý hết”. Để có khả năng khôi phục chính xác, trạng thái thường cần theo dõi **theo cặp event và listener**, chứ không chỉ một cờ trên event.
+Two independent listeners have two separate outcomes. If `notifications` succeeds while `reporting` fails, we cannot conclude "this event has been completely processed." To enable accurate recovery, status generally must be tracked **per event-and-listener pair**, not via a single flag on the event.
 
 ~~~mermaid
 flowchart LR
     Orders[orders: OrderConfirmed] --> Registry[(Event Publication Registry)]
-    Registry --> N[Publication cho notifications]
-    Registry --> R[Publication cho reporting]
-    N --> NS[Listener thành công]
-    NS --> NC[Đánh dấu hoàn tất]
-    R --> RF[Listener thất bại]
-    RF --> RI[Chưa hoàn tất / cần xử lý lại]
+    Registry --> N[Publication for notifications]
+    Registry --> R[Publication for reporting]
+    N --> NS[Listener succeeds]
+    NS --> NC[Mark completed]
+    R --> RF[Listener fails]
+    RF --> RI[Incomplete / needs reprocessing]
 ~~~
 
-Sơ đồ mô tả **trách nhiệm logic** của registry. Những tên trạng thái trong sơ đồ là mô tả khái niệm; tên trạng thái lưu trữ và các bảng/collection thực tế phụ thuộc phiên bản Spring Modulith và backend.
+The diagram depicts the **logical responsibilities** of the registry. The state labels in the diagram are conceptual descriptions; actual persisted status names and tables/collections depend on the Spring Modulith version and backend.
 
-### 1.1. Phân biệt bốn mốc quan trọng
+### 1.1. Distinguishing four key milestones
 
-| Mốc | Diễn giải | Có đồng nghĩa publication hoàn tất? |
+| Milestone | Interpretation | Does it mean the publication is completed? |
 | --- | --- | --- |
-| **Event được phát** | `ApplicationEventPublisher.publishEvent(...)` đã được gọi | Không |
-| **Publication được ghi nhận** | Registry ghi việc cần giao event cho listener đích theo cấu hình | Không |
-| **Listener được kích hoạt** | Cơ chế dispatch bắt đầu gọi logic xử lý | Chưa chắc |
-| **Publication được đánh dấu hoàn tất** | Registry ghi nhận listener đã kết thúc thành công theo ngữ nghĩa theo dõi đang áp dụng | Có đối với publication đó |
+| **Event emitted** | `ApplicationEventPublisher.publishEvent(...)` was called | No |
+| **Publication recorded** | Registry records that the event needs delivery to the target listener per config | No |
+| **Listener triggered** | Dispatch mechanism begins invoking handler logic | Not yet certain |
+| **Publication marked completed** | Registry records that the listener finished successfully per active tracking semantics | Yes, for that publication |
 
-“Hoàn tất” ở đây còn cần **đọc đúng phạm vi**: một listener báo xử lý thành công **không chứng minh** broker đã chuyển đến mọi consumer bên ngoài hoặc một tác vụ ngoài hệ thống đã chắc chắn hoàn thành đúng một lần.
+"Completed" here must also be **scoped accurately**: a listener reporting success **does not prove** a broker delivered to every external consumer or that an out-of-system task completed strictly once.
 
-### 1.2. Vì sao cần lưu trạng thái?
+### 1.2. Why persist status?
 
-Application event mặc định hoạt động trong ứng dụng Spring. Nếu process chết sau khi transaction đơn hàng commit nhưng trước khi listener hậu commit hoàn tất, chỉ dựa vào event trong bộ nhớ có thể khiến một công việc bị bỏ sót. Registry cung cấp dữ liệu để **nhận biết publication chưa hoàn tất** và hỗ trợ cơ chế xử lý lại phù hợp.
+Default application events operate inside the Spring application. If the process dies after the order transaction commits yet before an after-commit listener finishes, relying solely on in-memory events can drop work. The registry provides data to **identify incomplete publications** and support appropriate reprocessing mechanisms.
 
-Tuy nhiên, registry không tự làm mọi listener trở nên bền vững. Muốn có tiến độ được lưu, cần dùng loại transactional listener phù hợp, cấu hình module event publication registry có backend thực tế và xác minh transaction nguồn. Chỉ đặt `@EventListener` hoặc gọi `publishEvent(...)` chưa đủ để có một hàng đợi bền vững.
+However, the registry does not automatically make every listener durable. To persist progress, you must use the right transactional listener type, configure the event publication registry module with a real backend, and verify the source transaction. Simply placing `@EventListener` or calling `publishEvent(...)` is not enough to get a durable queue.
 
-## 2. Đối tượng được đánh dấu: một publication cho một listener
+## 2. What gets marked: one publication per listener
 
-Giả sử publisher phát một event E có hai listener:
+Suppose a publisher emits an event E that has two listeners:
 
 ~~~text
 OrderConfirmed(eventId = E)
@@ -56,41 +56,41 @@ OrderConfirmed(eventId = E)
     +---> Publication P2: E -> reporting listener
 ~~~
 
-Mỗi publication đại diện cho **một nghĩa vụ xử lý riêng**. Ví dụ:
+Each publication represents a **separate processing obligation**. For example:
 
-| Event | Listener đích | Tình huống sau xử lý | Kết luận |
+| Event | Target listener | Post-processing situation | Conclusion |
 | --- | --- | --- | --- |
-| E | `notifications.on(OrderConfirmed)` | Hoàn tất | P1 được ghi nhận thành công |
-| E | `reporting.on(OrderConfirmed)` | Exception | P2 chưa có bằng chứng hoàn tất |
-| E | `loyalty.on(OrderConfirmed)` | Chưa đăng ký listener tại thời điểm phát | Không tự suy ra có publication cũ cho listener mới |
+| E | `notifications.on(OrderConfirmed)` | Finished | P1 recorded as successful |
+| E | `reporting.on(OrderConfirmed)` | Exception | P2 has no completion proof |
+| E | `loyalty.on(OrderConfirmed)` | Listener not registered at emission time | Do not assume historical publications exist for the new listener |
 
-Thêm listener mới sau khi event được tạo **không có nghĩa registry phải tự tạo publication cho mọi event lịch sử**. Việc backfill là một bài toán riêng và có thể cần một quá trình nghiệp vụ được thiết kế chủ động.
+Adding a new listener after events were already created **does not mean the registry automatically creates publications for all historical events**. Backfilling is a separate problem and may require an explicitly designed business process.
 
-Tùy phiên bản/backend, định danh publication có thể gồm ID của bản ghi publication, event, kiểu listener đích, thời điểm và trạng thái. Không nên tự xây logic “đánh dấu tất cả publication theo cùng `orderId`” vì:
+Depending on version and backend, a publication identifier may include the publication record ID, event, target listener type, timestamps, and status. Never build custom logic to "mark all publications for the same `orderId` completed" because:
 
-- Một đơn hàng có thể phát nhiều event khác nhau.
-- Một loại event có thể có nhiều lần phát với dữ liệu và thời điểm khác nhau.
-- Một event có thể được xử lý thành công ở một listener nhưng thất bại ở listener khác.
-- Các listener có quyền sở hữu dữ liệu và chính sách retry độc lập.
+- One order can emit multiple distinct events.
+- One event type can be emitted multiple times with different data and timestamps.
+- One event can succeed in one listener while failing in another.
+- Listeners own independent data and retry policies.
 
-### 2.1. Event ID và publication ID không giống nhau
+### 2.1. Event ID and publication ID are not the same
 
-**Event ID** dùng để nhận diện một sự kiện nghiệp vụ hoặc một lần phát event theo contract ứng dụng. **Publication ID** nhận diện một bản ghi theo dõi việc giao event cho listener trong registry. Một event có thể tương ứng nhiều publication.
+An **Event ID** identifies a business event or an emission per the application contract. A **Publication ID** identifies a record tracking delivery of an event to a listener in the registry. One event can correspond to multiple publications.
 
-Không mặc định rằng `eventId` có sẵn trong mọi event hoặc registry luôn dùng chính field này để tạo khóa. Nếu ứng dụng cần deduplication nghiệp vụ, hãy chủ động thiết kế `eventId` ổn định trên các lần retry và không sinh ID mới khi chỉ xử lý lại cùng event.
+Do not assume `eventId` is present on every event automatically or that the registry always uses that exact field as its key. If the application needs business deduplication, deliberately design a stable `eventId` across retries and never generate a new ID when merely reprocessing the same event.
 
-## 3. Chu kỳ publication từ lúc phát đến lúc đánh dấu hoàn tất
+## 3. Publication lifecycle from emission to completion marking
 
-Một luồng thường gặp với Spring Modulith:
+A typical flow with Spring Modulith:
 
-1. Application service bắt đầu hoặc tham gia transaction.
-2. Service thay đổi trạng thái nghiệp vụ, chẳng hạn xác nhận đơn.
-3. Service gọi `publishEvent(...)`.
-4. Registry ghi publication dành cho các transactional listeners mà nó quản lý, trong mối quan hệ với transaction theo backend cấu hình.
-5. Transaction nghiệp vụ commit thành công.
-6. Listener hậu commit thực hiện công việc đã đăng ký.
-7. Nếu listener kết thúc thành công, cơ chế registry đánh dấu publication tương ứng hoàn tất.
-8. Nếu listener lỗi hoặc tiến trình dừng ở một khoảng thời gian nguy hiểm, publication có thể còn chưa hoàn tất và cần được xem xét khôi phục.
+1. An application service starts or joins a transaction.
+2. The service updates business state, such as confirming an order.
+3. The service calls `publishEvent(...)`.
+4. The registry records publications for the transactional listeners it manages, tied to the transaction according to the configured backend.
+5. The business transaction commits successfully.
+6. After-commit listeners perform their registered work.
+7. If a listener finishes successfully, the registry mechanism marks the corresponding publication completed.
+8. If a listener errors or the process stops during a vulnerable window, the publication may remain incomplete and require recovery review.
 
 ~~~mermaid
 sequenceDiagram
@@ -103,92 +103,92 @@ sequenceDiagram
 
     Client->>Orders: confirmOrder(orderId)
     Orders->>DB: Begin / join transaction
-    Orders->>DB: Chuyển Order sang CONFIRMED
+    Orders->>DB: Transition Order to CONFIRMED
     Orders->>Pub: publishEvent(OrderConfirmed)
-    Pub->>Reg: Ghi publication cần xử lý
+    Pub->>Reg: Record pending publication
     Orders->>DB: Commit
-    alt Commit thành công
-        Pub-->>Listener: Gọi listener sau commit
-        Listener->>Listener: Cập nhật projection
-        alt Xử lý thành công
-            Listener-->>Reg: Hoàn tất qua cơ chế theo dõi
-            Reg->>Reg: Ghi dấu completed
-        else Exception hoặc process chết
-            Note over Reg,Listener: Publication có thể chưa hoàn tất
+    alt Commit succeeds
+        Pub-->>Listener: Invoke listener after commit
+        Listener->>Listener: Update projection
+        alt Processing succeeds
+            Listener-->>Reg: Complete via tracking mechanism
+            Reg->>Reg: Record completed marker
+        else Exception or process crash
+            Note over Reg,Listener: Publication may remain incomplete
         end
     else Rollback
-        Note over Reg,Listener: Publication giao dịch không được commit
+        Note over Reg,Listener: Transactional publication is not committed
     end
 ~~~
 
-**Giới hạn sơ đồ:** Thứ tự chi tiết của callback, commit transaction riêng của listener, ghi status, cơ chế dispatch và failure handling phụ thuộc phiên bản Spring Modulith, hạ tầng persistence và kiểu listener. Sơ đồ thể hiện mục đích của lifecycle, không khẳng định mỗi mũi tên là một API public hay một transaction riêng.
+**Diagram boundaries:** Exact ordering of callbacks, separate listener transaction commits, status persistence, dispatch mechanics, and failure handling depend on the Spring Modulith version, persistence infrastructure, and listener type. The diagram conveys lifecycle intent rather than asserting that every arrow represents a public API or separate transaction.
 
-### 3.1. Trạng thái khái niệm cần hiểu
+### 3.1. Conceptual states to understand
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Registered: Transaction nguồn ghi nhận
-    Registered --> PendingDelivery: Commit thành công
-    Registered --> [*]: Rollback transaction
-    PendingDelivery --> InProgress: Listener bắt đầu
-    InProgress --> Completed: Listener báo thành công
-    InProgress --> Incomplete: Lỗi / gián đoạn
-    Incomplete --> InProgress: Resubmit / retry
-    Completed --> [*]: Dọn lịch sử theo chính sách
+    [*] --> Registered: Source transaction records
+    Registered --> PendingDelivery: Commit succeeds
+    Registered --> [*]: Transaction rolls back
+    PendingDelivery --> InProgress: Listener starts
+    InProgress --> Completed: Listener reports success
+    InProgress --> Incomplete: Failure / interruption
+    Incomplete --> InProgress: Resubmission / retry
+    Completed --> [*]: Historical cleanup per policy
 ~~~
 
-Các nút `Registered`, `PendingDelivery`, `InProgress` và `Incomplete` là **nhãn diễn giải**. Không được mặc định cơ sở dữ liệu Spring Modulith lưu đủ những trạng thái này hoặc chúng trùng tên enum của một phiên bản cụ thể. Điểm chung cần nhớ: **publication được theo dõi cho đến khi có kết quả hoàn tất hoặc chính sách xử lý tiếp**.
+The nodes `Registered`, `PendingDelivery`, `InProgress`, and `Incomplete` are **explanatory labels**. Never assume a Spring Modulith database stores all of these exact states or matches enum names in a particular version. The core principle to remember: **a publication is tracked until it reaches completion or subsequent handling policy**.
 
-### 3.2. Điều gì xảy ra khi transaction rollback?
+### 3.2. What happens when the transaction rolls back?
 
-Nếu registry có backend transaction tương thích, publication được ghi cùng transaction nguồn sẽ không trở thành một công việc đã commit khi transaction đó rollback. Một listener với pha `AFTER_COMMIT` không được kích hoạt để tạo tác dụng phụ cho thay đổi đã rollback.
+If the registry uses a compatible transactional backend, publications written alongside the source transaction do not become committed work when that transaction rolls back. A listener with the `AFTER_COMMIT` phase is not triggered to create side effects for rolled-back changes.
 
-Ngược lại, `@EventListener` đồng bộ mặc định có thể chạy ngay trong lúc transaction chưa kết thúc. Vì vậy, gửi email hoặc gọi HTTP từ listener đồng bộ vẫn có thể diễn ra trước khi transaction thất bại. Đánh dấu publication không thể **thu hồi** một tác dụng phụ đã xảy ra ngoài database.
+By contrast, a default synchronous `@EventListener` may execute while the transaction is still open. Thus, sending an email or calling HTTP from a synchronous listener can still occur before the transaction fails. Publication marking cannot **undo** a side effect that already happened outside the database.
 
-## 4. “Completed” có nghĩa chính xác là gì?
+## 4. What does "Completed" mean precisely?
 
-**Publication completed** về cơ bản có nghĩa **cơ chế theo dõi đã ghi nhận kết quả thành công của việc xử lý event ở listener đích**. Đây là một kết quả ở tầng dispatch/listener, không phải một lời bảo đảm vô điều kiện cho tất cả những hệ thống nằm sau listener.
+**Publication completed** essentially means **the tracking mechanism recorded a successful outcome for processing the event at the target listener**. It is a dispatch/listener-layer result, not an unconditional guarantee across all downstream systems beyond the listener.
 
-Ví dụ một listener của `notifications` gọi SMTP provider:
+For example, a `notifications` listener calls an SMTP provider:
 
 ~~~text
 OrderConfirmed
     -> NotificationListener
-        -> gửi email / yêu cầu provider
-    -> listener trả về bình thường
-    -> registry ghi publication hoàn tất
+        -> send email / request provider
+    -> listener returns normally
+    -> registry marks publication completed
 ~~~
 
-Khi listener trả về bình thường, cơ chế đánh dấu có thể coi xử lý thành công. Nhưng nếu provider chỉ **nhận yêu cầu gửi** và giao email thực tế bị trễ, completion không chứng minh khách hàng đã đọc hoặc đã nhận email.
+When the listener returns normally, the marking mechanism may consider processing successful. Yet if the provider merely **accepted the send request** and actual email delivery is delayed, completion does not prove the customer read or received the email.
 
-| Trường hợp | “Completed” cho publication khẳng định điều gì? | Điều còn cần xác minh |
+| Case | What "Completed" on the publication asserts | What still needs verification |
 | --- | --- | --- |
-| Listener chỉ cập nhật DB local | Listener kết thúc thành công theo cơ chế theo dõi | Transaction thay đổi DB có thực sự commit không? |
-| Listener gửi message tới broker | Bước gửi được adapter công nhận thành công theo semantics cấu hình | Consumer đã xử lý message chưa? |
-| Listener gọi API gửi email | Listener hoàn thành luồng gọi theo mã triển khai | Provider đã giao email và có tác dụng phụ trùng không? |
-| Listener khởi tạo tác vụ async rồi trả về | Method listener có thể kết thúc sớm | Công việc async có thực sự hoàn tất hay chỉ mới bắt đầu? |
+| Listener updates local DB only | Listener finished normally per tracking mechanism | Did the DB-changing transaction genuinely commit? |
+| Listener sends message to broker | Send step acknowledged by adapter per configured semantics | Has the consumer processed the message? |
+| Listener calls email API | Listener completed the call flow per implementation | Did the provider deliver it, and were there duplicate side effects? |
+| Listener spawns async task and returns | Listener method may have exited early | Did the async work actually finish or only start? |
 
-### 4.1. Đánh dấu thành công phải khớp với cam kết của listener
+### 4.1. Success marking must match the listener's contract
 
-Nếu listener có hợp đồng “cập nhật projection trong database”, chỉ trả về thành công **sau khi tác vụ ghi thực sự hoàn tất theo transaction phù hợp** mới có ý nghĩa. Nếu hợp đồng của listener chỉ là “đưa công việc vào một hàng đợi nội bộ bền vững”, có thể coi bước enqueue đã thành công, nhưng phải thiết kế một **chu kỳ theo dõi riêng** cho tác vụ trong hàng đợi đó.
+If a listener's contract is "update the projection in the database," returning normally makes sense only **after the write has actually committed in the appropriate transaction**. If a listener's contract is strictly "enqueue work into a durable internal queue," the enqueue step can be marked succeeded, provided a **separate tracking lifecycle** monitors jobs in that queue.
 
-Không nên đặt tên và ghi log “gửi thông báo thành công” chỉ vì đã tạo `CompletableFuture` để gửi, trong khi task thực tế chưa chạy xong.
+Do not name or log "notification sent successfully" simply because a `CompletableFuture` was created to send it while the real task has not finished yet.
 
-### 4.2. Hoàn tất không đồng nghĩa exactly-once
+### 4.2. Completion does not mean exactly-once
 
-Giả sử listener gửi email thành công, nhưng tiến trình dừng **trước khi registry lưu dấu completed**. Khi publication còn chưa hoàn tất được resubmit, listener có thể gửi email lần thứ hai. Từ góc nhìn consumer, thực thi **lặp** là một tình huống có thể xảy ra.
+Suppose a listener sends an email successfully, then the process stops **before the registry saves the completed marker**. When the incomplete publication is resubmitted, the listener may send the email a second time. From the consumer's perspective, **duplicate execution** is an expected possibility.
 
-Registry cải thiện khả năng **theo dõi và phục hồi**, còn **idempotency** quyết định liệu xử lý lặp có gây tác dụng phụ ngoài ý muốn hay không.
+The registry improves **tracking and recovery**, whereas **idempotency** determines whether repeated execution causes unintended side effects.
 
-## 5. Cách Spring Modulith đánh dấu publication khi listener thành công
+## 5. How Spring Modulith marks publications when listeners succeed
 
-Spring Modulith tích hợp hạ tầng publication registry với việc xử lý **transactional application event listeners**. Với cấu hình lưu trữ thích hợp, khi listener thuộc diện theo dõi hoàn tất thành công, framework có thể tự ghi dấu hoàn tất cho publication đó.
+Spring Modulith integrates the publication registry infrastructure with **transactional application event listener** execution. With appropriate storage configured, when a tracked listener finishes successfully, the framework can automatically record the completion marker for that publication.
 
-Đối với luồng ứng dụng bình thường, cách làm phổ biến là **để framework quản lý completion** và viết listener có ngữ nghĩa thành công/thất bại rõ ràng. Không cần gọi một phương thức “mark completed” thủ công ở mọi listener.
+For normal application flows, the standard practice is **letting the framework manage completion** and writing listeners with unambiguous success/failure semantics. There is no need to manually call a "mark completed" method inside every listener.
 
-### 5.1. Publisher nghiệp vụ
+### 5.1. Business publisher
 
-Ví dụ rút gọn trong module `orders`:
+Condensed example in the `orders` module:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -227,13 +227,13 @@ class OrderManagement {
 }
 ~~~
 
-`OrderRepository`, `OrderConfirmed` và bean `Clock` là thành phần của ứng dụng minh họa, không phải API tự sinh của Spring Modulith. Tùy công nghệ persistence, service cần thực hiện thao tác lưu qua repository hoặc để JPA flush/commit entity đang được quản lý.
+`OrderRepository`, `OrderConfirmed`, and the `Clock` bean are components of the illustrative application, not Spring Modulith-generated APIs. Depending on persistence technology, the service must save through the repository or let JPA flush/commit managed entities.
 
-Đoạn code này **chỉ phát sự kiện**. Nó không tự gọi registry để “đánh dấu hoàn tất”, vì kết quả hoàn tất của từng listener chưa tồn tại vào thời điểm `publishEvent(...)` được gọi.
+This code **only emits the event**. It does not call the registry to "mark completed," because listener outcomes do not exist yet when `publishEvent(...)` is invoked.
 
-### 5.2. Listener hậu commit có transaction riêng
+### 5.2. After-commit listener with its own transaction
 
-Ví dụ module `reporting` dùng `@ApplicationModuleListener`:
+Example of the `reporting` module using `@ApplicationModuleListener`:
 
 ~~~java
 package com.example.shop.reporting.internal;
@@ -258,17 +258,17 @@ class SalesProjectionListener {
 }
 ~~~
 
-`@ApplicationModuleListener` là annotation tiện dụng của Spring Modulith cho listener bất đồng bộ, xử lý hậu commit trong transaction riêng theo ngữ nghĩa và cấu hình của framework. Cần có dependency, transaction manager, executor và backend phù hợp; listener bên trên là đoạn mã minh họa về trách nhiệm, không phải toàn bộ ứng dụng chạy độc lập.
+`@ApplicationModuleListener` is Spring Modulith's convenience annotation for asynchronous, after-commit listeners executing in their own transaction according to framework semantics and configuration. Suitable dependencies, transaction manager, executor, and backend are required; the listener above illustrates responsibilities rather than a complete standalone application.
 
-Trong phương án này:
+In this setup:
 
-1. `orders` không import service của `reporting`.
-2. `reporting` chỉ import một **event contract được công bố** từ `orders`.
-3. `projections.applyOrderConfirmed(...)` thực hiện công việc thuộc `reporting`.
-4. Nếu listener kết thúc thành công theo cơ chế theo dõi, publication tương ứng được đánh dấu completed.
-5. Nếu lỗi được truyền ra khỏi listener, publication không được ghi nhận thành công theo cùng đường hoàn tất.
+1. `orders` does not import `reporting` services.
+2. `reporting` imports only a **published event contract** from `orders`.
+3. `projections.applyOrderConfirmed(...)` performs work owned by `reporting`.
+4. If the listener completes normally per the tracking mechanism, the corresponding publication is marked completed.
+5. If an error propagates out of the listener, the publication is not recorded as succeeded along that completion path.
 
-Nếu event nằm ở package `orders.events`, module `orders` cần công bố package như named interface hoặc đưa contract vào API phù hợp. Ví dụ:
+If the event lives in `orders.events`, the `orders` module must expose that package as a named interface or place the contract in an appropriate API package. Example:
 
 ~~~java
 // orders/events/package-info.java
@@ -276,9 +276,9 @@ Nếu event nằm ở package `orders.events`, module `orders` cần công bố 
 package com.example.shop.orders.events;
 ~~~
 
-### 5.3. Đánh dấu tự động dựa trên kết quả xử lý, không dựa trên log
+### 5.3. Automatic marking depends on execution outcome, not logs
 
-Đoạn mã sau là **cách xử lý lỗi dễ gây sai**:
+The following snippet shows an **error-handling anti-pattern**:
 
 ~~~java
 @ApplicationModuleListener
@@ -287,14 +287,14 @@ void on(OrderConfirmed event) {
         projections.applyOrderConfirmed(event);
     } catch (Exception ex) {
         log.error("Projection failed", ex);
-        // Trả về bình thường => framework có thể coi listener hoàn tất.
+        // Returns normally => framework may consider the listener completed.
     }
 }
 ~~~
 
-Nếu listener được theo dõi và lời gọi trả về **bình thường**, framework có thể đánh dấu publication hoàn tất, trong khi projection chưa được cập nhật. Đây là kiểu **false completion**: registry báo đã xử lý nhưng tác vụ nghiệp vụ chưa đạt.
+If the listener is tracked and the call returns **normally**, the framework may mark the publication completed while the projection was never updated. This is **false completion**: the registry claims it was processed, yet the business task was never achieved.
 
-Hướng xử lý đúng khi lỗi cần retry là ghi log có ngữ cảnh rồi **để lỗi tiếp tục được báo ra**:
+The right pattern when failures need retry is logging with context and **letting the exception propagate**:
 
 ~~~java
 @ApplicationModuleListener
@@ -312,36 +312,36 @@ void on(OrderConfirmed event) {
 }
 ~~~
 
-Nếu lỗi là **không thể phục hồi** (ví dụ schema sai hoặc dữ liệu đầu vào không hợp lệ), cần chính sách riêng: phân loại, cảnh báo, lưu vào khu vực điều tra hoặc kết thúc có kiểm soát sau quyết định nghiệp vụ. Không nên nuốt exception chỉ để registry hiển thị “completed”.
+If an error is **unrecoverable** (such as an invalid schema or invalid input data), apply a dedicated policy: classify, alert, route to an investigation queue, or terminate in a controlled manner following a business decision. Never swallow exceptions just to make the registry show "completed."
 
-### 5.4. Khi nào không dùng completion mặc định?
+### 5.4. When not to rely on default completion
 
-Một số hệ thống tích hợp cần **điều phối thủ công** trạng thái một công việc, chẳng hạn adapter tự triển khai, một quy trình nhiều bước hoặc workflow có xác nhận từ hệ thống ngoài. Khi đó có thể cần thao tác quản lý publication thông qua API phù hợp của phiên bản Spring Modulith/backend đang dùng.
+Some integrations require **manual orchestration** of task status—such as custom adapters, multi-step workflows, or flows awaiting external confirmation. In those cases, you may need to manage publications through the API provided by your Spring Modulith version and backend.
 
-Nguyên tắc:
+Guidelines:
 
-- Xác định đúng **publication cụ thể và listener/target** đang xử lý.
-- Chỉ hoàn tất khi điều kiện thành công của trách nhiệm đó thực sự được thỏa mãn.
-- Bảo đảm thao tác completion/commit có tính chất transaction cần thiết.
-- Không đánh dấu tràn lan mọi publication của cùng event hoặc cùng `orderId`.
-- Xem xét rủi ro thực hiện lại nếu side effect thành công nhưng completion chưa kịp lưu.
+- Identify the exact **specific publication and target listener** being processed.
+- Mark complete only when the completion criteria for that responsibility are genuinely met.
+- Ensure completion/commit operations carry required transactional guarantees.
+- Never sweep-mark all publications sharing the same event or the same `orderId`.
+- Account for reprocessing risks if side effects succeeded before completion was saved.
 
-**Tên class, method và signature của API quản lý publication có thể thay đổi theo phiên bản.** Bài này không tự đặt ra một lời gọi Java “markCompleted(id)” không được xác minh. Khi cần tự điều khiển completion, phải đối chiếu API công khai và cách backend thực thi trong phiên bản dự án đang chạy, rồi viết integration test tương ứng.
+**Class names, methods, and signatures of publication management APIs can change across versions.** This lesson does not invent an unverified Java call like `markCompleted(id)`. Whenever controlling completion manually, check the public API and backend behavior of your exact project version and write matching integration tests.
 
-## 6. Transaction liên quan thế nào đến dấu hoàn tất?
+## 6. How do transactions relate to completion marking?
 
-Có ít nhất **hai vùng transaction** cần phân biệt:
+At least **two transaction regions** must be distinguished:
 
-1. **Transaction nguồn:** xác nhận đơn hàng và ghi nhận publication liên quan trước khi commit.
-2. **Transaction xử lý listener:** cập nhật projection hoặc dữ liệu của module nhận, sau đó cơ chế registry ghi kết quả xử lý.
+1. **Source transaction:** confirms the order and records related publications prior to commit.
+2. **Listener processing transaction:** updates the receiving module's projection or data, after which the registry mechanism records the processing outcome.
 
-Không nên giả định hai transaction này là một. Với listener hậu commit, transaction nguồn đã hoàn tất trước khi tác vụ của module nhận bắt đầu hoặc kết thúc.
+Never assume these two transactions are the same one. With after-commit listeners, the source transaction has already completed before the receiving module's task begins or finishes.
 
-### 6.1. Tại sao có thể cần `REQUIRES_NEW`?
+### 6.1. Why might `REQUIRES_NEW` be needed?
 
-Với `@TransactionalEventListener(phase = AFTER_COMMIT)` thuần Spring, callback chạy sau commit nhưng tài nguyên transaction cũ có thể vẫn còn gắn với thread. Việc chỉ ghi thêm qua repository trong callback **không bảo đảm có một transaction mới để commit**.
+With pure Spring `@TransactionalEventListener(phase = AFTER_COMMIT)`, the callback runs after commit, yet resources from the previous transaction may still be bound to the thread. Writing via a repository directly in the callback **does not guarantee a new transaction will commit**.
 
-Nếu listener cần ghi database, có thể chuyển công việc sang một Spring bean có:
+If a listener must write to the database, delegate to a Spring bean configured with:
 
 ~~~java
 @Service
@@ -362,20 +362,20 @@ class SalesProjectionService {
 }
 ~~~
 
-`SalesProjectionRepository.applyIdempotently(...)` là method ứng dụng tự xây dựng với semantics xử lý lặp an toàn; Spring Data không tự cung cấp method này. Ứng dụng cần import `Transactional`, `Propagation` và các kiểu event/repository.
+`SalesProjectionRepository.applyIdempotently(...)` is an application-defined method with safe repeat-processing semantics; Spring Data does not provide it automatically. The application must import `Transactional`, `Propagation`, and the event/repository types.
 
-Chú ý sử dụng **một bean khác** để interceptor `@Transactional` có hiệu lực trong ứng dụng dùng Spring proxy thông thường. Gọi method `REQUIRES_NEW` trên chính `this` có thể không được proxy intercept.
+Take care to invoke **a separate bean** so the `@Transactional` interceptor applies in standard Spring proxy-based apps. Calling a `REQUIRES_NEW` method on `this` will bypass the proxy.
 
-`@ApplicationModuleListener` đã có ngữ nghĩa giao dịch riêng, do đó không nên thêm `REQUIRES_NEW` một cách máy móc mà không hiểu cấu hình và luồng xử lý của dự án. Bảng dưới cho thấy từng lựa chọn cần được kiểm tra:
+`@ApplicationModuleListener` already provides its own transaction semantics, so do not blindly add `REQUIRES_NEW` without understanding your project's configuration and execution flow. The table below outlines what to verify per option:
 
-| Cách nghe | Vấn đề transaction cần xem xét |
+| Listening style | Transaction concern to check |
 | --- | --- |
-| `@EventListener` đồng bộ | Có thể tham gia transaction nguồn; exception ảnh hưởng publisher |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Chạy sau commit, ghi DB mới cần transaction phù hợp |
-| `@ApplicationModuleListener` | Hậu commit, bất đồng bộ, transaction xử lý riêng theo Spring Modulith |
-| Tự gọi `CompletableFuture.runAsync(...)` từ listener | Mất đồng bộ giữa kết quả method listener và kết quả công việc thật |
+| Synchronous `@EventListener` | May join the source transaction; exceptions affect the publisher |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Runs after commit; new DB writes need a proper transaction |
+| `@ApplicationModuleListener` | After-commit, asynchronous, own processing transaction per Spring Modulith |
+| Calling `CompletableFuture.runAsync(...)` inside listener | Breaks alignment between listener method outcome and actual job outcome |
 
-### 6.2. Một khoảng lỗi quan trọng: ghi nghiệp vụ xong nhưng chưa ghi completed
+### 6.2. A critical failure window: business write committed, completed marker not yet saved
 
 ~~~mermaid
 sequenceDiagram
@@ -383,67 +383,67 @@ sequenceDiagram
     participant Listener as reporting listener
     participant DB as Reporting DB
 
-    Registry-->>Listener: Giao publication P1
-    Listener->>DB: Cập nhật projection
-    DB-->>Listener: Commit thành công
-    Note over Listener,Registry: Process crash trước khi mark completed
-    Registry->>Registry: P1 vẫn cần xử lý theo trạng thái lưu
-    Registry-->>Listener: Resubmit P1 khi khôi phục
-    Listener->>DB: Áp dụng event lần nữa?
+    Registry-->>Listener: Deliver publication P1
+    Listener->>DB: Update projection
+    DB-->>Listener: Commit succeeds
+    Note over Listener,Registry: Process crashes before marking completed
+    Registry->>Registry: P1 still needs processing per persisted state
+    Registry-->>Listener: Resubmit P1 on recovery
+    Listener->>DB: Apply event a second time?
 ~~~
 
-Nếu lần hai cộng số liệu một cách không kiểm soát, projection bị nhân đôi. Cho dù transaction của listener được thiết kế tốt, **thao tác nghiệp vụ và dấu completed có thể có khoảng lỗi riêng** tùy backend và thứ tự transaction. Do đó phải luôn thiết kế phương án xử lý lặp có thể kiểm chứng.
+If the second run increments totals unchecked, the projection doubles. Even when the listener's transaction is well designed, **the business operation and the completed marker can have separate failure windows** depending on backend and transaction ordering. Therefore, always design verifiable duplicate-handling logic.
 
-### 6.3. Dấu hoàn tất không thể thay thế transaction nguồn
+### 6.3. Completion markers cannot replace the source transaction
 
-Nếu `orders` đổi trạng thái trong DB nhưng không ghi publication một cách bền vững, process có thể chết trước khi registry biết công việc cần giao. Đánh dấu completed của một publication **chỉ có ý nghĩa khi publication đã được tạo đúng**.
+If `orders` changes state in the database without durably persisting publications, the process could die before the registry knows work must be delivered. Marking a publication completed **is meaningful only when the publication was properly created**.
 
-Vì vậy, hệ thống tin cậy cần cả:
+Hence, a reliable system needs all of:
 
-- Ghi publication liên quan một cách phù hợp với transaction nguồn.
-- Xử lý listener với ngữ nghĩa transaction rõ ràng.
-- Ghi kết quả completion và có kế hoạch khôi phục khi gián đoạn.
-- Idempotency cho việc chạy lại những tác vụ đã có tác dụng phụ.
+- Persisting relevant publications aligned with the source transaction.
+- Running listeners with explicit transaction semantics.
+- Recording completion outcomes with a recovery plan for interruptions.
+- Idempotency for re-running tasks that already produced side effects.
 
-## 7. Lỗi nào nên khiến publication còn chưa hoàn tất?
+## 7. Which failures should leave a publication incomplete?
 
-Phải xác định **điều kiện thành công** trước khi quyết định một lỗi có thể bỏ qua hay không.
+Define **success criteria** before deciding whether an error can be ignored.
 
-| Tình huống | Cách xử lý thường hợp lý | Ảnh hưởng kỳ vọng tới completion |
+| Situation | Usually appropriate handling | Expected effect on completion |
 | --- | --- | --- |
-| Database reporting không sẵn sàng | Propagate exception, retry sau | Chưa đánh dấu thành công |
-| Lỗi kết nối tạm thời tới email provider | Ghi log có ID, retry có kiểm soát | Chưa hoàn tất nếu listener chịu trách nhiệm giao email |
-| Event bị xử lý lại nhưng đã áp dụng đúng | Xác minh idempotency, trả về bình thường | Có thể ghi completed cho publication lần xử lý này |
-| Payload thiếu trường bắt buộc | Phân loại lỗi dữ liệu, cảnh báo, có quy trình sửa/điều tra | Không âm thầm đánh dấu thành công |
-| Tác vụ metric không quan trọng bị lỗi | Quy định rõ telemetry có thể bỏ qua và không làm ảnh hưởng nghiệp vụ | Có thể coi mục đích listener hoàn tất nếu đó thật sự là contract |
-| Đã enqueue thành công vào hàng đợi bền vững do listener sở hữu | Theo dõi công việc ở hàng đợi riêng | Có thể hoàn tất giai đoạn enqueue, chưa coi downstream job xong |
-| Listener tạo tác vụ background rồi trả về khi chưa lưu bền | Sửa thiết kế, chờ/lưu kết quả có thể xác minh | Không nên cho publication completed sớm |
+| Reporting database unavailable | Propagate exception, retry later | Not marked succeeded yet |
+| Transient connection failure to email provider | Log with ID, controlled retry | Remains incomplete if listener owns email delivery |
+| Event reprocessed after already being applied | Verify idempotency, return normally | Can record completed for this publication pass |
+| Payload missing required field | Classify data error, alert, follow repair/investigation workflow | Never silently mark succeeded |
+| Non-critical metric task fails | Explicitly specify telemetry may be skipped without affecting business logic | Listener objective may complete if that is truly the contract |
+| Successfully enqueued into listener-owned durable queue | Track work in that separate queue | Enqueue stage can complete; do not claim downstream job finished |
+| Listener spawns background task and returns before durable save | Fix design; wait or save verifiable outcome | Must not mark publication completed prematurely |
 
-### 7.1. Không dùng `catch (Exception) { return; }` để “ổn định” hệ thống
+### 7.1. Do not use `catch (Exception) { return; }` to "stabilize" the system
 
-Câu lệnh này khiến lỗi thực tế biến mất khỏi cơ chế theo dõi. Sau một lần restart, registry có thể không còn publication để resubmit, mặc dù dữ liệu mà listener phải tạo vẫn thiếu.
+This pattern makes real failures vanish from tracking. After a restart, the registry may have no publication left to resubmit, even though the data the listener was supposed to produce is still missing.
 
-Thay vào đó, có thể:
+Instead:
 
-1. Ghi log có `eventId`, listener và nguyên nhân.
-2. Phân loại lỗi có thể retry và lỗi dữ liệu cố định.
-3. Với lỗi có thể retry, để cơ chế quản lý publication nhận biết lỗi.
-4. Với lỗi không thể tự phục hồi, chuyển sang quy trình xử lý có kiểm soát và được ghi nhận.
-5. Chỉ kết thúc listener thành công khi chính sách nghiệp vụ chấp nhận trạng thái cuối cùng đó.
+1. Log with `eventId`, listener, and root cause.
+2. Separate retryable errors from permanent data errors.
+3. For retryable errors, let the publication management mechanism observe the failure.
+4. For unrecoverable errors, transition to a controlled, audited handling workflow.
+5. Let the listener complete normally only when business policy accepts that terminal state.
 
-### 7.2. Phân biệt retry ở ba tầng
+### 7.2. Distinguish retries across three layers
 
-Một luồng có thể có nhiều tầng retry:
+A single flow can have multiple retry layers:
 
-- **Thư viện gọi HTTP/DB:** thử lại một lời gọi mạng thất bại trong cùng lượt xử lý listener.
-- **Publication resubmission:** gọi lại listener với event đã được ghi trong registry.
-- **Consumer ngoài hệ thống:** nhận lại message từ broker theo ACK/offset/retry của chính consumer.
+- **HTTP/DB client library:** retries a failed network call within the same listener invocation.
+- **Publication resubmission:** re-invokes the listener with an event persisted in the registry.
+- **External consumer:** redelivers a message from a broker per the consumer's ACK/offset/retry rules.
 
-Các tầng này có thể kết hợp làm số lần tác dụng phụ tăng lên. Cần giới hạn lần thử, backoff, xử lý lỗi vĩnh viễn và idempotency; không nên cho mỗi tầng retry vô hạn.
+These layers can compound and multiply side-effect attempts. Set attempt caps, backoff, permanent-error handling, and idempotency; never let each layer retry indefinitely.
 
-## 8. Đánh dấu hoàn tất khi có nhiều listener
+## 8. Marking completion when multiple listeners exist
 
-Một event `OrderConfirmed` có thể được xử lý song song hoặc theo các cơ chế khác nhau:
+A single `OrderConfirmed` event can be handled in parallel or through different mechanisms:
 
 ~~~text
 OrderConfirmed E-42
@@ -455,31 +455,31 @@ OrderConfirmed E-42
     +-- loyalty.on(E-42)        [completed]
 ~~~
 
-Nếu đội vận hành chỉ đếm “bao nhiêu event đã được phát”, họ không biết projection của reporting còn thiếu. Một hệ thống quan sát tốt nên thể hiện **publication chưa hoàn tất theo loại event và listener**.
+If operations only counts "how many events were published," they miss that `reporting`'s projection is stale. Good observability surfaces **incomplete publications broken down by event type and listener**.
 
-### 8.1. Sai lầm: đánh dấu sự kiện “done” sau khi listener đầu tiên thành công
+### 8.1. Mistake: marking the event "done" after the first listener succeeds
 
-Trong luồng trên, `notifications` thành công không thay thế công việc của `reporting`. Mỗi bên sở hữu dữ liệu và kết quả riêng.
+In the flow above, `notifications` succeeding does not substitute for `reporting`'s work. Each owns distinct data and outcomes.
 
-Tương tự, hai event khác nhau của cùng một đơn, như `OrderConfirmed` và `OrderCancelled`, không phải một publication. Nếu cần xử lý sự kiện theo thứ tự nghiệp vụ, listener phải có state machine hoặc version tương ứng thay vì suy từ dấu completed của event khác.
+Similarly, two distinct events for the same order—such as `OrderConfirmed` and `OrderCancelled`—are not one publication. If events must execute in business order, listeners must use a state machine or version checks rather than inferring order from another event's completion marker.
 
-### 8.2. Sai lầm: dùng completed để suy ra không còn backlog consumer
+### 8.2. Mistake: inferring zero consumer backlog from "completed"
 
-Với externalization, “publication completed” có thể chỉ đại diện cho việc adapter đã gửi message ra transport thành công theo semantics được cấu hình. Broker có thể vẫn chứa message chưa được consumer bên ngoài đọc.
+With externalization, "publication completed" may only mean the adapter successfully handed the message to the transport under configured semantics. The broker may still hold messages unread by external consumers.
 
-Muốn biết tiến độ của consumer, phải xem ACK/offset, backlog, database consumer hoặc thông điệp xác nhận nghiệp vụ riêng, tùy kiến trúc.
+To know external consumer progress, inspect ACKs/offsets, consumer lag, the consumer's database, or dedicated business confirmation messages, depending on architecture.
 
-### 8.3. Sai lầm: xóa dấu lịch sử ngay khi hoàn tất
+### 8.3. Mistake: deleting historical records immediately on completion
 
-Một số backend/phiên bản có thể giữ hoặc dọn những publication đã hoàn tất theo chính sách. Không nên tự xóa bản ghi còn phục vụ audit hoặc điều tra, cũng không nên để bảng theo dõi tăng vô hạn.
+Some backends or versions may retain or purge completed publications by policy. Never delete records still needed for audits or investigations, and never let tracking tables grow unboundedly.
 
-Chính sách lưu trữ cần trả lời: thời gian cần tra cứu sự cố bao lâu, có yêu cầu tuân thủ/audit nào, publication completed có cần giữ toàn bộ payload, và quy trình dọn dữ liệu nào không phá hỏng resubmission.
+A retention policy should answer: how long incident investigation requires records, what compliance/audit rules apply, whether completed publications must retain full payloads, and what cleanup procedure preserves safe resubmission.
 
-## 9. Idempotency để completion và retry cùng an toàn
+## 9. Idempotency so completion and retries stay safe together
 
-### 9.1. Trường `eventId` là khóa ứng viên hữu ích
+### 9.1. `eventId` is a useful candidate key
 
-Event có thể được thiết kế:
+An event can be designed as:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -494,11 +494,11 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Nếu mỗi lần phát event thật sự có một `eventId` ổn định, listener có thể nhận diện việc xử lý lại cùng sự kiện. Không dùng `UUID.randomUUID()` **bên trong listener mỗi lần retry** để tạo khóa deduplication, vì nó khiến các lần xử lý của cùng event có khóa khác nhau.
+When each genuine event emission carries a stable `eventId`, listeners can recognize reprocessing of the same event. Never call `UUID.randomUUID()` **inside the listener on every retry** to generate a deduplication key, as each processing attempt of the same event would get a different key.
 
-### 9.2. Ghi dấu đã xử lý cùng thay đổi nghiệp vụ
+### 9.2. Recording processed status alongside the business change
 
-Trong module `reporting`, ví dụ bảng:
+In the `reporting` module, an example table:
 
 ~~~sql
 CREATE TABLE reporting_processed_events (
@@ -512,36 +512,36 @@ Pseudocode:
 ~~~text
 handle(event):
     BEGIN local transaction
-      INSERT event.eventId vào reporting_processed_events (unique)
-      Nếu unique conflict:
-          xem event là đã áp dụng trước đó; không tăng số liệu lần nữa
-      Nếu insert mới:
-          cập nhật projection báo cáo thuộc reporting
+      INSERT event.eventId into reporting_processed_events (unique)
+      If unique conflict:
+          treat event as already applied; do not increment metrics again
+      If new insert:
+          update reporting's report projection
     COMMIT
-    trả về thành công để cơ chế publication có thể hoàn tất
+    return normally so the publication mechanism can complete
 ~~~
 
-Việc insert khóa và cập nhật projection cần nằm trong **transaction phù hợp của module nhận** để tránh “đã đánh dấu xử lý nhưng chưa cập nhật số liệu”. Phải dùng unique constraint hoặc cơ chế tương đương để an toàn khi hai lượt xử lý chạy đồng thời.
+Inserting the key and updating the projection must live inside **the receiving module's appropriate transaction** to avoid "marked processed without updating metrics." Use a unique constraint or equivalent atomic mechanism to remain safe under concurrent execution.
 
-Với một provider email bên ngoài, transaction database không thể commit nguyên tử cùng hành động gửi email. Khi đó cần idempotency key ở provider (nếu hỗ trợ), quy trình gửi có lưu trạng thái hoặc đối soát để giảm duplicate. Không nên tuyên bố cơ chế trên bảo đảm đúng một lần cho mọi tác dụng phụ.
+With an external email provider, a database transaction cannot commit atomically alongside sending an email. Use a provider idempotency key (if supported), a stateful sending workflow, or reconciliation to curb duplicates. Never claim the pattern above guarantees once-only execution for all external side effects.
 
-### 9.3. Khi hoàn tất lại một publication đã được xử lý nghiệp vụ
+### 9.3. Re-completing a publication whose business work already finished
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Listener đã áp dụng projection và commit.
-2. Ứng dụng dừng trước khi registry ghi completed.
-3. Registry khôi phục publication còn dang dở.
-4. Listener nhận lại event, thấy `eventId` đã được xử lý, nên **không cập nhật lần nữa**.
-5. Listener kết thúc thành công; registry có thể đánh dấu publication hoàn tất.
+1. The listener applied the projection and committed.
+2. The app stopped before the registry saved the completed marker.
+3. The registry recovers the unfinished publication.
+4. The listener receives the event again, sees `eventId` was already processed, and **skips repeating the update**.
+5. The listener exits normally; the registry can mark the publication completed.
 
-Đây là một cách để **đóng khoảng lỗi** giữa business side effect và completion mark mà không đòi exactly-once end-to-end không thực tế.
+This is how you **close the failure window** between business side effects and completion marking without demanding unrealistic end-to-end exactly-once guarantees.
 
-## 10. Không đánh dấu thành công sớm khi khởi tạo công việc bất đồng bộ
+## 10. Do not mark early success when spawning async work
 
-Spring Modulith có thể đã gọi listener ở luồng bất đồng bộ thông qua `@ApplicationModuleListener`. Nếu bên trong listener lại tự tạo task mới rồi trả về ngay, registry có thể nhận **kết quả thành công của method** trong khi tác vụ thật chưa xong.
+Spring Modulith may already invoke the listener asynchronously via `@ApplicationModuleListener`. If the listener spawns yet another async task inside and returns immediately, the registry sees **the method's success** while the actual work has not finished.
 
-### 10.1. Ví dụ có vấn đề
+### 10.1. Problematic example
 
 ~~~java
 @ApplicationModuleListener
@@ -549,86 +549,86 @@ void on(OrderConfirmed event) {
     CompletableFuture.runAsync(() ->
         notificationSender.send(event.orderId())
     );
-    // Method return trước khi send(...) thực sự hoàn tất.
+    // Method returns before send(...) actually finishes.
 }
 ~~~
 
-Nếu `send(...)` lỗi trong `CompletableFuture`, ngoại lệ có thể không truyền về đường thực thi listener, nên publication bị coi là hoàn tất dù công việc gửi chưa xong.
+If `send(...)` fails inside `CompletableFuture`, the exception may never propagate to the listener's execution path, causing the publication to be marked completed even though sending failed.
 
-### 10.2. Phương án an toàn hơn
+### 10.2. Safer alternative
 
-Nếu tác vụ không cần chạy tách tiếp, thực hiện đồng bộ **bên trong lượt xử lý của listener**:
+If the work does not need further splitting, run it synchronously **inside the listener's execution**:
 
 ~~~java
 @ApplicationModuleListener
 void on(OrderConfirmed event) {
     notificationSender.send(event.orderId());
-    // Chỉ trả về sau khi sender kết thúc theo contract của nó.
+    // Returns only after sender finishes according to its contract.
 }
 ~~~
 
-Nếu thực sự cần tách thành một job khác, listener phải **ghi job bền vững** rồi chỉ hoàn tất trách nhiệm enqueue; job phía sau có lifecycle riêng, có quan sát, retry và idempotency. Không thể đánh dấu “gửi email đã thành công” chỉ vì job đã được tạo trong bộ nhớ.
+If splitting into a separate job is truly required, the listener must **persist a durable job** and only complete the enqueue responsibility; the downstream job then has its own lifecycle, observability, retries, and idempotency. Never mark "email sent successfully" merely because an in-memory job was created.
 
-### 10.3. Listener trả về Future/Publisher cũng cần kiểm tra semantics
+### 10.3. Listeners returning Future/Publisher must also have semantics verified
 
-Đừng giả định framework luôn đợi kết quả của mọi `CompletionStage`, reactive publisher hoặc callback tùy biến trước khi đánh dấu completion. Cần kiểm tra hỗ trợ của chính annotation, phiên bản Spring và adapter, đồng thời viết integration test tạo lỗi **sau thời điểm method Java return** để xác minh publication không bị completed sớm.
+Never assume the framework always waits for every `CompletionStage`, reactive publisher, or custom callback before marking completion. Verify support for your exact annotation, Spring version, and adapter, and write an integration test injecting a failure **after the Java method returns** to confirm the publication is not marked completed prematurely.
 
-## 11. Resubmission: đánh dấu hoàn tất sau một lần xử lý lại
+## 11. Resubmission: marking completion after reprocessing
 
-Việc phục hồi publication chưa hoàn tất là **hoạt động quản lý vòng đời**, không phải bằng chứng rằng bản thân event được phát lại sẽ luôn an toàn.
+Recovering incomplete publications is a **lifecycle management operation**, not proof that replaying the event itself is always safe.
 
-### 11.1. Luồng phục hồi minh họa
+### 11.1. Illustrative recovery flow
 
 ~~~mermaid
 flowchart TD
-    A[Publication chưa hoàn tất] --> B{Điều kiện retry hợp lệ?}
-    B -->|Chưa| C[Ghi cảnh báo / chờ can thiệp]
-    B -->|Có| D[Giao lại cho listener]
-    D --> E{Listener xử lý xong?}
-    E -->|Có| F[Đánh dấu publication completed]
-    E -->|Không| G[Ghi nhận lỗi / giữ khả năng khôi phục]
-    G --> H[Backoff / giới hạn lần thử]
+    A[Incomplete publication] --> B{Valid retry condition?}
+    B -->|Not yet| C[Log alert / await intervention]
+    B -->|Yes| D[Redeliver to listener]
+    D --> E{Listener finished?}
+    E -->|Yes| F[Mark publication completed]
+    E -->|No| G[Record failure / preserve recoverability]
+    G --> H[Backoff / attempt limit]
     H --> B
 ~~~
 
-Spring Modulith có API quản lý các publication chưa hoàn tất và hỗ trợ resubmit theo phiên bản/backend phù hợp. **Không nên mặc định** tất cả publication được retry tự động vô hạn, hoặc luôn tự phát lại mỗi khi khởi động; chính sách khôi phục phải được cấu hình hoặc vận hành rõ ràng.
+Spring Modulith provides APIs to manage incomplete publications and supports resubmission per your version and backend. **Do not assume** all publications are automatically retried forever or always replayed on every startup; recovery policy must be explicitly configured or operated.
 
-### 11.2. Cần làm gì trước khi resubmit?
+### 11.2. What to verify before resubmitting?
 
-Kiểm tra:
+Check:
 
-- Listener đích còn tồn tại và còn xử lý đúng loại event không?
-- Payload cũ có còn deserialize được sau nâng cấp schema hoặc đổi package?
-- Nguyên nhân lỗi là tạm thời (DB/network) hay vĩnh viễn (dữ liệu không hợp lệ)?
-- Dữ liệu của listener đã được cập nhật một phần hoặc toàn bộ ở lần trước chưa?
-- Listener đã có cơ chế idempotency khi nhận lại cùng event chưa?
-- Nên giới hạn tốc độ retry để không gây quá tải hệ thống mới hồi phục không?
+- Does the target listener still exist and handle the same event type?
+- Can legacy payloads still deserialize after schema upgrades or package renames?
+- Is the failure transient (DB/network) or permanent (invalid data)?
+- Was listener data partially or fully updated on the prior attempt?
+- Does the listener enforce idempotency when receiving the same event again?
+- Should retry rates be throttled so a newly recovered system is not overwhelmed?
 
-Một lệnh “retry all” không phân loại có thể làm bùng phát tải, tạo nhiều tác dụng phụ trùng và lặp lỗi dữ liệu vô hạn.
+An uncategorized "retry all" command can cause load spikes, duplicate side effects, and endless data-error loops.
 
-### 11.3. Resubmit khác phát một event mới
+### 11.3. Resubmission differs from emitting a new event
 
-**Resubmit** nghĩa là thử xử lý lại một publication đã ghi nhận cho sự kiện cũ. **Phát event mới** nghĩa là công bố một sự thật nghiệp vụ mới hoặc một lần phát mới.
+**Resubmission** means reprocessing a recorded publication for an existing event. **Emitting a new event** means publishing a new business fact or fresh occurrence.
 
-Nếu lỗi đã xảy ra ở listener `reporting` của `OrderConfirmed E-42`, hãy ưu tiên khôi phục publication E-42 đúng target. Phát một `OrderConfirmed E-43` mới chỉ để bù lỗi có thể khiến các listener đã thành công xử lý thêm lần nữa, gây email/điểm thưởng trùng nếu không có thiết kế xử lý idempotent.
+If a failure occurred in `reporting`'s listener for `OrderConfirmed E-42`, prioritize recovering publication E-42 for that target. Emitting a brand-new `OrderConfirmed E-43` just to compensate can trigger already-succeeded listeners again, producing duplicate emails or reward points unless every listener is idempotent.
 
-## 12. Quan sát trạng thái publication trong vận hành
+## 12. Observing publication status in production
 
-Để biết vì sao cần mark completion và vì sao không nên tự suy từ log, hãy hình dung dashboard:
+To see why marking completion matters—and why guessing from logs falls short—consider a dashboard:
 
-| Thước đo | Giúp trả lời |
+| Metric | Helps answer |
 | --- | --- |
-| Số publication chưa hoàn tất theo listener | Module nhận nào đang bị tồn đọng? |
-| Tuổi publication lâu nhất | Có công việc bị treo quá ngưỡng chấp nhận? |
-| Tỷ lệ publication hoàn tất | Bao nhiêu trách nhiệm xử lý được hoàn thành trong một khoảng thời gian? |
-| Thời gian từ phát đến hoàn tất | Độ trễ xử lý hậu commit có tăng bất thường? |
-| Số lần thử/resubmit | Có retry storm hoặc lỗi kéo dài? |
-| Số lỗi theo loại event, listener, nguyên nhân | Lỗi do contract, DB, network hay nghiệp vụ? |
-| Số event duplicate bị loại | Idempotency có đang được sử dụng nhiều? |
+| Incomplete publications per listener | Which receiving module is backlogged? |
+| Age of oldest incomplete publication | Is any job stuck past acceptable thresholds? |
+| Publication completion rate | How many obligations complete in a given window? |
+| Time from emission to completion | Is post-commit latency spiking abnormally? |
+| Attempts/resubmissions count | Is there a retry storm or prolonged outage? |
+| Errors by event type, listener, cause | Is the failure contract-, DB-, network-, or business-related? |
+| Duplicate events suppressed | Is idempotency triggering frequently? |
 
-Đây là **nhóm metric gợi ý**, không khẳng định Spring Modulith mặc định cung cấp đầy đủ tên metric hay trường dữ liệu tương ứng. Khi đo, nên sử dụng event/publication identifier, module nhận, listener, thời điểm và lỗi; hạn chế ghi payload nhạy cảm vào log.
+These are **recommended metric groups**, not a claim that Spring Modulith provides these exact metric names or fields by default. When instrumenting, include event/publication identifiers, receiving module, listener, timestamps, and error; avoid logging sensitive payloads.
 
-### 12.1. Ví dụ log có cấu trúc
+### 12.1. Example structured log
 
 ~~~json
 {
@@ -641,23 +641,23 @@ Nếu lỗi đã xảy ra ở listener `reporting` của `OrderConfirmed E-42`, 
 }
 ~~~
 
-Schema và giá trị trên **do ứng dụng tự thiết kế để quan sát**, không phải cấu trúc cố định của publication registry. Nếu dùng OpenTelemetry/Micrometer hoặc module observability, cần bảo đảm correlation ID được truyền và gắn với đúng event, tránh ghi thông tin khách hàng không cần thiết.
+The schema and values above are **application-designed for observability**, not a fixed schema of the publication registry. If using OpenTelemetry/Micrometer or an observability module, ensure correlation IDs propagate and bind to the right event without leaking unnecessary customer details.
 
-### 12.2. “Số publication chưa hoàn tất = 0” có đủ để khẳng định an toàn?
+### 12.2. Does "incomplete publications = 0" guarantee safety?
 
-Không hoàn toàn. Con số 0 có thể là kết quả tốt khi mọi công việc theo dõi được xử lý, nhưng cũng có thể do:
+Not entirely. Zero can be a good sign when all tracked work finished, yet it can also happen because:
 
-- Registry chưa được cấu hình nên không có publication nào được ghi.
-- Listener không thuộc nhóm được quản lý.
-- Listener bắt exception rồi trả về như thành công.
-- Event đã bị phát trước khi transaction được tạo hoặc ngoài lifecycle mong đợi.
-- Một tác vụ async con vẫn đang xử lý sau khi method listener return.
+- The registry was never configured, so no publications are persisted.
+- The listener is not among managed listener types.
+- The listener caught an exception and returned as if successful.
+- The event was emitted before a transaction existed or outside the expected lifecycle.
+- A child async task is still running after the listener method returned.
 
-Phải đối chiếu số sự kiện nghiệp vụ, số publication kỳ vọng, kết quả thực tế của các listener và các dấu hiệu lỗi khác. Không nên coi một metric registry đơn lẻ là bằng chứng end-to-end.
+Cross-check business event counts, expected publications, actual listener results, and other error signals. Never treat a single registry metric as end-to-end proof.
 
-## 13. Phân biệt mark completed với ACK của message broker
+## 13. Distinguishing mark completed from message broker ACKs
 
-Khi Spring Modulith externalize event ra Kafka, AMQP hoặc transport hỗ trợ khác, có thể có **nhiều dấu mốc hoàn tất độc lập**:
+When Spring Modulith externalizes events to Kafka, AMQP, or another supported transport, **multiple independent completion milestones** can exist:
 
 ~~~text
 orders transaction COMMITTED
@@ -668,72 +668,72 @@ Spring Modulith publication registered
     v
 Externalization adapter sends message
     |
-    +--> Broker accepted (theo semantics adapter)
+    +--> Broker accepted (per adapter semantics)
     |        |
-    |        +--> Publication completed ở phía producer
+    |        +--> Publication completed on producer side
     |
     v
-Consumer service nhận và xử lý
+Consumer service receives and processes
     |
     +--> Consumer local transaction committed
     +--> Consumer ACK / offset updated
 ~~~
 
-Completion ở registry của producer thường mô tả kết quả của **trách nhiệm externalizer**, không có nghĩa service tiêu thụ bên ngoài đã tạo dữ liệu đích. Consumer phải có hệ thống ACK/offset và idempotency của mình.
+Completion in the producer's registry typically describes the **externalizer's responsibility** succeeding, not that the external consuming service created destination data. The consumer needs its own ACK/offset and idempotency handling.
 
-| Đánh dấu / tín hiệu | Thành phần sở hữu | Ý nghĩa |
+| Marker / signal | Owning component | Meaning |
 | --- | --- | --- |
-| Publication completed | Spring Modulith producer/registry | Listener mục tiêu hoặc externalizer đã hoàn tất theo cơ chế theo dõi |
-| Kafka producer send acknowledged | Producer/broker | Broker đã phản hồi gửi theo cấu hình acknowledgment |
-| Kafka consumer offset committed | Consumer group | Consumer đã cập nhật tiến độ đọc, chưa tự chứng minh DB nghiệp vụ đúng |
-| Business process completed | Module/service đích | Công việc nghiệp vụ của consumer đã thỏa contract |
+| Publication completed | Spring Modulith producer/registry | Target listener or externalizer completed per tracking mechanism |
+| Kafka producer send acknowledged | Producer/broker | Broker acknowledged send per configured acks |
+| Kafka consumer offset committed | Consumer group | Consumer updated read progress; does not prove business DB is right |
+| Business process completed | Target module/service | Consumer's business work satisfied the contract |
 
-Đừng đánh đồng các mốc để tuyên bố “exactly-once” hoặc “tất cả hệ thống đã đồng bộ”. Mỗi ranh giới transaction hoặc mạng có thể phát sinh lỗi và retry độc lập.
+Never conflate these milestones to claim "exactly-once" or "all systems are in sync." Every transaction or network boundary can fail and retry independently.
 
-## 14. Kiểm thử đúng việc đánh dấu publication
+## 14. Properly testing publication marking
 
-STEP viết bài Knowledge cần phân biệt **kiểm thử một listener thành công** với **kiểm thử registry thực sự lưu và đổi trạng thái**. Với registry, test phải dùng backend và transaction configuration tương tự thực tế; unit test chỉ gọi method listener không đủ để chứng minh integration wiring.
+Be sure to distinguish **testing that a listener succeeds** from **testing that the registry genuinely persists and updates status**. For the registry, tests must use persistence and transaction configurations resembling production; unit tests invoking a listener method directly cannot prove integration wiring.
 
-### 14.1. Bộ ca kiểm thử nền tảng
+### 14.1. Foundational test suite
 
-| Ca | Hành động | Kết quả cần xác nhận |
+| Case | Action | Result to verify |
 | --- | --- | --- |
-| **Commit thành công** | Phát event trong transaction nguồn và commit | Publication được ghi, listener chạy, dấu completed phù hợp |
-| **Rollback nguồn** | Phát event rồi rollback transaction | Không có publication đã commit cho sự thật không xảy ra |
-| **Listener thành công** | Thực hiện tác vụ hợp lệ | Publication của listener đó được hoàn tất |
-| **Listener lỗi** | Cho DB/network lỗi và để exception lan ra | Không có false completion; có thể quan sát publication chưa hoàn tất |
-| **Hai listener khác kết quả** | Listener A thành công, B thất bại | Chỉ publication của A completed |
-| **Resubmit** | Khôi phục B sau khi sửa lỗi | B xử lý và được đánh dấu completed |
-| **Duplicate** | Cho B xử lý lặp event đã áp dụng | Không nhân đôi tác dụng phụ; publication có thể hoàn tất |
-| **Lỗi sau side effect** | Commit công việc đích rồi giả lập crash trước dấu completed | Retry không làm sai dữ liệu |
-| **Nested async** | Listener tạo task nền lỗi sau khi method return | Phát hiện completion sớm để sửa cách viết listener |
-| **Application restart** | Tạo publication chưa hoàn tất rồi khởi động lại | Publication vẫn tồn tại và có thể được khôi phục theo chính sách |
+| **Successful commit** | Emit event inside source transaction and commit | Publication recorded, listener runs, completed marker matches |
+| **Source rollback** | Emit event then roll back transaction | No committed publication exists for an unhappened fact |
+| **Listener succeeds** | Execute valid task | That listener's publication is completed |
+| **Listener fails** | Simulate DB/network error and let exception propagate | No false completion; incomplete publication is observable |
+| **Two listeners, divergent results** | Listener A succeeds, B fails | Only A's publication is completed |
+| **Resubmission** | Recover B after fixing the error | B processes and is marked completed |
+| **Duplicate** | Re-run B with already-applied event | No duplicate side effects; publication can complete |
+| **Failure after side effect** | Commit target work then simulate crash before completed marker | Retry does not corrupt data |
+| **Nested async** | Listener spawns background task failing after return | Detect premature completion to fix listener implementation |
+| **Application restart** | Leave incomplete publication then restart | Publication persists and can be recovered per policy |
 
-### 14.2. Tránh bẫy transaction của bài test
+### 14.2. Avoiding test transaction traps
 
-Nếu test có `@Transactional` và mặc định **rollback sau test**, listener `AFTER_COMMIT` có thể không bao giờ được kích hoạt. Cần dùng một test có transaction nguồn **commit thực sự** hoặc công cụ quản lý test transaction phù hợp; sau đó mới kiểm tra dấu completed.
+If a test is annotated with `@Transactional` and defaults to **rolling back after the test**, `AFTER_COMMIT` listeners may never fire. Use a test where the source transaction **genuinely commits** or use appropriate test transaction tools, and only then check completion markers.
 
-Khi listener chạy async, dùng điều kiện chờ có timeout để xác minh kết quả cuối cùng, tránh `Thread.sleep(...)` cố định. Đồng thời đừng chỉ kiểm tra event đã được publish; kiểm tra **side effect của module nhận và trạng thái registry**.
+When listeners run asynchronously, wait on a condition with a timeout to verify the final outcome rather than using fixed `Thread.sleep(...)`. Moreover, do not assert only that the event was published; verify **receiving-module side effects and registry state**.
 
-### 14.3. Phân biệt kiểm thử lớp nào
+### 14.3. Distinguishing which layer you are testing
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm thử] --> B[Publisher/domain]
+    A[Testing] --> B[Publisher/domain]
     A --> C[Listener logic]
     A --> D[Transaction + registry integration]
     A --> E[Resubmission / restart]
-    B --> B1[Event có đúng payload và thời điểm?]
-    C --> C1[Thao tác idempotent và lỗi được báo ra?]
-    D --> D1[Publication được đánh dấu đúng listener?]
-    E --> E1[Không mất việc, không gây trùng khi retry?]
+    B --> B1[Does event have right payload and timing?]
+    C --> C1[Are operations idempotent and errors surfaced?]
+    D --> D1[Are publications marked per listener?]
+    E --> E1[No lost work, no duplicates on retry?]
 ~~~
 
-Kiểm thử Spring Modulith có thể dùng `@ApplicationModuleTest` để giới hạn ngữ cảnh theo module, và kiểm tra sự kiện phát ra bằng công cụ phù hợp như `PublishedEvents`. Tuy nhiên, để xác minh completion thật với JDBC/JPA/Mongo registry, cần load cấu hình registry/transaction và sử dụng tích hợp lưu trữ trong test.
+Spring Modulith tests can use `@ApplicationModuleTest` to scope context by module and inspect emitted events via tools like `PublishedEvents`. Still, to verify real completion with a JDBC/JPA/Mongo registry, load the registry/transaction configuration and exercise real persistence in tests.
 
-### 14.4. Kiểm thử trường hợp listener bắt exception sai
+### 14.4. Testing a listener that catches exceptions wrongly
 
-Tạo một listener giả định:
+Create a hypothetical listener:
 
 ~~~java
 @ApplicationModuleListener
@@ -746,86 +746,86 @@ void on(OrderConfirmed event) {
 }
 ~~~
 
-Trong integration test, kiểm tra liệu publication có bị đánh dấu hoàn tất dù nghiệp vụ thất bại. Đây là một kiểm thử quan trọng để dạy **tại sao phải giữ đúng ngữ nghĩa return/exception**. Sau khi xác định hành vi, sửa listener để lỗi cần retry tiếp tục được ném ra hoặc được xử lý bằng workflow lỗi có trạng thái rõ ràng.
+In an integration test, inspect whether the publication gets marked completed despite the business failure. This is a crucial test demonstrating **why proper return/exception semantics must be preserved**. After confirming the behavior, fix the listener so retryable errors keep propagating or route to a clearly modeled failure workflow.
 
-## 15. Tình huống thực hành: hai listener, một publication lỗi
+## 15. Hands-on scenario: two listeners, one failing publication
 
-Giả sử ứng dụng bán hàng có các module:
+Suppose an e-commerce application has these modules:
 
-- `orders`: quản lý trạng thái đơn.
-- `notifications`: gửi xác nhận.
-- `reporting`: cập nhật projection doanh thu.
+- `orders`: manages order state.
+- `notifications`: sends confirmations.
+- `reporting`: updates revenue projections.
 
-Một lần gọi API tạo `OrderConfirmed(eventId = E-100)`. Transaction nguồn commit thành công. `notifications` gửi thành công, còn `reporting` gặp lỗi database.
+An API call creates `OrderConfirmed(eventId = E-100)`. The source transaction commits successfully. `notifications` sends successfully, while `reporting` hits a database error.
 
-### 15.1. Trạng thái kỳ vọng
+### 15.1. Expected state
 
-| Đối tượng | Kết quả | Trạng thái hợp lý |
+| Object | Outcome | Sensible state |
 | --- | --- | --- |
-| Order | Đã được xác nhận | `CONFIRMED` |
-| Notification listener | Xử lý thành công | Publication đã hoàn tất |
-| Reporting listener | Lỗi DB, chưa có projection | Publication chưa hoàn tất |
-| Event E-100 | Đã được phát cho các listener có liên quan | Không gộp thành “đã xong hết” |
+| Order | Confirmed | `CONFIRMED` |
+| Notification listener | Succeeded | Publication completed |
+| Reporting listener | DB failure, no projection yet | Publication incomplete |
+| Event E-100 | Dispatched to relevant listeners | Not collapsed into "all done" |
 
-Hệ thống vận hành cần trả lời được **listener nào đang thiếu việc**, đồng thời không yêu cầu `orders` rollback chỉ vì một tác vụ hậu commit đã thất bại.
+Operations must be able to answer **which listener still has pending work**, without forcing `orders` to roll back merely because one post-commit task failed.
 
-### 15.2. Kế hoạch phục hồi
+### 15.2. Recovery plan
 
-1. Khôi phục database hoặc cấu hình của `reporting`.
-2. Kiểm tra publication còn dang dở tương ứng với `reporting`.
-3. Xác minh payload cũ vẫn đọc được và logic projection xử lý lặp an toàn.
-4. Thực hiện resubmit theo API/chính sách cấu hình phiên bản đang dùng.
-5. Đọc lại dữ liệu projection để xác minh kết quả nghiệp vụ.
-6. Kiểm tra publication tương ứng đã được đánh dấu completed.
-7. Đảm bảo `notifications` không gửi email lần nữa chỉ vì `reporting` được retry.
+1. Restore `reporting`'s database or configuration.
+2. Inspect the incomplete publication corresponding to `reporting`.
+3. Verify the legacy payload still deserializes and projection logic handles duplicates safely.
+4. Execute resubmission via the API/policy configured for your version.
+5. Re-read projection data to verify the business result.
+6. Verify the corresponding publication is now marked completed.
+7. Confirm `notifications` did not send the email a second time simply because `reporting` was retried.
 
-### 15.3. Nếu reporting đã commit nhưng chưa được mark?
+### 15.3. What if reporting already committed yet was not marked?
 
-Khi resubmit, listener đọc dấu xử lý `eventId = E-100` và nhận biết projection đã áp dụng thành công. Nó bỏ qua cập nhật trùng, trả về bình thường, cho phép publication được đóng hoàn tất. Đây là cách **idempotency hỗ trợ completion**.
+Upon resubmission, the listener checks the processed marker `eventId = E-100` and detects the projection was already applied. It skips the duplicate update, returns normally, and lets the publication close as completed. This is how **idempotency supports completion**.
 
-Nếu reporting không lưu dấu xử lý, một sự cố ở đúng thời điểm giữa việc cập nhật dữ liệu và mark completion có thể làm báo cáo tăng số lần không đúng.
+If `reporting` never stored a processed marker, a crash right between updating data and marking completion would cause reports to double-count.
 
-### 15.4. Nếu một lần retry thất bại vĩnh viễn?
+### 15.4. What if a retry fails permanently?
 
-Không nên retry vô hạn một event không tương thích schema. Cần:
+Never infinitely retry an event with an incompatible schema. Instead:
 
-- Ghi nhận loại lỗi và mức độ ảnh hưởng.
-- Chọn quy trình sửa dữ liệu, migration payload hoặc điều tra thủ công.
-- Xác định có quyền bỏ qua tác vụ không, ai phê duyệt và bằng chứng nghiệp vụ nào.
-- Chỉ đóng publication bằng một cơ chế có thể truy vết, khi tiêu chí chấm dứt trách nhiệm đã được định nghĩa.
+- Record the error category and blast radius.
+- Choose a data repair, payload migration, or manual investigation procedure.
+- Define whether skipping is permitted, who approves it, and what business evidence is required.
+- Close the publication only through an auditable mechanism once termination criteria are defined.
 
-Không nên dùng hoàn tất giả để chỉ làm bảng “pending” đẹp hơn.
+Never use false completion just to make the "pending" table look prettier.
 
-## 16. Checklist để đánh dấu publication đáng tin cậy
+## 16. Checklist for reliable publication marking
 
-- [ ] Publisher phát một event có ý nghĩa nghiệp vụ rõ ràng sau khi các điều kiện cần thiết đã được thỏa mãn.
-- [ ] Transaction nguồn và registry backend được cấu hình để ghi nhận publication phù hợp.
-- [ ] Listener đang dùng đúng cơ chế transactional theo thời điểm yêu cầu.
-- [ ] Mỗi publication được nhận diện theo listener/target, không gộp các listener của cùng event.
-- [ ] Điều kiện “listener thành công” được diễn đạt và kiểm thử cụ thể.
-- [ ] Exception do tác vụ cần retry không bị bắt rồi nuốt khiến publication completed sai.
-- [ ] Listener hậu commit ghi database với transaction phù hợp và có thể xác minh commit.
-- [ ] Nested async không khiến method return trước khi công việc chịu trách nhiệm hoàn thành.
-- [ ] Có idempotency cho những side effect có thể bị thực hiện lại.
-- [ ] Có chính sách phân loại lỗi, giới hạn retry, resubmit và xử lý trường hợp vĩnh viễn.
-- [ ] Có kiểm tra publication tồn đọng khi ứng dụng restart hoặc sau khi nâng cấp schema.
-- [ ] Đã phân biệt completion phía producer với việc xử lý hoàn tất ở consumer ngoài hệ thống.
-- [ ] Log và metric có đủ event ID, listener, trạng thái và thời điểm, nhưng không lộ dữ liệu nhạy cảm.
-- [ ] Có integration test cho commit, rollback, hoàn tất, lỗi, retry, duplicate và crash window.
+- [ ] Publisher emits an event with clear business meaning after required conditions are satisfied.
+- [ ] Source transaction and registry backend are configured to record publications properly.
+- [ ] Listeners use the right transactional mechanism for the required timing.
+- [ ] Each publication is identified per listener/target, never merging listeners of the same event.
+- [ ] "Listener success" criteria are explicitly specified and tested.
+- [ ] Exceptions for retryable tasks are not caught and swallowed causing false completion.
+- [ ] After-commit listeners writing to databases use proper transactions and verifiable commits.
+- [ ] Nested async does not make a listener return before its responsible work finishes.
+- [ ] Idempotency exists for any side effect that may be re-executed.
+- [ ] Policy covers error classification, retry limits, resubmission, and permanent failures.
+- [ ] Backlogged publications are checked on application restarts and after schema upgrades.
+- [ ] Producer-side completion is distinguished from external consumer completion.
+- [ ] Logs and metrics include event ID, listener, status, and timestamps without exposing sensitive data.
+- [ ] Integration tests cover commit, rollback, completion, failure, retry, duplicates, and crash windows.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao một event có ba listener có thể tương ứng với ba publication khác nhau?
-2. `publishEvent(...)` trả về bình thường có chứng minh listener đã hoàn tất chưa?
-3. Khi listener bắt exception rồi chỉ log và return, việc đánh dấu completed có thể sai ở đâu?
-4. Sự khác biệt giữa transaction nguồn và transaction xử lý listener là gì?
-5. Tại sao việc ghi projection đã commit nhưng dấu completed chưa lưu có thể gây cập nhật trùng?
-6. Vai trò của `eventId` và unique constraint trong consumer là gì?
-7. Tại sao `CompletableFuture.runAsync(...)` bên trong listener có thể tạo false completion?
-8. Nếu `notifications` thành công, `reporting` thất bại, publication nào cần khôi phục?
-9. Resubmit một publication khác gì phát một event nghiệp vụ mới?
-10. Khi externalizer được đánh dấu completed, tại sao consumer ở Kafka vẫn có thể đang chậm?
-11. Vì sao integration test `@Transactional` mặc định rollback có thể không kiểm được `AFTER_COMMIT`?
-12. Những thông tin nào cần quan sát để điều tra một publication chưa hoàn tất nhiều giờ?
+1. Why can one event with three listeners correspond to three distinct publications?
+2. Does `publishEvent(...)` returning normally prove listeners have finished?
+3. When a listener catches an exception, logs it, and returns, where can completion marking go wrong?
+4. What is the difference between the source transaction and the listener's processing transaction?
+5. Why can committing a projection while failing to save the completed marker cause duplicate updates?
+6. What roles do `eventId` and unique constraints play in a consumer?
+7. Why can `CompletableFuture.runAsync(...)` inside a listener cause false completion?
+8. If `notifications` succeeds and `reporting` fails, which publication needs recovery?
+9. How does resubmitting a publication differ from emitting a new business event?
+10. When an externalizer is marked completed, why might a Kafka consumer still be lagging?
+11. Why might an integration test with `@Transactional` default rollback fail to test `AFTER_COMMIT`?
+12. What information should be observed to investigate a publication that has stayed incomplete for hours?
 
-**Ghi nhớ:** Đánh dấu publication là **ghi nhận trách nhiệm xử lý của một listener đã hoàn tất theo contract**, không phải phép màu biến việc phát event thành xử lý chính xác một lần ở mọi hệ thống. Một luồng đáng tin cậy cần kết hợp transaction nguồn, registry bền vững, listener báo thành công/thất bại đúng sự thật, retry có kiểm soát, idempotency và kiểm thử ở những điểm có thể xảy ra gián đoạn.
+**Key takeaway:** Marking a publication means **recording that a listener's processing obligation completed per its contract**, not magic that turns event emission into exactly-once execution across all systems. A reliable flow combines source transactions, a durable registry, listeners reporting truth about success and failure, controlled retries, idempotency, and tests covering potential interruption points.

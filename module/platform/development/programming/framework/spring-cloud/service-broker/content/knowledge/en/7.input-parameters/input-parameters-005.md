@@ -1,66 +1,66 @@
-# Kiểm tra tham số tại broker thay vì chỉ dựa vào kiểm tra của nền tảng
+# Validating parameters at the broker instead of relying only on platform checks
 
-Trong Open Service Broker API (OSB API), platform gửi tham số cấu hình đến service broker khi yêu cầu provision, update hoặc binding. Platform có thể hiển thị biểu mẫu, kiểm tra kiểu dữ liệu và giới hạn giá trị trước khi gửi request. Tuy nhiên, broker vẫn phải tự xác thực mọi dữ liệu nhận được trước khi tạo tài nguyên, thay đổi cấu hình hoặc cấp credential.
+In the Open Service Broker API (OSB API), the platform sends configuration parameters to the service broker when requesting provisioning, updating, or binding. The platform may display forms, check data types, and constrain values before sending requests. However, the broker must still validate all received data itself before creating resources, altering configuration, or issuing credentials.
 
-Platform là một client bên ngoài ranh giới tin cậy của broker. Request có thể đến từ một platform khác, một phiên bản CLI khác, một công cụ quản trị nội bộ hoặc một client gọi API trực tiếp. Vì vậy, kiểm tra ở giao diện chỉ cải thiện trải nghiệm người dùng; nó không bảo vệ tài nguyên của provider. Broker phải xem dữ liệu đầu vào là không đáng tin cậy, xác thực lại theo service offering, plan, trạng thái instance, chính sách và quyền của caller.
+The platform is an external client outside the broker's trust boundary. Requests may come from a different platform, a different CLI version, an internal admin tool, or a client calling the API directly. Therefore, UI-level checks only improve user experience; they do not protect provider resources. The broker must treat input data as untrusted and revalidate it against the service offering, plan, instance state, policies, and caller permissions.
 
-Bài học thuộc module **SPRING_CLOUD_SERVICE_BROKER**. Nội dung tập trung vào cách xây dựng lớp validation phía broker khi triển khai OSB API bằng Spring Cloud Open Service Broker: xác định hợp đồng tham số, kiểm tra kiểu và miền giá trị, kiểm tra quy tắc nghiệp vụ, trả lỗi đúng giao thức, bảo vệ bí mật và kiểm thử các trường hợp sai.
+This lesson belongs to the **SPRING_CLOUD_SERVICE_BROKER** module. It focuses on how to build broker-side validation when implementing the OSB API with Spring Cloud Open Service Broker: defining parameter contracts, validating types and value ranges, checking business rules, returning protocol-compliant errors, protecting secrets, and testing invalid cases.
 
-## 1. Vì sao broker phải tự kiểm tra?
+## 1. Why must the broker perform its own validation?
 
-Giả sử catalog công bố plan PostgreSQL có giới hạn lưu trữ 10 đến 500 GB. Platform có thể hiển thị một ô nhập dung lượng và chặn người dùng nhập 20.000 GB. Nhưng request HTTP vẫn có thể được gửi thủ công với giá trị vượt giới hạn. Nếu broker tin vào kết quả kiểm tra từ platform, provider có thể tạo tài nguyên quá lớn, vượt quota hoặc phát sinh chi phí không được phép.
+Suppose the catalog publishes a PostgreSQL plan with a storage limit of 10 to 500 GB. The platform may render a storage input field and block users from entering 20,000 GB. Yet an HTTP request can still be sent manually with an out-of-range value. If the broker trusts the platform's validation results, the provider might provision an oversized resource, exceed quotas, or incur unauthorized costs.
 
-Có nhiều nguyên nhân khiến dữ liệu đến broker không hợp lệ:
+Many factors can cause invalid data to reach the broker:
 
-- Client không dùng giao diện marketplace, hoặc gọi trực tiếp endpoint OSB API.
-- Platform và broker triển khai các phiên bản schema khác nhau.
-- Người dùng thay đổi request sau khi giao diện đã kiểm tra.
-- Dữ liệu bị sửa bởi script, automation hoặc integration trung gian.
-- Tham số hợp lệ về cú pháp nhưng vi phạm chính sách của plan hoặc trạng thái instance.
-- Caller gửi thêm field ngoài hợp đồng nhằm khai thác lỗi xử lý hoặc truyền dữ liệu không được phép.
-- Một request cũ được phát lại sau khi chính sách hoặc trạng thái tài nguyên đã thay đổi.
+- A client does not use the marketplace UI or calls OSB API endpoints directly.
+- The platform and broker deploy different schema versions.
+- A user modifies the request after the UI has validated it.
+- Data is altered by a script, automation, or intermediate integration.
+- Parameters are syntactically valid but violate plan policies or instance state.
+- A caller sends extra out-of-contract fields to exploit handling bugs or pass unauthorized data.
+- An older request is replayed after policies or resource states have changed.
 
-Vì thế, broker cần có một ranh giới xác thực độc lập. Luồng xử lý đúng là: nhận request, xác thực danh tính và quyền, kiểm tra cấu trúc, kiểm tra tham số theo hợp đồng, kiểm tra quy tắc nghiệp vụ và trạng thái, rồi mới gọi provider hoặc đưa thao tác vào hàng đợi.
+For these reasons, the broker needs an independent validation boundary. The proper processing flow is: receive the request, authenticate identity and permissions, check structure, validate parameters against the contract, check business rules and state, and only then call the provider or enqueue the job.
 
 ~~~mermaid
 flowchart TD
-    A["Platform gửi request OSB"] --> B["Broker xác thực caller và quyền"]
-    B --> C{"Request hợp lệ về cấu trúc?"}
-    C -->|"Không"| E["Trả lỗi OSB API"]
-    C -->|"Có"| D["Kiểm tra tham số theo schema và kiểu"]
-    D --> F{"Tham số hợp lệ?"}
-    F -->|"Không"| E
-    F -->|"Có"| G["Kiểm tra plan, quota, trạng thái và chính sách"]
-    G --> H{"Được phép thực hiện?"}
-    H -->|"Không"| E
-    H -->|"Có"| I["Ghi nhận operation / trạng thái"]
-    I --> J["Gọi provider hoặc enqueue công việc"]
+    A["Platform sends OSB request"] --> B["Broker authenticates caller and permissions"]
+    B --> C{"Structurally valid request?"}
+    C -->|"No"| E["Return OSB API error"]
+    C -->|"Yes"| D["Validate parameters against schema and types"]
+    D --> F{"Valid parameters?"}
+    F -->|"No"| E
+    F -->|"Yes"| G["Check plan, quota, state, and policies"]
+    G --> H{"Allowed to proceed?"}
+    H -->|"No"| E
+    H -->|"Yes"| I["Record operation / state"]
+    I --> J["Call provider or enqueue job"]
 ~~~
 
-Validation phải xảy ra trước mọi side effect. Nếu broker đã tạo database rồi mới phát hiện tên database không hợp lệ, việc khôi phục sẽ phức tạp và có thể để lại tài nguyên mồ côi.
+Validation must happen before any side effects. If the broker creates a database first and only then discovers the database name is invalid, recovery becomes complex and may leave orphaned resources behind.
 
-## 2. Những loại tham số trong OSB API
+## 2. Types of parameters in the OSB API
 
-Không phải mọi dữ liệu trong request đều có cùng ý nghĩa. Cần phân biệt tham số cấu hình do người dùng gửi với định danh và ngữ cảnh do platform cung cấp.
+Not all data in a request shares the same semantics. Distinguish user-submitted configuration parameters from platform-supplied identifiers and context.
 
-| Nhóm dữ liệu | Ví dụ | Cách broker xử lý |
+| Data group | Examples | How the broker handles it |
 |---|---|---|
-| Tham số service instance | database name, storage size, region, backup | Kiểm tra theo schema và chính sách của service/plan |
-| Tham số update | dung lượng mới, retention, cấu hình có thể thay đổi | Kiểm tra khả năng update, giới hạn và trạng thái hiện tại |
-| Tham số binding | tên consumer, quyền truy cập, scope hoặc role yêu cầu | Kiểm tra theo hợp đồng binding và quyền của consumer |
-| Định danh OSB | service_id, plan_id, instance_id, binding_id | Tra cứu từ catalog và dữ liệu vòng đời; không xem là dữ liệu cấu hình tùy ý |
-| Ngữ cảnh platform | organization_guid, space_guid, context, app_guid | Xác thực nguồn và kiểm tra quyền, không dùng như bằng chứng ủy quyền độc lập |
-| Dữ liệu nội bộ | provider resource ID, operation ID, trạng thái lưu trữ | Broker tự quản lý; không cho caller ghi đè trực tiếp |
+| Service instance parameters | database name, storage size, region, backup | Validate against service/plan schema and policies |
+| Update parameters | new storage size, retention, mutable configuration | Check updatability, limits, and current state |
+| Binding parameters | consumer name, access permissions, requested scope or role | Validate against binding contract and consumer permissions |
+| OSB identifiers | service_id, plan_id, instance_id, binding_id | Look up from catalog and lifecycle data; do not treat as arbitrary configuration data |
+| Platform context | organization_guid, space_guid, context, app_guid | Authenticate source and verify permissions; do not use as standalone authorization proof |
+| Internal data | provider resource ID, operation ID, persisted state | Managed by the broker itself; never allow callers to overwrite directly |
 
-Trong OSB API, trường **parameters** thường là một JSON object chứa tham số riêng của service broker. Cấu trúc cụ thể phụ thuộc vào offering, plan và thao tác. Một tham số có thể hợp lệ trong lúc provision nhưng không được phép thay đổi khi update. Tham số binding cũng có hợp đồng riêng, không nên dùng chung một allowlist với tham số provision.
+In the OSB API, the **parameters** field is typically a JSON object containing service-broker-specific parameters. Its exact structure depends on the offering, plan, and operation. A parameter may be valid during provisioning yet forbidden from changing during updates. Binding parameters also have their own contract and should not share a single allowlist with provisioning parameters.
 
-Các trường như **service_id** và **plan_id** không thay thế việc xác thực quyền. Việc request chứa một plan ID có thật không có nghĩa caller được phép sử dụng plan đó trong organization hoặc tenant đang gọi broker. Broker phải tra cứu plan và kiểm tra quyền theo dữ liệu đáng tin cậy của mình.
+Fields like **service_id** and **plan_id** do not replace authorization checks. Having a real plan ID in a request does not mean the caller is allowed to use that plan in the calling organization or tenant. The broker must look up the plan and check permissions against its own trusted data.
 
-## 3. Schema trong catalog giúp platform, nhưng không thay validation ở broker
+## 3. Catalog schemas help platforms, but do not replace broker validation
 
-OSB API cho phép broker công bố schema tham số trong catalog để platform xây dựng biểu mẫu và hỗ trợ kiểm tra trước khi gửi request. Schema có thể mô tả kiểu dữ liệu, field bắt buộc, miền giá trị và cấu trúc object.
+The OSB API allows brokers to publish parameter schemas in the catalog so platforms can build forms and assist with pre-flight checks before sending requests. Schemas can describe data types, required fields, value ranges, and object structures.
 
-Ví dụ minh họa schema JSON cho tham số tạo service instance:
+Illustrative JSON schema example for service instance creation parameters:
 
 ~~~json
 {
@@ -99,66 +99,66 @@ Ví dụ minh họa schema JSON cho tham số tạo service instance:
 }
 ~~~
 
-Schema có thể giúp platform biết rằng database name phải là chuỗi, dung lượng là số nguyên và region chỉ được chọn trong danh sách cho phép. Tuy nhiên, broker không được giả định rằng mọi client đã đọc schema hoặc thực thi schema chính xác.
+Schemas can inform the platform that database name must be a string, storage is an integer, and region must be selected from an allowed list. However, the broker must never assume every client has read the schema or enforced it accurately.
 
-Một số quy tắc còn phụ thuộc vào trạng thái tại thời điểm request:
+Several rules also depend on runtime state at request time:
 
-- Quota còn lại của organization hoặc tenant.
-- Giới hạn dung lượng riêng của plan đã chọn.
-- Region được phép theo tài khoản hoặc vị trí triển khai.
-- Khả năng cung cấp tài nguyên hiện tại của provider.
-- Trạng thái service instance và những thuộc tính không được phép thay đổi.
-- Quyền của caller đối với service instance hoặc application.
+- Remaining quota of the organization or tenant.
+- Storage limits specific to the selected plan.
+- Regions permitted for the account or deployment location.
+- Current resource availability at the provider.
+- Service instance state and immutable attributes.
+- Caller permissions on the service instance or application.
 
-Những quy tắc này không thể được bảo đảm chỉ bằng schema tĩnh trong catalog. Broker phải kiểm tra lại trên server tại thời điểm xử lý request.
+These rules cannot be guaranteed solely by static schemas in the catalog. The broker must revalidate them on the server while handling the request.
 
-## 4. Thiết kế validation theo nhiều lớp
+## 4. Designing multi-layered validation
 
-Một lớp validation dễ bảo trì nên tách thành các lớp kiểm tra có mục tiêu rõ ràng. Không nên gom toàn bộ logic vào controller hoặc gọi provider trước khi kiểm tra xong.
+A maintainable validation layer should separate checks into clear, purposeful layers. Do not cram all logic into the controller or invoke the provider before validation finishes.
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ |
+| Validation layer | Question to answer | Example |
 |---|---|---|
-| Cấu trúc request | Body có đúng dạng object và có field cần thiết không? | parameters phải là JSON object |
-| Allowlist | Có field nào ngoài hợp đồng không? | Reject adminMode hoặc providerEndpoint |
-| Kiểu dữ liệu | Giá trị có đúng kiểu không? | storageGb phải là số nguyên, backupEnabled phải là boolean |
-| Ràng buộc field | Giá trị có nằm trong miền cho phép không? | databaseName đúng pattern, storageGb trong khoảng |
-| Ràng buộc liên trường | Các giá trị có hợp lệ khi kết hợp không? | backupEnabled=true thì retention phải được cung cấp |
-| Quy tắc plan | Giá trị có phù hợp với plan đã chọn không? | Plan small không được yêu cầu 500 GB |
-| Quy tắc trạng thái | Thao tác có được phép ở trạng thái hiện tại không? | Không update instance đang deprovision |
-| Quyền và quota | Caller có quyền và còn hạn mức không? | Organization chưa vượt quota database |
-| Kiểm tra provider | Provider có hỗ trợ lựa chọn đó không? | Region còn khả dụng, engine version được hỗ trợ |
+| Request structure | Is the body a valid object with required fields? | parameters must be a JSON object |
+| Allowlist | Are there any out-of-contract fields? | Reject adminMode or providerEndpoint |
+| Data types | Do values match expected types? | storageGb must be an integer, backupEnabled must be a boolean |
+| Field constraints | Are values within allowed bounds? | databaseName matches pattern, storageGb within range |
+| Cross-field constraints | Are values valid in combination? | When backupEnabled=true, retention must be provided |
+| Plan rules | Do values fit the selected plan? | Small plan cannot request 500 GB |
+| State rules | Is the operation allowed in the current state? | Do not update an instance that is deprovisioning |
+| Permissions and quotas | Does the caller have permission and remaining quota? | Organization has not exceeded database quota |
+| Provider checks | Does the provider support the selection? | Region is available, engine version is supported |
 
-Có thể triển khai theo thứ tự:
+This can be implemented in sequence:
 
-1. Xác thực request và danh tính caller.
-2. Kiểm tra service ID, plan ID và instance ID có tồn tại, thuộc đúng phạm vi.
-3. Kiểm tra cấu trúc, field được phép, kiểu dữ liệu và giá trị.
-4. Nạp chính sách của plan và quota hiện tại từ nguồn dữ liệu tin cậy.
-5. Kiểm tra quy tắc liên trường, trạng thái và quyền.
-6. Tạo đối tượng tham số đã chuẩn hóa (validated parameters).
-7. Chỉ sau đó mới ghi nhận operation và gọi provider.
+1. Authenticate the request and caller identity.
+2. Verify that service ID, plan ID, and instance ID exist and belong to the right scope.
+3. Validate structure, allowed fields, data types, and values.
+4. Load plan policies and current quotas from trusted data sources.
+5. Check cross-field rules, state, and permissions.
+6. Construct a normalized validated-parameters object.
+7. Only then record the operation and call the provider.
 
-Đối tượng đã xác thực nên là một kiểu dữ liệu riêng. Các lớp tích hợp provider nhận kiểu này thay vì nhận trực tiếp Map thô từ request. Cách tổ chức đó giảm nguy cơ một nhánh code quên validation rồi truyền dữ liệu không đáng tin cậy xuống provider.
+The validated object should be a dedicated type. Provider integration layers accept this type rather than receiving the raw request Map directly. This organization reduces the risk of a code path skipping validation and passing untrusted data to the provider.
 
-## 5. Kiểm tra allowlist, kiểu dữ liệu và miền giá trị
+## 5. Validating allowlists, data types, and value ranges
 
-Giả sử broker cung cấp PostgreSQL với các tham số provision sau:
+Suppose a broker provides PostgreSQL with the following provisioning parameters:
 
-| Tham số | Bắt buộc | Kiểu | Quy tắc |
+| Parameter | Required | Type | Rules |
 |---|---|---|---|
-| databaseName | Có | String | 3–63 ký tự, bắt đầu bằng chữ thường, chỉ gồm chữ thường, số và dấu gạch dưới |
-| storageGb | Có | Integer | Từ 10 đến giới hạn của plan |
-| region | Có | String | Phải nằm trong region được plan và tài khoản cho phép |
-| backupEnabled | Không | Boolean | Mặc định false nếu không gửi |
-| backupRetentionDays | Có điều kiện | Integer | Bắt buộc khi backupEnabled=true, từ 7 đến 35 ngày |
+| databaseName | Yes | String | 3–63 characters, starts with a lowercase letter, contains only lowercase letters, digits, and underscores |
+| storageGb | Yes | Integer | From 10 up to the plan limit |
+| region | Yes | String | Must be among regions permitted by the plan and account |
+| backupEnabled | No | Boolean | Defaults to false if omitted |
+| backupRetentionDays | Conditional | Integer | Required when backupEnabled=true, from 7 to 35 days |
 
-Broker nên từ chối field lạ. Ví dụ request có **providerAdminPassword** hoặc **skipQuotaCheck** không được âm thầm chấp nhận. Nếu bỏ qua field không biết, client có thể tưởng broker đã áp dụng cấu hình đó trong khi thực tế broker không hiểu field; nếu chuyển nguyên object xuống provider, caller có thể vô tình hoặc cố ý điều khiển các thuộc tính nội bộ.
+The broker should reject unknown fields. For example, a request containing **providerAdminPassword** or **skipQuotaCheck** must not be silently accepted. Ignoring unknown fields can mislead clients into thinking the broker applied them when it did not understand them; forwarding the entire object to the provider could let callers accidentally or maliciously control internal properties.
 
-Cần kiểm tra kiểu dữ liệu thực tế, không chỉ chuyển đổi tự động. Một chuỗi "500" không nên tự động được hiểu là số 500 nếu hợp đồng quy định storageGb là integer. Tương tự, chuỗi "false" không phải boolean false. Việc ép kiểu rộng có thể khiến các client khác nhau tạo ra kết quả không nhất quán.
+Actual data types must be checked rather than relying on loose automatic coercion. A string `"500"` should not be silently interpreted as the number `500` if the contract specifies `storageGb` as an integer. Likewise, the string `"false"` is not boolean `false`. Permissive coercion can cause inconsistent behavior across different clients.
 
-### Ví dụ validator phía broker
+### Broker-side validator example
 
-Đoạn mã sau minh họa validator độc lập với HTTP controller và provider. Nó nhận Map từ request, kiểm tra allowlist, kiểu dữ liệu và miền giá trị theo chính sách plan, rồi trả về một record đã được chuẩn hóa.
+The following snippet illustrates a validator decoupled from the HTTP controller and provider. It accepts a Map from the request, checks the allowlist, data types, and value ranges against plan policies, and returns a normalized record.
 
 ~~~java
 import java.util.ArrayList;
@@ -358,33 +358,33 @@ public final class ProvisionParameterValidator {
 }
 ~~~
 
-Đây là ví dụ minh họa phần kiểm tra dữ liệu; trong ứng dụng thật cần bổ sung giới hạn độ dài request, xử lý JSON null rõ ràng, chuẩn hóa chuỗi theo chính sách và kiểm tra chính sách plan được nạp từ nguồn dữ liệu tin cậy. Nếu cần phân biệt field không được gửi với field được gửi rõ ràng bằng null, hãy kiểm tra **containsKey()** thay vì chỉ dựa vào **get()**.
+This example illustrates input checking; in a real application, add request length limits, explicit JSON null handling, string normalization per policy, and loading plan policies from a trusted data source. If you need to distinguish an omitted field from a field explicitly sent as null, check **containsKey()** instead of relying solely on **get()**.
 
-Điểm quan trọng là validator trả về **ProvisionParameters**. Tầng provision nên nhận record này, không nhận lại Map gốc. Như vậy, provider adapter chỉ có thể sử dụng những giá trị đã được kiểm tra và chuẩn hóa.
+The key point is that the validator returns **ProvisionParameters**. The provisioning layer should accept this record, never the raw Map again. That ensures the provider adapter can only consume values that have been validated and normalized.
 
-## 6. Kiểm tra theo plan và theo ngữ cảnh của caller
+## 6. Validating by plan and caller context
 
-Một schema chung chỉ mô tả giới hạn tĩnh. Giới hạn thực tế có thể khác nhau theo plan, tenant, organization hoặc môi trường triển khai.
+A generic schema only describes static bounds. Actual limits may vary by plan, tenant, organization, or deployment environment.
 
-Ví dụ, hai plan cùng chấp nhận storage từ 10 GB nhưng có giới hạn tối đa khác nhau:
+For example, two plans may both start at 10 GB of storage yet have different maximum limits:
 
-| Plan | Storage tối thiểu | Storage tối đa | Region được phép |
+| Plan | Minimum storage | Maximum storage | Allowed regions |
 |---|---:|---:|---|
 | small | 10 GB | 100 GB | ap-southeast-1 |
 | standard | 10 GB | 500 GB | ap-southeast-1, ap-southeast-2 |
-| enterprise | 10 GB | 2.000 GB | Theo hợp đồng và khu vực triển khai |
+| enterprise | 10 GB | 2,000 GB | Per contract and deployment zone |
 
-Khi nhận request, broker phải tra cứu plan theo **service_id** và **plan_id** đã được xác thực. Không nhận giới hạn tối đa do client gửi lên như một nguồn đáng tin. Đối tượng **PlanLimits** trong ví dụ validator phải được tạo từ cấu hình plan phía broker hoặc từ hệ thống chính sách đã xác thực.
+Upon receiving a request, the broker must look up the plan using the validated **service_id** and **plan_id**. Never accept client-submitted maximum limits as a trusted source. The **PlanLimits** object in the validator example must be constructed from broker-side plan configuration or an authenticated policy system.
 
-Tương tự, platform có thể gửi **organization_guid**, **space_guid**, **app_guid** hoặc **context**. Các giá trị đó hữu ích để xác định vị trí và chủ thể sử dụng dịch vụ, nhưng broker vẫn cần xác minh quan hệ của chúng với caller đã xác thực. Không nên tin một organization ID chỉ vì nó xuất hiện trong JSON body.
+Similarly, the platform may send **organization_guid**, **space_guid**, **app_guid**, or **context**. Those values are useful for identifying the location and subject using the service, but the broker still needs to verify their relationship with the authenticated caller. Never trust an organization ID merely because it appears in the JSON body.
 
-Ví dụ: người dùng của organization A cố gửi organization_guid của organization B để tạo database vào quota của B. Nếu broker chỉ kiểm tra ID có tồn tại mà không kiểm tra caller có quyền trên organization đó, đây là lỗi phân quyền theo đối tượng (BOLA/IDOR). Xác thực danh tính và kiểm tra quyền phải được thực hiện ở phía broker hoặc lớp gateway được tin cậy.
+For example, a user in organization A tries to submit organization B's organization_guid to provision a database against B's quota. If the broker only checks whether the ID exists without checking whether the caller has permission on that organization, that is a Broken Object Level Authorization (BOLA/IDOR) vulnerability. Identity authentication and authorization checks must be enforced on the broker side or at a trusted gateway layer.
 
-## 7. Gắn validation vào luồng ServiceInstanceService
+## 7. Integrating validation into the ServiceInstanceService flow
 
-Trong Spring Cloud Open Service Broker, **ServiceInstanceService** xử lý các thao tác vòng đời service instance. Validation cần được gọi trước khi phần nghiệp vụ gọi provider.
+In Spring Cloud Open Service Broker, **ServiceInstanceService** handles service instance lifecycle operations. Validation must be invoked before the business layer calls the provider.
 
-Luồng xử lý provision có thể được tổ chức như sau:
+The provisioning flow can be structured as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -415,7 +415,7 @@ sequenceDiagram
     end
 ~~~
 
-Pseudocode cho tầng nghiệp vụ:
+Pseudocode for the business layer:
 
 ~~~java
 public Mono<ProvisionResult> provision(
@@ -437,48 +437,48 @@ public Mono<ProvisionResult> provision(
 }
 ~~~
 
-Đoạn pseudocode chỉ thể hiện thứ tự trách nhiệm; kiểu request, response và exception cụ thể cần điều chỉnh theo phiên bản SCOSB đang dùng. Không để provider được gọi trong **map()** hoặc trước bước kiểm tra quota. Nếu bất kỳ validation nào thất bại, luồng phải kết thúc trước khi ghi nhận hoặc tạo tài nguyên.
+This pseudocode only illustrates the order of responsibilities; concrete request, response, and exception types must match the SCOSB version in use. Do not let the provider be called inside **map()** or before the quota check step. If any validation fails, the flow must terminate before recording or creating resources.
 
-Với dữ liệu lớn hoặc nhiều bước validation, nên tách các thành phần như **ParameterValidator**, **PlanPolicyRepository**, **QuotaService** và **AuthorizationService**. Mỗi thành phần chịu trách nhiệm cho một loại quy tắc và có thể kiểm thử độc lập.
+For large payloads or multi-step checks, separate components such as **ParameterValidator**, **PlanPolicyRepository**, **QuotaService**, and **AuthorizationService**. Each component owns one category of rules and can be tested independently.
 
-## 8. Kiểm tra tham số trong update và binding
+## 8. Validating parameters in update and binding
 
-Không thể áp dụng nguyên xi quy tắc provision cho tất cả thao tác. Mỗi endpoint có ngữ nghĩa khác nhau.
+Provisioning rules cannot be applied verbatim to every operation. Each endpoint has distinct semantics.
 
 ### Update service instance
 
-Update thường chỉ cho phép thay đổi một tập con cấu hình. Ví dụ, broker có thể cho phép tăng storage nhưng không cho phép đổi engine hoặc region sau khi database đã được tạo.
+Updates typically allow changing only a subset of configuration. For instance, a broker may allow increasing storage while disallowing changing the engine or region after the database has been created.
 
-| Tham số | Provision | Update | Lý do |
+| Parameter | Provision | Update | Reason |
 |---|---|---|---|
-| databaseName | Cho phép đặt lúc tạo | Không cho đổi | Định danh tài nguyên đã được provider tạo |
-| storageGb | Cho phép trong giới hạn plan | Có thể tăng theo chính sách | Có thể cần migration hoặc mở rộng storage |
-| region | Chọn khi tạo | Thường bất biến | Di chuyển vùng là thao tác riêng |
-| backupEnabled | Chọn khi tạo | Có thể bật/tắt | Phụ thuộc khả năng provider |
-| backupRetentionDays | Chọn khi tạo nếu bật backup | Có thể thay đổi trong giới hạn | Cần kiểm tra quan hệ với backupEnabled |
+| databaseName | Set at creation | Immutable | Identifier of an already-provisioned provider resource |
+| storageGb | Allowed within plan limits | Can increase per policy | May require migration or storage expansion |
+| region | Chosen at creation | Usually immutable | Cross-region migration is a separate operation |
+| backupEnabled | Chosen at creation | Can be toggled on/off | Depends on provider capabilities |
+| backupRetentionDays | Chosen at creation if backup enabled | Can change within limits | Must verify relationship with backupEnabled |
 
-Khi update, broker cần đọc trạng thái hiện tại và so sánh với giá trị mới. Chỉ kiểm tra từng field độc lập là chưa đủ. Ví dụ, request gửi storageGb=50 có thể hợp lệ theo plan nhưng không hợp lệ nếu instance hiện tại đang ở trạng thái **DELETING**, hoặc nếu provider không cho giảm dung lượng từ 100 GB xuống 50 GB.
+During an update, the broker must read the current state and compare it with new values. Checking each field in isolation is insufficient. For example, sending storageGb=50 may be valid under the plan yet invalid if the instance is currently **DELETING**, or if the provider prohibits shrinking storage from 100 GB down to 50 GB.
 
-Với update có các giá trị trước đó (previous values), không tin các giá trị client tự khai báo để xác định trạng thái thực. Broker nên lấy trạng thái authoritative từ kho dữ liệu của mình và provider khi cần.
+For updates carrying previous values, do not rely on client-declared values to determine actual state. The broker should fetch authoritative state from its own data store and from the provider when necessary.
 
 ### Binding service instance
 
-Tham số binding dùng để tạo quyền truy cập cho một consumer. Ví dụ có thể gồm tên role, database/schema được phép truy cập hoặc scope. Broker cần xác minh:
+Binding parameters are used to grant access for a consumer. Examples include role names, accessible databases/schemas, or scopes. The broker must verify:
 
-- Offering có công bố **bindable=true** và broker có hỗ trợ binding.
-- Service instance tồn tại và đang ở trạng thái có thể bind.
-- Caller có quyền bind instance đó.
-- Consumer hoặc app context được xác thực theo nền tảng.
-- Tham số chỉ yêu cầu các quyền mà plan và chính sách cho phép.
-- Mỗi binding có định danh riêng và có thể thu hồi độc lập.
+- The offering publishes **bindable=true** and the broker supports binding.
+- The service instance exists and is in a bindable state.
+- The caller has permission to bind that instance.
+- The consumer or app context is authenticated per the platform.
+- Parameters only request permissions permitted by the plan and policy.
+- Each binding has its own identifier and can be revoked independently.
 
-Không cho client gửi trực tiếp username/password quản trị của provider rồi lưu lại như credential binding. Broker nên tạo credential riêng với quyền tối thiểu thông qua provider, lưu mapping binding ID và chỉ trả thông tin cần thiết cho consumer qua response binding.
+Do not allow clients to pass provider administrative usernames/passwords directly and store them as binding credentials. The broker should generate dedicated least-privilege credentials via the provider, persist the binding ID mapping, and return only necessary details to the consumer in the binding response.
 
-## 9. Chuẩn hóa lỗi validation theo OSB API
+## 9. Standardizing validation errors per the OSB API
 
-Khi validation thất bại, broker cần trả lỗi theo hợp đồng OSB API và cơ chế exception mapping của phiên bản Spring Cloud Open Service Broker đang sử dụng. Không nên để lỗi tham số bị biến thành lỗi HTTP 500 chung chung, vì platform sẽ khó phân biệt request không hợp lệ với lỗi nội bộ tạm thời.
+When validation fails, the broker must return errors conforming to the OSB API contract and the exception mapping mechanism of the Spring Cloud Open Service Broker version in use. Avoid letting parameter errors turn into generic HTTP 500 errors, as the platform will struggle to distinguish invalid requests from transient internal failures.
 
-Một phản hồi lỗi nên có mô tả đủ để client sửa request nhưng không tiết lộ thông tin nhạy cảm:
+An error response should include a description clear enough for the client to fix the request without exposing sensitive information:
 
 ~~~json
 {
@@ -486,23 +486,23 @@ Một phản hồi lỗi nên có mô tả đủ để client sửa request như
 }
 ~~~
 
-Thông báo trên chỉ là ví dụ về nội dung mô tả. Status code và kiểu exception phải tuân theo OSB API version, thao tác đang xử lý và mapping được SCOSB hỗ trợ. Hãy dùng exception chuyên biệt cho lỗi tham số nếu phiên bản framework cung cấp; nếu dùng exception nội bộ, cần có lớp chuyển đổi rõ ràng sang response OSB API tương ứng.
+The message above is only an example of descriptive text. Status codes and exception types must adhere to the OSB API version, the operation being handled, and the mapping supported by SCOSB. Use dedicated parameter-error exceptions if provided by the framework version; if using internal exceptions, implement a clean translation layer to the corresponding OSB API responses.
 
-Nên phân biệt các nhóm lỗi:
+Distinguish error categories:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error category | Example | Handling |
 |---|---|---|
-| Request sai cấu trúc | parameters là chuỗi thay vì object | Trả lỗi request không hợp lệ |
-| Tham số không hợp lệ | storageGb vượt giới hạn plan | Trả lỗi validation có mô tả field |
-| Service/plan không khả dụng | plan đã ngừng nhận provision mới | Trả lỗi phù hợp với trạng thái offering/plan |
-| Không đủ quyền | Caller không có quyền trên organization hoặc instance | Trả lỗi authorization, tránh tiết lộ tài nguyên của tenant khác |
-| Vượt quota | Organization đã dùng hết quota | Trả lỗi nghiệp vụ có thể hành động |
-| Provider tạm lỗi | Provider timeout sau khi validation thành công | Xử lý theo cơ chế lỗi/tái thử, không báo sai là tham số không hợp lệ |
-| Lỗi lập trình hoặc dữ liệu nội bộ | Null pointer, schema lưu trữ hỏng | Ghi nhận lỗi nội bộ và trả lỗi server phù hợp |
+| Malformed request | parameters is a string instead of an object | Return an invalid-request error |
+| Invalid parameters | storageGb exceeds plan limits | Return a validation error naming the field |
+| Service/plan unavailable | Plan no longer accepts new provisions | Return an error matching the offering/plan status |
+| Insufficient permissions | Caller lacks rights on the organization or instance | Return an authorization error; avoid leaking other tenants' resources |
+| Quota exceeded | Organization has exhausted quota | Return an actionable business error |
+| Transient provider failure | Provider times out after validation succeeds | Handle via error/retry mechanisms; do not misreport as invalid parameters |
+| Programming or internal data error | Null pointer, corrupted storage schema | Log internal error and return an appropriate server error |
 
-Không trả stack trace, SQL, tên host nội bộ, access token, password hoặc nội dung request chứa bí mật trong response. Có thể trả danh sách field lỗi và mã lỗi nội bộ không nhạy cảm, đồng thời ghi correlation ID để vận hành tra log.
+Never return stack traces, SQL, internal hostnames, access tokens, passwords, or request payloads containing secrets in responses. You may return a list of invalid fields and non-sensitive internal error codes, while logging a correlation ID for operations troubleshooting.
 
-Ví dụ cấu trúc lỗi nội bộ:
+Example internal error structure:
 
 ~~~java
 public record ParameterViolation(
@@ -513,48 +513,48 @@ public record ParameterViolation(
 }
 ~~~
 
-Các message cho client nên được chuẩn hóa. Ví dụ, "storageGb exceeds the maximum allowed by the selected plan" hữu ích hơn một thông báo chung "invalid input"; nhưng không cần đưa giá trị quota bí mật hoặc thông tin của tenant khác vào response.
+Client-facing messages should be standardized. For example, `"storageGb exceeds the maximum allowed by the selected plan"` is more useful than a generic `"invalid input"`, while still avoiding exposing confidential quota values or another tenant's details in the response.
 
-## 10. Validation với thao tác bất đồng bộ và idempotency
+## 10. Validation with asynchronous operations and idempotency
 
-Provision hoặc update có thể mất nhiều thời gian. Dù broker trả response bất đồng bộ và xử lý provider trong background, việc kiểm tra đầu vào vẫn phải diễn ra trước khi enqueue operation.
+Provisioning or updating can take a long time. Even when the broker returns an asynchronous response and processes the provider in the background, input validation must still happen before enqueueing the operation.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Nhận request và xác thực caller.
-2. Validate schema, allowlist, kiểu, miền giá trị, plan, quota và quyền.
-3. Chuẩn hóa tham số thành đối tượng bất biến.
-4. Tạo operation record có trạng thái ban đầu và lưu bản tham số đã xác thực hoặc bản tham chiếu an toàn.
-5. Enqueue công việc cho worker.
-6. Worker đọc operation, kiểm tra trạng thái và thực thi provider.
-7. Nếu chính sách có thể thay đổi giữa lúc enqueue và lúc thực thi, kiểm tra lại những điều kiện cần thiết trước side effect.
+1. Receive the request and authenticate the caller.
+2. Validate schema, allowlist, types, value ranges, plan, quota, and permissions.
+3. Normalize parameters into an immutable object.
+4. Create an operation record in its initial state and store the validated parameters or a secure reference.
+5. Enqueue the job for a worker.
+6. The worker reads the operation, checks state, and executes against the provider.
+7. If policies can change between enqueueing and execution, re-verify required preconditions before side effects.
 
-Không nên lưu nguyên request có chứa secret vào log hoặc queue không được bảo vệ. Nếu operation cần giữ tham số nhạy cảm để worker sử dụng, phải mã hóa khi lưu, giới hạn quyền đọc và xóa theo chính sách retention.
+Do not store raw requests containing secrets in unprotected logs or queues. If an operation must retain sensitive parameters for the worker, encrypt them at rest, restrict read access, and purge them according to retention policies.
 
-Idempotency cũng liên quan trực tiếp đến validation. Khi platform gửi lại cùng instance ID sau timeout, broker cần nhận diện request lặp và so sánh với operation hoặc tài nguyên hiện tại. Không được bỏ qua validation chỉ vì instance ID đã tồn tại, cũng không được tạo operation mới nếu request thực chất là retry của thao tác đã ghi nhận.
+Idempotency also ties directly into validation. When the platform resends the same instance ID after a timeout, the broker must recognize the duplicate request and compare it with the existing operation or resource. Never skip validation simply because the instance ID already exists, nor create a new operation if the request is actually a retry of a previously recorded operation.
 
-Có thể tính fingerprint từ dữ liệu đã chuẩn hóa cùng service ID, plan ID và operation type để phát hiện request lặp. Fingerprint không thay thế authorization và không nên bao gồm secret theo cách có thể làm lộ thông tin qua log.
+You can compute a fingerprint from normalized data along with service ID, plan ID, and operation type to detect duplicate requests. A fingerprint does not replace authorization and should not include secrets in a way that could leak information via logs.
 
-## 11. Bảo mật dữ liệu tham số
+## 11. Parameter data security
 
-Parameters có thể chứa tên tài nguyên, lựa chọn cấu hình, dữ liệu tenant hoặc bí mật. Broker cần áp dụng các nguyên tắc sau:
+Parameters may contain resource names, configuration options, tenant data, or secrets. The broker must apply these principles:
 
-- **Allowlist field:** chỉ chấp nhận những key được định nghĩa trong hợp đồng của thao tác.
-- **Giới hạn kích thước:** giới hạn kích thước body, độ dài chuỗi, số phần tử mảng và độ sâu JSON để tránh cạn bộ nhớ.
-- **Chống injection:** truyền giá trị qua parameterized query hoặc API client có kiểu; không ghép chuỗi đầu vào thành SQL, shell command hoặc URL tùy ý.
-- **Bảo vệ secret:** không log password, token, private key hoặc raw parameter map có chứa secret.
-- **Kiểm soát URL/endpoint:** không cho client chỉ định endpoint provider tùy ý; nếu cần endpoint, chọn từ cấu hình được broker quản lý để tránh SSRF.
-- **Phân quyền theo tenant:** xác minh caller được phép thao tác trên organization, space, app và instance được tham chiếu.
-- **Giới hạn tài nguyên:** kiểm tra quota và giới hạn plan trước khi gọi provider.
-- **Audit:** ghi nhận ai yêu cầu thao tác, resource ID, kết quả validation và correlation ID; loại bỏ giá trị nhạy cảm khỏi audit log.
+- **Field allowlisting:** accept only keys defined in the operation's contract.
+- **Size limits:** cap body size, string lengths, array item counts, and JSON depth to prevent memory exhaustion.
+- **Injection prevention:** pass values via parameterized queries or typed API clients; never concatenate input strings into SQL, shell commands, or arbitrary URLs.
+- **Secret protection:** never log passwords, tokens, private keys, or raw parameter maps containing secrets.
+- **URL/endpoint control:** do not let clients specify arbitrary provider endpoints; if an endpoint is needed, select it from broker-managed configuration to prevent SSRF.
+- **Tenant authorization:** verify the caller is authorized to act on the referenced organization, space, app, and instance.
+- **Resource limits:** check quotas and plan bounds before calling the provider.
+- **Auditing:** record who requested the operation, resource ID, validation outcome, and correlation ID; scrub sensitive values from audit logs.
 
-Không đưa toàn bộ parameters vào log chỉ để tiện debug. Có thể log danh sách tên field, mã lỗi validation, operation ID và service/plan ID nếu các giá trị này không nhạy cảm. Nếu cần lưu giá trị để điều tra, áp dụng masking và kiểm soát truy cập.
+Do not dump full parameters into logs just for debugging convenience. You may log field names, validation error codes, operation IDs, and service/plan IDs if those values are non-sensitive. If values must be retained for investigation, apply masking and access control.
 
-## 12. Kiểm thử validation phía broker
+## 12. Testing broker-side validation
 
-Validation cần được kiểm thử ở nhiều tầng. Unit test xác minh quy tắc thuần; service test xác minh thứ tự gọi repository, quota và provider; HTTP integration test xác minh response theo OSB API.
+Validation should be tested across multiple layers. Unit tests verify pure rules; service tests verify the call order of repositories, quotas, and providers; HTTP integration tests verify OSB API responses.
 
-Ví dụ unit test cho validator:
+Example unit tests for the validator:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -615,53 +615,52 @@ class ProvisionParameterValidatorTest {
 }
 ~~~
 
-Các test này minh họa ba trường hợp cơ bản. Một bộ test đầy đủ nên có thêm:
+These tests illustrate three basic cases. A comprehensive test suite should also include:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Thiếu databaseName | Validation thất bại trước provider |
-| databaseName sai pattern hoặc quá dài | Từ chối request |
-| storageGb là chuỗi "100" | Từ chối vì sai kiểu |
-| storageGb nhỏ hơn min hoặc lớn hơn max | Từ chối theo policy của plan |
-| region không được plan cho phép | Từ chối request |
-| backupEnabled là chuỗi "true" | Từ chối vì sai kiểu boolean |
-| backupEnabled=true nhưng thiếu retention | Từ chối request |
-| Có key ngoài allowlist | Từ chối request và không chuyển key xuống provider |
-| Caller gửi organization_guid không thuộc quyền | Từ chối authorization |
-| Quota đã hết | Từ chối trước side effect |
-| Instance đang DELETING nhưng nhận update | Từ chối theo state machine |
-| Provider bị timeout sau validation | Trả lỗi provider phù hợp, không gắn nhãn validation |
-| Request retry cùng instance ID | Nhận diện operation cũ, không tạo tài nguyên trùng |
-| Response lỗi | Không chứa credential, stack trace hoặc nội dung nhạy cảm |
+| Missing databaseName | Validation fails before provider |
+| databaseName fails pattern or exceeds max length | Request rejected |
+| storageGb is string `"100"` | Rejected due to wrong type |
+| storageGb below min or above max | Rejected per plan policy |
+| region not allowed by plan | Request rejected |
+| backupEnabled is string `"true"` | Rejected due to wrong boolean type |
+| backupEnabled=true with missing retention | Request rejected |
+| Key outside allowlist present | Request rejected and key never forwarded to provider |
+| Caller sends unauthorized organization_guid | Authorization rejected |
+| Quota exhausted | Rejected before side effects |
+| Instance is DELETING when update arrives | Rejected per state machine |
+| Provider times out after validation | Return appropriate provider error; do not label as validation failure |
+| Retry request with same instance ID | Recognize existing operation; do not create duplicate resources |
+| Error response | Contains no credentials, stack traces, or sensitive content |
 
-Một integration test quan trọng là gửi trực tiếp request HTTP đến endpoint OSB với parameters sai, bỏ qua giao diện platform. Kiểm tra rằng broker trả response lỗi theo hợp đồng, không gọi provider và không ghi nhận operation thành công. Test này chứng minh validation nằm thật sự ở phía broker.
+One critical integration test is sending an HTTP request directly to the OSB endpoint with invalid parameters, bypassing the platform UI. Verify that the broker returns a contract-compliant error response, does not invoke the provider, and does not record a successful operation. This test proves validation genuinely lives on the broker side.
 
-## 13. Quy trình thực hành khi bổ sung một tham số mới
+## 13. Practical checklist when adding a new parameter
 
-Khi thêm tham số, ví dụ **backupRetentionDays**, không chỉ thêm field vào form platform. Cần cập nhật toàn bộ hợp đồng và đường xử lý:
+When adding a parameter, such as **backupRetentionDays**, do not simply add a field to a platform form. Update the entire contract and processing pipeline:
 
-1. Xác định tham số thuộc provision, update hay binding.
-2. Quy định kiểu JSON, bắt buộc/tùy chọn, default và miền giá trị.
-3. Cập nhật schema catalog để platform có thể hiển thị đúng biểu mẫu.
-4. Bổ sung validation ở broker, bao gồm quy tắc liên trường và plan.
-5. Bổ sung trường vào validated parameter model.
-6. Chỉ truyền giá trị đã xác thực tới provider adapter.
-7. Cập nhật xử lý update và lưu cấu hình thực tế nếu cần.
-8. Bổ sung unit test, service test và HTTP contract test.
-9. Kiểm tra log, audit và response lỗi không làm lộ dữ liệu.
-10. Xem xét tương thích ngược với platform và request đã phát hành trước đó.
+1. Determine whether the parameter belongs to provision, update, or binding.
+2. Specify JSON type, required/optional status, default, and value range.
+3. Update the catalog schema so platforms can render the right form.
+4. Add broker-side validation, including cross-field and plan rules.
+5. Add the field to the validated parameter model.
+6. Pass only validated values to the provider adapter.
+7. Update update handling and persist actual configuration if needed.
+8. Add unit tests, service tests, and HTTP contract tests.
+9. Verify logs, audits, and error responses do not leak data.
+10. Review backward compatibility with platforms and previously issued requests.
 
-Nếu tham số mới làm thay đổi ý nghĩa của plan, hãy cân nhắc version hóa schema hoặc tạo plan mới. Không thay đổi âm thầm một tham số hiện có từ optional thành required nếu platform và automation cũ chưa được cập nhật.
+If a new parameter alters the semantics of a plan, consider versioning the schema or introducing a new plan. Do not silently change an existing optional parameter into a required one before platforms and older automation are updated.
 
-## Kết luận
+## Conclusion
 
-Platform có thể hỗ trợ người dùng nhập tham số đúng, nhưng broker là nơi quyết định request có được phép tạo hoặc thay đổi tài nguyên hay không. Hãy kiểm tra lại cấu trúc, allowlist, kiểu dữ liệu, miền giá trị, quy tắc liên trường, plan, quota, quyền và trạng thái trước mọi side effect. Trong Spring Cloud Open Service Broker, tách validator khỏi controller và provider, chuyển dữ liệu thô thành kiểu tham số đã xác thực, ánh xạ lỗi theo OSB API và kiểm thử trực tiếp endpoint broker. Cách làm này giúp service broker an toàn trước request sai hoặc bị giả mạo, giữ dữ liệu nhất quán và tránh tạo tài nguyên ngoài chính sách.
+The platform can help users enter valid parameters, but the broker decides whether a request is allowed to create or modify resources. Always revalidate structure, allowlists, data types, value ranges, cross-field rules, plans, quotas, permissions, and state before any side effect. In Spring Cloud Open Service Broker, separate validators from controllers and providers, convert raw inputs into validated parameter types, map errors per the OSB API, and test broker endpoints directly. This approach keeps the service broker resilient against invalid or forged requests, maintains data consistency, and prevents out-of-policy resource creation.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md) — cấu trúc request, parameters và schema trong catalog.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — các service interface, request model và cơ chế xử lý lỗi.
-- [Jakarta Bean Validation Specification](https://jakarta.ee/specifications/bean-validation/) — chuẩn validation cho object và constraint.
-- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) — allowlist, kiểu dữ liệu, miền giá trị và validation phía server.
-- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/) — phân quyền theo đối tượng, kiểm soát đầu vào và giới hạn tài nguyên API.
-
+- [Open Service Broker API Specification](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md) — request structure, parameters, and catalog schemas.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — service interfaces, request models, and error handling mechanisms.
+- [Jakarta Bean Validation Specification](https://jakarta.ee/specifications/bean-validation/) — validation standard for objects and constraints.
+- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) — allowlists, data types, value ranges, and server-side validation.
+- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/) — object-level authorization, input controls, and API resource limits.

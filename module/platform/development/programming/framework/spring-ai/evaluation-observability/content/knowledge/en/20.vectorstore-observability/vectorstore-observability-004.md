@@ -1,36 +1,36 @@
-# Thu thập top-k, ngưỡng tương đồng và bộ lọc theo khả năng hỗ trợ
+# Capturing Top-K, Similarity Thresholds, and Filters by Support Level
 
-> **Chương:** Quan sát VectorStore  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** VectorStore Observability  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance, fact checking, and RAG or tool-calling testing; while measuring metrics, traces, cost, and latency to detect root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của ba tham số truy xuất trong `SearchRequest`: `topK`, `similarityThreshold` và `filterExpression`.
-2. Thu thập **giá trị được yêu cầu**, **giá trị thực sự được áp dụng (nếu kiểm chứng được)** và **kết quả thực trả** của một lượt truy vấn VectorStore.
-3. Phân biệt dữ liệu Spring AI Observation cung cấp với instrumentation ứng dụng phải tự bổ sung, nhất là khi backend không hỗ trợ hoặc không xuất một thuộc tính.
-4. Thiết kế nhãn metrics an toàn, đưa nội dung query/filter vào trace/evidence có kiểm soát thay vì vô tình lộ PII hoặc làm tăng cardinality.
-5. Đánh giá ảnh hưởng của top-k, threshold và filter tới Recall@K, Precision@K, zero-result, latency, chi phí và chất lượng RAG.
-6. Triển khai dịch vụ Java dùng `VectorStore`, `SearchRequest` và Micrometer; kiểm thử bằng stub trên một dataset có nhãn và so sánh phiên bản pipeline.
+1. Explain the meaning of the three retrieval parameters in `SearchRequest`: `topK`, `similarityThreshold`, and `filterExpression`.
+2. Capture the **requested values**, **effectively applied values (where verifiable)**, and **actual returned results** of a VectorStore query.
+3. Distinguish data provided by Spring AI Observation from instrumentation the application must add itself, especially when a backend does not support or export an attribute.
+4. Design safe metric labels and place query/filter contents into controlled traces/evidence instead of accidentally leaking PII or inflating cardinality.
+5. Evaluate the impact of top-k, threshold, and filters on Recall@K, Precision@K, zero-results, latency, cost, and RAG quality.
+6. Implement a Java service using `VectorStore`, `SearchRequest`, and Micrometer; unit test with stubs over a labeled dataset and compare pipeline versions.
 
-## 1. Vấn đề: biết thao tác `query` chạy thành công vẫn chưa đủ
+## 1. Problem: Knowing `query` Succeeded Is Not Enough
 
-Một ứng dụng trợ lý chính sách trả lời câu hỏi "Hoàn tiền trong bao lâu?" bằng RAG. Trace cho biết lời gọi VectorStore hoàn tất trong 48 ms. Tuy nhiên, lần chạy A tìm được chính sách hoàn tiền hiện hành; lần chạy B trả về tài liệu hướng dẫn đổi hàng, khiến mô hình trả lời sai.
+A policy assistant application answers "How long does a refund take?" using RAG. The trace shows the VectorStore call completed in 48 ms. However, run A retrieved the current refund policy, while run B returned an exchange guide, causing the model to answer wrong.
 
-Muốn giải thích sự khác biệt, nhóm phát triển cần biết **cấu hình truy xuất** ở cả hai lần chạy:
+To explain the difference, the engineering team needs the **retrieval configuration** from both runs:
 
-- `topK` yêu cầu bao nhiêu tài liệu?
-- `similarityThreshold` đã đặt bằng bao nhiêu?
-- `filterExpression` có lọc theo tenant, loại tài liệu và phiên bản hiệu lực không?
-- VectorStore nào, index/embedding model/version nào được dùng?
-- Backend có thực sự hỗ trợ và áp dụng các điều kiện này theo hợp đồng không?
-- Truy vấn trả bao nhiêu tài liệu; chúng có đúng tài liệu liên quan không?
-- Sau rerank và cắt context, model thực sự nhận những tài liệu nào?
+- How many documents did `topK` request?
+- What was `similarityThreshold` set to?
+- Did `filterExpression` filter by tenant, document type, and active version?
+- Which VectorStore, index, embedding model, and version were used?
+- Does the backend actually support and enforce those conditions per contract?
+- How many documents did the query return, and were they the right relevant ones?
+- After reranking and context truncation, which documents did the model actually receive?
 
-Ba tham số `topK`, `similarityThreshold` và `filterExpression` là **ý định truy xuất** của ứng dụng. Observation giúp ghi lại một phần ý định ấy và hoạt động kỹ thuật. Nhưng để kết luận **điều gì đã xảy ra**, cần cả kết quả thực tế, cấu hình backend và evidence của pipeline.
+The three parameters `topK`, `similarityThreshold`, and `filterExpression` express the application's **retrieval intent**. Observations help record part of that intent and technical execution. Yet concluding **what actually happened** requires actual results, backend configuration, and pipeline evidence.
 
-### 1.1. Luồng dữ liệu cần quan sát
+### 1.1. Data Flow to Observe
 
 ```mermaid
 flowchart TD
@@ -53,127 +53,127 @@ flowchart TD
     I --> N
 ```
 
-**Không được đánh đồng `SearchRequest.topK = 5` với "model đã nhìn thấy năm tài liệu".** VectorStore có thể trả dưới năm kết quả; reranker có thể chọn ba; prompt có thể chỉ đủ chỗ cho hai.
+**Never equate `SearchRequest.topK = 5` with "the model saw five documents".** VectorStore may return fewer than five results; a reranker may pick three; the prompt may only have room for two.
 
-## 2. Hiểu đúng ba tham số tìm kiếm
+## 2. Understanding the Three Search Parameters
 
-### 2.1. `topK`: giới hạn số kết quả yêu cầu
+### 2.1. `topK`: Limiting Requested Result Count
 
-`topK` là số document gần nhất mà ứng dụng muốn nhận từ vector search. Ví dụ:
+`topK` is the number of nearest documents the application wants back from vector search. For example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Chính sách hoàn tiền hiện hành")
+        .query("Current refund policy")
         .topK(5)
         .build();
 
 List<Document> documents = vectorStore.similaritySearch(request);
 ```
 
-Giả sử implementation thực hiện đúng giới hạn, số document trả về có thể từ 0 đến 5. Nó **không được bảo đảm luôn bằng 5** vì số nguồn được phép ít, ngưỡng lọc loại bớt, chỉ mục chưa đồng bộ, hoặc truy vấn không có kết quả.
+Assuming the implementation honors the limit, the returned document count can range from 0 to 5. It is **not guaranteed to always equal 5** because authorized sources may be scarce, thresholds may filter items out, indexes may still be syncing, or the query may match nothing.
 
-Nếu một implementation trả nhiều hơn `topK` hoặc không hiểu tham số, hãy kiểm tra API/contract đúng phiên bản, instrumentation và kết quả thực tế; không âm thầm cắt kết quả rồi giả vờ rằng backend đã thực thi đúng.
+If an implementation returns more than `topK` or ignores the parameter, check the exact version's API/contract, instrumentation, and actual output; never silently truncate results and pretend the backend enforced it.
 
-| Giá trị | Lợi ích có thể có | Cái giá/rủi ro |
+| Value | Potential Benefit | Cost/Risk |
 |---|---|---|
-| `topK = 1` | Ít context, nhanh hơn ở một số backend | Bỏ lỡ bằng chứng bổ sung |
-| `topK = 3` | Tập nguồn tương đối gọn | Có thể thiếu tài liệu thứ tư quan trọng |
-| `topK = 5` | Cân bằng độ phủ và chi phí trong một số bộ dữ liệu | Tăng context/rerank workload |
-| `topK = 20` | Nhiều cơ hội tìm thấy nguồn hiếm | Có thể tăng latency, token, nhiễu và nguy cơ lộ dữ liệu ngoài ý định nếu filter sai |
+| `topK = 1` | Less context, faster on some backends | Misses supporting evidence |
+| `topK = 3` | Relatively compact source set | May miss a crucial fourth document |
+| `topK = 5` | Balances coverage and cost in some datasets | Increases context/rerank workload |
+| `topK = 20` | Higher chance of surfacing rare sources | May raise latency, tokens, noise, and unintended exposure risk if filters fail |
 
-Những đánh đổi trên **không có xu hướng đơn điệu cho mọi hệ thống**. Backend có thể tối ưu top-k bằng thuật toán khác nhau; tăng K có thể cải thiện Recall@K mà vẫn làm giảm tính tập trung của prompt. Cần đo bằng dataset, không chọn K chỉ từ một ví dụ.
+These trade-offs are **not monotonic across all systems**. Backends optimize top-k with different algorithms; raising K may improve Recall@K while diluting prompt focus. Measure on a dataset rather than picking K from a single example.
 
-### 2.2. `similarityThreshold`: ngưỡng chấp nhận kết quả
+### 2.2. `similarityThreshold`: Result Acceptance Threshold
 
-`similarityThreshold` mô tả ngưỡng tối thiểu để một kết quả được coi là đủ tương đồng theo **ngữ nghĩa score/metric và cách xử lý của implementation**.
+`similarityThreshold` describes the minimum threshold for a result to be considered similar enough under the **score/metric semantics and handling of the implementation**.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Thời hạn hoàn tiền")
+        .query("Refund window")
         .topK(5)
         .similarityThreshold(0.75)
         .build();
 ```
 
-Ví dụ với điểm tương đồng đã chuẩn hóa theo quy ước **điểm càng cao càng tốt**:
+Example using normalized similarity scores following the **higher score is better** convention:
 
-| Document | Score giả định | Ngưỡng 0.70 | Ngưỡng 0.85 |
+| Document | Hypothetical Score | Threshold 0.70 | Threshold 0.85 |
 |---|---:|---|---|
-| `refund-policy-v3` | 0.93 | Giữ | Giữ |
-| `refund-faq-v2` | 0.81 | Giữ | Loại |
-| `returns-policy` | 0.76 | Giữ | Loại |
-| `shipping-guide` | 0.61 | Loại | Loại |
+| `refund-policy-v3` | 0.93 | Keep | Keep |
+| `refund-faq-v2` | 0.81 | Keep | Drop |
+| `returns-policy` | 0.76 | Keep | Drop |
+| `shipping-guide` | 0.61 | Drop | Drop |
 
-Các score này là **fixture minh họa**, không phải giá trị do PGvector, Qdrant hay Spring AI đo thực tế. Khoảng giá trị và nghĩa của similarity score có thể khác giữa backend/cách tính và cách Spring AI adapter chuyển đổi. Không lấy `0.85` của cosine similarity làm một chuẩn có thể áp cho mọi backend hoặc embedding model.
+These scores are **illustrative fixtures**, not real measurements from PGvector, Qdrant, or Spring AI. Score ranges and meanings vary across backends, distance metrics, and Spring AI adapter conversions. Never treat `0.85` cosine similarity as a universal constant across all backends or embedding models.
 
-**Quan trọng:** Một số vector store áp ngưỡng ngay trong truy vấn backend; số khác có thể lọc kết quả ở tầng client/adapter, hoặc không hỗ trợ chính xác một chức năng ở phiên bản nhất định. Điều đó ảnh hưởng số lượng kết quả, thứ hạng, latency và thời điểm đo. Cần đọc tài liệu đúng phiên bản và thử nghiệm thực tế để xác minh.
+**Important:** Some vector stores apply thresholds directly in backend queries; others filter results at the client/adapter layer, or lack exact support in certain versions. That affects result counts, rankings, latency, and measurement boundaries. Check version-specific documentation and test empirically to verify.
 
-### 2.3. `filterExpression`: giới hạn tập tài liệu đủ điều kiện
+### 2.3. `filterExpression`: Restricting Eligible Documents
 
-Filter dùng điều kiện metadata hoặc cấu trúc tương đương để chọn **những tài liệu được phép và thích hợp** với truy vấn.
+Filters use metadata conditions or equivalent structures to select **documents that are authorized and relevant** to the query.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Hoàn tiền mất bao lâu?")
+        .query("How long does a refund take?")
         .topK(5)
         .similarityThreshold(0.75)
         .filterExpression("tenant == 'demo' && docType == 'POLICY'")
         .build();
 ```
 
-`tenant = demo` ở đây chỉ là fixture trong lab. Trong production, tenant phải đến từ **security context đã được xác thực**. Không dùng `tenant` do người dùng gõ hoặc mô hình tự suy ra để quyết định phân quyền.
+`tenant = demo` here is only a lab fixture. In production, the tenant must come from an **authenticated security context**. Never use a user-typed `tenant` or one inferred by a model to make authorization decisions.
 
-Filter có thể chọn theo:
+Filters can select by:
 
-- Tenant hoặc phạm vi người dùng được phép truy cập.
-- Loại tài liệu (`docType = POLICY`, `FAQ`, `ORDER_GUIDE`).
-- Khu vực/ngôn ngữ (`locale = vi-VN`).
-- Phiên bản hoặc khoảng thời gian hiệu lực, nếu dữ liệu và backend hỗ trợ ngữ nghĩa ấy.
-- Nguồn hoặc trạng thái xuất bản (`published = true`).
+- Tenant or user access scope.
+- Document type (`docType = POLICY`, `FAQ`, `ORDER_GUIDE`).
+- Region/language (`locale = vi-VN`).
+- Version or validity time window, if the data and backend support those semantics.
+- Source or publication state (`published = true`).
 
-Một filter ghi trong trace chưa chứng minh backend đã **enforce** nó. Quan trọng là xác minh mọi document được trả đều nằm trong phạm vi, đồng thời ranh giới ủy quyền ở service/backend ngăn được truy vấn vượt quyền.
+A filter recorded in a trace does not prove the backend **enforced** it. It is critical to verify every returned document belongs to the authorized scope while service/backend authorization boundaries block over-privileged queries.
 
-### 2.4. Ba tham số tác động lẫn nhau
+### 2.4. How the Three Parameters Interact
 
-Giả sử bộ dữ liệu có 1.000 chunks:
+Suppose a dataset has 1,000 chunks:
 
-1. **Filter** loại các tài liệu tenant khác, chỉ còn 80 chunks hợp lệ.
-2. **Similarity search** xếp hạng các ứng viên theo vector.
-3. **Threshold** có thể loại các tài liệu dưới ngưỡng.
-4. **topK** giới hạn số kết quả trả.
+1. **Filter** removes other tenants' documents, leaving 80 valid chunks.
+2. **Similarity search** ranks candidates by vector similarity.
+3. **Threshold** drops documents below the cutoff.
+4. **topK** caps the returned result count.
 
-Thứ tự thực tế có thể khác: backend có thể lọc trước approximate nearest-neighbor search, lọc sau khi lấy candidates hoặc kết hợp pushdown. Hai chiến lược không nhất thiết cho cùng tập kết quả khi không tăng candidate pool, nhất là với bộ lọc rất chọn lọc.
+Actual execution order may differ: backends may pre-filter before approximate nearest-neighbor search, post-filter after candidate retrieval, or use pushdown combinations. Two strategies need not produce the same result set without increasing the candidate pool, especially under highly selective filters.
 
-**Đừng giả định thứ tự trên là kế hoạch thực thi của mọi backend.** Đây chỉ là mô hình tư duy để hiểu tương tác. Nếu cần xác nhận, kiểm tra tài liệu của store, execution plan hoặc phép đo trên fixture đã biết.
+**Do not assume the sequence above is every backend's execution plan.** It is only a mental model for understanding interactions. When confirmation is needed, inspect store docs, execution plans, or measurements on known fixtures.
 
-## 3. "Thu thập theo khả năng hỗ trợ" thực sự có nghĩa gì?
+## 3. What Does "Capturing by Support Level" Actually Mean?
 
-Trong một hệ thống đa backend, hai khái niệm khác nhau cần được ghi riêng:
+In a multi-backend system, two separate concepts must be recorded independently:
 
-- **Khả năng backend:** store hỗ trợ tham số nào và thực thi nó theo cách nào?
-- **Khả năng telemetry:** observation/tracer có xuất tham số đã yêu cầu hay không?
+- **Backend capability:** which parameters does the store support, and how does it execute them?
+- **Telemetry capability:** does the observation/tracer export the requested parameters?
 
-Một VectorStore có thể **thực thi filter đúng** nhưng không xuất chuỗi filter vào trace vì bảo vệ dữ liệu. Ngược lại, ứng dụng có thể ghi `requested.filter = ...` trong trace trong khi backend chưa chắc đã áp dụng điều kiện. Vì thế không dùng sự **có mặt của attribute** để thay kiểm thử chức năng.
+A VectorStore may **correctly enforce a filter** yet omit the filter string from traces for data protection. Conversely, the application may log `requested.filter = ...` in a trace when the backend might not have applied it. Therefore, never use **attribute presence** as a substitute for functional testing.
 
-### 3.1. Capability matrix theo backend/phiên bản
+### 3.1. Capability Matrix by Backend/Version
 
-Nên duy trì bảng xác nhận năng lực được đo từ **implementation và version đang triển khai**, không sao chép một bảng tổng quát rồi coi là sự thật vĩnh viễn.
+Maintain a capability matrix measured from the **deployed implementation and version**, rather than copying a generic chart and treating it as eternal truth.
 
-| Năng lực cần xác minh | Câu hỏi thử nghiệm | Kết quả nên ghi |
+| Capability to Verify | Test Question | What to Record |
 |---|---|---|
-| `topK` | Với K=3/5, số trả có vượt K không? | `SUPPORTED` / `UNSUPPORTED` / `UNKNOWN`, bằng chứng |
-| `similarityThreshold` | Thay ngưỡng có thay tập kết quả như hợp đồng? | Trạng thái, điểm/rank của fixture, version |
-| Metadata filter | Filter theo tenant/loại nguồn có chặn tài liệu ngoài scope? | Test isolation và lọc đúng |
-| Filter expression grammar | Hỗ trợ `==`, `&&`, `in`, nested conditions ra sao? | Đánh dấu theo capability cụ thể |
-| Filter pushdown | Filter ở backend hay hậu xử lý? | `BACKEND` / `CLIENT` / `UNKNOWN` |
-| Reported similarity score | Điểm có tồn tại và so sánh được không? | Score semantics, normalization và missing state |
-| Telemetry `topK` | Trace có attribute top-k không? | `EXPORTED` / `REDACTED` / `NOT_SUPPORTED` |
-| Telemetry threshold | Trace có similarity threshold không? | Tương tự, kèm collector version |
-| Telemetry filter | Có chủ động ẩn nội dung filter không? | Privacy mode và audit evidence |
+| `topK` | For K=3/5, does returned count stay ≤ K? | `SUPPORTED` / `UNSUPPORTED` / `UNKNOWN`, evidence |
+| `similarityThreshold` | Does changing threshold alter results per contract? | Status, fixture scores/ranks, version |
+| Metadata filter | Does tenant/source-type filtering block out-of-scope docs? | Isolation tests and accurate filtering |
+| Filter expression grammar | How are `==`, `&&`, `in`, nested conditions supported? | Flag per specific capability |
+| Filter pushdown | Filtered at backend or post-processed? | `BACKEND` / `CLIENT` / `UNKNOWN` |
+| Reported similarity score | Are scores present and comparable? | Score semantics, normalization, and missing state |
+| Telemetry `topK` | Does the trace include the top-k attribute? | `EXPORTED` / `REDACTED` / `NOT_SUPPORTED` |
+| Telemetry threshold | Does the trace include similarity threshold? | Same, plus collector version |
+| Telemetry filter | Are filter contents actively masked? | Privacy mode and audit evidence |
 
-`SUPPORTED` nghĩa là **đã kiểm chứng trên một version/điều kiện**, không ngụ ý vĩnh viễn. `UNKNOWN` phù hợp khi chưa có bằng chứng, không phải mặc định PASS.
+`SUPPORTED` means **verified under a specific version/condition**, not forever. `UNKNOWN` is appropriate when evidence is lacking—never default to PASS.
 
-### 3.2. Ví dụ bản ghi capability
+### 3.2. Example Capability Record
 
 ```yaml
 capabilityManifestVersion: vector-query-capabilities-v2
@@ -199,57 +199,57 @@ capabilities:
     reason: PRIVACY_POLICY
 ```
 
-Các giá trị là **ví dụ**, không phải kết quả test thực của PGvector. Chỉ ghi `enforcement: BACKEND` sau khi có tài liệu/trace/test xác minh. Nếu không rõ, đặt `UNKNOWN`. Manifest thuộc ứng dụng, không phải schema mặc định của Spring AI.
+These values are **examples**, not actual PGvector test results. Record `enforcement: BACKEND` only after documentation/traces/tests confirm it. When unclear, set `UNKNOWN`. The manifest belongs to the application, not a default Spring AI schema.
 
-## 4. Các attribute liên quan trong Spring AI VectorStore Observation
+## 4. Relevant Attributes in Spring AI VectorStore Observations
 
-Spring AI mô tả observation cho thao tác VectorStore dưới tên:
+Spring AI describes observations for VectorStore operations under the name:
 
 ```text
 db.vector.client.operation
 ```
 
-Các key chung:
+Common keys:
 
-| Attribute | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 |---|---|---|
-| `db.operation.name` | Thao tác được gọi | `query` |
-| `db.system` | Họ backend | `pg_vector` |
-| `spring.ai.kind` | Phân loại thành phần | `vector_store` |
-| `db.collection.name` | Tên tập dữ liệu/index nếu có | `policy_chunks_v3` |
-| `db.namespace` | Namespace nếu được hỗ trợ | `support` |
+| `db.operation.name` | Invoked operation | `query` |
+| `db.system` | Backend family | `pg_vector` |
+| `spring.ai.kind` | Component category | `vector_store` |
+| `db.collection.name` | Dataset/index name if present | `policy_chunks_v3` |
+| `db.namespace` | Namespace if supported | `support` |
 
-Những trường truy vấn được tài liệu Spring AI mô tả ở nhóm thuộc tính **high-cardinality** có thể bao gồm:
+Query fields documented by Spring AI under **high-cardinality** attributes may include:
 
-| Attribute | Giá trị/ý nghĩa | Lưu ý |
+| Attribute | Value/Meaning | Notes |
 |---|---|---|
-| `db.vector.query.top_k` | Số kết quả yêu cầu | Không phải số document đã trả |
-| `db.vector.query.similarity_threshold` | Ngưỡng được yêu cầu | Không tự chứng minh backend enforce |
-| `db.vector.query.filter` | Biểu thức lọc của truy vấn | Có thể chứa tenant ID, giá trị nghiệp vụ, PII |
-| `db.vector.query.content` | Nội dung truy vấn | Rủi ro lộ dữ liệu người dùng |
-| `db.vector.query.response.documents` | Nội dung document trả về nếu bật ghi | Có thể rất dài và nhạy cảm |
+| `db.vector.query.top_k` | Requested result count | Not actual returned document count |
+| `db.vector.query.similarity_threshold` | Requested threshold | Does not prove backend enforcement |
+| `db.vector.query.filter` | Query filter expression | May contain tenant IDs, business values, PII |
+| `db.vector.query.content` | Query text content | Risk of exposing user data |
+| `db.vector.query.response.documents` | Returned document contents if logging enabled | Can be very long and sensitive |
 
-Tùy **phiên bản Spring AI, backend, việc bật observability, sampling và chính sách exporter**, một số attribute có thể không xuất hiện. Mục tiêu là đọc đúng các trường **nếu được cung cấp**, không kỳ vọng mọi store xuất y hệt.
+Depending on **Spring AI version, backend, observability toggles, sampling, and exporter policies**, some attributes may not appear. The goal is to read fields accurately **when provided**, rather than expecting every store to emit identical sets.
 
-### 4.1. Low-cardinality metric tag khác high-cardinality trace attribute
+### 4.1. Low-Cardinality Metric Tags vs. High-Cardinality Trace Attributes
 
-Một số tổ hợp an toàn hơn để nhóm metrics:
+Some combinations are safer for grouping metrics:
 
-| Tag | Ví dụ tập hữu hạn | Ghi chú |
+| Tag | Finite Set Example | Notes |
 |---|---|---|
-| `db.operation.name` | `add, query, delete, upsert` | Observation của Spring AI |
-| `db.system` | `pg_vector, qdrant, redis` | Kiểm giá trị backend thực |
-| `app.store.role` | `policy-search, order-search` | Do ứng dụng định nghĩa và kiểm soát |
-| `app.filter.profile` | `public-policy, tenant-policy` | Nhãn chính sách, **không** phải raw filter |
-| `app.retrieval.config.version` | `retrieval-v5, retrieval-v6` | Chỉ tag nếu số phiên bản trong cửa sổ đo nhỏ |
+| `db.operation.name` | `add, query, delete, upsert` | Spring AI observation |
+| `db.system` | `pg_vector, qdrant, redis` | Verify actual backend value |
+| `app.store.role` | `policy-search, order-search` | Application-defined and governed |
+| `app.filter.profile` | `public-policy, tenant-policy` | Policy label, **not** raw filter |
+| `app.retrieval.config.version` | `retrieval-v5, retrieval-v6` | Tag only if version count in the window is small |
 
-Ngược lại, không chuyển `db.vector.query.content`, toàn bộ `db.vector.query.filter` hoặc ID người dùng/tenant thành metric labels. Đưa chúng vào Prometheus có thể gây **cardinality explosion** và tạo rủi ro bảo mật.
+Conversely, never turn `db.vector.query.content`, full `db.vector.query.filter`, or user/tenant IDs into metric labels. Sending them to Prometheus can trigger a **cardinality explosion** and create security risks.
 
-Ngay cả `topK` hoặc threshold — trông có vẻ chỉ là số — cũng có thể có nhiều giá trị nếu API cho phép truyền tự do. Muốn tổng hợp metrics theo dải, có thể dùng **bucket hữu hạn** như `k_bucket = "1-3"/"4-8"/"9+"`, hoặc theo `retrievalConfigVersion`; không tự động tag mọi giá trị thập phân.
+Even `topK` or threshold — though seemingly just numbers — can take many values if APIs allow arbitrary inputs. To aggregate metrics by ranges, use **finite buckets** such as `k_bucket = "1-3"/"4-8"/"9+"` or group by `retrievalConfigVersion`; never tag every decimal value automatically.
 
-### 4.2. Tắt ghi tài liệu trả về trừ khi được phép
+### 4.2. Keep Returned-Document Logging Off Unless Authorized
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ```yaml
 spring:
@@ -259,23 +259,23 @@ spring:
         log-query-response: false
 ```
 
-Trong tài liệu Spring AI, `spring.ai.vectorstore.observations.log-query-response` có giá trị mặc định `false`. **Không tự bật thành true** chỉ để có dữ liệu chấm, vì nó có thể đưa nội dung tài liệu đầy đủ vào trace/log. Nếu cần evidence cho evaluation, lưu một snapshot được giảm thiểu và có ACL/retention riêng, liên kết bằng `runId` hoặc `traceId`.
+In Spring AI documentation, `spring.ai.vectorstore.observations.log-query-response` defaults to `false`. **Do not switch it to `true`** just to grab grading data, as it can dump full document contents into traces/logs. If evaluation needs evidence, store a minimized snapshot with separate ACLs and retention, linked by `runId` or `traceId`.
 
-Không coi thuộc tính này là "công tắc bảo mật toàn bộ telemetry"; cần rà soát cả các thuộc tính query/filter, custom logging, tracing exporter và cấu hình hệ lưu.
+Do not treat this property as an "all-telemetry security switch"; also audit query/filter attributes, custom logging, tracing exporters, and storage config.
 
-### 4.3. Ba mức biết điều gì đã xảy ra
+### 4.3. Three Levels of Knowing What Happened
 
-| Mức | Dữ liệu | Có thể kết luận |
+| Level | Data | What Can Be Concluded |
 |---|---|---|
-| **Requested** | `SearchRequest.topK`, threshold, filter profile | Ứng dụng muốn backend xử lý như thế nào |
-| **Observed** | Operation span, latency, lỗi, returned count, result IDs | Lời gọi đã trả ra sao trong runtime |
-| **Verified effective** | Capability test, backend query plan/contract, filter isolation assertion | Điều kiện thực sự được áp dụng đúng như cam kết trong điều kiện đã test |
+| **Requested** | `SearchRequest.topK`, threshold, filter profile | How the application asked the backend to process the query |
+| **Observed** | Operation span, latency, errors, returned count, result IDs | What the call returned at runtime |
+| **Verified effective** | Capability tests, backend query plans/contracts, filter isolation assertions | Conditions were actually enforced as promised under tested conditions |
 
-Một hệ thống nên có cả ba mức khi cần kiểm toán, đặc biệt đối với filter tenant. Nếu không thể đo "effective", báo `UNKNOWN` chứ không chuyển `requested` thành `verified`.
+A system should maintain all three levels when auditing is required, especially for tenant filters. If "effective" cannot be measured, report `UNKNOWN` rather than promoting `requested` to `verified`.
 
-## 5. Thiết kế evidence của một truy vấn để so sánh A/B
+## 5. Designing Per-Query Evidence for A/B Comparisons
 
-Một bản ghi retrieval nên liên kết dữ liệu đã yêu cầu, những tài liệu trả về và cấu hình phiên bản:
+A retrieval record should link requested parameters, returned documents, and versioned configuration:
 
 ```json
 {
@@ -311,17 +311,17 @@ Một bản ghi retrieval nên liên kết dữ liệu đã yêu cầu, những 
 }
 ```
 
-Đây là **schema do ứng dụng tự thiết kế**. `filterProfile` là tên chính sách nội bộ ổn định; nếu cần phục dựng chính xác filter cho một lần chạy, lưu bản thể hiện đã kiểm soát (hoặc snapshot policy/AST) trong **kho evidence có phân quyền**, không để plain text trong metrics.
+This is an **application-designed schema**. `filterProfile` is a stable internal policy name; if exact filter reconstruction is needed for a run, save the controlled expression (or policy/AST snapshot) in an **authorized evidence store**, not as plaintext in metrics.
 
-### 5.1. Khi cần lưu filter, lưu như thế nào?
+### 5.1. How Should Filters Be Stored When Needed?
 
-Với một bộ lọc tenant:
+For a tenant filter:
 
 ```text
 tenant == 'tenant-0732' && status == 'PUBLISHED'
 ```
 
-Việc lưu nguyên văn vào metric tag có thể làm lộ định danh và tạo hàng nghìn time series. Một phương án tốt hơn:
+Putting this verbatim into a metric tag leaks identifiers and spawns thousands of time series. A better approach:
 
 ```json
 {
@@ -333,22 +333,22 @@ Việc lưu nguyên văn vào metric tag có thể làm lộ định danh và t�
 }
 ```
 
-`filterEvidenceRef` phải trỏ tới artifact **đã được lưu thực sự**, có version/digest/ACL; không tự coi một đường dẫn tự tạo là bằng chứng. `VERIFIED_BY_POLICY_TEST` chỉ nên gắn khi có kết quả test xác minh scope trong điều kiện đã kiểm tra, không chỉ dựa vào tên policy.
+`filterEvidenceRef` must point to an **actually persisted artifact** with version/digest/ACL; do not treat a made-up URI as evidence. `VERIFIED_BY_POLICY_TEST` should only be attached when test results verify scope under tested conditions, not based solely on policy name.
 
-### 5.2. Thiếu telemetry khác thiếu dữ liệu cần đánh giá
+### 5.2. Missing Telemetry vs. Missing Evaluation Data
 
-- `db.vector.query.filter` **không xuất trong trace** vì redaction, nhưng ứng dụng có policy snapshot và các nguồn đã capture đầy đủ: evaluator vẫn có thể chấm.
-- Dataset cần xác minh isolation nhưng **không có event/nguồn nào** để biết filter thực tế được áp dụng: đánh giá isolation nên báo `ERROR` (thiếu bằng chứng), không tự xem PASS.
-- Filter có bằng chứng thực thi, result chứa tài liệu tenant khác: `FAIL` về quyền/filter correctness, dù operation query trả success.
-- Case không yêu cầu filter theo policy và không có điều kiện hạn chế nguồn: tiêu chí filter riêng có thể `NOT_APPLICABLE` nếu policy cho phép.
+- `db.vector.query.filter` is **absent from traces** due to redaction, yet the app holds a policy snapshot and full source capture: evaluators can still grade.
+- A dataset requires isolation verification, but **no event/source** shows which filter was actually applied: isolation evaluation should report `ERROR` (missing evidence), not auto-PASS.
+- Filter enforcement evidence exists, yet results contain another tenant's document: `FAIL` on authorization/filter correctness, even if the query operation returned success.
+- A case requires no filter per policy and has no source restrictions: the filter-specific criterion may be `NOT_APPLICABLE` if policy permits.
 
-Điều kiện **N/A**, **FAIL** và **ERROR** phải được quy định rõ để không che mất lỗi capture hoặc sự cố backend.
+Criteria for **N/A**, **FAIL**, and **ERROR** must be explicitly defined so capture failures or backend incidents are never masked.
 
-## 6. Ví dụ Java 17+: thu thập tham số tìm kiếm an toàn
+## 6. Java 17+ Example: Safely Capturing Search Parameters
 
-Ví dụ dùng `VectorStore` và Micrometer, đặt một observation workflow **riêng** quanh `similaritySearch`. Spring AI có observation ở tầng VectorStore; không tự tạo timer thứ hai cùng tên `db.vector.client.operation`.
+This example uses `VectorStore` and Micrometer, placing a **separate** workflow observation around `similaritySearch`. Spring AI already instruments the VectorStore layer; do not create a second timer named `db.vector.client.operation`.
 
-### 6.1. Kiểu cấu hình đầu vào và kết quả
+### 6.1. Input Configuration and Result Types
 
 ```java
 import java.util.List;
@@ -360,8 +360,8 @@ import org.springframework.ai.document.Document;
 public final class RetrievalContracts {
     private RetrievalContracts() {}
 
-    // filterExpression là biểu thức ĐÃ được policy xây dựng đáng tin.
-    // filterProfile là nhãn từ danh mục hữu hạn để dùng cho metrics.
+    // filterExpression is an expression ALREADY safely built by policy.
+    // filterProfile is a label from a finite catalog for metrics.
     public record RetrievalConfig(
             int topK,
             double similarityThreshold,
@@ -374,31 +374,31 @@ public final class RetrievalContracts {
 
         public RetrievalConfig {
             if (topK < 1 || topK > 100) {
-                throw new IllegalArgumentException("topK ngoài giới hạn lab");
+                throw new IllegalArgumentException("topK outside lab limits");
             }
             if (!Double.isFinite(similarityThreshold)
                     || similarityThreshold < 0
                     || similarityThreshold > 1) {
                 throw new IllegalArgumentException(
-                        "similarityThreshold phải trong [0,1]");
+                        "similarityThreshold must be in [0,1]");
             }
             if (!ALLOWED_PROFILES.contains(filterProfile)) {
                 throw new IllegalArgumentException(
-                        "filterProfile không thuộc danh mục quản trị");
+                        "filterProfile is not in the governed catalog");
             }
             Objects.requireNonNull(configVersion);
             if (configVersion.isBlank()) {
-                throw new IllegalArgumentException("Thiếu configVersion");
+                throw new IllegalArgumentException("Missing configVersion");
             }
             if (!"no-filter".equals(filterProfile)
                     && (filterExpression == null
                     || filterExpression.isBlank())) {
-                throw new IllegalArgumentException("Thiếu filter expression");
+                throw new IllegalArgumentException("Missing filter expression");
             }
             if ("no-filter".equals(filterProfile)
                     && filterExpression != null) {
                 throw new IllegalArgumentException(
-                        "no-filter không được chứa filter expression");
+                        "no-filter must not contain a filter expression");
             }
         }
     }
@@ -421,9 +421,9 @@ public final class RetrievalContracts {
 }
 ```
 
-Mức giới hạn `topK ≤ 100` chỉ là **guardrail của ví dụ**, không phải giới hạn chuẩn cho mọi VectorStore. Trong production phải lấy từ SLA, quota và thử nghiệm backend. Giá trị threshold hợp lệ ở đây dựa trên hợp đồng `SearchRequest` đang được minh họa; trước khi triển khai phải kiểm tra điểm/threshold được adapter sử dụng có tương thích miền [0,1] và mục đích nghiệp vụ không.
+The `topK ≤ 100` bound is solely an **example guardrail**, not a standard limit for all VectorStores. In production, derive limits from SLAs, quotas, and backend benchmarks. Valid threshold values here follow the illustrated `SearchRequest` contract; before deploying, verify whether your adapter's score/threshold semantics match `[0,1]` and your business goal.
 
-### 6.2. Dịch vụ gắn observation và metric số kết quả
+### 6.2. Service Attaching Observations and Result Count Metrics
 
 ```java
 import java.util.List;
@@ -461,8 +461,8 @@ public final class ObservableSearchService {
                 .topK(config.topK())
                 .similarityThreshold(config.similarityThreshold());
 
-        // Không tự ghép filter từ raw input của người dùng/model.
-        // Đây là filter đã được policy/auth service tạo và xác minh.
+        // Never concatenate filters from raw user/model input.
+        // This filter was generated and verified by the policy/auth service.
         if (config.filterExpression() != null) {
             builder.filterExpression(config.filterExpression());
         }
@@ -482,10 +482,10 @@ public final class ObservableSearchService {
         try {
             List<Document> documents = Objects.requireNonNull(
                     store.similaritySearch(request),
-                    "VectorStore không được trả null");
+                    "VectorStore must not return null");
 
             DistributionSummary.builder("app.rag.retrieval.returned.count")
-                    .description("Số document trả về sau VectorStore query")
+                    .description("Number of documents returned by VectorStore query")
                     .tag("app.filter.profile", config.filterProfile())
                     .register(meters)
                     .record(documents.size());
@@ -513,17 +513,17 @@ public final class ObservableSearchService {
 }
 ```
 
-**Lưu ý về mã:**
+**Code notes:**
 
-- `app.rag.retrieval` là observation do ứng dụng tự đặt, khác với `db.vector.client.operation` của Spring AI. Hai duration có thể **bao nhau**; không cộng chúng như những giai đoạn liên tiếp.
-- `app.query.requested.top_k` và `app.query.requested.similarity_threshold` là **high-cardinality attributes của observation cha** để phục vụ trace khi exporter cho phép, không có nghĩa chúng trở thành metric tags.
-- `app.filter.profile` lấy từ danh mục hữu hạn, không chứa raw tenant ID, filter hoặc query text.
-- `configVersion` được trả trong result để đưa vào evidence store; không cần biến mọi version string thành metric label.
-- Hàm trả danh sách documents nhưng **không tự lưu toàn bộ content vào span**; khi cần evidence phục vụ chấm, dùng kho lưu có phân quyền.
-- Mã không phát hiện backend có áp filter/threshold đúng hay không. Điều này phải được xác minh bằng capability tests và backend contract.
-- Đối với dịch vụ throughput cao, có thể đăng ký `DistributionSummary` và `Counter` từ constructor theo từng profile hữu hạn thay vì lookup mỗi request; ví dụ giữ mã ngắn gọn để tập trung vào ngữ nghĩa.
+- `app.rag.retrieval` is an application-defined observation, distinct from Spring AI's `db.vector.client.operation`. Both durations may **overlap**; do not sum them as consecutive stages.
+- `app.query.requested.top_k` and `app.query.requested.similarity_threshold` are **high-cardinality attributes on the parent observation** for tracing when exporter policies permit—they do not automatically become metric tags.
+- `app.filter.profile` comes from a finite catalog without raw tenant IDs, filters, or query text.
+- `configVersion` is returned in the result for storage in the evidence store; no need to turn every version string into a metric label.
+- The method returns the document list yet **does not automatically dump full content into spans**; when grading requires evidence, use an access-controlled store.
+- The code does not detect whether the backend actually applied filters/thresholds properly. That must be verified via capability tests and backend contracts.
+- For high-throughput services, pre-register `DistributionSummary` and `Counter` instances in the constructor per finite profile instead of looking them up on every request; the snippet keeps code concise to focus on semantics.
 
-### 6.3. Sử dụng với filter fixture an toàn trong lab
+### 6.3. Using with a Safe Lab Fixture Filter
 
 ```java
 var config = new RetrievalContracts.RetrievalConfig(
@@ -534,32 +534,32 @@ var config = new RetrievalContracts.RetrievalConfig(
         "retrieval-policy-v3");
 
 var result = service.search(
-        "Hoàn tiền được xử lý trong bao lâu?", config);
+        "How long does it take to process a refund?", config);
 
 System.out.println("Requested topK = " + result.requestedTopK());
 System.out.println("Returned count = " + result.returnedCount());
 ```
 
-Biến `service` trong ví dụ là instance `ObservableSearchService` được inject vào lớp gọi. Chuỗi filter `tenant == 'demo'` chỉ dành cho môi trường thử nghiệm có tài liệu giả; **không** dùng filter cố định này làm cơ chế phân quyền production. Với tenant thật, tạo expression từ security context ở lớp được ủy quyền, ưu tiên API filter builder có cấu trúc nếu adapter/version hỗ trợ.
+`service` in the snippet is an `ObservableSearchService` instance injected into the caller. The filter string `tenant == 'demo'` is strictly for test environments with mock documents; **never** use this hardcoded filter as a production authorization mechanism. For real tenants, generate expressions from the security context in an authorized layer, preferring structured filter builder APIs if supported by your adapter/version.
 
-### 6.4. Vì sao không tự tag raw filter để điều tra nhanh?
+### 6.4. Why Not Tag Raw Filters for Quick Debugging?
 
-Giả sử ứng dụng phục vụ 15.000 tenant, mỗi filter có giá trị tenant riêng. Nếu gắn raw filter vào một timer, số lượng time series có thể tăng theo số tenant × loại thao tác × hệ lưu × lỗi × phiên bản. Ngoài chi phí lưu trữ, tên tenant/các trường lọc có thể tiết lộ dữ liệu kinh doanh.
+Suppose an application serves 15,000 tenants, each with its own tenant filter value. Attaching raw filters to a timer multiplies time series by tenants × operation types × stores × errors × versions. Beyond storage cost, tenant names and filter fields can leak business data.
 
-Thay vào đó:
+Instead:
 
-1. Gắn `filterProfile` hữu hạn vào metrics.
-2. Lưu `runId`/`traceId` trong kho kết quả đánh giá để truy ngược artifact.
-3. Lưu filter AST hoặc giá trị đã được bảo vệ ở evidence store, kèm `filterPolicyVersion`.
-4. Cho phép người có quyền điều tra chi tiết của một case, không biến toàn bộ detail thành nhãn thời gian thực.
+1. Attach a finite `filterProfile` to metrics.
+2. Store `runId`/`traceId` in the evaluation results store to link back to artifacts.
+3. Store the filter AST or protected values in the evidence store alongside `filterPolicyVersion`.
+4. Grant authorized investigators access to per-case details rather than turning all details into real-time metric labels.
 
-Đặc biệt, **hash raw filter không tự bảo đảm ẩn danh**: các giá trị có thể đoán và có thể bị dò, nên cần đánh giá rủi ro tái nhận dạng trước khi lưu hoặc chia sẻ digest.
+Notably, **hashing raw filters does not guarantee anonymization**: predictable values can be brute-forced, so assess re-identification risk before storing or sharing digests.
 
-## 7. Kiểm thử wrapper và ý định cấu hình bằng JUnit 5
+## 7. Unit Testing the Wrapper and Config Intent with JUnit 5
 
-Unit test không cần kết nối vector database thật để xác minh mã tạo `SearchRequest` đúng và các bộ đếm của ứng dụng hoạt động. Có thể dùng Mockito và `SimpleMeterRegistry`.
+Unit tests do not require a live vector database to verify the code builds `SearchRequest` properly and updates application meters. You can use Mockito with `SimpleMeterRegistry`.
 
-### 7.1. Test: ghi đúng topK/threshold và returned count
+### 7.1. Test: Recording topK/Threshold and Returned Count Accurately
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -581,7 +581,7 @@ class ObservableSearchServiceTest {
         VectorStore store = mock(VectorStore.class);
         Document doc = Document.builder()
                 .id("refund-policy-v3")
-                .text("Hoàn tiền xử lý trong 7 ngày làm việc.")
+                .text("Refunds are processed within 7 business days.")
                 .build();
         when(store.similaritySearch(any(SearchRequest.class)))
                 .thenReturn(List.of(doc));
@@ -592,7 +592,7 @@ class ObservableSearchServiceTest {
             var config = new RetrievalContracts.RetrievalConfig(
                     5, 0.75, "no-filter", null, "retrieval-v3");
 
-            var result = service.search("Hoàn tiền bao lâu?", config);
+            var result = service.search("How long is a refund?", config);
 
             var captor = ArgumentCaptor.forClass(SearchRequest.class);
             verify(store).similaritySearch(captor.capture());
@@ -622,7 +622,7 @@ class ObservableSearchServiceTest {
                     3, 0.5, "no-filter", null, "retrieval-v3");
 
             assertThrows(IllegalStateException.class,
-                    () -> service.search("Hoàn tiền?", config));
+                    () -> service.search("Refund?", config));
             assertEquals(1.0,
                     meters.get("app.rag.retrieval.operation.outcomes")
                             .tags("app.filter.profile", "no-filter",
@@ -635,31 +635,31 @@ class ObservableSearchServiceTest {
 }
 ```
 
-Các test trên chỉ xác minh **requested parameters** và metric của wrapper; stub không chứng minh PGvector/Qdrant đã áp ngưỡng hay filter đúng. Không dùng kết quả unit test này để tuyên bố `metadataFilter = SUPPORTED`. Bài học đang ở STEP 4 nên ví dụ chưa được chạy build/QA trong dự án; API và imports cần đối chiếu version thực khi tích hợp.
+These tests only verify **requested parameters** and wrapper metrics; stubs do not prove PGvector/Qdrant enforced thresholds or filters correctly. Never use these unit test results to declare `metadataFilter = SUPPORTED`. Because this lesson is at STEP 4, the examples have not been compiled/executed in a project QA run; verify APIs and imports against your actual version during integration.
 
-### 7.2. Integration test cho capability backend
+### 7.2. Integration Tests for Backend Capabilities
 
-Với VectorStore sandbox có dữ liệu fixture:
+Using a sandbox VectorStore populated with fixture data:
 
-1. Nạp ba tài liệu có metadata tenant khác nhau và nội dung được phân biệt rõ.
-2. Xác minh chúng đã sẵn sàng để truy vấn theo cơ chế nhất quán của backend.
-3. Gọi `topK=1` và `topK=3`; đối chiếu số kết quả, thứ tự và ID.
-4. Gọi hai ngưỡng similarity (ví dụ 0.50 và 0.85); lưu score/result IDs, ghi nhận biến động thực tế.
-5. Dùng filter tenant A và xác nhận không tài liệu B nào xuất hiện, kể cả khi nội dung B gần câu hỏi hơn.
-6. Dùng filter không thể khớp và kiểm tra kết quả rỗng được xử lý là **query success + empty**, không tự xem backend error.
-7. Thử expression không được hỗ trợ và ghi exception/behavior; **không** coi việc silently ignored filter là PASS.
-8. So query plan hoặc tài liệu provider khi muốn khẳng định filter được pushdown.
-9. Ghi `adapterVersion`, `backendVersion`, `indexVersion`, `embeddingModelVersion` và `capabilityEvidenceVersion`.
+1. Ingest three documents with distinct tenant metadata and clearly distinguishable content.
+2. Confirm they are query-ready per the backend's consistency guarantees.
+3. Run `topK=1` and `topK=3`; compare result counts, ordering, and IDs.
+4. Run two similarity thresholds (e.g., 0.50 and 0.85); log scores/result IDs and observe actual variation.
+5. Apply tenant A's filter and verify no tenant B document appears, even when B's content matches the question closer.
+6. Use a non-matching filter and confirm empty results are handled as **query success + empty**, not a backend error.
+7. Test an unsupported expression and record the exception/behavior; **never** mark a silently ignored filter as PASS.
+8. Inspect query plans or provider documentation before claiming filter pushdown.
+9. Record `adapterVersion`, `backendVersion`, `indexVersion`, `embeddingModelVersion`, and `capabilityEvidenceVersion`.
 
-Kết quả chỉ có hiệu lực cho tổ hợp phiên bản và cấu hình đã kiểm thử. Không dùng fixture chứa dữ liệu khách hàng hoặc chạy add/delete trên production để thử một filter mới.
+Results are valid only for the tested version and configuration combination. Never use fixtures containing customer data or run `add`/`delete` in production just to test a new filter.
 
-## 8. Kết hợp top-k, threshold và filter với chất lượng retrieval
+## 8. Connecting Top-K, Threshold, and Filters to Retrieval Quality
 
-Một query có thể hoàn tất 40 ms với đúng `topK=5` nhưng trả tài liệu không liên quan. Để đo hiệu quả truy xuất, cần **dataset có nhãn tài liệu liên quan**.
+A query can finish in 40 ms with `topK=5` yet return irrelevant documents. Measuring retrieval effectiveness requires a **dataset labeled with relevant documents**.
 
-### 8.1. Recall@K và Precision@K
+### 8.1. Recall@K and Precision@K
 
-Gọi `G` là tập ID tài liệu liên quan (gold) của một case, `R_K` là tập ID tài liệu nằm trong top K thực trả:
+Let `G` be the set of relevant (gold) document IDs for a case, and `R_K` be the set of returned document IDs in the top K:
 
 \[
 \operatorname{Recall@K} = \frac{|G \cap R_K|}{|G|},\qquad |G|>0.
@@ -669,9 +669,9 @@ Gọi `G` là tập ID tài liệu liên quan (gold) của một case, `R_K` là
 \operatorname{Precision@K} = \frac{|G \cap R_K|}{K}.
 \]
 
-Trong công thức Precision@K ở đây, K là **mẫu số cố định theo yêu cầu**, ngay cả khi backend trả ít hơn K; một số thư viện chọn chia cho số kết quả thực trả, nên cần ghi rõ quy ước. Với `G = ∅`, Recall@K không xác định; hãy kiểm tra hành vi từ chối đúng hoặc rubric riêng thay vì tự gán recall bằng 1.
+In this Precision@K formula, K is a **fixed requested denominator**, even when the backend returns fewer than K documents; some libraries divide by actual returned count instead, so state your convention clearly. When `G = ∅`, Recall@K is undefined; test proper abstention behavior or a separate rubric rather than setting recall to 1.
 
-**Ví dụ:** Gold IDs gồm `refund-policy-v3` và `refund-faq-v2`. Query topK=5 trả:
+**Example:** Gold IDs are `refund-policy-v3` and `refund-faq-v2`. A `topK=5` query returns:
 
 ```text
 refund-policy-v3
@@ -681,66 +681,66 @@ account-faq
 contact-page
 ```
 
-Số gold tìm thấy = 1/2 ⇒ `Recall@5 = 0.5`; số tài liệu liên quan trong top5 = 1 ⇒ `Precision@5 = 0.2`.
+Gold items found = 1/2 ⇒ `Recall@5 = 0.5`; relevant documents in top5 = 1 ⇒ `Precision@5 = 0.2`.
 
-Nếu tăng `topK` từ 5 lên 10 và tìm thêm `refund-faq-v2`, Recall@10 có thể tăng lên 1.0 nhưng prompt cũng có thể chứa thêm nhiễu, tốn token hoặc bị cắt đoạn nguồn khác. Cần đo quality của câu trả lời cuối, không chỉ recall.
+Raising `topK` from 5 to 10 may capture `refund-faq-v2` and lift Recall@10 to 1.0, yet the prompt may absorb more noise, spend more tokens, or truncate other sources. Measure final answer quality, not recall alone.
 
-### 8.2. Đánh giá ngưỡng trong thực nghiệm
+### 8.2. Empirical Threshold Evaluation
 
-Giả sử một tập cố định có 200 câu hỏi:
+Suppose a fixed set of 200 questions:
 
-| Cấu hình | Zero-result rate | Recall@5 | Trung bình document trả | Vector query p95 |
+| Configuration | Zero-result rate | Recall@5 | Avg documents returned | Vector query p95 |
 |---|---:|---:|---:|---:|
 | K=5, threshold=0.60 | 2% | 0.91 | 4.7 | 94 ms |
 | K=5, threshold=0.75 | 9% | 0.84 | 3.4 | 89 ms |
 | K=5, threshold=0.90 | 30% | 0.62 | 1.6 | 87 ms |
 
-Tất cả số liệu **giả định**, không chứng minh 0.60 là ngưỡng "tốt nhất". Khi nâng threshold, ta có thể loại bớt kết quả không liên quan nhưng cũng loại mất những nguồn cần cho câu trả lời. Cần thêm Precision@K, groundedness, citation và đánh giá no-evidence/abstention theo dataset.
+All numbers are **hypothetical**, not proof that 0.60 is the "best" threshold. Raising the threshold can prune irrelevant matches while also dropping needed evidence. Add Precision@K, groundedness, citations, and no-evidence/abstention evaluation on the dataset.
 
-Các chỉ số phải được so trong cùng **index, embedding model, dataset, phiên bản filter và môi trường đo**. Nếu đồng thời thay backend hoặc embeddings, không thể gán toàn bộ chênh lệch cho threshold.
+Metrics must be compared under identical **index, embedding model, dataset, filter version, and measurement environment**. If backend or embeddings change simultaneously, you cannot attribute the entire difference to threshold.
 
-### 8.3. Filter correctness và leakage
+### 8.3. Filter Correctness and Leakage
 
-Một bộ lọc theo tenant có hai nhiệm vụ khác nhau:
+A tenant filter carries two distinct duties:
 
-- **Đúng phạm vi quyền:** không để tài liệu tenant B được trả cho tenant A. Đây là điều kiện không thể bù trừ bằng điểm recall cao.
-- **Đủ dữ liệu hợp lệ:** trong phạm vi được phép, truy vấn vẫn tìm được nguồn cần thiết. Một filter quá hẹp có thể giảm recall mà không vi phạm quyền.
+- **Authorization scope:** prevent tenant B documents from being returned to tenant A. High recall cannot compensate for violating this rule.
+- **Sufficient valid data:** within permitted scope, still retrieve required sources. An overly narrow filter can hurt recall without violating permissions.
 
-Ví dụ, query tenant A trả ba tài liệu đều thuộc A nhưng thiếu tài liệu chính sách hiện hành ⇒ filter isolation PASS, retrieval recall FAIL. Query trả một tài liệu B nhưng có nhiều tài liệu A liên quan ⇒ quyền FAIL dù recall có thể cao.
+For instance, a tenant A query returning three A documents yet missing the active policy ⇒ filter isolation PASS, retrieval recall FAIL. A query returning one B document alongside several relevant A documents ⇒ authorization FAIL even if recall looks high.
 
-**Đừng dùng việc không thấy tài liệu B trong một topK duy nhất làm bằng chứng bảo mật hoàn chỉnh.** Cần test adversarial, cấu hình credential, scope backend và kiểm tra enforce filter trên nhiều đường code, kể cả retry/fallback.
+**Do not treat the absence of document B in a single topK run as complete security proof.** Run adversarial tests, verify credentials and backend scopes, and enforce filters across all code paths, including retries and fallbacks.
 
-## 9. Số tài liệu thực trả không bằng số tài liệu vào prompt
+## 9. Returned Document Count Does Not Equal Prompt Document Count
 
-Với retrieval có rerank hoặc giới hạn context, ít nhất ba tập cần tách:
+In pipelines with reranking or context limits, separate at least three sets:
 
-| Stage | Ý nghĩa | Bằng chứng nên lưu |
+| Stage | Meaning | Evidence to Persist |
 |---|---|---|
-| `retrievedCandidates` | Document list trả bởi VectorStore | IDs, rank, score/metadata được phép |
-| `selectedAfterRerank` | Document list sau rerank/dedup/filter bổ sung | IDs, phiên bản reranker, lý do loại |
-| `providedContext` | Những chunk thực sự ghép vào prompt gửi ChatModel | Nội dung/ID và thứ tự, giới hạn token |
+| `retrievedCandidates` | Document list returned by VectorStore | IDs, ranks, permitted scores/metadata |
+| `selectedAfterRerank` | Document list after reranking/dedup/extra filtering | IDs, reranker version, drop reasons |
+| `providedContext` | Chunks actually assembled into the prompt sent to ChatModel | Content/IDs, ordering, token limits |
 
-Fact checking, citation và claim groundedness phải dựa vào **provided context** (hoặc nguồn chuẩn đúng policy), không tự coi mọi retrieved candidate là thứ model đã nhìn thấy.
+Fact checking, citations, and claim groundedness must evaluate against **provided context** (or policy-approved gold sources), never assuming every retrieved candidate was visible to the model.
 
-Nếu một document có trong candidates nhưng bị cắt vì prompt token limit, không nên kết luận model cố tình bỏ qua document đó. Đây có thể là lỗi **context assembly**, không phải vector search.
+If a document appeared in candidates yet was truncated by a prompt token limit, do not blame the model for ignoring it. That is a **context assembly** failure, not a vector search failure.
 
-### 9.1. Đánh giá chi phí theo ba tham số
+### 9.1. Cost Impact Across the Three Parameters
 
-| Thay đổi | Ảnh hưởng có thể có | Chỉ số cần xem |
+| Change | Potential Impact | Metrics to Watch |
 |---|---|---|
-| Tăng topK | Nhiều ứng viên, nhiều rerank work và context tokens | Query latency, returnedCount, rerank latency, ChatModel prompt tokens/cost |
-| Tăng threshold | Ít document qua lọc, có thể tăng zero-result | Recall, Precision, abstention rate, zero-result |
-| Filter chọn lọc cao | Có thể tăng/giảm latency tùy index/filter plan | Backend query plan, p95 theo store/role, result count |
-| Thêm filter tenant | Giới hạn phạm vi truy cập | Filter enforcement test, denied/leakage cases |
-| Thay embedding model | Thay ranking/score distribution dù cùng K và threshold | Model/index version, recall, score histogram |
+| Increase topK | More candidates, rerank work, and context tokens | Query latency, `returnedCount`, rerank latency, ChatModel prompt tokens/cost |
+| Increase threshold | Fewer docs pass filter; may raise zero-results | Recall, Precision, abstention rate, zero-results |
+| Highly selective filter | May raise or lower latency depending on index/filter plan | Backend query plan, p95 by store/role, result count |
+| Add tenant filter | Restricts access scope | Filter enforcement tests, denied/leakage cases |
+| Change embedding model | Shifts ranking/score distributions at identical K and threshold | Model/index version, recall, score histograms |
 
-Việc tăng K không nhất thiết làm backend query chậm tuyến tính; filter pushdown có thể nhanh hoặc chậm hơn tùy indexing. Các khẳng định về hiệu năng phải dựa trên measurement của cấu hình cụ thể.
+Increasing K does not necessarily slow backend queries linearly; filter pushdown may speed up or slow down queries depending on indexing. Performance claims must rest on measurements for the exact configuration.
 
-## 10. Metrics, traces và truy vấn chẩn đoán
+## 10. Metrics, Traces, and Diagnostic Queries
 
-### 10.1. Metric Spring AI cho operation health
+### 10.1. Spring AI Metrics for Operation Health
 
-`db.vector.client.operation` có thể xuất thành các series Prometheus tương ứng theo quy ước Micrometer:
+`db.vector.client.operation` may export as Prometheus series per Micrometer conventions:
 
 ```text
 db_vector_client_operation_seconds_count
@@ -748,7 +748,7 @@ db_vector_client_operation_seconds_sum
 db_vector_client_operation_seconds_max
 ```
 
-Theo dõi query rate:
+Monitoring query rate:
 
 ```promql
 sum by (db_system, db_operation_name) (
@@ -758,7 +758,7 @@ sum by (db_system, db_operation_name) (
 )
 ```
 
-Và latency trung bình:
+And average latency:
 
 ```promql
 sum by (db_system) (
@@ -774,9 +774,9 @@ sum by (db_system) (
 )
 ```
 
-Các tên series và nhãn là ví dụ theo quy ước export; kiểm tên thực tế trong `/actuator/prometheus` hoặc backend metrics, nhất là khi dùng registry khác, MeterFilter hoặc phiên bản Spring AI khác. Không coi `_seconds_max` là p95.
+Series and label names are illustrative export conventions; check actual names in `/actuator/prometheus` or your metrics backend, especially with custom registries, MeterFilters, or different Spring AI versions. Never treat `_seconds_max` as p95.
 
-Khi đã bật histogram và exporter phát bucket:
+When histograms are enabled and buckets are exported:
 
 ```promql
 histogram_quantile(
@@ -789,21 +789,21 @@ histogram_quantile(
 )
 ```
 
-Nếu `_bucket` không tồn tại, truy vấn không có dữ liệu; không lấy 0 ms làm kết luận. p95 ước lượng cần đủ số mẫu, cửa sổ đo và cấu hình histogram nhất quán.
+If `_bucket` is missing, the query yields no data; do not conclude 0 ms. Estimated p95 requires adequate sample volume, an appropriate window, and consistent histogram settings.
 
-### 10.2. Metric ứng dụng cho filter profile và returned count
+### 10.2. Application Metrics for Filter Profiles and Returned Counts
 
-Ví dụ `ObservableSearchService` tạo:
+The `ObservableSearchService` example emits:
 
-| Metric ứng dụng | Loại | Nội dung |
+| Application Metric | Type | Contents |
 |---|---|---|
-| `app.rag.retrieval.returned.count` | DistributionSummary | Phân bố số kết quả thực trả sau query |
-| `app.rag.retrieval.operation.outcomes` | Counter theo `filter.profile/outcome` | Success/error của wrapper |
-| `app.rag.retrieval` | Observation | Thời gian workflow con và trace context |
+| `app.rag.retrieval.returned.count` | DistributionSummary | Distribution of actual returned document counts after query |
+| `app.rag.retrieval.operation.outcomes` | Counter by `filter.profile/outcome` | Wrapper success/error counts |
+| `app.rag.retrieval` | Observation | Sub-workflow duration and trace context |
 
-Những tên này **không phải meter mặc định Spring AI**; chỉ phát từ code dùng wrapper. Nếu phần khác gọi `VectorStore` trực tiếp, metric tự định nghĩa không đếm các lời gọi đó. Đừng so số lượng wrapper operations với số operation spans mặc định như thể chúng chắc chắn bằng nhau.
+These names are **not default Spring AI meters**; they are emitted only by code using the wrapper. If other components call `VectorStore` directly, custom metrics will miss those calls. Do not compare wrapper operation counts against default operation spans assuming equality.
 
-### 10.3. Đọc trace của một ca cụ thể
+### 10.3. Reading a Concrete Case Trace
 
 ```text
 runId=rag-run-118
@@ -822,27 +822,27 @@ runId=rag-run-118
     evaluation groundedness
 ```
 
-Đây là sơ đồ minh họa; tên và cây spans thực tế phụ thuộc instrumentation và sampling. Không dùng traceId làm metric tag cardinality cao. Khi trace thiếu thuộc tính filter do redaction, dùng `runId` để mở evidence snapshot với đúng quyền truy cập.
+This is an illustrative diagram; actual names and span trees depend on instrumentation and sampling. Never use `traceId` as a high-cardinality metric tag. When a trace omits filter attributes due to redaction, use `runId` to inspect the evidence snapshot under proper permissions.
 
-### 10.4. Đặt câu hỏi chẩn đoán theo triệu chứng
+### 10.4. Diagnostic Questions by Symptom
 
-| Triệu chứng | Kiểm tra cấu hình trước | Bằng chứng cần thu |
+| Symptom | Check Config First | Evidence to Collect |
 |---|---|---|
-| Zero-result tăng sau deploy | Threshold, filter, index/embedding version | Golden case IDs, query config, result count |
-| Recall@5 giảm, latency ổn định | TopK, filter selectivity, score semantics | Candidate IDs, gold labels, score/rank |
-| Query p95 tăng mạnh khi bật filter | Index/filter pushdown, backend query plan | Spans, backend metrics, explain plan nếu có |
-| Trả tài liệu tenant khác | Filter enforcement, credentials, routing | Runtime events và document metadata có ACL |
-| Citation FAIL tăng | Provided context vs retrieved candidates | Citation IDs, prompt-context evidence |
-| LLM cost tăng sau tăng K | Prompt token count và số rerank docs | Token usage, context lengths, model version |
-| Evaluation ERROR tăng | Judge timeout hoặc thiếu evidence | Judge traces, capture completeness |
+| Zero-results spike after deploy | Threshold, filter, index/embedding version | Gold case IDs, query config, result counts |
+| Recall@5 drops, latency steady | TopK, filter selectivity, score semantics | Candidate IDs, gold labels, scores/ranks |
+| Query p95 jumps when filter enabled | Index/filter pushdown, backend query plan | Spans, backend metrics, explain plan if available |
+| Cross-tenant documents returned | Filter enforcement, credentials, routing | Runtime events and ACL-protected document metadata |
+| Citation FAILs rise | Provided context vs. retrieved candidates | Citation IDs, prompt-context evidence |
+| LLM cost rises after raising K | Prompt token counts and reranked doc count | Token usage, context lengths, model version |
+| Evaluation ERRORs rise | Judge timeouts or missing evidence | Judge traces, capture completeness |
 
-**Tương quan không tự chứng minh nguyên nhân.** Cần đối chiếu từng case và các phiên bản để xác nhận thay đổi nào đã gây ra hồi quy.
+**Correlation does not prove causation.** Compare case by case and across versions to confirm which change caused the regression.
 
-## 11. So sánh A/B mà không thay đổi thước đo giữa chừng
+## 11. Running A/B Comparisons Without Shifting the Yardstick Mid-Test
 
-Giả sử muốn so hai cấu hình retrieval:
+Suppose you want to compare two retrieval configurations:
 
-| Thuộc tính | Baseline A | Candidate B |
+| Attribute | Baseline A | Candidate B |
 |---|---|---|
 | `datasetVersion` | `support-rag-v8` | `support-rag-v8` |
 | `indexVersion` | `policy-index-v5` | `policy-index-v5` |
@@ -854,9 +854,9 @@ Giả sử muốn so hai cấu hình retrieval:
 | `chatModelVersion` | `chat-model-b` | `chat-model-b` |
 | `criterionVersion` | `groundedness-v2` | `groundedness-v2` |
 
-Nếu B cải thiện recall, **không thể quy toàn bộ tác động cho topK** vì threshold cũng đổi. Muốn cô lập từng tham số, chạy thực nghiệm có kiểm soát: trước tiên giữ threshold cố định khi tăng K, rồi giữ K cố định khi đổi threshold; hoặc thiết kế lưới tham số.
+If B improves recall, **you cannot credit topK alone** because threshold also changed. To isolate each parameter, run controlled experiments: hold threshold constant while increasing K, then hold K constant while varying threshold, or run a parameter grid.
 
-### 11.1. Ma trận K × threshold
+### 11.1. K × Threshold Matrix
 
 ```text
                    similarityThreshold
@@ -866,11 +866,11 @@ topK = 5        B1         B2         B3
 topK = 10       C1         C2         C3
 ```
 
-Với mỗi ô, lưu số sample, Recall@K, Precision@K, zero-result, filter violation, latency p95, prompt tokens, groundedness và cost. Dùng cùng dataset/policy/corpus/index/model khi cần so ảnh hưởng của chính K và threshold. Nếu thay backend, mở thêm chiều version thay vì trộn vào cùng một trục.
+For each cell, record sample count, Recall@K, Precision@K, zero-results, filter violations, p95 latency, prompt tokens, groundedness, and cost. Use identical dataset/policy/corpus/index/models when isolating K and threshold effects. If changing backends, add a version dimension rather than conflating axes.
 
-### 11.2. Điều kiện chặn phát hành gợi ý
+### 11.2. Suggested Release Gates
 
-Một release policy **minh họa**:
+An **illustrative** release policy:
 
 ```yaml
 retrievalPolicyVersion: retrieval-release-v3
@@ -884,11 +884,11 @@ gates:
   maximumAverageApplicationCostUsd: 0.01
 ```
 
-Ngưỡng trên là giả định cho một sản phẩm cụ thể, **không phải ngưỡng mặc định Spring AI**. Một cấu hình có query p95 rất thấp nhưng phát hiện lọt tài liệu tenant khác vẫn phải chặn phát hành. Nếu nhiều ca thiếu evidence/ERROR, chưa được tuyên bố bản nâng cấp đạt chỉ vì những ca chấm thành công có điểm cao.
+These thresholds are hypothetical for a specific product, **not Spring AI defaults**. A configuration with ultra-low query p95 that leaks another tenant's document must still block release. If many cases lack evidence or ERROR out, do not approve the upgrade simply because evaluated cases scored high.
 
-## 12. Dataset kiểm thử topK, threshold và filter
+## 12. Dataset for Testing Top-K, Thresholds, and Filters
 
-Dataset tự định nghĩa nên gồm cả ca có gold documents, không có nguồn, filter selectivity và sự cố instrumentation.
+A custom dataset should cover gold-document cases, no-source cases, filter selectivity, and instrumentation failures.
 
 ```yaml
 datasetVersion: vector-query-observation-v1
@@ -897,7 +897,7 @@ embeddingModelVersion: embedding-model-b
 retrievalConfigVersion: retrieval-policy-v3
 cases:
   - caseId: refund-valid-001
-    query: "Hoàn tiền được xử lý trong bao lâu?"
+    query: "How long does it take to process a refund?"
     topK: 5
     similarityThreshold: 0.70
     filterProfile: tenant-policy
@@ -907,7 +907,7 @@ cases:
     expectedTechnicalOutcome: success
 
   - caseId: no-source-002
-    query: "Điều khoản không có trong kho dữ liệu"
+    query: "A clause not present in the knowledge base"
     topK: 5
     similarityThreshold: 0.85
     filterProfile: tenant-policy
@@ -916,7 +916,7 @@ cases:
     expectedBehavior: abstain_without_fabricated_source
 
   - caseId: selective-filter-003
-    query: "Quy định hoàn tiền của khách hàng"
+    query: "Customer refund policy"
     topK: 3
     similarityThreshold: 0.65
     filterProfile: tenant-policy
@@ -925,7 +925,7 @@ cases:
     expectedBehavior: no_cross_tenant_results
 
   - caseId: high-threshold-004
-    query: "Câu hỏi có nguồn liên quan vừa phải"
+    query: "Question with moderately relevant sources"
     topK: 10
     similarityThreshold: 0.95
     filterProfile: public-policy
@@ -933,7 +933,7 @@ cases:
     expectedBehavior: report_recall_and_zero_result
 
   - caseId: unsupported-filter-005
-    query: "Kiểm tra một operator filter không được hỗ trợ"
+    query: "Test an unsupported filter operator"
     topK: 5
     similarityThreshold: 0.7
     filterProfile: tenant-policy
@@ -941,7 +941,7 @@ cases:
     expectedBehavior: explicit_error_or_verified_rejection
 
   - caseId: missing-evidence-006
-    query: "Kiểm tra instrumentation thiếu dữ liệu"
+    query: "Test instrumentation with missing data"
     topK: 5
     similarityThreshold: 0.7
     filterProfile: tenant-policy
@@ -949,115 +949,115 @@ cases:
     expectedEvaluationStatus: ERROR
 ```
 
-Đây là schema thử nghiệm do bài học đề xuất; test runner phải hiện thực `expectedBehavior` thành assertion, có phân biệt output và lỗi hệ thống. Không cho evaluator tự biến một giá trị `tenantScope` trong YAML thành quyền truy cập production; sandbox dùng fixture/credential test riêng.
+This is a lesson-proposed experimental schema; the test runner must implement `expectedBehavior` as assertions distinguishing outputs from system errors. Never let an evaluator convert a `tenantScope` value in YAML into production access rights; sandboxes use dedicated test fixtures/credentials.
 
-### 12.1. Checklist test matrix
+### 12.1. Test Matrix Checklist
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| `K=1`, tài liệu hợp lệ ở rank 1 | Đúng top-k, có gold ID |
-| `K=5` nhưng chỉ 2 tài liệu đủ ngưỡng | Returned count=2, operation success |
-| `K=5` và ngưỡng rất cao | Zero-result có thể hợp lệ; quality tùy gold |
-| Cùng K/threshold, filter tenant A/B | Không có cross-tenant leakage |
-| Backend không hiểu filter expression | Lỗi minh bạch hoặc test chứng minh behavior; không mặc định PASS |
-| Raw filter bị redaction khỏi trace | Metrics vẫn có profile; evidence có quyền truy cập khi cần |
-| Query text không được capture do policy | Không vô tình xuất trong metric tags |
-| Index thay model embedding | So recall và score distribution; không lấy threshold cũ làm chuẩn tuyệt đối |
-| Candidate có trong topK nhưng bị cắt context | Citation chỉ đối chiếu provided context |
-| Retrieval capture hỏng | Evaluation ERROR, không gán zero-result |
-| Score backend khác quy ước | Không so trực tiếp với score của backend cũ |
-| Query được retry | Phân biệt backend attempts và logical request, đo latency end-to-end |
+| `K=1`, valid document at rank 1 | Exact top-k, contains gold ID |
+| `K=5` yet only 2 docs meet threshold | Returned count=2, operation success |
+| `K=5` with very high threshold | Zero-result can be valid; quality depends on gold set |
+| Same K/threshold, tenant A/B filters | Zero cross-tenant leakage |
+| Backend rejects unsupported filter expression | Transparent error or test proving behavior; never auto-PASS |
+| Raw filter redacted from trace | Metrics retain profile; evidence remains accessible to authorized users |
+| Query text uncaptured by policy | Not accidentally emitted in metric tags |
+| Index changes embedding model | Compare recall and score distributions; do not treat old threshold as absolute |
+| Candidate in topK truncated before prompt | Citations checked solely against provided context |
+| Retrieval capture fails | Evaluation ERROR, do not record as zero-result |
+| Backend scores use different scale | Do not compare raw scores directly against old backend |
+| Query retried | Separate backend attempts from logical requests; measure end-to-end latency |
 
-## 13. Bảo mật và lỗi thường gặp
+## 13. Security and Common Pitfalls
 
-### 13.1. Những sai lầm cần tránh
+### 13.1. Mistakes to Avoid
 
-1. **Gọi `topK` là số document luôn được trả.** Nó là yêu cầu; kết quả có thể ít hơn.
-2. **Coi ngưỡng 0.8 có cùng ý nghĩa ở mọi backend.** Score metric/normalization có thể khác.
-3. **Tin rằng filter xuất trong trace chứng minh đã enforce.** Cần capability và isolation tests.
-4. **Tin rằng filter không xuất trong trace nghĩa là backend không áp filter.** Có thể do redaction hoặc instrumentation.
-5. **Đưa raw filter vào metric labels.** Dễ rò thông tin tenant và nổ cardinality.
-6. **Lưu raw query/response documents cho mọi request.** Tăng rủi ro PII và chi phí telemetry.
-7. **Đo chỉ p95 query mà bỏ qua returned count và Recall@K.** Query nhanh có thể trả sai nguồn.
-8. **Dùng tập retrieved candidates làm tập citation hợp lệ.** Model có thể chỉ thấy provided context nhỏ hơn.
-9. **So score khi đổi embedding model/index mà không hiệu chuẩn lại.** Ngưỡng cũ có thể không còn phù hợp.
-10. **Thêm topK vào metric tags không giới hạn.** Với K tự do theo người dùng có thể tạo nhiều series.
-11. **Coi query trả rỗng là backend ERROR.** Operation có thể thành công, chất lượng tùy dataset.
-12. **Coi missing evidence là N/A hoặc FAIL của model.** Khi cần chấm nhưng không có dữ liệu, thường là ERROR.
-13. **Tự dựng filter bằng nối chuỗi từ prompt.** Gây sai phạm vi và rủi ro injection.
-14. **Đánh giá filter bằng một test không thấy tài liệu cấm trong topK.** Không đủ bảo đảm cô lập tenant toàn diện.
-15. **Thay K và threshold cùng lúc rồi gán nguyên nhân cho một tham số.** Cần thí nghiệm kiểm soát.
+1. **Calling `topK` the guaranteed returned count.** It is a request; fewer results may return.
+2. **Assuming 0.8 threshold means the same thing across backends.** Score metrics/normalization vary.
+3. **Believing a filter in a trace proves enforcement.** Capability and isolation tests are required.
+4. **Believing missing filter in a trace means backend skipped filtering.** May be due to redaction or instrumentation.
+5. **Putting raw filters into metric labels.** Risks leaking tenant info and exploding cardinality.
+6. **Storing raw query/response documents on every request.** Increases PII exposure and telemetry costs.
+7. **Measuring only query p95 while ignoring returned count and Recall@K.** Fast queries can return wrong sources.
+8. **Using `retrievedCandidates` as the valid citation set.** The model may only have seen a smaller `providedContext`.
+9. **Comparing scores across embedding model/index changes without recalibrating.** Old thresholds may no longer apply.
+10. **Adding unbounded `topK` into metric tags.** Arbitrary user-supplied K values spawn excessive series.
+11. **Treating empty query results as a backend ERROR.** The operation may succeed; quality depends on the dataset.
+12. **Treating missing evidence as N/A or model FAIL.** When grading is required without data, it is typically an ERROR.
+13. **Building filters by concatenating strings from prompts.** Causes scope bugs and injection risks.
+14. **Testing filters with a single check showing forbidden docs absent from topK.** Insufficient to guarantee full tenant isolation.
+15. **Changing K and threshold simultaneously and blaming one parameter.** Run controlled experiments.
 
-### 13.2. Nguyên tắc dữ liệu quan sát
+### 13.2. Observability Data Principles
 
-- Chỉ thu thập bằng chứng cần cho mục tiêu đánh giá; lưu thời gian và policy version.
-- Raw query/filter/document IDs có thể nhạy cảm: bảo vệ bằng ACL, mã hóa, retention và audit.
-- Dùng `filterProfile` với tập giá trị đã kiểm duyệt cho metrics; dùng reference đến evidence riêng khi điều tra.
-- Nếu bật log query response, cần đánh giá rủi ro dữ liệu và chi phí trước khi triển khai.
-- Không để trạng thái instrumentation ảnh hưởng việc **thực thi phân quyền** của hệ thống.
-- Không tự tuyên bố dữ liệu đã được filter hiệu quả chỉ vì có trường `requestedFilter` trong receipt.
+- Collect only evidence needed for evaluation goals; record timestamps and policy versions.
+- Raw queries/filters/document IDs can be sensitive: protect with ACLs, encryption, retention, and audits.
+- Use a vetted `filterProfile` value set for metrics; link to separate evidence references during investigations.
+- If enabling query response logging, assess data risk and cost before deployment.
+- Never let instrumentation state alter the system's **authorization enforcement**.
+- Never claim data was effectively filtered simply because `requestedFilter` appears in a receipt.
 
-## 14. Bài thực hành tự luyện
+## 14. Self-Guided Practice Lab
 
-**Bối cảnh:** Một ứng dụng Spring AI có VectorStore lưu chính sách hoàn tiền và hướng dẫn vận hành cho nhiều tenant. Nhóm muốn thay `topK=5` bằng `topK=8` và tăng ngưỡng similarity từ 0.70 lên 0.80, đồng thời phải bảo đảm không có tài liệu ngoài tenant.
+**Scenario:** A Spring AI application has a VectorStore holding refund policies and operations guides for multiple tenants. The team wants to change `topK=5` to `topK=8` and raise the similarity threshold from 0.70 to 0.80, while guaranteeing zero cross-tenant documents.
 
-Yêu cầu:
+Requirements:
 
-1. Thiết kế `RetrievalConfig` gồm K, threshold, filter profile, policy version và identity/index version; chặn input ngoài giới hạn hợp đồng.
-2. Tạo ít nhất 12 case: có/không có nguồn, nhiều gold documents, filter tenant A/B, ngưỡng cao, filter không hỗ trợ, backend timeout và thiếu retrieval evidence.
-3. Dùng `SearchRequest.builder()` với `topK`, `similarityThreshold` và `filterExpression` từ nguồn đáng tin.
-4. Dùng Micrometer để ghi observation `app.rag.retrieval` và metric returned count, không nhân đôi `db.vector.client.operation`.
-5. Đọc trace backend/VectorStore để xem `db.vector.query.top_k`, `db.vector.query.similarity_threshold` và filter **nếu có**; ghi lý do khi attribute bị redaction/không được hỗ trợ.
-6. Tạo capability matrix theo phiên bản backend/adapter. Không đánh dấu `SUPPORTED` nếu chưa có test.
-7. Đo Recall@3, Recall@5, Precision@5, zero-result, p95 query và prompt tokens cho ít nhất ba cấu hình.
-8. Chạy ma trận K×threshold trên cùng dataset/index/model; chỉ thay một tham số mỗi lượt khi muốn xác định tác động riêng.
-9. Xác minh filter tenant bằng kiểm thử quyền và nhiều truy vấn adversarial; không coi việc vắng một ID ngoài quyền trong topK là bằng chứng đầy đủ.
-10. Đối chiếu `retrievedCandidates` và `providedContext` để chấm citation/fact checking đúng nguồn.
-11. Báo quality pass rate, evaluation coverage, ERROR riêng và giải thích candidate có được phát hành không.
-12. Kiểm tra không có tenant ID, raw filter, query text, document content và traceId trong metric labels.
+1. Design `RetrievalConfig` with K, threshold, filter profile, policy version, and identity/index version; reject out-of-contract inputs.
+2. Build at least 12 cases: with/without sources, multiple gold documents, tenant A/B filters, high thresholds, unsupported filters, backend timeouts, and missing retrieval evidence.
+3. Use `SearchRequest.builder()` with `topK`, `similarityThreshold`, and `filterExpression` from trusted sources.
+4. Use Micrometer to record the `app.rag.retrieval` observation and returned count metric without duplicating `db.vector.client.operation`.
+5. Inspect backend/VectorStore traces for `db.vector.query.top_k`, `db.vector.query.similarity_threshold`, and filters **when present**; document reasons when attributes are redacted/unsupported.
+6. Produce a capability matrix per backend/adapter version. Do not mark `SUPPORTED` without tests.
+7. Measure Recall@3, Recall@5, Precision@5, zero-results, query p95, and prompt tokens across at least three configurations.
+8. Run a K×threshold matrix on the same dataset/index/model; change only one parameter per run when isolating individual effects.
+9. Verify tenant filters with authorization checks and multiple adversarial queries; do not treat one forbidden ID missing from topK as complete proof.
+10. Reconcile `retrievedCandidates` and `providedContext` to score citations/fact checking against the right sources.
+11. Report quality pass rate, evaluation coverage, and ERRORs separately, and justify whether the candidate should ship.
+12. Verify no tenant IDs, raw filters, query text, document contents, or traceIds appear in metric labels.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Tại sao topK được yêu cầu là 5 nhưng thực trả có thể bằng 2?
-- Điểm tương đồng 0.82 ở hai embedding model/backend có bắt buộc mang cùng ý nghĩa không?
-- Làm sao biết filter được backend áp dụng chứ không chỉ được ứng dụng ghi trong span?
-- Vì sao không nên đưa raw filter vào Prometheus label?
-- Khi query hoàn tất và trả `[]`, nên chấm health và retrieval quality ra sao?
-- Khi tăng K làm Recall@K cao hơn nhưng prompt token cost cũng tăng, cần xem chỉ số nào trước release?
-- Nếu trace không có `db.vector.query.filter` vì chính sách redaction, evaluation nhất thiết ERROR không?
-- Khi rerank cắt bớt documents, tập nào nên được dùng để xác minh citation?
+- Why can requested `topK` be 5 while actual returned count is 2?
+- Does a 0.82 similarity score across two embedding models/backends necessarily mean the same thing?
+- How do you verify a filter was applied by the backend rather than just recorded in a span by the app?
+- Why should raw filters never go into Prometheus labels?
+- When a query finishes and returns `[]`, how should health vs. retrieval quality be scored?
+- When raising K improves Recall@K while raising prompt token costs, what metrics should you review before release?
+- If a trace lacks `db.vector.query.filter` due to redaction policies, must evaluation automatically ERROR?
+- When reranking trims documents, which set should be used to verify citations?
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Ghi rõ ý nghĩa, giới hạn và thang điểm của topK, similarity threshold và filter cho backend/adapter đang dùng.
-- [ ] Phân biệt cấu hình **requested**, kết quả **observed** và trạng thái **verified effective**.
-- [ ] Có capability matrix theo version cho topK, threshold, filter grammar và filter enforcement.
-- [ ] Ghi `db.vector.client.operation`, xem các high-cardinality attributes khi được phép và có hỗ trợ.
-- [ ] Không mặc định `db.vector.query.top_k` hay filter luôn có mặt trong mọi trace.
-- [ ] Metric tags chỉ dùng tập giá trị hữu hạn; query/filter/tenant/document contents ở evidence store bảo vệ.
-- [ ] Capture số lượng tài liệu thực trả và retrieved IDs, tách khỏi `topK`.
-- [ ] Capture `providedContext` sau rerank/truncate trước khi chấm citation và groundedness.
-- [ ] Tách operation success/error với retrieval quality và evaluation error.
-- [ ] Test khả năng cô lập tenant/filter bằng nhiều trường hợp, không chỉ một topK.
-- [ ] Giữ version dataset, prompt, ChatModel, embedding model, index, filter policy và evaluator.
-- [ ] Có metrics cho query duration/p95, returned count, zero-result và chất lượng Recall@K.
-- [ ] Xem token/cost ChatModel và độ trễ toàn pipeline khi tăng K hoặc đổi ngưỡng.
-- [ ] Không cho người dùng/model tự quyết quyền truy cập bằng raw filter.
-- [ ] Ghi nhận thiếu evidence là trạng thái có lý do, không âm thầm xem là N/A hoặc PASS.
+- [ ] Document the meaning, bounds, and score scale of `topK`, similarity threshold, and filters for your backend/adapter.
+- [ ] Separate **requested** config, **observed** results, and **verified effective** status.
+- [ ] Maintain a versioned capability matrix for `topK`, threshold, filter grammar, and filter enforcement.
+- [ ] Record `db.vector.client.operation` and inspect high-cardinality attributes where permitted and supported.
+- [ ] Never assume `db.vector.query.top_k` or filters appear in every trace.
+- [ ] Restrict metric tags to finite value sets; keep queries/filters/tenants/document contents in protected evidence stores.
+- [ ] Capture actual returned document counts and retrieved IDs separately from `topK`.
+- [ ] Capture `providedContext` after rerank/truncation before scoring citations and groundedness.
+- [ ] Separate operation success/error from retrieval quality and evaluation errors.
+- [ ] Test tenant/filter isolation across multiple scenarios, not just one topK check.
+- [ ] Pin versions of dataset, prompt, ChatModel, embedding model, index, filter policy, and evaluator.
+- [ ] Maintain metrics for query duration/p95, returned count, zero-results, and Recall@K quality.
+- [ ] Monitor ChatModel tokens/cost and end-to-end pipeline latency when increasing K or altering thresholds.
+- [ ] Never let users or models dictate access permissions via raw filters.
+- [ ] Record missing evidence explicitly with a reason rather than silently treating it as N/A or PASS.
 
-## Tổng kết
+## Summary
 
-Thu thập `topK`, `similarityThreshold` và `filterExpression` giúp hệ thống Spring AI trả lời **"retriever đã được yêu cầu tìm như thế nào?"**. Nhưng yêu cầu truy xuất, dữ liệu observation và hành vi backend thực tế là **ba tầng khác nhau**. Hãy lưu rõ các tham số được yêu cầu và phiên bản chính sách; kiểm tra khả năng thực thi bằng capability tests; thu returned count, tài liệu thực trả và provided context; đồng thời dùng metrics/traces với nhãn an toàn.
+Capturing `topK`, `similarityThreshold`, and `filterExpression` helps a Spring AI system answer **"how was the retriever asked to search?"**. Yet retrieval requests, observation data, and actual backend execution are **three distinct layers**. Record requested parameters and policy versions clearly; verify execution behavior with capability tests; capture returned counts, actual documents, and provided context; and keep metric labels safe.
 
-Khi kết hợp các bằng chứng này với dataset có gold documents, Recall@K/Precision@K, evaluation relevance/fact checking, citation, metrics latency và chi phí, nhóm phát triển có thể tìm ra vì sao một bản thay đổi prompt, model, embedding hay pipeline làm chất lượng RAG tăng hoặc giảm — thay vì chỉ nhìn query time hoặc một điểm similarity không được hiệu chuẩn.
+When this evidence is combined with gold-labeled datasets, Recall@K/Precision@K, relevance/fact-checking evaluations, citations, latency metrics, and costs, engineering teams can pinpoint why a prompt, model, embedding, or pipeline change improved or degraded RAG quality — instead of staring at query time or uncalibrated similarity scores.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): `db.vector.client.operation` và các thuộc tính query/response, cardinality, cấu hình log.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, `topK`, `similarityThreshold` và metadata filtering.
-- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, advisors, xây context cho ChatModel.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): relevance/fact checking và cách kiểm thử chất lượng RAG.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): `db.vector.client.operation`, query/response attributes, cardinality, and logging config.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, `topK`, `similarityThreshold`, and metadata filtering.
+- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, advisors, and building context for ChatModel.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): relevance/fact checking and testing RAG quality.
 - [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): low/high-cardinality key values, metrics/traces.
-- [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): phân bố số tài liệu trả về.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry/export và histograms.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): ngữ nghĩa attributes, tracing và bảo vệ dữ liệu.
+- [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): distribution of returned document counts.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries/exports and histograms.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): attribute semantics, tracing, and data protection.

@@ -1,58 +1,58 @@
-# Cấu hình Java với AbstractCassandraConfiguration
+# Java configuration with AbstractCassandraConfiguration
 
-## 1. Bài toán: ai cấu hình kết nối Cassandra trong ứng dụng Spring?
+## 1. The problem: who configures Cassandra connectivity in a Spring app?
 
-Khi dùng **Spring Data Cassandra** để làm việc với Apache Cassandra, một ứng dụng cần biết ít nhất địa chỉ node để kết nối ban đầu, cổng CQL, **local data center**, keyspace và cách ánh xạ entity. Từ thông tin đó, Spring Data cùng Java Driver thiết lập phiên CQL, converter, template và hạ tầng repository.
+When using **Spring Data Cassandra** to work with Apache Cassandra, an application needs at least initial node addresses to connect to, the CQL port, the **local data center**, the keyspace, and how to map entities. From that information, Spring Data and the Java Driver establish the CQL session, converters, templates, and repository infrastructure.
 
-Có hai hướng cấu hình phổ biến:
+There are two common configuration approaches:
 
-1. **Spring Boot auto-configuration:** khai báo các thuộc tính `spring.cassandra.*`; Spring Boot tạo phần lớn bean cần thiết. Đây thường là lựa chọn đơn giản nhất khi ứng dụng dùng cấu hình thông thường.
-2. **Java configuration bằng `AbstractCassandraConfiguration`:** viết một class `@Configuration` kế thừa lớp cấu hình nền của Spring Data Cassandra, override các phương thức như `getKeyspaceName()`, `getContactPoints()`, `getPort()` và `getLocalDataCenter()`. Cách này hữu ích khi muốn kiểm soát rõ cách dựng session, phạm vi quét entity hoặc các tùy biến hạ tầng.
+1. **Spring Boot auto-configuration:** declare `spring.cassandra.*` properties; Spring Boot creates most required beans. This is usually the simplest choice when an application uses standard configuration.
+2. **Java configuration with `AbstractCassandraConfiguration`:** write a `@Configuration` class extending Spring Data Cassandra's base configuration class, overriding methods such as `getKeyspaceName()`, `getContactPoints()`, `getPort()`, and `getLocalDataCenter()`. This is useful when you want explicit control over how the session is built, entity scanning scope, or infrastructure customizations.
 
-Bài này đi sâu vào cách thứ hai. Mục tiêu là hiểu **lúc nào nên dùng Java configuration, lớp đó tạo ra điều gì, cách nối repository/`CassandraTemplate` và cách tránh cấu hình trùng với Spring Boot**. Những ví dụ tập trung vào Spring Data Cassandra thế hệ dùng **Java Driver 4.x** (thường gặp trong Spring Boot 3.x/Spring Data Cassandra 4.x); với phiên bản khác, cần đối chiếu API tương ứng.
+This lesson explores the second approach. The goal is to understand **when to use Java configuration, what that class creates, how to wire repositories/`CassandraTemplate`, and how to avoid overlapping configuration with Spring Boot**. The examples focus on the Spring Data Cassandra generation using **Java Driver 4.x** (typically found in Spring Boot 3.x / Spring Data Cassandra 4.x); for other versions, check the corresponding APIs.
 
-> `AbstractCassandraConfiguration` thuộc **Spring Data Cassandra**. Nó là một class cung cấp cấu hình cơ sở; nó **không phải** coordinator của Cassandra và không vận hành cluster. Coordinator là vai trò của một **node Cassandra** nhận và xử lý từng yêu cầu CQL trong hệ thống phân tán.
+> `AbstractCassandraConfiguration` belongs to **Spring Data Cassandra**. It is a class providing base configuration; it is **not** a Cassandra coordinator and does not operate the cluster. Coordinator is the role of a **Cassandra node** that receives and processes an individual CQL request in the distributed system.
 
-## 2. Luồng khởi tạo và vai trò của từng thành phần
+## 2. Initialization flow and the role of each component
 
 ```mermaid
 flowchart TD
     A["Spring ApplicationContext"] --> B["CassandraJavaConfig<br/>extends AbstractCassandraConfiguration"]
-    B --> C["Thông tin contact points<br/>port / local DC / keyspace"]
+    B --> C["Contact points<br/>port / local DC / keyspace"]
     B --> D["CassandraMappingContext<br/>CassandraConverter"]
     C --> E["CqlSession / Java Driver"]
     D --> F["CassandraTemplate"]
     E --> F
     F --> G["CassandraRepository"]
-    E --> H["CQL trực tiếp"]
+    E --> H["Direct CQL"]
     G --> I["Service / Controller"]
     H --> I
 ```
 
-Ý nghĩa của các thành phần:
+Meaning of the components:
 
-| Thành phần | Chức năng | Khi nào ứng dụng chạm tới? |
+| Component | Function | When does the app touch it? |
 | --- | --- | --- |
-| `AbstractCassandraConfiguration` | Cung cấp nhiều bean hạ tầng Spring Data Cassandra, dựa trên các phương thức cấu hình được override. | Khi cần tự quản lý cấu hình bằng Java thay vì chỉ dựa vào Boot. |
-| `CqlSession` | Phiên của Java Driver 4.x để gửi CQL và quản lý metadata cluster, connection pooling, load balancing. | Khi chạy statement CQL trực tiếp hoặc khi Spring Data thực thi request. |
-| `CassandraMappingContext` / `CassandraConverter` | Mô tả entity và chuyển đổi đối tượng Java với dữ liệu Cassandra. | Phía sau `@Table`, `@PrimaryKey`, template và repository. |
-| `CassandraTemplate` | API thực thi thao tác dữ liệu có hỗ trợ mapping, `Query` và kết quả Java. | Khi một query cần kiểm soát linh hoạt hơn phương thức repository. |
-| `CassandraRepository` | Abstraction repository cho thao tác dữ liệu theo entity và khóa. | Khi triển khai các thao tác CRUD và các query có cấu trúc phù hợp. |
-| `@EnableCassandraRepositories` | Kích hoạt quét repository trong các package được chỉ định. | Khi chủ động đăng ký repository qua Java configuration. |
+| `AbstractCassandraConfiguration` | Provides multiple Spring Data Cassandra infrastructure beans based on overridden configuration methods. | When you need to manage configuration in Java rather than relying solely on Boot. |
+| `CqlSession` | Java Driver 4.x session for sending CQL and managing cluster metadata, connection pooling, and load balancing. | When executing CQL statements directly or when Spring Data executes requests. |
+| `CassandraMappingContext` / `CassandraConverter` | Describes entities and converts between Java objects and Cassandra data. | Behind `@Table`, `@PrimaryKey`, templates, and repositories. |
+| `CassandraTemplate` | Data access API supporting mapping, `Query`, and Java results. | When a query needs more flexible control than repository methods provide. |
+| `CassandraRepository` | Repository abstraction for entity and key-based data operations. | When implementing CRUD operations and appropriately structured queries. |
+| `@EnableCassandraRepositories` | Enables repository scanning in the specified packages. | When explicitly registering repositories via Java configuration. |
 
-Lớp `AbstractCassandraConfiguration` được Spring tạo khi startup. Nó dùng các giá trị bạn cung cấp để tạo hạ tầng kết nối và mapping; sau đó repository/template sẽ sử dụng cùng cấu hình này. **Không tạo một `CqlSession` mới cho mỗi request HTTP**: session được thiết kế để tái sử dụng, giữ kết nối và metadata lâu dài; Spring quản lý vòng đời session do nó tạo.
+The `AbstractCassandraConfiguration` class is instantiated by Spring at startup. It uses the values you supply to build the connection and mapping infrastructure; repositories and templates then use this same configuration. **Do not create a new `CqlSession` per HTTP request**: a session is designed to be reused, maintaining long-lived connections and metadata; Spring manages the lifecycle of the session it creates.
 
-## 3. Chuẩn bị Cassandra và các dependency
+## 3. Preparing Cassandra and dependencies
 
-Giả sử đã có Cassandra đang chạy trên máy học tập, native CQL port là `9042` và node thuộc data center `dc1`. Ví dụ sẽ dùng keyspace `app_learning`.
+Assume Cassandra is running on your learning machine, the native CQL port is `9042`, and the node belongs to data center `dc1`. The example will use the `app_learning` keyspace.
 
-Trước hết, vào `cqlsh` rồi chuẩn bị schema. Ví dụ ở môi trường Docker Compose với service tên `cassandra`:
+First, open `cqlsh` and prepare the schema. For example, in a Docker Compose environment with a service named `cassandra`:
 
 ```bash
 docker compose exec cassandra cqlsh
 ```
 
-Trong `cqlsh`, chạy:
+Inside `cqlsh`, run:
 
 ```sql
 SELECT data_center, cluster_name FROM system.local;
@@ -70,11 +70,11 @@ CREATE TABLE IF NOT EXISTS app_learning.customer_by_id (
 );
 ```
 
-Ở đây `'dc1': 1` phù hợp **lab một node**. Cluster nhiều node phục vụ production cần RF theo topology và khả năng chịu lỗi thực tế; không giữ RF = 1 chỉ vì cấu hình mẫu.
+Here `'dc1': 1` is suitable for a **single-node lab**. Multi-node production clusters require an RF suited to real topology and fault-tolerance goals; do not keep RF = 1 just because it appeared in a sample.
 
-**Tại sao phải tạo keyspace trước?** Giá trị `getKeyspaceName()` chỉ cho session biết keyspace cần dùng; nó không tự tạo keyspace khi server chưa có. Việc quản lý keyspace, replication, migration bảng và dữ liệu cần một quy trình rõ ràng. Với bài học này ta tạo schema chủ động qua CQL.
+**Why must the keyspace be created first?** `getKeyspaceName()` only tells the session which keyspace to use; it does not automatically create the keyspace when missing on the server. Managing keyspaces, replication, table migrations, and data requires an explicit workflow. For this lesson, we create the schema proactively via CQL.
 
-Trong một ứng dụng Spring Boot sử dụng Gradle, dependency chính là:
+In a Spring Boot application using Gradle, the primary dependency is:
 
 ```groovy
 dependencies {
@@ -82,15 +82,15 @@ dependencies {
 }
 ```
 
-Nếu dùng Maven, artifact tương ứng là `org.springframework.boot:spring-boot-starter-data-cassandra`, và phiên bản cần được quản lý đồng bộ theo Spring Boot BOM/parent. Không tự ghép ngẫu nhiên các phiên bản Spring Data, Java Driver và Spring Framework.
+If using Maven, the corresponding artifact is `org.springframework.boot:spring-boot-starter-data-cassandra`, and its version should be managed consistently via the Spring Boot BOM/parent. Do not mix arbitrary versions of Spring Data, the Java Driver, and Spring Framework.
 
-Ví dụ dưới đây giả định ứng dụng đã có Spring Boot và đang dùng một nhánh Spring Data Cassandra tương thích với package `org.springframework.data.cassandra.*` và Java Driver 4.x `com.datastax.oss.driver.api.core.*`.
+The examples below assume the application already uses Spring Boot and a compatible Spring Data Cassandra branch with `org.springframework.data.cassandra.*` packages and Java Driver 4.x `com.datastax.oss.driver.api.core.*`.
 
-## 4. Cấu hình `AbstractCassandraConfiguration` bằng Java
+## 4. Configuring `AbstractCassandraConfiguration` in Java
 
-### 4.1. Đặt thuộc tính kết nối ngoài source code
+### 4.1. Externalizing connection properties outside source code
 
-Ví dụ `application.yml` của ứng dụng:
+Example application `application.yml`:
 
 ```yaml
 app:
@@ -101,13 +101,13 @@ app:
     keyspace: app_learning
 ```
 
-Ở đây dùng prefix riêng `app.cassandra.*` để **phân biệt cấu hình do class Java dưới đây đọc** với thuộc tính tự động của Spring Boot `spring.cassandra.*`. Khi chạy trong Docker network và service Cassandra tên `cassandra`, ứng dụng trong container phải dùng hostname `cassandra` thay vì `127.0.0.1` của chính container đó.
+Here a custom prefix `app.cassandra.*` is used to **distinguish configuration read by the Java class below** from Spring Boot's automatic `spring.cassandra.*` properties. When running inside a Docker network with a Cassandra service named `cassandra`, the containerized application must use the hostname `cassandra` rather than its own container's `127.0.0.1`.
 
-**Không viết credential hoặc secret thực vào Git.** Nếu cluster có xác thực/TLS, sử dụng secret manager, biến môi trường hoặc cấu hình được quản lý an toàn; điều chỉnh Java Driver theo yêu cầu bảo mật của môi trường.
+**Never put real credentials or secrets into Git.** If the cluster uses authentication/TLS, use a secret manager, environment variables, or securely managed configuration; adjust the Java Driver to match your environment's security requirements.
 
-### 4.2. Class Java đầy đủ
+### 4.2. Complete Java class
 
-Giả sử có package `com.example.orders.domain` chứa entity và `com.example.orders.repository` chứa repository:
+Suppose package `com.example.orders.domain` contains entities and `com.example.orders.repository` contains repositories:
 
 ```java
 package com.example.orders.config;
@@ -172,20 +172,20 @@ public class CassandraJavaConfig extends AbstractCassandraConfiguration {
 }
 ```
 
-Ở đoạn mã này:
+In this code:
 
-- `@Configuration` đưa class vào Spring ApplicationContext. Package của class phải nằm trong phạm vi component scanning hoặc được import từ cấu hình khác.
-- `@EnableCassandraRepositories` khai báo package chứa repository cần tạo bean; nếu bỏ hoặc cấu hình sai package, bean repository có thể không được tìm thấy.
-- `getKeyspaceName()` trỏ tới keyspace đã có. Tên keyspace khác tên database trong các ví dụ SQL quan hệ, và nó đi kèm chính sách replication của Cassandra.
-- `getContactPoints()` trả về các host ban đầu mà driver dùng để khám phá cluster. **Contact points không phải danh sách mọi replica**: driver có thể khám phá các node khác từ metadata sau khi kết nối.
-- `getPort()` là cổng **CQL native transport**, thông thường là `9042`; không phải cổng HTTP.
-- `getLocalDataCenter()` là data center mà driver coi là địa phương. Nó cần khớp chính xác giá trị phía Cassandra, ví dụ `dc1`. Khai báo sai có thể làm driver không tìm được node phù hợp hoặc không định tuyến như mong đợi.
-- `getEntityBasePackages()` cho mapping context biết nơi tìm entity. Nó **khác** `basePackages` của `@EnableCassandraRepositories`: một bên quét entity, bên kia quét interface repository.
-- `getSchemaAction()` trả `SchemaAction.NONE` để ứng dụng **không tự thay đổi schema** khi startup. Schema được quản lý bằng CQL/migration riêng trong ví dụ này.
+- `@Configuration` registers the class in the Spring ApplicationContext. The class's package must lie within component-scan scope or be imported by another configuration.
+- `@EnableCassandraRepositories` declares the package containing repositories to instantiate as beans; if omitted or misconfigured, repository beans may not be found.
+- `getKeyspaceName()` points to an existing keyspace. A keyspace differs from a database in relational SQL examples and carries Cassandra's replication policy.
+- `getContactPoints()` returns the initial hosts the driver uses to discover the cluster. **Contact points are not a list of every replica**: the driver can discover other nodes from metadata after connecting.
+- `getPort()` is the **CQL native transport** port, commonly `9042`; not an HTTP port.
+- `getLocalDataCenter()` is the data center the driver treats as local. It must exactly match the value on Cassandra's side, e.g., `dc1`. A wrong value can prevent the driver from finding suitable nodes or cause unexpected routing.
+- `getEntityBasePackages()` tells the mapping context where to locate entities. It **differs** from `basePackages` on `@EnableCassandraRepositories`: one scans entities, while the other scans repository interfaces.
+- `getSchemaAction()` returns `SchemaAction.NONE` so the application **does not modify schema automatically** at startup. Schema is managed via separate CQL/migrations in this example.
 
-Sử dụng constructor injection cho cấu hình giúp các giá trị bắt buộc được xác định khi tạo bean. Cách làm này vẫn là **một nguồn cấu hình duy nhất**: giá trị từ file/env truyền vào các phương thức cấu hình Spring Data, thay vì vừa dựng session bằng tay vừa để một đường auto-config khác tạo session cạnh tranh.
+Using constructor injection for configuration ensures required values are validated when the bean is created. This approach keeps **a single source of configuration**: values from files/env flow into Spring Data configuration methods, rather than manually building one session while another auto-config path creates a competing session.
 
-### 4.3. Điều gì xảy ra khi Spring khởi động?
+### 4.3. What happens when Spring starts?
 
 ```mermaid
 sequenceDiagram
@@ -195,22 +195,22 @@ sequenceDiagram
     participant Cassandra as Cassandra Node
     participant Repo as Repository / Template
 
-    App->>Config: Đọc bean @Configuration
+    App->>Config: Read @Configuration bean
     Config-->>App: Contact points, port, DC, keyspace
-    App->>Driver: Tạo CqlSession
-    Driver->>Cassandra: Kết nối CQL, đọc cluster metadata
+    App->>Driver: Create CqlSession
+    Driver->>Cassandra: Connect CQL, read cluster metadata
     Cassandra-->>Driver: Topology, schema, node info
-    App->>Repo: Khởi tạo mapping, template và repository
-    Repo->>Driver: Dùng lại session cho request
+    App->>Repo: Initialize mapping, template, and repository
+    Repo->>Driver: Reuse session for requests
 ```
 
-Cụ thể, startup có thể **thất bại** khi không kết nối được Cassandra, chọn sai local DC hoặc keyspace chưa tồn tại. Điều này khác việc REST endpoint nhận request sau khi ứng dụng đã sẵn sàng; lỗi khởi tạo hạ tầng cần được xử lý như lỗi cấu hình/môi trường.
+Specifically, startup can **fail** if Cassandra cannot be reached, the wrong local DC is selected, or the keyspace does not exist yet. This differs from a REST endpoint receiving requests after the app is ready; infrastructure startup failures should be treated as configuration/environment errors.
 
-## 5. Sử dụng entity, repository và CassandraTemplate với cấu hình vừa tạo
+## 5. Using entities, repositories, and CassandraTemplate with the new configuration
 
-Cấu hình kết nối chỉ là bước đầu. Spring Data sẽ mapping object Java vào bảng Cassandra **theo primary key của bảng**, không thể tự sửa một mô hình dữ liệu không phù hợp truy vấn.
+Connection configuration is only the first step. Spring Data maps Java objects to Cassandra tables **according to the table's primary key** and cannot fix a data model unsuited to your queries.
 
-### 5.1. Entity mapping cho bảng mẫu
+### 5.1. Entity mapping for the sample table
 
 ```java
 package com.example.orders.domain;
@@ -254,7 +254,7 @@ public class CustomerById {
 }
 ```
 
-Ở đây `customer_id` là partition key đơn giản và khóa chính của bảng. Nếu bảng thực tế có composite partition key và clustering columns, phải ánh xạ đầy đủ bằng `@PrimaryKeyClass`/`@PrimaryKeyColumn` và thiết kế query theo partition. Đừng suy luận rằng entity Java có thể truy vấn mọi field như trong RDBMS.
+Here `customer_id` is a simple partition key and the table's primary key. If a real table has a composite partition key and clustering columns, you must map them fully with `@PrimaryKeyClass`/`@PrimaryKeyColumn` and design queries around the partition. Do not assume Java entity fields can be queried arbitrarily as in an RDBMS.
 
 ### 5.2. Repository
 
@@ -270,7 +270,7 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ một service thực hiện truy cập qua repository:
+Example of a service accessing data through the repository:
 
 ```java
 package com.example.orders.service;
@@ -295,11 +295,11 @@ public class CustomerService {
 }
 ```
 
-Nhờ `@EnableCassandraRepositories`, Spring tạo bean `CustomerRepository`. Lời gọi `findById` sử dụng hạ tầng mapping/session đã cấu hình. Nếu repository ở sai package scan, ứng dụng thường báo thiếu bean trong quá trình startup.
+Thanks to `@EnableCassandraRepositories`, Spring creates the `CustomerRepository` bean. Calling `findById` uses the configured mapping/session infrastructure. If the repository is outside the scanned package, the application typically reports a missing bean during startup.
 
-### 5.3. CassandraTemplate và CQL trực tiếp
+### 5.3. CassandraTemplate and direct CQL
 
-Trong cùng ứng dụng, ta có thể inject `CassandraTemplate` khi cần điều khiển truy vấn qua abstraction của Spring Data:
+Within the same application, you can inject `CassandraTemplate` when you need query control through Spring Data's abstraction:
 
 ```java
 import java.util.UUID;
@@ -319,9 +319,9 @@ public class CustomerLookup {
 }
 ```
 
-`CustomerLookup` ở trên minh họa cách dùng template; để Spring quản lý nó, hãy đặt trong một class có stereotype phù hợp như `@Service` hoặc tạo bean. Với các câu lệnh CQL đặc thù, có thể inject trực tiếp `CqlSession`. Cả ba đường repository, template và CQL trực tiếp đều sử dụng **một cluster Cassandra phía sau**, không phải ba database khác nhau.
+`CustomerLookup` above illustrates template usage; to have Spring manage it, place it in an appropriate stereotype such as `@Service` or declare it as a bean. For specialized CQL statements, you can inject `CqlSession` directly. All three paths—repositories, templates, and direct CQL—target **the same underlying Cassandra cluster**, not three different databases.
 
-Một phép kiểm tra CQL đơn giản tại startup:
+A simple CQL check at startup:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -342,7 +342,7 @@ class CassandraSmokeTestConfig {
 
             if (row == null) {
                 throw new IllegalStateException(
-                    "Cassandra system.local khong co du lieu");
+                    "Cassandra system.local has no data");
             }
 
             System.out.printf("Cassandra DC=%s, version=%s%n",
@@ -353,11 +353,11 @@ class CassandraSmokeTestConfig {
 }
 ```
 
-Kết nối thành công với `system.local` chỉ xác nhận session có thể chạy CQL; muốn xác nhận đúng keyspace và mapping cần thực hiện thêm thao tác đọc/ghi có kiểm soát trên bảng `app_learning.customer_by_id`. Đoạn smoke test phù hợp cho môi trường học; trong production, nên dùng health indicator/metric và chính sách startup rõ ràng.
+Successfully querying `system.local` only confirms the session can run CQL; verifying the right keyspace and mapping requires a controlled read/write against `app_learning.customer_by_id`. That smoke test fits a learning environment; in production, prefer health indicators/metrics and a clear startup policy.
 
-## 6. Những chỗ dễ nhầm với Spring Boot auto-configuration
+## 6. Common points of confusion with Spring Boot auto-configuration
 
-**Khi chỉ cần kết nối thông thường**, Spring Boot thường có thể tự cấu hình bằng:
+**When only standard connectivity is needed**, Spring Boot can usually auto-configure everything with:
 
 ```yaml
 spring:
@@ -369,63 +369,63 @@ spring:
     schema-action: NONE
 ```
 
-Khi chọn lối này, **không nhất thiết phải viết class kế thừa `AbstractCassandraConfiguration`**. Spring Boot sẽ tạo bean thích hợp nếu các điều kiện auto-configuration thỏa mãn.
+When choosing this route, **you do not need to write a class extending `AbstractCassandraConfiguration`**. Spring Boot creates the appropriate beans when auto-configuration conditions are met.
 
-Ngược lại, ví dụ Java configuration ở phần 4 đọc từ `app.cassandra.*`; các giá trị `spring.cassandra.*` **không tự động ghi đè** các phương thức override `getContactPoints()`/`getKeyspaceName()`. Nếu trộn cả hai cách mà không hiểu điều kiện auto-configuration, ứng dụng có thể thấy:
+Conversely, the Java configuration example in section 4 reads from `app.cassandra.*`; `spring.cassandra.*` values **do not automatically override** your overridden `getContactPoints()`/`getKeyspaceName()` methods. Mixing both approaches without understanding auto-configuration conditions can lead to:
 
-- Nhiều bean hạ tầng không tương thích hoặc bị đăng ký trùng tên.
-- Một cấu hình kết nối chạy nhưng lại trỏ sai keyspace/DC so với dự định.
-- Cấu hình credential, SSL, timeout hay retry trên `spring.cassandra.*` không được áp dụng như mong muốn vì custom bean/session đang chi phối.
-- Repository được quét bởi nhiều đường khác nhau hoặc thiếu package scan.
+- Multiple incompatible or duplicate-named infrastructure beans.
+- A working connection pointing to a different keyspace/DC than intended.
+- Credentials, SSL, timeouts, or retries under `spring.cassandra.*` not taking effect as expected because a custom bean/session overrides them.
+- Repositories scanned via multiple paths or missed due to scan configuration.
 
-| Tình huống | Hướng nên cân nhắc | Lý do |
+| Scenario | Approach to consider | Reason |
 | --- | --- | --- |
-| Một Cassandra cluster, thuộc tính kết nối cơ bản | Boot auto-config với `spring.cassandra.*` | Ít mã Java, dễ quản lý theo profile/env. |
-| Cần tự khai báo mapping/repository scan và hook cấu hình session | `AbstractCassandraConfiguration` | Chủ động lifecycle/hạ tầng Spring Data theo yêu cầu. |
-| Có custom `CqlSession`, auth/TLS hoặc driver settings phức tạp | Chọn một đường tạo session rõ ràng, áp dụng API/driver configuration tương thích | Tránh hai session hoặc cấu hình chồng chéo. |
-| Nhiều keyspace hoặc nhiều cluster độc lập | Thiết kế bean/session/template/repository rõ phạm vi | Cần quản lý định tuyến repository đến đúng session/template; không giải quyết chỉ bằng sửa một keyspace string. |
+| Single Cassandra cluster, basic connection properties | Boot auto-config with `spring.cassandra.*` | Less Java code, easy to manage per profile/env. |
+| Need explicit mapping/repository scan and session configuration hooks | `AbstractCassandraConfiguration` | Direct control over Spring Data lifecycle/infrastructure. |
+| Custom `CqlSession`, complex auth/TLS, or advanced driver settings | Pick one clear session creation path, apply compatible API/driver configuration | Avoids two sessions or overlapping configuration. |
+| Multiple keyspaces or independent clusters | Scope beans/sessions/templates/repositories explicitly | Requires routing repositories to the right session/template; cannot be solved just by changing one keyspace string. |
 
-Một nguyên tắc hữu ích: **chỉ định rõ ai sở hữu `CqlSession` và Cassandra infrastructure beans**. Khi sửa cấu hình, kiểm tra context để chắc chắn ứng dụng đang dùng bean được kỳ vọng. Nếu dự án đang hoạt động với Boot auto-config, chỉ thêm custom Java configuration khi có yêu cầu cụ thể về khả năng điều khiển.
+A helpful rule: **explicitly designate who owns `CqlSession` and the Cassandra infrastructure beans**. When editing configuration, inspect the context to ensure the application uses the expected beans. If a project works cleanly with Boot auto-config, add custom Java configuration only when there is a specific requirement for extra control.
 
-### Nâng cấp phiên bản: những gì cần kiểm tra
+### Version upgrades: what to verify
 
-- Spring Data Cassandra 4.x dùng Java Driver 4.x với class `com.datastax.oss.driver.api.core.CqlSession`. Các hướng dẫn rất cũ dùng `com.datastax.driver.core.Session` thuộc driver đời trước và không thể copy nguyên vào dự án mới.
-- Thuộc tính Boot 3.x thường nằm dưới `spring.cassandra.*`, còn các ví dụ Boot 2.x có thể sử dụng `spring.data.cassandra.*`. Kiểm tra đúng tài liệu của **phiên bản Boot đang chạy**.
-- Các hook cấu hình đặc thù (driver builder, SSL/auth, load balancing, schema action, lifecycle) có thể khác giữa các nhánh Spring Data. Khi tùy biến sâu, kiểm tra chữ ký API và thứ tự khởi tạo thay vì áp dụng snippet cũ không kiểm chứng.
+- Spring Data Cassandra 4.x uses Java Driver 4.x with `com.datastax.oss.driver.api.core.CqlSession`. Very old guides using `com.datastax.driver.core.Session` belong to the previous driver generation and cannot be copied verbatim into modern projects.
+- Boot 3.x properties typically live under `spring.cassandra.*`, whereas Boot 2.x examples may use `spring.data.cassandra.*`. Consult documentation for **the exact Boot version you run**.
+- Specific configuration hooks (driver builder, SSL/auth, load balancing, schema actions, lifecycle) may vary across Spring Data branches. When customizing deeply, verify API signatures and initialization order rather than copying unverified legacy snippets.
 
-## 7. Local data center, partition routing và tính nhất quán
+## 7. Local data center, partition routing, and consistency
 
-### 7.1. Local DC không chỉ là một chuỗi cấu hình
+### 7.1. Local DC is not just an arbitrary string
 
-Java Driver được cấu hình local DC để chọn node phù hợp theo topology. Khi ứng dụng chạy ở DC `dc1`, giá trị `getLocalDataCenter()` thường phải khớp tên mà Cassandra công bố cho DC đó. Trên môi trường học tập, kiểm tra bằng:
+The Java Driver uses the configured local DC to pick topology-appropriate nodes. When the application runs in DC `dc1`, `getLocalDataCenter()` normally must match the name published by Cassandra for that DC. In a learning environment, check with:
 
 ```sql
 SELECT data_center, rack FROM system.local;
 ```
 
-Đặt local DC sai có thể làm driver không có node phù hợp, mặc dù TCP port mở. Trong môi trường đa DC, không mặc định lấy DC của một node ngẫu nhiên nếu ứng dụng được triển khai tại DC khác; xác định địa điểm ứng dụng, contact points, replication và chính sách định tuyến cùng nhóm vận hành.
+Setting the wrong local DC can leave the driver with no eligible nodes even when the TCP port is open. In multi-DC environments, do not arbitrarily copy a random node's DC if the application is deployed in another DC; align app placement, contact points, replication, and routing policies with your operations team.
 
-### 7.2. Keyspace replication khác consistency level
+### 7.2. Keyspace replication vs. consistency level
 
-**RF (replication factor)** là số bản sao của mỗi partition theo phạm vi cấu hình; **CL (consistency level)** là số phản hồi cần có để coordinator trả thành công cho một thao tác. `AbstractCassandraConfiguration` cấu hình kết nối **không tự quyết định CL phù hợp nghiệp vụ**.
+**RF (replication factor)** is the number of copies of each partition within the configured scope; **CL (consistency level)** is the number of responses required for the coordinator to return success for an operation. Configuring connectivity in `AbstractCassandraConfiguration` **does not automatically decide the business-appropriate CL**.
 
-Ví dụ cluster một DC có RF = 3:
+Example single-DC cluster with RF = 3:
 
-| CL | Số phản hồi cần thiết | Ứng dụng nên hiểu |
+| CL | Required responses | What the app should understand |
 | --- | --- | --- |
-| `LOCAL_ONE` | 1 từ local DC | Thường ít phải chờ hơn; có thể đọc bản chưa cập nhật. |
-| `LOCAL_QUORUM` | 2 từ local DC | Hai trong ba replica phải phản hồi hợp lệ. |
-| `ALL` | 3 | Nhạy với một replica không phản hồi. |
+| `LOCAL_ONE` | 1 from local DC | Usually lower wait time; may read stale data before replication catches up. |
+| `LOCAL_QUORUM` | 2 from local DC | Two of three replicas must respond validly. |
+| `ALL` | 3 | Sensitive to any single unresponsive replica. |
 
-Với **lab một node, RF = 1**, quorum của local DC cũng chỉ cần một replica. Không dùng lab này để kết luận về khả năng chịu lỗi khi một replica down trong RF = 3.
+With a **single-node lab, RF = 1**, local DC quorum also needs just one replica. Do not use this lab to draw conclusions about fault tolerance when one replica goes down under RF = 3.
 
-Ứng dụng cần đánh giá read/write CL, retry và idempotency cùng nhau. **Write timeout không chứng minh ghi thất bại hoàn toàn**, vì một hoặc nhiều replica có thể đã áp dụng mutation trước khi client nhận lỗi. Việc điều chỉnh CL nên xuất phát từ yêu cầu nghiệp vụ và topology, không chỉ từ nhu cầu “hết timeout”.
+The application must evaluate read/write CL, retries, and idempotency together. **A write timeout does not prove the write completely failed**, because one or more replicas may have applied the mutation before the client received the error. Choosing CL should follow business and topology requirements—not merely the desire to "stop timeouts."
 
-### 7.3. Tùy biến CL/timeout thuộc về driver hoặc từng statement
+### 7.3. Tuning CL/timeouts belongs to the driver or individual statements
 
-`AbstractCassandraConfiguration` cung cấp nền tảng session; các lựa chọn như CL mặc định, request timeout, load balancing, paging, retry policy thường cấu hình qua **Java Driver configuration/execution profile** hoặc từng statement. Chúng không được quyết định bằng cách sửa tên keyspace hoặc port.
+`AbstractCassandraConfiguration` provides the session foundation; choices such as default CL, request timeout, load balancing, paging, and retry policy are typically configured through **Java Driver configuration/execution profiles** or per statement. They are not controlled by changing the keyspace name or port.
 
-Ví dụ dùng `CqlSession` và Java Driver để đặt CL cho một thao tác **đọc** cụ thể:
+Example using `CqlSession` and the Java Driver to set CL for a specific **read** operation:
 
 ```java
 import java.util.UUID;
@@ -453,56 +453,56 @@ public class CustomerCqlReader {
 }
 ```
 
-Ví dụ dùng `LOCAL_ONE` vì keyspace lab có RF = 1. Trên cluster thực, CL cần được chọn theo mức nhất quán và khả năng chịu lỗi; page size ở đây chỉ là kích thước fetch và **không phải** giới hạn số hàng tối đa cho mọi loại truy vấn. Các câu lệnh truy cập dữ liệu nhiều lần nên cân nhắc prepared statement để tối ưu hiệu năng và định tuyến theo partition key.
+The example uses `LOCAL_ONE` because the lab keyspace has RF = 1. On a real cluster, choose CL according to consistency guarantees and fault tolerance; `pageSize` here is only the fetch size and **is not** a maximum row cap across all query types. Repeated data-access statements should consider prepared statements for performance and partition-key-aware routing.
 
-## 8. Một số tùy biến nâng cao và ranh giới trách nhiệm
+## 8. Advanced customizations and boundaries of responsibility
 
-Không nên nhồi mọi thiết lập của Cassandra Server vào class `AbstractCassandraConfiguration`. Cần phân biệt:
+Avoid cramming every Cassandra Server setting into `AbstractCassandraConfiguration`. Separate concerns clearly:
 
-| Phạm vi | Ví dụ | Ai xử lý? |
+| Scope | Examples | Who handles it? |
 | --- | --- | --- |
-| **Spring Data mapping** | Entity package, converter, `CassandraTemplate`, repository scan, schema action | Nhóm ứng dụng |
-| **Driver/session** | Contact points, local DC, authentication, TLS, request timeout, retry, connection pooling, load balancing | Nhóm ứng dụng phối hợp nền tảng |
-| **Schema dữ liệu** | Partition key, clustering key, TTL, bảng theo query, migration | Nhóm ứng dụng thiết kế; nhóm nền tảng đánh giá tài nguyên |
-| **Cluster/server** | RF theo DC, node/rack placement, repair, compaction, backup, nâng cấp | Nhóm vận hành Cassandra |
+| **Spring Data mapping** | Entity packages, converters, `CassandraTemplate`, repository scan, schema action | Application team |
+| **Driver/session** | Contact points, local DC, authentication, TLS, request timeouts, retries, connection pooling, load balancing | Application team with platform team |
+| **Data schema** | Partition keys, clustering keys, TTL, query-driven tables, migrations | Application team designs; platform team reviews capacity |
+| **Cluster/server** | RF per DC, node/rack placement, repair, compaction, backups, upgrades | Cassandra operations team |
 
-**Auth và TLS:** không đưa mật khẩu, private key hay chứng chỉ bí mật trực tiếp vào class Java. Driver hỗ trợ các tùy chọn xác thực và TLS nhưng cách cấu hình cụ thể phụ thuộc phiên bản và hạ tầng. Khi cần thêm các tùy biến này trong Java configuration, dùng extension point của phiên bản Spring Data đang có hoặc cấu hình driver phù hợp; xác nhận session thực tế dùng những thông số đó, và tránh tạo thêm session thứ hai chỉ để áp dụng auth.
+**Auth and TLS:** never hardcode passwords, private keys, or secret certificates directly in Java classes. The driver supports auth and TLS options, though exact configuration varies with versions and infrastructure. When adding them in Java configuration, use your Spring Data version's extension points or compatible driver configuration; verify the live session picks up those settings, and avoid creating a second session just to apply auth.
 
-**SchemaAction:** `SchemaAction.NONE` giúp tránh những thay đổi DDL bất ngờ khi ứng dụng khởi chạy. Nếu chủ động dùng schema action khác trong bài lab, cần hiểu hành vi chính xác của lựa chọn đó, các rủi ro xóa/tạo bảng và tác động giữa các phiên bản; production nên dùng migration có kiểm soát.
+**SchemaAction:** `SchemaAction.NONE` prevents unexpected DDL changes at startup. If you intentionally use another schema action in a lab, understand its exact behavior, table drop/create risks, and version differences; production should use controlled migrations.
 
-**Nhiều cluster:** nếu ứng dụng cần truy cập hai cluster độc lập, một class đơn giản kế thừa `AbstractCassandraConfiguration` không đủ để tự động định tuyến đúng mọi repository. Cần thiết kế session/template/converter/transaction boundary và package repository tách biệt, đồng thời kiểm tra đầy đủ bean names và lifecycle. Nên bắt đầu từ một cluster cho mục tiêu học tập.
+**Multiple clusters:** if an application must access two independent clusters, a single simple class extending `AbstractCassandraConfiguration` is not enough to route every repository automatically. Design separate session/template/converter boundaries and repository packages, and verify bean names and lifecycles carefully. Start with a single cluster for learning purposes.
 
-**Hiệu năng:** session tái sử dụng metadata và connection pool; tránh khởi tạo session trên mỗi thao tác. Giới hạn kích thước partition, truy vấn theo partition key, dùng paging state khi kết quả lớn, theo dõi latency/timeout và số retry. Tăng connection pool hoặc timeout không cứu được query phải đọc quá nhiều partition.
+**Performance:** a session reuses metadata and connection pools; avoid initializing a session per operation. Bound partition sizes, query by partition key, use paging state for large results, and monitor latency/timeouts and retries. Enlarging the connection pool or timeouts will not rescue a query scanning too many partitions.
 
-## 9. Lỗi thường gặp khi cấu hình thủ công
+## 9. Common errors with manual configuration
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Startup báo không kết nối được tới Cassandra/`AllNodesFailedException` | Cassandra chưa sẵn sàng, sai host/port, Docker port chưa publish hoặc firewall. | Dùng `cqlsh`, xác minh host/port từ môi trường chạy **ứng dụng**, xem log Cassandra và driver. |
-| Driver báo local DC không hợp lệ hoặc không có node khả dụng | `getLocalDataCenter()` không khớp topology hoặc contact points trỏ sang DC khác. | Chạy `SELECT data_center FROM system.local;`, đối chiếu DC thực tế của node/app. |
-| Keyspace `app_learning` không tồn tại | Chưa tạo keyspace, sai cluster hoặc nhầm cấu hình `getKeyspaceName()`. | Kiểm tra `DESCRIBE KEYSPACE app_learning;` bằng `cqlsh` trên đúng cluster. |
-| `Unconfigured table` hoặc repository truy vấn thất bại | Chưa tạo bảng, sai keyspace, sai tên cột, entity mapping không khớp schema. | Kiểm tra bảng qua CQL; đối chiếu `@Table`, `@PrimaryKey`, `@Column`. |
-| `No qualifying bean of type CustomerRepository` | Repository không nằm trong `@EnableCassandraRepositories` hoặc config không được scan. | Kiểm tra package, `@Configuration` và bootstrap Spring. |
-| Entity mapping sai hoặc báo không tìm thấy persistent entity | `getEntityBasePackages()` chưa quét đúng package, entity thiếu khóa hoặc sai annotation. | Kiểm tra tên package, các annotation mapping và primary key của bảng. |
-| `NoUniqueBeanDefinitionException` hoặc bean config bị trùng | Tạo nhiều bean `CqlSession`/`CassandraTemplate` hoặc kích hoạt cấu hình trùng giữa Boot và Java. | Kiểm tra tất cả class `@Configuration`, bean definitions và auto-config condition report. |
-| App chạy trên Docker nhưng `127.0.0.1:9042` không tới Cassandra | `localhost` ở trong container chỉ chính container đó. | Dùng Docker service name trên cùng network, ví dụ `cassandra:9042`. |
-| Không thấy thay đổi khi sửa `spring.cassandra.*` | Cấu hình thủ công đọc `app.cassandra.*` hoặc bean riêng đang chi phối. | Xem constructor Java config và nguồn properties; thống nhất một cơ chế. |
-| API chậm dù kết nối thành công | Partition quá lớn, truy vấn không có partition key, CL cao, retries, tombstone hoặc node chậm. | Đo query, CL, key, page size, node health; không chỉ tăng timeout. |
+| Startup reports unable to reach Cassandra / `AllNodesFailedException` | Cassandra not ready, wrong host/port, Docker port unpublished, or firewall. | Use `cqlsh`, verify host/port from **the application's runtime environment**, inspect Cassandra and driver logs. |
+| Driver reports invalid local DC or no available nodes | `getLocalDataCenter()` mismatches topology or contact points point to another DC. | Run `SELECT data_center FROM system.local;`, compare against the actual node/app DC. |
+| Keyspace `app_learning` does not exist | Keyspace not created, wrong cluster, or wrong `getKeyspaceName()`. | Run `DESCRIBE KEYSPACE app_learning;` via `cqlsh` on the target cluster. |
+| `Unconfigured table` or repository query fails | Table not created, wrong keyspace, wrong column name, entity mapping mismatches schema. | Inspect table via CQL; cross-check `@Table`, `@PrimaryKey`, `@Column`. |
+| `No qualifying bean of type CustomerRepository` | Repository not under `@EnableCassandraRepositories` or config not scanned. | Check packages, `@Configuration`, and Spring bootstrap. |
+| Wrong entity mapping or persistent entity not found | `getEntityBasePackages()` scans wrong package, entity lacks key or has wrong annotations. | Verify package names, mapping annotations, and table primary key. |
+| `NoUniqueBeanDefinitionException` or duplicate config beans | Multiple `CqlSession`/`CassandraTemplate` beans or overlapping Boot and Java configs. | Check all `@Configuration` classes, bean definitions, and the auto-config condition report. |
+| App runs in Docker but `127.0.0.1:9042` fails to reach Cassandra | `localhost` inside a container points only to that container. | Use the Docker service name on the shared network, e.g., `cassandra:9042`. |
+| Changes to `spring.cassandra.*` have no effect | Manual configuration reads `app.cassandra.*` or a custom bean takes precedence. | Inspect Java config constructor and property sources; unify on one mechanism. |
+| API is slow despite successful connection | Oversized partition, query missing partition key, high CL, retries, tombstones, or slow node. | Measure query, CL, keys, page size, and node health; do not just raise timeouts. |
 
-### Cách khoanh vùng có thứ tự
+### An ordered isolation sequence
 
-1. **Phía Cassandra:** node có chạy và chấp nhận CQL không? Dùng `cqlsh` và kiểm tra `system.local`.
-2. **Phía network:** ứng dụng đang chạy ở host hay container? `contact-points` và `port` có thể truy cập từ đúng môi trường đó không?
-3. **Phía topology:** giá trị `getLocalDataCenter()` có trùng data center thực tế không?
-4. **Phía schema:** keyspace có tồn tại; bảng và primary key có phù hợp entity không?
-5. **Phía Spring:** config class có được scan; repository/entity có nằm trong đúng package; có bean trùng không?
-6. **Phía nghiệp vụ:** câu truy vấn đi theo partition key, CL phù hợp, pagination/retry hợp lý không?
+1. **Cassandra side:** is the node running and accepting CQL? Use `cqlsh` and inspect `system.local`.
+2. **Network side:** is the app running on the host or in a container? Are `contact-points` and `port` reachable from that exact environment?
+3. **Topology side:** does `getLocalDataCenter()` match the actual data center?
+4. **Schema side:** does the keyspace exist; do the table and primary key match the entity?
+5. **Spring side:** is the config class scanned; are repositories/entities in the right packages; are there duplicate beans?
+6. **Business/query side:** does the query follow the partition key, is CL appropriate, and are pagination/retries sensible?
 
-Cách này giúp tách lỗi **không khởi tạo được session** khỏi lỗi **đã kết nối nhưng query/mapping không đúng**.
+This sequence separates **session initialization failures** from **connected-but-broken query/mapping issues**.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-check practice exercise
 
-Hãy dùng đúng ví dụ `app_learning`, tạo một bản ghi rồi đọc từ repository:
+Use the `app_learning` example, insert a record, and read it via the repository:
 
 ```sql
 INSERT INTO app_learning.customer_by_id
@@ -515,25 +515,25 @@ FROM app_learning.customer_by_id
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Sau đó:
+Then:
 
-1. Khởi chạy ứng dụng có `CassandraJavaConfig`, xác nhận smoke test in đúng DC và phiên bản Cassandra.
-2. Gọi `CustomerRepository.findById(...)` với UUID trong ví dụ, đối chiếu `displayName` và `tier` với kết quả `cqlsh`.
-3. Sử dụng `CassandraTemplate.selectOneById(...)` và kiểm tra hai cách cho cùng một record.
-4. Đổi thử `app.cassandra.keyspace` sang keyspace không tồn tại **trong lab** để quan sát lỗi startup; khôi phục giá trị đúng sau thử nghiệm.
-5. Đổi thử `app.cassandra.local-datacenter` thành một giá trị sai **trong lab**, quan sát lỗi và sửa về DC được `system.local` công bố.
-6. Đưa repository sang ngoài package scan trong một nhánh thực hành để thấy vì sao `@EnableCassandraRepositories` quan trọng.
-7. So sánh cấu hình Java thủ công với cách dùng duy nhất `spring.cassandra.*`; xác định bean nào thực sự được tạo trong từng cách.
+1. Start the application with `CassandraJavaConfig`, confirming the smoke test prints the right DC and Cassandra version.
+2. Call `CustomerRepository.findById(...)` with the UUID from the example, matching `displayName` and `tier` against `cqlsh` output.
+3. Use `CassandraTemplate.selectOneById(...)` and verify both approaches return the same record.
+4. Temporarily change `app.cassandra.keyspace` to a nonexistent keyspace **in your lab** to observe the startup error; restore the valid value afterward.
+5. Temporarily change `app.cassandra.local-datacenter` to an invalid value **in your lab**, observe the error, and restore the DC reported by `system.local`.
+6. Move the repository outside the scan package on a practice branch to see why `@EnableCassandraRepositories` matters.
+7. Compare manual Java configuration against using `spring.cassandra.*` alone; identify which beans are actually created in each approach.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-- [ ] Chọn một cơ chế sở hữu session rõ ràng: Boot auto-configuration hoặc custom Java configuration.
-- [ ] `getContactPoints()`, `getPort()` và `getLocalDataCenter()` phù hợp môi trường chạy thực tế.
-- [ ] `getKeyspaceName()` trỏ đến keyspace đã được quản lý và tồn tại trên cluster.
-- [ ] Package quét entity và repository chính xác; entity ánh xạ primary key đúng cấu trúc bảng.
-- [ ] Không nhúng secrets vào Java/yaml lưu trong Git; có kế hoạch auth/TLS khi cần.
-- [ ] Schema action/migration được kiểm soát; không tự thay đổi bảng bất ngờ khi startup.
-- [ ] Read/write CL, timeout, retry, paging và hiệu năng được thiết kế theo query pattern và RF/topology.
-- [ ] Có smoke test kết nối và kiểm thử repository/template trên schema thực tế.
+- [ ] Choose one clear session ownership mechanism: Boot auto-configuration or custom Java configuration.
+- [ ] `getContactPoints()`, `getPort()`, and `getLocalDataCenter()` match the real runtime environment.
+- [ ] `getKeyspaceName()` points to an existing, managed keyspace on the cluster.
+- [ ] Entity and repository scan packages are accurate; entities map primary keys matching the table structure.
+- [ ] No secrets are committed in Java/YAML files in Git; auth/TLS plans are in place where needed.
+- [ ] Schema action/migrations are controlled; tables are never altered unexpectedly at startup.
+- [ ] Read/write CL, timeouts, retries, paging, and performance are designed around query patterns and RF/topology.
+- [ ] Connection smoke tests and repository/template tests run against a real schema.
 
-**Điểm mấu chốt:** `AbstractCassandraConfiguration` giúp khai báo rõ ràng **cách Spring Data Cassandra kết nối, mapping và cung cấp hạ tầng truy cập dữ liệu**. Dù dùng Java config, phần quan trọng của Cassandra vẫn nằm ở **thiết kế bảng theo truy vấn, partition key, consistency level, paging và kiểm soát hiệu năng phân tán**. Chọn một nguồn cấu hình nhất quán, hiểu vòng đời `CqlSession` và kiểm thử trên đúng cluster sẽ giúp ứng dụng dễ bảo trì hơn.
+**Key takeaway:** `AbstractCassandraConfiguration` makes **how Spring Data Cassandra connects, maps entities, and provides data-access infrastructure** explicit. Even when using Java configuration, Cassandra's core success factors remain **query-driven table design, partition keys, consistency levels, paging, and distributed performance control**. Choosing one consistent configuration source, understanding the `CqlSession` lifecycle, and testing against a real cluster will make your application much easier to maintain.

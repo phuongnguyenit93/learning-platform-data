@@ -1,53 +1,53 @@
-# Khi Kubernetes Service, DNS và cấu hình qua volume đã đủ
+# When Kubernetes Service, DNS, and Volume-Based Configuration Are Enough
 
-## Mục tiêu của quyết định kiến trúc
+## Goal of the Architecture Decision
 
-Trong chương **Lựa chọn kiến trúc** của module **SPRING_CLOUD_KUBERNETES**, bài này giúp xác định khi nào một ứng dụng Spring có thể dựa vào Kubernetes Service, DNS và các file cấu hình được mount vào Pod để đáp ứng yêu cầu triển khai.
+In the **Architecture Decisions** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson helps determine when a Spring application can rely on Kubernetes Services, DNS, and configuration files mounted into the Pod to meet deployment requirements.
 
-Cách triển khai này phù hợp khi ứng dụng gọi một tập dịch vụ đã biết qua địa chỉ ổn định, không cần tự chọn Pod bằng metadata, và có thể nhận cấu hình mới qua một đợt rollout có kiểm soát. Spring Boot cung cấp HTTP client, cơ chế đọc file cấu hình và health endpoint; Kubernetes cung cấp đường tới backend cùng việc đưa ConfigMap, Secret vào container.
+This approach fits when the application calls a known set of services through stable addresses, does not need to select Pods itself using metadata, and can receive new configuration through a controlled rollout. Spring Boot provides the HTTP client, configuration file reading mechanism, and health endpoints; Kubernetes provides routing to backends along with delivering ConfigMaps and Secrets into containers.
 
-Sau bài học, bạn có thể giải thích ranh giới trách nhiệm giữa nền tảng và ứng dụng, dựng một cấu hình minh họa, kiểm chứng hành vi khi thay Pod hoặc cấu hình, và ghi lại điều kiện cần để mở lại quyết định. Những phần như DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher sẽ được xem xét theo yêu cầu cụ thể.
+After this lesson, you will be able to explain the boundary of responsibilities between the platform and the application, build an illustrative configuration, verify behavior when replacing Pods or configuration, and document the conditions required to revisit the decision. Components such as DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher will be evaluated against specific requirements.
 
-Các ví dụ Spring dùng Java 17 và API của Spring Boot 3.5/Spring Framework 6.2. Đây là nội dung minh họa kiến trúc, chưa được thực thi trên cluster của bạn.
+The Spring examples use Java 17 and Spring Boot 3.5 / Spring Framework 6.2 APIs. This is illustrative architectural material and has not been executed on your cluster.
 
-## 1. “Đã đủ” nghĩa là đáp ứng những yêu cầu nào?
+## 1. What Requirements Does "Enough" Mean Satisfying?
 
-Đánh giá từng yêu cầu thay vì đếm số lượng microservice:
+Evaluate each requirement rather than counting microservices:
 
-| Câu hỏi | Điều kiện phù hợp với Service/DNS và volume |
+| Question | Condition suited for Service/DNS and volumes |
 | --- | --- |
-| Ứng dụng cần tìm gì? | Một địa chỉ dịch vụ đã biết, chẳng hạn `inventory-api` |
-| Ai chọn backend? | Cơ chế Service của cluster có thể đáp ứng đường gọi |
-| Có cần biết từng Pod không? | Không cần danh sách instance hoặc metadata của từng instance |
-| Khi nào cấu hình mới phải có hiệu lực? | Có thể thông qua khởi động Pod mới và rollout |
-| Có cần đổi cấu hình đồng thời tuyệt đối không? | Chấp nhận giai đoạn chuyển tiếp đã được thiết kế |
-| Ứng dụng có cần đọc Kubernetes API không? | Không cần cho việc gọi dịch vụ và đọc file đã mount |
-| Yêu cầu quan sát là gì? | Có thể đo đường gọi, health và phiên bản cấu hình mà không truy vấn API từ ứng dụng |
+| What does the application need to locate? | A known service address, such as `inventory-api` |
+| Who selects the backend? | The cluster's Service mechanism can handle the call path |
+| Does it need to know individual Pods? | No need for an instance list or per-instance metadata |
+| When must new configuration take effect? | Can happen via starting new Pods and rollout |
+| Must configuration change strictly simultaneously? | A designed transition window is acceptable |
+| Does the application need to read the Kubernetes API? | Not needed for calling services and reading mounted files |
+| What are the observability requirements? | Can measure call paths, health, and config version without querying the API from the app |
 
-Ví dụ, một API xử lý đơn hàng cần gọi kho qua một Service ổn định; cấu hình vận hành thay đổi vài lần trong một đợt phát hành và có thể rollout. Tập yêu cầu đó có thể được đáp ứng bằng nền tảng Kubernetes cùng Spring Boot.
+For example, an order-processing API needs to call inventory through a stable Service; operational configuration changes a few times per release and can be rolled out. That set of requirements can be met by the Kubernetes platform together with Spring Boot.
 
-Ngược lại, yêu cầu “định tuyến từng request theo một nhãn Pod thay đổi trong runtime” hoặc “áp dụng cấu hình mới mà không thay Pod trong một khoảng trễ rất ngắn” cần được phân tích thêm. Đó là khác biệt về hành vi cần đạt, không chỉ khác biệt về quy mô.
+Conversely, a requirement to "route each request based on a Pod label that changes at runtime" or "apply new configuration without replacing Pods within a very short latency window" needs further analysis. That is a difference in required behavior, not merely a difference in scale.
 
-Đặt tiêu chí có thể đo. Ví dụ “cấu hình có hiệu lực sau khi rollout hoàn tất” đủ rõ để kiểm chứng; “cấu hình phải tự đồng bộ” còn thiếu thời hạn, cơ chế và phạm vi replica.
+Set measurable criteria. For example, "configuration takes effect after rollout completes" is clear enough to verify; "configuration must sync automatically" is missing a deadline, mechanism, and replica scope.
 
-## 2. Service và DNS đảm nhiệm phần nào của đường gọi?
+## 2. Which Part of the Call Path Do Service and DNS Handle?
 
-### 2.1. Địa chỉ ổn định cho tập backend
+### 2.1. Stable address for the backend set
 
-Giả sử `orders-api` gọi `inventory-api` trong namespace `shop`:
+Suppose `orders-api` calls `inventory-api` in the `shop` namespace:
 
 ```mermaid
 flowchart LR
-    A[orders-api: HTTP client thông thường] --> B[DNS của inventory-api]
-    B --> C[ClusterIP và Service port]
+    A[orders-api: standard HTTP client] --> B[DNS of inventory-api]
+    B --> C[ClusterIP and Service port]
     C --> D[Backend inventory Pod 1]
     C --> E[Backend inventory Pod 2]
-    F[Readiness và selector] --> C
+    F[Readiness and selector] --> C
 ```
 
-Service thông thường có DNS trỏ tới ClusterIP. Việc thay Pod không yêu cầu ứng dụng gọi phải nhận biết từng địa chỉ Pod mới, miễn Service và đường mạng tương ứng vẫn hoạt động. [Kubernetes DNS for Services](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#a-aaaa-records)
+A standard Service has DNS pointing to a ClusterIP. Replacing Pods does not require the calling application to track each new Pod IP, as long as the Service and corresponding network path continue working. [Kubernetes DNS for Services](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#a-aaaa-records)
 
-Ví dụ Service cho backend có listener nghiệp vụ `8080`:
+Example Service for a backend with a business listener on `8080`:
 
 ```yaml
 apiVersion: v1
@@ -65,55 +65,55 @@ spec:
       targetPort: 8080
 ```
 
-HTTP client gọi Service port `80`, còn Kubernetes chuyển tới target port `8080` của backend. Không ghép DNS của Service với một cổng container bất kỳ rồi giả định chúng tương đương. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service)
+The HTTP client calls Service port `80`, while Kubernetes forwards to the backend's target port `8080`. Do not combine a Service's DNS name with an arbitrary container port and assume they are equivalent. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service)
 
-Các dạng tên cần phân biệt:
+Name forms to distinguish:
 
-| Địa chỉ | Ý nghĩa |
+| Address | Meaning |
 | --- | --- |
-| `inventory-api` | Tên ngắn, được phân giải theo namespace và search domain của Pod |
-| `inventory-api.shop` | Chỉ rõ namespace `shop` trong môi trường DNS Kubernetes thông thường |
-| `inventory-api.shop.svc.cluster.local` | Tên đầy đủ khi cluster domain là `cluster.local` |
-| `10.x.x.x` của một Pod | Địa chỉ instance có vòng đời theo Pod, không phải địa chỉ dịch vụ ổn định |
+| `inventory-api` | Short name, resolved according to the Pod's namespace and search domains |
+| `inventory-api.shop` | Explicitly specifies namespace `shop` in a standard Kubernetes DNS environment |
+| `inventory-api.shop.svc.cluster.local` | Fully qualified name when the cluster domain is `cluster.local` |
+| `10.x.x.x` of a Pod | Instance address tied to a Pod's lifecycle, not a stable service address |
 
-Ví dụ trong bài dùng `cluster.local`; thay bằng cluster domain thực nếu môi trường dùng giá trị khác. DNS nội bộ cluster cũng không mặc nhiên truy cập được từ máy ngoài cluster.
+Examples in this lesson use `cluster.local`; replace with your actual cluster domain if the environment uses another value. Cluster-internal DNS is also not automatically reachable from machines outside the cluster.
 
-Một port có tên `http` có thể có bản ghi SRV, nhưng HTTP client thông thường không vì thế tự truy vấn SRV và tìm cổng cho URL của bạn. Vẫn phải cấu hình địa chỉ và Service port đúng.
+A port named `http` may have an SRV record, but a standard HTTP client will not automatically query SRV records to discover the port for your URL. You must still configure the right address and Service port.
 
-### 2.2. HTTP client sử dụng DNS, không cần truy vấn Kubernetes API
+### 2.2. HTTP client uses DNS without querying the Kubernetes API
 
-Ứng dụng có thể dùng `RestClient`, `WebClient` hoặc thư viện HTTP phù hợp với đường gọi hiện tại. Với URL DNS thông thường, resolver của môi trường xử lý tên; ứng dụng không cần gọi `DiscoveryClient.getInstances(...)` chỉ để gửi request tới Service.
+The application can use `RestClient`, `WebClient`, or an HTTP library suited to the current call path. With a standard DNS URL, the environment's resolver handles the name; the application does not need to call `DiscoveryClient.getInstances(...)` just to send a request to a Service.
 
-Spring Boot cung cấp builder cho các HTTP client tích hợp. [Spring Boot REST Clients](https://docs.spring.io/spring-boot/3.5/reference/io/rest-client.html)
+Spring Boot provides builders for built-in HTTP clients. [Spring Boot REST Clients](https://docs.spring.io/spring-boot/3.5/reference/io/rest-client.html)
 
-Trong quyết định này:
+In this decision:
 
-- URL chứa tên DNS có thể phân giải được trong Pod.
-- Client được cấu hình timeout và hành vi lỗi của ứng dụng.
-- Không gắn `@LoadBalanced` vào builder của ví dụ.
-- Không diễn giải hostname URL như một service ID do Spring Cloud chọn instance.
+- The URL contains a DNS name resolvable inside the Pod.
+- The client is configured with the application's timeouts and error handling.
+- `@LoadBalanced` is not attached to the example's builder.
+- The URL hostname is not interpreted as a service ID for Spring Cloud instance selection.
 
-Cùng một chuỗi `inventory-api` có thể xuất hiện trong hai mô hình, nhưng đường phân giải khác nhau. Khi chẩn đoán, phải biết request đang đi qua DNS hay một cơ chế discovery phía client.
+The same string `inventory-api` can appear in both models, but the resolution path differs. When diagnosing issues, you must know whether a request goes through DNS or a client-side discovery mechanism.
 
-### 2.3. Cân bằng tải của Service có giới hạn cần chấp nhận
+### 2.3. Service load balancing has limitations that must be accepted
 
-Service không cam kết chia đều mọi HTTP request giữa các Pod. Kết nối được giữ lại, HTTP/2, pool kết nối và đặc điểm của cơ chế mạng đều ảnh hưởng phân bố tải. Một kết nối đã chọn backend không mặc nhiên được chuyển sang backend khác chỉ vì request tiếp theo bắt đầu. [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/)
+A Service does not promise to distribute every HTTP request evenly across Pods. Persistent connections, HTTP/2, connection pools, and network mechanism characteristics all affect load distribution. An established connection that already picked a backend is not automatically switched to another backend just because the next request begins. [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/)
 
-Vì vậy, tiêu chí “thay Pod mà caller vẫn gọi được qua địa chỉ Service sau giai đoạn chuyển tiếp” khác tiêu chí “mỗi request luân phiên giữa hai Pod”.
+Therefore, the criterion "when replacing Pods, the caller continues reaching the service via the Service address after the transition" differs from "each request alternates evenly between two Pods".
 
-Không thêm cơ chế cân bằng tải phía client chỉ vì một lần quan sát cho thấy một Pod nhận nhiều request. Trước hết kiểm tra kết nối, tải thực và yêu cầu phân phối. Nếu cần điều khiển chọn instance theo request, đó là một yêu cầu riêng để đánh giá giải pháp.
+Do not add client-side load balancing solely because a single observation shows one Pod receiving more requests. First inspect connections, actual load, and distribution requirements. If per-request instance selection control is needed, treat that as a separate requirement to evaluate solutions against.
 
-### 2.4. Headless Service là một tình huống khác
+### 2.4. Headless Services are a different situation
 
-Với headless Service, DNS có thể trả tập địa chỉ Pod thay vì một ClusterIP. Caller hoặc thư viện giao thức phải tiêu thụ tập địa chỉ đó theo cách phù hợp.
+With a headless Service, DNS can return a set of Pod addresses rather than a ClusterIP. The caller or protocol library must consume that address set appropriately.
 
-Do đó, kết luận về Service ClusterIP trong bài không tự áp dụng cho headless Service, cơ chế peer discovery hoặc giao thức cần nhận diện từng thành viên. Cần kiểm tra cả resolver, cache và hành vi reconnect của thư viện giao thức đang dùng.
+Consequently, conclusions about ClusterIP Services in this lesson do not automatically apply to headless Services, peer discovery mechanisms, or protocols requiring individual member awareness. You must inspect the resolver, caching, and reconnect behavior of the protocol library in use.
 
-## 3. Volume cung cấp dữ liệu; Spring quyết định thời điểm sử dụng
+## 3. Volumes Provide Data; Spring Decides When to Use It
 
-### 3.1. Hai kiểu file phù hợp với Spring Boot
+### 3.1. Two file formats well-suited to Spring Boot
 
-Kubernetes có thể mount ConfigMap thành một file YAML và Secret thành các file theo key. Spring Boot đọc chúng bằng Config Data:
+Kubernetes can mount a ConfigMap as a YAML file and a Secret as key-based files. Spring Boot reads them with Config Data:
 
 ```yaml
 spring:
@@ -125,57 +125,57 @@ spring:
       - "configtree:/etc/orders-secrets/"
 ```
 
-Hai import có ý nghĩa khác nhau:
+The two imports have different meanings:
 
-| Import | Cách hiểu |
+| Import | Interpretation |
 | --- | --- |
-| `file:.../application.yaml` | Phân tích nội dung file như tài liệu cấu hình YAML |
-| `configtree:.../` | Tên file và thư mục tạo thành tên property, nội dung file là giá trị |
+| `file:.../application.yaml` | Parses the file contents as a YAML configuration document |
+| `configtree:.../` | Filenames and directories form the property name; file contents are the value |
 
-Ví dụ file `/etc/orders-secrets/partner.token` trở thành property `partner.token` với import config tree trên. Không coi nội dung file Secret là Base64 cần ứng dụng giải mã lần nữa: file mount đã cung cấp dữ liệu được Kubernetes giải mã từ đối tượng Secret. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtree)
+For example, `/etc/orders-secrets/partner.token` becomes property `partner.token` with the configtree import above. Do not treat Secret file contents as Base64 that the application needs to decode again: mounted files already deliver the data decoded by Kubernetes from the Secret object. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtree)
 
-Ví dụ cố ý không dùng `optional:` cho hai nguồn bắt buộc. Import tìm thấy file không có nghĩa mọi property đều hợp lệ; ứng dụng vẫn cần validation hoặc kiểm tra giá trị bắt buộc.
+The example intentionally omits `optional:` for these two required sources. An import finding a file does not mean every property is valid; the application still needs validation or required-value checks.
 
-### 3.2. Ba thời điểm không đồng nhất
+### 3.2. Three non-identical points in time
 
 ```mermaid
 flowchart TD
-    A[Tài nguyên cấu hình được tạo hoặc thay đổi] --> B[Kubernetes chuẩn bị hoặc cập nhật volume]
-    B --> C[File hiện diện trong container]
-    C --> D[Ứng dụng đọc và bind dữ liệu]
-    D --> E[Client, bean và nghiệp vụ dùng giá trị đó]
+    A[Configuration resource is created or modified] --> B[Kubernetes prepares or updates volume]
+    B --> C[File is present in container]
+    C --> D[Application reads and binds data]
+    D --> E[Client, bean, and business logic use that value]
 ```
 
-Sự kiện ở bước đầu không bảo đảm mọi bước sau đã xảy ra. Với cấu hình nạp lúc khởi động, ứng dụng đọc nguồn và khởi tạo bean; một lần đổi file sau đó không tự tái tạo client đã giữ giá trị trong bộ nhớ.
+An event at the first step does not guarantee all subsequent steps have occurred. With startup-loaded configuration, the application reads sources and initializes beans; a later file change does not automatically recreate a client holding values in memory.
 
-ConfigMap mutable được mount dạng volume có thể được cập nhật sau một khoảng lan truyền; biến môi trường từ ConfigMap không tự đổi trong tiến trình đang chạy. Mount qua `subPath` cũng không nhận cập nhật ConfigMap như mount volume thông thường. [Mounted ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+A mutable ConfigMap mounted as a volume can be updated after a propagation delay; environment variables from a ConfigMap do not automatically update in a running process. Mounting via `subPath` also does not receive ConfigMap updates like a normal volume mount. [Mounted ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
 
-Secret volume có cơ chế cập nhật theo thời gian tương tự và cũng có giới hạn khi dùng `subPath`. [Secrets as files](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
+Secret volumes have a similar eventual-update mechanism and also share the `subPath` limitation. [Secrets as files](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
 
-“File có thể được cập nhật” và “ứng dụng hỗ trợ thay đổi nóng” là hai thuộc tính riêng. Khi kiến trúc chọn rollout, hãy làm rõ đây là cơ chế nhận cấu hình mới, thay vì chờ một hành vi refresh chưa được triển khai.
+"The file can be updated" and "the application supports hot reload" are two separate properties. When the architecture chooses rollout, make clear that this is the mechanism for adopting new configuration, rather than expecting an unimplemented refresh behavior.
 
-### 3.3. Dùng phiên bản cấu hình để có rollout dễ kiểm chứng
+### 3.3. Using versioned configuration for verifiable rollouts
 
-Một lựa chọn phù hợp là tạo tài nguyên theo phiên bản, chẳng hạn:
+A suitable option is creating versioned resources, such as:
 
 ```text
 orders-config-prod-v1
 orders-credentials-prod-v1
 ```
 
-Mỗi bản phát hành Pod tham chiếu một bộ nguồn đã xác định. Khi cần thay đổi, tạo bộ v2 rồi thay tham chiếu trong Pod template.
+Each Pod release references a defined source set. When a change is needed, create the v2 set and update the references in the Pod template.
 
-Có thể đặt `immutable: true` để không sửa dữ liệu của tài nguyên đã phát hành. Khi đó, thay cấu hình nghĩa là tạo tài nguyên mới chứ không edit dữ liệu của v1. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps), [Immutable Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets)
+You can set `immutable: true` so the data of released resources cannot be mutated. Then changing configuration means creating new resources rather than editing v1 data. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps), [Immutable Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets)
 
-Đây là một quy ước phát hành, không phải yêu cầu bắt buộc cho mọi ứng dụng. Lợi ích cần đánh giá là khả năng xác định bộ dữ liệu của từng Pod và khôi phục một bản đã biết.
+This is a release convention, not a mandatory rule for every application. The benefit to evaluate is being able to identify each Pod's exact dataset and roll back to a known version.
 
-## 4. Ví dụ triển khai bằng Spring Boot và tài nguyên Kubernetes
+## 4. Deployment Example with Spring Boot and Kubernetes Resources
 
-Ví dụ giả định namespace lab `shop` đã tồn tại, có backend `inventory-api` với các Pod Ready lắng nghe cổng `8080`. NetworkPolicy và DNS của môi trường cho phép đường gọi đã mô tả. Các image trong manifest là tên minh họa để thay bằng image bạn đã build.
+The example assumes a lab namespace `shop` already exists, with backend `inventory-api` having Ready Pods listening on port `8080`. NetworkPolicy and DNS in the environment allow the described call path. Images in the manifests are placeholder names to replace with images you built.
 
-### 4.1. Dependency và cấu hình trong JAR của orders-api
+### 4.1. Dependencies and configuration in the orders-api JAR
 
-Ứng dụng cần Spring Boot web và Actuator; không cần starter Spring Cloud Kubernetes cho những chức năng trong ví dụ. Phần dependency tương ứng trong dự án Boot đã quản lý phiên bản:
+The application needs Spring Boot web and Actuator; no Spring Cloud Kubernetes starter is required for the features in this example. The corresponding dependencies in a Boot-managed project:
 
 ```xml
 <dependencies>
@@ -190,7 +190,7 @@ Ví dụ giả định namespace lab `shop` đã tồn tại, có backend `inven
 </dependencies>
 ```
 
-`application.yaml` đóng gói cùng ứng dụng:
+`application.yaml` packaged inside the application:
 
 ```yaml
 spring:
@@ -218,9 +218,9 @@ management:
         enabled: true
 ```
 
-Các lớp tiếp theo đặt dưới package mà lớp `@SpringBootApplication` của dự án quét. Namespace của manifest và package Java là hai khái niệm độc lập.
+Place the following classes under a package scanned by the project's `@SpringBootApplication` class. Manifest namespace and Java package are two independent concepts.
 
-### 4.2. HTTP client với URL từ file và token từ Secret
+### 4.2. HTTP client with URL from file and token from Secret
 
 ```java
 package example.orders;
@@ -243,7 +243,7 @@ public class InventoryClient {
             @Value("${app.inventory-base-url}") URI baseUrl,
             @Value("${partner.token}") String token) {
         if (token.isBlank()) {
-            throw new IllegalStateException("partner.token chưa được cung cấp");
+            throw new IllegalStateException("partner.token has not been provided");
         }
 
         SimpleClientHttpRequestFactory factory =
@@ -265,7 +265,7 @@ public class InventoryClient {
                 .body(InventoryReply.class);
 
         if (reply == null || !"inventory".equals(reply.component())) {
-            throw new IllegalStateException("Phản hồi inventory không đúng hợp đồng");
+            throw new IllegalStateException("Inventory response does not match contract");
         }
         return reply;
     }
@@ -275,11 +275,11 @@ public class InventoryClient {
 }
 ```
 
-Hai timeout là giá trị minh họa, tính bằng mili giây trong API được dùng. Chúng không đại diện toàn bộ ngân sách thời gian của một nghiệp vụ. Khi ứng dụng có nhiều lớp gọi hoặc retry, cần thiết kế deadline và ngân sách tương ứng. [SimpleClientHttpRequestFactory](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/http/client/SimpleClientHttpRequestFactory.html)
+The two timeouts are illustrative values, expressed in milliseconds in the API used. They do not represent the total time budget of a business operation. When an application has multiple call layers or retries, design deadlines and budgets accordingly. [SimpleClientHttpRequestFactory](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/http/client/SimpleClientHttpRequestFactory.html)
 
-Ví dụ HTTP giúp nhìn rõ Service port và backend port. Quyết định TLS/mTLS, danh tính và quyền gọi nghiệp vụ phải theo yêu cầu triển khai; dùng DNS không tự cung cấp xác thực hoặc mã hóa.
+The HTTP example clearly illustrates Service port and backend port. Decisions on TLS/mTLS, identity, and business authorization must follow deployment requirements; using DNS does not automatically provide authentication or encryption.
 
-### 4.3. Endpoint quan sát của orders-api
+### 4.3. Observation endpoints of orders-api
 
 ```java
 package example.orders;
@@ -321,9 +321,9 @@ public class OrdersProbeController {
 }
 ```
 
-`partner.key-id` là marker công khai của lab, không phải token. Endpoint không trả nội dung Secret hoặc HTTP client chứa thông tin xác thực.
+`partner.key-id` is a public lab marker, not a token. Endpoints never return Secret contents or an HTTP client containing credentials.
 
-Backend inventory minh họa cần trả JSON có `component` bằng `inventory` và một trường `pod`. Nó có thể dùng controller đơn giản trong **ứng dụng inventory riêng**:
+The illustrative inventory backend needs to return JSON with `component` equal to `inventory` and a `pod` field. It can use a simple controller in **a separate inventory application**:
 
 ```java
 package example.inventory;
@@ -345,9 +345,9 @@ public class InventoryProbeController {
 }
 ```
 
-Controller inventory mẫu chỉ trả dữ liệu kiểm chứng, chưa thực hiện xác thực token. HTTP thành công trong ví dụ không được dùng để kết luận credential đã được xác thực bởi một dịch vụ thật.
+The sample inventory controller only returns verification data and does not yet validate the token. HTTP success in this example must not be used to conclude that credentials were verified by a real service.
 
-### 4.4. ConfigMap và Secret được mount theo phiên bản
+### 4.4. Versioned mounted ConfigMap and Secret
 
 ```yaml
 apiVersion: v1
@@ -374,9 +374,9 @@ stringData:
   partner.key-id: "lab-key-v1"
 ```
 
-Token trên là dữ liệu giả lập. Khi ứng dụng đọc file `partner.token`, nó nhận chuỗi token, còn key trong ConfigMap chứa nguyên file YAML. Không dùng cùng một cách import cho hai dạng dữ liệu này.
+The token above is dummy data. When the application reads file `partner.token`, it receives the token string, whereas the key in the ConfigMap contains an entire YAML file. Do not use the same import mechanism for both data formats.
 
-### 4.5. Pod không cần quyền đọc API để đọc volume đã mount
+### 4.5. Pod needs no API read permissions to read mounted volumes
 
 ```yaml
 apiVersion: v1
@@ -475,21 +475,21 @@ spec:
   type: ClusterIP
 ```
 
-Thay image mẫu bằng image ứng dụng chứa các đoạn cấu hình và code đã tích hợp. Tạo các nguồn cấu hình trước, rồi áp dụng workload.
+Replace the placeholder image with your application image containing the integrated configuration and code snippets. Create the configuration sources first, then apply the workload.
 
-Volume tham chiếu tài nguyên cùng namespace với Pod. Secret và các key được chỉ định không được đánh dấu optional, nên việc thiếu chúng ngăn container khởi động như mong muốn, thay vì âm thầm chạy với credential mặc định.
+The volumes reference resources in the same namespace as the Pod. The Secret and specified keys are not marked optional, so their absence prevents the container from starting as intended, rather than silently running with default credentials.
 
-Không có Role hoặc RoleBinding cấp quyền `get/list/watch` tài nguyên cho ứng dụng trong mẫu này. Kubelet và cơ chế nền tảng chuẩn bị volume; việc đọc file trong container không phải một lần gọi API bằng danh tính của ứng dụng.
+There is no Role or RoleBinding granting `get/list/watch` permissions on resources to the application in this sample. Kubelet and the platform mechanism prepare the volumes; reading files inside the container is not an API call made with the application's identity.
 
-`automountServiceAccountToken: false` ngăn tự mount credential API. [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting)
+`automountServiceAccountToken: false` prevents automatic mounting of API credentials. [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting)
 
-Chỉ áp dụng lựa chọn đó khi các thành phần thực sự không cần token được mount theo cơ chế này. Nếu workload identity hoặc thành phần khác có yêu cầu danh tính riêng, phải xét yêu cầu đó. Token nghiệp vụ trong Secret và credential dùng gọi Kubernetes API cũng không phải cùng loại thông tin.
+Only apply that option when components genuinely do not need a token mounted via this mechanism. If workload identity or another component has its own identity requirement, evaluate that requirement. Business tokens in a Secret and credentials used to call the Kubernetes API are also not the same type of information.
 
-Việc ứng dụng không cần quyền đọc Secret qua API không có nghĩa Secret không cần được bảo vệ. Quyền tạo/sửa workload, quyền truy cập container và cách mount dữ liệu vẫn quyết định ai có thể sử dụng nó. [Kubernetes Secret access](https://kubernetes.io/docs/concepts/configuration/secret/#information-security-for-secrets)
+That the application needs no API permissions to read Secrets does not mean Secrets need no protection. Permissions to create/modify workloads, container access permissions, and how data is mounted still determine who can use it. [Kubernetes Secret access](https://kubernetes.io/docs/concepts/configuration/secret/#information-security-for-secrets)
 
-## 5. Profile và phiên bản cấu hình là hai quyết định phối hợp
+## 5. Profiles and Configuration Versions Are Two Coordinated Decisions
 
-`SPRING_PROFILES_ACTIVE=prod` chọn profile trong Spring. Nó không tự đổi:
+`SPRING_PROFILES_ACTIVE=prod` selects the profile in Spring. It does not automatically switch:
 
 ```yaml
 volumes:
@@ -498,117 +498,117 @@ volumes:
       name: orders-config-prod-v1
 ```
 
-sang một tài nguyên khác nếu bạn thay profile thành dev.
+to another resource if you change the profile to `dev`.
 
-Trong mô hình volume, công cụ triển khai chọn ConfigMap/Secret cho môi trường, còn Spring có thể chọn bean hoặc tài liệu file theo profile:
+In the volume model, the deployment tool chooses the ConfigMap/Secret for the environment, while Spring can select beans or file documents by profile:
 
-| Lớp quyết định | Ví dụ |
+| Decision layer | Example |
 | --- | --- |
-| Môi trường triển khai | Manifest/overlay chọn `orders-config-dev-v1` |
-| Profile ứng dụng | Env chọn `dev` |
-| Phiên bản phát hành | Pod template tham chiếu bộ nguồn v1 hoặc v2 |
-| Binding dữ liệu | Spring đọc các file đã mount tại những đường dẫn import |
+| Deployment environment | Manifest/overlay selects `orders-config-dev-v1` |
+| Application profile | Env selects `dev` |
+| Release version | Pod template references source set v1 or v2 |
+| Data binding | Spring reads mounted files at the import paths |
 
-Nếu volume có `application.yaml` cùng `application-prod.yaml`, Spring Boot có thể xét biến thể theo profile trong luồng import. Đó là lựa chọn file trên filesystem đã có sẵn, không phải một phép tìm kiếm tên ConfigMap qua Kubernetes API.
+If a volume contains both `application.yaml` and `application-prod.yaml`, Spring Boot can consider profile-specific variants during import. That is a selection among files already present on the filesystem, not a ConfigMap name lookup via the Kubernetes API.
 
-Quy ước cần đơn giản để người vận hành biết dữ liệu nào được sử dụng. Có thể dùng một file đã được render cho từng môi trường như ví dụ, hoặc dùng file nền và file theo profile. Tránh vừa tạo nhiều lớp ghi đè vừa thiếu cách quan sát giá trị cuối.
+Keep the convention simple so operators know which data is in use. You can use a single rendered file per environment as in the example, or a base file plus profile-specific files. Avoid creating many override layers while lacking visibility into the final resolved values.
 
-## 6. Quy trình cập nhật và rollback là một phần của kiến trúc
+## 6. Update and Rollback Procedures Are Part of the Architecture
 
-### 6.1. Phát hành bộ cấu hình mới
+### 6.1. Releasing a new configuration set
 
-Với mô hình tài nguyên bất biến của ví dụ:
+With the example's immutable resource model:
 
-1. Tạo `orders-config-prod-v2` với marker `cfg-v2`.
-2. Nếu credential cũng thay, tạo `orders-credentials-prod-v2` với marker công khai tương ứng.
-3. Kiểm tra bộ cấu hình và credential có thể dùng cùng nhau.
-4. Thay các tham chiếu cần thiết trong **một bản cập nhật Pod template**.
-5. Chờ Pod mới khởi động, Ready và rollout hoàn tất.
-6. Kiểm chứng đường gọi cùng marker trên từng Pod.
-7. Giữ các tài nguyên cũ còn cần cho rollback theo chính sách lưu trữ.
+1. Create `orders-config-prod-v2` with marker `cfg-v2`.
+2. If credentials also change, create `orders-credentials-prod-v2` with the corresponding public marker.
+3. Verify the configuration set and credentials can be used together.
+4. Update the required references in **a single Pod template update**.
+5. Wait for new Pods to start, become Ready, and complete the rollout.
+6. Verify the call path and markers on every Pod.
+7. Retain old resources still needed for rollback per retention policy.
 
-Chỉ đổi ConfigMap reference cũng đủ làm Pod template khác và tạo rollout. Không cần sửa dữ liệu trong v1 hoặc gửi refresh event cho từng Pod.
+Changing just the ConfigMap reference is enough to alter the Pod template and trigger a rollout. There is no need to edit data in v1 or send refresh events to each Pod.
 
-Một lần cập nhật Pod template chứa được cả hai reference, nhưng việc tạo nhiều tài nguyên cấu hình không phải giao dịch nguyên tử của Kubernetes. Chuẩn bị các tài nguyên trước để Pod mới tham chiếu đúng bộ đã sẵn sàng.
+A single Pod template update can hold both references, yet creating multiple configuration resources is not an atomic Kubernetes transaction. Prepare the resources first so new Pods reference a ready set.
 
-### 6.2. Chấp nhận giai đoạn hai phiên bản cùng chạy
+### 6.2. Accepting a period where two versions run concurrently
 
-Trong rolling update, có thể đồng thời có:
+During a rolling update, the following may coexist:
 
 ```text
-Pod cũ: cfg-v1 + lab-key-v1
-Pod mới: cfg-v2 + lab-key-v2
+Old Pod: cfg-v1 + lab-key-v1
+New Pod: cfg-v2 + lab-key-v2
 ```
 
-`maxUnavailable: 0` hỗ trợ giữ Pod khả dụng trong rollout, nhưng không tạo cam kết cấu hình đổi đồng thời ở mọi replica.
+`maxUnavailable: 0` helps keep Pods available during rollout, but makes no guarantee that configuration switches simultaneously across all replicas.
 
-Nếu một thay đổi nghiệp vụ yêu cầu mọi instance cắt sang trạng thái mới đúng một thời điểm, cần thiết kế giao thức phối hợp, tương thích dữ liệu hoặc cơ chế điều khiển khác. Việc gửi nhiều sự kiện refresh cũng không tự tạo tính nguyên tử toàn hệ thống.
+If a business change requires all instances to cut over to a new state at one exact instant, design a coordination protocol, data compatibility, or another control mechanism. Sending multiple refresh events also does not automatically create system-wide atomicity.
 
-Khi xoay credential, phải xét cả hệ thống xác thực phía đối tác và khoảng thời gian hai bộ được chấp nhận. Lịch rollout chỉ mô tả vòng đời Pod, không tự điều khiển thời điểm thu hồi credential ở nơi khác.
+When rotating credentials, consider the partner authentication system and the overlap window where both sets are accepted. The rollout schedule only describes Pod lifecycles and does not control when credentials are revoked elsewhere.
 
-### 6.3. Rollback phải khôi phục dữ liệu, không chỉ image
+### 6.3. Rollback must restore data, not just the image
 
-Khi phát hành theo tên tài nguyên bất biến, khôi phục Pod template về reference v1 giúp Pod mới dùng lại dữ liệu v1, với điều kiện tài nguyên đó vẫn còn và dịch vụ bên ngoài còn chấp nhận credential tương ứng.
+When releasing with immutable resource names, reverting the Pod template to v1 references lets new Pods reuse v1 data, provided those resources still exist and external services still accept the corresponding credentials.
 
-Ngược lại, nếu giữ một ConfigMap mutable có tên cố định rồi sửa dữ liệu bên trong, rollback image hoặc Deployment revision không tự phục hồi nội dung ConfigMap cũ.
+Conversely, if you keep a mutable ConfigMap with a fixed name and edit its contents in place, rolling back the image or Deployment revision does not automatically restore old ConfigMap contents.
 
-Bản ghi một release nên liên kết:
+A release record should link:
 
 ```text
 image digest
 + ConfigMap reference
-+ Secret reference hoặc phiên bản credential
++ Secret reference or credential version
 + profile
-+ marker quan sát được
++ observable marker
 ```
 
-Khi đã có bộ thông tin này, quyết định dùng cấu hình qua volume đi cùng một cơ chế truy vết và phục hồi cụ thể.
+With this set of information, the decision to use volume-based configuration comes with a concrete traceability and recovery mechanism.
 
-## 7. Sức khỏe Pod và độ tin cậy của đường gọi
+## 7. Pod Health and Call Path Reliability
 
-### 7.1. Readiness phục vụ chọn backend
+### 7.1. Readiness supports backend selection
 
-Service selector phải khớp Pod label. Readiness cho biết Pod có nên nhận traffic qua cơ chế Service hay không; liveness phục vụ quyết định khởi động lại container khi trạng thái tiến trình không còn phù hợp.
+The Service selector must match Pod labels. Readiness indicates whether a Pod should receive traffic through the Service mechanism; liveness drives container restart decisions when the process state is no longer healthy.
 
-Mẫu dùng Actuator probe trên cùng cổng `8080` của ứng dụng. Nó giúp tránh tình trạng cổng quản trị riêng vẫn trả health trong khi listener nghiệp vụ không hoạt động.
+The sample runs Actuator probes on the same port `8080` as the application. This avoids situations where a separate management port still reports healthy while the business listener is down.
 
-Không đưa kiểm tra inventory vào liveness của orders chỉ vì orders có gọi inventory. Một sự cố upstream chung không nên làm mọi Pod caller bị restart hàng loạt. Việc đưa phụ thuộc ngoài vào readiness cũng phải xét khả năng phục vụ phần chức năng còn lại. [Spring Boot Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state)
+Do not put inventory checks into orders' liveness probe just because orders calls inventory. A shared upstream outage should not cause every caller Pod to mass-restart. Including external dependencies in readiness must also consider the ability to serve remaining functionality. [Spring Boot Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state)
 
-Một health endpoint không cần DiscoveryClient hoặc quyền đọc Pod qua API chỉ để phản ánh trạng thái nội bộ của ứng dụng.
+A health endpoint does not need DiscoveryClient or API permissions to read Pods just to reflect the application's internal state.
 
-### 7.2. Endpoint bị loại không bảo đảm mọi kết nối cũ biến mất
+### 7.2. Removing an endpoint does not guarantee all old connections disappear
 
-Khi một Pod dừng hoặc mất readiness, hệ thống cần thời gian cập nhật đường mới. Các kết nối đã tồn tại, request đang chạy và cách client tái kết nối vẫn có vai trò.
+When a Pod stops or loses readiness, the system needs time to update new routes. Existing connections, in-flight requests, and how clients reconnect still play a role.
 
-Vì vậy, ứng dụng cần:
+Therefore, the application needs:
 
-- Timeout phù hợp ngân sách nghiệp vụ.
-- Hành vi shutdown và thời gian grace phù hợp request đang xử lý.
-- Cách xử lý lỗi upstream rõ ràng.
-- Retry có giới hạn nếu thao tác và giao thức cho phép.
+- Timeouts matching the business budget.
+- Shutdown behavior and grace period matching in-flight requests.
+- Clear upstream error handling.
+- Bounded retries if the operation and protocol allow them.
 
-Service không tự quyết định một lệnh tạo đơn hàng có an toàn để gửi lại hay không. Khi thử lại thao tác ghi, cần cơ chế idempotency hoặc quy tắc nghiệp vụ tương ứng. Đây vẫn là trách nhiệm của ứng dụng dù backend được chọn bởi nền tảng hay client.
+A Service does not decide on its own whether an order-creation command is safe to retry. When retrying write operations, idempotency mechanisms or corresponding business rules are required. This remains the application's responsibility whether backends are chosen by the platform or the client.
 
-### 7.3. Phụ thuộc nền tảng vẫn tồn tại
+### 7.3. Platform dependencies still exist
 
-Không đưa Kubernetes API client vào ứng dụng làm thay đổi nơi đặt trách nhiệm; nó không loại bỏ mọi phụ thuộc vào cluster:
+Not putting a Kubernetes API client into the application shifts where responsibilities sit; it does not eliminate all cluster dependencies:
 
-| Thành phần gặp lỗi | Ảnh hưởng cần xét |
+| Failing component | Impact to consider |
 | --- | --- |
-| DNS | Tên mới hoặc kết nối cần phân giải có thể thất bại; kết nối/cache sẵn có có hành vi riêng |
-| Service dataplane hoặc đường mạng | Request có thể timeout hoặc không tới backend dù DNS đúng |
-| Kubernetes API/control plane | Tạo Pod, chuẩn bị volume hoặc cập nhật trạng thái có thể bị ảnh hưởng |
-| Nguồn ConfigMap/Secret bắt buộc bị thiếu | Pod mới có thể chưa khởi động được |
-| Một Pod backend dừng | Caller cần xử lý giai đoạn cập nhật và kết nối lỗi |
-| Tất cả backend không Ready | Một địa chỉ DNS vẫn có thể tồn tại nhưng không có backend phục vụ |
+| DNS | New names or connections needing resolution may fail; existing connections/caches have their own behavior |
+| Service dataplane or network path | Requests may time out or fail to reach backends even when DNS is correct |
+| Kubernetes API/control plane | Pod creation, volume preparation, or status updates may be affected |
+| Required ConfigMap/Secret source missing | New Pods may fail to start |
+| One backend Pod stops | Callers must handle the update window and failed connections |
+| All backends not Ready | A DNS address may still exist yet have no serving backends |
 
-Không ghi trong ADR rằng mô hình này “hoạt động độc lập hoàn toàn với API server”. Mô tả chính xác hơn là ứng dụng không chủ động list/watch tài nguyên cho hai chức năng đang xét; các bộ phận nền tảng vẫn có các trách nhiệm của chúng.
+Do not write in the ADR that this model "operates completely independently of the API server". A more accurate description is that the application does not actively list/watch resources for the two functions under consideration; platform components still hold their own responsibilities.
 
-## 8. Thu bằng chứng để kết luận mô hình này đáp ứng yêu cầu
+## 8. Gathering Evidence to Conclude This Model Meets Requirements
 
-Các lệnh sau dành cho môi trường minh họa đã triển khai các ứng dụng và tài nguyên tương ứng; chúng không phải kết quả chạy sẵn.
+The following commands are for an illustrative environment where the corresponding applications and resources are deployed; they are not pre-run output.
 
-### 8.1. Xác nhận đường Service và backend
+### 8.1. Verify the Service and backend path
 
 ```powershell
 kubectl -n shop get service inventory-api -o yaml
@@ -617,15 +617,15 @@ kubectl -n shop get endpointslices -l kubernetes.io/service-name=inventory-api -
 kubectl -n shop rollout status deployment/orders-api --timeout=180s
 ```
 
-Kiểm tra selector, địa chỉ backend Ready và port. Không chỉ nhìn Service tồn tại.
+Inspect selectors, Ready backend addresses, and ports. Do not merely check that the Service exists.
 
-Mở đường tới caller:
+Open a path to the caller:
 
 ```powershell
 kubectl -n shop port-forward service/orders-api 18080:80
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 $Config = Invoke-RestMethod -Uri 'http://localhost:18080/lab/config-version'
@@ -634,44 +634,44 @@ $Config
 $Upstream
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 configVersion: cfg-v1
 credentialKeyId: lab-key-v1
-component của phản hồi upstream: inventory
-pod của upstream: một backend inventory đang phục vụ
+upstream response component: inventory
+upstream pod: an active inventory backend
 ```
 
-Request tới `/lab/upstream` làm orders gọi inventory từ trong cluster. Phép thử này khác với việc máy của bạn tự gọi trực tiếp inventory qua một tunnel khác.
+A request to `/lab/upstream` makes orders call inventory from inside the cluster. This test differs from your laptop calling inventory directly over another tunnel.
 
-Nếu cần tách riêng lỗi DNS, chạy công cụ phân giải tên trong network context phù hợp với Pod caller. Ví dụ trong một container chẩn đoán có sẵn các công cụ cần thiết:
+If you need to isolate DNS issues, run name-resolution tools in a network context matching the caller Pod. For example, in a diagnostic container equipped with the necessary tools:
 
 ```sh
 nslookup inventory-api.shop.svc.cluster.local
 wget -qO- http://inventory-api.shop.svc.cluster.local:80/api/inventory/ping
 ```
 
-Không dùng kết quả phân giải tên trên laptop để kết luận DNS của Pod đã đúng. Nếu dùng debug container, xét thêm chính sách mạng hoặc proxy theo danh tính thực của request.
+Do not use DNS resolution results on your laptop to conclude that Pod DNS is working. If using a debug container, also account for network policies or proxies based on the actual request identity.
 
-### 8.2. Thay Pod backend và giữ địa chỉ cấu hình
+### 8.2. Replace backend Pods while keeping configuration addresses intact
 
-Trong lab có backend nhiều replica và quy trình rollout phù hợp:
+In a lab with a multi-replica backend and an appropriate rollout process:
 
 ```powershell
 kubectl -n shop rollout restart deployment/inventory-api
 kubectl -n shop rollout status deployment/inventory-api --timeout=180s
 ```
 
-Quan sát đường `/lab/upstream` trước, trong và sau rollout. Điều cần chứng minh là caller tiếp tục sử dụng cùng URL Service và ổn định sau chuyển tiếp, không cần cập nhật IP Pod trong cấu hình.
+Observe the `/lab/upstream` path before, during, and after the rollout. What must be demonstrated is that the caller continues using the same Service URL and stabilizes after the transition, without needing Pod IP updates in configuration.
 
-Có thể xuất hiện lỗi chuyển tiếp theo cách draining, kết nối và retry đã thiết kế. Nếu yêu cầu là không có request lỗi, phải kiểm chứng SLO đó với tải và vòng đời kết nối đại diện; chỉ có hai replica chưa đủ để suy ra cam kết này.
+Transient errors may occur depending on draining, connections, and designed retries. If the requirement is zero failed requests, verify that SLO under representative load and connection lifecycles; having only two replicas is not enough to infer that guarantee.
 
-Tên Pod trả về có thể thay đổi sau rollout. Không yêu cầu một chuỗi Pod cố định và không yêu cầu các lần gọi phải luân phiên đều giữa tất cả backend.
+The returned Pod name can change after rollout. Do not require a fixed Pod sequence and do not require calls to alternate evenly across all backends.
 
-### 8.3. Phát hành cấu hình v2 và đối chiếu từng caller
+### 8.3. Release configuration v2 and reconcile per caller
 
-Sau khi tạo nguồn v2 và cập nhật reference:
+After creating v2 sources and updating references:
 
 ```powershell
 kubectl -n shop rollout status deployment/orders-api --timeout=180s
@@ -679,126 +679,126 @@ kubectl -n shop get pods -l app=orders-api -o wide
 kubectl -n shop get deployment orders-api -o yaml
 ```
 
-Kiểm tra reference trong Pod template và marker trên từng Pod mới. Port-forward tới Service thường chọn một Pod; để kiểm tra từng replica, chọn từng tên Pod và mở tunnel riêng.
+Inspect the references in the Pod template and markers on each new Pod. Port-forwarding to a Service typically targets one Pod; to inspect each replica, select individual Pod names and open separate tunnels.
 
-Kết quả cần gắn được:
+Results should correlate:
 
 ```text
 Pod UID / image / ConfigMap ref / Secret ref / configVersion / credentialKeyId
 ```
 
-Ngắt tunnel gắn với Pod cũ sau rollout và mở lại tới Pod cần kiểm tra. Một request trả 200 từ Pod cũ không chứng minh revision mới đã chạy.
+Close tunnels attached to old Pods after rollout and reopen to the target Pod to inspect. A 200 response from an old Pod does not prove the new revision is running.
 
-Đồng thời kiểm tra rằng ứng dụng thực sự không cần quyền list/watch cho những chức năng này: bản build không mang thêm thành phần tự truy vấn API, manifest không cấp quyền đọc tài nguyên chỉ để nạp file, và đường gọi vẫn hoạt động với credential API không được automount.
+Also verify that the application truly needs no list/watch permissions for these functions: the build carries no component querying the API itself, manifests grant no resource read permissions just to load files, and the call path works with API credentials not automounted.
 
-## 9. Những dấu hiệu cần thêm khả năng khác
+## 9. Signals That Additional Capabilities Are Needed
 
-### 9.1. Khi nào xem xét DiscoveryClient?
+### 9.1. When to consider DiscoveryClient?
 
-Cân nhắc discovery ở phía ứng dụng nếu consumer thực sự cần danh sách instance hoặc metadata để thực hiện hành vi đã xác định. Ví dụ, một chức năng cần chọn một nhóm instance theo thuộc tính được kiểm soát và không thể biểu diễn hợp lý bằng các Service hiện có.
+Consider application-side discovery if the consumer genuinely needs an instance list or metadata to perform a defined behavior. For example, a feature needs to select a group of instances by a controlled attribute and cannot be reasonably expressed with existing Services.
 
-Spring Cloud Kubernetes DiscoveryClient cung cấp dữ liệu instance và metadata, với các lựa chọn client cùng phạm vi namespace. Việc sử dụng nó kéo theo nhu cầu quản lý dữ liệu discovery, quyền đọc hoặc một dịch vụ trung gian tương ứng. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html)
+Spring Cloud Kubernetes DiscoveryClient provides instance data and metadata, with client options and namespace scoping. Using it brings the need to manage discovery data, read permissions, or a corresponding intermediary service. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html)
 
-Trước khi thêm, mô tả rõ:
+Before adding it, clearly describe:
 
-- Metadata nào quyết định hành vi?
-- Dữ liệu cần mới tới mức nào?
-- Ai chịu trách nhiệm xử lý instance biến mất hoặc không sẵn sàng?
-- Phạm vi namespace và quyền nào cần thiết?
-- Làm sao kiểm chứng đường gọi cuối vẫn đúng port và scheme?
+- Which metadata drives the behavior?
+- How fresh must the data be?
+- Who is responsible for handling disappearing or unready instances?
+- Which namespace scope and permissions are required?
+- How will you verify the final call path still uses the right port and scheme?
 
-Chỉ cần gọi sang namespace khác chưa tự tạo yêu cầu đọc Kubernetes API; tên DNS có namespace và chính sách mạng phù hợp có thể đáp ứng. Đa cluster cũng cần giải quyết kết nối và địa chỉ giữa cluster; thêm một DiscoveryClient không tự tạo đường mạng đó.
+Simply needing to call into another namespace does not by itself create a requirement to read the Kubernetes API; namespace-qualified DNS names and appropriate network policies can fulfill it. Multi-cluster also requires solving cross-cluster connectivity and addressing; adding a DiscoveryClient does not create that network path.
 
-### 9.2. Khi nào xem xét Spring Cloud LoadBalancer?
+### 9.2. When to consider Spring Cloud LoadBalancer?
 
-Cân nhắc khi ứng dụng cần chính sách chọn đích phía client mà đường Service đang dùng chưa đáp ứng, và bạn đã xác định lớp nào nên sở hữu chính sách đó.
+Consider it when the application needs a client-side target selection policy that the current Service path does not satisfy, and you have determined which layer should own that policy.
 
-Trong Spring Cloud Kubernetes 3.3, mode `POD` dùng dữ liệu DiscoveryClient; mode `SERVICE` đi qua địa chỉ Service và có quy tắc chọn Service port riêng. Hai mode không đồng nghĩa và không dùng cùng mọi thuộc tính chọn cổng. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html)
+In Spring Cloud Kubernetes 3.3, `POD` mode uses DiscoveryClient data; `SERVICE` mode goes through the Service address and has its own Service port selection rules. The two modes are not synonymous and do not share every port-selection property. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html)
 
-Nếu yêu cầu là phân traffic giữa hai phiên bản rõ ràng, hai Service có selector riêng có thể là một phương án. Nếu nền tảng đã cung cấp một cơ chế routing phù hợp, đánh giá phần còn thiếu ở ứng dụng trước khi bổ sung một lớp quyết định khác.
+If the requirement is splitting traffic between two explicit versions, two Services with separate selectors may be an option. If the platform already provides a suitable routing mechanism, assess what is missing in the application before adding another decision layer.
 
-Trường hợp có hai lớp cùng chọn đích cần được mô tả rõ. Người vận hành phải biết nơi nào quyết định phiên bản, backend và retry để giải thích được kết quả.
+Cases where two layers both select targets must be clearly documented. Operators must know where version, backend, and retries are decided to explain observed results.
 
-### 9.3. Khi nào xem xét Configuration Watcher?
+### 9.3. When to consider Configuration Watcher?
 
-Cân nhắc khi yêu cầu thay đổi cấu hình tại chỗ vượt quá khả năng đáp ứng của rollout và ứng dụng có thể nạp lại an toàn.
+Consider it when in-place configuration change requirements exceed what rollout can meet and the application can reload safely.
 
-Cần giải quyết đồng thời nguồn thay đổi, thông báo, đọc dữ liệu mới và thành phần tiêu thụ. Configuration Watcher có thể gửi thông báo refresh, nhưng không tự biến mọi singleton hoặc connection pool thành thành phần thay đổi nóng.
+You must solve the change source, notification, reading new data, and consuming components together. Configuration Watcher can send refresh notifications, yet it does not automatically make every singleton or connection pool hot-reloadable.
 
-Các câu hỏi phải có đáp án:
+Questions that must have answers:
 
-| Câu hỏi | Vì sao cần xác định |
+| Question | Why it must be defined |
 | --- | --- |
-| Cấu hình nào được phép đổi nóng? | Một số thay đổi cần khởi tạo lại tài nguyên hoặc tương thích dữ liệu |
-| Thời hạn có hiệu lực là bao lâu? | Thời gian lan truyền và xử lý phải đáp ứng yêu cầu |
-| Có chấp nhận các replica khác phiên bản tạm thời không? | Fan-out thông báo không tạo giao dịch đồng thời |
-| Dùng HTTP hay bus để thông báo? | Đường mạng, quyền gọi và thành phần vận hành khác nhau |
-| Làm sao nhận biết thất bại trên một Pod? | Gửi sự kiện thành công chưa chứng minh hành vi đã đổi |
-| Có cách phục hồi khi cấu hình mới không hợp lệ không? | Cần tránh tiếp tục phân phối một thay đổi gây lỗi |
+| Which configurations are allowed to hot-reload? | Some changes require reinitializing resources or data compatibility |
+| What is the effective deadline? | Propagation and processing time must meet the requirement |
+| Are temporarily mismatched replica versions acceptable? | Notification fan-out does not create a simultaneous transaction |
+| Use HTTP or a bus for notifications? | Network paths, call permissions, and operational components differ |
+| How are failures on a Pod detected? | Successful event delivery does not prove behavior changed |
+| Is there recovery when new config is invalid? | Must avoid continuing to distribute a faulty change |
 
-Nếu yêu cầu cập nhật vẫn được đáp ứng bằng một đợt rollout đã kiểm chứng, có thể tiếp tục giữ cơ chế đó.
+If update requirements remain satisfied by a verified rollout, you can continue keeping that mechanism.
 
-### 9.4. Bảng lựa chọn theo yêu cầu
+### 9.4. Selection table by requirement
 
-| Yêu cầu | Bước đánh giá phù hợp |
+| Requirement | Appropriate first evaluation step |
 | --- | --- |
-| Gọi một backend đã biết trong cluster | Service DNS và HTTP client |
-| Cấu hình riêng theo môi trường, nạp khi khởi động | Volume, file import và lựa chọn nguồn ở manifest |
-| Cập nhật cấu hình theo release, có rollback | Nguồn theo phiên bản và Pod template reference |
-| Cần danh sách instance, nhãn hoặc metadata | DiscoveryClient hoặc cơ chế cung cấp dữ liệu đã kiểm soát |
-| Cần điều khiển chọn đích phía client | Chính sách client/loadbalancer và dữ liệu đầu vào của nó |
-| Cần routing theo header hoặc phiên bản | Đánh giá khả năng routing của nền tảng và vị trí sở hữu quyết định |
-| Cần cập nhật nóng trên các Pod đang chạy | Nguồn có thể đọc lại, bean hỗ trợ và cơ chế thông báo |
-| Cần nhận diện từng thành viên với headless Service | Hành vi resolver và thư viện giao thức |
-| Muốn quan sát sức khỏe Pod | Probe, metrics và công cụ quan sát; xem ứng dụng có thật sự cần API không |
+| Call a known backend in the cluster | Service DNS and HTTP client |
+| Environment-specific config loaded at startup | Volumes, file imports, and manifest source selection |
+| Release-based config updates with rollback | Versioned sources and Pod template references |
+| Need instance list, labels, or metadata | DiscoveryClient or a controlled data-delivery mechanism |
+| Need client-side target selection control | Client/loadbalancer policy and its input data |
+| Need header- or version-based routing | Evaluate platform routing capabilities and decision ownership |
+| Need hot updates on running Pods | Re-readable sources, supported beans, and notification mechanism |
+| Need individual member awareness with headless Service | Resolver behavior and protocol library |
+| Want to observe Pod health | Probes, metrics, and observability tools; check whether the app truly needs the API |
 
-Bảng là hướng bắt đầu phân tích. Không phải cứ xuất hiện một từ khóa là phải cài một starter cụ thể.
+This table is a starting point for analysis. The mere appearance of a keyword does not mean installing a specific starter.
 
-## 10. Ghi lại quyết định bằng ADR có điều kiện xem xét lại
+## 10. Recording the Decision in an ADR with Revisit Criteria
 
-Một ADR hữu ích nêu hành vi cần đạt, trách nhiệm từng lớp, hệ quả và bằng chứng. Mẫu sau áp dụng cho bối cảnh giả định của bài.
+A useful ADR states the target behavior, layer responsibilities, consequences, and evidence. The following template applies to this lesson's assumed context.
 
-### ADR: Dùng Service DNS và cấu hình qua volume cho orders-api
+### ADR: Using Service DNS and volume-based configuration for orders-api
 
-**Trạng thái:** Chấp nhận cho giai đoạn hiện tại, sau khi các phép kiểm chứng của môi trường triển khai đạt yêu cầu.
+**Status:** Accepted for the current phase, after deployment-environment verification checks pass.
 
-**Bối cảnh:** Orders gọi inventory qua một endpoint nghiệp vụ đã biết. Backend nằm trong cluster, có Service riêng và readiness phù hợp. Cấu hình mới được phép có hiệu lực qua rollout. Ứng dụng chưa có nhu cầu chọn Pod theo metadata hoặc cập nhật bean tại chỗ.
+**Context:** Orders calls inventory through a known business endpoint. The backend lives in the cluster with its own Service and appropriate readiness. New configuration is permitted to take effect via rollout. The application does not yet require Pod selection by metadata or in-place bean updates.
 
-**Quyết định:** Orders gọi `inventory-api.shop.svc.<cluster-domain>:80` bằng HTTP client thông thường. ConfigMap YAML và Secret được mount thành volume, nhập qua Spring Boot Config Data. Mỗi release tham chiếu các nguồn theo phiên bản; dữ liệu nhạy cảm không được trả qua endpoint quan sát.
+**Decision:** Orders calls `inventory-api.shop.svc.<cluster-domain>:80` using a standard HTTP client. ConfigMap YAML and Secrets are mounted as volumes and imported via Spring Boot Config Data. Each release references versioned sources; sensitive data is never returned via observation endpoints.
 
-**Trách nhiệm nền tảng:** Duy trì DNS, Service và backend endpoint; cung cấp volume; thực hiện vòng đời Pod theo manifest và probe.
+**Platform responsibilities:** Maintain DNS, Services, and backend endpoints; provision volumes; execute Pod lifecycles according to manifests and probes.
 
-**Trách nhiệm ứng dụng:** Cấu hình đúng URL, giao thức và timeout; xử lý lỗi theo hợp đồng nghiệp vụ; đọc/kiểm tra dữ liệu lúc khởi động; hỗ trợ shutdown; công bố marker cấu hình và sức khỏe cần thiết.
+**Application responsibilities:** Configure proper URLs, protocols, and timeouts; handle errors per the business contract; read/validate data at startup; support graceful shutdown; expose required config markers and health.
 
-**Hệ quả được chấp nhận:** Cấu hình đổi khi Pod mới khởi động. Trong rollout có thể có nhiều phiên bản cùng tồn tại. Phân bố tải còn phụ thuộc kết nối và cơ chế mạng; không có cam kết round-robin từng request từ quyết định này.
+**Accepted consequences:** Configuration changes when new Pods start. During rollouts, multiple versions may coexist. Load distribution still depends on connections and network mechanisms; there is no per-request round-robin guarantee from this decision.
 
-**Quyền truy cập:** Chức năng gọi Service và đọc volume không cần ứng dụng list/watch tài nguyên Kubernetes. Không automount credential API cho workload minh họa. Quyền tạo/sửa workload và Secret vẫn do hệ thống phân quyền triển khai kiểm soát.
+**Access permissions:** Calling Services and reading volumes do not require the application to list/watch Kubernetes resources. Do not automount API credentials for the illustrative workload. Permissions to create/modify workloads and Secrets remain controlled by the deployment authorization system.
 
-**Bằng chứng trước khi mở rộng triển khai:** Đường nghiệp vụ qua Service hoạt động; thay Pod backend không đòi thay URL; version cấu hình của từng caller khớp reference; rollout/rollback được quan sát; hành vi lỗi đáp ứng ngân sách đã xác định.
+**Evidence before broad rollout:** The business path via Service works; replacing backend Pods requires no URL change; each caller's configuration version matches its reference; rollout/rollback is observable; error behavior fits the defined budget.
 
-**Điều kiện mở lại quyết định:**
+**Conditions to revisit the decision:**
 
-- Có yêu cầu dùng metadata instance để chọn đích mà cấu trúc Service hiện tại không đáp ứng.
-- Cần cập nhật cấu hình tại chỗ trong thời hạn rollout không đáp ứng.
-- Kết quả đo cho thấy cơ chế kết nối/phân phối hiện tại vi phạm yêu cầu mà điều chỉnh hợp lý chưa giải quyết.
-- Mô hình giao thức hoặc kết nối chuyển sang cần nhận diện từng thành viên.
-- Yêu cầu về đồng bộ cấu hình, credential hoặc hoạt động giữa cluster thay đổi.
+- A requirement arises to use instance metadata for target selection that current Service structures cannot satisfy.
+- In-place configuration updates are needed within a time limit rollouts cannot meet.
+- Measurements show the current connection/distribution mechanism violates requirements and reasonable tuning does not resolve it.
+- The protocol or connection model shifts to requiring individual member awareness.
+- Requirements for synchronizing configuration, credentials, or cross-cluster operations change.
 
-**Cách tiến hóa:** Bổ sung từng khả năng cho yêu cầu đã xuất hiện và đo lại hành vi. Giữ marker, hợp đồng URL/cổng và trách nhiệm rõ ràng để có thể kiểm chứng trước và sau thay đổi.
+**Evolution path:** Add each capability for the newly emerged requirement and re-measure behavior. Keep markers, URL/port contracts, and responsibilities clear so verification can occur before and after changes.
 
-Không viết “Service/DNS luôn đủ” vào ADR. Quyết định có hiệu lực trong bối cảnh và tập yêu cầu được ghi nhận; chính điều kiện mở lại giúp nó tiếp tục hữu ích khi hệ thống thay đổi.
+Do not write "Service/DNS is always enough" in the ADR. The decision holds within the recorded context and requirement set; the revisit criteria are precisely what keep it useful as the system evolves.
 
-## 11. Tiêu chí để chốt lựa chọn hiện tại
+## 11. Criteria to Finalize the Current Choice
 
-Có thể chấp nhận mô hình của bài khi nhóm triển khai có bằng chứng cho các điểm sau:
+This lesson's model can be accepted when the deployment team has evidence for the following points:
 
-1. Consumer gọi đúng Service, namespace, Service port và giao thức.
-2. Hệ thống không cần một danh sách Pod hoặc metadata để thực hiện hành vi đang xét.
-3. File được mount đúng, dữ liệu bắt buộc được kiểm tra và marker có thể quan sát.
-4. Cấu hình mới nhận qua rollout trong thời hạn được yêu cầu.
-5. Giai đoạn nhiều phiên bản và rollback được thiết kế cùng vòng đời credential.
-6. Readiness, timeout, shutdown và lỗi kết nối được kiểm chứng với tải đại diện.
-7. Quyền API, thành phần client và controller vận hành khớp nhu cầu thực.
-8. Có người chịu trách nhiệm cùng điều kiện rõ ràng để xem xét lại quyết định.
+1. Consumers call the correct Service, namespace, Service port, and protocol.
+2. The system does not need a Pod list or metadata to perform the behavior under consideration.
+3. Files are mounted properly, required data is validated, and markers are observable.
+4. New configuration is received via rollout within the required deadline.
+5. Multi-version transition windows and rollback are designed alongside the credential lifecycle.
+6. Readiness, timeouts, shutdown, and connection errors are verified under representative load.
+7. API permissions, client components, and operational controllers match actual needs.
+8. Clear ownership and explicit criteria exist to revisit the decision.
 
-Một quyết định tốt giúp giải thích được đường đi của request và dữ liệu cấu hình. Khi Service, DNS và volume đáp ứng các điều kiện đó, ứng dụng Spring có thể dựa vào chúng, đồng thời giữ khả năng bổ sung đúng tính năng Spring Cloud Kubernetes khi yêu cầu triển khai thay đổi.
+A good decision clearly explains both the request path and configuration data flow. When Services, DNS, and volumes meet these criteria, a Spring application can rely on them while retaining the ability to add the exact Spring Cloud Kubernetes feature needed when deployment requirements change.

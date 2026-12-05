@@ -1,22 +1,22 @@
-# Triển khai repository CRUD và truy vấn suy diễn
+# Implementing CRUD Repositories and Derived Queries
 
-## Mục tiêu capstone
+## Capstone Objectives
 
-Trong bài thực hành này, bạn sẽ xây dựng một catalog phim bằng Spring Data Neo4j. Sau khi hoàn thành, bạn có thể:
+In this lab, you will build a movie catalog using Spring Data Neo4j. Once finished, you will be able to:
 
-- Khai báo repository cho từng node entity bằng `Neo4jRepository<T, ID>`.
-- Thực hiện các thao tác tạo, đọc, cập nhật và xóa qua repository.
-- Viết derived query từ tên method để lọc theo property, kết hợp điều kiện, giới hạn và sắp xếp kết quả.
-- Tạo truy vấn suy diễn đi qua relationship và relationship properties.
-- Phối hợp nhiều repository trong một service với transaction.
-- Kiểm thử CRUD và derived query trên Neo4j.
-- Nhận biết khi nào tên method đã quá phức tạp và cần chuyển sang `@Query` hoặc `Neo4jClient`.
+- Declare a repository for each node entity using `Neo4jRepository<T, ID>`.
+- Perform create, read, update, and delete operations through repositories.
+- Write derived queries from method names to filter by properties, combine conditions, limit, and sort results.
+- Create derived queries that traverse relationships and relationship properties.
+- Coordinate multiple repositories in a service with transactions.
+- Test CRUD and derived queries against Neo4j.
+- Recognize when method names become overly complex and should move to `@Query` or `Neo4jClient`.
 
-## 1. Bài toán và mô hình graph
+## 1. Problem Statement and Graph Model
 
-Catalog lưu thông tin phim và người xem. Một người có thể thích nhiều phim; một phim có thể được nhiều người thích. Thời điểm thích phim được lưu trên relationship.
+The catalog stores movies and viewers. One person can like many movies; one movie can be liked by many people. The timestamp when a person liked a movie is stored on the relationship.
 
-Graph cần xây dựng:
+The graph to build:
 
 ~~~cypher
 (:Person {name: 'Mina', email: 'mina@example.test'})
@@ -24,13 +24,13 @@ Graph cần xây dựng:
 (:Movie {title: 'The Graph Journey', releaseYear: 2025, genre: 'Adventure'})
 ~~~
 
-Mô hình Java gồm:
+The Java model consists of:
 
-- `Person`: node người xem, có tên và email.
-- `Movie`: node phim, có tiêu đề, năm phát hành và thể loại.
-- `Like`: relationship properties của `LIKES`, chứa thời điểm người xem thích phim và tham chiếu đến `Person`.
+- `Person`: viewer node, with name and email.
+- `Movie`: movie node, with title, release year, and genre.
+- `Like`: relationship properties for `LIKES`, holding when the viewer liked the movie and a reference to `Person`.
 
-`Movie` là điểm truy cập phù hợp cho truy vấn “những phim được một người tên Mina thích”. Derived query sẽ đi theo đường:
+`Movie` is the right entry point for the query "movies liked by a person named Mina." The derived query follows the path:
 
 ~~~text
 Movie
@@ -39,13 +39,13 @@ Movie
               └── name
 ~~~
 
-Tên method tương ứng là `findByLikedByPersonName(String name)`. Đây là dạng truy vấn suy diễn xuyên qua relationship được Spring Data Neo4j hỗ trợ; tài liệu FAQ của SDN cũng dùng chính ví dụ `MovieRepository.findByLikedByPersonName(String name)`.
+The corresponding method name is `findByLikedByPersonName(String name)`. This is a derived query across relationships supported by Spring Data Neo4j; the SDN FAQ documentation also uses this exact `MovieRepository.findByLikedByPersonName(String name)` example.
 
-## 2. Khai báo node entity và relationship properties
+## 2. Declaring Node Entities and Relationship Properties
 
 ### Person
 
-Dùng UUID do ứng dụng sinh làm ID để các node có khóa định danh ổn định khi trao đổi giữa các thành phần. Trường `@Version` hỗ trợ optimistic locking khi nhiều thao tác cập nhật cùng một entity.
+Use application-generated UUIDs as IDs so nodes have stable identifiers when exchanged across components. The `@Version` field supports optimistic locking when multiple operations update the same entity.
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -106,7 +106,7 @@ public class Person {
 
 ### Like
 
-`Like` không phải node entity. Đây là một relationship có property riêng nên được đánh dấu bằng `@RelationshipProperties`. Trường `@RelationshipId` do SDN quản lý để nhận diện relationship hiện hữu khi lưu graph.
+`Like` is not a node entity. It is a relationship with its own property, so it is annotated with `@RelationshipProperties`. The `@RelationshipId` field is managed by SDN to identify the existing relationship when saving the graph.
 
 ~~~java
 import java.time.Instant;
@@ -147,7 +147,7 @@ public class Like {
 
 ### Movie
 
-Relationship được khai báo ở phía `Movie` theo hướng incoming. Nghĩa là từ góc nhìn node Movie, relationship `LIKES` đi vào Movie: `(:Person)-[:LIKES]->(:Movie)`.
+The relationship is declared on the `Movie` side as incoming. That means from the Movie node's perspective, the `LIKES` relationship points into Movie: `(:Person)-[:LIKES]->(:Movie)`.
 
 ~~~java
 import java.util.ArrayList;
@@ -252,11 +252,11 @@ public class Movie {
 }
 ~~~
 
-Ở ví dụ này, service sẽ tìm và lưu `Person` trước, sau đó thêm `Like` vào `Movie` rồi lưu lại `Movie`. Như vậy, hai endpoint của relationship đều đã có định danh.
+In this example, the service finds and saves `Person` first, then adds `Like` to `Movie`, and finally saves `Movie`. That ensures both endpoints of the relationship already have identities.
 
-## 3. Tạo repository CRUD
+## 3. Creating CRUD Repositories
 
-Repository là interface; Spring Data Neo4j tạo implementation tại runtime. Tham số generic đầu tiên là node entity, tham số thứ hai là kiểu ID của entity đó.
+A repository is an interface; Spring Data Neo4j generates the implementation at runtime. The first generic parameter is the node entity type, and the second is that entity's ID type.
 
 ### PersonRepository
 
@@ -305,25 +305,25 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ~~~
 
-Không cần viết class implementation cho những method trên. Spring Data phân tích tên method, kiểm tra property path trong domain model và tạo truy vấn tương ứng.
+You do not need to write implementation classes for these methods. Spring Data parses method names, validates property paths against the domain model, and generates the corresponding queries.
 
-## 4. Thực hiện CRUD qua repository
+## 4. Performing CRUD Through Repositories
 
-`Neo4jRepository` kế thừa các thao tác CRUD của Spring Data. Các method thường dùng:
+`Neo4jRepository` inherits Spring Data's CRUD operations. Commonly used methods:
 
-| Method | Mục đích | Kết quả |
+| Method | Purpose | Return value |
 |---|---|---|
-| `save(entity)` | Tạo mới hoặc lưu thay đổi của entity | Entity đã lưu |
-| `saveAll(entities)` | Lưu nhiều entity cùng loại | Iterable entity |
-| `findById(id)` | Tìm theo identity được đánh dấu `@Id` | `Optional<T>` |
-| `findAll()` | Lấy tất cả entity thuộc loại repository | Iterable |
-| `existsById(id)` | Kiểm tra identity có tồn tại | boolean |
-| `count()` | Đếm entity thuộc loại repository | long |
-| `delete(entity)` | Xóa entity được chỉ định | void |
-| `deleteById(id)` | Xóa theo identity | void |
-| `deleteAll()` | Xóa tất cả entity thuộc loại repository | void |
+| `save(entity)` | Create a new entity or persist changes | Saved entity |
+| `saveAll(entities)` | Save multiple entities of the same type | Iterable of entities |
+| `findById(id)` | Find by identity marked with `@Id` | `Optional<T>` |
+| `findAll()` | Retrieve all entities of the repository's type | Iterable |
+| `existsById(id)` | Check whether an identity exists | boolean |
+| `count()` | Count entities of the repository's type | long |
+| `delete(entity)` | Delete the specified entity | void |
+| `deleteById(id)` | Delete by identity | void |
+| `deleteAll()` | Delete all entities of the repository's type | void |
 
-Ví dụ tạo và đọc Person:
+Example creating and reading a Person:
 
 ~~~java
 Person person = personRepository.save(
@@ -339,9 +339,9 @@ boolean exists = personRepository.existsById(personId);
 long totalPeople = personRepository.count();
 ~~~
 
-Hãy dùng entity được trả về từ `save`. SDN có thể gán ID và cập nhật version trong quá trình lưu. Với entity mới, ID có thể chưa tồn tại trước khi gọi `save`.
+Always use the entity returned by `save`. SDN may assign IDs and update the version during persistence. For a new entity, the ID might not exist before calling `save`.
 
-Ví dụ tạo và cập nhật Movie:
+Example creating and updating a Movie:
 
 ~~~java
 Movie movie = movieRepository.save(
@@ -353,9 +353,9 @@ movie.changeGenre("Science Fiction");
 Movie updated = movieRepository.save(movie);
 ~~~
 
-`save` được dùng cho cả tạo mới và cập nhật. Cơ chế xác định entity mới hay cũ phụ thuộc ID generation và metadata newness như `@Version`. Không tự gán giá trị cho ID sinh tự động hoặc version.
+`save` handles both creation and updates. Newness detection depends on ID generation and newness metadata such as `@Version`. Do not manually assign values to auto-generated IDs or versions.
 
-Ví dụ xóa theo ID:
+Example deleting by ID:
 
 ~~~java
 if (movieRepository.existsById(movieId)) {
@@ -363,28 +363,28 @@ if (movieRepository.existsById(movieId)) {
 }
 ~~~
 
-Trong ứng dụng thật, thao tác xóa cần theo chính sách nghiệp vụ. Nếu entity có relationship, hãy xác định trước các liên kết cần giữ, gỡ hoặc xử lý cùng thao tác xóa. Không dùng `deleteAll()` trong luồng nghiệp vụ thông thường; method này phù hợp hơn với môi trường test hoặc thao tác quản trị đã được kiểm soát.
+In a real application, deletions must follow business policy. If an entity has relationships, decide beforehand which links to keep, detach, or handle alongside the delete. Do not use `deleteAll()` in normal business flows; it is better suited to tests or strictly controlled administrative tasks.
 
-## 5. Hiểu cấu trúc tên derived query
+## 5. Understanding Derived Query Naming Structure
 
-Một derived query thường có hai phần:
+A derived query typically has two parts:
 
 ~~~text
-find...By + điều kiện property
+find...By + property conditions
 └── subject   └── predicate
 ~~~
 
-Ví dụ:
+Example:
 
 `findByTitleContainingIgnoreCase(String title)`
 
-- `find` cho biết đây là truy vấn đọc.
-- `By` đánh dấu phần điều kiện.
-- `Title` là property của Movie.
-- `Containing` yêu cầu tìm chuỗi con.
-- `IgnoreCase` yêu cầu so sánh không phân biệt hoa thường cho property phù hợp.
+- `find` indicates a read query.
+- `By` marks the start of the criteria section.
+- `Title` is a property of Movie.
+- `Containing` requests substring matching.
+- `IgnoreCase` requests case-insensitive comparison for compatible properties.
 
-Ví dụ khác:
+Another example:
 
 ~~~java
 List<Movie> findByGenreAndReleaseYearGreaterThan(
@@ -393,56 +393,56 @@ List<Movie> findByGenreAndReleaseYearGreaterThan(
 );
 ~~~
 
-Điều kiện được kết hợp bằng `AND`. Thứ tự tham số phải khớp thứ tự property trong tên method.
+Conditions are combined with `AND`. Parameter order must match the property order in the method name.
 
-Các từ khóa thường dùng:
+Commonly used keywords:
 
-| Nhóm | Từ khóa | Ý nghĩa |
+| Category | Keywords | Meaning |
 |---|---|---|
-| Kết hợp | `And`, `Or` | Kết hợp điều kiện |
-| So sánh | `GreaterThan`, `LessThan`, `Between` | So sánh số, ngày hoặc kiểu tương thích |
-| Chuỗi | `Containing`, `StartingWith`, `EndingWith` | Tìm chuỗi con, tiền tố hoặc hậu tố |
-| Tập hợp | `In`, `NotIn` | So sánh với tập giá trị |
-| Null | `IsNull`, `IsNotNull` | Kiểm tra null |
-| Boolean | `True`, `False` | Kiểm tra giá trị boolean |
-| Phân biệt hoa thường | `IgnoreCase`, `AllIgnoreCase` | Điều chỉnh so sánh chuỗi |
-| Sắp xếp tĩnh | `OrderByPropertyAsc`, `OrderByPropertyDesc` | Sắp xếp theo property |
-| Giới hạn | `First`, `Top` | Giới hạn số kết quả |
+| Combination | `And`, `Or` | Combine criteria |
+| Comparison | `GreaterThan`, `LessThan`, `Between` | Compare numbers, dates, or compatible types |
+| String | `Containing`, `StartingWith`, `EndingWith` | Match substring, prefix, or suffix |
+| Collection | `In`, `NotIn` | Match against a set of values |
+| Null | `IsNull`, `IsNotNull` | Check for null |
+| Boolean | `True`, `False` | Check boolean values |
+| Case sensitivity | `IgnoreCase`, `AllIgnoreCase` | Adjust string comparison |
+| Static sorting | `OrderByPropertyAsc`, `OrderByPropertyDesc` | Sort by property |
+| Limiting | `First`, `Top` | Limit result count |
 
-Không phải mọi từ khóa chung của Spring Data đều có ý nghĩa cho mọi kiểu property hoặc mọi datastore. Hãy kiểm tra tài liệu từ khóa của phiên bản SDN đang sử dụng và kiểu dữ liệu thực tế.
+Not every generic Spring Data keyword makes sense for every property type or datastore. Check the keyword reference for your SDN version and actual data types.
 
-## 6. Truy vấn suy diễn qua relationship
+## 6. Derived Queries Across Relationships
 
-Đây là phần graph-specific quan trọng của capstone.
+This is the key graph-specific part of the capstone.
 
-Method:
+The method:
 
 ~~~java
 List<Movie> findByLikedByPersonName(String name);
 ~~~
 
-được phân tích thành đường property:
+is resolved to the property path:
 
 ~~~text
 Movie.likedBy.person.name
 ~~~
 
-Trong đó:
+Where:
 
-- `likedBy` là field relationship trên Movie.
-- `person` là field `@TargetNode` trong class `Like`.
-- `name` là property của Person.
+- `likedBy` is the relationship field on Movie.
+- `person` is the `@TargetNode` field in the `Like` class.
+- `name` is the property on Person.
 
-Ứng dụng có thể dùng:
+The application can call:
 
 ~~~java
 List<Movie> moviesLikedByMina =
     movieRepository.findByLikedByPersonName("Mina");
 ~~~
 
-Bạn không cần viết Cypher thủ công cho điều kiện này. SDN sử dụng metadata mapping để điều hướng qua relationship đã khai báo trong domain model.
+You do not need to write manual Cypher for this condition. SDN uses mapping metadata to traverse the relationships declared in the domain model.
 
-Có thể hình dung truy vấn Cypher tương đương về ý tưởng như sau:
+Conceptually, you can think of the equivalent Cypher query as:
 
 ~~~cypher
 MATCH (person:Person)-[:LIKES]->(movie:Movie)
@@ -450,19 +450,19 @@ WHERE person.name = $name
 RETURN movie
 ~~~
 
-Đây là sơ đồ logic giúp hiểu đường truy vấn; Cypher thực tế do SDN sinh ra có thể thêm các phần projection cần thiết để ánh xạ entity và relationship properties.
+This is a conceptual diagram to understand the query path; the actual Cypher generated by SDN adds the projection clauses needed to map entities and relationship properties.
 
-Nếu một method trả về nhiều root entity có thể khớp nhiều đường relationship, cân nhắc modifier `Distinct` khi nghiệp vụ yêu cầu loại bỏ kết quả trùng:
+If a method returns root entities that could match multiple relationship paths, consider the `Distinct` modifier when business logic requires deduplicating results:
 
 ~~~java
 List<Movie> findDistinctByLikedByPersonName(String name);
 ~~~
 
-Hãy chỉ thêm `Distinct` khi thực sự cần semantics đó và xác nhận truy vấn trên database test.
+Add `Distinct` only when those semantics are genuinely needed, and verify the query against a test database.
 
-## 7. Derived query với nhiều điều kiện, giới hạn và sắp xếp
+## 7. Derived Queries with Multiple Conditions, Limits, and Sorting
 
-Các method dưới đây minh họa truy vấn theo thuộc tính node:
+The methods below illustrate querying by node properties:
 
 ~~~java
 List<Movie> findByTitleContainingIgnoreCase(String title);
@@ -477,7 +477,7 @@ long countByGenre(String genre);
 List<Movie> findTop5ByGenreOrderByReleaseYearDesc(String genre);
 ~~~
 
-Cách gọi:
+How to invoke them:
 
 ~~~java
 List<Movie> scienceFiction =
@@ -493,11 +493,11 @@ List<Movie> latestFive =
     movieRepository.findTop5ByGenreOrderByReleaseYearDesc("Adventure");
 ~~~
 
-Tên method nên phản ánh một điều kiện dễ đọc. Nếu tên trở nên quá dài hoặc chứa nhiều nhánh điều kiện, hãy cân nhắc một query được khai báo bằng `@Query` thay vì cố nhồi toàn bộ logic vào tên method.
+Method names should reflect a readable condition. If a name grows too long or contains many conditional branches, consider a query declared with `@Query` instead of cramming all logic into the method name.
 
-### Phân trang với Pageable và Slice
+### Pagination with Pageable and Slice
 
-`Pageable` cho phép truyền số trang, kích thước trang và sort động:
+`Pageable` lets you pass page number, page size, and dynamic sorting:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -513,23 +513,23 @@ Slice<Movie> firstSlice =
     movieRepository.findByGenre("Adventure", pageable);
 ~~~
 
-`Slice` cho biết có trang tiếp theo hay không mà không cần tổng số trang. Nếu nghiệp vụ cần tổng số bản ghi và tổng số trang, có thể trả về `Page<Movie>`:
+`Slice` indicates whether a next page exists without calculating total pages. If the business case needs total records and total pages, you can return `Page<Movie>`:
 
-Thêm method sau vào `MovieRepository` (repository đã import `Page`):
+Add the following method to `MovieRepository` (the repository already imports `Page`):
 
 ~~~java
 Page<Movie> findPageByGenre(String genre, Pageable pageable);
 ~~~
 
-`Page` thường cần thêm count query để tính tổng kết quả. Với tập dữ liệu lớn, thao tác đếm có thể tốn kém. Nếu giao diện chỉ cần nút “Xem thêm”, `Slice` thường phù hợp hơn.
+`Page` usually requires an extra count query to compute total results. For large datasets, counting can be expensive. If the UI only needs a "Load more" button, `Slice` is usually a better fit.
 
-Offset pagination cũng có thể chậm khi offset tăng rất lớn vì database phải xử lý phần kết quả đứng trước vị trí cần lấy. Với tập dữ liệu lớn, hãy cân nhắc chiến lược scrolling hoặc keyset pagination phù hợp với API và phiên bản Spring Data.
+Offset pagination can also degrade when offsets become very large because the database must process preceding results before reaching the requested slice. For large datasets, consider scrolling or keyset pagination strategies suited to your API and Spring Data version.
 
-## 8. Tên method đặc biệt và lỗi property path
+## 8. Special Method Names and Property Path Errors
 
-Một số method kế thừa từ repository là reserved methods. Ví dụ `findById(id)` luôn tìm theo property được đánh dấu `@Id`, bất kể field định danh thực tế có tên là gì.
+Some methods inherited from repositories are reserved methods. For example, `findById(id)` always searches by the property annotated with `@Id`, regardless of what that identifier field is actually named.
 
-Giả sử entity có:
+Suppose an entity has:
 
 ~~~java
 @Id
@@ -538,51 +538,51 @@ private String movieKey;
 private String id;
 ~~~
 
-Method:
+The method:
 
 ~~~java
 Optional<Movie> findById(String id);
 ~~~
 
-vẫn trỏ tới `movieKey` vì đây là method reserved của repository. Nếu muốn tìm property thường tên `id`, hãy dùng một descriptive token để tránh xung đột:
+still targets `movieKey` because it is a reserved repository method. If you want to search by the regular property named `id`, use a descriptive token to avoid the collision:
 
 ~~~java
 Optional<Movie> findMovieById(String id);
 ~~~
 
-### Property path bị nhập nhằng
+### Ambiguous Property Paths
 
-Giả sử class có cả property `addressZip` và object `address.zipCode`. Một method tên `findByAddressZipCode` có thể bị parser hiểu nhầm theo property trực tiếp.
+Suppose a class has both a direct `addressZip` property and an `address.zipCode` nested object. A method named `findByAddressZipCode` could be misinterpreted by the parser as targeting a direct property.
 
-Có thể dùng dấu gạch dưới để chỉ rõ ranh giới path:
+You can use an underscore to mark path boundaries explicitly:
 
 ~~~java
 List<Person> findByAddress_ZipCode(String zipCode);
 ~~~
 
-Dấu gạch dưới được dùng làm ký hiệu phân tách path. Vì vậy, nên dùng quy ước đặt tên Java camelCase cho property và dành dấu gạch dưới cho derived query path.
+The underscore serves as a path delimiter. Therefore, follow standard Java camelCase naming for properties and reserve underscores for disambiguating derived query paths.
 
-### Sai tên property
+### Invalid Property Names
 
-Nếu entity không có property mà method nhắc tới, repository có thể lỗi khi Spring khởi tạo application context. Hãy đối chiếu từng đoạn trong tên method với field của entity, relationship properties class và target node.
+If an entity lacks a property referenced by a method, the repository can fail when Spring initializes the application context. Cross-check every segment of the method name against fields on the entity, relationship properties class, and target node.
 
-## 9. Khi nào nên chuyển sang @Query hoặc Neo4jClient?
+## 9. When to Switch to @Query or Neo4jClient?
 
-Derived query phù hợp với điều kiện trên property và đường relationship được mô hình hóa. Nó không phải công cụ phù hợp cho mọi truy vấn graph.
+Derived queries suit conditions on properties and modeled relationship paths. They are not the right tool for every graph query.
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 |---|---|
-| Lọc theo một vài property | Derived query |
-| Kết hợp điều kiện và sắp xếp đơn giản | Derived query |
-| Truy vấn qua relationship đã map | Derived query với property path |
-| Pattern graph đặc biệt hoặc variable-length path | `@Query` hoặc `Neo4jClient` |
-| Aggregation, projection hoặc nhiều bước Cypher | `@Query` hoặc `Neo4jClient` |
-| Procedure, dynamic query structure hoặc mapping record tùy chỉnh | `Neo4jClient` |
-| Query khó đọc nếu biểu diễn bằng tên method | `@Query` |
+| Filtering by a few properties | Derived query |
+| Combining simple criteria and sorting | Derived query |
+| Querying across mapped relationships | Derived query with property path |
+| Custom graph patterns or variable-length paths | `@Query` or `Neo4jClient` |
+| Aggregations, projections, or multi-step Cypher | `@Query` or `Neo4jClient` |
+| Procedures, dynamic query structures, or custom record mapping | `Neo4jClient` |
+| Queries hard to read as method names | `@Query` |
 
-Ví dụ query tùy chỉnh có thể viết trực tiếp trong repository:
+Example custom query written directly in the repository:
 
-Thêm method sau vào §MovieRepository§ và import §Query§ cùng §Param§ từ Spring Data Neo4j/Spring Data Commons:
+Add the following method to §MovieRepository§ and import §Query§ and §Param§ from Spring Data Neo4j/Spring Data Commons:
 
 ~~~java
 @Query("""
@@ -593,13 +593,13 @@ RETURN DISTINCT movie
 List<Movie> findMoviesLikedByEmail(@Param("email") String email);
 ~~~
 
-Khi dùng `@Query`, hãy bind dữ liệu qua named parameters. Không nối trực tiếp input người dùng vào chuỗi Cypher.
+When using `@Query`, always bind values via named parameters. Never concatenate raw user input into Cypher strings.
 
-## 10. Tổ chức CRUD và derived query trong service
+## 10. Organizing CRUD and Derived Queries in Services
 
-Repository nên tập trung vào persistence. Service điều phối nghiệp vụ, kiểm tra điều kiện và xác định transaction boundary.
+Repositories should stay focused on persistence. Services orchestrate business logic, enforce invariants, and define transaction boundaries.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 import java.time.Clock;
@@ -689,7 +689,7 @@ public class MovieCatalogService {
 }
 ~~~
 
-Exception nghiệp vụ:
+Domain exceptions:
 
 ~~~java
 public class MovieNotFoundException extends RuntimeException {
@@ -709,7 +709,7 @@ public class PersonNotFoundException extends RuntimeException {
 }
 ~~~
 
-Cấu hình bean Clock trong ứng dụng:
+Configuring the `Clock` bean in the application:
 
 ~~~java
 import java.time.Clock;
@@ -727,37 +727,37 @@ public class TimeConfiguration {
 }
 ~~~
 
-Các điểm quan trọng:
+Key takeaways:
 
-- Service đọc Movie và Person trong cùng một thao tác nghiệp vụ.
-- Nếu một trong hai node không tồn tại, service dừng với exception nghiệp vụ.
-- Thay đổi relationship được thực hiện trên aggregate Movie rồi lưu lại Movie.
-- `@Transactional` giúp nhiều thao tác repository trong một service method tham gia cùng transaction.
-- `readOnly = true` thể hiện rõ mục đích của luồng đọc.
-- Dùng Clock giúp test thời điểm `likedAt` ổn định.
+- The service loads both Movie and Person within the same business operation.
+- If either node does not exist, the service stops with a domain exception.
+- Relationship changes are applied to the Movie aggregate, which is then saved.
+- `@Transactional` ensures multiple repository calls within one service method share the same transaction.
+- `readOnly = true` makes the intent of read flows explicit.
+- Using `Clock` makes testing `likedAt` timestamps deterministic.
 
-Nếu có nhiều repository calls cần nhất quán, hãy đặt transaction ở service method điều phối. Không dựa vào việc từng method repository riêng lẻ sẽ tự tạo thành một transaction chung.
+When multiple repository calls must be consistent, place the transaction boundary on the coordinating service method. Do not rely on individual repository methods forming a shared transaction on their own.
 
-## 11. Lưu ý khi lưu aggregate có relationship
+## 11. Caveats When Saving Aggregates with Relationships
 
-SDN lưu entity cùng các entity và relationship được khai báo trong object graph mà nó quản lý. Vì vậy, cần xác định rõ root entity nào chịu trách nhiệm cho từng quan hệ.
+SDN persists an entity together with the entities and relationships declared in the object graph it manages. Therefore, clearly establish which root entity owns each relationship.
 
-Trong capstone:
+In this capstone:
 
-- `Movie` sở hữu field `likedBy`.
-- `Like` chứa metadata của relationship.
-- `Person` là target node của relationship.
-- Thao tác thêm Like được thực hiện thông qua Movie rồi gọi `movieRepository.save(movie)`.
+- `Movie` owns the `likedBy` field.
+- `Like` holds relationship metadata.
+- `Person` is the target node of the relationship.
+- Adding a Like is performed through Movie, followed by `movieRepository.save(movie)`.
 
-Không nên tải một phần graph, chỉnh sửa collection relationship không đầy đủ rồi lưu lại nếu bạn không hiểu rõ tác động lên những relationship được map. Một object graph không đầy đủ có thể dẫn tới các thay đổi relationship ngoài ý muốn. Hãy xác định phạm vi aggregate, kiểm tra dữ liệu sau save và viết integration test cho trường hợp thêm, cập nhật, gỡ relationship.
+Avoid loading a partial graph, mutating an incomplete relationship collection, and saving it back unless you fully understand the impact on mapped relationships. An incomplete object graph can cause unintended relationship changes. Define aggregate boundaries clearly, verify data after saving, and write integration tests for adding, updating, and removing relationships.
 
-Quy tắc chống thích trùng trong method `Movie.addLike` là kiểm tra nghiệp vụ ở bộ nhớ. Nếu có nhiều request đồng thời, hai transaction vẫn có thể cùng vượt qua kiểm tra trước khi một transaction lưu. Nếu quan hệ phải duy nhất tuyệt đối, hãy thiết kế thao tác idempotent ở database bằng Cypher `MERGE` hoặc mô hình hóa liên kết thành node có business key và uniqueness constraint.
+The duplicate-like guard inside `Movie.addLike` is an in-memory domain check. Under concurrent requests, two transactions could both pass that check before either saves. If uniqueness of the link must be strictly enforced, design an idempotent database operation with Cypher `MERGE` or model the link as a node with a business key and uniqueness constraint.
 
-## 12. Kiểm thử repository với Neo4j
+## 12. Testing Repositories with Neo4j
 
-Unit test có thể kiểm tra logic của method `addLike` hoặc parser enum. Nhưng để xác nhận SDN tạo đúng node, relationship type, direction và property, cần integration test với Neo4j.
+Unit tests can verify `addLike` logic or enum parsing. However, proving that SDN creates the right nodes, relationship types, directions, and properties requires integration tests against Neo4j.
 
-Ví dụ test repository:
+Example repository test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -822,58 +822,58 @@ class MovieRepositoryIntegrationTest {
 }
 ~~~
 
-`@DataNeo4jTest` cấu hình phần test slice của Spring Data Neo4j. Nó không tự tạo một Neo4j server cho bạn. Hãy cung cấp kết nối test phù hợp, chẳng hạn Neo4j Test Harness hoặc Testcontainers với phiên bản Neo4j tương thích.
+`@DataNeo4jTest` configures the Spring Data Neo4j test slice. It does not spin up a Neo4j server on its own. Provide a suitable test connection, such as Neo4j Test Harness or Testcontainers with a compatible Neo4j version.
 
-Bộ integration test nên kiểm tra:
+The integration test suite should verify:
 
-1. Lưu Person mới và xác nhận ID được sinh.
-2. Lưu Movie mới và đọc lại bằng ID.
-3. Cập nhật property Movie rồi đọc lại để xác nhận thay đổi.
-4. Tạo relationship LIKES cùng property likedAt.
-5. Truy vấn Movie qua đường likedBy → person → name.
-6. Kiểm tra derived query có lọc đúng genre, năm phát hành và title.
-7. Xác nhận xóa Movie theo chính sách relationship của ứng dụng.
-8. Kiểm tra hai lần lưu cập nhật có xử lý version theo mong đợi.
+1. Saving a new Person and confirming the ID is generated.
+2. Saving a new Movie and reading it back by ID.
+3. Updating a Movie property and reading it back to confirm the change.
+4. Creating a LIKES relationship along with its likedAt property.
+5. Querying Movies via the likedBy → person → name path.
+6. Confirming derived queries accurately filter by genre, release year, and title.
+7. Confirming Movie deletion follows the application's relationship policy.
+8. Verifying two consecutive update saves handle version numbers as expected.
 
-Test nên dùng dữ liệu riêng và database được làm sạch giữa các test để tránh kết quả của lần chạy trước ảnh hưởng lần chạy sau.
+Tests should use isolated data and clean database state between runs so earlier tests never affect subsequent ones.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Application context không khởi động | Tên property trong derived query không tồn tại | Đối chiếu method name với domain model |
-| `findById` trả kết quả bất ngờ | Method reserved luôn nhắm tới field `@Id` | Dùng tên descriptive như `findMovieById` nếu cần tìm property thường tên id |
-| Derived query qua relationship không có kết quả | Sai tên path, relationship type hoặc direction | Kiểm tra field relationship và graph thực tế |
-| Movie bị trả nhiều lần | Nhiều đường relationship cùng thỏa điều kiện | Cân nhắc `Distinct` và kiểm thử semantics |
-| Lưu Movie nhưng không có LIKES | Person chưa được lưu hoặc relationship không được thêm vào aggregate root | Lưu Person, thêm Like vào Movie rồi save Movie |
-| Property likedAt bị mất sau update | Relationship identity không được map đúng hoặc object graph thiếu metadata | Kiểm tra `@RelationshipId` và `@TargetNode` |
-| Thay đổi property không được lưu | Đã sửa object nhưng chưa gọi save trong luồng ghi | Gọi repository.save với aggregate root |
-| Lỗi optimistic locking | Version cũ do một transaction khác đã cập nhật entity | Đọc lại entity mới nhất và xử lý xung đột |
-| Trang dữ liệu tải chậm | Dùng Page khi không cần tổng số bản ghi hoặc offset quá lớn | Cân nhắc Slice/scrolling và query plan |
-| Derived query quá dài, khó đọc | Method biểu diễn quá nhiều điều kiện hoặc graph pattern phức tạp | Chuyển sang @Query hoặc Neo4jClient |
+| Application context fails to start | Property name in derived query does not exist | Match method name against the domain model |
+| `findById` returns unexpected results | Reserved method always targets the `@Id` field | Use a descriptive name like `findMovieById` to search a regular property named `id` |
+| Derived query across relationship returns nothing | Wrong path name, relationship type, or direction | Check the relationship field and actual graph structure |
+| Same Movie returned multiple times | Multiple relationship paths match the condition | Consider `Distinct` and verify query semantics |
+| Movie saved without LIKES | Person was not saved or relationship wasn't added to aggregate root | Save Person, add Like to Movie, then save Movie |
+| likedAt property disappears after update | Relationship identity not mapped or object graph missing metadata | Check `@RelationshipId` and `@TargetNode` |
+| Property changes are not persisted | Mutated object without calling save in write flow | Call repository.save with the aggregate root |
+| Optimistic locking failure | Stale version due to another transaction updating the entity | Reload the latest entity and handle the conflict |
+| Page loads slowly | Using Page when total count isn't needed or offset is huge | Consider Slice/scrolling and inspect the query plan |
+| Derived query is too long and unreadable | Method expresses too many conditions or complex graph patterns | Switch to `@Query` or `Neo4jClient` |
 
-## 14. Bài tập hoàn thiện capstone
+## 14. Capstone Completion Exercises
 
-Hoàn thiện catalog theo các yêu cầu sau:
+Complete the catalog according to these requirements:
 
-1. Tạo Person và Movie với UUID generated ID.
-2. Tạo relationship properties Like có likedAt và target node Person.
-3. Khai báo hai repository kế thừa Neo4jRepository.
-4. Thêm CRUD cho Person và Movie.
-5. Thêm derived query tìm Person theo email không phân biệt hoa thường.
-6. Thêm derived query tìm Movie theo title chứa từ khóa.
-7. Thêm derived query tìm Movie trong khoảng năm phát hành.
-8. Thêm derived query tìm Movie qua relationship likedBy → person → name.
-9. Thêm count query theo genre.
-10. Thêm top 5 query theo genre, sắp xếp năm phát hành giảm dần.
-11. Thêm query phân trang với Slice và Pageable.
-12. Viết service tạo Movie, đổi genre, thích Movie và xóa Movie.
-13. Đặt transaction cho các use case cần nhiều thao tác repository.
-14. Viết integration test cho CRUD và derived query qua relationship.
-15. Kiểm tra graph bằng Cypher để xác nhận node, relationship type, direction và likedAt.
-16. Thử cập nhật Movie đồng thời từ hai transaction để quan sát optimistic locking.
+1. Create Person and Movie with UUID-generated IDs.
+2. Create relationship properties Like with likedAt and target node Person.
+3. Declare two repositories extending Neo4jRepository.
+4. Add CRUD operations for Person and Movie.
+5. Add a derived query finding Person by email case-insensitively.
+6. Add a derived query finding Movie by title containing a keyword.
+7. Add a derived query finding Movie within a release year range.
+8. Add a derived query finding Movie via the likedBy → person → name relationship.
+9. Add a count query by genre.
+10. Add a top 5 query by genre ordered by release year descending.
+11. Add a paginated query with Slice and Pageable.
+12. Write a service to create Movies, change genre, like Movies, and delete Movies.
+13. Place transactions on use cases requiring multiple repository operations.
+14. Write integration tests for CRUD and derived queries across relationships.
+15. Inspect the graph with Cypher to verify nodes, relationship types, directions, and likedAt.
+16. Attempt concurrent updates to a Movie from two transactions to observe optimistic locking.
 
-Cypher kiểm tra graph sau khi chạy:
+Cypher to inspect the graph after running:
 
 ~~~cypher
 MATCH (person:Person)-[like:LIKES]->(movie:Movie)
@@ -883,26 +883,26 @@ RETURN person.name AS person,
 ORDER BY likedAt DESC
 ~~~
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Repository generic type gồm những thông tin nào?
-- Khác biệt giữa `findById` và derived query `findBy...` là gì?
-- `findByLikedByPersonName` đi qua những property nào?
-- Vì sao relationship properties class cần `@RelationshipId` và `@TargetNode`?
-- Khi nào nên trả về `Slice` thay cho `Page`?
-- Vì sao `save` trả về entity cần được sử dụng?
-- Khi nào cần đặt `@Transactional` ở service?
-- Vì sao kiểm tra duplicate relationship trong Java chưa đủ cho request đồng thời?
-- Khi nào nên chuyển từ derived query sang `@Query` hoặc `Neo4jClient`?
-- Integration test cần xác minh điều gì mà unit test không thể xác minh?
+- What information do the repository generic type arguments specify?
+- What is the difference between `findById` and a derived query `findBy...`?
+- Which properties does `findByLikedByPersonName` traverse?
+- Why does a relationship properties class need `@RelationshipId` and `@TargetNode`?
+- When should you return `Slice` instead of `Page`?
+- Why should the entity returned by `save` be used afterward?
+- When should `@Transactional` be placed on a service?
+- Why is checking duplicate relationships in Java insufficient for concurrent requests?
+- When should you switch from derived queries to `@Query` or `Neo4jClient`?
+- What must integration tests verify that unit tests cannot?
 
-## Kết luận
+## Conclusion
 
-Spring Data Neo4j cung cấp repository CRUD và cơ chế tạo truy vấn từ tên method. Với một mô hình graph được khai báo rõ, repository có thể tìm node qua property trực tiếp hoặc qua nhiều bước relationship. Trong capstone này, `MovieRepository.findByLikedByPersonName` truy vấn Movie thông qua relationship properties `Like` và target node `Person` mà không cần viết Cypher thủ công.
+Spring Data Neo4j provides CRUD repositories and method-name query derivation. With a clearly declared graph model, repositories can match nodes by direct properties or across multiple relationship hops. In this capstone, `MovieRepository.findByLikedByPersonName` queries Movies through the `Like` relationship properties and target node `Person` without writing Cypher manually.
 
-Hãy để repository phụ trách thao tác dữ liệu, service điều phối nghiệp vụ và transaction, còn domain model thể hiện relationship cùng quy tắc của nó. Kiểm thử CRUD, derived query và mapping relationship trên Neo4j để xác nhận toàn bộ luồng lưu và đọc hoạt động đúng.
+Let repositories handle data access, services coordinate business logic and transactions, and the domain model express relationships and invariants. Test CRUD, derived queries, and relationship mapping against Neo4j to verify the full save and read lifecycle works properly.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j: FAQ — derived queries across relationships and repository usage](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j: Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)

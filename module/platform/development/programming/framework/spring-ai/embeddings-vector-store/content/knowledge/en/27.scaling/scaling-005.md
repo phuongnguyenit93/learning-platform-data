@@ -1,32 +1,32 @@
-# Bọc VectorStore để áp dụng chính sách lọc, ghi nhận hoặc bộ nhớ đệm
+# Wrapping a VectorStore to Apply Filtering, Auditing, or Caching Policies
 
-Trong ứng dụng Spring AI, service nghiệp vụ thường gọi trực tiếp VectorStore để ghi Document hoặc tìm kiếm nội dung tương tự. Khi ứng dụng phát triển, nhiều service bắt đầu cần cùng một nhóm chính sách: giới hạn dữ liệu theo tenant, ghi nhận thời gian và lỗi, cache kết quả truy vấn, vô hiệu cache sau khi ghi/xóa, hoặc chặn thao tác vượt quyền. Nếu mỗi service tự triển khai các chính sách này, hành vi sẽ không đồng nhất và rất dễ có một đường truy vấn quên áp dụng filter.
+In a Spring AI application, business services typically call `VectorStore` directly to write `Document`s or search for similar content. As the application grows, multiple services begin needing the same set of policies: scoping data by tenant, recording latency and errors, caching query results, invalidating caches after writes/deletes, or blocking unauthorized operations. If each service implements these policies independently, behavior drifts and it becomes all too easy for one query path to forget a filter.
 
-Decorator là cách bọc một VectorStore bằng một đối tượng khác vẫn triển khai interface VectorStore. Service tiếp tục sử dụng API quen thuộc, còn wrapper thực hiện chính sách trước hoặc sau khi chuyển lời gọi đến backend. Có thể dùng một wrapper cho một chính sách hoặc kết hợp nhiều wrapper theo thứ tự rõ ràng.
+The Decorator pattern wraps a `VectorStore` inside another object that still implements the `VectorStore` interface. Services continue using the familiar API, while the wrapper enforces policies before or after forwarding calls to the backend. You can use a single wrapper for one policy or compose multiple wrappers in an explicit order.
 
-Trong Spring AI 2.1, VectorStore có cả thao tác ghi, xóa và truy xuất; VectorStoreRetriever chỉ cung cấp bề mặt đọc. Khi viết decorator, cần chuyển tiếp đầy đủ các method mà backend hỗ trợ, kể cả các default method mới như upsert và tìm kiếm bằng query embedding. Một wrapper chỉ bọc similaritySearch(SearchRequest) có thể vô tình làm hỏng các overload khác hoặc bỏ qua chính sách ở một đường gọi.
+In Spring AI 2.1, `VectorStore` includes write, delete, and retrieval operations; `VectorStoreRetriever` exposes only the read surface. When writing a decorator, you must forward every method supported by the backend, including newer default methods such as `upsert` and searching with a query embedding. A wrapper that only wraps `similaritySearch(SearchRequest)` can accidentally break other overloads or bypass policies on alternate call paths.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích decorator pattern và lý do bọc VectorStore ở tầng ứng dụng.
-- Tách policy, logging, cache và backend thành các trách nhiệm độc lập.
-- Áp dụng filter tenant bắt buộc cho mọi truy vấn tìm kiếm.
-- Gắn tenant metadata khi add hoặc upsert Document.
-- Giới hạn delete theo ID bằng cách xác minh quyền sở hữu.
-- Ghi nhận latency, số kết quả, cache hit và lỗi mà không làm lộ nội dung.
-- Thiết kế cache key có tenant, filter, topK, threshold và phiên bản dữ liệu.
-- Vô hiệu cache sau thao tác ghi hoặc xóa, kể cả khi batch có thể đã ghi một phần.
-- Chuyển tiếp đúng toàn bộ API VectorStore của Spring AI 2.1.
-- Cấu hình wrapper thành Spring bean mà không tạo vòng lặp dependency.
-- Kiểm thử tenant isolation, cache invalidation và các method opt-in.
+- Explain the decorator pattern and why to wrap `VectorStore` at the application layer.
+- Separate policies, logging, caching, and backends into independent responsibilities.
+- Enforce mandatory tenant filters across all search queries.
+- Attach tenant metadata when adding or upserting `Document`s.
+- Restrict deletion by ID by verifying ownership.
+- Record latency, result counts, cache hits, and errors without leaking content.
+- Design cache keys incorporating tenant, filters, `topK`, threshold, and data versions.
+- Invalidate caches after writes or deletes, even when a batch may have partially succeeded.
+- Forward the entire Spring AI 2.1 `VectorStore` API properly.
+- Configure wrappers as Spring beans without introducing dependency cycles.
+- Test tenant isolation, cache invalidation, and opt-in methods.
 
-## 1. Vì sao cần bọc VectorStore?
+## 1. Why wrap a VectorStore?
 
-Giả sử một ứng dụng RAG phục vụ nhiều khách hàng trên cùng một vector index. Mỗi Document có metadata tenant_id. Khi người dùng của tenant A đặt câu hỏi, mọi truy vấn phải giới hạn trong dữ liệu của tenant A. Cùng lúc, hệ thống muốn cache truy vấn phổ biến, ghi nhận latency và đếm số kết quả để theo dõi chất lượng.
+Suppose a RAG application serves multiple customers on a shared vector index. Every `Document` carries `tenant_id` metadata. When a user from tenant A asks a question, every query must stay restricted to tenant A's data. At the same time, the system wants to cache popular queries, record latency, and count results to track quality.
 
-Nếu từng service tự thêm filter, một service mới có thể quên tenant_id. Nếu từng service tự ghi log, có service sẽ log query hoặc Document chứa dữ liệu nhạy cảm. Nếu mỗi nơi tự cache, cache key có thể thiếu filter hoặc tenant và vô tình trả dữ liệu của khách hàng khác.
+If each service adds filters on its own, a new service may forget `tenant_id`. If each service logs on its own, one might log queries or `Document`s containing sensitive data. If each place caches on its own, cache keys might omit filters or tenants and accidentally serve another customer's data.
 
-Decorator gom các chính sách dùng chung vào một điểm kiểm soát:
+A decorator consolidates shared policies into a single control point:
 
 ~~~mermaid
 flowchart LR
@@ -38,25 +38,25 @@ flowchart LR
     F --> G[PGvector, Redis, Qdrant, ...]
 ~~~
 
-Các chính sách phổ biến:
+Common policies:
 
-| Chính sách | Thời điểm thực hiện | Mục tiêu |
+| Policy | When executed | Goal |
 |---|---|---|
-| Tenant filter | Trước similarity search và delete-by-filter | Cô lập dữ liệu theo tenant |
-| Metadata enrichment | Trước add hoặc upsert | Gắn source, tenant, classification hoặc version |
-| Authorization | Trước truy vấn, xóa hoặc ghi | Chặn thao tác ngoài phạm vi quyền |
-| Audit | Trước và sau lời gọi backend | Ghi actor, operation, kết quả và lỗi |
-| Metrics | Sau hoặc quanh lời gọi | Đo latency, số kết quả và lỗi |
-| Cache | Trước search; invalidate sau mutation | Giảm latency và tải backend |
-| Retry / timeout | Quanh lời gọi backend | Kiểm soát lỗi mạng và thời gian chờ |
+| Tenant filter | Before similarity search and delete-by-filter | Isolate data per tenant |
+| Metadata enrichment | Before add or upsert | Attach source, tenant, classification, or version |
+| Authorization | Before query, delete, or write | Block out-of-scope operations |
+| Audit | Before and after backend calls | Record actor, operation, outcome, and errors |
+| Metrics | After or around calls | Measure latency, result counts, and errors |
+| Cache | Before search; invalidate after mutations | Reduce latency and backend load |
+| Retry / timeout | Around backend calls | Control network failures and wait durations |
 
-Không phải mọi policy đều nên nằm trong cùng một class. Tách trách nhiệm giúp thay cache provider mà không phải thay logic tenant, hoặc thay cách audit mà không ảnh hưởng cách tạo filter.
+Not every policy belongs in the same class. Separating responsibilities lets you swap cache providers without touching tenant logic, or change auditing without affecting filter construction.
 
-## 2. Decorator giữ nguyên hợp đồng VectorStore
+## 2. Decorators preserve the VectorStore contract
 
-Decorator triển khai cùng interface với đối tượng được bọc. Vì vậy, service có thể nhận một VectorStore mà không cần biết bên dưới có bao nhiêu lớp policy.
+A decorator implements the same interface as the wrapped object. Therefore, services can accept a `VectorStore` without knowing how many policy layers sit underneath.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public final class LoggingVectorStore implements VectorStore {
@@ -75,58 +75,58 @@ public final class LoggingVectorStore implements VectorStore {
         }
         finally {
             long elapsed = System.nanoTime() - started;
-            // Ghi operation và duration; không ghi document content.
+            // Log operation and duration; do not log document content.
         }
     }
 
-    // Các method còn lại cũng phải được chuyển tiếp hoặc áp policy.
+    // Remaining methods must also be forwarded or have policies applied.
 }
 ~~~
 
-Đây là skeleton minh họa. Một decorator dùng trong ứng dụng phải xử lý đầy đủ các method của interface, kể cả method default có hành vi riêng.
+This is an illustrative skeleton. A production decorator must handle every method on the interface, including default methods with specific behaviors.
 
-### 2.1. Các method cần chú ý trong Spring AI 2.1
+### 2.1. Methods to watch out for in Spring AI 2.1
 
-VectorStore kế thừa DocumentWriter và VectorStoreRetriever. Bề mặt API gồm:
+`VectorStore` extends `DocumentWriter` and `VectorStoreRetriever`. The API surface includes:
 
-| Method | Vai trò | Lưu ý khi bọc |
+| Method | Role | Notes when wrapping |
 |---|---|---|
-| add(List<Document>) | Ghi Document; store tạo embedding bằng model đã cấu hình | Áp metadata policy và invalidate cache |
-| upsert(List<EmbeddedDocument>) | Ghi Document cùng embedding do ứng dụng cung cấp | Là default method opt-in; phải delegate để giữ support của backend |
-| delete(List<String>) | Xóa theo ID | Xác minh ownership nếu dùng chung index nhiều tenant |
-| delete(Filter.Expression) | Xóa theo metadata filter | Ghép filter bắt buộc của policy |
-| delete(String) | Default method nhận filter dạng chuỗi | Mặc định parse thành Expression rồi gọi delete(Expression) |
-| similaritySearch(SearchRequest) | Tìm kiếm với query, topK, threshold và filter | Áp policy filter trước khi gọi backend |
-| similaritySearch(String) | Default method tạo SearchRequest từ query text | Sẽ đi qua method SearchRequest nếu wrapper không thay đổi dispatch |
-| similaritySearch(float[], SearchRequest) | Tìm kiếm bằng query vector đã có | Default method opt-in; wrapper phải delegate tường minh |
-| getName() | Tên VectorStore | Có thể trả tên wrapper hoặc tên backend |
-| getNativeClient() | Trả native client nếu implementation cung cấp | Có thể làm lộ đường bypass policy |
-| write(List<Document>) / accept(List<Document>) | API ghi kế thừa | Chuyển về add để vẫn áp policy |
+| add(List<Document>) | Write Documents; store generates embeddings using configured model | Apply metadata policy and invalidate cache |
+| upsert(List<EmbeddedDocument>) | Write Documents with application-supplied embeddings | Opt-in default method; must delegate to preserve backend support |
+| delete(List<String>) | Delete by ID | Verify ownership if sharing an index across tenants |
+| delete(Filter.Expression) | Delete by metadata filter | Combine with mandatory policy filter |
+| delete(String) | Default method accepting string filter | Parses to Expression by default and calls delete(Expression) |
+| similaritySearch(SearchRequest) | Search with query, topK, threshold, and filter | Apply policy filter before calling backend |
+| similaritySearch(String) | Default method building SearchRequest from query text | Passes through SearchRequest method unless dispatch is altered |
+| similaritySearch(float[], SearchRequest) | Search using precomputed query vector | Opt-in default method; wrapper must delegate explicitly |
+| getName() | VectorStore name | Can return wrapper name or backend name |
+| getNativeClient() | Return native client if provided by implementation | Could expose a path bypassing policies |
+| write(List<Document>) / accept(List<Document>) | Inherited write APIs | Route to add so policies still apply |
 
-Hai default method cần đặc biệt chú ý:
+Two default methods deserve special attention:
 
-- upsert(List<EmbeddedDocument>) mặc định ném UnsupportedOperationException. Backend nào hỗ trợ sẽ override method này. Decorator không override thì người dùng gọi vào default method của decorator và nhận lỗi, dù backend bên dưới có hỗ trợ.
-- similaritySearch(float[], SearchRequest) cũng là capability opt-in. Decorator cần override và chuyển tiếp method này để backend có thể sử dụng query embedding do ứng dụng cung cấp.
+- `upsert(List<EmbeddedDocument>)` throws `UnsupportedOperationException` by default. Backends that support it override this method. If a decorator fails to override it, callers hit the decorator's default method and receive an error even though the underlying backend supports it.
+- `similaritySearch(float[], SearchRequest)` is also an opt-in capability. Decorators must override and forward this method so backends can use application-supplied query embeddings.
 
-Ngược lại, similaritySearch(String) mặc định tạo SearchRequest rồi gọi similaritySearch(SearchRequest) trên chính đối tượng hiện tại. delete(String) mặc định parse biểu thức rồi gọi delete(Filter.Expression). Vì vậy, nếu wrapper đã override hai method đích này, các đường gọi mặc định vẫn đi qua policy.
+Conversely, `similaritySearch(String)` builds a `SearchRequest` by default and calls `similaritySearch(SearchRequest)` on `this`. `delete(String)` parses the expression by default and calls `delete(Filter.Expression)`. Thus, once a wrapper overrides those two target methods, default call paths still flow through the policy.
 
-### 2.2. Chuyển tiếp đầy đủ trước khi thêm policy
+### 2.2. Forward everything before adding policies
 
-Khi tạo wrapper, hãy lập bảng method của interface theo phiên bản Spring AI đang dùng. Không dựa vào việc code compile để kết luận wrapper đã giữ toàn bộ capability: một default method có thể compile nhưng ném UnsupportedOperationException khi chạy.
+When creating a wrapper, list every method on the interface for your Spring AI version. Never assume a wrapper preserves all capabilities just because the code compiles: a default method can compile cleanly yet throw `UnsupportedOperationException` at runtime.
 
-Đặc biệt, không thay upsert bằng add. add tạo embedding từ nội dung bằng EmbeddingModel của store, còn upsert ghi vector đã tính sẵn và có semantics replace-by-ID ở các backend hỗ trợ. Hai thao tác không tương đương.
+In particular, never replace `upsert` with `add`. `add` generates embeddings from text via the store's `EmbeddingModel`, whereas `upsert` writes precomputed vectors with replace-by-ID semantics on supporting backends. The two operations are not equivalent.
 
-## 3. Chọn vị trí đặt policy
+## 3. Choosing where to place policies
 
-Có thể bọc VectorStore ở ba mức:
+You can wrap `VectorStore` at three levels:
 
-1. **Adapter theo nghiệp vụ**: một service cụ thể gọi wrapper có policy riêng, chẳng hạn chỉ cho phép tìm kiếm tài liệu đã publish.
-2. **Decorator dùng chung**: mọi service nhận cùng wrapper đã gắn tenant, audit hoặc cache.
-3. **Nhiều lớp decorator**: mỗi lớp chỉ giải quyết một trách nhiệm, ví dụ tenant policy → cache → backend.
+1. **Use-case-specific adapter**: a particular service calls a wrapper with its own policy, such as restricting searches to published documents.
+2. **Shared decorator**: all services receive the same wrapper enforcing tenant, audit, or caching policies.
+3. **Layered decorators**: each layer solves a single concern, such as tenant policy → cache → backend.
 
-Nếu policy là ranh giới bảo mật như tenant isolation, phải đặt ở lớp ngoài cùng mà mọi đường truy cập bắt buộc đi qua. Không để một service khác inject trực tiếp backend và bỏ qua policy.
+If a policy acts as a security boundary like tenant isolation, place it at the outermost layer through which every access path must pass. Never allow another service to inject the backend directly and bypass the policy.
 
-Thứ tự điển hình:
+Typical ordering:
 
 ~~~text
 RAG service
@@ -136,27 +136,27 @@ RAG service
               -> Backend VectorStore
 ~~~
 
-Policy tenant chạy trước cache để cache hit cũng không thể bỏ qua kiểm tra tenant. Cache key phải chứa tenant và filter policy. Audit có thể đặt ngoài cache nếu muốn ghi nhận cả cache hit; quan sát của backend chỉ đo các lần thực sự gọi database.
+Tenant policy runs before caching so cache hits cannot bypass tenant checks. Cache keys must include the tenant and policy filters. Auditing can sit outside the cache if you also want to record cache hits; backend observation measures only actual database calls.
 
-Một decorator có thể kết hợp nhiều chính sách, nhưng hãy giữ helper riêng cho việc tạo filter, cache key, audit event và kiểm tra quyền. Nếu class trở nên khó kiểm thử, tách thành các decorator độc lập.
+A single decorator can combine multiple policies, but keep separate helpers for filter construction, cache keys, audit events, and authorization checks. If the class becomes hard to test, split it into independent decorators.
 
-## 4. Áp dụng filter bắt buộc theo tenant
+## 4. Enforcing mandatory tenant filters
 
-Một vector index có thể chứa dữ liệu của nhiều tenant. Mỗi Document cần được gắn metadata tenant_id khi ghi. Mỗi truy vấn cần kết hợp filter của ứng dụng với filter bắt buộc do server tạo.
+A single vector index may store data for multiple tenants. Every `Document` must receive `tenant_id` metadata on write. Every query must combine the application's filter with a mandatory server-generated filter.
 
-Ví dụ filter người dùng yêu cầu:
+Example caller-requested filter:
 
 ~~~text
 status == 'published' AND category == 'security'
 ~~~
 
-Filter bắt buộc của server:
+Mandatory server filter:
 
 ~~~text
 tenant_id == 'tenant-42'
 ~~~
 
-Filter cuối cùng phải là:
+The final filter must be:
 
 ~~~text
 tenant_id == 'tenant-42'
@@ -164,11 +164,11 @@ AND status == 'published'
 AND category == 'security'
 ~~~
 
-Không được để filter do người dùng gửi thay thế filter tenant. Cũng không nên nối chuỗi query bằng cách ghép tenant ID vào chuỗi filter; dùng FilterExpressionBuilder để tạo expression có kiểu dữ liệu.
+Never let a user-supplied filter replace the tenant filter. Likewise, never build query strings by concatenating tenant IDs into filter strings; use `FilterExpressionBuilder` to construct typed expressions.
 
-### 4.1. Ghép Filter.Expression
+### 4.1. Combining Filter.Expression
 
-Spring AI cung cấp FilterExpressionBuilder:
+Spring AI provides `FilterExpressionBuilder`:
 
 ~~~java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -181,13 +181,13 @@ var statusFilter = b.eq("status", "published");
 var finalFilter = b.and(tenantFilter, statusFilter).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Cách bảo vệ vector database")
+    .query("How to secure a vector database")
     .topK(8)
     .filterExpression(finalFilter)
     .build();
 ~~~
 
-Khi nhận một SearchRequest có sẵn, có thể copy request bằng SearchRequest.from(request), sau đó thay filter bằng expression đã ghép:
+When receiving an existing `SearchRequest`, copy it with `SearchRequest.from(request)` and replace the filter with the combined expression:
 
 ~~~java
 private SearchRequest applyTenantFilter(
@@ -211,19 +211,19 @@ private SearchRequest applyTenantFilter(
 }
 ~~~
 
-FilterExpressionBuilder.Op có thể bọc một Filter.Expression hiện có. Nhờ đó, wrapper giữ nguyên điều kiện caller gửi và thêm điều kiện tenant bằng phép AND.
+`FilterExpressionBuilder.Op` can wrap an existing `Filter.Expression`. This lets the wrapper preserve the caller's predicates and conjoin the tenant predicate with `AND`.
 
-### 4.2. Filter phải đến từ security context
+### 4.2. Filters must come from the security context
 
-Tenant ID phải được lấy từ principal đã xác thực hoặc TenantContext ở server. Không tin tenant ID trong query parameter, request body hoặc metadata do frontend tự gửi.
+The tenant ID must come from the authenticated principal or a server-side `TenantContext`. Never trust a tenant ID in query parameters, request bodies, or frontend-submitted metadata.
 
-Khi ghi Document, wrapper cũng phải kiểm tra tenant metadata:
+When writing `Document`s, the wrapper must also verify tenant metadata:
 
-- Nếu Document chưa có tenant_id, thêm tenant hiện tại.
-- Nếu Document có tenant_id trùng tenant hiện tại, cho phép tiếp tục.
-- Nếu Document có tenant_id khác, từ chối thao tác.
+- If the `Document` lacks `tenant_id`, attach the current tenant.
+- If the `Document` has a `tenant_id` matching the current tenant, allow it to proceed.
+- If the `Document` has a different `tenant_id`, reject the operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 private Document attachTenant(Document document, String tenantId) {
@@ -241,33 +241,33 @@ private Document attachTenant(Document document, String tenantId) {
 }
 ~~~
 
-Document.mutate() tạo builder mới từ nội dung, media, metadata và các field hiện tại. Cách này giữ nguyên ID và nội dung, đồng thời bổ sung metadata tenant mà không sửa đối tượng đầu vào.
+`Document.mutate()` creates a new builder from existing content, media, metadata, and fields. This preserves the ID and content while adding tenant metadata without mutating the input object.
 
-### 4.3. Filter portable vẫn cần kiểm thử theo backend
+### 4.3. Portable filters still require backend-specific testing
 
-Filter.Expression là cú pháp chung, nhưng từng vector store chuyển nó sang query riêng. Toán tử, kiểu dữ liệu, null semantics và thứ tự thực hiện filter có thể khác nhau.
+`Filter.Expression` is a common syntax, yet each vector store translates it into its own native query. Operators, data types, null semantics, and filter execution order can differ.
 
-Với tenant isolation:
+For tenant isolation:
 
-- Kiểm tra backend có đẩy filter xuống server trước khi xếp hạng hay không.
-- Kiểm tra filter field đã được khai báo/index theo yêu cầu của backend.
-- Kiểm thử tenant A không thể lấy kết quả của tenant B bằng mọi overload.
-- Nếu backend không thể đảm bảo lọc trước truy xuất hoặc không có cơ chế cô lập đủ mạnh, dùng collection/index/database riêng cho từng tenant có yêu cầu cao.
+- Verify whether the backend pushes filters down server-side before ranking.
+- Verify that filter fields are declared/indexed as required by the backend.
+- Test that tenant A cannot retrieve tenant B's results across every overload.
+- If a backend cannot guarantee pre-retrieval filtering or lacks strong enough isolation, use separate collections/indexes/databases for high-isolation tenants.
 
-Không dựa vào việc lấy topK lớn rồi lọc kết quả ở Java để bảo vệ tenant. Dữ liệu ngoài tenant đã được đọc vào tiến trình và có thể xuất hiện trong log, trace hoặc cache.
+Never rely on fetching a large `topK` and filtering results in Java to enforce tenant boundaries. Cross-tenant data has already entered the process and could surface in logs, traces, or caches.
 
-## 5. Bảo vệ thao tác delete
+## 5. Protecting delete operations
 
-Tìm kiếm có filter tenant nhưng delete theo ID lại nhận danh sách ID thuần. VectorStore không tự biết ID đó thuộc tenant nào. Nếu wrapper chỉ gọi delegate.delete(ids), người gọi có thể thử xóa ID của tenant khác.
+Search queries have tenant filters, whereas deletion by ID takes a plain list of IDs. `VectorStore` does not inherently know which tenant owns an ID. If a wrapper simply calls `delegate.delete(ids)`, a caller could attempt to delete another tenant's IDs.
 
-Với shared index, cần một trong các cơ chế:
+For a shared index, one of these mechanisms is required:
 
-- Tra cứu manifest/ownership repository để xác nhận mọi ID đều thuộc tenant hiện tại.
-- Dùng ID có cấu trúc tenant-scoped và xác minh chữ ký/ownership trước khi xóa.
-- Tách store hoặc collection theo tenant.
-- Không expose thao tác delete cho service không có quyền quản trị dữ liệu.
+- Query a manifest/ownership repository to verify all IDs belong to the current tenant.
+- Use tenant-scoped structured IDs and verify signatures/ownership before deleting.
+- Separate stores or collections per tenant.
+- Do not expose delete operations to services without data governance privileges.
 
-Ví dụ dùng ownership repository:
+Example using an ownership repository:
 
 ~~~java
 public void delete(List<String> ids) {
@@ -284,33 +284,33 @@ public void delete(List<String> ids) {
 }
 ~~~
 
-Nếu không thể xác minh ownership, phải từ chối delete theo ID trong wrapper tenant-scoped. Không suy luận quyền sở hữu từ việc ID khó đoán.
+If ownership cannot be verified, delete-by-ID must be rejected in a tenant-scoped wrapper. Never infer ownership merely because IDs look hard to guess.
 
-Với delete theo filter, wrapper ghép tenant filter vào expression trước khi gọi backend. Chính sách xóa có thể khác chính sách truy xuất; không tái sử dụng một filter hiển thị tài liệu cho thao tác xóa nếu filter đó không biểu diễn đúng quyền quản trị.
+For delete-by-filter, the wrapper conjoins the tenant filter into the expression before calling the backend. Deletion policies may differ from retrieval policies; do not reuse a document-visibility filter for deletion if that filter does not accurately represent administrative permissions.
 
-## 6. Ghi nhận hoạt động mà không làm lộ dữ liệu
+## 6. Recording activity without leaking data
 
-Decorator logging hữu ích để ghi:
+A logging decorator is useful for recording:
 
-- Operation: add, upsert, delete hoặc query.
+- Operation: `add`, `upsert`, `delete`, or `query`.
 - Backend name.
-- Tenant đã được giả danh hóa hoặc mã định danh nội bộ phù hợp.
-- Thời gian bắt đầu, duration và kết quả.
-- Số Document ghi/xóa hoặc số kết quả truy xuất.
+- Pseudonymized tenant or appropriate internal identifier.
+- Start time, duration, and outcome.
+- Number of Documents written/deleted or results retrieved.
 - Cache hit/miss.
-- Loại exception khi thất bại.
-- Correlation ID hoặc trace ID.
+- Exception class on failure.
+- Correlation ID or trace ID.
 
-Không mặc định log:
+Do not log by default:
 
-- Nội dung query.
-- Văn bản Document.
-- Embedding vector.
-- Toàn bộ metadata.
-- API key, authorization header hoặc connection string.
-- Filter chứa email, tên khách hàng hoặc dữ liệu cá nhân.
+- Query text.
+- `Document` text.
+- Embedding vectors.
+- Full metadata maps.
+- API keys, authorization headers, or connection strings.
+- Filters containing emails, customer names, or personal data.
 
-### 6.1. Ví dụ audit quanh truy vấn
+### 6.1. Example auditing around queries
 
 ~~~java
 private List<Document> recordSearch(
@@ -344,39 +344,39 @@ private List<Document> recordSearch(
 }
 ~~~
 
-AuditSink là interface do ứng dụng định nghĩa. Ví dụ chỉ ghi loại lỗi, không ghi exception message vì message từ driver hoặc HTTP client đôi khi chứa query, URL hoặc thông tin xác thực.
+`AuditSink` is an application-defined interface. The example logs only the error class, not the exception message, because driver or HTTP client messages sometimes embed queries, URLs, or credentials.
 
-### 6.2. Phân biệt audit nghiệp vụ và metrics kỹ thuật
+### 6.2. Distinguishing business audits from technical metrics
 
-Audit trả lời ai đã làm gì, với phạm vi nào và kết quả ra sao. Metrics dùng để đo xu hướng và hiệu năng.
+Audits answer who did what, within which scope, and with what outcome. Metrics measure trends and performance.
 
-Không đưa tenant ID, document ID, query text hoặc cache key vào metric label vì số lượng giá trị có thể tăng không giới hạn. Các thuộc tính nhiều giá trị nên được giới hạn ở trace hoặc audit có kiểm soát.
+Do not put tenant IDs, document IDs, query text, or cache keys into metric labels because cardinality can grow unbounded. High-cardinality attributes belong in controlled traces or audits.
 
-Spring AI đã instrument các implementation VectorStore bằng Micrometer, với operation add, upsert, delete và query. Decorator có thể bổ sung policy outcome hoặc cache hit/miss, nhưng tránh tạo một timer trùng lặp cho cùng một lần gọi backend nếu metric của Spring AI đã đáp ứng nhu cầu.
+Spring AI already instruments `VectorStore` implementations with Micrometer for `add`, `upsert`, `delete`, and `query` operations. Decorators can add policy outcomes or cache hits/misses, while avoiding duplicate timers on the same backend call if Spring AI metrics already suffice.
 
-Spring AI cũng có tùy chọn ghi response của vector query. Response có thể chứa nội dung tài liệu nhạy cảm; mặc định logging response không bật. Chỉ bật khi có lý do rõ ràng, quyền truy cập log phù hợp và quy trình retention/redaction.
+Spring AI also offers an option to log vector query responses. Responses may contain sensitive document content; response logging is off by default. Enable it only with clear justification, proper log access controls, and retention/redaction policies.
 
-## 7. Cache kết quả similarity search
+## 7. Caching similarity search results
 
-Cache có thể giảm số lần gọi vector database khi cùng một truy vấn được lặp lại trong một khoảng thời gian ngắn. Tuy nhiên, cache của vector search phức tạp hơn cache một hàm thuần vì kết quả phụ thuộc nhiều yếu tố:
+Caching can reduce vector database calls when identical queries repeat within a short window. However, vector search caching is more complex than caching a pure function because results depend on multiple factors:
 
-- Tenant hoặc principal.
-- Query text hoặc query embedding.
-- Filter metadata.
-- topK.
-- similarity threshold.
-- Embedding model và version.
+- Tenant or principal.
+- Query text or query embedding.
+- Metadata filters.
+- `topK`.
+- Similarity threshold.
+- Embedding model and version.
 - Index/collection generation.
 - Policy version.
-- Trạng thái dữ liệu và thời điểm cập nhật.
+- Data state and update timestamps.
 
-Cache key chỉ gồm query text là không an toàn. Hai tenant có thể gửi cùng câu hỏi nhưng được phép xem các tập tài liệu khác nhau.
+A cache key containing only query text is unsafe. Two tenants might submit the exact same question while being allowed to see different document sets.
 
-Khi tạo filter fingerprint, hãy chuẩn hóa expression theo cấu trúc AST hoặc dùng một serializer có thứ tự ổn định rồi băm kết quả. Không dựa vào Object.toString() nếu nó không cam kết canonical form. Nếu filter chứa giá trị nhạy cảm, dùng HMAC thay vì lưu raw expression hoặc hash không khóa trong cache key.
+When generating a filter fingerprint, normalize the expression into canonical AST form or use a deterministic serializer and hash the output. Never rely on `Object.toString()` unless it guarantees canonical form. If filters contain sensitive values, use HMAC rather than storing raw expressions or unkeyed hashes in cache keys.
 
-### 7.1. Thành phần cache key
+### 7.1. Cache key components
 
-Một cache key hợp lý có thể được tạo từ:
+A sound cache key can be constructed from:
 
 ~~~text
 tenant_id
@@ -390,23 +390,23 @@ index_generation
 policy_version
 ~~~
 
-Không cần lưu raw query trong key. Có thể dùng SHA-256 hoặc HMAC để tạo fingerprint. Nếu query có thông tin nhạy cảm và key được lưu trong cache phân tán, HMAC với secret quản lý riêng giúp tránh lộ nội dung qua key.
+There is no need to store raw queries in the key. You can use SHA-256 or HMAC to compute fingerprints. If queries contain sensitive information and keys live in a distributed cache, HMAC with a separately managed secret prevents leaking content through keys.
 
-Với overload query embedding, fingerprint phải được tạo từ nội dung vector theo một quy tắc ổn định, chẳng hạn biểu diễn byte của float[] cùng model version. Không dùng Object.toString() hoặc identity hash của mảng.
+For the query-embedding overload, fingerprints must be computed deterministically from vector contents—such as the byte representation of `float[]` paired with model version. Never use `Object.toString()` or array identity hash codes.
 
-### 7.2. Cache key phải dùng filter sau khi áp policy
+### 7.2. Cache keys must use the post-policy filter
 
-Trình tự đúng:
+Correct sequence:
 
-1. Lấy tenant từ security context.
-2. Ghép tenant filter với caller filter.
-3. Tạo cache key từ request đã được scope và policy version.
-4. Kiểm tra cache.
-5. Nếu miss, gọi backend với chính request đã scope.
+1. Obtain tenant from the security context.
+2. Combine the tenant filter with the caller filter.
+3. Build the cache key from the scoped request and policy version.
+4. Check the cache.
+5. On a miss, call the backend with that exact scoped request.
 
-Không tra cache bằng request gốc trước khi thêm tenant filter. Một cache hit cũng phải đi qua bước xác định tenant và policy.
+Never look up the cache using the unscoped request before adding the tenant filter. Even a cache hit must pass through tenant resolution and policy enforcement.
 
-### 7.3. Ví dụ cache abstraction
+### 7.3. Example cache abstraction
 
 ~~~java
 public interface SearchResultCache {
@@ -420,7 +420,7 @@ public interface SearchResultCache {
 }
 ~~~
 
-SearchCacheKeyFactory có thể tách riêng:
+`SearchCacheKeyFactory` can be separated:
 
 ~~~java
 public interface SearchCacheKeyFactory {
@@ -444,44 +444,44 @@ public interface SearchCacheKeyFactory {
 }
 ~~~
 
-Các interface trên là thành phần ứng dụng, không phải API dựng sẵn của Spring AI. Implementation có thể dùng Caffeine cho cache cục bộ hoặc Redis cho cache phân tán.
+These interfaces are application components, not built-in Spring AI APIs. Implementations can use Caffeine for local caching or Redis for distributed caching.
 
-### 7.4. Bảo vệ Document được cache
+### 7.4. Protecting cached Documents
 
-List.copyOf chỉ làm danh sách không thể thêm hoặc xóa phần tử; nó không tạo bản sao sâu của từng Document. Document có thể mang ContentFormatter và metadata do ứng dụng sử dụng. Nếu caller được phép thay đổi Document sau khi nhận, hãy lưu và trả defensive copy, chẳng hạn dùng document.mutate().build() cho từng phần tử. Một lựa chọn khác là quy ước kết quả cache chỉ đọc và không cho service nghiệp vụ sửa Document.
+`List.copyOf` only makes the list unmodifiable for additions or removals; it does not deep-copy each `Document`. A `Document` may carry a `ContentFormatter` and metadata used by the application. If callers are permitted to mutate `Document`s after retrieval, store and return defensive copies—for instance via `document.mutate().build()` on every element. Alternatively, establish a convention that cached results are read-only and business services must never mutate `Document`s.
 
-Với cache phân tán, cân nhắc mã hóa dữ liệu cache, giới hạn quyền đọc, TTL ngắn và không lưu nội dung nếu chỉ cần cache ID hoặc reference. Cache cũng là một bản sao dữ liệu cần được bảo vệ theo cùng classification với vector store.
+For distributed caches, consider encrypting cached payloads, restricting read permissions, keeping TTLs short, and omitting full text if caching IDs or references suffices. A cache is another copy of data and must be protected under the same classification as the vector store.
 
-### 7.5. Invalidate sau mutation
+### 7.5. Invalidating after mutations
 
-Sau add, upsert hoặc delete, kết quả search có thể đã lỗi thời. Có thể:
+After `add`, `upsert`, or `delete`, cached search results may be stale. You can:
 
-- Xóa toàn bộ cache của tenant.
-- Xóa theo source/document tag nếu cache hỗ trợ tag invalidation.
-- Tăng index generation hoặc tenant data version để cache key mới không dùng lại kết quả cũ.
-- Phát sự kiện invalidation qua message broker để các instance cùng xóa cache.
+- Evict the entire tenant cache.
+- Evict by source/document tags if the cache supports tag invalidation.
+- Increment `index_generation` or tenant data version so new cache keys no longer hit old entries.
+- Broadcast invalidation events via a message broker so all instances clear caches.
 
-Với batch write/delete, backend có thể đã xử lý một phần trước khi ném exception. Vì vậy, ví dụ wrapper nên invalidate trong finally sau khi đã gửi mutation, kể cả khi lời gọi thất bại. Cách này tránh giữ cache cũ khi trạng thái backend không chắc chắn.
+For batch writes/deletes, the backend may have processed part of the batch before throwing an exception. Accordingly, the example wrapper invalidates inside `finally` once a mutation is sent, even if the call fails. This avoids serving stale cache entries when backend state is uncertain.
 
-Cache cục bộ trên mỗi instance không thể tự biết instance khác đã ghi dữ liệu. Dùng invalidation broadcast, version namespace hoặc TTL phù hợp nếu ứng dụng chạy nhiều replica.
+Local per-instance caches cannot automatically know when another instance writes data. Use broadcast invalidation, versioned namespaces, or suitable TTLs when running multiple replicas.
 
-### 7.6. TTL và tính nhất quán
+### 7.6. TTL and consistency
 
-TTL ngắn giúp giảm thời gian dữ liệu cũ được phục vụ nhưng không thay thế invalidation. Chọn TTL theo yêu cầu freshness:
+Short TTLs bound how long stale data can be served, but do not replace invalidation. Choose TTLs based on freshness requirements:
 
-| Loại dữ liệu | Chiến lược gợi ý |
+| Data type | Recommended strategy |
 |---|---|
-| Tài liệu công khai ít thay đổi | TTL dài hơn, invalidate khi publish |
-| Tài liệu nội bộ cập nhật thường xuyên | TTL ngắn và invalidate theo source |
-| Quyền truy cập vừa bị thu hồi | Không chờ TTL; invalidate ngay và kiểm tra authorization trước cache |
-| Kết quả có threshold/topK khác nhau | Dùng key riêng theo tham số |
-| Truy vấn có filter động | Bao gồm filter fingerprint trong key |
+| Public docs that rarely change | Longer TTL, invalidate on publish |
+| Frequently updated internal docs | Short TTL and source-level invalidation |
+| Recently revoked access permissions | Do not wait for TTL; invalidate immediately and enforce authorization before cache |
+| Results with varying thresholds/`topK` | Include parameters in separate keys |
+| Queries with dynamic filters | Include filter fingerprint in key |
 
-Không cache dữ liệu nếu chính sách yêu cầu kết quả mới nhất tuyệt đối mà không có cơ chế invalidation đáng tin cậy.
+Do not cache data if policy strictly requires up-to-the-moment freshness without a reliable invalidation mechanism.
 
-## 8. Ví dụ decorator tổng hợp theo tenant
+## 8. Composite tenant-scoped decorator example
 
-Ví dụ sau kết hợp tenant filter, metadata enrichment, delete ownership, cache và audit. Các interface TenantContext, DocumentOwnershipRepository, SearchResultCache, SearchCacheKeyFactory và VectorStoreAudit là thành phần ứng dụng tự định nghĩa.
+The following example combines tenant filtering, metadata enrichment, delete ownership, caching, and auditing. Interfaces `TenantContext`, `DocumentOwnershipRepository`, `SearchResultCache`, `SearchCacheKeyFactory`, and `VectorStoreAudit` are application-defined components.
 
 ~~~java
 import java.util.List;
@@ -658,7 +658,7 @@ public final class TenantPolicyVectorStore implements VectorStore {
 
     @Override
     public <T> Optional<T> getNativeClient() {
-        // Không expose client gốc qua wrapper tenant-scoped.
+        // Do not expose the underlying client through a tenant-scoped wrapper.
         return Optional.empty();
     }
 
@@ -739,28 +739,28 @@ public final class TenantPolicyVectorStore implements VectorStore {
 }
 ~~~
 
-Đây là ví dụ kiến trúc để minh họa cách bọc API. Các interface và kiểu sau do ứng dụng định nghĩa: TenantContext, DocumentOwnershipRepository, SearchResultCache, SearchCacheKeyFactory, SearchCacheKey, VectorStoreAudit và TenantBoundaryViolationException. Cần triển khai chúng theo security framework, cache provider và audit system của dự án.
+This is an architectural example illustrating how to wrap the API. The following interfaces and types are application-defined: `TenantContext`, `DocumentOwnershipRepository`, `SearchResultCache`, `SearchCacheKeyFactory`, `SearchCacheKey`, `VectorStoreAudit`, and `TenantBoundaryViolationException`. Implement them according to your project's security framework, cache provider, and audit system.
 
-Một số điểm quan trọng trong ví dụ:
+Key points in the example:
 
-- add và upsert gắn tenant metadata trước khi ghi.
-- delete theo ID xác minh mọi ID thuộc tenant hiện tại.
-- delete theo filter luôn ghép tenant filter.
-- Cả hai đường tìm kiếm đều ghép filter trước khi tạo cache key.
-- Query embedding có cache key riêng, không dùng query text làm fingerprint.
-- Cache bị invalidate trong finally vì batch mutation có thể đã thành công một phần trước khi ném lỗi.
-- getNativeClient trả Optional.empty để caller không thể lấy client gốc và bỏ qua tenant policy.
-- accept và write chuyển về add để không tạo đường ghi vòng ngoài policy.
+- `add` and `upsert` attach tenant metadata before writing.
+- `delete` by ID verifies all IDs belong to the current tenant.
+- `delete` by filter always injects the tenant filter.
+- Both search paths inject the filter before generating cache keys.
+- Query embeddings use a dedicated cache key rather than using query text as the fingerprint.
+- The cache is invalidated in `finally` because batch mutations might partially succeed before throwing an error.
+- `getNativeClient` returns `Optional.empty()` so callers cannot obtain the raw client and bypass tenant policies.
+- `accept` and `write` delegate to `add` so no write path bypasses policy.
 
-### 8.1. Vì sao wrapper không trả native client?
+### 8.1. Why shouldn't the wrapper return the native client?
 
-Native client cho phép gọi API riêng của backend, có thể bỏ qua tenant filter, audit hoặc cache invalidation. Nếu wrapper tenant-scoped trả lại client gốc, caller có thể gọi trực tiếp query hoặc delete mà không qua policy.
+A native client enables calling backend-specific APIs that may bypass tenant filters, auditing, or cache invalidation. If a tenant-scoped wrapper returns the raw client, callers could invoke queries or deletes directly without passing through policies.
 
-Nếu một tác vụ quản trị thực sự cần native client, hãy inject bean backend riêng vào service quản trị có quyền hạn phù hợp. Không dùng tenant-scoped wrapper làm nơi cấp native client cho code không tin cậy.
+If an administrative task genuinely needs the native client, inject the separate backend bean into an administrative service with appropriate privileges. Never use a tenant-scoped wrapper to hand out native clients to untrusted code.
 
-## 9. Tạo read-only retriever cho service truy xuất
+## 9. Creating a read-only retriever for retrieval services
 
-Không phải service nào cũng cần quyền ghi hoặc xóa. Có thể expose VectorStoreRetriever thay vì VectorStore:
+Not every service needs write or delete permissions. You can expose `VectorStoreRetriever` instead of `VectorStore`:
 
 ~~~java
 @Bean
@@ -786,13 +786,13 @@ VectorStoreRetriever knowledgeRetriever(
 }
 ~~~
 
-VectorStoreRetriever chỉ expose thao tác truy xuất, không expose add hoặc delete. Cách này thực hiện least privilege ở cấp dependency injection. Overload query embedding được override để tiếp tục đi qua wrapper thay vì dùng default method có thể ném UnsupportedOperationException.
+`VectorStoreRetriever` exposes only retrieval operations, not `add` or `delete`. This enforces least privilege at the dependency injection level. The query-embedding overload is overridden so calls continue routing through the wrapper instead of hitting a default method that might throw `UnsupportedOperationException`.
 
-## 10. Cấu hình decorator trong Spring
+## 10. Configuring decorators in Spring
 
-Khi có nhiều bean cùng kiểu VectorStore, hãy đặt tên backend bean và inject rõ ràng bằng qualifier. Không inject VectorStore không định danh vào factory của wrapper nếu wrapper cũng được đánh dấu primary; có thể tạo vòng lặp hoặc vô tình inject chính nó.
+When multiple `VectorStore` beans exist, name the backend bean and inject it explicitly using `@Qualifier`. Never inject an unqualified `VectorStore` into the wrapper factory if the wrapper itself is marked `@Primary`; doing so can cause a circular dependency or accidentally inject itself.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -829,164 +829,164 @@ class VectorStoreConfiguration {
 }
 ~~~
 
-Ví dụ giả định PgVectorStore đã được Spring Boot tạo và cấu hình. Trong ứng dụng thật, dùng qualifier phù hợp với bean backend đang có; không tạo thêm một backend bean thứ hai nếu auto-configuration đã cung cấp bean đó.
+This example assumes `PgVectorStore` has already been created and configured by Spring Boot. In a real application, use a qualifier matching the existing backend bean; do not create a second duplicate backend bean if auto-configuration already provides one.
 
-Nếu có nhiều vector store, có thể tạo từng decorator với policy riêng và tên bean riêng. Tránh để service nghiệp vụ inject trực tiếp backend bean; chỉ service quản trị được phép sử dụng bean đó.
+If there are multiple vector stores, create individual decorators with their own policies and distinct bean names. Prevent business services from injecting the raw backend bean directly; only administrative services should be allowed to use it.
 
-## 11. Cache invalidation khi dữ liệu thay đổi
+## 11. Cache invalidation when data changes
 
-Cache search chỉ đúng khi có chiến lược làm mới. Các sự kiện cần invalidate:
+Search caching is only accurate with a refresh strategy. Events requiring invalidation:
 
-| Thao tác | Phạm vi cache cần invalidate |
+| Operation | Cache scope to invalidate |
 |---|---|
-| add Document | Tenant chứa Document mới |
-| upsert Document | Tenant của các Document được upsert |
-| delete theo ID | Tenant sở hữu các ID |
-| delete theo filter | Tenant và phạm vi nguồn bị xóa |
-| thay đổi quyền truy cập | Tenant, principal hoặc policy scope bị ảnh hưởng |
-| thay embedding model | Cache key version mới hoặc xóa cache cũ |
-| thay index/collection | Index generation mới |
-| cập nhật metadata dùng trong filter | Các query cache có thể phụ thuộc metadata đó |
+| add Document | Tenant owning the new Document |
+| upsert Document | Tenant(s) of upserted Documents |
+| delete by ID | Tenant owning those IDs |
+| delete by filter | Deleted tenant and source scope |
+| access permission change | Affected tenant, principal, or policy scope |
+| embedding model change | New cache key version or clear old cache |
+| index/collection change | New index generation |
+| updating metadata used in filters | Cached queries that may depend on that metadata |
 
-Trong ví dụ đơn giản, evictTenant xóa toàn bộ cache tenant sau mutation. Đây là cách an toàn nhưng có thể tốn chi phí khi tenant có nhiều truy vấn. Hệ thống lớn có thể dùng tag invalidation theo source/document hoặc tăng data version để tạo namespace cache mới.
+In the simple example, `evictTenant` clears the tenant's entire cache after a mutation. This is safe, though potentially expensive when a tenant has heavy query traffic. Large systems can use tag-based invalidation by source/document or increment a data version to open a fresh cache namespace.
 
-Nếu một mutation xảy ra ngoài decorator, ví dụ DBA sửa dữ liệu trực tiếp hoặc một ingestion worker khác dùng backend bean, cache wrapper không tự biết. Hãy dùng event invalidation, TTL, versioned cache key hoặc quy định mọi writer đều đi qua cùng policy layer.
+If a mutation occurs outside the decorator—for instance a DBA modifying data directly or another ingestion worker using the raw backend bean—the cache wrapper will not automatically know. Use event-driven invalidation, TTLs, versioned cache keys, or require every writer to pass through the same policy layer.
 
-## 12. Logging và quan sát cùng Spring AI
+## 12. Logging and observability with Spring AI
 
-Spring AI vector store đã có observation cho các operation query, add, upsert và delete. Micrometer ghi timer và trace, với tag low-cardinality như operation và database system.
+Spring AI vector stores already emit observations for `query`, `add`, `upsert`, and `delete` operations. Micrometer records timers and traces with low-cardinality tags such as operation and database system.
 
-Decorator nên bổ sung thông tin thuộc policy:
+Decorators should supplement these with policy-level information:
 
-- Tenant policy đã được áp dụng hay bị từ chối.
+- Whether tenant policy was applied or rejected.
 - Cache hit/miss.
-- Lý do request bị chặn.
-- Số lượng ID được xác minh ownership.
+- Reason a request was blocked.
+- Number of IDs checked for ownership.
 - Invalidation scope.
-- Kết quả audit.
+- Audit outcome.
 
-Không cần đo lại mọi chỉ số backend nếu Spring AI đã cung cấp. Hãy dùng metric riêng cho cache và policy, ví dụ:
+There is no need to re-measure every backend metric already provided by Spring AI. Use dedicated metrics for caching and policies, for example:
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 |---|---|
-| vector_policy_denied_total | Số request bị policy từ chối |
-| vector_cache_hit_total | Số lần cache hit |
-| vector_cache_miss_total | Số lần cache miss |
-| vector_cache_eviction_total | Số lần invalidate |
-| vector_delete_ownership_check_total | Số lần kiểm tra ownership |
-| vector_policy_filter_applied_total | Số truy vấn có filter bắt buộc |
+| vector_policy_denied_total | Count of requests rejected by policy |
+| vector_cache_hit_total | Count of cache hits |
+| vector_cache_miss_total | Count of cache misses |
+| vector_cache_eviction_total | Count of invalidations |
+| vector_delete_ownership_check_total | Count of ownership checks |
+| vector_policy_filter_applied_total | Count of queries with mandatory filters applied |
 
-Giữ nhãn metric có cardinality thấp. Không dùng query text, Document ID hoặc tenant ID làm nhãn Prometheus. Nếu cần phân tích theo tenant, dùng hệ thống audit/analytics có kiểm soát.
+Keep metric labels low-cardinality. Never use query text, `Document` IDs, or tenant IDs as Prometheus labels. If per-tenant breakdown is needed, use a controlled audit/analytics pipeline.
 
-## 13. Các kiểu decorator hữu ích khác
+## 13. Other useful decorator patterns
 
 ### 13.1. Read-only decorator
 
-Nếu một thành phần chỉ cần tìm kiếm, dùng VectorStoreRetriever là đủ. Nếu buộc phải nhận VectorStore vì một API downstream, có thể tạo adapter từ VectorStoreRetriever và không expose mutation ở tầng ứng dụng.
+If a component only needs search, `VectorStoreRetriever` is sufficient. If a downstream API forces accepting a `VectorStore`, create an adapter backed by `VectorStoreRetriever` and block mutations at the application boundary.
 
 ### 13.2. Metadata enrichment decorator
 
-Có thể gắn các metadata dùng chung trước khi ghi:
+Common metadata can be attached before writing:
 
-- source_system.
-- ingestion_version.
-- classification.
-- created_by.
-- retention_group.
+- `source_system`.
+- `ingestion_version`.
+- `classification`.
+- `created_by`.
+- `retention_group`.
 
-Không ghi đè metadata đã có giá trị mâu thuẫn mà không có policy rõ ràng. Với tenant_id, phải từ chối Document thuộc tenant khác.
+Never overwrite existing conflicting metadata without an explicit policy. For `tenant_id`, any `Document` belonging to another tenant must be rejected.
 
 ### 13.3. Rate limit decorator
 
-Giới hạn số lần search hoặc số lượng Document ghi theo tenant. Rate limit có thể áp dụng trước cache hoặc chỉ áp dụng backend call tùy mục tiêu:
+Limit search frequency or written `Document` volume per tenant. Rate limiting can sit before the cache or only guard backend calls depending on the goal:
 
-- Nếu giới hạn số request của người dùng, áp dụng trước cache để cache hit vẫn tính quota.
-- Nếu giới hạn tải database, áp dụng sau cache để chỉ cache miss mới tiêu thụ quota backend.
+- When limiting total user requests, apply before the cache so cache hits still count toward quota.
+- When protecting database load, apply after the cache so only cache misses consume backend quota.
 
-Hai mục tiêu này khác nhau; không đặt một limiter duy nhất mà không xác định đang bảo vệ tài nguyên nào.
+These two goals differ; do not place a single limiter without knowing which resource it protects.
 
-### 13.4. Timeout và retry decorator
+### 13.4. Timeout and retry decorator
 
-Retry chỉ an toàn khi hiểu semantics operation:
+Retries are only safe when operation semantics are understood:
 
-- Search thường có thể retry khi lỗi mạng tạm thời.
-- add có thể tạo duplicate nếu backend không bảo đảm ID idempotent.
-- upsert replace-by-ID có thể an toàn hơn khi retry cùng stable ID, nhưng batch có thể đã ghi một phần.
-- delete theo ID có thể được gửi lại, nhưng cần xác minh trạng thái cuối.
+- Searches can generally be retried on transient network errors.
+- `add` may create duplicates if the backend does not guarantee idempotent IDs.
+- `upsert` replace-by-ID is safer to retry with stable IDs, though batches may have partially succeeded.
+- `delete` by ID can be re-sent, though final state should be verified.
 
-Không retry mọi exception. Phân loại lỗi transient, validation, authorization và unsupported operation. Timeout ở tầng client không chứng minh backend chưa thực hiện operation.
+Never retry every exception. Classify transient, validation, authorization, and unsupported-operation errors. Client-side timeouts do not prove the backend failed to execute the operation.
 
-## 14. Kiểm thử decorator
+## 14. Testing decorators
 
-Decorator cần được kiểm thử như một thành phần bảo mật và correctness, không chỉ kiểm tra rằng nó gọi delegate.
+Decorators must be tested as security and correctness components, not merely to verify they invoke the delegate.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Tenant A search không có filter | Wrapper thêm tenant A |
-| Tenant A search có filter status | Kết quả filter là tenant A AND status |
-| Caller cố gửi tenant B | Không thể thay thế tenant filter |
-| Tenant A add Document chưa có tenant_id | Wrapper gắn tenant A |
-| Tenant A add Document có tenant B | Request bị từ chối |
-| Tenant A delete ID của tenant B | Ownership check từ chối |
-| Tenant A delete theo filter | Filter được ghép tenant A |
-| Gọi similaritySearch(String) | Default method đi qua SearchRequest policy |
-| Gọi similaritySearch(float[], request) | Wrapper delegate đúng overload |
-| Gọi upsert | Backend opt-in được gọi, không rơi vào default unsupported của wrapper |
-| Gọi write hoặc accept | Policy metadata vẫn được áp dụng |
-| Search lần đầu | Cache miss và gọi backend |
-| Search lặp lại cùng key | Cache hit, không gọi backend |
-| Search cùng query nhưng tenant khác | Cache key khác |
-| Search cùng tenant nhưng filter khác | Cache key khác |
-| add/upsert/delete thành công | Cache tenant bị invalidate |
-| Mutation ném lỗi sau khi có thể ghi một phần | Cache vẫn bị invalidate |
-| Native client được yêu cầu | Wrapper tenant-scoped không expose client gốc |
-| Audit lỗi | Ghi operation và loại lỗi, không ghi nội dung nhạy cảm |
+| Tenant A searches without filter | Wrapper adds tenant A |
+| Tenant A searches with status filter | Resulting filter is tenant A AND status |
+| Caller attempts to pass tenant B | Cannot override tenant filter |
+| Tenant A adds Document without tenant_id | Wrapper attaches tenant A |
+| Tenant A adds Document with tenant B | Request is rejected |
+| Tenant A deletes ID owned by tenant B | Ownership check rejects |
+| Tenant A deletes by filter | Filter gets tenant A conjoined |
+| Calling similaritySearch(String) | Default method flows through SearchRequest policy |
+| Calling similaritySearch(float[], request) | Wrapper delegates exact overload |
+| Calling upsert | Backend opt-in is called rather than wrapper's unsupported default |
+| Calling write or accept | Metadata policy is still applied |
+| Initial search | Cache miss and calls backend |
+| Repeated search with identical key | Cache hit, skips backend |
+| Same query, different tenant | Different cache key |
+| Same tenant, different filter | Different cache key |
+| Successful add/upsert/delete | Tenant cache is invalidated |
+| Mutation throws error after possible partial write | Cache is still invalidated |
+| Native client requested | Tenant-scoped wrapper does not expose raw client |
+| Audit failure | Logs operation and error type without sensitive content |
 
-Nên dùng một fake VectorStore hoặc Mockito để kiểm tra filter và method được delegate. Với mỗi backend thực tế, chạy integration test để xác nhận metadata filter được chuyển đúng và có semantics phù hợp.
+Use a fake `VectorStore` or Mockito to verify filters and delegated methods. Against each real backend, run integration tests verifying metadata filters translate properly with accurate semantics.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ bọc similaritySearch(SearchRequest) | Overload query vector hoặc upsert bị bỏ qua | Chuyển tiếp toàn bộ method của VectorStore |
-| Không thêm tenant filter khi cache hit | Có thể trả kết quả tenant khác | Áp policy trước cache và đưa tenant vào key |
-| Chỉ lọc kết quả sau khi backend trả về | Dữ liệu ngoài tenant đã vào tiến trình | Đẩy filter vào request backend |
-| Ghép filter bằng chuỗi | Injection hoặc lỗi escape | Dùng FilterExpressionBuilder |
-| Không kiểm tra tenant metadata khi add | Document bị gắn sai tenant | Enrich hoặc reject trước khi ghi |
-| Delete theo ID không kiểm tra ownership | Xóa dữ liệu tenant khác | Dùng ownership repository hoặc store riêng |
-| Trả native client từ wrapper tenant-scoped | Caller bỏ qua policy | Không expose client gốc qua wrapper |
-| Cache key thiếu filter/topK/threshold | Trả kết quả của request khác | Bao gồm mọi tham số ảnh hưởng kết quả |
-| Cache key chứa raw query | Query nhạy cảm lộ qua cache key | Dùng fingerprint/HMAC |
-| Không invalidate sau upsert/delete | Kết quả cũ vẫn được trả | Invalidate hoặc tăng data version |
-| Invalidate chỉ ở một instance | Replica khác vẫn giữ cache cũ | Dùng distributed invalidation hoặc versioned key |
-| Log toàn bộ Document hoặc query | Rò rỉ dữ liệu | Log metadata vận hành đã redaction |
-| Metric có tenant/query label | Cardinality tăng mạnh | Giữ low-cardinality tags |
-| Inject nhầm chính wrapper làm delegate | Vòng lặp gọi đệ quy | Dùng bean name và Qualifier rõ ràng |
-| Retry add mà không xét duplicate semantics | Có thể tạo duplicate hoặc lỗi | Dùng stable ID và hiểu semantics backend |
+| Wrapping only similaritySearch(SearchRequest) | Query-vector overload or upsert gets bypassed | Forward every VectorStore method |
+| Skipping tenant filter on cache hit | Can serve another tenant's results | Enforce policy before cache and put tenant in key |
+| Filtering results only after backend returns | Cross-tenant data entered the process | Push filters into backend requests |
+| Building filters via string concatenation | Injection or escaping bugs | Use FilterExpressionBuilder |
+| Skipping tenant metadata check on add | Documents get written with wrong tenant | Enrich or reject before writing |
+| Deleting by ID without ownership check | Deletes another tenant's data | Use ownership repository or separate stores |
+| Returning native client from tenant-scoped wrapper | Callers bypass policies | Never expose raw client through wrapper |
+| Cache key missing filter/topK/threshold | Returns results from a different request | Include every result-affecting parameter |
+| Cache key contains raw query | Sensitive queries leak via cache keys | Use fingerprint/HMAC |
+| Not invalidating after upsert/delete | Stale results continue being returned | Invalidate or increment data version |
+| Invalidating only on a single instance | Other replicas retain stale caches | Use distributed invalidation or versioned keys |
+| Logging full Documents or queries | Data leakage | Log redacted operational metadata |
+| Putting tenant/query labels on metrics | Cardinality explosion | Keep tags low-cardinality |
+| Injecting wrapper into itself as delegate | Infinite recursive calls | Use explicit bean names and @Qualifier |
+| Retrying add without checking duplicate semantics | Creates duplicates or errors | Use stable IDs and understand backend semantics |
 
-## Ghi nhớ
+## Key takeaways
 
-- Decorator triển khai cùng interface VectorStore và chuyển tiếp lời gọi đến backend.
-- Wrapper phải bao phủ add, upsert, delete, search theo request, search bằng query embedding, write/accept và các default method quan trọng.
-- upsert và query embedding search là capability opt-in; wrapper phải delegate tường minh.
-- Tenant filter được lấy từ security context, ghép bằng FilterExpressionBuilder và áp dụng trước cache.
-- Metadata tenant phải được gắn khi add/upsert; delete theo ID cần kiểm tra ownership.
-- Không expose native client gốc qua wrapper tenant-scoped nếu caller có thể bỏ qua policy.
-- Cache key cần tenant, query fingerprint, filter, topK, threshold, model/index version và policy version.
-- Invalidate cache sau mutation, kể cả khi backend có thể đã ghi một phần trước lỗi.
-- Logging chỉ ghi thông tin vận hành cần thiết; tránh query, Document, vector và secret.
-- Spring AI đã có Micrometer observations cho VectorStore; decorator nên bổ sung metrics policy/cache thay vì ghi trùng.
-- Expose VectorStoreRetriever cho service chỉ cần đọc để giảm quyền.
-- Kiểm thử mọi overload, tenant isolation, delete ownership, cache invalidation và native-client bypass.
+- A decorator implements the same `VectorStore` interface and forwards calls to the backend.
+- Wrappers must cover `add`, `upsert`, `delete`, request-based search, query-embedding search, `write`/`accept`, and key default methods.
+- `upsert` and query-embedding search are opt-in capabilities; wrappers must delegate them explicitly.
+- Tenant filters come from the security context, are combined via `FilterExpressionBuilder`, and apply before caching.
+- Tenant metadata must be attached on `add`/`upsert`; delete-by-ID requires ownership checks.
+- Do not expose the raw native client through a tenant-scoped wrapper if callers could bypass policies.
+- Cache keys need tenant, query fingerprint, filter, `topK`, threshold, model/index version, and policy version.
+- Invalidate caches after mutations, even when the backend may have partially written before failing.
+- Logging should capture only necessary operational details; avoid queries, `Document`s, vectors, and secrets.
+- Spring AI already provides Micrometer observations for `VectorStore`; decorators should add policy/cache metrics rather than duplicating timers.
+- Expose `VectorStoreRetriever` to read-only services to enforce least privilege.
+- Test all overloads, tenant isolation, delete ownership, cache invalidation, and native-client bypasses.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 – VectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): interface VectorStore, các thao tác add/delete/upsert và native client.
-- [Spring AI 2.1 – VectorStoreRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStoreRetriever.html): API truy xuất chỉ đọc và overload query embedding.
-- [Spring AI 2.1 – SearchRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): query, topK, similarity threshold và filter expression.
-- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, metadata filter, delete và cách partition shared index.
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): Micrometer observations, metrics và cảnh báo khi log query response.
-- [Spring AI – FilterExpressionBuilder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL tạo và kết hợp filter expression.
-- [Spring AI – Document](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/document/Document.html): Document metadata, mutate và builder.
-- [Spring Framework – Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html): abstraction cho cache, key và eviction.
-- [Caffeine Cache](https://github.com/ben-manes/caffeine/wiki): cache cục bộ có eviction và expiration.
+- [Spring AI 2.1 – VectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): VectorStore interface, add/delete/upsert operations, and native client.
+- [Spring AI 2.1 – VectorStoreRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStoreRetriever.html): read-only retrieval API and query-embedding overload.
+- [Spring AI 2.1 – SearchRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): query, topK, similarity threshold, and filter expression.
+- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, metadata filters, deletions, and shared index partitioning.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): Micrometer observations, metrics, and warnings on logging query responses.
+- [Spring AI – FilterExpressionBuilder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL for creating and combining filter expressions.
+- [Spring AI – Document](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/document/Document.html): Document metadata, mutate, and builder.
+- [Spring Framework – Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html): abstraction for caching, keys, and eviction.
+- [Caffeine Cache](https://github.com/ben-manes/caffeine/wiki): local cache with eviction and expiration.

@@ -1,20 +1,20 @@
-# Mô hình nhóm với groupOfNames và groupOfUniqueNames
+# Modeling Groups with groupOfNames and groupOfUniqueNames
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-LDAP lưu người dùng và nhóm trong một cây các **entry** có **distinguished name (DN)**. Ở module **SPRING_DATA_LDAP**, chúng ta dùng Spring Data LDAP để ánh xạ entry sang đối tượng Java, khai thác repository hoặc **LdapTemplate** để tìm kiếm và thay đổi dữ liệu. Khi cần quản lý thành viên của một nhóm, phải hiểu trước cách LDAP biểu diễn nhóm bằng **objectClass** và thuộc tính tham chiếu đến DN của thành viên.
+LDAP stores users and groups in a tree of **entries**, each having a **distinguished name (DN)**. In the **SPRING_DATA_LDAP** module, we use Spring Data LDAP to map entries to Java objects and leverage repositories or **LdapTemplate** to search and modify data. When managing group membership, you must first understand how LDAP represents groups via **objectClass** and attributes referencing member DNs.
 
-Bài này tập trung vào hai lớp nhóm phổ biến trong LDAP schema chuẩn: **groupOfNames** và **groupOfUniqueNames**. Học xong, bạn có thể:
+This lesson focuses on two common group classes in the standard LDAP schema: **groupOfNames** and **groupOfUniqueNames**. Upon completion, you will be able to:
 
-- Phân biệt thuộc tính **member** của groupOfNames và **uniqueMember** của groupOfUniqueNames.
-- Tạo LDIF hợp lệ, hiểu vì sao nhóm thường phải có ít nhất một thành viên theo schema.
-- Dùng **LdapTemplate** để tạo nhóm, thêm/xóa thành viên và tìm các nhóm chứa một người dùng.
-- Hiểu vị trí của Spring Data LDAP repository, DN tương đối so với base DN và DN đầy đủ lưu trong thuộc tính thành viên.
-- Xử lý an toàn bộ lọc LDAP, thay đổi DN của người dùng, giới hạn tham chiếu và kiểm thử trên directory thật.
+- Distinguish between the **member** attribute of groupOfNames and **uniqueMember** of groupOfUniqueNames.
+- Create valid LDIF entries and understand why a group normally requires at least one member according to the schema.
+- Use **LdapTemplate** to create groups, add/remove members, and find groups containing a user.
+- Understand the role of Spring Data LDAP repositories, relative DNs versus base DNs, and full DNs stored in membership attributes.
+- Safely handle LDAP filters, user DN changes, reference limits, and testing against a real directory.
 
-## 1. Người dùng và nhóm trong cây LDAP
+## 1. Users and Groups in the LDAP Tree
 
-Ví dụ một directory của tổ chức có cây:
+Consider an organizational directory with the tree:
 
 ~~~text
 dc=example,dc=org
@@ -27,105 +27,105 @@ dc=example,dc=org
     └── cn=approvers
 ~~~
 
-DN đầy đủ của người dùng An là **uid=an,ou=people,dc=example,dc=org**. DN đầy đủ của nhóm backend là **cn=backend,ou=groups,dc=example,dc=org**.
+The full DN of user An is **uid=an,ou=people,dc=example,dc=org**. The full DN of the backend group is **cn=backend,ou=groups,dc=example,dc=org**.
 
-Một entry nhóm thông thường không chứa bản sao hồ sơ của từng người dùng. Thay vào đó, nó chứa các **giá trị DN** trỏ đến entry của các thành viên. Mô hình này giúp phân biệt rõ:
+A typical group entry does not hold copies of each user's profile. Instead, it holds **DN values** pointing to member entries. This model clearly distinguishes:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **DN của nhóm** | cn=backend,ou=groups,dc=example,dc=org | Định danh chính entry nhóm |
-| **cn của nhóm** | backend | Tên nhóm; thường là một phần RDN |
-| **DN của người dùng** | uid=an,ou=people,dc=example,dc=org | Định danh entry thành viên |
-| **member hoặc uniqueMember** | DN của An | Thuộc tính tham chiếu thành viên trong nhóm |
+| **Group DN** | cn=backend,ou=groups,dc=example,dc=org | Primary identifier of the group entry |
+| **Group cn** | backend | Group name; usually part of the RDN |
+| **User DN** | uid=an,ou=people,dc=example,dc=org | Identifier of the member entry |
+| **member or uniqueMember** | An's DN | Attribute referencing members within the group |
 
-Trong các thao tác LdapTemplate, nếu ứng dụng cấu hình **base DN = dc=example,dc=org**, DN dùng để xác định **entry nhóm** thường là **cn=backend,ou=groups** (tương đối với base). Nhưng **giá trị member/uniqueMember** trong entry nhóm là một DN tham chiếu, thường biểu diễn bằng **DN đầy đủ**, gồm cả **dc=example,dc=org**.
+In LdapTemplate operations, if the application configures **base DN = dc=example,dc=org**, the DN used to target the **group entry** is usually **cn=backend,ou=groups** (relative to the base). However, the **member/uniqueMember value** inside the group entry is a reference DN, typically represented as a **full DN**, including **dc=example,dc=org**.
 
-Phân biệt hai kiểu DN này rất quan trọng: nếu nhầm DN tương đối của thao tác với DN đầy đủ của thành viên, ứng dụng có thể lưu sai tham chiếu hoặc tìm kiếm không khớp.
+Distinguishing these two kinds of DNs is crucial: if you confuse the relative DN of an operation with the full DN of a member, the application may store broken references or fail to match searches.
 
-## 2. Hai object class nhóm trong schema
+## 2. Two Group Object Classes in the Schema
 
 ### 2.1. groupOfNames
 
-**groupOfNames** là một **STRUCTURAL object class** dùng để biểu diễn một nhóm các DN. Theo schema phổ biến được chuẩn hóa trong RFC 4519, lớp này kế thừa **top**, yêu cầu:
+**groupOfNames** is a **STRUCTURAL object class** used to represent a group of DNs. According to the common schema standardized in RFC 4519, this class inherits from **top** and requires:
 
-- **cn (MUST):** tên nhóm.
-- **member (MUST):** một hoặc nhiều giá trị DN đại diện thành viên.
+- **cn (MUST):** group name.
+- **member (MUST):** one or more DN values representing members.
 
-Các thuộc tính bổ sung được phép có có thể gồm **description**, **owner**, **ou**, **seeAlso**, **businessCategory** và một số thuộc tính khác do schema quy định.
+Allowed optional attributes can include **description**, **owner**, **ou**, **seeAlso**, **businessCategory**, and other schema-defined attributes.
 
-Ví dụ LDIF:
+LDIF example:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
 objectClass: top
 objectClass: groupOfNames
 cn: backend
-description: Nhom phat trien dich vu backend
+description: Backend service development group
 member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Hai dòng **member** cùng tên thuộc tính tạo thành một thuộc tính LDAP đa giá trị, chứa hai DN. Đó là hai giá trị của **member**, không phải hai thuộc tính với tên khác nhau.
+The two **member** lines with the same attribute name form a multi-valued LDAP attribute containing two DNs. They are two values of **member**, not two differently named attributes.
 
-Điểm dễ nhầm: nhóm này **không lưu danh sách uid đơn thuần** như **an, binh**. Giá trị thành viên là DN để chỉ đúng vị trí entry trong cây.
+A common pitfall: this group **does not store plain uid strings** like **an, binh**. Member values are DNs that pinpoint each entry's location in the tree.
 
 ### 2.2. groupOfUniqueNames
 
-**groupOfUniqueNames** cũng là **STRUCTURAL object class** dùng để mô tả nhóm, nhưng dùng thuộc tính:
+**groupOfUniqueNames** is also a **STRUCTURAL object class** used to describe a group, but it uses the attributes:
 
-- **cn (MUST):** tên nhóm.
-- **uniqueMember (MUST):** một hoặc nhiều giá trị theo cú pháp **Name And Optional UID** (DN và phần UID tùy chọn).
+- **cn (MUST):** group name.
+- **uniqueMember (MUST):** one or more values following the **Name And Optional UID** syntax (a DN and an optional UID part).
 
-Ví dụ thông thường, chỉ sử dụng DN:
+Typical example using only DNs:
 
 ~~~ldif
 dn: cn=approvers,ou=groups,dc=example,dc=org
 objectClass: top
 objectClass: groupOfUniqueNames
 cn: approvers
-description: Nhom phe duyet thay doi
+description: Change approval group
 uniqueMember: uid=chi,ou=people,dc=example,dc=org
 uniqueMember: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Giá trị **uniqueMember** có thể chỉ gồm một DN như ví dụ. Cú pháp **Name And Optional UID** còn có dạng DN cộng một phần **UID tùy chọn** được biểu diễn bằng bit string theo quy tắc LDAP. Phần này nhằm giúp phân biệt danh tính entry trong tình huống một DN có thể được tái sử dụng cho entry khác.
+A **uniqueMember** value may consist solely of a DN as shown in the example. The **Name And Optional UID** syntax also supports a DN followed by an **optional UID** represented as a bit string per LDAP rules. This portion helps distinguish entry identities in scenarios where a DN might be reused for another entry.
 
-**UID tùy chọn trong uniqueMember không đồng nghĩa với thuộc tính uid của người dùng.** Spring Data LDAP không tự động lấy **uid=an** để thêm phần UID tùy chọn vào mọi giá trị **uniqueMember**. Cách dùng phổ biến vẫn là giá trị DN đơn thuần; nếu muốn khai thác phần UID tùy chọn, phải xác nhận khả năng hỗ trợ và quy ước của directory.
+**The optional UID in uniqueMember is not synonymous with a user's uid attribute.** Spring Data LDAP does not automatically take **uid=an** and append an optional UID to every **uniqueMember** value. The common usage remains plain DN values; if you want to leverage the optional UID portion, verify directory support and conventions first.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct Comparison
 
-| Tiêu chí | groupOfNames | groupOfUniqueNames |
+| Criterion | groupOfNames | groupOfUniqueNames |
 | --- | --- | --- |
-| Loại object class | STRUCTURAL | STRUCTURAL |
-| Thuộc tính thành viên bắt buộc | **member** | **uniqueMember** |
-| Cú pháp giá trị thành viên | **Distinguished Name** | **Name And Optional UID** |
-| Có thể lưu nhiều thành viên | Có | Có |
-| Bắt buộc có **cn** | Có | Có |
-| Có thể tạo nhóm không thành viên theo class chuẩn? | Không; **member** là MUST | Không; **uniqueMember** là MUST |
-| Có tự sinh thuộc tính **memberOf** trên người dùng? | Không | Không |
-| Có bảo đảm DN tham chiếu luôn tồn tại và tự cập nhật khi rename? | Không; tùy server/chính sách | Không; tùy server/chính sách |
+| Object class kind | STRUCTURAL | STRUCTURAL |
+| Required membership attribute | **member** | **uniqueMember** |
+| Member value syntax | **Distinguished Name** | **Name And Optional UID** |
+| Can store multiple members | Yes | Yes |
+| Requires **cn** | Yes | Yes |
+| Can create an empty group under standard class? | No; **member** is MUST | No; **uniqueMember** is MUST |
+| Automatically generates **memberOf** on users? | No | No |
+| Guarantees referenced DN exists and auto-updates on rename? | No; depends on server/policy | No; depends on server/policy |
 
-Hai class này đều thuộc loại **STRUCTURAL** và không nằm trên cùng một chuỗi kế thừa. Vì thế, **không nên gắn cả groupOfNames lẫn groupOfUniqueNames vào cùng một entry** như cách kết hợp STRUCTURAL và AUXILIARY. Chúng là hai mô hình nhóm riêng; chọn một kiểu phù hợp với directory và quy ước của ứng dụng.
+Both classes are **STRUCTURAL** and do not lie on the same inheritance chain. Therefore, **do not attach both groupOfNames and groupOfUniqueNames to the same entry** like combining STRUCTURAL and AUXILIARY classes. They are two separate group models; choose one that matches your directory and application conventions.
 
-Tên **uniqueMember** cũng không có nghĩa LDAP sẽ bảo đảm mỗi tài khoản chỉ thuộc một nhóm, chỉ được có một bản ghi nhóm trên toàn cây, hoặc tự sửa mọi tham chiếu khi tài khoản đổi DN. Trùng lặp giá trị trong cùng thuộc tính được xử lý theo matching rule của directory, nhưng **tính toàn vẹn tham chiếu** là vấn đề riêng.
+The name **uniqueMember** also does not mean LDAP ensures each account belongs to only one group, allows only one group record across the tree, or automatically fixes all references when an account changes its DN. Duplicate values within the same attribute are handled by the directory's matching rules, whereas **referential integrity** is a separate concern.
 
-## 3. Schema quyết định nhóm có hợp lệ hay không
+## 3. Schema Determines Whether a Group Is Valid
 
-Schema chuẩn định nghĩa những thuộc tính nào bắt buộc và những giá trị nào hợp lệ. Với **groupOfNames**:
+The standard schema defines which attributes are mandatory and which values are valid. For **groupOfNames**:
 
 ~~~text
 objectClass: groupOfNames
 MUST: cn, member
 ~~~
 
-Với **groupOfUniqueNames**:
+For **groupOfUniqueNames**:
 
 ~~~text
 objectClass: groupOfUniqueNames
 MUST: cn, uniqueMember
 ~~~
 
-Ví dụ sau nhìn có vẻ là một nhóm, nhưng **không hợp lệ** nếu dùng nguyên schema groupOfNames thông thường:
+The following example looks like a group, but is **invalid** under the standard groupOfNames schema:
 
 ~~~ldif
 dn: cn=empty-team,ou=groups,dc=example,dc=org
@@ -134,21 +134,21 @@ objectClass: groupOfNames
 cn: empty-team
 ~~~
 
-Entry thiếu **member**. Server thường từ chối thao tác Add với lỗi **objectClassViolation (65)**. Tương tự, nếu một nhóm groupOfUniqueNames chưa có **uniqueMember**, yêu cầu schema chưa được đáp ứng.
+The entry is missing **member**. The server will typically reject the Add operation with **objectClassViolation (65)**. Similarly, if a groupOfUniqueNames group lacks **uniqueMember**, schema requirements are not satisfied.
 
-Những cách thiết kế cho trường hợp nhóm chưa có người dùng:
+Design approaches for groups that have no users yet:
 
-1. **Chưa tạo entry nhóm** cho đến khi có thành viên đầu tiên.
-2. **Chọn một class nhóm khác** mà schema cho phép nhóm rỗng (nếu directory hỗ trợ và phù hợp yêu cầu); không gọi nhầm đó là groupOfNames.
-3. **Định nghĩa thành viên khởi tạo có thật** theo quy tắc nghiệp vụ, chẳng hạn một tài khoản dịch vụ được phép tham gia. Không thêm DN giả chỉ để vượt qua ràng buộc schema nếu quy trình cấp quyền sử dụng thông tin thành viên.
+1. **Defer creating the group entry** until the first member exists.
+2. **Choose another group class** whose schema permits empty groups (if supported by the directory and suitable for requirements); do not mislabel it as groupOfNames.
+3. **Define a real initial member** per business rules, such as an authorized service account. Do not insert dummy DNs merely to bypass schema constraints if authorization workflows rely on membership data.
 
-Không nên xóa giá trị **member cuối cùng** của groupOfNames rồi kỳ vọng directory giữ lại một nhóm rỗng: thao tác Modify có thể bị server từ chối vì vi phạm MUST. Cần xác định chính sách ứng dụng trước khi xóa thành viên cuối.
+Do not remove the **last member** value of a groupOfNames expecting the directory to retain an empty group: the Modify operation may be rejected for violating MUST. Define the application policy before removing the last member.
 
-## 4. Các quan hệ nhóm cần phân biệt
+## 4. Group Relationships to Distinguish
 
-### 4.1. Nhóm lưu thành viên, không phải thành viên lưu nhóm
+### 4.1. Groups Store Members, Not Members Storing Groups
 
-Trong ví dụ chuẩn, nguồn dữ liệu trực tiếp của quan hệ thành viên là thuộc tính trên **entry nhóm**:
+In the standard model, the direct source of truth for membership is the attribute on the **group entry**:
 
 ~~~text
 cn=backend,ou=groups,...
@@ -156,13 +156,13 @@ cn=backend,ou=groups,...
   member: uid=binh,ou=people,...
 ~~~
 
-Không được mặc định rằng entry **uid=an** sẽ có **memberOf: cn=backend,...**. Một số directory (hoặc plugin như memberOf overlay) có thể tính thuộc tính ngược **memberOf**, nhưng đây là khả năng triển khai, không phải đặc điểm tất yếu của mọi groupOfNames/groupOfUniqueNames. Ở nhiều server, **memberOf** là thuộc tính vận hành hoặc được quản lý riêng, có thể không trả về nếu không yêu cầu đúng cách.
+Do not assume entry **uid=an** will have **memberOf: cn=backend,...**. Some directories (or plugins like the memberOf overlay) can compute a reverse **memberOf** attribute, but this is an implementation capability, not an inherent feature of every groupOfNames/groupOfUniqueNames. On many servers, **memberOf** is an operational attribute or managed separately, and may not be returned unless explicitly requested.
 
-Để tìm các nhóm chứa một DN cụ thể, cách phù hợp và có thể kiểm soát rõ ràng là **tìm trong nhánh nhóm theo member hoặc uniqueMember**.
+To find groups containing a specific DN, the reliable and explicitly controllable approach is **searching within the groups branch by member or uniqueMember**.
 
-### 4.2. Nhóm lồng nhau và quyền hiệu lực
+### 4.2. Nested Groups and Effective Permissions
 
-Một thuộc tính thành viên kiểu DN về mặt dữ liệu có thể trỏ tới entry nhóm khác nếu mô hình và chính sách directory cho phép. Ví dụ:
+In data terms, a DN-typed membership attribute can point to another group entry if the directory model and policy allow it. For example:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -172,23 +172,23 @@ cn: engineering
 member: cn=backend,ou=groups,dc=example,dc=org
 ~~~
 
-Nhưng từ đó **không thể tự kết luận** An là thành viên trực tiếp của engineering hoặc An tự động có mọi quyền cấp cho engineering. Quy tắc duyệt nhóm lồng nhau, chống chu trình và tính quyền hiệu lực phụ thuộc hệ thống xác thực/ủy quyền và directory server.
+However, you **cannot automatically conclude** from this that An is a direct member of engineering or that An automatically receives all permissions granted to engineering. Rules for traversing nested groups, cycle detection, and effective permission calculation depend on the authentication/authorization system and the directory server.
 
-Khi ứng dụng cần nhóm lồng nhau, phải quy định rõ **thành viên trực tiếp** và **thành viên suy diễn**, mức sâu được phép, xử lý vòng lặp và giới hạn truy vấn. Đặc biệt không dùng kết quả tìm nhóm một cấp để đại diện mọi quyền mà người dùng có.
+When an application needs nested groups, it must explicitly define **direct membership** versus **transitive/derived membership**, maximum allowed depth, cycle handling, and query limits. In particular, do not treat a single-level group query result as representing all permissions a user holds.
 
-### 4.3. Tham chiếu DN không phải khóa ngoại SQL
+### 4.3. DN References Are Not SQL Foreign Keys
 
-Trong một số directory, server có thể nhận một giá trị **member** trỏ tới DN chưa tồn tại; việc kiểm tra hay tự sửa tham chiếu khi rename/delete phụ thuộc plugin, overlay và chính sách sản phẩm. Vì vậy:
+In some directories, the server may accept a **member** value pointing to a non-existent DN; checking or auto-fixing references on rename/delete depends on plugins, overlays, and product policies. Therefore:
 
-- Khi **tạo nhóm**, ứng dụng nên kiểm tra DN người dùng mục tiêu tồn tại và có đúng loại entry.
-- Khi **đổi DN người dùng**, kiểm tra cơ chế cập nhật tham chiếu nhóm; có thể cần sửa các giá trị **member/uniqueMember**.
-- Khi **xóa người dùng**, phải xác định chính sách gỡ người dùng khỏi nhóm hoặc giữ lịch sử phù hợp; tránh để tham chiếu cũ tác động sai tới tài khoản mới dùng lại DN.
+- When **creating a group**, the application should verify the target user DN exists and has the right entry type.
+- When **changing a user's DN**, check the group reference update mechanism; you may need to update **member/uniqueMember** values.
+- When **deleting a user**, define a policy to remove the user from groups or preserve appropriate history; avoid letting stale references unintentionally affect a new account reusing that DN.
 
-Trong trường hợp giá trị **uniqueMember** có phần optional UID, matching rule và quy tắc cập nhật còn cần được xác nhận với server đích. Không tùy ý thay chuỗi **uniqueMember** bằng một giá trị chỉ chứa **uid**.
+Where **uniqueMember** values include an optional UID, matching rules and update behavior must also be confirmed against the target server. Do not arbitrarily replace a **uniqueMember** string with a value containing only **uid**.
 
-## 5. Chuẩn bị Spring Data LDAP và kết nối
+## 5. Preparing Spring Data LDAP and Connections
 
-Trong dự án Spring Boot, có thể dùng starter:
+In a Spring Boot project, you can use the starter:
 
 ~~~groovy
 dependencies {
@@ -196,7 +196,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ cấu hình cho directory thử nghiệm có hỗ trợ LDAPS:
+Example configuration for a test directory supporting LDAPS:
 
 ~~~yaml
 spring:
@@ -207,9 +207,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-**base** xác định gốc thao tác, còn **username** là DN dùng để bind/xác thực. Tài khoản ứng dụng phải có ACL tối thiểu cần thiết trên **ou=groups**, và quyền đọc cần thiết trên **ou=people**. Sử dụng LDAPS hoặc StartTLS có **kiểm tra chứng chỉ/hostname hợp lệ**, không tắt TLS verification để tránh lỗi cấu hình.
+**base** specifies the operation root, while **username** is the DN used to bind/authenticate. The application account must have the minimum necessary ACLs on **ou=groups**, and the required read permissions on **ou=people**. Use LDAPS or StartTLS with **valid certificate/hostname verification**; do not disable TLS verification to mask configuration issues.
 
-Trước khi thao tác, cần tồn tại **dc=example,dc=org**, **ou=people** và **ou=groups**, ví dụ cấu trúc nhánh nhóm:
+Before operating, **dc=example,dc=org**, **ou=people**, and **ou=groups** must exist, for example the groups branch structure:
 
 ~~~ldif
 dn: ou=groups,dc=example,dc=org
@@ -218,13 +218,13 @@ objectClass: organizationalUnit
 ou: groups
 ~~~
 
-LDIF này chỉ thêm nhánh **ou=groups** nếu nó chưa có. Việc khởi tạo base/suffix và **ou=people** tùy hệ thống LDAP cụ thể; không nhập trùng các entry đã có.
+This LDIF only adds the **ou=groups** branch if it does not already exist. Initializing the base/suffix and **ou=people** depends on your specific LDAP server; do not import duplicate entries that already exist.
 
-## 6. Thao tác nhóm bằng LdapTemplate
+## 6. Group Operations with LdapTemplate
 
-**LdapTemplate** là cách trực tiếp để biểu diễn cả hai loại nhóm khi thao tác với thuộc tính LDAP đa giá trị. Đoạn mã dưới đây dùng Java 17+, **LdapTemplate**, **LdapNameBuilder** và **LdapQueryBuilder**.
+**LdapTemplate** is the direct way to work with both group types when manipulating multi-valued LDAP attributes. The code below uses Java 17+, **LdapTemplate**, **LdapNameBuilder**, and **LdapQueryBuilder**.
 
-Để minh họa hai object class trong cùng một service, ta dùng enum ánh xạ **kiểu nhóm ↔ objectClass ↔ thuộc tính thành viên**:
+To demonstrate both object classes in a single service, we use an enum mapping **group type ↔ objectClass ↔ membership attribute**:
 
 ~~~java
 package org.example.directory;
@@ -271,7 +271,7 @@ public class GroupDirectoryService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Tạo nhóm, có thành viên khởi tạo để thỏa mãn MUST.
+    // Create a group with an initial member to satisfy MUST.
     public void createGroup(String cn, String firstUid, GroupType type) {
         Name dn = groupDn(cn);
         String memberDn = fullUserDn(firstUid);
@@ -287,7 +287,7 @@ public class GroupDirectoryService {
         ldapTemplate.bind(dn, null, attributes);
     }
 
-    // Thêm một DN thành viên vào thuộc tính đa giá trị.
+    // Add one member DN to the multi-valued attribute.
     public void addMember(String cn, String uid, GroupType type) {
         ldapTemplate.modifyAttributes(
                 groupDn(cn),
@@ -300,7 +300,7 @@ public class GroupDirectoryService {
         );
     }
 
-    // Xóa một giá trị thành viên, không xóa cả thuộc tính.
+    // Remove a single member value without deleting the entire attribute.
     public void removeMember(String cn, String uid, GroupType type) {
         ldapTemplate.modifyAttributes(
                 groupDn(cn),
@@ -313,7 +313,7 @@ public class GroupDirectoryService {
         );
     }
 
-    // Đọc toàn bộ DN thành viên; giữ nguyên các giá trị được lưu.
+    // Read all member DNs; preserve stored values as-is.
     public List<String> listMemberDns(String cn, GroupType type) {
         return ldapTemplate.lookup(
             groupDn(cn),
@@ -336,7 +336,7 @@ public class GroupDirectoryService {
         );
     }
 
-    // Tìm các nhóm chứa một DN người dùng, chỉ xét thành viên trực tiếp.
+    // Find groups containing a user DN, considering direct members only.
     public List<String> findDirectGroupNames(String uid, GroupType type) {
         String memberDn = fullUserDn(uid);
         return ldapTemplate.search(
@@ -348,7 +348,7 @@ public class GroupDirectoryService {
         );
     }
 
-    // Xóa hẳn entry nhóm; chỉ thực hiện theo chính sách ứng dụng.
+    // Permanently delete the group entry; execute only per application policy.
     public void deleteGroup(String cn) {
         ldapTemplate.unbind(groupDn(cn));
     }
@@ -369,15 +369,15 @@ public class GroupDirectoryService {
 
     private static void validateId(String id, String name) {
         if (id == null || !id.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException(name + " không hợp lệ");
+            throw new IllegalArgumentException(name + " is invalid");
         }
     }
 }
 ~~~
 
-Trong ví dụ, **groupDn** tạo DN *tương đối* với base đã cấu hình, còn **fullUserDn** trả về DN *đầy đủ* được ghi trong member/uniqueMember. Các quy tắc validation giới hạn **cn/uid** để minh họa; dự án thực tế có thể hỗ trợ tên Unicode hoặc ký tự khác, nhưng vẫn phải tạo DN bằng API có escaping đúng.
+In the example, **groupDn** builds a DN *relative* to the configured base, whereas **fullUserDn** returns the *full* DN stored in member/uniqueMember. The validation rules restrict **cn/uid** for illustration; real projects may support Unicode names or other characters, yet must still build DNs using an API with proper escaping.
 
-### 6.1. Tạo nhóm
+### 6.1. Creating a Group
 
 ~~~java
 groupService.createGroup(
@@ -393,11 +393,11 @@ groupService.createGroup(
 );
 ~~~
 
-Lệnh đầu tạo **groupOfNames** với thuộc tính **member** ban đầu; lệnh sau tạo **groupOfUniqueNames** với **uniqueMember** ban đầu. Giả định **an** và **chi** đã tồn tại. Code chủ động sử dụng DN từ uid, nhưng **chưa tự kiểm tra sự tồn tại của người dùng**, vì tính toàn vẹn tham chiếu là chính sách tùy directory.
+The first call creates a **groupOfNames** with an initial **member** attribute; the second creates a **groupOfUniqueNames** with an initial **uniqueMember**. This assumes **an** and **chi** already exist. The code constructs DNs from uids, yet **does not automatically verify the users exist**, as referential integrity is a directory-dependent policy.
 
-Nếu tạo nhóm có **cn** trùng DN đã tồn tại, **bind** sẽ gặp lỗi xung đột entry. Lỗi này không phải tín hiệu để ghi đè nhóm cũ. Ứng dụng cần kiểm tra quyền tạo nhóm và xử lý trường hợp đồng thời nhiều tác vụ cùng tạo một DN.
+If you create a group whose **cn** collides with an existing DN, **bind** will fail with an entry conflict error. That error is not a signal to overwrite the old group. The application must verify group creation permissions and handle concurrent tasks attempting to create the same DN.
 
-### 6.2. Thêm thành viên bằng ADD_ATTRIBUTE
+### 6.2. Adding a Member with ADD_ATTRIBUTE
 
 ~~~java
 groupService.addMember(
@@ -406,11 +406,11 @@ groupService.addMember(
 );
 ~~~
 
-**DirContext.ADD_ATTRIBUTE** thêm một giá trị **member** vào thuộc tính đa giá trị. Đây là cách thay đổi một thành viên mà không ghi đè toàn bộ danh sách. Server có thể từ chối nếu giá trị đó đã có theo matching rule hoặc tài khoản không đủ quyền.
+**DirContext.ADD_ATTRIBUTE** appends a **member** value to the multi-valued attribute. This updates one member without overwriting the entire list. The server may reject it if the value already exists per matching rules or if the account lacks sufficient permissions.
 
-Không nên cập nhật membership bằng **REPLACE_ATTRIBUTE** với danh sách vừa đọc từ trước nếu chỉ muốn thêm một thành viên: giữa lúc đọc và lúc ghi, client khác có thể đã thêm người; ghi đè sẽ làm mất thay đổi của họ.
+Do not update membership using **REPLACE_ATTRIBUTE** with a previously read list when you only want to add one member: between read and write, another client may have added someone; overwriting would silently lose their change.
 
-### 6.3. Xóa thành viên bằng REMOVE_ATTRIBUTE
+### 6.3. Removing a Member with REMOVE_ATTRIBUTE
 
 ~~~java
 groupService.removeMember(
@@ -419,11 +419,11 @@ groupService.removeMember(
 );
 ~~~
 
-**DirContext.REMOVE_ATTRIBUTE** kèm giá trị cụ thể sẽ yêu cầu xóa **đúng giá trị DN đó**. Nếu thuộc tính chứa nhiều DN, các giá trị còn lại vẫn được giữ. Đừng dùng một **BasicAttribute("member")** không kèm giá trị nếu mục đích chỉ là xóa một thành viên; yêu cầu đó có thể được hiểu là xóa toàn bộ thuộc tính.
+**DirContext.REMOVE_ATTRIBUTE** with a specific value requests removing **that exact DN value**. If the attribute holds multiple DNs, the remaining values are preserved. Do not pass a **BasicAttribute("member")** without a value if your intent is only to remove a single member; that request can be interpreted as deleting the entire attribute.
 
-Nếu Binh là thành viên cuối cùng, nhóm groupOfNames sẽ thiếu **member** sau thay đổi; server thường từ chối theo ràng buộc MUST. Ứng dụng nên hiển thị thông báo rõ ràng và xử lý quy trình “xóa thành viên cuối” theo chính sách đã chọn.
+If Binh is the last member, the groupOfNames group will lack **member** after the change; the server will typically reject it under the MUST constraint. Applications should display a clear message and handle the "remove last member" workflow per their chosen policy.
 
-### 6.4. Đọc thành viên và tìm nhóm
+### 6.4. Reading Members and Finding Groups
 
 ~~~java
 List<String> members = groupService.listMemberDns(
@@ -433,21 +433,21 @@ List<String> groups = groupService.findDirectGroupNames(
     "an", GroupDirectoryService.GroupType.NAMES);
 ~~~
 
-Phương thức đọc trả về **danh sách các DN đã lưu**, không biến chúng thành user object. Nếu giao diện cần tên hoặc email, cần **lookup/search** các entry người dùng tương ứng. Việc lookup có thể thất bại nếu DN tham chiếu đã bị xóa hoặc ACL chặn đọc.
+The read method returns **a list of stored DNs**, without converting them into user objects. If the UI needs names or emails, you must **lookup/search** the corresponding user entries. Such lookups can fail if a referenced DN was deleted or if ACLs block reading.
 
-Phương thức tìm nhóm sử dụng **LdapQueryBuilder** để tạo điều kiện tương đương:
+The group search method uses **LdapQueryBuilder** to build a condition equivalent to:
 
 ~~~ldap
 (&(objectClass=groupOfNames)(member=uid=an,ou=people,dc=example,dc=org))
 ~~~
 
-LdapQueryBuilder chịu trách nhiệm escape cú pháp filter khi chuyển giá trị DN thành điều kiện tìm kiếm. Chuỗi trên mô tả logic truy vấn; biểu diễn chuỗi thực tế sau escaping có thể khác. Kết quả là **nhóm chứa DN được chỉ định trực tiếp**, không bao gồm mọi nhóm lồng nhau.
+LdapQueryBuilder is responsible for escaping filter syntax when converting the DN value into a search condition. The string above illustrates the query logic; the actual escaped string representation may differ. The result returns **groups directly containing the specified DN**, excluding any nested groups.
 
-Với **groupOfUniqueNames**, thay điều kiện thành **objectClass=groupOfUniqueNames** và **uniqueMember=DN**. Nếu một giá trị uniqueMember thực sự sử dụng optional UID, cần kiểm chứng matching rule và cách tìm kiếm theo DN tại server; đừng tự diễn giải chuỗi phức hợp này bằng phép so sánh text tùy tiện.
+For **groupOfUniqueNames**, change the condition to **objectClass=groupOfUniqueNames** and **uniqueMember=DN**. If a uniqueMember value actually uses the optional UID, verify the server's matching rules and DN search behavior; do not interpret this composite string via arbitrary text comparisons.
 
-## 7. Ánh xạ nhóm bằng Spring Data LDAP repository
+## 7. Mapping Groups with Spring Data LDAP Repository
 
-Trong trường hợp ứng dụng chủ yếu CRUD nhóm theo đối tượng Java, có thể dùng **Spring Data LDAP Object-Directory Mapping (ODM)**. Với groupOfNames:
+When an application primarily performs CRUD operations on groups as Java objects, you can use **Spring Data LDAP Object-Directory Mapping (ODM)**. For groupOfNames:
 
 ~~~java
 package org.example.directory;
@@ -486,7 +486,7 @@ public class GroupOfNamesEntry {
 }
 ~~~
 
-Repository tương ứng:
+Corresponding repository:
 
 ~~~java
 package org.example.directory;
@@ -498,45 +498,45 @@ public interface GroupOfNamesRepository
 }
 ~~~
 
-**@Entry** mô tả objectClass sẽ ánh xạ, **@Id** là DN của entry và **@Attribute(name = "member")** ánh xạ thuộc tính đa giá trị sang tập các chuỗi DN. Trường **memberDns** cần chứa DN theo cú pháp LDAP hợp lệ; class Java không tạo schema mới và không tự bảo đảm tham chiếu tồn tại.
+**@Entry** describes the objectClass to map, **@Id** is the entry's DN, and **@Attribute(name = "member")** maps the multi-valued attribute to a set of DN strings. The **memberDns** field must hold syntactically valid LDAP DNs; the Java class does not create a new schema and does not automatically guarantee that references exist.
 
-Để ánh xạ **groupOfUniqueNames**, nên dùng một entry class với **objectClasses = {"top", "groupOfUniqueNames"}** và **@Attribute(name = "uniqueMember")**. Nếu ứng dụng dùng phần UID tùy chọn của uniqueMember, cần cân nhắc mapper/chuyển đổi phù hợp thay vì giả định mọi giá trị chỉ là một DN thông thường.
+To map **groupOfUniqueNames**, use an entry class with **objectClasses = {"top", "groupOfUniqueNames"}** and **@Attribute(name = "uniqueMember")**. If the application uses the optional UID portion of uniqueMember, consider an appropriate mapper/converter rather than assuming every value is merely a plain DN.
 
-Khi cần thêm/xóa một thành viên, **LdapTemplate.modifyAttributes** thường biểu đạt ý định rõ hơn so với việc đọc toàn bộ Set rồi save lại, nhất là khi nhiều tác vụ cùng thay đổi nhóm. Repository và LdapTemplate có thể dùng chung trong một ứng dụng; chọn cách theo ngữ nghĩa thao tác và yêu cầu nhất quán.
+When adding or removing a single member, **LdapTemplate.modifyAttributes** usually expresses intent more clearly than reading the entire Set and saving it back, especially when multiple operations update a group concurrently. Repositories and LdapTemplate can coexist in the same application; choose each based on operation semantics and consistency needs.
 
-## 8. Lỗi thường gặp và giới hạn nghiệp vụ
+## 8. Common Errors and Business Constraints
 
-| Tình huống | Dấu hiệu hoặc nguyên nhân | Hướng xử lý |
+| Scenario | Symptom or cause | Resolution |
 | --- | --- | --- |
-| Tạo groupOfNames không member | **objectClassViolation (65)** do thiếu thuộc tính MUST | Tạo khi có thành viên thật hoặc chọn schema hỗ trợ nhóm rỗng |
-| Tạo groupOfUniqueNames với member | Sai tên thuộc tính yêu cầu; thiếu **uniqueMember** | Dùng đúng class và thuộc tính tương ứng |
-| Đưa cả hai class vào một entry | Hai STRUCTURAL class không cùng chuỗi kế thừa | Chọn một class nhóm làm cấu trúc cốt lõi |
-| Thêm một DN đã có trong nhóm | Server có thể trả **attributeOrValueExists (20)** | Kiểm tra trạng thái sau lỗi; không tự ghi đè toàn bộ danh sách |
-| Xóa thành viên cuối | Nhóm thiếu thuộc tính MUST | Thông báo hoặc áp dụng chính sách xóa nhóm |
-| Tìm theo uid nhưng member chứa DN | Không khớp vì membership lưu DN | Dựng DN đầy đủ và tìm theo đúng member/uniqueMember |
-| user DN bị đổi hoặc bị xóa | Tham chiếu có thể cũ, tùy khả năng referential integrity của server | Đối soát và cập nhật membership theo quy trình |
-| Nhóm không hiển thị ở memberOf | Directory không hỗ trợ hoặc không trả về memberOf | Tìm trực tiếp trong nhánh nhóm |
-| bind DN thiếu quyền | **insufficientAccessRights (50)** | Kiểm tra ACL và quyền cụ thể trên nhánh nhóm |
-| LDAP server không truy cập được | Lỗi kết nối/TLS/xác thực | Kiểm tra chứng chỉ, timeout, credentials và trạng thái directory |
+| Creating groupOfNames without member | **objectClassViolation (65)** due to missing MUST attribute | Create once a real member exists or choose a schema supporting empty groups |
+| Creating groupOfUniqueNames with member | Wrong required attribute name; missing **uniqueMember** | Use the matching class and attribute |
+| Placing both classes on one entry | Two STRUCTURAL classes outside the same inheritance chain | Choose one group class as the core structure |
+| Adding a DN already in the group | Server may return **attributeOrValueExists (20)** | Check state after the error; do not overwrite the entire list |
+| Removing the last member | Group lacks its MUST attribute | Notify the user or apply a group-deletion policy |
+| Searching by uid when member stores DNs | No match because membership stores DNs | Build the full DN and query by the right member/uniqueMember attribute |
+| User DN renamed or deleted | References may become stale depending on server referential integrity | Reconcile and update memberships per workflow |
+| Group not appearing in memberOf | Directory does not support or return memberOf | Search directly under the groups branch |
+| Bind DN lacks permissions | **insufficientAccessRights (50)** | Check ACLs and specific rights on the groups branch |
+| LDAP server unreachable | Connection/TLS/authentication failure | Check certificates, timeouts, credentials, and directory status |
 
-LDAP không tự cung cấp transaction đa entry kiểu JDBC cho các thao tác trên. Nếu ứng dụng đồng thời tạo người dùng, thêm vào nhóm và ghi database, một lỗi ở giữa có thể để lại trạng thái một phần. Thiết kế quy trình đối soát/bù trừ riêng nếu nghiệp vụ yêu cầu toàn bộ các bước cùng đạt trạng thái mong đợi.
+LDAP does not provide JDBC-style multi-entry transactions for these operations. If an application simultaneously creates a user, adds them to a group, and writes to a database, a mid-flight failure can leave partial state. Design separate reconciliation/compensation workflows if business requirements demand all steps reach a consistent state together.
 
-### 8.1. Bảo mật khi quản lý membership
+### 8.1. Security When Managing Membership
 
-- **Không xây filter bằng phép nối chuỗi** từ dữ liệu người dùng; dùng **LdapQueryBuilder** hoặc **Filter** của Spring LDAP để escape giá trị. Dùng **LdapNameBuilder** hoặc **LdapName/Rdn** để xây DN.
-- **Giới hạn nhánh thao tác**: tài khoản được phép sửa nhóm ở **ou=groups** theo chính sách; không cho client truyền DN tùy ý rồi modify mọi entry trong directory.
-- **Đặt quyền theo nghiệp vụ**: thao tác thêm người dùng vào nhóm cấp quyền cao cần xác thực và kiểm tra ủy quyền rõ ràng ở ứng dụng. ACL LDAP cũng nên giới hạn tài khoản dịch vụ.
-- **Bảo mật kết nối** bằng LDAPS/StartTLS, kiểm tra certificate chain/hostname và không lưu bind password trong mã nguồn.
-- **Ghi audit có chọn lọc**: actor, DN nhóm, DN người được thêm/xóa, thời gian, kết quả; tránh log thông tin đăng nhập hoặc thuộc tính bí mật.
-- **Kiểm tra dữ liệu đích** trước khi sửa: DN thành viên thực sự là người dùng hoặc nhóm được phép, tránh cấp quyền cho đối tượng sai loại.
+- **Never build filters via string concatenation** from user input; use **LdapQueryBuilder** or Spring LDAP's **Filter** to escape values. Use **LdapNameBuilder** or **LdapName/Rdn** to construct DNs.
+- **Restrict the target branch**: the account should be permitted to modify groups in **ou=groups** per policy; never allow clients to pass arbitrary DNs and modify any entry in the directory.
+- **Enforce business-level authorization**: adding users to high-privilege groups requires explicit authentication and authorization checks in the application. LDAP ACLs should also constrain the service account.
+- **Secure connections** with LDAPS/StartTLS, verify the certificate chain/hostname, and never store bind passwords in source code.
+- **Audit selectively**: log the actor, group DN, added/removed user DN, timestamp, and outcome; avoid logging credentials or secret attributes.
+- **Validate target data** before modifying: ensure the member DN actually refers to an authorized user or group, preventing granting privileges to the wrong entry type.
 
-Không nên mặc định rằng mọi nhóm directory đều là nhóm quyền của ứng dụng. Nhóm có thể dùng để gửi mail, tổ chức nhân sự hoặc quản lý tài nguyên. Quy tắc cấp quyền phải diễn giải rõ các nhóm nào có ý nghĩa bảo mật và thành viên trực tiếp/gián tiếp được xử lý ra sao.
+Do not assume every directory group is an application authorization group. Groups can be used for mailing lists, HR organization, or resource management. Authorization rules must explicitly specify which groups carry security meaning and how direct versus indirect members are handled.
 
-## 9. Kiểm thử với LDAP directory
+## 9. Testing Against an LDAP Directory
 
-Nên thực hiện integration test trên OpenLDAP hoặc directory thử nghiệm có schema tương ứng, base **dc=example,dc=org**, các nhánh **ou=people**/**ou=groups** và người dùng kiểm thử An, Binh, Chi. Cần xác nhận server hỗ trợ cả hai class, ACL phù hợp và các DN có thể được thao tác trong vùng test. LDAP nhúng đơn giản có thể không phản ánh đầy đủ schema/ACL thực tế.
+Integration tests should run against OpenLDAP or a test directory with the corresponding schema, base **dc=example,dc=org**, **ou=people**/**ou=groups** branches, and test users An, Binh, and Chi. Confirm the server supports both classes, ACLs are appropriate, and DNs can be manipulated in the test area. A minimal embedded LDAP server may not fully reflect real-world schema and ACL behavior.
 
-Một công cụ LDAP client có thể dùng để kiểm tra nhóm:
+An LDAP client tool can be used to inspect groups:
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -545,44 +545,44 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=groupOfNames)" dn cn member
 ~~~
 
-Đổi filter thành **(objectClass=groupOfUniqueNames)** và yêu cầu thuộc tính **uniqueMember** để kiểm tra mô hình kia. Trong test tự động, không dùng thư mục sản xuất, không đưa mật khẩu vào lệnh và không tắt xác minh TLS.
+Change the filter to **(objectClass=groupOfUniqueNames)** and request the **uniqueMember** attribute to inspect the other model. In automated tests, do not point at a production directory, do not put passwords directly in commands, and do not disable TLS verification.
 
-| Ca kiểm thử | Thao tác | Kết quả cần xác minh |
+| Test case | Action | Expected verification |
 | --- | --- | --- |
-| Tạo groupOfNames | Tạo backend có member An | Entry có cn, objectClass và member hợp lệ |
-| Tạo groupOfUniqueNames | Tạo approvers có uniqueMember Chi | Entry có cn, objectClass và uniqueMember hợp lệ |
-| Thêm thành viên | Thêm Binh vào backend | Có thêm đúng một giá trị member, giá trị An giữ nguyên |
-| Xóa một thành viên | Xóa Binh khi backend còn An | Chỉ DN Binh bị loại khỏi member |
-| Xóa thành viên cuối | Cố xóa An khỏi backend | Server từ chối nếu schema yêu cầu member |
-| Tìm nhóm trực tiếp | Tìm groupOfNames chứa An | Trả về backend; không tự tính nhóm lồng nhau |
-| Tham chiếu không tồn tại | Dùng DN của tài khoản chưa có | Quan sát quy tắc referential integrity thực tế và validation ứng dụng |
-| DN có ký tự đặc biệt | Dùng tên và uid có ký tự đặc biệt trong môi trường hỗ trợ | Builder/filter escape đúng; không mở rộng điều kiện tìm kiếm |
-| Thiếu quyền ghi | Dùng bind DN chỉ có quyền đọc | Modify bị từ chối, membership không đổi |
-| Concurrent update | Hai client cùng thêm/xóa thành viên | Không ghi đè cả danh sách, xử lý xung đột/đối soát |
-| Rename/delete user | Thay đổi DN của An | Kiểm chứng tham chiếu nhóm có tự cập nhật hay phải sửa thủ công |
+| Create groupOfNames | Create backend with member An | Entry has valid cn, objectClass, and member |
+| Create groupOfUniqueNames | Create approvers with uniqueMember Chi | Entry has valid cn, objectClass, and uniqueMember |
+| Add member | Add Binh to backend | Exactly one member value is added; An's value remains intact |
+| Remove one member | Remove Binh while backend still has An | Only Binh's DN is removed from member |
+| Remove last member | Attempt to remove An from backend | Server rejects if schema requires member |
+| Find direct groups | Find groupOfNames containing An | Returns backend; does not infer nested groups automatically |
+| Non-existent reference | Use DN of a non-existent account | Observe actual referential integrity rules and application validation |
+| DN with special characters | Use names and uids with special characters in a supported environment | Builder/filter escapes properly; search scope does not expand |
+| Missing write permission | Use a read-only bind DN | Modify is rejected; membership remains unchanged |
+| Concurrent update | Two clients add/remove members concurrently | Neither overwrites the whole list; conflicts/reconciliation are handled |
+| Rename/delete user | Change An's DN | Verify whether group references auto-update or require manual adjustment |
 
-Mỗi bài kiểm thử nên seed dữ liệu và cleanup độc lập. Với JUnit, dùng assertion rõ ràng để so sánh **DN thành viên thực tế**, không chỉ kiểm tra rằng phương thức service không ném exception. Đọc lại entry qua một kết nối/lookup độc lập sau thao tác sẽ giúp phân biệt lỗi mapping với thay đổi chưa thật sự xảy ra trên server.
+Each test should seed and clean up data independently. With JUnit, use explicit assertions comparing **actual member DNs**, rather than only checking that a service method did not throw an exception. Re-reading the entry via an independent connection/lookup after the operation helps distinguish mapping bugs from changes that never occurred on the server.
 
-## 10. Câu hỏi tự luyện
+## 10. Self-Study Questions
 
-1. Vì sao tạo groupOfNames chỉ có **cn** nhưng không có **member** thường bị từ chối? Điều đó khác gì với một class nhóm cho phép nhóm rỗng?
-2. Hãy mô tả sự khác nhau giữa **DN của entry nhóm** và **DN lưu trong giá trị member** khi Spring LDAP đã cấu hình base DN.
-3. Khi nào nên dùng **ADD_ATTRIBUTE/REMOVE_ATTRIBUTE** thay vì ghi đè toàn bộ thuộc tính **member**?
-4. **uniqueMember** có gì khác **member** về cú pháp? Phần optional UID có phải giá trị của thuộc tính **uid** hay không?
-5. Nếu người dùng đổi DN hoặc bị xóa, bạn cần kiểm tra những thành phần nào trước khi kết luận quyền thành viên nhóm đã được cập nhật?
-6. Vì sao một người thuộc nhóm backend không nhất thiết tự động thuộc nhóm engineering, dù engineering chứa DN của backend?
-7. Nếu ứng dụng chỉ có quyền sửa nhánh ou=groups, có nên cho người dùng đầu cuối nhập DN tùy ý vào API thêm thành viên không? Hãy nêu cách ràng buộc đầu vào và quyền.
+1. Why is creating a groupOfNames with only **cn** and no **member** usually rejected? How does that differ from a group class that permits empty groups?
+2. Describe the difference between the **DN of a group entry** and the **DN stored in a member value** when Spring LDAP has a configured base DN.
+3. When should you use **ADD_ATTRIBUTE/REMOVE_ATTRIBUTE** instead of overwriting the entire **member** attribute?
+4. How does **uniqueMember** differ from **member** in syntax? Is the optional UID part the same as the user's **uid** attribute?
+5. If a user's DN changes or the user is deleted, which components should you check before concluding group membership permissions are updated?
+6. Why is someone belonging to the backend group not automatically a member of engineering, even when engineering contains backend's DN?
+7. If the application only has permission to edit the ou=groups branch, should end users be allowed to pass arbitrary DNs to the add-member API? Explain how to constrain inputs and permissions.
 
-## 11. Tổng kết
+## 11. Summary
 
-**groupOfNames** và **groupOfUniqueNames** là hai **STRUCTURAL object class** phổ biến để lưu nhóm LDAP. groupOfNames dùng thuộc tính đa giá trị **member** chứa DN; groupOfUniqueNames dùng **uniqueMember** với cú pháp **Name And Optional UID**. Cả hai thường yêu cầu **cn** và ít nhất một giá trị thành viên theo schema chuẩn. **memberOf**, nhóm lồng nhau và việc tự sửa DN tham chiếu khi người dùng đổi tên phụ thuộc directory cũng như logic ứng dụng.
+**groupOfNames** and **groupOfUniqueNames** are two common **STRUCTURAL object classes** for storing LDAP groups. groupOfNames uses the multi-valued **member** attribute containing DNs; groupOfUniqueNames uses **uniqueMember** with the **Name And Optional UID** syntax. Both typically require **cn** and at least one member value under the standard schema. **memberOf**, nested groups, and automatic reference updates when a user is renamed depend on the directory as well as application logic.
 
-Trong **Spring Data LDAP**, dùng repository khi cần ánh xạ nhóm sang Java, và dùng **LdapTemplate** với **ModificationItem** khi muốn thêm/xóa chính xác một giá trị thành viên. Luôn kiểm tra schema, DN đầy đủ, quyền thao tác, bộ lọc an toàn, TLS và kiểm thử trên directory có cấu hình gần với môi trường đích.
+In **Spring Data LDAP**, use a repository when mapping groups to Java objects, and use **LdapTemplate** with **ModificationItem** when you want to precisely add or remove a single member value. Always verify schema compliance, full DNs, operation permissions, safe filters, TLS, and test against a directory configured close to your target environment.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — định nghĩa **groupOfNames**, **groupOfUniqueNames**, **member**, **uniqueMember**.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517) — cú pháp DN và **Name And Optional UID**.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — object class, schema và ràng buộc entry.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, DN, truy vấn và cập nhật thuộc tính.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và ánh xạ entry với Object-Directory Mapping.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — definitions of **groupOfNames**, **groupOfUniqueNames**, **member**, and **uniqueMember**.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517) — DN syntax and **Name And Optional UID**.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — object classes, schema, and entry constraints.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, DNs, queries, and attribute updates.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and entry mapping with Object-Directory Mapping.

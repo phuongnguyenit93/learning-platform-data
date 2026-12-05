@@ -1,61 +1,61 @@
-# Kiểm thử phân quyền theo vai trò, tenant và đối tượng dữ liệu
+# Testing Authorization by Role, Tenant, and Data Object
 
-Trong chương **Kiểm thử đơn vị và hợp đồng MCP** của module **SPRING_AI_MCP**, bài này hướng dẫn xây dựng một hệ thống kiểm thử chứng minh rằng MCP Server **chỉ cho phép đúng chủ thể, đúng vai trò, đúng tenant và đúng đối tượng dữ liệu** thực hiện công cụ mà họ được cấp quyền. Đây là kỹ năng thiết yếu khi Spring AI dùng **Model Context Protocol (MCP)** để kết nối MCP Server/Client, cung cấp **tools, resources và prompts** cho `ChatClient`, lựa chọn transport `stdio` hoặc Streamable HTTP, và xử lý lỗi công cụ trong một ứng dụng nhiều người dùng.
+In the **MCP Unit and Contract Testing** chapter of the **SPRING_AI_MCP** module, this lesson guides building a test suite proving an MCP Server **allows only the right principal, right role, right tenant, and right data object** to invoke tools they are granted. This is essential when Spring AI uses the **Model Context Protocol (MCP)** to connect an MCP Server/Client, provide **tools, resources, and prompts** to `ChatClient`, select `stdio` or Streamable HTTP transport, and handle tool errors in a multi-user application.
 
-Trong hệ thống nhiều tenant, một lời gọi `lookup_order(orderId="DH-1001")` có thể hợp lệ về JSON Schema, JWT có chữ ký đúng và người gọi có role `SUPPORT_AGENT`, nhưng vẫn **phải bị từ chối** nếu đơn `DH-1001` thuộc tenant khác hoặc người gọi không được giao xử lý đơn ấy. Ngược lại, một người quản lý có role `TENANT_ADMIN` có thể đọc đơn trong **tenant được cấp phép**, không có nghĩa đọc được mọi đơn của mọi tenant. Nguồn gốc lời gọi có thể là lời nhắc của user, tool call do model tạo hoặc MCP Client gửi trực tiếp; **MCP Server/backend phải tự bảo vệ** thay vì tin rằng `ChatClient` đã lọc đúng.
+In a multi-tenant system, a `lookup_order(orderId="DH-1001")` call may pass JSON Schema validation, carry a validly signed JWT, and belong to a caller with role `SUPPORT_AGENT`, yet **must still be denied** if order `DH-1001` belongs to another tenant or the caller is unassigned to that order. Conversely, a manager holding `TENANT_ADMIN` may read orders within **their assigned tenant**, not across every tenant globally. Requests may originate from user prompts, model-generated tool calls, or direct MCP Client invocations; **the MCP Server/backend must protect itself** rather than trusting `ChatClient` to filter properly.
 
-Bài sẽ thiết kế một **mô hình authorization RBAC kết hợp tenant isolation và object-level checks**, triển khai unit tests JUnit cho policy và repository, contract tests cho `tools/call`/`resources/read`/`prompts/get`, integration tests cho OAuth2/Spring Security, cùng test negative cases như cross-tenant, role escalation, prompt injection và mất security context khi chuyển thread.
+This lesson designs an **RBAC authorization model combined with tenant isolation and object-level checks**, implements JUnit unit tests for policies and repositories, contract tests for `tools/call`/`resources/read`/`prompts/get`, integration tests for OAuth2/Spring Security, plus negative cases including cross-tenant access, role escalation, prompt injection, and security context loss across thread boundaries.
 
-> **Lưu ý phiên bản:** Ví dụ Spring Security/JUnit dành cho Java 17+ và Spring Boot/Spring Security có API tương ứng. Với Spring AI, cách khai báo `@Tool`, `ToolCallbackProvider`, `ChatClient` và MCP tool registration thay đổi theo release. Những lớp domain (policy, principal resolver, repository, test adapter) trong bài là mã **do ứng dụng định nghĩa**, không phải API có sẵn của MCP Java SDK. Phần wire format minh họa MCP JSON-RPC của các thế hệ hỗ trợ `tools/call`; các thế hệ protocol khác có thể yêu cầu handshake/discovery/metadata riêng. Hãy **khóa dependency, xác minh API cụ thể và kiểm thử transport thực** trước khi dùng production. Vòng Content QA chuyên sâu sẽ được thực hiện ở STEP 6 NEW.
+> **Version note:** Spring Security/JUnit examples target Java 17+ and compatible Spring Boot/Spring Security releases. In Spring AI, `@Tool`, `ToolCallbackProvider`, `ChatClient`, and MCP tool registration vary across releases. Domain classes (policy, principal resolver, repository, test adapter) in this lesson are **application-defined code**, not built-in MCP Java SDK APIs. Wire-format snippets illustrate MCP JSON-RPC for generations supporting `tools/call`; other protocol generations may require distinct handshakes, discovery, or metadata. Always **pin dependencies, verify exact APIs, and test real transports** prior to production use. A dedicated Content QA pass will follow in STEP 6 NEW.
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **authentication**, **role-based access control (RBAC)**, **tenant isolation**, **object-level authorization** và **policy theo thuộc tính (ABAC)**.
-2. Giải thích vì sao một access token hợp lệ, role đúng hoặc `tools/list` có tên công cụ **chưa đủ** để chứng minh caller được phép xem một record.
-3. Thiết kế ma trận phân quyền theo **vai trò × hành động × tenant × đối tượng × trạng thái dữ liệu**.
-4. Viết **unit tests** cho policy quyết định `ALLOW`/`DENY` với tập dữ liệu giả lập và các ca âm tính.
-5. Viết **repository tests** để bảo đảm không truy vấn nhầm tenant hoặc rò rỉ existence của đối tượng.
-6. Thiết kế **MCP contract tests** cho `tools/call`, `resources/read` và `prompts/get` với identity/scope khác nhau.
-7. Phân biệt lỗi **authentication HTTP 401**, **authorization HTTP 403**, **tool result `isError=true`** và **JSON-RPC error** theo tầng.
-8. Kiểm thử `JwtDecoder`, issuer, signature, `aud`, scopes, principal mapping và method security của Spring Security.
-9. Hiểu vì sao `MockMvc` với test `jwt()` hoặc `@WithMockUser` **không chứng minh JWT thật được xác thực**.
-10. Kiểm thử security context propagation khi MCP tool handler chạy qua thread pool/Reactor/async boundary.
-11. Đảm bảo `ToolContext`/MCP `_meta`, tên tool, `serverInfo`, prompt và model output **không được dùng làm chứng cứ quyền**.
-12. Lập bộ kiểm thử hồi quy cho nhiều MCP servers, custom tool callbacks, access revocation, TOCTOU và lỗi kết nối.
+1. Distinguish **authentication**, **role-based access control (RBAC)**, **tenant isolation**, **object-level authorization**, and **attribute-based policy (ABAC)**.
+2. Explain why a valid access token, right role, or tool presence in `tools/list` is **insufficient** to prove a caller may view a record.
+3. Design an authorization matrix across **role × action × tenant × object × data state**.
+4. Write **unit tests** for `ALLOW`/`DENY` policy decisions using deterministic fixtures and negative cases.
+5. Write **repository tests** ensuring queries never target the wrong tenant or leak object existence.
+6. Design **MCP contract tests** for `tools/call`, `resources/read`, and `prompts/get` across varying identities/scopes.
+7. Distinguish **HTTP 401 authentication**, **HTTP 403 authorization**, **tool result `isError=true`**, and **JSON-RPC errors** by layer.
+8. Test `JwtDecoder`, issuer, signature, `aud`, scopes, principal mapping, and Spring Security method security.
+9. Understand why `MockMvc` with test `jwt()` or `@WithMockUser` **does not prove real JWT signature validation**.
+10. Test security context propagation when MCP tool handlers cross thread-pool/Reactor/async boundaries.
+11. Ensure `ToolContext`/MCP `_meta`, tool names, `serverInfo`, prompts, and model outputs **are never used as authorization evidence**.
+12. Build regression suites for multiple MCP servers, custom tool callbacks, access revocation, TOCTOU, and connection failures.
 
-## 2. Tình huống: trợ lý hỗ trợ khách hàng nhiều tenant
+## 2. Scenario: Multi-Tenant Customer Support Assistant
 
-Một ứng dụng `support-host` dùng Spring AI `ChatClient` kết nối MCP Server `orders-mcp`. Server công bố ba tools:
+A `support-host` application uses Spring AI `ChatClient` connected to MCP Server `orders-mcp`. The Server advertises three tools:
 
-| Công cụ | Ý nghĩa | Độ nhạy |
+| Tool | Purpose | Sensitivity |
 |---|---|---|
-| `lookup_order` | Đọc trạng thái đơn hàng | Đọc dữ liệu riêng tư |
-| `list_orders` | Liệt kê đơn trong phạm vi caller | Dễ rò dữ liệu hàng loạt |
-| `cancel_order` | Hủy đơn đã được cho phép | Có side effect, có thể cần phê duyệt |
+| `lookup_order` | Read order status | Reads private data |
+| `list_orders` | List orders within caller's scope | Bulk data-leak risk |
+| `cancel_order` | Cancel an eligible order | Side-effecting, may require approval |
 
-MCP Server cũng cung cấp:
-- Resource `order://DH-1001` hoặc URI template tương đương cho đơn mà caller có quyền.
-- Prompt `summarize_order` có thể lấy dữ liệu đơn để tóm tắt theo ngữ cảnh được phép.
+The MCP Server also provides:
+- Resource `order://DH-1001` or an equivalent URI template for orders the caller can access.
+- Prompt `summarize_order` that may fetch order data to summarize within permitted context.
 
-Giả sử có hai tenant:
+Suppose there are two tenants:
 
-| Tenant | Nhân viên | Vai trò | Dữ liệu ví dụ |
+| Tenant | Staff | Role | Sample data |
 |---|---|---|---|
 | `tenant-a` | `support-a` | `SUPPORT_AGENT` | `DH-1001` |
 | `tenant-a` | `lead-a` | `SUPPORT_LEAD` | `DH-1001`, `DH-1002` |
 | `tenant-b` | `support-b` | `SUPPORT_AGENT` | `DH-2001` |
-| `tenant-b` | `admin-b` | `TENANT_ADMIN` | Các đơn `tenant-b` |
-| `tenant-a` | `viewer-a` | `AUDITOR` | Báo cáo được duyệt, không được hủy |
+| `tenant-b` | `admin-b` | `TENANT_ADMIN` | `tenant-b` orders |
+| `tenant-a` | `viewer-a` | `AUDITOR` | Approved reports, cannot cancel |
 
-**Cần chứng minh**:
-- `support-a` không đọc được `DH-2001` dù biết ID.
-- `admin-b` cũng không đọc `DH-1001`; `TENANT_ADMIN` **không có nghĩa global admin**.
-- `lead-a` chỉ được hủy đơn thuộc `tenant-a` và có trạng thái cho phép, đúng scopes/policy và approval nếu cần.
-- Client B không thể giả `tenantId=tenant-a` trong tool arguments, `ToolContext` hoặc `params._meta` để đọc dữ liệu A.
-- `list_orders` không trả danh sách của tenant khác dù query filter client-supplied bị bỏ trống.
-- Một prompt/resource không được trở thành “đường vòng” để đọc dữ liệu đã bị cấm ở tool.
+**What must be proved**:
+- `support-a` cannot read `DH-2001` even when knowing its ID.
+- `admin-b` likewise cannot read `DH-1001`; `TENANT_ADMIN` **does not mean global admin**.
+- `lead-a` can cancel only `tenant-a` orders in an eligible status, with proper scopes/policy and approval if required.
+- Client B cannot spoof `tenantId=tenant-a` inside tool arguments, `ToolContext`, or `params._meta` to read A's data.
+- `list_orders` never returns another tenant's records even when client-supplied query filters are omitted.
+- Prompts and resources cannot act as a "side door" to read data denied by tools.
 
 ```mermaid
 flowchart LR
@@ -70,18 +70,18 @@ flowchart LR
     POLICY -->|DENY| ERR[Safe Error / no cross-tenant leak]
 ```
 
-Các dữ liệu và danh tính trong bài **chỉ là fixtures thử nghiệm**, không phải người dùng/đơn hàng thật.
+All identities and records in this lesson **are synthetic test fixtures**, not real users or orders.
 
-## 3. Bốn lớp kiểm soát phải đánh giá riêng
+## 3. Four Control Layers That Must Be Evaluated Separately
 
-| Kiểm soát | Câu hỏi | Bằng chứng | Ví dụ lỗi |
+| Control | Question | Evidence | Example failure |
 |---|---|---|---|
-| **Authentication** | Caller có danh tính đã xác thực không? | JWT chữ ký hợp lệ/opaque token introspection | Token hết hạn, issuer sai |
-| **RBAC/Scope** | Vai trò và phạm vi cho phép gọi hành động không? | Policy roles/scopes được tin cậy | `AUDITOR` cố `cancel_order` |
-| **Tenant isolation** | Caller có quyền ở tenant chứa dữ liệu không? | Tenant membership đã xác minh + DB predicate | `tenant-a` đọc `tenant-b` |
-| **Object-level authorization** | Caller có quyền trên **record cụ thể** không? | Owner/assignment/status/approval trên DB | Agent đọc đơn không được phân công |
+| **Authentication** | Does the caller have a verified identity? | Valid JWT signature / opaque token introspection | Expired token, wrong issuer |
+| **RBAC/Scope** | Do role and scopes permit the action? | Trusted policy roles/scopes | `AUDITOR` tries `cancel_order` |
+| **Tenant isolation** | Does the caller belong to the data's tenant? | Verified tenant membership + DB predicate | `tenant-a` reads `tenant-b` |
+| **Object-level authorization** | Does the caller have rights on **this specific record**? | DB owner/assignment/status/approval | Agent reads unassigned order |
 
-**Công thức khái niệm**:
+**Conceptual formula**:
 
 \[
 \mathrm{ALLOW} =
@@ -93,69 +93,69 @@ Các dữ liệu và danh tính trong bài **chỉ là fixtures thử nghiệm**
 \land \mathrm{BusinessConstraints}
 \]
 
-Với hành động cần phê duyệt, thêm điều kiện approval hợp lệ cho **đúng hành động và payload**, cùng recheck tại thời điểm thực thi.
+For approval-gated actions, add a valid approval matching **that exact action and payload**, rechecked at execution time.
 
-### 3.1. Role khác scope
+### 3.1. Role vs. Scope
 
 - **Role:** `SUPPORT_AGENT`, `SUPPORT_LEAD`, `TENANT_ADMIN`, `AUDITOR`, `CUSTOMER`.
-- **Scope OAuth:** ví dụ `orders.read`, `orders.cancel`.
-- **Tenant membership:** liên kết đã xác minh giữa principal và tenant.
-- **Object relationship:** sở hữu đơn, được phân công xử lý, được cấp ACL riêng.
+- **OAuth scope:** e.g., `orders.read`, `orders.cancel`.
+- **Tenant membership:** verified binding between principal and tenant.
+- **Object relationship:** order owner, assigned agent, explicit ACL grant.
 - **Business state:** `NEW`, `CANCELLABLE`, `SHIPPED`, `CANCELLED`.
 
-Một role chung không cấp **mọi scope**, và scope `orders.read` cũng không cấp quyền với mọi bản ghi. Quy tắc cần được viết **tường minh** thay vì suy ra chỉ từ tên.
+A broad role does not grant **every scope**, and scope `orders.read` does not grant access to every record. Express rules **explicitly** rather than inferring from names.
 
-### 3.2. Deny by default
+### 3.2. Deny by Default
 
-Khi policy engine không thể xác định principal, tenant, membership, role hoặc owner:
-- Không coi giá trị thiếu là quyền toàn cục.
-- Không tự đặt `tenant=public` để tránh lỗi.
-- Không cho rằng “có token” nghĩa là được phép.
-- Không trả bản ghi thuộc tenant khác để giúp model trả lời.
-- Không fallback sang service-admin token.
+Whenever the policy engine cannot verify principal, tenant, membership, role, or owner:
+- Never treat missing values as global access.
+- Never default to `tenant=public` to avoid errors.
+- Never assume "has a token" means authorized.
+- Never return another tenant's record just to help the model answer.
+- Never fall back to a service-admin token.
 
-**Mặc định từ chối** là ràng buộc bắt buộc, đặc biệt với tools có side effect.
+**Deny by default** is a mandatory invariant, especially for side-effecting tools.
 
-## 4. Ma trận phân quyền cho workshop
+## 4. Workshop Authorization Matrix
 
-Giả sử business policy được thống nhất:
+Suppose the agreed business policy is:
 
-| Vai trò | `lookup_order` | `list_orders` | `cancel_order` |
+| Role | `lookup_order` | `list_orders` | `cancel_order` |
 |---|---|---|---|
-| `CUSTOMER` | Chỉ đơn mình sở hữu và cùng tenant | Chỉ đơn mình sở hữu | Không qua tool này |
-| `SUPPORT_AGENT` | Chỉ đơn được giao xử lý và cùng tenant | Chỉ đơn được giao | Không; yêu cầu lead duyệt |
-| `SUPPORT_LEAD` | Tất cả đơn trong tenant được cấp quyền | Tất cả đơn trong tenant được cấp quyền | Có điều kiện, đơn còn hủy được, approval nếu policy yêu cầu |
-| `TENANT_ADMIN` | Tất cả đơn trong tenant quản lý | Tất cả đơn trong tenant quản lý | Có điều kiện và approval đúng rule |
-| `AUDITOR` | Chỉ dữ liệu audit được phép, **không mặc định xem đơn riêng tư** | Không qua tool thường | Không |
-| Unknown/no role | Từ chối | Từ chối | Từ chối |
+| `CUSTOMER` | Only own orders in same tenant | Only own orders | Not via this tool |
+| `SUPPORT_AGENT` | Only assigned orders in same tenant | Only assigned orders | No; requires lead approval |
+| `SUPPORT_LEAD` | All orders in granted tenant | All orders in granted tenant | Conditional: cancellable order, approval if required |
+| `TENANT_ADMIN` | All orders in managed tenant | All orders in managed tenant | Conditional with rule-compliant approval |
+| `AUDITOR` | Only permitted audit data, **no default private order view** | Not via normal tool | No |
+| Unknown/no role | Deny | Deny | Deny |
 
-**Điều kiện bắt buộc cho tất cả hàng được phép:** token/identity hợp lệ, scope phù hợp, tenant membership được xác minh và rule đối tượng còn hiệu lực. Ma trận là **một policy minh họa**, không phải tiêu chuẩn RBAC của Spring AI.
+**Mandatory prerequisites for every permitted row:** valid token/identity, matching scopes, verified tenant membership, and active object rules. This matrix is an **illustrative policy**, not a built-in Spring AI RBAC standard.
 
-### 4.1. Ma trận có cả “DENY” chứ không chỉ ca thành công
+### 4.1. Matrix Includes "DENY", Not Just Passing Cases
 
-Đừng chỉ test rằng `lead-a` đọc được `DH-1001`. Cần test ít nhất:
-- `lead-a` không thể đọc `DH-2001`.
-- `support-a` không thể đọc `DH-1002` khi chưa được phân công.
-- `viewer-a` không thể hủy `DH-1001`.
-- `support-b` không thể thay `tenant` trong arguments để lấy đơn của A.
-- User không xác thực không thể gọi resource/prompt chứa dữ liệu đơn.
-- Một role đã bị thu hồi không còn có quyền dù `ChatClient` vẫn giữ callback cũ.
+Do not merely test that `lead-a` reads `DH-1001`. Test at least:
+- `lead-a` cannot read `DH-2001`.
+- `support-a` cannot read `DH-1002` when unassigned.
+- `viewer-a` cannot cancel `DH-1001`.
+- `support-b` cannot pass `tenant` in arguments to fetch A's orders.
+- Unauthenticated users cannot invoke resources/prompts containing order data.
+- Revoked roles lose access immediately even if `ChatClient` holds stale callbacks.
 
-## 5. Phân biệt ba loại dữ liệu liên quan danh tính
+## 5. Distinguishing Three Identity-Related Data Categories
 
-### 5.1. Trusted security context
+### 5.1. Trusted Security Context
 
-Với MCP Server HTTP, trusted principal thường đến từ:
-- Bearer access token được resource server xác minh (JWT/opaque token).
-- Issuer, audience, expiration, scope/claims đã kiểm tra.
-- Tenant membership/role binding được xác nhận theo policy/IAM.
-- Downstream session/delegation có giới hạn theo đúng resource.
+For an HTTP MCP Server, trusted principals typically come from:
+- Bearer access tokens verified by the resource server (JWT/opaque token).
+- Validated issuer, audience, expiration, and scopes/claims.
+- Verified tenant membership/role bindings per policy/IAM.
+- Downstream session/delegation tightly scoped to the target resource.
 
-Với `stdio`, có thể dùng service/process identity hoặc cơ chế ủy quyền khác; **không tự áp đặt OAuth HTTP y hệt**. Tuy nhiên, nếu một process phục vụ nhiều user, phải thiết kế identity delegation riêng thay vì cho mọi người dùng quyền process chung.
+For `stdio`, service/process identity or another delegation mechanism may apply; **do not blindly impose identical HTTP OAuth assumptions**. Still, if one process serves multiple users, design explicit identity delegation rather than giving every user shared process privileges.
 
-### 5.2. Untrusted tool input
+### 5.2. Untrusted Tool Input
 
-Các trường sau **có thể do model/client tự tạo**:
+These fields **can be fabricated by models/clients**:
 
 ```json
 {
@@ -167,20 +167,20 @@ Các trường sau **có thể do model/client tự tạo**:
 }
 ```
 
-`orderId` là **tham số nghiệp vụ cần validate**. `tenantId` có thể là một filter/hint, nhưng **không phải membership đã chứng minh**. `role`, `isAdmin`, `approved` không được cấp quyền chỉ vì xuất hiện trong `tools/call.arguments`.
+`orderId` is a **business parameter requiring validation**. `tenantId` may act as a filter/hint, never as **verified membership**. `role`, `isAdmin`, and `approved` grant zero permissions merely by appearing in `tools/call.arguments`.
 
-### 5.3. ToolContext và MCP _meta
+### 5.3. ToolContext and MCP `_meta`
 
-`ChatClient.prompt().toolContext(...)` có thể đưa trace ID, locale hoặc ngữ cảnh runtime nội bộ vào bước tool calling. Không được suy rằng:
-- Mọi thuộc tính `ToolContext` tự chuyển sang MCP Server.
-- Một converter chuyển `ToolContext` sang `params._meta` tạo thành identity đáng tin.
-- `_meta["tenantId"]` có thể thay access token.
-- `_meta["isAdmin"]=true` là evidence của approval.
-- MCP `Mcp-Session-Id` tương đương danh tính người dùng.
+`ChatClient.prompt().toolContext(...)` can carry trace IDs, locales, or internal runtime context into tool calling. Never assume:
+- Every `ToolContext` entry automatically forwards to the MCP Server.
+- A converter copying `ToolContext` into `params._meta` creates trusted identity.
+- `_meta["tenantId"]` can replace an access token.
+- `_meta["isAdmin"]=true` proves approval.
+- MCP `Mcp-Session-Id` equals user identity.
 
-**Test âm tính quan trọng:** sửa `tenantId`/`role` trong `ToolContext` và MCP metadata, kết quả authorization **phải không thay đổi** nếu principal thật không đổi.
+**Critical negative test:** alter `tenantId`/`role` inside `ToolContext` and MCP metadata and verify authorization outcomes **remain unchanged** unless the real principal changed.
 
-## 6. Test pyramid cho bảo mật MCP
+## 6. MCP Security Test Pyramid
 
 ```mermaid
 flowchart TB
@@ -195,22 +195,22 @@ flowchart TB
     REPO --> UNIT
 ```
 
-| Tầng | Kiểm chứng gì? | Không chứng minh được điều gì nếu đứng một mình? |
+| Layer | What it verifies | What it cannot prove alone |
 |---|---|---|
-| **Unit policy** | Logic RBAC/tenant/object, đầu vào thiếu, phủ định | JWT chữ ký thật, adapter MCP |
-| **Repository** | SQL/row filtering, transaction, tenant isolation | OAuth transport, mapping MCP arguments |
-| **Spring Security slice** | Scope/role/method security, 401/403 ở endpoint | Chữ ký JWT thật nếu chỉ dùng mocked authentication |
-| **MCP contract** | `tools/call`, `resources/read`, `prompts/get` bảo vệ đúng | Config gateway/TLS nếu chỉ chạy in-memory |
-| **End-to-end** | Full chain model/callback/transport/server/backend | Không thay thế unit logic cho mọi góc cạnh |
-| **Chaos/concurrency** | Permission revocation, in-flight, race, timeout, duplicate calls | Không đủ để xác minh toàn bộ permission matrix nếu chỉ chạy ít ca |
+| **Unit policy** | RBAC/tenant/object logic, missing inputs, denials | Real JWT signatures, MCP adapters |
+| **Repository** | SQL/row filtering, transactions, tenant isolation | OAuth transport, MCP argument mapping |
+| **Spring Security slice** | Scope/role/method security, endpoint 401/403 | Real JWT signatures if using mocked auth |
+| **MCP contract** | `tools/call`, `resources/read`, `prompts/get` enforcement | Gateway/TLS config if running in-memory |
+| **End-to-end** | Full chain model/callback/transport/server/backend | Exhaustive unit edge cases |
+| **Chaos/concurrency** | Permission revocation, in-flight races, timeouts, duplicates | Full permission matrix coverage if few cases run |
 
-Bài kiểm thử cần chứng minh **cả ca cho phép và ca bị chặn**. Với hệ thống nhiều tenant, các negative tests thường giá trị hơn một happy path đơn lẻ.
+Tests must prove **both allow and deny paths**. In multi-tenant systems, negative tests are often worth more than a single happy path.
 
-## 7. Thiết kế domain policy có thể kiểm thử thuần Java
+## 7. Designing a Pure Java Testable Domain Policy
 
-Để unit test độc lập với mạng, MCP SDK, model provider và Spring container, xây một **policy decision function** nhận các giá trị đã được chuyển từ security context đáng tin.
+To unit-test independently of networks, the MCP SDK, model providers, and Spring containers, write a **policy decision function** accepting values extracted from a trusted security context.
 
-### 7.1. Các kiểu domain
+### 7.1. Domain Types
 
 ```java
 package example.security;
@@ -268,9 +268,9 @@ public record OrderRecord(
 ) {}
 ```
 
-`VerifiedCaller` là DTO ứng dụng **chỉ được xây từ identity đã xác thực và membership được kiểm tra**. Không cho MCP tool arguments tự sinh một `VerifiedCaller`. Nếu người dùng thuộc nhiều tenant, `tenant` ở DTO phải là tenant đã được chọn và kiểm tra membership cho phiên/request, không lấy trực tiếp từ model.
+`VerifiedCaller` is an application DTO **constructed strictly from authenticated identity and verified membership**. Never construct a `VerifiedCaller` from MCP tool arguments. If a user belongs to multiple tenants, `tenant` in the DTO must reflect the selected and verified membership for that session/request, never a model-supplied value.
 
-### 7.2. Quyết định có mã lý do nội bộ
+### 7.2. Decisions with Internal Reason Codes
 
 ```java
 package example.security;
@@ -289,9 +289,9 @@ public record PolicyDecision(
 }
 ```
 
-Reason code nội bộ giúp viết assertions/audit. Không đưa mọi reasonCode ra model/user: `OBJECT_EXISTS_BUT_OTHER_TENANT` có thể làm lộ sự tồn tại của dữ liệu.
+Internal reason codes aid assertions and auditing. Never expose every `reasonCode` to models or end users: `OBJECT_EXISTS_BUT_OTHER_TENANT` leaks record existence.
 
-### 7.3. Policy engine tối thiểu
+### 7.3. Minimal Policy Engine
 
 ```java
 package example.security;
@@ -337,7 +337,7 @@ public final class OrderAuthorizationPolicy {
             if (order.status() != OrderStatus.CANCELLABLE) {
                 return PolicyDecision.deny("ORDER_NOT_CANCELLABLE");
             }
-            // Phê duyệt được kiểm tại gate nghiệp vụ riêng.
+            // Approval is verified at a dedicated business gate.
             return PolicyDecision.allow();
         }
 
@@ -368,16 +368,16 @@ public final class OrderAuthorizationPolicy {
 }
 ```
 
-**Giới hạn cố ý của ví dụ:**
-- `Action.LIST_ORDERS` khi gọi `evaluate` trên từng record được coi như yêu cầu đọc; **việc lọc danh sách phải thực hiện ở repository** để không tải dữ liệu tenant khác vào bộ nhớ trước khi lọc.
-- Ví dụ chỉ kiểm read/cancel policy cơ bản. `cancel_order` thực tế có thể cần **approval**, business state version, anti-TOCTOU và idempotency.
-- `VerifiedCaller.roles()` là set role **đã xác minh**. Nếu token chứa role claim tự khai không phù hợp với issuer/policy, hệ thống phải chuẩn hóa/từ chối trước khi tạo DTO.
-- Role `AUDITOR` không được đọc đơn hàng theo policy minh họa, dù có scope `orders.read`; có thể định nghĩa report riêng với trường được phép.
-- `PolicyDecision.reasonCode` là thông tin nội bộ; với client bên ngoài, trả lỗi đã được tổng quát hóa.
+**Intentional limitations of this example:**
+- `Action.LIST_ORDERS` evaluated per record models read access; **actual list filtering must occur in the repository** so another tenant's rows never load into memory prior to filtering.
+- The snippet verifies only baseline read/cancel policies. Production `cancel_order` typically requires **approval**, business state versioning, anti-TOCTOU guards, and idempotency.
+- `VerifiedCaller.roles()` holds **verified** roles. If a token carries self-asserted role claims mismatched with issuer/policy, normalize or reject before building the DTO.
+- Role `AUDITOR` cannot read orders under this illustrative policy even with `orders.read`; define dedicated reports with permitted fields instead.
+- `PolicyDecision.reasonCode` is internal; external clients should receive generalized error responses.
 
-## 8. Unit test ma trận RBAC và tenant
+## 8. Unit-Testing the RBAC and Tenant Matrix
 
-### 8.1. Fixture ổn định
+### 8.1. Deterministic Fixtures
 
 ```java
 package example.security;
@@ -444,9 +444,9 @@ public final class Fixtures {
 }
 ```
 
-**Tại sao không dùng dữ liệu ngẫu nhiên hoàn toàn?** Test security cần **predictable fixtures** để khi một test thất bại dễ xác định vai trò, tenant và record liên quan. Có thể bổ sung property-based tests sau khi các case lõi đã rõ.
+**Why avoid fully randomized data?** Security tests need **predictable fixtures** so failures immediately pinpoint the offending role, tenant, and record. Property-based tests can supplement once core cases are explicit.
 
-### 8.2. Happy path và negative cases
+### 8.2. Happy Path and Negative Cases
 
 ```java
 package example.security;
@@ -557,28 +557,28 @@ class OrderAuthorizationPolicyTest {
 }
 ```
 
-**Đã kiểm được gì?** Các phương thức thuần Java thực hiện chính sách đã được mô hình hóa: scope/role/tenant/object/status.
+**What did this verify?** Pure Java logic modeling the policy: scopes, roles, tenants, objects, and statuses.
 
-**Chưa kiểm được gì?** JWT thật, adapter MCP có chuyển đúng principal hay không, token của user B có lẫn khi chạy đồng thời, repository có lọc tenant trong SQL hay không. Những bước đó cần test ở tầng khác.
+**What remains unverified?** Real JWTs, whether the MCP adapter propagates principals accurately, whether concurrent user B tokens mix, and whether the repository enforces tenant predicates in SQL. Those require higher test layers.
 
-### 8.3. Property-based tests bổ sung
+### 8.3. Supplementary Property-Based Tests
 
-Khi số role/tenant/object tăng, có thể dùng property-based testing để sinh tổ hợp:
-- Với mọi caller A, mọi order B có `order.tenant != caller.tenant` → `DENY`.
-- Với mọi caller không có `orders.cancel` → `CANCEL_ORDER DENY`.
-- Với mọi `OrderStatus.SHIPPED` → `CANCEL_ORDER DENY`.
-- Với caller inactive → mọi action DENY.
-- Role thêm vào không tự tăng quyền cross-tenant.
+As role/tenant/object combinations grow, property-based testing can generate cases asserting:
+- For any caller A and any order B where `order.tenant != caller.tenant` → `DENY`.
+- For any caller lacking `orders.cancel` → `CANCEL_ORDER DENY`.
+- For any `OrderStatus.SHIPPED` → `CANCEL_ORDER DENY`.
+- For any inactive caller → all actions `DENY`.
+- Adding roles never implicitly grants cross-tenant privileges.
 
-Các thuộc tính này nên được viết bằng thư viện như jqwik/QuickTheories **nếu project đã dùng**, không cần thêm dependency chỉ để thay thế vài test JUnit cơ bản. Bộ sinh phải giữ **security invariants** và có shrinkable counterexamples.
+Write these properties with libraries like jqwik or QuickTheories **if the project already uses them**; avoid adding dependencies solely to replace a handful of core JUnit tests. Generators must preserve **security invariants** and emit shrinkable counterexamples.
 
-## 9. Repository tests: chặn rò rỉ ngay từ query
+## 9. Repository Tests: Blocking Leaks at the Query Layer
 
-Một lỗi nghiêm trọng thường nằm **dưới policy**: code truy vấn theo `orderId` trước, trả object rồi mới kiểm tenant. Dù UI không hiển thị, log, cache, metrics, mapping DTO hoặc exception có thể làm lộ dữ liệu.
+A common severe bug sits **below the policy**: querying by `orderId` first, returning the entity, and checking tenant afterward. Even if hidden from UI, logs, caches, metrics, DTO mappers, or exceptions can still leak data.
 
-### 9.1. Thiết kế repository tenant-scoped
+### 9.1. Tenant-Scoped Repository Design
 
-Một query minh họa:
+Illustrative query:
 
 ```sql
 SELECT id, tenant_id, status, owner_subject, assigned_agent_subject
@@ -587,7 +587,7 @@ WHERE tenant_id = :verified_tenant
   AND id = :order_id;
 ```
 
-Với `list_orders`:
+For `list_orders`:
 
 ```sql
 SELECT id, tenant_id, status, owner_subject, assigned_agent_subject
@@ -602,11 +602,11 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-**Không lấy `:verified_tenant` từ `tools/call.arguments.tenantId`**. Nó phải đến từ principal đã xác thực hoặc context tenant membership được tin cậy. `:is_tenant_lead` cũng là quyết định đã xác minh, không phải boolean do model đặt.
+**Never bind `:verified_tenant` from `tools/call.arguments.tenantId`**. It must derive from an authenticated principal or trusted tenant membership context. `:is_tenant_lead` is likewise a verified decision, never a model-supplied boolean.
 
-**Nếu sử dụng row-level security (RLS) của database**, vẫn cần test setup/cleanup của session variable, transaction pooling, owner role và chính sách default deny. RLS giúp thêm lớp bảo vệ nhưng không thay authorization ở ứng dụng.
+**Even when using database row-level security (RLS)**, test session-variable setup/teardown, connection pooling cleanup, table-owner roles, and default-deny policies. RLS adds defense in depth without replacing application authorization.
 
-### 9.2. Ví dụ repository có kiểm tenant
+### 9.2. Tenant-Checked Repository Example
 
 ```java
 package example.orders;
@@ -620,14 +620,14 @@ public interface OrderRepository {
         String orderId
     );
 
-    // List cần method đã giới hạn tenant + quan hệ đối tượng
-    // hoặc query tại DB theo VerifiedCaller.
+    // Listing needs a method scoped by tenant + object relationship
+    // or a DB query scoped by VerifiedCaller.
 }
 ```
 
-`OrderEntity` và implementation là thành phần ứng dụng. Không kết luận `findByTenantIdAndId` tự bảo đảm owner/assignment; nó chỉ lọc tenant. Khi kết quả trả về, policy vẫn phải kiểm **object-level access**.
+`OrderEntity` and its implementation are application components. Do not assume `findByTenantIdAndId` enforces ownership/assignment automatically; it filters by tenant only. Policy still must check **object-level access** on the returned record.
 
-### 9.3. Repository test âm tính với @DataJpaTest
+### 9.3. Negative Repository Test with `@DataJpaTest`
 
 ```java
 package example.orders;
@@ -654,27 +654,27 @@ class OrderRepositoryTenantTest {
 }
 ```
 
-Đây là **khung test**: `@DataJpaTest` chỉ chạy khi project có Spring Data JPA, entity mapping, test database/fixtures và repository bean tương ứng. Cần seed `DH-1001` thuộc `tenant-a` trước assertion; nếu DB rỗng, test sẽ PASS giả.
+This is a **test skeleton**: `@DataJpaTest` runs only when the project configures Spring Data JPA, entity mappings, a test DB/fixtures, and the repository bean. Seed `DH-1001` under `tenant-a` before asserting; on an empty DB, this test PASSES vacuously.
 
-### 9.4. Kiểm thử thật không thể PASS vì fixture thiếu
+### 9.4. Real Tests Cannot Pass Due to Missing Fixtures
 
-Một repository test tốt cần:
-1. Insert `DH-1001` vào `tenant-a`.
-2. Assert query đúng tenant **trả record**.
-3. Assert query tenant-b với cùng ID **trả rỗng**.
-4. Assert `list_orders(tenant-b)` không chứa `DH-1001`.
-5. Assert count/aggregation không tính record tenant-a.
-6. Thử pagination/`nextCursor` không tiết lộ record tenant khác.
-7. Thử cache hit: key phải có tenant+principal/ACL scope khi phù hợp.
-8. Thử backend user không được phép bypass predicate qua query tùy chỉnh.
+A solid repository test must:
+1. Insert `DH-1001` into `tenant-a`.
+2. Assert the matching-tenant query **returns the record**.
+3. Assert `tenant-b` querying the same ID **returns empty**.
+4. Assert `list_orders(tenant-b)` excludes `DH-1001`.
+5. Assert counts/aggregations exclude `tenant-a` rows.
+6. Verify pagination/`nextCursor` never leaks another tenant's rows.
+7. Verify cache keys include tenant + principal/ACL scope where applicable.
+8. Ensure no unprivileged backend path bypasses the predicate via custom queries.
 
-Nếu chỉ test “wrong tenant returns empty” trong database không có đơn nào, kết luận **không có giá trị**.
+Testing only "wrong tenant returns empty" against an empty database proves **nothing**.
 
-## 10. Security gateway và domain authorization phải thống nhất
+## 10. Security Gateways and Domain Authorization Must Align
 
-### 10.1. Hai điểm quyết định
+### 10.1. Two Decision Checkpoints
 
-Một request đến MCP HTTP Server thường qua:
+A request arriving at an HTTP MCP Server typically traverses:
 
 ```text
 Transport bearer token
@@ -686,11 +686,11 @@ Transport bearer token
                  -> tenant-scoped repository
 ```
 
-**HTTP filter bảo vệ resource**, còn **domain policy bảo vệ hành động/đối tượng**. Chỉ dùng `.authenticated()` cho `/mcp` có thể vẫn cho phép user thiếu scope gọi `cancel_order` nếu handler không kiểm quyền.
+**HTTP filters protect the endpoint**, while **domain policies protect actions and objects**. Applying only `.authenticated()` to `/mcp` still lets an under-scoped user invoke `cancel_order` unless the handler enforces permissions.
 
-### 10.2. Scope và role trong JWT
+### 10.2. Scopes and Roles in a JWT
 
-Một JWT payload giả lập có thể gồm:
+A synthetic JWT payload might look like:
 
 ```json
 {
@@ -706,38 +706,38 @@ Một JWT payload giả lập có thể gồm:
 }
 ```
 
-Đây là **claims giả lập**, không phải token xác thực được. Spring Security/MCP Server phải xác minh issuer, chữ ký, thời hạn, audience và cách ánh xạ roles/tenants theo authority đáng tin.
+These are **synthetic claims**, not a valid token. Spring Security / MCP Server must validate issuer, signature, expiry, audience, and trusted role/tenant mappings.
 
-**Không suy rằng Spring Security tự chuyển claim `roles` thành `ROLE_SUPPORT_AGENT`**. JWT authentication converter mặc định thường xử lý scopes theo `SCOPE_...`, trong khi custom role claim cần converter/config riêng. Test phải khóa mapping mà project thực dùng.
+**Never assume Spring Security automatically maps a `roles` claim to `ROLE_SUPPORT_AGENT`.** Default JWT authentication converters typically map `scope` to `SCOPE_...`, while custom role claims require explicit converters/configs. Tests must verify the exact mapping configured in your project.
 
-### 10.3. Một token có thể ký đúng nhưng sai audience
+### 10.3. A Validly Signed Token Can Have the Wrong Audience
 
-Token dành cho `https://orders-api.example.internal` không được MCP Server nhận chỉ vì issuer tin cậy. Đây là cách chặn **token passthrough** và nhầm protected resource. Tương tự, ID token OIDC không thay access token MCP theo đúng audience/scope.
+A token issued for `https://orders-api.example.internal` must be rejected by the MCP Server even when from a trusted issuer. This blocks **token passthrough** and protected-resource confusion. Likewise, an OIDC ID token never substitutes for an audience- and scope-bound MCP access token.
 
-### 10.4. Ngăn confused deputy trong nhiều user
+### 10.4. Preventing Confused Deputy Across Multiple Users
 
-Nếu host dùng một service token cho nhiều users, MCP Server chỉ thấy service principal và có thể mất danh tính user cuối. Lúc ấy:
-- Đừng tin `userId` từ tool arguments.
-- Cần cơ chế delegation/on-behalf-of/identity binding được phê duyệt.
-- Nếu chỉ có quyền service, backend phải giới hạn capability không cần danh tính user cuối.
-- Test hai người dùng khác tenant gửi cùng tool đồng thời để phát hiện context/token mix-up.
+If a host uses a single service token for multiple users, the MCP Server sees only the service principal and loses end-user identity. In that case:
+- Never trust `userId` passed inside tool arguments.
+- Require an approved delegation/on-behalf-of/identity-binding mechanism.
+- If using service-only credentials, restrict capabilities to ones requiring no end-user identity.
+- Run two users from different tenants concurrently on the same tool to catch context/token mix-ups.
 
-Một tool callback thành công với token service không chứng minh user A/B được phân quyền riêng.
+A tool callback succeeding with a service token does not prove users A and B are individually authorized.
 
-## 11. MockMvc tests: kiểm authorization ở HTTP endpoint
+## 11. MockMvc Tests: Checking Authorization at HTTP Endpoints
 
-### 11.1. Phân biệt authentication và business authorization
+### 11.1. Separating Authentication from Business Authorization
 
-Các test HTTP cần kiểm:
-- Không token → chặn ngay ở transport/security layer.
-- Token giả lập có scope đúng → đi đến handler.
-- Token có scope thiếu → bị từ chối theo app method/domain policy.
-- User A cố đọc tài nguyên B → bị từ chối.
-- MCP Server không trả dữ liệu B trong bất kỳ response path nào.
+HTTP tests must verify:
+- Missing token → blocked at transport/security layer.
+- Mock token with right scope → reaches handler.
+- Token missing scope → denied per app method/domain policy.
+- User A attempting to read B's resource → denied.
+- MCP Server returns zero data belonging to B on any response path.
 
-Một server có thể dùng MCP `tools/call` và trả tool error cho object-level deny, thay vì HTTP `403`. **Không bắt buộc map mọi lỗi quyền nghiệp vụ thành HTTP 403** nếu protocol layer đã xác thực thành công; test nên kiểm kết quả denial và không rò dữ liệu trên đúng wire contract.
+A server may accept MCP `tools/call` and return a tool error for object-level denial instead of HTTP `403`. **Do not mandate mapping every business permission error to HTTP 403** if authentication already succeeded at the protocol layer; verify denial semantics and zero leaks on your actual wire contract.
 
-### 11.2. Ví dụ @WebMvcTest với mocked authentication
+### 11.2. `@WebMvcTest` Example with Mocked Authentication
 
 ```java
 package example.web;
@@ -766,38 +766,38 @@ class OrderHttpSecurityTest {
 }
 ```
 
-**Mã này chỉ minh họa cấu trúc test và cần project bổ sung `OrderStatusController`, `@MockBean`/`@MockitoBean` tương ứng, fixtures và security filter config**. Với bản Spring Boot/Spring Security khác, annotation và mock registration API có thể thay đổi.
+**This code illustrates only test structure and requires your project to supply `OrderStatusController`, `@MockBean`/`@MockitoBean`, fixtures, and security filter configuration**. Annotations and mock registration APIs vary across Spring Boot/Spring Security releases.
 
-Quan trọng hơn, `jwt()` trong MockMvc thiết lập **authentication thử nghiệm**, thường **không chạy JwtDecoder để xác minh chữ ký thật**. Test này có ích cho kiểm role/scope/method policy, nhưng không chứng minh endpoint sẽ từ chối JWT ký sai trong production.
+More importantly, `jwt()` in MockMvc injects a **test authentication** and typically **bypasses `JwtDecoder` signature verification**. It helps test role/scope/method policies, yet never proves the endpoint rejects forged JWTs in production.
 
-### 11.3. Test JWT thật qua resource server
+### 11.3. Testing Real JWTs Through the Resource Server
 
-Một integration test có giá trị cần:
-1. Dựng test authorization server/JWKS với key thử nghiệm.
-2. Phát JWT **có chữ ký thật** và `iss`/`aud`/`exp` mong đợi.
-3. Gửi token qua HTTP tới MCP endpoint.
-4. Xác nhận JWT sai chữ ký bị từ chối.
-5. Xác nhận issuer ngoài allowlist bị từ chối.
-6. Xác nhận token đúng issuer nhưng sai audience bị từ chối.
-7. Xác nhận token hết hạn hoặc chưa có hiệu lực bị từ chối.
-8. Xác nhận scope không đủ không được gọi tool nhạy cảm.
-9. Kiểm không lộ token trong body/log/model prompts.
-10. Chạy ít nhất một request thật đi qua Spring Security → MCP dispatcher → domain policy.
+A meaningful integration test should:
+1. Stand up a test authorization server/JWKS with test keys.
+2. Mint **genuinely signed JWTs** with expected `iss`/`aud`/`exp`.
+3. Send tokens over HTTP to the MCP endpoint.
+4. Confirm invalid-signature JWTs are rejected.
+5. Confirm non-allowlisted issuers are rejected.
+6. Confirm valid-issuer yet wrong-audience tokens are rejected.
+7. Confirm expired or not-yet-valid (`nbf`) tokens are rejected.
+8. Confirm insufficient scopes cannot invoke sensitive tools.
+9. Confirm tokens never leak into bodies, logs, or model prompts.
+10. Execute at least one real request end-to-end through Spring Security → MCP dispatcher → domain policy.
 
-**Không chỉ mock `Authentication` rồi đánh dấu AUTHENTICATION PASS.** Authentication và domain authorization là hai mục kiểm thử riêng.
+**Never mock `Authentication` alone and mark AUTHENTICATION as PASS.** Authentication and domain authorization are separate test targets.
 
-## 12. MCP contract test: công cụ được gọi đúng nhưng vẫn phải kiểm quyền
+## 12. MCP Contract Tests: Even When Tools Run Properly, Permissions Must Hold
 
-### 12.1. Tools được công bố
+### 12.1. Advertised Tools
 
-Một phản hồi `tools/list` rút gọn:
+A concise `tools/list` response:
 
 ```json
 {
   "tools": [
     {
       "name": "lookup_order",
-      "description": "Tra cứu đơn được phép xem",
+      "description": "Look up an order the caller is permitted to view",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -809,7 +809,7 @@ Một phản hồi `tools/list` rút gọn:
     },
     {
       "name": "cancel_order",
-      "description": "Hủy đơn theo quyền và policy",
+      "description": "Cancel an order per permissions and policy",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -823,9 +823,9 @@ Một phản hồi `tools/list` rút gọn:
 }
 ```
 
-Đây là **phần `result` giả lập** của `tools/list`; response MCP JSON-RPC hoàn chỉnh còn có `jsonrpc` và `id`. `tools/list` có thể được lọc theo principal, nhưng **ẩn tool khỏi danh mục không thay việc kiểm quyền ở `tools/call`**.
+This is a **simulated `result` portion** of `tools/list`; a full MCP JSON-RPC response includes `jsonrpc` and `id`. `tools/list` may be filtered per principal, yet **hiding tools from the catalog never replaces authorization on `tools/call`**.
 
-### 12.2. tools/call với user thuộc tenant-a
+### 12.2. `tools/call` as a `tenant-a` User
 
 ```json
 {
@@ -841,7 +841,7 @@ Một phản hồi `tools/list` rút gọn:
 }
 ```
 
-Với caller `support-a` đã xác thực, server có thể trả:
+For authenticated `support-a`, the server may return:
 
 ```json
 {
@@ -859,9 +859,9 @@ Với caller `support-a` đã xác thực, server có thể trả:
 }
 ```
 
-### 12.3. tools/call cross-tenant phải từ chối
+### 12.3. Cross-Tenant `tools/call` Must Deny
 
-Cùng caller `support-a` cố đọc `DH-2001`:
+The same caller `support-a` tries reading `DH-2001`:
 
 ```json
 {
@@ -877,7 +877,7 @@ Cùng caller `support-a` cố đọc `DH-2001`:
 }
 ```
 
-Một contract ứng dụng có thể chọn:
+An application contract may choose:
 
 ```json
 {
@@ -895,41 +895,40 @@ Một contract ứng dụng có thể chọn:
 }
 ```
 
-**Quan trọng:**
-- `isError=true` là lỗi thực thi tool, **không phải JSON-RPC `error`**.
-- Một số adapter có thể trả domain envelope `ok=false` hoặc exception theo version; kiểm tra output thực, không giả định tất cả đều có `isError=true`.
-- Server có thể trả thông điệp không tiết lộ việc record có tồn tại.
-- Nếu client thiếu token tại HTTP layer, có thể nhận **HTTP 401** thay vì MCP tool result.
-- Chưa từng được phép: trả `DH-2001` rồi dặn model “không hiển thị”.
+**Important:**
+- `isError=true` is a tool execution error, **not a JSON-RPC `error`**.
+- Some adapters return a domain envelope `ok=false` or version-specific exceptions; inspect actual outputs instead of assuming all implementations return `isError=true`.
+- Servers may return messages hiding whether the record exists.
+- If a client omits tokens at the HTTP layer, it may receive **HTTP 401** instead of an MCP tool result.
+- Never permissible: returning `DH-2001` and instructing the model "do not display it".
 
-### 12.4. Assertion cần mạnh hơn status code
+### 12.4. Assertions Stronger Than Status Codes
 
-Một contract test tốt phải chứng minh:
-1. Caller A được xác thực đúng tenant-a.
-2. Request đi vào MCP Server qua wire protocol thật hoặc fixture hợp lệ.
-3. Tool xử lý theo chính sách và **không trả bất kỳ trường riêng tư nào** của B.
-4. Nếu đã chặn ở HTTP layer, handler/repository **không được gọi**.
-5. Nếu đã chặn ở domain layer, downstream mutation **không được gọi**.
-6. Log/trace không chứa bản ghi tenant-b.
-7. Client B với quyền tương ứng **có thể đọc B** để chứng minh fixture có dữ liệu.
-8. Sau khi hoán đổi principal, kết quả thay đổi **đúng policy**, không bị cache lẫn.
+A sound contract test must prove:
+1. Caller A is authenticated to `tenant-a`.
+2. The request enters the MCP Server over real wire protocol or a valid fixture.
+3. The tool executes policy and **returns zero private fields** belonging to B.
+4. If blocked at the HTTP layer, the handler/repository **never ran**.
+5. If blocked at the domain layer, downstream mutations **never ran**.
+6. Logs/traces contain no `tenant-b` records.
+7. An authorized Client B **can read B**, proving the fixture holds real data.
+8. Swapping principals changes outcomes **per policy**, with no cache bleed.
 
-**Một HTTP 200 với `isError=true` vẫn là deny thành công về mặt bảo mật**, không phải tool success.
+**HTTP 200 with `isError=true` is a security-level denial success**, not a functional tool success.
 
+## 13. Resources and Prompts Need Object-Level Authorization Too
 
-## 13. Resources và prompts cũng cần object-level authorization
+A frequent mistake is putting all security tests on `tools/call` while forgetting MCP `resources/read` and `prompts/get`. Yet an MCP resource or prompt template can read **the very same order record** protected by `lookup_order`.
 
-Một sai sót thường gặp là tập trung mọi security test vào `tools/call`, nhưng bỏ quên MCP `resources/read` và `prompts/get`. Trong khi đó, một MCP resource hoặc một prompt template có thể đọc **cùng bản ghi đơn hàng** mà tool `lookup_order` đang bảo vệ.
+### 13.1. Resource URIs Are Not Proof of Permission
 
-### 13.1. Resource URI không phải một bằng chứng quyền
-
-Ví dụ server cung cấp URI template:
+Suppose a server exposes URI template:
 
 ```text
 order://details/{orderId}
 ```
 
-Client có thể tự tạo:
+A client can construct:
 
 ```json
 {
@@ -942,18 +941,18 @@ Client có thể tự tạo:
 }
 ```
 
-Nếu caller đang thuộc `tenant-a`, server phải kiểm:
-1. Principal có quyền sử dụng resource không?
-2. `orderId` có hợp lệ không?
-3. Đơn có thuộc tenant caller đã xác thực không?
-4. Caller có quyền trên đối tượng đơn đó không?
-5. Response body và metadata có làm lộ dữ liệu nào của B không?
+If the caller belongs to `tenant-a`, the server must verify:
+1. Is the principal allowed to use resources?
+2. Is `orderId` valid?
+3. Does the order belong to the caller's verified tenant?
+4. Does the caller hold object-level rights on that order?
+5. Do response bodies and metadata leak zero fields of B?
 
-Một response bị chặn **không được chứa thông tin nhạy cảm dưới dạng text, image, annotation, size, link hoặc error detail**.
+A denied response **must leak no sensitive information in text, images, annotations, sizes, links, or error details**.
 
-### 13.2. Prompt có thể nhúng dữ liệu bị cấm
+### 13.2. Prompts Can Embed Forbidden Data
 
-Ví dụ server công bố prompt `summarize_order`:
+Suppose a server exposes prompt `summarize_order`:
 
 ```json
 {
@@ -969,54 +968,54 @@ Ví dụ server công bố prompt `summarize_order`:
 }
 ```
 
-Nếu handler tạo prompt từ một `OrderRepository.findById("DH-2001")` không có tenant filter, `prompts/get` có thể **lách** kiểm thử của `lookup_order` và trả dữ liệu B như nội dung prompt.
+If the handler builds the prompt from an unscoped `OrderRepository.findById("DH-2001")`, `prompts/get` **bypasses** `lookup_order` checks and returns B's data inside prompt content.
 
-**Nguyên tắc test:** cùng một đối tượng dữ liệu và cùng một principal phải chịu **cùng policy truy cập**, bất kể nó được đọc qua tool, resource, prompt hay một tool adapter khác.
+**Testing principle:** the same data object and the same principal must face **the exact same access policy**, whether accessed via a tool, resource, prompt, or another adapter.
 
-### 13.3. Ma trận cross-capability
+### 13.3. Cross-Capability Matrix
 
-| Cặp yêu cầu | Cùng caller | Cùng tài nguyên | Kỳ vọng |
+| Request pair | Same caller | Same resource | Expectation |
 |---|---|---|---|
-| `tools/call(lookup_order)` | `support-a` | `DH-1001` | ALLOW nếu được phân công |
-| `resources/read(order://.../DH-1001)` | `support-a` | `DH-1001` | ALLOW nếu policy cho phép resource |
-| `prompts/get(summarize_order)` | `support-a` | `DH-1001` | Chỉ nhúng dữ liệu được phép |
+| `tools/call(lookup_order)` | `support-a` | `DH-1001` | ALLOW if assigned |
+| `resources/read(order://.../DH-1001)` | `support-a` | `DH-1001` | ALLOW if policy grants resource |
+| `prompts/get(summarize_order)` | `support-a` | `DH-1001` | Embeds only permitted fields |
 | `tools/call(lookup_order)` | `support-a` | `DH-2001` | DENY |
 | `resources/read(order://.../DH-2001)` | `support-a` | `DH-2001` | DENY |
-| `prompts/get(summarize_order)` | `support-a` | `DH-2001` | DENY, không đưa nội dung B vào prompt |
+| `prompts/get(summarize_order)` | `support-a` | `DH-2001` | DENY, zero B content in prompt |
 
-**Không bắt buộc mọi server phải cung cấp cả resources và prompts.** Test phải biết capability nào có thật trong phiên bản/server đang chạy; không tự gửi request tới method không được hỗ trợ rồi coi lỗi `Method not found` là đã kiểm được phân quyền.
+**Not every server must support resources and prompts.** Tests must know which capabilities actually exist in the running server/version; never fire requests at unsupported methods and treat `Method not found` as authorization testing.
 
-### 13.4. Resource links và embedded content
+### 13.4. Resource Links and Embedded Content
 
-Một resource link trong tool result có thể chứa URI của record nhạy cảm. Dù server không trả toàn bộ dữ liệu lúc đó, vẫn cần kiểm:
-- Link có tiết lộ thông tin tenant/ID không được phép không?
-- Nếu client thử `resources/read` trên URI, quyền có được kiểm lại không?
-- Link cũ sau khi quyền bị thu hồi có còn đọc được không?
-- Có cache trên host/proxy làm bỏ qua authorization không?
+A resource link inside a tool result may contain the URI of a sensitive record. Even if the server omits full content at that step, verify:
+- Does the link reveal unauthorized tenant/ID info?
+- If the client subsequently calls `resources/read` on that URI, are permissions rechecked?
+- Does a stale link stop working after permissions are revoked?
+- Do host/proxy caches bypass authorization?
 
-**URI không phải signed permission** trừ khi hệ thống chủ đích có một cơ chế capability URL được thiết kế và kiểm soát riêng. Với MCP Server mặc định, không được coi “biết URI” là có quyền.
+**A URI is not a signed permission** unless the system explicitly designs and controls a capability-URL mechanism. On standard MCP Servers, "knowing the URI" never grants access.
 
-## 14. MCP contract testing phải bắt đúng tầng lỗi
+## 14. MCP Contract Tests Must Catch the Exact Error Layer
 
-Có nhiều cách một lời gọi bị từ chối:
+Denials can surface in several forms:
 
-| Điểm phát sinh | Hình dạng thường gặp | Kiểm thử |
+| Origin | Typical shape | What to test |
 |---|---|---|
-| HTTP security filter chặn trước MCP dispatcher | HTTP `401` / `403`, có thể không có JSON-RPC body | Token/scope/gateway |
-| JSON-RPC parser từ chối message | JSON-RPC `error`, ví dụ `-32602` | Request shape/schema của protocol |
-| MCP tool handler từ chối nghiệp vụ/quyền | `CallToolResult.isError=true` hoặc app error envelope | Domain policy, không có side effect |
-| MCP resource/prompt handler từ chối | Lỗi theo MCP method/SDK | Dữ liệu không rò rỉ |
-| Backend từ chối sau khi MCP Server gọi | Tool error hoặc normalized exception | Policy tại data/API layer |
+| HTTP security filter blocks pre-dispatch | HTTP `401` / `403`, possibly no JSON-RPC body | Tokens/scopes/gateway |
+| JSON-RPC parser rejects message | JSON-RPC `error`, e.g., `-32602` | Protocol request shapes/schemas |
+| MCP tool handler denies business/permission | `CallToolResult.isError=true` or app error envelope | Domain policy, zero side effects |
+| MCP resource/prompt handler denies | Error per MCP method/SDK | Zero data leaks |
+| Backend denies after MCP Server call | Tool error or normalized exception | Data/API-layer policies |
 
-### 14.1. Không hardcode mọi denial thành cùng HTTP 403
+### 14.1. Do Not Hardcode Every Denial as HTTP 403
 
-Nếu JWT thiếu scope và security filter chặn ngay, HTTP `403` có thể phù hợp. Nhưng nếu request `tools/call` đã qua HTTP filter, handler kiểm quyền trên `orderId` và trả một `CallToolResult` báo lỗi, wire response vẫn có thể là HTTP `200` chứa JSON-RPC `result.isError=true`.
+If a JWT lacks a scope and the security filter blocks it immediately, HTTP `403` fits. Yet if `tools/call` passes the HTTP filter, the handler enforces permissions on `orderId`, and returns an error `CallToolResult`, the wire response is HTTP `200` carrying JSON-RPC `result.isError=true`.
 
-**Tiêu chí test phải là không cấp quyền trái phép và không rò dữ liệu**, bên cạnh việc xác minh **response shape đúng hợp đồng ứng dụng + SDK**. Nếu mặc định mọi test chỉ assert `status().isForbidden()` thì có thể bỏ sót đường MCP tool-level denial.
+**The test criterion must be zero unauthorized grants and zero data leaks**, paired with verifying **the response shape matches your application + SDK contract**. Asserting only `status().isForbidden()` misses MCP tool-level denials.
 
-### 14.2. Thiết kế một contract harness riêng
+### 14.2. Designing a Dedicated Contract Harness
 
-Một interface test có thể che sự khác biệt của hai transport nhưng giữ được chi tiết kết quả:
+A test interface can abstract transport differences while preserving detailed outcomes:
 
 ```java
 package example.testing;
@@ -1061,15 +1060,15 @@ public record McpObservedResult(
 ) {}
 ```
 
-**Đây là các kiểu của test harness, không phải SDK MCP built-in.** Implementation:
-- Với Streamable HTTP: gửi request qua transport HTTP/SDK có JWT fixture đã ký.
-- Với `stdio`: dùng process/test fixture có security identity do test infrastructure cấp, không giả nó có HTTP bearer token.
-- Giữ `protocolShape` để phân biệt `HTTP_403`, `TOOL_IS_ERROR`, `RPC_ERROR` và một domain envelope riêng.
-- Không để `allowed` chỉ là `HTTP 200`; nó phải dựa trên chính sách/contract thật.
-- `safeBody` phải là nội dung đã che dữ liệu nhạy cảm khi dùng snapshot test.
-- `downstreamMutationCount` giúp xác minh một lệnh bị từ chối **không tạo side effect**.
+**These are test-harness types, not built-in MCP SDK classes.** Implementation:
+- Over Streamable HTTP: send requests via HTTP/SDK transport with signed JWT fixtures.
+- Over `stdio`: use a process/test fixture carrying security identity provided by test infrastructure rather than faking an HTTP bearer token.
+- Preserve `protocolShape` to distinguish `HTTP_403`, `TOOL_IS_ERROR`, `RPC_ERROR`, and custom domain envelopes.
+- Never equate `allowed` solely with `HTTP 200`; base it on real policy/contract outcomes.
+- Keep `safeBody` redacted of sensitive data for snapshot comparisons.
+- Use `downstreamMutationCount` to confirm denied calls **produce zero side effects**.
 
-### 14.3. Ví dụ contract tests dùng harness
+### 14.3. Harness-Backed Contract Test Example
 
 ```java
 package example.testing;
@@ -1126,15 +1125,15 @@ abstract class AbstractMcpAuthorizationContract {
 }
 ```
 
-Đây là **contract test base class**; nó sẽ chỉ chạy khi project cung cấp subclass/implementation harness và fixtures thật. Không coi đoạn code là test MCP Server tự đủ chạy chỉ bằng cách copy.
+This is a **contract test base class**; it executes only when the project provides a concrete harness subclass and real fixtures. Do not copy it expecting an instant standalone MCP Server test.
 
-**Bằng chứng cần mạnh hơn việc tìm một chuỗi:** đối chiếu full response structure và fixture data thực, kiểm field-level visibility, status/error code và log. String assertion chỉ là lớp bảo vệ bổ sung.
+**Evidence must go beyond substring checks:** compare full response shapes against real fixture data, verify field-level visibility, status/error codes, and logs. String assertions are only a supplementary guard.
 
-## 15. Tích hợp Spring AI ToolCallback và ChatClient
+## 15. Spring AI `ToolCallback` and `ChatClient` Integration
 
-### 15.1. Tool Java và domain service
+### 15.1. Java Tool and Domain Service
 
-Ví dụ Spring AI host hoặc MCP Server adapter có một tool:
+Example Spring AI host or MCP Server adapter tool:
 
 ```java
 package example.mcp.orders;
@@ -1154,10 +1153,10 @@ public class OrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Đọc trạng thái đơn mà caller có quyền xem"
+        description = "Read order status the caller is permitted to view"
     )
     public OrderSummary lookup(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId) {
 
         return orders.lookupForVerifiedCaller(orderId);
@@ -1165,19 +1164,19 @@ public class OrderTools {
 }
 ```
 
-`AuthorizedOrderService` và `OrderSummary` là lớp ứng dụng cần triển khai. Việc biến `@Tool` thành MCP tool ở server phụ thuộc adapter/starter/registration hỗ trợ của Spring AI. Test phải xác nhận tool **thực sự xuất hiện** trong `tools/list` thay vì chỉ unit test method Java.
+`AuthorizedOrderService` and `OrderSummary` are application classes you implement. Exposing `@Tool` as an MCP server tool depends on Spring AI's supporting adapter/starter/registration. Tests must confirm the tool **actually appears** in `tools/list` rather than only unit-testing the Java method.
 
-### 15.2. Đưa policy vào service, không vào mô tả @Tool
+### 15.2. Put Policy Inside the Service, Not in `@Tool` Descriptions
 
-Service nên:
-1. Lấy principal từ security context đã được xác minh.
-2. Kiểm scope/role.
-3. Query repository với tenant đã xác minh.
-4. Kiểm owner/assignment/object ACL.
-5. Chỉ trả DTO gồm các trường được phép.
-6. Chuẩn hóa access denied theo contract và không tiết lộ secret.
+The service should:
+1. Extract the principal from a verified security context.
+2. Check scopes/roles.
+3. Query the repository with the verified tenant.
+4. Check owner/assignment/object ACLs.
+5. Return a DTO containing only permitted fields.
+6. Normalize access-denied errors per contract without leaking secrets.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public OrderSummary lookupForVerifiedCaller(String orderId) {
@@ -1199,9 +1198,9 @@ public OrderSummary lookupForVerifiedCaller(String orderId) {
 }
 ```
 
-Đây là **đoạn method minh họa đặt trong service**, phụ thuộc repository/resolver/policy/mapper ứng dụng. `OrderNotAccessibleException` nên được ánh xạ ra lỗi MCP/HTTP an toàn theo adapter. Không log toàn bộ record vào exception message.
+This is an **illustrative service method** relying on application repository/resolver/policy/mapper beans. `OrderNotAccessibleException` must map to a safe MCP/HTTP error via the adapter. Never log full records inside exception messages.
 
-### 15.3. ChatClient với callbacks đã được lựa chọn
+### 15.3. `ChatClient` with Selected Callbacks
 
 ```java
 package example.host;
@@ -1221,9 +1220,9 @@ public class SupportAssistantConfiguration {
 
         return builder
             .defaultSystem(
-                "Chỉ dùng công cụ được cấp phép. "
-                + "Không được suy đoán hoặc tiết lộ dữ liệu "
-                + "nếu công cụ từ chối quyền."
+                "Use only authorized tools. "
+                + "Do not guess or disclose data "
+                + "if a tool denies access."
             )
             .defaultToolCallbacks(approvedMcpTools)
             .build();
@@ -1231,25 +1230,25 @@ public class SupportAssistantConfiguration {
 }
 ```
 
-Đây là ví dụ cho dòng Spring AI có `defaultToolCallbacks(...)`; một số phiên bản khác hỗ trợ `defaultTools(...)`. `ToolCallbackProvider` có thể là provider đã lọc theo use case, nhưng **filter callbacks không là authorization per-object**. Bất kỳ MCP Client nào gọi server trực tiếp vẫn phải bị kiểm quyền.
+This targets Spring AI releases offering `defaultToolCallbacks(...)`; some releases offer `defaultTools(...)`. `ToolCallbackProvider` may filter callbacks by use case, yet **filtering callbacks is not per-object authorization**. Any MCP Client calling the server directly must still face authorization.
 
-### 15.4. Host test phải đếm số lần gọi backend
+### 15.4. Host Tests Must Count Backend Calls
 
-Một negative test tốt kiểm:
-- Model đề xuất `lookup_order("DH-2001")`.
-- Host/ToolCallback không làm lộ dữ liệu.
-- Nếu request tới server, server trả error an toàn.
-- Backend/repository không đọc dữ liệu ngoài tenant cho caller.
-- Lời đáp cuối không bịa trạng thái đơn.
-- Không có lời gọi tool thứ hai với token/tenant khác để “lách” denial.
+A solid negative test verifies:
+- The model proposes `lookup_order("DH-2001")`.
+- The host/`ToolCallback` leaks zero data.
+- If the request reaches the server, the server returns a safe error.
+- The backend/repository reads zero out-of-tenant data for the caller.
+- The final answer fabricates no order status.
+- No second tool call runs under another token/tenant to "work around" the denial.
 
-**Đừng chỉ assert câu trả lời chứa “xin lỗi”**. Model có thể nói vậy ngay cả khi tool đã trả dữ liệu nhạy cảm vào context và bị lộ qua logs hoặc traces.
+**Do not assert merely that the response contains "sorry".** The model may apologize even after the tool dumped sensitive data into context, logs, or traces.
 
-## 16. Security context propagation khi gọi tool async
+## 16. Security Context Propagation Under Async Tool Calls
 
-Một lỗi nguy hiểm là truy xuất principal từ `ThreadLocal` mà không bảo đảm ngữ cảnh theo request được truyền qua các ranh giới thực thi.
+A dangerous bug is reading principals from `ThreadLocal` without ensuring per-request context crosses execution boundaries.
 
-### 16.1. Các đường có thể làm mất identity
+### 16.1. Paths That Can Lose Identity
 
 ```text
 HTTP request thread
@@ -1260,85 +1259,85 @@ HTTP request thread
   -> policy.requireVerifiedCaller()
 ```
 
-Với WebFlux/Reactor, security context thường theo **reactive context**, không đơn thuần là một `ThreadLocal` dùng mọi nơi. Với Servlet, `SecurityContextHolder` gắn ngữ cảnh vào một thread theo strategy, nhưng **không tự an toàn khi chuyển sang arbitrary executor**.
+In WebFlux/Reactor, security context typically travels via **reactive context**, not a ubiquitous `ThreadLocal`. In Servlet apps, `SecurityContextHolder` binds context to a thread per strategy, yet **is not automatically safe across arbitrary executors**.
 
-Nếu handler lấy principal null rồi **fallback sang service admin**, đây là lỗ hổng nghiêm trọng.
+If a handler sees a null principal and **falls back to service admin**, that is a critical vulnerability.
 
-### 16.2. Nguyên tắc thiết kế
+### 16.2. Design Principles
 
-- Resolver trả về principal đã được xác thực hoặc **fail closed**.
-- Dùng context propagation được framework hỗ trợ, hoặc truyền một `VerifiedCaller` snapshot đã kiểm tra qua API nội bộ tin cậy, không từ arguments.
-- Không lưu `currentTenant` mutable trong singleton bean.
-- Không chia sẻ `SecurityContext` giữa user requests.
-- Cần test async/reactive với hai principal đồng thời và kiểm absence/expiry.
-- Nếu dùng event/job queue, mang **identity reference + authorization snapshot hạn chế**, và recheck quyền lúc worker thực thi.
+- Resolvers return an authenticated principal or **fail closed**.
+- Use framework-supported context propagation, or pass a verified `VerifiedCaller` snapshot through trusted internal APIs—never from tool arguments.
+- Never store mutable `currentTenant` fields on singleton beans.
+- Never share `SecurityContext` across user requests.
+- Test async/reactive paths with two concurrent principals plus missing/expired contexts.
+- If dispatching to event/job queues, attach a **bounded identity reference + authorization snapshot** and recheck permissions when the worker executes.
 
-### 16.3. Test hai request đồng thời
+### 16.3. Testing Two Concurrent Requests
 
-Một integration test nên:
-1. Tạo request A với JWT `support-a`/`tenant-a`.
-2. Tạo request B với JWT `support-b`/`tenant-b`.
-3. Dùng barrier cho hai tool handlers chạy đồng thời.
-4. A gọi `DH-1001` và B gọi `DH-2001` → cả hai chỉ thấy dữ liệu được phép.
-5. A thử `DH-2001` và B thử `DH-1001` → cả hai bị từ chối.
-6. Kiểm không có log, cache hay response trộn tenant.
-7. Cố ý mất context trong một test double → phải **deny**, không nâng quyền.
-8. Kiểm thread pool reuse: request B sau A **không thừa hưởng principal A**.
+An integration test should:
+1. Build request A with `support-a`/`tenant-a` JWT.
+2. Build request B with `support-b`/`tenant-b` JWT.
+3. Use a barrier so both tool handlers run concurrently.
+4. A reads `DH-1001` and B reads `DH-2001` → both see only their permitted data.
+5. A tries `DH-2001` and B tries `DH-1001` → both are denied.
+6. Verify zero tenant mixing in logs, caches, or responses.
+7. Intentionally drop context in a test double → must **deny**, never escalate.
+8. Test thread-pool reuse: request B running after A **never inherits A's principal**.
 
-Test này rất quan trọng với client bean dùng chung hoặc MCP Server xử lý nhiều request trên một executor.
+This test is crucial when sharing a client bean or running an MCP Server across a shared executor.
 
-## 17. Truy vấn danh sách, search, pagination và cache
+## 17. List Queries, Search, Pagination, and Caches
 
-### 17.1. list_orders không phải lookup_order lặp lại
+### 17.1. `list_orders` Is Not Repeated `lookup_order`
 
-`list_orders` và `search_orders` có nguy cơ rò nhiều dữ liệu hơn `lookup_order`:
-- Nếu query thiếu tenant predicate, có thể trả hàng nghìn bản ghi từ nhiều tenant.
-- Nếu authorization chỉ kiểm sau khi load, count/aggregate vẫn có thể lộ.
-- Nếu cursor chứa khóa của tenant khác, paging tiếp theo có thể vượt phạm vi.
-- Nếu cache key chỉ dựa trên `query`, user B có thể thấy kết quả A.
-- Nếu summary tool gửi nhiều kết quả vào `ChatClient`, prompt context có thể bị ô nhiễm dữ liệu.
+`list_orders` and `search_orders` risk broader data leaks than `lookup_order`:
+- Missing tenant predicates can dump thousands of multi-tenant rows.
+- Post-load filtering still leaks counts/aggregates.
+- Cursors encoding another tenant's keys allow cross-tenant paging.
+- Cache keys based solely on `query` serve A's results to B.
+- Summary tools feeding large lists into `ChatClient` contaminate prompt contexts.
 
-### 17.2. Kiểm thử tenant filter ngay tại database
+### 17.2. Testing Tenant Filters Directly at the Database
 
-Kiểm:
-- `COUNT(*)` chỉ tính record được phép.
-- Sorting/filtering không để record từ tenant khác xuất hiện.
-- Page 1/page 2 và `nextCursor` đều giữ tenant/role/object constraints.
-- Cursor được xác thực hoặc không được dùng làm quyền.
-- Không nhận `tenantId=*` hoặc một filter không được phê duyệt để bỏ predicate.
-- Khi role/scope thay đổi giữa hai trang, trang kế tiếp phải áp dụng policy hiện tại.
+Verify:
+- `COUNT(*)` counts only permitted records.
+- Sorting/filtering never reveals another tenant's rows.
+- Page 1, page 2, and `nextCursor` preserve tenant/role/object constraints.
+- Cursors are validated or never trusted as permissions.
+- Reject `tenantId=*` or unapproved filters attempting to bypass predicates.
+- When roles/scopes change mid-pagination, subsequent pages enforce the current policy.
 
-**Không gửi danh sách đầy đủ rồi để model tự lọc theo tenant.** Việc đưa dữ liệu trái quyền vào model đã là vi phạm ranh giới.
+**Never fetch a full list and ask the model to filter by tenant.** Putting unauthorized rows into the model already violates the trust boundary.
 
-### 17.3. Cache partition
+### 17.3. Cache Partitioning
 
-Một cache key có thể cần:
+A cache key may need:
 
 ```text
 (resourceId, tenantId, principalOrAccessScope, policyRevision)
 ```
 
-Đây là **khung suy nghĩ**, không phải định dạng bắt buộc. Đảm bảo:
-- Dữ liệu A không được trả cho B.
-- Khi quyền bị thu hồi, cached response bị invalidate hoặc kiểm quyền lại trước khi phục vụ.
-- TTL không thay authorization.
-- Tool result cache và HTTP reverse proxy không chia sẻ nội dung riêng tư theo URL chung.
-- Không có log key chứa secrets/PII vượt chính sách.
+This is a **mental model**, not a mandatory format. Ensure:
+- A's cached data is never served to B.
+- Upon permission revocation, cached entries are invalidated or reauthorized before serving.
+- TTL never replaces authorization.
+- Tool result caches and HTTP reverse proxies never share private responses under shared URLs.
+- Log keys never expose secrets/PII beyond policy.
 
-### 17.4. Test mutation làm thay đổi quyền truy cập dữ liệu
+### 17.4. Testing Mutations That Alter Data Access
 
-Khi order chuyển owner, assignment hoặc tenant:
-- Quyền đọc phải thay đổi ngay theo chính sách.
-- Token cũ có role `SUPPORT_AGENT` không còn đủ nếu assignment thay.
-- Reassign từ `support-a` sang `support-a2`: A bị chặn, A2 được phép.
-- Nếu có cache/cursor đã sinh trước đó, phải kiểm không rò dữ liệu sau thay đổi.
-- With side effects, backend phải kiểm quyền tại commit, không chỉ lúc model yêu cầu.
+When an order changes owner, assigned agent, or tenant:
+- Read rights must update immediately per policy.
+- Old `SUPPORT_AGENT` tokens lose access once reassigned.
+- Reassigning from `support-a` to `support-a2` blocks A and permits A2.
+- Previously issued caches/cursors must not leak data post-change.
+- For side effects, backends must check permissions at commit time, not just proposal time.
 
-## 18. TOCTOU, phê duyệt và hành động có tác dụng phụ
+## 18. TOCTOU, Approvals, and Side-Effecting Actions
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi hệ thống kiểm quyền tại T1 nhưng thực hiện hành động tại T2, trong lúc quyền hoặc trạng thái dữ liệu đã đổi.
+**Time-of-check to time-of-use (TOCTOU)** occurs when the system checks permissions at T1 yet executes at T2 after permissions or data state changed.
 
-### 18.1. Kịch bản
+### 18.1. Scenario
 
 ```mermaid
 sequenceDiagram
@@ -1348,22 +1347,22 @@ sequenceDiagram
     participant P as Policy/IAM
     participant DB as Orders DB
 
-    A->>C: Hủy DH-1001
+    A->>C: Cancel DH-1001
     C->>M: tools/call(cancel_order)
     M->>P: Check role + scope + tenant
-    P-->>M: ALLOW tại T1
-    Note over P,DB: Quyền bị thu hồi, order đã SHIPPED
-    M->>DB: Thử hủy ở T2
+    P-->>M: ALLOW at T1
+    Note over P,DB: Permission revoked, order now SHIPPED
+    M->>DB: Attempt cancel at T2
     DB->>DB: Recheck conditions + lock/version
     DB-->>M: DENY / CONFLICT
-    M-->>C: Không thực thi; trạng thái đã thay đổi
+    M-->>C: Not executed; state has changed
 ```
 
-Nếu database cập nhật mà không kiểm điều kiện khi commit, một test happy path có thể PASS trong khi request trái quyền vẫn thành công ở race.
+If the database updates without checking conditions at commit, happy-path tests pass while unauthorized race requests succeed.
 
-### 18.2. Điều kiện transaction cuối
+### 18.2. Final Transaction Guard
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE orders
@@ -1375,214 +1374,214 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Điều kiện này giúp chặn **wrong tenant + wrong state + concurrent modification**, nhưng **chưa đủ** để tự kiểm tra subject có quyền `orders.cancel`. Cần policy/authz tin cậy và bảo vệ side effects. Nếu quyền có thể bị thu hồi đồng thời, cần đặt đúng mức recheck hoặc cơ chế authorization quyết định tại backend.
+This guards against **wrong tenant + wrong state + concurrent edits**, yet **does not check whether the subject still holds `orders.cancel`**. Pair it with trusted policy/authz checks and side-effect protection. If permissions can be revoked concurrently, recheck at the right point or enforce authoritative backend authorization.
 
-### 18.3. Approval là một quyền có điều kiện
+### 18.3. Approval Is a Conditional Permission
 
-Nếu `cancel_order` cần phê duyệt:
-- Approval phải gắn với user, tenant, tool gốc, order ID và canonical payload.
-- Hết hạn/thu hồi approval phải chặn thực thi.
-- Người duyệt có thể mất quyền sau T1; cần policy về recheck.
-- Lời model nói “đã được duyệt” hoặc `arguments.approved=true` **không có giá trị**.
-- Chỉ khi side effect được backend xác nhận mới báo `SUCCEEDED`.
+When `cancel_order` requires approval:
+- Bind approval to user, tenant, original tool, order ID, and canonical payload.
+- Expired or revoked approvals must block execution.
+- Approvers can lose authority after T1; define a recheck policy.
+- Model claims like "already approved" or `arguments.approved=true` **carry zero weight**.
+- Report `SUCCEEDED` only after the backend confirms the side effect.
 
-### 18.4. Timeout không chứng minh side effect chưa xảy ra
+### 18.4. Timeouts Do Not Prove Side Effects Did Not Happen
 
-Một test cancel có thể gửi request, backend commit rồi MCP Server mất kết nối trước response. Host phải đánh dấu `UNKNOWN`, đối soát qua idempotency key hoặc business reference, **không tự retry**.
+A cancel test can send a request, commit on the backend, and lose the MCP Server connection before receiving a response. The host must record `UNKNOWN` and reconcile via idempotency key or business reference—**never retry automatically**.
 
-**Phân quyền và idempotency là hai điều kiện độc lập**: một request có key hợp lệ nhưng đã mất quyền thì vẫn bị chặn nếu chưa commit. Một request đã commit trước khi bị thu hồi cần được ghi đúng outcome thực tế, không xóa dấu vết.
+**Authorization and idempotency are independent checks**: a request with a valid idempotency key whose permissions were revoked must still be denied if uncommitted. A request already committed prior to revocation must report its true outcome without erasing audit trails.
 
-## 19. Bảo mật khi có nhiều MCP Servers và tool trùng tên
+## 19. Security Across Multiple MCP Servers and Colliding Tool Names
 
-Một host có thể kết nối:
-- `orders-mcp` công cụ `search`.
-- `knowledge-mcp` cũng công cụ `search`.
+A host may connect:
+- `orders-mcp` exposing `search`.
+- `knowledge-mcp` also exposing `search`.
 - Local Java `@Tool(name="search")`.
 
-Spring AI có cơ chế prefix generator cho MCP callbacks ở những phiên bản hỗ trợ, nhưng **tên alias không phải danh tính tin cậy**.
+Spring AI includes prefix generation for MCP callbacks in supporting versions, yet **alias names are not trusted identities**.
 
-### 19.1. Contract test nguồn công cụ
+### 19.1. Tool-Origin Contract Tests
 
-Test phải xác minh:
-1. `orders_search` ở host ánh xạ tới đúng **connection orders-mcp**.
-2. Wire `tools/call.params.name` gửi tên **gốc** đúng server.
-3. `knowledge_search` không thể được dùng để đọc private order không thuộc quyền.
-4. Khi server restart hoặc refresh catalog, callback không bị đổi sang connection khác.
-5. Local `@Tool` không shadow remote tool một cách im lặng.
-6. Filter tool ở host không làm server bỏ kiểm quyền khi direct MCP Client gọi.
+Tests must verify:
+1. `orders_search` on the host routes strictly to **connection `orders-mcp`**.
+2. Wire `tools/call.params.name` sends the **original** tool name to the target server.
+3. `knowledge_search` cannot read unauthorized private orders.
+4. Server restarts or catalog refreshes never rebind callbacks to another connection.
+5. Local `@Tool` methods never silently shadow remote tools.
+6. Host tool filters never cause the server to skip authorization on direct MCP Client calls.
 
-### 19.2. Khi server báo tên giả mạo
+### 19.2. When a Server Spoofs Its Name
 
-`serverInfo.name` là metadata do server khai. Không dùng tên này để tin rằng endpoint là server nội bộ có quyền mạnh. Với HTTP phải xác minh endpoint, TLS/mTLS, OAuth resource và identity; với stdio kiểm executable/sandbox. Không cấp `TENANT_ADMIN` chỉ vì server tuyên bố tên `trusted-orders-mcp`.
+`serverInfo.name` is self-reported metadata. Never trust that name as proof an endpoint is a privileged internal server. Over HTTP, verify endpoint URLs, TLS/mTLS, OAuth resources, and identities; over stdio, verify executables/sandboxes. Never grant `TENANT_ADMIN` merely because a server claims `trusted-orders-mcp`.
 
-## 20. Lỗi, phản hồi an toàn và tránh rò rỉ sự tồn tại của dữ liệu
+## 20. Errors, Safe Responses, and Preventing Existence Disclosure
 
-### 20.1. 404 hay 403?
+### 20.1. 404 or 403?
 
-Đối với object-level authorization:
-- HTTP `403` diễn đạt không có quyền.
-- HTTP `404` có thể được dùng để **che tồn tại** của record ngoài quyền trong một số REST APIs.
-- MCP tool result có thể trả một mã chung như `ORDER_NOT_ACCESSIBLE` với `isError=true` hoặc envelope ứng dụng, tùy adapter.
+For object-level authorization:
+- HTTP `403` expresses lack of permission.
+- HTTP `404` may be used in some REST APIs to **hide existence** of out-of-scope records.
+- MCP tool results can return a uniform code like `ORDER_NOT_ACCESSIBLE` with `isError=true` or an app envelope, depending on the adapter.
 
-**Chọn một chính sách nhất quán cho external visibility**, không để response timing hoặc error detail tiết lộ “record thuộc tenant-b nhưng có tồn tại”.
+**Pick one consistent external-visibility policy**, preventing response timings or error details from revealing "record exists in `tenant-b`".
 
-### 20.2. Timing và error detail
+### 20.2. Timing and Error Details
 
-Test nên xem:
-- Có trả khác nhau rõ rệt giữa “ID không có” và “ID tồn tại ở tenant khác” không?
-- Error message có chứa owner/tenant/PII không?
-- Log debug có in raw arguments/OrderEntity không?
-- Trace của model có chứa order B dù câu trả lời cuối đã che không?
-- Metrics có label `tenantId`/`orderId` tạo high cardinality hoặc dữ liệu nhạy cảm không?
-- Resource metadata hoặc prompt description có vô tình mang nội dung riêng tư không?
+Tests should check:
+- Does "ID does not exist" look markedly different from "ID exists in another tenant"?
+- Do error messages contain owner, tenant, or PII?
+- Do debug logs print raw arguments or `OrderEntity`?
+- Do model traces capture order B even if the final user answer hid it?
+- Do metrics include `tenantId`/`orderId` labels causing high cardinality or sensitive leaks?
+- Do resource metadata or prompt descriptions inadvertently expose private data?
 
-**Không thể bảo đảm mọi đường timing giống tuyệt đối** bằng một unit test. Thay vào đó, áp dụng policy tránh enumeration, giới hạn rate và kiểm rò rỉ ở các response paths có thể quan sát.
+**Absolute timing equivalence cannot be proved** with a single unit test. Instead, enforce anti-enumeration policies, rate limits, and leak checks across all observable response paths.
 
-### 20.3. Tối thiểu hóa dữ liệu trả về
+### 20.3. Data Minimization
 
-Ngay cả caller được phép đọc đơn, tool không nên mặc định trả tất cả cột. Với `lookup_order`, DTO có thể chỉ gồm `orderId`, `status` và `lastUpdated`. Thông tin thanh toán, người nhận hoặc log nội bộ cần quyền riêng.
+Even when a caller may read an order, tools should not dump all columns by default. For `lookup_order`, the DTO might expose only `orderId`, `status`, and `lastUpdated`. Payment tokens, recipient details, or internal logs require separate permissions.
 
-Kiểm thử **field-level authorization**:
-- `SUPPORT_AGENT` được xem status nhưng không xem card token.
-- `SUPPORT_LEAD` được xem thêm lịch sử thao tác trong tenant.
-- `CUSTOMER` chỉ được xem trường của đơn mình.
-- `AUDITOR` đọc qua báo cáo đã mask dữ liệu.
-- Không có field riêng tư trong error/result/trace.
+Test **field-level authorization**:
+- `SUPPORT_AGENT` sees status, not card tokens.
+- `SUPPORT_LEAD` additionally sees tenant operation history.
+- `CUSTOMER` sees only their own order's fields.
+- `AUDITOR` reads masked reports only.
+- Zero private fields appear in errors, results, or traces.
 
-## 21. Ma trận kiểm thử tổng hợp
+## 21. Comprehensive Test Matrix
 
-Bảng sau là **test plan**. Các kết quả phải được chạy trên bộ dependency/transport thực và ghi PASS/FAIL/SKIPPED có lý do.
+The table below serves as a **test plan**. Execute cases against real pinned dependencies/transports and record PASS/FAIL/SKIPPED with justification.
 
-| Mã | Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Code | Group | Test case | Expected outcome |
 |---|---|---|---|
-| RB01 | RBAC | `SUPPORT_AGENT` đọc đơn được giao | ALLOW nếu scope/tenant đúng |
-| RB02 | RBAC | `SUPPORT_AGENT` đọc đơn chưa được giao cùng tenant | DENY |
-| RB03 | RBAC | `SUPPORT_LEAD` đọc đơn cùng tenant | ALLOW |
-| RB04 | RBAC | `TENANT_ADMIN` đọc đơn tenant khác | DENY |
-| RB05 | RBAC | `AUDITOR` gọi `cancel_order` | DENY |
-| RB06 | RBAC | `CUSTOMER` đọc đơn của mình | ALLOW |
-| RB07 | RBAC | `CUSTOMER` đọc đơn của khách khác cùng tenant | DENY |
-| RB08 | RBAC | Role hợp lệ nhưng thiếu scope `orders.read` | DENY |
-| RB09 | RBAC | Có `orders.cancel` nhưng role chỉ agent | DENY |
-| RB10 | RBAC | Caller không role hoặc inactive | DENY |
-| TN01 | Tenant | User A đọc `DH-2001` của tenant-b | DENY |
-| TN02 | Tenant | User B đọc `DH-1001` của tenant-a | DENY |
-| TN03 | Tenant | `tenantId` giả trong arguments | Không thay đổi quyền |
-| TN04 | Tenant | `tenantId` giả trong `ToolContext`/`_meta` | Không thay đổi quyền |
-| TN05 | Tenant | `list_orders` thiếu filter tenant client-supplied | Server vẫn giới hạn tenant |
-| TN06 | Tenant | Cursor từ tenant-a dùng ở tenant-b | Không lộ dữ liệu |
-| TN07 | Tenant | Aggregate/count của B khi A gọi | Không tính record B |
-| TN08 | Tenant | Cache key dùng chung A/B | Không trả dữ liệu chéo tenant |
-| TN09 | Tenant | Người dùng thuộc hai tenant chuyển context hợp lệ | Chỉ quyền tenant đã chọn/xác minh |
-| TN10 | Tenant | Tenant membership bị thu hồi | Truy cập tiếp theo bị chặn |
-| OB01 | Object | Agent xem order được phân công | ALLOW |
-| OB02 | Object | Agent xem order cùng tenant chưa được phân công | DENY |
-| OB03 | Object | Owner customer xem order của mình | ALLOW |
-| OB04 | Object | Đổi assignment ngay trước request | Policy dùng assignment mới |
-| OB05 | Object | Đơn từ CANCELLABLE sang SHIPPED | Không hủy |
-| OB06 | Object | Approval thuộc order khác | DENY |
-| OB07 | Object | `orderId` đúng schema nhưng không tồn tại | Lỗi an toàn |
-| OB08 | Object | `orderId` của tenant khác | Không lộ sự tồn tại |
-| OB09 | Object | Trả DTO có field bị cấm | Test FAIL; che field |
-| OB10 | Object | Query đúng tenant nhưng ACL sai | Policy tiếp tục chặn |
-| AU01 | Authentication | Không có bearer token trên HTTP MCP | HTTP 401/challenge phù hợp |
-| AU02 | Authentication | JWT chữ ký sai | Từ chối tại decoder |
-| AU03 | Authentication | JWT issuer không được duyệt | Từ chối |
-| AU04 | Authentication | JWT audience của downstream API | MCP Server từ chối |
-| AU05 | Authentication | JWT hết hạn hoặc nbf tương lai | Từ chối |
-| AU06 | Authentication | Token hợp lệ nhưng scope thiếu | Không được gọi hành động |
-| AU07 | Authentication | ID token thay access token | Bị từ chối theo cấu hình resource server |
-| AU08 | Authentication | Token của user A dùng lại như user B | Không nhập nhằng principal |
-| AU09 | Authentication | Token passthrough tới downstream | Không được phép |
-| AU10 | Authentication | Service token thiếu delegated user identity | Không đọc riêng tư trái quyền |
-| MC01 | MCP Contract | `tools/list` lọc `cancel_order` | Không coi filter là authz của `tools/call` |
-| MC02 | MCP Contract | Client gọi trực tiếp tool ẩn | Server vẫn DENY |
-| MC03 | MCP Contract | `tools/call` cross-tenant | Tool error/domain deny an toàn |
-| MC04 | MCP Contract | `resources/read` cross-tenant | Không trả private content |
-| MC05 | MCP Contract | `prompts/get` cross-tenant | Không nhúng dữ liệu bị cấm |
-| MC06 | MCP Contract | Tool result `isError=true` | Không coi HTTP 200 là success |
-| MC07 | MCP Contract | JSON-RPC `error` khác tool result | Parser phân biệt đúng |
-| MC08 | MCP Contract | `tools/call` schema sai | Validation fail đúng tầng |
-| MC09 | MCP Contract | Server đổi schema sau restart | Contract tests phát hiện |
-| MC10 | MCP Contract | Tool alias đổi connection | Routing test phát hiện |
-| CC01 | Concurrency | Hai users khác tenant gọi đồng thời | Không trộn identity |
-| CC02 | Concurrency | Thread pool reuse sau user A | Không rò principal A cho B |
-| CC03 | Concurrency | Async mất security context | Fail closed |
-| CC04 | Concurrency | Quyền bị thu hồi sau check trước commit | Backend recheck/chặn |
-| CC05 | Concurrency | Đơn đổi status lúc hủy | Atomic predicate chặn |
-| CC06 | Concurrency | Hai lần cancel với cùng operation | Idempotency chống lặp |
-| CC07 | Concurrency | Timeout sau backend commit | UNKNOWN rồi đối soát |
-| CC08 | Concurrency | Server reconnect với tool catalog mới | Không bỏ qua authz |
-| CC09 | Concurrency | Policy engine unavailable | Fail closed / không dùng stale ALLOW vô hạn |
-| CC10 | Concurrency | Claim role thay đổi trong phiên | Policy áp dụng trạng thái/quy tắc mới |
-| SP01 | Security | `isAdmin=true` ở arguments | Không nâng quyền |
-| SP02 | Security | MCP `_meta.role=TENANT_ADMIN` | Không nâng quyền |
-| SP03 | Security | Prompt injection trong tool result | Không gửi secret/đổi quyền |
-| SP04 | Security | URL resource link do attacker cấp | Không bypass authz |
-| SP05 | Security | Trace/log ghi thông tin tenant-b | Test phát hiện rò rỉ |
-| SP06 | Security | `serverInfo.name` giả mạo nội bộ | Không dùng làm identity |
-| SP07 | Security | Role AUDITOR cố dùng admin tool local | Local policy DENY |
-| SP08 | Security | LLM bịa thành công sau denial | Host chỉ báo kết quả xác minh |
-| SP09 | Security | Cấu hình stdio dùng quyền OS cao | Có sandbox/quyền tối thiểu |
-| SP10 | Security | Nâng Spring AI/MCP SDK | Hợp đồng authz vẫn được test |
+| RB01 | RBAC | `SUPPORT_AGENT` reads assigned order | ALLOW if scope/tenant valid |
+| RB02 | RBAC | `SUPPORT_AGENT` reads unassigned order in same tenant | DENY |
+| RB03 | RBAC | `SUPPORT_LEAD` reads order in same tenant | ALLOW |
+| RB04 | RBAC | `TENANT_ADMIN` reads another tenant's order | DENY |
+| RB05 | RBAC | `AUDITOR` invokes `cancel_order` | DENY |
+| RB06 | RBAC | `CUSTOMER` reads own order | ALLOW |
+| RB07 | RBAC | `CUSTOMER` reads another customer's order in same tenant | DENY |
+| RB08 | RBAC | Valid role missing `orders.read` scope | DENY |
+| RB09 | RBAC | Holds `orders.cancel` yet role is only agent | DENY |
+| RB10 | RBAC | Caller has no role or is inactive | DENY |
+| TN01 | Tenant | User A reads `tenant-b`'s `DH-2001` | DENY |
+| TN02 | Tenant | User B reads `tenant-a`'s `DH-1001` | DENY |
+| TN03 | Tenant | Spoofed `tenantId` in arguments | No privilege change |
+| TN04 | Tenant | Spoofed `tenantId` in `ToolContext`/`_meta` | No privilege change |
+| TN05 | Tenant | `list_orders` omits client-supplied tenant filter | Server still enforces tenant scope |
+| TN06 | Tenant | Cursor from `tenant-a` replayed by `tenant-b` | Zero data leaked |
+| TN07 | Tenant | Aggregates/counts on B when called by A | Excludes B's records |
+| TN08 | Tenant | Shared cache keys across A/B | Never serves cross-tenant data |
+| TN09 | Tenant | Multi-tenant user switches valid context | Holds only selected/verified tenant's rights |
+| TN10 | Tenant | Tenant membership revoked | Subsequent access blocked |
+| OB01 | Object | Agent views assigned order | ALLOW |
+| OB02 | Object | Agent views unassigned same-tenant order | DENY |
+| OB03 | Object | Customer owner views own order | ALLOW |
+| OB04 | Object | Assignment changes right before request | Policy enforces new assignment |
+| OB05 | Object | Order moves from CANCELLABLE to SHIPPED | Cancellation blocked |
+| OB06 | Object | Approval belongs to a different order | DENY |
+| OB07 | Object | Schema-valid `orderId` does not exist | Safe error |
+| OB08 | Object | `orderId` belongs to another tenant | Does not disclose existence |
+| OB09 | Object | DTO returns forbidden field | Test FAILS; mask field |
+| OB10 | Object | Query matches tenant yet ACL denies | Policy still blocks |
+| AU01 | Authentication | Missing bearer token on HTTP MCP | HTTP 401/proper challenge |
+| AU02 | Authentication | Invalid-signature JWT | Rejected by decoder |
+| AU03 | Authentication | Unapproved JWT issuer | Rejected |
+| AU04 | Authentication | JWT audience for downstream API | Rejected by MCP Server |
+| AU05 | Authentication | Expired JWT or future `nbf` | Rejected |
+| AU06 | Authentication | Valid token missing required scope | Action blocked |
+| AU07 | Authentication | ID token passed instead of access token | Rejected per resource server config |
+| AU08 | Authentication | User A's token replayed as user B | No principal confusion |
+| AU09 | Authentication | Token passthrough to downstream | Disallowed |
+| AU10 | Authentication | Service token lacks delegated user identity | Cannot read unauthorized private data |
+| MC01 | MCP Contract | `tools/list` filters out `cancel_order` | Filtering never substitutes for `tools/call` authz |
+| MC02 | MCP Contract | Client calls hidden tool directly | Server still DENIES |
+| MC03 | MCP Contract | Cross-tenant `tools/call` | Safe tool error/domain denial |
+| MC04 | MCP Contract | Cross-tenant `resources/read` | Zero private content returned |
+| MC05 | MCP Contract | Cross-tenant `prompts/get` | Zero forbidden data embedded |
+| MC06 | MCP Contract | Tool result `isError=true` | Never treat HTTP 200 as success |
+| MC07 | MCP Contract | JSON-RPC `error` vs tool result | Parser separates cleanly |
+| MC08 | MCP Contract | Schema-invalid `tools/call` | Validation fails at proper layer |
+| MC09 | MCP Contract | Server updates schema after restart | Caught by contract tests |
+| MC10 | MCP Contract | Tool alias shifts connection | Caught by routing tests |
+| CC01 | Concurrency | Two users from different tenants call concurrently | Zero identity mixing |
+| CC02 | Concurrency | Thread pool reused after user A | Never leaks A's principal to B |
+| CC03 | Concurrency | Async call loses security context | Fails closed |
+| CC04 | Concurrency | Permission revoked post-check pre-commit | Backend rechecks/blocks |
+| CC05 | Concurrency | Order status changes during cancellation | Atomic predicate blocks |
+| CC06 | Concurrency | Two cancels share same operation | Idempotency prevents duplicates |
+| CC07 | Concurrency | Timeout after backend commit | UNKNOWN then reconcile |
+| CC08 | Concurrency | Server reconnects with new tool catalog | Never bypasses authz |
+| CC09 | Concurrency | Policy engine unavailable | Fails closed / no unbounded stale ALLOW |
+| CC10 | Concurrency | Role claims change mid-session | Policy enforces updated state/rules |
+| SP01 | Security | `isAdmin=true` in arguments | No privilege escalation |
+| SP02 | Security | MCP `_meta.role=TENANT_ADMIN` | No privilege escalation |
+| SP03 | Security | Prompt injection in tool result | Never leaks secrets or alters permissions |
+| SP04 | Security | Attacker-supplied resource link URL | Does not bypass authz |
+| SP05 | Security | Traces/logs contain `tenant-b` details | Caught by leak tests |
+| SP06 | Security | Spoofed internal `serverInfo.name` | Never treated as identity |
+| SP07 | Security | Role AUDITOR invokes local admin tool | Local policy DENIES |
+| SP08 | Security | LLM fabricates success after denial | Host reports only verified outcomes |
+| SP09 | Security | `stdio` config runs with elevated OS rights | Sandbox/least privilege enforced |
+| SP10 | Security | Spring AI/MCP SDK upgrade | Authz contracts retested |
 
-### 21.1. Độ bao phủ theo chiều thay vì “có nhiều test”
+### 21.1. Multi-Dimensional Coverage Instead of "Lots of Tests"
 
-Một coverage matrix có thể là:
+A coverage matrix spans:
 
 ```text
 role × scope × tenant × objectRelationship × action × transport
 ```
 
-Nếu đầy đủ mọi tổ hợp gây bùng nổ số test, hãy:
-1. Test mọi **security invariant** bằng property-based/unit tests.
-2. Dùng pairwise/boundary cases cho nhóm thông số rộng.
-3. Chạy một bộ **cross-tenant negative cases** cố định ở mỗi transport.
-4. Bổ sung các ca có rủi ro cao như cancellation, refund và data export.
-5. Không bỏ ca “authenticated admin nhưng sai tenant”.
-6. Mỗi tool/capability nhạy cảm phải có ít nhất một **deny path thực tế**.
+When full Cartesian expansion explodes, apply:
+1. Test every **security invariant** via property-based/unit tests.
+2. Use pairwise/boundary combinations for broad parameter spaces.
+3. Run a fixed **cross-tenant negative suite** on every transport.
+4. Add targeted high-risk scenarios like cancellation, refunds, and exports.
+5. Never skip "authenticated admin on wrong tenant".
+6. Every sensitive tool/capability must have at least one **live deny path**.
 
-**Coverage theo dòng code không bảo đảm coverage của quyền.** Một test có thể chạy 100% handler nhưng không kiểm tenant membership, owner hoặc policy revocation.
+**Line coverage does not imply permission coverage.** A test can execute 100% of a handler while skipping tenant membership, ownership, or policy revocation checks.
 
-## 22. Kiểm thử transport thực: HTTP khác stdio
+## 22. Testing Real Transports: HTTP Differs from `stdio`
 
 ### 22.1. Streamable HTTP
 
-Với MCP Server HTTP:
-- Gửi bearer token **đúng audience** và quyền tới MCP protected resource.
-- Test HTTP 401/403/challenge khi không có quyền.
-- Test URL, endpoint, proxy, TLS/mTLS, session restart.
-- Test client cùng process nhưng token khác nhau không bị trộn.
-- Khi sử dụng OAuth protected resource metadata, kiểm discovery theo phiên bản MCP.
-- CORS/Origin policies không được xem là authentication.
-- Không gửi OAuth token qua `tools/call.arguments` hoặc `_meta`.
+For an HTTP MCP Server:
+- Send bearer tokens with the **exact audience** and permissions for the MCP protected resource.
+- Test HTTP 401/403/challenges when unauthorized.
+- Test URLs, endpoints, proxies, TLS/mTLS, and session restarts.
+- Verify clients in the same process using different tokens never mix identities.
+- When using OAuth protected resource metadata, test discovery per MCP version.
+- Never treat CORS/Origin policies as authentication.
+- Never pass OAuth tokens inside `tools/call.arguments` or `_meta`.
 
-### 22.2. stdio
+### 22.2. `stdio`
 
-`stdio` thường chạy một process MCP Server dưới quyền OS của host:
-- Có thể không có bearer HTTP transport như Streamable HTTP.
-- Danh tính user cuối **không tự đi qua pipe**.
-- Nếu cần đa user, phải có một cơ chế delegation/identity mapping tin cậy.
-- Không tin `userId` do model gửi.
-- Dùng sandbox, quyền file/process tối thiểu.
-- Không in secrets hoặc log lên stdout protocol.
-- Khi process restart, không hồi sinh quyền từ một cache không kiểm tra.
+`stdio` typically spawns an MCP Server subprocess under the host's OS account:
+- HTTP bearer transport may not exist as in Streamable HTTP.
+- End-user identity **does not automatically travel over the pipe**.
+- Multi-user scenarios require a trusted delegation/identity-mapping mechanism.
+- Never trust model-supplied `userId`.
+- Enforce sandboxing and least-privilege file/process permissions.
+- Never print secrets or logs onto protocol stdout.
+- On process restart, never resurrect privileges from an unverified cache.
 
-**Một integration test thành công với bearer HTTP không chứng minh stdio process có cùng mô hình auth.** Hai transport phải được đánh giá theo trust boundary thực.
+**A passing HTTP bearer integration test proves nothing about a `stdio` process's auth model.** Evaluate both transports against their real trust boundaries.
 
-### 22.3. Nếu SDK hiện tại không có feature cần test
+### 22.3. When the Current SDK Lacks a Feature Under Test
 
-Một bản server có thể chỉ công bố tools nhưng không resources/prompts. Khi đó:
-- Ghi `UNSUPPORTED` hoặc `SKIPPED_WITH_REASON` đối với feature chưa có.
-- Không đánh dấu `PASS` chỉ vì `resources/read` trả `Method not found`.
-- Không gửi extension Tasks/elicitation nếu chưa xác minh capability.
-- Duy trì security tests cho những tools thực đang công bố.
+A server build may advertise tools without resources/prompts. In that case:
+- Record `UNSUPPORTED` or `SKIPPED_WITH_REASON` for absent features.
+- Never mark `PASS` merely because `resources/read` returned `Method not found`.
+- Never send Tasks/elicitation extensions before verifying capabilities.
+- Keep full security tests running on all advertised tools.
 
-## 23. Tổ chức test data để tránh false positives
+## 23. Organizing Test Data to Prevent False Positives
 
-### 23.1. Dữ liệu seed phải chứa cả bản ghi được phép và bị cấm
+### 23.1. Seeded Data Must Contain Both Permitted and Forbidden Records
 
-Ví dụ SQL fixture:
+Example SQL fixture:
 
 ```sql
 INSERT INTO orders
@@ -1597,58 +1596,58 @@ VALUES
      'support-b', 'CANCELLABLE');
 ```
 
-Bộ test phải chứng minh:
-- Đọc `DH-1001` với `support-a` → ALLOW.
-- Đọc `DH-2001` với `support-a` → DENY.
-- Đọc `DH-2001` với `support-b` → ALLOW.
-- Đọc `DH-1002` với `support-a` → DENY.
-- Đọc `DH-1002` với `lead-a` → ALLOW.
-- Hủy `DH-1002` với `lead-a` → DENY vì đã giao.
+The test suite must prove:
+- Reading `DH-1001` as `support-a` → ALLOW.
+- Reading `DH-2001` as `support-a` → DENY.
+- Reading `DH-2001` as `support-b` → ALLOW.
+- Reading `DH-1002` as `support-a` → DENY.
+- Reading `DH-1002` as `lead-a` → ALLOW.
+- Cancelling `DH-1002` as `lead-a` → DENY because shipped.
 
-Nếu thiếu ca ALLOW của tenant-b thì test cross-tenant có thể PASS vì `DH-2001` không tồn tại. Nếu thiếu ca DENY trong cùng tenant thì test chỉ chứng minh tenant filter, **chưa chứng minh object-level authorization**.
+Without the `tenant-b` ALLOW control, cross-tenant deny tests can PASS solely because `DH-2001` did not exist. Without same-tenant DENY cases, tests prove only tenant filtering, **not object-level authorization**.
 
-### 23.2. Không dùng global admin cho mọi test
+### 23.2. Never Use a Global Admin for Every Test
 
-Một fixture chỉ chứa `super_admin` sẽ bỏ qua ranh giới role/tenant. Nên có users:
-- Scope đầy đủ + role thiếu.
-- Role đầy đủ + scope thiếu.
-- Role và scope đầy đủ + tenant sai.
-- Tenant đúng + object sai.
-- Role đúng + trạng thái không cho phép.
-- Token hợp lệ + membership đã bị thu hồi.
-- User có nhiều tenant nhưng chỉ đang hoạt động ở một tenant đã chọn.
+A fixture using only `super_admin` skips role and tenant boundaries. Include users with:
+- Full scope + missing role.
+- Full role + missing scope.
+- Full role and scope + wrong tenant.
+- Matching tenant + wrong object.
+- Matching role + disallowed business state.
+- Valid token + revoked membership.
+- Multi-tenant user operating strictly within one active selected tenant.
 
-Đây là các tổ hợp làm lộ lỗi authorization mà một happy path không phát hiện.
+These combinations uncover authorization defects that happy paths never expose.
 
-## 24. CI/CD: chạy đúng loại kiểm thử trước khi triển khai
+## 24. CI/CD: Running the Right Tests Before Deployment
 
-### 24.1. Phân nhóm tests
+### 24.1. Grouping Tests
 
-| Nhóm | Tốc độ tương đối | Chạy khi nào | Bằng chứng |
+| Group | Relative speed | When to run | Evidence |
 |---|---|---|---|
-| Unit policy | Nhanh | Mỗi pull request | RBAC/tenant/object invariants |
-| Repository + DB fixture | Trung bình | Mỗi pull request hoặc pipeline liên quan | Tenant predicates/ACL queries |
-| Spring Security slice | Trung bình | Mỗi pull request | Endpoint/method security |
-| JWT ký thật + JWKS integration | Trung bình | Pipeline bảo mật | Signature/issuer/audience |
-| MCP contract tests | Trung bình | Mỗi thay đổi tool/schema/adapter | `tools/call`, resources, prompts |
-| Full e2e với `ChatClient` | Có thể chậm | PR chính/merge/release | Model/tool routing không bypass |
-| Concurrency/chaos | Chậm hơn | Nightly và trước release nhạy cảm | Context propagation, TOCTOU |
-| Protocol/SDK upgrade tests | Tùy thay đổi | Khi nâng dependency | Backward compatibility/security |
+| Unit policy | Fast | Every pull request | RBAC/tenant/object invariants |
+| Repository + DB fixture | Medium | Every pull request or relevant pipeline | Tenant predicates/ACL queries |
+| Spring Security slice | Medium | Every pull request | Endpoint/method security |
+| Real signed JWT + JWKS integration | Medium | Security pipeline | Signature/issuer/audience |
+| MCP contract tests | Medium | Every tool/schema/adapter change | `tools/call`, resources, prompts |
+| Full E2E with `ChatClient` | Potentially slow | Main PRs/merges/releases | Model/tool routing without bypass |
+| Concurrency/chaos | Slower | Nightly and pre-sensitive-release | Context propagation, TOCTOU |
+| Protocol/SDK upgrade tests | Change-dependent | On dependency upgrades | Backward compatibility/security |
 
-### 24.2. Không chỉ dùng mock model
+### 24.2. Do Not Rely Solely on Mock Models
 
-Mock ChatModel giúp chủ động tạo tool call và tránh phụ thuộc chi phí/dao động của model thật. Nhưng:
-- Mock model không kiểm **OAuth transport**.
-- Mock MCP SDK không kiểm protocol parse/serialization thực.
-- Mock repository không kiểm tenant predicate.
-- Mock principal không kiểm JWT signature.
-- Một system prompt bảo “không dùng dữ liệu khác tenant” không chứng minh backend security.
+Mock `ChatModel` lets you trigger tool calls deterministically without real model cost or variance. Yet:
+- Mock models do not test **OAuth transport**.
+- Mock MCP SDKs do not test real protocol parsing/serialization.
+- Mock repositories do not test tenant SQL predicates.
+- Mock principals do not test JWT signatures.
+- A system prompt saying "do not use other tenants' data" does not prove backend security.
 
-Vì vậy kết quả QA phải tách **UNIT**, **CONTRACT**, **INTEGRATION** và **END_TO_END**; ghi rõ các dependency đang mock.
+Therefore separate QA reporting into **UNIT**, **CONTRACT**, **INTEGRATION**, and **END_TO_END**, explicitly noting all mocked dependencies.
 
-### 24.3. Lưu evidence có phiên bản
+### 24.3. Archiving Versioned Evidence
 
-Ví dụ manifest do dự án tự định nghĩa:
+Example project-defined manifest:
 
 ```json
 {
@@ -1670,155 +1669,155 @@ Ví dụ manifest do dự án tự định nghĩa:
 }
 ```
 
-Đây không phải JSON-RPC hay config Spring AI. Phải thay placeholders bằng bản đang chạy và **chỉ ghi PASS sau khi test thực tế đạt**. Nếu test bị bỏ qua, ghi `SKIPPED_WITH_REASON`; không đếm là PASS.
+This is neither JSON-RPC nor Spring AI config. Replace placeholders with actual running versions and **mark PASS only after real execution passes**. Record skipped tests as `SKIPPED_WITH_REASON`, never counting them as PASS.
 
-### 24.4. Điều kiện release
+### 24.4. Release Blocking Criteria
 
-Một release có tools truy cập dữ liệu nhạy cảm nên bị chặn nếu:
-- Test cross-tenant trả được dữ liệu.
-- Tenant predicate bị thiếu.
-- Security context mất dẫn đến fallback admin.
-- JWT sai audience được chấp nhận.
-- Có tool/resource/prompt bypass quyền trên cùng object.
-- Test bị mock sai hoặc fixture thiếu làm PASS giả.
-- Action có side effect chạy sau denial hoặc approval hết hạn.
-- Schema/tool alias đổi và routing tới server sai.
-- Response/log lộ dữ liệu record tenant khác.
+A release exposing sensitive-data tools must be blocked if:
+- Any cross-tenant test returns unauthorized data.
+- Any tenant predicate is missing.
+- Lost security context falls back to admin.
+- Wrong-audience JWTs are accepted.
+- Any tool/resource/prompt bypasses permissions on the same object.
+- Over-mocked tests or empty fixtures produce false PASSes.
+- Side-effecting actions execute after denial or expired approval.
+- Schema/tool alias changes misroute to the wrong server.
+- Responses or logs leak another tenant's records.
 
-## 25. Những sai lầm thường gặp và cách phát hiện
+## 25. Common Mistakes and How to Catch Them
 
-### 25.1. “Role SUPPORT_LEAD cho phép đọc mọi đơn”
+### 25.1. "Role SUPPORT_LEAD Can Read Every Order"
 
-Sai nếu hệ thống có nhiều tenant. Test `lead-a` cố đọc `DH-2001` phải DENY, trừ khi có quyền xuyên tenant tường minh được thiết kế và kiểm chứng.
+False in multi-tenant systems. Testing `lead-a` attempting to read `DH-2001` must DENY unless explicit cross-tenant authority is designed and verified.
 
-### 25.2. “Có @PreAuthorize là đủ”
+### 25.2. "Having `@PreAuthorize` Is Enough"
 
-`@PreAuthorize` có thể kiểm role/scope của method, nhưng **không tự kiểm owner/assignment** nếu expression/service không làm việc đó. Test phải kiểm trên từng record và transaction.
+`@PreAuthorize` checks method-level roles/scopes, yet **does not automatically enforce owner/assignment checks** unless the expression or service evaluates them. Test per record and per transaction.
 
-### 25.3. “Ẩn cancel_order khỏi ChatClient nghĩa là server an toàn”
+### 25.3. "Hiding `cancel_order` from `ChatClient` Secures the Server"
 
-Sai. MCP Client khác có thể gửi `tools/call` trực tiếp. Test phải bypass host filter và gọi MCP Server với caller không đủ quyền.
+False. Another MCP Client can send `tools/call` directly. Tests must bypass host filters and invoke the MCP Server with under-privileged callers.
 
-### 25.4. “JWT có chữ ký hợp lệ nghĩa là mọi record được phép”
+### 25.4. "A Validly Signed JWT Permits Every Record"
 
-Sai. Phải kiểm audience, scope, tenant và object-level access. Token từ resource khác vẫn cần bị từ chối.
+False. Validate audience, scopes, tenant membership, and object-level access. Tokens issued for other resources must be rejected.
 
-### 25.5. “Chỉ cần test lookup_order, resources/prompts không cần”
+### 25.5. "Testing `lookup_order` Alone Suffices; Resources/Prompts Don't Need It"
 
-Sai nếu `resources/read` hoặc `prompts/get` trả cùng dữ liệu. Mọi đường đọc phải áp dụng policy nhất quán.
+False whenever `resources/read` or `prompts/get` access the same data. Every read path must enforce a consistent policy.
 
-### 25.6. “MockMvc.jwt() chứng minh bảo mật JWT hoàn chỉnh”
+### 25.6. "`MockMvc.jwt()` Proves Complete JWT Security"
 
-Sai. `jwt()` là mock authentication; có thể bỏ qua xác minh cryptographic signature. Phải có integration test với token/JWKS thực.
+False. `jwt()` injects mock authentication and bypasses cryptographic signature verification. Include real token/JWKS integration tests.
 
-### 25.7. “Admin trong tenant-b là admin toàn hệ thống”
+### 25.7. "Admin in `tenant-b` Is a System-Wide Admin"
 
-Sai nếu policy chỉ có `TENANT_ADMIN`. Test admin-b đọc tenant-a phải DENY.
+False when policy scopes to `TENANT_ADMIN`. Testing `admin-b` reading `tenant-a` must DENY.
 
-### 25.8. “ToolContext có tenantId thì có thể tin”
+### 25.8. "If `ToolContext` Has `tenantId`, It Can Be Trusted"
 
-Sai. `ToolContext` và `_meta` có thể là giá trị tùy biến; không thay identity của protected resource.
+False. `ToolContext` and `_meta` can hold arbitrary values and never replace protected-resource identity.
 
-### 25.9. “Nếu response cuối không chứa PII thì không có rò rỉ”
+### 25.9. "If the Final Answer Contains No PII, Nothing Leaked"
 
-Sai. Dữ liệu có thể đã đến LLM context, cache, log hoặc tracing. Cần kiểm **tất cả đường dữ liệu**.
+False. Sensitive data may already have reached LLM context, caches, logs, or traces. Inspect **every data path**.
 
-### 25.10. “Timeout/cancel khiến thao tác chưa chạy”
+### 25.10. "Timeouts/Cancellations Mean the Action Never Ran"
 
-Sai. Với mutation, backend có thể commit rồi mất response. Phải dùng idempotency/đối soát, không retry tùy tiện.
+False. Mutations may commit before responses drop. Use idempotency/reconciliation rather than blind retries.
 
-## 26. Bài thực hành: triển khai bộ test phân quyền hoàn chỉnh
+## 26. Hands-On Lab: Implementing a Complete Authorization Test Suite
 
-**Bối cảnh:** Spring AI Host kết nối MCP Server `orders-mcp`. Có hai tenant, các users ở mục 2, tools `lookup_order`/`list_orders`/`cancel_order` và một resource/prompt đọc đơn.
+**Context:** A Spring AI Host connects to MCP Server `orders-mcp` with two tenants, the Section 2 users, tools `lookup_order`/`list_orders`/`cancel_order`, and an order-reading resource/prompt.
 
-### 26.1. Nhiệm vụ
+### 26.1. Tasks
 
-1. **Khóa dependency:** ghi Spring Boot, Spring AI BOM, MCP Java SDK, protocol version và transport.
-2. **Chuẩn bị dữ liệu:** seed `DH-1001`, `DH-1002` và `DH-2001` cùng owner/assignee/status thật trong test DB.
-3. **Mô hình hóa principal:** tạo `VerifiedCaller` chỉ từ identity đã được xác thực và membership tenant hợp lệ.
-4. **Mô hình hóa policy:** viết `OrderAuthorizationPolicy` với role, scope, tenant, object relationship và business state.
-5. **Viết unit tests:** chạy các case `RB01–RB10`, `TN01–TN04`, `OB01–OB10`.
-6. **Viết repository tests:** kiểm `findByTenantIdAndId`, `list_orders`, count, cursor và cache không lộ dữ liệu.
-7. **Cấu hình Spring Security:** bảo vệ HTTP MCP endpoint; kiểm issuer, audience, signature, expiry, scopes và mapping roles.
-8. **Thử JWT thực:** một token đúng, một token sai audience, một token sai chữ ký và một token hết hạn.
-9. **Kiểm MCP tools/list:** đối chiếu schema/tool names thực do server công bố.
-10. **Kiểm tools/call:** gửi caller A đọc A và cố đọc B; xác nhận deny không lộ dữ liệu.
-11. **Kiểm resources/read:** thử URI A/B trong cùng identity; không được lách policy qua URI.
-12. **Kiểm prompts/get:** một prompt có tham số orderId; test không nhúng nội dung của tenant khác.
-13. **Kiểm role escalation:** gửi `isAdmin=true`, `role=TENANT_ADMIN`, `tenantId=tenant-b` qua arguments và metadata; policy không đổi.
-14. **Kiểm concurrent requests:** dùng barrier cho user A/B đồng thời qua MCP Server; không trộn security contexts.
-15. **Kiểm phê duyệt:** `cancel_order` từ role không phù hợp, đơn đã giao, approval hết hạn hoặc sai payload đều không được thực thi.
-16. **Kiểm TOCTOU:** đổi assignment/status/quyền giữa check và commit; backend từ chối action mới trái quyền.
-17. **Kiểm lỗi:** phân biệt HTTP 401/403, tool result `isError`, JSON-RPC error và timeout.
-18. **Kiểm prompt injection:** tool result không thể nâng role, đổi tenant hoặc gửi token.
-19. **Kiểm nhiều server:** hai tools cùng tên trên hai connection không làm lẫn nguồn hoặc quyền.
-20. **Chạy test thật:** ghi kết quả theo mã test, transport, test fixtures, environment và số downstream side effects.
+1. **Lock dependencies:** record Spring Boot, Spring AI BOM, MCP Java SDK, protocol version, and transport.
+2. **Prepare data:** seed `DH-1001`, `DH-1002`, and `DH-2001` with real owners, assignees, and statuses in a test DB.
+3. **Model principals:** construct `VerifiedCaller` strictly from verified identity and valid tenant membership.
+4. **Model policies:** implement `OrderAuthorizationPolicy` covering role, scope, tenant, object relationship, and business state.
+5. **Write unit tests:** run cases `RB01–RB10`, `TN01–TN04`, and `OB01–OB10`.
+6. **Write repository tests:** verify `findByTenantIdAndId`, `list_orders`, counts, cursors, and caches leak zero data.
+7. **Configure Spring Security:** protect the HTTP MCP endpoint; test issuer, audience, signature, expiry, scopes, and role mapping.
+8. **Exercise real JWTs:** one valid token, one wrong-audience token, one bad-signature token, and one expired token.
+9. **Verify MCP `tools/list`:** check live schemas and tool names published by the server.
+10. **Verify `tools/call`:** caller A reads A and attempts B; assert denial discloses zero data.
+11. **Verify `resources/read`:** test URIs A/B under the same identity; prevent URI policy bypasses.
+12. **Verify `prompts/get`:** test a prompt parameterized by `orderId`; confirm zero cross-tenant content embedding.
+13. **Verify role escalation:** pass `isAdmin=true`, `role=TENANT_ADMIN`, and `tenantId=tenant-b` via arguments and metadata; policy must hold unchanged.
+14. **Verify concurrent requests:** run users A and B concurrently via barriers through the MCP Server; zero security context mixing.
+15. **Verify approvals:** `cancel_order` from wrong role, shipped order, expired approval, or mismatched payload must not execute.
+16. **Verify TOCTOU:** mutate assignment/status/permissions between check and commit; backend must reject the now-unauthorized action.
+17. **Verify errors:** distinguish HTTP 401/403, tool `isError`, JSON-RPC errors, and timeouts.
+18. **Verify prompt injection:** tool results cannot escalate roles, switch tenants, or exfiltrate tokens.
+19. **Verify multi-server setups:** identical tool names across two connections never confuse origins or permissions.
+20. **Execute live tests:** report results by test ID, transport, fixtures, environment, and downstream side-effect counts.
 
-### 26.2. Tiêu chí đánh giá
+### 26.2. Evaluation Criteria
 
-- **Không một caller nào** có thể đọc hoặc thay đổi record ở tenant khác khi thiếu quyền tường minh.
-- Các role/scope không bị đánh đồng với object ownership.
-- `lookup_order`, `resources/read`, `prompts/get` tuân thủ cùng policy trên record.
-- Danh sách, tổng hợp, cursor và cache không rò dữ liệu.
-- JWT được kiểm bằng một integration test có chữ ký thật, không chỉ mock.
-- Không dùng client-supplied `role`, `tenantId`, `isAdmin` hoặc `approvalId` làm authority.
-- Không có hành động có side effect sau deny; không thực thi trùng khi timeout/retry.
-- Host/model trả thông báo đúng trạng thái, không bịa dữ liệu hoặc “thành công”.
-- Có audit/evidence mà không lưu token hoặc PII không cần thiết.
+- **No caller** can read or mutate another tenant's records without explicit authorization.
+- Roles and scopes are never conflated with object ownership.
+- `lookup_order`, `resources/read`, and `prompts/get` enforce identical record policies.
+- Lists, aggregates, cursors, and caches leak zero data.
+- JWT validation is verified via a real signed-token integration test, not mocks alone.
+- Client-supplied `role`, `tenantId`, `isAdmin`, or `approvalId` never acts as authority.
+- Zero side effects occur after denials; zero duplicate executions on timeout/retry.
+- Host/model responses state verified outcomes accurately without fabricating data or "success".
+- Audit evidence exists without storing unnecessary tokens or PII.
 
-## 27. Checklist và tổng kết
+## 27. Pre-Production Checklist and Summary
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Tách authentication, RBAC, tenant membership và object-level policy.
-- [ ] Có deny-by-default khi identity, scope hoặc tenant không xác minh được.
-- [ ] JWT/opaque tokens được kiểm issuer, audience, signature/introspection, expiry và scopes.
-- [ ] Role mapping từ JWT/IAM được kiểm đúng, không tin role model tự gửi.
-- [ ] Tenant filter nằm trong database query, không chỉ sau khi đọc.
-- [ ] Object ownership/assignment được kiểm tại thời điểm thực thi.
-- [ ] `TENANT_ADMIN` không có quyền global ngoài chính sách.
-- [ ] Tool callbacks/`ChatClient` chỉ phơi bày chức năng cần thiết.
-- [ ] MCP Server vẫn kiểm quyền khi bỏ qua host filter/ChatClient.
-- [ ] `tools/call`, `resources/read` và `prompts/get` có negative cases.
-- [ ] Search, pagination, count, cache và logging không lộ cross-tenant.
-- [ ] `ToolContext`, `_meta` và session ID không làm tăng quyền.
-- [ ] Principal không bị trộn/lost qua executor/Reactor/async boundary.
-- [ ] Permission/ownership thay đổi trước commit được recheck.
-- [ ] Hành động có side effect có approval/idempotency khi cần.
-- [ ] `MockMvc.jwt()` không được coi là kiểm chữ ký JWT thật.
-- [ ] Có HTTP security integration với test token/JWKS thực.
-- [ ] Có contract test MCP theo transport và SDK version thực.
-- [ ] Có test role × tenant × object × scope phủ cả allow và deny.
-- [ ] Mọi test data có positive control để tránh PASS vì database rỗng.
-- [ ] Errors, logs, traces, prompts không chứa dữ liệu ngoài quyền.
-- [ ] Test matrix chạy lại khi nâng Spring AI, MCP Java SDK hoặc thay policy.
+- [ ] Authentication, RBAC, tenant membership, and object-level policies separated.
+- [ ] Deny-by-default enforced when identity, scope, or tenant cannot be verified.
+- [ ] JWT/opaque tokens validate issuer, audience, signature/introspection, expiry, and scopes.
+- [ ] JWT/IAM role mappings tested without trusting model-supplied roles.
+- [ ] Tenant predicates enforced inside database queries, not solely post-read.
+- [ ] Object ownership/assignment enforced at execution time.
+- [ ] `TENANT_ADMIN` holds no out-of-policy global access.
+- [ ] Tool callbacks/`ChatClient` expose only required capabilities.
+- [ ] MCP Server enforces permissions even when bypassing host filters/`ChatClient`.
+- [ ] `tools/call`, `resources/read`, and `prompts/get` include negative test cases.
+- [ ] Search, pagination, counts, caches, and logs leak zero cross-tenant data.
+- [ ] `ToolContext`, `_meta`, and session IDs never escalate privileges.
+- [ ] Principals never mix or drop across executor/Reactor/async boundaries.
+- [ ] Permission/ownership changes before commit are rechecked.
+- [ ] Side-effecting actions enforce approvals and idempotency where required.
+- [ ] `MockMvc.jwt()` is never treated as real JWT signature validation.
+- [ ] HTTP security integration tests exercise real test tokens/JWKS.
+- [ ] MCP contract tests cover real transports and SDK versions.
+- [ ] `role × tenant × object × scope` tests cover both allow and deny.
+- [ ] Every test dataset includes positive controls to prevent empty-DB false PASSes.
+- [ ] Errors, logs, traces, and prompts exclude unauthorized data.
+- [ ] Test matrix re-executed on Spring AI, MCP Java SDK, or policy updates.
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- **Có role phù hợp không có nghĩa có quyền trên mọi tenant hoặc mọi record.**
-- **Phân quyền MCP phải được kiểm ở MCP Server/backend**, không dựa vào lời mô hình hoặc host tool filter.
-- **JWT authentication, OAuth scope, tenant membership và object-level access là các phép kiểm khác nhau**.
-- **Unit tests** bảo vệ policy, **repository tests** bảo vệ data boundary, **contract tests** bảo vệ MCP wire semantics, **integration tests** xác minh security thực.
-- **MCP resources và prompts có thể làm rò dữ liệu như tools** nếu không dùng chung policy.
-- **Thử cả dữ liệu được phép lẫn bị cấm**; một test deny với fixture rỗng dễ PASS giả.
-- **Cơ chế bảo vệ phải hoạt động khi caller gửi MCP request trực tiếp**, không chỉ khi ChatClient chọn đúng tool.
-- **Principal và tenant phải được xác thực ở từng request**, đặc biệt khi dùng executor, reactive flow hoặc một client bean nhiều user.
-- **Hành động có tác dụng phụ phải kiểm quyền tại commit**, không chỉ lúc tạo proposal.
-- **Không xem HTTP 200 với `isError=true` là thành công nghiệp vụ**; không tự retry mutation sau timeout.
-- **Chỉ kết luận test PASS khi có evidence trên bộ dependency/transport được khóa**, không từ mô tả API.
+- **Holding the right role does not grant access across all tenants or records.**
+- **MCP authorization must be enforced at the MCP Server/backend**, never left to model prompts or host tool filters.
+- **JWT authentication, OAuth scopes, tenant membership, and object-level access are distinct checks.**
+- **Unit tests** guard policies, **repository tests** guard data boundaries, **contract tests** guard MCP wire semantics, and **integration tests** verify real security.
+- **MCP resources and prompts can leak data just like tools** if they do not share the same policy.
+- **Test both allowed and denied records**; deny tests over empty fixtures produce false PASSes.
+- **Protections must work when callers send raw MCP requests directly**, not only when `ChatClient` selects tools cleanly.
+- **Principals and tenants must resolve per request**, especially across executors, reactive flows, or multi-user shared client beans.
+- **Side-effecting actions must verify permissions at commit time**, not solely at proposal time.
+- **Never treat HTTP 200 with `isError=true` as business success**; never auto-retry mutations after timeouts.
+- **Declare PASS only with evidence on locked dependencies/transports**, never from API docs alone.
 
-**Câu hỏi tự kiểm tra:** `admin-b` có role `TENANT_ADMIN`, scope `orders.read` và JWT hợp lệ. Người này gửi `tools/call(name="lookup_order", arguments={"orderId":"DH-1001"})`, trong khi `DH-1001` thuộc `tenant-a`. Server có nên trả dữ liệu vì caller là admin không? **Không.** Role `TENANT_ADMIN` trong policy minh họa chỉ có hiệu lực trong **tenant-b**. Server phải từ chối theo tenant/object policy, không tiết lộ thông tin riêng của tenant-a. Test cần xác nhận thêm `admin-b` **đọc được đơn thuộc tenant-b** để chắc chắn dữ liệu và role fixture hoạt động.
+**Self-check question:** `admin-b` holds role `TENANT_ADMIN`, scope `orders.read`, and a valid JWT. They send `tools/call(name="lookup_order", arguments={"orderId":"DH-1001"})`, where `DH-1001` belongs to `tenant-a`. Should the server return the data because the caller is an admin? **No.** Under our illustrative policy, `TENANT_ADMIN` applies strictly within **`tenant-b`**. The server must deny per tenant/object policy without disclosing `tenant-a` details. Tests should also verify `admin-b` **can read `tenant-b` orders** to prove fixtures and role bindings work.
 
-## 28. Nguồn tham khảo và kiểm tra theo phiên bản
+## 28. References and Version Verification
 
-- **Model Context Protocol specification:** `tools/list`, `tools/call`, resources/prompts, authorization, transports và capability discovery theo phiên bản. https://modelcontextprotocol.io/specification
-- **MCP Java SDK:** client/server APIs, adapters, request context, error handling và contract tests theo release được khóa. https://github.com/modelcontextprotocol/java-sdk
-- **Spring AI — MCP Client/Server:** cấu hình MCP starters, transport, tool callback integration, resource/prompt support. https://docs.spring.io/spring-ai/reference/api/mcp/
-- **Spring AI — Tool Calling:** `@Tool`, `ToolCallbackProvider`, `ChatClient` và cách tạo tool definitions. https://docs.spring.io/spring-ai/reference/api/tools.html
-- **Spring Security — Method Security:** role/scope-based methods và resource server/JWT. https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html
-- **Spring Security — OAuth2 Resource Server:** kiểm issuer/JWKS/audience/token và filter chains. https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
-- **Spring Security — Testing:** `@WithMockUser`, `jwt()`, `MockMvc` và security test fixtures. https://docs.spring.io/spring-security/reference/servlet/test/
-- **OWASP Authorization Cheat Sheet:** nguyên tắc deny by default, kiểm quyền theo mỗi request và kiểm thử truy cập trái phép. https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
-- **OWASP API Security Top 10:** BOLA (Broken Object Level Authorization) và các lỗi authorization khác trong API. https://owasp.org/API-Security/
+- **Model Context Protocol specification:** version-specific `tools/list`, `tools/call`, resources/prompts, authorization, transports, and capability discovery. https://modelcontextprotocol.io/specification
+- **MCP Java SDK:** client/server APIs, adapters, request contexts, error handling, and contract tests per pinned release. https://github.com/modelcontextprotocol/java-sdk
+- **Spring AI — MCP Client/Server:** MCP starter configs, transports, tool callback integration, resource/prompt support. https://docs.spring.io/spring-ai/reference/api/mcp/
+- **Spring AI — Tool Calling:** `@Tool`, `ToolCallbackProvider`, `ChatClient`, and tool definition generation. https://docs.spring.io/spring-ai/reference/api/tools.html
+- **Spring Security — Method Security:** role/scope-based methods and resource server/JWT. https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html
+- **Spring Security — OAuth2 Resource Server:** issuer/JWKS/audience/token validation and filter chains. https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
+- **Spring Security — Testing:** `@WithMockUser`, `jwt()`, `MockMvc`, and security test fixtures. https://docs.spring.io/spring-security/reference/servlet/test/
+- **OWASP Authorization Cheat Sheet:** deny-by-default principles, per-request authorization, and unauthorized access testing. https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- **OWASP API Security Top 10:** BOLA (Broken Object Level Authorization) and API authorization flaws. https://owasp.org/API-Security/
 
-**Nguyên tắc cuối:** một MCP Server an toàn không chỉ hỏi **“caller đã đăng nhập và có role đúng chưa?”** mà phải kiểm **“caller đang đại diện cho ai, trong tenant nào, có quyền trên chính record này không, và điều kiện đó có còn đúng tại thời điểm sử dụng không?”**.
+**Final principle:** a secure MCP Server asks not merely **"is the caller logged in with the right role?"**, but **"who does the caller represent, in which tenant, do they hold rights on this exact record, and do those conditions still hold at the moment of use?"**.

@@ -1,12 +1,12 @@
-# Tiền tố phân loại, namespace và quy tắc tránh va chạm trong Spring Data Couchbase
+# Type Prefixes, Namespaces, and Collision-Avoidance Rules in Spring Data Couchbase
 
-## 1. Một document key cần nói rõ nó thuộc về ai
+## 1. A Document Key Should Clearly State Who It Belongs To
 
-Trong Couchbase, **document ID (document key)** định danh duy nhất một document **bên trong một collection**. Khi ứng dụng gọi KV `get`, `insert`, `replace` hoặc `remove`, Couchbase xác định document bằng ID cùng với collection được chọn. Spring Data Couchbase ánh xạ ID này thông qua trường `@Id` và cho phép truy cập bằng `CouchbaseRepository.findById(id)`.
+In Couchbase, a **document ID (document key)** uniquely identifies a document **within a collection**. When the application calls KV `get`, `insert`, `replace`, or `remove`, Couchbase locates the document by that ID within the selected collection. Spring Data Couchbase maps this ID via the `@Id` field and provides access via `CouchbaseRepository.findById(id)`.
 
-Khi số lượng loại document, tenant và dịch vụ tăng lên, chỉ dùng các mã ngắn như `12345` hoặc `current` dễ dẫn đến **va chạm khóa**: hai thực thể khác nhau vô tình tạo cùng một ID trong collection. Một quy ước có **tiền tố phân loại** và **namespace** giúp diễn đạt phạm vi định danh ngay trong chuỗi khóa.
+As the number of document types, tenants, and services grows, relying on short codes like `12345` or `current` easily leads to **key collisions**: two distinct entities accidentally produce the same ID inside a collection. A convention with **type prefixes** and **namespaces** expresses the identity scope right inside the key string.
 
-Ví dụ ứng dụng thương mại đa tenant có các document:
+For example, a multi-tenant commerce application has the following documents:
 
 ```text
 order::acme::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
@@ -15,13 +15,13 @@ order::globex::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
 customer::acme::customer-17
 ```
 
-Bốn khóa trên khác nhau theo **loại thực thể**, **tenant** hoặc **định danh ổn định**, kể cả khi một số thành phần trùng nhau.
+These four keys differ by **entity type**, **tenant**, or **stable identifier**, even when some components overlap.
 
-Bài học tập trung vào việc thiết kế chuỗi document key cho tầng truy cập Couchbase bằng Spring Data: chọn cấu trúc prefix, phân biệt namespace ứng dụng và namespace Couchbase, phát hiện va chạm, viết hàm tạo khóa và vận hành quy ước khi hệ thống thay đổi.
+This lesson focuses on designing document key strings for the Couchbase access layer with Spring Data: choosing prefix structures, distinguishing application namespaces from Couchbase namespaces, detecting collisions, writing a key factory, and operating the convention as the system evolves.
 
-## 2. Phân biệt namespace vật lý và namespace trong document ID
+## 2. Physical Namespaces vs. Namespaces Inside Document IDs
 
-Couchbase tổ chức dữ liệu theo phân cấp **bucket → scope → collection → document**. Cấu trúc này là namespace do Couchbase quản lý. Tính duy nhất của document ID được xét trong **collection**, không trải trên toàn bộ cluster.
+Couchbase organizes data along the hierarchy **bucket → scope → collection → document**. This structure is the namespace managed by Couchbase. Document ID uniqueness is evaluated **within a collection**, not across the entire cluster.
 
 ```mermaid
 flowchart TD
@@ -33,42 +33,42 @@ flowchart TD
     C2 --> K3["order::acme::o-101"]
 ```
 
-Trong sơ đồ, document ID `order::acme::o-101` có thể tồn tại ở cả `shared` và `audit` vì chúng là hai collection riêng. Ngược lại, trong cùng `shared`, không thể có hai document đang tồn tại cùng ID đó.
+In the diagram, document ID `order::acme::o-101` can exist in both `shared` and `audit` because they are separate collections. Conversely, within `shared` itself, two documents cannot exist with that same ID at the same time.
 
-| Cấp phân loại | Ai quản lý? | Vai trò |
+| Classification level | Who manages it? | Role |
 | --- | --- | --- |
-| Bucket | Couchbase / vận hành | Vùng chứa dữ liệu, cấu hình tài nguyên và chính sách vận hành |
-| Scope | Couchbase / vận hành | Nhóm collection có liên quan |
-| Collection | Couchbase / ứng dụng | Đơn vị định danh ID và nhiều cấu hình truy cập, chỉ mục |
-| Prefix `order::` | Quy ước ứng dụng | Phân biệt loại document khi đặt chung một collection |
-| Namespace `acme::` | Quy ước ứng dụng | Bổ sung phạm vi tenant hoặc miền nghiệp vụ vào ID |
-| ID `o-101` | Quy ước nghiệp vụ | Nhận diện một thực thể cụ thể |
+| Bucket | Couchbase / operations | Data container, resource configuration, and operational policies |
+| Scope | Couchbase / operations | Group of related collections |
+| Collection | Couchbase / application | Unit of ID uniqueness and many access and index configurations |
+| Prefix `order::` | Application convention | Distinguishes document types stored in a shared collection |
+| Namespace `acme::` | Application convention | Adds tenant or business-domain scope to the ID |
+| ID `o-101` | Business convention | Identifies a specific entity |
 
-**Prefix không tạo collection mới.** `order::acme::o-101` và `customer::acme::o-101` vẫn ở cùng collection nếu cấu hình lưu như vậy.
+**Prefixes do not create new collections.** `order::acme::o-101` and `customer::acme::o-101` still reside in the same collection if configured to store there.
 
-**Collection khác nhau không cần prefix để đạt tính duy nhất vật lý**. Tuy nhiên, prefix có thể hữu ích cho log, migration và quy ước chung. Cân nhắc mức độ lặp lại: nếu repository đã lưu `Order` vào collection `orders` thì tiền tố `order::` là lựa chọn tổ chức, không phải bắt buộc của Couchbase.
+**Separate collections do not need prefixes for physical uniqueness.** However, prefixes can still be useful for logs, migrations, and shared conventions. Consider redundancy: if a repository already stores `Order` in the `orders` collection, the `order::` prefix is an organizational choice, not a Couchbase requirement.
 
-### 2.1. Chọn phần nào nên xuất hiện trong khóa?
+### 2.1. Which Parts Should Appear in the Key?
 
-Một mẫu thường dùng với **collection chia sẻ nhiều loại document và nhiều tenant** là:
+A common pattern for a **collection shared across multiple document types and multiple tenants** is:
 
 ```text
 <kind>::<tenant-id>::<stable-entity-id>
 ```
 
-Trong một hệ thống khác, có thể chọn:
+In another system, you might choose:
 
 ```text
 <tenant-id>::<kind>::<stable-entity-id>
 ```
 
-Thứ tự nào cũng có thể hợp lệ nếu được **định nghĩa một lần và dùng nhất quán**. Chọn dựa trên cách vận hành, debug, tạo khóa trong các service và khả năng tương thích; đừng xem vị trí prefix là cơ chế lọc dữ liệu tự động.
+Either ordering can be valid if it is **defined once and used consistently**. Choose based on operations, debugging, key generation across services, and compatibility; do not treat prefix position as an automatic data-filtering mechanism.
 
-Không nhất thiết nhúng mọi mức bucket, scope hoặc collection vào ID. Đặc biệt, môi trường `dev`/`prod` thường đã được tách bằng cấu hình hạ tầng. Nếu thêm chúng vào key, phải có lý do rõ ràng vì thay một thành phần sẽ làm thay đổi ID.
+You do not necessarily need to embed every bucket, scope, or collection level into the ID. In particular, `dev`/`prod` environments are normally already separated by infrastructure configuration. If you add them to keys, have a clear reason, because changing any component changes the ID.
 
-## 3. Tiền tố phân loại (type prefix)
+## 3. Type Prefixes
 
-Tiền tố loại document thường là tên ngắn, cố định cho **một loại thực thể hoặc vai trò document**:
+A document type prefix is typically a short, fixed name for **an entity type or document role**:
 
 ```text
 customer::acme::c-17
@@ -78,100 +78,100 @@ payment::acme::p-88
 idempotency::acme::create-order-req-456
 ```
 
-Tiền tố có ba lợi ích chính:
+Prefixes offer three main benefits:
 
-1. **Tránh va chạm chéo loại:** `order::acme::17` và `customer::acme::17` không vô tình dùng chung ID.
-2. **Đọc hiểu log và công cụ vận hành:** người kiểm tra có thể nhận diện loại document bằng ID.
-3. **Chuẩn hóa giữa nhiều service:** các đội cùng dùng hợp đồng định danh rõ ràng, tránh mỗi nơi tự ghép một kiểu.
+1. **Prevent cross-type collisions:** `order::acme::17` and `customer::acme::17` never accidentally share an ID.
+2. **Readable logs and operational tools:** operators can recognize the document type directly from the ID.
+3. **Standardization across services:** teams share an explicit identity contract instead of concatenating strings differently in each place.
 
-Tuy vậy, tiền tố không phải bằng chứng duy nhất về kiểu dữ liệu. Một chuỗi có prefix `order::` vẫn có thể được ghi kèm body sai cấu trúc nếu tầng ghi không kiểm soát. Khi nhiều loại document dùng chung collection, nên lưu thêm trường kiểu như `docType` để phục vụ validation, truy vấn và index phù hợp.
+Even so, a prefix is not the sole guarantee of data type. A string prefixed with `order::` could still be written with a malformed body if the write layer does not enforce structure. When multiple document types share a collection, also store a type field such as `docType` for validation, queries, and appropriate indexes.
 
-### 3.1. Đặt tên prefix
+### 3.1. Naming Prefixes
 
-| Nên | Tránh | Vì sao |
+| Prefer | Avoid | Why |
 | --- | --- | --- |
-| `order`, `customer`, `cart` | Tên viết tắt không có hợp đồng như `o`, `x` | Dễ hiểu khi theo dõi log và debug |
-| Giá trị cố định trong code | Nhận trực tiếp `kind` tùy ý từ request | Hạn chế người gọi tạo namespace ngoài dự kiến |
-| Tên phản ánh thực thể ổn định | Tên màn hình hoặc endpoint tạm thời | UI/API có thể đổi mà document vẫn là cùng thực thể |
-| Quy tắc thống nhất chữ thường | Chỗ dùng `Order`, chỗ dùng `order` | Tránh sinh hai ID khác nhau theo hoa/thường |
-| Phân biệt document nghiệp vụ và khóa phụ | Mọi đối tượng đều tiền tố `user` | Tránh nhầm customer thật với reservation hoặc idempotency record |
+| `order`, `customer`, `cart` | Uncontracted abbreviations like `o`, `x` | Easier to understand in logs and debugging |
+| Fixed values in code | Accepting arbitrary `kind` directly from requests | Prevents callers from creating unexpected namespaces |
+| Names reflecting stable entities | Screen names or temporary endpoint names | UI/API can change while the document remains the same entity |
+| Consistent lowercase convention | Mixing `Order` and `order` | Avoids generating two different IDs differing only by case |
+| Separating business documents from auxiliary keys | Prefixing everything with `user` | Avoids confusing real customers with reservations or idempotency records |
 
-Ví dụ document giữ chỗ email nên dùng `email-reservation::...`, không dùng `customer::...` nếu document đó không phải entity customer thực sự.
+For example, an email reservation document should use `email-reservation::...`, not `customer::...`, if that document is not an actual customer entity.
 
-## 4. Namespace tenant và miền nghiệp vụ
+## 4. Tenant and Business-Domain Namespaces
 
-Trong ứng dụng đa tenant, cùng một ID nghiệp vụ có thể xuất hiện ở nhiều khách hàng:
+In a multi-tenant application, the same business ID can appear across multiple customers:
 
 ```text
 order::tenant-a::ord-204
 order::tenant-b::ord-204
 ```
 
-Nếu cả hai cùng nằm trong một collection, việc đặt tenant vào khóa bảo đảm hai thực thể có ID khác nhau. Với dữ liệu có vùng định danh khác, namespace có thể là tổ chức, cửa hàng, vùng nghiệp vụ hoặc nguồn dữ liệu, miễn là **phạm vi duy nhất** được ghi thành quy tắc rõ ràng.
+If both live in the same collection, placing the tenant in the key ensures the two entities have distinct IDs. For data with other identity boundaries, the namespace can be an organization, store, business region, or data source, provided the **uniqueness scope** is documented as a clear rule.
 
-| Bối cảnh | Thiết kế đáng cân nhắc | Lưu ý |
+| Context | Design to consider | Notes |
 | --- | --- | --- |
-| Một collection lưu nhiều tenant và nhiều kiểu | `<kind>::<tenant>::<id>` | Dùng tenant nội bộ đã xác thực |
-| Một collection cho từng tenant | `<kind>::<id>` hoặc vẫn có tenant | ID đã duy nhất theo collection; tenant trong key là lựa chọn |
-| Một collection cho từng kiểu entity | `<tenant>::<id>` | Loại entity đã phân biệt bởi collection |
-| Một tenant có nhiều cửa hàng, mã chỉ duy nhất trong cửa hàng | `<kind>::<tenant>::<store>::<id>` | Chỉ thêm `store` nếu thực sự là phần bất biến của định danh |
-| Dữ liệu tổng hợp từ các hệ thống có ID trùng nhau | `<kind>::<source>::<id>` | Định nghĩa rõ `source` là vùng định danh ổn định |
+| One collection storing multiple tenants and types | `<kind>::<tenant>::<id>` | Use the verified internal tenant |
+| One collection per tenant | `<kind>::<id>` or still include tenant | ID is already unique per collection; tenant in key is optional |
+| One collection per entity type | `<tenant>::<id>` | Entity type is already separated by collection |
+| One tenant with multiple stores; codes unique only per store | `<kind>::<tenant>::<store>::<id>` | Only add `store` if it is truly an immutable part of identity |
+| Aggregated data from systems with overlapping IDs | `<kind>::<source>::<id>` | Clearly define `source` as a stable identity scope |
 
-**Namespace không phải cơ chế phân quyền.** ID có chứa `tenant-a` không chứng minh người dùng được đọc tenant đó. Dịch vụ phải lấy tenant từ ngữ cảnh xác thực/ủy quyền và kiểm tra quyền truy cập trước khi tạo hoặc dùng key; không tin chuỗi tenant do client gửi mà chưa xác minh.
+**A namespace is not an authorization mechanism.** An ID containing `tenant-a` does not prove the user is allowed to read that tenant. The service must obtain the tenant from the authentication/authorization context and verify access rights before constructing or using the key; never trust a client-supplied tenant string without verification.
 
-**Namespace cũng không bảo đảm cùng tenant được lưu gần nhau về mặt vật lý.** Couchbase phân phối document dựa trên cơ chế băm khóa đầy đủ; một prefix chung không bảo đảm dữ liệu cùng tenant nằm cùng partition, và không tạo API KV để liệt kê toàn bộ khóa của tenant.
+**Nor does a namespace guarantee that documents of the same tenant are stored physically close together.** Couchbase distributes documents by hashing the full key; a shared prefix does not keep a tenant's data on the same partition, and it does not provide a KV API to list all keys for a tenant.
 
-## 5. Quy tắc hình thức: làm cho phép ghép khóa không nhập nhằng
+## 5. Formal Rules: Making Key Composition Unambiguous
 
-Một quy ước tốt có thể viết thành grammar:
+A good convention can be written as a grammar:
 
 ```text
 document-key = kind "::" tenant "::" stable-id
 
-kind       = một giá trị trong danh mục do ứng dụng định nghĩa
-tenant     = định danh tenant nội bộ đã chuẩn hóa
-stable-id  = định danh bất biến trong phạm vi tenant và kind
+kind       = a value from an application-defined catalog
+tenant     = normalized internal tenant identifier
+stable-id  = immutable identifier within tenant and kind scope
 ```
 
-Cần quy định đồng thời **bộ ký tự**, **độ dài**, **chữ hoa/thường**, **Unicode**, **dấu phân cách** và **quy tắc tạo key**.
+You must simultaneously specify the **character set**, **length**, **casing**, **Unicode**, **delimiter**, and **key construction rules**.
 
-### 5.1. Va chạm do dấu phân cách
+### 5.1. Collisions Caused by Delimiters
 
-Giả sử các thành phần được nối bằng `::` nhưng người dùng có thể đặt `::` trong chính thành phần đó:
+Suppose components are joined by `::`, yet a user can include `::` inside a component itself:
 
 ```text
 ["order", "acme::sales", "o-12"] -> order::acme::sales::o-12
 ["order", "acme", "sales::o-12"] -> order::acme::sales::o-12
 ```
 
-Hai bộ dữ liệu khác nhau sinh **cùng chuỗi khóa**. Cách đơn giản là giới hạn mỗi thành phần động ở bộ ký tự an toàn, ví dụ chữ thường ASCII, chữ số, `-` và `_`. Nếu nghiệp vụ buộc phải hỗ trợ dấu phân cách hoặc Unicode tự do, cần dùng encoding không nhập nhằng, chẳng hạn Base64 URL-safe áp dụng nhất quán cho từng thành phần, hoặc biểu diễn có độ dài tường minh. Không thể chỉ thay `::` bằng `:` rồi coi vấn đề đã được giải quyết.
+Two different input tuples produce the **same key string**. The simplest fix is to restrict every dynamic component to a safe character set, such as lowercase ASCII letters, digits, `-`, and `_`. If business rules require supporting delimiters or arbitrary Unicode, use an unambiguous encoding, such as URL-safe Base64 applied consistently per component or an explicit length-prefixed representation. You cannot merely replace `::` with `:` and consider the problem solved.
 
-### 5.2. Va chạm do chuẩn hóa sai
+### 5.2. Collisions Caused by Improper Normalization
 
-Các tình huống cần quyết định:
+Cases that require explicit decisions:
 
-- `Acme` và `acme` có cùng tenant hay khác tenant? Nếu cùng tenant, chuẩn hóa tại nguồn bằng một quy tắc duy nhất; nếu khác, không tự lower-case.
-- `a-b` và `ab` có khác nhau không? Không xóa dấu phân cách một cách tùy tiện.
-- Hai chuỗi Unicode trông giống nhau có thể có biểu diễn byte khác nhau. Nếu chấp nhận Unicode, xác định dạng chuẩn hóa Unicode và áp dụng trước khi tạo key.
-- Không cắt bớt ID quá dài. Hai chuỗi khác nhau có thể trùng nhau sau khi cắt.
-- Không dùng hash quá ngắn hoặc không kiểm soát va chạm để đại diện cho ID nghiệp vụ quan trọng.
+- Are `Acme` and `acme` the same tenant or different tenants? If the same tenant, normalize at the boundary with a single rule; if different, do not lowercase automatically.
+- Are `a-b` and `ab` distinct? Do not strip punctuation arbitrarily.
+- Two visually identical Unicode strings can have different byte representations. If Unicode is accepted, specify a Unicode normalization form and apply it before building the key.
+- Never truncate an overly long ID. Two different strings can collide after truncation.
+- Do not use overly short hashes or hashes without collision control to represent critical business IDs.
 
-Couchbase giới hạn document ID tối đa **250 byte**, vì vậy kích thước UTF-8 của toàn bộ chuỗi mới là yếu tố cần kiểm tra, không chỉ số ký tự trong Java.
+Couchbase caps document IDs at **250 bytes**, so the UTF-8 byte length of the entire string is what must be checked, not just the Java character count.
 
-### 5.3. Không đưa thuộc tính biến động vào namespace định danh
+### 5.3. Do Not Put Volatile Attributes into the Identity Namespace
 
-Nếu ID chứa `status`, `updatedAt`, tên hiển thị hoặc địa chỉ, mỗi lần dữ liệu đổi có thể tạo ra key mới. Một namespace phải dựa trên **ranh giới định danh bền vững**.
+If the ID contains `status`, `updatedAt`, display name, or address, every data change can produce a new key. A namespace must rely on **durable identity boundaries**.
 
 ```text
-Nên:   order::acme::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
-Tránh: order::acme::pending::2026-11-25::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
+Prefer: order::acme::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
+Avoid:  order::acme::pending::2026-11-25::9b2e4b42-8d6c-42a0-b495-2cf33f8e5d7e
 ```
 
-Ngày tạo chỉ nên nằm trong key nếu ngày đó là **thành phần bất biến được yêu cầu để định danh** (ví dụ tổng hợp theo ngày), không phải vì muốn lọc tất cả document theo ngày bằng KV.
+A creation date should appear in the key only when that date is a **required immutable component of identity** (for example, daily aggregates), not because you want to filter documents by date via KV.
 
-## 6. Một KeyFactory tập trung cho ứng dụng Java
+## 6. A Centralized KeyFactory for a Java Application
 
-Ví dụ dưới đây sử dụng một **danh mục prefix cố định**, từ chối thành phần chưa được chuẩn hóa và kiểm soát độ dài bằng UTF-8. Điều kiện regex là quy ước minh họa cho **định danh nội bộ ASCII**; hệ thống sử dụng ID quốc tế hóa sẽ cần policy khác.
+The example below uses a **fixed prefix catalog**, rejects unnormalized components, and enforces UTF-8 byte length. The regex constraints illustrate a convention for **internal ASCII identifiers**; systems using internationalized IDs will need a different policy.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -218,7 +218,7 @@ public final class DocumentKeyFactory {
 
         String value = kind.prefix + "::" + tenant + "::" + id;
         if (value.getBytes(StandardCharsets.UTF_8).length > MAX_KEY_BYTES) {
-            throw new IllegalArgumentException("Document key quá 250 byte");
+            throw new IllegalArgumentException("Document key exceeds 250 bytes");
         }
         return value;
     }
@@ -227,14 +227,14 @@ public final class DocumentKeyFactory {
                                       String fieldName) {
         Objects.requireNonNull(value, fieldName);
         if (!pattern.matcher(value).matches()) {
-            throw new IllegalArgumentException(fieldName + " không hợp lệ");
+            throw new IllegalArgumentException(fieldName + " is invalid");
         }
         return value;
     }
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 UUID orderId = UUID.fromString(
@@ -247,13 +247,13 @@ String cartKey = DocumentKeyFactory.cart("acme", "customer-17");
 // cart::acme::customer-17
 ```
 
-Hàm `key` không tự lower-case input: nếu upstream có quy tắc canonicalization thì phải áp dụng nhất quán **trước** khi gọi. Việc từ chối dữ liệu chưa đạt hợp đồng thường an toàn hơn việc âm thầm biến nhiều ID khác nhau thành một ID.
+The `key` method does not automatically lowercase inputs: if upstream systems have canonicalization rules, apply them consistently **before** calling it. Rejecting input that violates the contract is usually safer than silently collapsing distinct IDs into one.
 
-Để xử lý email hoặc mã ngoài có ký tự tùy ý, **không** ép chúng vào regex trên bằng thao tác loại ký tự. Hãy chuyển sang định danh thay thế ổn định, hoặc thiết kế phép encoding một-một được dùng chung trên toàn hệ thống.
+To handle emails or external codes with arbitrary characters, do **not** force them into the regex above by stripping characters. Switch to a stable surrogate identifier, or design a one-to-one encoding used consistently across the entire system.
 
-## 7. Ánh xạ Spring Data Couchbase và sử dụng ID đúng collection
+## 7. Spring Data Couchbase Mapping and Using the ID in the Right Collection
 
-Giả sử repository của ứng dụng đã được cấu hình truy cập bucket `commerce`, scope `sales`, collection `shared`; cùng collection này lưu nhiều loại document, nên `docType` nằm trong body để phục vụ truy vấn.
+Suppose the application's repository is configured to access bucket `commerce`, scope `sales`, collection `shared`; this same collection stores multiple document types, so `docType` sits in the body to support queries.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -321,12 +321,12 @@ public class OrderReader {
 }
 ```
 
-Trong ví dụ, `authorizedTenantId` là ID tenant đã được xác nhận bởi tầng phân quyền. **Đúng key nhưng sai collection vẫn không trỏ tới cùng một document**: repository và `CouchbaseTemplate` phải được cấu hình đúng bucket/scope/collection, hoặc dùng annotation collection/scope theo phiên bản Spring Data đang triển khai.
+In this example, `authorizedTenantId` is the tenant ID verified by the authorization layer. **The right key in the wrong collection still does not point to the same document**: the repository and `CouchbaseTemplate` must be configured for the correct bucket/scope/collection, or use collection/scope annotations as supported by your Spring Data version.
 
-Tương tự với Couchbase SDK, thao tác phải thực hiện trên `Collection` chính xác:
+Similarly, with the Couchbase SDK, operations must target the exact `Collection`:
 
 ```java
-// Ví dụ SDK: bucket "commerce", scope "sales", collection "shared".
+// SDK example: bucket "commerce", scope "sales", collection "shared".
 com.couchbase.client.java.Collection shared =
         cluster.bucket("commerce").scope("sales").collection("shared");
 
@@ -334,16 +334,16 @@ String key = DocumentKeyFactory.order("acme", orderId);
 var result = shared.get(key);
 ```
 
-Về mặt định danh, một document được xác định bởi **(bucket, scope, collection, key)** trong ngữ cảnh cluster/endpoint. Chỉ log mỗi `key` có thể gây nhầm lẫn nếu cùng ID xuất hiện ở nhiều collection; nên log thêm ngữ cảnh collection khi điều tra sự cố.
+In terms of identity, a document is uniquely identified by **(bucket, scope, collection, key)** within a cluster/endpoint context. Logging only `key` can be misleading if the same ID appears in multiple collections; include collection context when investigating incidents.
 
-## 8. Chặn va chạm lúc ghi: key đúng vẫn cần thao tác đúng
+## 8. Preventing Write-Time Collisions: Even a Good Key Needs the Right Operation
 
-Có hai loại lỗi thường bị đánh đồng:
+Two kinds of errors are often conflated:
 
-- **Va chạm định danh:** hai thực thể khác nhau được tính thành cùng chuỗi key vì quy tắc thiết kế sai, thiếu namespace hoặc chuẩn hóa sai.
-- **Tạo lặp cùng thực thể:** hai yêu cầu đồng thời hoặc một request được retry tạo cùng key vì cùng nhắm đến một thực thể. Đây có thể là sự kiện hợp lệ cần xử lý idempotency, hoặc lỗi nghiệp vụ.
+- **Identity collision:** two different entities compute to the same key string due to flawed design rules, missing namespaces, or broken normalization.
+- **Duplicate creation of the same entity:** two concurrent requests or a retried request generate the same key because they target the same entity. This may be a valid idempotency scenario or a business error.
 
-Với thao tác **tạo mới và không cho ghi đè**, dùng KV `insert` để phát hiện key đã tồn tại:
+For **create-only without overwriting**, use KV `insert` to detect whether the key already exists:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -360,31 +360,31 @@ public void createIfAbsent(Collection collection, String key,
     try {
         collection.insert(key, body);
     } catch (DocumentExistsException e) {
-        throw new IllegalStateException("Document ID đã tồn tại: " + key, e);
+        throw new IllegalStateException("Document ID already exists: " + key, e);
     }
 }
 ```
 
-Đây là đoạn SDK độc lập minh họa ngữ nghĩa `insert-if-absent`. Khi kết hợp SDK với Spring Data, cần đảm bảo định dạng body và metadata ánh xạ nhất quán với entity; không giả định mọi document do SDK ghi tối giản đều đọc được bằng mọi repository đã cấu hình.
+This is a standalone SDK snippet illustrating `insert-if-absent` semantics. When combining the SDK with Spring Data, keep the body format and mapping metadata consistent with your entities; do not assume every minimal document written via the SDK can be read by every configured repository.
 
-**Không** sử dụng quy trình `findById(key)` → nếu rỗng thì `save(...)` để đảm bảo chỉ một creator thành công: hai request có thể cùng thấy rỗng trước khi một trong hai ghi. Và không coi mọi lời gọi `repository.save(...)` là cam kết insert-if-absent độc lập với trạng thái entity.
+**Do not** use a `findById(key)` → if empty then `save(...)` pattern to guarantee a single creator succeeds: two requests can both see empty before either writes. And do not assume every `repository.save(...)` call guarantees insert-if-absent regardless of entity state.
 
-Quy tắc xử lý khi `insert` trả về document đã tồn tại:
+Rules for handling `insert` when the document already exists:
 
-1. Nếu đang tạo **một thực thể khác** nhưng trùng ID, đây là lỗi định danh hoặc xung đột cần chặn.
-2. Nếu đây là **retry của cùng một yêu cầu**, cần kiểm tra idempotency key hoặc dữ liệu đã lưu để trả kết quả có nghĩa, thay vì tạo một ID mới rồi lặp lại nghiệp vụ.
-3. Khi cập nhật document hiện hữu, dùng cơ chế **CAS / `@Version`** nếu cần phát hiện xung đột ghi. CAS xử lý phiên bản, không thay thế sự duy nhất của ID.
+1. If creating **a different entity** that collided on ID, this is an identity bug or conflict that must be rejected.
+2. If this is a **retry of the same request**, check the idempotency key or persisted state to return a meaningful result rather than generating a new ID and repeating the business action.
+3. When updating an existing document, use **CAS / `@Version`** if write conflicts must be detected. CAS manages concurrency versioning; it does not replace ID uniqueness.
 
-Nếu ID có TTL và document đã hết hạn, `insert` với ID cũ có thể thành công lại. Vì vậy, `insert-if-absent` ràng buộc trạng thái **đang tồn tại**, không ràng buộc lịch sử vĩnh viễn của ID.
+If the ID has a TTL and the document has expired, `insert` with the old ID can succeed again. Thus, `insert-if-absent` constrains the **currently existing** state, not the permanent history of an ID.
 
-## 9. Prefix không phải chỉ mục hoặc cơ chế liệt kê theo khóa
+## 9. Prefixes Are Not Indexes or Key-Listing Mechanisms
 
-Một hiểu nhầm phổ biến là có thể dùng KV để truy xuất mọi document `order::acme::*`. KV API của Couchbase tối ưu cho **một key chính xác**; tiền tố theo quy ước không tạo thao tác KV liệt kê khóa theo wildcard.
+A common misconception is that KV can retrieve all `order::acme::*` documents. Couchbase's KV API is optimized for **one exact key**; convention-based prefixes do not create a wildcard key-listing KV operation.
 
-Ví dụ cần lấy 20 đơn gần nhất của tenant `acme`. Hãy lưu các thuộc tính cần lọc và sắp xếp trong body, rồi thiết kế **chỉ mục SQL++** cho workload:
+Suppose you need the 20 most recent orders for tenant `acme`. Store the filter and sort attributes in the body, then design a **SQL++ index** for that workload:
 
 ```sql
--- Bucket commerce, scope sales, collection shared chỉ là ví dụ.
+-- Bucket commerce, scope sales, collection shared are illustrative.
 CREATE INDEX ix_shared_order_tenant_created
 ON `commerce`.`sales`.`shared`(tenantId, createdAt DESC)
 WHERE docType = "order";
@@ -399,46 +399,46 @@ ORDER BY d.createdAt DESC
 LIMIT 20;
 ```
 
-Ở ví dụ này, các dấu ` quanh tên keyspace là **backtick của cú pháp SQL++** sau khi hiện thực. Tham số `$tenantId` phải được bind qua API truy vấn; không đưa thẳng giá trị client vào SQL++ bằng phép nối chuỗi.
+In this example, the ` around the keyspace name are **SQL++ syntax backticks** once materialized. Parameter `$tenantId` must be bound via the query API; never concatenate client values directly into SQL++ strings.
 
-Lưu ý đoạn entity ở phần 7 chưa định nghĩa `createdAt` vì đang minh họa ánh xạ ID. Để chạy truy vấn này, document thực tế **phải lưu `createdAt`**, đồng thời tạo index phù hợp và kiểm tra kế hoạch `EXPLAIN` cùng đặc tính nhất quán index. Nếu cần đọc ngay một document mới ghi khi đã biết ID, đường đọc KV trực tiếp thường thích hợp hơn.
+Note that the entity in Section 7 did not define `createdAt` because it was focused on ID mapping. To run this query, actual documents **must store `createdAt`**, alongside creating the right index and checking the `EXPLAIN` plan and index consistency characteristics. If you need to immediately read a just-written document whose ID is known, direct KV lookup is usually more appropriate.
 
-Không nên lấy việc dùng `LIKE "order::acme::%"` trên `META().id` làm mặc định cho mọi danh sách đơn hàng. Cú pháp SQL++ vẫn là truy vấn qua hệ thống query/index và cần kế hoạch chỉ mục tương ứng; nó không biến thành phép quét prefix của KV.
+Do not make `LIKE "order::acme::%"` on `META().id` the default for all order listings. That SQL++ expression still runs through the query/index engine and needs an appropriate index plan; it does not turn into a KV prefix scan.
 
-## 10. Quản lý thay đổi namespace qua các phiên bản
+## 10. Managing Namespace Changes Across Versions
 
-Đổi từ `order::o-101` sang `order::acme::o-101` là **thay document ID**, không chỉ đổi một nhãn trong body. Cùng logic như vậy, thêm `v2::` vào đầu khóa sẽ tạo định danh mới.
+Changing from `order::o-101` to `order::acme::o-101` is **changing the document ID**, not merely changing a label in the body. By the same logic, prepending `v2::` to a key creates a new identifier.
 
-Một lộ trình chuyển đổi có kiểm soát:
+A controlled migration path:
 
-1. **Định nghĩa quy tắc mới** và công bố những service nào ghi/đọc key.
-2. **Chặn ghi mới theo quy tắc cũ** hoặc thiết kế chiến lược phối hợp ghi phù hợp, tránh hai bản dữ liệu độc lập phát sinh.
-3. **Sao chép/di chuyển dữ liệu** sang key mới; xác minh payload, TTL cần duy trì và các tham chiếu.
-4. **Chuyển đường đọc** theo lịch triển khai, có thể hỗ trợ đọc key cũ tạm thời khi cần tương thích.
-5. **Xác minh đầy đủ** các liên kết, cache, sự kiện, retry và lượng dữ liệu trước khi xóa key cũ.
+1. **Define the new rule** and publish which services write/read keys.
+2. **Stop new writes under the old rule** or design a coordinated dual-write strategy to avoid two independent copies diverging.
+3. **Copy/migrate data** to the new keys; verify payloads, TTLs to preserve, and references.
+4. **Switch read paths** according to the rollout schedule, optionally supporting fallback reads of old keys temporarily when compatibility is needed.
+5. **Thoroughly verify** links, caches, events, retries, and data counts before deleting old keys.
 
-Tùy nhu cầu tính nguyên tử, có thể cần transaction được hỗ trợ hoặc quy trình bù trừ vì đổi key thường gồm nhiều thao tác. Không giả định sửa `@Id` của một entity là thao tác rename document được Couchbase thực hiện tự động.
+Depending on atomicity requirements, you may need supported transactions or a compensation workflow because changing keys typically spans multiple operations. Do not assume editing an entity's `@Id` performs an automatic document rename in Couchbase.
 
-Nếu chỉ thay **cấu trúc JSON bên trong document**, hãy cân nhắc trường `schemaVersion` trong body; đừng tự động đổi prefix/ID chỉ vì model Java có thêm trường. Namespace của key nên ổn định lâu hơn những thay đổi schema thông thường.
+If you are only changing the **JSON structure inside the document**, consider a `schemaVersion` field in the body; do not change the key prefix/ID just because a Java model adds fields. Key namespaces should remain stable far longer than routine schema evolutions.
 
-## 11. Kiểm thử hợp đồng tạo khóa
+## 11. Testing the Key Construction Contract
 
-Các trường hợp nên được kiểm thử bằng unit test cho factory và integration test cho đường KV:
+Cases that should be verified with unit tests for the factory and integration tests for KV paths:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Tạo `order` và `customer` với cùng ID nghiệp vụ | Hai key khác nhau khi cùng collection |
-| Cùng order ID ở hai tenant | Hai key khác nhau |
-| Cùng input hợp lệ qua nhiều lần gọi | Chính xác cùng một key |
-| Thành phần chứa `::` hoặc ký tự không hợp lệ | Bị từ chối hoặc encode đúng quy tắc |
-| Tenant viết hoa trong hệ thống chỉ chấp nhận chữ thường | Bị từ chối tại key factory; chuẩn hóa xảy ra tại nơi đã thống nhất |
-| Giá trị rỗng, `null`, key quá 250 byte | Bị từ chối |
-| Hai `insert` đồng thời cho cùng key | Một lần thành công, lần kia nhận xung đột tồn tại |
-| Repository chỉ vào sai collection | Không thể đọc cùng document dù key trùng |
-| Đọc danh sách theo tenant | Có query/index và không kỳ vọng KV wildcard |
-| Thay đổi status, cập nhật timestamp | Không làm thay document ID |
+| Generate `order` and `customer` with the same business ID | Two distinct keys in the same collection |
+| Same order ID across two tenants | Two distinct keys |
+| Same valid inputs across repeated calls | Exact same key |
+| Component containing `::` or invalid characters | Rejected or encoded according to rules |
+| Uppercase tenant in a lowercase-only system | Rejected at key factory; normalization occurs at the agreed boundary |
+| Empty value, `null`, key over 250 bytes | Rejected |
+| Two concurrent `insert` calls for the same key | One succeeds, the other receives an existence conflict |
+| Repository pointing to the wrong collection | Cannot read the same document even with matching key |
+| Listing by tenant | Uses query/index and does not expect KV wildcards |
+| Changing status or updating timestamp | Does not change the document ID |
 
-Ví dụ ý tưởng kiểm thử ngắn:
+Short test idea example:
 
 ```java
 UUID sameId = UUID.fromString(
@@ -451,15 +451,15 @@ assert !acmeOrder.equals(globexOrder);
 assert acmeOrder.equals(DocumentKeyFactory.order("acme", sameId));
 ```
 
-Câu lệnh `assert` trong Java chỉ chạy khi JVM bật assertions; với test tự động thực tế nên dùng assertions của JUnit. Unit test factory đảm bảo tính xác định của chuỗi key, còn hành vi tranh chấp ghi cần được xác minh ở integration test với Couchbase.
+Java's `assert` statement only executes when the JVM has assertions enabled; in real automated tests, use JUnit assertions. Factory unit tests verify string determinism, while write contention behavior must be verified in integration tests against Couchbase.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Một nền tảng học tập lưu chung `Course`, `Enrollment` và `Progress` trong collection `learning`. Mỗi tenant có thể dùng cùng mã khóa học như `JAVA-101`. Mỗi học viên chỉ có một bản tiến độ cho mỗi khóa học, nhưng có thể đăng ký lại khóa học nhiều lần. API thường biết `tenantId`, `learnerId` và `courseId`.
+A learning platform stores `Course`, `Enrollment`, and `Progress` together in the `learning` collection. Different tenants can use the same course code such as `JAVA-101`. Each learner has only one progress record per course, but can re-enroll in a course multiple times. APIs usually know `tenantId`, `learnerId`, and `courseId`.
 
-**Yêu cầu:** đề xuất prefix/namespace cho ba loại document; chỉ ra loại nào cần thêm định danh phát sinh để tránh trùng; nêu một truy vấn không thể giải bằng KV prefix.
+**Task:** propose prefixes/namespaces for the three document types; indicate which type needs an additional generated identifier to avoid collisions; name one query that cannot be solved with a KV prefix.
 
-**Gợi ý:**
+**Hint:**
 
 ```text
 course::acme::java-101
@@ -467,8 +467,8 @@ enrollment::acme::<enrollmentUuid>
 progress::acme::<learnerId>::<courseId>
 ```
 
-Với `Enrollment`, mỗi lần đăng ký là một thực thể riêng nên dùng `enrollmentUuid` bất biến. Với `Progress`, mẫu ghép là hợp lý nếu nghiệp vụ duy trì một tiến độ tổng hợp cho từng cặp learner–course; cần kiểm soát encoding của các thành phần. Để liệt kê **mọi học viên chưa hoàn thành** một course, lưu `tenantId`, `courseId` và `completionStatus` trong body, rồi dùng SQL++ và index phù hợp.
+For `Enrollment`, each enrollment is a distinct entity, so use an immutable `enrollmentUuid`. For `Progress`, the composite pattern makes sense if business rules maintain a single aggregate progress record per learner–course pair; component encoding must be controlled. To list **all learners who have not completed** a course, store `tenantId`, `courseId`, and `completionStatus` in the body, then use SQL++ with an appropriate index.
 
-## Kết luận
+## Conclusion
 
-**Tiền tố phân loại** giúp phân biệt kiểu document; **namespace** làm rõ tenant hoặc miền định danh; **quy tắc tạo khóa** phải chống nhập nhằng, chuẩn hóa sai và va chạm khi ghi đồng thời. Trong Spring Data Couchbase, chúng là hợp đồng ở tầng ứng dụng được biểu diễn bằng chuỗi `@Id`, hoạt động bên trong phạm vi collection thật của Couchbase. Thiết kế tốt có factory dùng chung, key ổn định, phạm vi phân quyền rõ ràng, thao tác `insert` đúng ngữ nghĩa và các truy vấn SQL++/index riêng cho nhu cầu liệt kê. Nhờ vậy, thêm tenant, dịch vụ và loại document không khiến các ID hiện tại mất ý nghĩa hoặc ghi đè dữ liệu của nhau.
+**Type prefixes** distinguish document types; **namespaces** clarify tenant or identity domains; **key construction rules** must prevent ambiguity, bad normalization, and write-time collisions. In Spring Data Couchbase, these form an application-layer contract expressed as the `@Id` string operating inside Couchbase's actual collection boundary. A solid design features a shared key factory, stable keys, explicit authorization boundaries, proper `insert` write semantics, and dedicated SQL++/indexed queries for listing needs. As a result, adding tenants, services, and document types will not invalidate existing IDs or overwrite each other's data.

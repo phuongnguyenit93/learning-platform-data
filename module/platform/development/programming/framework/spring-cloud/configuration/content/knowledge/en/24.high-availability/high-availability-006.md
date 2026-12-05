@@ -1,55 +1,55 @@
-# Ứng dụng đã chạy so với ứng dụng vừa khởi động khi mất nguồn cấu hình
+# Running Applications vs. Starting Applications When the Configuration Source Is Lost
 
-Khi Config Server hoặc repository cấu hình gặp sự cố, một ứng dụng vừa khởi động và một ứng dụng đã chạy ổn định thường có hành vi khác nhau. Ứng dụng mới cần lấy cấu hình trong quá trình bootstrap. Nếu nguồn cấu hình bắt buộc không truy cập được, quá trình khởi động có thể thất bại. Ứng dụng đang chạy thường đã nạp cấu hình vào Spring Environment và bind giá trị vào bean; việc mất kết nối sau đó không tự động xóa các giá trị đang nằm trong bộ nhớ.
+When Config Server or the configuration repository fails, a newly starting application and a steadily running application behave differently. A new application must fetch configuration during bootstrap. If a mandatory configuration source is unreachable, startup can fail. A running application has already loaded configuration into the Spring Environment and bound values into beans; losing connectivity afterward does not automatically erase the values held in memory.
 
-Sự khác biệt này tạo ra một rủi ro vận hành dễ bị bỏ sót: hệ thống vẫn phục vụ traffic bằng các instance cũ, nhưng không thể thay thế instance lỗi hoặc scale out vì replica mới không lấy được cấu hình. Nếu restart hàng loạt trong lúc Config Server hoặc Git đang mất kết nối, số instance sẵn sàng có thể giảm nhanh.
+This difference creates an easily overlooked operational risk: the system continues serving traffic with existing instances, yet cannot replace failed instances or scale out because new replicas cannot retrieve configuration. If a mass restart happens while Config Server or Git is down, available capacity can drop rapidly.
 
-Bài học này phân tích hai thời điểm đó, cách Spring Cloud Config Client xử lý nguồn cấu hình bắt buộc và tùy chọn, retry khi khởi động, hành vi refresh khi đang chạy, chính sách stale configuration, local fallback, readiness/liveness và cách phục hồi sau khi nguồn cấu hình hoạt động trở lại.
+This lesson analyzes those two moments, how Spring Cloud Config Client handles mandatory and optional configuration sources, startup retries, refresh behavior at runtime, stale configuration policies, local fallbacks, readiness/liveness, and recovery once the configuration source comes back online.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao process đang chạy có thể tiếp tục dùng cấu hình đã nạp khi Config Server mất kết nối.
-- Dự đoán hành vi của instance mới khi Config Server không truy cập được.
-- Phân biệt Config Data import bắt buộc với import có tiền tố optional.
-- Cấu hình fail-fast và retry phù hợp với chế độ bootstrap đang dùng.
-- Nhận biết refresh thất bại khác với mất kết nối thông thường.
-- Thiết kế last-known-good, local fallback và chính sách giới hạn tuổi cấu hình.
-- Dùng readiness và liveness để tránh restart loop khi nguồn cấu hình gián đoạn.
-- Phục hồi theo canary và xác minh cấu hình trên từng instance.
+- Explain why running processes can keep using loaded configuration when Config Server loses connectivity.
+- Predict the behavior of new instances when Config Server is unreachable.
+- Distinguish mandatory Config Data imports from imports with the optional prefix.
+- Configure fail-fast and retries suited to the active bootstrap mode.
+- Recognize why a failed refresh differs from normal connectivity loss.
+- Design last-known-good, local fallback, and configuration age-limit policies.
+- Use readiness and liveness to avoid restart loops during configuration source disruptions.
+- Recover using a canary and verify configuration on each instance.
 
-## 1. Hai thời điểm, hai đường đi cấu hình
+## 1. Two Moments, Two Configuration Paths
 
-Ứng dụng lấy cấu hình từ xa trong quá trình khởi động. Với Config Data API, Spring Boot đọc <code>spring.config.import</code> rồi gọi Config Server trước khi hoàn tất việc tạo application context. Với bootstrap legacy, Config Client tải property source trong bootstrap context trước khi context chính được tạo.
+Applications fetch remote configuration during startup. With the Config Data API, Spring Boot reads <code>spring.config.import</code> and calls Config Server before finishing application context creation. With legacy bootstrap, Config Client loads property sources in the bootstrap context before the main context is created.
 
-Sau khi khởi động, Environment và các bean đã nhận cấu hình. Khi Config Server mất kết nối, process không tự động quay lại bước bootstrap. Nó tiếp tục sử dụng trạng thái đã nạp cho tới khi có một hành động khác như refresh, restart hoặc logic riêng của ứng dụng thay đổi cấu hình.
+After startup, the Environment and beans have received their configuration. When Config Server loses connectivity, the process does not automatically revert to the bootstrap step. It continues using the loaded state until another action—such as a refresh, restart, or custom application logic—changes the configuration.
 
 ~~~mermaid
 flowchart TD
-    A["Config Server / Git mất kết nối"] --> B{"Ứng dụng ở trạng thái nào?"}
-    B -->|"Đang khởi động"| C["Config Client cần fetch remote config"]
-    C --> D{"Import bắt buộc?"}
-    D -->|"Có"| E["Retry theo policy rồi fail startup nếu vẫn lỗi"]
-    D -->|"Không, optional"| F["Tiếp tục bằng cấu hình local/default"]
-    B -->|"Đã chạy"| G["Environment và bean đã có snapshot"]
-    G --> H["Tiếp tục dùng giá trị trong process"]
-    H --> I["Refresh hoặc restart trong lúc nguồn vẫn lỗi?"]
-    I --> J["Refresh có thể thất bại; cần kiểm tra trạng thái"]
-    I --> K["Restart phải fetch lại; có thể không khởi động được"]
+    A["Config Server / Git loses connectivity"] --> B{"What state is the application in?"}
+    B -->|"Starting up"| C["Config Client must fetch remote config"]
+    C --> D{"Mandatory import?"}
+    D -->|"Yes"| E["Retry per policy then fail startup if still failing"]
+    D -->|"No, optional"| F["Continue with local/default configuration"]
+    B -->|"Already running"| G["Environment and beans already have a snapshot"]
+    G --> H["Continue using in-process values"]
+    H --> I["Refresh or restart while source is still down?"]
+    I --> J["Refresh may fail; must inspect state"]
+    I --> K["Restart must re-fetch; may fail to start"]
 ~~~
 
-Có thể hình dung:
+You can picture it as:
 
-- **Instance cũ:** đã có cấu hình trong bộ nhớ, có thể tiếp tục xử lý request.
-- **Instance mới:** chưa có snapshot cấu hình, phải lấy nguồn cần thiết hoặc dùng fallback được thiết kế trước.
-- **Instance được refresh:** chủ động yêu cầu cấu hình mới; đây là một lần truy cập nguồn từ xa khác với việc process giữ cấu hình cũ.
+- **Existing instance:** already holds configuration in memory and can continue processing requests.
+- **New instance:** does not yet have a configuration snapshot and must fetch the required source or use a pre-designed fallback.
+- **Refreshed instance:** actively requests new configuration; this is a remote source access distinct from a process simply retaining old configuration.
 
-Mất nguồn cấu hình không nhất thiết làm toàn bộ ứng dụng dừng ngay. Rủi ro lớn nhất thường xuất hiện khi một instance cần restart, scale out hoặc refresh trong lúc nguồn chưa phục hồi.
+Losing the configuration source does not necessarily bring down the entire application immediately. The greatest risk typically arises when an instance needs to restart, scale out, or refresh while the source has not yet recovered.
 
-## 2. Điều gì được giữ lại trong ứng dụng đang chạy?
+## 2. What Is Retained in a Running Application?
 
-Sau khi Config Client tải Environment thành công, các property source được thêm vào Spring Environment trong process. Bean dùng <code>@ConfigurationProperties</code>, <code>@Value</code> hoặc constructor injection đã nhận giá trị theo cơ chế bind tương ứng.
+Once Config Client successfully loads the Environment, property sources are added to the in-process Spring Environment. Beans using <code>@ConfigurationProperties</code>, <code>@Value</code>, or constructor injection have already received their values via their respective binding mechanisms.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 orders:
@@ -67,29 +67,29 @@ public class ReservationProperties {
     private Duration timeout;
     private int maxAttempts;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Nếu Config Server ngừng hoạt động sau khi bean đã được tạo:
+If Config Server goes down after beans are created:
 
-- Spring Environment vẫn chứa property source đã nạp trong process.
-- Bean đã bind vẫn giữ các giá trị đã nhận.
-- Một lời gọi nghiệp vụ không tự động truy vấn Config Server cho mỗi property.
-- Một HTTP client hoặc connection pool đã được tạo có thể tiếp tục dùng cấu hình cũ.
-- Log có thể báo lỗi khi có refresh hoặc health check chủ động gọi Config Server, dù request nghiệp vụ vẫn hoạt động.
+- The Spring Environment still contains the property sources loaded in-process.
+- Bound beans retain the values they received.
+- Business method calls do not automatically query Config Server for every property.
+- Already-created HTTP clients or connection pools can continue using the old configuration.
+- Logs may report errors if a refresh or active health check calls Config Server, even while business requests keep working.
 
-Điều này không có nghĩa mọi thành phần đều tiếp tục khỏe mạnh. Nếu ứng dụng tự gọi Config Server trong runtime, dùng dynamic secret lease, tự tạo client mới hoặc có refresh watcher, những phần đó vẫn có thể gặp lỗi. Cũng cần tách sự cố Config Server khỏi sự cố của dependency nghiệp vụ: cấu hình cũ có thể còn trong bộ nhớ nhưng database hoặc downstream mà cấu hình trỏ tới đã hỏng.
+This does not mean every component stays healthy. If the application explicitly calls Config Server at runtime, uses dynamic secret leases, constructs new clients dynamically, or runs a refresh watcher, those parts can still fail. You must also separate a Config Server outage from a business dependency outage: old configuration may remain in memory while the database or downstream service it points to is broken.
 
-### Cấu hình đang chạy là snapshot, không phải bản sao bền vững
+### Running configuration is a snapshot, not a durable copy
 
-Snapshot trong Environment nằm trong bộ nhớ của process. Nó không mặc nhiên được lưu thành bản cache bền vững để dùng lại sau restart.
+The snapshot in the Environment lives in process memory. It is not automatically persisted as a durable cache to reuse across restarts.
 
-Khi process bị dừng và khởi động lại, bộ nhớ cũ mất đi. Instance mới phải lấy cấu hình từ Config Server hoặc một nguồn fallback được cấu hình rõ ràng. Không nên coi việc một replica cũ vẫn chạy được là bằng chứng rằng hệ thống có thể khởi động lại trong lúc Config Server đang mất.
+When the process stops and restarts, the old memory is gone. The new instance must retrieve configuration from Config Server or an explicitly configured fallback source. Do not treat the fact that an existing replica is still running as proof that the system can restart while Config Server is down.
 
-## 3. Instance mới cần nguồn cấu hình ngay trong startup
+## 3. New Instances Need the Configuration Source During Startup
 
-Với Config Data API, ứng dụng thường khai báo:
+With the Config Data API, applications typically declare:
 
 ~~~yaml
 spring:
@@ -97,20 +97,20 @@ spring:
     import: "configserver:https://config.internal"
 ~~~
 
-Import không có tiền tố <code>optional:</code> là bắt buộc. Nếu Config Server không truy cập được và không có cơ chế phục hồi thành công, quá trình khởi động sẽ thất bại.
+An import without the <code>optional:</code> prefix is mandatory. If Config Server is unreachable and no recovery mechanism succeeds, startup will fail.
 
-Điều này phù hợp khi ứng dụng không thể hoạt động an toàn nếu thiếu cấu hình từ xa, ví dụ:
+This fits when the application cannot operate safely without remote configuration, for example:
 
-- Endpoint database hoặc credential bắt buộc chỉ có ở Config Server.
-- Các giới hạn an toàn phải được nạp trước khi nhận traffic.
-- Ứng dụng cần biết đúng tenant, queue hoặc downstream để tránh xử lý nhầm dữ liệu.
-- Không có local default an toàn cho các thuộc tính cốt lõi.
+- Mandatory database endpoints or credentials exist only in Config Server.
+- Safety limits must be loaded before accepting traffic.
+- The application must know the exact tenant, queue, or downstream target to avoid processing wrong data.
+- No safe local defaults exist for core properties.
 
-Lợi ích của startup fail là không đưa một instance thiếu cấu hình vào service pool. Nhược điểm là khả năng scale out hoặc phục hồi replica phụ thuộc vào tính sẵn sàng của Config Server và backend cấu hình.
+The benefit of startup failure is preventing an under-configured instance from entering the service pool. The drawback is that scaling out or recovering replicas depends on the availability of Config Server and its configuration backend.
 
-### Import tùy chọn
+### Optional import
 
-Nếu khai báo:
+If you declare:
 
 ~~~yaml
 spring:
@@ -118,15 +118,15 @@ spring:
     import: "optional:configserver:https://config.internal"
 ~~~
 
-ứng dụng được phép tiếp tục startup khi không lấy được cấu hình từ Config Server. Nó sẽ dùng các nguồn còn lại như cấu hình đóng gói trong artifact, file local, biến môi trường và default trong code.
+the application is allowed to continue starting up when configuration cannot be retrieved from Config Server. It falls back to remaining sources such as configuration packaged in the artifact, local files, environment variables, and defaults in code.
 
-Optional không tạo ra một bản sao cấu hình từ xa. Nó chỉ cho phép bỏ qua nguồn không khả dụng. Nếu một thuộc tính bắt buộc không có ở các nguồn còn lại, ứng dụng vẫn có thể thất bại khi bind, validate hoặc khởi tạo bean.
+Optional does not create a copy of remote configuration. It only permits skipping an unavailable source. If a mandatory property is absent from the remaining sources, the application can still fail during binding, validation, or bean initialization.
 
-Dùng optional chỉ khi ứng dụng có chế độ chạy suy giảm được thiết kế và kiểm thử. Không dùng optional để che lỗi kết nối trong khi vẫn giả định instance mới đã có cấu hình production đầy đủ.
+Use optional only when the application has a designed and tested degraded mode. Do not use optional to hide connection errors while still assuming a new instance has full production configuration.
 
-## 4. Legacy bootstrap và fail-fast
+## 4. Legacy Bootstrap and Fail-Fast
 
-Các dự án dùng bootstrap legacy thường khai báo địa chỉ Config Server trong <code>bootstrap.yml</code>:
+Projects using legacy bootstrap typically declare the Config Server address in <code>bootstrap.yml</code>:
 
 ~~~yaml
 spring:
@@ -138,17 +138,17 @@ spring:
       fail-fast: true
 ~~~
 
-Với <code>fail-fast: true</code>, client yêu cầu quá trình bootstrap thất bại khi không thể lấy cấu hình từ xa theo policy. Đây là cách ngăn instance mới chạy với cấu hình thiếu khi remote configuration là bắt buộc.
+With <code>fail-fast: true</code>, the client instructs the bootstrap process to fail when remote configuration cannot be retrieved per policy. This prevents new instances from running with missing configuration when remote configuration is mandatory.
 
-Nếu fail-fast bị tắt, một số cấu hình legacy cho phép ứng dụng tiếp tục khởi động sau lỗi fetch, tùy phiên bản và cách cấu hình. Khi đó, cần kiểm tra rõ giá trị nào được dùng thay thế và liệu ứng dụng có vượt qua validation an toàn hay không.
+If fail-fast is disabled, some legacy setups allow the application to continue starting after a fetch failure, depending on version and configuration. In that case, explicitly verify which fallback values are used and whether the application passes safety validation.
 
-Không trộn hướng dẫn Config Data API và bootstrap legacy như thể chúng là một cơ chế duy nhất. Hãy xác định dự án đang dùng cách nạp cấu hình nào, dependency nào bật bootstrap và thuộc tính nào thực sự được đọc ở giai đoạn đó.
+Do not mix Config Data API and legacy bootstrap guidance as if they were a single mechanism. Identify which configuration loading mechanism the project uses, which dependency enables bootstrap, and which properties are actually read at that phase.
 
-## 5. Retry khi nguồn cấu hình tạm thời không sẵn sàng
+## 5. Retrying When the Configuration Source Is Temporarily Unavailable
 
-Config Server có thể chưa sẵn sàng trong vài giây đầu do DNS, load balancer, Git clone/fetch, TLS hoặc quá trình triển khai. Retry hữu hạn giúp client vượt qua gián đoạn ngắn.
+Config Server may be unavailable for the first few seconds due to DNS, load balancer, Git clone/fetch, TLS, or deployment rollouts. Bounded retries help clients weather brief disruptions.
 
-Ví dụ cấu hình retry thường gặp:
+Common retry configuration example:
 
 ~~~yaml
 spring:
@@ -161,83 +161,83 @@ spring:
         multiplier: 1.5
 ~~~
 
-Các thuộc tính và điều kiện bật retry phụ thuộc phiên bản Spring Cloud Config và chế độ Config Data/legacy bootstrap. Nhiều cấu hình retry cần các dependency Spring Retry và AOP tương ứng. Kiểm tra tài liệu của release train đang dùng và xác nhận bằng startup test.
+Retry properties and activation requirements depend on the Spring Cloud Config version and Config Data vs. legacy bootstrap mode. Many retry setups require the corresponding Spring Retry and AOP dependencies. Check your release train documentation and verify with a startup test.
 
-Retry nên có:
+Retries should include:
 
-- Số lần thử tối đa.
-- Khoảng chờ ban đầu và hệ số tăng dần.
-- Giới hạn thời gian khởi động phù hợp với startup budget.
-- Log và metric cho số lần thử, lỗi cuối cùng và thời gian chờ.
-- Phân biệt lỗi tạm thời với lỗi cấu hình vĩnh viễn như 401/403 hoặc application/profile/label không tồn tại.
+- Maximum attempt count.
+- Initial wait interval and backoff multiplier.
+- Startup duration cap aligned with the startup budget.
+- Logs and metrics for attempt count, final error, and wait time.
+- Distinction between transient failures and permanent configuration errors such as 401/403 or missing application/profile/label.
 
-Không retry vô hạn. Nếu Config Server sai credential hoặc repository không có cấu hình cho application, lặp request chỉ kéo dài thời gian phục hồi và tạo tải lên hệ thống đang gặp sự cố.
+Never retry infinitely. If Config Server has wrong credentials or the repository lacks configuration for the application, repeating requests only delays recovery and adds load to a struggling system.
 
-### Retry không thay thế high availability
+### Retries do not replace high availability
 
-Retry giúp một request chịu được gián đoạn ngắn. Nó không thay thế nhiều Config Server instance, backend Git sẵn sàng, DNS/LB đáng tin cậy hoặc một chiến lược fallback. Nếu tất cả instance đều không truy cập được backend cấu hình trong thời gian dài, retry cuối cùng vẫn thất bại.
+Retries help a request survive brief interruptions. They do not replace multiple Config Server instances, a highly available Git backend, reliable DNS/LB, or a fallback strategy. If all instances remain unable to reach the configuration backend for an extended period, retries will still eventually fail.
 
-## 6. Khi Config Server mất kết nối sau khi ứng dụng đã chạy
+## 6. When Config Server Loses Connectivity After Startup
 
-Giả sử orders-service đã khởi động và đang dùng config label <code>release-2026.11</code>. Sau đó Config Server bị mất mạng hoặc Git backend không truy cập được.
+Suppose `orders-service` has started and is using config label <code>release-2026.11</code>. Later, Config Server loses network connectivity or the Git backend becomes unreachable.
 
-Hành vi thường thấy:
+Typical behavior:
 
-1. Các request nghiệp vụ tiếp tục dùng bean và Environment hiện tại.
-2. Health check riêng của Config Server có thể báo lỗi.
-3. Một lần refresh chủ động có thể không lấy được property source mới.
-4. Một sự kiện Bus refresh có thể tới ứng dụng nhưng việc fetch lại từ Config Server thất bại.
-5. Nếu process restart, nó phải thực hiện startup fetch lại và có thể không khởi động được.
-6. Khi nguồn phục hồi, ứng dụng không nhất thiết tự nhận cấu hình mới ngay; cần cơ chế refresh/watch hoặc rollout phù hợp.
+1. Business requests continue using the current beans and Environment.
+2. Config Server's own health checks may report errors.
+3. An explicit refresh may fail to retrieve new property sources.
+4. A Bus refresh event may reach the application, but re-fetching from Config Server fails.
+5. If the process restarts, it must perform the startup fetch again and may fail to start.
+6. When the source recovers, the application does not necessarily pick up new configuration automatically; an appropriate refresh/watch mechanism or rollout is required.
 
-Không nên suy luận rằng Config Client liên tục polling Config Server và tự xóa property source khi server mất. Cơ chế lấy cấu hình ban đầu và cơ chế theo dõi/refresh là các phần riêng biệt.
+Do not infer that Config Client continuously polls Config Server and automatically deletes property sources when the server goes down. Initial configuration fetching and watching/refresh mechanisms are separate parts.
 
-### Mất kết nối không đồng nghĩa cấu hình hết hạn
+### Losing connectivity does not mean configuration expires
 
-Config Server không tự đặt TTL chung cho mọi property source đã nạp vào Spring Environment. Nếu tổ chức muốn giới hạn tuổi của cấu hình, cần tự theo dõi thời điểm fetch thành công, config revision hoặc thời gian kể từ lần xác nhận gần nhất.
+Config Server does not automatically impose a global TTL on all property sources loaded into the Spring Environment. If your organization wants to bound configuration age, you must track the last successful fetch timestamp, config revision, or elapsed time since last verification yourself.
 
-Một ứng dụng có thể tiếp tục chạy bằng cấu hình cũ nhiều giờ nếu process còn sống. Việc đó có thể là chủ đích để giữ dịch vụ hoạt động, nhưng cũng có thể tạo rủi ro nếu cấu hình cũ chứa endpoint đã bị thu hồi, certificate hết hạn hoặc policy bảo mật không còn phù hợp.
+An application can keep running on stale configuration for hours as long as the process stays alive. That may be intentional to preserve uptime, yet it can also pose risks if old configuration contains revoked endpoints, expired certificates, or outdated security policies.
 
-## 7. Refresh thất bại khác với việc không có refresh
+## 7. A Failed Refresh Differs from No Refresh at All
 
-Nếu không có refresh event hoặc thao tác refresh, Environment của process đang chạy thường giữ snapshot đã nạp. Khi có refresh request, ứng dụng chủ động bước vào một luồng tải lại và áp dụng cấu hình.
+Without a refresh event or refresh action, a running process's Environment normally keeps its loaded snapshot. When a refresh request occurs, the application actively enters a flow to reload and apply configuration.
 
-Ví dụ endpoint cục bộ:
+Local endpoint example:
 
 ~~~http
 POST /actuator/refresh
 ~~~
 
-Hoặc sự kiện qua Spring Cloud Bus:
+Or an event via Spring Cloud Bus:
 
 ~~~http
 POST /actuator/busrefresh
 ~~~
 
-Nếu Config Server không truy cập được tại thời điểm đó, refresh có thể thất bại. Cách Environment và bean giữ trạng thái sau lỗi phụ thuộc phiên bản, Config Client mode và thời điểm exception xảy ra. Không được coi một HTTP response lỗi là bằng chứng toàn bộ bean đã quay lại trạng thái trước đó, cũng không coi response thành công là bằng chứng mọi resource đã được tái tạo an toàn.
+If Config Server is unreachable at that moment, the refresh can fail. How the Environment and beans retain state after a failure depends on version, Config Client mode, and where the exception occurs. Never treat an HTTP error response as proof that all beans rolled back to their prior state, nor treat a success response as proof that every resource was safely recreated.
 
-Với <code>@RefreshScope</code>, target bean có thể bị loại khỏi cache scope khi refresh. Target mới thường được tạo khi có lời gọi tiếp theo. Nếu cấu hình hoặc dependency không hợp lệ, việc tạo target mới có thể thất bại tại runtime. Vì thế, refresh phải được kiểm soát và theo dõi sau khi gửi.
+With <code>@RefreshScope</code>, target beans can be evicted from the scope cache on refresh. New targets are normally created on the next call. If configuration or dependencies are invalid, creating the new target can fail at runtime. Therefore, refreshes must be controlled and monitored after dispatch.
 
-### Quy trình khi refresh gặp lỗi
+### Procedure when a refresh fails
 
-1. Dừng phát thêm refresh event diện rộng.
-2. Ghi lại instance, config label, thời điểm và lỗi fetch.
-3. Kiểm tra bean quan trọng và luồng nghiệp vụ đang phục vụ.
-4. Không restart hàng loạt trong lúc nguồn cấu hình chưa phục hồi.
-5. Nếu có thể, giữ traffic trên các instance đang hoạt động ổn định.
-6. Khi nguồn trở lại, xác thực candidate và refresh một canary.
-7. Chỉ mở rộng sau khi canary đã nạp và sử dụng cấu hình thành công.
+1. Stop broadcasting further wide-scale refresh events.
+2. Record the instance, config label, timestamp, and fetch error.
+3. Inspect critical beans and active business traffic.
+4. Do not perform mass restarts while the configuration source has not recovered.
+5. If possible, keep traffic on instances running stably.
+6. When the source returns, validate the candidate and refresh one canary.
+7. Expand only after the canary has successfully loaded and used the configuration.
 
-Nếu không xác định được instance đang giữ trạng thái nào, dùng rolling restart theo một label/commit đã biết sau khi Config Server hoạt động trở lại.
+If you cannot tell which state instances hold, use a rolling restart against a known label/commit after Config Server is working again.
 
-## 8. Optional import và local fallback phải được thiết kế rõ
+## 8. Optional Imports and Local Fallbacks Must Be Explicitly Designed
 
-Optional import có thể giúp một instance mới khởi động trong lúc Config Server không sẵn sàng. Nhưng local fallback cần đủ để ứng dụng hoạt động ở một chế độ an toàn và có giới hạn.
+An optional import can help a new instance start when Config Server is unavailable. However, the local fallback must be sufficient for the application to operate in a safe, bounded mode.
 
-Ví dụ cấu hình đóng gói trong artifact:
+Example configuration packaged in the artifact:
 
 ~~~yaml
-# application.yml trong ứng dụng
+# application.yml in the application
 spring:
   config:
     import: "optional:configserver:https://config.internal"
@@ -249,53 +249,53 @@ orders:
     max-attempts: 1
 ~~~
 
-Trong ví dụ này, nếu Config Server mất kết nối, chức năng reservation bị tắt theo default an toàn. Các endpoint health hoặc chức năng không phụ thuộc reservation vẫn có thể hoạt động.
+In this example, if Config Server loses connectivity, the reservation feature is disabled by a safe default. Health endpoints or features independent of reservation can still operate.
 
-Đây chỉ là ví dụ cho một hệ thống có thể chạy degraded. Không phải ứng dụng nào cũng có thể dùng giá trị mặc định này. Với ứng dụng thanh toán, định tuyến tenant hoặc xác thực, chạy thiếu cấu hình có thể nguy hiểm hơn việc từ chối startup.
+This is only an example for a system capable of degraded operation. Not every application can safely use such defaults. For payment processing, tenant routing, or authentication services, running without full configuration can be more dangerous than refusing startup.
 
-### Local fallback cần đáp ứng điều kiện nào?
+### What requirements must a local fallback meet?
 
-- Chỉ chứa các giá trị không bí mật và thực sự cần để khởi động.
-- Có default an toàn, được review và kiểm thử.
-- Không chứa endpoint hoặc credential production cũ đã hết hiệu lực.
-- Có chế độ degraded rõ ràng để không xử lý nghiệp vụ vượt khả năng.
-- Có metric cho biết remote config không được nạp.
-- Có quy trình chuyển từ fallback sang cấu hình chuẩn khi nguồn phục hồi.
+- Contain only non-secret values genuinely needed to start.
+- Provide safe defaults that are reviewed and tested.
+- Never contain outdated production endpoints or expired credentials.
+- Define a clear degraded mode so it does not process business logic beyond its capability.
+- Emit metrics indicating remote configuration was not loaded.
+- Include a procedure to transition from fallback to standard configuration once the source recovers.
 
-Không đặt secret production trong file local để biến optional import thành cách bỏ qua Config Server. Nếu secret cần thiết, lấy từ secret manager có khả năng sẵn sàng độc lập hoặc giữ startup fail khi không thể xác thực an toàn.
+Do not place production secrets in local files to turn optional import into a way to bypass Config Server. If secrets are required, fetch them from a secret manager with independent availability or keep startup failing when safe authentication is impossible.
 
-## 9. Last-known-good cho instance mới
+## 9. Last-Known-Good for New Instances
 
-Một process đang chạy có thể giữ snapshot trong bộ nhớ, nhưng instance mới không có snapshot đó. Nếu muốn instance mới khởi động khi Config Server chính gặp sự cố, phải có một nguồn last-known-good được lưu trữ bền vững và bảo vệ.
+A running process can keep a snapshot in memory, while a new instance lacks that snapshot. If you need new instances to start during a primary Config Server outage, you must have a durably stored and protected last-known-good source.
 
-Một số lựa chọn:
+Some options:
 
-- Một Config Server replica khác cùng phục vụ đúng repository/label.
-- Git mirror hoặc repository replica được kiểm soát.
-- Một artifact cấu hình bất biến đã được phê duyệt và triển khai cùng release.
-- Một nguồn fallback độc lập, ví dụ secret/config platform có SLA riêng.
-- Một bản config snapshot đã ký và được phân phối theo quy trình release.
+- Another Config Server replica serving the exact same repository/label.
+- A controlled Git mirror or repository replica.
+- An immutable configuration artifact approved and deployed alongside the release.
+- An independent fallback source, such as a secret/config platform with its own SLA.
+- A signed configuration snapshot distributed through the release pipeline.
 
-Không nên tự động ghi toàn bộ Environment đang chạy ra file rồi dùng lại mà không có kiểm soát. Snapshot có thể chứa secret đã giải mã, giá trị tạm thời, thuộc tính không còn hợp lệ hoặc cấu hình của một instance khác.
+Do not automatically dump the entire running Environment to disk and reuse it without controls. A snapshot could contain decrypted secrets, transient values, invalid properties, or configuration belonging to another instance.
 
-Một bản last-known-good cần có metadata:
+A last-known-good copy needs metadata:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| Application | Xác định dịch vụ |
-| Profile | Xác định môi trường |
-| Label/commit | Tái lập nội dung cấu hình |
-| App version | Xác nhận tương thích schema |
-| Timestamp | Biết độ cũ của snapshot |
-| Checksum/signature | Phát hiện nội dung bị thay đổi |
-| Key/secret reference version | Xác định dependency bí mật |
-| Approval/source | Truy vết người hoặc pipeline phát hành |
+| Application | Identifies the service |
+| Profile | Identifies the environment |
+| Label/commit | Reproduces the configuration content |
+| App version | Confirms schema compatibility |
+| Timestamp | Tracks snapshot age |
+| Checksum/signature | Detects content tampering |
+| Key/secret reference version | Identifies secret dependencies |
+| Approval/source | Traces the approver or release pipeline |
 
-Chỉ dùng snapshot nếu nó được xác thực, còn trong giới hạn tuổi cho phép và tương thích với phiên bản ứng dụng đang chạy.
+Use a snapshot only if it is verified, within the allowed age limit, and compatible with the running application version.
 
-## 10. Config Server và Git backend cũng cần high availability
+## 10. Config Server and the Git Backend Also Need High Availability
 
-Khả năng lấy cấu hình phụ thuộc ít nhất hai tầng: endpoint Config Server và backend mà Config Server dùng để đọc cấu hình.
+Configuration retrieval depends on at least two layers: the Config Server endpoint and the backend Config Server reads from.
 
 ~~~mermaid
 flowchart TD
@@ -308,50 +308,50 @@ flowchart TD
     C2 --> S
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Chạy nhiều Config Server instance sau internal load balancer.
-- Các replica có cùng cấu hình bảo mật, encryption key access và repository policy.
-- Dùng Git service có HA hoặc mirror được đồng bộ.
-- Kiểm tra khả năng truy cập Git, credential, TLS và label ở từng Config Server.
-- Không giả định local clone của một replica đồng nghĩa các replica khác có cùng revision.
-- Dùng health/readiness phản ánh khả năng phục vụ config cần thiết, không chỉ process đang sống.
-- Có timeout và connection pool hợp lý cho Git/backend calls.
+- Run multiple Config Server instances behind an internal load balancer.
+- Keep security configuration, encryption key access, and repository policies identical across replicas.
+- Use an HA Git service or synchronized mirror.
+- Verify Git reachability, credentials, TLS, and labels on each Config Server.
+- Do not assume one replica's local clone guarantees other replicas hold the same revision.
+- Use health/readiness checks reflecting the ability to serve required configuration, not just process liveness.
+- Set sensible timeouts and connection pools for Git/backend calls.
 
-Nếu Git upstream mất kết nối, Config Server có thể có bản clone local từ lần fetch trước, nhưng khả năng phục vụ và độ mới phụ thuộc trạng thái clone, cách fetch/pull và phiên bản. Không coi local clone là một cơ chế cache bền vững được bảo đảm nếu chưa kiểm thử tình huống đó.
+If upstream Git loses connectivity, Config Server may hold a local clone from an earlier fetch, though serving capability and freshness depend on clone state, fetch/pull configuration, and version. Do not treat the local clone as a guaranteed durable cache without testing that scenario.
 
-### Cần kiểm tra tính nhất quán giữa các replica
+### Consistency across replicas must be checked
 
-Một load balancer có thể chuyển request giữa nhiều Config Server. Nếu các replica đang ở revision khác nhau, hai instance cùng yêu cầu một application/profile/label có thể nhận giá trị khác nhau.
+A load balancer can route requests across multiple Config Servers. If replicas sit on different revisions, two instances requesting the same application/profile/label may receive different values.
 
-Để tránh tình trạng đó:
+To prevent this:
 
-- Ưu tiên label bất biến như commit hoặc tag đã phát hành.
-- Theo dõi revision được phục vụ bởi từng replica.
-- Không dùng branch thay đổi liên tục cho rollout cần tái lập chính xác.
-- Kiểm tra repository clone/fetch sau khi Git phục hồi.
-- Chỉ đưa replica trở lại pool khi nó phục vụ đúng revision và vượt readiness check.
+- Prefer immutable labels such as commits or released tags.
+- Track the revision served by each replica.
+- Avoid using continuously moving branches for rollouts requiring exact reproducibility.
+- Verify repository clone/fetch after Git recovers.
+- Return a replica to the pool only once it serves the expected revision and passes readiness checks.
 
-## 11. Readiness và liveness khi nguồn cấu hình bị mất
+## 11. Readiness and Liveness When the Configuration Source Is Lost
 
-Readiness quyết định instance có nên nhận traffic hay không. Liveness xác định process có còn sống và cần restart hay không. Không nên dùng cùng một tiêu chí cho cả hai.
+Readiness decides whether an instance should receive traffic. Liveness determines whether the process is alive and needs a restart. Do not use the same criteria for both.
 
-Một chiến lược thường phù hợp:
+A commonly appropriate strategy:
 
-| Trạng thái | Readiness | Liveness |
+| State | Readiness | Liveness |
 |---|---|---|
-| Instance mới chưa lấy được cấu hình bắt buộc | Not ready hoặc startup fail | Không restart liên tục chỉ vì Config Server ngoài tiến trình đang lỗi |
-| Instance cũ có last-known-good còn hợp lệ | Có thể tiếp tục ready, đồng thời báo degraded | Healthy nếu process hoạt động bình thường |
-| Cấu hình đã quá tuổi tối đa theo policy | Not ready nếu nghiệp vụ không được phép dùng stale config | Process vẫn có thể live |
-| Refresh thất bại nhưng snapshot cũ an toàn | Có thể tiếp tục phục vụ theo degraded policy | Healthy |
-| Bean quan trọng lỗi, process không thể phục vụ | Not ready | Chỉ fail liveness nếu process thực sự không thể phục hồi |
-| Config Server đã phục hồi và client nạp thành công | Ready sau khi kiểm tra nghiệp vụ | Healthy |
+| New instance has not retrieved mandatory config | Not ready or startup fails | Do not restart repeatedly solely because external Config Server is failing |
+| Existing instance has valid last-known-good | Can stay ready while reporting degraded | Healthy if the process operates normally |
+| Configuration exceeds maximum policy age | Not ready if business logic must not use stale config | Process can still remain live |
+| Refresh fails but old snapshot is safe | Can continue serving under degraded policy | Healthy |
+| Critical bean failed, process cannot serve | Not ready | Fail liveness only if the process truly cannot recover |
+| Config Server recovered and client loaded successfully | Ready after business checks | Healthy |
 
-Không làm liveness phụ thuộc trực tiếp vào một Config Server bên ngoài nếu điều đó khiến mọi instance restart liên tục khi Config Server outage. Restart loop làm mất snapshot đang hoạt động và có thể biến một sự cố cấu hình thành outage toàn hệ thống.
+Do not make liveness directly depend on an external Config Server if doing so triggers continuous restarts across all instances during a Config Server outage. Restart loops destroy working snapshots and can turn a configuration incident into a system-wide outage.
 
-### Theo dõi tuổi cấu hình
+### Tracking configuration age
 
-Ứng dụng có thể ghi nhận metadata riêng khi fetch config thành công:
+Applications can record custom metadata upon a successful config fetch:
 
 - <code>config.last-successful-fetch</code>
 - <code>config.revision</code>
@@ -359,107 +359,106 @@ Không làm liveness phụ thuộc trực tiếp vào một Config Server bên n
 - <code>config.age-seconds</code>
 - <code>config.refresh.failure.count</code>
 
-Các tên trên là metric/metadata minh họa, không phải property mặc định do Spring Cloud Config tự cung cấp. Không lưu secret hoặc toàn bộ Environment trong metric.
+These names are illustrative metric/metadata examples, not default properties provided automatically by Spring Cloud Config. Never store secrets or the entire Environment in metrics.
 
-Từ đó, readiness có thể áp dụng policy như: cho phép tiếp tục phục vụ nếu config age dưới ngưỡng; chuyển degraded hoặc not ready khi vượt ngưỡng. Ngưỡng cần dựa trên loại cấu hình và rủi ro nghiệp vụ.
+From these, readiness can enforce a policy such as: continue serving while config age is below a threshold; transition to degraded or not ready once exceeded. Thresholds should reflect configuration type and business risk.
 
-## 12. Tình huống scale out và rolling restart trong outage
+## 12. Scaling Out and Rolling Restarts During an Outage
 
-Giả sử một dịch vụ có bốn replica, cả bốn đã chạy với cấu hình hợp lệ. Config Server bị outage.
+Suppose a service has four replicas, all running with valid configuration. Config Server suffers an outage.
 
-| Hành động | Kết quả có thể xảy ra |
+| Action | Possible Outcome |
 |---|---|
-| Giữ nguyên bốn replica | Chúng có thể tiếp tục phục vụ bằng snapshot trong bộ nhớ |
-| Scale từ bốn lên sáu | Hai replica mới có thể fail startup nếu remote config bắt buộc |
-| Restart một replica | Replica đó phải fetch lại; có thể không quay lại Ready |
-| Restart cả bốn | Có nguy cơ mất toàn bộ capacity đang hoạt động |
-| Gửi busrefresh | Event có thể được nhận nhưng fetch config thất bại |
-| Đợi Config Server phục hồi rồi scale | Replica mới có thể khởi động sau khi kiểm tra nguồn đã sẵn sàng |
+| Keep the existing four replicas | They can keep serving using in-memory snapshots |
+| Scale from four to six | The two new replicas may fail startup if remote config is mandatory |
+| Restart one replica | That replica must re-fetch; it may fail to become Ready |
+| Restart all four | Risk of losing all active serving capacity |
+| Send busrefresh | Event may be received, but config fetch fails |
+| Wait for Config Server recovery then scale | New replicas can start after verifying the source is ready |
 
-Trong outage, tránh rolling restart chỉ để “làm mới cho đồng bộ” nếu không có nguồn cấu hình thay thế đã xác nhận. Giữ các replica ổn định có thể là phương án ít rủi ro hơn.
+During an outage, avoid rolling restarts just to "refresh into sync" unless a verified alternative configuration source exists. Keeping stable replicas running is often the lower-risk choice.
 
-### Quy trình quyết định
+### Decision workflow
 
-1. Xác định số replica đang ready và capacity còn lại.
-2. Xác nhận chúng đang dùng revision cấu hình nào.
-3. Xác định mức độ an toàn khi tiếp tục dùng revision đó.
-4. Tạm dừng deployment, scale down và restart không cần thiết.
-5. Khôi phục Config Server hoặc backend Git.
-6. Kiểm tra revision và readiness của Config Server.
-7. Khởi động hoặc restart một canary.
-8. Xác nhận giá trị Environment, binding và luồng nghiệp vụ.
-9. Tiếp tục rollout theo batch.
+1. Determine the number of ready replicas and remaining capacity.
+2. Confirm which configuration revision they are currently using.
+3. Assess whether continuing with that revision is safe.
+4. Pause unnecessary deployments, scale-downs, and restarts.
+5. Restore Config Server or the Git backend.
+6. Verify Config Server revision and readiness.
+7. Start or restart one canary.
+8. Verify Environment values, binding, and business flows.
+9. Resume rollout in batches.
 
-## 13. Xử lý secret và credential khi Config Server mất nguồn
+## 13. Handling Secrets and Credentials When Config Server Loses Its Source
 
-Secret có thể được cung cấp từ Config Server đã giải mã, Vault, cloud secret manager hoặc một hệ thống credential riêng. Không nên gộp mọi trường hợp thành “cấu hình vẫn còn trong memory”.
+Secrets may come from Config Server decryption, Vault, a cloud secret manager, or a separate credential system. Do not lump all cases under "configuration is still in memory."
 
-Với secret tĩnh đã bind vào bean, process có thể tiếp tục giữ giá trị trong bộ nhớ sau khi Config Server mất kết nối. Với dynamic secret có lease, credential có thể hết hạn dù Environment vẫn chứa chuỗi cũ. Database hoặc broker có thể từ chối credential cũ sau thời điểm expiry/revocation.
+For static secrets bound into beans, the process can retain in-memory values after Config Server loses connectivity. For dynamic secrets with leases, credentials can expire even while the Environment still holds the old string. Databases or brokers may reject expired/revoked credentials.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Config Server outage:** không thể fetch property source mới.
-- **Secret provider outage:** không thể lấy secret mới hoặc renew lease.
-- **Credential expiry/revocation:** giá trị đang giữ không còn được dependency chấp nhận.
-- **Certificate expiry:** TLS handshake có thể thất bại dù ứng dụng vẫn có cấu hình cũ.
+- **Config Server outage:** unable to fetch new property sources.
+- **Secret provider outage:** unable to fetch new secrets or renew leases.
+- **Credential expiry/revocation:** held values are no longer accepted by dependencies.
+- **Certificate expiry:** TLS handshakes can fail even while the application retains old configuration.
 
-Với dynamic secret, theo dõi lease TTL và renewal status riêng. Nếu không thể renew trước thời điểm an toàn, đưa instance vào degraded/not-ready theo policy; không giả định snapshot cũ sẽ hoạt động vô thời hạn.
+For dynamic secrets, track lease TTL and renewal status separately. If renewal fails before a safe threshold, transition the instance to degraded/not-ready per policy; do not assume old snapshots work indefinitely.
 
-## 14. Phục hồi sau khi nguồn cấu hình trở lại
+## 14. Recovery After the Configuration Source Returns
 
-Khi Config Server và Git hoạt động trở lại, không nên lập tức phát refresh toàn hệ thống mà chưa xác minh nguồn đã ổn định.
+Once Config Server and Git are operational again, do not immediately issue a system-wide refresh without verifying the source is stable.
 
-Quy trình phục hồi:
+Recovery procedure:
 
-1. Kiểm tra health/readiness của tất cả Config Server replica.
-2. Kiểm tra Git backend, credential, TLS và label/commit.
-3. Xác nhận các replica phục vụ cùng revision dự kiến.
-4. Kiểm tra một request Environment bằng application/profile đại diện.
-5. Xác thực cấu hình candidate bằng đúng phiên bản ứng dụng.
-6. Refresh hoặc restart một canary.
-7. Kiểm tra Environment, config properties, secret access và luồng nghiệp vụ.
-8. Mở rộng tới từng batch, theo dõi lỗi và latency.
-9. Khôi phục scale/deployment đã tạm dừng.
-10. Ghi nhận instance nào vẫn dùng revision cũ hoặc local fallback.
+1. Check health/readiness of all Config Server replicas.
+2. Check Git backend, credentials, TLS, and label/commit.
+3. Confirm replicas serve the expected revision.
+4. Test an Environment request using a representative application/profile.
+5. Validate candidate configuration with the exact application version.
+6. Refresh or restart one canary.
+7. Verify Environment, config properties, secret access, and business flows.
+8. Expand batch by batch while monitoring errors and latency.
+9. Resume paused scaling/deployments.
+10. Record any instances still running an old revision or local fallback.
 
-Nếu cấu hình mới có thay đổi schema, không dùng refresh diện rộng trước khi xác nhận tất cả phiên bản ứng dụng còn chạy tương thích. Một nguồn cấu hình đã phục hồi không có nghĩa mọi giá trị mới đều an toàn để áp dụng ngay.
+If the new configuration introduces schema changes, do not run a broad refresh before confirming all running application versions are compatible. A recovered configuration source does not mean every new value is immediately safe to apply.
 
-## 15. Kịch bản minh họa: Config Server mất trong 20 phút
+## 15. Illustrative Scenario: Config Server Down for 20 Minutes
 
-Giả sử orders-service đang chạy bốn replica với label <code>release-2026.11.20</code>. Config Server mất kết nối Git và load balancer trong 20 phút.
+Suppose `orders-service` is running four replicas on label <code>release-2026.11.20</code>. Config Server loses connectivity to Git and the load balancer for 20 minutes.
 
-- Bốn replica hiện tại tiếp tục xử lý request bằng Environment đã nạp.
-- Một pod bị crash và được orchestrator tạo lại. Pod mới không fetch được remote config; nếu import bắt buộc, startup fail sau retry.
-- Hệ thống còn ba replica. Không nên restart ba replica còn lại chỉ để thử lại.
-- Autoscaler muốn tăng lên sáu replica, nhưng hai replica mới cũng không thể Ready.
-- Operator kiểm tra revision đang dùng và xác nhận cấu hình cũ còn an toàn trong thời gian outage.
-- Config Server phục hồi, tất cả replica phục vụ cùng label/commit.
-- Một canary được khởi động và xác minh trước.
-- Sau khi canary Ready và smoke test pass, scale out theo batch.
-- Cuối cùng mới cho phép rollout cấu hình mới nếu có candidate đã được validate.
+- The four existing replicas keep handling requests using their loaded Environment.
+- One Pod crashes and is recreated by the orchestrator. The new Pod cannot fetch remote config; if the import is mandatory, startup fails after retries.
+- Three replicas remain. Do not restart the remaining three just to retry.
+- The autoscaler tries to scale up to six replicas, but the two new replicas also cannot become Ready.
+- The operator checks the active revision and confirms the old configuration remains safe for the duration of the outage.
+- Config Server recovers and all replicas serve the same label/commit.
+- One canary is started and verified first.
+- Once the canary is Ready and smoke tests pass, scale out in batches.
+- Finally, allow rolling out new configuration if a validated candidate exists.
 
-Nếu cấu hình cũ không còn an toàn, ví dụ credential đã bị revoke, việc giữ process cũ cũng không bảo đảm phục vụ được. Khi đó, ưu tiên policy an toàn nghiệp vụ: chuyển not-ready, dừng thao tác nhạy cảm hoặc dùng nguồn secret độc lập đã được xác minh.
+If the old configuration is no longer safe—for example, credentials were revoked—keeping old processes alive does not guarantee service either. In that case, prioritize business safety policy: transition to not-ready, halt sensitive operations, or switch to a verified independent secret source.
 
-## 16. Checklist thiết kế khả năng chịu lỗi nguồn cấu hình
+## 16. Configuration Source Fault-Tolerance Checklist
 
-- [ ] Đã xác định client dùng Config Data API hay legacy bootstrap.
-- [ ] Import bắt buộc hay optional được chọn theo yêu cầu nghiệp vụ.
-- [ ] Các thuộc tính bắt buộc có validation trước khi instance nhận traffic.
-- [ ] Retry có giới hạn, backoff và timeout phù hợp.
-- [ ] Không retry vô hạn khi lỗi credential hoặc path không tồn tại.
-- [ ] Hiểu rằng process đang chạy giữ snapshot trong memory; snapshot đó mất khi restart.
-- [ ] Không giả định Config Client tự persist last-known-good vào disk.
-- [ ] Optional import có local fallback an toàn và chế độ degraded rõ ràng.
-- [ ] Có revision/label bất biến và metadata để truy vết cấu hình đang chạy.
-- [ ] Refresh failure được theo dõi riêng với Config Server connectivity.
-- [ ] Có canary trước khi refresh hoặc rollout diện rộng.
-- [ ] Config Server có nhiều replica và backend Git/mirror phù hợp.
-- [ ] Kiểm tra revision nhất quán giữa các Config Server replica.
-- [ ] Readiness phản ánh khả năng phục vụ nghiệp vụ và tuổi cấu hình.
-- [ ] Liveness không gây restart loop chỉ vì một dịch vụ cấu hình bên ngoài bị outage.
-- [ ] Dynamic secret lease và credential expiry được theo dõi riêng.
-- [ ] Có kế hoạch tạm dừng scale/restart trong outage.
-- [ ] Đã diễn tập phục hồi, canary, rolling restart và fallback.
+- [ ] Identified whether clients use Config Data API or legacy bootstrap.
+- [ ] Mandatory vs. optional imports chosen per business requirements.
+- [ ] Mandatory properties validated before instances accept traffic.
+- [ ] Bounded retries, backoff, and timeouts configured appropriately.
+- [ ] No infinite retries on invalid credentials or non-existent paths.
+- [ ] Understood that running processes hold an in-memory snapshot lost on restart.
+- [ ] Do not assume Config Client automatically persists last-known-good to disk.
+- [ ] Optional imports have a safe local fallback and a clear degraded mode.
+- [ ] Immutable revisions/labels and metadata exist to trace running configuration.
+- [ ] Refresh failures are monitored separately from Config Server connectivity.
+- [ ] Canary validation precedes wide refreshes or rollouts.
+- [ ] Config Server runs multiple replicas with an appropriate Git backend/mirror.
+- [ ] Revision consistency verified across Config Server replicas.
+- [ ] Readiness reflects business serving capability and configuration age.
+- [ ] Liveness does not cause restart loops solely due to an external configuration service outage.
+- [ ] Dynamic secret leases and credential expirations monitored separately.
+- [ ] Plan exists to pause scaling/restarts during outages.
+- [ ] Practiced recovery, canary, rolling restart, and fallback drills.
 
-Ứng dụng đang chạy thường có thể tiếp tục dùng cấu hình đã nạp trong Environment khi Config Server mất kết nối, còn instance mới phải lấy cấu hình lại hoặc dùng fallback được thiết kế trước. Vì vậy, khả năng chịu lỗi không chỉ nằm ở số lượng Config Server replica: cần xác định rõ import bắt buộc/tùy chọn, retry, last-known-good, readiness, giới hạn tuổi cấu hình và quy trình phục hồi. Bằng cách giữ instance đang hoạt động ổn định, tránh restart loop và chỉ mở rộng sau khi canary xác minh nguồn đã phục hồi, hệ thống có thể giảm tác động của outage cấu hình mà vẫn giữ được tính an toàn nghiệp vụ.
-
+Running applications can usually continue using configuration already loaded in the Environment when Config Server loses connectivity, whereas new instances must fetch configuration fresh or use a pre-designed fallback. Resilience therefore goes beyond Config Server replica count: it requires explicitly defining mandatory/optional imports, retries, last-known-good, readiness, configuration age limits, and recovery procedures. By keeping healthy running instances stable, avoiding restart loops, and scaling only after a canary verifies source recovery, teams can minimize outage impact while preserving business safety.

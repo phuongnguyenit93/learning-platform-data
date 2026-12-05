@@ -1,49 +1,49 @@
-# Khai báo spring-cloud-starter-open-service-broker bằng Maven hoặc Gradle
+# Declaring spring-cloud-starter-open-service-broker with Maven or Gradle
 
-Để xây dựng **SPRING_CLOUD_SERVICE_BROKER**, ứng dụng Spring cần có thư viện tích hợp Open Service Broker API (OSB API). Starter chính của Spring Cloud Open Service Broker có tọa độ Maven:
+To build **SPRING_CLOUD_SERVICE_BROKER**, the Spring application needs the Open Service Broker API (OSB API) integration library. The main starter for Spring Cloud Open Service Broker has the Maven coordinates:
 
 - **Group:** `org.springframework.cloud`
 - **Artifact:** `spring-cloud-starter-open-service-broker`
 
-Starter giúp đưa các thành phần cần thiết của Spring Cloud Open Service Broker vào classpath và kết nối chúng với ứng dụng Spring Boot. Bạn có thể khai báo dependency bằng Maven hoặc Gradle. Việc thêm dependency mới chỉ chuẩn bị nền tảng thư viện; broker vẫn cần cấu hình ứng dụng, công bố catalog và triển khai nghiệp vụ provision, update, deprovision, bind, unbind.
+The starter puts the required Spring Cloud Open Service Broker components on the classpath and integrates them with the Spring Boot application. You can declare the dependency using Maven or Gradle. Adding the dependency only prepares the library foundation; the broker still needs application configuration, catalog publication, and implementations for provision, update, deprovision, bind, and unbind logic.
 
-## 1. Hiểu tọa độ và vai trò của starter
+## 1. Understanding the Starter Coordinates and Role
 
-Một dependency Maven được xác định bởi các thông tin như group ID, artifact ID và version. Với starter của Spring Cloud Open Service Broker:
+A Maven dependency is identified by details such as group ID, artifact ID, and version. For the Spring Cloud Open Service Broker starter:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 |---|---|---|
-| Group ID | `org.springframework.cloud` | Nhóm phát hành thư viện |
-| Artifact ID | `spring-cloud-starter-open-service-broker` | Tên starter cần khai báo |
-| Version | Phiên bản tương thích của dự án | Xác định bản thư viện được tải |
-| Scope/configuration | `compile` trong Maven hoặc `implementation` trong Gradle | Cho biết dependency tham gia vào classpath nào |
+| Group ID | `org.springframework.cloud` | Library publishing group |
+| Artifact ID | `spring-cloud-starter-open-service-broker` | Starter name to declare |
+| Version | Compatible version for the project | Determines which library release is downloaded |
+| Scope/configuration | `compile` in Maven or `implementation` in Gradle | Specifies which classpaths include the dependency |
 
-Tên artifact cần được ghi chính xác. Các tên gần giống như `spring-cloud-open-service-broker` hoặc một thư viện OSB API thuần không nhất thiết thay thế được starter. Starter thường đóng vai trò điểm vào để gom các thành phần mà ứng dụng Spring cần, trong khi những artifact lõi có thể được khai báo gián tiếp dưới dạng dependency bắc cầu.
+The artifact name must be spelled exactly. Similar names such as `spring-cloud-open-service-broker` or a plain OSB API library do not necessarily substitute for the starter. A starter typically acts as an entry point to aggregate the components a Spring application needs, while core artifacts may be pulled in indirectly as transitive dependencies.
 
-Khi sử dụng starter, Gradle hoặc Maven sẽ giải quyết dependency trực tiếp và dependency bắc cầu, tải các artifact từ repository đã cấu hình và đưa chúng vào classpath tương ứng. Vì vậy, không nên thêm thủ công tất cả thư viện con nếu starter đã cung cấp chúng, trừ khi có yêu cầu kỹ thuật cụ thể và đã kiểm tra cây dependency.
+When using the starter, Gradle or Maven resolves direct and transitive dependencies, downloads artifacts from configured repositories, and places them on the appropriate classpaths. Therefore, avoid manually adding all sub-libraries if the starter already provides them, unless there is a specific technical requirement and you have inspected the dependency tree.
 
-## 2. Chọn và quản lý phiên bản
+## 2. Choosing and Managing Versions
 
-Phiên bản starter phải tương thích với nền tảng Spring Boot, Spring Framework và Java mà dự án sử dụng. Hãy xác định phiên bản dựa trên ma trận tương thích và hướng dẫn phát hành của Spring Cloud Open Service Broker tại thời điểm xây dựng dự án.
+The starter version must be compatible with the Spring Boot, Spring Framework, and Java versions used by your project. Determine the version based on the compatibility matrix and release guidelines of Spring Cloud Open Service Broker at the time of building the project.
 
-Có hai cách quản lý phiên bản thường gặp:
+There are two common ways to manage versions:
 
-1. Dùng Spring Cloud BOM (Bill of Materials) nếu BOM được chọn quản lý phiên bản của starter này.
-2. Khai báo version trực tiếp bằng một property hoặc biến dùng chung nếu BOM không quản lý artifact hoặc dự án không dùng BOM đó.
+1. Use a Spring Cloud BOM (Bill of Materials) if the chosen BOM manages the version of this starter.
+2. Declare the version directly via a shared property or variable if the BOM does not manage the artifact or the project does not use that BOM.
 
-Không nên tự đoán phiên bản, dùng phiên bản động như `+` hoặc đặt mỗi thư viện Spring một phiên bản ngẫu nhiên. Việc trộn các phiên bản không tương thích có thể gây lỗi khi Maven/Gradle giải quyết dependency hoặc khi ứng dụng khởi động.
+Do not guess versions, use dynamic versions like `+`, or assign random versions to individual Spring libraries. Mixing incompatible versions can cause errors when Maven/Gradle resolves dependencies or when the application starts.
 
-### 2.1. Khi dùng Spring Cloud BOM
+### 2.1. When Using the Spring Cloud BOM
 
-BOM là một POM có vai trò quản lý phiên bản cho một tập dependency. Trong Maven, BOM thường được import trong phần `dependencyManagement`. Trong Gradle, có thể dùng BOM như một platform.
+A BOM is a POM whose role is to manage versions for a set of dependencies. In Maven, a BOM is typically imported in the `dependencyManagement` section. In Gradle, a BOM can be used as a platform.
 
-Chỉ bỏ version khỏi khai báo starter khi BOM đang dùng thực sự quản lý artifact `spring-cloud-starter-open-service-broker` ở phiên bản tương thích. Nếu không, hãy khai báo version rõ ràng theo mục 3 hoặc 4.
+Only omit the version from the starter declaration when the BOM in use actually manages the `spring-cloud-starter-open-service-broker` artifact at a compatible version. Otherwise, declare the version explicitly as shown in Section 3 or 4.
 
-## 3. Khai báo dependency bằng Maven
+## 3. Declaring the Dependency with Maven
 
-### 3.1. Khai báo version trực tiếp
+### 3.1. Declaring the Version Directly
 
-Trong dự án Maven, mở file `pom.xml` của module chạy broker. Đặt version ở một property để có thể thay đổi tập trung:
+In a Maven project, open the `pom.xml` file of the module that runs the broker. Put the version in a property so it can be updated centrally:
 
 ~~~xml
 <properties>
@@ -52,7 +52,7 @@ Trong dự án Maven, mở file `pom.xml` của module chạy broker. Đặt ver
 </properties>
 ~~~
 
-Giá trị `YOUR_COMPATIBLE_VERSION` là chỗ giữ phiên bản đã được xác nhận tương thích; thay nó bằng phiên bản phát hành thực tế mà dự án chọn. Sau đó khai báo starter trong phần `dependencies`:
+The value `YOUR_COMPATIBLE_VERSION` is a placeholder for a verified compatible version; replace it with the actual release version chosen by your project. Then declare the starter in the `dependencies` section:
 
 ~~~xml
 <dependencies>
@@ -64,13 +64,13 @@ Giá trị `YOUR_COMPATIBLE_VERSION` là chỗ giữ phiên bản đã được 
 </dependencies>
 ~~~
 
-Maven mặc định dùng scope `compile` nếu không chỉ định `scope`. Dependency này vì thế có mặt khi biên dịch và trong classpath runtime. Đây là cách phù hợp với starter mà ứng dụng cần để khởi chạy broker.
+Maven defaults to `compile` scope if no `scope` is specified. Thus, this dependency is present during compilation and on the runtime classpath. This is appropriate for the starter needed to run the broker application.
 
-### 3.2. Khai báo version thông qua BOM
+### 3.2. Declaring the Version via a BOM
 
-Nếu dự án đã chọn một Spring Cloud BOM tương thích và BOM đó quản lý starter, cấu hình có thể tách quản lý version khỏi khai báo dependency.
+If the project has already chosen a compatible Spring Cloud BOM and that BOM manages the starter, configuration can separate version management from the dependency declaration.
 
-Phần quản lý phiên bản:
+Version management section:
 
 ~~~xml
 <properties>
@@ -90,7 +90,7 @@ Phần quản lý phiên bản:
 </dependencyManagement>
 ~~~
 
-Phần dependency:
+Dependency section:
 
 ~~~xml
 <dependencies>
@@ -101,15 +101,15 @@ Phần dependency:
 </dependencies>
 ~~~
 
-Tên property ở trên chỉ là ví dụ; cần thay bằng release train phù hợp với Spring Boot của dự án. Nếu BOM không quản lý starter, Maven sẽ báo thiếu version hoặc phải dùng một cơ chế quản lý version khác. Khi đó, thêm `<version>` vào dependency hoặc sử dụng một BOM chuyên biệt được dự án xác nhận.
+The property name above is just an example; replace it with the release train matching your project's Spring Boot version. If the BOM does not manage the starter, Maven will report a missing version or require another version management mechanism. In that case, add `<version>` to the dependency or use a project-verified BOM that includes it.
 
-Không import nhiều BOM có các quy tắc quản lý phiên bản chồng chéo mà không hiểu thứ tự ưu tiên. Nếu dự án đã kế thừa một parent POM quản lý Spring Boot/Spring Cloud, hãy kiểm tra cấu hình hiện có trước khi thêm một BOM thứ hai.
+Do not import multiple BOMs with overlapping version management rules without understanding their precedence order. If the project already inherits from a parent POM managing Spring Boot/Spring Cloud, inspect the existing configuration before adding a second BOM.
 
-### 3.3. Đặt dependency ở đúng module
+### 3.3. Placing the Dependency in the Right Module
 
-Nếu repository có nhiều module Maven, starter nên được khai báo trong module thực sự chạy ứng dụng broker. Không nhất thiết đặt dependency ở parent POM nếu parent chỉ dùng để quản lý phiên bản hoặc đóng gói các module dùng chung.
+If the repository has multiple Maven modules, the starter should be declared in the module that actually runs the broker application. It does not necessarily belong in the parent POM if the parent only manages versions or aggregates shared modules.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 service-broker/
@@ -122,15 +122,15 @@ service-broker/
     └── pom.xml
 ~~~
 
-Nếu `broker-application` là module tạo Spring Boot executable JAR, dependency starter thường được đặt trong `broker-application/pom.xml`. Các module lõi có thể chỉ cần những API mà chúng trực tiếp sử dụng. Cách chia module cụ thể tùy kiến trúc; điều quan trọng là dependency phải xuất hiện trên runtime classpath của ứng dụng khởi chạy.
+If `broker-application` is the module that builds the Spring Boot executable JAR, the starter dependency is typically placed in `broker-application/pom.xml`. Core modules may only need the APIs they directly use. The exact module split depends on your architecture; what matters is that the dependency appears on the runtime classpath of the executable application.
 
-## 4. Khai báo dependency bằng Gradle
+## 4. Declaring the Dependency with Gradle
 
-Gradle hỗ trợ khai báo dependency trong `build.gradle` (Groovy DSL) hoặc `build.gradle.kts` (Kotlin DSL). Với ứng dụng Spring Boot, starter thường được khai báo bằng configuration `implementation`.
+Gradle supports declaring dependencies in `build.gradle` (Groovy DSL) or `build.gradle.kts` (Kotlin DSL). For Spring Boot applications, the starter is typically declared using the `implementation` configuration.
 
-### 4.1. Gradle Groovy DSL — version trực tiếp
+### 4.1. Gradle Groovy DSL — Direct Version
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ~~~groovy
 def springCloudOpenServiceBrokerVersion = 'YOUR_COMPATIBLE_VERSION'
@@ -140,11 +140,11 @@ dependencies {
 }
 ~~~
 
-Thay `YOUR_COMPATIBLE_VERSION` bằng phiên bản tương thích đã chọn. Đặt biến ở đầu file giúp tránh lặp version và làm cho mục đích quản lý dependency dễ đọc hơn.
+Replace `YOUR_COMPATIBLE_VERSION` with your chosen compatible version. Putting the variable near the top of the file avoids repeating the version and makes the dependency management intent clearer.
 
-### 4.2. Gradle Kotlin DSL — version trực tiếp
+### 4.2. Gradle Kotlin DSL — Direct Version
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ~~~kotlin
 val springCloudOpenServiceBrokerVersion =
@@ -157,17 +157,17 @@ dependencies {
 }
 ~~~
 
-Khai báo property trong `gradle.properties`:
+Declare the property in `gradle.properties`:
 
 ~~~properties
 springCloudOpenServiceBrokerVersion=YOUR_COMPATIBLE_VERSION
 ~~~
 
-Cũng như ví dụ Maven, hãy thay giá trị giữ chỗ bằng một phiên bản phát hành cụ thể. Có thể quản lý version bằng Gradle version catalog nếu dự án đã sử dụng cơ chế đó.
+As in the Maven example, replace the placeholder value with a concrete release version. You can also manage versions via a Gradle version catalog if the project already uses that mechanism.
 
-### 4.3. Gradle với BOM
+### 4.3. Gradle with a BOM
 
-Khi Spring Cloud BOM đã chọn quản lý starter, có thể import BOM như một platform. Ví dụ Groovy DSL:
+When the selected Spring Cloud BOM manages the starter, you can import the BOM as a platform. Groovy DSL example:
 
 ~~~groovy
 dependencies {
@@ -176,7 +176,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -185,13 +185,13 @@ dependencies {
 }
 ~~~
 
-Biến `springCloudVersion` phải được khai báo ở nơi phù hợp trong cấu hình Gradle của dự án. Các ví dụ BOM chỉ dùng khi release train đã chọn có quản lý version của starter. Nếu không, thêm version trực tiếp vào dependency như các ví dụ trước.
+The `springCloudVersion` variable must be declared in the appropriate place in your project's Gradle configuration. Use the BOM examples only when the chosen release train manages the starter's version. Otherwise, specify the version directly on the dependency as in the earlier examples.
 
-`implementation` đưa starter vào compile classpath của module và runtime classpath của ứng dụng. Không dùng `compileOnly` cho dependency mà ứng dụng cần khi chạy broker, vì thư viện có thể vắng mặt lúc khởi động hoặc xử lý request.
+`implementation` places the starter on the module's compile classpath and the application's runtime classpath. Do not use `compileOnly` for a dependency needed at runtime to run the broker, because the library could be missing at startup or when handling requests.
 
-## 5. Cấu trúc tối thiểu của ứng dụng sử dụng starter
+## 5. Minimal Application Structure Using the Starter
 
-Sau khi dependency được giải quyết, ứng dụng vẫn cần điểm khởi chạy Spring Boot. Một lớp khởi động tối thiểu có thể như sau:
+Once the dependency is resolved, the application still needs a Spring Boot entry point. A minimal bootstrap class might look like this:
 
 ~~~java
 package com.example.broker;
@@ -208,33 +208,33 @@ public class ServiceBrokerApplication {
 }
 ~~~
 
-Lớp này khởi tạo Spring Boot và kích hoạt cơ chế component scanning, auto-configuration theo classpath và cấu hình ứng dụng. Starter cung cấp các thành phần tích hợp; nó không tự biết catalog, plan, tài nguyên hoặc chính sách nghiệp vụ của tổ chức.
+This class initializes Spring Boot and enables component scanning and auto-configuration based on the classpath and application configuration. The starter provides the integration components; it does not automatically know your organization's catalog, plans, resources, or business policies.
 
-Để trở thành một broker có thể phục vụ request, ứng dụng còn phải cung cấp các thành phần nghiệp vụ phù hợp với phiên bản Spring Cloud Open Service Broker đang sử dụng. Ở mức chức năng, chúng bao gồm:
+To become a broker capable of serving requests, the application must also provide business components matching the Spring Cloud Open Service Broker version in use. At a functional level, these include:
 
-- Cung cấp catalog gồm service và plan được công bố.
-- Xử lý provision và truy vấn trạng thái operation của service instance.
-- Xử lý update và deprovision instance.
-- Xử lý bind và unbind, bao gồm việc cấp và thu hồi thông tin xác thực.
-- Kết nối với kho dữ liệu và hệ thống hạ tầng thực hiện cấp phát tài nguyên.
+- Providing the catalog of published services and plans.
+- Handling service instance provisioning and querying operation status.
+- Handling instance updates and deprovisioning.
+- Handling binding and unbinding, including issuing and revoking credentials.
+- Connecting to data stores and infrastructure systems that perform resource provisioning.
 
-Vì vậy, thêm starter là bước chuẩn bị dependency và tích hợp framework. Nó không thay thế phần triển khai các hành vi OSB API.
+Therefore, adding the starter is the step that prepares dependencies and framework integration. It does not replace implementing the OSB API behaviors.
 
-## 6. Repository và quá trình tải dependency
+## 6. Repositories and Dependency Resolution
 
-Maven và Gradle cần truy cập repository chứa artifact. Các dự án Spring thường lấy dependency công khai từ Maven Central hoặc repository được cấu hình thông qua môi trường build của tổ chức.
+Maven and Gradle require access to repositories containing the artifacts. Spring projects typically pull public dependencies from Maven Central or a repository configured by the organization's build environment.
 
-Khi khai báo đúng tọa độ nhưng build vẫn thất bại, cần phân biệt lỗi cấu hình dependency với lỗi truy cập repository:
+When the coordinates are declared properly yet the build still fails, distinguish between a dependency configuration error and a repository access error:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không tìm thấy artifact | Sai group/artifact/version hoặc repository chưa có bản phát hành đó | Kiểm tra tọa độ và repository |
-| Maven báo thiếu version | Dependency không được BOM hoặc parent quản lý | Khai báo version hoặc sửa dependency management |
-| Gradle không resolve được | Repository chưa khai báo, mạng hoặc credentials không hợp lệ | Kiểm tra `repositories` và cấu hình xác thực |
-| Timeout khi tải | Kết nối mạng hoặc mirror nội bộ gặp vấn đề | Kiểm tra proxy, mirror và trạng thái repository |
-| Build dùng được ở máy này nhưng không ở máy khác | Cache cục bộ che giấu vấn đề hoặc cấu hình repository khác nhau | Thử build sạch trong môi trường tương đương CI |
+| Artifact not found | Incorrect group/artifact/version or the repository does not host that release | Check coordinates and repository |
+| Maven reports missing version | Dependency is not managed by the BOM or parent | Declare the version or fix dependency management |
+| Gradle cannot resolve | Repository not declared, network issue, or invalid credentials | Check `repositories` and authentication configuration |
+| Download timeout | Network connectivity or internal mirror issue | Check proxy, mirror, and repository status |
+| Build works on one machine but fails on another | Local cache hides an issue or repository configs differ | Try a clean build in a CI-equivalent environment |
 
-Ví dụ cấu hình repository Maven Central trong Gradle:
+Example of configuring Maven Central in Gradle:
 
 ~~~groovy
 repositories {
@@ -242,98 +242,97 @@ repositories {
 }
 ~~~
 
-Với Maven, Maven Central thường đã được cấu hình mặc định. Nếu công ty sử dụng repository proxy hoặc mirror, hãy theo cấu hình được quản trị dự án cung cấp thay vì tự thêm nhiều nguồn tải không cần thiết.
+With Maven, Maven Central is usually configured by default. If your company uses a repository proxy or mirror, follow the configuration provided by your project administrators instead of adding unnecessary download sources.
 
-Không đưa username, password hoặc access token của repository vào file build được commit. Sử dụng cơ chế credentials và secret của môi trường build.
+Never place repository usernames, passwords, or access tokens inside committed build files. Use your build environment's credentials and secrets mechanisms.
 
-## 7. Kiểm tra dependency sau khi khai báo
+## 7. Verifying Dependencies After Declaration
 
-Sau khi sửa file build, hãy chạy lệnh phù hợp để xác nhận starter đã được resolve và xuất hiện trong dependency graph.
+After editing the build file, run the appropriate command to verify that the starter is resolved and appears in the dependency graph.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw -pl broker-application dependency:tree -Dincludes=org.springframework.cloud:spring-cloud-starter-open-service-broker
 ~~~
 
-Nếu dự án không có Maven Wrapper hoặc module không mang tên `broker-application`, dùng Maven đã cài đặt và điều chỉnh đường dẫn/module tương ứng:
+If the project does not have Maven Wrapper or the module is not named `broker-application`, use your installed Maven and adjust the path/module accordingly:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.cloud
 ~~~
 
-Có thể kiểm tra POM sau khi hợp nhất parent và BOM bằng:
+You can inspect the POM after merging parent and BOM definitions with:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew :broker-application:dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem dependency nào đưa một thư viện vào graph hoặc phiên bản nào được chọn:
+To see which dependency brings a library into the graph or which version is selected:
 
 ~~~bash
 ./gradlew :broker-application:dependencyInsight --dependency spring-cloud-starter-open-service-broker --configuration runtimeClasspath
 ~~~
 
-Hãy thay tên module trong ví dụ bằng tên module thực tế của dự án. Trên Windows, có thể chạy wrapper tương ứng `mvnw.cmd` hoặc `gradlew.bat`.
+Replace the module name in the examples with your project's actual module name. On Windows, you can run the corresponding wrapper `mvnw.cmd` or `gradlew.bat`.
 
-Kết quả cần xác nhận:
+Results to confirm:
 
-1. Artifact có đúng group ID và artifact ID.
-2. Một version cụ thể đã được chọn.
-3. Dependency có mặt trong runtime classpath của module chạy broker.
-4. Không có xung đột phiên bản Spring Boot/Spring Cloud rõ ràng trong cây dependency.
-5. Build hoàn tất mà không có lỗi resolve hoặc compile.
+1. The artifact has the correct group ID and artifact ID.
+2. A concrete version has been selected.
+3. The dependency is present on the runtime classpath of the broker application module.
+4. There are no obvious Spring Boot/Spring Cloud version conflicts in the dependency tree.
+5. The build completes without resolution or compilation errors.
 
-Nếu dependency xuất hiện nhiều lần trong cây, điều đó có thể là do nhiều nhánh dependency bắc cầu cùng tham chiếu đến nó. Maven và Gradle có cơ chế chọn phiên bản; hãy dùng dependency tree hoặc dependency insight để hiểu phiên bản cuối cùng thay vì tự loại bỏ một dependency một cách tùy tiện.
+If a dependency appears multiple times in the tree, it may be because multiple transitive branches reference it. Maven and Gradle have version resolution mechanisms; use `dependency:tree` or `dependencyInsight` to understand the final selected version rather than arbitrarily excluding a dependency.
 
-## 8. Những lỗi khai báo thường gặp
+## 8. Common Declaration Mistakes
 
-### Sai artifact ID
+### Wrong Artifact ID
 
-Một ký tự sai trong `spring-cloud-starter-open-service-broker` khiến công cụ build tìm một artifact không tồn tại. Sao chép tọa độ từ tài liệu phát hành hoặc cấu hình đã được dự án xác nhận.
+A single typo in `spring-cloud-starter-open-service-broker` causes the build tool to look for a non-existent artifact. Copy coordinates from release documentation or a project-verified configuration.
 
-### Không khai báo version và không có BOM quản lý
+### Omitting the Version Without a Managing BOM
 
-Maven có thể báo `'dependencies.dependency.version' is missing`; Gradle có thể không xác định được phiên bản nếu không có platform hoặc version constraint. Hãy kiểm tra BOM thực sự có quản lý starter hay không, sau đó khai báo version phù hợp.
+Maven may report `'dependencies.dependency.version' is missing`; Gradle may fail to determine a version if there is no platform or version constraint. Check whether the BOM actually manages the starter, then declare an appropriate version.
 
-### Dùng BOM không tương thích
+### Using an Incompatible BOM
 
-Một BOM quản lý nhiều thư viện Spring theo cùng một release train. Chọn sai train có thể kéo theo phiên bản không tương thích với Spring Boot hoặc Spring Framework hiện tại. Kiểm tra ma trận tương thích trước khi nâng hoặc hạ BOM.
+A BOM manages multiple Spring libraries along a single release train. Choosing the wrong train can pull in versions incompatible with your current Spring Boot or Spring Framework version. Check the compatibility matrix before upgrading or downgrading a BOM.
 
-### Đặt dependency sai module hoặc sai configuration
+### Placing the Dependency in the Wrong Module or Configuration
 
-Dependency được khai báo trong module không chạy ứng dụng sẽ không tự động xuất hiện trên runtime classpath của module broker. Tương tự, `compileOnly` không bảo đảm thư viện có mặt khi chạy. Hãy kiểm tra đúng module executable và configuration `implementation` hoặc scope runtime phù hợp.
+A dependency declared in a module that does not run the application will not automatically appear on the broker module's runtime classpath. Similarly, `compileOnly` does not guarantee the library is present at runtime. Verify the executable module and the `implementation` configuration or appropriate runtime scope.
 
-### Khai báo thủ công quá nhiều dependency con
+### Manually Declaring Too Many Sub-Dependencies
 
-Starter được thiết kế để gom các dependency cần thiết. Thêm các module lõi với version khác nhau có thể tạo xung đột. Trước tiên xem dependency tree; chỉ khai báo trực tiếp một artifact con khi mã nguồn thực sự phụ thuộc vào nó hoặc tài liệu của phiên bản yêu cầu.
+The starter is designed to bundle required dependencies. Adding core modules with differing versions can introduce conflicts. Inspect the dependency tree first; only declare a child artifact directly when your source code actually depends on it or the release documentation requires it.
 
-### Build thành công nhưng broker chưa xử lý được request
+### Build Succeeds, Yet the Broker Cannot Handle Requests
 
-Dependency resolve thành công chỉ chứng minh thư viện đã có trên classpath. Ứng dụng vẫn cần cấu hình Spring, các thành phần catalog và xử lý vòng đời, lưu trạng thái, xác thực request và kết nối hệ thống cấp phát tài nguyên. Hãy tiếp tục kiểm tra log khởi động và cấu hình nghiệp vụ sau khi hoàn tất bước dependency.
+Successful dependency resolution only proves the library is on the classpath. The application still requires Spring configuration, catalog and lifecycle components, state persistence, request authentication, and integration with the resource provisioning system. Continue checking startup logs and business configuration after completing the dependency step.
 
-## 9. Checklist hoàn tất khai báo
+## 9. Declaration Completion Checklist
 
-Trước khi chuyển sang cấu hình và triển khai broker, hãy xác nhận:
+Before moving on to configuring and implementing the broker, confirm:
 
-- [ ] Đã chọn Maven hoặc Gradle theo hệ thống build của dự án.
-- [ ] Đã khai báo đúng `org.springframework.cloud:spring-cloud-starter-open-service-broker`.
-- [ ] Version được quản lý tập trung hoặc do BOM tương thích cung cấp.
-- [ ] BOM được dùng chỉ khi nó thực sự quản lý starter ở phiên bản phù hợp.
-- [ ] Dependency nằm trong module chạy ứng dụng broker.
-- [ ] Starter có mặt trong runtime classpath.
-- [ ] Dependency graph không có xung đột phiên bản chưa được giải quyết.
-- [ ] Build thành công trên môi trường phát triển và có thể tái lập trong CI.
+- [ ] Maven or Gradle was chosen according to the project's build system.
+- [ ] `org.springframework.cloud:spring-cloud-starter-open-service-broker` is declared accurately.
+- [ ] The version is managed centrally or provided by a compatible BOM.
+- [ ] A BOM is used only if it actually manages the starter at a suitable version.
+- [ ] The dependency is placed in the module that runs the broker application.
+- [ ] The starter is present on the runtime classpath.
+- [ ] The dependency graph has no unresolved version conflicts.
+- [ ] The build succeeds in the development environment and is reproducible in CI.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Với Spring Cloud Service Broker, starter cần khai báo là `org.springframework.cloud:spring-cloud-starter-open-service-broker`. Maven đặt dependency trong `pom.xml`; Gradle đặt dependency trong `build.gradle` hoặc `build.gradle.kts`. Cả hai công cụ đều cần một phiên bản cụ thể, được quản lý trực tiếp hoặc thông qua BOM tương thích.
+For Spring Cloud Service Broker, the starter to declare is `org.springframework.cloud:spring-cloud-starter-open-service-broker`. Maven places the dependency in `pom.xml`; Gradle places it in `build.gradle` or `build.gradle.kts`. Both tools require a concrete version, managed either directly or through a compatible BOM.
 
-Sau khi khai báo, hãy kiểm tra dependency graph và runtime classpath của đúng module khởi chạy broker. Đây là nền tảng để tiếp tục cấu hình ứng dụng Spring và triển khai catalog, service plan, provision, update, deprovision, binding cùng các cơ chế trạng thái và bảo mật của Open Service Broker API.
-
+After declaring it, verify the dependency graph and runtime classpath of the exact module that launches the broker. This provides the foundation for configuring the Spring application and implementing the catalog, service plans, provision, update, deprovision, binding, and the state and security mechanisms of the Open Service Broker API.

@@ -1,65 +1,65 @@
-# Theo dõi Bus, webhook và client bỏ lỡ thay đổi
+# Monitoring Bus, Webhooks, and Clients Missing Changes
 
-Trong hệ thống dùng Spring Cloud Config, một commit cấu hình có thể cần được phân phối đến hàng chục Config Client. Webhook từ Git provider báo cho Config Server biết repository đã thay đổi; Config Server phát `RefreshRemoteApplicationEvent` qua Spring Cloud Bus; các client nhận event rồi tải lại cấu hình. Mỗi mắt xích có thể gặp lỗi riêng. Webhook được gửi thành công chưa chứng minh broker đã chuyển event, và event được client xác nhận chưa chứng minh mọi bean đã sử dụng giá trị mới.
+In a system using Spring Cloud Config, a configuration commit may need to be distributed to dozens of Config Clients. A webhook from the Git provider notifies Config Server that the repository changed; Config Server publishes a `RefreshRemoteApplicationEvent` over Spring Cloud Bus; clients receive the event and reload configuration. Each link in this chain can fail independently. A successfully sent webhook does not prove the broker delivered the event, and an event acknowledged by a client does not prove every bean is using the new values.
 
-Muốn phát hiện client bỏ lỡ thay đổi, cần theo dõi toàn bộ luồng từ Git đến ứng dụng: webhook delivery, xác thực chữ ký, repository revision, event được publish, broker delivery, ACK của từng instance và trạng thái cấu hình hiệu lực sau refresh. Git vẫn là nguồn dữ liệu chuẩn; Bus chỉ là cơ chế thông báo để client biết lúc nào cần đọc lại nguồn đó.
+To detect clients that missed changes, track the entire flow from Git to the application: webhook delivery, signature verification, repository revision, published events, broker delivery, per-instance ACKs, and effective configuration state after refresh. Git remains the source of truth; the Bus is only a notification mechanism telling clients when to re-read that source.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng webhook từ Git provider đến Config Server và Spring Cloud Bus.
-- Cấu hình `spring-cloud-config-monitor` và webhook secret.
-- Hiểu cách Config Server ánh xạ file thay đổi sang application cần refresh.
-- Theo dõi event gửi đi và ACK từ từng Bus instance.
-- Phân biệt webhook accepted, event delivered, refresh completed và cấu hình đã có hiệu lực.
-- Chẩn đoán client bỏ lỡ event do broker, destination, Bus ID hoặc lỗi tải cấu hình.
-- Xây dựng cơ chế đối soát định kỳ và refresh bù cho instance bị lệch.
+- Describe the webhook flow from Git provider to Config Server and Spring Cloud Bus.
+- Configure `spring-cloud-config-monitor` and webhook secrets.
+- Understand how Config Server maps changed files to target applications for refresh.
+- Track outbound events and ACKs from individual Bus instances.
+- Distinguish webhook accepted, event delivered, refresh completed, and configuration in effect.
+- Diagnose clients missing events due to broker, destination, Bus ID, or config fetch failures.
+- Build periodic reconciliation and catch-up refresh workflows for drifted instances.
 
-## 1. Luồng từ commit đến cấu hình hiệu lực
+## 1. Flow from Commit to Effective Configuration
 
-Giả sử nhóm vận hành thay đổi `catalog-service-prod.yml` trong Git. Git provider gửi webhook đến `/monitor` của Config Server. Config Server xác thực webhook, xác định ứng dụng bị ảnh hưởng và phát một `RefreshRemoteApplicationEvent`. Broker chuyển event đến các client phù hợp. Mỗi client tải lại cấu hình từ Config Server rồi cập nhật Environment và các bean có hỗ trợ refresh.
+Suppose operations updates `catalog-service-prod.yml` in Git. The Git provider sends a webhook to Config Server's `/monitor` endpoint. Config Server authenticates the webhook, determines affected applications, and publishes a `RefreshRemoteApplicationEvent`. The broker delivers the event to matching clients. Each client re-fetches configuration from Config Server and updates `Environment` and refresh-capable beans.
 
 ```mermaid
 flowchart TD
-    A[Commit cấu hình vào Git] --> B[Git provider gửi webhook]
+    A[Configuration commit in Git] --> B[Git provider sends webhook]
     B --> C[Config Server /monitor]
-    C --> D{Chữ ký hợp lệ?}
-    D -->|Không| E[HTTP 403 và audit]
-    D -->|Có| F[Nhận diện repository và file path]
-    F --> G[Chọn application đích]
+    C --> D{Valid signature?}
+    D -->|No| E[HTTP 403 and audit]
+    D -->|Yes| F[Identify repository and file paths]
+    F --> G[Select target applications]
     G --> H[RefreshRemoteApplicationEvent]
-    H --> I[Broker: RabbitMQ hoặc Kafka]
+    H --> I[Broker: RabbitMQ or Kafka]
     I --> J[Config Client A]
     I --> K[Config Client B]
     I --> L[Config Client C]
-    J --> M[Tải lại Environment và refresh bean]
-    K --> N[Tải lại Environment và refresh bean]
-    L --> O[Tải lại Environment và refresh bean]
-    M --> P[Đối soát revision và trạng thái]
+    J --> M[Reload Environment and refresh beans]
+    K --> N[Reload Environment and refresh beans]
+    L --> O[Reload Environment and refresh beans]
+    M --> P[Reconcile revision and status]
     N --> P
     O --> P
 ```
 
-Mỗi bước có một bằng chứng riêng:
+Each step produces its own evidence:
 
-| Bước | Bằng chứng cần theo dõi |
+| Step | Evidence to Track |
 |---|---|
-| Git push | Commit SHA, repository và danh sách file thay đổi. |
-| Webhook | Delivery ID, thời gian gửi, URL đích và HTTP status. |
-| Config Server monitor | Chữ ký hợp lệ, path được trích xuất và application đích. |
-| Bus publish | Event ID, event type, origin và destination. |
-| Bus consumer | ACK từ từng instance hoặc lỗi consume. |
-| Client refresh | Log refresh, EnvironmentChangeEvent và lỗi tải cấu hình. |
-| Ứng dụng áp dụng | Revision marker an toàn, health và hành vi của bean phụ thuộc cấu hình. |
+| Git push | Commit SHA, repository, and list of changed files. |
+| Webhook | Delivery ID, timestamp sent, target URL, and HTTP status. |
+| Config Server monitor | Valid signature, extracted paths, and target applications. |
+| Bus publish | Event ID, event type, origin, and destination. |
+| Bus consumer | Per-instance ACK or consume errors. |
+| Client refresh | Refresh logs, `EnvironmentChangeEvent`, and config fetch errors. |
+| Application effect | Safe revision marker, health, and behavior of config-dependent beans. |
 
-Không gộp tất cả thành một trạng thái “webhook thành công”. Đó chỉ là một phần của luồng.
+Do not collapse all of these into a single "webhook succeeded" status. That covers only one segment of the flow.
 
-## 2. Bật webhook monitor trong Config Server
+## 2. Enabling Webhook Monitor in Config Server
 
-Để nhận webhook từ Git provider, Config Server cần dependency `spring-cloud-config-monitor`. Khi Spring Cloud Bus được bật trong Config Server, dependency này cung cấp endpoint `/monitor` để nhận thông báo thay đổi repository.
+To receive webhooks from Git providers, Config Server needs the `spring-cloud-config-monitor` dependency. When Spring Cloud Bus is enabled on Config Server, this dependency provides the `/monitor` endpoint to receive repository change notifications.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -73,21 +73,21 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Ví dụ dùng RabbitMQ làm broker; nếu hệ thống dùng Kafka, thay bằng `spring-cloud-starter-bus-kafka` và cấu hình binder tương ứng. Config Client cũng phải tham gia Spring Cloud Bus để nhận `RefreshRemoteApplicationEvent`; chỉ bật Bus ở Config Server là chưa đủ.
+This example uses RabbitMQ as the broker; if your system uses Kafka, substitute `spring-cloud-starter-bus-kafka` and configure the corresponding binder. Config Clients must also participate in Spring Cloud Bus to receive `RefreshRemoteApplicationEvent`; enabling Bus on Config Server alone is insufficient.
 
-Webhook URL được cấu hình ở Git provider, ví dụ:
+The webhook URL is configured at the Git provider, for example:
 
 ```text
 https://config.example.internal/monitor
 ```
 
-Chọn sự kiện push phù hợp với repository cấu hình. Với GitHub, webhook push thường gửi POST JSON và header `X-GitHub-Event: push`. GitLab, Gitea, Gogs, Gitee và Bitbucket có payload/header riêng; Config Monitor hỗ trợ các provider phổ biến này theo phiên bản Spring Cloud Config.
+Select push events appropriate for the configuration repository. With GitHub, push webhooks typically send a POST JSON payload and header `X-GitHub-Event: push`. GitLab, Gitea, Gogs, Gitee, and Bitbucket use their own payloads/headers; Config Monitor supports these common providers depending on the Spring Cloud Config version.
 
-## 3. Bảo vệ webhook bằng secret và chữ ký
+## 3. Securing Webhooks with Secrets and Signatures
 
-Endpoint `/monitor` có thể kích hoạt refresh cho nhiều ứng dụng, vì vậy không được xem nó như một URL nhận POST công khai. Config Server hỗ trợ kiểm tra chữ ký hoặc token của webhook theo từng provider.
+The `/monitor` endpoint can trigger refreshes across many applications, so never treat it as an open public POST endpoint. Config Server supports verifying webhook signatures or tokens per provider.
 
-Ví dụ cấu hình secret từ secret manager hoặc biến môi trường:
+Example configuration sourcing secrets from a secret manager or environment variables:
 
 ```yaml
 spring:
@@ -101,37 +101,37 @@ spring:
             webhook-secret: ${CONFIG_GITLAB_WEBHOOK_SECRET}
 ```
 
-Các provider dùng cơ chế khác nhau:
+Different providers use different mechanisms:
 
-| Provider | Cách xác thực | Header thường dùng |
+| Provider | Verification Method | Common Header |
 |---|---|---|
-| GitHub | HMAC-SHA256 trên raw request body | `X-Hub-Signature-256` |
-| GitLab | Secret token gửi nguyên giá trị | `X-Gitlab-Token` |
+| GitHub | HMAC-SHA256 over raw request body | `X-Hub-Signature-256` |
+| GitLab | Plain secret token value | `X-Gitlab-Token` |
 | Bitbucket | HMAC-SHA256 | `X-Hub-Signature` |
 | Gitea | HMAC-SHA256 | `X-Gitea-Signature` |
 | Gogs | HMAC-SHA256 | `X-Gogs-Signature` |
 
-Config Server yêu cầu secret được cấu hình cho từng provider muốn chấp nhận. Nếu không cấu hình webhook secret nào, `/monitor` từ chối các webhook; chữ ký hoặc token không hợp lệ bị trả HTTP 403. Không tắt validation filter chỉ để webhook bắt đầu hoạt động.
+Config Server requires a secret configured for each provider you want to accept. If no webhook secret is configured, `/monitor` rejects webhooks; invalid signatures or tokens return HTTP 403. Never disable validation filters just to make webhooks work.
 
-Secret webhook phải được lưu ngoài Git, có quyền đọc giới hạn và được xoay vòng theo chính sách. Kết hợp HTTPS, network allowlist của Git provider nếu có, giới hạn rate và audit log. Không ghi raw request body hoặc chữ ký đầy đủ vào log.
+Webhook secrets must be stored outside Git, granted minimal read permissions, and rotated per policy. Combine HTTPS, Git provider IP allowlists where available, rate limiting, and audit logging. Never log raw request bodies or full signatures.
 
-## 4. Config Server ánh xạ file thay đổi sang ứng dụng
+## 4. Mapping Changed Files to Applications in Config Server
 
-Theo mặc định, Config Monitor dùng đường dẫn file thay đổi để suy ra application cần refresh. Ví dụ:
+By default, Config Monitor derives which application to refresh from changed file paths. For example:
 
-| File được thay đổi | Ứng dụng được nhắm tới |
+| Changed File | Targeted Application |
 |---|---|
 | `foo.properties` | Application `foo`. |
 | `catalog-service.properties` | Application `catalog-service`. |
-| `application.yml` | Tất cả ứng dụng vì đây là cấu hình chung. |
+| `application.yml` | All applications, as this is shared configuration. |
 
-Quy tắc mặc định hữu ích với repository có tên file theo application. Nếu repository có cấu trúc phức tạp, chẳng hạn `services/catalog/prod/application.yml`, hãy kiểm tra path extractor thực tế thay vì giả định tên thư mục tự động ánh xạ đúng application.
+Default rules work well for repositories naming files after applications. If a repository uses a complex layout—such as `services/catalog/prod/application.yml`—test the actual path extractor rather than assuming directory names automatically map to the right application.
 
-Có thể thay đổi logic bằng `PropertyPathNotificationExtractor`. Strategy này nhận HTTP headers và request body, sau đó trả về danh sách đường dẫn file thay đổi. Dựa vào danh sách đó, Config Server xác định application cần thông báo. Khi tùy biến, cần kiểm thử cả file chung, file theo application, file bị xóa/đổi tên và nhiều commit trong cùng webhook.
+You can customize the logic using `PropertyPathNotificationExtractor`. This strategy receives HTTP headers and the request body, then returns a list of changed file paths. From that list, Config Server determines which applications to notify. When customizing, test shared files, application-specific files, deleted/renamed files, and multi-commit webhooks.
 
-### Bỏ qua path không cần refresh
+### Ignoring Paths That Do Not Require Refresh
 
-Có thể cấu hình regex để bỏ qua các file không ảnh hưởng đến runtime:
+You can configure regex patterns to ignore files that do not affect runtime:
 
 ```yaml
 spring:
@@ -145,47 +145,47 @@ spring:
             - "\.github/.*"
 ```
 
-Regex được so với toàn bộ webhook path. Các path bị bỏ qua sẽ không được dùng để xác định application cần refresh. Chỉ thêm pattern khi chắc chắn các file đó không tác động đến cấu hình runtime.
+Regexes match against the full webhook path. Ignored paths are excluded from determining which applications need a refresh. Add patterns only when certain those files have no impact on runtime configuration.
 
-Theo tài liệu hiện hành, Config Server xử lý tối đa 20 path trong một notification theo mặc định. Có thể thay đổi bằng `spring.cloud.config.server.monitor.max-paths`. Nếu payload có nhiều path hơn giới hạn, phần còn lại không được xử lý và warning được ghi log. Khi repository có nhiều file thay đổi trong một commit, theo dõi cảnh báo này để tránh một số ứng dụng không nhận notification.
+According to current documentation, Config Server processes at most 20 paths per notification by default. This limit can be changed via `spring.cloud.config.server.monitor.max-paths`. If a payload contains more paths than the limit, remaining paths are skipped and a warning is logged. When repositories modify many files in a single commit, monitor this warning so applications do not silently miss notifications.
 
-## 5. Repository URL và refresh-rate
+## 5. Repository URLs and `refresh-rate`
 
-Khi webhook payload nhận diện được Git repository, Config Server có thể làm hết hạn `refresh-rate` của repository đó trước khi gửi notification. Request cấu hình tiếp theo có thể fetch commit mới ngay, thay vì chờ hết khoảng refresh thông thường.
+When a webhook payload matches a known Git repository, Config Server can expire that repository's `refresh-rate` before sending notifications. Subsequent configuration requests can then fetch the new commit immediately instead of waiting out the regular refresh interval.
 
-Repository được nhận diện bằng URL trong payload, ví dụ GitHub `repository.clone_url` hoặc `repository.ssh_url`, GitLab `project.git_http_url` hoặc `project.git_ssh_url`. Config Server so sánh host và repository path với URL đã cấu hình; cách so sánh cho phép khác protocol, credentials, SSH username và port, đồng thời bỏ slash đầu/cuối và suffix `.git` cuối.
+Repositories are matched by URLs in the payload—for example GitHub's `repository.clone_url` or `repository.ssh_url`, or GitLab's `project.git_http_url` or `project.git_ssh_url`. Config Server compares host and repository path against the configured URL; matching tolerates differences in protocol, credentials, SSH username, and port, and ignores leading/trailing slashes and a trailing `.git` suffix.
 
-Nếu payload không có URL khớp, Config Server vẫn có thể phát notification đến application được nhận diện từ path, nhưng không làm hết hạn refresh interval của repository. Khi đó, client được refresh có thể đọc lại clone cũ cho đến khi refresh interval hết hạn.
+If the payload has no matching URL, Config Server may still broadcast notifications to applications derived from file paths, without expiring the repository's refresh interval. Refreshed clients may then re-read the stale local clone until the refresh interval expires.
 
-Điều tra tình huống này bằng cách kiểm tra:
+Investigate this scenario by checking:
 
-- Repository URL trong cấu hình Config Server.
-- URL repository trong webhook payload.
-- Log nhận diện repository và fetch Git.
-- `refresh-rate` của Git backend.
-- Commit SHA mà Environment API trả về sau webhook.
+- Repository URL in Config Server configuration.
+- Repository URL in the webhook payload.
+- Repository matching and Git fetch logs.
+- Git backend `refresh-rate`.
+- Commit SHA returned by the Environment API after the webhook.
 
-Đừng chỉ thấy event được publish mà kết luận Config Server đã fetch commit mới. Nếu repository không được nhận diện, client có thể được thông báo nhưng vẫn đọc cấu hình cũ.
+Do not conclude Config Server fetched the new commit merely because an event was published. If the repository failed to match, clients can be notified yet still read old configuration.
 
-## 6. Config Server phát RefreshRemoteApplicationEvent
+## 6. Config Server Publishing `RefreshRemoteApplicationEvent`
 
-Sau khi xác thực webhook và xác định application đích, Config Server phát `RefreshRemoteApplicationEvent`. Event mang thông tin định tuyến để các Config Client phù hợp nhận được thông báo. Client sau đó tự tải lại Environment từ Config Server.
+After authenticating the webhook and identifying target applications, Config Server publishes `RefreshRemoteApplicationEvent`. The event carries routing metadata so matching Config Clients receive the notification. Clients then re-fetch `Environment` from Config Server.
 
-Event chỉ được truyền qua Bus khi Spring Cloud Bus đã được kích hoạt ở cả Config Server và ứng dụng client. Nếu Config Server thiếu Bus starter hoặc client không tham gia Bus, webhook có thể được nhận nhưng client đó sẽ không nhận Bus event.
+Events flow over the Bus only when Spring Cloud Bus is enabled on both Config Server and client applications. If Config Server lacks the Bus starter or a client does not join the Bus, the webhook may be accepted while that client never receives the Bus event.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Config Server có `spring-cloud-config-monitor` và Bus binder.
-- Config Server kết nối broker thành công.
-- Config Client có Bus starter tương ứng và kết nối cùng broker/destination.
-- `spring.cloud.bus.id` duy nhất cho từng instance.
-- Destination của event khớp ID của các client cần nhận.
+- Config Server has `spring-cloud-config-monitor` and a Bus binder.
+- Config Server connects to the broker successfully.
+- Config Client has the matching Bus starter and connects to the same broker/destination.
+- `spring.cloud.bus.id` is unique per instance.
+- The event destination matches the IDs of the target clients.
 
-Nếu Bus không khả dụng, Config Monitor có thể dùng HTTP notifier khi có `DiscoveryClient` trên classpath. HTTP notifier tìm các service instance và POST đến refresh endpoint của từng instance; mặc định là `/actuator/refresh`, có thể tùy chỉnh theo service. Đây là cơ chế khác Bus và target client phải expose refresh endpoint. Hãy xác định rõ hệ thống đang dùng notifier nào khi điều tra.
+If Bus is unavailable, Config Monitor can use an HTTP notifier when `DiscoveryClient` is on the classpath. The HTTP notifier discovers service instances and POSTs to each instance's refresh endpoint; this defaults to `/actuator/refresh` and can be customized per service. This is a different mechanism from Bus and requires target clients to expose the refresh endpoint. Identify which notifier your system uses before investigating.
 
-## 7. Theo dõi event sent và ACK
+## 7. Tracking Sent Events and ACKs
 
-Spring Cloud Bus hỗ trợ trace các event thuộc `RemoteApplicationEvent`. Bật trace:
+Spring Cloud Bus supports tracing `RemoteApplicationEvent`s. Enable tracing:
 
 ```yaml
 spring:
@@ -201,9 +201,9 @@ management:
         include: health,info,bustrace
 ```
 
-Trong các phiên bản hiện hành, trace được đọc qua `/actuator/bustrace`. Một số phiên bản cũ dùng endpoint hoặc tích hợp trace khác; kiểm tra tài liệu đúng release train. Endpoint trace chứa thông tin vận hành nội bộ nên chỉ expose trên management network và yêu cầu xác thực.
+In current versions, traces are read at `/actuator/bustrace`. Some older versions use different endpoints or trace integrations; check documentation for your exact release train. The trace endpoint exposes internal operational details, so expose it only on the management network and require authentication.
 
-Một bản ghi trace có thể thể hiện:
+A trace record may look like:
 
 ```json
 {
@@ -216,65 +216,65 @@ Một bản ghi trace có thể thể hiện:
 }
 ```
 
-Các tín hiệu thường quan sát:
+Commonly observed signals:
 
-| Signal | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| `spring.cloud.bus.sent` | Instance phát event lên Bus. |
-| `spring.cloud.bus.ack` | Instance nhận event và phát ACK. |
+| `spring.cloud.bus.sent` | Instance published the event onto the Bus. |
+| `spring.cloud.bus.ack` | Instance received the event and emitted an ACK. |
 
-Trace có thể được thu thập từ `TraceRepository`; mặc định hiện hành là `InMemoryTraceRepository` nếu có, hoặc ứng dụng có thể cung cấp implementation riêng. Bộ nhớ trong không phải kho audit bền vững: dữ liệu có thể mất khi restart và có giới hạn lưu trữ. Với hệ thống production, chuyển metadata cần thiết đến log/trace platform tập trung hoặc triển khai repository phù hợp.
+Traces can be collected from `TraceRepository`; the current default is `InMemoryTraceRepository` if present, or applications can supply a custom implementation. In-memory storage is not durable audit storage: data is lost on restart and bounded in capacity. For production systems, forward required metadata to a centralized logging/tracing platform or implement a persistent repository.
 
-ACK cho biết instance đã nhận event theo cơ chế Bus. Nó không tự chứng minh Config Server đã trả revision mới, rebind thành công mọi bean hoặc hành vi nghiệp vụ đã sử dụng giá trị mới. Cần thêm bước kiểm tra ở Config Client và ứng dụng.
+An ACK proves an instance received the event under Bus mechanics. It does not prove Config Server returned the new revision, every bean rebound cleanly, or business behavior is using the new values. Additional checks are required at Config Client and the application level.
 
-## 8. So sánh ACK mong đợi với instance thực tế
+## 8. Comparing Expected ACKs Against Live Instances
 
-Để phát hiện client bỏ lỡ event, cần biết tập instance nào đáng lẽ phải nhận event. Tập này có thể lấy từ orchestrator, service registry hoặc inventory triển khai. Sau đó so sánh với ACK theo event ID và destination.
+To detect clients that missed an event, you need to know which set of instances should have received it. Obtain that set from your orchestrator, service registry, or deployment inventory, then compare against ACKs by event ID and destination.
 
-Ví dụ bảng đối soát:
+Example reconciliation table:
 
-| Instance | Có trong inventory? | Có ACK? | Kết quả |
+| Instance | In Inventory? | ACK Received? | Outcome |
 |---|---:|---:|---|
-| `catalog-service:8081:pod-a` | Có | Có | Đã nhận event; cần kiểm tra refresh result. |
-| `catalog-service:8081:pod-b` | Có | Không | Cần điều tra broker, ID, destination hoặc trạng thái instance. |
-| `catalog-service:8081:pod-c` | Có | Có | Đã nhận event; kiểm tra revision marker. |
-| `catalog-service:8081:pod-d` | Không còn chạy | Không | Loại khỏi tập instance cần ACK nếu đã scale down hợp lệ. |
+| `catalog-service:8081:pod-a` | Yes | Yes | Event received; check refresh result. |
+| `catalog-service:8081:pod-b` | Yes | No | Investigate broker, ID, destination, or instance health. |
+| `catalog-service:8081:pod-c` | Yes | Yes | Event received; check revision marker. |
+| `catalog-service:8081:pod-d` | No longer running | No | Exclude from expected ACK set if cleanly scaled down. |
 
-Không đếm ACK một cách tổng quát rồi so với số replica cấu hình tĩnh. Autoscaling có thể thêm hoặc xóa instance giữa lúc phát event. Nên chụp inventory tại thời điểm phát event, gắn với event ID, rồi đối chiếu các instance còn sống trong cửa sổ thời gian đã định.
+Do not count total ACKs blindly against a static replica count. Autoscaling can add or remove instances mid-broadcast. Capture the inventory snapshot when the event is emitted, tie it to the event ID, and reconcile surviving instances within a defined time window.
 
-`spring.cloud.bus.id` phải duy nhất. Nếu nhiều instance dùng trùng ID, định tuyến và đối soát có thể mơ hồ. Destination cũng có thể chỉ nhắm một service hoặc một pattern; ACK cần được so với đúng tập đích, không phải toàn bộ hệ thống.
+`spring.cloud.bus.id` must be unique. If multiple instances share the same ID, routing and reconciliation become ambiguous. Destinations can also target a single service or pattern; compare ACKs against the exact intended target set rather than the whole fleet.
 
-## 9. Vì sao client có thể bỏ lỡ thay đổi?
+## 9. Why Do Clients Miss Changes?
 
-Một số nguyên nhân thường gặp:
+Common causes:
 
-| Giai đoạn | Nguyên nhân | Dấu hiệu |
+| Stage | Cause | Symptom |
 |---|---|---|
-| Git provider | Webhook không được gửi, URL sai hoặc delivery bị retry/fail | Provider báo delivery failed hoặc không có delivery record. |
-| `/monitor` | Secret sai, signature invalid hoặc endpoint bị chặn | HTTP 403, 404 hoặc timeout ở webhook delivery. |
-| Path mapping | File không ánh xạ đúng application hoặc bị ignored | Config Server nhận webhook nhưng không tạo destination mong đợi. |
-| Repository fetch | URL không khớp nên refresh-rate chưa hết hạn; Git fetch lỗi | Event được gửi nhưng Environment API vẫn trả version cũ. |
-| Bus publisher | Bus chưa bật ở Config Server hoặc broker publish lỗi | Không có `spring.cloud.bus.sent`. |
-| Broker | Credential, ACL, topic/queue, network hoặc consumer lag | Event được publish nhưng client không ACK. |
-| Bus routing | Destination sai hoặc Bus ID trùng | Một số instance không nhận event. |
-| Config Client | Bus starter thiếu, client offline hoặc không subscribe | Instance có trong inventory nhưng không có ACK. |
-| Refresh | Client nhận event nhưng Config Server không truy cập được | Có ACK nhưng log refresh báo lỗi hoặc revision không đổi. |
-| Bean lifecycle | Bean không hỗ trợ rebind/refresh hoặc giữ giá trị copy cũ | Environment đổi nhưng hành vi ứng dụng vẫn dùng giá trị cũ. |
+| Git provider | Webhook not sent, wrong URL, or delivery retried/failed | Provider reports failed delivery or no delivery record exists. |
+| `/monitor` | Wrong secret, invalid signature, or endpoint blocked | HTTP 403, 404, or timeout on webhook delivery. |
+| Path mapping | File did not map to expected application or was ignored | Config Server accepts webhook without generating expected destination. |
+| Repository fetch | URL mismatch left `refresh-rate` unexpired; Git fetch failed | Event published yet Environment API still returns old version. |
+| Bus publisher | Bus disabled on Config Server or broker publish failed | Missing `spring.cloud.bus.sent`. |
+| Broker | Credentials, ACLs, topic/queue, network, or consumer lag | Event published yet clients do not ACK. |
+| Bus routing | Wrong destination or duplicate Bus IDs | Subset of instances misses the event. |
+| Config Client | Missing Bus starter, client offline, or unsubscribed | Instance present in inventory without an ACK. |
+| Refresh | Client receives event yet Config Server is unreachable | ACK present, but refresh logs show errors or revision stays unchanged. |
+| Bean lifecycle | Bean does not support rebind/refresh or retains copied values | Environment updates yet application behavior still uses old values. |
 
-Phân biệt “không nhận event” với “đã nhận nhưng không áp dụng được” là bước quan trọng nhất khi chẩn đoán.
+Separating "did not receive the event" from "received it but failed to apply it" is the most important step in triage.
 
-## 10. Kiểm tra Config Client đã nạp revision mới
+## 10. Verifying Config Client Loaded the New Revision
 
-Sau khi client ACK event, xác minh nó có thể tải đúng cấu hình. Gọi Environment API trực tiếp trên từng Config Server replica bằng application, profile và label tương ứng:
+After a client ACKs the event, verify it can fetch the right configuration. Call the Environment API directly on each Config Server replica using the matching application, profile, and label:
 
 ```bash
 curl -H "Accept: application/json" \
   https://config-a.internal:8888/catalog-service/prod/release-2026-11-27
 ```
 
-Kiểm tra `label`, `version` và `propertySources`. Nếu Config Server trả commit mới nhưng client vẫn dùng giá trị cũ, tập trung điều tra phía client: request refresh, quyền truy cập Config Server, lỗi bind, `@RefreshScope`, `@ConfigurationProperties` hoặc bean singleton giữ state cũ.
+Inspect `label`, `version`, and `propertySources`. If Config Server returns the new commit while the client still uses old values, focus investigation on the client: refresh requests, Config Server access permissions, bind errors, `@RefreshScope`, `@ConfigurationProperties`, or singleton beans holding stale state.
 
-Nên đặt một marker phát hành không nhạy cảm trong cấu hình, ví dụ:
+Include a non-sensitive release marker in configuration, such as:
 
 ```yaml
 config:
@@ -282,108 +282,108 @@ config:
     id: catalog-prod-2026-11-27.2
 ```
 
-Ứng dụng có thể ghi marker này sau khi refresh vào log/metric hoặc endpoint nội bộ đã được bảo vệ. Marker giúp đối soát phiên bản cấu hình hiệu lực mà không phải log toàn bộ Environment. Không dùng secret, token hoặc giá trị nhạy cảm làm marker.
+Applications can record this marker post-refresh in logs, metrics, or a secured internal endpoint. Markers let you reconcile effective configuration revisions without logging the entire `Environment`. Never use secrets, tokens, or sensitive values as markers.
 
-Nếu cần theo dõi giá trị bean sau refresh, ghi nhận trạng thái an toàn như revision marker, số lần refresh thành công và thời điểm refresh cuối. Không log password hoặc toàn bộ `PropertySource`.
+When tracking bean state post-refresh, record safe status fields like revision markers, successful refresh count, and latest refresh timestamp. Never log passwords or entire `PropertySource`s.
 
-## 11. Phân biệt Config Server fetch và Bus refresh
+## 11. Distinguishing Config Server Fetch from Bus Refresh
 
-Webhook không nhất thiết tự fetch toàn bộ repository ngay tại thời điểm nhận. Với Git backend, notification có thể làm hết hạn refresh interval của repository; lần request cấu hình tiếp theo mới fetch revision mới. Do đó, theo dõi riêng:
+A webhook does not necessarily fetch the repository immediately upon receipt. With a Git backend, the notification may simply expire the repository's refresh interval; the subsequent configuration request fetches the new revision. Track these separately:
 
-1. Webhook đã đến Config Server chưa?
-2. Repository URL có được nhận diện và refresh interval được expire không?
-3. Config Server đã fetch commit mới chưa?
-4. Bus event đã được publish chưa?
-5. Client đã nhận và tải lại cấu hình chưa?
+1. Did the webhook reach Config Server?
+2. Did the repository URL match and expire the refresh interval?
+3. Did Config Server fetch the new commit?
+4. Was the Bus event published?
+5. Did clients receive and reload configuration?
 
-Nếu bước 3 chưa xảy ra, client refresh thành công vẫn có thể nhận cấu hình cũ. Nếu bước 3 thành công nhưng bước 4 không có, kiểm tra Bus publisher. Nếu bước 4 thành công nhưng một instance không ACK, kiểm tra broker và client đó.
+If step 3 has not occurred, even a successful client refresh may load old configuration. If step 3 succeeded without step 4, inspect the Bus publisher. If step 4 succeeded while an instance did not ACK, inspect the broker and that client.
 
-Trong môi trường có nhiều Config Server replica, kiểm tra `version` trên từng replica. Nếu cùng label nhưng các server trả revision khác nhau, đồng bộ Git fetch/repository cache trước khi tiếp tục refresh hàng loạt.
+In deployments with multiple Config Server replicas, inspect `version` on each replica. If servers return different revisions for the same label, synchronize Git fetches/repository caches before issuing another fleet-wide refresh.
 
-## 12. Retry, duplicate webhook và event lặp
+## 12. Retries, Duplicate Webhooks, and Repeated Events
 
-Git provider hoặc proxy có thể gửi lại webhook khi response bị mất hoặc timeout. Một push cũng có thể chứa nhiều commit và nhiều file thay đổi. Vì vậy, hệ thống nên chấp nhận khả năng nhận notification trùng hoặc gần nhau.
+Git providers or proxies may re-send webhooks when responses are lost or time out. A single push can also contain multiple commits and many changed files. Systems should tolerate duplicate or closely spaced notifications.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Lưu delivery ID và commit SHA để đối chiếu các lần gửi lại.
-- Không giả định webhook được giao đúng một lần.
-- Gộp các thay đổi gần nhau nếu quy trình phát hành cho phép, tránh refresh liên tục.
-- Refresh nên lấy trạng thái mới nhất từ Config Server/Git, không dùng payload webhook làm nguồn cấu hình trực tiếp.
-- Giữ event handler và listener có thể xử lý lặp lại an toàn.
-- Theo dõi số lần refresh theo application và thời gian hoàn tất.
+- Store delivery IDs and commit SHAs to correlate redeliveries.
+- Do not assume webhooks are delivered exactly once.
+- Coalesce closely spaced changes when release workflows allow to avoid continuous refreshes.
+- Refreshes should pull the latest state from Config Server/Git rather than treating the webhook payload as a direct configuration source.
+- Keep event handlers and listeners safe for repeated execution.
+- Track refresh counts per application and completion durations.
 
-Nếu một webhook được xử lý hai lần, nhiều client có thể refresh hai lần. Điều này thường tạo tải thêm nhưng không nên gây sai trạng thái. Nếu refresh có side effect tùy chỉnh, cần thiết kế idempotent và tránh thực hiện tác vụ không thể lặp lại trong listener.
+If a webhook is processed twice, clients may refresh twice. This adds minor load but should not corrupt state. If refresh listeners trigger custom side effects, design them to be idempotent and avoid non-repeatable actions inside listeners.
 
-## 13. Refresh bù cho client bỏ lỡ event
+## 13. Catch-Up Refresh for Clients That Missed Events
 
-Bus event là tín hiệu để client đồng bộ sớm; không nên coi nó là cơ chế duy nhất bảo đảm mọi instance luôn đồng bộ. Cần có quy trình reconciliation khi thiếu ACK hoặc phát hiện revision marker lệch.
+Bus events prompt clients to synchronize promptly; never treat them as the sole guarantee that every instance stays in sync. Maintain a reconciliation workflow for missing ACKs or drifted revision markers.
 
-Quy trình refresh bù:
+Catch-up refresh workflow:
 
-1. Chụp inventory instance đang chạy và revision mục tiêu của release.
-2. So sánh event ID/destination với ACK của từng instance.
-3. Kiểm tra Config Server replica trả đúng revision mục tiêu.
-4. Với instance thiếu ACK, xác nhận nó còn sống và kết nối được broker.
-5. Gửi refresh có mục tiêu đến instance/service đó hoặc gọi endpoint refresh cục bộ theo runbook.
-6. Xác minh revision marker và health sau refresh.
-7. Nếu instance vẫn lệch, restart có kiểm soát hoặc loại khỏi traffic cho đến khi đồng bộ.
-8. Ghi kết quả reconciliation vào release record.
+1. Snapshot running instance inventory and the release's target revision.
+2. Compare event ID/destination against each instance's ACK.
+3. Verify Config Server replicas return the target revision.
+4. For instances missing an ACK, confirm they are alive and connected to the broker.
+5. Send a targeted refresh to that instance/service or call its local refresh endpoint per runbook.
+6. Verify the revision marker and health after refresh.
+7. If an instance remains drifted, perform a controlled restart or drain it from traffic until synchronized.
+8. Record reconciliation outcomes in the release record.
 
-Không broadcast lặp lại toàn bộ Bus chỉ vì một instance thiếu ACK. Refresh theo destination giúp giảm tải và tránh tác động không cần thiết lên các client đã cập nhật.
+Do not re-broadcast across the entire Bus just because one instance missed an ACK. Destination-targeted refreshes reduce load and avoid unnecessary churn on already updated clients.
 
-Nếu instance offline trong lúc event được phát, hành vi nhận message sau khi quay lại phụ thuộc broker, binder và topology subscription. Không giả định mọi cấu hình Bus đều giữ event cho instance offline. Khi instance khởi động lại, nên xác minh nó đọc label/revision hiện tại và có thể chạy refresh bù.
+If an instance was offline while an event was broadcast, whether it receives missed messages on return depends on the broker, binder, and subscription topology. Do not assume every Bus setup retains events for offline instances. When an instance restarts, verify it reads the current label/revision and run catch-up refreshes if needed.
 
-## 14. Cảnh báo và SLO cho luồng thay đổi
+## 14. Alerts and SLOs for the Change Flow
 
-Có thể xây dựng cảnh báo theo từng giai đoạn:
+Alerts can be structured per stage:
 
-| Chỉ số | Cảnh báo gợi ý | Ý nghĩa |
+| Metric | Suggested Alert | Meaning |
 |---|---|---|
-| Webhook delivery failure | Có delivery lỗi liên tiếp hoặc không có delivery sau release | Git provider không gọi được Config Server. |
-| `/monitor` 401/403/5xx | Tăng đột biến hoặc vượt ngưỡng | Secret/signature, security hoặc lỗi server. |
-| Repository revision lag | Config Server chưa phục vụ SHA mục tiêu sau thời hạn | Git fetch/cache chưa cập nhật. |
-| Bus publish failure | Có lỗi publish hoặc không thấy sent trace | Config Server không phát được event. |
-| ACK coverage | Tỷ lệ ACK thấp hơn inventory đích sau thời hạn | Có client không nhận event. |
-| Client refresh failure | Có lỗi refresh hoặc Environment fetch | Client nhận event nhưng không nạp được cấu hình. |
-| Revision marker mismatch | Instance còn marker cũ sau rollout | Client chưa áp dụng release mục tiêu. |
-| Broker backlog/consumer lag | Queue depth hoặc lag vượt ngưỡng | Broker hoặc consumer không theo kịp. |
+| Webhook delivery failure | Consecutive delivery errors or no delivery after release | Git provider cannot reach Config Server. |
+| `/monitor` 401/403/5xx | Sudden spike or threshold breach | Secret/signature, security, or server errors. |
+| Repository revision lag | Config Server not serving target SHA past deadline | Git fetch/cache not updated. |
+| Bus publish failure | Publish errors or missing sent trace | Config Server failed to emit event. |
+| ACK coverage | ACK ratio below target inventory past deadline | Clients failed to receive event. |
+| Client refresh failure | Refresh or Environment fetch errors | Client received event yet failed to load config. |
+| Revision marker mismatch | Instances still reporting old marker post-rollout | Clients have not applied target release. |
+| Broker backlog/consumer lag | Queue depth or lag exceeds threshold | Broker or consumers falling behind. |
 
-Một SLO có thể đo thời gian từ commit được merge đến khi 99% instance mục tiêu báo revision marker mới. Định nghĩa rõ tập instance mục tiêu, cửa sổ thời gian, ngoại lệ scale down và tiêu chí refresh thành công. Đừng dùng số webhook 2xx làm SLO duy nhất.
+An SLO can measure elapsed time from commit merge until 99% of target instances report the new revision marker. Explicitly define the target instance set, time window, scale-down exclusions, and refresh success criteria. Never use webhook 2xx count as the sole SLO.
 
-## 15. Runbook điều tra một client bị bỏ lỡ
+## 15. Runbook for Investigating a Missed Client
 
-Giả sử release `catalog-prod-2026-11-27.2` đã được phát hành nhưng `catalog-service:pod-b` vẫn báo marker cũ.
+Suppose release `catalog-prod-2026-11-27.2` was published, yet `catalog-service:pod-b` still reports the old marker.
 
-| Bước | Kiểm tra | Nếu thất bại |
+| Step | Check | If Failing |
 |---|---|---|
-| 1 | Git commit và file thay đổi có đúng không? | Sửa commit/path hoặc tạo release mới. |
-| 2 | Webhook delivery đến `/monitor` và trả 2xx? | Kiểm tra URL, network, provider delivery log và webhook secret. |
-| 3 | Config Server nhận đúng path và application? | Kiểm tra extractor, ignored paths và max-paths. |
-| 4 | Config Server trả version mới? | Kiểm tra repository URL matching, refresh-rate và Git fetch. |
-| 5 | Có `spring.cloud.bus.sent` cho event ID? | Kiểm tra Bus activation ở Config Server và broker publish. |
-| 6 | Pod B có ACK cùng event ID? | Kiểm tra Bus ID, destination, broker ACL/lag và consumer connection. |
-| 7 | Pod B log refresh thành công? | Kiểm tra Config Server access, profile/label và bind errors. |
-| 8 | Marker đã đổi? | Kiểm tra bean lifecycle; chạy refresh bù hoặc restart có kiểm soát. |
+| 1 | Are the Git commit and changed file paths correct? | Fix commit/paths or cut a new release. |
+| 2 | Did webhook delivery reach `/monitor` and return 2xx? | Check URL, network, provider delivery logs, and webhook secret. |
+| 3 | Did Config Server recognize the right paths and application? | Check extractor, ignored paths, and `max-paths`. |
+| 4 | Does Config Server return the new version? | Check repository URL matching, `refresh-rate`, and Git fetch. |
+| 5 | Is there a `spring.cloud.bus.sent` trace for the event ID? | Check Bus activation on Config Server and broker publishing. |
+| 6 | Did Pod B ACK the same event ID? | Check Bus ID, destination, broker ACLs/lag, and consumer connection. |
+| 7 | Did Pod B log a successful refresh? | Check Config Server access, profile/label, and bind errors. |
+| 8 | Did the marker change? | Check bean lifecycles; run a catch-up refresh or controlled restart. |
 
-Sau khi xử lý, ghi event ID, commit SHA, Config Server version, instance ID và kết quả cuối. Nếu có thể, tự động hóa đối soát nhưng vẫn giữ khả năng con người xem được bằng chứng từng bước.
+After resolution, record the event ID, commit SHA, Config Server version, instance ID, and final outcome. Automate reconciliation where possible while keeping step-by-step evidence inspectable by humans.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- `spring-cloud-config-monitor` cung cấp `/monitor`; Spring Cloud Bus cần được bật ở cả Config Server và Config Client.
-- Webhook secret được cấu hình theo provider; request sai chữ ký/token bị từ chối.
-- Mặc định, Config Monitor ánh xạ path file sang application; file `application.*` có thể ảnh hưởng mọi ứng dụng.
-- `ignored-paths` bỏ qua file không cần refresh; `max-paths` mặc định xử lý tối đa 20 path mỗi notification.
-- Repository URL trong payload có thể làm hết hạn `refresh-rate`; payload không khớp vẫn có thể phát event nhưng repository có thể chưa fetch commit mới.
-- `spring.cloud.bus.trace.enabled=true` cùng exposure `bustrace` giúp quan sát event sent và ACK theo instance.
-- ACK chứng minh instance nhận event theo cơ chế Bus, không chứng minh bean đã áp dụng cấu hình mới.
-- Đối chiếu ACK với inventory instance, event ID và destination; Bus ID phải duy nhất.
-- Git là nguồn dữ liệu chuẩn; webhook và Bus là tín hiệu thông báo, nên cần reconciliation cho client bỏ lỡ event.
-- Theo dõi revision marker an toàn, broker lag, refresh failures và thời gian hội tụ; không log secret hoặc toàn bộ Environment.
+- `spring-cloud-config-monitor` provides `/monitor`; Spring Cloud Bus must be enabled on both Config Server and Config Clients.
+- Webhook secrets are configured per provider; requests with invalid signatures/tokens are rejected.
+- By default, Config Monitor maps file paths to applications; `application.*` files can affect all applications.
+- `ignored-paths` skips files that do not require refresh; `max-paths` processes up to 20 paths per notification by default.
+- Matching repository URLs in payloads can expire `refresh-rate`; unmatched payloads may still emit events while repositories have not yet fetched new commits.
+- `spring.cloud.bus.trace.enabled=true` with `bustrace` exposure lets you observe sent events and ACKs per instance.
+- ACKs prove an instance received the event under Bus mechanics, not that beans applied new configuration.
+- Reconcile ACKs against instance inventory, event IDs, and destinations; Bus IDs must be unique.
+- Git is the source of truth; webhooks and Bus are notification signals, so reconciliation is needed for clients that miss events.
+- Track safe revision markers, broker lag, refresh failures, and convergence time; never log secrets or full `Environment` dumps.
 
-Quan sát end-to-end giúp phân biệt webhook bị từ chối, repository chưa fetch, event không đến broker, client không nhận và bean không áp dụng cấu hình. Khi kết hợp trace, ACK, revision marker và reconciliation định kỳ, nhóm vận hành có thể phát hiện instance bị lệch và đưa nó về đúng revision mà không phải refresh lại toàn bộ hệ thống.
+End-to-end observability distinguishes rejected webhooks, unfetched repositories, events never reaching the broker, missed client deliveries, and unapplied bean configurations. Combining traces, ACKs, revision markers, and periodic reconciliation lets operations teams catch drifted instances and bring them to the target revision without refreshing the entire fleet.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
 - [Spring Cloud Bus – Configuration and Tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html)

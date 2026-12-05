@@ -1,10 +1,10 @@
-# Work queue cho tác vụ nền và phân phối việc giữa consumer
+# Work Queues for Background Tasks and Distributing Work Among Consumers
 
-## 1. Bài toán: không bắt người dùng chờ tác vụ nặng
+## 1. The Problem: Not Making Users Wait for Heavy Tasks
 
-Trong chương **Mẫu tích hợp** của **SPRING_AMQP**, một nhu cầu phổ biến là đưa việc xử lý tốn thời gian ra khỏi đường đi của HTTP request. Ví dụ, sau khi người dùng tải ảnh lên, hệ thống cần tạo thumbnail, quét metadata, ghi trạng thái hoàn thành và thông báo kết quả. Việc xử lý ảnh có thể kéo dài nhiều giây; nếu HTTP API làm tất cả một cách đồng bộ, thời gian phản hồi tăng và các request khác dễ bị nghẽn.
+In the **Integration Patterns** chapter of **SPRING_AMQP**, a common requirement is moving time-consuming processing off the HTTP request path. For example, after a user uploads an image, the system needs to generate thumbnails, scan metadata, record completion status, and notify the result. Image processing can take several seconds; if the HTTP API performs everything synchronously, response time increases and other requests easily become bottlenecked.
 
-**Work queue** (*task queue*) giải quyết vấn đề bằng cách biểu diễn một công việc thành message, đưa vào **một queue dùng chung**, rồi để **nhiều consumer cạnh tranh** nhận việc. Mỗi message tại một thời điểm được broker giao cho một consumer, nhưng khi consumer chết hoặc không ack, cùng message có thể được giao lại cho consumer khác. Đây là mô hình **competing consumers**, không phải broadcast.
+A **work queue** (*task queue*) solves this problem by representing a unit of work as a message, placing it into **a shared queue**, and letting **multiple competing consumers** pick up work. Each message is delivered by the broker to one consumer at a time, but when a consumer dies or fails to ack, the same message can be redelivered to another consumer. This is the **competing consumers** model, not broadcast.
 
 ```mermaid
 flowchart LR
@@ -16,29 +16,29 @@ flowchart LR
     W1 --> S[("Artifact store + DB")]
     W2 --> S
     W3 --> S
-    W1 -. "reject sau retry" .-> DLQ["thumbnail.jobs.dlq"]
-    W2 -. "reject sau retry" .-> DLQ
-    W3 -. "reject sau retry" .-> DLQ
+    W1 -. "reject after retry" .-> DLQ["thumbnail.jobs.dlq"]
+    W2 -. "reject after retry" .-> DLQ
+    W3 -. "reject after retry" .-> DLQ
 ```
 
-**Mục tiêu học tập:** sau bài này, bạn có thể thiết kế exchange/queue/binding cho một work queue, tạo producer bằng `RabbitTemplate`, triển khai nhiều `@RabbitListener` workers, chọn prefetch/concurrency/ack, phân loại retry–dead-letter, bảo vệ tác vụ khỏi xử lý trùng và kiểm chứng mức phân phối công việc trong môi trường thật.
+**Learning objectives:** after this lesson, you can design an exchange/queue/binding for a work queue, build a producer using `RabbitTemplate`, deploy multiple `@RabbitListener` workers, choose prefetch/concurrency/ack settings, classify retry–dead-letter handling, protect tasks from duplicate processing, and verify work distribution in a real environment.
 
-## 2. Work queue khác publish–subscribe và request–reply ở đâu?
+## 2. How Does a Work Queue Differ from Publish–Subscribe and Request–Reply?
 
-| Tiêu chí | Work queue / competing consumers | Publish–subscribe | Request–reply |
+| Criterion | Work queue / competing consumers | Publish–subscribe | Request–reply |
 |---|---|---|---|
-| Mục tiêu | Chia một **tập công việc** cho nhiều worker | Phát cùng event tới nhiều nhóm xử lý độc lập | Gửi request và lấy response tương ứng |
-| Topology điển hình | **Một queue**, nhiều consumer | Một exchange, **mỗi nhóm một queue**, có thể mỗi queue nhiều consumer | Request queue + cơ chế reply/correlation |
-| Một message được xử lý bởi | Một worker tại một thời điểm; có thể redeliver | Mỗi nhóm subscriber nhận bản sao trong queue riêng | Một responder xử lý request và gửi reply |
-| Scale | Thêm consumer vào **queue chung** | Scale từng nhóm subscriber độc lập | Scale responder, quản lý reply timeout |
-| Kết quả tới caller | Thường trạng thái `PENDING` và tra cứu sau | Không yêu cầu phản hồi trực tiếp | Caller chờ reply trong deadline |
-| Ví dụ | Resize ảnh, gửi báo cáo, xuất CSV | `OrderPaid` tới billing + analytics | Hỏi trạng thái tồn kho rồi chờ kết quả |
+| Goal | Split a **set of jobs** across multiple workers | Broadcast the same event to multiple independent processing groups | Send a request and retrieve the corresponding response |
+| Typical topology | **One queue**, multiple consumers | One exchange, **one queue per group**, optionally multiple consumers per queue | Request queue + reply/correlation mechanism |
+| A message is processed by | One worker at a time; may be redelivered | Each subscriber group receives a copy in its own queue | One responder processes the request and sends a reply |
+| Scaling | Add consumers to the **shared queue** | Scale each subscriber group independently | Scale responders, manage reply timeouts |
+| Result to caller | Usually `PENDING` status and queried later | No direct response required | Caller waits for reply within deadline |
+| Example | Image resizing, sending reports, CSV export | `OrderPaid` to billing + analytics | Query inventory status and wait for result |
 
-Giả sử có ba worker cùng lắng nghe `thumbnail.jobs.q`. Một message `T-101` **không được nhân ba** để giao cho cả ba worker. Nếu muốn cùng event kích hoạt ba tác vụ khác nhau — lưu phân tích, gửi email, cập nhật tìm kiếm — cần **ba queue khác nhau**, mỗi queue có nhóm consumer riêng.
+Suppose three workers are listening on `thumbnail.jobs.q`. A message `T-101` is **not tripled** to be delivered to all three workers. If you want the same event to trigger three different tasks — saving analytics, sending email, updating search — you need **three separate queues**, each with its own consumer group.
 
-### 2.1. “Một worker nhận” không đồng nghĩa “chỉ chạy đúng một lần”
+### 2.1. "One Worker Receives" Does Not Mean "Runs Exactly Once"
 
-RabbitMQ phân phối **delivery** giữa các consumer. Một job có thể chạy **nhiều lần theo thời gian**:
+RabbitMQ distributes **deliveries** among consumers. A job can run **multiple times over time**:
 
 ```mermaid
 sequenceDiagram
@@ -50,19 +50,19 @@ sequenceDiagram
     participant B as Worker B
     P->>Q: Job T-101
     Q->>A: Deliver T-101
-    A->>D: Commit kết quả T-101
-    Note over A,Q: Connection chết trước ack
+    A->>D: Commit result T-101
+    Note over A,Q: Connection dies before ack
     Q->>B: Redeliver T-101
-    B->>D: Kiểm tra taskId đã xử lý
-    Note over B,D: Không lặp side effect
+    B->>D: Check taskId already processed
+    Note over B,D: Do not repeat side effects
     B-->>Q: Ack
 ```
 
-Work queue trong thực tế thường hướng tới **at-least-once delivery** với manual/automatic acknowledgement ở broker và consumer idempotent. **Không hứa exactly-once execution**: hệ thống có thể phát lại khi mất ack, crash hoặc producer retry sau confirm timeout.
+Work queues in practice typically aim for **at-least-once delivery** with manual/automatic acknowledgement at the broker and idempotent consumers. **Never promise exactly-once execution**: the system can replay when an ack is lost, on a crash, or when a producer retries after a confirm timeout.
 
-## 3. Hợp đồng của một background job
+## 3. Contract of a Background Job
 
-Thông điệp công việc nên chứa **mô tả việc cần làm**, không chứa toàn bộ object lớn hoặc trạng thái mutable của request:
+A job message should contain **the description of work to be done**, not entire large objects or mutable request state:
 
 ```json
 {
@@ -75,19 +75,19 @@ Thông điệp công việc nên chứa **mô tả việc cần làm**, không c
 }
 ```
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rule |
 |---|---|---|
-| `taskId` | Idempotency key và truy vết retry/redelivery | Duy nhất theo **tác vụ nghiệp vụ**, không đổi khi gửi lại |
-| `imageId` | Tham chiếu dữ liệu đầu vào | ID nội bộ, không lấy URL tùy ý từ user |
-| `sourceVersion` | Chốt phiên bản dữ liệu được xử lý | Bảo vệ kết quả khỏi dữ liệu nguồn bị thay đổi |
-| `width, height` | Tham số xử lý | Validate giới hạn trước khi đưa vào queue và ở consumer |
-| `requestedAt` | Đo độ tuổi tác vụ | Không dùng làm ID duy nhất; đồng bộ timezone UTC |
+| `taskId` | Idempotency key and retry/redelivery tracing | Unique per **business task**, unchanged on resend |
+| `imageId` | Input data reference | Internal ID, never take arbitrary URLs from users |
+| `sourceVersion` | Pin the data version being processed | Protects output against mutated source data |
+| `width, height` | Processing parameters | Validate bounds before enqueuing and at the consumer |
+| `requestedAt` | Measure task age | Do not use as a unique ID; standardize on UTC timezone |
 
-**Tránh đưa** ảnh nhị phân nhiều MB, access token, mật khẩu hoặc thông tin cá nhân vào message nếu chỉ cần `imageId`. Blob lớn nên nằm ở object storage có phân quyền; message chỉ chứa reference được validate. Token của người dùng có thể hết hạn trước khi worker xử lý, và DLQ có thể lưu bản message lỗi lâu hơn dự tính.
+**Avoid putting** multi-MB binary images, access tokens, passwords, or personal information into the message when only `imageId` is needed. Large blobs should reside in access-controlled object storage; the message should only carry validated references. User tokens may expire before a worker processes the job, and a DLQ may retain failed messages longer than expected.
 
-### 3.1. Phân biệt trạng thái nhận việc và trạng thái hoàn tất
+### 3.1. Distinguishing Acceptance Status from Completion Status
 
-HTTP API có thể trả `202 Accepted` cùng `taskId` **sau khi đã lưu công việc bền** theo hợp đồng (ví dụ commit DB và outbox). Khách hàng truy vấn:
+An HTTP API can return `202 Accepted` along with `taskId` **after durably persisting the work** according to the contract (for example, DB commit and outbox). The client queries:
 
 ```text
 POST /images/img-2048/thumbnails
@@ -98,11 +98,11 @@ GET /tasks/3b753f6b-9963-4975-a831-a8a9773693a7
 { "status": "COMPLETED", "artifactKey": "thumbnails/<taskId>.webp" }
 ```
 
-Response này là **minh họa API contract**, không phải kết quả lệnh đã được chạy. `RabbitTemplate.convertAndSend` trả về bình thường **chưa đủ** để tuyên bố job đã lưu bền hoặc hoàn tất: cần xem publisher confirm và trạng thái DB/outbox.
+This response is an **API contract illustration**, not proof that the command has already executed. `RabbitTemplate.convertAndSend` returning normally is **not enough** to declare that the job is durably stored or completed: you must check publisher confirms and DB/outbox state.
 
-## 4. Topology: một queue chính, nhiều consumer, một DLQ
+## 4. Topology: One Main Queue, Multiple Consumers, One DLQ
 
-Spring AMQP cho phép khai báo topology bằng các bean `Queue`, `DirectExchange` và `Binding`. Một direct exchange phù hợp khi mỗi loại job có routing key cụ thể; về bản chất nhiều worker phải subscribe **cùng tên queue**.
+Spring AMQP lets you declare topology using `Queue`, `DirectExchange`, and `Binding` beans. A direct exchange fits when each job type has a specific routing key; fundamentally, multiple workers must subscribe to the **same queue name**.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -158,21 +158,21 @@ public class ThumbnailTopology {
 }
 ```
 
-`RabbitAdmin` có thể auto-declare các bean này khi ứng dụng mở kết nối, nếu được cấu hình và đủ quyền. Trong production, nên xem topology là **hợp đồng hạ tầng**: phân quyền khai báo và thay đổi arguments bằng quy trình được quản lý. Nếu queue đã tồn tại với properties khác, RabbitMQ có thể từ chối redeclare bằng `PRECONDITION_FAILED`; restart pod không sửa được sự không tương thích.
+`RabbitAdmin` can auto-declare these beans when the application opens a connection, if configured and permitted. In production, topology should be treated as an **infrastructure contract**: restrict declaration permissions and change arguments through a managed process. If a queue already exists with different properties, RabbitMQ may reject redeclaration with `PRECONDITION_FAILED`; restarting pods cannot fix an incompatibility.
 
-### 4.1. Durable, persistent và quorum
+### 4.1. Durable, Persistent, and Quorum
 
-- **Queue durable**: định nghĩa queue tồn tại sau broker restart. Không đồng nghĩa mọi message đều tự được lưu bền.
-- **Message persistent**: yêu cầu broker lưu message theo chính sách bền của queue. Spring AMQP gửi message persistent theo mặc định cho nhiều đường dùng `RabbitTemplate`; ví dụ sau sẽ đặt tường minh.
-- **Publisher confirms**: cần khi producer phải biết broker đã xác nhận publish; durable + persistent riêng lẻ không loại bỏ mọi cửa sổ lỗi.
-- **Quorum queue**: cân nhắc khi công việc quan trọng cần khả năng chống mất node; nó có tính năng/giới hạn khác classic queue, bao gồm delivery limit của quorum queue theo phiên bản RabbitMQ. Không chuyển loại queue hiện hữu bằng cách redeclare sai arguments.
-- **DLQ**: lưu message cuối cùng bị reject/dead-letter theo policy; không phải bản sao log đã được làm sạch. Phải có retention, quyền truy cập và runbook replay.
+- **Durable queue**: the queue definition survives a broker restart. It does not mean every message is automatically persisted durably.
+- **Persistent message**: instructs the broker to persist the message according to the queue's durability policy. Spring AMQP sends persistent messages by default for many `RabbitTemplate` paths; the example below sets it explicitly.
+- **Publisher confirms**: needed when the producer must know the broker has confirmed the publish; durable + persistent alone do not eliminate all failure windows.
+- **Quorum queue**: consider when critical jobs require resilience against node loss; it has different features and limits from classic queues, including quorum queue delivery limits depending on the RabbitMQ version. Do not convert an existing queue type by redeclaring with incompatible arguments.
+- **DLQ**: stores the final rejected/dead-lettered message according to policy; it is not a sanitized log copy. It must have retention, access control, and a replay runbook.
 
-Để tạo quorum queue mới, Spring AMQP có `QueueBuilder.durable(QUEUE).quorum().build()` ở các phiên bản hỗ trợ. Đây là **phương án thay thế** cho queue classic ở trên, không dùng cả hai declaration cho cùng một tên. Quorum queue yêu cầu thiết kế cluster, đĩa, leader/replica và delivery-limit policy phù hợp; cần đọc tài liệu RabbitMQ cho phiên bản broker đang triển khai.
+To create a new quorum queue, Spring AMQP provides `QueueBuilder.durable(QUEUE).quorum().build()` in supported versions. This is an **alternative** to the classic queue above—do not use both declarations for the same name. Quorum queues require appropriate cluster, disk, leader/replica, and delivery-limit policy design; consult the RabbitMQ documentation for your deployed broker version.
 
-## 5. Cấu hình Spring Boot và giới hạn consumer
+## 5. Spring Boot Configuration and Consumer Limits
 
-Với dự án Spring Boot sử dụng AMQP 0.9.1:
+For a Spring Boot project using AMQP 0.9.1:
 
 ```xml
 <dependency>
@@ -181,7 +181,7 @@ Với dự án Spring Boot sử dụng AMQP 0.9.1:
 </dependency>
 ```
 
-Ví dụ `application.yml` cho một worker service (giá trị chỉ để thử nghiệm/staging):
+Example `application.yml` for a worker service (values are for testing/staging only):
 
 ```yaml
 spring:
@@ -208,27 +208,27 @@ server:
   shutdown: graceful
 ```
 
-**Lưu ý về scope:** Nếu bạn khai báo `SimpleRabbitListenerContainerFactory` riêng rồi gắn vào `@RabbitListener(containerFactory="...")`, một số cấu hình `spring.rabbitmq.listener.simple.*` của Boot **không tự áp dụng** vào factory tự tạo. Khi đó phải cấu hình chính xác factory hoặc dùng `SimpleRabbitListenerContainerFactoryConfigurer` tương thích phiên bản Boot.
+**Scope note:** If you declare a custom `SimpleRabbitListenerContainerFactory` and attach it via `@RabbitListener(containerFactory="...")`, some of Boot's `spring.rabbitmq.listener.simple.*` properties **do not automatically apply** to the custom factory. In that case, you must configure the factory explicitly or use a `SimpleRabbitListenerContainerFactoryConfigurer` compatible with your Boot version.
 
-Giải thích những thuộc tính quan trọng:
+Explanation of key properties:
 
-| Cấu hình | Tác dụng | Lựa chọn ban đầu |
+| Property | Effect | Initial choice |
 |---|---|---|
-| `acknowledge-mode: auto` | Container **ack sau khi method listener trả thành công**; ném exception sẽ đi vào error/retry handling | Phù hợp đa số worker đồng bộ |
-| `concurrency: 2` | Hai consumer khởi đầu trên mỗi replica (simple container) | Dựa trên CPU/DB và thời gian job |
-| `max-concurrency: 6` | Cho phép scale consumer trong **một** replica khi tải tăng | Không thay thế horizontal scaling |
-| `prefetch: 1` | Mỗi consumer tối đa một delivery chưa ack theo cấu hình | Dễ quan sát cho job chậm/không đều; có thể làm giảm throughput |
-| `default-requeue-rejected: false` | Lỗi bị reject sau khi container xử lý sẽ **không requeue** mặc định | Chỉ dùng khi có retry/recoverer/DLQ rõ ràng |
-| `publisher-confirm-type: correlated` | Cho phép theo dõi ack/nack của broker theo `CorrelationData` | Cần cho job quan trọng |
-| `publisher-returns: true` + `mandatory: true` | Phát hiện message đã vào exchange nhưng không route vào queue | Cần cho tuyến publish cần bảo đảm |
+| `acknowledge-mode: auto` | Container **acks after the listener method returns normally**; throwing an exception enters error/retry handling | Suitable for most synchronous workers |
+| `concurrency: 2` | Two initial consumers per replica (simple container) | Based on CPU/DB and job duration |
+| `max-concurrency: 6` | Allows scaling consumers within **one** replica as load rises | Does not replace horizontal scaling |
+| `prefetch: 1` | At most one unacked delivery per consumer per configuration | Easy to observe for slow/uneven jobs; may reduce throughput |
+| `default-requeue-rejected: false` | Errors rejected after container handling will **not be requeued** by default | Use only when clear retry/recoverer/DLQ is in place |
+| `publisher-confirm-type: correlated` | Enables tracking broker ack/nack via `CorrelationData` | Required for critical jobs |
+| `publisher-returns: true` + `mandatory: true` | Detects messages that reached an exchange but were not routed to any queue | Required for guaranteed publish paths |
 
-Trong Spring AMQP, `AcknowledgeMode.AUTO` **không có nghĩa RabbitMQ auto-ack ngay khi deliver**. Chế độ `NONE` mới tương ứng việc broker không đòi ứng dụng ack; nếu worker chết giữa chừng ở chế độ này, message có thể bị mất khỏi hàng chờ. Với job quan trọng, tránh `NONE`.
+In Spring AMQP, `AcknowledgeMode.AUTO` **does not mean RabbitMQ auto-acks immediately on delivery**. `NONE` mode is the one where the broker does not require application acks; if a worker dies mid-flight in that mode, the message can be lost from the queue. For critical jobs, avoid `NONE`.
 
-**Production:** Không hardcode credentials. Sử dụng secret manager, TLS, vhost phân quyền theo service, hạn chế quyền quản trị của worker, đặt publisher/consumer connection timeout và chính sách retry phù hợp.
+**Production:** Never hardcode credentials. Use a secret manager, TLS, per-service vhost permissions, least-privilege credentials for workers, and appropriate publisher/consumer connection timeouts and retry policies.
 
-## 6. Producer: gửi một job với taskId ổn định
+## 6. Producer: Publishing a Job with a Stable taskId
 
-Một task nên được **lưu trạng thái** để API có thể tra cứu, retry và đối soát. Để minh họa giao thức, ví dụ sau gửi JSON `String` qua `RabbitTemplate` và theo dõi publisher confirm. Các import `com.fasterxml.jackson.*` ở đây dùng **Jackson 2** (phổ biến với Spring Boot 3.x); Spring Boot 4 ưu tiên **Jackson 3** với package `tools.jackson.*`, nên phải chỉnh import/bean mapper theo BOM phiên bản đang sử dụng hoặc cấu hình tương thích Jackson 2 có chủ đích.
+A task should have **persisted state** so the API can query, retry, and reconcile it. To illustrate the protocol, the following example sends a JSON `String` via `RabbitTemplate` and tracks publisher confirms. The `com.fasterxml.jackson.*` imports here use **Jackson 2** (common with Spring Boot 3.x); Spring Boot 4 prefers **Jackson 3** under the `tools.jackson.*` package, so adjust imports/mapper beans according to your BOM version or intentionally configure Jackson 2 compatibility.
 
 ```java
 import java.time.Instant;
@@ -243,7 +243,7 @@ public record ThumbnailJob(
         Instant requestedAt) {
 
     public ThumbnailJob {
-        UUID.fromString(taskId); // ID ngẫu nhiên ổn định cho tác vụ.
+        UUID.fromString(taskId); // Stable random ID for the task.
         if (imageId == null || imageId.isBlank()
                 || sourceVersion == null || sourceVersion.isBlank()
                 || width < 1 || width > 4096
@@ -285,8 +285,8 @@ public class ThumbnailPublisher {
                 json,
                 message -> {
                     var props = message.getMessageProperties();
-                    // Gửi JSON dưới dạng String với SimpleMessageConverter:
-                    // text/plain để consumer nhận String rồi tự parse JSON.
+                    // Send JSON as String with SimpleMessageConverter:
+                    // text/plain so consumer receives String and parses JSON explicitly.
                     props.setContentType("text/plain");
                     props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
                     props.setMessageId(job.taskId());
@@ -301,9 +301,9 @@ public class ThumbnailPublisher {
 }
 ```
 
-Với `publisher-confirm-type=correlated`, `getFuture()` cung cấp kết quả confirm của broker. Nếu cấu hình `publisher-returns` và `mandatory` đúng, `getReturned()` cho biết message bị return do không route được, dù confirm ack. **`true` ở ví dụ chỉ có nghĩa broker nhận publish và không có return quan sát được — không có nghĩa worker đã hoàn tất job.**
+With `publisher-confirm-type=correlated`, `getFuture()` provides the broker's confirm result. When `publisher-returns` and `mandatory` are configured properly, `getReturned()` indicates that the message was returned because it could not be routed, even if the confirm was an ack. **`true` in this example only means the broker confirmed the publish and no return was observed — it does not mean the worker has completed the job.**
 
-Sử dụng:
+Usage:
 
 ```java
 ThumbnailJob job = new ThumbnailJob(
@@ -312,28 +312,28 @@ ThumbnailJob job = new ThumbnailJob(
 
 thumbnailPublisher.publish(job).whenComplete((confirmed, failure) -> {
     if (failure != null) {
-        // Ghi eventId + mã lỗi an toàn; outbox cần retry/đối soát.
+        // Log eventId + error code safely; outbox needs retry/reconciliation.
     } else if (!Boolean.TRUE.equals(confirmed)) {
-        // Broker nack hoặc returned: không đánh dấu đã enqueue thành công.
+        // Broker nacked or returned: do not mark as enqueued successfully.
     } else {
-        // Có thể đánh dấu OUTBOX_CONFIRMED, không phải JOB_COMPLETED.
+        // May mark OUTBOX_CONFIRMED, not JOB_COMPLETED.
     }
 });
 ```
 
-Đây là ví dụ nằm trong một method của ứng dụng; cần inject `thumbnailPublisher` và quản lý exception serialize ở caller. Nếu `convertAndSend` ném exception **trước khi trả future** (ví dụ connection unavailable), caller phải bắt và xử lý; không có future để đăng ký. Nếu future timeout, kết quả có thể là **UNKNOWN** vì broker có thể đã lưu message nhưng confirm chưa về tới client.
+This snippet sits inside an application method; you must inject `thumbnailPublisher` and handle serialization exceptions in the caller. If `convertAndSend` throws an exception **before returning a future** (for example, connection unavailable), the caller must catch and handle it; there is no future to attach callbacks to. If the future times out, the outcome may be **UNKNOWN** because the broker might have stored the message while the confirm never reached the client.
 
-### 6.1. Vì sao nên có transactional outbox?
+### 6.1. Why Should You Have a Transactional Outbox?
 
-Nếu API **commit database** trước rồi mới publish, nó có thể crash ngay sau DB commit và **trước** khi gửi job: không có task trong RabbitMQ. Ngược lại, nếu publish trước rồi DB rollback, worker có thể xử lý một job không có dữ liệu nền.
+If the API **commits the database** first and publishes afterward, it can crash right after the DB commit and **before** sending the job: no task exists in RabbitMQ. Conversely, if it publishes first and the DB rolls back, a worker may process a job whose backing data does not exist.
 
-**Transactional outbox** khắc phục cửa sổ bị bỏ quên:
+A **transactional outbox** closes the dropped-work window:
 
-1. Trong cùng transaction với yêu cầu tạo thumbnail, lưu `thumbnail_request` và `outbox_event(taskId,payload,status=PENDING)`.
-2. Relay đọc bản ghi `PENDING`, dùng `ThumbnailPublisher.publish(...)`.
-3. Future confirm thành công và không returned: đánh dấu outbox `CONFIRMED`.
-4. Khi `false`/exception/timeout: giữ trạng thái `PENDING/UNKNOWN` và retry có backoff **với cùng `taskId`**.
-5. Nếu relay crash sau broker confirm nhưng trước cập nhật DB, job có thể bị publish lại; consumer phải **idempotent**.
+1. Within the same transaction as the thumbnail request, save `thumbnail_request` and `outbox_event(taskId,payload,status=PENDING)`.
+2. A relay reads `PENDING` records and calls `ThumbnailPublisher.publish(...)`.
+3. Confirm future succeeds and is not returned: mark outbox `CONFIRMED`.
+4. On `false`/exception/timeout: keep status `PENDING/UNKNOWN` and retry with backoff **using the same `taskId`**.
+5. If the relay crashes after broker confirm but before updating the DB, the job may be republished; the consumer must be **idempotent**.
 
 ```mermaid
 sequenceDiagram
@@ -342,19 +342,19 @@ sequenceDiagram
     participant O as Outbox relay
     participant R as RabbitMQ
     H->>DB: Commit request + outbox PENDING
-    H-->>H: Trả 202 + taskId
-    O->>DB: Đọc PENDING
+    H-->>H: Return 202 + taskId
+    O->>DB: Read PENDING
     O->>R: Publish job(taskId)
     R-->>O: Confirm ack / return / timeout
-    O->>DB: Mark CONFIRMED nếu đã xác nhận
-    Note over O,R: Timeout hoặc crash có thể làm retry trùng
+    O->>DB: Mark CONFIRMED if confirmed
+    Note over O,R: Timeout or crash can cause duplicate retries
 ```
 
-Outbox không khiến broker và database commit nguyên tử: nó giúp **không bỏ quên việc cần gửi** sau khi transaction nghiệp vụ commit; duplicate vẫn phải được chấp nhận theo thiết kế.
+An outbox does not make the broker and database commit atomically: it ensures **work to be sent is not forgotten** after the business transaction commits; duplicates must still be tolerated by design.
 
-## 7. Consumer: nhiều @RabbitListener cùng tranh một queue
+## 7. Consumer: Multiple @RabbitListeners Competing on One Queue
 
-Mỗi replica worker triển khai **cùng listener**:
+Each worker replica deploys **the same listener**:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -386,33 +386,33 @@ public class ThumbnailJobListener {
                     "INVALID_THUMBNAIL_JOB");
         }
 
-        // Đồng bộ: chỉ return bình thường sau khi nghiệp vụ hoàn tất.
+        // Synchronous: return normally only after business processing completes.
         processor.processOnce(job);
     }
 }
 ```
 
-Code này dùng `SimpleMessageConverter` với `String` và content type `text/plain` mặc dù **nội dung chuỗi là JSON**, rồi gọi `ObjectMapper` tường minh để người học thấy bước deserialize. Nếu đặt content type `application/json` mà vẫn dùng `SimpleMessageConverter` mặc định, phía nhận thường thu được `byte[]`, không phải `String`. Trong ứng dụng dùng hợp đồng JSON chuẩn, hãy cấu hình `JacksonJsonMessageConverter` theo version Spring AMQP trên cả đường gửi/nhận để dùng `application/json` và DTO đúng cách; khi đó **lỗi conversion có thể xảy ra trước khi method listener được gọi**, cần kiểm error handler và DLQ riêng.
+This code uses `SimpleMessageConverter` with `String` and content type `text/plain` even though **the string body is JSON**, and then invokes `ObjectMapper` explicitly so learners can see the deserialization step. If you set content type `application/json` while still using the default `SimpleMessageConverter`, the receiving side typically gets `byte[]`, not `String`. In applications using a standard JSON contract, configure `JacksonJsonMessageConverter` according to your Spring AMQP version on both send and receive paths to use `application/json` and DTOs properly; in that case, **conversion errors can happen before the listener method is invoked**, so you must configure an error handler and DLQ appropriately.
 
-Nếu `processor.processOnce` ném exception, `AcknowledgeMode.AUTO` không ack như thể job đã thành công. Container/retry advice/error handler sẽ quyết định reject/requeue. **Không tạo `CompletableFuture` bên trong listener rồi return ngay** nếu công việc quan trọng vẫn đang chạy: consumer có thể ack trước khi future hoàn tất. Với xử lý bất đồng bộ thực sự ở listener phải cấu hình semantics acknowledgement theo API đang dùng.
+If `processor.processOnce` throws an exception, `AcknowledgeMode.AUTO` does not ack as if the job succeeded. The container/retry advice/error handler decides whether to reject or requeue. **Do not spawn a `CompletableFuture` inside the listener and return immediately** while critical work is still running: the consumer may ack before the future completes. For true asynchronous listener processing, acknowledgement semantics must be configured according to the API in use.
 
-### 7.1. Một queue chung, không phải mỗi worker một queue
+### 7.1. One Shared Queue, Not One Queue per Worker
 
-Giả sử có hai replica worker, mỗi replica cấu hình `concurrency: 2`. Broker thấy **bốn consumer** cạnh tranh cùng `thumbnail.jobs.q`; đây là một nhóm work queue.
+Suppose there are two worker replicas, each configured with `concurrency: 2`. The broker sees **four consumers** competing on `thumbnail.jobs.q`; this is a single work-queue group.
 
-Nếu mỗi replica tự tạo queue `thumbnail.jobs.q.node-1`, `thumbnail.jobs.q.node-2` và cả hai cùng bind vào exchange, một publish có thể được **sao chép tới hai queue**. Đó là mô hình phát bản sao giữa queue, **không phải** chia cùng tập job cho các worker.
+If each replica creates its own queue `thumbnail.jobs.q.node-1`, `thumbnail.jobs.q.node-2` and binds both to the exchange, a single publish can be **duplicated to both queues**. That is a broadcast-across-queues model, **not** sharing the same set of jobs among workers.
 
-## 8. Idempotency của tác vụ nền có side effect ngoài database
+## 8. Idempotency of Background Tasks with Side Effects Outside the Database
 
-Đặt `taskId` vào message **không tự làm xử lý idempotent**. Với thumbnail, worker có thể ghi object storage rồi crash trước khi đánh dấu `COMPLETED` trong database. Sau redelivery, việc xử lý lại phải không tạo tác dụng phụ sai.
+Putting `taskId` in the message **does not automatically make processing idempotent**. For thumbnails, a worker might write to object storage and then crash before marking `COMPLETED` in the database. Upon redelivery, reprocessing must not produce incorrect side effects.
 
-Một thiết kế an toàn hơn:
+A safer design:
 
-1. Đầu vào bất biến theo `imageId + sourceVersion + width + height`.
-2. Object output có tên xác định theo `taskId` (hoặc hash của input/version), ví dụ `thumbnails/<taskId>.webp`.
-3. Ghi object bằng thao tác **idempotent/atomic** do storage adapter đảm bảo (ghi tạm rồi publish/rename, hoặc put-if-absent kèm checksum).
-4. Lưu `COMPLETED` với unique constraint `task_id` và `artifact_key` trong DB; nếu job trùng, đối chiếu cùng kết quả rồi bỏ qua.
-5. Ack chỉ sau khi phần công việc mà listener chịu trách nhiệm đã hoàn tất; nếu mất ack, worker khác đọc lại và đi qua nhánh idempotency.
+1. Inputs are immutable per `imageId + sourceVersion + width + height`.
+2. The output object has a deterministic name derived from `taskId` (or a hash of input/version), e.g., `thumbnails/<taskId>.webp`.
+3. Write the object using an **idempotent/atomic** operation guaranteed by the storage adapter (write to temp then publish/rename, or put-if-absent with checksum).
+4. Record `COMPLETED` with a unique constraint on `task_id` and `artifact_key` in the DB; if the job is a duplicate, verify the same result and skip.
+5. Ack only after the work the listener is responsible for has completed; if the ack is lost, another worker reads it again and takes the idempotency branch.
 
 ```java
 public interface ThumbnailProcessor {
@@ -420,7 +420,7 @@ public interface ThumbnailProcessor {
 }
 
 public interface ThumbnailObjectStore {
-    // Triển khai thật phải an toàn khi gọi lại cùng outputKey.
+    // Real implementation must be safe when called again with the same outputKey.
     void renderAndPutIdempotently(
             String imageId, String sourceVersion,
             int width, int height, String outputKey);
@@ -462,9 +462,9 @@ public class DefaultThumbnailProcessor implements ThumbnailProcessor {
 }
 ```
 
-**Giới hạn quan trọng của code minh họa:** `isCompleted` là một tối ưu kiểm tra nhanh, **không phải khóa chống race**. Hai bản sao cùng `taskId` có thể chạy đồng thời trên hai consumer. `markCompletedOnce` cần triển khai **atomic** bằng unique constraint/transaction và kiểm tra payload conflict; `renderAndPutIdempotently` phải an toàn khi hai lời gọi tranh nhau trên cùng output key. Nếu side effect là gửi email hoặc thu tiền, cần idempotency key của hệ thống đích, không thể chỉ dựa vào database local.
+**Important limitation of this illustrative code:** `isCompleted` is a fast-path optimization, **not a race-prevention lock**. Two copies with the same `taskId` can run concurrently on two consumers. `markCompletedOnce` must be implemented **atomically** via a unique constraint/transaction and payload-conflict checks; `renderAndPutIdempotently` must be safe when two calls race on the same output key. If the side effect is sending an email or charging a payment, you need an idempotency key on the target system, not just the local database.
 
-### 8.1. Một schema lưu trạng thái gợi ý
+### 8.1. A Suggested State Persistence Schema
 
 ```sql
 CREATE TABLE thumbnail_jobs (
@@ -483,20 +483,20 @@ CREATE TABLE processed_job_events (
 );
 ```
 
-SQL minh họa PostgreSQL. Mọi thay đổi DB nhằm đánh dấu hoàn tất nên được commit nhất quán, kiểm xung đột khi cùng ID nhưng tham số khác, không chỉ `ON CONFLICT DO NOTHING` rồi coi là đúng. Với object storage, không có transaction phân tán tự động với database hay RabbitMQ; quy trình retry/reconcile phải bù vào cửa sổ lỗi này.
+Illustrative PostgreSQL SQL. Any DB change marking completion should be committed consistently, checking for conflicts when the same ID has different parameters, rather than blindly using `ON CONFLICT DO NOTHING` and assuming success. With object storage, there is no automatic distributed transaction across the database and RabbitMQ; retry/reconciliation processes must cover this failure window.
 
-## 9. Acknowledgement: thời điểm nào công việc được xem là xong?
+## 9. Acknowledgement: When Is Work Considered Done?
 
-Với `@RabbitListener` đồng bộ và `acknowledge-mode: auto`:
+With synchronous `@RabbitListener` and `acknowledge-mode: auto`:
 
-| Tình huống | Điều container/broker có thể làm | Điều worker phải bảo đảm |
+| Scenario | What the container/broker may do | What the worker must ensure |
 |---|---|---|
-| Method hoàn tất thành công | Container ack message | DB/storage đã commit kết quả chịu trách nhiệm |
-| Method ném lỗi | Container xử lý lỗi theo retry/requeue policy | Không báo hoàn tất giả; phân loại lỗi |
-| Worker chết trước khi ack | Broker có thể requeue delivery sau khi connection đóng | Cùng `taskId` chạy lại phải an toàn |
-| Worker commit DB rồi mất ack | Broker có thể redeliver | Idempotency ngăn tác dụng phụ lặp |
-| Acknowledge mode `NONE` | Broker coi delivery đã xong sớm | **Không phù hợp** nếu cần redelivery khi worker chết |
-| Prefetch nhiều | Một consumer giữ nhiều unacked messages | Tính thêm memory và độ lệch phân phối |
+| Method completes normally | Container acks the message | DB/storage has committed the owned result |
+| Method throws an error | Container handles the error per retry/requeue policy | Do not report false completion; classify errors |
+| Worker dies before ack | Broker may requeue delivery after connection closes | Re-running the same `taskId` must be safe |
+| Worker commits DB then loses ack | Broker may redeliver | Idempotency prevents duplicate side effects |
+| Acknowledge mode `NONE` | Broker treats delivery as done early | **Not suitable** if redelivery on worker crash is needed |
+| High prefetch | One consumer holds many unacked messages | Account for extra memory and distribution skew |
 
 ```mermaid
 sequenceDiagram
@@ -508,72 +508,72 @@ sequenceDiagram
     W->>S: Render / put idempotently
     S-->>W: Artifact durable
     W->>D: Mark task completed
-    D-->>W: Commit thành công
-    W-->>Q: Container ack sau method return
+    D-->>W: Commit succeeds
+    W-->>Q: Container acks after method return
 ```
 
-**Không ack ngay khi bắt đầu xử lý**. Nếu job xử lý 10 giây và worker chết ở giây thứ 3, việc ack sớm có thể khiến queue mất job dù không có kết quả. Nếu cần ack thủ công, sử dụng `AcknowledgeMode.MANUAL`, `Channel.basicAck/basicNack` và xử lý delivery tag trên **đúng channel**; không trộn manual ack vào container AUTO một cách tùy tiện.
+**Never ack right when processing starts**. If a job takes 10 seconds and the worker dies at second 3, early ack can cause the queue to lose the job without producing any output. If manual ack is required, use `AcknowledgeMode.MANUAL`, `Channel.basicAck/basicNack`, and handle delivery tags on the **exact channel**; do not arbitrarily mix manual acks into an AUTO container.
 
-## 10. Concurrency, prefetch và phân phối việc có công bằng không?
+## 10. Concurrency, Prefetch, and Is Work Distribution Fair?
 
-RabbitMQ phân phối delivery giữa các consumer đang có credit/prefetch. Không bảo đảm chia chính xác `N / số worker`, nhất là khi job có độ dài khác nhau hoặc worker có tốc độ khác nhau.
+RabbitMQ distributes deliveries among consumers that have available credit/prefetch. It does not guarantee an exact `N / number of workers` split, especially when jobs vary in duration or workers run at different speeds.
 
-### 10.1. Tác động của prefetch
+### 10.1. Impact of Prefetch
 
-Giả sử Worker A đang xử lý một job 20 giây, Worker B xử lý mỗi job 200 ms. Nếu prefetch rất lớn, A có thể giữ một lượng lớn delivery chưa ack; B rảnh trong khi A vẫn giữ backlog. Với `prefetch=1`, broker không đẩy job thứ hai cho consumer A trước khi A ack job đang làm, nên B có cơ hội nhận nhiều việc hơn.
+Suppose Worker A is processing a 20-second job, while Worker B processes each job in 200 ms. If prefetch is very large, A can hold a large batch of unacked deliveries; B sits idle while A still holds a backlog. With `prefetch=1`, the broker does not push a second job to consumer A before A acks its current job, giving B a chance to pick up more work.
 
-Tuy nhiên `prefetch=1` **không luôn tối ưu**. Spring AMQP từ 2.0 có default prefetch tương đối cao (250) để tránh underutilization cho message xử lý nhanh. Chọn prefetch dựa trên dữ liệu đo:
+However, `prefetch=1` **is not always optimal**. Spring AMQP since 2.0 has a relatively high default prefetch (250) to avoid underutilization on fast messages. Choose prefetch based on measured data:
 
-| Kiểu tác vụ | Prefetch khởi đầu | Lý do |
+| Task profile | Initial prefetch | Reason |
 |---|---|---|
-| Tác vụ nặng, độ dài biến thiên, payload lớn | 1–5 | Tránh giữ nhiều delivery tại worker chậm, giảm memory |
-| Tác vụ xử lý nhanh, I/O nhỏ, ổn định | 10–100 hoặc đo theo default | Tăng throughput, giảm round-trip cấp phát |
-| Job cần thứ tự chặt | Cân nhắc 1 **và một consumer cho key/queue** | Prefetch 1 **không tự bảo đảm thứ tự** nếu nhiều consumer |
-| DB/storage downstream giới hạn connection | Prefetch/concurrency thấp theo budget | Tránh làm downstream quá tải |
+| Heavy tasks, variable duration, large payloads | 1–5 | Avoid hoarding deliveries on slow workers, reduce memory |
+| Fast tasks, small I/O, steady duration | 10–100 or benchmark against default | Increase throughput, reduce dispatch round-trips |
+| Jobs requiring strict ordering | Consider 1 **and one consumer per key/queue** | Prefetch 1 **does not guarantee ordering** with multiple consumers |
+| Downstream DB/storage with connection limits | Low prefetch/concurrency per budget | Avoid overloading downstream systems |
 
-Đây là các khoảng **để thử nghiệm**, không phải cấu hình tối ưu phổ quát. Monitor `messages_unacknowledged`, throughput, CPU, connection pool và độ trễ p95/p99 trước khi tăng concurrency.
+These are ranges **to experiment with**, not universal optimal settings. Monitor `messages_unacknowledged`, throughput, CPU, connection pools, and p95/p99 latency before raising concurrency.
 
-### 10.2. Số consumer thực tế
+### 10.2. Effective Consumer Count
 
-Ví dụ chạy ba replica, mỗi replica có `concurrency=2` và `max-concurrency=6`:
+For example, running three replicas, each with `concurrency=2` and `max-concurrency=6`:
 
 ```text
-Ban đầu: 3 replica x 2 consumer = 6 consumer
-Giới hạn lý thuyết nếu cả ba scale nội bộ: 3 x 6 = 18 consumer
+Initial: 3 replicas x 2 consumers = 6 consumers
+Theoretical cap if all three scale internally: 3 x 6 = 18 consumers
 ```
 
-Nhưng **số consumer lớn hơn không luôn xử lý nhanh hơn**: mỗi job có thể dùng CPU, DB connection, object storage bandwidth và memory. Nếu database pool chỉ có 10 connection hữu dụng, tăng tới 18 consumer xử lý DB cùng lúc có thể làm hàng đợi chuyển từ RabbitMQ sang pool DB, thậm chí tăng retry.
+However, **more consumers does not always process faster**: each job can consume CPU, DB connections, object storage bandwidth, and memory. If the database pool only has 10 usable connections, scaling to 18 concurrent DB-hitting consumers can shift the queue from RabbitMQ to the DB pool and even increase retries.
 
-Với queue chỉ có vài job mỗi phút, giữ quá nhiều consumer cũng lãng phí tài nguyên. Chọn autoscaling dựa trên **backlog age + processing rate**, không chỉ queue length.
+For queues receiving only a few jobs per minute, keeping too many consumers also wastes resources. Base autoscaling on **backlog age + processing rate**, not queue length alone.
 
-### 10.3. Ordering và affinity
+### 10.3. Ordering and Affinity
 
-Khi nhiều consumer xử lý cùng queue, job hoàn tất **không theo thứ tự enqueue**. Nếu `ImageUpdated(v7)` và `ImageUpdated(v8)` cùng thay đổi artifact “current thumbnail”, v7 có thể xong sau v8 và ghi đè kết quả mới.
+When multiple consumers process the same queue, jobs finish **out of enqueue order**. If `ImageUpdated(v7)` and `ImageUpdated(v8)` both update the "current thumbnail" artifact, v7 may finish after v8 and overwrite the newer result.
 
-Giải pháp:
+Solutions:
 
-- Job mang `sourceVersion`; khi commit kiểm version hiện hành, tránh bản cũ overwrite bản mới.
-- Sử dụng **partition theo business key** nếu cần tuần tự theo `imageId`, mỗi partition/queue có quy tắc một consumer active phù hợp.
-- Cân nhắc single active consumer (SAC) nếu yêu cầu tuần tự toàn queue, nhưng chấp nhận throughput thấp; prefetch và redelivery vẫn cần xử lý cẩn thận.
-- Thiết kế thao tác **commutative/idempotent** nếu có thể, thay vì phụ thuộc giả định thứ tự broker.
+- Carry `sourceVersion` in the job; check the current version on commit so older versions cannot overwrite newer ones.
+- Use **partitioning by business key** if sequential order per `imageId` is needed, with each partition/queue enforcing an appropriate single active consumer rule.
+- Consider single active consumer (SAC) if queue-wide ordering is required, while accepting lower throughput; prefetch and redelivery must still be handled carefully.
+- Design operations to be **commutative/idempotent** if possible, rather than relying on broker ordering assumptions.
 
-**Một queue với nhiều consumer không đảm bảo ordering theo key**. Muốn bảo đảm mạnh cần hợp đồng routing, versioning và commit rõ ràng, không chỉ chỉnh `prefetch`.
+**One queue with multiple consumers does not guarantee per-key ordering**. Strong guarantees require explicit routing, versioning, and commit contracts—not just tuning `prefetch`.
 
-## 11. Retry, poison message và dead-letter
+## 11. Retry, Poison Messages, and Dead-Lettering
 
-Một worker có thể gặp lỗi vì ảnh đầu vào không tồn tại, dữ liệu sai schema, object storage tạm unavailable hoặc DB timeout. Nếu mọi lỗi đều requeue ngay, một poison message có thể chạy lặp vô hạn, chiếm CPU và chặn các job lành.
+A worker may fail because the input image does not exist, data fails schema validation, object storage is temporarily unavailable, or the DB times out. If every error requeues immediately, a poison message can loop forever, burning CPU and starving healthy jobs.
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error type | Example | Action |
 |---|---|---|
-| **Permanent validation** | Width âm, payload không parse được, sourceVersion sai contract | Không retry vô hạn; reject/DLQ và cập nhật trạng thái lỗi |
-| **Business terminal** | Người dùng đã hủy tác vụ, ảnh đã bị xóa theo policy | Ghi `CANCELLED`/`REJECTED`, thường ack như một kết quả hợp lệ |
-| **Transient infrastructure** | DB timeout, object storage 503 | Retry với ngân sách hữu hạn, backoff + jitter |
-| **Resource overload** | Worker quá tải hoặc storage throttling | Giảm concurrency; retry có trì hoãn, tránh hot loop |
-| **Unknown outcome** | Upload object thành công nhưng connection chết trước response | Đối soát key/checksum; retry idempotent |
+| **Permanent validation** | Negative width, unparseable payload, `sourceVersion` violates contract | Do not retry infinitely; reject/DLQ and record failure status |
+| **Business terminal** | User cancelled the task, image deleted by policy | Record `CANCELLED`/`REJECTED`, typically ack as a valid outcome |
+| **Transient infrastructure** | DB timeout, object storage 503 | Retry with bounded budget, backoff + jitter |
+| **Resource overload** | Worker overloaded or storage throttling | Reduce concurrency; retry with delay, avoid hot loops |
+| **Unknown outcome** | Object upload succeeded but connection died before response | Reconcile key/checksum; idempotent retry |
 
-### 11.1. Cấu hình retry có DLQ khi hết lượt
+### 11.1. Configuring Retries with DLQ on Exhaustion
 
-Ví dụ sau minh họa một **listener container factory riêng** sử dụng stateless retry cho job đồng bộ. Có thể gắn bằng `@RabbitListener(containerFactory="thumbnailListenerFactory")` thay cho default factory:
+The following example illustrates a **dedicated listener container factory** using stateless retry for synchronous jobs. It can be attached via `@RabbitListener(containerFactory="thumbnailListenerFactory")` instead of the default factory:
 
 ```java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -605,7 +605,7 @@ public class ThumbnailRetryConfig {
 }
 ```
 
-Trong listener tương ứng, thêm thuộc tính:
+In the corresponding listener, add the attribute:
 
 ```java
 @RabbitListener(
@@ -613,141 +613,141 @@ Trong listener tương ứng, thêm thuộc tính:
         queues = ThumbnailTopology.QUEUE,
         containerFactory = "thumbnailListenerFactory")
 public void onMessage(String json) {
-    // Decode và processor.processOnce như phần trước.
+    // Decode and processor.processOnce as in the previous section.
 }
 ```
 
-Đây là **phương án cấu hình thay thế** cho listener mặc định ở phần 7, không khai báo thêm một listener thứ hai cùng ID. `RetryInterceptorBuilder.stateless().maxAttempts(...)` là API của Spring AMQP các dòng 3.x; ở phiên bản mới hãy kiểm Javadoc vì API có thể dùng tên `maxRetries(...)` và ý nghĩa số lần retry có thể được diễn đạt khác. Test phải xác nhận **tổng số invocation thực tế**. Stateless retry phù hợp khi mỗi attempt tự quản lý transaction; nếu listener tham gia transaction bao ngoài mà bắt buộc rollback toàn bộ, hãy nghiên cứu **stateful retry** và message ID ổn định.
+This is an **alternative configuration** to the default listener in section 7—do not declare a second listener with the same ID. `RetryInterceptorBuilder.stateless().maxAttempts(...)` is the Spring AMQP 3.x API; in newer versions check the Javadoc because the API may use `maxRetries(...)` and express retry counts differently. Tests should verify the **actual total number of invocations**. Stateless retry fits when each attempt manages its own transaction; if the listener participates in an outer transaction that must roll back completely, study **stateful retry** and stable message IDs.
 
-Điểm không thể bỏ qua: `RejectAndDontRequeueRecoverer` ném `AmqpRejectAndDontRequeueException` khi retry hết. Container từ chối message **không requeue**, broker dead-letter nó **nếu** queue đã có DLX/DLQ đúng. Ngược lại, một recoverer chỉ log rồi **nuốt exception** có thể làm message được ack và không vào DLQ. Với lỗi validation vĩnh viễn, nên phân loại bằng retry policy để **không tốn đủ ba attempt**; default Spring Retry có thể retry cả exception vĩnh viễn nếu chưa cấu hình classifier.
+Critical point: `RejectAndDontRequeueRecoverer` throws `AmqpRejectAndDontRequeueException` when retries are exhausted. The container rejects the message **without requeuing**, and the broker dead-letters it **if** the queue has a properly configured DLX/DLQ. Conversely, a recoverer that only logs and **swallows the exception** can cause the message to be acked and never reach the DLQ. For permanent validation errors, classify them in the retry policy so you **do not waste all three attempts**; default Spring Retry may retry permanent exceptions unless a classifier is configured.
 
-### 11.2. Không để retry “đốt nóng” queue
+### 11.2. Do Not Let Retries "Hot-Loop" the Queue
 
-Hai cách chính:
+Two main approaches:
 
-- **Retry trong listener** với thời gian chờ/backoff ngắn: đơn giản, nhưng giữ delivery/consumer và tài nguyên đang chiếm.
-- **Retry trì hoãn** bằng retry queue có TTL + DLX hoặc scheduler/outbox: release consumer để xử lý job khác, nhưng cần kiểm số lần thử, việc quay vòng và thứ tự message.
+- **In-listener retry** with short wait/backoff: simple, but holds the delivery/consumer and occupied resources.
+- **Delayed retry** via retry queues with TTL + DLX or scheduler/outbox: frees the consumer to process other jobs, but requires tracking attempt counts, routing loops, and message ordering.
 
-Không đặt một queue TTL rồi cho message tự quay về queue chính **vô hạn**. Lưu attempts/age trong metadata hoặc kho trạng thái, giới hạn thời gian xử lý, và đưa message hết ngân sách vào DLQ/quarantine. Với quorum queue, broker có cơ chế delivery-limit tùy cấu hình/phiên bản, nhưng không thể xem nó là thay thế hoàn toàn cho phân loại lỗi nghiệp vụ.
+Never configure a TTL queue that loops messages back to the main queue **indefinitely**. Store attempts/age in metadata or a state store, bound processing lifetime, and route exhausted messages to a DLQ/quarantine. With quorum queues, the broker provides a delivery-limit mechanism depending on configuration/version, but it cannot replace business error classification.
 
-### 11.3. DLQ không phải nơi “đã xử lý xong”
+### 11.3. A DLQ Is Not "Done"
 
-Message vào DLQ nghĩa là việc bình thường **chưa hoàn tất**. Cần runbook:
+A message in the DLQ means normal work **did not finish**. You need a runbook:
 
-1. Phân loại lỗi và kiểm xem payload có PII/secret không; **không dump nguyên body vào log**.
-2. Sửa nguyên nhân (schema, quyền, source version, kết nối).
-3. Quyết định **replay, cancel hoặc sửa trạng thái**; replay phải giữ `taskId` hoặc có quan hệ `retryOfTaskId` rõ.
-4. Đối soát DB/artifact store; xác minh không tạo duplicate.
-5. Theo dõi DLQ depth/age và cảnh báo nếu có tác vụ chờ lâu hơn SLO.
+1. Classify the error and check whether the payload contains PII/secrets; **never dump raw bodies into logs**.
+2. Fix the root cause (schema, permissions, source version, connectivity).
+3. Decide to **replay, cancel, or repair state**; replay must preserve `taskId` or record a clear `retryOfTaskId` link.
+4. Reconcile the DB/artifact store; verify no duplicates were created.
+5. Track DLQ depth/age and alert if tasks wait longer than the SLO.
 
-## 12. Độ tin cậy cuối–cuối: phân biệt bốn thời điểm
+## 12. End-to-End Reliability: Distinguishing Four Moments
 
 ```mermaid
 flowchart TD
-    A["API nhận yêu cầu"] --> B["DB commit job + outbox"]
-    B --> C["Broker confirm publish / không returned"]
-    C --> D["RabbitMQ deliver tới worker"]
-    D --> E["Worker commit kết quả bền"]
-    E --> F["Consumer ack"]
+    A["API receives request"] --> B["DB commits job + outbox"]
+    B --> C["Broker confirms publish / not returned"]
+    C --> D["RabbitMQ delivers to worker"]
+    D --> E["Worker commits durable result"]
+    E --> F["Consumer acks"]
     F --> G["API/query status COMPLETED"]
-    C -. "không phải" .-> G
-    D -. "không phải" .-> G
+    C -. "not" .-> G
+    D -. "not" .-> G
 ```
 
-| Mốc | Có thể kết luận | Chưa thể kết luận |
+| Milestone | What can be concluded | What cannot be concluded yet |
 |---|---|---|
-| `DB outbox committed` | Ý định xử lý đã được lưu bền ở DB | RabbitMQ đã nhận job |
-| `Publisher confirm ack` và không return | Broker đã xác nhận publish của tuyến được theo dõi | Job đã chạy xong |
-| `Delivery tới worker` | Consumer có message để xử lý | Side effect đã commit |
-| `DB/artifact commit + ack` | Kết quả bền, delivery được settlement | Không bao giờ có duplicate trong mọi hệ thống |
+| `DB outbox committed` | Processing intent is durably stored in the DB | RabbitMQ has received the job |
+| `Publisher confirm ack` and not returned | Broker confirmed the publish on the tracked path | The job has finished running |
+| `Delivery to worker` | Consumer received the message to process | Side effects have committed |
+| `DB/artifact commit + ack` | Result is durable, delivery is settled | Duplicates can never happen anywhere in the system |
 
-### 12.1. Failure matrix
+### 12.1. Failure Matrix
 
-| Điểm lỗi | Hệ quả | Phòng vệ |
+| Failure point | Consequence | Safeguard |
 |---|---|---|
-| API chết sau DB commit, trước publish | Job nằm trong outbox, chưa vào queue | Relay đọc lại `PENDING` |
-| Broker lưu job nhưng confirm thất lạc | Producer có thể gửi lại | Giữ `taskId`, consumer idempotent |
-| Worker chết trước ghi output | Delivery chưa ack có thể được giao lại | Retry và deadline hữu hạn |
-| Worker ghi object nhưng chết trước DB commit | Lần sau có thể ghi lại | Output key cố định, put idempotent, đối soát |
-| Worker DB commit rồi mất ack | Broker có thể redeliver | Unique task ID, no-op khi duplicate |
-| Message sai format | Poison message/loop | Validation, phân loại và DLQ |
-| Backlog tăng nhanh hơn throughput | SLO trễ, disk tăng | Backpressure, autoscaling có kiểm soát |
-| Worker mới dùng schema không tương thích | Job cũ fail sau rollout | Version schema và consumer backward compatibility |
+| API dies after DB commit, before publish | Job sits in outbox, not yet in queue | Relay reads `PENDING` again |
+| Broker stores job but confirm is lost | Producer may resend | Preserve `taskId`, idempotent consumer |
+| Worker dies before writing output | Unacked delivery may be redelivered | Bounded retries and deadlines |
+| Worker writes object but dies before DB commit | Next attempt may rewrite | Deterministic output key, idempotent put, reconciliation |
+| Worker commits DB then loses ack | Broker may redeliver | Unique task ID, no-op on duplicate |
+| Malformed message | Poison message/loop | Validation, classification, and DLQ |
+| Backlog grows faster than throughput | Missed SLO, rising disk usage | Backpressure, controlled autoscaling |
+| New worker uses incompatible schema | Old jobs fail after rollout | Schema versioning and backward-compatible consumers |
 
-At-least-once delivery + idempotent processing thường là mục tiêu thực tế. **Exactly-once business effect** chỉ có thể được khẳng định trong một phạm vi side effect được bảo vệ cụ thể, không thể suy ra chỉ từ RabbitMQ queue hay Spring `@RabbitListener`.
+At-least-once delivery + idempotent processing is usually the realistic target. **Exactly-once business effect** can only be claimed within a specifically guarded side-effect boundary—it cannot be inferred from a RabbitMQ queue or Spring `@RabbitListener` alone.
 
-## 13. Vận hành: đo hiệu suất và điều khiển tải
+## 13. Operations: Measuring Performance and Load Control
 
-Mục tiêu của work queue là **hoàn thành job đúng hạn** chứ không phải “queue luôn có 0 message”. Khi lượng job tới lớn hơn khả năng xử lý, queue dài thêm.
+The goal of a work queue is **completing jobs on time**, not "always keeping the queue at 0 messages." When incoming job rate exceeds processing capacity, the queue grows.
 
-Ví dụ producer tạo **120 jobs/s** nhưng workers chỉ hoàn tất **90 jobs/s**. Backlog tăng xấp xỉ **30 jobs/s** (bỏ qua retry/TTL). Thêm consumer chỉ có ích nếu bottleneck còn CPU/băng thông/DB có thể mở rộng. Nếu downstream đang throttling, tăng worker có thể khiến nhiều lỗi hơn.
+For example, if producers generate **120 jobs/s** while workers only complete **90 jobs/s**, the backlog grows by roughly **30 jobs/s** (ignoring retry/TTL). Adding consumers only helps if the bottleneck has expandable CPU/bandwidth/DB capacity. If downstream is throttling, adding workers can cause even more failures.
 
-| Metric | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert when |
 |---|---|---|
-| `messages_ready` | Job chưa được giao | Tăng liên tục ngoài budget |
-| `messages_unacknowledged` | Delivery đã giao nhưng worker chưa ack | Giữ lâu, tăng khi xử lý kẹt |
-| Consumer count | Số consumer trên queue | Bằng 0 không như mong đợi |
-| Queue oldest message age | Job lâu nhất chưa xử lý | Vượt SLO, kể cả queue depth thấp |
-| Job duration p50/p95/p99 | Thời gian hoàn tất tác vụ | Tăng khi DB/storage nghẽn |
-| Publish confirm nack/timeout/returned | Đường enqueue có vấn đề | Bất kỳ mức bất thường |
-| Retry attempts + DLQ depth | Job lỗi/poison | Tăng liên tục hoặc requeue loop |
-| Idempotency duplicate count | Số lần delivery/publish lại đã được chặn | Tăng đột ngột sau reconnect |
-| Outbox pending/oldest age | Ý định chưa được broker xác nhận | Vượt ngưỡng phục hồi |
-| Business completion lag | Khoảng từ accept đến `COMPLETED` | Vi phạm SLO người dùng |
+| `messages_ready` | Jobs not yet delivered | Growing continuously beyond budget |
+| `messages_unacknowledged` | Deliveries handed out but not yet acked by workers | Held too long, rising when processing stalls |
+| Consumer count | Number of consumers on the queue | Unexpectedly drops to 0 |
+| Queue oldest message age | Age of the oldest unprocessed job | Exceeds SLO, even at low queue depth |
+| Job duration p50/p95/p99 | Time to finish a task | Rises when DB/storage bottlenecks |
+| Publish confirm nack/timeout/returned | Enqueue path has issues | Any abnormal level |
+| Retry attempts + DLQ depth | Failed/poison jobs | Growing steadily or requeue looping |
+| Idempotency duplicate count | Redeliveries/republishes blocked | Spikes suddenly after reconnects |
+| Outbox pending/oldest age | Intents not yet confirmed by broker | Exceeds recovery threshold |
+| Business completion lag | Time from accept to `COMPLETED` | Violates user SLO |
 
-### 13.1. Scaling và backpressure
+### 13.1. Scaling and Backpressure
 
-- Chọn **concurrency** theo CPU, DB connection pool, network và artifact storage, không chỉ queue depth.
-- Dùng **prefetch thấp** cho job dài/không đều; tăng có đo lường cho job nhỏ, throughput cao.
-- Khi queue đầy, API phải có chính sách quota, từ chối/giảm tốc (`429/503` nếu phù hợp) hoặc buffer bền; không đưa hàng triệu future vào memory.
-- Với Kubernetes, có thể cân nhắc autoscaler dựa trên queue depth/age (ví dụ hệ thống có tích hợp metrics), nhưng phải có giới hạn số worker và tránh bùng nổ kết nối tới broker.
-- Khi rolling deploy, dừng nhận việc mới, chờ tác vụ đang xử lý trong grace period, ack sau commit; delivery chưa ack có thể được broker giao lại.
-- **Readiness Kubernetes không tự pause `@RabbitListener`**. Với consumer-only worker, health/readiness và listener lifecycle cần được quản lý riêng.
+- Choose **concurrency** based on CPU, DB connection pool, network, and artifact storage—not queue depth alone.
+- Use **low prefetch** for long/variable jobs; increase based on measurements for small, high-throughput jobs.
+- When queues fill up, the API must enforce quotas, reject/throttle (`429/503` where appropriate), or buffer durably; do not accumulate millions of futures in memory.
+- On Kubernetes, consider autoscalers driven by queue depth/age (e.g., metric-integrated autoscalers), while capping max workers and preventing broker connection storms.
+- During rolling deploys, stop accepting new work, wait for in-flight tasks within the grace period, and ack after commit; unacked deliveries can be redelivered by the broker.
+- **Kubernetes readiness does not automatically pause `@RabbitListener`**. For consumer-only workers, health/readiness and listener lifecycle must be managed explicitly.
 
-### 13.2. Các điểm bảo mật
+### 13.2. Security Considerations
 
-Không log `getBody()`, headers tùy ý, token hoặc ảnh/PII. Event log nên dùng **taskId ngẫu nhiên đã validate, queue alias, job type, error code và elapsedMs**. Các message trong DLQ, payload trong broker management UI và trace exports cần phân quyền/retention. Worker nên dùng credential chỉ có quyền tối thiểu để consume queue cần thiết và publish kết quả theo contract.
+Never log `getBody()`, arbitrary headers, tokens, or images/PII. Event logs should record **a validated random taskId, queue alias, job type, error code, and elapsedMs**. Messages in the DLQ, payloads in the broker management UI, and trace exports need access control and retention limits. Workers should use least-privilege credentials limited to consuming required queues and publishing results per contract.
 
-## 14. Kiểm thử Work queue: đừng chỉ gọi thẳng listener
+## 14. Testing Work Queues: Do Not Just Call the Listener Directly
 
-### 14.1. Unit test
+### 14.1. Unit Tests
 
-Với JUnit + Mockito, kiểm:
+With JUnit + Mockito, verify:
 
-- `ThumbnailJob` từ chối width/height ngoài giới hạn và ID sai.
-- Producer chọn đúng exchange, routing key, message ID và content type.
-- Listener parse JSON và gọi `ThumbnailProcessor.processOnce` đúng một lần trên **một invocation**.
-- Processor gọi storage/repository đúng; cùng `taskId` đã completed là no-op; conflict cùng ID khác payload bị phát hiện.
-- Permanent failure và transient failure được phân loại đúng.
+- `ThumbnailJob` rejects out-of-bounds width/height and invalid IDs.
+- Producer selects the right exchange, routing key, message ID, and content type.
+- Listener parses JSON and calls `ThumbnailProcessor.processOnce` exactly once per **single invocation**.
+- Processor invokes storage/repository properly; a `taskId` already completed is a no-op; conflicts with the same ID and different payload are detected.
+- Permanent failures and transient failures are classified properly.
 
-Unit test gọi `listener.onMessage(json)` **không đi qua broker**, nên không chứng minh routing, consumer competition, retry advice hoặc DLQ.
+Unit tests calling `listener.onMessage(json)` **bypass the broker**, so they do not prove routing, consumer competition, retry advice, or DLQ behavior.
 
-### 14.2. Integration test với RabbitMQ thật
+### 14.2. Integration Tests with a Real RabbitMQ
 
-Sử dụng Testcontainers RabbitMQ cùng Spring Boot `@ServiceConnection` hoặc `@DynamicPropertySource` (theo version) và queue/exchange riêng cho test. Những tình huống quan trọng:
+Use Testcontainers RabbitMQ with Spring Boot `@ServiceConnection` or `@DynamicPropertySource` (depending on version) and dedicated test queues/exchanges. Key scenarios:
 
-| Test | Hành động | Bằng chứng pass |
+| Test | Action | Passing evidence |
 |---|---|---|
-| Routing | Publish `ThumbnailJob` tới exchange/key | Job được một worker nhận qua đúng queue |
-| Cạnh tranh consumer | Khởi động ít nhất 2 consumer tới **cùng queue** và publish nhiều job | Mỗi `taskId` chỉ có một trạng thái hoàn tất; không đòi chia đều 50/50 |
-| Prefetch | Worker A xử lý chậm, worker B xử lý nhanh | Đo distribution/unacked, thay prefetch và so sánh |
-| Consumer crash | Kill worker trước ack | Job có thể redeliver và sau cùng hoàn tất idempotently |
-| DB commit rồi mất ack | Chặn acknowledgement sau commit | Redelivery không tạo artifact/bản ghi nghiệp vụ trùng |
-| Poison message | Publish JSON sai schema | Sau retry budget, đúng message vào DLQ, không kẹt main queue |
-| Publisher return | Dùng routing key không có binding | Publisher không báo nhầm đã enqueue dù broker confirm |
-| Outbox | Crash relay sau broker confirm trước DB mark | Resend cùng `taskId` không lặp side effect |
-| Rolling deploy | Dừng một worker lúc còn job | Hệ thống xử lý lại an toàn, backlog được drain |
+| Routing | Publish `ThumbnailJob` to exchange/key | Job is received by one worker via the expected queue |
+| Consumer competition | Start at least 2 consumers on the **same queue** and publish multiple jobs | Each `taskId` has only one completed state; do not assert an exact 50/50 split |
+| Prefetch | Worker A is slow, Worker B is fast | Measure distribution/unacked, vary prefetch and compare |
+| Consumer crash | Kill worker before ack | Job can redeliver and eventually completes idempotently |
+| DB commit then lost ack | Block acknowledgement after commit | Redelivery creates no duplicate artifacts/business records |
+| Poison message | Publish malformed JSON schema | After retry budget, the exact message enters DLQ without blocking the main queue |
+| Publisher return | Use a routing key with no binding | Publisher does not falsely report enqueued even if broker confirms |
+| Outbox | Crash relay after broker confirm before DB mark | Resending the same `taskId` does not repeat side effects |
+| Rolling deploy | Stop one worker while jobs remain | System safely reprocesses and backlog drains |
 
-**Không viết assertion** “Worker A nhận chính xác 5, Worker B nhận chính xác 5” khi gửi 10 jobs; RabbitMQ không cam kết phân phối đều theo số lượng, nhất là prefetch và thời gian job khác nhau.
+**Never write assertions** like "Worker A receives exactly 5, Worker B receives exactly 5" when sending 10 jobs; RabbitMQ does not guarantee exact count fairness, especially when prefetch and job durations vary.
 
-### 14.3. Chờ điều kiện bền với Awaitility
+### 14.3. Waiting for Durable Conditions with Awaitility
 
 ```java
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.time.Duration;
 
-// Giả định integration test có repository thật, publisher và broker riêng.
+// Assumes integration test has real repository, publisher, and isolated broker.
 String taskId = "3b753f6b-9963-4975-a831-a8a9773693a7";
 publisher.publish(job);
 
@@ -757,68 +757,68 @@ await().atMost(Duration.ofSeconds(20))
                 assertEquals("COMPLETED", repository.findStatus(taskId)));
 ```
 
-Đây là đoạn assertion **minh họa** trong test có fixtures `job`, `publisher` và `repository`; không phải mã JUnit độc lập. Phải bảo đảm broker được tạo riêng, queue/DLQ không chứa message cũ và listener đã subscribe trước khi publish. `Thread.sleep(2000)` rồi assert là dễ flaky; chờ kết quả nghiệp vụ thật có timeout thì tốt hơn.
+This is an **illustrative assertion snippet** inside a test with `job`, `publisher`, and `repository` fixtures; it is not standalone JUnit code. Ensure the broker is isolated, queues/DLQs have no stale messages, and listeners are subscribed before publishing. `Thread.sleep(2000)` followed by an assertion is flaky; polling the real business outcome with a timeout is far better.
 
-## 15. Những sai lầm hay gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Mỗi worker tạo một queue rồi bind cùng key | Một job có thể **bị nhân bản** tới nhiều queue | Một queue chung cho nhóm competing consumers |
-| Coi “một delivery tới một consumer” là exactly-once | Duplicate side effect sau mất ack/retry | `taskId` ổn định, idempotency ở DB/đích |
-| Dùng `acknowledge-mode: none` cho job quan trọng | Broker coi đã giao là xong trước khi xử lý | `AUTO` hoặc manual ack sau commit |
-| Ack trước khi hoàn tất external side effect | Worker chết làm mất job | Kết quả bền rồi mới ack |
-| Bỏ qua confirm và returns | Producer báo thành công dù broker không lưu/không route | `CorrelationData` confirm + mandatory returns |
-| Retry lỗi validation vô hạn | Poison message hot loop và nghẽn workers | Retry classifier, budget và DLQ |
-| Recoverer chỉ log rồi nuốt lỗi | Message có thể bị ack, không tới DLQ | Chọn recoverer phù hợp, test với broker |
-| Prefetch quá cao cho job dài | Worker giữ nhiều unacked, chia tải lệch | Bắt đầu thấp, tăng dựa trên đo đạc |
-| Thêm nhiều worker hơn DB connections | Chuyển bottleneck xuống DB, tăng timeout | Giới hạn concurrency và downstream pool |
-| Giả định work queue bảo đảm thứ tự theo key | Version cũ có thể ghi đè mới | Version/partition/SAC theo yêu cầu |
-| Tạo `taskId` mới cho mỗi retry | Cơ chế dedup không còn tác dụng | ID sinh khi tạo job, giữ nguyên qua retry |
-| Dùng kết quả publisher confirm làm job `COMPLETED` | Báo thành công nghiệp vụ quá sớm | Tách `ENQUEUED`/`RUNNING`/`COMPLETED` |
-| Không dọn DLQ/backlog và chỉ nhìn pod Ready | Job thất bại âm thầm kéo dài | Metrics queue age, DLQ, outbox và business status |
+| Each worker creates a queue and binds the same key | A job can be **duplicated** to multiple queues | One shared queue for the competing-consumers group |
+| Treating "one delivery to one consumer" as exactly-once | Duplicate side effects after lost ack/retry | Stable `taskId`, idempotency at DB/target |
+| Using `acknowledge-mode: none` for critical jobs | Broker treats delivery as done before processing | `AUTO` or manual ack after commit |
+| Acking before external side effects finish | Worker crash loses the job | Persist durable result before acking |
+| Ignoring confirms and returns | Producer reports success even when broker didn't store/route | `CorrelationData` confirms + mandatory returns |
+| Retrying validation errors infinitely | Poison-message hot loop starving workers | Retry classifier, budget, and DLQ |
+| Recoverer logs and swallows errors | Message gets acked and never reaches DLQ | Choose proper recoverer, test against broker |
+| Prefetch too high for long jobs | Slow worker hoards unacked jobs, skewed load | Start low, tune from measurements |
+| Adding more workers than DB connections | Shifts bottleneck to DB, increases timeouts | Cap concurrency and size downstream pools |
+| Assuming work queue guarantees per-key order | Old version overwrites newer version | Versioning/partitioning/SAC as required |
+| Generating a new `taskId` on every retry | Deduplication mechanism stops working | Generate ID at job creation, keep across retries |
+| Treating publisher confirm as job `COMPLETED` | Premature business success reporting | Separate `ENQUEUED`/`RUNNING`/`COMPLETED` |
+| Ignoring DLQ/backlog and only checking Ready pods | Jobs silently fail over long periods | Metrics for queue age, DLQ, outbox, and business status |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. Đã xác định work queue thật sự là **một queue cho nhiều consumer**, không phải broadcast?
-2. Task có `taskId` duy nhất, schema version, validation và reference tới dữ liệu nguồn bất biến?
-3. Exchange/queue/binding/DLX/DLQ được provision nhất quán, có version/migration policy?
-4. Queue durability/persistence và yêu cầu quorum đã được chọn theo SLA dữ liệu?
-5. Publisher có confirm/returns và outbox nếu phải đồng bộ với DB?
-6. Worker có ACK sau commit và không trả success trước khi việc quan trọng kết thúc?
-7. Idempotency chống cả redelivery **và** duplicate publish, kể cả side effect ở hệ thống ngoài?
-8. Retry có giới hạn, phân biệt permanent/transient, không requeue vòng lặp; DLQ có quyền/retention?
-9. Prefetch, concurrency, số replica và connection pool đã được đo bằng workload thực?
-10. Có chính sách ordering hoặc versioning nếu cùng business key có nhiều job?
-11. Quan sát queue age/ready/unacked, consumer count, confirm/return, retry/DLQ và business completion lag?
-12. Đã kiểm thử broker down, worker crash trước ack, commit rồi mất ack, publisher timeout và rolling deployment?
-13. HTTP API trả `202` chỉ khi đã giữ được ý định xử lý theo hợp đồng và cho phép tra cứu `taskId`?
-14. Khi ngừng worker, các task chưa ack có đường redelivery/đối soát, không mất im lặng?
+1. Have you verified the work queue is genuinely **one queue for multiple consumers**, not broadcast?
+2. Does the task carry a unique `taskId`, schema version, validation, and reference to immutable source data?
+3. Are exchange/queue/binding/DLX/DLQ provisioned consistently with a version/migration policy?
+4. Have queue durability/persistence and quorum requirements been chosen according to data SLA?
+5. Does the publisher use confirms/returns and an outbox if synchronized with a DB?
+6. Does the worker ack after commit and never return success before critical work finishes?
+7. Does idempotency guard against both redelivery **and** duplicate publishes, including external side effects?
+8. Are retries bounded, distinguishing permanent vs. transient errors without requeue loops, and does the DLQ have access control/retention?
+9. Have prefetch, concurrency, replica count, and connection pools been measured under realistic workloads?
+10. Is there an ordering or versioning policy when multiple jobs share a business key?
+11. Are queue age/ready/unacked, consumer count, confirms/returns, retries/DLQ, and business completion lag observed?
+12. Have you tested broker down, worker crash before ack, commit then lost ack, publisher timeout, and rolling deployment?
+13. Does the HTTP API return `202` only after durably recording intent per contract and allowing `taskId` queries?
+14. When stopping a worker, do unacked tasks have a safe redelivery/reconciliation path without silent loss?
 
-## 17. Bài tập và câu hỏi ôn tập
+## 17. Exercises and Review Questions
 
-1. Một exchange có ba queue, mỗi queue có một consumer. Đây có phải work queue với ba competing consumers không? Vì sao?
-2. Nếu ba worker subscribe cùng queue, có bảo đảm mỗi worker nhận đúng 1/3 số job không? Prefetch ảnh hưởng thế nào?
-3. Khi nào `AcknowledgeMode.AUTO` ack message? Vì sao nó khác `NONE`?
-4. Producer nhận publisher confirm ack, nhưng routing key không có binding. Làm sao biết job **không đến queue**?
-5. Vì sao durable queue và persistent message chưa đủ để ngăn mất job khi API vừa commit database?
-6. Worker A đã upload thumbnail rồi crash trước DB update. Hãy đề xuất output key/idempotency để worker B retry an toàn.
-7. Một worker xử lý 2 giây/job và một worker xử lý 200 ms/job. Với prefetch 1, mức chia việc có thể khác round-robin như thế nào?
-8. Nếu có hai job `ImageUpdated(v7)` và `ImageUpdated(v8)`, có thể khẳng định v8 hoàn tất sau v7 khi có nhiều consumer không? Làm gì để v7 không ghi đè v8?
-9. Khi stateless retry hết ngân sách, khác biệt giữa recoverer **nuốt exception** và `RejectAndDontRequeueRecoverer` là gì?
-10. Viết một integration test với RabbitMQ thật để chứng minh reject không requeue đưa đúng message tới DLQ, thay vì chỉ verify listener ném exception.
-11. Nếu broker unavailable trong 10 phút, queue backlog được chuyển sang outbox nhưng HTTP vẫn trả `202`, điều kiện nào cho phép điều này là trung thực?
-12. Đề xuất dashboard với năm metric đủ phân biệt broker đã recover và **tác vụ nền đã hoàn tất**.
+1. An exchange has three queues, each with one consumer. Is this a work queue with three competing consumers? Why or why not?
+2. If three workers subscribe to the same queue, is each worker guaranteed to receive exactly 1/3 of the jobs? How does prefetch affect this?
+3. When does `AcknowledgeMode.AUTO` ack a message? How does it differ from `NONE`?
+4. The producer receives a publisher confirm ack, but the routing key has no binding. How do you detect that the job **did not reach a queue**?
+5. Why are durable queues and persistent messages insufficient to prevent job loss right after the API commits the database?
+6. Worker A uploaded a thumbnail and crashed before updating the DB. Propose an output key/idempotency scheme so Worker B can retry safely.
+7. One worker takes 2 seconds/job and another takes 200 ms/job. With prefetch 1, how can the work split differ from round-robin?
+8. Given two jobs `ImageUpdated(v7)` and `ImageUpdated(v8)`, can you guarantee v8 finishes after v7 with multiple consumers? How do you prevent v7 from overwriting v8?
+9. When stateless retry exhausts its budget, what is the difference between a recoverer that **swallows the exception** and `RejectAndDontRequeueRecoverer`?
+10. Write an integration test against a real RabbitMQ instance to prove that reject-without-requeue routes the exact message to the DLQ, rather than merely verifying that the listener throws an exception.
+11. If the broker is unavailable for 10 minutes, queued backlog shifts to the outbox while HTTP still returns `202`—under what conditions is this honest?
+12. Propose a dashboard with five metrics sufficient to distinguish "broker recovered" from **"background tasks actually completed."**
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [RabbitMQ — Work Queues với Spring AMQP](https://www.rabbitmq.com/tutorials/tutorial-two-spring-amqp): competing consumers, acknowledgement, prefetch/fair dispatch, durability và persistence.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `@RabbitListener` và ý nghĩa của prefetch.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `concurrency`, `prefetchCount`, ack, requeue và container properties.
+- [RabbitMQ — Work Queues with Spring AMQP](https://www.rabbitmq.com/tutorials/tutorial-two-spring-amqp): competing consumers, acknowledgement, prefetch/fair dispatch, durability, and persistence.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `@RabbitListener` and the meaning of prefetch.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `concurrency`, `prefetchCount`, ack, requeue, and container properties.
 - [Spring AMQP — Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): stateless/stateful retry, recoverer, `RejectAndDontRequeueRecoverer`.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): `CorrelationData`, `mandatory` và returned messages.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): cơ chế ack/nack/redelivery và xác nhận publish.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX và tình huống dead-letter.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): data replication và delivery limit theo cấu hình.
-- [Spring Boot 4 — JSON](https://docs.spring.io/spring-boot/4.0/reference/features/json.html): thay đổi Jackson 3/Jackson 2 và `JsonMapper` khi chuyển version.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): `CorrelationData`, `mandatory`, and returned messages.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/nack/redelivery mechanisms and publish confirmations.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX and dead-lettering conditions.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): data replication and configurable delivery limits.
+- [Spring Boot 4 — JSON](https://docs.spring.io/spring-boot/4.0/reference/features/json.html): Jackson 3/Jackson 2 changes and `JsonMapper` across version upgrades.
 
-**Ghi nhớ:** **Work queue** dùng **một queue chung cho nhiều consumer** để phân phối các tác vụ nền, giúp API phản hồi sớm và workers scale độc lập. RabbitMQ phân phối delivery chứ không bảo đảm công việc chỉ thực thi một lần: phải dùng **publisher confirm/returns, acknowledgement sau commit, retry hữu hạn, DLQ, taskId ổn định và idempotency**. Đánh giá hệ thống theo **thời gian hoàn tất nghiệp vụ**, tuổi backlog và khả năng phục hồi sau lỗi — không chỉ theo số consumer hay số message đã publish.
+**Takeaway:** A **work queue** uses **one shared queue for multiple consumers** to distribute background tasks, allowing APIs to respond early and workers to scale independently. RabbitMQ distributes deliveries rather than guaranteeing single execution: you must use **publisher confirms/returns, post-commit acknowledgement, bounded retries, DLQs, stable `taskId`s, and idempotency**. Evaluate the system by **business completion time**, backlog age, and failure recovery—not merely by consumer count or published message count.

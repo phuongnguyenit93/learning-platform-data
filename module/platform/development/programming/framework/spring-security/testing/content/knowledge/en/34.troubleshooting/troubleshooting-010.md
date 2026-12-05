@@ -1,12 +1,12 @@
-# `jwt` helper làm test đạt dù decoder hoặc converter thật vẫn sai
+# jwt Helper Makes Tests Pass Even When the Real Decoder or Converter Is Broken
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_SECURITY_TESTING**, một lỗi kiểm thử đặc biệt nguy hiểm là: bài test dùng `jwt()` của MockMvc hoặc `mockJwt()` của WebTestClient trả `200 OK`, nhưng request mang **Bearer JWT thật** lại bị `401 Unauthorized` hoặc `403 Forbidden`. Điều này không mâu thuẫn. Các helper của `spring-security-test` được thiết kế để đưa **`Authentication` đã được xác thực** vào ngữ cảnh kiểm thử, giúp kiểm tra quyền và logic ứng dụng **sau khi xác thực**. Chúng không tự gọi `JwtDecoder`, không xác minh chữ ký/`iss`/`aud`/`exp`, và có thể bỏ qua cả `JwtAuthenticationConverter` mà production sử dụng để biến claims thành authorities.
+In the **Troubleshooting** chapter of the **SPRING_SECURITY_TESTING** module, an especially dangerous testing trap occurs when a test using MockMvc's `jwt()` or WebTestClient's `mockJwt()` returns `200 OK`, yet a request carrying a **real Bearer JWT** fails with `401 Unauthorized` or `403 Forbidden`. There is no contradiction here. The helpers in `spring-security-test` are designed to place an **already-authenticated `Authentication`** into the test context so you can test permissions and application logic **after authentication**. They do not invoke `JwtDecoder`, do not verify signatures/`iss`/`aud`/`exp`, and can even bypass the `JwtAuthenticationConverter` that production uses to turn claims into authorities.
 
-Đối với ứng dụng **Servlet/MockMvc** và **Reactive/WebTestClient**, người học cần biết cách phân biệt *test được phép theo một principal giả* với *test cơ chế tiếp nhận Bearer JWT thật*. Bài này xây dựng quy trình chẩn đoán: tái hiện tình huống test xanh giả, chứng minh vị trí bị bỏ qua, kiểm tra converter độc lập, chạy token **ký bằng khóa test** qua decoder/filter thật, rồi khẳng định HTTP `200/401/403` và không rò rỉ dữ liệu.
+For **Servlet/MockMvc** and **Reactive/WebTestClient** applications, learners must know how to separate *testing authorization with a mock principal* from *testing real Bearer JWT ingestion*. This lesson builds a diagnostic workflow: reproduce a false-green test, prove which step was skipped, test the converter independently, send a **test-key-signed** token through the real decoder/filter, and verify HTTP `200/401/403` with zero data leaks.
 
-## 1. Hiện tượng: mock JWT thành công nhưng Bearer thật thất bại
+## 1. Symptom: Mock JWT Succeeds While Real Bearer Fails
 
-Giả sử API `GET /api/documents/{id}` phải yêu cầu authority `PERM_documents.read`. JWT do hệ thống cấp có claim:
+Suppose `GET /api/documents/{id}` must require authority `PERM_documents.read`. A system-issued JWT carries claims:
 
 ```json
 {
@@ -19,9 +19,9 @@ Giả sử API `GET /api/documents/{id}` phải yêu cầu authority `PERM_docum
 }
 ```
 
-Các thời điểm Unix trong JSON chỉ minh họa cấu trúc; **không** dùng nguyên giá trị này làm JWT hợp lệ tại mọi thời điểm chạy. Trong test tích hợp thực, tạo `iat`/`exp` tương đối với mốc thời gian kiểm soát được hoặc `Instant.now()` cách xa ranh giới hết hạn.
+The Unix timestamps in this JSON only illustrate structure; do **not** use these literal values as valid JWT timestamps at arbitrary run times. In real integration tests, compute `iat`/`exp` relative to a controllable clock or `Instant.now()` well away from expiration boundaries.
 
-Một test MockMvc sau có thể xanh:
+A MockMvc test like this can turn green:
 
 ```java
 mvc.perform(get("/api/documents/42")
@@ -33,63 +33,63 @@ mvc.perform(get("/api/documents/42")
     .andExpect(status().isOk());
 ```
 
-Nhưng nếu ứng dụng cấu hình `JwtAuthenticationConverter` để đọc claim `scope` thay vì `permissions`, JWT thật chỉ tạo authority trống hoặc sai prefix, khiến URL rule từ chối với **403**. Test trên **không phát hiện được lỗi**, vì `.authorities(...)` đã đặt kết quả phân quyền bằng tay, không để converter production tính toán.
+However, if the application configures `JwtAuthenticationConverter` to read the `scope` claim instead of `permissions`, a real JWT produces empty authorities or the wrong prefix, causing the URL rule to deny with **403**. The test above **fails to catch the bug** because `.authorities(...)` hardcoded the authorization outcome manually instead of letting the production converter compute it.
 
-Tương tự, nếu `JwtDecoder` sai `issuer-uri`, tải nhầm JWKS, chỉ tin khóa cũ, từ chối thuật toán hợp lệ, hoặc thiếu validator bắt buộc, test dùng `jwt()` vẫn có thể xanh. Chỉ test gửi `Authorization: Bearer <signed-fixture-token>` mới đi qua đường giải mã/xác thực đó.
+Similarly, if `JwtDecoder` has the wrong `issuer-uri`, fetches the wrong JWKS, trusts only an old key, rejects a valid algorithm, or lacks a required validator, a test using `jwt()` can still stay green. Only a test sending `Authorization: Bearer <signed-fixture-token>` exercises that decoding/validation path.
 
-### Các vị trí cần phân biệt
+### Stages to Distinguish
 
 ```mermaid
 flowchart TD
-    A[HTTP Authorization: Bearer JWT] --> B[BearerTokenAuthenticationFilter hoặc AuthenticationWebFilter]
-    B --> C[JwtDecoder hoặc ReactiveJwtDecoder]
-    C --> D{Chữ ký, issuer, thời gian, audience hợp lệ?}
-    D -- Không --> E[Authentication failure: thường 401]
-    D -- Có --> F[JwtAuthenticationConverter]
+    A[HTTP Authorization: Bearer JWT] --> B[BearerTokenAuthenticationFilter or AuthenticationWebFilter]
+    B --> C[JwtDecoder or ReactiveJwtDecoder]
+    C --> D{Signature, issuer, timestamps, audience valid?}
+    D -- No --> E[Authentication failure: typically 401]
+    D -- Yes --> F[JwtAuthenticationConverter]
     F --> G[JwtAuthenticationToken + GrantedAuthority]
-    G --> H{Đủ quyền?}
-    H -- Không --> I[Access denied: thường 403]
-    H -- Có --> J[Controller / Service 200]
+    G --> H{Authorized?}
+    H -- No --> I[Access denied: typically 403]
+    H -- Yes --> J[Controller / Service 200]
 
-    M[MockMvc jwt() / WebTestClient mockJwt()] --> K[JwtAuthenticationToken giả + authorities fixture]
+    M[MockMvc jwt() / WebTestClient mockJwt()] --> K[Mock JwtAuthenticationToken + fixture authorities]
     K --> H
 ```
 
-Sơ đồ là logic kiểm thử, không hàm ý các lớp Servlet và Reactive có cùng tên. Trong Spring Security Servlet, `BearerTokenAuthenticationFilter` lấy Bearer header; trong WebFlux, cơ chế reactive filter tiếp nhận bearer và gọi `ReactiveJwtDecoder`. Điểm chung: helper mock có thể **bỏ qua đoạn từ Bearer header đến decoder và converter**, nhưng vẫn cho kiểm tra authorization ở đoạn sau.
+This diagram shows testing logic and does not imply Servlet and Reactive classes share identical names. In Spring Security Servlet, `BearerTokenAuthenticationFilter` reads the Bearer header; in WebFlux, the reactive filter mechanism reads the bearer token and invokes `ReactiveJwtDecoder`. The common thread: mock helpers **bypass the segment from Bearer header through decoder and converter**, while still allowing authorization checks downstream.
 
-## 2. Hiểu hợp đồng của `jwt()` và `mockJwt()`
+## 2. Understanding the Contract of jwt() and mockJwt()
 
-| Tiện ích test | Nơi sử dụng | Điều thực sự được giả lập | Điều **không** chứng minh |
+| Test utility | Where used | What is actually mocked | What is **not** proven |
 | --- | --- | --- | --- |
-| `jwt()` | `SecurityMockMvcRequestPostProcessors` trong Servlet MockMvc | `JwtAuthenticationToken`/security context gắn cho request | Bearer header parser, `JwtDecoder`, chữ ký và validator; converter thật nếu tự đặt authorities |
-| `mockJwt()` | `SecurityMockServerConfigurers` trong WebTestClient Reactive | JWT principal và authorities trong reactive security context | `ReactiveJwtDecoder`, HTTP bearer authentication và converter thật |
-| `@WithMockUser` | Spring Security Test | Principal username/roles thông thường | Không tạo principal `Jwt`, không kiểm tra JWT |
-| HTTP `Authorization: Bearer ...` | MockMvc qua filter thật hoặc server HTTP | Gửi chuỗi token qua đường xử lý thực | Chỉ có ý nghĩa nếu cấu hình decoder/converter không bị mock/bypass |
+| `jwt()` | `SecurityMockMvcRequestPostProcessors` in Servlet MockMvc | `JwtAuthenticationToken`/security context attached to request | Bearer header parser, `JwtDecoder`, signature and validators; real converter if authorities are supplied manually |
+| `mockJwt()` | `SecurityMockServerConfigurers` in Reactive WebTestClient | JWT principal and authorities in reactive security context | `ReactiveJwtDecoder`, HTTP bearer authentication, and real converter |
+| `@WithMockUser` | Spring Security Test | Regular username/roles principal | Does not create a `Jwt` principal, does not verify JWT |
+| HTTP `Authorization: Bearer ...` | MockMvc through real filter or HTTP server | Sends token string through real processing path | Meaningful only if decoder/converter beans are not mocked/bypassed |
 
-Trong nhiều bản Spring Security, `jwt()`/`mockJwt()` có giá trị mặc định thuận tiện cho claims/authorities. **Đừng dựa vào default để kiểm chứng mapping production**. Khi test cần một authority xác định, hãy gắn nó rõ ràng bằng `.authorities(...)`, đồng thời ghi rõ đây là **test authorization sau xác thực**.
+In many Spring Security versions, `jwt()`/`mockJwt()` have convenient default claims/authorities. **Do not rely on defaults to verify production mapping.** When a test needs a specific authority, declare it explicitly with `.authorities(...)`, while documenting clearly that it is a **post-authentication authorization test**.
 
-Để test thật có ý nghĩa, cần xác minh các điều kiện: client request đi qua **security filter chain thật**, bean decoder là implementation cần kiểm thử (hoặc decoder triển khai bằng khóa test nhưng vẫn làm chữ ký/validator), converter production được gắn vào security DSL, và không dùng post-processor mock principal trên cùng request.
+For a real test to be meaningful, verify these conditions: the client request passes through the **real security filter chain**, the decoder bean is the implementation under test (or a test-key decoder still running signature/validators), the production converter is wired into the security DSL, and no mock-principal post-processor is attached to the same request.
 
-## 3. Phân loại lỗi: 401 và 403 chỉ ra các tầng khác nhau
+## 3. Classifying Failures: 401 and 403 Point to Different Layers
 
-| Hiện tượng khi gửi token thật | Khả năng gốc | Bước kiểm tra |
+| Symptom when sending real token | Likely root cause | Next check |
 | --- | --- | --- |
-| HTTP 401, token sai chữ ký | Public key/JWKS không khớp, JWT bị sửa, `alg` không được chấp nhận | Decoder thật, public key test, JWT header, log lỗi đã che dữ liệu |
-| HTTP 401, issuer sai | `iss` của token khác issuer tin cậy hoặc validator issuer không khớp | Cấu hình issuer và validation chain |
-| HTTP 401, hết hạn/chưa hợp lệ | `exp`/`nbf`, đồng hồ, clock skew | Kiểm tra validator và mốc thời gian test |
-| HTTP 401, audience không được phép | **Chỉ khi ứng dụng cấu hình kiểm tra `aud`** | Xác minh audience validator thực sự có mặt |
-| HTTP 403 với JWT đã xác thực | Không có authority cần thiết hoặc policy tenant/resource từ chối | `JwtAuthenticationConverter`, prefix, URL/method rule |
-| HTTP 200 với token đáng lẽ phải bị từ chối | Validation bị thiếu, security chain sai, matcher `permitAll`, decoder bị mock | Test âm tính với Bearer token lỗi và no-access assertion |
-| Mock JWT 200 nhưng Bearer thật 403 | Authorities trong mock khác kết quả converter thật | Test converter độc lập và test HTTP signed-token |
-| Mock JWT 200 nhưng Bearer thật 401 | Mock bỏ qua decoder/validator đang lỗi | Chạy JWT ký test qua decoder thực, kiểm tra issuer/JWKS |
+| HTTP 401, invalid token signature | Public key/JWKS mismatch, tampered JWT, disallowed `alg` | Real decoder, test public key, JWT header, redacted error logs |
+| HTTP 401, wrong issuer | Token `iss` differs from trusted issuer or validator mismatch | Issuer config and validation chain |
+| HTTP 401, expired / not yet valid | `exp`/`nbf`, clock, clock skew | Check validator and test timestamps |
+| HTTP 401, disallowed audience | **Only when app configures `aud` checks** | Verify audience validator is actually registered |
+| HTTP 403 with authenticated JWT | Missing required authority or tenant/resource policy denial | `JwtAuthenticationConverter`, prefix, URL/method rules |
+| HTTP 200 for a token that should be denied | Missing validation, wrong security chain, `permitAll` matcher, mocked decoder | Negative test with invalid Bearer token and no-access assertion |
+| Mock JWT 200 yet real Bearer 403 | Mocked authorities differ from real converter output | Unit test converter independently and run signed-token HTTP test |
+| Mock JWT 200 yet real Bearer 401 | Mock bypassed a failing decoder/validator | Run test-signed JWT through real decoder, check issuer/JWKS |
 
-HTTP 401/403 là **kỳ vọng phổ biến** của API OAuth2 Resource Server dùng Bearer token. Nếu ứng dụng có custom `AuthenticationEntryPoint`, `AccessDeniedHandler`, proxy hoặc error mapper, mã/status có thể theo contract riêng. Khi đó vẫn phải bảo đảm request không được xác thực hoặc không đủ quyền **không truy cập nội dung bảo vệ**.
+HTTP 401/403 are **common expectations** for OAuth2 Resource Server APIs using Bearer tokens. If an application defines a custom `AuthenticationEntryPoint`, `AccessDeniedHandler`, proxy, or error mapper, status codes may follow a custom contract. Even then, unauthenticated or under-privileged requests must **never access protected content**.
 
-**Không đánh đồng hai loại lỗi:** JWT hợp lệ nhưng thiếu scope là lỗi **authorization** (thường 403); JWT có chữ ký hoặc issuer sai là lỗi **authentication** (thường 401). Nếu test nhận 401 khi mong 403, hãy chẩn đoán decoder trước khi chỉnh converter.
+**Do not equate the two failure types:** a valid JWT missing a scope is an **authorization** error (typically 403); a JWT with a bad signature or wrong issuer is an **authentication** error (typically 401). If a test gets 401 when expecting 403, diagnose the decoder before editing the converter.
 
-## 4. Bug converter minh họa: đọc sai claim hoặc sai prefix
+## 4. Illustrative Converter Bug: Wrong Claim Name or Wrong Prefix
 
-Giả sử tài liệu contract nói JWT chứa `permissions: ["documents.read"]` và endpoint cần authority `PERM_documents.read`. Converter đúng:
+Suppose the contract specifies the JWT contains `permissions: ["documents.read"]` and the endpoint requires `PERM_documents.read`. Proper converter:
 
 ```java
 @Bean
@@ -107,28 +107,28 @@ JwtAuthenticationConverter documentsJwtConverter() {
 }
 ```
 
-Nếu lập trình viên vô tình dùng:
+If a developer accidentally writes:
 
 ```java
-granted.setAuthoritiesClaimName("scope");  // Sai so với contract.
-granted.setAuthorityPrefix("SCOPE_");       // Sai so với URL rule.
+granted.setAuthoritiesClaimName("scope");  // Wrong relative to contract.
+granted.setAuthorityPrefix("SCOPE_");       // Wrong relative to URL rule.
 ```
 
-thì `JwtGrantedAuthoritiesConverter` có thể không tạo ra `PERM_documents.read`. Nhưng test viết `jwt().authorities(new SimpleGrantedAuthority("PERM_documents.read"))` vẫn thành công, vì **tự chọn trước kết quả chuyển đổi**.
+then `JwtGrantedAuthoritiesConverter` fails to emit `PERM_documents.read`. Yet a test writing `jwt().authorities(new SimpleGrantedAuthority("PERM_documents.read"))` still passes because it **pre-supplied the conversion output manually**.
 
-Mặt khác, chỉ thêm claim `permissions` trong `jwt().jwt(...)` cũng **không bảo đảm** converter production đã chạy. Nhiều helper tự tạo authentication từ JWT test, hoặc dùng converter mặc định của fixture, chứ không gọi bean converter đã gắn vào resource server thật.
+On the other hand, merely adding a `permissions` claim inside `jwt().jwt(...)` **does not guarantee** the production converter ran either. Many test helpers construct authentication directly from the test JWT or use a fixture default converter rather than invoking the converter bean wired into the real resource server.
 
-### Tách ba hợp đồng
+### Separate the Three Contracts
 
-1. **Claim parsing:** `JwtDecoder` tạo một `Jwt` chứa claims đúng kiểu, đã xác minh chữ ký và validation theo policy.
-2. **Authority conversion:** `JwtAuthenticationConverter` biến `Jwt` thành authentication có đúng principal và authorities.
-3. **HTTP authorization:** `SecurityFilterChain`/`SecurityWebFilterChain` chặn hoặc cho phép request dựa trên authorities đã được tạo.
+1. **Claim parsing:** `JwtDecoder` produces a `Jwt` with properly typed claims after verifying signature and policy validators.
+2. **Authority conversion:** `JwtAuthenticationConverter` converts the `Jwt` into an authentication with the right principal and authorities.
+3. **HTTP authorization:** `SecurityFilterChain`/`SecurityWebFilterChain` blocks or allows requests based on the generated authorities.
 
-Test mỗi tầng riêng, rồi có ít nhất một test **đi qua cả ba tầng** bằng Bearer JWT ký với khóa test.
+Test each layer separately, and include at least one test **exercising all three layers** using a test-key-signed Bearer JWT.
 
-## 5. Test converter trực tiếp: không cần HTTP, nhưng phải dùng đúng bean production
+## 5. Testing the Converter Directly: No HTTP Needed, Must Use Real Production Bean
 
-Để bắt bug mapping, trước hết kiểm tra converter bằng một `Jwt` fixture có claims đúng với contract:
+To catch mapping bugs, first test the converter with a `Jwt` fixture matching the contract claims:
 
 ```java
 @Test
@@ -153,11 +153,11 @@ void converterMapsPermissionsFromActualClaim() {
 }
 ```
 
-Trong bài test thực tế, **inject bean converter của ứng dụng** bằng `@Autowired JwtAuthenticationConverter converter` (nếu nó được khai báo là bean) thay vì tạo một converter mới trong test. Đoạn trên gọi factory `documentsJwtConverter()` chỉ để minh họa cấu trúc; bản test thật phải kiểm tra converter đang được **DSL sử dụng**. Nếu converter được dựng inline trong `SecurityFilterChain`, hãy refactor ra bean hoặc factory chung cho cấu hình production và test, không viết một converter thứ hai khác hành vi.
+In a real test, **inject the application's converter bean** with `@Autowired JwtAuthenticationConverter converter` (if declared as a bean) rather than instantiating a new converter in the test. The snippet above calls `documentsJwtConverter()` only to illustrate structure; the real test must exercise the converter **used by the DSL**. If the converter is built inline inside `SecurityFilterChain`, extract it to a bean or shared factory used by both production config and tests instead of creating a second converter with potentially divergent behavior.
 
-Tránh viết assertion rằng JWT đã có signature hợp lệ trong test converter này: `Jwt.withTokenValue(...)` chỉ tạo **đối tượng dữ liệu**; không có JWS signature hoặc cryptographic decoder tham gia.
+Avoid asserting in this converter test that the JWT has a valid signature: `Jwt.withTokenValue(...)` builds only a **data object**; no JWS signature or cryptographic decoder is involved.
 
-### Tạo test khiến converter sai chắc chắn bị phát hiện
+### Writing a Test That Guarantees a Misconfigured Converter Is Caught
 
 ```java
 @Test
@@ -170,7 +170,7 @@ void wrongClaimNameProducesNoRequiredAuthority() {
 
     JwtGrantedAuthoritiesConverter wrong =
         new JwtGrantedAuthoritiesConverter();
-    wrong.setAuthoritiesClaimName("scope"); // Claim không có trong fixture.
+    wrong.setAuthoritiesClaimName("scope"); // Claim absent from fixture.
     wrong.setAuthorityPrefix("SCOPE_");
 
     assertFalse(wrong.convert(fixture).contains(
@@ -178,13 +178,13 @@ void wrongClaimNameProducesNoRequiredAuthority() {
 }
 ```
 
-Đây là test minh họa **nguyên nhân lỗi**, không phải test chấp nhận cấu hình sai. Regression test của ứng dụng phải kiểm tra **converter production** tạo authority mong đợi; khi cố ý làm sai tên claim/prefix trong code cấu hình, regression test phải chuyển đỏ.
+This test demonstrates the **root cause of the failure**, not acceptance of broken config. Your application's regression test must assert that the **production converter** emits the expected authority; when claim name or prefix is intentionally broken in config code, that regression test must turn red.
 
-Nếu mapping có nhiều nguồn như `scope`, `scp`, `realm_access.roles` hay `permissions`, hãy ghi rõ **schema token đã được nhà phát hành cam kết**. Không tự cộng mọi chuỗi trong claims thành authority tin cậy; converter cần kiểm tra kiểu dữ liệu và prefix theo policy.
+If mapping draws from multiple sources like `scope`, `scp`, `realm_access.roles`, or `permissions`, document the **issuer-committed token schema**. Never turn arbitrary claim strings into trusted authorities blindly; the converter should validate data types and prefixes per policy.
 
-## 6. Cấu hình Servlet đảm bảo converter thật được gọi
+## 6. Servlet Configuration Ensuring the Real Converter Is Invoked
 
-Ví dụ một resource server Servlet chỉ cho đọc tài liệu khi có `PERM_documents.read`:
+Example Servlet resource server allowing document reads only with `PERM_documents.read`:
 
 ```java
 @Configuration
@@ -206,9 +206,9 @@ class DocumentsApiSecurity {
 }
 ```
 
-Đoạn này cần `JwtDecoder` được cung cấp theo cấu hình thật hoặc test. Nếu dự án đã cấu hình một converter khác trong `SecurityFilterChain`, việc khai báo một bean converter mới **không tự làm DSL dùng bean đó**; cần đi theo đường cấu hình trên hoặc cơ chế tương đương. Khi có nhiều security chains, matcher và `@Order` cũng quyết định chain nào xử lý request.
+This requires a `JwtDecoder` supplied by real or test configuration. If the project already wired a different converter inside `SecurityFilterChain`, declaring a new converter bean **does not automatically make the DSL use it**; wire it as shown above or via the equivalent mechanism. With multiple security chains, matchers and `@Order` also determine which chain handles requests.
 
-Một bộ MockMvc test **chỉ kiểm tra authorization sau xác thực** có thể tiếp tục dùng:
+A MockMvc suite **testing only post-authentication authorization** can continue using:
 
 ```java
 @Test
@@ -228,11 +228,11 @@ void helperRejectsOtherAuthorities() throws Exception {
 }
 ```
 
-Test trên cần controller fixture trả response hợp lệ và security filters thực sự được áp dụng (`@SpringBootTest` + `@AutoConfigureMockMvc` hoặc MockMvc builder có `springSecurity()`). Hai kết quả 200/403 cho thấy URL rule đang sử dụng authorities của authentication test; chúng **không chứng minh claim-to-authority mapping của request Bearer thật**.
+These tests need a fixture controller returning valid responses and security filters actually enabled (`@SpringBootTest` + `@AutoConfigureMockMvc` or a MockMvc builder with `springSecurity()`). The two 200/403 results show the URL rule checks the test authentication's authorities; they **do not prove claim-to-authority mapping on real Bearer requests**.
 
-## 7. Dựng JWT ký bằng khóa test để đi qua `JwtDecoder`
+## 7. Building a Test-Key-Signed JWT to Pass Through JwtDecoder
 
-Để kiểm tra cả decoder và converter, phải gửi một **chuỗi JWT thực sự có chữ ký**. Dùng cặp khóa RSA riêng của test; public key được đưa vào decoder và private key chỉ dùng để ký fixture. Ví dụ tạo bean decoder có xác minh signature, issuer, audience và timestamp theo validator được cấu hình:
+To test both the decoder and converter, send a **genuinely signed JWT string**. Use a dedicated test RSA key pair; pass the public key to the decoder and keep the private key solely for signing fixtures. Example decoder bean verifying signature, issuer, audience, and timestamps with configured validators:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -271,9 +271,9 @@ class TestJwtDecoderConfig {
 }
 ```
 
-Đây là **cấu hình test**, không đưa private key hoặc logic tạo khóa vào runtime production. `JwtValidators.createDefaultWithIssuer(...)` kiểm tra issuer và các validator mặc định (bao gồm timestamp theo chính sách được hỗ trợ), còn `JwtClaimValidator` bổ sung audience theo hợp đồng ứng dụng. **Không mặc định audience tự được kiểm tra** chỉ vì decoder đọc được claim `aud`. Với nhu cầu kiểm thử thời điểm sát biên `exp`/`nbf`, phải điều khiển clock của validator theo phiên bản Spring Security tương ứng; ví dụ dưới dùng token cách xa biên để tránh flaky test.
+This is **test configuration**—never include private keys or key-generation logic in production runtime. `JwtValidators.createDefaultWithIssuer(...)` checks the issuer and default validators (including timestamps per supported policy), while `JwtClaimValidator` adds audience verification per application contract. **Never assume audience is checked automatically** just because the decoder parses the `aud` claim. When testing near `exp`/`nbf` boundaries, control the validator clock according to your Spring Security version; the example below uses timestamps far from boundaries to prevent flakiness.
 
-Tạo token RS256 bằng Nimbus JOSE + JWT (có thể khai báo helper `throws Exception` trong lớp test):
+Signing an RS256 token with Nimbus JOSE + JWT (helper may declare `throws Exception` in the test class):
 
 ```java
 String signFixtureJwt(KeyPair keyPair,
@@ -305,13 +305,13 @@ String signFixtureJwt(KeyPair keyPair,
 }
 ```
 
-Các type từ `java.security.*`, `java.security.interfaces.*`, `java.time.Instant`, `java.util.*`, `com.nimbusds.jose.*`, `com.nimbusds.jwt.*`, Spring Security OAuth2 JWT và Spring Boot Test. Đây là các **đoạn ghép** vào lớp test đã có context; cần import đúng với dependency và phiên bản dự án. Cặp khóa tạo bởi test là fixture ngắn hạn, không chia sẻ với môi trường triển khai.
+Types come from `java.security.*`, `java.security.interfaces.*`, `java.time.Instant`, `java.util.*`, `com.nimbusds.jose.*`, `com.nimbusds.jwt.*`, Spring Security OAuth2 JWT, and Spring Boot Test. These **plug into** a test class with an existing context; add imports matching your project's dependencies and version. Key pairs generated in tests are short-lived fixtures, never shared with deployed environments.
 
-**Lưu ý cấu hình:** khi dùng `@Primary JwtDecoder`, bảo đảm context không có hai decoder cùng qualifier gây nhập nhằng và security chain thực sự chọn decoder đang kiểm thử. Nếu muốn test chính cấu hình `issuer-uri`/`jwk-set-uri` và JWKS discovery, dùng HTTP JWKS/provider stub thay cho decoder public-key trực tiếp; ví dụ này kiểm tra **quy trình chữ ký/validator/converter** với public key được xác định tường minh, không kiểm chứng discovery endpoint.
+**Configuration note:** when using `@Primary JwtDecoder`, ensure the context does not have two qualified decoders causing ambiguity and that the security chain selects the decoder under test. If you want to test `issuer-uri`/`jwk-set-uri` and JWKS discovery itself, use an HTTP JWKS/provider stub instead of a direct public-key decoder; this example tests the **signature/validator/converter pipeline** with an explicit public key, not the discovery endpoint.
 
-## 8. MockMvc với Bearer token thật: để decoder và converter cùng chạy
+## 8. MockMvc with Real Bearer Token: Running Decoder and Converter Together
 
-Với `@SpringBootTest` và `@AutoConfigureMockMvc`, import `TestJwtDecoderConfig` để ứng dụng dùng decoder fixture có chữ ký thật, còn converter/authorization rule phải giữ như production:
+With `@SpringBootTest` and `@AutoConfigureMockMvc`, import `TestJwtDecoderConfig` so the app uses the signature-verifying fixture decoder while keeping production converter/authorization rules intact:
 
 ```java
 @SpringBootTest
@@ -341,46 +341,46 @@ class SignedJwtHttpSecurityTest {
 }
 ```
 
-Test này **không dùng `.with(jwt())`**. Request đi qua security filter xử lý header, `JwtDecoder` xác minh JWS và claim validator, rồi converter tạo `PERM_documents.read`. Nếu converter production vẫn sai tên claim hoặc prefix, test **phải thất bại với 403** dù chữ ký hợp lệ. Nếu decoder không tin khóa hoặc issuer, test **phải thất bại ở tầng xác thực**, thường 401.
+This test **does not use `.with(jwt())`**. The request flows through the header-parsing security filter, `JwtDecoder` verifies the JWS and claim validators, and the converter generates `PERM_documents.read`. If the production converter still uses the wrong claim name or prefix, this test **must fail with 403** despite the valid signature. If the decoder rejects the key or issuer, the test **must fail at the authentication layer**, typically 401.
 
-Trong một ứng dụng có controller `GET /api/documents/42`, nên khẳng định cả **body mong đợi** và service chỉ chạy khi đủ quyền, không chỉ HTTP status. Nếu endpoint cần database, dùng fixture cô lập để kiểm chứng không lộ dữ liệu của tenant khác.
+In an app with a `GET /api/documents/42` controller, assert both the **expected response body** and that the service runs only when authorized, rather than only HTTP status. If the endpoint hits a database, use isolated fixtures to confirm no cross-tenant data leak occurs.
 
-### Chẩn đoán khi HTTP signed-token trả 401
+### Diagnosing When Signed-Token HTTP Returns 401
 
-1. Kiểm tra JWT có đúng cú pháp compact JWS ba phần và Bearer header đúng hay không.
-2. Kiểm tra thuật toán `alg` được cho phép và public key test khớp private key đã ký.
-3. Kiểm tra issuer của token và validator `iss`; tránh trộn giá trị của realm/tenant khác.
-4. Kiểm tra `exp`, `nbf` và clock skew; token hết hạn hoặc chưa hiệu lực sẽ bị từ chối trước converter.
-5. Kiểm tra audience validator **đã được cấu hình** và claim `aud` khớp API target.
-6. Xác minh không còn mock `JwtDecoder` hoặc post-processor `jwt()` trên chính request cần kiểm tra decoder.
+1. Check that the JWT has valid three-part compact JWS syntax and a well-formed Bearer header.
+2. Check that the `alg` algorithm is permitted and the test public key matches the signing private key.
+3. Check the token's issuer and `iss` validator; avoid mixing values from another realm/tenant.
+4. Check `exp`, `nbf`, and clock skew; expired or not-yet-valid tokens are rejected before the converter runs.
+5. Check the **configured** audience validator and whether `aud` contains the target API.
+6. Verify no mock `JwtDecoder` or `jwt()` post-processor remains on the request testing the decoder.
 
-### Chẩn đoán khi HTTP signed-token trả 403
+### Diagnosing When Signed-Token HTTP Returns 403
 
-1. Xác minh JWT đã được decoder chấp nhận (khác nhánh 401).
-2. Đọc danh sách authorities từ authentication **trong request test** bằng một endpoint/chế độ quan sát test-only hoặc test converter trực tiếp; không log raw JWT.
-3. So tên claim `permissions`/`scope`/`scp` và kiểu dữ liệu (list/string) với contract token.
-4. So prefix và chuỗi authority chính xác: `PERM_documents.read` khác `SCOPE_documents.read` và `ROLE_documents.read`.
-5. So rule `hasAuthority`/`hasRole`, URL matcher, method security và security chain được chọn.
-6. Nếu có tenant/ownership policy, kiểm tra điều kiện này **sau khi xác định converter đã đúng**.
+1. Confirm the JWT was accepted by the decoder (distinct from the 401 branch).
+2. Read the list of authorities on the authentication **inside the test request** via a test-only diagnostic endpoint/mode or direct converter test; never log raw JWTs.
+3. Compare claim names `permissions`/`scope`/`scp` and value types (list vs. string) against the token contract.
+4. Compare prefix and exact authority strings: `PERM_documents.read` differs from `SCOPE_documents.read` and `ROLE_documents.read`.
+5. Check `hasAuthority`/`hasRole` rules, URL matchers, method security, and the selected security chain.
+6. If a tenant/ownership policy exists, check it **after confirming the converter is right**.
 
-## 9. Ma trận âm tính: token sai phải bị từ chối ở đúng tầng
+## 9. Negative Matrix: Invalid Tokens Must Be Rejected at the Right Layer
 
-| Ca thử | Fixture | Kỳ vọng chính |
+| Test case | Fixture | Primary expectation |
 | --- | --- | --- |
-| Token hợp lệ, đúng permission | Ký bằng RSA test key, `iss`/`aud`/`exp` hợp lệ | 200 và nội dung hợp đồng |
-| Token hợp lệ, thiếu permission | Cùng key/issuer/audience nhưng claim `permissions` rỗng | 403; không gọi nghiệp vụ bảo vệ |
-| Token sai chữ ký | Ký bằng khóa khác public key decoder | 401; không gọi converter thành công |
-| Token bị sửa payload | Sửa claims sau khi ký mà không ký lại | 401 do chữ ký không hợp lệ |
-| Token sai issuer | `iss` khác `TestJwtDecoderConfig.ISSUER` | 401 nếu issuer validator đang hoạt động |
-| Token sai audience | `aud` không chứa `documents-api` | 401 nếu audience validator đang hoạt động |
-| Token hết hạn | `exp` trong quá khứ đủ xa so với skew | 401; không đi đến URL authorization thành công |
-| Token chưa hiệu lực | `nbf` trong tương lai đủ xa so với skew | 401 |
-| Thiếu Bearer header | Không có authentication | 401 với bearer entry point minh họa |
-| Converter sai tên claim/prefix | Token ký hợp lệ, claim `permissions` vẫn đúng | 403; **regression test cần chuyển đỏ** |
+| Valid token, right permission | Signed with test RSA key, valid `iss`/`aud`/`exp` | 200 and contract body |
+| Valid token, missing permission | Same key/issuer/audience, empty `permissions` claim | 403; protected business logic not called |
+| Wrong-signature token | Signed with a key differing from decoder public key | 401; converter never succeeds |
+| Tampered payload token | Claims altered after signing without re-signing | 401 due to invalid signature |
+| Wrong-issuer token | `iss` differs from `TestJwtDecoderConfig.ISSUER` | 401 when issuer validator is active |
+| Wrong-audience token | `aud` lacks `documents-api` | 401 when audience validator is active |
+| Expired token | `exp` in the past well beyond skew | 401; does not reach URL authorization |
+| Not-yet-valid token | `nbf` in the future well beyond skew | 401 |
+| Missing Bearer header | No authentication | 401 with illustrative bearer entry point |
+| Converter wrong claim/prefix | Validly signed token, `permissions` claim accurate | 403; **regression test must turn red** |
 
-Không gộp nhiều lỗi trong cùng fixture: nếu token vừa sai chữ ký vừa sai audience, test 401 **không chứng minh** audience validator đã hoạt động. Giữ một baseline hợp lệ và thay **đúng một điều kiện** ở mỗi ca. Với HTTP response thất bại, kiểm tra thêm controller/repository không bị gọi hoặc không có side effect; 401/403 không có giá trị nếu dữ liệu đã bị ghi trước khi authorization chạy.
+Do not combine multiple errors in one fixture: if a token has both a bad signature and a bad audience, a 401 test **does not prove** the audience validator ran. Keep a valid baseline and vary **exactly one condition** per case. On failed HTTP responses, verify controllers/repositories were not invoked or caused no side effects; 401/403 is worthless if data was mutated before authorization ran.
 
-Một ví dụ ngắn cho token hết hạn:
+Short example for an expired token:
 
 ```java
 @Test
@@ -401,11 +401,11 @@ void signedExpiredJwtIsRejectedByRealDecoder() throws Exception {
 }
 ```
 
-Helper nhận riêng `issuedAt`, `notBefore` và `expiration`: ca trên đặt `iat`/`nbf` ở quá khứ trước `exp`, nên các mốc thời gian nhất quán và đủ xa clock skew. Với ca `nbf` trong tương lai, cũng cần giữ `iat`/`exp` hợp lý và đúng các validator khác, để lỗi chỉ xuất phát từ `nbf`.
+The helper accepts `issuedAt`, `notBefore`, and `expiration` separately: this test sets `iat`/`nbf` in the past prior to `exp`, keeping timestamps consistent and well clear of clock skew. For future `nbf` tests, similarly keep `iat`/`exp` valid and satisfy all other validators so the failure stems solely from `nbf`.
 
-## 10. WebFlux: `mockJwt()` có cùng giới hạn, dùng `ReactiveJwtDecoder` thật khi cần
+## 10. WebFlux: mockJwt() Has the Same Limits; Use Real ReactiveJwtDecoder When Needed
 
-Ở Reactive, helper điển hình:
+In Reactive apps, the typical helper is:
 
 ```java
 webTestClient.mutateWith(mockJwt()
@@ -419,9 +419,9 @@ webTestClient.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Đây vẫn là test **authorization sau khi có JWT principal giả**. Nó không gọi `ReactiveJwtDecoder` và có thể bypass cả converter reactive của ứng dụng.
+This remains a **post-authentication authorization test with a mock JWT principal**. It does not invoke `ReactiveJwtDecoder` and can bypass the application's reactive converter as well.
 
-Cấu hình WebFlux sử dụng cùng logic mapping qua adapter:
+WebFlux configuration reusing the same mapping logic via adapter:
 
 ```java
 @Bean
@@ -439,9 +439,9 @@ SecurityWebFilterChain reactiveApiSecurity(ServerHttpSecurity http,
 }
 ```
 
-Spring Security Reactive có thể sử dụng converter reactive tự định nghĩa thay adapter. Dù cách nào, phải bảo đảm `ReactiveJwtDecoder` và converter thực sự được gắn vào `SecurityWebFilterChain` được chọn. Một bean converter nằm trong context nhưng **không được security DSL sử dụng** sẽ không ảnh hưởng request.
+Spring Security Reactive can also use a custom reactive converter directly instead of an adapter. Either way, ensure `ReactiveJwtDecoder` and the converter are actually attached to the selected `SecurityWebFilterChain`. A converter bean sitting in the context **unused by the security DSL** has no effect on requests.
 
-Đối với request **HTTP qua WebTestClient**, cần dùng Bearer header:
+For **HTTP requests via `WebTestClient`**, send a Bearer header:
 
 ```java
 webTestClient.get().uri("/api/documents/42")
@@ -451,80 +451,80 @@ webTestClient.get().uri("/api/documents/42")
     .expectBody(String.class).isEqualTo("document:42");
 ```
 
-`signedTestJwt` phải là token được ký bằng key test mà `ReactiveJwtDecoder` trong **server/application context** tin cậy. Nếu dùng `WebTestClient.bindToApplicationContext(context)`, client được cấu hình filter chain đúng; nếu dùng `bindToServer()`, các mock configurer trong test **không truyền principal qua socket**, nhưng Bearer header thì được gửi thật. Khi kiểm tra converter/decoder, không gọi `.mutateWith(mockJwt())` trên cùng request.
+`signedTestJwt` must be signed with a test key trusted by the `ReactiveJwtDecoder` in the **server/application context**. With `WebTestClient.bindToApplicationContext(context)`, the client runs the real filter chain; with `bindToServer()`, test mock configurers **do not pass principals over the socket**, while the Bearer header is sent for real. When testing the converter/decoder, do not call `.mutateWith(mockJwt())` on the same request.
 
-Một cặp test Reactive cần có: (a) token hợp lệ, đủ quyền → 200 và body đúng; (b) token hợp lệ, thiếu permission → 403; sau đó thêm JWT chữ ký/issuer sai → 401. Nếu service còn dùng `@PreAuthorize`, bật `@EnableReactiveMethodSecurity` và chạy qua bean proxy thật; đừng mock chính service chứa method security.
+A Reactive test pair needs: (a) valid token, sufficient permission → 200 and right body; (b) valid token, missing permission → 403; plus bad-signature/issuer JWTs → 401. If services also use `@PreAuthorize`, enable `@EnableReactiveMethodSecurity` and call through the real bean proxy rather than mocking the service holding method security.
 
-## 11. Gỡ rối cấu hình test context: mock sai bean làm lỗi biến mất
+## 11. Debugging Test Context Configuration: Mocking the Wrong Bean Makes Bugs Disappear
 
-Cùng một ứng dụng có thể có nhiều cách dựng test:
+The same app can be tested in multiple ways:
 
-| Test context | Cấu hình dễ gây nhầm | Cách kiểm tra |
+| Test context | Misleading setup | Verification |
 | --- | --- | --- |
-| `@WebMvcTest` controller slice | `JwtDecoder` được mock để context khởi động | Chỉ gọi đây là test controller/authorization; thêm integration test decoder thật |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | `.with(jwt())` bypass decoder; test vẫn 200 | Gửi Bearer header từ JWS test, xác minh decoder/converter |
-| `MockMvcBuilders.standaloneSetup(...)` | Security filters không được nạp đúng | Nạp filter chain + `springSecurity()` hoặc dùng Spring Boot integration |
-| `@WebFluxTest` | `@MockitoBean ReactiveJwtDecoder` chỉ thỏa dependency | Không coi `mockJwt()` là decoder test |
-| `WebTestClient.bindToController(...)` | Handler chạy mà không có toàn bộ security WebFilter | Bind application context có `springSecurity()` hoặc server thật |
-| Nhiều `SecurityFilterChain` | Matcher/`@Order` chọn chain khác | Kiểm tra URL và filter/authorization policy của chain được chọn |
-| Custom converter bean | Bean tồn tại nhưng DSL vẫn dùng converter mặc định | Inject converter đúng vào DSL, test authority từ Bearer thật |
-| Test disable security | `addFilters=false` hoặc cấu hình test `permitAll` | Xóa bypass, thêm anonymous 401 và thiếu quyền 403 |
+| `@WebMvcTest` controller slice | `JwtDecoder` mocked so context boots | Label strictly as controller/authorization test; add separate real-decoder integration test |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | `.with(jwt())` bypasses decoder; test stays 200 | Send Bearer header with test JWS, verify decoder/converter |
+| `MockMvcBuilders.standaloneSetup(...)` | Security filters not loaded properly | Load filter chain + `springSecurity()` or use Spring Boot integration |
+| `@WebFluxTest` | `@MockitoBean ReactiveJwtDecoder` only satisfies dependency | Do not treat `mockJwt()` as a decoder test |
+| `WebTestClient.bindToController(...)` | Handler runs without full security WebFilters | Bind application context with `springSecurity()` or real server |
+| Multiple `SecurityFilterChain`s | Matcher/`@Order` picks another chain | Inspect URL and active chain's filter/authorization policy |
+| Custom converter bean | Bean exists yet DSL uses default converter | Wire bean into DSL, test authorities from real Bearer |
+| Test disables security | `addFilters=false` or `permitAll` test config | Remove bypass, add anonymous 401 and under-privileged 403 |
 
-Khi dùng Spring Boot 3.4+ có thể gặp `@MockitoBean` thay `@MockBean`; việc đổi annotation **không khiến một decoder mock trở thành decoder thật**. Kiểm tra kiểu bean và nơi được inject. Nếu test bảo mật phụ thuộc vào một decoder mock chỉ để context tạo được, đó là **dấu hiệu cần tách hai loại test**: helper principal cho authorization, decoder thực cho authentication.
+On Spring Boot 3.4+ you may see `@MockitoBean` instead of `@MockBean`; changing annotations **does not turn a mocked decoder into a real decoder**. Check the bean's actual type and where it is injected. If security tests depend on a mocked decoder just to start the context, that is a **signal to split the two test kinds**: mock principals for authorization, real decoders for authentication.
 
-### Quan sát có giới hạn và không lộ dữ liệu nhạy cảm
+### Bounded Observation Without Leaking Sensitive Data
 
-Trong profile test, có thể bật log DEBUG của Spring Security để quan sát chain nào xử lý request, lỗi xác thực hay từ chối quyền; không xuất nguyên Bearer token, raw JWT, Authorization header, cookies hoặc key. Với converter, ưu tiên assertion kiểm tra **tên authority đã chuẩn hóa** và loại authentication, không cần in toàn bộ claims người dùng. Với lỗi signature/JWKS, ghi issuer/`kid` fixture và loại lỗi, không ghi private key hoặc secret.
+In a test profile, enable Spring Security DEBUG logging to see which chain processed a request and whether authentication or authorization rejected it; never emit raw Bearer tokens, raw JWTs, Authorization headers, cookies, or keys. For converters, assert **normalized authority names** and authentication types rather than dumping full user claims. For signature/JWKS failures, log only the fixture issuer/`kid` and error category, never private keys or secrets.
 
-## 12. Bộ kiểm thử đủ mạnh phải “đỏ” khi phá decoder hoặc converter
+## 12. A Strong Suite Must Turn "Red" When the Decoder or Converter Is Broken
 
-Một cách đánh giá chất lượng regression test là thử *mutation* có kiểm soát trong nhánh test:
+One way to evaluate regression test strength is controlled *mutation* on a scratch branch:
 
-1. Đổi `setAuthoritiesClaimName("permissions")` thành `"scope"`. **Converter unit test và HTTP signed-token happy path phải thất bại**, nhưng test `jwt().authorities(...)` có thể vẫn xanh. Đây là minh chứng trực tiếp nguyên nhân dương tính giả.
-2. Đổi prefix `"PERM_"` thành `"SCOPE_"`. Ca required authority `PERM_documents.read` phải thất bại nếu đang kiểm tra converter thực.
-3. Thay public key của decoder bằng key khác. Test JWT có chữ ký hợp lệ theo key cũ **phải nhận 401**; mock `jwt()` không phát hiện được.
-4. Tạm bỏ issuer/audience validator **trong fixture thử nghiệm**. Ca âm tính sai `iss`/`aud` phải chuyển đỏ nếu thật sự đang bảo vệ chính sách đó.
-5. Tạm thay URL rule thành `permitAll()`. Ca thiếu permission phải chuyển đỏ; nếu không, test đang assert nhầm rule hoặc filter chain.
+1. Change `setAuthoritiesClaimName("permissions")` to `"scope"`. **Both the converter unit test and signed-token HTTP happy path must fail**, while `jwt().authorities(...)` tests may stay green. That directly proves the cause of false positives.
+2. Change prefix `"PERM_"` to `"SCOPE_"`. Cases requiring `PERM_documents.read` must fail if testing the real converter.
+3. Swap the decoder's public key to a different key. Tests sending JWTs signed by the old key **must receive 401**; mocked `jwt()` cannot catch this.
+4. Temporarily drop issuer/audience validators **in an experimental fixture**. Negative wrong-`iss`/`aud` tests must turn red if you actually enforce that policy.
+5. Temporarily switch the URL rule to `permitAll()`. Missing-permission cases must turn red; if not, tests are hitting the wrong rule or filter chain.
 
-Không commit những thay đổi cố ý làm yếu security. Mục đích là xác minh bộ test có thể phát hiện **đúng hạng lỗi**, không phải chấp nhận phiên bản code đã bỏ validator.
+Never commit changes that intentionally weaken security. The purpose is proving the test suite catches the **right class of bugs**, not keeping validator-less code.
 
-### Phân lớp suite để vừa nhanh vừa đủ tin cậy
+### Layering the Suite for Speed and Confidence
 
-| Lớp test | Dữ liệu/thiết lập | Phát hiện |
+| Test layer | Data / setup | What it catches |
 | --- | --- | --- |
-| Unit converter | `Jwt` fixture với claims rõ ràng | Sai claim name, prefix, principal claim, authority mapping |
-| Mock HTTP authorization | MockMvc `jwt()` / WebTestClient `mockJwt()` | URL/method policy, 200/403, logic sau xác thực |
-| Signed-JWT integration | Public/private key test, decoder/converter thực | Signature/issuer/audience/time + mapping + security filter |
-| Real HTTP/server test (khi cần) | Random port và Bearer token ký test | HTTP serialization, filters qua socket, cấu hình server thật |
-| Database side-effect test | Repository/database test cô lập | 401/403 không ghi sai dữ liệu; 200 ghi đúng dữ liệu |
+| Unit converter | `Jwt` fixture with explicit claims | Wrong claim name, prefix, principal claim, authority mapping |
+| Mock HTTP authorization | MockMvc `jwt()` / WebTestClient `mockJwt()` | URL/method policy, 200/403, post-authentication logic |
+| Signed-JWT integration | Test public/private keys, real decoder/converter | Signature/issuer/audience/time + mapping + security filter |
+| Real HTTP/server test (when needed) | Random port and test-signed Bearer token | HTTP serialization, socket filters, real server config |
+| Database side-effect test | Isolated repository/database test | 401/403 leaves data untouched; 200 writes right data |
 
-Các lớp **bổ sung**, không thay thế nhau. Chạy unit converter và mock authorization thường xuyên; giữ ít nhất một signed-token integration test trong CI để phát hiện wiring decoder/converter sai. Nếu ứng dụng có nhiều issuer, tenant hoặc claim schema, thêm đại diện cho từng contract để ngăn token của nhóm này được tin sai ở nhóm khác.
+These layers **complement** rather than replace each other. Run unit converter and mock authorization tests frequently; keep at least one signed-token integration test in CI to catch miswired decoders/converters. If an app supports multiple issuers, tenants, or claim schemas, cover each contract to prevent tokens from one group being wrongly trusted in another.
 
-## 13. Bài thực hành: biến test xanh giả thành hồi quy có giá trị
+## 13. Lab Exercise: Turning a False-Green Test into a Valuable Regression
 
-Cho Spring Boot resource server có API `GET /api/documents/{id}`, rule cần `PERM_documents.read` và token contract dùng `permissions: ["documents.read"]`. Có một lỗi cố ý: converter đặt claim `scope` hoặc prefix `SCOPE_`.
+Given a Spring Boot resource server with `GET /api/documents/{id}` requiring `PERM_documents.read` and a token contract using `permissions: ["documents.read"]`. Intentional bug: the converter uses claim `scope` or prefix `SCOPE_`.
 
-1. **Tái hiện xanh giả:** dùng `jwt().authorities(PERM_documents.read)` trong MockMvc, hoặc `mockJwt().authorities(...)` trên WebTestClient. Xác nhận request đủ authority trả 200, nhưng giải thích vì sao kết quả không chứng minh converter đúng.
-2. **Test converter:** tạo `Jwt` với claim `permissions` và inject converter **thực**. Assert authority `PERM_documents.read` được tạo. Test phải đỏ khi cấu hình đang sai.
-3. **Sửa wiring:** cấu hình `JwtAuthenticationConverter` đọc `permissions` với prefix `PERM_` và chắc chắn DSL resource server dùng đúng converter; với Reactive dùng converter reactive/adapter phù hợp.
-4. **Test Bearer ký thật:** tạo RSA key pair test, dùng `NimbusJwtDecoder` với public key, issuer và audience validators, ký JWS bằng private key; gửi `Authorization: Bearer ...` **không dùng `jwt()/mockJwt()`**. Assert 200 và body đúng.
-5. **Bốn ca âm tính:** token ký đúng nhưng thiếu permission → 403; token sai chữ ký → 401; token sai issuer → 401; token sai audience → 401 nếu đã cấu hình audience validator.
-6. **Thời gian:** tạo token hết hạn ngoài clock skew → 401; nếu cần sát ranh giới, kiểm soát clock validator thay vì dùng `Thread.sleep`.
-7. **Đa tenant:** giữ permission nhưng đổi tenant claim; nếu policy kiểm tra tenant, request không được đọc tài liệu tenant khác.
-8. **Reactive:** lặp lại ca mock vs Bearer thật với `WebTestClient` và `ReactiveJwtDecoder`; xác minh security filter chain thật được chọn.
-9. **Độ mạnh assertion:** cố ý đổi converter claim name lần nữa để kiểm tra test signed-token và converter unit chuyển đỏ trong khi helper mock có thể vẫn xanh.
-10. **CI an toàn:** không dùng private key production, token thật hoặc IdP triển khai; chỉ ghi seed, case ID, loại lỗi và thông tin fixture không nhạy cảm.
+1. **Reproduce the false green:** use `jwt().authorities(PERM_documents.read)` in MockMvc, or `mockJwt().authorities(...)` in WebTestClient. Confirm authorized requests return 200, and explain why this does not prove the converter works.
+2. **Test the converter:** construct a `Jwt` with the `permissions` claim and inject the **real** converter. Assert `PERM_documents.read` is generated. The test must be red while the config is broken.
+3. **Fix wiring:** configure `JwtAuthenticationConverter` to read `permissions` with prefix `PERM_` and verify the resource server DSL uses that converter; for Reactive, wire the matching reactive converter/adapter.
+4. **Test real signed Bearer:** generate a test RSA key pair, configure `NimbusJwtDecoder` with the public key plus issuer and audience validators, sign a JWS with the private key, and send `Authorization: Bearer ...` **without `jwt()/mockJwt()`**. Assert 200 and expected body.
+5. **Four negative cases:** validly signed token lacking permission → 403; wrong signature → 401; wrong issuer → 401; wrong audience → 401 when audience validator is configured.
+6. **Timestamps:** build an expired token outside clock skew → 401; when testing tight boundaries, control the validator clock rather than calling `Thread.sleep`.
+7. **Multi-tenant:** keep the permission while changing the tenant claim; if policy enforces tenant isolation, the request must not read another tenant's document.
+8. **Reactive:** repeat mock vs. real Bearer tests using `WebTestClient` and `ReactiveJwtDecoder`; verify the real security filter chain is selected.
+9. **Assertion strength:** break the converter claim name again temporarily to verify signed-token and converter unit tests turn red while mock helper tests may stay green.
+10. **Safe CI:** never use production private keys, real tokens, or live deployed IdPs; log only seeds, case IDs, error types, and non-sensitive fixture metadata.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Giải thích rõ vì sao `jwt()`/`mockJwt()` có thể xanh khi `JwtDecoder` hoặc `JwtAuthenticationConverter` production sai.
-- Có ít nhất **một test converter trực tiếp** dùng chính converter được DSL sử dụng.
-- Có ít nhất **một test Bearer token ký bằng khóa test** đi qua decoder, validator, converter và URL security rule.
-- Phân biệt đúng lỗi **401** (authentication) và **403** (authorization) theo entry point/handler đã cấu hình.
-- Không test signature, `exp`, `nbf`, issuer, audience chỉ bằng mock principal.
-- Các ca bị từ chối không truy cập dữ liệu và không sinh side effect bảo vệ trái phép.
-- Bộ test phải thất bại khi cố ý làm sai tên claim, prefix, key hoặc validator; không chỉ kiểm tra 200 happy path.
+- Clearly explain why `jwt()`/`mockJwt()` can pass even when the production `JwtDecoder` or `JwtAuthenticationConverter` is broken.
+- Include at least **one direct converter test** exercising the exact converter used by the DSL.
+- Include at least **one test-key-signed Bearer token test** passing through the decoder, validators, converter, and URL security rule.
+- Properly distinguish **401** (authentication) from **403** (authorization) per configured entry point/handler.
+- Do not test signatures, `exp`, `nbf`, issuer, or audience using mock principals alone.
+- Denied cases must not access data or trigger unauthorized protected side effects.
+- The suite must fail when claim names, prefixes, keys, or validators are intentionally broken; do not test only the 200 happy path.
 
-## Ghi nhớ
+## Takeaways
 
-**Helper `jwt()` và `mockJwt()` giúp kiểm tra phần sau xác thực, không phải `JwtDecoder` hoặc converter thực.** Nếu test tự gắn `PERM_documents.read` bằng `.authorities(...)`, nó có thể che hoàn toàn bug mapping từ claim `permissions`; nếu test chỉ dùng JWT giả, nó cũng không phát hiện sai chữ ký, issuer, audience hoặc clock skew. Trong **SPRING_SECURITY_TESTING**, hãy tách rõ **test authority bằng mock**, **test converter với claims**, và **test JWT ký thật qua Bearer header**. Chỉ khi các ca 200/401/403 được kiểm tra qua đúng đường xử lý và không lộ dữ liệu, bộ test mới đủ sức bảo vệ ứng dụng khỏi lỗi decoder/converter mà fixture giả dễ bỏ qua.
+**The `jwt()` and `mockJwt()` helpers test post-authentication logic, not `JwtDecoder` or the real converter.** If a test supplies `PERM_documents.read` via `.authorities(...)`, it can completely hide a mapping bug on the `permissions` claim; if tests only use mock JWTs, they will likewise miss bad signatures, issuers, audiences, or clock skew. In **SPRING_SECURITY_TESTING**, cleanly separate **mocked authority tests**, **converter claim-mapping tests**, and **real signed-JWT Bearer header tests**. Only when `200/401/403` cases pass through the real processing path with zero data leakage can the suite reliably guard your application against decoder/converter bugs that mock fixtures overlook.

@@ -1,41 +1,41 @@
-# Đóng gói ứng dụng và quản lý cấu hình RabbitMQ theo môi trường
+# Packaging Applications and Managing Environment-Specific RabbitMQ Configuration
 
-> **Chương:** Triển khai và vận hành  
-> **Module:** SPRING_AMQP — học tích hợp RabbitMQ với Spring AMQP thông qua `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; xây dựng hệ thống xử lý bất đồng bộ đáng tin cậy bằng publisher confirms, acknowledgments, retry, dead-letter, giao dịch và observability.
+> **Chapter:** Deployment and Operations  
+> **Module:** SPRING_AMQP — learn to integrate RabbitMQ with Spring AMQP via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; build reliable asynchronous processing systems using publisher confirms, acknowledgments, retries, dead-lettering, transactions, and observability.
 >
-> **Phạm vi:** Ứng dụng **Spring Boot 3.5.x / Spring AMQP 3.x / Java 21**, giao thức RabbitMQ **AMQP 0-9-1**, có thể đóng gói thành executable JAR và OCI container image. Các ví dụ local, staging, production nhằm minh họa cách tách cấu hình; **không phải một bộ manifest mặc định phù hợp cho mọi tổ chức**.
+> **Scope:** **Spring Boot 3.5.x / Spring AMQP 3.x / Java 21** applications, RabbitMQ **AMQP 0-9-1** protocol, packageable as executable JARs and OCI container images. The local, staging, and production examples illustrate how to separate configuration; **they are not a default manifest set suitable for every organization**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **application artifact**, **container image**, **runtime configuration**, **broker topology** và **broker infrastructure**.
-2. Đóng gói ứng dụng Spring Boot thành JAR/OCI image, gắn phiên bản có thể truy vết và chạy dưới tài khoản không phải root.
-3. Dùng `application.yml`, profile, environment variables, `spring.config.import=configtree:...`, ConfigMap/Secret để quản lý RabbitMQ theo **local, staging, production**.
-4. Cấu hình đầy đủ RabbitMQ endpoint, vhost, credentials, TLS, publisher confirms/returns, listener concurrency, retry và dead-letter bằng đúng nơi sở hữu cấu hình.
-5. Tách **khai báo exchange/queue/binding** khỏi những thay đổi có thể phá compatibility; áp dụng policies và migrations có kế hoạch.
-6. Triển khai ứng dụng bằng Docker Compose hoặc Kubernetes mà không tạo connection storm, hot requeue loop hay mất kiểm soát in-flight messages.
-7. Phân biệt **liveness**, **readiness**, broker connectivity và business readiness; thiết kế graceful shutdown khi rollout.
-8. Thiết lập checklist deploy/rollback, cảnh báo, kiểm thử môi trường và quy trình xử lý sự cố.
+1. Distinguish between **application artifact**, **container image**, **runtime configuration**, **broker topology**, and **broker infrastructure**.
+2. Package a Spring Boot application as a JAR/OCI image, attach a traceable version, and run it under a non-root account.
+3. Use `application.yml`, profiles, environment variables, `spring.config.import=configtree:...`, and ConfigMaps/Secrets to manage RabbitMQ across **local, staging, and production**.
+4. Configure RabbitMQ endpoints, vhosts, credentials, TLS, publisher confirms/returns, listener concurrency, retries, and dead-lettering in the appropriate configuration ownership layer.
+5. Separate **exchange/queue/binding declarations** from compatibility-breaking changes; apply policies and planned migrations.
+6. Deploy applications using Docker Compose or Kubernetes without causing connection storms, hot requeue loops, or losing control over in-flight messages.
+7. Distinguish between **liveness**, **readiness**, broker connectivity, and business readiness; design graceful shutdown for rollouts.
+8. Establish deployment/rollback checklists, alerts, environment testing, and incident response procedures.
 
-### Tình huống xuyên suốt
+### End-to-End Scenario
 
-Ứng dụng `order-worker` có hai trách nhiệm:
+The `order-worker` application has two responsibilities:
 
-- Publish `OrderCreated` từ một luồng nghiệp vụ qua `RabbitTemplate` tới `orders.events.x`.
-- Consume `PaymentConfirmed` bằng `@RabbitListener` từ `payments.confirmed.q`, ghi dữ liệu vào database và ACK khi xử lý thành công.
+- Publish `OrderCreated` from a business flow via `RabbitTemplate` to `orders.events.x`.
+- Consume `PaymentConfirmed` using `@RabbitListener` from `payments.confirmed.q`, write data to the database, and ACK upon successful processing.
 
-Đội phát triển có ba môi trường:
+The development team has three environments:
 
-| Môi trường | Mục đích | RabbitMQ | Cách quản lý |
+| Environment | Purpose | RabbitMQ | Management Approach |
 |---|---|---|---|
-| **local** | Lập trình, debug, thử nhanh topology | RabbitMQ chạy bằng Docker Compose | Cấu hình đơn giản, credentials chỉ dùng local, có thể khởi tạo lại dữ liệu |
-| **staging** | Kiểm thử tích hợp/triển khai giống production | Broker/vhost riêng, topology thử nghiệm | Secrets và TLS thật, metrics, thử rollout/rollback, dữ liệu giả |
-| **production** | Giao dịch người dùng thực | Cluster/managed RabbitMQ có chính sách độ bền và vận hành riêng | Mọi secrets/TLS/topology/policy/deploy đều có kiểm soát |
+| **local** | Development, debugging, quick topology experiments | RabbitMQ running via Docker Compose | Simple configuration, local-only credentials, data can be reinitialized |
+| **staging** | Integration/deployment testing mirroring production | Dedicated broker/vhost, experimental topology | Real secrets and TLS, metrics, rollout/rollback testing, synthetic data |
+| **production** | Real user transactions | Cluster/managed RabbitMQ with dedicated durability and operational policies | All secrets/TLS/topology/policies/deployments are strictly controlled |
 
-Mục tiêu là **build một artifact đã được kiểm thử và triển khai chính artifact đó sang staging/prod**; chỉ khác cấu hình runtime và cơ sở hạ tầng. Không build lại ứng dụng với mật khẩu production được nhúng bên trong.
+The goal is to **build a tested artifact once and deploy that exact artifact to staging/prod**; only runtime configuration and infrastructure differ. Never rebuild the application with production passwords embedded inside.
 
-## 2. Năm lớp cần quản lý riêng
+## 2. Five Layers to Manage Separately
 
 ```mermaid
 flowchart TD
@@ -54,21 +54,21 @@ flowchart TD
     M --> Q
 ```
 
-### 2.1. Ai sở hữu thay đổi nào?
+### 2.1. Who Owns Which Change?
 
-| Lớp | Đơn vị triển khai | Đặc điểm | Rủi ro nếu trộn chung |
+| Layer | Deployment Unit | Characteristics | Risk if Mixed Together |
 |---|---|---|---|
-| **Java application** | JAR/image có version, checksum/digest | Business logic, listener, converter, retry policy trong code | Khó rollback nếu môi trường nào cũng build riêng |
-| **App config** | YAML, env, mounted files | Broker endpoint, vhost, concurrency, timeouts, flags | Lộ password hoặc cùng image nối nhầm broker |
-| **Secrets & trust** | Secret manager, certificate files, SSL bundle | AMQP credentials, client key, CA/trust store | Lộ khóa, TLS xác minh sai hoặc rotation làm outage |
-| **Broker topology** | IaC/definitions/RabbitAdmin theo quy ước | Exchange, queue, binding, DLX, retry route | `406 PRECONDITION_FAILED`, binding thiếu, message không route |
-| **Broker infrastructure** | Operator/SRE/managed service | Node, disks, network, cluster, HA, limits, alarms | Đổ lỗi cho app khi node hết đĩa hoặc bị blocked |
+| **Java application** | Versioned JAR/image, checksum/digest | Business logic, listeners, converters, in-code retry policies | Hard to roll back if each environment has its own build |
+| **App config** | YAML, env, mounted files | Broker endpoint, vhost, concurrency, timeouts, flags | Password exposure or same image connecting to the wrong broker |
+| **Secrets & trust** | Secret manager, certificate files, SSL bundle | AMQP credentials, client key, CA/trust store | Key leakage, faulty TLS verification, or rotation-induced outages |
+| **Broker topology** | IaC/definitions/RabbitAdmin by convention | Exchanges, queues, bindings, DLX, retry routes | `406 PRECONDITION_FAILED`, missing bindings, unrouted messages |
+| **Broker infrastructure** | Operator/SRE/managed service | Nodes, disks, network, cluster, HA, limits, alarms | Blaming the app when a node runs out of disk or gets blocked |
 
-**Một file `application-prod.yml` không nên vừa chứa mật khẩu vừa tự ý xóa/tạo lại queue production.** Tách trách nhiệm để deploy app không âm thầm thay đổi dữ liệu và tài nguyên broker.
+**An `application-prod.yml` file should never both contain passwords and unilaterally delete/recreate production queues.** Separate responsibilities so deploying the app does not silently alter broker data and resources.
 
-## 3. Đóng gói Spring Boot executable JAR
+## 3. Packaging a Spring Boot Executable JAR
 
-### 3.1. Ví dụ cấu trúc ứng dụng
+### 3.1. Example Application Structure
 
 ```text
 order-worker/
@@ -84,12 +84,12 @@ order-worker/
   compose.yaml
 ```
 
-Đây là **cấu trúc minh họa**, không phải những file đang được tạo trong workspace của bài học. Một module service chỉ cần một executable artifact, trừ khi có chủ đích tách API, consumer và scheduler thành các deployable khác nhau.
+This is an **illustrative structure**, not files being created in this lesson's workspace. One service module needs only one executable artifact, unless you intentionally split the API, consumer, and scheduler into separate deployables.
 
-### 3.2. Maven và plugin đóng gói
+### 3.2. Maven and the Packaging Plugin
 
 ```xml
-<!-- Một phần pom.xml; phiên bản Spring Boot phải được quản lý bằng BOM/parent -->
+<!-- Partial pom.xml; Spring Boot version must be managed via BOM/parent -->
 <properties>
     <java.version>21</java.version>
 </properties>
@@ -103,7 +103,7 @@ order-worker/
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
-    <!-- Chỉ thêm starter-web khi cần HTTP API/probes trên web server. -->
+    <!-- Only add starter-web when HTTP APIs/probes on a web server are needed. -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web</artifactId>
@@ -121,7 +121,7 @@ order-worker/
 </build>
 ```
 
-Với parent/BOM Spring Boot và plugin phù hợp, `spring-boot-maven-plugin` có thể tạo **executable fat JAR** (kèm dependencies) từ project. Ví dụ lệnh thực hiện trong **project ứng dụng**, không phải lệnh cần chạy để đọc bài:
+With an appropriate Spring Boot parent/BOM and plugin, `spring-boot-maven-plugin` can produce an **executable fat JAR** (with dependencies) from the project. Example commands to run in an **application project**, not commands you need to run to read this lesson:
 
 ```bash
 ./mvnw -B clean verify
@@ -129,30 +129,30 @@ Với parent/BOM Spring Boot và plugin phù hợp, `spring-boot-maven-plugin` c
 java -jar target/order-worker.jar --spring.profiles.active=local
 ```
 
-`verify` cần bao gồm unit/integration tests trong pipeline CI theo chính sách nhóm. Không dùng `-DskipTests` cho đường build phát hành chuẩn; nếu dùng trong bước đóng gói sau khi CI đã kiểm thử artifact, phải ghi rõ bằng chứng và tránh tạo artifact khác với artifact đã kiểm chứng.
+`verify` should include unit/integration tests in the CI pipeline per team policy. Do not use `-DskipTests` for the standard release build path; if used in a packaging step after CI has already tested the artifact, document the evidence and avoid producing an artifact different from the verified one.
 
-### 3.3. Artifact bất biến và khả năng truy vết
+### 3.3. Immutable Artifacts and Traceability
 
-Mỗi bản phát hành nên có:
+Each release should have:
 
-- `version` và commit hash/build provenance xác định được;
-- SHA256/digest của image, SBOM và kết quả vulnerability scan theo chính sách;
-- cấu hình profile/secret reference **không** nằm trong image;
-- release notes về queue schema, topology và thay đổi retry/DLQ;
-- khả năng rollback về đúng image/digest cũ mà không build lại.
+- an identifiable `version` and commit hash/build provenance;
+- image SHA256/digest, SBOM, and vulnerability scan results per policy;
+- profile/secret references **excluded** from the image;
+- release notes covering queue schema, topology, and retry/DLQ changes;
+- the ability to roll back to the exact previous image/digest without rebuilding.
 
-Một image dùng cho cả staging/prod giúp giảm khác biệt giữa hai môi trường. **Rollback image không thể rollback tự động queue arguments, broker policy hoặc database schema**; vì vậy phải quản lý migration riêng.
+Using a single image for both staging and prod minimizes drift between the two environments. **Rolling back an image does not automatically roll back queue arguments, broker policies, or database schemas**; therefore, migrations must be managed separately.
 
-## 4. Đóng gói OCI image: Dockerfile hoặc Cloud Native Buildpacks
+## 4. Packaging OCI Images: Dockerfile or Cloud Native Buildpacks
 
-### 4.1. Dockerfile chạy JAR dưới non-root
+### 4.1. Dockerfile Running the JAR as Non-Root
 
 ```dockerfile
-# Dockerfile minh họa; dùng base JRE có phiên bản được kiểm soát.
+# Illustrative Dockerfile; use a version-controlled base JRE.
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 
-# Tên JAR khớp với <finalName>order-worker</finalName> trong Maven.
+# JAR name matches <finalName>order-worker</finalName> in Maven.
 COPY --chown=10001:10001 target/order-worker.jar /app/app.jar
 
 USER 10001:10001
@@ -161,9 +161,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
 ```
 
-`EXPOSE 8080` có ý nghĩa vì ví dụ có HTTP/Actuator qua `spring-boot-starter-web`. Với consumer-only worker **không chạy HTTP server**, bỏ EXPOSE và chọn cơ chế health check phù hợp. Không lạm dụng HTTP probe trong một process chưa mở web listener.
+`EXPOSE 8080` makes sense here because the example includes HTTP/Actuator via `spring-boot-starter-web`. For a consumer-only worker **without an HTTP server**, omit EXPOSE and choose an appropriate health check mechanism. Do not misuse HTTP probes in a process that has no web listener open.
 
-Ví dụ build/run **trong môi trường local**:
+Example local build/run **in a local environment**:
 
 ```bash
 ./mvnw -B clean verify
@@ -175,52 +175,52 @@ docker run --rm \
   order-worker:local
 ```
 
-`host.docker.internal` thường tiện trên Docker Desktop, nhưng không phải tên DNS được bảo đảm trên mọi Docker/Linux host. Trong Compose (mục 8), service name `rabbitmq` là DNS nội bộ của mạng Compose nên đáng tin cậy hơn cho local.
+`host.docker.internal` is often convenient on Docker Desktop, but it is not a guaranteed DNS name on every Docker/Linux host. In Compose (Section 8), the service name `rabbitmq` is internal DNS on the Compose network and is more reliable for local use.
 
-**Khuyến nghị triển khai image:**
+**Image deployment recommendations:**
 
-- Pin base image theo release/digest và cập nhật có lịch; tag `21-jre` có thể trỏ sang bản patch mới theo thời gian.
-- Dùng image registry riêng, scan trước khi đẩy, ký/xác minh artifact nếu platform yêu cầu.
-- Không `COPY` `application-prod.yml` chứa password, CA private key hoặc file `.env` có secret vào image.
-- Hạn chế filesystem write, dùng `readOnlyRootFilesystem` khi ứng dụng không cần ghi, và cấu hình mount riêng nếu cần temp/cert.
-- Giới hạn CPU/memory; để JVM nhận diện container limits, đo heap/native memory và số thread/channel thực tế.
-- Xác minh quyền đọc các file trust store/secret dưới UID 10001, vì chạy non-root thường làm lộ lỗi mount/permissions.
+- Pin base images by release/digest and update on a schedule; a mutable tag like `21-jre` may point to newer patch versions over time.
+- Use a private image registry, scan before pushing, and sign/verify artifacts if required by the platform.
+- Never `COPY` an `application-prod.yml` containing passwords, CA private keys, or `.env` files with secrets into the image.
+- Restrict filesystem writes, use `readOnlyRootFilesystem` when the app does not need to write, and configure dedicated mounts if temp/cert paths are needed.
+- Set CPU/memory limits; ensure the JVM detects container limits, and measure actual heap/native memory along with thread/channel counts.
+- Verify read permissions on trust store/secret files under UID 10001, because running non-root often exposes mount/permission issues.
 
-### 4.2. Buildpacks: không cần Dockerfile
+### 4.2. Buildpacks: No Dockerfile Required
 
-Spring Boot Maven plugin hỗ trợ build OCI image:
+The Spring Boot Maven plugin supports building OCI images:
 
 ```bash
 ./mvnw -B spring-boot:build-image \
   -Dspring-boot.build-image.imageName=registry.example.com/order-worker:1.0.0
 ```
 
-Cloud Native Buildpacks quản lý layout/layers/runtime theo builder và cấu hình của plugin. Cần container runtime/build environment và builder phù hợp với Java version. Hai phương án **Dockerfile** và **Buildpacks** đều hợp lệ; chọn một con đường chuẩn để CI và người vận hành không vô tình xuất hai artifact có thành phần khác nhau.
+Cloud Native Buildpacks manage layout/layers/runtime according to the builder and plugin configuration. This requires a container runtime/build environment and a builder compatible with your Java version. Both **Dockerfile** and **Buildpacks** are valid options; standardize on one path so CI and operators do not accidentally ship two artifacts with different contents.
 
-Với cả hai cách, cấu hình RabbitMQ vẫn được đưa vào **lúc chạy container**, không phải lúc build image.
+With either approach, RabbitMQ configuration is still injected **at container runtime**, not at image build time.
 
-## 5. Quy tắc externalized configuration theo môi trường
+## 5. Rules for Environment-Specific Externalized Configuration
 
-Spring Boot kết hợp nhiều nguồn cấu hình: `application.yml`, profile-specific files, environment variables, command-line args, config imports và programmatic configuration. Nguồn ưu tiên cao hơn có thể override giá trị thấp hơn; phải biết giá trị cuối cùng đến từ đâu khi debug.
+Spring Boot combines multiple configuration sources: `application.yml`, profile-specific files, environment variables, command-line args, config imports, and programmatic configuration. Higher-precedence sources can override lower ones; you must know where the final effective value comes from when debugging.
 
-### 5.1. Những thuộc tính nên tách
+### 5.1. Properties That Should Be Separated
 
-| Thuộc tính | Local | Staging | Production |
+| Property | Local | Staging | Production |
 |---|---|---|---|
-| `spring.rabbitmq.host/addresses` | `rabbitmq` hoặc `localhost` | DNS RabbitMQ staging | Cluster/managed endpoints prod |
-| `port / amqp[s]` | `5672` plaintext chỉ trong local | `amqps://...:5671` | `amqps://...:5671` |
+| `spring.rabbitmq.host/addresses` | `rabbitmq` or `localhost` | Staging RabbitMQ DNS | Prod cluster/managed endpoints |
+| `port / amqp[s]` | `5672` plaintext local-only | `amqps://...:5671` | `amqps://...:5671` |
 | `virtual-host` | `/orders-dev` | `/orders-staging` | `/orders-prod` |
-| `username/password` | User local riêng | Secret manager staging | Secret manager production, rotate theo policy |
-| `ssl`/trust material | Có thể tắt trong local cô lập | Bật chain + hostname verification | Bật chain + hostname verification, mTLS nếu yêu cầu |
-| `listener.concurrency/prefetch` | Nhỏ để debug | Gần production, benchmark | Theo throughput và tài nguyên đã đo |
-| `publisher-confirm-type` | `correlated` khi test reliability | `correlated` | `correlated` nếu ứng dụng cần xác nhận publish |
-| `publisher-returns/mandatory` | Bật để phát hiện route sai | Bật | Bật với luồng có yêu cầu bảo đảm routing |
-| `retry/DLQ` | Để quan sát dễ | Kiểm thử đầy đủ | Retry bounded, DLQ/policy và alert có quy trình |
-| `management endpoints` | Đơn giản trong local | Restrict theo mạng/auth | Bảo vệ, tách quyền, tránh lộ env/config/secrets |
+| `username/password` | Dedicated local user | Staging secret manager | Production secret manager, rotated per policy |
+| `ssl`/trust material | Can be disabled in isolated local | Chain + hostname verification enabled | Chain + hostname verification enabled, mTLS if required |
+| `listener.concurrency/prefetch` | Small for debugging | Production-like, benchmarked | Sized to measured throughput and resources |
+| `publisher-confirm-type` | `correlated` when testing reliability | `correlated` | `correlated` if the app requires publish confirmation |
+| `publisher-returns/mandatory` | Enabled to catch misrouting | Enabled | Enabled for flows requiring routing guarantees |
+| `retry/DLQ` | Easy to observe | Thoroughly tested | Bounded retries, governed DLQ/policies and alerts |
+| `management endpoints` | Simple locally | Restricted by network/auth | Protected, scoped access, never expose env/config/secrets |
 
-**Không dùng chung vhost/user giữa staging và production.** Nếu chung broker cluster vật lý, vẫn nên tách vhost, users, queue names, permissions và quota; với yêu cầu cách ly cao cân nhắc broker riêng.
+**Do not share vhosts or users between staging and production.** Even if sharing a physical broker cluster, separate vhosts, users, queue names, permissions, and quotas; for strong isolation requirements, consider dedicated brokers.
 
-### 5.2. Cấu hình chung: application.yml
+### 5.2. Shared Configuration: application.yml
 
 ```yaml
 spring:
@@ -254,11 +254,11 @@ management:
         include: health,info,prometheus
 ```
 
-Đây là **baseline cần được điều chỉnh**, không phải thông số khuyến nghị chung. `prefetch=10` và tối đa 4 consumers có thể tạo tới khoảng 40 unacked deliveries **mỗi instance** trong điều kiện tải phù hợp. Khi scale 8 replicas, tổng in-flight có thể lớn hơn nhiều.
+This is a **baseline that must be tuned**, not a universal recommendation. `prefetch=10` and up to 4 consumers can create up to roughly 40 unacked deliveries **per instance** under load. When scaled to 8 replicas, total in-flight messages can be much higher.
 
-`default-requeue-rejected=false` khiến listener exception cuối cùng có thể reject không requeue; nếu muốn lưu message lỗi, queue cần DLX/DLQ đã được cấu hình và kiểm thử. Không dùng property này như thay thế cho retry budget hoặc business error classification.
+`default-requeue-rejected=false` causes final listener exceptions to reject without requeuing; to retain failed messages, queues must have a configured and tested DLX/DLQ. Do not use this property as a substitute for a retry budget or business error classification.
 
-### 5.3. Cấu hình local: application-local.yml
+### 5.3. Local Configuration: application-local.yml
 
 ```yaml
 spring:
@@ -277,9 +277,9 @@ spring:
         prefetch: 1
 ```
 
-`RABBITMQ_DEV_PASSWORD` phải do người chạy đặt từ file env/secret ngoài source control, ngay cả trong local nếu dùng máy chung. Không chọn một mật khẩu default đã commit rồi mang cấu hình ấy sang môi trường khác.
+`RABBITMQ_DEV_PASSWORD` should be set by the runner via an env/secret file outside source control, even locally on shared machines. Never commit a default password and carry that configuration over to other environments.
 
-### 5.4. Cấu hình staging
+### 5.4. Staging Configuration
 
 ```yaml
 # application-staging.yml
@@ -298,9 +298,9 @@ spring:
       trust-store-password: ${RABBITMQ_TRUSTSTORE_PASSWORD}
 ```
 
-Ví dụ `RABBITMQ_ADDRESSES` là danh sách địa chỉ `amqps://rabbit-a.staging.example:5671,amqps://rabbit-b.staging.example:5671`. Đừng nhúng username/password trong URI. Với `addresses`, host/port riêng có thể bị bỏ qua; phải xác nhận endpoint thực tế từ runtime logs.
+For example, `RABBITMQ_ADDRESSES` is a comma-separated list like `amqps://rabbit-a.staging.example:5671,amqps://rabbit-b.staging.example:5671`. Do not embed usernames/passwords in the URI. When `addresses` is set, standalone `host`/`port` properties may be ignored; confirm the actual endpoints in runtime logs.
 
-### 5.5. Cấu hình production
+### 5.5. Production Configuration
 
 ```yaml
 # application-prod.yml
@@ -324,31 +324,31 @@ spring:
         prefetch: ${RABBITMQ_PREFETCH:10}
 ```
 
-Các tham số có default ở production (`CONSUMERS_MIN`, `CONSUMERS_MAX`, `PREFETCH`) chỉ nhằm minh họa cú pháp placeholder; giá trị thực tế phải được đo, phê duyệt và đủ tài nguyên broker/downstream. Ngược lại, `addresses`, vhost, credentials và trust-store password là **bắt buộc**, không nên có default nguy hiểm.
+Parameters with defaults in production (`CONSUMERS_MIN`, `CONSUMERS_MAX`, `PREFETCH`) are only to illustrate placeholder syntax; actual values must be measured, approved, and backed by sufficient broker/downstream capacity. Conversely, `addresses`, vhost, credentials, and trust-store password are **required** and should not have unsafe defaults.
 
-**Cảnh báo:** Bật `verify-hostname=true` là bắt buộc để bảo vệ danh tính broker; TLS chỉ an toàn khi certificate chain được trust store xác minh **và** SAN phù hợp hostname client kết nối. Không dùng `validate-server-certificate=false`/`verify-hostname=false` để vượt lỗi staging rồi đem cấu hình sang production.
+**Warning:** Setting `verify-hostname=true` is mandatory to verify broker identity; TLS is only secure when the certificate chain is verified by the trust store **and** the SAN matches the hostname the client connects to. Never set `validate-server-certificate=false`/`verify-hostname=false` to bypass staging errors and then carry that configuration into production.
 
-### 5.6. Môi trường lựa chọn profile thế nào?
+### 5.6. How Does the Environment Select a Profile?
 
 ```bash
-# Chạy local từ JAR:
+# Running locally from JAR:
 export SPRING_PROFILES_ACTIVE=local
 export RABBITMQ_DEV_PASSWORD='<secret for local only>'
 java -jar target/order-worker.jar
 
-# Với staging/prod, platform inject SPRING_PROFILES_ACTIVE và secrets.
-# Không ghi password prod vào script, image hay shell history.
+# For staging/prod, the platform injects SPRING_PROFILES_ACTIVE and secrets.
+# Never write prod passwords into scripts, images, or shell history.
 ```
 
-Spring profile quyết định **tập giá trị cấu hình đang hoạt động**; nó không tạo lớp bảo mật, không thay thế network policy và không tự cấp RabbitMQ permissions. Tránh dùng `@Profile("prod")` để âm thầm thay đổi queue arguments khi có thể quản lý topology qua một quy trình riêng.
+A Spring profile determines **which set of configuration values is active**; it does not provide a security boundary, replace network policies, or grant RabbitMQ permissions. Avoid using `@Profile("prod")` to silently alter queue arguments when topology can be managed through a dedicated process.
 
-## 6. Environment variables, file secrets và configtree
+## 6. Environment Variables, File Secrets, and configtree
 
-### 6.1. Relaxed binding và các tên biến
+### 6.1. Relaxed Binding and Variable Names
 
-Spring Boot map environment variables theo quy tắc relaxed binding. Ví dụ:
+Spring Boot maps environment variables using relaxed binding rules. Examples:
 
-| Spring property | Environment variable |
+| Spring Property | Environment Variable |
 |---|---|
 | `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
 | `spring.rabbitmq.addresses` | `SPRING_RABBITMQ_ADDRESSES` |
@@ -360,11 +360,11 @@ Spring Boot map environment variables theo quy tắc relaxed binding. Ví dụ:
 | `spring.rabbitmq.listener.simple.prefetch` | `SPRING_RABBITMQ_LISTENER_SIMPLE_PREFETCH` |
 | `spring.rabbitmq.publisher-returns` | `SPRING_RABBITMQ_PUBLISHER_RETURNS` |
 
-Khi cần thay một property trong Pod mà không chỉnh image, env var là cách đơn giản. Nhưng **secret ở env có thể lộ** qua process inspection, debug, tooling hoặc cấu hình được dump không đúng cách; secret file/secret manager thường cho mức quản trị tốt hơn. Không in toàn bộ `Environment` hay bật actuator `/env` công khai để “debug nhanh”.
+When you need to change a property in a Pod without modifying the image, env vars are straightforward. However, **secrets in env vars can leak** via process inspection, debugging, tooling, or improperly dumped configuration; secret files or a secret manager typically offer stronger governance. Never print the entire `Environment` or expose actuator `/env` publicly for "quick debugging."
 
-### 6.2. Spring Boot configtree với Secret dạng file
+### 6.2. Spring Boot configtree with File-Based Secrets
 
-Kubernetes/Docker có thể mount mỗi key trong Secret thành một file. Ví dụ:
+Kubernetes/Docker can mount each key in a Secret as a file. For example:
 
 ```text
 /run/secrets/rabbitmq/
@@ -373,7 +373,7 @@ Kubernetes/Docker có thể mount mỗi key trong Secret thành một file. Ví 
   spring.rabbitmq.ssl.trust-store-password
 ```
 
-Trong `application-prod.yml` hoặc một file cấu hình bổ sung:
+In `application-prod.yml` or an additional configuration file:
 
 ```yaml
 spring:
@@ -381,13 +381,13 @@ spring:
     import: "configtree:/run/secrets/rabbitmq/"
 ```
 
-Khi đó tên file `spring.rabbitmq.password` trở thành property và nội dung file được Spring Boot đọc làm giá trị. **Không dùng `optional:configtree:` cho một tập secrets bắt buộc** nếu việc thiếu chúng phải làm ứng dụng fail-fast; `optional:` có nghĩa là thiếu location vẫn được cho phép.
+The filename `spring.rabbitmq.password` becomes the property name and the file contents are read by Spring Boot as its value. **Do not use `optional:configtree:` for a required set of secrets** if their absence should make the application fail fast; `optional:` allows missing locations.
 
-Nếu kết hợp placeholders, env vars và configtree, phải nắm thứ tự ưu tiên để không vô tình để secret cũ từ env override secret mới trên volume. Thêm test kiểm tra giá trị effective **mà không in ra bí mật**.
+If combining placeholders, env vars, and configtree, understand precedence rules so a stale secret from an env var does not accidentally override a new secret on a volume. Add tests that verify effective values **without printing secrets**.
 
-### 6.3. SSL bundles và chứng chỉ
+### 6.3. SSL Bundles and Certificates
 
-Spring Boot 3.5 còn hỗ trợ `spring.ssl.bundle.jks`/`spring.ssl.bundle.pem` để định nghĩa tập CA/key material theo tên; `spring.rabbitmq.ssl.bundle` tham chiếu bundle đó. Có thể dùng thay cho các thuộc tính `trust-store` trực tiếp:
+Spring Boot 3.5 also supports `spring.ssl.bundle.jks`/`spring.ssl.bundle.pem` to define named CA/key material sets; `spring.rabbitmq.ssl.bundle` references that bundle. This can replace direct `trust-store` properties:
 
 ```yaml
 spring:
@@ -406,13 +406,13 @@ spring:
       bundle: rabbitmq-client
 ```
 
-Chọn **một** cách quản lý TLS thống nhất theo phiên bản. Với mTLS, còn phải cung cấp client certificate/private key riêng, cấu hình broker tin client CA, và quyết định cơ chế AMQP authentication (password/SASL EXTERNAL) độc lập với TLS handshake.
+Choose **one** consistent TLS management approach per version. For mTLS, you must also provide a separate client certificate/private key, configure the broker to trust the client CA, and decide the AMQP authentication mechanism (password/SASL EXTERNAL) independently of the TLS handshake.
 
-**Rotation:** cập nhật file trust store/secret không bảo đảm `CachingConnectionFactory` đang mở sẽ lập tức dùng SSL context mới. Cần quy trình reload/rolling restart và thử kết nối TLS **mới** để xác minh CA/SAN, đặc biệt khi đổi root/intermediate CA.
+**Rotation:** updating trust store/secret files does not guarantee that an open `CachingConnectionFactory` will immediately use the new SSL context. You need a tested reload/rolling restart procedure and **new** TLS connection tests to verify the CA/SAN, especially when rotating root/intermediate CAs.
 
-## 7. Docker Compose cho phát triển local
+## 7. Docker Compose for Local Development
 
-Ví dụ một `compose.yaml` có RabbitMQ management và ứng dụng build sẵn:
+Example `compose.yaml` with RabbitMQ management and a pre-built application:
 
 ```yaml
 services:
@@ -453,10 +453,10 @@ volumes:
   rabbitmq_local_data:
 ```
 
-Lệnh tương ứng (thực hiện trong một project ứng dụng thực tế):
+Corresponding commands (run inside an actual application project):
 
 ```bash
-# Đặt DEV_RABBITMQ_PASSWORD trong shell/.env local đã được gitignore.
+# Set DEV_RABBITMQ_PASSWORD in shell or a gitignored local .env file.
 ./mvnw -B package
 docker build -t order-worker:local .
 docker compose up -d
@@ -464,20 +464,20 @@ docker compose ps
 docker compose logs --tail=100 rabbitmq order-worker
 ```
 
-**Giới hạn Compose:**
+**Compose limitations:**
 
-- `depends_on.condition: service_healthy` chỉ đợi container healthcheck, không bảo đảm đúng exchange/queue/binding đã được khai báo hoặc DB downstream sẵn sàng.
-- `rabbitmq-diagnostics ping` xác nhận node phản hồi nhưng không phải phép thử publish/consume end-to-end.
-- Bind port lên `127.0.0.1` giúp tránh mở broker management ra toàn mạng máy dev; production phải đặt firewall/network policy phù hợp.
-- Volume `rabbitmq_local_data` giữ dữ liệu giữa các lần container restart; không xóa volume nếu muốn tái hiện consumer redelivery/durable state.
-- `RABBITMQ_DEFAULT_USER/PASS` của Docker image là **cách bootstrap local**, không phải chiến lược quản lý danh tính và rotation cho production.
-- Nếu container application nằm trên mạng Compose, nó kết nối bằng hostname `rabbitmq`, không phải `localhost` (localhost trong container trỏ vào chính container ấy).
+- `depends_on.condition: service_healthy` only waits for the container healthcheck; it does not guarantee that the right exchanges/queues/bindings are declared or that the downstream DB is ready.
+- `rabbitmq-diagnostics ping` confirms the node responds, but it is not an end-to-end publish/consume test.
+- Binding ports to `127.0.0.1` prevents exposing the broker management UI to the entire dev network; production must enforce proper firewalls/network policies.
+- The `rabbitmq_local_data` volume preserves data across container restarts; do not delete the volume if you want to reproduce consumer redelivery/durable state.
+- The Docker image's `RABBITMQ_DEFAULT_USER/PASS` is a **local bootstrap mechanism**, not a production identity management and rotation strategy.
+- When the application container runs on the Compose network, it connects via hostname `rabbitmq`, not `localhost` (`localhost` inside the container points to that container itself).
 
-## 8. Kubernetes: ConfigMap cho config, Secret cho identity
+## 8. Kubernetes: ConfigMap for Config, Secret for Identity
 
-Đây là mô hình tham khảo cho **một service HTTP + Rabbit listener**. Nếu chỉ chạy background consumer không có HTTP web server, cần dùng probe phù hợp thay vì copy nguyên `httpGet`.
+This is a reference model for **an HTTP + Rabbit listener service**. If running only a background consumer without an HTTP web server, use appropriate probes instead of copying `httpGet` verbatim.
 
-### 8.1. ConfigMap: chỉ chứa giá trị không bí mật
+### 8.1. ConfigMap: Non-Secret Values Only
 
 ```yaml
 apiVersion: v1
@@ -497,13 +497,13 @@ data:
   RABBITMQ_PREFETCH: "10"
 ```
 
-`orders-prod` là Kubernetes namespace **khác** RabbitMQ vhost `/orders-prod`. Chúng có thể cùng định danh theo quy ước nhưng hệ thống không tự liên kết hai đối tượng.
+`orders-prod` is a Kubernetes namespace, **distinct** from the RabbitMQ vhost `/orders-prod`. They may share an identifier by convention, but the platform does not automatically link the two.
 
-**Quy tắc:** ConfigMap có thể chứa hostname, vhost, flags, concurrency, timeout, queue names; **không lưu** username/password bí mật, private keys hay trust-store password. Cả RabbitMQ endpoint nội bộ vẫn có thể là thông tin nhạy cảm về kiến trúc, nên phân quyền đọc ConfigMap theo môi trường.
+**Rule:** A ConfigMap may store hostnames, vhosts, flags, concurrency, timeouts, and queue names; **never store** secret usernames/passwords, private keys, or trust-store passwords. Even internal RabbitMQ endpoints can be architecture-sensitive information, so restrict ConfigMap read access per environment.
 
-### 8.2. Secret: tạo qua cơ chế được quản lý
+### 8.2. Secret: Created Through a Managed Mechanism
 
-Giả định Kubernetes namespace `orders-prod` đã có:
+Assume Kubernetes namespace `orders-prod` already has:
 
 ```text
 Secret: order-worker-rabbit-credentials
@@ -515,9 +515,9 @@ Secret: order-worker-rabbit-trust
   truststore.p12
 ```
 
-Các secrets này nên được phân phối qua Secret manager/External Secrets/CSI hoặc quy trình IaC bảo mật được tổ chức phê duyệt. **Không commit manifest có giá trị `data`/`stringData` production vào Git; base64 không phải mã hóa.** Cần RBAC, encryption at rest phù hợp, audit truy cập và rotation.
+These secrets should be distributed via a Secret manager/External Secrets/CSI driver or an organization-approved secure IaC pipeline. **Do not commit manifests with production `data`/`stringData` values to Git; base64 is not encryption.** Enforce RBAC, encryption at rest, access auditing, and rotation.
 
-### 8.3. Deployment: ghép config và secret, probe, resources
+### 8.3. Deployment: Wiring Config, Secrets, Probes, and Resources
 
 ```yaml
 apiVersion: apps/v1
@@ -605,36 +605,36 @@ spec:
                 path: truststore.p12
 ```
 
-Manifest này minh họa cấu trúc, không phải manifest production hoàn chỉnh: cần Service, RBAC, NetworkPolicy, imagePullSecrets, node/pod security policy tương ứng, và bộ cấu hình cấp hạ tầng nếu tổ chức yêu cầu.
+This manifest illustrates structure, not a complete production manifest: you will also need a Service, RBAC, NetworkPolicy, `imagePullSecrets`, matching node/pod security policies, and infrastructure-level configurations as required by your organization.
 
-**Trước khi production:** thay image tag bằng digest bất biến hoặc có kiểm soát triển khai qua registry policy, chọn resource requests/limits bằng benchmark, bảo đảm volume secret đọc được từ UID non-root, và đặt `maxSurge`/`maxUnavailable` phù hợp ngân sách RabbitMQ connections/consumers.
+**Before production:** replace the image tag with an immutable digest or enforce deployment controls via registry policy, size resource requests/limits using benchmarks, ensure secret volumes are readable by the non-root UID, and set `maxSurge`/`maxUnavailable` within your RabbitMQ connection/consumer budget.
 
-Trong ví dụ ở mục 5, `application-prod.yml` dùng `trust-store=file:/etc/rabbitmq/tls/truststore.p12`. Đường mount trong Deployment phải khớp tuyệt đối với đường Spring đang đọc. Một ConfigMap đặt `SPRING_RABBITMQ_SSL_TRUST_STORE` sang đường khác sẽ override giá trị YAML; vì thế kiểm tra **effective configuration** sau deploy là cần thiết.
+In the Section 5 example, `application-prod.yml` uses `trust-store=file:/etc/rabbitmq/tls/truststore.p12`. The mount path in the Deployment must match the path Spring reads exactly. A ConfigMap setting `SPRING_RABBITMQ_SSL_TRUST_STORE` to a different path will override the YAML value; hence checking the **effective configuration** after deployment is essential.
 
-### 8.4. ConfigMap/Secret thay đổi có tự cập nhật app?
+### 8.4. Do ConfigMap/Secret Changes Automatically Update the App?
 
-**Không mặc định.** Environment variables được process đọc khi startup; sửa ConfigMap hoặc Secret tham chiếu bằng `envFrom`/`valueFrom` không tự cập nhật biến môi trường của **process đang chạy**. Với secret mount dạng volume, Kubernetes có thể cập nhật file sau một khoảng thời gian, nhưng Spring `CachingConnectionFactory` không mặc định reload credential/TLS context và tái thiết lập connection theo file mới.
+**Not by default.** Environment variables are read by the process at startup; editing a ConfigMap or Secret referenced via `envFrom`/`valueFrom` does not update environment variables in a **running process**. For volume-mounted secrets, Kubernetes eventually updates the mounted file, but Spring `CachingConnectionFactory` does not by default reload credentials/TLS contexts and re-establish connections from updated files.
 
-Với thay đổi endpoint, mật khẩu, CA hoặc queue settings, nên có **đường rollout/reload được thử nghiệm**: cập nhật secret an toàn, khởi động pod mới theo rolling strategy, xác thực các kết nối mới, đối soát publisher/consumer trong giai đoạn chuyển đổi.
+For endpoint, password, CA, or queue setting changes, maintain a **tested rollout/reload path**: safely update the secret, start new pods using a rolling strategy, validate the new connections, and reconcile publisher/consumer state during the transition.
 
-### 8.5. Thứ tự apply và cấp quyền
+### 8.5. Apply Order and Permissions
 
 ```text
 1. Provision broker cluster / vhost / users / permissions / TLS CA.
-2. Provision topology (exchange, queue, bindings, DLX/retry) hoặc
-   xác nhận RabbitAdmin được phép tự declare topology phù hợp.
-3. Tạo/update Secret và ConfigMap trong Kubernetes namespace.
-4. Deploy image mới.
-5. Xác minh probes và consumer registrations.
-6. Thử publish/consume có publisher confirm, return và DB audit.
-7. Quan sát backlog, DLQ, error rate trước khi nâng replicas/traffic.
+2. Provision topology (exchanges, queues, bindings, DLX/retry) or
+   confirm RabbitAdmin is permitted to declare the appropriate topology.
+3. Create/update Secret and ConfigMap in the Kubernetes namespace.
+4. Deploy the new image.
+5. Verify probes and consumer registrations.
+6. Test publish/consume with publisher confirms, returns, and DB audit.
+7. Monitor backlog, DLQ, and error rate before scaling replicas/traffic.
 ```
 
-Không phải mọi hệ thống cần đúng thứ tự trên, nhưng **topology phải tương thích trước khi listener/publisher mới bắt đầu sử dụng**; nếu code yêu cầu queue mới mà chỉ chạy deployment mới rồi đợi RabbitAdmin tự tạo, cần bảo đảm quyền và quy tắc quản lý queue đã được phê duyệt.
+Not every system requires this exact sequence, but **topology must be compatible before new listeners/publishers begin using it**; if code expects a new queue and relies on deploying first and waiting for RabbitAdmin to create it, verify that permissions and queue-management rules have been approved.
 
-## 9. Quản lý topology: RabbitAdmin, policies hay definitions?
+## 9. Managing Topology: RabbitAdmin, Policies, or Definitions?
 
-Spring AMQP có thể khai báo exchange, queue, binding qua các Spring `Declarable` beans và `RabbitAdmin`. Ví dụ:
+Spring AMQP can declare exchanges, queues, and bindings through Spring `Declarable` beans and `RabbitAdmin`. For example:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -669,88 +669,88 @@ class OrderTopology {
 }
 ```
 
-Ở đây DLX routing cho `payments.confirmed.q` **chưa được thiết lập trong queue declaration**. Để reject đi vào DLQ, hãy cung cấp **RabbitMQ policy** hoặc khai báo DLX arguments có chủ đích; chỉ có `orders.dead.x` và `payments.confirmed.dlq` chưa đủ.
+Here, DLX routing for `payments.confirmed.q` **is not yet configured in the queue declaration**. For rejected messages to enter the DLQ, supply a **RabbitMQ policy** or declare DLX arguments intentionally; simply having `orders.dead.x` and `payments.confirmed.dlq` is not enough.
 
-### 9.1. Các lựa chọn quản lý topology
+### 9.1. Topology Management Options
 
-| Phương pháp | Điểm mạnh | Giới hạn / lưu ý |
+| Approach | Strengths | Limitations / Notes |
 |---|---|---|
-| Spring beans + `RabbitAdmin` | Dễ bootstrap local/test, topology đi cùng ứng dụng | Nhiều replica cùng declare; app cần `configure`; mismatch có thể gây channel `406` |
-| RabbitMQ definitions import | Seed users/vhosts/exchanges/queues/bindings/policies bằng quy trình hạ tầng | Phải quản lý version/config diff; chỉ import những definition đã review |
-| RabbitMQ policies | Đặt TTL, DLX, queue length/overflow và một số queue behaviors theo pattern | Có semantics/precedence với x-arguments; phải kiểm tra chính xác queue type và RabbitMQ version |
-| IaC / Kubernetes Operator | Phân quyền, review, drift detection và rollout riêng | Cần owner và kế hoạch migration độc lập với app |
+| Spring beans + `RabbitAdmin` | Easy to bootstrap locally/in tests, topology travels with app | Multiple replicas declare simultaneously; app needs `configure` permission; mismatches can cause channel `406` |
+| RabbitMQ definitions import | Seeds users/vhosts/exchanges/queues/bindings/policies via infra workflow | Must manage versions/config diffs; only import reviewed definitions |
+| RabbitMQ policies | Sets TTL, DLX, queue length/overflow, and certain queue behaviors by pattern | Precedence/semantics interact with x-arguments; must verify exact queue type and RabbitMQ version |
+| IaC / Kubernetes Operator | Separation of permissions, reviews, drift detection, and independent rollout | Requires a clear owner and migration plan independent of app releases |
 
-RabbitMQ production guidance khuyến nghị import **definitions** để seed vhosts/users/topology/policies khi deploy hạ tầng. Spring `RabbitAdmin` phù hợp cho local và một số production pattern khi các declarables tương thích; không nên có **hai nguồn chân lý** vừa IaC vừa mọi pod tự thay topology.
+RabbitMQ production guidance recommends importing **definitions** to seed vhosts/users/topology/policies during infrastructure provisioning. Spring `RabbitAdmin` works well locally and in some production patterns when declarables remain compatible; avoid having **two sources of truth** where both IaC and every pod alter topology.
 
-### 9.2. Lỗi `406 PRECONDITION_FAILED` khi đổi queue arguments
+### 9.2. `406 PRECONDITION_FAILED` Errors When Changing Queue Arguments
 
-Giả sử production đã có queue `payments.confirmed.q` durable và không có `x-message-ttl`. Release mới vô tình khai báo lại queue cùng tên nhưng khác `x-message-ttl`:
+Suppose production already has a durable queue `payments.confirmed.q` without `x-message-ttl`. A new release accidentally redeclares the same queue name with a different `x-message-ttl`:
 
 ```java
-// Tránh thay đổi trực tiếp như sau lên queue production đang tồn tại:
+// Avoid making direct changes like this to an existing production queue:
 Queue work = QueueBuilder.durable("payments.confirmed.q")
     .ttl(60_000)
     .build();
 ```
 
-Broker có thể đóng channel do **inequivalent queue arguments**. **Tăng số lần reconnect không sửa được điều kiện này.** Phải chọn một trong các chiến lược:
+The broker can close the channel due to **inequivalent queue arguments**. **Increasing reconnect attempts will not fix this condition.** Choose one of the following strategies:
 
-1. Điều chỉnh một **policy** phù hợp nếu thuộc tính được policy hỗ trợ và cấu hình hiện hữu không ghi đè.
-2. Tạo queue mới `payments.confirmed.v2.q`, triển khai producer/consumer song song, chuyển traffic và drain queue cũ.
-3. Với thay đổi không tương thích về queue type, durable/exclusive và các immutable arguments, thiết kế migration riêng; không xóa queue chứa message chỉ để ứng dụng start được.
+1. Adjust a suitable **policy** if the attribute is supported by policies and not overridden by existing queue arguments.
+2. Create a new queue `payments.confirmed.v2.q`, run producers/consumers in parallel, shift traffic, and drain the old queue.
+3. For incompatible changes to queue type, durable/exclusive flags, and other immutable arguments, design a dedicated migration; never delete a queue containing messages just to let the app start.
 
-Khi có nhiều replica tự declare cùng một queue, các replicas phải dùng **tập arguments nhất quán**. Không sử dụng profile dev/prod để tạo cùng queue name nhưng loại queue khác nhau trên cùng vhost.
+When multiple replicas self-declare the same queue, all replicas must use a **consistent set of arguments**. Never use dev/prod profiles to create queues with the same name but different queue types on the same vhost.
 
-### 9.3. RabbitMQ policies cho dead-letter và retry
+### 9.3. RabbitMQ Policies for Dead-Lettering and Retries
 
-Một policy minh họa ở broker thử nghiệm:
+An illustrative policy on a test broker:
 
 ```bash
-# Ví dụ: áp policy cho queue có tên payments.confirmed.q
-# trong vhost /orders-prod; cần quyền quản trị broker.
+# Example: apply a policy to the queue named payments.confirmed.q
+# in vhost /orders-prod; requires broker admin permissions.
 rabbitmqctl set_policy -p /orders-prod payments-dlx \
   '^payments[.]confirmed[.]q$' \
   '{"dead-letter-exchange":"orders.dead.x","dead-letter-routing-key":"payment.failed"}' \
   --apply-to queues
 ```
 
-Policy được quản trị độc lập với image application, dễ đổi hơn hardcoded x-arguments. Nhưng phải kiểm tra **thứ tự ưu tiên giữa x-arguments và policies**, quy tắc matching, các broker policies khác và phiên bản đang dùng. Bảo đảm source queue, DLX, DLQ và binding đã tồn tại trước khi thử reject không requeue.
+Policies are administered independently from the application image and are easier to change than hardcoded x-arguments. However, you must check **precedence between x-arguments and policies**, matching rules, other broker policies, and the exact RabbitMQ version in use. Ensure the source queue, DLX, DLQ, and binding already exist before testing reject-without-requeue.
 
-**Không coi dead-letter là lưu bền vững vô điều kiện.** Broker dead-letter có trường hợp thất bại nếu target không sẵn sàng; với quorum queues có cơ chế at-least-once dead-lettering có điều kiện. Phải thử `source -> DLX -> DLQ` bằng một message không chứa dữ liệu thực trước khi phát hành.
+**Do not treat dead-lettering as unconditional durable storage.** Broker dead-lettering can fail if the target is unavailable; quorum queues offer conditional at-least-once dead-lettering mechanisms. Test `source -> DLX -> DLQ` with a non-production test message before releasing.
 
-### 9.4. Permission tối thiểu
+### 9.4. Least-Privilege Permissions
 
-Ứng dụng consumer cần `read` phù hợp, producer cần `write` tới exchange, và nếu để `RabbitAdmin` tự declare thì còn cần `configure` theo tài nguyên. Với topology quản lý bởi IaC, có thể tách **deployment identity** dùng để khai báo khỏi **runtime identity** chỉ đọc/ghi message.
+Consumer applications need appropriate `read` permissions, producers need `write` to exchanges, and if `RabbitAdmin` declares topology at runtime, `configure` permissions on those resources are also required. When topology is managed via IaC, separate the **deployment identity** used for declarations from the **runtime identity** that only reads/writes messages.
 
-Không dùng `guest/guest`, tài khoản broker admin hay một user chung cho dev/staging/prod. Trong cluster nhiều tenant, đặt vhost/permission và quota tương ứng; các queue/exchange names là contract nên version hóa.
+Never use `guest/guest`, broker admin accounts, or a shared user across dev/staging/prod. In multi-tenant clusters, configure vhosts, permissions, and quotas appropriately; queue and exchange names are contracts and should be versioned.
 
-## 10. Readiness, liveness và phụ thuộc RabbitMQ
+## 10. Readiness, Liveness, and RabbitMQ Dependencies
 
-Spring Boot Actuator có health endpoints và hỗ trợ Kubernetes probes:
+Spring Boot Actuator exposes health endpoints and supports Kubernetes probes:
 
-| Endpoint / khái niệm | Trả lời câu hỏi | Có nên phụ thuộc RabbitMQ? |
+| Endpoint / Concept | Question Answered | Should It Depend on RabbitMQ? |
 |---|---|---|
-| `/actuator/health/liveness` | JVM/process còn hoạt động đúng mức có thể phục hồi không? | **Không**; broker outage không nên restart mọi pod |
-| `/actuator/health/readiness` | Instance có sẵn sàng nhận request mới không? | **Tùy contract**: cân nhắc kỹ ngoại vi dùng chung |
-| `/actuator/health` tổng hợp | Các health indicators (có thể gồm Rabbit) hiện ra sao? | Có thể phụ thuộc broker theo cấu hình |
-| RabbitMQ consumer count / queue state | Consumer thực sự đã đăng ký và xử lý được không? | Quan sát ở broker/container, không suy ra chỉ từ HTTP liveness |
-| Business smoke test | Event có đi qua producer/broker/consumer/DB không? | Có; dùng test riêng tránh gây side effect thật |
+| `/actuator/health/liveness` | Is the JVM/process healthy enough to recover? | **No**; a broker outage should not restart every pod |
+| `/actuator/health/readiness` | Is the instance ready to accept new requests? | **Depends on contract**: evaluate shared dependencies carefully |
+| Aggregated `/actuator/health` | How are health indicators (potentially including Rabbit) surfaced? | May depend on broker based on configuration |
+| RabbitMQ consumer count / queue state | Are consumers actually registered and processing? | Observe on broker/container, do not infer solely from HTTP liveness |
+| Business smoke test | Do events flow through producer/broker/consumer/DB? | Yes; use dedicated tests to avoid real side effects |
 
-**Spring Boot không tự động thêm mọi external health indicator vào liveness/readiness groups.** Đừng gộp RabbitMQ vào liveness: khi broker outage, kubelet sẽ liên tục restart các app pod, làm tình hình tệ hơn.
+**Spring Boot does not automatically include every external health indicator in the liveness/readiness groups.** Do not put RabbitMQ in liveness: during a broker outage, kubelet will continuously restart app pods, making matters worse.
 
-Readiness có thể gắn RabbitMQ nếu HTTP API của ứng dụng **không thể phục vụ request** khi broker down. Tuy nhiên nếu RabbitMQ là dependency chung và hệ thống có outbox/circuit breaker, đưa broker vào readiness cũng có thể làm toàn bộ service mất endpoint không cần thiết. Quyết định theo SLA, không phải “càng nhiều health checks càng tốt”.
+Readiness may include RabbitMQ if the application's HTTP API **cannot serve requests** when the broker is down. However, if RabbitMQ is a shared dependency and the system uses an outbox or circuit breaker, tying readiness to the broker can needlessly take down all service endpoints. Decide based on SLA, not "more health checks is always better."
 
-### 10.1. Worker-only không có HTTP server
+### 10.1. Worker-Only Apps Without an HTTP Server
 
-Một process chỉ chạy `@RabbitListener` (không có Spring MVC/WebFlux server) không thể trả lời `httpGet: /actuator/health/liveness`. Có thể dùng Spring Boot + web starter chỉ cho probe nếu đánh đổi chi phí là chấp nhận được, hoặc dùng `exec` probe/custom app health mechanism được thiết kế phù hợp; nhưng **không** dùng lệnh mở connection broker mỗi 5 giây làm liveness của JVM.
+A process running only `@RabbitListener` (without a Spring MVC/WebFlux server) cannot serve `httpGet: /actuator/health/liveness`. You can include Spring Boot + web starter just for probes if the overhead is acceptable, or use an `exec` probe/custom app health mechanism designed appropriately; however, **do not** open a broker connection every 5 seconds just as a JVM liveness check.
 
-### 10.2. Readiness không đồng nghĩa queue đã rỗng
+### 10.2. Readiness Does Not Mean the Queue Is Empty
 
-Một consumer sẵn sàng vẫn có thể có backlog lớn. Readiness chỉ nói service có thể tiếp nhận công việc theo contract; backlog, lag, DLQ, failure rate và consumer registration phải là metrics/cảnh báo **riêng**.
+A ready consumer can still have a large backlog. Readiness only indicates the service can take work per its contract; backlog, lag, DLQ, failure rates, and consumer registrations must be **separate** metrics and alerts.
 
-## 11. Graceful shutdown khi rolling deployment
+## 11. Graceful Shutdown During Rolling Deployments
 
-Đối với Spring AMQP listener, vấn đề khó không phải đóng HTTP port mà là hoàn tất **in-flight deliveries** và ACK đúng thời điểm.
+For Spring AMQP listeners, the hard part is not closing the HTTP port—it is completing **in-flight deliveries** and ACKing at the right moment.
 
 ```mermaid
 sequenceDiagram
@@ -760,21 +760,21 @@ sequenceDiagram
     participant D as Database
     participant R as RabbitMQ
     K->>A: TERM / graceful stop
-    A->>L: Ngừng nhận message mới, drain hoặc cancel consumer
-    L->>D: Hoàn tất transaction đang chạy
+    A->>L: Stop accepting new messages, drain or cancel consumers
+    L->>D: Complete running transaction
     D-->>L: COMMIT
-    L->>R: ACK delivery đã hoàn tất
+    L->>R: ACK completed delivery
     A-->>K: Process exit
-    Note over R: Unacked còn lại nếu channel đóng có thể redeliver
+    Note over R: Remaining unacked messages if channel closes may be redelivered
 ```
 
-### 11.1. Ba timeout có vai trò khác nhau
+### 11.1. Three Timeouts with Distinct Roles
 
-- **Kubernetes `terminationGracePeriodSeconds`:** giới hạn tổng thời gian pod có để thoát trước khi bị SIGKILL.
-- **Spring Boot HTTP graceful shutdown / Spring lifecycle:** điều khiển các phase stop và xử lý HTTP requests đang chạy.
-- **Spring AMQP `shutdownTimeout` của listener container:** thời gian container chờ consumer xử lý message đang chạy trước khi buộc đóng channel, tùy container và cấu hình.
+- **Kubernetes `terminationGracePeriodSeconds`:** caps total time a pod has to exit before receiving SIGKILL.
+- **Spring Boot HTTP graceful shutdown / Spring lifecycle:** controls shutdown phases and drains in-flight HTTP requests.
+- **Spring AMQP listener container `shutdownTimeout`:** how long the container waits for consumers to finish in-flight messages before forcing channel closure, depending on container type and settings.
 
-Ví dụ ứng dụng HTTP + consumer:
+Example HTTP + consumer application:
 
 ```yaml
 server:
@@ -785,7 +785,7 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Đoạn này **không tự đồng bộ** mọi timeout của `SimpleMessageListenerContainer`. Muốn tùy chỉnh listener shutdown, dùng container factory theo API phiên bản:
+This snippet **does not automatically synchronize** all timeouts on `SimpleMessageListenerContainer`. To customize listener shutdown, configure the container factory per your API version:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -810,19 +810,19 @@ class ListenerShutdownConfiguration {
 }
 ```
 
-Với `@RabbitListener` cần chỉ rõ `containerFactory="paymentListenerFactory"`, tránh tưởng một factory bean custom tự được mọi listener sử dụng. `shutdownTimeout` đặt ở đây phải được cân đối với processing p99, downstream latency và `terminationGracePeriodSeconds=60` trong Deployment.
+On `@RabbitListener`, specify `containerFactory="paymentListenerFactory"` explicitly instead of assuming a custom factory bean is automatically used by all listeners. The `shutdownTimeout` configured here must be balanced against p99 processing time, downstream latency, and `terminationGracePeriodSeconds=60` in the Deployment.
 
-### 11.2. Sự thật về at-least-once khi shutdown
+### 11.2. The Reality of At-Least-Once During Shutdown
 
-Nếu process bị kill trước khi ACK tới broker, message chưa ack có thể được RabbitMQ **requeue/redeliver**. Consumer phải idempotent theo `eventId` và DB transaction. Ngược lại, khi database commit xong nhưng connection mất trước ACK, event vẫn có thể bị xử lý lại: không có exactly-once tự động giữa DB và broker.
+If a process is killed before its ACK reaches the broker, unacked messages can be **requeued/redelivered** by RabbitMQ. Consumers must be idempotent by `eventId` and DB transaction. Conversely, if the database commits and the connection drops before ACK, the event can still be reprocessed: there is no automatic exactly-once between DB and broker.
 
-Nếu handler có công việc mất vài phút, một termination grace period 60 giây có thể không đủ. Các lựa chọn gồm giảm kích thước job, tách xử lý dài thành bước có checkpoint, điều chỉnh graceful window, hoặc cho phép redelivery an toàn với idempotency/lease. Không tăng timeout vô hạn rồi mong orchestrator chờ mãi.
+If a handler runs tasks taking several minutes, a 60-second termination grace period may not suffice. Options include shrinking job size, splitting long processing into checkpointed steps, adjusting the graceful window, or allowing safe redelivery with idempotency/leases. Never increase timeouts indefinitely hoping the orchestrator will wait forever.
 
-### 11.3. Tải tăng trong rolling update
+### 11.3. Load Spikes During Rolling Updates
 
-Deployment `replicas=3` và `maxSurge=1` có thể tạm chạy **4 pod**, chưa kể pod cũ trong termination. Nếu mỗi pod mở consumer channels, publisher channels và connection riêng, quota RabbitMQ có thể bị vượt trong rollout dù tải bình thường còn dưới ngưỡng.
+A Deployment with `replicas=3` and `maxSurge=1` can temporarily run **4 pods**, not counting old pods still terminating. If each pod opens consumer channels, publisher channels, and separate connections, RabbitMQ quotas can be exceeded during rollouts even when steady-state load is below limits.
 
-Hãy lập resource budget:
+Build a resource budget:
 
 ```text
 Peak connections ≈ peak pods × connections per pod
@@ -830,13 +830,13 @@ Peak consumer capacity ≈ peak pods × consumers per pod
 Peak unacked deliveries ≈ peak consumers × prefetch
 ```
 
-Đây là **ước tính**, không phải giới hạn cứng; connection factory có thể dùng publisher connection riêng hoặc nhiều connection khi cache mode khác. Xác minh bằng RabbitMQ Management/Prometheus trước và trong deploy.
+These are **estimates**, not hard caps; the connection factory may open a separate publisher connection or multiple connections depending on cache mode. Verify via RabbitMQ Management/Prometheus before and during deployment.
 
-## 12. Định tuyến, confirms, retry, DLQ và outbox khi vận hành
+## 12. Routing, Confirms, Retries, DLQ, and Outbox in Operations
 
-### 12.1. Producer: không coi “send return normally” là xong
+### 12.1. Producer: "send Returns Normally" Does Not Mean Done
 
-Với cấu hình:
+With this configuration:
 
 ```yaml
 spring:
@@ -847,11 +847,11 @@ spring:
       mandatory: true
 ```
 
-Producer có thể dùng `CorrelationData.getFuture()` để nhận publisher confirm và `CorrelationData.getReturned()` để kiểm tra unroutable. **Confirm ACK** không chứng minh consumer đã xử lý, và **ACK vẫn có thể đi cùng `basic.return`** nếu message mandatory không route được.
+Producers can use `CorrelationData.getFuture()` to receive publisher confirms and `CorrelationData.getReturned()` to detect unroutable messages. A **confirm ACK** does not prove a consumer processed the message, and **an ACK can still arrive alongside a `basic.return`** if a mandatory message cannot be routed.
 
-Nếu network mất giữa publish và confirm, outcome có thể **UNKNOWN**, không chắc message đã được broker nhận hay chưa. Cần eventId ổn định, retry có giới hạn, idempotent consumer và transactional outbox nếu sự kiện xuất phát từ DB transaction.
+If the network drops between publish and confirm, the outcome may be **UNKNOWN**, meaning it is uncertain whether the broker received the message. You need a stable `eventId`, bounded retries, an idempotent consumer, and a transactional outbox if the event originates from a DB transaction.
 
-### 12.2. Consumer: retry và DLQ phải được triển khai thực tế
+### 12.2. Consumer: Retries and DLQ Must Be Implemented for Real
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -876,31 +876,31 @@ public class PaymentConfirmedListener {
 }
 ```
 
-`PaymentConfirmed` là record/DTO theo schema của dự án; `PaymentProjectionService` phải có DB transaction/idempotency và message converter phù hợp. Đây là **minh họa contract**, chưa phải class biên dịch độc lập (cần định nghĩa DTO/service). Broker và ứng dụng phải dùng cùng schema/version để tránh poison message sau deployment.
+`PaymentConfirmed` is a project-specific record/DTO; `PaymentProjectionService` must handle DB transactions/idempotency alongside a proper message converter. This is a **contract illustration**, not a standalone compilable class (DTO/service definitions are required). The broker and application must share compatible schemas/versions to prevent poison messages after deployment.
 
-Thực hành vận hành:
+Operational practices:
 
-1. Retry hữu hạn với backoff cho lỗi **có thể phục hồi** như downstream timeout.
-2. Lỗi payload/schema không hợp lệ cần quarantine/reject đúng policy, không requeue vô hạn.
-3. Khi hết retry, reject không requeue để đi DLQ nếu topology hỗ trợ; kiểm chứng arrival vào DLQ.
-4. Theo dõi `x-death.reason`, DLQ depth/age, retry count và redelivery riêng; đừng cộng chúng thành một “retryCount” duy nhất.
-5. Khi replay từ DLQ, giữ `eventId`, giới hạn tốc độ và đối soát với business state; không tự động replay tất cả cùng lúc sau outage.
+1. Use bounded retries with backoff for **recoverable** errors such as downstream timeouts.
+2. Quarantine/reject invalid payload/schema errors per policy; do not requeue infinitely.
+3. Once retries are exhausted, reject without requeue so messages route to the DLQ if topology supports it; verify arrival in the DLQ.
+4. Track `x-death.reason`, DLQ depth/age, retry counts, and redeliveries separately; do not collapse them into a single "retryCount."
+5. When replaying from the DLQ, preserve `eventId`, rate-limit replay, and reconcile against business state; never auto-replay everything simultaneously after an outage.
 
-### 12.3. Bảo vệ dữ liệu trong rolling migration
+### 12.3. Protecting Data During Rolling Migrations
 
-Khi đổi tên queue, exchange hoặc routing key:
+When renaming a queue, exchange, or routing key:
 
-- Tạo destination mới và binding trước khi chuyển producer.
-- Chạy consumer tương thích với cả schema cũ/mới trong giai đoạn overlap.
-- Theo dõi message còn `ready/unacked` trong queue cũ trước khi dỡ consumer.
-- Tránh để producer publish sang queue mới trong khi consumer vẫn chỉ nghe queue cũ.
-- Chỉ xóa queue/binding cũ khi đã có kế hoạch drain/audit/rollback.
+- Create the new destination and binding before switching the producer.
+- Run consumers compatible with both old and new schemas during the overlap window.
+- Monitor remaining `ready/unacked` messages in the old queue before decommissioning old consumers.
+- Avoid letting producers publish to a new queue while consumers are still listening only to the old queue.
+- Delete the old queue/binding only after having a drain/audit/rollback plan.
 
-**Không thay hàng loạt tên exchange hoặc routing key bằng cách chỉnh một profile trong khi môi trường khác vẫn phụ thuộc route cũ**. Đường đi của message là contract giữa hai dịch vụ và cần migration có version.
+**Never batch-change exchange names or routing keys by editing a profile while another environment still depends on the old route.** Message paths are inter-service contracts and require versioned migrations.
 
-## 13. Kế hoạch triển khai, kiểm thử và rollback
+## 13. Deployment, Testing, and Rollback Planning
 
-### 13.1. Pipeline phát hành tham khảo
+### 13.1. Reference Release Pipeline
 
 ```mermaid
 flowchart LR
@@ -915,25 +915,25 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G --> H
 ```
 
-**CI stage** nên có:
+The **CI stage** should cover:
 
-- Unit tests về converter, producer routing key, retry policies, consumer idempotency.
-- Integration tests với RabbitMQ và database test thật (Testcontainers), publisher confirms/returns, retry/DLQ, redelivery sau mất connection.
-- Schema compatibility tests đối với event đã lưu trong queue từ version cũ.
-- Artifact integrity, dependency/license/vulnerability scanning và secret scanning.
-- Deployment manifests/config validation, dry-run theo công cụ của tổ chức.
+- Unit tests for converters, producer routing keys, retry policies, and consumer idempotency.
+- Integration tests with real RabbitMQ and a real test database (Testcontainers) covering publisher confirms/returns, retry/DLQ, and redelivery after connection loss.
+- Schema compatibility tests against events already queued by older versions.
+- Artifact integrity, dependency/license/vulnerability scanning, and secret scanning.
+- Deployment manifest/config validation and dry-runs per organizational tooling.
 
-**CD stage** nên xác minh:
+The **CD stage** should verify:
 
-- Broker endpoint, TLS SAN/CA, permissions/vhost, queue/exchange/bindings đã sẵn sàng.
-- Số connection/channel/consumer có headroom cho rolling update.
-- Readiness, liveness và application start; không có `403/404/406` lặp lại.
-- Publisher confirms/returns, queue ingress, listener ACK, DLQ depth/age và business DB effects.
+- Broker endpoints, TLS SAN/CA, permissions/vhost, and queues/exchanges/bindings are ready.
+- Connection/channel/consumer headroom suffices for rolling updates.
+- Readiness, liveness, and application startup succeed without repeated `403/404/406` errors.
+- Publisher confirms/returns, queue ingress, listener ACKs, DLQ depth/age, and business DB effects behave normally.
 
-### 13.2. Lệnh vận hành Kubernetes (ví dụ)
+### 13.2. Kubernetes Operations Commands (Example)
 
 ```bash
-# Chỉ chạy với kube-context và namespace đã xác minh đúng môi trường.
+# Run only after verifying the kube-context and namespace match the target environment.
 kubectl --context prod-cluster -n orders-prod \
   rollout status deployment/order-worker
 
@@ -943,173 +943,173 @@ kubectl --context prod-cluster -n orders-prod \
 kubectl --context prod-cluster -n orders-prod \
   describe deployment order-worker
 
-# Chỉ dùng nếu đã chẩn đoán và có phê duyệt rollback:
+# Use only after diagnosing and obtaining rollback approval:
 kubectl --context prod-cluster -n orders-prod \
   rollout undo deployment/order-worker
 ```
 
-Các lệnh chỉ là **ví dụ trong tài liệu**. `rollout undo` về image cũ **không** đảo ngược migration của RabbitMQ policies/queues, Secrets, ConfigMaps hay database. Hãy xem rollback là **kế hoạch nhiều thành phần**: ứng dụng + event schema + topology + downstream compatibility.
+These commands are **documentation examples only**. Running `rollout undo` to an earlier image **does not** revert migrations to RabbitMQ policies/queues, Secrets, ConfigMaps, or databases. Treat rollback as a **multi-component plan**: application + event schema + topology + downstream compatibility.
 
-### 13.3. Thay config nhưng không thay image
+### 13.3. Changing Config Without Changing the Image
 
-Ví dụ thay `RABBITMQ_PREFETCH` trong ConfigMap không có nghĩa process đang chạy đã nhận giá trị mới. Quy trình triển khai an toàn:
+For instance, changing `RABBITMQ_PREFETCH` in a ConfigMap does not mean running processes pick up the new value. Safe rollout procedure:
 
-1. Chỉnh ConfigMap/IaC đã được review.
-2. Xác định có cần rolling restart để nạp env mới không.
-3. Triển khai lần lượt với headroom broker/consumer phù hợp.
-4. Quan sát effective prefetch/concurrency, queue throughput/unacked, DB pool và CPU.
-5. Hoàn nguyên qua manifest/versioned config nếu metrics xấu.
+1. Edit the reviewed ConfigMap/IaC.
+2. Determine whether a rolling restart is required to reload new env vars.
+3. Roll out incrementally with sufficient broker/consumer headroom.
+4. Observe effective prefetch/concurrency, queue throughput/unacked counts, DB pool, and CPU.
+5. Revert via manifest/versioned config if metrics degrade.
 
-Đừng ngầm dựa vào việc mount volume được cập nhật tự động để đổi credentials trong `CachingConnectionFactory` mà không có logic reload đã kiểm thử.
+Do not implicitly rely on automatic volume-mount updates to rotate credentials inside `CachingConnectionFactory` without tested reload logic.
 
-## 14. Quan sát và cảnh báo sau deploy
+## 14. Post-Deployment Observability and Alerting
 
-| Lớp | Tín hiệu | Tác dụng |
+| Layer | Signals | Purpose |
 |---|---|---|
-| Deployment | Pod restarts, readiness failures, OOMKilled, rollout progress | Phát hiện image/config lỗi và resource limits |
-| Spring application | Startup errors, consumer failures, retry exhausted, JVM heap, thread/DB pool | Phát hiện application không xử lý được message |
-| RabbitMQ connection | Open/close rates, auth failures, channel errors, connection blocked | Phân biệt TLS/permission/topology với network/resource |
-| Publisher | Confirm ACK/NACK, return, timeout/UNKNOWN, confirm latency | Không đánh giá publish dựa trên số lần gọi `send()` |
-| Consumer | Consumer count, ACK/NACK/redeliver, handler latency, duplicates suppressed | Đo khả năng xử lý thật và tác động reconnect |
-| Queue | `ready`, `unacked`, oldest age/backlog, DLQ ingress/depth | Nhận biết thiếu consumer hoặc poison message |
-| Broker node | Disk free, memory alarm, file descriptors, network/CPU | Phát hiện node blocked/throttle/capacity issue |
-| Business | Outbox pending age, eventId processed, DB commit outcome | Đối soát “đã xảy ra nghiệp vụ” thay vì chỉ “broker còn sống” |
+| Deployment | Pod restarts, readiness failures, OOMKilled, rollout progress | Detect faulty images/config and resource limit issues |
+| Spring application | Startup errors, consumer failures, retry exhaustion, JVM heap, thread/DB pools | Detect application inability to process messages |
+| RabbitMQ connection | Open/close rates, auth failures, channel errors, connection blocked | Distinguish TLS/permission/topology issues from network/resource issues |
+| Publisher | Confirm ACK/NACK, returns, timeouts/UNKNOWN, confirm latency | Avoid judging publish health solely by `send()` call counts |
+| Consumer | Consumer count, ACK/NACK/redeliver, handler latency, suppressed duplicates | Measure real throughput and reconnect impact |
+| Queue | `ready`, `unacked`, oldest age/backlog, DLQ ingress/depth | Spot missing consumers or poison messages |
+| Broker node | Disk free, memory alarms, file descriptors, network/CPU | Detect blocked/throttled nodes and capacity exhaustion |
+| Business | Outbox pending age, processed `eventId`s, DB commit outcomes | Reconcile "business action occurred" rather than merely "broker is alive" |
 
-**Tránh metric labels cardinality cao:** `eventId`, `messageId`, user ID hoặc exception message thô phải nằm trong logs/traces/audit, không dùng làm Prometheus labels. Đặt alert theo nhóm queue/env/app/exception family ổn định.
+**Avoid high-cardinality metric labels:** `eventId`, `messageId`, user IDs, or raw exception messages belong in logs/traces/audits, never as Prometheus labels. Alert by stable queue/env/app/exception-family dimensions.
 
-### 14.1. Các smoke checks có giá trị
+### 14.1. Valuable Smoke Checks
 
-1. Publish một event test có `eventId` riêng và routing key đúng; nhận publisher confirm **và** không bị returned.
-2. Xác nhận consumer xử lý và database có **một** business effect.
-3. Publish một payload cố tình invalid trong vhost test: quan sát retry/reject → DLQ, tránh thử trên queue production có dữ liệu thật.
-4. Gửi duplicate `eventId` để xác nhận idempotency.
-5. Dừng một consumer replica có kiểm soát rồi khởi động lại, quan sát unacked redelivery và processing.
-6. Kiểm tra readiness/liveness đúng định nghĩa khi broker không sẵn sàng trong staging.
+1. Publish a test event with a unique `eventId` and valid routing key; receive a publisher confirm **and** no return.
+2. Confirm the consumer processes it and the database reflects **one** business effect.
+3. Publish an intentionally invalid payload in a test vhost: observe retry/reject → DLQ, avoiding tests on production queues holding live data.
+4. Send a duplicate `eventId` to confirm idempotency.
+5. Gracefully stop one consumer replica and restart it, observing unacked redelivery and processing.
+6. Verify readiness/liveness behave as defined when the broker is unavailable in staging.
 
-Trong production có thể giới hạn smoke test vào event được thiết kế **không có side effect người dùng**, hoặc dùng canary queue/vhost; không gửi message giả vào luồng thanh toán thực.
+In production, restrict smoke tests to events designed to have **no user-facing side effects**, or use a canary queue/vhost; never inject synthetic messages into live payment flows.
 
-## 15. Runbook: lỗi thường xảy ra khi chuyển môi trường
+## 15. Runbook: Common Errors When Promoting Across Environments
 
-| Triệu chứng | Khả năng cao | Hướng điều tra đầu tiên | Điều không nên làm |
+| Symptom | Likely Cause | First Investigation Step | What Not to Do |
 |---|---|---|---|
-| Local chạy, Pod không kết nối | `localhost` trong Pod không phải broker; DNS/network policy sai | Effective `addresses`, DNS, vhost, port 5671/5672 | Mở port bừa ra Internet |
-| TLS `PKIX path building failed` | Không trust CA hoặc thiếu intermediate | CA/truststore mount, certificate chain, permissions | Tắt validate certificate |
-| TLS hostname mismatch | SAN không khớp hostname trong `addresses` | DNS/SAN của từng endpoint và load balancer | Tắt verify hostname |
-| AMQP `ACCESS_REFUSED` | User/vhost permission sai | RabbitMQ auth logs, read/write/configure permissions | Dùng admin/guest credential |
-| `404 NOT_FOUND` exchange/queue | Topology chưa tạo hoặc vhost sai | IaC/RabbitAdmin/definitions, deploy order | Retry vô hạn cùng route |
-| `406 PRECONDITION_FAILED` | Queue declaration không tương đương | Queue arguments, policy, app version | Xóa queue có dữ liệu để “chạy được” |
-| Pod `Running` nhưng không có consumer | Listener container không start hoặc thiếu queue/permission | Listener registry, broker consumer count, error logs | Chỉ nhìn HTTP liveness |
-| Confirm ACK nhưng downstream không thấy | Return/unroutable, consumer lỗi, DLQ hoặc DB | Mandatory returns, queue metrics, business audit | Khẳng định broker đã xử lý xong |
-| Queue backlog tăng sau deploy | Concurrency, prefetch, DB dependency, schema mismatch | Ready/unacked, consumer count, handler latency | Chỉ tăng số replica không đo DB/broker |
-| Connection blocked | RabbitMQ memory/disk alarm | Node resources, publisher flow control | Mở thêm connection vô hạn |
-| Pods restart liên tục khi Rabbit down | Liveness phụ thuộc broker | Health group design | Tăng restart aggressiveness |
-| Message xử lý trùng khi rolling restart | Mất ACK sau commit / producer retry | eventId/inbox DB, logs redelivery | Hứa exactly-once nhờ auto-ACK |
-| Secret đã rotate nhưng app vẫn lỗi | Process giữ config/TLS context cũ | Rollout/reload, file perms, new handshake | Cho rằng volume update là đủ |
+| Works locally, Pod fails to connect | `localhost` in Pod is not the broker; wrong DNS/network policy | Effective `addresses`, DNS, vhost, port 5671/5672 | Open ports indiscriminately to the Internet |
+| TLS `PKIX path building failed` | Untrusted CA or missing intermediate cert | CA/truststore mount, certificate chain, permissions | Disable certificate validation |
+| TLS hostname mismatch | SAN does not match hostname in `addresses` | DNS/SAN for each endpoint and load balancer | Disable hostname verification |
+| AMQP `ACCESS_REFUSED` | Wrong user/vhost permissions | RabbitMQ auth logs, read/write/configure permissions | Use admin/guest credentials |
+| `404 NOT_FOUND` exchange/queue | Topology not created or wrong vhost | IaC/RabbitAdmin/definitions, deploy order | Retry infinitely against the same route |
+| `406 PRECONDITION_FAILED` | Inequivalent queue declaration | Queue arguments, policies, app version | Delete a populated queue just to "make it start" |
+| Pod `Running` but no consumers | Listener container did not start or missing queue/permissions | Listener registry, broker consumer count, error logs | Look only at HTTP liveness |
+| Confirm ACK but missing downstream | Return/unroutable, consumer error, DLQ, or DB failure | Mandatory returns, queue metrics, business audit | Claim the broker finished processing |
+| Queue backlog grows after deploy | Concurrency, prefetch, DB dependency, schema mismatch | Ready/unacked, consumer count, handler latency | Blindly add replicas without measuring DB/broker |
+| Connection blocked | RabbitMQ memory/disk alarm | Node resources, publisher flow control | Open unlimited extra connections |
+| Pods crash-loop when Rabbit is down | Liveness depends on broker | Health group design | Increase restart aggressiveness |
+| Duplicate processing during rolling restart | Lost ACK after commit / producer retry | `eventId`/inbox DB, redelivery logs | Promise exactly-once via auto-ACK |
+| Secret rotated but app still fails | Process holds stale config/TLS context | Rollout/reload, file perms, new handshake | Assume volume updates alone are enough |
 
-### 15.1. Quy trình phân loại lỗi trong vài phút đầu
+### 15.1. Triage Workflow in the First Few Minutes
 
 ```mermaid
 flowchart TD
-    A["Rollout ứng dụng / đổi Rabbit config"]
-    A --> B{"Pod/Java process có start được?"}
-    B -->|Không| C["Kiểm tra image, secret mount, env, memory, startup logs"]
-    B -->|Có| D{"TCP + TLS + AMQP login thành công?"}
-    D -->|Không| E["Kiểm tra DNS/port, TLS CA/SAN, vhost/user, permissions"]
-    D -->|Có| F{"Topology và route đúng?"}
-    F -->|Không| G["Exchange/queue/binding, 404/406, RabbitAdmin/IaC"]
-    F -->|Có| H{"Publisher confirm + consumer hoạt động?"}
-    H -->|Không| I["Returns/NACK/UNKNOWN, consumer count, retry/DLQ"]
-    H -->|Có| J["Đối soát DB effect, idempotency, latency, backlog"]
+    A["App rollout / Rabbit config change"]
+    A --> B{"Did Pod/Java process start?"}
+    B -->|No| C["Check image, secret mounts, env, memory, startup logs"]
+    B -->|Yes| D{"Did TCP + TLS + AMQP login succeed?"}
+    D -->|No| E["Check DNS/port, TLS CA/SAN, vhost/user, permissions"]
+    D -->|Yes| F{"Are topology and routes valid?"}
+    F -->|No| G["Exchanges/queues/bindings, 404/406, RabbitAdmin/IaC"]
+    F -->|Yes| H{"Are publisher confirms + consumers working?"}
+    H -->|No| I["Returns/NACK/UNKNOWN, consumer count, retry/DLQ"]
+    H -->|Yes| J["Reconcile DB effects, idempotency, latency, backlog"]
 ```
 
-Khi xảy ra outage, báo cáo nên có **timeline**: image digest, config version, RabbitMQ node/vhost, lần thay Secret/topology, connection close reason, publisher results và eventIds đã được đối soát. Không đưa raw password, private key hay payload nhạy cảm vào incident report.
+When an outage occurs, the incident report should capture a **timeline**: image digest, config version, RabbitMQ node/vhost, Secret/topology change timestamps, connection close reasons, publisher outcomes, and reconciled `eventId`s. Never include raw passwords, private keys, or sensitive payloads in incident reports.
 
-## 16. Bài thực hành tổng hợp
+## 16. Capstone Exercise
 
-### 16.1. Đề bài
+### 16.1. Prompt
 
-Bạn có ứng dụng `order-worker` chạy local bằng Compose. Staging đặt RabbitMQ qua TLS. Production dùng Kubernetes 3 replicas, maxSurge=1. Service đang publish và consume những event có `eventId` ổn định; queue chính durable với DLQ. Một release mới bổ sung một field vào event và đổi prefetch.
+You have an `order-worker` application running locally with Compose. Staging runs RabbitMQ over TLS. Production runs Kubernetes with 3 replicas, `maxSurge=1`. The service publishes and consumes events with a stable `eventId`; the main queue is durable with a DLQ. A new release adds a field to the event and changes prefetch.
 
-Thiết kế quy trình triển khai thỏa các yêu cầu:
+Design a deployment process that satisfies these requirements:
 
-1. **Một image đã test** đưa tới staging rồi production, không build lại.
-2. Production secrets không nằm trong image, Git, ConfigMap hoặc CLI history.
-3. Staging và production dùng user/vhost riêng; mỗi environment có trust material phù hợp.
-4. Khai báo topology tương thích; nếu muốn đổi queue type/immutable argument phải có migration.
-5. Khi rolling update, application không ACK message trước business DB commit.
-6. Khi RabbitMQ outage, liveness không tự kích hoạt restart storm.
-7. Có bằng chứng publisher confirms/returns, consumer ACK, DB side effects và DLQ.
-8. Rollback không làm mất khả năng xử lý message được phát bởi version mới.
+1. **One tested image** is promoted to staging and then production without rebuilding.
+2. Production secrets are absent from the image, Git, ConfigMaps, and CLI history.
+3. Staging and production use separate users/vhosts; each environment has appropriate trust material.
+4. Topology declarations remain compatible; any change to queue type or immutable arguments requires a migration.
+5. During rolling updates, the application never ACKs messages before the business DB commit.
+6. During a RabbitMQ outage, liveness does not trigger a restart storm.
+7. There is evidence of publisher confirms/returns, consumer ACKs, DB side effects, and DLQ behavior.
+8. Rolling back does not break processing of messages emitted by the newer version.
 
-### 16.2. Gợi ý đáp án
+### 16.2. Suggested Solution
 
-- Chạy CI tests và tạo image digest; deploy cùng digest tới staging/prod.
-- Inject `RABBITMQ_ADDRESSES`, vhost và concurrency bằng ConfigMap/profile; credentials, TLS trust/password từ Secret manager/mount.
-- Staging thử TLS SAN/CA, namespace/vhost permission, topology và contract event compatibility.
-- Dùng canary/rolling update có headroom cho 4 pods, quan sát consumer count/backlog/DB latency.
-- Đối với schema mới, đặt consumer đọc được cả version cũ/mới trong giai đoạn overlap; tránh phá tương thích.
-- Dùng idempotent consumer với khóa `eventId` và outbox khi publish phải gắn với DB commit.
-- Nếu rollback, quay lại image digest cũ **chỉ sau khi** bảo đảm old code đọc được events mới hoặc có chiến lược drain/transform.
+- Run CI tests and build an image digest; deploy that same digest to staging and prod.
+- Inject `RABBITMQ_ADDRESSES`, vhost, and concurrency via ConfigMap/profile; inject credentials and TLS trust/password from a Secret manager/mount.
+- Test TLS SAN/CA, namespace/vhost permissions, topology, and event contract compatibility in staging.
+- Use canary/rolling updates with headroom for 4 pods, monitoring consumer count, backlog, and DB latency.
+- For the new schema, ensure consumers can read both old and new versions during the overlap window; avoid breaking compatibility.
+- Use an idempotent consumer keyed by `eventId` and an outbox when publishing must align with a DB commit.
+- To roll back, revert to the old image digest **only after** ensuring old code can handle new events or having a drain/transform plan.
 
-### 16.3. Câu hỏi tự kiểm tra
+### 16.3. Self-Check Questions
 
-1. Vì sao không nên build artifact riêng cho mỗi môi trường với password nhúng trong JAR?
-2. `SPRING_RABBITMQ_HOST=localhost` có trỏ tới RabbitMQ sidecar/service từ một Pod không?
-3. Env var trong Kubernetes Pod có tự thay đổi khi ConfigMap được cập nhật không?
-4. `spring.config.import=configtree:/run/secrets/...` giải quyết bài toán gì?
-5. Khi dùng `spring.rabbitmq.addresses`, vì sao sửa `host`/`port` có thể không mang lại thay đổi mong muốn?
-6. Vì sao `RabbitAdmin` tự declare không phải chiến lược an toàn cho mọi migration queue arguments?
-7. Khi queue đang tồn tại, `406 PRECONDITION_FAILED` có tự hết bằng cách reconnect không?
-8. Vì sao không đưa RabbitMQ vào `livenessProbe` dù ứng dụng cần RabbitMQ để làm việc?
-9. Nếu pod bị kill sau DB commit nhưng trước consumer ACK, chuyện gì xảy ra?
-10. Vì sao `kubectl rollout undo` không đủ để rollback một event-schema/topology migration?
-11. Publisher confirm ACK mà `basic.return` đã xảy ra thì producer nên ghi nhận kết quả gì?
-12. Một Deployment với maxSurge=1 nên ngân sách connections theo replicas bình thường hay peak replicas?
+1. Why shouldn't you build separate artifacts per environment with passwords embedded in the JAR?
+2. Does `SPRING_RABBITMQ_HOST=localhost` inside a Kubernetes Pod reach a RabbitMQ service/external broker?
+3. Do environment variables inside a Kubernetes Pod update automatically when a ConfigMap is edited?
+4. What problem does `spring.config.import=configtree:/run/secrets/...` solve?
+5. When `spring.rabbitmq.addresses` is set, why might editing `host`/`port` have no effect?
+6. Why is `RabbitAdmin` auto-declaration not a safe strategy for all queue-argument migrations?
+7. When a queue already exists, will reconnecting resolve `406 PRECONDITION_FAILED`?
+8. Why shouldn't RabbitMQ be included in `livenessProbe` even though the app needs RabbitMQ to do its job?
+9. If a pod is killed after a DB commit but before sending the consumer ACK, what happens?
+10. Why is `kubectl rollout undo` insufficient to roll back an event-schema or topology migration?
+11. If a publisher receives a confirm ACK while `basic.return` occurred, what outcome should the producer record?
+12. Should a Deployment with `maxSurge=1` budget RabbitMQ connections for steady-state replicas or peak replicas?
 
-## 17. Checklist trước/sau phát hành
+## 17. Pre- and Post-Release Checklist
 
-### Trước khi deploy
+### Before Deployment
 
-- [ ] Artifact có version/digest, đã test và scan; image không chứa credentials/private keys.
-- [ ] Đã chọn đúng `SPRING_PROFILES_ACTIVE`, `RABBITMQ_ADDRESSES`, vhost/user và TLS material.
-- [ ] Trust store được quản lý an toàn; certificate SAN khớp hostname thật, `verify-hostname=true`.
-- [ ] Broker permissions và connection/channel quotas có headroom cho rolling deployment.
-- [ ] Topology/policies tương thích; queue/DLX/DLQ không thiếu binding, không có thay đổi immutable argument trái phép.
-- [ ] Có integration tests về routing, confirm/return, idempotency, retry, dead-letter và restart.
-- [ ] Đã xác minh event schema backward/forward compatibility cho giai đoạn rollback.
-- [ ] Có runbook và chủ sở hữu on-call cho deployment, broker, database và message contract.
+- [ ] Artifact has a version/digest, is tested and scanned; image contains no credentials or private keys.
+- [ ] Correct `SPRING_PROFILES_ACTIVE`, `RABBITMQ_ADDRESSES`, vhost/user, and TLS material are configured.
+- [ ] Trust store is securely managed; certificate SAN matches actual hostname, `verify-hostname=true`.
+- [ ] Broker permissions and connection/channel quotas have headroom for rolling deployment.
+- [ ] Topology/policies are compatible; queues/DLX/DLQ have no missing bindings and no unauthorized immutable argument changes.
+- [ ] Integration tests cover routing, confirms/returns, idempotency, retries, dead-lettering, and restarts.
+- [ ] Event schema backward/forward compatibility is verified for the rollback window.
+- [ ] Runbook and on-call owners are identified for deployment, broker, database, and message contracts.
 
-### Sau khi deploy
+### After Deployment
 
-- [ ] Readiness/liveness phản ánh đúng hợp đồng vận hành; không có restart loop.
-- [ ] Connection/channel/consumer count đúng dự kiến trên broker/vhost.
-- [ ] Publisher confirms/returns và error/timeout rates ổn định.
-- [ ] Queue ready/unacked, retry/DLQ depth/age và handler latency không vượt baseline/SLO.
-- [ ] Sự kiện canary được consumer xử lý và database commit đúng một lần.
-- [ ] Không có `403/404/406` lặp lại, TLS handshake/certificate errors hay blocked connections.
-- [ ] Secrets/config version trên Pod mới đúng phiên bản; pod cũ đã thoát theo policy.
-- [ ] Đã ghi nhận image digest, config version, topology version và kết quả smoke test để đối soát/rollback.
+- [ ] Readiness/liveness reflect the operational contract; no restart loops.
+- [ ] Connection/channel/consumer counts match expectations on the broker/vhost.
+- [ ] Publisher confirms/returns and error/timeout rates are stable.
+- [ ] Queue ready/unacked counts, retry/DLQ depth/age, and handler latency stay within baseline/SLO.
+- [ ] Canary event is processed by a consumer and committed to the database exactly once.
+- [ ] No repeated `403/404/406` errors, TLS handshake/certificate errors, or blocked connections.
+- [ ] Secrets/config versions on new Pods match target versions; old pods terminated per policy.
+- [ ] Image digest, config version, topology version, and smoke test results are recorded for audit/rollback.
 
-## 18. Ghi nhớ và tài liệu tham khảo
+## 18. Key Takeaways and Official References
 
-Một ứng dụng Spring AMQP sẵn sàng production không chỉ là “đưa JAR lên server”. Cần **artifact bất biến, cấu hình theo môi trường, secret/TLS an toàn, topology được version hóa, quyền truy cập tối thiểu, graceful shutdown và observability end-to-end**. Docker/Buildpacks giải quyết đóng gói; Spring Boot profiles/env/configtree giải quyết cấu hình; RabbitMQ definitions/policies và Spring `RabbitAdmin` có vai trò riêng; Kubernetes quản lý rollout nhưng không đảm bảo business message xử lý exactly-once.
+A production-ready Spring AMQP application requires far more than "putting a JAR on a server." You need **immutable artifacts, environment-specific configuration, secure secrets/TLS, versioned topology, least-privilege permissions, graceful shutdown, and end-to-end observability**. Docker/Buildpacks solve packaging; Spring Boot profiles/env/configtree solve configuration; RabbitMQ definitions/policies and Spring `RabbitAdmin` each have distinct roles; Kubernetes orchestrates rollouts but does not guarantee exactly-once business message processing.
 
-**Quy tắc thực hành:** Build **một lần**, deploy **cùng artifact**, chỉ khác **runtime config**, luôn biết **ai sở hữu topology**, thử **trường hợp thất bại** và kiểm tra **business result** sau rollout. Khi connection bị mất, publisher outcome có thể UNKNOWN và unacked deliveries có thể redeliver; idempotency, outbox, confirms, DLQ và đối soát vẫn là nền tảng độ tin cậy.
+**Practical rules:** Build **once**, deploy the **same artifact**, vary only **runtime config**, always know **who owns topology**, test **failure modes**, and verify **business outcomes** after rollout. When a connection drops, publisher outcomes can be UNKNOWN and unacked deliveries may redeliver; idempotency, outbox, confirms, DLQs, and reconciliation remain the foundation of reliability.
 
-**Nguồn chính thức để tra cứu theo version:**
+**Official versioned references:**
 
-- Spring Boot 3.5 — Externalized Configuration, profiles và configtree: https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html
+- Spring Boot 3.5 — Externalized Configuration, profiles, and configtree: https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html
 - Spring Boot 3.5 — Packaging OCI Images with Maven Buildpacks: https://docs.spring.io/spring-boot/3.5/maven-plugin/build-image.html
 - Spring Boot 3.5 — RabbitMQ / AMQP 0-9-1: https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html
 - Spring Boot 3.5 — Common Application Properties (`spring.rabbitmq.*`): https://docs.spring.io/spring-boot/3.5/appendix/application-properties/
-- Spring Boot 3.5 — Actuator, Kubernetes Probes và External Dependencies: https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html
+- Spring Boot 3.5 — Actuator, Kubernetes Probes, and External Dependencies: https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html
 - Spring Boot — SSL Bundles: https://docs.spring.io/spring-boot/reference/features/ssl.html
 - Spring AMQP — Connection and Resource Management: https://docs.spring.io/spring-amqp/reference/amqp/connections.html
 - Spring AMQP — Listener Container Configuration (`shutdownTimeout`, missingQueuesFatal, prefetch): https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html
-- Spring AMQP — Publisher Confirms, Returns và RabbitTemplate: https://docs.spring.io/spring-amqp/reference/amqp/template.html
+- Spring AMQP — Publisher Confirms, Returns, and RabbitTemplate: https://docs.spring.io/spring-amqp/reference/amqp/template.html
 - RabbitMQ — Production Deployment Guidelines: https://www.rabbitmq.com/docs/production-checklist
 - RabbitMQ — Definition Import and Export: https://www.rabbitmq.com/docs/definitions
 - RabbitMQ — Policies: https://www.rabbitmq.com/docs/policies
 - RabbitMQ — Dead Letter Exchanges: https://www.rabbitmq.com/docs/dlx
 - RabbitMQ — Consumer Acknowledgements and Publisher Confirms: https://www.rabbitmq.com/docs/confirms
-- Kubernetes — ConfigMaps, Secrets and Deployment: https://kubernetes.io/docs/concepts/configuration/configmap/ ; https://kubernetes.io/docs/concepts/configuration/secret/ ; https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Kubernetes — ConfigMaps, Secrets, and Deployment: https://kubernetes.io/docs/concepts/configuration/configmap/ ; https://kubernetes.io/docs/concepts/configuration/secret/ ; https://kubernetes.io/docs/concepts/workloads/controllers/deployment/

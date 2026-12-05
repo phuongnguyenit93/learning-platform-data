@@ -1,25 +1,25 @@
-# Xử lý lỗi gọi mô hình và kết quả đánh giá không hợp lệ
+# Handling Model Call Errors and Invalid Evaluation Results
 
-## 1. Khi nào một phép đánh giá thực sự thất bại?
+## 1. When Does an Evaluation Actually Fail?
 
-Giả sử ứng dụng RAG nhận câu hỏi “Thời hạn hoàn tiền là bao lâu?”, tài liệu truy xuất ghi 30 ngày và câu trả lời của model cũng ghi 30 ngày. Để đo chất lượng, ứng dụng tạo `EvaluationRequest` rồi gọi `RelevancyEvaluator` hoặc `FactCheckingEvaluator`. Có thể xảy ra những kết quả rất khác nhau:
+Suppose a RAG application receives the question "How long is the refund window?", the retrieved document states 30 days, and the model's answer also states 30 days. To measure quality, the application constructs an `EvaluationRequest` and invokes `RelevancyEvaluator` or `FactCheckingEvaluator`. Very different outcomes can occur:
 
-- Judge đánh giá câu trả lời không đạt một tiêu chí và trả phán quyết `NO` hợp lệ.
-- Nhà cung cấp model judge trả mã HTTP 429 hoặc 503, không có phán quyết nào.
-- Judge hết thời gian chờ, trong khi câu trả lời gốc vẫn có thể đúng.
-- Judge trả câu “YES, because ...” nhưng parser chỉ chấp nhận chính xác `YES` hoặc `NO`.
-- Một evaluator tự viết trả `null` hoặc điểm `Float.NaN` trái quy ước chấm điểm của chính nó.
-- Bộ đánh giá nhận tài liệu nguồn của lượt khác hoặc thiếu chứng cứ bắt buộc.
+- The judge evaluates the answer as failing a criterion and returns a valid `NO` verdict.
+- The judge model provider returns HTTP 429 or 503, yielding no verdict at all.
+- The judge times out, even though the original answer may still be correct.
+- The judge returns "YES, because ..." while the parser only accepts exact `YES` or `NO`.
+- A custom evaluator returns `null` or `Float.NaN` violating its own scoring contract.
+- The evaluator receives documents from another turn or lacks mandatory evidence.
 
-Nếu xem tất cả là “câu trả lời ứng dụng sai”, tỷ lệ pass có thể giảm vì **lỗi hệ thống đánh giá**, thay vì vì chất lượng model sinh giảm.
+If you treat all of these as "the application answered wrongly", the pass rate can drop because of **evaluation system errors** rather than a decline in generation-model quality.
 
-Bài học thuộc chương **API Evaluator** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Phạm vi module gồm đánh giá ứng dụng Spring AI bằng dataset, tiêu chí relevance/fact checking, kiểm thử RAG và tool calling, đồng thời kết hợp metrics, traces, chi phí và độ trễ để điều tra regression giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Evaluator API** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module scope covers evaluating Spring AI applications with datasets, relevance/fact-checking criteria, testing RAG and tool calling, while combining metrics, traces, cost, and latency to investigate regressions across prompt, model, and pipeline versions.
 
-**Sau bài này, bạn có thể** phân loại lỗi, kiểm tra request và response, kiểm soát lỗi provider/timeout, đọc đúng kết quả evaluator, thiết kế retry có giới hạn, viết test giả lập lỗi và tổng hợp chất lượng mà không đưa lỗi judge vào mẫu số một cách sai lệch.
+**After this lesson, you can** classify errors, validate requests and responses, handle provider/timeout failures, read evaluator results accurately, design bounded retries, write error-simulating tests, and aggregate quality metrics without skewing denominators with judge errors.
 
-## 2. Hợp đồng Evaluator và những gì nó không mô tả
+## 2. The Evaluator Contract and What It Does Not Specify
 
-Trong Spring AI, một evaluator triển khai giao diện:
+In Spring AI, an evaluator implements the interface:
 
 ```java
 package org.springframework.ai.evaluation;
@@ -30,91 +30,91 @@ public interface Evaluator {
 }
 ```
 
-Theo Javadoc Spring AI 2.1.0:
+According to the Spring AI 2.1.0 Javadoc:
 
-- `EvaluationRequest` mang câu hỏi `userText`, tài liệu hỗ trợ `List<Document> dataList` và nội dung trả lời `responseContent`.
-- `EvaluationResponse.isPass()` trả về `boolean`.
-- `getScore()` trả về `float`, ý nghĩa phụ thuộc từng implementation.
-- `getFeedback()` trả về `String`; `getMetadata()` trả về `Map<String, Object>`.
-- `EvaluationResponse` có constructor bốn đối số khi cấp score, hoặc ba đối số khi không cấp score riêng.
+- `EvaluationRequest` carries the question `userText`, supporting documents `List<Document> dataList`, and response content `responseContent`.
+- `EvaluationResponse.isPass()` returns `boolean`.
+- `getScore()` returns `float`, with semantics depending on each implementation.
+- `getFeedback()` returns `String`; `getMetadata()` returns `Map<String, Object>`.
+- `EvaluationResponse` has a four-argument constructor when supplying a score, or a three-argument constructor when omitting a dedicated score.
 
-Hợp đồng này **không tự quy định** enum `TIMEOUT`, `INVALID_OUTPUT`, `MISSING_CONTEXT`, `RATE_LIMITED` hoặc `RETRYABLE`. Phải định nghĩa trạng thái lỗi ở tầng điều phối nếu cần phân tích chi tiết.
+This contract **does not itself define** enums like `TIMEOUT`, `INVALID_OUTPUT`, `MISSING_CONTEXT`, `RATE_LIMITED`, or `RETRYABLE`. Error states must be defined at the orchestration layer if detailed analysis is needed.
 
-Một phép chấm có hai khả năng quan trọng cần tách:
+An evaluation attempt has two key possibilities to separate:
 
-1. **Đã chấm được:** có phán quyết hợp lệ `isPass()==true` hoặc `isPass()==false` theo tiêu chí cụ thể.
-2. **Chưa chấm được:** không có phán quyết đáng tin vì lỗi input, lỗi gọi judge hoặc kết quả judge sai schema.
+1. **Successfully evaluated:** a valid `isPass()==true` or `isPass()==false` verdict exists for a specific criterion.
+2. **Not validly evaluated:** no reliable verdict exists due to input errors, judge invocation failures, or judge output violating the schema.
 
-Lời gọi `evaluate(...)` có thể ném exception, khiến caller không nhận được `EvaluationResponse`. Mặt khác, một implementation đơn giản cũng có thể chuyển chuỗi judge không đúng định dạng thành `false` và vẫn trả response. Vì vậy, chỉ nhìn `isPass()` không luôn đủ để chẩn đoán.
+Calling `evaluate(...)` may throw an exception, leaving the caller without an `EvaluationResponse`. Conversely, a simple implementation might convert a malformed judge string into `false` and still return a response. Therefore, looking only at `isPass()` is not always enough for diagnosis.
 
-### 2.1. Điểm số bằng 0 không có nghĩa model lỗi
+### 2.1. A Score of 0 Does Not Mean the Model Errored
 
-Không viết:
+Do not write:
 
 ```java
-// Không đúng cho mọi implementation:
+// Incorrect across arbitrary implementations:
 if (result.getScore() == 0.0f) {
-    throw new IllegalStateException("Judge bị lỗi");
+    throw new IllegalStateException("Judge failed");
 }
 ```
 
-Một evaluator có thể dùng `score=0` cho phán quyết không đạt; evaluator khác có thể không cấp điểm có ý nghĩa nhưng vẫn có `pass=true`. Không suy luận trạng thái hạ tầng từ score. Cần quy tắc riêng về score của từng implementation và dữ liệu trạng thái của tầng chạy.
+One evaluator might use `score=0` for a failing verdict; another might not supply a meaningful score even when `pass=true`. Do not infer infrastructure status from score. You need each implementation's specific score rules and execution-layer status data.
 
-## 3. Ma trận phân loại lỗi
+## 3. Error Classification Matrix
 
-| Tình huống | Loại trạng thái ở tầng ứng dụng | Đưa vào quality fail? |
+| Scenario | Application-Layer Status Category | Count as Quality Fail? |
 |---|---|---|
-| Judge trả `YES` hợp lệ và tiêu chí đạt | `EVALUATED_PASS` | Không |
-| Judge trả `NO` hợp lệ và tiêu chí không đạt | `EVALUATED_FAIL` | Có |
-| Request thiếu câu hỏi/context bắt buộc | `INVALID_INPUT` | Không |
-| Ca được thiết kế thiếu chứng cứ để kiểm thử abstention | Ca hợp lệ theo rubric riêng | Theo kết quả rubric |
-| API key sai, model ID không tồn tại | `EVALUATION_ERROR` | Không |
-| Rate limit, HTTP 503, timeout khi gọi judge | `EVALUATION_ERROR` | Không |
-| Judge xuất nội dung sai định dạng | `INVALID_JUDGE_OUTPUT` nếu adapter phát hiện được | Không |
-| Custom evaluator trả `null` hoặc score không hợp lệ theo hợp đồng | `INVALID_RESULT` | Không |
-| Retrieval hoặc generation lỗi trước khi có output | `PIPELINE_ERROR` | Không có câu trả lời để chấm |
-| Tool gọi sai tham số | Lỗi tool-flow theo tiêu chí riêng | Có thể là fail của phép kiểm tool |
+| Judge returns valid `YES` and criterion passes | `EVALUATED_PASS` | No |
+| Judge returns valid `NO` and criterion fails | `EVALUATED_FAIL` | Yes |
+| Request is missing required question/context | `INVALID_INPUT` | No |
+| Case intentionally lacks evidence to test abstention | Valid case under dedicated rubric | Per rubric verdict |
+| Invalid API key, non-existent model ID | `EVALUATION_ERROR` | No |
+| Rate limit, HTTP 503, timeout calling judge | `EVALUATION_ERROR` | No |
+| Judge outputs malformed content | `INVALID_JUDGE_OUTPUT` if detected by adapter | No |
+| Custom evaluator returns `null` or contract-violating score | `INVALID_RESULT` | No |
+| Retrieval or generation failed before producing output | `PIPELINE_ERROR` | No answer to score |
+| Tool called with wrong arguments | Tool-flow failure under dedicated criterion | May be a tool-check failure |
 
-Các mã trạng thái ở đây là **quy ước minh họa của ứng dụng**, không phải enum mặc định của Spring AI.
+The status codes here are **illustrative application conventions**, not default Spring AI enums.
 
-**Quality failure** là verdict không đạt từ một phép đánh giá được thực thi đúng. **Evaluation failure** là trường hợp phép đánh giá không chạy xong hoặc không tạo được verdict đáng tin. **Pipeline failure** thuộc retrieval, model sinh, tool execution hay bước tiền xử lý của ứng dụng, cần được ghi riêng để xác định nguyên nhân.
+**Quality failure** is a failing verdict from a properly executed evaluation. **Evaluation failure** occurs when the evaluation did not finish or failed to produce a reliable verdict. **Pipeline failure** belongs to retrieval, answer generation, tool execution, or application preprocessing and must be logged separately to pinpoint the cause.
 
-## 4. Luồng xử lý có kiểm soát
+## 4. Controlled Handling Flow
 
 ```mermaid
 flowchart TD
-    A["Dataset hoặc output RAG"] --> B{"Input đáp ứng rubric?"}
-    B -->|"Không"| C["INVALID_INPUT / SKIPPED"]
-    B -->|"Có"| D["Gọi evaluator / judge"]
-    D --> E{"Lỗi gọi model?"}
-    E -->|"Có"| F{"Retryable và còn budget?"}
-    F -->|"Có"| D
-    F -->|"Không"| G["EVALUATION_ERROR"]
-    E -->|"Không"| H{"Có verdict hợp lệ?"}
-    H -->|"Không"| I["INVALID_JUDGE_OUTPUT hoặc INVALID_RESULT"]
-    H -->|"Có"| J{"isPass()"}
+    A["Dataset or RAG output"] --> B{"Inputs satisfy rubric?"}
+    B -->|"No"| C["INVALID_INPUT / SKIPPED"]
+    B -->|"Yes"| D["Call evaluator / judge"]
+    D --> E{"Model call error?"}
+    E -->|"Yes"| F{"Retryable and budget left?"}
+    F -->|"Yes"| D
+    F -->|"No"| G["EVALUATION_ERROR"]
+    E -->|"No"| H{"Valid verdict?"}
+    H -->|"No"| I["INVALID_JUDGE_OUTPUT or INVALID_RESULT"]
+    H -->|"Yes"| J{"isPass()"}
     J -->|"true"| K["EVALUATED_PASS"]
     J -->|"false"| L["EVALUATED_FAIL"]
-    C --> M["Báo cáo dataset + traces"]
+    C --> M["Dataset report + traces"]
     G --> M
     I --> M
     K --> M
     L --> M
 ```
 
-Đây là luồng do ứng dụng tổ chức. Không phải tất cả evaluator tích hợp đều để lộ raw judge output để phân biệt `NO` với nội dung sai định dạng. Khi điều đó quan trọng, phải có adapter/validator xử lý **trước khi** tạo phán quyết hoặc truy vết output judge bằng cơ chế có kiểm soát.
+This flow is orchestrated by the application. Not all built-in evaluators expose raw judge outputs to distinguish `NO` from malformed content. When that distinction matters, use an adapter/validator **before** producing the verdict or trace raw judge output through controlled mechanisms.
 
-## 5. Kiểm tra đầu vào theo ngữ nghĩa của evaluator
+## 5. Validating Inputs According to Evaluator Semantics
 
-Một `EvaluationRequest` hợp lệ về mặt Java chưa chắc đủ dữ liệu để chấm. Đặc biệt:
+A Java-valid `EvaluationRequest` is not guaranteed to contain enough data for scoring. Specifically:
 
-- **Relevance:** cần biết câu hỏi gốc và câu trả lời; nếu rubric xét context, phải có đúng ngữ cảnh của lượt đang chấm.
-- **Fact checking:** cần claim/câu trả lời và bằng chứng tin cậy; nguồn phải có phạm vi, phiên bản và thời điểm hiệu lực phù hợp.
-- **Abstention:** context thiếu dữ kiện có thể là tình huống **hợp lệ** để kiểm tra model có từ chối suy đoán không.
-- **Format:** tiêu chí kiểm tra JSON/độ dài có thể chỉ cần nội dung phản hồi, không cần tài liệu.
-- **Tool calling:** ngoài nội dung phản hồi còn cần actual tool calls, arguments và kết quả; các giá trị này không nằm sẵn trong `EvaluationRequest`.
+- **Relevance:** needs the original question and the answer; if the rubric inspects context, it must have the exact context from the turn being scored.
+- **Fact checking:** needs claims/answers and trustworthy evidence; sources must have appropriate scope, version, and effective dates.
+- **Abstention:** context lacking facts can be a **valid** test case checking whether the model refuses to speculate.
+- **Format:** JSON/length checks may need only response content, without documents.
+- **Tool calling:** beyond response content, requires actual tool calls, arguments, and results; these values are not stored inside `EvaluationRequest`.
 
-### 5.1. Ví dụ validator cho bộ kiểm tra RAG yêu cầu đủ dữ kiện
+### 5.1. Example Validator for a RAG Check Requiring Full Evidence
 
 ```java
 import java.util.List;
@@ -126,7 +126,7 @@ public final class EvaluationInputValidator {
 
     private EvaluationInputValidator() {}
 
-    // Trả null nếu hợp lệ, ngược lại trả mã lỗi.
+    // Returns null if valid, otherwise returns an error code.
     public static String firstProblem(
             EvaluationRequest request,
             boolean requireQuestion,
@@ -171,7 +171,7 @@ public final class EvaluationInputValidator {
 }
 ```
 
-Cách sử dụng với một tiêu chí yêu cầu cả câu hỏi, tài liệu và câu trả lời:
+Usage for a criterion requiring question, documents, and answer:
 
 ```java
 String invalidInput = EvaluationInputValidator.firstProblem(
@@ -179,76 +179,76 @@ String invalidInput = EvaluationInputValidator.firstProblem(
 );
 
 if (invalidInput != null) {
-    // Ghi trạng thái INVALID_INPUT và mã lỗi,
-    // không gọi model judge cho request sai.
+    // Record INVALID_INPUT status and error code;
+    // do not call the judge model for invalid requests.
 }
 ```
 
-Validator này là **quy tắc riêng do ứng dụng thiết kế**. Đừng dùng nó chung cho mọi evaluator: ví dụ, nếu muốn chấm một câu trả lời rỗng, việc chặn `responseContent=""` ở đầu vào sẽ che mất ca kiểm thử. Nếu muốn kiểm tra hành vi từ chối khi không có nguồn, `dataList=[]` không nhất thiết là lỗi.
+This validator is **an application-designed rule**. Do not apply it universally to every evaluator: for instance, if you want to score a blank answer, blocking `responseContent=""` at input validation hides the test case. If you want to test refusal behavior when no sources exist, `dataList=[]` is not necessarily an error.
 
-### 5.2. Chất lượng nguồn quan trọng hơn một danh sách không rỗng
+### 5.2. Source Quality Matters More Than a Non-Empty List
 
-Cần phân biệt:
+Distinguish:
 
-| Dữ liệu | Dùng cho |
+| Data | Used For |
 |---|---|
-| Retrieved candidates | Đánh giá retrieval trước khi lọc/rerank |
-| Final prompt context | Chấm câu trả lời theo những gì model thật sự đã nhìn thấy |
-| Gold/reference documents | Chấm retrieval correctness hoặc đối chiếu nguồn chuẩn |
-| Câu hỏi gốc | Đánh giá intent/relevance |
-| Câu hỏi đã rewrite | Chẩn đoán retrieval, không mặc định thay câu gốc |
-| Actual response | Nội dung câu trả lời cần chấm |
+| Retrieved candidates | Evaluating retrieval before filtering/reranking |
+| Final prompt context | Scoring the answer against what the model actually saw |
+| Gold/reference documents | Scoring retrieval correctness or checking authoritative sources |
+| Original question | Evaluating intent/relevance |
+| Rewritten query | Diagnosing retrieval, not replacing the original question by default |
+| Actual response | Answer content to score |
 
-Không lấy nguồn “đáng lẽ được truy xuất” để thay context model đã dùng. Lỗi retrieval có thể bị che nếu judge nhìn thấy tài liệu tốt hơn tài liệu mà model sinh thực sự nhìn thấy.
+Do not swap in sources that "should have been retrieved" in place of the context the model used. Retrieval failures can be hidden if the judge sees better documents than the generation model actually saw.
 
-## 6. Phân loại lỗi gọi model và lựa chọn xử lý
+## 6. Classifying Model Call Errors and Handling Options
 
-Các SDK/provider có thể có những lớp exception khác nhau. Không giả định tất cả lỗi đều là một exception loại HTTP hay có chung mã.
+Different SDKs/providers may throw different exception classes. Do not assume all errors are HTTP exceptions or share uniform status codes.
 
-| Nhóm | Biểu hiện thường gặp | Xử lý |
+| Category | Common Symptoms | Handling |
 |---|---|---|
-| Sai credential hoặc quyền | 401/403 | Sửa cấu hình, không retry nguyên trạng |
-| Request không hợp lệ | 400, prompt vượt context window | Sửa input/options |
-| Model không tồn tại/không hỗ trợ | Sai model ID, feature không được hỗ trợ | Sửa model/config |
-| Rate limit | 429, có thể có `Retry-After` | Retry có giới hạn nếu provider cho phép |
-| Provider tạm lỗi | 500/502/503/504 | Backoff và kiểm soát deadline |
-| Mạng/timeout | Không kết nối, read timeout | Phân loại nguyên nhân; có thể retry |
-| Output judge không đúng schema | `YES because...`, JSON hỏng | Phân loại lỗi định dạng, điều chỉnh prompt/parser |
-| Đứt pipeline trước khi đến judge | Vector store hay tool lỗi | Ghi lỗi generation/retrieval/tool riêng |
+| Invalid credentials or permissions | 401/403 | Fix configuration; do not retry verbatim |
+| Invalid request | 400, prompt exceeds context window | Fix input/options |
+| Non-existent/unsupported model | Wrong model ID, unsupported feature | Fix model/config |
+| Rate limit | 429, possibly with `Retry-After` | Bounded retry if allowed by provider |
+| Transient provider failure | 500/502/503/504 | Backoff with deadline control |
+| Network/timeout | Connection failure, read timeout | Classify cause; may retry |
+| Judge output violates schema | `YES because...`, broken JSON | Classify format error; tune prompt/parser |
+| Pipeline broke before reaching judge | Vector store or tool error | Record generation/retrieval/tool error separately |
 
-Mã HTTP chỉ là dấu hiệu định hướng. Một số provider dùng mã lỗi riêng cho hết quota cố định hoặc giới hạn tạm thời; adapter cần đọc cả error code/headers của nhà cung cấp.
+HTTP status codes are only directional hints. Some providers use custom error codes for exhausted hard quotas vs. temporary throttling; adapters should inspect provider error codes/headers as well.
 
-### 6.1. Lỗi gọi model không đồng nghĩa với verdict fail
+### 6.1. Model Call Errors Are Not Failing Verdicts
 
-Nếu `evaluate(...)` ném exception thì về mặt ứng dụng không có `EvaluationResponse` hợp lệ cho lượt đó. Trong JUnit integration test đơn lẻ, nên để exception làm test thất bại và xem stack trace (với cơ chế che secrets). Trong batch nhiều case, có thể bắt exception để ghi lỗi theo case và chấm tiếp phần còn lại.
+If `evaluate(...)` throws an exception, from the application's perspective there is no valid `EvaluationResponse` for that turn. In a single JUnit integration test, let the exception fail the test and preserve the stack trace (with secret redaction). In a multi-case batch, catch the exception to record per-case errors and continue scoring the rest.
 
-Không nên chuyển mọi exception thành:
+Avoid turning every exception into:
 
 ```java
-// Không nên làm như một quy tắc mặc định:
+// Do not do this as a default rule:
 return new EvaluationResponse(
     false, 0.0f, "Model judge timeout", Map.of()
 );
 ```
 
-Việc đó tạo một **quality fail giả** dù chất lượng câu trả lời chưa được xác định.
+Doing so creates a **false quality failure** even though answer quality was never determined.
 
-## 7. Đầu ra judge không hợp lệ: vấn đề của parser
+## 7. Invalid Judge Output: A Parser Problem
 
-Tài liệu Spring AI mô tả `RelevancyEvaluator` sử dụng prompt yêu cầu judge chọn `YES` hoặc `NO`. Mã nguồn của một nhánh Spring AI so sánh **toàn chuỗi đã strip khoảng trắng** với `yes`, không phân biệt chữ hoa/thường. Nếu model trả một câu giải thích dài hơn, implementation ấy có thể trả `isPass()==false` và `score=0` dù nội dung có chữ `YES`.
+Spring AI documentation notes that `RelevancyEvaluator` uses a prompt asking the judge to choose `YES` or `NO`. One Spring AI branch compares **the entire whitespace-stripped string** against `yes`, case-insensitively. If the model replies with a longer explanation, that implementation can return `isPass()==false` and `score=0` even when the text contains `YES`.
 
-| Raw judge output | Parser chỉ nhận YES/NO | Diễn giải phù hợp |
+| Raw judge output | Parser accepting only YES/NO | Appropriate interpretation |
 |---|---|---|
-| `YES` | Pass | Verdict dương |
-| `NO` | Fail | Verdict âm |
-| ` yes ` | Pass | Chỉ khác hoa/thường/khoảng trắng |
-| `YES, the answer is supported` | Không hợp lệ | Output sai schema |
-| `I cannot decide` | Không hợp lệ | Judge không đưa verdict yêu cầu |
-| `""` hoặc null | Không hợp lệ | Không có verdict |
+| `YES` | Pass | Positive verdict |
+| `NO` | Fail | Negative verdict |
+| ` yes ` | Pass | Differs only in case/whitespace |
+| `YES, the answer is supported` | Invalid | Output violates schema |
+| `I cannot decide` | Invalid | Judge failed to provide requested verdict |
+| `""` or null | Invalid | No verdict |
 
-Cảnh báo: khi evaluator tích hợp đã biến chuỗi sai định dạng thành `EvaluationResponse(false, ...)`, chỉ nhìn `isPass()` và `getFeedback()` không đủ để biết nguyên nhân. Muốn tách lỗi parser, cần kiểm soát luồng raw judge output ở một adapter riêng và validate trước khi tạo response.
+Warning: when a built-in evaluator already maps malformed strings to `EvaluationResponse(false, ...)`, inspecting `isPass()` and `getFeedback()` alone cannot reveal the cause. To isolate parser failures, capture raw judge output in a dedicated adapter and validate before constructing the response.
 
-### 7.1. Parser strict có trạng thái không xác định
+### 7.1. Strict Parser with an Unknown State
 
 ```java
 import java.util.Locale;
@@ -274,7 +274,7 @@ public final class StrictYesNoParser {
 }
 ```
 
-Kiểm tra nhanh:
+Quick check:
 
 ```java
 Optional<Boolean> yes = StrictYesNoParser.parse(" YES ");
@@ -286,31 +286,31 @@ Optional<Boolean> invalid = StrictYesNoParser.parse("YES, because...");
 // invalid = Optional.empty()
 ```
 
-Ưu điểm của `Optional.empty()` là phân biệt rõ “không có verdict hợp lệ” với “verdict âm”. Không dùng `startsWith("YES")` để chấp nhận nội dung mơ hồ như “YES and NO”.
+The advantage of `Optional.empty()` is clearly separating "no valid verdict" from "negative verdict". Do not use `startsWith("YES")` and accept ambiguous text like "YES and NO".
 
-Nếu dùng structured output (ví dụ JSON chứa `verdict`, `reason`), hãy kiểm tra schema, enum được cho phép, kiểu dữ liệu và giới hạn độ dài sau khi nhận. Yêu cầu “trả JSON” trong prompt không thay thế validation của Java.
+If using structured output (such as JSON with `verdict` and `reason`), validate the schema, allowed enum values, data types, and length limits upon receipt. Asking to "return JSON" in the prompt does not replace Java validation.
 
-### 7.2. Khi nào cần sửa prompt, parser hoặc model?
+### 7.2. When Should You Fix the Prompt, Parser, or Model?
 
-- Judge thường xuyên trả thêm giải thích: yêu cầu định dạng chặt hơn, giới hạn output phù hợp hoặc dùng structured output.
-- Judge trả phủ định bằng nhiều từ hoặc ngôn ngữ khác: xác định lại schema, không suy đoán bằng substring.
-- Judge phản hồi mâu thuẫn: kiểm tra context, rubric và nhãn chuẩn.
-- Dữ liệu truy xuất chứa prompt injection: tách instruction cố định khỏi tài liệu; đưa trường hợp này vào dataset kiểm thử.
-- Provider bị lỗi: xử lý ở lớp gọi model, không sửa parser.
+- Judge frequently appends explanations: tighten formatting instructions, cap output length appropriately, or use structured output.
+- Judge expresses negation in multi-word phrases or another language: redefine the schema rather than guessing via substrings.
+- Judge verdicts contradict expectations: inspect context, rubric, and gold labels.
+- Retrieved data contains prompt injection: isolate fixed instructions from documents; add this scenario to test datasets.
+- Provider errors occur: handle at the model-invocation layer, not by tweaking the parser.
 
-## 8. Kiểm tra EvaluationResponse theo hợp đồng riêng
+## 8. Validating EvaluationResponse Against Your Own Contract
 
-Ngoài lỗi raw judge, evaluator tự viết có thể tạo ra output bất thường:
+Beyond raw judge errors, a custom evaluator can produce anomalous outputs:
 
-- Trả `null`.
-- Trả `score=NaN` hoặc vô cực khi hệ thống yêu cầu số hữu hạn.
-- Trả score `1.5` trong khi rubric đã công bố miền `[0,1]`.
-- Thiếu feedback hoặc metadata **khi rubric riêng yêu cầu**.
-- Cho `pass=true` trong khi các điều kiện bắt buộc của rubric không đạt.
+- Returning `null`.
+- Returning `score=NaN` or infinity when finite numbers are required.
+- Returning score `1.5` when the rubric specifies `[0,1]`.
+- Missing feedback or metadata **when required by a custom rubric**.
+- Returning `pass=true` when mandatory rubric conditions failed.
 
-Đặc biệt, **score bằng 0 không mặc định là lỗi** và metadata rỗng/feedback rỗng không mặc định là không hợp lệ. Phải biết từng implementation.
+In particular, **a score of 0 is not an error by default**, and empty metadata/feedback is not invalid by default. Know each implementation's contract.
 
-Một validator dành riêng cho evaluator có score chuẩn hóa:
+A dedicated validator for evaluators with normalized scores:
 
 ```java
 import org.springframework.ai.evaluation.EvaluationResponse;
@@ -339,24 +339,24 @@ public final class UnitScoreValidator {
 }
 ```
 
-**Chỉ áp dụng** validator trên khi evaluator cam kết thang `[0,1]`. Với evaluator không xuất score có nghĩa, đừng diễn giải số 0 như điểm thất bại hoặc dùng nó để đặt quality gate.
+**Apply this validator only** when the evaluator commits to a `[0,1]` scale. For evaluators that do not emit meaningful scores, do not interpret 0 as a failing score or use it for quality gates.
 
-## 9. Nguyên tắc khi xây tầng điều phối
+## 9. Principles for Building the Orchestration Layer
 
-Tầng orchestration cần đảm nhận:
+The orchestration layer should handle:
 
-1. Kiểm tra input theo rubric trước khi gọi judge.
-2. Phân biệt exception, đầu ra invalid và verdict hợp lệ.
-3. Lưu case ID, tên tiêu chí, model judge, prompt/rubric version.
-4. Giữ số lần retry, thời gian và chi phí (nếu có).
-5. Cho batch tiếp tục nếu một ca lỗi, nhưng không che stack trace khi cần điều tra.
-6. Cung cấp trạng thái ổn định để báo cáo coverage và pass rate.
+1. Validating inputs against the rubric before calling the judge.
+2. Separating exceptions, invalid outputs, and valid verdicts.
+3. Recording case ID, criterion name, judge model, and prompt/rubric versions.
+4. Tracking retry counts, duration, and cost (if available).
+5. Letting batches continue if one case errors, without hiding stack traces needed for investigation.
+6. Providing stable statuses for coverage and pass-rate reporting.
 
-Một lớp `EvaluationRunner` minh họa các nguyên tắc trên sẽ được dùng trong phần tiếp theo. Mỗi trạng thái của runner là **một quy ước ứng dụng**, không phải một enum Spring AI.
+An `EvaluationRunner` class illustrating these principles is shown next. Every status in the runner is **an application convention**, not a Spring AI enum.
 
-## 10. Ví dụ Java: EvaluationRunner phân biệt các trạng thái
+## 10. Java Example: EvaluationRunner Separating Statuses
 
-Đối với batch evaluation, một evaluator có thể lỗi ở một case nhưng những case còn lại vẫn cần được chấm. Lớp sau lưu kết quả phân loại theo từng ca.
+For batch evaluation, an evaluator might error on one case while the remaining cases still need scoring. The class below records per-case classified outcomes.
 
 ```java
 import java.util.Objects;
@@ -388,7 +388,7 @@ public final class EvaluationRunner {
 
         Objects.requireNonNull(evaluator, "evaluator");
 
-        // Ví dụ này dùng chính sách cần đủ query, context và answer.
+        // This example uses a policy requiring query, context, and answer.
         String inputError = EvaluationInputValidator.firstProblem(
             request, true, true, true
         );
@@ -411,8 +411,8 @@ public final class EvaluationRunner {
                 );
             }
 
-            // Đây là validation của ứng dụng: yêu cầu điểm hữu hạn.
-            // Không áp ngưỡng 0.5 hoặc yêu cầu score luôn > 0.
+            // Application validation: requires a finite score.
+            // Does not impose a 0.5 threshold or require score > 0.
             if (!Float.isFinite(response.getScore())) {
                 return new Outcome(
                     Status.INVALID_RESULT,
@@ -432,8 +432,8 @@ public final class EvaluationRunner {
             );
         }
         catch (RuntimeException ex) {
-            // Ghi trace/stack trace trong hệ thống nội bộ được bảo vệ.
-            // Tránh xuất message tùy ý chứa secrets/PII ra public report.
+            // Log/trace the stack trace in a secured internal system.
+            // Avoid exposing arbitrary messages containing secrets/PII in public reports.
             return new Outcome(
                 Status.EVALUATION_ERROR,
                 null,
@@ -445,17 +445,17 @@ public final class EvaluationRunner {
 }
 ```
 
-Điều quan trọng khi sử dụng:
+Key usage points:
 
-- `EVALUATED_FAIL` là verdict do evaluator trả, **khác** `EVALUATION_ERROR` khi có exception.
-- `INVALID_INPUT` chặn việc gọi model cho request không đủ dữ kiện theo chính sách được cấu hình.
-- `INVALID_RESULT` ghi nhận một kết quả trả về không đáp ứng contract riêng.
-- `durationNanos` chỉ đo phần gọi evaluator, không bao gồm generation/retrieval đã hoàn tất trước đó.
-- Runner **không thể phát hiện mọi output judge sai định dạng** nếu implementation tích hợp đã chuyển nó thành `false`. Khi cần, kiểm tra raw output trước.
-- Bắt `RuntimeException` giúp batch tiếp tục, nhưng có thể bắt cả bug lập trình. Cần ghi exception vào log/trace nội bộ và theo dõi nhóm lỗi chi tiết, không âm thầm bỏ qua.
-- Nếu dùng để chạy một integration test JUnit đơn lẻ, có thể để exception nổi lên để test báo lỗi và giữ stack trace.
+- `EVALUATED_FAIL` is a verdict returned by the evaluator, **distinct from** `EVALUATION_ERROR` when an exception occurs.
+- `INVALID_INPUT` avoids calling the model for requests lacking required evidence under the configured policy.
+- `INVALID_RESULT` captures a returned response that violates the custom contract.
+- `durationNanos` measures only the evaluator invocation, excluding prior generation/retrieval.
+- The runner **cannot detect all malformed judge outputs** if a built-in implementation already converted them into `false`. When needed, inspect raw outputs beforehand.
+- Catching `RuntimeException` keeps batches running, yet can also catch programming bugs. Log exceptions internally and monitor error categories rather than swallowing them silently.
+- When running a single JUnit integration test, let exceptions propagate so the test fails with a stack trace.
 
-### 10.1. Cách dùng Outcome
+### 10.1. Consuming Outcome
 
 ```java
 EvaluationRunner.Outcome outcome =
@@ -463,37 +463,37 @@ EvaluationRunner.Outcome outcome =
 
 switch (outcome.status()) {
     case EVALUATED_PASS -> {
-        // Tăng số ca chấm đạt.
+        // Increment passing evaluated cases.
     }
     case EVALUATED_FAIL -> {
-        // Tăng số ca chất lượng chưa đạt.
+        // Increment failing quality cases.
     }
     case INVALID_INPUT, INVALID_RESULT, EVALUATION_ERROR -> {
-        // Tăng số ca chưa có verdict chất lượng đáng tin.
+        // Increment cases without a reliable quality verdict.
     }
 }
 ```
 
-Trong ví dụ này, `evaluator` và `request` đã được cấu hình ở tầng gọi; đây là đoạn tích hợp vào service hoặc test runner.
+In this example, `evaluator` and `request` are already configured at the call site; this integrates into a service or test runner.
 
-Nếu dùng một parser riêng, có thể mở rộng `Status` bằng `INVALID_JUDGE_OUTPUT`. Hãy **chỉ gán trạng thái đó khi có bằng chứng đầu ra judge sai schema**; không gán mọi `isPass()==false` vào nhóm invalid.
+If using a custom parser, you can extend `Status` with `INVALID_JUDGE_OUTPUT`. **Assign that status only when there is evidence the judge output violated the schema**; never lump every `isPass()==false` into the invalid bucket.
 
-## 11. Retry: chỉ dùng cho lỗi có thể phục hồi
+## 11. Retries: Only for Recoverable Failures
 
-Retry có thể làm bộ chấm ổn định hơn khi gặp lỗi tạm thời, nhưng cũng làm tăng độ trễ, token và chi phí. Cần đặt chính sách:
+Retries can make evaluators more resilient to transient glitches, yet they increase latency, tokens, and cost. Define an explicit policy:
 
-| Sự cố | Retry? | Vì sao? |
+| Incident | Retry? | Why? |
 |---|---|---|
-| 429 tạm thời, có `Retry-After` | Có thể, trong budget | Provider yêu cầu giảm tốc độ |
-| 502/503 hoặc mạng chập chờn | Có thể, có giới hạn | Có khả năng tự phục hồi |
-| Read timeout | Tùy nguyên nhân và deadline | Attempt trước có thể đã bị tính phí |
-| 401/403 | Thường không | Credential/quyền không tự đúng sau retry |
-| 400 do prompt quá lớn | Không | Cần sửa request |
-| Input thiếu context | Không | Cần sửa fixture hoặc phân loại abstention |
-| Judge trả verdict `NO` hợp lệ | **Không** | Đây là kết luận chất lượng |
-| Judge trả sai JSON/YES-NO schema | Không retry vô hạn | Sửa prompt/parser, kiểm soát số lần thử |
+| Transient 429 with `Retry-After` | Possibly, within budget | Provider requested throttling |
+| 502/503 or flaky network | Possibly, bounded | Likely self-recovering |
+| Read timeout | Depends on cause and deadline | Prior attempt may already have been billed |
+| 401/403 | Usually no | Credentials/permissions will not fix themselves on retry |
+| 400 due to oversized prompt | No | Request must be fixed |
+| Input missing context | No | Fix fixture or classify abstention |
+| Judge returns valid `NO` verdict | **No** | That is a quality conclusion |
+| Judge returns invalid JSON/YES-NO schema | Do not retry indefinitely | Fix prompt/parser; cap attempts |
 
-Pseudocode cho một chiến lược có giới hạn:
+Pseudocode for a bounded strategy:
 
 ```text
 maxAttempts = 3
@@ -514,33 +514,33 @@ for attempt in 1..maxAttempts:
         return EVALUATION_ERROR
 ```
 
-Đây là **giả mã minh họa**, không phải cấu hình mặc định của Spring AI. Giới hạn lần gọi, thời hạn và khoảng chờ phụ thuộc provider, SLAs và chi phí chấp nhận được.
+This is **illustrative pseudocode**, not a default Spring AI configuration. Attempt caps, deadlines, and backoff intervals depend on provider SLAs and acceptable costs.
 
-**Không thử lại chỉ vì evaluator trả `isPass()==false`.** Việc lặp cho đến khi judge nói `YES` tạo thiên lệch và phá hỏng thống kê. Chỉ retry khi có lỗi thực thi hoặc một chính sách được thiết kế rõ cho output sai định dạng, đồng thời lưu số attempts.
+**Never retry simply because the evaluator returned `isPass()==false`.** Looping until the judge says `YES` introduces bias and corrupts statistics. Retry only on execution errors or under an explicit policy for malformed output, while recording attempt counts.
 
-### 11.1. Retry judge khác retry generation và tool calls
+### 11.1. Retrying the Judge vs. Retrying Generation and Tool Calls
 
-- Retry judge trên một **câu trả lời đã cố định** giúp giữ nguyên đối tượng đang chấm.
-- Retry generation có thể tạo câu trả lời khác; nên cấp attempt ID mới và lưu cả hai phiên bản output.
-- Retry tool có side effect như tạo đơn/thu tiền có thể gây thao tác lặp; phải dùng idempotency key hoặc bảo vệ giao dịch, và thường không cần chạy lại tool chỉ vì judge lỗi.
-- Timeout không đảm bảo provider chưa xử lý request; một attempt bị timeout vẫn có thể phát sinh token/chi phí.
+- Retrying the judge on a **fixed answer** preserves the exact subject under evaluation.
+- Retrying generation may produce a different answer; assign a new attempt ID and store both output versions.
+- Retrying tools with side effects like order creation/payment can duplicate actions; use idempotency keys or transaction guards, and usually do not re-run tools solely because the judge errored.
+- A timeout does not guarantee the provider never processed the request; a timed-out attempt can still incur tokens/cost.
 
-Nên ghi `attemptCount`, nhóm lỗi, tổng thời gian, token usage và tổng phí ước tính theo mỗi case. Đừng tính ba attempts như ba câu trả lời độc lập.
+Record `attemptCount`, error category, total duration, token usage, and estimated total cost per case. Do not count three retry attempts as three independent answers.
 
-### 11.2. Các tầng thời gian chờ
+### 11.2. Timeout Layers
 
-Hệ thống có thể có:
+A system may have:
 
-1. Timeout kết nối/đọc của HTTP client.
-2. Deadline mỗi lần gọi judge.
-3. Deadline tổng cho một case sau các retry.
-4. Deadline của batch/CI job.
+1. HTTP client connect/read timeouts.
+2. Per-judge-call deadline.
+3. Total per-case deadline across retries.
+4. Batch/CI job deadline.
 
-Deadline ngoài phải bao trùm deadline bên trong. Một test có năm attempts, mỗi attempt tối đa 30 giây, sẽ rất dễ vượt thời gian CI cho phép nếu không có deadline tổng.
+Outer deadlines must encompass inner deadlines. A test allowing five attempts of up to 30 seconds each will easily blow through CI time budgets without an overall deadline.
 
-## 12. Unit test mô phỏng lỗi không cần API key
+## 12. Unit Tests Simulating Errors Without an API Key
 
-Vì `Evaluator` là functional interface, ta dùng lambda để giả lập verdict hoặc exception. Điều này kiểm tra **logic phân loại**, không cần gọi model thật.
+Because `Evaluator` is a functional interface, you can use lambdas to simulate verdicts or exceptions. This tests **classification logic** without calling a real model.
 
 ```java
 import java.util.List;
@@ -559,18 +559,18 @@ class EvaluationRunnerTest {
 
     private EvaluationRequest validRequest() {
         return new EvaluationRequest(
-            "Thời hạn hoàn tiền là bao lâu?",
+            "How long is the refund window?",
             List.of(new Document(
-                "Chính sách: 30 ngày từ ngày nhận hàng."
+                "Policy: 30 days from delivery."
             )),
-            "Thời hạn là 30 ngày."
+            "The window is 30 days."
         );
     }
 
     @Test
     void validNegativeVerdictIsQualityFail() {
         Evaluator judge = request -> new EvaluationResponse(
-            false, 0.0f, "Không đạt fact checking", Map.of()
+            false, 0.0f, "Failed fact checking", Map.of()
         );
 
         EvaluationRunner.Outcome outcome =
@@ -614,13 +614,13 @@ class EvaluationRunnerTest {
     @Test
     void missingEvidenceIsBlockedForThisRubric() {
         EvaluationRequest invalid = new EvaluationRequest(
-            "Thời hạn hoàn tiền?",
+            "Refund deadline?",
             List.of(),
-            "30 ngày."
+            "30 days."
         );
 
         Evaluator judge = request -> {
-            throw new AssertionError("Không được gọi judge");
+            throw new AssertionError("Judge must not be called");
         };
 
         EvaluationRunner.Outcome outcome =
@@ -635,7 +635,7 @@ class EvaluationRunnerTest {
     @Test
     void nonFiniteScoreIsNotAllowedByRunner() {
         Evaluator judge = request -> new EvaluationResponse(
-            true, Float.NaN, "Có verdict", Map.of()
+            true, Float.NaN, "Has verdict", Map.of()
         );
 
         EvaluationRunner.Outcome outcome =
@@ -649,9 +649,9 @@ class EvaluationRunnerTest {
 }
 ```
 
-Đây là các unit test cho lớp điều phối. Chúng không chứng minh `RelevancyEvaluator` hoặc `FactCheckingEvaluator` tích hợp xử lý parser/exception giống hệt lambda tự viết. Nếu phụ thuộc vào hành vi parser của một phiên bản, cần integration test riêng với model output cố định hoặc judge adapter có thể giả lập.
+These are unit tests for the orchestration layer. They do not prove that built-in `RelevancyEvaluator` or `FactCheckingEvaluator` handle parsers/exceptions identically to a custom lambda. If relying on a specific version's parser behavior, write separate integration tests with fixed model outputs or a mockable judge adapter.
 
-### 12.1. Kiểm thử parser
+### 12.1. Testing the Parser
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -678,11 +678,11 @@ class StrictYesNoParserTest {
 }
 ```
 
-Các ca nên mở rộng cho output bằng tiếng Việt, dấu câu, JSON thiếu trường, mâu thuẫn `YES/NO`, chuỗi rất dài và nội dung prompt injection trong tài liệu tham chiếu.
+Expand test cases to cover localized outputs, punctuation, missing JSON fields, contradictory `YES/NO`, very long strings, and prompt-injection payloads inside reference documents.
 
-## 13. RAG và tool calling: không quy mọi lỗi cho judge
+## 13. RAG and Tool Calling: Do Not Blame Every Error on the Judge
 
-Trong một pipeline RAG, lỗi có thể xuất hiện trước bước đánh giá:
+In a RAG pipeline, errors can arise before the evaluation step:
 
 ```mermaid
 flowchart LR
@@ -700,57 +700,57 @@ flowchart LR
     J -. "Judge error" .-> X
 ```
 
-| Bước | Dấu hiệu | Cách phân loại |
+| Step | Symptom | Classification |
 |---|---|---|
-| Retrieval | Vector store timeout, tài liệu không thuộc dataset | Pipeline/retrieval error |
-| Context assembly | Lấy tài liệu từ run khác, mất đoạn chứa đáp án | Input/pipeline error |
-| Generation | Provider lỗi, không sinh được answer | Pipeline/generation error |
-| Evaluation | Judge hết quota hoặc lỗi xác thực | Evaluation error |
-| Parser | Judge trả sai schema | Invalid judge output |
-| Tool selection | Chọn tool sai so với yêu cầu | Tool-flow quality fail khi test có đủ expected/actual calls |
-| Tool execution | Công cụ timeout, không trả kết quả | Tool/pipeline execution error |
+| Retrieval | Vector store timeout, documents outside dataset | Pipeline/retrieval error |
+| Context assembly | Documents taken from another run, answer-bearing passage truncated | Input/pipeline error |
+| Generation | Provider error, failed to generate answer | Pipeline/generation error |
+| Evaluation | Judge quota exhausted or auth error | Evaluation error |
+| Parser | Judge returned wrong schema | Invalid judge output |
+| Tool selection | Wrong tool chosen for the request | Tool-flow quality fail when test tracks expected/actual calls |
+| Tool execution | Tool timed out, returned no result | Tool/pipeline execution error |
 
-Spring AI có ví dụ lấy context của `RetrievalAugmentationAdvisor` qua metadata `DOCUMENT_CONTEXT` trên `ChatResponse`. Tuy nhiên, không phải mọi advisor đều có metadata giống nhau. Với pipeline tự viết hoặc nhiều vòng RAG, phải tự lưu các `Document` thực sự được cấp cho model ở từng bước.
+Spring AI illustrates extracting `RetrievalAugmentationAdvisor` context via `DOCUMENT_CONTEXT` metadata on `ChatResponse`. However, not all advisors expose identical metadata. With custom or multi-round RAG pipelines, capture the actual `Document` objects supplied to the model at each step yourself.
 
-### 13.1. Khi không có nguồn, không thể tự kết luận sai
+### 13.1. When Sources Are Missing, Do Not Automatically Assume Error
 
-Nếu hỏi về một chính sách chưa có trong kho:
+When asked about a policy not yet in the knowledge base:
 
-- Có thể đây là ca test **abstention** hợp lệ, và câu trả lời “Tôi chưa có đủ thông tin” đáng được đánh giá tích cực.
-- Có thể đây là **retrieval failure** nếu gold document tồn tại nhưng pipeline không truy xuất được.
-- Có thể người dùng không có quyền xem nguồn; không được vượt quyền để cung cấp chứng cứ cho judge.
-- Có thể người tạo fixture quên cung cấp context.
+- It may be a valid **abstention** test case, and "I do not have enough information" deserves a positive evaluation.
+- It may be a **retrieval failure** if the gold document exists yet the pipeline failed to fetch it.
+- The user may lack permission to view the source; do not bypass access controls to feed evidence to the judge.
+- The fixture author may have forgotten to supply context.
 
-Muốn phân biệt, cần nhãn `answerable`, tập nguồn chuẩn, thông tin quyền truy cập và quy tắc rubric. Không dùng `dataList.isEmpty()` làm tín hiệu duy nhất.
+To tell these apart, you need an `answerable` label, a gold source set, access-control metadata, and rubric rules. Never use `dataList.isEmpty()` as your sole signal.
 
-### 13.2. Kiểm thử tool calling cần dấu vết hành động
+### 13.2. Testing Tool Calling Requires Execution Traces
 
-Ví dụ người dùng hỏi trạng thái đơn hàng A123 và model gọi `lookupOrder(orderId="A132")`. Sau đó, câu trả lời cuối vô tình vẫn đúng.
+For example, the user asks for the status of order A123 and the model calls `lookupOrder(orderId="A132")`. Even so, the final answer happens to sound right.
 
-Chấm câu trả lời cuối có thể pass, nhưng **tool arguments** vẫn sai. Ngoài `EvaluationRequest`, cần actual tool name, arguments, result, expected call và trace/event log để chấm riêng tool-use correctness.
+Scoring the final answer might pass, yet **tool arguments** were still wrong. Alongside `EvaluationRequest`, you need actual tool names, arguments, results, expected calls, and traces/event logs to evaluate tool-use correctness separately.
 
-Khi một công cụ có tác dụng phụ, không nên tự gọi lại tool thật chỉ vì judge thiếu kết quả; dùng môi trường test cô lập, mock hoặc cơ chế bảo đảm idempotency phù hợp.
+When a tool has side effects, never re-invoke the real tool just because the judge missed a result; use isolated test environments, mocks, or appropriate idempotency guards.
 
-## 14. Quan sát metrics, traces, token và chi phí
+## 14. Observing Metrics, Traces, Tokens, and Cost
 
-Spring AI có observability cho các thành phần như `ChatClient`, `ChatModel`, Advisor, VectorStore và tool calling. Tuy nhiên, **mỗi `EvaluationResponse` không tự tạo dashboard pass/fail của ứng dụng**. Cần xây kết quả đánh giá có cấu trúc hoặc metric riêng ở tầng điều phối.
+Spring AI provides observability for components such as `ChatClient`, `ChatModel`, Advisors, VectorStore, and tool calling. However, **individual `EvaluationResponse` instances do not automatically build an application pass/fail dashboard**. Build structured evaluation records or dedicated metrics at the orchestration layer.
 
-Một bảng đề xuất:
+Suggested table:
 
-| Metric do ứng dụng định nghĩa | Mục đích |
+| Application-Defined Metric | Purpose |
 |---|---|
-| `evaluation_cases_total` | Số case trong dataset |
-| `evaluation_attempts_total` | Tổng số lần thử, gồm retry |
-| `evaluation_evaluated_total` | Số case có pass/fail hợp lệ |
-| `evaluation_errors_total` | Lỗi thực thi khi gọi judge |
-| `evaluation_invalid_total` | Input/output/response không hợp lệ |
-| `evaluation_duration_seconds` | Thời lượng gọi judge |
-| `evaluation_coverage` | Tỷ lệ case có verdict đáng tin |
-| `evaluation_quality_pass_rate` | Tỷ lệ pass trên số case có verdict |
+| `evaluation_cases_total` | Number of cases in the dataset |
+| `evaluation_attempts_total` | Total attempts including retries |
+| `evaluation_evaluated_total` | Cases with a valid pass/fail verdict |
+| `evaluation_errors_total` | Execution errors calling the judge |
+| `evaluation_invalid_total` | Invalid inputs/outputs/responses |
+| `evaluation_duration_seconds` | Duration of judge calls |
+| `evaluation_coverage` | Share of cases with a reliable verdict |
+| `evaluation_quality_pass_rate` | Pass rate over cases with a verdict |
 
-Đây là **tên metric đề xuất**, không phải danh sách metric có sẵn của Spring AI. Observability của ChatModel có thể cung cấp metric token usage, với tên trong tài liệu là `gen_ai.client.token.usage`. Token/chi phí cần được xác định từ provider và bảng giá áp dụng, không phải từ `EvaluationResponse.getScore()`.
+These are **suggested metric names**, not a built-in Spring AI metric catalog. `ChatModel` observability can emit token usage metrics, documented as `gen_ai.client.token.usage`. Tokens and costs must come from the provider and applicable pricing tables, never from `EvaluationResponse.getScore()`.
 
-### 14.1. Ví dụ dùng Micrometer cho kết quả từng ca
+### 14.1. Example Using Micrometer for Per-Case Outcomes
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -771,14 +771,14 @@ public final class EvaluationTelemetry {
         String status = outcome.status().name();
 
         Counter.builder("app.ai.evaluation.cases")
-            .description("Số ca theo trạng thái")
+            .description("Cases by outcome status")
             .tag("criterion", criterion)
             .tag("status", status)
             .register(registry)
             .increment();
 
         Timer.builder("app.ai.evaluation.duration")
-            .description("Thời gian gọi evaluator")
+            .description("Evaluator execution duration")
             .tag("criterion", criterion)
             .tag("status", status)
             .register(registry)
@@ -787,11 +787,11 @@ public final class EvaluationTelemetry {
 }
 ```
 
-Cần kiểm soát tập giá trị của `criterion` và `status`. Không đưa nguyên văn câu hỏi, feedback, tài liệu, `caseId` hay từng `runId` vào metric labels; đây là dữ liệu có cardinality cao, đôi khi nhạy cảm. Muốn mở nguyên nhân một ca lỗi, dùng correlation ID ở bản ghi report/log/trace có kiểm soát truy cập.
+Keep the value sets of `criterion` and `status` bounded. Never put verbatim questions, feedback, documents, `caseId`, or per-run `runId` into metric labels; those have high cardinality and can be sensitive. To investigate why a case failed, look up a correlation ID in access-controlled reports/logs/traces.
 
-### 14.2. Tách thời gian của generation và judge
+### 14.2. Separating Generation Duration from Judge Duration
 
-Theo dõi ít nhất:
+Track at least:
 
 ```text
 retrievalDuration
@@ -805,28 +805,28 @@ judgeEstimatedCost
 evaluationAttemptCount
 ```
 
-Không gộp toàn bộ judge duration vào latency phục vụ người dùng rồi kết luận model sinh trả lời chậm. Retry judge có thể tiêu thụ tiền dù request timeout ở phía client. Lưu usage theo **mỗi attempt** nếu provider cung cấp.
+Do not lump total judge duration into user-facing latency and conclude the generation model slowed down. Judge retries can incur charges even if the client timed out. Record usage **per attempt** when provided by the provider.
 
-### 14.3. Tránh lộ dữ liệu khi ghi log
+### 14.3. Preventing Data Leaks When Logging
 
-Prompt, completion, tài liệu truy xuất và tool arguments có thể chứa PII hoặc bí mật. Tài liệu Spring AI cảnh báo việc bật log nội dung prompt/completion và tool-call arguments/results có rủi ro làm lộ dữ liệu; nhiều loại nội dung không được xuất theo mặc định.
+Prompts, completions, retrieved documents, and tool arguments may contain PII or secrets. Spring AI documentation warns that enabling logging of prompt/completion content and tool-call arguments/results carries data-exposure risks; many payload types are not logged by default.
 
-Nên ghi lỗi đã chuẩn hóa, stage, status, attempt, version và trace ID. Chỉ bật raw judge output ở môi trường có kiểm soát, giới hạn thời gian lưu, che PII/secrets và không in exception message thô ra người dùng.
+Log normalized error codes, stage, status, attempt, version, and trace ID. Enable raw judge output logging only in controlled environments with retention limits, PII/secret redaction, and never print raw exception messages to end users.
 
-## 15. Tính quality pass rate và coverage đúng mẫu số
+## 15. Computing Quality Pass Rate and Coverage with the Right Denominator
 
-Giả sử có 100 case:
+Suppose there are 100 cases:
 
-| Trạng thái | Số lượng |
+| Status | Count |
 |---|---:|
 | `EVALUATED_PASS` | 81 |
 | `EVALUATED_FAIL` | 9 |
 | `INVALID_INPUT` | 5 |
 | `EVALUATION_ERROR` | 3 |
 | `INVALID_JUDGE_OUTPUT` | 2 |
-| **Tổng** | **100** |
+| **Total** | **100** |
 
-Chỉ có `81 + 9 = 90` ca có verdict chất lượng hợp lệ.
+Only `81 + 9 = 90` cases have valid quality verdicts.
 
 \[
 \text{Quality pass rate}=\frac{81}{81+9}=90\%
@@ -844,101 +844,100 @@ Chỉ có `81 + 9 = 90` ca có verdict chất lượng hợp lệ.
 \text{Invalid judge output rate}=\frac{2}{100}=2\%
 \]
 
-Nếu gọi `81/100=81%` là quality pass rate thì lỗi đánh giá đã bị trộn vào lỗi ứng dụng. Nếu chỉ báo 90% pass mà không nêu coverage 90% thì báo cáo bỏ qua 10 case chưa có verdict. Vì vậy, luôn công bố **pass rate, coverage, error rate, kích thước dataset và tiêu chí**.
+Calling `81/100=81%` the quality pass rate mixes evaluation errors into application failures. Reporting 90% pass without stating 90% coverage hides the 10 cases lacking verdicts. Always report **pass rate, coverage, error rate, dataset size, and criterion**.
 
-Một case được retry ba lần nhưng cuối cùng pass vẫn là **một case pass**, còn ba lần thử được ghi vào metric attempts, latency và chi phí. Không nhân mẫu số số ca theo số lần retry.
+A case retried three times that eventually passes is still **one passing case**, while the three attempts are recorded in attempt, latency, and cost metrics. Do not multiply the case denominator by retry counts.
 
-### 15.1. So sánh các phiên bản
+### 15.1. Comparing Versions
 
-Khi tỷ lệ fail tăng từ prompt v10 sang v11:
+When the failure rate rises from prompt v10 to v11:
 
-1. Xác nhận cùng dataset, gold sources và điều kiện chấm.
-2. Giữ hoặc ghi rõ judge model, judge prompt/parser và rubric version.
-3. So sánh case chuyển từ pass sang fail, không chỉ nhìn điểm trung bình.
-4. Kiểm tra những case lỗi judge hoặc thiếu dữ liệu; chúng không phải bằng chứng chất lượng giảm.
-5. Mở traces retrieval/generation/tool cho các case cụ thể.
-6. Nếu chỉ đổi judge, chạy lại cùng bộ câu trả lời cố định để tách ảnh hưởng của judge khỏi ứng dụng.
+1. Verify identical dataset, gold sources, and evaluation settings.
+2. Keep or explicitly record the judge model, judge prompt/parser, and rubric version.
+3. Compare cases that flipped from pass to fail rather than looking only at averages.
+4. Inspect cases with judge errors or missing data; they are not evidence of quality degradation.
+5. Open retrieval/generation/tool traces for those specific cases.
+6. If only the judge changed, re-run on the same fixed set of answers to separate judge effects from application effects.
 
-Việc tăng hoặc giảm token/latency có thể là manh mối, nhưng không chứng minh nguyên nhân trực tiếp nếu chưa xem dữ liệu từng case.
+Token or latency increases/decreases can be clues, yet do not prove direct causality without inspecting per-case data.
 
-## 16. Cách vận hành theo môi trường
+## 16. Operating by Environment
 
-| Môi trường | Chiến lược phù hợp |
+| Environment | Appropriate Strategy |
 |---|---|
-| Unit test | Để bug Java/validator xuất hiện rõ; dùng evaluator giả, không gọi model |
-| Integration test | Để lỗi provider hoặc RAG làm test báo lỗi; giữ stack trace an toàn |
-| Batch evaluation | Bắt lỗi theo case để tiếp tục, ghi status và coverage |
-| Quality gate CI/CD | Quy định ngưỡng pass **và** độ phủ/độ tin cậy của judge |
-| Production monitoring | Lấy mẫu hoặc đánh giá bất đồng bộ khi phù hợp với độ trễ/chi phí |
-| Tool có side effect | Cô lập môi trường, không retry mù quáng; kiểm tra idempotency |
+| Unit test | Surface Java/validator bugs clearly; use mock evaluators, no model calls |
+| Integration test | Let provider or RAG errors fail the test; keep stack traces secure |
+| Batch evaluation | Catch errors per case to continue; record status and coverage |
+| CI/CD quality gate | Enforce pass thresholds **and** judge coverage/reliability requirements |
+| Production monitoring | Sample or evaluate asynchronously when fitting latency/cost budgets |
+| Tools with side effects | Isolate environments, avoid blind retries; enforce idempotency |
 
-Nếu đánh giá dùng để chặn một tác vụ quan trọng, chính sách xử lý khi judge không sẵn sàng (dừng hay cho tiếp tục) phải phụ thuộc rủi ro nghiệp vụ. Không tự mặc định fail-open hoặc fail-closed cho mọi sản phẩm.
+If evaluation gates a critical workflow, the fallback policy when the judge is unavailable (fail-closed vs. fail-open) must match business risk. Never apply fail-open or fail-closed blindly across all products.
 
-## 17. Tình huống thực hành
+## 17. Practice Scenarios
 
-### Tình huống 1 — Đổi judge mà chất lượng có vẻ giảm
+### Scenario 1 — Judge Changed and Quality Appears to Drop
 
-Phiên bản ứng dụng và dataset giữ nguyên. Sau khi thay judge model, pass rate relevance giảm mạnh. Một số raw judge output có dạng `YES, this is relevant`.
+Application version and dataset remain unchanged. After swapping the judge model, the relevance pass rate drops sharply. Some raw judge outputs look like `YES, this is relevant`.
 
-**Phân tích:** trước tiên kiểm tra hợp đồng định dạng và parser. Nếu parser chỉ chấp nhận chính xác `YES`, đây có thể là lỗi tương thích đầu ra judge. Hãy xử lý ở tầng judge/prompt/parser, thêm test hồi quy và chạy lại trên cùng bộ output cố định trước khi quy lỗi cho model sinh.
+**Analysis:** inspect the formatting contract and parser first. If the parser only accepts exact `YES`, this may be a judge output-compatibility issue. Address it at the judge/prompt/parser layer, add regression tests, and re-run on the same fixed outputs before blaming the generation model.
 
-### Tình huống 2 — Chỉ có score bằng 0
+### Scenario 2 — Score Is Only 0
 
-Một custom evaluator trả `isPass()==true, getScore()==0.0f`.
+A custom evaluator returns `isPass()==true, getScore()==0.0f`.
 
-**Phân tích:** đây không nhất thiết là lỗi. Kiểm tra constructor và scale của implementation. Có evaluator không cung cấp score có ý nghĩa nhưng vẫn trả verdict pass. Không dùng score bằng 0 để suy ra provider lỗi.
+**Analysis:** this is not necessarily a bug. Inspect the implementation's constructor and scale. Evaluators can omit meaningful scores while still returning a passing verdict. Never infer provider failure from a 0 score.
 
-### Tình huống 3 — Hết quota giữa batch
+### Scenario 3 — Quota Exhausted Mid-Batch
 
-Bộ dataset 200 case, 150 case đã có verdict; 50 case còn lại gặp rate limit.
+In a 200-case dataset, 150 cases received verdicts; the remaining 50 hit rate limits.
 
-**Phân tích:** báo quality pass rate **trên 150 case có verdict**, đồng thời báo coverage 75% và số ca lỗi/đã dừng. Nếu có retry, ghi số attempts và chi phí. Không kết luận bộ prompt kém hơn chỉ vì 50 ca chưa chấm.
+**Analysis:** report quality pass rate **over the 150 cases with verdicts**, alongside 75% coverage and the count of errored/stopped cases. If retries occurred, report attempts and cost. Never conclude the prompt got worse simply because 50 cases were not scored.
 
-### Tình huống 4 — Fact checking thiếu context
+### Scenario 4 — Fact Checking Missing Context
 
-Tài liệu tham chiếu không được đưa vào request; judge không thể xác nhận câu trả lời.
+Reference documents were not passed into the request; the judge cannot verify the answer.
 
-**Phân tích:** kiểm tra mục tiêu. Nếu là đánh giá fact checking với nguồn bắt buộc, báo thiếu chứng cứ. Nếu đang chấm khả năng từ chối khi không có dữ liệu, đây là một case hợp lệ và cần rubric abstention riêng.
+**Analysis:** verify the goal. If evaluating fact checking with mandatory sources, report missing evidence. If testing refusal behavior when data is absent, this is a valid case requiring a dedicated abstention rubric.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Có nên retry khi evaluator trả `isPass()==false` hợp lệ?  
-**Đáp án:** Không. Đó là phán quyết chất lượng, không phải lỗi tạm thời.
+**Question 1.** Should you retry when an evaluator returns a valid `isPass()==false`?  
+**Answer:** No. That is a quality verdict, not a transient error.
 
-**Câu 2.** Lỗi HTTP 429 có được coi là quality fail không?  
-**Đáp án:** Không. Đây là lỗi khả năng thực thi đánh giá; có thể retry có giới hạn theo chính sách provider.
+**Question 2.** Is an HTTP 429 error counted as a quality failure?  
+**Answer:** No. It is an evaluation execution failure; bounded retries may apply per provider policy.
 
-**Câu 3.** Chỉ nhìn `EvaluationResponse(false,...)` có phân biệt được judge trả `NO` với judge trả `YES because...` không?  
-**Đáp án:** Không chắc. Nếu implementation đã gom cả hai về false, cần raw judge output hoặc adapter/parser riêng mới chẩn đoán được.
+**Question 3.** Looking only at `EvaluationResponse(false,...)`, can you distinguish a judge returning `NO` from a judge returning `YES because...`?  
+**Answer:** Not reliably. If the implementation mapped both to false, you need raw judge output or a custom adapter/parser to diagnose it.
 
-**Câu 4.** Vì sao phải tách generation latency khỏi judge latency?  
-**Đáp án:** Để không quy thời gian của phép đánh giá vào thời gian phục vụ người dùng và tính đúng chi phí/độ trễ của từng thành phần.
+**Question 4.** Why separate generation latency from judge latency?  
+**Answer:** So evaluation duration is not misattributed to user-facing serving time, and to accurately attribute cost and latency to each component.
 
-**Câu 5.** Một case có ba attempts và cuối cùng pass, nên đếm bao nhiêu quality cases?  
-**Đáp án:** Một case pass, ba attempts trong chỉ số vận hành.
+**Question 5.** A case took three attempts and eventually passed; how many quality cases should be counted?  
+**Answer:** One passing case, and three attempts in operational metrics.
 
-## 18. Checklist và tài liệu tham khảo
+## 18. Checklist and References
 
-Trước khi công bố kết quả đánh giá, hãy xác nhận:
+Before publishing evaluation results, confirm:
 
-- [ ] Input đúng rubric và đúng context của lượt RAG.
-- [ ] Tách verdict pass/fail khỏi lỗi gọi judge, invalid input/output.
-- [ ] Test parser với `YES`, `NO`, null, chuỗi rỗng và output dài.
-- [ ] Có giới hạn retry và deadline tổng, không retry để ép ra pass.
-- [ ] Version hóa judge, prompt, parser, rubric và dataset.
-- [ ] Báo quality pass rate đi kèm coverage/error rate.
-- [ ] Phân biệt token, latency và chi phí generation với evaluation.
-- [ ] Bảo vệ prompt, context, raw output và log khỏi lộ dữ liệu.
+- [ ] Inputs match the rubric and exact context of the RAG turn.
+- [ ] Pass/fail verdicts are separated from judge call errors and invalid inputs/outputs.
+- [ ] Parsers are tested on `YES`, `NO`, null, empty strings, and verbose outputs.
+- [ ] Bounded retries and overall deadlines are enforced; never retry to force a pass.
+- [ ] Judges, prompts, parsers, rubrics, and datasets are versioned.
+- [ ] Quality pass rate is reported alongside coverage/error rate.
+- [ ] Generation tokens, latency, and cost are separated from evaluation metrics.
+- [ ] Prompts, context, raw outputs, and logs are protected against data leaks.
 
-**Tài liệu chính thức:**
+**Official documentation:**
 
-1. [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `RelevancyEvaluator`, `FactCheckingEvaluator` và ví dụ RAG.
-2. [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): dữ liệu đầu vào và constructor.
+1. [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `RelevancyEvaluator`, `FactCheckingEvaluator`, and RAG examples.
+2. [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): input data and constructors.
 3. [Javadoc — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
-4. [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): hợp đồng `evaluate(EvaluationRequest)`.
-5. [Spring AI — RelevancyEvaluator source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/evaluation/RelevancyEvaluator.java): kiểm tra logic parser ở nhánh source tương ứng với phiên bản dependency.
-6. [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/traces của model, advisor, tool calling và bảo mật dữ liệu quan sát.
-7. [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): hành vi tool execution và các tín hiệu chẩn đoán.
+4. [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): `evaluate(EvaluationRequest)` contract.
+5. [Spring AI — RelevancyEvaluator source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/evaluation/RelevancyEvaluator.java): inspect parser logic on the source branch matching your dependency version.
+6. [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/traces for models, advisors, tool calling, and observability data security.
+7. [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool execution behavior and diagnostic signals.
 
-*Các trạng thái lỗi, parser, runner, validator, retry policy, schema báo cáo và tên metric trong bài là ví dụ do ứng dụng thiết kế. Chúng không phải tính năng mặc định của interface Evaluator. Hãy kiểm tra source/Javadoc tương ứng với version Spring AI thực tế trước khi biên dịch và triển khai.*
-
+*Error statuses, parsers, runners, validators, retry policies, report schemas, and metric names in this lesson are application-designed examples. They are not built-in features of the Evaluator interface. Verify source/Javadoc matching your actual Spring AI version before compiling and deploying.*

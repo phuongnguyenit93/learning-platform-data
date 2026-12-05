@@ -1,53 +1,53 @@
-# Giới hạn connection đến hệ thống ngoài khi scale Spring Batch
+# Connection Limits to External Systems When Scaling Spring Batch
 
-Một Spring Batch job ban đầu dùng bốn thread và gọi API đối tác rất ổn định. Sau khi tăng lên 32 thread, job bắt đầu gặp `connection acquisition timeout`, HTTP `429`, `503`, lỗi `too many connections` ở database và những lần retry kéo dài. CPU của ứng dụng vẫn còn dư, nhưng thông lượng **item đã commit** lại giảm. Nguyên nhân thường không nằm ở số CPU: **tài nguyên của hệ thống ngoài có giới hạn**, còn concurrency của batch đang vượt ngân sách kết nối, request hoặc transaction mà hệ thống đó có thể phục vụ.
+A Spring Batch job initially runs with four threads and calls a partner API smoothly. After scaling up to 32 threads, the job begins hitting `connection acquisition timeout`, HTTP `429`, `503`, database `too many connections` errors, and prolonged retries. Application CPU still has spare capacity, yet **committed item** throughput drops. The root cause is usually not CPU count: **external system resources are finite**, and batch concurrency is exceeding the connection, request, or transaction budget that external system can serve.
 
-**Giới hạn connection đến hệ thống ngoài** là thiết kế số kết nối có thể mở, số lời gọi được phép đồng thời, hàng đợi chờ và lưu lượng tối đa theo endpoint/tenant trên **toàn bộ các JVM worker**. Trong Spring Batch, bài toán này xuất hiện khi `ItemReader`, `ItemProcessor`, `ItemWriter` gọi REST/gRPC, JDBC, SFTP, message broker hoặc dịch vụ lưu trữ.
+**Connection limits to external systems** involve designing openable connections, allowed concurrent calls, wait queues, and maximum traffic per endpoint/tenant across **all worker JVMs**. In Spring Batch, this arises whenever `ItemReader`, `ItemProcessor`, or `ItemWriter` invokes REST/gRPC, JDBC, SFTP, message brokers, or storage services.
 
-Bài thuộc chương **Resource pool** của module **SPRING_BATCH_SCALING_OPERATIONS**, với bối cảnh mở rộng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Trọng tâm là đưa ra ngân sách tài nguyên đo được để vừa tăng tốc batch, vừa giữ **thread safety, retry/restart, idempotency và giới hạn SLA**. Các cấu hình dưới đây minh họa cho Java 17, Spring Batch 5.x và Spring Framework 6.x; cần xác nhận phiên bản dependency và đặc điểm hạ tầng thực tế trước khi áp dụng.
+This lesson belongs to the **Resource pool** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, within the context of scaling multi-threaded steps, parallel steps, partitioning, and distributed topologies. The focus is establishing a measurable resource budget to speed up batch processing while preserving **thread safety, retry/restart capability, idempotency, and SLA compliance**. Configurations below illustrate Java 17, Spring Batch 5.x, and Spring Framework 6.x; confirm dependency versions and real infrastructure traits before applying them.
 
-## 1. Bốn giới hạn phải phân biệt ngay từ đầu
+## 1. Four Limits to Distinguish From the Start
 
-Không nên gọi mọi rào cản là “connection limit”. Có ít nhất bốn khái niệm khác nhau:
+Never lump every barrier under "connection limit." There are at least four distinct concepts:
 
-| Giới hạn | Đơn vị | Ví dụ | Điều nó *không* đảm bảo |
+| Limit | Unit | Example | What It Does *Not* Guarantee |
 | --- | --- | --- | --- |
-| **Số connection** | TCP/JDBC/HTTP connection đang quản lý hoặc có thể mở | Tối đa 16 HTTP/1.1 connections tới một host | Không mặc nhiên giới hạn request/giây |
-| **In-flight concurrency** | Lời gọi đang thực thi đồng thời | Tối đa 12 request API chưa hoàn tất | Không mặc nhiên khống chế tốc độ khi request rất nhanh |
-| **Rate limit** | Lời gọi hoặc đơn vị công việc trên giây/phút | 200 requests/giây cho một API key | Không giới hạn connection giữ lâu nếu request chậm |
-| **Queue/backlog** | Số tác vụ đang chờ tài nguyên | Tối đa 100 item đợi bulkhead | Không tạo thêm công suất upstream; chỉ hấp thụ burst hữu hạn |
+| **Connection count** | Managed or openable TCP/JDBC/HTTP connections | Max 16 HTTP/1.1 connections to a host | Does not inherently cap requests/second |
+| **In-flight concurrency** | Concurrently executing calls | Max 12 unfinished API requests | Does not inherently throttle rate when requests are very fast |
+| **Rate limit** | Calls or work units per second/minute | 200 requests/second for an API key | Does not cap long-held connections if requests are slow |
+| **Queue/backlog** | Tasks waiting for a resource | Max 100 items waiting on a bulkhead | Creates zero upstream capacity; only absorbs bounded bursts |
 
-Với một HTTP/1.1 client **đồng bộ**, mỗi connection thường phục vụ tối đa một request đang hoạt động tại một thời điểm; lúc ấy pool size gần với trần in-flight của client. Với HTTP/2 multiplexing, **một connection có thể chở nhiều request đồng thời**, nên giới hạn connection và giới hạn request phải được kiểm soát riêng. gRPC cũng có khái niệm stream multiplexing và flow control, không thể lấy TCP connection count làm toàn bộ ngân sách.
+With a **synchronous** HTTP/1.1 client, each connection typically serves at most one active request at a time; pool size closely approximates the client's in-flight ceiling. With HTTP/2 multiplexing, **one connection can carry multiple concurrent requests**, so connection limits and request limits must be controlled separately. gRPC likewise has stream multiplexing and flow control, so TCP connection count cannot serve as the entire budget.
 
-**Công thức thực hành:** Tách rõ:
+**Practical formula:** Clearly separate:
 
-- `C_conn` — số kết nối tối đa có thể mở.
-- `C_inflight` — số operation đang thực hiện đồng thời.
-- `Q_rate` — quota request/giây hoặc đơn vị/giây.
-- `Q_wait` — số tác vụ được đợi có giới hạn.
-- `T_deadline` — thời gian tối đa một attempt/operation được phép chiếm.
+- `C_conn` — maximum openable connections.
+- `C_inflight` — concurrently executing operations.
+- `Q_rate` — quota in requests/second or units/second.
+- `Q_wait` — bounded number of waiting tasks.
+- `T_deadline` — maximum time one attempt/operation is allowed to occupy.
 
-Một hệ thống ổn định cần cấu hình **đồng thời các giới hạn liên quan**, chứ không chỉ tăng `maximumPoolSize`.
+A stable system configures **all relevant limits together**, rather than merely raising `maximumPoolSize`.
 
-## 2. Vì sao tăng thread không đồng nghĩa tăng thông lượng?
+## 2. Why More Threads Do Not Automatically Mean Higher Throughput
 
-Giả sử 20 worker thread, mỗi item phải chờ 300 ms cho một API call. Nếu một thread chỉ thực hiện một lời gọi tại một thời điểm, thông lượng lý tưởng do latency giới hạn:
+Suppose 20 worker threads each wait 300 ms per item for an API call. If one thread executes only one call at a time, ideal throughput is latency-bound:
 
 \[
 R_{\mathrm{ideal}}\approx\frac{C_{\mathrm{inflight}}}{L}
 \]
 
-Trong đó `L` là latency trung bình tính bằng giây, chưa tính xử lý/queue/rollback.
+Where `L` is average latency in seconds, excluding processing, queuing, and rollbacks.
 
-Với `C_inflight = 20` và `L = 0,3` giây:
+With `C_inflight = 20` and `L = 0.3` seconds:
 
 \[
-R_{\mathrm{ideal}}\approx\frac{20}{0,3}\approx66,7\text{ requests/giây}
+R_{\mathrm{ideal}}\approx\frac{20}{0.3}\approx66.7\text{ requests/second}
 \]
 
-Nếu API chỉ cho 50 requests/giây, tăng từ 20 lên 60 thread có thể làm nhiều request bị throttling hơn, phải retry nhiều hơn và thậm chí giảm thông lượng hữu ích. Nếu API chịu tối đa 8 request đồng thời, pool 20 connections cũng không giúp.
+If the API allows only 50 requests/second, increasing from 20 to 60 threads can trigger more throttling, more retries, and even lower useful throughput. If the API sustains at most 8 concurrent requests, a 20-connection pool will not help either.
 
-Một trần đơn giản cho hệ thống đồng bộ là:
+A simple ceiling for synchronous systems is:
 
 \[
 R_{\mathrm{useful}}\lesssim
@@ -58,9 +58,9 @@ R_{\mathrm{upstream\ capacity}}
 \right)
 \]
 
-Công thức chỉ là **ước lượng công suất**, không phải cam kết SLA; P95/P99, transaction, batch windows và retry có thể làm kết quả thực thấp hơn.
+This formula is only a **capacity estimate**, not an SLA guarantee; P95/P99 latency, transactions, batch windows, and retries can push real results lower.
 
-## 3. Bản đồ tài nguyên từ một chunk tới hệ thống ngoài
+## 3. Resource Map from One Chunk to External Systems
 
 ```mermaid
 flowchart LR
@@ -75,52 +75,52 @@ flowchart LR
     I --> A
 ```
 
-Những điểm có thể tạo hàng chờ:
+Where queues can form:
 
-1. Task được chờ trong `TaskExecutor` khi worker pool bận.
-2. Task đã chiếm worker thread nhưng đang đợi semaphore/bulkhead.
-3. Client đang chờ HTTP connection hoặc JDBC connection.
-4. Request đã đến hệ thống ngoài nhưng chờ thread pool/connection/lock của upstream.
-5. Response đã về nhưng worker chờ ghi DB hoặc checkpoint.
-6. Retry tạo lại nhiều attempt khi upstream vừa thất bại.
+1. Tasks waiting in `TaskExecutor` when the worker pool is busy.
+2. Tasks holding a worker thread while waiting on a semaphore/bulkhead.
+3. Clients waiting for an HTTP or JDBC connection.
+4. Requests reaching the external system and waiting on upstream thread pools/connections/locks.
+5. Responses returned while the worker waits to write to the DB or checkpoint.
+6. Retries generating extra attempts right after upstream failures.
 
-**Đừng đặt hàng đợi vô hạn ở nhiều tầng.** Nếu Executor queue, semaphore waiters, HTTP pending-acquire và broker đều cho phép backlog không giới hạn, hệ thống có thể hết heap hoặc trượt batch window trước khi thấy timeout.
+**Never place unbounded queues across multiple layers.** If the Executor queue, semaphore waiters, HTTP pending-acquire queue, and broker all allow unbounded backlogs, the system can exhaust heap or miss its batch window before seeing timeouts.
 
-## 4. Phân loại theo hệ thống ngoài
+## 4. Categorizing by External System
 
-| Hệ thống | Tài nguyên phải giới hạn | Lỗi thường gặp |
+| System | Resources to Bound | Common Errors |
 | --- | --- | --- |
 | REST HTTP/1.1 | Total/per-route connections, pending acquire, in-flight, requests/s | Pool exhausted, 429/503, connection reset |
-| HTTP/2/gRPC | Connections, streams/in-flight RPCs, deadlines, per-service quota | Concurrent stream limit, flow control, deadline exceeded |
-| RDBMS qua JDBC | Connections, active transactions, lock waits, query concurrency | Pool checkout timeout, too many clients, deadlock |
+| HTTP/2 / gRPC | Connections, streams/in-flight RPCs, deadlines, per-service quotas | Concurrent stream limit, flow control, deadline exceeded |
+| RDBMS via JDBC | Connections, active transactions, lock waits, query concurrency | Pool checkout timeout, too many clients, deadlocks |
 | SFTP/SSH | Sessions, channels, file handles, remote server max sessions | Session/channel closed, too many sessions |
-| Kafka | Producer lifecycle, in-flight sends, buffer memory, partitions; consumer threads | Buffer exhaustion, timeout, lag; consumer not thread-safe |
+| Kafka | Producer lifecycle, in-flight sends, buffer memory, partitions; consumer threads | Buffer exhaustion, timeouts, lag; consumer not thread-safe |
 | RabbitMQ/JMS | Connections, channels/sessions, consumer concurrency, prefetch, acknowledgments | Channel closed, unacked backlog, redelivery |
-| Object storage/cloud API | HTTP connections/in-flight, quota, multipart concurrency | Throttling, socket/port exhaustion, retries |
-| SaaS theo tenant | Quota theo API key/tenant, requests/s, concurrency toàn tenant | 429, quota exceeded, tài khoản bị throttle |
+| Object storage / cloud API | HTTP connections/in-flight, quotas, multipart concurrency | Throttling, socket/port exhaustion, retries |
+| Multi-tenant SaaS | Quotas per API key/tenant, requests/s, tenant-wide concurrency | 429, quota exceeded, throttled account |
 
-Một kết nối vật lý không tương đương một “slot công việc” ở mọi loại client. Chẳng hạn `KafkaProducer` thường hỗ trợ gọi từ nhiều thread và quản lý IO/buffering nội bộ, trong khi `KafkaConsumer` không thread-safe để chia sẻ tùy tiện; `JMS Session` cũng không nên dùng chung không kiểm soát giữa nhiều thread. Cần theo contract của từng driver/broker.
+One physical connection does not equal one "work slot" in every client. For instance, `KafkaProducer` normally supports multi-threaded calls and manages I/O/buffering internally, whereas `KafkaConsumer` is not thread-safe for arbitrary sharing; `JMS Session` should likewise never be shared uncontrolled across threads. Follow each driver/broker's contract.
 
-## 5. Ngân sách kết nối phải tính trên toàn cluster
+## 5. Connection Budgets Must Be Calculated Cluster-Wide
 
-Giả sử API cho tối đa **120 HTTP/1.1 connections** từ hệ thống của bạn. Có 6 pod, mỗi pod cấu hình HTTP client `maxConnPerRoute=20`:
+Suppose an API permits at most **120 HTTP/1.1 connections** from your system. There are 6 pods, each configuring its HTTP client with `maxConnPerRoute=20`:
 
 \[
 C_{\mathrm{total,configured}}\le6\times20=120
 \]
 
-Nếu HPA scale thành 10 pod mà giữ cấu hình, tổng trần thành **200**, vượt ngân sách. Chưa tính pod canary khi rolling deployment, scheduler riêng hoặc job khác cùng dùng API.
+If HPA scales to 10 pods while keeping that config, the total ceiling becomes **200**, exceeding the budget—excluding canary pods during rolling deployments, separate schedulers, or other jobs calling the same API.
 
-| Nhóm ứng dụng | Số JVM | Per-route max/JVM | Trần lý thuyết |
+| Application Group | JVMs | Per-Route Max/JVM | Theoretical Ceiling |
 | --- | ---: | ---: | ---: |
-| Batch manager gọi API | 2 | 10 | 20 |
+| Batch manager calling API | 2 | 10 | 20 |
 | Partition workers | 8 | 12 | 96 |
 | Canary/rolling pods | 2 | 12 | 24 |
-| **Tổng** | **12** | | **140** |
+| **Total** | **12** | | **140** |
 
-Nếu upstream cho 120 connection, cấu hình trên đã có khả năng vượt trần. **Trần không phải số connections luôn đang mở**: pool có thể tạo connection theo nhu cầu và đóng idle connections. Tuy vậy, phải lập ngân sách theo tình huống tải cực đại chứ không chỉ snapshot trung bình.
+If upstream allows 120 connections, this configuration can already breach the ceiling. **The ceiling is not always-open connections**: pools create connections on demand and evict idle ones. Still, budget for peak load rather than average snapshots.
 
-Công thức cần kiểm tra:
+Formula to verify:
 
 \[
 C_{\mathrm{configured,cluster}}=
@@ -130,29 +130,29 @@ C_{\mathrm{perInstance},i}
 \right)
 \]
 
-Với giới hạn **đồng thời toàn API key** chứ không phải riêng mỗi client, per-pod semaphore/pool **không thể tạo hard cap toàn cụm** nếu autoscale thay đổi. Khi ấy phải dùng distributed rate limiter/bulkhead, service gateway có quota chung, hoặc giới hạn replica và concurrency theo policy vận hành.
+For a **global API-key concurrency limit** rather than per-client limits, per-pod semaphores/pools **cannot enforce a cluster-wide hard cap** if autoscaling changes replica counts. In that case, use a distributed rate limiter/bulkhead, a service gateway with shared quotas, or operational limits on replicas and concurrency.
 
-## 6. Số connection, số thread và partition không nhất thiết bằng nhau
+## 6. Connection Count, Thread Count, and Partitions Need Not Be Equal
 
-Một ví dụ local partitioning:
+A local partitioning example:
 
-- `gridSize=40`, partitioner tạo 40 partition.
-- `ThreadPoolTaskExecutor` cho tối đa 8 partition chạy đồng thời.
-- Mỗi partition xử lý chunk tuần tự và gọi một API đồng bộ.
-- HTTP pool cho tối đa 6 connection đến endpoint này.
+- `gridSize=40`; the partitioner creates 40 partitions.
+- `ThreadPoolTaskExecutor` runs up to 8 partitions concurrently.
+- Each partition processes chunks sequentially and makes one synchronous API call.
+- The HTTP pool allows at most 6 connections to this endpoint.
 
-Số request đồng thời khả dĩ sẽ bị ràng buộc bởi **6 HTTP connections** (trong trường hợp một request hoạt động/connection), không phải 40 partition hay 8 thread. Hai thread có thể phải **đợi acquire** trong khi đang giữ slot executor.
+Maximum possible concurrent requests will be constrained by **6 HTTP connections** (assuming one active request per connection), not 40 partitions or 8 threads. Two threads may **wait to acquire** while still holding executor slots.
 
-Trong remote partitioning, `gridSize` tạo các phần việc; tổng worker concurrency lại phụ thuộc worker instances và executor của từng worker. HTTP pool 6/worker trên 20 workers có thể tạo trần 120 request đồng thời, chứ không phải 6 của toàn job.
+In remote partitioning, `gridSize` defines work slices; total worker concurrency depends on worker instances and each worker's executor. An HTTP pool of 6/worker across 20 workers creates a 120 concurrent request ceiling, not 6 across the entire job.
 
-Trong remote chunking, manager đọc và chuyển `ChunkRequest`; worker xử lý chunk. Concurrency chịu cả **in-flight chunks, worker consumers và HTTP pool**, không thể chỉ đặt `gridSize` như local partitioning để áp một giới hạn toàn cụm.
+In remote chunking, the manager reads and dispatches `ChunkRequest`s while workers process chunks. Concurrency depends on **in-flight chunks, worker consumers, and HTTP pools** together; you cannot simply tune `gridSize` like local partitioning to enforce a cluster-wide limit.
 
-## 7. Dùng connection pool HTTP thay vì tạo client mỗi item
+## 7. Use an HTTP Connection Pool Instead of Creating a Client Per Item
 
 Anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: tạo HTTP client/network resources liên tục theo từng item.
+// ANTI-PATTERN: repeatedly creating HTTP client/network resources per item.
 @Override
 public Output process(Input item) {
     RestClient client = RestClient.create(
@@ -161,15 +161,15 @@ public Output process(Input item) {
 }
 ```
 
-Đoạn này không nên là chiến lược quản lý HTTP pool cho workload lớn. Tùy request factory/client mặc định, bạn có thể không nhận được pooling/connection limit có chủ đích và khó theo dõi tài nguyên, timeout hoặc reuse.
+This should never be the HTTP pool strategy for large workloads. Depending on default request factories/clients, you may get neither intentional pooling/connection caps nor clean observability over resources, timeouts, or reuse.
 
-**Thiết kế phù hợp hơn:** Tạo **một client đã cấu hình pool** trong Spring context, inject vào processor/writer; đặt giới hạn tổng/per-route, connection request timeout, connect timeout và response timeout. Một client thread-safe có thể được dùng bởi nhiều worker threads theo contract của implementation.
+**Better design:** Create **one pool-configured client** in the Spring context and inject it into processors/writers; configure total/per-route limits, connection-request timeout, connect timeout, and response timeout. A thread-safe client can serve multiple worker threads per its implementation contract.
 
-**Không bắt buộc một client cho toàn application:** Có thể cần **pool riêng theo upstream quan trọng** để một service chậm không chiếm hết connection của service khác. Tuy nhiên quá nhiều pool riêng cũng làm tổng sockets, FD và TLS sessions tăng; đo trước khi tách.
+**One client for the whole application is not mandatory:** You may need **separate pools per critical upstream** so one slow service does not starve connections for another. However, too many separate pools inflate sockets, FDs, and TLS sessions; measure before splitting.
 
-## 8. Ví dụ Spring Framework 6.x + Apache HttpClient 5: pool HTTP/1.1 có giới hạn
+## 8. Spring Framework 6.x + Apache HttpClient 5 Example: Bounded HTTP/1.1 Pool
 
-Ví dụ dưới đây minh họa client đồng bộ cho `RestClient` với Apache HttpClient 5. Cần dependency `httpclient5` tương thích Spring Framework 6.x. Đây là *outbound client*, không liên quan tới JDBC `JobRepository`.
+The example below illustrates a synchronous `RestClient` backed by Apache HttpClient 5. It requires an `httpclient5` dependency compatible with Spring Framework 6.x. This is an *outbound client*, separate from JDBC `JobRepository`.
 
 ```java
 import org.apache.hc.client5.http.config.ConnectionConfig;
@@ -189,7 +189,7 @@ import org.springframework.web.client.RestClient;
 @Configuration
 public class PartnerHttpPoolConfiguration {
 
-    // HttpClient sở hữu và đóng manager; không đóng manager hai lần.
+    // HttpClient owns and closes the manager; do not close the manager twice.
     @Bean(name = "partnerConnectionManager", destroyMethod = "")
     public PoolingHttpClientConnectionManager partnerConnectionManager() {
         ConnectionConfig connectionConfig = ConnectionConfig.custom()
@@ -215,7 +215,7 @@ public class PartnerHttpPoolConfiguration {
 
         return HttpClients.custom()
                 .setConnectionManager(manager)
-                // HttpClient đóng manager khi bean client bị hủy.
+                // HttpClient closes the manager when the client bean is destroyed.
                 .setDefaultRequestConfig(requestConfig)
                 .disableAutomaticRetries()
                 .evictExpiredConnections()
@@ -237,25 +237,25 @@ public class PartnerHttpPoolConfiguration {
 }
 ```
 
-**Những giới hạn thực sự được đặt:**
+**Limits actually enforced:**
 
-- `setMaxConnTotal(32)`: tối đa 32 connections trong manager cho **tất cả routes** mà manager quản lý.
-- `setMaxConnPerRoute(16)`: tối đa 16 connections cho **một route** (đường đến endpoint theo semantics của HttpClient, có thể liên quan proxy/target host).
-- `setConnectionRequestTimeout(500 ms)`: thời gian chờ mượn connection từ manager; hết hạn thì fail thay vì chờ vô hạn.
-- `setConnectTimeout(2s)`: giới hạn giai đoạn thiết lập kết nối, theo transport implementation.
-- `setResponseTimeout(3s)`: giới hạn response/read inactivity theo cơ chế client; **không phải total end-to-end deadline tuyệt đối** cho mọi request.
-- `disableAutomaticRetries()`: giảm tình trạng HTTP client tự thử lại ẩn ở tầng dưới nếu Spring Batch cũng retry.
-- `evictIdleConnections(...)`/`evictExpiredConnections()` hỗ trợ loại connection không nên giữ mãi; cần giám sát churn/TLS overhead khi hạ idle TTL.
+- `setMaxConnTotal(32)`: max 32 connections in the manager across **all routes** it manages.
+- `setMaxConnPerRoute(16)`: max 16 connections for **one route** (path to an endpoint per HttpClient semantics, potentially involving proxies/target hosts).
+- `setConnectionRequestTimeout(500 ms)`: wait limit to borrow a connection from the manager; fails on expiry instead of waiting forever.
+- `setConnectTimeout(2s)`: connection-establishment timeout per transport implementation.
+- `setResponseTimeout(3s)`: response/read inactivity limit per client mechanics; **not an absolute total end-to-end deadline** for every request.
+- `disableAutomaticRetries()`: avoids hidden lower-layer HTTP retries when Spring Batch also retries.
+- `evictIdleConnections(...)`/`evictExpiredConnections()` help purge connections that should not stay open forever; monitor churn/TLS overhead when lowering idle TTL.
 
-**Điểm vận hành:** Manager là bean riêng để quan sát metrics, nhưng **HttpClient sở hữu và đóng manager** khi bean client bị hủy; `destroyMethod = ""` ở manager ngăn Spring tự suy diễn thêm một lần đóng độc lập. Không bật `setConnectionManagerShared(true)` ở mẫu này: với connection manager dùng chung, các lựa chọn tự động `evictExpiredConnections()` và `evictIdleConnections(...)` của HttpClientBuilder có thể không có hiệu lực. Nếu hệ thống thực sự cần manager dùng chung giữa nhiều HttpClient, phải thiết kế riêng tác vụ eviction và lifecycle của manager theo API phiên bản đang dùng.
+**Operational note:** The manager is exposed as its own bean for metrics inspection, yet **HttpClient owns and closes the manager** when the client bean is destroyed; `destroyMethod = ""` on the manager prevents Spring from inferring an independent second close. Do not enable `setConnectionManagerShared(true)` in this pattern: with a shared connection manager, `HttpClientBuilder`'s automatic `evictExpiredConnections()` and `evictIdleConnections(...)` helpers may not apply. If a system genuinely needs a manager shared across multiple HttpClients, design explicit eviction tasks and manager lifecycles per your exact library version.
 
-Các ví dụ dùng địa chỉ `.invalid` có chủ ý; phải thay bằng URL, DNS, TLS và policy egress thực trong môi trường triển khai.
+Examples intentionally use `.invalid` domains; substitute real URLs, DNS, TLS, and egress policies in deployment environments.
 
-## 9. Đặt thêm in-flight bulkhead: connection pool chưa đủ
+## 9. Adding an In-Flight Bulkhead: Connection Pooling Alone Is Not Enough
 
-Ngay cả khi HTTP pool đặt max 16, một task có thể chiếm thread và chờ connection. Với upstream nhạy cảm, nên đặt **bulkhead semaphore** ở tầng trước HTTP để chỉ cho phép số operation hợp lý đi vào client.
+Even with an HTTP pool capped at 16, tasks can tie up worker threads waiting on connections. For sensitive upstreams, place a **bulkhead semaphore** ahead of HTTP so only a reasonable number of operations enter the client.
 
-Ví dụ một service cho tối đa 12 request đồng thời **trong mỗi JVM**:
+Example allowing at most 12 concurrent requests **per JVM**:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -269,7 +269,7 @@ public Semaphore partnerBulkhead() {
 }
 ```
 
-Sử dụng ở gateway:
+Usage inside a gateway:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -324,50 +324,50 @@ public final class PartnerGateway {
 }
 ```
 
-**Tính chất của ví dụ:**
+**Properties of this example:**
 
-- Semaphore được inject như **singleton trong Spring context**, không tạo mới cho từng item.
-- Mọi đường gọi cùng upstream phải đi qua gateway này thì giới hạn mới có ý nghĩa; code khác bypass gateway vẫn có thể tạo request.
-- Permit được giữ từ trước request đến lúc body được đọc xong; `finally` bảo đảm release cả khi exception.
-- `tryAcquire(300 ms)` tránh giữ thread chờ vô hạn. Khi không có permit, application cần policy fail nhanh/backoff/delay/requeue phù hợp, không vội retry ngay 100 lần.
-- Semaphore đặt trước HTTP pool giúp hạn chế số task cùng tranh connection.
-- Giới hạn **12/JVM không phải 12/toàn cluster**. Với 10 worker JVM, trần hoạt động có thể lên đến 120.
-- Semaphore chỉ giới hạn concurrency của code path này, **không giới hạn requests/s** nếu một request hoàn tất rất nhanh.
+- The semaphore is injected as a **singleton in the Spring context**, never instantiated per item.
+- All code paths calling the same upstream must go through this gateway for the cap to hold; bypassing the gateway still creates requests.
+- The permit is held from before the request until the body is read; `finally` guarantees release even on exceptions.
+- `tryAcquire(300 ms)` prevents blocking threads indefinitely. When no permit is free, the application needs a sensible fail-fast/backoff/delay/requeue policy rather than immediately retrying 100 times.
+- Placing the semaphore in front of the HTTP pool limits tasks contending for connections.
+- A **12/JVM limit is not 12/cluster**. With 10 worker JVMs, active calls can reach 120.
+- The semaphore limits concurrency on this code path only; **it does not cap requests/s** if individual requests complete very fast.
 
-**Lưu ý transaction:** Nếu processor được gọi *bên trong chunk transaction*, thời gian chờ semaphore và HTTP response có thể kéo dài transaction/giữ tài nguyên đã checkout từ DB. Với API chậm, cân nhắc tách giai đoạn enrichment và write, dùng staging hoặc transaction boundary thích hợp; không mặc định giữ lock DB trong lúc chờ tài nguyên ngoài.
+**Transaction note:** If the processor runs *inside the chunk transaction*, waiting on the semaphore and HTTP response can stretch the transaction and hold checked-out DB resources. For slow APIs, consider separating enrichment and writing via staging or appropriate transaction boundaries; never blindly hold DB locks while waiting on external systems.
 
-## 10. Rate limit toàn cụm khác bulkhead tại JVM
+## 10. Cluster-Wide Rate Limits Differ from Per-JVM Bulkheads
 
-Giả sử API của đối tác giới hạn **500 requests/s cho một API key**, còn 10 worker JVM có 12 in-flight calls mỗi JVM. Nếu thời gian phục vụ là 50 ms, trong mô hình lý tưởng:
+Suppose a partner API limits an **API key to 500 requests/s**, while 10 worker JVMs allow 12 in-flight calls each. If service time is 50 ms, in an ideal model:
 
 \[
-R\approx\frac{10\times12}{0,05}
-=2.400\text{ requests/s}
+R\approx\frac{10\times12}{0.05}
+=2,400\text{ requests/s}
 \]
 
-Như vậy **bulkhead không tự bảo vệ quota 500 rps**. Cần một token bucket/leaky bucket hoặc distributed rate limiter áp dụng trên **tổng các worker dùng API key**.
+Thus **a bulkhead does not protect a 500 rps quota**. You need a token bucket/leaky bucket or distributed rate limiter governing **all workers sharing that API key**.
 
-Một bảng quyết định:
+Decision table:
 
-| Ràng buộc upstream | Giải pháp chủ đạo |
+| Upstream Constraint | Primary Solution |
 | --- | --- |
-| Tối đa 100 TCP connections | Limit per-route/pool + budget cluster |
-| Tối đa 20 concurrent operations | Bulkhead/in-flight gate; distributed nếu quota toàn cụm |
-| Tối đa 500 requests/s toàn account | Distributed rate limiter/token bucket |
-| Burst 1.000 nhưng trung bình 200 rps | Rate limiter có burst capacity theo contract |
-| Một tenant dùng hết quota tenant khác | Rate limit/bulkhead theo tenant, kèm mức tổng |
-| Upstream lỗi kéo dài | Circuit breaker, fail-fast, retry có backoff |
-| Hàng đợi lớn vượt batch window | Backpressure, bounded queue và deadline |
+| Max 100 TCP connections | Per-route/pool limits + cluster budget |
+| Max 20 concurrent operations | Bulkhead/in-flight gate; distributed if quota is cluster-wide |
+| Max 500 requests/s account-wide | Distributed rate limiter / token bucket |
+| Burst 1,000 with average 200 rps | Rate limiter with burst capacity per contract |
+| One tenant exhausts another's quota | Per-tenant rate limit/bulkhead plus global cap |
+| Sustained upstream outage | Circuit breaker, fail-fast, backoff retries |
+| Large backlog exceeds batch window | Backpressure, bounded queues, and deadlines |
 
-Giải pháp phân tán có thể đặt ở API gateway, dedicated rate-limit service hoặc kho shared-state với thao tác atomic. Phải xử lý **lease timeout, node crash, đồng hồ, availability và fail-open/fail-closed**; một counter Redis không atomic không phải rate limiter an toàn.
+Distributed solutions can live in an API gateway, a dedicated rate-limit service, or a shared-state store using atomic operations. Account for **lease timeouts, node crashes, clocks, availability, and fail-open/fail-closed modes**; a non-atomic Redis counter is not a safe rate limiter.
 
-Không nên đặt rate limiter phân tán chỉ khi thực sự cần: nếu tổng concurrency được điều phối bởi một manager duy nhất và quota đơn giản, giới hạn tại manager có thể đủ. Nhưng với remote workers độc lập, autoscale và nhiều job cùng key, cần guardrail cấp cụm.
+Do not deploy a distributed rate limiter unless genuinely needed: if total concurrency is coordinated by a single manager and quotas are simple, manager-level throttling may suffice. For independent remote workers, autoscaling, and multiple jobs sharing a key, cluster-level guardrails are needed.
 
-## 11. Bounded TaskExecutor: giới hạn việc đang thực thi và đang chờ
+## 11. Bounded TaskExecutor: Limiting Both Running and Waiting Work
 
-Tạo HTTP pool có giới hạn nhưng task executor cho phép hàng nghìn thread hoặc queue vô hạn sẽ làm hệ thống bị nghẽn ở chỗ khác.
+Configuring a bounded HTTP pool while letting the task executor spawn thousands of threads or keep an unbounded queue merely shifts the bottleneck elsewhere.
 
-Ví dụ executor bounded cho partition workers:
+Example bounded executor for partition workers:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -386,19 +386,19 @@ public TaskExecutor partitionExecutor() {
 }
 ```
 
-Cần hiểu:
+Key behaviors:
 
-- Tối đa **12 threads** đang xử lý khi executor thực sự mở rộng tới max.
-- Queue có sức chứa **24 tasks** chờ; cách executor ưu tiên queue trước mở thêm threads phụ thuộc ThreadPoolExecutor semantics.
-- Khi cả queue và active threads đều đầy, task có thể bị **reject** theo policy của executor. Phải xử lý failure/backpressure, không ném mất partition và coi là thành công.
-- Nếu mỗi active worker có thể thực hiện một HTTP call đồng bộ, 12 thread phù hợp với semaphore 12; nhưng không chứng minh downstream chấp nhận 12 in-flight.
-- Một pool **cố định** và queue nhỏ có thể dễ dự đoán hơn pool tăng co cho batch deadline nghiêm ngặt; cần benchmark.
+- Up to **12 threads** execute once the executor scales to max.
+- Queue holds **24 waiting tasks**; queuing before expanding past core follows `ThreadPoolExecutor` semantics.
+- Once queue and active threads are full, tasks **reject** per the executor's policy. Handle failures/backpressure cleanly—never drop a partition and report success.
+- If each active worker runs one synchronous HTTP call, 12 threads match a semaphore of 12, though that does not prove downstream accepts 12 in-flight calls.
+- A **fixed** pool with a small queue can be more predictable than an elastic pool for strict batch deadlines; benchmark both.
 
-Với Spring Batch local partitioning, có thể dùng executor qua `.taskExecutor(partitionExecutor)` của partition manager step. `gridSize` gợi ý số partition được tạo, **không thay thế** giới hạn thread active của executor. Khi dùng multi-threaded chunk step, cũng cần xác minh giới hạn concurrency và thread safety của reader/writer.
+With Spring Batch local partitioning, wire the executor via `.taskExecutor(partitionExecutor)` on the partition manager step. `gridSize` hints how many partitions to create, **not** the executor's active thread cap. For multi-threaded chunk steps, also verify concurrency limits and reader/writer thread safety.
 
-## 12. Timeouts phải tách theo từng giai đoạn
+## 12. Timeouts Must Be Separated Per Stage
 
-Một HTTP call có thể chậm ở nhiều nơi:
+An HTTP call can stall at multiple stages:
 
 ```mermaid
 sequenceDiagram
@@ -417,39 +417,39 @@ sequenceDiagram
     W->>B: Release permit
 ```
 
-| Timeout | Bảo vệ | Không thay thế |
+| Timeout | Protects Against | Does Not Replace |
 | --- | --- | --- |
-| Semaphore acquire timeout | Chờ in-flight permit quá lâu | HTTP connection wait |
-| Pool connection-request timeout | Chờ lấy HTTP/JDBC connection | TCP connect timeout |
-| TCP connect timeout | Không thiết lập được kết nối trong thời gian quy định | Response/read timeout |
-| Response/read timeout | Response/đọc không tiến triển đúng deadline của client | Total request deadline tuyệt đối |
-| Total operation deadline | Tổng budget của một attempt hoặc item | Việc xử lý side effect không xác định sau timeout |
-| Chunk/job deadline | Giới hạn batch window toàn bước/job | Idempotency/restart policy |
+| Semaphore acquire timeout | Waiting too long for an in-flight permit | HTTP connection wait |
+| Pool connection-request timeout | Waiting to borrow an HTTP/JDBC connection | TCP connect timeout |
+| TCP connect timeout | Failing to establish a connection within time limit | Response/read timeout |
+| Response/read timeout | Response/reading stalling past client deadline | Absolute total request deadline |
+| Total operation deadline | Overall budget for one attempt or item | Handling ambiguous side effects post-timeout |
+| Chunk/job deadline | Overall step/job batch window | Idempotency/restart policy |
 
-Nếu connection lease timeout là 500 ms, connect timeout 2 giây, response timeout 3 giây, **không nên cộng cứng thành “mỗi request tối đa 5,5 giây”** vì client, DNS, TLS, redirect, streaming và thời gian response có thể có semantics khác. Dùng total deadline/cancellation khi nghiệp vụ yêu cầu một trần end-to-end thật sự.
+If connection lease timeout is 500 ms, connect timeout is 2 seconds, and response timeout is 3 seconds, **do not naively sum them as "5.5 seconds max per request"** because clients, DNS, TLS, redirects, streaming, and response handling carry distinct semantics. Implement an explicit total deadline/cancellation when the business requires a strict end-to-end cap.
 
-Một lời gọi timeout **không chứng minh upstream chưa xử lý request**. Với POST có side effect, phải dùng operation ID/idempotency/reconciliation trước replay.
+A timed-out call **does not prove upstream never processed the request**. For side-effecting POSTs, use operation IDs/idempotency/reconciliation before replaying.
 
-## 13. Connection reuse, idle TTL, maxLifetime và TLS
+## 13. Connection Reuse, Idle TTL, maxLifetime, and TLS
 
-Pool không chỉ giới hạn số connection; nó còn giúp **tái sử dụng** connection để giảm TCP handshake, TLS và chi phí xác thực.
+A pool does not just cap connections; it **reuses** them to amortize TCP handshakes, TLS, and authentication overhead.
 
-Điều cần cân bằng:
+Factors to balance:
 
-- **Idle timeout/eviction:** Loại connection ít dùng lâu ngày; đặt quá thấp sẽ tăng reconnect/TLS churn.
-- **Maximum lifetime:** Tránh giữ connection quá già khi LB/proxy/DB chủ động cắt; không cho phép một connection chết nằm trong pool mãi.
-- **Keepalive:** Tùy giao thức/client, giúp phát hiện connection không còn hợp lệ; không thay thế timeout của request.
-- **DNS/cache/load balancing:** Pool có thể giữ connection tới backend cũ sau thay đổi DNS/failover; cần TTL và policy phù hợp.
-- **File descriptors và ephemeral ports:** Tạo/đóng connection liên tục có thể làm tăng `TIME_WAIT` và tiêu thụ NAT/SNAT ports.
-- **TLS handshake và chứng chỉ:** Connection mới có chi phí CPU/latency; không tắt xác minh TLS để “tăng tốc”.
+- **Idle timeout/eviction:** purges long-unused connections; setting too low raises reconnect/TLS churn.
+- **Maximum lifetime:** avoids holding overly aged connections that LBs/proxies/DBs silently drop; never leave dead connections sitting in the pool.
+- **Keepalive:** protocol/client-dependent mechanism to detect broken connections; does not replace request timeouts.
+- **DNS/caching/load balancing:** pools can retain connections to stale backends after DNS/failover shifts; set proper TTLs and policies.
+- **File descriptors and ephemeral ports:** constant connect/close churn spikes `TIME_WAIT` and consumes NAT/SNAT ports.
+- **TLS handshakes and certificates:** new connections cost CPU/latency; never disable TLS verification to "speed up."
 
-Với JDBC HikariCP, `maxLifetime`, `idleTimeout`, `minimumIdle` và `keepaliveTime` có semantics riêng. Với Apache HttpClient, lifetime/idle eviction thuộc connection manager/client. **Không copy nguyên giá trị TTL giữa các công nghệ** mà chưa biết server/LB timeout.
+In JDBC HikariCP, `maxLifetime`, `idleTimeout`, `minimumIdle`, and `keepaliveTime` have specific semantics. In Apache HttpClient, lifetime/idle eviction belong to the connection manager/client. **Never copy TTL values verbatim across technologies** without knowing server/LB timeouts.
 
-Nếu log cho thấy tăng `connection reset by peer` sau khoảng idle dài, hãy kiểm tra cấu hình keepalive/idle eviction của proxy và client trước khi tăng retryLimit.
+If logs show rising `connection reset by peer` after idle periods, check keepalive/idle eviction settings on proxies and clients before increasing `retryLimit`.
 
-## 14. JDBC DataSource cho hệ thống ngoài: phân biệt với JobRepository
+## 14. JDBC DataSources for External Systems: Separate from JobRepository
 
-Nhiều batch job đọc dữ liệu từ **database đối tác** và ghi vào **database nghiệp vụ**. Đồng thời JobRepository dùng database metadata. Nên phân biệt rõ **ba nguồn connection**:
+Many batch jobs read from a **partner database** and write to a **business database**, while `JobRepository` uses a metadata database. Clearly distinguish **three connection sources**:
 
 ```text
 Batch JobRepository -> metadata DataSource / metadata pool
@@ -457,9 +457,9 @@ ItemReader          -> source DataSource   / source pool
 ItemWriter          -> target DataSource   / target pool
 ```
 
-Nếu tất cả là cùng một DataSource/pool, chunk writer và metadata có thể cạnh tranh connection. Nếu tách, cần tính tổng trần connection trên từng DB server và transaction boundaries.
+If all share one DataSource/pool, chunk writers and metadata updates can contend for connections. If separated, sum connection ceilings per DB server and check transaction boundaries.
 
-Ví dụ cấu hình HikariCP cho **source database bên ngoài**:
+Example HikariCP setup for an **external source database**:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -482,49 +482,49 @@ public DataSource buildSourceDataSource(
 }
 ```
 
-Đây là factory minh họa; khi dùng Spring nên đăng ký DataSource làm bean và **đóng pool lúc shutdown**; không gọi factory mỗi lần đọc item. Secret/JDBC URL phải lấy từ quản lý cấu hình an toàn.
+This is an illustrative factory; in Spring, register the `DataSource` as a bean and **close the pool at shutdown**—never call the factory per item read. Obtain secrets and JDBC URLs from secure configuration management.
 
-**Chú ý:** Với source JDBC streaming/cursor, một reader có thể giữ connection trong suốt transaction hoặc thời gian đọc dài. Pool 8 không bảo đảm tám reader song song nếu database có giới hạn cursor/query/lock riêng. Cấu hình `fetchSize`, transaction isolation, page query và snapshot consistency có thể quan trọng hơn việc tăng connections.
+**Note:** With streaming/cursor JDBC sources, a reader can hold a connection across a long transaction or read phase. A pool of 8 does not guarantee eight parallel readers if the database enforces its own cursor/query/lock limits. Configuring `fetchSize`, transaction isolation, paged queries, and snapshot consistency often matters more than adding connections.
 
-**Không dùng pool metadata để “giải quyết” mọi lỗi source DB:** Quan sát đúng pool name và SQL trên đúng máy chủ. Nếu source DB báo `too many clients`, tăng pool phía ứng dụng thường là lựa chọn ngược.
+**Do not tune the metadata pool to "fix" source DB errors:** Watch the exact pool name and SQL on the right server. If the source DB reports `too many clients`, enlarging the application pool usually makes things worse.
 
-## 15. Giới hạn riêng theo dịch vụ và tenant: chống noisy neighbor
+## 15. Per-Service and Per-Tenant Limits: Preventing Noisy Neighbors
 
-Giả sử cùng một batch gọi hai upstream:
+Suppose the same batch calls two upstreams:
 
-- `Risk API`: mỗi item tốn 150 ms, quota 100 requests/s.
-- `Profile API`: mỗi item tốn 20 ms, quota 500 requests/s.
+- `Risk API`: 150 ms per item, quota 100 requests/s.
+- `Profile API`: 20 ms per item, quota 500 requests/s.
 
-Nếu cả hai dùng chung pool HTTP tổng 40 connections và một upstream gặp outage, các requests chậm có thể chiếm phần lớn pool, gây trễ upstream còn khỏe. Có thể dùng:
+If both share a single 40-connection HTTP pool and one upstream suffers an outage, slow calls can consume most of the pool, starving the healthy upstream. Options:
 
-1. Pool/bulkhead riêng cho service quan trọng, **hoặc**
-2. Một pool chung với semaphore riêng theo service và tổng budget, **hoặc**
-3. Gateway quản lý quota cho nhiều client/pod.
+1. Dedicated pools/bulkheads for critical services, **or**
+2. One shared pool with per-service semaphores and a global budget, **or**
+3. A gateway managing quotas across multiple clients/pods.
 
-Không nhất thiết tách physical pool cho từng tenant: hàng nghìn tenant × pool riêng có thể gây bùng nổ sockets/memory. Có thể dùng **per-tenant concurrency/rate limiter ở tầng logic** trên một pool vật lý chung, kèm global cap.
+You do not necessarily need a separate physical pool per tenant: thousands of tenants × dedicated pools would explode sockets and memory. Use **logical per-tenant concurrency/rate limiters** over a shared physical pool with a global cap.
 
-| Mức giới hạn | Giúp ngăn |
+| Limit Scope | Prevents |
 | --- | --- |
-| Toàn application | Tổng sockets/FD/threads vượt máy chủ |
-| Theo upstream | API yếu chiếm mọi tài nguyên |
-| Theo tenant/API key | Một tenant chiếm hết quota tenant khác |
-| Theo operation type | Report lâu chặn transaction nhỏ |
-| Theo job/partition | Một batch lớn làm starvation job ưu tiên |
-| Toàn cluster | HPA/remote workers nhân tổng concurrency vượt quota |
+| Application-wide | Total sockets/FDs/threads exceeding host capacity |
+| Per upstream | A degraded API starving all resources |
+| Per tenant/API key | One tenant exhausting another tenant's quota |
+| Per operation type | Long reports blocking short transactions |
+| Per job/partition | One huge batch starving high-priority jobs |
+| Cluster-wide | HPA/remote workers multiplying concurrency past quota |
 
-**Cảnh báo fairness:** Semaphore fair có thể giảm starvation nhưng cũng giảm throughput trong một số workload. Nếu cần ưu tiên các job quan trọng, hãy thiết kế queue/priority/weight có kiểm chứng, không chỉ đổi `fair=true` là xong.
+**Fairness warning:** Fair semaphores reduce starvation yet can lower throughput on certain workloads. If critical jobs need priority, implement verified priority queues/weighted admission rather than just flipping `fair=true`.
 
-## 16. Retry, 429 và backoff ảnh hưởng connection như thế nào?
+## 16. How Do Retries, 429s, and Backoff Affect Connections?
 
-Retry có thể biến sự cố thoáng qua thành **retry storm**. Giả sử 200 workers đồng thời gửi request, upstream trả `503`. Nếu client/step retry ngay ba lần, service nhận thêm hàng trăm attempts đúng lúc đang quá tải.
+Retries can escalate brief glitches into a **retry storm**. Suppose 200 workers send requests concurrently and upstream returns `503`. If the client/step retries immediately three times, the service gets hit with hundreds of extra attempts while already overloaded.
 
-Đặt retry theo ba nguyên tắc:
+Follow three retry rules:
 
-1. **Phân loại lỗi:** `502/503/504`, connection reset hoặc `429` có thể retry theo contract; `400/422` sai payload thường không.
-2. **Có budget hữu hạn:** Số attempts, backoff và tổng thời gian phải phù hợp batch window.
-3. **Tôn trọng downstream:** Exponential backoff + jitter; `Retry-After` cần được đọc nếu upstream cung cấp; quota phải tính cả request retry.
+1. **Classify errors:** `502/503/504`, connection resets, or `429` may be retryable per contract; `400/422` payload errors normally are not.
+2. **Enforce finite budgets:** attempts, backoff, and total duration must fit inside the batch window.
+3. **Respect downstream:** use exponential backoff + jitter; honor `Retry-After` if upstream provides it; count retries against quotas.
 
-Với xác suất lỗi độc lập mỗi attempt là `p`, tối đa `A` attempts:
+With independent per-attempt failure probability `p` and max `A` attempts:
 
 \[
 E[\mathrm{attempts}]=
@@ -532,13 +532,13 @@ E[\mathrm{attempts}]=
 =\frac{1-p^A}{1-p}\quad(p\ne1)
 \]
 
-Nếu `p=0,1`, `A=3` thì `E=1,11`: tăng khoảng 11% số requests trung bình. Nhưng khi outage, lỗi có tương quan và attempts có thể gần ba lần/item dù gần như không có thành công.
+If `p=0.1` and `A=3`, then `E=1.11`: ~11% more requests on average. During an outage, however, failures correlate and attempts approach 3x per item with nearly zero successes.
 
-**Quan trọng:** Không giữ một semaphore permit hoặc HTTP connection **trong lúc backoff ngủ** nếu operation đã kết thúc attempt và tài nguyên có thể nhả an toàn. Một wrapper retry sai chỗ có thể giữ permit qua toàn bộ thời gian sleep, làm throughput sụt giảm. Trong ví dụ gateway ở mục 9, permit được release khi method kết thúc mỗi attempt; retry ở tầng step sẽ phải acquire lại. Cần xác nhận điều này khi thêm `RetryTemplate`/Resilience4j/circuit breaker.
+**Critical point:** Never hold a semaphore permit or HTTP connection **while sleeping during backoff** once an attempt finishes and resources can be released safely. A poorly placed retry wrapper holding permits across sleeps collapses throughput. In Section 9's gateway, permits release when the method finishes each attempt; step-level retries re-acquire fresh permits. Verify this whenever adding `RetryTemplate`/Resilience4j/circuit breakers.
 
-## 17. Spring Batch fault-tolerant retry và giới hạn resource pool
+## 17. Spring Batch Fault-Tolerant Retries and Resource Pool Limits
 
-Ví dụ step gọi Partner API từ processor:
+Example step calling a Partner API from a processor:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -577,34 +577,34 @@ public Step enrichPartnerStep(
 }
 ```
 
-`InputItem`, `OutputItem` và `TemporaryPartnerException` là các kiểu nghiệp vụ do ứng dụng định nghĩa; đoạn này chỉ minh họa hạ tầng retry. `retryLimit(3)` thường là tối đa **3 attempts tính cả lần đầu** theo retry semantics của framework. Nếu bulkhead báo hết slot, nên có exception và chính sách riêng; không tự động retry cả `RuntimeException`.
+`InputItem`, `OutputItem`, and `TemporaryPartnerException` are application-defined types; this snippet illustrates retry wiring only. `retryLimit(3)` normally allows up to **3 attempts including the first** per framework retry semantics. When a bulkhead rejects due to full slots, give it a distinct exception and policy—never blindly retry every `RuntimeException`.
 
-Với `chunk(100)`, một item chờ API 3 giây × 3 attempts có thể kéo dài chunk rất lâu nếu nhiều item gặp lỗi. **Chunk size, thread concurrency, pool size, timeout và retry** phải được benchmark như một hệ thống, không tuning độc lập.
+With `chunk(100)`, one item waiting 3 seconds × 3 attempts can stretch chunk execution dramatically if many items fail. **Chunk size, thread concurrency, pool size, timeouts, and retries** must be benchmarked as a unified system rather than tuned independently.
 
-Với POST gây side effect, idempotency key phải ổn định theo operation ID qua retry/restart. Spring Batch rollback local DB **không hoàn tác** side effect của remote service.
+For side-effecting POSTs, idempotency keys must stay deterministic by operation ID across retries and restarts. A Spring Batch local DB rollback **does not undo** remote service side effects.
 
-## 18. Reader, Processor và Writer cần policy khác nhau
+## 18. Reader, Processor, and Writer Need Different Policies
 
-Không phải mọi external call đều có thể áp cùng giới hạn:
+Not every external call shares the same constraints:
 
-| Vị trí | Ví dụ | Điểm cần bảo vệ |
+| Location | Example | What to Protect |
 | --- | --- | --- |
-| `ItemReader` | Đọc từ API paginated hoặc JDBC cursor | Cursor/session lifetime, checkpoint và pagination consistency |
-| `ItemProcessor` | Enrich qua REST/gRPC | Concurrent calls, timeouts, backoff, pure processing hoặc idempotency |
-| `ItemWriter` | POST kết quả, bulk insert vào external DB | Partial commit, retry duplicate, transaction boundaries |
-| `StepExecutionListener` | Gọi hệ thống giám sát/notification | Không để listener chặn commit/job lifecycle quá lâu |
-| Worker remote chunking | Process/write chunk message | In-flight chunk + broker redelivery + external pool |
-| Worker remote partitioning | Step tự read/process/write | Pool mỗi JVM + tổng HPA/partition concurrency |
+| `ItemReader` | Paginated API or JDBC cursor reads | Cursor/session lifetime, checkpoints, pagination consistency |
+| `ItemProcessor` | REST/gRPC enrichment | Concurrent calls, timeouts, backoff, pure transforms or idempotency |
+| `ItemWriter` | POSTing results, bulk inserts to external DB | Partial commits, duplicate retries, transaction boundaries |
+| `StepExecutionListener` | Monitoring/notification calls | Never let listeners stall commits or job lifecycles too long |
+| Remote chunking worker | Processing/writing chunk messages | In-flight chunks + broker redelivery + external pools |
+| Remote partitioning worker | Step runs full read/process/write | Per-JVM pool + total HPA/partition concurrency |
 
-**Reader:** Nếu API paginated có quota thấp, tăng số partition có thể làm nhiều worker quét các trang độc lập và vượt quota. Cần phân chia dải key/snapshot và giữ page cursor restartable, thay vì retry vô hạn với offset thay đổi.
+**Reader:** If a paginated API has low quotas, adding partitions can cause workers to scan pages independently and breach quotas. Partition by key/snapshot ranges and keep page cursors restartable instead of retrying endlessly with shifting offsets.
 
-**Processor:** Nếu chỉ đọc profile, API có thể cache theo business version; nhưng cache phải có TTL/version semantics đúng để không làm kết quả mỗi lần restart khác nhau ngoài kiểm soát.
+**Processor:** Read-only profile APIs may be cached by business version, provided TTL/version semantics prevent uncontrolled drift across restarts.
 
-**Writer:** Nếu ghi một chunk 100 item đến một bulk endpoint rồi timeout sau khi server đã ghi 70, việc retry toàn chunk có thể tạo trùng 70. Cần idempotency theo item/operation ID, API atomic batch hoặc reconciliation.
+**Writer:** Writing a 100-item chunk to a bulk endpoint that times out after persisting 70 items can cause chunk retries to duplicate those 70. Use per-item/operation ID idempotency, atomic batch APIs, or reconciliation.
 
-## 19. Remote partitioning: số connection tăng theo số JVM
+## 19. Remote Partitioning: Connections Multiply by JVM Count
 
-Trong remote partitioning, mỗi worker có `StepExecution` của partition và thường truy cập chung JobRepository, đồng thời gọi source/target bên ngoài.
+In remote partitioning, each worker runs its partition `StepExecution`, typically accessing a shared `JobRepository` while calling external sources/targets.
 
 ```mermaid
 flowchart TD
@@ -623,37 +623,37 @@ flowchart TD
     WN --> REPO
 ```
 
-Điều quan trọng:
+Key takeaways:
 
-- Mỗi JVM có pool riêng. `maxConnPerRoute=12` ở 20 JVM ⇒ trần **240** connections theo cấu hình cho một route.
-- HPA/rolling deployment làm số JVM thay đổi; lập ngân sách theo **đỉnh replica**, không trung bình.
-- Worker có thể có metadata pool **và** external pool; phải cộng tài nguyên đúng máy chủ/route.
-- Partition không chồng nhau ở source vẫn có thể cùng ghi/call một upstream và chia chung quota.
-- Nếu upstream chỉ cho 100 requests/s toàn account, hạn mức phải được điều phối toàn cluster.
-- Khi worker chết/restart, connection cũ có thể cần thời gian giải phóng phía server/LB; đừng giả định slot tài nguyên được trả lại ngay.
+- Each JVM has its own pool. `maxConnPerRoute=12` across 20 JVMs ⇒ configured ceiling of **240** connections for one route.
+- HPA/rolling deployments change JVM counts; budget for **peak replicas**, not averages.
+- Workers may hold both metadata pools **and** external pools; sum capacities per server/route accurately.
+- Non-overlapping source partitions can still hit the same upstream and share one quota.
+- If upstream allows only 100 requests/s account-wide, coordinate throttling cluster-wide.
+- When a worker dies/restarts, old connections may linger on servers/LBs briefly before cleanup; never assume slots free up instantaneously.
 
-**Đừng tăng `gridSize` để chữa pool exhaustion.** Chia thêm partition không tạo thêm upstream capacity; nó có thể tăng số task chờ và số metadata executions mà manager phải theo dõi.
+**Do not raise `gridSize` to cure pool exhaustion.** Slicing more partitions adds zero upstream capacity; it only adds waiting tasks and metadata executions for the manager to track.
 
-## 20. Remote chunking: giới hạn cả broker và external API
+## 20. Remote Chunking: Bound Both the Broker and External APIs
 
-Trong remote chunking, manager đọc item rồi gửi chunk cho worker qua middleware. Worker gọi API hoặc ghi DB, sau đó gửi `ChunkResponse`. Ngoài HTTP pool, còn có:
+In remote chunking, the manager reads items and sends chunks to workers over middleware. Workers call APIs or write to DBs, then return `ChunkResponse`. Beyond HTTP pools, factor in:
 
 - Broker consumer concurrency.
-- Prefetch / số message chưa ACK.
-- In-flight `ChunkRequest` mà manager cho phép.
-- Worker threads và pending outbound calls.
-- Timeout của reply/correlation.
-- Redelivery/DLQ khi worker hoặc message processing thất bại.
+- Prefetch / unacknowledged message counts.
+- In-flight `ChunkRequest`s allowed by the manager.
+- Worker threads and pending outbound calls.
+- Reply/correlation timeouts.
+- Redelivery/DLQs when workers or message processing fail.
 
-**Không mở rộng broker consumer từ 5 lên 100 mà không kiểm tra HTTP/JDBC pool.** Nếu mỗi consumer nhận một chunk rồi chờ external connection, broker có thể tích lũy nhiều unacked messages và worker chiếm heap/threads.
+**Never scale broker consumers from 5 to 100 without checking HTTP/JDBC pools.** If each consumer pulls a chunk and blocks on external connections, the broker accumulates unacked messages while workers burn heap and threads.
 
-Mất reply sau khi worker đã commit có thể khiến chunk được xử lý lại tùy middleware/recovery. Một HTTP pool đúng size **không tạo exactly-once semantics**; vẫn phải có idempotent writer và correlation/duplicate-detection.
+Losing a reply after a worker commits can cause the chunk to reprocess depending on middleware/recovery. Properly sized HTTP pools **do not provide exactly-once semantics**; idempotent writers and correlation/duplicate detection remain mandatory.
 
-Khi manager reader là nút thắt, tăng worker HTTP connections không tăng thông lượng. Cần đo **read rate, in-flight chunks, worker processing latency, broker age và committed output** cùng lúc.
+When the manager reader is the bottleneck, raising worker HTTP connections does nothing for throughput. Measure **read rate, in-flight chunks, worker processing latency, broker message age, and committed output** together.
 
-## 21. Backpressure: phải có điểm từ chối hoặc trì hoãn rõ ràng
+## 21. Backpressure: Establish Clear Rejection or Delay Points
 
-Một hệ thống có giới hạn connection nhưng **không có chính sách quá tải** thường dẫn đến hàng chờ ngầm.
+A system with connection limits yet **no overload policy** develops hidden queues.
 
 ```text
 Input queue (bounded)
@@ -663,60 +663,60 @@ Input queue (bounded)
            -> Remote service (quota/rate)
 ```
 
-Ở mỗi tầng phải xác định:
+At every layer, define:
 
-1. Có cho phép đợi không? Tối đa bao lâu hoặc bao nhiêu task?
-2. Khi đầy thì fail-fast, block có deadline, trả về queue hay dừng job?
-3. Ai quản lý retry? Step, client, broker hay scheduler?
-4. Điều gì xảy ra khi worker bị kill sau side effect?
-5. Backlog tối đa có còn nằm trong SLA/batch window không?
+1. Is waiting allowed? For how long or how many tasks at most?
+2. When full, do we fail fast, block with a deadline, requeue, or stop the job?
+3. Who owns retries? Step, client, broker, or scheduler?
+4. What happens if a worker is killed after a side effect?
+5. Does maximum backlog still fit inside the SLA/batch window?
 
-**Không coi `TaskRejectedException` là item được skip thành công.** Nếu executor không nhận thêm partition/chunk task, cần xử lý lỗi và khôi phục theo lifecycle Spring Batch. Với các item bắt buộc, fail có kiểm soát thường tốt hơn silently drop.
+**Never treat `TaskRejectedException` as a successful item skip.** If the executor refuses more partition/chunk tasks, handle the failure and recover per Spring Batch lifecycles. For mandatory items, controlled failure is far safer than silent drops.
 
-Khi API outage kéo dài, một lựa chọn tốt hơn “tăng connection limit rồi retry vô hạn” là **dừng phát thêm việc**, ghi nhận tiến độ bền vững và chạy lại sau khi upstream phục hồi. Cách này giảm retry storm và bảo vệ JobRepository.
+During prolonged API outages, a better option than "raise connection limits and retry forever" is **halting new dispatches**, persisting durable progress, and resuming once upstream recovers. That curtails retry storms and protects `JobRepository`.
 
-## 22. Thread safety và ownership của connection/session
+## 22. Thread Safety and Connection/Session Ownership
 
-Đối với step chạy song song, cần hiểu object nào được phép chia sẻ:
+For parallel steps, know which objects may be shared:
 
-| Thành phần | Có thể chia sẻ giữa threads? | Cảnh báo |
+| Component | Shareable Across Threads? | Warning |
 | --- | --- | --- |
-| Cấu hình `RestClient` bất biến + Apache HttpClient pooled | Thường có, theo contract implementation | Không giữ response stream/session mutable chung |
-| `Semaphore` singleton | Có | Per-JVM, mọi code path phải dùng chung gate |
-| `HikariDataSource` | Có, pool thread-safe | Không chia sẻ raw JDBC `Connection` giữa threads tùy tiện |
-| JDBC `Connection`/`ResultSet` | Không nên | Mỗi transaction/thread cần ownership rõ |
-| `ItemReader` stateful cursor | Không mặc định | Dùng StepScope/partition-specific reader, checkpoint đúng |
-| Kafka producer | Thường thread-safe theo client API | Không tạo producer per item; buffer/in-flight giới hạn |
-| Kafka consumer | **Không thread-safe** | Mỗi consumer thread sở hữu consumer theo contract |
-| JMS `Session` | Không chia sẻ tùy tiện | Thread ownership/transaction/session policy |
-| SSH/SFTP channel/session | Theo thư viện | Không mặc định một channel có thể đọc/ghi từ nhiều thread |
+| Immutable `RestClient` config + pooled Apache HttpClient | Typically yes, per implementation contract | Never retain shared mutable response streams/sessions |
+| Singleton `Semaphore` | Yes | Per-JVM; every path must use the same gate |
+| `HikariDataSource` | Yes, thread-safe pool | Never share raw JDBC `Connection`s arbitrarily across threads |
+| JDBC `Connection`/`ResultSet` | Should not be shared | Clear per-transaction/thread ownership required |
+| Stateful cursor `ItemReader` | Not by default | Use `@StepScope`/per-partition readers with proper checkpoints |
+| Kafka producer | Generally thread-safe per client API | Never create per item; bound buffers/in-flight sends |
+| Kafka consumer | **Not thread-safe** | Dedicated consumer per consumer thread per contract |
+| JMS `Session` | Never share arbitrarily | Follow thread ownership/transaction/session policies |
+| SSH/SFTP channel/session | Library-dependent | Do not assume one channel supports concurrent multi-thread I/O |
 
-Spring `@StepScope` có thể tạo reader/bean riêng theo `StepExecution` cho partitioning, nhưng **không biến mọi stateful object thành thread-safe** nếu cùng step dùng multi-threaded chunks. Không lưu raw JDBC connection hoặc HTTP response vào `ExecutionContext`; chỉ lưu checkpoint/value serializable cần cho restart.
+Spring `@StepScope` creates per-`StepExecution` readers/beans for partitioning, yet **does not make stateful objects thread-safe** if one step uses multi-threaded chunks. Never store raw JDBC connections or HTTP responses in `ExecutionContext`; store only serializable checkpoints/values needed for restart.
 
-## 23. Metrics cần theo dõi theo từng external service
+## 23. Metrics to Monitor Per External Service
 
-Một dashboard không nên chỉ vẽ “số HTTP connections đang mở”. Cần đo đường từ **item đến kết quả nghiệp vụ**:
+A dashboard should not plot only "open HTTP connections." Trace the path from **items to business outcomes**:
 
-| Metric | Diễn giải | Hành động |
+| Metric | Interpretation | Action |
 | --- | --- | --- |
-| `active/idle/leased/pending/max` của external HTTP pool | Pool sử dụng và chờ cấp connection | Phân biệt pool saturation với network/upstream latency |
-| HTTP pool acquire P95/P99 | Thời gian chờ mượn connection | Giảm concurrency hoặc đánh giá pool size |
-| In-flight gate permits/waiters | Bulkhead đang kẹt ở đâu | Kiểm soát queue và fairness |
-| Outbound requests/s, 429/503/timeout | Quota/outage | Rate limit, backoff, circuit breaker |
-| Upstream latency P50/P95/P99 | Remote service nhanh/chậm | Timeout và capacity plan |
-| Retries attempted/exhausted | Retry có hiệu quả không | Tránh retry storm |
-| DB Hikari active/pending/acquire | JDBC pool source/target/metadata | Phân biệt từng database/pool |
-| Broker unacked/redelivered/DLQ | Remote chunking/partitioning pressure | Chỉnh concurrency/prefetch/recovery |
-| Completed items/s, StepExecution rollbackCount | Throughput hữu ích và chi phí lỗi | Quyết định còn đạt SLA không |
-| Unique business operations committed | Dữ liệu đầu ra đúng, không trùng | Xác minh idempotency/restart |
+| `active/idle/leased/pending/max` on external HTTP pool | Pool usage and connection waits | Separate pool saturation from network/upstream latency |
+| HTTP pool acquire P95/P99 | Wait time to borrow connections | Lower concurrency or reassess pool size |
+| In-flight gate permits/waiters | Where the bulkhead is queuing | Control queue depth and fairness |
+| Outbound requests/s, 429/503/timeouts | Quotas/outages | Rate limits, backoff, circuit breakers |
+| Upstream latency P50/P95/P99 | Remote service speed | Tune timeouts and capacity plans |
+| Retries attempted/exhausted | Are retries helping? | Prevent retry storms |
+| DB Hikari active/pending/acquire | Source/target/metadata JDBC pools | Separate per database/pool |
+| Broker unacked/redelivered/DLQ | Remote chunking/partitioning pressure | Tune concurrency/prefetch/recovery |
+| Completed items/s, `StepExecution` rollbackCount | Useful throughput and failure cost | Judge SLA viability |
+| Unique business operations committed | Accurate output without duplicates | Verify idempotency/restarts |
 
-Với Apache HttpClient 5, `PoolingHttpClientConnectionManager.getTotalStats()` cung cấp `leased/available/pending/max` ở phạm vi manager. Có thể expose qua Micrometer gauges trong ứng dụng.
+With Apache HttpClient 5, `PoolingHttpClientConnectionManager.getTotalStats()` exposes manager-wide `leased/available/pending/max`. Expose them via Micrometer gauges.
 
-Ví dụ registration đơn giản, giả sử đã có bean `PoolingHttpClientConnectionManager` từ mục 8:
+Simple registration example assuming the `PoolingHttpClientConnectionManager` bean from Section 8:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -740,92 +740,92 @@ public MeterBinder partnerPoolMetrics(
 }
 ```
 
-**Lưu ý mã ví dụ:** `MeterBinder` được Spring Boot tự liên kết vào registry khi metrics auto-configuration đang hoạt động; với Micrometer cấu hình thủ công cần gọi `bindTo(registry)` hoặc cơ chế tương đương. Tránh đăng ký gauges lặp, giữ nhãn tập giá trị nhỏ. `leased` không tự cho biết request đã thành công; `pending` cao có thể do downstream chậm hoặc pool quá nhỏ.
+**Code example note:** `MeterBinder` is auto-bound by Spring Boot when metrics auto-configuration is active; with manual Micrometer setup, invoke `bindTo(registry)` or equivalent. Avoid duplicate gauge registrations and keep tag cardinality low. `leased` alone does not mean requests succeeded; high `pending` can reflect slow downstream or an undersized pool.
 
-Ngoài ra, có thể đo HikariCP qua Micrometer nếu có integration; các tên như `hikaricp.connections.active`, `hikaricp.connections.pending`, `hikaricp.connections.acquire` thường hữu ích. Tên thực khi xuất Prometheus có thể khác, cần đối chiếu exporter đang dùng.
+HikariCP can also export Micrometer metrics when integrated; names like `hikaricp.connections.active`, `hikaricp.connections.pending`, and `hikaricp.connections.acquire` are commonly helpful. Exact Prometheus metric names vary by exporter; verify against yours.
 
-## 24. Chẩn đoán pool shortage hay upstream outage?
+## 24. Diagnosing Pool Shortage vs. Upstream Outage
 
-| Triệu chứng | Nguyên nhân cần kiểm tra đầu tiên |
+| Symptom | First Cause to Check |
 | --- | --- |
-| HTTP `connection-request timeout`, pending tăng, upstream latency bình thường | Pool per-route nhỏ hơn concurrency thực |
-| HTTP pending tăng, upstream P99 tăng cao | Connection bị giữ vì downstream chậm; tăng pool có thể tệ hơn |
-| 429 tăng dù pool chưa đầy | Quota rate limit toàn key/tenant bị vượt |
-| 503 tăng, retries/s tăng mạnh | Service outage/retry storm; backoff/circuit breaker |
-| Hikari pending cao và DB lock waits cao | DB transaction giữ connection/lock lâu; không chỉ pool size |
-| TCP resets/TIME_WAIT/NAT ports cao | Connection churn, idle TTL/LB mismatch hoặc network limits |
-| Job throughput thấp, HTTP leased gần 0 | Reader/manager/broker/DB là nút thắt, không phải external pool |
-| Worker CPU thấp nhưng threads rất nhiều | Blocking I/O, queue waits; tăng threads có thể chỉ tăng backlog |
-| Remote chunk reply trễ sau worker commit | Broker/manager correlation, không nhất thiết HTTP connection |
-| Duplicate records sau restart | Idempotency/checkpoint issue, không sửa được bằng pool |
+| HTTP `connection-request timeout`, rising pending, normal upstream latency | Per-route pool smaller than real concurrency |
+| Rising HTTP pending, spiking upstream P99 | Connections held by slow downstream; enlarging pool may worsen it |
+| Rising 429s despite unfilled pool | Key/tenant-wide rate limit quota exceeded |
+| Rising 503s and sharp spike in retries/s | Service outage / retry storm; apply backoff / circuit breaker |
+| High Hikari pending and DB lock waits | DB transactions holding connections/locks too long; not just pool size |
+| High TCP resets / `TIME_WAIT` / NAT ports | Connection churn, idle TTL/LB mismatch, or network limits |
+| Low job throughput, HTTP `leased` near 0 | Reader/manager/broker/DB is the bottleneck, not external pool |
+| Low worker CPU yet high thread count | Blocking I/O, queue waits; adding threads may only grow backlogs |
+| Remote chunk replies delayed after worker commits | Broker/manager correlation, not necessarily HTTP connections |
+| Duplicate records after restart | Idempotency/checkpoint flaw, unfixable via pooling |
 
-**Thứ tự điều tra:** Quan sát `acquire wait → in-flight/leased → upstream latency/status → DB/broker/resource budgets → committed throughput`. Nếu tăng pool làm upstream latency tăng và request success rate giảm, hãy rollback cấu hình và giảm concurrency.
+**Investigation order:** Inspect `acquire wait → in-flight/leased → upstream latency/status → DB/broker/resource budgets → committed throughput`. If enlarging the pool raises upstream latency and lowers request success rates, roll back the setting and reduce concurrency.
 
-## 25. Kiểm thử giới hạn connection và failure windows
+## 25. Testing Connection Limits and Failure Windows
 
-Một test happy path với một request không chứng minh pool hoạt động dưới tải. Cần ít nhất các nhóm test sau:
+A single-request happy-path test proves nothing about pool behavior under load. Include at least these test suites:
 
-| Kịch bản | Cách tạo tải | Kết quả mong đợi |
+| Scenario | How to Generate Load | Expected Outcome |
 | --- | --- | --- |
-| Pool per-route cap | Gửi 50 request song song vào stub chờ latch với max=16 | Không vượt giới hạn **active leased connections** của route trong client HTTP/1.1 |
-| Pending acquire timeout | Giữ toàn bộ pool lâu hơn 500 ms, gửi request mới | Request đợi bị fail hữu hạn, không treo vô tận |
-| Bulkhead cap | 50 threads gọi qua semaphore 12 | Số operations đồng thời qua gateway không vượt 12/JVM |
-| Rate limit toàn cụm | Nhiều worker/pod chung API key | Tổng requests/s không vượt quota theo cửa sổ kiểm thử |
-| 429 + Retry-After | Stub phát 429 rồi hồi phục | Retry có policy đúng, không spam/thử ngay |
-| 503 kéo dài | Stub fail trong vài phút | Attempts hữu hạn, backoff/jitter, không hết heap/threads |
-| API chậm tăng P99 | Response trì hoãn, giữ connection | Pending/latency tăng đo được, backpressure hoạt động |
-| Connection reset sau server commit | Server ghi rồi mất response | Idempotency key ngăn side effect lặp |
-| Worker crash | Kill worker sau remote commit nhưng trước checkpoint/reply | Restart/redelivery không nhân đôi output |
-| Remote partition autoscale | Tăng số pod từ 4 lên 20 | Tổng connections/quota vẫn dưới budget |
-| Network/proxy idle timeout | Để pool idle qua timeout hạ tầng | Client phục hồi đúng, không giữ broken connections mãi |
-| DB source/target pool | Nhiều readers/writers cùng query | Hikari pending/timeout rõ, metadata vẫn đúng |
+| Per-route pool cap | Send 50 parallel requests to a latch-held stub with max=16 | Never exceeds route's **active leased connections** in HTTP/1.1 client |
+| Pending acquire timeout | Hold entire pool busy >500 ms, send new request | Waiting request fails cleanly within timeout, never hangs forever |
+| Bulkhead cap | 50 threads calling through semaphore of 12 | Concurrent operations through gateway never exceed 12/JVM |
+| Cluster-wide rate limit | Multiple workers/pods sharing an API key | Total requests/s stays under quota across test window |
+| 429 + `Retry-After` | Stub emits 429 then recovers | Retries follow policy without hammering immediately |
+| Prolonged 503 | Stub fails for several minutes | Bounded attempts, backoff/jitter, no heap/thread exhaustion |
+| Slow API spiking P99 | Delay responses, holding connections | Measurable pending/latency increase, backpressure engages |
+| Connection reset after server commit | Server persists then drops response | Idempotency key prevents duplicate side effects |
+| Worker crash | Kill worker after remote commit before checkpoint/reply | Restart/redelivery does not duplicate outputs |
+| Remote partition autoscale | Scale pods from 4 to 20 | Total connections/quotas remain under budget |
+| Network/proxy idle timeout | Leave pool idle past infrastructure timeout | Client recovers cleanly without retaining broken connections |
+| DB source/target pools | Multiple readers/writers querying together | Clear Hikari pending/timeouts while metadata remains valid |
 
-Với HTTP pool test, dùng WireMock/MockWebServer hoặc stub tùy chọn; đo đồng thời **đếm request in-flight tại server**, `leased/pending` phía client và lỗi từ framework. Lưu ý khi kiểm tra HTTP/2 multiplex, số request có thể vượt số connection; phải test theo giao thức/driver thật.
+For HTTP pool tests, use WireMock/MockWebServer or custom stubs; measure **server-side in-flight counts**, client-side `leased/pending`, and framework errors together. Remember for HTTP/2 multiplexing, request counts can exceed connection counts; test against the real protocol/driver.
 
-**Đừng dùng `Thread.sleep` ngẫu nhiên làm đồng hồ duy nhất:** Latch/barrier và timeout chặt giúp tạo contention tái lập hơn. Tests gây failure phải chạy trong môi trường cô lập, không tạo 429/deadlock giả trên dịch vụ production của đối tác.
+**Never rely on random `Thread.sleep` as your sole timing mechanism:** latches/barriers and tight timeouts produce reproducible contention. Run failure-injection tests in isolated environments—never trigger synthetic 429s or deadlocks against live partner services.
 
-## 26. Capacity case study: 2,4 triệu item trong 30 phút
+## 26. Capacity Case Study: 2.4 Million Items in 30 Minutes
 
-Một job nightly enrich **2.400.000 item** qua Partner API. SLA là **30 phút**; API contract có:
+A nightly job enriches **2,400,000 items** via a Partner API. The SLA is **30 minutes**; the API contract specifies:
 
-- Rate limit **1.600 requests/giây** cho API key.
-- Concurrent in-flight limit **300 operations** trên toàn account.
-- Latency P50 80 ms, P95 220 ms khi khỏe.
-- Hệ thống chạy **12 worker JVM**; một worker xử lý item tuần tự trên tối đa 20 threads.
-- HTTP client mỗi worker có `maxConnPerRoute=20`, semaphore limit 16.
-- Retry policy tối đa 3 attempts; tỷ lệ attempt lỗi transient trung bình giả định 5%, độc lập.
+- Rate limit **1,600 requests/second** per API key.
+- Concurrent in-flight limit **300 operations** account-wide.
+- P50 latency 80 ms, P95 220 ms when healthy.
+- System runs **12 worker JVMs**; each worker processes items sequentially across up to 20 threads.
+- Each worker's HTTP client sets `maxConnPerRoute=20` and semaphore limit 16.
+- Retry policy allows max 3 attempts; assumed independent transient failure probability 5% per attempt.
 
-### Câu hỏi 1: Throughput nghiệp vụ tối thiểu?
+### Question 1: Minimum Business Throughput?
 
 \[
 R_{\mathrm{business}}=
-\frac{2.400.000}{30\times60}
-\approx1.333,3\text{ item/giây}
+\frac{2,400,000}{30\times60}
+\approx1,333.3\text{ items/second}
 \]
 
-SLA chỉ có thể đạt nếu toàn hệ thống duy trì trên 1.333 item/s, có headroom cho startup, retry và straggler.
+The SLA is met only if the entire system sustains above 1,333 items/s, leaving headroom for startup, retries, and stragglers.
 
-### Câu hỏi 2: API cần bao nhiêu attempts/giây?
+### Question 2: How Many API Attempts/Second Are Needed?
 
-Với xác suất attempt lỗi `p=0,05` và tối đa `A=3`:
+With attempt failure probability `p=0.05` and max `A=3`:
 
 \[
-E[\mathrm{attempts}]=1+0,05+0,05^2
-=1,0525
+E[\mathrm{attempts}]=1+0.05+0.05^2
+=1.0525
 \]
 
-Nhu cầu API requests/s kỳ vọng:
+Expected API requests/s demand:
 
 \[
-R_{\mathrm{API}}\approx1.333,3\times1,0525
-\approx1.403,3\text{ requests/giây}
+R_{\mathrm{API}}\approx1,333.3\times1.0525
+\approx1,403.3\text{ requests/second}
 \]
 
-Dưới quota 1.600 requests/s trong điều kiện lý tưởng, nhưng không có nhiều headroom. Outage và HTTP 429 làm tải attempts không còn độc lập.
+Below the 1,600 requests/s quota under ideal conditions, yet with slim headroom. Outages and HTTP 429s break the independence assumption across attempts.
 
-### Câu hỏi 3: Tổng số connection/in-flight theo cấu hình?
+### Question 3: Total Configured Connections / In-Flight Cap?
 
-Per worker: 20 HTTP connections tối đa cho một route, nhưng semaphore chỉ cho tối đa 16 operations đi vào gateway.
+Per worker: 20 max HTTP connections per route, yet the semaphore admits at most 16 operations into the gateway.
 
 \[
 C_{\mathrm{conn,max}}=12\times20=240
@@ -835,109 +835,109 @@ C_{\mathrm{conn,max}}=12\times20=240
 C_{\mathrm{inflight,max}}\le12\times16=192
 \]
 
-Giới hạn 192 operations nhỏ hơn quota 300 concurrent operations của upstream; tuy vậy đây chỉ là **giới hạn lý thuyết nếu mọi call qua cùng gateway**.
+The 192-operation limit sits under upstream's 300 concurrent operations quota; however, this is only a **theoretical cap assuming every call goes through the same gateway**.
 
-### Câu hỏi 4: Cần latency trung bình tối đa bao nhiêu để đạt SLA?
+### Question 4: Maximum Average Latency Needed to Meet the SLA?
 
-Với 192 in-flight operations và muốn đạt khoảng 1.403 attempts/s, mô hình tuần tự-mỗi-slot:
+With 192 in-flight operations aiming for ~1,403 attempts/s under a sequential-per-slot model:
 
 \[
 L_{\mathrm{target}}\lesssim
-\frac{192}{1.403}\approx0,137\text{ s}
+\frac{192}{1,403}\approx0.137\text{ s}
 \]
 
-Tức latency trung bình **xấp xỉ 137 ms hoặc thấp hơn** (chưa tính overhead). P95 220 ms không nói đủ về mean, nên phải đo thực; tăng worker mà không tăng quota có thể tạo 429 và còn tệ hơn.
+That requires average latency **around 137 ms or lower** (excluding overhead). A 220 ms P95 alone does not confirm the mean, so measure empirically; adding workers without raising quotas can trigger 429s and worsen throughput.
 
-### Câu hỏi 5: Nếu autoscale lên 20 JVM thì sao?
+### Question 5: What If Autoscaling Scales to 20 JVMs?
 
-Nếu giữ semaphore 16, tổng in-flight max thành 320, **vượt concurrent limit 300**. HTTP per-route trần thành 400 connections, còn rate limit 1.600 rps không đổi. Cần giới hạn tổng JVM, hạ per-worker concurrency hoặc distributed limiter; không chỉ tăng replicas theo CPU.
+Keeping semaphore at 16 pushes total max in-flight to 320, **exceeding the 300 concurrent limit**. Per-route HTTP ceilings hit 400 connections while the 1,600 rps rate limit stays unchanged. Cap total JVMs, lower per-worker concurrency, or add a distributed limiter—never scale replicas purely on CPU.
 
-### Câu hỏi 6: Nếu API bị 503 trong 10 phút?
+### Question 6: What If the API Returns 503 for 10 Minutes?
 
-Không có cấu hình pool nào bảo đảm SLA khi downstream ngừng phục vụ quá lâu. Cần fail-fast/circuit breaker/backoff có giới hạn, checkpoint an toàn và recovery window; đối soát item đã commit và không ghi trùng qua restart. SLA phải được thương lượng dựa trên dependency availability thực tế.
+No pool configuration guarantees an SLA when downstream goes dark for too long. Use fail-fast/circuit breakers/bounded backoff, safe checkpoints, and recovery windows; reconcile committed items and prevent duplicates across restarts. SLAs must be negotiated against real dependency availability.
 
-## 27. Runbook khi hệ thống ngoài bị quá tải vì connection
+## 27. Runbook When External Systems Overload Due to Connections
 
-1. **Xác định upstream cụ thể.** REST host/route, DB source/target, SFTP server hay broker? Có dùng chung API key/tenant không?
-2. **Đo theo đúng scope.** Pool trên một JVM hay toàn cluster? Bao nhiêu replicas/rolling pods? Có gateway/quota chung không?
-3. **Kiểm tra bốn ngân sách.** Connections, in-flight operations, requests/s và pending queue/deadlines.
-4. **Đọc symptoms thật.** HTTP 429/503, connection-request timeout, Hikari pending, JDBC lock wait, broker unacked, API P95/P99.
-5. **Tránh tăng đồng thời threads và connection max.** Nếu upstream bão hòa, giảm concurrency/rate; không tạo thêm retry storm.
-6. **Tìm nơi giữ tài nguyên lâu.** Long HTTP response, JDBC transaction, stream chưa đóng, SFTP channel, unacked message, connection leak.
-7. **Giảm áp lực tạm thời.** Limit active partitions/consumers, rate limit toàn cụm, bounded queue, circuit breaker/backoff.
-8. **Xác minh side effects.** Timeout sau commit không chứng minh request chưa xử lý; dùng operation ID/idempotency/reconciliation.
-9. **Điều chỉnh có kiểm chứng.** Pool size, bulkhead, retry policy, HTTP idle TTL, HPA max hoặc source query design; thay một biến mỗi lượt.
-10. **Khôi phục theo lifecycle Spring Batch.** Restart đúng JobInstance, không xóa JobRepository metadata để “reset”; kiểm tra worker cũ/in-flight messages.
-11. **Đối soát và báo cáo.** Committed business keys, item thiếu/trùng, SLA, remote requests/s, pool pending và tỷ lệ retry exhausted.
-12. **Chốt guardrails.** Lưu quota upstream, budget cluster, alert và một kịch bản load test định kỳ khi thay worker count.
+1. **Pinpoint the specific upstream.** REST host/route, source/target DB, SFTP server, or broker? Shared API key/tenant?
+2. **Measure at the right scope.** Single JVM pool or entire cluster? How many replicas/rolling pods? Shared gateway/quota?
+3. **Check all four budgets.** Connections, in-flight operations, requests/s, and pending queues/deadlines.
+4. **Read true symptoms.** HTTP 429/503, connection-request timeouts, Hikari pending, JDBC lock waits, broker unacked, API P95/P99.
+5. **Avoid raising threads and connection max together.** If upstream is saturated, lower concurrency/rate; prevent retry storms.
+6. **Find long-held resources.** Slow HTTP responses, JDBC transactions, unclosed streams, SFTP channels, unacked messages, connection leaks.
+7. **Relieve pressure temporarily.** Cap active partitions/consumers, apply cluster-wide rate limits, bounded queues, circuit breakers/backoff.
+8. **Verify side effects.** A timeout after commit does not prove unexecuted work; rely on operation IDs/idempotency/reconciliation.
+9. **Tune methodically.** Pool sizes, bulkheads, retry policies, HTTP idle TTL, HPA max, or source query design; change one variable per turn.
+10. **Recover per Spring Batch lifecycle.** Restart the exact `JobInstance` without wiping `JobRepository` metadata to "reset"; verify old workers/in-flight messages.
+11. **Reconcile and report.** Committed business keys, missing/duplicate items, SLA status, remote requests/s, pool pending, and exhausted retries.
+12. **Lock in guardrails.** Document upstream quotas, cluster budgets, alerts, and periodic load-test triggers whenever worker counts change.
 
-Nếu downstream không có cách kiểm tra kết quả request đã commit, ưu tiên quy trình reconciliation thủ công/kinh doanh hơn là replay mù quáng một thao tác có thể gây tác dụng phụ.
+If downstream provides no way to inspect whether a committed request succeeded, prefer manual/business reconciliation over blindly replaying a side-effecting call.
 
-## 28. Những anti-pattern thường khiến hệ thống mất ổn định
+## 28. Anti-Patterns That Commonly Destabilize Systems
 
-1. **Đặt pool 100 connections cho mỗi worker** mà quên 30 workers = 3.000 trần connections.
-2. **Tăng thread count khi thấy 429**, trong khi quota là requests/s chứ không phải CPU.
-3. **Nhầm HTTP pool size với in-flight trên HTTP/2**, bỏ qua stream concurrency.
-4. **Dùng executor queue vô hạn**, che lỗi cho đến khi heap/latency bùng nổ.
-5. **Retry ngay lập tức khi không có permit**, tạo vòng lặp dùng CPU và tăng queue.
-6. **Giữ semaphore permit qua toàn bộ backoff**, giảm số slot hữu ích trong lúc chờ.
-7. **Tạo HTTP/JDBC client cho từng item**, gây connection churn và khó đóng tài nguyên.
-8. **Không đóng response stream/SSH channel/ResultSet**, làm leak hoặc giữ connection lâu.
-9. **Chỉ giới hạn connection trên manager**, để remote workers tự nhân pool theo replica.
-10. **Bật retry ở cả client, step, broker** mà không biết tổng attempts.
-11. **Không giới hạn deadline**, một request treo chiếm thread/connection vô hạn.
-12. **Nhầm `connectionTimeout` với total request timeout**, bỏ qua slow response.
-13. **Giữ DB transaction khi đợi external bulkhead/API**, gây lock wait rồi pool exhaustion dây chuyền.
-14. **Dùng chung stateful reader/KafkaConsumer/JMS Session qua threads**, vi phạm thread safety.
-15. **Tách pool theo từng tenant không giới hạn**, mở hàng nghìn sockets vô ích.
-16. **Cho rằng Hikari active sát max ⇒ tăng max**, dù database đã bão hòa.
-17. **Không kiểm tra HPA rollout**, canary pods khiến vượt quota tạm thời.
-18. **Coi timeout đồng nghĩa server chưa commit**, dẫn đến gửi trùng POST.
-19. **Bỏ item khi executor reject**, làm StepExecution COMPLETED nhưng dữ liệu thiếu.
-20. **Chỉ đo total job time mà không đo external attempts/leased/pending**, không phân biệt bottleneck.
-21. **Tăng gridSize để giải quyết manager/reader bottleneck**, không tăng nguồn cung item hay upstream capacity.
-22. **Chỉ tải test happy path**, không test outage, lease timeout, lost reply và restart.
+1. **Setting a 100-connection pool per worker** while forgetting 30 workers = 3,000 connection ceiling.
+2. **Increasing thread count upon seeing 429s** when the quota is requests/s rather than CPU.
+3. **Confusing HTTP pool size with HTTP/2 in-flight calls**, ignoring stream concurrency.
+4. **Using unbounded executor queues**, hiding failures until heap or latency explodes.
+5. **Retrying immediately when permits are unavailable**, creating busy-spin CPU loops and growing queues.
+6. **Holding semaphore permits across backoff sleeps**, shrinking useful slots while waiting.
+7. **Creating HTTP/JDBC clients per item**, causing connection churn and resource-closing leaks.
+8. **Leaving response streams/SSH channels/`ResultSet`s unclosed**, leaking or holding connections too long.
+9. **Bounding connections only on the manager** while letting remote workers multiply pools per replica.
+10. **Enabling retries across client, step, and broker simultaneously** without tracking total attempts.
+11. **Omitting deadlines**, letting a single hung request hold threads/connections forever.
+12. **Confusing `connectionTimeout` with total request timeout**, overlooking slow responses.
+13. **Holding DB transactions while waiting on external bulkheads/APIs**, triggering cascading lock waits and pool exhaustion.
+14. **Sharing stateful readers/`KafkaConsumer`/JMS `Session` across threads**, violating thread safety.
+15. **Creating unbounded per-tenant pools**, opening thousands of wasteful sockets.
+16. **Assuming Hikari active near max ⇒ raise max**, even when the database is saturated.
+17. **Overlooking HPA rollouts**, where canary pods temporarily breach quotas.
+18. **Treating timeouts as proof the server never committed**, leading to duplicate POSTs.
+19. **Dropping items on executor rejection**, leaving `StepExecution` `COMPLETED` with missing data.
+20. **Measuring only total job runtime without tracking external attempts/leased/pending**, hiding the true bottleneck.
+21. **Raising `gridSize` to cure manager/reader bottlenecks**, adding zero item supply or upstream capacity.
+22. **Load-testing only the happy path**, skipping outages, lease timeouts, lost replies, and restarts.
 
-## 29. Checklist triển khai giới hạn connection production
+## 29. Production Checklist for External Connection Limits
 
-- [ ] Liệt kê mọi external system mà reader, processor, writer, listener và worker gọi tới.
-- [ ] Có quota cụ thể cho connections, in-flight requests, rate và concurrent sessions của từng upstream.
-- [ ] Biết ngữ nghĩa connection limit của HTTP/1.1, HTTP/2, JDBC, SFTP và broker client đang dùng.
-- [ ] Đã xác định HTTP/JDBC client nào là singleton, có pool dùng lại và lifecycle đóng tài nguyên.
-- [ ] Có per-route/total connection caps, pool acquisition timeout, connect/response timeout.
-- [ ] Nếu cần, có bulkhead concurrency và bounded wait trước khi vào client pool.
-- [ ] Có rate limiter toàn cụm khi quota theo API key/account không chia theo worker.
-- [ ] Tính ngân sách cho tất cả worker JVM, manager, replica tối đa, canary/rollout.
-- [ ] Không có unbounded executor/HTTP pending queue/broker backlog.
-- [ ] Hikari metadata, source và target pool được phân biệt, transaction manager wiring đúng.
-- [ ] Không giữ connection/DB lock qua remote I/O lâu nếu kiến trúc cho phép tránh.
-- [ ] Retry chỉ cho lỗi transient, có backoff/jitter và tổng budget attempts/time.
-- [ ] Không bật nhiều tầng retry ẩn làm khuếch đại số attempts.
-- [ ] Remote write/POST có operation ID/idempotency hoặc reconciliation khi timeout/restart.
-- [ ] Reader/processor/writer dùng state/thread ownership phù hợp concurrency.
-- [ ] Có metrics leased/available/pending/max, request rate, 429/503/timeout, latency P95/P99.
-- [ ] Có dashboard committed throughput, JobRepository checkpoint và broker redelivery.
-- [ ] Đã test pool exhaustion, rate limit, API outage, worker crash/lost reply và restart.
-- [ ] Đã kiểm tra SLA bằng dataset/tải đại diện, không chỉ throughput lý tưởng.
-- [ ] Có runbook giảm worker/rate, đối soát business data và khôi phục job.
-- [ ] Không đổi thủ công trạng thái `BATCH_*` để che lỗi tài nguyên.
+- [ ] Listed every external system called by readers, processors, writers, listeners, and workers.
+- [ ] Obtained explicit quotas for connections, in-flight requests, rates, and concurrent sessions per upstream.
+- [ ] Understood connection-limit semantics for the exact HTTP/1.1, HTTP/2, JDBC, SFTP, and broker clients used.
+- [ ] Identified singleton HTTP/JDBC clients with reusable pools and clean shutdown lifecycles.
+- [ ] Configured per-route/total connection caps, pool acquisition timeouts, and connect/response timeouts.
+- [ ] Placed concurrency bulkheads and bounded waits ahead of client pools where needed.
+- [ ] Deployed cluster-wide rate limiters when API-key/account quotas are not partitioned per worker.
+- [ ] Budgeted across all worker JVMs, managers, max replicas, and canary/rollout pods.
+- [ ] Verified no unbounded executor queues, HTTP pending queues, or broker backlogs exist.
+- [ ] Separated Hikari metadata, source, and target pools with accurate transaction manager wiring.
+- [ ] Avoided holding DB connections/locks across long remote I/O where architecture allows.
+- [ ] Restricted retries to transient errors with backoff/jitter and total attempt/time budgets.
+- [ ] Eliminated hidden multi-layer retries that multiply attempt counts.
+- [ ] Enforced operation IDs/idempotency or reconciliation on remote writes/POSTs across timeouts/restarts.
+- [ ] Aligned reader/processor/writer state and thread ownership with concurrency levels.
+- [ ] Exposed metrics for `leased/available/pending/max`, request rates, 429/503/timeouts, and P95/P99 latencies.
+- [ ] Built dashboards for committed throughput, `JobRepository` checkpoints, and broker redeliveries.
+- [ ] Tested pool exhaustion, rate limits, API outages, worker crashes/lost replies, and restarts.
+- [ ] Verified SLAs with representative datasets/loads rather than ideal throughput math.
+- [ ] Prepared runbooks for throttling workers/rates, reconciling business data, and recovering jobs.
+- [ ] Prohibited manual `BATCH_*` status edits to mask resource failures.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, local/remote partitioning và remote chunking.
-- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk size, transaction và fault tolerance.
-- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): retry limit và phân loại lỗi.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata repository, transaction và restart.
-- [Spring Framework Reference — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, HTTP request factories và client configuration.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, local/remote partitioning, and remote chunking.
+- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk size, transactions, and fault tolerance.
+- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): retry limits and error classification.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata repository, transactions, and restarts.
+- [Spring Framework Reference — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, HTTP request factories, and client configuration.
 - [Apache HttpClient 5 — PoolingHttpClientConnectionManager](https://hc.apache.org/httpcomponents-client-5.4.x/current/httpclient5/apidocs/org/apache/hc/client5/http/impl/io/PoolingHttpClientConnectionManager.html): HTTP route connection pooling.
-- [Apache HttpClient 5 — RequestConfig](https://hc.apache.org/httpcomponents-client-5.4.x/current/httpclient5/apidocs/org/apache/hc/client5/http/config/RequestConfig.html): connect/acquire/response timeout.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): JDBC pool limits, timeout/lifetime và metrics.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): tác hại của pools quá lớn.
-- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor, queue và rejection policy.
-- [Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): expose pool stats với tag cardinality thấp.
-- [Spring Kafka Reference](https://docs.spring.io/spring-kafka/reference/): producer/consumer concurrency và lifecycle.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): RabbitMQ connection/channel/concurrency.
-- [Reactor Netty — Connection Pool](https://projectreactor.io/docs/netty/release/reference/http-client.html#_connection_pool): lưu ý khi chuyển sang client reactive và HTTP/2.
-- [HTTP Semantics RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP status, Retry-After và idempotent methods.
+- [Apache HttpClient 5 — RequestConfig](https://hc.apache.org/httpcomponents-client-5.4.x/current/httpclient5/apidocs/org/apache/hc/client5/http/config/RequestConfig.html): connect/acquire/response timeouts.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): JDBC pool limits, timeouts/lifetimes, and metrics.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): harm of oversized pools.
+- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executors, queues, and rejection policies.
+- [Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): exposing pool stats with low tag cardinality.
+- [Spring Kafka Reference](https://docs.spring.io/spring-kafka/reference/): producer/consumer concurrency and lifecycles.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): RabbitMQ connections/channels/concurrency.
+- [Reactor Netty — Connection Pool](https://projectreactor.io/docs/netty/release/reference/http-client.html#_connection_pool): considerations when moving to reactive clients and HTTP/2.
+- [HTTP Semantics RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP statuses, `Retry-After`, and idempotent methods.
 
-> **Ghi nhớ:** **Giới hạn connection đến hệ thống ngoài không phải đặt một con số lớn cho HTTP/JDBC pool.** Cần đồng thời quản lý connection, in-flight operations, requests/s, bounded queue và deadline; tính **tổng ngân sách trên mọi manager/worker JVM**, cả khi autoscale. Retry/backoff chỉ hữu ích nếu không biến outage thành retry storm. Hãy dùng pool tái sử dụng, bulkhead/rate limit đúng scope, đo leased/pending/latency và **committed business throughput**; giữ idempotency và checkpoint an toàn khi connection timeout hoặc worker restart. Chỉ khi dữ liệu đúng và job hoàn tất đúng SLA, việc scale mới thực sự thành công.
+> **Remember:** **Limiting connections to external systems does not mean plugging a big number into an HTTP/JDBC pool.** You must simultaneously govern connections, in-flight operations, requests/s, bounded queues, and deadlines; calculate the **total budget across all manager/worker JVMs**, including autoscaling. Retries/backoff help only if they do not turn outages into retry storms. Use reusable pools, properly scoped bulkheads/rate limits, monitor leased/pending/latency alongside **committed business throughput**, and maintain idempotency and safe checkpoints across connection timeouts or worker restarts. Only when data is accurate and the job finishes within SLA is scaling truly successful.

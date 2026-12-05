@@ -1,25 +1,25 @@
-# Repository fragment và cài đặt hành vi riêng
+# Repository Fragments and Custom Behavior Implementation
 
-Trong **Spring Data Cassandra**, `CassandraRepository` giúp ứng dụng Java thực hiện các thao tác dữ liệu quen thuộc như `save`, `findById` và `deleteById`. Với truy vấn cố định, có thể khai báo method truy vấn hoặc `@Query` trực tiếp trên repository. Tuy nhiên, có những nhu cầu không phù hợp để diễn đạt chỉ bằng một method được suy diễn từ tên: giới hạn truy vấn động, thực thi CQL có kiểm soát, ánh xạ về DTO chuyên biệt, xử lý paging state, áp dụng execution profile hoặc phối hợp nhiều bước có quy tắc nghiệp vụ.
+In **Spring Data Cassandra**, `CassandraRepository` helps Java applications perform familiar data operations such as `save`, `findById`, and `deleteById`. For fixed queries, you can declare derived query methods or `@Query` directly on the repository. However, some requirements are not well suited to expression through a single method derived from its name: dynamic query bounds, controlled CQL execution, mapping to specialized DTOs, handling paging state, applying execution profiles, or coordinating multi-step operations with business rules.
 
-**Repository fragment** là cơ chế mở rộng repository bằng **một interface mô tả hành vi riêng và một class triển khai hành vi đó**. Spring Data kết hợp fragment với triển khai repository mặc định để service chỉ cần sử dụng **một repository interface**.
+A **repository fragment** is a mechanism for extending a repository with **an interface describing custom behavior and a class implementing that behavior**. Spring Data composes the fragment with the default repository implementation so services only need to use **a single repository interface**.
 
-Trong module **SPRING_DATA_CASSANDRA**, fragment vẫn phải tôn trọng CQL, partition key, clustering order và ngữ nghĩa phân tán của Apache Cassandra. Viết custom implementation không giúp một query thiếu partition key tự trở nên nhanh; nó chỉ cho phép ta kiểm soát cách thực hiện query và tổ chức code rõ ràng hơn.
+In the **SPRING_DATA_CASSANDRA** module, fragments must still respect CQL, partition keys, clustering order, and Apache Cassandra's distributed semantics. Writing a custom implementation does not magically make a query missing its partition key fast; it simply gives us control over how the query executes and organizes code more cleanly.
 
-Bài này sẽ xây dựng một fragment cho API **liệt kê các khóa học mà một học viên đăng ký gần đây**, từ schema CQL, entity, interface repository, class fragment implementation đến service và integration test.
+This lesson builds a fragment for an API **listing the courses a student recently enrolled in**, from CQL schema, entity, repository interface, and fragment implementation class to service and integration test.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt method truy vấn suy diễn, `@Query`, repository fragment, `CassandraTemplate` và `CqlSession` trực tiếp.
-- Tạo fragment interface, class `...Impl` và gắn chúng vào `CassandraRepository` đúng quy ước.
-- Giải thích cách Spring Data tổng hợp repository từ nhiều fragment và nhận diện lỗi không tìm thấy implementation.
-- Viết custom query đúng partition key, dùng prepared statement và ánh xạ kết quả vào DTO.
-- Chọn nơi đặt paging, consistency, retry và validation, đồng thời hiểu giới hạn transaction đa bảng.
-- Kiểm chứng custom fragment bằng integration test và các tình huống lỗi thực tế.
+- Distinguish derived query methods, `@Query`, repository fragments, `CassandraTemplate`, and direct `CqlSession`.
+- Create a fragment interface, `...Impl` class, and attach them to `CassandraRepository` following conventions.
+- Explain how Spring Data composes a repository from multiple fragments and diagnose missing-implementation errors.
+- Write custom queries with the proper partition key, use prepared statements, and map results into DTOs.
+- Choose where to place paging, consistency, retries, and validation, while understanding multi-table transaction limits.
+- Verify a custom fragment using integration tests and realistic error scenarios.
 
-## 1. Khi nào cần repository fragment?
+## 1. When Is a Repository Fragment Needed?
 
-Giả sử có interface:
+Suppose you have an interface:
 
 ```java
 public interface CourseRepository
@@ -27,9 +27,9 @@ public interface CourseRepository
 }
 ```
 
-Phần CRUD thông thường đã được Spring Data Cassandra cung cấp. Khi cần truy vấn đơn giản có điều kiện hợp lệ với Cassandra, Spring Data có thể tạo truy vấn từ tên method; khi cần chỉ định CQL tĩnh, `@Query` thường đủ.
+Standard CRUD is already provided by Spring Data Cassandra. When a simple query with Cassandra-valid criteria is needed, Spring Data can derive it from the method name; when static CQL must be specified, `@Query` is usually sufficient.
 
-Ví dụ truy vấn theo đầy đủ partition key:
+Example query with the full partition key:
 
 ```java
 import java.util.List;
@@ -46,63 +46,63 @@ public interface ProgressRepository
 }
 ```
 
-Ở đây không nhất thiết phải tạo fragment: câu CQL cố định, trả entity và đã đúng đường truy cập của bảng. Trong ví dụ, bảng `progress_by_student` được giả định có partition key `(tenant_id, student_id)`.
+Here, a fragment is not strictly necessary: the CQL statement is fixed, returns entities, and already follows the table's access path. In this example, `progress_by_student` is assumed to have partition key `(tenant_id, student_id)`.
 
-Fragment có ích khi **hành vi không còn là một câu CQL tĩnh đơn giản**:
+Fragments become useful when **the behavior is no longer a simple static CQL statement**:
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically Suitable Choice | Reason |
 | --- | --- | --- |
-| CRUD theo primary key | `CassandraRepository` | Ít code lặp, mapping rõ |
-| CQL cố định, được hỗ trợ bởi schema | `@Query` trên repository | Dễ đọc, không cần lớp triển khai |
-| Tạo điều kiện truy vấn hợp lệ từ các tham số, trả entity | `CassandraTemplate` / `CassandraOperations` | Tận dụng mapping và Query API |
-| Hành vi truy cập tùy biến, muốn public qua repository | **Repository fragment** | Tách interface và implementation; kết hợp với CRUD mặc định |
-| Đặt option statement đặc thù, dùng paging state hoặc row projection thủ công | `CqlSession` trong fragment | Kiểm soát Java Driver và CQL |
-| Thao tác bất đồng bộ trong ứng dụng reactive | Reactive repository/template và API async phù hợp | Tránh blocking ở event loop |
+| CRUD by primary key | `CassandraRepository` | Minimal boilerplate, clear mapping |
+| Fixed CQL supported by schema | `@Query` on repository | Readable, no implementation class required |
+| Build valid query criteria from parameters, returning entities | `CassandraTemplate` / `CassandraOperations` | Leverages mapping and Query API |
+| Custom data access behavior exposed through the repository | **Repository fragment** | Separates interface and implementation; composes with default CRUD |
+| Set specialized statement options, use paging state, or manual row projection | `CqlSession` inside a fragment | Direct Java Driver and CQL control |
+| Non-blocking operations in reactive apps | Reactive repository/template and matching async API | Avoids blocking on the event loop |
 
-**Repository fragment là cách tổ chức và kết hợp hành vi, không phải một API thay thế `CassandraTemplate` hay Java Driver.** Bên trong fragment, implementation có thể dùng template, driver hoặc dependency khác tùy bài toán.
+**A repository fragment is a way to organize and compose behavior, not a replacement API for `CassandraTemplate` or the Java Driver.** Inside a fragment, the implementation can use templates, the driver, or other dependencies depending on the problem.
 
-## 2. Kiến trúc: repository là tổ hợp các fragment
+## 2. Architecture: A Repository Is a Composition of Fragments
 
-Spring Data tạo một proxy cho repository interface. Proxy cung cấp các method cơ bản, method truy vấn và những method đến từ custom fragments.
+Spring Data generates a proxy for the repository interface. The proxy provides base methods, query methods, and methods coming from custom fragments.
 
 ```mermaid
 flowchart TD
     S["EnrollmentService"] --> R["EnrollmentRepository (interface)"]
     R --> P["Spring Data repository proxy"]
-    P --> B["CRUD mặc định: CassandraRepository"]
-    P --> Q["Query method: @Query / query derivation"]
+    P --> B["Default CRUD: CassandraRepository"]
+    P --> Q["Query methods: @Query / query derivation"]
     P --> F["Custom fragment: RecentEnrollmentFragment"]
     F --> I["RecentEnrollmentFragmentImpl"]
     B --> M["Spring Data mapping / Cassandra operations"]
     Q --> M
-    I --> C["CassandraTemplate hoặc CqlSession"]
+    I --> C["CassandraTemplate or CqlSession"]
     M --> D["Apache Cassandra Java Driver"]
     C --> D
     D --> K["Apache Cassandra cluster"]
 ```
 
-Trong ví dụ sắp xây dựng, service gọi `repository.findRecentForStudent(...)` giống một method repository bình thường. Nhưng logic của method đó do `RecentEnrollmentFragmentImpl` cung cấp, **không phải Spring Data tự suy diễn câu truy vấn từ tên method**.
+In the example we are about to build, the service calls `repository.findRecentForStudent(...)` like a normal repository method. Yet its logic is supplied by `RecentEnrollmentFragmentImpl`, **not derived by Spring Data from the method name**.
 
-Một fragment thường gồm:
+A fragment typically consists of:
 
-1. **Fragment interface**: mô tả các method cần bổ sung cho repository.
-2. **Implementation class**: thực thi interface, có thể inject `CassandraTemplate` hoặc `CqlSession`.
-3. **Repository interface**: extends cả `CassandraRepository` lẫn fragment interface.
-4. **Spring configuration/repository scanning**: nhận diện implementation theo quy ước tên và phạm vi package hoặc bean cấu hình rõ ràng.
+1. **Fragment interface:** describes the additional methods to add to the repository.
+2. **Implementation class:** implements the interface and can inject `CassandraTemplate` or `CqlSession`.
+3. **Repository interface:** extends both `CassandraRepository` and the fragment interface.
+4. **Spring configuration / repository scanning:** discovers the implementation by naming convention and package scope or explicit bean configuration.
 
-Phần nghiệp vụ chỉ phụ thuộc repository interface, không cần gọi trực tiếp implementation class.
+Business logic only depends on the repository interface and never calls the implementation class directly.
 
-## 3. Thiết kế bảng theo truy vấn trước khi viết fragment
+## 3. Design the Table Around Queries Before Writing the Fragment
 
-API yêu cầu:
+API requirement:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments?limit=20
 ```
 
-Nó cần trả danh sách đăng ký của **một học viên trong một tenant**, mới nhất trước. Mô hình Cassandra phải phù hợp với hướng đọc này.
+It must return enrollments for **one student within one tenant**, newest first. The Cassandra data model must align with this read direction.
 
-Giả sử keyspace `learning` đã tồn tại:
+Assume keyspace `learning` already exists:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -115,14 +115,14 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, course_id ASC);
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `(tenant_id, student_id)` | **Partition key ghép**: định vị đăng ký của một học viên trong một tenant |
-| `enrolled_at` | Clustering column thứ nhất, có thứ tự giảm dần |
-| `course_id` | Clustering column thứ hai, giúp phân biệt các đăng ký có timestamp bằng nhau |
-| `enrollment_status` | Regular column, ví dụ `ACTIVE`/`CANCELLED` |
+| `(tenant_id, student_id)` | **Composite partition key**: locates enrollments for one student in one tenant |
+| `enrolled_at` | First clustering column, descending order |
+| `course_id` | Second clustering column, distinguishing enrollments with identical timestamps |
+| `enrollment_status` | Regular column, e.g., `ACTIVE`/`CANCELLED` |
 
-CQL chính mà fragment cần gửi:
+Primary CQL that the fragment needs to issue:
 
 ```sql
 SELECT course_id, enrolled_at, enrollment_status
@@ -131,21 +131,21 @@ WHERE tenant_id = ? AND student_id = ?
 LIMIT ?;
 ```
 
-Điều kiện `WHERE` có **đầy đủ partition key**. Cassandra có thể truy vấn partition tương ứng mà không quét mọi học viên. Thứ tự “mới nhất trước” đến từ clustering order của bảng.
+The `WHERE` clause includes the **full partition key**. Cassandra can query the target partition without scanning every student. "Newest first" ordering comes from the table's clustering order.
 
-**Không dùng** một fragment để cố làm việc này trên bảng chỉ có partition key `course_id`, rồi thêm `ALLOW FILTERING` khi query bị từ chối. Thiết kế sai đường truy cập cần được sửa ở schema/projection, không phải ở Java wrapper.
+**Do not** use a fragment to force this onto a table partitioned only by `course_id` and add `ALLOW FILTERING` when the query is rejected. A flawed access path must be fixed in the schema/projection, not in a Java wrapper.
 
-### 3.1. Những gì bảng này không giải quyết
+### 3.1. What This Table Does Not Solve
 
-Nếu API khác yêu cầu “tất cả học viên đăng ký một khóa học” thì truy vấn đó có hướng ngược lại, thường cần bảng như `students_by_course` với partition key `(tenant_id, course_id)`. Fragment có thể giúp tổ chức cách ghi/đọc nhưng **không tự đồng bộ hai bảng** hoặc tạo transaction đa partition.
+If another API asks for "all students enrolled in a course", that query runs in the opposite direction and generally requires a table like `students_by_course` partitioned by `(tenant_id, course_id)`. A fragment can help organize reads/writes, yet **it does not synchronize two tables automatically** or create multi-partition transactions.
 
-Nếu lượng đăng ký của một học viên có thể tăng không giới hạn, cần đánh giá kích thước partition, retention và chiến lược bucket. Fragment không tự khắc phục hot/large partition.
+If a single student's enrollment count can grow without bound, evaluate partition size, retention, and bucketing strategies. Fragments do not fix hot/large partitions on their own.
 
-## 4. Mapping entity và khóa ghép
+## 4. Mapping the Entity and Composite Key
 
-Trước tiên, ánh xạ bảng Cassandra để dùng các chức năng `CassandraRepository` cơ bản. Các ví dụ Java theo cú pháp Java hiện đại; tách các class public thành file riêng trong dự án.
+First, map the Cassandra table to enable basic `CassandraRepository` capabilities. The Java examples use modern Java syntax; place public classes in separate files in a real project.
 
-### 4.1. Primary key
+### 4.1. Primary Key
 
 ```java
 import java.io.Serializable;
@@ -186,11 +186,11 @@ public class StudentEnrollmentKey implements Serializable {
         this.courseId = courseId;
     }
 
-    // Getters, setters, equals và hashCode theo tất cả thành phần khóa.
+    // Getters, setters, equals, and hashCode across all key components.
 }
 ```
 
-`@PrimaryKeyClass` và `@PrimaryKeyColumn` phân biệt partition key với clustering columns. `enrolledAt` và `courseId` phải ổn định cho cùng một đăng ký; nếu retry với timestamp mới, ứng dụng có thể tạo thêm hàng thay vì ghi vào cùng khóa.
+`@PrimaryKeyClass` and `@PrimaryKeyColumn` separate the partition key from clustering columns. `enrolledAt` and `courseId` must stay stable for the same enrollment; retrying with a new timestamp could create extra rows instead of writing to the same key.
 
 ### 4.2. Entity
 
@@ -219,15 +219,15 @@ public class EnrollmentByStudent {
     public StudentEnrollmentKey getKey() { return key; }
     public String getEnrollmentStatus() { return enrollmentStatus; }
 
-    // Setters hoặc constructor mapping phù hợp dự án.
+    // Setters or constructor mapping matching project conventions.
 }
 ```
 
-Entity chỉ gồm cột cần cho mô hình đọc này. Trong ứng dụng thực, đảm bảo mapping constructor/getters/setters đáp ứng quy tắc của phiên bản Spring Data Cassandra và bổ sung validation nghiệp vụ.
+The entity includes only the columns needed for this read model. In a real application, ensure constructor/getter/setter mapping matches your Spring Data Cassandra version rules and add business validation.
 
-### 4.3. DTO trả về từ fragment
+### 4.3. DTO Returned from the Fragment
 
-Fragment có thể chỉ trả các cột phục vụ API, thay vì buộc caller nhận entity đầy đủ:
+A fragment can return only the columns needed by the API rather than forcing callers to receive the full entity:
 
 ```java
 import java.time.Instant;
@@ -240,11 +240,11 @@ public record EnrollmentSummary(
 }
 ```
 
-DTO là kiểu kết quả của method custom; nó không phải entity và không cần `@Table`. Khi dùng Java cũ chưa có record, có thể thay bằng class bất biến.
+The DTO is the custom method's result type; it is not an entity and does not need `@Table`. On older Java versions without records, replace it with an immutable class.
 
-## 5. Tạo fragment interface
+## 5. Creating the Fragment Interface
 
-Tên interface mô tả **hành vi bổ sung**, không mô tả một bảng Cassandra:
+The interface name describes **additional behavior**, not a Cassandra table:
 
 ```java
 import java.util.List;
@@ -257,22 +257,22 @@ public interface RecentEnrollmentFragment {
 }
 ```
 
-Method nhận đầy đủ `tenantId` và `studentId` vì đó là partition key của bảng. Tham số `limit` giúp API kiểm soát số hàng trả về.
+The method takes both `tenantId` and `studentId` because they form the table's partition key. The `limit` parameter lets the API cap returned rows.
 
-Phương thức này là **custom contract**. Không cần đặt tên `findByTenantIdAndStudentIdOrderBy...` theo cú pháp query derivation vì phần thực thi do fragment implementation chịu trách nhiệm.
+This method is a **custom contract**. You do not need to name it `findByTenantIdAndStudentIdOrderBy...` following query-derivation syntax because execution is handled by the fragment implementation.
 
-### Tránh một interface quá lớn
+### Avoid Oversized Interfaces
 
-Một fragment nên gói nhóm hành vi có ý nghĩa, ví dụ đọc danh sách đăng ký có tùy chọn đặc thù. Đừng tạo `CustomEverythingRepository` chứa tìm kiếm, xác thực người dùng, gửi email, gọi REST và cập nhật hóa đơn. Business workflows nên nằm ở service; fragment là lớp **truy cập dữ liệu chuyên biệt**.
+A fragment should group a cohesive set of behaviors, such as reading enrollment lists with specialized options. Never build a `CustomEverythingRepository` mixing search, user authentication, email sending, REST calls, and invoice updates. Business workflows belong in services; fragments are a **specialized data-access layer**.
 
-## 6. Cài đặt fragment bằng Java Driver
+## 6. Implementing the Fragment with the Java Driver
 
-Tên implementation cần khớp tên interface cộng với postfix mặc định **`Impl`**:
+The implementation name must match the interface name plus the default **`Impl`** suffix:
 
 - Interface: `RecentEnrollmentFragment`
 - Implementation: `RecentEnrollmentFragmentImpl`
 
-Ví dụ dưới đây dùng `CqlSession` được Spring Boot quản lý. Truy vấn được chuẩn bị một lần để tái sử dụng, tham số được bind thay vì nối chuỗi từ input.
+The example below uses a Spring Boot-managed `CqlSession`. The query is prepared once for reuse, and parameters are bound rather than concatenated from input strings.
 
 ```java
 import java.util.ArrayList;
@@ -334,30 +334,30 @@ public class RecentEnrollmentFragmentImpl
 }
 ```
 
-Giải thích từng quyết định:
+Explaining each decision:
 
-1. **Inject `CqlSession`, không tự mở session cho mỗi request.** Session quản lý connection pooling, metadata cluster và tài nguyên của driver; dùng một session phù hợp với lifecycle ứng dụng.
-2. **`PreparedStatement` được chuẩn bị một lần** khi bean khởi tạo. Đầu vào `tenantId`, `studentId` và `limit` được bind đúng vị trí; không nối vào chuỗi CQL.
-3. **Giới hạn từ 1 đến 100** tránh một request vô tình tải hàng chục nghìn hàng về Java heap. Khoảng giới hạn chỉ là quy tắc ví dụ; production cần chọn theo SLA/tải.
-4. **`ResultSet` được chuyển thành `EnrollmentSummary`** bằng tay. Khi đi qua `CqlSession` trực tiếp, Spring Data không tự mapping `Row` bằng `MappingCassandraConverter`.
-5. **`List.copyOf(...)`** trả kết quả không cho sửa list từ bên ngoài; nó không làm dữ liệu Cassandra trở thành snapshot bất biến giữa các request.
-6. **Constructor chuẩn bị truy vấn yêu cầu schema đã tồn tại**. Với `schema-action: none`, triển khai CQL trước khi khởi động ứng dụng; nếu không, việc chuẩn bị statement có thể làm ứng dụng lỗi khi startup.
+1. **Inject `CqlSession`; never open a session per request.** The session manages connection pooling, cluster metadata, and driver resources; reusing one session aligns with the application lifecycle.
+2. **`PreparedStatement` is prepared once** when the bean initializes. Inputs `tenantId`, `studentId`, and `limit` are bound positionally—never concatenated into the CQL string.
+3. **Bounds from 1 to 100** prevent a request from accidentally loading tens of thousands of rows onto the Java heap. The range is an illustrative rule; production chooses limits based on SLAs/load.
+4. **`ResultSet` is mapped to `EnrollmentSummary` manually.** When going through `CqlSession` directly, Spring Data does not map `Row` via `MappingCassandraConverter`.
+5. **`List.copyOf(...)`** returns an unmodifiable list to callers; it does not turn Cassandra data into an immutable snapshot across requests.
+6. **Preparing the query in the constructor requires the schema to already exist.** With `schema-action: none`, apply CQL migrations before starting the application; otherwise preparing the statement can fail startup.
 
-Trong ví dụ, CQL có `LIMIT ?` nên vòng lặp tối đa đọc theo số hàng yêu cầu. Với một truy vấn **không có LIMIT**, việc duyệt `ResultSet` có thể tự lấy các page tiếp theo và làm ứng dụng tiêu thụ nhiều dữ liệu hơn dự kiến.
+In this example, the CQL includes `LIMIT ?`, so the loop reads at most the requested row count. On a query **without LIMIT**, iterating `ResultSet` can automatically fetch subsequent pages and cause the application to consume far more data than expected.
 
-### Một method custom có thể có tên giống method query-derived không?
+### Can a Custom Method Have the Same Name as a Derived Query Method?
 
-Có. Nếu method được khai báo bởi fragment interface và implementation được tìm thấy, repository proxy có thể chuyển lời gọi tới fragment thay vì suy diễn query từ tên method.
+Yes. If the method is declared by a fragment interface and its implementation is discovered, the repository proxy routes calls to the fragment rather than deriving a query from the method name.
 
-Tuy vậy, khi tên trùng method của base repository hoặc nhiều fragments, việc xác định method được gọi có thể khó theo dõi. Nên dùng **tên hành vi rõ ràng, tránh trùng chữ ký không cần thiết**, và viết test thực sự gọi qua repository interface.
+However, when names collide with base repository methods or multiple fragments, tracing which implementation runs becomes harder. Prefer **clear behavioral names, avoiding unnecessary signature collisions**, and write tests that invoke through the repository interface.
 
-### Vì sao không tạo `CqlSession` bên trong method?
+### Why Not Create `CqlSession` Inside the Method?
 
-Mỗi `CqlSession` có chi phí khởi tạo và quản lý nhiều kết nối. Nếu mỗi request tạo/đóng session, latency và số kết nối tăng mạnh. Constructor-injected session do Spring Boot quản lý là lựa chọn an toàn hơn cho trường hợp tiêu chuẩn.
+Every `CqlSession` carries initialization overhead and manages multiple connections. Opening/closing a session per request spikes latency and connection churn. A constructor-injected session managed by Spring Boot is the safer standard choice.
 
-## 7. Gắn fragment vào CassandraRepository
+## 7. Attaching the Fragment to CassandraRepository
 
-Repository interface extends **hai interface**: repository cơ bản và custom fragment.
+The repository interface extends **both interfaces**: the base repository and the custom fragment.
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -369,9 +369,9 @@ public interface EnrollmentRepository
 }
 ```
 
-Spring Data sẽ cung cấp các method như `findById`, `save` và `deleteById`, đồng thời gắn phần implementation cho `findRecentForStudent`.
+Spring Data provides methods like `findById`, `save`, and `deleteById`, while wiring in the implementation for `findRecentForStudent`.
 
-Service sử dụng repository thống nhất:
+The service uses the unified repository:
 
 ```java
 import java.util.List;
@@ -388,18 +388,18 @@ public class EnrollmentQueryService {
 
     public List<EnrollmentSummary> recentForStudent(
             UUID tenantId, UUID studentId, int limit) {
-        // Kiểm tra quyền truy cập tenant/student ở tầng bảo mật/nghiệp vụ.
+        // Enforce tenant/student authorization at the security/business layer.
         return repository.findRecentForStudent(
             tenantId, studentId, limit);
     }
 }
 ```
 
-Service không inject `RecentEnrollmentFragmentImpl`; nó chỉ cần contract của repository. Cũng không cần tạo subclass `SimpleCassandraRepository` chỉ để có một method truy vấn chuyên biệt.
+The service does not inject `RecentEnrollmentFragmentImpl`; it only depends on the repository contract. You also do not need to subclass `SimpleCassandraRepository` just to add a specialized query method.
 
-### Bố cục package
+### Package Layout
 
-Một bố cục minh họa:
+An illustrative layout:
 
 ```text
 com.example.learning.enrollment/
@@ -412,15 +412,15 @@ com.example.learning.enrollment/
   EnrollmentQueryService.java
 ```
 
-Theo cơ chế nhận diện thông thường của Spring Data, implementation cần được tìm thấy trong phạm vi package được scan cùng repository, với **tên interface fragment + postfix `Impl`**. Cấu trúc package ở trên giúp việc này dễ theo dõi.
+Under Spring Data's standard discovery mechanism, the implementation must be found within the repository scan scope with **fragment interface name + `Impl` suffix**. The package layout above keeps this easy to follow.
 
-**Không bắt buộc fragment implementation luôn phải có `@Repository`** nếu Spring Data nhận diện trực tiếp theo convention và tạo bean tương ứng, nhưng annotation có thể làm ý định bean rõ ràng trong cấu hình ví dụ. Khi cấu hình thủ công hoặc có nhiều implementation cùng tên, cần tránh tạo các bean mơ hồ.
+**The fragment implementation does not strictly require `@Repository`** if Spring Data discovers it by convention and registers a bean, though the annotation makes bean intent explicit in example setups. Under manual configuration or when multiple implementations share a name, avoid ambiguous bean definitions.
 
-### Điều kiện Spring Boot
+### Spring Boot Requirements
 
-Khi sử dụng `spring-boot-starter-data-cassandra`, ứng dụng thường được tự động cấu hình repository scanning ở package ứng dụng. Nếu repository nằm ngoài phạm vi scan, cần cấu hình `@EnableCassandraRepositories` với base packages phù hợp. Không nên dùng annotation đó chỉ để che giấu một đường dẫn package sai.
+When using `spring-boot-starter-data-cassandra`, repository scanning is usually auto-configured from the application package. If repositories sit outside the scan scope, configure `@EnableCassandraRepositories` with appropriate base packages. Never use that annotation merely to mask a misplaced package path.
 
-Một cấu hình kết nối ví dụ:
+Example connection configuration:
 
 ```yaml
 spring:
@@ -432,13 +432,13 @@ spring:
     schema-action: none
 ```
 
-Tên datacenter phải khớp với cluster thực tế. Production cần credentials/TLS/secrets tùy hạ tầng và nên quản lý schema qua migration riêng.
+The datacenter name must match the actual cluster. Production requires credentials/TLS/secrets per infrastructure and should manage schema via separate migrations.
 
-## 8. Có thể cài đặt fragment bằng CassandraTemplate không?
+## 8. Can a Fragment Be Implemented Using CassandraTemplate?
 
-**Có.** Khi hành vi vẫn làm việc với **entity Java** và chỉ cần tạo query theo điều kiện hợp lệ của Cassandra, `CassandraTemplate` hoặc `CassandraOperations` là lựa chọn phù hợp, vì chúng sử dụng mapping metadata để ánh xạ kết quả.
+**Yes.** When the behavior still operates on **Java entities** and only needs to construct queries with Cassandra-valid criteria, `CassandraTemplate` or `CassandraOperations` is a strong fit because it uses mapping metadata to map results.
 
-Ví dụ phần thân logic thay thế trong một fragment implementation khác, giả định đã inject `CassandraTemplate template`:
+Example alternative logic inside another fragment implementation, assuming `CassandraTemplate template` is injected:
 
 ```java
 import java.util.List;
@@ -464,45 +464,45 @@ public List<EnrollmentByStudent> findRowsForStudent(
 }
 ```
 
-Đây là **đoạn minh họa đặt trong một class đã có field `template`**, không phải class Java hoàn chỉnh. API Query/Criteria cần đối chiếu với phiên bản Spring Data Cassandra của dự án.
+This is an **illustrative snippet placed inside a class already holding a `template` field**, not a complete Java class. Check Query/Criteria APIs against your project's Spring Data Cassandra version.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `CassandraTemplate` trong fragment | `CqlSession` trong fragment |
+| Criterion | `CassandraTemplate` in Fragment | `CqlSession` in Fragment |
 | --- | --- | --- |
-| Kết quả | Ánh xạ entity bằng Spring Data | Tự đọc `Row` hoặc dùng mapper/codec do lập trình viên chọn |
-| Truy vấn | Spring Data Query API hoặc thao tác hỗ trợ | Tự xây CQL, prepared/bound statements |
-| Cấu hình statement chuyên sâu | Tùy API Spring Data hỗ trợ | Truy cập trực tiếp tùy chọn của Java Driver |
-| Custom conversions | Dùng trong đường mapping Spring Data | Không tự dùng `CassandraCustomConversions` |
-| Độ linh hoạt CQL | Tiện cho truy vấn theo entity | Phù hợp khi cần CQL/driver options đặc thù |
-| Chi phí lập trình | Thường ít mã ánh xạ hơn | Phải chịu trách nhiệm binding/mapping/giới hạn kết quả |
+| Results | Spring Data entity mapping | Manual `Row` reading or developer-chosen mapper/codec |
+| Queries | Spring Data Query API or supported operations | Manual CQL, prepared/bound statements |
+| Advanced statement options | Depends on Spring Data API support | Direct access to Java Driver options |
+| Custom conversions | Participates in Spring Data mapping path | Does not automatically use `CassandraCustomConversions` |
+| CQL flexibility | Convenient for entity-oriented queries | Ideal when specialized CQL/driver options are needed |
+| Coding effort | Usually less mapping boilerplate | Developer owns binding, mapping, and result bounds |
 
-Hai cách đều hợp lệ nếu câu CQL **khớp partition key và clustering restrictions**. Chọn phương án theo nhu cầu thật, không theo thói quen “custom thì phải bỏ Spring Data”.
+Both approaches are valid as long as the CQL **matches partition key and clustering restrictions**. Choose based on actual needs, not a habit of "custom means abandoning Spring Data".
 
-### Không tạo hai implementation cho cùng một fragment trong ứng dụng thật
+### Do Not Create Two Implementations for the Same Fragment in a Real App
 
-Ví dụ chính dùng `RecentEnrollmentFragmentImpl` với `CqlSession`. Đoạn template ở trên là **phương án thay thế để học**, không phải yêu cầu thêm một bean cùng chức năng. Nếu nhiều implementation cùng thỏa một fragment mà không cấu hình rõ ràng, việc chọn bean sẽ mơ hồ và có thể làm ứng dụng khởi động thất bại.
+The main example uses `RecentEnrollmentFragmentImpl` with `CqlSession`. The template snippet above is an **educational alternative**, not a request to add a second bean for the same interface. If multiple implementations satisfy one fragment without explicit configuration, bean resolution becomes ambiguous and startup may fail.
 
-## 9. Fragment khác Custom Base Repository như thế nào?
+## 9. How Do Fragments Differ from a Custom Base Repository?
 
-Một số dự án muốn mọi repository có một hành vi chung, ví dụ policy kiểm toán truy cập dữ liệu. Khi đó có thể cân nhắc **custom repository base class** được cấu hình qua `repositoryBaseClass` hoặc factory phù hợp. Nhưng đó là một nhu cầu khác với fragment.
+Some projects want every repository to share common behavior, such as a data-access auditing policy. In that case, consider a **custom repository base class** configured via `repositoryBaseClass` or an appropriate factory. That is a different need from a fragment.
 
-| Repository fragment | Custom base repository |
+| Repository Fragment | Custom Base Repository |
 | --- | --- |
-| Chỉ repository nào **extends fragment interface** mới nhận hành vi | Có thể ảnh hưởng nhiều repository trong phạm vi cấu hình |
-| Tổ chức theo chức năng nhỏ, có thể ghép nhiều fragment | Thay đổi/lồng ghép phần base implementation dùng chung |
-| Dễ kiểm thử theo một hành vi | Cần đánh giá tác động tới nhiều repository |
-| Thường đủ cho truy vấn tùy biến, DTO, paging/driver custom | Chỉ cân nhắc khi thật sự cần thay đổi cơ chế cơ bản toàn hệ |
+| Only repositories that **extend the fragment interface** receive the behavior | Affects all repositories within the configured scope |
+| Organized by small capabilities; multiple fragments can be composed | Modifies/wraps shared base implementation behavior |
+| Easy to test in isolation per capability | Must assess impact across all repositories |
+| Usually sufficient for custom queries, DTOs, custom paging/driver logic | Consider only when base mechanics genuinely must change globally |
 
-Đừng kế thừa `SimpleCassandraRepository` để bổ sung một method `findRecentForStudent`. Điều đó khiến code phụ thuộc sâu hơn vào triển khai nội bộ mà không cần thiết.
+Never subclass `SimpleCassandraRepository` just to add a single `findRecentForStudent` method. That unnecessarily couples code to internal implementations.
 
-### Có thể tái sử dụng fragment?
+### Can Fragments Be Reused?
 
-Có thể tạo một fragment có hợp đồng và implementation dùng được cho nhiều repository, miễn rằng entity/schema/API thực sự tương thích. Tuy nhiên, cùng tên method không đảm bảo các bảng có cùng partition key; tránh viết fragment generic rồi áp dụng cho tất cả entity mà không xác định kiểu khóa và cách truy vấn.
+You can create a fragment whose contract and implementation work across multiple repositories, provided entities, schemas, and APIs are genuinely compatible. However, sharing a method name does not guarantee tables share the same partition key; avoid writing a generic fragment and applying it blindly to every entity without checking key types and query paths.
 
-### Khi repository có nhiều fragment
+### When a Repository Has Multiple Fragments
 
-Ví dụ:
+Example:
 
 ```java
 public interface EnrollmentRepository
@@ -512,57 +512,57 @@ public interface EnrollmentRepository
 }
 ```
 
-`EnrollmentMaintenanceFragment` cần interface/implementation riêng theo convention tương ứng. Nên tránh cho hai fragment cùng công bố **chữ ký method trùng nhau**, vì precedence có thể phụ thuộc thứ tự khai báo/cách composition được xây dựng và gây bất ngờ trong bảo trì.
+`EnrollmentMaintenanceFragment` needs its own interface and implementation following the same convention. Avoid letting two fragments declare **identical method signatures**, as precedence can depend on declaration order or composition rules and cause maintenance surprises.
 
-Spring Data coi custom fragments là thành phần có thể ưu tiên hơn các phương thức base repository khi chữ ký trùng. Quyết định override một method cơ bản như `save` phải có lý do rõ ràng, test kỹ và ghi chép về semantics.
+Spring Data prioritizes custom fragments over base repository methods when signatures match. Overriding a core method like `save` requires clear justification, thorough testing, and documented semantics.
 
-## 10. Paging, LIMIT và hiệu năng bên trong fragment
+## 10. Paging, LIMIT, and Performance Inside Fragments
 
-### 10.1. LIMIT không phải phân trang offset
+### 10.1. LIMIT Is Not Offset Pagination
 
-Trong ví dụ `LIMIT ?`, câu CQL **giới hạn tổng số hàng** mà request lấy, ví dụ 20 hàng đầu tiên. Nó không cung cấp “trang 2” hoặc khả năng nhảy tới trang số 100 theo offset.
+In the `LIMIT ?` example, the CQL **caps total rows** fetched by that request, such as the first 20 rows. It does not provide "page 2" or random jumps to page 100 via an offset.
 
-Cassandra phân trang bằng **paging state**: driver lấy page tiếp theo của **cùng query và bind parameters**. Ở Spring Data có các abstraction paging tương ứng; ở Java Driver có API quản lý page size và paging state. Cần dùng đúng API theo chế độ đồng bộ, bất đồng bộ hoặc reactive.
+Cassandra paginates via **paging state**: the driver fetches the next page of the **exact same query and bound parameters**. Spring Data offers corresponding paging abstractions; the Java Driver offers APIs managing page size and paging state. Use the right API for synchronous, asynchronous, or reactive execution.
 
-Phân biệt:
+Distinguish clearly:
 
-| Khái niệm | Tác dụng | Không có nghĩa |
+| Concept | Effect | What It Does Not Mean |
 | --- | --- | --- |
-| `LIMIT 50` | Giới hạn tối đa tổng số hàng trả về | Không phải `OFFSET 0..50` |
-| Page size = 50 | Mục tiêu số hàng server trả cho một page theo cơ chế driver | Không đảm bảo iterator chỉ đọc 50 hàng tổng cộng |
-| Paging state | Token tiếp tục đọc kết quả từ cùng query/bind values | Không phải số trang bất kỳ |
-| Clustering order | Thứ tự hàng **trong partition** | Không phải sort dữ liệu tùy ý toàn cluster |
+| `LIMIT 50` | Caps maximum total rows returned | Not `OFFSET 0..50` |
+| Page size = 50 | Target rows returned per page by the driver | Does not guarantee iterating reads only 50 rows total |
+| Paging state | Token to resume reading from the same query/bound values | Not an arbitrary page number |
+| Clustering order | Row ordering **within a partition** | Not arbitrary cluster-wide sorting |
 
-Nếu cần API “Xem thêm”, hãy thêm một contract như `RecentEnrollmentPage` gồm `items` và `nextPageToken`; implementation sử dụng paging state/tùy chọn driver hoặc Spring Data đúng cách. Đừng trả `Page<T>` có ý nghĩa tổng số trang nếu chưa xác định cách đếm dữ liệu và chi phí của nó.
+If you need a "Load more" API, add a contract such as `RecentEnrollmentPage` containing `items` and `nextPageToken`; the implementation uses paging state/driver or Spring Data options properly. Never return `Page<T>` implying total page counts unless data counting and its cost have been designed.
 
-### 10.2. Paging state có ràng buộc ngữ cảnh
+### 10.2. Paging State Is Context-Bound
 
-Token paging cần được dùng với cùng CQL và tham số bind, bao gồm partition key và các điều kiện liên quan. Không nên:
+A paging token must be used with the exact same CQL and bound parameters, including the partition key and related filters. Never:
 
-- Dùng token của học viên A để đọc dữ liệu học viên B.
-- Dùng token sau khi thay đổi câu `SELECT` hoặc điều kiện lọc.
-- Giải mã/để lộ token không có kiểm soát nếu API công khai.
-- Giả định dữ liệu được giữ bất biến giữa hai lần lấy page.
+- Use student A's token to read student B's data.
+- Reuse a token after changing the `SELECT` statement or filter predicates.
+- Expose or decode raw tokens without controls on public APIs.
+- Assume data stays immutable between two page fetches.
 
-Token trả ra API nên có kiểm soát về phiên bản, scope người dùng, quyền truy cập và tính hợp lệ. Khi dữ liệu thay đổi trong lúc phân trang, cần chấp nhận hoặc xử lý khả năng dữ liệu xuất hiện/mất đi giữa các page theo hợp đồng sản phẩm.
+API-returned tokens should enforce versioning, user scope, authorization, and validity checks. When data changes during pagination, accept or handle records appearing/disappearing across pages per product contract.
 
-### 10.3. Đừng biến fragment thành “query mọi thứ”
+### 10.3. Do Not Turn a Fragment into "Query Anything"
 
-Một method fragment nhận nhiều bộ lọc tùy chọn không có nghĩa Cassandra có thể query tùy ý các cột regular trên mọi partition. Những trường hợp như:
+A fragment method accepting many optional filters does not mean Cassandra can arbitrarily query regular columns across all partitions. Signatures like:
 
 ```text
 findRecent(status=?, titleContains=?, from=?, tenant=?)
 ```
 
-cần được thiết kế từ **các truy vấn được phép**. Nếu chỉ biết `tenant_id` mà thiếu `student_id`, bảng `enrollments_by_student` không định tuyến trực tiếp đến một partition. Cân nhắc bảng phù hợp theo hướng đọc, indexing có chủ đích hoặc công cụ tìm kiếm chuyên dụng.
+must be designed around **allowed queries**. If only `tenant_id` is known without `student_id`, `enrollments_by_student` cannot route directly to one partition. Evaluate query-aligned tables, intentional indexing, or dedicated search engines.
 
-`ALLOW FILTERING` không phải giải pháp mặc định cho thiết kế thiếu partition key.
+`ALLOW FILTERING` is not a default remedy for designs missing a partition key.
 
-## 11. Nhất quán, transaction, retry và giới hạn fragment
+## 11. Consistency, Transactions, Retries, and Fragment Limits
 
-Repository fragment có thể thực hiện nhiều câu lệnh liên tiếp, nhưng **gói nhiều câu lệnh vào một method Java không biến chúng thành transaction ACID tổng quát**.
+A repository fragment can execute multiple consecutive statements, yet **bundling multiple statements in one Java method does not turn them into a general ACID transaction**.
 
-Giả sử cần cập nhật một sự kiện đăng ký ở hai bảng:
+Suppose an enrollment event must update two tables:
 
 ```text
 EnrollmentService
@@ -571,43 +571,43 @@ EnrollmentService
        -> INSERT students_by_course
 ```
 
-Nếu lệnh đầu thành công và lệnh thứ hai timeout, ứng dụng phải xử lý tình trạng có một projection chưa được cập nhật. `@Transactional` không nên bị hiểu mặc nhiên là rollback trên nhiều partition/bảng Cassandra giống transaction của một RDBMS.
+If the first statement succeeds and the second times out, the application must handle having one projection out of sync. `@Transactional` must not be assumed to roll back across multiple Cassandra partitions/tables like an RDBMS transaction.
 
-Các lựa chọn cần đánh giá:
+Options to evaluate:
 
-- Dùng nguồn sự thật và sự kiện bền vững để cập nhật các bảng đọc, có retry và đối soát.
-- Đặt giá trị primary key ổn định để một retry không sinh bản ghi khác.
-- Phân biệt timeout với chắc chắn chưa ghi: Cassandra có thể đã áp dụng mutation dù phía client nhận timeout.
-- Dùng LWT/conditional update nếu có yêu cầu compare-and-set thực sự, hiểu chi phí và phạm vi ngữ nghĩa.
-- Chỉ dùng batch Cassandra khi ngữ nghĩa và giới hạn phù hợp; không coi logged batch nhiều partition là transaction SQL có isolation đầy đủ hoặc mẹo tăng tốc.
+- Use a source of truth and durable events to update read tables with retries and reconciliation.
+- Keep primary key values stable so a retry does not create a duplicate row.
+- Distinguish timeouts from "definitely not written": Cassandra may have applied the mutation even though the client timed out.
+- Use LWT/conditional updates when genuine compare-and-set is required, understanding its cost and semantic scope.
+- Use Cassandra batches only when semantics and limits fit; never treat multi-partition logged batches as fully isolated SQL transactions or a speedup trick.
 
-### Consistency level đặt ở đâu?
+### Where Should Consistency Level Be Set?
 
-Có thể cấu hình consistency qua driver execution profile hoặc statement, và một số tùy chọn ở tầng Spring Data. Fragment dùng `CqlSession` có quyền kiểm soát statement-level options nhưng **không nên hardcode `LOCAL_ONE` hoặc `LOCAL_QUORUM` bừa bãi**.
+Consistency can be configured via driver execution profiles or statements, plus certain Spring Data options. A fragment using `CqlSession` can control statement-level options, yet **must not hardcode `LOCAL_ONE` or `LOCAL_QUORUM` carelessly**.
 
-Lựa chọn consistency phải dựa vào replication factor, datacenter, yêu cầu đọc/ghi và SLA. Thay đổi consistency không thay đổi partition key và không tự đồng bộ hai bảng projection.
+Consistency choices must follow replication factor, datacenter layout, read/write requirements, and SLAs. Changing consistency does not change the partition key and does not synchronize two projection tables.
 
-### Reactive không được gọi driver blocking
+### Reactive Code Must Never Call Blocking Driver APIs
 
-Nếu ứng dụng dùng `ReactiveCassandraRepository`/`ReactiveCassandraTemplate`, đừng gọi `CqlSession.execute(...)` đồng bộ ngay trong một pipeline reactive nhạy với blocking. Một fragment reactive cần contract và implementation phù hợp với driver async/reactive, ví dụ trả `Mono`/`Flux`, cùng xử lý backpressure và paging.
+If the application uses `ReactiveCassandraRepository`/`ReactiveCassandraTemplate`, never call synchronous `CqlSession.execute(...)` inside a blocking-sensitive reactive pipeline. A reactive fragment requires an async/reactive driver contract and implementation, such as returning `Mono`/`Flux` with proper backpressure and paging.
 
-## 12. Kiểm thử repository fragment
+## 12. Testing Repository Fragments
 
-**Unit test fragment implementation** kiểm tra validation, mapping và các nhánh logic. Nhưng để biết Spring Data thật sự ghép fragment vào repository proxy, cần **integration test** trên Cassandra test riêng (ví dụ Testcontainers) cùng Spring context thực.
+**Unit testing the fragment implementation** verifies validation, mapping, and branching logic. Yet to confirm Spring Data actually wires the fragment into the repository proxy, you need **integration tests** against an isolated test Cassandra instance (e.g., Testcontainers) with a real Spring context.
 
-### 12.1. Test theo đường đi thật
+### 12.1. Testing Through the Real Path
 
-Một test quan trọng:
+An essential test:
 
-1. Khởi động Cassandra test độc lập và tạo `learning.enrollments_by_student` bằng script CQL.
-2. Khởi động Spring Boot context có `EnrollmentRepository` và `RecentEnrollmentFragmentImpl`.
-3. Seed hai hàng trong **cùng partition `(tenantId, studentId)`** có `enrolled_at` khác nhau.
-4. Gọi qua **`EnrollmentRepository.findRecentForStudent(...)`**, không gọi trực tiếp implementation.
-5. Kiểm tra thứ tự mới nhất trước, số hàng theo limit và DTO mapping.
-6. Kiểm tra một học viên khác không đọc lẫn dữ liệu của học viên thứ nhất.
-7. Xóa đúng partition test đã tạo, không quét/xóa dữ liệu của người khác.
+1. Start an isolated test Cassandra instance and create `learning.enrollments_by_student` via CQL script.
+2. Boot the Spring Boot context containing `EnrollmentRepository` and `RecentEnrollmentFragmentImpl`.
+3. Seed two rows in the **same `(tenantId, studentId)` partition** with different `enrolled_at` timestamps.
+4. Call **`EnrollmentRepository.findRecentForStudent(...)`**, not the implementation class directly.
+5. Assert newest-first order, limit enforcement, and DTO mapping.
+6. Verify a second student does not read data belonging to the first student.
+7. Delete only the created test partition rather than scanning/wiping other data.
 
-Ví dụ phần thân test, giả định `repository` và `session` đã được inject, schema đã khởi tạo và test dùng keyspace riêng:
+Example test body assuming `repository` and `session` are injected, the schema is initialized, and tests use an isolated keyspace:
 
 ```java
 import java.time.Instant;
@@ -652,71 +652,71 @@ try {
 }
 ```
 
-Đây là **đoạn test được đặt trong một integration test đã cấu hình**, không phải một class test Java đầy đủ. Các câu lệnh `INSERT` dùng cùng partition key và khác clustering timestamp. Test kiểm tra qua repository proxy nên đồng thời phát hiện vấn đề composition và mapping kết quả.
+This is a **test snippet inside a configured integration test**, not a complete Java test class. The `INSERT` statements share the same partition key with distinct clustering timestamps. Calling through the repository proxy simultaneously verifies composition wiring and result mapping.
 
-Bộ test cần tự dựng keyspace/table trước khi bean fragment chuẩn bị statement; khi dùng Testcontainers có thể chọn init CQL phù hợp. Đừng trỏ test vào cluster production hoặc hardcode một UUID dùng chung khiến test song song đụng nhau.
+The test suite must create the keyspace/table before the fragment bean prepares statements; with Testcontainers, use an appropriate CQL init script. Never point tests at a production cluster or hardcode shared UUIDs that collide across parallel test runs.
 
-### 12.2. Những trường hợp test nên có
+### 12.2. Test Cases to Include
 
-| Ca test | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Repository proxy khởi tạo | Spring tìm thấy fragment implementation, không cố suy diễn method custom |
-| Không có đăng ký | Trả danh sách rỗng, không làm lỗi vì `Row` không tồn tại |
-| Nhiều hàng cùng partition | Thứ tự clustering chính xác |
-| Limit = 1, 20, 100 | Số lượng phù hợp và input hợp lệ |
-| Limit = 0 hoặc 101 | Từ chối theo contract của fragment |
-| `tenantId` hoặc `studentId` null | Từ chối trước khi gửi CQL |
-| Hai học viên khác nhau | Không rò dữ liệu giữa các partition |
-| Status null | DTO biểu diễn thiếu giá trị đúng theo nghiệp vụ |
-| Truy vấn trong tải lớn | Không vô tình duyệt toàn partition |
-| Paging nhiều trang (nếu hỗ trợ) | Giữ cùng CQL/bind parameters và token phù hợp |
-| Lỗi timeout/retry | Hành vi được định nghĩa, không mặc định retry vô hạn |
-| Query theo bảng mới | CQL đúng schema/migration hiện có |
+| Repository proxy initialization | Spring finds the fragment implementation without trying to derive the custom method |
+| No enrollments | Returns an empty list without failing on absent `Row` |
+| Multiple rows in same partition | Accurate clustering order |
+| Limit = 1, 20, 100 | Matching count and valid inputs accepted |
+| Limit = 0 or 101 | Rejected per fragment contract |
+| Null `tenantId` or `studentId` | Rejected before sending CQL |
+| Two different students | No data leakage across partitions |
+| Null status | DTO represents missing value per business rules |
+| Queries under heavy load | Does not accidentally traverse the entire partition |
+| Multi-page paging (if supported) | Keeps identical CQL/bound parameters and valid tokens |
+| Timeout/retry errors | Defined behavior, never infinite retries by default |
+| Query on new table | CQL matches current schema/migrations |
 
-### 12.3. Unit test chưa chứng minh wiring
+### 12.3. Unit Tests Do Not Prove Wiring
 
-Ngay cả khi unit test gọi trực tiếp:
+Even if a unit test calls directly:
 
 ```java
 new RecentEnrollmentFragmentImpl(session)
     .findRecentForStudent(tenantId, studentId, 20);
 ```
 
-và method chạy đúng, Spring Data vẫn có thể **không nhận ra** implementation khi khởi tạo repository: ví dụ class sai tên, package không nằm trong scan hoặc repository quên extends fragment interface.
+and the method passes, Spring Data may still **fail to discover** the implementation when initializing the repository: e.g., wrong class name, package outside scan scope, or repository forgetting to extend the fragment interface.
 
-Integration test gọi **`EnrollmentRepository`** mới kiểm tra được cả phần wiring lẫn CQL. Với Java Driver, hãy dùng Cassandra thật trong integration test; mock toàn bộ `CqlSession` và `Row` không phản ánh đầy đủ syntax/semantics CQL.
+Only integration tests calling **`EnrollmentRepository`** verify both wiring and CQL. For the Java Driver, use real Cassandra in integration tests; mocking all of `CqlSession` and `Row` does not validate real CQL syntax or semantics.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Spring không tạo được repository vì method `findRecentForStudent` | Fragment implementation không được tìm thấy; method bị xem như query derived | Kiểm tra interface repository có extends fragment, tên `...Impl` và package scanning |
-| Lời gọi qua repository chạy implementation không mong muốn | Có nhiều fragment/bean cùng chữ ký hoặc collision | Tránh trùng chữ ký; làm rõ thứ tự và bean registration |
-| `No qualifying bean of type CqlSession` | Hạ tầng Boot Cassandra chưa cấu hình, auto-configuration bị thay | Kiểm tra starter, cấu hình kết nối và bean được tạo |
-| `InvalidQueryException`, thiếu bảng/keyspace | Migration chưa chạy hoặc trỏ sai keyspace | Xác minh schema, keyspace và thứ tự triển khai |
-| Query thiếu partition key | Fragment dùng CQL không phù hợp schema | Thiết kế bảng theo truy vấn; không tự thêm `ALLOW FILTERING` |
-| Kết quả không đúng thứ tự | Clustering order không khớp API hoặc query dùng thứ tự khác | Kiểm tra `PRIMARY KEY` và `CLUSTERING ORDER BY` |
-| Entity mapping lỗi nhưng driver trực tiếp chạy | `CqlSession` không dùng mapping converter của Spring Data | Kiểm tra entity annotation, converter và chọn đường mapping phù hợp |
-| Một số request trả quá nhiều hàng | Thiếu giới hạn, duyệt `ResultSet` tự tải nhiều page | Đặt LIMIT/page size và giới hạn API |
-| Trang sau không đúng | Paging state dùng với query/parameters khác | Giữ nguyên ngữ cảnh và validate token |
-| Thay consistency không làm hai bảng đồng nhất | Consistency xử lý replica của từng thao tác, không phải hai projection | Thiết kế retry, reconciliation và nguồn sự thật |
-| Gọi reactive repository nhưng fragment blocking | Dùng `CqlSession.execute` đồng bộ trong reactive path | Chuyển sang API async/reactive phù hợp |
-| Custom method bị cho vào service thay vì fragment | Không chia rõ quyền truy cập dữ liệu và nghiệp vụ | Đưa CQL/mapping truy cập vào fragment, orchestration vào service |
-| Dùng `findAll` để “lọc trong Java” | Quét toàn bộ bảng/partition không cần thiết | Xây mô hình query-driven theo partition key |
+| Spring fails to create repository due to `findRecentForStudent` | Fragment implementation not found; method treated as derived query | Verify repository extends fragment, `...Impl` naming, and package scanning |
+| Repository call runs an unexpected implementation | Multiple fragments/beans share signatures or collide | Avoid signature collisions; clarify ordering and bean registration |
+| `No qualifying bean of type CqlSession` | Boot Cassandra infrastructure unconfigured or auto-configuration overridden | Check starter, connection config, and created beans |
+| `InvalidQueryException`, missing table/keyspace | Migrations have not run or pointing to wrong keyspace | Verify schema, keyspace, and deployment order |
+| Query missing partition key | Fragment uses CQL incompatible with schema | Design query-driven tables; do not tack on `ALLOW FILTERING` |
+| Results in wrong order | Clustering order mismatches API or query expects a different sort | Check `PRIMARY KEY` and `CLUSTERING ORDER BY` |
+| Entity mapping fails while direct driver works | `CqlSession` bypasses Spring Data mapping converters | Check entity annotations, converters, and choose the right mapping path |
+| Some requests return too many rows | Missing limit; iterating `ResultSet` fetches multiple pages | Set LIMIT/page size and enforce API bounds |
+| Subsequent page is wrong | Paging state used with a different query/parameters | Preserve query context and validate tokens |
+| Changing consistency does not align two tables | Consistency governs per-operation replicas, not two projections | Design retries, reconciliation, and source of truth |
+| Reactive repository calls a blocking fragment | Calling synchronous `CqlSession.execute` inside a reactive path | Switch to appropriate async/reactive driver APIs |
+| Custom query logic dumped in service instead of fragment | Unclear separation of data access and business orchestration | Move CQL/mapping access to fragment, orchestration to service |
+| Using `findAll` to "filter in Java" | Unnecessarily scans entire table/partitions | Build a query-driven model keyed by partition key |
 
-### Quy trình debug ngắn
+### Short Debugging Workflow
 
-1. **Xem repository interface:** có extends đúng fragment interface không?
-2. **Xem implementation:** class có implement đúng interface, method signature khớp và hậu tố tên đúng không?
-3. **Xem package/bean:** repository scanning có bao phủ implementation không, có bean trùng không?
-4. **Xem schema:** keyspace, bảng, partition key và clustering order có giống code không?
-5. **Xem CQL thực tế:** query có đầy đủ partition key, bind đúng kiểu và giới hạn hợp lý không?
-6. **Xem driver và cluster:** timeout, consistency, page size, connection/metrics và tải node.
-7. **Viết integration test qua repository proxy** để khóa lại hành vi mong muốn.
+1. **Check the repository interface:** does it extend the exact fragment interface?
+2. **Check the implementation:** does the class implement the interface with matching method signatures and the right naming suffix?
+3. **Check packages/beans:** does repository scanning cover the implementation, and are there duplicate beans?
+4. **Check the schema:** do keyspace, table, partition key, and clustering order match the code?
+5. **Check the actual CQL:** does the query supply the full partition key, bind valid types, and enforce sensible limits?
+6. **Check driver and cluster:** timeouts, consistency, page size, connection metrics, and node load.
+7. **Write an integration test through the repository proxy** to lock down expected behavior.
 
-## 14. Tình huống mở rộng: thêm fragment ghi có điều kiện
+## 14. Extension Scenario: Adding a Conditional Write Fragment
 
-Giả sử cần thao tác nghiệp vụ “hủy đăng ký” chỉ khi trạng thái hiện tại là `ACTIVE`. Có thể khai báo fragment khác:
+Suppose you need a business operation "cancel enrollment" only when its current status is `ACTIVE`. You can declare another fragment:
 
 ```java
 public interface EnrollmentCommandFragment {
@@ -724,7 +724,7 @@ public interface EnrollmentCommandFragment {
 }
 ```
 
-Một implementation có thể dùng CQL conditional update với `IF`, ví dụ:
+An implementation can use a CQL conditional update with `IF`, such as:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -734,33 +734,33 @@ WHERE tenant_id = ? AND student_id = ?
 IF enrollment_status = 'ACTIVE';
 ```
 
-Conditional statement sử dụng cơ chế LWT/compare-and-set của Cassandra. Nó có chi phí và ngữ nghĩa khác cập nhật thường; phải kiểm tra kết quả **`[applied]`** thay vì chỉ dựa vào việc method execute không ném exception.
+Conditional statements use Cassandra's LWT/compare-and-set mechanism. They carry different costs and semantics than ordinary updates; always inspect **`[applied]`** rather than relying solely on execution not throwing an exception.
 
-Nếu còn bảng `students_by_course` cần đồng bộ trạng thái, một LWT ở bảng thứ nhất **không tự tạo transaction ACID toàn bộ các bảng**. Service vẫn cần quy trình cập nhật projection và xử lý lỗi. Fragment chỉ đóng gói hành vi truy cập dữ liệu; tính nhất quán ở cấp nghiệp vụ phải được thiết kế riêng.
+If `students_by_course` must also stay in sync, an LWT on the first table **does not create an ACID transaction across all tables**. The service still needs a projection update and error-handling workflow. Fragments only encapsulate data-access behavior; business-level consistency must be designed separately.
 
-Mỗi fragment có thể khai báo API với tên rõ ràng, ví dụ `cancelIfActive`, thay vì override `save` và thay đổi toàn bộ semantics lưu dữ liệu cho những màn hình khác.
+Each fragment can expose clearly named APIs like `cancelIfActive`, rather than overriding `save` and altering data-saving semantics for unrelated screens.
 
-## 15. Checklist khi thiết kế repository fragment
+## 15. Repository Fragment Design Checklist
 
-- [ ] Đã xác nhận query không thể diễn đạt tốt bằng một method `@Query` đơn giản.
-- [ ] Có **fragment interface** chỉ chứa các method thuộc cùng nhóm hành vi.
-- [ ] Có **implementation `<FragmentInterface>Impl`** trong phạm vi package/bean được Spring Data nhận diện.
-- [ ] Repository interface **extends fragment** và `CassandraRepository`.
-- [ ] Service gọi repository interface, không gắn chặt vào implementation class.
-- [ ] CQL dùng đúng partition key và clustering restrictions của bảng.
-- [ ] Parameters được bind, không ghép input trực tiếp vào chuỗi CQL.
-- [ ] Có giới hạn kết quả/page size; phân trang nếu API cần.
-- [ ] Nếu dùng `CqlSession`, có mapping `Row` rõ ràng; nếu dùng template, converter/mapping được cấu hình thống nhất.
-- [ ] Đã tính đến upsert, timeout, retry, consistency, LWT và đồng bộ nhiều bảng khi cần.
-- [ ] Có test gọi qua **repository proxy** trên Cassandra thật, không chỉ unit test class implementation.
-- [ ] Schema CQL được quản lý trước startup; không tạo/đổi bảng tùy tiện trong fragment.
-- [ ] Đã đánh giá quyền truy cập tenant, logging dữ liệu nhạy cảm và giới hạn tải cho API.
-- [ ] Không giả định `@Transactional` biến nhiều Cassandra statements thành transaction quan hệ.
-- [ ] Không chèn blocking driver call vào reactive pipeline.
+- [ ] Confirmed the query cannot be cleanly expressed by a simple `@Query` method.
+- [ ] Defined a **fragment interface** containing only methods belonging to the same behavioral group.
+- [ ] Created **`<FragmentInterface>Impl`** within the package/bean scope discovered by Spring Data.
+- [ ] Repository interface **extends the fragment** and `CassandraRepository`.
+- [ ] Services depend on the repository interface, never coupling directly to the implementation class.
+- [ ] CQL obeys the table's partition key and clustering restrictions.
+- [ ] Parameters are bound rather than concatenated into CQL strings.
+- [ ] Result limits/page sizes are enforced; pagination is added if the API requires it.
+- [ ] If using `CqlSession`, explicit `Row` mapping is present; if using templates, converters/mappings are configured consistently.
+- [ ] Accounted for upserts, timeouts, retries, consistency, LWT, and multi-table sync where needed.
+- [ ] Integration tests invoke through the **repository proxy** on real Cassandra, not just unit tests of the implementation class.
+- [ ] CQL schema is managed prior to startup; tables are never altered ad-hoc inside fragments.
+- [ ] Evaluated tenant access controls, sensitive data logging, and API load limits.
+- [ ] Never assumed `@Transactional` turns multiple Cassandra statements into a relational transaction.
+- [ ] Never placed blocking driver calls inside a reactive pipeline.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Một hệ thống học tập có bảng:
+A learning system has the table:
 
 ```sql
 CREATE TABLE learning.progress_by_student (
@@ -773,38 +773,38 @@ CREATE TABLE learning.progress_by_student (
 );
 ```
 
-Team muốn bổ sung method tùy biến:
+The team wants to add a custom method:
 
 ```text
 findProgressForStudent(tenantId, studentId, onlyStarted, maxRows)
 ```
 
-Với `onlyStarted = true`, API chỉ hiển thị các khóa học đã hoàn thành ít nhất một bài; với `onlyStarted = false`, trả các khóa học của học viên.
+When `onlyStarted = true`, the API returns only courses with at least one completed lesson; when `onlyStarted = false`, it returns the student's courses.
 
-Hãy trả lời:
+Answer the following:
 
-1. Khi `onlyStarted = false`, partition key của câu CQL là gì?
-2. Có nên viết `SELECT ... WHERE tenant_id=? AND student_id=? AND completed_lessons > 0` trực tiếp trên bảng này mà không có index/schema khác không?
-3. Trường hợp lọc `completed_lessons > 0` có tải nhỏ trong một partition, ứng dụng có thể cân nhắc cách đọc/lọc nào? Với tải lớn, cần mô hình khác ra sao?
-4. Interface fragment và class implementation nên được đặt tên theo quy ước nào?
-5. Repository interface phải extends những interface nào để service gọi được method?
-6. Nếu chỉ có một CQL cố định theo partition key, tại sao `@Query` có thể đơn giản hơn fragment?
-7. Nếu dùng `CqlSession`, fragment có tự nhận `CassandraCustomConversions` của Spring Data không?
-8. `maxRows` có tự cung cấp trang tiếp theo không? Nếu không, API cần thêm hợp đồng nào?
-9. Nếu service gọi hai fragment để cập nhật hai bảng, có được transaction ACID nhiều bảng chỉ vì nằm trong một method Java không?
-10. Test nào phát hiện việc Spring Data không tìm được `...Impl` dù unit test implementation vẫn chạy?
+1. When `onlyStarted = false`, what is the CQL query's partition key?
+2. Should you directly write `SELECT ... WHERE tenant_id=? AND student_id=? AND completed_lessons > 0` on this table without another index or schema?
+3. If filtering `completed_lessons > 0` involves small load within a single partition, what read/filter approach might the app consider? Under high load, how would a different model help?
+4. What naming conventions should the fragment interface and implementation class follow?
+5. Which interfaces must the repository interface extend so services can call the method?
+6. If you only need a single fixed CQL query by partition key, why might `@Query` be simpler than a fragment?
+7. When using `CqlSession`, does a fragment automatically apply Spring Data's `CassandraCustomConversions`?
+8. Does `maxRows` automatically provide the next page? If not, what additional contract does the API need?
+9. If a service calls two fragments to update two tables, does it get a multi-table ACID transaction simply by sitting in one Java method?
+10. Which test catches Spring Data failing to locate `...Impl` even when unit tests of the implementation pass?
 
-**Gợi ý:** khi truy vấn `progress_by_student` phải dùng đầy đủ `(tenant_id, student_id)`. Không mặc định Cassandra hỗ trợ hiệu quả lọc `completed_lessons > 0` vì đây là regular column; nếu partition nhỏ, có thể đọc dữ liệu của một học viên có giới hạn rồi lọc khi phù hợp. Nếu yêu cầu tải lớn và lọc thường xuyên, thiết kế bảng theo hướng đọc hoặc cơ chế index phù hợp. Fragment gồm interface + implementation theo postfix `Impl` và repository extends fragment; test phải gọi thông qua repository proxy. LIMIT không thay paging state; transaction đa bảng cần xử lý riêng.
+**Hint:** querying `progress_by_student` requires both `(tenant_id, student_id)`. Do not assume Cassandra efficiently filters `completed_lessons > 0` because it is a regular column; if the partition is small, reading bounded rows for one student and filtering in code may be viable. Under high load and frequent filtering, design a query-aligned read table or suitable index. A fragment consists of an interface + `Impl`-suffixed implementation, and the repository extends the fragment; tests must invoke through the repository proxy. LIMIT does not replace paging state; multi-table operations require dedicated handling.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Repository fragment giúp mở rộng `CassandraRepository` bằng hành vi truy cập dữ liệu được tổ chức thành interface và implementation riêng.** Spring Data kết hợp fragment với CRUD/query methods qua repository proxy, để service dùng một contract rõ ràng.
+**Repository fragments extend `CassandraRepository` with custom data-access behavior organized into a separate interface and implementation.** Spring Data merges fragments with CRUD/query methods via the repository proxy so services consume a single clean contract.
 
-**Fragment không thay thế CassandraTemplate hay Java Driver; nó là nơi đặt cách dùng những công cụ đó.** Hãy chọn template khi cần entity mapping thuận tiện, hoặc `CqlSession` khi cần điều khiển CQL/statement và chấp nhận tự ánh xạ `Row`.
+**Fragments do not replace CassandraTemplate or the Java Driver; they are where you use those tools.** Pick templates when convenient entity mapping helps, or `CqlSession` when fine-grained CQL/statement control is required and manual `Row` mapping is acceptable.
 
-Quan trọng nhất, **CQL trong fragment vẫn phải đi theo mô hình dữ liệu phân tán**: partition key đầy đủ, clustering hợp lý, paging có trạng thái, giới hạn tải, consistency phù hợp và xử lý ghi nhiều projection có chủ đích. Tạo một class `...Impl` không làm truy vấn sai thiết kế trở nên nhanh hoặc tự mang lại transaction ACID.
+Most importantly, **CQL inside a fragment must still follow the distributed data model**: full partition keys, sound clustering, stateful paging, bounded load, appropriate consistency, and intentional multi-projection writes. Creating an `...Impl` class neither makes a poorly modeled query fast nor conjures ACID transactions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Commons — Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html)
 - [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/repositories.html)

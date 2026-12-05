@@ -1,25 +1,25 @@
-# Base object search và tìm chính entry làm base
+# Base object search and searching the base entry itself
 
-Trong chương **Search scope** của module **SPRING_LDAP**, ta tìm hiểu cách giới hạn những entry được máy chủ LDAP xem xét khi tìm kiếm. **Base object search** là kiểu tìm kiếm chỉ xét **chính entry có Distinguished Name (DN) bằng search base**. Nó hữu ích khi ứng dụng đã biết DN và muốn kiểm tra entry đó có thỏa một LDAP filter hay không, mà không truy vấn các entry con hoặc cùng cấp.
+In the **Search scope** chapter of the **SPRING_LDAP** module, we learn how to restrict which entries the LDAP server considers when searching. A **base object search** is a search type that examines **only the entry whose Distinguished Name (DN) equals the search base**. It is useful when the application already knows the DN and wants to check whether that entry satisfies an LDAP filter, without querying child or sibling entries.
 
-Spring LDAP hỗ trợ thực hiện truy vấn qua `LdapTemplate`, API fluent `LdapClient` và mô hình ODM. Bất kể dùng API nào, hành vi LDAP vẫn dựa trên bộ ba **base DN – search scope – filter**. Bài học làm rõ base object search, so sánh với `lookup()` và các scope còn lại, minh họa bằng Java, đồng thời đề cập cấu hình `ContextSource`, quyền truy cập, TLS và xử lý lỗi để thao tác với dịch vụ thư mục an toàn.
+Spring LDAP supports executing queries via `LdapTemplate`, the fluent `LdapClient` API, and the ODM model. Regardless of which API is used, LDAP behavior still relies on the **base DN – search scope – filter** triplet. This lesson clarifies base object search, compares it with `lookup()` and the remaining scopes, illustrates it with Java, and covers `ContextSource` configuration, access permissions, TLS, and error handling for interacting with directory services safely.
 
-**Kết quả mong đợi**
+**Expected outcomes**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định entry nào được xét khi dùng phạm vi `OBJECT_SCOPE`.
-2. Phân biệt `OBJECT_SCOPE`, `ONELEVEL_SCOPE` và `SUBTREE_SCOPE` bằng cây LDAP cụ thể.
-3. Hiểu vì sao filter có thể không khớp dù entry con thỏa điều kiện.
-4. Viết base object search bằng `LdapQueryBuilder` hoặc `SearchControls`.
-5. Phân biệt `lookup` không có filter với `search` tại một DN có filter.
-6. Xử lý DN tương đối, dữ liệu trả về, base không tồn tại, thiếu quyền và truy vấn an toàn.
+1. Identify which entry is evaluated when using the `OBJECT_SCOPE` scope.
+2. Distinguish `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, and `SUBTREE_SCOPE` using a concrete LDAP tree.
+3. Understand why a filter may not match even though a child entry satisfies the condition.
+4. Write a base object search using `LdapQueryBuilder` or `SearchControls`.
+5. Distinguish `lookup` without a filter from `search` at a DN with a filter.
+6. Handle relative DNs, returned data, a nonexistent base, missing permissions, and secure queries.
 
-## 1. Search base là entry mốc, không phải tập kết quả
+## 1. The search base is the anchor entry, not the result set
 
-LDAP lưu dữ liệu dưới dạng *Directory Information Tree* (DIT). Mỗi entry có một DN thể hiện vị trí trong cây, các thuộc tính và `objectClass` theo schema.
+LDAP stores data as a *Directory Information Tree* (DIT). Each entry has a DN representing its position in the tree, along with attributes and `objectClass` values defined by the schema.
 
-Xét cây thử nghiệm:
+Consider the test tree:
 
 ```text
 dc=example,dc=org
@@ -32,7 +32,7 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-DN của các entry trong nhánh người dùng:
+The DNs of the entries in the users branch:
 
 ```text
 ou=people,dc=example,dc=org
@@ -42,25 +42,25 @@ ou=contractors,ou=people,dc=example,dc=org
 uid=an,ou=contractors,ou=people,dc=example,dc=org
 ```
 
-Giả sử một yêu cầu tìm kiếm có **search base**:
+Suppose a search request has the **search base**:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-Search base là **DN của entry làm điểm mốc**. Nó không tự quyết định ta sẽ đọc entry này, đọc các entry con hay đọc toàn bộ cây con. Trách nhiệm đó thuộc về **scope**.
+The search base is the **DN of the anchor entry**. It does not by itself decide whether we read this entry, read its child entries, or read the entire subtree. That responsibility belongs to the **scope**.
 
-Entry tại chính base có thể được mô tả bằng LDIF:
+The entry at the base itself can be described in LDIF:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
 objectClass: top
 objectClass: organizationalUnit
 ou: people
-description: Nhanh quan ly tai khoan nhan vien
+description: Branch for managing employee accounts
 ```
 
-Trong khi entry con Lan là một entry **khác**:
+Meanwhile, the child entry Lan is a **different** entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -74,17 +74,17 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Do đó, `ou=people` không tự có thuộc tính `uid=lan` chỉ vì nó chứa entry người dùng `uid=lan` bên dưới.
+Therefore, `ou=people` does not automatically have the `uid=lan` attribute just because it contains the user entry `uid=lan` beneath it.
 
-## 2. Khái niệm base object search
+## 2. The base object search concept
 
-Trong LDAP SearchRequest, **baseObject** là tên entry mốc. Khi `scope` mang giá trị **baseObject (0)**, máy chủ chỉ đánh giá filter trên **đúng entry mốc**. JNDI biểu diễn scope này bằng:
+In an LDAP SearchRequest, **baseObject** is the name of the anchor entry. When `scope` has the value **baseObject (0)**, the server evaluates the filter on **only that exact anchor entry**. JNDI represents this scope with:
 
 ```java
 SearchControls.OBJECT_SCOPE
 ```
 
-Ví dụ một truy vấn:
+Example query:
 
 ```text
 baseObject: ou=people,dc=example,dc=org
@@ -93,7 +93,7 @@ filter:     (objectClass=organizationalUnit)
 attributes: ou, description
 ```
 
-Ý nghĩa: truy cập entry tại `ou=people,dc=example,dc=org`, kiểm tra xem nó có thuộc `organizationalUnit` không, và nếu phù hợp thì yêu cầu trả `ou`, `description`. Các entry `uid=lan` hoặc `uid=minh` **không được xét**, dù ở ngay dưới OU.
+Meaning: access the entry at `ou=people,dc=example,dc=org`, check whether it belongs to `organizationalUnit`, and if it matches, request `ou` and `description` to be returned. The entries `uid=lan` or `uid=minh` **are not evaluated**, even though they sit directly under the OU.
 
 ```mermaid
 flowchart TB
@@ -106,46 +106,46 @@ flowchart TB
     Groups --> Dev["cn=developers"]
 ```
 
-Trong sơ đồ, ô `ou=people` là ứng viên duy nhất của base object search. Các ô nằm dưới chỉ xuất hiện để minh họa cây.
+In the diagram, the `ou=people` node is the only candidate of a base object search. The nodes below it appear only to illustrate the tree.
 
-**Hệ quả quan trọng:**
+**Important consequences:**
 
-- Nếu entry base tồn tại, được phép tìm kiếm và khớp filter, truy vấn trả về **một entry phù hợp**.
-- Nếu entry base tồn tại nhưng **không khớp filter**, truy vấn không có entry phù hợp, dù con của entry đó có thể khớp.
-- Nếu base DN không tồn tại, máy chủ thường trả lỗi `noSuchObject` (mã LDAP 32), tùy cách server và thư viện client xử lý.
-- Nếu không có quyền, kết quả có thể là lỗi hoặc thông tin bị ẩn theo chính sách ACL của server.
+- If the base entry exists, is permitted to be searched, and matches the filter, the query returns **one matching entry**.
+- If the base entry exists but **does not match the filter**, the query has no matching entry, even if its children might match.
+- If the base DN does not exist, the server typically returns a `noSuchObject` error (LDAP code 32), depending on how the server and client library handle it.
+- If permissions are missing, the result may be an error or hidden information according to the server's ACL policy.
 
-**Base object search có tối đa một entry phù hợp** vì một DN chỉ xác định một vị trí entry tại một thời điểm. Một lần search vẫn có thể thất bại vì network, TLS, lỗi filter hay quyền truy cập; “tối đa một” không bảo đảm request luôn thành công.
+**A base object search has at most one matching entry** because a DN identifies only one entry location at a time. A search can still fail due to network, TLS, filter errors, or access permissions; "at most one" does not guarantee the request will always succeed.
 
-## 3. Ba search scope cần phân biệt
+## 3. Three search scopes to distinguish
 
-| LDAP scope | JNDI hằng | Xét entry tại base? | Xét con trực tiếp? | Xét cấp sâu hơn? |
+| LDAP scope | JNDI constant | Evaluates base entry? | Evaluates direct children? | Evaluates deeper levels? |
 | --- | --- | --- | --- | --- |
-| `baseObject (0)` | `SearchControls.OBJECT_SCOPE` | Có | Không | Không |
-| `singleLevel (1)` | `SearchControls.ONELEVEL_SCOPE` | Không | Có | Không |
-| `wholeSubtree (2)` | `SearchControls.SUBTREE_SCOPE` | Có | Có | Có |
+| `baseObject (0)` | `SearchControls.OBJECT_SCOPE` | Yes | No | No |
+| `singleLevel (1)` | `SearchControls.ONELEVEL_SCOPE` | No | Yes | No |
+| `wholeSubtree (2)` | `SearchControls.SUBTREE_SCOPE` | Yes | Yes | Yes |
 
-Giữ nguyên base là `ou=people,dc=example,dc=org` và giả định mọi entry đều có `objectClass`, tài khoản có quyền đọc chúng. Với filter `(objectClass=*)`:
+Keeping the base as `ou=people,dc=example,dc=org` and assuming every entry has `objectClass` and the account has permission to read them. With the filter `(objectClass=*)`:
 
-| Scope | Những entry có thể xuất hiện trong kết quả |
+| Scope | Entries that can appear in the result |
 | --- | --- |
-| `OBJECT_SCOPE` | Chỉ `ou=people,dc=example,dc=org`. |
-| `ONELEVEL_SCOPE` | `uid=lan`, `uid=minh` và `ou=contractors` nằm ngay dưới `ou=people`. |
-| `SUBTREE_SCOPE` | Cả entry `ou=people`, ba con trực tiếp và `uid=an` nằm dưới `ou=contractors`. |
+| `OBJECT_SCOPE` | Only `ou=people,dc=example,dc=org`. |
+| `ONELEVEL_SCOPE` | `uid=lan`, `uid=minh`, and `ou=contractors` located directly under `ou=people`. |
+| `SUBTREE_SCOPE` | The `ou=people` entry, its three direct children, and `uid=an` located under `ou=contractors`. |
 
-Bây giờ vẫn giữ base nhưng đổi filter thành `(objectClass=inetOrgPerson)`:
+Now keep the base but change the filter to `(objectClass=inetOrgPerson)`:
 
-- `OBJECT_SCOPE` cho kết quả rỗng nếu entry `ou=people` không thuộc lớp `inetOrgPerson`.
-- `ONELEVEL_SCOPE` có thể trả `uid=lan` và `uid=minh`.
-- `SUBTREE_SCOPE` có thể trả `uid=lan`, `uid=minh` và `uid=an`.
+- `OBJECT_SCOPE` yields an empty result if the `ou=people` entry does not belong to the `inetOrgPerson` class.
+- `ONELEVEL_SCOPE` can return `uid=lan` and `uid=minh`.
+- `SUBTREE_SCOPE` can return `uid=lan`, `uid=minh`, and `uid=an`.
 
-**Scope quyết định tập entry được kiểm tra; filter quyết định những entry nào trong tập đó được chọn.** Thuộc tính yêu cầu trả về chỉ quyết định dữ liệu client muốn nhận từ các entry phù hợp, không mở rộng tập ứng viên.
+**The scope determines the set of entries inspected; the filter determines which entries in that set are selected.** The requested return attributes only specify which data the client wants from matching entries; they do not expand the candidate set.
 
-Để dự đoán kết quả, luôn hỏi theo thứ tự: **base ở đâu → scope xét những entry nào → filter khớp entry nào → quyền nào cho phép đọc kết quả**.
+To predict results, always ask in order: **where is the base → which entries does the scope examine → which entries match the filter → what permissions allow reading the result**.
 
-## 4. Tìm chính entry làm base: ba ví dụ
+## 4. Searching the base entry itself: three examples
 
-### Ví dụ A: kiểm tra OU có đúng object class
+### Example A: checking whether an OU has the expected object class
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -153,11 +153,11 @@ Scope:  baseObject
 Filter: (objectClass=organizationalUnit)
 ```
 
-Nếu entry OU có `objectClass=organizationalUnit`, truy vấn trả về chính OU. Đây là cách xác minh loại entry khi ta đã biết DN.
+If the OU entry has `objectClass=organizationalUnit`, the query returns the OU itself. This is how to verify an entry's type when you already know its DN.
 
-Nếu đổi filter thành `(uid=lan)`, kết quả rỗng. Entry Lan nằm **bên dưới** `ou=people` và không được xét.
+If you change the filter to `(uid=lan)`, the result is empty. The Lan entry lies **below** `ou=people` and is not evaluated.
 
-### Ví dụ B: kiểm tra một người dùng đã biết DN
+### Example B: checking a user whose DN is already known
 
 ```text
 Base:   uid=lan,ou=people,dc=example,dc=org
@@ -165,9 +165,9 @@ Scope:  baseObject
 Filter: (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Nếu entry Lan có các thuộc tính và object class phù hợp, nó có thể được trả về. Nếu đổi filter thành `(uid=minh)`, truy vấn **không chuyển qua entry Minh** vì entry Minh có DN khác.
+If the Lan entry has the matching attributes and object class, it can be returned. If you change the filter to `(uid=minh)`, the query **does not move over to the Minh entry** because the Minh entry has a different DN.
 
-### Ví dụ C: kiểm tra thuộc tính tại entry base
+### Example C: checking an attribute on the base entry
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -175,36 +175,36 @@ Scope:  baseObject
 Filter: (ou=people)
 ```
 
-Truy vấn kiểm tra giá trị `ou` của **chính OU**. Nó không thực hiện việc “liệt kê mọi OU có tên people” trong toàn bộ directory.
+The query checks the `ou` value of **the OU itself**. It does not perform a "list all OUs named people" across the entire directory.
 
-Một base object search có thể có filter phức tạp, ví dụ:
+A base object search can have a complex filter, for example:
 
 ```text
 (&(objectClass=inetOrgPerson)(uid=lan)(mail=*))
 ```
 
-Nhưng dù filter chứa bao nhiêu điều kiện AND/OR/NOT, nó vẫn chỉ được đánh giá trên **entry tại base DN** khi scope là `baseObject`.
+However, no matter how many AND/OR/NOT conditions the filter contains, it is still evaluated only on **the entry at the base DN** when the scope is `baseObject`.
 
-## 5. Base object search khác `lookup()` thế nào?
+## 5. How does a base object search differ from `lookup()`?
 
-Cả hai đều có thể truy cập một DN cụ thể, nhưng thực hiện hai ý định khác nhau:
+Both can access a specific DN, but they express two different intents:
 
-| Câu hỏi | `LdapTemplate.lookup()` | Search với `OBJECT_SCOPE` |
+| Question | `LdapTemplate.lookup()` | Search with `OBJECT_SCOPE` |
 | --- | --- | --- |
-| Có cần biết DN? | Có | Có, làm search base. |
-| Có thể áp dụng filter LDAP? | Không theo chức năng `lookup` thông thường. | Có, filter được server đánh giá. |
-| Có thể lấy thuộc tính của entry? | Có | Có, khi entry khớp filter. |
-| Entry tồn tại nhưng không khớp filter | Không phải tình huống của lookup. | Không có search entry phù hợp. |
-| Số entry trả về | Một entry theo DN hoặc lỗi. | 0 hoặc 1 entry phù hợp, hoặc lỗi. |
-| Mục đích nên chọn | Đọc entry khi đã biết DN. | Xác nhận entry đã biết DN có thỏa điều kiện. |
+| Need to know the DN? | Yes | Yes, as the search base. |
+| Can an LDAP filter be applied? | No under normal `lookup` behavior. | Yes, the filter is evaluated by the server. |
+| Can entry attributes be fetched? | Yes | Yes, when the entry matches the filter. |
+| Entry exists but does not match filter | Not a lookup scenario. | No matching search entry. |
+| Number of returned entries | One entry by DN or an error. | 0 or 1 matching entry, or an error. |
+| Preferred purpose | Reading an entry when the DN is known. | Confirming whether an entry with a known DN satisfies a condition. |
 
-Nếu muốn đọc tên của Lan từ DN đã biết, `lookup(dn, mapper)` thường rõ ràng nhất. Nếu muốn kiểm tra Lan có `objectClass=inetOrgPerson` **và** có `mail` hay không, base object search diễn tả điều kiện trong cùng SearchRequest.
+If you want to read Lan's name from a known DN, `lookup(dn, mapper)` is usually the clearest choice. If you want to check whether Lan has `objectClass=inetOrgPerson` **and** has `mail`, a base object search expresses the condition within the same SearchRequest.
 
-Tuy nhiên, filter không thay thế phân quyền. Một yêu cầu ghi sau khi search vẫn phải kiểm tra tài khoản được phép sửa, dữ liệu hiện tại và khả năng entry đã thay đổi giữa bước tìm và bước cập nhật.
+However, a filter does not replace authorization. A write request after searching must still verify that the account is allowed to modify, check current data, and handle the possibility that the entry changed between the search step and the update step.
 
-## 6. DN tương đối và base DN của `ContextSource`
+## 6. Relative DNs and `ContextSource` base DN
 
-Một ứng dụng Spring Boot có thể cấu hình nguồn kết nối LDAP như sau:
+A Spring Boot application can configure its LDAP connection source as follows:
 
 ```yaml
 spring:
@@ -215,28 +215,28 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Phần password cần được cấp qua biến môi trường hoặc secret manager. Với LDAPS/StartTLS, phải xác minh chứng chỉ và kiểm tra cấu hình trust store; không vô hiệu hóa certificate validation để cho kết nối đi qua.
+The password should be supplied via an environment variable or secret manager. With LDAPS/StartTLS, certificates must be verified and the trust store configuration checked; do not disable certificate validation just to let connections pass.
 
-Khi `ContextSource` dùng `base=dc=example,dc=org`, các thao tác `LdapTemplate` thường nhận DN **tương đối với base này**:
+When `ContextSource` uses `base=dc=example,dc=org`, `LdapTemplate` operations usually accept DNs **relative to this base**:
 
-| DN đầy đủ tại server | DN tương đối khi gọi `LdapTemplate` |
+| Full DN on the server | Relative DN when calling `LdapTemplate` |
 | --- | --- |
 | `ou=people,dc=example,dc=org` | `ou=people` |
 | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=people` |
 | `cn=developers,ou=groups,dc=example,dc=org` | `cn=developers,ou=groups` |
 
-Vì vậy, muốn xét **chính `ou=people`**, đặt search base của truy vấn là `ou=people` và scope `OBJECT_SCOPE`. Không gắn lại `dc=example,dc=org` khi API đã áp dụng base của `ContextSource`, nếu không DN có thể bị lặp và truy cập sai vị trí.
+Therefore, to inspect **`ou=people` itself**, set the query's search base to `ou=people` and the scope to `OBJECT_SCOPE`. Do not append `dc=example,dc=org` again when the API already applies the `ContextSource` base; otherwise the DN may be duplicated and target the wrong location.
 
-**Hai khái niệm base:**
+**Two base concepts:**
 
-- **Base DN của `ContextSource`:** gốc logic cho các thao tác tương đối trong ứng dụng.
-- **Search base của một truy vấn:** entry mốc cụ thể được chọn cho SearchRequest.
+- **`ContextSource` base DN:** the logical root for relative operations in the application.
+- **A query's search base:** the specific anchor entry chosen for the SearchRequest.
 
-Scope `OBJECT_SCOPE` tìm chính **search base của truy vấn**, không nhất thiết tìm entry ở gốc của `ContextSource`.
+`OBJECT_SCOPE` searches **the query's search base** itself, not necessarily the entry at the `ContextSource` root.
 
-## 7. Viết base object search bằng `LdapQueryBuilder`
+## 7. Writing a base object search with `LdapQueryBuilder`
 
-Spring LDAP cung cấp `LdapQueryBuilder` để xây các thành phần tìm kiếm rõ ràng. Giả sử Spring đã cung cấp bean `LdapTemplate` và entry `ou=people` tồn tại:
+Spring LDAP provides `LdapQueryBuilder` to construct search components clearly. Assume Spring has provided an `LdapTemplate` bean and the `ou=people` entry exists:
 
 ```java
 import java.util.List;
@@ -268,7 +268,7 @@ public class BaseOuSearch {
                 (AttributesMapper<String>) attrs -> {
                     if (attrs.get("ou") == null) {
                         throw new IllegalStateException(
-                                "Entry OU thiếu thuộc tính ou");
+                                "OU entry is missing the ou attribute");
                     }
                     return (String) attrs.get("ou").get();
                 });
@@ -276,21 +276,21 @@ public class BaseOuSearch {
 }
 ```
 
-Cách đọc đoạn mã:
+How to read the snippet:
 
-1. `base("ou=people")` xác định entry mốc trong base của `ContextSource`.
-2. `searchScope(SearchControls.OBJECT_SCOPE)` chỉ cho phép xét chính entry OU.
-3. `attributes("ou")` giới hạn tập thuộc tính trả về.
-4. `where("objectClass").is("organizationalUnit")` xây filter equality.
-5. `ldapTemplate.search()` trả `List<String>`, mặc dù kết quả thực tế của `OBJECT_SCOPE` có tối đa một entry.
+1. `base("ou=people")` specifies the anchor entry under the `ContextSource` base.
+2. `searchScope(SearchControls.OBJECT_SCOPE)` allows evaluating only the OU entry itself.
+3. `attributes("ou")` limits the set of returned attributes.
+4. `where("objectClass").is("organizationalUnit")` builds an equality filter.
+5. `ldapTemplate.search()` returns `List<String>`, even though the actual result of `OBJECT_SCOPE` has at most one entry.
 
-Nếu entry không khớp filter, danh sách có thể rỗng. Nếu DN không tồn tại hoặc server từ chối, ứng dụng phải xử lý lỗi cụ thể; không coi mọi lỗi là kết quả rỗng.
+If the entry does not match the filter, the list can be empty. If the DN does not exist or the server rejects the request, the application must handle the specific error; do not treat every error as an empty result.
 
-Trong ứng dụng, có thể chuyển danh sách 0/1 phần tử thành `Optional` sau khi đã phân biệt lỗi LDAP với trường hợp filter không khớp. Không nên dùng `get(0)` khi chưa kiểm tra kích thước.
+In the application, a 0/1-element list can be converted into an `Optional` after distinguishing LDAP errors from a non-matching filter. Do not call `get(0)` without checking the size first.
 
-## 8. Cách dùng `SearchControls` với `LdapTemplate`
+## 8. Using `SearchControls` with `LdapTemplate`
 
-JNDI cung cấp `SearchControls` để cấu hình scope, attribute, số kết quả và thời gian. Spring LDAP có overload tìm kiếm nhận đối tượng controls:
+JNDI provides `SearchControls` to configure scope, attributes, result count, and time limit. Spring LDAP has search overloads that accept a controls object:
 
 ```java
 import java.util.List;
@@ -327,18 +327,18 @@ public class BaseOuDescriptionSearch {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `setSearchScope(OBJECT_SCOPE)` là phần quyết định truy vấn chỉ xét entry base.
-- `setReturningAttributes(...)` chỉ yêu cầu `description`. Nếu attribute tùy chọn vắng mặt, mapper cần xử lý phù hợp với nghiệp vụ.
-- `setCountLimit(1)` là giới hạn kết quả; với base object search, số entry ứng viên đã tối đa bằng một.
-- `setTimeLimit(3000)` đặt thời gian tìm kiếm tính bằng mili giây theo API JNDI. Nó không thay thế timeout kết nối, socket hay chính sách timeout của máy chủ.
+- `setSearchScope(OBJECT_SCOPE)` is what ensures the query evaluates only the base entry.
+- `setReturningAttributes(...)` requests only `description`. If an optional attribute is absent, the mapper needs to handle it according to business requirements.
+- `setCountLimit(1)` is the result limit; for a base object search, the candidate count is already at most one.
+- `setTimeLimit(3000)` sets the search time limit in milliseconds per the JNDI API. It does not replace connection, socket, or server timeout policies.
 
-Việc ghi tường minh `OBJECT_SCOPE` giúp tránh nhầm với giá trị mặc định của API hoặc một `SearchControls` được tái sử dụng từ truy vấn khác.
+Specifying `OBJECT_SCOPE` explicitly helps avoid confusion with API defaults or a `SearchControls` instance reused from another query.
 
-### Dùng `ContextMapper` khi cần thông tin của entry
+### Using `ContextMapper` when entry context information is needed
 
-Nếu cần `DirContextOperations` (ví dụ đọc thuộc tính nhiều giá trị hoặc xử lý thông tin ngữ cảnh), Spring LDAP có overload `search` nhận `ContextMapper`:
+If you need `DirContextOperations` (for example, to read multi-valued attributes or process context information), Spring LDAP provides a `search` overload accepting `ContextMapper`:
 
 ```java
 import java.util.List;
@@ -377,18 +377,18 @@ public class OuInfoService {
 }
 ```
 
-Để dùng ví dụ trong một dự án thực, cần đối chiếu chữ ký overload theo phiên bản Spring LDAP. API `LdapClient` có thể diễn đạt tìm kiếm theo phong cách fluent, nhưng vẫn cần đặt đúng base, scope và filter; ODM không biến truy vấn scope base thành tìm kiếm toàn cây.
+To use an example in a real project, verify the overload signatures against your Spring LDAP version. The `LdapClient` API can express searches in a fluent style, but still requires setting the proper base, scope, and filter; ODM does not turn a base-scoped query into a whole-tree search.
 
-## 9. Tạo DN động đúng cách
+## 9. Building dynamic DNs properly
 
-Nếu muốn tìm **chính entry người dùng** bằng DN được xây từ UID, không nên nối chuỗi trực tiếp từ đầu vào:
+If you want to search **the user entry itself** by a DN built from a UID, you should not directly concatenate strings from input:
 
 ```java
-// Không ghép DN theo cách này với dữ liệu từ request:
+// Do not concatenate a DN like this with request data:
 String unsafeDn = "uid=" + userInput + ",ou=people";
 ```
 
-DN có thể chứa các ký tự cần escape (`,`, `+`, `\`...). Spring LDAP cung cấp `LdapNameBuilder` để xây từng RDN:
+A DN may contain characters that require escaping (`,`, `+`, `\`, ...). Spring LDAP provides `LdapNameBuilder` to build each RDN:
 
 ```java
 import java.util.List;
@@ -427,44 +427,44 @@ public class ExactPersonSearch {
 }
 ```
 
-Nếu `userInput` là `lan`, entry mốc là `uid=lan,ou=people` tương đối với base đã cấu hình. Nếu `uid=lan` có lớp `inetOrgPerson`, kết quả có thể chứa tên của Lan. Truy vấn **không** tìm một người dùng khác khi DN này không khớp.
+If `userInput` is `lan`, the anchor entry is `uid=lan,ou=people` relative to the configured base. If `uid=lan` has the `inetOrgPerson` class, the result can contain Lan's name. The query **does not** search for another user when this DN does not match.
 
-**Escaping DN và escaping filter là hai quy tắc khác nhau.** Nếu filter cũng chứa đầu vào động, dùng `LdapQueryBuilder` hoặc API hỗ trợ parameter/escaping phù hợp; không tự chèn đầu vào vào chuỗi như `"(uid=" + userInput + ")"`. Ngoài escaping, còn phải kiểm tra UID hợp lệ, OU được phép truy cập và quyền của tài khoản bind.
+**DN escaping and filter escaping follow two different rules.** If the filter also contains dynamic input, use `LdapQueryBuilder` or an API supporting proper parameters/escaping; do not manually interpolate input into a string like `"(uid=" + userInput + ")"`. Beyond escaping, you must also validate allowed UIDs, permitted OUs, and the permissions of the bind account.
 
-## 10. Filter không khớp khác entry không tồn tại
+## 10. Filter mismatch vs. nonexistent entry
 
-Giả sử hai truy vấn sau có cùng `OBJECT_SCOPE`:
+Suppose the following two queries both use `OBJECT_SCOPE`:
 
 ```text
-Truy vấn 1:
+Query 1:
 Base:   uid=lan,ou=people,dc=example,dc=org
 Filter: (uid=minh)
 
-Truy vấn 2:
+Query 2:
 Base:   uid=khongco,ou=people,dc=example,dc=org
 Filter: (objectClass=*)
 ```
 
-**Truy vấn 1:** entry Lan có thể tồn tại nhưng không khớp filter `uid=minh`, nên không có kết quả phù hợp.
+**Query 1:** the Lan entry may exist, but it does not match the filter `uid=minh`, so there is no matching result.
 
-**Truy vấn 2:** DN `uid=khongco` có thể không tồn tại; server thường báo `noSuchObject`, có thể được Spring LDAP chuyển thành exception phù hợp.
+**Query 2:** the DN `uid=khongco` may not exist; the server typically reports `noSuchObject`, which Spring LDAP can translate into an appropriate exception.
 
-Bên cạnh đó, tài khoản bind có thể không có quyền đọc/search tại nhánh đang truy cập. Tùy ACL, server có thể trả lỗi hoặc che giấu thông tin về entry. Không dựa vào một danh sách rỗng để kết luận chắc chắn entry đã bị xóa.
+In addition, the bind account might lack read/search permissions on the accessed branch. Depending on ACLs, the server may return an error or hide information about the entry. Do not rely on an empty list to conclude with certainty that an entry was deleted.
 
-| Hiện tượng | Khả năng | Kiểm tra và xử lý |
+| Symptom | Possibility | Check and handling |
 | --- | --- | --- |
-| Kết quả search rỗng | Filter không khớp entry tại base. | Kiểm tra base, scope và filter; không tự mở rộng scope nếu nghiệp vụ chỉ xét một DN. |
-| LDAP `noSuchObject` (32) | Base DN không có, hoặc DN/nhánh không đúng. | Xác minh DN tương đối với `ContextSource` và dữ liệu trên server. |
-| LDAP `insufficientAccessRights` (50) | Tài khoản bind không đủ quyền. | Kiểm tra ACL; không nâng quyền vượt nhu cầu. |
-| Lỗi filter | Filter có cú pháp sai hoặc giá trị chưa escape. | Xây bằng query builder và kiểm tra đầu vào. |
-| Lỗi DN | Sai RDN, dấu phân cách hoặc base bị lặp. | Dùng `LdapNameBuilder`, kiểm tra cấu trúc cây. |
-| Timeout/kết nối/TLS | Không liên lạc hoặc không hoàn tất truy vấn. | Kiểm tra chứng chỉ, timeout và kết nối/pooling. |
+| Empty search result | Filter does not match the entry at the base. | Check base, scope, and filter; do not automatically widen the scope if business logic only targets one DN. |
+| LDAP `noSuchObject` (32) | Base DN does not exist, or DN/branch is incorrect. | Verify the DN relative to `ContextSource` and the data on the server. |
+| LDAP `insufficientAccessRights` (50) | Bind account lacks sufficient permissions. | Check ACLs; do not escalate privileges beyond what is needed. |
+| Filter error | Filter has invalid syntax or unescaped values. | Build with the query builder and validate input. |
+| DN error | Invalid RDN, delimiter, or duplicated base. | Use `LdapNameBuilder` and check the tree structure. |
+| Timeout/connection/TLS | Unable to reach server or complete the query. | Check certificates, timeouts, and connection/pooling. |
 
-Có thể ghi log loại lỗi và DN ở mức được phép, nhưng không ghi mật khẩu bind, token hoặc thuộc tính nhạy cảm. Với API công khai, thông báo lỗi cũng phải tuân thủ yêu cầu tránh tiết lộ sự tồn tại của tài khoản.
+You can log the error type and DN at a permitted level, but do not log bind passwords, tokens, or sensitive attributes. For public APIs, error messages must also comply with requirements against leaking account existence.
 
-## 11. Root DSE cũng dùng scope base, nhưng cần hiểu DN rỗng
+## 11. Root DSE also uses base scope, but requires understanding empty DNs
 
-LDAP có entry đặc biệt **Root DSE**, thường cung cấp thông tin về năng lực máy chủ, naming contexts và các control hỗ trợ. Truy vấn Root DSE ở mức giao thức dùng **base DN rỗng** và scope `baseObject`:
+LDAP has a special **Root DSE** entry that typically provides information about server capabilities, naming contexts, and supported controls. Querying the Root DSE at the protocol level uses an **empty base DN** and the `baseObject` scope:
 
 ```text
 baseObject: ""
@@ -473,50 +473,50 @@ filter:     (objectClass=*)
 attributes: namingContexts, supportedLDAPVersion, supportedControl
 ```
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- Root DSE của server **không phải** entry nghiệp vụ `dc=example,dc=org`.
-- Nếu `ContextSource` đã thiết lập `base=dc=example,dc=org`, search base `""` trong một API xử lý DN tương đối **có thể trỏ tới entry của base cấu hình**, không phải Root DSE của máy chủ.
-- Để đọc Root DSE, phải dùng kết nối hoặc API cho phép truy cập DN rỗng thực của server theo hợp đồng API; không tự giả định `base("")` luôn có nghĩa Root DSE.
-- Thuộc tính trả về của Root DSE phụ thuộc server và quyền. Không nên chạy subtree search tại root server chỉ để đọc metadata.
+- The server's Root DSE **is not** the business entry `dc=example,dc=org`.
+- If `ContextSource` already sets `base=dc=example,dc=org`, a search base of `""` in an API that processes relative DNs **may point to the configured base entry**, not the server's Root DSE.
+- To read the Root DSE, you must use a connection or API that permits accessing the server's actual empty DN per the API contract; do not assume `base("")` always means the Root DSE.
+- Returned attributes of the Root DSE depend on the server and permissions. Do not run a subtree search at the server root just to read metadata.
 
-Trường hợp Root DSE giúp thấy rằng **scope base luôn có nghĩa xét entry tại DN đã xác định**, dù entry đó là OU thông thường, người dùng hay entry đặc biệt ở gốc giao thức.
+The Root DSE case shows that **base scope always means evaluating the entry at the specified DN**, whether that entry is a regular OU, a user, or a special entry at the protocol root.
 
-## 12. Tác động tới hiệu năng và bảo mật
+## 12. Performance and security implications
 
-`OBJECT_SCOPE` có tập ứng viên tối đa một entry nên đặc biệt phù hợp khi đã biết DN. Tuy nhiên, nó không thay thế thiết kế kết nối và phân quyền:
+`OBJECT_SCOPE` has a candidate set of at most one entry, making it especially suitable when the DN is already known. However, it does not replace proper connection design and authorization:
 
-1. **Thu hẹp phạm vi có chủ đích.** Không dùng `SUBTREE_SCOPE` để xác minh một DN đã biết khi không cần duyệt con.
-2. **Chỉ yêu cầu attribute cần dùng.** Đọc `ou` hoặc `description` không đồng nghĩa nên tải cả dữ liệu nhạy cảm của entry.
-3. **Dùng tài khoản bind quyền tối thiểu.** Scope hẹp không cho phép vượt ACL. Những chức năng ghi bằng `modifyAttributes`/`bind` cần quyền riêng phù hợp.
-4. **Bảo vệ kết nối.** Sử dụng LDAPS hoặc StartTLS với xác minh chứng chỉ, secret manager cho tài khoản dịch vụ và timeout thích hợp.
-5. **Kiểm tra filter và DN.** Xây DN bằng API RDN; xây filter bằng builder hoặc cơ chế escape chuẩn. Scope nhỏ không tự loại bỏ lỗi injection.
-6. **Hiểu giới hạn `SearchControls`.** `countLimit(1)` không đổi ý nghĩa `OBJECT_SCOPE`; `timeLimit` không thay thế timeout TCP/TLS.
-7. **Không dùng kết quả đọc như khóa trạng thái.** Một entry có thể thay đổi sau khi search. Nếu quyết định cập nhật dựa trên kết quả trước đó, cần xử lý cập nhật đồng thời theo khả năng máy chủ.
-8. **Đo lường đúng chỗ.** Thời gian truy vấn còn phụ thuộc mạng, TLS, connection pooling, kiểm tra quyền và server; scope base không đảm bảo độ trễ luôn nhỏ.
+1. **Narrow scope deliberately.** Do not use `SUBTREE_SCOPE` to verify a known DN when traversing children is unnecessary.
+2. **Request only needed attributes.** Reading `ou` or `description` does not justify loading all sensitive data of the entry.
+3. **Use a least-privilege bind account.** A narrow scope does not bypass ACLs. Write operations using `modifyAttributes`/`bind` require appropriate separate permissions.
+4. **Secure connections.** Use LDAPS or StartTLS with certificate verification, a secret manager for service accounts, and appropriate timeouts.
+5. **Validate filters and DNs.** Build DNs with the RDN API; build filters with the builder or standard escaping mechanisms. A small scope does not eliminate injection bugs.
+6. **Understand `SearchControls` limits.** `countLimit(1)` does not change the meaning of `OBJECT_SCOPE`; `timeLimit` does not replace TCP/TLS timeouts.
+7. **Do not use read results as state locks.** An entry can change after a search. If an update decision depends on a prior result, handle concurrent updates according to server capabilities.
+8. **Measure in the right place.** Query latency also depends on network, TLS, connection pooling, permission checks, and the server; base scope does not guarantee consistently low latency.
 
-Nếu chưa biết DN người dùng mà chỉ biết UID, thường cần search từ OU thích hợp với `ONELEVEL_SCOPE` hoặc `SUBTREE_SCOPE` và filter như `(uid=lan)`. `OBJECT_SCOPE` không tự định vị một UID ở bất kỳ đâu trong cây.
+If you do not yet know a user's DN and only know their UID, you usually need to search from the appropriate OU with `ONELEVEL_SCOPE` or `SUBTREE_SCOPE` and a filter like `(uid=lan)`. `OBJECT_SCOPE` cannot locate a UID anywhere in the tree on its own.
 
-## 13. Kiểm thử chính entry làm base
+## 13. Testing the base entry itself
 
-Với LDAP thử nghiệm có dữ liệu ở mục 1, tạo một số ca kiểm thử đảm bảo hành vi không phụ thuộc suy đoán:
+With a test LDAP containing the data from section 1, create a set of test cases to ensure behavior does not rely on guesswork:
 
-| Ca kiểm thử | Base / Scope / Filter | Kỳ vọng |
+| Test case | Base / Scope / Filter | Expectation |
 | --- | --- | --- |
-| Trúng entry OU | `ou=people` / `OBJECT_SCOPE` / `(objectClass=organizationalUnit)` | Một entry OU phù hợp. |
-| Không quét con | `ou=people` / `OBJECT_SCOPE` / `(uid=lan)` | Không trả entry Lan. |
-| Trúng người dùng | `uid=lan,ou=people` / `OBJECT_SCOPE` / `(uid=lan)` | Một entry Lan phù hợp. |
-| Entry đúng DN nhưng filter sai | `uid=lan,ou=people` / `OBJECT_SCOPE` / `(uid=minh)` | Không có entry phù hợp. |
-| Con trực tiếp | `ou=people` / `ONELEVEL_SCOPE` / `(objectClass=inetOrgPerson)` | Lan, Minh; không có An ở tầng sâu. |
-| Cây con | `ou=people` / `SUBTREE_SCOPE` / `(objectClass=inetOrgPerson)` | Lan, Minh, An. |
-| Base không tồn tại | `uid=khongco,ou=people` / `OBJECT_SCOPE` / `(objectClass=*)` | Lỗi/kết quả theo server, cần ghi nhận và xử lý. |
-| Thiếu quyền | Tài khoản bị hạn chế / `OBJECT_SCOPE` / filter hợp lệ | Kết quả hoặc lỗi theo ACL, không vượt quyền. |
+| Matches OU entry | `ou=people` / `OBJECT_SCOPE` / `(objectClass=organizationalUnit)` | One matching OU entry. |
+| Does not scan children | `ou=people` / `OBJECT_SCOPE` / `(uid=lan)` | Does not return the Lan entry. |
+| Matches user | `uid=lan,ou=people` / `OBJECT_SCOPE` / `(uid=lan)` | One matching Lan entry. |
+| Correct DN but wrong filter | `uid=lan,ou=people` / `OBJECT_SCOPE` / `(uid=minh)` | No matching entry. |
+| Direct children | `ou=people` / `ONELEVEL_SCOPE` / `(objectClass=inetOrgPerson)` | Lan, Minh; excludes An at deeper level. |
+| Subtree | `ou=people` / `SUBTREE_SCOPE` / `(objectClass=inetOrgPerson)` | Lan, Minh, An. |
+| Base does not exist | `uid=khongco,ou=people` / `OBJECT_SCOPE` / `(objectClass=*)` | Error/result per server, must be observed and handled. |
+| Insufficient permissions | Restricted account / `OBJECT_SCOPE` / valid filter | Result or error per ACL, no privilege escalation. |
 
-Khi test, dùng OU tách biệt khỏi dữ liệu thật, tài khoản quyền hạn hẹp và chứng chỉ TLS đúng cấu hình. Để kiểm thử trường hợp **không quét con**, cần có ít nhất một entry con thật sự khớp filter, sau đó khẳng định base object search vẫn không trả entry con đó.
+When testing, use an OU isolated from real data, a restricted-privilege account, and properly configured TLS certificates. To test the **does not scan children** case, ensure there is at least one child entry that actually matches the filter, then assert that the base object search still does not return that child entry.
 
-### Ví dụ khẳng định hành vi trong Java
+### Example behavior assertion in Java
 
-Đây là phác thảo đoạn kiểm thử tích hợp; `ldapTemplate` trỏ tới directory thử nghiệm có dữ liệu như mô tả:
+Here is an outline of an integration test snippet; `ldapTemplate` points to a test directory containing the described data:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -530,45 +530,45 @@ List<String> names = ldapTemplate.search(
                 (String) attrs.get("uid").get());
 
 org.junit.jupiter.api.Assertions.assertTrue(names.isEmpty());
-// OU không mang uid=lan; Lan là entry con.
+// The OU does not have uid=lan; Lan is a child entry.
 ```
 
-Với filter không khớp, ví dụ này nhằm kiểm tra quy tắc scope, không khẳng định server đã trả tất cả thuộc tính hoặc người dùng Lan tồn tại. Bên cạnh kiểm thử ánh xạ `AttributesMapper`, kiểm thử tích hợp cần xác nhận thực tế scope và cách server trả lỗi.
+With a non-matching filter, this example is meant to verify the scope rule, not to assert that the server returned all attributes or that the user Lan exists. Alongside testing `AttributesMapper` mapping, integration tests need to verify actual scope behavior and how the server returns errors.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-assessment exercises
 
-**Bài tập 1 — Xác định ứng viên**
+**Exercise 1 — Identify candidates**
 
-Cho base `ou=people,dc=example,dc=org`, filter `(objectClass=*)` và cây trong mục 1. Hãy liệt kê những entry nằm trong phạm vi của `OBJECT_SCOPE`, `ONELEVEL_SCOPE` và `SUBTREE_SCOPE`.
+Given the base `ou=people,dc=example,dc=org`, filter `(objectClass=*)`, and the tree in section 1. List which entries fall within the scope of `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, and `SUBTREE_SCOPE`.
 
-**Bài tập 2 — Giữ filter, đổi base**
+**Exercise 2 — Keep filter, change base**
 
-Giữ filter `(uid=lan)` và `OBJECT_SCOPE`. Dự đoán kết quả khi base lần lượt là:
+Keep the filter `(uid=lan)` and `OBJECT_SCOPE`. Predict the results when the base is respectively:
 
 1. `ou=people,dc=example,dc=org`.
 2. `uid=lan,ou=people,dc=example,dc=org`.
 3. `uid=minh,ou=people,dc=example,dc=org`.
 
-Giải thích vì sao kết quả khác nhau dù filter không đổi.
+Explain why the results differ even though the filter is unchanged.
 
-**Bài tập 3 — Chọn API**
+**Exercise 3 — Choose an API**
 
-Ứng dụng đã biết DN `uid=lan,ou=people`. Chọn giữa `lookup` và base object search cho hai yêu cầu: (a) đọc `cn`; (b) chỉ xử lý khi entry có `objectClass=inetOrgPerson` và `mail` tồn tại.
+The application already knows the DN `uid=lan,ou=people`. Choose between `lookup` and a base object search for two requirements: (a) read `cn`; (b) process only when the entry has `objectClass=inetOrgPerson` and `mail` exists.
 
-**Bài tập 4 — Viết mã**
+**Exercise 4 — Write code**
 
-Với `ContextSource.base=dc=example,dc=org`, viết `LdapQueryBuilder` kiểm tra entry `ou=groups` có object class `organizationalUnit`, scope `OBJECT_SCOPE` và chỉ lấy thuộc tính `ou`.
+With `ContextSource.base=dc=example,dc=org`, write an `LdapQueryBuilder` to check whether the `ou=groups` entry has the object class `organizationalUnit`, using scope `OBJECT_SCOPE`, and retrieving only the `ou` attribute.
 
-**Bài tập 5 — Chẩn đoán lỗi**
+**Exercise 5 — Diagnose an error**
 
-Một người dùng đưa DN đầy đủ `uid=lan,ou=people,dc=example,dc=org` vào `LdapTemplate` đã cấu hình base `dc=example,dc=org`. Truy vấn báo không tìm thấy entry. Hãy chỉ ra nguyên nhân có thể có và cách xây DN an toàn hơn từ UID.
+A user passes the full DN `uid=lan,ou=people,dc=example,dc=org` into an `LdapTemplate` configured with base `dc=example,dc=org`. The query reports that the entry was not found. Point out the possible cause and a safer way to build the DN from a UID.
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. `OBJECT_SCOPE` chỉ xét `ou=people`. `ONELEVEL_SCOPE` xét Lan, Minh và OU contractors. `SUBTREE_SCOPE` xét OU people, Lan, Minh, OU contractors và An.
-2. Base OU không khớp `uid=lan`; base tại Lan có thể khớp; base tại Minh không khớp. `OBJECT_SCOPE` chỉ xét entry ở chính base.
-3. (a) Dùng `lookup`. (b) Dùng search `OBJECT_SCOPE` với filter `(&(objectClass=inetOrgPerson)(mail=*))` hoặc một cơ chế xác minh tương đương có phân quyền phù hợp.
-4. Ví dụ:
+1. `OBJECT_SCOPE` evaluates only `ou=people`. `ONELEVEL_SCOPE` evaluates Lan, Minh, and the contractors OU. `SUBTREE_SCOPE` evaluates the people OU, Lan, Minh, the contractors OU, and An.
+2. The OU base does not match `uid=lan`; the base at Lan can match; the base at Minh does not match. `OBJECT_SCOPE` evaluates only the entry at the base itself.
+3. (a) Use `lookup`. (b) Use an `OBJECT_SCOPE` search with filter `(&(objectClass=inetOrgPerson)(mail=*))` or an equivalent verification mechanism with proper authorization.
+4. Example:
    ```java
    LdapQuery query = LdapQueryBuilder.query()
            .base("ou=groups")
@@ -576,18 +576,16 @@ Một người dùng đưa DN đầy đủ `uid=lan,ou=people,dc=example,dc=org`
            .attributes("ou")
            .where("objectClass").is("organizationalUnit");
    ```
-5. Có thể bị lặp `dc=example,dc=org` ở đường dẫn tương đối. Xây `LdapNameBuilder.newInstance("ou=people").add("uid", "lan").build()` để được `uid=lan,ou=people`.
+5. `dc=example,dc=org` may have been duplicated in the relative path. Build `LdapNameBuilder.newInstance("ou=people").add("uid", "lan").build()` to obtain `uid=lan,ou=people`.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Base object search xét chính entry tại search base**, không xét các entry con.
-- `OBJECT_SCOPE` khác `ONELEVEL_SCOPE` (chỉ con trực tiếp) và `SUBTREE_SCOPE` (base cùng toàn bộ hậu duệ).
-- Scope xác định **entry nào được kiểm tra**; filter xác định **entry nào được trả về** trong số đó.
-- `lookup` thích hợp khi muốn đọc một entry theo DN. Search `OBJECT_SCOPE` thích hợp khi cần server kiểm tra thêm filter trên entry đã biết DN.
-- DN dùng trong `LdapTemplate` phải phù hợp với base DN của `ContextSource`. Dùng `LdapNameBuilder` cho DN động và API tạo filter an toàn khi có giá trị đầu vào.
-- Không khớp filter, base không tồn tại và thiếu quyền là các trường hợp có ý nghĩa khác nhau; cần xử lý lỗi LDAP và quyền truy cập đúng.
-- Giới hạn search scope giúp truy vấn rõ ràng nhưng không thay thế TLS, phân quyền, kiểm tra schema, timeout và kiểm thử tích hợp.
+- **A base object search evaluates only the entry at the search base**, not child entries.
+- `OBJECT_SCOPE` differs from `ONELEVEL_SCOPE` (direct children only) and `SUBTREE_SCOPE` (the base plus all descendants).
+- Scope determines **which entries are inspected**; filter determines **which of those entries are returned**.
+- `lookup` is appropriate when you want to read an entry by DN. An `OBJECT_SCOPE` search is appropriate when you need the server to additionally evaluate a filter on an entry with a known DN.
+- DNs used in `LdapTemplate` must align with the `ContextSource` base DN. Use `LdapNameBuilder` for dynamic DNs and a safe filter-building API when using input values.
+- A filter mismatch, a nonexistent base, and insufficient permissions are distinct cases with different meanings; handle LDAP errors and access permissions properly.
+- Restricting search scope makes queries explicit, but does not replace TLS, authorization, schema validation, timeouts, and integration testing.
 
-**Tài liệu tham khảo:** RFC 4511 (*Lightweight Directory Access Protocol: The Protocol* — SearchRequest và search scope), RFC 4512 (*LDAP Directory Information Models*), Javadoc `javax.naming.directory.SearchControls` và tài liệu Spring LDAP cho `LdapTemplate`, `LdapQueryBuilder`, `ContextSource`.
-
-
+**References:** RFC 4511 (*Lightweight Directory Access Protocol: The Protocol* — SearchRequest and search scope), RFC 4512 (*LDAP Directory Information Models*), `javax.naming.directory.SearchControls` Javadoc, and Spring LDAP documentation for `LdapTemplate`, `LdapQueryBuilder`, and `ContextSource`.

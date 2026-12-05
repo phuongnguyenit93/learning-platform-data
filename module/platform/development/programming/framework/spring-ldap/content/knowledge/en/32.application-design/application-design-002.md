@@ -1,50 +1,50 @@
-# Chọn aggregate và ranh giới dữ liệu khi dùng directory
+# Choosing Aggregates and Data Boundaries When Using a Directory
 
-## 1. Bài toán: một người dùng xuất hiện ở hai thế giới
+## 1. The Problem: One User Exists in Two Worlds
 
-Giả sử một nền tảng quản lý workspace dùng **Spring LDAP** để tra cứu nhân viên từ directory của doanh nghiệp. Directory lưu tài khoản, tên hiển thị, email, trạng thái tài khoản và nhóm LDAP. Ứng dụng có cơ sở dữ liệu riêng để lưu các workspace, vai trò trong từng workspace, lịch sử mời thành viên và quyền chỉnh sửa tài liệu.
+Suppose a workspace management platform uses **Spring LDAP** to look up employees from the enterprise directory. The directory stores accounts, display names, emails, account statuses, and LDAP groups. The application has its own database to store workspaces, per-workspace roles, member invitation history, and document editing permissions.
 
-Khi một nhân viên tham gia workspace, ứng dụng cần đọc danh tính từ LDAP rồi tạo một bản ghi thành viên trong cơ sở dữ liệu. Khi quản trị viên đổi tên hiển thị hoặc chuyển nhân viên sang đơn vị khác, directory thay đổi. Khi trưởng nhóm cấp quyền sửa tài liệu, chỉ dữ liệu nghiệp vụ của ứng dụng thay đổi.
+When an employee joins a workspace, the application needs to read their identity from LDAP and then create a member record in the database. When an administrator changes a display name or transfers an employee to another unit, the directory changes. When a team lead grants document editing permission, only the application's business data changes.
 
-Ba câu hỏi thiết kế quan trọng xuất hiện:
+Three critical design questions arise:
 
-1. **Aggregate nào giữ các bất biến nghiệp vụ?** Ví dụ: thành viên bị khóa không được tự cấp quyền; một workspace phải luôn có ít nhất một chủ sở hữu.
-2. **Nguồn nào sở hữu từng loại dữ liệu?** Thông tin định danh có thể thuộc LDAP; vai trò trong workspace có thể thuộc ứng dụng.
-3. **Giao dịch có thể bảo đảm tính nhất quán đến đâu?** Một transaction JPA không tự bao phủ thao tác LDAP; tìm kiếm, bind và sửa entry thư mục không trở thành một phần của transaction cơ sở dữ liệu chỉ vì chúng được gọi trong cùng một service.
+1. **Which aggregate holds the business invariants?** For example: a suspended member cannot be granted permissions; a workspace must always have at least one owner.
+2. **Which source owns each type of data?** Identity information may belong to LDAP; workspace roles may belong to the application.
+3. **How far can a transaction guarantee consistency?** A JPA transaction does not automatically cover LDAP operations; searching, binding, and modifying directory entries do not become part of a database transaction simply because they are called in the same service.
 
-Chọn đúng ranh giới giúp **domain service** tập trung vào quy tắc nghiệp vụ, trong khi **Spring LDAP**, **LdapTemplate**, **LdapClient**, **ContextSource** hoặc ODM làm việc với schema, DN, filter và thao tác directory ở tầng hạ tầng.
+Choosing the right boundaries allows the **domain service** to focus on business rules, while **Spring LDAP**, **LdapTemplate**, **LdapClient**, **ContextSource**, or ODM handle schemas, DNs, filters, and directory operations in the infrastructure layer.
 
-## 2. Aggregate không đồng nghĩa với LDAP entry, OU hoặc bảng dữ liệu
+## 2. An Aggregate Is Not Synonymous with an LDAP Entry, OU, or Database Table
 
-Trong Domain-Driven Design (DDD), **aggregate** là một cụm đối tượng nghiệp vụ có **aggregate root** kiểm soát các thay đổi và bảo vệ những bất biến cần nhất quán trong một giao dịch. Các đối tượng khác chỉ được thay đổi thông qua root.
+In Domain-Driven Design (DDD), an **aggregate** is a cluster of domain objects with an **aggregate root** that controls changes and protects invariants that must remain consistent within a transaction. Other objects may only be modified through the root.
 
-**LDAP entry** là một đơn vị dữ liệu trong Directory Information Tree (DIT), có distinguished name (DN), object class và các thuộc tính theo schema. **OU** tổ chức hoặc giới hạn phạm vi tìm kiếm. **LDAP group** thể hiện một tập thành viên theo cách tổ chức của directory. Chúng là cấu trúc lưu trữ/thư mục, không tự động trở thành aggregate nghiệp vụ.
+An **LDAP entry** is a unit of data in the Directory Information Tree (DIT), having a distinguished name (DN), object classes, and schema-defined attributes. An **OU** organizes entries or scopes searches. An **LDAP group** represents a set of members according to the directory's organizational structure. These are storage/directory structures; they do not automatically become domain aggregates.
 
-| Khái niệm | Trả lời câu hỏi | Ranh giới bảo đảm |
+| Concept | Question It Answers | Consistency Boundary |
 | --- | --- | --- |
-| Aggregate DDD | Những quy tắc nào phải đúng sau mỗi thay đổi nghiệp vụ? | Ranh giới tính nhất quán do ứng dụng thiết kế và cơ chế lưu trữ hỗ trợ |
-| LDAP entry | Thuộc tính và object class nào đại diện một đối tượng thư mục? | Thao tác sửa một entry; khả năng kiểm tra điều kiện phụ thuộc server/control |
-| LDAP OU / subtree | Dữ liệu được tổ chức và tìm trong phạm vi nào? | Ranh giới tên và tìm kiếm, không phải transaction nghiệp vụ |
-| LDAP group | Những principal nào thuộc một tập do directory quản lý? | Quan hệ thành viên theo schema/cơ chế của directory |
-| Bảng quan hệ / JPA entity | Dữ liệu được lưu và truy vấn như thế nào? | Ranh giới bảng/entity, không nhất thiết trùng aggregate |
+| DDD aggregate | Which rules must hold after every business change? | Consistency boundary designed by the application and supported by its storage mechanism |
+| LDAP entry | Which attributes and object classes represent a directory object? | Single-entry modification operations; conditional checks depending on server/controls |
+| LDAP OU / subtree | How is data organized and within what scope is it searched? | Naming and search boundary, not a business transaction |
+| LDAP group | Which principals belong to a directory-managed set? | Membership relationships according to directory schema/mechanisms |
+| Relational table / JPA entity | How is data stored and queried? | Table/entity boundary, not necessarily matching an aggregate |
 
-Một thao tác **modifyAttributes** có thể cập nhật nhiều thuộc tính của **một entry**, nhưng không có nghĩa nhiều entry LDAP và nhiều hàng JPA sẽ được ghi atomically như một aggregate duy nhất. Việc đổi thành viên của group LDAP, thay trạng thái account và ghi membership trong SQL phải được xem là các thao tác khác hệ thống, với khả năng thất bại độc lập.
+A **modifyAttributes** operation can update multiple attributes on **a single entry**, but that does not mean multiple LDAP entries and multiple JPA rows will be written atomically as a single aggregate. Changing LDAP group membership, changing account status, and writing membership in SQL must be treated as cross-system operations with independent failure modes.
 
-### Ba ranh giới phải tách bạch
+### Three Boundaries That Must Be Kept Separate
 
 ~~~mermaid
 flowchart TB
-    subgraph Business["Ranh giới nghiệp vụ"]
+    subgraph Business["Business boundary"]
       W["Workspace aggregate"]
       M["WorkspaceMember aggregate"]
-      P["Quy tắc phân quyền ứng dụng"]
+      P["Application authorization rules"]
     end
     subgraph Application["Application / use case"]
       UC["JoinWorkspace / GrantRole"]
       DP["DirectoryPersonReader (port)"]
       RP["WorkspaceMemberRepository (port)"]
     end
-    subgraph Infrastructure["Hạ tầng"]
+    subgraph Infrastructure["Infrastructure"]
       LA["Spring LDAP adapter"]
       RA["SQL/JPA adapter"]
       LDAP[("LDAP directory")]
@@ -60,61 +60,61 @@ flowchart TB
     RA --> DB
 ~~~
 
-Sơ đồ minh họa một thiết kế thường gặp: directory là **hệ thống định danh bên ngoài**, còn các aggregate nghiệp vụ được lưu trong database của ứng dụng. Ở cách triển khai khác, directory có thể là nơi ghi dữ liệu chính, nhưng vẫn phải xác định bất biến và khả năng transaction một cách tường minh.
+The diagram illustrates a common design: the directory is an **external identity system**, while the domain aggregates are stored in the application's database. In other deployments, the directory may be the primary write store for certain data, yet invariants and transactional capabilities must still be defined explicitly.
 
-## 3. Cách chọn aggregate từ bất biến thay vì từ schema LDAP
+## 3. Choosing Aggregates from Invariants Rather Than from the LDAP Schema
 
-Trước khi đặt tên aggregate, hãy viết quy tắc bằng ngôn ngữ nghiệp vụ, liệt kê **những dữ liệu phải thay đổi cùng nhau**, và hỏi hệ thống nào có khả năng cam kết chúng.
+Before naming aggregates, write down the rules in business terms, list **which data must change together**, and ask which system can commit them together.
 
-Ví dụ với hệ thống workspace:
+Example for the workspace system:
 
-| Quy tắc | Dữ liệu liên quan | Gợi ý ranh giới |
+| Rule | Related Data | Suggested Boundary |
 | --- | --- | --- |
-| Thành viên bị khóa không thể được cấp thêm vai trò | Trạng thái và tập vai trò của **một WorkspaceMember** | Một aggregate **WorkspaceMember** |
-| Không thể có hai membership trùng workspace và danh tính directory | Khóa **workspaceId + directorySubject** | Ràng buộc unique trong DB, kết hợp thao tác tạo idempotent |
-| Workspace phải có ít nhất một OWNER | Nhiều membership trong cùng workspace | Cần cơ chế điều phối/quản lý chủ sở hữu có thể khóa và cập nhật nhất quán |
-| Đổi email nhân viên phải tuân theo quy trình quản trị thư mục | Entry LDAP thuộc tổ chức | Directory là nguồn ghi; application không tự nhận quyền sở hữu thuộc tính |
-| Nhân viên bị khóa tài khoản không được truy cập tài liệu mật | Trạng thái directory và quyết định truy cập ứng dụng | Chính sách cấp quyền kết hợp trạng thái bên ngoài với dữ liệu nội bộ; phải định nghĩa độ trễ chấp nhận được |
+| A suspended member cannot be granted additional roles | Status and role set of **one WorkspaceMember** | A single **WorkspaceMember** aggregate |
+| There cannot be two memberships for the same workspace and directory identity | Key **workspaceId + directorySubject** | Unique constraint in the DB, combined with an idempotent creation operation |
+| A workspace must have at least one OWNER | Multiple memberships in the same workspace | Needs an owner management/coordination mechanism that can lock and update consistently |
+| Changing an employee's email must follow directory governance | Organization's LDAP entry | The directory is the write source; the application does not claim ownership of the attribute |
+| An employee whose account is locked cannot access confidential documents | Directory status and application access decision | Authorization policy combining external status with internal data; acceptable staleness must be defined |
 
-Quy tắc **“luôn còn ít nhất một OWNER”** cho thấy vì sao không thể gom mọi bất biến vào từng membership độc lập: khi hai OWNER đồng thời tự bỏ quyền, cả hai thay đổi riêng lẻ đều có thể hợp lệ nhưng kết quả cuối cùng không hợp lệ. Có thể dùng một aggregate hoặc thành phần quản lý owner riêng, hoặc transaction cơ sở dữ liệu kèm khóa/kiểm tra nguyên tử theo workspace. **Chỉ đếm owner rồi lưu từng membership không khóa không đủ bảo vệ bất biến dưới cạnh tranh.**
+The rule **"always keep at least one OWNER"** shows why you cannot isolate every invariant inside independent memberships: if two OWNERs simultaneously revoke their own roles, each individual change may look valid, yet the final outcome violates the rule. You can use a separate owner-management aggregate or component, or a database transaction with workspace-level locking or atomic checks. **Merely counting owners and saving each membership without locking is insufficient to protect the invariant under concurrency.**
 
-Ngược lại, đưa **tất cả hàng nghìn thành viên** vào một aggregate Workspace khổng lồ có thể gây tranh chấp khóa, truy vấn đắt và tải toàn bộ tập thành viên không cần thiết. Hãy chọn ranh giới nhỏ nhất thực sự bảo vệ được bất biến, rồi thiết kế cơ chế cho bất biến xuyên aggregate khi cần.
+Conversely, putting **all thousands of members** into one giant Workspace aggregate can cause lock contention, expensive queries, and unnecessary loading of the entire member collection. Choose the smallest boundary that genuinely protects the invariant, and design a dedicated mechanism for cross-aggregate invariants when needed.
 
-Một phép thử nhanh trước khi quyết định:
+A quick litmus test before deciding:
 
-1. Thao tác nào buộc nhiều giá trị phải đúng *ngay sau một lần commit*?
-2. Ai có quyền ghi và chịu trách nhiệm chuẩn hóa từng giá trị?
-3. Giá trị nào có thể chậm cập nhật vài giây/phút mà không vi phạm an toàn hay nghiệp vụ?
-4. Có cần kiểm soát cập nhật đồng thời hoặc ngăn trùng lặp không?
-5. Nếu LDAP không khả dụng, thao tác này có được tiếp tục hay phải từ chối?
+1. Which operations require multiple values to be valid *immediately after a single commit*?
+2. Who has write authority and responsibility for normalizing each value?
+3. Which values can lag by a few seconds or minutes without violating security or business rules?
+4. Do we need concurrency control or duplicate prevention?
+5. If LDAP is unavailable, may this operation proceed or must it be rejected?
 
-## 4. Vẽ bản đồ quyền sở hữu dữ liệu trước khi viết entity
+## 4. Mapping Data Ownership Before Writing Entities
 
-Directory là một nguồn dữ liệu lớn nhưng không nhất thiết là nơi chứa mọi thuộc tính về người dùng. Một mapping phù hợp với ví dụ:
+A directory is a rich data source, but it does not have to hold every attribute about a user. A suitable mapping for the example:
 
-| Dữ liệu | Nguồn ghi chính | Ứng dụng nên lưu/cập nhật thế nào? |
+| Data | Primary Write Source | How the Application Should Store/Update It |
 | --- | --- | --- |
-| Định danh thư mục bền vững, tên đăng nhập, tên hiển thị, email công việc | LDAP / hệ thống quản lý định danh | Đọc qua gateway; chỉ lưu khóa tham chiếu và bản sao tối thiểu khi có nhu cầu |
-| Mật khẩu, trạng thái xác thực, cơ chế khóa tài khoản | Hệ thống định danh | Xác thực bằng bind hoặc tích hợp bảo mật; không sao chép mật khẩu |
-| Nhóm tổ chức, phòng ban do doanh nghiệp quản lý | LDAP / hệ thống nhân sự | Đọc như dữ kiện bên ngoài, ánh xạ rõ sang policy nếu cần |
-| Workspace, mô tả workspace, lịch sử nội bộ | Database ứng dụng | Aggregate nội bộ sở hữu vòng đời và các thay đổi |
-| Vai trò VIEWER/EDITOR/OWNER trong từng workspace | Database ứng dụng (theo giả định bài toán) | WorkspaceMember hoặc mô hình quyền tương ứng sở hữu |
-| Biệt danh riêng trong ứng dụng, cài đặt thông báo | Database ứng dụng | Có thể tồn tại khác tên hiển thị trong LDAP |
-| Cache tên và email để hiển thị | Bản chiếu từ LDAP | Có thời hạn, chính sách làm mới và quy trình xóa/cập nhật |
+| Stable directory identifier, login name, display name, work email | LDAP / identity management system | Read via gateway; store only a reference key and a minimal copy when needed |
+| Password, authentication state, account lockout mechanism | Identity system | Authenticate via bind or security integration; do not copy passwords |
+| Organizational groups, enterprise-managed departments | LDAP / HR system | Read as external facts; map explicitly to policies if needed |
+| Workspace, workspace description, internal history | Application database | Internal aggregate owns its lifecycle and changes |
+| VIEWER/EDITOR/OWNER roles per workspace | Application database (by problem assumption) | Owned by WorkspaceMember or the corresponding permission model |
+| In-app nickname, notification settings | Application database | May exist independently of the LDAP display name |
+| Cached name and email for display | Projection from LDAP | Has an expiration, refresh policy, and deletion/update process |
 
-**Đối với mỗi trường dữ liệu quan trọng, chỉ rõ một nơi được quyền quyết định giá trị chính.** Nếu email thuộc directory, không để giao diện sửa một bản email nội bộ rồi kỳ vọng LDAP sẽ tự đồng bộ. Nếu business role thuộc ứng dụng, không sửa thuộc tính group LDAP để ghi vai trò trừ khi điều đó là một phần của hợp đồng hệ thống định danh.
+**For every critical field, specify exactly one authoritative owner.** If email belongs to the directory, do not let the UI edit an internal email copy and expect LDAP to sync automatically. If business roles belong to the application, do not modify LDAP group attributes to record roles unless that is part of the identity system contract.
 
-Trạng thái nhân viên rời tổ chức là ví dụ đáng chú ý: directory có thể khóa hoặc xóa account nhưng bản ghi membership, nội dung đã tạo và audit trail vẫn cần tồn tại theo chính sách ứng dụng. Hành vi truy cập có thể phải vô hiệu ngay, còn dữ liệu lịch sử được lưu theo yêu cầu bảo mật và thời hạn lưu trữ. Không xóa cascade toàn bộ nghiệp vụ chỉ vì không tìm thấy entry.
+Employee offboarding is a noteworthy example: the directory may disable or delete the account, yet membership records, created content, and the audit trail must still be retained according to application policy. Access may need to be revoked immediately while historical data is preserved for security and retention requirements. Do not cascade-delete all business data just because an entry is no longer found.
 
-## 5. Khóa tham chiếu tới directory: ưu tiên ID ổn định, không dùng DN làm khóa nghiệp vụ
+## 5. Directory Reference Keys: Prefer Stable IDs, Do Not Use DNs as Business Keys
 
-Một DN như **uid=lan,ou=people,dc=example,dc=org** có thể thay đổi khi entry bị rename hoặc move; **uid** hoặc **cn** cũng có thể bị đổi hoặc tái sử dụng. Nếu dùng những giá trị này làm primary key của membership, ứng dụng dễ tạo tài khoản trùng hoặc mất liên kết lịch sử.
+A DN such as **uid=lan,ou=people,dc=example,dc=org** can change when an entry is renamed or moved; **uid** or **cn** can also change or be reused. If you use these values as the membership primary key, the application can easily create duplicate accounts or lose historical links.
 
-Định danh nên gồm **mã nguồn directory** và **ID entry được phát hành ổn định trong nguồn đó**. Ví dụ:
+An identifier should consist of a **directory source code** and a **stable entry ID issued by that source**. For example:
 
-- OpenLDAP thường có operational attribute **entryUUID**; cần yêu cầu tường minh attribute này khi truy vấn.
-- Active Directory cung cấp **objectGUID** (giá trị nhị phân, cần mapper phù hợp); tên thuộc tính và cách truy vấn không giống OpenLDAP.
-- Directory do tổ chức tự triển khai có thể công bố một ID khác. Không mặc định **uid** hoặc DN bền vững.
+- OpenLDAP typically provides the operational attribute **entryUUID**; you must explicitly request this attribute when querying.
+- Active Directory provides **objectGUID** (a binary value requiring an appropriate mapper); attribute names and query mechanics differ from OpenLDAP.
+- A custom organizational directory may publish a different ID. Never assume **uid** or a DN is immutable.
 
 ~~~java
 // domain/DirectorySubject.java
@@ -127,19 +127,19 @@ public record DirectorySubject(String source, String opaqueId) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(opaqueId, "opaqueId");
         if (source.isBlank() || opaqueId.isBlank()) {
-            throw new IllegalArgumentException("DirectorySubject không được rỗng");
+            throw new IllegalArgumentException("DirectorySubject must not be blank");
         }
     }
 }
 ~~~
 
-Ứng dụng có thể dùng một UUID riêng làm **WorkspaceMember.id**, đồng thời đặt unique constraint trên **(workspace_id, directory_source, directory_subject_id)**. Khóa riêng giúp tham chiếu nội bộ không phụ thuộc schema LDAP; khóa ghép giúp bảo đảm không đăng ký cùng danh tính hai lần trong một workspace.
+The application can use its own UUID as **WorkspaceMember.id** while enforcing a unique constraint on **(workspace_id, directory_source, directory_subject_id)**. The surrogate key keeps internal references independent of the LDAP schema; the composite key guarantees the same identity is not enrolled twice in one workspace.
 
-Ngay cả ID như **entryUUID** hoặc **objectGUID** cũng có phạm vi sống và di chuyển cụ thể: xóa rồi tạo lại account, đổi directory hoặc migration dữ liệu có thể sinh ID mới. Nếu tổ chức cần giữ liên kết xuyên migration, phải có bảng ánh xạ được xác nhận và quy trình đối soát; không tự ghép hai danh tính chỉ vì cùng tên/email.
+Even IDs like **entryUUID** or **objectGUID** have specific lifetimes and migration boundaries: deleting and recreating an account, switching directories, or migrating data can generate new IDs. If the organization must preserve links across migrations, you need a verified mapping table and a reconciliation process; do not automatically merge two identities just because they share a name or email.
 
-## 6. Mẫu aggregate: WorkspaceMember sở hữu quyền trong ứng dụng
+## 6. Aggregate Pattern: WorkspaceMember Owns Application Permissions
 
-Ví dụ này chọn **WorkspaceMember** làm aggregate root cho trạng thái và vai trò của **một người trong một workspace**. Mối liên hệ tới directory được lưu bằng **DirectorySubject**; model không biết DN, filter hoặc LDAP attribute.
+This example chooses **WorkspaceMember** as the aggregate root for the status and roles of **one person in one workspace**. The link to the directory is stored as a **DirectorySubject**; the model has no knowledge of DNs, filters, or LDAP attributes.
 
 ~~~java
 // domain/WorkspaceRole.java
@@ -183,7 +183,7 @@ public final class WorkspaceMember {
         Objects.requireNonNull(role);
         if (suspended) {
             throw new IllegalStateException(
-                    "Không thể cấp vai trò cho thành viên đang bị khóa");
+                    "Cannot grant a role to a suspended member");
         }
         roles.add(role);
     }
@@ -206,13 +206,13 @@ public final class WorkspaceMember {
 }
 ~~~
 
-Đây là một **mô hình domain minh họa**, chưa gồm cơ chế tái dựng từ persistence, optimistic locking, chính sách thu hồi OWNER hay kiểm soát người thực hiện thao tác. Khi triển khai thực tế, phần ánh xạ JPA và version cần bảo đảm cập nhật cạnh tranh không ghi đè vai trò hoặc trạng thái vừa thay đổi.
+This is an **illustrative domain model**, omitting persistence reconstitution, optimistic locking, OWNER revocation policies, or actor authorization checks. In a production implementation, JPA mapping and versioning must ensure concurrent updates do not overwrite recently changed roles or statuses.
 
-Quy tắc “không cấp vai trò cho thành viên đang bị khóa” nằm trong aggregate và có thể kiểm thử hoàn toàn độc lập với LDAP. Ngược lại, “nhân viên chưa bị disable trong LDAP” là một **dữ kiện bên ngoài** cần được kiểm tra bằng policy tại thời điểm thích hợp; nếu không có hợp đồng consistency, không thể coi trạng thái LDAP là một trường đã được khóa atomically cùng WorkspaceMember.
+The rule "do not grant roles to a suspended member" lives inside the aggregate and can be tested completely independently of LDAP. By contrast, "the employee is not disabled in LDAP" is an **external fact** that must be checked by a policy at the appropriate time; without a consistency contract, LDAP status cannot be treated as a field locked atomically alongside WorkspaceMember.
 
-## 7. Port chỉ mô tả nhu cầu, adapter mới hiểu Spring LDAP
+## 7. The Port Describes Needs Only; Only the Adapter Understands Spring LDAP
 
-Ứng dụng định nghĩa dữ liệu trả về từ directory và cổng đọc danh tính:
+The application defines the data returned from the directory and the identity-reading port:
 
 ~~~java
 // application/DirectoryPerson.java
@@ -238,7 +238,7 @@ public interface DirectoryPersonReader {
 }
 ~~~
 
-Ở ví dụ OpenLDAP, adapter tập trung mapping **uid**, **cn** và **entryUUID**. Giả định **spring.ldap.base** đã là **dc=example,dc=org**, nên search base chỉ là **ou=people**.
+In the OpenLDAP example, the adapter focuses on mapping **uid**, **cn**, and **entryUUID**. Assuming **spring.ldap.base** is already **dc=example,dc=org**, the search base is simply **ou=people**.
 
 ~~~java
 // infrastructure/ldap/SpringLdapDirectoryPersonReader.java
@@ -269,7 +269,7 @@ public class SpringLdapDirectoryPersonReader
     @Override
     public Optional<DirectoryPerson> findByLogin(String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("Login không được rỗng");
+            throw new IllegalArgumentException("Login must not be blank");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -286,7 +286,7 @@ public class SpringLdapDirectoryPersonReader
                     if (stableId == null || stableId.isBlank()
                             || uid == null || uid.isBlank()) {
                         throw new IllegalStateException(
-                                "LDAP entry thiếu định danh bắt buộc");
+                                "LDAP entry is missing required identifiers");
                     }
                     return new DirectoryPerson(
                             new DirectorySubject("corp-openldap", stableId),
@@ -296,26 +296,26 @@ public class SpringLdapDirectoryPersonReader
 
         if (matches.size() > 1) {
             throw new IllegalStateException(
-                    "Directory trả nhiều entry cho một login");
+                    "Directory returned multiple entries for one login");
         }
         return matches.stream().findFirst();
     }
 }
 ~~~
 
-Các điều kiện đi kèm quan trọng:
+Important accompanying conditions:
 
-- **LdapQueryBuilder** thực hiện escaping cho giá trị filter; tránh nối chuỗi LDAP filter từ đầu vào người dùng. Nếu cần dựng DN động, dùng **LdapNameBuilder**.
-- **entryUUID** là giả định của OpenLDAP. Với Active Directory, adapter có thể ánh xạ **objectGUID** nhưng domain và port vẫn dùng **DirectorySubject**.
-- Nếu directory trả 0 entry, kết quả là **Optional.empty()**. Nếu LDAP timeout, bind thất bại, thiếu quyền đọc thuộc tính, schema sai hoặc có nhiều entry, đó là lỗi riêng cần được adapter phân loại thành exception ứng dụng phù hợp. **Không chuyển mọi lỗi thành “không tìm thấy”.**
-- Dữ liệu như **displayName** có thể là bản đọc tại một thời điểm. Nó không đương nhiên trở thành thuộc tính mà aggregate được phép cập nhật.
-- Với **LdapClient** hoặc **Spring LDAP ODM**, có thể thay cách truy vấn/ánh xạ trong adapter. Quyết định aggregate và quyền sở hữu dữ liệu không thay đổi theo API truy vấn.
+- **LdapQueryBuilder** escapes filter values; avoid concatenating LDAP filter strings from user input. If you need to build a DN dynamically, use **LdapNameBuilder**.
+- **entryUUID** is an OpenLDAP assumption. For Active Directory, the adapter can map **objectGUID** while the domain and port still use **DirectorySubject**.
+- If the directory returns 0 entries, the result is **Optional.empty()**. If LDAP times out, bind fails, attribute read permissions are missing, the schema is invalid, or multiple entries are returned, those are distinct errors that the adapter must classify into appropriate application exceptions. **Do not turn every error into "not found."**
+- Data such as **displayName** is a point-in-time read. It does not automatically become an attribute that the aggregate is allowed to update.
+- With **LdapClient** or **Spring LDAP ODM**, you can swap the query/mapping implementation inside the adapter. Aggregate and data-ownership decisions do not change with the query API.
 
-Mã tập trung vào ranh giới thiết kế. Trong hệ thống thực, cần bổ sung exception mapping theo Spring LDAP, test schema thật, timeout và chiến lược quản lý kết nối.
+This code focuses on design boundaries. In a real system, you must add Spring LDAP exception mapping, tests against a real schema, timeouts, and a connection management strategy.
 
-## 8. Use case điều phối hai nguồn dữ liệu
+## 8. Use Case Orchestrating Two Data Sources
 
-Một use case **JoinWorkspace** trước tiên xác thực sự tồn tại của nhân viên qua cổng LDAP, sau đó yêu cầu tầng lưu trữ nghiệp vụ đăng ký membership bằng một transaction SQL riêng:
+A **JoinWorkspace** use case first verifies the employee's existence through the LDAP port, then instructs the business persistence layer to register the membership in a separate SQL transaction:
 
 ~~~java
 // application/WorkspaceMemberWriter.java
@@ -352,17 +352,17 @@ public class JoinWorkspace {
     public UUID execute(UUID workspaceId, String login) {
         DirectoryPerson person = directory.findByLogin(login)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Tài khoản không tồn tại trong directory"));
+                        "Account does not exist in the directory"));
         return members.enrollIfAbsent(workspaceId, person.subject());
     }
 }
 ~~~
 
-**WorkspaceMemberWriter** được hiện thực bằng repository JPA/SQL. Phương thức **enrollIfAbsent** phải có transaction database và unique constraint trên **(workspace_id, directory_source, directory_subject_id)**. Nếu hai request đồng thời cùng đăng ký, adapter cần xử lý xung đột unique một cách idempotent và trả về membership có sẵn, thay vì chèn hai dòng. Có thể dùng cơ chế insert-if-absent/UPSERT thích hợp với database hoặc xử lý duplicate key sau khi transaction thất bại.
+**WorkspaceMemberWriter** is implemented by a JPA/SQL repository. The **enrollIfAbsent** method must have a database transaction and a unique constraint on **(workspace_id, directory_source, directory_subject_id)**. If two concurrent requests enroll the same person, the adapter must handle the unique violation idempotently and return the existing membership rather than inserting two rows. You can use a database-appropriate insert-if-absent/UPSERT mechanism or handle duplicate-key failure after transaction rollback.
 
-Việc đọc LDAP được đặt **trước** lời gọi ghi SQL để tránh giữ transaction database mở trong lúc chờ mạng LDAP. Dù vậy, vẫn có **khoảng thời gian giữa việc đọc và ghi**: account có thể bị vô hiệu hóa ngay sau tra cứu. Nếu quyết định cấp quyền yêu cầu trạng thái directory phải còn hiệu lực ngay tại thời điểm truy cập, cần kiểm tra tại authorization path hoặc một cơ chế đồng bộ có cam kết độ trễ đủ chặt; không thể giải quyết chỉ bằng **@Transactional** của Spring.
+The LDAP read is placed **before** the SQL write call to avoid holding a database transaction open while waiting on the LDAP network call. Even so, there is a **time window between the read and the write**: an account could be disabled right after the lookup. If authorization decisions require directory status to be valid at access time, check it on the authorization path or use a synchronization mechanism with sufficiently tight latency guarantees; this cannot be solved by Spring's **@Transactional** alone.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -379,65 +379,65 @@ sequenceDiagram
     UseCase-->>Client: membershipId
 ~~~
 
-Các kiểm tra phân quyền người gọi, giới hạn số thành viên hay duyệt lời mời là quy tắc của ứng dụng và phải được thực hiện trong luồng nghiệp vụ tương ứng. Chỉ vì tìm thấy tài khoản LDAP không có nghĩa tài khoản đó được phép tự tham gia mọi workspace.
+Caller authorization checks, member limits, or invitation approvals are application rules and must be enforced in the corresponding business flow. Simply finding an LDAP account does not mean that account is allowed to join any workspace on its own.
 
-## 9. Nhóm LDAP, vai trò ứng dụng và ranh giới phân quyền
+## 9. LDAP Groups, Application Roles, and Authorization Boundaries
 
-Một người có thể là thành viên của LDAP group **cn=engineers**, nhưng được cấp role **VIEWER** trong workspace A và **OWNER** trong workspace B. Hai cấu trúc quyền phục vụ những mục đích khác nhau.
+One person may be a member of LDAP group **cn=engineers**, yet hold the **VIEWER** role in workspace A and **OWNER** in workspace B. The two permission structures serve different purposes.
 
-Có ba hướng thiết kế phổ biến:
+There are three common design approaches:
 
-| Cách sử dụng LDAP group | Khi phù hợp | Điều cần thiết kế |
+| How LDAP Groups Are Used | When Appropriate | What Must Be Designed |
 | --- | --- | --- |
-| Group chỉ làm dữ kiện cho policy | Chẳng hạn chỉ nhóm nhân viên chính thức mới được tham gia workspace | Đọc membership theo schema cụ thể; tách kiểm tra group khỏi quyền trong workspace |
-| Group là nguồn quyền trực tiếp | Tổ chức chủ động quản lý quyền ứng dụng qua IdM/LDAP | Quy định ánh xạ group→permission, độ trễ đồng bộ và cách thu hồi quyền |
-| Ứng dụng sở hữu role và có bản chiếu group | Role nội bộ có vòng đời riêng | Không cho dữ liệu chiếu từ LDAP ghi đè quyết định role do ứng dụng sở hữu nếu không có chính sách rõ ràng |
+| Groups serve only as policy facts | For example, only full-time employees may join a workspace | Read membership according to the specific schema; keep group checks separate from workspace roles |
+| Groups are the direct source of permissions | Organization actively manages app permissions via IdM/LDAP | Define group→permission mappings, sync latency, and revocation mechanisms |
+| Application owns roles and mirrors groups | Internal roles have their own lifecycle | Do not let LDAP projections overwrite application-owned role decisions without an explicit policy |
 
-Đọc group trong LDAP không luôn giống nhau: **member**, **uniqueMember**, **memberOf**, nested group và dynamic group phụ thuộc schema, máy chủ và cấu hình. Một server có thể trả membership theo DN; một server khác dùng attribute khác hoặc cần tìm kiếm ngược. Vì vậy gateway nên trả về kiểu trung lập như **DirectoryGroupId** hoặc **DirectoryEntitlement**, còn policy ứng dụng quyết định ý nghĩa của nó.
+Reading groups in LDAP is not uniform: **member**, **uniqueMember**, **memberOf**, nested groups, and dynamic groups depend on the schema, server, and configuration. One server may return membership by DN; another uses a different attribute or requires a reverse search. Therefore, the gateway should return a neutral type such as **DirectoryGroupId** or **DirectoryEntitlement**, while application policy decides what it means.
 
-Đặc biệt, không biến group **cn=admins** thành role **OWNER** mặc định nếu chưa có quyết định nghiệp vụ và kiểm soát rõ nguồn dữ liệu. Thu hồi group trên directory có thể đến ứng dụng muộn do cache, replication hoặc lịch đồng bộ. Với quyền nhạy cảm, phải xác định độ trễ thu hồi được phép và xử lý trường hợp directory không sẵn sàng.
+In particular, do not turn the **cn=admins** group into the **OWNER** role by default without a deliberate business decision and strict control of the data source. Group revocation in the directory can reach the application late due to caches, replication, or sync schedules. For sensitive permissions, define the acceptable revocation latency and handle directory unavailability.
 
-## 10. Consistency và đồng bộ: không giả định một transaction bao phủ mọi hệ thống
+## 10. Consistency and Synchronization: Never Assume One Transaction Covers All Systems
 
-Khi một use case vừa thay LDAP vừa thay database, các thao tác có thể thành công một phần. Transaction của JPA không tự rollback những thay đổi LDAP; ngược lại rollback LDAP không tự rollback SQL. Cần chọn thiết kế theo **system of record** và khả năng phục hồi thực tế.
+When a use case modifies both LDAP and the database, operations can partially succeed. A JPA transaction does not automatically roll back LDAP changes; conversely, rolling back LDAP does not automatically roll back SQL. Choose a design aligned with the **system of record** and realistic recovery capabilities.
 
-| Tình huống | Phản ứng gợi ý |
+| Situation | Suggested Response |
 | --- | --- |
-| LDAP không thể tra cứu danh tính mới | Từ chối đăng ký mới với trạng thái tạm thời phù hợp; phân biệt outage với account không tồn tại |
-| LDAP trả danh tính nhưng SQL ghi lỗi | Không coi đăng ký thành công; retry idempotent sau khi xử lý lỗi database |
-| SQL đã lưu membership, account LDAP bị khóa ngay sau đó | Authorization phải tôn trọng chính sách vô hiệu hóa; đồng bộ trạng thái hoặc kiểm tra trực tiếp khi cần |
-| Dữ liệu tên/email trong cache cũ | Làm mới theo TTL hoặc sự kiện; không dùng cache hiển thị để quyết định danh tính |
-| ID directory đổi sau migration | Đối soát và map có kiểm chứng; không tự liên kết theo email hoặc login |
-| Đồng bộ gửi cùng sự kiện nhiều lần | Consumer xử lý idempotent theo khóa sự kiện hoặc trạng thái nguồn; tránh tạo membership trùng |
-| Event đến không đúng thứ tự | Dùng version/change token được **nguồn cụ thể** bảo đảm, hoặc cơ chế đọc lại trạng thái hiện tại |
+| LDAP cannot look up a new identity | Reject the new enrollment with an appropriate temporary status; distinguish outages from nonexistent accounts |
+| LDAP returns an identity but the SQL write fails | Do not treat enrollment as successful; perform an idempotent retry after handling the database error |
+| SQL saved the membership, and the LDAP account is locked right afterward | Authorization must honor disablement policies; sync status or verify directly when needed |
+| Cached name/email data is stale | Refresh via TTL or events; do not use a display cache for identity decisions |
+| Directory ID changes after migration | Reconcile and map with verification; do not auto-link by email or login |
+| Sync delivers the same event multiple times | Consumer handles events idempotently by event key or source state; prevent duplicate memberships |
+| Events arrive out of order | Use a version/change token guaranteed by the **specific source**, or re-read current state |
 
-Nếu directory có change log, synchronization connector hoặc cơ chế phát sự kiện, có thể cập nhật **projection** về danh tính/group trong ứng dụng. Tuy nhiên version và order của thay đổi phụ thuộc sản phẩm: không tự giả định mọi LDAP server đều cung cấp sequence number toàn cục. Với directory không có feed tin cậy, dùng job đối soát phân trang theo lịch và đánh dấu thời điểm dữ liệu được quan sát.
+If the directory provides a change log, synchronization connector, or event emission mechanism, you can update identity/group **projections** in the application. However, change versions and ordering are product-dependent: never assume every LDAP server provides a global sequence number. For directories without a reliable change feed, use a scheduled paginated reconciliation job and track when data was last observed.
 
-Một thiết kế đối soát nên nêu rõ:
+A reconciliation design should specify:
 
-1. **Khóa so khớp** là ID ổn định trong một directory source, không phải DN.
-2. **Trường đồng bộ** là những trường được LDAP sở hữu; những trường ứng dụng sở hữu không bị ghi đè.
-3. **Trường hợp xóa/khóa** có hành vi xác định: chặn truy cập, giữ dữ liệu lịch sử hay đặt trạng thái chờ điều tra.
-4. **Khả năng lặp lại**: cùng sự kiện hoặc cùng trang dữ liệu xử lý lại không tạo tác dụng phụ ngoài ý muốn.
-5. **Khả năng quan sát**: theo dõi lần đồng bộ cuối, số entry bị lỗi, độ trễ, cursor và cảnh báo.
+1. **Matching key**: the stable ID within a directory source, not the DN.
+2. **Synced fields**: only fields owned by LDAP; application-owned fields must not be overwritten.
+3. **Deletion/lockout behavior**: defined behavior—block access, retain historical data, or flag for investigation.
+4. **Repeatability**: reprocessing the same event or data page produces no unintended side effects.
+5. **Observability**: track the last sync time, failed entry count, lag, cursor, and alerts.
 
-Khi dùng **LdapTemplate** hoặc **LdapClient** để đồng bộ nhiều entry, cần đặt phạm vi tìm kiếm, size limit, xử lý phân trang theo server/control phù hợp, timeout và backoff. Không tải cả directory vào bộ nhớ mỗi request. Đừng mặc định tìm kiếm LDAP là snapshot nhất quán trên các bản sao hoặc qua nhiều trang.
+When using **LdapTemplate** or **LdapClient** to sync many entries, set search scopes, size limits, server/control-appropriate paging, timeouts, and backoff. Do not load the entire directory into memory on every request. Do not assume LDAP searches provide a consistent snapshot across replicas or across pages.
 
-## 11. Ranh giới bảo mật và quyền ghi directory
+## 11. Security Boundaries and Directory Write Permissions
 
-Những quyết định aggregate chỉ có ý nghĩa khi mỗi thành phần có quyền hạ tầng tương ứng:
+Aggregate decisions only hold meaning when each component has the corresponding infrastructure permissions:
 
-- **ContextSource** đọc danh tính nên dùng service account có quyền đọc tối thiểu. Gateway cập nhật entry, nếu thực sự cần, nên dùng principal và ACL thích hợp; tách cổng đọc và cổng ghi nếu chính sách quyền khác nhau.
-- Kết nối tới LDAP cần bảo vệ bằng **LDAPS** hoặc **StartTLS** được cấu hình đúng, xác minh chứng chỉ và tên máy chủ. Không dùng bind credential trong log hoặc source code.
-- **Connection pooling** phải phù hợp với TLS và ngữ cảnh bind; không tái sử dụng bừa bãi kết nối mang danh tính người dùng khác. Cấu hình connect/read timeout và cách xử lý lỗi mạng ở adapter.
-- Các tác vụ xác thực cần dùng cơ chế bind/identity provider hoặc Spring Security LDAP. **Không đọc và sao chép userPassword** vào aggregate.
-- Tránh đưa email công việc, số điện thoại và các thuộc tính cá nhân vào bảng nội bộ nếu không có mục đích. Nếu cần snapshot cho audit hoặc hiển thị, quy định retention, quyền truy cập và cập nhật/xóa dữ liệu.
+- The **ContextSource** for reading identities should use a service account with least-privilege read access. An entry-updating gateway, if truly needed, should use an appropriate principal and ACL; separate read and write ports if permission policies differ.
+- Connections to LDAP must be protected by properly configured **LDAPS** or **StartTLS**, verifying certificates and hostnames. Never place bind credentials in logs or source code.
+- **Connection pooling** must be compatible with TLS and bind contexts; never arbitrarily reuse connections carrying another user's identity. Configure connect/read timeouts and network error handling in the adapter.
+- Authentication tasks should use bind/identity-provider mechanisms or Spring Security LDAP. **Do not read and copy userPassword** into an aggregate.
+- Avoid storing work emails, phone numbers, and personal attributes in internal tables without a clear purpose. If a snapshot is needed for auditing or display, define retention, access controls, and update/deletion procedures.
 
-Trong trường hợp ứng dụng **thật sự sở hữu việc ghi LDAP entry**, có thể thiết kế aggregate xoay quanh một entry và dùng mapper/ODM để lưu các thuộc tính có liên quan. Tuy nhiên phải kiểm tra các bất biến có thể được thực thi bằng **một thao tác LDAP entry**; các bất biến liên quan nhiều entry hoặc nhiều hệ thống vẫn cần cơ chế nhất quán khác. Không nhầm annotation ODM hoặc object class với ranh giới transaction DDD.
+In cases where the application **genuinely owns writing LDAP entries**, you can design an aggregate around a single entry and use a mapper/ODM to persist the relevant attributes. However, you must verify that the invariants can be enforced by a **single LDAP entry operation**; invariants spanning multiple entries or multiple systems still require another consistency mechanism. Do not confuse ODM annotations or object classes with DDD transaction boundaries.
 
-## 12. Kiểm thử theo từng loại ranh giới
+## 12. Testing by Boundary Type
 
-**Unit test domain (không cần LDAP):**
+**Domain unit tests (no LDAP needed):**
 
 ~~~java
 import com.example.workspace.domain.DirectorySubject;
@@ -446,7 +446,7 @@ import com.example.workspace.domain.WorkspaceRole;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
-// Đặt trong phương thức @Test của JUnit 5:
+// Place inside a JUnit 5 @Test method:
 WorkspaceMember member = WorkspaceMember.enroll(
         UUID.randomUUID(),
         new DirectorySubject("corp-openldap", "stable-123"));
@@ -459,39 +459,39 @@ assertThrows(IllegalStateException.class,
         () -> member.grant(WorkspaceRole.OWNER));
 ~~~
 
-**Application test:** dùng fake **DirectoryPersonReader** trả danh tính, trả **Optional.empty()**, hoặc ném lỗi tạm thời. Xác nhận use case không ghi membership khi người dùng không tồn tại/LDAP lỗi và truyền đúng **DirectorySubject** cho writer. Thử đồng thời nhiều lời gọi **enrollIfAbsent** để kiểm tra unique constraint và idempotency của SQL adapter.
+**Application tests:** use a fake **DirectoryPersonReader** that returns an identity, returns **Optional.empty()**, or throws a transient error. Verify that the use case does not write a membership when the user does not exist or LDAP fails, and passes the exact **DirectorySubject** to the writer. Run concurrent calls to **enrollIfAbsent** to test the unique constraint and the SQL adapter's idempotency.
 
-**Spring LDAP integration test:** dùng OpenLDAP test server hoặc directory tương thích với schema đã chọn. Kiểm thử tra cứu **uid**, đọc **entryUUID**, entry thiếu attribute, zero/multiple matches, giá trị filter có ký tự đặc biệt, bind thiếu quyền, timeout và TLS. Nếu dùng Active Directory, cần bộ test mapping **objectGUID** riêng: không giả định OpenLDAP và AD trả cùng kiểu giá trị.
+**Spring LDAP integration tests:** use an OpenLDAP test server or a directory compatible with the chosen schema. Test **uid** lookups, reading **entryUUID**, entries missing attributes, zero/multiple matches, filter values containing special characters, insufficient bind permissions, timeouts, and TLS. If using Active Directory, write a dedicated test suite for **objectGUID** mapping: do not assume OpenLDAP and AD return the same value types.
 
-**End-to-end / failure test:** cố tình chặn LDAP khi API đăng ký, vô hiệu hóa account sau khi đã có membership, phát cùng sự kiện đồng bộ hai lần, chuyển OU/rename DN, thay đổi group, và tạo đồng thời hai membership trùng. Xác minh quyền truy cập tuân theo chính sách dù dữ liệu đang trễ, đồng thời lịch sử nghiệp vụ không bị mất.
+**End-to-end / failure tests:** intentionally block LDAP during the enrollment API call, disable an account after membership already exists, emit the same sync event twice, move OUs/rename DNs, change groups, and concurrently create two duplicate memberships. Verify that access honors the policy even when data lags, while business history is preserved.
 
-Một số kiểm tra kiến trúc có thể dùng ArchUnit hoặc quy tắc review: package **domain** không import **org.springframework.ldap**, **javax.naming**, **LdapTemplate**, **LdapClient** hay lớp persistence. Port không trả về **Attributes**, **DirContextOperations** hoặc LDAP DN làm giao diện mặc định cho nghiệp vụ.
+Some architectural checks can use ArchUnit or code review rules: the **domain** package must not import **org.springframework.ldap**, **javax.naming**, **LdapTemplate**, **LdapClient**, or persistence classes. Ports must not return **Attributes**, **DirContextOperations**, or LDAP DNs as the default interface to business logic.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Tại sao gây vấn đề | Điều chỉnh |
+| Mistake | Why It Causes Problems | Adjustment |
 | --- | --- | --- |
-| Coi mỗi OU hoặc bảng LDAP là một aggregate | Cấu trúc directory không phản ánh các bất biến nghiệp vụ | Bắt đầu từ invariant và use case, rồi chọn nơi lưu |
-| Dùng DN hoặc email làm khóa membership | Entry có thể move/rename; email có thể đổi và tái sử dụng | Dùng source + stable ID và chính sách migration |
-| Sao chép tất cả thuộc tính LDAP vào domain entity | Tạo nhiều nguồn ghi, dữ liệu nhanh cũ và tăng rủi ro riêng tư | Chỉ lưu khóa tham chiếu và projection tối thiểu |
-| Cấp vai trò dựa vào một group LDAP chưa có policy | Quyền dễ bị mở rộng ngoài ý muốn | Mapping group→permission rõ ràng, có audit và quy trình thu hồi |
-| Gọi LDAP trong transaction DB dài | Chiếm connection/lock lâu trong khi chờ mạng | Tra cứu trước, transaction ngắn cho ghi nội bộ; xử lý race |
-| Tin rằng @Transactional sẽ rollback LDAP | Tạo trạng thái ghi một phần khi lỗi | Idempotency, đối soát, bù trừ theo use case |
-| Xóa membership khi LDAP không trả entry | Sự cố mạng hoặc replication bị hiểu là xóa tài khoản | Phân biệt absent và unavailable; quy trình deprovision |
-| Gộp toàn bộ thành viên vào một aggregate lớn | Cạnh tranh ghi, tốn tải và khó mở rộng | Aggregate nhỏ; cơ chế riêng cho bất biến xuyên aggregate |
+| Treating every OU or LDAP table as an aggregate | Directory structure does not reflect business invariants | Start from invariants and use cases, then choose storage |
+| Using a DN or email as the membership key | Entries can move/be renamed; emails can change and be reused | Use source + stable ID and a migration policy |
+| Copying all LDAP attributes into a domain entity | Creates multiple write sources, stale data, and privacy risks | Store only the reference key and minimal projections |
+| Granting roles from an LDAP group without a policy | Permissions can expand unintentionally | Define explicit group→permission mappings with audits and revocation |
+| Calling LDAP inside a long DB transaction | Holds connections/locks while waiting on the network | Look up first, use a short transaction for internal writes; handle races |
+| Assuming @Transactional will roll back LDAP | Leaves partial writes on failure | Use idempotency, reconciliation, and use-case compensation |
+| Deleting memberships when LDAP returns no entry | Network outages or replication lag are misinterpreted as account deletion | Distinguish absent from unavailable; establish a deprovisioning workflow |
+| Packing all members into one huge aggregate | Write contention, high load, and poor scalability | Use small aggregates; handle cross-aggregate invariants separately |
 
-## 14. Bài tập thiết kế và checklist
+## 14. Design Exercise and Checklist
 
-**Tình huống:** công ty dùng OpenLDAP quản lý nhân viên. Ứng dụng dự án có **Project**, **ProjectMember** và quyền **READER/CONTRIBUTOR/MAINTAINER**. Nhân viên có thể đổi OU và tên đăng nhập; mỗi dự án phải còn ít nhất một MAINTAINER. Khi nhân viên nghỉ việc, directory khóa account nhưng các bình luận đã viết phải giữ để phục vụ audit.
+**Scenario:** a company uses OpenLDAP to manage employees. A project application has **Project**, **ProjectMember**, and **READER/CONTRIBUTOR/MAINTAINER** permissions. Employees can change OUs and login names; each project must always retain at least one MAINTAINER. When an employee leaves the company, the directory disables the account, while existing comments must be kept for auditing.
 
-Hãy xác định:
+Determine:
 
-1. Aggregate root nào sở hữu quyền của một ProjectMember? Bất biến “ít nhất một MAINTAINER” được bảo vệ bằng cơ chế gì khi có hai request đồng thời?
-2. Những trường nào lấy từ LDAP, những trường nào ứng dụng là nguồn ghi chính? Đặt khóa ổn định ra sao khi nhân viên đổi DN?
-3. Port đọc directory sẽ trả kiểu dữ liệu nào để domain không biết **entryUUID**, **uid**, **LdapQuery**?
-4. Tình huống nào phải từ chối truy cập ngay và tình huống nào có thể xử lý bằng đồng bộ định kỳ?
-5. Cách kiểm thử khi LDAP timeout, account bị khóa, sự kiện lặp hoặc đăng ký thành viên đồng thời là gì?
+1. Which aggregate root owns a ProjectMember's permissions? What mechanism protects the "at least one MAINTAINER" invariant under two concurrent requests?
+2. Which fields come from LDAP, and for which fields is the application the primary write source? How do you set a stable key when an employee's DN changes?
+3. What data type will the directory-reading port return so the domain knows nothing about **entryUUID**, **uid**, or **LdapQuery**?
+4. Which situations require immediate access denial, and which can be handled through periodic synchronization?
+5. How do you test LDAP timeouts, locked accounts, duplicate events, and concurrent member enrollment?
 
-Trước khi chốt thiết kế sản phẩm thực, kiểm tra đã có **bản đồ chủ sở hữu dữ liệu**, **danh sách invariant**, **khóa tham chiếu bền vững**, **chính sách lỗi và đồng bộ**, **cơ chế transaction/locking**, cùng **kiểm thử ở ranh giới LDAP và SQL**.
+Before finalizing a production design, verify you have a **data ownership map**, **list of invariants**, **stable reference keys**, **error and synchronization policies**, **transaction/locking mechanisms**, and **tests at both the LDAP and SQL boundaries**.
 
-**Kết luận:** chọn aggregate từ những bất biến cần được bảo vệ và quyền sở hữu dữ liệu, không từ DN, OU, LDAP group hay annotation ODM. Directory là nguồn nhận diện có cấu trúc và vòng đời riêng; ứng dụng tham chiếu nó qua khóa ổn định, adapter Spring LDAP và các policy rõ ràng. Nhờ đó domain giữ được tính nhất quán trong phạm vi thực sự kiểm soát, đồng thời xử lý có chủ đích những thay đổi đến từ hệ thống thư mục.
+**Conclusion:** choose aggregates based on the invariants to protect and data ownership, not on DNs, OUs, LDAP groups, or ODM annotations. A directory is an identity source with its own structure and lifecycle; the application references it via stable keys, a Spring LDAP adapter, and explicit policies. That way, the domain maintains consistency within what it truly controls while deliberately handling changes coming from the directory system.

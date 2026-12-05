@@ -1,51 +1,51 @@
-# Bổ sung dashboard và endpoint quản trị mà không xung đột đường dẫn OSB
+# Adding Dashboards and Admin Endpoints Without Conflicting with OSB Paths
 
-## Hai mặt giao tiếp trong một ứng dụng broker
+## Two Communication Surfaces in a Broker Application
 
-Một ứng dụng Spring Cloud Service Broker thường phục vụ hai nhóm người gọi có mục đích rất khác nhau:
+A Spring Cloud Service Broker application typically serves two groups of callers with very different goals:
 
-- **Nền tảng tiêu thụ dịch vụ** gọi Open Service Broker API (OSB API) để đọc catalog, provision, update, bind, unbind, deprovision và theo dõi operation.
-- **Người vận hành hoặc quản trị viên** cần dashboard và API quản trị để xem trạng thái broker, tra cứu instance, kiểm tra operation, xem lỗi tích hợp và thực hiện các tác vụ vận hành được cấp quyền.
+- **The service-consuming platform** calls the Open Service Broker API (OSB API) to read the catalog, provision, update, bind, unbind, deprovision, and track operations.
+- **Operators or administrators** need dashboards and admin APIs to view broker status, look up instances, inspect operations, review integration failures, and execute authorized operational actions.
 
-Hai nhóm giao tiếp có thể nằm trong cùng một ứng dụng Spring, nhưng phải có ranh giới rõ ràng về đường dẫn, xác thực, phân quyền và dữ liệu được phép trả về. OSB API là hợp đồng máy-máy với nền tảng; dashboard/admin API là giao diện vận hành riêng. Nếu đặt các route tùy chỉnh chồng lên route OSB, một request hợp lệ của nền tảng có thể bị controller khác bắt nhầm, hoặc endpoint quản trị vô tình được mở ra qua cơ chế xác thực dành cho broker.
+Both surfaces can live inside the same Spring application, but they must maintain clear boundaries around paths, authentication, authorization, and permitted response data. The OSB API is a machine-to-machine contract with the platform; the dashboard/admin API is a dedicated operational interface. If custom routes overlap OSB routes, valid platform requests can be captured by the wrong controller, or admin endpoints can accidentally become exposed under broker authentication rules.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, phần mở rộng cần giữ nguyên hành vi của OSB API và bổ sung giao diện vận hành theo namespace riêng. Spring Cloud Open Service Broker xử lý các endpoint giao thức; các controller dashboard và admin nên gọi domain service hoặc query service của ứng dụng, không can thiệp trực tiếp vào handler giao thức.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, extensions must preserve OSB API behavior and place operational interfaces under separate namespaces. Spring Cloud Open Service Broker handles the protocol endpoints; dashboard and admin controllers should call the application's domain services or query services without interfering directly with protocol handlers.
 
-## Xác định namespace cho từng nhóm endpoint
+## Defining Namespaces for Each Endpoint Group
 
-Trước khi thêm controller, hãy lập bảng route của ứng dụng. Một cách bố trí dễ nhận biết:
+Before adding controllers, map out the application's route table. A clear layout looks like this:
 
-| Nhóm | Prefix ví dụ | Mục đích | Người gọi |
+| Group | Example prefix | Purpose | Caller |
 |---|---|---|---|
-| OSB API | `/v2/**` | Catalog và vòng đời service instance/binding theo chuẩn. | Cloud Foundry hoặc platform OSB tương thích. |
-| Dashboard | `/console/**` | Trang giao diện cho người vận hành. | Quản trị viên qua trình duyệt. |
-| Admin API | `/admin/api/v1/**` | Truy vấn trạng thái, operation và thực hiện tác vụ quản trị. | Dashboard hoặc công cụ vận hành đã xác thực. |
-| Health/metrics | `/actuator/health`, `/actuator/prometheus` | Kiểm tra sức khỏe và metric theo cấu hình. | Orchestrator và hệ thống giám sát. |
-| Internal integration | `/internal/**` nếu thực sự cần | Endpoint nội bộ giữa các thành phần được kiểm soát. | Thành phần nội bộ có xác thực và giới hạn mạng. |
+| OSB API | `/v2/**` | Standard catalog and service instance/binding lifecycle. | Cloud Foundry or compatible OSB platform. |
+| Dashboard | `/console/**` | UI pages for operators. | Administrators via browser. |
+| Admin API | `/admin/api/v1/**` | Querying state, operations, and executing administrative tasks. | Authenticated dashboard or operational tools. |
+| Health/metrics | `/actuator/health`, `/actuator/prometheus` | Health checks and metrics per configuration. | Orchestrators and monitoring systems. |
+| Internal integration | `/internal/**` if truly needed | Controlled internal endpoints between components. | Authenticated internal components under network restrictions. |
 
-Các prefix trên là quy ước đề xuất cho ứng dụng. Cần đối chiếu base path OSB API thực tế mà phiên bản Spring Cloud Open Service Broker và cấu hình ứng dụng đang sử dụng công bố. Nếu broker đặt OSB API ở một base path khác, namespace của dashboard/admin vẫn phải tách biệt và không được chồng lên base path đó.
+The prefixes above are recommended application conventions. Cross-check the actual OSB API base path exposed by your Spring Cloud Open Service Broker version and application configuration. If the broker mounts the OSB API under a different base path, dashboard/admin namespaces must still remain separate and never overlap that base path.
 
-Ví dụ các endpoint OSB API quan trọng:
+Examples of key OSB API endpoints:
 
-| Method | Path OSB | Chức năng |
+| Method | OSB path | Function |
 |---|---|---|
-| `GET` | `/v2/catalog` | Công bố service và plan. |
-| `PUT` | `/v2/service_instances/{instance_id}` | Provision instance. |
-| `PATCH` | `/v2/service_instances/{instance_id}` | Update instance. |
-| `DELETE` | `/v2/service_instances/{instance_id}` | Deprovision instance. |
-| `GET` | `/v2/service_instances/{instance_id}/last_operation` | Poll trạng thái operation. |
-| `PUT` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Bind consumer. |
-| `DELETE` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Unbind consumer. |
+| `GET` | `/v2/catalog` | Advertise services and plans. |
+| `PUT` | `/v2/service_instances/{instance_id}` | Provision an instance. |
+| `PATCH` | `/v2/service_instances/{instance_id}` | Update an instance. |
+| `DELETE` | `/v2/service_instances/{instance_id}` | Deprovision an instance. |
+| `GET` | `/v2/service_instances/{instance_id}/last_operation` | Poll operation status. |
+| `PUT` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Bind a consumer. |
+| `DELETE` | `/v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Unbind a consumer. |
 
-Không tạo dashboard route như `/v2/admin`, `/v2/dashboard` hoặc controller catch-all `/v2/**` để xử lý giao diện riêng. Prefix `/v2` nên được dành cho giao thức OSB mà broker công bố hỗ trợ.
+Do not create dashboard routes such as `/v2/admin`, `/v2/dashboard`, or a catch-all controller `/v2/**` to serve custom UI pages. The `/v2` prefix should be reserved exclusively for the OSB protocol supported by the broker.
 
-## Nguyên tắc thiết kế route để tránh xung đột
+## Route Design Principles to Avoid Conflicts
 
-### Dùng prefix riêng, có version cho Admin API
+### Use a Dedicated, Versioned Prefix for Admin APIs
 
-Đặt endpoint quản trị dưới một namespace rõ ràng, ví dụ `/admin/api/v1`. Version riêng giúp thay đổi cấu trúc response của dashboard mà không ảnh hưởng đến hợp đồng OSB API.
+Place admin endpoints under a clear namespace, such as `/admin/api/v1`. Separate versioning allows dashboard response structures to evolve without affecting the OSB API contract.
 
-Ví dụ:
+Examples:
 
 ```text
 GET  /admin/api/v1/overview
@@ -55,23 +55,23 @@ GET  /admin/api/v1/operations/{operationId}
 POST /admin/api/v1/instances/{instanceId}/reconciliation
 ```
 
-Các endpoint mutation như retry, reconciliation hoặc cancel operation cần được thiết kế riêng theo quyền và audit policy. Không nên cho phép dashboard gọi trực tiếp các endpoint OSB như thể nó là platform client.
+Mutating endpoints such as retry, reconciliation, or operation cancellation must be designed specifically around permission and audit policies. Do not let the dashboard call OSB endpoints directly as though it were a platform client.
 
-### Dùng prefix riêng cho dashboard và static assets
+### Use a Separate Prefix for the Dashboard and Static Assets
 
-Trang quản trị có thể được phục vụ dưới `/console`, còn CSS, JavaScript, ảnh và font được đặt dưới `/console/assets/**`. Nếu dùng SPA, fallback route trả `index.html` chỉ nên áp dụng trong namespace dashboard.
+Admin UI pages can be served under `/console`, with CSS, JavaScript, images, and fonts placed under `/console/assets/**`. When using an SPA, any fallback route returning `index.html` must apply only within the dashboard namespace.
 
-Một lỗi thường gặp là cấu hình fallback quá rộng, ví dụ mọi path không khớp controller đều trả `index.html`. Khi đó request sai đường dẫn `/v2/catalog` có thể nhận HTML thay vì JSON hoặc response lỗi OSB. Fallback phải loại trừ các prefix giao thức, admin API và actuator.
+A common mistake is configuring an overly broad fallback where any unmatched path returns `index.html`. A mistyped request under `/v2/catalog` could then receive HTML instead of JSON or an OSB error response. Fallbacks must exclude protocol prefixes, admin APIs, and actuator paths.
 
-### Tránh mapping tổng quát và path động quá rộng
+### Avoid Overly Broad Catch-All Mappings and Path Variables
 
-Các mapping như `/**`, `/{path}`, hoặc `/v2/**` có thể bắt request mà broker controller cần xử lý. Nếu thật sự cần route tổng quát cho dashboard, hãy giới hạn dưới `/console/**` và kiểm tra thứ tự `HandlerMapping`.
+Mappings such as `/**`, `/{path}`, or `/v2/**` can intercept requests intended for broker controllers. If a broad route is truly needed for the dashboard, constrain it under `/console/**` and verify `HandlerMapping` precedence.
 
-Spring MVC/WebFlux chọn handler dựa trên path, HTTP method, điều kiện mapping và thứ tự cấu hình. Không nên dựa vào giả định rằng controller được khai báo sau sẽ luôn được ưu tiên. Hãy kiểm tra mapping thực tế trong ứng dụng và viết integration test cho các path OSB quan trọng.
+Spring MVC/WebFlux selects handlers based on path, HTTP method, mapping conditions, and configuration order. Never assume that a controller declared later will always take priority or yield cleanly. Inspect the actual registered mappings in the application and write integration tests for critical OSB paths.
 
-## Ví dụ Admin API trong Spring MVC
+## Admin API Example in Spring MVC
 
-Admin controller nên nhận request, xác thực input và gọi application service. Nó không nên chứa logic trực tiếp tạo/xóa database hoặc thao tác với repository của OSB framework.
+An admin controller should accept requests, validate inputs, and delegate to an application service. It should not contain direct database create/delete logic or manipulate internal OSB framework repositories directly.
 
 ```java
 @RestController
@@ -99,9 +99,9 @@ public class InstanceAdminController {
 }
 ```
 
-Đây là ví dụ cho Spring MVC. `InstanceAdminQueryService`, DTO và kiểu `Page` là thành phần ứng dụng; có thể thay bằng kiểu phân trang khác. Với ứng dụng WebFlux, dùng controller reactive và kiểu trả về reactive phù hợp. Không trộn `SecurityFilterChain` của Servlet với `SecurityWebFilterChain` của WebFlux trong cùng một web stack.
+This example is for Spring MVC. `InstanceAdminQueryService`, DTOs, and `Page` belong to the application; another pagination type can be substituted. For WebFlux applications, use reactive controllers and appropriate reactive return types. Never mix Servlet `SecurityFilterChain` with WebFlux `SecurityWebFilterChain` inside the same web stack.
 
-Một DTO quản trị chỉ nên chứa thông tin cần cho vận hành, ví dụ:
+An admin DTO should contain only information needed for operations, for example:
 
 ```json
 {
@@ -118,38 +118,38 @@ Một DTO quản trị chỉ nên chứa thông tin cần cho vận hành, ví d
 }
 ```
 
-Không trả password, token, binding credentials, private key hoặc toàn bộ provider payload trong DTO quản trị. Nếu người vận hành cần xác minh secret, dashboard nên hiển thị trạng thái/reference và quy trình truy cập secret riêng theo chính sách bảo mật.
+Never return passwords, tokens, binding credentials, private keys, or raw provider payloads inside admin DTOs. If operators need to verify secrets, the dashboard should show status/references and require a separate secret-access workflow governed by security policy.
 
-## Phân biệt xác thực OSB và xác thực quản trị
+## Distinguishing OSB Authentication from Admin Authentication
 
-OSB API và Admin API có đối tượng gọi khác nhau:
+The OSB API and Admin API serve different callers:
 
-| Khía cạnh | OSB API | Dashboard/Admin API |
+| Aspect | OSB API | Dashboard/Admin API |
 |---|---|---|
-| Caller | Nền tảng hoặc service manager. | Người vận hành, quản trị viên hoặc hệ thống nội bộ được cấp quyền. |
-| Authentication | Cơ chế broker/platform đã cấu hình, thường dùng thông tin xác thực service-to-service. | SSO/OIDC, JWT, session hoặc cơ chế danh tính doanh nghiệp. |
-| Authorization | Xác định platform nào được phép gọi broker và thao tác theo hợp đồng. | RBAC/ABAC theo vai trò, tenant, phạm vi instance và hành động. |
-| Audit | Log request OSB và operation ID. | Ghi rõ người thực hiện, hành động, đối tượng, lý do và kết quả. |
-| Response | Đúng schema và semantics OSB API. | DTO phục vụ dashboard, có phân trang và lọc. |
+| Caller | Platform or service manager. | Operators, administrators, or authorized internal tools. |
+| Authentication | Broker/platform-configured mechanism, usually service-to-service credentials. | SSO/OIDC, JWT, sessions, or enterprise identity mechanisms. |
+| Authorization | Determines which platforms may call the broker and act under the contract. | RBAC/ABAC by role, tenant, instance scope, and action. |
+| Audit | Logs OSB requests and operation IDs. | Records actor, action, target, reason, and outcome explicitly. |
+| Response | Conforms to OSB API schema and semantics. | Dashboard-oriented DTOs supporting pagination and filtering. |
 
-Không dùng chung một tài khoản quản trị có quyền cao cho platform client. Cũng không coi việc request đi vào `/admin/**` là đủ để chứng minh người gọi đã được xác thực. Mỗi namespace cần được bảo vệ bằng security policy tương ứng.
+Never share a high-privilege admin account with platform clients. Likewise, never assume hitting `/admin/**` proves a caller is authenticated. Every namespace must be protected by its own security policy.
 
-### Phân quyền theo vai trò và hành động
+### Authorization by Role and Action
 
-Một mô hình vai trò tham khảo:
+A reference role model:
 
-| Vai trò | Quyền ví dụ |
+| Role | Example permissions |
 |---|---|
-| `BROKER_VIEWER` | Xem dashboard, instance summary và operation status đã được phép. |
-| `BROKER_OPERATOR` | Xem chi tiết, xem log đã lọc và chạy thao tác vận hành được phê duyệt. |
-| `BROKER_ADMIN` | Quản lý cấu hình broker và thực hiện tác vụ quản trị có ảnh hưởng lớn. |
-| `BROKER_AUDITOR` | Đọc audit trail, không thay đổi tài nguyên. |
+| `BROKER_VIEWER` | View dashboards, instance summaries, and permitted operation statuses. |
+| `BROKER_OPERATOR` | View details, redacted logs, and trigger approved operational actions. |
+| `BROKER_ADMIN` | Manage broker configuration and execute high-impact administrative tasks. |
+| `BROKER_AUDITOR` | Read audit trails without modifying resources. |
 
-Role chỉ là lớp đầu tiên. Với endpoint như `/admin/api/v1/instances/{instanceId}`, cần kiểm tra người dùng có quyền xem instance thuộc tenant hoặc phạm vi phụ trách hay không. Không dựa vào việc người dùng đoán được `instanceId` hoặc truyền một tenant ID trong query để cấp quyền.
+Roles are only the first layer. For endpoints like `/admin/api/v1/instances/{instanceId}`, verify whether the user is authorized to view instances belonging to that tenant or scope of responsibility. Never rely on a user guessing `instanceId` or passing a tenant ID query parameter to grant access.
 
-### Ví dụ security matcher cho Admin API
+### Example Security Matcher for the Admin API
 
-Với ứng dụng Spring MVC sử dụng Spring Security Servlet, có thể tạo một security chain dành riêng cho Admin API. Cấu hình xác thực JWT bên dưới chỉ minh họa khi hệ thống đã có OAuth2 Resource Server và issuer/JWK được cấu hình:
+In a Spring MVC application using Servlet Spring Security, you can create a dedicated security chain for the Admin API. The JWT authentication setup below applies only when the system already configures an OAuth2 Resource Server with an issuer/JWK:
 
 ```java
 @Bean
@@ -168,31 +168,31 @@ SecurityFilterChain adminApiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa cho một chain riêng; ứng dụng phải cấu hình chain OSB và chain còn lại sao cho mọi request đều được bao phủ đúng một policy dự kiến. Thứ tự `@Order`, matcher và cách ánh xạ role từ claim JWT cần được kiểm tra trong cấu hình thực tế. Không sao chép nguyên trạng nếu ứng dụng dùng WebFlux hoặc một cơ chế đăng nhập khác.
+This illustrates a single dedicated chain; the application must also configure the OSB chain and fallback chain so every request falls under exactly one intended policy. Verify `@Order`, matchers, and JWT claim-to-role mapping in your actual configuration. Do not copy this verbatim if the application uses WebFlux or a different authentication mechanism.
 
-Nếu dashboard dùng cookie/session, cần giữ CSRF protection cho các thao tác thay đổi trạng thái. Nếu dùng bearer token stateless, chính sách CSRF có thể khác nhưng phải nhất quán với cách token được gửi. Không tắt CSRF toàn cục chỉ để một endpoint admin hoạt động.
+If the dashboard uses cookies/sessions, preserve CSRF protection for state-changing operations. If using stateless bearer tokens, CSRF policy may differ, but it must remain consistent with how tokens are transmitted. Never disable CSRF globally just to make one admin endpoint work.
 
-## Dashboard không được làm lộ dữ liệu nhạy cảm
+## Dashboards Must Not Expose Sensitive Data
 
-Dashboard thường tổng hợp dữ liệu từ instance, binding, operation và provider. Đây là nơi dễ vô tình hiển thị thông tin vượt quá nhu cầu vận hành.
+Dashboards typically aggregate data from instances, bindings, operations, and providers. This makes it easy to accidentally display more information than operations actually require.
 
-Nên áp dụng các quy tắc:
+Apply these rules:
 
-- Che hoặc bỏ hoàn toàn password, token, private key và binding credentials.
-- Không hiển thị header Authorization, provider secret hoặc raw request/response body có thông tin nhạy cảm.
-- Giới hạn nội dung lỗi; không trả stack trace, SQL, internal hostname hoặc cấu hình secret.
-- Phân quyền theo tenant/instance cho mọi truy vấn chi tiết.
-- Dùng phân trang, giới hạn kích thước page và filter có kiểm soát để tránh query quá nặng.
-- Ghi audit log cho thao tác retry, reconciliation, thay đổi plan hoặc can thiệp thủ công.
-- Không cho phép dashboard thực hiện hành động phá hủy chỉ bằng một GET request.
+- Mask or completely omit passwords, tokens, private keys, and binding credentials.
+- Never display `Authorization` headers, provider secrets, or raw request/response bodies containing sensitive data.
+- Bound error details; never return stack traces, SQL, internal hostnames, or secret configurations.
+- Enforce tenant/instance-level authorization on every detail query.
+- Enforce pagination, maximum page sizes, and controlled filters to prevent heavy queries.
+- Record audit logs for retries, reconciliation, plan changes, or manual interventions.
+- Never allow dashboards to perform destructive actions via a `GET` request.
 
-Các thao tác admin có side effect nên dùng HTTP method phù hợp (`POST`, `PATCH`, `DELETE` theo thiết kế), yêu cầu quyền rõ ràng, có xác nhận nghiệp vụ ở tầng ứng dụng và lưu actor/reason trong audit record. Tránh thiết kế endpoint chung kiểu `/admin/execute?command=...` có thể gọi tùy ý các lệnh nội bộ.
+Admin operations with side effects should use appropriate HTTP methods (`POST`, `PATCH`, `DELETE` by design), require explicit permissions, validate business preconditions in the application layer, and record actor/reason in audit logs. Avoid generic endpoints like `/admin/execute?command=...` that can invoke arbitrary internal commands.
 
-## Tích hợp Spring Boot Actuator
+## Integrating Spring Boot Actuator
 
-Spring Boot Actuator có thể cung cấp health, info, metrics và các endpoint vận hành. Đây là nhóm endpoint riêng với OSB API và Admin API nghiệp vụ.
+Spring Boot Actuator can expose health, info, metrics, and operational endpoints. This endpoint group is separate from both the OSB API and business Admin APIs.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 management:
@@ -206,57 +206,57 @@ management:
       show-details: when_authorized
 ```
 
-Tên property và khả năng chi tiết phụ thuộc phiên bản Spring Boot. Chỉ expose endpoint thực sự cần thiết. Các endpoint như `env`, `configprops`, `beans`, `heapdump`, `loggers` hoặc `shutdown` có thể tiết lộ cấu hình nội bộ hoặc thay đổi trạng thái; không mở công khai nếu chưa có yêu cầu và kiểm soát bảo mật phù hợp.
+Exact property names and capabilities depend on your Spring Boot version. Expose only the endpoints you genuinely need. Endpoints such as `env`, `configprops`, `beans`, `heapdump`, `loggers`, or `shutdown` can leak internal configuration or mutate state; never expose them publicly without explicit need and strict security controls.
 
-Trong môi trường production, có thể đặt management server trên port riêng bằng cấu hình `management.server.port` và giới hạn truy cập bằng network policy, firewall hoặc service mesh. Tách port không tự động bảo vệ endpoint; vẫn cần xác thực, phân quyền và giới hạn network. Liveness/readiness probe nên trả đúng mức thông tin mà orchestrator cần, không tiết lộ chi tiết provider hoặc secret.
+In production, you can bind the management server to a dedicated port via `management.server.port` and restrict access with network policies, firewalls, or a service mesh. Separating ports does not secure endpoints on its own; authentication, authorization, and network restrictions are still required. Liveness/readiness probes should return only the level of detail orchestrators need without revealing provider specifics or secrets.
 
-## Tránh xung đột trong Spring MVC/WebFlux và reverse proxy
+## Avoiding Conflicts in Spring MVC/WebFlux and Reverse Proxies
 
-### Kiểm tra mapping đã đăng ký
+### Inspecting Registered Mappings
 
-Trong quá trình phát triển, có thể kiểm tra danh sách handler mapping qua log khởi động hoặc actuator mapping endpoint trong môi trường development được bảo vệ. Xác nhận:
+During development, inspect registered handler mappings via startup logs or the actuator mappings endpoint in a protected development environment. Confirm that:
 
-- OSB controller vẫn nhận đúng `/v2/**` và HTTP method.
-- Dashboard chỉ nhận `/console/**`.
-- Admin API chỉ nhận `/admin/api/v1/**`.
-- Actuator nằm ở base path riêng.
-- Không có catch-all mapping chiếm các path OSB.
+- OSB controllers still own `/v2/**` and their expected HTTP methods.
+- The dashboard matches only `/console/**`.
+- The Admin API matches only `/admin/api/v1/**`.
+- Actuator resides on its own base path.
+- No catch-all mapping shadows OSB paths.
 
-Không expose actuator `mappings` công khai chỉ để debug route. Có thể dùng log ở môi trường phát triển hoặc endpoint nội bộ được bảo vệ.
+Never expose the actuator `mappings` endpoint publicly just to debug routes. Use development logs or a protected internal endpoint instead.
 
-### Reverse proxy và context path
+### Reverse Proxies and Context Paths
 
-Nếu broker chạy sau ingress hoặc reverse proxy, cần thống nhất path bên ngoài và path ứng dụng nhìn thấy. Ví dụ proxy có thể public broker dưới `/broker`, rồi chuyển tiếp `/broker/v2/**` thành `/v2/**`. Dashboard có thể public dưới `/broker/console/**` nhưng vẫn chuyển đến `/console/**` ở ứng dụng.
+If the broker runs behind an ingress or reverse proxy, align external paths with the paths the application sees. For example, a proxy might expose the broker under `/broker` and rewrite `/broker/v2/**` to `/v2/**`. The dashboard might be exposed under `/broker/console/**` while forwarding to `/console/**` in the application.
 
-Hãy kiểm tra:
+Verify that:
 
-- Proxy không rewrite `/v2` thành `/admin` hoặc ngược lại.
-- Header forwarded và scheme HTTPS được xử lý đúng.
-- Cookie path của dashboard không vô tình áp dụng cho OSB client.
-- CORS chỉ cho phép origin dashboard cần thiết; OSB server-to-server không cần mở CORS rộng.
-- Static resource và SPA fallback không bắt các request API.
-- URL được sinh trong dashboard tôn trọng context path khi deploy dưới prefix.
+- The proxy does not rewrite `/v2` into `/admin` or vice versa.
+- Forwarded headers and HTTPS schemes are handled properly.
+- Dashboard cookie paths do not inadvertently apply to OSB clients.
+- CORS permits only required dashboard origins; server-to-server OSB calls do not need broad CORS enabled.
+- Static resources and SPA fallbacks do not intercept API requests.
+- URLs generated by the dashboard respect the context path when deployed under a prefix.
 
-Không dựa vào `X-Forwarded-*` từ bất kỳ client nào nếu proxy tin cậy chưa được cấu hình. Header giả mạo có thể làm sai host, scheme hoặc client address trong audit và redirect.
+Never trust `X-Forwarded-*` headers from arbitrary clients unless trusted proxies are properly configured. Spoofed headers can falsify hosts, schemes, or client addresses in audits and redirects.
 
-## Kiểm thử để bảo đảm OSB API không bị ảnh hưởng
+## Testing to Ensure the OSB API Is Unaffected
 
-Mỗi lần thêm dashboard/admin route cần có integration test cho cả route mới và route OSB hiện hữu.
+Every time you add dashboard/admin routes, include integration tests covering both new routes and existing OSB routes.
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to verify |
 |---|---|
-| `GET /v2/catalog` | Vẫn trả response catalog đúng schema OSB. |
-| `PUT /v2/service_instances/{id}` | Vẫn được route đến handler provision, không bị admin controller bắt. |
-| `GET /v2/service_instances/{id}/last_operation` | Vẫn trả response polling đúng hợp đồng. |
-| `PUT/DELETE .../service_bindings/{binding_id}` | Bind/unbind không bị ảnh hưởng bởi dashboard route. |
-| `GET /console/` | Chỉ trả dashboard cho người dùng được phép. |
-| `GET /admin/api/v1/instances` | Yêu cầu authentication và role phù hợp. |
-| `POST /admin/api/v1/...` | Người chỉ có quyền viewer bị từ chối. |
-| Truy vấn instance tenant khác | Bị từ chối dù biết `instanceId`. |
-| `/actuator/health` | Chỉ lộ trạng thái phù hợp với probe/monitoring policy. |
-| Path không hợp lệ dưới `/v2/**` | Không bị SPA fallback trả `index.html`. |
+| `GET /v2/catalog` | Still returns catalog response matching the OSB schema. |
+| `PUT /v2/service_instances/{id}` | Still routes to the provision handler, not captured by an admin controller. |
+| `GET /v2/service_instances/{id}/last_operation` | Still returns polling responses matching the contract. |
+| `PUT/DELETE .../service_bindings/{binding_id}` | Bind/unbind routes are unaffected by dashboard routes. |
+| `GET /console/` | Serves dashboard only to authorized users. |
+| `GET /admin/api/v1/instances` | Requires authentication and appropriate roles. |
+| `POST /admin/api/v1/...` | Viewer-only users are rejected. |
+| Querying another tenant's instance | Rejected even when the caller knows `instanceId`. |
+| `/actuator/health` | Exposes only status permitted by probe/monitoring policy. |
+| Invalid path under `/v2/**` | Does not receive `index.html` from an SPA fallback. |
 
-Ví dụ kiểm thử route bằng MockMvc:
+Route test example with `MockMvc`:
 
 ```java
 @SpringBootTest
@@ -283,21 +283,21 @@ class BrokerRouteIntegrationTest {
 }
 ```
 
-Đây là khung kiểm thử minh họa; kết quả status cụ thể của endpoint admin phụ thuộc cơ chế authentication (có thể là `401` hoặc redirect đến IdP/login). Test catalog cần cấu hình fixture và xác thực OSB phù hợp với ứng dụng. Với WebFlux, dùng `WebTestClient` thay cho MockMvc.
+This is an illustrative test skeleton; the exact status returned by an admin endpoint depends on the authentication mechanism (such as `401` or a redirect to an IdP/login page). Catalog tests require fixtures and OSB authentication matching your application setup. With WebFlux, use `WebTestClient` instead of `MockMvc`.
 
-## Quy trình bổ sung dashboard an toàn
+## Safe Process for Adding Dashboards
 
-1. Liệt kê base path OSB API và các method/path đang được framework sử dụng.
-2. Chọn namespace riêng cho dashboard, admin API và management endpoint.
-3. Xây dựng DTO và query service chỉ trả dữ liệu cần cho vận hành.
-4. Thiết lập authentication và authorization riêng cho dashboard/admin.
-5. Bảo vệ thao tác mutation bằng role, resource-level authorization và audit.
-6. Cấu hình static resource/SPA fallback chỉ trong `/console/**`.
-7. Kiểm tra reverse proxy, context path, CORS, CSRF và forwarded headers.
-8. Viết integration test xác nhận route OSB vẫn hoạt động.
-9. Kiểm tra các endpoint Actuator được expose và giới hạn truy cập.
-10. Theo dõi log route, authentication failure và audit event sau khi triển khai.
+1. List the OSB API base path and all HTTP methods/paths used by the framework.
+2. Pick separate namespaces for the dashboard, admin API, and management endpoints.
+3. Build DTOs and query services returning only operationally necessary data.
+4. Configure separate authentication and authorization for dashboard/admin surfaces.
+5. Protect mutating operations with roles, resource-level authorization, and auditing.
+6. Restrict static resource and SPA fallbacks exclusively to `/console/**`.
+7. Verify reverse proxy rules, context paths, CORS, CSRF, and forwarded headers.
+8. Write integration tests confirming OSB routes continue operating properly.
+9. Review exposed Actuator endpoints and restrict access.
+10. Monitor route logs, authentication failures, and audit events after deployment.
 
-## Kết luận
+## Conclusion
 
-Dashboard và Admin API có thể cùng tồn tại trong ứng dụng Spring Cloud Service Broker nếu được đặt trong namespace riêng, có security boundary riêng và chỉ truy cập domain service qua các interface rõ ràng. Dành `/v2/**` cho hợp đồng OSB, dùng `/console/**` cho giao diện, `/admin/api/v1/**` cho API quản trị và một base path management riêng giúp tránh xung đột route. Integration test cho catalog, provision, binding và polling là điều kiện cần mỗi khi mở rộng ứng dụng, để công cụ vận hành không làm thay đổi hành vi mà nền tảng OSB đang phụ thuộc.
+Dashboards and Admin APIs can coexist cleanly inside a Spring Cloud Service Broker application when placed in separate namespaces, isolated behind distinct security boundaries, and restricted to accessing domain services through explicit interfaces. Reserving `/v2/**` for the OSB contract, using `/console/**` for the UI, `/admin/api/v1/**` for administrative APIs, and a dedicated management base path prevents route conflicts. Integration tests covering catalog, provision, binding, and polling are essential whenever extending the application, ensuring operational tools never alter the behavior the OSB platform depends on.

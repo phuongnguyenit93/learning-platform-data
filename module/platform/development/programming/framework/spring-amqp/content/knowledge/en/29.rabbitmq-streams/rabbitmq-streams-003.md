@@ -1,46 +1,46 @@
-# spring-rabbit-stream và cấu hình Environment
+# spring-rabbit-stream and Environment Configuration
 
-> **Chương:** RabbitMQ Streams. Trong module **SPRING_AMQP**, chúng ta đã làm việc với `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và xác nhận giao nhận. Bài này đi sâu vào tích hợp **RabbitMQ Streams** bằng `spring-rabbit-stream` và `com.rabbitmq.stream.Environment`: cấu hình connection, khai báo stream, producer, consumer, offset, bảo mật và vòng đời ứng dụng.
+> **Chapter:** RabbitMQ Streams. In the **SPRING_AMQP** module, we have worked with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, and delivery confirmations. This lesson dives into **RabbitMQ Streams** integration using `spring-rabbit-stream` and `com.rabbitmq.stream.Environment`: connection configuration, stream declaration, producers, consumers, offsets, security, and application lifecycle.
 
-## 1. Vì sao cần RabbitMQ Streams?
+## 1. Why Do We Need RabbitMQ Streams?
 
-Giả sử hệ thống lưu các sự kiện `OrderCreated`, `OrderPaid` và `OrderCancelled`. Dịch vụ kho cần xử lý sự kiện mới, dịch vụ phân tích cần đọc cùng dữ liệu, còn một tác vụ kiểm toán phải **đọc lại** sự kiện trong bảy ngày qua. Nếu chỉ sử dụng một queue công việc thông thường, message được ack rồi thường biến mất khỏi queue; việc replay và nhiều nhóm đọc độc lập sẽ khó hơn.
+Suppose a system stores `OrderCreated`, `OrderPaid`, and `OrderCancelled` events. The inventory service needs to process new events, the analytics service needs to read the same data, and an audit job must **re-read** events from the past seven days. If you only use a standard work queue, ACKed messages normally disappear from the queue, making replay and multiple independent reader groups harder.
 
-**RabbitMQ Stream** là một nhật ký **append-only**, message được ghi tuần tự và lưu đến khi **retention** xóa các segment cũ. Consumer lưu **offset** (vị trí đọc) và có thể đọc lại lịch sử còn lưu. Một stream phù hợp cho event log, replay, nhiều nhóm consumer và throughput cao, chứ không thay thế mọi công dụng của queue cổ điển.
+A **RabbitMQ Stream** is an **append-only** log where messages are written sequentially and retained until **retention** purges older segments. Consumers track an **offset** (read position) and can replay retained history. Streams fit event logs, replay, multiple consumer groups, and high throughput—they do not replace every use case of classic queues.
 
 ```mermaid
 flowchart LR
     P[Order Producer] --> S[(orders.history Stream)]
     S --> A[Inventory Consumer<br/>offset A]
     S --> B[Analytics Consumer<br/>offset B]
-    S --> C[Audit Reader<br/>replay từ offset cũ]
+    S --> C[Audit Reader<br/>replay from old offset]
 ```
 
-| Đặc tính | Queue classic/quorum truyền thống | RabbitMQ Stream |
+| Characteristic | Traditional classic/quorum queue | RabbitMQ Stream |
 | --- | --- | --- |
-| Mô hình dữ liệu | Hàng đợi công việc | Log append-only, có thứ tự trong từng stream |
-| Sau xử lý thành công | Ack thường loại message khỏi queue | Message vẫn nằm trong stream cho đến khi retention xóa |
-| Nhiều nhóm đọc độc lập | Thường cấp nhiều queue/binding | Mỗi nhóm quản lý vị trí đọc riêng |
-| Replay | Không phải khả năng mặc định của queue | Đọc lại từ offset/timestamp/first còn lưu |
-| Theo dõi tiến độ | Ack/nack/reject | Offset tracking |
-| DLX, TTL, ưu tiên message | Có tùy queue type | **Không hỗ trợ DLX/TTL/priority như queue thường** |
-| Cổng protocol | AMQP 0-9-1 thường 5672 | Stream protocol thường **5552**, TLS thường **5551** |
+| Data model | Work queue | Append-only log, ordered within each stream |
+| After successful processing | ACK typically removes the message from the queue | Message remains in the stream until retention purges it |
+| Multiple independent reader groups | Typically requires multiple queues/bindings | Each group manages its own read position |
+| Replay | Not a built-in queue capability | Re-read from retained offset/timestamp/`first` |
+| Progress tracking | ACK/NACK/reject | Offset tracking |
+| DLX, TTL, message priority | Available depending on queue type | **Does not support queue-style DLX/TTL/priority** |
+| Protocol port | AMQP 0-9-1 typically 5672 | Stream protocol typically **5552**, TLS typically **5551** |
 
-**Lưu ý:** stream cũng có thể được khai báo như queue kiểu `stream` qua AMQP 0-9-1 và bind tới exchange. Nhưng các ví dụ `spring-rabbit-stream` trong bài dùng **native Stream Java Client**, có connection/protocol riêng và API offset thay vì ngữ nghĩa ack/reject của consumer queue thông thường.
+**Note:** a stream can also be declared as a `stream` queue type over AMQP 0-9-1 and bound to an exchange. However, the `spring-rabbit-stream` examples in this lesson use the **native Stream Java Client**, which has its own connection/protocol and offset API rather than standard queue consumer ACK/reject semantics.
 
-## 2. Sơ đồ thành phần và dependency
+## 2. Component Diagram and Dependencies
 
-| Thành phần | Vai trò trong tích hợp |
+| Component | Role in integration |
 | --- | --- |
-| Plugin broker `rabbitmq_stream` | Bật stream protocol và lưu stream |
-| `com.rabbitmq.stream.Environment` | Điểm vào native client: kết nối/metadata/TLS; tạo producer, consumer và stream creator |
-| `RabbitStreamTemplate` | API Spring gửi message vào **một stream**; trả kết quả bất đồng bộ |
-| `StreamListenerContainer` | Quản lý consumer stream và lifecycle |
-| `StreamRabbitListenerContainerFactory` | Tạo container cho `@RabbitListener` sử dụng stream |
-| `StreamAdmin` | Provision stream bằng native `StreamCreator`, phù hợp ứng dụng chỉ dùng stream |
-| `RabbitTemplate` và `RabbitAdmin` | Công cụ AMQP 0-9-1 truyền thống, hoạt động với connection khác |
+| Broker plugin `rabbitmq_stream` | Enables the stream protocol and stream storage |
+| `com.rabbitmq.stream.Environment` | Native client entry point: connections/metadata/TLS; creates producers, consumers, and stream creators |
+| `RabbitStreamTemplate` | Spring API for sending messages to **one stream**; returns asynchronous results |
+| `StreamListenerContainer` | Manages stream consumers and their lifecycle |
+| `StreamRabbitListenerContainerFactory` | Creates containers for stream-backed `@RabbitListener`s |
+| `StreamAdmin` | Provisions streams via native `StreamCreator`, ideal for stream-only apps |
+| `RabbitTemplate` and `RabbitAdmin` | Traditional AMQP 0-9-1 tools operating over separate connections |
 
-Thư viện `spring-rabbit-stream` được giới thiệu từ **Spring AMQP 2.4**. Với Maven có dependency management/BOM tương ứng:
+The `spring-rabbit-stream` library was introduced in **Spring AMQP 2.4**. With Maven and the matching dependency management/BOM:
 
 ```xml
 <dependency>
@@ -49,56 +49,56 @@ Thư viện `spring-rabbit-stream` được giới thiệu từ **Spring AMQP 2.
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 implementation 'org.springframework.amqp:spring-rabbit-stream'
 ```
 
-Chọn phiên bản `spring-rabbit-stream` **cùng dòng phiên bản** với các thành phần Spring AMQP còn lại. Khi dùng Spring Boot, ưu tiên version được BOM quản lý. Nếu ứng dụng vừa dùng queue classic/quorum vừa dùng Streams, cũng cần `spring-rabbit` và phần cấu hình AMQP thông thường. Spring Boot 3.x thường có `spring-boot-starter-amqp`; tên starter RabbitMQ trong Spring Boot 4.x có thay đổi, cần tra đúng phiên bản dự án.
+Choose a `spring-rabbit-stream` version **from the same release line** as your other Spring AMQP artifacts. With Spring Boot, prefer the BOM-managed version. If your app uses both classic/quorum queues and Streams, you also need `spring-rabbit` and standard AMQP configuration. Spring Boot 3.x typically uses `spring-boot-starter-amqp`; RabbitMQ starter names changed in Spring Boot 4.x, so check your project's exact version.
 
-### Bật plugin trên broker thử nghiệm
+### Enabling the Plugin on a Test Broker
 
 ```bash
 rabbitmq-plugins enable rabbitmq_stream rabbitmq_stream_management
 ```
 
-Plugin `rabbitmq_stream_management` phục vụ tính năng quản trị/quan sát; `rabbitmq_stream` mới là plugin bắt buộc cho stream protocol. Đảm bảo **5552/TCP** truy cập được từ ứng dụng; có thể mở thêm 5672 cho `RabbitTemplate` và 15672 cho Management UI khi thực hành. Kết nối AMQP thành công trên 5672 **không** chứng minh stream protocol trên 5552 sẵn sàng.
+`rabbitmq_stream_management` adds management/observability UI features; `rabbitmq_stream` is the required plugin for the stream protocol. Ensure **5552/TCP** is reachable from the application; you can also open 5672 for `RabbitTemplate` and 15672 for the Management UI while practicing. A successful AMQP connection on 5672 **does not** prove the stream protocol on 5552 is ready.
 
 ```bash
-# Chỉ dùng để thực hành trong môi trường cô lập.
+# For isolated lab practice only.
 docker run --rm --name rabbit-stream-lab \
   -p 5552:5552 -p 5672:5672 -p 15672:15672 \
   rabbitmq:4-management
 
-# Terminal thứ hai:
+# Second terminal:
 docker exec rabbit-stream-lab rabbitmq-plugins enable \
   rabbitmq_stream rabbitmq_stream_management
 ```
 
-Khi dùng Docker bridge, ứng dụng bên ngoài container có thể cần cấu hình advertised hostname/port của Stream listener do client sẽ nhận **metadata về node giữ leader/replica** rồi mở connection tới node thích hợp. Port mapping một mình chưa chắc đủ cho tất cả topology. Tài khoản `guest/guest` mặc định chỉ nên dùng trong lab cục bộ.
+When using a Docker bridge network, apps outside the container may need configured advertised hostnames/ports for the Stream listener because the client receives **metadata about which node hosts the leader/replica** and opens connections to that node. Port mapping alone may not suffice for all topologies. The default `guest/guest` account should only be used in local labs.
 
-## 3. Hiểu đúng `Environment`
+## 3. Understanding `Environment`
 
-`Environment` ở đây là **`com.rabbitmq.stream.Environment`**, khác hoàn toàn `org.springframework.core.env.Environment` của Spring Framework (đối tượng đọc configuration properties). Stream Environment quản lý **locator/metadata connections, producer/consumer connections, heartbeat, Netty resource, reconnect và cấu hình TLS**.
+Here `Environment` is **`com.rabbitmq.stream.Environment`**, completely distinct from Spring Framework's `org.springframework.core.env.Environment` (which reads configuration properties). The Stream Environment manages **locator/metadata connections, producer/consumer connections, heartbeats, Netty resources, reconnection, and TLS configuration**.
 
 ```mermaid
 flowchart TB
-    E["Stream Environment Bean<br/>lifetime ứng dụng"]
+    E["Stream Environment Bean<br/>application lifetime"]
     E --> M[Metadata / Locator]
     E --> P[Producer]
     E --> C[Consumer]
     M --> R[RabbitMQ cluster metadata]
     P --> R
     C --> R
-    E --> X[close khi Spring shutdown]
+    E --> X[close on Spring shutdown]
 ```
 
-Theo hướng dẫn RabbitMQ, một ứng dụng thường tạo **một Environment dùng lâu dài** cho cùng bộ thông tin kết nối và đóng bằng `close()` khi kết thúc. Không tạo mới environment trên mỗi HTTP request hoặc mỗi message: điều đó phát sinh connection, thread, buffer và overhead không cần thiết.
+Per RabbitMQ guidance, an application typically creates **one long-lived Environment** per connection target and closes it with `close()` on shutdown. Never create a new environment per HTTP request or per message: that spawns unnecessary connections, threads, buffers, and overhead.
 
-### 3.1. Khai báo bean thủ công
+### 3.1. Manual Bean Declaration
 
-Để tự quyết định toàn bộ cấu hình, ví dụ định nghĩa nhóm property riêng `demo.rabbit.stream.*`. Đây là property do ứng dụng **tự đặt tên**, không phải property Spring Boot tự nhận:
+To take full control of configuration, you can define custom properties such as `demo.rabbit.stream.*`. These are **application-defined** properties, not recognized automatically by Spring Boot:
 
 ```yaml
 demo:
@@ -137,13 +137,13 @@ public class StreamEnvironmentConfig {
 }
 ```
 
-`@Bean(destroyMethod = "close")` buộc Spring đóng `Environment` lúc ApplicationContext shutdown. Nếu có nhiều cluster/vhost với nhiều Environment, dùng tên bean và `@Qualifier` để phân biệt. Không để secret thật trong mã nguồn hoặc log.
+`@Bean(destroyMethod = "close")` ensures Spring closes the `Environment` when the ApplicationContext shuts down. If connecting to multiple clusters/vhosts with multiple Environments, distinguish them using bean names and `@Qualifier`. Never keep real secrets in source code or logs.
 
-**Tại sao không dùng `CachingConnectionFactory`?** `org.springframework.amqp.rabbit.connection.CachingConnectionFactory` dành cho AMQP 0-9-1. Native Stream Client có mô hình connection/metadata riêng; Spring stream template và listener phải nhận `com.rabbitmq.stream.Environment` đúng loại.
+**Why not `CachingConnectionFactory`?** `org.springframework.amqp.rabbit.connection.CachingConnectionFactory` is for AMQP 0-9-1. The native Stream Client has its own connection/metadata model; Spring's stream templates and listeners must receive `com.rabbitmq.stream.Environment`.
 
-### 3.2. Tận dụng Spring Boot auto-configuration
+### 3.2. Using Spring Boot Auto-Configuration
 
-Nếu Spring Boot phiên bản đang dùng có auto-configuration Stream và `spring-rabbit-stream` nằm trên classpath, có thể dùng các property chuẩn sau để Boot tạo Environment và template:
+If your Spring Boot version provides Stream auto-configuration and `spring-rabbit-stream` is on the classpath, you can use these standard properties to let Boot create the Environment and template:
 
 ```yaml
 spring:
@@ -157,34 +157,34 @@ spring:
       name: orders.history
 ```
 
-`spring.rabbitmq.stream.name` chỉ định stream mặc định của `RabbitStreamTemplate` do Boot tự tạo. Một số phiên bản hỗ trợ `spring.rabbitmq.stream.ssl.enabled` và SSL bundle. Nếu cần cấu hình sâu hơn (nhiều URI, resolver, các giới hạn connection) có thể tạo custom Environment bean hoặc sử dụng builder customizer do phiên bản Boot cung cấp.
+`spring.rabbitmq.stream.name` sets the default stream for Boot's auto-configured `RabbitStreamTemplate`. Some versions support `spring.rabbitmq.stream.ssl.enabled` and SSL bundles. If you need deeper customization (multiple URIs, resolvers, connection limits), define a custom Environment bean or use the builder customizers provided by your Boot version.
 
-**Hai đoạn cấu hình 3.1 và 3.2 là hai lựa chọn thay thế.** Khi đã có Environment và RabbitStreamTemplate tự khai báo, không đồng thời sao chép thêm một cấu hình auto-config không rõ thứ tự ưu tiên. Đối với ví dụ code từ mục 5 trở đi, ta dùng **cách bean thủ công**.
+**Sections 3.1 and 3.2 are mutually exclusive alternatives.** Once you declare your own Environment and `RabbitStreamTemplate` beans, do not simultaneously copy auto-configuration snippets with unclear precedence. From section 5 onward, the code examples use the **manual bean approach**.
 
-## 4. Các tùy chọn quan trọng của `Environment.builder()`
+## 4. Key Options on `Environment.builder()`
 
-| Tùy chọn | Công dụng | Lưu ý |
+| Option | Purpose | Notes |
 | --- | --- | --- |
-| `host`, `port` | Entry node cho client | Mặc định localhost:5552 |
-| `username`, `password`, `virtualHost` | Xác thực và scope | Quyền phải phù hợp với vhost |
-| `uri(...)` | URI protocol/credential/host/vhost | `rabbitmq-stream://...` hoặc TLS |
-| `uris(...)` | Nhiều entry node cùng cluster | Hỗ trợ failover; không phải nhiều cluster độc lập |
-| `addressResolver(...)` | Ánh xạ địa chỉ từ cluster metadata | Quan trọng trong Kubernetes, NAT, proxy/LB |
-| `rpcTimeout` | Chờ RPC metadata/management | Đừng để quá ngắn khi broker bận |
-| `requestedHeartbeat` | Phát hiện đường truyền hỏng | Tùy mạng/GC, mặc định khoảng 60 giây |
-| `recoveryBackOffDelayPolicy` | Khoảng chờ phục hồi connection | Nên có backoff/jitter khi nhiều replica |
-| `topologyUpdateBackOffDelayPolicy` | Chờ update topology khi leader/replica thay đổi | Không phải retry message nghiệp vụ |
-| `locatorConnectionCount` | Connection cho metadata | Cân đối số URI và load balancer |
-| `maxProducersByConnection`, `maxConsumersByConnection` | Giới hạn số producer/consumer trên một connection | Không phải trần tổng producer/consumer của cả cluster |
-| `tls()`, `netty()` | TLS, certificate, Netty resource | Tự cung cấp executor/event loop thì tự quản lý lifecycle |
+| `host`, `port` | Client entry node | Defaults to `localhost:5552` |
+| `username`, `password`, `virtualHost` | Authentication and scope | Permissions must cover the vhost |
+| `uri(...)` | Protocol/credential/host/vhost URI | `rabbitmq-stream://...` or TLS |
+| `uris(...)` | Multiple entry nodes in one cluster | Supports failover; not multiple independent clusters |
+| `addressResolver(...)` | Maps addresses returned in cluster metadata | Crucial in Kubernetes, NAT, proxy/LB setups |
+| `rpcTimeout` | Wait time for metadata/management RPCs | Avoid setting too short when the broker is busy |
+| `requestedHeartbeat` | Detects dead connections | Depends on network/GC; defaults around 60 seconds |
+| `recoveryBackOffDelayPolicy` | Wait interval for connection recovery | Use backoff/jitter with multiple replicas |
+| `topologyUpdateBackOffDelayPolicy` | Wait for topology updates when leader/replicas change | Not a business-message retry mechanism |
+| `locatorConnectionCount` | Connections for metadata | Balance against URI count and load balancers |
+| `maxProducersByConnection`, `maxConsumersByConnection` | Cap producers/consumers per connection | Not a cluster-wide total limit |
+| `tls()`, `netty()` | TLS, certificates, Netty resources | If supplying custom executors/event loops, manage their lifecycle |
 
-### Nhiều entry node trong cluster
+### Multiple Entry Nodes in a Cluster
 
 ```java
 import com.rabbitmq.stream.Environment;
 import java.util.List;
 
-// URI chỉ minh họa cấu trúc; không lưu secret thật trong source.
+// URI only illustrates structure; never store real secrets in source.
 Environment environment = Environment.builder()
     .uris(List.of(
         "rabbitmq-stream://service:secret@rabbit-1.internal:5552/%2f",
@@ -193,9 +193,9 @@ Environment environment = Environment.builder()
     .build();
 ```
 
-Virtual host `/` được mã hóa thành `%2f` trong URI. Client chọn entry node, truy vấn metadata và có thể chuyển connection tới leader/replica. Nếu broker quảng bá tên host mà client không phân giải được, chỉ thêm nhiều URIs sẽ không khắc phục; cần cấu hình `stream.advertised_host`/`stream.advertised_port` thích hợp và mạng.
+Virtual host `/` is percent-encoded as `%2f` in URIs. The client picks an entry node, queries metadata, and can redirect connections to the leader/replica. If the broker advertises hostnames that the client cannot resolve, simply adding more URIs will not fix it; configure `stream.advertised_host`/`stream.advertised_port` and DNS/networking properly.
 
-### Ánh xạ địa chỉ khi đi qua load balancer
+### Address Mapping Behind a Load Balancer
 
 ```java
 import com.rabbitmq.stream.Address;
@@ -209,17 +209,17 @@ Environment environment = Environment.builder()
     .build();
 ```
 
-`addressResolver` chỉ thích hợp nếu gateway/proxy thực sự hỗ trợ đường đi cần thiết tới stream leader/replica. Ưu tiên giải quyết địa chỉ quảng bá và DNS của broker đúng chuẩn; ánh xạ tất cả node về một gateway bất kỳ có thể làm producer/consumer kết nối nhầm node.
+`addressResolver` only works if the gateway/proxy actually routes to the required stream leader/replica. Prefer configuring broker advertised addresses and DNS properly; mapping every node blindly to an arbitrary gateway can send producers/consumers to the wrong node.
 
-### TLS và security
+### TLS and Security
 
-URI TLS dùng scheme `rabbitmq-stream+tls://`, cổng mặc định 5551. Khi tự khai báo Environment, có thể cung cấp Netty `SslContext` qua `builder.tls().sslContext(...)`; tin cậy CA hợp lệ và xác minh hostname trùng với địa chỉ broker trả trong metadata. `trustEverything()` chỉ dành cho tình huống phát triển cô lập, không dùng production.
+TLS URIs use the `rabbitmq-stream+tls://` scheme with default port 5551. When configuring `Environment` manually, supply a Netty `SslContext` via `builder.tls().sslContext(...)`; trust a valid CA and verify hostnames against the addresses returned in broker metadata. `trustEverything()` is strictly for isolated development, never production.
 
-Khi dùng Spring Boot auto-config, tham khảo `spring.rabbitmq.stream.ssl.enabled` hoặc cấu hình SSL bundle theo phiên bản. Bật TLS cho `spring.rabbitmq` của kết nối AMQP 0-9-1 **không tự động** bật TLS cho một Stream Environment tự tạo.
+With Spring Boot auto-config, check `spring.rabbitmq.stream.ssl.enabled` or SSL bundle support for your version. Enabling TLS under `spring.rabbitmq` for AMQP 0-9-1 **does not automatically** enable TLS for a manually created Stream `Environment`.
 
-## 5. Provisioning stream với `StreamAdmin`
+## 5. Provisioning Streams with `StreamAdmin`
 
-Trước khi publish hoặc consume, stream phải tồn tại. Với native Stream API, ứng dụng chỉ dùng Stream nên khai báo bằng `StreamAdmin`, có thể cấu hình retention khi tạo stream:
+Before publishing or consuming, the stream must exist. With the native Stream API, stream-only applications should declare streams via `StreamAdmin`, which can configure retention at creation time:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -241,9 +241,9 @@ class StreamProvisioningConfig {
 }
 ```
 
-`StreamAdmin` dùng native `StreamCreator` thay vì dựa vào AMQP 0-9-1 connection. Đây là điểm đáng chú ý: trong một ứng dụng **chỉ có stream components**, việc khai báo các bean `Queue` bằng `RabbitAdmin` có thể **không được kích hoạt** vì chưa có AMQP connection mở. Vì vậy dùng `StreamAdmin` hoặc provision stream qua hạ tầng/CLI sẽ rõ ràng hơn.
+`StreamAdmin` uses the native `StreamCreator` instead of relying on an AMQP 0-9-1 connection. This matters: in an application with **only stream components**, declaring `Queue` beans for `RabbitAdmin` may **never trigger** because no AMQP connection is opened. Using `StreamAdmin` or provisioning streams via infrastructure/CLI is cleaner.
 
-Nếu ứng dụng cũng đang dùng AMQP 0-9-1, có thể khai báo stream queue theo cách cũ:
+If your application also uses AMQP 0-9-1, you can declare the stream queue the traditional way:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -258,19 +258,19 @@ Queue ordersHistoryQueue() {
 }
 ```
 
-Hai phương án trên là **lựa chọn thay thế** khi tạo cùng một stream, không cần thực hiện đồng thời. Nếu dùng `RabbitAdmin`, cần chắc chắn admin được khởi tạo và có AMQP connection kích hoạt việc declaration; nếu dùng `StreamAdmin`, cần broker hỗ trợ Stream plugin/cổng 5552. Trong môi trường production, có thể để hạ tầng sở hữu provisioning và ứng dụng chỉ consume/publish.
+These two approaches are **alternatives** for creating the same stream—you do not need both simultaneously. With `RabbitAdmin`, ensure it is initialized and an AMQP connection triggers declaration; with `StreamAdmin`, ensure the broker has the Stream plugin/port 5552 enabled. In production, infrastructure can own provisioning while applications only publish/consume.
 
-**Retention không phải ack:** `maxAge(Duration.ofDays(7))` nghĩa là broker giữ stream theo chính sách dọn dữ liệu trên **segment**, không phải xóa từng message khi consumer xử lý xong. Một consumer bị ngừng hơn bảy ngày có thể **không** đọc lại được toàn bộ lịch sử vì dữ liệu cũ đã bị xóa. Khi cần bảo đảm replay đầy đủ, theo dõi độ trễ consumer so với chính sách retention; có thể kết hợp thêm `maxLengthBytes`.
+**Retention is not ACK:** `maxAge(Duration.ofDays(7))` means the broker retains the stream using **segment-level** cleanup, not deleting individual messages as consumers finish. A consumer stopped for more than seven days may **no longer** be able to replay the full history because older data was purged. To guarantee full replay, monitor consumer lag against your retention policy; you can also combine `maxLengthBytes`.
 
-### Exchange, binding và native stream publisher
+### Exchanges, Bindings, and Native Stream Publishers
 
-Một stream vẫn là queue type `stream` trong RabbitMQ và có thể bind với exchange, giống queue thường. Ví dụ producer **AMQP 0-9-1** có thể gửi qua `RabbitTemplate.convertAndSend("orders.events", "created", payload)` nếu exchange có binding tới `orders.history`. Nhưng **`RabbitStreamTemplate` gửi trực tiếp theo tên stream trong constructor**, không yêu cầu chỉ định exchange/routing key ở mỗi lần `convertAndSend`.
+A stream is still a `stream`-type queue in RabbitMQ and can be bound to exchanges just like a normal queue. For instance, an **AMQP 0-9-1** producer can send via `RabbitTemplate.convertAndSend("orders.events", "created", payload)` if the exchange binds to `orders.history`. However, **`RabbitStreamTemplate` sends directly to the stream name given in its constructor**, without taking an exchange or routing key on each `convertAndSend`.
 
-Điều này có ý nghĩa thực tế: với một event bus có nhiều routing key, bạn có thể sử dụng RabbitTemplate và exchange/binding, hoặc thiết kế native stream producer riêng cho từng stream/super stream. Đừng nhầm hai API khi port từ queue sang stream.
+In practice, for an event bus with many routing keys, you can use `RabbitTemplate` with exchanges/bindings, or design dedicated native stream producers per stream or super stream. Do not confuse the two APIs when migrating from queues to streams.
 
 ## 6. Producer: `RabbitStreamTemplate`
 
-Tạo template dùng chính `Environment` được Spring quản lý và stream đã được provision:
+Create the template using the Spring-managed `Environment` and the provisioned stream:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -287,7 +287,7 @@ class StreamPublisherConfiguration {
 }
 ```
 
-`RabbitStreamTemplate` cung cấp các phương thức `send(...)` và `convertAndSend(...)` trả về `CompletableFuture<Boolean>`. Không mặc định rằng gọi method là message đã được broker chấp nhận; phải quan sát kết quả future và xử lý lỗi:
+`RabbitStreamTemplate` exposes `send(...)` and `convertAndSend(...)` methods returning `CompletableFuture<Boolean>`. Never assume calling the method means the broker accepted the message; observe the future and handle failures:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -320,18 +320,18 @@ class OrderStreamPublisher {
 }
 ```
 
-Đoạn `orTimeout(...)` chỉ đặt thời hạn **đợi kết quả ở ứng dụng**, không chứng minh broker không nhận message nếu hết hạn. Trạng thái publisher không rõ sau timeout/mất kết nối phải được xử lý bằng **event ID ổn định, retry có backoff, outbox nếu cần** và idempotent consumer. `CompletableFuture<Boolean>` hoàn thành thành công cho biết kết quả publish theo Stream API, **không** có nghĩa một `@RabbitListener` đã xử lý xong.
+`orTimeout(...)` only bounds how long the **application waits for a result**—on timeout, it does not prove the broker failed to persist the message. Uncertain publisher outcomes after timeouts or disconnects must be handled with **stable event IDs, backoff retries, an outbox if needed**, and idempotent consumers. A successfully completed `CompletableFuture<Boolean>` reflects the Stream API publish confirmation, **not** that a `@RabbitListener` has finished processing it.
 
-`RabbitStreamTemplate` dùng hai tầng chuyển đổi:
+`RabbitStreamTemplate` uses two conversion layers:
 
-1. `MessageConverter` chuyển Java object thành Spring AMQP `Message` khi gọi `convertAndSend`.
-2. `StreamMessageConverter` chuyển Spring AMQP `Message` thành native `com.rabbitmq.stream.Message` để gửi qua Stream protocol.
+1. `MessageConverter` turns a Java object into a Spring AMQP `Message` on `convertAndSend`.
+2. `StreamMessageConverter` turns a Spring AMQP `Message` into a native `com.rabbitmq.stream.Message` for the Stream protocol.
 
-Ứng dụng có thể tùy biến converter qua `setMessageConverter(...)`, `setStreamConverter(...)`, hoặc gửi native message bằng `template.messageBuilder()`. Với dữ liệu nghiệp vụ, hãy thống nhất schema, content type và encoding với consumer. Đừng mặc định một object Java tùy ý sẽ tự tương thích JSON nếu chưa cấu hình converter.
+Applications can customize converters via `setMessageConverter(...)`, `setStreamConverter(...)`, or build native messages via `template.messageBuilder()`. For business payloads, align schema, content type, and encoding with consumers. Do not assume an arbitrary Java object automatically serializes to JSON without configuring a converter.
 
-### Native message và producer customizer
+### Native Messages and Producer Customizer
 
-Ví dụ gửi payload UTF-8 bằng builder native:
+Example sending a UTF-8 payload using the native builder:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -344,15 +344,15 @@ CompletableFuture<Boolean> sent = template.send(
         .build());
 ```
 
-`RabbitStreamTemplate.setProducerCustomizer(...)` cho phép chỉnh `ProducerBuilder` trước khi xây producer, ví dụ bật tên producer phục vụ dedup và điều chỉnh các thiết lập native. **Không đặt cùng một producer name cho các producer độc lập với chuỗi publishing ID xung đột**: khả năng broker-side dedup của Stream yêu cầu quản lý producer name và publishing ID đúng quy tắc. Tên consumer và tên producer có mục đích khác nhau.
+`RabbitStreamTemplate.setProducerCustomizer(...)` lets you configure `ProducerBuilder` before the producer is built—for example, setting a producer name for deduplication or tuning native options. **Never assign the same producer name to independent producers with conflicting publishing ID sequences**: broker-side Stream deduplication requires disciplined management of producer names and publishing IDs. Producer names and consumer names serve different purposes.
 
-Nếu cần gửi đồng thời hàng nghìn message, giới hạn số future đang chờ; dồn vô hạn vào bộ nhớ rồi chỉ kiểm tra khi ứng dụng dừng sẽ làm mất kiểm soát lỗi và áp lực tài nguyên. Khi tạo `RabbitStreamTemplate` bean riêng, Spring quản lý lifecycle của template; template cũng có `close()`. Không chủ động đóng Environment trước khi các template/container sử dụng nó dừng.
+When publishing thousands of messages concurrently, bound the number of in-flight futures; accumulating unbounded futures in memory and checking them only at shutdown leads to loss of error control and resource pressure. When declaring `RabbitStreamTemplate` as a bean, Spring manages its lifecycle; the template also provides `close()`. Never close the `Environment` before the templates and containers using it have stopped.
 
-## 7. Consumer với `StreamRabbitListenerContainerFactory` và `@RabbitListener`
+## 7. Consumer with `StreamRabbitListenerContainerFactory` and `@RabbitListener`
 
-### 7.1. Listener nhận Spring AMQP Message
+### 7.1. Listener Receiving a Spring AMQP Message
 
-Tạo **container factory chuyên dụng cho stream**. Tên bean rõ ràng để không vô tình lấy `SimpleRabbitListenerContainerFactory` của queue truyền thống:
+Define a **dedicated stream container factory**. Use a clear bean name so you do not accidentally pick up the classic `SimpleRabbitListenerContainerFactory`:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -397,15 +397,15 @@ class OrderStreamListener {
 }
 ```
 
-`OrderProjectionService` là service nghiệp vụ do ứng dụng tự hiện thực, chẳng hạn parse event JSON và cập nhật bản đọc của tồn kho. Khi dùng Spring Boot, cơ chế xử lý `@RabbitListener` được auto-config tương ứng; trong Spring thuần cần bật annotation processing với `@EnableRabbit`.
+`OrderProjectionService` is an application-implemented business service—for example, parsing event JSON and updating an inventory read model. In Spring Boot, `@RabbitListener` processing is auto-configured; in plain Spring, enable annotation processing with `@EnableRabbit`.
 
-**Khác biệt lớn so với queue:** với stream container, `@RabbitListener` chỉ hỗ trợ một số thuộc tính thích hợp như `id`, `queues`, `autoStartup` và `containerFactory`. Một listener chỉ nhận **một stream name**; nhiều thuộc tính khác (bao gồm `concurrency` trên annotation) bị bỏ qua. Không tăng `@RabbitListener(concurrency="10")` rồi kỳ vọng có 10 consumer stream.
+**Major difference from queues:** with a stream container, `@RabbitListener` only supports a relevant subset of attributes such as `id`, `queues`, `autoStartup`, and `containerFactory`. A listener binds to **one stream name**; many other attributes (including `concurrency` on the annotation) are ignored. Do not set `@RabbitListener(concurrency="10")` expecting 10 stream consumers.
 
-Tùy cách định nghĩa offset/naming, consumer có thể đọc message đã tồn tại trước khi listener khởi động. Khi chỉ định `name("orders-inventory-reader")`, native client dùng tên này cho server-side offset tracking mặc định. Không sử dụng cùng tên một cách bừa bãi trên hai replica: **tên giống nhau không tự biến hai instance thành competing consumers/consumer group kiểu queue**; server-side offsets có thể bị ghi đè xen kẽ. Nếu cần scale-out đúng nghĩa, xem **super stream với partitions và single active consumer**.
+Depending on offset and naming configuration, a consumer may read messages written before the listener started. Setting `name("orders-inventory-reader")` tells the native client to use this name for default server-side offset tracking. Never reuse the same name carelessly across two replicas: **sharing a name does not turn two instances into queue-style competing consumers/consumer groups**; server-side offsets can overwrite each other out of order. For true scale-out, look at **super streams with partitions and single active consumer**.
 
-### 7.2. Native listener để tự điều khiển offset
+### 7.2. Native Listener for Explicit Offset Control
 
-`StreamRabbitListenerContainerFactory` có `setNativeListener(true)`. Khi đó method listener nhận native `com.rabbitmq.stream.Message` và `MessageHandler.Context`, cho phép ghi offset sau khi xử lý:
+`StreamRabbitListenerContainerFactory` offers `setNativeListener(true)`. The listener method then receives a native `com.rabbitmq.stream.Message` and `MessageHandler.Context`, allowing explicit offset storage after processing:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -454,50 +454,50 @@ class NativeOrderAuditListener {
         String eventText = new String(
             message.getBodyAsBinary(), StandardCharsets.UTF_8);
 
-        auditService.record(eventText); // Hoàn thành commit nghiệp vụ trước.
-        context.storeOffset();          // Sau đó lưu offset đã xử lý.
+        auditService.record(eventText); // Complete business commit first.
+        context.storeOffset();          // Then save the processed offset.
     }
 }
 ```
 
-`AuditService` là business service giả định, có thể ghi dữ liệu qua database transaction. Cách gọi `context.storeOffset()` sau từng message được dùng **chỉ để làm rõ thứ tự trong lab**; với lưu lượng lớn, cần cân nhắc lưu offset theo batch/khoảng thời gian, vì offset tracking cũng tạo dữ liệu lưu trên stream. Nếu offset cũ hơn kết quả xử lý cuối khi ứng dụng crash, consumer có thể đọc lại message; consumer nghiệp vụ nên **idempotent**.
+`AuditService` is a placeholder business service that might persist data inside a database transaction. Calling `context.storeOffset()` after every message is shown **purely to make ordering clear in the lab**; at high traffic, consider storing offsets in batches or intervals, since offset tracking itself writes metadata to the stream. If the saved offset lags behind the latest processed result when the app crashes, the consumer may re-read messages; business consumers must be **idempotent**.
 
-**Hai listener 7.1 và 7.2 là hai lựa chọn để học hai chế độ.** Khi thử nghiệm, nên chạy lần lượt hoặc dùng tên stream/consumer đích khác để không nhầm việc cả hai cùng nhận toàn bộ event với tình huống competing consumers của queue.
+**Listeners 7.1 and 7.2 are alternatives demonstrating the two modes.** When experimenting, run them one at a time or point them at distinct streams/consumer names so you do not mistake both receiving all events for queue competing consumers.
 
-## 8. Offset tracking: phần quyết định tính đúng đắn của consumer
+## 8. Offset Tracking: What Determines Consumer Correctness
 
-Một stream không loại message ngay khi consumer xử lý thành công. Thay vào đó, consumer lựa chọn **vị trí bắt đầu** và lưu **vị trí đã xử lý** theo một trong các chiến lược do Stream Java Client cung cấp.
+A stream does not delete a message once a consumer processes it. Instead, the consumer picks a **starting position** and persists its **processed position** using one of the strategies offered by the Stream Java Client.
 
-| `OffsetSpecification` | Điểm đọc khởi đầu | Tình huống sử dụng |
+| `OffsetSpecification` | Starting read point | Use case |
 | --- | --- | --- |
-| `first()` | Message đầu tiên còn trong retention | Replay toàn bộ lịch sử đang lưu |
-| `next()` | Message mới đến sau khi subscription bắt đầu | Theo dõi sự kiện từ thời điểm consumer online |
-| `last()` | Từ chunk cuối của stream, có thể gồm nhiều message cũ | Muốn đọc gần cuối, **khác với next()** |
-| `offset(n)` | Từ offset cụ thể | Tiếp tục/replay từ checkpoint xác định |
-| `timestamp(instantMillis)` | Tìm vị trí theo thời điểm | Replay theo mốc thời gian, tùy dữ liệu retention |
+| `first()` | Earliest message still in retention | Replay all retained history |
+| `next()` | New messages arriving after subscription starts | Follow events from the moment the consumer comes online |
+| `last()` | From the stream's final chunk, which may include older messages | Read near the tail, **different from `next()`** |
+| `offset(n)` | From a specific offset | Resume/replay from a known checkpoint |
+| `timestamp(instantMillis)` | Locate position by timestamp | Time-based replay, subject to retained data |
 
-**Lưu ý:** offset không nhất thiết liên tiếp từng số nguyên. Stream lưu cả metadata như checkpoint; không dùng `offset % 1000 == 0` để suy ra “đã xử lý đúng 1.000 message”. Dùng counter message thực nhận nếu cần xử lý theo batch.
+**Note:** offsets are not guaranteed to increment by 1 without gaps. Streams also store metadata such as checkpoints; never use `offset % 1000 == 0` to assume “exactly 1,000 messages processed.” Count actual received messages if batching by count.
 
-### 8.1. Consumer không đặt tên
+### 8.1. Unnamed Consumer
 
-Khi không chỉ định `name` và không có offset explicit, consumer mặc định bắt đầu từ `next()`, có nghĩa chỉ đọc dữ liệu mới sau khi subscribe. Đó là nguyên nhân rất thường gặp của câu hỏi “publisher đã gửi trước khi listener khởi động, sao listener không thấy message?”.
+When neither `name` nor an explicit offset is set, the consumer defaults to `next()`, reading only new data after subscribing. That is a frequent cause of “the producer sent before the listener started—why didn't the listener see the message?”
 
-Để đọc từ đầu trong buổi lab:
+To read from the start in a lab:
 
 ```java
 factory.setConsumerCustomizer((listenerId, builder) ->
     builder.offset(OffsetSpecification.first()));
 ```
 
-### 8.2. Consumer có tên, offset lưu trên broker
+### 8.2. Named Consumer with Broker-Stored Offsets
 
-Khi đặt `builder.name("orders-inventory-reader")`, Stream Java Client dùng **server-side offset tracking tự động** theo cấu hình mặc định. Client lưu offset theo số message được xử lý và chu kỳ flush; tài liệu client hiện hành nêu các giá trị mặc định khoảng **10.000 message** hoặc **5 giây**. Điều này giảm overhead so với lưu một checkpoint cho từng message.
+When `builder.name("orders-inventory-reader")` is set, the Stream Java Client enables **automatic server-side offset tracking** by default. The client flushes offsets by processed message count and time interval; current client documentation cites defaults of around **10,000 messages** or **5 seconds**. This cuts overhead compared to checkpointing every single message.
 
-Đặc biệt, khi consumer **đã có stored offset trên broker**, stored offset có thể **ưu tiên** hơn tham số `.offset(OffsetSpecification.first())` ở lần subscribe đầu tiên. Vì vậy sửa `first()` nhưng vẫn thấy đọc từ vị trí cũ là hành vi có thể đúng. Muốn replay một lần độc lập, dùng **consumer name khác** hoặc cơ chế quản lý/reset offset có chủ đích và tránh ghi đè checkpoint của consumer sản xuất.
+Crucially, once a consumer **already has a stored offset on the broker**, that stored offset can **take precedence** over `.offset(OffsetSpecification.first())` on startup. Seeing it resume from an older stored position despite specifying `first()` is expected behavior. For a standalone one-off replay, use a **different consumer name** or an explicit offset management/reset mechanism so you do not overwrite production checkpoints.
 
-### 8.3. Manual offset tracking và tính nhất quán
+### 8.3. Manual Offset Tracking and Consistency
 
-`manualTrackingStrategy()` cho phép gọi `Context.storeOffset()` sau khi xử lý thành công. Nhưng **ghi offset lên broker không tạo một transaction nguyên tử với database**:
+`manualTrackingStrategy()` lets you call `Context.storeOffset()` after processing succeeds. Still, **storing an offset on the broker does not form an atomic transaction with your database**:
 
 ```mermaid
 sequenceDiagram
@@ -506,62 +506,62 @@ sequenceDiagram
     participant DB as Database
     S->>C: Event E42
     C->>DB: Commit business update E42
-    C--xS: Crash trước khi store offset
-    Note over S,C: Consumer restart từ stored offset cũ
-    S->>C: Giao lại E42
-    C->>DB: Dedup theo eventId
-    C->>S: Store offset mới
+    C--xS: Crash before storing offset
+    Note over S,C: Consumer restarts from older stored offset
+    S->>C: Redeliver E42
+    C->>DB: Dedup by eventId
+    C->>S: Store new offset
 ```
 
-Nguyên tắc: **commit side effect trước, rồi lưu offset**; sử dụng inbox/dedup hoặc thao tác idempotent ở downstream. Nếu lưu offset trước khi xử lý thành công, restart có thể bỏ qua message chưa thực sự được áp dụng.
+Rule: **commit side effects first, then store the offset**; use an inbox/dedup table or idempotent downstream operations. Storing the offset before processing succeeds risks skipping unapplied messages on restart.
 
-Nếu xử lý song song nhiều message, không được lưu offset của message **sau** khi message **trước** còn thất bại, vì điều đó có thể khiến lần restart bỏ qua khoảng trống nghiệp vụ. Cần theo dõi **contiguous committed offset** hoặc xử lý tuần tự theo stream/partition khi yêu cầu thứ tự nghiêm ngặt.
+When processing multiple messages concurrently, never store the offset of a **later** message while an **earlier** message is still failing, or a restart may skip the failed gap. Track the **contiguous committed offset** or process sequentially per stream/partition when strict order is required.
 
-### 8.4. Retry và poison message
+### 8.4. Retries and Poison Messages
 
-Không sao chép cơ chế `basicReject(requeue=true)` hoặc DLX/DLQ của classic/quorum queue rồi kỳ vọng stream xử lý giống hệt. Với Streams, producer/consumer có thể tự điều khiển retry **trước khi checkpoint**, có thể dùng `StreamRetryOperationsInterceptorFactoryBean` với stateless retry (Spring AMQP hỗ trợ từ 2.4.5), hoặc chuyển message lỗi sang một queue/sink điều tra riêng có chủ đích.
+Do not copy `basicReject(requeue=true)` or classic/quorum DLX/DLQ patterns and expect a stream to behave identically. With Streams, producers/consumers control retries **before checkpointing**—for example, using `StreamRetryOperationsInterceptorFactoryBean` for stateless retries (supported since Spring AMQP 2.4.5), or explicitly forwarding failed messages to a dedicated investigation queue/sink.
 
-Những lỗi không thể phục hồi (payload sai schema, ID không hợp lệ) cần chính sách **quarantine/parking** rõ ràng trước khi tiến offset qua chúng. Nếu gặp lỗi tạm thời, retry có backoff và giới hạn tài nguyên; nếu buộc phải tiếp tục dòng sự kiện, hãy ghi sự kiện thất bại một cách bền vững, có thể replay. **Stream listener container không hỗ trợ stateful retry giống queue container** theo hướng dẫn Spring AMQP.
+Unrecoverable errors (bad payload schema, invalid ID) need an explicit **quarantine/parking** policy before advancing the offset past them. For transient errors, retry with backoff and bounded resources; if the event stream must keep moving, persist failed events durably so they can be replayed later. **The stream listener container does not support stateful retries like standard queue containers**, per the Spring AMQP reference.
 
-## 9. Cấu hình Environment khi chạy cluster và nhiều replica
+## 9. Configuring Environment for Clusters and Multiple Replicas
 
-### 9.1. Metadata địa chỉ broker và điểm kết nối
+### 9.1. Broker Address Metadata and Connection Endpoints
 
-Stream client có thể cần hai bước kết nối: tới **locator/entry node** để lấy metadata; sau đó tới **leader hoặc replica** cho producer/consumer. Vì vậy một host trong `uris(...)` reachable chưa đủ: địa chỉ node do metadata trả về cũng phải reachable.
+The Stream client may connect in two steps: first to a **locator/entry node** for metadata, then to the **leader or replica** for producers/consumers. Making one host in `uris(...)` reachable is therefore not enough: the node addresses returned in metadata must also be reachable.
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách kiểm tra |
+| Symptom | Common cause | How to verify |
 | --- | --- | --- |
-| TCP 5552 bị từ chối | Plugin chưa bật, cổng chưa expose, firewall | Kiểm tra listener stream trên broker và routing mạng |
-| Environment tạo được nhưng producer mở không được | Advertised hostname không phân giải hoặc port metadata sai | Kiểm tra hostname/port node được broker quảng bá, DNS, NAT |
-| Client trong Docker kết nối sai `localhost` | `localhost` là container hiện tại hoặc client áp dụng local development fallback | Dùng đúng hostname mạng và resolver/advertised host |
-| TLS handshake thất bại | CA, hostname, SNI hoặc certificate không phù hợp với metadata | Xác minh trust chain và advertised addresses |
-| `ACCESS_REFUSED` hoặc lỗi vhost | Sai username/password/quyền | Kiểm tra credential, vhost, user permissions |
-| Client thấy stream không tồn tại | Chưa provision, sai vhost, tên stream nhầm | Xác nhận StreamAdmin/CLI đã tạo đúng stream |
-| Consumer không thấy dữ liệu cũ | Offset bắt đầu `next()` hoặc stored offset đã gần cuối | Kiểm tra name, offset specification và retention |
-| Consumer nhận lại dữ liệu | Stored offset lag so với xử lý thành công | Thiết kế idempotency, tăng tần suất checkpoint cân đối |
-| Replica khác ghi đè offset | Nhiều consumer dùng một `name` không có coordination | Dùng name khác, hoặc super stream single active consumer phù hợp |
+| TCP 5552 refused | Plugin disabled, port unexposed, firewall | Check stream listener on broker and network routing |
+| Environment builds, producer fails to open | Advertised hostname unresolvable or wrong metadata port | Check broker advertised host/port, DNS, NAT |
+| Client in Docker connects to wrong `localhost` | `localhost` refers to the container itself or local dev fallback kicks in | Use proper network hostnames and resolver/advertised host |
+| TLS handshake fails | CA, hostname, SNI, or certificate mismatches metadata | Verify trust chain and advertised addresses |
+| `ACCESS_REFUSED` or vhost error | Wrong username/password/permissions | Verify credentials, vhost, user permissions |
+| Client reports stream does not exist | Not provisioned, wrong vhost, misspelled stream | Confirm `StreamAdmin`/CLI created the right stream |
+| Consumer misses older data | Starts at `next()` or stored offset is near the tail | Check name, offset specification, and retention |
+| Consumer receives duplicate data | Stored offset lags behind committed processing | Implement idempotency, balance checkpoint frequency |
+| Another replica overwrites offset | Multiple consumers share one `name` without coordination | Use distinct names, or super stream single active consumer |
 
-### 9.2. Bảo vệ tài nguyên
+### 9.2. Resource Protection
 
-`Environment` giữ connection và tài nguyên nền cho nhiều producer/consumer. Các tham số `maxProducersByConnection`, `maxConsumersByConnection`, `locatorConnectionCount` ảnh hưởng số connection thực; tăng số consumer quá cao có thể gây quá tải broker và client. Theo dõi:
+`Environment` holds connections and background resources across many producers/consumers. `maxProducersByConnection`, `maxConsumersByConnection`, and `locatorConnectionCount` govern actual connection counts; spawning too many consumers can overload both broker and client. Monitor:
 
-- **Connections** theo loại locator/producer/consumer, reconnect rate và thời gian phục hồi sau node failover.
-- **Publishing confirm latency** và số future publish đang chờ; nếu timeout, phân loại trạng thái chưa rõ, tránh retry nóng.
-- **Consumer lag** theo thời gian và khả năng replay còn nằm trong retention.
-- **Disk/stream segments**: stream là log giữ dữ liệu theo thời gian, phải đặt retention phù hợp dung lượng và nhu cầu kiểm toán.
-- **Memory, Netty buffers, threads, scheduler** ở JVM; bảo đảm `close()` khi shutdown.
+- **Connections** broken down by locator/producer/consumer, reconnect rate, and recovery time after node failover.
+- **Publishing confirm latency** and in-flight publish future count; on timeout, treat state as unknown and avoid hot retry loops.
+- **Consumer lag** over time and whether replay remains inside the retention window.
+- **Disk/stream segments**: streams retain logs over time, so size retention to disk capacity and audit requirements.
+- **JVM memory, Netty buffers, threads, schedulers**; ensure `close()` runs on shutdown.
 
-Một stream có thể được đọc bởi nhiều consumer độc lập, nhưng không có nghĩa mọi consumer đều chia việc như competing consumers của queue. Nếu nhu cầu là scale xử lý trên nhiều instance, cân nhắc **super streams (nhiều partition)** với cơ chế **single active consumer** và nhóm tiêu thụ được định nghĩa rõ. Khi dùng `@RabbitListener` cơ bản cho một stream, thuộc tính `concurrency` không tự biến stream thành nhiều partition.
+One stream can serve multiple independent consumers, which does not mean multiple consumers split work like competing queue consumers. If you need horizontal scaling across instances, consider **super streams (multiple partitions)** with **single active consumer** and well-defined consumer groups. On a standard stream `@RabbitListener`, the `concurrency` attribute does not magically partition the stream.
 
-### 9.3. Phân biệt lỗi publish và lỗi listener
+### 9.3. Distinguishing Publish Errors from Listener Errors
 
-`RabbitStreamTemplate.convertAndSend` trả future để biết kết quả publish; tương tự publisher confirms trên AMQP, lỗi mất kết nối sau gửi có thể khiến trạng thái **không xác định**. Không gắn side effect DB với một future chưa hoàn thành rồi khẳng định đã publish thành công. Với giao dịch quan trọng, dùng transactional outbox hoặc một nguồn sự kiện bền vững, cùng event ID ổn định và tiêu thụ idempotent.
+`RabbitStreamTemplate.convertAndSend` returns a future indicating publish status; as with AMQP publisher confirms, a disconnect after sending leaves the outcome **unknown**. Never commit a DB side effect tied to an uncompleted future and assume the publish succeeded. For critical workflows, use a transactional outbox or durable event source paired with stable event IDs and idempotent consumers.
 
-Ở phía consumer, **offset tracking không thay thế business transaction**. Nếu ghi vào database xong mà offset chưa kịp lưu, message có thể replay; nếu offset đã tiến mà nghiệp vụ thất bại, có thể bỏ sót dữ liệu. Giải quyết bằng transaction nghiệp vụ, retry rõ ràng, dedup và khả năng quan sát.
+On the consumer side, **offset tracking does not replace a business transaction**. Committing to the database without storing the offset causes replays; advancing the offset when business logic fails loses data. Address this through business transactions, explicit retries, deduplication, and observability.
 
-## 10. Quan sát stream bằng Spring AMQP và RabbitMQ
+## 10. Observing Streams with Spring AMQP and RabbitMQ
 
-Spring AMQP hỗ trợ Micrometer Observation cho `RabbitStreamTemplate` và stream listener container từ **Spring AMQP 3.0.5**. Có thể bật theo bean/factory khi có registry tương ứng:
+Spring AMQP supports Micrometer Observation for `RabbitStreamTemplate` and stream listener containers since **Spring AMQP 3.0.5**. Enable it on the bean/factory when an observation registry is present:
 
 ```java
 @Bean
@@ -574,102 +574,102 @@ StreamRabbitListenerContainerFactory observedStreamListenerFactory(
 }
 ```
 
-Tương tự `RabbitStreamTemplate` có `setObservationEnabled(true)`; cấu hình observation cụ thể còn phụ thuộc phiên bản Spring AMQP và Micrometer. Với `observationEnabled=true`, timer riêng có thể được thay bởi metrics sinh từ observation; kiểm tra dashboard trước khi giả định có cả hai số liệu.
+Similarly, `RabbitStreamTemplate` has `setObservationEnabled(true)`; exact observation behavior depends on Spring AMQP and Micrometer versions. When `observationEnabled=true`, standalone timers may be replaced by observation-derived metrics; check your dashboards before assuming both emit.
 
-| Nguồn chỉ số | Cần quan sát | Ý nghĩa |
+| Metric source | What to observe | Meaning |
 | --- | --- | --- |
-| RabbitMQ stream | Stream size, segment/retention, publish/deliver rate | Broker có giữ và phát dữ liệu đúng không? |
-| Producer | Future true/false/exception, publish latency, in-flight | Broker nhận được publish hay client đang nghẽn? |
-| Consumer | Offset đã đọc, stored offset, lag, lỗi xử lý | Có đang đọc kịp trước retention? |
-| JVM/Netty | Heap/direct memory, thread, connection count | Environment và consumer có dùng quá nhiều tài nguyên? |
-| Business DB | Tỷ lệ xử lý trùng, transaction error | Replay có tạo side effect lặp không? |
+| RabbitMQ stream | Stream size, segments/retention, publish/deliver rates | Is the broker storing and serving data properly? |
+| Producer | Future true/false/exception, publish latency, in-flight count | Is the broker accepting publishes or is the client backed up? |
+| Consumer | Read offset, stored offset, lag, processing errors | Is it keeping up ahead of retention? |
+| JVM/Netty | Heap/direct memory, threads, connection count | Are Environment and consumers overusing resources? |
+| Business DB | Duplicate rate, transaction errors | Are replays causing repeated side effects? |
 
-Tránh gắn `eventId` làm label metric vì cardinality quá cao; dùng trong trace/log có cấu trúc khi cần truy vết. Khi có nhiều replica, đặt tên Environment theo instance để việc điều tra connection dễ hơn, nhưng đừng nhầm **Environment ID** (chủ yếu để đặt tên connection) với **consumer name** dùng quản lý offset.
+Avoid putting `eventId` in metric labels due to high cardinality; use it in traces and structured logs for tracing instead. With multiple replicas, name each `Environment` per instance to ease connection debugging, but do not confuse **Environment ID** (mainly for connection naming) with **consumer name** (used for offset tracking).
 
-## 11. Bài thực hành end-to-end
+## 11. End-to-End Hands-On Lab
 
-**Mục tiêu:** tự thiết lập Environment, tạo stream, gửi/nhận event, kiểm tra offset/replay, sau đó mô phỏng lỗi kết nối và duplicate.
+**Goal:** set up an `Environment`, create a stream, send/receive events, test offsets and replay, then simulate network errors and duplicates.
 
-### Điều kiện ban đầu
+### Prerequisites
 
-1. Có RabbitMQ thử nghiệm đã bật `rabbitmq_stream`, địa chỉ 5552 và một virtual host có quyền thích hợp.
-2. Ứng dụng Spring Boot chứa dependency `spring-rabbit-stream` cùng phiên bản tương thích với `spring-rabbit`, có Spring Rabbit listener infrastructure.
-3. Dùng cấu hình bean thủ công trong mục 3.1 và code `StreamAdmin`, `RabbitStreamTemplate`, `StreamRabbitListenerContainerFactory` ở các mục 5–7; không sao chép đồng thời phần auto-config 3.2.
-4. Có `OrderProjectionService` và `AuditService` minh họa xử lý nghiệp vụ; trong bài lab có thể thay chúng bằng log/collection, nhưng production cần lưu trữ và idempotency thật.
+1. A test RabbitMQ instance with `rabbitmq_stream` enabled, port 5552 reachable, and a virtual host with appropriate permissions.
+2. A Spring Boot application containing `spring-rabbit-stream` matching `spring-rabbit`, with Spring Rabbit listener infrastructure.
+3. Use the manual bean setup from section 3.1 along with `StreamAdmin`, `RabbitStreamTemplate`, and `StreamRabbitListenerContainerFactory` from sections 5–7; do not copy section 3.2's auto-config at the same time.
+4. Placeholder `OrderProjectionService` and `AuditService` implementations; in the lab you can back them with logs/collections, though production requires real storage and idempotency.
 
-### Thử nghiệm A — Tạo stream và publish
+### Experiment A — Create Stream and Publish
 
-- Khởi động ứng dụng, kiểm tra stream `orders.history` tồn tại trong Management UI với queue type **stream**.
-- Gửi ba event khác nhau qua `OrderStreamPublisher.publishOrderEvent(...)` và quan sát `CompletableFuture` hoàn thành thành công.
-- Kiểm tra message có nằm trong stream và listener đã nhận. Đừng đánh đồng publish future thành công với consumer xử lý hoàn tất.
-- Dừng consumer, tiếp tục publish: message **vẫn được lưu trong stream** cho đến khi retention dọn dữ liệu cũ.
+- Start the application and verify `orders.history` exists in the Management UI with queue type **stream**.
+- Send three distinct events via `OrderStreamPublisher.publishOrderEvent(...)` and observe `CompletableFuture` completing successfully.
+- Verify the messages appear in the stream and the listener receives them. Do not equate a completed publish future with completed consumer processing.
+- Stop the consumer and keep publishing: messages **remain stored in the stream** until retention purges older segments.
 
-### Thử nghiệm B — Offset mặc định và replay
+### Experiment B — Default Offsets and Replay
 
-| Lần chạy | Cấu hình consumer | Kỳ vọng |
+| Run | Consumer configuration | Expectation |
 | --- | --- | --- |
-| 1 | Consumer **không tên**, không đặt offset | Mặc định `next()`, nhận message mới sau subscribe |
-| 2 | Consumer không tên với `OffsetSpecification.first()` | Đọc toàn bộ dữ liệu còn lưu trong retention |
-| 3 | Consumer có tên `orders-audit-reader`, manual tracking và `first()` | Lần đầu đọc từ đầu và ghi offset khi nghiệp vụ hoàn tất |
-| 4 | Khởi động lại consumer cùng tên từ bước 3 | Thường tiếp tục từ stored offset, có thể replay message sau checkpoint gần nhất |
-| 5 | Đổi sang consumer name mới khi muốn chạy kiểm toán | Có thể replay riêng, không sửa checkpoint của nhóm xử lý cũ |
+| 1 | **Unnamed** consumer, no offset set | Defaults to `next()`, receives only messages sent after subscribing |
+| 2 | Unnamed consumer with `OffsetSpecification.first()` | Reads all data still within retention |
+| 3 | Named consumer `orders-audit-reader`, manual tracking, `first()` | First run reads from start and stores offset after business work succeeds |
+| 4 | Restart the same named consumer from step 3 | Typically resumes from stored offset; may replay messages after latest checkpoint |
+| 5 | Switch to a new consumer name for an audit run | Replays independently without altering the original group's checkpoint |
 
-**Ghi chú:** khi đã có stored offset cho consumer name, nó có thể ghi đè `first()`; đừng tưởng `first()` luôn bắt đầu tại offset 0 trong mọi lần restart. Nếu retention đã xóa phần log cũ, không thể replay dữ liệu không còn tồn tại.
+**Note:** once a consumer name has a stored offset, that offset can override `first()`; do not assume `first()` always starts at offset 0 on every restart. If retention has already deleted older logs, expired history cannot be replayed.
 
-### Thử nghiệm C — Lỗi nghiệp vụ và lỗi mạng
+### Experiment C — Business and Network Failures
 
-| Tình huống | Cách thực hiện | Điều phải quan sát |
+| Scenario | How to simulate | What to observe |
 | --- | --- | --- |
-| Consumer thất bại trước side effect | Cho service ném exception trước DB commit | Offset không được cập nhật như một lần hoàn tất thành công; cần retry/quarantine rõ |
-| DB commit rồi consumer crash trước store offset | Mô phỏng đứt kết nối hoặc dừng process | Consumer có thể đọc lại event; dedup ngăn tác động trùng |
-| Producer timeout sau khi gửi | Chặn đường nhận confirm hoặc dùng test double | Không khẳng định broker chưa nhận; retry cùng event ID nếu cần |
-| Stream plugin/port 5552 không truy cập được | Tắt plugin hoặc chặn network trong môi trường lab | Lỗi connection cụ thể, không nhầm với 5672 của AMQP |
-| Client ở ngoài Docker/Kubernetes | Cố tình dùng advertised host không truy cập được | Environment có thể tới entry node nhưng producer/consumer lỗi metadata routing |
-| Consumer đứng yên quá retention | Giảm retention trong lab, dừng consumer đủ lâu | Dữ liệu đầu log bị dọn; replay thiếu lịch sử đã hết hạn |
+| Consumer fails before side effect | Throw exception in service before DB commit | Offset is not recorded as a successful completion; explicit retry/quarantine needed |
+| DB commits then consumer crashes before storing offset | Drop connection or kill process | Consumer may re-read the event; dedup prevents duplicate effect |
+| Producer times out after sending | Block confirmation path or use a test double | Never assume the broker missed it; retry with same event ID if needed |
+| Stream plugin/port 5552 unreachable | Disable plugin or block port in lab | Specific connection error, distinct from AMQP 5672 |
+| Client outside Docker/Kubernetes | Intentionally configure an unreachable advertised host | Environment reaches entry node, but producer/consumer fails metadata routing |
+| Consumer paused past retention | Reduce retention in lab and pause consumer long enough | Head of log gets purged; replay misses expired history |
 
-Đối với bài kiểm tra duplicate, gắn `eventId` vào payload và ghi dấu `processed_events(consumer_name, event_id)` với unique key **trong cùng transaction** với side effect. Kết quả đúng có thể là **message đến hai lần nhưng side effect chỉ được áp dụng một lần**.
+For the duplicate test, attach `eventId` to the payload and insert into `processed_events(consumer_name, event_id)` with a unique key **in the same transaction** as the business side effect. The expected result can be **message delivered twice, side effect applied once**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `com.rabbitmq.stream.Environment` quản lý gì? Vì sao không dùng `org.springframework.core.env.Environment` hoặc `CachingConnectionFactory` thay thế?
-2. Khi ứng dụng chỉ có Stream consumer và không mở AMQP 0-9-1 connection, khai báo `QueueBuilder.stream()` dựa trên `RabbitAdmin` có thể gặp vấn đề gì?
-3. `RabbitStreamTemplate.convertAndSend(...)` nhận tham số exchange/routing key giống `RabbitTemplate.convertAndSend(...)` không?
-4. Khi dùng `@RabbitListener` với Stream container, tại sao `concurrency="5"` không tạo năm stream consumer?
-5. Consumer không đặt tên có nhận message cũ trước khi khởi động không? Dùng `first()` có ý nghĩa gì?
-6. Vì sao có `name("audit")` rồi `first()` vẫn có thể đọc từ giữa stream sau restart?
-7. Đặt `context.storeOffset()` trước khi commit database có thể gây lỗi gì?
-8. Có thể dùng `basicReject(requeue=false)` để đẩy message lỗi trong stream vào DLX như quorum queue không?
-9. Vì sao `localhost:5552` reachable chưa đủ để kết luận producer có thể kết nối tới leader của stream trong Kubernetes?
-10. Khi nào nên dùng stream và khi nào nên dùng classic/quorum queue?
+1. What does `com.rabbitmq.stream.Environment` manage? Why can't you replace it with `org.springframework.core.env.Environment` or `CachingConnectionFactory`?
+2. When an app has only Stream consumers and opens no AMQP 0-9-1 connection, what problem can occur with `QueueBuilder.stream()` relying on `RabbitAdmin`?
+3. Does `RabbitStreamTemplate.convertAndSend(...)` take exchange/routing key arguments like `RabbitTemplate.convertAndSend(...)`?
+4. When using `@RabbitListener` with a Stream container, why doesn't `concurrency="5"` spawn five stream consumers?
+5. Does an unnamed consumer receive messages published before startup? What does `first()` change?
+6. Why might a consumer with `name("audit")` and `first()` still resume from the middle of a stream after restarting?
+7. What bug can occur if `context.storeOffset()` runs before committing the database transaction?
+8. Can you use `basicReject(requeue=false)` to send a failing stream message to a DLX like a quorum queue?
+9. Why is `localhost:5552` being reachable not enough to prove a producer can connect to a stream leader in Kubernetes?
+10. When should you choose a stream vs. a classic/quorum queue?
 
-## 12. Checklist cấu hình production
+## 12. Production Configuration Checklist
 
-| Hạng mục | Cần quyết định |
+| Item | Decision / Verification |
 | --- | --- |
-| Workload | Cần replay/event log hay chỉ cần work queue? |
-| Dependency | `spring-rabbit-stream` và `spring-rabbit` cùng dòng phiên bản? |
-| Plugin | `rabbitmq_stream` bật, port 5552/5551 mở đúng mạng? |
-| Bean lifecycle | Dùng một Environment dài hạn và đóng khi shutdown? |
-| Configuration owner | Chọn Boot auto-config hay custom Environment, tránh bean trùng/mơ hồ? |
-| Secrets/TLS | Tách secret, xác minh CA, hostname, vhost/permission? |
-| Cluster connectivity | Entry URIs, advertised host/port và addressResolver đúng? |
-| Provisioning | `StreamAdmin`/hạ tầng đã tạo stream; retention đủ cho replay và lag? |
-| Publishing | Kiểm tra future, giới hạn in-flight, có retry và idempotency khi kết quả không rõ? |
-| Consuming | Chọn offset initial, consumer name, auto/manual tracking; nhận thức replay? |
-| Business correctness | Side effect idempotent, không checkpoint quá sớm; lỗi được quarantine có kiểm soát? |
-| Scaling | Có partition/super stream nếu cần scale-out; không nhầm consumer name với work sharing? |
-| Observability | Publish latency, consumer lag, stored offset, stream size, broker/client reconnect, JVM resource? |
+| Workload | Need replay/event log, or just a work queue? |
+| Dependencies | `spring-rabbit-stream` and `spring-rabbit` on the same version line? |
+| Plugin | `rabbitmq_stream` enabled, ports 5552/5551 open on the right networks? |
+| Bean lifecycle | Single long-lived `Environment` closed cleanly on shutdown? |
+| Configuration owner | Boot auto-config vs. custom `Environment`, avoiding duplicate/ambiguous beans? |
+| Secrets/TLS | Externalized secrets, verified CA, hostname, vhost/permissions? |
+| Cluster connectivity | Entry URIs, advertised host/port, and `addressResolver` accurate? |
+| Provisioning | `StreamAdmin`/infra created streams; retention sized for replay and lag? |
+| Publishing | Future checked, in-flight bounded, retries and idempotency for unknown outcomes? |
+| Consuming | Initial offset, consumer name, auto/manual tracking chosen; replay accounted for? |
+| Business correctness | Idempotent side effects, no premature checkpoints, controlled quarantine for failures? |
+| Scaling | Partitioning/super streams used where horizontal scale is needed; not confusing consumer name with work sharing? |
+| Observability | Publish latency, consumer lag, stored offset, stream size, broker/client reconnects, JVM resources? |
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer`, `StreamAdmin` và factory.
-- [Spring AMQP — Stream Support bản 3.2](https://docs.spring.io/spring-amqp/reference/3.2/stream.html): đối chiếu API khi dùng Spring AMQP 3.x.
-- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment.builder()`, kết nối cluster, offset, producer/consumer, TLS, metadata.
-- [RabbitMQ Stream Java Client — EnvironmentBuilder API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/EnvironmentBuilder.html): các thuộc tính builder và address resolver.
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): đặc tính stream, retention, queue type `stream` và các giới hạn so với queue.
-- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): advertised address, kết nối trực tiếp và load balancer.
-- [RabbitMQ — Stream Java Client, Hello World](https://www.rabbitmq.com/tutorials/tutorial-one-java-stream): bật plugin, tạo stream, publish và consume.
-- [RabbitMQ — Stream Java Client, Offset Tracking](https://www.rabbitmq.com/tutorials/tutorial-two-java-stream): name, `first()`, manual tracking và replay.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.stream.*`, template auto-configuration và SSL theo phiên bản Boot.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer`, `StreamAdmin`, and factories.
+- [Spring AMQP — Stream Support v3.2](https://docs.spring.io/spring-amqp/reference/3.2/stream.html): API reference for Spring AMQP 3.x.
+- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment.builder()`, cluster connections, offsets, producers/consumers, TLS, metadata.
+- [RabbitMQ Stream Java Client — EnvironmentBuilder API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/EnvironmentBuilder.html): builder properties and address resolvers.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream traits, retention, `stream` queue type, and differences from queues.
+- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): advertised addresses, direct connections, and load balancers.
+- [RabbitMQ — Stream Java Client, Hello World](https://www.rabbitmq.com/tutorials/tutorial-one-java-stream): enabling the plugin, creating streams, publishing, and consuming.
+- [RabbitMQ — Stream Java Client, Offset Tracking](https://www.rabbitmq.com/tutorials/tutorial-two-java-stream): consumer names, `first()`, manual tracking, and replay.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.stream.*`, template auto-configuration, and SSL by Boot version.
 
-**Ghi nhớ:** `spring-rabbit-stream` tích hợp native RabbitMQ Stream Java Client vào Spring. `Environment` là **tài nguyên kết nối dài hạn** cho producer/consumer; `RabbitStreamTemplate` gửi theo tên stream; `StreamListenerContainer`/`@RabbitListener` đọc theo **offset**. Muốn hệ thống đáng tin cậy, phải cấu hình đúng plugin/port/metadata/TLS, quản lý offset sau nghiệp vụ, cân nhắc retention và xử lý **replay/duplicate** thay vì áp dụng máy móc ack/requeue/DLQ của classic hoặc quorum queue.
+**Key Takeaway:** `spring-rabbit-stream` integrates the native RabbitMQ Stream Java Client into Spring. `Environment` is a **long-lived connection resource** shared across producers/consumers; `RabbitStreamTemplate` publishes by stream name; `StreamListenerContainer`/`@RabbitListener` reads by **offset**. For a reliable system, configure the plugin, ports, metadata, and TLS accurately, store offsets only after business commits, size retention carefully, and design for **replay and duplicates** instead of mechanically copying classic or quorum queue ACK/requeue/DLQ patterns.

@@ -1,30 +1,30 @@
-# Xử lý trace đứt đoạn khi SDK đổi thread trong Spring AI
+# Handling Broken Traces When SDKs Switch Threads in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG/tool calling; đồng thời đo metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; simultaneously measure metrics, traces, tokens, cost, and latency to isolate regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện trace bị đứt khi SDK gửi request, đọc stream hoặc gọi callback trên executor/thread pool riêng.
-2. Phân biệt **context propagation trong process**, **trace propagation qua HTTP/RPC** và **MDC/log correlation**.
-3. Capture OpenTelemetry Context hoặc Micrometer context ở đúng boundary, khôi phục context trong callback và đóng scope trên chính thread đang chạy callback.
-4. Chọn giải pháp phù hợp khi SDK cho cấu hình executor, chỉ cung cấp callback, tự quản lý thread nội bộ hoặc đã được auto-instrument.
-5. Quản lý vòng đời span cho async call/stream qua complete, error, cancel; không để span mồ côi, span treo hoặc parent link sai.
-6. Kiểm thử trace parent-child qua thread switch, phân biệt lỗi propagation với sampling/exporter và liên kết trace với evaluation RAG, token usage, chi phí.
+1. Recognize broken traces when an SDK dispatches requests, reads streams, or invokes callbacks on its own executor or thread pool.
+2. Distinguish **in-process context propagation**, **cross-network HTTP/RPC trace propagation**, and **MDC/log correlation**.
+3. Capture OpenTelemetry Context or Micrometer context at the right boundary, restore context inside callbacks, and close scopes on the exact thread running the callback.
+4. Pick the right strategy when an SDK accepts an executor, exposes only callbacks, manages threads internally, or is already auto-instrumented.
+5. Manage span lifecycles for async calls/streams across complete, error, and cancel without orphan spans, leaked spans, or broken parent links.
+6. Test parent–child traces across thread switches, distinguish propagation bugs from sampling/exporter issues, and link traces with RAG evaluation, token usage, and cost.
 
-## 1. Dấu hiệu SDK đổi thread làm trace bị đứt
+## 1. Signs That an SDK Thread Switch Broke Your Trace
 
-Một ứng dụng Spring AI chạy trên WebFlux có thể xử lý request trên event-loop thread, sau đó gọi SDK model bất đồng bộ. SDK chuyển việc sang HTTP dispatcher, worker pool hoặc callback executor riêng. Kết quả model vẫn về và UI vẫn nhận chunks, nhưng tracing hiển thị:
+A Spring AI application running on WebFlux may handle an incoming request on an event-loop thread, then call an asynchronous model SDK. The SDK hands work off to an HTTP dispatcher, worker pool, or private callback executor. Model results arrive and the UI receives chunks, yet tracing shows:
 
-- Span HTTP có trace ID, còn callback xử lý câu trả lời không có current span.
-- Span model call trở thành một root trace mới thay vì child của request.
-- Log trong callback mất MDC hoặc correlation ID.
-- Span được tạo nhưng không stop khi stream bị hủy.
-- Trace có cùng trace ID nhưng quan hệ parent-child hoặc thời lượng không đúng.
+- The HTTP span has a trace ID, while the callback handling the answer has no current span.
+- The model call span becomes a new root trace instead of a child of the request.
+- Logs inside the callback lose MDC or the correlation ID.
+- A span is created but never stopped when the stream is cancelled.
+- Traces share a trace ID yet have wrong parent–child links or durations.
 
-Những dấu hiệu này cần được phân tích riêng. **Mất current context trong callback**, **không inject trace context vào request gửi sang provider**, và **span không được export do sampling/configuration** là ba nguyên nhân khác nhau.
+These symptoms must be analyzed separately. **Losing current context inside a callback**, **failing to inject trace context into the outbound provider request**, and **spans being dropped by sampling/exporter configuration** are three different root causes.
 
 ```mermaid
 flowchart LR
@@ -33,79 +33,79 @@ flowchart LR
     SDK --> NET["SDK HTTP dispatcher"]
     SDK --> CB["SDK callback thread B"]
     CB --> APP["Application callback"]
-    P -. "Context phải được capture" .-> CAP["Captured context"]
-    CAP -. "restore trong callback" .-> CB
-    NET -. "traceparent qua mạng" .-> PROVIDER["Model provider"]
+    P -. "Context must be captured" .-> CAP["Captured context"]
+    CAP -. "restore in callback" .-> CB
+    NET -. "traceparent over network" .-> PROVIDER["Model provider"]
     APP --> END["complete / error / cancel"]
 ```
 
-Đổi thread tự nó không làm một trace phân tán mất trace ID nếu instrumentation và propagation được cấu hình đúng. Vấn đề xuất hiện khi **context không được mang qua boundary**, hoặc SDK không được instrument ở điểm gửi request/callback.
+Switching threads by itself does not break a distributed trace when instrumentation and propagation are properly configured. Problems arise when **context is not carried across the boundary**, or the SDK is uninstrumented at outbound dispatch or callback invocation.
 
-## 2. Ba lớp propagation cần phân biệt
+## 2. Three Propagation Layers to Distinguish
 
-| Lớp | Câu hỏi | Cơ chế thường dùng | Lỗi thường gặp |
+| Layer | Question | Common Mechanism | Common Failure |
 | --- | --- | --- | --- |
-| **Trong cùng process** | Callback trên thread B biết span hiện hành nào? | OpenTelemetry Context, Micrometer Context Propagation, executor/callback wrapper | ThreadLocal của thread A không có trên B |
-| **Qua mạng** | Provider/service nhận request biết trace cha nào? | W3C Trace Context (traceparent, tracestate) hoặc propagator tương ứng | SDK HTTP client không inject headers hoặc propagation bị tắt |
-| **Log correlation** | Log của callback có trace/request ID không? | MDC bridge, logging instrumentation, ThreadLocal accessor | Trace đúng nhưng MDC chưa được restore; hoặc MDC có request ID nhưng span parent sai |
+| **In-process** | Which span is current for a callback on thread B? | OpenTelemetry Context, Micrometer Context Propagation, executor/callback wrappers | Thread A's `ThreadLocal` is absent on thread B |
+| **Over the network** | Does the receiving provider/service know the parent trace? | W3C Trace Context (`traceparent`, `tracestate`) or matching propagator | SDK HTTP client omits headers or propagation is disabled |
+| **Log correlation** | Do callback logs contain the trace/request ID? | MDC bridge, logging instrumentation, `ThreadLocal` accessor | Trace is intact while MDC was not restored; or MDC has request ID while span parent is wrong |
 
-Không dùng việc log có request_id làm bằng chứng tracing đúng. Một request ID có thể được truyền tường minh bằng tham số trong khi callback vẫn không có current span. Ngược lại, span có thể đúng nhưng logger chưa được cấu hình để thêm trace ID vào MDC.
+Do not treat `request_id` appearing in logs as proof of valid tracing. A request ID can be passed explicitly as a parameter while the callback still has no current span. Conversely, a span can be valid while the logger is not configured to populate trace IDs into MDC.
 
-### Trace ID, span ID và parent span ID
+### Trace ID, Span ID, and Parent Span ID
 
-- **Trace ID** liên kết nhiều spans thuộc cùng một trace.
-- **Span ID** định danh một operation cụ thể.
-- **Parent span ID** chỉ ra span nào trực tiếp tạo operation con.
-- **Baggage** mang metadata được propagator cho phép truyền qua service boundary; không nên dùng để chuyển dữ liệu nhạy cảm hoặc payload lớn.
+- **Trace ID** links multiple spans belonging to the same trace.
+- **Span ID** identifies a specific operation.
+- **Parent span ID** identifies which span directly spawned the child operation.
+- **Baggage** carries metadata across service boundaries per propagator rules; never use it for sensitive data or large payloads.
 
-Nếu callback chạy trên thread mới và không có context, code tạo span mới có thể vô tình tạo **root span khác**. Nếu context được capture nhưng parent span đã kết thúc, trace vẫn có thể liên kết đúng về mặt cấu trúc; tuy nhiên cần xem xét semantics của job detached và thời gian sống của parent.
+If a callback runs on a new thread without context, code creating a new span can accidentally start **another root span**. If context was captured after the parent span ended, the trace may still link structurally, though you must examine detached-job semantics and parent lifetimes.
 
-## 3. Vì sao SDK có thể đổi thread?
+## 3. Why Do SDKs Switch Threads?
 
-SDK async thường tách nhiều loại công việc:
+Async SDKs commonly separate multiple stages of work:
 
-| Thành phần | Vai trò | Thread có thể dùng |
+| Component | Role | Threads Potentially Used |
 | --- | --- | --- |
-| HTTP dispatcher | Gửi request và đọc response từ socket | Event loop/dispatcher riêng |
-| Streaming parser | Chuyển byte thành events/chunks | Reader/worker thread |
-| Callback executor | Gọi onNext, onError, onComplete hoặc listener | Executor do SDK quản lý hoặc do ứng dụng truyền |
-| Completion stage | Hoàn tất CompletableFuture | Thread hoàn tất upstream hoặc executor chỉ định |
-| Retry/backoff scheduler | Thực hiện retry, delay và timeout | Scheduler/timer riêng |
-| Tool callback | Chạy code tích hợp của ứng dụng | Executor riêng, có thể lồng nhiều async stages |
+| HTTP dispatcher | Sends requests and reads socket responses | Dedicated event loop / dispatcher |
+| Streaming parser | Converts bytes into events/chunks | Reader / worker thread |
+| Callback executor | Invokes `onNext`, `onError`, `onComplete`, or listeners | SDK-managed or application-supplied executor |
+| Completion stage | Completes a `CompletableFuture` | Upstream completing thread or specified executor |
+| Retry/backoff scheduler | Handles retries, delays, and timeouts | Dedicated scheduler/timer |
+| Tool callback | Runs application integration code | Separate executor, possibly nested async stages |
 
-Không phải SDK nào cũng dùng một thread cố định. Một request có thể nhận headers trên thread A, chunk đầu trên thread B, chunk tiếp theo trên thread C và terminal callback trên thread D. Không được lưu Scope hoặc biến currentSpan mutable toàn cục rồi giả định mọi callback chạy tuần tự trên một worker.
+Not every SDK sticks to a single thread. One request might receive headers on thread A, the first chunk on thread B, subsequent chunks on thread C, and the terminal callback on thread D. Never store an open `Scope` or global mutable `currentSpan` assuming every callback runs sequentially on one worker.
 
-### Phân biệt thread switch với process boundary
+### Distinguishing Thread Switches from Process Boundaries
 
-Nếu SDK gọi một service từ xa, propagation qua HTTP/RPC phải được thực hiện tại client transport. Nếu SDK chỉ chuyển callback sang thread khác trong cùng JVM, cần context propagation trong process. Một giải pháp chỉ bọc callback **không tự inject traceparent vào HTTP request**; một HTTP instrumentation inject header đúng cũng **không tự khôi phục current span trong callback ứng dụng**.
+If the SDK calls a remote service, HTTP/RPC propagation must happen on the client transport. If the SDK merely dispatches callbacks to another thread inside the same JVM, you need in-process context propagation. Wrapping callbacks alone **does not inject `traceparent` into outbound HTTP requests**; outbound HTTP header injection **does not restore the current span inside application callbacks**.
 
-## 4. Kiểm tra SDK trước khi sửa instrumentation
+## 4. Inspecting the SDK Before Adding Instrumentation Wrappers
 
-Trước khi thêm wrapper, xác định SDK cung cấp những điểm mở rộng nào:
+Before writing wrappers, check which extension points the SDK exposes:
 
-1. Có thể truyền Executor/ExecutorService vào client builder không?
-2. Có thể truyền callback executor riêng cho streaming listener không?
-3. Có API whenComplete, thenApply, listener hoặc event consumer mà ứng dụng kiểm soát không?
-4. SDK có dùng HTTP client đã được OpenTelemetry Java Agent hoặc Micrometer Tracing instrument không?
-5. SDK có context propagation integration riêng cho Reactor, OpenTelemetry hoặc framework không?
-6. SDK có tự tạo span model call hay Spring AI đã tạo observation/span tương ứng?
+1. Can you pass an `Executor`/`ExecutorService` into the client builder?
+2. Can you pass a separate callback executor to the streaming listener?
+3. Are there `whenComplete`, `thenApply`, listener, or event consumer APIs under your control?
+4. Does the SDK use an HTTP client already instrumented by OpenTelemetry Java Agent or Micrometer Tracing?
+5. Does the SDK provide built-in context propagation integration for Reactor, OpenTelemetry, or your framework?
+6. Does the SDK create its own model-call span, or does Spring AI already create the corresponding observation/span?
 
-Chọn đúng boundary sẽ giảm nguy cơ tạo span trùng. Nếu SDK đã được auto-instrument ở HTTP transport và Spring AI đã tạo model observation, không thêm một span “model call” thứ ba có cùng semantics chỉ để chữa log thiếu MDC.
+Picking the right boundary reduces the risk of duplicate spans. If the SDK is already auto-instrumented at HTTP transport and Spring AI already creates a model observation, do not add a third "model call" span with identical semantics just to patch missing MDC in logs.
 
-### Ma trận lựa chọn
+### Selection Matrix
 
-| SDK behavior | Cách xử lý ưu tiên |
+| SDK Behavior | Preferred Strategy |
 | --- | --- |
-| SDK nhận executor do ứng dụng cung cấp | Truyền executor được bọc bằng context đã capture hoặc executor propagation tích hợp |
-| SDK nhận callback/listener | Capture context lúc đăng ký; restore trong từng callback |
-| SDK trả CompletableFuture | Wrap callback/stage; chỉ định executor có propagation khi dùng *Async |
-| SDK tự tạo executor nhưng có hook để cấu hình | Bọc executor tại điểm cấu hình, kiểm tra callback thật |
-| SDK tự tạo thread và không có hook | Dùng callback wrapper, SDK integration hoặc auto instrumentation; nếu không có điểm nào phù hợp, ghi nhận giới hạn |
-| SDK gọi HTTP qua transport đã instrument | Xác minh outbound span và traceparent; tránh inject header lần hai |
+| SDK accepts an app-supplied executor | Pass an executor wrapped with captured context or built-in context propagation |
+| SDK accepts callbacks/listeners | Capture context upon registration; restore inside each callback |
+| SDK returns `CompletableFuture` | Wrap callbacks/stages; pass a propagating executor to `*Async` methods |
+| SDK creates its own executor with a config hook | Wrap the executor at the configuration hook; verify on real callbacks |
+| SDK creates internal threads with no hook | Use callback wrappers, SDK integration, or auto-instrumentation; if none apply, document the gap |
+| SDK uses an already-instrumented HTTP transport | Verify outbound spans and `traceparent`; avoid double header injection |
 
-## 5. OpenTelemetry Context: capture và khôi phục trong callback
+## 5. OpenTelemetry Context: Capture and Restore Inside Callbacks
 
-OpenTelemetry Java dùng Context để giữ span hiện hành và các context values khác. Khi gọi SDK trên một thread đang có parent span, capture context tại thời điểm đó:
+OpenTelemetry Java uses `Context` to hold the current span and other context values. When calling an SDK on a thread that holds a parent span, capture context at that exact moment:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -124,15 +124,15 @@ sdkClient.callAsync(request).whenComplete((response, error) -> {
 });
 ```
 
-`captured.makeCurrent()` khôi phục context trên **thread thực thi callback**. `Scope.close()` khôi phục context trước đó trên thread đó. Cách này hoạt động dù callback được SDK gọi từ worker khác hoặc được thực thi inline trên thread hoàn tất future.
+`captured.makeCurrent()` restores context on the **thread executing the callback**. `Scope.close()` restores whatever context was previously on that thread. This works whether the SDK invokes the callback from a worker pool or inline on the completing thread.
 
-### Không giữ Scope qua thời gian chờ async
+### Never Hold a Scope Open Across an Async Wait
 
-Sai lầm thường gặp là mở scope trước khi gọi SDK rồi đóng trong callback:
+A common mistake is opening a scope before invoking the SDK and closing it inside the callback:
 
 ```java
-// Không làm như vậy: scope được mở trên thread gọi
-// nhưng callback có thể chạy trên thread khác.
+// Do not do this: scope is opened on the calling thread
+// but the callback may run on a different thread.
 Scope scope = Context.current().makeCurrent();
 sdkClient.callAsync(request).whenComplete((response, error) -> {
     processResponse(response);
@@ -140,11 +140,11 @@ sdkClient.callAsync(request).whenComplete((response, error) -> {
 });
 ```
 
-Scope là trạng thái current của thread, không phải một handle có thể chuyển sang worker khác. Hãy capture Context (giá trị có thể khôi phục), rồi mở/đóng một scope mới **bên trong callback**.
+A `Scope` represents current thread state, not a handle transferable to another worker. Capture `Context` (a restorable immutable value), then open and close a fresh scope **inside the callback**.
 
-### Callback lồng nhau
+### Chained Callbacks
 
-whenComplete chỉ khôi phục context cho callback đó. Một stage tiếp theo hoặc callback khác không tự động được bảo đảm giữ context nếu nó chạy trên executor khác. Wrap từng callback cần tracing:
+`whenComplete` restores context only for that callback. A subsequent stage or downstream callback is not guaranteed to retain context if it runs on another executor. Wrap each callback that needs tracing:
 
 ```java
 Context captured = Context.current();
@@ -163,11 +163,11 @@ CompletableFuture<Result> result =
         }, evaluationExecutor);
 ```
 
-Đoạn mã minh họa việc restore context trong từng callback. Nếu mapResponse trả về CompletionStage mới, cần thiết kế propagation cho cả stage đó; không giả định scope của callback đầu sống sang công việc bất đồng bộ bên trong.
+This snippet illustrates restoring context inside each callback. If `mapResponse` returns a new `CompletionStage`, propagate context to that stage as well; never assume the first callback's scope stays active across nested async work.
 
-## 6. Bọc executor SDK cung cấp
+## 6. Wrapping an SDK-Supplied Executor
 
-Nếu SDK cho phép truyền executor, có thể capture context một lần ở boundary và tạo executor cố định cho request/operation:
+If the SDK lets you pass an executor, you can capture context once at the boundary and wrap an executor for that request/operation:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -176,32 +176,32 @@ import java.util.concurrent.Executor;
 Context captured = Context.current();
 Executor contextAwareExecutor = captured.wrap(delegateExecutor);
 
-// Truyền contextAwareExecutor vào SDK builder hoặc request options
-// nếu SDK thực sự dùng executor được cấu hình cho callbacks.
+// Pass contextAwareExecutor to the SDK builder or request options
+// if the SDK actually uses the configured executor for callbacks.
 SdkClient client = SdkClient.builder()
         .callbackExecutor(contextAwareExecutor)
         .build();
 ```
 
-`Context.wrap(Executor)` tạo executor wrapper dùng context đã capture. Điều này phù hợp khi mọi task được submit qua executor đó cần gắn với cùng operation. Nếu executor là dùng chung toàn ứng dụng, **không** tạo wrapper cố định bằng context của một request rồi chia sẻ cho tất cả requests; mỗi operation cần context đúng của chính nó.
+`Context.wrap(Executor)` returns an executor wrapper bound to the captured context. This fits when every task submitted through that executor belongs to the same operation. For an application-wide shared executor, **never** wrap it once with one request's context and share it across all requests; each operation needs its own context.
 
-### Capture theo từng task hay capture cố định?
+### Per-Task Capture vs. Fixed Capture?
 
-| Cách | Khi capture | Phù hợp khi |
+| Strategy | When Context Is Captured | Best When |
 | --- | --- | --- |
-| `captured.wrap(executor)` | Capture một Context trước khi bọc | Một SDK operation có nhiều callbacks cần cùng parent context |
-| `Context.taskWrapping(executor)` | Capture context tại thời điểm task được submit qua wrapper (theo API/version) | Executor dùng chung, task được submit khi current context đúng |
-| Wrap từng callback bằng `captured.makeCurrent()` | Khi callback chạy | SDK không cho cấu hình executor nhưng cho đăng ký listener/callback |
+| `captured.wrap(executor)` | Capture one `Context` before wrapping | One SDK operation fires multiple callbacks sharing one parent context |
+| `Context.taskWrapping(executor)` | Captures context at task submission time (per API/version) | Shared executor where tasks are submitted while the right context is current |
+| Wrap each callback with `captured.makeCurrent()` | When callback executes | SDK exposes no executor config, only listeners/callbacks |
 
-Đối với SDK submit task nội bộ từ thread không có current context, wrapper kiểu capture-at-submit có thể capture **context rỗng**. Trong trường hợp đó cần wrapper đã capture cố định ở boundary ban đầu hoặc truyền context vào callback tường minh.
+For SDKs that submit internal tasks from threads lacking current context, a capture-at-submit wrapper may capture an **empty context**. In that case, use a wrapper pre-captured at the original boundary or pass context explicitly into the callback.
 
-### Kiểm tra SDK có thực sự dùng executor đó
+### Verify the SDK Actually Uses That Executor
 
-Một số SDK chỉ dùng executor truyền vào cho callback; HTTP dispatcher, parser và retry scheduler vẫn có pool riêng. Hãy kiểm tra thread name/callback thực tế và trace spans. Đừng kết luận toàn bộ SDK đã được context-aware chỉ vì đã cấu hình một Executor.
+Some SDKs use the supplied executor solely for callbacks while keeping separate pools for the HTTP dispatcher, parser, and retry scheduler. Inspect actual thread names and trace spans. Never assume the entire SDK is context-aware just because you passed an `Executor`.
 
-## 7. SDK không cho cấu hình executor: bọc callback/listener
+## 7. When the SDK Exposes No Executor Hook: Wrap Callbacks/Listeners
 
-Khi SDK tự quản lý thread, điểm kiểm soát thường là callback mà ứng dụng đăng ký. Capture context **trước khi đăng ký** listener:
+When the SDK manages its own threads, your control point is the callback/listener registered by the application. Capture context **before registering** the listener:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -235,11 +235,11 @@ SdkStreamListener listener = new SdkStreamListener() {
 sdkClient.stream(request, listener);
 ```
 
-`SdkStreamListener` và `SdkEvent` là tên giao diện minh họa; thay bằng listener thật của SDK. Mỗi callback mở/đóng scope riêng. Không giữ một scope xuyên suốt thời gian stream vì callbacks có thể chạy trên nhiều threads.
+`SdkStreamListener` and `SdkEvent` are illustrative names; substitute the SDK's actual listener types. Each callback opens and closes its own scope. Never keep a single scope open for the duration of the stream because callbacks may run on different threads.
 
-### Nếu callback chỉ trả một CompletableFuture
+### When an SDK Only Returns a `CompletableFuture`
 
-Có thể bọc các completion callbacks bằng cùng captured context:
+Wrap completion callbacks with the captured context:
 
 ```java
 Context operationContext = Context.current();
@@ -258,13 +258,13 @@ future.whenComplete((response, error) -> {
 });
 ```
 
-Nếu SDK cung cấp future mà một thư viện khác đăng ký callback sau đó, callback của thư viện ấy có thể chạy ngoài scope này. Tốt nhất wrap **mỗi callback có thao tác tracing**, hoặc chuyển sang executor có propagation cho stage đó.
+If the SDK returns a future onto which another library later attaches a callback, that library's callback may execute outside this scope. Wrap **every callback performing traced work**, or chain onto an executor with propagation for that stage.
 
-## 8. Tạo span cho một SDK streaming operation
+## 8. Creating a Span for an SDK Streaming Operation
 
-Khi SDK không có instrumentation phù hợp và ứng dụng cần một span ở ranh giới subscription, có thể tạo một span custom. Phải xác định rõ đây là span **application-level SDK stream**, không trùng với span HTTP client do agent tạo.
+When an SDK lacks suitable instrumentation and the application needs a span at the subscription boundary, you can create a custom span. Ensure it clearly represents an **application-level SDK stream** span and does not duplicate an agent-created HTTP client span.
 
-Ví dụ Java sử dụng OpenTelemetry API:
+Java example using the OpenTelemetry API:
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -291,7 +291,7 @@ void onChunk(SdkEvent event) {
     try (Scope ignored = streamContext.makeCurrent()) {
         chunkCount.incrementAndGet();
         span.addEvent("sdk.stream.chunk");
-        // Không ghi raw prompt hoặc text nhạy cảm thành span attribute.
+        // Do not record raw prompts or sensitive text as span attributes.
         handleEvent(event);
     }
 }
@@ -313,11 +313,11 @@ void finish(String outcome, Throwable error) {
 }
 ```
 
-Đây là các method minh họa nằm trong một adapter; tracer, handleEvent và SdkEvent được cung cấp bởi ứng dụng/SDK. `SpanKind.INTERNAL` phù hợp nếu span mô tả operation nội bộ; span CLIENT cho lời gọi mạng nên do HTTP/RPC instrumentation hoặc adapter transport quản lý theo đúng semantics.
+These are illustrative methods inside an adapter; `tracer`, `handleEvent`, and `SdkEvent` are provided by the app/SDK. `SpanKind.INTERNAL` fits an internal wrapper operation; `CLIENT` spans for network calls should be managed by HTTP/RPC instrumentation or the transport adapter with proper semantics.
 
-### Kết thúc đúng một lần
+### Ending Exactly Once
 
-Streaming có thể phát terminal callback sau khi ứng dụng đã chủ động cancel. Dùng một cờ atomic hoặc cơ chế lifecycle idempotent để tránh gọi span.end() nhiều lần:
+Streaming may still fire a terminal callback after the application has actively cancelled. Use an atomic flag or idempotent lifecycle guard so `span.end()` is never called twice:
 
 ```java
 void onError(Throwable error) {
@@ -337,17 +337,17 @@ void cancel(SdkCallHandle handle) {
 }
 ```
 
-`SdkCallHandle` là kiểu minh họa. API cancel thật tùy SDK. Nếu SDK không có callback xác nhận cancel, ứng dụng có thể chỉ biết **đã yêu cầu hủy**, không được khẳng định provider đã dừng xử lý hoặc không tính phí. Ghi outcome và boundary rõ ràng.
+`SdkCallHandle` is an illustrative type; real cancel APIs vary by SDK. If the SDK provides no callback confirming cancellation, the app only knows it **requested cancellation**, not that the provider stopped processing or stopped billing. Record both outcome and boundary explicitly.
 
-### Không giữ span active ngoài callback
+### Do Not Keep a Span Active Outside Callbacks
 
-Span object có thể được giữ để ghi event/attribute theo contract của OpenTelemetry, nhưng current Scope chỉ tồn tại trong callback. span.end() chỉ gọi khi operation thực sự kết thúc theo boundary đã chọn. Với một request có nhiều model attempts, tạo span hoặc child operation theo attempt; không tái sử dụng một span đã end.
+You can hold the `Span` reference to attach events/attributes per OpenTelemetry's contract, while keeping the active `Scope` strictly inside callbacks. Call `span.end()` only when the operation actually finishes at the chosen boundary. For a request with multiple model attempts, create a separate span or child operation per attempt; never reuse an already-ended span.
 
-## 9. Micrometer Observation và ContextSnapshot
+## 9. Micrometer `Observation` and `ContextSnapshot`
 
-Nếu ứng dụng Spring Boot/Spring AI dùng Micrometer Observation và Micrometer Tracing, hãy theo **cùng instrumentation stack** thay vì tạo OpenTelemetry spans thủ công song song cho mọi thao tác.
+If your Spring Boot / Spring AI app uses Micrometer Observation and Micrometer Tracing, stick to **that same instrumentation stack** rather than creating manual OpenTelemetry spans in parallel for every operation.
 
-Micrometer Context Propagation capture/restore những ThreadLocal đã đăng ký bằng ContextSnapshot. Ví dụ:
+Micrometer Context Propagation captures and restores registered `ThreadLocal`s via `ContextSnapshot`. Example:
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -356,8 +356,8 @@ import io.micrometer.context.ContextSnapshotFactory;
 ContextSnapshotFactory snapshotFactory =
         ContextSnapshotFactory.builder().build();
 
-// Capture tại thread đang có Observation/ThreadLocals cần truyền,
-// với điều kiện các accessors tương ứng đã được đăng ký.
+// Capture on the thread holding the Observation/ThreadLocals to propagate,
+// provided the corresponding accessors are registered.
 ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 sdkClient.invokeAsync(request).whenComplete((response, error) -> {
@@ -371,11 +371,11 @@ sdkClient.invokeAsync(request).whenComplete((response, error) -> {
 });
 ```
 
-Snapshot chỉ capture giá trị mà các ThreadLocalAccessor đã đăng ký và có mặt tại thời điểm capture. Nếu OpenTelemetry Context chỉ nằm trong một carrier riêng và chưa được bridge/accessor phù hợp, không giả định captureAll() tự lấy được nó.
+`ContextSnapshot` captures only values with registered `ThreadLocalAccessor`s present at capture time. If an OpenTelemetry `Context` lives only in a separate carrier without a matching bridge/accessor, do not assume `captureAll()` picks it up automatically.
 
-### Dùng Observation cho lifecycle của operation
+### Using `Observation` for the Operation Lifecycle
 
-Ví dụ tạo Observation ở boundary ứng dụng:
+Example creating an `Observation` at the application boundary:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -387,8 +387,8 @@ Observation observation = Observation
 
 observation.start();
 
-// Capture context theo cấu hình Micrometer của ứng dụng.
-// Mỗi callback mở scope riêng và đóng ngay sau callback.
+// Capture context per the application's Micrometer configuration.
+// Each callback opens its own scope and closes it right after the callback.
 ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 sdkClient.invokeAsync(request).whenComplete((response, error) -> {
@@ -404,44 +404,44 @@ sdkClient.invokeAsync(request).whenComplete((response, error) -> {
 });
 ```
 
-Ví dụ rút gọn này chỉ phù hợp với **một completion callback duy nhất**. Với streaming listener nhiều events, không stop ở callback đầu tiên; giữ lifecycle cho đến complete/error/cancel, còn scope chỉ mở riêng trong từng callback. Nếu cần parent Observation, phải gắn parent từ request/orchestration theo Micrometer API và context propagation đã cấu hình.
+This compact example fits a **single completion callback**. For a multi-event streaming listener, do not stop on the first callback; keep the observation lifecycle open until complete/error/cancel while opening and closing scopes individually per callback. If a parent `Observation` is needed, attach the parent from the request/orchestration using Micrometer's API and configured context propagation.
 
-### Không trộn hai cơ chế tùy tiện
+### Do Not Mix Two Stacks Arbitrarily
 
-| Stack đang dùng | Ưu tiên |
+| Stack in Use | Preference |
 | --- | --- |
-| OpenTelemetry API/SDK hoặc Java Agent | io.opentelemetry.context.Context và instrumentation/propagators tương ứng |
-| Micrometer Observation + Micrometer Tracing | Observation, Context Propagation và bridge được Spring Boot cấu hình |
-| Spring Boot tích hợp OpenTelemetry qua Micrometer bridge | Theo bridge đang active; tránh tự tạo span song song cùng boundary |
-| SDK có instrumentation riêng | Kiểm tra integration đó tạo span nào, context carrier nào và callback nào được wrap |
+| OpenTelemetry API/SDK or Java Agent | `io.opentelemetry.context.Context` and corresponding instrumentation/propagators |
+| Micrometer Observation + Micrometer Tracing | `Observation`, Context Propagation, and Spring Boot-configured bridge |
+| Spring Boot integrating OpenTelemetry via Micrometer bridge | Follow the active bridge; avoid creating parallel spans at the same boundary |
+| SDK with built-in instrumentation | Inspect which spans, context carriers, and callbacks it wraps |
 
-Hai stack có thể tích hợp với nhau, nhưng phải biết bridge nào đang làm nhiệm vụ. Nếu vừa mở custom OTel span vừa tạo Micrometer Observation cùng tên cho một model call, backend có thể thấy duplicate spans/metrics và chi phí instrumentation tăng.
+The two stacks can interoperate, provided you know which bridge owns the boundary. Creating both a custom OTel span and a Micrometer Observation with the same meaning for one model call produces duplicate spans/metrics and extra instrumentation overhead.
 
-## 10. Trace qua mạng: kiểm tra outbound propagation riêng
+## 10. Traces Over the Network: Check Outbound Propagation Separately
 
-Context hiện hành trong JVM không tự đảm bảo provider nhận trace context. Với HTTP client được instrument, instrumentation thường:
+Having active context inside the JVM does not guarantee the provider receives trace context. With an instrumented HTTP client, instrumentation typically:
 
-1. Đọc current span/context tại lúc gửi request.
-2. Tạo client span theo cấu hình.
-3. Inject trace context vào HTTP headers, thường qua W3C Trace Context.
-4. Export span sau khi request/response kết thúc.
+1. Reads the current span/context when sending the request.
+2. Starts a client span per configuration.
+3. Injects trace context into HTTP headers, usually via W3C Trace Context.
+4. Exports the span after the request/response completes.
 
-Nếu SDK dùng HTTP transport riêng không được instrument, trace có thể kết thúc tại ứng dụng dù callback đã được khôi phục đúng. Hãy kiểm tra:
+If the SDK uses an uninstrumented custom HTTP transport, traces may terminate at your app even when callbacks restore context properly. Verify:
 
-- SDK dùng HTTP client nào và client đó có auto instrumentation không.
-- Có outbound client span hay không.
-- Request thực sự có traceparent/propagation headers theo policy không.
-- Proxy/gateway có xóa hoặc thay headers không.
-- Provider có trả trace context riêng hay chỉ hỗ trợ correlation ID.
+- Which HTTP client the SDK uses and whether it has auto-instrumentation.
+- Whether an outbound client span is created.
+- Whether the request actually carries `traceparent`/propagation headers per policy.
+- Whether a proxy/gateway strips or rewrites headers.
+- Whether the provider accepts/propagates trace context or only supports correlation IDs.
 
-### Không inject traceparent thủ công khi auto instrumentation đã làm
+### Do Not Manually Inject `traceparent` When Auto-Instrumentation Already Does
 
-Inject hai lần hoặc tạo span client trùng có thể làm parent sai, header bị ghi đè hoặc trace tree khó đọc. Nếu cần instrument transport tùy biến, dùng propagator API của OpenTelemetry tại **đúng outbound request boundary**, không tự ghép chuỗi traceparent từ trace ID/span ID bằng tay.
+Double-injecting or creating duplicate client spans can corrupt parents, overwrite headers, or clutter the trace tree. If you must instrument a custom transport, use OpenTelemetry's propagator API at the **exact outbound request boundary**, never hand-assembling `traceparent` strings from trace ID and span ID.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
-// Pseudocode: dùng TextMapSetter phù hợp với HTTP request builder.
+// Pseudocode: use a TextMapSetter matching the HTTP request builder.
 TextMapSetter<RequestBuilder> setter =
         (carrier, key, value) -> carrier.header(key, value);
 
@@ -450,40 +450,40 @@ GlobalOpenTelemetry.getPropagators()
         .inject(Context.current(), requestBuilder, setter);
 ```
 
-Đây là ví dụ API định hướng; RequestBuilder/setter phải khớp HTTP client thật và không nên dùng nếu agent/client instrumentation đã inject. Baggage cần allowlist; không đưa tenant secrets, prompt hoặc dữ liệu cá nhân vào headers.
+This is a directional API example; `RequestBuilder`/setter must match the real HTTP client and should not be used if agent/client instrumentation already injects headers. Baggage must be allowlisted; never put tenant secrets, prompts, or personal data into headers.
 
-## 11. Khi trace vẫn không thấy: propagation, sampling hay exporter?
+## 11. When Traces Are Still Missing: Propagation, Sampling, or Exporter?
 
-Không phải trace nào không xuất hiện cũng là context propagation failure.
+Not every missing trace is a context propagation failure.
 
-| Quan sát | Nguyên nhân cần kiểm tra | Bằng chứng |
+| Observation | Cause to Check | Evidence |
 | --- | --- | --- |
-| Callback không có current span, trace ID rỗng | Context không được capture/restore | Kiểm tra Context.current() trước và trong callback |
-| Callback có đúng trace ID nhưng span thành root | Parent context không được gắn lúc tạo span | Kiểm tra parent span ID và thời điểm tạo span |
-| Local spans đúng nhưng provider không thấy trace | Outbound HTTP/RPC propagation thiếu | Kiểm tra client span và headers ở transport |
-| Span có trong SDK nhưng backend không thấy | Sampling/exporter/collector/network | Kiểm tra sampled flag, exporter logs, collector |
-| Span xuất hiện nhưng không có end time | Terminal callback/cancel không stop span | Test complete/error/cancel và kiểm tra end timestamp |
-| Log thiếu trace ID nhưng trace tree đúng | MDC/logging correlation bridge chưa cấu hình | Kiểm tra logging instrumentation/accessor |
-| Có hai root traces cho một request | SDK hoặc callback tạo span từ Context.root()/không parent | Kiểm tra code tạo span và SDK instrumentation |
-| Parent span đã kết thúc trước job nền | Detached work dùng lifecycle parent không phù hợp | Chọn job trace riêng/span link/correlation |
-| Chỉ lỗi khi retry | Context capture ở lần đầu, attempt sau không dùng lại đúng context | Test từng attempt và executor submit boundary |
-| Trace mất khi streaming cancel | Cancel không tới adapter cleanup | Theo dõi cancel signal và span end |
+| Callback has no current span, trace ID empty | Context not captured/restored | Check `Context.current()` before and inside callback |
+| Callback has right trace ID yet span becomes root | Parent context not attached when building span | Check `parentSpanId` and span creation timing |
+| Local spans look right, provider sees no trace | Missing outbound HTTP/RPC propagation | Inspect client spans and transport headers |
+| Span exists in SDK, missing in backend | Sampling/exporter/collector/network | Check sampled flag, exporter logs, collector |
+| Span appears with no end time | Terminal callback/cancel failed to stop span | Test complete/error/cancel and verify end timestamps |
+| Logs lack trace ID while trace tree is right | MDC/logging correlation bridge unconfigured | Check logging instrumentation/accessors |
+| Two root traces appear for one request | SDK or callback created span from `Context.root()`/no parent | Inspect span-creation code and SDK instrumentation |
+| Parent span ended before background job | Detached work used an unsuitable parent lifecycle | Use a separate job trace / span link / correlation |
+| Fails only on retry | Context captured on first run; retries fail to re-apply right context | Test each attempt and executor submit boundary |
+| Trace lost when stream cancels | Cancellation does not reach adapter cleanup | Trace cancel signal and span end |
 
-### Kiểm tra theo thứ tự
+### Inspection Order
 
-1. Ghi nhận current trace/span trước khi gọi SDK.
-2. Ghi nhận current trace/span trong callback trên thread SDK.
-3. Xác minh callback có đúng parent context sau restore.
-4. Kiểm tra span được tạo có parent span ID đúng.
-5. Kiểm tra terminal callback có gọi end/stop.
-6. Kiểm tra sampled flag, exporter và collector.
-7. Kiểm tra outbound headers/client span nếu cần trace xuyên mạng.
+1. Log/inspect current trace/span before calling the SDK.
+2. Log/inspect current trace/span inside the callback on the SDK thread.
+3. Verify the callback has the right parent context after restoration.
+4. Verify the created span has the right `parentSpanId`.
+5. Verify terminal callbacks call `end`/`stop`.
+6. Check the sampled flag, exporter, and collector.
+7. Check outbound headers/client span if cross-network tracing is expected.
 
-Không log raw prompt, authorization headers hoặc nội dung tài liệu để chẩn đoán. Chỉ cần trace/span IDs, thread name, attempt ID và event type đã được kiểm soát.
+Never log raw prompts, authorization headers, or document contents for diagnostics. Trace/span IDs, thread names, attempt IDs, and controlled event types are sufficient.
 
-## 12. Kiểm thử context khi SDK callback đổi thread
+## 12. Testing Context When an SDK Callback Switches Threads
 
-Test sau dùng OpenTelemetry API để xác minh callback trên executor khác vẫn thấy đúng trace context. Nó không gọi provider thật.
+The test below uses the OpenTelemetry API to verify that a callback on another executor still sees the right trace context. It does not call a real provider.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -534,55 +534,55 @@ class SdkThreadContextTest {
 }
 ```
 
-Đoạn test là ví dụ với Tracer được cung cấp bởi test fixture/DI. Test kiểm tra current context, **chưa kiểm tra exporter đã tạo child span**.
+This test uses a `Tracer` provided by a test fixture/DI. It verifies current context, **not whether an exporter recorded a child span**.
 
-### Kiểm tra parent-child span thực sự
+### Testing Real Parent–Child Spans
 
-Một test tracing integration nên:
+A tracing integration test should:
 
-1. Dùng in-memory exporter hoặc test tracer provider.
-2. Tạo parent span và capture context.
-3. Chạy SDK callback trên single-thread executor có context wrapper.
-4. Tạo child span bên trong callback.
-5. Kết thúc child và parent.
-6. Xác nhận child có cùng trace ID, parent span ID bằng span ID của parent, và có end timestamp.
+1. Use an in-memory exporter or test tracer provider.
+2. Start a parent span and capture context.
+3. Run the SDK callback on a single-thread executor with the context wrapper.
+4. Start a child span inside the callback.
+5. End both child and parent spans.
+6. Assert the child has the same trace ID, `parentSpanId` equal to the parent's span ID, and a valid end timestamp.
 
-Không chỉ so trace ID: hai root spans có thể cùng trace ID do được gán context sai nhưng vẫn không có quan hệ parent-child như mong muốn.
+Never compare trace IDs alone: two root spans can share a trace ID due to misapplied context while still lacking the intended parent–child relationship.
 
-## 13. Kiểm thử stream terminal, cancel và thread reuse
+## 13. Testing Stream Termination, Cancel, and Thread Reuse
 
-Với SDK streaming, cần test cả callback nhiều lần và terminal:
+With streaming SDKs, test both multi-event callbacks and terminal paths:
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Result |
 | --- | --- |
-| onNext trên worker A, onComplete trên worker B | Mỗi callback đều khôi phục context đúng |
-| onError sau vài chunks | Span ghi exception và kết thúc đúng một lần |
-| Cancel trước chunk đầu | Span outcome cancelled, không tạo first-content metric |
-| Cancel sau một phần output | Partial response được đánh dấu, span dừng |
-| Callback terminal tới sau cancel | Cleanup idempotent, không end span hai lần |
-| Hai requests xen kẽ trên cùng pool | Không lẫn trace/tenant/correlation |
-| Retry | Mỗi attempt có span/context phù hợp và ID riêng |
-| Executor dùng chung | Không giữ captured context của request A cho request B |
-| Callback gọi async stage mới | Stage mới cũng được wrap hoặc dùng executor có propagation |
-| SDK tự tạo thread không có hook | Callback wrapper/instrumentation vẫn tạo được parent link ở boundary kiểm soát |
+| `onNext` on worker A, `onComplete` on worker B | Every callback restores context properly |
+| `onError` after several chunks | Span records exception and ends exactly once |
+| Cancel before first chunk | Span outcome cancelled, no first-content metric |
+| Cancel after partial output | Partial response flagged, span ended |
+| Terminal callback arrives after cancel | Idempotent cleanup, span never ended twice |
+| Two interleaved requests on the same pool | No cross-request mixing of trace/tenant/correlation |
+| Retries | Each attempt gets appropriate span/context and distinct ID |
+| Shared executor | Request A's captured context never leaks to Request B |
+| Callback spawns a new async stage | New stage is also wrapped or uses a propagating executor |
+| SDK spawns unhooked internal threads | Callback wrapper/instrumentation still creates parent link at controlled boundary |
 
-### Thread reuse là test bắt buộc
+### Thread Reuse Is a Mandatory Test
 
-Một worker pool thường tái sử dụng thread. Test request A chạy xong, rồi request B chạy trên cùng worker; callback B không được nhìn thấy context của A. Việc Scope.close() hoặc ContextSnapshot.Scope.close() khôi phục trạng thái trước đó là điều kiện quan trọng.
+Worker pools reuse threads. Test request A finishing, then request B running on the exact same worker; B's callbacks must never see A's context. `Scope.close()` or `ContextSnapshot.Scope.close()` restoring prior thread state is critical.
 
-### Cancellation phải đi qua cả SDK và observation
+### Cancellation Must Reach Both the SDK and the Observation
 
-Nếu ứng dụng chỉ stop span mà không gọi API cancel của SDK, provider có thể vẫn sinh tokens. Nếu chỉ cancel SDK mà không stop span, trace có thể treo. Adapter cần liên kết hai hành động và ghi rõ:
+If the application stops the span without calling the SDK's cancel API, the provider may keep generating tokens. If it cancels the SDK without stopping the span, traces may hang open. The adapter must coordinate both and record:
 
-- cancel_requested: ứng dụng đã yêu cầu cancel.
-- cancel_observed: SDK/stream đã phát tín hiệu cancel hoặc callback tương ứng.
-- provider_usage_state: final/partial/unavailable nếu provider có usage.
+- `cancel_requested`: the application requested cancellation.
+- `cancel_observed`: the SDK/stream emitted a cancel signal or matching callback.
+- `provider_usage_state`: final/partial/unavailable if provider usage exists.
 
-Không khẳng định provider đã ngừng tính phí chỉ vì subscriber đã cancel.
+Never claim the provider stopped billing simply because the subscriber cancelled.
 
-## 14. Spring AI và RAG: trace đúng phải gắn với đúng evidence
+## 14. Spring AI and RAG: Valid Traces Must Pair with Valid Evidence
 
-Trong ứng dụng RAG, một trace có thể gồm:
+In a RAG application, a trace may include:
 
 ```text
 HTTP request
@@ -598,94 +598,94 @@ HTTP request
   async evaluation job
 ```
 
-Nếu model callback được xử lý trên thread SDK mà context mất, trace có thể tách thành một root span. Nhưng ngay cả khi propagation đã đúng, **groundedness vẫn cần evidence provenance**:
+If model callbacks run on an SDK thread where context is lost, the trace splits into an orphan root span. Even when propagation works, **groundedness still requires evidence provenance**:
 
-- Lưu corpus/index version và ACL/filter context.
-- Lưu manifest tham chiếu đến chunks cuối cùng thực sự gửi vào đúng model call.
-- Gắn request_id, call_id, attempt_number, model/prompt/pipeline versions.
-- Đo retrieval latency, model TTFC, completion duration và client first-visible ở các boundary riêng.
-- Gắn token usage theo đúng attempt; cancel có thể làm usage cuối không có.
-- Chấm relevance, fact coverage, groundedness, citation support và completeness theo rubric.
+- Record corpus/index version and ACL/filter context.
+- Store a manifest referencing the exact final chunks sent to that model call.
+- Attach `request_id`, `call_id`, `attempt_number`, and model/prompt/pipeline versions.
+- Measure retrieval latency, model TTFC, completion duration, and client first-visible at separate boundaries.
+- Attach token usage to the exact attempt; cancellations may lack final usage.
+- Score relevance, fact coverage, groundedness, citation support, and completeness per rubric.
 
-Một trace parent-child đúng chỉ chứng minh quan hệ thực thi được ghi nhận; nó không chứng minh model đã nhận đủ bằng chứng hoặc câu trả lời đúng.
+A valid parent–child trace proves only that execution relationships were recorded; it does not prove the model received sufficient evidence or produced a right answer.
 
-### Tool calling nhiều lượt
+### Multi-Turn Tool Calling
 
-Một request có thể gọi model để chọn tool, chạy tool trên executor khác, rồi gọi model lần hai để tạo câu trả lời. Mỗi bước cần context:
+A request may call the model to choose a tool, run the tool on another executor, and call the model a second time to write the answer. Each step needs context:
 
-| Operation | Context cần liên kết |
+| Operation | Context to Link |
 | --- | --- |
 | Model call 1 | Request parent, model attempt 1 |
-| Tool execution | Child/linked operation với tool call ID và tenant policy |
-| Model call 2 | Cùng request, call ID mới, final tool result đã đưa vào prompt |
-| Evaluation job | Job span riêng hoặc liên kết trace phù hợp; evidence manifest đúng call 2 |
+| Tool execution | Child/linked operation with tool call ID and tenant policy |
+| Model call 2 | Same request, new call ID, final tool result placed into prompt |
+| Evaluation job | Separate job span or appropriate trace link; evidence manifest matching call 2 |
 
-Nếu tool SDK tự đổi thread, dùng cùng nguyên tắc capture/restore tại callback/executor boundary. Không gắn kết quả tool vào span model call 1 nếu kết quả chỉ được tạo ra sau call đó.
+If the tool SDK switches threads internally, apply the same capture/restore discipline at callback/executor boundaries. Never attach a tool result to model call 1's span if that result was only produced afterward.
 
-## 15. Metrics và trace attributes nên ghi gì?
+## 15. Which Metrics and Trace Attributes Should You Record?
 
-Dùng attributes có cardinality thấp để phân tích nhóm:
+Use low-cardinality attributes for group analysis:
 
-| Attribute/metric | Mục đích |
+| Attribute / Metric | Purpose |
 | --- | --- |
-| sdk.name, sdk.version | Phát hiện behavior thay đổi sau nâng cấp |
-| stage=model_stream/tool_callback/evaluation | Phân biệt operation |
-| outcome=completed/error/cancelled | Phân tích terminal |
-| executor.type hoặc nhóm executor | So sánh callback/thread boundary |
-| pipeline_version, model family | Phân tích regression theo phiên bản |
-| callback.thread.name (chỉ khi policy cho phép, tránh cardinality cao) | Chẩn đoán worker switch trong trace/log |
-| request_id, call_id, attempt_number | Correlation trong trace/log/audit, không làm metric labels |
-| trace_id, span_id, parent_span_id | Xác minh trace hierarchy |
-| first_content_latency, stream_duration | Đo độ trễ tại boundary rõ ràng |
-| usage_state, input/output tokens, estimated cost | Theo dõi usage coverage và chi phí |
+| `sdk.name`, `sdk.version` | Detect behavior shifts after upgrades |
+| `stage=model_stream/tool_callback/evaluation` | Distinguish operations |
+| `outcome=completed/error/cancelled` | Analyze terminal paths |
+| `executor.type` or executor group | Compare callback/thread boundaries |
+| `pipeline_version`, model family | Analyze regressions across versions |
+| `callback.thread.name` (only if policy permits; avoid high cardinality) | Diagnose worker switches in traces/logs |
+| `request_id`, `call_id`, `attempt_number` | Correlation in traces/logs/audits, never metric labels |
+| `trace_id`, `span_id`, `parent_span_id` | Verify trace hierarchy |
+| `first_content_latency`, `stream_duration` | Measure latency at explicit boundaries |
+| `usage_state`, input/output tokens, estimated cost | Track usage coverage and cost |
 
-Không đưa raw prompt, answer, document text, API key, authorization header hoặc tenant secrets vào span attributes. Trace có thể được nhiều hệ thống truy cập hơn kho dữ liệu nghiệp vụ.
+Never put raw prompts, answers, document text, API keys, authorization headers, or tenant secrets into span attributes. Tracing backends are often accessible to more systems than business data stores.
 
-### Phân biệt missing span và missing metric
+### Distinguishing Missing Spans from Missing Metrics
 
-Một span không được export vì sampling không nhất thiết có nghĩa metric cũng mất. Metrics có thể được ghi qua Observation handler khác. Ngược lại, span có thể được export nhưng metric không được tạo do handler/registry chưa cấu hình. Khi dashboard thiếu dữ liệu, kiểm tra **cả instrumentation path và exporter/registry**.
+A span dropped by sampling does not necessarily mean metrics are missing; metrics may be emitted by another `ObservationHandler`. Conversely, a span may be exported while metrics are absent due to an unconfigured handler or registry. When dashboards lack data, inspect **both the instrumentation path and the exporter/registry**.
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Một ứng dụng Spring AI nhận request req-007 trên thread reactor-http-nio-3. SDK model dùng callback executor riêng:
+A Spring AI application receives request `req-007` on thread `reactor-http-nio-3`. The model SDK uses its own callback executor:
 
-| Thời điểm | Thread | Sự kiện |
+| Timestamp | Thread | Event |
 | --- | --- | --- |
-| T0 | reactor-http-nio-3 | HTTP parent span đang active |
-| T1 | reactor-http-nio-3 | Gọi sdkClient.streamAsync() |
-| T2 | sdk-http-2 | SDK gửi request HTTP |
-| T3 | sdk-callback-5 | Callback chunk đầu, Span.current() là invalid |
-| T4 | sdk-callback-7 | Callback chunk tiếp theo, MDC không có request ID |
-| T5 | sdk-callback-7 | onComplete, span custom không được end |
+| T0 | `reactor-http-nio-3` | HTTP parent span is active |
+| T1 | `reactor-http-nio-3` | Calls `sdkClient.streamAsync()` |
+| T2 | `sdk-http-2` | SDK sends HTTP request |
+| T3 | `sdk-callback-5` | First chunk callback; `Span.current()` is invalid |
+| T4 | `sdk-callback-7` | Next chunk callback; MDC lacks request ID |
+| T5 | `sdk-callback-7` | `onComplete`; custom span is never ended |
 
-Trace backend cho thấy HTTP span và SDK HTTP client span có cùng trace ID, nhưng custom callback span là root. Một số request bị cancel giữa luồng.
+The tracing backend shows the HTTP span and SDK HTTP client span share a trace ID, while the custom callback span is a root span. Some requests are cancelled mid-stream.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Tại T3, cần capture/restore dữ liệu gì và ở thời điểm nào?
-2. Tại T2, điều gì chứng minh outbound propagation hoạt động? Có cần inject traceparent thủ công không?
-3. Vì sao cùng trace ID vẫn chưa chứng minh custom callback span có parent đúng?
-4. Làm thế nào xử lý callback trên sdk-callback-5 và sdk-callback-7 mà không giữ một Scope xuyên suốt?
-5. Khi cancel, cần kết thúc span và gửi tín hiệu gì tới SDK?
-6. Nếu SDK không cho cấu hình executor, chọn điểm propagation nào?
-7. Nếu auto instrumentation đã tạo HTTP client span và Spring AI đã tạo model observation, cần tránh lỗi gì khi thêm custom span?
+1. At T3, what needs to be captured/restored, and when?
+2. At T2, what proves outbound propagation works? Should `traceparent` be injected manually?
+3. Why does sharing a trace ID not prove the custom callback span has the right parent?
+4. How should callbacks on `sdk-callback-5` and `sdk-callback-7` be handled without keeping a single `Scope` open throughout?
+5. On cancellation, how should the span end and what signal should go to the SDK?
+6. If the SDK does not allow configuring an executor, where should propagation be placed?
+7. If auto-instrumentation already creates an HTTP client span and Spring AI already creates a model observation, what mistake must you avoid when adding a custom span?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Capture Context.current() khi request parent còn active, trước khi đăng ký stream/gọi SDK. Trong từng callback, dùng try (Scope ignored = captured.makeCurrent()) rồi đóng ngay sau callback.
-2. Kiểm tra SDK HTTP client span và header propagation ở outbound request/transport. Nếu auto instrumentation đã inject W3C trace context thì không inject thủ công lần nữa.
-3. Trace ID chỉ liên kết trace; parent span ID mới xác định quan hệ trực tiếp. Custom span có thể là root hoặc child của span khác trong cùng trace.
-4. Mỗi onNext, onError, onComplete tự mở/đóng scope bằng cùng captured context. Không lưu một Scope mở từ T1 rồi đóng ở T5.
-5. Gọi API cancel của SDK khi có thể, ghi cancel_requested/cancel_observed, và end span đúng một lần trong cleanup idempotent. Không khẳng định provider dừng tính phí ngay.
-6. Capture context trước khi đăng ký callback, bọc từng callback. Nếu SDK có listener hook, đặt wrapper tại listener adapter; nếu có SDK instrumentation, kiểm tra nó trước.
-7. Tránh duplicate spans/metrics cho cùng model call hoặc HTTP request. Xác định rõ boundary của custom span và parent relationship.
+1. Capture `Context.current()` while the request parent is active, before registering the stream / calling the SDK. Inside each callback, use `try (Scope ignored = captured.makeCurrent())` and close it immediately after the callback.
+2. Inspect the SDK HTTP client span and propagation headers on the outbound request/transport. If auto-instrumentation already injects W3C trace context, do not inject it manually a second time.
+3. Trace ID only groups spans into a trace; `parentSpanId` defines direct parent–child hierarchy. The custom span could be a root span or a child of the wrong span within the same trace.
+4. Each `onNext`, `onError`, and `onComplete` callback opens and closes its own scope using the captured context. Never retain a single `Scope` opened at T1 until T5.
+5. Invoke the SDK's cancel API when available, record `cancel_requested`/`cancel_observed`, and end the span exactly once in idempotent cleanup. Never claim the provider stopped billing immediately.
+6. Capture context before registering callbacks and wrap every callback. If the SDK exposes a listener hook, place the wrapper in the listener adapter; if built-in SDK instrumentation exists, inspect it first.
+7. Avoid duplicate spans/metrics for the same model call or HTTP request. Clearly define the custom span's boundary and parent relationship.
 
-## Ghi nhớ
+## Takeaways
 
-- **SDK đổi thread là một async boundary:** ThreadLocal không tự đi theo; capture context ở nơi parent còn active và restore trong từng callback.
-- **Context trong process khác propagation qua mạng:** callback wrapper không tự inject traceparent; outbound HTTP instrumentation cũng không tự khôi phục current span ở callback ứng dụng.
-- **Scope phải mở/đóng trên cùng thread:** dùng captured OpenTelemetry Context hoặc Micrometer ContextSnapshot; không chuyển một Scope đang mở sang worker khác.
-- **Chọn đúng điểm kiểm soát:** bọc executor SDK cung cấp, callback/listener hoặc async stage; SDK không có hook thì dùng instrumentation phù hợp và ghi rõ giới hạn.
-- **Quản lý lifecycle đầy đủ:** complete/error/cancel đều phải có cleanup; cancel cần phối hợp với API SDK và không đồng nghĩa provider đã ngừng tính phí.
-- **Kiểm tra parent span ID, không chỉ trace ID:** phân biệt propagation với sampling, exporter và MDC.
-- **Gắn tracing với chất lượng RAG:** trace đúng phải đi cùng evidence manifest, phiên bản prompt/model/pipeline, usage, cost, relevance, groundedness và citation support để giải thích regression.
+- **An SDK thread switch is an async boundary:** `ThreadLocal` does not follow automatically; capture context where the parent is active and restore it inside each callback.
+- **In-process context differs from network propagation:** a callback wrapper does not inject `traceparent`; outbound HTTP instrumentation does not restore the current span inside app callbacks.
+- **Scopes must open and close on the same thread:** use captured OpenTelemetry `Context` or Micrometer `ContextSnapshot`; never pass an open `Scope` to another worker.
+- **Pick the right control point:** wrap the SDK-supplied executor, callbacks/listeners, or async stages; if the SDK exposes no hooks, use appropriate instrumentation and document limitations.
+- **Manage the full lifecycle:** complete, error, and cancel all require cleanup; cancellation should coordinate with the SDK API and does not mean provider billing immediately stopped.
+- **Verify `parentSpanId`, not just trace ID:** separate propagation issues from sampling, exporter, and MDC issues.
+- **Connect tracing with RAG quality:** valid traces must be paired with evidence manifests, prompt/model/pipeline versions, usage, cost, relevance, groundedness, and citation support to explain regressions.

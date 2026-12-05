@@ -1,63 +1,63 @@
-# Bean phụ thuộc giữ tham chiếu cũ và cách kiểm chứng
+# Dependent Beans Holding Stale References and How to Verify
 
-Spring Cloud Config có thể cập nhật `Environment` của một ứng dụng đang chạy, nhưng điều đó không có nghĩa mọi object được tạo từ cấu hình cũ đều tự thay đổi. Một bean singleton có thể giữ lại URL, timeout, collection hoặc HTTP client đã tạo từ giá trị cũ. Sau khi refresh, bean cấu hình có thể đã nhận giá trị mới trong khi object dẫn xuất nằm trong bean phụ thuộc vẫn tiếp tục dùng trạng thái cũ.
+Spring Cloud Config can update the `Environment` of a running application, yet that does not mean every object created from old configuration automatically updates itself. A singleton bean may hold onto a URL, timeout, collection, or HTTP client created from old values. After a refresh, the configuration bean may have received new values while the derived object living inside a dependent bean continues using old state.
 
-Để xử lý đúng, cần hiểu sự khác nhau giữa **tham chiếu proxy**, **target bên trong proxy** và **giá trị hoặc tài nguyên mà bean phụ thuộc đã chụp lại**. `@RefreshScope` làm mới target của bean được đánh dấu; nó không tự tìm và xây dựng lại mọi object mà các bean khác từng tạo từ target đó.
+To handle this properly, you need to understand the difference between a **proxy reference**, the **target inside the proxy**, and **values or resources captured by a dependent bean**. `@RefreshScope` refreshes the target of the annotated bean; it does not automatically locate and rebuild every object that other beans previously created from that target.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cách `@RefreshScope` dùng proxy và cache target.
-- Phân biệt tham chiếu proxy còn hợp lệ với object dẫn xuất đã giữ giá trị cũ.
-- Nhận diện bean singleton cache cấu hình hoặc tài nguyên trong constructor và `@PostConstruct`.
-- Chọn cách làm mới bean phụ thuộc: dùng proxy động, đưa bean phụ thuộc vào refresh scope hoặc xây dựng lại tài nguyên có kiểm soát.
-- Kiểm chứng giá trị trước và sau refresh bằng log, Actuator và kiểm thử tự động.
-- Tránh các lỗi thường gặp khi đặt `@RefreshScope` trên lớp cấu hình hoặc bean không thể refresh.
+- Describe how `@RefreshScope` uses a proxy and target cache.
+- Distinguish a still-valid proxy reference from a derived object holding stale values.
+- Identify singleton beans that cache configuration or resources in constructors and `@PostConstruct`.
+- Choose how to refresh dependent beans: dynamic proxy reads, placing the dependent bean in refresh scope, or controlled resource reconstruction.
+- Verify values before and after refresh using logs, Actuator, and automated tests.
+- Avoid common mistakes when placing `@RefreshScope` on configuration classes or non-refreshable beans.
 
-## Refresh thực sự làm gì?
+## What Does Refresh Actually Do?
 
-Khi ứng dụng nhận thay đổi cấu hình, quy trình refresh thường gồm hai phần:
+When an application receives configuration changes, the refresh process typically has two parts:
 
-1. Cập nhật `Environment` từ nguồn cấu hình hiện tại, chẳng hạn Config Server.
-2. Làm mới các bean thuộc `RefreshScope` bằng cách xóa target đã cache. Target mới được khởi tạo lười ở lần gọi phương thức tiếp theo và nhận giá trị từ `Environment` đã cập nhật.
+1. Updating the `Environment` from the current configuration source, such as Config Server.
+2. Refreshing beans in `RefreshScope` by evicting cached targets. The new target is lazily initialized on the next method call and receives values from the updated `Environment`.
 
-`@RefreshScope` tạo một proxy có vòng đời ổn định để các bean khác có thể inject. Proxy giữ một target đã khởi tạo trong scope. Khi refresh xóa target khỏi cache, tham chiếu proxy ở các bean phụ thuộc vẫn còn, nhưng lần gọi tiếp theo đi qua proxy sẽ tạo hoặc lấy target mới.
+`@RefreshScope` creates a proxy with a stable lifecycle so other beans can inject it. The proxy holds an initialized target inside the scope. When refresh evicts the target from the cache, the proxy reference in dependent beans remains intact, and the next call routed through the proxy creates or retrieves the new target.
 
 ```mermaid
 flowchart TD
-    A[Config Server có cấu hình mới] --> B[Client refresh Environment]
-    B --> C[RefreshScope xóa target đã cache]
-    C --> D[Bean phụ thuộc vẫn giữ proxy]
-    D --> E[Lần gọi phương thức tiếp theo]
-    E --> F[Proxy tạo target mới]
-    F --> G[Target đọc giá trị cấu hình mới]
+    A[Config Server has new configuration] --> B[Client refreshes Environment]
+    B --> C[RefreshScope evicts cached target]
+    C --> D[Dependent bean still holds proxy]
+    D --> E[Next method invocation]
+    E --> F[Proxy creates new target]
+    F --> G[Target reads new configuration values]
 ```
 
-Vì vậy, việc một bean phụ thuộc giữ tham chiếu đến proxy không tự nó gây lỗi. Vấn đề xuất hiện khi bean đó gọi proxy một lần rồi lưu kết quả vào một field, hoặc tạo ra một tài nguyên độc lập mà proxy không quản lý.
+Therefore, a dependent bean holding a reference to a proxy does not cause a bug by itself. The problem arises when that bean calls the proxy once and stores the result in a field, or constructs an independent resource that the proxy does not manage.
 
-## Phân biệt proxy, target và snapshot
+## Distinguishing Proxy, Target, and Snapshot
 
-| Thành phần | Ý nghĩa | Sau refresh |
+| Component | Meaning | After Refresh |
 |---|---|---|
-| Proxy được inject vào singleton | Đối tượng trung gian mà bean phụ thuộc giữ | Thường vẫn là cùng một tham chiếu; nó trỏ đến target mới khi được gọi |
-| Target của bean `@RefreshScope` | Instance thực hiện logic và giữ cấu hình đã bind | Bị loại khỏi cache; được tạo lại khi proxy được sử dụng tiếp |
-| Giá trị được đọc một lần và lưu vào field | Snapshot như `URI`, `Duration`, `Map` hoặc chuỗi | Không tự thay đổi |
-| Tài nguyên được tạo từ cấu hình cũ | `WebClient`, HTTP client, connection pool hoặc SDK client | Không tự xây lại chỉ vì bean nguồn đã refresh |
-| Bean singleton không thuộc refresh scope | Object được tạo một lần trong context | Không tự tạo lại; chỉ thay đổi nếu nó đọc một dependency động hoặc có logic cập nhật riêng |
+| Proxy injected into singleton | Intermediary object held by the dependent bean | Usually remains the same reference; routes to the new target when called |
+| Target of `@RefreshScope` bean | Instance executing logic and holding bound configuration | Evicted from cache; recreated when the proxy is next used |
+| Value read once and stored in a field | Snapshot such as `URI`, `Duration`, `Map`, or string | Does not change automatically |
+| Resource built from old configuration | `WebClient`, HTTP client, connection pool, or SDK client | Does not rebuild automatically just because the source bean refreshed |
+| Singleton bean outside refresh scope | Object created once in the context | Not recreated automatically; changes only if it reads a dynamic dependency or has its own update logic |
 
-Ví dụ: `PartnerEndpoint` được đánh dấu `@RefreshScope`, còn `PartnerAdapter` là singleton. `PartnerAdapter` inject proxy `PartnerEndpoint` và gọi `baseUrl()` trong constructor để lưu `capturedBaseUrl`. Sau refresh, proxy có thể trả URL mới qua `currentBaseUrl()`, nhưng field `capturedBaseUrl` vẫn là giá trị cũ vì nó là một `URI` độc lập đã được tạo và lưu từ trước.
+Example: `PartnerEndpoint` is annotated with `@RefreshScope`, while `PartnerAdapter` is a singleton. `PartnerAdapter` injects the `PartnerEndpoint` proxy and calls `baseUrl()` in its constructor to save `capturedBaseUrl`. After refresh, the proxy can return the new URL via `currentBaseUrl()`, yet the `capturedBaseUrl` field remains the old value because it is an independent `URI` created and saved earlier.
 
-## Ví dụ về bean phụ thuộc giữ giá trị cũ
+## Example of a Dependent Bean Holding Stale Values
 
-Giả sử ứng dụng cần gọi một dịch vụ đối tác. URL được quản lý trong Config Server:
+Suppose the application needs to call a partner service. The URL is managed in Config Server:
 
 ```yaml
 partner:
   base-url: https://partner-v1.example.com
 ```
 
-Bean cấu hình endpoint được đặt trong refresh scope:
+The endpoint configuration bean is placed in refresh scope:
 
 ```java
 public class PartnerEndpoint {
@@ -86,7 +86,7 @@ public class PartnerConfiguration {
 }
 ```
 
-Một singleton phụ thuộc giữ proxy, nhưng đồng thời chụp URL vào field:
+A dependent singleton holds the proxy, yet also captures the URL into a field:
 
 ```java
 @Component
@@ -95,8 +95,8 @@ public class PartnerAdapter {
     private final URI capturedBaseUrl;
 
     public PartnerAdapter(PartnerEndpoint endpoint) {
-        this.endpoint = endpoint; // Tham chiếu proxy
-        this.capturedBaseUrl = endpoint.baseUrl(); // Snapshot lúc khởi tạo
+        this.endpoint = endpoint; // Proxy reference
+        this.capturedBaseUrl = endpoint.baseUrl(); // Snapshot at initialization
     }
 
     public URI currentBaseUrl() {
@@ -109,18 +109,18 @@ public class PartnerAdapter {
 }
 ```
 
-Ban đầu, cả hai phương thức trả về `https://partner-v1.example.com`. Sau khi `Environment` được cập nhật thành `https://partner-v2.example.com` và refresh scope được làm mới:
+Initially, both methods return `https://partner-v1.example.com`. After the `Environment` is updated to `https://partner-v2.example.com` and the refresh scope is refreshed:
 
-- `currentBaseUrl()` gọi qua proxy, nên target mới trả URL v2.
-- `capturedBaseUrl()` trả field được gán trong constructor, nên vẫn là URL v1.
+- `currentBaseUrl()` calls through the proxy, so the new target returns the v2 URL.
+- `capturedBaseUrl()` returns the field assigned in the constructor, so it stays the v1 URL.
 
-Đây là dạng lỗi phổ biến khi singleton tạo `WebClient`, `RestClient`, `HttpClient`, route table hoặc cache từ giá trị của một bean refresh-scoped rồi giữ tài nguyên đó suốt vòng đời ứng dụng.
+This is a common failure mode when a singleton constructs a `WebClient`, `RestClient`, `HttpClient`, routing table, or cache from a refresh-scoped bean's value and holds that resource for the application's entire lifetime.
 
-## Cách thiết kế để bean phụ thuộc nhận cấu hình mới
+## Designing Dependent Beans to Receive New Configuration
 
-### Đọc qua proxy khi cần giá trị hiện tại
+### Reading Through the Proxy When Current Values Are Needed
 
-Nếu thao tác chỉ cần một giá trị đơn giản, hãy gọi phương thức của bean refresh-scoped tại thời điểm sử dụng và tránh lưu kết quả lâu dài:
+If an operation only needs a simple value, invoke the refresh-scoped bean's method at usage time and avoid storing the result long-term:
 
 ```java
 @Component
@@ -137,11 +137,11 @@ public class PartnerAdapter {
 }
 ```
 
-`endpoint` ở đây là proxy được Spring inject. Mỗi lần gọi `baseUrl()`, proxy phân giải target hiện tại. Cách này phù hợp với các giá trị được đọc thường xuyên và không cần xây tài nguyên đắt tiền từ chúng.
+Here `endpoint` is the Spring-injected proxy. Every time `baseUrl()` is called, the proxy resolves the current target. This approach works well for values read frequently that do not require building expensive resources from them.
 
-### Đưa bean phụ thuộc vào `@RefreshScope`
+### Placing the Dependent Bean in `@RefreshScope`
 
-Nếu bean phụ thuộc tạo tài nguyên từ cấu hình trong constructor hoặc `@PostConstruct`, có thể đặt chính bean đó trong refresh scope để nó được tạo lại cùng chu kỳ refresh:
+If the dependent bean builds resources from configuration in its constructor or `@PostConstruct`, you can place that bean itself in refresh scope so it is recreated in the same refresh cycle:
 
 ```java
 @Component
@@ -164,13 +164,13 @@ public class PartnerAdapter {
 }
 ```
 
-Khi refresh scope bị làm mới, target của `PartnerAdapter` cũng bị xóa. Lần gọi tiếp theo qua proxy `PartnerAdapter` sẽ tạo target mới; constructor đọc `PartnerEndpoint` qua proxy và nhận URL mới. Cách này phù hợp khi adapter và tài nguyên của nó có vòng đời gắn chặt với cấu hình.
+When refresh scope is refreshed, `PartnerAdapter`'s target is also evicted. The next call through the `PartnerAdapter` proxy creates a new target; the constructor reads `PartnerEndpoint` through its proxy and receives the new URL. This fits when the adapter and its resources have a lifecycle tightly coupled to configuration.
 
-Chỉ đưa những bean thực sự cần tái tạo vào refresh scope. Tạo lại connection pool, client hoặc tài nguyên lớn có thể tốn thời gian và ảnh hưởng các request đang chạy. Hãy kiểm tra cơ chế đóng tài nguyên cũ, timeout, retry và khả năng hoàn tất các thao tác đang diễn ra.
+Only place beans that truly need recreation into refresh scope. Recreating connection pools, clients, or heavy resources can be expensive and disrupt in-flight requests. Check old-resource closing mechanisms, timeouts, retries, and graceful completion of ongoing operations.
 
-### Dùng factory để tạo tài nguyên theo phiên bản cấu hình
+### Using a Factory to Build Resources by Configuration Version
 
-Nếu tài nguyên chỉ cần tạo khi có yêu cầu hoặc có thể cache theo cấu hình, dùng một factory đọc proxy hiện tại:
+If a resource only needs to be created on demand or can be cached by configuration, use a factory that reads the current proxy:
 
 ```java
 @Component
@@ -189,17 +189,17 @@ public class PartnerClientFactory {
 }
 ```
 
-Mỗi lần gọi factory, nó đọc URL hiện tại từ proxy rồi tạo client mới. Không nên tạo client mới cho mọi request nếu client quản lý connection pool; trong trường hợp đó, factory có thể giữ client theo version/config key và thay thế cache khi cấu hình thay đổi. Việc thay thế cần có chính sách đóng tài nguyên cũ và tránh tạo nhiều client trùng lặp.
+Each time the factory is called, it reads the current URL from the proxy and builds a new client. Do not create a new client for every request if the client manages a connection pool; in that case, the factory can cache the client by version/config key and swap the cache entry when configuration changes. Replacement must include a policy for closing old resources and avoiding duplicate client creation.
 
-### Tái tạo bean có snapshot bằng refresh scope
+### Recreating Beans with Snapshots via Refresh Scope
 
-Một bean phụ thuộc có thể được đặt trong `@RefreshScope` nếu snapshot của nó phải được tính lại khi refresh. Khi đó, cả bean nguồn lẫn bean phụ thuộc đều có proxy; refresh xóa target của cả hai. Ở lần gọi tiếp theo, target phụ thuộc được tạo lại và lấy target mới của dependency khi khởi tạo.
+A dependent bean can be placed in `@RefreshScope` if its snapshot must be recomputed on refresh. Both the source bean and dependent bean then have proxies; refresh evicts both targets. On the next call, the dependent target is recreated and acquires the dependency's new target during initialization.
 
-Nếu không thể đặt bean phụ thuộc vào refresh scope, hãy cung cấp một cơ chế cập nhật rõ ràng, chẳng hạn listener nhận sự kiện thay đổi cấu hình để thay thế cache hoặc tài nguyên. Listener phải đồng bộ việc đọc/ghi, tránh để request thấy trạng thái nửa cũ nửa mới và phải xử lý lỗi khi tài nguyên mới không tạo được.
+If the dependent bean cannot be placed in refresh scope, provide an explicit update mechanism—such as a listener receiving configuration change events to swap caches or resources. The listener must synchronize reads/writes, prevent requests from observing half-old/half-new state, and handle failures when the new resource cannot be created.
 
-## Đặt `@RefreshScope` đúng bean
+## Placing `@RefreshScope` on the Right Bean
 
-`@RefreshScope` nên được đặt trên bean có state cần tạo lại, thường là method `@Bean` hoặc component cụ thể:
+`@RefreshScope` should be placed on the bean with state that needs recreation, typically a specific `@Bean` method or component:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -214,15 +214,15 @@ public class PartnerConfiguration {
 }
 ```
 
-Không giả định rằng đánh dấu cả lớp `@Configuration` sẽ tự đưa tất cả bean được khai báo bên trong vào refresh scope. Spring Cloud lưu ý rằng các `@Bean` trong lớp cấu hình đó không mặc nhiên đều được refresh; bean phụ thuộc vào chúng cũng không tự được xây dựng lại. Hãy đánh dấu trực tiếp method `@Bean` cần refresh hoặc bean phụ thuộc cần tái tạo.
+Do not assume that annotating an entire `@Configuration` class automatically places all beans declared inside it into refresh scope. Spring Cloud notes that `@Bean` methods inside such a configuration class are not automatically refreshed; beans depending on them are not automatically rebuilt either. Explicitly annotate the `@Bean` method to refresh or the dependent bean that needs recreation.
 
-Với bean `@ConfigurationProperties`, cần hiểu cách binding của phiên bản Spring Cloud đang sử dụng. Bean mutable có thể được rebind theo cơ chế refresh; nếu bean hoặc cấu trúc bên trong giữ state bất biến và cần được thay instance, hãy xem xét refresh scope hoặc `spring.cloud.refresh.extra-refreshable` theo tài liệu phiên bản. Không phải mọi loại bean đều có thể refresh: `HikariDataSource` nằm trong danh sách `never-refreshable` mặc định của Spring Cloud. Với các tài nguyên như vậy, cần chiến lược tạo lại riêng hoặc restart ứng dụng.
+For `@ConfigurationProperties` beans, understand the binding behavior of your Spring Cloud version. Mutable beans can be rebound by the refresh mechanism; if a bean or its internal structure holds immutable state and requires instance replacement, evaluate refresh scope or `spring.cloud.refresh.extra-refreshable` per your version's documentation. Not every bean type is refreshable: `HikariDataSource` is in Spring Cloud's default `never-refreshable` list. For such resources, use a separate replacement strategy or application restart.
 
-## Refresh cấu hình từ Config Server
+## Refreshing Configuration from Config Server
 
-Một commit mới trong Git chưa tự làm thay đổi `Environment` của client đang chạy. Cần có luồng cập nhật cấu hình và trigger refresh, ví dụ gọi endpoint Actuator hoặc phát sự kiện qua Spring Cloud Bus.
+A new commit in Git does not automatically change the `Environment` of a running client. You need a workflow to update configuration and trigger a refresh, such as calling an Actuator endpoint or broadcasting an event via Spring Cloud Bus.
 
-Để dùng endpoint refresh trong môi trường thử nghiệm:
+To use the refresh endpoint in a test environment:
 
 ```yaml
 management:
@@ -232,26 +232,26 @@ management:
         include: health,refresh
 ```
 
-Sau khi Config Client lấy cấu hình mới, gọi:
+Once Config Client fetches the new configuration, call:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Phản hồi thường liệt kê các key thay đổi trong `Environment`. Refresh scope sau đó xóa target đã cache; target mới chỉ được tạo khi có lời gọi tiếp theo đến proxy. Do đó, ngay sau POST, log khởi tạo bean mới có thể chưa xuất hiện nếu chưa có request nào sử dụng bean đó.
+The response typically lists changed keys in the `Environment`. Refresh scope then evicts cached targets; new targets are created only when a subsequent call reaches the proxy. Thus, right after the POST, bean initialization logs may not appear yet if no request has used the bean.
 
-Endpoint refresh có thể làm thay đổi hành vi ứng dụng, nên phải được bảo vệ bằng xác thực, phân quyền và giới hạn truy cập mạng. Không expose công khai chỉ để tiện kiểm thử. Trong môi trường nhiều instance, cần refresh từng instance hoặc dùng Spring Cloud Bus để gửi thông báo đến các instance phù hợp.
+The refresh endpoint can alter application behavior, so it must be protected with authentication, authorization, and network access controls. Never expose it publicly merely for testing convenience. In multi-instance environments, refresh each instance or use Spring Cloud Bus to notify the appropriate instances.
 
-## Cách kiểm chứng bean phụ thuộc còn giữ giá trị cũ
+## How to Verify Whether Dependent Beans Still Hold Old Values
 
-Nên kiểm tra cả proxy và snapshot của bean phụ thuộc, thay vì chỉ xem log refresh. Có thể tạo một kiểm thử Spring Boot với cấu hình ban đầu:
+Inspect both the proxy and the dependent bean's snapshot instead of relying solely on refresh logs. You can write a Spring Boot test with an initial configuration:
 
 ```yaml
 partner:
   base-url: https://partner-v1.example.com
 ```
 
-Ví dụ kiểm thử minh họa:
+Illustrative test example:
 
 ```java
 @SpringBootTest(properties = "partner.base-url=https://partner-v1.example.com")
@@ -286,57 +286,57 @@ class RefreshReferenceTests {
 }
 ```
 
-Đoạn kiểm thử giả định `PartnerEndpoint` được đăng ký bằng method `@Bean` tên `partnerEndpoint` có `@RefreshScope`, `PartnerAdapter` là singleton như ví dụ trước, và dự án đã khai báo JUnit, Spring Boot Test cùng AssertJ. `refreshScope.refresh("partnerEndpoint")` xóa target của đúng bean đó. Lần gọi `currentBaseUrl()` tiếp theo tạo target mới; field `capturedBaseUrl` trong singleton không được gán lại.
+This test assumes `PartnerEndpoint` is registered via an `@Bean` method named `partnerEndpoint` annotated with `@RefreshScope`, `PartnerAdapter` is a singleton as in the earlier example, and the project includes JUnit, Spring Boot Test, and AssertJ. `refreshScope.refresh("partnerEndpoint")` evicts the target of that exact bean. The subsequent `currentBaseUrl()` call creates a new target; the `capturedBaseUrl` field on the singleton is not reassigned.
 
-Trong kiểm thử tích hợp với Config Server thật, thay thao tác thêm `MapPropertySource` bằng cập nhật cấu hình tại backend rồi trigger refresh theo quy trình ứng dụng. Có thể dùng `/actuator/refresh` hoặc Bus; sau đó kiểm tra cùng hai giá trị để chứng minh target proxy đã đổi còn snapshot vẫn cũ.
+In an integration test with a real Config Server, replace adding a `MapPropertySource` with updating configuration in the backend and triggering refresh via the application workflow. You can use `/actuator/refresh` or Bus; then assert both values to verify the proxy target changed while the snapshot stayed old.
 
-## Quy trình kiểm chứng trong môi trường chạy
+## Runtime Verification Workflow
 
-Khi điều tra sự cố, thực hiện theo trình tự:
+When troubleshooting an issue, follow this sequence:
 
-1. Ghi nhận giá trị cấu hình hiệu lực trước khi thay đổi, chẳng hạn URL hoặc timeout; không ghi secret vào log.
-2. Xác nhận Config Server đã phục vụ đúng application, profile và label mới.
-3. Trigger refresh ở client và kiểm tra danh sách key thay đổi.
-4. Gọi một phương thức trên bean refresh-scoped để buộc target mới được tạo.
-5. Ghi nhận giá trị từ proxy và giá trị snapshot mà bean phụ thuộc đang giữ.
-6. Kiểm tra tài nguyên dẫn xuất như HTTP client, pool, route table hoặc cache có được thay mới không.
-7. Kiểm tra log khởi tạo/hủy bean và metric để phát hiện target cũ hoặc tài nguyên bị rò rỉ.
-8. Lặp lại với ít nhất hai lần refresh để phát hiện cache chỉ được cập nhật ở lần đầu hoặc listener xử lý không ổn định.
+1. Record the effective configuration value before the change, such as URL or timeout; do not write secrets to logs.
+2. Confirm Config Server serves the right new application, profile, and label.
+3. Trigger refresh on the client and inspect the list of changed keys.
+4. Invoke a method on the refresh-scoped bean to force creation of the new target.
+5. Record the value returned via the proxy and the snapshot value held by the dependent bean.
+6. Verify whether derived resources such as HTTP clients, pools, routing tables, or caches were replaced.
+7. Inspect bean creation/destruction logs and metrics to detect stale targets or leaked resources.
+8. Repeat across at least two refresh cycles to catch caches updated only once or unstable listener handling.
 
-Actuator `env` có thể giúp xem property source và origin của key trong môi trường kiểm thử. Endpoint này có thể tiết lộ thông tin nhạy cảm; chỉ bật tạm thời với xác thực/phân quyền phù hợp và tắt sau khi điều tra. Log ứng dụng nên ghi tên bean, phiên bản cấu hình hoặc giá trị không nhạy cảm, không in toàn bộ object cấu hình.
+Actuator `env` can help inspect property sources and key origins in test environments. This endpoint can reveal sensitive details; enable it only temporarily with proper authentication/authorization and disable it after troubleshooting. Application logs should record bean names, config versions, or non-sensitive values—never print entire configuration objects.
 
-## Các lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 |---|---|---|
-| Giá trị qua proxy đã mới nhưng request vẫn gọi URL cũ | Bean phụ thuộc đã cache `WebClient`, URI hoặc route từ trước | Làm mới bean phụ thuộc, hoặc xây tài nguyên từ proxy hiện tại |
-| `@RefreshScope` đã đặt trên lớp `@Configuration` nhưng bean không đổi | Các method `@Bean` không mặc nhiên thuộc refresh scope | Đặt annotation trên từng method `@Bean` cần refresh |
-| Gọi `/actuator/refresh` nhưng chưa thấy target mới được tạo | Target được khởi tạo lười, chưa có lời gọi sau refresh | Gọi phương thức qua proxy rồi kiểm tra log tạo target |
-| Thay đổi Git nhưng client vẫn dùng giá trị cũ | Client chưa lấy cấu hình mới hoặc chưa trigger refresh | Kiểm tra Config Server response, refresh endpoint/Bus và changed keys |
-| Bean không thể refresh hoặc không đổi | Bean thuộc `never-refreshable`, ví dụ `HikariDataSource`, hoặc loại bean không được hỗ trợ | Chọn chiến lược thay thế tài nguyên hoặc restart có kiểm soát |
-| Lần đầu refresh đúng, lần sau sai | Cache/factory/listener quản lý vòng đời không đúng | Kiểm tra cache key, đồng bộ thay thế và cleanup tài nguyên cũ |
-| Giá trị trong Environment mới nhưng object vẫn giữ cấu hình cũ | Object được tạo từ snapshot trong constructor hoặc `@PostConstruct` | Đọc qua proxy mỗi lần cần hoặc tái tạo object phụ thuộc |
+| Value through proxy is new, yet requests still call old URL | Dependent bean cached `WebClient`, URI, or route beforehand | Refresh the dependent bean, or build resources from the current proxy |
+| `@RefreshScope` placed on `@Configuration` class, but bean did not change | `@Bean` methods are not automatically placed in refresh scope | Place the annotation on each `@Bean` method needing refresh |
+| Called `/actuator/refresh`, but no new target creation logged yet | Target is lazily initialized; no call has arrived after refresh | Call a method through the proxy and check target creation logs |
+| Git updated, but client still uses old values | Client has not fetched new config or refresh was not triggered | Check Config Server response, refresh endpoint/Bus, and changed keys |
+| Bean cannot refresh or does not change | Bean is in `never-refreshable`, e.g., `HikariDataSource`, or unsupported bean type | Choose a resource replacement strategy or controlled restart |
+| First refresh succeeds, subsequent refresh fails | Cache/factory/listener mismanages lifecycle | Check cache keys, replacement synchronization, and old resource cleanup |
+| Environment has new values, yet object keeps old config | Object was constructed from a snapshot in constructor or `@PostConstruct` | Read through the proxy on demand or recreate the dependent object |
 
-## Checklist thiết kế bean có thể refresh
+## Refreshable Bean Design Checklist
 
-- [ ] Xác định bean nào trực tiếp đọc cấu hình và bean nào tạo tài nguyên từ cấu hình đó.
-- [ ] Đặt `@RefreshScope` trên đúng method `@Bean` hoặc component cần tạo lại.
-- [ ] Không lưu snapshot cấu hình trong singleton nếu mong đợi nó tự thay đổi.
-- [ ] Nếu singleton tạo client/pool từ cấu hình, đưa nó vào refresh scope hoặc có factory/listener cập nhật riêng.
-- [ ] Kiểm tra proxy được inject thay vì giữ target hoặc object con lấy từ target.
-- [ ] Xác định cách đóng tài nguyên cũ và xử lý request đang chạy.
-- [ ] Kiểm tra bean thuộc `never-refreshable` hoặc yêu cầu restart.
-- [ ] Trigger refresh thật sự sau khi Config Client nhận cấu hình mới.
-- [ ] Kiểm thử cả giá trị proxy lẫn snapshot/tài nguyên trong bean phụ thuộc.
-- [ ] Bảo vệ Actuator endpoint và không ghi bí mật vào log.
+- [ ] Identify which beans read configuration directly and which build resources from that configuration.
+- [ ] Place `@RefreshScope` on the exact `@Bean` method or component that needs recreation.
+- [ ] Do not store configuration snapshots in singletons if they are expected to update automatically.
+- [ ] If a singleton builds clients/pools from configuration, place it in refresh scope or use a dedicated factory/listener for updates.
+- [ ] Verify the proxy is injected instead of retaining the target or child objects extracted from the target.
+- [ ] Define how old resources are closed and how in-flight requests are handled.
+- [ ] Check whether beans belong to `never-refreshable` or require a restart.
+- [ ] Actually trigger refresh after Config Client receives new configuration.
+- [ ] Test both proxy values and snapshots/resources inside dependent beans.
+- [ ] Secure Actuator endpoints and never log secrets.
 
-## Kết luận
+## Conclusion
 
-`@RefreshScope` giữ một proxy ổn định và quản lý target được tạo lười bên trong scope. Khi refresh, target đã cache bị loại bỏ; lần gọi tiếp theo qua proxy sẽ tạo target mới với cấu hình hiện tại. Vì thế, bean singleton inject proxy có thể nhìn thấy giá trị mới nếu nó gọi proxy tại thời điểm sử dụng.
+`@RefreshScope` maintains a stable proxy and manages lazily created targets inside the scope. On refresh, the cached target is evicted; the next call through the proxy creates a new target with the current configuration. Thus, a singleton bean injecting the proxy can observe new values if it calls the proxy at usage time.
 
-Giá trị hoặc tài nguyên mà bean phụ thuộc đã đọc và lưu lại trong constructor, `@PostConstruct` hay cache riêng sẽ không tự thay đổi. Hãy tránh snapshot dài hạn, hoặc làm mới chính bean phụ thuộc/tài nguyên dẫn xuất bằng refresh scope, factory hay listener có kiểm soát. Kiểm thử đồng thời giá trị qua proxy và giá trị được bean phụ thuộc giữ lại là cách rõ ràng để phát hiện tham chiếu cũ sau refresh.
+Values or resources that a dependent bean read and saved in its constructor, `@PostConstruct`, or a private cache will not update automatically. Avoid long-lived snapshots, or refresh the dependent bean/derived resources using refresh scope, a factory, or a controlled listener. Testing both the value returned via the proxy and the value retained by the dependent bean is a clear way to detect stale references after refresh.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Commons – Application Context Services và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+- [Spring Cloud Commons – Application Context Services and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [Spring Cloud Commons – Configuration Properties](https://docs.spring.io/spring-cloud-commons/reference/configprops.html)

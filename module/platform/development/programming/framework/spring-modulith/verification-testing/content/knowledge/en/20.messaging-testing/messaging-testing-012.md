@@ -1,44 +1,44 @@
-# Phân biệt event test với contract test của broker trong Spring Modulith
+# Distinguishing Event Tests from Broker Contract Tests in Spring Modulith
 
-## 1. Đặt đúng câu hỏi trước khi viết test
+## 1. Ask the Right Question Before Writing a Test
 
-Trong một ứng dụng Spring Modulith, module `ordering` có thể công bố `OrderConfirmed`. Một adapter của module `messaging` chuyển sự kiện đó thành JSON trên Kafka, còn module `billing` nhận message để khởi tạo yêu cầu thanh toán.
+In a Spring Modulith application, the `ordering` module may publish `OrderConfirmed`. An adapter in the `messaging` module converts that event into JSON on Kafka, while the `billing` module receives the message to initiate a payment request.
 
-Có ba nhận định rất dễ bị nhầm:
+Three claims are very easy to confuse:
 
-1. “`@ApplicationModuleTest` thấy `OrderConfirmed`, vậy consumer Kafka chắc đọc được JSON.”
-2. “JSON có thể serialize/deserialize, vậy nghiệp vụ chắc đã phát đúng event.”
-3. “Kafka broker đã nhận record, vậy yêu cầu thanh toán chắc đã commit.”
+1. “`@ApplicationModuleTest` observed `OrderConfirmed`, so the Kafka consumer can surely read the JSON.”
+2. “JSON serializes and deserializes, so business logic surely emitted the right event.”
+3. “The Kafka broker received the record, so the payment request surely committed.”
 
-Cả ba đều **không phải suy luận hợp lệ** nếu thiếu kiểm chứng bổ sung. Chúng nói về ba ranh giới khác nhau: **hành vi của application event**, **hợp đồng dữ liệu truyền tải**, và **đường tích hợp thực tế qua broker**.
+All three are **invalid inferences** without additional verification. They talk about three different boundaries: **application event behavior**, **transport data contracts**, and **the real integration path across a broker**.
 
-Bài **“Phân biệt event test với contract test của broker”** thuộc chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu học phần là rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, `ApplicationModules.verify()`, luật phụ thuộc module, `@ApplicationModuleTest`, kiểm thử sự kiện, database, tích hợp và quality gate CI để chặn phụ thuộc sai cũng như hồi quy.
+The lesson **“Distinguishing Event Tests from Broker Contract Tests”** belongs to the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. The course builds skills in verifying architectural boundaries with `ApplicationModules`, `ApplicationModules.verify()`, module dependency rules, `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to block invalid dependencies and regressions.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Trả lời **event test chứng minh điều gì**, và điều gì nằm ngoài phạm vi của nó.
-- Phân biệt **contract test không cần broker** với **contract verification chạy trên broker thật**.
-- Viết test với `Scenario.stimulate(...)`, `Scenario.publish(...)`, fixture JSON cố định, Jackson và Kafka Testcontainers.
-- Kiểm tra payload, version, key, topic, headers và serialization theo đúng boundary.
-- Phân biệt provider-side contract, consumer-driven contract và end-to-end business test.
-- Thiết kế ma trận quality gate kết hợp kiểm chứng cấu trúc `verify()` và kiểm thử runtime.
+- Answer **what an event test proves**, and what lies outside its scope.
+- Distinguish **brokerless contract tests** from **contract verification running over a real broker**.
+- Write tests with `Scenario.stimulate(...)`, `Scenario.publish(...)`, fixed JSON fixtures, Jackson, and Kafka Testcontainers.
+- Verify payloads, versions, keys, topics, headers, and serialization at the right boundary.
+- Distinguish provider-side contracts, consumer-driven contracts, and end-to-end business tests.
+- Design a quality gate matrix combining structural `verify()` checks and runtime tests.
 
-## 2. Bốn tầng kiểm chứng: đừng gom chung vào một “event test”
+## 2. Four Verification Layers: Do Not Lump Everything into One “Event Test”
 
-| Tầng | Câu hỏi kiểm chứng | Công cụ thường dùng | Điều **chưa** được chứng minh |
+| Layer | Question Verified | Common Tools | What Is **Not** Yet Proven |
 | --- | --- | --- | --- |
-| **Application event test** | Use case có phát event đúng? Listener trong Spring context có phản ứng đúng? | JUnit, `@ApplicationModuleTest`, `Scenario`, Mockito | Bytes, schema, routing, Kafka consumer group |
-| **Wire/message contract test** | Payload được serialize có đúng hợp đồng mà consumer đã cam kết? | Golden fixture, Jackson, JSON Schema, Avro/Protobuf, contract framework | Broker có chạy, listener có subscribe, DB có commit |
-| **Broker integration test** | Producer/consumer thực sự đi qua topic, key, headers, serialization/deserialization không? | Spring Kafka, Testcontainers, test consumer/probe | Business transaction cuối cùng chắc chắn thành công |
-| **Business integration/end-to-end test** | Luồng có tạo business effect chính xác và bền vững? | Broker + DB + service thật, Awaitility | Kiến trúc package/module không vi phạm |
+| **Application event test** | Did the use case emit the right event? Did in-context listeners react properly? | JUnit, `@ApplicationModuleTest`, `Scenario`, Mockito | Bytes, schema, routing, Kafka consumer groups |
+| **Wire/message contract test** | Does the serialized payload match the contract committed to consumers? | Golden fixtures, Jackson, JSON Schema, Avro/Protobuf, contract frameworks | Broker running, listener subscribed, DB committed |
+| **Broker integration test** | Do producer and consumer really traverse topic, key, headers, serialization/deserialization? | Spring Kafka, Testcontainers, test consumers/probes | Final business transaction definitely succeeded |
+| **Business integration/end-to-end test** | Does the flow produce accurate and durable business effects? | Broker + DB + real services, Awaitility | Package/module architecture stays unviolated |
 
-Ngoài bốn tầng runtime còn có **architecture test**: `ApplicationModules.verify()` xác nhận phụ thuộc được nhận diện theo code/package, không tự kiểm tra message schema hoặc broker.
+Beyond those four runtime layers sits the **architecture test**: `ApplicationModules.verify()` validates dependencies detected via code/packages without checking message schemas or brokers.
 
-**Quy tắc chọn test:** bắt đầu từ câu hỏi cần bảo vệ, rồi đặt điểm kích hoạt và điểm quan sát **ở hai phía của ranh giới liên quan**. Không cần khởi động Kafka để kiểm tra một phép mapping thuần Java; cũng không thể dùng mock `KafkaTemplate` để chứng minh Kafka thật deserialize được payload.
+**Test-selection rule:** start from the question you want to protect, then place trigger and observation points **on both sides of the relevant boundary**. You do not need to start Kafka to test pure-Java mapping; nor can a mocked `KafkaTemplate` prove real Kafka deserializes payloads properly.
 
-## 3. Luồng mẫu gồm domain event, transport message và consumer
+## 3. Sample Flow with Domain Event, Transport Message, and Consumer
 
-Ví dụ ứng dụng:
+Example application:
 
 ```text
 com.example.shop
@@ -56,7 +56,7 @@ com.example.shop
         └── BillingService.java
 ```
 
-Ba application module theo quy ước package mặc định: `ordering`, `messaging` và `billing`. `OrderConfirmed` là API sự kiện của ordering; `OrderConfirmedV1` là API hợp đồng truyền tải của messaging; các adapter/use case implementation nằm trong package `internal`.
+Three application modules under default package conventions: `ordering`, `messaging`, and `billing`. `OrderConfirmed` is `ordering`'s event API; `OrderConfirmedV1` is `messaging`'s transport contract API; adapters and use-case implementations reside in `internal` packages.
 
 ```mermaid
 flowchart LR
@@ -73,13 +73,13 @@ flowchart LR
     T4["Business test"] -.->|"Committed effect"| B
 ```
 
-Một **Spring application event** có thể được dispatch trực tiếp dưới dạng object Java trong cùng context. Kafka thì truyền **record bytes** cùng topic, partition, key và headers.
+A **Spring application event** can be dispatched directly as a Java object within the same context. Kafka transmits **record bytes** with a topic, partition, key, and headers.
 
-Ngay cả khi lớp Java của domain event và payload có cùng các field, **hai đường này không có cùng hợp đồng**. Việc đổi tên package hoặc một trường nội bộ có thể không ảnh hưởng Spring event test nhưng làm hỏng consumer ở process khác.
+Even when the Java class of a domain event and payload share the exact same fields, **the two paths do not share the same contract**. Renaming a package or internal field might leave Spring event tests green while breaking consumers in another process.
 
-## 4. Event test: kiểm tra hành vi phát sự kiện từ use case
+## 4. Event Tests: Verifying Event Emission from a Use Case
 
-Domain event công khai của `ordering`:
+Public domain event of `ordering`:
 
 ```java
 // src/main/java/com/example/shop/ordering/OrderConfirmed.java
@@ -99,7 +99,7 @@ public record OrderConfirmed(
 }
 ```
 
-Use case minh họa:
+Illustrative use case:
 
 ```java
 // src/main/java/com/example/shop/ordering/OrderApplicationService.java
@@ -127,7 +127,7 @@ public class OrderApplicationService {
             throw new IllegalArgumentException("Invalid order");
         }
 
-        // Demo: hệ thống thật còn kiểm tra và lưu trạng thái order.
+        // Demo: a real system also validates and persists order state.
         events.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(),
                 orderId,
@@ -139,9 +139,9 @@ public class OrderApplicationService {
 }
 ```
 
-Một **event test** cần chứng minh **hành vi xác nhận đơn tạo ra domain event phù hợp**, không nên tự publish event rồi chỉ nhìn thấy chính event đầu vào.
+An **event test** must prove **order confirmation produces the appropriate domain event**, rather than publishing an event itself and only seeing its own input event back.
 
-Ví dụ đặt test dưới package `com.example.shop.ordering`:
+Example placed under `com.example.shop.ordering`:
 
 ```java
 // src/test/java/com/example/shop/ordering/OrderEventTests.java
@@ -177,26 +177,26 @@ class OrderEventTests {
 }
 ```
 
-**Test khẳng định:** Spring Modulith bootstrap module `ordering`, hành vi thật `confirm(...)` kích hoạt và event loại `OrderConfirmed` mang `orderId` mong đợi xuất hiện.
+**What the test asserts:** Spring Modulith bootstraps the `ordering` module, real `confirm(...)` behavior executes, and an `OrderConfirmed` event with the expected `orderId` arrives.
 
-**Test chưa khẳng định:** có record Kafka, topic/key đúng, JSON đúng, consumer bên ngoài đọc được hoặc payment transaction đã commit. Event được phát qua `ApplicationEventPublisher`, không qua Kafka serializer.
+**What the test does not assert:** that a Kafka record exists, topic/key are right, JSON is right, external consumers can read it, or a payment transaction committed. The event traveled via `ApplicationEventPublisher`, not a Kafka serializer.
 
-Với nghiệp vụ production, nên bổ sung kiểm tra các thuộc tính event khác (eventId, total, currency) khi API của kịch bản và test fixture cho phép. Muốn kiểm soát timestamp chính xác, nên inject `Clock` vào service thay vì hardcode `Instant.now()`.
+For production logic, add assertions for remaining event properties (`eventId`, `total`, `currency`) where the scenario API and fixtures permit. To control timestamps deterministically, inject a `Clock` into the service instead of hardcoding `Instant.now()`.
 
-## 5. Event test cho listener: kích hoạt event đầu vào, kiểm tra **phản ứng**
+## 5. Event Tests for Listeners: Trigger an Input Event, Check the **Reaction**
 
-Khi module tiêu thụ **Spring application event nội bộ**, `Scenario.publish(...)` phù hợp để cô lập phía consumer. Giả sử một listener khác nhận `OrderConfirmed` và **phát event kết quả** `ShipmentScheduled`:
+When a module consumes **internal Spring application events**, `Scenario.publish(...)` works well to isolate the consumer side. Suppose another listener receives `OrderConfirmed` and **emits an outcome event** `ShipmentScheduled`:
 
 ```java
-// Ví dụ riêng cho một listener nhận application event trong context.
+// Separate example for a listener receiving an application event in context.
 @EventListener
 void on(OrderConfirmed event) {
-    // Thực hiện nghiệp vụ shipping, rồi phát kết quả.
+    // Execute shipping logic, then emit outcome.
     events.publishEvent(new ShipmentScheduled(event.orderId()));
 }
 ```
 
-Test ý tưởng:
+Conceptual test:
 
 ```java
 scenario.publish(
@@ -209,11 +209,11 @@ scenario.publish(
         .toArrive();
 ```
 
-Ở đây `ShipmentScheduled` và listener thuộc **một biến thể minh họa riêng**, cần được định nghĩa trong ứng dụng nếu muốn chạy snippet. Chúng **không** tồn tại trong cấu trúc package tối giản của mục 3.
+Here `ShipmentScheduled` and the listener belong to **a separate illustrative variant** that must be defined in the application if you want to run the snippet. They do **not** exist in section 3's minimal package layout.
 
-Điều cần kiểm tra là **event đầu ra hoặc business state** do listener tạo ra. Đây là một event test đúng nghĩa ở phía consumer.
+What to check is the **output event or business state** created by the listener. That is a true consumer-side event test.
 
-Một test yếu:
+A weak test:
 
 ```java
 scenario.publish(orderConfirmed)
@@ -221,39 +221,39 @@ scenario.publish(orderConfirmed)
         .toArrive();
 ```
 
-Nó có thể chỉ quan sát **`OrderConfirmed` do chính test publish**, chưa chứng minh bất kỳ listener nào thực hiện nghiệp vụ.
+It may merely observe **`OrderConfirmed` published by the test itself**, without proving any listener executed business logic.
 
-**Không nên cài thêm application-event listener để thanh toán rồi đồng thời bật Kafka consumer xử lý cùng nghiệp vụ mà không có idempotency**: khi cả hai đường đều active, một ý định có thể tạo hai yêu cầu thanh toán. Chọn rõ topology và test đúng đường triển khai.
+**Do not attach an extra application-event listener for billing while simultaneously running a Kafka consumer for the same action without idempotency**: when both paths are active, one intent can create two payment requests. Choose an explicit topology and test the deployed path.
 
-## 6. Contract test: kiểm chứng điều gì được công bố ra ngoài?
+## 6. Contract Tests: Verifying What Is Exposed Externally
 
-Giữa producer và consumer broker có một **hợp đồng message** gồm nhiều phần hơn field Java:
+Between a broker producer and consumer sits a **message contract** encompassing more than Java fields:
 
-- **Payload format:** JSON, Avro, Protobuf hoặc format khác.
-- **Schema:** tên field, kiểu dữ liệu, trường bắt buộc, default, version, encoding.
-- **Semantics:** `eventId` là một event, `orderId` là đơn hàng, `total` là số tiền theo đơn vị nào, `currency` nghĩa gì.
-- **Destination:** topic/exchange/queue và chính sách version/routing.
-- **Key:** partitioning/order key, ví dụ `orderId`.
-- **Headers:** schema ID, content type, correlation/trace ID, tenant nếu hợp đồng yêu cầu.
-- **Error policy:** dữ liệu sai schema/version được reject, quarantine hay DLT.
-- **Compatibility:** các phiên bản producer/consumer đang chạy cùng lúc có đọc được message của nhau không?
+- **Payload format:** JSON, Avro, Protobuf, or another format.
+- **Schema:** field names, data types, required fields, defaults, versions, encodings.
+- **Semantics:** `eventId` identifies one event, `orderId` is the order, `total` is in which currency unit, and what `currency` means.
+- **Destination:** topic/exchange/queue and versioning/routing policies.
+- **Key:** partitioning/ordering key, e.g., `orderId`.
+- **Headers:** schema ID, content type, correlation/trace ID, tenant if required by contract.
+- **Error policy:** whether schema/version mismatches are rejected, quarantined, or routed to a DLT.
+- **Compatibility:** can concurrently deployed producer and consumer versions read each other's messages?
 
-**Contract test** kiểm tra một **cam kết có thể dùng chung** giữa các phía. Bài test có thể chạy hoàn toàn trong bộ nhớ bằng một serializer/decoder và golden fixture, **không bắt buộc phải khởi động broker**.
+A **contract test** verifies a **shared commitment** between parties. The test can run completely in-memory with a serializer/decoder and golden fixtures, **without requiring a broker to start**.
 
-Ngược lại, một bài Testcontainers chỉ kiểm tra “đã có record trong topic” nhưng không so payload/headers/schema với hợp đồng cũng **chưa phải contract test đủ mạnh**.
+Conversely, a Testcontainers test checking only “a record appeared in the topic” without comparing payload/headers/schema against the contract is **not yet a strong contract test**.
 
-### “Contract test của broker” có nghĩa chính xác là gì?
+### What Does “Broker Contract Test” Mean Precisely?
 
-Trong thực hành, cụm này đôi khi được dùng để chỉ:
+In practice, this phrase is sometimes used to mean either:
 
-1. **Message contract test:** định dạng và semantics của message mà producer/consumer cùng cam kết — thường **không cần broker**.
-2. **Broker-backed contract verification:** chạy hợp đồng ấy qua Kafka/RabbitMQ thật để xác nhận cấu hình serializer, routing, key và listener.
+1. **Message contract test:** format and semantics of messages committed between producer and consumer—usually **brokerless**.
+2. **Broker-backed contract verification:** executing that contract across real Kafka/RabbitMQ to confirm serializer, routing, key, and listener configurations.
 
-Nên ghi rõ loại test trong tên lớp hoặc báo cáo CI để tránh nhầm với unit event test hay một full end-to-end test.
+Name the test type clearly in class names or CI reports so it is not confused with unit event tests or full end-to-end tests.
 
-## 7. Tạo transport DTO độc lập với domain model
+## 7. Creating a Transport DTO Independent of the Domain Model
 
-Transport contract `OrderConfirmedV1` của module `messaging`:
+Transport contract `OrderConfirmedV1` of the `messaging` module:
 
 ```java
 // src/main/java/com/example/shop/messaging/OrderConfirmedV1.java
@@ -288,22 +288,22 @@ public record OrderConfirmedV1(
 }
 ```
 
-Điểm khác giữa hai loại sự kiện:
+Differences between the two event types:
 
-| Domain event `OrderConfirmed` | Wire DTO `OrderConfirmedV1` |
+| Domain Event `OrderConfirmed` | Wire DTO `OrderConfirmedV1` |
 | --- | --- |
-| Phục vụ diễn đạt sự thật nghiệp vụ trong module | Phục vụ giao tiếp giữa producer/consumer ở boundary |
-| Có thể tiến hóa cùng mô hình domain | Cần quản lý phiên bản và khả năng tương thích |
-| Dispatch dạng object Java qua Spring event bus | Serialize thành bytes, rồi deserialize |
-| Có thể chứa kiểu Java thuận tiện cho domain | Chỉ nên dùng kiểu được hợp đồng wire hỗ trợ |
-| Không nhất thiết biết Kafka topic/headers | Liên quan topic, key, format, version/schema |
-| Kiểm tra bằng `Scenario` | Kiểm tra bằng fixture/schema/codec và broker verification |
+| Expresses business facts within modules | Serves communication between producer/consumer at boundaries |
+| Evolves alongside the domain model | Requires versioning and compatibility management |
+| Dispatched as a Java object over Spring's event bus | Serialized to bytes, then deserialized |
+| May carry domain-convenient Java types | Should use only types supported by the wire contract |
+| Does not need to know Kafka topics/headers | Tied to topics, keys, formats, versions/schemas |
+| Tested via `Scenario` | Tested via fixtures/schemas/codecs and broker verification |
 
-Không serialize trực tiếp JPA entity, lazy-loading proxy, hoặc các kiểu trong `ordering.internal` sang broker nếu consumer không cần chúng. Cách đó làm rò rỉ schema nội bộ và tăng coupling, có thể vi phạm định hướng module dù một test serialization riêng lẻ đang xanh.
+Never serialize JPA entities, lazy-loading proxies, or types from `ordering.internal` directly onto a broker when consumers do not need them. Doing so leaks internal schemas, increases coupling, and can violate module direction even while an isolated serialization test stays green.
 
-## 8. Adapter chuyển domain event thành wire message
+## 8. Adapter Converting Domain Events into Wire Messages
 
-Ví dụ outbound adapter nằm trong module `messaging`:
+Example outbound adapter inside the `messaging` module:
 
 ```java
 // src/main/java/com/example/shop/messaging/internal/
@@ -346,18 +346,18 @@ class OrderConfirmedKafkaPublisher {
 }
 ```
 
-Trong cấu hình này:
+In this setup:
 
-- `messaging → ordering` là cạnh dependency tĩnh do publisher dùng `OrderConfirmed` từ API của ordering.
-- Adapter chuyển dữ liệu thành `OrderConfirmedV1`, chọn topic và key.
-- `KafkaTemplate.send(...)` trả một kết quả bất đồng bộ; gọi xong **chưa phải broker đã nhận thành công**.
-- Lỗi gửi, retry, publication registry hoặc outbox cần chính sách production riêng.
+- `messaging → ordering` is a static dependency edge because the publisher uses `OrderConfirmed` from `ordering`'s API.
+- The adapter maps data into `OrderConfirmedV1`, picking topic and key.
+- `KafkaTemplate.send(...)` returns an asynchronous result; returning **does not mean the broker succeeded in receiving it**.
+- Send errors, retries, publication registries, or outboxes need dedicated production policies.
 
-**Một test mapping** có thể chứng minh adapter tạo DTO đúng, nhưng vẫn chưa kiểm tra JSON bytes và các consumer đã triển khai.
+A **mapping test** can prove the adapter constructs the right DTO, yet still checks neither JSON bytes nor deployed consumers.
 
-## 9. Unit test publisher mapping: cần nhưng chưa đủ
+## 9. Publisher Mapping Unit Tests: Necessary but Insufficient
 
-Một bài test Mockito trong cùng package `messaging.internal`:
+A Mockito test inside the same `messaging.internal` package:
 
 ```java
 // src/test/java/com/example/shop/messaging/internal/
@@ -412,15 +412,15 @@ class OrderConfirmedKafkaPublisherTests {
 }
 ```
 
-**Kết luận hợp lệ:** Java adapter map đúng field, gọi đúng topic/key, đưa đúng DTO vào mock KafkaTemplate.
+**Valid conclusions:** the Java adapter maps fields accurately, targets the right topic/key, and passes the right DTO to the mocked `KafkaTemplate`.
 
-**Kết luận không hợp lệ:** Kafka JsonSerializer đã tạo đúng JSON, DLT đã cấu hình, Kafka đã nhận record, consumer có thể deserialize hoặc DB đã commit.
+**Invalid conclusions:** that Kafka's `JsonSerializer` produced valid JSON, a DLT is configured, Kafka received the record, the consumer can deserialize it, or the DB committed.
 
-Nếu tester gọi trực tiếp `adapter.on(...)`, bài này cũng không chứng minh `@EventListener` đã được Spring đăng ký. Có thể thêm module/context test riêng để xác minh wiring nếu thay đổi cấu hình có rủi ro.
+Because the tester invokes `adapter.on(...)` directly, this test also does not prove `@EventListener` is registered by Spring. Add a dedicated module/context test to verify wiring when configuration changes carry risk.
 
-## 10. Golden fixture: tiêu chuẩn độc lập với code hiện tại
+## 10. Golden Fixtures: A Standard Independent of Current Code
 
-Với wire V1, nhóm producer và consumer thống nhất JSON mẫu cố định:
+For wire V1, producer and consumer teams agree on a fixed sample JSON:
 
 ```json
 {
@@ -433,21 +433,21 @@ Với wire V1, nhóm producer và consumer thống nhất JSON mẫu cố địn
 }
 ```
 
-Đây là **golden fixture** phục vụ contract verification. Các quyết định được thể hiện rõ:
+This is a **golden fixture** for contract verification. Explicit decisions captured here:
 
-- `schemaVersion` là số nguyên, không phải chuỗi.
-- `eventId`/`orderId` là UUID ở dạng chuẩn.
-- `total` dùng JSON number thập phân; consumer phải đọc với precision phù hợp.
-- `currency` là chuỗi, cần validation theo hợp đồng.
-- `occurredAt` là chuỗi ISO-8601 UTC, không phải local date string hoặc epoch milliseconds.
+- `schemaVersion` is an integer, not a string.
+- `eventId`/`orderId` are canonical UUID strings.
+- `total` uses a decimal JSON number; consumers must read with suitable precision.
+- `currency` is a string validated per contract.
+- `occurredAt` is a UTC ISO-8601 string, not a local date string or epoch milliseconds.
 
-Fixture phải được quản lý **độc lập với producer serializer đang chạy**. Nếu mỗi lần test lại sinh golden JSON từ class mới nhất, một breaking change có thể thay đổi cả output và “expected”, khiến test xanh giả.
+Fixtures must be managed **independently of the running producer serializer**. If tests regenerate golden JSON from the latest class on every run, a breaking change updates both actual output and “expected”, turning the test falsely green.
 
-Để bảo vệ wire contract, so sánh **ý nghĩa JSON và kiểu dữ liệu**; không cần ép thứ tự field/whitespace giống hệt nếu hợp đồng không quy định. Khi text formatting, canonicalization hoặc chữ ký số là một phần hợp đồng, cách so sánh có thể chặt hơn.
+To protect wire contracts, compare **JSON semantics and data types**; exact field order/whitespace need not match unless mandated by the contract. When text formatting, canonicalization, or digital signatures are part of the contract, comparison must be stricter.
 
-## 11. Provider-side contract test bằng Jackson
+## 11. Provider-Side Contract Testing with Jackson
 
-Trong một dự án dùng Jackson 2, có thể xây dựng mapper tham chiếu:
+In a project using Jackson 2, build a reference mapper:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -459,7 +459,7 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Ví dụ contract test độc lập broker:
+Example brokerless contract test:
 
 ```java
 // src/test/java/com/example/shop/messaging/OrderWireContractTests.java
@@ -527,13 +527,13 @@ class OrderWireContractTests {
 }
 ```
 
-**Phạm vi của test:** một codec tham chiếu có thể tạo và đọc payload V1 theo fixture cố định, kiểm tra field/giá trị độc lập với Kafka.
+**Test scope:** a reference codec can produce and read V1 payloads against a fixed fixture, checking fields/values independently of Kafka.
 
-**Giới hạn:** `new ObjectMapper()` trong test chưa chắc giống mapper được Spring Kafka JsonSerializer/JsonDeserializer sử dụng ở runtime. Nếu ứng dụng có custom Jackson module/naming strategy hoặc đổi phiên bản thư viện, cần test **codec được cấu hình thực tế** và broker integration bên dưới.
+**Limitation:** `new ObjectMapper()` inside a test may not match the mapper used by Spring Kafka's `JsonSerializer`/`JsonDeserializer` at runtime. If the app adds custom Jackson modules/naming strategies or upgrades libraries, test the **real configured codec** and broker integration below.
 
-## 12. Vì sao round-trip cùng codec dễ gây xanh giả?
+## 12. Why Same-Codec Round-Trips Easily Produce False Greens
 
-Test sau có ích nhưng yếu nếu đứng một mình:
+The following test helps, yet is weak standing alone:
 
 ```java
 byte[] bytes = mapper.writeValueAsBytes(wire);
@@ -542,60 +542,60 @@ var restored = mapper.readValue(bytes, OrderConfirmedV1.class);
 assertThat(restored).isEqualTo(wire);
 ```
 
-Giả sử producer/consumer hiện tại cùng đổi `occurredAt` từ ISO-8601 string thành epoch milliseconds. Hai phía trong test vẫn hiểu nhau, nên round-trip có thể đạt, nhưng **consumer phiên bản cũ** đang chạy production có thể không đọc được.
+Suppose current producer and consumer simultaneously switch `occurredAt` from an ISO-8601 string to epoch milliseconds. Both sides in the test still understand each other so the round-trip passes, yet **older consumers** in production cannot read it.
 
-Hoặc producer đổi `total` thành `amount`, consumer cùng version đổi theo, test vẫn xanh. Một service bên ngoài chưa nâng cấp sẽ thất bại.
+Or the producer renames `total` to `amount`, the same-version consumer changes too, and the test stays green. An external service not yet upgraded will break.
 
-**Golden fixture hoặc consumer contract được công bố** bảo vệ sự ổn định xuyên phiên bản tốt hơn round-trip thuần. Một hệ thống có nhiều team nên coi fixture/schema như một **API có review**, không phải file test có thể sửa tùy tiện khi code thay đổi.
+**Published golden fixtures or consumer contracts** guard cross-version stability far better than pure round-trips. Multi-team systems should treat fixtures/schemas as **reviewed APIs**, not test files edited casually whenever code changes.
 
-## 13. Consumer-driven contract: người tiêu thụ xác định nhu cầu
+## 13. Consumer-Driven Contracts: Consumers Define Their Needs
 
-Ở góc nhìn **consumer-driven contract testing**, consumer mô tả message tối thiểu mà nó cần để xử lý nghiệp vụ. Ví dụ module `billing` cần:
+From a **consumer-driven contract testing** perspective, the consumer states the minimal message it needs to execute business logic. For example, `billing` requires:
 
 ```text
-Khi topic orders.confirmed.v1 nhận một OrderConfirmedV1:
-  - schemaVersion thuộc tập phiên bản hỗ trợ;
-  - eventId, orderId là UUID hợp lệ;
-  - total là decimal > 0;
-  - currency phù hợp;
-  - occurredAt có format xác định;
-  - key là orderId;
-  - không được đánh mất eventId khi retry/replay.
+When topic orders.confirmed.v1 receives an OrderConfirmedV1:
+  - schemaVersion belongs to supported versions;
+  - eventId and orderId are valid UUIDs;
+  - total is a decimal > 0;
+  - currency is valid;
+  - occurredAt has the defined format;
+  - key is orderId;
+  - eventId is preserved across retries/replays.
 ```
 
-Nhóm producer phải chứng minh **payload được phát** đáp ứng contract đó. Cách tổ chức có thể là:
+The producer team must prove **emitted payloads** satisfy that contract. Ways to organize this:
 
-- **Shared schema/fixture:** consumer và provider cùng tham chiếu một contract được version-control.
-- **Contract broker/service:** consumer xuất bản expectation, provider verify trước khi phát hành; ví dụ các quy trình dùng Pact message contracts hoặc Spring Cloud Contract nếu hệ sinh thái phù hợp.
-- **Schema Registry:** producer/consumer kiểm tra compatibility của Avro/Protobuf/JSON Schema theo quy tắc đã định.
+- **Shared schemas/fixtures:** consumer and provider reference a version-controlled contract.
+- **Contract broker/service:** consumer publishes expectations and provider verifies before releasing; e.g., workflows using Pact message contracts or Spring Cloud Contract where ecosystems fit.
+- **Schema Registry:** producer/consumer verify compatibility of Avro/Protobuf/JSON Schema against defined rules.
 
-Tên **contract broker** trong các framework như Pact Broker là **nơi quản lý hợp đồng kiểm thử**, không đồng nghĩa với **message broker Kafka/RabbitMQ**. Đừng nhầm hai hạ tầng chỉ vì cùng có chữ *broker*.
+The term **contract broker** in tools like Pact Broker refers to a **repository managing contract verifications**, not a **Kafka/RabbitMQ message broker**. Never confuse the two infrastructures simply because both contain the word *broker*.
 
-**Lợi ích:** consumer không phải chạy toàn bộ end-to-end stack để phát hiện một breaking schema change. **Giới hạn:** contract được kiểm tra vẫn có thể bỏ sót network, ACL, topic provisioning hoặc listener runtime; broker integration test bổ sung phần này.
+**Benefit:** consumers do not need to run a full end-to-end stack to catch breaking schema changes. **Limitation:** verified contracts can still miss network, ACL, topic provisioning, or runtime listener issues; broker integration tests cover those.
 
-## 14. Compatibility không chỉ là “đọc được JSON”
+## 14. Compatibility Is More Than “Valid JSON”
 
-Một số thay đổi phổ biến:
+Common changes:
 
-| Thay đổi | Event test có thể vẫn đạt? | Contract test cần làm gì? |
+| Change | Could Event Tests Still Pass? | What Must Contract Tests Do? |
 | --- | --- | --- |
-| Đổi `total` → `amount` trong wire payload | Có | Golden V1 hoặc consumer expectation phải phát hiện |
-| Đổi `Instant` ISO string → epoch | Có | Kiểm tra format và semantic time |
-| Đổi `BigDecimal` thành `double` | Có | Kiểm tra precision, scale/unit và giá trị lớn |
-| Thêm field optional | Có | Kiểm tra consumer cũ có chấp nhận unknown field/default không |
-| Xóa field bắt buộc | Có | Fixture/schema compatibility phải fail |
-| Đổi topic `orders.confirmed.v1` | Có | Routing contract/broker test phải fail nếu chưa migration |
-| Đổi Kafka key từ `orderId` sang UUID ngẫu nhiên | Có | Producer mapping/broker key test phải phát hiện |
-| Đổi schema version không cập nhật consumer | Có | Consumer fixture/version test phải fail |
-| Thay đổi business meaning của `total` | Có | Kiểm tra semantic contract, không chỉ field type |
+| Rename `total` → `amount` in wire payload | Yes | Golden V1 or consumer expectations must catch it |
+| Change `Instant` ISO string → epoch | Yes | Check format and time semantics |
+| Change `BigDecimal` to `double` | Yes | Check precision, scale/units, and large values |
+| Add optional field | Yes | Check whether old consumers accept unknown fields/defaults |
+| Remove required field | Yes | Fixture/schema compatibility must fail |
+| Change topic `orders.confirmed.v1` | Yes | Routing contract/broker test must fail unless migrated |
+| Change Kafka key from `orderId` to random UUID | Yes | Producer mapping/broker key test must detect |
+| Bump schema version without updating consumer | Yes | Consumer fixture/version test must fail |
+| Alter business meaning of `total` | Yes | Verify semantic contract, not just field type |
 
-Trong ví dụ, `OrderConfirmedV1` **chỉ hỗ trợ `schemaVersion=1`**. Nếu cần hỗ trợ V2, hãy thiết kế decoder/DTO theo version và test cả các fixture đã công bố, thay vì âm thầm thay semantics V1.
+In the example, `OrderConfirmedV1` **only supports `schemaVersion=1`**. To support V2, design per-version decoders/DTOs and test all published fixtures rather than silently altering V1 semantics.
 
-**Backward compatibility** và **forward compatibility** có ý nghĩa khác nhau; phải xét thứ tự deploy của producer/consumer. Ví dụ, consumer mới đọc được V1 chưa đồng nghĩa consumer cũ đọc được V2.
+**Backward compatibility** and **forward compatibility** mean different things; consider producer/consumer deployment order. For instance, a new consumer reading V1 does not mean an old consumer can read V2.
 
-## 15. Contract âm tính: dữ liệu hợp lệ về cú pháp chưa đủ
+## 15. Negative Contracts: Syntactically Valid Data Is Not Enough
 
-JSON có thể parse được nhưng sai nghiệp vụ:
+JSON can parse cleanly yet violate business rules:
 
 ```json
 {
@@ -608,7 +608,7 @@ JSON có thể parse được nhưng sai nghiệp vụ:
 }
 ```
 
-Do compact constructor trong `OrderConfirmedV1` có validation, đối tượng này không được tạo thành công theo hợp đồng của ví dụ.
+Because `OrderConfirmedV1`'s compact constructor enforces validation, constructing this object fails under the example's contract.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -634,46 +634,46 @@ void rejectsInvalidV1BusinessPayload() {
 }
 ```
 
-Các trường hợp nên test thêm:
+Additional cases to test:
 
-- UUID không hợp lệ, `null` hoặc thiếu `orderId`.
-- Version lạ, ví dụ `schemaVersion=99`.
-- Time string không thể parse thành `Instant`.
-- Total vượt độ chính xác/range nghiệp vụ, số 0 hoặc giá trị âm.
-- Currency không hỗ trợ.
-- Unknown enum value, unknown field hoặc field đổi kiểu.
-- Payload quá lớn, malformed JSON hoặc content-type sai.
+- Invalid UUID, `null`, or missing `orderId`.
+- Unknown version, e.g., `schemaVersion=99`.
+- Timestamp string unparseable as `Instant`.
+- Total exceeding business precision/range, zero, or negative values.
+- Unsupported currency.
+- Unknown enum value, unknown field, or changed field type.
+- Oversized payload, malformed JSON, or wrong content-type.
 
-**Chú ý:** compact constructor chỉ bảo vệ các ràng buộc đã viết. Nếu muốn giới hạn scale của tiền, mã tiền tệ hay độ dài trường, cần thêm validation hợp đồng; test không tự tạo ra quy tắc chưa được triển khai.
+**Note:** the compact constructor only enforces constraints written inside it. To restrict currency scale, currency codes, or field lengths, add contract validation; tests do not conjure rules not yet implemented.
 
-## 16. Khi nào contract test cần Kafka/RabbitMQ thật?
+## 16. When Do Contract Tests Need Real Kafka or RabbitMQ?
 
-Không phải contract test nào cũng cần broker. Tuy nhiên, một **broker-backed contract verification** rất hữu ích khi contract bao gồm **đường vận chuyển và metadata**:
+Not every contract test needs a broker. However, **broker-backed contract verification** is very valuable when the contract covers **transport paths and metadata**:
 
-- Topic thực sự là `orders.confirmed.v1` hay destination versioned tương đương.
-- Kafka key thực tế là `orderId`.
-- Serializer gửi **đúng bytes** và JSON shape.
-- Type headers, schema ID, content type hoặc correlation ID đúng policy.
-- Consumer trong process thật subscribe và decode đúng DTO.
-- Record được route tới đúng queue/exchange nếu dùng RabbitMQ.
-- Security/ACL, partitioning hoặc tên group không lệch do config.
+- Topic is genuinely `orders.confirmed.v1` or an equivalent versioned destination.
+- Kafka key is genuinely `orderId`.
+- Serializer transmits the **right bytes** and JSON shape.
+- Type headers, schema IDs, content types, or correlation IDs follow policy.
+- Consumers in a real process subscribe and decode into the right DTO.
+- Records route to the right queue/exchange when using RabbitMQ.
+- Security/ACLs, partitioning, or group names do not drift due to config.
 
-Trong loại test này, broker **là một phần fixture** chứ không phải mục đích tự thân. Assertions vẫn phải dựa vào contract, không chỉ kiểm tra “send không lỗi”.
+In this test style, the broker **is part of the test fixture**, not an end in itself. Assertions must still inspect the contract, not merely check “send threw no error”.
 
 ```mermaid
 flowchart TD
-    CONTRACT["Golden fixture / published schema"] --> UNIT["Contract test không broker"]
+    CONTRACT["Golden fixture / published schema"] --> UNIT["Brokerless contract test"]
     CONTRACT --> BROKER["Broker-backed contract verification"]
-    UNIT --> FIELDS["Fields, types, decimal, time, version"]
+    UNIT --> FIELDS["Fields, types, decimals, timestamps, version"]
     BROKER --> TRANSPORT["Topic, key, raw bytes, headers, consumer serde"]
-    TRANSPORT --> BIZ["Business integration test riêng: DB commit"]
+    TRANSPORT --> BIZ["Separate business integration test: DB commit"]
 ```
 
-Một bài broker test có thể dùng Testcontainers để tạo môi trường gần production; nó không tự kiểm chứng tất cả field nếu assertion chỉ đếm record.
+A broker test can use Testcontainers to create a production-like environment; it does not verify every field automatically if assertions only count records.
 
-## 17. Cấu hình Spring Kafka cho một wire contract rõ ràng
+## 17. Configuring Spring Kafka for an Explicit Wire Contract
 
-Ví dụ ứng dụng sử dụng JSON payload và tắt Java class type headers để consumer không phải biết tên class của provider:
+Example app using JSON payloads with Java class type headers disabled so consumers do not need to know provider class names:
 
 ```yaml
 app:
@@ -697,21 +697,21 @@ spring:
         spring.json.trusted.packages: com.example.shop.messaging
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Producer JSON serializer ghi payload, không chèn metadata Java type name theo policy.
-2. Consumer dùng **đúng wire DTO** được cấu hình thay vì dựa vào package tên lớp do producer gửi.
-3. Trusted packages giới hạn kiểu được phép deserialize.
-4. Topic/group được parameterize để test có thể dùng namespace riêng.
-5. `auto-offset-reset: earliest` **không reset một group đã có committed offset**; integration test cần group ID mới/cô lập.
+1. The producer JSON serializer writes payloads without injecting Java type-name metadata per policy.
+2. The consumer uses the **exact configured wire DTO** rather than relying on class names sent by the producer.
+3. Trusted packages constrain which types can be deserialized.
+4. Topic/group are parameterized so tests can use dedicated namespaces.
+5. `auto-offset-reset: earliest` **does not reset a group with existing committed offsets**; integration tests need fresh/isolated group IDs.
 
-**Điều kiện phiên bản:** ví dụ sử dụng Spring Kafka/Jackson phổ biến trong hệ Spring Boot hiện đại. Một số phiên bản Spring Boot/Spring Modulith/serializer có API và cấu hình khác; đồng bộ theo BOM và xác nhận đúng consumer factory đang dùng. Nếu sử dụng Spring Cloud Stream hoặc Spring Modulith externalization extension, serializer/routing có thể do adapter/binder khác quản lý.
+**Version note:** examples use common Spring Kafka/Jackson setups from modern Spring Boot ecosystems. Some Spring Boot/Spring Modulith/serializer versions use different APIs and properties; align with your BOM and verify which consumer factory is active. If using Spring Cloud Stream or Spring Modulith's externalization extension, serializers/routing may be managed by another adapter/binder.
 
-**Security:** không đặt `spring.json.trusted.packages: "*"` một cách tùy tiện, đặc biệt khi nguồn message không hoàn toàn đáng tin.
+**Security:** never set `spring.json.trusted.packages: "*"` carelessly, especially when message sources are not fully trusted.
 
-## 18. Consumer adapter: test nhận DTO khác test giải mã bytes
+## 18. Consumer Adapters: Testing DTO Reception Differs from Testing Byte Decoding
 
-Consumer ở module `billing`:
+Consumer in the `billing` module:
 
 ```java
 // src/main/java/com/example/shop/billing/internal/
@@ -746,7 +746,7 @@ class OrderConfirmedKafkaConsumer {
 }
 ```
 
-Use case minh họa:
+Illustrative use case:
 
 ```java
 // src/main/java/com/example/shop/billing/internal/BillingService.java
@@ -767,43 +767,43 @@ class BillingService {
 }
 ```
 
-Unit test gọi trực tiếp `new OrderConfirmedKafkaConsumer(mockBilling).on(wire)` chỉ kiểm tra **DTO → use case mapping**. Nó không chạm Kafka listener container hoặc JSON decoder.
+A unit test calling `new OrderConfirmedKafkaConsumer(mockBilling).on(wire)` directly only tests **DTO → use-case mapping**. It never touches the Kafka listener container or JSON decoder.
 
-Contract test dùng `ObjectMapper.readValue(...)` kiểm tra decoder theo fixture, nhưng không chứng minh listener `@KafkaListener` đã subscribe.
+A contract test using `ObjectMapper.readValue(...)` tests the decoder against fixtures, without proving the `@KafkaListener` subscribed.
 
-Broker integration test có thể gửi **fixture JSON độc lập** vào topic rồi quan sát `billing.requestPayment(...)`. Các tầng bổ sung nhau; không nên gộp tên của chúng thành “test event” rồi tuyên bố đầy đủ.
+A broker integration test can send an **independent JSON fixture** to the topic and observe `billing.requestPayment(...)`. Each layer complements the others; never lump them under “event test” and declare complete coverage.
 
-## 19. Kafka broker test: dùng observer riêng để thấy raw bytes
+## 19. Kafka Broker Tests: Using a Dedicated Observer to Inspect Raw Bytes
 
-Một producer-side broker test nên:
+A producer-side broker test should:
 
-1. Khởi động Kafka test broker và topic riêng.
-2. Tạo test consumer thuộc **group riêng** với consumer nghiệp vụ.
-3. Dùng `ByteArrayDeserializer` cho value để đọc **bytes thật**.
-4. Đợi consumer được assign partition.
-5. Gọi `orders.confirm(...)` để kích hoạt domain event và adapter thật.
-6. Poll record khớp `orderId`/`eventId` với deadline.
-7. Assert topic, key, schemaVersion, decimal, Instant, headers nếu hợp đồng có.
-8. Đóng consumer sau test.
+1. Start a Kafka test broker and dedicated topic.
+2. Create a test consumer in a **separate group** from the business consumer.
+3. Use `ByteArrayDeserializer` for values to read **actual bytes**.
+4. Wait for the consumer to receive partition assignments.
+5. Call `orders.confirm(...)` to trigger the real domain event and adapter.
+6. Poll the record matching `orderId`/`eventId` within a deadline.
+7. Assert topic, key, `schemaVersion`, decimals, `Instant`, and headers if contracted.
+8. Close the consumer after the test.
 
 ```mermaid
 flowchart LR
-    TEST["Test gọi orders.confirm"] --> EVENT["OrderConfirmed event"]
+    TEST["Test calls orders.confirm"] --> EVENT["OrderConfirmed event"]
     EVENT --> P["OrderConfirmedKafkaPublisher"]
     P --> K[("Kafka test broker")]
-    K --> PROBE["Observer group riêng"]
+    K --> PROBE["Dedicated observer group"]
     PROBE --> JSON["ByteArrayDeserializer → JSON tree"]
-    JSON --> ASSERT["So golden contract và key"]
-    K --> LIVE["Billing listener group khác"]
+    JSON --> ASSERT["Compare golden contract and key"]
+    K --> LIVE["Separate billing listener group"]
 ```
 
-**Không để observer dùng cùng consumer group với billing**, vì Kafka phân chia partition giữa member trong một group. Hai group khác nhau có tiến độ riêng; cả hai có thể quan sát cùng topic.
+**Never let the observer share the billing consumer group**, because Kafka divides partitions among members of one group. Two distinct groups keep independent progress and can both observe the same topic.
 
-Dùng topic riêng theo class/run giúp tránh nhầm record cũ, nhưng vẫn nên lọc theo `orderId`/`eventId` của test để chứng minh đúng stimulus.
+Per-class/run dedicated topics prevent picking up stale records, yet still filter by the test's `orderId`/`eventId` to prove the exact stimulus caused the record.
 
-## 20. Khung broker integration với Kafka Testcontainers
+## 20. Broker Integration Skeleton with Kafka Testcontainers
 
-Ví dụ đặt test ở `billing.internal` để có thể mock service package-private. Khung sau khởi động Kafka, cấu hình topic/group mới và tạo topic:
+Example placing the test in `billing.internal` so the package-private service can be mocked. The skeleton starts Kafka, configures fresh topic/group names, and creates the topic:
 
 ```java
 // src/test/java/com/example/shop/billing/internal/
@@ -865,19 +865,19 @@ class WireContractKafkaIT {
     @MockitoBean
     BillingService billing;
 
-    // Các test có broker observer và fixture ở phần tiếp theo.
+    // Tests with broker observer and fixtures in the next sections.
 }
 ```
 
-**Điều kiện chạy:** Spring Boot + Spring Kafka, JUnit Jupiter, Testcontainers Kafka/JUnit và Docker, JSON serde cấu hình như mục 17, Spring Modulith nếu muốn chạy module test, dependency database nếu đường Spring context khác cần. `@MockitoBean` phù hợp Spring Framework 6.2+; nếu dự án dùng thế hệ trước thì thay bằng cách mock bean tương ứng.
+**Runtime prerequisites:** Spring Boot + Spring Kafka, JUnit Jupiter, Testcontainers Kafka/JUnit and Docker, JSON serde configured as in section 17, Spring Modulith if running module tests, and database dependencies if required by other Spring context paths. `@MockitoBean` fits Spring Framework 6.2+; on older generations, use the corresponding mock bean mechanism.
 
-`KafkaContainer` và image phải dùng phiên bản phù hợp Testcontainers/Kafka BOM. `@SpringBootTest` có thể bootstrap thêm nhiều listener khác trong ứng dụng thật; phải kiểm soát topic/group của chúng để test không ảnh hưởng môi trường khác.
+`KafkaContainer` and image versions must align with your Testcontainers/Kafka BOM. `@SpringBootTest` may bootstrap additional listeners in a real app; control their topics/groups so tests do not affect external environments.
 
-`TestTopics` tạo topic trong Kafka được kết nối qua bootstrap servers khi Spring Kafka admin được cấu hình phù hợp. Đây là khung integration, không thay các phần serializer/observer/timeout phía dưới.
+`TestTopics` creates the topic on the connected Kafka broker when Spring Kafka admin is properly configured. This is an integration skeleton, not a substitute for the serializer/observer/timeout setup below.
 
-## 21. Quan sát raw JSON và topic/key trong broker test
+## 21. Observing Raw JSON and Topic/Key in Broker Tests
 
-Ví dụ **thân test** dùng Kafka consumer riêng đọc bytes (giả định đang ở class `WireContractKafkaIT` và được inject `ObjectMapper mapper`):
+Example **test body** using a dedicated byte-reading Kafka consumer (assuming inside `WireContractKafkaIT` with `ObjectMapper mapper` injected):
 
 ```java
 @Test
@@ -899,7 +899,7 @@ void actualProducerHonorsWireContract() throws Exception {
     try (var probe = new KafkaConsumer<String, byte[]>(props)) {
         probe.subscribe(List.of(TOPIC));
 
-        // poll và đợi được partition assignment trước stimulus.
+        // Poll and wait for partition assignment before the stimulus.
         long readyUntil = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(10);
         while (probe.assignment().isEmpty()
@@ -939,7 +939,7 @@ void actualProducerHonorsWireContract() throws Exception {
 }
 ```
 
-Các import bổ sung cho đoạn thân test:
+Additional imports for the test body:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -957,17 +957,17 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.junit.jupiter.api.Test;
 ```
 
-**Phạm vi chứng minh:** app producer thực sự đưa message lên Kafka theo đúng topic/key, raw bytes chứa những field JSON quan sát được.
+**Proven scope:** the app producer genuinely publishes a message onto Kafka with the right topic/key, and raw bytes contain the observed JSON fields.
 
-**Điểm cần làm chặt hơn ở production:** thay assertion timestamp `endsWith("Z")` bằng parse/format assertion cụ thể, kiểm tra đủ schema/headers và so với golden contract. Bài ví dụ dùng UUID mới từ use case nên fixture giá trị eventId/timestamp không cố định; có thể inject `Clock` và event ID provider trong test để dùng golden fixture đầy đủ.
+**Points to tighten in production:** replace the `endsWith("Z")` timestamp check with explicit parsing/format assertions, verify all schemas/headers, and compare against the golden contract. The example uses fresh UUIDs from the use case so `eventId`/timestamp are dynamic; you can inject a `Clock` and event ID provider in tests to verify full golden fixtures.
 
-Một điểm quan trọng: `KafkaConsumer` không thread-safe. Ví dụ poll readiness và poll record **đều trên thread test**, thay vì chuyển cùng một consumer qua nhiều thread polling không kiểm soát.
+An important point: `KafkaConsumer` is not thread-safe. The example polls readiness and polls records **both on the test thread**, rather than passing one consumer across multiple polling threads without synchronization.
 
-## 22. Kiểm tra consumer bằng fixture đi qua broker thật
+## 22. Testing Consumers with Fixtures Passing Through a Real Broker
 
-Producer-side test có thể đọc JSON đúng, nhưng consumer-side config vẫn có thể sai. Để kiểm chứng phía nhận, **không cần dùng domain producer**: gửi raw fixture JSON đã công bố, rồi chờ listener gọi use case.
+A producer-side test may read valid JSON while consumer-side settings are still broken. To test the receiving side, **do not invoke the domain producer**: send a published raw JSON fixture and wait for the listener to invoke the use case.
 
-Ví dụ thân test:
+Example test body:
 
 ```java
 @Test
@@ -986,7 +986,7 @@ void publishedV1JsonCanReachBillingConsumer() throws Exception {
         }
         """.formatted(eventId, orderId);
 
-    // rawProducer phải dùng StringSerializer cho cả key/value.
+    // rawProducer must use StringSerializer for both key and value.
     rawProducer.send(
             TOPIC, orderId.toString(), fixture
     ).get(10, TimeUnit.SECONDS);
@@ -1001,17 +1001,17 @@ void publishedV1JsonCanReachBillingConsumer() throws Exception {
 }
 ```
 
-Đây là **thân test minh họa**: `rawProducer` là một `KafkaTemplate<String,String>` hoặc Kafka producer test với `StringSerializer` được cấu hình **riêng**; không phải bean `KafkaTemplate<String,OrderConfirmedV1>` trong publisher. Các imports Mockito cần có `verify`, `timeout`, `eq`, `argThat`. Listener, topic, broker, JSON deserializer và `@MockitoBean BillingService` phải được bootstrap như mục trước.
+This is an **illustrative test body**: `rawProducer` is a `KafkaTemplate<String, String>` or test Kafka producer configured **separately** with `StringSerializer`, not the publisher's `KafkaTemplate<String, OrderConfirmedV1>` bean. Mockito imports need `verify`, `timeout`, `eq`, and `argThat`. Listener, topic, broker, JSON deserializer, and `@MockitoBean BillingService` must be bootstrapped as in the previous section.
 
-**Test đã chứng minh:** một message JSON theo hợp đồng, do test tạo **độc lập với mapper của provider**, được broker chuyển tới listener và map đúng vào use case.
+**What the test proves:** a contract-compliant JSON message, constructed by the test **independently of the provider's mapper**, travels through the broker to the listener and maps accurately into the use case.
 
-**Test chưa chứng minh:** billing database đã commit vì `BillingService` đang là mock. Muốn kiểm tra side effect bền vững phải dùng service/repository thật và DB integration.
+**What the test does not prove:** that the billing database committed, because `BillingService` is mocked. To verify durable side effects, use the real service/repository and DB integration tests.
 
-## 23. Message contract không chỉ nằm trong JSON body
+## 23. Message Contracts Do Not Live Only in the JSON Body
 
-Kafka record bao gồm **topic, partition, key, value, headers và timestamp**. Khi thiết kế contract, phải chỉ rõ thành phần nào là cam kết và test từng phần đúng mức.
+A Kafka record includes **topic, partition, key, value, headers, and timestamp**. When designing a contract, specify which parts are committed and test each part at the right level.
 
-Ví dụ nếu consumer yêu cầu header `schema-version`:
+For example, if the consumer requires a `schema-version` header:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1029,30 +1029,30 @@ record.headers().add(
 kafka.send(record);
 ```
 
-Đây là **biến thể của publisher**, không phải header đã tồn tại trong implementation `OrderConfirmedKafkaPublisher` ở mục 8. Chỉ assert header khi hệ thống thật **có viết** header theo hợp đồng.
+This is a **publisher variant**, not an existing header in section 8's `OrderConfirmedKafkaPublisher` implementation. Only assert headers when the real system **actually writes** headers per contract.
 
-Trong broker contract test có thể:
+In broker contract tests you can verify:
 
-- Kiểm tra `record.key().equals(orderId.toString())`.
-- Kiểm tra header `schema-version` và decoding byte[] theo encoding đã định.
-- Kiểm tra topic/versioned destination.
-- Kiểm tra record cùng `orderId` được phân partition theo kỳ vọng khi ordering là một phần hợp đồng.
-- Kiểm tra producer **không phụ thuộc** Java class type header nếu đã chọn schema độc lập.
-- Kiểm tra message không chứa token, thông tin thẻ hoặc internal entity.
+- `record.key().equals(orderId.toString())`.
+- The `schema-version` header and decoding its `byte[]` under the agreed encoding.
+- Topic/versioned destination.
+- Records with the same `orderId` land on the expected partition when ordering is part of the contract.
+- The producer **does not depend** on Java class type headers when an independent schema was chosen.
+- Messages contain no tokens, card data, or internal entities.
 
-**Không mặc định consumer có thể tự nhận ra schema từ JSON payload nếu phiên bản/schema ID được đặt trong header riêng**. Mọi thành phần của hợp đồng phải được mô tả và kiểm tra nhất quán.
+**Never assume a consumer can infer the schema from the JSON payload if the version/schema ID sits in a separate header.** Every contract element must be documented and tested consistently.
 
-## 24. Serialization failure khác business failure
+## 24. Serialization Failures Differ from Business Failures
 
-Một message Kafka có thể là JSON sai cú pháp:
+A Kafka message can be syntactically invalid JSON:
 
 ```text
 {"schemaVersion":1,"eventId":
 ```
 
-Lỗi có thể xuất hiện **trước** khi `OrderConfirmedKafkaConsumer.on(...)` nhận được object. Nếu chỉ gọi listener thủ công trong unit test, bạn không kiểm tra lỗi deserializer này.
+Failures can happen **before** `OrderConfirmedKafkaConsumer.on(...)` receives an object. Calling the listener manually in a unit test never catches this deserializer error.
 
-Với Spring Kafka có thể dùng `ErrorHandlingDeserializer`:
+With Spring Kafka, you can configure `ErrorHandlingDeserializer`:
 
 ```yaml
 spring:
@@ -1067,18 +1067,18 @@ spring:
         spring.json.trusted.packages: com.example.shop.messaging
 ```
 
-Để kiểm chứng error path:
+To verify error paths:
 
-1. **Contract/codec negative test:** `readValue(...)` từ chối malformed bytes hoặc unsupported version.
-2. **Broker error-handling test:** gửi raw malformed bytes, xem error handler, retry/quarantine/DLT.
-3. **Business negative test:** JSON đúng schema nhưng vi phạm nghiệp vụ; listener/use case hoặc DTO validation từ chối.
-4. **Recovery test:** khi DLT được dùng, assert record thực ở DLT, original topic/partition, error metadata và payload nếu được bảo toàn.
+1. **Contract/codec negative tests:** `readValue(...)` rejects malformed bytes or unsupported versions.
+2. **Broker error-handling tests:** send malformed raw bytes and inspect the error handler, retry/quarantine/DLT.
+3. **Business negative tests:** schema-valid JSON violating business rules; listener/use case or DTO validation rejects it.
+4. **Recovery tests:** when a DLT is used, assert the real record in the DLT, original topic/partition, error metadata, and preserved payload.
 
-**Không tự suy ra ErrorHandlingDeserializer tự tạo DLT.** Cần `CommonErrorHandler`, recoverer, producer serializer dành cho raw bytes lỗi deserialization, topic và chính sách commit/ack thích hợp. Những cơ chế này thuộc **runtime integration**, không được bảo đảm chỉ nhờ golden fixture test.
+**Do not assume `ErrorHandlingDeserializer` creates a DLT automatically.** You need a `CommonErrorHandler`, recoverer, producer serializer supporting raw bytes from deserialization failures, topic, and proper commit/ack policy. Those belong to **runtime integration**, not guaranteed by golden fixture tests alone.
 
-## 25. Event publication transaction không thuộc phạm vi của wire contract
+## 25. Event Publication Transactions Lie Outside the Wire Contract's Scope
 
-Nếu `ordering` phát `OrderConfirmed` trước khi transaction lưu đơn commit, adapter có thể gửi message trước khi transaction rollback.
+If `ordering` emits `OrderConfirmed` before the order-saving transaction commits, the adapter may send the message before the transaction rolls back.
 
 ```mermaid
 sequenceDiagram
@@ -1086,37 +1086,37 @@ sequenceDiagram
     participant DB as Database
     participant Event as Spring event listener
     participant Kafka as Kafka
-    Order->>DB: Ghi đơn (chưa commit)
+    Order->>DB: Save order (uncommitted)
     Order->>Event: Publish OrderConfirmed
     Event->>Kafka: Externalize payload
     Kafka-->>Event: Broker accepted
     Order->>DB: Rollback
-    Note over DB,Kafka: Message đã tồn tại nhưng đơn bị rollback
+    Note over DB,Kafka: Message exists even though order rolled back
 ```
 
-Bài JSON contract test **vẫn xanh**: payload có thể hoàn toàn đúng schema dù được gửi sai thời điểm. Bài event test `Scenario.stimulate(...)` cũng có thể xanh vì event đã được phát.
+The JSON contract test **stays green**: the payload can be 100% schema-valid even when emitted at the wrong time. The `Scenario.stimulate(...)` event test can also pass because the event was emitted.
 
-Để kiểm tra tính nhất quán nghiệp vụ, cần test transaction:
+To verify business consistency, write transaction tests:
 
-- Khi commit đơn thành công, publication được tạo hoặc gửi đúng theo thiết kế.
-- Khi rollback, không externalize một sự thật nghiệp vụ đã bị hủy, nếu đó là policy.
-- Khi broker lỗi sau DB commit, có cơ chế ghi nhận/retry/publication recovery phù hợp.
-- Khi cùng event được phát lại, consumer có idempotency theo `eventId`.
+- On successful order commit, the publication is created or sent per design.
+- On rollback, a cancelled business fact is not externalized if that is policy.
+- On broker errors after DB commit, appropriate logging/retry/publication recovery exists.
+- When the same event is re-emitted, the consumer is idempotent by `eventId`.
 
-`@TransactionalEventListener(AFTER_COMMIT)` có thể thay đổi thời điểm listener nhưng **không atomically commit DB và Kafka**. Các lựa chọn như outbox hoặc event publication registry/recovery của Spring Modulith cần được xác nhận theo version/cấu hình và fault tests riêng.
+`@TransactionalEventListener(AFTER_COMMIT)` shifts listener timing yet **does not atomically commit DB and Kafka**. Options such as an outbox or Spring Modulith's event publication registry/recovery must be verified per version/config and dedicated fault tests.
 
-**Không dùng “contract test đạt” để suy ra transactional correctness.** Contract chỉ nói **message nào được hiểu**, không nói **khi nào có quyền phát message**.
+**Never use “contract test passed” to infer transactional correctness.** Contracts only state **which messages are understood**, not **when you are allowed to emit them**.
 
-## 26. Kiểm chứng module boundary vẫn là một bài riêng
+## 26. Module Boundary Verification Remains a Separate Test
 
-Từ code của ví dụ:
+From the example's code:
 
-- `messaging.internal.OrderConfirmedKafkaPublisher` tham chiếu `ordering.OrderConfirmed` → cạnh Java **`messaging → ordering`**.
-- `billing.internal.OrderConfirmedKafkaConsumer` tham chiếu `messaging.OrderConfirmedV1` → cạnh Java **`billing → messaging`**.
-- Không có lý do để billing trực tiếp import `ordering.internal.OrderRepository`.
-- Kafka topic/group là giá trị runtime, **không tự tạo** dependency Java trực tiếp giữa ordering và billing.
+- `messaging.internal.OrderConfirmedKafkaPublisher` references `ordering.OrderConfirmed` → Java edge **`messaging → ordering`**.
+- `billing.internal.OrderConfirmedKafkaConsumer` references `messaging.OrderConfirmedV1` → Java edge **`billing → messaging`**.
+- There is no reason for `billing` to import `ordering.internal.OrderRepository` directly.
+- Kafka topic/group values are runtime config and **do not create** direct Java dependencies between `ordering` and `billing`.
 
-Bài test cấu trúc:
+Structural test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -1134,56 +1134,56 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra các luật tĩnh mà Spring Modulith nhận diện: vòng phụ thuộc, truy cập API không xuất bản, và `allowedDependencies` khi được cấu hình.
+`ApplicationModules.verify()` checks static rules recognized by Spring Modulith: dependency cycles, access to unexposed APIs, and `allowedDependencies` when configured.
 
-**Nó không serialize message**, không xác nhận schema V1, topic, partition hoặc offset. Ngược lại, một consumer nhận JSON đúng vẫn có thể thuộc module đang truy cập package nội bộ của module khác trái kiến trúc.
+**It does not serialize messages**, validate V1 schemas, topics, partitions, or offsets. Conversely, a consumer receiving valid JSON could still belong to a module violating architecture by accessing another module's internal package.
 
-Vì vậy, architecture verification là **một gate song song**, không phải phiên bản “mạnh hơn” của event test hoặc contract test.
+Therefore, architecture verification is a **parallel gate**, not a “stronger version” of event tests or contract tests.
 
-## 27. Ma trận quyết định: khi nào dùng loại test nào?
+## 27. Decision Matrix: When to Use Which Test Type?
 
-| Yêu cầu thay đổi | Event test | Contract test | Broker integration | Business/architecture |
+| Change / Requirement | Event Test | Contract Test | Broker Integration | Business / Architecture |
 | --- | --- | --- | --- | --- |
-| Use case có phát `OrderConfirmed`? | **Chính** | Không bắt buộc | Không cần cho câu hỏi này | `@ApplicationModuleTest` |
-| Mapping `OrderConfirmed` → DTO đúng? | Có thể hỗ trợ | Unit adapter + payload | Khi có rủi ro serde runtime | Không thay DB |
-| Đổi tên field `total` | Có thể vẫn xanh | **Golden fixture/schema** | Verify bytes thực khi cần | Regression compatibility |
-| Đổi `Instant` ISO → epoch | Có thể vẫn xanh | **Time contract test** | Verify JSON bytes | Không thuộc `verify()` |
-| Đổi Kafka topic/key | Không đủ | Routing contract | **Bắt buộc nếu phụ thuộc runtime config** | Ordering/partition tests |
-| Consumer deserialize được JSON? | Không đủ | Fixture decoder | **Broker → consumer** | Use case riêng |
-| Listener business logic đúng? | Nếu app event nội bộ | Không chứng minh | Có thể mock service để cô lập | DB test khi cần persistence |
-| Producer gửi sau commit? | Event test không đủ | JSON vẫn đúng | Publication/fault integration | **Transaction test** |
-| Retry, DLT, duplicate, ack? | Không đủ | Codec errors có ích | **Error/recovery integration** | DB idempotency |
-| Thay package/allowedDependencies | Không phải mục tiêu | Không phải mục tiêu | Có thể vẫn qua | **`ApplicationModules.verify()`** |
-| Dữ liệu cũ còn tương thích? | Không | **Versioned consumer contract** | Broker compatibility nếu có integration | Deployment strategy |
-| Cấu hình CI có chạy test? | Cần report | Cần report | Cần report | Required checks |
+| Does use case emit `OrderConfirmed`? | **Primary** | Not required | Unnecessary for this question | `@ApplicationModuleTest` |
+| Is `OrderConfirmed` → DTO mapping right? | Can assist | Adapter unit + payload | When runtime serde risk exists | Does not replace DB |
+| Rename `total` field | May stay green | **Golden fixture/schema** | Verify real bytes when needed | Compatibility regression |
+| Change `Instant` ISO → epoch | May stay green | **Time contract test** | Verify JSON bytes | Outside `verify()` |
+| Change Kafka topic/key | Insufficient | Routing contract | **Mandatory if tied to runtime config** | Ordering/partition tests |
+| Can consumer deserialize JSON? | Insufficient | Fixture decoder | **Broker → consumer** | Separate use case |
+| Is listener business logic right? | If internal app event | Does not prove | Can mock service for isolation | DB test when persistence needed |
+| Does producer send after commit? | Event test insufficient | JSON stays valid | Publication/fault integration | **Transaction test** |
+| Retries, DLT, duplicates, acks? | Insufficient | Codec errors help | **Error/recovery integration** | DB idempotency |
+| Change package/`allowedDependencies` | Not the goal | Not the goal | May still pass | **`ApplicationModules.verify()`** |
+| Is old data still compatible? | No | **Versioned consumer contract** | Broker compatibility if integrated | Deployment strategy |
+| Does CI run the tests? | Needs report | Needs report | Needs report | Required checks |
 
-Đọc ma trận theo **điều cần bảo vệ**, không phải “mọi thay đổi đều chạy một bài end-to-end duy nhất”. Nếu chỉ có một test dài từ REST đến database, khi thất bại rất khó xác định lỗi đến từ use case, schema, producer, broker hay consumer.
+Read the matrix by **what must be protected**, not “every change runs one giant end-to-end test”. With only one long test from REST to database, failures make it hard to tell whether the bug lies in the use case, schema, producer, broker, or consumer.
 
-## 28. Các ca kiểm thử dễ gây xanh giả
+## 28. Common Cases That Cause False-Green Tests
 
-| Test yếu | Vì sao kết luận không hợp lệ | Thay bằng |
+| Weak Test | Why Conclusion Is Invalid | Replace With |
 | --- | --- | --- |
-| Publish `OrderConfirmed` rồi chờ lại `OrderConfirmed` | Có thể chỉ thấy input tự phát | `Scenario.stimulate` gọi use case hoặc chờ event **kết quả** |
-| Mockito verify `kafka.send(...)` | Không có serialization/network | Mapping unit + broker raw-byte observer |
-| Round-trip cùng mapper | Producer và consumer có thể cùng đổi format | Golden fixture/consumer-driven contract |
-| Assert broker có bất kỳ record nào | Record cũ hoặc test khác có thể làm xanh | Topic/group riêng + eventId/orderId |
-| Chỉ check JSON parse được | Chưa kiểm tra field/version/meaning | Schema, validation và business semantics |
-| Broker consumer dùng cùng group với app | Tranh partition, test timeout ngẫu nhiên | Observer group riêng |
-| Gửi fixture nhưng dùng chính provider serializer tạo fixture | Không thật sự độc lập | Raw JSON bytes fixture cố định |
-| Consumer mock được gọi | Chưa xác nhận DB commit | DB integration với service thật |
-| `Thread.sleep(500)` rồi assert | Không có completion signal | Awaitility/Scenario có deadline |
-| Test schema V2 nhưng xóa fixture V1 | Bỏ mất regression compatibility | Giữ fixture các version còn hỗ trợ |
-| Chỉ chạy `verify()` | Không kiểm tra payload | Architecture + contract + integration |
-| Broker test `*IT` không được runner discover | Pipeline xanh dù test không chạy | Cấu hình Maven Failsafe/Gradle task và inspect report |
+| Publish `OrderConfirmed` and wait for `OrderConfirmed` | May only see self-published input | `Scenario.stimulate` calling use case or waiting for **outcome** event |
+| Mockito verify `kafka.send(...)` | No serialization or network | Mapping unit + broker raw-byte observer |
+| Same-mapper round-trip | Producer and consumer can drift together | Golden fixtures / consumer-driven contracts |
+| Assert broker has any record | Old records or other tests pass it falsely | Dedicated topic/group + `eventId`/`orderId` |
+| Check only that JSON parses | Skips fields/versions/meaning | Schema, validation, and business semantics |
+| Broker consumer shares app's group | Partition contention, random timeouts | Dedicated observer group |
+| Send fixture built by provider's own serializer | Not truly independent | Fixed raw JSON byte fixtures |
+| Mock consumer service was invoked | Does not prove DB commit | DB integration with real service |
+| `Thread.sleep(500)` then assert | No completion signal | Awaitility / `Scenario` with deadline |
+| Test V2 schema while deleting V1 fixture | Drops regression compatibility | Keep fixtures for all supported versions |
+| Run only `verify()` | Does not inspect payloads | Architecture + contract + integration |
+| `*IT` broker test not discovered by runner | Pipeline green while test never ran | Configure Maven Failsafe/Gradle task and inspect reports |
 
-Một phép kiểm tra hữu ích khi review: **nếu cố tình đổi tên field `total` hoặc dùng Kafka key sai, bài test nào phải đỏ?** Nếu không có bài test nào, ranh giới đó chưa được bảo vệ thực chất.
+A helpful check during reviews: **if you intentionally rename `total` or use the wrong Kafka key, which test must turn red?** If no test fails, that boundary is not genuinely protected.
 
-## 29. Tổ chức CI quality gate theo chi phí và rủi ro
+## 29. Organizing CI Quality Gates by Cost and Risk
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check red"]
     ARCH -->|"Pass"| EVENT["ApplicationModuleTest + Scenario"]
     EVENT -->|"Fail"| BLOCK
     EVENT -->|"Pass"| CONTRACT["Golden fixture / provider-consumer contract"]
@@ -1192,110 +1192,110 @@ flowchart TD
     BROKER -->|"Fail"| BLOCK
     BROKER -->|"Pass"| DB["DB/transaction/idempotency tests"]
     DB -->|"Fail"| BLOCK
-    DB -->|"Pass"| READY["Các required checks đạt"]
+    DB -->|"Pass"| READY["Required checks passed"]
 ```
 
-Ví dụ lệnh build tùy project:
+Example build commands depending on the project:
 
 ```bash
-# Maven unit, module, contract tests theo cấu hình Surefire
+# Maven unit, module, contract tests configured under Surefire
 ./mvnw test
 
-# Maven verify nếu Failsafe/integration đã được khai báo
+# Maven verify if Failsafe/integration tests are declared
 ./mvnw verify
 
-# Gradle verification tasks được khai báo
+# Declared Gradle verification tasks
 ./gradlew test
 ./gradlew check
 ```
 
-**Đừng mặc định** các class `*IT` được `mvn test` chạy: Maven Surefire và Failsafe có pattern/lifecycle khác nhau. Tương tự, `./gradlew check` chỉ chạy những verification task mà project đã liên kết.
+**Do not assume** `*IT` classes run during `mvn test`: Maven Surefire and Failsafe have different patterns and lifecycles. Likewise, `./gradlew check` only runs verification tasks linked in the project.
 
-Một quality gate đáng tin cần:
+A reliable quality gate requires:
 
-- Golden fixture/schema được version-control và review cùng consumer khi thay đổi.
-- Event/module tests chạy nhanh để phản hồi sớm.
-- Broker tests chạy với Docker/Testcontainers, topic và group riêng, readiness theo điều kiện.
-- Database tests chạy với schema/transaction và dữ liệu cô lập.
-- Failure/timeout phải làm job đỏ, không `@Disabled` hoặc `continue-on-error: true`.
-- Required checks trong branch protection/ruleset phải chặn merge khi thất bại.
-- Logs và JUnit reports xác nhận **bài test đã chạy**, không chỉ pipeline có tên đẹp.
+- Golden fixtures/schemas version-controlled and reviewed with consumers when changed.
+- Fast event/module tests for quick feedback.
+- Broker tests running with Docker/Testcontainers, dedicated topics and groups, and conditional readiness.
+- Database tests running with isolated schemas/transactions and data.
+- Failures/timeouts failing the job, never `@Disabled` or `continue-on-error: true`.
+- Required checks in branch protection/rulesets blocking merges on failure.
+- Logs and JUnit reports confirming **the tests actually executed**, not just pretty pipeline names.
 
-Nếu contract được phân phối qua một hệ thống quản lý hợp đồng, CI provider cần verify hợp đồng **của các consumer đang được hỗ trợ**, thay vì chỉ kiểm tra bản schema mới nhất.
+If contracts are distributed via a contract management system, provider CI must verify contracts **for all currently supported consumers**, rather than checking only the latest schema.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-**Câu 1.** `@ApplicationModuleTest` thấy `OrderConfirmed` do use case phát. Có đủ để chứng minh Kafka payload đúng định dạng không?
+**Question 1.** `@ApplicationModuleTest` sees `OrderConfirmed` emitted by the use case. Is that enough to prove Kafka payloads have the right format?
 
-**Đáp án:** Không. Event test chủ yếu kiểm tra hành vi Spring application event. Cần contract/codec test và broker verification nếu muốn xác nhận serializer/runtime.
+**Answer:** No. Event tests primarily verify Spring application event behavior. Contract/codec tests and broker verification are needed to check runtime serializers.
 
-**Câu 2.** Producer và consumer cùng dùng class `OrderConfirmedV1` mới nhất; JSON round-trip đạt. Consumer phiên bản cũ có chắc đọc được không?
+**Question 2.** Producer and consumer share the latest `OrderConfirmedV1` class; JSON round-tripping passes. Are older consumer versions guaranteed to read it?
 
-**Đáp án:** Không. Cần fixture/schema compatibility độc lập theo các phiên bản được hỗ trợ.
+**Answer:** No. Independent fixture/schema compatibility tests across supported versions are required.
 
-**Câu 3.** Golden JSON test đạt nhưng `@KafkaListener` subscribe nhầm topic. Tầng test nào phải phát hiện?
+**Question 3.** Golden JSON tests pass, yet `@KafkaListener` subscribes to the wrong topic. Which test layer must catch this?
 
-**Đáp án:** Broker integration hoặc test cấu hình routing/listener; contract JSON thuần không kiểm tra subscription thực.
+**Answer:** Broker integration or routing/listener configuration tests; pure JSON contract tests do not check real subscriptions.
 
-**Câu 4.** KafkaTemplate mock nhận đúng DTO nhưng runtime gửi JSON time thành số thay vì ISO string. Test nào nên đỏ?
+**Question 4.** A mocked `KafkaTemplate` receives the right DTO, yet runtime sends JSON timestamps as numbers instead of ISO strings. Which test should turn red?
 
-**Đáp án:** Golden serialization contract hoặc broker raw-byte test dùng serializer thực tế.
+**Answer:** The golden serialization contract test or broker raw-byte test exercising the real serializer.
 
-**Câu 5.** Broker trả producer acknowledgment. Có đủ chứng minh consumer đã tạo bản ghi thanh toán?
+**Question 5.** The broker returns a producer acknowledgment. Does it prove the consumer created the payment record?
 
-**Đáp án:** Không. Cần chờ consumer business effect và database commit qua integration test với service thật.
+**Answer:** No. Wait for the consumer business effect and database commit via integration tests with the real service.
 
-**Câu 6.** Consumer-driven contract khác producer unit test ở điểm nào?
+**Question 6.** How does a consumer-driven contract differ from a producer unit test?
 
-**Đáp án:** Consumer-driven contract phát biểu nhu cầu mà **consumer** yêu cầu đối với message; provider phải verify nó. Unit test producer chỉ kiểm tra logic của provider trong isolation, không tự bảo vệ expectation bên nhận.
+**Answer:** A consumer-driven contract states what the **consumer** needs from the message, which the provider must verify. Producer unit tests only test provider logic in isolation, without guarding consumer expectations.
 
-**Câu 7.** Đổi Kafka key từ orderId sang UUID ngẫu nhiên. JSON body vẫn đúng. Hợp đồng có thể bị phá không?
+**Question 7.** You change the Kafka key from `orderId` to a random UUID. The JSON body stays valid. Can the contract break?
 
-**Đáp án:** Có, nếu key dùng để bảo đảm partitioning/ordering hoặc correlation. Phải kiểm tra key trong broker/routing contract.
+**Answer:** Yes, if keys guarantee partitioning/ordering or correlation. Verify keys in broker/routing contract tests.
 
-**Câu 8.** JSON bị hỏng trước khi listener được gọi; một unit test gọi thẳng `listener.on(wire)` có bắt được không?
+**Question 8.** JSON is corrupted before the listener is called; will a unit test calling `listener.on(wire)` directly catch it?
 
-**Đáp án:** Không. Cần codec negative test hoặc broker test cho deserializer/error handler/DLT.
+**Answer:** No. Negative codec tests or broker tests covering the deserializer/error handler/DLT are needed.
 
-**Câu 9.** Vì sao không nên sửa golden fixture ngay khi test đổi field bị đỏ, rồi coi đó là refactor vô hại?
+**Question 9.** Why should you not immediately update a golden fixture whenever renaming a field turns the test red, treating it as a harmless refactor?
 
-**Đáp án:** Fixture là hợp đồng với consumer đã triển khai; thay đổi nó có thể là breaking change. Cần review compatibility/migration và xác định các consumer được hỗ trợ.
+**Answer:** The fixture represents a contract with deployed consumers; changing it can be a breaking change. Review compatibility/migration and check supported consumers.
 
-**Câu 10.** `ApplicationModules.verify()` đạt nhưng một module vẫn gửi message không tương thích. Có mâu thuẫn không?
+**Question 10.** `ApplicationModules.verify()` passes, yet a module still sends incompatible messages. Is there a contradiction?
 
-**Đáp án:** Không. `verify()` kiểm tra dependency tĩnh, không kiểm tra bytes hoặc schema runtime.
+**Answer:** No. `verify()` checks static dependencies, not wire bytes or runtime schemas.
 
-**Câu 11.** Event test và contract test đều đạt. Vì sao vẫn cần broker integration khi có Kafka?
+**Question 11.** Both event tests and contract tests pass. Why are broker integration tests still needed when using Kafka?
 
-**Đáp án:** Runtime serializer, topic, key, headers, consumer group, subscription và deserializer có thể cấu hình sai dù event behavior và schema tham chiếu đều đúng.
+**Answer:** Runtime serializers, topics, keys, headers, consumer groups, subscriptions, and deserializers can still be misconfigured even when event logic and reference schemas are right.
 
-**Câu 12.** Broker contract test đọc raw record đúng nhưng `BillingService` là mock. Đã chứng minh DB transaction chưa?
+**Question 12.** A broker contract test reads raw records cleanly while `BillingService` is mocked. Have DB transactions been proven?
 
-**Đáp án:** Chưa. Nó chỉ chứng minh transport/dispatch. Cần database integration với service thật.
+**Answer:** Not yet. It only proves transport/dispatch. Database integration tests with the real service are required.
 
-**Câu 13.** Trong Pact, “contract broker” là Kafka broker phải không?
+**Question 13.** In Pact, is the “contract broker” a Kafka broker?
 
-**Đáp án:** Không. Contract broker quản lý và chia sẻ contract verification; Kafka/RabbitMQ là message broker truyền thông điệp thực.
+**Answer:** No. A contract broker manages and shares contract verifications; Kafka/RabbitMQ are message brokers transporting actual messages.
 
-**Câu 14.** Test chờ event đầu ra nhưng dùng `Thread.sleep(200)`. Cải thiện thế nào?
+**Question 14.** A test waits for an output event using `Thread.sleep(200)`. How should you improve it?
 
-**Đáp án:** Dùng `Scenario.andWaitForEventOfType(...)` hoặc Awaitility với deadline và correlation ID; không đoán thời gian xử lý.
+**Answer:** Use `Scenario.andWaitForEventOfType(...)` or Awaitility with a deadline and correlation ID; never guess processing time.
 
-## 31. Checklist trước khi merge
+## 31. Pre-Merge Checklist
 
-- **Event behavior:** use case thật phát event theo đúng tình huống nghiệp vụ; listener được test bằng phản ứng/output riêng.
-- **Contract ownership:** xác định ai sở hữu schema, consumer nào phụ thuộc và các version còn hỗ trợ.
-- **Wire format:** field, type, amount precision, timestamp, currency, nullability và version được kiểm tra.
-- **Golden fixtures:** lưu fixture độc lập với serializer hiện tại; không tự tạo expected từ code mới.
-- **Provider mapping:** unit test đảm bảo eventId/orderId/total/currency/time không bị mất hoặc thay đổi.
-- **Routing:** topic/exchange, Kafka key và headers đúng khi đó là phần hợp đồng.
-- **Runtime serde:** broker test dùng producer/consumer factory thật; có raw-byte observer nếu cần kiểm tra độc lập.
-- **Consumer compatibility:** fixture V1/V2 được đọc theo policy; unknown field và unsupported version có test.
-- **Error path:** malformed bytes, deserialization, retry/quarantine/DLT theo error handler thực tế.
-- **Business effect:** DB commit, ack, transaction và idempotency được kiểm tra riêng nếu cần.
-- **Module boundary:** `ApplicationModules.verify()` và `allowedDependencies` bảo vệ package/API.
-- **Module behavior:** `@ApplicationModuleTest`/`Scenario` bảo vệ application event, không bị nhầm là Kafka test.
-- **Isolation:** topic/group/DB/correlation ID riêng; observer không tranh group với app.
-- **CI:** test được discover và chạy thật; failure/timeout làm required checks đỏ.
+- **Event behavior:** real use cases emit events under the right business conditions; listeners are tested via independent reactions/outputs.
+- **Contract ownership:** clear who owns schemas, which consumers depend on them, and which versions remain supported.
+- **Wire format:** fields, types, amount precision, timestamps, currencies, nullability, and versions are tested.
+- **Golden fixtures:** store fixtures independent of the current serializer; never regenerate expected output from new code.
+- **Provider mapping:** unit tests ensure `eventId`/`orderId`/`total`/`currency`/time are never dropped or altered.
+- **Routing:** topic/exchange, Kafka key, and headers match when part of the contract.
+- **Runtime serde:** broker tests use real producer/consumer factories; include raw-byte observers when independent verification is needed.
+- **Consumer compatibility:** V1/V2 fixtures read per policy; unknown fields and unsupported versions have tests.
+- **Error paths:** malformed bytes, deserialization failures, and retry/quarantine/DLT match the real error handler.
+- **Business effects:** DB commits, acks, transactions, and idempotency are verified separately when needed.
+- **Module boundaries:** `ApplicationModules.verify()` and `allowedDependencies` protect packages/APIs.
+- **Module behavior:** `@ApplicationModuleTest`/`Scenario` protects application events, never confused with Kafka tests.
+- **Isolation:** dedicated topics/groups/DBs/correlation IDs; observers never compete in the app's group.
+- **CI:** tests are discovered and genuinely executed; failures/timeouts turn required checks red.
 
-**Ghi nhớ:** **Event test** trả lời “hành vi của module có phát và xử lý event đúng không?”, **contract test** trả lời “message được công bố có đúng hình dạng, ngữ nghĩa và khả năng tương thích không?”, còn **broker integration test** trả lời “đường truyền Kafka/RabbitMQ và cấu hình serializer/listener thực sự có tuân thủ hợp đồng không?”. Thực hiện từng test đúng ranh giới, dùng golden fixtures và consumer expectations độc lập, rồi kết hợp `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử database/tích hợp và quality gate CI để tránh cả lỗi kiến trúc lẫn lỗi messaging giữa các phiên bản.
+**Key takeaway:** **Event tests** answer “does module behavior emit and handle events properly?”, **contract tests** answer “do published messages have the right shape, semantics, and compatibility?”, and **broker integration tests** answer “do Kafka/RabbitMQ transport and serializer/listener configurations truly obey the contract?”. Run each test at its exact boundary, use independent golden fixtures and consumer expectations, and combine `ApplicationModules.verify()`, `@ApplicationModuleTest`, database/integration tests, and CI quality gates to prevent both architectural errors and cross-version messaging bugs.

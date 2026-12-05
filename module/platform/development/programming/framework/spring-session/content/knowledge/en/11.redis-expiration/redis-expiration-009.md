@@ -1,90 +1,90 @@
-# Khôi phục sau mất kết nối listener hoặc thay đổi nút Redis
+# Recovering from Listener Disconnections or Redis Node Changes
 
-Spring Session có thể dựa vào Redis keyspace notifications để nhận biết session bị xóa hoặc hết hạn và phát các sự kiện vòng đời như SessionDeletedEvent hay SessionExpiredEvent. Các thông báo này được truyền qua Redis Pub/Sub. Nếu listener mất kết nối, Redis đổi primary hoặc ứng dụng khởi động lại trong lúc thông báo được phát, listener có thể bỏ lỡ sự kiện.
+Spring Session can rely on Redis keyspace notifications to detect when a session is deleted or expires and publish lifecycle events such as SessionDeletedEvent or SessionExpiredEvent. These notifications are delivered over Redis Pub/Sub. If the listener disconnects, Redis changes its primary, or the application restarts while a notification is emitted, the listener can miss the event.
 
-Điều cần nhớ khi thiết kế phục hồi là keyspace notification không phải hàng đợi bền vững. Redis không lưu lại thông báo để gửi bù cho subscriber vừa kết nối lại. Vì vậy, cần khôi phục subscription, kiểm tra lại trạng thái session trong repository và đối soát những tác vụ phụ trợ có thể bị bỏ lỡ. Bản thân TTL của session vẫn được Redis áp dụng; mất event không đồng nghĩa session hết hạn trở lại hợp lệ.
+When designing recovery, keep in mind that keyspace notifications are not a durable queue. Redis does not store notifications to replay to a newly reconnected subscriber. Therefore, you must restore subscriptions, re-check session state in the repository, and reconcile auxiliary tasks that may have been missed. Session TTL itself is still enforced by Redis; losing an event does not make an expired session valid again.
 
-## 1. Redis keyspace notification và giới hạn khi listener ngắt kết nối
+## 1. Redis Keyspace Notifications and Limits When Listeners Disconnect
 
-Redis có thể phát thông báo khi một key bị xóa hoặc hết hạn. Với key-event notification, channel có dạng:
+Redis can emit notifications when a key is deleted or expires. For key-event notifications, channels take the form:
 
 ~~~text
 __keyevent@0__:expired
 __keyevent@0__:del
 ~~~
 
-Spring Session Redis có thể đăng ký nhận các thông báo cần thiết để phát application event. Cấu hình Redis thường cần bật nhóm event tương ứng, ví dụ:
+Spring Session Redis can subscribe to the required notifications to publish application events. Redis configuration typically needs the corresponding event groups enabled, for example:
 
 ~~~text
 notify-keyspace-events Egx
 ~~~
 
-Trong đó E bật key-event notification, g bao gồm lệnh generic như DEL, và x bao gồm sự kiện key hết hạn. Tên channel và tập event thực tế phụ thuộc database, repository và phiên bản thư viện.
+Here E enables key-event notifications, g includes generic commands such as DEL, and x includes key expiration events. Actual channel names and event sets depend on the database, repository, and library version.
 
-Pub/Sub có đặc điểm quan trọng:
+Pub/Sub has important properties:
 
-- Redis gửi thông báo đến các subscriber đang lắng nghe tại thời điểm phát.
-- Subscriber mất kết nối không có offset hoặc vị trí để yêu cầu phát lại thông báo cũ.
-- Thông báo có thể bị mất trong lúc listener ngắt mạng, reconnect hoặc chuyển node.
-- Redis expiration không nhất thiết phát thông báo đúng thời điểm TTL chạm 0; quá trình xử lý expiration có thể trễ.
+- Redis sends notifications to subscribers listening at emission time.
+- Disconnected subscribers have no offset or position to request replay of older notifications.
+- Notifications can be lost while a listener loses network connectivity, reconnects, or switches nodes.
+- Redis expiration does not necessarily emit notifications the instant TTL reaches 0; expiration processing can be delayed.
 
-Do đó, listener nhận được một event không phải là bằng chứng rằng tất cả event đều đã được nhận. Số lượng event quan sát được cũng không phải nguồn dữ liệu tuyệt đối để tính số session đang tồn tại.
+Thus, a listener receiving one event is not proof that all events were received. Nor is the observed event count an authoritative source for counting active sessions.
 
-## 2. Phân biệt trạng thái session và event phụ trợ
+## 2. Distinguishing Session State from Auxiliary Events
 
-Session được lưu trong Redis với TTL. Khi key hết hạn, Redis không còn giữ dữ liệu session đó. Khi request tiếp theo mang session ID cũ đến ứng dụng, repository không tìm thấy session hợp lệ và ứng dụng phải xử lý như phiên đã hết hạn.
+Sessions are stored in Redis with a TTL. When the key expires, Redis no longer retains that session data. When the next request carrying the old session ID reaches the application, the repository finds no valid session and the application must handle it as an expired session.
 
-Event là tín hiệu để ứng dụng thực hiện công việc phụ trợ, chẳng hạn:
+Events serve as signals for the application to perform auxiliary work, such as:
 
-- Cập nhật số liệu tổng hợp về số phiên hết hạn.
-- Dọn một bản ghi phụ trợ gắn với session.
-- Ghi nhận một sự kiện audit không chứa session ID thô.
-- Thông báo cho thành phần khác rằng người dùng cần xác thực lại ở request sau.
+- Updating aggregate metrics for expired session counts.
+- Cleaning up an auxiliary record tied to the session.
+- Recording an audit event containing no raw session ID.
+- Signaling another component that the user must re-authenticate on the next request.
 
-Nếu listener bị ngắt, TTL của session vẫn có hiệu lực. Những việc có thể bị chậm hoặc bỏ lỡ là các hành động phụ trợ chỉ được kích hoạt bởi event.
+If the listener disconnects, session TTL remains in force. What may be delayed or missed are the auxiliary actions triggered solely by events.
 
-| Thành phần | Điều xảy ra khi listener mất kết nối |
+| Component | What happens when the listener disconnects |
 | --- | --- |
-| TTL của session trong Redis | Vẫn được Redis quản lý nếu dữ liệu và cấu hình Redis còn nguyên |
-| Request dùng session ID đã hết hạn | Repository không tìm thấy session hợp lệ |
-| SessionExpiredEvent | Có thể không được phát trong ApplicationContext nếu notification bị bỏ lỡ |
-| Bản ghi phụ trợ của ứng dụng | Có thể còn tồn tại cho đến khi được đối soát hoặc dọn theo cách khác |
-| Metric đếm event | Có thể thấp hơn số session thực sự hết hạn |
+| Session TTL in Redis | Still managed by Redis if Redis data and config remain intact |
+| Request using expired session ID | Repository finds no valid session |
+| SessionExpiredEvent | May not be published in the ApplicationContext if the notification was missed |
+| Application auxiliary records | May persist until reconciled or cleaned up by other means |
+| Event counter metrics | May undercount actual expired sessions |
 
-Không dùng event làm cơ chế duy nhất để thu hồi quyền truy cập quan trọng hoặc thực hiện giao dịch tài chính. Quyết định cho phép request phải dựa trên session và quyền hiện tại được kiểm tra ở backend.
+Never use events as the sole mechanism for revoking critical access or executing financial transactions. Decisions to allow requests must rest on the session and current permissions verified on the backend.
 
-## 3. Điều gì xảy ra khi listener bị ngắt?
+## 3. What Happens When a Listener Disconnects?
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Redis restart, failover hoặc chuyển primary.
-- Mạng giữa ứng dụng và Redis bị gián đoạn.
-- Kết nối Pub/Sub bị server hoặc proxy đóng.
-- Redis ACL thay đổi và tài khoản ứng dụng không còn quyền subscribe.
-- Redis managed service thay đổi endpoint hoặc topology.
-- Ứng dụng khởi động lại trong lúc có key hết hạn.
-- Listener callback xử lý quá lâu hoặc bị lỗi liên tục, khiến hệ thống listener khó theo kịp.
+- Redis restart, failover, or primary promotion.
+- Network interruption between the application and Redis.
+- Pub/Sub connection closed by the server or a proxy.
+- Redis ACL changes revoking the application account's subscribe permission.
+- Managed Redis service changing endpoints or topology.
+- Application restarting while keys expire.
+- Listener callback running too slowly or failing repeatedly, causing the listener system to fall behind.
 
-Luồng lỗi khái quát:
+Conceptual failure flow:
 
 ~~~mermaid
 flowchart TD
-    A["Redis phát keyspace notification"] --> B{"Listener đang subscribe?"}
-    B -->|Có| C["Spring Session nhận notification"]
-    C --> D["Phát SessionDeletedEvent / SessionExpiredEvent"]
-    B -->|Không| E["Notification không được lưu để phát lại"]
-    E --> F["Listener reconnect"]
-    F --> G["Nhận notification mới"]
-    F --> H["Đối soát trạng thái session và dữ liệu phụ trợ"]
+    A["Redis emits keyspace notification"] --> B{"Is listener subscribed?"}
+    B -->|Yes| C["Spring Session receives notification"]
+    C --> D["Publish SessionDeletedEvent / SessionExpiredEvent"]
+    B -->|No| E["Notification is not stored for replay"]
+    E --> F["Listener reconnects"]
+    F --> G["Receives new notifications"]
+    F --> H["Reconcile session state and auxiliary data"]
 ~~~
 
-Khi kết nối trở lại, listener có thể nhận những thông báo mới từ thời điểm subscribe lại. Nó không thể tự yêu cầu Redis gửi toàn bộ event đã phát trong khoảng gián đoạn.
+Once connected again, the listener can receive new notifications from the moment it resubscribes. It cannot automatically ask Redis to resend every event emitted during the interruption.
 
-## 4. Khôi phục subscription trong Spring
+## 4. Restoring Subscriptions in Spring
 
-Spring Data Redis cung cấp RedisMessageListenerContainer để quản lý subscription, kết nối và đăng ký listener. Container có cơ chế khôi phục khi kết nối subscription gặp lỗi. Với listener do ứng dụng tự quản lý, có thể cấu hình khoảng thời gian thử kết nối lại và dùng một connection factory hỗ trợ topology đang triển khai.
+Spring Data Redis provides RedisMessageListenerContainer to manage subscriptions, connections, and listener registrations. The container has recovery logic when a subscription connection fails. For application-managed listeners, you can configure the reconnection attempt interval and use a connection factory that supports the deployed topology.
 
-Ví dụ một listener riêng của ứng dụng nhận notification hết hạn:
+Example of a custom application listener receiving expiration notifications:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -104,13 +104,13 @@ class AuxiliaryRedisListenerConfiguration {
         return (Message message, byte[] pattern) -> {
             String expiredKey =
                 new String(message.getBody(), StandardCharsets.UTF_8);
-            // Chỉ cập nhật dữ liệu phụ trợ; không ghi key hoặc session ID vào log.
+            // Update auxiliary data only; do not log keys or session IDs.
             handleExpiredAuxiliaryRecord(expiredKey);
         };
     }
 
     private static void handleExpiredAuxiliaryRecord(String expiredKey) {
-        // Tìm và dọn bản ghi phụ trợ theo cách idempotent.
+        // Locate and clean up auxiliary records idempotently.
     }
 
     @Bean
@@ -131,29 +131,29 @@ class AuxiliaryRedisListenerConfiguration {
 }
 ~~~
 
-Đây là ví dụ cho listener phụ trợ do ứng dụng tự đăng ký. Spring Session có thể tự cấu hình listener container nội bộ để theo dõi các sự kiện session; không tạo thêm container chỉ để thay thế cơ chế nội bộ đó. Nếu cần tùy chỉnh cấu hình của Spring Session, hãy dùng điểm mở rộng được hỗ trợ bởi phiên bản dependency đang chạy.
+This example is for an application-registered auxiliary listener. Spring Session configures its own internal listener container to monitor session events; do not create an extra container just to replace that internal mechanism. If you need to customize Spring Session's configuration, use extension points supported by your dependency version.
 
-setRecoveryInterval quy định khoảng chờ giữa các lần thử phục hồi của container. Chọn khoảng thời gian phù hợp với khả năng chịu tải và thời gian phục hồi mong muốn. Khoảng thử quá ngắn có thể tạo nhiều lần reconnect khi Redis đang lỗi; khoảng quá dài làm thời gian gián đoạn tăng.
+setRecoveryInterval governs the wait between container recovery attempts. Choose an interval matching your load tolerance and target recovery time. Too short an interval can generate heavy reconnect churn when Redis is unhealthy; too long an interval lengthens the outage window.
 
-Một container reconnect thành công chưa đủ để chứng minh toàn bộ chức năng đã phục hồi. Cần xác nhận subscription thực sự được đăng ký lại trên node đang nhận ghi, listener không còn lỗi ACL và một session thử nghiệm có thể phát event đến handler.
+A container reconnecting successfully is not enough to prove full functional recovery. Confirm the subscription is genuinely re-registered on the node receiving writes, the listener has no ACL errors, and a test session emits events to the handler.
 
-## 5. Kiểm tra cấu hình Redis và quyền subscribe
+## 5. Checking Redis Configuration and Subscribe Permissions
 
-Khi listener không nhận được event, kiểm tra Redis trước khi thay đổi mã ứng dụng:
+When a listener receives no events, check Redis before altering application code:
 
 ~~~bash
 redis-cli CONFIG GET notify-keyspace-events
 ~~~
 
-Với Redis cho phép cấu hình động và tài khoản có quyền phù hợp, có thể kiểm tra hoặc bật cấu hình trong môi trường thử nghiệm:
+With Redis deployments permitting dynamic configuration and an account with sufficient privileges, you can inspect or enable configuration in a test environment:
 
 ~~~bash
 redis-cli CONFIG SET notify-keyspace-events Egx
 ~~~
 
-Không phải Redis managed service nào cũng cho phép CONFIG GET hoặc CONFIG SET. Một số nhà cung cấp quản lý tham số qua console hoặc parameter group. Trong trường hợp đó, kiểm tra trạng thái cấu hình ở cấp dịch vụ và quyền Pub/Sub được cấp cho user của ứng dụng.
+Not every managed Redis service allows CONFIG GET or CONFIG SET. Some providers manage parameters through a console or parameter group. In those cases, verify configuration status at the service tier and Pub/Sub permissions granted to the application user.
 
-Nếu Spring Session được cấu hình để không tự thay đổi Redis, có thể dùng ConfigureRedisAction.NO_OP:
+If Spring Session is configured not to modify Redis itself, ConfigureRedisAction.NO_OP can be used:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -170,147 +170,147 @@ class SessionRedisConfiguration {
 }
 ~~~
 
-NO_OP chỉ ngăn ứng dụng chạy lệnh cấu hình Redis lúc khởi động. Nó không tự bật keyspace notifications. Quản trị viên hoặc cấu hình dịch vụ vẫn phải bật đúng nhóm event. Đồng thời, tài khoản Redis cần có quyền subscribe vào channel phù hợp và quyền đọc/ghi key session theo repository.
+NO_OP only prevents the application from running Redis configuration commands at startup. It does not enable keyspace notifications automatically. An administrator or service configuration must still enable the right event flags. At the same time, the Redis account needs permission to subscribe to the appropriate channels and read/write session keys per the repository.
 
-## 6. Khi Redis đổi primary hoặc topology thay đổi
+## 6. When Redis Changes Primary or Topology Changes
 
-Trong môi trường có replica và failover, một node đang giữ kết nối subscription có thể bị thay thế. Kết nối cũ có thể bị đóng hoặc vẫn trỏ đến node không còn là primary. Connection factory và client Redis cần nhận biết topology mới để kết nối lại đúng endpoint.
+In environments with replicas and failover, a node holding subscription connections can be replaced. Existing connections may close or remain pointed at a node that is no longer primary. The connection factory and Redis client must recognize the new topology and reconnect to the right endpoint.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Ứng dụng kết nối qua endpoint ổn định của Sentinel, cluster client hoặc dịch vụ managed, thay vì cố định vào địa chỉ của một node có thể bị thay thế.
-- Redis connection factory và client driver có cơ chế phát hiện failover hoặc refresh topology phù hợp với môi trường.
-- Listener container có thể mở lại subscription sau khi connection factory chuyển sang node phù hợp.
-- ACL, TLS, username/password và quyền Pub/Sub giống nhau trên các node hoặc endpoint mà ứng dụng có thể kết nối.
-- Redis keyspace notifications được bật trên các node có thể phát keyspace event liên quan.
+- The application connects through a stable Sentinel endpoint, cluster client, or managed service endpoint rather than hard-coding a replaceable node address.
+- The Redis connection factory and client driver have failover detection or topology refresh enabled appropriately for the environment.
+- The listener container can re-open subscriptions once the connection factory switches to the proper node.
+- ACLs, TLS, username/password, and Pub/Sub permissions are identical across nodes or endpoints the application may reach.
+- Redis keyspace notifications are enabled on nodes capable of emitting the relevant keyspace events.
 
-Với Redis Sentinel, client thường dùng cấu hình Sentinel để tìm primary hiện tại. Khi failover, cần xác nhận connection factory có phát hiện primary mới và các kết nối đang hoạt động được tạo lại. Với Redis Cluster, keyspace notification gắn với node xử lý key; hành vi subscribe và phân phối notification phụ thuộc topology, client và dịch vụ cung cấp. Không giả định subscription trên một node sẽ tự nhận event cho mọi shard.
+With Redis Sentinel, clients typically use Sentinel configuration to discover the current primary. Upon failover, verify the connection factory detects the new primary and active connections are recreated. With Redis Cluster, keyspace notifications are tied to the node handling the key; subscription and notification distribution behavior depends on topology, client, and service provider. Never assume subscribing on one node automatically receives events for all shards.
 
-Một số dịch vụ Redis quản lý có endpoint proxy hoặc endpoint cluster riêng. Hãy theo tài liệu của nhà cung cấp để cấu hình subscription và kiểm tra event trên đúng node. Một bài kiểm thử với Redis đơn lẻ không chứng minh listener hoạt động đúng sau failover hoặc trong cluster.
+Some managed Redis services expose dedicated proxy or cluster endpoints. Follow the provider's documentation to configure subscriptions and verify events on the proper nodes. A test against standalone single-node Redis does not prove listeners behave properly after failover or in a cluster.
 
-## 7. Failover có thể làm mất dữ liệu session không?
+## 7. Can Failover Cause Session Data Loss?
 
-Mất kết nối listener và mất dữ liệu session là hai sự cố khác nhau. Khi Redis failover, dữ liệu được phục hồi từ replica hoặc cơ chế HA. Tính nhất quán cuối cùng phụ thuộc cấu hình replication, persistence, failover và dịch vụ Redis.
+Listener disconnection and session data loss are two separate failures. When Redis fails over, data is recovered from a replica or HA mechanism. Ultimate consistency depends on replication, persistence, failover configuration, and the Redis service.
 
-Nếu một lần ghi session chưa kịp replicate trước khi primary lỗi, failover có thể làm mất một số cập nhật gần nhất tùy topology và chính sách durability. Nếu key session vẫn tồn tại, TTL và repository tiếp tục quản lý nó. Nếu dữ liệu session bị mất, request mang ID cũ sẽ không tìm thấy session và người dùng có thể cần đăng nhập lại.
+If a session write did not replicate before the primary failed, failover can lose some recent updates depending on topology and durability policy. If session keys survive, TTLs and the repository continue managing them. If session data is lost, requests carrying old IDs will not find the session and users may need to log in again.
 
-Không tự động tạo session mới trong listener recovery để thay thế session bị mất. Việc tạo session là trách nhiệm của luồng request và chính sách xác thực. Sau failover:
+Do not automatically create new sessions during listener recovery to replace lost ones. Session creation is the responsibility of the request flow and authentication policy. After a failover:
 
-1. Xác nhận primary hoặc cluster đã ổn định.
-2. Kiểm tra kết nối đọc/ghi và trạng thái TTL.
-3. Kiểm tra listener đã subscribe lại.
-4. Gửi request thử với session còn tồn tại để xác nhận repository đọc được.
-5. Gửi request với session ID đã hết hạn hoặc bị xóa để xác nhận ứng dụng xử lý đúng.
-6. Đối soát các dữ liệu phụ trợ có thể đã bỏ lỡ event.
+1. Confirm the primary or cluster has stabilized.
+2. Verify read/write connectivity and TTL state.
+3. Verify listeners have resubscribed.
+4. Send a test request with a surviving session to confirm the repository can read it.
+5. Send a request with an expired or deleted session ID to confirm proper handling.
+6. Reconcile auxiliary data that may have missed events.
 
-Nếu dữ liệu session bị mất do sự cố Redis, xử lý theo chính sách nghiệp vụ và bảo mật: yêu cầu xác thực lại khi cần, không phục hồi session cũ một cách mù quáng từ dữ liệu backup đã lỗi thời.
+If session data was lost due to a Redis incident, follow business and security policy: require re-authentication when necessary, never blindly restore old sessions from stale backups.
 
-## 8. Đối soát sau khi listener hoạt động trở lại
+## 8. Reconciling After Listeners Resume Operation
 
-Vì Redis Pub/Sub không phát lại event cũ, reconnect chỉ khôi phục khả năng nhận event mới. Muốn xử lý phần việc bị bỏ lỡ, cần một bước reconciliation (đối soát) độc lập với subscription.
+Because Redis Pub/Sub does not replay past events, reconnecting only restores receiving new events. To handle missed work, you need a reconciliation step independent of subscriptions.
 
-Có thể thiết kế theo các hướng:
+You can design this along several lines:
 
-### Kiểm tra trạng thái khi có request
+### Check State on Request
 
-Với dữ liệu phụ trợ gắn với session, trước khi sử dụng dữ liệu đó trong một request, kiểm tra session tương ứng còn tồn tại và hợp lệ qua repository hoặc lớp dịch vụ quản lý phiên. Nếu không còn session, dọn dữ liệu phụ trợ theo cách idempotent.
+For auxiliary data attached to a session, before using that data in a request, check through the repository or session service layer that the corresponding session still exists and is valid. If the session is gone, clean up the auxiliary data idempotently.
 
-### Đối soát theo chỉ mục nghiệp vụ
+### Reconcile via Business Indexes
 
-Nếu ứng dụng duy trì bảng hoặc kho riêng cho các tác vụ gắn với phiên, hãy lưu session reference, thời điểm hết hạn dự kiến và trạng thái xử lý. Một job định kỳ có thể tìm các bản ghi quá hạn, xác minh session còn tồn tại bằng API repository được hỗ trợ, rồi dọn bản ghi phụ trợ. Cần xử lý trường hợp session được gia hạn hoặc cập nhật thời hạn trong lúc job chạy.
+If the application maintains its own table or store for session-bound tasks, store a session reference, expected expiration time, and processing status. A periodic job can find overdue records, verify whether the session still exists via supported repository APIs, and clean up auxiliary records. Handle the case where the session is renewed or has its deadline updated while the job is running.
 
-### Đối soát theo người dùng
+### Reconcile by User
 
-Với FindByIndexNameSessionRepository, ứng dụng có thể tìm các session theo principal name. Cách này phù hợp khi đối soát trạng thái phiên của một người dùng hoặc thu hồi phiên theo người dùng. Không phải API này cung cấp danh sách toàn bộ session của toàn hệ thống; cần thiết kế chỉ mục nghiệp vụ nếu cần tổng hợp trên diện rộng.
+With FindByIndexNameSessionRepository, the application can look up sessions by principal name. This suits reconciling a single user's session state or revoking sessions by user. This API does not provide a list of every session across the entire system; design a business index if broad aggregation is required.
 
-Không dựa vào tên key nội bộ của Spring Session để tự viết truy vấn hoặc xóa dữ liệu nếu chưa có hợp đồng được hỗ trợ cho phiên bản đang dùng. Không dùng KEYS trên Redis production để quét toàn bộ key vì thao tác có thể chặn server. Nếu có yêu cầu quét key, cần thiết kế scan theo lô, giới hạn tốc độ và hiểu rõ cấu trúc key của phiên bản cụ thể.
+Do not rely on internal Spring Session key names to write custom queries or delete data unless there is a supported contract for your running version. Never use KEYS on production Redis to scan all keys because it can block the server. If key scanning is required, design batched scans with rate limits and a thorough understanding of that version's key structure.
 
-Một reconciliation job nên:
+A reconciliation job should:
 
-- Có thể chạy lặp mà không tạo tác dụng phụ sai.
-- Chia lô nhỏ, có giới hạn tốc độ và timeout.
-- Ghi metric số bản ghi đã kiểm tra, đã dọn và lỗi.
-- Hỗ trợ nhiều instance cùng chạy bằng cơ chế claim/lock hoặc phân vùng công việc nếu cần tránh xử lý trùng.
-- Có thể chạy lại sau khi lỗi mà không làm mất dữ liệu hợp lệ.
+- Be repeatable without producing erroneous side effects.
+- Process in small batches with rate limits and timeouts.
+- Emit metrics for checked, cleaned, and failed records.
+- Support multiple instances via a claim/lock mechanism or work partitioning if duplicate processing must be avoided.
+- Be safe to rerun after failure without losing valid data.
 
-## 9. Thiết kế tác vụ listener idempotent
+## 9. Designing Idempotent Listener Tasks
 
-Trong lúc failover hoặc reconnect, cùng một thay đổi có thể được quan sát lại qua nhiều đường xử lý hoặc nhiều instance. Handler nên idempotent, nghĩa là xử lý lặp cùng một sự kiện không làm trạng thái sai.
+During failover or reconnect, the same change can be observed via multiple processing paths or multiple instances. Handlers should be idempotent, meaning processing the same event multiple times causes no invalid state.
 
-Ví dụ một bản ghi phụ trợ có trạng thái:
+For example, an auxiliary record with state:
 
 ~~~text
 ACTIVE -> CLEANED
 ~~~
 
-Handler có thể thực hiện cập nhật có điều kiện chỉ khi trạng thái còn ACTIVE. Nếu event đến lần thứ hai, bản ghi đã là CLEANED, nên lần xử lý sau không tạo thêm tác dụng phụ.
+The handler can perform a conditional update only while state is still ACTIVE. If the event arrives a second time, the record is already CLEANED, so the subsequent run produces no additional side effects.
 
-Một số nguyên tắc:
+Some principles:
 
-- Dùng khóa nghiệp vụ hoặc event identifier ổn định để chống trùng nếu có.
-- Dùng cập nhật có điều kiện hoặc thao tác xóa an toàn khi bản ghi đã không còn.
-- Không gửi email, phát hành hóa đơn hoặc thực hiện giao dịch không thể đảo ngược trực tiếp chỉ từ một keyspace notification.
-- Với tác vụ quan trọng, ghi yêu cầu xử lý vào hàng đợi bền vững hoặc outbox trước khi thực hiện.
-- Có retry với backoff và dead-letter cho tác vụ thất bại.
+- Use a business key or stable event identifier for deduplication when available.
+- Use conditional updates or delete operations that succeed safely when the record is already gone.
+- Never send emails, issue invoices, or execute irreversible transactions directly from a keyspace notification alone.
+- For critical work, persist processing requests in a durable queue or outbox before executing.
+- Configure retries with backoff and dead-lettering for failed tasks.
 
-Application event trong Spring không tự cung cấp bảo đảm exactly-once. @Async cũng không làm cho event trở nên bền vững: nếu tiến trình dừng sau khi nhận event nhưng trước khi hoàn thành công việc, tác vụ có thể bị mất.
+Spring application events do not provide exactly-once guarantees on their own. @Async does not make events durable either: if the process stops after receiving an event but before finishing work, the task can be lost.
 
-## 10. Quy trình phục hồi sau sự cố
+## 10. Incident Recovery Runbook
 
-Một quy trình vận hành có thể thực hiện theo thứ tự:
+An operational runbook can proceed in this order:
 
-1. **Xác định phạm vi:** listener nào mất kết nối, Redis node nào đổi vai trò, thời điểm bắt đầu và kết thúc gián đoạn.
-2. **Ổn định Redis:** xác nhận primary/cluster healthy, replication và endpoint đã ổn định.
-3. **Xác nhận cấu hình:** kiểm tra keyspace notifications, ACL Pub/Sub, TLS và credential.
-4. **Khôi phục subscription:** kiểm tra listener container reconnect hoặc khởi động lại thành phần listener theo cơ chế được hỗ trợ.
-5. **Kiểm tra event mới:** tạo một session thử nghiệm, xóa hoặc cho hết hạn trong môi trường kiểm thử và xác nhận listener nhận đúng event.
-6. **Đối soát phần bị bỏ lỡ:** chạy reconciliation job để dọn hoặc cập nhật dữ liệu phụ trợ theo trạng thái session thực tế.
-7. **Đánh giá dữ liệu session:** xác nhận các session còn hợp lệ vẫn được đọc và những session bị mất/hết hạn không còn được chấp nhận.
-8. **Ghi nhận nguyên nhân:** lưu thời gian gián đoạn, số event dự kiến bị bỏ lỡ, kết quả đối soát và biện pháp ngăn tái diễn.
+1. **Determine scope:** which listeners disconnected, which Redis nodes changed roles, and start/end times of the interruption.
+2. **Stabilize Redis:** confirm primary/cluster health, replication, and endpoint stability.
+3. **Verify configuration:** check keyspace notifications, Pub/Sub ACLs, TLS, and credentials.
+4. **Restore subscriptions:** check listener container reconnection or restart listener components via supported mechanisms.
+5. **Verify new events:** create a test session, delete or expire it in a test environment, and verify listeners receive the right event.
+6. **Reconcile missed work:** run the reconciliation job to clean or update auxiliary data against actual session state.
+7. **Assess session data:** verify valid sessions remain readable and lost/expired sessions are no longer accepted.
+8. **Document root cause:** record interruption duration, estimated missed events, reconciliation results, and preventive measures.
 
-Không xóa toàn bộ session chỉ vì listener bị lỗi. Việc đó có thể đăng xuất hàng loạt người dùng mà không giải quyết được nguyên nhân subscription. Chỉ thu hồi phiên theo chính sách bảo mật hoặc khi có bằng chứng dữ liệu session đã bị xâm phạm.
+Never flush or delete all sessions simply because a listener failed. Doing so logs out large numbers of users without fixing the subscription issue. Only revoke sessions per security policy or when evidence shows session data was compromised.
 
-## 11. Kiểm thử listener disconnect và Redis failover
+## 11. Testing Listener Disconnections and Redis Failover
 
-Nên kiểm thử trong môi trường staging hoặc môi trường tích hợp có Redis tương đương production. Các kịch bản hữu ích:
+Test in staging or an integration environment with Redis matching production. Useful scenarios:
 
-| Kịch bản | Cách tạo tình huống | Kết quả cần xác nhận |
+| Scenario | How to induce | What to verify |
 | --- | --- | --- |
-| Listener mất kết nối | Tạm dừng container hoặc chặn kết nối subscription | Container thử reconnect; event trong thời gian mất kết nối không được giả định sẽ replay |
-| Session hết hạn khi listener dừng | Tạo session TTL ngắn rồi ngắt listener | Session không còn hợp lệ sau TTL; tác vụ phụ trợ được reconciliation xử lý |
-| Redis restart | Restart Redis trong môi trường thử nghiệm | Client kết nối lại, repository hoạt động và listener subscribe lại |
-| Sentinel failover | Chuyển primary có kiểm soát | Connection factory nhận primary mới và listener hoạt động lại |
-| Cluster topology change | Chuyển slot hoặc thay node theo quy trình thử nghiệm | Subscription trên các node cần thiết được phục hồi |
-| ACL thay đổi | Thu hồi quyền Pub/Sub rồi cấp lại | Lỗi được quan sát, cảnh báo và listener phục hồi sau khi quyền hợp lệ |
-| Event trùng | Gọi lại handler với cùng dữ liệu | Tác vụ phụ trợ không bị thực hiện hai lần |
-| Listener chậm | Giả lập callback xử lý lâu | Có metric backlog/lỗi; Redis notification thread không bị nghẽn kéo dài |
+| Listener disconnection | Pause the container or block subscription traffic | Container attempts reconnect; events during disconnect are not assumed to replay |
+| Session expires while listener stopped | Create short-TTL session then stop listener | Session becomes invalid after TTL; auxiliary work is handled by reconciliation |
+| Redis restart | Restart Redis in test environment | Client reconnects, repository works, and listener resubscribes |
+| Sentinel failover | Controlled primary switchover | Connection factory detects new primary and listener resumes |
+| Cluster topology change | Migrate slots or replace nodes per test procedure | Subscriptions on required nodes are restored |
+| ACL change | Revoke Pub/Sub permission then re-grant | Errors are observed, alerted, and listener recovers once valid permissions return |
+| Duplicate events | Re-invoke handler with same payload | Auxiliary work is not executed twice |
+| Slow listener | Simulate slow callback processing | Backlog/error metrics appear; Redis notification thread is not stalled indefinitely |
 
-Với mỗi bài test, ghi lại cả trạng thái session trong repository lẫn trạng thái tác vụ phụ trợ. Chỉ kiểm tra log listener là chưa đủ: một event không được log có thể do notification mất, listener chưa subscribe hoặc handler lỗi sau khi nhận.
+For each test, record both session state in the repository and auxiliary task state. Checking listener logs alone is not enough: an unlogged event could stem from a missed notification, an unsubscribed listener, or a handler error after receipt.
 
-## 12. Giám sát và cảnh báo
+## 12. Monitoring and Alerting
 
-Theo dõi các tín hiệu sau:
+Monitor these signals:
 
-- Trạng thái kết nối Redis của ứng dụng và listener container.
-- Số lần reconnect, thời gian từ lúc mất kết nối đến khi subscribe lại.
-- Lỗi authentication, ACL, TLS và lỗi subscribe.
-- Số event nhận được theo loại, số handler lỗi và thời gian xử lý.
-- Độ trễ xử lý event expiration; Redis có thể phát thông báo trễ so với TTL.
-- Số lượng bản ghi phụ trợ quá hạn được reconciliation tìm thấy và dọn.
-- Số request không tìm thấy session trong repository.
-- Số phiên và chỉ mục trước/sau failover nếu có cơ chế đo phù hợp.
+- Redis connection status for the application and listener container.
+- Reconnect counts and time elapsed from disconnection to resubscription.
+- Authentication, ACL, TLS, and subscribe errors.
+- Events received by type, handler errors, and processing latency.
+- Expiration event processing latency; Redis may emit notifications later than TTL.
+- Count of overdue auxiliary records found and cleaned by reconciliation.
+- Count of requests failing to find a session in the repository.
+- Session and index counts before/after failover when safe measurement exists.
 
-Đặt cảnh báo khi listener không hoạt động quá ngưỡng, reconnect lặp liên tục, reconciliation backlog tăng hoặc tỷ lệ request mất session bất thường. Không ghi session ID hay cookie vào log để hỗ trợ điều tra; dùng request ID và mã tương quan không nhạy cảm.
+Alert when a listener stays inactive beyond threshold, reconnect loops continuously, reconciliation backlog grows, or the rate of missing-session requests spikes unusually. Never log session IDs or cookies for investigation; use request IDs and non-sensitive correlation IDs.
 
-## 13. Nguyên tắc phục hồi
+## 13. Recovery Principles
 
-- Coi Redis keyspace notification là tín hiệu Pub/Sub có thể mất, không phải event log bền vững.
-- Phân biệt session TTL trong repository với các tác vụ phụ trợ do event kích hoạt.
-- Dùng listener container và connection factory có hỗ trợ reconnect/topology của Redis đang triển khai.
-- Sau reconnect hoặc failover, xác nhận subscription thực sự hoạt động bằng kiểm thử event mới.
-- Đối soát phần việc có thể bị bỏ lỡ bằng repository hoặc chỉ mục nghiệp vụ được hỗ trợ.
-- Thiết kế listener và reconciliation idempotent, có retry và giám sát.
-- Không xóa hàng loạt session chỉ vì listener mất kết nối.
-- Với giao dịch cần bảo đảm xử lý, dùng hàng đợi bền vững hoặc outbox thay vì dựa duy nhất vào Pub/Sub.
+- Treat Redis keyspace notifications as lossy Pub/Sub signals, not a durable event log.
+- Separate session TTL enforcement in the repository from event-triggered auxiliary tasks.
+- Use listener containers and connection factories that support reconnect and topology for your Redis deployment.
+- After reconnect or failover, confirm subscriptions actually work by testing a fresh event.
+- Reconcile potentially missed work via the repository or supported business indexes.
+- Design idempotent listeners and reconciliation with retries and monitoring.
+- Never bulk-delete sessions simply because a listener disconnected.
+- For transactions requiring guaranteed processing, use a durable queue or outbox instead of relying solely on Pub/Sub.
 
-Khi listener mất kết nối hoặc Redis đổi node, Spring Session có thể tiếp tục dựa vào TTL và repository để xác định session còn hợp lệ hay không, nhưng event phát trong khoảng gián đoạn có thể không được nhận lại. Phục hồi đầy đủ cần khôi phục subscription trên topology mới, kiểm tra khả năng nhận event mới và đối soát dữ liệu phụ trợ theo trạng thái session thực tế. Cách thiết kế này giúp các instance Spring xử lý ổn định ngay cả khi Redis hoặc đường truyền gặp gián đoạn.
+When a listener disconnects or Redis changes nodes, Spring Session can continue relying on TTL and the repository to determine whether sessions are still valid, even though events emitted during the outage may not be redelivered. Complete recovery requires restoring subscriptions on the new topology, verifying receipt of fresh events, and reconciling auxiliary data against actual session state. This design keeps Spring instances behaving reliably even when Redis or network links experience interruptions.

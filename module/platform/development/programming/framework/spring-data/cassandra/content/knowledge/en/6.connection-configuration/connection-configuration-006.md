@@ -1,26 +1,26 @@
-# SessionFactory, CassandraMappingContext và MappingCassandraConverter
+# SessionFactory, CassandraMappingContext, and MappingCassandraConverter
 
-## Mục tiêu học tập
+## Learning objectives
 
-Khi dùng **Spring Data Cassandra**, phần lớn mã nghiệp vụ chỉ làm việc với repository hoặc `CassandraTemplate`. Tuy nhiên, để hiểu một đối tượng Java được chuyển thành câu lệnh CQL rồi ghi vào Apache Cassandra như thế nào, cần phân biệt các thành phần hạ tầng bên dưới: **`CqlSession`**, **`SessionFactory`**, **`CassandraMappingContext`** và **`MappingCassandraConverter`**.
+When using **Spring Data Cassandra**, most business code only interacts with repositories or `CassandraTemplate`. However, to understand how a Java object is turned into a CQL statement and written into Apache Cassandra, you need to distinguish the underlying infrastructure components: **`CqlSession`**, **`SessionFactory`**, **`CassandraMappingContext`**, and **`MappingCassandraConverter`**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò riêng của `SessionFactory`, `CassandraMappingContext` và `MappingCassandraConverter` trong kiến trúc Spring Data Cassandra.
-- Phân biệt kết nối cấp driver với metadata ánh xạ và thao tác chuyển đổi dữ liệu.
-- Theo dõi luồng ghi/đọc từ entity qua `CassandraTemplate` đến bảng CQL.
-- Cấu hình một ứng dụng Spring Boot ở mức phù hợp, nhận biết khi nào nên để autoconfiguration tạo các bean hạ tầng.
-- Phân tích các lỗi phổ biến liên quan đến keyspace, tên bảng/cột, partition key, kiểu dữ liệu và custom conversions.
-- Hiểu vì sao cấu hình mapping đúng không thể thay thế thiết kế bảng theo truy vấn, consistency, paging hay đo lường hiệu năng.
+- Explain the distinct roles of `SessionFactory`, `CassandraMappingContext`, and `MappingCassandraConverter` in Spring Data Cassandra's architecture.
+- Distinguish driver-level connectivity from mapping metadata and data conversion operations.
+- Trace the write/read flow from an entity through `CassandraTemplate` down to a CQL table.
+- Configure a Spring Boot application appropriately and recognize when auto-configuration should create the infrastructure beans.
+- Analyze common errors related to keyspaces, table/column names, partition keys, data types, and custom conversions.
+- Understand why proper mapping configuration cannot replace query-driven table design, consistency, paging, or performance measurement.
 
-## 1. Bức tranh tổng thể: kết nối và ánh xạ là hai trách nhiệm khác nhau
+## 1. The big picture: connectivity and mapping are separate responsibilities
 
-Một ứng dụng Cassandra cần đồng thời giải quyết hai việc:
+A Cassandra application must solve two concerns simultaneously:
 
-1. **Giao tiếp với cụm Cassandra:** biết contact points, datacenter cục bộ, xác thực, bảo mật, keyspace, timeout và cách gửi lệnh CQL.
-2. **Chuyển đổi giữa Java và dữ liệu CQL:** biết lớp Java nào ứng với bảng nào, trường nào là khóa phân vùng/clustering column, tên và kiểu cột ra sao.
+1. **Communicating with the Cassandra cluster:** knowing contact points, local datacenter, authentication, security, keyspace, timeouts, and how to send CQL commands.
+2. **Converting between Java and CQL data:** knowing which Java class maps to which table, which fields are partition/clustering keys, and what column names and types are used.
 
-Spring Data Cassandra ghép hai khả năng này thành API thao tác dữ liệu, nhưng mỗi khả năng được cung cấp bởi các thành phần khác nhau:
+Spring Data Cassandra combines these two capabilities into a data-access API, yet each capability is provided by different components:
 
 ```mermaid
 flowchart TD
@@ -31,38 +31,38 @@ flowchart TD
     SESSION --> DB["Apache Cassandra Cluster"]
     CONVERTER --> CONTEXT["CassandraMappingContext"]
     CONTEXT --> META["Metadata: @Table, @PrimaryKey, @Column..."]
-    CONVERTER --> CUSTOM["Custom conversions (khi có)"]
+    CONVERTER --> CUSTOM["Custom conversions (when present)"]
 ```
 
-Sơ đồ là **mô hình khái niệm** của các trách nhiệm. Từng phiên bản Spring Data hoặc chế độ autoconfiguration có thể có thêm các bean trung gian, nhưng phân tách vai trò vẫn giữ nguyên.
+This diagram is a **conceptual model** of responsibilities. Specific Spring Data versions or auto-configuration modes may introduce intermediate beans, yet the separation of roles remains the same.
 
-| Thành phần | Câu hỏi nó giải quyết | Không nên nhầm với |
+| Component | Question it answers | Do not confuse with |
 | --- | --- | --- |
-| **`CqlSession`** | “Gửi CQL đến cụm Cassandra bằng driver như thế nào?” | Một Java entity, một repository hoặc session giao dịch kiểu ORM. |
-| **`SessionFactory`** | “Spring Data truy cập một session CQL qua lớp hạ tầng thống nhất như thế nào?” | Cấu hình entity mapping hay mỗi HTTP request phải tạo một session mới. |
-| **`CassandraMappingContext`** | “Lớp/thuộc tính Java này tương ứng với bảng/cột/khóa nào?” | Kết nối mạng hoặc bộ thực thi CQL. |
-| **`MappingCassandraConverter`** | “Chuyển dữ liệu giữa entity và giá trị/hàng CQL bằng metadata và quy tắc chuyển đổi nào?” | Trình tối ưu truy vấn hoặc cơ chế phân bố partition. |
-| **`CassandraTemplate`** | “Ứng dụng gọi các thao tác CRUD/query và áp dụng mapping ra sao?” | Tính năng `JOIN`, transaction ACID kiểu RDBMS hay đảm bảo hiệu năng tự động. |
+| **`CqlSession`** | "How do I send CQL to the Cassandra cluster via the driver?" | A Java entity, a repository, or an ORM-style transactional session. |
+| **`SessionFactory`** | "How does Spring Data access a CQL session through a unified infrastructure layer?" | Entity mapping configuration or creating a new session on every HTTP request. |
+| **`CassandraMappingContext`** | "Which table/columns/keys does this Java class/property correspond to?" | Network connectivity or a CQL execution engine. |
+| **`MappingCassandraConverter`** | "How do I convert data between entities and CQL values/rows using metadata and conversion rules?" | A query optimizer or partition distribution mechanism. |
+| **`CassandraTemplate`** | "How does the application invoke CRUD/query operations and apply mapping?" | `JOIN` capabilities, RDBMS-style ACID transactions, or automatic performance guarantees. |
 
-Trong bài này, tên `SessionFactory` chỉ **abstraction của Spring Data Cassandra**. Nó không đồng nghĩa với `SessionFactory` của Hibernate/JPA.
+In this lesson, `SessionFactory` refers specifically to **Spring Data Cassandra's abstraction**. It is not equivalent to Hibernate/JPA's `SessionFactory`.
 
-## 2. Tầng kết nối: CqlSession và SessionFactory
+## 2. The connection layer: CqlSession and SessionFactory
 
-### 2.1. CqlSession làm những gì?
+### 2.1. What does CqlSession do?
 
-`CqlSession` là API trung tâm của **Apache Cassandra Java Driver**. Nó đại diện cho một phiên làm việc với cụm Cassandra và là nơi ứng dụng hoặc framework thực thi CQL.
+`CqlSession` is the central API of the **Apache Cassandra Java Driver**. It represents a working session with a Cassandra cluster and is where the application or framework executes CQL.
 
-Việc khởi tạo `CqlSession` thường liên quan đến:
+Initializing `CqlSession` typically involves:
 
-- **Contact points:** điểm truy cập ban đầu để driver khám phá topology; không nhất thiết là toàn bộ node.
-- **Local datacenter:** thông tin cần thiết để driver định tuyến đến replica phù hợp với chiến lược load balancing.
-- **Keyspace mặc định:** không gian tên mặc định cho các câu lệnh CQL khi sử dụng tên bảng không định tính.
-- **Xác thực, TLS và tùy chọn driver:** tùy môi trường triển khai.
-- **Timeout, retry và các chính sách thực thi:** cấu hình theo ứng dụng và đặc điểm workload.
+- **Contact points:** initial entry points for the driver to discover topology; not necessarily all nodes.
+- **Local datacenter:** required for the driver to route to appropriate replicas according to its load-balancing strategy.
+- **Default keyspace:** default namespace for CQL statements when using unqualified table names.
+- **Authentication, TLS, and driver options:** depending on the deployment environment.
+- **Timeouts, retries, and execution policies:** configured to match the application and workload characteristics.
 
-Một `CqlSession` thường được **tạo một lần và dùng lại trong vòng đời ứng dụng**, thay vì tạo mới cho mỗi truy vấn. Driver quản lý các kết nối vật lý và việc gửi request bên dưới session; liên tục xây session mới thường làm tăng chi phí kết nối/khởi tạo.
+A `CqlSession` is usually **created once and reused over the application's lifetime**, rather than created anew per query. The driver manages physical connections and request dispatch under the session; repeatedly building new sessions inflates connection and initialization overhead.
 
-Ví dụ Java Driver thuần để hình dung tầng thấp nhất:
+Pure Java Driver example to visualize the lowest layer:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -78,13 +78,13 @@ try (CqlSession session = CqlSession.builder()
 }
 ```
 
-Đoạn mã minh họa **driver thuần**, không phải cách khuyến nghị viết mỗi lần cần truy cập dữ liệu trong service Spring Boot. Giá trị `datacenter1` và `app_data` chỉ là ví dụ: datacenter và keyspace cần tồn tại, phù hợp cấu hình cụm thực tế. `try-with-resources` đóng session cuối khối; trong ứng dụng Spring, vòng đời session thường do container quản lý.
+This snippet illustrates the **raw driver**, not the recommended pattern to write every time a Spring Boot service needs data access. The values `datacenter1` and `app_data` are illustrative only: the datacenter and keyspace must exist and match the real cluster configuration. `try-with-resources` closes the session at the end of the block; in a Spring application, the container normally manages session lifecycle.
 
-### 2.2. SessionFactory bổ sung gì?
+### 2.2. What does SessionFactory add?
 
-`SessionFactory` là một **abstraction của Spring Data Cassandra** để các thành phần thao tác dữ liệu của Spring làm việc với session CQL. Một triển khai thường gặp là `DefaultSessionFactory`, dùng `CqlSession` do driver tạo.
+`SessionFactory` is a **Spring Data Cassandra abstraction** enabling Spring's data-access components to work with a CQL session. A common implementation is `DefaultSessionFactory`, backed by the driver's `CqlSession`.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
 Spring Repository / CassandraTemplate
@@ -96,37 +96,37 @@ Spring Repository / CassandraTemplate
          Cassandra cluster
 ```
 
-Lợi ích là tầng dữ liệu của Spring Data có một điểm tích hợp thống nhất với session thực thi lệnh CQL. **SessionFactory không phải công cụ định nghĩa partition key hay chuyển entity thành Row**; đó là trách nhiệm của mapping.
+The benefit is that Spring Data's data layer has a unified integration point with the session executing CQL commands. **SessionFactory is not a tool for defining partition keys or converting entities into Rows**; that is the responsibility of mapping.
 
-Lưu ý về vòng đời: giữ session/SessionFactory theo phạm vi ứng dụng và để Spring quản lý khởi tạo/đóng khi có thể. Không gọi `close()` trên session được inject vào service sau từng thao tác, vì service khác còn sử dụng session đó.
+Lifecycle note: keep the session/`SessionFactory` at application scope and let Spring manage initialization and closing whenever possible. Do not call `close()` on a session injected into a service after each operation, because other services still rely on that session.
 
-### 2.3. Khi cấu hình mạng sai, sửa ở tầng nào?
+### 2.3. When network configuration is wrong, which layer do you fix?
 
-Nếu không kết nối được cụm hoặc driver báo lỗi xác thực/datacenter, ưu tiên kiểm tra thông tin của `CqlSession` và cấu hình driver:
+If the application cannot connect to the cluster or the driver reports authentication/datacenter errors, check `CqlSession` details and driver configuration first:
 
-- Contact points, port và khả năng kết nối mạng đến cluster.
-- Local datacenter có đúng tên datacenter trong Cassandra hay không.
-- Credential, TLS và chính sách mạng.
-- Keyspace có tồn tại, tài khoản có quyền truy cập hay không.
+- Contact points, port, and network reachability to the cluster.
+- Whether local datacenter matches Cassandra's actual datacenter name.
+- Credentials, TLS, and network policies.
+- Whether the keyspace exists and the account has access permissions.
 
-Việc thêm `@Table` hay viết lại converter không thể xử lý lỗi kết nối TCP, TLS hoặc datacenter.
+Adding `@Table` or rewriting a converter cannot fix TCP, TLS, or datacenter connection errors.
 
-## 3. CassandraMappingContext: bản đồ metadata từ Java sang CQL
+## 3. CassandraMappingContext: metadata map from Java to CQL
 
-`CassandraMappingContext` là thành phần Spring Data theo dõi **metadata của các persistent entity**. Nó giúp framework hiểu lớp nào cần được lưu, tên bảng là gì, thuộc tính nào tương ứng với cột và khóa chính được cấu thành ra sao.
+`CassandraMappingContext` is the Spring Data component that tracks **metadata of persistent entities**. It tells the framework which classes are persisted, what the table names are, which fields correspond to columns, and how primary keys are structured.
 
-Các annotation thường gặp:
+Common annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Table` | Gắn entity với bảng CQL. |
-| `@PrimaryKey` | Đánh dấu khóa chính, bao gồm trường hợp khóa tổng hợp được biểu diễn bằng một đối tượng Java. |
-| `@PrimaryKeyClass` | Khai báo lớp đại diện cho khóa chính tổng hợp. |
-| `@PrimaryKeyColumn` | Xác định các thành phần khóa với `PARTITIONED` hoặc `CLUSTERED`, thứ tự và tùy chọn sắp xếp. |
-| `@Column` | Khai báo tên cột ánh xạ từ thuộc tính. |
-| `@UserDefinedType` | Ánh xạ kiểu UDT trong Cassandra khi ứng dụng cần. |
+| `@Table` | Binds an entity to a CQL table. |
+| `@PrimaryKey` | Marks the primary key, including composite keys represented by a Java object. |
+| `@PrimaryKeyClass` | Declares a class representing a composite primary key. |
+| `@PrimaryKeyColumn` | Defines key components as `PARTITIONED` or `CLUSTERED`, along with ordinal position and ordering. |
+| `@Column` | Declares the mapped column name for a property. |
+| `@UserDefinedType` | Maps a Cassandra UDT when needed by the application. |
 
-Metadata không chỉ là tên class. Với khóa chính tổng hợp:
+Metadata goes beyond class names. With a composite primary key:
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -140,9 +140,9 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ```
 
-Spring Data phải hiểu rằng `device_id` và `bucket_day` **cùng tạo thành partition key**, còn `event_time` và `event_id` là **clustering columns**. Đặt nhầm một clustering column thành partition key sẽ thay đổi ý nghĩa khóa, tạo câu lệnh không tương thích schema hoặc khiến cách đọc đã thiết kế không còn phù hợp.
+Spring Data must understand that `device_id` and `bucket_day` **together form the partition key**, while `event_time` and `event_id` are **clustering columns**. Mistakenly marking a clustering column as a partition key alters key semantics, generates schema-incompatible statements, or breaks the intended read pattern.
 
-### 3.1. Ví dụ ánh xạ khóa tổng hợp
+### 3.1. Composite key mapping example
 
 ```java
 import java.io.Serializable;
@@ -176,13 +176,13 @@ public class DeviceEventKey implements Serializable {
         ordinal = 3, ordering = Ordering.ASCENDING)
     private UUID eventId;
 
-    // Constructor, getter/setter, equals/hashCode theo quy ước dự án.
+    // Constructor, getters/setters, equals/hashCode per project conventions.
 }
 ```
 
-Đây là **khung ánh xạ minh họa**: cần bổ sung constructor và các phương thức của lớp khóa theo chuẩn mã nguồn thực tế. Đối với dữ liệu khóa tổng hợp, hãy đảm bảo quy tắc so sánh bằng nhau của đối tượng Java phản ánh đúng các thành phần khóa.
+This is an **illustrative mapping skeleton**: add constructors and key-class methods following your project's source standards. For composite key objects, ensure Java equality rules accurately reflect all key components.
 
-Entity chứa khóa này:
+Entity containing this key:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -201,42 +201,42 @@ public class DeviceEvent {
     @Column("payload")
     private String payload;
 
-    // Constructor và getter/setter theo quy ước dự án.
+    // Constructor and getters/setters per project conventions.
 }
 ```
 
-Nhờ mapping context, Spring Data biết đường đi từ `DeviceEvent.key.deviceId` đến cột `device_id`, cũng như các cột thông thường. Tên thuộc tính Java có thể khác tên cột CQL nếu cấu hình/annotation thể hiện rõ sự khác biệt.
+Through the mapping context, Spring Data knows the path from `DeviceEvent.key.deviceId` to the `device_id` column, as well as regular columns. Java property names can differ from CQL column names if configuration/annotations make the mapping explicit.
 
-### 3.2. Điều mà MappingContext không làm
+### 3.2. What MappingContext does not do
 
-`CassandraMappingContext` **không tự động tối ưu thiết kế dữ liệu**. Nó không quyết định nên bucket theo giờ hay ngày, không tự tạo thêm bảng theo từng mẫu truy vấn, không phân bổ dữ liệu qua các node, và không giải quyết partition nóng.
+`CassandraMappingContext` **does not automatically optimize data design**. It does not decide whether to bucket by hour or day, does not create extra tables per query pattern, does not distribute data across nodes, and does not solve hot partitions.
 
-Nó cũng **không phải nơi thực thi `SELECT`**. Mapping context mô tả dữ liệu; khi thực thi CQL, tầng session/driver mới giao tiếp với Cassandra.
+It is also **not where `SELECT` executes**. The mapping context describes data; when executing CQL, the session/driver layer communicates with Cassandra.
 
-## 4. MappingCassandraConverter: chuyển entity và giá trị CQL
+## 4. MappingCassandraConverter: converting entities and CQL values
 
-`MappingCassandraConverter` sử dụng metadata từ `CassandraMappingContext` để chuyển dữ liệu giữa biểu diễn Java và biểu diễn phù hợp với Cassandra.
+`MappingCassandraConverter` uses metadata from `CassandraMappingContext` to convert data between Java representations and Cassandra-compatible representations.
 
-Ở chiều **ghi**, nó giúp đọc thuộc tính của entity, xác định tên cột/khóa và chuyển các giá trị Java sang kiểu có thể bind vào câu lệnh CQL. Ở chiều **đọc**, nó giúp tạo entity từ hàng dữ liệu trả về, ánh xạ các cột sang thuộc tính và áp dụng quy tắc chuyển đổi tương ứng.
+On the **write** path, it reads entity properties, resolves column/key names, and converts Java values into types bindable to CQL statements. On the **read** path, it instantiates entities from returned rows, maps columns to properties, and applies conversion rules.
 
 ```text
-Chiều ghi:
+Write path:
   DeviceEvent (Java)
       |
       v
   MappingCassandraConverter
-      |  dùng metadata từ CassandraMappingContext
+      |  uses metadata from CassandraMappingContext
       v
-  giá trị cột/khóa để Spring Data bind và thực thi CQL
+  column/key values for Spring Data to bind and execute CQL
       |
       v
   SessionFactory -> CqlSession -> Cassandra
 
-Chiều đọc:
+Read path:
   Cassandra -> CqlSession -> SessionFactory
       |
       v
-  Row kết quả CQL
+  CQL result Row
       |
       v
   MappingCassandraConverter
@@ -245,58 +245,58 @@ Chiều đọc:
   DeviceEvent (Java)
 ```
 
-### 4.1. Converter xử lý điều gì trong ví dụ?
+### 4.1. What does the converter handle in the example?
 
-Với bảng `events_by_device_day`:
+For table `events_by_device_day`:
 
-| Dữ liệu Java | Kiểu CQL | Ý nghĩa mapping |
+| Java field | CQL type | Mapping meaning |
 | --- | --- | --- |
-| `UUID deviceId` | `uuid device_id` | Thành phần thứ nhất của partition key. |
-| `LocalDate bucketDay` | `date bucket_day` | Thành phần thứ hai của partition key. |
-| `Instant eventTime` | `timestamp event_time` | Clustering column theo thời gian. |
-| `UUID eventId` | `uuid event_id` | Clustering column giúp các event trùng thời điểm vẫn khác hàng. |
-| `String eventType` | `text event_type` | Trường dữ liệu bình thường. |
-| `String payload` | `text payload` | Trường dữ liệu bình thường. |
+| `UUID deviceId` | `uuid device_id` | First component of the partition key. |
+| `LocalDate bucketDay` | `date bucket_day` | Second component of the partition key. |
+| `Instant eventTime` | `timestamp event_time` | Time-based clustering column. |
+| `UUID eventId` | `uuid event_id` | Clustering column distinguishing events with identical timestamps. |
+| `String eventType` | `text event_type` | Regular data field. |
+| `String payload` | `text payload` | Regular data field. |
 
-Các kiểu trên có mapping thông dụng qua Spring Data/Java driver. Khi mô hình có kiểu miền riêng, kiểu lồng nhau hoặc UDT, có thể cần thêm annotation và cấu hình chuyển đổi.
+The types above have standard mappings through Spring Data / the Java Driver. When a model includes custom domain types, nested types, or UDTs, additional annotations and conversion settings may be needed.
 
-**Converter không thay partition key:** nếu entity truyền vào sai giá trị `bucketDay`, converter vẫn có thể ánh xạ chính xác sang CQL nhưng dữ liệu sẽ được ghi vào partition khác với mong đợi nghiệp vụ. Cần thống nhất quy tắc tạo bucket (ví dụ từ timestamp UTC) ngay tại tầng ứng dụng.
+**The converter does not alter the partition key:** if an entity supplies an unintended `bucketDay` value, the converter still maps it cleanly to CQL, but the data is written into a different partition than the business logic expects. Standardize bucket derivation rules (for instance from UTC timestamps) in the application layer.
 
-### 4.2. Custom conversions: khi kiểu Java không ánh xạ trực tiếp
+### 4.2. Custom conversions: when Java types do not map directly
 
-Một số ứng dụng dùng value object, ví dụ `OrderCode`, `Money` hoặc kiểu định danh có ràng buộc riêng. Có thể cần đăng ký chuyển đổi từ value object sang kiểu Cassandra hỗ trợ và chiều ngược lại.
+Some applications use value objects, such as `OrderCode`, `Money`, or constrained identifier types. You may need to register conversions from a value object to a Cassandra-supported type and back.
 
-Luồng cấu hình khái niệm:
+Conceptual configuration flow:
 
 ```text
 Value object (Java)
      |
      | @WritingConverter
      v
-Kiểu CQL hỗ trợ (ví dụ text hoặc bigint)
+Supported CQL type (e.g. text or bigint)
      |
-     | @ReadingConverter khi đọc lại
+     | @ReadingConverter on read
      v
 Value object (Java)
 ```
 
-Trong Spring Data Cassandra, các converter tùy biến được tập hợp trong **`CassandraCustomConversions`** và được sử dụng bởi `MappingCassandraConverter` khi đã đăng ký đúng. Tùy phiên bản, cách khai báo bean/cấu hình khác nhau; trong Spring Boot nên ưu tiên cơ chế cấu hình custom conversions được phiên bản đang dùng hỗ trợ, tránh tạo song song nhiều bean converter cạnh tranh nhau.
+In Spring Data Cassandra, custom converters are registered in **`CassandraCustomConversions`** and used by `MappingCassandraConverter` once properly registered. Bean/configuration syntax varies by version; in Spring Boot, prefer the custom conversions configuration mechanism supported by your Boot version, and avoid creating competing converter beans in parallel.
 
-Khi thêm một conversion, cần kiểm tra:
+When adding a conversion, verify:
 
-1. **Có cả chiều đọc và chiều ghi** nếu dữ liệu cần round-trip.
-2. **Không mất thông tin** do đổi kiểu, làm tròn hoặc thay đổi múi giờ.
-3. **CQL schema vẫn phù hợp** với kiểu đích, ví dụ không ghi chuỗi bất kỳ vào cột `uuid`.
-4. **Khóa chính vẫn ổn định**: một conversion không nhất quán có thể khiến cùng đối tượng nghiệp vụ thành những giá trị partition key khác nhau.
+1. **Both read and write directions exist** if data needs to round-trip.
+2. **No information is lost** via type coercion, rounding, or timezone shifts.
+3. **The CQL schema still matches** the target type—e.g., do not write arbitrary strings into a `uuid` column.
+4. **Primary keys remain deterministic**: an inconsistent conversion could turn the same business object into different partition key values.
 
-### 4.3. Converter khác RowMapper thủ công
+### 4.3. Converter vs. manual RowMapper
 
-Khi dùng `CassandraTemplate` thao tác với entity đã được mapping, framework có thể sử dụng converter để đọc/ghi entity. Nếu ứng dụng gọi `CqlSession.execute(...)` trực tiếp và lấy `Row` của driver, mã ứng dụng sẽ phải đọc cột và chuyển dữ liệu theo cách riêng hoặc gọi API mapping phù hợp.
+When using `CassandraTemplate` with mapped entities, the framework uses the converter to read and write entities. If the application calls `CqlSession.execute(...)` directly and receives a driver `Row`, application code must extract columns and convert data manually or invoke the appropriate mapping API.
 
-Ví dụ tầng driver:
+Driver-layer example:
 
 ```java
-// Ví dụ trích đọc giá trị từ Row ở tầng driver:
+// Example extracting values from a Row at the driver layer:
 Row row = resultSet.one();
 if (row != null) {
     UUID deviceId = row.getUuid("device_id");
@@ -304,11 +304,11 @@ if (row != null) {
 }
 ```
 
-Ở đây giả định đã có `resultSet` từ một câu truy vấn phù hợp và các import driver cần thiết. Spring Data converter sẽ hữu ích khi muốn nhận về `DeviceEvent` thay vì tự đọc từng cột như trên.
+This assumes `resultSet` comes from a valid query and necessary driver imports are present. The Spring Data converter is helpful when you want a `DeviceEvent` object instead of reading individual columns manually like this.
 
-## 5. Các thành phần phối hợp với CassandraTemplate và repository
+## 5. How the components work together with CassandraTemplate and repositories
 
-Một service thường gọi repository hoặc `CassandraTemplate`:
+A service typically calls a repository or `CassandraTemplate`:
 
 ```java
 import java.time.LocalDate;
@@ -330,33 +330,33 @@ public interface DeviceEventRepository
 }
 ```
 
-Trong ví dụ, repository thể hiện **mẫu truy vấn biết đủ partition key**. Khi chạy:
+In this example, the repository expresses **a query pattern that knows the full partition key**. At runtime:
 
-1. Repository xác định thao tác cần thực hiện theo phương thức và câu CQL khai báo.
-2. Spring Data bind tham số, gửi truy vấn qua tầng thực thi dùng session.
-3. Driver nhận các hàng kết quả của Cassandra.
-4. Converter phối hợp với mapping context chuyển hàng trả về thành `DeviceEvent`.
+1. The repository determines the operation from the method and declared CQL query.
+2. Spring Data binds parameters and sends the query through the session execution layer.
+3. The driver receives the Cassandra result rows.
+4. The converter, using the mapping context, transforms returned rows into `DeviceEvent` instances.
 
-Một thay đổi mapping có thể ảnh hưởng đồng thời nhiều repository, vì chúng cùng sử dụng metadata/converter của cấu hình ứng dụng. Đó là lý do lỗi tên cột, entity ID và custom conversion nên được tìm tại tầng mapping, thay vì sửa từng query một cách tùy tiện.
+A mapping change can affect multiple repositories simultaneously because they share the application's mapping metadata and converter. That is why column-name errors, entity ID mismatches, and custom conversion bugs should be investigated at the mapping layer rather than patching individual queries ad hoc.
 
-### Khi nào dùng CassandraTemplate?
+### When to use CassandraTemplate?
 
-`CassandraTemplate` hữu ích khi cần thao tác CQL/đối tượng có kiểm soát hơn so với CRUD mặc định của repository. Tùy nhu cầu, ứng dụng có thể xây truy vấn theo API của Spring Data hoặc cung cấp CQL phù hợp.
+`CassandraTemplate` is useful when you need finer control over CQL/object operations than default repository CRUD provides. Depending on requirements, the application can construct queries via Spring Data's query API or supply targeted CQL.
 
-Tuy nhiên, dù dùng repository, `CassandraTemplate` hay truy vấn driver trực tiếp:
+However, whether using repositories, `CassandraTemplate`, or direct driver queries:
 
-- `WHERE` vẫn phải đáp ứng quy tắc partition key và clustering columns của Cassandra.
-- `LIMIT` không tự khiến một truy vấn quét nhiều partition trở thành rẻ.
-- Paging, consistency level và timeout vẫn cần cấu hình theo workload.
-- Mapping không làm Cassandra hỗ trợ `JOIN` hay transaction quan hệ.
+- `WHERE` must still satisfy Cassandra's partition key and clustering column rules.
+- `LIMIT` does not make a multi-partition scan cheap.
+- Paging, consistency level, and timeouts must still be configured for the workload.
+- Mapping does not add `JOIN` support or relational transactions to Cassandra.
 
-Tầng truy cập Java làm việc với schema đã chọn; **thiết kế bảng theo truy vấn vẫn là trách nhiệm của người phát triển**.
+The Java access layer operates on the chosen schema; **query-driven table design remains the developer's responsibility**.
 
-## 6. Cấu hình với Spring Boot: bắt đầu từ mức tối thiểu
+## 6. Configuring with Spring Boot: starting minimal
 
-Trong nhiều dự án dùng Spring Boot và starter Spring Data Cassandra tương thích với phiên bản Boot, phần hạ tầng có thể được **autoconfigure**. Nhờ đó thường không cần tự tạo tất cả các bean `CqlSession`, `SessionFactory`, `CassandraMappingContext`, `MappingCassandraConverter` và `CassandraTemplate`.
+In many projects using Spring Boot and a Boot-compatible Spring Data Cassandra starter, this infrastructure is **auto-configured**. As a result, you usually do not need to manually define `CqlSession`, `SessionFactory`, `CassandraMappingContext`, `MappingCassandraConverter`, and `CassandraTemplate` beans.
 
-Ví dụ `application.yml` cho một môi trường local có Cassandra đang chạy:
+Example `application.yml` for a local environment with Cassandra running:
 
 ```yaml
 spring:
@@ -367,30 +367,30 @@ spring:
     keyspace-name: app_data
 ```
 
-Các tên thuộc tính `spring.cassandra.*` là cách cấu hình phổ biến ở các thế hệ Spring Boot hiện đại. Một số thế hệ cũ dùng namespace khác; luôn kiểm tra tài liệu đúng **phiên bản Spring Boot đang chạy**, không trộn cấu hình từ hai thế hệ.
+The `spring.cassandra.*` property names are standard in modern Spring Boot generations. Older generations used a different namespace; always check documentation for **the exact Spring Boot version you run**, and never mix properties from two generations.
 
-**Điều kiện để ví dụ hoạt động:** keyspace `app_data` đã tồn tại, Cassandra có datacenter tên `datacenter1`, driver có quyền truy cập và dependency Spring Data Cassandra tương thích. Cấu hình trên chưa bao gồm authentication/TLS của môi trường thật.
+**Conditions for the example to work:** keyspace `app_data` already exists, Cassandra has a datacenter named `datacenter1`, the driver has access, and the Spring Data Cassandra dependency is compatible. The configuration above omits real-world authentication/TLS.
 
-### 6.1. Vì sao nên để Boot tự tạo bean khi không có yêu cầu đặc biệt?
+### 6.1. Why let Boot create beans when no special customization is needed?
 
-Các thành phần hạ tầng phụ thuộc nhau. Nếu tự tạo mỗi `MappingCassandraConverter` mà bỏ sót custom conversions, entity scan hoặc metadata kiểu tùy chỉnh, hành vi đọc/ghi có thể khác với cấu hình mặc định mong đợi.
+Infrastructure components depend on one another. If you manually declare only `MappingCassandraConverter` while omitting custom conversions, entity scanning, or custom type metadata, read/write behavior can diverge from expected defaults.
 
-Một cách tiếp cận an toàn:
+A safe approach:
 
-1. Bắt đầu bằng cấu hình kết nối và một entity đơn giản.
-2. Kiểm tra repository đọc/ghi đúng với schema đã tồn tại.
-3. Chỉ thay đổi bean/converter khi có **nhu cầu cụ thể**, chẳng hạn custom value object, naming strategy hoặc cấu hình driver không thể diễn đạt bằng property.
-4. Khi tùy biến, đảm bảo các bean vẫn dùng **cùng một mapping context và bộ conversions** phù hợp.
+1. Start with connection configuration and a simple entity.
+2. Verify that repositories read and write cleanly against an existing schema.
+3. Only customize beans/converters when you have a **concrete requirement**, such as custom value objects, a naming strategy, or driver settings not expressible via properties.
+4. When customizing, ensure all beans share **the same consistent mapping context and conversion set**.
 
-### 6.2. Khi cấu hình thủ công thì thành phần nào phụ thuộc thành phần nào?
+### 6.2. When configuring manually, what depends on what?
 
-Ví dụ mô tả wiring bằng mã giả, **không phải cấu hình copy-paste hoàn chỉnh**:
+Illustrative wiring pseudocode diagram, **not a complete copy-paste configuration**:
 
 ```text
 CqlSession                    <- driver + topology/security/keyspace
     |
     v
-DefaultSessionFactory         <- adapter cho SessionFactory
+DefaultSessionFactory         <- adapter for SessionFactory
     |
     +-------------------------+
                               |
@@ -408,17 +408,17 @@ MappingCassandraConverter     |
           Repository / Service
 ```
 
-Trong cấu hình không dùng Spring Boot hoặc tùy biến sâu, cần xét cả **entity scanning**, custom conversions, naming strategy, ánh xạ UDT và lifecycle của session. Dựa vào các abstract configuration classes hoặc extension points do phiên bản Spring Data Cassandra cung cấp thường dễ bảo trì hơn là tự lắp ráp toàn bộ graph bean từ đầu.
+In non-Spring-Boot or deeply customized setups, you must also consider **entity scanning**, custom conversions, naming strategies, UDT mapping, and session lifecycle. Building upon the abstract configuration classes or extension points provided by your Spring Data Cassandra version is usually more maintainable than wiring the entire bean graph from scratch.
 
-### 6.3. Không trộn lẫn hai nguồn cấu hình
+### 6.3. Do not mix two configuration sources
 
-Một lỗi thường gặp là cấu hình `spring.cassandra.*` để Boot tạo `CqlSession`, rồi tự tạo thêm session khác bằng `CqlSession.builder()` trong một `@Configuration` khác. Kết quả có thể là nhiều session tới các keyspace hoặc datacenter khác nhau, gây nhầm lẫn bean và sử dụng tài nguyên không cần thiết.
+A common mistake is configuring `spring.cassandra.*` so Boot creates a `CqlSession`, and also defining another session via `CqlSession.builder()` in a separate `@Configuration` class. The result can be multiple sessions pointing to different keyspaces or datacenters, causing bean confusion and wasted resources.
 
-Nếu cần một session tùy biến, phải xác định rõ bean nào chịu trách nhiệm và cách Boot/Spring Data sẽ sử dụng nó. Không thêm bean “cho chắc” khi chưa kiểm tra phần đã được auto-configure.
+If you need a customized session, clearly define which bean owns responsibility and how Boot/Spring Data will consume it. Never add extra beans "just in case" without checking what auto-configuration already creates.
 
-## 7. Tình huống thực tế: dữ liệu lưu được nhưng đọc sai
+## 7. Real-world scenario: data saves fine, but reads back wrong
 
-Giả sử bảng CQL định nghĩa:
+Suppose the CQL table is defined as:
 
 ```sql
 CREATE TABLE users_by_id (
@@ -428,7 +428,7 @@ CREATE TABLE users_by_id (
 );
 ```
 
-Entity Java:
+Java entity:
 
 ```java
 @Table("users_by_id")
@@ -443,117 +443,117 @@ public class UserProfile {
     @Column("joined_at")
     private Instant joinedAt;
 
-    // Constructor và getter/setter theo quy ước dự án.
+    // Constructor and getters/setters per project conventions.
 }
 ```
 
-Nếu bỏ `@Column("display_name")` và dùng tên thuộc tính `displayName`, framework có thể áp dụng naming strategy mặc định hoặc tùy chỉnh. Không nên suy ra kết quả nếu chưa biết cấu hình mapping: tên cột được tạo từ property có thể khác mong đợi, nhất là với tên CQL có quote và phân biệt chữ hoa/chữ thường.
+If you omit `@Column("display_name")` and rely on the property name `displayName`, the framework may apply a default or custom naming strategy. Do not guess the result without checking the mapping configuration: the generated column name may differ from expectations, especially with quoted, case-sensitive CQL identifiers.
 
-Quy trình gỡ lỗi:
+Debugging procedure:
 
-1. Kiểm tra **schema thực** của bảng trong keyspace ứng dụng.
-2. Đối chiếu `@Table`, `@PrimaryKey`, `@Column` và cấu hình naming strategy.
-3. Kiểm tra metadata entity mà mapping context sử dụng.
-4. Xác nhận kiểu Java tương thích kiểu CQL và custom converters được đăng ký.
-5. Chạy một truy vấn CQL có partition key đầy đủ để phân biệt lỗi mapping với lỗi cách truy vấn.
+1. Inspect the **actual schema** of the table in the application's keyspace.
+2. Cross-check `@Table`, `@PrimaryKey`, `@Column`, and naming strategy configuration.
+3. Inspect the entity metadata used by the mapping context.
+4. Confirm Java types match CQL types and custom converters are registered.
+5. Run a CQL query with the full partition key to separate mapping errors from query-design errors.
 
-Nếu truy vấn CQL trực tiếp thành công nhưng đọc qua repository lỗi chuyển kiểu hoặc không tìm được cột, cần tập trung điều tra mapping/converter. Nếu cả driver trực tiếp đều thất bại vì keyspace không tồn tại hoặc không có quyền, cần xử lý ở tầng kết nối/cấu hình Cassandra.
+If a direct CQL query succeeds while reading through a repository fails conversion or cannot find a column, focus investigation on mapping/converters. If direct driver execution also fails due to missing keyspace or lack of permissions, fix connectivity/Cassandra configuration first.
 
-## 8. Lỗi thường gặp và cách phân biệt nguyên nhân
+## 8. Common errors and how to distinguish causes
 
-| Biểu hiện | Tầng cần kiểm tra trước | Ví dụ nguyên nhân |
+| Symptom | Layer to check first | Example causes |
 | --- | --- | --- |
-| Không kết nối được Cassandra | `CqlSession`/driver | Sai contact point, local datacenter, TLS hoặc credential. |
-| Bảng không được tìm thấy | Keyspace và schema | Session ở keyspace khác, bảng chưa được tạo, tên định tính không đúng. |
-| Đọc/ghi sai tên cột | `CassandraMappingContext` | Mapping annotation hoặc naming strategy khác schema CQL. |
-| Không chuyển được kiểu Java ↔ CQL | `MappingCassandraConverter` | Giá trị không tương thích, custom conversions thiếu hoặc sai chiều. |
-| Query lỗi do thiếu partition key | Thiết kế schema/CQL | Repository tìm bằng regular column khi bảng không hỗ trợ kiểu truy vấn đó. |
-| Truy vấn chậm dù mapping đúng | Mô hình dữ liệu và vận hành | Hot partition, tombstone, fan-out, payload lớn, consistency/timeout chưa phù hợp. |
-| Ứng dụng có nhiều bean session/converter | Spring configuration | Khai báo thủ công trùng với autoconfiguration, injection mơ hồ. |
+| Cannot connect to Cassandra | `CqlSession`/driver | Wrong contact point, local datacenter, TLS, or credentials. |
+| Table not found | Keyspace and schema | Session on wrong keyspace, table not created, wrong qualified name. |
+| Reading/writing wrong column name | `CassandraMappingContext` | Mapping annotation or naming strategy differs from CQL schema. |
+| Cannot convert Java ↔ CQL type | `MappingCassandraConverter` | Incompatible values, missing or one-way custom conversions. |
+| Query fails due to missing partition key | Schema/CQL design | Repository queries by a regular column when the table does not support it. |
+| Query is slow despite valid mapping | Data model and operations | Hot partition, tombstones, fan-out, large payload, unsuitable consistency/timeout. |
+| Multiple session/converter beans | Spring configuration | Manual declarations overlapping auto-configuration, ambiguous injection. |
 
-### Những nhầm lẫn nên tránh
+### Misconceptions to avoid
 
-**Nhầm 1 — “SessionFactory tạo một kết nối mỗi lần gọi repository.”** Trong kiến trúc phổ biến, `CqlSession` là thành phần sống lâu và được dùng lại; driver quản lý các kết nối vật lý. Không thiết kế repository theo giả định mỗi method call mở/đóng một kết nối độc lập.
+**Misconception 1 — "SessionFactory opens a new connection on every repository call."** In standard architecture, `CqlSession` is long-lived and reused; the driver manages physical connections. Never design repositories assuming each method call opens and closes an independent connection.
 
-**Nhầm 2 — “MappingContext đã biết khóa chính nên tự tối ưu được truy vấn.”** Metadata cho biết khóa gồm những cột nào; Spring Data không thể tạo thêm index hay thay schema để một `WHERE` tùy ý trở nên hiệu quả.
+**Misconception 2 — "MappingContext knows the primary key so it optimizes queries automatically."** Metadata tells the framework which columns form the key; Spring Data cannot create indexes or alter schemas to make an arbitrary `WHERE` clause efficient.
 
-**Nhầm 3 — “Converter biến mọi kiểu Java thành CQL.”** Chỉ các kiểu được hỗ trợ hoặc có conversion được cấu hình đúng mới ánh xạ được. Kiểu dữ liệu Cassandra có ràng buộc riêng.
+**Misconception 3 — "The converter turns any Java type into CQL."** Only supported types or properly configured custom conversions map cleanly. Cassandra data types have their own constraints.
 
-**Nhầm 4 — “Đổi annotation là đổi schema.”** Annotation ánh xạ cách Spring Data hiểu entity; nó không bảo đảm schema đang chạy đã được di chuyển an toàn. Với production, cần kế hoạch quản lý schema riêng và không phụ thuộc việc ứng dụng khởi động sẽ tự sửa mọi bảng.
+**Misconception 4 — "Changing an annotation changes the schema."** Annotations tell Spring Data how to interpret the entity; they do not ensure the live schema has been migrated safely. In production, use an explicit schema management plan rather than relying on application startup to alter every table.
 
-**Nhầm 5 — “Dùng CassandraTemplate là bỏ qua consistency và paging.”** Template giúp gọi thao tác dữ liệu; yêu cầu về consistency, page size, timeout và phân bố partition vẫn tồn tại.
+**Misconception 5 — "Using CassandraTemplate bypasses consistency and paging."** The template simplifies calling data operations; requirements around consistency, page size, timeouts, and partition distribution still apply.
 
-## 9. Liên hệ partition key, consistency và hiệu năng
+## 9. Connecting partition keys, consistency, and performance
 
-Ví dụ `events_by_device_day` có partition key `(device_id, bucket_day)` để đọc sự kiện của một thiết bị trong một ngày. Dù mapping hoàn toàn đúng, hai cách truy vấn có chi phí khác nhau:
+The `events_by_device_day` example has partition key `(device_id, bucket_day)` to read a device's events for a given day. Even with completely accurate mapping, two queries carry very different costs:
 
 ```sql
--- Phù hợp: có đủ hai thành phần partition key
+-- Suitable: both partition key components are present
 SELECT *
 FROM events_by_device_day
 WHERE device_id = 11111111-1111-4111-8111-111111111111
   AND bucket_day = '2026-11-25'
 LIMIT 100;
 
--- Không phù hợp với partition key hiện tại:
--- Tìm sự kiện của thiết bị qua mọi ngày mà không biết bucket_day.
+-- Unsuitable for the current partition key:
+-- Finding events for a device across all days without knowing bucket_day.
 -- SELECT * FROM events_by_device_day WHERE device_id = ...;
 ```
 
-`CassandraMappingContext` vẫn biết cách ánh xạ cả hai câu truy vấn về entity; nhưng nó không loại bỏ yêu cầu truy vấn đúng partition key. Nếu API cần truy vấn nhiều ngày, ứng dụng phải biết những bucket cần đọc và có thể cần thiết kế bảng khác.
+`CassandraMappingContext` knows how to map both queries back to the entity, yet it cannot remove the requirement to query by the full partition key. If an API must span multiple days, the application must determine which buckets to read and may need an additional table design.
 
-Tương tự:
+Similarly:
 
-- **Consistency level** điều khiển mức phản hồi của các replica theo cấu hình và topology; không sửa được mapping sai.
-- **Paging** cho phép đọc tuần tự các phần kết quả bằng paging state, không tương đương truy vấn `OFFSET` tùy ý của SQL.
-- **Partition key** tác động đến nơi dữ liệu nằm và tải phân bố; converter không thay đổi vị trí partition.
-- **Driver metrics** và theo dõi latency giúp phân biệt vấn đề kết nối/timeout với vấn đề mô hình dữ liệu.
+- **Consistency level** controls replica acknowledgment per configuration and topology; it cannot fix wrong mapping.
+- **Paging** enables sequential reads using paging state, not equivalent to SQL's arbitrary `OFFSET`.
+- **Partition key** determines where data lives and how load is distributed; the converter never changes partition placement.
+- **Driver metrics** and latency tracking help distinguish connection/timeout problems from data-model issues.
 
-Đặt mục tiêu rõ cho mỗi tầng: **driver kết nối và thực thi**, **mapping mô tả cấu trúc**, **converter chuyển đổi dữ liệu**, **template/repository tạo API thao tác**, **schema CQL và luồng nghiệp vụ quyết định truy vấn có phù hợp hay không**.
+Set a clear responsibility for each layer: **the driver connects and executes**, **mapping describes structure**, **the converter transforms data**, **templates/repositories expose operations**, and **CQL schema plus business flows determine whether a query fits**.
 
-## 10. Cách tự kiểm tra cấu hình trong dự án
+## 10. How to self-verify configuration in a project
 
-Trước khi đưa một entity mới vào sử dụng, hãy đi theo thứ tự:
+Before shipping a new entity, verify in this order:
 
-1. **Kiểm tra lớp kết nối:** ứng dụng tạo được `CqlSession` tới đúng datacenter, keyspace và có quyền truy cập.
-2. **Kiểm tra bean graph:** có đúng thành phần session factory, mapping context, converter và template mà cấu hình dự kiến dùng; hạn chế bean trùng lặp.
-3. **Kiểm tra schema:** bảng và cột thực tồn tại, kiểu CQL tương ứng với kiểu Java dự kiến.
-4. **Kiểm tra mapping:** `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column`; đặc biệt là partition và clustering columns.
-5. **Kiểm tra chuyển đổi:** các kiểu cơ bản, kiểu ngày giờ, UDT hoặc value object có mapping đọc/ghi đúng.
-6. **Kiểm tra truy vấn:** `WHERE` có đủ partition key; clustering columns được dùng theo thứ tự mà CQL hỗ trợ.
-7. **Kiểm tra ngữ nghĩa vận hành:** consistency, paging, timeout và kích thước partition phù hợp với request thực tế.
-8. **Kiểm tra đường lỗi:** phân biệt không kết nối, không có bảng, thiếu quyền, dữ liệu sai kiểu và truy vấn không phù hợp.
+1. **Check the connection layer:** the application builds a `CqlSession` to the right datacenter and keyspace with proper permissions.
+2. **Check the bean graph:** the expected session factory, mapping context, converter, and template beans exist without accidental duplicates.
+3. **Check the schema:** actual tables and columns exist with CQL types matching expected Java types.
+4. **Check mapping:** `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column`; especially partition and clustering columns.
+5. **Check conversions:** basic types, date/time types, UDTs, or value objects map accurately on both read and write.
+6. **Check queries:** `WHERE` includes the full partition key; clustering columns are used in CQL-supported order.
+7. **Check operational semantics:** consistency, paging, timeouts, and partition sizes fit real requests.
+8. **Check failure paths:** distinguish connection failures, missing tables, insufficient permissions, type mismatches, and invalid query patterns.
 
-Với custom conversion, nên kiểm tra vòng ghi → đọc lại (*round-trip*) trên dữ liệu đại diện. Với khóa tổng hợp, nên kiểm tra các bản ghi khác nhau ở clustering columns vẫn thuộc cùng partition khi partition key bằng nhau và có thể đọc theo mẫu truy vấn dự kiến.
+For custom conversions, test write → read-back (*round-trip*) on representative data. For composite keys, verify that records differing only in clustering columns reside in the same partition when the partition key matches and can be queried as intended.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-**Tình huống A — Sai datacenter**
+**Scenario A — Wrong datacenter**
 
-Ứng dụng không khởi tạo được `CqlSession` vì local datacenter cấu hình không khớp datacenter của Cassandra. Có nên sửa `MappingCassandraConverter`?
+The application fails to initialize `CqlSession` because the configured local datacenter does not match Cassandra's datacenter. Should you modify `MappingCassandraConverter`?
 
-**Gợi ý:** Không. Đây là vấn đề cấu hình topology/driver ở tầng `CqlSession`. Mapping converter chỉ có vai trò khi xử lý ánh xạ dữ liệu.
+**Hint:** No. This is a topology/driver configuration issue at the `CqlSession` layer. The mapping converter only handles data mapping.
 
-**Tình huống B — Tên cột khác nhau**
+**Scenario B — Different column names**
 
-Bảng có cột `created_at timestamp`, entity có property `createdAt` và bạn nhận lỗi liên quan đến tên cột. Cần kiểm tra thành phần nào?
+The table has a `created_at timestamp` column, the entity has a `createdAt` property, and you get a column-name error. Which component should you inspect?
 
-**Gợi ý:** Đối chiếu schema CQL với `@Column`, naming strategy và metadata của `CassandraMappingContext`; sau đó xác nhận converter đọc/ghi đúng kiểu `Instant`.
+**Hint:** Compare the CQL schema against `@Column`, the naming strategy, and `CassandraMappingContext` metadata; then verify the converter reads/writes `Instant` properly.
 
-**Tình huống C — Truy vấn thiếu bucket**
+**Scenario C — Query missing bucket**
 
-Repository muốn lấy toàn bộ event của `device_id` trong một năm, nhưng bảng dùng `PRIMARY KEY ((device_id, bucket_day), event_time, event_id)`. Có thể sửa bằng cách thêm một custom converter không?
+A repository wants to fetch all events for a `device_id` over an entire year, while the table uses `PRIMARY KEY ((device_id, bucket_day), event_time, event_id)`. Can this be fixed by adding a custom converter?
 
-**Gợi ý:** Không. Converter không thay quy tắc partition key. Ứng dụng phải biết các `bucket_day` phù hợp và đọc nhiều partition, hoặc tạo bảng khác dành riêng cho truy vấn đó.
+**Hint:** No. A converter cannot change partition key rules. The application must determine the relevant `bucket_day` values and query across those partitions, or introduce a dedicated table for that access pattern.
 
-**Tình huống D — Bean trùng nhau**
+**Scenario D — Duplicate beans**
 
-Dự án Spring Boot đã auto-configure Cassandra nhưng một cấu hình tự viết lại tạo thêm `CqlSession`, `SessionFactory` và `MappingCassandraConverter`. Những rủi ro nào có thể xuất hiện?
+A Spring Boot project already auto-configures Cassandra, yet a custom configuration class also defines `CqlSession`, `SessionFactory`, and `MappingCassandraConverter`. What risks can arise?
 
-**Gợi ý:** Bean injection có thể mơ hồ hoặc các thành phần sử dụng session, keyspace, mapping conventions và custom conversions khác nhau. Cần xác định một chiến lược cấu hình rõ ràng theo phiên bản Spring Boot/Spring Data đang dùng.
+**Hint:** Bean injection may become ambiguous, or different components may end up using different sessions, keyspaces, mapping conventions, and custom conversions. Establish one clear configuration strategy aligned with your Spring Boot/Spring Data version.
 
-## Tổng kết
+## Summary
 
-Ba thành phần **`SessionFactory`**, **`CassandraMappingContext`** và **`MappingCassandraConverter`** nằm ở những tầng khác nhau của Spring Data Cassandra. `SessionFactory` đưa khả năng thực thi CQL của `CqlSession` vào tầng dữ liệu Spring; `CassandraMappingContext` mô tả metadata giữa entity và schema; `MappingCassandraConverter` dùng metadata và quy tắc chuyển đổi để đọc/ghi dữ liệu Java. `CassandraTemplate` và repository phối hợp các trách nhiệm này thành API ứng dụng.
+The three components **`SessionFactory`**, **`CassandraMappingContext`**, and **`MappingCassandraConverter`** sit at distinct layers of Spring Data Cassandra. `SessionFactory` brings `CqlSession`'s CQL execution into Spring's data layer; `CassandraMappingContext` captures entity-to-schema metadata; `MappingCassandraConverter` uses metadata and conversion rules to read and write Java data. `CassandraTemplate` and repositories combine these responsibilities into an application API.
 
-Khi gặp lỗi, xác định đúng tầng sẽ giúp sửa nhanh và đúng nguyên nhân: **kết nối** ở session/driver, **tên bảng/cột/khóa** ở mapping, **kiểu dữ liệu** ở converter, và **chi phí truy vấn** ở thiết kế partition, CQL và vận hành Cassandra. Hiểu các lớp hạ tầng này là nền tảng để truy cập Apache Cassandra bằng Spring Data Cassandra một cách rõ ràng, an toàn và hiệu quả.
+When troubleshooting, pinpointing the right layer yields fast, accurate fixes: **connectivity** in session/driver, **table/column/key names** in mapping, **data types** in the converter, and **query cost** in partition design, CQL, and Cassandra operations. Understanding these infrastructure layers provides a clear, safe, and effective foundation for accessing Apache Cassandra with Spring Data Cassandra.

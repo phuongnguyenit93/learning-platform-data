@@ -1,28 +1,28 @@
-# Quay lại cấu hình trước và xác minh giá trị thực trên client
+# Rolling Back Configuration and Verifying Effective Values on Clients
 
-Khi một thay đổi cấu hình gây lỗi sau khi phát hành, nhóm vận hành cần đưa hệ thống về một bộ cấu hình đã biết là hoạt động tốt. Việc chọn lại Git revision hoặc revert commit mới chỉ khôi phục nguồn cấu hình; Config Server còn phải đọc được revision đó, Config Client phải nạp lại Environment và các thành phần đang chạy phải thực sự sử dụng giá trị đã khôi phục.
+When a configuration change causes errors after release, operations teams must return the system to a configuration known to work reliably. Selecting an earlier Git revision or reverting a commit only restores the configuration source; Config Server must still read that revision, Config Clients must reload their `Environment`, and running components must actually use the restored values.
 
-Vì vậy, rollback cấu hình có ba lớp cần xác nhận: **revision ở nguồn**, **giá trị Config Server trả về** và **giá trị cùng hành vi thực tế trên từng Config Client**. Bài viết hướng dẫn quy trình rollback bằng Git, ghim label cũ, kích hoạt refresh, kiểm tra từng instance và theo dõi sau khi khôi phục. Các ví dụ dùng Git backend của Spring Cloud Config; với Vault, native hoặc composite backend, cần bổ sung cách khôi phục version tương ứng của từng nguồn.
+Therefore, configuration rollback has three layers to verify: **revision at the source**, **values returned by Config Server**, and **actual effective values and runtime behavior on each Config Client**. This article walks through rolling back with Git, pinning an earlier label, triggering refreshes, inspecting individual instances, and monitoring after restoration. The examples use Spring Cloud Config's Git backend; with Vault, native, or composite backends, you must also restore the corresponding version of each source.
 
-## 1. Phân biệt rollback nguồn cấu hình và rollback runtime
+## 1. Distinguishing source rollback from runtime rollback
 
-Một hệ thống có thể đã khôi phục Git nhưng client vẫn chạy giá trị cũ. Ngược lại, Config Server có thể trả giá trị cũ trong khi một số bean ở client vẫn giữ cấu hình mới đã bind trước đó.
+A system may have restored Git while clients still run old values. Conversely, Config Server may serve old values while certain client beans retain previously bound new configuration.
 
-| Lớp | Câu hỏi cần trả lời | Bằng chứng cần kiểm tra |
+| Layer | Question to answer | Evidence to verify |
 | --- | --- | --- |
-| Git/backend | Nguồn cấu hình đang trỏ đến revision nào? | Commit SHA, tag, version hoặc secret version |
-| Config Server | Server có trả đúng bộ cấu hình đã chọn không? | Environment JSON, `version`, `propertySources` |
-| Config Client | Client đã nạp đúng cấu hình chưa? | Environment, property source và release ID |
-| Runtime component | Bean, pool hoặc client đang dùng giá trị nào? | Binding, trạng thái component và hành vi thực tế |
-| Toàn cụm | Tất cả instance đã khôi phục chưa? | Kết quả kiểm tra theo từng instance và metric |
+| Git/backend | Which revision does the configuration source point to? | Commit SHA, tag, version, or secret version |
+| Config Server | Does the server return the expected configuration set? | Environment JSON, `version`, `propertySources` |
+| Config Client | Has the client loaded the expected configuration? | `Environment`, property sources, and release ID |
+| Runtime component | Which values are beans, pools, or clients using? | Binding, component state, and actual behavior |
+| Entire cluster | Have all instances recovered? | Per-instance check results and metrics |
 
-Một thao tác `git revert` không tự động làm mới các ứng dụng. Một request `/actuator/refresh` cũng không đảm bảo mọi bean đều thay đổi được trong runtime. Cần hoàn tất và xác minh từng lớp trước khi tuyên bố rollback thành công.
+A `git revert` does not automatically refresh applications. A `/actuator/refresh` request also does not guarantee every bean updates at runtime. Complete and verify each layer before declaring rollback successful.
 
-## 2. Chuẩn bị khả năng rollback trước khi phát hành
+## 2. Preparing rollback capability before release
 
-Rollback nhanh khi mỗi lần phát hành đều có thể truy vết và tái tạo. Với cấu hình trong Git, nên dùng tag bất biến hoặc ghi lại full commit SHA của bản đã triển khai.
+Rollback is fast when every release is traceable and reproducible. For configuration in Git, use immutable tags or record the full commit SHA of the deployed version.
 
-Ví dụ file cấu hình có thể chứa mã phát hành không nhạy cảm:
+For example, a configuration file can include a non-sensitive release identifier:
 
 ~~~yaml
 config:
@@ -35,9 +35,9 @@ orders:
     max-attempts: 3
 ~~~
 
-`config.release-id` là metadata do quy trình release đặt ra. Nó giúp client báo đang dùng bộ cấu hình nào ngay cả khi người vận hành không có quyền đọc toàn bộ Environment. Không đặt password, token hoặc dữ liệu nhạy cảm trong release metadata.
+`config.release-id` is metadata defined by the release process. It helps clients report which configuration bundle they are using even when operators lack permission to read the full `Environment`. Never put passwords, tokens, or sensitive data into release metadata.
 
-Manifest release có thể ghi:
+A release manifest can record:
 
 ~~~yaml
 release:
@@ -48,34 +48,34 @@ release:
   git-commit: 4b7f2b6d7b0e9c1a2f3d4e5f60718293a4b5c6d7
 ~~~
 
-Manifest nên được lưu trong hệ thống release/audit phù hợp. Nó ghi lại label và commit đã triển khai, không thay thế việc kiểm tra Config Server thực tế đang phục vụ revision nào.
+The manifest should be stored in an appropriate release/audit system. It records the deployed label and commit; it does not replace verifying which revision Config Server is actually serving.
 
-Trước khi phát hành, lưu lại:
+Before releasing, record:
 
-- Application, profile và label được triển khai.
-- Git commit SHA hoặc version của từng backend.
-- Các key quan trọng có thể ảnh hưởng đến kết nối, timeout, retry, pool, feature flag hoặc bảo mật.
-- Config Server replica và Config Client instance thuộc phạm vi thay đổi.
-- Cách refresh, cách restart nếu bean không hỗ trợ refresh và tiêu chí xác nhận thành công.
-- Revision trước đó cùng cách quay lại.
+- Application, profile, and label being deployed.
+- Git commit SHA or version of each backend.
+- Critical keys affecting connections, timeouts, retries, pools, feature flags, or security.
+- Config Server replicas and Config Client instances in scope.
+- Refresh method, restart method if beans do not support refresh, and success verification criteria.
+- Previous revision along with how to revert to it.
 
-## 3. Chọn chiến lược rollback phù hợp
+## 3. Choosing the right rollback strategy
 
-Có hai cách phổ biến khi dùng Git backend.
+There are two common approaches when using a Git backend.
 
-| Chiến lược | Cách thực hiện | Khi phù hợp |
+| Strategy | How it is performed | When appropriate |
 | --- | --- | --- |
-| Revert commit | Tạo commit mới đảo ngược thay đổi gây lỗi | Branch dùng chung, cần giữ lịch sử review/audit |
-| Chọn lại label cũ | Client hoặc deployment yêu cầu tag/commit đã phát hành trước đó | Cần ghim một nhóm client về revision đã biết |
-| Rollback bằng tag mới | Tạo tag rollback trỏ đến commit cũ theo chính sách tag bất biến | Muốn có tên release rõ ràng cho lần rollback |
+| Revert commit | Create a new commit reversing the faulty change | Shared branches where review/audit history must be preserved |
+| Re-select old label | Clients or deployments request a previously released tag/commit | Need to pin a group of clients back to a known revision |
+| Rollback with new tag | Create a rollback tag pointing to the old commit under immutable tag policy | Want an explicit release name for the rollback event |
 
-Với branch dùng chung như `main`, thường nên dùng `git revert` để tạo commit mới. Cách này giữ lịch sử và tránh viết lại lịch sử branch mà các Config Server đang fetch. Tránh `git reset --hard` kết hợp force push trên branch được nhiều người hoặc hệ thống sử dụng; thao tác đó có thể làm các clone và quy trình release khác nhau hiểu lịch sử không nhất quán.
+For shared branches like `main`, `git revert` is generally preferred to create a new commit. This preserves history and avoids rewriting the branch history that Config Servers fetch from. Avoid `git reset --hard` combined with force push on branches used by multiple people or systems; doing so can leave clones and release workflows with inconsistent histories.
 
-Nếu client đang ghim immutable tag, có thể triển khai lại label trước đó. Không di chuyển hoặc ghi đè tag release cũ; nếu cần một tên mới, tạo tag rollback riêng trỏ đến commit đã xác minh.
+If clients pin immutable tags, you can redeploy the previous label. Never move or overwrite an old release tag; if a new name is needed, create a separate rollback tag pointing to the verified commit.
 
-## 4. Rollback bằng git revert
+## 4. Rolling back with `git revert`
 
-Giả sử commit gây lỗi là `9c8d7e6`. Sau khi xác nhận commit đó chỉ chứa thay đổi cần đảo ngược, tạo revert commit:
+Suppose the offending commit is `9c8d7e6`. After confirming that commit contains only changes to reverse, create a revert commit:
 
 ~~~bash
 git checkout main
@@ -84,21 +84,21 @@ git revert 9c8d7e6
 git push origin main
 ~~~
 
-Nếu commit chứa nhiều thay đổi không thể revert nguyên khối, tạo commit sửa cấu hình có chủ đích và review như một thay đổi mới. Với merge commit, cần xác định mainline parent trước khi dùng `git revert -m`; không chọn parent theo phỏng đoán.
+If the commit contains mixed changes that cannot be reverted wholesale, create an intentional fix commit and review it as a new change. For merge commits, identify the mainline parent before running `git revert -m`; never guess the parent number.
 
-Sau khi push:
+After pushing:
 
-1. Xác nhận commit revert đã xuất hiện trên remote.
-2. Ghi lại SHA của commit mới.
-3. Kiểm tra nội dung file đã trở về giá trị mong muốn.
-4. Xác nhận webhook hoặc quy trình release đã kích hoạt Config Server fetch.
-5. Kiểm tra từng Config Server trước khi refresh client.
+1. Confirm the revert commit appears on the remote.
+2. Record the new commit's SHA.
+3. Verify file contents have returned to the desired values.
+4. Confirm the webhook or release pipeline triggered Config Server to fetch.
+5. Verify each Config Server before refreshing clients.
 
-Revert commit tạo ra một revision mới có nội dung cấu hình tương đương trạng thái cũ. Trường `version` của Config Server sẽ là SHA của revert commit, không phải SHA của commit lịch sử cũ mà nội dung được khôi phục.
+A revert commit creates a new revision whose configuration content matches the prior state. Config Server's `version` field will be the SHA of the revert commit, not the SHA of the historical commit whose content was restored.
 
-## 5. Rollback bằng label đã phát hành trước
+## 5. Rolling back via a previously released label
 
-Nếu Config Client được cấu hình label tường minh, có thể yêu cầu lại tag cũ:
+If Config Client has an explicit label configured, it can request the old tag again:
 
 ~~~yaml
 spring:
@@ -113,26 +113,26 @@ spring:
       label: orders-prod-2026.10.28
 ~~~
 
-Có thể cấp label qua biến môi trường của deployment:
+The label can be supplied via a deployment environment variable:
 
 ~~~text
 SPRING_CLOUD_CONFIG_LABEL=orders-prod-2026.10.28
 ~~~
 
-Cập nhật label trong manifest/deployment rồi khởi động lại hoặc triển khai lại client theo cách cấu hình Config Data của ứng dụng. Nếu label được cung cấp trước khi Config Data import chạy, client sẽ yêu cầu đúng revision đó. Không giả định thay đổi biến môi trường trong một container đang chạy sẽ tự thay đổi label đã dùng lúc khởi động.
+Update the label in the manifest/deployment and restart or redeploy clients according to how Config Data is configured for the application. If the label is provided before Config Data import runs, the client requests that exact revision. Do not assume changing an environment variable inside a running container automatically alters the label used at startup.
 
-Trước khi chuyển traffic, gọi Config Server với label cũ để xác nhận tag/commit tồn tại và trả đúng nội dung. Nếu dùng tag, bảo vệ tag khỏi bị xóa hoặc di chuyển. Nếu dùng commit SHA, ghi lại đầy đủ SHA và xác nhận Git backend của phiên bản đang chạy hỗ trợ label dạng revision đó.
+Before shifting traffic, query Config Server with the old label to confirm the tag/commit exists and returns the right content. If using tags, protect them from deletion or movement. If using commit SHAs, record the full SHA and verify your Config Server Git backend version supports commit-SHA labels.
 
-## 6. Kiểm tra Config Server đã đọc revision rollback
+## 6. Verifying Config Server reads the rollback revision
 
-Config Server cung cấp Environment endpoint theo application, profile và label:
+Config Server exposes the Environment endpoint by application, profile, and label:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://config.internal.example/orders-service/prod/orders-prod-2026.10.28
 ~~~
 
-Với Git backend, response JSON thường có trường `version` cho biết revision Git đã được dùng. Ví dụ response rút gọn:
+With a Git backend, the JSON response typically includes a `version` field indicating which Git revision was used. Condensed response example:
 
 ~~~json
 {
@@ -153,16 +153,16 @@ Với Git backend, response JSON thường có trường `version` cho biết re
 }
 ~~~
 
-Đây là response minh họa; tên property source và giá trị thực phụ thuộc repository. Kiểm tra:
+This is an illustrative response; actual property source names and values depend on your repository. Verify:
 
-- `name` đúng application.
-- `profiles` đúng profile.
-- `label` đúng label rollback.
-- `version` khớp commit trong manifest.
-- `propertySources` chứa file và key dự kiến.
-- Giá trị không nhạy cảm khớp với bản đã biết là tốt.
+- `name` matches the application.
+- `profiles` matches the profile.
+- `label` matches the rollback label.
+- `version` matches the commit in the manifest.
+- `propertySources` contains expected files and keys.
+- Non-sensitive values match the known-good baseline.
 
-Không lưu toàn bộ Environment response nếu nó có secret đã được Config Server giải mã. Có thể trích xuất metadata an toàn bằng `jq`:
+Do not save the full Environment response if it contains secrets decrypted by Config Server. Extract safe metadata using `jq`:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -170,11 +170,11 @@ curl --fail --silent --show-error \
   | jq '{name, profiles, label, version, sources: [.propertySources[].name]}'
 ~~~
 
-Trường `version` có ý nghĩa với Git backend. Với Vault, native hoặc backend khác, cần dùng version identifier riêng; không giả định mọi repository đều trả cùng metadata Git.
+The `version` field is meaningful for the Git backend. For Vault, native, or other backends, inspect their own version identifiers; do not assume all repositories return identical Git metadata.
 
-## 7. Kiểm tra từng Config Server replica
+## 7. Verifying each Config Server replica
 
-Nếu có nhiều Config Server sau load balancer, một request qua địa chỉ chung không đủ chứng minh tất cả node đã đồng bộ. Gọi trực tiếp từng node:
+If multiple Config Servers sit behind a load balancer, a single request through the shared address does not prove all nodes are synchronized. Query each node directly:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -184,70 +184,70 @@ curl --fail --silent --show-error \
   http://config-server-b.internal:8888/orders-service/prod/orders-prod-2026.10.28
 ~~~
 
-So sánh `version`, `label`, `profiles` và danh sách property source. Nếu node A đã fetch commit revert còn node B vẫn trả revision cũ, rút node B khỏi load balancer hoặc đánh dấu unready cho đến khi fetch thành công và parity được xác nhận.
+Compare `version`, `label`, `profiles`, and the property source list. If node A has fetched the revert commit while node B still returns the old revision, remove node B from the load balancer or mark it unready until its fetch succeeds and parity is confirmed.
 
-Nếu node chưa thấy commit mới, kiểm tra Git URI, credential, network, TLS, `basedir`, log fetch và `refresh-rate`. Không sửa file trong local clone bằng tay để ép kết quả. Local clone là dữ liệu làm việc của backend; hãy để Git remote là nguồn có thẩm quyền.
+If a node still does not see the new commit, inspect Git URI, credentials, network, TLS, `basedir`, fetch logs, and `refresh-rate`. Never manually edit files inside the local clone to force a result. The local clone is working backend state; let the Git remote remain the authoritative source.
 
-## 8. Kích hoạt Config Client nạp lại cấu hình
+## 8. Triggering Config Clients to reload configuration
 
-Sau khi Config Server đã trả đúng revision rollback, client cần nạp lại Environment.
+Once Config Server returns the rollback revision, clients must reload their `Environment`.
 
-Có ba cách thường gặp:
+There are three common approaches:
 
-| Cách | Phạm vi | Khi dùng |
+| Method | Scope | When to use |
 | --- | --- | --- |
-| `POST /actuator/refresh` | Một Config Client instance | Kiểm thử hoặc refresh thủ công một instance |
-| `POST /actuator/busrefresh` | Các ứng dụng tham gia Spring Cloud Bus, theo cơ chế định tuyến của phiên bản | Refresh diện rộng hoặc theo destination được hỗ trợ |
-| Rolling restart/rollout | Instance được triển khai lại | Bean hoặc thành phần không hỗ trợ refresh an toàn |
+| `POST /actuator/refresh` | A single Config Client instance | Testing or manually refreshing one instance |
+| `POST /actuator/busrefresh` | Applications participating in Spring Cloud Bus, per version routing rules | Fleet-wide refresh or supported targeted destination |
+| Rolling restart/rollout | Instances are redeployed | Beans or components that do not support safe runtime refresh |
 
-Refresh một instance:
+Refresh a single instance:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   https://orders-1.internal/actuator/refresh
 ~~~
 
-Phát refresh qua Bus từ một ứng dụng đã tham gia Bus:
+Broadcast refresh over the Bus from a Bus-connected application:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   https://orders-1.internal/actuator/busrefresh
 ~~~
 
-Các endpoint cần được expose, xác thực và phân quyền trước khi gọi. Không mở chúng công khai. Nếu hệ thống dùng webhook `/monitor`, webhook có thể phát refresh event sau commit revert; xác nhận event đã được nhận trước khi gửi thêm một lần bus refresh để tránh refresh trùng không cần thiết.
+Endpoints must be exposed, authenticated, and authorized before calling. Never leave them publicly accessible. If the system uses `/monitor` webhooks, the webhook may emit a refresh event after the revert commit; verify whether the event was already received before sending an extra bus refresh to avoid unnecessary duplicate refreshes.
 
-Refresh cập nhật Environment và làm mới các bean hỗ trợ rebind hoặc refresh scope. Nó không phải một giao dịch nguyên tử cho mọi bean. Nếu thuộc tính được capture lúc khởi tạo trong một singleton không hỗ trợ refresh, hoặc thành phần cần restart để áp dụng, phải rollout lại instance.
+Refresh updates `Environment` and refreshes beans that support rebinding or refresh scope. It is not an atomic transaction across all beans. If a property is captured at startup inside a non-refreshable singleton, or a component requires a restart to take effect, roll out the instance again.
 
-## 9. Xác minh giá trị hiệu lực trong Config Client
+## 9. Verifying effective values inside Config Client
 
-Config Server trả đúng revision chưa có nghĩa client đã áp dụng. Trên từng client instance, kiểm tra Environment bằng Actuator:
+Config Server returning the right revision does not mean the client has applied it. On each client instance, inspect `Environment` via Actuator:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://orders-1.internal/actuator/env/orders.http.read-timeout
 ~~~
 
-Endpoint `/actuator/env/{property}` có thể cho biết giá trị và property source đang cung cấp key, tùy phiên bản Spring Boot và cấu hình sanitization. Kiểm tra cả:
+The `/actuator/env/{property}` endpoint can reveal the value and the property source providing the key, depending on Spring Boot version and sanitization configuration. Check:
 
-- Giá trị hiệu lực hiện tại.
-- Property source đang thắng.
-- Origin hoặc nguồn khai báo nếu có.
-- Có biến môi trường, system property hoặc command line ghi đè hay không.
+- Current effective value.
+- Winning property source.
+- Origin or declaration source if available.
+- Whether an environment variable, system property, or command-line argument overrides it.
 
-Nếu giá trị khác Config Server, xem danh sách property source và các nguồn ưu tiên cao hơn. Ví dụ `ORDERS_HTTP_READTIMEOUT` có thể ghi đè giá trị remote tùy chính sách override đang cấu hình. Đừng kết luận client đã rollback chỉ vì Config Server trả đúng response.
+If the value differs from Config Server, inspect the property source list and higher-precedence sources. For example, `ORDERS_HTTP_READTIMEOUT` can override the remote value depending on configured override policy. Do not conclude a client has rolled back merely because Config Server returns the right response.
 
-Actuator `env` có thể tiết lộ tên key, đường dẫn nội bộ hoặc dữ liệu nhạy cảm. Chỉ expose trong mạng quản trị, bật xác thực/phân quyền và giữ sanitization. Không tắt sanitization để xem password; kiểm tra sự hiện diện hoặc xác thực kết nối bằng một thao tác an toàn.
+Actuator `env` can expose key names, internal paths, or sensitive data. Expose it only on an administrative network, enforce authentication/authorization, and keep sanitization enabled. Never disable sanitization to view passwords; verify secret presence or connectivity through a safe operational check.
 
-## 10. Kiểm tra bean đã binding giá trị rollback
+## 10. Verifying beans bound the rollback values
 
-Nếu ứng dụng dùng `@ConfigurationProperties`, kiểm tra bean đã nhận giá trị mong muốn. Actuator `configprops` có thể hiển thị thông tin binding:
+If the application uses `@ConfigurationProperties`, verify that beans received the expected values. Actuator `configprops` can display binding details:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://orders-1.internal/actuator/configprops
 ~~~
 
-Ví dụ bean:
+Bean example:
 
 ~~~java
 @ConfigurationProperties(prefix = "orders.http")
@@ -257,128 +257,127 @@ public record OrdersHttpProperties(
 }
 ~~~
 
-Với bean thuộc `@RefreshScope`, target cũ được invalidate khi refresh scope được làm mới; target mới được tạo khi proxy được gọi lần tiếp theo. Với bean singleton thông thường, không nên mặc định field đã capture từ Environment sẽ tự thay đổi.
+For `@RefreshScope` beans, the old target is invalidated when refresh scope clears; a new target is created the next time the proxy is invoked. For standard singleton beans, do not assume fields captured from `Environment` update automatically.
 
-Có thể kiểm tra một thuộc tính không nhạy cảm qua một endpoint nội bộ được bảo vệ hoặc metric có nhãn release ID. Tránh tạo endpoint trả toàn bộ bean cấu hình hoặc secret. Mục tiêu là xác nhận giá trị có hiệu lực, không sao chép dữ liệu bí mật ra ngoài.
+You can check a non-sensitive property via a secured internal endpoint or a metric tagged with the release ID. Avoid creating endpoints that dump entire configuration beans or secrets. The goal is confirming effective values, not copying secrets out.
 
-## 11. Xác minh hành vi thực tế của ứng dụng
+## 11. Verifying actual application behavior
 
-Giá trị trong Environment và bean binding là hai bằng chứng quan trọng, nhưng với thay đổi có ảnh hưởng vận hành, cần kiểm tra cả hành vi.
+Values in `Environment` and bean binding are two important pieces of evidence, but for operationally impactful changes, verify runtime behavior as well.
 
-Ví dụ:
+Examples:
 
-| Loại cấu hình rollback | Kiểm tra hành vi |
+| Rolled-back config type | Behavioral check |
 | --- | --- |
-| Timeout HTTP | Gọi dependency thử nghiệm và kiểm tra timeout/latency trong giới hạn an toàn |
-| Retry count | Quan sát số lần thử trong một tình huống lỗi được kiểm soát |
-| Feature flag | Gọi luồng chức năng tương ứng và xác nhận nhánh cũ hoạt động |
-| Connection pool | Kiểm tra pool metrics và tạo connection mới |
-| Database credential | Xác nhận kết nối mới thành công, không in username/password nhạy cảm |
-| Log level | Đọc `/actuator/loggers/{logger-name}` và xác nhận mức hiệu lực |
-| Rate limit | Gửi request thử với client test và kiểm tra ngưỡng/HTTP 429 |
+| HTTP timeout | Call a test dependency and verify timeout/latency stays within safe bounds |
+| Retry count | Observe attempt count in a controlled failure scenario |
+| Feature flag | Invoke the corresponding flow and confirm the legacy path works |
+| Connection pool | Inspect pool metrics and open new connections |
+| Database credentials | Confirm new connections succeed without logging sensitive usernames/passwords |
+| Log level | Read `/actuator/loggers/{logger-name}` and confirm effective level |
+| Rate limit | Send test requests with a test client and verify thresholds/HTTP 429 |
 
-Không tạo tải lớn hoặc cố tình gây lỗi trên production để kiểm tra. Dùng canary, synthetic check hoặc traffic thử nghiệm có giới hạn. Với secret, xác minh thành công bằng thao tác xác thực, không log giá trị.
+Do not generate heavy load or intentionally induce outages in production to test. Use canaries, synthetic checks, or bounded test traffic. For secrets, verify success via authentication operations without logging values.
 
-## 12. Kiểm tra toàn bộ Config Client instance
+## 12. Checking every Config Client instance
 
-Trong hệ thống nhiều replica, cần xác minh từng instance thay vì chỉ gọi qua load balancer. Một instance có thể chưa nhận Bus event, đang offline lúc refresh hoặc vẫn giữ bean cũ.
+In multi-replica systems, verify each individual instance rather than calling only through a load balancer. One instance might have missed the Bus event, been offline during refresh, or still hold old beans.
 
-Có thể dùng release ID an toàn trong cấu hình:
+You can include a safe release ID in configuration:
 
 ~~~yaml
 config:
   release-id: orders-prod-2026.10.28
 ~~~
 
-Mỗi instance có thể xuất release ID qua metric hoặc endpoint chẩn đoán được bảo vệ. So sánh kết quả với revision đích:
+Each instance can expose its release ID through a metric or secured diagnostic endpoint. Compare results against the target revision:
 
-| Instance | Config release ID | Environment | Runtime behavior | Trạng thái |
+| Instance | Config release ID | Environment | Runtime behavior | Status |
 | --- | --- | --- | --- | --- |
-| orders-1 | orders-prod-2026.10.28 | Đúng | Đúng | Đã xác minh |
-| orders-2 | orders-prod-2026.10.28 | Đúng | Đúng | Đã xác minh |
-| orders-3 | orders-prod-2026.11.03 | Cũ | Chưa xác minh | Cần xử lý |
+| orders-1 | orders-prod-2026.10.28 | Correct | Correct | Verified |
+| orders-2 | orders-prod-2026.10.28 | Correct | Correct | Verified |
+| orders-3 | orders-prod-2026.11.03 | Old | Unverified | Needs action |
 
-Nếu một instance không phản hồi hoặc không thể xác minh, không tính nó là đã rollback. Có thể rút instance khỏi load balancer, restart/refresh theo quy trình và kiểm tra lại trước khi đưa trở lại.
+If an instance is unresponsive or cannot be verified, do not count it as rolled back. Remove the instance from the load balancer, restart/refresh per procedure, and re-verify before returning it to service.
 
-## 13. Xử lý khi Config Server đúng nhưng client vẫn sai
+## 13. Troubleshooting when Config Server is right but clients are still wrong
 
-Nếu endpoint Config Server trả đúng revision mà client vẫn dùng giá trị mới, kiểm tra lần lượt:
+If the Config Server endpoint returns the right revision yet a client still uses the new value, check in order:
 
-1. Client có thực sự kết nối đúng Config Server cluster không?
-2. Client có yêu cầu đúng application, profile và label không?
-3. Client đã nhận refresh event hoặc được gọi refresh chưa?
-4. Environment trên client có property source remote mới không?
-5. Có environment variable, JVM property, command line hoặc local file ghi đè không?
-6. Bean có hỗ trợ rebind/refresh không?
-7. Thành phần giữ state như DataSource, HTTP client, cache hoặc executor có cần tạo lại không?
-8. Client có đang nhận request từ một instance khác chưa rollback không?
+1. Is the client actually connecting to the right Config Server cluster?
+2. Is the client requesting the right application, profile, and label?
+3. Did the client receive the refresh event or receive a refresh call?
+4. Does the client's `Environment` contain the updated remote property source?
+5. Is an environment variable, JVM property, command-line argument, or local file overriding it?
+6. Does the bean support rebinding/refresh?
+7. Do stateful components such as `DataSource`, HTTP clients, caches, or executors need recreation?
+8. Is the client receiving requests from another instance that has not rolled back yet?
 
-Nếu một bean không thể refresh an toàn, dùng rolling restart để bảo đảm tiến trình mới khởi tạo từ revision rollback. Trước khi restart, xác nhận Config Server cluster đã phục vụ đúng revision để instance mới không nạp lại cấu hình lỗi.
+If a bean cannot refresh safely, use a rolling restart so new processes initialize cleanly from the rollback revision. Before restarting, confirm the Config Server cluster already serves the right revision so new instances do not reload the faulty configuration.
 
-## 14. Rollback với Vault, native và composite repository
+## 14. Rolling back with Vault, native, and composite repositories
 
-Git revert chỉ khôi phục phần cấu hình nằm trong Git. Nếu Environment được tổng hợp từ nhiều backend, cần khôi phục từng nguồn.
+`git revert` restores only configuration stored in Git. If `Environment` is composed from multiple backends, restore each source.
 
-| Backend | Cách rollback |
+| Backend | Rollback method |
 | --- | --- |
-| Git | Revert commit, dùng immutable tag hoặc commit SHA cũ |
-| Native classpath | Triển khai lại image/JAR chứa cấu hình trước |
-| Native filesystem | Chuyển mount sang snapshot/thư mục version trước |
-| Vault KV v2 | Chọn/ghi lại secret version đã được phê duyệt theo quy trình |
-| Composite Git + Vault | Khôi phục cả Git revision và Vault secret version |
+| Git | Revert commit, use immutable tag, or pin old commit SHA |
+| Native classpath | Redeploy image/JAR containing the prior configuration |
+| Native filesystem | Switch mount to prior version snapshot/directory |
+| Vault KV v2 | Select/rewrite the approved secret version per procedure |
+| Composite Git + Vault | Restore both the Git revision and Vault secret version |
 
-Git label không ghim Vault KV version. Một Config Server có thể trả Git revision cũ nhưng vẫn đọc secret mới từ Vault. Release manifest cần ghi nhận version của từng backend để rollback đúng toàn bộ Environment.
+A Git label does not pin a Vault KV version. A Config Server can return an old Git revision while still reading a new secret from Vault. The release manifest must record each backend's version so the entire `Environment` can be rolled back accurately.
 
-Với dynamic Vault secret có lease, không khôi phục một lease đã hết hạn bằng cách chọn Git commit cũ. Cần cấp hoặc renew credential theo lifecycle của Vault, sau đó cập nhật bean/client sử dụng secret. Rollback cấu hình và rollback credential là hai quy trình phối hợp nhưng độc lập.
+For dynamic Vault secrets with leases, do not try to restore an expired lease by checking out an old Git commit. Issue or renew credentials according to Vault's lifecycle, then update beans/clients using the secret. Configuration rollback and credential rollback are coordinated yet independent procedures.
 
-## 15. Theo dõi sau khi rollback
+## 15. Post-rollback monitoring
 
-Sau khi các instance đã nhận cấu hình cũ, theo dõi đủ lâu để phát hiện lỗi xuất hiện trễ:
+After instances receive the old configuration, monitor long enough to catch delayed errors:
 
-- Tỷ lệ lỗi HTTP và exception.
-- Latency, timeout và retry rate.
-- Kết nối database, pool utilization và lỗi xác thực.
-- Tỷ lệ request bị giới hạn.
-- Log volume sau khi khôi phục log level.
-- Revision/release ID trên từng Config Server và Config Client.
-- Số instance chưa xác nhận refresh hoặc đang offline.
+- HTTP error rates and exceptions.
+- Latency, timeouts, and retry rates.
+- Database connections, pool utilization, and authentication errors.
+- Rate-limited request rates.
+- Log volume after restoring log levels.
+- Revision/release ID across every Config Server and Config Client.
+- Count of instances that have not confirmed refresh or are offline.
 
-Giữ lại commit gây lỗi và commit rollback trong lịch sử để phục vụ phân tích. Ghi nhận thời điểm bắt đầu sự cố, thời điểm rollback, thời gian từng instance chuyển revision và tác động đến người dùng. Không xóa log hoặc audit chỉ để làm sạch lịch sử sự cố.
+Keep both the offending commit and the revert commit in history for analysis. Record incident start time, rollback time, when each instance switched revisions, and user impact. Never delete logs or audit trails just to tidy up incident history.
 
-Khi đã ổn định, mở một thay đổi riêng để sửa nguyên nhân gốc và phát hành lại theo quy trình review. Không vội áp dụng lại cấu hình gây lỗi chỉ vì rollback đã thành công.
+Once stable, open a separate change to fix the root cause and re-release through the review process. Do not rush to re-apply the faulty configuration merely because rollback succeeded.
 
-## 16. Quy trình rollback chuẩn
+## 16. Standard rollback workflow
 
-Một playbook ngắn có thể được dùng trong incident:
+A concise playbook for use during an incident:
 
-1. Xác định application, profile, label, key và revision gây lỗi.
-2. Tạm dừng các thay đổi cấu hình mới trong phạm vi ảnh hưởng.
-3. Chọn revision trước đã biết là tốt từ manifest release.
-4. Revert commit hoặc cập nhật deployment về immutable label cũ.
-5. Xác nhận Git remote và Config Server từng node trả đúng revision.
-6. Đảm bảo mọi Config Server replica đạt parity trước khi phục vụ client.
-7. Gọi refresh một instance canary hoặc triển khai lại canary.
-8. Kiểm tra Environment, bean binding và hành vi thực tế trên canary.
-9. Refresh qua Bus hoặc rolling restart phần còn lại.
-10. Kiểm tra từng Config Client instance và loại instance lệch khỏi load balancer.
-11. Theo dõi metric/log, xác nhận hệ thống ổn định.
-12. Ghi lại kết quả, revision và thời điểm hoàn tất rollback.
+1. Identify the offending application, profile, label, key, and revision.
+2. Pause new configuration changes within the affected scope.
+3. Select the previous known-good revision from the release manifest.
+4. Revert the commit or update deployment to the previous immutable label.
+5. Confirm the Git remote and every Config Server node return the right revision.
+6. Ensure all Config Server replicas achieve parity before serving clients.
+7. Refresh one canary instance or redeploy the canary.
+8. Verify `Environment`, bean binding, and actual runtime behavior on the canary.
+9. Refresh via Bus or rolling-restart the remainder.
+10. Check every Config Client instance and drain drifted instances from the load balancer.
+11. Monitor metrics/logs and confirm system stability.
+12. Record outcome, revision, and rollback completion timestamp.
 
-Nếu bước kiểm tra canary thất bại, dừng mở rộng rollout và đánh giá lại revision hoặc phạm vi rollback. Không coi một HTTP 200 từ `/actuator/refresh` hay `/actuator/busrefresh` là bằng chứng cuối cùng.
+If the canary check fails, halt rollout expansion and re-evaluate the revision or rollback scope. Never treat an HTTP 200 from `/actuator/refresh` or `/actuator/busrefresh` as final proof.
 
-## 17. Nguyên tắc vận hành
+## 17. Operational principles
 
-- Ghi lại full commit SHA, label và release ID của mọi lần phát hành.
-- Dùng Git revert hoặc immutable tag để khôi phục; tránh force push branch dùng chung.
-- Xác nhận Config Server trả đúng revision trước khi refresh client.
-- Kiểm tra từng Config Server replica, không chỉ qua load balancer.
-- Refresh hoặc restart Config Client theo khả năng cập nhật thực tế của bean.
-- Xác minh Environment, property source và giá trị đã bind.
-- Kiểm tra hành vi runtime đối với timeout, retry, feature flag, pool và secret.
-- Theo dõi từng client instance cho đến khi tất cả đạt revision đích.
-- Với composite backend, rollback version của từng nguồn.
-- Không để Actuator hoặc response chứa secret bị expose trong quá trình chẩn đoán.
-- Chỉ kết thúc incident khi đã xác nhận giá trị thực và hành vi ổn định trên phạm vi instance cần thiết.
+- Record the full commit SHA, label, and release ID for every release.
+- Use Git revert or immutable tags to restore; avoid force-pushing shared branches.
+- Confirm Config Server returns the right revision before refreshing clients.
+- Inspect every Config Server replica individually, not only via load balancer.
+- Refresh or restart Config Clients based on beans' actual update capabilities.
+- Verify `Environment`, property sources, and bound values.
+- Verify runtime behavior for timeouts, retries, feature flags, pools, and secrets.
+- Track each client instance until all reach the target revision.
+- With composite backends, roll back each source's version.
+- Never leave Actuator endpoints or responses containing secrets exposed during diagnostics.
+- Close an incident only after verifying actual values and stable behavior across the required instance scope.
 
-Rollback cấu hình hoàn tất khi nguồn đã quay về revision được chọn, Config Server trả đúng nội dung, Config Client đã nhận giá trị đó và thành phần runtime thực sự hoạt động theo cấu hình mong muốn. Ghi nhận revision, kiểm tra từng node và xác minh hành vi giúp nhóm tránh nhầm lẫn giữa “đã revert Git” với “toàn hệ thống đã khôi phục”.
-
+Configuration rollback is complete when the source returns to the chosen revision, Config Server serves the right content, Config Clients receive those values, and runtime components genuinely operate under the intended configuration. Recording revisions, checking individual nodes, and verifying behavior keep teams from confusing "reverted Git" with "the whole system has recovered."

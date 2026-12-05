@@ -1,37 +1,37 @@
-# Tên bảng, tên cột và giới hạn của tham số truy vấn
+# Table Names, Column Names, and Query Parameter Limits
 
-Trong **Spring Data Cassandra**, prepared statement giúp ứng dụng thực thi nhiều lần cùng một câu CQL với các giá trị khác nhau mà không phải ghép trực tiếp dữ liệu người dùng vào chuỗi truy vấn. Tuy nhiên, một nhầm lẫn thường gặp là cho rằng dấu `?` có thể đại diện cho **bất kỳ phần nào** của CQL — từ giá trị, tên bảng, tên cột cho tới `ORDER BY`. Điều đó không đúng.
+In **Spring Data Cassandra**, prepared statements let an application execute the same CQL query many times with different values without concatenating user data directly into the query string. However, a common misconception is thinking `?` can stand in for **any part** of CQL—from values to table names, column names, or `ORDER BY`. That is not true.
 
-Khi dùng Apache Cassandra qua `CqlSession`, `CqlTemplate`, `CassandraTemplate` hoặc repository, cần phân biệt **giá trị có thể bind** và **cấu trúc truy vấn phải xác định trước**. Bài học thuộc chương **Prepared statement** này tập trung vào giới hạn đó, cách xử lý yêu cầu chọn bảng/cột động một cách an toàn và tác động của quá nhiều biến thể CQL tới tính đúng đắn, hiệu năng và vận hành.
+When using Apache Cassandra through `CqlSession`, `CqlTemplate`, `CassandraTemplate`, or repositories, you must distinguish **bindable values** from **query structure that must be fixed beforehand**. This lesson in the **Prepared statement** chapter focuses on those limits, how to handle dynamic table/column selection safely, and the impact of excessive CQL variants on correctness, performance, and operations.
 
-## 1. Prepared statement thực sự chuẩn bị điều gì?
+## 1. What does a prepared statement actually prepare?
 
-Một câu CQL có hai phần:
+A CQL statement has two parts:
 
-- **Cấu trúc:** `SELECT`, tên keyspace/bảng, danh sách cột, toán tử, `ORDER BY`, điều kiện khóa và hình dạng câu lệnh.
-- **Giá trị:** tenant ID, ngày cần đọc, mã đơn hàng, giới hạn số hàng hoặc các giá trị được cập nhật — tại **những vị trí mà ngữ pháp CQL cho phép bind marker**.
+- **Structure:** `SELECT`, keyspace/table names, column lists, operators, `ORDER BY`, key predicates, and overall statement shape.
+- **Values:** tenant IDs, target dates, order IDs, row limits, or updated column values—in **positions where CQL grammar permits bind markers**.
 
-Với prepared statement, ứng dụng gửi câu CQL có bind marker tới Cassandra để chuẩn bị. Server phân tích câu lệnh dựa trên **schema hiện có**, xác định metadata của các biến và dữ liệu kết quả. Mỗi lần thực thi, ứng dụng tạo một `BoundStatement` với những **giá trị phù hợp kiểu**, rồi gửi để thực thi cấu trúc truy vấn đã chuẩn bị.
+With a prepared statement, the application sends a CQL query containing bind markers to Cassandra to be prepared. The server parses the statement against the **current schema**, determining variable metadata and result metadata. On each execution, the application builds a `BoundStatement` with **type-compatible values** and executes the prepared query structure.
 
 ```mermaid
 flowchart TD
-    A["CQL cố định: FROM bảng, WHERE cột = ?"] --> B["CqlSession.prepare()"]
+    A["Fixed CQL: FROM table, WHERE column = ?"] --> B["CqlSession.prepare()"]
     B --> C["PreparedStatement + metadata"]
     C --> D["bind(tenant, day, limit)"]
-    C --> E["bind(tenant khác, day khác, limit khác)"]
+    C --> E["bind(other tenant, other day, other limit)"]
     D --> F["BoundStatement"]
     E --> G["BoundStatement"]
     F --> H[("Apache Cassandra")]
     G --> H
-    I["Tên bảng/cột muốn đổi?"] --> J["Chọn CQL khác từ allowlist"]
+    I["Need to switch table/column?"] --> J["Pick another CQL from allowlist"]
     J --> B
 ```
 
-**Điểm cốt lõi:** bind marker là chỗ đặt **giá trị dữ liệu**, không phải cơ chế thay thế token ngôn ngữ CQL sau khi câu lệnh đã được phân tích. Server phải biết đang đọc bảng nào và so sánh cột nào trước khi ràng buộc kiểu của các giá trị.
+**Core point:** bind markers are placeholders for **data values**, not a mechanism to substitute CQL language tokens after parsing. The server must know which table it is reading and which columns it is comparing before it can enforce value types.
 
-## 2. Bảng minh họa: truy vấn đã biết partition key
+## 2. Illustrative table: query with a known partition key
 
-Giả sử hệ thống lưu sự kiện theo tenant và ngày UTC:
+Suppose the system stores events by tenant and UTC day:
 
 ```sql
 CREATE TABLE audit_events_by_tenant_day (
@@ -45,13 +45,13 @@ CREATE TABLE audit_events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ```
 
-Trong bảng này:
+In this table:
 
-1. `(tenant_id, event_day)` là **partition key ghép**, định vị partition.
-2. `event_id timeuuid` là **clustering column**, cho phép thứ tự thời gian trong partition khi ID được tạo đúng ngữ nghĩa `timeuuid`.
-3. `actor_id` và `event_type` là **cột thường**. Thêm một điều kiện `WHERE actor_id = ?` không tự biến cột đó thành khóa hoặc tạo index.
+1. `(tenant_id, event_day)` is the **composite partition key**, locating the partition.
+2. `event_id timeuuid` is the **clustering column**, enabling chronological order within a partition when IDs are generated with proper `timeuuid` semantics.
+3. `actor_id` and `event_type` are **regular columns**. Adding `WHERE actor_id = ?` does not turn that column into a key or create an index.
 
-Một câu CQL phù hợp với access pattern “20 sự kiện mới nhất của tenant trong ngày”:
+A CQL query matching the access pattern "20 newest events for a tenant on a given day":
 
 ```sql
 SELECT event_id, actor_id, event_type, payload
@@ -61,31 +61,31 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Ở đây **tên bảng và tên cột là cố định**, còn tenant, ngày và giới hạn số hàng được truyền thành giá trị. `LIMIT` chấp nhận bind marker trong những phiên bản CQL thông dụng được minh họa; khi áp dụng cho một phiên bản Cassandra cụ thể, vẫn cần kiểm tra cú pháp của cluster thực tế và giới hạn `limit` trong service.
+Here **table and column names are fixed**, while tenant, day, and row limit are passed as values. `LIMIT` accepts a bind marker in the common CQL versions illustrated; when targeting a specific Cassandra version, verify your cluster's syntax and cap `limit` in the service.
 
-## 3. Những gì có thể và không thể bind
+## 3. What can and cannot be bound
 
-| Vị trí | Ví dụ | Có dùng bind marker? | Giải thích |
+| Position | Example | Can use bind marker? | Explanation |
 | --- | --- | --- | --- |
-| Giá trị trong `WHERE` | `tenant_id = ?` | **Có** | Server đã biết cột `tenant_id` có kiểu `text` |
-| Giá trị `INSERT` | `VALUES (?, ?, ?)` | **Có** | Các cột đích đã được khai báo |
-| Giá trị trong `UPDATE` | `SET event_type = ?` | **Có** | Bind giá trị cần ghi |
-| Giới hạn kết quả | `LIMIT ?` | **Có, khi cú pháp CQL hỗ trợ** | Marker biểu diễn số nguyên, không phải từ khóa |
-| Phần tử của `IN` | `id IN (?, ?, ?)` | **Có, tại các vị trí giá trị hợp lệ** | Hình dạng và số marker của ví dụ vẫn nằm trong CQL |
-| Giá trị của collection filter | `tags CONTAINS ?` | **Có, nếu câu WHERE/index hợp lệ** | Bind giá trị không làm query thiếu index trở nên hợp lệ |
-| Tên bảng | `FROM ?` | **Không** | Tên bảng là identifier cần biết khi prepare |
-| Tên keyspace | `FROM ?.audit_events` | **Không** | Keyspace cũng là identifier |
-| Tên cột sau `SELECT` | `SELECT ? FROM ...` | **Không dùng để chọn tên cột** | Marker không thay được danh sách cột trong projection |
-| Tên cột ở `WHERE` | `WHERE ? = 'tenant-a'` | **Không dùng để chọn cột** | Vị trí cột thuộc cấu trúc CQL |
-| Toán tử | `WHERE id ? ?` | **Không** | `=`, `<`, `>`, `IN` là cú pháp, không phải giá trị |
-| Tên cột và chiều sắp xếp | `ORDER BY ? ?` | **Không** | Cần viết rõ clustering column và `ASC`/`DESC` |
-| Toàn bộ điều kiện `WHERE` | `WHERE ?` | **Không** | Không thể bind một mảnh CQL như một chuỗi SQL |
+| Value in `WHERE` | `tenant_id = ?` | **Yes** | The server already knows `tenant_id` has type `text` |
+| `INSERT` values | `VALUES (?, ?, ?)` | **Yes** | Target columns are already declared |
+| Value in `UPDATE` | `SET event_type = ?` | **Yes** | Binds the value to write |
+| Result limit | `LIMIT ?` | **Yes, when CQL syntax supports it** | Marker represents an integer, not a keyword |
+| Elements of `IN` | `id IN (?, ?, ?)` | **Yes, at valid value positions** | The shape and marker count remain part of the CQL |
+| Collection filter value | `tags CONTAINS ?` | **Yes, if WHERE/index is valid** | Binding a value does not make an unindexed query valid |
+| Table name | `FROM ?` | **No** | Table name is an identifier needed at prepare time |
+| Keyspace name | `FROM ?.audit_events` | **No** | Keyspace is also an identifier |
+| Column names after `SELECT` | `SELECT ? FROM ...` | **Not for choosing column names** | Markers cannot replace the projection column list |
+| Column name in `WHERE` | `WHERE ? = 'tenant-a'` | **Not for choosing columns** | Column position belongs to CQL structure |
+| Operator | `WHERE id ? ?` | **No** | `=`, `<`, `>`, `IN` are syntax, not values |
+| Column name and sort direction | `ORDER BY ? ?` | **No** | Must explicitly state clustering column and `ASC`/`DESC` |
+| Entire `WHERE` clause | `WHERE ?` | **No** | Cannot bind a CQL fragment like a string value |
 
-Không nên suy từ bảng trên rằng mọi giá trị có cú pháp `?` đều hợp lệ ở bất kỳ vị trí nào. CQL còn có các giới hạn theo loại statement, phiên bản server, kiểu cột, primary key và index. **Bind marker giải quyết truyền giá trị; nó không xóa bỏ quy tắc truy vấn của Cassandra.**
+Do not infer from this table that every `?` syntax is valid in every position. CQL imposes additional restrictions based on statement kind, server version, column type, primary keys, and indexes. **Bind markers solve value passing; they do not remove Cassandra's query rules.**
 
-## 4. Ví dụ Java Driver 4: prepare một lần, bind nhiều lần
+## 4. Java Driver 4 example: prepare once, bind many times
 
-Với Java Driver 4, một service có thể dùng `CqlSession`, `PreparedStatement` và `BoundStatement`:
+With Java Driver 4, a service can use `CqlSession`, `PreparedStatement`, and `BoundStatement`:
 
 ```java
 import java.time.LocalDate;
@@ -115,10 +115,10 @@ public final class AuditEventReader {
     public List<AuditBrief> findRecent(
             String tenantId, LocalDate day, int limit) {
         if (tenantId == null || tenantId.isBlank() || day == null) {
-            throw new IllegalArgumentException("Thiếu partition key");
+            throw new IllegalArgumentException("Missing partition key");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải từ 1 đến 100");
+            throw new IllegalArgumentException("limit must be between 1 and 100");
         }
 
         BoundStatement bound = findInDay.bind(tenantId, day, limit);
@@ -136,56 +136,56 @@ public final class AuditEventReader {
 }
 ```
 
-Các đặc điểm đáng chú ý:
+Notable characteristics:
 
-- Câu CQL được prepare **một lần trong vòng đời của object reader**, thay vì prepare liên tục mỗi HTTP request.
-- Giá trị `String`, `LocalDate` và `int` được bind theo thứ tự `?`; driver biết kiểu CQL tương ứng từ metadata của câu lệnh.
-- `PreparedStatement` có thể được tái sử dụng an toàn cho nhiều request; mỗi lần bind sinh statement mang giá trị riêng. Không dùng chung một builder mutable rồi thay dữ liệu giữa nhiều thread.
-- Cần quản lý `CqlSession` như một tài nguyên dùng chung trong ứng dụng Spring; không mở/đóng session cho mỗi lần đọc.
-- `timeuuid` trong `Row` có thể đọc thành `UUID`, nhưng một `UUID.randomUUID()` kiểu v4 **không phải** giá trị timeuuid hợp lệ để ghi vào cột `timeuuid`. Ví dụ trên chỉ đọc ID đã lưu.
+- The CQL statement is prepared **once over the reader object's lifecycle**, rather than re-prepared on every HTTP request.
+- `String`, `LocalDate`, and `int` values are bound in `?` order; the driver knows the corresponding CQL types from statement metadata.
+- `PreparedStatement` can be safely reused across requests; each bind produces a statement with its own values. Never share a mutable builder and overwrite data across threads.
+- Manage `CqlSession` as a shared resource in the Spring application; do not open and close a session for every read.
+- A `timeuuid` in `Row` can be read as a `UUID`, whereas a type-v4 `UUID.randomUUID()` **is not** a valid timeuuid value to write into a `timeuuid` column. This example only reads stored IDs.
 
-Ví dụ giả định keyspace/schema đã được triển khai và session có keyspace mặc định thích hợp. Trong hệ nhiều keyspace, nên chỉ định rõ đường truy cập đã được phê duyệt, chẳng hạn `FROM audit.audit_events_by_tenant_day` nếu keyspace của ví dụ được đặt tên `audit`; đây là **một câu CQL khác** với bản không đủ tên.
+The example assumes the keyspace/schema is already deployed and the session has an appropriate default keyspace. In multi-keyspace systems, explicitly qualify approved paths such as `FROM audit.audit_events_by_tenant_day` if the example keyspace is named `audit`; note that this is **a different CQL statement** from the unqualified one.
 
-### Prepare không đồng nghĩa truy vấn sẽ hiệu quả
+### Preparing does not mean the query is efficient
 
-Ngay cả khi statement được prepare và bind đúng, một query không có đủ partition key, dùng `ALLOW FILTERING` trên tập dữ liệu lớn hoặc đọc nhiều partition vẫn có thể chậm. Prepared statement không thay thế thiết kế bảng theo truy vấn, kiểm soát paging/consistency hay phép đo p95/p99 của Cassandra.
+Even when a statement is prepared and bound properly, a query lacking the full partition key, using `ALLOW FILTERING` on a large dataset, or reading across many partitions can still be slow. Prepared statements do not replace query-driven table design, paging/consistency control, or measuring Cassandra p95/p99 latency.
 
-## 5. Những ví dụ không hợp lệ: tên bảng và tên cột
+## 5. Invalid examples: table names and column names
 
-Hãy xem các ý tưởng sau:
+Look at these ideas:
 
 ```sql
--- KHÔNG hợp lệ để thay tên bảng:
+-- INVALID for replacing a table name:
 SELECT event_id FROM ? WHERE tenant_id = ?;
 
--- KHÔNG hợp lệ để thay tên cột trong WHERE:
+-- INVALID for replacing a column name in WHERE:
 SELECT event_id FROM audit_events_by_tenant_day
 WHERE ? = ?;
 
--- KHÔNG dùng marker để thay tên cột trong SELECT:
+-- DO NOT use a marker to replace a column name in SELECT:
 SELECT ? FROM audit_events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?;
 
--- KHÔNG hợp lệ để bind từ khóa và hướng sắp xếp:
+-- INVALID for binding keywords and sort direction:
 SELECT event_id FROM audit_events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 ORDER BY event_id ?;
 ```
 
-Các ví dụ ở đây nhằm chỉ ra **cấu trúc không thể thay bằng tham số**, không phải các câu lệnh để chạy thử trên production. Ví dụ `SELECT ?` không phải cách yêu cầu Cassandra lấy một cột có tên bằng giá trị bind; nếu cú pháp hoặc loại biểu thức được phiên bản nào đó cho phép trong hoàn cảnh khác, nó vẫn **không biến marker thành identifier**.
+These examples illustrate **structural elements that cannot be parameterized**, not statements to run in production. For instance, `SELECT ?` is not a way to tell Cassandra to fetch a column whose name equals the bound value; even if some expression syntax were accepted in another context by a given version, it still **does not turn a marker into an identifier**.
 
-Lý do kỹ thuật: khi `prepare()`, Cassandra phải tìm metadata của bảng, phân tích các cột, kiểm tra kiểu và quyết định đường truy cập. Nếu bảng và tên cột chỉ được biết lúc `bind()`, quá trình chuẩn bị ấy không có đủ thông tin.
+Technical reason: during `prepare()`, Cassandra must look up table metadata, resolve columns, validate types, and determine the access path. If the table and column names were only known at `bind()` time, the preparation phase would lack that information.
 
-## 6. Khi cần chọn bảng động: dùng allowlist, không nối input thô
+## 6. When you need dynamic table selection: use an allowlist, not raw input concatenation
 
-Một yêu cầu có thể cho phép người dùng chọn xem dữ liệu đang hoạt động hay đã lưu trữ. Ví dụ có hai bảng **được thiết kế sẵn, cùng schema tương thích**:
+A requirement may allow users to choose between active and archived data. Suppose there are two **pre-designed tables with compatible schemas**:
 
 ```text
 audit_events_by_tenant_day
 audit_events_archive_by_tenant_day
 ```
 
-Giả định bảng archive đã được tạo bởi migration có kiểm soát. Dù chọn bảng theo request, **không bao giờ** đưa một chuỗi `tableName` tùy ý từ API vào `FROM ` bằng phép cộng chuỗi. Thay vào đó, chỉ chọn từ một tập tên **đã biết tại thời điểm viết mã**:
+Assume the archive table has already been created by controlled migrations. Even when selecting the table per request, **never** concatenate an arbitrary `tableName` string from the API into `FROM `. Instead, choose only from a set of names **known at compile time**:
 
 ```java
 public enum EventSource {
@@ -216,8 +216,8 @@ public final class MultiSourceReader {
     public MultiSourceReader(CqlSession session) {
         this.prepared = new EnumMap<>(EventSource.class);
         for (EventSource source : EventSource.values()) {
-            // source.table() chỉ đến từ các hằng số allowlist,
-            // KHÔNG đến từ chuỗi tùy ý của người dùng.
+            // source.table() comes strictly from allowlist constants,
+            // NEVER from an arbitrary user-supplied string.
             String cql = "SELECT event_id, actor_id, event_type " +
                     "FROM " + source.table() + " " +
                     "WHERE tenant_id = ? AND event_day = ? LIMIT ?";
@@ -228,30 +228,30 @@ public final class MultiSourceReader {
     public PreparedStatement statementFor(EventSource source) {
         PreparedStatement statement = prepared.get(source);
         if (statement == null) {
-            throw new IllegalArgumentException("Nguồn dữ liệu không hỗ trợ");
+            throw new IllegalArgumentException("Unsupported data source");
         }
         return statement;
     }
 }
 ```
 
-Ứng dụng vẫn dùng bind marker cho `tenantId`, `eventDay` và `limit` khi thực thi statement đã chọn. Điều quan trọng là người dùng chọn **một lựa chọn nghiệp vụ đã được cho phép**, còn server ánh xạ lựa chọn đó sang **một cấu trúc CQL đã biết**.
+The application still uses bind markers for `tenantId`, `eventDay`, and `limit` when executing the chosen statement. The key point is that the user selects **an approved business option**, and the server maps that option to **a known CQL structure**.
 
-Một số quy tắc để giữ an toàn:
+Rules to stay safe:
 
-1. Không sử dụng giá trị input thô làm tên bảng, tên cột hoặc tên keyspace.
-2. **Allowlist** là danh sách identifier/câu CQL hợp lệ do ứng dụng sở hữu; không chỉ là một regex cho phép chữ và số.
-3. Kiểm tra quyền người dùng đối với cả **tenant** lẫn **nguồn dữ liệu**. CQL được bind an toàn không tự thực thi phân quyền nghiệp vụ.
-4. Tránh tạo **một bảng riêng cho mỗi tenant** chỉ để có truy vấn động. Việc đó làm phình số đối tượng schema; dùng `tenant_id` trong partition key thường dễ quản lý hơn nếu phù hợp access pattern.
-5. Nếu hai bảng không có schema tương thích, đừng ép chúng dùng cùng một query chỉ vì tên cột gần giống; tách câu CQL hoặc mapping tương ứng.
+1. Never use raw input values as table names, column names, or keyspace names.
+2. An **allowlist** is an application-owned list of valid identifiers or CQL queries, not just a regex permitting alphanumeric characters.
+3. Enforce user authorization on both **tenant** and **data source**. Safely bound CQL does not enforce business authorization by itself.
+4. Avoid creating **a separate table per tenant** just for dynamic querying. That bloats schema metadata; putting `tenant_id` in the partition key is usually easier to manage when it fits the access pattern.
+5. If two tables do not share compatible schemas, do not force them into the same query just because column names look similar; separate the CQL statements and mappings accordingly.
 
-### Quoting identifier không biến input thành đáng tin
+### Quoting identifiers does not make untrusted input trustworthy
 
-CQL phân biệt identifier thông thường với identifier đặt trong dấu nháy kép (ví dụ `"MixedCaseTable"`). Quoting nhằm biểu diễn **tên đã biết** chứa chữ hoa/ký tự đặc biệt theo quy tắc CQL, **không phải** cách thay thế việc cho phép tùy ý một bảng từ request. Với tên bảng do hệ thống quản lý, ưu tiên đặt tên đơn giản, nhất quán và không cần quoting đặc biệt.
+CQL distinguishes unquoted identifiers from double-quoted identifiers (e.g., `"MixedCaseTable"`). Quoting exists to represent **known names** with uppercase letters or special characters per CQL rules, **not** as a workaround to allow arbitrary table names from requests. For system-managed tables, prefer simple, consistent names that require no special quoting.
 
-## 7. Chọn tên cột, phép lọc và hướng sắp xếp động
+## 7. Dynamic column selection, filtering, and sort direction
 
-Một API báo cáo có thể cho phép người dùng chọn một số trường trong danh sách. Thay vì cố bind tên cột bằng `?`, chọn một tập **projection cố định**:
+A reporting API may let users choose a subset of fields. Instead of trying to bind column names with `?`, pick from a set of **fixed projections**:
 
 ```java
 public enum EventProjection {
@@ -277,9 +277,9 @@ String statementText =
         "WHERE tenant_id = ? AND event_day = ? LIMIT ?";
 ```
 
-`projection` phải được chuyển từ input thành một `EventProjection` đã được định nghĩa sẵn; không truyền trực tiếp chuỗi như `"event_id, payload"` do client tự gửi. Hãy đối chiếu cột được chọn với kiểu `RowMapper` tương ứng — `BRIEF` không có `payload`, nên code đọc `payload` trên projection này là lỗi mapping.
+`projection` must be mapped from input to a predefined `EventProjection`; never pass a client-supplied string like `"event_id, payload"` directly. Match the selected columns to the corresponding `RowMapper`—`BRIEF` lacks `payload`, so reading `payload` on that projection is a mapping error.
 
-Tương tự, nếu UI hỗ trợ “mới nhất” hoặc “cũ nhất”, không bind hướng `ASC`/`DESC`:
+Similarly, if the UI supports "newest" or "oldest," do not bind `ASC`/`DESC` direction:
 
 ```java
 String newest = "SELECT event_id, event_type " +
@@ -293,13 +293,13 @@ String oldest = "SELECT event_id, event_type " +
         "ORDER BY event_id ASC LIMIT ?";
 ```
 
-Với schema đã cho, `event_id` là clustering column và truy vấn ràng buộc đủ partition key, nên hai hướng trên thể hiện những đường sắp xếp CQL hợp lý. Nhưng **không thể đổi tùy ý `ORDER BY actor_id`**: `actor_id` là cột thường, không có thứ tự clustering để Cassandra sử dụng. Nếu business yêu cầu sắp xếp theo actor, cần một access pattern/bảng đọc khác hoặc xử lý trên tập kết quả đã được giới hạn một cách có chủ đích.
+With the given schema, `event_id` is a clustering column and the query constrains the full partition key, so both directions are valid CQL sort paths. However, **you cannot arbitrarily add `ORDER BY actor_id`**: `actor_id` is a regular column with no clustering order for Cassandra to use. If business logic requires sorting by actor, you need another access pattern/read table or purposeful in-memory sorting on a bounded result set.
 
-Với các toán tử `=`, `<`, `>`, `IN`, hãy chọn **một CQL template được kiểm chứng** cho từng phép lọc hợp lệ. Không bind một mảnh `"actor_id = ?"` làm giá trị của `WHERE ?`. Điều kiện trên cột không phải khóa vẫn phải phù hợp với schema hoặc index; chọn từ allowlist không bảo đảm Cassandra chấp nhận query không hợp lệ.
+For operators (`=`, `<`, `>`, `IN`), select **a verified CQL template** for each valid filter. Never bind a fragment `"actor_id = ?"` as the value of `WHERE ?`. Predicates on non-key columns must still fit the schema or indexes; choosing from an allowlist does not guarantee Cassandra will accept an invalid query.
 
-## 8. `IN` có số lượng tham số thay đổi
+## 8. `IN` with a variable number of parameters
 
-Một API nhận danh sách ID có thể cần truy vấn:
+An API receiving a list of IDs may need to query:
 
 ```sql
 SELECT event_id, event_type
@@ -308,17 +308,17 @@ WHERE tenant_id = ? AND event_day = ?
   AND event_id IN (?, ?, ?);
 ```
 
-Ba marker sau `IN` chỉ đại diện cho **ba giá trị** được bind, không đại diện cho tên cột hay toàn bộ biểu thức. Khi số ID thay đổi, số marker trong dạng truy vấn này cũng thay đổi:
+The three markers after `IN` represent **three bound values**, not column names or an entire expression. When the number of IDs changes, the number of markers in this query form also changes:
 
 ```text
-IN (?)               → một cấu trúc CQL
-IN (?, ?)            → cấu trúc CQL khác
-IN (?, ?, ?)         → cấu trúc CQL khác nữa
+IN (?)               → one CQL structure
+IN (?, ?)            → a different CQL structure
+IN (?, ?, ?)         → yet another CQL structure
 ```
 
-Vì vậy, việc prepare câu CQL riêng cho **mọi độ dài danh sách có thể xảy ra** dễ tạo nhiều entry trong prepared statement cache của client và trên server. Một số phiên bản CQL/driver còn hỗ trợ những hình thức bind một collection cho `IN`; phải kiểm tra chính xác cú pháp, metadata và giới hạn của cluster thay vì tự suy từ SQL.
+Consequently, preparing a separate CQL statement for **every possible list length** easily creates many entries in client and server prepared statement caches. Some CQL/driver versions also support binding a collection to `IN`; verify the exact syntax, metadata, and cluster limits rather than extrapolating from SQL.
 
-Nếu chọn cách xây số marker, chỉ xây dựng chúng từ **số phần tử đã được kiểm soát**, còn từng ID là tham số bind:
+If you build marker placeholders dynamically, build them strictly from a **controlled element count**, while every ID remains a bound parameter:
 
 ```java
 import java.util.Collections;
@@ -333,7 +333,7 @@ public PreparedStatement prepareForIds(
     if (eventIds == null || eventIds.isEmpty()
             || eventIds.size() > 20
             || eventIds.stream().anyMatch(id -> id == null)) {
-        throw new IllegalArgumentException("Chỉ nhận 1..20 UUID hợp lệ");
+        throw new IllegalArgumentException("Only 1..20 valid UUIDs allowed");
     }
 
     String placeholders = String.join(
@@ -343,19 +343,19 @@ public PreparedStatement prepareForIds(
             "WHERE tenant_id = ? AND event_day = ? " +
             "AND event_id IN (" + placeholders + ")";
 
-    // Ví dụ chỉ chuẩn bị hình dạng; mã gọi cần bind
-    // tenantId, eventDay và từng UUID đúng thứ tự marker.
+    // Example only prepares the shape; callers must bind
+    // tenantId, eventDay, and each UUID in marker order.
     return session.prepare(cql);
 }
 ```
 
-Ví dụ này tập trung vào **ranh giới giữa cấu trúc và giá trị**, không phải mẫu tối ưu để gọi `prepareForIds()` cho từng request. Trong production, nên **tái sử dụng những hình dạng CQL thực sự có nhu cầu**, cap số ID và cân nhắc lô nhỏ/driver options phù hợp. Nếu danh sách rất lớn, điều chỉnh query contract thay vì xây một `IN` khổng lồ.
+This example focuses on **the boundary between structure and values**, not an optimal pattern for calling `prepareForIds()` on every request. In production, **reuse actually needed CQL shapes**, cap the ID count, and consider small batches or appropriate driver options. If the list is very large, revise the query contract instead of constructing a massive `IN` clause.
 
-Ngoài ra, `IN` trên clustering key **không được phép bỏ qua quy tắc partition key**: ở đây câu CQL vẫn cố định `tenant_id` và `event_day`. `IN` không tạo đường tìm kiếm toàn cluster miễn phí. Với `IN` trên nhiều partition key, số đường đọc và độ trễ đuôi còn tăng theo fan-out.
+Also, `IN` on a clustering key **does not permit skipping partition key rules**: here the CQL still fixes `tenant_id` and `event_day`. `IN` does not provide a free cluster-wide search path. With `IN` over multiple partition keys, read paths and tail latency grow with fan-out.
 
-## 9. Named bind marker vẫn không phải tên cột
+## 9. Named bind markers are still not column names
 
-Ngoài marker vị trí `?`, CQL/Java Driver cũng hỗ trợ **named bind marker** ở những vị trí hợp lệ. Ví dụ:
+Besides positional `?` markers, CQL/Java Driver also supports **named bind markers** in valid positions. Example:
 
 ```sql
 SELECT event_id, event_type
@@ -365,7 +365,7 @@ WHERE tenant_id = :tenant
 LIMIT :max_rows;
 ```
 
-Khi dùng tên `tenant`, `day` và `max_rows`, ứng dụng vẫn bind **giá trị** vào những biến đã được xác định trong metadata statement. Chẳng hạn:
+Using names `tenant`, `day`, and `max_rows`, the application still binds **values** to variables defined in statement metadata. For example:
 
 ```java
 import java.time.LocalDate;
@@ -379,24 +379,24 @@ BoundStatement bound = prepared.boundStatementBuilder()
         .build();
 ```
 
-`prepared` trong đoạn code là `PreparedStatement` được tạo bằng **câu CQL có named markers vừa nêu**. Tên `tenant` và `day` là tên bind marker, **không phải** tên cột động; cột CQL vẫn là `tenant_id` và `event_day`.
+`prepared` in this snippet is a `PreparedStatement` created from the **CQL with named markers shown above**. `tenant` and `day` are bind marker names, **not** dynamic column names; the CQL columns remain `tenant_id` and `event_day`.
 
-Named markers hữu ích cho readability, đặc biệt khi một câu có nhiều tham số cùng kiểu. Cần dùng tên marker nhất quán, tránh trùng tên không chủ ý và kiểm tra đặc tính bind của phiên bản driver nếu một tên marker xuất hiện nhiều lần.
+Named markers improve readability, especially when a statement has many parameters of the same type. Keep marker names consistent, avoid accidental name collisions, and verify your driver version's binding behavior if a marker name appears more than once.
 
-## 10. Quan hệ giữa `CqlTemplate`, `CassandraTemplate` và repository
+## 10. Relationship among `CqlTemplate`, `CassandraTemplate`, and repositories
 
-Các tầng Spring Data Cassandra phục vụ những mức trừu tượng khác nhau:
+Spring Data Cassandra layers serve different abstraction levels:
 
-| Tầng API | Thao tác liên quan | Ai xác định tên bảng/cột? |
+| API Layer | Related operations | Who determines table/column names? |
 | --- | --- | --- |
-| `CqlSession` của Java Driver | `prepare`, `bind`, `execute` | Chuỗi CQL do code cung cấp |
-| `CqlTemplate` | Thực thi CQL, map `Row` qua `RowMapper` | Chuỗi CQL/statement do code cung cấp |
-| `CassandraTemplate` | `select`, `insert`, `update` trên entity/query | Phần lớn từ mapping `@Table`, `@Column` và `Query` |
-| `CassandraRepository` | CRUD và các truy vấn có định nghĩa | Từ metadata entity, method/query đã cấu hình |
+| Java Driver `CqlSession` | `prepare`, `bind`, `execute` | CQL string supplied by code |
+| `CqlTemplate` | Execute CQL, map `Row` via `RowMapper` | CQL string/statement supplied by code |
+| `CassandraTemplate` | `select`, `insert`, `update` on entities/queries | Mostly from `@Table`, `@Column`, and `Query` mappings |
+| `CassandraRepository` | CRUD and defined queries | From entity metadata, configured methods/queries |
 
-Trong `CqlTemplate`, bạn thường tự viết `FROM table_name` và danh sách cột. Trong `CassandraTemplate`, framework có thể sinh CQL từ metadata entity. Nhưng **không có tầng API nào cho phép một bind marker tự biến thành tên bảng hoặc tên cột**.
+In `CqlTemplate`, you typically write `FROM table_name` and the column list yourself. In `CassandraTemplate`, the framework can generate CQL from entity metadata. Yet **no API layer lets a bind marker turn into a table name or column name**.
 
-Ví dụ một lời gọi `CqlTemplate` dùng câu lệnh được tạo trước với giá trị đã bind:
+Example `CqlTemplate` call using a pre-built statement with bound values:
 
 ```java
 import java.time.LocalDate;
@@ -423,83 +423,83 @@ public List<AuditItem> queryOneDay(
 }
 ```
 
-**Phân biệt:** `SimpleStatement` mang các bind values như trên là một cách truyền giá trị tách khỏi chuỗi CQL; nó **không tự đồng nghĩa** với `PreparedStatement` đã được `CqlSession.prepare()` và tái sử dụng trên server. Nếu mục tiêu là tối ưu đường đọc lặp nhiều lần, cần kiểm tra cơ chế chuẩn bị/tái sử dụng statement thật sự của driver và hệ thống.
+**Distinction:** `SimpleStatement` carrying bound values like this separates values from the CQL string; it is **not automatically equivalent** to a `PreparedStatement` prepared via `CqlSession.prepare()` and reused on the server. If the goal is optimizing repeated read paths, verify the actual statement preparation and reuse behavior of your driver and stack.
 
-Tương tự, `@Query` trong repository có quy ước placeholder riêng của Spring Data (ví dụ `?0`, `?1` cho các tham số phương thức trong một số kiểu query). Đó là cách framework liên kết **giá trị**, không phải lối đặt tên bảng động. Khi thiết kế query, phân biệt placeholder ở tầng Spring Data với marker `?` hoặc `:name` của CQL/driver.
+Likewise, `@Query` in repositories uses Spring Data's own placeholder conventions (such as `?0`, `?1` for method parameters in certain query styles). That is how the framework binds **values**, not a way to parameterize dynamic table names. When designing queries, distinguish Spring Data placeholders from CQL/driver `?` or `:name` markers.
 
-## 11. Prepared statement cache, thay đổi schema và vận hành
+## 11. Prepared statement cache, schema changes, and operations
 
-Chuẩn bị statement giúp tránh lặp lại một phần công việc phân tích CQL, nhưng quá nhiều truy vấn khác hình dạng cũng có chi phí:
+Preparing statements avoids repeating part of CQL parsing, but too many differently shaped queries also carry costs:
 
-- **Cache cardinality:** câu CQL khác tên bảng/cột, projection, `ORDER BY` hoặc số marker `IN` có thể trở thành những prepared statements khác nhau. Sinh vô hạn biến thể từ input người dùng sẽ tạo áp lực bộ nhớ/cache.
-- **Server và client:** driver quản lý thông tin prepared statement ở client, còn các node Cassandra tham gia thực thi cũng cần nhận biết prepared metadata; một statement từng được chuẩn bị không đồng nghĩa mọi node mãi mãi đều có sẵn nó.
-- **Node restart/failover:** một node có thể mất trạng thái prepared cached. Driver thường có cơ chế tự chuẩn bị lại khi gặp tình trạng tương ứng; hệ thống vẫn phải quan sát lỗi và retry theo chính sách.
-- **Schema migration:** thêm/xóa/đổi cột hoặc bảng có thể làm metadata của một prepared statement không còn tương thích. Triển khai migration theo trình tự, chờ schema agreement, kiểm thử đường đọc/ghi và cập nhật statement/cache khi thay đổi cấu trúc.
-- **Parameter type:** dùng đúng kiểu CQL và Java. Ví dụ cột `date` thường được bind bằng `LocalDate`; cột `timeuuid` cần UUID đúng biến thể, không phải một chuỗi tùy ý.
-- **Không prepare mỗi request:** nếu query shape cố định, nên prepare một lần và tái sử dụng. Lặp `session.prepare` không có lợi như việc nắm giữ một đối tượng đã chuẩn bị.
+- **Cache cardinality:** CQL statements differing in table/column names, projections, `ORDER BY`, or `IN` marker counts become distinct prepared statements. Generating unbounded variants from user input puts pressure on memory and caches.
+- **Server and client:** the driver tracks prepared statement info on the client, while participating Cassandra nodes also need the prepared metadata; a statement prepared once does not stay cached on every node forever.
+- **Node restart/failover:** a node may lose its cached prepared state. The driver typically handles re-preparation automatically when needed; the system must still monitor errors and apply retry policies.
+- **Schema migration:** adding/dropping/altering columns or tables can make a prepared statement's metadata incompatible. Run migrations sequentially, wait for schema agreement, test read/write paths, and update statements/caches when structure changes.
+- **Parameter types:** use matching CQL and Java types. For example, a `date` column is typically bound with `LocalDate`; a `timeuuid` column requires the right UUID variant, not an arbitrary string.
+- **Do not prepare per request:** when the query shape is fixed, prepare once and reuse. Calling `session.prepare` repeatedly does not offer the clarity or benefits of holding a prepared reference.
 
-Việc chuẩn bị lại sau schema change không thay thế **kiểm thử tương thích giữa phiên bản ứng dụng và schema**. Nếu code cũ tham chiếu cột đã xóa, prepare lại có thể vẫn thất bại vì câu CQL không còn hợp lệ.
+Re-preparing after a schema change does not replace **compatibility testing between application versions and schema**. If older code references a dropped column, re-preparing will still fail because the CQL is no longer valid.
 
-### Đặt giới hạn ở biên API
+### Setting limits at the API boundary
 
-Trong hệ nhiều tenant, một endpoint cho phép chọn tùy ý bảng, số giá trị `IN`, cột `ORDER BY` và `LIMIT` có thể gây cả lỗi bảo mật lẫn tải vận hành. Một hợp đồng API tốt nên cung cấp các lựa chọn hữu hạn:
+In a multi-tenant system, an endpoint allowing arbitrary tables, `IN` list sizes, `ORDER BY` columns, and `LIMIT` values creates both security vulnerabilities and operational load. A sound API contract offers finite choices:
 
-- Một tập **view** và **projection** được xác nhận trước.
-- Giới hạn `LIMIT` và số phần tử `IN`.
-- Phân quyền dựa trên tenant ở server, không tin vào `tenant_id` do client tùy ý gửi.
-- Timeout, page size, consistency và mức đồng thời tương ứng với SLA.
-- Log cấu trúc truy vấn và số liệu hiệu năng, không ghi dữ liệu bí mật trong bind values.
+- A pre-approved set of **views** and **projections**.
+- Caps on `LIMIT` and `IN` element counts.
+- Server-side tenant authorization, never trusting a client-supplied `tenant_id` blindly.
+- Timeouts, page sizes, consistency, and concurrency matching SLAs.
+- Logging query shapes and performance metrics without recording sensitive data in bound values.
 
-Đây là cách biến một tập truy vấn dự đoán được thành các prepared statements thực sự hữu ích, thay vì dùng dynamic CQL như một engine truy vấn tổng quát không kiểm soát.
+This turns a predictable query set into genuinely effective prepared statements, rather than treating dynamic CQL as an unconstrained general-purpose query engine.
 
-## 12. Những lỗi thường gặp và cách phân biệt
+## 12. Common errors and how to tell them apart
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| `SELECT ... FROM ?` báo syntax error | Tên bảng không phải bind value | Dùng tên bảng cố định/allowlist |
-| `WHERE ? = ?` không chọn được cột | Bind marker không thay identifier | Viết cột cụ thể trong CQL template |
-| `ORDER BY event_id ?` bị từ chối | Không thể bind `ASC`/`DESC` | Dùng hai câu CQL cố định nếu sắp xếp hợp lệ |
-| `PreparedStatement.bind` lỗi kiểu | Java value không khớp CQL metadata | Kiểm tra cột, `LocalDate`/`UUID` và thứ tự marker |
-| Query đã prepare nhưng chậm | Partition key/index/filter hoặc fan-out không phù hợp | Kiểm tra access pattern và tài nguyên cluster |
-| Nhiều prepared statement cache entries | Quá nhiều tên bảng, projection, số lượng marker khác nhau | Hạn chế query shapes, tái sử dụng statement |
-| Statement lỗi sau migration | Cột/bảng hoặc metadata đã đổi | Kiểm tra schema agreement và query tương thích |
-| Bind an toàn nhưng đọc dữ liệu tenant khác | Ứng dụng chưa ràng buộc phân quyền | Lấy tenant từ ngữ cảnh đã xác thực, kiểm tra quyền |
-| `IN` trả kết quả khác thứ tự đầu vào | Không có cam kết global ordering | Sắp xếp theo hợp đồng ở tầng ứng dụng hoặc đổi bảng |
-| `LIMIT` lớn gây tải | Chỉ bind đúng kiểu, chưa validate giá trị | Giới hạn số hàng ở service, thiết kế paging |
+| `SELECT ... FROM ?` gives syntax error | Table name is not a bindable value | Use fixed table names / allowlist |
+| `WHERE ? = ?` cannot select a column | Bind markers do not replace identifiers | Write explicit column names in CQL templates |
+| `ORDER BY event_id ?` is rejected | Cannot bind `ASC`/`DESC` | Use two fixed CQL queries if sorting is valid |
+| `PreparedStatement.bind` type error | Java value does not match CQL metadata | Check column, `LocalDate`/`UUID`, and marker order |
+| Prepared query is slow | Bad partition key/index/filter or excessive fan-out | Inspect access pattern and cluster resources |
+| Too many prepared cache entries | Too many tables, projections, or marker counts | Restrict query shapes and reuse statements |
+| Statement fails after migration | Columns/tables or metadata changed | Check schema agreement and query compatibility |
+| Safe binding still leaks another tenant's data | Missing authorization checks | Derive tenant from authenticated context and enforce access |
+| `IN` returns rows out of input order | No global ordering guarantee | Sort per contract in app layer or redesign table |
+| Large `LIMIT` causes heavy load | Bound with right type, but value wasn't validated | Cap row counts in service and design paging |
 
-Khi phát hiện lỗi, phân biệt **lỗi cú pháp hoặc schema xảy ra lúc prepare**, **lỗi kiểu/giá trị khi bind** và **lỗi truy cập dữ liệu lúc execute**. Không chuyển mọi exception thành “không tìm thấy bản ghi”; một timeout hoặc lỗi schema là sự cố riêng cần quan sát.
+When diagnosing failures, separate **syntax or schema errors during prepare**, **type/value errors during bind**, and **data access errors during execute**. Never convert every exception into "record not found"; a timeout or schema error is a distinct incident requiring observability.
 
-## 13. Checklist và bài tập
+## 13. Checklist and exercises
 
-Trước khi chấp nhận một prepared statement mới:
+Before accepting a new prepared statement:
 
-1. **Query contract rõ ràng:** truy vấn đọc gì, cần filter nào, phải giới hạn bao nhiêu hàng?
-2. **Schema khớp CQL:** bảng/keyspace, cột, partition key và clustering order đúng với access pattern.
-3. **Chỉ bind dữ liệu:** không đưa tên bảng, tên cột, toán tử hay hướng sort vào marker.
-4. **Allowlist cấu trúc động:** view, projection và hướng sort được code kiểm soát, không phải chuỗi raw.
-5. **Đúng kiểu/thứ tự:** truyền `LocalDate`, `UUID`, `String` và các số theo metadata đã prepare.
-6. **Tái sử dụng shape:** không prepare trên mỗi request; tránh số biến thể CQL không giới hạn.
-7. **Có giới hạn vận hành:** cap `LIMIT`, độ dài `IN`, paging và mức độ song song.
-8. **Thử trên cluster thật:** đo p95/p99, xử lý node restart, schema migration và lỗi consistency/index.
+1. **Clear query contract:** what does the query read, what filters does it need, and how many rows may it return?
+2. **Schema matches CQL:** keyspace/table, columns, partition key, and clustering order align with the access pattern.
+3. **Bind data only:** never put table names, column names, operators, or sort directions into markers.
+4. **Allowlist dynamic structure:** views, projections, and sort directions are controlled in code, never raw strings.
+5. **Right types and order:** pass `LocalDate`, `UUID`, `String`, and numbers matching prepared metadata.
+6. **Reuse shapes:** do not prepare on every request; avoid unbounded CQL variants.
+7. **Operational bounds:** cap `LIMIT`, `IN` length, paging, and concurrency.
+8. **Test on a real cluster:** measure p95/p99, verify node restarts, schema migrations, and consistency/index errors.
 
-**Tình huống A — Chọn bảng:** Một API nhận `table=orders_by_tenant` và developer định viết `SELECT * FROM ? WHERE tenant_id = ?`. Có thể sửa bằng cách thêm dấu nháy quanh marker không?
+**Scenario A — Table selection:** An API receives `table=orders_by_tenant` and a developer tries writing `SELECT * FROM ? WHERE tenant_id = ?`. Can this be fixed by wrapping the marker in quotes?
 
-**Đáp án gợi ý:** Không. Tên bảng là identifier, không phải giá trị bind. Tạo một allowlist các bảng được phép hoặc các câu CQL đã định nghĩa sẵn; vẫn bind `tenant_id` như một giá trị.
+**Suggested answer:** No. A table name is an identifier, not a bind value. Build an allowlist of approved tables or predefined CQL queries; continue binding `tenant_id` as a value.
 
-**Tình huống B — Lọc theo cột động:** Người dùng chọn `filterField=actor_id` hoặc `filterField=event_type`. Developer viết `WHERE ? = ?`. Cần làm gì?
+**Scenario B — Dynamic column filter:** A user picks `filterField=actor_id` or `filterField=event_type`. A developer writes `WHERE ? = ?`. What should be done?
 
-**Đáp án gợi ý:** Chọn câu CQL cụ thể theo một tập field hợp lệ, sau đó kiểm tra schema/index hoặc thiết kế bảng truy vấn thích hợp cho từng field. Chỉ giá trị ở vế phải mới được bind; không phải mọi field đều có thể lọc hiệu quả trên cùng bảng.
+**Suggested answer:** Select a concrete CQL query from an approved field list, then verify schema/indexes or design dedicated query tables per field. Only the right-hand value is bound; not every field can be filtered efficiently on the same table.
 
-**Tình huống C — Sort:** API có `sort=ASC|DESC` trên `event_id`. Có nên viết `ORDER BY event_id ?`?
+**Scenario C — Sorting:** An API supports `sort=ASC|DESC` on `event_id`. Should you write `ORDER BY event_id ?`?
 
-**Đáp án gợi ý:** Không. Dùng hai CQL templates đã kiểm chứng `ORDER BY event_id ASC` và `ORDER BY event_id DESC`, chọn theo enum của server, rồi bind tenant, day và limit. Cả hai chỉ hợp lý khi clustering order và partition filter cho phép.
+**Suggested answer:** No. Use two verified CQL templates `ORDER BY event_id ASC` and `ORDER BY event_id DESC`, chosen via a server-side enum, then bind tenant, day, and limit. Both are valid only when clustering order and partition filters permit them.
 
-**Tình huống D — Cache:** Một endpoint nhận từ 1 đến 5.000 UUID và sinh một prepared CQL khác nhau cho từng kích thước `IN`. Vấn đề nào có thể xuất hiện?
+**Scenario D — Caching:** An endpoint receives 1 to 5,000 UUIDs and generates a different prepared CQL statement for every `IN` size. What problems can arise?
 
-**Đáp án gợi ý:** Số query shapes tăng mạnh, gây cache pressure và tạo fan-out/độ trễ cao. Giới hạn số ID, chia lô theo ngân sách đồng thời, tái sử dụng một số shapes hoặc cân nhắc khả năng bind collection được phiên bản Cassandra hỗ trợ.
+**Suggested answer:** Query shape count spikes, causing cache pressure, high fan-out, and tail latency. Cap ID counts, batch within concurrency budgets, reuse a few fixed shapes, or evaluate collection binding if supported by your Cassandra version.
 
-## Kết luận
+## Conclusion
 
-Trong prepared statement của Cassandra, **giá trị truy vấn** và **cấu trúc CQL** là hai loại đầu vào khác nhau. `?` và named marker giúp bind dữ liệu an toàn theo kiểu, nhưng **không thể dùng chúng để thay tên bảng, tên cột, keyspace, toán tử hay hướng `ORDER BY`**. Khi ứng dụng cần chọn cấu trúc truy vấn động, hãy sử dụng **allowlist các câu CQL hoặc identifier đã được kiểm chứng** và tiếp tục bind các giá trị riêng rẽ.
+In Cassandra prepared statements, **query values** and **CQL structure** are two distinct categories of input. `?` and named markers bind data safely with type checking, but **cannot replace table names, column names, keyspaces, operators, or `ORDER BY` directions**. When an application needs dynamic query structure, use an **allowlist of verified CQL templates or identifiers** while continuing to bind values separately.
 
-Với Spring Data Cassandra, chọn đúng tầng `CqlSession`, `CqlTemplate`, `CassandraTemplate` hoặc repository không thay đổi nguyên tắc đó. **Thiết kế truy vấn theo partition key → xác định cấu trúc CQL hợp lệ → prepare/tái sử dụng → bind đúng kiểu → kiểm soát paging, consistency và hiệu năng** là quy trình giúp ứng dụng an toàn và có chi phí truy cập dự đoán được.
+In Spring Data Cassandra, picking among `CqlSession`, `CqlTemplate`, `CassandraTemplate`, or repositories does not change that principle. **Design queries around partition keys → define valid CQL structures → prepare and reuse → bind the right types → control paging, consistency, and performance** is the workflow that keeps applications safe with predictable access costs.

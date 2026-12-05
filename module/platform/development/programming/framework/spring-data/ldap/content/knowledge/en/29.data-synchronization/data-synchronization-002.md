@@ -1,23 +1,23 @@
-# Ánh xạ định danh ổn định giữa LDAP và cơ sở dữ liệu ứng dụng
+# Stable Identity Mapping Between LDAP and an Application Database
 
-Một ứng dụng Spring Boot quản lý nhân sự cần đọc tài khoản từ LDAP, nhưng lịch sử đơn hàng, phiếu phê duyệt và thiết lập cá nhân lại nằm trong cơ sở dữ liệu riêng. Hôm nay nhân viên có DN `uid=lan,ou=people,dc=example,dc=org`; ngày mai bộ phận quản trị đổi tên đăng nhập hoặc di chuyển entry sang `ou=alumni`. Nếu bảng nghiệp vụ tham chiếu trực tiếp DN, email hoặc tên đăng nhập, hệ thống có thể mất liên kết với đúng người, sinh bản ghi trùng hoặc nguy hiểm hơn là gán nhầm quyền và dữ liệu cho một tài khoản khác.
+An HR-related Spring Boot application needs to read accounts from LDAP, while order history, approval tickets, and personal settings reside in its own database. Today an employee has DN `uid=lan,ou=people,dc=example,dc=org`; tomorrow the administration team changes their username or moves the entry to `ou=alumni`. If business tables directly reference the DN, email, or username, the system can lose its link to the right person, generate duplicate records, or—worse—assign permissions and data to a different account.
 
-Trong chương **Đồng bộ dữ liệu** của module **SPRING_DATA_LDAP**, bài này giải thích cách thiết kế **ánh xạ định danh ổn định** giữa entry LDAP và bản ghi trong cơ sở dữ liệu ứng dụng. Spring Data LDAP cung cấp `LdapRepository` và `LdapTemplate` để đọc entry theo DN, `objectClass`, schema và filter; tầng đồng bộ có trách nhiệm nhận diện **cùng một thực thể qua các lần thay đổi**, thực hiện upsert và xử lý vòng đời mà không đánh mất quan hệ dữ liệu. Đây là bài toán bổ sung cho truy vấn và CRUD LDAP, không chỉ là sao chép thuộc tính.
+In the **Data Synchronization** chapter of the **SPRING_DATA_LDAP** module, this lesson explains how to design **stable identity mapping** between LDAP entries and records in an application database. Spring Data LDAP provides `LdapRepository` and `LdapTemplate` to read entries by DN, `objectClass`, schema, and filter; the synchronization layer is responsible for recognizing **the same entity across changes**, performing upserts, and handling lifecycle events without losing data relationships. This is a complementary concern to LDAP querying and CRUD, not merely attribute copying.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khóa nội bộ của ứng dụng**, **định danh ổn định do directory cung cấp**, **DN hiện tại** và các thuộc tính có thể đổi như `uid`, `cn`, `mail`.
-2. Chọn định danh phù hợp với loại directory (ví dụ `entryUUID` hoặc `objectGUID`), hiểu giới hạn của độ ổn định và phạm vi duy nhất.
-3. Thiết kế bảng ánh xạ với ràng buộc duy nhất theo **nguồn LDAP + định danh ngoại**, dùng khóa nội bộ cho quan hệ nghiệp vụ.
-4. Đọc entry qua Spring LDAP/Spring Data LDAP, chuẩn hóa khóa và đồng bộ theo cách **idempotent**.
-5. Phân biệt rename/move, cập nhật thuộc tính, xóa rồi tạo lại entry, tài khoản bị vô hiệu hóa và việc không thấy entry do lỗi truy vấn/ACL.
-6. Thiết kế kiểm tra tính đầy đủ, cơ chế đối soát, xử lý lỗi và kiểm thử để tránh ghép nhầm hai danh tính.
+1. Distinguish between the **application's internal key**, a **directory-provided stable identifier**, the **current DN**, and mutable attributes such as `uid`, `cn`, and `mail`.
+2. Choose an identifier suitable for the directory type (for example `entryUUID` or `objectGUID`), understanding the limits of its stability and uniqueness scope.
+3. Design a mapping table with a uniqueness constraint on **LDAP source + external identifier**, using the internal key for business relationships.
+4. Read entries via Spring LDAP/Spring Data LDAP, normalize keys, and synchronize **idempotently**.
+5. Distinguish rename/move, attribute updates, entry deletion and recreation, disabled accounts, and missing entries caused by query/ACL errors.
+6. Design completeness checks, reconciliation mechanisms, error handling, and tests to avoid cross-linking two identities.
 
-## 2. Vì sao DN, tên đăng nhập và email không nên là khóa liên kết bất biến?
+## 2. Why Shouldn't DN, Username, and Email Be Immutable Link Keys?
 
-Directory LDAP tổ chức entry thành cây phân cấp. DN (Distinguished Name) là đường dẫn định danh của entry, ví dụ:
+An LDAP directory organizes entries into a hierarchical tree. The DN (Distinguished Name) is the identifying path of an entry, for example:
 
 ~~~text
 dc=example,dc=org
@@ -26,7 +26,7 @@ dc=example,dc=org
 └── ou=alumni
 ~~~
 
-Ban đầu:
+Initially:
 
 ~~~text
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -35,7 +35,7 @@ cn: Lan Nguyen
 mail: lan@example.org
 ~~~
 
-Sau khi đổi tên đăng nhập hoặc di chuyển entry, DN có thể trở thành:
+After a username change or entry move, the DN may become:
 
 ~~~text
 dn: uid=lan.nguyen,ou=alumni,dc=example,dc=org
@@ -44,27 +44,27 @@ cn: Lan Nguyen
 mail: lan.nguyen@example.org
 ~~~
 
-Đây vẫn có thể là **cùng một entry** nếu directory thực hiện thao tác rename/move và giữ nguyên định danh nội tại của entry.
+This can still be **the exact same entry** if the directory performed a rename/move operation and preserved the entry's intrinsic identifier.
 
-| Giá trị | Vai trò | Có thể đổi? | Có nên dùng làm khóa bất biến giữa các hệ thống? |
+| Value | Role | Can It Change? | Should It Be Used as an Immutable Cross-System Key? |
 | --- | --- | --- | --- |
-| **DN** | Định vị entry hiện tại trong cây LDAP. | Có khi đổi RDN hoặc chuyển nhánh. | **Không**; lưu như thuộc tính vị trí có thể cập nhật. |
-| **`uid` / `sAMAccountName`** | Tên đăng nhập hoặc mã nghiệp vụ theo schema. | Có thể đổi hoặc được tái sử dụng. | Chỉ khi có cam kết quản trị đủ mạnh; mặc định **không**. |
-| **`mail` / `cn`** | Thuộc tính liên hệ và hiển thị. | Có thể đổi, thiếu hoặc trùng. | **Không**. |
-| **`entryUUID` / `objectGUID`** | Mã nhận diện entry do server hỗ trợ. | Thường giữ nguyên qua rename/move của cùng entry; có thể thay sau xóa và tạo lại hoặc migration. | **Ưu tiên trong phạm vi nguồn phù hợp**, sau khi kiểm tra khả năng hỗ trợ. |
-| **`app_user.id`** | Khóa chính do ứng dụng cấp cho bản ghi nội bộ. | Được thiết kế bất biến trong ứng dụng. | **Có**; dùng cho khóa ngoại nghiệp vụ. |
+| **DN** | Locates the current entry in the LDAP tree. | Yes, when the RDN changes or the branch moves. | **No**; store as an updatable location attribute. |
+| **`uid` / `sAMAccountName`** | Username or business code per schema. | Can change or be reused. | Only with strong governance guarantees; by default **no**. |
+| **`mail` / `cn`** | Contact and display attributes. | Can change, be missing, or collide. | **No**. |
+| **`entryUUID` / `objectGUID`** | Entry identifier supported by the server. | Usually preserved across rename/move of the same entry; may change after delete-and-recreate or migration. | **Preferred within the appropriate source scope**, after verifying support. |
+| **`app_user.id`** | Primary key assigned by the application to the internal record. | Designed to be immutable within the application. | **Yes**; use for business foreign keys. |
 
-**Sai lầm thường gặp:** tạo quan hệ `order.user_dn → LDAP DN` hoặc dùng `mail` làm khóa chính của bảng `app_user`. Người dùng thay email, DN hoặc username thì quan hệ hỏng. Việc một người khác được cấp lại email/username cũ còn có thể khiến dữ liệu và quyền bị gán nhầm.
+**Common mistake:** creating a relationship `order.user_dn → LDAP DN` or using `mail` as the primary key of the `app_user` table. When a user changes their email, DN, or username, the relationship breaks. Reassigning an old email/username to someone else can also cause data and permissions to be misattributed.
 
-Giải pháp là lưu **mối liên hệ giữa một định danh entry ổn định của nguồn LDAP và một định danh nội bộ bất biến**; xem DN và các thuộc tính hồ sơ như dữ liệu có thể cập nhật.
+The solution is to store **the association between a stable entry identifier from the LDAP source and an immutable internal identifier**, treating the DN and profile attributes as updatable data.
 
-## 3. Định danh ổn định trong các triển khai LDAP
+## 3. Stable Identifiers Across LDAP Implementations
 
-LDAP là giao thức, không áp đặt một thuộc tính định danh ổn định giống nhau cho mọi server. Cần khảo sát directory và schema trước khi viết mapper.
+LDAP is a protocol and does not mandate the same stable identifier attribute across all servers. You must inspect the directory and schema before writing a mapper.
 
-### 3.1. `entryUUID` của các server hỗ trợ RFC 4530
+### 3.1. `entryUUID` on RFC 4530-Compliant Servers
 
-RFC 4530 mô tả thuộc tính hoạt động (*operational attribute*) `entryUUID` để định danh entry một cách duy nhất trong directory hỗ trợ chuẩn này. Ví dụ LDIF minh họa:
+RFC 4530 describes the `entryUUID` *operational attribute* to uniquely identify an entry in directories supporting this standard. Illustrative LDIF example:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -74,29 +74,29 @@ cn: Lan Nguyen
 mail: lan@example.org
 ~~~
 
-Với một entry được rename/move trong cùng directory, `entryUUID` được dùng để tiếp tục nhận diện entry đó. Nếu entry bị **xóa rồi tạo lại**, entry mới thường có `entryUUID` khác, ngay cả khi trùng DN và `uid`. Đó là **hai vòng đời entry khác nhau** và không được tự động nối vào cùng tài khoản ứng dụng.
+When an entry is renamed/moved within the same directory, `entryUUID` continues to identify that entry. If the entry is **deleted and recreated**, the new entry usually gets a different `entryUUID`, even with the same DN and `uid`. Those are **two distinct entry lifecycles** and must not be automatically attached to the same application account.
 
-`entryUUID` là **operational attribute**, nên một truy vấn mặc định chỉ lấy user attributes có thể không trả về. Khi dùng `ldapsearch`, `LdapTemplate` hay repository, cần yêu cầu thuộc tính này một cách tường minh nếu server và ACL cho phép. Một số directory không hỗ trợ `entryUUID`; không nên tự bịa giá trị thay thế khi thiếu dữ liệu.
+`entryUUID` is an **operational attribute**, so a default query requesting only user attributes may not return it. When using `ldapsearch`, `LdapTemplate`, or a repository, explicitly request this attribute if the server and ACLs permit it. Some directories do not support `entryUUID`; never fabricate a fallback value when the data is absent.
 
-### 3.2. `objectGUID` trong Microsoft Active Directory
+### 3.2. `objectGUID` in Microsoft Active Directory
 
-Active Directory cung cấp thuộc tính `objectGUID` để nhận diện đối tượng. Đây là giá trị **nhị phân**, không phải một chuỗi `uid` thông thường. Khi đọc qua JNDI/Spring LDAP, cần chuyển `byte[]` sang biểu diễn GUID chuẩn bằng bộ chuyển đổi đúng định dạng Active Directory, trong đó có quy tắc về thứ tự byte của một số trường.
+Active Directory provides the `objectGUID` attribute to identify objects. It is a **binary** value, not an ordinary `uid` string. When reading via JNDI/Spring LDAP, convert the `byte[]` into a standard GUID representation using a converter matching Active Directory's format, which uses specific byte ordering rules for certain fields.
 
-Không dùng `new String(bytes)` hoặc diễn giải 16 byte theo quy tắc UUID chung nếu chưa xử lý định dạng GUID của AD. Khi triển khai, hãy chọn **một dạng canonical** để lưu và so sánh GUID, và kiểm thử chuyển đổi bằng GUID đã biết. `objectSID` phục vụ nhận diện security principal nhưng có ngữ nghĩa/vòng đời khác; không dùng thay `objectGUID` mà không đánh giá yêu cầu.
+Do not use `new String(bytes)` or interpret the 16 bytes with generic UUID rules without handling AD's GUID format. When implementing, choose **one canonical format** for storing and comparing GUIDs, and test the conversion using a known GUID. `objectSID` identifies security principals with different semantics/lifecycle; do not substitute it for `objectGUID` without evaluating the requirements.
 
-### 3.3. Không có một khóa nào ổn định vô hạn trong mọi trường hợp
+### 3.3. No Single Key Is Infinitely Stable in Every Scenario
 
-- **Rename/move trong cùng directory:** ưu tiên giữ cùng liên kết nếu định danh entry không đổi.
-- **Xóa rồi tạo lại:** mã entry mới thường khác. Không tự ghép chỉ vì DN, email hoặc username giống nhau.
-- **Migration/reprovision sang directory khác:** mã do server cấp có thể đổi. Cần **quy trình ánh xạ lại có kiểm chứng** dựa trên nguồn có thẩm quyền, không nối tự động bằng tên hiển thị.
-- **Nhiều directory:** cùng chuỗi external ID không nên bị xem là cùng danh tính nếu đến từ hai nguồn khác nhau.
-- **Directory không cung cấp stable ID đáng tin cậy:** cần xác định khóa ngoài có cam kết quản trị rõ ràng hoặc cơ chế đối soát thủ công. Phải thể hiện rủi ro trong thiết kế; không âm thầm dùng DN làm “stable ID”.
+- **Rename/move within the same directory:** prefer keeping the existing link if the entry identifier has not changed.
+- **Delete and recreate:** the new entry ID usually differs. Do not auto-merge merely because DN, email, or username match.
+- **Migration/reprovisioning to another directory:** server-assigned IDs may change. A **verified remapping workflow** based on the authoritative source is required; never auto-link by display name.
+- **Multiple directories:** identical external ID strings must not be treated as the same identity if they originate from different sources.
+- **Directory without a reliable stable ID:** identify an external key with explicit governance guarantees or a manual reconciliation mechanism. Document the risk explicitly in the design; never silently treat DN as a "stable ID."
 
-Vì vậy, khóa ánh xạ nên là cặp **`(provider_key, external_id)`**. `provider_key` nhận diện **nguồn danh tính**, chẳng hạn một directory/forest/tenant được cấu hình; `external_id` là `entryUUID` hoặc GUID đã được chuẩn hóa theo quy tắc của nguồn đó. Định nghĩa và phạm vi của `provider_key` phải được giữ ổn định theo vòng đời tích hợp.
+Therefore, the mapping key should be the pair **`(provider_key, external_id)`**. `provider_key` identifies the **identity source**, such as a configured directory/forest/tenant; `external_id` is the `entryUUID` or GUID normalized per that source's rules. The definition and scope of `provider_key` must remain stable across the integration lifecycle.
 
-## 4. Kiến trúc hai định danh
+## 4. Two-Identifier Architecture
 
-Ứng dụng nên có **một ID nội bộ** độc lập với cấu trúc LDAP. Các bảng nghiệp vụ tham chiếu ID này; một bảng liên kết chuyên trách lưu định danh ngoại.
+The application should have an **internal ID** independent of the LDAP structure. Business tables reference this ID; a dedicated link table stores external identifiers.
 
 ~~~mermaid
 flowchart LR
@@ -107,7 +107,7 @@ flowchart LR
     Order["orders / audit / approvals"] --> User
 ~~~
 
-Một mô hình quan hệ tham khảo:
+A reference relational model:
 
 ~~~text
 LDAP:
@@ -115,7 +115,7 @@ LDAP:
   external_id  = 4a146e6a-89d1-4125-9bb3-fd29ed3d51b6
   current_dn   = uid=lan,ou=people,dc=example,dc=org
                  |
-                 | liên kết ổn định theo (provider_key, external_id)
+                 | stable link via (provider_key, external_id)
                  v
 directory_identity_link:
   app_user_id  = b5611b6f-d301-495e-8a2a-897ab2a2f38d
@@ -128,11 +128,11 @@ app_user:
 orders.created_by_user_id, approvals.assignee_id, audit.actor_user_id
 ~~~
 
-Khi DN thay đổi, chỉ cần cập nhật trường biểu diễn DN trên liên kết hoặc hồ sơ, **không đổi `app_user.id`**. Nếu một ứng dụng kết nối nhiều LDAP/identity provider, cùng một `app_user` có thể liên kết với nhiều tài khoản ngoài theo chính sách liên kết rõ ràng; tuyệt đối không dựa riêng vào việc trùng email để tự hợp nhất.
+When the DN changes, only the DN field on the link or profile is updated, **without changing `app_user.id`**. If an application connects to multiple LDAPs/identity providers, the same `app_user` can link to multiple external accounts under an explicit linking policy; never auto-merge based solely on matching email addresses.
 
-## 5. Thiết kế bảng ánh xạ trong cơ sở dữ liệu
+## 5. Designing the Mapping Table in the Database
 
-Giả sử ứng dụng đã có bảng `app_user(id UUID PRIMARY KEY, ...)`. Ví dụ PostgreSQL:
+Suppose the application already has `app_user(id UUID PRIMARY KEY, ...)`. PostgreSQL example:
 
 ~~~sql
 CREATE TABLE directory_identity_link (
@@ -157,30 +157,30 @@ CREATE INDEX idx_directory_identity_app_user
     ON directory_identity_link (app_user_id);
 ~~~
 
-| Cột | Ý nghĩa | Quy tắc |
+| Column | Meaning | Rules |
 | --- | --- | --- |
-| `app_user_id` | Khóa nội bộ mà nghiệp vụ sử dụng. | Không thay khi entry LDAP đổi DN/tên. |
-| `provider_key` | Nguồn định danh được cấu hình. | Phải được quản trị ổn định, tránh nhập nhằng directory. |
-| `external_id` | Mã entry ổn định đã chuẩn hóa. | Không rỗng; cùng nguồn + mã phải duy nhất. |
-| `relative_dn` | DN hiện tại tương đối với base đã thỏa thuận của nguồn. | Chỉ là snapshot; cập nhật khi rename/move, không dùng làm khóa liên kết. |
-| `username_snapshot`, `email_snapshot` | Thuộc tính để hiển thị/tìm kiếm theo nghiệp vụ. | Có thể thay đổi; không tự quyết định ghép danh tính. |
-| `sync_status` | Trạng thái liên kết quan sát được từ đồng bộ. | Không đồng nghĩa trực tiếp với trạng thái đăng nhập thực tế của user. |
-| `last_seen_run_id`, `last_seen_at` | Dấu vết đối soát lần đồng bộ đầy đủ. | Chỉ đánh dấu sau khi đọc được entry. |
-| `version` | Hỗ trợ phát hiện cập nhật cạnh tranh nếu được sử dụng. | Không thay thế checkpoint từ nguồn LDAP. |
+| `app_user_id` | Internal key used by business logic. | Does not change when the LDAP entry changes DN/name. |
+| `provider_key` | Configured identity source. | Must be governed stably to avoid directory ambiguity. |
+| `external_id` | Normalized stable entry ID. | Non-empty; source + ID pair must be unique. |
+| `relative_dn` | Current DN relative to the source's agreed base. | Snapshot only; updated on rename/move, never used as link key. |
+| `username_snapshot`, `email_snapshot` | Attributes for business display/search. | Mutable; never solely determines identity matching. |
+| `sync_status` | Link status observed from synchronization. | Does not directly equal the user's actual login eligibility. |
+| `last_seen_run_id`, `last_seen_at` | Audit trail from the full sync reconciliation. | Marked only after successfully reading the entry. |
+| `version` | Supports detecting concurrent updates if used. | Does not replace the checkpoint from the LDAP source. |
 
-Trường `relative_dn` trong bảng trên giả định code Spring LDAP sử dụng chung một **context base** đã biết (ví dụ `dc=example,dc=org`). `DirContextOperations.getDn()` thường cung cấp tên tương đối với base của `ContextSource`. Nếu ứng dụng cần DN tuyệt đối, phải dựng từ context base theo API DN phù hợp và bảo đảm định nghĩa lưu trữ nhất quán. Đừng lưu lẫn DN tương đối và DN đầy đủ vào cùng cột.
+The `relative_dn` column above assumes Spring LDAP code uses a single known **context base** (e.g., `dc=example,dc=org`). `DirContextOperations.getDn()` typically returns the name relative to the `ContextSource` base. If the application needs the absolute DN, construct it from the context base using the appropriate DN API and ensure consistent storage semantics. Never mix relative and full DNs in the same column.
 
-Ràng buộc `UNIQUE (provider_key, external_id)` là **lớp bảo vệ bắt buộc khỏi trùng liên kết khi nhiều worker đồng bộ song song**. Nếu nghiệp vụ chỉ cho phép một account của mỗi provider trên một `app_user`, có thể bổ sung ràng buộc duy nhất `(provider_key, app_user_id)`; đừng thêm ràng buộc đó khi cho phép liên kết nhiều account cùng nguồn.
+The `UNIQUE (provider_key, external_id)` constraint is a **mandatory safeguard against duplicate links when multiple sync workers run concurrently**. If business rules allow only one account per provider per `app_user`, you can add a `(provider_key, app_user_id)` unique constraint; do not add that constraint if multiple accounts from the same source may be linked.
 
-Các cột snapshot cần được quản lý theo chính sách dữ liệu cá nhân: chỉ lưu trường thực sự cần thiết và giới hạn quyền truy cập, retention/audit tương ứng.
+Snapshot columns must be managed under personal data policies: store only strictly necessary fields and enforce appropriate access control, retention, and auditing.
 
-## 6. Đọc stable ID bằng Spring LDAP
+## 6. Reading Stable IDs with Spring LDAP
 
-Một bộ đọc đồng bộ có thể sử dụng `LdapTemplate` của Spring LDAP (được Spring Data LDAP starter đưa vào ứng dụng Spring Boot). Repository dùng `@Entry` và `LdapRepository` cũng phù hợp để lấy entity, nhưng với **operational attribute** như `entryUUID`, `LdapTemplate` cho phép chỉ định rõ tập attribute cần đọc và mapper kiểm tra định danh ngay tại ranh giới.
+A sync reader can use Spring LDAP's `LdapTemplate` (brought into a Spring Boot application via the Spring Data LDAP starter). Repositories using `@Entry` and `LdapRepository` are also suitable for fetching entities, but for **operational attributes** like `entryUUID`, `LdapTemplate` lets you explicitly request the attribute set and validate identifiers right at the boundary.
 
-### 6.1. Dependency và kết nối
+### 6.1. Dependencies and Connection
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -189,7 +189,7 @@ dependencies {
 }
 ~~~
 
-`application.yml` minh họa:
+Illustrative `application.yml`:
 
 ~~~yaml
 spring:
@@ -200,20 +200,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Giá trị từ môi trường có thể là:
+Environment values might look like:
 
 ~~~dotenv
 LDAP_URL=ldaps://ldap.example.org:636
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_BIND_DN=cn=sync-reader,ou=services,dc=example,dc=org
-LDAP_BIND_PASSWORD=<secret-cua-moi-truong>
+LDAP_BIND_PASSWORD=<environment-secret>
 ~~~
 
-URL, base DN, tài khoản bind và ACL của server phải tương ứng với directory thật. `ldaps://` dùng TLS ngay khi kết nối; `ldap://` không tự nâng cấp thành StartTLS. Tránh dùng tài khoản quản trị directory để đồng bộ dữ liệu chỉ đọc. Quản lý mật khẩu qua secret manager hoặc cấu hình bí mật của môi trường, không commit vào Git.
+The URL, base DN, bind account, and server ACLs must match the real directory. `ldaps://` uses TLS immediately on connect; `ldap://` does not automatically upgrade to StartTLS. Avoid using a directory administrator account for read-only synchronization. Manage passwords via a secret manager or environment secret configuration, never commit them to Git.
 
-### 6.2. Định nghĩa bản ghi đầu vào
+### 6.2. Defining the Input Record
 
-Ví dụ directory hỗ trợ `entryUUID` của RFC 4530:
+Example for a directory supporting RFC 4530 `entryUUID`:
 
 ~~~java
 public record DirectoryPerson(
@@ -225,9 +225,9 @@ public record DirectoryPerson(
 }
 ~~~
 
-Trong DTO, `externalId` là UUID dạng canonical, `relativeDn` là DN tương đối theo context source, các trường còn lại là snapshot có thể thay đổi. Cần xử lý `mail == null` vì email là thuộc tính tùy chọn trong nhiều schema.
+In this DTO, `externalId` is the canonical UUID, `relativeDn` is the DN relative to the context source, and the remaining fields are mutable snapshots. Handle `mail == null` since email is optional in many schemas.
 
-### 6.3. Query có yêu cầu tường minh `entryUUID`
+### 6.3. Querying with Explicit `entryUUID` Request
 
 ~~~java
 import java.util.List;
@@ -246,8 +246,8 @@ public class DirectoryPersonReader {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Ví dụ dành cho tập dữ liệu thử nghiệm có kích thước nhỏ.
-    // Đồng bộ production cần phân trang/giới hạn và cơ chế checkpoint.
+    // Example for a small test dataset.
+    // Production sync requires paging/limits and a checkpoint mechanism.
     public List<DirectoryPerson> readPeople() {
         LdapQuery query = LdapQueryBuilder.query()
                 .base("ou=people")
@@ -262,10 +262,10 @@ public class DirectoryPersonReader {
         String rawId = entry.getStringAttribute("entryUUID");
         if (rawId == null || rawId.isBlank()) {
             throw new IllegalStateException(
-                    "LDAP entry khong co stable ID entryUUID");
+                    "LDAP entry does not have stable ID entryUUID");
         }
 
-        // RFC 4530 biểu diễn UUID bằng chuỗi; chuẩn hóa, kiểm tra cú pháp.
+        // RFC 4530 represents UUID as a string; normalize and validate syntax.
         String externalId = UUID.fromString(rawId).toString();
 
         return new DirectoryPerson(
@@ -278,62 +278,62 @@ public class DirectoryPersonReader {
 }
 ~~~
 
-Trong ví dụ, `spring.ldap.base=dc=example,dc=org` và `.base("ou=people")` khiến truy vấn tìm người dưới nhánh `ou=people,dc=example,dc=org`. `entry.getDn()` được lưu như DN tương đối với base của context source; **không** dùng giá trị này làm `externalId`.
+In this example, `spring.ldap.base=dc=example,dc=org` and `.base("ou=people")` search for people under `ou=people,dc=example,dc=org`. `entry.getDn()` is stored as the DN relative to the context source base; **do not** use this value as `externalId`.
 
-Lưu ý kỹ thuật:
+Technical notes:
 
-- `entryUUID` không có trong mọi server. Nếu thiếu do server không hỗ trợ, ACL hoặc projection sai, **fail rõ ràng** để người vận hành sửa cấu hình. Không âm thầm rơi về `uid`/DN vì sẽ tạo liên kết sai sau này.
-- `UUID.fromString(...)` phù hợp với `entryUUID` dạng chuỗi UUID. Không tái sử dụng nguyên cách này cho `objectGUID` nhị phân của Active Directory; cần adapter chuyển mã chuyên biệt.
-- `LdapTemplate.search(...)` trả danh sách các entry phù hợp, không tự bảo đảm có một snapshot nhất quán nếu dữ liệu thay đổi trong lúc quét.
-- Code chỉ minh họa phép đọc tập nhỏ. Directory lớn cần giới hạn dữ liệu, phân trang (nếu server hỗ trợ) và retry/checkpoint có kiểm soát; không gọi một search không giới hạn rồi giữ toàn bộ entry trong RAM.
-- Nên xác minh rằng directory cho phép đọc thuộc tính định danh đặc biệt dưới tài khoản bind. Một số operational attributes chỉ trả về khi được yêu cầu tường minh.
+- `entryUUID` is not present on all servers. If missing due to server support, ACLs, or incorrect projection, **fail explicitly** so operators can fix the configuration. Never silently fall back to `uid`/DN, as that will create broken links later.
+- `UUID.fromString(...)` works for string-encoded `entryUUID`. Do not reuse this verbatim for Active Directory's binary `objectGUID`; a specialized decoding adapter is required.
+- `LdapTemplate.search(...)` returns a list of matching entries and does not automatically guarantee a consistent point-in-time snapshot if data changes during the scan.
+- This code only illustrates reading a small dataset. Large directories require bounded batches, paging (if supported by the server), and controlled retry/checkpointing; never issue an unbounded search and hold all entries in RAM.
+- Verify that the directory permits reading the identifier attribute under the bind account. Some operational attributes are returned only when explicitly requested.
 
-### 6.4. Cùng nguồn LDAP, nhiều adapter định danh
+### 6.4. Same LDAP Integration, Multiple Identity Adapters
 
-Trong một hệ thống hỗ trợ cả OpenLDAP và Active Directory, hãy tách việc **đọc và chuẩn hóa stable ID theo provider** khỏi thuật toán đồng bộ chung. Ví dụ:
+In a system supporting both OpenLDAP and Active Directory, separate **provider-specific stable ID reading and normalization** from the shared sync algorithm. For example:
 
 ~~~java
 public interface DirectoryIdentityAdapter {
     String providerKey();
 
-    // Mã ổn định của entry, đã chuyển sang chuỗi canonical theo provider.
+    // Stable entry ID, converted to a canonical string per provider.
     String externalIdOf(Object directoryEntry);
 }
 ~~~
 
-Ý tưởng: adapter OpenLDAP đọc `entryUUID` dạng chuỗi; adapter Active Directory đọc `objectGUID` dưới dạng `byte[]` rồi chuyển đúng định dạng GUID; các bước lưu quan hệ `(provider_key, external_id)` và cập nhật snapshot dùng lại cùng một luồng xử lý.
+The idea: the OpenLDAP adapter reads `entryUUID` as a string; the Active Directory adapter reads `objectGUID` as `byte[]` and converts it into the proper GUID format; the steps that persist `(provider_key, external_id)` and update snapshots reuse the exact same workflow.
 
-Interface ở trên minh họa ranh giới kiến trúc, chưa phải implementation đầy đủ. Với hệ thống thực, nên dùng kiểu cụ thể như `DirContextOperations` trong adapter và xây test bằng vector giá trị GUID/UUID xác định trước.
+The interface above illustrates the architectural boundary, not a complete implementation. In a real system, use a concrete type such as `DirContextOperations` in the adapter and write tests using pre-verified GUID/UUID test vectors.
 
-## 7. Upsert idempotent: nhận diện trước, cập nhật sau
+## 7. Idempotent Upsert: Identify First, Update Second
 
-**Idempotent** nghĩa là đồng bộ cùng một entry nhiều lần sẽ duy trì **cùng liên kết** và không tạo thêm người dùng hoặc quan hệ trùng.
+**Idempotent** means syncing the same entry multiple times preserves **the same link** and does not create extra users or duplicate associations.
 
-Quy trình cho mỗi entry:
+Workflow for each entry:
 
-1. Đọc `provider_key` từ cấu hình nguồn và `external_id` do adapter lấy/chuẩn hóa. Nếu external ID thiếu hoặc không hợp lệ, đánh lỗi.
-2. Tìm `directory_identity_link` theo **`(provider_key, external_id)`**.
-3. Nếu **đã tồn tại**, giữ nguyên `app_user_id`, cập nhật DN hiện tại và những snapshot được phép cập nhật, đánh dấu đã thấy ở run hiện tại.
-4. Nếu **chưa tồn tại**, gọi quy trình provisioning/linking được ủy quyền để quyết định có tạo `app_user` mới hay kết nối với một user đã được xác minh. Sau đó thêm link.
-5. Thực hiện trong transaction cơ sở dữ liệu, xử lý race bằng unique constraint và retry theo chính sách. Hoàn tất ghi và đánh dấu tiến độ trước khi coi entry đã xử lý xong.
+1. Read `provider_key` from source config and `external_id` retrieved/normalized by the adapter. If the external ID is missing or invalid, flag an error.
+2. Look up `directory_identity_link` by **`(provider_key, external_id)`**.
+3. If it **already exists**, preserve `app_user_id`, update the current DN and allowed snapshot fields, and mark it as seen in the current run.
+4. If it **does not exist**, invoke an authorized provisioning/linking workflow to decide whether to create a new `app_user` or connect to a verified existing user. Then insert the link.
+5. Execute inside a database transaction, handle race conditions with the unique constraint and retry per policy. Complete writes and record progress before considering the entry processed.
 
 ~~~mermaid
 flowchart TD
-    A["Đọc entry LDAP"] --> B["Lấy provider_key + external_id"]
-    B --> C{"Stable ID hợp lệ?"}
-    C -- "Không" --> D["Ghi nhận lỗi và dừng xử lý entry"]
-    C -- "Có" --> E["Tra link theo cặp khóa duy nhất"]
-    E --> F{"Có link?"}
-    F -- "Có" --> G["Giữ app_user_id, cập nhật snapshot"]
-    F -- "Chưa" --> H["Provision hoặc link có kiểm chứng"]
-    H --> I["Insert link và xử lý unique conflict"]
-    G --> J["Ghi last_seen_run_id, commit"]
+    A["Read LDAP entry"] --> B["Extract provider_key + external_id"]
+    B --> C{"Valid stable ID?"}
+    C -- "No" --> D["Log error and stop processing entry"]
+    C -- "Yes" --> E["Look up link by unique key pair"]
+    E --> F{"Link exists?"}
+    F -- "Yes" --> G["Keep app_user_id, update snapshot"]
+    F -- "No" --> H["Provision or verified linking"]
+    H --> I["Insert link and handle unique conflict"]
+    G --> J["Record last_seen_run_id, commit"]
     I --> J
 ~~~
 
-### 7.1. Ví dụ thao tác upsert ở PostgreSQL
+### 7.1. PostgreSQL Upsert Example
 
-Khi đã xác định được `:appUserId` cho một entry (từ link cũ hoặc quy trình provisioning), có thể dùng:
+Once `:appUserId` has been determined for an entry (from an existing link or the provisioning workflow), you can use:
 
 ~~~sql
 INSERT INTO directory_identity_link (
@@ -370,35 +370,35 @@ DO UPDATE SET
 RETURNING app_user_id;
 ~~~
 
-Chú ý: nhánh `ON CONFLICT DO UPDATE` **không cập nhật `app_user_id`**. Nếu một job đồng bộ lặp lại với `:appUserId` khác, database vẫn giữ liên kết cũ cho cùng `(provider_key, external_id)`. Kết quả `RETURNING app_user_id` giúp tầng service biết ID đang được liên kết.
+Note: the `ON CONFLICT DO UPDATE` branch **does not update `app_user_id`**. If a duplicate sync job runs with a different `:appUserId`, the database retains the existing link for the same `(provider_key, external_id)`. Returning `RETURNING app_user_id` tells the service layer which ID is actually linked.
 
-**Đây chưa phải toàn bộ quy trình tạo user:** Không được cứ mỗi lần không tìm thấy link là tạo `app_user` rồi chạy upsert một cách mù quáng. Hai worker có thể cùng quan sát “chưa có” và tạo hai bản ghi `app_user`. Khi có cạnh tranh, cần transaction bao trọn provisioning + insert link, unique constraint, rollback và **retry từ bước tra cứu**; hoặc dùng cơ chế khóa/queue phù hợp. User mới chỉ nên trở thành bản ghi hoạt động sau khi quy trình linking hoàn tất.
+**This is not the entire user-creation flow:** Never blindly create an `app_user` and run the upsert every time a link isn't found. Two workers could simultaneously observe "not found" and create two `app_user` records. Under concurrency, wrap provisioning + link insertion in a transaction with a unique constraint, rollback, and **retry starting from the lookup step**; or use appropriate locking/queueing. A new user should only become active once the linking process succeeds.
 
-### 7.2. Ghép với tài khoản nội bộ đã tồn tại
+### 7.2. Linking to an Existing Internal Account
 
-Đây là điểm dễ gây lộ dữ liệu nhất. Ví dụ một entry mới có email `lan@example.org`, trong database đã có `app_user` sử dụng email đó. **Không tự gắn entry này vào user cũ chỉ vì trùng email**, vì email có thể tái sử dụng, thay đổi hoặc không được directory xác minh.
+This is the highest-risk spot for data leakage. Suppose a new entry has email `lan@example.org`, and the database already has an `app_user` with that email. **Do not automatically attach this entry to the old user solely because the email matches**, because emails can be reused, changed, or unverified by the directory.
 
-Các cơ chế đáng tin cậy hơn gồm: mã nhân sự được bảo đảm duy nhất và bất biến bởi hệ thống nguồn có thẩm quyền; mapping do quá trình provisioning ban đầu tạo; hoặc liên kết được người quản trị/người sở hữu xác nhận theo quy trình có audit. Mỗi tổ chức phải xác định rõ chính sách linking và ai được phép thực hiện.
+More reliable mechanisms include: an employee ID guaranteed unique and immutable by an authoritative source system; a mapping created by the initial provisioning workflow; or a link confirmed by an administrator/owner through an audited workflow. Each organization must clearly define its linking policy and who is authorized to perform it.
 
-Nếu chưa có bằng chứng đủ mạnh, giữ trạng thái **chờ đối soát** thay vì ghép tự động. Định danh ngoài mới **không đồng nghĩa** là cùng một người với một user nội bộ có tên hoặc email giống nhau.
+When strong evidence is lacking, hold the record in a **pending reconciliation** state instead of auto-linking. A new external identifier **does not mean** it belongs to the same person as an internal user sharing a similar name or email.
 
-## 8. Các biến cố vòng đời và cách xử lý
+## 8. Lifecycle Events and How to Handle Them
 
-| Sự kiện ở LDAP | Stable ID | DN / thuộc tính hiển thị | Hành động đối với liên kết nội bộ |
+| Event in LDAP | Stable ID | DN / Display Attributes | Action on Internal Link |
 | --- | --- | --- | --- |
-| Đổi `cn`, email | Không đổi đối với cùng entry. | Giá trị hiển thị đổi. | Cập nhật snapshot theo chính sách nguồn dữ liệu; giữ `app_user_id`. |
-| Đổi `uid` hoặc RDN | Không đổi nếu chỉ rename cùng entry. | `uid` và/hoặc DN đổi. | Giữ liên kết, cập nhật DN/username. |
-| Chuyển từ `ou=people` sang `ou=alumni` | Có thể vẫn giữ nguyên với cùng entry. | DN đổi, entry có thể ra khỏi search base cũ. | Phải xem lại phạm vi tìm kiếm/chính sách lifecycle, không kết luận bị xóa ngay. |
-| Tài khoản LDAP bị vô hiệu hóa | Có thể không đổi. | Thuộc tính trạng thái đổi theo schema server. | Áp dụng chính sách khóa truy cập ứng dụng; không nhất thiết xóa hồ sơ nghiệp vụ. |
-| Xóa entry | Entry không còn. | Không thể tìm entry nữa. | Đánh dấu mất/chờ xác nhận; tách khỏi login nếu chính sách yêu cầu, giữ audit. |
-| Tạo entry mới trùng username/DN cũ | **Thường có stable ID mới**. | Có thể giống entry cũ. | Xem là identity mới; không tái sử dụng liên kết cũ chỉ theo username/DN. |
-| Chuyển dữ liệu sang directory mới | Có thể đổi do import/reprovision. | Đường dẫn, schema hoặc tên có thể đổi. | Quy trình remapping có kiểm chứng; lưu audit để tránh gán nhầm. |
+| Change `cn`, email | Unchanged for the same entry. | Display values change. | Update snapshots per data-source policy; keep `app_user_id`. |
+| Change `uid` or RDN | Unchanged if merely renaming the same entry. | `uid` and/or DN change. | Keep link, update DN/username. |
+| Move from `ou=people` to `ou=alumni` | Can remain unchanged for the same entry. | DN changes; entry may leave the old search base. | Review search scope/lifecycle policy; do not immediately conclude deletion. |
+| LDAP account disabled | May remain unchanged. | Status attribute changes per server schema. | Apply application access-lock policy; do not necessarily delete business records. |
+| Delete entry | Entry no longer exists. | Entry can no longer be found. | Mark missing/pending confirmation; revoke login if policy requires, retain audit trail. |
+| Create new entry reusing old username/DN | **Usually has a new stable ID**. | May match the old entry. | Treat as a new identity; do not reuse the old link based solely on username/DN. |
+| Migrate data to a new directory | May change due to import/reprovisioning. | Paths, schema, or names may change. | Verified remapping workflow; keep audit logs to prevent misassignment. |
 
-Trạng thái **MISSING** trong ví dụ bảng chỉ mang nghĩa “job không thấy entry theo phạm vi/quyền/điều kiện hiện tại”. Nó **không đồng nghĩa** “tài khoản đã bị xóa” và càng không đồng nghĩa người đó đã nghỉ việc.
+The **MISSING** status in the example table only means "the job did not observe the entry under the current scope/permissions/conditions." It **does not mean** "the account was deleted" and certainly does not mean the person resigned.
 
-### 8.1. Minh họa rename đúng và xóa/tạo lại sai
+### 8.1. Illustrating Correct Rename vs. Incorrect Delete/Recreate
 
-Giả sử ban đầu:
+Suppose initially:
 
 ~~~text
 provider_key = corp-ldap
@@ -407,27 +407,27 @@ DN           = uid=lan,ou=people,dc=example,dc=org
 app_user_id  = b5611b6f-d301-495e-8a2a-897ab2a2f38d
 ~~~
 
-**Trường hợp A — Rename:** DN đổi thành `uid=lan.nguyen,ou=people,dc=example,dc=org` nhưng `entryUUID` không đổi. Job tìm thấy link cũ qua external ID; cập nhật `relative_dn` và giữ nguyên `app_user_id`. Lịch sử đơn hàng vẫn trỏ đúng người.
+**Case A — Rename:** The DN changes to `uid=lan.nguyen,ou=people,dc=example,dc=org` while `entryUUID` stays the same. The job finds the existing link via external ID, updates `relative_dn`, and preserves `app_user_id`. Order history still points to the right person.
 
-**Trường hợp B — Xóa rồi tạo lại:** server tạo entry mới `uid=lan,...` nhưng `entryUUID` khác. Job không tìm thấy link theo external ID mới. Nó phải chạy quy trình provisioning/linking có kiểm chứng, không được tự sử dụng `app_user_id` cũ nhờ trùng `uid` hoặc `mail`. Việc này phòng tránh nguy cơ người mới được xem dữ liệu của người trước.
+**Case B — Delete and Recreate:** The server creates a new entry `uid=lan,...` with a different `entryUUID`. The job finds no link for the new external ID. It must run the verified provisioning/linking workflow and must never reuse the old `app_user_id` just because `uid` or `mail` matches. This prevents a new person from seeing the previous person's data.
 
-## 9. Chạy đồng bộ đầy đủ và phát hiện entry biến mất
+## 9. Running Full Syncs and Detecting Disappeared Entries
 
-Đồng bộ có thể theo **full scan định kỳ**, **incremental changes** hoặc kết hợp. Full scan đơn giản để hiểu và dùng để đối soát, nhưng yêu cầu cẩn trọng khi đánh dấu entry không còn.
+Synchronization can use **periodic full scans**, **incremental changes**, or a combination. Full scans are straightforward to understand and useful for reconciliation, but require care when marking entries as missing.
 
-### 9.1. Quy trình một lần full scan
+### 9.1. Workflow of a Full Scan Run
 
-1. Tạo `runId` duy nhất và ghi thông tin job, gồm `provider_key`, phạm vi nhánh, bộ lọc, thời điểm bắt đầu.
-2. Đọc entry theo trang hoặc theo giới hạn phù hợp với directory; lấy stable ID và những attribute cần thiết.
-3. Reconcile/upsert từng entry thành công và ghi `last_seen_run_id = runId`.
-4. Xác nhận **mọi trang đều thành công**, không timeout, không bị lỗi chứng chỉ, ACL hoặc size limit, và không bị dừng giữa chừng.
-5. Chỉ sau khi quét **hoàn chỉnh**, đánh dấu các liên kết thuộc phạm vi quét mà không xuất hiện trong lần này là **ứng viên MISSING**, sau đó xử lý theo chính sách grace period/tái kiểm tra.
+1. Generate a unique `runId` and log job metadata, including `provider_key`, branch scope, filter, and start time.
+2. Read entries in pages or within limits appropriate for the directory; extract the stable ID and required attributes.
+3. Reconcile/upsert each entry successfully and set `last_seen_run_id = runId`.
+4. Confirm **every page succeeded**, with no timeouts, certificate errors, ACL errors, size limit errors, or mid-run aborts.
+5. Only after a **complete** scan, mark links within the scanned scope that did not appear in this run as **MISSING candidates**, then process them per grace period/re-verification policy.
 
-Ví dụ câu lệnh minh họa bước 5:
+Example SQL illustrating step 5:
 
 ~~~sql
--- Chỉ chạy sau khi xác minh full scan thành công.
--- Phải giới hạn đúng provider và phạm vi mà job thực sự bao phủ.
+-- Run only after verifying the full scan succeeded.
+-- Must be scoped precisely to the provider and range actually covered by the job.
 UPDATE directory_identity_link
 SET sync_status = 'MISSING',
     version = version + 1
@@ -436,39 +436,39 @@ WHERE provider_key = :providerKey
   AND (last_seen_run_id IS NULL OR last_seen_run_id <> :runId);
 ~~~
 
-**Giới hạn của câu lệnh:** chỉ đúng nếu job quét **toàn bộ identity thuộc provider đó**. Nếu job chỉ quét một OU, filter hoặc một tenant con, phải có cột/phạm vi quản lý riêng và thêm điều kiện để không đánh dấu nhầm những entry hợp lệ bên ngoài vùng quét.
+**Limitation of this statement:** it is only valid if the job scanned **all identities belonging to that provider**. If the job only scanned one OU, filter, or sub-tenant, you must maintain a dedicated scope column/filter and add conditions so valid entries outside the scanned scope are not mis-marked.
 
-Không chạy bước 5 khi LDAP timeout, phân trang thiếu trang, tìm kiếm bị từ chối do ACL hoặc người dùng được chuyển sang OU mà job không quét. Ngay cả một full scan thành công cũng có thể quan sát những thời điểm khác nhau nếu directory thay đổi giữa các trang, vì vậy cần chính sách grace period, double-check hoặc change feed phù hợp trước khi vô hiệu hóa liên kết.
+Do not run step 5 if LDAP times out, paging misses pages, searches are rejected by ACLs, or users moved into an OU the job does not scan. Even a successful full scan can observe inconsistent points in time if the directory mutates between pages, so use an appropriate grace period, double-check, or change feed before disabling links.
 
-### 9.2. Incremental sync và checkpoint
+### 9.2. Incremental Sync and Checkpointing
 
-Với directory lớn, nên xem xét cơ chế thay đổi do **provider cụ thể** hỗ trợ: đồng bộ thay đổi theo cookie/changelog, DirSync ở môi trường Active Directory, syncrepl ở môi trường OpenLDAP hoặc một API đồng bộ được tổ chức cung cấp. Đừng giả định mọi server LDAP đều hỗ trợ cùng loại change feed.
+For large directories, evaluate change mechanisms supported by the **specific provider**: cookie/changelog-based change sync, DirSync in Active Directory environments, syncrepl in OpenLDAP environments, or an organization-provided sync API. Never assume every LDAP server supports the same kind of change feed.
 
-Thời điểm `modifyTimestamp` có thể hữu ích cho kiểm tra hoặc truy vấn tăng dần, nhưng **không đủ để mặc định đảm bảo không bỏ sót sự kiện**: độ phân giải thời gian, replication, đồng hồ, quyền đọc, cách xóa entry và thứ tự cập nhật khác nhau theo server. Nếu dùng mốc thời gian, cần vùng chồng lấn, khử trùng lặp và full reconciliation định kỳ; cơ chế thay đổi có checkpoint của provider thường phù hợp hơn.
+The `modifyTimestamp` attribute can assist with checks or incremental queries, but **is not sufficient on its own to guarantee zero missed events**: time resolution, replication, clocks, read permissions, entry deletions, and update ordering vary by server. If using timestamps, you need overlap windows, deduplication, and periodic full reconciliation; a provider's checkpointed change mechanism is usually preferable.
 
-Quy tắc quan trọng cho checkpoint:
+Key rules for checkpoints:
 
-- Chỉ lưu checkpoint đã được xác nhận **sau khi** ghi các thay đổi tương ứng thành công.
-- Chấp nhận một batch có thể xử lý lại sau crash; dùng khóa duy nhất và thao tác idempotent để replay an toàn.
-- Khi sự kiện đến sai thứ tự, cần so sánh version/sequence do nguồn hỗ trợ hoặc đọc lại trạng thái hiện hành; tránh cập nhật bằng sự kiện cũ đè lên snapshot mới.
-- Nếu checkpoint bị mất, không mặc định phát lại được mọi thay đổi; tùy nguồn có thể phải full scan và đối soát.
+- Save the confirmed checkpoint **only after** successfully writing the corresponding changes.
+- Expect that a batch may be reprocessed after a crash; use unique keys and idempotent operations for safe replay.
+- When events arrive out of order, compare source-provided version/sequence numbers or re-read current state; avoid overwriting a newer snapshot with a stale event.
+- If a checkpoint is lost, do not assume all changes can be replayed; depending on the source, a full scan and reconciliation may be required.
 
-### 9.3. Không đồng nhất “thiếu entry” với “xóa vĩnh viễn”
+### 9.3. Do Not Equate "Missing Entry" with "Permanent Deletion"
 
-Một search không thấy entry có thể do nhiều nguyên nhân:
+A search missing an entry can happen for many reasons:
 
-- Người dùng đã chuyển OU ra ngoài search base.
-- ACL của tài khoản bind bị sửa khiến entry bị ẩn.
-- Filter `objectClass` hoặc thuộc tính được đổi theo schema mới.
-- Replication chưa kịp đồng bộ sang replica đang đọc.
-- Job chưa đọc hết trang, bị timeout hoặc gặp giới hạn server.
-- Entry thực sự bị xóa.
+- The user moved to an OU outside the search base.
+- The bind account's ACLs were modified, hiding the entry.
+- The `objectClass` or attribute filter changed due to a schema update.
+- Replication has not yet propagated to the replica being queried.
+- The job did not finish reading all pages, timed out, or hit a server limit.
+- The entry was actually deleted.
 
-Do đó **hard delete** bản ghi `app_user` và dữ liệu nghiệp vụ sau một kết quả search rỗng là thiết kế rất rủi ro. Giữ liên kết để phục vụ audit và quyết định tái kích hoạt; áp dụng quy trình vô hiệu hóa đăng nhập có xác minh nếu chính sách yêu cầu. Với hệ thống nhạy cảm, ưu tiên cơ chế disable tài khoản khi có tín hiệu authoritative hơn là suy từ một lần vắng mặt.
+Therefore, **hard deleting** `app_user` records and business data after an empty search result is a very risky design. Keep the link for auditing and potential reactivation; apply a verified login-disablement workflow if policy requires. For sensitive systems, prefer disabling accounts upon an authoritative signal rather than inferring from a single absence.
 
-## 10. Đồng bộ nhóm và quan hệ thành viên
+## 10. Syncing Groups and Membership Relationships
 
-Không chỉ user, nhóm LDAP cũng có DN và có thể bị đổi tên hoặc di chuyển. Nhóm có thể lưu membership dưới dạng danh sách DN, ví dụ:
+Not only users—LDAP groups also have DNs and can be renamed or moved. Groups may store membership as a list of DNs, for example:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -478,36 +478,36 @@ cn: developers
 uniqueMember: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Nếu quan hệ nhóm trong database được lưu bằng **DN thành viên**, rename user có thể làm phát sinh dữ liệu cũ hoặc không khớp. Một mô hình bền hơn là:
+If group membership in the database is stored by **member DN**, renaming a user can leave behind stale or mismatched data. A more durable model is:
 
-1. Đọc nhóm và các DN thành viên theo schema nguồn.
-2. Giải quyết các DN đó thành entry thành viên và **stable external ID** tương ứng khi nguồn/ACL cho phép.
-3. Ánh xạ stable ID thành `app_user.id`; lưu quan hệ nhóm–user bằng ID nội bộ.
-4. Khi thành viên đổi DN, quan hệ nghiệp vụ vẫn giữ cùng user; chỉ snapshot DN thay đổi.
+1. Read the group and member DNs according to the source schema.
+2. Resolve those DNs to member entries and their corresponding **stable external IDs** when source/ACLs permit.
+3. Map stable IDs to `app_user.id`; store group–user relationships using internal IDs.
+4. When a member changes DN, business relationships stay attached to the same user; only the DN snapshot changes.
 
-Membership có thể thay đổi, nhóm có thể lồng nhau và các implementation LDAP có thể dùng `member`, `uniqueMember` hoặc thuộc tính khác. Không áp đặt một schema nhóm cho mọi directory. Quan trọng hơn, **nhóm LDAP chưa tự động trở thành quyền ứng dụng**: tầng Spring Security và chính sách nghiệp vụ phải kiểm tra authority/role tương ứng, có chiến lược làm mới quyền và chống quyền cũ tồn tại quá lâu.
+Membership can change, groups can be nested, and LDAP implementations may use `member`, `uniqueMember`, or other attributes. Do not force a single group schema onto every directory. More importantly, **an LDAP group does not automatically become an application permission**: the Spring Security layer and business policies must validate corresponding authorities/roles, refresh permissions appropriately, and prevent stale privileges from lingering too long.
 
-## 11. Bảo mật trong thiết kế đồng bộ danh tính
+## 11. Security in Identity Synchronization Design
 
-Đồng bộ định danh có tác động trực tiếp tới quyền và dữ liệu cá nhân, nên cần bảo vệ cả đường truyền lẫn quy tắc liên kết.
+Identity synchronization directly affects authorization and personal data, so both transport and linking rules must be protected.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Lộ mật khẩu tài khoản dịch vụ khi kết nối LDAP. | LDAPS hoặc StartTLS được cấu hình đúng; xác minh hostname/CA; giữ secret trong hệ thống quản lý bí mật. |
-| Tài khoản đồng bộ có quyền rộng. | Tài khoản riêng với ACL đọc tối thiểu; cấp quyền ghi chỉ cho luồng quản trị thật sự cần CRUD. |
-| Đầu vào người dùng sửa LDAP filter/DN. | Dùng `LdapQueryBuilder` và `LdapNameBuilder`; escape filter và DN theo quy tắc riêng. |
-| Ghép nhầm hai tài khoản qua email/uid. | Ưu tiên stable external ID, quy trình linking có kiểm chứng và audit. |
-| Job không hoàn chỉnh làm “xóa” hàng loạt. | Checkpoint, xác minh scan đầy đủ, trạng thái MISSING, grace period và cơ chế phục hồi. |
-| Snapshot chứa PII bị truy cập quá mức. | Giảm số trường lưu, mã hóa theo chính sách hệ thống, giới hạn truy cập, retention phù hợp. |
-| Retry tạo liên kết trùng hoặc mất cập nhật. | Unique constraint, transaction, upsert idempotent, kiểm soát phiên bản. |
+| Exposure of service account password on LDAP connect. | Properly configured LDAPS or StartTLS; verify hostname/CA; store secrets in a secret management system. |
+| Overly broad sync account permissions. | Dedicated account with minimal read ACLs; grant write access only to admin flows that truly require CRUD. |
+| User input altering LDAP filters/DNs. | Use `LdapQueryBuilder` and `LdapNameBuilder`; escape filters and DNs using their respective rules. |
+| Cross-linking two accounts via email/uid. | Prefer stable external IDs, verified linking workflows, and auditing. |
+| Incomplete job causing mass "deletions." | Checkpointing, full-scan verification, MISSING status, grace periods, and recovery mechanisms. |
+| Excessive access to PII-containing snapshots. | Minimize stored fields, encrypt per system policy, restrict access, and enforce proper retention. |
+| Retries creating duplicate links or lost updates. | Unique constraints, transactions, idempotent upserts, and version control. |
 
-Trong Spring Data LDAP, quyền đọc entry do **ACL của tài khoản đang bind** quyết định. Người dùng HTTP đã được Spring Security xác thực không có nghĩa thao tác `LdapTemplate`/repository tự động chạy bằng DN người đó. Tầng đồng bộ nên dùng quyền LDAP riêng, còn quyền xem/sửa tài khoản nội bộ phải được kiểm tra ở service/API.
+In Spring Data LDAP, entry read permissions are determined by **the ACLs of the bound account**. An HTTP user authenticated by Spring Security does not mean `LdapTemplate`/repository calls automatically execute as that user's DN. The sync layer should use dedicated LDAP credentials, while permissions to view/edit internal accounts must be enforced at the service/API layer.
 
-## 12. Kiểm thử ánh xạ và quá trình đồng bộ
+## 12. Testing Mapping and the Sync Process
 
-### 12.1. Xác minh stable ID trực tiếp trên directory thử nghiệm
+### 12.1. Verifying Stable IDs Directly on a Test Directory
 
-Với server hỗ trợ `entryUUID`, có thể dùng `ldapsearch`:
+On a server supporting `entryUUID`, you can use `ldapsearch`:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -517,37 +517,37 @@ ldapsearch -LLL -x \
   "(uid=lan)" dn entryUUID uid cn mail
 ~~~
 
-`-W` nhập mật khẩu tương tác. Nếu `entryUUID` không xuất hiện, kiểm tra khả năng hỗ trợ của server, yêu cầu attribute tường minh, schema/ACL và cách diễn giải kết quả. Đừng sửa code để tự dùng `uid` khi chưa xác định nguyên nhân.
+`-W` prompts interactively for the password. If `entryUUID` does not appear, check server support, explicit attribute requests, schema/ACLs, and result parsing. Do not change code to fall back to `uid` before identifying the root cause.
 
-Trên một **directory thử nghiệm** được cấp quyền, thực hiện rename entry rồi đọc lại stable ID để xác nhận cùng một entry vẫn có mã tương ứng. Sau đó xóa và tạo một entry thử nghiệm mới trùng tên để xác nhận cơ chế liên kết không tự dùng nhầm link cũ. Không chạy các thao tác xóa/rename trên directory tổ chức nếu không có quy trình phù hợp.
+On an authorized **test directory**, rename an entry and re-read its stable ID to confirm the same entry retains the corresponding ID. Then delete and create a new test entry with the same name to confirm the linking mechanism does not mistakenly reuse the old link. Never perform delete/rename tests on an organizational production directory without proper approval procedures.
 
-### 12.2. Ma trận test nghiệp vụ
+### 12.2. Business Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Cùng `provider_key + external_id` được đồng bộ 10 lần. | Chỉ một link, giữ nguyên `app_user_id`; snapshot cập nhật hợp lệ. |
-| Entry đổi `uid`, `mail`, DN; external ID giữ nguyên. | Không sinh user mới; cập nhật snapshot/DN. |
-| Hai nguồn cùng chuỗi external ID. | Hai link khác nhau vì `provider_key` khác. |
-| Entry mới dùng lại email/username của entry đã xóa. | Không tự tái sử dụng `app_user_id` cũ. |
-| LDAP thiếu stable ID hoặc trả sai định dạng. | Báo lỗi có thể giám sát, không tạo link bằng DN fallback. |
-| Hai worker cùng insert một external ID. | Unique constraint chặn trùng; rollback/retry an toàn. |
-| Full scan thất bại ở trang cuối. | Không đánh dấu những entry chưa thấy là MISSING. |
-| Search base thu hẹp hoặc ACL giảm quyền. | Job phát cảnh báo; không vô hiệu hóa hàng loạt dựa trên kết quả thiếu. |
-| Entry không còn và được xác nhận bằng nguồn authoritative. | Thực hiện chính sách disable/retention, không xóa audit tùy tiện. |
-| Event cũ đến sau event mới. | Không ghi đè snapshot mới bằng dữ liệu lỗi thời. |
-| Directory thay đổi schema/nhóm quyền. | Cảnh báo ánh xạ, xác minh cách tính membership và authorization. |
+| Same `provider_key + external_id` synced 10 times. | Only one link, `app_user_id` preserved; snapshots updated properly. |
+| Entry changes `uid`, `mail`, DN; external ID unchanged. | No new user created; snapshot/DN updated. |
+| Two sources share the same external ID string. | Two distinct links because `provider_key` differs. |
+| New entry reuses email/username of a deleted entry. | Does not automatically reuse the old `app_user_id`. |
+| LDAP omits stable ID or returns invalid format. | Observable error raised; no fallback link created using DN. |
+| Two workers concurrently insert the same external ID. | Unique constraint blocks duplicate; safe rollback/retry. |
+| Full scan fails on the last page. | Unseen entries are not marked MISSING. |
+| Narrowed search base or reduced ACL permissions. | Job raises an alert; no mass disablement based on missing results. |
+| Entry removed and confirmed by authoritative source. | Apply disable/retention policy without arbitrarily deleting audit logs. |
+| Older event arrives after a newer event. | Newer snapshot is not overwritten with stale data. |
+| Directory changes schema/permission groups. | Mapping alert raised; verify membership resolution and authorization. |
 
-Ngoài unit test mapper stable ID (định dạng UUID, binary GUID), cần **integration test với directory thử nghiệm** và database thật để kiểm tra transaction, unique constraint, paging, retry và hành vi rename. Tránh test chỉ so sánh chuỗi DN; hãy xác minh cả ID bất biến và các bảng nghiệp vụ còn tham chiếu đúng user.
+In addition to unit tests for stable ID mappers (UUID format, binary GUID), run **integration tests against a test directory** and a real database to verify transactions, unique constraints, paging, retries, and rename behavior. Avoid tests that only compare DN strings; verify both immutable IDs and that business tables still reference the correct user.
 
-### 12.3. Các chỉ số vận hành hữu ích
+### 12.3. Useful Operational Metrics
 
-Theo dõi số entry đọc được, số link mới, số snapshot cập nhật, số identity thiếu stable ID, số candidate MISSING, lỗi ACL/TLS, tiến độ trang và độ trễ từ thời điểm LDAP thay đổi tới khi database phản ánh thay đổi. Một đợt tăng đột ngột số MISSING hoặc số link mới là dấu hiệu cần kiểm tra trước khi chạy thao tác vô hiệu hóa tự động.
+Monitor the number of entries read, new links created, snapshots updated, identities missing stable IDs, MISSING candidates, ACL/TLS errors, paging progress, and lag between LDAP modification time and database reflection. A sudden spike in MISSING entries or new links is a signal to investigate before running automated disablement actions.
 
-Không log mật khẩu, secret hoặc toàn bộ dữ liệu cá nhân. Khi cần truy vết, log mã job, `provider_key`, kết quả xử lý và các ID được bảo vệ theo quy tắc logging của tổ chức.
+Never log passwords, secrets, or full personal data. When traceability is needed, log job IDs, `provider_key`, processing outcomes, and protected IDs in accordance with your organization's logging rules.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-Một hệ thống quản lý yêu cầu nội bộ dùng PostgreSQL cho `app_user` và `service_ticket`, đồng thời đồng bộ người dùng từ directory LDAP có `entryUUID`. Mã nguồn LDAP:
+An internal request-management system uses PostgreSQL for `app_user` and `service_ticket`, while syncing users from an LDAP directory that provides `entryUUID`. LDAP source data:
 
 ~~~text
 provider_key:   headquarters-ldap
@@ -558,35 +558,35 @@ mail:           mai@company.internal
 app_user.id:    617598c0-3a4c-4332-acf7-b09949ee47db
 ~~~
 
-Một tháng sau, entry được chuyển thành `uid=mai.le,ou=managers,dc=company,dc=internal` và email đổi thành `mai.le@company.internal`. Sau đó hệ thống thử nghiệm xóa entry và tạo entry mới với DN cũ nhưng `entryUUID` khác.
+One month later, the entry is moved to `uid=mai.le,ou=managers,dc=company,dc=internal` and the email changes to `mai.le@company.internal`. Afterward, a test environment deletes the entry and creates a new entry with the old DN but a different `entryUUID`.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Thiết kế khóa cho bảng liên kết LDAP–database. Cột nào giữ vai trò định danh ổn định, cột nào là snapshot?
-2. Khi entry đổi DN và email nhưng `entryUUID` không đổi, xử lý `app_user.id` và các `service_ticket.assignee_id` thế nào?
-3. Khi xóa/tạo lại entry dùng DN cũ với `entryUUID` khác, có được tự liên kết với user cũ không? Vì sao?
-4. Nếu job quét chỉ `ou=staff` mà user đã chuyển sang `ou=managers`, tại sao không được lập tức hard delete user?
-5. Hai worker đồng bộ cùng một entry đồng thời. Những cơ chế nào tránh trùng link và trùng user?
-6. Nếu directory thực tế là Active Directory, vì sao không thể dùng nguyên logic `UUID.fromString(getStringAttribute("entryUUID"))`?
-7. Nêu ít nhất ba trường hợp cần kiểm thử trước khi dùng kết quả sync để vô hiệu hóa quyền đăng nhập.
+1. Design the keys for the LDAP–database link table. Which columns act as stable identifiers, and which are snapshots?
+2. When the entry changes DN and email while `entryUUID` remains unchanged, how should `app_user.id` and `service_ticket.assignee_id` be handled?
+3. When deleting/recreating an entry using the old DN with a different `entryUUID`, may it automatically link to the old user? Why?
+4. If the sync job only scans `ou=staff` and the user has moved to `ou=managers`, why must you not immediately hard-delete the user?
+5. Two workers sync the same entry simultaneously. Which mechanisms prevent duplicate links and duplicate users?
+6. If the actual directory is Active Directory, why can't you use `UUID.fromString(getStringAttribute("entryUUID"))` as-is?
+7. Name at least three test cases required before using sync results to disable login access.
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-- Dùng `(provider_key, external_id)` với unique constraint; `app_user.id` là ID nội bộ bất biến. DN, username và email là snapshot.
-- Rename/move không đổi stable external ID thì giữ nguyên `app_user.id` và các khóa ngoại nghiệp vụ, chỉ cập nhật DN/thuộc tính.
-- Entry bị tạo lại có ID mới phải trải qua provisioning/linking có kiểm chứng; không tái sử dụng user cũ do trùng DN/email.
-- Phạm vi scan quá hẹp, ACL hoặc lỗi phân trang có thể làm “mất” entry giả. Chỉ đánh dấu ứng viên MISSING sau khi xác minh job bao phủ đúng phạm vi và hoàn tất.
-- Dùng transaction, unique constraint, idempotent upsert và xử lý retry cạnh tranh; không tạo user mới vô điều kiện trước khi kiểm tra link.
-- Active Directory dùng `objectGUID` dạng nhị phân với cách chuyển mã đặc thù; phải có adapter đọc/chuẩn hóa riêng.
-- Test scan lỗi dở chừng, rename/move ra khỏi OU, thiếu quyền ACL, replication chậm, entry xóa/tạo lại và event đến sai thứ tự.
+- Use `(provider_key, external_id)` with a unique constraint; `app_user.id` is the immutable internal ID. DN, username, and email are snapshots.
+- When rename/move leaves the stable external ID unchanged, keep `app_user.id` and business foreign keys intact, updating only the DN/attributes.
+- A recreated entry with a new ID must go through verified provisioning/linking; never reuse the old user solely on matching DN/email.
+- Overly narrow scan scope, ACLs, or paging errors can cause false "missing" entries. Mark MISSING candidates only after verifying the job covered the right scope and completed cleanly.
+- Use transactions, unique constraints, idempotent upserts, and concurrent retry handling; never unconditionally create a new user before checking the link.
+- Active Directory uses binary `objectGUID` with specific byte-order encoding; a dedicated reader/normalization adapter is required.
+- Test mid-scan failures, rename/move out of OU, insufficient ACL permissions, replication lag, deleted/recreated entries, and out-of-order events.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Không dùng DN, username hay email làm khóa bất biến để nối LDAP với dữ liệu nghiệp vụ.** Hãy dùng định danh entry ổn định mà directory hỗ trợ (như `entryUUID` hoặc `objectGUID`), đặt trong **namespace nguồn** rõ ràng rồi ánh xạ tới **ID nội bộ** của ứng dụng bằng một bảng có unique constraint.
+**Never use DN, username, or email as an immutable key to join LDAP with business data.** Use a directory-supported stable entry identifier (such as `entryUUID` or `objectGUID`), scoped within an explicit **source namespace**, and map it to the application's **internal ID** via a table protected by a unique constraint.
 
-Thuật toán đồng bộ cần nhận diện entry bằng stable ID trước khi cập nhật snapshot, có quy trình linking an toàn khi gặp ID mới, bảo vệ transaction khi chạy song song và chỉ kết luận entry biến mất sau khi đối soát đáng tin cậy. Kết nối LDAPS/StartTLS đúng, quyền đọc tối thiểu, filter an toàn, schema chính xác và kiểm thử với directory thực tế là những điều kiện nền tảng để Spring Data LDAP phục vụ đồng bộ danh tính mà không làm hỏng lịch sử hoặc quyền truy cập.
+The sync algorithm should identify the entry by its stable ID before updating snapshots, enforce a safe linking workflow for new IDs, guard transactions under concurrency, and conclude an entry has disappeared only after reliable reconciliation. Proper LDAPS/StartTLS connections, least-privilege read access, safe filters, accurate schemas, and testing against a real directory are foundational requirements so Spring Data LDAP can serve identity synchronization without corrupting history or access rights.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530)
 - [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511)

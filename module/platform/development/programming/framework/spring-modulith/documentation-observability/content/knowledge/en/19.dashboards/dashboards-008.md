@@ -1,33 +1,33 @@
-# Panel chênh lệch giữa event publish và event handling
+# Event Publish vs. Event Handling Gap Panel
 
-## 1. Mục tiêu: nhìn thấy event đang đi đến đâu
+## 1. Goal: Seeing Where Events Are Going
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, module **order** có thể công bố sự kiện `OrderPlaced`; module **inventory** giữ hàng, module **payment** xử lý thanh toán và module **notification** gửi thông báo. Một event được publish thành công chưa chứng minh các listener đã xử lý xong. Khi listener chậm, lỗi hoặc bị gián đoạn, số event đã phát và số lượt xử lý hoàn tất sẽ lệch nhau.
+In a Spring Boot application using **Spring Modulith**, the **order** module can publish an `OrderPlaced` event; the **inventory** module reserves stock, the **payment** module processes payment, and the **notification** module sends notifications. A successfully published event does not prove that listeners have finished handling it. When a listener is slow, failing, or interrupted, the number of published events and the number of completed executions diverge.
 
-Bài thuộc chương **Dashboard** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Chủ đề trực tiếp ở đây là thiết kế **panel chênh lệch giữa event publish và event handling** để vận hành có thể phát hiện backlog, listener lỗi, xử lý chậm và xu hướng phục hồi.
+This lesson belongs to the **Dashboard** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This learning module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of Spring Boot via the module graph, Actuator, event metrics, tracing, and context propagation. The direct focus here is designing a **gap panel between event publishing and event handling** so operations can detect backlogs, failing listeners, slow processing, and recovery trends.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt event publication, listener delivery, listener execution và xử lý hoàn tất.
-2. Sử dụng counter publication có sẵn của Spring Modulith.
-3. Khai thác Event Publication Registry để theo dõi trạng thái theo từng listener target.
-4. Bổ sung metric `handled` có ngữ nghĩa rõ ràng khi dashboard cần so sánh tốc độ publish và xử lý.
-5. Xây dựng panel Prometheus/Grafana cho publish rate, handling rate, pending, failed, oldest age và delivery gap.
-6. Tránh đếm sai khi một event được nhiều module tiêu thụ, khi có retry hoặc khi dữ liệu registry được xóa sau completion.
+1. Distinguish event publication, listener delivery, listener execution, and completed handling.
+2. Use the built-in publication counters provided by Spring Modulith.
+3. Leverage the Event Publication Registry to track status per listener target.
+4. Add a `handled` metric with clear semantics when a dashboard needs to compare publish rate and handling rate.
+5. Build Prometheus/Grafana panels for publish rate, handling rate, pending, failed, oldest age, and delivery gap.
+6. Avoid miscounting when an event is consumed by multiple modules, when retries occur, or when registry records are deleted after completion.
 
-**Điểm quan trọng:** Spring Modulith cung cấp metric publication tích hợp; không có sẵn một counter tổng quát tương ứng tên `module.events.handled`. Dashboard phải lấy trạng thái xử lý từ Event Publication Registry hoặc bổ sung metric do ứng dụng sở hữu. Không lấy tổng publish trừ tổng complete một cách trực tiếp khi chưa chuẩn hóa theo từng listener target.
+**Key point:** Spring Modulith provides built-in publication metrics; there is no built-in general counter named `module.events.handled`. Dashboards must obtain handling status from the Event Publication Registry or add an application-owned metric. Never subtract total completed from total published directly without normalizing per listener target.
 
-## 2. Phân biệt các mốc trong vòng đời event
+## 2. Distinguishing Milestones in the Event Lifecycle
 
-Một event đi qua nhiều mốc khác nhau:
+An event passes through several distinct milestones:
 
-1. **Published:** module nguồn phát event.
-2. **Publication recorded:** registry ghi nhận một publication cho từng transactional listener mục tiêu.
-3. **Processing:** listener nhận publication và bắt đầu thực thi.
-4. **Completed:** listener kết thúc thành công theo ngữ nghĩa completion đã cấu hình.
-5. **Failed:** listener ném exception hoặc publication bị đánh dấu stale là thất bại.
-6. **Resubmitted:** publication thất bại được đưa trở lại hàng chờ xử lý.
-7. **Abandoned:** publication thất bại được chính sách quyết định dừng retry.
+1. **Published:** the source module emits the event.
+2. **Publication recorded:** the registry records a publication for each target transactional listener.
+3. **Processing:** the listener claims the publication and starts executing.
+4. **Completed:** the listener finishes successfully according to the configured completion semantics.
+5. **Failed:** the listener throws an exception or a stale publication is marked failed.
+6. **Resubmitted:** a failed publication is returned to the processing queue.
+7. **Abandoned:** policy decides to stop retrying a failed publication.
 
 ~~~mermaid
 stateDiagram-v2
@@ -42,39 +42,39 @@ stateDiagram-v2
     ABANDONED --> [*]
 ~~~
 
-Các trạng thái `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và `RESUBMITTED` thuộc lifecycle Event Publication từ Spring Modulith 2.0; `ABANDONED` được bổ sung từ 2.2. Với phiên bản cũ hơn, registry chủ yếu biểu diễn publication đã hoàn tất hoặc còn incomplete; cần điều chỉnh panel theo API/version thực tế.
+The `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `RESUBMITTED` states belong to the Event Publication lifecycle introduced in Spring Modulith 2.0; `ABANDONED` was added in 2.2. In older versions, the registry primarily represented completed vs. incomplete publications; adapt panels to your actual API/version.
 
-### Bốn con số không nên gộp
+### Four Numbers That Should Not Be Mixed
 
-| Số liệu | Trả lời câu hỏi | Ví dụ |
+| Metric | Question Answered | Example |
 | --- | --- | --- |
-| **Events published** | Module nguồn đã phát bao nhiêu event? | 100 `OrderPlaced`. |
-| **Target publications** | Có bao nhiêu lượt giao event đến listener mục tiêu? | 100 event × 2 listener = 200 publication-target. |
-| **Listener completed** | Bao nhiêu publication-target đã hoàn tất? | 190 lượt listener hoàn tất. |
-| **Pending/failed** | Bao nhiêu publication-target còn chờ hoặc thất bại? | 6 đang chờ, 2 đang chạy, 2 thất bại. |
+| **Events published** | How many events did the source module emit? | 100 `OrderPlaced`. |
+| **Target publications** | How many deliveries to target listeners were created? | 100 events × 2 listeners = 200 publication-targets. |
+| **Listener completed** | How many publication-targets have completed? | 190 listener executions completed. |
+| **Pending/failed** | How many publication-targets are still waiting or failed? | 6 waiting, 2 running, 2 failed. |
 
-Nếu một event được ba listener xử lý, một lần publish có thể tạo ba publication-target. Vì vậy, **200 target deliveries so với 100 events published không phải lỗi đếm**. Dashboard cần so sánh các con số cùng cấp: event với event, hoặc publication-target với publication-target.
+If an event is handled by three listeners, a single publish can create three publication-targets. Therefore, **200 target deliveries vs. 100 events published is not a counting bug**. Dashboards must compare numbers at the same level: event to event, or publication-target to publication-target.
 
-## 3. Metric publication có sẵn của Spring Modulith
+## 3. Built-In Publication Metrics from Spring Modulith
 
-Khi bật observability của Spring Modulith, framework đăng ký hai dạng counter cho domain events:
+When Spring Modulith observability is enabled, the framework registers two forms of counters for domain events:
 
-| Metric logic | Ý nghĩa |
+| Logical Metric | Meaning |
 | --- | --- |
-| `module.events.published` | Tổng số domain event được publish trong ứng dụng. |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng cho event type, được đặt tên theo module identifier và simple event type name. |
+| `module.events.published` | Total domain events published in the application. |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Individual counter for an event type, named by module identifier and simple event type name. |
 
-Metric tổng có các low-cardinality keys:
+The aggregated metric has these low-cardinality keys:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.event.type` | Loại event được phát. |
-| `module.identifier` | Identifier của module nguồn. |
-| `module.name` | Tên hiển thị của module nguồn. |
+| `module.event.type` | Type of event emitted. |
+| `module.identifier` | Identifier of the source module. |
+| `module.name` | Display name of the source module. |
 
-Metric riêng cho event type có `module.identifier` và `module.name`; event type đã nằm trong tên meter. Có thể thêm tag nghiệp vụ hữu hạn vào metric riêng thông qua `ModulithEventMetricsCustomizer`.
+Individual per-event-type metrics carry `module.identifier` and `module.name`; the event type is already in the meter name. Bounded business tags can be added to individual metrics via `ModulithEventMetricsCustomizer`.
 
-Ví dụ bật các chức năng Actuator và observability bằng starter Insight:
+Example enabling Actuator and observability features via the Insight starter:
 
 ~~~groovy
 dependencies {
@@ -82,9 +82,9 @@ dependencies {
 }
 ~~~
 
-Ứng dụng vẫn cần dependency exporter/registry phù hợp để đưa metrics đến Prometheus hoặc hệ thống giám sát khác. Nếu cần Event Publication Registry bền vững, thêm starter lưu publication theo công nghệ persistence đang dùng, ví dụ JDBC hoặc JPA; Insight không tự thay thế cấu hình persistence cho event publication log.
+The application still needs an appropriate exporter/registry dependency to ship metrics to Prometheus or another monitoring system. If you need a durable Event Publication Registry, add the publication storage starter matching your persistence technology, such as JDBC or JPA; Insight does not replace persistence configuration for the event publication log.
 
-Có thể thêm tag có số lượng giá trị hữu hạn vào counter riêng của một event type bằng `ModulithEventMetricsCustomizer`:
+You can add bounded-value tags to an event type's individual counter via `ModulithEventMetricsCustomizer`:
 
 ~~~java
 import com.example.shop.order.OrderPlaced;
@@ -104,17 +104,17 @@ class EventMetricsConfiguration {
 }
 ~~~
 
-Ví dụ dùng tag hằng để minh họa extension point. Nếu lấy giá trị từ event, chỉ chọn tập giá trị hữu hạn như channel hoặc outcome đã chuẩn hóa; không gắn order ID, user ID hay correlation ID vào metric.
+The example uses a constant tag to illustrate the extension point. When deriving values from the event, choose only a finite value set such as a normalized channel or outcome; never attach order IDs, user IDs, or correlation IDs to metrics.
 
-### 3.1. Prometheus thường chuẩn hóa tên meter
+### 3.1. Prometheus Typically Normalizes Meter Names
 
-Với Prometheus registry, dấu chấm trong tên Micrometer thường được đổi thành dấu gạch dưới và counter thường có hậu tố `_total`. Metric tổng vì thế thường xuất hiện như:
+With the Prometheus registry, dots in Micrometer names are usually converted to underscores and counters typically receive a `_total` suffix. The aggregated metric therefore commonly appears as:
 
 ~~~text
 module_events_published_total
 ~~~
 
-Các tag có thể xuất hiện như:
+Tags may appear as:
 
 ~~~text
 module_event_type
@@ -122,11 +122,11 @@ module_identifier
 module_name
 ~~~
 
-Tên cuối cùng phụ thuộc registry, exporter và phiên bản. Trước khi viết query, hãy mở `/actuator/prometheus` hoặc trang scrape của Prometheus để xác nhận **tên series và label thực tế**. Không đoán tên từ tên Java class.
+Final names depend on the registry, exporter, and version. Before writing queries, open `/actuator/prometheus` or Prometheus's scrape page to confirm **actual series and label names**. Do not guess names from Java class names.
 
-### 3.2. Query publish rate
+### 3.2. Querying Publish Rate
 
-Ví dụ PromQL tổng hợp tốc độ publish theo module nguồn và event type:
+PromQL example aggregating publish rate by source module and event type:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -134,9 +134,9 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Đây là số event publish trung bình mỗi giây trong cửa sổ 5 phút. Dùng `rate()` thay vì lấy chênh lệch raw counter giữa hai lần scrape; `rate()` xử lý counter reset do process restart tốt hơn.
+This is the average events published per second over a 5-minute window. Use `rate()` instead of taking raw counter differences between two scrapes; `rate()` handles counter resets caused by process restarts properly.
 
-Nếu dashboard chỉ quan tâm một event:
+If the dashboard cares about a single event:
 
 ~~~promql
 sum by (module_identifier) (
@@ -144,17 +144,17 @@ sum by (module_identifier) (
 )
 ~~~
 
-Label filter chỉ dùng được nếu series thực tế có label `module_event_type` và giá trị khớp. Nếu metric riêng theo event type được chọn, tên meter đã chứa module/type và query sẽ khác.
+Label filtering works only if the actual series includes the `module_event_type` label and matching values. If you choose an individual per-event-type metric instead, the meter name already embeds module/type and the query will differ.
 
-## 4. Event Publication Registry cho biết listener đã xử lý tới đâu
+## 4. Event Publication Registry Shows How Far Listeners Got
 
-Spring Modulith cung cấp **Event Publication Registry** để ghi lại publication cho các transactional event listeners. Khi event được publish, registry xác định các listener mục tiêu và ghi một entry cho mỗi listener như một phần của transaction nghiệp vụ ban đầu. Khi listener chạy thành công, entry được đánh dấu hoàn tất; nếu listener thất bại, entry vẫn incomplete để có thể điều tra hoặc resubmit.
+Spring Modulith provides the **Event Publication Registry** to record publications for transactional event listeners. When an event is published, the registry identifies target listeners and writes one entry per listener as part of the initial business transaction. When a listener succeeds, the entry is marked completed; if the listener fails, the entry remains incomplete so it can be investigated or resubmitted.
 
-Mặc định, registry theo dõi các listener được annotate hoặc meta-annotate bằng `@TransactionalEventListener`. `@ApplicationModuleListener` là cách khai báo listener theo mô hình Spring Modulith và thuộc nhóm listener transactional này. Có thể thay đổi annotation kích hoạt registry bằng property `spring.modulith.events.registry-trigger-annotation`.
+By default, the registry tracks listeners annotated or meta-annotated with `@TransactionalEventListener`. `@ApplicationModuleListener` is Spring Modulith's listener declaration and belongs to this transactional listener group. You can change the trigger annotation via `spring.modulith.events.registry-trigger-annotation`.
 
-### 4.1. Publication-target là đơn vị thích hợp để đo delivery
+### 4.1. Publication-Target Is the Right Unit for Measuring Delivery
 
-Ví dụ:
+Example:
 
 ~~~text
 Order module publishes OrderPlaced #101
@@ -166,65 +166,65 @@ Registry records:
   (OrderPlaced #101, notification listener)
 ~~~
 
-Một event tạo hai entry. Nếu inventory hoàn tất còn notification thất bại, dashboard nên cho thấy:
+One event creates two entries. If `inventory` completes while `notification` fails, the dashboard should show:
 
-| Listener target | Publication count | Completed | Failed/incomplete |
+| Listener Target | Publication Count | Completed | Failed/Incomplete |
 | --- | ---: | ---: | ---: |
 | `inventory` | 1 | 1 | 0 |
 | `notification` | 1 | 0 | 1 |
 
-Tổng events published vẫn là 1. Tổng publication-target là 2. Đây là lý do panel delivery gap phải group theo **event type + listener target**.
+Total events published is still 1. Total publication-targets is 2. That is why a delivery gap panel must group by **event type + listener target**.
 
-### 4.2. Những trạng thái nên hiển thị riêng
+### 4.2. States That Should Be Displayed Separately
 
-| Status | Cách hiểu khi vận hành | Panel gợi ý |
+| Status | Operational Interpretation | Suggested Panel |
 | --- | --- | --- |
-| `PUBLISHED` | Đã ghi nhận, đang chờ hoặc sắp được xử lý. | Pending queue. |
-| `PROCESSING` | Listener đã claim publication và đang chạy. | In-flight. |
-| `COMPLETED` | Listener đã kết thúc thành công. | Successful handling. |
-| `FAILED` | Listener ném lỗi hoặc publication được đánh dấu stale. | Failure backlog. |
-| `RESUBMITTED` | Publication lỗi đã được đưa lại vào hàng xử lý. | Retry backlog. |
-| `ABANDONED` | Chính sách dừng retry cho publication lỗi. | Terminal failures / cần can thiệp. |
+| `PUBLISHED` | Recorded, waiting or about to be processed. | Pending queue. |
+| `PROCESSING` | Listener claimed the publication and is running. | In-flight. |
+| `COMPLETED` | Listener finished successfully. | Successful handling. |
+| `FAILED` | Listener threw an error or publication was marked stale. | Failure backlog. |
+| `RESUBMITTED` | Failed publication placed back in the processing queue. | Retry backlog. |
+| `ABANDONED` | Policy stopped retrying the failed publication. | Terminal failures / needs intervention. |
 
-Không cộng `FAILED` và `ABANDONED` vào `COMPLETED`. `RESUBMITTED` là trạng thái quay lại xử lý, không phải một event nghiệp vụ mới.
+Do not add `FAILED` and `ABANDONED` into `COMPLETED`. `RESUBMITTED` is a state returning to processing, not a new business event.
 
-### 4.3. Registry không đại diện cho mọi kiểu listener
+### 4.3. The Registry Does Not Represent Every Type of Listener
 
-Registry ghi publication cho transactional listeners theo trigger annotation đã cấu hình. Một `@EventListener` thông thường, một consumer Kafka bên ngoài hoặc một tác vụ không tham gia registry có thể không tạo entry. Nếu dashboard cần đo các luồng đó, phải instrument riêng tại consumer/handler hoặc lấy số liệu từ broker.
+The registry records publications for transactional listeners matching the configured trigger annotation. A plain `@EventListener`, an external Kafka consumer, or a task outside the registry may not create entries. If the dashboard needs to measure those flows, instrument the consumer/handler separately or pull metrics from the broker.
 
-**Không diễn giải “không có registry entry” thành “không có listener”.** Trước hết xác nhận listener thuộc tập mà registry theo dõi.
+**Do not interpret "no registry entry" as "no listener".** First confirm whether the listener belongs to the set tracked by the registry.
 
-## 5. Định nghĩa dashboard trước khi viết query
+## 5. Define Dashboard Semantics Before Writing Queries
 
-Đặt ra quy ước metric trước để tất cả panel có thể đối chiếu cùng một ngữ nghĩa:
+Establish a metric convention up front so all panels share consistent semantics:
 
-| Metric logic | Loại | Labels gợi ý | Ý nghĩa |
+| Logical Metric | Type | Suggested Labels | Meaning |
 | --- | --- | --- | --- |
-| `module.events.published` | Counter có sẵn | `module.identifier`, `module.event.type` | Event được module nguồn publish. |
-| `application.event.deliveries` | Counter custom hoặc dữ liệu registry | `event.type`, `listener.module` | Publication-target được tạo. |
-| `application.events.handled` | Counter custom | `event.type`, `listener.module` | Listener xử lý và commit thành công. |
-| `application.event.publications` | Gauge custom | `status`, `event.type`, `listener.module` | Số publication hiện có theo trạng thái. |
-| `application.event.oldest.pending.seconds` | Gauge custom | `event.type`, `listener.module` | Tuổi của publication pending lâu nhất. |
-| `application.event.handling.duration` | Timer/Histogram | `event.type`, `listener.module` | Thời gian listener xử lý. |
+| `module.events.published` | Built-in Counter | `module.identifier`, `module.event.type` | Event published by the source module. |
+| `application.event.deliveries` | Custom Counter or registry data | `event.type`, `listener.module` | Publication-target created. |
+| `application.events.handled` | Custom Counter | `event.type`, `listener.module` | Listener processed and committed successfully. |
+| `application.event.publications` | Custom Gauge | `status`, `event.type`, `listener.module` | Current publications by status. |
+| `application.event.oldest.pending.seconds` | Custom Gauge | `event.type`, `listener.module` | Age of the oldest pending publication. |
+| `application.event.handling.duration` | Timer/Histogram | `event.type`, `listener.module` | Listener processing duration. |
 
-Các tên `application.*` là **quy ước do ứng dụng xây dựng**, không phải metric mặc định của Spring Modulith. Nếu lấy số liệu trực tiếp từ Event Publication Registry, cần một read adapter hoặc scheduled collector để chuyển trạng thái thành gauge; không có sẵn một counter tổng quát `module.events.handled`.
+The `application.*` names are **application-defined conventions**, not default Spring Modulith metrics. If reading directly from the Event Publication Registry, you need a read adapter or scheduled collector to turn states into gauges; there is no built-in general `module.events.handled` counter.
 
-### 5.1. Xác định “handled” có nghĩa là gì
+### 5.1. Defining What "Handled" Means
 
-Trước khi tạo metric, thống nhất một trong các mốc:
+Before creating the metric, agree on one of these milestones:
 
-- **Started:** listener đã bắt đầu thực thi.
-- **Returned successfully:** phương thức listener trả về không có exception.
-- **Committed:** transaction xử lý listener đã commit.
-- **Business effect completed:** tác dụng phụ nghiệp vụ đã được xác nhận, ví dụ thông báo đã được nhà cung cấp chấp nhận.
+- **Started:** the listener began executing.
+- **Returned successfully:** the listener method returned without an exception.
+- **Committed:** the listener's processing transaction committed.
+- **Business effect completed:** the business side effect was confirmed, e.g., the notification was accepted by the provider.
 
-Các mốc này không tương đương. Ví dụ, listener có thể commit một notification request vào database nhưng email chưa được gửi. Metric `handled` nên mô tả chính xác mốc mà nhóm vận hành muốn giám sát.
+These milestones are not equivalent. For example, a listener may commit a notification request to the database before the email has actually been sent. The `handled` metric should describe the exact milestone the operations team wants to monitor.
 
-Với `@ApplicationModuleListener`, một định nghĩa hữu ích là **listener transaction đã commit thành công**. Nếu dùng custom counter, tăng counter sau commit để tránh đếm thành công cho transaction sau đó rollback.
+With `@ApplicationModuleListener`, a useful definition is **the listener transaction committed successfully**. If using a custom counter, increment it after commit to avoid counting a transaction that later rolls back.
 
-## 6. Tạo counter handling sau commit
+## 6. Creating a Post-Commit Handling Counter
 
-Ví dụ dưới đây tạo counter theo event type và listener module. Counter được tăng trong callback `afterCommit`, khi transaction của listener đã commit:
+The example below creates a counter by event type and listener module. The counter increments in an `afterCommit` callback once the listener's transaction has committed:
 
 ~~~java
 package com.example.shop.observability;
@@ -267,7 +267,7 @@ public class EventHandlingMetrics {
 }
 ~~~
 
-Dùng helper trong listener:
+Using the helper in a listener:
 
 ~~~java
 package com.example.shop.notification;
@@ -293,28 +293,28 @@ class OrderPlacedListener {
     }
 
     private void createNotificationRequest(String orderId) {
-        // Lưu notification request trong transaction của listener.
+        // Save notification request inside the listener's transaction.
     }
 }
 ~~~
 
-`@ApplicationModuleListener` cung cấp mô hình listener bất đồng bộ và transactional của Spring Modulith. Callback chỉ tăng counter khi transaction commit. Nếu handler ném exception hoặc transaction rollback, callback `afterCommit` không chạy.
+`@ApplicationModuleListener` provides Spring Modulith's asynchronous and transactional listener model. The callback increments the counter only when the transaction commits. If the handler throws an exception or the transaction rolls back, `afterCommit` does not run.
 
-### Giới hạn của counter custom
+### Limitations of a Custom Counter
 
-- Counter Micrometer trong process là telemetry, không phải sổ cái bền vững. Restart có thể reset số liệu.
-- Nếu process dừng ngay sau commit nhưng trước callback cập nhật registry, counter có thể thiếu một lần tăng.
-- Nếu listener có nhiều side effect bên ngoài transaction (gửi email, gọi HTTP), commit database không chứng minh side effect đó đã hoàn tất.
-- Counter này đo số lần listener transaction commit; nếu chính sách retry hoặc completion mode cho phép cùng publication được thực thi lại sau một commit, nó có thể đếm nhiều lần cho một publication. Dùng trạng thái registry nếu cần số publication-target duy nhất đã hoàn tất.
-- Với consumer không có transaction, định nghĩa `handled` là “method returned successfully” và ghi rõ trong tên/description.
+- An in-process Micrometer counter is telemetry, not a durable ledger. Restarts can reset numbers.
+- If the process stops right after commit but before the callback updates the registry, the counter may miss one increment.
+- If the listener performs side effects outside the transaction (sending email, HTTP calls), a database commit does not prove those side effects completed.
+- This counter measures listener transaction commits; if retry policy or completion mode allows the same publication to execute again after a commit, it may count multiple times for one publication. Use registry state when you need the exact number of unique completed publication-targets.
+- For non-transactional consumers, define `handled` as "method returned successfully" and state that explicitly in the name/description.
 
-Do đó, **Event Publication Registry vẫn là nguồn trạng thái bền vững cho publication-target** khi được cấu hình persistence. Counter custom dùng để vẽ tốc độ và xu hướng; không thay thế registry hoặc dữ liệu nghiệp vụ.
+Therefore, **the Event Publication Registry remains the durable source of state for publication-targets** when persistence is configured. Custom counters are for plotting rates and trends; they do not replace the registry or business data.
 
-## 7. Tạo gauge cho backlog từ Event Publication Registry
+## 7. Creating Backlog Gauges from the Event Publication Registry
 
-Một panel backlog cần biết hiện tại có bao nhiêu publication đang `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED` hoặc `ABANDONED`.
+A backlog panel needs to know how many publications are currently `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED`, or `ABANDONED`.
 
-Spring Modulith cung cấp API `EventPublicationRegistry.findIncompletePublications()` để đọc publication chưa hoàn tất. Các publication có status và thông tin target. Có thể xây dựng một adapter đọc dữ liệu này và cập nhật gauge theo nhóm:
+Spring Modulith provides `EventPublicationRegistry.findIncompletePublications()` to read incomplete publications. Publications carry status and target information. You can build an adapter that reads this data and updates gauges by group:
 
 ~~~text
 application_event_publications{
@@ -336,37 +336,37 @@ application_event_publications{
 } 2
 ~~~
 
-Đây là **series minh họa** cho adapter do ứng dụng xây dựng, không phải tên metric hoặc endpoint mặc định của Spring Modulith.
+These are **illustrative series** for an application-built adapter, not default metric names or endpoints of Spring Modulith.
 
-Với trạng thái `ABANDONED` (Spring Modulith 2.2+), hãy đọc qua API `AbandonedEventPublications` hoặc adapter persistence tương ứng; đừng mặc định rằng API incomplete bao gồm cả publication đã bị dừng retry. Giữ abandoned thành một panel riêng để operator quyết định có cần can thiệp thủ công hay không.
+For the `ABANDONED` status (Spring Modulith 2.2+), read via the `AbandonedEventPublications` API or corresponding persistence adapter; do not assume the incomplete API includes publications whose retries have been stopped. Keep abandoned in a separate panel so operators can decide whether manual intervention is needed.
 
-### 7.1. Cách đọc registry
+### 7.1. How to Read the Registry
 
-Với volume nhỏ, có thể dùng API registry để lấy tập incomplete rồi group theo status, event type và target. Với hệ thống nhiều publication, tránh quét toàn bộ bảng/collection mỗi lần Prometheus scrape. Thay vào đó:
+At low volume, you can use the registry API to fetch incomplete publications and group by status, event type, and target. In high-volume systems, avoid scanning the entire table/collection on every Prometheus scrape. Instead:
 
-1. Dùng query aggregate theo status/target ở persistence layer, có index phù hợp.
-2. Hoặc cập nhật một read model/bảng tổng hợp khi publication đổi trạng thái.
-3. Hoặc chạy scheduled collector với chu kỳ có giới hạn, cache kết quả và đo thời gian truy vấn.
+1. Use an aggregate query by status/target at the persistence layer, backed by appropriate indexes.
+2. Or update a read model/summary table when a publication changes state.
+3. Or run a scheduled collector on a bounded interval, cache the result, and measure query duration.
 
-Schema persistence khác nhau giữa JDBC, JPA, MongoDB và các store khác. Không giả định một câu SQL hoặc tên bảng áp dụng cho mọi implementation. Giữ logic đọc trạng thái trong adapter riêng để thay persistence mà không làm hỏng dashboard.
+Persistence schemas differ across JDBC, JPA, MongoDB, and other stores. Do not assume a single SQL statement or table name applies to every implementation. Keep status-reading logic inside a dedicated adapter so persistence can change without breaking the dashboard.
 
-### 7.2. Đếm trạng thái thế nào?
+### 7.2. How to Count States?
 
-| Nhóm hiển thị | Công thức |
+| Display Group | Formula |
 | --- | --- |
-| **Waiting** | Số `PUBLISHED` + `RESUBMITTED`. |
-| **In flight** | Số `PROCESSING`. |
-| **Failed** | Số `FAILED`. |
-| **Abandoned** | Số `ABANDONED`. |
-| **Outstanding** | Waiting + In flight + Failed, nếu chính sách vận hành vẫn theo dõi failed để retry. |
+| **Waiting** | Count of `PUBLISHED` + `RESUBMITTED`. |
+| **In flight** | Count of `PROCESSING`. |
+| **Failed** | Count of `FAILED`. |
+| **Abandoned** | Count of `ABANDONED`. |
+| **Outstanding** | Waiting + In flight + Failed, if operational policy still tracks failed entries for retry. |
 
-`ABANDONED` là trạng thái terminal theo chính sách; hiển thị riêng để operator quyết định can thiệp. Không gộp nó vào pending có thể retry.
+`ABANDONED` is a policy-driven terminal state; display it separately so operators can decide on intervention. Do not merge it into retryable pending work.
 
-## 8. Query PromQL cho các panel chính
+## 8. PromQL Queries for Core Panels
 
-Các query dưới đây giả định tên series/labels đã được xác nhận trên `/actuator/prometheus` và các metric custom đã được triển khai. Micrometer/Prometheus có thể chuẩn hóa dấu chấm thành dấu gạch dưới.
+The queries below assume series/label names have been verified at `/actuator/prometheus` and custom metrics have been implemented. Micrometer/Prometheus may normalize dots to underscores.
 
-### Panel A — Publish rate theo event type
+### Panel A — Publish Rate by Event Type
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -376,7 +376,7 @@ sum by (module_identifier, module_event_type) (
 
 **Visualization:** Time series. Unit: events/second. Legend: `{{module_identifier}} / {{module_event_type}}`.
 
-### Panel B — Handling success rate theo listener target
+### Panel B — Handling Success Rate by Listener Target
 
 ~~~promql
 sum by (listener_module, event_type) (
@@ -386,7 +386,7 @@ sum by (listener_module, event_type) (
 
 **Visualization:** Time series. Unit: successful listener transactions/second. Legend: `{{listener_module}} / {{event_type}}`.
 
-### Panel C — Pending theo trạng thái
+### Panel C — Pending by Status
 
 ~~~promql
 sum by (listener_module, event_type, status) (
@@ -396,9 +396,9 @@ sum by (listener_module, event_type, status) (
 )
 ~~~
 
-**Visualization:** Stacked time series hoặc bar gauge. Tách `PROCESSING` khỏi waiting để biết listener đang bận hay queue đang tích lũy.
+**Visualization:** Stacked time series or bar gauge. Separate `PROCESSING` from waiting so you can tell whether listeners are busy or the queue is piling up.
 
-### Panel D — Failed và abandoned
+### Panel D — Failed and Abandoned
 
 ~~~promql
 sum by (listener_module, event_type, status) (
@@ -408,11 +408,11 @@ sum by (listener_module, event_type, status) (
 )
 ~~~
 
-**Visualization:** Bar gauge hoặc table. Màu cảnh báo nên phân biệt failed có thể retry và abandoned cần can thiệp.
+**Visualization:** Bar gauge or table. Alert colors should distinguish retryable `FAILED` from `ABANDONED` requiring intervention.
 
-### Panel E — Handling duration
+### Panel E — Handling Duration
 
-Nếu ứng dụng ghi histogram `application.event.handling.duration`:
+If the application records an `application.event.handling.duration` histogram:
 
 ~~~promql
 histogram_quantile(
@@ -423,11 +423,11 @@ histogram_quantile(
 )
 ~~~
 
-**Visualization:** Time series. Unit: seconds. p95 tăng thường là tín hiệu sớm cho thấy backlog sẽ tăng nếu tốc độ publish không đổi.
+**Visualization:** Time series. Unit: seconds. Rising p95 is often an early signal that backlog will grow if publish rates stay constant.
 
-### Panel F — Tỷ lệ listener lỗi
+### Panel F — Listener Failure Ratio
 
-Nếu có counter attempts và success với cùng semantics:
+If attempts and failure counters exist with matching semantics:
 
 ~~~promql
 sum by (listener_module, event_type) (
@@ -442,15 +442,15 @@ clamp_min(
 )
 ~~~
 
-Đơn vị là tỷ lệ từ 0 đến 1; nhân 100 để hiển thị phần trăm. Không dùng `FAILED` gauge hiện tại chia cho publish rate vì một bên là số lượng tồn tại ở thời điểm scrape, bên kia là tốc độ theo thời gian.
+The unit is a ratio from 0 to 1; multiply by 100 to display as a percentage. Do not divide the current `FAILED` gauge by the publish rate because one is an instantaneous count at scrape time while the other is a rate over time.
 
-## 9. Panel “delivery gap” nên tính thế nào?
+## 9. How Should the "Delivery Gap" Panel Be Computed?
 
-Có hai cách hợp lệ, tùy nguồn dữ liệu.
+There are two valid approaches, depending on data sources.
 
-### Cách 1 — Dùng backlog hiện tại theo registry
+### Approach 1 — Use Current Backlog from the Registry
 
-Với mỗi listener target, hiển thị:
+For each listener target, display:
 
 ~~~promql
 sum by (listener_module, event_type) (
@@ -460,18 +460,18 @@ sum by (listener_module, event_type) (
 )
 ~~~
 
-Đây là số publication-target chưa hoàn tất tại thời điểm scrape. Có thể tạo một stat tổng và một time series theo listener module. Nếu operator chỉ muốn biết queue đang chờ, bỏ `FAILED` và hiển thị failed riêng.
+This is the number of incomplete publication-targets at scrape time. You can build a total stat and a time series by listener module. If operators only want the waiting queue, exclude `FAILED` and show failed separately.
 
-**Ưu điểm:** phản ánh trạng thái hiện tại của registry, không cần suy luận từ chênh lệch hai counter. `PUBLISHED`, `PROCESSING` và `RESUBMITTED` cho thấy lượng công việc chưa xong; `FAILED` cho thấy phần cần retry hoặc xử lý thủ công.
+**Advantage:** reflects the current registry state without needing to infer from differences between two counters. `PUBLISHED`, `PROCESSING`, and `RESUBMITTED` show unfinished work; `FAILED` shows what needs retry or manual handling.
 
-### Cách 2 — Trừ hai counter cùng cấp và cùng semantics
+### Approach 2 — Subtract Two Same-Level Counters with Matching Semantics
 
-Nếu ứng dụng có:
+If the application provides:
 
-- `application_event_deliveries_total`: tăng một lần khi tạo publication-target.
-- `application_events_handled_total`: tăng một lần sau khi target hoàn tất thành công.
+- `application_event_deliveries_total`: increments once when a publication-target is created.
+- `application_events_handled_total`: increments once after the target completes successfully.
 
-Thì có thể xem tốc độ chênh lệch theo cùng `listener_module` và `event_type`:
+Then you can inspect the rate difference grouped by the same `listener_module` and `event_type`:
 
 ~~~promql
 sum by (listener_module, event_type) (
@@ -483,11 +483,11 @@ sum by (listener_module, event_type) (
 )
 ~~~
 
-Giá trị dương kéo dài nghĩa là delivery rate đang cao hơn completion rate trong cửa sổ đó. Giá trị âm có thể xuất hiện tạm thời khi listener xử lý backlog cũ nhanh hơn tốc độ publish mới.
+A sustained positive value means the delivery rate exceeds the completion rate in that window. A temporary negative value can occur while listeners drain an old backlog faster than new events are published.
 
-**Không áp dụng công thức này cho `module.events.published_total - application.events.handled_total`** nếu một event có nhiều listener hoặc hai metric có định nghĩa khác nhau. Cần một counter delivery theo từng target, hoặc dùng backlog gauge từ registry.
+**Do not apply this formula to `module.events.published_total - application.events.handled_total`** when an event has multiple listeners or the two metrics have different definitions. You need a per-target delivery counter, or a backlog gauge from the registry.
 
-## 10. Bố cục dashboard Grafana
+## 10. Grafana Dashboard Layout
 
 ~~~text
 ┌──────────────────────┬──────────────────────┬──────────────────────┐
@@ -504,40 +504,40 @@ Giá trị dương kéo dài nghĩa là delivery rate đang cao hơn completion 
 └────────────────────────────────────────────────────────────────────┘
 ~~~
 
-### Biến lọc nên có
+### Recommended Filter Variables
 
-- `source_module`: module phát event.
-- `event_type`: loại domain event.
-- `listener_module`: module nhận event.
-- `environment`: môi trường triển khai.
-- `application`: service hoặc instance group.
+- `source_module`: module emitting the event.
+- `event_type`: domain event type.
+- `listener_module`: module receiving the event.
+- `environment`: deployment environment.
+- `application`: service or instance group.
 
-Giữ label hữu hạn. Không tạo dashboard variable dựa trên `eventId`, `orderId`, `customerId` hoặc trace ID vì cardinality lớn và có thể chứa dữ liệu nhạy cảm.
+Keep labels bounded. Do not create dashboard variables based on `eventId`, `orderId`, `customerId`, or trace ID because of high cardinality and potential sensitive data.
 
-### Table điều tra
+### Investigation Table
 
-Một bảng drill-down có thể gồm:
+A drill-down table can include:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| Source module | Module phát event. |
-| Event type | Loại event. |
-| Listener module | Module xử lý publication-target. |
-| `PUBLISHED` | Số đang chờ. |
-| `PROCESSING` | Số đang chạy. |
-| `COMPLETED` | Số hoàn tất trong khoảng thời gian được chọn, nếu store còn giữ. |
-| `FAILED` | Số lỗi. |
-| `ABANDONED` | Số đã dừng retry. |
-| Oldest age | Tuổi publication chưa hoàn tất lâu nhất. |
-| p95 handling | Thời gian xử lý p95. |
+| Source module | Module emitting the event. |
+| Event type | Event type. |
+| Listener module | Module processing the publication-target. |
+| `PUBLISHED` | Waiting count. |
+| `PROCESSING` | Running count. |
+| `COMPLETED` | Completed count in the selected range, if still retained by the store. |
+| `FAILED` | Failed count. |
+| `ABANDONED` | Count stopped from retrying. |
+| Oldest age | Age of the oldest incomplete publication. |
+| p95 handling | p95 handling duration. |
 
-Nếu completion mode là `DELETE`, completed entries bị xóa khỏi registry nên không thể dựng lịch sử completion bằng cách đếm bảng hiện tại. Dùng counter/time series hoặc archive riêng nếu dashboard cần lịch sử.
+If completion mode is `DELETE`, completed entries are deleted from the registry, so completion history cannot be built by counting the current table. Use counters/time series or a separate archive if the dashboard needs history.
 
-## 11. Cảnh báo khi backlog tăng
+## 11. Alerting When Backlog Grows
 
-Alert cần gắn với mục tiêu vận hành, không chỉ một giá trị cố định. Các rule minh họa:
+Alerts should tie to operational targets, not just arbitrary fixed numbers. Illustrative rules:
 
-### Pending tồn tại quá lâu
+### Pending Persisting Too Long
 
 ~~~promql
 application_event_oldest_pending_seconds{
@@ -545,9 +545,9 @@ application_event_oldest_pending_seconds{
 } > 300
 ~~~
 
-Ví dụ cảnh báo khi publication chờ hơn 5 phút. Chọn ngưỡng theo SLA của event: email notification có thể chấp nhận độ trễ khác với reserve inventory hoặc payment workflow.
+Example alert when a publication waits longer than 5 minutes. Pick thresholds according to the event's SLA: email notifications tolerate different delays than inventory reservations or payment workflows.
 
-### Failed publication tăng
+### Rising Failed Publications
 
 ~~~promql
 sum by (listener_module, event_type) (
@@ -555,9 +555,9 @@ sum by (listener_module, event_type) (
 ) > 0
 ~~~
 
-Có thể dùng warning khi xuất hiện failure và critical khi số lượng/tuổi vượt ngưỡng. Nếu hệ thống có lỗi transient và retry tự động, thêm thời gian `for:` để tránh alert do một lỗi rất ngắn.
+You can fire a warning when failures appear and critical when count/age exceeds a threshold. If the system has transient errors with automatic retries, add a `for:` duration to avoid paging on brief glitches.
 
-### Publish nhanh hơn handling trong thời gian kéo dài
+### Publishing Faster Than Handling for a Sustained Period
 
 ~~~promql
 (
@@ -571,155 +571,155 @@ Có thể dùng warning khi xuất hiện failure và critical khi số lượng
 ) > 0
 ~~~
 
-Kết hợp điều kiện outstanding backlog đang tăng để tránh báo động khi listener đang drain backlog cũ hoặc khi rate chỉ dao động ngắn.
+Combine this with a rising outstanding backlog condition so it does not alert while listeners are draining an existing backlog or during brief rate fluctuations.
 
-### Alert cần đi kèm hành động
+### Alerts Should Pair with Actions
 
-| Điều kiện | Hành động điều tra |
+| Condition | Investigation Action |
 | --- | --- |
-| Pending tăng, processing thấp | Kiểm tra scheduler, executor, listener registration và worker capacity. |
-| Processing tăng, p95 tăng | Kiểm tra downstream dependency, lock, database và thread pool. |
-| Failed tăng | Kiểm tra exception, payload, schema compatibility và retry policy. |
-| Abandoned tăng | Xem AbandonPolicy, completion attempts và quy trình can thiệp thủ công. |
-| Publish giảm đột ngột | Kiểm tra traffic nghiệp vụ và publisher; không kết luận listener lỗi. |
-| Handling giảm nhưng publish ổn định | Kiểm tra consumer/listener, database và downstream. |
+| Pending rising, processing low | Check scheduler, executor, listener registration, and worker capacity. |
+| Processing rising, p95 rising | Check downstream dependencies, locks, database, and thread pools. |
+| Failed rising | Check exceptions, payloads, schema compatibility, and retry policy. |
+| Abandoned rising | Inspect `AbandonPolicy`, completion attempts, and manual intervention runbook. |
+| Publish drops suddenly | Check business traffic and publisher; do not conclude listeners failed. |
+| Handling drops while publish stays steady | Check consumer/listener, database, and downstreams. |
 
-## 12. Đọc dashboard qua ví dụ
+## 12. Reading the Dashboard Through an Example
 
-Giả sử trong 5 phút có:
+Suppose over 5 minutes we observe:
 
-| Event type | Published events | Listener targets/event | Target deliveries | Completed | Pending/failed |
+| Event Type | Published Events | Listener Targets/Event | Target Deliveries | Completed | Pending/Failed |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `OrderPlaced` | 100 | 2 | 200 | 190 | 10 |
 | `PaymentAuthorized` | 80 | 1 | 80 | 80 | 0 |
 | `ShipmentRequested` | 50 | 1 | 50 | 35 | 15 |
 
-Dashboard cho thấy:
+The dashboard shows:
 
-- `OrderPlaced`: 10 target deliveries chưa hoàn tất. Drill-down có thể cho thấy 7 pending và 3 failed ở notification.
-- `PaymentAuthorized`: publish và handling đang cân bằng.
-- `ShipmentRequested`: 15 target deliveries chưa hoàn tất; cần kiểm tra listener logistics và downstream carrier API.
+- `OrderPlaced`: 10 target deliveries incomplete. Drill-down may reveal 7 pending and 3 failed in `notification`.
+- `PaymentAuthorized`: publishing and handling are balanced.
+- `ShipmentRequested`: 15 target deliveries incomplete; inspect the `logistics` listener and downstream carrier API.
 
-Nếu lấy 230 event publications trừ 305 listener completions, kết quả âm 75 có thể bị hiểu nhầm là không có backlog hoặc hệ thống đã xử lý “dư” 75 event. Thực tế có 25 target deliveries chưa hoàn tất; phần chênh lệch còn lại đến từ fan-out của `OrderPlaced`, được hai listener nhận. **Đơn vị so sánh quyết định kết luận của dashboard.**
+If you subtracted 305 listener completions from 230 event publications, the result of -75 could be misread as having zero backlog or having processed 75 "extra" events. In reality, 25 target deliveries remain incomplete; the remaining difference comes from `OrderPlaced` fanning out to two listeners. **The unit of comparison determines the dashboard's conclusion.**
 
-## 13. Các yếu tố làm sai lệch chênh lệch
+## 13. Factors That Distort the Gap
 
-### 13.1. Fan-out và conditional listeners
+### 13.1. Fan-Out and Conditional Listeners
 
-Một event có thể có nhiều listener; số listener có thể thay đổi theo profile, điều kiện hoặc phiên bản triển khai. Không nhân tổng event publish với một hệ số fan-out cố định nếu tập listener không ổn định. Registry theo target là nguồn tốt hơn để biết publication nào thực sự được tạo.
+An event can have multiple listeners; the listener count can vary by profile, condition, or deployed version. Do not multiply total published events by a fixed fan-out factor if the listener set is not constant. The per-target registry is a better source for knowing which publications were actually created.
 
-### 13.2. Retry và resubmission
+### 13.2. Retries and Resubmission
 
-Resubmit một publication không tạo ra một event nghiệp vụ mới. Nếu custom counter `attempted` tăng mỗi lần listener chạy, nó sẽ đếm số lần thử; `deliveries` chỉ nên tăng khi publication-target được tạo lần đầu. Đặt tên metric theo đúng semantics để không trừ nhầm số lần thử với số publication.
+Resubmitting a publication does not create a new business event. If a custom `attempted` counter increments each time a listener runs, it counts attempts; `deliveries` should increment only when a publication-target is first created. Name metrics to match exact semantics so you never subtract attempt counts from publication counts by mistake.
 
-### 13.3. Completion mode
+### 13.3. Completion Modes
 
-Spring Modulith hỗ trợ các completion mode:
+Spring Modulith supports completion modes:
 
-- `UPDATE`: cập nhật entry thành completed; đây là mặc định.
-- `DELETE`: xóa entry khi hoàn tất; tiết kiệm dữ liệu lưu trữ nhưng mất khả năng tra cứu completed publications từ registry.
-- `ARCHIVE`: chuyển entry hoàn tất sang archive store.
+- `UPDATE`: updates the entry to completed; this is the default.
+- `DELETE`: deletes the entry upon completion; saves storage space but loses the ability to query completed publications from the registry.
+- `ARCHIVE`: moves completed entries to an archive store.
 
-Nếu dashboard cần lịch sử completion, dùng `UPDATE` hoặc `ARCHIVE`, hoặc duy trì counter/warehouse riêng. `DELETE` phù hợp khi chỉ cần theo dõi incomplete publications và không cần tra cứu lịch sử completed trong registry.
+If the dashboard needs completion history, use `UPDATE` or `ARCHIVE`, or maintain separate counters/warehouses. `DELETE` fits when you only need to track incomplete publications and do not need completed history in the registry.
 
-### 13.4. Staleness và publication bị kẹt
+### 13.4. Staleness and Stuck Publications
 
-Publication có thể nằm lâu ở `PUBLISHED`, `PROCESSING` hoặc `RESUBMITTED` nếu ứng dụng crash hoặc listener bị treo. Spring Modulith 2.0 cung cấp Staleness Monitor; monitor chỉ hoạt động khi cấu hình một hay nhiều duration staleness khác zero. Khi được bật, publication quá tuổi có thể được đánh dấu `FAILED`.
+Publications can sit in `PUBLISHED`, `PROCESSING`, or `RESUBMITTED` if an application crashes or a listener hangs. Spring Modulith 2.0 provides a Staleness Monitor; the monitor only runs when one or more non-zero staleness durations are configured. When enabled, over-aged publications can be marked `FAILED`.
 
-Dashboard nên có **oldest pending age** để phát hiện trạng thái kẹt trước khi operator nhìn thấy failure. Không mặc định cho rằng mọi publication lâu đều tự chuyển sang `FAILED`; kiểm tra cấu hình `spring.modulith.events.staleness`.
+Dashboards should include **oldest pending age** to detect stuck work before operators even see failures. Do not assume every long-lived publication automatically transitions to `FAILED`; check `spring.modulith.events.staleness` settings.
 
-### 13.5. Restart và counter reset
+### 13.5. Restarts and Counter Resets
 
-Counter Micrometer thường reset khi process restart. Dùng `rate()`/`increase()` trên Prometheus thay vì so sánh giá trị counter raw. Với nhiều application instances, phải `sum` trên các instance và group theo label nghiệp vụ; tránh cộng gauge backlog của một registry được scrape nhiều lần nếu dữ liệu đó là bản sao của cùng một store.
+Micrometer counters typically reset when the process restarts. Use `rate()`/`increase()` in Prometheus instead of comparing raw counter values. With multiple application instances, `sum` across instances and group by business labels; avoid summing backlog gauges of a single shared registry scraped multiple times if each instance reports copies of the same store.
 
-## 14. Kiểm chứng dashboard bằng kịch bản thực tế
+## 14. Validating the Dashboard with Realistic Scenarios
 
-Không chỉ kiểm tra panel có dữ liệu. Hãy tạo các tình huống có kết quả mong đợi:
+Do not just check that panels show numbers. Create scenarios with known expected outcomes:
 
-### Kịch bản A — Publish và xử lý thành công
+### Scenario A — Successful Publish and Handling
 
-1. Publish một `OrderPlaced`.
-2. Xác nhận metric `module.events.published` tăng.
-3. Xác nhận registry tạo publication-target cho listener.
-4. Để listener hoàn tất.
-5. Xác nhận status chuyển `COMPLETED` và custom handled counter tăng sau commit.
-6. Kiểm tra backlog giảm về 0.
+1. Publish one `OrderPlaced`.
+2. Confirm `module.events.published` increments.
+3. Confirm the registry creates publication-targets for listeners.
+4. Let listeners finish.
+5. Confirm status transitions to `COMPLETED` and the custom handled counter increments after commit.
+6. Verify backlog drops back to 0.
 
-### Kịch bản B — Listener thất bại
+### Scenario B — Listener Failure
 
-1. Tạo event test mà listener chủ động ném exception.
-2. Xác nhận publication-target ở trạng thái `FAILED` (với lifecycle hỗ trợ).
-3. Xác nhận panel failed tăng, completed không tăng.
-4. Kiểm tra log/trace có event type, listener module và error class.
-5. Sửa nguyên nhân và resubmit theo quy trình đã định.
+1. Emit a test event where the listener intentionally throws an exception.
+2. Confirm the publication-target enters `FAILED` status (on versions supporting lifecycle states).
+3. Confirm the failed panel increases while completed does not.
+4. Verify logs/traces contain event type, listener module, and error class.
+5. Fix the cause and resubmit according to the defined procedure.
 
-### Kịch bản C — Listener chậm
+### Scenario C — Slow Listener
 
-1. Thêm delay có kiểm soát trong listener test.
-2. Xác nhận `PROCESSING` hoặc pending age tăng.
-3. Kiểm tra p95 handling duration và outstanding count.
-4. Kết thúc xử lý, xác nhận completed tăng và backlog giảm.
+1. Add a controlled delay in a test listener.
+2. Confirm `PROCESSING` or pending age increases.
+3. Inspect p95 handling duration and outstanding count.
+4. Let processing finish, confirming completed increases and backlog drops.
 
-### Kịch bản D — Một event có nhiều listener
+### Scenario D — One Event with Multiple Listeners
 
-1. Đăng ký hai transactional listeners cho cùng event.
-2. Publish một event.
-3. Xác nhận một event publication counter tăng một đơn vị.
-4. Xác nhận registry tạo hai publication-target.
-5. Cho một listener thành công và listener còn lại thất bại.
-6. Xác nhận dashboard hiển thị một completed và một failed target.
+1. Register two transactional listeners for the same event.
+2. Publish one event.
+3. Confirm the event publication counter increments by one.
+4. Confirm the registry creates two publication-targets.
+5. Let one listener succeed and the other fail.
+6. Confirm the dashboard displays one completed and one failed target.
 
-### Kịch bản E — Retry/resubmit
+### Scenario E — Retry/Resubmit
 
-1. Resubmit một publication failed.
-2. Xác nhận status chuyển `RESUBMITTED`, sau đó `PROCESSING`.
-3. Xác nhận retry không làm tăng event publish counter như thể có event mới.
-4. Khi listener thành công, xác nhận completed target tăng đúng một lần theo semantics đã chọn.
+1. Resubmit a failed publication.
+2. Confirm status transitions to `RESUBMITTED`, then `PROCESSING`.
+3. Confirm retries do not increment the event publish counter as if a new event were emitted.
+4. Once the listener succeeds, confirm completed targets increment exactly once under the chosen semantics.
 
-## 15. Truy vết từ panel xuống trace và log
+## 15. Tracing Down from Panels to Traces and Logs
 
-Dashboard cho biết **ở đâu** có chênh lệch; trace và log giúp biết **vì sao**.
+The dashboard shows **where** a gap exists; traces and logs reveal **why**.
 
-Khi phát hiện listener `notification` có p95 tăng:
+When detecting rising p95 on the `notification` listener:
 
-1. Chọn event type và khoảng thời gian có backlog.
-2. Tìm module entry spans của listener với `module.identifier`, `module.invocation-type` và `module.method`.
-3. Mở trace để kiểm tra database span, HTTP client span hoặc downstream dependency.
-4. Đối chiếu `traceId` trong structured logs và `eventId` trong publisher/consumer logs.
-5. Nếu publication đã retry sau restart, trace ban đầu có thể không còn liên kết trực tiếp; dùng eventId và registry state để nối điều tra.
+1. Select the event type and time range showing backlog.
+2. Find the listener's module entry spans with `module.identifier`, `module.invocation-type`, and `module.method`.
+3. Open the trace to inspect database spans, HTTP client spans, or downstream dependencies.
+4. Correlate `traceId` in structured logs and `eventId` in publisher/consumer logs.
+5. If a publication retried after a restart, the original trace may no longer link directly; use `eventId` and registry state to connect the investigation.
 
-Không đưa `eventId`, `orderId`, `traceId` hoặc customer ID vào metric labels. Dùng chúng trong logs/traces để drill-down; metric labels chỉ nên chứa module, event type, listener target, outcome và environment có số lượng giá trị hữu hạn.
+Do not put `eventId`, `orderId`, `traceId`, or customer ID into metric labels. Use them in logs/traces for drill-down; metric labels should hold only bounded values such as module, event type, listener target, outcome, and environment.
 
-## 16. Checklist trước khi đưa dashboard vào production
+## 16. Pre-Production Dashboard Checklist
 
-- [ ] Đã xác nhận metric `module.events.published` và tags thực tế trên Prometheus scrape.
-- [ ] Đã bật Spring Modulith observability phù hợp.
-- [ ] Đã cấu hình Event Publication Registry và persistence nếu cần theo dõi transactional listener.
-- [ ] Đã xác định tập listener được registry theo dõi.
-- [ ] Đã định nghĩa rõ `handled` là started, returned, committed hay business effect completed.
-- [ ] Nếu dùng custom handled counter, đã đồng bộ semantics với delivery target và retry.
-- [ ] Dashboard group theo source module, event type và listener module.
-- [ ] Không so raw event count với target delivery count khi có fan-out.
-- [ ] Có panel pending, processing, failed, abandoned và oldest age.
-- [ ] Có panel handling rate, duration và failure ratio.
-- [ ] Đã quyết định completion mode `UPDATE`, `DELETE` hay `ARCHIVE` theo nhu cầu lịch sử.
-- [ ] Đã kiểm tra staleness monitor và retry/resubmission policy.
-- [ ] Không dùng eventId/orderId/traceId làm metric labels.
-- [ ] Đã thử publish success, listener failure, slow listener, fan-out và retry.
-- [ ] Alert có ngưỡng theo SLA và có runbook tương ứng.
+- [ ] Verified actual `module.events.published` metric and tags in Prometheus scrape.
+- [ ] Enabled appropriate Spring Modulith observability.
+- [ ] Configured Event Publication Registry and persistence if tracking transactional listeners.
+- [ ] Identified the exact set of listeners tracked by the registry.
+- [ ] Clearly defined `handled` as started, returned, committed, or business effect completed.
+- [ ] If using a custom handled counter, aligned semantics with delivery targets and retries.
+- [ ] Dashboard groups by source module, event type, and listener module.
+- [ ] Does not compare raw event counts directly against target delivery counts when fan-out exists.
+- [ ] Includes panels for pending, processing, failed, abandoned, and oldest age.
+- [ ] Includes panels for handling rate, duration, and failure ratio.
+- [ ] Decided between `UPDATE`, `DELETE`, or `ARCHIVE` completion mode based on history needs.
+- [ ] Verified staleness monitor and retry/resubmission policy.
+- [ ] Does not use `eventId`/`orderId`/`traceId` as metric labels.
+- [ ] Tested successful publish, listener failure, slow listener, fan-out, and retry.
+- [ ] Alerts have SLA-aligned thresholds and corresponding runbooks.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — `module.events.published`, event-specific counters, module spans và Insight starter.
-- **Spring Modulith — Working with Application Events:** https://docs.spring.io/spring-modulith/reference/events.html — Event Publication Registry, target listeners, lifecycle states, resubmission, staleness và completion modes.
-- **Spring Modulith — EventPublication API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventPublication.html — status, completion attempts, publication date và resubmission date.
-- **Spring Modulith — EventPublicationRegistry API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html — lookup incomplete publications và API xử lý publication.
-- **Micrometer — Counters:** https://docs.micrometer.io/micrometer/reference/concepts/counters.html — counter semantics và cách quan sát tốc độ bằng rate.
-- **Prometheus — Query Functions:** https://prometheus.io/docs/prometheus/latest/querying/functions/ — `rate`, `increase`, `histogram_quantile` và xử lý counter.
-- **Grafana — Prometheus Query Editor:** https://grafana.com/docs/grafana/latest/datasources/prometheus/query-editor/ — xây dựng query và panel từ Prometheus metrics.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — `module.events.published`, event-specific counters, module spans, and Insight starter.
+- **Spring Modulith — Working with Application Events:** https://docs.spring.io/spring-modulith/reference/events.html — Event Publication Registry, target listeners, lifecycle states, resubmission, staleness, and completion modes.
+- **Spring Modulith — EventPublication API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventPublication.html — status, completion attempts, publication date, and resubmission date.
+- **Spring Modulith — EventPublicationRegistry API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html — looking up incomplete publications and publication handling API.
+- **Micrometer — Counters:** https://docs.micrometer.io/micrometer/reference/concepts/counters.html — counter semantics and observing rates with `rate`.
+- **Prometheus — Query Functions:** https://prometheus.io/docs/prometheus/latest/querying/functions/ — `rate`, `increase`, `histogram_quantile`, and counter handling.
+- **Grafana — Prometheus Query Editor:** https://grafana.com/docs/grafana/latest/datasources/prometheus/query-editor/ — building queries and panels from Prometheus metrics.
 
-## 18. Tổng kết
+## 18. Summary
 
-Panel chênh lệch giữa event publish và event handling phải so sánh đúng **đơn vị công việc**. Metric `module.events.published` cho biết event được phát; Event Publication Registry ghi nhận publication theo từng transactional listener target và theo dõi trạng thái xử lý. Vì một event có thể được nhiều listener nhận, tổng publish và tổng completed target không thể trừ trực tiếp để kết luận backlog.
+A gap panel between event publishing and event handling must compare matching **units of work**. The `module.events.published` metric shows emitted events; the Event Publication Registry records publications per transactional listener target and tracks processing state. Because a single event can be received by multiple listeners, total published events and total completed targets cannot be subtracted directly to deduce backlog.
 
-Dashboard tốt nên kết hợp publish rate, handling success rate, pending/in-flight/failed/abandoned, oldest pending age và handling duration. Nếu cần một counter `handled`, hãy tự instrument với semantics rõ ràng, tốt nhất tăng sau commit khi muốn đo transaction listener hoàn tất. Dùng registry làm nguồn trạng thái bền vững, metric làm xu hướng, trace/log để điều tra nguyên nhân và eventId để tương quan khi retry. Nhờ vậy, dashboard cho biết chính xác module nào đang nhận nhiều event, listener nào đang chậm và publication nào cần được xử lý tiếp.
+A solid dashboard should combine publish rate, handling success rate, pending/in-flight/failed/abandoned counts, oldest pending age, and handling duration. If you need a `handled` counter, instrument it yourself with clear semantics—ideally incrementing after commit when measuring completed listener transactions. Use the registry as the durable source of state, metrics for trends, traces/logs for root-cause investigation, and `eventId` to correlate across retries. That way, the dashboard pinpoints which module is receiving heavy event traffic, which listener is slowing down, and which publications need attention next.

@@ -1,12 +1,12 @@
-# Kiểm thử LdapTemplate với context source giả lập
+# Testing `LdapTemplate` with a Mocked `ContextSource`
 
-Trong **Spring LDAP**, `LdapTemplate` nhận `ContextSource` để tạo ngữ cảnh JNDI (`DirContext`), thực hiện tìm kiếm hoặc thao tác entry, sau đó giải phóng tài nguyên. Khi cần kiểm tra mã Java tạo truy vấn, gọi `LdapTemplate` và xử lý kết quả, không nhất thiết phải khởi động một LDAP server. Ta có thể **giả lập `ContextSource` và `DirContext`**, cung cấp các `SearchResult` ngay trong bộ nhớ, trong khi vẫn chạy `LdapTemplate` thật.
+In **Spring LDAP**, `LdapTemplate` takes a `ContextSource` to create a JNDI context (`DirContext`), execute searches or entry operations, and then release resources. When you need to verify Java code that builds queries, invokes `LdapTemplate`, and processes results, it is not always necessary to start an LDAP server. You can **mock `ContextSource` and `DirContext`**, provide `SearchResult` instances in memory, and still run the real `LdapTemplate`.
 
-Bài học thuộc chương **Testing** của module **SPRING_LDAP**. Mục tiêu là tạo được kiểm thử đơn vị cho luồng tìm kiếm `LdapTemplate`, kiểm tra base DN, filter, scope, chuyển đổi kết quả và giải phóng tài nguyên. Các phần liên quan đến schema, xác thực, kết nối TLS, pooling, quyền truy cập, và hành vi của LDAP server thật vẫn cần kiểm thử tích hợp.
+This lesson belongs to the **Testing** chapter of the **SPRING_LDAP** module. The goal is to write unit tests for the `LdapTemplate` search flow, verifying base DNs, filters, scopes, result mapping, and resource cleanup. Areas involving schemas, authentication, TLS connections, pooling, access permissions, and real LDAP server behavior still require integration testing.
 
-## 1. Phạm vi và kiến trúc của bài kiểm thử
+## 1. Test Scope and Architecture
 
-Luồng hoạt động thông thường:
+The normal execution flow:
 
 ```text
 DirectoryService / Repository
@@ -27,45 +27,45 @@ DirectoryService / Repository
   AttributesMapper / ContextMapper
         │
         ▼
-  List<DTO>
+   List<DTO>
 ```
 
-Trong unit test, giữ **`LdapTemplate` thật** và thay hai thành phần giao tiếp JNDI bằng Mockito:
+In a unit test, keep the **real `LdapTemplate`** and replace the two JNDI boundary components using Mockito:
 
 ```text
-DirectoryService / Repository thật
+Real DirectoryService / Repository
         │
         ▼
-   LdapTemplate thật
+  Real LdapTemplate
         │
         ▼
-ContextSource mock ─────► DirContext mock
-                               │
-                               ▼
-                    SearchResult tạo trong JVM
-                               │
-                               ▼
-                       Mapper thật → DTO
+Mocked ContextSource ─────► Mocked DirContext
+                                   │
+                                   ▼
+                      SearchResult created in JVM
+                                   │
+                                   ▼
+                          Real Mapper → DTO
 ```
 
-Như vậy ta kiểm tra được `LdapTemplate` thực sự gọi `DirContext.search(...)` với tham số nào, phần mapping trả về dữ liệu gì, và tài nguyên có được đóng hay không. Ta **không** kiểm tra server có chấp nhận filter, schema có trả về thuộc tính mong muốn hay bind/TLS có thành công hay không.
+This lets you verify which parameters `LdapTemplate` actually passes to `DirContext.search(...)`, what data the mapper returns, and whether resources are closed. You are **not** verifying whether the server accepts the filter, whether the schema returns the expected attributes, or whether bind/TLS succeeds.
 
-| Thành phần | Dùng thật hay giả lập? | Mục đích |
+| Component | Real or Mocked? | Purpose |
 | --- | --- | --- |
-| Lớp repository/service của ứng dụng | Thật | Kiểm thử hành vi nghiệp vụ |
-| `LdapTemplate` | Thật | Kiểm thử cách điều phối lệnh JNDI và mapping |
-| `ContextSource` | Mock | Cấp `DirContext` giả, không tạo socket |
-| `DirContext` | Mock | Trả về kết quả tìm kiếm hoặc ném lỗi giả lập |
-| `NamingEnumeration<SearchResult>` | Fixture trong bộ nhớ | Tái hiện tập kết quả và trạng thái đóng tài nguyên |
-| `AttributesMapper` | Thật | Kiểm tra chuyển đổi thuộc tính sang DTO |
+| Application repository/service class | Real | Test business behavior |
+| `LdapTemplate` | Real | Test JNDI call orchestration and mapping |
+| `ContextSource` | Mock | Supply a fake `DirContext` without opening sockets |
+| `DirContext` | Mock | Return search results or throw simulated errors |
+| `NamingEnumeration<SearchResult>` | In-memory fixture | Reproduce result sets and resource close state |
+| `AttributesMapper` | Real | Verify attribute-to-DTO conversion |
 
-**Điều kiện ví dụ:** Java 17+, Spring LDAP Core, JUnit Jupiter (JUnit 5) và Mockito. Các lớp Java đặt trong package `com.example.ldap`. Khai báo dependency `org.springframework.ldap:spring-ldap-core`, `org.junit.jupiter:junit-jupiter` và `org.mockito:mockito-core`; dùng phiên bản do BOM của dự án quản lý hoặc khai báo phiên bản tương thích một cách tường minh. Nếu sử dụng Gradle, cần bật `useJUnitPlatform()` cho JUnit 5.
+**Example prerequisites:** Java 17+, Spring LDAP Core, JUnit Jupiter (JUnit 5), and Mockito. Java classes are placed in package `com.example.ldap`. Declare dependencies `org.springframework.ldap:spring-ldap-core`, `org.junit.jupiter:junit-jupiter`, and `org.mockito:mockito-core`; use the versions managed by your project's BOM or declare compatible versions explicitly. If using Gradle, enable `useJUnitPlatform()` for JUnit 5.
 
-## 2. Xây dựng repository sử dụng LdapTemplate thật
+## 2. Building a Repository Using the Real `LdapTemplate`
 
-Giả sử ứng dụng cần tìm người dùng dựa trên `uid` dưới `ou=people` và trả về mã cùng tên hiển thị. Ta đặt truy vấn trong repository và trả kết quả bằng record `Person`.
+Suppose an application needs to look up users by `uid` under `ou=people` and return their ID and display name. We place the query in a repository and return results as a `Person` record.
 
-Tạo `src/main/java/com/example/ldap/PersonDirectory.java`:
+Create `src/main/java/com/example/ldap/PersonDirectory.java`:
 
 ```java
 package com.example.ldap;
@@ -106,18 +106,18 @@ public final class PersonDirectory {
 }
 ```
 
-Ở đây:
+Here:
 
-- `query().base("ou=people")` xác định base DN tương đối với cấu hình `ContextSource` của ứng dụng.
-- `searchScope(SearchControls.SUBTREE_SCOPE)` yêu cầu tìm trong cả cây con.
-- `where("uid").is(uid)` tạo filter bằng query builder của Spring LDAP, có xử lý escape cho giá trị.
-- `AttributesMapper<Person>` biến các thuộc tính trả về thành record `Person`.
+- `query().base("ou=people")` specifies a base DN relative to the application's `ContextSource` configuration.
+- `searchScope(SearchControls.SUBTREE_SCOPE)` searches across the entire subtree.
+- `where("uid").is(uid)` builds a filter using Spring LDAP's query builder, which escapes the value.
+- `AttributesMapper<Person>` converts the returned attributes into a `Person` record.
 
-Mapper trong ví dụ tập trung vào dữ liệu hợp lệ, giả định `uid` và `cn` tồn tại và là chuỗi. Trong dự án thật, cần có quy tắc rõ ràng với thuộc tính thiếu, rỗng, nhiều giá trị và kiểu `byte[]`; các trường hợp ấy nên có unit test mapper riêng. Việc dùng `LdapQueryBuilder` tránh ghép một filter LDAP từ input chưa escape.
+The mapper in this example focuses on valid data, assuming `uid` and `cn` exist and are strings. In a real project, you need clear rules for missing, empty, multi-valued, and `byte[]` attributes; those cases should have dedicated mapper unit tests. Using `LdapQueryBuilder` avoids concatenating an LDAP filter from unescaped input.
 
-## 3. Giả lập ContextSource và DirContext bằng Mockito
+## 3. Mocking `ContextSource` and `DirContext` with Mockito
 
-`ContextSource` là điểm cấp ngữ cảnh cho `LdapTemplate`. Với tác vụ đọc, `LdapTemplate` lấy context qua `getReadOnlyContext()`. Ta cho phương thức này trả về một `DirContext` mock:
+`ContextSource` provides the context for `LdapTemplate`. For read operations, `LdapTemplate` obtains a context via `getReadOnlyContext()`. Configure this method to return a mocked `DirContext`:
 
 ```java
 ContextSource contextSource = mock(ContextSource.class);
@@ -129,13 +129,13 @@ LdapTemplate ldapTemplate = new LdapTemplate(contextSource);
 PersonDirectory directory = new PersonDirectory(ldapTemplate);
 ```
 
-Không cần `LdapContextSource` thật, host, port, password hay một lệnh bind thực tế. Tuy nhiên chỉ mock `ContextSource` là chưa đủ: nếu `DirContext.search(...)` không được stub, Mockito thường trả về `null`, không phải một tập kết quả JNDI có thể duyệt. Cần tạo dữ liệu `SearchResult` và `NamingEnumeration` tương ứng.
+There is no need for a real `LdapContextSource`, host, port, password, or actual bind call. However, mocking only `ContextSource` is not enough: if `DirContext.search(...)` is not stubbed, Mockito typically returns `null`, not an iterable JNDI result set. You need to construct the corresponding `SearchResult` data and `NamingEnumeration`.
 
-### Fixture NamingEnumeration tái sử dụng
+### Reusable `NamingEnumeration` Fixture
 
-JNDI trả về `NamingEnumeration<SearchResult>` thay vì một `List`. Để tránh phụ thuộc vào cách Mockito mô phỏng chuỗi lần gọi `hasMore()` và `next()`, ta viết một fixture nhỏ hoạt động như một enumeration thực.
+JNDI returns a `NamingEnumeration<SearchResult>` instead of a `List`. To avoid depending on Mockito to simulate sequential `hasMore()` and `next()` calls, write a small fixture that behaves like a real enumeration.
 
-Đặt class sau **bên trong** class kiểm thử `PersonDirectoryTest` (được trình bày đầy đủ ở phần tiếp theo):
+Place the following class **inside** the `PersonDirectoryTest` test class (shown in full in the next section):
 
 ```java
 private static final class InMemoryResults
@@ -175,11 +175,11 @@ private static final class InMemoryResults
 }
 ```
 
-Fixture này đủ cho việc trả lần lượt từng entry, báo hết kết quả và ghi nhận `close()`. Đây là mô phỏng ở mức **JNDI API**, không phải một LDAP server giả có schema, index hay quy tắc matching.
+This fixture is enough to return entries one by one, signal when results are exhausted, and record `close()`. This is simulation at the **JNDI API** level, not a mock LDAP server with schemas, indexes, or matching rules.
 
-## 4. Viết bộ kiểm thử JUnit 5
+## 4. Writing the JUnit 5 Test Suite
 
-Tạo `src/test/java/com/example/ldap/PersonDirectoryTest.java`. Đoạn mã bên dưới là **file test hoàn chỉnh**, đã gồm fixture `InMemoryResults` ở trên.
+Create `src/test/java/com/example/ldap/PersonDirectoryTest.java`. The snippet below is the **complete test file**, including the `InMemoryResults` fixture shown above.
 
 ```java
 package com.example.ldap;
@@ -306,8 +306,8 @@ class PersonDirectoryTest {
                 any(SearchControls.class)
         );
 
-        // Chuỗi đầu vào là một giá trị uid, không phải cú pháp filter.
-        // Chuẩn hóa chữ hoa của ký tự hex để assert ít phụ thuộc biểu diễn.
+        // The input string is a uid value, not filter syntax.
+        // Normalize hex letter casing so the assertion depends less on representation.
         assertEquals(
                 "(uid=a\\2a\\29\\28uid=\\2a)",
                 filterCaptor.getValue().toLowerCase(Locale.ROOT)
@@ -373,32 +373,32 @@ class PersonDirectoryTest {
 }
 ```
 
-### Giải thích bốn ca kiểm thử
+### Explaining the Four Test Cases
 
-| Ca kiểm thử | Điều được xác minh | Nếu thất bại, nên kiểm tra |
+| Test Case | What Is Verified | If It Fails, Check |
 | --- | --- | --- |
-| Kết quả hợp lệ | Filter `(uid=u01)`, base `ou=people`, scope `SUBTREE_SCOPE`, mapper trả DTO đúng | Query builder, tên thuộc tính, cách tạo `SearchControls` |
-| Không có kết quả | Trả danh sách rỗng, vẫn đóng enumeration/context | Cách duyệt `NamingEnumeration` và xử lý danh sách |
-| Giá trị có ký tự filter | Các ký tự đặc biệt trong `uid` được escape trước khi giao cho JNDI | Mã ghép filter thủ công hoặc bỏ qua `LdapQueryBuilder` |
-| Lỗi giao tiếp JNDI | `LdapTemplate` chuyển checked exception của JNDI thành exception Spring LDAP và đóng context | Stubbing `DirContext`, phân loại exception hoặc resource cleanup |
+| Valid result | Filter `(uid=u01)`, base `ou=people`, scope `SUBTREE_SCOPE`, mapper returns the right DTO | Query builder, attribute names, how `SearchControls` is created |
+| No results | Returns an empty list, still closes enumeration/context | How `NamingEnumeration` is iterated and list handling |
+| Value with filter characters | Special characters in `uid` are escaped before passing to JNDI | Manual filter concatenation or bypassing `LdapQueryBuilder` |
+| JNDI communication failure | `LdapTemplate` translates checked JNDI exceptions into Spring LDAP exceptions and closes the context | `DirContext` stubbing, exception translation, or resource cleanup |
 
-Cả bốn ca sử dụng `LdapTemplate` thật, nên kiểm tra được nhiều hơn một mock của `LdapOperations` chỉ trả DTO dựng sẵn. Mặt khác, vì `DirContext` là mock, kết quả tìm kiếm hoàn toàn do test quyết định, bất kể filter có thật sự khớp dữ liệu LDAP trên server hay không.
+All four cases use the real `LdapTemplate`, so they verify more than a mock of `LdapOperations` that only returns a pre-built DTO. On the other hand, because `DirContext` is mocked, the search results are completely determined by the test, regardless of whether the filter would actually match LDAP data on a server.
 
-### Vì sao bắt tham số thay vì chỉ so sánh DTO?
+### Why Capture Parameters Instead of Only Comparing DTOs?
 
-Một kiểm thử chỉ khẳng định `List<Person>` có đúng một người có thể vẫn thành công khi repository tạo **sai** base DN hoặc scope, vì mock trả về dữ liệu do test chuẩn bị. `ArgumentCaptor<Name>` và `ArgumentCaptor<SearchControls>` cho phép kiểm tra lệnh tìm kiếm thực sự được tạo. Dùng `new LdapName("ou=people")` để so sánh DN có ý nghĩa cấu trúc; tránh tách DN thủ công bằng dấu phẩy.
+A test that only asserts `List<Person>` has one person can still pass when the repository constructs the **wrong** base DN or scope, because the mock returns test-prepared data. `ArgumentCaptor<Name>` and `ArgumentCaptor<SearchControls>` let you inspect the search query actually constructed. Use `new LdapName("ou=people")` for structural DN comparison; avoid splitting DNs manually by commas.
 
-Test filter dùng input chứa `*`, `(` và `)` để chỉ ra sự khác nhau giữa **giá trị** cần tìm và **cú pháp** filter. Tình huống có dấu gạch chéo ngược hoặc byte NUL cũng đáng bổ sung, đặc biệt với mã nhận filter value từ người dùng. Kiểm tra escape bằng mock giúp phát hiện lỗi dựng filter, nhưng không thay thế các phép thử trên schema và server thật.
+The filter test uses input containing `*`, `(`, and `)` to highlight the difference between a search **value** and filter **syntax**. Cases with backslashes or NUL bytes are also worth adding, especially for code that takes filter values from users. Checking escaping with mocks helps catch filter-building bugs, though it does not replace testing against a real schema and server.
 
-## 5. Những điểm dễ gây sai lệch khi giả lập ContextSource
+## 5. Common Pitfalls When Mocking `ContextSource`
 
-### Phân biệt phương thức đọc và ghi
+### Distinguish Read and Write Methods
 
-Với các thao tác đọc như `search`, `LdapTemplate` sử dụng ngữ cảnh chỉ đọc từ `getReadOnlyContext()`. Với những thao tác thay đổi entry, phần cần giả lập có thể là `getReadWriteContext()` và các phương thức JNDI tương ứng như `bind`, `modifyAttributes` hoặc `unbind`. Không tái sử dụng nguyên trạng stub của phép tìm kiếm cho phép ghi rồi kết luận sai rằng mã production không gọi context.
+For read operations such as `search`, `LdapTemplate` uses a read-only context from `getReadOnlyContext()`. For operations that modify entries, you may need to mock `getReadWriteContext()` and the corresponding JNDI methods such as `bind`, `modifyAttributes`, or `unbind`. Do not reuse a search-only stub as-is for write operations and mistakenly conclude that production code failed to call the context.
 
-### Chú ý overload của DirContext.search
+### Watch Out for `DirContext.search` Overloads
 
-JNDI cung cấp nhiều overload, chẳng hạn:
+JNDI provides multiple overloads, for example:
 
 ```java
 NamingEnumeration<SearchResult> search(
@@ -412,40 +412,39 @@ NamingEnumeration<SearchResult> search(
         SearchControls controls);
 ```
 
-Chúng là các phương thức khác nhau đối với Mockito. Ví dụ trong bài stub dạng `search(Name, String, SearchControls)`, phù hợp với đường gọi của `LdapTemplate` thông qua `Name`. Nếu thay cách gọi API hay phiên bản mã đang dùng, phải kiểm tra lại overload mà ứng dụng thực sự gọi. Một stub sai overload thường biểu hiện bằng kết quả `null` hoặc một lỗi khi duyệt enumeration, không phải lỗi LDAP server.
+These are distinct methods to Mockito. The example in this lesson stubs `search(Name, String, SearchControls)`, which matches how `LdapTemplate` calls through `Name`. If you change how the API is called or the version of code in use, re-check which overload the application actually invokes. Stubbing the wrong overload usually manifests as a `null` result or an error while iterating the enumeration, not an LDAP server error.
 
-### Tạo SearchResult theo đúng dữ liệu mapper dùng
+### Construct `SearchResult` with the Data the Mapper Uses
 
-`new SearchResult("uid=u01", null, attributes)` cung cấp tên tương đối và các `Attributes`. Với `AttributesMapper` trong ví dụ, các thuộc tính là phần quan trọng. Nếu đổi sang `ContextMapper` và đọc DN từ `DirContextOperations`, cần xem xét cả base DN, tên của `SearchResult`, tính tương đối của tên (`isRelative`) và thông tin context được Spring LDAP dựng lại. Một mock chỉ đủ dữ liệu cho `AttributesMapper` có thể không đủ để kiểm thử DN trong `ContextMapper`.
+`new SearchResult("uid=u01", null, attributes)` supplies the relative name and `Attributes`. For the `AttributesMapper` in this example, attributes are what matter. If you switch to `ContextMapper` and read the DN from `DirContextOperations`, you must also account for the base DN, the `SearchResult` name, whether the name is relative (`isRelative`), and the context details reconstructed by Spring LDAP. A mock that only supplies enough data for `AttributesMapper` may not suffice for testing DNs in `ContextMapper`.
 
-### Tài nguyên cũng là hành vi cần kiểm tra
+### Resource Cleanup Is Also Behavior to Test
 
-Sau tìm kiếm thành công hoặc hết kết quả, `LdapTemplate` có trách nhiệm đóng `NamingEnumeration` và trả/đóng `DirContext`. Khi xảy ra lỗi, context cũng cần được giải phóng. Các assertion `assertTrue(results.closed)` và `verify(context).close()` cho thấy mã đi qua nhánh dọn dẹp. Với pooling, gọi `close()` trên proxy có thể tương ứng với **trả context về pool**, vì thế kiểm thử mock chỉ xác minh lời gọi đóng, không xác minh vận hành thực tế của pool.
+After a successful search or exhausting results, `LdapTemplate` is responsible for closing the `NamingEnumeration` and returning/closing the `DirContext`. When an error occurs, the context must also be released. The assertions `assertTrue(results.closed)` and `verify(context).close()` show that code execution passes through the cleanup branch. With pooling, calling `close()` on a proxy may correspond to **returning the context to the pool**, so mock tests only verify the close call, not actual pool operation.
 
-### Đừng để mock che đi lỗi cấu hình
+### Do Not Let Mocks Hide Configuration Errors
 
-Một `ContextSource` giả lập không có host, credentials, cấu hình TLS hoặc base suffix. Nếu code thực dùng `LdapContextSource` với base `dc=example,dc=org`, hãy hiểu rằng base `ou=people` trong unit test có thể là base tương đối; địa chỉ truy vấn đầy đủ do cấu hình môi trường và lớp context quyết định. Unit test kiểm tra phần do repository tạo; phép thử tích hợp kiểm tra đường đi đầy đủ đến thư mục.
+A mocked `ContextSource` has no host, credentials, TLS configuration, or base suffix. If real code uses `LdapContextSource` with base `dc=example,dc=org`, understand that the base `ou=people` in the unit test may be a relative base; the full query target is determined by environment configuration and the context class. Unit tests verify what the repository builds; integration tests verify the complete path to the directory.
 
-## 6. Chọn loại kiểm thử phù hợp với mục tiêu
+## 6. Choosing the Right Test Type for Your Goal
 
-| Mục tiêu | Cách kiểm thử | Cần LDAP server? |
+| Goal | Testing Approach | Needs an LDAP Server? |
 | --- | --- | --- |
-| Quy tắc chuyển một `Attributes` thành DTO | Gọi `AttributesMapper` trực tiếp với `BasicAttributes` | Không |
-| Repository tạo query và map kết quả qua `LdapTemplate` | `LdapTemplate` thật + `ContextSource`/`DirContext` mock | Không |
-| Service xử lý kết quả từ repository | Mock repository hoặc `LdapOperations` tại ranh giới service | Không |
-| Filter, schema, scope có trả đúng entry trong thư mục | Integration test với LDAP phục vụ kiểm thử | Có |
-| Xác thực, quyền đọc/ghi, LDAPS/StartTLS, pooling, referral | Integration test với cấu hình LDAP phù hợp | Có |
-| ODM thực sự ánh xạ annotation và ghi/đọc entry | Kiểm thử tích hợp đường ODM (hoặc hạ tầng chuyên dụng của ODM) | Thường có |
+| Rules for converting an `Attributes` to a DTO | Call `AttributesMapper` directly with `BasicAttributes` | No |
+| Repository building queries and mapping results via `LdapTemplate` | Real `LdapTemplate` + mocked `ContextSource`/`DirContext` | No |
+| Service handling results from a repository | Mock the repository or `LdapOperations` at the service boundary | No |
+| Whether filter, schema, and scope return the right directory entry | Integration test with a test LDAP server | Yes |
+| Authentication, read/write permissions, LDAPS/StartTLS, pooling, referrals | Integration test with the appropriate LDAP configuration | Yes |
+| ODM actually mapping annotations and reading/writing entries | Integration test of the ODM path (or dedicated ODM infrastructure) | Usually yes |
 
-Không nên gọi kiểm thử có `ContextSource` mock là *integration test với LDAP*: nó không mở kết nối mạng. Đồng thời không cần khởi chạy Spring ApplicationContext cho ví dụ này vì constructor injection của `LdapTemplate` và repository đã đủ để ghép các thành phần vào bài test. Nếu ứng dụng có cấu hình bean phức tạp, hãy kiểm thử cấu hình ở một lớp riêng.
+Do not call a test with a mocked `ContextSource` an *LDAP integration test*: it does not open any network connection. At the same time, there is no need to boot a Spring ApplicationContext for this example because constructor injection of `LdapTemplate` and the repository is sufficient to wire components in the test. If the application has complex bean configuration, test that configuration in a separate layer.
 
-## 7. Bài tập thực hành
+## 7. Hands-On Exercises
 
-1. Bổ sung trường `mail` vào record `Person`; quyết định giá trị khi thuộc tính này vắng mặt rồi thêm unit test.
-2. Thêm hai `SearchResult` vào `InMemoryResults` và xác minh `findByUid` trả đúng hai DTO theo thứ tự enumeration cung cấp (trong khi lưu ý server không bảo đảm thứ tự nếu không có cơ chế sắp xếp riêng).
-3. Sửa repository tạm thời từ `SUBTREE_SCOPE` sang `ONELEVEL_SCOPE`; quan sát assertion của `SearchControls` phát hiện thay đổi.
-4. Tạo một `SearchResult` thiếu `cn` để quan sát lỗi mapping và xác định contract lỗi phù hợp cho ứng dụng.
-5. Viết integration test với LDAP test server, cùng dữ liệu fixture, để xác nhận filter, base DN, schema và các quyền truy cập thực tế.
+1. Add an `mail` field to the `Person` record; decide its value when the attribute is absent and add a unit test.
+2. Add two `SearchResult` entries to `InMemoryResults` and verify `findByUid` returns two DTOs in the order provided by the enumeration (while noting that the server does not guarantee order without an explicit sort control).
+3. Temporarily change the repository from `SUBTREE_SCOPE` to `ONELEVEL_SCOPE`; observe the `SearchControls` assertion catch the change.
+4. Create a `SearchResult` missing `cn` to observe the mapping error and define an appropriate error contract for the application.
+5. Write an integration test with an LDAP test server, using the same fixture data, to verify the real filter, base DN, schema, and access permissions.
 
-**Tiêu chí hoàn thành:** người học có thể giải thích ranh giới giữa `ContextSource` mock và LDAP server thật, dựng được `SearchResult` cùng `NamingEnumeration` trong bộ nhớ, kiểm thử đường gọi `LdapTemplate` với Mockito/JUnit 5, xác nhận filter và phạm vi tìm kiếm, kiểm tra đóng tài nguyên, rồi chỉ ra những hành vi còn phải xác minh bằng integration test.
-
+**Completion criteria:** Learners can explain the boundary between a mocked `ContextSource` and a real LDAP server, build `SearchResult` and `NamingEnumeration` in memory, test the `LdapTemplate` call path with Mockito/JUnit 5, assert filters and search scopes, verify resource cleanup, and identify which behaviors still need verification via integration tests.

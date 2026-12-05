@@ -1,14 +1,14 @@
-# Kế thừa, thuộc tính bị che khuất và xung đột kiểu
+# Inheritance, Shadowed Properties, and Type Conflicts
 
-Trong chương **Khởi tạo và gán thuộc tính** của Spring Data Commons, kế thừa không chỉ là chuyện tái sử dụng constructor và getter. Một đối tượng lớp con có thể chứa hai field cùng tên nhưng thuộc hai lớp khai báo khác nhau. Nếu bộ ánh xạ không có một mô hình thuộc tính rõ ràng, việc đọc dữ liệu có thể tạo ra hai trạng thái khác nhau trong cùng một đối tượng hoặc làm mất một thuộc tính khỏi mapping dự kiến.
+In the **Object Instantiation and Properties** chapter of Spring Data Commons, inheritance is not only about reusing constructors and getters. A subclass object can contain two fields with the same name declared in two different classes. Without a clear property model in the mapper, reading data can produce two divergent states within the same object or drop an expected property from mapping.
 
-Bài học giải thích ba lớp vấn đề: quy tắc kế thừa của Java, cách Spring Data nhận diện thuộc tính persistent và cách module lưu trữ ánh xạ chúng xuống trường hoặc cột. Phân biệt ba lớp này giúp tránh dùng annotation như một cách che lỗi thiết kế.
+This lesson explains three layers of concerns: Java's inheritance rules, how Spring Data identifies persistent properties, and how store modules map them to fields or columns. Distinguishing these three layers helps avoid using annotations to mask design flaws.
 
-Phạm vi chính là mô hình đối tượng Java và cơ chế mapping dùng chung trong Spring Data. Ví dụ dùng annotation của Commons phù hợp với các module trực tiếp sử dụng hạ tầng đó. Quy tắc entity inheritance, field access và property access của JPA vẫn phải được đánh giá theo JPA provider.
+The primary scope is Java object models and Spring Data's shared mapping mechanism. Examples using Commons annotations apply to modules that use that infrastructure directly. JPA entity inheritance, field access, and property access rules must still be evaluated according to the JPA provider.
 
-## 1. Field hiding khác với method overriding
+## 1. Field Hiding Differs from Method Overriding
 
-Xét ví dụ Java thuần sau, chưa có annotation mapping:
+Consider the following pure Java example, without mapping annotations yet:
 
 ```java
 class BaseDocument {
@@ -52,39 +52,39 @@ class Article extends BaseDocument {
 }
 ```
 
-Bên trong một instance `Article` tồn tại hai vùng lưu trạng thái:
+Inside a single `Article` instance, two separate state slots exist:
 
 ```text
-Phần BaseDocument của đối tượng:
+BaseDocument part of the object:
     BaseDocument.label : CharSequence
 
-Phần Article của đối tượng:
+Article part of the object:
     Article.label      : String
 ```
 
-Field ở lớp con không thay thế vùng lưu của field lớp cha. Đối với field `private`, lớp con không truy cập trực tiếp field của cha, nhưng field đó vẫn tồn tại trong trạng thái của đối tượng. Đây là kiểu tình huống thường được mô tả là field hiding hoặc shadowing khi bàn về mapping.
+A field in a subclass does not replace the storage slot of a superclass field. For a `private` field, the subclass cannot access the superclass field directly, yet that field still exists in the object's state. This is the kind of situation commonly described as field hiding or shadowing when discussing mapping.
 
-Ngược lại, phương thức instance có thể được override. `Article.getLabel()` override `BaseDocument.getLabel()` và dùng kiểu trả về hiệp biến: `String` là một kiểu con của `CharSequence`.
+By contrast, instance methods can be overridden. `Article.getLabel()` overrides `BaseDocument.getLabel()` and uses a covariant return type: `String` is a subtype of `CharSequence`.
 
-Còn hai setter có chữ ký khác nhau:
+Meanwhile, the two setters have different signatures:
 
 ```java
 setLabel(CharSequence label)
 setLabel(String label)
 ```
 
-Setter nhận `String` là một overload, không phải override setter nhận `CharSequence`. Nếu thêm `@Override` vào setter nhận `String` trong ví dụ, compiler sẽ báo nó không override phương thức cha tương ứng.
+The setter accepting `String` is an overload, not an override of the setter accepting `CharSequence`. Adding `@Override` to the `String` setter in the example would cause the compiler to report that it does not override a corresponding superclass method.
 
-| Thành phần | Điều thực sự xảy ra |
+| Member | What actually happens |
 | --- | --- |
-| Hai field cùng tên | Có thể là hai vùng trạng thái độc lập |
-| Getter cùng chữ ký, trả về kiểu con hợp lệ | Có thể là method overriding |
-| Setter có kiểu tham số khác | Là overload, không tự đồng bộ hai field |
-| Constructor lớp con gọi `super(...)` | Khởi tạo phần trạng thái lớp cha tại thời điểm tạo đối tượng |
+| Two fields with the same name | May be two independent state slots |
+| Getter with same signature, valid subtype return | Can be method overriding |
+| Setter with different parameter type | Is an overload; does not automatically synchronize the two fields |
+| Subclass constructor calling `super(...)` | Initializes superclass state at object creation time |
 
-## 2. Một đối tượng có thể cho hai câu trả lời khác nhau
+## 2. One Object Can Give Two Different Answers
 
-Với các lớp trên, xét các lời gọi:
+With the classes above, consider these calls:
 
 ```java
 Article article = new Article("initial");
@@ -97,7 +97,7 @@ System.out.println(baseReference.getLabel());
 System.out.println(article.baseLabelSnapshot());
 ```
 
-Các giá trị quan sát được là:
+The observed values are:
 
 ```text
 initial
@@ -105,55 +105,55 @@ initial
 base-only
 ```
 
-Lý do:
+Why:
 
-1. `baseReference.setLabel(...)` gọi phương thức có tham số `CharSequence`, phương thức đó gán field trong `BaseDocument`.
-2. `getLabel()` được override, nên lời gọi qua cả hai biến tham chiếu đều đi tới getter của `Article`.
-3. `baseLabelSnapshot()` đọc trực tiếp field riêng của `BaseDocument`, nên thấy giá trị khác.
+1. `baseReference.setLabel(...)` invokes the method taking `CharSequence`, which assigns the field inside `BaseDocument`.
+2. `getLabel()` is overridden, so calls through both reference variables dispatch to `Article`'s getter.
+3. `baseLabelSnapshot()` reads `BaseDocument`'s own field directly, so it sees the other value.
 
-Bây giờ gọi tiếp:
+Now call next:
 
 ```java
 article.setLabel("child-only");
 ```
 
-Setter nhận `String` cập nhật field của `Article`; nó không tự cập nhật field của cha. Từ thời điểm này, hai field tiếp tục giữ hai giá trị khác nhau.
+The `String` setter updates `Article`'s field; it does not automatically update the superclass field. From this point onward, the two fields continue holding two different values.
 
-Vấn đề đã xuất hiện ở mức Java, trước khi Spring Data đọc hoặc ghi bất kỳ bản ghi nào. Mapping chỉ làm việc với mô hình đã tồn tại; nó không tự suy ra rằng hai field phải luôn đồng bộ.
+The issue arose at the Java level, before Spring Data read or wrote any record. Mapping only works with the existing model; it does not automatically infer that two fields must stay synchronized.
 
-Đây cũng là lý do không nên chỉ kiểm tra một getter để kết luận toàn bộ trạng thái đối tượng đã được tái tạo đúng.
+This is also why checking only a single getter is not enough to conclude that the object's entire state was reconstructed properly.
 
-## 3. Từ field Java đến persistent property
+## 3. From Java Fields to Persistent Properties
 
-Spring Data xây dựng metadata về persistent entity và persistent property. Metadata mô tả những thuộc tính được xem xét để lưu, kiểu của chúng và cách truy cập tương ứng.
+Spring Data builds metadata for persistent entities and persistent properties. Metadata describes which properties are considered for persistence, their types, and their corresponding access paths.
 
-Không nên đồng nhất các khái niệm sau:
+Do not conflate these concepts:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Field Java | `BaseDocument.label` | Vùng trạng thái ở một lớp khai báo cụ thể |
-| Phương thức truy cập | `Article.getLabel()` | Hành vi đọc hoặc ghi thông qua method |
-| Persistent property | Thuộc tính `label` trong metadata | Đơn vị mà mapping infrastructure xử lý |
-| Tên trong kho dữ liệu | Trường hoặc cột `article_label` | Biểu diễn vật lý do module lưu trữ quyết định |
+| Java field | `BaseDocument.label` | State slot in a specific declaring class |
+| Accessor method | `Article.getLabel()` | Read or write behavior via method |
+| Persistent property | `label` property in metadata | Unit processed by mapping infrastructure |
+| Name in datastore | `article_label` field or column | Physical representation decided by store module |
 
-Hai field Java khác nhau nhưng cùng tên không tự tạo ra hai tên lưu trữ khác nhau. Ngược lại, đổi tên trường trong kho dữ liệu không làm hai field Java trở thành một vùng trạng thái.
+Two distinct Java fields with the same name do not automatically create two distinct storage names. Conversely, renaming a field in the datastore does not merge two Java fields into one state slot.
 
-Khi có khai báo trùng tên trong hierarchy, cần giải quyết cả hai câu hỏi:
+When duplicate names appear in a hierarchy, two questions must be resolved:
 
-- Hạ tầng nhận diện quan hệ giữa các thuộc tính này như thế nào?
-- Nếu chúng đều có ý nghĩa cần lưu, module có phân biệt được tên lưu trữ và đường truy cập của từng thuộc tính hay không?
+- How does the infrastructure recognize the relationship between these properties?
+- If both carry state that needs persistence, can the module distinguish the storage name and access path of each property?
 
-## 4. Tính tương thích kiểu quyết định cách hiểu override
+## 4. Type Compatibility Determines How Overrides Are Understood
 
-Trong việc nhận diện thuộc tính bị ghi đè, Spring Data xem xét khả năng gán của kiểu thuộc tính ở lớp con vào kiểu thuộc tính tương ứng ở lớp cha.
+When detecting overridden properties, Spring Data checks the assignability of the subclass property type to the corresponding superclass property type.
 
-Hướng kiểm tra cần nhớ là:
+The direction to remember is:
 
 ```java
 superPropertyType.isAssignableFrom(subPropertyType)
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 CharSequence.class.isAssignableFrom(String.class); // true
@@ -161,24 +161,24 @@ Number.class.isAssignableFrom(Integer.class);     // true
 Integer.class.isAssignableFrom(String.class);    // false
 ```
 
-| Kiểu ở cha | Kiểu ở con | Có thể gán giá trị kiểu con vào kiểu cha? |
+| Type in superclass | Type in subclass | Assignable from subclass type to superclass type? |
 | --- | --- | --- |
-| `String` | `String` | Có |
-| `CharSequence` | `String` | Có |
-| `Number` | `Integer` | Có |
-| `Integer` | `String` | Không |
+| `String` | `String` | Yes |
+| `CharSequence` | `String` | Yes |
+| `Number` | `Integer` | Yes |
+| `Integer` | `String` | No |
 
-Khi các kiểu không tương thích theo hướng này, Spring Data không đăng ký chúng như một quan hệ override hợp lệ; thuộc tính ở lớp cha được xem là transient trong việc xác định mapping cho trường hợp lớp con đó.
+When types are incompatible in this direction, Spring Data does not register them as a valid override relationship; the superclass property is treated as transient when determining the mapping for that subclass.
 
-“Được xem là transient” ở đây là kết quả xử lý metadata, không có nghĩa framework đã thêm annotation `@Transient` vào mã nguồn hoặc xóa field Java. Field lớp cha vẫn tồn tại và các phương thức của lớp cha vẫn có thể đọc nó.
+"Treated as transient" here is a metadata-processing outcome; it does not mean the framework added `@Transient` to source code or deleted the Java field. The superclass field still exists and superclass methods can still read it.
 
-Khi các kiểu tương thích, quan hệ override có thể được nhận diện. Điều đó không có nghĩa hai field vật lý tự hợp nhất, cũng không bảo đảm mọi module sẽ lưu hai giá trị độc lập dưới cùng một tên mà không xung đột.
+When types are compatible, an override relationship may be recognized. That does not mean two physical fields merge automatically, nor does it guarantee every module stores two independent values under the same name without conflict.
 
-Do vậy, tương thích kiểu là một điều kiện để hiểu metadata, không phải lời khuyên thiết kế rằng cứ dùng kiểu cha rộng như `Object` thì mọi vấn đề đã được giải quyết.
+Therefore, type compatibility is a condition for understanding metadata, not design advice to use broad supertypes like `Object` everywhere to make problems go away.
 
-## 5. Xung đột kiểu: mã Java hợp lệ nhưng mapping khác ý định
+## 5. Type Conflicts: Valid Java Code Yet Mapping Differs from Intent
 
-Xét ví dụ chỉ dùng field để làm rõ xung đột:
+Consider an example using only fields to highlight the conflict:
 
 ```java
 class NumericBase {
@@ -190,20 +190,20 @@ class TextChild extends NumericBase {
 }
 ```
 
-Java cho phép hai khai báo field này. Tuy nhiên, `String` không thể gán cho `Integer`, nên chúng không tạo thành quan hệ override tương thích về kiểu theo quy tắc mapping vừa nêu.
+Java allows both field declarations. However, `String` is not assignable to `Integer`, so they do not form a type-compatible override relationship under the mapping rule just described.
 
-Nếu bạn mong cả giá trị số ở cha lẫn giá trị chữ ở con được giữ lại khi đọc `TextChild`, việc chỉ đặt cùng tên `value` là không đủ. Thuộc tính ở cha có thể đã bị loại khỏi mapping persistent của lớp con theo quy tắc xung đột kiểu.
+If you expect both the numeric value in the superclass and the text value in the subclass to be preserved when reading `TextChild`, merely giving them the same name `value` is not enough. The superclass property may have been excluded from the subclass's persistent mapping by the type-conflict rule.
 
-Thêm hai getter cùng tên cũng không phải cách sửa hợp lệ:
+Adding two getters with the same name is not a valid fix either:
 
 ```text
-NumericBase.getValue() trả Integer
-TextChild.getValue() trả String
+NumericBase.getValue() returns Integer
+TextChild.getValue() returns String
 ```
 
-Hai kiểu trả về không có quan hệ hiệp biến phù hợp, nên một khai báo override như vậy không hợp lệ trong Java. Cần phân biệt điều Java cho phép ở field với điều Java cho phép ở method.
+The two return types lack a valid covariant relationship, so such an override declaration is illegal in Java. Distinguish what Java permits for fields from what Java permits for methods.
 
-Cách sửa dễ hiểu hơn là dùng tên theo ý nghĩa:
+A clearer fix is to use meaningful names:
 
 ```java
 class NumericBase {
@@ -215,36 +215,36 @@ class TextChild extends NumericBase {
 }
 ```
 
-Lúc này mô hình biểu đạt rõ hai thuộc tính khác nhau. Bộ ánh xạ không còn phải giải thích việc cùng một tên lại đại diện cho hai khái niệm và hai kiểu không tương thích.
+Now the model clearly expresses two distinct properties. The mapper no longer has to reconcile a single name representing two concepts and two incompatible types.
 
-## 6. Trùng tên lưu trữ có thể gây mất hoặc nhầm dữ liệu
+## 6. Duplicate Storage Names Can Cause Data Loss or Confusion
 
-Ngay cả khi kiểu Java tương thích, vẫn có vấn đề nếu hai giá trị độc lập cùng được gắn vào một tên lưu trữ.
+Even when Java types are compatible, problems remain if two independent values map to the same storage name.
 
-Ví dụ ý định nghiệp vụ là:
+For example, suppose business intent is:
 
 ```text
-Nhãn nguồn       = "Imported catalogue"
-Nhãn hiển thị    = "Danh mục sách"
+Source label   = "Imported catalogue"
+Display label  = "Book Catalogue"
 ```
 
-Nếu cả hai được ánh xạ vào cùng một trường hoặc cột `label`, một giá trị lưu đơn lẻ không tự biểu diễn được cả hai ý nghĩa. Việc ghi đè, báo lỗi mapping hay cách giải quyết trùng lặp cụ thể phụ thuộc module và cấu hình; không nên dựa vào một thứ tự ghi ngầm.
+If both map to the same `label` field or column, a single stored value cannot represent both meanings on its own. Overwriting, mapping errors, or specific duplicate resolution depend on the module and configuration; do not rely on an implicit write order.
 
-Cần quyết định trước:
+Decide up front:
 
-1. Đây thực sự là một thuộc tính chung, chỉ nên có một nơi lưu trạng thái?
-2. Hay đây là hai thuộc tính độc lập cần hai tên và hai giá trị lưu?
-3. Hay một thuộc tính chỉ là dữ liệu tính toán hoặc trạng thái tạm, không cần persistence?
+1. Is this genuinely one shared property that should have only one place storing state?
+2. Or are these two independent properties needing two names and two stored values?
+3. Or is one property merely computed data or temporary state that needs no persistence?
 
-Từ quyết định đó mới chọn cách sửa. Chỉ thêm annotation tên cột khác mà không hiểu hai vùng trạng thái trong Java có thể giữ lại một mô hình khó kiểm soát.
+Choose the fix based on that decision. Merely adding a different column-name annotation without understanding the two Java state slots can leave behind a hard-to-reason-about model.
 
-## 7. Phương án ưu tiên: tên thuộc tính phản ánh hai ý nghĩa
+## 7. Preferred Approach: Property Names Reflecting Two Meanings
 
-Ví dụ dưới đây mô tả một bản ghi có nhãn nguồn và một bản địa hóa có nhãn hiển thị. Hai thuộc tính được đặt tên khác nhau ngay trong mô hình Java.
+The example below models an entry with a source label and a localized entry with a display label. The two properties are named distinctly right in the Java model.
 
-Ví dụ tập trung vào đường đọc đối tượng bằng cơ chế mapping Spring Data. Nó không phải một cấu hình entity inheritance cho JPA.
+The example focuses on reading objects via Spring Data's mapping mechanism. It is not an entity inheritance configuration for JPA.
 
-### 7.1. Lớp cha giữ trạng thái chung
+### 7.1. Superclass Holding Shared State
 
 ```java
 package com.example.catalog;
@@ -276,7 +276,7 @@ public abstract class SourceEntry {
 }
 ```
 
-### 7.2. Lớp con thêm thuộc tính riêng
+### 7.2. Subclass Adding Its Own Property
 
 ```java
 package com.example.catalog;
@@ -289,12 +289,12 @@ public final class LocalizedEntry extends SourceEntry {
 
     private final String displayLabel;
 
-    // Tạo mới trong ứng dụng.
+    // Create new instance in application.
     public LocalizedEntry(String sourceLabel, String displayLabel) {
         this(null, sourceLabel, displayLabel);
     }
 
-    // Khôi phục trạng thái từ dữ liệu đã lưu.
+    // Rehydrate state from stored data.
     @PersistenceCreator
     public LocalizedEntry(
             String id,
@@ -311,25 +311,25 @@ public final class LocalizedEntry extends SourceEntry {
 }
 ```
 
-Constructor được chọn nhận cả thuộc tính kế thừa lẫn thuộc tính riêng và chuyển giá trị cho constructor cha một cách tường minh. Không có tham số `label` mơ hồ cần đại diện cho hai field cùng tên.
+The selected constructor receives both inherited and subclass-specific properties and forwards values explicitly to the superclass constructor. There is no ambiguous `label` parameter trying to represent two fields with the same name.
 
-Dữ liệu logic cần khôi phục là:
+The logical data to rehydrate is:
 
 ```text
 id           = "entry-42"
 sourceLabel  = "Imported catalogue"
-displayLabel = "Danh mục sách"
+displayLabel = "Book Catalogue"
 ```
 
-Đây là mô tả giá trị thuộc tính, không bắt buộc là tên trường vật lý của một kho dữ liệu cụ thể.
+This describes property values, not necessarily physical field names in a specific datastore.
 
-Các tên tham số constructor cần được giữ trong metadata biên dịch hoặc được cung cấp bằng cơ chế hỗ trợ phù hợp. `@PersistenceCreator` chọn creator; nó không tự sửa tên tham số thiếu hoặc mapping xung đột.
+Constructor parameter names must be retained in compilation metadata or provided via a suitable supported mechanism. `@PersistenceCreator` selects the creator; it does not fix missing parameter names or conflicting mappings on its own.
 
-Ví dụ cũng không khẳng định rằng mọi module tự hỗ trợ toàn bộ thao tác ghi ID cho một object immutable. Đường ghi và việc cập nhật ID cần được đánh giá riêng theo module sử dụng.
+The example also does not claim every module automatically supports full ID write operations for an immutable object. Write paths and ID updates must be evaluated per module in use.
 
-## 8. Nếu chỉ nên có một thuộc tính, đừng khai báo lại field
+## 8. If There Should Only Be One Property, Do Not Redeclare the Field
 
-Không phải mọi trường hợp đều cần hai thuộc tính. Nếu nhãn ở lớp cha và lớp con có cùng ý nghĩa, hãy giữ một nguồn trạng thái duy nhất:
+Not every case needs two properties. If the label in the superclass and subclass share the same meaning, keep a single source of state:
 
 ```java
 class LabeledDocument {
@@ -360,15 +360,15 @@ class ArticleDocument extends LabeledDocument {
 }
 ```
 
-Lớp con có thể bổ sung hành vi hoặc thuộc tính khác mà không tạo một field `label` thứ hai.
+The subclass can add behavior or additional properties without declaring a second `label` field.
 
-Nếu lớp con cần trình bày nhãn theo cách khác, cân nhắc một phương thức tính toán có tên riêng. Không dùng cùng tên persistent property cho dữ liệu gốc và dữ liệu hiển thị nếu chúng có hợp đồng khác nhau.
+If the subclass needs to format the label differently, consider a computed method with a distinct name. Do not reuse the same persistent property name for raw data and display data if they have different contracts.
 
-Ví dụ, có thể dùng `formatLabelForDisplay()` ở tầng trình bày hoặc một DTO projection. Việc định dạng kết quả đọc không nhất thiết yêu cầu thay đổi mô hình lưu trữ bằng field hiding.
+For instance, you can use `formatLabelForDisplay()` at the presentation layer or a DTO projection. Formatting read results does not require altering the storage model via field hiding.
 
-## 9. Dùng @Transient có chủ đích
+## 9. Using @Transient Intentionally
 
-Khi một field chỉ là trạng thái tạm hoặc thực sự không cần lưu, annotation của Commons có thể được dùng trong cơ chế mapping có hỗ trợ nó:
+When a field is only temporary state or truly should not be stored, Commons' annotation can be used in mapping mechanisms that support it:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -385,30 +385,30 @@ class DisplayEntry extends ImportedBase {
 }
 ```
 
-Đoạn này minh họa ý định loại khai báo ở cha khỏi persistence; nó không làm hai field trở thành một. Nếu phương thức lớp cha vẫn đọc field bị loại, bạn vẫn phải xác định field đó nhận giá trị nào sau khi tạo đối tượng.
+This snippet illustrates the intent to exclude the superclass declaration from persistence; it does not merge the two fields into one. If superclass methods still read the excluded field, you still must define what value that field receives after object creation.
 
-Đặt annotation ở đúng khai báo và kiểm tra metadata thực tế của module. Không giả định rằng đánh dấu một field cùng tên sẽ tự loại hoặc đồng bộ mọi field ở cả hierarchy.
+Place the annotation on the exact declaration and inspect the module's actual metadata. Do not assume annotating one same-named field automatically excludes or synchronizes every field across the hierarchy.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Ý nghĩa cần kiểm tra |
+| Mechanism | Meaning to verify |
 | --- | --- |
-| `org.springframework.data.annotation.Transient` | Loại thuộc tính khỏi mapping của hạ tầng Spring Data có hỗ trợ |
-| `jakarta.persistence.Transient` | Quy tắc persistence thuộc phạm vi JPA |
-| Từ khóa Java `transient` | Có ý nghĩa với Java serialization; cách một framework mapping xử lý cần kiểm tra riêng |
+| `org.springframework.data.annotation.Transient` | Excludes property from supported Spring Data mapping infrastructure |
+| `jakarta.persistence.Transient` | Persistence rule within JPA scope |
+| Java `transient` keyword | Has meaning for Java serialization; how a mapping framework treats it must be checked separately |
 
-Không dùng annotation của module hoặc framework này rồi mặc định mọi framework khác sẽ có cùng kết quả.
+Do not use an annotation from one module or framework and assume every other framework yields the same outcome.
 
-## 10. Tên trường và cột riêng theo module
+## 10. Module-Specific Field and Column Names
 
-Nếu hai thuộc tính đều cần lưu, module lưu trữ có thể cung cấp annotation đặt tên vật lý riêng. Ví dụ về mặt ý tưởng:
+If both properties must be stored, the store module may provide annotations for distinct physical names. Conceptually:
 
 ```text
-Thuộc tính Java sourceLabel  → trường/cột source_label
-Thuộc tính Java displayLabel → trường/cột display_label
+Java property sourceLabel  → field/column source_label
+Java property displayLabel → field/column display_label
 ```
 
-Trong MongoDB, có thể gặp annotation:
+In MongoDB, you may see:
 
 ```java
 import org.springframework.data.mongodb.core.mapping.Field;
@@ -417,7 +417,7 @@ import org.springframework.data.mongodb.core.mapping.Field;
 private String sourceLabel;
 ```
 
-Trong mapping relational của Spring Data JDBC, có thể gặp:
+In Spring Data JDBC relational mapping, you may see:
 
 ```java
 import org.springframework.data.relational.core.mapping.Column;
@@ -426,75 +426,75 @@ import org.springframework.data.relational.core.mapping.Column;
 private String displayLabel;
 ```
 
-Hai đoạn trên thuộc hai ngữ cảnh module khác nhau. Chúng không phải yêu cầu gắn cả hai annotation lên một mô hình để làm cho nó tự tương thích mọi kho dữ liệu.
+The two snippets belong to different module contexts. They do not require attaching both annotations to one model to make it compatible across all datastores.
 
-Việc đặt tên lưu trữ riêng giúp tránh va chạm ở kho dữ liệu. Việc đặt tên Java riêng còn giúp constructor, getter, setter và mã nghiệp vụ biểu đạt đúng ý nghĩa. Trong nhiều tình huống, cần cả hai quyết định.
+Giving distinct storage names prevents collisions in the datastore. Giving distinct Java names also keeps constructors, getters, setters, and business code semantically clear. In many situations, both decisions are needed.
 
-Nếu schema hiện đã có dữ liệu, đổi tên field hoặc cột còn liên quan đến migration và tương thích với các phiên bản ứng dụng đang chạy. Không coi đây chỉ là đổi tên biến trong mã nguồn.
+If a schema already contains data, renaming fields or columns also affects migrations and compatibility with running application versions. Do not treat it as a mere variable rename in source code.
 
-## 11. Property access không tự giải quyết hai trạng thái bị che khuất
+## 11. Property Access Does Not Automatically Resolve Two Shadowed States
 
-Spring Data có metadata điều khiển truy cập thuộc tính, chẳng hạn:
+Spring Data has metadata controlling property access, such as:
 
 ```java
 import org.springframework.data.annotation.AccessType;
 
 @AccessType(AccessType.Type.PROPERTY)
 class SomeMappedType {
-    // Getter và setter tương ứng.
+    // Corresponding getter and setter.
 }
 ```
 
-Chọn property access không tự tạo một đường độc lập để gán hai field cùng tên ở hai lớp. Getter có thể bị override; setter có thể bị override hoặc chỉ là overload như ví dụ đầu bài.
+Choosing property access does not create an independent path to populate two same-named fields in two classes. Getters may be overridden; setters may be overridden or merely overloaded like in the opening example.
 
-Không thể kỳ vọng hạ tầng chỉ nhìn tên `label` rồi biết lúc nào phải gọi setter lớp cha và lúc nào phải gọi setter lớp con để lưu hai giá trị khác nhau. Đặc biệt, property access không cung cấp một cách chung để đặt riêng giá trị super-property đang bị che khuất qua một hợp đồng accessor trùng tên.
+You cannot expect the infrastructure to inspect the name `label` and figure out when to call the superclass setter versus the subclass setter to store two distinct values. In particular, property access provides no general way to separately set a shadowed super-property through a same-named accessor contract.
 
-Nếu thật sự chỉ có một trạng thái, một setter có thể chủ động duy trì nó theo hợp đồng đã thiết kế. Nếu có hai trạng thái độc lập, dùng hai tên thuộc tính và hai đường truy cập rõ ràng sẽ dễ kiểm soát hơn.
+If there is genuinely only one state, one setter can maintain it according to the designed contract. If there are two independent states, two property names and two clear access paths are much easier to control.
 
-Tương tự, chuyển sang field access không làm hai ý nghĩa cùng tên trở nên rõ ràng một cách tự động. Field access chỉ đổi đường truy cập; nó không thay quyết định về tên, kiểu và số lượng giá trị cần lưu.
+Likewise, switching to field access does not automatically clarify two meanings sharing one name. Field access only changes the access path; it does not replace decisions about names, types, and the number of values to persist.
 
-## 12. ID, auditing và metadata kế thừa
+## 12. IDs, Auditing, and Inherited Metadata
 
-Lớp cha thường được dùng để chứa các thuộc tính chung như ID, thời điểm tạo và người cập nhật. Đây là nơi đặc biệt cần tránh redeclare cùng tên ở lớp con.
+Superclasses are often used to hold shared properties such as ID, creation time, and updater. This is especially where redeclaring the same name in subclasses should be avoided.
 
-Ví dụ ý định đáng nghi ngờ:
+Example of questionable intent:
 
 ```text
 BaseEntity.id : Long
 SpecialEntity.id : String
 ```
 
-Bạn cần quyết định loại định danh thật sự của entity, không trông chờ hai khai báo `id` sẽ tự hợp nhất. Sự khác biệt kiểu còn có thể tương tác với quy tắc nhận diện override và annotation định danh của module.
+Decide the entity's true identifier type rather than expecting two `id` declarations to merge. Type differences can also interact with override detection rules and the module's identifier annotations.
 
-Tương tự, nếu `createdAt` ở cha và `createdAt` ở con là hai field, cơ chế auditing không có trách nhiệm tự đồng bộ hai vùng trạng thái chỉ vì chúng trùng tên.
+Similarly, if `createdAt` in the superclass and `createdAt` in the subclass are two fields, auditing has no responsibility to synchronize two state slots merely because they share a name.
 
-Các câu hỏi cần trả lời là:
+Questions to answer:
 
-- Metadata persistent cuối cùng nhận diện thuộc tính ID nào?
-- Auditing cập nhật khai báo nào theo cấu hình module?
-- Constructor đọc giá trị của thuộc tính nào?
-- Getter mà service hoặc projection sử dụng nhìn vào vùng trạng thái nào?
+- Which ID property does persistent metadata ultimately recognize?
+- Which declaration does auditing update per module configuration?
+- Which property's value does the constructor read?
+- Which state slot does the getter used by services or projections inspect?
 
-Giải pháp thường rõ ràng hơn là định nghĩa thuộc tính chung một lần, cho lớp con sử dụng nó và chỉ thêm tên mới khi có một ý nghĩa nghiệp vụ mới.
+A clearer solution is usually to define the shared property once, let subclasses use it, and only introduce a new name when there is a new business meaning.
 
-Kế thừa trong Java cũng không tự cấu hình việc lưu nhiều subtype chung một collection, bảng hay hierarchy đa hình. Type discriminator, chiến lược kế thừa và cách materialize subtype là một nhóm quyết định khác, phụ thuộc kho dữ liệu.
+Java inheritance also does not automatically configure storing multiple subtypes in one collection, table, or polymorphic hierarchy. Type discriminators, inheritance strategies, and subtype materialization are a separate set of decisions depending on the datastore.
 
-## 13. Quy trình phân tích một hierarchy đang có lỗi
+## 13. Process for Analyzing a Broken Hierarchy
 
-### Bước 1: Liệt kê từng khai báo, không chỉ từng tên
+### Step 1: List Every Declaration, Not Just Every Name
 
-Với tên `label`, lập danh sách dạng:
+For the name `label`, list them as:
 
 ```text
 BaseDocument.label : CharSequence
 Article.label      : String
 ```
 
-Ghi rõ field thuộc lớp nào và annotation nào đặt tại đó. Một kết quả tìm kiếm chỉ có tên `label` chưa đủ để hiểu số lượng vùng trạng thái.
+Note which class declares each field and which annotations sit on it. A search result showing only the name `label` is not enough to count state slots.
 
-### Bước 2: Liệt kê accessor và chữ ký đầy đủ
+### Step 2: List Accessors and Full Signatures
 
-Phân biệt:
+Distinguish:
 
 ```text
 getLabel() : CharSequence / String
@@ -502,63 +502,63 @@ setLabel(CharSequence)
 setLabel(String)
 ```
 
-Dùng `@Override` khi có ý định override method để compiler kiểm tra giả định. Không thêm annotation đó vào một setter overload rồi bỏ qua lỗi compiler.
+Use `@Override` whenever intending to override a method so the compiler verifies the assumption. Do not add it to an overloaded setter and ignore the compiler error.
 
-### Bước 3: Kiểm tra hướng tương thích kiểu
+### Step 3: Check Type Compatibility Direction
 
-Đặt câu hỏi liệu kiểu ở con có thể gán vào kiểu ở cha hay không. Nếu không, thuộc tính cha không được coi là override persistent tương thích trong trường hợp đó.
+Ask whether the subclass type is assignable to the superclass type. If not, the superclass property is not considered a compatible persistent override in that case.
 
-Đừng sửa bằng cách mở rộng mọi kiểu thành `Object` chỉ để vượt qua kiểm tra. Kiểu rộng hơn có thể làm mất hợp đồng miền và đẩy vấn đề sang chuyển đổi dữ liệu.
+Do not fix this by widening every type to `Object` just to pass the check. Broader types weaken the domain contract and push errors into data conversion.
 
-### Bước 4: Xác định một hay hai ý nghĩa
+### Step 4: Determine One Meaning or Two
 
-- Một ý nghĩa: giữ một nguồn trạng thái.
-- Hai ý nghĩa đều cần lưu: dùng tên Java và tên lưu trữ phân biệt.
-- Một ý nghĩa là tạm thời: loại khỏi persistence có chủ đích và định nghĩa cách tạo lại nó nếu cần.
+- One meaning: keep a single source of state.
+- Two meanings both needing persistence: use distinct Java names and storage names.
+- One meaning is temporary: exclude it from persistence intentionally and define how to recompute it if needed.
 
-### Bước 5: Kiểm tra creator và đường gán còn lại
+### Step 5: Check the Creator and Remaining Population Paths
 
-Constructor được chọn cần nhận đủ dữ liệu bất biến và gọi constructor cha phù hợp. Các thuộc tính còn lại phải có đường gán hợp lệ cho module.
+The selected constructor must receive all required immutable data and call the appropriate superclass constructor. Remaining properties must have valid population paths for the module.
 
-Một `@PersistenceCreator` không thể dùng cùng một tham số `label` để tự biểu đạt hai thuộc tính độc lập mà mô hình metadata chưa phân biệt được.
+A `@PersistenceCreator` cannot use a single `label` parameter to represent two independent properties that the metadata model has not distinguished.
 
-### Bước 6: Kiểm tra bằng đường đọc thực tế
+### Step 6: Verify via the Real Read Path
 
-Dùng repository hoặc converter của module để đọc dữ liệu có các giá trị khác nhau rõ rệt. Quan sát cả dữ liệu đã lưu lẫn trạng thái mà hành vi ở cha và con sử dụng.
+Use the module's repository or converter to read data with noticeably different values. Observe both the stored data and the state read by superclass and subclass behavior.
 
-## 14. Những tình huống cần kiểm chứng khi tích hợp
+## 14. Integration Scenarios to Verify
 
-Bảng dưới là định hướng kiểm chứng cho mô hình đang dùng, không thay thế quy tắc cụ thể của module.
+The table below is a verification guide for the model in use, not a replacement for module-specific rules.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Thuộc tính chỉ khai báo ở cha | Lớp con nhận đúng giá trị kế thừa khi đọc |
-| Hai field cùng tên, kiểu tương thích | Metadata và đường truy cập đúng ý định; không suy ra hai field tự đồng bộ |
-| Hai field cùng tên, kiểu không tương thích | Không vô tình mất dữ liệu của thuộc tính cha mà ứng dụng vẫn cần |
-| Hai ý nghĩa đều cần lưu | Có hai tên thuộc tính và tên lưu trữ phân biệt |
-| Thuộc tính cha bị loại bằng `@Transient` | Hành vi lớp cha không dựa vào một giá trị tưởng đã được khôi phục |
-| Object immutable có trạng thái kế thừa | Creator truyền đủ dữ liệu cho constructor cha |
-| Getter override và setter overload | Đọc và ghi không chạm hai vùng trạng thái ngoài dự kiến |
-| ID hoặc auditing nằm trong hierarchy | Metadata và trạng thái quan sát được thống nhất |
+| Property declared only in superclass | Subclass receives the inherited value accurately on read |
+| Two same-named fields, compatible types | Metadata and access path match intent; do not assume fields auto-sync |
+| Two same-named fields, incompatible types | No accidental loss of superclass property data still needed by application |
+| Two meanings both needing storage | Distinct property names and storage names exist |
+| Superclass property excluded via `@Transient` | Superclass behavior does not rely on a value assumed to be restored |
+| Immutable object with inherited state | Creator forwards full data to superclass constructor |
+| Overridden getter and overloaded setter | Reads and writes do not touch two state slots unexpectedly |
+| ID or auditing in the hierarchy | Metadata and observed state are consistent |
 
-Nên dùng dữ liệu như `sourceLabel = "SOURCE"` và `displayLabel = "DISPLAY"`, thay vì cho cả hai cùng bằng `"same"`. Hai giá trị giống nhau có thể che giấu lỗi ánh xạ hoặc việc một giá trị đang bị dùng cho cả hai thuộc tính.
+Use values such as `sourceLabel = "SOURCE"` and `displayLabel = "DISPLAY"`, rather than setting both to `"same"`. Identical values can hide mapping bugs or one value being used for both properties.
 
-Một lần round-trip có ích, nhưng nếu chỉ ghi bằng cùng một mapping sai rồi đọc bằng mapping đó, kết quả vẫn có thể trông nhất quán. Vì vậy, khi bảo trì schema có sẵn, cần kiểm tra cả bản ghi có giá trị đã biết và biểu diễn thực tế trong kho dữ liệu.
+A round-trip test helps, yet writing with a broken mapping and reading back with the same mapping can still look consistent. Therefore, when maintaining an existing schema, verify both records with known values and the actual representation inside the datastore.
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercise
 
-Một hệ thống có lớp cha `AuditRecord` chứa `String status`, còn lớp con `ShipmentRecord` khai báo thêm `Integer status`. Lớp cha dùng trạng thái để biểu thị kết quả kiểm tra dữ liệu; lớp con dùng số để biểu thị giai đoạn vận chuyển.
+A system has a superclass `AuditRecord` containing `String status`, while subclass `ShipmentRecord` declares an additional `Integer status`. The superclass uses status to represent data validation outcome; the subclass uses a number to represent shipping stage.
 
-Hãy phân tích:
+Analyze:
 
-1. Hai thuộc tính có thực sự cùng một ý nghĩa không?
-2. Kiểu ở con có gán được vào kiểu ở cha không?
-3. Vì sao việc khai báo hai field có thể hợp lệ ở Java nhưng không mang lại mapping mong muốn?
-4. Nên đổi tên thuộc tính và tên lưu trữ như thế nào?
-5. Constructor tái tạo cần nhận những giá trị nào?
+1. Do the two properties truly share one meaning?
+2. Is the subclass type assignable to the superclass type?
+3. Why might declaring both fields be valid Java yet fail to yield the desired mapping?
+4. How should property names and storage names be renamed?
+5. What values must the rehydration constructor accept?
 
-Một hướng thiết kế rõ ràng là đổi thành `auditStatus` và `shipmentStage`, ánh xạ vào hai trường hoặc cột riêng, rồi truyền cả hai giá trị qua creator của lớp con và constructor cha tương ứng.
+A clear design direction is renaming to `auditStatus` and `shipmentStage`, mapping to two separate fields or columns, and passing both values through the subclass creator and corresponding superclass constructor.
 
-Nếu hai trạng thái có tập giá trị cố định, có thể dùng hai enum riêng và cấu hình chuyển đổi theo module. Không nên giữ cùng tên `status` chỉ để tận dụng quan hệ kế thừa, vì đó là hai khái niệm khác nhau.
+If both states have fixed sets of values, you can use two separate enums and configure module-specific conversions. Do not keep the same name `status` solely to force an inheritance relationship when they are two different concepts.
 
-Khi đánh giá một hierarchy, hãy kiểm tra đồng thời **nơi trạng thái được lưu trong Java, thuộc tính có mặt trong metadata và tên giá trị được lưu trong kho dữ liệu**. Ba lớp thông tin phải cùng thể hiện một ý định; một getter chạy đúng chưa đủ chứng minh việc khởi tạo và gán thuộc tính đã đúng.
+When evaluating a hierarchy, inspect simultaneously **where state is stored in Java, which properties appear in metadata, and what names/values are stored in the datastore**. All three layers must express a single coherent intent; a working getter alone is not enough to prove instantiation and property population are correct.

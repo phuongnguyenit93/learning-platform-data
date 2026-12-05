@@ -1,39 +1,39 @@
-# Bootstrap module
+# Module bootstrapping
 
-Một ứng dụng Spring Modulith có thể chứa nhiều module cùng chạy trong một Spring Boot application. Nếu mọi bài kiểm thử đều khởi động toàn bộ application context, mỗi test sẽ phải tải nhiều bean, cấu hình và phụ thuộc không liên quan đến hành vi đang kiểm tra. Test chạy chậm hơn, khó cô lập lỗi hơn và có thể vô tình phụ thuộc vào implementation của module khác.
+A Spring Modulith application can contain many modules running inside a single Spring Boot application. If every test boots the full application context, each test has to load many beans, configurations, and dependencies unrelated to the behavior under test. Tests run slower, failures become harder to isolate, and tests can accidentally depend on another module's internal implementation.
 
-Spring Modulith cung cấp `@ApplicationModuleTest` để bootstrap một application context tập trung vào module đang kiểm thử. Annotation này giúp kiểm tra module trong bối cảnh Spring thực tế, đồng thời kiểm soát những module phụ thuộc nào được đưa vào context. Nhờ lựa chọn bootstrap mode, có thể kiểm tra riêng module, tích hợp với các dependency trực tiếp hoặc mở rộng tới toàn bộ dependency bắc cầu.
+Spring Modulith provides `@ApplicationModuleTest` to bootstrap an application context focused on the module under test. This annotation enables testing a module in a real Spring environment while controlling which dependent modules are included in the context. By selecting a bootstrap mode, you can test a module in isolation, integrate with direct dependencies, or expand to all transitive dependencies.
 
-Trong phạm vi `SPRING_MODULITH_APPLICATION_EVENTS`, bootstrap module đặc biệt hữu ích khi kiểm thử producer, listener và luồng application event. Có thể khởi tạo module sở hữu event cùng những module cần thiết, kiểm tra bean và transaction listener, rồi dùng test double cho các phụ thuộc nằm ngoài phạm vi của bài kiểm thử.
+Within `SPRING_MODULITH_APPLICATION_EVENTS`, module bootstrapping is especially useful when testing producers, listeners, and application event flows. You can initialize the module owning the event together with the required modules, verify beans and transactional listeners, and use test doubles for dependencies outside the test scope.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nên bootstrap một module thay vì luôn khởi động toàn bộ ứng dụng.
-- Dùng `@ApplicationModuleTest` để tạo context kiểm thử theo module.
-- Chọn `STANDALONE`, `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` theo mục tiêu.
-- Đặt test class đúng package để Spring Modulith nhận diện module cần kiểm thử.
-- Thay thế dependency bên ngoài bằng test double trong chế độ standalone.
-- Kiểm tra hành vi producer, listener và application events trong module context.
-- Phân biệt module integration test với kiểm thử cấu trúc dependency.
-- Giữ context gọn, tái sử dụng được và có thời gian khởi động hợp lý.
+- Explain why you should bootstrap a single module instead of always starting the entire application.
+- Use `@ApplicationModuleTest` to create a module-scoped test context.
+- Choose `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES` based on the goal.
+- Place test classes in the right package so Spring Modulith identifies the module under test.
+- Replace external dependencies with test doubles in standalone mode.
+- Verify producer, listener, and application event behavior inside the module context.
+- Distinguish module integration tests from dependency structure verification.
+- Keep contexts lean, reusable, and reasonable in startup time.
 
-## 1. Bootstrap module là gì?
+## 1. What is module bootstrapping?
 
-Bootstrap module là khởi tạo Spring application context với phạm vi thành phần được giới hạn theo module đang kiểm thử và những dependency được lựa chọn. Thay vì quét tất cả module trong ứng dụng, Spring Modulith xác định module chứa test class rồi cấu hình context theo bootstrap mode.
+Module bootstrapping means initializing a Spring application context whose component scope is limited to the module under test and selected dependencies. Instead of scanning every module in the application, Spring Modulith identifies the module containing the test class and configures the context according to the bootstrap mode.
 
-Ví dụ, ứng dụng có các module `orders`, `inventory`, `payments` và `notifications`. Module `orders` phụ thuộc trực tiếp vào `inventory` và `payments`; `payments` lại phụ thuộc vào `customers`. Một test cho module `orders` có thể chọn:
+For example, an application has modules `orders`, `inventory`, `payments`, and `notifications`. The `orders` module directly depends on `inventory` and `payments`; `payments` in turn depends on `customers`. A test for the `orders` module can choose to:
 
-- Chỉ bootstrap `orders`, thay dependency bằng test double.
-- Bootstrap `orders` cùng `inventory` và `payments` để kiểm tra tích hợp trực tiếp.
-- Bootstrap `orders` và toàn bộ dependency bắc cầu, bao gồm `customers`.
+- Bootstrap only `orders`, replacing dependencies with test doubles.
+- Bootstrap `orders` together with `inventory` and `payments` to test direct integration.
+- Bootstrap `orders` and all transitive dependencies, including `customers`.
 
-Phạm vi context càng lớn thì test càng gần với môi trường tích hợp thật, nhưng thời gian khởi động và số thành phần có thể ảnh hưởng test cũng tăng. Phạm vi nhỏ giúp xác định lỗi rõ hơn và khuyến khích module công bố API đủ rõ để các module khác phụ thuộc.
+A larger context scope brings the test closer to a real integration environment, but startup time and the number of components that can affect the test also increase. A smaller scope makes failure causes clearer and encourages modules to expose clear APIs for other modules to depend on.
 
 ```mermaid
 flowchart TD
-    A[Module orders đang kiểm thử] --> B{Bootstrap mode}
+    A[orders module under test] --> B{Bootstrap mode}
     B --> C[STANDALONE]
     B --> D[DIRECT_DEPENDENCIES]
     B --> E[ALL_DEPENDENCIES]
@@ -42,13 +42,13 @@ flowchart TD
     E --> H[orders + inventory + payments + customers]
 ```
 
-Sơ đồ chỉ minh họa một đồ thị dependency. Các module được đưa vào context thực tế phụ thuộc vào quan hệ module mà Spring Modulith phát hiện trong ứng dụng.
+This diagram only illustrates a sample dependency graph. Which modules are actually included in the context depends on the module relationships Spring Modulith detects in your application.
 
-## 2. Tổ chức test class theo package module
+## 2. Organizing test classes by module package
 
-Spring Modulith cần xác định module mà test muốn bootstrap. Cách đơn giản là đặt test class trong package gốc của module hoặc package con thuộc module đó.
+Spring Modulith needs to identify the module a test intends to bootstrap. The simplest approach is placing the test class in the module's root package or a subpackage belonging to that module.
 
-Ví dụ cấu trúc ứng dụng:
+Example application structure:
 
 ```text
 com.example.shop
@@ -66,7 +66,7 @@ com.example.shop
     └── CustomerDirectory.java
 ```
 
-Test cho module `orders` nên nằm trong package `com.example.shop.orders` hoặc một package con phù hợp:
+Tests for the `orders` module should live in `com.example.shop.orders` or an appropriate subpackage:
 
 ```text
 src/test/java
@@ -75,13 +75,13 @@ src/test/java
     └── OrderEventListenerTests.java
 ```
 
-Khi test class nằm đúng package, `@ApplicationModuleTest` có thể suy ra module từ package của test. Nếu đặt test ở package gốc hoặc package dùng chung không đại diện cho module, việc xác định module có thể không như mong muốn. Hãy tổ chức package test phản ánh cấu trúc module production để test đọc được như một phần của module đó.
+When the test class resides in the right package, `@ApplicationModuleTest` can infer the module from the test's package. Placing tests in the root package or a shared package that does not represent a module can prevent module resolution from working as intended. Organize test packages to mirror the production module structure so tests read as part of that module.
 
-Test class không cần gọi trực tiếp implementation nội bộ. Nên tương tác qua API công khai mà module muốn cung cấp, ví dụ `OrderManagement`, để kiểm tra hành vi qua ranh giới module.
+The test class does not need to call internal implementations directly. Prefer interacting through the public API the module exposes, such as `OrderManagement`, to test behavior across the module boundary.
 
-## 3. Bootstrap module bằng `@ApplicationModuleTest`
+## 3. Bootstrapping a module with `@ApplicationModuleTest`
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 package com.example.shop.orders;
@@ -105,72 +105,72 @@ class OrderModuleBootstrapTests {
 }
 ```
 
-`@ApplicationModuleTest` tạo context kiểm thử theo module chứa test class. Test có thể inject bean của module, dùng repository hoặc gọi API module để kiểm tra hành vi. Annotation này tích hợp với Spring Test và JUnit Jupiter; test vẫn dùng các annotation thông thường như `@Test`, `@Autowired` và AssertJ.
+`@ApplicationModuleTest` creates a test context scoped to the module containing the test class. The test can inject module beans, use repositories, or invoke module APIs to verify behavior. This annotation integrates with Spring Test and JUnit Jupiter; tests still use standard annotations and tools like `@Test`, `@Autowired`, and AssertJ.
 
-Mặc định, bootstrap mode là `DIRECT_DEPENDENCIES`: module đang kiểm thử cùng các module mà nó phụ thuộc trực tiếp được đưa vào context. Có thể chọn mode rõ ràng trong annotation để người đọc biết test đang bao phủ phạm vi nào.
+By default, the bootstrap mode is `DIRECT_DEPENDENCIES`: the module under test along with the modules it directly depends on are included in the context. You can explicitly declare the mode in the annotation so readers know what scope the test covers.
 
-Không dùng `@SpringBootTest` mặc định thay cho `@ApplicationModuleTest` nếu mục tiêu là cô lập một module. `@SpringBootTest` vẫn hữu ích cho smoke test toàn ứng dụng hoặc kiểm tra cấu hình tích hợp cuối cùng; hai loại test trả lời những câu hỏi khác nhau.
+Do not default to `@SpringBootTest` instead of `@ApplicationModuleTest` when the goal is to isolate a module. `@SpringBootTest` remains useful for full-application smoke tests or verifying final integrated configuration; the two test types answer different questions.
 
-## 4. Ba bootstrap mode
+## 4. The three bootstrap modes
 
-`@ApplicationModuleTest` cung cấp ba mode chính:
+`@ApplicationModuleTest` offers three main modes:
 
-| Mode | Phạm vi bootstrap | Mục đích phù hợp |
+| Mode | Bootstrap scope | Best suited for |
 |---|---|---|
-| `STANDALONE` | Chỉ module đang kiểm thử | Kiểm tra module độc lập, thay dependency bằng test double |
-| `DIRECT_DEPENDENCIES` | Module đang kiểm thử và các dependency trực tiếp | Kiểm tra tích hợp giữa module với các module mà nó sử dụng trực tiếp |
-| `ALL_DEPENDENCIES` | Module đang kiểm thử và toàn bộ dependency bắc cầu | Kiểm tra một luồng cần nhiều tầng module thật |
+| `STANDALONE` | Only the module under test | Testing a module independently, replacing dependencies with test doubles |
+| `DIRECT_DEPENDENCIES` | The module under test and its direct dependencies | Testing integration between a module and the modules it uses directly |
+| `ALL_DEPENDENCIES` | The module under test and all transitive dependencies | Testing a flow that requires multiple layers of real modules |
 
 ### STANDALONE
 
-Chọn `STANDALONE` khi muốn kiểm tra logic và cấu hình của module mà không bootstrap các module phụ thuộc. Các collaborator nằm ngoài module cần được cung cấp bằng mock, stub hoặc test configuration.
+Choose `STANDALONE` when testing a module's logic and configuration without bootstrapping dependent modules. Out-of-module collaborators need to be supplied via mocks, stubs, or test configurations.
 
 ```java
 @ApplicationModuleTest(
     mode = ApplicationModuleTest.BootstrapMode.STANDALONE
 )
 class OrderModuleStandaloneTests {
-    // Chỉ bootstrap module orders.
+    // Bootstrap only the orders module.
 }
 ```
 
-Mode này hữu ích để kiểm tra module có thể khởi động với hợp đồng dependency công khai và test double. Nếu module có quá nhiều dependency phải mock, đó có thể là dấu hiệu module đang phụ thuộc quá rộng hoặc test đang kiểm tra quá nhiều trách nhiệm cùng lúc.
+This mode is useful for checking that a module can start using public dependency contracts and test doubles. If a module has too many dependencies that must be mocked, it may indicate overly broad module coupling or a test covering too many responsibilities at once.
 
 ### DIRECT_DEPENDENCIES
 
-Chọn `DIRECT_DEPENDENCIES` khi cần kiểm tra tương tác giữa module hiện tại và những module nó phụ thuộc trực tiếp. Đây là lựa chọn mặc định của `@ApplicationModuleTest`.
+Choose `DIRECT_DEPENDENCIES` when testing interactions between the current module and the modules it directly depends on. This is the default option for `@ApplicationModuleTest`.
 
 ```java
 @ApplicationModuleTest(
     mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrderModuleIntegrationTests {
-    // Bootstrap orders và các module được orders phụ thuộc trực tiếp.
+    // Bootstrap orders and the modules it directly depends on.
 }
 ```
 
-Mode này thường cân bằng giữa độ cô lập và độ chân thực. Ví dụ, test `orders` có thể dùng implementation thật của `inventory` và `payments`, trong khi các module chỉ là dependency bắc cầu của chúng không được tự động mở rộng toàn bộ context.
+This mode usually balances isolation and realism. For instance, an `orders` test can use the real implementations of `inventory` and `payments`, while modules that are only transitive dependencies of those modules do not automatically expand the entire context.
 
 ### ALL_DEPENDENCIES
 
-Chọn `ALL_DEPENDENCIES` khi hành vi cần kiểm tra phụ thuộc vào nhiều tầng module và việc thay thế dependency bằng mock sẽ làm mất ý nghĩa của bài test.
+Choose `ALL_DEPENDENCIES` when the behavior under test depends on multiple layers of modules and replacing dependencies with mocks would undermine the point of the test.
 
 ```java
 @ApplicationModuleTest(
     mode = ApplicationModuleTest.BootstrapMode.ALL_DEPENDENCIES
 )
 class OrderWorkflowIntegrationTests {
-    // Bootstrap orders và toàn bộ dependency bắc cầu.
+    // Bootstrap orders and all transitive dependencies.
 }
 ```
 
-Mode này có thể làm context lớn hơn đáng kể. Chỉ dùng khi các module phụ thuộc cần cùng tham gia vào kịch bản và không có cách cô lập hợp lý hơn. Nếu mọi test đều cần `ALL_DEPENDENCIES`, hãy xem lại ranh giới module và cấu trúc dependency.
+This mode can grow the context significantly. Use it only when dependent modules must participate together in the scenario and no cleaner isolation exists. If every test requires `ALL_DEPENDENCIES`, revisit module boundaries and dependency structure.
 
-## 5. Dùng test double trong standalone mode
+## 5. Using test doubles in standalone mode
 
-Khi module được bootstrap độc lập, bean phụ thuộc ở module khác không nằm trong context. Có thể thay chúng bằng mock để tập trung kiểm tra hành vi của module đang xét.
+When a module is bootstrapped standalone, dependent beans from other modules are not in the context. You can replace them with mocks to focus on testing the module under consideration.
 
-Ví dụ module `orders` gọi API công khai của `Pricing`:
+For example, the `orders` module calls the public API of `Pricing`:
 
 ```java
 package com.example.shop.orders;
@@ -206,13 +206,13 @@ class OrderPricingTests {
 }
 ```
 
-`Pricing`, `PriceQuote`, `CreateOrderCommand` và `OrderManagement` là kiểu minh họa của ứng dụng. `@MockitoBean` thuộc Spring Test hiện đại (Spring Framework 6.2 trở lên). Với dự án dùng phiên bản Spring Boot cũ hơn, có thể dùng `@MockBean` từ Spring Boot Test theo phiên bản tương ứng. Chọn annotation phù hợp với dependency đang có trong dự án.
+`Pricing`, `PriceQuote`, `CreateOrderCommand`, and `OrderManagement` are illustrative application types. `@MockitoBean` belongs to modern Spring Test (Spring Framework 6.2 and later). For projects on older Spring Boot versions, `@MockBean` from Spring Boot Test can be used according to your version. Pick the annotation matching the dependencies in your project.
 
-Mock nên đại diện cho hợp đồng công khai mà module đang phụ thuộc. Tránh mock class implementation nội bộ của module khác; điều đó khiến test bị ràng buộc vào chi tiết triển khai và làm mất lợi ích của ranh giới module.
+Mocks should represent the public contract the module depends on. Avoid mocking internal implementation classes of another module; doing so ties tests to implementation details and undermines module boundaries.
 
-## 6. Bootstrap dependency thật khi cần integration test
+## 6. Bootstrapping real dependencies for integration tests
 
-Nếu mục tiêu là kiểm tra cách hai module phối hợp, hãy bootstrap module phụ thuộc thật thay vì mock API của nó. Ví dụ, module `orders` gọi module `inventory` để giữ chỗ hàng; test ở `DIRECT_DEPENDENCIES` có thể chạy cả hai module trong cùng application context.
+If the goal is to test how two modules collaborate, bootstrap the real dependent module instead of mocking its API. For example, the `orders` module calls the `inventory` module to reserve stock; a test in `DIRECT_DEPENDENCIES` mode can run both modules in the same application context.
 
 ```java
 package com.example.shop.orders;
@@ -243,15 +243,15 @@ class OrderInventoryIntegrationTests {
 }
 ```
 
-Ví dụ giả định `orders` có dependency trực tiếp tới API công khai của `inventory`. Nếu quan hệ đó không tồn tại trong module graph, `DIRECT_DEPENDENCIES` không tự đưa `inventory` vào chỉ vì test inject bean của nó. Hãy chọn mode hoặc cấu hình bổ sung theo dependency thực tế, đồng thời xem lại liệu module đang kiểm thử có được phép phụ thuộc vào module kia hay không.
+This example assumes `orders` has a direct dependency on `inventory`'s public API. If that relationship does not exist in the module graph, `DIRECT_DEPENDENCIES` will not automatically pull `inventory` in just because the test injects its bean. Choose the mode or extra configuration according to actual dependencies, while checking whether the module under test is actually allowed to depend on the other module.
 
-Khi test cần nhiều tầng module thật, `ALL_DEPENDENCIES` mở rộng context theo dependency closure. Tuy nhiên, nếu một dependency bắc cầu chỉ cần một hành vi nhỏ, mock hợp đồng đó có thể làm test nhanh và tập trung hơn.
+When a test requires multiple layers of real modules, `ALL_DEPENDENCIES` expands the context across the dependency closure. Still, if a transitive dependency is only needed for one small behavior, mocking that contract can make the test faster and more focused.
 
-## 7. Bootstrap module có application events
+## 7. Bootstrapping modules with application events
 
-Một module có thể publish event và có listener nội bộ. `@ApplicationModuleTest` giúp khởi động các bean trong module để kiểm tra việc publish và xử lý event trong application context đã giới hạn.
+A module can publish events and have internal listeners. `@ApplicationModuleTest` boots the beans within the module to test publishing and event handling inside the scoped application context.
 
-Ví dụ service publish event sau khi tạo đơn:
+Example service publishing an event after creating an order:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -280,7 +280,7 @@ class OrderManagement {
 }
 ```
 
-Test có thể bootstrap module `orders`, gọi API công khai và xác minh trạng thái được cập nhật bởi listener thuộc module đó. Nếu listener dùng `@ApplicationModuleListener`, nó chạy bất đồng bộ và sau commit; test cần chờ điều kiện hoàn tất thay vì giả định listener đã chạy ngay khi phương thức publish trả về.
+The test can bootstrap the `orders` module, call its public API, and verify state updated by a listener belonging to that module. If the listener uses `@ApplicationModuleListener`, it runs asynchronously and after commit; the test must wait for the completion condition rather than assuming the listener ran immediately when the publish method returned.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -311,15 +311,15 @@ class OrderEventBootstrapTests {
 }
 ```
 
-Đoạn code minh họa một listener cập nhật projection trong cùng module. Test phải có transaction và cấu hình phù hợp với cách listener đang được khai báo. Không đặt test method trong một transaction bao quanh nếu điều đó khiến event `AFTER_COMMIT` không được kích hoạt cho tới sau khi assertion đã kết thúc. Với listener bất đồng bộ, dùng Awaitility hoặc cơ chế chờ có điều kiện để tránh race condition.
+This snippet illustrates a listener updating a projection in the same module. The test must have transactions and configuration aligned with how the listener is declared. Do not wrap the test method in an enclosing transaction if doing so prevents `AFTER_COMMIT` events from firing until after assertions finish. For asynchronous listeners, use Awaitility or conditional waiting to avoid race conditions.
 
-Nếu listener nằm trong module khác, chọn bootstrap mode có bao gồm module đó hoặc kiểm thử producer và consumer thành hai module test riêng. Đừng mở rộng context chỉ để một test đơn giản kiểm tra producer đã phát đúng event; khi đó có thể dùng test listener hoặc publisher spy trong phạm vi nhỏ hơn.
+If the listener lives in another module, select a bootstrap mode that includes that module, or test producer and consumer in two separate module tests. Do not expand the context just so a simple test can check whether a producer emitted the right event; a test listener or publisher spy in a smaller scope can handle that.
 
-## 8. Phân biệt bootstrap test và kiểm thử cấu trúc module
+## 8. Distinguishing bootstrap tests from module structure verification
 
-`@ApplicationModuleTest` kiểm tra hành vi runtime của module trong Spring context. Nó không thay thế kiểm thử kiến trúc dùng `ApplicationModules` để xác minh dependency giữa các module.
+`@ApplicationModuleTest` verifies a module's runtime behavior in a Spring context. It does not replace architecture testing with `ApplicationModules` to validate dependencies between modules.
 
-Ví dụ kiểm thử cấu trúc:
+Example structure verification test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -334,19 +334,19 @@ class ModularityTests {
 }
 ```
 
-Hai loại test trả lời các câu hỏi khác nhau:
+The two test types answer different questions:
 
-| Loại test | Câu hỏi chính |
+| Test type | Primary question |
 |---|---|
-| `@ApplicationModuleTest` | Module có khởi động và thực hiện hành vi đúng trong phạm vi context đã chọn không? |
-| `ApplicationModules.verify()` | Dependency và ranh giới module có tuân thủ quy tắc kiến trúc không? |
-| `@SpringBootTest` | Toàn bộ application context và cấu hình tích hợp có khởi động đúng không? |
+| `@ApplicationModuleTest` | Does the module boot and behave properly within the chosen context scope? |
+| `ApplicationModules.verify()` | Do module dependencies and boundaries obey architectural rules? |
+| `@SpringBootTest` | Do the entire application context and integrated configuration start properly? |
 
-Một module có thể vượt qua bootstrap test nhưng vẫn vi phạm quy tắc dependency nếu test không chạy kiểm tra kiến trúc. Ngược lại, cấu trúc module hợp lệ không chứng minh bean, repository, transaction hoặc listener hoạt động đúng. Nên có các lớp kiểm thử bổ sung cho mục tiêu tương ứng.
+A module can pass bootstrap tests while still violating dependency rules if architecture verification is never run. Conversely, valid module structure does not prove beans, repositories, transactions, or listeners work properly. Maintain complementary test layers for each objective.
 
-## 9. Cấu hình bổ sung cho test context
+## 9. Additional configuration for the test context
 
-Một số module cần bean chỉ dùng trong test, như fake clock, stub gateway hoặc dữ liệu cấu hình. Có thể khai báo `@TestConfiguration` và import vào test class:
+Some modules require beans used only in tests, such as a fixed clock, stub gateway, or configuration data. You can declare a `@TestConfiguration` and import it into the test class:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -362,7 +362,7 @@ class OrderModuleTestConfiguration {
 }
 ```
 
-Sau đó import cấu hình test theo cách Spring Test hỗ trợ:
+Then import the test configuration as supported by Spring Test:
 
 ```java
 import org.springframework.context.annotation.Import;
@@ -370,80 +370,80 @@ import org.springframework.context.annotation.Import;
 @ApplicationModuleTest
 @Import(OrderModuleTestConfiguration.class)
 class OrderModuleWithFixedClockTests {
-    // Các test sử dụng clock cố định.
+    // Tests using the fixed clock.
 }
 ```
 
-Test configuration nên nhỏ và chỉ cung cấp những thành phần cần cho test. Không đưa business implementation thay thế vào test configuration nếu mục tiêu là kiểm tra implementation thật của module. Với hạ tầng như database hoặc broker, chọn embedded service hoặc Testcontainers khi bài test thực sự cần xác minh tích hợp với hạ tầng đó.
+Test configuration should stay small and provide only the components needed for testing. Do not put substitute business implementations into test configuration if the goal is to test the module's real implementation. For infrastructure such as databases or brokers, pick embedded services or Testcontainers when the test truly needs to verify integration with that infrastructure.
 
-## 10. Chọn bootstrap mode theo câu hỏi kiểm thử
+## 10. Choosing a bootstrap mode by test question
 
-Hãy bắt đầu từ câu hỏi mà test cần trả lời, sau đó chọn phạm vi context:
+Start from the question the test needs to answer, then pick the context scope:
 
-| Câu hỏi | Mode hoặc cách tiếp cận phù hợp |
+| Question | Appropriate mode or approach |
 |---|---|
-| Logic module có hoạt động với dependency contract giả lập? | `STANDALONE` cùng test doubles |
-| Module có phối hợp đúng với API của dependency trực tiếp? | `DIRECT_DEPENDENCIES` |
-| Luồng cần nhiều tầng dependency thật có hoạt động? | `ALL_DEPENDENCIES` |
-| Toàn bộ cấu hình application có khởi động? | `@SpringBootTest` |
-| Dependency có vi phạm module boundary? | `ApplicationModules.verify()` |
+| Does module logic work with mocked dependency contracts? | `STANDALONE` with test doubles |
+| Does the module collaborate properly with direct dependency APIs? | `DIRECT_DEPENDENCIES` |
+| Does a flow requiring multiple layers of real dependencies work? | `ALL_DEPENDENCIES` |
+| Does the entire application configuration boot? | `@SpringBootTest` |
+| Do dependencies violate module boundaries? | `ApplicationModules.verify()` |
 
-Đừng chọn `ALL_DEPENDENCIES` chỉ vì test không khởi động được ở `STANDALONE`. Trước tiên hãy xác định bean nào bị thiếu và đó có phải dependency hợp lệ của module hay không. Nếu đúng là dependency trực tiếp, `DIRECT_DEPENDENCIES` có thể phù hợp. Nếu test cần một module không thuộc dependency graph, hãy xem lại thiết kế hoặc dùng cấu hình bổ sung có chủ đích; không nên vô tình mở rộng context để che giấu một quan hệ phụ thuộc không hợp lệ.
+Do not pick `ALL_DEPENDENCIES` merely because a test fails to start in `STANDALONE`. First identify which bean is missing and whether it is a valid dependency of the module. If it is indeed a direct dependency, `DIRECT_DEPENDENCIES` may be appropriate. If the test needs a module outside the dependency graph, revisit the design or use intentional extra configuration; avoid accidentally widening the context to mask an invalid dependency relationship.
 
-## 11. Tái sử dụng context và giữ test nhanh
+## 11. Reusing contexts and keeping tests fast
 
-Spring Test có thể cache application context giữa các test khi cấu hình tương đương. Các test dùng cùng module, bootstrap mode và tập cấu hình có cơ hội chia sẻ context, giúp giảm thời gian khởi động.
+Spring Test can cache application contexts across tests when configurations match. Tests sharing the same module, bootstrap mode, and configuration set can reuse a context, cutting down startup time.
 
-Những khác biệt như bootstrap mode, test configuration, mock bean hoặc thuộc tính môi trường có thể làm context cache key thay đổi và tạo context mới. Nếu mỗi test class cấu hình một tập bean khác nhau, suite có thể khởi động nhiều context gần giống nhau.
+Differences such as bootstrap mode, test configurations, mock beans, or environment properties alter the context cache key and trigger a new context. If every test class configures a different set of beans, the suite may spin up many nearly identical contexts.
 
-Để giữ test suite hiệu quả:
+To keep the test suite efficient:
 
-- Gom các test có cùng bootstrap mode và cấu hình nền vào nhóm hợp lý.
-- Chỉ dùng `ALL_DEPENDENCIES` cho kịch bản thực sự cần dependency bắc cầu.
-- Tránh tạo test configuration riêng biệt nếu có thể dùng cấu hình dùng chung an toàn.
-- Không chia sẻ mutable test data giữa các test chỉ vì context được cache.
-- Làm sạch dữ liệu database hoặc dùng transaction/test fixture phù hợp.
-- Đặt timeout cho listener bất đồng bộ và external dependency.
-- Không để test phụ thuộc thứ tự chạy hoặc trạng thái từ test trước.
+- Group tests that share the same bootstrap mode and base configuration logically.
+- Use `ALL_DEPENDENCIES` only for scenarios that truly require transitive dependencies.
+- Avoid creating separate test configurations when a shared, safe configuration works.
+- Do not share mutable test data across tests just because the context is cached.
+- Clean up database data or use appropriate transactions/test fixtures.
+- Set timeouts for asynchronous listeners and external dependencies.
+- Keep tests independent of execution order or state left by previous tests.
 
-Context cache là tối ưu hiệu năng của test framework, không phải nơi lưu trạng thái nghiệp vụ. Mỗi test vẫn phải chuẩn bị dữ liệu đầu vào và xác minh kết quả độc lập.
+Context caching is a test framework performance optimization, not a place to store business state. Each test must still prepare its own input data and verify outcomes independently.
 
-## 12. Các lỗi thường gặp
+## 12. Common pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Đặt test class ngoài package module | Không xác định đúng module cần bootstrap | Đặt test trong package module hoặc package con |
-| Luôn dùng `@SpringBootTest` | Context lớn, test chậm và khó cô lập | Dùng `@ApplicationModuleTest` cho test theo module |
-| Luôn chọn `ALL_DEPENDENCIES` | Test phụ thuộc nhiều module và khó xác định nguyên nhân lỗi | Chọn mode nhỏ nhất trả lời được câu hỏi |
-| Dùng `STANDALONE` nhưng quên cung cấp dependency | Context không khởi động vì thiếu bean | Thêm test double hoặc chọn mode có dependency thật |
-| Mock implementation nội bộ module khác | Test bị khóa vào chi tiết triển khai | Mock API công khai hoặc bootstrap module thật |
-| Cho rằng bootstrap test xác minh architecture | Dependency sai vẫn có thể tồn tại | Chạy riêng `ApplicationModules.verify()` |
-| Assertion ngay sau khi publish event async | Test flaky vì listener chưa chạy xong | Chờ điều kiện với Awaitility và timeout |
-| Test `AFTER_COMMIT` trong transaction chưa commit | Listener không được kích hoạt như mong đợi | Thiết kế ranh giới transaction phù hợp với test |
-| Context có nhiều cấu hình gần giống nhau | Suite khởi động context lặp lại | Chuẩn hóa bootstrap mode và test configuration |
+| Placing test class outside module package | Fails to resolve the module to bootstrap | Place test inside the module package or a subpackage |
+| Always using `@SpringBootTest` | Large context, slow tests, hard to isolate | Use `@ApplicationModuleTest` for module-scoped tests |
+| Always choosing `ALL_DEPENDENCIES` | Tests depend on many modules and failure causes are obscured | Choose the smallest mode that answers the question |
+| Using `STANDALONE` without supplying dependencies | Context fails to start due to missing beans | Add test doubles or select a mode with real dependencies |
+| Mocking another module's internal implementation | Tests get locked to implementation details | Mock public APIs or bootstrap the real module |
+| Assuming bootstrap tests verify architecture | Invalid dependencies can still exist | Run `ApplicationModules.verify()` separately |
+| Asserting immediately after publishing an async event | Flaky tests because the listener hasn't finished | Wait on conditions using Awaitility and a timeout |
+| Testing `AFTER_COMMIT` inside an uncommitted transaction | Listener is not triggered as expected | Design transaction boundaries appropriately for the test |
+| Contexts with many slightly different configurations | Suite repeatedly starts new contexts | Standardize bootstrap modes and test configurations |
 
-## 13. Quy trình bootstrap một module
+## 13. Workflow for bootstrapping a module
 
 ```mermaid
 flowchart TD
-    A[Chọn module cần kiểm thử] --> B[Đặt test class trong package module]
-    B --> C[Xác định dependency cần tham gia]
-    C --> D{Cần dependency thật?}
-    D -->|Không| E[STANDALONE và test doubles]
-    D -->|Chỉ dependency trực tiếp| F[DIRECT_DEPENDENCIES]
-    D -->|Cần dependency bắc cầu| G[ALL_DEPENDENCIES]
-    E --> H[Spring Modulith bootstrap context]
+    A[Select module under test] --> B[Place test class in module package]
+    B --> C[Identify dependencies that must participate]
+    C --> D{Need real dependencies?}
+    D -->|No| E[STANDALONE and test doubles]
+    D -->|Direct dependencies only| F[DIRECT_DEPENDENCIES]
+    D -->|Transitive dependencies needed| G[ALL_DEPENDENCIES]
+    E --> H[Spring Modulith bootstraps context]
     F --> H
     G --> H
-    H --> I[Inject module API và thực hiện kịch bản]
-    I --> J[Chờ listener async nếu có]
-    J --> K[Assert hành vi và trạng thái]
-    K --> L[Kiểm tra architecture riêng bằng ApplicationModules.verify]
+    H --> I[Inject module API and execute scenario]
+    I --> J[Wait for async listeners if any]
+    J --> K[Assert behavior and state]
+    K --> L[Verify architecture separately with ApplicationModules.verify]
 ```
 
-Bootstrap module giúp kiểm thử tập trung vào ranh giới và hành vi của module. Hãy đặt test class đúng package, chọn bootstrap mode nhỏ nhất phù hợp, dùng test double cho dependency ngoài khi cần và bootstrap module thật khi muốn kiểm tra tích hợp. Với application events, cần tính đến transaction `AFTER_COMMIT`, listener bất đồng bộ và Event Publication Registry để assertion phản ánh đúng thời điểm xử lý. Kết hợp bootstrap test với kiểm thử kiến trúc và một số smoke test toàn ứng dụng để bao phủ cả hành vi lẫn cấu trúc.
+Module bootstrapping keeps testing focused on module boundaries and behavior. Place test classes in the right package, choose the smallest suitable bootstrap mode, use test doubles for external dependencies when appropriate, and bootstrap real modules when verifying integration. For application events, account for `AFTER_COMMIT` transactions, asynchronous listeners, and the Event Publication Registry so assertions reflect the actual processing time. Combine bootstrap tests with architecture verification and a few full-application smoke tests to cover both behavior and structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — ApplicationModuleTest API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

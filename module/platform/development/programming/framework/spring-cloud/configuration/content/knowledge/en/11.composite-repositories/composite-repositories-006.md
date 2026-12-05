@@ -1,23 +1,23 @@
-# `failOnCompositeError` và đánh đổi khi chỉ một nguồn bị lỗi
+# `failOnCompositeError` and Trade-offs When Only One Source Fails
 
-Spring Cloud Config Server có thể ghép nhiều nguồn cấu hình thành một Environment thông qua **composite environment repository**. Ví dụ, một repository Git chứa cấu hình dùng chung, một Git repository khác chứa cấu hình riêng của dịch vụ và một native repository cung cấp các thuộc tính do nền tảng quản lý. Cách ghép này giúp một Config Client nhận cấu hình từ nhiều nơi qua cùng một API.
+Spring Cloud Config Server can merge multiple configuration sources into a single Environment via a **composite environment repository**. For example, one Git repository holds shared configuration, another Git repository holds service-specific configuration, and a native repository supplies platform-managed properties. This setup lets a Config Client receive configuration from multiple places through one API.
 
-Khi composite có nhiều nguồn, một câu hỏi vận hành quan trọng là: nếu một nguồn không truy cập được thì Config Server có nên từ chối toàn bộ request hay vẫn trả dữ liệu từ các nguồn còn lại? Thuộc tính `spring.cloud.config.server.failOnCompositeError` điều khiển lựa chọn này.
+When a composite has multiple sources, a key operational question arises: if one source becomes unreachable, should Config Server reject the entire request or still return data from the remaining sources? The `spring.cloud.config.server.failOnCompositeError` property controls this choice.
 
-- Mặc định `true`: lỗi ở một repository làm request composite thất bại. Đây là cách xử lý fail-fast, ưu tiên tính đầy đủ của cấu hình.
-- Đặt `false`: Config Server bỏ qua repository bị lỗi và tiếp tục tổng hợp kết quả từ các repository còn lại. Request có thể thành công với một Environment chỉ có một phần nguồn.
+- Default `true`: an error in one repository causes the composite request to fail. This is fail-fast handling, prioritizing configuration completeness.
+- Set to `false`: Config Server skips the failing repository and continues aggregating results from the remaining repositories. The request can succeed with an Environment containing only a subset of sources.
 
-Lựa chọn này là đánh đổi giữa **tính đầy đủ** và **khả năng tiếp tục phục vụ**. Chế độ bỏ qua lỗi có thể tăng khả năng sẵn sàng, nhưng cũng có thể khiến ứng dụng khởi động với cấu hình thiếu mà không nhận ra ngay.
+This choice is a trade-off between **completeness** and **service continuity**. Error-ignoring mode can improve availability, but it can also allow applications to start with incomplete configuration without immediate notice.
 
-## 1. Composite repository hoạt động như thế nào?
+## 1. How Does a Composite Repository Work?
 
-Composite repository cho phép Config Server truy vấn nhiều `EnvironmentRepository` rồi kết hợp các property source thành một Environment. Các backend có thể cùng loại hoặc khác loại, tùy những loại repository và phiên bản Spring Cloud Config đang sử dụng.
+A composite repository allows Config Server to query multiple `EnvironmentRepository` instances and combine their property sources into a single Environment. Backends can be of the same or different types, depending on the repository types and Spring Cloud Config version in use.
 
-Ví dụ, một hệ thống có thể chia cấu hình thành:
+For example, a system might split configuration into:
 
-- Git repository `platform-config`: thuộc tính dùng chung cho nhiều ứng dụng.
-- Git repository `order-config`: thuộc tính riêng cho `order-service`.
-- Native repository: các thuộc tính do nhóm nền tảng quản lý trên filesystem.
+- Git repository `platform-config`: shared properties across multiple applications.
+- Git repository `order-config`: properties specific to `order-service`.
+- Native repository: properties managed by the platform team on the filesystem.
 
 ```mermaid
 flowchart TD
@@ -31,11 +31,11 @@ flowchart TD
     E --> C
 ```
 
-Client vẫn gửi một request theo application, profile và label. Config Server gọi từng repository, nhận các property source, sau đó kết hợp chúng theo thứ tự cấu hình. Client không cần tự gọi ba backend.
+The client still sends a single request by application, profile, and label. Config Server calls each repository, receives property sources, and combines them in configured order. The client does not need to call the three backends directly.
 
-## 2. Cấu hình composite nhiều nguồn
+## 2. Configuring a Multi-Source Composite
 
-Một cấu hình minh họa dùng hai Git repository và một native repository:
+An illustrative configuration using two Git repositories and one native repository:
 
 ```yaml
 spring:
@@ -57,15 +57,15 @@ spring:
               - file:/srv/config/platform
 ```
 
-Ví dụ thể hiện cách phân loại nguồn; tên thuộc tính và khả năng của từng backend cần được xác minh theo phiên bản Spring Cloud Config đang dùng. Với Git repository, `uri` phải trỏ tới repository Git hợp lệ. Với native repository, `searchLocations` trỏ tới thư mục chứa file cấu hình.
+The example illustrates how sources are categorized; property names and capabilities of each backend should be verified against your Spring Cloud Config version. For Git repositories, `uri` must point to a valid Git repository. For native repositories, `searchLocations` points to directories containing configuration files.
 
-Khi `failOnCompositeError` không được khai báo, hành vi mặc định là fail-fast (`true`). Có thể cấu hình tường minh để người vận hành và người review thấy rõ chính sách khi một nguồn gặp sự cố.
+When `failOnCompositeError` is omitted, the default behavior is fail-fast (`true`). Configuring it explicitly makes the policy visible to operators and reviewers when a source fails.
 
-## 3. Thứ tự repository quyết định độ ưu tiên
+## 3. Repository Order Determines Precedence
 
-Trong composite repository, thứ tự các mục trong danh sách có ý nghĩa. Repository được liệt kê trước có độ ưu tiên cao hơn khi nhiều nguồn cùng cung cấp một key. Vì vậy, cần sắp xếp nguồn theo ý nghĩa của dữ liệu, không chỉ theo thứ tự tiện tay.
+In a composite repository, the order of list entries matters. A repository listed earlier has higher precedence when multiple sources provide the same key. Therefore, order sources by data semantics, not arbitrarily.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -81,46 +81,46 @@ spring:
             uri: https://git.example.internal/commerce/order-config.git
 ```
 
-Nếu cả hai repository khai báo `checkout.timeout`, giá trị từ `platform-config` có ưu tiên cao hơn vì nó đứng trước. Nếu key chỉ xuất hiện trong `order-config`, giá trị riêng của dịch vụ vẫn có thể được sử dụng.
+If both repositories declare `checkout.timeout`, the value from `platform-config` takes higher precedence because it comes first. If a key only appears in `order-config`, the service-specific value can still be used.
 
 | Repository | `checkout.timeout` | `logging.level.root` |
 |---|---:|---|
-| `platform-config` (thứ nhất) | `2s` | `INFO` |
-| `order-config` (thứ hai) | `5s` | `DEBUG` |
-| Giá trị có hiệu lực từ composite | `2s` | `INFO` |
+| `platform-config` (first) | `2s` | `INFO` |
+| `order-config` (second) | `5s` | `DEBUG` |
+| Effective value from composite | `2s` | `INFO` |
 
-Không nên dựa vào thứ tự này để tạo cơ chế bảo mật. Một repository ưu tiên thấp vẫn có thể được trả về như một property source; thứ tự ưu tiên quyết định giá trị được phân giải khi trùng key, không tự giới hạn client nào được đọc nguồn đó.
+Do not rely on this order as a security mechanism. A lower-priority repository can still be returned as a property source; precedence order determines which value resolves on key collision, not which clients are allowed to read that source.
 
-Khi thay đổi thứ tự repository, cần xem đây là thay đổi hành vi cấu hình. Một key trước đây lấy từ dịch vụ có thể bắt đầu lấy từ nguồn dùng chung hoặc ngược lại. Hãy kiểm thử các key trùng và xem response Environment thực tế.
+When changing repository order, treat it as a configuration behavior change. A key previously sourced from the service may start coming from the shared source or vice versa. Test overlapping keys and inspect the actual Environment response.
 
-## 4. `failOnCompositeError=true`: yêu cầu mọi nguồn phải sẵn sàng
+## 4. `failOnCompositeError=true`: Requiring All Sources to Be Available
 
-Đây là hành vi mặc định. Nếu một repository trong composite ném lỗi khi Config Server truy vấn, request tổng hợp bị xem là thất bại, kể cả khi các repository khác đã trả dữ liệu thành công.
+This is the default behavior. If one repository in the composite throws an error when Config Server queries it, the aggregated request is treated as failed, even if the other repositories returned data successfully.
 
-Ví dụ composite có ba nguồn:
+Example composite with three sources:
 
-| Nguồn | Trạng thái |
+| Source | Status |
 |---|---|
-| Git cấu hình chung | Thành công |
-| Git cấu hình ứng dụng | Timeout |
-| Native platform files | Thành công |
+| Shared config Git | Success |
+| Application config Git | Timeout |
+| Native platform files | Success |
 
-Với `failOnCompositeError: true`, Config Server không trả một Environment thành công được ghép từ hai nguồn còn lại. Client nhận lỗi từ request cấu hình và có thể thực hiện retry hoặc fail khi khởi động, tùy chính sách của ứng dụng.
+With `failOnCompositeError: true`, Config Server does not return a successful Environment merged from the remaining two sources. The client receives an error from the configuration request and can retry or fail startup, depending on application policy.
 
-### Khi nào nên dùng fail-fast?
+### When Should You Use Fail-Fast?
 
-Chọn `true` khi mọi repository đều chứa dữ liệu cần thiết để ứng dụng hoạt động đúng, hoặc khi không thể chứng minh cấu hình từ các nguồn còn lại là đầy đủ. Ví dụ:
+Choose `true` when every repository holds data necessary for the application to function properly, or when configuration from the remaining sources cannot be proven sufficient. For example:
 
-- Một repository chứa endpoint hoặc routing bắt buộc cho dịch vụ.
-- Một nguồn chứa policy cần áp dụng đồng nhất và không được phép thiếu.
-- Các nguồn cùng nhau tạo thành một bộ cấu hình nhất quán; thiếu một nguồn có thể làm thay đổi hành vi ngoài dự kiến.
-- Tổ chức muốn lỗi backend xuất hiện rõ trong quá trình triển khai thay vì để ứng dụng chạy với cấu hình không đầy đủ.
+- A repository contains mandatory endpoints or routing for the service.
+- A source contains policies that must apply uniformly and cannot be omitted.
+- Sources together form a consistent configuration set; missing one source could alter behavior unexpectedly.
+- The organization wants backend failures surfaced clearly during deployment rather than letting applications run with incomplete configuration.
 
-Fail-fast có thể làm giảm khả năng phục vụ khi một backend phụ thuộc bị gián đoạn. Tuy nhiên, nếu thiếu nguồn cấu hình có thể khiến ứng dụng xử lý sai request, truy cập sai tài nguyên hoặc vi phạm chính sách, từ chối request là lựa chọn an toàn hơn.
+Fail-fast can reduce availability when a dependent backend experiences an outage. However, if a missing configuration source could cause an application to process requests incorrectly, access the wrong resource, or violate policy, rejecting the request is the safer option.
 
-## 5. `failOnCompositeError=false`: tiếp tục với các nguồn còn hoạt động
+## 5. `failOnCompositeError=false`: Continuing with Healthy Sources
 
-Khi đặt `false`, Config Server có thể bỏ qua repository bị lỗi và tổng hợp Environment từ những repository truy cập được.
+When set to `false`, Config Server can skip the failing repository and aggregate the Environment from reachable repositories.
 
 ```yaml
 spring:
@@ -140,138 +140,138 @@ spring:
               - file:/srv/config/platform
 ```
 
-Giả sử `order-config` tạm thời không truy cập được nhưng `platform-config` và native repository vẫn hoạt động. Config Server có thể trả Environment chứa property source từ hai nguồn còn lại.
+Suppose `order-config` is temporarily unreachable while `platform-config` and the native repository remain healthy. Config Server can return an Environment containing property sources from the two remaining sources.
 
-Điều này hữu ích khi các repository có mức độ quan trọng khác nhau và nguồn bị lỗi chỉ cung cấp thuộc tính bổ sung không bắt buộc. Ứng dụng vẫn có thể nhận cấu hình đủ để tiếp tục hoạt động.
+This is useful when repositories vary in criticality and the failing source only supplies optional supplemental properties. Applications can still receive enough configuration to keep operating.
 
-Tuy nhiên, `false` không tự tạo giá trị dự phòng cho key bị thiếu. Nếu repository bị lỗi chứa `checkout.timeout=5s`, Config Server không tự lấy lại giá trị cũ từ cache trừ khi hệ thống có cơ chế cache riêng được thiết kế. Client có thể nhận giá trị từ nguồn khác hoặc không nhận key đó.
+However, `false` does not automatically synthesize fallback values for missing keys. If the failing repository held `checkout.timeout=5s`, Config Server does not automatically serve stale cached values unless the system has a dedicated cache designed for that purpose. Clients may receive a value from another source or miss the key entirely.
 
-## 6. Partial Environment có thể gây lỗi âm thầm
+## 6. Partial Environments Can Cause Silent Failures
 
-Nguy cơ lớn nhất của chế độ bỏ qua lỗi là request vẫn trả thành công trong khi một phần cấu hình đã biến mất.
+The biggest risk of error-ignoring mode is that a request still succeeds while part of the configuration has disappeared.
 
-Ví dụ:
+Example:
 
-| Key | Nguồn có thẩm quyền | Khi nguồn hoạt động | Khi nguồn lỗi và bị bỏ qua |
+| Key | Authoritative Source | When Source Is Healthy | When Source Fails and Is Skipped |
 |---|---|---|---|
-| `logging.level.root` | Git chung | `INFO` | Có thể không còn key hoặc nhận giá trị mặc định khác |
-| `checkout.timeout` | Git riêng của order | `5s` | Có thể thiếu hoặc lấy giá trị từ nguồn khác |
-| `platform.region` | Native platform | `ap-southeast-1` | Có thể thiếu hoặc không đúng vùng |
+| `logging.level.root` | Shared Git | `INFO` | Key may disappear or take another default value |
+| `checkout.timeout` | Order-specific Git | `5s` | May be missing or read from another source |
+| `platform.region` | Native platform | `ap-southeast-1` | May be missing or resolve to the wrong region |
 
-Nếu `order-service` nhận `200` nhưng thiếu `checkout.timeout`, ứng dụng có thể dùng default trong code hoặc một giá trị local. Hệ thống vẫn khởi động, nhưng hành vi có thể khác với cấu hình mà nhóm đã kiểm thử.
+If `order-service` receives `200` but lacks `checkout.timeout`, the application might fall back to a hardcoded default or a local value. The system still starts, yet its behavior may differ from the configuration the team tested.
 
-Một điểm quan trọng: `failOnCompositeError=false` chỉ xử lý lỗi truy vấn repository. Nó không phát hiện được mọi tình huống cấu hình không đầy đủ. Ví dụ repository truy cập thành công nhưng file bị xóa, profile không có thuộc tính cần thiết hoặc key bị viết sai; đó có thể là kết quả hợp lệ về mặt kỹ thuật và không kích hoạt composite error.
+An important note: `failOnCompositeError=false` only handles repository query errors. It does not catch every incomplete-configuration scenario. For example, if a repository is reachable but a file was deleted, a profile lacks required properties, or a key was misspelled, that can be technically valid and will not trigger a composite error.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- **Repository failure:** không thể truy cập hoặc đọc nguồn; `failOnCompositeError` điều khiển cách xử lý lỗi này.
-- **Missing property:** repository hoạt động nhưng không có key mong đợi; cần schema validation hoặc kiểm tra hợp đồng cấu hình.
-- **Invalid value:** key có mặt nhưng giá trị sai kiểu hoặc ngoài giới hạn; cần validation riêng.
+- **Repository failure:** unable to reach or read the source; `failOnCompositeError` governs how this failure is handled.
+- **Missing property:** repository is healthy but lacks the expected key; requires schema validation or configuration contract checks.
+- **Invalid value:** key is present but has the wrong type or out-of-range value; requires dedicated validation.
 
-## 7. So sánh hai chính sách
+## 7. Comparing the Two Policies
 
-| Tiêu chí | `true` (mặc định) | `false` |
+| Criterion | `true` (default) | `false` |
 |---|---|---|
-| Một repository bị lỗi | Toàn bộ request composite thất bại | Bỏ qua nguồn lỗi và tiếp tục với nguồn còn lại |
-| Tính đầy đủ | Buộc mọi nguồn truy vấn thành công | Có thể trả Environment một phần |
-| Khả năng tiếp tục phục vụ | Thấp hơn khi backend phụ thuộc lỗi | Cao hơn nếu còn nguồn đủ dùng |
-| Phát hiện lỗi backend | Lộ rõ qua lỗi request | Có thể chỉ xuất hiện trong log/metric của server |
-| Rủi ro chính | Một nguồn lỗi làm gián đoạn mọi client | Ứng dụng nhận cấu hình thiếu hoặc fallback ngoài ý muốn |
-| Phù hợp | Nguồn đều bắt buộc hoặc tính nhất quán quan trọng | Nguồn tùy chọn, có fallback đã kiểm chứng |
+| One repository fails | Entire composite request fails | Skips failing source and continues with remaining sources |
+| Completeness | Requires all sources to succeed | Can return a partial Environment |
+| Service continuity | Lower when a dependent backend fails | Higher if remaining sources are sufficient |
+| Detecting backend errors | Surfaced clearly via request failures | May appear only in server logs/metrics |
+| Primary risk | One failing source disrupts all clients | Applications receive incomplete config or unintended fallbacks |
+| Best fit | All sources are mandatory or consistency is critical | Optional sources with verified fallbacks |
 
-Không có một giá trị phù hợp cho mọi hệ thống. Hãy quyết định theo mức độ bắt buộc của từng repository và hậu quả khi thuộc tính từ nguồn đó không xuất hiện.
+No single setting fits every system. Decide based on how mandatory each repository is and the consequences when properties from that source are absent.
 
-## 8. Cách thiết kế composite để giảm rủi ro
+## 8. Designing Composite to Reduce Risk
 
-Trước khi đặt `failOnCompositeError=false`, hãy phân loại từng nguồn:
+Before setting `failOnCompositeError=false`, classify each source:
 
-| Loại nguồn | Ví dụ | Chính sách thường phù hợp |
+| Source Category | Examples | Usually Appropriate Policy |
 |---|---|---|
-| Bắt buộc | Endpoint thanh toán, policy định tuyến, giới hạn an toàn | Fail-fast hoặc tách thành Config Server riêng có chính sách nghiêm ngặt |
-| Bổ sung | Metadata mô tả, dashboard link, một số nhãn vận hành | Có thể bỏ qua nếu client có default hợp lệ |
-| Có thể fallback | Giá trị có bản sao được kiểm soát ở nguồn khác | Có thể tiếp tục sau khi kiểm chứng precedence và fallback |
-| Nhạy cảm | Credential, private key, token | Quản lý qua secret manager với policy riêng; không dựa vào composite để xử lý lỗi bí mật |
+| Mandatory | Payment endpoints, routing policies, safety limits | Fail-fast or separate into a dedicated Config Server with strict policy |
+| Supplemental | Descriptive metadata, dashboard links, operational labels | Can be skipped if clients have valid defaults |
+| Fallback-capable | Values with controlled replicas in another source | Can continue after verifying precedence and fallback |
+| Sensitive | Credentials, private keys, tokens | Manage via secret manager with dedicated policy; do not rely on composite for secret error handling |
 
-Một số nguyên tắc hữu ích:
+Useful principles:
 
-1. Không ghép mọi nguồn chỉ vì có thể ghép. Chỉ thêm nguồn khi có lý do về quyền sở hữu hoặc vòng đời dữ liệu.
-2. Đặt nguồn có thẩm quyền cao hơn ở vị trí phù hợp trong danh sách và tài liệu hóa các key trùng.
-3. Giữ cấu hình bắt buộc trong một nguồn có tính sẵn sàng cao hoặc dùng chính sách fail-fast.
-4. Nếu nguồn có thể bỏ qua, xác định rõ default hợp lệ và cách phát hiện khi key không xuất hiện.
-5. Không giả định một repository thành công nghĩa là mọi key cần thiết đều có mặt.
-6. Tránh lưu cùng một key với giá trị khác nhau ở nhiều nguồn nếu không có lý do rõ ràng.
+1. Do not merge every source simply because you can. Only add a source when warranted by ownership or data lifecycle.
+2. Place more authoritative sources in the appropriate list position and document overlapping keys.
+3. Keep mandatory configuration in a highly available source or enforce fail-fast policy.
+4. If a source can be skipped, clearly define valid defaults and how to detect missing keys.
+5. Do not assume a successful repository means all required keys are present.
+6. Avoid storing the same key with different values across multiple sources without clear justification.
 
-Nếu một nguồn là tùy chọn về mặt nghiệp vụ nhưng lại nằm chung composite với nhiều nguồn bắt buộc, `failOnCompositeError=false` có thể làm các nguồn bắt buộc khác bị ảnh hưởng bởi partial response. Trong trường hợp đó, cân nhắc tách các nguồn có mức độ quan trọng khác nhau thành Config Server hoặc endpoint riêng.
+If a source is functionally optional yet sits in the same composite as multiple mandatory sources, `failOnCompositeError=false` could expose those mandatory sources to partial responses. In that case, consider separating sources of differing criticality into distinct Config Servers or endpoints.
 
-## 9. Quan sát và cảnh báo khi nguồn bị bỏ qua
+## 9. Observability and Alerting When a Source Is Skipped
 
-Khi `failOnCompositeError=false`, request có thể thành công dù một repository đã lỗi. Vì vậy, chỉ theo dõi tỷ lệ HTTP 2xx ở Config Server là chưa đủ.
+When `failOnCompositeError=false`, requests can succeed even after a repository fails. Monitoring HTTP 2xx rates on Config Server alone is therefore insufficient.
 
-Nên theo dõi:
+Track the following:
 
-- Log lỗi theo từng repository, gồm tên nguồn và loại lỗi, nhưng không ghi credential hoặc nội dung bí mật.
-- Số lần timeout, lỗi kết nối, lỗi xác thực và lỗi đọc repository.
-- Thời gian truy vấn từng backend và tổng thời gian tạo Environment.
-- Tỷ lệ request composite có repository bị bỏ qua.
-- Sự hiện diện của các key bắt buộc trong response hoặc trong smoke test client.
-- Trạng thái đồng bộ Git, commit/label mà mỗi backend đã phục vụ.
+- Per-repository error logs, including source name and error type, without logging credentials or secret contents.
+- Counts of timeouts, connection errors, authentication failures, and repository read errors.
+- Per-backend query latency and total Environment assembly time.
+- Rate of composite requests where a repository was skipped.
+- Presence of mandatory keys in responses or in client smoke tests.
+- Git sync state and the commit/label served by each backend.
 
-Thiết lập cảnh báo khi một repository bị lỗi lặp lại, kể cả khi Config Server vẫn trả 200. Nếu có nhiều replica Config Server, cần quan sát lỗi theo từng replica vì chúng có thể có trạng thái cache hoặc filesystem khác nhau.
+Set up alerts when a repository fails repeatedly, even if Config Server keeps returning 200. With multiple Config Server replicas, observe errors per replica since each may have different cache or filesystem states.
 
-## 10. Kiểm thử hành vi khi một nguồn bị lỗi
+## 10. Testing Behavior When a Source Fails
 
-Trước khi đưa composite vào production, cần mô phỏng ít nhất các trường hợp sau:
+Before deploying composite to production, simulate at least these scenarios:
 
-| Tình huống | Kỳ vọng với `true` | Kỳ vọng với `false` |
+| Scenario | Expected with `true` | Expected with `false` |
 |---|---|---|
-| Tất cả repository hoạt động | Trả Environment tổng hợp | Trả Environment tổng hợp |
-| Một repository timeout | Request thất bại | Trả dữ liệu từ nguồn thành công còn lại |
-| Một repository bị từ chối quyền | Request thất bại | Bỏ qua nguồn lỗi; phát cảnh báo |
-| Tất cả repository đều lỗi | Request thất bại | Request cũng không thể tạo Environment hữu ích và phải báo lỗi |
-| Một repository hoạt động nhưng thiếu key bắt buộc | Có thể vẫn trả thành công nếu không có exception | Có thể vẫn trả thành công nếu không có exception |
-| Hai nguồn có cùng key | Nguồn ưu tiên cao hơn thắng | Nguồn ưu tiên cao hơn thắng nếu cả hai nguồn đều thành công |
+| All repositories healthy | Returns merged Environment | Returns merged Environment |
+| One repository times out | Request fails | Returns data from remaining healthy sources |
+| One repository denies permission | Request fails | Skips failing source; fires alert |
+| All repositories fail | Request fails | Request still cannot build a useful Environment and must fail |
+| One repository works but misses required key | May still succeed if no exception occurs | May still succeed if no exception occurs |
+| Two sources share a key | Higher-priority source wins | Higher-priority source wins if both sources succeed |
 
-Tình huống thiếu key cho thấy vì sao cần kiểm tra schema và contract độc lập với `failOnCompositeError`. Thuộc tính này không phải bộ xác thực nội dung.
+The missing-key scenario shows why schema and contract checks are needed independently of `failOnCompositeError`. This property is not a content validator.
 
-### Ví dụ kiểm thử thủ công
+### Manual Test Example
 
-1. Gọi endpoint Config Server khi mọi repository hoạt động; ghi nhận metadata và danh sách property source.
-2. Tạm thời làm một repository không truy cập được trong môi trường kiểm thử, chẳng hạn dùng URI sai hoặc chặn kết nối theo cách có kiểm soát.
-3. Gọi lại endpoint với `failOnCompositeError=true`; xác nhận request thất bại.
-4. Đặt `failOnCompositeError=false`, khởi động lại hoặc triển khai lại Config Server theo cách cấu hình; gọi lại endpoint.
-5. Xác nhận property source của nguồn lỗi vắng mặt, các nguồn còn lại vẫn được trả về và log có ghi nhận lỗi.
-6. Kiểm tra các key bắt buộc; xác nhận client không vô tình dùng default ngoài dự kiến.
-7. Khôi phục repository và xác nhận composite trở lại trạng thái đầy đủ.
+1. Call the Config Server endpoint while all repositories are healthy; record metadata and the property source list.
+2. Temporarily make one repository unreachable in a test environment, such as using an invalid URI or blocking connectivity in a controlled way.
+3. Call the endpoint again with `failOnCompositeError=true`; confirm the request fails.
+4. Set `failOnCompositeError=false`, restart or redeploy Config Server per your config setup, and call the endpoint again.
+5. Confirm the failing source's property source is absent, remaining sources are returned, and logs record the error.
+6. Check mandatory keys; confirm clients do not silently fall back to unintended defaults.
+7. Restore the repository and confirm composite returns to a complete state.
 
-Không thực hiện thử nghiệm gây lỗi backend trên production chỉ để xác minh hành vi. Dùng môi trường kiểm thử có dữ liệu giả và không chứa bí mật thật.
+Never inject backend failures in production purely to verify behavior. Use a test environment with dummy data and no real secrets.
 
-## 11. Ví dụ quyết định chính sách
+## 11. Policy Decision Example
 
-Giả sử `order-service` nhận cấu hình từ hai repository:
+Suppose `order-service` pulls configuration from two repositories:
 
-- `platform-config` chứa `platform.region` và `platform.request-id-header`.
-- `order-config` chứa `checkout.timeout`, `checkout.max-retries` và `payment.provider`.
+- `platform-config` holds `platform.region` and `platform.request-id-header`.
+- `order-config` holds `checkout.timeout`, `checkout.max-retries`, and `payment.provider`.
 
-Nếu `order-config` không truy cập được, việc vẫn trả cấu hình từ `platform-config` không đủ để `order-service` xử lý checkout đúng. Nếu ứng dụng có default cho một số key nhưng `payment.provider` là bắt buộc, `failOnCompositeError=false` có thể khiến ứng dụng khởi động với cấu hình thiếu hoặc sai.
+If `order-config` is unreachable, still returning configuration from `platform-config` is insufficient for `order-service` to process checkout properly. If the application has defaults for some keys but `payment.provider` is mandatory, `failOnCompositeError=false` could let the application start with missing or wrong configuration.
 
-Trong tình huống này, có thể chọn một trong các hướng:
+In this situation, you can choose one of these paths:
 
-- Giữ `failOnCompositeError=true` để ứng dụng nhận lỗi rõ khi nguồn cấu hình dịch vụ không sẵn sàng.
-- Tách nguồn metadata tùy chọn khỏi nguồn cấu hình nghiệp vụ bắt buộc, để lỗi của metadata không làm gián đoạn phần còn lại.
-- Nếu cho phép tiếp tục, bổ sung kiểm tra bắt buộc `payment.provider` và các key cần thiết trước khi ứng dụng nhận traffic.
+- Keep `failOnCompositeError=true` so the application receives a clear error when the service's configuration source is unavailable.
+- Separate optional metadata sources from mandatory business configuration sources so metadata failures do not disrupt the rest.
+- If continuation is allowed, add mandatory validation for `payment.provider` and required keys before the application accepts traffic.
 
-Quyết định phải dựa trên hành vi an toàn khi key thiếu, không chỉ dựa trên mong muốn tăng tỷ lệ HTTP 200.
+The decision must be driven by safe behavior when keys are missing, not purely by a desire to increase HTTP 200 rates.
 
-## 12. Mục tiêu cần đạt sau bài học
+## 12. Learning Outcomes After This Lesson
 
-Sau bài này, người học cần có khả năng:
+After this lesson, you should be able to:
 
-- Giải thích được cách Composite Environment Repository kết hợp nhiều nguồn cấu hình.
-- Mô tả được `failOnCompositeError=true` và `false` khi một repository phát sinh lỗi.
-- Phân tích được đánh đổi giữa fail-fast và khả năng trả về partial Environment.
-- Giải thích được thứ tự repository ảnh hưởng tới độ ưu tiên khi nhiều nguồn khai báo cùng key.
-- Phân biệt repository failure với missing property và invalid value.
-- Thiết kế chính sách bắt buộc/tùy chọn, fallback và validation cho từng nguồn.
-- Xây dựng kiểm thử lỗi backend, giám sát và cảnh báo khi một nguồn bị bỏ qua.
+- Explain how a Composite Environment Repository combines multiple configuration sources.
+- Describe `failOnCompositeError=true` and `false` when a repository raises an error.
+- Analyze the trade-off between fail-fast and returning a partial Environment.
+- Explain how repository order affects precedence when multiple sources declare the same key.
+- Distinguish repository failure from missing properties and invalid values.
+- Design mandatory/optional policies, fallbacks, and validation per source.
+- Build backend failure tests, monitoring, and alerts when a source is skipped.
 
-**Tự kiểm tra:** Một composite gồm Git chung, Git riêng của dịch vụ và native platform files. Git riêng bị timeout trong khi hai nguồn còn lại hoạt động. Hãy dự đoán kết quả khi `failOnCompositeError=true` và `false`, giải thích nguy cơ khi client vẫn nhận HTTP 200 nhưng thiếu `payment.provider`, và đề xuất cách giám sát để phát hiện partial Environment.
+**Self-check:** A composite includes shared Git, service-specific Git, and native platform files. The service-specific Git times out while the other two sources remain healthy. Predict the outcome under `failOnCompositeError=true` and `false`, explain the risk when clients still receive HTTP 200 without `payment.provider`, and propose monitoring to detect partial Environments.

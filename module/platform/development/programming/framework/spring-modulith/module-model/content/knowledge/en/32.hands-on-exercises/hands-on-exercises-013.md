@@ -1,32 +1,32 @@
-# Kiểm thử model sau khi đổi package
+# Testing the Model After Renaming a Package
 
-Đổi package của một application module là một thao tác refactor mã nguồn, nhưng nó cũng có thể làm thay đổi module model mà Spring Modulith phát hiện. Sau khi di chuyển package, cần xác nhận module vẫn được phát hiện dưới đúng root, logical identifier vẫn giữ nguyên, named interface còn được công khai và dependency graph vẫn hợp lệ.
+Renaming an application module's package is a source-code refactoring operation, yet it can also alter the module model detected by Spring Modulith. After moving a package, you must verify that the module is still discovered under the expected root, its logical identifier remains unchanged, its named interfaces remain exposed, and the dependency graph is still valid.
 
-Trong bài thực hành này, bạn sẽ chuyển module đơn hàng từ `com.acme.shop.order` sang `com.acme.shop.orders`. Module đã có logical identifier tường minh `order-management`, vì vậy consumer tiếp tục tham chiếu `order-management::events`. Bạn sẽ viết architecture test bằng `ApplicationModules` để kiểm tra module model sau refactor.
+In this hands-on exercise, you will move the order module from `com.acme.shop.order` to `com.acme.shop.orders`. Because the module already has an explicit logical identifier `order-management`, consumers continue referencing `order-management::events`. You will write architecture tests using `ApplicationModules` to verify the module model after refactoring.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Di chuyển package module và cập nhật package declaration, imports.
-- Giữ logical identifier ổn định trong lúc đổi package.
-- Kiểm tra module detection và base package mới.
-- Tra cứu module bằng identifier và bằng type.
-- Kiểm tra named interface và `allowedDependencies` thông qua `verify()`.
-- Nhận diện lỗi do package metadata cũ hoặc dependency reference sai.
-- Đưa architecture test vào bộ kiểm thử để bảo vệ các lần refactor sau.
+- Move a module package and update package declarations and imports.
+- Keep logical identifiers stable during a package rename.
+- Verify module detection and the new base package.
+- Look up modules by identifier and by type.
+- Verify named interfaces and `allowedDependencies` via `verify()`.
+- Diagnose errors caused by stale package metadata or broken dependency references.
+- Keep architecture tests in your test suite to safeguard future refactorings.
 
-## 1. Kịch bản thực hành
+## 1. Practice Scenario
 
-Ứng dụng bán hàng có ba module:
+The shop application has three modules:
 
-| Module | Trách nhiệm | Hợp đồng liên module |
+| Module | Responsibility | Inter-module contract |
 |---|---|---|
-| `catalog` | Quản lý sản phẩm | `catalog::api` |
-| `order` / `orders` | Tạo đơn và phát sự kiện đơn hàng | `order-management::events` |
-| `inventory` | Theo dõi tồn kho và giữ hàng | Sử dụng event từ `order-management::events` |
+| `catalog` | Manage products | `catalog::api` |
+| `order` / `orders` | Create orders and publish order events | `order-management::events` |
+| `inventory` | Track stock and reserve items | Consumes events from `order-management::events` |
 
-Nhóm phát triển muốn đổi tên package `com.acme.shop.order` thành `com.acme.shop.orders` để thống nhất quy ước số nhiều với các module khác. Module đã có identifier tường minh `order-management`.
+The development team wants to rename package `com.acme.shop.order` to `com.acme.shop.orders` to align plural naming conventions with the other modules. The module already carries the explicit identifier `order-management`.
 
-Trước refactor:
+Before refactoring:
 
 ~~~text
 com.acme.shop
@@ -44,7 +44,7 @@ com.acme.shop
     └── InventoryListener.java
 ~~~
 
-Sau refactor:
+After refactoring:
 
 ~~~text
 com.acme.shop
@@ -62,9 +62,9 @@ com.acme.shop
     └── InventoryListener.java
 ~~~
 
-Package thay đổi từ `com.acme.shop.order` sang `com.acme.shop.orders`. Logical identifier vẫn là `order-management`, named interface vẫn là `events`, và module inventory tiếp tục sử dụng `order-management::events`.
+The package changes from `com.acme.shop.order` to `com.acme.shop.orders`. The logical identifier stays `order-management`, the named interface stays `events`, and the inventory module continues to use `order-management::events`.
 
-Dependency graph theo hướng code:
+Code-level dependency graph:
 
 ~~~mermaid
 flowchart LR
@@ -72,11 +72,11 @@ flowchart LR
     orders -->|"catalog::api"| catalog["catalog"]
 ~~~
 
-Đồ thị này không có chu trình. `inventory` phụ thuộc kiểu event do `orders` sở hữu; `orders` phụ thuộc API sản phẩm do `catalog` công khai.
+This graph is acyclic. `inventory` depends on the event type owned by `orders`; `orders` depends on the product API exposed by `catalog`.
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Preparing Test Dependencies
 
-Ví dụ dùng Maven. Import Spring Modulith BOM và khai báo core cùng test starter:
+This example uses Maven. Import the Spring Modulith BOM and declare the core and test starters:
 
 ~~~xml
 <dependencyManagement>
@@ -111,17 +111,17 @@ Ví dụ dùng Maven. Import Spring Modulith BOM và khai báo core cùng test s
 </dependencies>
 ~~~
 
-Trong đó:
+Specifically:
 
-- `spring-modulith-starter-core` cung cấp module model và API phân tích cấu trúc.
-- `spring-modulith-starter-test` cung cấp các tiện ích kiểm thử module nếu bài tập mở rộng dùng `@ApplicationModuleTest`.
-- `spring-boot-starter-test` cung cấp JUnit và AssertJ cho architecture test.
+- `spring-modulith-starter-core` provides the module model and structure analysis APIs.
+- `spring-modulith-starter-test` provides module testing utilities if extending the exercise to `@ApplicationModuleTest`.
+- `spring-boot-starter-test` provides JUnit and AssertJ for architecture tests.
 
-Nếu dự án đã quản lý BOM ở parent POM hoặc build convention, giữ cấu hình hiện có và chỉ bảo đảm các dependency Modulith cùng version train.
+If your project already manages the BOM in a parent POM or build convention, keep the existing configuration and simply ensure all Modulith dependencies share the same version train.
 
-## 3. Xác nhận application root
+## 3. Confirming the Application Root
 
-Lớp Spring Boot application nằm ở package gốc `com.acme.shop`:
+The Spring Boot application class sits in root package `com.acme.shop`:
 
 ~~~java
 package com.acme.shop;
@@ -138,13 +138,13 @@ public class ShopApplication {
 }
 ~~~
 
-Với detection strategy mặc định `direct-subpackages`, Spring Modulith phát hiện các package con trực tiếp `catalog`, `order` hoặc `orders`, và `inventory` thành module. Khi di chuyển package, giữ nó dưới root này để không làm thay đổi phạm vi detection.
+Under the default `direct-subpackages` detection strategy, Spring Modulith discovers the direct subpackages `catalog`, `order` or `orders`, and `inventory` as modules. When moving the package, keep it beneath this root so detection scope does not change.
 
-Nếu bạn đồng thời di chuyển module sang một root package khác, cần xem lại `@Modulithic(additionalPackages = ...)`, detection strategy và lớp được truyền vào `ApplicationModules.of(...)`. Bài thực hành này chỉ thay package của một module bên trong cùng application root.
+If you simultaneously move a module to a different root package, revisit `@Modulithic(additionalPackages = ...)`, the detection strategy, and the class passed to `ApplicationModules.of(...)`. This exercise only renames a module's package within the same application root.
 
-## 4. Ghi nhận metadata trước khi di chuyển
+## 4. Recording Metadata Before Moving
 
-Giả sử package cũ `com.acme.shop.order` đã khai báo identifier ổn định:
+Assume the old `com.acme.shop.order` package already declared a stable identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -153,14 +153,14 @@ Giả sử package cũ `com.acme.shop.order` đã khai báo identifier ổn đ�
 package com.acme.shop.order;
 ~~~
 
-Named interface chứa event:
+Named interface containing the event:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ~~~
 
-Module inventory tham chiếu event contract:
+The inventory module references the event contract:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -169,7 +169,7 @@ Module inventory tham chiếu event contract:
 package com.acme.shop.inventory;
 ~~~
 
-Module orders sử dụng public API của catalog:
+The orders module uses catalog's public API:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -179,14 +179,14 @@ Module orders sử dụng public API của catalog:
 package com.acme.shop.order;
 ~~~
 
-Package API của catalog được công khai bằng named interface:
+Catalog's API package is exposed via a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-Hợp đồng tối thiểu mà orders sử dụng:
+Minimal contract consumed by orders:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -199,9 +199,9 @@ public interface ProductCatalog {
 }
 ~~~
 
-Ghi nhận các giá trị trước refactor:
+Record the pre-refactoring values:
 
-| Thuộc tính | Trước refactor |
+| Attribute | Before refactoring |
 |---|---|
 | Base package | `com.acme.shop.order` |
 | Identifier | `order-management` |
@@ -209,30 +209,30 @@ Ghi nhận các giá trị trước refactor:
 | Consumer | `inventory` |
 | Dependency reference | `order-management::events` |
 
-Nếu module chưa có `id` tường minh, hãy quyết định identifier ổn định trước khi di chuyển package. Nếu giữ identifier mặc định, package rename có thể làm tên module thay đổi và buộc consumer cập nhật dependency reference. Việc thêm `id` là một quyết định metadata; nó không tự di chuyển source file.
+If a module does not yet have an explicit `id`, decide on a stable identifier before moving the package. If it relies on the default identifier, a package rename can change the module's name and force consumers to update dependency references. Adding `id` is a metadata decision; it does not move source files by itself.
 
-## 5. Di chuyển package và cập nhật metadata
+## 5. Moving the Package and Updating Metadata
 
-Di chuyển toàn bộ nội dung của module từ:
+Move the entire contents of the module from:
 
 ~~~text
 src/main/java/com/acme/shop/order/
 ~~~
 
-sang:
+to:
 
 ~~~text
 src/main/java/com/acme/shop/orders/
 ~~~
 
-Bao gồm:
+Including:
 
-- `package-info.java` của module.
-- `OrderService.java` và các type trong package gốc.
-- Package con `events` cùng `package-info.java` của named interface.
-- Các package con khác thuộc module nếu có.
+- The module's `package-info.java`.
+- `OrderService.java` and any types in the root package.
+- The `events` subpackage along with its named interface `package-info.java`.
+- Any other subpackages belonging to the module.
 
-Sau khi di chuyển, cập nhật package declaration của module:
+After moving, update the module's package declaration:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -242,14 +242,14 @@ Sau khi di chuyển, cập nhật package declaration của module:
 package com.acme.shop.orders;
 ~~~
 
-Cập nhật named interface:
+Update the named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Giữ nguyên package metadata của inventory:
+Keep inventory's package metadata unchanged:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -258,11 +258,11 @@ Giữ nguyên package metadata của inventory:
 package com.acme.shop.inventory;
 ~~~
 
-Lý do không cần sửa dependency reference là inventory sử dụng logical identifier `order-management`, không sử dụng package name `com.acme.shop.order`. Tên package của event class thay đổi nên Java imports trong consumer vẫn phải được cập nhật.
+No change to the dependency reference is needed because inventory uses the logical identifier `order-management`, not the package name `com.acme.shop.order`. Since the event class's package name changed, Java imports in consumers still have to be updated.
 
-## 6. Cập nhật type và imports sau khi di chuyển
+## 6. Updating Types and Imports After Moving
 
-Event `OrderPlaced` nằm trong package mới:
+The `OrderPlaced` event resides in the new package:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -275,7 +275,7 @@ public record OrderPlaced(
 }
 ~~~
 
-Service của orders dùng API công khai của catalog:
+The orders service uses catalog's public API:
 
 ~~~java
 package com.acme.shop.orders;
@@ -308,7 +308,7 @@ public class OrderService {
 }
 ~~~
 
-Listener trong inventory phải import event từ package mới:
+The listener in inventory must import the event from the new package:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -322,16 +322,16 @@ class InventoryListener {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Cập nhật reservation của inventory.
+        // Update inventory reservation.
     }
 }
 ~~~
 
-Các imports tới `com.acme.shop.order...` cũ cần được chuyển sang `com.acme.shop.orders...`. IDE refactor có thể cập nhật imports tự động, nhưng hãy kiểm tra cả `package-info.java`, test sources, configuration class và các type reference bằng tên đầy đủ.
+Old imports pointing to `com.acme.shop.order...` must be updated to `com.acme.shop.orders...`. IDE refactoring can update imports automatically, but double-check `package-info.java`, test sources, configuration classes, and any fully qualified type references.
 
-## 7. Viết architecture test cho module model sau refactor
+## 7. Writing Architecture Tests for the Refactored Module Model
 
-Tạo file `src/test/java/com/acme/shop/architecture/ModuleModelAfterPackageChangeTests.java`:
+Create `src/test/java/com/acme/shop/architecture/ModuleModelAfterPackageChangeTests.java`:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -390,39 +390,39 @@ class ModuleModelAfterPackageChangeTests {
 }
 ~~~
 
-Các test kiểm tra bốn khía cạnh:
+The tests verify four aspects:
 
-1. `catalog`, `order-management` và `inventory` đều được phát hiện.
-2. Identifier của orders giữ nguyên, trong khi base package phản ánh package mới.
-3. Type `OrderService` được gán vào đúng module sau khi di chuyển.
-4. `verify()` kiểm tra dependency graph, package visibility và `allowedDependencies`.
+1. `catalog`, `order-management`, and `inventory` are all discovered.
+2. The identifier of orders remains intact, while its base package reflects the new package.
+3. The `OrderService` type is assigned to the right module after moving.
+4. `verify()` validates the dependency graph, package visibility, and `allowedDependencies`.
 
-`ApplicationModules` phân tích cấu trúc bytecode và package mà không cần khởi động toàn bộ Spring ApplicationContext. Vì vậy, architecture test này có thể chạy nhanh và phù hợp để khóa module model trong CI.
+`ApplicationModules` analyzes bytecode and package structure without booting a full Spring ApplicationContext. Consequently, these architecture tests run quickly and are well-suited for locking down the module model in CI.
 
-## 8. Đọc kết quả module model
+## 8. Reading the Module Model Output
 
-Có thể thêm một đoạn inspection tạm thời trong test hoặc một phương thức hỗ trợ để in module model:
+You can temporarily add an inspection snippet in a test or helper method to print the module model:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ~~~
 
-Sau refactor, module orders cần thể hiện:
+After refactoring, the orders module should display:
 
-| Thuộc tính | Giá trị mong đợi |
+| Attribute | Expected value |
 |---|---|
 | Logical identifier | `order-management` |
 | Base package | `com.acme.shop.orders` |
 | Named interface | `events` |
-| Consumer event | `inventory` |
-| Dependency đi ra | `catalog::api` |
+| Event consumer | `inventory` |
+| Outgoing dependency | `catalog::api` |
 
-Module inventory cần phụ thuộc vào `order-management::events`. Nếu output vẫn hiển thị base package cũ `com.acme.shop.order`, hãy kiểm tra file `package-info.java`, package declaration và source path. Nếu module mới không xuất hiện, kiểm tra module có còn nằm dưới application root và có type được biên dịch trong classpath hay không.
+The inventory module should depend on `order-management::events`. If the output still displays the old base package `com.acme.shop.order`, check `package-info.java`, package declarations, and source paths. If the new module does not appear, check that the module remains beneath the application root and has compiled types on the classpath.
 
-## 9. Kiểm tra dependency reference sau package rename
+## 9. Verifying Dependency References After Package Rename
 
-Sau khi đổi package, dependency graph dự kiến:
+After renaming the package, the expected dependency graph is:
 
 ~~~mermaid
 flowchart LR
@@ -430,68 +430,68 @@ flowchart LR
     orders -->|"catalog::api"| catalog["catalog"]
 ~~~
 
-Hãy xác nhận:
+Confirm:
 
-| Consumer | Provider | Type được tham chiếu | Allowlist |
+| Consumer | Provider | Referenced type | Allowlist |
 |---|---|---|---|
 | orders | catalog | `ProductCatalog` | `catalog::api` |
 | inventory | orders | `OrderPlaced` | `order-management::events` |
 
-Không dùng package path mới làm module identifier trong `allowedDependencies`. Package path và identifier có thể khác nhau khi module khai báo `id` tường minh.
+Do not use the new package path as the module identifier in `allowedDependencies`. The package path and identifier can differ when a module declares an explicit `id`.
 
-`verify()` sẽ phát hiện khi:
+`verify()` detects when:
 
-- Consumer import type từ package nội bộ không được công khai.
-- Consumer dùng named interface nhưng allowlist không cho phép.
-- Dependency reference không khớp identifier của provider.
-- Package move vô tình tạo ra dependency cycle.
+- A consumer imports a type from an unexposed internal package.
+- A consumer uses a named interface not permitted by its allowlist.
+- A dependency reference does not match the provider's identifier.
+- A package move accidentally introduces a dependency cycle.
 
-## 10. Thử tạo một vi phạm để kiểm tra test có bắt được không
+## 10. Introducing a Violation to Confirm Tests Catch It
 
-Một architecture test chỉ hữu ích khi nó phát hiện được thay đổi boundary không mong muốn. Thực hiện thử nghiệm âm tính sau:
+An architecture test is only valuable if it catches unintended boundary changes. Perform the following negative experiment:
 
-1. Tạo một type implementation có `public` visibility trong `com.acme.shop.catalog.internal` để consumer có thể biên dịch khi thử import trực tiếp.
-2. Cho `OrderService` import type đó trực tiếp.
-3. Chạy architecture test.
-4. Đọc lỗi do `modules.verify()` báo ra.
-5. Xóa import vi phạm và chuyển `OrderService` về `ProductCatalog` trong `catalog::api`.
-6. Chạy lại architecture test và xác nhận thành công.
+1. Create an implementation type with `public` visibility in `com.acme.shop.catalog.internal` so consumers can compile when attempting a direct import.
+2. Have `OrderService` import that type directly.
+3. Run the architecture test.
+4. Read the error reported by `modules.verify()`.
+5. Remove the violating import and switch `OrderService` back to `ProductCatalog` in `catalog::api`.
+6. Re-run the architecture test and confirm it passes.
 
-Ví dụ import không được phép:
+Example of a disallowed import:
 
 ~~~java
 import com.acme.shop.catalog.internal.JpaProductCatalog;
 ~~~
 
-Orders chỉ cần hợp đồng `ProductCatalog`. Khi truy cập implementation `JpaProductCatalog`, module orders bị phụ thuộc vào chi tiết nội bộ của catalog. Đây là loại lỗi mà module verification cần ngăn chặn.
+Orders needs only the `ProductCatalog` contract. Accessing the `JpaProductCatalog` implementation couples the orders module to catalog's internal details. This is precisely the kind of error module verification is meant to prevent.
 
-Không thêm dependency vào allowlist chỉ để làm test xanh. Hãy xem consumer có thực sự cần một hợp đồng mới hay đang truy cập sai implementation.
+Do not add a dependency to the allowlist just to make the test green. Determine whether the consumer genuinely needs a new contract or is wrongly accessing an implementation.
 
-## 11. Phân biệt lỗi compile với lỗi module verification
+## 11. Distinguishing Compile Errors from Module Verification Errors
 
-Sau package rename, có hai nhóm lỗi cần phân biệt:
+After a package rename, two error categories should be kept distinct:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error category | Example | Resolution |
 |---|---|---|
-| Compile/refactor | Import `com.acme.shop.order.OrderService` vẫn còn | Cập nhật package declaration và Java/Kotlin imports |
-| Module detection | `getModuleByName("order-management")` trả về empty | Kiểm tra root package, detection strategy và `@ApplicationModule` |
-| Identifier | Tra cứu bằng `orders` trong khi module dùng id `order-management` | Dùng đúng logical identifier |
-| Visibility | Consumer import `catalog.internal` | Chuyển sang named interface `catalog::api` |
-| Allowed dependency | Inventory dùng event nhưng allowlist thiếu `order-management::events` | Cập nhật metadata theo hợp đồng được duyệt |
-| Dependency cycle | Package move làm lộ một tham chiếu ngược | Xem lại dependency direction và contract |
+| Compile/refactor | Import `com.acme.shop.order.OrderService` still remains | Update package declarations and Java/Kotlin imports |
+| Module detection | `getModuleByName("order-management")` returns empty | Check root package, detection strategy, and `@ApplicationModule` |
+| Identifier | Looking up `orders` when module uses id `order-management` | Use the true logical identifier |
+| Visibility | Consumer imports `catalog.internal` | Switch to named interface `catalog::api` |
+| Allowed dependency | Inventory uses event but allowlist misses `order-management::events` | Update metadata according to the approved contract |
+| Dependency cycle | Package move reveals a reverse reference | Review dependency direction and contracts |
 
-Compile test xác nhận code references còn hợp lệ. Architecture test xác nhận module model và boundary vẫn đúng. Hai bước bổ sung cho nhau.
+Compile tests confirm code references are still valid. Architecture tests confirm the module model and boundaries remain intact. Both steps complement each other.
 
-## 12. Khi package move làm thay đổi module identifier
+## 12. When Moving a Package Changes the Module Identifier
 
-Nếu module trước đây không khai báo `id`, identifier mặc định thường dựa trên tên package tương đối với root package. Ví dụ, package `com.acme.shop.order` có thể tạo identifier `order`. Sau khi chuyển sang `com.acme.shop.orders`, identifier mặc định có thể trở thành `orders`.
+If a module did not previously declare an `id`, its default identifier is typically derived from its package name relative to the root package. For instance, package `com.acme.shop.order` might produce identifier `order`. After moving to `com.acme.shop.orders`, the default identifier might become `orders`.
 
-Khi đó có hai lựa chọn:
+In that situation, there are two options:
 
-- Chấp nhận identifier mới và cập nhật tất cả dependency reference, lookup, shared module configuration và test.
-- Khai báo `id` tường minh để giữ logical identity, sau đó cập nhật package path và imports.
+- Accept the new identifier and update all dependency references, lookups, shared module configurations, and tests.
+- Declare an explicit `id` to preserve logical identity, then update the package path and imports.
 
-Ví dụ giữ identifier:
+Example preserving the identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -501,7 +501,7 @@ Ví dụ giữ identifier:
 package com.acme.shop.orders;
 ~~~
 
-Consumer tiếp tục tham chiếu:
+Consumers continue referencing:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -510,54 +510,54 @@ Consumer tiếp tục tham chiếu:
 package com.acme.shop.inventory;
 ~~~
 
-Nếu quyết định đổi identifier, hãy coi đó là một thay đổi contract có ảnh hưởng tới consumer. Tạo một thay đổi có kiểm soát để cập nhật provider, consumer và test cùng lúc.
+If you decide to change the identifier, treat it as a contract change affecting consumers. Make a controlled change that updates provider, consumers, and tests together.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Sau khi các test cơ bản thành công, thử các tình huống sau:
+Once the baseline tests pass, try the following scenarios:
 
-1. **Đổi tên thêm package con:** chuyển `com.acme.shop.orders.events` sang `com.acme.shop.orders.integration.events`, cập nhật named interface và kiểm tra named interface discovery.
-2. **Bật fully qualified module names:** cấu hình `useFullyQualifiedModuleNames = true`, quan sát identifier mặc định và điều chỉnh test lookup phù hợp.
-3. **Bỏ id tường minh:** xóa `id = "order-management"`, quan sát identifier thay đổi theo package, sau đó quyết định có nên giữ tên mặc định hay khôi phục id.
-4. **Đổi named interface:** đổi `events` thành `integration-events`, cập nhật consumer reference và kiểm tra verification.
-5. **Đưa test về package mới:** di chuyển các test thuộc orders sang `src/test/java/com/acme/shop/orders`, cập nhật imports và chạy lại module tests.
-6. **Tạo dependency cycle có chủ đích:** thêm một tham chiếu từ catalog về orders, quan sát lỗi cycle, sau đó loại bỏ cạnh ngược.
-7. **Di chuyển module sang root khác:** dùng `additionalPackages` hoặc detection strategy thích hợp, rồi kiểm tra root packages và module identifiers.
+1. **Rename a subpackage further:** move `com.acme.shop.orders.events` to `com.acme.shop.orders.integration.events`, update the named interface, and check named interface discovery.
+2. **Enable fully qualified module names:** configure `useFullyQualifiedModuleNames = true`, observe the default identifiers, and adjust test lookups accordingly.
+3. **Remove the explicit id:** delete `id = "order-management"`, observe the identifier changing with the package, then decide whether to keep the default name or restore the id.
+4. **Rename the named interface:** rename `events` to `integration-events`, update consumer references, and check verification.
+5. **Move tests to the new package:** move orders tests to `src/test/java/com/acme/shop/orders`, update imports, and re-run module tests.
+6. **Introduce an intentional dependency cycle:** add a reference from catalog back to orders, observe the cycle error, then remove the reverse edge.
+7. **Move the module to another root:** use `additionalPackages` or an appropriate detection strategy, then verify root packages and module identifiers.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-- [ ] Package module đã chuyển từ `com.acme.shop.order` sang `com.acme.shop.orders`.
-- [ ] `package-info.java` đã được di chuyển và khai báo đúng package mới.
-- [ ] Logical identifier `order-management` được giữ nguyên.
-- [ ] Named interface `events` vẫn được phát hiện.
-- [ ] Imports trong inventory trỏ tới `com.acme.shop.orders.events.OrderPlaced`.
-- [ ] Module orders vẫn phụ thuộc `catalog::api`.
-- [ ] Module inventory vẫn phụ thuộc `order-management::events`.
-- [ ] `getModuleByName("order-management")` tìm thấy module.
-- [ ] `getModuleByType(OrderService.class)` trả về đúng module.
-- [ ] Base package được xác nhận là `com.acme.shop.orders`.
-- [ ] `ApplicationModules.verify()` hoàn tất mà không có vi phạm.
-- [ ] Architecture test được giữ trong source test để bảo vệ refactor tương lai.
+- [ ] The module package has moved from `com.acme.shop.order` to `com.acme.shop.orders`.
+- [ ] `package-info.java` has been moved and declares the new package.
+- [ ] The logical identifier `order-management` is preserved.
+- [ ] The named interface `events` is still detected.
+- [ ] Imports in inventory point to `com.acme.shop.orders.events.OrderPlaced`.
+- [ ] The orders module still depends on `catalog::api`.
+- [ ] The inventory module still depends on `order-management::events`.
+- [ ] `getModuleByName("order-management")` finds the module.
+- [ ] `getModuleByType(OrderService.class)` returns the right module.
+- [ ] The base package is confirmed as `com.acme.shop.orders`.
+- [ ] `ApplicationModules.verify()` completes without violations.
+- [ ] Architecture tests remain in test sources to guard future refactorings.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không tìm thấy module sau khi move | `package-info.java` chưa được chuyển hoặc package declaration sai | Đặt metadata ở package gốc mới và kiểm tra source path |
-| Identifier thay đổi ngoài dự kiến | Module không có `id` tường minh | Khai báo id ổn định hoặc cập nhật consumer theo identifier mới |
-| Test tra cứu module bằng tên cũ | Test chưa được cập nhật theo identifier mới | Dùng logical identifier hiện tại |
-| Inventory không compile | Import event vẫn trỏ tới package cũ | Cập nhật import sang `com.acme.shop.orders.events` |
-| `verify()` báo named interface không hợp lệ | `@NamedInterface` chưa được chuyển hoặc tên interface đổi | Kiểm tra `package-info.java` của package events |
-| `verify()` báo dependency không được phép | `allowedDependencies` không khớp provider id/interface | Dùng `order-management::events` |
-| Module orders không được phát hiện | Package mới nằm ngoài root hoặc detection strategy | Kiểm tra `ShopApplication` và module detection |
-| Dependency cycle xuất hiện | Refactor làm lộ tham chiếu ngược giữa hai module | Chọn một chiều dependency và công khai contract phù hợp |
-| Architecture test qua nhưng ứng dụng không khởi động | Package scanning hoặc cấu hình runtime chưa được cập nhật | Kiểm tra Spring component scan, persistence scan và cấu hình runtime |
+| Module not found after move | `package-info.java` not moved or wrong package declaration | Place metadata in the new root package and check source paths |
+| Identifier changed unexpectedly | Module lacks an explicit `id` | Declare a stable id or update consumers to the new identifier |
+| Tests look up module by old name | Tests not updated to the new identifier | Use the current logical identifier |
+| Inventory fails to compile | Event import still points to old package | Update import to `com.acme.shop.orders.events` |
+| `verify()` reports invalid named interface | `@NamedInterface` not moved or interface name changed | Check `package-info.java` of the events package |
+| `verify()` reports disallowed dependency | `allowedDependencies` does not match provider id/interface | Use `order-management::events` |
+| Module orders not detected | New package lies outside root or detection strategy | Check `ShopApplication` and module detection |
+| Dependency cycle appears | Refactoring exposed a reverse reference between two modules | Choose a single dependency direction and expose an appropriate contract |
+| Architecture test passes but app fails to start | Package scanning or runtime configuration not updated | Check Spring component scan, persistence scan, and runtime config |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Package refactor có thể làm thay đổi module model nên cần được kiểm tra bằng architecture test. Sau khi chuyển package, hãy xác nhận module được phát hiện dưới base package mới, identifier vẫn đúng, named interface được giữ và dependency graph không có vi phạm. `ApplicationModules.getModuleByName()` kiểm tra logical identifier; `getModuleByType()` kiểm tra type được gán vào module nào; `getBasePackage()` xác nhận package mới; `verify()` kiểm tra dependency và visibility rule. Giữ các assertion này trong CI để những lần di chuyển package sau không âm thầm làm thay đổi ranh giới kiến trúc.
+Package refactoring can alter the module model and therefore must be verified with architecture tests. After moving a package, confirm that the module is detected under its new base package, its identifier remains accurate, named interfaces are preserved, and the dependency graph has no violations. `ApplicationModules.getModuleByName()` checks logical identifiers; `getModuleByType()` checks which module owns a type; `getBasePackage()` verifies the new package; and `verify()` enforces dependency and visibility rules. Keep these assertions in CI so future package moves never silently alter architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals and Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,23 +1,23 @@
-# Thiết kế alert theo module và event
+# Designing Alerts by Module and Event
 
-## 1. Bài toán: phát hiện lỗi đúng module, đúng sự kiện
+## 1. The Problem: Detecting Failures in the Right Module and Event
 
-Trong **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith được dùng để mô tả ranh giới application module và quan sát tương tác giữa các phần của ứng dụng Spring Boot bằng module graph, Actuator, event metrics, tracing và context propagation. Ở chương **Thiết kế thực tế**, bài này hướng dẫn thiết kế **alert theo module và event**: khi một luồng nghiệp vụ trục trặc, cảnh báo cần cho biết **module nào**, **sự kiện hoặc listener nào**, **ảnh hưởng nghiệp vụ ra sao** và **ai nên xử lý**.
+Within **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, Spring Modulith is used to describe application module boundaries and observe interactions across a Spring Boot application using the module graph, Actuator, event metrics, tracing, and context propagation. In the **Practical Design** chapter, this lesson covers designing **alerts by module and event**: when a business flow fails, alerts must indicate **which module**, **which event or listener**, **what the business impact is**, and **who should handle it**.
 
-Giả sử ứng dụng bán hàng có các module:
+Suppose a commerce application has these modules:
 
-- `ordering`: tạo đơn, phát `OrderPlaced` sau khi lưu đơn.
-- `inventory`: giữ hàng khi nhận `OrderPlaced`.
-- `billing`: tạo hóa đơn khi nhận `OrderPlaced`.
-- `notification`: gửi thông báo sau khi hóa đơn được tạo.
+- `ordering`: creates orders and publishes `OrderPlaced` after persisting the order.
+- `inventory`: reserves stock upon receiving `OrderPlaced`.
+- `billing`: generates an invoice upon receiving `OrderPlaced`.
+- `notification`: sends a notification after the invoice is created.
 
-Luồng có thể chạy thành công ở `ordering` nhưng thất bại ở `billing` sau vài phút. HTTP request tạo đơn vẫn trả thành công, trong khi người mua không nhận hóa đơn. Alert chỉ dựa vào HTTP 5xx hoặc CPU sẽ bỏ sót tình huống này.
+The flow can succeed in `ordering` yet fail in `billing` minutes later. The order-creation HTTP request still returns success, while the buyer never receives an invoice. Alerts relying solely on HTTP 5xx or CPU will miss this scenario completely.
 
-**Mục tiêu vận hành minh họa:** 99% đơn được tạo hóa đơn trong **2 phút** kể từ lúc sự kiện được công bố hợp lệ; không có publication quan trọng bị kẹt quá **5 phút**; lỗi listener phải được nhận diện theo từng module và event. Đây là **SLO giả định cho bài học**, cần điều chỉnh theo yêu cầu sản phẩm và SLA bên thứ ba.
+**Illustrative operational target:** 99% of orders have an invoice generated within **2 minutes** of valid event publication; no critical publication stuck longer than **5 minutes**; listener failures must be identified per module and event. This is an **illustrative SLO for this lesson** and must be tuned to product requirements and third-party SLAs.
 
 ```mermaid
 flowchart LR
-    A["ordering<br/>OrderPlaced"] --> B["Event Publication Registry<br/>(nếu bật)"]
+    A["ordering<br/>OrderPlaced"] --> B["Event Publication Registry<br/>(if enabled)"]
     B --> C["inventory listener"]
     B --> D["billing listener"]
     D --> E["InvoiceCreated"]
@@ -31,114 +31,114 @@ flowchart LR
     I --> J["Runbook + Owner"]
 ```
 
-Đây là các **nhánh tùy theo cấu hình thực tế**: không phải hệ thống nào cũng dùng Event Publication Registry, và việc sử dụng Spring application event không tự tạo hàng đợi bền vững. Không thiết kế alert cho một metric chưa thực sự được hạ tầng cung cấp.
+These are **conditional branches depending on actual configuration**: not every system enables the Event Publication Registry, and using Spring application events does not automatically create a durable queue. Never design alerts for metrics not actually provided by your infrastructure.
 
-## 2. Xác định nơi sự kiện được lưu và xử lý
+## 2. Identify Where Events Are Stored and Processed
 
-Cần lập bản đồ hành trình sự kiện trước khi chọn metric. Với Spring Modulith, `@ApplicationModuleListener` là cách thuận tiện để xử lý sự kiện theo kiểu bất đồng bộ sau commit bằng transaction riêng. Khi dùng Event Publication Registry, hệ thống tạo publication cho mỗi transactional listener và ghi nhận hoàn tất khi listener thực hiện thành công.
+Map the event journey before picking metrics. With Spring Modulith, `@ApplicationModuleListener` provides a convenient way to handle events asynchronously post-commit in a separate transaction. When using the Event Publication Registry, the system records a publication for each transactional listener and marks it completed once the listener succeeds.
 
-| Cơ chế | Có thể quan sát gì? | Không được suy diễn |
+| Mechanism | What Can Be Observed? | What Must Not Be Inferred |
 |---|---|---|
-| `ApplicationEventPublisher` + listener đồng bộ | Lần phát, lỗi và thời gian listener (khi được instrument) | Không có queue backlog bất đồng bộ mặc định |
-| `@Async`/`@ApplicationModuleListener` | Executor active threads, queue depth nếu executor có instrumentation; thời gian listener | Queue depth không đồng nghĩa số publication chưa hoàn tất trong registry |
-| Event Publication Registry | Publication chưa hoàn tất, tuổi lâu nhất, trạng thái/attempt nếu phiên bản hỗ trợ | Một publication tương ứng **một lần phát đến một listener**, không nhất thiết một domain event |
-| Kafka | Consumer lag theo partition/group; handler latency riêng | Offset lag không tự bằng giây chậm trễ |
-| RabbitMQ | Ready, unacknowledged, delivery rate | Ready ≠ unacked; không được cộng tuỳ tiện với registry backlog |
-| Call trực tiếp giữa module | Duration, exception, error rate của method/HTTP | Không có event publication chỉ vì có cạnh trên module graph |
+| `ApplicationEventPublisher` + synchronous listener | Emission, errors, and listener duration (when instrumented) | No default asynchronous queue backlog |
+| `@Async`/`@ApplicationModuleListener` | Executor active threads, queue depth if executor is instrumented; listener duration | Queue depth is not equal to incomplete publications in the registry |
+| Event Publication Registry | Incomplete publications, oldest age, state/attempts if supported by version | One publication corresponds to **one delivery to one listener**, not necessarily one domain event |
+| Kafka | Consumer lag by partition/group; separate handler latency | Offset lag does not automatically equal seconds of delay |
+| RabbitMQ | Ready, unacknowledged, delivery rate | Ready ≠ unacked; cannot be arbitrarily added to registry backlog |
+| Direct cross-module call | Method/HTTP duration, exceptions, error rate | No event publication exists merely because an edge appears on the module graph |
 
-**Ví dụ:** một `OrderPlaced` gửi tới hai listener `billing` và `inventory` có thể sinh **hai publication**. Khi cả hai lỗi, registry có thể chứa hai bản ghi chưa hoàn tất nhưng chỉ có **một đơn hàng** liên quan. Dashboard phải đặt nhãn là “outstanding listener publications” thay vì “đơn hàng chưa xử lý”.
+**Example:** a single `OrderPlaced` delivered to two listeners—`billing` and `inventory`—can produce **two publications**. If both fail, the registry holds two incomplete records even though only **one order** is involved. Dashboards must label this "outstanding listener publications," not "unprocessed orders."
 
-Trong Spring Modulith 2.0+, vòng đời publication phân biệt các trạng thái `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và `RESUBMITTED`; `ABANDONED` có từ 2.2. Dòng phiên bản cũ có thể không cung cấp cùng tập trạng thái. Cần kiểm tra đúng bản đang sử dụng trước khi thiết kế alert theo trạng thái hoặc tự động resubmit.
+In Spring Modulith 2.0+, the publication lifecycle distinguishes states `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `RESUBMITTED`; `ABANDONED` was added in 2.2. Older release lines may not offer the same state set. Verify against your exact version before designing state-based alerts or automated resubmission.
 
-## 3. Chọn tín hiệu theo tác động nghiệp vụ
+## 3. Select Signals by Business Impact
 
-Một thiết kế tốt xuất phát từ hành vi người dùng và SLO rồi mới ánh xạ sang metric.
+A sound design starts from user behavior and SLOs before mapping to metrics.
 
-| Câu hỏi vận hành | SLI/metric đề xuất | Mục tiêu hoặc điều kiện cảnh báo ví dụ |
+| Operational Question | Proposed SLI / Metric | Example Target or Alert Condition |
 |---|---|---|
-| Đơn đã tạo nhưng hóa đơn chưa có? | Phần trăm đơn có hóa đơn trong 2 phút, đo từ **trạng thái nghiệp vụ** | Dưới 99% trong cửa sổ đánh giá |
-| Listener `billing` đang lỗi? | Tỷ lệ failed execution trên tổng execution, theo module/event | Lỗi trên 5% trong 10 phút và đủ lượng mẫu |
-| Publication nào tồn đọng lâu? | Số outstanding + tuổi publication lâu nhất | Oldest age trên 5 phút và outstanding lớn hơn 0 |
-| Xử lý chậm do dịch vụ phụ thuộc? | p95/p99 handler duration theo module/event | Vượt baseline và SLO tương ứng |
-| Hàng đợi executor đầy? | Queue size + active threads + rejected tasks | Queue tăng bền vững và thread pool đạt giới hạn |
-| Consumer broker có theo kịp? | Consumer lag/ready/unacked + tốc độ tiêu thụ | Tồn đọng tăng và độ trễ nghiệp vụ tăng |
-| Dữ liệu giám sát bị đứt? | Exporter `up`, timestamp lần lấy mẫu thành công | Không thu được metric trong khoảng quan sát kỳ vọng |
+| Order created but invoice missing? | Percentage of orders with an invoice within 2 minutes, measured from **business state** | Below 99% over evaluation window |
+| Is the `billing` listener failing? | Failed executions divided by total executions, by module/event | Error rate > 5% over 10 minutes with sufficient sample volume |
+| Which publications are stuck long-term? | Outstanding count + oldest publication age | Oldest age > 5 minutes and outstanding > 0 |
+| Is a downstream dependency slowing handling? | p95/p99 handler duration by module/event | Exceeds baseline and corresponding SLO |
+| Is the executor queue saturated? | Queue size + active threads + rejected tasks | Sustained queue growth and saturated thread pool |
+| Are broker consumers keeping up? | Consumer lag/ready/unacked + consumption rate | Growing backlog alongside rising business latency |
+| Is monitoring data broken? | Exporter `up`, timestamp of last successful sample | No metrics collected within expected observation interval |
 
-**Phân tầng SLI:** “đã publish event” đo ý định xử lý; “listener chạy thành công” đo kết quả của một handler; “hóa đơn tồn tại và có thể truy xuất” mới phản ánh hoàn tất nghiệp vụ. Đừng dùng counter publish làm chỉ số xác nhận toàn bộ chuỗi đã hoàn thành.
+**Layering SLIs:** "event published" measures intent to process; "listener succeeded" measures one handler's outcome; "invoice exists and is retrievable" reflects true business completion. Never use a publish counter as proof that the entire chain completed.
 
-### Thời gian cần phân biệt
+### Timings to Distinguish
 
-Đặt các mốc `t0` = tạo event, `t1` = ghi vào registry/broker, `t2` = listener bắt đầu, `t3` = xử lý nghiệp vụ xong, `t4` = kết quả đã commit/hiển thị cho khách hàng:
+Define `t0` = event created, `t1` = persisted to registry/broker, `t2` = listener starts, `t3` = business handling finishes, `t4` = result committed/visible to customer:
 
-- **Start lag:** `t2 - t1`, phản ánh thời gian chờ trước listener nếu có timestamp ở `t1`.
-- **Handler duration:** `t3 - t2`, phản ánh thời gian chạy phần code listener.
-- **Business completion latency:** `t4 - t0`, thường là SLI đáng tin hơn cho trải nghiệm người dùng.
-- **Oldest outstanding age:** `now - t1` của publication chưa hoàn tất lâu nhất; có thể là publication lỗi tồn tại nhiều ngày.
+- **Start lag:** `t2 - t1`, reflecting wait time before listener execution if `t1` is timestamped.
+- **Handler duration:** `t3 - t2`, reflecting execution time of listener code.
+- **Business completion latency:** `t4 - t0`, typically the most reliable SLI for user experience.
+- **Oldest outstanding age:** `now - t1` of the oldest incomplete publication; may be a failed publication lingering for days.
 
-Nếu event mang timestamp `occurredAt` được gắn trước transaction commit, `listenerStart - occurredAt` bao gồm cả thời gian trước commit. Trên nhiều tiến trình, thời gian từ hai đồng hồ máy khác nhau có thể bị sai bởi clock skew; duration đo trong một JVM nên dùng timer/đồng hồ đơn điệu.
+If an event carries an `occurredAt` timestamp assigned before transaction commit, `listenerStart - occurredAt` includes pre-commit transaction time. Across multiple processes, timestamps from different machine clocks can suffer clock skew; durations measured inside one JVM should use timers/monotonic clocks.
 
-## 4. Nguồn metric: có sẵn và cần bổ sung
+## 4. Metric Sources: Built-In vs. Custom Additions
 
-### 4.1. Số liệu Spring Modulith cung cấp
+### 4.1. Metrics Provided by Spring Modulith
 
-Khi bật Spring Modulith observability, tài liệu mô tả hai nhóm counter phát domain event:
+When Spring Modulith observability is enabled, the documentation describes two groups of domain event publication counters:
 
-- `module.events.published`: counter tổng hợp số event phát, gắn các tag thấp cardinality như `module.identifier` và `module.event.type`.
-- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: counter riêng của từng loại event/module, có thể tùy biến bổ sung tag qua API tương ứng.
+- `module.events.published`: aggregate counter of published events, tagged with low-cardinality tags such as `module.identifier` and `module.event.type`.
+- `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: dedicated counter per event type and module, extensible with additional tags via the corresponding customizer API.
 
-Spring Modulith cũng instrument lời gọi vào module API và có spans với thông tin như `module.identifier`, `module.name`, `module.method`, `module.invocation-type`. Những dữ liệu đó giúp liên kết biểu đồ module với luồng runtime.
+Spring Modulith also instruments calls entering module APIs and emits spans carrying tags such as `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`. That data connects module diagrams to runtime flows.
 
-**Giới hạn cốt lõi:** publication counter không cho biết listener đã hoàn thành hay thất bại, và endpoint `/actuator/modulith` chủ yếu công bố **cấu trúc module**, không phải dữ liệu queue backlog hoặc success rate. Không tự đặt tên “metric mặc định Spring Modulith” cho gauge hoặc timer do ứng dụng tự bổ sung.
+**Core limitation:** publication counters do not indicate whether listeners succeeded or failed, and `/actuator/modulith` primarily exposes **module structure**, not queue backlogs or success rates. Never label application-built gauges or timers as "default Spring Modulith metrics."
 
-### 4.2. Số liệu cần instrument ở ứng dụng
+### 4.2. Metrics to Instrument in the Application
 
-| Metric ứng dụng đề xuất | Kiểu | Tags thấp cardinality | Nguồn đo |
+| Proposed Application Metric | Type | Low-Cardinality Tags | Measurement Source |
 |---|---|---|---|
-| `app.module.listener.executions` | Counter | `module`, `event`, `outcome` | Vòng `try/finally` tại listener |
-| `app.module.listener.duration` | Timer, histogram | `module`, `event`, `outcome` | Thời gian thực thi listener |
-| `app.module.publications.outstanding` | Gauge | `module` (hoặc `listener` nếu được quản lý) | Registry datastore/repository |
-| `app.module.publications.oldest.age` | Gauge (giây) | `module` | Tuổi publication chưa hoàn tất cũ nhất |
-| `app.module.publications.sample.time` | Gauge (epoch giây) | `module` | Lần làm mới sample thành công |
-| `app.business.invoice.completion` | Timer, histogram | `flow`, `outcome` | Thành công nghiệp vụ tại `billing`/đối soát |
-| `app.module.listener.rejected` | Counter | `module`, `executor` | Rejection từ executor nếu có |
+| `app.module.listener.executions` | Counter | `module`, `event`, `outcome` | `try/finally` block in listener |
+| `app.module.listener.duration` | Timer, histogram | `module`, `event`, `outcome` | Listener execution duration |
+| `app.module.publications.outstanding` | Gauge | `module` (or `listener` if managed) | Registry datastore/repository |
+| `app.module.publications.oldest.age` | Gauge (seconds) | `module` | Age of oldest incomplete publication |
+| `app.module.publications.sample.time` | Gauge (epoch seconds) | `module` | Time of last successful sample refresh |
+| `app.business.invoice.completion` | Timer, histogram | `flow`, `outcome` | Business completion in `billing`/reconciliation |
+| `app.module.listener.rejected` | Counter | `module`, `executor` | Executor rejections if applicable |
 
-Tên `app.*` ở đây là **quy ước cho bài thực hành**, không thuộc metric mặc định của Spring Modulith. Chỉ instrument đúng những công đoạn có dữ liệu đáng tin. Nếu chưa có cách truy vấn tuổi publication hoặc timestamp hoàn tất nghiệp vụ, ghi rõ là “chưa có SLI” và lập kế hoạch bổ sung instrumentation.
+The `app.*` names here are **conventions for this exercise**, not default Spring Modulith metrics. Instrument only stages with reliable data sources. If you do not yet have a way to query publication age or business completion timestamps, document it as "SLI not yet available" and plan the instrumentation.
 
-## 5. Thiết kế nhãn metric và quyền sở hữu
+## 5. Metric Label Design and Ownership
 
-Nhãn phải giúp xác định nơi xử lý và tránh làm nổ số lượng time series.
+Tags must identify where processing occurred while avoiding time-series explosion.
 
-| Nhãn | Ví dụ | Đặc điểm |
+| Label | Example | Characteristics |
 |---|---|---|
-| `module` | `billing`, `inventory` | Tập giá trị hữu hạn theo module graph |
-| `event` | `OrderPlaced`, `InvoiceCreated` | Tên loại sự kiện; thống nhất tên khi refactor |
-| `listener` | `billing.createInvoice` | Chỉ dùng tập listener đã biết |
-| `outcome` | `success`, `failure` | Giá trị hữu hạn, định nghĩa rõ |
-| `environment` | `prod`, `staging` | Thường do exporter/scrape pipeline gắn |
-| `service`, `cluster` | `shop-monolith`, `east` | Phân biệt ứng dụng/cluster và tránh tổng hợp nhầm |
-| **Không dùng** `orderId`, `customerId`, `eventId`, `traceId` | UUID thay đổi theo mỗi request | Cardinality lớn, tốn bộ nhớ/cost, khó alert |
+| `module` | `billing`, `inventory` | Bounded value set aligned with module graph |
+| `event` | `OrderPlaced`, `InvoiceCreated` | Event type name; update consistently on refactor |
+| `listener` | `billing.createInvoice` | Use only a known finite set of listeners |
+| `outcome` | `success`, `failure` | Bounded values, clearly defined |
+| `environment` | `prod`, `staging` | Usually attached by exporter/scrape pipeline |
+| `service`, `cluster` | `shop-monolith`, `east` | Distinguish apps/clusters to prevent cross-aggregation |
+| **Do not use** `orderId`, `customerId`, `eventId`, `traceId` | Per-request UUIDs | High cardinality, memory/cost explosion, hard to alert on |
 
-Mỗi module quan trọng nên có **owner**, SLO, runbook và lịch trực rõ ràng. Ví dụ `billing` do nhóm Payment/Finance Platform trực tiếp xử lý, còn `notification` thuộc nhóm Customer Messaging; mức độ khẩn cấp phụ thuộc ảnh hưởng, không chỉ tên module.
+Each critical module should have an explicit **owner**, SLO, runbook, and on-call rotation. For example, `billing` is owned by Payment/Finance Platform, while `notification` belongs to Customer Messaging; urgency depends on impact, not just module name.
 
-**Không gắn type Java lấy từ payload chưa kiểm soát** làm tag nếu type có thể được sinh động. Dùng tên event cố định đã được công bố trong contract; thay đổi tên class phải đi cùng việc cập nhật dashboard/alert.
+**Do not attach unchecked dynamic Java types from payloads** as tags if types can vary dynamically. Use fixed event names published in contracts; class renames must accompany dashboard/alert updates.
 
-## 6. Bật Actuator và đường xuất metrics
+## 6. Enable Actuator and the Metrics Export Pipeline
 
-Ví dụ dùng Spring Boot và Spring Modulith được quản lý phiên bản qua BOM tương thích. Spring Modulith Insight starter cung cấp actuator và observability integration; Prometheus cần registry Micrometer phù hợp.
+The example uses Spring Boot and Spring Modulith managed via compatible BOMs. The Spring Modulith Insight starter provides Actuator and observability integration; Prometheus requires the matching Micrometer registry.
 
 ```groovy
 dependencies {
-    // BOM và version Spring Boot / Spring Modulith được quản lý ở build.
+    // Spring Boot / Spring Modulith BOM and versions are managed in the build.
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     runtimeOnly("org.springframework.modulith:spring-modulith-starter-insight")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Chỉ khi ứng dụng sử dụng Event Publication Registry lưu bằng JDBC:
+    // Only when the app uses JDBC-backed Event Publication Registry:
     implementation("org.springframework.modulith:spring-modulith-starter-jdbc")
 }
 ```
 
-Tùy build thực tế, cần các dependency Spring Boot/JDBC và schema phù hợp. Không bổ sung starter persistence thứ hai nếu ứng dụng đã chọn registry store khác. Việc thêm `spring-modulith-starter-jdbc` là tùy chọn có điều kiện, **không bắt buộc** để đếm event publish.
+Depending on your build, include appropriate Spring Boot/JDBC dependencies and schemas. Do not add a second persistence starter if the application already uses another registry store. Adding `spring-modulith-starter-jdbc` is conditional—**not required** solely to count published events.
 
 ```yaml
 management:
@@ -148,13 +148,13 @@ management:
         include: health,info,metrics,prometheus,modulith
 ```
 
-Đọc `/actuator/metrics/module.events.published` để kiểm tra tên Micrometer và tag; dùng `/actuator/prometheus` để thấy tên sau khi chuyển sang quy ước Prometheus. Với Prometheus, counter thường có hậu tố `_total` và tên `module.events.published` thường được export thành `module_events_published_total`. Nhãn có dấu chấm như `module.identifier` thường thành `module_identifier`. **Xác minh tên thực tế trên endpoint**, không chép PromQL sang production khi chưa thấy series.
+Read `/actuator/metrics/module.events.published` to inspect Micrometer names and tags; use `/actuator/prometheus` to verify names after Prometheus conversion. In Prometheus, counters typically gain a `_total` suffix and `module.events.published` typically exports as `module_events_published_total`. Dotted tags like `module.identifier` typically become `module_identifier`. **Verify actual names on the endpoint**; never copy PromQL to production before seeing the live series.
 
-`/actuator/modulith` có thể dùng để đối chiếu module identifiers và dependency graph, nhưng không phải endpoint cảnh báo số event còn chờ. Bảo vệ endpoint Actuator theo mạng nội bộ và phân quyền của tổ chức; không công khai topology và metrics nghiệp vụ nhạy cảm ngoài chủ đích.
+`/actuator/modulith` can be used to verify module identifiers and the dependency graph, but it is not an alerting endpoint for pending events. Secure Actuator endpoints on internal networks with organization-level access controls; never expose sensitive topology and business metrics publicly by accident.
 
-## 7. Instrument listener: lỗi, thời gian chạy và trạng thái
+## 7. Instrument Listeners: Errors, Execution Duration, and State
 
-Ví dụ module `ordering` cung cấp event typed trong public API:
+Example where `ordering` provides a typed event in its public API:
 
 ```java
 package com.acme.shop.order;
@@ -165,7 +165,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant occurredAt) {}
 ```
 
-Module `billing` đăng ký `@ApplicationModuleListener` và dùng Micrometer để đo. `InvoiceService` ở đây được giả định đã có trong nghiệp vụ, và cần idempotent vì event có thể được retry hoặc phát lại.
+The `billing` module registers an `@ApplicationModuleListener` and measures it with Micrometer. `InvoiceService` is assumed to exist in business logic and must be idempotent because events can be retried or replayed.
 
 ```java
 package com.acme.shop.billing;
@@ -194,7 +194,7 @@ class InvoiceOnOrderPlaced {
         boolean success = false;
 
         try {
-            // Phải bảo đảm không tạo hai hóa đơn cho cùng một orderId.
+            // Must ensure two invoices are never created for the same orderId.
             invoices.createIfAbsent(event.orderId());
             success = true;
         } finally {
@@ -219,27 +219,27 @@ class InvoiceOnOrderPlaced {
 }
 ```
 
-Điểm cần chú ý:
+Key points to watch:
 
-1. Lỗi được để **lan ra ngoài listener** sau `finally`, để cơ chế quản lý publication biết listener thất bại. Nuốt exception rồi return bình thường có thể khiến registry coi publication đã hoàn tất dù nghiệp vụ lỗi.
-2. `Timer.Sample` đo duration trong cùng tiến trình; metric này có thể **chưa bao gồm** thời gian transaction commit hoặc ghi trạng thái COMPLETED của registry sau khi method trả về.
-3. `success=true` trong ví dụ có nghĩa method nghiệp vụ không ném exception. Nó chưa chắc chứng minh người dùng đã thấy hóa đơn; nếu cần SLO end-to-end, instrument ở điểm xác nhận nghiệp vụ.
-4. Timer có histogram để truy vấn p95/p99 từ Prometheus. Histogram có chi phí lưu trữ; chỉ bật cho metric có nhu cầu SLO và kiểm soát bucket phù hợp.
-5. `orderId` không được dùng làm metric tag. Có thể ghi ID này vào log/tracing với chính sách bảo vệ dữ liệu và liên kết tới một trace cụ thể.
+1. Exceptions are allowed to **propagate out of the listener** after `finally` so publication management knows the listener failed. Swallowing exceptions and returning normally can cause the registry to mark the publication completed despite the business failure.
+2. `Timer.Sample` measures in-process execution duration; this metric may **exclude** transaction commit time or the registry marking `COMPLETED` after the method returns.
+3. `success=true` here means the business method did not throw an exception. It does not prove the customer already sees the invoice; for an end-to-end SLO, instrument the business confirmation milestone.
+4. The Timer enables histograms for Prometheus p95/p99 queries. Histograms carry storage cost; enable them only on metrics serving SLOs and bound bucket proliferation.
+5. `orderId` is not used as a metric tag. Record it in logs/traces under data protection rules to link to specific traces.
 
-Nếu `@ApplicationModuleListener` nằm trong transaction riêng, lỗi commit có thể xảy ra sau khi method kết thúc và vượt ra ngoài phạm vi `try/finally` ở ví dụ. Để đo **thành công sau commit**, cần quan sát trạng thái publication/transaction hoặc đặt metric tại bước xác nhận trạng thái nghiệp vụ. Không dùng số lần listener trả về thành công làm bảo đảm “exactly once”.
+Because `@ApplicationModuleListener` runs in its own transaction, commit failures can occur after the method finishes—outside the `try/finally` block shown. To measure **post-commit success**, observe publication/transaction status or place metrics at the business-state confirmation step. Never treat successful listener return counts as an "exactly-once" guarantee.
 
-## 8. Đo publication tồn đọng: thiết kế adapter theo hạ tầng
+## 8. Measure Outstanding Publications: Design an Infrastructure Adapter
 
-Để alert backlog, cần phân biệt:
+To alert on backlogs, distinguish:
 
-- **Outstanding publications**: các publication chưa được xác nhận hoàn tất, có thể bao gồm pending, đang xử lý hoặc failed tùy kho lưu và phiên bản.
-- **Queue depth**: số task đang đợi executor hoặc broker, thường **không bao gồm** task đang xử lý.
-- **Oldest age**: độ tuổi của publication cũ nhất chưa hoàn tất, hữu ích vì chỉ một sự kiện hỏng lâu ngày cũng ảnh hưởng SLO.
+- **Outstanding publications**: publications not yet confirmed completed, potentially including pending, processing, or failed depending on store and version.
+- **Queue depth**: tasks waiting in an executor or broker, usually **excluding** tasks currently executing.
+- **Oldest age**: age of the oldest incomplete publication, crucial because even a single long-stuck event violates SLOs.
 
-Khi dùng registry, nên truy vấn aggregate trực tiếp từ storage theo target listener/module hoặc trạng thái đã thống nhất. Với lưu trữ nhiều bản ghi, không nên đọc/deserialize toàn bộ payload mỗi khi Prometheus scrape. Việc lấy mẫu theo lịch giúp hạn chế tải truy vấn.
+When using the registry, query aggregates directly from storage grouped by target listener/module or agreed states. With large tables, do not deserialize full event payloads on every Prometheus scrape. Scheduled sampling caps query load.
 
-Ví dụ sau là **adapter minh họa của ứng dụng**. `PublicationBacklogReader` **không phải API của Spring Modulith**; dự án phải hiện thực adapter này dựa trên JDBC/JPA/MongoDB/Neo4j repository và schema của phiên bản đang dùng.
+The following example is an **illustrative application adapter**. `PublicationBacklogReader` is **not a Spring Modulith API**; projects must implement it against the JDBC/JPA/MongoDB/Neo4j repository and schema of their version.
 
 ```java
 package com.acme.shop.observability;
@@ -252,7 +252,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-// Dự án hiện thực readForModule() bằng query aggregate của registry store.
+// Project implements readForModule() using an aggregate query over the registry store.
 interface PublicationBacklogReader {
     BacklogSnapshot readForModule(String module);
 }
@@ -306,34 +306,34 @@ class BillingPublicationMetrics {
 }
 ```
 
-Bật scheduling bằng `@EnableScheduling` trong một `@Configuration` của ứng dụng. Trong adapter thật, `readForModule("billing")` phải ánh xạ đúng các listener target của module `billing` và tránh đếm nhiều lần một publication khi join dữ liệu. Sử dụng trạng thái/column/index có sẵn của registry store và giới hạn chi phí truy vấn.
+Enable scheduling via `@EnableScheduling` in an application `@Configuration`. In a real adapter, `readForModule("billing")` must map accurately to `billing`'s listener targets and avoid double-counting publications during joins. Use existing state columns and indexes on the registry store and cap query cost.
 
-Các ràng buộc khi thiết kế adapter:
+Adapter design constraints:
 
-- Nếu nhiều instance cùng đọc **một registry database chung**, Gauge ở các instance có thể cùng đếm toàn hệ thống. Dashboard nên dùng `max` hoặc một collector duy nhất; dùng `sum` sẽ đếm trùng.
-- Nếu mỗi instance giữ **partition độc lập**, cần gắn nhãn partition và `sum` đúng ownership; không dùng `max` thay thế.
-- Khi job lấy mẫu lỗi, Gauge vẫn giữ số liệu cũ: metric `sample.time` (epoch giây) giúp phát hiện **staleness**. Cần thêm log/counter lỗi sampling nếu cần.
-- Khi chưa có outstanding publication, thống nhất `oldestAge=0`. Khi registry không hoạt động hoặc query lỗi, **không** tự chuyển lỗi thành `0` vì điều đó tạo kết quả “an toàn giả”.
-- Với Spring Modulith 2.x, có thể tách `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED`, `ABANDONED` thành các nhóm cảnh báo nếu nguồn lưu/phiên bản hỗ trợ. Không mặc định rằng tất cả cùng là queue pending.
+- If multiple instances read **one shared registry database**, every instance's Gauge counts the whole system. Dashboards should use `max` or elect a single collector; `sum` will multiply by replica count.
+- If each instance owns an **independent partition**, attach a partition label and `sum` by ownership; do not use `max` instead.
+- When the sampling job fails, the Gauge retains its previous value: `sample.time` (epoch seconds) detects **staleness**. Add sampling-failure logs/counters as needed.
+- When there are zero outstanding publications, standardize on `oldestAge=0`. When the registry is down or queries fail, **never** convert the error into `0`, which produces a "false green."
+- On Spring Modulith 2.x, split `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED`, and `ABANDONED` into distinct alert groups if supported by your store/version. Do not lump all of them together as a simple pending queue.
 
-Ngoài registry, nếu bottleneck nằm ở executor/broker, cần thêm queue depth, active threads, rejected count, consumer lag/ready/unacked tương ứng. Không lấy “outstanding + consumer lag” làm tổng đơn hàng tồn vì có thể đếm trùng nhiều chặng của một event.
+Outside the registry, if bottlenecks sit in executors or brokers, add queue depth, active threads, rejected counts, or consumer lag/ready/unacked metrics respectively. Never sum `outstanding + consumer lag` as "total pending orders," as that can double-count stages of a single event.
 
-## 9. PromQL từ SLI đến alert
+## 9. PromQL from SLIs to Alerts
 
-Các truy vấn dưới đây dùng **tên metric ứng dụng đã khai báo trong ví dụ**; trước khi sử dụng, xác minh tên/tags exporter thực tế. `Timer` có histogram khi bật `publishPercentileHistogram()`; Prometheus thường xuất `_seconds_bucket`, `_seconds_count` và `_seconds_sum`.
+The queries below use **the application metric names declared in the examples**; verify actual exporter names/tags before deploying. `Timer` emits histograms when `publishPercentileHistogram()` is enabled; Prometheus typically exports `_seconds_bucket`, `_seconds_count`, and `_seconds_sum`.
 
-### 9.1. Tốc độ phát sự kiện
+### 9.1. Event Publication Rate
 
 ```promql
-# Counter có sẵn của Spring Modulith, nếu đã bật observability.
+# Built-in Spring Modulith counter, if observability is enabled.
 sum by (module_identifier, module_event_type) (
   rate(module_events_published_total[5m])
 )
 ```
 
-Đồ thị này giúp xác định tải nguồn phát nhưng **không tự chứng minh downstream xử lý xong**.
+This chart measures publisher load, but **does not prove downstream processing completed**.
 
-### 9.2. Tỷ lệ listener lỗi theo module/event
+### 9.2. Listener Error Ratio by Module/Event
 
 ```promql
 sum by (module, event) (
@@ -348,9 +348,9 @@ clamp_min(
 )
 ```
 
-Giá trị là tỷ lệ từ 0 đến 1. Nên kết hợp điều kiện đủ số mẫu, ví dụ `sum by (module,event)(increase(app_module_listener_executions_total[10m])) >= 50`, để một lỗi trong một request không tạo cảnh báo “100% lỗi” quá mức.
+The result is a ratio between 0 and 1. Combine it with a minimum sample guard—e.g., `sum by (module,event)(increase(app_module_listener_executions_total[10m])) >= 50`—so a single error on one request does not trigger an exaggerated "100% failure" page.
 
-### 9.3. p95 thời gian handler
+### 9.3. p95 Handler Duration
 
 ```promql
 histogram_quantile(
@@ -361,25 +361,25 @@ histogram_quantile(
 )
 ```
 
-Histogram này đo thời gian **handler**, chưa chắc là thời gian end-to-end. So sánh với latency của business outcome và khoảng chờ queue để tìm đúng nguyên nhân.
+This histogram measures **handler** execution time, not necessarily end-to-end duration. Compare it against business-outcome latency and queue wait time to pinpoint root causes.
 
-### 9.4. Backlog và publication cũ nhất
+### 9.4. Backlog and Oldest Publication
 
 ```promql
-# Nếu mọi instance phản chiếu cùng một shared registry store:
+# When all instances reflect one shared registry store:
 max by (module) (app_module_publications_outstanding)
 
 max by (module) (app_module_publications_oldest_age_seconds)
 
-# Thời gian từ lần làm mới metric registry cuối tới hiện tại:
+# Seconds since the last registry metric refresh:
 time() - max by (module) (app_module_publications_sample_time_seconds)
 ```
 
-Ở production đa cluster, thêm `environment`/`cluster` vào nhãn và nhóm tính toán. Nếu series bị mất hoàn toàn, biểu thức dùng `max` không sinh giá trị; cần theo dõi exporter `up` hoặc sự tồn tại của metric riêng.
+In multi-cluster production, include `environment`/`cluster` in labels and grouping clauses. If series vanish completely, `max` expressions return no data; monitor exporter `up` or metric presence separately.
 
-### 9.5. Ví dụ nhóm alert của Prometheus
+### 9.5. Example Prometheus Alert Group
 
-Ví dụ này đưa ra **ngưỡng khởi đầu để kiểm thử**, không phải ngưỡng khuyến nghị áp dụng cho mọi hệ thống:
+This example gives **starting thresholds for testing**, not universal recommendations for every system:
 
 ```yaml
 groups:
@@ -395,8 +395,8 @@ groups:
           severity: page
           team: billing
         annotations:
-          summary: "Publication chưa hoàn tất quá 5 phút: {{ $labels.module }}"
-          description: "Kiểm tra trạng thái registry, listener, DB và retry."
+          summary: "Publication incomplete for over 5 minutes: {{ $labels.module }}"
+          description: "Inspect registry state, listeners, DB, and retries."
 
       - alert: ModulithListenerErrorRateHigh
         expr: |
@@ -421,8 +421,8 @@ groups:
           severity: warning
           team: billing
         annotations:
-          summary: "Listener lỗi nhiều: {{ $labels.module }} / {{ $labels.event }}"
-          description: "Đối chiếu traces, publication status và downstream dependencies."
+          summary: "High listener error rate: {{ $labels.module }} / {{ $labels.event }}"
+          description: "Cross-check traces, publication status, and downstream dependencies."
 
       - alert: ModulithPublicationSampleStale
         expr: |
@@ -434,148 +434,148 @@ groups:
           severity: warning
           team: platform
         annotations:
-          summary: "Dữ liệu backlog không được cập nhật: {{ $labels.module }}"
+          summary: "Backlog data not updated: {{ $labels.module }}"
 ```
 
-Ví dụ alert trên chỉ theo dõi `module="billing"` và route đến nhóm trực `billing`. Với các module khác, cần tạo rule tương ứng hoặc dùng ánh xạ `module → team` được quản lý. Rule mẫu cũng chỉ đo trên một môi trường/cluster; hãy thêm scope nhất quán vào biểu thức và labels khi triển khai đa môi trường.
+The alerts above only watch `module="billing"` and route to the `billing` on-call team. For other modules, create matching rules or use a managed `module → team` mapping. The example rules also assume a single environment/cluster; add consistent scoping to expressions and labels in multi-environment deployments.
 
-**Điểm mù:** `ModulithPublicationSampleStale` chỉ hoạt động khi series đã xuất hiện ít nhất một lần. Nếu toàn bộ exporter hoặc ứng dụng không chạy, cần alert `up == 0`/`absent_over_time` và kiểm tra scrape target để nhận ra tình huống không có dữ liệu. Meter của listener có thể chưa tồn tại trước lần gọi đầu tiên; **không** cảnh báo “không có listener event” khi hệ thống đang hợp lệ ở trạng thái idle.
+**Blind spot:** `ModulithPublicationSampleStale` only works once the series has appeared at least once. If the entire exporter or app is down, use `up == 0`/`absent_over_time` alerts and monitor scrape targets to catch complete telemetry loss. Listener meters may not exist before the first invocation; **never** alert on "missing listener events" when the system is validly idle.
 
-## 10. Mức độ ưu tiên, cửa sổ đánh giá và tránh alert fatigue
+## 10. Severity Tiers, Evaluation Windows, and Avoiding Alert Fatigue
 
-Một phương án phân tầng:
+A tiered approach:
 
-| Mức | Điều kiện minh họa | Đích nhận | Hành động |
+| Tier | Illustrative Condition | Target | Action |
 |---|---|---|---|
-| **P1 / page** | Invoicing SLO bị đe dọa, backlog quan trọng quá lâu hoặc nhiều đơn không thể hoàn tất | On-call `billing`/incident commander | Xác minh tác động, giới hạn lỗi, kích hoạt quy trình phục hồi |
-| **P2 / warning** | Error rate listener vượt ngưỡng trong 10 phút với đủ số mẫu | Owner module | Kiểm tra downstream, deploy gần đây, retry và lỗi dữ liệu |
-| **P3 / ticket** | p95 tăng so với baseline nhưng business SLO vẫn đạt | Owner module | Phân tích hiệu năng, chuẩn bị cải tiến |
-| **Monitoring-health** | Exporter mất dữ liệu hoặc mẫu registry quá cũ | Platform/observability | Khôi phục instrumentation và pipeline trước khi tin dashboard |
+| **P1 / page** | Invoicing SLO threatened, critical backlog stuck too long, or many orders unable to complete | `billing` on-call / incident commander | Verify impact, contain blast radius, execute recovery runbook |
+| **P2 / warning** | Listener error rate exceeds threshold over 10 minutes with sufficient samples | Module owner | Check downstream services, recent deploys, retries, and payload errors |
+| **P3 / ticket** | p95 rises above baseline while business SLO is still met | Module owner | Profile performance and plan optimization |
+| **Monitoring-health** | Exporter losing data or registry samples stale | Platform / observability | Restore instrumentation and pipeline before trusting dashboards |
 
-Ngưỡng nên được hiệu chỉnh bằng đo đạc thực tế:
+Tune thresholds using real measurements:
 
-- **Dùng cửa sổ đủ dài** để tránh nhấp nháy do một lỗi lẻ, nhưng không dài đến mức vi phạm SLO rồi mới phát hiện. Ví dụ `for: 5m` yêu cầu điều kiện kéo dài liên tục.
-- **Kết hợp ratio và volume** cho event hiếm: 1/1 lỗi là 100%, nhưng chưa đủ căn cứ page nếu nghiệp vụ cho phép xử lý lại thủ công.
-- **Kết hợp backlog count với oldest age**: backlog tăng nhẹ trong đợt batch có thể là bình thường; một publication cũ 30 phút dù count=1 cũng có thể rất nghiêm trọng với hóa đơn.
-- **Hạn chế lặp alert**: route theo owner, group theo `module,event` và ức chế cảnh báo triệu chứng khi đã có incident gốc (ví dụ database chung mất kết nối).
-- **Có maintenance/silence có thời hạn**, có người duyệt và reason; tránh tắt toàn bộ cảnh báo lâu dài sau một lần nhiễu.
+- **Use sufficiently long windows** to avoid flapping on single transient errors, yet short enough to detect SLO violations promptly. For example, `for: 5m` requires the condition to persist continuously.
+- **Combine ratio and volume** for low-rate events: 1 failure out of 1 attempt is 100%, which does not warrant a page if manual recovery is acceptable.
+- **Pair backlog count with oldest age**: a mild backlog spike during a batch run can be normal; a single 30-minute-old publication (`count=1`) can still be severe for invoicing.
+- **Suppress duplicate alerts**: route by owner, group by `module,event`, and inhibit symptom alerts when a root incident (e.g., shared database outage) is already firing.
+- **Use time-bounded maintenance silences** with an approver and reason; never mute alerts permanently after one noisy incident.
 
-Với SLO thành công end-to-end, có thể dùng **multi-window burn-rate** thay vì chỉ xét lỗi trong 5 phút. Ví dụ cửa sổ ngắn phát hiện sự cố nhanh, cửa sổ dài xác nhận lượng error budget đang bị đốt; các hệ số burn-rate cần hiệu chỉnh theo SLO và lịch sử lưu lượng.
+For end-to-end success SLOs, consider **multi-window burn-rate** alerts instead of a fixed 5-minute error window. A short window catches fast outages while a long window confirms meaningful error-budget burn; tune burn-rate multipliers to your SLO and traffic history.
 
-## 11. Gắn cảnh báo với module graph, tracing và context propagation
+## 11. Connect Alerts to the Module Graph, Tracing, and Context Propagation
 
-**Module graph** và `/actuator/modulith` giúp chỉ ra những module đang có dependency: ví dụ `billing` có dependency loại `EVENT_LISTENER` vào `ordering`. Tuy nhiên nó không thể xác định handler đã thành công lúc 14:00. Alert cần metric/runtime evidence.
+The **module graph** and `/actuator/modulith` show structural dependencies—for example, `billing` has an `EVENT_LISTENER` dependency on `ordering`. However, they cannot confirm whether the handler succeeded at 14:00. Alerts require runtime metric evidence.
 
-Khi phát cảnh báo `billing / OrderPlaced`, runbook có thể:
+When a `billing / OrderPlaced` alert fires, the runbook can guide responders:
 
-1. Đọc dashboard metric: `app.module.listener.executions`, handler duration, outstanding và oldest age.
-2. Tìm trace/span gắn module và method: `module.identifier`, `module.invocation-type`, `module.method`; lọc theo khoảng thời gian xảy ra lỗi.
-3. Từ `billing`, xem dependency tới DB, HTTP client, Kafka hoặc các application module khác trong traces.
-4. Dùng event/business identifier để đối soát **trong log hoặc truy vấn nghiệp vụ có phân quyền**; không gửi ID nhạy cảm thành label metric/Alertmanager.
-5. Nếu thiếu span nối từ `ordering` sang `billing`, kiểm tra context propagation qua `@Async`/executor, sampling và exporter. Một trace bị đứt không chứng minh event chưa được gửi.
+1. Read metric dashboards: `app.module.listener.executions`, handler duration, outstanding count, and oldest age.
+2. Search traces/spans tagged with module and method: `module.identifier`, `module.invocation-type`, `module.method`, filtered to the incident window.
+3. Starting from `billing`, inspect downstream dependencies in traces—DB, HTTP clients, Kafka, or other application modules.
+4. Use event/business identifiers to cross-check **in access-controlled logs or business queries**; never attach sensitive IDs as metric/Alertmanager labels.
+5. If spans linking `ordering` to `billing` are missing, check context propagation across `@Async`/executors, sampling, and exporters. A broken trace does not prove the event was never sent.
 
 ```mermaid
 flowchart TD
-    A["Alert: billing / OrderPlaced"] --> B["Metric: failure + latency + oldest age"]
-    B --> C["Trace: listener và downstream calls"]
-    C --> D["Module graph: ranh giới & dependency"]
-    D --> E["Log / registry / business state"]
-    E --> F{"Tại đâu bị lỗi hoặc chậm?"}
-    F -->|"Listener logic"| G["Sửa lỗi dữ liệu / code"]
-    F -->|"Downstream"| H["Khôi phục DB / API / broker"]
-    F -->|"Backlog"| I["Giới hạn tải, tối ưu worker, recovery an toàn"]
+    A["Alert: billing / OrderPlaced"] --> B["Metrics: failure + latency + oldest age"]
+    B --> C["Traces: listener and downstream calls"]
+    C --> D["Module graph: boundaries & dependencies"]
+    D --> E["Logs / registry / business state"]
+    E --> F{"Where is the error or slowdown?"}
+    F -->|"Listener logic"| G["Fix data / code bug"]
+    F -->|"Downstream"| H["Restore DB / API / broker"]
+    F -->|"Backlog"| I["Throttle load, scale workers, safe recovery"]
 ```
 
-Context propagation là trách nhiệm của executor/tracing stack: khi dùng executor tự cấu hình, có thể cần `ContextPropagatingTaskDecorator` hoặc cấu hình tương đương của Spring Boot ở đúng phiên bản. Không giả định log correlation được truyền qua mọi nhánh async hoặc broker một cách tự động.
+Context propagation is the responsibility of the executor/tracing stack: with custom executors, you may need `ContextPropagatingTaskDecorator` or the equivalent Spring Boot configuration for your exact version. Never assume log correlation propagates automatically across every async branch or broker.
 
-## 12. Runbook cho ba cảnh báo quan trọng
+## 12. Runbooks for Three Critical Alerts
 
-### 12.1. Publication bị kẹt quá tuổi
+### 12.1. Publication Stuck Beyond Age Threshold
 
-**Dấu hiệu:** oldest age > 5 phút và outstanding > 0 trong khi `ordering` vẫn tiếp tục publish.
+**Symptom:** oldest age > 5 minutes and outstanding > 0 while `ordering` continues publishing.
 
-**Kiểm tra:** publication target nào đang tồn đọng? Trạng thái `PUBLISHED`, `PROCESSING`, `FAILED` hay `ABANDONED`? DB registry còn kết nối không? Executor có queue đầy không? Listener có bị timeout downstream không? Có retry/resubmit được cấu hình không?
+**Checks:** Which listener target is piling up? Is state `PUBLISHED`, `PROCESSING`, `FAILED`, or `ABANDONED`? Is the registry DB reachable? Is the executor queue full? Is the listener timing out downstream? Are retry/resubmission policies configured?
 
-**Ứng phó:** xác định và xử lý nguyên nhân, khôi phục downstream, cân nhắc resubmit **có giới hạn** theo chức năng phiên bản đang chạy. Với operation có side effect, bảo đảm idempotency hoặc kiểm tra trạng thái giao dịch trước khi phát lại. Không tự động xóa bản ghi outstanding chỉ để làm Gauge về 0.
+**Response:** fix the root cause, restore downstream health, and consider **bounded resubmission** using the capabilities of your running version. For operations with side effects, confirm idempotency or verify transaction state before replaying. Never delete outstanding records just to drop the Gauge to 0.
 
-### 12.2. Listener error rate tăng mạnh
+### 12.2. Listener Error Rate Spike
 
-**Dấu hiệu:** trong 10 phút, nhiều `OrderPlaced` được listener `billing` xử lý lỗi; handler failure ratio > 5%.
+**Symptom:** over 10 minutes, many `OrderPlaced` events fail in `billing`; handler failure ratio > 5%.
 
-**Kiểm tra:** exception type, lỗi validation, DB deadlock, downstream HTTP 429/503, vừa deploy gì, tỉ lệ lỗi theo event subtype, attempt count và tác động số hóa đơn bị thiếu.
+**Checks:** exception types, validation errors, DB deadlocks, downstream HTTP 429/503, recent deployments, error breakdown by event subtype, attempt counts, and count of missing invoices.
 
-**Ứng phó:** rollback/fix nếu lỗi từ deploy, giới hạn đồng thời hoặc bật circuit breaker phù hợp với downstream, khôi phục sau khi hệ thống ổn định. Retry phải theo chính sách event và hợp đồng nghiệp vụ.
+**Response:** roll back or hotfix if deploy-induced, throttle concurrency or trip circuit breakers protecting downstream dependencies, then recover once stable. Retries must follow event policy and business contracts.
 
-### 12.3. Dữ liệu backlog đứng yên
+### 12.3. Stale Backlog Data
 
-**Dấu hiệu:** `sample.time` không đổi, trong khi publish event vẫn diễn ra hoặc `up` của exporter bị mất.
+**Symptom:** `sample.time` stops advancing while event publishing continues, or exporter `up` drops.
 
-**Kiểm tra:** scheduled job có chạy không (`@EnableScheduling`)? Query registry timeout? Pool DB bị cạn? Quyền truy cập thay đổi? Prometheus đang scrape đúng instance/namespace không? Giá trị Gauge có bị stale mà vẫn vẽ đường thẳng không?
+**Checks:** is the scheduled job running (`@EnableScheduling`)? Are registry queries timing out? Is the DB pool exhausted? Did credentials change? Is Prometheus scraping the right instance/namespace? Is the Gauge frozen at a flat stale line?
 
-**Ứng phó:** sửa pipeline lấy mẫu; đánh dấu dashboard là **không đáng tin** cho tới khi dữ liệu cập nhật. Không ghi nhận “zero backlog” khi không có dữ liệu.
+**Response:** repair the sampling pipeline; mark dashboards as **unreliable** until data refreshes. Never report "zero backlog" when data collection is broken.
 
-## 13. Bảo đảm tính đúng của cảnh báo trong hệ thống nhiều instance
+## 13. Ensure Alert Accuracy in Multi-Instance Deployments
 
-Trong production, ứng dụng thường chạy nhiều instance nhưng dùng chung registry database và broker:
+In production, multiple app instances often share one registry database and broker:
 
-- Với **counter listener theo instance**, `sum by (module,event)` thường phù hợp sau khi Prometheus loại bỏ các series trùng; kiểm tra nhãn `instance` và cách gửi event có thể xảy ra nhiều lần.
-- Với **Gauge outstanding từ một datastore chung**, dùng `max` hoặc thu từ một exporter duy nhất; không `sum` những lần đo cùng một tập publication.
-- Với **broker lag**, luôn nhóm theo consumer group và partition phù hợp, tránh cộng dữ liệu của các consumer group khác nhau như thể là một backlog.
-- Với **event handler duration**, dùng histogram aggregate được tạo cùng bucket schema để tính p95; không lấy trung bình các p95 của từng instance.
-- Với **metric stale hoặc missing**, xác định phân biệt app down, scrape fail, mất series do không có event và lỗi job đọc registry.
-- Với **resubmit**, kiểm tra cạnh tranh giữa nhiều instance và policy của registry; chỉ một retry thành công cũng có thể kích hoạt side effect thêm lần nữa nếu nghiệp vụ thiếu idempotency.
+- For **per-instance listener counters**, `sum by (module,event)` is usually appropriate once Prometheus handles series cleanly; inspect `instance` labels and duplicate event delivery behavior.
+- For **outstanding Gauges from a shared datastore**, use `max` or export from a single elected collector; never `sum` readings of the same publication set.
+- For **broker lag**, always group by consumer group and partition properly; never add lags from unrelated consumer groups as one backlog.
+- For **event handler duration**, aggregate histograms sharing the exact same bucket schema before computing p95; never average per-instance p95 values.
+- For **stale or missing metrics**, distinguish app down, scrape failure, absent series due to zero events, and registry-sampler job errors.
+- For **resubmission**, account for multi-instance contention and registry policies; even one extra successful retry can duplicate side effects if business logic lacks idempotency.
 
-Các công thức còn phụ thuộc nhãn `environment`, `service`, `cluster`, `module`, `event`, `listener`. Cần thêm phép lọc nhất quán để không trộn staging với production hoặc hai ứng dụng dùng cùng tên `billing`.
+Formulas also depend on `environment`, `service`, `cluster`, `module`, `event`, and `listener`. Filter consistently so staging is never mixed with production or two apps sharing the module name `billing`.
 
-## 14. Bài thực hành thiết kế và kiểm thử alert
+## 14. Hands-On Lab: Designing and Testing Alerts
 
-Bài thực hành có thể thực hiện với `ordering` và `billing`, Prometheus và một registry tương thích:
+This lab can be run with `ordering`, `billing`, Prometheus, and a compatible registry:
 
-1. **Baseline:** publish 20 `OrderPlaced` và tạo hóa đơn thành công. Xác nhận counter event publish tăng; listener execution success tăng; backlog về 0 sau khi hoàn tất. Kiểm tra một hóa đơn cho mỗi `orderId`.
-2. **Slow handler:** cố tình thêm độ trễ 3–5 giây trong `InvoiceService` trên môi trường test. Gửi đủ lưu lượng để quan sát handler p95 tăng và backlog bắt đầu tích lũy. So sánh với business completion latency.
-3. **Business failure:** cho `InvoiceService` ném exception với một nhóm sự kiện. Xác nhận listener failure counter tăng và registry giữ publication chưa hoàn tất/trạng thái lỗi theo phiên bản.
-4. **Recovery:** khôi phục listener, chạy lại publication lỗi theo quy trình kiểm soát; xác nhận hóa đơn không bị tạo trùng, outstanding và oldest age giảm về mức kỳ vọng.
-5. **Đứt pipeline quan sát:** dừng job sampling hoặc làm query adapter thất bại. Kiểm tra alert stale data có hoạt động, dashboard không hiển thị lỗi sampling thành zero backlog.
-6. **Không có traffic:** dừng publish event nhưng giữ ứng dụng khỏe mạnh; xác minh không phát cảnh báo “counter listener biến mất” chỉ vì không có sự kiện mới.
-7. **Nhiều instance:** khởi động hai instance cùng đọc một registry. Kiểm tra Gauge outstanding không bị cộng đúp và Counter listener được aggregate đúng.
-8. **Trace context:** dùng một event cụ thể để đối chiếu log/trace qua `ordering` và `billing`; kiểm tra cấu hình truyền context nếu spans bị tách.
-9. **Rà soát với owner:** mô phỏng alert P1 và P2; người trực phải chỉ ra được đúng module, event, runbook, tác động và thao tác phục hồi an toàn.
+1. **Baseline:** publish 20 `OrderPlaced` events and generate invoices successfully. Verify published event counters increment, listener execution successes increment, and backlog returns to 0 after completion. Verify one invoice per `orderId`.
+2. **Slow handler:** intentionally inject a 3–5 second delay in `InvoiceService` in a test environment. Send enough traffic to observe handler p95 rising and backlog accumulating. Compare against business completion latency.
+3. **Business failure:** make `InvoiceService` throw an exception for a batch of events. Verify listener failure counters increment and the registry keeps publications incomplete/failed per version behavior.
+4. **Recovery:** restore the listener and replay failed publications via controlled procedure; confirm no duplicate invoices are created and outstanding/oldest-age return to expected levels.
+5. **Broken telemetry pipeline:** stop the sampling job or break the query adapter. Confirm the stale-data alert fires and dashboards do not render sampling failures as zero backlog.
+6. **Zero traffic:** stop publishing events while keeping the app healthy; confirm no false alert fires for "missing listener counter" simply because no new events arrived.
+7. **Multi-instance:** start two instances reading the same registry. Confirm the outstanding Gauge is not double-counted and listener Counters aggregate accurately.
+8. **Trace context:** pick a specific event and correlate logs/traces across `ordering` and `billing`; inspect context propagation config if spans split.
+9. **Owner walkthrough:** simulate P1 and P2 alerts; on-call responders must identify the right module, event, runbook, impact, and safe recovery action.
 
-Các test này nên chạy ở môi trường tách biệt với đơn hàng/thanh toán thật. Nếu dùng message broker hoặc service ngoài, phải tạo test double hay sandbox có khả năng tái lập delay và lỗi.
+Run these tests in environments isolated from real orders/payments. When using message brokers or external services, build test doubles or sandboxes capable of reproducing delays and failures.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Alert đạt yêu cầu khi:
+Alerts meet acceptance criteria when:
 
-- Được kích hoạt bằng **tín hiệu gắn với SLO hoặc lỗi thực**, không chỉ sự tồn tại của event.
-- Hiển thị **module**, **event/listener**, **môi trường**, mức nghiêm trọng và **owner**.
-- Không báo sai khi traffic bằng 0, snapshot thiếu dữ liệu hoặc nhiều instance báo cùng một Gauge.
-- Có đường dẫn từ alert đến dashboard, trace, log có phân quyền và runbook xử lý.
-- Có bằng chứng test cho success, failure, backlog, recovery, mất metrics và tình huống multi-instance.
+- Triggered by **signals tied to SLOs or actual failures**, not merely event existence.
+- Displaying **module**, **event/listener**, **environment**, severity, and **owner**.
+- Avoiding false positives on zero traffic, missing snapshots, or multi-instance Gauge duplication.
+- Linking directly from alert to dashboard, traces, access-controlled logs, and recovery runbook.
+- Backed by test evidence for success, failure, backlog, recovery, lost metrics, and multi-instance behavior.
 
-## 15. Checklist triển khai thực tế
+## 15. Practical Implementation Checklist
 
-- [ ] Đã thống nhất SLO theo luồng nghiệp vụ và phân biệt publication, listener completion, business completion.
-- [ ] Đã liệt kê các module và event quan trọng, ranh giới module graph cùng owner tương ứng.
-- [ ] Đã kiểm tra nguồn dữ liệu có thật (Spring Modulith event counter, registry, executor, broker, business state).
-- [ ] Đã phân biệt built-in metrics với các metric tự định nghĩa; có hợp đồng tên/nhãn/đơn vị rõ ràng.
-- [ ] Tags chỉ dùng nhóm giá trị hữu hạn; không dùng event ID, order ID hoặc trace ID làm metric label.
-- [ ] Lỗi listener được ghi nhận và propagate đúng, histogram duration đo đúng ranh giới thời gian.
-- [ ] Backlog Gauge dùng nguồn aggregate phù hợp, không đếm trùng nhiều listener/instance và có metric đo freshness.
-- [ ] PromQL/Alertmanager được xác minh với tên metric và labels exporter thực tế.
-- [ ] Có ngưỡng, `for`, điều kiện sample volume, ưu tiên và routing theo module owner.
-- [ ] Có alert cho mất dữ liệu quan sát; không biến missing metrics thành “0 lỗi”.
-- [ ] Tracing và context propagation được kiểm tra qua ranh giới async; có runbook phục hồi theo registry/broker.
-- [ ] Retry/resubmit có giới hạn, quan sát được và không tạo side effect trùng.
-- [ ] Dashboard, alert, runbook và module graph được cập nhật khi module/event đổi tên hoặc nâng Spring Modulith.
+- [ ] Business-flow SLOs are agreed upon, distinguishing publication, listener completion, and business completion.
+- [ ] Critical modules, events, module graph boundaries, and owners are documented.
+- [ ] Real data sources are verified (Spring Modulith event counters, registry, executor, broker, business state).
+- [ ] Built-in metrics are distinguished from custom metrics, with explicit name/tag/unit contracts.
+- [ ] Tags use only bounded value sets; no event ID, order ID, or trace ID in metric labels.
+- [ ] Listener errors are recorded and propagated cleanly; duration histograms measure the right timing boundary.
+- [ ] Backlog Gauges use proper aggregation without double-counting listeners/instances and include a freshness metric.
+- [ ] PromQL/Alertmanager rules are verified against actual exporter metric names and labels.
+- [ ] Thresholds, `for` durations, minimum sample guards, severities, and module-owner routing are configured.
+- [ ] Telemetry-loss alerts exist; missing metrics are never treated as "0 errors."
+- [ ] Tracing and context propagation are verified across async boundaries, with registry/broker recovery runbooks.
+- [ ] Retries/resubmissions are bounded, observable, and idempotent against duplicate side effects.
+- [ ] Dashboards, alerts, runbooks, and module graphs are updated whenever modules/events are renamed or Spring Modulith is upgraded.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features: Actuator, Metrics và Tracing](https://docs.spring.io/spring-modulith/reference/production-ready.html)
-- [Spring Modulith — Working with Application Events, Event Publication Registry và Lifecycle](https://docs.spring.io/spring-modulith/reference/events.html)
-- [Spring Modulith — Fundamentals và Application Module Discovery](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
-- [Spring Boot — Metrics và Task Executor Instrumentation](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+- [Spring Modulith — Production-ready Features: Actuator, Metrics, and Tracing](https://docs.spring.io/spring-modulith/reference/production-ready.html)
+- [Spring Modulith — Working with Application Events, Event Publication Registry, and Lifecycle](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Fundamentals and Application Module Discovery](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Boot — Metrics and Task Executor Instrumentation](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Micrometer — Concepts: Timers, Counters và Gauges](https://docs.micrometer.io/micrometer/reference/concepts.html)
+- [Micrometer — Concepts: Timers, Counters, and Gauges](https://docs.micrometer.io/micrometer/reference/concepts.html)
 - [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
-- [Prometheus — PromQL Functions và Histogram Quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+- [Prometheus — PromQL Functions and Histogram Quantiles](https://prometheus.io/docs/prometheus/latest/querying/functions/)

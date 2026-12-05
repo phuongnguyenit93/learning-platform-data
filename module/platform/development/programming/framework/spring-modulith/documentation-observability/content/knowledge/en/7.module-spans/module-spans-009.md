@@ -1,8 +1,8 @@
-# Trace synchronous qua nhiều module
+# Synchronous Traces Across Multiple Modules
 
-## 1. Bài toán: một yêu cầu đi qua nhiều application module
+## 1. The Problem: A Request Traversing Multiple Application Modules
 
-Trong ứng dụng Spring Boot được tổ chức bằng **Spring Modulith**, một request xử lý đặt hàng có thể bắt đầu ở module `api`, đi vào `order`, gọi module `payment` và tiếp tục sang `risk` để đánh giá giao dịch. Nếu các lời gọi diễn ra **đồng bộ**, cùng trên luồng thực thi hiện tại, ta muốn xem toàn bộ hành trình trong một trace:
+In a Spring Boot application organized with **Spring Modulith**, an order-processing request might start in the `api` module, enter `order`, call the `payment` module, and continue into `risk` to evaluate the transaction. If those calls execute **synchronously** on the current execution thread, we want to see the entire journey in one trace:
 
 ```text
 HTTP POST /checkout/{orderId}
@@ -12,31 +12,31 @@ HTTP POST /checkout/{orderId}
               └─ risk: RiskService.check(...)
 ```
 
-Trên giao diện tracing, các span cho biết **module nào được gọi, lời gọi nào là cha, thời gian chờ nằm ở đâu và lỗi xuất hiện ở bước nào**. Đây là một phần quan trọng của chương **Module spans** trong **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng Spring Modulith tạo tài liệu ranh giới module và quan sát tương tác giữa các phần Spring Boot, rồi đối chiếu module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc khi chạy.
+In the tracing UI, spans tell us **which module was called, which call was the parent, where wait time accumulated, and at which step an error occurred**. This is a key part of the **Module spans** chapter in **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: using Spring Modulith to document module boundaries and observe interactions across Spring Boot components, then comparing the module graph, Actuator, event metrics, tracing, and context propagation to verify architecture at runtime.
 
-**Mục tiêu sau bài học:**
+**Objectives after this lesson:**
 
-1. Hiểu trace, span, `traceId`, `spanId`, quan hệ cha–con và thời lượng khi gọi đồng bộ qua nhiều module.
-2. Biết điểm nào Spring Modulith có thể instrument và điều kiện để các module span được xuất tới backend.
-3. Viết một luồng đồng bộ qua các Spring bean thuộc API module và đọc kết quả minh họa trên Zipkin.
-4. Kiểm tra một trace thực tế với module graph tĩnh, tránh nhầm thời gian tổng, thời gian con và dữ liệu metrics.
-5. Chẩn đoán span bị thiếu, trace bị tách hoặc kết quả sai do proxy, sampling, cấu hình tracing và việc chuyển luồng.
+1. Understand traces, spans, `traceId`, `spanId`, parent–child relationships, and durations during synchronous calls across multiple modules.
+2. Know where Spring Modulith can instrument and what is required for module spans to be exported to a backend.
+3. Write a synchronous flow across Spring beans in module APIs and read illustrative output in Zipkin.
+4. Cross-check a real trace against the static module graph without confusing total duration, child duration, and metrics data.
+5. Diagnose missing spans, split traces, or inaccurate results caused by proxies, sampling, tracing config, and thread switches.
 
-## 2. Trace và span trong lời gọi đồng bộ
+## 2. Traces and Spans in Synchronous Calls
 
-Một **trace** ghi lại quá trình xử lý một hoạt động, thường bắt đầu từ HTTP request. Một trace gồm nhiều **span**; mỗi span đại diện một đoạn công việc và thường có:
+A **trace** records the processing of an operation, usually starting from an HTTP request. A trace consists of multiple **spans**; each span represents one segment of work and typically carries:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `traceId` | Định danh chung của các span thuộc cùng trace | Cùng một giá trị cho HTTP, order, payment, risk |
-| `spanId` | Định danh của span hiện tại | Mỗi lời gọi được instrument có ID riêng |
-| `parentSpanId` | ID của span cha (nếu có) | Span payment có thể có cha là span order |
-| Thời điểm bắt đầu | Mốc span được mở | Khi đi vào phương thức public của bean module |
-| Duration | Tổng thời gian span tồn tại | 250 ms, bao gồm thời gian chờ con đồng bộ |
-| Attributes/tags | Thông tin mô tả lời gọi | `module.identifier=payment` |
-| Trạng thái/lỗi | Dữ liệu lỗi khi instrumentation ghi nhận | Exception xảy ra trong bước authorize |
+| `traceId` | Shared identifier of spans belonging to the same trace | Same value for HTTP, `order`, `payment`, `risk` |
+| `spanId` | Identifier of the current span | Each instrumented call receives its own ID |
+| `parentSpanId` | ID of the parent span (if any) | The `payment` span can have the `order` span as parent |
+| Start time | Moment the span opened | Upon entering a public method of a module bean |
+| Duration | Total lifetime of the span | 250 ms, including synchronous child wait time |
+| Attributes/tags | Metadata describing the call | `module.identifier=payment` |
+| Status/error | Error data when recorded by instrumentation | Exception thrown during `authorize` |
 
-Với lời gọi `order.place() → payment.authorize() → risk.check()`, quan hệ cha–con thường được thiết lập nhờ **current observation/tracing context** của luồng đang chạy. Khi span `payment` được tạo trong scope của `order`, nó trở thành span con của `order`; tương tự `risk` nằm dưới `payment`.
+In the call chain `order.place() → payment.authorize() → risk.check()`, parent–child relationships are normally established via the **current observation/tracing context** on the running thread. When the `payment` span is created inside `order`'s scope, it becomes a child span of `order`; similarly `risk` nests beneath `payment`.
 
 ```mermaid
 sequenceDiagram
@@ -53,43 +53,43 @@ sequenceDiagram
     activate Payment
     Payment->>Risk: check(id)
     activate Risk
-    Risk-->>Payment: Kết quả
+    Risk-->>Payment: Result
     deactivate Risk
-    Payment-->>Order: Đã xác nhận
+    Payment-->>Order: Authorized
     deactivate Payment
-    Order-->>Api: Đã tạo đơn
+    Order-->>Api: Order placed
     deactivate Order
     Api-->>Client: 200 OK
     deactivate Api
 ```
 
-Lưu ý: **trình tự trên là ví dụ đồng bộ**. Nó không có `@Async`, message broker, reactive pipeline, `CompletableFuture` hay `@ApplicationModuleListener` chạy bất đồng bộ. Một lời gọi network đồng bộ cũng có thể giữ nguyên chuỗi cha–con nếu client/server được instrument và truyền trace context đúng, nhưng trong ví dụ này tất cả module cùng nằm trong **một ứng dụng, một JVM**.
+Note: **the sequence above is a synchronous example**. It involves no `@Async`, message broker, reactive pipeline, `CompletableFuture`, or asynchronous `@ApplicationModuleListener`. A synchronous network call can also preserve the parent–child chain if client and server are instrumented and propagate trace context properly, though in this example all modules live in **one application, one JVM**.
 
-## 3. Spring Modulith tạo module span tại đâu?
+## 3. Where Does Spring Modulith Create Module Spans?
 
-Spring Modulith có khả năng instrument **Spring component thuộc API công khai của application module** bằng cơ chế intercept lời gọi vào bean. Khi có nền tảng observability phù hợp, lời gọi được chuyển thành Micrometer observation và có thể tạo **module entry span** trong trace.
+Spring Modulith can instrument **Spring components belonging to an application module's public API** by intercepting calls into beans. When appropriate observability infrastructure is present, calls turn into Micrometer observations and can generate **module entry spans** in traces.
 
-Điểm cần hiểu:
+Key points to understand:
 
-- Spring Modulith nhận diện **application module** qua cấu trúc mã/package và quy tắc mô-đun; danh sách module không đến từ trace.
-- Instrumentation tập trung vào **lời gọi qua Spring bean thuộc API module**. Nó không tự động gắn một span cho mọi phương thức Java, mọi method private hay mọi câu lệnh trong module.
-- Các Spring bean được AOP/proxy quản lý là điểm chặn quan trọng. Một đối tượng do code tự tạo bằng `new` hoặc lời gọi nội bộ `this.otherMethod()` có thể không đi qua interceptor như mong đợi.
-- Nếu phương thức nằm trong package nội bộ và không được expose như API module, không nên mặc định rằng nó tự có module span riêng; thêm observation thủ công khi cần phân rã chi tiết.
+- Spring Modulith recognizes **application modules** from code/package structure and module rules; the module list does not originate from traces.
+- Instrumentation focuses on **calls through Spring beans belonging to a module's API**. It does not automatically attach a span to every Java method, every private method, or every statement inside a module.
+- Spring beans managed via AOP/proxies are key interception points. An object instantiated manually with `new` or an internal call via `this.otherMethod()` may bypass the interceptor as expected.
+- If a method lives in an internal package and is not exposed as a module API, do not assume it gets its own module span automatically; add manual observations when fine-grained breakdown is needed.
 
-Các thuộc tính (tag) mà tài liệu Spring Modulith mô tả cho **module entry span**:
+Tags documented by Spring Modulith for **module entry spans**:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của module, ví dụ `order` |
-| `module.name` | Tên module trong mô hình |
-| `module.method` | Method được thực thi ở điểm vào module |
-| `module.invocation-type` | Kiểu lời gọi, chẳng hạn `bean` hoặc `event listener` |
+| `module.identifier` | Technical identifier of the module, e.g., `order` |
+| `module.name` | Module name in the model |
+| `module.method` | Method executed at the module entry point |
+| `module.invocation-type` | Invocation type, such as `bean` or `event listener` |
 
-Với chuỗi gọi các bean trực tiếp, giá trị invocation type thường thuộc nhóm `bean`. Tag module là thông tin để lọc trace, **không tự xác nhận một dependency là hợp lệ**. Việc kiểm tra chu trình, API công khai hay phụ thuộc cấm cần dùng module graph và `ApplicationModules.verify()`.
+For a chain of direct bean calls, the invocation type normally falls into the `bean` category. Module tags are metadata for filtering traces and **do not by themselves validate a dependency**. Checking cycles, public APIs, or forbidden dependencies requires the module graph and `ApplicationModules.verify()`.
 
-## 4. Ví dụ mã nguồn: api → order → payment → risk
+## 4. Source Code Example: `api → order → payment → risk`
 
-Để thấy nhiều module trong cùng trace, ta đặt mỗi Spring component công khai ở **package gốc của application module**:
+To see multiple modules inside one trace, place each public Spring component in the **root package of its application module**:
 
 ```text
 com.example.shop
@@ -104,9 +104,9 @@ com.example.shop
     └── RiskService.java
 ```
 
-Với chiến lược phát hiện mặc định, bốn subpackage trực tiếp dưới `com.example.shop` tạo thành các application module. Đây là ví dụ học tập, các method nghiệp vụ được rút gọn để tập trung vào luồng synchronous.
+Under default detection rules, the four direct sub-packages under `com.example.shop` form application modules. This is a learning example; business methods are stripped down to focus on the synchronous flow.
 
-### 4.1. Module risk: lớp công khai kiểm tra rủi ro
+### 4.1. `risk` Module: Public Class for Risk Evaluation
 
 ```java
 // src/main/java/com/example/shop/risk/RiskService.java
@@ -119,13 +119,13 @@ import org.springframework.stereotype.Service;
 public class RiskService {
 
     public void check(UUID orderId) {
-        // Thực tế: xác minh quy tắc rủi ro hoặc gọi engine.
-        // Phần nghiệp vụ được lược bỏ trong ví dụ.
+        // In practice: verify risk rules or call an engine.
+        // Business logic omitted in this example.
     }
 }
 ```
 
-### 4.2. Module payment: gọi đồng bộ sang risk
+### 4.2. `payment` Module: Calling `risk` Synchronously
 
 ```java
 // src/main/java/com/example/shop/payment/PaymentService.java
@@ -145,13 +145,13 @@ public class PaymentService {
     }
 
     public void authorize(UUID orderId) {
-        risk.check(orderId);  // Đồng bộ: chỉ trả về sau khi check() kết thúc.
-        // Thực tế: gọi cổng thanh toán và lưu trạng thái thanh toán.
+        risk.check(orderId);  // Synchronous: returns only after check() finishes.
+        // In practice: call payment gateway and save payment status.
     }
 }
 ```
 
-### 4.3. Module order: gọi đồng bộ sang payment
+### 4.3. `order` Module: Calling `payment` Synchronously
 
 ```java
 // src/main/java/com/example/shop/order/OrderService.java
@@ -172,12 +172,12 @@ public class OrderService {
 
     public void place(UUID orderId) {
         payment.authorize(orderId);
-        // Thực tế: xác thực và lưu đơn theo quy tắc giao dịch đã thiết kế.
+        // In practice: validate and save the order per designed transaction rules.
     }
 }
 ```
 
-### 4.4. Module api: HTTP endpoint kích hoạt chuỗi
+### 4.4. `api` Module: HTTP Endpoint Triggering the Chain
 
 ```java
 // src/main/java/com/example/shop/api/CheckoutController.java
@@ -208,7 +208,7 @@ public class CheckoutController {
 }
 ```
 
-Class khởi động đặt tại `com.example.shop.ShopApplication` với `@SpringBootApplication` để Spring Boot quét bean ở các package con:
+The startup class lives in `com.example.shop.ShopApplication` with `@SpringBootApplication` so Spring Boot scans beans in sub-packages:
 
 ```java
 package com.example.shop;
@@ -224,20 +224,20 @@ public class ShopApplication {
 }
 ```
 
-Trong ví dụ trên, không có lời gọi `new PaymentService(...)` hoặc `new RiskService(...)`: Spring đăng ký và inject các bean, cho phép instrumentation can thiệp vào API của module. Mỗi phương thức công khai mà module khác sử dụng nằm trong package API module; phương thức nội bộ sẽ không tự động tăng số lượng module span.
+In this example, there are no calls to `new PaymentService(...)` or `new RiskService(...)`: Spring registers and injects the beans, enabling instrumentation to intercept module APIs. Every public method consumed by another module sits in the module's API package; internal methods will not automatically increase module span counts.
 
-**Chú ý về ví dụ:** Phương thức `check()` đang là no-op nên thời gian thực thi thực tế sẽ rất ngắn. Các con số thời lượng ở phần tiếp theo chỉ mang tính **minh họa** để hướng dẫn cách đọc, không phải kết quả chạy mã no-op này.
+**Note on the example:** `check()` is currently a no-op, so real execution time will be tiny. The duration numbers in the following section are strictly **illustrative** to teach reading techniques, not actual measurements of this no-op code.
 
-## 5. Cấu hình observability và tracing để nhìn thấy span
+## 5. Configuring Observability and Tracing to View Spans
 
-Có hai phần độc lập nhưng phải cùng hoạt động:
+Two independent layers must work together:
 
-1. **Spring Modulith instrumentation** tạo observation/span cho các lời gọi qua API module.
-2. **Micrometer Tracing và exporter** kết nối observation với trace, rồi gửi tới backend như Zipkin hoặc một hệ thống tiếp nhận OTLP.
+1. **Spring Modulith instrumentation** creates observations/spans for calls crossing module APIs.
+2. **Micrometer Tracing and an exporter** bridge observations to traces and ship them to a backend such as Zipkin or an OTLP receiver.
 
-### 5.1. Dependency mẫu cho Spring Boot 4.x
+### 5.1. Sample Dependencies for Spring Boot 4.x
 
-Với Gradle Groovy DSL và dự án **Spring Boot 4.x + Spring Modulith 2.2.x**, sử dụng BOM phiên bản tương thích. Ví dụ:
+With Gradle Groovy DSL and a **Spring Boot 4.x + Spring Modulith 2.2.x** project, use a compatible BOM version. Example:
 
 ```groovy
 dependencies {
@@ -247,21 +247,21 @@ dependencies {
 
     implementation "org.springframework.modulith:spring-modulith-starter-core"
 
-    // Actuator + khả năng quan sát module lúc chạy.
+    // Actuator + runtime module observability.
     runtimeOnly "org.springframework.modulith:spring-modulith-starter-insight"
 
-    // Micrometer Tracing qua Brave, xuất trace tới Zipkin (Boot 4.x).
+    // Micrometer Tracing via Brave, exporting traces to Zipkin (Boot 4.x).
     implementation "org.springframework.boot:spring-boot-starter-zipkin"
 }
 ```
 
-Ví dụ giả định dự án **đã có** Spring Boot web starter và dependency management Spring Boot. Nếu chưa có REST starter thì cần bổ sung starter web phù hợp với dòng Spring Boot đang dùng.
+This example assumes the project **already has** a Spring Boot web starter and Spring Boot dependency management. If no REST starter is present yet, add the web starter matching your Spring Boot branch.
 
-Với Spring Boot **3.x**, cách ghép tracer và exporter khác, thường gồm Actuator, `micrometer-tracing-bridge-otel` và một exporter phù hợp (ví dụ OTLP). Không sao chép nguyên dependency Zipkin starter dành cho Boot 4.x sang dự án Boot 3.x khi chưa kiểm tra tài liệu tương ứng. Tương tự, Spring Modulith 1.x dùng tên artifact observability khác một số dòng 2.x; BOM và tài liệu đúng phiên bản luôn là nguồn xác thực.
+With Spring Boot **3.x**, tracer and exporter wiring differs, typically comprising Actuator, `micrometer-tracing-bridge-otel`, and a suitable exporter (such as OTLP). Never copy the Boot 4.x Zipkin starter dependency verbatim into a Boot 3.x project without checking the matching docs. Similarly, Spring Modulith 1.x used different observability artifact names from some 2.x lines; the matching BOM and version docs are always authoritative.
 
-Nếu chỉ muốn bật observability của Spring Modulith mà không dùng Insight starter, dòng 2.2.x có artifact `spring-modulith-observability-core` ở runtime; tuy nhiên starter Insight thuận tiện khi cần cả Actuator module model.
+If you only want Spring Modulith observability without the Insight starter, the 2.2.x line provides `spring-modulith-observability-core` at runtime; however, the Insight starter is convenient when you also want the Actuator module model.
 
-### 5.2. Cấu hình cục bộ
+### 5.2. Local Configuration
 
 ```yaml
 spring:
@@ -278,22 +278,22 @@ management:
         include: "health,info,modulith,metrics"
 ```
 
-`management.tracing.sampling.probability: 1.0` giữ lại toàn bộ các trace trong môi trường thử nghiệm, giúp dễ tìm một request. Trên môi trường có lưu lượng lớn, giảm sampling để kiểm soát chi phí và dữ liệu; cấu hình mặc định của Spring Boot chỉ lấy mẫu một phần request. Cần chạy backend Zipkin, bảo đảm exporter trỏ tới đúng endpoint và kiểm tra kết nối mạng.
+`management.tracing.sampling.probability: 1.0` retains every trace in a test environment, making individual requests easy to find. In high-traffic environments, lower sampling to control cost and volume; Spring Boot's default samples only a fraction of requests. Run the Zipkin backend, ensure the exporter points to the right endpoint, and verify network connectivity.
 
-**Không có endpoint HTTP `/actuator/traces` tiêu chuẩn chỉ vì đã thêm Insight starter.** `/actuator/modulith` cho biết **mô hình module**; trace cần được tìm ở backend được cấu hình, chẳng hạn giao diện Zipkin tại `http://localhost:9411`. Nếu không dùng Zipkin, xem trace ở backend OpenTelemetry/OTLP đã chọn.
+**There is no standard `/actuator/traces` HTTP endpoint simply from adding the Insight starter.** `/actuator/modulith` exposes the **module model**; traces must be queried in the configured backend, such as the Zipkin UI at `http://localhost:9411`. If not using Zipkin, view traces in your chosen OpenTelemetry/OTLP backend.
 
-## 6. Chạy một request và đọc trace synchronous
+## 6. Sending a Request and Reading the Synchronous Trace
 
-Khi ứng dụng, Zipkin và exporter đều chạy, gửi một yêu cầu:
+Once the application, Zipkin, and exporter are running, send a request:
 
 ```powershell
 curl.exe -X POST http://localhost:8080/checkout/11111111-1111-1111-1111-111111111111
 ```
 
-Phản hồi của mã ví dụ là `ok`. Tại Zipkin, chọn service tương ứng với `spring.application.name`, tìm trace mới và mở cây span. Một bản hiển thị **minh họa** có thể như sau:
+The sample code returns `ok`. In Zipkin, select the service matching `spring.application.name`, find the recent trace, and open the span tree. An **illustrative** view might look like:
 
 ```text
-TraceId: 9d4f...a8be          Tổng thời gian request: 320 ms
+TraceId: 9d4f...a8be          Total request time: 320 ms
 
 HTTP POST /checkout/{orderId}             320 ms
 └── [api] CheckoutController.checkout     310 ms
@@ -302,24 +302,24 @@ HTTP POST /checkout/{orderId}             320 ms
             └── [risk] RiskService.check   185 ms
 ```
 
-Tên span thực tế và việc có span riêng cho controller hay không phụ thuộc instrumentation, thành phần được Spring Modulith xem là API module và cấu hình tracing. Điểm cần nhìn là **các module entry spans tương ứng với các lời gọi qua bean được hỗ trợ**, có cùng traceId và quan hệ cha–con hợp lý.
+Actual span names and whether the controller gets its own span depend on instrumentation, which components Spring Modulith considers module APIs, and tracing config. What to look for are **module entry spans corresponding to supported bean calls**, sharing one `traceId` with sensible parent–child links.
 
-### 6.1. Cha bao gồm thời gian của con
+### 6.1. Parent Includes Child Duration
 
-Giả sử `order.place` kéo dài 290 ms, `payment.authorize` kéo dài 240 ms và `risk.check` kéo dài 185 ms. Nếu các span lồng nhau đúng như sơ đồ thì **không cộng 290 + 240 + 185** để tính thời gian yêu cầu. Thời lượng span cha đã chứa thời gian chờ các span con đồng bộ.
+Suppose `order.place` lasts 290 ms, `payment.authorize` lasts 240 ms, and `risk.check` lasts 185 ms. If the spans nest exactly as drawn, **do not add 290 + 240 + 185** to compute request duration. Parent span durations already include synchronous child wait times.
 
-Với chuỗi lồng nhau không có nhánh song song:
+For a strictly nested chain with no parallel branches:
 
-- Tổng thời gian span order: 290 ms.
-- Phần nằm trong span payment: 240 ms.
-- Thời gian còn lại của order ngoài payment: xấp xỉ **50 ms**.
-- Thời gian payment ngoài risk: xấp xỉ **55 ms**.
+- Total `order` span time: 290 ms.
+- Portion inside `payment` span: 240 ms.
+- Remaining time in `order` outside `payment`: roughly **50 ms**.
+- Time in `payment` outside `risk`: roughly **55 ms**.
 
-Đây là phép tính **self time gần đúng** khi một span cha chỉ có một span con đang xét và không có khoảng chồng lấn/khác biệt đáng kể. Nếu có nhiều span con chồng thời gian, hoặc các công việc không được instrument, phải xem timeline chi tiết; phép trừ đơn giản có thể sai.
+This is an **approximate self-time calculation** when a parent has only one child span under consideration and no significant overlap or uninstrumented gap. If multiple child spans overlap or uninstrumented work occurs, inspect the detailed timeline; simple subtraction can mislead.
 
 ```mermaid
 gantt
-    title Timeline minh họa (mili-giây)
+    title Illustrative timeline (milliseconds)
     dateFormat X
     axisFormat %L
     section Request
@@ -331,27 +331,27 @@ gantt
     risk         :35, 220
 ```
 
-Sơ đồ Gantt chỉ minh họa quan hệ bao chứa và trật tự thời gian; công cụ tracing dùng dữ liệu timestamp thực tế, thường hiển thị span dưới dạng thanh ngang trong cùng một timeline.
+The Gantt chart only illustrates containment and chronological order; tracing tools use actual timestamps and typically render spans as horizontal bars on a shared timeline.
 
-### 6.2. Span cùng traceId nhưng khác spanId
+### 6.2. Spans Sharing `traceId` with Distinct `spanId`s
 
-Ví dụ mô phỏng cấu trúc ID:
+Simulated ID structure example:
 
-| Span | traceId | spanId | parentSpanId |
+| Span | `traceId` | `spanId` | `parentSpanId` |
 | --- | --- | --- | --- |
-| HTTP request | `T` | `S1` | Không có/đến từ client |
-| api | `T` | `S2` | `S1` |
-| order | `T` | `S3` | `S2` |
-| payment | `T` | `S4` | `S3` |
-| risk | `T` | `S5` | `S4` |
+| HTTP request | `T` | `S1` | None / from client |
+| `api` | `T` | `S2` | `S1` |
+| `order` | `T` | `S3` | `S2` |
+| `payment` | `T` | `S4` | `S3` |
+| `risk` | `T` | `S5` | `S4` |
 
-`T` và `S1` … `S5` chỉ là ký hiệu, không phải giá trị hex hợp lệ của một hệ thống tracing. Nhờ liên kết parent/child, ta hiểu được đường thực thi; chỉ nhìn một nhóm log có cùng traceId mà thiếu spanId/parentSpanId sẽ khó tái dựng thứ tự lồng nhau.
+`T` and `S1` … `S5` are placeholders, not valid hex IDs from a real tracing system. Parent/child links let us reconstruct the execution path; inspecting logs sharing `traceId` without `spanId`/`parentSpanId` makes nesting order hard to rebuild.
 
-## 7. Kiểm chứng đường đi bằng module graph
+## 7. Verifying the Path Against the Module Graph
 
-Một trace cho biết **đã xảy ra điều gì** trên request được quan sát. **Module graph** cho biết cấu trúc phụ thuộc được phát hiện từ code và giúp đánh giá lời gọi đó có phù hợp với thiết kế hay không.
+A trace tells you **what happened** during an observed request. The **module graph** tells you the dependency structure discovered from code and helps assess whether that call matches the design.
 
-Với ví dụ này, các dependency tĩnh mong đợi:
+For this example, expected static dependencies:
 
 ```mermaid
 flowchart LR
@@ -360,7 +360,7 @@ flowchart LR
     C --> D["risk"]
 ```
 
-Trong một test kiến trúc JUnit 5:
+In a JUnit 5 architecture test:
 
 ```java
 package com.example.shop;
@@ -376,15 +376,15 @@ class ArchitectureTests {
 }
 ```
 
-Nếu Insight starter và Modulith actuator được bật, endpoint `GET /actuator/modulith` cung cấp mô hình module cùng dependency tĩnh. Có thể so danh sách module `api`, `order`, `payment`, `risk` và hướng phụ thuộc với trace. Không ép JSON có một cấu trúc tùy tiện; xem phản hồi thực tế theo phiên bản đang dùng.
+If the Insight starter and Modulith Actuator are enabled, `GET /actuator/modulith` exposes the module model with static dependencies. You can compare the module list (`api`, `order`, `payment`, `risk`) and dependency directions against traces. Never force JSON into an assumed fixed schema; inspect the actual response of your version.
 
-**Một trace thấy `order → payment` không chứng minh mọi quy tắc kiến trúc đều đúng.** Ngược lại, một cạnh có trong module graph nhưng không xuất hiện ở trace của một request cụ thể có thể do nhánh xử lý không chạy hoặc span chưa được ghi. Phải kết hợp cả hai nguồn mới có bằng chứng thiết kế và vận hành.
+**Seeing `order → payment` in a trace does not prove all architectural rules hold.** Conversely, seeing an edge in the module graph that does not appear in a specific request's trace may simply mean that branch did not execute or spans were not captured. Combine both sources for design and operational evidence.
 
-## 8. Các tình huống cần chú ý
+## 8. Scenarios Requiring Attention
 
-### 8.1. Hai lời gọi con nối tiếp là sibling, không phải nested
+### 8.1. Two Sequential Child Calls Are Siblings, Not Nested
 
-Giả sử `order.place()` lần lượt gọi `payment.authorize()` rồi `inventory.reserve()` và cả hai đều là lời gọi đồng bộ:
+Suppose `order.place()` calls `payment.authorize()` and then `inventory.reserve()`, both synchronously:
 
 ```java
 public void place(UUID orderId) {
@@ -393,7 +393,7 @@ public void place(UUID orderId) {
 }
 ```
 
-Hai span `payment` và `inventory` cùng có cha là `order`, **không phải payment là cha của inventory**:
+Both `payment` and `inventory` spans share `order` as their parent—**`payment` is not the parent of `inventory`**:
 
 ```text
 order.place()
@@ -401,13 +401,13 @@ order.place()
 └── inventory.reserve()
 ```
 
-Trên timeline, hai span con lần lượt xuất hiện. Điều này giúp phân biệt quan hệ **gọi nối tiếp** với **gọi lồng nhau**; có cùng traceId không đồng nghĩa tất cả span xếp thành một đường thẳng cha–con.
+On the timeline, the two child spans appear one after the other. This distinguishes **sequential calls** from **nested calls**; sharing the same `traceId` does not mean every span lines up in one straight parent–child chain.
 
-### 8.2. Lời gọi nội bộ không nhất thiết tạo module span mới
+### 8.2. Internal Calls Do Not Necessarily Create New Module Spans
 
 ```java
 public void place(UUID orderId) {
-    validateOrder(orderId); // Method nội bộ trong cùng bean.
+    validateOrder(orderId); // Internal method in the same bean.
     payment.authorize(orderId);
 }
 
@@ -416,100 +416,100 @@ private void validateOrder(UUID orderId) {
 }
 ```
 
-`validateOrder()` không nhất thiết tạo span. Spring Modulith quan sát **điểm vào API module**, không hứa hẹn vẽ đầy đủ stack trace Java. Muốn đo đoạn validate, có thể thêm Micrometer `Observation` thủ công hoặc timer phù hợp; tránh instrument trùng ranh giới module đã có span.
+`validateOrder()` does not necessarily create a span. Spring Modulith observes **module API entry points**, without promising a complete Java stack trace. To measure validation time, add a manual Micrometer `Observation` or an appropriate timer; avoid duplicating instrumentation on module boundaries that already produce spans.
 
-Tương tự, `this.somePublicMethod()` là **self-invocation** trong cùng bean và thường không đi qua proxy Spring AOP; sử dụng `new PaymentService(...)` bên ngoài container cũng bỏ qua bean instrumentation. Khi một module span bị thiếu, xem luồng gọi qua Spring-managed proxy trước.
+Similarly, `this.somePublicMethod()` is **self-invocation** within the same bean and usually bypasses Spring AOP proxies; instantiating `new PaymentService(...)` outside the container also bypasses bean instrumentation. When a module span is missing, check whether the call goes through a Spring-managed proxy first.
 
-### 8.3. Khi xảy ra lỗi giữa chuỗi đồng bộ
+### 8.3. When an Error Occurs Mid-Synchronous Chain
 
-Nếu `risk.check()` ném exception, lời gọi đồng bộ có thể khiến `payment.authorize()`, `order.place()` và HTTP endpoint cũng kết thúc lỗi. Trace có thể ghi trạng thái lỗi hoặc thuộc tính exception tùy instrumentation và xử lý exception trong ứng dụng.
+If `risk.check()` throws an exception, synchronous calls can cause `payment.authorize()`, `order.place()`, and the HTTP endpoint to fail as well. Traces may record error status or exception attributes depending on instrumentation and application error handling.
 
-Không mặc định rằng **mọi span cha** đều được đánh dấu error chỉ vì span con lỗi; một tầng cha có thể catch exception và xử lý fallback thành công. Hãy xem thời điểm, error tag, span events và HTTP status trước khi kết luận.
+Never assume **every ancestor span** is automatically marked as an error just because a child span failed; an upstream layer may catch the exception and recover via a fallback. Inspect timestamps, error tags, span events, and HTTP status before drawing conclusions.
 
-### 8.4. Đồng bộ trong một JVM khác đồng bộ qua HTTP
+### 8.4. Synchronous Within One JVM Differs from Synchronous Over HTTP
 
-Các lời gọi bean giữa application module trong cùng JVM thường dùng **current tracing context** của thread đang chạy; không cần network header. Nếu module thực chất gọi một **dịch vụ từ xa** qua HTTP thì đó là thêm một ranh giới tiến trình. Để trace tiếp tục xuyên tiến trình, phải dùng HTTP client/server instrumentation và truyền trace context qua header, ví dụ W3C `traceparent`.
+Bean calls between application modules inside the same JVM normally rely on the active thread's **current tracing context**; no network headers are involved. If a module actually calls a **remote service** over HTTP, that introduces a process boundary. For traces to continue across processes, HTTP client/server instrumentation and header propagation (such as W3C `traceparent`) are required.
 
-Với Spring Boot, nên dùng `RestClient.Builder` hoặc `WebClient.Builder` được auto-configure để có propagation tự động; client tạo thủ công có thể không được instrument. Đây là bài toán khác với việc đơn thuần inject Spring bean từ module cùng ứng dụng.
+In Spring Boot, use an auto-configured `RestClient.Builder` or `WebClient.Builder` for automatic propagation; manually constructed HTTP clients may lack instrumentation. That is a different problem from simply injecting a Spring bean from a module in the same application.
 
-## 9. Vì sao mất span hoặc xuất hiện nhiều trace?
+## 9. Why Are Spans Missing or Splitting Across Multiple Traces?
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xác minh |
+| Symptom | Possibilities to check | How to verify |
 | --- | --- | --- |
-| Không có trace cho HTTP request | Chưa cấu hình tracer/exporter/backend, sampling loại trace, sai service/time range | Kiểm tra dependency tracing, URL exporter, Zipkin, log và sampling |
-| Có HTTP span nhưng không có module span | Thiếu Modulith observability runtime, bean không thuộc API module, lời gọi không qua proxy | Kiểm tra starter Insight, package, Spring bean và luồng gọi |
-| Có order nhưng không có payment | Payment method không được gọi ở nhánh này; tự tạo object; self-invocation; method không được instrument | Đặt log/test tại payment, xác minh injection Spring và API boundary |
-| Tất cả module span là span gốc riêng | Tracing context không được duy trì; observation scope bị tách | Kiểm tra context, thread, custom instrumentation và propagator |
-| Trace thiếu risk nhưng business chạy | Thiếu instrumentation điểm vào risk hoặc dữ liệu trace bị loại/thất lạc | Xác minh bean/module, sampling, exporter và backend |
-| Span có cùng traceId nhưng timeline đảo hoặc kéo dài bất thường | Có xử lý bất đồng bộ, clock skew qua nhiều host hoặc nested scope sai | Đối chiếu timestamp, thread, topology và span parent |
-| Hiển thị hai span gần như trùng nhau | Đã tạo observation thủ công ngay trên điểm vào module được instrument | Xem instrumentation custom, `@Observed` và span mặc định |
-| Không thấy trace sau khi dùng `@Async` | Context không được truyền qua executor hoặc trace sang task khác | Kiểm tra `ContextPropagatingTaskDecorator`/Micrometer Context Propagation |
+| No trace for HTTP request | Tracer/exporter/backend unconfigured, sampling dropped trace, wrong service/time range | Check tracing dependencies, exporter URL, Zipkin, logs, and sampling |
+| HTTP span exists, no module spans | Missing Modulith observability runtime, bean not in module API, call bypassed proxy | Check Insight starter, packages, Spring beans, and call path |
+| `order` present but `payment` missing | Payment method skipped on this branch; manual instantiation; self-invocation; uninstrumented method | Add temporary log/test in `payment`, verify Spring injection and API boundary |
+| All module spans are separate root spans | Tracing context not maintained; observation scopes detached | Check context, threads, custom instrumentation, and propagator |
+| Trace misses `risk` while business ran | Missing `risk` entry instrumentation or trace data dropped/lost | Verify bean/module, sampling, exporter, and backend |
+| Spans share `traceId` but timeline looks inverted or stretched | Async execution, clock skew across hosts, or broken nested scope | Compare timestamps, threads, topology, and span parents |
+| Nearly duplicate spans appear | Manual observation placed right on top of an already-instrumented module entry | Check custom instrumentation, `@Observed`, and default spans |
+| Trace disappears after adding `@Async` | Context not propagated across executor or switched to another task | Check `ContextPropagatingTaskDecorator` / Micrometer Context Propagation |
 
-Một quy trình chẩn đoán ngắn:
+A short diagnostic flow:
 
 ```mermaid
 flowchart TD
-    A["Thiếu module span"] --> B{"Có HTTP trace?"}
-    B -- "Không" --> C["Tracer / exporter / backend / sampling"]
-    B -- "Có" --> D{"Có module trong /actuator/modulith?"}
-    D -- "Không" --> E["Package root / module detection"]
-    D -- "Có" --> F{"Bean API tồn tại và được gọi?"}
-    F -- "Không" --> G["Component scan / runtime branch"]
-    F -- "Có" --> H{"Qua Spring proxy và còn cùng context?"}
-    H -- "Không" --> I["Sửa self-invocation / object tự new / đổi thread"]
-    H -- "Có" --> J["Kiểm tra observability dependency, sampling và exporter"]
+    A["Missing module span"] --> B{"HTTP trace present?"}
+    B -- "No" --> C["Tracer / exporter / backend / sampling"]
+    B -- "Yes" --> D{"Module present in /actuator/modulith?"}
+    D -- "No" --> E["Package root / module detection"]
+    D -- "Yes" --> F{"API bean exists and is called?"}
+    F -- "No" --> G["Component scan / runtime branch"]
+    F -- "Yes" --> H{"Passes Spring proxy and keeps context?"}
+    H -- "No" --> I["Fix self-invocation / manual new / thread switch"]
+    H -- "Yes" --> J["Check observability dependency, sampling, and exporter"]
 ```
 
-### Context propagation: giới hạn của “synchronous”
+### Context Propagation: Limits of "Synchronous"
 
-Trong cùng luồng gọi đồng bộ, span hiện hành thường đi theo **scope** một cách tự nhiên. Nhưng nếu code chuyển sang `@Async`, `CompletableFuture.supplyAsync()`, executor riêng, Kafka hoặc listener chạy sau commit, mối liên hệ span có thể bị đứt nếu không truyền context. Sử dụng cơ chế Spring/Micrometer Context Propagation phù hợp với executor/transport và kiểm tra trace thực tế.
+Within one synchronous call path, the active span naturally follows the **scope**. Yet if code shifts to `@Async`, `CompletableFuture.supplyAsync()`, a separate executor, Kafka, or an after-commit listener, span links can break unless context is propagated. Use Spring/Micrometer Context Propagation mechanisms suitable for your executor/transport and verify with real traces.
 
-**Không gán thủ công cùng traceId rồi coi mọi span có quan hệ cha–con đúng.** Tính đúng đắn cần cả context, parent span và thời điểm thực thi phù hợp. Một tác vụ tách rời thật sự có thể thích hợp với trace khác hoặc span link thay vì giả tạo quan hệ parent.
+**Never manually force the same `traceId` and assume all spans have valid parent–child links.** Correctness requires proper context, parent spans, and execution timing. A genuinely decoupled background task may belong in its own trace or use a span link instead of faking a parent relationship.
 
-## 10. Kết hợp với metrics và log để chẩn đoán hiệu năng
+## 10. Combining with Metrics and Logs for Performance Diagnosis
 
-| Dữ liệu | Dùng để làm gì? | Giới hạn |
+| Data | What is it for? | Limitation |
 | --- | --- | --- |
-| Module spans/traces | Xem đường thực thi của **một giao dịch cụ thể**, thời lượng từng lời gọi module | Sampling có thể khiến không có trace; một trace không đại diện cho toàn hệ thống |
-| HTTP metrics / timer nghiệp vụ | Đo tốc độ, tỷ lệ lỗi và phân phối độ trễ trong nhiều giao dịch | Không tự cho biết đường đi cụ thể của một request |
-| Spring Modulith event metrics | Đếm các domain event được **công bố** | Không chứng minh listener xử lý thành công |
-| Log có `traceId` / `spanId` | Liên kết log lỗi/nhật ký với request và span | Cần log correlation và context propagation đúng |
-| Module graph / Actuator Modulith | Xem quan hệ phụ thuộc **tĩnh** và ranh giới module | Không cho biết lời gọi nào đã chạy trong request |
+| Module spans/traces | Inspect execution path of **one specific transaction** and each module call's duration | Sampling may omit traces; one trace does not represent the whole system |
+| HTTP metrics / business timers | Measure throughput, error rates, and latency distributions across many transactions | Does not show the exact internal path of a single request |
+| Spring Modulith event metrics | Count **published** domain events | Does not prove listeners processed them successfully |
+| Logs with `traceId` / `spanId` | Link error/audit logs to requests and spans | Requires log correlation and proper context propagation |
+| Module graph / Modulith Actuator | View **static** dependencies and module boundaries | Does not tell which calls actually executed in a request |
 
-Ví dụ: dashboard HTTP báo p95 `POST /checkout` tăng từ 300 ms lên 900 ms sau triển khai (**số liệu giả định**). Chọn một trace chậm và thấy `payment.authorize` chiếm gần hết thời gian của `order.place`. Như vậy có cơ sở điều tra `payment` và phụ thuộc của nó. Nhưng để kết luận tối ưu thành công, phải nhìn **metrics trên một tập request đủ lớn**, không chỉ một trace bất thường hoặc một trace nhanh.
+Example: the HTTP dashboard shows p95 `POST /checkout` jumped from 300 ms to 900 ms after a deployment (**hypothetical numbers**). Pick a slow trace and notice `payment.authorize` accounts for almost all of `order.place`. That justifies investigating `payment` and its dependencies. Still, to confirm an optimization worked, inspect **metrics over a sufficiently large sample of requests**, not one odd or fast trace.
 
-Trong môi trường dùng Micrometer Tracing, Spring Boot thường có cơ chế log correlation với trace ID/span ID. Có thể lọc log theo traceId của request, đối chiếu với span ở Zipkin. Tránh đưa ID giao dịch, dữ liệu thanh toán, thông tin cá nhân vào metric tag hoặc trace attribute không cần thiết; metric cardinality tăng mạnh nếu gắn UUID theo từng request.
+When using Micrometer Tracing, Spring Boot normally configures log correlation with trace ID/span ID. You can filter logs by the request's `traceId` and match them with spans in Zipkin. Avoid putting transaction IDs, payment data, or personal info into metric tags or unnecessary trace attributes; metric cardinality explodes if a per-request UUID is attached.
 
-## 11. Bài thực hành có kiểm chứng
+## 11. Verified Hands-On Exercise
 
-Thực hiện theo thứ tự để tránh kết luận nhầm từ một nguồn dữ liệu:
+Follow these steps in order to avoid jumping to wrong conclusions from a single data source:
 
-1. **Kiến trúc:** giữ `api → order → payment → risk`; chạy test `ApplicationModules.of(ShopApplication.class).verify()` và xem `/actuator/modulith`.
-2. **Bean:** xác minh các class `OrderService`, `PaymentService` và `RiskService` được Spring quản lý qua component scan (có thể kiểm tra `/actuator/beans` nếu expose và được cấp quyền).
-3. **Instrument:** thêm Insight starter và tracing exporter theo phiên bản Spring Boot; chạy Zipkin hoặc backend đã chọn.
-4. **Trace:** đặt sampling `1.0` chỉ trong môi trường học tập, gọi `POST /checkout/{orderId}`, tìm trace và kiểm tra traceId chung, spanId riêng, parent hợp lý.
-5. **Tính thời gian:** chọn ba span lồng nhau, ghi thời lượng cha/con, tránh cộng dồn thời lượng bao chứa.
-6. **Thử nhánh khác:** sửa `order.place()` gọi `payment` rồi `inventory` tuần tự; xác nhận hai span con là **sibling** trong trace.
-7. **Thử lỗi:** làm `risk.check()` ném exception có chủ đích trong môi trường test; kiểm tra HTTP status, span error và log theo traceId.
-8. **Thử một điểm không qua proxy:** tạo `private validate()` hoặc self-invocation; so sự khác nhau giữa method stack và module spans. Chỉ thêm observation khi cần chi tiết thực sự.
+1. **Architecture:** maintain `api → order → payment → risk`; run `ApplicationModules.of(ShopApplication.class).verify()` and inspect `/actuator/modulith`.
+2. **Beans:** verify `OrderService`, `PaymentService`, and `RiskService` are Spring-managed via component scan (you can check `/actuator/beans` if exposed and authorized).
+3. **Instrument:** add the Insight starter and a tracing exporter matching your Spring Boot version; start Zipkin or your chosen backend.
+4. **Trace:** set sampling to `1.0` only in the learning environment, call `POST /checkout/{orderId}`, find the trace, and verify shared `traceId`, distinct `spanId`s, and sensible parents.
+5. **Timing math:** select three nested spans, record parent/child durations, and avoid double-counting nested durations.
+6. **Try another branch:** edit `order.place()` to call `payment` then `inventory` sequentially; verify both child spans appear as **siblings** in the trace.
+7. **Simulate failure:** make `risk.check()` throw an intentional exception in the test environment; inspect HTTP status, span errors, and logs by `traceId`.
+8. **Try a non-proxied point:** add `private validate()` or self-invocation; compare the method call stack against module spans. Only add custom observations when real detail is needed.
 
-Checklist tự đánh giá:
+Self-assessment checklist:
 
-- [ ] Hiểu quan hệ giữa `traceId`, `spanId` và `parentSpanId` khi gọi đồng bộ.
-- [ ] Biết Spring Modulith instrument điểm vào của Spring component thuộc **API module**, không tự động instrument mọi method.
-- [ ] Có một trace chứa chuỗi module spans phù hợp với luồng đã thực sự thực thi.
-- [ ] Đọc được `module.identifier`, `module.name`, `module.method` và `module.invocation-type`.
-- [ ] Không cộng lặp thời gian span cha với con.
-- [ ] Phân biệt một lời gọi **nested** với hai lời gọi **sibling** nối tiếp.
-- [ ] Đối chiếu trace với graph tĩnh và kiểm tra ranh giới kiến trúc riêng.
-- [ ] Biết tìm lỗi mất span do component scan, Spring proxy, sampling, exporter và context propagation.
-- [ ] Không kết luận hiệu năng tổng thể từ một trace đơn lẻ.
+- [ ] Understand the relationship between `traceId`, `spanId`, and `parentSpanId` in synchronous calls.
+- [ ] Know that Spring Modulith instruments entry points of Spring components in **module APIs**, not automatically every method.
+- [ ] Captured a trace containing the chain of module spans matching the executed flow.
+- [ ] Can read `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`.
+- [ ] Avoided double-counting parent and child durations.
+- [ ] Distinguished a **nested** call from two sequential **sibling** calls.
+- [ ] Cross-checked traces against the static graph and ran architectural boundary checks separately.
+- [ ] Know how to diagnose missing spans caused by component scan, Spring proxies, sampling, exporters, and context propagation.
+- [ ] Avoided judging overall system performance from a single trace.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, instrument các điểm vào module và bốn tag của module entry span.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module, API công khai và quy tắc phụ thuộc.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, exporter Zipkin/OTLP, log correlation và propagation.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation, instrumentation và tracing.
-- [Spring Framework — AOP Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): giới hạn Spring proxy, bao gồm self-invocation.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): cách expose và bảo vệ endpoint.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module entry point instrumentation, and the four module entry span tags.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application modules, public APIs, and dependency rules.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, Zipkin/OTLP exporters, log correlation, and propagation.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation, instrumentation, and tracing.
+- [Spring Framework — AOP Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): Spring proxy limitations, including self-invocation.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing endpoints.

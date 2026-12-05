@@ -1,25 +1,25 @@
-# Điều kiện tồn tại người dùng trước khi annotation được xử lý
+# Requiring the User to Exist Before the Annotation Is Processed
 
-## 1. Vì sao người dùng phải tồn tại đúng thời điểm?
+## 1. Why Must the User Exist at the Right Time?
 
-Khi dùng `@WithUserDetails`, Spring Security Test cần gọi `UserDetailsService.loadUserByUsername(username)` để lấy principal. Vì vậy, tài khoản được yêu cầu phải có thể truy vấn được **trước khi annotation thiết lập SecurityContext**. Nếu dữ liệu chỉ được tạo sau thời điểm đó, test có thể thất bại ngay trong giai đoạn chuẩn bị, trước khi thân phương thức `@Test` chạy.
+When using `@WithUserDetails`, Spring Security Test needs to call `UserDetailsService.loadUserByUsername(username)` to obtain the principal. Therefore, the requested account must be queryable **before the annotation sets up the `SecurityContext`**. If the data is created only after that point, the test can fail right during the preparation phase, before the `@Test` method body runs.
 
-Tình huống thường gặp là lớp kiểm thử tạo tài khoản trong `@BeforeEach`, nhưng `@WithUserDetails` mặc định được xử lý trước `@BeforeEach`. Khi đó service tìm người dùng quá sớm và ném `UsernameNotFoundException`. Cách xử lý là hiểu vòng đời test và chọn đúng thời điểm bằng `setupBefore`, hoặc chuẩn bị dữ liệu sớm hơn.
+A common scenario is a test class creating accounts in `@BeforeEach`, while `@WithUserDetails` is processed before `@BeforeEach` by default. In that case, the service looks up the user too early and throws `UsernameNotFoundException`. The fix is to understand the test lifecycle and pick the right timing via `setupBefore`, or prepare the data earlier.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module giúp kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module helps you verify authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications using `MockMvc`, `WebTestClient`, `SecurityContext`, and mocked JWT/OAuth2/OIDC identities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tại sao dữ liệu tài khoản phải sẵn sàng trước khi `@WithUserDetails` được xử lý.
-- Phân biệt hai thời điểm `TEST_METHOD` và `TEST_EXECUTION`.
-- Chọn giữa seed dữ liệu trước test, `@Sql`, `@BeforeEach` hoặc dữ liệu khởi tạo sẵn.
-- Hiểu transaction, rollback và khả năng nhìn thấy dữ liệu của `UserDetailsService`.
-- Phân biệt lỗi chuẩn bị `SecurityContext` với HTTP `401` của endpoint.
-- Chẩn đoán lỗi khi test slice thiếu service hoặc fixture chưa được tạo.
+- Explain why account data must be ready before `@WithUserDetails` is processed.
+- Distinguish between the two lifecycle timings: `TEST_METHOD` and `TEST_EXECUTION`.
+- Choose among pre-test data seeding, `@Sql`, `@BeforeEach`, or pre-initialized data.
+- Understand transactions, rollbacks, and data visibility for `UserDetailsService`.
+- Distinguish `SecurityContext` preparation failures from an endpoint's HTTP `401`.
+- Diagnose errors when a test slice is missing a service or fixtures have not yet been created.
 
-## 2. Điều kiện cốt lõi của @WithUserDetails
+## 2. Core Precondition of `@WithUserDetails`
 
-Annotation:
+The annotation:
 
 ```java
 @WithUserDetails(
@@ -28,47 +28,47 @@ Annotation:
 )
 ```
 
-được xử lý bởi `WithUserDetailsSecurityContextFactory`. Factory lấy bean `UserDetailsService` trong ApplicationContext, gọi:
+is processed by `WithUserDetailsSecurityContextFactory`. The factory retrieves the `UserDetailsService` bean from the `ApplicationContext` and calls:
 
 ```java
 UserDetails user = userDetailsService.loadUserByUsername("mai");
 ```
 
-Sau khi nhận được `UserDetails`, factory tạo `Authentication` đã xác thực và đặt vào `SecurityContext` cho test. Điều này có nghĩa:
+After receiving `UserDetails`, the factory builds an authenticated `Authentication` and places it into the `SecurityContext` for the test. This means:
 
-1. Bean `accountDetailsService` phải tồn tại trong context.
-2. Bean phải là implementation `UserDetailsService` phù hợp.
-3. Username `mai` phải được service tìm thấy tại thời điểm gọi.
-4. Repository, database hoặc nguồn dữ liệu mà service phụ thuộc phải sẵn sàng.
-5. Service phải trả về một `UserDetails` hợp lệ, không phải `null`.
+1. The `accountDetailsService` bean must exist in the context.
+2. The bean must be an appropriate `UserDetailsService` implementation.
+3. The username `mai` must be found by the service at the moment of invocation.
+4. Any repository, database, or data source the service depends on must be ready.
+5. The service must return a valid `UserDetails`, not `null`.
 
 ```mermaid
 flowchart TD
-    A["Spring Test chuẩn bị test"] --> B["Xử lý @WithUserDetails"]
-    B --> C["Phân giải UserDetailsService"]
+    A["Spring Test prepares test"] --> B["Process @WithUserDetails"]
+    B --> C["Resolve UserDetailsService"]
     C --> D["loadUserByUsername(username)"]
-    D --> E{"Tìm thấy tài khoản?"}
-    E -->|Có| F["Tạo Authentication"]
-    F --> G["Đặt SecurityContext"]
-    G --> H["Chạy thân phương thức @Test"]
-    E -->|Không| I["Setup thất bại: UsernameNotFoundException"]
-    I --> J["Thân @Test chưa được chạy"]
+    D --> E{"Account found?"}
+    E -->|Yes| F["Create Authentication"]
+    F --> G["Set SecurityContext"]
+    G --> H["Run @Test method body"]
+    E -->|No| I["Setup fails: UsernameNotFoundException"]
+    I --> J["@Test body has not run"]
 ```
 
-Khác với `@WithMockUser`, annotation này không tự tạo người dùng từ username và roles truyền vào. `@WithMockUser` không cần tài khoản trong database; `@WithUserDetails` phụ thuộc vào dữ liệu thật mà service tải được.
+Unlike `@WithMockUser`, this annotation does not synthesize a user from the passed username and roles. `@WithMockUser` needs no account in the database; `@WithUserDetails` depends on real data that the service can load.
 
-## 3. Thứ tự vòng đời: TEST_METHOD và TEST_EXECUTION
+## 3. Lifecycle Order: `TEST_METHOD` vs. `TEST_EXECUTION`
 
-Thuộc tính `setupBefore` của `@WithUserDetails` quyết định sự kiện Spring Test dùng để thiết lập context. Giá trị mặc định là `TestExecutionEvent.TEST_METHOD`.
+The `setupBefore` attribute of `@WithUserDetails` determines which Spring Test event triggers context setup. The default value is `TestExecutionEvent.TEST_METHOD`.
 
-Trong JUnit 5 tích hợp Spring Test, thứ tự quan trọng được đơn giản hóa như sau:
+In JUnit 5 integrated with Spring Test, the key execution sequence simplifies to:
 
 ```text
 Spring Test beforeTestMethod
     |
-    +-- setupBefore = TEST_METHOD (mặc định)
+    +-- setupBefore = TEST_METHOD (default)
     |       |
-    |       +-- @WithUserDetails gọi loadUserByUsername(...)
+    |       +-- @WithUserDetails calls loadUserByUsername(...)
     |
 JUnit 5 @BeforeEach
     |
@@ -76,32 +76,32 @@ Spring Test beforeTestExecution
     |
     +-- setupBefore = TEST_EXECUTION
     |       |
-    |       +-- @WithUserDetails gọi loadUserByUsername(...)
+    |       +-- @WithUserDetails calls loadUserByUsername(...)
     |
-Thân phương thức @Test
+@Test method body
     |
 @AfterEach
     |
-Spring Test afterTestMethod / dọn SecurityContext
+Spring Test afterTestMethod / clear SecurityContext
 ```
 
-| Giá trị | Thời điểm | Dữ liệu tạo trong `@BeforeEach` đã có chưa? |
+| Value | Timing | Is Data Created in `@BeforeEach` Present Yet? |
 | --- | --- | --- |
-| `TEST_METHOD` (mặc định) | Trước `@BeforeEach` | Chưa |
-| `TEST_EXECUTION` | Sau `@BeforeEach`, trước thân `@Test` | Có, nếu `@BeforeEach` đã lưu thành công |
+| `TEST_METHOD` (default) | Before `@BeforeEach` | No |
+| `TEST_EXECUTION` | After `@BeforeEach`, before the `@Test` body | Yes, if `@BeforeEach` saved it successfully |
 
-Đây là điểm quyết định khi fixture được tạo trong từng test:
+This is the deciding factor when fixtures are created per test:
 
 ```java
 @Test
 @WithUserDetails("mai")
 void loadsMai() {
-    // Nếu mai chỉ được tạo trong @BeforeEach,
-    // factory mặc định có thể chạy trước lúc mai tồn tại.
+    // If mai is only created inside @BeforeEach,
+    // the default factory may run before mai exists.
 }
 ```
 
-Nếu muốn giữ fixture trong `@BeforeEach`, hãy đổi thời điểm:
+If you want to keep fixture creation in `@BeforeEach`, change the timing:
 
 ```java
 @Test
@@ -110,22 +110,22 @@ Nếu muốn giữ fixture trong `@BeforeEach`, hãy đổi thời điểm:
     setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void loadsMaiAfterFixture() {
-    // @BeforeEach đã chạy và tạo mai trước khi thân test bắt đầu.
+    // @BeforeEach has already run and created mai before the test body starts.
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
 import org.springframework.security.test.context.support.WithUserDetails;
 ```
 
-Đổi `setupBefore` chỉ thay đổi **thời điểm gọi service**. Nó không thay đổi cách service tìm người dùng, không bỏ qua yêu cầu bean phải tồn tại và cũng không tự tạo dữ liệu.
+Changing `setupBefore` only changes **when the service is called**. It does not alter how the service looks up users, bypass the requirement for the bean to exist, or create data automatically.
 
-## 4. Ví dụ lỗi khi tạo người dùng trong @BeforeEach
+## 4. Failure Example When Creating Users in `@BeforeEach`
 
-Giả sử repository lưu tài khoản và `AccountDetailsService` dùng repository để tải người dùng:
+Suppose a repository stores accounts and `AccountDetailsService` uses the repository to load users:
 
 ```java
 @Service("accountDetailsService")
@@ -151,7 +151,7 @@ class AccountDetailsService implements UserDetailsService {
 }
 ```
 
-Test dưới đây có vấn đề về thứ tự:
+The test below has an ordering issue:
 
 ```java
 @SpringBootTest
@@ -176,15 +176,15 @@ class AccountSecurityTest {
         userDetailsServiceBeanName = "accountDetailsService"
     )
     void userCanBeLoaded() {
-        // Có thể không chạy tới đây:
-        // @WithUserDetails mặc định chạy trước @BeforeEach.
+        // Execution may never reach here:
+        // @WithUserDetails runs before @BeforeEach by default.
     }
 }
 ```
 
-Vì `@WithUserDetails` mặc định thiết lập context ở `TEST_METHOD`, factory tìm `mai` trước khi JUnit gọi `setUp()`. Nếu tài khoản chưa có từ trước, test thất bại trong giai đoạn setup.
+Because `@WithUserDetails` sets up the context at `TEST_METHOD` by default, the factory looks up `mai` before JUnit calls `setUp()`. If the account is not already present, the test fails during setup.
 
-Sửa bằng cách chọn `TEST_EXECUTION`:
+Fix it by choosing `TEST_EXECUTION`:
 
 ```java
 @Test
@@ -204,11 +204,11 @@ void userCanBeLoadedAfterFixture() {
 }
 ```
 
-Trong ví dụ, `@BeforeEach` tạo và lưu `mai`; sau đó listener thiết lập context ở `beforeTestExecution`, service mới truy vấn tài khoản. Khi test dùng transaction quản lý bởi Spring, thao tác ghi và đọc trong cùng transaction thường nhìn thấy dữ liệu vừa lưu. Nếu repository hoặc service chạy qua transaction/connection khác, cần kiểm tra isolation và khả năng commit/visibility.
+In this example, `@BeforeEach` creates and saves `mai`; then the listener sets up the context in `beforeTestExecution`, at which point the service queries the account. When the test uses a Spring-managed transaction, writes and reads within the same transaction normally see the newly saved data. If the repository or service runs across a different transaction/connection, inspect isolation and commit/visibility behavior.
 
-## 5. Chuẩn bị người dùng sớm hơn bằng @Sql
+## 5. Preparing Users Earlier with `@Sql`
 
-Nếu fixture là dữ liệu cố định, có thể seed bằng script SQL trước mỗi test:
+If the fixture is static data, you can seed it with a SQL script before each test:
 
 ```sql
 -- src/test/resources/sql/insert-account-mai.sql
@@ -221,7 +221,7 @@ FROM accounts
 WHERE username = 'mai';
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 @SpringBootTest
@@ -244,7 +244,7 @@ class AccountSqlSecurityTest {
 }
 ```
 
-`@Sql` mặc định chạy script ở pha `BEFORE_TEST_METHOD`. Trong cấu hình Spring Test chuẩn, script được thực thi trước khi thân test chạy; listener SQL được sắp thứ tự để fixture có thể sẵn sàng cho listener thiết lập security context. Nếu dự án tùy biến TestExecutionListener hoặc transaction, hãy xác minh thứ tự thực tế. Có thể chỉ rõ pha:
+By default, `@Sql` runs scripts in the `BEFORE_TEST_METHOD` phase. In a standard Spring Test setup, the script runs before the test body executes; SQL listeners are ordered so fixtures can be ready for the listener setting up the security context. If the project customizes `TestExecutionListener` or transactions, verify the actual execution order. You can also specify the phase explicitly:
 
 ```java
 @Sql(
@@ -253,7 +253,7 @@ class AccountSqlSecurityTest {
 )
 ```
 
-Nếu cần xóa dữ liệu sau test, dùng script cleanup ở `AFTER_TEST_METHOD` hoặc transaction rollback phù hợp:
+If cleanup is needed after the test, use a cleanup script in `AFTER_TEST_METHOD` or an appropriate transaction rollback:
 
 ```java
 @Sql(
@@ -262,17 +262,17 @@ Nếu cần xóa dữ liệu sau test, dùng script cleanup ở `AFTER_TEST_METH
 )
 ```
 
-Không để dữ liệu test tồn tại ngoài ý muốn giữa các ca. Nếu username có ràng buộc unique, seed lặp lại có thể gây lỗi duplicate key. Có thể dùng script dọn trước khi insert, database riêng cho test hoặc transaction rollback để bảo đảm tính cô lập.
+Do not leave test data lingering unexpectedly across tests. If usernames have a unique constraint, repeated seeding can cause duplicate-key errors. Use a pre-insert cleanup script, an isolated test database, or transaction rollbacks to guarantee isolation.
 
-## 6. Fixture từ @BeforeAll hoặc dữ liệu khởi tạo sẵn
+## 6. Fixtures from `@BeforeAll` or Pre-Initialized Data
 
-Một lựa chọn khác là chuẩn bị tài khoản trước khi từng phương thức test bắt đầu, chẳng hạn:
+Another option is preparing accounts before any test method starts, such as:
 
-- Dữ liệu khởi tạo trong migration hoặc script của test database.
-- Fixture được tạo ở giai đoạn khởi tạo context.
-- `@BeforeAll` khi dùng JUnit 5 và cấu hình phù hợp.
+- Seed data in migrations or test database initialization scripts.
+- Fixtures created during context startup.
+- `@BeforeAll` when using JUnit 5 and suitable configuration.
 
-Ví dụ với `@BeforeAll` và lifecycle `PER_CLASS`:
+Example with `@BeforeAll` and `PER_CLASS` lifecycle:
 
 ```java
 @SpringBootTest
@@ -296,28 +296,28 @@ class SharedAccountSecurityTest {
     @Test
     @WithUserDetails("mai")
     void firstTestCanLoadAccount() {
-        // mai đã tồn tại trước các test method.
+        // mai already exists before the test methods.
     }
 }
 ```
 
-Vì dữ liệu đã có trước từng `beforeTestMethod`, `TEST_METHOD` mặc định có thể sử dụng. Tuy nhiên, fixture dùng chung làm các test phụ thuộc trạng thái chung và cần cleanup rõ ràng. Hãy cân nhắc transaction, thứ tự chạy, test song song và khả năng nhiều lớp cùng seed username. Với dữ liệu riêng từng test, `@BeforeEach` kết hợp `TEST_EXECUTION` thường dễ cô lập hơn.
+Because the data already exists before each `beforeTestMethod`, the default `TEST_METHOD` can be used. However, shared fixtures make tests depend on shared state and require explicit cleanup. Consider transactions, execution order, parallel tests, and multiple classes seeding the same username. For per-test data, `@BeforeEach` combined with `TEST_EXECUTION` is generally easier to isolate.
 
-## 7. Transaction, flush, rollback và visibility
+## 7. Transactions, Flushing, Rollback, and Visibility
 
-Người dùng có thể đã được tạo trong test nhưng service vẫn không tìm thấy nếu hai thao tác không nhìn thấy cùng dữ liệu. Hãy phân biệt các trường hợp:
+A user may have been created in a test yet still remain invisible to the service if the two operations do not see the same data. Distinguish these cases:
 
-| Tình huống | Hành vi cần kiểm tra |
+| Scenario | Behavior to Check |
 | --- | --- |
-| Repository save và service đọc trong cùng test transaction | Thường nhìn thấy dữ liệu trong transaction đó |
-| Dùng JPA và truy vấn cần dữ liệu đã đẩy xuống DB | `saveAndFlush` có thể giúp flush SQL trước khi đọc |
-| Service đọc qua transaction khác hoặc thread khác | Dữ liệu chưa commit có thể chưa nhìn thấy tùy isolation/connection |
-| Test transaction rollback sau phương thức | Fixture được hoàn tác, tránh rò rỉ sang test tiếp theo |
-| Seed dữ liệu ngoài transaction test | Cần cleanup rõ ràng hoặc database reset |
+| Repository saves and service reads in the same test transaction | Typically sees data within that transaction |
+| Using JPA and queries need SQL pushed to the DB | `saveAndFlush` can flush SQL before reading |
+| Service reads via another transaction or another thread | Uncommitted data may not be visible depending on isolation/connection |
+| Test transaction rolls back after the method | Fixture is undone, preventing leaks into the next test |
+| Data seeded outside the test transaction | Requires explicit cleanup or database reset |
 
-`flush()` không đồng nghĩa `commit()`. Nếu service truy vấn trong cùng transaction, flush có thể đủ để truy vấn thấy bản ghi; nếu service dùng một transaction khác, bản ghi chưa commit có thể vẫn không hiển thị. Đừng dùng `saveAndFlush` như cách chữa mọi lỗi visibility.
+`flush()` is not `commit()`. If the service queries inside the same transaction, flushing can suffice for the query to see the record; if the service uses a separate transaction, uncommitted records may still be invisible. Do not treat `saveAndFlush` as a cure-all for visibility issues.
 
-Ví dụ:
+Example:
 
 ```java
 @BeforeEach
@@ -329,66 +329,66 @@ void setUp() {
 }
 ```
 
-Kết hợp với `setupBefore = TEST_EXECUTION`, service tải tài khoản sau fixture. Nếu vẫn không tìm thấy, hãy kiểm tra datasource mà service dùng, transaction propagation, schema, tenant filter và giá trị username đã lưu.
+Combined with `setupBefore = TEST_EXECUTION`, the service loads the account after the fixture. If it still cannot be found, check the datasource the service uses, transaction propagation, schema, tenant filters, and the saved username value.
 
-### Cẩn trọng với test song song
+### Caution with Parallel Tests
 
-Nếu nhiều test cùng insert username `mai` vào một database dùng chung, có thể gặp duplicate key hoặc test đọc dữ liệu của nhau. Hãy dùng username riêng theo test, rollback, schema/database cô lập hoặc fixture seed có tính idempotent. Không dựa vào thứ tự chạy test để dữ liệu của test trước tồn tại cho test sau.
+If multiple tests concurrently insert the username `mai` into a shared database, you may hit duplicate-key errors or tests reading each other's data. Use test-specific usernames, rollbacks, isolated schemas/databases, or idempotent fixture seeding. Never rely on test execution order for data from an earlier test to exist for a later test.
 
-## 8. Tài khoản tồn tại khác với tài khoản được xác thực thành công
+## 8. Account Existence vs. Successful Authentication
 
-`@WithUserDetails` chứng minh service tải được `UserDetails` và Spring Test tạo context từ đối tượng đó. Nó không tự chạy quy trình đăng nhập qua `AuthenticationManager` hoặc `AuthenticationProvider`.
+`@WithUserDetails` proves the service can load `UserDetails` and Spring Test builds a context from that object. It does not run the login flow through `AuthenticationManager` or `AuthenticationProvider`.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-| Điều kiện | Ý nghĩa | `@WithUserDetails` tự kiểm tra? |
+| Condition | Meaning | Checked Automatically by `@WithUserDetails`? |
 | --- | --- | --- |
-| Username tồn tại trong nguồn dữ liệu | Service tìm được tài khoản | Có |
-| Service trả về principal và authorities | Có thể dùng làm authentication test | Có |
-| Password nhập vào khớp password hash | Xác minh thông tin đăng nhập | Không |
-| `PasswordEncoder.matches` được gọi | Kiểm tra mật khẩu | Không |
-| Account disabled/locked bị AuthenticationProvider từ chối | Chính sách xác thực tài khoản | Không đầy đủ |
-| JWT có chữ ký, issuer và expiry hợp lệ | Xác thực token | Không |
+| Username exists in the data source | Service finds the account | Yes |
+| Service returns principal and authorities | Usable as a test authentication | Yes |
+| Entered password matches password hash | Credential verification | No |
+| `PasswordEncoder.matches` is called | Password checking | No |
+| Disabled/locked account rejected by `AuthenticationProvider` | Account authentication policy | Not fully |
+| JWT has valid signature, issuer, and expiry | Token authentication | No |
 
-Một `UserDetails` có thể chứa `isEnabled() == false`, nhưng factory của `@WithUserDetails` không phải là quy trình đăng nhập đầy đủ để kiểm tra account status. Nếu muốn chứng minh tài khoản disabled không thể đăng nhập, hãy test qua authentication provider hoặc endpoint đăng nhập thật.
+A `UserDetails` may report `isEnabled() == false`, yet `@WithUserDetails`'s factory is not a full login workflow checking account status. If you want to prove a disabled account cannot log in, test through the real authentication provider or login endpoint.
 
-## 9. Phân biệt lỗi setup với HTTP 401/403
+## 9. Distinguishing Setup Errors from HTTP `401`/`403`
 
-Một trong những sai lầm thường gặp là dùng `@WithUserDetails` với username không tồn tại rồi kỳ vọng endpoint trả `401`. Thực tế, nếu factory không tải được người dùng, lỗi xảy ra **trước khi request HTTP được thực thi**:
+One common mistake is using `@WithUserDetails` with a nonexistent username and expecting the endpoint to return `401`. In reality, if the factory cannot load the user, the failure occurs **before the HTTP request is executed**:
 
 ```java
 @Test
-@WithUserDetails("khong-ton-tai")
+@WithUserDetails("nonexistent")
 void missingAccount() {
-    // Thân test không chạy nếu loadUserByUsername ném exception.
+    // The test body does not run if loadUserByUsername throws an exception.
 }
 ```
 
-| Lỗi | Thời điểm | Ý nghĩa |
+| Error | Timing | Meaning |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` | Khi tạo context test | Không tìm thấy bean service |
-| `NoUniqueBeanDefinitionException` | Khi phân giải service | Có nhiều bean phù hợp, không chọn được |
-| `UsernameNotFoundException` | Khi factory gọi service | Username không tồn tại trong nguồn được chọn |
-| `401 Unauthorized` | Khi request đi qua filter chain | Chưa được xác thực theo cơ chế của ứng dụng |
-| `403 Forbidden` | Khi authorization từ chối | Danh tính hiện tại không đủ quyền hoặc request bị chặn bởi bảo vệ khác như CSRF |
+| `NoSuchBeanDefinitionException` | During test context creation | Service bean not found |
+| `NoUniqueBeanDefinitionException` | During service resolution | Multiple matching beans, unable to pick one |
+| `UsernameNotFoundException` | When factory calls service | Username does not exist in the selected source |
+| `401 Unauthorized` | When request passes through filter chain | Unauthenticated per the application's mechanism |
+| `403 Forbidden` | When authorization denies access | Current identity lacks permission or request is blocked by another guard such as CSRF |
 
-Nếu muốn kiểm tra HTTP 401 cho khách, hãy dùng `@WithAnonymousUser` hoặc gửi request không có credential qua filter chain, tùy mục tiêu. Nếu muốn kiểm tra đăng nhập với username không tồn tại, gửi credential qua endpoint xác thực và kiểm tra entry point/response. Đừng dùng lỗi fixture của `@WithUserDetails` để thay thế cho test HTTP.
+To test HTTP `401` for guests, use `@WithAnonymousUser` or send a request without credentials through the filter chain, depending on your goal. To test login with a nonexistent username, submit credentials to the authentication endpoint and check the entry point/response. Never use a `@WithUserDetails` fixture error as a substitute for an HTTP test.
 
-## 10. Dùng trong @WebMvcTest và test slice
+## 10. Using in `@WebMvcTest` and Test Slices
 
-`@WebMvcTest` chỉ nạp một phần ApplicationContext để kiểm thử MVC. Bean `UserDetailsService` và repository có thể không được tự động nạp. Ngay cả khi username có trong database, annotation vẫn thất bại nếu service không hiện diện trong context slice.
+`@WebMvcTest` loads only a slice of the `ApplicationContext` for MVC testing. `UserDetailsService` beans and repositories may not be auto-loaded. Even if the username exists in the database, the annotation still fails if the service is absent from the context slice.
 
-Các cách xử lý:
+Ways to handle this:
 
-| Cách | Phù hợp khi |
+| Approach | When Suitable |
 | --- | --- |
-| `@SpringBootTest` | Cần service, repository, datasource và security config thật |
-| `@Import(AccountDetailsService.class)` | Muốn nạp implementation service vào MVC slice |
-| `@MockitoBean` hoặc `@MockBean` cho repository | Muốn test service thật nhưng cô lập persistence |
-| `@TestConfiguration` cung cấp UserDetailsService | Muốn tạo một nguồn user kiểm soát được cho test slice |
-| `@WithMockUser` | Chỉ cần principal và authorities giả, không cần service thật |
+| `@SpringBootTest` | Need real services, repositories, datasource, and security config |
+| `@Import(AccountDetailsService.class)` | Want to include the service implementation in the MVC slice |
+| `@MockitoBean` or `@MockBean` for repository | Want to test the real service while isolating persistence |
+| `@TestConfiguration` providing `UserDetailsService` | Want a controlled user source for a slice test |
+| `@WithMockUser` | Only need a mock principal and authorities without a real service |
 
-Ví dụ với service thật và repository mock:
+Example with a real service and mocked repository:
 
 ```java
 @WebMvcTest(AccountController.class)
@@ -405,16 +405,16 @@ class AccountControllerSliceTest {
         setupBefore = TestExecutionEvent.TEST_EXECUTION
     )
     void accountIsLoadedFromStubbedRepository() throws Exception {
-        // Stub repository trong @BeforeEach trước khi factory tải mai.
+        // Stub repository inside @BeforeEach before the factory loads mai.
     }
 }
 ```
 
-`@MockitoBean` có trong các phiên bản Spring Framework mới; với dự án Spring Boot cũ có thể gặp `@MockBean`. Cần cấu hình bean service có đúng tên và stub repository trước thời điểm `TEST_EXECUTION`. Nếu mục tiêu là truy vấn database thật, dùng integration test với datasource test sẽ phù hợp hơn.
+`@MockitoBean` is available in newer Spring Framework versions; older Spring Boot projects may use `@MockBean`. Ensure the service bean has the exact expected name and stub the repository before `TEST_EXECUTION`. If the goal is querying a real database, an integration test with a test datasource is more appropriate.
 
-## 11. Khi có nhiều UserDetailsService
+## 11. When Multiple `UserDetailsService` Beans Exist
 
-Nếu context có nhiều service, username phải được tìm trong **đúng nguồn**:
+If the context has multiple services, the username must be found in the **selected source**:
 
 ```java
 @Test
@@ -423,7 +423,7 @@ Nếu context có nhiều service, username phải được tìm trong **đúng 
     userDetailsServiceBeanName = "employeeUserDetailsService"
 )
 void loadsEmployee() {
-    // mai phải tồn tại trong nguồn nhân viên.
+    // mai must exist in the employee data source.
 }
 
 @Test
@@ -432,71 +432,71 @@ void loadsEmployee() {
     userDetailsServiceBeanName = "partnerUserDetailsService"
 )
 void loadsPartner() {
-    // mai phải tồn tại trong nguồn đối tác.
+    // mai must exist in the partner data source.
 }
 ```
 
-Hai kho có thể chứa cùng username nhưng một service không nhất thiết tìm thấy dữ liệu của service kia. Nếu chọn nhầm bean, factory có thể ném `UsernameNotFoundException` dù tài khoản có tồn tại ở nguồn khác.
+Both stores may contain the same username, yet one service will not necessarily find the other's data. If the wrong bean is picked, the factory can throw `UsernameNotFoundException` even if the account exists in another source.
 
-Đặt tên service rõ ràng bằng `@Service("...")` hoặc `@Bean(name = "...")`, rồi truyền đúng tên vào `userDetailsServiceBeanName`. Không nhầm tên bean với tên class hoặc qualifier của một dependency khác.
+Name services clearly using `@Service("...")` or `@Bean(name = "...")`, then pass that exact name to `userDetailsServiceBeanName`. Do not confuse the bean name with a class name or a `@Qualifier` on another dependency.
 
-## 12. Trường hợp Reactive
+## 12. Reactive Stack Considerations
 
-`@WithUserDetails` được xây dựng quanh interface đồng bộ `UserDetailsService`. Trong WebFlux, Spring Security dùng Reactor Context để truyền `SecurityContext`, và listener reactive của Spring Security Test hỗ trợ các annotation bảo mật khi test được tích hợp đúng.
+`@WithUserDetails` is built around the synchronous `UserDetailsService` interface. In WebFlux, Spring Security uses the Reactor Context to propagate `SecurityContext`, and Spring Security Test's reactive listener supports security annotations when tests are properly integrated.
 
-Nếu ứng dụng vẫn có bean `UserDetailsService` đồng bộ, có thể dùng annotation trong test Reactive khi context và listener cần thiết được nạp. Nhưng nếu ứng dụng chỉ có `ReactiveUserDetailsService` trả về `Mono<UserDetails>`, factory đồng bộ của `@WithUserDetails` không thể tự gọi service này.
+If the application still provides a synchronous `UserDetailsService` bean, the annotation can be used in Reactive tests when the required context and listeners are loaded. However, if the application only provides a `ReactiveUserDetailsService` returning `Mono<UserDetails>`, `@WithUserDetails`'s synchronous factory cannot invoke it automatically.
 
-Với reactive-only service:
+For reactive-only services:
 
-- Dùng `WebTestClient` cùng `SecurityMockServerConfigurers.mockUser(...)` khi chỉ cần mô phỏng user để kiểm tra authorization.
-- Dùng `mockJwt()` khi endpoint cần principal JWT.
-- Viết fixture/helper Reactive riêng để tạo context dựa trên `ReactiveUserDetailsService` nếu cần kiểm tra việc tải user thật.
-- Test riêng `ReactiveAuthenticationManager` nếu cần xác minh luồng xác thực.
+- Use `WebTestClient` with `SecurityMockServerConfigurers.mockUser(...)` when you only need to simulate a user for authorization testing.
+- Use `mockJwt()` when the endpoint expects a JWT principal.
+- Write dedicated Reactive fixtures/helpers to construct contexts from `ReactiveUserDetailsService` if you need to test real user loading.
+- Test `ReactiveAuthenticationManager` separately if you need to verify the authentication flow.
 
-Không dùng `block()` để ép một service reactive thành đồng bộ chỉ nhằm làm `@WithUserDetails` hoạt động.
+Never use `block()` to force a reactive service into synchronous execution just to make `@WithUserDetails` work.
 
-## 13. Quy trình chẩn đoán khi user không tồn tại đúng lúc
+## 13. Diagnostic Checklist When the User Does Not Exist in Time
 
-Khi test báo không tìm thấy username, kiểm tra theo thứ tự:
+When a test reports that the username could not be found, check in order:
 
-1. **Bean:** tên `userDetailsServiceBeanName` có đúng và bean có trong ApplicationContext không?
-2. **Nguồn dữ liệu:** service có dùng đúng repository/database/tenant mà fixture đã seed không?
-3. **Username:** giá trị có chính xác về chữ hoa/thường, khoảng trắng và quy tắc chuẩn hóa không?
-4. **Thời điểm:** fixture được tạo trước `TEST_METHOD`, hay chỉ trong `@BeforeEach` và cần `TEST_EXECUTION`?
-5. **Transaction:** dữ liệu đã được flush/commit khi cần chưa, service có đọc trong cùng transaction không?
-6. **Test slice:** service và các dependency đã được nạp đầy đủ chưa?
-7. **Listener:** dự án có tùy biến thứ tự `TestExecutionListener` hoặc security test listener không?
+1. **Bean:** is `userDetailsServiceBeanName` correct and is the bean present in the `ApplicationContext`?
+2. **Data source:** is the service querying the same repository/database/tenant that the fixture seeded?
+3. **Username:** does the value match letter case, whitespace, and normalization rules?
+4. **Timing:** was the fixture created before `TEST_METHOD`, or only in `@BeforeEach` requiring `TEST_EXECUTION`?
+5. **Transaction:** has data been flushed/committed when needed, and does the service read within the same transaction?
+6. **Test slice:** were the service and its dependencies fully loaded?
+7. **Listeners:** has the project customized `TestExecutionListener` ordering or security test listeners?
 
-| Dấu hiệu | Hướng điều tra đầu tiên |
+| Symptom | First Investigation Step |
 | --- | --- |
-| Lỗi ngay trước `@BeforeEach` | Chuyển fixture sang giai đoạn sớm hơn hoặc dùng `TEST_EXECUTION` nếu fixture ở `@BeforeEach` |
-| `UsernameNotFoundException` dù đã seed | Kiểm tra đúng bean, datasource, tenant và transaction |
-| `NoSuchBeanDefinitionException` | Kiểm tra test slice và tên bean |
-| Test chạy độc lập được nhưng chạy cả suite thì lỗi | Kiểm tra dữ liệu dùng chung, cleanup và test song song |
-| Service tải được user nhưng HTTP trả `403` | Kiểm tra authorities và chính sách endpoint |
-| HTTP trả `401` | Kiểm tra request có đi qua authentication entry point và danh tính nào đang được thiết lập |
+| Fails right before `@BeforeEach` | Move fixture setup earlier or use `TEST_EXECUTION` if seeded in `@BeforeEach` |
+| `UsernameNotFoundException` despite seeding | Check the selected bean, datasource, tenant, and transaction |
+| `NoSuchBeanDefinitionException` | Check the test slice and bean name |
+| Test passes alone but fails in the full suite | Check shared data, cleanup, and parallel tests |
+| Service loads user yet HTTP returns `403` | Check authorities and endpoint policies |
+| HTTP returns `401` | Check whether the request hits the authentication entry point and what identity is set |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Cho ứng dụng có:
+Given an application with:
 
-- `AccountDetailsService` triển khai `UserDetailsService`.
-- `AccountRepository.findByUsername(username)` đọc từ database test.
-- `GET /accounts/me` yêu cầu `account:read`.
-- Test tạo tài khoản `mai` trong `@BeforeEach`.
+- `AccountDetailsService` implementing `UserDetailsService`.
+- `AccountRepository.findByUsername(username)` reading from a test database.
+- `GET /accounts/me` requiring `account:read`.
+- A test creating account `mai` in `@BeforeEach`.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết test với `@WithUserDetails("mai")` dùng mặc định. Quan sát thời điểm factory chạy và giải thích vì sao tài khoản có thể chưa tồn tại.
-2. Thêm `setupBefore = TestExecutionEvent.TEST_EXECUTION`; xác minh service tải được principal sau `@BeforeEach`.
-3. Chuyển fixture sang `@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)` và so sánh với cách tạo trong `@BeforeEach`.
-4. Bật `@Transactional`, thử `save` và `saveAndFlush`; giải thích khác biệt giữa flush và commit.
-5. Đổi bean được chọn sang một `UserDetailsService` khác; tạo trường hợp username chỉ tồn tại ở nguồn đầu tiên.
-6. Dùng username không tồn tại và xác định lỗi xuất hiện ở giai đoạn thiết lập context, không phải HTTP 401.
-7. Viết một test đăng nhập riêng để kiểm tra password sai qua AuthenticationManager hoặc endpoint xác thực.
+1. Write a test with `@WithUserDetails("mai")` using the defaults. Observe when the factory runs and explain why the account may not exist yet.
+2. Add `setupBefore = TestExecutionEvent.TEST_EXECUTION`; verify the service loads the principal after `@BeforeEach`.
+3. Move fixture creation to `@Sql(executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)` and compare with creating it in `@BeforeEach`.
+4. Enable `@Transactional` and compare `save` vs. `saveAndFlush`; explain the difference between flush and commit.
+5. Switch the selected bean to another `UserDetailsService`; test a case where the username exists only in the first source.
+6. Use a nonexistent username and verify the error occurs during context setup, not as HTTP 401.
+7. Write a separate login test checking an invalid password via `AuthenticationManager` or the authentication endpoint.
 
-**Câu hỏi tự kiểm tra:** Nếu fixture được tạo trong `@BeforeEach`, nên chọn `TEST_METHOD` hay `TEST_EXECUTION` cho `@WithUserDetails`? **Thông thường là `TEST_EXECUTION`**, vì thời điểm này nằm sau `@BeforeEach` và trước thân phương thức test. Nếu dữ liệu đã tồn tại từ script hoặc database trước test method, mặc định `TEST_METHOD` có thể phù hợp.
+**Self-check question:** If fixtures are created in `@BeforeEach`, should you choose `TEST_METHOD` or `TEST_EXECUTION` for `@WithUserDetails`? **Typically `TEST_EXECUTION`**, because that point occurs after `@BeforeEach` and before the test method body. If data already exists from scripts or database seeding prior to the test method, the `TEST_METHOD` default can work.
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-`@WithUserDetails` gọi `UserDetailsService.loadUserByUsername` khi Spring Test thiết lập `SecurityContext`; username phải tồn tại trong nguồn dữ liệu mà service được chọn truy cập **trước thời điểm đó**. Mặc định `TEST_METHOD` chạy trước `@BeforeEach`, nên fixture được tạo trong `@BeforeEach` thường cần `setupBefore = TEST_EXECUTION`. Có thể seed sớm bằng `@Sql` hoặc dữ liệu khởi tạo, nhưng phải chú ý transaction, cleanup và test slice. Lỗi không tìm thấy user ở giai đoạn setup không phải HTTP `401`; và việc tải được `UserDetails` cũng không chứng minh mật khẩu đã được xác thực.
+`@WithUserDetails` calls `UserDetailsService.loadUserByUsername` when Spring Test sets up `SecurityContext`; the username must exist in the data source accessed by the chosen service **before that moment**. The default `TEST_METHOD` runs before `@BeforeEach`, so fixtures created in `@BeforeEach` usually require `setupBefore = TEST_EXECUTION`. You can seed earlier with `@Sql` or pre-initialized data, while paying attention to transactions, cleanup, and test slices. A missing-user error during setup is not HTTP `401`; likewise, loading `UserDetails` does not prove passwords were authenticated.

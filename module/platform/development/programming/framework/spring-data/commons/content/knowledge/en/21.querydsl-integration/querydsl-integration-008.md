@@ -1,22 +1,22 @@
-# Giới hạn Querydsl extension so với API truy vấn đầy đủ của store
+# Querydsl Extension Limits Compared to Full Store Query APIs
 
-Một repository có thể nhận `Predicate` của Querydsl mà vẫn không cho phép caller quyết định toàn bộ cấu trúc truy vấn. Phân biệt hai mức này giúp tránh cố biến một bộ lọc thành công cụ cho mọi yêu cầu về join, báo cáo, tải quan hệ hoặc thao tác dữ liệu hàng loạt.
+A repository can accept a Querydsl `Predicate` and still not let the caller dictate the entire query structure. Distinguishing these two levels helps avoid trying to turn a filter mechanism into a tool for every join, report, relationship-fetching, or bulk data operation requirement.
 
-Bài học thuộc chương **Tích hợp Querydsl** của **SPRING_DATA_COMMONS**. Trọng tâm là ranh giới giữa abstraction dùng chung của Spring Data và API truy vấn của module lưu trữ cụ thể. Các ví dụ thực thi chọn Spring Data JPA; với store khác, cần chọn integration và API tương ứng.
+This lesson belongs to the **Querydsl Integration** chapter of **SPRING_DATA_COMMONS**. The focus is the boundary between Spring Data's shared abstraction and the query API of a specific store module. Execution examples use Spring Data JPA; for other stores, choose the corresponding integration and API.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích những gì `QuerydslPredicateExecutor` cho phép cấu hình.
-- Phân biệt predicate lọc bản ghi với cấu trúc SELECT, FROM, JOIN và GROUP BY.
-- Nhận biết những khả năng có thể được mở rộng qua fluent query tùy phiên bản.
-- Chuyển yêu cầu vượt phạm vi executor sang repository fragment.
-- Kiểm tra đúng kết quả, số lượng, cách tải quan hệ và chi phí truy vấn.
+- Explain what `QuerydslPredicateExecutor` allows configuring.
+- Distinguish record-filtering predicates from SELECT, FROM, JOIN, and GROUP BY structures.
+- Recognize capabilities that may be extended through fluent queries depending on version.
+- Move requirements beyond executor scope into a repository fragment.
+- Verify results, counts, relationship loading, and query cost properly.
 
-## 1. “Querydsl extension” trong Spring Data là gì?
+## 1. What Is the "Querydsl Extension" in Spring Data?
 
-Trong bài, “Querydsl extension” chủ yếu chỉ khả năng repository triển khai `QuerydslPredicateExecutor<T>`.
+In this lesson, "Querydsl extension" primarily refers to a repository's capability to implement `QuerydslPredicateExecutor<T>`.
 
-Ví dụ với JPA:
+Example with JPA:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -28,14 +28,14 @@ public interface CustomerRepository
 }
 ~~~
 
-Giả định:
+Assumptions:
 
-- `Customer` là entity JPA được ánh xạ hợp lệ.
-- Q-type đã được sinh đúng và có thể được integration tìm thấy.
-- Dependency Querydsl, processor và module Spring Data tương thích.
-- Store và loại truy vấn hỗ trợ những biểu thức được sử dụng.
+- `Customer` is a validly mapped JPA entity.
+- Q-types have been generated properly and are discoverable by the integration.
+- Querydsl dependencies, processor, and Spring Data module are compatible.
+- The store and query type support the expressions used.
 
-Caller có thể xây điều kiện:
+The caller can build conditions:
 
 ~~~java
 QCustomer customer = QCustomer.customer;
@@ -44,7 +44,7 @@ Predicate predicate = customer.active.isTrue()
     .and(customer.displayName.containsIgnoreCase("an"));
 ~~~
 
-Sau đó yêu cầu repository thực thi:
+Then ask the repository to execute:
 
 ~~~java
 Page<Customer> result = repository.findAll(
@@ -57,111 +57,111 @@ Page<Customer> result = repository.findAll(
 );
 ~~~
 
-Đây là một cách dùng có giá trị: caller mô tả **điều kiện chọn khách hàng**, còn implementation xây truy vấn cho kiểu miền `Customer`.
+This is a valuable usage pattern: the caller describes the **condition selecting customers**, while the implementation constructs a query for the domain type `Customer`.
 
-Nhưng caller chưa cung cấp một đối tượng truy vấn hoàn chỉnh có thể tùy ý đổi nguồn dữ liệu, chọn biểu thức tổng hợp hoặc thêm fetch join.
+However, the caller has not supplied a complete query object that can arbitrarily swap data sources, select aggregate expressions, or add fetch joins.
 
-### 1.1. Phân biệt ba lớp tên gọi
+### 1.1. Distinguishing Three Layers of Naming
 
-| Lớp | Vai trò |
+| Layer | Role |
 |---|---|
-| Querydsl core và Q-type | Tạo đường dẫn, biểu thức có kiểu và predicate |
-| Spring Data Querydsl extension | Đưa predicate vào các thao tác repository đã được định nghĩa |
-| API truy vấn của backend | Xây và thực thi cấu trúc truy vấn phù hợp công nghệ lưu trữ |
+| Querydsl core and Q-types | Creates paths, typed expressions, and predicates |
+| Spring Data Querydsl extension | Passes predicates into predefined repository operations |
+| Backend query API | Builds and executes query structures suited to the storage technology |
 
-Trong một ứng dụng JPA, API truy vấn có thể là Querydsl JPA với `JPAQueryFactory`, JPA Criteria hoặc JPQL. Khi cần khả năng SQL đặc thù, có thể phải đi tới API SQL hoặc truy vấn native phù hợp.
+In a JPA application, the query API might be Querydsl JPA with `JPAQueryFactory`, JPA Criteria, or JPQL. When database-specific SQL features are needed, you may need an SQL API or appropriate native query.
 
-Trong MongoDB, aggregation pipeline có mô hình khác với JPQL. Một repository nhận predicate không tự trở thành công cụ tạo mọi pipeline.
+In MongoDB, the aggregation pipeline has a different model from JPQL. A repository accepting predicates does not automatically become a tool for building arbitrary pipelines.
 
-“API đầy đủ” vì vậy luôn phải hiểu trong phạm vi backend cụ thể. Querydsl JPA cung cấp nhiều quyền xây dựng truy vấn hơn executor, nhưng vẫn chịu giới hạn của JPQL, provider và cơ sở dữ liệu.
+"Full API" must therefore always be understood within the scope of a specific backend. Querydsl JPA offers far more query-building control than the executor, yet remains bounded by JPQL, the provider, and the database.
 
-## 2. Executor cho phép làm gì?
+## 2. What Does the Executor Allow?
 
-Những thao tác phổ biến của `QuerydslPredicateExecutor` gồm:
+Common operations on `QuerydslPredicateExecutor` include:
 
-| Thao tác | Hợp đồng chính |
+| Operation | Primary Contract |
 |---|---|
-| `findOne(predicate)` | Tìm kết quả duy nhất nếu có |
-| `findAll(predicate)` | Lấy các entity gốc khớp điều kiện |
-| `findAll(predicate, sort)` | Lọc và sắp xếp |
-| `findAll(predicate, pageable)` | Lọc và phân trang |
-| Các overload dùng `OrderSpecifier` | Sắp xếp qua biểu thức Querydsl theo API hỗ trợ |
-| `count(predicate)` | Đếm entity gốc khớp điều kiện |
-| `exists(predicate)` | Kiểm tra có kết quả khớp |
+| `findOne(predicate)` | Find the unique result if present |
+| `findAll(predicate)` | Fetch root entities matching the condition |
+| `findAll(predicate, sort)` | Filter and sort |
+| `findAll(predicate, pageable)` | Filter and paginate |
+| `OrderSpecifier` overloads | Sort via Querydsl expressions per supported API |
+| `count(predicate)` | Count root entities matching the condition |
+| `exists(predicate)` | Check whether a matching result exists |
 
-Ở các phiên bản hỗ trợ, còn có phương thức `findBy(predicate, queryFunction)` để cấu hình cách lấy kết quả qua fluent query.
+In supporting versions, there is also `findBy(predicate, queryFunction)` to configure how results are retrieved via a fluent query.
 
-Điểm chung là executor làm việc từ một kiểu miền gốc và một tập thao tác đã có sẵn. Nó không nhận trực tiếp một đối tượng `JPAQuery` với mọi cấu hình mà caller đã xây.
+What they share is that the executor operates on a root domain type and a predefined set of operations. It does not directly accept a `JPAQuery` object carrying arbitrary caller-configured clauses.
 
-### 2.1. Không đồng nhất giới hạn executor với giới hạn Querydsl
+### 2.1. Do Not Equate Executor Limits with Querydsl Limits
 
-Có thể viết:
+You can write:
 
 ~~~java
 BooleanExpression adults = customer.age.goe(18);
 ~~~
 
-Điều này chứng minh Querydsl biểu đạt được điều kiện tuổi.
+This proves Querydsl can express the age condition.
 
-Nó không chứng minh executor có một tham số để cấu hình:
+It does not prove the executor has a parameter to configure:
 
 ~~~text
-SELECT một biểu thức SUM
-FROM nhiều nguồn
-JOIN theo cấu trúc tùy chọn
-GROUP BY khách hàng
-HAVING tổng tiền vượt ngưỡng
+SELECT a SUM expression
+FROM multiple sources
+JOIN with custom structure
+GROUP BY customer
+HAVING total amount exceeds threshold
 ~~~
 
-`Predicate` là một phần của truy vấn, thường đóng vai trò điều kiện. Một truy vấn đầy đủ còn có nguồn dữ liệu, danh sách chọn, join, nhóm, tổng hợp, thứ tự và các tùy chọn thực thi.
+`Predicate` is one part of a query, typically acting as the condition. A full query also involves data sources, selection lists, joins, grouping, aggregations, ordering, and execution options.
 
-## 3. Bản đồ khả năng và giới hạn
+## 3. Map of Capabilities and Limits
 
-| Yêu cầu | Extension repository | Khi cần API truy vấn khác |
+| Requirement | Repository Extension | When Another Query API Is Needed |
 |---|---|---|
-| Lọc theo thuộc tính entity gốc | Phù hợp | Khi biểu thức không được module hỗ trợ |
-| Nhóm AND, OR, NOT | Predicate có thể diễn đạt | Khi cần thêm cấu trúc truy vấn ngoài điều kiện |
-| Sắp xếp và phân trang | Có các thao tác tương ứng | Khi cần chiến lược phân trang hoặc count đặc thù |
-| Trả entity gốc | Là đường dùng phổ biến | Khi kết quả là mô hình tổng hợp khác |
-| Projection qua fluent query | Có thể có tùy phiên bản và module | Khi cần danh sách SELECT tùy ý hoặc aggregate |
-| Duyệt đường dẫn quan hệ | Có thể làm phát sinh cách truy vấn tương ứng của backend | Khi cần kiểm soát join rõ ràng |
-| Subquery bên trong predicate | Có thể dùng nếu backend và integration hỗ trợ | Khi toàn bộ truy vấn vượt khả năng executor |
-| Fetch join | Không có tham số chung để caller cấu hình tùy ý | Query API hoặc cơ chế tải quan hệ riêng của module |
-| GROUP BY, HAVING | Không có thao tác chung để thiết lập cấu trúc này | Query API hỗ trợ tổng hợp |
-| Bulk UPDATE, DELETE qua biểu thức Querydsl | Không thuộc hợp đồng predicate executor | API cập nhật/xóa phù hợp |
-| CTE, window function, cú pháp riêng của database | Không thuộc hợp đồng chung | API và backend hỗ trợ tính năng đó |
+| Filter by root entity properties | Well suited | When an expression is unsupported by the module |
+| AND, OR, NOT groups | Expressible by predicate | When query structure changes beyond conditions |
+| Sorting and pagination | Corresponding operations exist | When custom pagination or count strategies are needed |
+| Returning root entities | Common usage path | When the result is a different aggregate model |
+| Projection via fluent query | May be available depending on version and module | When arbitrary SELECT lists or aggregates are needed |
+| Traversing relationship paths | May trigger corresponding backend query behavior | When explicit join control is required |
+| Subqueries inside a predicate | Usable if supported by backend and integration | When the entire query exceeds executor capabilities |
+| Fetch join | No general parameter for arbitrary caller configuration | Module-specific query API or relationship loading mechanism |
+| GROUP BY, HAVING | No general operation to define this structure | Query API supporting aggregation |
+| Bulk UPDATE, DELETE via Querydsl expressions | Outside predicate executor contract | Appropriate update/delete API |
+| CTEs, window functions, database-specific syntax | Outside the shared contract | API and backend supporting that feature |
 
-Bảng này tránh hai cách hiểu sai:
+This table avoids two misconceptions:
 
-- “Có Querydsl extension thì có toàn bộ khả năng Querydsl.”
-- “Executor không cho cấu hình join nên mọi predicate liên quan quan hệ hoặc subquery đều không dùng được.”
+- "Having the Querydsl extension gives all of Querydsl's capabilities."
+- "Because the executor does not expose join configuration, no predicate involving relationships or subqueries can work."
 
-Cần xem chính xác điều gì đang nằm trong predicate và điều gì yêu cầu thay đổi cấu trúc truy vấn do implementation quản lý.
+Examine carefully what sits inside the predicate versus what requires changing the query structure managed by the implementation.
 
-## 4. Quan hệ và subquery: ranh giới cần hiểu chính xác
+## 4. Relationships and Subqueries: Boundaries to Understand Precisely
 
-### 4.1. Đường dẫn quan hệ không phải quyền điều khiển mọi join
+### 4.1. A Relationship Path Is Not Full Control Over Joins
 
-Giả sử `Customer` có `address.city`:
+Suppose `Customer` has `address.city`:
 
 ~~~java
 Predicate predicate = customer.address.city.eq("Ha Noi");
 ~~~
 
-Nếu ánh xạ và backend hỗ trợ, điều kiện có thể được chuyển thành truy vấn tương ứng. Trong JPA, việc truy cập quan hệ có thể kéo theo ngữ nghĩa join của JPQL/provider.
+If mapping and backend support it, the condition can be translated into an appropriate query. In JPA, accessing a relationship may entail JPQL/provider join semantics.
 
-Nhưng biểu thức trên không cho caller chỉ định đầy đủ:
+However, the expression above does not let the caller explicitly dictate:
 
-- Join nào phải là LEFT JOIN hay INNER JOIN.
-- Điều kiện nào phải nằm ở ON thay vì WHERE.
-- Quan hệ nào phải được fetch cùng entity gốc.
-- Cách tránh trùng root khi join quan hệ nhiều phần tử.
+- Which join must be LEFT JOIN vs. INNER JOIN.
+- Which conditions belong in ON rather than WHERE.
+- Which relationships must be fetched alongside the root entity.
+- How to avoid duplicating roots when joining a to-many relationship.
 
-Do đó, không dùng sự tồn tại của đường dẫn lồng nhau để suy ra quyền kiểm soát toàn bộ chiến lược join.
+Therefore, do not use the existence of a nested path to infer control over the entire join strategy.
 
-### 4.2. Một predicate có thể chứa EXISTS
+### 4.2. A Predicate Can Contain EXISTS
 
-Giả sử `PurchaseOrder` có quan hệ `customer` và trạng thái `PAID`. Với Querydsl JPA và backend hỗ trợ truy vấn tương ứng:
+Suppose `PurchaseOrder` has a `customer` relationship and status `PAID`. With Querydsl JPA and a backend supporting the corresponding query:
 
 ~~~java
 import com.querydsl.core.types.Predicate;
@@ -185,15 +185,15 @@ Predicate predicate = customer.active.isTrue()
 Iterable<Customer> customers = repository.findAll(predicate);
 ~~~
 
-Ý định là chọn khách hàng đang hoạt động và có ít nhất một đơn đã thanh toán.
+The intent is to select active customers who have at least one paid order.
 
-Đây là ví dụ một phần cấu trúc subquery được gói trong predicate. Nó không biến kết quả thành báo cáo tổng doanh thu, không thay đổi danh sách SELECT của truy vấn ngoài và không cho caller tùy ý cấu hình fetch join.
+This is an example of a subquery structure encapsulated inside a predicate. It does not turn the output into a total-revenue report, change the outer query's SELECT list, or let the caller configure fetch joins arbitrarily.
 
-Các Q-type và root trong biểu thức phải khớp mô hình mà executor sử dụng. Biểu thức hợp lệ về kiểu vẫn cần được kiểm chứng trên adapter thực tế.
+Q-types and roots in the expression must match the model used by the executor. A type-valid expression still needs verification against the actual adapter.
 
-## 5. Fluent query mở rộng cách lấy kết quả nhưng có phạm vi
+## 5. Fluent Queries Extend Result Retrieval Within Bounds
 
-Nếu phiên bản `QuerydslPredicateExecutor` và module hỗ trợ:
+If the version of `QuerydslPredicateExecutor` and the module support it:
 
 ~~~java
 public interface CustomerView {
@@ -211,43 +211,43 @@ List<CustomerView> rows = repository.findBy(
 );
 ~~~
 
-Ví dụ giả định module hỗ trợ interface projection cho đường dùng này.
+This example assumes the module supports interface projections for this execution path.
 
-Điều đó cho thấy không nên khẳng định executor “chỉ có thể trả entity và không bao giờ có projection”. Khả năng còn phụ thuộc API fluent và implementation.
+It shows you should not claim the executor "can only return entities and never projections." Capabilities depend on the fluent API and implementation.
 
-Tuy nhiên, chuyển sang một projection của thuộc tính entity khác với xây dựng:
+However, switching to a projection of entity properties differs from building:
 
 ~~~text
 customerId, customerName, SUM(order.totalAmount)
 GROUP BY customerId, customerName
-HAVING SUM(order.totalAmount) >= ngưỡng
+HAVING SUM(order.totalAmount) >= threshold
 ~~~
 
-Các terminal operation và phương thức cấu hình cụ thể cần được kiểm tra theo phiên bản đang dùng. Có `findBy` không có nghĩa callback là một `JPAQueryFactory` thu nhỏ với mọi thao tác của Querydsl JPA.
+Specific terminal operations and configuration methods must be verified for the version in use. Having `findBy` does not mean the callback is a miniature `JPAQueryFactory` with every Querydsl JPA operation.
 
-## 6. Ví dụ vượt phạm vi executor: báo cáo doanh thu
+## 6. Example Beyond Executor Scope: Revenue Report
 
-Yêu cầu:
+Requirement:
 
-> Tìm các khách hàng đang hoạt động có đơn đã thanh toán trong một khoảng thời gian; tính tổng doanh thu mỗi khách; chỉ lấy các tổng đạt ngưỡng và sắp xếp giảm dần theo doanh thu.
+> Find active customers who have paid orders within a time period; compute total revenue per customer; include only totals meeting a threshold, and sort descending by revenue.
 
-Mô hình minh họa:
+Sample model:
 
-| Kiểu | Thuộc tính cần dùng |
+| Type | Properties Needed |
 |---|---|
 | `Customer` | `id: Long`, `displayName: String`, `active: Boolean` |
 | `PurchaseOrder` | `id: Long`, `customer: Customer`, `status: OrderStatus`, `totalAmount: BigDecimal`, `placedAt: Instant` |
-| `OrderStatus` | Có giá trị `PAID` |
+| `OrderStatus` | Has value `PAID` |
 
-Giả định:
+Assumptions:
 
-- `totalAmount` và `placedAt` không null.
-- Toàn bộ số tiền được cộng trong cùng đơn vị tiền tệ.
-- Khoảng thời gian có dạng `[fromInclusive, toExclusive)`.
-- Báo cáo chỉ xét khách hàng có ít nhất một đơn PAID trong kỳ.
-- Cấu hình Querydsl JPA có Q-type cho cả hai entity.
+- `totalAmount` and `placedAt` are non-null.
+- All amounts are summed in the same currency unit.
+- The time period has the half-open shape `[fromInclusive, toExclusive)`.
+- The report considers only customers with at least one PAID order in the period.
+- The Querydsl JPA setup has Q-types for both entities.
 
-Một predicate có thể mô tả các điều kiện:
+A predicate can describe the conditions:
 
 ~~~text
 customer.active = true
@@ -256,7 +256,7 @@ order.placedAt >= fromInclusive
 order.placedAt < toExclusive
 ~~~
 
-Nhưng để tạo báo cáo, còn cần:
+Yet to produce the report, you also need:
 
 ~~~text
 SELECT customer.id, customer.displayName, SUM(order.totalAmount)
@@ -267,11 +267,11 @@ HAVING SUM(order.totalAmount) >= minimumRevenue
 ORDER BY SUM(order.totalAmount) DESC, customer.id ASC
 ~~~
 
-Đây là sự thay đổi về **hình dạng kết quả và cấu trúc truy vấn**, không chỉ là thêm điều kiện vào một lần `findAll` trả `Customer`.
+This is a change in **result shape and query structure**, not merely adding a condition to a `findAll` returning `Customer`.
 
-## 7. Đóng gói truy vấn đầy đủ trong repository fragment
+## 7. Encapsulating the Full Query in a Repository Fragment
 
-### 7.1. Khai báo kiểu kết quả
+### 7.1. Declaring the Result Type
 
 ~~~java
 import java.math.BigDecimal;
@@ -305,9 +305,9 @@ public final class CustomerRevenue {
 }
 ~~~
 
-Đây là DTO của một dòng báo cáo, không phải một entity khách hàng được thêm tạm thuộc tính tổng tiền.
+This is a report-row DTO, not a customer entity temporarily given a total-amount property.
 
-### 7.2. Định nghĩa hợp đồng fragment
+### 7.2. Defining the Fragment Contract
 
 ~~~java
 import java.math.BigDecimal;
@@ -325,7 +325,7 @@ public interface CustomerReportRepository {
 }
 ~~~
 
-Repository chính kết hợp cả thao tác chung lẫn truy vấn riêng:
+The main repository combines both common operations and the custom query:
 
 ~~~java
 public interface CustomerRepository
@@ -335,11 +335,11 @@ public interface CustomerRepository
 }
 ~~~
 
-Các ví dụ là những đoạn mã ở các file riêng trong cùng package ứng dụng phù hợp. Các import repository đã được giới thiệu ở phần trước.
+Examples represent snippets in separate files within the appropriate application package. Repository imports were introduced earlier.
 
-### 7.3. Triển khai bằng Querydsl JPA
+### 7.3. Implementing with Querydsl JPA
 
-Ví dụ dưới đây dùng hệ annotation/API `jakarta.persistence`. Dự án dùng hệ persistence khác phải chọn cấu hình dependency tương thích; không trộn hai hệ chỉ bằng cách đổi một import.
+The example below uses the `jakarta.persistence` annotation/API system. Projects using another persistence system must select compatible dependency settings; do not mix two systems merely by changing one import.
 
 ~~~java
 import java.math.BigDecimal;
@@ -375,20 +375,20 @@ public class CustomerReportRepositoryImpl
         if (fromInclusive == null || toExclusive == null
                 || !fromInclusive.isBefore(toExclusive)) {
             throw new IllegalArgumentException(
-                "Khoảng thời gian phải có đầu nhỏ hơn cuối"
+                "Start of time range must be before end"
             );
         }
 
         if (minimumRevenue == null
                 || minimumRevenue.signum() < 0) {
             throw new IllegalArgumentException(
-                "Ngưỡng doanh thu phải là số không âm"
+                "Minimum revenue threshold must be non-negative"
             );
         }
 
         if (limit < 1 || limit > 1000) {
             throw new IllegalArgumentException(
-                "Giới hạn phải nằm trong khoảng 1 đến 1000"
+                "Limit must be between 1 and 1000"
             );
         }
 
@@ -428,134 +428,134 @@ public class CustomerReportRepositoryImpl
 }
 ~~~
 
-Tên implementation theo quy ước fragment `CustomerReportRepository` cộng hậu tố `Impl`. Việc phát hiện fragment còn phụ thuộc package scanning và cấu hình repository của ứng dụng.
+The implementation name follows the fragment convention `CustomerReportRepository` plus the `Impl` suffix. Fragment discovery also depends on package scanning and the application's repository configuration.
 
-Truy vấn này cho caller một hợp đồng nghiệp vụ hẹp: lấy báo cáo doanh thu với tham số đã kiểm tra. Các chi tiết join, aggregate và projection nằm trong implementation.
+This query gives the caller a narrow business contract: fetch a revenue report with validated parameters. Join, aggregate, and projection details remain inside the implementation.
 
-### 7.4. Những quyết định cần đọc trong ví dụ
+### 7.4. Decisions to Read in the Example
 
-| Thành phần | Quyết định |
+| Component | Decision |
 |---|---|
-| `from(order)` | Bắt đầu từ các đơn hàng, không bắt đầu từ danh sách khách không có đơn |
-| `join(order.customer, customer)` | Liên kết đơn với khách để lọc và lấy thông tin |
-| `where(...)` | Loại đơn ngoài kỳ, sai trạng thái hoặc thuộc khách không hoạt động |
-| `groupBy(...)` | Một nhóm cho mỗi khách hàng |
-| `having(...)` | Lọc sau khi đã cộng doanh thu |
-| `orderBy(...)` | Xếp theo doanh thu, thêm id để phân biệt trường hợp bằng nhau |
-| `limit(limit)` | Giới hạn số dòng báo cáo trả về |
-| `Projections.constructor` | Tạo DTO từ các biểu thức SELECT |
+| `from(order)` | Starts from orders rather than from customers who have no orders |
+| `join(order.customer, customer)` | Links orders to customers for filtering and reading info |
+| `where(...)` | Excludes out-of-range orders, wrong statuses, or inactive customers |
+| `groupBy(...)` | One group per customer |
+| `having(...)` | Filters after summing revenue |
+| `orderBy(...)` | Orders by revenue, adding id to break ties |
+| `limit(limit)` | Caps the number of report rows returned |
+| `Projections.constructor` | Constructs the DTO from SELECT expressions |
 
-Nếu cần hiển thị cả khách không có đơn với doanh thu bằng 0, hợp đồng và truy vấn phải thay đổi. Không chỉ bỏ một điều kiện trong WHERE rồi giả định kết quả sẽ tự có những khách đó.
+If you need to include customers with no orders at zero revenue, the contract and query must change. Do not merely remove a WHERE condition and assume those customers will appear automatically.
 
-### 7.5. Constructor projection cũng có giới hạn kiểm tra kiểu
+### 7.5. Constructor Projections Also Have Type-Checking Limits
 
-Các đường dẫn như `order.totalAmount` có kiểu. Nhưng `Projections.constructor` không biến mọi sai lệch giữa danh sách biểu thức và constructor DTO thành lỗi biên dịch.
+Paths like `order.totalAmount` are typed. Yet `Projections.constructor` does not turn every mismatch between the expression list and the DTO constructor into a compile-time error.
 
-Cần xác nhận constructor khớp kiểu và thứ tự đối số. Những lựa chọn projection có sinh metadata riêng có thể tăng mức kiểm tra, nhưng cần thêm cấu hình sinh mã và đánh đổi về phụ thuộc. Với mọi cách, vẫn phải kiểm tra kết quả ánh xạ.
+Verify that constructor parameter types and order match. Projection options that generate dedicated metadata can increase checking, at the cost of additional code-generation configuration and dependencies. In every approach, still test the mapped output.
 
-## 8. Count của báo cáo khác count của entity gốc
+## 8. Report Count Differs from Root Entity Count
 
-Giả sử trong kỳ có:
+Suppose within the period there are:
 
-| Khách | Các đơn PAID | Tổng |
+| Customer | PAID Orders | Total |
 |---|---|---|
-| C01 | 80 và 70 | 150 |
+| C01 | 80 and 70 | 150 |
 | C02 | 200 | 200 |
 | C03 | 90 | 90 |
 
-Với ngưỡng 100:
+With threshold 100:
 
-- Có 4 dòng đơn hàng.
-- Có 3 khách hàng có đơn PAID.
-- Có 2 nhóm doanh thu đạt ngưỡng.
+- There are 4 order rows.
+- There are 3 customers with PAID orders.
+- There are 2 revenue groups meeting the threshold.
 
-Nếu phân trang báo cáo, tổng số phần tử hợp lệ là **2 nhóm**, không phải 4 đơn hoặc 3 khách.
+If paginating the report, the valid total number of elements is **2 groups**, not 4 orders or 3 customers.
 
-Một lời gọi `repository.count(predicate)` trên repository `Customer` đếm theo hợp đồng entity gốc. Nó không tự biết cần đếm số nhóm còn lại sau HAVING trong truy vấn báo cáo riêng.
+Calling `repository.count(predicate)` on the `Customer` repository counts under the root entity contract. It does not automatically know to count the remaining groups after HAVING in a separate report query.
 
-Tương tự, `countDistinct(customer.id)` chỉ theo điều kiện trước tổng hợp chưa chắc bằng số nhóm sau HAVING.
+Similarly, `countDistinct(customer.id)` using only pre-aggregation conditions may not equal the number of groups after HAVING.
 
-Với truy vấn grouped phức tạp, cần thiết kế truy vấn count đúng cùng ngữ nghĩa. Một số cách đếm qua bảng dẫn xuất hoặc CTE có thể không diễn đạt được bằng JPQL chuẩn; khi đó phải chọn phương án phù hợp backend thay vì ép vào một API không hỗ trợ.
+For complex grouped queries, design a count query with matching semantics. Some ways of counting via derived tables or CTEs may not be expressible in standard JPQL; in that case choose a backend-appropriate approach rather than forcing it into an unsupported API.
 
-Nếu sản phẩm chỉ cần danh sách top N và không cần tổng số nhóm, hợp đồng trả `List<CustomerRevenue>` có giới hạn có thể đã đủ. Đừng tạo `Page` với một tổng số suy đoán từ truy vấn count không tương đương.
+If the product only needs a top-N list and not a total group count, a bounded `List<CustomerRevenue>` contract may suffice. Do not construct a `Page` with an estimated total from a non-equivalent count query.
 
-## 9. Join để lọc không đồng nghĩa fetch quan hệ
+## 9. Joining to Filter Is Not the Same as Fetching Relationships
 
-Một truy vấn chọn `Customer` theo điều kiện liên quan tới đơn hàng không tự bảo đảm collection đơn hàng đã được tải.
+A query selecting `Customer` via a condition on orders does not guarantee the orders collection has been loaded.
 
-Cần phân biệt:
+Distinguish:
 
-| Mục đích | Câu hỏi |
+| Purpose | Question |
 |---|---|
-| Join hoặc EXISTS để lọc | Khách hàng nào thỏa điều kiện? |
-| Fetch quan hệ | Những dữ liệu liên quan nào được tải cùng kết quả? |
-| Projection DTO | Cần các giá trị nào để dựng dòng kết quả? |
+| Join or EXISTS for filtering | Which customers satisfy the condition? |
+| Relationship fetching | Which related data is loaded alongside the result? |
+| DTO projection | Which values are needed to build a result row? |
 
-Trả entity rồi truy cập quan hệ lazy có thể tạo thêm truy vấn. Predicate đúng chưa đủ để chứng minh đường đọc đã tránh N+1.
+Returning entities and then accessing lazy relationships can trigger additional queries. A correct predicate is not enough to prove a read path avoids N+1.
 
-Hợp đồng chung của executor không có tham số để caller tùy ý thêm fetch join. Module JPA có thể cung cấp cơ chế riêng như entity graph, metadata phương thức hoặc query API tùy chỉnh. Cần kiểm tra cách áp dụng của integration, không suy rằng annotation hoặc graph sẽ có hiệu lực trong mọi đường gọi.
+The executor's general contract has no parameter for callers to add arbitrary fetch joins. The JPA module may provide separate mechanisms such as entity graphs, method metadata, or custom query APIs. Verify how the integration applies them rather than assuming an annotation or graph takes effect on every call path.
 
-### 9.1. Fetch collection cùng phân trang cần thiết kế riêng
+### 9.1. Fetching Collections with Pagination Requires Custom Design
 
-Join một customer với nhiều orders có thể tạo nhiều dòng cho một customer. Áp dụng giới hạn trên các dòng join không nhất thiết tạo đúng một trang customer hoàn chỉnh.
+Joining one customer with many orders can produce multiple rows for a single customer. Applying a limit across joined rows does not necessarily yield a complete page of customers.
 
-Tùy provider và cấu hình, phân trang kết hợp fetch collection có thể dẫn tới cảnh báo, giới hạn trong bộ nhớ hoặc lỗi. Thêm DISTINCT không tự giải quyết toàn bộ mâu thuẫn giữa số dòng join và số entity gốc.
+Depending on provider and configuration, combining pagination with collection fetching can lead to warnings, in-memory limits, or errors. Adding DISTINCT alone does not resolve all conflicts between joined row counts and root entity counts.
 
-Một chiến lược thường cần đánh giá:
+A strategy often worth evaluating:
 
-1. Chọn trang định danh customer theo bộ lọc và thứ tự xác định.
-2. Tải dữ liệu liên quan cho tập định danh đó bằng truy vấn riêng.
-3. Khôi phục thứ tự của trang, vì điều kiện IN không bảo đảm giữ thứ tự đầu vào.
-4. Xác định yêu cầu nhất quán nếu dữ liệu thay đổi giữa hai lượt đọc.
+1. Select a page of customer identifiers using the filter and deterministic ordering.
+2. Fetch related data for that identifier set in a separate query.
+3. Restore page ordering, since an IN condition does not guarantee preserving input order.
+4. Define consistency requirements if data changes between the two reads.
 
-Đây là thiết kế của một đường truy vấn cụ thể. Executor không thể suy ra đầy đủ chiến lược đó chỉ từ một predicate.
+This is the design of a specific query path. The executor cannot infer that entire strategy from a predicate alone.
 
-## 10. API của backend cũng có ranh giới riêng
+## 10. Backend APIs Have Their Own Boundaries Too
 
-### 10.1. Querydsl JPA không phải API cho mọi cú pháp SQL
+### 10.1. Querydsl JPA Is Not an API for Every SQL Construct
 
-`JPAQueryFactory` cung cấp cách xây truy vấn cho mô hình JPA. Nó có thể cho phép kiểm soát SELECT, FROM, JOIN, WHERE, GROUP BY và HAVING rõ hơn executor.
+`JPAQueryFactory` provides a way to build queries for the JPA model. It gives clearer control over SELECT, FROM, JOIN, WHERE, GROUP BY, and HAVING than the executor.
 
-Tuy nhiên, nó vẫn chịu giới hạn của JPQL và provider. Không suy ra rằng có thể dùng mọi CTE, window function, toán tử JSON hoặc cú pháp riêng của database bằng Querydsl JPA tiêu chuẩn.
+Still, it remains subject to JPQL and provider limits. Do not assume you can use every CTE, window function, JSON operator, or database-specific syntax through standard Querydsl JPA.
 
-Khi yêu cầu dựa vào tính năng SQL cụ thể, hãy đánh giá API SQL hoặc truy vấn native phù hợp và xác nhận cách ánh xạ kết quả.
+When requirements rely on specific SQL features, evaluate an SQL API or suitable native query and confirm how results are mapped.
 
-### 10.2. Querydsl SQL dùng mô hình metadata khác
+### 10.2. Querydsl SQL Uses a Different Metadata Model
 
-Metadata truy vấn bảng trong Querydsl SQL không đồng nhất với Q-type entity của Querydsl JPA.
+Table query metadata in Querydsl SQL is not the same as entity Q-types in Querydsl JPA.
 
-Một Q-type JPA đại diện đường dẫn entity; metadata SQL cần thể hiện bảng, cột và các thông tin quan hệ ở cấp SQL. Vì vậy, không lấy một `QCustomer` được sinh cho JPA rồi mặc định coi nó là metadata bảng dùng được ở mọi backend.
+A JPA Q-type represents entity paths; SQL metadata must represent tables, columns, and SQL-level relational info. Therefore, do not take a `QCustomer` generated for JPA and assume it serves as table metadata usable across every backend.
 
-Nếu chuyển từ truy vấn entity sang truy vấn SQL trực tiếp, cần xem lại:
+When moving from entity queries to direct SQL queries, revisit:
 
-- Metadata và cách sinh mã.
-- Ánh xạ kiểu dữ liệu.
-- Cách tham gia giao dịch.
-- Cách dựng kết quả.
-- Những quy tắc trước đây do JPA provider xử lý.
+- Metadata and code generation.
+- Data type mapping.
+- Transaction participation.
+- Result construction.
+- Rules previously handled by the JPA provider.
 
-### 10.3. MongoDB có mô hình truy vấn và aggregation riêng
+### 10.3. MongoDB Has Its Own Query and Aggregation Model
 
-Ở một module có tích hợp Querydsl cho MongoDB, predicate vẫn là abstraction có phạm vi.
+In a module with Querydsl integration for MongoDB, predicates remain a scoped abstraction.
 
-Những yêu cầu như pipeline gồm nhiều bước, `unwind`, nhóm dữ liệu, tính toán trường hoặc lookup cần được diễn đạt bằng API mà module MongoDB hỗ trợ, chẳng hạn các abstraction aggregation phù hợp của `MongoTemplate`.
+Needs such as multi-stage pipelines, `unwind`, grouping, computed fields, or lookups should be expressed using APIs supported by the MongoDB module, such as appropriate `MongoTemplate` aggregation abstractions.
 
-Không chuyển khái niệm “fetch join JPA” nguyên vẹn sang MongoDB. Cũng không suy rằng một predicate repository có thể thay thế toàn bộ aggregation pipeline.
+Do not carry the "JPA fetch join" concept verbatim over to MongoDB. Nor should you assume a predicate repository can replace the entire aggregation pipeline.
 
-### 10.4. Tùy chọn thực thi là khả năng của module
+### 10.4. Execution Options Belong to the Module
 
-Lock, hint, timeout, fetch size, collation và các tùy chọn tương tự không nằm trong một hợp đồng predicate chung áp dụng đồng nhất cho mọi store.
+Locks, hints, timeouts, fetch sizes, collations, and similar options are not part of a uniform predicate contract applied identically across all stores.
 
-Module có thể cung cấp annotation, metadata hoặc API riêng cho một số lựa chọn. Khi cần chúng, phải kiểm tra đường gọi cụ thể có tiếp nhận và thực thi cấu hình không.
+A module may provide dedicated annotations, metadata, or APIs for certain options. When needed, verify that the specific call path honors and executes the configuration.
 
-## 11. Predicate executor không phải API bulk DML
+## 11. Predicate Executor Is Not a Bulk DML API
 
-`QuerydslPredicateExecutor` cung cấp thao tác truy vấn theo predicate. Nó không có hợp đồng chung để caller thực hiện mọi biểu thức UPDATE hoặc DELETE của Querydsl.
+`QuerydslPredicateExecutor` provides predicate-based query operations. It has no shared contract letting callers execute arbitrary Querydsl UPDATE or DELETE expressions.
 
-Ví dụ ý định bulk update trong Querydsl JPA:
+Example of a bulk update intent in Querydsl JPA:
 
 ~~~java
-// Minh họa bên trong một thao tác cập nhật có giao dịch phù hợp.
+// Illustration inside a properly transacted update operation.
 long changed = queryFactory
     .update(customer)
     .set(customer.active, false)
@@ -563,158 +563,158 @@ long changed = queryFactory
     .execute();
 ~~~
 
-Đoạn mã dùng query API trực tiếp, không phải một phương thức của predicate executor.
+This snippet uses the query API directly, not a method on the predicate executor.
 
-Với JPA, bulk DML có ngữ nghĩa khác việc tải từng entity rồi sửa qua vòng đời entity:
+In JPA, bulk DML has different semantics from loading entities individually and updating them through the entity lifecycle:
 
-- Persistence context có thể còn giữ trạng thái cũ.
-- Callback và cơ chế auditing dựa trên vòng đời entity không tự được áp dụng như khi cập nhật từng entity.
-- Những yêu cầu về phiên bản, đồng bộ dữ liệu và giao dịch cần được thiết kế riêng.
+- The persistence context may still hold stale state.
+- Entity-lifecycle callbacks and auditing are not automatically applied as they are during per-entity updates.
+- Versioning, synchronization, and transaction needs must be designed explicitly.
 
-Không chuyển sang bulk update chỉ vì nó nhận cùng một loại predicate mà bỏ qua các khác biệt đó.
+Do not switch to bulk updates merely because they accept the same kind of predicate while overlooking those differences.
 
-## 12. Web binding không mở rộng cấu trúc truy vấn
+## 12. Web Binding Does Not Expand Query Structure
 
-Spring Data có thể cung cấp tích hợp web chuyển tham số request thành predicate và cho phép tùy chỉnh binding.
+Spring Data can provide web integration converting request parameters into predicates and allowing binding customization.
 
-Nếu dùng cơ chế đó, cần phân biệt:
+When using that mechanism, distinguish:
 
-| Thành phần | Điều nó làm |
+| Component | What It Does |
 |---|---|
-| Web binding | Chuyển giá trị đầu vào thành điều kiện trên các đường dẫn được cấu hình |
-| Predicate executor | Thực thi thao tác repository với predicate |
-| Query API của store | Quyết định cấu trúc truy vấn trong phạm vi backend |
+| Web binding | Converts input values into conditions on configured paths |
+| Predicate executor | Executes repository operations with the predicate |
+| Store query API | Determines query structure within backend bounds |
 
-Tùy chỉnh cách bind một trường thành `containsIgnoreCase` hoặc giới hạn những thuộc tính tham gia bộ lọc không tự bổ sung GROUP BY, fetch join hoặc aggregation pipeline.
+Customizing how a field binds to `containsIgnoreCase` or restricting which properties participate in filters does not add GROUP BY, fetch joins, or aggregation pipelines.
 
-Một endpoint báo cáo thường nên nhận một DTO tham số rõ ràng rồi gọi fragment có hợp đồng nghiệp vụ, thay vì cố diễn đạt cả báo cáo qua các tham số binding của một endpoint tìm entity.
+A reporting endpoint should generally accept an explicit parameter DTO and call a fragment with a clear business contract, rather than trying to express an entire report through binding parameters on an entity-search endpoint.
 
-## 13. Chọn điểm dừng abstraction theo yêu cầu
+## 13. Choosing Where to Stop Using the Abstraction by Requirement
 
-Có thể phân loại một yêu cầu mới bằng các câu hỏi sau:
+You can classify a new requirement using these questions:
 
-1. **Kết quả có còn là entity gốc hoặc projection được executor hỗ trợ không?**
-2. **Yêu cầu chỉ thay đổi điều kiện lọc, sort và cách lấy kết quả, hay thay đổi cả nguồn dữ liệu và nhóm tổng hợp?**
-3. **Có cần kiểm soát join, fetch, hint hoặc thao tác dữ liệu riêng không?**
-4. **Backend có thực sự hỗ trợ cấu trúc muốn dùng không?**
-5. **Nếu cần tổng số, phép đếm có còn là count entity gốc không?**
+1. **Is the result still the root entity or an executor-supported projection?**
+2. **Does the requirement only change filter conditions, sorting, and result retrieval, or does it change data sources and aggregate grouping as well?**
+3. **Is explicit control over joins, fetching, hints, or data mutation needed?**
+4. **Does the backend actually support the intended construct?**
+5. **If a total count is needed, is the count still a root-entity count?**
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Hướng triển khai |
+| Requirement | Implementation Direction |
 |---|---|
-| Tìm khách active theo tuổi và từ khóa | Predicate executor |
-| Tìm khách có ít nhất một đơn PAID | Có thể dùng predicate chứa EXISTS nếu integration hỗ trợ |
-| Trả vài thuộc tính khách qua fluent projection | Dùng khi phiên bản và module hỗ trợ |
-| Tổng doanh thu mỗi khách đạt ngưỡng | Fragment với query API hỗ trợ aggregate |
-| Tải một trang khách kèm collection đơn hàng | Thiết kế đường đọc và chiến lược fetch riêng |
-| Báo cáo dùng hàm riêng của database | API phù hợp backend, có thể cần native SQL |
-| Aggregation nhiều bước trên tài liệu | API aggregation của module |
-| Cập nhật hàng loạt theo điều kiện | API DML hoặc thao tác cập nhật phù hợp |
+| Find active customers by age and keyword | Predicate executor |
+| Find customers with at least one PAID order | Can use a predicate with EXISTS if integration supports it |
+| Return a few customer properties via fluent projection | Use when supported by version and module |
+| Total revenue per customer meeting a threshold | Fragment with a query API supporting aggregates |
+| Load a page of customers with order collections | Dedicated read path and fetch strategy |
+| Report using database-specific functions | Backend-appropriate API, possibly native SQL |
+| Multi-stage aggregation on documents | Module aggregation API |
+| Bulk update by condition | DML API or appropriate update operation |
 
-Nên giữ những bộ lọc đơn giản ở abstraction sẵn có, rồi tạo fragment cho yêu cầu thực sự cần quyền kiểm soát lớn hơn.
+Keep simple filters on the built-in abstraction, and create fragments for requirements that genuinely need greater control.
 
-Fragment vẫn là một phần của mô hình repository Spring Data. Nó cho phép caller tiếp tục làm việc với một hợp đồng rõ ràng mà không phải nhận trực tiếp `EntityManager` hoặc công cụ truy vấn.
+A fragment remains part of the Spring Data repository model. It lets callers keep working with a clean contract without receiving `EntityManager` or query tools directly.
 
-### 13.1. Có thể tái sử dụng điều kiện nhưng không tái sử dụng mù quáng
+### 13.1. Conditions Can Be Reused, but Not Blindly
 
-Một số biểu thức lọc có thể được dùng ở cả executor và truy vấn riêng. Tuy nhiên, phải kiểm tra:
+Some filter expressions can be used in both the executor and custom queries. However, check:
 
-- Chúng đang dùng root và alias nào.
-- Chúng cần những join hoặc subquery nào.
-- Chúng có đặt điều kiện trước hay sau aggregate.
-- Chúng có giữ nguyên ngữ nghĩa khi đổi nguồn truy vấn không.
+- Which root and alias they use.
+- Which joins or subqueries they require.
+- Whether they apply before or after aggregation.
+- Whether they preserve semantics when changing the query source.
 
-Điều kiện trên một dòng đơn hàng không tự tương đương điều kiện trên tổng doanh thu của nhóm. WHERE và HAVING không thay thế lẫn nhau.
+A condition on a single order row is not equivalent to a condition on a group's total revenue. WHERE and HAVING are not interchangeable.
 
-## 14. Kiểm chứng đúng lớp trách nhiệm
+## 14. Verifying the Right Responsibility Layer
 
-Một truy vấn tùy chỉnh cần được xác nhận ở nhiều mặt:
+A custom query needs verification across multiple dimensions:
 
-| Mặt cần xác nhận | Câu hỏi |
+| Aspect to Verify | Question |
 |---|---|
-| Điều kiện lọc | Có đúng khách, trạng thái và khoảng thời gian không? |
-| Hình dạng kết quả | Mỗi dòng đại diện entity, nhóm hay tổ hợp nào? |
-| Aggregate | Có cộng trùng do join nhiều phía không? |
-| Count | Tổng số có cùng ngữ nghĩa với nội dung không? |
-| Fetch | Những quan hệ nào thực sự đã được tải? |
-| Thứ tự | Có khóa phân biệt khi giá trị sort chính bằng nhau không? |
-| Hiệu năng | Có đọc thừa, count tốn kém, N+1 hoặc giới hạn trong bộ nhớ không? |
+| Filter conditions | Right customers, statuses, and time range? |
+| Result shape | Does each row represent an entity, group, or combination? |
+| Aggregates | Any double-counting from multi-side joins? |
+| Count | Does total count share the same semantics as content? |
+| Fetch | Which relationships were actually loaded? |
+| Ordering | Is there a tie-breaker key when primary sort values match? |
+| Performance | Any over-reading, expensive counts, N+1, or in-memory limits? |
 
-Đặc biệt, nếu báo cáo join thêm một collection thứ hai, mỗi đơn có thể bị nhân thành nhiều dòng trước khi SUM. Querydsl vẫn có thể tạo ra mã hợp lệ về kiểu, nhưng tổng doanh thu sai.
+In particular, if a report joins a second collection, each order can multiply into multiple rows before SUM. Querydsl still produces type-valid code, yet total revenue becomes wrong.
 
-Không dùng `sumDistinct(totalAmount)` như cách sửa chung: hai đơn khác nhau có cùng số tiền vẫn là hai khoản doanh thu phải cộng. Cần sửa cấu trúc join hoặc cách tổng hợp theo đúng đơn vị dữ liệu.
+Do not use `sumDistinct(totalAmount)` as a catch-all fix: two distinct orders with the same monetary amount are still two revenue amounts that must be added. Fix the join structure or aggregate at the right data granularity.
 
-Các bằng chứng hữu ích gồm truy vấn sinh ra, tham số, dữ liệu mẫu có quan hệ một-nhiều và tập kết quả kỳ vọng. Một mock trả sẵn DTO không chứng minh GROUP BY, HAVING hoặc fetch strategy hoạt động đúng trên store.
+Useful evidence includes generated queries, parameters, sample data with one-to-many relationships, and expected result sets. A mock returning canned DTOs does not prove GROUP BY, HAVING, or fetch strategies work properly on the store.
 
-## 15. Những kết luận sai thường gặp
+## 15. Common Misconceptions
 
-| Kết luận sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Có predicate là mô tả được toàn bộ query | Predicate là biểu thức điều kiện, query còn nhiều thành phần |
-| Executor không hỗ trợ bất kỳ quan hệ nào | Một số đường dẫn và subquery có thể dùng được; quyền cấu hình join vẫn có giới hạn |
-| Executor luôn chỉ trả entity | Một số phiên bản/module hỗ trợ fluent projection |
-| Có projection là có báo cáo SUM/GROUP BY tùy ý | Projection của entity và truy vấn tổng hợp có cấu trúc khác nhau |
-| Count cùng predicate luôn đúng cho mọi báo cáo | Count phải tương ứng đúng đơn vị kết quả và HAVING |
-| Join để lọc đã tránh N+1 | Lọc và tải quan hệ là hai quyết định khác nhau |
-| Fetch collection rồi thêm DISTINCT là phân trang đúng | Cần xử lý số dòng join, entity gốc và cách provider giới hạn |
-| Querydsl JPA dùng được mọi SQL của database | Nó còn chịu giới hạn JPQL và provider |
-| Q-type có kiểu bảo đảm truy vấn đúng nghiệp vụ | Kiểu không phát hiện sai nhóm, sai aggregate hoặc cộng trùng |
-| Chuyển sang custom query là bỏ Spring Data | Repository fragment là một cách mở rộng repository |
+| Having a predicate can describe the whole query | Predicate is a condition expression; a query has many other parts |
+| Executor supports no relationships at all | Some paths and subqueries work; join configuration remains limited |
+| Executor can only ever return entities | Some versions/modules support fluent projections |
+| Having projections gives arbitrary SUM/GROUP BY reports | Entity projections and aggregate queries have different structures |
+| Counting with the same predicate works for every report | Count must match result granularity and HAVING |
+| Joining to filter avoids N+1 | Filtering and relationship loading are separate decisions |
+| Fetching a collection plus DISTINCT gives valid pagination | Must address joined row counts, root entities, and provider limits |
+| Querydsl JPA supports all database SQL | It remains subject to JPQL and provider limits |
+| Typed Q-types guarantee business-correct queries | Types do not catch wrong grouping, wrong aggregates, or double-counting |
+| Moving to a custom query means abandoning Spring Data | Repository fragments are a standard way to extend repositories |
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-### 16.1. Phân loại yêu cầu
+### 16.1. Classifying Requirements
 
-Với từng yêu cầu, chỉ ra phần nào là predicate và phần nào cần cấu trúc truy vấn khác:
+For each requirement, identify what belongs in a predicate and what needs another query structure:
 
-1. Khách active có tên chứa từ khóa.
-2. Khách active có ít nhất một đơn PAID trong tháng.
-3. Tổng doanh thu mỗi khách trong tháng, chỉ lấy tổng từ 100 trở lên.
-4. Mười khách có doanh thu cao nhất.
-5. Một trang khách kèm đầy đủ danh sách đơn của mỗi người.
-6. Số nhóm báo cáo thỏa HAVING.
-7. Một pipeline nhóm tài liệu và tính trường trong MongoDB.
+1. Active customers whose name contains a keyword.
+2. Active customers with at least one PAID order this month.
+3. Total revenue per customer this month, taking only totals of 100 or more.
+4. Top ten customers by revenue.
+5. A page of customers together with each person's full order list.
+6. Number of report groups satisfying HAVING.
+7. A pipeline grouping documents and computing fields in MongoDB.
 
-Không chỉ trả lời “dùng Querydsl”. Hãy nêu rõ dùng executor, fluent query, fragment với Querydsl JPA hay API backend khác.
+Do not answer merely "use Querydsl." State clearly whether to use the executor, fluent query, a fragment with Querydsl JPA, or another backend API.
 
-### 16.2. Kiểm tra truy vấn báo cáo
+### 16.2. Testing the Report Query
 
-Tạo ba khách active với các đơn PAID trong kỳ:
+Create three active customers with PAID orders in the period:
 
-| Khách | Giá trị đơn |
+| Customer | Order Values |
 |---|---|
 | C01 | 80, 70 |
 | C02 | 200 |
 | C03 | 90 |
 
-Sau đó thêm:
+Then add:
 
-- Một đơn chưa PAID có giá trị lớn.
-- Một đơn PAID nằm ngoài khoảng thời gian.
-- Một đơn PAID đúng tại `toExclusive`.
-- Một khách không hoạt động có đơn PAID trong kỳ.
+- An unpaid order with a large value.
+- A PAID order outside the time range.
+- A PAID order exactly at `toExclusive`.
+- An inactive customer with a PAID order in the period.
 
-Với ngưỡng 100, kỳ vọng C02 có doanh thu 200 và C01 có doanh thu 150. Những đơn bổ sung không được làm tăng doanh thu báo cáo.
+With threshold 100, expect C02 with revenue 200 and C01 with revenue 150. The additional orders must not increase reported revenue.
 
-Kiểm tra thêm hai khách có cùng doanh thu để quan sát thứ tự phụ theo id.
+Also test two customers with equal revenue to observe secondary ordering by id.
 
-### 16.3. Kiểm tra sai lệch count và join
+### 16.3. Testing Count and Join Mismatches
 
-- So sánh số dòng đơn trước nhóm với số nhóm đạt HAVING.
-- Xác nhận count theo khách trước HAVING không bị dùng thay tổng số nhóm.
-- Thêm một quan hệ nhiều phần tử vào truy vấn thử nghiệm và kiểm tra nguy cơ nhân doanh thu.
-- Dùng dữ liệu có hai đơn bằng tiền nhau để phát hiện cách sửa sai bằng SUM DISTINCT.
+- Compare order row count before grouping against the number of groups passing HAVING.
+- Verify that a pre-HAVING customer count is not substituted for total group count.
+- Add a to-many relationship to a test query and check the risk of multiplying revenue.
+- Use data with two identically priced orders to catch why fixing with SUM DISTINCT is wrong.
 
-### 16.4. Ghi lại quyết định thiết kế
+### 16.4. Recording Design Decisions
 
-Hoàn thành bảng:
+Complete the table:
 
-| Yêu cầu | Abstraction được chọn | Lý do | Bằng chứng xác nhận |
+| Requirement | Chosen Abstraction | Reason | Verification Evidence |
 |---|---|---|---|
-| Tìm entity theo nhiều bộ lọc | Executor hoặc phương án phù hợp | Chỉ cần thay đổi điều kiện | Tập entity kết quả |
-| Báo cáo tổng hợp | Fragment/query API | Cần SELECT, GROUP BY, HAVING | DTO và tổng doanh thu |
-| Tải quan hệ | Cơ chế fetch của module | Cần hợp đồng tải dữ liệu rõ | Truy vấn và dữ liệu được tải |
-| Tính năng đặc thù store | API backend thích hợp | Vượt hợp đồng chung | Hành vi trên store thực |
+| Search entities by multiple filters | Executor or suitable option | Only conditions vary | Matching entity set |
+| Aggregate report | Fragment/query API | Needs SELECT, GROUP BY, HAVING | DTOs and revenue totals |
+| Relationship loading | Module fetch mechanism | Needs explicit data-loading contract | Query and loaded data |
+| Store-specific features | Suitable backend API | Exceeds shared contract | Behavior on real store |
 
-Giữ ranh giới rõ giúp mỗi abstraction làm đúng phần việc của nó: predicate diễn đạt điều kiện, extension thực thi các thao tác repository đã định nghĩa, còn query API của backend tạo cấu trúc truy vấn vượt phạm vi đó. Repository fragment là nơi nối các khả năng ấy với một hợp đồng nghiệp vụ cụ thể và có thể kiểm chứng.
+Keeping boundaries clear lets each abstraction do its job properly: predicates express conditions, the extension executes predefined repository operations, and the backend query API builds query structures beyond that scope. A repository fragment is where those capabilities connect under an explicit, verifiable business contract.

@@ -1,26 +1,26 @@
-# Nạp nhiều nguồn import và xác định thứ tự áp dụng
+# Loading Multiple Import Sources and Determining Precedence
 
-Một ứng dụng Spring Boot có thể nhận cấu hình từ nhiều nơi: file `application.yml` đóng gói trong JAR, file bên ngoài container, thư mục secret được mount, Config Server hoặc biến môi trường của nền tảng triển khai. Spring Boot dùng cơ chế Config Data để nạp các nguồn này vào Environment. Khi nhiều nguồn cùng khai báo một key, thứ tự xử lý quyết định giá trị cuối cùng mà ứng dụng nhìn thấy.
+A Spring Boot application can receive configuration from multiple places: an `application.yml` file packaged in the JAR, external files outside the container, mounted secret directories, Config Server, or deployment platform environment variables. Spring Boot uses the Config Data mechanism to load these sources into the Environment. When multiple sources declare the same key, processing order determines the final value the application sees.
 
-Trong hệ thống Spring Cloud Config, cần hiểu hai lớp thứ tự: thứ tự giữa các location được khai báo qua `spring.config.import` và chính sách ưu tiên của property source từ Config Server so với cấu hình cục bộ. Hai lớp này có liên quan nhưng không hoàn toàn giống nhau. Bài viết hướng dẫn cách khai báo nhiều import, cách xác định nguồn thắng, và cách kiểm tra giá trị hiệu lực khi triển khai nhiều ứng dụng Spring Boot.
+In a Spring Cloud Config system, two layers of ordering must be understood: the order among locations declared via `spring.config.import` and the precedence policy of remote property sources from Config Server versus local configuration. These two layers are related, though not identical. This article explains how to declare multiple imports, how to determine which source wins, and how to verify effective values when deploying multiple Spring Boot applications.
 
-## 1. Các loại nguồn cấu hình có thể import
+## 1. Types of Configuration Sources That Can Be Imported
 
-Config Data hỗ trợ nhiều loại location. Một ứng dụng có thể phối hợp chúng trong cùng một lần khởi động.
+Config Data supports multiple location types. An application can combine them during a single startup.
 
-| Nguồn | Ví dụ location | Mục đích |
+| Source | Example location | Purpose |
 | --- | --- | --- |
-| File ngoài ứng dụng | `file:./config/common.yml` | Giá trị theo môi trường hoặc theo instance |
-| File trong classpath | `classpath:/defaults.yml` | Giá trị mặc định được đóng gói cùng ứng dụng |
-| Config tree | `configtree:/run/secrets/` | Đọc secret từ các file được mount |
-| Spring Cloud Config Server | `configserver:http://config-server:8888` | Cấu hình tập trung theo application, profile và label |
-| Import tùy chọn | `optional:file:./local.yml` | Cho phép bỏ qua location có thể không tồn tại |
+| External file outside the app | `file:./config/common.yml` | Environment-specific or instance-specific values |
+| File on the classpath | `classpath:/defaults.yml` | Default values packaged with the application |
+| Config tree | `configtree:/run/secrets/` | Read secrets from mounted files |
+| Spring Cloud Config Server | `configserver:http://config-server:8888` | Centralized configuration by application, profile, and label |
+| Optional import | `optional:file:./local.yml` | Allows skipping a location that may not exist |
 
-Cơ chế import giúp ứng dụng nạp các nguồn theo một khai báo tập trung trong `spring.config.import`. Với Config Server, ứng dụng cần dependency Config Client tương thích với Spring Boot/Spring Cloud và khai báo location có scheme `configserver:`.
+The import mechanism lets the application load sources via a centralized declaration in `spring.config.import`. For Config Server, the application needs a Config Client dependency compatible with Spring Boot/Spring Cloud and a location using the `configserver:` scheme.
 
-## 2. Khai báo nhiều nguồn trong spring.config.import
+## 2. Declaring Multiple Sources in spring.config.import
 
-Có thể khai báo một danh sách location trong YAML:
+You can declare a list of locations in YAML:
 
 ```yaml
 spring:
@@ -37,23 +37,23 @@ spring:
       - "configserver:http://config-server:8888"
 ```
 
-Các location được xử lý theo thứ tự khai báo. Với các nguồn cùng tham gia Config Data, import được xử lý theo thứ tự và các location đứng sau có thể ghi đè location đứng trước khi cùng khai báo một key. Giá trị được import cũng có độ ưu tiên cao hơn document khai báo import đó.
+Locations are processed in declaration order. For sources participating in Config Data, imports are processed sequentially, and later locations can override earlier locations when declaring the same key. Imported values also have higher precedence than the document that declared those imports.
 
-Ví dụ, nếu `defaults.yml` đặt `orders.http.read-timeout=5s`, còn `common.yml` đặt giá trị là `8s`, thì nguồn được import sau có thể thay thế giá trị trước. Khi Config Server cũng cung cấp key đó, cần xét thêm chính sách ưu tiên remote property source của Spring Cloud Config; phần này được trình bày ở mục riêng.
+For example, if `defaults.yml` sets `orders.http.read-timeout=5s` and `common.yml` sets the value to `8s`, the later-imported source can replace the earlier value. When Config Server also provides that key, you must additionally consider Spring Cloud Config's remote property source precedence policy, covered in a separate section.
 
-Có thể viết danh sách trên thành một chuỗi phân tách bằng dấu phẩy trong properties:
+You can write the list above as a comma-separated string in properties:
 
 ```properties
 spring.config.import=optional:classpath:/defaults.yml,optional:file:./config/common.yml,optional:file:./config/orders-service.yml,optional:configtree:/run/secrets/,configserver:http://config-server:8888
 ```
 
-Không đặt dấu phẩy trong tên location trừ khi đã xử lý đúng quy tắc phân tách. Với cấu hình phức tạp, YAML sequence thường dễ đọc và review hơn.
+Do not put commas inside location names unless splitting rules are handled properly. For complex configurations, a YAML sequence is usually easier to read and review.
 
-## 3. Ý nghĩa của optional và import bắt buộc
+## 3. Meaning of optional and Mandatory Imports
 
-Tiền tố `optional:` đánh dấu location là không bắt buộc. Với file location, ứng dụng có thể tiếp tục khi file không tồn tại; với Config Server, tiền tố này cho phép ứng dụng khởi động khi server không truy cập được. Lỗi cú pháp hoặc lỗi parse trong một file đã tìm thấy vẫn cần được xử lý, không nên coi `optional:` là cách bỏ qua mọi lỗi cấu hình.
+The `optional:` prefix marks a location as non-mandatory. For a file location, the application can continue when the file does not exist; for Config Server, this prefix allows the application to start when the server is unreachable. Syntax or parsing errors inside a file that was found still must be handled; do not treat `optional:` as a way to ignore all configuration errors.
 
-Ví dụ, file cấu hình cá nhân chỉ tồn tại trên một số máy phát triển:
+For example, a personal configuration file that only exists on some developer machines:
 
 ```yaml
 spring:
@@ -63,9 +63,9 @@ spring:
       - "configserver:http://config-server:8888"
 ```
 
-Trong ví dụ này, file override cá nhân có thể vắng mặt. Config Server vẫn là nguồn bắt buộc; nếu không lấy được cấu hình từ xa, ứng dụng sẽ thất bại khi nạp Config Data.
+In this example, the personal override file may be absent. Config Server remains a mandatory source; if remote configuration cannot be fetched, the application will fail during Config Data loading.
 
-Nếu Config Server được phép tạm thời không truy cập được và ứng dụng có giá trị mặc định an toàn, có thể dùng:
+If Config Server is allowed to be temporarily unreachable and the application has safe default values, you can use:
 
 ```yaml
 spring:
@@ -73,19 +73,19 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-Không nên thêm `optional:` một cách máy móc cho mọi nguồn. Nếu thiếu database password, endpoint dịch vụ hoặc chính sách bảo mật mà ứng dụng cần để chạy đúng, khởi động thành công với cấu hình thiếu có thể nguy hiểm hơn việc dừng rõ ràng. Chỉ đánh dấu optional khi có phương án fallback đã được thiết kế và kiểm thử.
+Do not mechanically add `optional:` to every source. If a database password, service endpoint, or security policy required for proper operation is missing, starting up successfully with incomplete configuration can be more dangerous than failing clearly. Only mark a source optional when a fallback plan has been designed and tested.
 
-## 4. File mặc định, file ngoài container và Config Server
+## 4. Default Files, External Files, and Config Server
 
-Một ví dụ thực tế cho dịch vụ đơn hàng có thể phân chia trách nhiệm như sau:
+A practical example for an order service might split responsibilities as follows:
 
-- `application.yml` trong JAR chứa cấu hình mặc định an toàn.
-- `common.yml` bên ngoài container chứa giá trị theo môi trường triển khai.
-- `orders-service.yml` bên ngoài container chứa điều chỉnh riêng cho service.
-- Config Server cung cấp cấu hình tập trung được review và quản lý theo profile/label.
-- Config tree cung cấp secret từ các file được nền tảng mount.
+- `application.yml` in the JAR contains safe default configuration.
+- `common.yml` outside the container contains deployment-environment values.
+- `orders-service.yml` outside the container contains service-specific adjustments.
+- Config Server provides centralized configuration reviewed and managed by profile/label.
+- Config tree supplies secrets from files mounted by the platform.
 
-Cấu trúc trên máy host:
+Host directory structure:
 
 ```text
 deployment/
@@ -97,7 +97,7 @@ deployment/
     └── orders.api-token
 ```
 
-Ví dụ `common.yml`:
+Example `common.yml`:
 
 ```yaml
 platform:
@@ -107,7 +107,7 @@ orders:
     connect-timeout: 2s
 ```
 
-Ví dụ `orders-service.yml`:
+Example `orders-service.yml`:
 
 ```yaml
 orders:
@@ -117,15 +117,15 @@ orders:
     max-attempts: 3
 ```
 
-Các file trong thư mục `secrets` chứa giá trị secret thuần do secret manager hoặc nền tảng cấp vào runtime. Ví dụ tên file `orders.db.password` trở thành property key tương ứng trong config tree. Không commit nội dung secret vào Git hoặc Docker image.
+Files in the `secrets` directory contain plain secret values supplied at runtime by a secret manager or the platform. For example, filename `orders.db.password` becomes the corresponding property key in the config tree. Do not commit secret contents to Git or Docker images.
 
-Config Server có thể cung cấp thêm giá trị `orders.http.read-timeout` theo profile `prod`. Nếu key đó được khai báo ở nhiều nơi, hãy xác định nguồn nào có quyền sở hữu key và kiểm tra kết quả thực tế sau khi nạp.
+Config Server may additionally supply `orders.http.read-timeout` for the `prod` profile. If that key is declared in multiple places, establish which source owns the key and verify the actual result after loading.
 
-## 5. Config tree và secret được mount
+## 5. Config Tree and Mounted Secrets
 
-Config tree phù hợp với container secret hoặc volume chứa các file nhỏ. Mỗi tên file trở thành property name, nội dung file là property value.
+Config tree is well-suited for container secrets or volumes containing small files. Each filename becomes a property name, and the file content is the property value.
 
-Ví dụ Docker Compose:
+Docker Compose example:
 
 ```yaml
 services:
@@ -137,7 +137,7 @@ services:
       SPRING_CONFIG_IMPORT: "optional:configtree:/run/secrets/"
 ```
 
-Nếu thư mục có file `orders.db.password`, ứng dụng có thể bind property đó vào cấu hình:
+If the directory contains a file `orders.db.password`, the application can bind that property into configuration:
 
 ```java
 @ConfigurationProperties(prefix = "orders.db")
@@ -148,19 +148,19 @@ public record OrdersDatabaseProperties(
 }
 ```
 
-Trong production, secret nên được cấp từ secret manager hoặc cơ chế secret của nền tảng. Mount read-only giảm khả năng ứng dụng sửa file nguồn. Hạn chế quyền đọc file và tránh log giá trị đã bind. Nếu secret là bắt buộc, bỏ `optional:` để ứng dụng không khởi động khi thiếu thư mục hoặc file cần thiết.
+In production, secrets should be supplied from a secret manager or the platform's secret mechanism. Read-only mounts reduce the risk of the application modifying source files. Restrict file read permissions and avoid logging bound values. If a secret is mandatory, omit `optional:` so the application does not start when the required directory or file is missing.
 
-## 6. Thứ tự ưu tiên trong Config Data
+## 6. Precedence Order in Config Data
 
-Có một số quy tắc nền tảng cần nhớ:
+There are several foundational rules to remember:
 
-1. Giá trị được import có ưu tiên cao hơn document khai báo `spring.config.import`.
-2. Nhiều import được xử lý theo thứ tự khai báo; import đứng sau có thể ghi đè import đứng trước nếu cùng key.
-3. Cấu hình profile-specific như `application-prod.yml` được áp dụng theo profile đang hoạt động và có thể ghi đè cấu hình không phụ thuộc profile.
-4. Nhiều profile hoạt động có thể cùng đóng góp property source; thứ tự profile có ảnh hưởng khi trùng key.
-5. Các nguồn bên ngoài Config Data như command-line arguments, system properties và environment variables có vị trí ưu tiên riêng trong Spring Environment.
+1. Imported values have higher precedence than the document declaring `spring.config.import`.
+2. Multiple imports are processed in declaration order; a later import can override an earlier import for the same key.
+3. Profile-specific configuration such as `application-prod.yml` is applied per active profile and can override profile-independent configuration.
+4. Multiple active profiles can contribute property sources; profile order affects duplicate keys.
+5. Sources outside Config Data such as command-line arguments, system properties, and environment variables have their own precedence positions in the Spring Environment.
 
-Ví dụ cùng key được khai báo ở các nguồn:
+Example of the same key declared across sources:
 
 ```yaml
 # classpath:/defaults.yml
@@ -183,52 +183,52 @@ orders:
     read-timeout: 10s
 ```
 
-Nếu chỉ xét hai file đầu trong danh sách import đã nêu, `common.yml` được import sau và có thể thay giá trị của `defaults.yml`. Khi Config Server cũng cung cấp key, giá trị cuối cùng phụ thuộc thêm chính sách remote override. Vì vậy, không nên suy luận giá trị cuối chỉ từ thứ tự dòng trong YAML hoặc vị trí file trong repository.
+Considering only the first two files in the import list shown earlier, `common.yml` is imported later and can replace the value from `defaults.yml`. When Config Server also supplies the key, the final value additionally depends on the remote override policy. Therefore, do not deduce the final value solely from line order in YAML or file location in the repository.
 
-## 7. Chính sách ưu tiên của remote property source
+## 7. Precedence Policy for Remote Property Sources
 
-Spring Cloud Config thường đặt remote property source ở mức ưu tiên cao hơn cấu hình cục bộ của client theo mặc định. Điều này cho phép nhóm vận hành kiểm soát các thuộc tính tập trung. Tuy nhiên, có thể cấu hình server cho phép client override remote property source trong những trường hợp cần thiết.
+Spring Cloud Config typically places remote property sources at higher precedence than the client's local configuration by default. This allows the operations team to control centralized properties. However, the server can be configured to allow the client to override remote property sources when needed.
 
-Các cờ liên quan được đặt trong cấu hình từ xa mà Config Server trả về:
+The relevant flags are placed in the remote configuration returned by Config Server:
 
-| Thuộc tính | Ý nghĩa khái quát |
+| Property | General meaning |
 | --- | --- |
-| `spring.cloud.config.allowOverride` | Cho phép nguồn cục bộ có khả năng ghi đè nguồn từ xa |
-| `spring.cloud.config.overrideNone` | Cho phép các nguồn cục bộ đứng trước nguồn từ xa |
-| `spring.cloud.config.overrideSystemProperties` | Điều chỉnh phạm vi nguồn hệ thống được phép ghi đè |
+| `spring.cloud.config.allowOverride` | Allows local sources to override remote sources |
+| `spring.cloud.config.overrideNone` | Allows local sources to take precedence before remote sources |
+| `spring.cloud.config.overrideSystemProperties` | Controls the scope of system sources allowed to override |
 
-Các cờ này có quy tắc chi tiết và phải được cấu hình theo tài liệu của phiên bản Spring Cloud Config đang dùng. Đặc biệt, `allowOverride` phải được đặt ở phía repository cấu hình do server phục vụ; đặt tùy ý ở client không thay đổi được chính sách mà server gửi.
+These flags have detailed rules and must be configured according to the documentation for the Spring Cloud Config version in use. In particular, `allowOverride` must be placed in the configuration repository served by the server; setting it arbitrarily on the client does not change the policy sent by the server.
 
-Ví dụ, nếu tổ chức muốn Config Server kiểm soát hoàn toàn timeout production, không bật chính sách cho phép file local ghi đè key đó. Nếu muốn môi trường triển khai có thể override một số thuộc tính, hãy xác định rõ phạm vi key, nguồn được phép override và trách nhiệm phê duyệt. Tránh cho phép ghi đè rộng toàn bộ cấu hình nếu chỉ cần một vài ngoại lệ.
+For example, if the organization wants Config Server to fully control production timeouts, do not enable a policy allowing local files to override that key. If deployment environments should be allowed to override certain properties, clearly define the key scope, allowed override sources, and approval ownership. Avoid allowing broad overrides across the entire configuration when only a few exceptions are needed.
 
-Đây là lớp ưu tiên giữa remote và local property source, tách biệt với thứ tự import giữa các file cục bộ. Khi có sự cố, cần kiểm tra cả hai lớp.
+This is the precedence layer between remote and local property sources, separate from import order among local files. When troubleshooting, inspect both layers.
 
-## 8. spring.config.location và spring.config.additional-location
+## 8. spring.config.location and spring.config.additional-location
 
-Ngoài `spring.config.import`, Spring Boot còn có hai thuộc tính để chỉ định vị trí cấu hình mặc định:
+In addition to `spring.config.import`, Spring Boot has two properties to specify default configuration locations:
 
-- `spring.config.location` thay thế các vị trí tìm kiếm mặc định.
-- `spring.config.additional-location` bổ sung vị trí mới bên cạnh các vị trí mặc định; cấu hình tại vị trí bổ sung có thể ghi đè cấu hình mặc định.
+- `spring.config.location` replaces the default search locations.
+- `spring.config.additional-location` adds new locations alongside the default locations; configuration in additional locations can override default configuration.
 
-Ví dụ thêm một thư mục cấu hình bên ngoài:
+Example adding an external configuration directory:
 
 ```bash
 SPRING_CONFIG_ADDITIONAL_LOCATION=file:./config/
 ```
 
-Ví dụ chỉ định tập vị trí riêng:
+Example specifying a custom set of locations:
 
 ```bash
 SPRING_CONFIG_LOCATION=classpath:/,classpath:/config/,file:./config/
 ```
 
-Hai thuộc tính này không hoàn toàn tương đương với `spring.config.import`. Import phù hợp khi muốn đưa một nguồn vào ngay trong một document và kiểm soát thứ tự của các nguồn liên quan. `additional-location` bổ sung các vị trí được Spring Boot tìm kiếm theo cơ chế mặc định; `location` thay thế danh sách mặc định nên cần khai báo lại mọi vị trí muốn giữ.
+These two properties are not completely equivalent to `spring.config.import`. Import is suitable when you want to pull a source directly inside a document and control the order of related sources. `additional-location` supplements the locations Spring Boot searches by default; `location` replaces the default list, so you must redeclare every location you want to keep.
 
-Các location được xử lý theo thứ tự. Khi có nhiều location hoặc profile-specific file cùng khai báo key, location được xử lý sau có thể có ưu tiên cao hơn. Nếu dùng dấu chấm phẩy để tạo location group, các location trong cùng nhóm được xử lý như một nhóm ở cùng mức profile; chỉ dùng khi đã hiểu quy tắc location group của phiên bản Spring Boot đang dùng.
+Locations are processed in order. When multiple locations or profile-specific files declare the same key, a location processed later can have higher precedence. If semicolons are used to create location groups, locations within the same group are processed together at the same profile level; use this only after understanding the location group rules of your Spring Boot version.
 
-## 9. Nhiều profile và cấu hình theo môi trường
+## 9. Multiple Profiles and Environment-Specific Configuration
 
-Một ứng dụng có thể hoạt động với nhiều profile:
+An application can run with multiple profiles:
 
 ```yaml
 spring:
@@ -238,25 +238,25 @@ spring:
       - observability
 ```
 
-Khi các profile cùng khai báo một key, thứ tự profile đang hoạt động có ảnh hưởng đến kết quả. Hãy giới hạn profile vào các nhóm có mục đích rõ ràng. Nếu cần kích hoạt nhiều profile liên quan cùng nhau, profile group có thể giúp biểu diễn một tên môi trường tổng hợp.
+When profiles declare the same key, the order of active profiles affects the outcome. Limit profiles to groups with clear purposes. If several related profiles need to be activated together, profile groups can help represent a composite environment name.
 
-Config Server cũng nhận application và profile để chọn các file như `application-prod.yml`, `orders-service-prod.yml`. Client nên xác định profile đủ sớm để Config Data import yêu cầu đúng tập cấu hình từ xa.
+Config Server also receives application and profile to select files like `application-prod.yml` and `orders-service-prod.yml`. The client should resolve profiles early enough for Config Data import to request the right remote configuration set.
 
-Không đặt `spring.profiles.active` hoặc `spring.profiles.default` trong một tài liệu profile-specific đang phụ thuộc vào chính profile đó. Hãy khai báo profile kích hoạt trong cấu hình không phụ thuộc profile, biến môi trường hoặc tham số triển khai.
+Do not put `spring.profiles.active` or `spring.profiles.default` inside a profile-specific document that depends on that very profile. Declare active profiles in profile-independent configuration, environment variables, or deployment arguments.
 
-## 10. Cách kiểm tra giá trị cuối cùng
+## 10. How to Verify the Final Value
 
-Khi nhiều nguồn cùng khai báo một key, kiểm tra kết quả trong Environment thay vì chỉ đọc từng file.
+When multiple sources declare the same key, inspect the result in the Environment rather than only reading individual files.
 
-Ở Config Server, gọi endpoint Environment:
+On Config Server, call the Environment endpoint:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Response cho biết application, profile, label, revision và property source từ server. Đây là cách xác nhận phần cấu hình tập trung đã được trả về như mong muốn.
+The response shows application, profile, label, revision, and property sources from the server. This confirms that the centralized portion of configuration was returned as intended.
 
-Ở client, có thể bật Actuator endpoint `env` và `configprops` trong môi trường kiểm thử để kiểm tra nguồn và bean đã binding. Ví dụ cấu hình expose có kiểm soát:
+On the client, you can enable Actuator `env` and `configprops` endpoints in test environments to inspect sources and bound beans. Example of controlled exposure configuration:
 
 ```yaml
 management:
@@ -266,43 +266,42 @@ management:
         include: health,env,configprops
 ```
 
-Sau đó truy cập `/actuator/env/orders.http.read-timeout` hoặc `/actuator/configprops` tùy phiên bản và cấu hình Actuator. Các endpoint này có thể tiết lộ giá trị nhạy cảm; chỉ bật trong môi trường quản trị, bật xác thực và kiểm soát quyền truy cập. Không expose công khai hoặc lưu response chứa secret vào log CI.
+Then access `/actuator/env/orders.http.read-timeout` or `/actuator/configprops` depending on your Actuator version and configuration. These endpoints can expose sensitive values; enable them only in managed environments, enforce authentication, and control access. Do not expose them publicly or store responses containing secrets in CI logs.
 
-Có thể kiểm tra thứ tự bằng một thử nghiệm nhỏ:
+You can verify ordering with a small experiment:
 
-1. Đặt cùng một key với các giá trị khác nhau trong hai import.
-2. Khởi động ứng dụng với đúng profile cần thử.
-3. Kiểm tra Environment và xác định property source đang thắng.
-4. Thêm Config Server vào import và lặp lại phép thử.
-5. Kiểm tra lại sau khi bật/tắt chính sách remote override.
+1. Put the same key with different values in two imports.
+2. Start the application with the exact profile to test.
+3. Inspect the Environment and identify the winning property source.
+4. Add Config Server to the imports and repeat the test.
+5. Re-check after toggling the remote override policy.
 
-Bài thử này giúp phát hiện khác biệt do phiên bản Spring Boot/Spring Cloud, profile, thứ tự import hoặc chính sách server.
+This test helps catch differences caused by Spring Boot/Spring Cloud versions, profiles, import order, or server policies.
 
-## 11. Xử lý lỗi khi một nguồn không nạp được
+## 11. Handling Errors When a Source Fails to Load
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Ứng dụng dừng khi khởi động | Location bắt buộc không tồn tại hoặc Config Server không truy cập được | Kiểm tra import URI, network, log Config Data |
-| Ứng dụng khởi động nhưng thiếu thuộc tính | Nguồn được đánh dấu optional hoặc file không có key | Kiểm tra fallback và validation của cấu hình |
-| Giá trị khác mong đợi | Import order, profile hoặc remote override | Kiểm tra Environment và property source |
-| Secret không được bind | Tên file config tree không khớp property key hoặc mount sai | Kiểm tra đường dẫn, tên file và quyền đọc |
-| Config Server trả đúng nhưng client khác giá trị | Local property source, environment variable hoặc command-line override | Kiểm tra Actuator env và chính sách remote |
-| Chỉ production gặp lỗi | Profile production thiếu file hoặc Config Server chọn sai profile/label | Kiểm tra active profiles và endpoint Environment |
-| Khởi động thất bại khi server chậm | Không có retry hoặc timeout chưa phù hợp | Cấu hình retry và timeout theo phiên bản Config Client |
+| Application stops at startup | Mandatory location does not exist or Config Server is unreachable | Check import URI, network, Config Data logs |
+| Application starts but is missing properties | Source is marked optional or file lacks the key | Check configuration fallback and validation |
+| Value differs from expected | Import order, profile, or remote override | Inspect Environment and property sources |
+| Secret is not bound | Config tree filename does not match property key or mount is wrong | Check path, filename, and read permissions |
+| Config Server returns right value but client differs | Local property source, environment variable, or command-line override | Check Actuator env and remote policy |
+| Only production fails | Production profile missing file or Config Server chose wrong profile/label | Check active profiles and Environment endpoint |
+| Startup fails when server is slow | Missing retry or unsuitable timeout | Configure retry and timeout per Config Client version |
 
-Nếu Config Server là nguồn bắt buộc, giữ import không có `optional:` để lỗi được phát hiện sớm. Nếu cần retry khi server tạm thời chưa sẵn sàng, có thể cấu hình retry của Config Client và bổ sung dependency phù hợp theo hướng dẫn phiên bản đang dùng. Không nên dùng optional thay cho một chiến lược retry nếu cấu hình từ xa là điều kiện bắt buộc.
+If Config Server is a mandatory source, keep the import without `optional:` so errors are caught early. If retry is needed when the server is temporarily unready, configure Config Client retry and add the appropriate dependency per the guide for your version. Do not use optional in place of a retry strategy if remote configuration is a mandatory requirement.
 
-## 12. Nguyên tắc thiết kế nhiều nguồn import
+## 12. Design Principles for Multiple Import Sources
 
-- Chỉ import các nguồn thật sự cần thiết; mỗi nguồn nên có phạm vi sở hữu rõ ràng.
-- Dùng classpath cho giá trị mặc định, file bên ngoài cho override theo triển khai, config tree cho secret và Config Server cho cấu hình tập trung.
-- Đặt import bắt buộc cho nguồn không thể thiếu; chỉ dùng optional cho nguồn có fallback an toàn.
-- Giữ thứ tự import rõ ràng và tránh định nghĩa trùng key giữa các nguồn.
-- Phân biệt thứ tự Config Data với chính sách ưu tiên remote property source của Spring Cloud Config.
-- Dùng `spring.config.additional-location` khi cần bổ sung vị trí mặc định; dùng `spring.config.location` chỉ khi muốn thay thế danh sách mặc định.
-- Kiểm tra Environment và bean cấu hình sau khi binding, nhất là khi nhiều profile đang hoạt động.
-- Bảo vệ Actuator và không ghi secret vào log hoặc artifact.
-- Ghi nhận profile, label, revision và cấu hình deploy để có thể tái hiện kết quả.
+- Only import sources that are truly needed; each source should have clear ownership scope.
+- Use classpath for defaults, external files for deployment overrides, config trees for secrets, and Config Server for centralized configuration.
+- Use mandatory imports for indispensable sources; use optional only for sources with safe fallbacks.
+- Keep import order clear and avoid duplicate key definitions across sources.
+- Distinguish Config Data ordering from Spring Cloud Config's remote property source precedence policy.
+- Use `spring.config.additional-location` when supplementing default locations; use `spring.config.location` only when replacing the default list.
+- Inspect Environment and configuration beans after binding, especially when multiple profiles are active.
+- Protect Actuator and never write secrets into logs or artifacts.
+- Record profile, label, revision, and deployment configuration so results are reproducible.
 
-Nạp nhiều nguồn import giúp ứng dụng kết hợp giá trị mặc định, cấu hình theo triển khai, secret và cấu hình tập trung. Muốn kết quả nhất quán, cần thiết kế rõ nguồn nào sở hữu từng key, thứ tự import nào được áp dụng và Config Server có quyền ưu tiên ra sao. Khi kiểm tra bằng Environment và xác thực cấu hình lúc khởi động, nhóm phát triển có thể phát hiện sớm xung đột thay vì để sai khác xuất hiện khi ứng dụng đã nhận lưu lượng.
-
+Loading multiple import sources lets an application combine defaults, deployment-specific settings, secrets, and centralized configuration. For consistent results, clearly design which source owns each key, what import order applies, and what precedence Config Server has. By verifying with Environment and validating configuration at startup, development teams can catch conflicts early rather than letting discrepancies surface after the application starts serving traffic.

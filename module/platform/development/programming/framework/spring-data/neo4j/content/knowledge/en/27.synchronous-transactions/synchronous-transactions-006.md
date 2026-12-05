@@ -1,32 +1,32 @@
-# readOnly và ảnh hưởng đến định tuyến truy vấn đọc–ghi
+# readOnly and Its Impact on Read–Write Query Routing
 
-Trong Spring Data Neo4j (SDN), thuộc tính `readOnly` của `@Transactional` mô tả chế độ truy cập mà transaction cần sử dụng. Với transaction đồng bộ, `@Transactional(readOnly = true)` cho Spring biết công việc hiện tại chỉ đọc dữ liệu. Neo4j transaction manager sử dụng thông tin này để mở transaction ở access mode đọc; khi kết nối dùng routing driver, access mode có thể ảnh hưởng đến máy chủ Neo4j được chọn để thực thi truy vấn.
+In Spring Data Neo4j (SDN), the `readOnly` attribute of `@Transactional` describes the access mode a transaction needs to use. For synchronous transactions, `@Transactional(readOnly = true)` informs Spring that the current unit of work only reads data. The Neo4j transaction manager uses this metadata to open a transaction in read access mode; when connecting through a routing driver, the access mode can influence which Neo4j server is selected to execute queries.
 
-Điểm quan trọng là định tuyến đọc–ghi diễn ra ở cấp transaction và phụ thuộc vào cấu hình driver cùng topology Neo4j. `readOnly` không phải một bộ phân tích Cypher tự động nhìn từng câu lệnh để quyết định chuyển câu đọc sang reader và câu ghi sang writer. Ứng dụng cần khai báo đúng ranh giới giao dịch để toàn bộ thao tác trong transaction có cùng chế độ truy cập.
+The key point is that read–write routing happens at the transaction level and depends on driver configuration and Neo4j topology. `readOnly` is not an automatic Cypher analyzer that inspects each individual statement to route reads to a reader and writes to a writer. The application must declare proper transaction boundaries so all operations within a transaction share the same access mode.
 
-## 1. Access mode đọc và ghi trong Neo4j
+## 1. Read and Write Access Modes in Neo4j
 
-Neo4j Java Driver có hai access mode chính:
+The Neo4j Java Driver has two main access modes:
 
-- `AccessMode.READ`: transaction được khai báo là chỉ đọc.
-- `AccessMode.WRITE`: transaction có thể thực hiện thao tác ghi.
+- `AccessMode.READ`: the transaction is declared as read-only.
+- `AccessMode.WRITE`: the transaction may perform write operations.
 
-Trong môi trường Neo4j đơn lẻ, hai chế độ vẫn mô tả ý định truy cập của transaction, nhưng không có cụm máy chủ để phân phối truy vấn giữa các vai trò. Trong cụm Neo4j có routing, driver sử dụng access mode cùng routing table để chọn máy chủ phù hợp.
+In a standalone single-instance Neo4j environment, both modes still describe the transaction's access intent, though there is no server cluster across which to distribute queries by role. In a Neo4j cluster with routing, the driver uses the access mode along with the routing table to pick an appropriate server.
 
-Ở mức khái niệm:
+Conceptually:
 
-| Loại transaction | Access mode | Đích thực thi trong cụm có routing |
+| Transaction Type | Access Mode | Execution Target in a Routing Cluster |
 |---|---|---|
-| Transaction chỉ đọc | `READ` | Máy chủ có vai trò phục vụ đọc theo routing table |
-| Transaction đọc–ghi | `WRITE` | Máy chủ có vai trò nhận ghi, thường là primary/leader của database |
+| Read-only transaction | `READ` | A server with a read-serving role per the routing table |
+| Read–write transaction | `WRITE` | A server with a write-accepting role, typically the database primary/leader |
 
-Tên vai trò cụ thể và cách routing table được phân phối phụ thuộc phiên bản Neo4j và topology cụm. Ứng dụng nên để driver xử lý routing thay vì tự chọn địa chỉ một máy chủ reader hoặc writer.
+Specific role names and how routing tables are distributed depend on the Neo4j version and cluster topology. Applications should let the driver handle routing rather than manually picking the address of a reader or writer server.
 
-## 2. `readOnly = true` được SDN sử dụng như thế nào?
+## 2. How Does SDN Use `readOnly = true`?
 
-Khi một phương thức imperative được gọi qua Spring transaction proxy, transaction manager nhận transaction definition từ `@Transactional`. Với `readOnly = true`, Neo4j transaction manager mở transaction có access mode đọc. Các thao tác SDN tham gia transaction đó sẽ dùng session/transaction đã gắn với access mode đọc.
+When an imperative method is called through a Spring transaction proxy, the transaction manager receives the transaction definition from `@Transactional`. With `readOnly = true`, the Neo4j transaction manager opens a transaction with read access mode. SDN operations joining that transaction use the session/transaction bound to read access mode.
 
-Ví dụ một service chỉ đọc:
+Example of a read-only service:
 
 ~~~java
 import java.util.Optional;
@@ -50,13 +50,13 @@ public class PersonQueryService {
 }
 ~~~
 
-Transaction bắt đầu khi lời gọi đi qua proxy. SDN mở transaction đọc, repository thực hiện truy vấn trong transaction đó, rồi transaction được đóng khi phương thức kết thúc. Nếu cấu hình dùng routing driver và cụm có các máy chủ phục vụ đọc, access mode `READ` cho phép driver định tuyến transaction tới đích đọc phù hợp.
+The transaction begins when the call passes through the proxy. SDN opens a read transaction, the repository executes the query inside that transaction, and the transaction closes when the method ends. If configured with a routing driver and the cluster has read-serving servers, `AccessMode.READ` (`READ`) allows the driver to route the transaction to a suitable read target.
 
-Không có `@Transactional(readOnly = true)`, transaction manager không nhận được chỉ thị đọc từ annotation này. Với transaction mặc định, access mode thường là ghi để bảo đảm có thể thực hiện các thao tác cập nhật.
+Without `@Transactional(readOnly = true)`, the transaction manager receives no read-only directive from this annotation. For a default transaction, the access mode is typically write to ensure update operations can execute.
 
-## 3. Cấu hình URI để driver hỗ trợ routing
+## 3. Configuring the URI for Driver Routing Support
 
-Muốn driver định tuyến trong cụm Neo4j, ứng dụng cần dùng URI routing phù hợp, thường là scheme `neo4j://` hoặc scheme bảo mật tương ứng. Ví dụ cấu hình Spring Boot:
+For the driver to perform routing in a Neo4j cluster, the application must use a suitable routing URI, typically the `neo4j://` scheme or its secure counterpart. Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -68,25 +68,25 @@ spring:
     database: neo4j
 ~~~
 
-`neo4j://` yêu cầu driver sử dụng cơ chế routing và lấy routing table từ cụm. Địa chỉ ban đầu có thể là một router hoặc điểm vào cụm; driver khám phá các địa chỉ được phép phục vụ đọc và ghi.
+`neo4j://` instructs the driver to use the routing mechanism and fetch the routing table from the cluster. The initial address can be a router or cluster entry point; the driver discovers the addresses permitted to serve reads and writes.
 
-Phân biệt với kết nối trực tiếp:
+Distinction from direct connections:
 
-| URI scheme | Cách kết nối | Ý nghĩa đối với read/write routing |
+| URI Scheme | Connection Type | Significance for Read/Write Routing |
 |---|---|---|
-| `neo4j://` | Routing driver | Có thể chọn đích đọc hoặc ghi dựa trên access mode |
-| `bolt://` | Kết nối Bolt trực tiếp tới một endpoint | Không có cơ chế routing cụm của driver |
-| `neo4j+s://` | Routing driver với TLS và xác minh chứng chỉ | Routing tương tự `neo4j://`, có bảo mật TLS |
-| `neo4j+ssc://` | Routing driver với TLS dùng chứng chỉ tự ký theo cấu hình driver | Chỉ dùng khi chính sách bảo mật môi trường cho phép |
-| `bolt+s://` | Kết nối trực tiếp Bolt có TLS | Kết nối bảo mật trực tiếp, không phải routing driver |
+| `neo4j://` | Routing driver | Can choose read or write targets based on access mode |
+| `bolt://` | Direct Bolt connection to a single endpoint | No cluster routing mechanism from the driver |
+| `neo4j+s://` | Routing driver with TLS and certificate verification | Routing like `neo4j://`, with TLS security |
+| `neo4j+ssc://` | Routing driver with TLS using self-signed certificates per driver config | Use only when environment security policy permits |
+| `bolt+s://` | Direct Bolt connection with TLS | Direct secure connection, not a routing driver |
 
-Nếu dùng `bolt://` để kết nối thẳng tới một máy chủ, `readOnly = true` vẫn mô tả access mode của transaction nhưng không thể khiến driver tự tìm một máy chủ đọc khác. Muốn có read/write routing giữa các thành viên cụm, cần cấu hình routing URI và topology hỗ trợ.
+If `bolt://` is used to connect directly to a single server, `readOnly = true` still describes the transaction's access mode but cannot make the driver look for another read server. To achieve read/write routing across cluster members, configure a routing URI and a supporting topology.
 
-Không cấu hình ứng dụng bằng địa chỉ của một reader cụ thể rồi kỳ vọng driver tự chuyển sang writer khi cần ghi. Hãy dùng điểm vào routing của cụm và để driver theo routing table.
+Do not configure the application with the address of a specific reader and expect the driver to switch to a writer automatically when writing. Use the cluster's routing entry point and let the driver follow the routing table.
 
-## 4. Transaction đọc và transaction ghi ở tầng service
+## 4. Read Transactions and Write Transactions at the Service Layer
 
-Một cách tổ chức rõ ràng là phân biệt service method chỉ đọc với service method thay đổi graph:
+A clear organizational approach is distinguishing read-only service methods from graph-mutating service methods:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -120,19 +120,19 @@ public class PersonService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `getProfile` dùng transaction đọc.
-- `rename` dùng transaction mặc định có quyền ghi.
-- Các thao tác repository được gọi bên trong method tham gia transaction của service.
+- `getProfile` uses a read transaction.
+- `rename` uses a default transaction with write permission.
+- Repository operations called inside the method join the service's transaction.
 
-Đặt ranh giới ở service giúp một use case có nhiều lần đọc và ghi vẫn dùng đúng transaction. Ví dụ, khi cập nhật một node cùng relationship liên quan, toàn bộ thao tác cần ghi nên nằm trong một transaction ghi để cùng commit hoặc rollback.
+Placing boundaries at the service ensures a use case with multiple reads and writes still uses the right transaction. For example, when updating a node along with related relationships, all operations that need to write should belong to a single write transaction so they commit or roll back together.
 
-## 5. Access mode được chọn khi transaction bắt đầu
+## 5. Access Mode Is Chosen When the Transaction Starts
 
-Access mode được xác định khi transaction được mở. Các câu lệnh chạy trong cùng transaction dùng chung access mode. Vì vậy, nếu transaction bắt đầu ở chế độ đọc thì một câu lệnh ghi xuất hiện sau đó không làm transaction tự động chuyển sang writer.
+The access mode is determined when the transaction is opened. Statements running inside the same transaction share that access mode. Therefore, if a transaction starts in read mode, a write statement appearing later does not automatically switch the transaction to a writer.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -145,9 +145,9 @@ public void loadThenUpdate(String personKey, String newName) {
 }
 ~~~
 
-Phương thức này khai báo transaction chỉ đọc nhưng lại gọi `save`. Trong cấu hình SDN/driver sử dụng read access mode, thao tác ghi không phù hợp với transaction và có thể bị server từ chối. Driver không tự tách riêng câu lệnh ghi để gửi tới writer.
+This method declares a read-only transaction yet calls `save`. In an SDN/driver setup using read access mode, the write operation is incompatible with the transaction and may be rejected by the server. The driver does not automatically split out the write statement to send it to a writer.
 
-Hãy bỏ `readOnly = true` nếu use case có ghi:
+Remove `readOnly = true` if the use case performs writes:
 
 ~~~java
 @Transactional
@@ -160,11 +160,11 @@ public void loadThenUpdate(String personKey, String newName) {
 }
 ~~~
 
-Nếu một use case thật sự cần đọc từ reader rồi ghi trên writer, hãy thiết kế thành các transaction riêng với ranh giới rõ ràng và cân nhắc yêu cầu nhất quán dữ liệu. Không cố chuyển access mode ở giữa một transaction đang hoạt động.
+If a use case genuinely needs to read from a reader and then write on a writer, design it as separate transactions with clear boundaries and consider data consistency requirements. Do not attempt to switch access modes in the middle of an active transaction.
 
-## 6. `readOnly` ở class và method
+## 6. `readOnly` on Classes and Methods
 
-Có thể đặt `@Transactional(readOnly = true)` ở cấp class để mặc định các method là đọc:
+You can place `@Transactional(readOnly = true)` at the class level to default methods to read-only:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -175,27 +175,27 @@ import org.springframework.transaction.annotation.Transactional;
 public class CatalogService {
 
     public CatalogView findCatalog(String code) {
-        // Truy vấn đọc.
+        // Read query.
         return loadCatalog(code);
     }
 
     @Transactional
     public void renameCatalog(String code, String newName) {
-        // Method này cần transaction ghi khi được gọi độc lập qua proxy.
+        // This method needs a write transaction when called independently through the proxy.
         updateCatalog(code, newName);
     }
 }
 ~~~
 
-Annotation ở method ghi đè metadata ở cấp class cho lời gọi đó. Tuy nhiên, điều này chỉ giúp method mở transaction ghi khi nó thực sự bắt đầu một transaction mới qua proxy. Nếu method ghi được gọi từ bên trong một transaction đọc đang hoạt động và propagation là `REQUIRED`, nó sẽ tham gia transaction đọc hiện tại; annotation bên trong không thể đổi access mode của transaction đã mở.
+A method-level annotation overrides class-level metadata for that call. However, this only allows the method to open a write transaction when it actually starts a new transaction through the proxy. If the write method is called from inside an active read transaction and propagation is `REQUIRED`, it joins the current read transaction; the inner annotation cannot change the access mode of an already open transaction.
 
-Nếu một bước thực sự cần transaction độc lập, `REQUIRES_NEW` có thể tạm ngưng transaction bên ngoài và mở transaction mới. Chỉ dùng cách này khi việc commit độc lập là đúng nghiệp vụ; nó không còn bảo đảm toàn bộ use case cùng rollback.
+If a step truly needs an independent transaction, `REQUIRES_NEW` can suspend the outer transaction and open a new one. Only use this approach when an independent commit is valid for the business logic; it no longer guarantees the entire use case rolls back together.
 
-## 7. Custom query và Neo4jClient cũng phải theo transaction
+## 7. Custom Queries and Neo4jClient Must Also Follow the Transaction
 
-`@Transactional(readOnly = true)` có tác dụng khi truy vấn được thực thi trong transaction do Spring quản lý. Cả repository method, `Neo4jTemplate` và `Neo4jClient` được cấu hình để tham gia transaction SDN đều có thể dùng cùng access mode.
+`@Transactional(readOnly = true)` takes effect when queries run inside a Spring-managed transaction. Repository methods, `Neo4jTemplate`, and `Neo4jClient` configured to join SDN transactions can all use the same access mode.
 
-Ví dụ custom query đọc bằng `Neo4jClient`:
+Example of a custom read query using `Neo4jClient`:
 
 ~~~java
 import java.util.List;
@@ -228,61 +228,61 @@ public class PersonReadRepository {
 }
 ~~~
 
-Không tự mở một `Driver` session hoặc transaction khác bên trong method này nếu mong muốn truy vấn dùng access mode đọc của Spring. Một session tự tạo độc lập không tự tham gia transaction gắn với thread hiện tại.
+Do not manually open another `Driver` session or transaction inside this method if you want the query to use Spring's read access mode. A standalone manually created session does not automatically join the transaction bound to the current thread.
 
-Với repository query method tự khai báo, đừng giả định tất cả đều tự có transaction chỉ vì repository kế thừa `Neo4jRepository`. Hãy đặt transaction ở service hoặc khai báo rõ trên method cần một ranh giới giao dịch cụ thể.
+For custom-declared repository query methods, do not assume all of them automatically have a transaction just because the repository extends `Neo4jRepository`. Place the transaction at the service or declare it explicitly on methods needing a specific transaction boundary.
 
-## 8. `readOnly` không thay thế quyền bảo mật
+## 8. `readOnly` Does Not Replace Security Permissions
 
-`readOnly = true` là thông tin về ý định truy cập của transaction và là đầu vào cho access mode/routing. Không dùng nó như cơ chế phân quyền người dùng:
+`readOnly = true` provides information about the transaction's access intent and serves as input for access mode/routing. Do not use it as a user authorization mechanism:
 
-- Không thay thế tài khoản Neo4j chỉ có quyền đọc.
-- Không thay thế kiểm tra authorization ở tầng service.
-- Không đảm bảo mọi đường truy cập khác trong ứng dụng đều không thể ghi.
-- Không ngăn một ứng dụng khác có thông tin xác thực ghi truy cập database.
+- It does not replace a read-only Neo4j database account.
+- It does not replace authorization checks at the service layer.
+- It does not guarantee that other access paths in the application cannot write.
+- It does not prevent another application with write credentials from accessing the database.
 
-Nếu một thành phần chỉ được phép đọc, hãy cấp cho nó tài khoản hoặc role Neo4j có quyền phù hợp. Có thể kết hợp quyền database với `readOnly = true`: quyền database là lớp bảo vệ, còn transaction read-only giúp ứng dụng định tuyến và thể hiện đúng ý định truy cập.
+If a component should only be allowed to read, grant it a Neo4j account or role with appropriate privileges. You can combine database privileges with `readOnly = true`: database privileges act as the protection layer, while read-only transactions help the application route and express access intent properly.
 
-## 9. Nhất quán khi đọc sau khi ghi
+## 9. Consistency When Reading After Writing
 
-Trong cụm Neo4j, một transaction đọc có thể được định tuyến tới máy chủ phục vụ đọc. Nếu ứng dụng vừa ghi rồi ngay lập tức đọc lại, hãy bảo đảm thao tác đọc có quan hệ nhân quả với lần ghi trước.
+In a Neo4j cluster, a read transaction can be routed to a read-serving server. If the application writes and immediately reads back, ensure the read operation has a causal relationship with the prior write.
 
-Driver và SDN có cơ chế bookmark để duy trì causal consistency giữa các transaction khi dùng đúng cấu hình và cùng luồng quản lý bookmark. Bookmark cho biết transaction đọc cần quan sát ít nhất những thay đổi đã được xác nhận trước đó. Không tự ý tạo session/driver độc lập rồi bỏ qua bookmark nếu use case cần đọc ngay dữ liệu vừa ghi.
+The Driver and SDN provide a bookmark mechanism to maintain causal consistency across transactions when using proper configuration and the same bookmark management flow. A bookmark tells the read transaction that it must observe at least the previously confirmed changes. Do not arbitrarily create standalone sessions/drivers and bypass bookmarks if the use case needs to immediately read newly written data.
 
-Nếu hệ thống có nhiều instance hoặc nhiều service cùng truy cập graph, hãy xác định rõ cách chia sẻ bookmark và transaction context theo kiến trúc triển khai. Không giả định mọi truy vấn đọc từ reader bất kỳ đều tự thấy một lần ghi vừa hoàn tất nếu luồng causal consistency không được duy trì.
+If the system has multiple instances or services accessing the graph, define how bookmarks and transaction contexts are shared according to your deployment architecture. Do not assume every read query from any reader will automatically see a recently completed write if the causal consistency flow is not preserved.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `readOnly = true` cho method có `save` | Transaction mở ở access mode đọc có thể từ chối thao tác ghi | Đánh dấu method ghi bằng transaction có quyền ghi |
-| Nghĩ driver tự phân loại từng câu Cypher | Query ghi trong transaction đọc không tự chuyển sang writer | Chọn access mode đúng ở ranh giới transaction |
-| Dùng `bolt://` nhưng kỳ vọng routing cụm | Kết nối trực tiếp không khám phá reader/writer | Dùng routing URI `neo4j://` hoặc scheme bảo mật tương ứng |
-| Đặt `readOnly = true` ở class rồi gọi method ghi trong transaction đọc bên ngoài | Method ghi tham gia transaction đã mở, không đổi access mode | Bắt đầu use case ghi bằng transaction ghi; chỉ dùng `REQUIRES_NEW` khi cần commit độc lập |
-| Dùng `readOnly` như quyền bảo mật | Các đường truy cập khác vẫn có thể ghi | Dùng database role và authorization |
-| Tự mở session driver trong method transactional | Session riêng không tự tham gia transaction Spring | Dùng client/template được SDN quản lý hoặc tích hợp transaction rõ ràng |
-| Đọc ngay sau ghi nhưng bỏ qua bookmark | Reader có thể chưa quan sát thay đổi theo yêu cầu causal | Duy trì bookmark/causal consistency trong luồng truy cập |
-| Cho rằng `readOnly` luôn chọn một server khác | Single instance hoặc direct Bolt không có lựa chọn routing | Kiểm tra URI và topology trước khi kỳ vọng read/write splitting |
+| Using `readOnly = true` for a method calling `save` | Transaction opened in read access mode may reject write operations | Annotate write methods with a write-capable transaction |
+| Assuming the driver classifies each Cypher statement automatically | Write queries in a read transaction do not switch to a writer automatically | Choose the right access mode at the transaction boundary |
+| Using `bolt://` while expecting cluster routing | Direct connections do not discover readers/writers | Use a routing URI `neo4j://` or corresponding secure scheme |
+| Placing `readOnly = true` on a class and calling a write method from an outer read transaction | The write method joins the open transaction without changing access mode | Start write use cases with a write transaction; only use `REQUIRES_NEW` when independent commit is required |
+| Treating `readOnly` as a security permission | Other access paths can still write | Use database roles and authorization |
+| Manually opening a driver session inside a transactional method | Standalone session does not join the Spring transaction automatically | Use SDN-managed clients/templates or integrate transactions explicitly |
+| Reading immediately after writing while bypassing bookmarks | A reader may not yet observe changes per causal requirements | Maintain bookmarks/causal consistency in the access flow |
+| Assuming `readOnly` always selects a different server | Single instances or direct Bolt have no routing options | Verify URI and topology before expecting read/write splitting |
 
-## 11. Quy trình kiểm tra định tuyến đọc–ghi
+## 11. Checklist for Verifying Read–Write Routing
 
-1. Xác định môi trường là một Neo4j server đơn lẻ hay cụm có routing.
-2. Kiểm tra URI: dùng routing scheme nếu muốn driver chọn đích đọc/ghi từ routing table.
-3. Đặt `@Transactional(readOnly = true)` cho use case chỉ đọc và transaction mặc định cho use case có ghi.
-4. Bảo đảm repository, `Neo4jTemplate` và `Neo4jClient` tham gia cùng transaction manager SDN.
-5. Kiểm tra method ghi không bị gọi bên trong transaction đọc hiện có với propagation `REQUIRED`.
-6. Kiểm tra routing table, server role và log driver trong môi trường cụm để xác nhận đích thực thi.
-7. Kiểm thử trường hợp đọc, ghi và đọc sau ghi; xác nhận causal consistency nếu cần.
-8. Dùng database privilege để bảo vệ quyền đọc/ghi thay vì dựa riêng vào annotation.
+1. Determine whether the environment is a single Neo4j server or a cluster with routing.
+2. Check the URI: use a routing scheme if you want the driver to pick read/write targets from the routing table.
+3. Place `@Transactional(readOnly = true)` on read-only use cases and default transactions on use cases with writes.
+4. Ensure repositories, `Neo4jTemplate`, and `Neo4jClient` share the same SDN transaction manager.
+5. Verify that write methods are not called inside an existing read transaction with `REQUIRED` propagation.
+6. Inspect the routing table, server roles, and driver logs in the cluster environment to confirm execution targets.
+7. Test read, write, and read-after-write scenarios; verify causal consistency if required.
+8. Use database privileges to enforce read/write permissions rather than relying solely on annotations.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `readOnly = true` ảnh hưởng tới access mode của Neo4j transaction như thế nào?
-2. Vì sao access mode được chọn ở cấp transaction thay vì tự thay đổi theo từng câu Cypher?
-3. Khác biệt giữa `neo4j://` và `bolt://` đối với routing là gì?
-4. Điều gì xảy ra nếu một method `readOnly = true` gọi `repository.save(...)`?
-5. Vì sao method ghi có `@Transactional` vẫn có thể tham gia transaction đọc của caller?
-6. `readOnly` có thay thế quyền database chỉ đọc không?
-7. Bookmark giúp ích gì khi đọc từ reader sau khi một transaction ghi đã commit?
+1. How does `readOnly = true` affect a Neo4j transaction's access mode?
+2. Why is the access mode chosen at the transaction level rather than changing per Cypher statement?
+3. What is the difference between `neo4j://` and `bolt://` regarding routing?
+4. What happens if a `readOnly = true` method calls `repository.save(...)`?
+5. Why might a write method annotated with `@Transactional` still join the caller's read transaction?
+6. Does `readOnly` replace read-only database permissions?
+7. How do bookmarks help when reading from a reader after a write transaction has committed?
 
-`readOnly` giúp SDN truyền đúng ý định truy cập vào Neo4j transaction manager. Khi kết hợp với routing driver và cụm Neo4j, access mode đọc/ghi cho phép driver chọn đích phù hợp. Hãy thiết kế transaction theo use case, dùng routing URI khi cần phân phối đọc–ghi và bảo đảm các thao tác ghi không tham gia nhầm một transaction chỉ đọc.
+`readOnly` helps SDN pass the right access intent to the Neo4j transaction manager. When combined with a routing driver and a Neo4j cluster, read/write access modes allow the driver to select appropriate targets. Design transactions per use case, use routing URIs when read–write distribution is needed, and ensure write operations do not accidentally join a read-only transaction.

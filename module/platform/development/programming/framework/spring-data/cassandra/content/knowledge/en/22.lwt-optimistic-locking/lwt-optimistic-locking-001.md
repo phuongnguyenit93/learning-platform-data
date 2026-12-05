@@ -1,69 +1,69 @@
-# Lightweight transaction và cập nhật có điều kiện
+# Lightweight Transactions and Conditional Updates
 
-## 1. Vấn đề: hai yêu cầu cùng muốn thay đổi một bản ghi
+## 1. The Problem: Two Requests Trying to Modify the Same Record
 
-Trong **Spring Data Cassandra**, `CassandraRepository.save(...)`, `CassandraTemplate`, `CqlTemplate` và câu CQL `INSERT`/`UPDATE` thông thường chủ yếu dựa trên **upsert** theo primary key. Điều này phù hợp với nhiều hệ thống phân tán có thể ghi lại cùng một giá trị, nhưng không tự bảo vệ các quy tắc như:
+In **Spring Data Cassandra**, `CassandraRepository.save(...)`, `CassandraTemplate`, `CqlTemplate`, and regular CQL `INSERT`/`UPDATE` statements are primarily based on **upsert** by primary key. This fits many distributed systems that can safely rewrite the same value, but it does not automatically enforce rules such as:
 
-- Một mã đặt chỗ chỉ được người đầu tiên chiếm thành công.
-- Đơn hàng chỉ chuyển từ `PENDING` sang `PAID` nếu nó vẫn còn `PENDING`.
-- Hai người sửa cùng đối tượng không được âm thầm ghi đè thay đổi của nhau.
-- Một khóa idempotency không thể được hai request sử dụng cho hai tác vụ khác nhau.
-- Chỉ xóa đối tượng khi nó còn đúng phiên bản hoặc trạng thái cho phép.
+- A reservation code may only be claimed successfully by the first caller.
+- An order may only transition from `PENDING` to `PAID` if it is still `PENDING`.
+- Two users editing the same object must not silently overwrite each other's changes.
+- An idempotency key cannot be used by two requests for two different operations.
+- An object should only be deleted when it is still at the expected version or in an allowed state.
 
-Xét ví dụ:
+Consider this example:
 
 ```text
-Ban đầu: order.status = PENDING
+Initial state: order.status = PENDING
 
 Worker A: SELECT -> PENDING
 Worker B: SELECT -> PENDING
 Worker A: UPDATE status = PAID
 Worker B: UPDATE status = CANCELLED
 
-Hai UPDATE thường đều có thể được chấp nhận.
-Trạng thái cuối phụ thuộc write timestamps/quy tắc xung đột,
-không phải quy tắc nghiệp vụ "ai kiểm tra trước được quyền sửa".
+Both UPDATEs can typically be accepted.
+The final state depends on write timestamps/conflict resolution rules,
+not the business rule "whoever checked first gets the right to modify".
 ```
 
-Một bước **đọc trước rồi ghi sau** không phải compare-and-set nguyên tử. Dù cả đọc và ghi đều dùng `LOCAL_QUORUM`, một writer khác vẫn có thể can thiệp ở khoảng giữa hai request.
+A **read-then-write** sequence is not an atomic compare-and-set. Even if both read and write use `LOCAL_QUORUM`, another writer can still intervene in the gap between the two requests.
 
-**Lightweight transaction (LWT)** là cơ chế Cassandra dùng để hỗ trợ **thao tác có điều kiện**, chẳng hạn `INSERT ... IF NOT EXISTS`, `UPDATE ... IF status = 'PENDING'` và `DELETE ... IF EXISTS`. LWT dựa trên một giao thức đồng thuận thuộc họ **Paxos** để các replica phối hợp quyết định liệu mutation có được áp dụng hay không.
+**Lightweight transaction (LWT)** is Cassandra's mechanism for supporting **conditional operations**, such as `INSERT ... IF NOT EXISTS`, `UPDATE ... IF status = 'PENDING'`, and `DELETE ... IF EXISTS`. LWT relies on a **Paxos**-family consensus protocol so replicas coordinate to decide whether the mutation is applied.
 
 ```mermaid
 flowchart TD
-    A["Hai client đọc status=PENDING"] --> B["Client A: UPDATE ... IF status='PENDING'"]
+    A["Two clients read status=PENDING"] --> B["Client A: UPDATE ... IF status='PENDING'"]
     A --> C["Client B: UPDATE ... IF status='PENDING'"]
-    B --> D["Cassandra phối hợp điều kiện bằng LWT"]
+    B --> D["Cassandra coordinates the condition via LWT"]
     C --> D
-    D --> E["Một lần chuyển trạng thái được áp dụng"]
-    D --> F["Lần cạnh tranh không còn khớp điều kiện"]
+    D --> E["One state transition is applied"]
+    D --> F["The competing attempt no longer matches the condition"]
     E --> G["applied=true"]
     F --> H["applied=false"]
 ```
 
-LWT không biến Cassandra thành RDBMS có giao dịch ACID tổng quát. Bài này tập trung vào **một hàng/partition và bất biến mà CQL điều kiện thực sự kiểm tra được**, đồng thời chỉ ra giới hạn khi ứng dụng có nhiều bảng đọc phi chuẩn hóa.
+LWT does not turn Cassandra into an RDBMS with general-purpose ACID transactions. This lesson focuses on **a single row/partition and invariants that conditional CQL can actually verify**, while also pointing out limitations when an application has multiple denormalized read tables.
 
-## 2. Phân biệt upsert, compare-and-set và optimistic locking
+## 2. Distinguishing Upsert, Compare-and-Set, and Optimistic Locking
 
-| Cơ chế | Câu lệnh điển hình | Bảo đảm chính | Không bảo đảm |
+| Mechanism | Typical Statement | Primary Guarantee | Not Guaranteed |
 | --- | --- | --- | --- |
-| Ghi thường | `UPDATE ... SET ... WHERE pk=?` | Ghi mutation theo khóa, dùng reconciliation của Cassandra | Không kiểm tra giá trị trước đó; có thể upsert |
-| Insert điều kiện | `INSERT ... IF NOT EXISTS` | Chỉ insert khi hàng chưa tồn tại theo điều kiện LWT | Không bảo vệ uniqueness ở bảng/khóa khác |
-| Update điều kiện | `UPDATE ... IF status=?` | Chỉ ghi khi điều kiện trên dữ liệu hiện tại khớp | Không tự kiểm tra invariant ở bảng khác |
-| Delete điều kiện | `DELETE ... IF EXISTS` hoặc điều kiện được hỗ trợ | Chỉ xóa khi điều kiện phù hợp | Không lập tức thu hồi bytes/tombstone trên mọi replica |
-| Optimistic locking qua version | `UPDATE ... IF version=?` hoặc `@Version` | Phát hiện bản ghi đã bị sửa so với phiên bản caller đọc | Không tự merge thay đổi hoặc tạo transaction xuyên nhiều bảng |
-| Phối hợp ở application service | Idempotency, workflow, retry, reconciliation | Giữ hợp đồng nghiệp vụ giữa nhiều read models | Không thay thế điều kiện nguyên tử tại nguồn sự thật |
+| Regular write | `UPDATE ... SET ... WHERE pk=?` | Writes mutation by key, using Cassandra's reconciliation | Does not check prior values; may upsert |
+| Conditional insert | `INSERT ... IF NOT EXISTS` | Inserts only if the row does not exist according to the LWT condition | Does not protect uniqueness in another table/key |
+| Conditional update | `UPDATE ... IF status=?` | Writes only when the condition on current data matches | Does not automatically enforce invariants in other tables |
+| Conditional delete | `DELETE ... IF EXISTS` or supported condition | Deletes only when the condition matches | Does not immediately reclaim bytes/tombstones across all replicas |
+| Optimistic locking via version | `UPDATE ... IF version=?` or `@Version` | Detects that the record was modified compared to the version the caller read | Does not automatically merge changes or create cross-table transactions |
+| Application-service coordination | Idempotency, workflow, retry, reconciliation | Preserves business contracts across multiple read models | Does not replace atomic conditions at the source of truth |
 
-**Optimistic locking** không có nghĩa “không cần xử lý cạnh tranh”. Nó có nghĩa không giữ một khóa độc quyền dài hạn ở ứng dụng; khi ghi, hệ thống **kiểm tra lại điều kiện** để phát hiện phiên bản đã đổi. LWT là một cách Cassandra thực thi điều kiện đó.
+**Optimistic locking** does not mean "no need to handle contention." It means not holding a long-lived exclusive lock in the application; on write, the system **re-checks the condition** to detect if the version changed. LWT is one way Cassandra enforces that condition.
 
-LWT có phạm vi của **dữ liệu được điều kiện kiểm tra trong partition liên quan**. Một bảng `orders_by_id` và một bảng `orders_by_customer_day` là hai read models riêng: thành công LWT ở bảng thứ nhất **không tự đồng bộ** bảng thứ hai.
+LWT is scoped to **the data checked by the condition within the relevant partition**. An `orders_by_id` table and an `orders_by_customer_day` table are two separate read models: an LWT succeeding on the first table **does not automatically synchronize** the second table.
 
-## 3. Chuẩn bị schema có khóa chính rõ ràng
+## 3. Preparing a Schema with a Clear Primary Key
 
-Ví dụ một ứng dụng quản lý đơn hàng:
+Example of an order management application:
 
 ```sql
--- Chỉ dùng replication này để học trên local một node.
+-- Use this replication only for single-node local learning.
 CREATE KEYSPACE IF NOT EXISTS shop_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -81,9 +81,9 @@ CREATE TABLE IF NOT EXISTS shop_lab.orders_by_id (
 );
 ```
 
-`order_id` là **partition key**, đồng thời là toàn bộ primary key. Với bảng này, điều kiện `WHERE order_id = ?` xác định một hàng rõ ràng. Các ví dụ LWT dưới đây đều truy cập một khóa `order_id`; không phụ thuộc query lọc rộng trên cột thường.
+`order_id` is the **partition key**, and also the entire primary key. With this table, `WHERE order_id = ?` identifies a single row unambiguously. All LWT examples below access a single `order_id` key; they do not rely on broad filtering queries over non-key columns.
 
-Ghi hàng khởi tạo:
+Write an initial row:
 
 ```sql
 INSERT INTO shop_lab.orders_by_id
@@ -97,11 +97,11 @@ VALUES (
 );
 ```
 
-Lệnh `INSERT` trên **không có `IF NOT EXISTS`**, vì vậy ghi lại cùng khóa có tính upsert. Nếu nghiệp vụ muốn chỉ tạo đơn lần đầu thì cần điều kiện riêng.
+The `INSERT` statement above **does not have `IF NOT EXISTS`**, so writing the same key again acts as an upsert. If the business logic requires creating an order only the first time, a dedicated condition is needed.
 
-### Cấu hình ứng dụng Java/Spring
+### Java/Spring Application Configuration
 
-Ví dụ dependency khi dùng Spring Boot:
+Example dependency when using Spring Boot:
 
 ```xml
 <dependency>
@@ -110,7 +110,7 @@ Ví dụ dependency khi dùng Spring Boot:
 </dependency>
 ```
 
-Kết nối local minh họa:
+Illustrative local connection:
 
 ```yaml
 spring:
@@ -121,11 +121,11 @@ spring:
     schema-action: none
 ```
 
-`datacenter1` phải là tên DC thực tế. Không để ví dụ `SimpleStrategy`/RF=1 đi thẳng vào production; khi cần quan sát Paxos/quorum và failure mode, phải chuẩn bị cluster nhiều replica với replication strategy phù hợp.
+`datacenter1` must be the actual DC name. Do not let the `SimpleStrategy`/RF=1 example go straight to production; when you need to observe Paxos/quorum and failure modes, prepare a multi-replica cluster with an appropriate replication strategy.
 
-## 4. `INSERT ... IF NOT EXISTS`: tạo mới có điều kiện
+## 4. `INSERT ... IF NOT EXISTS`: Conditional Creation
 
-### 4.1. Cú pháp CQL
+### 4.1. CQL Syntax
 
 ```sql
 INSERT INTO shop_lab.orders_by_id
@@ -140,7 +140,7 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-Lần đầu nếu chưa có hàng, kết quả điều kiện sẽ có dạng ý nghĩa:
+The first time, if the row does not exist yet, the condition result conceptually looks like:
 
 ```text
 [applied]
@@ -148,7 +148,7 @@ Lần đầu nếu chưa có hàng, kết quả điều kiện sẽ có dạng �
 True
 ```
 
-Gửi lại cùng `INSERT ... IF NOT EXISTS` khi hàng đã tồn tại thường cho:
+Resending the same `INSERT ... IF NOT EXISTS` when the row already exists typically returns:
 
 ```text
 [applied]
@@ -156,20 +156,20 @@ Gửi lại cùng `INSERT ... IF NOT EXISTS` khi hàng đã tồn tại thườn
 False
 ```
 
-Khi điều kiện thất bại, Cassandra có thể trả **những giá trị hiện tại** liên quan đến điều kiện trong result set; tập cột cụ thể phụ thuộc loại conditional statement và cách nó được thực thi. **Không viết code phụ thuộc cấu trúc các cột phụ khi chưa kiểm thử trên phiên bản Cassandra/driver đang dùng.** Trường hợp chỉ cần quyết định thành công/thất bại, kiểm tra `[applied]` là trọng tâm.
+When the condition fails, Cassandra may return **the current values** related to the condition in the result set; the exact set of columns depends on the conditional statement type and how it was executed. **Do not write code that depends on the structure of extra columns without testing on your target Cassandra/driver version.** When you only need a success/failure decision, checking `[applied]` is the primary focus.
 
-### 4.2. Trường hợp sử dụng phù hợp
+### 4.2. Suitable Use Cases
 
-- Giữ một `request_id` duy nhất trong bảng idempotency được thiết kế theo khóa.
-- Tạo một tài nguyên nếu khóa chưa có.
-- Giữ chỗ một tên định danh **theo đúng khóa tra cứu**, ví dụ một `external_ref` được chuẩn hóa.
-- Tránh hai writer cùng tạo hàng trùng primary key khi cần kết quả “ai thắng quyền tạo”.
+- Reserving a unique `request_id` in a key-designed idempotency table.
+- Creating a resource if the key does not exist yet.
+- Reserving an identifier **by the exact lookup key**, such as a normalized `external_ref`.
+- Preventing two writers from concurrently creating rows with the same primary key when you need a "who wins creation rights" outcome.
 
-**Giới hạn quan trọng:** `IF NOT EXISTS` chỉ kiểm tra **hàng tương ứng với primary key đang ghi**. Nếu bạn cần bảo đảm email duy nhất nhưng bảng được định danh bằng `user_id`, `INSERT IF NOT EXISTS` theo `user_id` **không kiểm tra tất cả hàng có cùng email**. Cần thiết kế bảng đặt email làm key hoặc một cơ chế cấp phát/giữ chỗ có tính nhất quán phù hợp, rồi xử lý đồng bộ giữa bảng chỉ mục và bảng chính.
+**Important limitation:** `IF NOT EXISTS` only checks **the row corresponding to the primary key being written**. If you need to guarantee unique emails while the table is keyed by `user_id`, `INSERT IF NOT EXISTS` by `user_id` **does not check all rows with the same email**. You need a table design keyed by email or an appropriate consistent allocation/reservation mechanism, and then handle synchronization between the index table and the main table.
 
-## 5. `UPDATE ... IF`: chuyển trạng thái có điều kiện
+## 5. `UPDATE ... IF`: Conditional State Transitions
 
-Một đơn chỉ được thanh toán nếu trạng thái hiện tại còn là `PENDING`:
+An order may only be paid if its current status is still `PENDING`:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -179,7 +179,7 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF status = 'PENDING';
 ```
 
-**Ý nghĩa:** Cassandra kiểm tra điều kiện ở **thời điểm LWT điều phối**, thay vì dựa vào một kết quả SELECT mà client từng đọc trước đó. Nếu một request khác đã chuyển `status` sang `CANCELLED`, lệnh trên không được áp dụng và trả `[applied]=false`.
+**Meaning:** Cassandra evaluates the condition at **LWT coordination time**, rather than relying on a SELECT result that the client read earlier. If another request already transitioned `status` to `CANCELLED`, the statement above is not applied and returns `[applied]=false`.
 
 ```mermaid
 sequenceDiagram
@@ -188,17 +188,17 @@ sequenceDiagram
     participant C as Cassandra LWT
     A->>C: UPDATE status=PAID IF status=PENDING
     B->>C: UPDATE status=CANCELLED IF status=PENDING
-    Note over C: Các LWT cạnh tranh trên cùng partition
-    C-->>A: applied=true (minh họa A thắng)
+    Note over C: Competing LWTs on the same partition
+    C-->>A: applied=true (illustrating A wins)
     C-->>B: applied=false
-    Note over C: Kết quả thực tế không ưu tiên A chỉ vì gửi trước
+    Note over C: Actual outcome does not favor A merely for sending first
 ```
 
-**Không được suy rằng** một câu `UPDATE` bình thường sau đó sẽ tự bị chặn. Nếu writer khác không dùng LWT và ghi `status='CANCELLED'` với write timestamp mới hơn, nó vẫn có thể tác động đến giá trị cuối. Các writer cùng quản lý một bất biến nên đi qua **cùng chính sách ghi có điều kiện** hoặc quy trình phối hợp tương đương.
+**Do not assume** that a subsequent regular `UPDATE` will automatically be blocked. If another writer does not use LWT and writes `status='CANCELLED'` with a newer write timestamp, it can still affect the final value. Writers managing the same invariant should go through **the same conditional write policy** or an equivalent coordination workflow.
 
-### 5.1. Thêm điều kiện về phiên bản
+### 5.1. Adding a Version Condition
 
-Một cách khác để phát hiện sửa đổi đồng thời là dùng cột `version`:
+Another way to detect concurrent modification is to use a `version` column:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -208,13 +208,13 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF version = 7;
 ```
 
-Client đã đọc `version=7` chỉ được ghi nếu phiên bản hiện tại **vẫn là 7**. Nếu một writer khác đổi phiên bản trước, `applied=false` buộc ứng dụng quyết định: đọc lại, trả conflict hay thử lại trên trạng thái mới.
+A client that read `version=7` is only allowed to write if the current version **is still 7**. If another writer changed the version first, `applied=false` forces the application to decide: re-read, return a conflict, or retry against the new state.
 
-Số `7` và `8` chỉ minh họa **quy tắc tăng phiên bản do ứng dụng quản lý**; không mặc nhiên là số version đầu tiên của annotation `@Version`. Trong ứng dụng thật, cần đảm bảo mọi đường ghi có ảnh hưởng cùng entity đều tuân thủ quy ước version, nếu không optimistic locking có thể bị bỏ qua.
+The numbers `7` and `8` only illustrate an **application-managed version increment rule**; they are not necessarily the initial version number of the `@Version` annotation. In a real application, you must ensure every write path affecting the same entity follows the version convention, otherwise optimistic locking can be bypassed.
 
-### 5.2. `IF EXISTS` và kiểm tra tồn tại
+### 5.2. `IF EXISTS` and Existence Checks
 
-Nếu chỉ muốn cập nhật hàng đã có:
+If you only want to update an existing row:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -223,11 +223,11 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF EXISTS;
 ```
 
-Câu này khác `UPDATE` thường, vốn có thể upsert một hàng mới chỉ chứa `order_id` và `status`. `IF EXISTS` bảo vệ **tồn tại**, nhưng **không bảo vệ** một quy tắc như “không cho chuyển từ CANCELLED sang SHIPPED”. Khi cần state machine, chọn điều kiện theo trạng thái/phiên bản phù hợp.
+This differs from a regular `UPDATE`, which can upsert a new row containing only `order_id` and `status`. `IF EXISTS` protects **existence**, but **does not enforce** a rule like "do not allow transitioning from CANCELLED to SHIPPED." When a state machine is required, choose a condition based on the appropriate status/version.
 
-## 6. `DELETE` có điều kiện và tombstone
+## 6. Conditional `DELETE` and Tombstones
 
-Xóa cũng có thể mang điều kiện, ví dụ:
+Deletes can also carry conditions, for example:
 
 ```sql
 DELETE FROM shop_lab.orders_by_id
@@ -235,7 +235,7 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF EXISTS;
 ```
 
-Với hàng có trạng thái nghiệp vụ, có thể cần kiểm tra điều kiện được hỗ trợ thay vì xóa bất chấp:
+For rows with business state, you may need to check a supported condition instead of deleting unconditionally:
 
 ```sql
 DELETE FROM shop_lab.orders_by_id
@@ -243,45 +243,45 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF status = 'CANCELLED';
 ```
 
-Các lệnh conditional delete trả thông tin `[applied]`. `applied=false` có thể nghĩa là hàng đã biến mất hoặc trạng thái hiện tại không thỏa điều kiện; cần xử lý theo quy tắc nghiệp vụ đã định.
+Conditional delete statements return `[applied]` information. `applied=false` can mean the row is already gone or its current state does not satisfy the condition; handle it according to your defined business rules.
 
-**Khi xóa thành công, Cassandra vẫn dùng tombstone.** LWT bảo vệ **điều kiện thực thi xóa**, không làm dữ liệu biến mất vật lý ngay trên mọi replica hoặc tự xóa bản sao trong các bảng khác, backup, cache và hệ thống downstream. Khi dữ liệu phân tán, tombstone, repair và `gc_grace_seconds`/cơ chế thu gom tương ứng vẫn cần được vận hành đúng.
+**When a delete succeeds, Cassandra still uses tombstones.** LWT guards **the delete execution condition**; it does not make data physically disappear immediately on all replicas or automatically delete copies in other tables, backups, caches, and downstream systems. In distributed data, tombstones, repair, and `gc_grace_seconds`/the corresponding collection mechanisms still need to be operated properly.
 
-### Khi nào không nên xóa cứng?
+### When Should You Avoid Hard Deletes?
 
-Với đơn hàng phải giữ audit trail, một chuyển trạng thái `CANCELLED` hoặc `DELETED` có điều kiện có thể phù hợp hơn việc xóa hàng ngay. Nếu luật bảo mật yêu cầu xóa dữ liệu, cần quy trình xóa rộng qua tất cả read models và bản sao liên quan, không chỉ một `DELETE IF EXISTS`.
+For orders that must retain an audit trail, a conditional transition to `CANCELLED` or `DELETED` may be more appropriate than deleting the row immediately. If privacy laws require data erasure, you need a broader deletion workflow across all related read models and replicas, not just a single `DELETE IF EXISTS`.
 
-## 7. `[applied]`: phân biệt điều kiện thất bại với lỗi thực thi
+## 7. `[applied]`: Distinguishing Condition Failure from Execution Errors
 
-Kết quả conditional statement **khác** một lệnh `UPDATE` thường:
+The result of a conditional statement **differs** from a regular `UPDATE`:
 
-| Kết quả | Điều biết được | Cách xử lý thường gặp |
+| Result | What Is Known | Common Handling |
 | --- | --- | --- |
-| `[applied] = true` | Điều kiện được chấp nhận và mutation đã áp dụng theo kết quả LWT thành công | Tiếp tục workflow, đồng bộ read models |
-| `[applied] = false` | Điều kiện không được đáp ứng khi xử lý LWT | Xác định conflict/đã tồn tại, trả kết quả nghiệp vụ |
-| Timeout, mất kết nối, request error | Client **không xác định chắc** mutation đã áp dụng hay chưa chỉ từ lỗi | Dừng retry mù quáng; reconcile hoặc retry theo chiến lược an toàn |
-| `Unavailable` | Không đủ replica/điều kiện quorum cho request trong trạng thái cụm được biết | Kiểm tra topology, RF, serial/normal consistency và sức khỏe cluster |
+| `[applied] = true` | The condition was accepted and the mutation was applied per the successful LWT result | Continue workflow, synchronize read models |
+| `[applied] = false` | The condition was not met when processing the LWT | Identify conflict/already-exists, return business result |
+| Timeout, connection loss, request error | The client **cannot know for sure** whether the mutation was applied from the error alone | Stop blind retries; reconcile or retry with a safe strategy |
+| `Unavailable` | Insufficient replicas/quorum conditions for the request given the known cluster state | Check topology, RF, serial/normal consistency, and cluster health |
 
-**Cảnh báo quan trọng khi retry:** giả sử yêu cầu A đã chuyển trạng thái `PENDING → PAID` thành công ở Cassandra nhưng response bị mất. A retry cùng câu `IF status='PENDING'`; lần sau có thể nhận **`applied=false`**, vì trạng thái giờ là `PAID`. Kết quả false của **lần retry không chứng minh lần đầu chưa thành công**.
+**Important retry warning:** suppose request A successfully transitioned `PENDING → PAID` in Cassandra, but the response was lost. A retries the same `IF status='PENDING'` statement; the second attempt may receive **`applied=false`**, because the status is now `PAID`. A false result on **the retry does not prove the first attempt failed**.
 
 ```text
-Lần 1:  UPDATE status=PAID IF status=PENDING
-        Server: APPLIED
-        Client: timeout, không nhận được kết quả
+Attempt 1:  UPDATE status=PAID IF status=PENDING
+            Server: APPLIED
+            Client: timeout, did not receive result
 
-Lần 2:  UPDATE status=PAID IF status=PENDING
-        Server: NOT APPLIED vì status hiện là PAID
-        Client: nhận applied=false
+Attempt 2:  UPDATE status=PAID IF status=PENDING
+            Server: NOT APPLIED because status is now PAID
+            Client: receives applied=false
 
-Kết luận đúng: phải kiểm tra request identity và trạng thái hiện tại.
-Không được kết luận "thanh toán thất bại" chỉ từ false của lần 2.
+Correct conclusion: must check request identity and current state.
+Do not conclude "payment failed" solely from Attempt 2's false.
 ```
 
-Nếu nghiệp vụ cần phản hồi “đã xử lý chính request này” thì nên có **request ID ổn định** và trạng thái xử lý/biên nhận thích hợp, không chỉ so sánh một giá trị `status`.
+If the business logic needs to report "this exact request has already been processed," you need a **stable request ID** and appropriate processing state/receipt, rather than comparing only a `status` value.
 
-## 8. Java Driver: prepare, bind, thực thi và đọc kết quả LWT
+## 8. Java Driver: Prepare, Bind, Execute, and Read LWT Results
 
-Java Driver 4.x cho phép xử lý conditional statement bằng `CqlSession` và `ResultSet.wasApplied()`.
+Java Driver 4.x allows handling conditional statements using `CqlSession` and `ResultSet.wasApplied()`.
 
 ```java
 import java.util.UUID;
@@ -323,30 +323,30 @@ public class ConditionalOrderWriter {
 }
 ```
 
-Ở ví dụ trên:
+In the example above:
 
-1. `PreparedStatement` được tạo một lần cho **một mẫu CQL cố định**, không prepare lại cho từng request.
-2. `BoundStatement` chứa giá trị của mỗi lần gọi; không chia sẻ object đã bind giữa các HTTP request.
-3. `setConsistencyLevel(...)` là **normal consistency** của request.
-4. `setSerialConsistencyLevel(...)` chọn **serial consistency** dùng cho pha điều kiện LWT.
-5. `result.wasApplied()` chỉ có ý nghĩa khi thực thi đã trả kết quả hợp lệ, không được dùng để suy đoán từ timeout.
+1. `PreparedStatement` is created once for **a fixed CQL template**, not re-prepared per request.
+2. `BoundStatement` holds the values for each invocation; do not share a bound object across HTTP requests.
+3. `setConsistencyLevel(...)` sets the **normal consistency** of the request.
+4. `setSerialConsistencyLevel(...)` selects the **serial consistency** used for the LWT conditional phase.
+5. `result.wasApplied()` is only meaningful when execution returned a valid result; it must not be inferred from a timeout.
 
-**Lưu ý môi trường:** ví dụ `LOCAL_QUORUM`/`LOCAL_SERIAL` minh họa cấu hình trên cluster phục vụ theo DC. Với RF=1 local, không thể kiểm tra các đánh đổi quorum/failover của cụm RF=3. Ứng dụng thật phải chọn mức consistency theo replication strategy, local datacenter, SLO và loại nghiệp vụ.
+**Environment note:** the `LOCAL_QUORUM`/`LOCAL_SERIAL` example illustrates configuration on a DC-local serving cluster. With local RF=1, you cannot test the quorum/failover trade-offs of an RF=3 cluster. Real applications must choose consistency levels based on replication strategy, local datacenter, SLOs, and workload type.
 
-### 8.1. Nếu cần biết vì sao điều kiện thất bại
+### 8.1. If You Need to Know Why the Condition Failed
 
-Trong một số conditional responses, Cassandra trả về các giá trị hiện tại có thể giúp chẩn đoán conflict. Nhưng hợp đồng kết quả phụ thuộc câu CQL và phiên bản. Một cách an toàn ở tầng ứng dụng là:
+In some conditional responses, Cassandra returns current values that can help diagnose a conflict. However, the result contract depends on the CQL statement and version. A safe application-layer pattern is:
 
 ```text
 result.wasApplied() == false
-    -> đọc lại hàng theo primary key
-    -> phân biệt NOT_FOUND, ALREADY_PAID, CANCELLED, CONFLICT
-    -> áp dụng quyền truy cập và chính sách retry/idempotency
+    -> re-read the row by primary key
+    -> distinguish NOT_FOUND, ALREADY_PAID, CANCELLED, CONFLICT
+    -> apply authorization checks and retry/idempotency policy
 ```
 
-Đọc lại là **một truy vấn khác**, nên không phải snapshot bất biến của thời điểm LWT thất bại. Nếu có cạnh tranh liên tục, giá trị đã có thể thay đổi lần nữa; không coi đọc lại là một transaction mở rộng.
+Re-reading is **a separate query**, so it is not an immutable snapshot of the exact moment the LWT failed. Under ongoing contention, the value may have changed again; do not treat the re-read as an extended transaction.
 
-### 8.2. Insert điều kiện bằng Java Driver
+### 8.2. Conditional Insert with Java Driver
 
 ```java
 PreparedStatement create = session.prepare("""
@@ -361,42 +361,42 @@ boolean created = session.execute(
 ).wasApplied();
 ```
 
-Đoạn này minh họa phần thân một phương thức có sẵn `session`, `orderId`, `customerId`; kiểm tra `created` và trả kết quả nghiệp vụ phù hợp, không coi một request timeout là `created=false`.
+This snippet illustrates the body of a method with `session`, `orderId`, and `customerId` already available; check `created` and return the appropriate business outcome without treating a request timeout as `created=false`.
 
-## 9. Normal consistency và serial consistency: hai nút điều khiển
+## 9. Normal Consistency and Serial Consistency: Two Control Knobs
 
-Cassandra phân biệt:
+Cassandra distinguishes:
 
-| Tùy chọn | Ví dụ | Vai trò khái quát |
+| Option | Examples | General Role |
 | --- | --- | --- |
-| **Normal consistency** | `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM` | Điều kiện phản hồi/ghi-đọc thông thường liên quan request |
-| **Serial consistency** | `SERIAL`, `LOCAL_SERIAL` | Phạm vi phối hợp **serial/Paxos** khi kiểm tra điều kiện LWT |
+| **Normal consistency** | `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM` | Normal read/write response requirements associated with the request |
+| **Serial consistency** | `SERIAL`, `LOCAL_SERIAL` | Scope of **serial/Paxos** coordination when evaluating the LWT condition |
 
-Không dùng `LOCAL_SERIAL` thay cho `LOCAL_QUORUM` trên một `UPDATE` thường rồi nghĩ nó tự kiểm tra điều kiện. Câu CQL phải thực sự chứa `IF` hoặc là thao tác LWT tương ứng.
+Do not pass `LOCAL_SERIAL` instead of `LOCAL_QUORUM` on a regular `UPDATE` and assume it checks a condition automatically. The CQL statement must actually include `IF` or be a corresponding LWT operation.
 
-Với RF local bằng 3:
+With local RF = 3:
 
 ```text
-LOCAL_QUORUM: cần đa số replica local (2 trên 3) cho normal quorum.
-LOCAL_SERIAL: pha điều kiện được phối hợp theo serial consistency local.
+LOCAL_QUORUM: requires a local replica majority (2 of 3) for normal quorum.
+LOCAL_SERIAL: the conditional phase is coordinated under local serial consistency.
 ```
 
-`SERIAL` và `LOCAL_SERIAL` có ý nghĩa khác nhau trong topology nhiều datacenter; lựa chọn sai có thể gây bất ngờ về latency và phạm vi đồng thuận. Khi triển khai nhiều DC, cần xét chiến lược ghi/đọc đa DC và chính sách nhất quán của ứng dụng, không chỉ sao chép ví dụ local.
+`SERIAL` and `LOCAL_SERIAL` have different implications in multi-datacenter topologies; a wrong choice can cause unexpected latency and consensus scope issues. In multi-DC deployments, evaluate multi-DC read/write strategies and your application's consistency policy rather than merely copying local examples.
 
-### 9.1. Vì sao LWT thường chậm hơn ghi thường?
+### 9.1. Why Is LWT Usually Slower Than Regular Writes?
 
-Ghi điều kiện đòi hỏi **các vòng điều phối đồng thuận/đọc kiểm tra trạng thái** ngoài đường ghi thường. Số vòng trao đổi thực tế phụ thuộc phiên bản Cassandra, tình trạng tranh chấp, khả năng tối ưu và topology. Vì vậy:
+Conditional writes require **consensus/state-checking coordination rounds** beyond the regular write path. The actual number of round trips depends on the Cassandra version, contention state, optimizations, and topology. Therefore:
 
-- Độ trễ ở LWT thường cao hơn mutation không điều kiện.
-- Khi nhiều client cùng tranh một partition, contention/retry có thể tăng mạnh.
-- Không nên biến **mọi** `save()` thành LWT nếu nghiệp vụ không yêu cầu bất biến được kiểm tra.
-- LWT bảo vệ tính đúng, nhưng vẫn cần **chặn request rate, giới hạn concurrent writers và đo p95/p99**.
+- LWT latency is typically higher than unconditional mutations.
+- When many clients contend on the same partition, contention/retries can spike sharply.
+- Do not turn **every** `save()` into an LWT if the business logic does not require a checked invariant.
+- LWT protects correctness, but you still need **rate limiting, bounding concurrent writers, and measuring p95/p99**.
 
-**Không hứa con số cố định** như “LWT luôn cần đúng bốn network round trips”, vì implementation và tối ưu hóa có thể khác nhau theo phiên bản Cassandra.
+**Do not promise a fixed number** such as "LWT always takes exactly four network round trips," because implementations and optimizations vary across Cassandra versions.
 
-## 10. Optimistic locking bằng `@Version` trong Spring Data Cassandra
+## 10. Optimistic Locking with `@Version` in Spring Data Cassandra
 
-Khi ứng dụng đọc **toàn bộ entity**, chỉnh sửa rồi lưu, một số phiên bản Spring Data Cassandra hỗ trợ **optimistic locking** thông qua `org.springframework.data.annotation.Version`.
+When an application reads **an entire entity**, modifies it, and saves it, certain versions of Spring Data Cassandra support **optimistic locking** via `org.springframework.data.annotation.Version`.
 
 ```java
 import java.math.BigDecimal;
@@ -442,7 +442,7 @@ public class OrderById {
         return version;
     }
 
-    // Bổ sung constructor/accessors cho thuộc tính còn lại.
+    // Add constructors/accessors for the remaining properties.
 }
 ```
 
@@ -458,7 +458,7 @@ public interface OrderByIdRepository
 }
 ```
 
-Luồng nghiệp vụ:
+Business flow:
 
 ```java
 import java.util.UUID;
@@ -477,7 +477,7 @@ public class OrderEditor {
 
     public void changeStatus(UUID id, String newStatus) {
         OrderById order = repository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Không có đơn"));
+            .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
         order.setStatus(newStatus);
 
@@ -485,7 +485,7 @@ public class OrderEditor {
             repository.save(order);
         } catch (OptimisticLockingFailureException conflict) {
             throw new OrderVersionConflictException(
-                "Đơn đã thay đổi; cần tải lại trạng thái", conflict);
+                "Order has changed; reload state", conflict);
         }
     }
 }
@@ -497,50 +497,50 @@ class OrderVersionConflictException extends RuntimeException {
 }
 ```
 
-**Ý tưởng:** Spring Data lưu một phiên bản cùng entity và dùng điều kiện theo version khi cập nhật. Nếu entity ở database đã mang version khác phiên bản mà client đọc, thao tác cần được coi là **xung đột ghi**, thường biểu hiện qua `OptimisticLockingFailureException` ở các API hỗ trợ.
+**Core idea:** Spring Data stores a version alongside the entity and applies a version condition on update. If the entity in the database already has a different version from the one the client read, the operation is treated as a **write conflict**, typically surfaced via `OptimisticLockingFailureException` on supported APIs.
 
-**Những điểm phải kiểm tra theo phiên bản Spring Data Cassandra hiện dùng:**
+**Points to verify against your current Spring Data Cassandra version:**
 
-- Thuộc tính version nên dùng một kiểu số được framework hỗ trợ, ví dụ `Long`/`Integer`, và map với cột CQL tương ứng.
-- Quy tắc khởi tạo version và giá trị ban đầu cho insert do framework quản lý; **không gán cứng** rằng mọi phiên bản bắt đầu tại 0 hay 1.
-- Đường insert/update nào có áp dụng điều kiện LWT, và đường nào bỏ qua cơ chế đó, phải kiểm thử trên Cassandra thật.
-- Không có phép merge tự động khi xung đột: service phải quyết định trả HTTP `409 Conflict`, hiển thị thông báo, đọc lại hoặc thử một workflow mới.
-- Nếu vẫn có những writer cập nhật cùng hàng bằng CQL thường mà **không cập nhật version/điều kiện**, chúng có thể vượt qua hợp đồng optimistic locking của ứng dụng. Chính sách ghi phải nhất quán giữa các adapter.
+- The version property should use a framework-supported numeric type, such as `Long`/`Integer`, mapped to the corresponding CQL column.
+- Version initialization rules and the starting value on insert are managed by the framework; **do not hardcode** assumptions that every version starts at 0 or 1.
+- Which insert/update paths apply LWT conditions and which bypass that mechanism must be verified with integration tests against a real Cassandra instance.
+- There is no automatic merge on conflict: the service must decide whether to return HTTP `409 Conflict`, display a message, re-read, or trigger a new workflow.
+- If other writers still update the same row via regular CQL **without updating the version/condition**, they can bypass the application's optimistic locking contract. Write policies must be consistent across adapters.
 
-### 10.1. Vì sao `@Version` khác chỉ thêm một cột `version`?
+### 10.1. Why Does `@Version` Differ from Just Adding a `version` Column?
 
-Nếu bảng chỉ có cột `version` mà code thực hiện:
+If a table merely has a `version` column and the code runs:
 
 ```text
 SELECT version = 7
-UPDATE status = PAID, version = 8   -- không có IF!
+UPDATE status = PAID, version = 8   -- no IF!
 ```
 
-thì hai writer vẫn có thể cùng đọc version 7 rồi ghi chồng nhau. **Optimistic locking đòi hỏi phiên bản phải được kiểm tra trong thao tác ghi có điều kiện**. `@Version` cung cấp cơ chế framework làm việc đó ở các API được hỗ trợ; nếu tự viết CQL thì phải thêm `IF version = ?` và quản lý kết quả `[applied]`.
+then two writers can still both read version 7 and overwrite each other. **Optimistic locking requires the version to be checked inside a conditional write operation**. `@Version` provides the framework mechanism to do that on supported APIs; if you write CQL manually, you must add `IF version = ?` and handle the `[applied]` result.
 
-### 10.2. `@Version` không thay thế quy tắc state machine
+### 10.2. `@Version` Does Not Replace State Machine Rules
 
-Giả sử version vừa đọc còn chính xác, nhưng caller muốn chuyển `CANCELLED → PAID` trái quy tắc nghiệp vụ. Optimistic locking chỉ kiểm tra **không có thay đổi cạnh tranh**, không tự biết trạng thái nào được phép chuyển.
+Suppose the read version is still accurate, but the caller attempts to transition `CANCELLED → PAID`, violating business rules. Optimistic locking only checks that **no concurrent modification occurred**; it does not know which state transitions are permitted.
 
-Tầng service vẫn phải kiểm tra domain rules; với bất biến cần bảo vệ trước concurrency, câu CQL `IF status = 'PENDING'` hoặc cơ chế version/điều kiện thích hợp phải thực thi trên nguồn sự thật.
+The service layer must still validate domain rules; for invariants that must be protected under concurrency, a CQL `IF status = 'PENDING'` clause or an appropriate version/condition mechanism must be enforced at the source of truth.
 
-## 11. Cách chọn `@Version` hay CQL `IF` tường minh
+## 11. Choosing Between `@Version` and Explicit CQL `IF`
 
-| Tình huống | Hướng tiếp cận | Lý do |
+| Scenario | Approach | Reason |
 | --- | --- | --- |
-| Chỉnh sửa entity đầy đủ có UI “lưu thay đổi” | `@Version` trên entity, repository save được hỗ trợ | Dễ phát hiện thay đổi từ người khác |
-| Chỉ chuyển `PENDING → PAID` | `UPDATE ... IF status = 'PENDING'` | Điều kiện diễn đạt trực tiếp domain invariant |
-| Tạo tài nguyên một lần theo khóa | `INSERT ... IF NOT EXISTS` | Bảo vệ quyền tạo ở cùng primary key |
-| Sửa đúng vài cột và có version | `UPDATE ... SET ..., version=? IF version=?` | Tránh materialize/ghi lại mọi field |
-| Xóa chỉ khi còn trạng thái cho phép | Conditional `DELETE` | Bảo vệ điều kiện xóa trước cạnh tranh |
-| Cập nhật nhiều bảng phi chuẩn hóa | Application service + LWT ở nguồn sự thật + reconciliation | Không có transaction quan hệ xuyên các bảng |
-| Đếm lượt xem/thống kê gần đúng | Counter hoặc event aggregation phù hợp | Không dùng LWT cho mọi increment vô điều kiện |
+| Editing a full entity via a "save changes" UI | `@Version` on the entity, supported repository save | Easily detects changes made by others |
+| Transitioning only `PENDING → PAID` | `UPDATE ... IF status = 'PENDING'` | Condition directly expresses the domain invariant |
+| Creating a resource once per key | `INSERT ... IF NOT EXISTS` | Protects creation rights on the same primary key |
+| Updating a few columns with a version | `UPDATE ... SET ..., version=? IF version=?` | Avoids materializing/rewriting every field |
+| Deleting only when in an allowed state | Conditional `DELETE` | Protects delete precondition under contention |
+| Updating multiple denormalized tables | Application service + LWT at source of truth + reconciliation | No relational cross-table transactions |
+| Counting views/approximate statistics | Counter or appropriate event aggregation | Avoid using LWT for every unconditional increment |
 
-**Hai cách không đối lập:** một domain có thể dùng `@Version` cho CRUD chỉnh sửa entity, đồng thời có adapter CQL `IF` cho một số chuyển trạng thái quan trọng. Nhưng khi hai đường cùng sửa một hàng, cần thiết kế **quy tắc version/trạng thái chung** để không tạo lỗ hổng cạnh tranh.
+**The two approaches are not mutually exclusive:** a domain can use `@Version` for CRUD entity editing while also having a CQL `IF` adapter for critical state transitions. However, when two paths modify the same row, design a **shared version/state rule** so they do not leave a concurrency gap.
 
-### Partial update và `@Version`
+### Partial Updates and `@Version`
 
-Nếu chỉ muốn sửa `status`, đừng cố đọc một projection thiếu các cột khác rồi gọi `save` như thể entity đầy đủ. Một câu partial update có điều kiện thường rõ hơn:
+If you only need to modify `status`, do not read a partial projection missing other columns and call `save` as if it were the full entity. A conditional partial update statement is usually clearer:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -549,20 +549,20 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF version = 12;
 ```
 
-Ứng dụng phải tính `newVersion` một cách nhất quán và chỉ chấp nhận thành công khi `[applied]=true`. Nếu điều kiện sai, không tự đẩy version lên cao và ghi lại mù quáng: phải đọc lại trạng thái mới và quyết định theo nghiệp vụ.
+The application must compute `newVersion` consistently and accept success only when `[applied]=true`. If the condition fails, do not blindly bump the version higher and retry: re-read the latest state and decide according to business rules.
 
-## 12. Idempotency: không chỉ dựa vào `IF`
+## 12. Idempotency: Do Not Rely Solely on `IF`
 
-LWT giải quyết **điều kiện cạnh tranh tại một khóa**. Idempotency giải quyết một bài toán liên quan nhưng khác: **một yêu cầu nghiệp vụ được gửi nhiều lần có gây tác dụng lặp không?**
+LWT solves **race conditions at a single key**. Idempotency solves a related but different problem: **does submitting the same business request multiple times produce duplicate side effects?**
 
-Ví dụ `POST /payments` có thể bị client gửi lại vì mất mạng. Dù mỗi lần đều dùng `UPDATE ... IF status='PENDING'`, vẫn cần phân biệt:
+For example, `POST /payments` may be retried by a client due to network loss. Even if each attempt uses `UPDATE ... IF status='PENDING'`, you still need to distinguish:
 
-- Lần đầu áp dụng nhưng client không nhận được response.
-- Một request khác vừa thanh toán cùng đơn.
-- Cùng request ID nhưng payload khác.
-- Nhiều bước: ghi nhận thanh toán ở bảng A, gửi thông báo và cập nhật read model B.
+- The first attempt applied, but the client never received the response.
+- A different request just paid the same order.
+- Same request ID, but a different payload.
+- Multiple steps: recording the payment in table A, sending a notification, and updating read model B.
 
-Một mô hình bảng idempotency minh họa:
+An illustrative idempotency table design:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_lab.payment_requests_by_id (
@@ -574,7 +574,7 @@ CREATE TABLE IF NOT EXISTS shop_lab.payment_requests_by_id (
 );
 ```
 
-Để **giữ chỗ một request ID**:
+To **reserve a request ID**:
 
 ```sql
 INSERT INTO shop_lab.payment_requests_by_id
@@ -583,43 +583,43 @@ VALUES (?, ?, ?, 'RECEIVED')
 IF NOT EXISTS;
 ```
 
-Khi `[applied]=false`, đọc trạng thái của `request_id` hiện tại, so sánh `order_id` và `payload_hash`, rồi quyết định trả kết quả đã lưu hoặc báo xung đột. Phải giữ request ID ổn định giữa các lần thử; tạo UUID mới ở mỗi retry làm mất ý nghĩa idempotency.
+When `[applied]=false`, read the current state of `request_id`, compare `order_id` and `payload_hash`, and decide whether to return the stored result or report a conflict. Keep the request ID stable across retries; generating a new UUID on every retry defeats idempotency.
 
-**Giới hạn quan trọng:** việc giữ `request_id` thành công **không đồng nghĩa** bước `UPDATE orders_by_id` hoặc thao tác với cổng thanh toán ngoài Cassandra đã hoàn thành. Hai bảng/ứng dụng bên ngoài **không được commit nguyên tử** chỉ vì một lệnh `IF NOT EXISTS` thành công. Cần workflow có trạng thái (`RECEIVED` → `PROCESSING` → `COMPLETED`/`FAILED`), retry an toàn, giám sát và đối soát.
+**Important limitation:** successfully reserving `request_id` **does not mean** the `UPDATE orders_by_id` step or external payment gateway call has completed. Two tables or an external application **are not committed atomically** just because one `IF NOT EXISTS` statement succeeded. You need a stateful workflow (`RECEIVED` → `PROCESSING` → `COMPLETED`/`FAILED`), safe retries, monitoring, and reconciliation.
 
 ```mermaid
 flowchart TD
-    A["POST với requestId ổn định"] --> B["INSERT request IF NOT EXISTS"]
-    B -->|"applied=true"| C["Nhận quyền xử lý request"]
-    B -->|"applied=false"| D["Đọc request hiện có"]
-    D --> E{"Cùng payload?"}
-    E -->|Không| F["409 Conflict"]
-    E -->|Có| G["Trả kết quả đã biết / trạng thái đang xử lý"]
-    C --> H["Thực thi nghiệp vụ có idempotency"]
-    H --> I["Cập nhật receipt & read models"]
+    A["POST with stable requestId"] --> B["INSERT request IF NOT EXISTS"]
+    B -->|"applied=true"| C["Claim right to process request"]
+    B -->|"applied=false"| D["Read existing request"]
+    D --> E{"Same payload?"}
+    E -->|No| F["409 Conflict"]
+    E -->|Yes| G["Return known result / processing status"]
+    C --> H["Execute idempotent business logic"]
+    H --> I["Update receipt & read models"]
 ```
 
-Không dùng một cột `state='PROCESSING'` làm khóa phân tán vĩnh viễn nếu không có chính sách khôi phục worker chết giữa chừng. Nếu hệ thống cần ownership/lease, phải thiết kế timeout, fencing token hoặc phiên bản có điều kiện phù hợp.
+Do not use a `state='PROCESSING'` column as a permanent distributed lock without a recovery policy for a worker dying mid-flight. If the system requires ownership/leases, design appropriate timeouts, fencing tokens, or conditional versioning.
 
-## 13. LWT, write timestamps và cạnh tranh với ghi thường
+## 13. LWT, Write Timestamps, and Contention with Regular Writes
 
-Trong Cassandra, mutation không điều kiện thường dùng **last-write-wins theo write timestamp**. LWT có cơ chế điều kiện để phối hợp quyết định ghi, nhưng không có nghĩa mọi câu ghi không điều kiện khác đến cùng partition sẽ tự chờ Paxos rồi tôn trọng domain invariant.
+In Cassandra, unconditional mutations typically use **last-write-wins based on write timestamps**. LWT uses a conditional mechanism to coordinate write decisions, but that does not mean every other unconditional write arriving at the same partition will wait on Paxos and honor domain invariants.
 
-Những nguyên tắc cần giữ:
+Principles to uphold:
 
-1. Các writer sửa cùng dữ liệu quan trọng nên tuân theo **một chính sách ghi nhất quán**.
-2. Không tự đặt `USING TIMESTAMP` để ép giá trị thắng LWT; conditional statements có giới hạn đối với **user-supplied timestamps**.
-3. Nếu một service tự đặt write timestamp quá xa tương lai, các ghi hợp lệ tiếp theo có thể bất ngờ không thắng theo LWW.
-4. `LOCAL_QUORUM`/`ALL` trên ghi thường **không tự tạo compare-and-set**.
-5. LWT có hiệu lực theo **điều kiện và phạm vi partition được kiểm tra**, không phải một phiên bản MVCC toàn cluster.
+1. Writers modifying the same critical data should follow **a consistent write policy**.
+2. Do not manually set `USING TIMESTAMP` to force a value to win over LWT; conditional statements have restrictions regarding **user-supplied timestamps**.
+3. If a service manually sets a write timestamp far into the future, subsequent valid writes may unexpectedly fail to win under LWW.
+4. `LOCAL_QUORUM`/`ALL` on regular writes **does not create compare-and-set**.
+5. LWT applies within **the condition and partition scope checked**, not as a cluster-wide MVCC snapshot.
 
-### 13.1. Vì sao không trộn LWT với `USING TIMESTAMP` tùy ý?
+### 13.1. Why Not Mix LWT with Arbitrary `USING TIMESTAMP`?
 
-CQL có thể cho phép `USING TIMESTAMP` trên nhiều lệnh ghi thường, nhưng **conditional update/insert dùng LWT không hỗ trợ timestamp tùy đặt theo cùng cách** vì đồng thuận và thứ tự mutation phải được quản lý nhất quán. Không xây cơ chế optimistic locking bằng cách “đọc `WRITETIME` rồi tự cộng 1 microsecond” nếu không hiểu hệ quả phân tán. Dùng `@Version` hoặc `IF version = ...` phù hợp hơn cho bất biến cập nhật.
+CQL may allow `USING TIMESTAMP` on many regular writes, but **conditional updates/inserts using LWT do not support arbitrary user timestamps in the same way** because consensus and mutation ordering must be managed consistently. Do not build an optimistic locking mechanism by "reading `WRITETIME` and adding 1 microsecond" without understanding the distributed consequences. Using `@Version` or `IF version = ...` is far more appropriate for update invariants.
 
-### 13.2. Counter và LWT
+### 13.2. Counters and LWT
 
-Counter column được dùng với phép cộng/trừ, ví dụ:
+Counter columns are used with addition/subtraction, for example:
 
 ```sql
 UPDATE shop_lab.order_counters_by_id
@@ -627,11 +627,11 @@ SET view_count = view_count + 1
 WHERE order_id = ?;
 ```
 
-Trong Cassandra, bảng counter cần schema riêng và các điều kiện/TTL/LWT thông thường **không được áp dụng cho counter giống cột thường**. Nếu cần chống cộng trùng một cách chặt chẽ, thiết kế một luồng sự kiện có ID duy nhất và aggregation kiểm soát idempotency, thay vì kỳ vọng `counter + 1 IF ...` sẽ giải quyết được.
+In Cassandra, counter tables require a dedicated schema, and regular conditions/TTL/LWT **do not apply to counters the same way as regular columns**. If you need strict duplicate-increment prevention, design an event stream with unique IDs and idempotent aggregation rather than expecting `counter + 1 IF ...` to solve it.
 
-## 14. Conditional batch và ranh giới một partition
+## 14. Conditional Batches and the Single-Partition Boundary
 
-Cassandra hỗ trợ batch với những quy tắc riêng. Với **conditional batch/LWT**, các lệnh có điều kiện phải tuân thủ giới hạn partition và những quy tắc cú pháp mà phiên bản Cassandra hỗ trợ. Không được gom tùy ý:
+Cassandra supports batches with specific rules. For **conditional batches/LWT**, conditional statements must obey partition boundaries and the syntactic rules supported by your Cassandra version. You cannot arbitrarily bundle:
 
 ```text
 UPDATE orders_by_id IF status = PENDING
@@ -639,40 +639,40 @@ INSERT orders_by_customer_day IF NOT EXISTS
 INSERT payment_requests_by_id IF NOT EXISTS
 ```
 
-rồi coi đó là **một transaction ACID xuyên ba bảng với các partition keys khác nhau**. Những keyspace/bảng trên có thể được phân vùng ở các node/replica khác nhau và không thể được bảo vệ bởi một điều kiện Paxos duy nhất theo cách đó.
+and treat that as **an ACID transaction across three tables with different partition keys**. Those keyspaces/tables can be partitioned across different nodes/replicas and cannot be protected by a single Paxos condition in that manner.
 
-Ngay cả **logged batch** thông thường cũng không tạo isolation quan hệ như JPA/RDBMS. Batch có cơ chế atomicity theo ngữ nghĩa Cassandra, nhưng không đồng nghĩa các câu lệnh luôn được quan sát như một transaction toàn cục có rollback tự động đối với mọi thay đổi nghiệp vụ.
+Even a regular **logged batch** does not provide relational isolation like JPA/RDBMS. Batches have atomicity under Cassandra semantics, but that does not mean statements are always observed as a global transaction with automatic rollback for all business changes.
 
-**Khi cần nhiều bước**, chọn nguồn sự thật và workflow có khả năng phát hiện/cân bằng trạng thái:
+**When multiple steps are needed**, choose a source of truth and a workflow capable of detecting/reconciling state:
 
 ```text
 PaymentService
-   1. LWT chuyển trạng thái ở source of truth
-   2. Ghi event/outcome với ID ổn định
-   3. Đồng bộ orders_by_customer_day
-   4. Retry/đối soát nếu ghi một bảng thất bại
-   5. Thông báo trạng thái eventual consistency của API
+   1. LWT transitions state at source of truth
+   2. Record event/outcome with stable ID
+   3. Synchronize orders_by_customer_day
+   4. Retry/reconcile if writing a table fails
+   5. Communicate API eventual consistency semantics
 ```
 
-Chính sách retry, bền vững của event/outbox và xử lý partial failure phải được thiết kế tường minh; không dùng dấu `@Transactional` để suy ra đã có commit ACID xuyên Cassandra và dịch vụ ngoài.
+Retry policies, event/outbox durability, and partial failure handling must be designed explicitly; do not use `@Transactional` to assume ACID commits across Cassandra and external services.
 
-## 15. Giải quyết conflict ở application service
+## 15. Resolving Conflicts in the Application Service
 
-LWT trả một **kết quả điều kiện**, không đưa ra quyết định UX hoặc business cuối cùng. Gợi ý chuyển kết quả thành hợp đồng API:
+LWT returns a **conditional result**, not the final UX or business decision. Suggestions for mapping outcomes to an API contract:
 
-| Tình huống | Điều kiện kiểm tra | Phản hồi ứng dụng gợi ý |
+| Scenario | Check Condition | Suggested Application Response |
 | --- | --- | --- |
-| Tạo tài nguyên mới | `INSERT IF NOT EXISTS` áp dụng | `201 Created` |
-| Tài nguyên đã tồn tại với cùng idempotency key/payload | `applied=false`, kiểm tra receipt | Trả lại kết quả trước đó nếu đã xác nhận |
-| Cùng idempotency key nhưng payload khác | `applied=false`, hash khác | `409 Conflict` |
-| Trạng thái đã đổi so với mong đợi | `UPDATE IF status=...` false | `409 Conflict` hoặc phản hồi domain phù hợp |
-| Entity đã có phiên bản khác | `@Version` phát hiện conflict | `409 Conflict`, yêu cầu đọc lại |
-| Đơn không tồn tại | Đọc/điều kiện cho biết không có | `404 Not Found` khi phù hợp |
-| LWT timeout, kết quả chưa rõ | Không có `[applied]` xác nhận | Trạng thái chưa xác định; kiểm tra receipt/reconciliation, không báo thất bại giả |
+| Create new resource | `INSERT IF NOT EXISTS` applied | `201 Created` |
+| Resource already exists with same idempotency key/payload | `applied=false`, check receipt | Return prior result if already confirmed |
+| Same idempotency key but different payload | `applied=false`, different hash | `409 Conflict` |
+| State changed from expected | `UPDATE IF status=...` false | `409 Conflict` or appropriate domain response |
+| Entity has a different version | `@Version` detects conflict | `409 Conflict`, instruct caller to reload |
+| Order does not exist | Read/condition indicates absence | `404 Not Found` when appropriate |
+| LWT timeout, outcome unknown | No `[applied]` confirmation | Outcome undetermined; check receipt/reconciliation, do not report false failure |
 
-Không coi status HTTP ở bảng là hợp đồng bắt buộc cho mọi API; cần xét yêu cầu idempotency, đồng bộ với dịch vụ thanh toán, mức độ bí mật thông tin và quy ước lỗi của hệ thống.
+Do not treat the HTTP status codes in the table as a mandatory contract for every API; consider idempotency requirements, payment gateway synchronization, information sensitivity, and your system's error conventions.
 
-### Ví dụ chiến lược xử lý ở service
+### Example Service Handling Strategy
 
 ```java
 public enum PaymentTransition {
@@ -683,66 +683,66 @@ public enum PaymentTransition {
 }
 ```
 
-Một implementation có thể gọi `writer.markPaidIfPending(id)`. Nếu true, trả `APPLIED`. Nếu false, đọc lại hàng để phân loại, **nhưng** nếu kết quả LWT ban đầu bị mất do timeout thì không thể coi đây là nhánh `false`: cần đường xác minh theo request ID. Việc đọc lại có thể gặp race mới, nên thiết kế phản hồi để không khẳng định quá mức.
+An implementation might call `writer.markPaidIfPending(id)`. If true, return `APPLIED`. If false, re-read the row to classify it, **however**, if the initial LWT result was lost due to a timeout, you cannot treat that as the `false` branch: you need a verification path by request ID. Re-reading may encounter a fresh race, so design responses to avoid overstating certainty.
 
-### Bảo mật và phân quyền vẫn ở tầng service
+### Security and Authorization Remain at the Service Layer
 
-`IF status='PENDING'` không kiểm tra người dùng có quyền thanh toán đơn hay không. Application service phải xác thực tenant/customer trước khi ghi, và hạn chế ai được phép áp dụng transition. Không coi UUID khó đoán hoặc điều kiện LWT là thay thế authorization.
+`IF status='PENDING'` does not verify whether the user is authorized to pay for the order. The application service must validate the tenant/customer before writing and restrict who is allowed to apply the transition. Do not treat hard-to-guess UUIDs or LWT conditions as a substitute for authorization.
 
-## 16. Chi phí, contention và cách đo hiệu năng
+## 16. Cost, Contention, and Performance Measurement
 
-LWT nên được sử dụng vì **tính đúng của một điều kiện**, không vì mong tăng hiệu năng. Một số yếu tố chi phí:
+LWT should be used for **the correctness of a condition**, not out of an expectation of higher performance. Cost factors include:
 
-| Yếu tố | Vì sao làm LWT đắt hơn? | Biện pháp |
+| Factor | Why Does It Make LWT More Expensive? | Mitigation |
 | --- | --- | --- |
-| Paxos/coordination | Phải có đồng thuận cho điều kiện | Chỉ dùng với bất biến thật sự cần |
-| Nhiều writer trên cùng partition | Cạnh tranh, phải thử lại hoặc nhận false | Giới hạn concurrency, tách workload hợp lý |
-| Network giữa các replica/DC | Tăng round trips và tail latency | Chọn topology, serial CL phù hợp |
-| Timeout/retry không kiểm soát | Retry storm, trạng thái không rõ | Request ID ổn định, retry budget và reconciliation |
-| Partition lớn/hot | Latency truy vấn/ghi trên partition tăng | Thiết kế key/bucket theo truy vấn |
-| Thêm nhiều read models | Nhiều đường ghi và consistency lag | Đo chi phí đồng bộ sau LWT |
+| Paxos/coordination | Consensus is required for the condition | Use only for invariants that truly need it |
+| Many writers on the same partition | Contention, retries, or receiving false | Bound concurrency, partition workload sensibly |
+| Network across replicas/DCs | Increases round trips and tail latency | Choose appropriate topology and serial CL |
+| Uncontrolled timeouts/retries | Retry storms, ambiguous state | Stable request IDs, retry budgets, and reconciliation |
+| Large/hot partitions | Query/write latency on the partition increases | Design keys/buckets around queries |
+| Extra read models | More write paths and consistency lag | Measure post-LWT synchronization cost |
 
-### Chỉ số nên theo dõi
+### Metrics to Monitor
 
-- **p50/p95/p99 latency** riêng cho LWT và ghi thường.
-- Tỷ lệ **`[applied]=true` / `false`** theo query family, phân biệt conflict kỳ vọng với lỗi kỹ thuật.
-- Số **timeouts, unavailable, retries**, bao gồm các trường hợp outcome chưa xác định.
-- Số client **cạnh tranh cùng partition**, số request/giây và queue/timeouts trên coordinator.
-- Số read models chưa đồng bộ, tuổi sự kiện tồn đọng và thời gian reconciliation.
-- CPU, network, disk/compaction, kích thước partition và tình trạng replica.
+- **p50/p95/p99 latency** separately for LWTs and regular writes.
+- Ratio of **`[applied]=true` / `false`** by query family, distinguishing expected conflicts from technical errors.
+- Count of **timeouts, unavailable errors, and retries**, including unknown-outcome cases.
+- Number of clients **contending on the same partition**, requests/second, and coordinator queues/timeouts.
+- Count of unsynchronized read models, backlog event age, and reconciliation duration.
+- CPU, network, disk/compaction, partition size, and replica health.
 
-Không giả định mọi phiên bản Cassandra/driver phát lộ cùng tên metric. Dùng tracing có kiểm soát hoặc metrics khả dụng trên môi trường thật; tránh bật query tracing cho mọi request production.
+Do not assume every Cassandra/driver version exposes identical metric names. Use controlled tracing or metrics available in your real environment; avoid enabling query tracing for every production request.
 
-### Khi nào nên dùng cách khác?
+### When Should You Use Another Approach?
 
-Nếu một hệ thống cần giao dịch phức tạp xuyên nhiều thực thể, các bất biến toàn cục, tổng tiền chính xác ở nhiều tài khoản hoặc uniqueness xuyên nhiều partition, hãy đánh giá lại domain boundaries và kiến trúc persistence. LWT rất hữu ích cho **CAS tại khóa được thiết kế đúng**, nhưng không phải sự thay thế nguyên vẹn của transaction engine trong RDBMS.
+If a system needs complex transactions across multiple entities, global invariants, exact monetary totals across many accounts, or cross-partition uniqueness, re-evaluate your domain boundaries and persistence architecture. LWT is very useful for **CAS on properly designed keys**, but it is not a drop-in replacement for an RDBMS transaction engine.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Nhận định hoặc cách làm sai | Hệ quả | Cách sửa |
+| Misconception or Bad Practice | Consequence | Fix |
 | --- | --- | --- |
-| “Đọc ở `QUORUM` rồi update thường là đủ” | Race giữa SELECT và UPDATE | Dùng `UPDATE ... IF` khi cần nguyên tử |
-| “`INSERT` luôn báo lỗi khi trùng primary key” | Upsert có thể ghi đè | `INSERT ... IF NOT EXISTS` cho điều kiện tạo mới |
-| “`UPDATE` chỉ sửa hàng đã tồn tại” | Có thể tạo hàng chưa đủ cột | Dùng `IF EXISTS` hoặc điều kiện miền nghiệp vụ |
-| “`applied=false` nghĩa là network lỗi” | Lẫn conflict nghiệp vụ với lỗi kỹ thuật | Phân loại kết quả điều kiện |
-| “LWT timeout chắc chắn chưa áp dụng” | Báo thất bại sai, retry gây tác dụng phụ | Outcome unknown, xác minh request ID |
-| “Retry LWT false chứng minh lần đầu thất bại” | False có thể do lần đầu đã thành công | Đọc receipt/trạng thái theo idempotency |
-| “Một `@Version` bảo vệ mọi đường ghi” | CQL thường bỏ qua version | Chuẩn hóa writer và kiểm thử |
-| “`@Version` tự biết state machine” | Transition trái domain vẫn có thể áp dụng | Validation + điều kiện nghiệp vụ |
-| “`LOCAL_SERIAL` là normal CL mạnh hơn” | Sai vai trò pha serial | Đặt normal và serial CL đúng API |
-| “LWT trên bảng A cũng khóa bảng B” | Read models lệch trạng thái | Service đồng bộ/đối soát |
-| “Batch biến ba partition thành transaction JPA” | Hiểu sai atomicity/isolation | Giới hạn batch và thiết kế workflow |
-| “Có thể dùng LWT cho counter +1” | Counter có giới hạn riêng và không idempotent | Sự kiện có ID và aggregation phù hợp |
-| “LWT miễn phí nên cứ thêm vào mọi write” | p99, CPU và contention tăng | Chỉ dùng theo yêu cầu bất biến |
-| “Dùng `USING TIMESTAMP` lớn để luôn thắng” | Timestamp bất thường, ghi sau không thắng | Chính sách timestamp nhất quán; dùng CAS |
-| “Kết quả conditional không cần integration test” | CQL, binding, `[applied]` có thể bị dùng sai | Test với Cassandra thật |
+| "Reading at `QUORUM` then doing a regular update is enough" | Race between SELECT and UPDATE | Use `UPDATE ... IF` when atomicity is needed |
+| "`INSERT` always errors on duplicate primary key" | Upsert can overwrite | Use `INSERT ... IF NOT EXISTS` for conditional creation |
+| "`UPDATE` only modifies existing rows" | May create incomplete rows | Use `IF EXISTS` or a domain condition |
+| "`applied=false` means a network error" | Confuses business conflict with technical failure | Classify conditional outcomes properly |
+| "An LWT timeout definitely did not apply" | False failure report, retry causes side effects | Outcome unknown; verify via request ID |
+| "A false LWT retry proves the first attempt failed" | False can happen because the first attempt succeeded | Read receipt/state via idempotency |
+| "One `@Version` protects all write paths" | Regular CQL bypasses version | Standardize writers and test |
+| "`@Version` understands the state machine automatically" | Invalid domain transitions can still apply | Domain validation + business condition |
+| "`LOCAL_SERIAL` is a stronger normal CL" | Wrong role for the serial phase | Set normal and serial CL via the proper APIs |
+| "LWT on table A also locks table B" | Read models drift out of sync | Service synchronization/reconciliation |
+| "Batch turns three partitions into a JPA transaction" | Misunderstands atomicity/isolation | Respect batch limits and design workflows |
+| "You can use LWT for counter +1" | Counters have dedicated rules and are not idempotent | Events with IDs and proper aggregation |
+| "LWT is free so add it to every write" | p99, CPU, and contention increase | Use only where invariants require it |
+| "Use a large `USING TIMESTAMP` to always win" | Skewed timestamps; later writes fail to win | Consistent timestamp policy; use CAS |
+| "Conditional results don't need integration tests" | CQL, binding, or `[applied]` may be misused | Test against real Cassandra |
 
-## 18. Kiểm thử LWT từ đơn giản tới nhiều replica
+## 18. Testing LWT from Simple to Multi-Replica
 
-### 18.1. Kiểm thử CQL trong `cqlsh`
+### 18.1. Testing CQL in `cqlsh`
 
 ```sql
--- Chọn ID mới cho test.
+-- Pick a fresh ID for the test.
 INSERT INTO shop_lab.orders_by_id
     (order_id, status, version)
 VALUES (aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, 'PENDING', 0)
@@ -753,7 +753,7 @@ SET status = 'PAID', version = 1
 WHERE order_id = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 IF version = 0;
 
--- Gửi lại, kỳ vọng điều kiện version=0 không còn đúng.
+-- Resend; expect the version=0 condition to no longer hold.
 UPDATE shop_lab.orders_by_id
 SET status = 'PAID', version = 1
 WHERE order_id = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
@@ -764,25 +764,25 @@ FROM shop_lab.orders_by_id
 WHERE order_id = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa;
 ```
 
-Kỳ vọng trong lab mới và không có writer khác: insert lần đầu áp dụng, update version lần đầu áp dụng, update version lần hai không áp dụng, hàng cuối có `status=PAID`, `version=1`. `IF NOT EXISTS` không tạo thêm một hàng có cùng primary key.
+Expected behavior in a clean lab with no other writers: the first insert applies, the first version update applies, the second version update does not apply, and the final row has `status=PAID`, `version=1`. `IF NOT EXISTS` does not create a duplicate row with the same primary key.
 
-### 18.2. Integration test Spring Data với `@Version`
+### 18.2. Spring Data Integration Test with `@Version`
 
-Kiểm thử kịch bản hai phiên bản object:
+Test a two-object-version scenario:
 
-1. Tạo hàng mới thông qua **đường framework có hỗ trợ version**.
-2. Đọc hai bản entity độc lập `copyA` và `copyB` từ cùng primary key.
-3. Sửa `copyA`, gọi `save`, kiểm tra version đã thay đổi.
-4. Sửa `copyB` vẫn giữ version cũ, gọi `save`, kỳ vọng framework **phát hiện optimistic locking conflict**.
-5. Xác nhận dữ liệu của `copyA` không bị `copyB` ghi đè.
-6. Dùng driver query riêng đọc `version` và giá trị sau cùng để đối chiếu.
-7. Kiểm tra đường CQL tự viết có tuân thủ điều kiện version; nếu không, chỉ ra rủi ro bypass.
+1. Create a new row through **the version-supported framework path**.
+2. Read two independent entity copies `copyA` and `copyB` from the same primary key.
+3. Modify `copyA`, call `save`, and verify the version changed.
+4. Modify `copyB` still holding the old version, call `save`, and expect the framework to **detect an optimistic locking conflict**.
+5. Verify `copyA`'s data was not overwritten by `copyB`.
+6. Use a separate driver query to read `version` and the final values to cross-check.
+7. Check whether custom CQL paths adhere to the version condition; if not, note the bypass risk.
 
-Sử dụng một **Cassandra test instance thật** với schema khớp entity và phiên bản Spring Data. Mock repository chỉ chứng minh service gọi phương thức, không chứng minh framework phát CQL điều kiện hay ánh xạ version đúng.
+Use a **real Cassandra test instance** whose schema matches the entity and Spring Data version. Mocking the repository only proves the service called the method, not that the framework generates conditional CQL or maps the version properly.
 
-### 18.3. Kiểm thử cạnh tranh
+### 18.3. Contention Testing
 
-Cho nhiều worker cùng cố chuyển một đơn `PENDING`:
+Have multiple workers concurrently attempt to transition a `PENDING` order:
 
 ```text
 Worker A: UPDATE status='PAID'      IF status='PENDING'
@@ -790,69 +790,69 @@ Worker B: UPDATE status='CANCELLED' IF status='PENDING'
 Worker C: UPDATE status='PAID'      IF status='PENDING'
 ```
 
-Trong test được kiểm soát, xác nhận **không thể có nhiều transition trái nhau đều được áp dụng từ cùng trạng thái PENDING** theo cơ chế LWT. Không giả định worker nào thắng từ thứ tự thread được tạo. Thu thập `applied`, response time và trạng thái cuối.
+In a controlled test, verify that **conflicting transitions cannot all be applied from the same PENDING state** under LWT. Do not assume which worker wins based on thread creation order. Collect `applied`, response times, and final state.
 
-### 18.4. Thử timeout và kết quả không rõ
+### 18.4. Testing Timeouts and Unknown Outcomes
 
-Một test thực tế nên mô phỏng lỗi mạng/response bị mất **sau khi coordinator có thể đã áp dụng mutation**. Cần kiểm tra:
+A realistic test should simulate network failure/lost response **after the coordinator may have already applied the mutation**. Verify:
 
-- Service không tự coi timeout là `applied=false`.
-- Client retry giữ nguyên `requestId` và payload.
-- Hệ thống có thể trả trạng thái đã xử lý, đang xử lý hoặc cần đối soát thay vì tạo thanh toán thứ hai.
-- Nếu LWT lần retry trả false, service biết phân biệt **đã thanh toán bởi request này** với **conflict của request khác**.
-- Không có vòng retry vô hạn khi cluster bị unavailable.
+- The service does not automatically treat a timeout as `applied=false`.
+- Client retries keep the same `requestId` and payload.
+- The system can return already-processed, processing, or needs-reconciliation rather than creating a second payment.
+- If the retry LWT returns false, the service can distinguish **already paid by this request** from **conflict from another request**.
+- There is no infinite retry loop when the cluster is unavailable.
 
-### 18.5. RF=3 và topology nhiều replica
+### 18.5. RF=3 and Multi-Replica Topologies
 
-Một Cassandra container với RF=1 **không kiểm tra được** toàn bộ tính chất serial quorum, mất replica hay Paxos trong cluster thật. Với môi trường thử nhiều replica:
+A single Cassandra container with RF=1 **cannot test** full serial quorum behavior, replica loss, or Paxos in a real cluster. For a multi-replica test environment:
 
-1. Xác minh replication strategy/datacenter và local DC của Java Driver.
-2. Thử normal CL/serial CL được lựa chọn.
-3. Mô phỏng một replica down và quan sát latency/availability của LWT.
-4. Mô phỏng contention khi nhiều client kết nối vào các coordinator khác nhau.
-5. Kiểm tra replica hồi phục, repair và trạng thái nhất quán sau failure mode.
+1. Verify the replication strategy/datacenter and the Java Driver's local DC.
+2. Test the chosen normal CL/serial CL.
+3. Simulate a replica going down and observe LWT latency/availability.
+4. Simulate contention when multiple clients connect to different coordinators.
+5. Verify replica recovery, repair, and consistent state after failure modes.
 
-Không tắt node/thay đổi RF trên production chỉ để kiểm chứng bài tập. Test failover phải có kế hoạch phục hồi cụm thử nghiệm.
+Do not shut down nodes or change RF in production just to verify exercises. Failover tests must have a recovery plan for the test cluster.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-**Bài 1 — Upsert hay điều kiện?** Một API gửi hai `INSERT` cùng `order_id`. Hãy so sánh kết quả khi không có `IF NOT EXISTS` với khi có. Thiết kế một test xác nhận chỉ một request tạo tài nguyên thành công theo điều kiện.
+**Exercise 1 — Upsert or Conditional?** An API sends two `INSERT`s with the same `order_id`. Compare the outcome without `IF NOT EXISTS` versus with it. Design a test confirming only one request succeeds in creating the resource under the condition.
 
-**Bài 2 — Race đọc rồi ghi.** Hai worker cùng đọc `PENDING` trước khi thực hiện `UPDATE` thường. Vẽ timeline và giải thích vì sao `LOCAL_QUORUM` trên cả hai bước không tạo compare-and-set nguyên tử.
+**Exercise 2 — Read-Then-Write Race.** Two workers both read `PENDING` before executing a regular `UPDATE`. Draw a timeline and explain why `LOCAL_QUORUM` on both steps does not create an atomic compare-and-set.
 
-**Bài 3 — CQL `IF`.** Viết một lệnh chỉ chuyển `PENDING → PAID` và một lệnh chỉ chuyển `PENDING → CANCELLED`. Khi chạy đồng thời cùng khóa, kết quả `[applied]` phải được hiểu thế nào?
+**Exercise 3 — CQL `IF`.** Write one statement that only transitions `PENDING → PAID` and one statement that only transitions `PENDING → CANCELLED`. When executed concurrently on the same key, how should the `[applied]` results be interpreted?
 
-**Bài 4 — Optimistic version.** Dùng cột `version bigint`. Hai client cùng đọc `version=10`; hãy viết CQL thay đổi status kèm `version=11` khi `IF version=10`. Giải thích tại sao không thể cả hai cùng thành công cập nhật từ version 10 nếu dùng cùng cơ chế điều kiện đúng.
+**Exercise 4 — Optimistic Version.** Use a `version bigint` column. Two clients both read `version=10`; write CQL to update status alongside `version=11` when `IF version=10`. Explain why both cannot succeed updating from version 10 if using the same proper conditional mechanism.
 
-**Bài 5 — `@Version`.** Khai báo entity Spring Data Cassandra có `@Version Long version`, repository và test hai object đọc từ cùng hàng. Xác định loại lỗi cần xử lý khi object thứ hai cố lưu phiên bản cũ.
+**Exercise 5 — `@Version`.** Declare a Spring Data Cassandra entity with `@Version Long version`, a repository, and test two objects read from the same row. Identify the exception type to handle when the second object attempts to save an old version.
 
-**Bài 6 — Kết quả chưa rõ.** LWT đầu tiên đã được áp dụng nhưng response bị mất; lần hai cùng request nhận `applied=false`. Vì sao kết luận “lần thanh toán đầu thất bại” là sai? Thiết kế `request_id`/receipt để khôi phục kết quả.
+**Exercise 6 — Unknown Outcome.** The first LWT was applied, but the response was lost; the second attempt of the same request receives `applied=false`. Why is concluding "the first payment attempt failed" wrong? Design a `request_id`/receipt mechanism to recover the result.
 
-**Bài 7 — Serial consistency.** Với RF local = 3, phân biệt `LOCAL_QUORUM` và `LOCAL_SERIAL`, giải thích vì sao chúng nằm ở hai API setter khác nhau trên `BoundStatement`.
+**Exercise 7 — Serial Consistency.** With local RF = 3, distinguish `LOCAL_QUORUM` and `LOCAL_SERIAL`, and explain why they live on two separate setter APIs on `BoundStatement`.
 
-**Bài 8 — Uniqueness.** `users_by_id` có partition key `user_id`. Tại sao `INSERT IF NOT EXISTS` trên bảng này không bảo đảm `email` duy nhất? Thiết kế bảng lookup theo email và phân tích khả năng sai lệch nếu bước tạo user thất bại sau khi giữ chỗ email.
+**Exercise 8 — Uniqueness.** `users_by_id` has partition key `user_id`. Why does `INSERT IF NOT EXISTS` on this table not guarantee unique `email` values? Design an email lookup table and analyze potential inconsistencies if user creation fails after reserving the email.
 
-**Bài 9 — Hai read models.** Chuyển status ở `orders_by_id` bằng LWT, còn cập nhật `orders_by_customer_day` bị timeout. Hãy mô tả xử lý trạng thái trung gian, retry idempotent và reconciliation.
+**Exercise 9 — Two Read Models.** Transitioning status on `orders_by_id` succeeds via LWT, while updating `orders_by_customer_day` times out. Describe handling the intermediate state, idempotent retries, and reconciliation.
 
-**Bài 10 — Phân biệt conflict và infrastructure error.** Thiết kế mapping cho `applied=false`, `WriteTimeout`, `Unavailable` và optimistic locking conflict thành các kết quả service/HTTP thích hợp. Không tiết lộ thông tin nội bộ Cassandra trong HTTP response.
+**Exercise 10 — Distinguishing Conflicts from Infrastructure Errors.** Design a mapping from `applied=false`, `WriteTimeout`, `Unavailable`, and optimistic locking conflict to appropriate service/HTTP outcomes. Do not expose internal Cassandra details in HTTP responses.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. LWT giải quyết race nào mà `SELECT` rồi `UPDATE` thường không giải quyết?
-2. Vì sao Cassandra dùng cơ chế Paxos cho những thao tác `IF`?
-3. `INSERT IF NOT EXISTS` kiểm tra uniqueness trong phạm vi khóa nào?
-4. `UPDATE ... IF status=?` khác `UPDATE ... SET status=?` ở điểm nào?
-5. `[applied]=false` có đồng nghĩa với timeout hoặc lỗi mạng không?
-6. Vì sao retry LWT có thể trả false sau khi lần đầu đã thành công?
-7. `@Version` được dùng ở tầng nào và có thể bị bypass ra sao?
-8. Tại sao optimistic locking không tự bảo vệ domain state machine?
-9. Normal consistency và serial consistency khác nhau trong LWT ở đâu?
-10. Vì sao LWT không tự tạo transaction ACID xuyên hai bảng theo truy vấn?
-11. Cần những gì để một request ID trở thành cơ chế idempotency có thể phục hồi?
-12. Khi nào LWT có thể gây chi phí lớn do contention trên một partition?
-13. Vì sao query theo partition key vẫn cần thiết ngay cả khi dùng LWT?
-14. Integration test nào cần cluster nhiều replica thay vì Cassandra local RF=1?
+1. What race condition does LWT solve that `SELECT` followed by a regular `UPDATE` does not?
+2. Why does Cassandra use a Paxos mechanism for `IF` operations?
+3. Within what key scope does `INSERT IF NOT EXISTS` check uniqueness?
+4. How does `UPDATE ... IF status=?` differ from `UPDATE ... SET status=?`?
+5. Does `[applied]=false` mean a timeout or network error?
+6. Why can an LWT retry return false after the first attempt already succeeded?
+7. At what layer is `@Version` used, and how can it be bypassed?
+8. Why does optimistic locking not automatically enforce domain state machines?
+9. How do normal consistency and serial consistency differ in LWT?
+10. Why does LWT not automatically create an ACID transaction across two query-driven tables?
+11. What is needed for a request ID to serve as a recoverable idempotency mechanism?
+12. When can LWT incur high cost due to contention on a single partition?
+13. Why is querying by partition key still necessary even when using LWT?
+14. Which integration tests require a multi-replica cluster instead of local RF=1 Cassandra?
 
-## Kết luận
+## Conclusion
 
-**Lightweight transaction** trong Cassandra cung cấp thao tác có điều kiện nhờ cơ chế phối hợp kiểu Paxos: `INSERT ... IF NOT EXISTS`, `UPDATE ... IF ...` và các dạng `DELETE` điều kiện giúp bảo vệ **một bất biến gắn với khóa/partition được thiết kế đúng**. `ResultSet.wasApplied()` cho biết yêu cầu điều kiện được áp dụng khi có phản hồi hợp lệ; timeout là **kết quả chưa rõ**, không thể tự coi như thất bại. Với Spring Data Cassandra, `@Version` giúp thực hiện **optimistic locking** trên những đường entity được hỗ trợ, còn CQL `IF version = ...` phù hợp khi cần partial update hoặc chính sách tường minh. Tuy vậy, LWT không thay thế phân quyền, domain state machine, idempotency, giao dịch xuyên nhiều bảng, hay quy trình retry/đối soát giữa các read models phi chuẩn hóa. Hãy giới hạn LWT ở các điểm cần tính đúng, cấu hình normal/serial consistency phù hợp, kiểm thử dưới cạnh tranh và đo p95/p99 trước khi triển khai vào đường ghi có tải lớn.
+**Lightweight transactions** in Cassandra provide conditional operations via a Paxos-style coordination mechanism: `INSERT ... IF NOT EXISTS`, `UPDATE ... IF ...`, and conditional `DELETE` forms help protect **an invariant tied to a properly designed key/partition**. `ResultSet.wasApplied()` indicates whether the conditional request was applied when a valid response is received; a timeout is an **unknown outcome** and cannot automatically be treated as a failure. With Spring Data Cassandra, `@Version` enables **optimistic locking** on supported entity paths, while CQL `IF version = ...` fits partial updates or explicit policies. However, LWT does not replace authorization, domain state machines, idempotency, cross-table transactions, or retry/reconciliation workflows across denormalized read models. Restrict LWT to where correctness requires it, configure normal/serial consistency appropriately, test under contention, and measure p95/p99 before deploying to high-throughput write paths.

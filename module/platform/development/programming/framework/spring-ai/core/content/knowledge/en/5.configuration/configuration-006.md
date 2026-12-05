@@ -1,57 +1,57 @@
-# Bật, tắt hoặc thay thế tự động cấu hình khi cần
+# Enabling, Disabling, or Overriding Auto-Configuration When Needed
 
-Spring Boot tự động tạo nhiều bean dựa trên dependency có trong classpath, cấu hình ứng dụng và những bean đã được khai báo. Spring AI tận dụng cơ chế này để cấu hình model, provider và các thành phần hỗ trợ. Nhờ auto-configuration, ứng dụng có thể bắt đầu gọi mô hình mà không phải tự tạo mọi đối tượng từ đầu.
+Spring Boot automatically creates many beans based on dependencies on the classpath, application configuration, and beans already declared. Spring AI leverages this mechanism to configure models, providers, and supporting components. Thanks to auto-configuration, an application can start calling models without manually instantiating every object from scratch.
 
-Khi ứng dụng cần kiểm soát sâu hơn, bạn có thể loại trừ một auto-configuration, bật tính năng theo điều kiện hoặc cung cấp bean của riêng mình để thay thế cấu hình mặc định. Bài học này giải thích cách các lựa chọn đó hoạt động và cách kiểm tra bean thực tế trong Spring context.
+When the application needs finer control, you can exclude an auto-configuration, enable features conditionally, or provide your own beans to override the default configuration. This lesson explains how those options work and how to inspect the actual beans in the Spring context.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu auto-configuration được kích hoạt như thế nào trong Spring Boot và Spring AI.
-- Bật cấu hình thông qua starter và các điều kiện cần thiết.
-- Loại trừ một auto-configuration bằng annotation hoặc application property.
-- Thay thế ChatModel hoặc ChatClient bằng bean do ứng dụng quản lý.
-- Bật/tắt phần tích hợp AI của ứng dụng theo property hoặc profile.
-- Chẩn đoán vì sao một cấu hình được áp dụng hoặc bị bỏ qua.
+- Understand how auto-configuration is triggered in Spring Boot and Spring AI.
+- Enable configuration via starters and required conditions.
+- Exclude an auto-configuration via annotations or application properties.
+- Replace `ChatModel` or `ChatClient` with application-managed beans.
+- Enable or disable the application's AI integration based on properties or profiles.
+- Diagnose why a configuration was applied or skipped.
 
-## 1. Auto-configuration hoạt động như thế nào?
+## 1. How Does Auto-Configuration Work?
 
-Spring Boot đăng ký các lớp auto-configuration được khai báo bởi thư viện trên classpath. Mỗi lớp có thể định nghĩa bean dựa trên các điều kiện. Các điều kiện thường gặp gồm:
+Spring Boot registers auto-configuration classes declared by libraries on the classpath. Each class can define beans based on conditions. Common conditions include:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| `@ConditionalOnClass` | Chỉ áp dụng khi class hoặc thư viện cần thiết có trên classpath. |
-| `@ConditionalOnMissingBean` | Chỉ tạo bean mặc định khi chưa có bean phù hợp trong context. |
-| `@ConditionalOnBean` | Chỉ áp dụng khi một bean phụ thuộc đã tồn tại. |
-| `@ConditionalOnProperty` | Chỉ áp dụng khi property có giá trị đáp ứng điều kiện. |
-| `@ConditionalOnWebApplication` | Chỉ áp dụng cho loại ứng dụng web tương ứng. |
+| `@ConditionalOnClass` | Applies only when required classes or libraries are on the classpath. |
+| `@ConditionalOnMissingBean` | Creates the default bean only when no matching bean exists in the context yet. |
+| `@ConditionalOnBean` | Applies only when a dependent bean already exists. |
+| `@ConditionalOnProperty` | Applies only when a property has a value matching the condition. |
+| `@ConditionalOnWebApplication` | Applies only for the matching web application type. |
 
-Spring AI thường cung cấp auto-configuration thông qua starter của provider. Khi starter có trong dependency graph, các lớp cấu hình tương ứng có thể được xét đến. Việc bean có thực sự được tạo hay không còn phụ thuộc vào các điều kiện, property và bean do ứng dụng khai báo.
+Spring AI typically provides auto-configuration through provider starters. When a starter is in the dependency graph, its corresponding configuration classes are evaluated. Whether a bean is actually created depends on those conditions, properties, and beans declared by the application.
 
-Trong một ứng dụng Spring Boot thông thường, `@SpringBootApplication` đã bao gồm `@EnableAutoConfiguration`. Bạn không cần thêm annotation này lần nữa chỉ để bật Spring AI.
+In a typical Spring Boot application, `@SpringBootApplication` already includes `@EnableAutoConfiguration`. You do not need to add this annotation again just to enable Spring AI.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng khởi động"] --> B["Đọc auto-configuration trên classpath"]
-    B --> C["Đánh giá các điều kiện"]
-    C --> D{"Điều kiện đạt?"}
-    D -->|Không| E["Bỏ qua cấu hình đó"]
-    D -->|Có| F{"Đã có bean người dùng?"}
-    F -->|Có và cấu hình dùng MissingBean| G["Giữ bean người dùng"]
-    F -->|Chưa có| H["Đăng ký bean mặc định"]
+    A["Application starts"] --> B["Read auto-configurations on classpath"]
+    B --> C["Evaluate conditions"]
+    C --> D{"Conditions met?"}
+    D -->|No| E["Skip that configuration"]
+    D -->|Yes| F{"User bean exists?"}
+    F -->|Yes and config uses MissingBean| G["Keep user bean"]
+    F -->|No| H["Register default bean"]
     G --> I["Spring ApplicationContext"]
     H --> I
     E --> I
 ~~~
 
-Auto-configuration là cấu hình có điều kiện, không phải một bộ bean luôn được tạo vô điều kiện. Hiểu điều kiện của cấu hình đang dùng là bước đầu tiên trước khi loại trừ hoặc thay thế nó.
+Auto-configuration is conditional configuration, not a fixed set of beans created unconditionally. Understanding the conditions of the configuration you use is the first step before excluding or replacing it.
 
-## 2. Bật auto-configuration của Spring AI
+## 2. Enabling Spring AI Auto-Configuration
 
-### 2.1. Thêm starter phù hợp
+### 2.1. Adding the Right Starter
 
-Starter đưa các thư viện cần thiết của provider vào classpath và cho phép Spring Boot xét auto-configuration tương ứng. Ví dụ dưới đây minh họa một ứng dụng Maven sử dụng starter model OpenAI:
+A starter brings the provider's required libraries onto the classpath and lets Spring Boot evaluate the corresponding auto-configuration. The example below illustrates a Maven application using the OpenAI model starter:
 
 ~~~xml
 <dependency>
@@ -60,9 +60,9 @@ Starter đưa các thư viện cần thiết của provider vào classpath và c
 </dependency>
 ~~~
 
-Phiên bản dependency được quản lý bởi Spring AI BOM đã cấu hình trong dự án. Tên starter có thể thay đổi theo dòng phát hành; hãy dùng đúng artifact của phiên bản Spring AI đang chọn.
+The dependency version is managed by the Spring AI BOM configured in the project. Starter names can change across release lines; use the exact artifact for your chosen Spring AI version.
 
-Với Gradle, khai báo dependency tương ứng trong cấu hình ứng dụng:
+With Gradle, declare the corresponding dependency in your build configuration:
 
 ~~~kotlin
 dependencies {
@@ -70,11 +70,11 @@ dependencies {
 }
 ~~~
 
-Chỉ thêm starter cho provider mà ứng dụng thực sự sử dụng. Một starter không tự bảo đảm rằng model đã sẵn sàng gọi; ứng dụng vẫn cần cấu hình thông tin xác thực, model name và các property cần thiết của provider.
+Add starters only for providers the application actually uses. A starter alone does not guarantee the model is ready to call; the application still needs credentials, model names, and required provider properties.
 
-### 2.2. Cấu hình provider
+### 2.2. Configuring the Provider
 
-Thông tin cấu hình thường đặt trong `application.yml` hoặc nguồn cấu hình theo môi trường:
+Configuration is usually placed in `application.yml` or an environment-specific configuration source:
 
 ~~~yaml
 spring:
@@ -86,9 +86,9 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ~~~
 
-Đây là ví dụ minh họa cấu trúc property cho provider; hãy đối chiếu tên property với tài liệu của đúng phiên bản Spring AI và starter đã chọn. Đặt API key trong biến môi trường hoặc secret manager, không ghi khóa thật vào file cấu hình được commit.
+This example illustrates the property structure for a provider; check the exact property names against the documentation for your chosen Spring AI and starter version. Place API keys in environment variables or a secret manager, never writing real keys into committed configuration files.
 
-Khi starter, classpath và cấu hình hợp lệ, auto-configuration có thể tạo `ChatModel` và các bean hỗ trợ. Sau khi khởi động, có thể inject `ChatClient.Builder` do Spring AI cung cấp:
+When the starter, classpath, and configuration are valid, auto-configuration can create `ChatModel` and supporting beans. After startup, you can inject the `ChatClient.Builder` provided by Spring AI:
 
 ~~~java
 @Service
@@ -109,15 +109,15 @@ public class AssistantService {
 }
 ~~~
 
-Nếu bean không xuất hiện, hãy kiểm tra dependency đã được phân giải, cấu hình provider, property và condition evaluation report trước khi thêm bean thủ công.
+If the bean does not appear, inspect resolved dependencies, provider configuration, properties, and the condition evaluation report before adding beans manually.
 
-## 3. Tắt một auto-configuration
+## 3. Disabling an Auto-Configuration
 
-Có nhiều cách loại trừ auto-configuration. Chỉ loại trừ lớp cần thiết vì một cấu hình có thể cung cấp nhiều bean mà các phần khác của ứng dụng đang phụ thuộc.
+There are several ways to exclude auto-configurations. Exclude only the specific class needed, because a configuration may supply multiple beans that other parts of the application depend on.
 
-### 3.1. Dùng `exclude` trong `@SpringBootApplication`
+### 3.1. Using `exclude` in `@SpringBootApplication`
 
-Khi class auto-configuration có trên compile classpath, có thể tham chiếu trực tiếp:
+When the auto-configuration class is on the compile classpath, you can reference it directly:
 
 ~~~java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -133,11 +133,11 @@ public class Application {
 }
 ~~~
 
-Ví dụ trên loại trừ auto-configuration của DataSource để minh họa cơ chế Spring Boot. Với Spring AI, hãy xác định đúng lớp auto-configuration của tính năng/provider cần tắt từ condition report hoặc tài liệu của phiên bản đang sử dụng, rồi thay vào danh sách `exclude`.
+The example above excludes `DataSourceAutoConfiguration` to illustrate the Spring Boot mechanism. For Spring AI, identify the exact auto-configuration class for the feature/provider you want to disable from the condition report or documentation for your version, then place it in the `exclude` list.
 
-### 3.2. Dùng `excludeName`
+### 3.2. Using `excludeName`
 
-Nếu không muốn tham chiếu trực tiếp class, có thể loại trừ theo tên đầy đủ:
+If you do not want a direct class reference, exclude by fully qualified name:
 
 ~~~java
 @SpringBootApplication(
@@ -147,11 +147,11 @@ public class Application {
 }
 ~~~
 
-Chuỗi `fully.qualified.AutoConfigurationClassName` là placeholder để minh họa, không phải tên lớp có thể dùng nguyên trạng. Hãy thay bằng fully qualified class name chính xác của auto-configuration cần loại trừ. Dùng `excludeName` hữu ích khi cấu hình được chọn theo môi trường hoặc khi không muốn tạo tham chiếu compile-time đến class đó.
+The string `fully.qualified.AutoConfigurationClassName` is an illustrative placeholder, not a class name you can use verbatim. Replace it with the exact fully qualified class name of the auto-configuration to exclude. Using `excludeName` is helpful when selection varies by environment or when avoiding a compile-time reference to that class.
 
-### 3.3. Dùng application property
+### 3.3. Using an Application Property
 
-Có thể cấu hình danh sách loại trừ trong `application.yml`:
+You can configure the exclusion list in `application.yml`:
 
 ~~~yaml
 spring:
@@ -160,15 +160,15 @@ spring:
       - fully.qualified.AutoConfigurationClassName
 ~~~
 
-Hoặc truyền property khi chạy:
+Or pass the property at runtime:
 
 ~~~bash
 java -jar app.jar --spring.autoconfigure.exclude=fully.qualified.AutoConfigurationClassName
 ~~~
 
-Tên lớp trong ví dụ vẫn là placeholder và phải được thay bằng tên auto-configuration thật. Property này phù hợp khi muốn thay đổi theo profile hoặc môi trường triển khai mà không sửa mã nguồn.
+The class name in the example is still a placeholder and must be replaced with the real auto-configuration class name. This property is useful when varying exclusions by profile or deployment environment without editing source code.
 
-Ví dụ cấu hình theo profile:
+Profile-specific configuration example:
 
 ~~~yaml
 # application-test.yml
@@ -178,13 +178,13 @@ spring:
       - fully.qualified.AutoConfigurationClassName
 ~~~
 
-Không nên loại trừ một lớp Spring AI chỉ vì tên bean mặc định gây nhầm lẫn. Trước hết hãy kiểm tra bean nào được tạo và liệu cấu hình đó có hỗ trợ `@ConditionalOnMissingBean` để ứng dụng cung cấp bean thay thế hay không.
+Do not exclude a Spring AI class just because a default bean name seems confusing. First inspect which beans are created and whether that configuration supports `@ConditionalOnMissingBean` so the application can supply a replacement bean.
 
-## 4. Thay thế bean mặc định bằng cấu hình của ứng dụng
+## 4. Replacing Default Beans with Application Configuration
 
-Một cách thường dùng để tùy chỉnh auto-configuration là khai báo bean riêng. Nhiều cấu hình Spring Boot/Spring AI sử dụng `@ConditionalOnMissingBean`; nếu ứng dụng đã cung cấp bean phù hợp, bean mặc định có thể không được tạo.
+A common way to customize auto-configuration is to declare your own bean. Many Spring Boot/Spring AI configurations use `@ConditionalOnMissingBean`; if the application already provides a matching bean, the default bean will not be created.
 
-Ví dụ khai báo một `ChatModel` do ứng dụng quản lý:
+Example declaring an application-managed `ChatModel`:
 
 ~~~java
 @Configuration
@@ -197,15 +197,15 @@ public class CustomAiConfiguration {
 }
 ~~~
 
-`ProviderSdkClient` và `CustomProviderChatModel` trong ví dụ là các kiểu minh họa cho adapter của ứng dụng. Trong dự án thực tế, adapter cần triển khai contract `ChatModel` phù hợp với phiên bản Spring AI đang dùng và chuyển đổi request/response theo API của provider.
+`ProviderSdkClient` and `CustomProviderChatModel` in the example are illustrative types representing an application adapter. In a real project, the adapter must implement the `ChatModel` contract for the Spring AI version in use and translate requests/responses to and from the provider API.
 
-Khi auto-configuration của provider có điều kiện `@ConditionalOnMissingBean(ChatModel.class)`, bean `ChatModel` của ứng dụng có thể khiến cấu hình mặc định lùi lại. Tuy nhiên, không nên giả định mọi auto-configuration đều có điều kiện giống nhau. Kiểm tra điều kiện của đúng cấu hình trước khi dựa vào hành vi back-off.
+When the provider's auto-configuration has `@ConditionalOnMissingBean(ChatModel.class)`, the application's `ChatModel` bean can cause the default configuration to back off. However, do not assume every auto-configuration uses identical conditions. Check the exact configuration's conditions before relying on back-off behavior.
 
-Nên khai báo kiểu trả về của phương thức `@Bean` là abstraction mà cấu hình cần phát hiện, ví dụ `ChatModel`, thay vì chỉ khai báo kiểu triển khai quá cụ thể. Điều này giúp condition evaluation nhận diện đúng bean trong quá trình đăng ký cấu hình.
+Declare the `@Bean` method's return type as the abstraction the configuration checks for, such as `ChatModel`, rather than only a narrow concrete implementation type. This helps condition evaluation detect the bean properly during configuration registration.
 
-### 4.1. Tùy chỉnh ChatClient
+### 4.1. Customizing ChatClient
 
-Nếu muốn dùng model đã được cấu hình nhưng áp dụng system prompt hoặc default option riêng, có thể tự tạo `ChatClient`:
+If you want to use the configured model while applying a custom system prompt or default options, construct a `ChatClient` yourself:
 
 ~~~java
 @Configuration
@@ -215,20 +215,20 @@ public class AssistantClientConfiguration {
     ChatClient assistantChatClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
             .defaultSystem("""
-                Bạn là trợ lý kỹ thuật.
-                Trả lời rõ ràng bằng tiếng Việt.
-                Nếu thiếu dữ liệu, hãy nói rõ giới hạn.
+                You are a technical assistant.
+                Answer clearly in English.
+                If data is missing, state the limitation clearly.
                 """)
             .build();
     }
 }
 ~~~
 
-Bean trên tạo một client có cấu hình mặc định riêng dựa trên `ChatModel` được inject. Nếu ứng dụng vẫn inject `ChatClient.Builder` do auto-configuration cung cấp ở nơi khác, việc tạo bean `ChatClient` không nhất thiết thay thế builder đó. Hãy quyết định rõ thành phần nào là điểm dùng chung và inject đúng bean theo thiết kế.
+The bean above creates a client with custom defaults based on the injected `ChatModel`. If the application still injects the auto-configured `ChatClient.Builder` elsewhere, defining a `ChatClient` bean does not necessarily replace that builder. Decide clearly which component serves as the shared entry point and inject the intended bean consistently.
 
-### 4.2. Có nhiều ChatModel
+### 4.2. Having Multiple ChatModels
 
-Nếu ứng dụng dùng nhiều provider, khai báo tên bean và inject bằng `@Qualifier` để chọn model rõ ràng:
+If the application uses multiple providers, declare named beans and inject with `@Qualifier` to select the model explicitly:
 
 ~~~java
 @Configuration
@@ -248,11 +248,11 @@ public class MultiModelConfiguration {
 }
 ~~~
 
-Ví dụ giả định hai bean `supportChatModel` và `internalChatModel` đã được cấu hình từ hai provider hoặc hai cấu hình model khác nhau. Nếu có nhiều bean cùng kiểu mà injection không chỉ rõ bean, Spring có thể báo lỗi không xác định được candidate. Có thể dùng `@Qualifier` tại điểm inject hoặc `@Primary` để chọn mặc định, nhưng chỉ dùng `@Primary` khi thực sự có một model mặc định rõ ràng.
+This example assumes two beans, `supportChatModel` and `internalChatModel`, have been configured from two providers or two distinct model configurations. If multiple beans of the same type exist and injection does not specify which bean, Spring may fail with an ambiguous candidate error. You can use `@Qualifier` at injection sites or `@Primary` to designate a default, but use `@Primary` only when there is genuinely one clear default model.
 
-## 5. Bật hoặc tắt phần tích hợp AI theo property
+## 5. Enabling or Disabling AI Integration by Property
 
-Đôi khi ứng dụng vẫn cần dependency provider trong build nhưng chỉ muốn bật chức năng AI ở một số môi trường. Có thể đặt điều kiện cho cấu hình do ứng dụng sở hữu:
+Sometimes an application still needs provider dependencies in the build while only enabling AI features in certain environments. You can attach a condition to application-owned configuration:
 
 ~~~java
 @Configuration
@@ -271,7 +271,7 @@ public class ApplicationAiFeatureConfiguration {
 }
 ~~~
 
-Trong `application.yml`:
+In `application.yml`:
 
 ~~~yaml
 app:
@@ -279,11 +279,11 @@ app:
     enabled: false
 ~~~
 
-Khi property là `false` hoặc không được khai báo, cấu hình trên không đăng ký `AssistantService`. Khi đặt `app.ai.enabled=true`, bean được tạo nếu các dependency cần thiết cũng tồn tại.
+When the property is `false` or omitted, the configuration above does not register `AssistantService`. When `app.ai.enabled=true` is set, the bean is created provided the required dependencies also exist.
 
-Điều kiện này chỉ bật/tắt phần tích hợp do ứng dụng định nghĩa. Nó không tự động tắt mọi auto-configuration của Spring AI hoặc ngăn starter tạo bean model. Nếu mục tiêu là không khởi tạo provider ở một môi trường, hãy cân nhắc không đưa starter vào runtime của môi trường đó hoặc loại trừ đúng auto-configuration của provider sau khi đã xác minh tác động.
+This condition only toggles application-defined integration components. It does not automatically disable all Spring AI auto-configurations or stop starters from creating model beans. If your goal is not to initialize a provider in a given environment, consider omitting the starter from that environment's runtime or excluding the specific provider auto-configuration after verifying the impact.
 
-Có thể kết hợp profile:
+This can be combined with profiles:
 
 ~~~yaml
 # application-dev.yml
@@ -299,46 +299,46 @@ app:
     enabled: false
 ~~~
 
-Đối với test, một lựa chọn khác là cung cấp bean giả/mock thay cho model thật để test không gọi dịch vụ bên ngoài. Cách này giúp kiểm tra luồng nghiệp vụ mà không cần API key hoặc chi phí provider.
+For tests, another option is providing a fake/mock bean in place of a real model so tests never call external services. This lets you test business flows without API keys or provider costs.
 
-## 6. Property riêng của Spring AI và khác biệt phiên bản
+## 6. Spring AI-Specific Properties and Version Differences
 
-Spring AI có các property để cấu hình provider, model, options và một số tính năng của client. Tên property, giá trị mặc định và khả năng bật/tắt auto-configuration có thể thay đổi theo phiên bản.
+Spring AI provides properties to configure providers, models, options, and certain client features. Property names, defaults, and auto-configuration toggle support can vary by version.
 
-Không nên tự suy ra một property bật/tắt chỉ từ tên bean hoặc từ ví dụ của một release khác. Trước khi thêm property như một công tắc auto-configuration:
+Do not guess an enable/disable property merely from a bean name or from an example belonging to another release. Before adding a property as an auto-configuration switch:
 
-1. Tra cứu reference của đúng phiên bản Spring AI trong dự án.
-2. Xác nhận property có thực sự điều khiển auto-configuration cần tắt hay chỉ thay đổi hành vi của bean.
-3. Kiểm tra giá trị mặc định và cách property tương tác với starter khác.
-4. Chạy ứng dụng với cấu hình bật và tắt để quan sát bean trong context.
+1. Check the reference documentation for the exact Spring AI version in your project.
+2. Confirm whether the property actually controls the auto-configuration you want to disable or only changes bean behavior.
+3. Verify default values and how the property interacts with other starters.
+4. Run the application with the setting enabled and disabled to observe beans in the context.
 
-Nếu không có property chuyên biệt được tài liệu hóa cho mục tiêu đó, dùng cơ chế Spring Boot như `spring.autoconfigure.exclude` hoặc cung cấp bean tùy chỉnh theo điều kiện phù hợp.
+If no dedicated property is documented for that purpose, use Spring Boot mechanisms such as `spring.autoconfigure.exclude` or supply a custom bean with appropriate conditions.
 
-## 7. Kiểm tra auto-configuration đã được áp dụng
+## 7. Inspecting Which Auto-Configurations Were Applied
 
-Khi một bean xuất hiện hoặc không xuất hiện ngoài dự kiến, hãy xem condition evaluation report.
+When a bean appears or is missing unexpectedly, inspect the condition evaluation report.
 
-### 7.1. Bật debug report
+### 7.1. Enabling the Debug Report
 
-Chạy ứng dụng với tham số `--debug`:
+Run the application with the `--debug` flag:
 
 ~~~bash
 java -jar app.jar --debug
 ~~~
 
-Spring Boot in ra báo cáo các auto-configuration khớp và không khớp. Tìm tên lớp cấu hình liên quan, sau đó đọc lý do điều kiện đạt hoặc thất bại. Báo cáo này giúp xác định:
+Spring Boot prints a report of matching and non-matching auto-configurations. Locate the relevant configuration class name, then read why its conditions passed or failed. This report helps determine:
 
-- Class cần thiết có trên classpath hay không.
-- Property có giá trị đúng hay không.
-- Bean phụ thuộc đã tồn tại hay chưa.
-- Một bean do ứng dụng khai báo đã khiến cấu hình mặc định back-off hay chưa.
-- Cấu hình có bị loại trừ rõ ràng hay không.
+- Whether required classes are on the classpath.
+- Whether properties have the expected values.
+- Whether dependent beans already exist.
+- Whether an application-declared bean caused the default configuration to back off.
+- Whether the configuration was explicitly excluded.
 
-Có thể dùng log level DEBUG cho package auto-configuration trong quá trình điều tra, nhưng nên tắt hoặc hạ mức log sau khi chẩn đoán nếu log quá nhiều.
+You can set the log level to DEBUG for the auto-configuration package while investigating, then disable or lower it afterward if logs become too noisy.
 
-### 7.2. Actuator conditions endpoint
+### 7.2. Actuator Conditions Endpoint
 
-Nếu ứng dụng đã dùng Spring Boot Actuator, endpoint conditions có thể cung cấp thông tin điều kiện ở runtime. Ví dụ cấu hình expose endpoint:
+If the application uses Spring Boot Actuator, the `conditions` endpoint provides condition details at runtime. Example endpoint exposure configuration:
 
 ~~~yaml
 management:
@@ -348,11 +348,11 @@ management:
         include: health,info,conditions
 ~~~
 
-Endpoint này có thể tiết lộ tên class, property và cấu trúc ứng dụng. Chỉ expose trong môi trường phát triển hoặc bảo vệ bằng xác thực và phân quyền phù hợp; không công khai endpoint chẩn đoán trên Internet.
+This endpoint can reveal class names, properties, and application structure. Expose it only in development environments or protect it with proper authentication and authorization; never expose diagnostic endpoints publicly on the Internet.
 
-### 7.3. Kiểm tra bean trong ApplicationContext
+### 7.3. Inspecting Beans in the ApplicationContext
 
-Có thể kiểm tra số lượng và tên bean theo kiểu:
+You can check the count and names of beans by type:
 
 ~~~java
 Map<String, ChatModel> models =
@@ -363,13 +363,13 @@ models.forEach((name, model) ->
 );
 ~~~
 
-Trong môi trường thật, tránh log nội dung prompt, API key hoặc dữ liệu người dùng khi kiểm tra cấu hình. Tên bean và loại bean thường đủ để xác nhận cấu trúc context.
+In real environments, avoid logging prompt contents, API keys, or user data when inspecting configuration. Bean names and types are usually sufficient to confirm context structure.
 
-## 8. Kiểm thử cấu hình bật/tắt và thay thế
+## 8. Testing Toggled and Overridden Configurations
 
-Kiểm thử cấu hình giúp phát hiện thay đổi dependency hoặc property làm bean biến mất ngoài dự kiến. Có thể dùng `@SpringBootTest` với các property khác nhau hoặc `ApplicationContextRunner` để kiểm tra cấu hình cô lập.
+Configuration tests help catch dependency or property changes that unexpectedly remove beans. You can use `@SpringBootTest` with different properties or `ApplicationContextRunner` to test configuration in isolation.
 
-Ví dụ kiểm tra feature do ứng dụng quản lý:
+Example testing an application-managed feature:
 
 ~~~java
 @SpringBootTest(properties = "app.ai.enabled=false")
@@ -386,56 +386,56 @@ class AiFeatureDisabledTest {
 }
 ~~~
 
-Với trường hợp thay thế model, kiểm tra bean tùy chỉnh được chọn và không có model mặc định ngoài dự kiến. Nếu ứng dụng cố ý chạy nhiều model, kiểm tra đủ các bean và xác nhận từng `ChatClient` nhận đúng model qua qualifier.
+When overriding a model, assert that the custom bean is selected and no unexpected default model exists. If the application intentionally runs multiple models, verify all expected beans and confirm each `ChatClient` receives the right model via qualifiers.
 
-Một số tình huống cần có trong bộ test:
+Key scenarios to include in your test suite:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected Verification |
 |---|---|
-| Starter và property hợp lệ | Model/client cần thiết được đăng ký. |
-| Tắt feature của ứng dụng | Service AI cấp ứng dụng không được đăng ký. |
-| Cung cấp bean tùy chỉnh | Auto-configuration có điều kiện back-off đúng như mong đợi. |
-| Loại trừ provider auto-configuration | Bean của cấu hình đó không còn; các bean không liên quan vẫn hoạt động. |
-| Có nhiều ChatModel | Qualifier chọn đúng model cho từng client. |
-| Thiếu API key hoặc cấu hình bắt buộc | Ứng dụng báo lỗi cấu hình rõ ràng hoặc không khởi tạo provider theo hành vi đã thiết kế. |
+| Valid starter and properties | Required model/client beans are registered. |
+| Application feature disabled | Application-level AI service is not registered. |
+| Custom bean supplied | Conditional auto-configuration backs off as expected. |
+| Provider auto-configuration excluded | Beans from that config are absent; unrelated beans still work. |
+| Multiple ChatModels present | Qualifiers select the right model for each client. |
+| Missing API key or required config | Application reports a clear config error or skips initializing the provider as designed. |
 
-Không cần gọi provider thật cho mọi bài test context. Dùng mock hoặc bean giả cho kiểm thử cấu hình; dành integration test riêng cho việc xác nhận kết nối provider và hành vi API.
+You do not need to call a real provider for every context test. Use mocks or fake beans for configuration tests; reserve separate integration tests for verifying provider connectivity and API behavior.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có `ChatModel` bean | Thiếu starter, property chưa hợp lệ, auto-configuration bị loại trừ hoặc thiếu điều kiện classpath. | Kiểm tra dependency graph, cấu hình provider và condition report. |
-| Có nhiều bean `ChatModel` và injection bị ambiguous | Nhiều provider hoặc nhiều cấu hình model cùng đăng ký bean. | Dùng `@Qualifier` hoặc `@Primary` với chủ đích rõ ràng. |
-| Bean mặc định vẫn xuất hiện sau khi thêm bean riêng | Auto-configuration không dùng `@ConditionalOnMissingBean` cho loại bean đó hoặc bean tùy chỉnh chưa được component scan. | Đọc điều kiện cấu hình, kiểm tra package scan và condition report. |
-| Ứng dụng lỗi khi dùng `excludeName` | Tên lớp sai hoặc không phải auto-configuration có thể loại trừ. | Lấy fully qualified name từ report của đúng phiên bản. |
-| Tắt service nhưng provider vẫn khởi tạo | Chỉ tắt cấu hình feature của ứng dụng; starter vẫn kích hoạt auto-configuration model. | Loại trừ đúng provider auto-configuration hoặc điều chỉnh dependency runtime theo môi trường. |
-| Test hoạt động khác production | Profile, environment variable, property source hoặc dependency runtime khác nhau. | So sánh cấu hình đã nạp và dependency graph giữa các môi trường. |
+| Missing `ChatModel` bean | Missing starter, invalid properties, excluded auto-configuration, or missing classpath condition | Inspect dependency graph, provider config, and condition report |
+| Multiple `ChatModel` beans and ambiguous injection | Multiple providers or multiple model configs register beans | Use `@Qualifier` or `@Primary` deliberately |
+| Default bean still appears after adding custom bean | Auto-configuration does not use `@ConditionalOnMissingBean` for that type, or custom bean is not component-scanned | Read configuration conditions, check package scanning, and inspect condition report |
+| Error when using `excludeName` | Wrong class name or not an excludable auto-configuration | Copy the exact fully qualified name from the report for your version |
+| Service disabled but provider still initializes | Only app feature flag was disabled; starter still triggers model auto-configuration | Exclude the specific provider auto-configuration or adjust runtime dependencies per environment |
+| Tests behave differently from production | Different profiles, environment variables, property sources, or runtime dependencies | Compare loaded configuration and dependency graphs across environments |
 
-Tránh bật bean overriding toàn cục chỉ để che lỗi trùng bean. Khi có hai bean cùng tên hoặc cùng vai trò, hãy quyết định bean nào cần tồn tại và điều chỉnh điều kiện, tên bean hoặc qualifier.
+Avoid enabling global bean overriding just to hide duplicate bean errors. When two beans share a name or role, decide which bean should exist and adjust conditions, bean names, or qualifiers accordingly.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Tạo ứng dụng Spring Boot dùng một provider Spring AI và thực hiện các bước:
+Create a Spring Boot application using a Spring AI provider and complete these steps:
 
-1. Thêm starter và cấu hình provider bằng biến môi trường.
-2. Xác nhận `ChatModel` và `ChatClient.Builder` được auto-configure.
-3. Tạo bean `ChatClient` riêng với system prompt mặc định cho trợ lý.
-4. Thêm property `app.ai.enabled` để bật/tắt service AI của ứng dụng.
-5. Viết test cho cả hai trạng thái property.
-6. Tạo một cấu hình model thay thế hoặc mock, sau đó xác nhận bean mặc định back-off nếu auto-configuration hỗ trợ điều kiện đó.
-7. Chạy ứng dụng với `--debug`, tìm điều kiện liên quan và ghi lại lý do cấu hình được áp dụng.
-8. Thử loại trừ một auto-configuration trong profile test, rồi xác nhận các bean liên quan thay đổi đúng như dự kiến.
+1. Add the starter and configure the provider using environment variables.
+2. Verify that `ChatModel` and `ChatClient.Builder` are auto-configured.
+3. Create a custom `ChatClient` bean with a default system prompt for an assistant.
+4. Add an `app.ai.enabled` property to toggle the application's AI service.
+5. Write tests covering both property states.
+6. Create an alternative or mock model configuration, then confirm the default bean backs off if the auto-configuration supports that condition.
+7. Run the application with `--debug`, locate the relevant conditions, and document why the configuration was applied.
+8. Try excluding an auto-configuration in the test profile and confirm the affected beans change as expected.
 
-Kết quả cần có là cấu hình bật/tắt rõ ràng, bean được chọn có thể kiểm tra, và bộ test xác nhận hành vi của ApplicationContext.
+The outcome should be clear enable/disable configuration, inspectable bean selection, and tests verifying `ApplicationContext` behavior.
 
-## 11. Những điểm cần nhớ
+## 11. Key Takeaways
 
-- Starter đưa thư viện vào classpath; auto-configuration chỉ tạo bean khi các điều kiện phù hợp.
-- `@SpringBootApplication` đã bao gồm `@EnableAutoConfiguration`.
-- Có thể loại trừ cấu hình bằng `exclude`, `excludeName` hoặc `spring.autoconfigure.exclude`.
-- Bean tùy chỉnh có thể khiến cấu hình mặc định back-off nếu auto-configuration dùng điều kiện như `@ConditionalOnMissingBean`.
-- Dùng `@Qualifier` khi có nhiều ChatModel và cần chọn model cho từng ChatClient.
-- `@ConditionalOnProperty` phù hợp để bật/tắt service AI do ứng dụng sở hữu; nó không tự tắt mọi auto-configuration của provider.
-- Dùng `--debug`, Actuator conditions và kiểm tra ApplicationContext để biết cấu hình nào thực sự được áp dụng.
-- Tên auto-configuration và property riêng của Spring AI phụ thuộc phiên bản; luôn xác minh với release đang dùng.
+- Starters bring libraries onto the classpath; auto-configuration creates beans only when matching conditions are met.
+- `@SpringBootApplication` already includes `@EnableAutoConfiguration`.
+- Configurations can be excluded using `exclude`, `excludeName`, or `spring.autoconfigure.exclude`.
+- Custom beans can make default configurations back off when auto-configuration uses conditions like `@ConditionalOnMissingBean`.
+- Use `@Qualifier` when multiple `ChatModel` beans exist and each `ChatClient` needs a specific model.
+- `@ConditionalOnProperty` is well-suited to toggling application-owned AI services; it does not automatically disable all provider auto-configurations.
+- Use `--debug`, Actuator conditions, and `ApplicationContext` inspection to verify which configurations actually took effect.
+- Spring AI-specific auto-configuration class names and properties depend on version; always verify against the release in use.

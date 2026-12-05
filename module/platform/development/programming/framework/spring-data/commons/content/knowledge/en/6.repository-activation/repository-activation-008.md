@@ -1,74 +1,74 @@
-# Kiểm chứng repository bean đã được đăng ký đúng store
+# Verifying Repository Beans Are Registered with the Right Store
 
-Inject được một repository chưa đủ để kết luận nó đã được đăng ký đúng store. Bạn cần biết interface nào được đăng ký, factory của module nào tạo nó, domain type và kiểu ID có đúng không, rồi mới xác nhận tài nguyên lưu trữ mà bean thực sự sử dụng.
+Being able to inject a repository is not enough to conclude that it was registered with the right store. You need to know which interface was registered, which module's factory created it, whether the domain type and ID type match, and finally verify the storage resource the bean actually uses.
 
-Trong module `SPRING_DATA_COMMONS`, các abstraction như `Repository` và `CrudRepository` dùng chung cho nhiều công nghệ. Chính tính dùng chung này khiến việc kiểm chứng module binding trở nên quan trọng, đặc biệt khi ứng dụng có cả JPA, MongoDB hoặc nhiều nguồn dữ liệu.
+In the `SPRING_DATA_COMMONS` module, abstractions such as `Repository` and `CrudRepository` are shared across multiple technologies. This shared nature makes verifying module binding essential, especially when an application uses JPA, MongoDB, or multiple data sources together.
 
-Bài thuộc chương **Kích hoạt repository** và hướng tới bốn kết quả:
+This lesson belongs to the **Repository Activation** chapter and aims for four outcomes:
 
-- Xác nhận bean của đúng repository interface tồn tại với số lượng mong muốn.
-- Đối chiếu factory và metadata để xác định module đã tạo repository.
-- Kiểm tra cấu hình tài nguyên theo store.
-- Thực hiện một phép đọc có căn cứ để xác nhận đường truy cập thực tế.
+- Confirm a bean of the exact repository interface exists in the expected quantity.
+- Inspect the factory and metadata to verify which module created the repository.
+- Check store-specific resource configuration.
+- Perform a well-grounded read operation to confirm the actual access path.
 
-## 1. Các mức bằng chứng cần phân biệt
+## 1. Levels of Evidence to Distinguish
 
-| Mức kiểm tra | Bằng chứng thu được | Giới hạn |
+| Verification level | Evidence obtained | Limitations |
 | --- | --- | --- |
-| Có bean definition hoặc tên bean | Container biết một đăng ký tương ứng | Chưa chứng minh bean khởi tạo thành công hoặc thuộc module mong muốn |
-| Lấy được bean theo interface | Có đối tượng phù hợp hợp đồng Java | Đối tượng có thể là mock, adapter hoặc bean tự khai báo |
-| Factory và metadata đúng | Hạ tầng repository của module dự kiến đã tham gia tạo bean | Chưa phân biệt mọi database cùng loại |
-| Tài nguyên và phép đọc đúng | Bean đọc dữ liệu từ tài nguyên dự kiến trong môi trường kiểm tra | Chưa kiểm tra toàn bộ query hoặc mọi môi trường triển khai |
+| Bean definition or bean name exists | The container knows of a matching registration | Does not prove the bean initializes cleanly or belongs to the intended module |
+| Bean retrieved by interface | An object satisfies the Java contract exists | The object could be a mock, adapter, or manually declared bean |
+| Factory and metadata match | The expected module's repository infrastructure created the bean | Does not distinguish between multiple databases of the same type |
+| Resource and read operation succeed | The bean reads data from the intended resource in the test environment | Does not test every query or all deployment environments |
 
-Một ứng dụng khởi động thành công chỉ chứng minh những điều kiện đã được kiểm tra trong vòng đời khởi tạo đó. Lazy initialization hoặc bootstrap mode có thể làm một số lỗi chỉ xuất hiện khi repository được sử dụng.
+An application starting up successfully only proves the conditions checked during that startup lifecycle. Lazy initialization or bootstrap modes can cause certain errors to surface only when the repository is used.
 
-Ngược lại, lỗi xuất hiện khi lấy bean chưa chắc do chọn sai store; nó có thể đến từ mapping, tài nguyên hoặc query được chuẩn bị lúc khởi tạo. Cần đọc nguyên nhân gốc.
+Conversely, an error appearing when retrieving a bean is not necessarily caused by choosing the wrong store; it can stem from mappings, resources, or queries prepared at initialization. Read the root cause.
 
-## 2. Spring Data chọn module cho repository như thế nào?
+## 2. How Does Spring Data Choose a Module for a Repository?
 
-Khi có nhiều repository factory trên classpath, Spring Data dùng strict repository configuration để phân biệt ứng viên theo thông tin của repository và domain.
+When multiple repository factories are on the classpath, Spring Data uses strict repository configuration to distinguish candidates based on repository and domain information.
 
-Các dấu hiệu quan trọng gồm:
+Important signals include:
 
-- Interface chuyên biệt của module, chẳng hạn `JpaRepository` hoặc `MongoRepository`.
-- Annotation nhận diện domain theo module, chẳng hạn `@Entity` hoặc `@Document`.
-- Phạm vi package mà từng cấu hình repository được phép scan.
+- Module-specific interfaces, such as `JpaRepository` or `MongoRepository`.
+- Module-specific domain detection annotations, such as `@Entity` or `@Document`.
+- Package scopes that each repository configuration is allowed to scan.
 
-Một interface chỉ mở rộng `CrudRepository<Customer, Long>` cung cấp hợp đồng dùng chung. Khi có nhiều module, riêng hợp đồng generic đó có thể chưa diễn tả rõ repository thuộc công nghệ nào. [Spring Data Commons — Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules)
+An interface extending only `CrudRepository<Customer, Long>` provides a shared contract. When multiple modules are present, that generic contract alone may not clearly state which technology the repository belongs to. [Spring Data Commons — Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules)
 
-### 2.1. Tên interface không quyết định store
+### 2.1. Interface Names Do Not Determine the Store
 
-Đặt tên `CustomerJpaRepository` giúp con người đọc mã nhưng chưa thay thế hợp đồng hoặc cấu hình. Một interface mang chữ “Jpa” vẫn có thể bị scan sai phạm vi hoặc bị một bean tự khai báo cùng vai trò che khuất.
+Naming an interface `CustomerJpaRepository` helps humans read the code, but does not replace contracts or configuration. An interface with “Jpa” in its name can still be scanned under the wrong scope or shadowed by a manually declared bean of the same role.
 
-Tương tự, tên bean `customerRepository` không chứa bằng chứng đầy đủ về module và nguồn dữ liệu.
+Similarly, a bean name like `customerRepository` does not carry complete proof of the module or data source.
 
-### 2.2. Domain có nhiều annotation cần được xem xét rõ
+### 2.2. Domains with Multiple Annotations Need Clear Review
 
-Một lớp mang cả annotation entity JPA và document của module khác có thể tạo các dấu hiệu nhận diện chồng lấn. Không mặc định strict mode tự hiểu mong muốn nghiệp vụ của ứng dụng.
+A class carrying both a JPA entity annotation and a document annotation from another module can create overlapping detection signals. Do not assume strict mode automatically infers the application's business intent.
 
-Việc phân tách mô hình hoặc giới hạn scan tường minh giúp cấu hình dễ kiểm chứng hơn. Nếu ứng dụng chủ động dùng một mô hình chung, cần làm rõ module binding và kiểm tra nó theo thiết kế đó.
+Separating models or bounding scans explicitly makes configuration easier to verify. If an application intentionally shares a model, clarify module binding and verify it against that design.
 
-### 2.3. Commons không tự chọn database cho bạn
+### 2.3. Commons Does Not Pick a Database for You
 
-`Repository<T, ID>` chứa thông tin về kiểu miền và định danh. Nó không tự chọn datasource, MongoDB database, schema hoặc connection factory.
+`Repository<T, ID>` carries domain type and identifier information. It does not select a datasource, MongoDB database, schema, or connection factory on its own.
 
-Ngay cả khi module đã đúng, tài nguyên vẫn có thể bị cấu hình nhầm.
+Even when the module is right, the underlying resource can still be misconfigured.
 
-## 3. Ví dụ hai store với tín hiệu nhận diện rõ ràng
+## 3. Two-Store Example with Clear Detection Signals
 
-Phần mã dùng Java 17 trở lên, JPA theo namespace `jakarta.persistence` và repository MongoDB đồng bộ. Mỗi kiểu public nằm trong một file riêng.
+The code uses Java 17 or higher, JPA under the `jakarta.persistence` namespace, and synchronous MongoDB repositories. Each public type resides in its own file.
 
-Giả định ứng dụng đã có:
+Assume the application already has:
 
-- Spring Data JPA và Spring Data MongoDB tương thích với nền tảng đang dùng.
-- Một `EntityManagerFactory` và transaction manager JPA phù hợp.
-- Một `MongoTemplate` có thể truy cập môi trường MongoDB kiểm tra.
-- Cấu hình Spring Boot hoặc cấu hình Spring tương đương để tạo application context.
-- Dependency kiểm tra tích hợp nếu dùng các test ở phần sau.
+- Spring Data JPA and Spring Data MongoDB compatible with the platform in use.
+- An appropriate JPA `EntityManagerFactory` and transaction manager.
+- A `MongoTemplate` able to reach the test MongoDB environment.
+- Spring Boot configuration or equivalent Spring configuration to create the application context.
+- Integration testing dependencies if using the tests shown later.
 
-Các mảnh mã không tự tạo database server hoặc thông tin kết nối.
+These snippets do not create a database server or connection credentials on their own.
 
-### 3.1. Tách package theo module
+### 3.1. Separating Packages by Module
 
 ```text
 com.example.storecheck
@@ -88,7 +88,7 @@ com.example.storecheck
         └── CustomerMongoRepository
 ```
 
-Lớp application đặt tại root package:
+Application class placed at the root package:
 
 ```java
 package com.example.storecheck;
@@ -105,9 +105,9 @@ public class StoreCheckApplication {
 }
 ```
 
-Trong ứng dụng Boot với hạ tầng mặc định phù hợp, root package này giúp các thành phần trong ví dụ nằm dưới phạm vi cấu hình. Nếu tự tạo `EntityManagerFactory`, phải cấu hình cả managed entities của nó; repository scanning không tự sửa một persistence unit thiếu entity.
+In a Boot application with appropriate default infrastructure, this root package puts the example's components under configuration scope. If creating `EntityManagerFactory` manually, you must also configure its managed entities; repository scanning does not fix a persistence unit missing entities.
 
-### 3.2. Domain và repository JPA
+### 3.2. JPA Domain and Repository
 
 ```java
 package com.example.storecheck.jpa.domain;
@@ -154,7 +154,7 @@ public interface CustomerJpaRepository
 }
 ```
 
-### 3.3. Domain và repository MongoDB
+### 3.3. MongoDB Domain and Repository
 
 ```java
 package com.example.storecheck.mongo.domain;
@@ -199,18 +199,18 @@ public interface CustomerMongoRepository
 }
 ```
 
-Hai model đại diện dữ liệu khách hàng theo hai hệ mapping khác nhau. Cặp kiểu cần kiểm tra là:
+The two models represent customer data under two different mapping systems. The type pairs to verify are:
 
 | Repository | Domain | ID |
 | --- | --- | --- |
 | `CustomerJpaRepository` | `CustomerEntity` | `Long` |
 | `CustomerMongoRepository` | `CustomerDocument` | `String` |
 
-Không chọn kiểu ID theo chuỗi hiển thị trên URL hoặc theo suy đoán từ tên store. Generic phải khớp định danh Java của model đã mapping.
+Do not pick an ID type from URL display strings or guesses from a store name. Generics must match the Java identifier of the mapped model.
 
-## 4. Giới hạn scan cho từng store
+## 4. Bounding Scans for Each Store
 
-Cấu hình JPA:
+JPA configuration:
 
 ```java
 package com.example.storecheck.config;
@@ -227,7 +227,7 @@ public class JpaRepositoriesConfiguration {
 }
 ```
 
-Cấu hình MongoDB:
+MongoDB configuration:
 
 ```java
 package com.example.storecheck.config;
@@ -244,17 +244,17 @@ public class MongoRepositoriesConfiguration {
 }
 ```
 
-`basePackageClasses` là cách chọn package bằng kiểu Java đại diện. Nó vẫn scan package và các vùng được cấu hình liên quan, không có nghĩa chỉ đăng ký duy nhất class được truyền.
+`basePackageClasses` selects a package via a representative Java type. It still scans the package and related configured regions; it does not mean registering only the passed class.
 
-Các annotation kích hoạt có các lựa chọn riêng theo module. `@EnableJpaRepositories` quản lý repository JPA; `@EnableMongoRepositories` quản lý repository MongoDB. [EnableJpaRepositories API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html), [EnableMongoRepositories API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/repository/config/EnableMongoRepositories.html)
+Activation annotations carry module-specific options. `@EnableJpaRepositories` manages JPA repositories; `@EnableMongoRepositories` manages MongoDB repositories. [EnableJpaRepositories API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html), [EnableMongoRepositories API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/repository/config/EnableMongoRepositories.html)
 
-Các ví dụ trên dùng tên tài nguyên mặc định của cấu hình module. Chúng giả định các bean hạ tầng tương ứng đã được cung cấp.
+The examples above use the module configurations' default resource names. They assume the corresponding infrastructure beans have been provided.
 
-Trong một ứng dụng Boot đơn giản, auto-configuration có thể đã đăng ký repository đúng. Chỉ thêm cấu hình tường minh khi nó giúp diễn tả phạm vi hoặc tài nguyên cần kiểm soát; đồng thời kiểm tra tương tác với auto-configuration thay vì để nhiều phạm vi scan chồng nhau.
+In a simple Boot application, auto-configuration may already register repositories correctly. Add explicit configuration only when it helps express scope or resources you need to control, and check interactions with auto-configuration rather than allowing overlapping scan scopes.
 
-## 5. Kiểm tra bean theo interface cụ thể
+## 5. Checking Beans by Concrete Interface
 
-Trong một phép kiểm tra với `ApplicationContext`:
+In a check against `ApplicationContext`:
 
 ```java
 java.util.Map<String, CustomerJpaRepository> beans =
@@ -262,7 +262,7 @@ java.util.Map<String, CustomerJpaRepository> beans =
 
 if (beans.size() != 1) {
     throw new IllegalStateException(
-            "Cần đúng một CustomerJpaRepository, nhận được "
+            "Expected exactly one CustomerJpaRepository, got "
                     + beans.keySet());
 }
 
@@ -270,29 +270,29 @@ String beanName = beans.keySet().iterator().next();
 CustomerJpaRepository repository = beans.get(beanName);
 ```
 
-Điểm tốt của cách này:
+Benefits of this approach:
 
-- Không cần đoán tên bean mặc định.
-- Kiểm tra số ứng viên của đúng interface đang quan tâm.
-- Có tên bean thực tế để tra cứu factory ở bước tiếp theo.
+- No need to guess default bean names.
+- Checks the candidate count for the exact interface of interest.
+- Captures the actual bean name to look up the factory in the next step.
 
-Tuy nhiên, kiểu interface chưa đủ chứng minh nguồn gốc đối tượng. Một mock hoặc một bean adapter tự khai báo cũng có thể thực hiện `CustomerJpaRepository`.
+Still, interface type alone does not prove the object's origin. A mock or manually declared adapter bean can also implement `CustomerJpaRepository`.
 
-### 5.1. Phạm vi context cũng quan trọng
+### 5.1. Context Scope Matters Too
 
-`getBeansOfType` xét factory/context tương ứng; với hệ thống có parent/child context, không tự coi kết quả đó đã liệt kê mọi bean ở tất cả tầng.
+`getBeansOfType` inspects the corresponding factory/context; in systems with parent/child contexts, do not automatically assume the result lists every bean across all tiers.
 
-Nếu cần kiểm tra cả ancestor, chọn cách tra cứu phù hợp như các helper của `BeanFactoryUtils`. Trước hết phải xác định context nào chịu trách nhiệm chứa repository trong kiến trúc của ứng dụng. [ListableBeanFactory API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/ListableBeanFactory.html)
+If ancestors also need to be checked, choose an appropriate lookup method such as the helpers in `BeanFactoryUtils`. First identify which context is responsible for holding repositories in the application architecture. [ListableBeanFactory API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/ListableBeanFactory.html)
 
-### 5.2. Phép kiểm tra có thể kích hoạt khởi tạo
+### 5.2. The Check May Trigger Initialization
 
-Tra cứu bean theo kiểu hoặc yêu cầu đối tượng có thể làm factory/repository được khởi tạo. Với cấu hình lazy, đây có thể là lúc lỗi mapping hoặc kết nối lần đầu xuất hiện.
+Looking up beans by type or requesting an instance can trigger factory/repository initialization. Under lazy configuration, this may be the first moment mapping or connection errors surface.
 
-Vì vậy, phân biệt “tên hoặc definition có mặt” với “đã lấy được instance”. Khi mục tiêu là kiểm chứng repository có thể tạo, việc kích hoạt khởi tạo là có chủ đích.
+Therefore, distinguish “name or definition present” from “instance obtained.” When the goal is to verify a repository can be created, triggering initialization is intentional.
 
-## 6. Lấy đúng factory bằng tiền tố `&`
+## 6. Retrieving the Exact Factory Using the `&` Prefix
 
-Repository proxy thường là sản phẩm của một Spring `FactoryBean`. Spring phân biệt hai thao tác tra cứu:
+Repository proxies are typically produced by a Spring `FactoryBean`. Spring distinguishes two lookup operations:
 
 ```java
 Object repository = context.getBean(beanName);
@@ -300,33 +300,33 @@ Object repository = context.getBean(beanName);
 Object factory = context.getBean("&" + beanName);
 ```
 
-- Tên thông thường trả sản phẩm repository.
-- Tên có tiền tố `&` trả chính factory bean.
+- The regular name returns the repository product.
+- The `&`-prefixed name returns the factory bean itself.
 
-Đây là cơ chế của Spring container, không phải quy ước tự đặt tên thêm một bean khác. [Spring Framework — Customizing Instantiation Logic with a FactoryBean](https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html#beans-factory-extension-factorybean)
+This is a Spring container mechanism, not a convention for naming another bean manually. [Spring Framework — Customizing Instantiation Logic with a FactoryBean](https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html#beans-factory-extension-factorybean)
 
-Với cấu hình chuẩn, các factory thường gặp là:
+Under standard configuration, common factories are:
 
-| Module dự kiến | Factory bean tương ứng |
+| Expected module | Corresponding factory bean |
 | --- | --- |
 | JPA | `JpaRepositoryFactoryBean` |
-| MongoDB đồng bộ | `MongoRepositoryFactoryBean` |
+| Synchronous MongoDB | `MongoRepositoryFactoryBean` |
 
-Hai factory này tích hợp với cơ chế repository của từng module. [JpaRepositoryFactoryBean API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html), [MongoRepositoryFactoryBean API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/repository/support/MongoRepositoryFactoryBean.html)
+These two factories integrate with each module's repository mechanism. [JpaRepositoryFactoryBean API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html), [MongoRepositoryFactoryBean API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/repository/support/MongoRepositoryFactoryBean.html)
 
-### Không suy module từ tên lớp proxy
+### Do Not Infer Module from Proxy Class Name
 
-Các tên runtime như một JDK proxy hoặc một lớp proxy do framework tạo chưa cho biết đầy đủ store. Cả nhiều module đều có thể dùng cơ chế proxy tương tự.
+Runtime names such as a JDK proxy or a framework-generated proxy class do not fully identify the store. Multiple modules may use similar proxy mechanisms.
 
-`repository.getClass().getName()` hữu ích để quan sát, nhưng không nên là assertion chính kiểu “tên chứa Jpa thì đúng JPA”.
+`repository.getClass().getName()` is useful for observation, but should not be the primary assertion such as “name contains Jpa so it is JPA.”
 
-Nếu ứng dụng dùng factory tùy biến hoặc một lớp bọc repository, phép kiểm tra phải phản ánh cấu trúc đó. Không coi mọi trường hợp không dùng factory chuẩn là sai; cần có bằng chứng thay thế theo thiết kế.
+If the application uses a custom factory or repository wrapper, checks must reflect that structure. Do not treat every case not using the standard factory as broken; verify alternative evidence per design.
 
-## 7. Đối chiếu metadata từ factory thực tế
+## 7. Verifying Metadata from the Actual Factory
 
-`RepositoryFactoryInformation` là hợp đồng Commons cung cấp metadata liên quan đến factory và repository. Từ đó có thể lấy `RepositoryInformation` để xem interface, domain type và ID type. [RepositoryFactoryInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryFactoryInformation.html)
+`RepositoryFactoryInformation` is a Commons contract supplying metadata related to the factory and repository. From it, you can retrieve `RepositoryInformation` to inspect the interface, domain type, and ID type. [RepositoryFactoryInformation API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryFactoryInformation.html)
 
-Một helper kiểm tra dùng trong test hoặc công cụ chẩn đoán:
+A verification helper for tests or diagnostic tools:
 
 ```java
 import java.util.Map;
@@ -353,8 +353,8 @@ public final class RepositoryRegistrationProbe {
 
         if (beans.size() != 1) {
             throw new IllegalStateException(
-                    "Cần một bean cho " + repositoryType.getName()
-                            + ", nhận được " + beans.keySet());
+                    "Expected one bean for " + repositoryType.getName()
+                            + ", got " + beans.keySet());
         }
 
         String beanName = beans.keySet().iterator().next();
@@ -364,13 +364,13 @@ public final class RepositoryRegistrationProbe {
 
         if (!expectedFactoryType.isInstance(factory)) {
             throw new IllegalStateException(
-                    "Factory không đúng cho " + beanName
+                    "Incorrect factory for " + beanName
                             + ": " + factory.getClass().getName());
         }
 
         if (!(factory instanceof RepositoryFactoryInformation<?, ?> info)) {
             throw new IllegalStateException(
-                    "Factory không cung cấp metadata repository: "
+                    "Factory does not provide repository metadata: "
                             + beanName);
         }
 
@@ -379,17 +379,17 @@ public final class RepositoryRegistrationProbe {
 
         if (!metadata.getRepositoryInterface().equals(repositoryType)) {
             throw new IllegalStateException(
-                    "Repository interface không khớp: " + beanName);
+                    "Repository interface mismatch: " + beanName);
         }
 
         if (!metadata.getDomainType().equals(expectedDomainType)) {
             throw new IllegalStateException(
-                    "Domain type không khớp: " + beanName);
+                    "Domain type mismatch: " + beanName);
         }
 
         if (!metadata.getIdType().equals(expectedIdType)) {
             throw new IllegalStateException(
-                    "ID type không khớp: " + beanName);
+                    "ID type mismatch: " + beanName);
         }
 
         return beanName;
@@ -397,31 +397,31 @@ public final class RepositoryRegistrationProbe {
 }
 ```
 
-Helper kiểm tra mô hình đăng ký bằng factory chuẩn hoặc subclass phù hợp. Nó kiểm tra chính xác leaf interface được yêu cầu, không chỉ một base repository generic.
+The helper checks the registration model using the standard factory or an appropriate subclass. It checks the exact requested leaf interface, not merely a generic base repository.
 
-`getDomainType`, `getIdType` và `getRepositoryInterface` thuộc metadata repository của Commons. Chúng giúp đối chiếu hợp đồng đã được factory sử dụng. [RepositoryMetadata API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html)
+`getDomainType`, `getIdType`, and `getRepositoryInterface` belong to Commons's repository metadata. They help verify the contract used by the factory. [RepositoryMetadata API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html)
 
-### 7.1. Vì sao dùng `isInstance` cho factory?
+### 7.1. Why Use `isInstance` for the Factory?
 
-`expectedFactoryType.isInstance(factory)` chấp nhận subclass của factory mong muốn. So sánh tuyệt đối `factory.getClass() == ...` có thể loại nhầm một customization hợp lệ.
+`expectedFactoryType.isInstance(factory)` accepts subclasses of the expected factory. Strict comparison `factory.getClass() == ...` could falsely reject a valid customization.
 
-Nếu factory tùy biến không kế thừa loại chuẩn, cần viết phép kiểm tra phù hợp với customization đó thay vì nới lỏng mọi điều kiện.
+If a custom factory does not extend the standard type, write a check tailored to that customization instead of loosening all conditions.
 
-### 7.2. Vì sao chưa kiểm tra persistent entity bằng một giả định chung?
+### 7.2. Why Not Check Persistent Entities via a Universal Assumption?
 
-Một số persistence mechanism không cung cấp `MappingContext` qua đường này, nên thông tin persistent entity từ factory có thể không sẵn có.
+Some persistence mechanisms do not expose a `MappingContext` through this path, so persistent entity metadata from the factory may not be available.
 
-Không dùng việc thiếu đối tượng metadata đó làm kết luận phổ quát rằng repository chắc chắn sai. Hãy chọn API và mức bằng chứng phù hợp module; helper trên tập trung vào interface, domain, ID và factory.
+Do not treat the absence of that metadata object as universal proof that the repository is wrong. Choose APIs and evidence levels suited to the module; the helper above focuses on interface, domain, ID, and factory.
 
-### 7.3. Hợp đồng metadata chưa kiểm tra mọi mapping
+### 7.3. Contract Metadata Does Not Check Every Mapping
 
-ID metadata khớp generic repository vẫn chưa chứng minh mọi annotation, converter hoặc mapping quan hệ đều đúng. Mapping và query có thể cần bước khởi tạo hoặc thao tác dữ liệu bổ sung để kiểm tra.
+ID metadata matching the repository generics still does not prove every annotation, converter, or relationship mapping is valid. Mappings and queries may require initialization or data operations to verify.
 
-Đừng thay việc gọi repository bằng cách chỉ tạo metadata phản chiếu từ interface rồi coi như đã kiểm tra đăng ký runtime. Cần kiểm tra đối tượng và factory thực tế trong context.
+Do not replace exercising the repository with merely reflecting metadata off the interface and treating runtime registration as verified. Inspect actual objects and factories in the context.
 
-## 8. Kiểm tra tích hợp cho cả hai module
+## 8. Integration Testing Both Modules
 
-Trong dự án mẫu, đặt helper ở nguồn test và dùng một profile kiểm tra có hạ tầng thực.
+In the sample project, place the helper in test sources and use a test profile with real infrastructure.
 
 ```java
 package com.example.storecheck;
@@ -476,33 +476,33 @@ class RepositoryRegistrationTest {
 }
 ```
 
-Helper của phần 7 cần đặt cùng package `com.example.storecheck` hoặc được import tương ứng.
+The helper from section 7 must live in the same `com.example.storecheck` package or be imported accordingly.
 
-Các test này kiểm tra số lượng bean, loại factory và metadata của hai repository cụ thể. Chúng chưa chứng minh đang dùng đúng database hoặc đúng schema nếu có nhiều tài nguyên cùng công nghệ.
+These tests verify bean count, factory type, and metadata for the two specific repositories. They do not yet prove the right database or schema is used when multiple resources exist for the same technology.
 
-### 8.1. Không thay repository thật bằng mock trong phép kiểm tra này
+### 8.1. Do Not Replace Real Repositories with Mocks in This Check
 
-Mục tiêu là kiểm tra đăng ký của Spring Data. Nếu một annotation test hoặc một cấu hình đã thay repository bằng mock, việc inject được interface không còn kiểm chứng đường tạo repository thật.
+The goal is to test Spring Data registration. If a test annotation or configuration replaces the repository with a mock, being able to inject the interface no longer verifies real repository creation.
 
-Một unit test service dùng mock có mục tiêu khác và vẫn có thể hữu ích. Nó không thay thế phép kiểm tra factory trong context.
+A service unit test using mocks has a different purpose and can still be useful. It does not substitute for verifying factories in the context.
 
-### 8.2. Slice test có phạm vi bằng chứng riêng
+### 8.2. Slice Tests Have Their Own Evidence Scope
 
-Một test chỉ khởi tạo lát cắt JPA có thể xác nhận phần JPA trong context đó. Nó chưa chứng minh ứng dụng đầy đủ phân biệt đúng các module khi cả JPA và MongoDB cùng hiện diện.
+A test initializing only a JPA slice can confirm the JPA side within that context. It does not prove the full application distinguishes modules accurately when both JPA and MongoDB are present.
 
-Chọn phạm vi test theo câu hỏi đang kiểm chứng. Profile kiểm tra cũng cần phản ánh các cấu hình activation liên quan, thay vì vô tình loại bỏ toàn bộ module cần phân biệt.
+Choose test scope to match the question being verified. The test profile should also reflect relevant activation configurations rather than accidentally disabling an entire module that needs to be distinguished.
 
-### 8.3. Kết quả cần đọc đúng
+### 8.3. Interpreting Results Properly
 
-Nếu các test trên thành công trong dự án đã cấu hình, có thể kết luận các đăng ký được kiểm tra khớp factory và metadata dự kiến trong context đó.
+If the tests above pass in a configured project, you can conclude the checked registrations match the expected factories and metadata in that context.
 
-Đây là mã kiểm tra để áp dụng vào dự án mẫu, không phải báo cáo rằng một application context cụ thể đã được khởi động trong bài.
+This is test code to apply in the sample project, not a report claiming a specific application context has already been booted in this article.
 
-## 9. Đúng module vẫn có thể sai tài nguyên cùng loại
+## 9. Right Module Can Still Point to the Wrong Resource of the Same Kind
 
-Hai repository đều do JPA factory tạo nhưng có thể cần hai persistence unit khác nhau. Tương tự, hai repository MongoDB có thể phải dùng hai `MongoTemplate` khác nhau.
+Two repositories both created by JPA factories may still require two different persistence units. Likewise, two MongoDB repositories may need to use two different `MongoTemplate` instances.
 
-Với JPA, cấu hình tài nguyên có thể được chỉ rõ bằng:
+For JPA, resource configuration can be specified explicitly using:
 
 ```java
 @EnableJpaRepositories(
@@ -511,7 +511,7 @@ Với JPA, cấu hình tài nguyên có thể được chỉ rõ bằng:
         transactionManagerRef = "customerTransactionManager")
 ```
 
-Với MongoDB:
+For MongoDB:
 
 ```java
 @EnableMongoRepositories(
@@ -519,37 +519,37 @@ Với MongoDB:
         mongoTemplateRef = "customerMongoTemplate")
 ```
 
-Đây là các phương án thay thế cho annotation ở phần 4 khi ứng dụng có những bean hạ tầng được đặt tên như trên. Các chuỗi tên không tự tạo `EntityManagerFactory`, transaction manager hoặc template.
+These are alternatives to the annotations in section 4 when the application has named infrastructure beans like those above. The name strings do not create the `EntityManagerFactory`, transaction manager, or template on their own.
 
-Cần đối chiếu:
+Verify:
 
-| Trường hợp | Những gì cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| Nhiều JPA persistence unit | Package repository, managed entities, EMF reference và transaction manager tương ứng |
-| Nhiều datasource | EMF thực sự dùng datasource nào, database/schema và profile nào |
-| Nhiều Mongo template | Template reference, database và collection mapping |
-| Nhiều profile hoặc cấu hình test | Bean hạ tầng nào đang có hiệu lực trong lượt chạy đó |
+| Multiple JPA persistence units | Repository packages, managed entities, EMF reference, and corresponding transaction manager |
+| Multiple datasources | Which datasource the EMF actually uses, which database/schema, and which profile |
+| Multiple Mongo templates | Template reference, database, and collection mappings |
+| Multiple profiles or test configs | Which infrastructure beans are actually active in that run |
 
-Factory đúng loại chỉ trả lời câu hỏi về module. Nó không tự phân biệt database A với database B.
+A factory of the right type only answers the module question. It does not distinguish database A from database B on its own.
 
-## 10. Phép đọc fixture để xác nhận đích truy cập
+## 10. Fixture Read Check to Confirm the Access Target
 
-Một cách kiểm tra hữu ích là dùng dữ liệu đánh dấu có chủ đích trong tài nguyên dự kiến.
+A useful verification method is placing intentionally marked data inside the expected resource.
 
-Giả sử môi trường kiểm tra được chuẩn bị độc lập:
+Suppose the test environment is prepared independently:
 
-| Tài nguyên dự kiến | Fixture |
+| Expected resource | Fixture |
 | --- | --- |
-| Database/schema JPA mục tiêu | Customer ID `9001`, marker `jpa-target-A` |
-| MongoDB database mục tiêu | Document ID `storecheck-customer`, marker `mongo-target-A` |
+| Target JPA database/schema | Customer ID `9001`, marker `jpa-target-A` |
+| Target MongoDB database | Document ID `storecheck-customer`, marker `mongo-target-A` |
 
-Fixture cần được tạo qua kết nối hoặc client đã biết là trỏ đúng tài nguyên dự kiến, sau khi schema được khởi tạo và trước phép đọc kiểm tra.
+Fixtures must be inserted via a connection or client known to point at the intended resource, after schema initialization and before the verification read.
 
-Không seed qua chính repository đang nghi bị nối sai rồi đọc lại bằng repository đó để chứng minh đúng đích. Cả hai thao tác có thể cùng đi vào một tài nguyên sai mà test vẫn thành công.
+Do not seed through the very repository suspected of miswiring and then read back with that same repository to prove the target is right. Both operations could hit the same wrong resource while the test still passes.
 
-### 10.1. Phép đọc JPA
+### 10.1. JPA Read Check
 
-Trong một test đã có fixture:
+In a test with the fixture present:
 
 ```java
 CustomerJpaRepository repository =
@@ -557,12 +557,12 @@ CustomerJpaRepository repository =
 
 CustomerEntity marker = repository.findById(9001L)
         .orElseThrow(() -> new AssertionError(
-                "Không đọc được fixture JPA ở tài nguyên dự kiến"));
+                "Could not read JPA fixture from the expected resource"));
 
 assertThat(marker.getMarker()).isEqualTo("jpa-target-A");
 ```
 
-### 10.2. Phép đọc MongoDB
+### 10.2. MongoDB Read Check
 
 ```java
 CustomerMongoRepository repository =
@@ -571,132 +571,132 @@ CustomerMongoRepository repository =
 CustomerDocument marker =
         repository.findById("storecheck-customer")
                 .orElseThrow(() -> new AssertionError(
-                        "Không đọc được fixture MongoDB ở tài nguyên dự kiến"));
+                        "Could not read MongoDB fixture from the expected resource"));
 
 assertThat(marker.getMarker()).isEqualTo("mongo-target-A");
 ```
 
-Hai đoạn trên là nội dung cho các test riêng. Chúng yêu cầu fixture thực sự đã được chuẩn bị; phần mã không tự tạo dữ liệu.
+Both snippets belong to separate tests. They require the fixtures to actually be prepared; the code does not create the data itself.
 
-### 10.3. Tránh fixture không phân biệt được tài nguyên
+### 10.3. Avoid Fixtures That Cannot Distinguish Resources
 
-Nếu mọi database đều chứa cùng ID và cùng marker, phép đọc đó không phân biệt được đích.
+If every database contains the same ID and the same marker, that read check cannot distinguish targets.
 
-Có thể dùng marker khác nhau giữa các tài nguyên hoặc chọn fixture riêng cho môi trường kiểm tra. Khi cần phân biệt hai database JPA cùng kiểu, dữ liệu đánh dấu phải giúp phát hiện nhầm database, không chỉ phát hiện thiếu kết nối.
+You can use distinct markers across resources or prepare fixtures exclusive to the test environment. When distinguishing two JPA databases of the same type, the marker data should catch hitting the wrong database, not merely missing connections.
 
-Nếu còn nghi ngờ cache hoặc context dữ liệu đang che việc truy cập, chọn một ngữ cảnh đọc độc lập và quan sát hoạt động phía store phù hợp. Không dựa vào một đối tượng đã có sẵn trong bộ nhớ làm bằng chứng duy nhất.
+If you suspect caching or a persistence context is masking real access, choose an independent read context and observe store-side activity accordingly. Do not rely solely on an object already sitting in memory as proof.
 
-### 10.4. Phạm vi phép đọc
+### 10.4. Scope of the Read Check
 
-Phép đọc fixture chứng minh một đường truy cập theo ID và mapping cần thiết cho nó. Nó chưa kiểm tra mọi derived query, projection, auditing hoặc giao dịch ghi.
+Reading a fixture proves one ID-based access path and the mappings required for it. It does not test every derived query, projection, auditing feature, or write transaction.
 
-Các khả năng bổ sung cần phép kiểm tra riêng theo yêu cầu và mức hỗ trợ của store.
+Additional capabilities require dedicated tests based on requirements and store support.
 
-## 11. Dùng log và auto-configuration report để khoanh vùng
+## 11. Using Logs and the Auto-Configuration Report to Narrow Issues
 
-Trong cấu hình của dự án kiểm tra, có thể bật:
+In the test project's configuration, you can enable:
 
 ```properties
 logging.level.org.springframework.data.repository.config=DEBUG
 debug=true
 ```
 
-Log repository giúp quan sát quá trình scan, nhận diện ứng viên và đăng ký. Với Boot, chế độ debug cung cấp condition evaluation report để xem auto-configuration nào áp dụng hoặc không áp dụng. [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
+Repository logs show scanning, candidate detection, and registration. With Boot, debug mode provides the condition evaluation report showing which auto-configurations applied or did not apply. [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
 
-Các câu hỏi cần trả lời từ log:
+Questions to answer from logs:
 
-1. Module nào đang thực hiện repository scan?
-2. Package scan có bao phủ đúng interface không?
-3. Có interface bị loại vì không xác định được module binding không?
-4. Có hai cấu hình cùng cố đăng ký một repository hoặc cùng tên bean không?
-5. Auto-configuration bị thay thế hoặc không thỏa điều kiện vì bean nào?
+1. Which module is performing repository scanning?
+2. Does package scanning cover the right interfaces?
+3. Was any interface excluded because module binding could not be determined?
+4. Are two configurations attempting to register the same repository or same bean name?
+5. Which bean caused an auto-configuration to back off or fail conditions?
 
-Log cho biết một số lượng repository được tìm thấy chưa chứng minh từng repository cụ thể được gắn đúng module. Cần đối chiếu tên interface, factory và metadata.
+Logs reporting a count of repositories found do not prove each specific repository is bound to the right module. Verify interface names, factories, and metadata.
 
-Thông điệp log có thể thay đổi theo phiên bản. Kiểm tra nên dựa vào API và hành vi khi có thể, thay vì assertion nguyên văn một dòng log.
+Log messages can change across versions. Tests should rely on APIs and behavior whenever possible rather than verbatim assertions on a log line.
 
-## 12. Quy trình chẩn đoán theo dấu hiệu
+## 12. Symptom-Based Diagnostic Workflow
 
-| Dấu hiệu | Điểm kiểm tra trước | Điều không nên kết luận vội |
+| Symptom | What to inspect first | What not to conclude hastily |
 | --- | --- | --- |
-| Không có bean theo interface | Activation, profile, package scan và module dependency | Không phải mọi trường hợp đều thiếu `@Repository` |
-| Có nhiều bean cùng phù hợp | Các đăng ký cụ thể, alias, cấu hình tự tạo và phạm vi context | `@Primary` không tự sửa store binding của các bean |
-| Bean có mặt nhưng không lấy được factory bằng `&` | Mock, adapter hoặc cách đăng ký tùy biến | Không mặc định đối tượng đó được factory chuẩn của Spring Data tạo |
-| Factory khác module dự kiến | Scan, interface chuyên biệt và annotation domain | Tên interface chứa tên store chưa đủ |
-| Factory đúng nhưng domain/ID không khớp | Generic, base interface và bean đang tra cứu | Không sửa bằng raw type hoặc ép kiểu |
-| Factory và metadata đúng nhưng fixture sai | Reference đến EMF/template, database/schema và profile | Factory cùng loại chưa chứng minh cùng tài nguyên |
-| Context khởi động nhưng lần gọi đầu lỗi | Lazy/bootstrap mode, mapping, query và kết nối | Startup thành công chưa kiểm tra mọi đường thực thi |
-| Repository bị đăng ký trùng | Cấu hình scan và cơ chế auto-configuration | Cho phép override tên bean có thể che mất nguyên nhân |
+| No bean for interface | Activation, profiles, package scan, and module dependencies | Missing `@Repository` is not the usual cause |
+| Multiple matching beans | Specific registrations, aliases, manual configs, and context scope | `@Primary` does not fix beans' store bindings |
+| Bean present, cannot retrieve factory via `&` | Mock, adapter, or custom registration | Do not assume the object was created by a standard Spring Data factory |
+| Factory belongs to unexpected module | Scanning, specialized interfaces, and domain annotations | Store name in interface name is insufficient |
+| Factory matches, domain/ID mismatches | Generics, base interfaces, and looked-up bean | Do not fix using raw types or casts |
+| Factory and metadata match, fixture fails | EMF/template references, database/schema, and profiles | Same factory type does not prove same resource |
+| Context starts, first call fails | Lazy/bootstrap mode, mappings, queries, and connections | Successful startup does not test every execution path |
+| Repository registered twice | Scan configuration and auto-configuration mechanisms | Allowing bean-name overriding can hide the root cause |
 
-### 12.1. `@Qualifier` và `@Primary` giải quyết lựa chọn injection
+### 12.1. `@Qualifier` and `@Primary` Resolve Injection Selection
 
-Các cơ chế này giúp chọn một bean trong số ứng viên. Chúng không thay factory đã tạo bean hoặc tự chuyển repository từ MongoDB sang JPA.
+These mechanisms pick one bean among candidates. They do not change which factory created a bean or automatically switch a repository from MongoDB to JPA.
 
-Nếu có hai bean cùng interface nhưng một bean cấu hình sai store, chọn bean còn lại không làm đăng ký sai biến mất. Cần sửa hoặc giải thích rõ toàn bộ cấu hình theo thiết kế.
+If two beans share an interface yet one is misconfigured for the wrong store, picking the other does not make the bad registration go away. Fix or clarify the entire configuration per design.
 
-### 12.2. Không sửa mù bằng annotation
+### 12.2. Do Not Fix Blindly with Annotations
 
-Thêm `@Repository` lên interface không thay thế repository activation. Thêm `@ComponentScan` không tự cấu hình đầy đủ entity scanning, repository scanning và tài nguyên.
+Putting `@Repository` on an interface does not replace repository activation. Adding `@ComponentScan` does not automatically configure entity scanning, repository scanning, and resources.
 
-Nếu một base interface generic không phải repository cụ thể, kiểm tra cách dùng `@NoRepositoryBean`. Không đặt annotation này lên leaf repository đang muốn tạo chỉ để làm lỗi đăng ký biến mất.
+If a generic base interface is not a concrete repository, check `@NoRepositoryBean` usage. Do not place this annotation on a leaf repository you want created just to make a registration error go away.
 
-### 12.3. Hợp đồng đúng vẫn cần tài nguyên đúng
+### 12.3. Correct Contracts Still Need Correct Resources
 
-Một test chỉ so sánh generic hoặc chỉ nhìn annotation trên source mới kiểm tra ý định khai báo. Để kiểm chứng runtime, cần đối chiếu context, factory và tài nguyên được sử dụng.
+A test checking only generics or annotations in source code checks only declared intent. To verify runtime behavior, inspect the context, factory, and resources used.
 
-## 13. Thứ tự thực hiện kiểm chứng
+## 13. Verification Order
 
 ```mermaid
 flowchart TD
-    A["Xác định interface và store mong muốn"] --> B["Kiểm tra dependency, activation, profile và scan"]
-    B --> C["Tra cứu đúng interface trong context"]
-    C --> D["Kiểm tra số lượng bean mong muốn"]
-    D --> E["Lấy FactoryBean bằng tiền tố &"]
-    E --> F["Đối chiếu factory và metadata domain/ID"]
-    F --> G["Đối chiếu reference đến tài nguyên"]
-    G --> H["Đọc fixture độc lập ở store mục tiêu"]
-    H --> I["Kết luận trong phạm vi đã kiểm tra"]
+    A["Identify interface and expected store"] --> B["Check dependencies, activation, profile, and scan"]
+    B --> C["Look up exact interface in context"]
+    C --> D["Check expected bean count"]
+    D --> E["Retrieve FactoryBean with & prefix"]
+    E --> F["Verify factory and domain/ID metadata"]
+    F --> G["Verify resource references"]
+    G --> H["Read independent fixture from target store"]
+    H --> I["Conclude within verified scope"]
 ```
 
-Thứ tự này giúp mỗi kết luận có bằng chứng:
+This order ensures each conclusion is backed by evidence:
 
-- “Bean tồn tại” dựa trên tra cứu context.
-- “Bean do module dự kiến tạo” dựa trên factory tương ứng.
-- “Bean mang hợp đồng đúng” dựa trên metadata.
-- “Bean đi đến tài nguyên dự kiến” dựa trên cấu hình và phép đọc phân biệt đích.
+- “Bean exists” relies on context lookup.
+- “Bean created by expected module” relies on the corresponding factory.
+- “Bean carries right contract” relies on metadata.
+- “Bean hits expected resource” relies on configuration and a target-distinguishing read.
 
-Nếu hệ thống dùng factory, proxy hoặc context tùy biến, điều chỉnh cách thu bằng chứng theo cấu trúc đó. Không bỏ các câu hỏi chỉ vì một helper tiêu chuẩn không áp dụng nguyên vẹn.
+If the system uses custom factories, proxies, or contexts, adapt evidence gathering to that structure. Do not skip these questions merely because one standard helper does not apply verbatim.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Tình huống A: ứng dụng có cả JPA và MongoDB nhưng repository chỉ dùng Commons
+### Scenario A: application has both JPA and MongoDB, yet repository uses Commons only
 
-Một interface mở rộng `CrudRepository<Customer, Long>`, domain không có dấu hiệu nhận diện rõ cho module và phạm vi scan hai bên chồng nhau.
+An interface extends `CrudRepository<Customer, Long>`, the domain lacks clear module-detection signals, and both scan scopes overlap.
 
-**Hướng xử lý:** làm rõ module binding bằng interface chuyên biệt, mapping và phạm vi scan phù hợp. Sau đó kiểm tra factory thực tế; không dựa vào tên repository.
+**Direction:** clarify module binding with specialized interfaces, mappings, and appropriate scan scopes. Then verify the actual factory; do not rely on the repository name.
 
-### Tình huống B: inject được repository trong test có mock
+### Scenario B: repository can be injected in a test with mocks
 
-Service test inject được `CustomerJpaRepository` và chạy thành công với dữ liệu giả.
+A service test injects `CustomerJpaRepository` and passes using fake data.
 
-**Giới hạn:** test kiểm tra tương tác với mock, chưa kiểm tra Spring Data đã đăng ký repository JPA thật. Cần một phép kiểm tra context và factory riêng.
+**Limitation:** the test checks interaction with a mock, not that Spring Data registered a real JPA repository. A separate context and factory check is required.
 
-### Tình huống C: factory JPA đúng nhưng customer được đọc từ database khác
+### Scenario C: JPA factory is right, yet customer is read from another database
 
-Ứng dụng có hai `EntityManagerFactory` cùng hoạt động. Generic và factory type đều khớp, nhưng marker không đúng.
+The application has two active `EntityManagerFactory` instances. Generics and factory type match, but the marker does not.
 
-**Hướng xử lý:** kiểm tra `entityManagerFactoryRef`, transaction manager và datasource/schema của persistence unit được repository sử dụng.
+**Direction:** inspect `entityManagerFactoryRef`, transaction manager, and the datasource/schema of the persistence unit used by the repository.
 
-### Tình huống D: có tên bean nhưng lần lấy đầu tiên thất bại
+### Scenario D: bean name exists, yet first retrieval fails
 
-Repository được cấu hình khởi tạo muộn. Kiểm tra definition thành công nhưng `getBean` hoặc lời gọi đầu tiên báo lỗi.
+The repository is configured for deferred initialization. Checking the definition succeeds, yet `getBean` or the first invocation errors out.
 
-**Giải thích:** definition và instance là hai mức bằng chứng khác nhau. Đọc nguyên nhân gốc để phân biệt lỗi mapping, query hoặc tài nguyên.
+**Explanation:** definition and instance are two different levels of evidence. Read the root cause to distinguish mapping, query, or resource failures.
 
-### Tình huống E: test ghi rồi đọc bằng cùng một repository và đều thành công
+### Scenario E: test writes and reads using the same repository and passes
 
-Nhóm phát triển coi đó là bằng chứng repository đã nối đúng tài nguyên.
+The development team treats that as proof the repository is wired to the right resource.
 
-**Giới hạn:** cả hai thao tác có thể cùng dùng một tài nguyên sai. Cần fixture được chuẩn bị qua đích dự kiến một cách độc lập hoặc bằng chứng phân biệt tài nguyên tương đương.
+**Limitation:** both operations could be hitting the exact same wrong resource. You need a fixture prepared independently on the expected target or equivalent resource-distinguishing evidence.
 
-Kiểm chứng đúng store cần nối được ý định cấu hình với đối tượng runtime và đích dữ liệu thực tế. Khi có đủ bằng chứng về bean, factory, metadata và tài nguyên, bạn mới có nền tảng rõ ràng để tiếp tục kiểm tra các khả năng repository theo từng module.
+Verifying the right store requires connecting configuration intent with runtime objects and the actual data target. Only with solid evidence across beans, factories, metadata, and resources do you have a clear foundation to verify module-specific repository capabilities further.

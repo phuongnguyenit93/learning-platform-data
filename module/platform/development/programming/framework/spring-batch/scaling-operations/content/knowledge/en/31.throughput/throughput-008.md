@@ -1,175 +1,175 @@
-# Peak load và burst
+# Peak Load and Burst
 
-## 1. Peak load và burst: bài toán của throughput, không chỉ thread count
+## 1. Peak Load and Burst: A Throughput Problem, Not Just Thread Count
 
-Một hệ thống Spring Batch xử lý dữ liệu giao dịch theo từng lô mỗi vài phút. Trong giờ bình thường, nguồn phát sinh **2.000 record/giây**. Đúng thời điểm khuyến mại, tốc độ tăng lên **12.000 record/giây trong 10 phút**, trong khi pipeline chỉ ghi thành công tối đa khoảng **5.000 record/giây**. CPU của manager vẫn chưa cao; nhưng hàng đợi message, connection pool và thời gian chờ xử lý tăng liên tục.
+A Spring Batch system processes transaction data in batches every few minutes. During normal hours, the source emits **2,000 records/second**. During a promotion window, arrival rate jumps to **12,000 records/second for 10 minutes**, while the pipeline can commit at most **5,000 records/second**. Manager CPU stays modest, yet message queues, connection pools, and wait times climb steadily.
 
-Đây là tình huống **peak load và burst**:
+This is a **peak load and burst** scenario:
 
-- **Peak load** là mức tải cao nhất cần chuẩn bị trong một khoảng quan sát/thiết kế: có thể được đo theo giây, phút, giờ hoặc theo phân vị tải. Peak không phải một con số duy nhất nếu chưa xác định khoảng đo.
-- **Burst** là một đợt tăng tải nhanh trong thời gian tương đối ngắn. Một burst có thể có đỉnh cao nhưng tổng khối lượng nhỏ, hoặc kéo dài đủ lâu khiến queue đầy và mất SLA.
-- **Throughput** của batch là lượng công việc **hoàn thành đúng và commit thành công** trên mỗi đơn vị thời gian, không đơn thuần là số item đã đọc hoặc số request đã publish.
-- **Capacity** là tốc độ phục vụ bền vững trong điều kiện tài nguyên, độ trễ, error rate và mức độ nhất quán được chấp nhận.
-- **Backlog** là lượng công việc chưa hoàn tất; nó tích lũy khi tốc độ vào lớn hơn tốc độ ra.
+- **Peak load** is the highest load level you must prepare for over an observation/design interval: measured per second, minute, hour, or load percentile. Peak is not a single number unless the measurement interval is specified.
+- **Burst** is a rapid load spike over a relatively short period. A burst may hit a high peak with small total volume, or last long enough to overflow queues and breach SLAs.
+- Batch **throughput** is the amount of work **completed accurately and committed** per unit of time—not merely items read or requests published.
+- **Capacity** is sustainable service rate within acceptable resource, latency, error-rate, and consistency bounds.
+- **Backlog** is incomplete work; it accumulates whenever arrival rate exceeds completion rate.
 
-Trong chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**, ta tìm cách mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và worker phân tán mà vẫn kiểm soát thread safety, retry/restart, dữ liệu trùng và chi phí vận hành.
+In the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch through multi-threaded steps, parallel steps, partitioning, and distributed workers while preserving thread safety, retry/restart semantics, deduplication, and operational cost discipline.
 
-> **Nguyên tắc:** tối ưu cho số thread tối đa không đồng nghĩa tối ưu cho peak load. Hệ thống cần hấp thụ burst có giới hạn, giảm nhịp nhận việc khi downstream bão hòa, tiêu backlog trong SLA và giữ khả năng khôi phục sau lỗi.
+> **Principle:** optimizing for maximum thread count is not optimizing for peak load. The system must absorb bounded bursts, throttle intake when downstreams saturate, drain backlogs within SLA, and stay recoverable after failures.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **normal load, peak load, burst, sustainable throughput, backlog** và **tail latency**.
-2. Tính gần đúng backlog phát sinh, thời gian chạm giới hạn buffer và thời gian tiêu hết backlog.
-3. Lập **capacity budget** từ CPU, database, network, broker, API quota và JobRepository.
-4. Hiểu vai trò của `chunk size`, `TaskExecutor`, partition count, worker count, queue và message prefetch.
-5. Xây dựng **bounded admission** để Spring Batch không đẩy toàn bộ burst xuống nơi đã quá tải.
-6. Thiết kế autoscaling/warm-up, retry/backoff, scheduling và fault tolerance không khuếch đại burst.
-7. Benchmark peak/burst và chứng minh kết quả đúng sau crash, retry và restart.
+1. Distinguish **normal load, peak load, burst, sustainable throughput, backlog**, and **tail latency**.
+2. Estimate backlog growth, time to reach buffer limits, and backlog drain time.
+3. Build a **capacity budget** across CPU, database, network, broker, API quotas, and `JobRepository`.
+4. Understand the roles of `chunk size`, `TaskExecutor`, partition count, worker count, queues, and message prefetch.
+5. Implement **bounded admission** so Spring Batch never dumps an entire burst onto an overloaded downstream.
+6. Design autoscaling/warm-up, retry/backoff, scheduling, and fault tolerance without amplifying bursts.
+7. Benchmark peaks/bursts and prove accurate output across crashes, retries, and restarts.
 
-## 2. Phân biệt peak rate, sustained rate và burst volume
+## 2. Distinguishing Peak Rate, Sustained Rate, and Burst Volume
 
-Giả sử hệ thống phát sinh các record như sau:
+Suppose the system generates records as follows:
 
-| Khoảng thời gian | Arrival rate | Đặc điểm |
+| Time Window | Arrival Rate | Characteristics |
 | --- | ---: | --- |
-| 00:00–06:00 | 800 records/s | Đêm thấp điểm |
-| 06:00–09:00 | 2.000 records/s | Tải thường |
-| 09:00–09:10 | 12.000 records/s | Burst khuyến mại |
-| 09:10–12:00 | 2.000 records/s | Quay về tải thường |
-| 12:00–13:00 | 4.000 records/s | Cao điểm kéo dài |
-| 13:00–24:00 | 1.500 records/s | Biến động thấp hơn |
+| 00:00–06:00 | 800 records/s | Overnight low traffic |
+| 06:00–09:00 | 2,000 records/s | Normal load |
+| 09:00–09:10 | 12,000 records/s | Promotional burst |
+| 09:10–12:00 | 2,000 records/s | Return to normal load |
+| 12:00–13:00 | 4,000 records/s | Sustained busy hour |
+| 13:00–24:00 | 1,500 records/s | Lower variance |
 
-**Peak rate** trong ví dụ là 12.000 records/s, nhưng nếu hệ thống chỉ cần xử lý kịp trong **30 phút** sau sự kiện, không nhất thiết phải nâng năng lực tức thời tới 12.000 records/s: có thể xử lý một phần từ backlog, miễn là buffer bền vững và **SLA end-to-end** vẫn đạt.
+The **peak rate** here is 12,000 records/s, yet if the business only requires completion within **30 minutes** after the event, you do not necessarily need instantaneous 12,000 records/s capacity: you can drain part of it from backlog as long as buffers are durable and the **end-to-end SLA** still holds.
 
-Ngược lại, nếu dữ liệu là giao dịch cần phản hồi hoặc publish trong **5 giây**, buffering 30 phút không được phép dù dữ liệu cuối cùng vẫn đầy đủ.
+Conversely, if transactions must be confirmed or published within **5 seconds**, buffering for 30 minutes is unacceptable even if all data eventually arrives intact.
 
-### 2.1. Phải nói rõ cửa sổ đo
+### 2.1. Always Specify the Measurement Window
 
 ```text
-1-second peak  : 30.000 records/s
-1-minute peak  : 12.000 records/s
-15-minute peak :  8.000 records/s
-1-hour average :  3.200 records/s
-daily average  :  1.700 records/s
+1-second peak  : 30,000 records/s
+1-minute peak  : 12,000 records/s
+15-minute peak :  8,000 records/s
+1-hour average :  3,200 records/s
+daily average  :  1,700 records/s
 ```
 
-Các số này chỉ minh họa. Dùng một giá trị `daily average` để thiết kế queue hoặc connection pool cho burst một giây sẽ đánh giá thấp tải đỉnh. Ngược lại, chỉ nhìn một spike 100 ms có thể dẫn tới overprovisioning nếu upstream có khả năng buffering an toàn.
+These numbers are illustrative. Using `daily average` to size queues or connection pools for a 1-second burst severely under-provisions the system. Conversely, sizing purely for a 100 ms spike leads to over-provisioning if upstream can buffer safely.
 
-Cần lưu **tốc độ theo nhiều resolution**: 1–10 giây cho đỉnh ngắn, 1 phút cho drain/scale decisions, 15–60 phút cho sustained capacity và theo business window để đánh giá SLA.
+Record **rates at multiple resolutions**: 1–10 seconds for micro-spikes, 1 minute for drain/scaling decisions, 15–60 minutes for sustained capacity, and per business window for SLA checks.
 
-### 2.2. Burst có hai chiều độc lập
+### 2.2. Bursts Have Multiple Independent Dimensions
 
-| Chiều | Ví dụ | Vì sao quan trọng? |
+| Dimension | Example | Why It Matters |
 | --- | --- | --- |
-| **Burst intensity** | 12.000 thay vì 2.000 records/s | Áp lực tức thời lên admission, network và queue |
-| **Burst duration** | 10 phút thay vì 10 giây | Quyết định tổng backlog phải giữ |
-| **Payload size** | 100 B hay 2 MB mỗi item | Quyết định memory, network, broker disk |
-| **Processing cost** | Parse CSV hay gọi API 2 giây | Định hình throughput thực và worker requirement |
-| **Skew** | 1 tenant chiếm 70% traffic | Có thể tạo straggler dù tổng worker còn rảnh |
-| **Correctness requirement** | Báo cáo hoặc thanh toán | Quyết định có được chờ, lọc, drop hay replay không |
+| **Burst intensity** | 12,000 instead of 2,000 records/s | Instantaneous pressure on admission, network, and queues |
+| **Burst duration** | 10 minutes instead of 10 seconds | Determines total backlog to retain |
+| **Payload size** | 100 B vs. 2 MB per item | Governs memory, network, and broker disk |
+| **Processing cost** | CSV parsing vs. 2-second API call | Shapes true throughput and worker demand |
+| **Skew** | 1 tenant sends 70% of traffic | Creates stragglers even when total workers sit idle |
+| **Correctness contract** | Reporting vs. payments | Determines whether waiting, filtering, dropping, or replaying is allowed |
 
-**Hai đợt có cùng 12.000 records/s nhưng payload khác 100 lần không thể dùng một capacity plan.** Đếm record/s phải đi kèm **bytes/s, requests/s và processing-time distribution**.
+**Two bursts at 12,000 records/s whose payloads differ 100x cannot share one capacity plan.** Pair `records/s` with **`bytes/s`, `requests/s`, and processing-time distributions**.
 
-## 3. Tính backlog và drain time từ tốc độ thực
+## 3. Computing Backlog and Drain Time from Real Rates
 
-Ký hiệu:
+Notation:
 
 ```text
 λ(t) = arrival rate, records/s
 μ(t) = completed-and-committed service rate, records/s
-B(t) = backlog chưa hoàn tất, records
+B(t) = unfinished backlog, records
 
-Khi queue chưa bị giới hạn và không drop:
+While the queue is unbounded and drops nothing:
 B(t + Δt) ≈ max(0, B(t) + [λ(t) - μ(t)] × Δt)
 ```
 
-Đây là **mô hình gần đúng**, chưa bao gồm hiệu ứng kích thước batch biến động, retry, thời gian worker warm-up, database contention và sự phân bố độ trễ.
+This is an **approximate model**, omitting batch-size variance, retries, worker warm-up, database contention, and latency distributions.
 
-### 3.1. Ví dụ: burst 10 phút
+### 3.1. Example: A 10-Minute Burst
 
-Trong burst:
-
-```text
-Arrival    λ_peak = 12.000 records/s
-Completion μ      =  5.000 records/s
-Thời gian          =    600 giây
-
-Tăng backlog ≈ (12.000 - 5.000) × 600
-              = 4.200.000 records
-```
-
-Sau burst, nguồn trở về `λ_normal = 2.000 records/s`; pipeline vẫn hoàn tất `μ = 5.000 records/s`:
+During the burst:
 
 ```text
-Net drain rate = 5.000 - 2.000 = 3.000 records/s
+Arrival    λ_peak = 12,000 records/s
+Completion μ      =  5,000 records/s
+Duration          =    600 seconds
 
-Drain time ≈ 4.200.000 / 3.000
-           = 1.400 giây
-           ≈ 23 phút 20 giây
+Backlog growth ≈ (12,000 - 5,000) × 600
+               = 4,200,000 records
 ```
 
-Nếu burst bắt đầu 09:00, kết thúc 09:10, backlog có thể chưa hết cho tới khoảng **09:33:20**. Đây là bài tính lý tưởng: record thật có các thời gian chờ khác nhau, worker throughput không phải hằng số và SLA cần đo trên từng item/publish boundary.
-
-### 3.2. Khi nào một buffer sẽ đầy?
-
-Giả sử hệ thống có budget tối đa **2 triệu records đang chờ**, ban đầu rỗng:
+After the burst, arrivals return to `λ_normal = 2,000 records/s` while the pipeline sustains `μ = 5,000 records/s`:
 
 ```text
-Net backlog build rate = 7.000 records/s
-Time to fill ≈ 2.000.000 / 7.000 ≈ 286 giây ≈ 4 phút 46 giây
+Net drain rate = 5,000 - 2,000 = 3,000 records/s
+
+Drain time ≈ 4,200,000 / 3,000
+           = 1,400 seconds
+           ≈ 23 minutes 20 seconds
 ```
 
-Nếu một đợt burst kéo dài 10 phút, **buffer 2 triệu records không đủ**. Phải có admission/backpressure trước thời điểm đó, một nguồn có thể replay, tăng capacity thực hoặc chấp nhận một chính sách failure có kiểm soát.
+If the burst begins at 09:00 and ends at 09:10, backlog does not clear until roughly **09:33:20**. This is an ideal calculation: real records vary in wait time, worker throughput is non-constant, and SLAs must be verified at item/publish boundaries.
 
-**Không nên coi “queue đầy” là lỗi hiếm cần che giấu.** Đây là một trạng thái thiết kế phải có hành vi rõ: block/timeout, pause, rate limit, stop job và giữ checkpoint, hoặc durable handoff có quota.
+### 3.2. When Will a Buffer Fill Up?
 
-### 3.3. Muốn tiêu backlog trong 15 phút sau burst thì sao?
+Suppose the system budgets at most **2 million queued records**, starting empty:
 
 ```text
-Backlog cần tiêu    = 4.200.000 records
-Thời gian cho phép  = 900 giây
-Normal arrival      = 2.000 records/s
-
-Service rate cần ít nhất ≈ 2.000 + 4.200.000/900
-                        ≈ 6.667 records/s
+Net backlog build rate = 7,000 records/s
+Time to fill ≈ 2,000,000 / 7,000 ≈ 286 seconds ≈ 4 minutes 46 seconds
 ```
 
-Con số 6.667 records/s là **mức lý thuyết** nếu vẫn nhận dữ liệu thường trong quá trình drain, không có pause, contention, retry hay overhead. Production phải có **headroom** so với mức này; chẳng hạn benchmark 7.500–8.000 records/s và đánh giá tail latency nếu DB/API thật sự hỗ trợ.
+If a burst lasts 10 minutes, **a 2-million-record buffer is insufficient**. You need admission/backpressure before then, a replayable source, higher real capacity, or a controlled failure policy.
 
-### 3.4. Little's Law chỉ dùng đúng điều kiện
+**Never treat "queue full" as a rare bug to hide.** It is an expected design state requiring explicit behavior: block/timeout, pause, rate limit, stop the job while preserving checkpoints, or durable quota-managed handoff.
 
-Trong một hệ thống tương đối ổn định:
+### 3.3. What If Backlog Must Drain Within 15 Minutes Post-Burst?
+
+```text
+Backlog to drain = 4,200,000 records
+Allowed time     = 900 seconds
+Normal arrival   = 2,000 records/s
+
+Required service rate >= ~2,000 + 4,200,000 / 900
+                      ≈ 6,667 records/s
+```
+
+6,667 records/s is a **theoretical floor** assuming continuous normal arrivals during drain with zero pauses, contention, retries, or overhead. Production requires **headroom** above this figure—for example, benchmarking 7,500–8,000 records/s and checking tail latency if the DB/API truly supports it.
+
+### 3.4. Little's Law Applies Only Under Valid Conditions
+
+In a relatively stable system:
 
 ```text
 L = λ × W
 
-L = số đơn vị công việc trung bình đang ở trong hệ thống
-λ = throughput hiệu dụng trung bình
-W = thời gian trung bình một đơn vị ở trong hệ thống
+L = average units of work inside the system
+λ = average effective throughput
+W = average time one unit spends inside the system
 ```
 
-Ví dụ hoàn tất 1.000 items/s và mỗi item mất trung bình 0,5 giây từ khi vào tới khi ra, số item trung bình đang trong hệ thống là khoảng **500**.
+For instance, completing 1,000 items/s with an average 0.5-second residence time implies roughly **500 items** in-flight on average.
 
-**Lưu ý:** Little's Law không làm một queue liên tục phình to trở nên ổn định. Không dùng tốc độ producer cao nhất làm throughput đã hoàn tất khi tính `L`. Nếu các job vừa backlog vừa retry, phải xem cả **unique completed business items**.
+**Note:** Little's Law does not stabilize a steadily growing queue. Never plug peak producer rate into `L` as completed throughput. When jobs both accumulate backlog and retry, track **unique completed business items** too.
 
-## 4. Throughput bottleneck quyết định năng lực thực
+## 4. Throughput Bottlenecks Determine True Capacity
 
-Với một pipeline:
+In a pipeline:
 
 ```mermaid
 flowchart LR
-    IN["Nguồn / ingest"] --> RE["Reader"]
+    IN["Source / ingest"] --> RE["Reader"]
     RE --> PR["Processor"]
     PR --> WR["Writer"]
     WR --> DB[("Database / API")]
     RE -.-> MET[("JobRepository / checkpoint")]
     WR -.-> MET
-    PR -.-> BK[("Broker nếu remote")]
+    PR -.-> BK[("Broker if remote")]
 ```
 
-Thường năng lực end-to-end bị giới hạn bởi thành phần chậm nhất và các tài nguyên dùng chung:
+End-to-end capacity is usually capped by the slowest component and shared resources:
 
 ```text
 effectiveThroughput <= min(
@@ -182,68 +182,68 @@ effectiveThroughput <= min(
 )
 ```
 
-Công thức chỉ gợi ý phân tích bottleneck; từng stage có thể pipeline/chia đồng thời hoặc có fixed per-chunk overhead, nên không suy ra throughput chính xác bằng một phép `min` không đo đạc.
+This formula only guides bottleneck analysis; stages may pipeline/parallelize or incur fixed per-chunk overhead, so never compute exact throughput via an unmeasured `min`.
 
-| Dấu hiệu | Bottleneck khả dĩ | Cách xác minh |
+| Signal | Likely Bottleneck | How to Verify |
 | --- | --- | --- |
-| CPU worker gần 100%, DB nhàn | Processor CPU-bound | CPU profiler, thời gian xử lý/item |
-| Worker CPU thấp, DB pool pending tăng | Database connections/locks | Pool metrics, commit latency, DB wait events |
-| API 429/503 tăng | Downstream quota/overload | QPS, concurrency, Retry-After |
-| File `open/stat` P95 tăng | Shared filesystem metadata | NFS/SMB latency, metadata ops/s |
-| Broker queue tăng, worker đang chờ DB | Consumer/sink chậm | Queue age + DB metrics |
-| Nhiều worker idle, một partition rất chậm | Data skew/straggler | Per-partition records, duration |
-| JobRepository quá nhiều StepExecutions | Metadata overhead | BATCH_* row growth, commit latency |
-| GC/heap tăng theo backlog | Queue/payload buffering trong JVM | Heap histogram, queued tasks |
-| Network bytes chạm trần | Transport/object storage | Bandwidth và retransmits |
+| Worker CPU near 100%, DB idle | CPU-bound processor | CPU profiler, processing time/item |
+| Low worker CPU, rising DB pool pending | Database connections/locks | Pool metrics, commit latency, DB wait events |
+| Rising API 429/503s | Downstream quota/overload | QPS, concurrency, `Retry-After` |
+| Rising file `open/stat` P95 | Shared filesystem metadata | NFS/SMB latency, metadata ops/s |
+| Broker queue growing while workers wait on DB | Slow consumer/sink | Queue age + DB metrics |
+| Most workers idle, one partition very slow | Data skew / straggler | Per-partition records and duration |
+| `JobRepository` inundated with `StepExecution`s | Metadata overhead | `BATCH_*` row growth, commit latency |
+| GC/heap growing with backlog | JVM queue/payload buffering | Heap histogram, queued tasks |
+| Network bytes hitting ceiling | Transport / object storage | Bandwidth and retransmits |
 
-**Không có “một worker = một lượng throughput cố định”.** Khi 8 workers đạt 5.000 records/s mà 16 workers vẫn chỉ đạt 5.100 records/s, có thể nguồn/đích đã bão hòa. Tăng thêm replicas sẽ làm contention và retry nhiều hơn.
+**There is no fixed "one worker = X throughput" rule.** When 8 workers hit 5,000 records/s and 16 workers manage only 5,100 records/s, the source or sink is likely saturated. Adding more replicas only drives contention and retries.
 
-## 5. Capacity planning phải xuất phát từ SLA
+## 5. Capacity Planning Starts from the SLA
 
-### 5.1. Bốn câu hỏi trước khi thiết kế
+### 5.1. Four Questions Before Designing
 
-1. **Đỉnh thực tế là gì?** Mức `records/s`, `bytes/s`, `chunks/s` theo các cửa sổ 1 giây, 1 phút, 15 phút và sự kiện kinh doanh.
-2. **SLA đo ở đâu?** Sau `ItemWriter.write`, sau database commit, sau manager nhận chunk reply hay sau khi snapshot được publish cho người dùng?
-3. **Có bao nhiêu backlog được phép?** Retention, broker disk, worker memory và thời gian tối đa để item chờ?
-4. **Nếu quá tải kéo dài thì sao?** Pause upstream, thụ động tạo backlog bền vững, dùng capacity bổ sung, hay fail có điều phối?
+1. **What is the true peak?** `records/s`, `bytes/s`, and `chunks/s` across 1-second, 1-minute, and 15-minute windows and business events.
+2. **Where is the SLA measured?** After `ItemWriter.write`, after DB commit, after manager receives chunk replies, or after snapshot publish?
+3. **How much backlog is allowed?** Retention limits, broker disk, worker memory, and max allowed item wait time.
+4. **What happens during prolonged overload?** Pause upstream, build durable backlog passively, tap spare capacity, or fail cleanly?
 
-Một batch phục vụ báo cáo cuối ngày có thể ưu tiên throughput và buffer. Một batch phát lệnh thanh toán hoặc email khẩn có thể ưu tiên **SLO của từng nghiệp vụ**; khả năng nhận lại dữ liệu và idempotency là bắt buộc.
+An end-of-day reporting batch can prioritize throughput and buffering. A payment-dispatch or urgent notification batch may prioritize **per-item SLOs**; replayability and idempotency are mandatory.
 
-### 5.2. Tính ngân sách theo từng tài nguyên
+### 5.2. Budget Every Resource Independently
 
-| Ngân sách | Ví dụ minh họa | Giới hạn thực |
+| Budget | Illustrative Example | Real Limit |
 | --- | --- | --- |
-| CPU | 8 vCPU trên worker node | CPU time/item và GC |
+| CPU | 8 vCPUs per worker node | CPU time/item and GC |
 | Memory | 6 GiB heap/pod | Items/chunk, queue buffers, JSON objects |
-| Database pool | 20 connections/worker | Tổng trên nhiều pods + JobRepository pool |
-| DB writes | 7.000 records/s bền vững | WAL/IOPS, indexes, locks, bulk write |
-| API quota | 2.000 requests/s | Retry-After, burst token bucket và 429 |
+| Database pool | 20 connections/worker | Total across all pods + `JobRepository` pool |
+| DB writes | 7,000 records/s sustained | WAL/IOPS, indexes, locks, bulk writes |
+| API quota | 2,000 requests/s | `Retry-After`, burst token buckets, and 429s |
 | Broker disk | 50 GB backlog budget | Message bytes, replicas, TTL, DLQ |
-| Network | 500 Mbps usable | Payload/request overhead, TLS, zone hops |
-| JobRepository | N StepExecutions/s | StepExecution commits, metadata contention |
+| Network | 500 Mbps usable | Payload/request overhead, TLS, cross-AZ hops |
+| `JobRepository` | N `StepExecution`s/s | `StepExecution` commits, metadata contention |
 
-**Tất cả con số trong bảng chỉ là giả định.** Không lấy DB pool size nhân worker count rồi kết luận DB thật phục vụ được cùng số transactions đồng thời. Giới hạn phải đo bằng **committed throughput tại mức lỗi và P95/P99 latency chấp nhận được**.
+**All numbers in this table are hypothetical.** Never multiply DB pool size by worker count and assume the DB can execute that many concurrent transactions effectively. Limits must be measured by **committed throughput at acceptable error rates and P95/P99 latency**.
 
-### 5.3. Quy đổi số worker từ thời gian xử lý
+### 5.3. Translating Processing Time to Worker Count
 
-Trong mô hình đơn giản, mỗi worker làm **một công việc độc lập tại một thời điểm**, trung bình xử lý `s` giây/work unit. Với `n` workers:
-
-```text
-theoreticalRate ≈ n / s  (work units/giây)
-```
-
-Ví dụ mỗi worker hoàn tất một **chunk 200 records trong 0,4 giây**:
+In a simple model, each worker handles **one independent work unit at a time**, taking `s` seconds on average per unit. With `n` workers:
 
 ```text
-1 worker ≈ 2,5 chunks/s ≈ 500 records/s
-8 workers ≈ 20 chunks/s ≈ 4.000 records/s
+theoreticalRate ≈ n / s  (work units/second)
 ```
 
-Đây là **ước tính không contention**. Nếu 8 workers đều ghi chung một database giới hạn 3.000 records/s, throughput thực sẽ thấp hơn. Nếu `0,4 giây` chỉ là thời gian CPU mà bỏ qua queue/connection wait, ước tính cũng sai.
+For example, if each worker finishes a **200-record chunk in 0.4 seconds**:
 
-Đừng dùng thời gian một item nhân/số worker khi một chunk còn overhead transaction và broker. Thực nghiệm nên đo **time per chunk**, success rate, commit duration và item count distribution.
+```text
+1 worker ≈ 2.5 chunks/s ≈ 500 records/s
+8 workers ≈ 20 chunks/s ≈ 4,000 records/s
+```
 
-## 6. Thiết kế hấp thụ burst: buffer hữu hạn và backpressure thật
+This is a **contention-free estimate**. If 8 workers write to a database capped at 3,000 records/s, real throughput will be lower. If `0.4 seconds` counts only CPU while ignoring queue/connection waits, the estimate is also wrong.
+
+Never multiply single-item time by worker count when chunks carry transaction and broker overhead. Measure **time per chunk**, success rate, commit duration, and item-count distributions empirically.
+
+## 6. Designing Burst Absorption: Finite Buffers and Real Backpressure
 
 ```mermaid
 flowchart TB
@@ -258,105 +258,105 @@ flowchart TB
     CTRL -.->|"Pause / slow / admit"| AD
 ```
 
-Một thiết kế có thể kết hợp **bốn lớp**:
+A robust design combines **four layers**:
 
-1. **Admission control:** chỉ khởi chạy JobInstance hoặc nhận work unit mới khi đủ ngân sách.
-2. **Bounded buffers:** queue/broker có dung lượng và retention rõ; không dựa vào heap hoặc disk vô hạn.
-3. **Bounded concurrency:** worker threads, DB connections và API calls được giới hạn.
-4. **Feedback control:** đo queue age, throughput commit và error rate để giảm nhịp producer hoặc đổi lịch.
+1. **Admission control:** launch a `JobInstance` or accept new work units only when resource budgets permit.
+2. **Bounded buffers:** queues/brokers with explicit capacity and retention limits; never rely on infinite heap or disk.
+3. **Bounded concurrency:** cap worker threads, DB connections, and API calls.
+4. **Feedback control:** monitor queue age, commit throughput, and error rates to throttle producers or adjust schedules.
 
-Một queue lớn hơn có thể **hấp thụ burst tạm thời**, nhưng nếu `λ > μ` dài hạn, queue nào cũng sẽ đầy. **Chỉ buffer mà không giảm producer/khôi phục capacity không phải một giải pháp bền vững.**
+A bigger queue **absorbs temporary bursts**, yet if `λ > μ` persists long-term, any queue eventually fills. **Buffering alone without slowing producers or adding capacity is not a sustainable solution.**
 
-### 6.1. Hành vi khi đầy phải là một hợp đồng
+### 6.1. Full-Buffer Behavior Must Be an Explicit Contract
 
-| Chính sách | Ưu điểm | Rủi ro |
+| Policy | Advantage | Risk |
 | --- | --- | --- |
-| Block/chờ có timeout | Tự truyền nhịp chậm về upstream đồng bộ | Thread starvation, deadlock nếu giữ lock/transaction |
-| Pause polling/scheduler | Tránh tạo thêm công việc mới | Phải giữ nguồn/offset/retention đủ lâu |
-| Rate limit producer | Hạn chế burst theo quota | Cần nguồn có thể chờ hoặc replay |
-| Reject có kiểm soát | Không nhận quá khả năng | Producer bắt buộc xử lý lỗi và retry hợp lệ |
-| Buffer durable có quota | Chịu burst và bảo vệ nguồn khi restart | Disk/retention, replay và DLQ |
-| Scale thêm worker | Tăng service rate nếu còn headroom | Không giúp nếu sink đã đạt trần |
-| Drop message | Giảm backlog tức thời | **Không phù hợp** nếu nghiệp vụ yêu cầu xử lý đầy đủ |
+| Block/wait with timeout | Propagates slowdown upstream synchronously | Thread starvation, deadlocks if holding locks/transactions |
+| Pause polling/scheduler | Stops minting new work | Source/offset/retention must last long enough |
+| Rate-limit producer | Caps bursts to quota | Source must tolerate waiting or replaying |
+| Controlled rejection | Refuses excess load | Producer must handle errors and retry cleanly |
+| Quota-bounded durable buffer | Absorbs bursts and survives restarts | Disk/retention management, replay, and DLQ |
+| Scale up workers | Raises service rate if headroom exists | Fails if the sink has already hit its ceiling |
+| Drop messages | Slashes backlog instantly | **Unacceptable** unless business rules allow data loss |
 
-Với batch giao dịch, nếu upstream đã **ACK/xóa input** trước khi queue nhận bền vững rồi queue đầy, dữ liệu có thể mất. Chỉ tuyên bố “không mất việc” khi có protocol nguồn → buffer → worker rõ ràng.
+For transactional batches, if upstream **ACKs/deletes input** before the queue persists it durably and the queue fills, data is lost. Claim "zero data loss" only with an end-to-end verified source → buffer → worker protocol.
 
-### 6.2. Điều tiết theo tín hiệu nào?
+### 6.2. Which Signals Should Drive Throttling?
 
-- `queue_depth`: hữu ích nhưng không thể hiện unacked/in-flight.
-- `oldest_message_age_seconds`: rất sát deadline và user-facing freshness.
-- `successfully_committed_records_per_second`: completion rate thật.
-- `db_pool_pending_connections` và `db_write_p95`: downstream bão hòa.
-- `external_api_429_rate`: quota.
-- `worker_idle_ratio`: phân biệt thiếu việc với straggler/blocked workers.
-- `reconciliation_mismatch`: correctness đã bị ảnh hưởng; không tiếp tục mở rộng vô điều kiện.
+- `queue_depth`: helpful, though it hides unacked/in-flight items.
+- `oldest_message_age_seconds`: closely tracks deadlines and user-facing freshness.
+- `successfully_committed_records_per_second`: true completion rate.
+- `db_pool_pending_connections` and `db_write_p95`: downstream saturation.
+- `external_api_429_rate`: quota pressure.
+- `worker_idle_ratio`: separates work starvation from stragglers/blocked workers.
+- `reconciliation_mismatch`: correctness is compromised; stop scaling blindly.
 
-Một controller thường nên có **hysteresis/cooldown** để tránh “pause–resume” liên tục và đòi hỏi hiệu lực tác động được đo sau một khoảng thích hợp.
+A load controller should enforce **hysteresis/cooldown** to prevent rapid pause–resume flapping, measuring effect after an appropriate stabilization window.
 
-## 7. Spring Batch: multi-threaded step khi peak load
+## 7. Spring Batch: Multi-Threaded Steps Under Peak Load
 
-Một multi-threaded step cho phép xử lý các chunks đồng thời tùy `TaskExecutor`, transaction manager và cấu hình. Nó có thể tăng throughput với workload CPU/IO có thể song song, nhưng phải kiểm soát:
+A multi-threaded step processes chunks concurrently according to its `TaskExecutor`, transaction manager, and configuration. It boosts throughput for parallelizable CPU/I/O workloads, provided you control:
 
-- **ItemReader/ItemWriter state**: nhiều reader stateful không thread-safe nếu chia sẻ cùng StepExecution.
-- **Ordering**: chunk hoàn tất không nhất thiết theo thứ tự input.
-- **Checkpoint**: một StepExecution có nhiều chunks in-flight khó hơn mô hình mỗi partition có checkpoint riêng.
-- **Pool capacity**: không để executor queue tích hàng chục nghìn tasks.
-- **Sink contention**: nhiều transactions commit đồng thời có thể gây deadlocks/lock waits.
-- **Retry**: chunk lỗi có thể bị làm lại, writer phải idempotent.
+- **`ItemReader`/`ItemWriter` state:** many stateful readers are not thread-safe when shared in a single `StepExecution`.
+- **Ordering:** chunks may complete out of input order.
+- **Checkpointing:** one `StepExecution` with multiple in-flight chunks is trickier than per-partition checkpoints.
+- **Pool capacity:** never let executor queues pile up tens of thousands of pending tasks.
+- **Sink contention:** concurrent committing transactions can trigger deadlocks and lock waits.
+- **Retries:** failing chunks can replay, so writers must be idempotent.
 
-**Spring Batch 5.x** đã deprecate `throttleLimit(...)` từ 5.0; tài liệu hướng dẫn thay cơ chế `RepeatOperations` mặc định qua `stepOperations(...)` với `TaskExecutor` có queue giới hạn khi cần kiểm soát throttling. Đừng chỉ tăng `throttleLimit` hoặc giả định Spring Batch 6.x giữ nguyên API. Nếu cần ownership và restart rõ ràng hơn, **partitioned step** thường dễ thiết kế cho input chia thành các ranges/file độc lập.
+**Spring Batch 5.x** deprecated `throttleLimit(...)` in 5.0; documentation recommends customizing `RepeatOperations` via `stepOperations(...)` paired with a bounded-queue `TaskExecutor` when throttling is needed. Never blindly crank up `throttleLimit` or assume Spring Batch 6.x retains the same API. When clear ownership and restarts are required, a **partitioned step** is usually easier to reason about for inputs splittable into independent ranges/files.
 
-### 7.1. Chunk size là biến khác concurrency
+### 7.1. Chunk Size Is Distinct from Concurrency
 
 ```text
-chunk(100)  => số item trong một transaction chunk
-poolSize(8) => tối đa 8 worker threads trong pool đó
-gridSize(8) => hint cho partition splitter
+chunk(100)  => items per transaction chunk
+poolSize(8) => up to 8 worker threads in that pool
+gridSize(8) => hint to the partition splitter
 ```
 
-Thử `chunk(100)`, `chunk(250)`, `chunk(500)` có thể giúp tìm điểm cân bằng giữa commit overhead và memory/rollback cost. **Tăng chunk size không tăng số worker**, đôi khi còn làm timeout lâu hơn và khiến retry tốn hơn.
+Testing `chunk(100)`, `chunk(250)`, and `chunk(500)` balances commit overhead against memory and rollback cost. **Raising chunk size does not add workers**—and can lengthen timeouts and make retries costlier.
 
-## 8. Partitioning: chia đều để tránh đỉnh cục bộ và straggler
+## 8. Partitioning: Split Evenly to Prevent Local Peaks and Stragglers
 
-Nếu peak làm một partition giữ 70% dữ liệu trong khi các partition khác rảnh, tăng worker chưa chắc tăng end-to-end throughput. Cần:
+If a peak puts 70% of data into one partition while others sit idle, adding workers will not improve end-to-end throughput. You should:
 
-- Phân chia **range/key/file groups** không chồng lấn.
-- Ước lượng cost bằng size, record count, historical processing time.
-- Chia file lớn theo **record/block boundary hợp lệ**, không cắt byte tùy ý.
-- Giữ manifest và **partition name → input mapping bất biến** khi restart.
-- Chọn số partitions đủ linh hoạt để có scheduling options, nhưng không quá nhiều tới mức metadata/dispatch áp đảo.
+- Split into non-overlapping **ranges, keys, or file groups**.
+- Estimate cost by size, record count, and historical processing time.
+- Split large files strictly on **valid record/block boundaries**, never arbitrary byte offsets.
+- Keep manifests and **`partitionName → input` mappings immutable** across restarts.
+- Choose enough partitions for flexible scheduling, without so many that metadata/dispatch overhead dominates.
 
-### 8.1. Cân bằng lượng việc không phải cân bằng thread
+### 8.1. Balance Work Volume, Not Just Thread Count
 
-Ví dụ:
+Example:
 
 ```text
 Input groups: 8
-group-0000 = 1 triệu records
-group-0001 = 1 triệu records
+group-0000 = 1 million records
+group-0001 = 1 million records
 ...
-group-0006 = 1 triệu records
-group-0007 = 10 triệu records
+group-0006 = 1 million records
+group-0007 = 10 million records
 ```
 
-Dù có tám workers, group-0007 kéo dài sau khi bảy workers đã rảnh. Đây là **tail of job duration**, không nhất thiết là burst queue. Khi đo peak, phải nhìn **per-partition duration và worker idle**; không chỉ tổng readCount.
+Even with eight workers, `group-0007` runs long after seven workers go idle. That is **job-tail duration**, not necessarily a queue burst. During peak analysis, inspect **per-partition duration and worker idle time**—not just aggregate `readCount`.
 
-### 8.2. Đừng để gridSize đánh lừa
+### 8.2. Do Not Let `gridSize` Fool You
 
-`Partitioner.partition(int gridSize)` trả một map `partitionName → ExecutionContext`. Tham số `gridSize` thường là **gợi ý**, không phải ràng buộc framework bắt implementation tự tạo đúng `gridSize` partitions.
+`Partitioner.partition(int gridSize)` returns a map `partitionName → ExecutionContext`. The `gridSize` parameter is typically a **hint**, not a framework guarantee that implementations produce exactly `gridSize` partitions.
 
-- Một custom partitioner có thể trả 64 groups khi `gridSize=8`.
-- `MultiResourcePartitioner` tạo một partition trên mỗi resource và có thể bỏ qua `gridSize`.
-- `TaskExecutor` với 8 threads chỉ giới hạn **đồng thời trong pool đó**, không giới hạn 64 StepExecutions có thể được dispatch.
-- Nếu queue executor nhỏ hơn số tasks được submit, có thể gặp `TaskRejectedException`.
+- A custom partitioner may return 64 groups when `gridSize=8`.
+- `MultiResourcePartitioner` creates one partition per resource and can ignore `gridSize`.
+- An 8-thread `TaskExecutor` limits only **concurrency inside that pool**, not the 64 `StepExecution`s dispatched.
+- If the executor queue is smaller than submitted tasks, `TaskRejectedException` can occur.
 
-**Không sửa mapping partition trong cùng JobInstance để đối phó peak**. Một lần restart phải giữ đúng snapshot, bounds và state của partition đã chạy. Nếu cần rebalancing dữ liệu mới, thực hiện khi tạo **manifest của JobInstance mới**.
+**Never mutate partition mappings inside the same `JobInstance` to cope with a peak.** Restarts must preserve the exact snapshot, bounds, and state of prior partitions. To rebalance new data, build a fresh **manifest for a new `JobInstance`**.
 
-## 9. Java: cấu hình local partitioning có concurrency hữu hạn
+## 9. Java: Configuring Bounded-Concurrency Local Partitioning
 
-Ví dụ dùng Spring Batch **5.x**, Java 17+ và `ThreadPoolTaskExecutor`. Đây là **local partitioned step** minh họa giới hạn tài nguyên; chưa bao gồm toàn bộ `Job`, cấu hình `DataSource`, các import hoặc cơ chế load immutable manifest.
+Example using Spring Batch **5.x**, Java 17+, and `ThreadPoolTaskExecutor`. This **local partitioned step** illustrates resource bounds; it omits the full `Job`, `DataSource` config, imports, and immutable manifest loading.
 
-### 9.1. ThreadPoolTaskExecutor có pool và queue tường minh
+### 9.1. `ThreadPoolTaskExecutor` with Explicit Pool and Queue
 
 ```java
 @Configuration
@@ -374,13 +374,13 @@ class BurstAwareBatchConfiguration {
 }
 ```
 
-Với một pool instance, có tối đa tám worker threads thực thi tasks đồng thời. Queue cho thêm tối đa 16 tasks đang chờ theo cấu hình. **Đây không phải mức 24 tasks toàn cluster**; nhiều JobExecutions/pods hoặc nested executors có thể tạo tải lớn hơn.
+For one pool instance, at most eight worker threads run tasks concurrently, with up to 16 tasks waiting in the queue. **This is not a 24-task cluster-wide cap**; multiple `JobExecution`s, pods, or nested executors multiply load.
 
-`ThreadPoolTaskExecutor` với queue capacity dương thường ưu tiên dùng queue sau khi đạt core pool; `maxPoolSize` lớn hơn core **không có nghĩa các threads mới được tạo ngay khi queue còn chỗ**. Bắt đầu với `core=max` giúp dễ dự đoán concurrency; sau đó benchmark.
+A `ThreadPoolTaskExecutor` with positive queue capacity fills the queue once core threads are busy; setting `maxPoolSize` higher than core **does not spawn extra threads while queue slots remain**. Starting with `core=max` makes concurrency predictable; benchmark from there.
 
-**Khi queue đầy:** executor có thể reject task. `TaskRejectedException` phải được xử lý bằng failure/admission protocol; không dùng discard policy hoặc bắt lỗi rồi đánh dấu partition `COMPLETED` giả.
+**When the queue fills:** the executor can reject tasks. Handle `TaskRejectedException` through your failure/admission protocol—never use a discard policy or catch it to mark partitions falsely `COMPLETED`.
 
-### 9.2. Partitioner từ manifest bất biến
+### 9.2. Partitioner Backed by an Immutable Manifest
 
 ```java
 record BatchSlice(String name, long fromId, long toId) {}
@@ -421,11 +421,11 @@ final class FrozenBurstPartitioner implements Partitioner {
 }
 ```
 
-Mỗi slice là một phạm vi `[fromId, toId)` thuộc snapshot đã đóng băng. **Manifest producer** cần kiểm tra trước khi chạy: ranges không overlap, không có gaps ngoài policy, mỗi source row được sở hữu đúng một partition và các names ổn định qua restart.
+Each slice covers `[fromId, toId)` within a frozen snapshot. The **manifest producer** must validate beforehand: zero overlapping ranges, zero unintended gaps, every source row owned by exactly one partition, and names stable across restarts.
 
-Ở ví dụ này, implementation **bỏ qua `gridSize`** và trả số partitions bằng `slices.size()`. Khi chạy peak, **không tính lại slices từ `MAX(id)` live** để cố chia thêm việc cho các workers; việc đó có thể làm checkpoint của JobInstance cũ bị gắn với input khác.
+Here, the implementation **ignores `gridSize`** and creates `slices.size()` partitions. During a peak, **never recompute slices from a live `MAX(id)`** to hand more work to workers; doing so binds old `JobInstance` checkpoints to shifted inputs.
 
-### 9.3. @StepScope reader theo partition
+### 9.3. `@StepScope` Reader per Partition
 
 ```java
 record WorkRow(long id, String sourceVersion, BigDecimal amount) {}
@@ -465,11 +465,11 @@ JdbcPagingItemReader<WorkRow> frozenWorkReader(
 }
 ```
 
-Đây là một reader dùng API Spring Batch 5.x quen thuộc; cần bổ sung imports, cấu hình JDBC dialect và source schema thực. Nó giả định `(snapshot_id, work_id)` là **unique** và snapshot **immutable** cho mọi lần restart. Nếu cùng work ID có nhiều version trong một snapshot, sort key không còn duy nhất, cần mở rộng định danh hoặc làm sạch dữ liệu nguồn trước đó.
+This reader uses standard Spring Batch 5.x APIs; add imports, JDBC dialect config, and the actual source schema. It assumes `(snapshot_id, work_id)` is **unique** and the snapshot stays **immutable** across all restarts. If one work ID has multiple versions within a snapshot, the sort key is no longer unique—extend the key or deduplicate upstream first.
 
-**Lưu ý thread safety:** `@StepScope` tạo một reader cho mỗi `StepExecution`; nó không bảo đảm an toàn nếu bạn **lại dùng multi-threaded chunks bên trong chính worker step** và share reader state, cũng không làm một singleton writer mutable trở nên thread-safe.
+**Thread-safety note:** `@StepScope` creates one reader per `StepExecution`; it does not make things safe if you **also enable multi-threaded chunks inside that same worker step** sharing reader state, nor does it make a mutable singleton writer thread-safe.
 
-### 9.4. Worker và manager Step
+### 9.4. Worker and Manager Steps
 
 ```java
 @Bean("burstWorkerStep")
@@ -506,13 +506,13 @@ Step burstManagerStep(
 }
 ```
 
-Hai bean `idempotentWorkWriter` và `frozenBurstPartitioner` phải được ứng dụng cung cấp; các snippets không tự tạo database/schema. `chunk(250)` là số items/transaction chunk. Với Spring Batch **6.x**, một số builder API khác (ví dụ cú pháp chunk và transaction manager); đối chiếu dependency trước khi copy.
+`idempotentWorkWriter` and `frozenBurstPartitioner` must be supplied by the application; these snippets do not create databases or schemas. `chunk(250)` sets items per transaction chunk. In Spring Batch **6.x**, some builder APIs change (such as chunk and transaction manager syntax); check your dependency version before copying.
 
-**Quan trọng:** nếu manifest có 64 slices, executor queue 16, manager có thể submit quá capacity và gây rejection. Để thực sự bounded dispatch cho hàng nghìn partitions, phải chọn partition grouping/admission strategy hoặc `PartitionHandler` đã được kiểm thử, **không giả định `gridSize(8)` sẽ khiến handler chỉ submit tám tasks**.
+**Important:** with 64 manifest slices and an executor queue of 16, the manager can exceed capacity and trigger rejections. For genuinely bounded dispatch over thousands of partitions, choose a tested partition grouping/admission strategy or `PartitionHandler`—**never assume `gridSize(8)` restricts the handler to submitting only eight tasks**.
 
-### 9.5. Bổ sung admission theo capacity ở tầng ngoài
+### 9.5. Adding External Capacity-Based Admission
 
-Một lựa chọn đơn giản là **chỉ cho scheduler khởi chạy một số JobInstances hoạt động** theo `businessBatchId` và tài nguyên dùng chung. Khi chưa có capacity:
+One straightforward option is **allowing the scheduler to run only a bounded number of active `JobInstance`s** keyed by `businessBatchId` and shared resources. When capacity is unavailable:
 
 ```text
 on scheduled window W:
@@ -525,15 +525,15 @@ on scheduled window W:
         retry admission later without creating duplicate JobInstance
 ```
 
-Đây là **pseudocode chính sách**; Spring Batch không tự cung cấp coordinator cluster-wide cho mọi ứng dụng. Việc `atomically claim W` cần một transaction/lease/unique constraint trên registry phù hợp. Nếu chỉ kiểm tra `activeJobCount < N` trong memory của mỗi pod, hai schedulers có thể cùng quyết định launch và vượt ngân sách.
+This is **policy pseudocode**; Spring Batch does not include a built-in cluster-wide coordinator for every application. `atomically claim W` requires an appropriate transaction, lease, or unique constraint on a registry. Checking `activeJobCount < N` only in each pod's local memory allows two schedulers to launch concurrently and exceed budgets.
 
-## 10. Remote chunking: manager nhanh hơn worker trong burst
+## 10. Remote Chunking: Manager Faster Than Workers During a Burst
 
-Trong **remote chunking**, manager đọc nguồn, tạo chunk requests rồi gửi qua middleware; worker nhận chunk, processor/writer commit và trả chunk replies.
+In **remote chunking**, the manager reads the source, builds chunk requests, and sends them over middleware; workers process/commit chunks and send chunk replies.
 
 ```mermaid
 flowchart LR
-    S["Reader nguồn"] --> M["Manager tạo chunk"]
+    S["Source reader"] --> M["Manager builds chunks"]
     M --> Q[("Broker request queue")]
     Q --> W1["Worker A"]
     Q --> W2["Worker B"]
@@ -542,186 +542,186 @@ flowchart LR
     W1 --> R[("Reply queue")]
     W2 --> R
     R --> M
-    Q -.->|"Queue depth và age"| LIMIT["Admission/flow control"]
+    Q -.->|"Queue depth and age"| LIMIT["Admission/flow control"]
     DB -.->|"Latency/quota"| LIMIT
-    LIMIT -.->|"Giảm nhịp request"| M
+    LIMIT -.->|"Throttle request rate"| M
 ```
 
-Peak traffic gây nguy cơ:
+Peak traffic creates several risks:
 
-1. Manager publish chunks nhanh hơn workers xử lý.
-2. Broker chứa backlog lớn, tiêu disk/retention và làm tăng message age.
-3. Workers prefetch nhiều requests, chuyển backlog từ broker sang JVM memory.
-4. Retry khi DB/API lỗi nhân số attempts, không tăng unique output.
-5. Manager thiếu reply hoặc timeout vì chờ lâu, dù worker có thể đã commit.
-6. Một restart có thể phát lại chunk; writer cần idempotency và correlation.
+1. Manager publishes chunks faster than workers process them.
+2. Broker accumulates huge backlogs, consuming disk/retention and inflating message age.
+3. Workers prefetch many requests, shifting backlog from the broker into JVM memory.
+4. Retries on DB/API failures multiply attempts without increasing unique outputs.
+5. Manager misses or times out replies while waiting, even when workers already committed.
+6. Restarts can replay chunks; writers require idempotency and correlation.
 
-**Đừng đánh đồng publisher confirm với worker completion.** Broker nhận request không có nghĩa database đã commit; reply phù hợp và `JobRepository` state mới là một phần của điều khiển. Nếu reply mất sau commit, business sink có thể đã được cập nhật dù manager chưa ghi nhận.
+**Never equate publisher confirms with worker completion.** A broker accepting a request does not mean the database committed; proper replies and `JobRepository` state are part of control. If a reply is lost after commit, the business sink may already be updated even before the manager knows.
 
-### 10.1. Giới hạn in-flight chunk là một vấn đề riêng
+### 10.1. Limiting In-Flight Chunks Is a Separate Problem
 
-Giả sử cho phép tối đa **64 chunk requests chưa có kết quả**, và mỗi chunk tối đa **250 records**:
+Suppose we allow at most **64 unresolved chunk requests**, each holding up to **250 records**:
 
 ```text
-Nominal in-flight record budget ≈ 64 × 250 = 16.000 records
+Nominal in-flight record budget ≈ 64 × 250 = 16,000 records
 ```
 
-Nó giúp giới hạn số công việc đang bay nhưng **không tự giới hạn queue broker, API calls phía worker hoặc serialized bytes** nếu một item có kích thước rất lớn.
+This bounds in-flight work, yet **does not automatically bound broker queues, worker-side API calls, or serialized bytes** when items are huge.
 
-Một in-flight window cần release slot theo **kết quả giao thức đáng tin**, không tự release với trạng thái `SUCCESS` khi request timeout. Nếu manager chết, trạng thái `Semaphore` trong JVM mất; một implementation production cần khôi phục từ metadata bền vững và thông điệp/side effect đã được đối soát.
+An in-flight window must release slots strictly on **reliable protocol outcomes**, never auto-releasing as `SUCCESS` on timeout. If the manager crashes, in-JVM `Semaphore` state vanishes; production implementations recover from durable metadata and reconciled side effects.
 
-**Đây là đề xuất thiết kế, không phải một cờ `maxInFlightChunks(64)` có sẵn trong mọi Spring Batch Integration builder.**
+**This is a design recommendation, not a built-in `maxInFlightChunks(64)` flag across all Spring Batch Integration builders.**
 
-### 10.2. RabbitMQ prefetch không chặn manager publish
+### 10.2. RabbitMQ Prefetch Does Not Stop Manager Publishing
 
-Ví dụ `prefetch=2` và tám consumers cho khoảng 16 deliveries chưa ACK trên các consumers này (theo semantics per-consumer thông thường của RabbitMQ). Nó giảm số messages giữ trong worker memory, **không đặt giới hạn manager chỉ được publish 16 chunks**. Broker queue vẫn có thể tăng không giới hạn nếu policy không chặn.
+For example, `prefetch=2` across eight consumers caps unacked deliveries on those consumers at roughly 16 (under standard RabbitMQ per-consumer semantics). That trims messages buffered in worker memory, **not limiting the manager to publishing 16 chunks**. The broker queue can still grow unboundedly unless throttled by policy.
 
-Cần phối hợp: manager admission, broker quota/retention, publisher confirmations, consumer prefetch, worker concurrency, retry/backoff, reply timeout và sink capacity.
+Coordinate manager admission, broker quotas/retention, publisher confirms, consumer prefetch, worker concurrency, retry/backoff, reply timeouts, and sink capacity.
 
-### 10.3. Kafka và consumer lag
+### 10.3. Kafka and Consumer Lag
 
-Với Kafka-based pipeline, workload backlog thường được theo dõi bằng **consumer lag, committed offsets và record age**. `max.poll.records` giới hạn số records trả về trong một `poll()`, không tự giới hạn mọi in-flight tasks trong executor. Consumer `pause()/resume()` cần được dùng cùng heartbeat/rebalance semantics, không block vô hạn.
+In Kafka-based pipelines, backlog is commonly tracked via **consumer lag, committed offsets, and record age**. `max.poll.records` caps records returned per `poll()`, not total in-flight executor tasks. Consumer `pause()`/`resume()` must respect heartbeat and rebalance semantics rather than blocking indefinitely.
 
-Nếu message log retention ngắn hơn thời gian tiêu backlog, consumer có thể **mất khả năng đọc dữ liệu cũ** dù scaling lại sau đó. Capacity plan phải bao gồm **time-to-retention-expiry** và DLQ/replay policy.
+If message log retention is shorter than backlog drain time, consumers can **lose access to older messages** even after scaling up later. Capacity plans must account for **time-to-retention-expiry** and DLQ/replay policies.
 
-## 11. Autoscaling: burst ngắn hơn startup time
+## 11. Autoscaling: When Bursts Are Shorter Than Startup Time
 
-Một ứng dụng có autoscaler không đồng nghĩa có ngay năng lực cao khi burst tới:
+Having an autoscaler does not mean instant high capacity when a burst hits:
 
 ```text
-09:00:00  Burst bắt đầu
-09:00:30  Monitoring window phát hiện queue tăng
-09:01:00  HPA/KEDA quyết định thêm workers
-09:02:00  Node/pod được cấp, image pull, startup JVM
-09:02:30  Worker kết nối broker, warm-up DB pool
-09:02:45  Worker mới bắt đầu commit có ích
-09:10:00  Burst kết thúc
+09:00:00  Burst begins
+09:00:30  Monitoring window detects rising queue
+09:01:00  HPA/KEDA decides to add workers
+09:02:00  Node/pod provisioned, image pulled, JVM starts
+09:02:30  Worker connects to broker, warms DB pool
+09:02:45  New worker begins useful commits
+09:10:00  Burst ends
 ```
 
-**Hai phút 45 giây đầu vẫn phải được buffer hoặc backpressure**, và các con số trên chỉ minh họa. Nếu burst chỉ dài 20 giây, autoscaling reactive có thể **đến sau khi sự kiện đã hết**.
+**Those first 2 minutes and 45 seconds still require buffering or backpressure**, and these numbers are purely illustrative. For a 20-second burst, reactive autoscaling may **arrive after the event has already ended**.
 
-### 11.1. Ba hướng chuẩn bị
+### 11.1. Three Preparation Strategies
 
-| Hướng | Phù hợp | Điểm cần cân nhắc |
+| Approach | Best Fit | Trade-offs to Weigh |
 | --- | --- | --- |
-| **Pre-warm capacity** theo lịch kinh doanh | Peak đã biết: flash sale, cuối tháng, settlement | Chi phí idle/headroom |
-| **Reactive autoscaling** theo backlog/CPU/lag | Burst không dự báo được | Sampling, startup delay, cooldown |
-| **Burst buffering + controlled drain** | Workload có thể chấp nhận chờ | Queue size, retention, age SLA |
-| **Predictive schedule** kết hợp autoscale | Có dữ liệu lịch sử đáng tin | Cảnh báo sai, event bất thường |
-| **Fallback capacity** ở vùng/cluster khác | Có DR/failover requirement | Quota DB/API vẫn chung, dữ liệu/snapshot phải nhất quán |
+| **Pre-warm capacity** on business schedules | Known peaks: flash sales, month-end, settlements | Idle/headroom cost |
+| **Reactive autoscaling** on backlog/CPU/lag | Unpredictable bursts | Sampling lag, startup delay, cooldown |
+| **Burst buffering + controlled drain** | Workloads tolerating wait times | Queue sizing, retention, age SLA |
+| **Predictive scheduling** paired with autoscale | Reliable historical patterns | False alarms, anomalous spikes |
+| **Fallback capacity** in another region/cluster | DR/failover requirements | Shared DB/API quotas, snapshot consistency |
 
-Không scale theo **queue depth duy nhất** khi một DB/API đã bão hòa: tăng workers sẽ tạo nhiều timeout hơn. Autoscaler nên có điều kiện guard theo **committed throughput, downstream saturation và error rate**.
+Never autoscale on **queue depth alone** when a DB/API is saturated: adding workers only creates more timeouts. Autoscalers should guard against **committed throughput, downstream saturation, and error rates**.
 
-### 11.2. Scale-out không được làm mất partition ownership
+### 11.2. Scale-Out Must Not Break Partition Ownership
 
-Trong partitioning, thêm worker chỉ tạo **năng lực thực thi**. Nó không nên làm thay đổi `partitionName → input/range` của một JobInstance đang restart. Trong remote chunking, thêm consumers có thể thay đổi thứ tự hoàn tất requests, nên business key và writer phải chịu được ordering/replay.
+In partitioning, adding workers adds **execution capacity** only. It must not alter `partitionName → input/range` mappings of a restarting `JobInstance`. In remote chunking, adding consumers alters completion order, so business keys and writers must tolerate reordering and replays.
 
-Đặc biệt với Kubernetes rolling deploy, hai generations workers có thể tồn tại đồng thời; phải quiesce hoặc fence khi cùng logical partition/side effect có nguy cơ bị xử lý trùng.
+During Kubernetes rolling deployments especially, two worker generations can coexist; quiesce or fence whenever the same logical partition or side effect could run twice.
 
-### 11.3. Scale-in cũng là một failure scenario
+### 11.3. Scale-In Is Also a Failure Scenario
 
-Nếu autoscaler giảm replica khi một worker đang commit:
+If an autoscaler terminates a replica mid-commit:
 
-- Worker có đủ termination grace period để hoàn thành/abort an toàn không?
-- Broker delivery đã ACK chưa, reply đã gửi chưa?
-- `StepExecution` có thể cập nhật trạng thái/checkpoint không?
-- Worker khác có thể nhận lại work item và ghi trùng không?
-- Có idempotency key ổn định, cleanup và fencing không?
+- Does the worker get enough termination grace period to finish or abort cleanly?
+- Were broker deliveries ACKed and replies sent?
+- Can `StepExecution` persist state and checkpoints?
+- Can another worker pick up the work item and double-write?
+- Are idempotency keys, cleanup, and fencing in place?
 
-**Không thiết kế autoscale chỉ cho chiều tăng workers.** Cần kiểm thử scale-in, broker redelivery và restart trong đúng topology production.
+**Never design autoscaling only for scale-up.** Test scale-in, broker redelivery, and restarts in a production-like topology.
 
-## 12. Scheduler burst: nhiều JobInstances cùng khởi chạy
+## 12. Scheduler Bursts: Many `JobInstance`s Launching Together
 
-Một đợt peak có thể do **scheduler**, không phải do nguồn tăng. Ví dụ:
+A peak can originate from the **scheduler**, not incoming data volume. Examples:
 
-- Nhiều cron jobs cùng kích hoạt lúc `00:00`.
-- Retry policy khởi chạy lại jobs cùng lúc sau database outage.
-- Cluster scheduler mất leader rồi nhiều instances cố “bù” các lần chạy trễ.
-- Hệ thống trigger job ngay khi file upload xong, tạo hàng nghìn jobs nhỏ.
-- Một job 15 phút chưa xong nhưng lần chạy 15 phút tiếp theo vẫn được launch.
+- Dozens of cron jobs firing simultaneously at `00:00`.
+- Retry policies relaunching jobs together right after a database outage.
+- A cluster scheduler losing its leader and multiple instances trying to "catch up" missed runs.
+- Event triggers launching a fresh job on every file upload, spawning thousands of tiny jobs.
+- A 15-minute job still running when the next 15-minute schedule launches anyway.
 
-### 12.1. Vì sao thêm JobInstances không đồng nghĩa thêm throughput?
+### 12.1. Why More `JobInstance`s Do Not Equal More Throughput
 
-Nếu mỗi job mở pool 8 workers và chạy đồng thời 10 jobs:
+If each job opens an 8-worker pool and 10 jobs run concurrently:
 
 ```text
 Nominal worker tasks = 10 jobs × 8 = 80
 ```
 
-Cùng database chỉ phục vụ được, ví dụ, 20 concurrent write transactions hiệu quả; 60 tasks dư có thể chờ connection, tăng heap, locks, timeout và retry. Hệ thống đã chuyển từ **đầu vào quá nhanh** sang **oversubscription tài nguyên chung**.
+If the shared database handles only, say, 20 concurrent write transactions efficiently, the extra 60 tasks queue for connections, bloat heap, contend on locks, time out, and retry. The system has shifted from **fast input** to **oversubscribed shared resources**.
 
-### 12.2. Admission theo business window
+### 12.2. Admission by Business Window
 
-Thiết kế nên có:
+Your design should include:
 
-1. **Immutable input snapshot/manifest** cho từng business window.
-2. **Một ownership record** cho mỗi window và policy overlap rõ.
-3. **Scheduler jitter** hoặc staggering cho jobs độc lập để tránh start đồng loạt.
-4. **Global active-job budget**, kết hợp DB connection/worker quota.
-5. **Queue các windows chưa được admit** trong storage bền vững, không chỉ in-memory scheduler.
-6. **RTO/SLA theo tuổi window**, có thể ưu tiên window quan trọng nhưng không bỏ quên tenant nhỏ.
-7. **Backfill/correction workflow riêng** cho dữ liệu đến muộn, không đổi phạm vi JobInstance đang restart.
+1. **Immutable input snapshots/manifests** per business window.
+2. **A single ownership record** per window with explicit overlap policies.
+3. **Scheduler jitter** or staggering for independent jobs to avoid thundering herds.
+4. **A global active-job budget** coordinated with DB connection and worker quotas.
+5. **Durable queuing of unadmitted windows** in storage, not solely in scheduler memory.
+6. **Window-age-aware RTO/SLAs** that prioritize critical windows without starving small tenants.
+7. **Dedicated backfill/correction workflows** for late-arriving data rather than mutating ranges of a restarting `JobInstance`.
 
-Nếu chỉ dùng identifying `run.id` tự tăng cho mỗi attempt, một sự cố launch có thể trở thành nhiều JobInstances đọc **cùng dữ liệu**, nhân burst thêm nhiều lần. Hãy phân biệt **restart cùng JobInstance** và **rerun có chủ đích**.
+If you generate an auto-incrementing identifying `run.id` on every attempt, a launch glitch can spawn multiple `JobInstance`s reading **the same data**, multiplying the burst. Distinguish **restarting the same `JobInstance`** from **an intentional rerun**.
 
-## 13. Retry storm: đỉnh nhân tạo do xử lý lỗi
+## 13. Retry Storms: Artificial Peaks Created by Error Handling
 
-Khi downstream gặp lỗi:
+When a downstream fails:
 
 ```text
-Original rate: 1.000 requests/s
-  -> Batch fault tolerance retry
+Original rate: 1,000 requests/s
+  -> Batch fault-tolerance retry
   -> Broker redelivery
   -> HTTP client retry
-  -> Scheduler retry whole JobInstance
+  -> Scheduler retries whole JobInstance
 
-=> Attempts/s có thể lớn hơn original rate nhiều lần.
+=> Attempts/s can exceed the original rate many times over.
 ```
 
-Các tầng retry có thể nhân bậc lên nhau nếu độc lập. Một retry hợp lệ để phục hồi **transient error** có thể đẩy hệ thống vượt quá capacity đang suy yếu.
+Independent retry layers multiply each other. A valid retry meant for **transient errors** can push an already weakened system over its capacity cliff.
 
-### 13.1. Retry budget theo toàn pipeline
+### 13.1. End-to-End Pipeline Retry Budgets
 
-| Tầng | Retry cần cân nhắc | Rủi ro |
+| Layer | Retries to Coordinate | Risk |
 | --- | --- | --- |
-| Spring Batch chunk/item retry | `retryLimit`, skip/recover policy | Reprocess item, transaction overhead |
-| HTTP client | 429, 503, timeout | Gọi external API quá quota |
-| Broker redelivery | ACK/NACK, requeue, DLQ | Poison messages/quay vòng |
-| Manager timeout | Chunk/partition reply bị mất | Reissue work đã commit |
-| Scheduler/JobOperator | Restart JobInstance | Nhiều jobs cạnh tranh cùng input |
-| Infrastructure | Pod restart, network failover | Nhiều attempts đồng thời |
+| Spring Batch chunk/item retry | `retryLimit`, skip/recover policies | Item reprocessing, transaction overhead |
+| HTTP client | 429, 503, timeouts | Exceeding external API quotas |
+| Broker redelivery | ACK/NACK, requeue, DLQ | Poison-message spin loops |
+| Manager timeouts | Lost chunk/partition replies | Reissuing already-committed work |
+| Scheduler / `JobOperator` | Restarting `JobInstance` | Multiple jobs competing on the same input |
+| Infrastructure | Pod restarts, network failovers | Concurrent duplicate attempts |
 
-**Cần thống nhất một retry budget end-to-end**: bao nhiêu attempts tối đa, thời gian chờ, backoff/jitter, đâu là lỗi permanent, khi nào fail/stop và cách đối soát committed side effects.
+**Define a unified end-to-end retry budget**: max attempts, wait ceilings, backoff/jitter, permanent vs. transient error classification, when to fail/stop, and how to reconcile committed side effects.
 
-### 13.2. Khi quá tải, backoff tốt hơn retry ngay
+### 13.2. Under Overload, Backoff Beats Immediate Retry
 
-- Với `HTTP 429`, tôn trọng `Retry-After` khi phù hợp và giảm concurrency.
-- Với DB connection timeout, giảm new submissions, đừng lập tức nhân worker count.
-- Với poison message, dùng quarantine/DLQ theo policy, không requeue vô hạn.
-- Với broker outage, pause producer hoặc giữ nguồn bền vững; không cố gửi hàng nghìn lần mỗi giây.
-- Với reply lost sau commit, **business idempotency** bắt buộc dù đã có backoff.
+- On `HTTP 429`, honor `Retry-After` where appropriate and reduce concurrency.
+- On DB connection timeouts, throttle new submissions instead of immediately multiplying worker counts.
+- On poison messages, route to quarantine/DLQ per policy rather than infinite requeuing.
+- On broker outages, pause producers or retain data durably at the source instead of hammering thousands of times per second.
+- On lost replies after commit, **business idempotency** remains mandatory even with backoff.
 
-**DLQ không phải bộ nhớ backlog bình thường cho dữ liệu hợp lệ**. Đẩy toàn bộ burst vào DLQ có thể làm manager chờ replies không tồn tại và biến một lỗi capacity thành lỗi correctness.
+**A DLQ is not a normal backlog buffer for valid records.** Dumping an entire burst into a DLQ leaves managers waiting on replies that never arrive and turns a capacity problem into a correctness failure.
 
-## 14. Restartability: peak load không được đổi input checkpoint
+## 14. Restartability: Peak Load Must Never Mutate Input Checkpoints
 
-Một job có 20 partitions từ manifest `M-20261126` chạy dưới peak. Sau 14 partitions completed, DB bị overload, hai partitions fail và bốn đang thực thi. Trong khi dừng, nguồn có thêm hàng triệu events mới.
+A job with 20 partitions from manifest `M-20261126` runs under peak load. After 14 partitions complete, the DB overloads, two partitions fail, and four are mid-flight. While paused, millions of new events arrive at the source.
 
-**Restart đúng:**
+**Proper restart:**
 
-1. Xác định `JobInstance` từ job name + identifying JobParameters.
-2. Đối soát các transactions đã commit và xác minh workers cũ đã dừng hoặc fenced.
-3. Giữ **manifest M-20261126, snapshot, partition names/ranges và reader keys**.
-4. Restart hợp lệ tạo `JobExecution` mới cho **cùng JobInstance**.
-5. Các partitions completed thường không chạy lại theo default; những partitions lỗi được khôi phục.
-6. Dữ liệu mới thuộc **JobInstance/batch tiếp theo**, không chèn vào ranges của instance cũ.
-7. Writer idempotent và final reconciliation chứng minh không missing/duplicate business records.
+1. Identify the `JobInstance` by job name plus identifying `JobParameters`.
+2. Reconcile committed transactions and confirm old workers have stopped or been fenced.
+3. Keep **manifest `M-20261126`, snapshot, partition names/ranges, and reader keys intact**.
+4. Validly restart to create a new `JobExecution` under **the same `JobInstance`**.
+5. Completed partitions normally do not rerun by default; failed partitions recover.
+6. New arrivals belong to **the next `JobInstance`/batch**, never injected into the old instance's ranges.
+7. Idempotent writers and final reconciliation prove zero missing or duplicate business records.
 
-**Sai thường gặp:** tăng `gridSize`, đổi source listing, phân lại ranges và thay `run.id` để “tận dụng capacity mới”. Nếu mapping partition đổi, checkpoint cũ có thể áp lên dữ liệu khác. Tăng capacity có thể hợp lệ **khi chỉ thay số worker xử lý cùng các logical partitions**, không thay semantics của chúng.
+**Common mistake:** raising `gridSize`, rescanning the source listing, re-slicing ranges, and changing `run.id` to "use newly added capacity." Changing partition mappings attaches old checkpoints to different data. Scaling capacity is valid **only when adding workers to process the exact same logical partitions** without altering their semantics.
 
-### 14.1. SQL writer idempotent minh họa
+### 14.1. Illustrative Idempotent SQL Writer
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_work (
@@ -745,319 +745,319 @@ DO UPDATE SET
 WHERE processed_work.source_version < EXCLUDED.source_version;
 ```
 
-Câu lệnh bảo vệ khỏi replay có version **bằng hoặc cũ hơn**, nếu `source_version` thực sự đơn điệu theo record. Nếu hai payload cùng version nhưng amount khác nhau, cần detect invariant violation; không âm thầm coi như đã xử lý chính xác.
+This guards against replays carrying an **equal or older** version, assuming `source_version` strictly increases per record. If two payloads share a version yet differ in `amount`, flag an invariant violation instead of silently treating it as valid.
 
-Đối với payment, email, file output hoặc broker publish, DB UPSERT này **không tự bảo vệ side effects khác**. Cần idempotency key theo business operation, outbox, published artifact version hoặc reconciliation.
+For payments, emails, file exports, or broker publishes, this DB UPSERT **does not protect external side effects**. Pair it with business-operation idempotency keys, outboxes, versioned artifacts, or reconciliation.
 
-### 14.2. Peak làm failure window sau commit dễ xuất hiện hơn
+### 14.2. Peaks Make Post-Commit Failure Windows More Likely
 
-Khi queue và network bão hòa, reply timeout có thể xảy ra sau khi worker đã commit DB. Manager nghĩ request thất bại và phát lại. Nếu writer dùng `INSERT` không có unique key, bản ghi trùng có thể xuất hiện; nếu dùng `balance = balance + amount` không có operation ledger, tiền có thể bị cộng hai lần.
+When queues and networks saturate, reply timeouts can happen right after a worker commits to the DB. The manager assumes failure and replays. Without unique keys, `INSERT`s create duplicates; without an operation ledger, `balance = balance + amount` double-counts money.
 
-**Backpressure làm ít work in-flight hơn; idempotency làm replay an toàn.** Hai cơ chế giải quyết **hai vấn đề khác nhau** và không thể thay thế cho nhau.
+**Backpressure shrinks in-flight work; idempotency makes replays safe.** They solve **two different problems** and cannot substitute for one another.
 
-### 14.3. Stale STARTED khi manager bị kill
+### 14.3. Stale `STARTED` Status When a Manager Crashes
 
-Khi tiến trình manager chết đột ngột, `JobExecution` có thể vẫn `STARTED` trong repository vì chưa kịp update. Đừng tự UPDATE `BATCH_*` hoặc launch một JobInstance mới chỉ để né lỗi `AlreadyRunning`. Cần xác minh manager/worker generations cũ đã ngừng tác động, đối soát sink, rồi dùng **quy trình recovery được hỗ trợ theo Spring Batch version**.
+If a manager process dies abruptly, `JobExecution` may stay `STARTED` in the repository because it never persisted completion. Never manually `UPDATE BATCH_*` tables or launch a fresh `JobInstance` just to bypass `AlreadyRunning`. Confirm old manager/worker generations have stopped acting, reconcile the sink, and follow **the recovery procedure supported by your Spring Batch version**.
 
-## 15. Kiểm thử peak và burst: phải tái tạo cả dạng sóng tải
+## 15. Testing Peaks and Bursts: Reproduce the Load Waveform
 
-Một load test chỉ chạy ở constant 5.000 records/s không đại diện cho flash sale 12.000 records/s trong 10 phút. Nên có **workload profile**:
+A constant-load test at 5,000 records/s does not represent a 10-minute flash sale at 12,000 records/s. Test with a **workload profile**:
 
 ```mermaid
 flowchart TB
-    A["1. Seed immutable input manifest"] --> B["2. Baseline ổn định"]
+    A["1. Seed immutable input manifest"] --> B["2. Steady baseline"]
     B --> C["3. Ramp 2k → 12k"]
-    C --> D["4. Giữ burst 10 phút"]
-    D --> E["5. Trở về 2k và đo drain"]
+    C --> D["4. Sustain 10-min burst"]
+    D --> E["5. Drop to 2k and measure drain"]
     E --> F["6. Inject worker/DB/broker outage"]
-    F --> G["7. Restart cùng JobInstance"]
-    G --> H["8. Đối soát unique output + SLA"]
+    F --> G["7. Restart same JobInstance"]
+    G --> H["8. Reconcile unique outputs + SLA"]
 ```
 
-Ở môi trường không có broker streaming, có thể mô phỏng burst bằng **nhiều windows/jobs được admit theo tốc độ**, không nhất thiết từng event/s. Nhưng phải giữ business snapshot, timestamps và expected IDs để đối soát.
+Where no streaming broker exists, simulate bursts via **multiple windows/jobs admitted at target rates** rather than event-by-event, while preserving business snapshots, timestamps, and expected IDs for reconciliation.
 
-### 15.1. Ma trận kiểm thử nên có
+### 15.1. Essential Test Matrix
 
-| Test | Cách dựng | Điều cần chứng minh |
+| Test | Setup | What to Prove |
 | --- | --- | --- |
-| Baseline | Tải thường 2.000/s | Throughput ổn định, tail latency và error budget |
-| Step burst | Tăng ngay lên 12.000/s | Queue/admission có giới hạn; không mất record |
-| Ramp burst | Tăng dần trong vài phút | Controller/autoscaler phản hồi đúng nhịp |
-| Sustained peak | Tải cao kéo dài | Tốc độ phục vụ bền vững, DB/API trong quota |
-| Repeated bursts | Nhiều spike trước khi backlog cũ hết | Capacity và retention không tích lũy vô hạn |
-| Small vs large payload | Cùng records/s, khác byte size | Không OOM hoặc throttle sai metric |
-| Skewed partitions | Một tenant/file lớn bất thường | Straggler được phát hiện, SLA không bị che |
-| DB connection saturation | Giảm max connections hoặc tăng lock waits | Admission giảm, retry không storm |
-| API 429 | Giới hạn quota trong burst | Bounded retry/backoff và recover |
-| Worker scale-out | Thêm pods sau delay thực | Tính đúng warm-up và drain time |
-| Worker scale-in | Terminate khi in-flight | ACK/reply/checkpoint/idempotency đúng |
-| Broker outage | Pause/bounce broker | Durable input/recovery, no duplicate side effects |
-| Manager crash | Kill khi partitions đang chạy | Quiescence/fencing rồi restart hợp lệ |
-| Post-commit reply loss | Chặn reply sau DB COMMIT | Replay không làm duplicate |
-| Retention expiry | Backlog tuổi vượt budget trong staging | Alert/fail rõ, không mất âm thầm |
-| Snapshot change | Có record mới sau seal | Không chen vào JobInstance đang restart |
+| Baseline | Normal 2,000/s load | Stable throughput, tail latency, error budget |
+| Step burst | Jump straight to 12,000/s | Bounded queues/admission; zero dropped records |
+| Ramp burst | Climb over several minutes | Controller/autoscaler responds in time |
+| Sustained peak | Prolonged high load | Sustainable rate; DB/API stay within quota |
+| Repeated bursts | Second spike before prior backlog drains | Capacity and retention do not grow unboundedly |
+| Small vs. large payloads | Same records/s, different byte sizes | No OOM or miscalibrated throttling |
+| Skewed partitions | One oversized tenant/file | Straggler detected; SLA not masked |
+| DB connection saturation | Lower max connections or inject lock waits | Admission throttles; no retry storm |
+| API 429 | Throttle quota mid-burst | Bounded retry/backoff and recovery |
+| Worker scale-out | Add pods with realistic startup delay | Accurate warm-up and drain timing |
+| Worker scale-in | Terminate mid-flight | Clean ACK/reply/checkpoint/idempotency |
+| Broker outage | Pause/bounce broker | Durable input/recovery; zero duplicate side effects |
+| Manager crash | Kill while partitions run | Clean quiesce/fencing and valid restart |
+| Post-commit reply loss | Drop reply right after DB COMMIT | Replay creates zero duplicates |
+| Retention expiry | Age backlog past budget in staging | Explicit alert/fail; zero silent data loss |
+| Snapshot mutation | Add records after seal | Never leaks into a restarting `JobInstance` |
 
-### 15.2. Cần fault injection đúng điểm
+### 15.2. Inject Faults at the Right Boundary
 
-Ném exception **bên trong `ItemWriter.write`** khi DB transaction chưa commit thường làm rollback, **không** chứng minh được kịch bản **commit thành công nhưng reply/ack mất**. Muốn thử trường hợp thứ hai, dùng fault hook/network proxy sau khi quan sát DB commit rồi chặn reply, kill worker hoặc làm broker mất đường return.
+Throwing an exception **inside `ItemWriter.write`** before DB commit rolls back the transaction—it **does not** test **commit succeeded but reply/ack lost**. To test that case, hook a network proxy or fault injector after observing DB commit to drop replies, kill the worker, or sever broker return paths.
 
-Tương tự, để mô phỏng lag do load balancer hoặc database failover, phải kiểm chứng **event được tiêu thụ đúng nguồn, không duplicate và checkpoint khôi phục được**, không chỉ xem số lần retry.
+Similarly, when simulating load-balancer lags or DB failovers, verify **events come from the right source, produce zero duplicates, and restore checkpoints**—not merely retry counts.
 
-### 15.3. Assertion cho mọi kịch bản
+### 15.3. Assertions for Every Scenario
 
-- Không có **silent data loss**: input IDs trong snapshot được cover đúng policy.
-- Không có **unexpected business duplication**: unique IDs/version và side effects đúng.
-- Backlog **không tăng vô hạn** sau khi tải trở lại mức mà service rate có headroom.
-- Queue capacity và timeout/rejection có behavior đo được, không swallow errors.
-- `JobRepository` giữ một JobInstance cho restart, không tự tăng identifying `run.id`.
-- Các completed partitions không bị chạy lại ngoài cấu hình cho phép.
-- Worker concurrency, DB/API quota và memory không vượt resource budget.
-- Autoscaler không thêm workers khi sink đã bão hòa mà không có policy.
-- Đạt SLA freshness và recovery time theo các ngưỡng được định nghĩa.
-- Đối soát source/business totals và trạng thái publish trước khi báo PASS.
+- Zero **silent data loss**: all input IDs in the snapshot are covered per policy.
+- Zero **unexpected business duplication**: unique IDs/versions and side effects match.
+- Backlog **does not grow unboundedly** once load returns below service capacity.
+- Queue capacity and timeout/rejection paths exhibit measurable behavior without swallowing errors.
+- `JobRepository` preserves one `JobInstance` for restarts without auto-incrementing identifying `run.id`.
+- Completed partitions do not rerun unexpectedly.
+- Worker concurrency, DB/API quotas, and memory remain within resource budgets.
+- Autoscalers do not add workers when sinks are saturated without policy safeguards.
+- Freshness and recovery-time SLAs pass defined thresholds.
+- Reconcile source/business totals and publish states before reporting PASS.
 
-## 16. Benchmark công bằng: thay một biến mỗi lần
+## 16. Fair Benchmarking: Change One Variable per Run
 
-Giả sử 60 triệu records được xử lý trên một hạ tầng cố định. Bảng **hoàn toàn giả định**:
+Suppose 60 million records run on fixed infrastructure. This table is **purely hypothetical**:
 
-| Chiến lược | Workers | Tổng runtime | Throughput hiệu dụng | Ghi chú |
+| Strategy | Workers | Total Runtime | Effective Throughput | Notes |
 | --- | ---: | ---: | ---: | --- |
-| Step tuần tự | 1 | 300 phút | ~3.333 records/s | Baseline |
-| Partitioning | 4 | 118 phút | ~8.475 records/s | Còn headroom |
-| Partitioning | 8 | 75 phút | ~13.333 records/s | Hiệu quả |
-| Partitioning | 16 | 68 phút | ~14.706 records/s | Gần trần DB |
-| Partitioning | 32 | 74 phút | ~13.514 records/s | Lock/IO contention |
+| Sequential step | 1 | 300 min | ~3,333 records/s | Baseline |
+| Partitioning | 4 | 118 min | ~8,475 records/s | Headroom remains |
+| Partitioning | 8 | 75 min | ~13,333 records/s | Efficient |
+| Partitioning | 16 | 68 min | ~14,706 records/s | Near DB ceiling |
+| Partitioning | 32 | 74 min | ~13,514 records/s | Lock/I/O contention |
 
-Bảng có giá trị **minh họa quan hệ hiệu năng**, không phải số liệu Spring Batch chính thức. Các mức throughput được làm tròn từ `60.000.000 / (runtime_minutes × 60)`. Trên production, thêm workers có thể cải thiện hoặc suy giảm khác tùy database, network và input skew.
+This table **illustrates performance relationships**, not official Spring Batch benchmarks. Throughputs are rounded from `60,000,000 / (runtime_minutes × 60)`. In production, adding workers may scale differently depending on database, network, and input skew.
 
-Để so sánh chính xác:
+For accurate comparisons:
 
-1. Giữ **cùng manifest/snapshot**, parser, schema và business rules.
-2. Chạy warm-up có kiểm soát, dán nhãn cold/warm cache.
-3. Thử 1–2–4–8–16 workers rồi chỉ tăng thêm khi số đo cho thấy headroom.
-4. Giữ chunk size cố định khi so worker count; sau đó tune chunk size riêng.
-5. Ghi cả total runtime, business throughput, DB commit P95, CPU/GC, queue age và retry rate.
-6. Test **normal steady load, ramp, step burst và sustained peak** riêng biệt.
-7. Lặp lại nhiều lần, không lấy run nhanh nhất làm mức bảo đảm.
-8. Đo time-to-scale và drain time, không chỉ steady-state throughput.
-9. Thử failure/restart với cùng repository/snapshot, không xóa metadata giữa hai lần.
-10. Chọn cấu hình đạt SLA với **headroom**, không chọn thread count cho số benchmark cao nhất nếu error rate/consistency xấu.
+1. Hold **the same manifest/snapshot**, parser, schema, and business rules constant.
+2. Perform controlled warm-ups and label cold/warm cache states.
+3. Sweep 1–2–4–8–16 workers, scaling higher only when measurements show headroom.
+4. Keep chunk size fixed while sweeping worker counts; tune chunk size separately afterward.
+5. Capture total runtime, business throughput, DB commit P95, CPU/GC, queue age, and retry rates.
+6. Test **normal steady load, ramp, step burst, and sustained peak** separately.
+7. Repeat runs multiple times; never treat the fastest run as a guarantee.
+8. Measure time-to-scale and drain time, not steady-state throughput alone.
+9. Test failures/restarts against the same repository/snapshot without wiping metadata between attempts.
+10. Choose a configuration meeting SLAs with **headroom**—not the thread count with the highest benchmark number if errors or consistency degrade.
 
-### 16.1. Đo throughput nào mới có ý nghĩa?
+### 16.1. Which Throughput Metric Is Actually Meaningful?
 
-| Chỉ số | Có thể bị “thổi phồng” vì |
+| Metric | Can Be Inflated By |
 | --- | --- |
-| `readCount/s` | Đọc xong nhưng writer fail hoặc skip |
-| `processor calls/s` | Retry xử lý lại item nhiều lần |
-| `broker publish/s` | Request accepted nhưng worker chưa commit |
-| `ACK/s` | Có thể là transport ack trước publish/business sink |
-| `writeCount/s` | Không nhất thiết bằng unique rows trong external sink |
-| **unique committed business records/s** | Gần mục tiêu nhất nhưng cần định nghĩa filter/updates |
-| **published business snapshots/s** | Phù hợp khi đầu ra phải qua đối soát toàn batch |
+| `readCount/s` | Reading fast while writer fails or skips |
+| `processor calls/s` | Retries reprocessing items multiple times |
+| `broker publish/s` | Requests accepted before workers commit |
+| `ACK/s` | Transport ACKs before publishing or committing to business sink |
+| `writeCount/s` | Differs from unique rows in external sinks |
+| **unique committed business records/s** | Closest to business truth; still define filtering/updates clearly |
+| **published business snapshots/s** | Best when outputs require whole-batch reconciliation |
 
-Ở job có filter/skip hợp lệ, **output count** không bắt buộc bằng input count; phải có bảng rule để giải thích chênh lệch. Thông lượng đúng là throughput theo **hợp đồng nghiệp vụ**, không chỉ theo counter kỹ thuật.
+When valid filters or skips exist, **output count** need not equal input count; maintain explicit rule tables explaining differences. True throughput reflects **the business contract**, not raw technical counters.
 
-## 17. Theo dõi peak và burst trong production
+## 17. Monitoring Peaks and Bursts in Production
 
-### 17.1. Metric nên có
+### 17.1. Metrics to Collect
 
-| Metric đề xuất | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `arrival_records_per_second` | Tốc độ dữ liệu đi vào theo nhiều cửa sổ |
-| `committed_records_per_second` | Tốc độ kết quả được commit thành công |
-| `unique_business_records_per_second` | Throughput nghiệp vụ sau dedup |
-| `ingest_bytes_per_second` | Tải network/storage của payload |
-| `queue_depth` | Số work units đang chờ |
-| `oldest_message_age_seconds` | Tail freshness và backlog age |
-| `inflight_chunks` | Work units chưa có kết quả theo protocol |
-| `consumer_unacked_count` | Messages đã giao nhưng chưa ACK |
-| `executor_active_threads` | Work đang chạy trên từng pool |
-| `executor_queue_size` | Tasks chờ trong JVM |
-| `executor_rejected_total` | Work bị từ chối cần điều tra |
-| `db_pool_pending_connections` | Tắc nghẽn lấy connection |
-| `db_commit_p95_seconds` | Writer DB đang chậm |
-| `api_429_503_total` | Quota/availability của downstream |
-| `retry_attempts_total` | Amplification do retries |
-| `partition_duration_p95` | Straggler/partition skew |
-| `job_execution_duration_seconds` | SLA chạy job |
-| `backlog_drain_eta_seconds` | Ước lượng thời gian giải phóng hàng chờ |
-| `reconciliation_mismatch_total` | Mismatch dữ liệu — cảnh báo correctness |
-| `autoscaling_time_to_ready_seconds` | Độ trễ scale-out thực |
-| `batch_restart_recovery_seconds` | RTO sau lỗi |
+| `arrival_records_per_second` | Data ingestion rate across multiple windows |
+| `committed_records_per_second` | Successfully committed result rate |
+| `unique_business_records_per_second` | Deduplicated business throughput |
+| `ingest_bytes_per_second` | Network/storage payload load |
+| `queue_depth` | Waiting work units |
+| `oldest_message_age_seconds` | Tail freshness and backlog age |
+| `inflight_chunks` | Unresolved work units per protocol |
+| `consumer_unacked_count` | Delivered but unACKed messages |
+| `executor_active_threads` | Active work per thread pool |
+| `executor_queue_size` | Tasks queued in JVM |
+| `executor_rejected_total` | Rejected tasks needing investigation |
+| `db_pool_pending_connections` | Connection acquisition bottleneck |
+| `db_commit_p95_seconds` | Writer DB slowdown |
+| `api_429_503_total` | Downstream quota/availability issues |
+| `retry_attempts_total` | Amplification from retries |
+| `partition_duration_p95` | Stragglers / partition skew |
+| `job_execution_duration_seconds` | Job runtime SLA |
+| `backlog_drain_eta_seconds` | Estimated queue drain time |
+| `reconciliation_mismatch_total` | Data mismatch — correctness alert |
+| `autoscaling_time_to_ready_seconds` | Real scale-out latency |
+| `batch_restart_recovery_seconds` | Post-failure RTO |
 
-Các metric names là **đề xuất**, không phải mặc định Spring Batch/Micrometer/RabbitMQ/Kafka đều có đúng tên. Tránh gắn mỗi `businessRecordId`/`JobExecutionId` làm metric label cardinality cao; giữ ID ở logs/traces và business audit có kiểm soát.
+These metric names are **suggestions**, not defaults emitted identically by Spring Batch, Micrometer, RabbitMQ, or Kafka. Never attach `businessRecordId` or `JobExecutionId` as high-cardinality labels; keep IDs in controlled logs/traces and business audits.
 
-### 17.2. Những tín hiệu cần alert cùng nhau
+### 17.2. Signals to Alert on Together
 
-- `arrivalRate > committedRate` kéo dài **và** oldest queue age tăng.
-- Queue gần capacity nhưng `executorActive` thấp: có thể listener lỗi/route sai.
-- Worker active cao, DB pending tăng, throughput giảm: downstream saturation.
-- Retry/redelivery tăng nhưng unique business output không tăng.
-- Auto-scale thêm workers nhưng committed throughput không cải thiện.
-- Snapshot mới đang chờ vượt freshness SLA; scheduler backlog cũ chưa drain.
-- JobExecution vẫn `STARTED` quá budget trong khi worker pod đã chết.
-- DLQ depth/oldest age tăng, missing replies và timeout.
-- Sau restart, reconciliation mismatch hoặc duplicate business effects tăng.
+- Sustained `arrivalRate > committedRate` **and** rising oldest queue age.
+- Queue near capacity while `executorActive` stays low: possible broken listener or routing.
+- High active workers, rising DB pending connections, falling throughput: downstream saturation.
+- Rising retries/redeliveries without rising unique business outputs.
+- Autoscaler adding workers with flat committed throughput.
+- New snapshots waiting past freshness SLA because old scheduled backlogs have not drained.
+- `JobExecution` stuck `STARTED` past budget while worker pods already died.
+- Rising DLQ depth/oldest age, missing replies, and timeouts.
+- Post-restart reconciliation mismatches or duplicate business effects.
 
-**Queue depth thấp không phải bằng chứng pipeline rảnh** nếu consumer prefetch nhiều messages chưa ACK hoặc một partition lớn đang giữ critical path.
+**Low queue depth does not prove an idle pipeline** if consumers prefetched unACKed messages or one huge partition holds the critical path.
 
-### 17.3. Ước lượng drain ETA theo thực đo
+### 17.3. Estimating Drain ETA Empirically
 
 ```text
 if committedRate <= newArrivalRate:
-    drainETA = ∞  (không tự hết theo tốc độ hiện tại)
+    drainETA = ∞  (will not drain at current speed)
 else:
     drainETA ≈ backlog / (committedRate - newArrivalRate)
 ```
 
-ETA chỉ có giá trị khi tốc độ tương đối ổn định trong cửa sổ ước lượng, không bị giới hạn bởi retention mới, retries hoặc scheduler tạo thêm Jobs. Khi error rate tăng hoặc autoscale đang warm-up, nên hiển thị **ETA không chắc chắn** thay vì hứa thời điểm cụ thể.
+ETA holds only while rates stay fairly steady over the window and are not disrupted by retention expiry, retries, or new scheduler launches. While error rates spike or autoscale is warming up, report **uncertain ETA** instead of promising a fixed completion time.
 
-## 18. Case study: flash sale và 24 batch windows tồn đọng
+## 18. Case Study: Flash Sale and 24 Backlogged Batch Windows
 
-Một nền tảng thương mại điện tử có pipeline cập nhật warehouse theo **cửa sổ 5 phút**. Ngày thường mỗi cửa sổ chứa 600.000 events (2.000 events/s). Trong flash sale kéo dài 10 phút, nguồn phát 12.000 events/s; hai windows tương ứng chứa tổng 7,2 triệu events. Năng lực warehouse ghi ổn định là 5.000 events/s, hạn mức DB connection cố định.
+An e-commerce platform updates its warehouse in **5-minute windows**. Normally each window holds 600,000 events (2,000 events/s). During a 10-minute flash sale, ingestion jumps to 12,000 events/s; two windows total 7.2 million events. Sustainable warehouse write capacity is 5,000 events/s with a fixed DB connection cap.
 
-### 18.1. Thiết kế ban đầu
+### 18.1. Initial Design
 
-1. Scheduler phát JobInstance mỗi 5 phút ngay cả khi job trước chưa xong.
-2. Mỗi job mở pool tám workers và queue dài; nhiều Jobs cùng giữ DB connections.
-3. Event bị biến đổi nhiều lần do retry khi database timeout.
-4. Một vài source files bị thêm mới trong lúc job đang chạy, `Partitioner` scan lại listing khi restart.
-5. Đội vận hành tăng workers lên 64 và tưởng throughput sẽ tăng tương ứng.
-6. Broker backlog tăng, JobRepository và DB sink đều chậm; report bị trễ, khó đối soát.
+1. The scheduler launches a `JobInstance` every 5 minutes even while prior jobs are still running.
+2. Each job opens an 8-worker pool and long queue; overlapping jobs exhaust DB connections.
+3. Events are transformed repeatedly due to database timeout retries.
+4. New source files arrive mid-run, and the `Partitioner` rescans the directory on restart.
+5. Operations scales workers to 64 expecting proportional throughput gains.
+6. Broker backlogs climb, `JobRepository` and DB sink crawl, reports miss deadlines, and reconciliation stalls.
 
-### 18.2. Thiết kế cải thiện
+### 18.2. Improved Design
 
-1. **Seal từng input window** thành manifest có `businessWindowId`, bounds và nguồn bất biến.
-2. Lưu windows chờ trong một registry bền vững; dùng **admission control** không cho hàng chục jobs tranh cùng DB vượt quota.
-3. Burst có thể làm backlog tăng dự kiến 4,2 triệu events trong 10 phút ở capacity 5.000 events/s; phải tính trước retention và SLA.
-4. Chọn mức group/partition count từ file sizes, record costs và JobRepository overhead; không tái chia JobInstance đang restart.
-5. Dùng bounded workers và read/writer pools; ưu tiên **committed warehouse throughput**, không tăng thread theo backlog khi DB bão hòa.
-6. Với API phụ trợ, dùng per-service rate limiting, bounded retry và jitter.
-7. Nếu lịch flash sale đã biết, **pre-warm capacity** trước sự kiện; nếu API/DB không thể tăng, điều chỉnh kế hoạch drain hoặc nghiệp vụ freshness SLA.
-8. Khi một worker commit nhưng mất reply, writer UPSERT/idempotency chặn duplicate; manager không tạo fake success.
-9. Theo dõi queue oldest age, time-to-drain, active jobs, per-partition stragglers và reconciliation.
-10. Publish warehouse snapshot chỉ sau khi **mọi window/partition bắt buộc hoàn tất** và output được đối soát.
-11. Với late arrivals sau window seal, chạy next window/correction workflow, không mở rộng phạm vi JobInstance đã có checkpoint.
+1. **Seal each input window** into a manifest with `businessWindowId`, bounds, and immutable inputs.
+2. Store pending windows in a durable registry; apply **admission control** so overlapping jobs never exceed DB quotas.
+3. Expect ~4.2 million events of added backlog across 10 minutes at 5,000 events/s capacity; size retention and SLAs upfront.
+4. Choose partition/group counts from file sizes, record costs, and `JobRepository` overhead; never reslice a restarting `JobInstance`.
+5. Use bounded workers and read/write pools; prioritize **committed warehouse throughput** instead of adding threads during DB saturation.
+6. For auxiliary APIs, apply per-service rate limiting, bounded retries, and jitter.
+7. When flash sale schedules are known, **pre-warm capacity** ahead of the event; if API/DB cannot scale, adjust drain expectations or business freshness SLAs.
+8. When a worker commits and loses its reply, writer UPSERT/idempotency blocks duplicates; the manager never fakes success.
+9. Monitor oldest queue age, time-to-drain, active jobs, per-partition stragglers, and reconciliation.
+10. Publish warehouse snapshots only after **all required windows/partitions finish** and outputs pass reconciliation.
+11. Route late arrivals after window seal to the next window or a correction workflow without mutating checkpointed `JobInstance` scopes.
 
-### 18.3. Đánh giá kết quả
+### 18.3. Evaluating Outcomes
 
-Một thiết kế được coi là tốt khi:
+The design succeeds when:
 
-- Burst không làm vượt resource budget hoặc mất dữ liệu chưa được ghi bền vững.
-- Sau burst backlog được tiêu trong SLA dự kiến.
-- Steady-state committed throughput và tail latency ổn định.
-- RTO sau lỗi không vượt giới hạn vận hành.
-- Mọi `businessWindowId` có trace từ input snapshot tới published output.
-- Không có unexpected duplicate business rows hoặc side effects.
-- Không cần tăng worker vô hạn để giải quyết bottleneck cố định ở database.
+- Bursts never breach resource budgets or lose unpersisted data.
+- Post-burst backlogs drain within expected SLAs.
+- Steady-state committed throughput and tail latency stay stable.
+- Post-failure RTO stays within operational limits.
+- Every `businessWindowId` traces cleanly from input snapshot to published output.
+- Zero unexpected duplicate business rows or external side effects occur.
+- No infinite worker scaling is needed to mask a fixed database bottleneck.
 
-**Không có cấu hình “8 workers, queue 16” tối ưu cho mọi tổ chức.** Những con số chỉ là ví dụ; quyết định cuối cùng phải dựa trên workload và benchmark thực.
+**There is no universal "8 workers, queue 16" configuration.** Numbers are illustrative only; final choices must rest on your workload and real benchmarks.
 
-## 19. Sai lầm phổ biến
+## 19. Common Pitfalls
 
-| Nhận định | Điều cần nhớ |
+| Claim | What to Remember |
 | --- | --- |
-| “Daily average đủ để sizing.” | Peak/burst phải đo theo cửa sổ ngắn và durataion. |
-| “Burst 12.000/s nghĩa phải xử lý ngay 12.000/s.” | Phụ thuộc SLA, khả năng buffer và drain time. |
-| “Queue lớn làm consumer nhanh hơn.” | Queue chỉ lưu chờ; không tăng sink capacity. |
-| “Không có lỗi nghĩa hệ thống chịu peak tốt.” | Có thể dữ liệu còn backlog hàng giờ và trễ publish. |
-| “Tăng workers luôn tăng throughput.” | DB/API quota, network, locks có thể bão hòa. |
-| “`gridSize(8)` luôn tạo đúng tám partitions.” | Nó chỉ là hint cho `Partitioner`. |
-| “Tăng chunk size lên 1.000 nghĩa 1.000 thread.” | Chunk size là item/transaction, khác concurrency. |
-| “`throttleLimit` là lời giải chuẩn trên mọi Spring Batch version.” | Deprecated từ Spring Batch 5.0; xem API/step operations theo version. |
-| “Pool max=32 luôn chạy 32 threads.” | Queue/core pool policy có thể giữ concurrency thấp hơn. |
-| “CallerRunsPolicy chắc chắn bảo vệ trần workers.” | Thread submit có thể chạy thêm công việc, tạo deadlock nếu dùng sai. |
-| “Prefetch 2 thì manager chỉ publish hai chunks.” | Prefetch giới hạn delivery chưa ACK của consumer, không giới hạn producer. |
-| “Publisher confirm là worker đã commit DB.” | Broker receipt khác business completion. |
-| “Autoscaler có nghĩa burst không cần buffer.” | Phát hiện/startup/warm-up luôn có độ trễ. |
-| “Scale-in không ảnh hưởng correctness.” | In-flight chunk có thể redeliver hoặc mất reply. |
-| “Retry càng mạnh thì job càng sớm hồi phục.” | Retry storm có thể làm sink tệ hơn. |
-| “Queue rỗng nghĩa không còn work.” | Có thể còn in-flight, unacked hoặc straggler. |
-| “Job COMPLETED nghĩa không có duplicate.” | Phải đối soát unique business IDs và side effects. |
-| “Khi peak có thể chia lại partition lúc restart.” | Thay mapping có thể làm checkpoint sai. |
-| “Tăng `run.id` là cách restart nhanh.” | Có thể tạo JobInstance mới và xử lý lại toàn bộ. |
-| “Backpressure thay thế idempotency.” | Backpressure giới hạn tải; idempotency bảo vệ replay. |
-| “Drop message khi quá tải chấp nhận được cho mọi batch.” | Chỉ hợp lệ nếu business contract cho phép mất dữ liệu. |
+| "Daily average is enough for sizing." | Peaks/bursts must be measured over short windows and durations. |
+| "A 12,000/s burst means we must sustain 12,000/s immediately." | Depends on SLA, buffering capability, and drain time. |
+| "Bigger queues make consumers faster." | Queues only store waiting work; they do not add sink capacity. |
+| "Zero errors means the system handled the peak well." | Data may sit backlogged for hours and miss publish SLAs. |
+| "Adding workers always raises throughput." | DB/API quotas, network, and locks can saturate. |
+| "`gridSize(8)` always creates eight partitions." | It is merely a hint to `Partitioner`. |
+| "Raising chunk size to 1,000 means 1,000 threads." | Chunk size governs items/transaction, not concurrency. |
+| "`throttleLimit` works uniformly across Spring Batch versions." | Deprecated since Spring Batch 5.0; check version-specific APIs/`stepOperations`. |
+| "Pool max=32 always runs 32 threads." | Queue/core pool policies may hold concurrency lower. |
+| "`CallerRunsPolicy` safely caps worker load." | Submitting threads execute tasks themselves and can cause deadlocks if misused. |
+| "Prefetch 2 restricts the manager to publishing two chunks." | Prefetch caps consumer unACKed deliveries, not producer publishing. |
+| "Publisher confirm means the worker committed to DB." | Broker receipt differs from business completion. |
+| "Autoscaling removes the need for burst buffers." | Detection, startup, and warm-up always incur delay. |
+| "Scale-in never affects correctness." | In-flight chunks can redeliver or lose replies. |
+| "More aggressive retries recover jobs faster." | Retry storms can crush struggling sinks. |
+| "Empty queue means zero remaining work." | In-flight, unACKed, or straggler partitions may remain. |
+| "Job `COMPLETED` guarantees zero duplicates." | Reconcile unique business IDs and side effects. |
+| "Repartition on restart during a peak." | Changing mappings corrupts checkpoints. |
+| "Increment `run.id` for a quick restart." | Creates a brand-new `JobInstance` and reprocesses everything. |
+| "Backpressure replaces idempotency." | Backpressure limits load; idempotency protects replays. |
+| "Dropping messages on overload works for any batch." | Valid only if the business contract explicitly permits data loss. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Peak tới 12.000 records/s trong 10 phút, worker chỉ hoàn tất 5.000 records/s. Backlog tăng thêm bao nhiêu?
+**Q1.** Peak reaches 12,000 records/s for 10 minutes while workers finish only 5,000 records/s. How much backlog accumulates?
 
-*Gợi ý:* `(12.000 − 5.000) × 600 = 4.200.000 records`.
+*Hint:* `(12,000 − 5,000) × 600 = 4,200,000 records`.
 
-**Câu 2.** Sau peak, arrival còn 2.000 records/s, completion vẫn 5.000 records/s. 4,2 triệu backlog cần bao lâu để hết theo mô hình lý tưởng?
+**Q2.** Afterward, arrivals drop to 2,000 records/s while completion remains 5,000 records/s. Ideally, how long does draining 4.2M backlog take?
 
-*Gợi ý:* `4.200.000 / (5.000 − 2.000) = 1.400 giây ≈ 23 phút 20 giây`.
+*Hint:* `4,200,000 / (5,000 − 2,000) = 1,400 seconds ≈ 23 minutes 20 seconds`.
 
-**Câu 3.** Queue chỉ chứa được 2 triệu records. Với backlog tăng 7.000 records/s, sau bao lâu đầy từ trạng thái rỗng?
+**Q3.** A queue holds at most 2 million records. Building backlog at 7,000 records/s from empty, when does it fill?
 
-*Gợi ý:* Khoảng `286 giây`, tức 4 phút 46 giây.
+*Hint:* About `286 seconds`, or 4 minutes 46 seconds.
 
-**Câu 4.** Vì sao tăng workers từ 8 lên 32 có thể khiến runtime lâu hơn?
+**Q4.** Why can raising workers from 8 to 32 lengthen runtime?
 
-*Gợi ý:* Sink đã bão hòa; thêm connections/locks/retry và context switching làm giảm throughput thực.
+*Hint:* The sink is saturated; extra connections, locks, retries, and context switching reduce effective throughput.
 
-**Câu 5.** `gridSize(8)` có bảo đảm Spring Batch chỉ chạy tám partitions không?
+**Q5.** Does `gridSize(8)` guarantee Spring Batch runs only eight partitions?
 
-*Gợi ý:* Không. Custom partitioner có thể trả nhiều hơn; executor/handler quyết định concurrency và dispatch.
+*Hint:* No. Custom partitioners can return more; executors and handlers control dispatch and concurrency.
 
-**Câu 6.** Worker commit DB thành công nhưng manager không nhận chunk reply. Vì sao backlog có thể xuất hiện lại?
+**Q6.** A worker commits to the DB, yet the manager never receives the chunk reply. Why can backlog reappear?
 
-*Gợi ý:* Manager/broker có thể redeliver; cần correlation, idempotent sink và recovery theo JobInstance.
+*Hint:* Manager/broker redelivery requires correlation, idempotent sinks, and `JobInstance`-level recovery.
 
-**Câu 7.** Một burst chỉ kéo dài 20 giây trong khi autoscaler cần hai phút mới có worker sẵn sàng. Autoscaler có hấp thụ hoàn toàn burst không?
+**Q7.** A burst lasts 20 seconds while autoscaling takes two minutes to ready new workers. Will autoscaling absorb the burst?
 
-*Gợi ý:* Không. Cần pre-warm hoặc durable buffer/admission đủ cho khoảng trễ, rồi drain.
+*Hint:* No. You need pre-warming or durable buffers/admission covering that startup lag before draining.
 
-**Câu 8.** Khi queue depth giảm về 0, có thể tuyên bố job hoàn thành đầy đủ không?
+**Q8.** Once queue depth hits 0, can you declare the job completely finished?
 
-*Gợi ý:* Không. Message có thể còn unacked/in-flight, partition straggler hoặc downstream effects chưa publish; cần JobRepository và business reconciliation.
+*Hint:* No. Messages may remain unACKed/in-flight, straggler partitions may still run, or downstream outputs may not be published yet; check `JobRepository` and business reconciliation.
 
-## 21. Checklist triển khai production
+## 21. Production Deployment Checklist
 
-- [ ] Đã đo arrival rate/committed throughput theo nhiều resolution và đủ event mùa vụ.
-- [ ] Có peak/burst intensity, duration, payload distribution và processing-cost profile.
-- [ ] Định nghĩa business SLA theo **commit/publish hoàn tất**, không chỉ request accepted.
-- [ ] Đã tính backlog build, time-to-fill, drain time và retention budget.
-- [ ] Có headroom cho variable latency, retries và worker warm-up.
-- [ ] Queue/broker buffers có capacity/quotas và timeout/rejection policy rõ ràng.
-- [ ] Producer/admission thực sự nhận tín hiệu pause/block/slowdown khi downstream chậm.
-- [ ] Có durable source/manifest để không mất dữ liệu nếu queue đầy/JVM crash.
-- [ ] `TaskExecutor` pool/queue bounded, task rejection không bị discard im lặng.
-- [ ] Không coi `gridSize` là hard limit của partitioner hoặc toàn cluster.
-- [ ] `@StepScope` reader có source snapshot và unique deterministic order khi restart.
-- [ ] Có strategy cân bằng partition cost, tránh một file/range lớn thành straggler.
-- [ ] Thử chunk size và worker count độc lập, đo DB commit latency.
-- [ ] Có quota DB connections/API per pod và **tổng toàn cluster**.
-- [ ] Remote chunking có request/reply correlation, broker quota và in-flight budget.
-- [ ] RabbitMQ prefetch, Kafka lag/offset semantics được kiểm chứng nếu sử dụng.
-- [ ] Scheduler có global admission, không chạy đè vô hạn các business windows.
-- [ ] Autoscaling tính cả detection/startup/warm-up và scale-in safety.
-- [ ] Retry bounded/backoff/jitter, không có retry amplification giữa nhiều tầng.
-- [ ] Worker writer idempotent, có outbox/dedup khi gửi external side effects.
-- [ ] JobInstance/manifest và partition names giữ nguyên khi restart sau peak outage.
-- [ ] Đã kiểm thử sustained peak, short burst, repeated burst, backlog drain và resource saturation.
-- [ ] Đã inject DB/API 429/503, broker outage, worker crash và post-commit reply loss.
-- [ ] Có metric queue age, inflight, committed rate, retries, rejected tasks, resource saturation.
-- [ ] Có cảnh báo **reconciliation mismatch**, không chỉ throughput thấp.
-- [ ] Runbook nêu rõ stop/pause, quiesce/fence, drain, restart, đối soát và publish.
-- [ ] Business totals, unique record counts và output versions đúng trước khi công bố.
-- [ ] Đã benchmark dưới cùng snapshot, warm/cold cache rõ và số liệu đủ lặp lại.
+- [ ] Measured arrival rates and committed throughput across multiple resolutions and seasonal events.
+- [ ] Profiled peak/burst intensity, duration, payload sizes, and processing cost.
+- [ ] Anchored business SLAs to **commit/publish completion**, not request acceptance.
+- [ ] Calculated backlog growth, time-to-fill, drain time, and retention budgets.
+- [ ] Budgeted headroom for latency variance, retries, and worker warm-up.
+- [ ] Enforced queue/broker capacity quotas and explicit timeout/rejection policies.
+- [ ] Verified producers/admission respond to pause/block/slowdown signals when downstreams slow.
+- [ ] Maintained durable sources/manifests so full queues or JVM crashes never lose data.
+- [ ] Bounded `TaskExecutor` pools/queues; never silently discarded rejected tasks.
+- [ ] Avoided treating `gridSize` as a hard cap on partitioners or clusters.
+- [ ] Configured `@StepScope` readers with frozen snapshots and deterministic sort keys for restarts.
+- [ ] Balanced partition costs so single large files/ranges do not become stragglers.
+- [ ] Benchmarked chunk size and worker count independently while tracking DB commit latency.
+- [ ] Enforced DB connection and API quotas per pod and **cluster-wide**.
+- [ ] Implemented request/reply correlation, broker quotas, and in-flight budgets for remote chunking.
+- [ ] Verified RabbitMQ prefetch or Kafka lag/offset semantics if used.
+- [ ] Enforced global scheduler admission to prevent unbounded overlapping business windows.
+- [ ] Factored detection/startup/warm-up delays and scale-in safety into autoscaling.
+- [ ] Configured bounded retries with backoff/jitter without cross-layer retry amplification.
+- [ ] Built idempotent worker writers plus outboxes/deduplication for external side effects.
+- [ ] Kept `JobInstance`/manifests and partition names immutable across post-peak restarts.
+- [ ] Tested sustained peaks, short bursts, repeated bursts, backlog drains, and resource saturation.
+- [ ] Injected DB/API 429/503s, broker outages, worker crashes, and post-commit reply loss.
+- [ ] Monitored queue age, in-flight counts, committed rates, retries, rejected tasks, and saturation.
+- [ ] Added **reconciliation mismatch** alerts rather than alerting solely on low throughput.
+- [ ] Documented runbooks covering stop/pause, quiesce/fencing, drain, restart, reconciliation, and publishing.
+- [ ] Verified business totals, unique record counts, and output versions prior to release.
+- [ ] Benchmarked under identical snapshots with explicit cold/warm cache labels and repeatable runs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel flows, partitioning và remote chunking.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `TaskExecutor`, `gridSize` và `throttleLimit` deprecation.
-- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): manager/worker chunk requests, replies và partition handlers.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ExecutionContext`, `ItemStream` và restart.
-- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): `JdbcPagingItemReader`, paging và sort keys.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `ThreadPoolTaskExecutor`, pool sizing và task rejection.
-- [Spring Integration — Message Channels](https://docs.spring.io/spring-integration/reference/channel.html): channel adapters, bounded queues và handoff behavior.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): QoS/prefetch giới hạn unacked deliveries.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): transport ACK và publisher confirm.
-- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): `max.poll.records`, group liveness và offset semantics.
-- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): controller cadence, metrics và scale decisions.
-- [KEDA — Scalers](https://keda.sh/docs/latest/scalers/): event-driven scaling cho queue/lag metrics.
-- [PostgreSQL — INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): conditional UPSERT chống replay.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel flows, partitioning, and remote chunking.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `TaskExecutor`, `gridSize`, and `throttleLimit` deprecation.
+- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): manager/worker chunk requests, replies, and partition handlers.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ExecutionContext`, `ItemStream`, and restarts.
+- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): `JdbcPagingItemReader`, paging, and sort keys.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `ThreadPoolTaskExecutor`, pool sizing, and task rejection.
+- [Spring Integration — Message Channels](https://docs.spring.io/spring-integration/reference/channel.html): channel adapters, bounded queues, and handoff behavior.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): QoS/prefetch limiting unacked deliveries.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): transport ACKs and publisher confirms.
+- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): `max.poll.records`, group liveness, and offset semantics.
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): controller cadence, metrics, and scaling decisions.
+- [KEDA — Scalers](https://keda.sh/docs/latest/scalers/): event-driven scaling on queue/lag metrics.
+- [PostgreSQL — INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): conditional UPSERT guarding against replays.
 
-**Ghi nhớ:** **peak load** cho biết mức tải cao phải chuẩn bị, còn **burst** quyết định tốc độ backlog tích lũy và áp lực lên admission, queue và worker. Một pipeline Spring Batch được xem là mở rộng tốt khi **tiêu burst trong SLA, không vượt resource budget, không retry storm, không mất/trùng dữ liệu khi restart và có bằng chứng output nghiệp vụ đúng**. Hãy sizing dựa trên **committed throughput và bottleneck thật**, không dựa vào số thread hoặc publisher rate.
+**Takeaway:** **peak load** defines the high load you must prepare for, while **bursts** govern how fast backlogs grow and pressure admission, queues, and workers. A Spring Batch pipeline scales well when it **drains bursts within SLA, stays within resource budgets, avoids retry storms, neither drops nor duplicates data on restart, and proves exact business output**. Size systems around **committed throughput and real bottlenecks**, never thread counts or publisher rates.

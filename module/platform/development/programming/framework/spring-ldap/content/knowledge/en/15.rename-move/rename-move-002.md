@@ -1,12 +1,12 @@
-# Giữ hay bỏ old RDN value khi rename và move trong Spring LDAP
+# Keeping or Removing the Old RDN Value When Renaming and Moving in Spring LDAP
 
-Khi đổi tên một entry LDAP từ `uid=an,ou=people,dc=example,dc=org` sang `uid=an2,ou=people,dc=example,dc=org`, một câu hỏi quan trọng xuất hiện: **giá trị `uid: an` có còn nằm trong entry sau khi đổi tên hay không?** Câu trả lời gắn với cờ **`deleteOldRDN`** của thao tác LDAP **Modify DN**. Trong môi trường có tài khoản người dùng, nhóm và hệ thống đồng bộ, lựa chọn này có thể ảnh hưởng trực tiếp đến việc tìm kiếm theo UID cũ, định danh đăng nhập, dữ liệu tham chiếu và quy tắc cấp phát tên.
+When renaming an LDAP entry from `uid=an,ou=people,dc=example,dc=org` to `uid=an2,ou=people,dc=example,dc=org`, an important question arises: **does the `uid: an` value remain in the entry after the rename?** The answer is tied to the **`deleteOldRDN`** flag of the LDAP **Modify DN** operation. In environments with user accounts, groups, and synchronization systems, this choice can directly affect lookups by the old UID, login identities, reference data, and naming allocation rules.
 
-Bài học thuộc chương **Rename và move** của SPRING_LDAP. Chúng ta sẽ phân biệt **DN cũ** với **giá trị thuộc tính nằm trong RDN cũ**, tìm hiểu cờ `deleteOldRDN=true/false`, thao tác `LdapTemplate.rename(...)`, cách cấu hình và kiểm chứng hành vi của JNDI provider, ràng buộc schema, ACL, xử lý xung đột và kiểm thử trên LDAP server lab. Những nguyên tắc này cũng áp dụng khi triển khai bằng `LdapClient`, ODM hoặc API LDAP khác vì server vẫn thực thi ngữ nghĩa Modify DN.
+This lesson belongs to the **Rename and Move** chapter of SPRING_LDAP. We will distinguish the **old DN** from the **attribute value in the old RDN**, examine the `deleteOldRDN=true/false` flag, `LdapTemplate.rename(...)`, how to configure and verify JNDI provider behavior, schema constraints, ACLs, conflict handling, and testing on a lab LDAP server. These principles also apply when using `LdapClient`, ODM, or other LDAP APIs because the server still enforces Modify DN semantics.
 
-## 1. DN, RDN và attribute value không phải một thứ
+## 1. DN, RDN, and Attribute Value Are Not the Same Thing
 
-Giả sử LDAP server có cây thư mục (*DIT*):
+Suppose an LDAP server has the following directory tree (*DIT*):
 
 ~~~text
 dc=example,dc=org
@@ -20,7 +20,7 @@ dc=example,dc=org
     └── cn=app-editor
 ~~~
 
-Entry An:
+Entry for An:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -34,66 +34,66 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-Có ba khái niệm khác nhau:
+There are three distinct concepts:
 
-| Khái niệm | Giá trị minh họa | Vai trò |
+| Concept | Illustrative value | Role |
 | --- | --- | --- |
-| **DN** (*Distinguished Name*) | `uid=an,ou=people,dc=example,dc=org` | Tên đầy đủ xác định vị trí entry trong cây |
-| **RDN** (*Relative Distinguished Name*) | `uid=an` | Thành phần tên phân biệt entry với các entry cùng cha |
-| **RDN attribute value** | `an` trong thuộc tính `uid` | Giá trị thuộc tính tương ứng với thành phần RDN |
+| **DN** (*Distinguished Name*) | `uid=an,ou=people,dc=example,dc=org` | Full name identifying the entry's position in the tree |
+| **RDN** (*Relative Distinguished Name*) | `uid=an` | Naming component distinguishing the entry from siblings under the same parent |
+| **RDN attribute value** | `an` in the `uid` attribute | Attribute value corresponding to the RDN component |
 
-Sau khi đổi RDN thành `uid=an2`, DN mới là `uid=an2,ou=people,dc=example,dc=org`. Để tên mới hợp lệ, entry cần có giá trị `uid: an2` (server xử lý việc thêm giá trị RDN mới nếu cần). Nhưng xử lý `uid: an` cũ lại phụ thuộc `deleteOldRDN`.
+After changing the RDN to `uid=an2`, the new DN is `uid=an2,ou=people,dc=example,dc=org`. For the new name to be valid, the entry must have the value `uid: an2` (the server handles adding the new RDN value if needed). However, how the old `uid: an` is handled depends on `deleteOldRDN`.
 
-**Quy tắc cốt lõi:** trong cả hai lựa chọn giữ hoặc bỏ old RDN value, **DN cũ không còn là DN của entry sau khi rename thành công**. Giữ `uid: an` chỉ giữ **giá trị thuộc tính**, không tạo alias LDAP hay một entry thứ hai tại DN cũ.
+**Core rule:** under both options—keeping or removing the old RDN value—**the old DN is no longer the entry's DN after a successful rename**. Keeping `uid: an` only preserves the **attribute value**; it does not create an LDAP alias or a second entry at the old DN.
 
-## 2. LDAP Modify DN làm gì?
+## 2. What Does LDAP Modify DN Do?
 
-Giao thức LDAP mô tả thao tác đổi tên/di chuyển entry bằng **Modify DN request**. Những thành phần chính gồm:
+The LDAP protocol describes the entry rename/move operation using a **Modify DN request**. Its main components are:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `entry` | DN hiện tại của entry cần đổi tên hoặc chuyển vị trí |
-| `newrdn` | RDN mới; ví dụ `uid=an2` |
-| **`deleteoldrdn`** | Boolean quy định có bỏ các giá trị attribute từ RDN cũ hay không |
-| `newSuperior` *(tùy chọn)* | DN của parent mới khi di chuyển entry sang nhánh khác |
+| `entry` | Current DN of the entry to rename or relocate |
+| `newrdn` | New RDN; for example, `uid=an2` |
+| **`deleteoldrdn`** | Boolean specifying whether to remove attribute values from the old RDN |
+| `newSuperior` *(optional)* | DN of the new parent when moving the entry to another branch |
 
-Ví dụ ý định (biểu diễn logic, không phải cú pháp LDIF chính thức):
+Conceptual example (logical representation, not formal LDIF syntax):
 
 ~~~text
 entry        = uid=an,ou=people,dc=example,dc=org
 newrdn       = uid=an2
 deleteoldrdn = TRUE
-newSuperior  = (không thay đổi)
+newSuperior  = (unchanged)
 ~~~
 
-Nếu giữ giá trị cũ:
+If keeping the old value:
 
 ~~~text
 entry        = uid=an,ou=people,dc=example,dc=org
 newrdn       = uid=an2
 deleteoldrdn = FALSE
-newSuperior  = (không thay đổi)
+newSuperior  = (unchanged)
 ~~~
 
-Lệnh Modify DN **không đồng nghĩa** thao tác `modifyAttributes(...)` thông thường và cũng không phải `unbind(...)` để xóa entry. Nó thay đổi **tên và/hoặc vị trí** của entry, đồng thời xử lý các giá trị RDN theo cờ của giao thức.
+The Modify DN command is **not equivalent** to a regular `modifyAttributes(...)` operation, nor is it `unbind(...)` to delete an entry. It changes the **name and/or location** of the entry while processing RDN values according to the protocol flag.
 
-### Sơ đồ đổi tên
+### Rename Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Entry hiện tại: uid=an,ou=people"] --> B["LDAP Modify DN: newRDN=uid=an2"]
+    A["Current entry: uid=an,ou=people"] --> B["LDAP Modify DN: newRDN=uid=an2"]
     B --> C{"deleteOldRDN?"}
-    C -->|true| D["DN mới: uid=an2,ou=people\nuid: an2"]
-    C -->|false| E["DN mới: uid=an2,ou=people\nuid: an\nuid: an2"]
-    D --> F["DN uid=an,ou=people không còn là tên entry"]
+    C -->|true| D["New DN: uid=an2,ou=people\nuid: an2"]
+    C -->|false| E["New DN: uid=an2,ou=people\nuid: an\nuid: an2"]
+    D --> F["DN uid=an,ou=people is no longer the entry's name"]
     E --> F
 ~~~
 
-Sơ đồ sử dụng trường hợp đơn giản: trước khi đổi tên chỉ có một giá trị `uid: an`. Những thuộc tính khác và các giá trị UID thứ cấp, nếu có, vẫn cần được xét theo schema và chính sách server.
+The diagram illustrates the simple case where there is only one value `uid: an` before the rename. Other attributes and secondary UID values, if any, must still be evaluated against the schema and server policy.
 
-## 3. `deleteOldRDN=true`: bỏ giá trị thuộc RDN cũ
+## 3. `deleteOldRDN=true`: Removing the Old RDN Value
 
-Giả sử trạng thái trước:
+Suppose the initial state is:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -102,7 +102,7 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Thực hiện:
+Execute:
 
 ~~~text
 Modify DN:
@@ -110,7 +110,7 @@ Modify DN:
   deleteOldRDN = TRUE
 ~~~
 
-Trạng thái mong muốn sau thao tác thành công:
+Desired state after the operation succeeds:
 
 ~~~ldif
 dn: uid=an2,ou=people,dc=example,dc=org
@@ -119,15 +119,15 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Giá trị `uid: an` bị bỏ vì thuộc RDN cũ. Giá trị `uid: an2` được bảo đảm cho RDN mới. Nếu ứng dụng tìm người dùng bằng filter `(uid=an)`, entry này thông thường **không còn khớp** nếu nó không có giá trị UID cũ khác.
+The `uid: an` value is removed because it belonged to the old RDN. The `uid: an2` value is ensured for the new RDN. If an application searches for users with the filter `(uid=an)`, this entry will typically **no longer match** unless it has another old UID value.
 
-**Khi nào nên dùng?** Khi việc đổi UID có ý nghĩa **thu hồi định danh cũ**, và quy tắc nghiệp vụ chỉ muốn công nhận ID mới. Điều này thường phù hợp với hệ thống muốn tránh nhiều username đồng thời hoặc muốn ngừng nhận một alias đăng nhập cũ.
+**When should you use this?** When changing a UID means **revoking the old identifier**, and business rules require recognizing only the new ID. This is usually suitable for systems that want to avoid multiple simultaneous usernames or discontinue an old login alias.
 
-Tuy nhiên, cần khảo sát hệ thống phụ thuộc vào `uid=an`: ứng dụng cũ, đồng bộ, nhóm, tài liệu tham chiếu hoặc hệ thống quản lý định danh. Xóa giá trị cũ trước khi những nơi đó chuyển đổi có thể gây mất khả năng tra cứu.
+However, you must audit systems that depend on `uid=an`: legacy applications, sync jobs, groups, reference documents, or identity management systems. Removing the old value before those consumers switch over can break lookups.
 
-### Chú ý nếu thuộc tính đã có nhiều giá trị
+### Note When the Attribute Already Has Multiple Values
 
-Trước rename:
+Before rename:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -137,7 +137,7 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Sau đổi sang `uid=an2` với `deleteOldRDN=true`, giá trị `uid: an` thuộc RDN cũ bị bỏ; **`employee-104` không thuộc RDN cũ** nên không phải đối tượng bị xóa bởi cờ này. Kết quả dự kiến:
+After changing to `uid=an2` with `deleteOldRDN=true`, the `uid: an` value belonging to the old RDN is removed; **`employee-104` does not belong to the old RDN**, so it is not targeted for removal by this flag. Expected result:
 
 ~~~ldif
 dn: uid=an2,ou=people,dc=example,dc=org
@@ -147,11 +147,11 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Cờ này **không phải thao tác xóa toàn bộ thuộc tính `uid`**. Nó điều khiển các giá trị được xác định bởi RDN cũ; những giá trị khác không tự động bị xóa.
+This flag **does not delete the entire `uid` attribute**. It only governs the values specified by the old RDN; other values are not automatically removed.
 
-## 4. `deleteOldRDN=false`: giữ giá trị RDN cũ như một giá trị thuộc tính
+## 4. `deleteOldRDN=false`: Keeping the Old RDN Value as an Attribute Value
 
-Vẫn từ entry:
+Starting from the same entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -160,7 +160,7 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Thực hiện Modify DN với `newRDN=uid=an2`, `deleteOldRDN=false`. Trạng thái mong muốn:
+Execute Modify DN with `newRDN=uid=an2`, `deleteOldRDN=false`. Desired state:
 
 ~~~ldif
 dn: uid=an2,ou=people,dc=example,dc=org
@@ -170,95 +170,95 @@ cn: Nguyen Van An
 sn: Nguyen
 ~~~
 
-Những điểm quan trọng:
+Key points:
 
-- **DN hiện hành** là `uid=an2,ou=people,dc=example,dc=org`.
-- **Giá trị UID cũ** `an` vẫn ở trong thuộc tính `uid`.
-- Search filter `(uid=an)` **có thể vẫn trả entry mới**, nếu server cho phép tìm và matching rule của UID xem giá trị khớp.
-- **Lookup DN cũ** `uid=an,ou=people,...` không tự hoạt động. Việc giữ attribute value không tạo referral, alias entry hay chuyển hướng tên cũ.
+- **The current DN** is `uid=an2,ou=people,dc=example,dc=org`.
+- **The old UID value** `an` remains in the `uid` attribute.
+- Search filter `(uid=an)` **can still return the new entry**, if the server permits searching and the UID matching rule considers the value a match.
+- **Looking up the old DN** `uid=an,ou=people,...` does not work automatically. Keeping the attribute value does not create a referral, alias entry, or old-name redirect.
 
-**Khi nào nên dùng?** Khi ứng dụng chủ đích duy trì UID cũ như một giá trị tra cứu bổ sung hoặc cần giai đoạn chuyển tiếp khi đồng bộ định danh. Nhưng không nên dùng cờ này chỉ để “an toàn hơn” nếu chưa hiểu hệ quả: nó có thể giữ lại một identifier lẽ ra phải được thu hồi.
+**When should you use this?** When an application intentionally retains the old UID as an additional lookup value or requires a transition period during identity synchronization. However, do not use this flag simply to "be safer" without understanding the consequences: it can leave behind an identifier that was supposed to be revoked.
 
-### Rủi ro ở tính năng đăng nhập
+### Risks in Login Flows
 
-Nếu cơ chế xác thực tìm DN của người dùng bằng filter `(uid=<username>)` trước khi bind bằng mật khẩu, việc giữ `uid: an` có thể khiến username cũ vẫn tìm thấy cùng một entry. **Điều này không đồng nghĩa tự động đăng nhập được**, vì còn phụ thuộc các chính sách xác thực; nhưng nó có thể giữ một đường tra cứu mà nghiệp vụ định bỏ.
+If the authentication mechanism searches for a user's DN using the filter `(uid=<username>)` before binding with a password, keeping `uid: an` can allow the old username to still resolve to the same entry. **This does not automatically mean login will succeed**, as that still depends on authentication policies; however, it can preserve a lookup path that the business intended to retire.
 
-Nếu yêu cầu bảo mật là “sau đổi username, tên đăng nhập cũ không còn hợp lệ”, phải kiểm thử **luồng đăng nhập thực tế**, không chỉ xác nhận rằng DN đã thay đổi.
+If the security requirement states that "after changing a username, the old username is no longer valid," you must test the **actual login flow**, not just verify that the DN changed.
 
-## 5. Bảng so sánh: giữ hay bỏ old RDN value
+## 5. Comparison Table: Keeping vs. Removing the Old RDN Value
 
-| Kết quả sau rename từ `uid=an` sang `uid=an2` | `deleteOldRDN=true` | `deleteOldRDN=false` |
+| Result after renaming `uid=an` to `uid=an2` | `deleteOldRDN=true` | `deleteOldRDN=false` |
 | --- | --- | --- |
-| DN hiện hành | `uid=an2,ou=people,...` | `uid=an2,ou=people,...` |
-| DN cũ tiếp tục là DN của entry? | **Không** | **Không** |
-| Giá trị `uid: an2` | Có | Có |
-| Giá trị `uid: an` ban đầu | Bỏ, nếu không nằm trong RDN mới | Giữ |
-| Giá trị UID khác ngoài RDN cũ | Không tự xóa | Không tự xóa |
-| Search `(uid=an)` | Thường không khớp sau rename | Có thể tiếp tục khớp |
-| Lookup trực tiếp DN cũ | Không tự được bảo lưu | Không tự được bảo lưu |
-| Có thay thế cơ chế alias/redirect? | Không | Không |
-| Cần xét schema và ACL? | Có | Có |
-| Có thể ảnh hưởng đăng nhập hoặc đồng bộ? | Có | Có |
+| Current DN | `uid=an2,ou=people,...` | `uid=an2,ou=people,...` |
+| Does the old DN remain the entry's DN? | **No** | **No** |
+| Value `uid: an2` | Present | Present |
+| Original value `uid: an` | Removed, if not in the new RDN | Kept |
+| Other UID values outside the old RDN | Not automatically removed | Not automatically removed |
+| Search `(uid=an)` | Typically no longer matches after rename | Can continue to match |
+| Direct lookup of the old DN | Not automatically preserved | Not automatically preserved |
+| Does it replace an alias/redirect mechanism? | No | No |
+| Need to consider schema and ACLs? | Yes | Yes |
+| Can it affect login or synchronization? | Yes | Yes |
 
-**Một câu chốt:** `deleteOldRDN` quyết định **số phận của attribute value trong RDN cũ**, không quyết định có giữ lại **entry với DN cũ** hay không.
+**Bottom line:** `deleteOldRDN` determines the **fate of the attribute value in the old RDN**, not whether to keep **the entry at the old DN**.
 
-## 6. RDN có thể gồm nhiều attribute-value assertion (AVA)
+## 6. An RDN Can Consist of Multiple Attribute-Value Assertions (AVAs)
 
-Nhiều ví dụ dùng RDN đơn trị như `uid=an`, nhưng LDAP cho phép RDN nhiều thành phần, chẳng hạn:
+Many examples use a single-valued RDN like `uid=an`, but LDAP allows multi-valued RDNs, such as:
 
 ~~~text
 cn=An Nguyen+uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Trong Modify DN, server phải xử lý tập giá trị nằm trong RDN cũ và RDN mới theo ngữ nghĩa giao thức. Nếu `deleteOldRDN=true`, các giá trị cũ tương ứng được bỏ **trừ những giá trị cũng xuất hiện trong RDN mới**. Với `false`, những giá trị cũ được giữ.
+In Modify DN, the server must process the set of values in the old RDN and the new RDN according to protocol semantics. If `deleteOldRDN=true`, the corresponding old values are removed **except those that also appear in the new RDN**. With `false`, the old values are retained.
 
-Không tự viết code tách RDN bằng `split("+")` hoặc `split(",")`: dấu cộng, dấu phẩy có thể xuất hiện trong **giá trị đã escape**. Dùng parser/builder hiểu cú pháp LDAP DN.
+Do not write custom code to split RDNs using `split("+")` or `split(",")`: plus signs and commas can appear inside **escaped values**. Use a parser/builder that understands LDAP DN syntax.
 
-Ví dụ minh họa về tập RDN:
+Illustrative example of RDN sets:
 
 ~~~text
-RDN cũ: cn=An Nguyen+uid=an
-RDN mới: cn=Nguyen An+uid=an2
+Old RDN: cn=An Nguyen+uid=an
+New RDN: cn=Nguyen An+uid=an2
 
 deleteOldRDN=true:
-- Giá trị CN và UID cũ trong RDN được bỏ nếu không còn trong RDN mới.
-- Các giá trị của RDN mới được thêm nếu cần.
-- Attribute value không thuộc RDN cũ không bị cờ này nhắm tới.
+- Old CN and UID values in the RDN are removed if they are no longer in the new RDN.
+- New RDN values are added if needed.
+- Attribute values not belonging to the old RDN are not targeted by this flag.
 ~~~
 
-Cách server thực thi có thể bị ràng buộc bởi attribute syntax, matching rule, quyền sửa và object class. Trong sản phẩm, RDN nhiều thành phần nên được kiểm thử tường minh vì nhiều hệ thống quản trị thường chỉ sử dụng RDN đơn giản.
+How the server executes this can be constrained by attribute syntax, matching rules, modification permissions, and object classes. In production, multi-valued RDNs should be explicitly tested because many administrative tools typically only use simple RDNs.
 
-## 7. Schema có thể khiến lựa chọn giữ/bỏ không hợp lệ
+## 7. Schema Can Make Keeping or Removing Invalid
 
-`deleteOldRDN=false` không bảo đảm mọi rename đều thành công. Nếu thuộc tính dùng trong RDN được khai báo **`SINGLE-VALUE`**, việc vừa giữ giá trị cũ vừa thêm giá trị mới cho **cùng một thuộc tính** có thể vi phạm schema.
+`deleteOldRDN=false` does not guarantee that every rename will succeed. If the attribute used in the RDN is declared **`SINGLE-VALUE`**, keeping the old value while adding a new value for the **same attribute** can violate the schema.
 
-Ví dụ giả định attribute `employeeKey` là `SINGLE-VALUE`:
+Hypothetical example where `employeeKey` is `SINGLE-VALUE`:
 
 ~~~text
-Trước: employeeKey=E104
-Sau dự định: employeeKey=E105
-deleteOldRDN=false => cần giữ E104 và thêm E105
-=> có thể vi phạm SINGLE-VALUE
+Before: employeeKey=E104
+Intended after: employeeKey=E105
+deleteOldRDN=false => need to keep E104 and add E105
+=> may violate SINGLE-VALUE
 ~~~
 
-Ngược lại, `deleteOldRDN=true` cũng cần được xét. Nếu RDN đổi **loại thuộc tính** từ `cn=...` sang `uid=...` và việc bỏ giá trị `cn` làm mất giá trị `cn` cuối cùng, entry có thể vi phạm MUST của `person`/`inetOrgPerson`.
+Conversely, `deleteOldRDN=true` also requires care. If the RDN changes **attribute type** from `cn=...` to `uid=...` and removing the `cn` value eliminates the last `cn` value, the entry may violate the MUST requirement of `person`/`inetOrgPerson`.
 
-| Trường hợp | Rủi ro |
+| Scenario | Risk |
 | --- | --- |
-| Giữ hai giá trị trong attribute SINGLE-VALUE | `constraintViolation (19)` hoặc lỗi schema |
-| Bỏ giá trị `cn` cuối cùng của entry `person` | `objectClassViolation (65)` |
-| RDN mới dùng attribute không được object class cho phép | Lỗi schema |
-| RDN mới chứa giá trị sai syntax | `invalidDNSyntax (34)` hoặc `invalidAttributeSyntax (21)` |
-| Rename sang DN đã tồn tại | `entryAlreadyExists (68)` |
-| Thiếu quyền rename/move/sửa tên | `insufficientAccessRights (50)` |
+| Keeping two values in a SINGLE-VALUE attribute | `constraintViolation (19)` or schema error |
+| Removing the last `cn` value of a `person` entry | `objectClassViolation (65)` |
+| New RDN uses an attribute not allowed by the object class | Schema error |
+| New RDN contains a value with invalid syntax | `invalidDNSyntax (34)` or `invalidAttributeSyntax (21)` |
+| Renaming to an already existing DN | `entryAlreadyExists (68)` |
+| Missing rename/move/modify-name permissions | `insufficientAccessRights (50)` |
 
-**Không sửa lỗi schema bằng cách âm thầm chuyển cờ.** Cần hiểu mục đích nghiệp vụ, yêu cầu của object class và ràng buộc dữ liệu thực tế. Nếu nghiệp vụ cần hai định danh nhưng attribute đang là SINGLE-VALUE, có thể phải dùng một thuộc tính alias khác được schema cho phép, thay vì cố giữ cả hai dưới cùng attribute.
+**Do not fix schema errors by silently flipping the flag.** Understand the business purpose, object class requirements, and actual data constraints. If the business requires two identifiers while the attribute is `SINGLE-VALUE`, you may need to use another alias attribute permitted by the schema instead of trying to keep both under the same attribute.
 
-## 8. Spring LDAP: `LdapTemplate.rename(...)` và cờ deleteOldRDN
+## 8. Spring LDAP: `LdapTemplate.rename(...)` and the deleteOldRDN Flag
 
-Spring LDAP cung cấp `LdapTemplate.rename(oldDn, newDn)` để đổi tên hoặc chuyển entry theo mô hình JNDI. Ở mức ý tưởng, nó sử dụng khả năng rename của JNDI provider; API này **không có tham số Boolean `deleteOldRDN` trong lời gọi thông thường**.
+Spring LDAP provides `LdapTemplate.rename(oldDn, newDn)` to rename or move entries under the JNDI model. Conceptually, it uses the JNDI provider's rename capability; this API **does not have a Boolean `deleteOldRDN` parameter in standard calls**.
 
-Giả sử `ContextSource.base=dc=example,dc=org`:
+Assuming `ContextSource.base=dc=example,dc=org`:
 
 ~~~java
 import javax.naming.Name;
@@ -292,7 +292,7 @@ public class DirectoryRenameService {
 }
 ~~~
 
-Ví dụ dùng `LdapNameBuilder` để tránh lỗi escape RDN. Cả hai DN trong code đều **tương đối với base của `ContextSource`**:
+The example uses `LdapNameBuilder` to avoid RDN escaping mistakes. Both DNs in the code are **relative to the `ContextSource` base**:
 
 ~~~text
 oldDn: uid=an,ou=people
@@ -300,21 +300,21 @@ newDn: uid=an2,ou=people
 ContextSource.base: dc=example,dc=org
 ~~~
 
-**Câu hỏi cần kiểm chứng trước khi vận hành:** khi lời gọi `ldapTemplate.rename(...)` được chuyển xuống JNDI provider, provider đặt `deleteOldRDN` là true hay false?
+**Question to verify before going live:** when `ldapTemplate.rename(...)` is delegated down to the JNDI provider, does the provider set `deleteOldRDN` to true or false?
 
-Đừng tự suy luận từ tên phương thức `rename` rằng nó luôn giữ hoặc luôn xóa giá trị cũ trên mọi provider. Việc này phụ thuộc giao thức được gửi và cấu hình JNDI/LDAP client.
+Do not infer from the method name `rename` that it always keeps or always deletes the old value across every provider. This depends on the protocol message sent and the JNDI/LDAP client configuration.
 
-### Cấu hình của JNDI LDAP provider
+### JNDI LDAP Provider Configuration
 
-Với **JNDI LDAP provider thông dụng trên OpenJDK/Oracle JDK**, thuộc tính môi trường:
+With the **standard JNDI LDAP provider on OpenJDK/Oracle JDK**, the environment property:
 
 ~~~text
 java.naming.ldap.deleteRDN = true | false
 ~~~
 
-được dùng để điều khiển cờ `deleteOldRDN` khi rename. Giá trị mặc định của provider này thường là `true`, nhưng **không áp đặt giả định đó cho mọi JNDI provider và mọi cấu hình runtime**.
+is used to control the `deleteOldRDN` flag during a rename. This provider's default is typically `true`, but **do not enforce that assumption across every JNDI provider and every runtime configuration**.
 
-Khi tự khai báo bean `LdapContextSource` trong Spring, có thể đưa property này vào base environment:
+When declaring an `LdapContextSource` bean manually in Spring, you can pass this property into the base environment:
 
 ~~~java
 import java.util.Map;
@@ -339,8 +339,8 @@ public class LdapDirectoryConfiguration {
         source.setUserDn(bindDn);
         source.setPassword(password);
 
-        // Chính sách cho provider JNDI hỗ trợ thuộc tính này.
-        // false: đề nghị giữ old RDN attribute value sau rename.
+        // Policy for JNDI providers supporting this property.
+        // false: request keeping the old RDN attribute value after rename.
         source.setBaseEnvironmentProperties(
                 Map.of("java.naming.ldap.deleteRDN", "false"));
 
@@ -349,7 +349,7 @@ public class LdapDirectoryConfiguration {
 }
 ~~~
 
-Cấu hình ngoại vi minh họa (không ghi password thật):
+Illustrative externalized configuration (never hardcode real passwords):
 
 ~~~yaml
 app:
@@ -360,42 +360,42 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-**Giới hạn quan trọng của ví dụ:**
+**Important limitations of this example:**
 
-1. Thuộc tính trên là **cơ chế của JNDI provider**, không phải tham số `deleteOldRDN` chuẩn của mọi overload `LdapTemplate.rename(...)`.
-2. Việc đặt base environment property có thể tác động đến **mọi lời gọi rename** sử dụng context source đó, không chỉ một request.
-3. Cần kiểm tra cách phiên bản Spring LDAP/JNDI của dự án tạo context, bảo toàn environment và tương tác với pooling.
-4. Đặt property không bảo đảm server sẽ chấp nhận giữ giá trị cũ: schema, ACL và server policy vẫn có hiệu lực.
-5. Khi dùng Spring Boot auto-configuration, việc tự khai báo `LdapContextSource` có thể thay đổi những bean được cấu hình tự động. Phải xác định chính xác `LdapTemplate` nào nhận context source này.
-6. Nếu một nghiệp vụ cần **true** và một nghiệp vụ cần **false** theo từng thao tác, không nên đổi property trên một bean singleton dùng chung giữa các thread. Cân nhắc một cơ chế client/connection riêng, API LDAP cho phép đặt cờ tường minh hoặc thiết kế cấu hình tách biệt có kiểm soát; kiểm thử thực tế.
+1. The property above is a **JNDI provider mechanism**, not a standard `deleteOldRDN` parameter across all `LdapTemplate.rename(...)` overloads.
+2. Setting a base environment property can affect **every rename call** using that context source, not just a single request.
+3. Verify how your project's Spring LDAP/JNDI version creates contexts, preserves environment properties, and interacts with pooling.
+4. Setting the property does not guarantee the server will agree to keep the old value: schema, ACLs, and server policy still apply.
+5. When using Spring Boot auto-configuration, manually declaring an `LdapContextSource` can alter which beans are auto-configured. Confirm exactly which `LdapTemplate` receives this context source.
+6. If one business flow requires **true** and another requires **false** per operation, do not mutate properties on a singleton bean shared across threads. Consider a separate client/connection mechanism, an LDAP API that supports setting the flag explicitly, or an isolated, controlled configuration design; test it in practice.
 
-Do đó, hãy coi cấu hình này là **phương án cho một provider cụ thể**, không phải bằng chứng cuối cùng. Cách xác nhận đáng tin cậy là rename entry thử nghiệm có giá trị RDN cũ rồi **lookup entry mới và đọc toàn bộ các giá trị thuộc tính liên quan**.
+Therefore, treat this configuration as an **approach for a specific provider**, not final proof. The reliable way to confirm is to rename a test entry that has an old RDN value, then **look up the new entry and read all related attribute values**.
 
-## 9. Move sang OU khác và quan hệ với old RDN
+## 9. Moving to Another OU and Its Relationship to the Old RDN
 
-Khi di chuyển entry sang OU mới, tên parent thay đổi. Ví dụ:
-
-~~~text
-DN cũ: uid=an,ou=people,dc=example,dc=org
-DN mới: uid=an,ou=contractors,dc=example,dc=org
-~~~
-
-RDN ở cả hai vị trí **vẫn là `uid=an`**. Vì giá trị RDN cũ cũng nằm trong RDN mới, cờ `deleteOldRDN` thường **không làm mất `uid: an`** trong tình huống chỉ chuyển OU mà không đổi RDN.
-
-Nếu vừa move vừa rename:
+When moving an entry to a new OU, the parent name changes. For example:
 
 ~~~text
-DN cũ: uid=an,ou=people,dc=example,dc=org
-DN mới: uid=an2,ou=contractors,dc=example,dc=org
+Old DN: uid=an,ou=people,dc=example,dc=org
+New DN: uid=an,ou=contractors,dc=example,dc=org
 ~~~
 
-thì cần xem cả hai thành phần:
+The RDN in both locations **is still `uid=an`**. Because the old RDN value is also present in the new RDN, the `deleteOldRDN` flag typically **does not remove `uid: an`** in a pure OU move without an RDN change.
 
-- Parent mới: `ou=contractors,dc=example,dc=org`.
-- RDN mới: `uid=an2`.
-- Cờ `deleteOldRDN`: có giữ `uid: an` trong entry sau move+rename hay không.
+If moving and renaming at the same time:
 
-Spring LDAP có thể diễn đạt ý định bằng cùng phương thức `rename(oldDn, newDn)`:
+~~~text
+Old DN: uid=an,ou=people,dc=example,dc=org
+New DN: uid=an2,ou=contractors,dc=example,dc=org
+~~~
+
+you must consider both parts:
+
+- New parent: `ou=contractors,dc=example,dc=org`.
+- New RDN: `uid=an2`.
+- `deleteOldRDN` flag: whether to keep `uid: an` in the entry after the move+rename.
+
+Spring LDAP can express this intent using the same `rename(oldDn, newDn)` method:
 
 ~~~java
 Name oldDn = LdapNameBuilder.newInstance("ou=people")
@@ -409,14 +409,14 @@ Name newDn = LdapNameBuilder.newInstance("ou=contractors")
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Để move thành công, OU đích phải tồn tại; server phải hỗ trợ thao tác đó theo naming context và chính sách quyền. Một số server hạn chế move qua các naming context/DSA hoặc vùng quản trị. Không dùng `rename` để suy ra mọi LDAP server đều cho phép di chuyển mọi subtree qua mọi suffix.
+For the move to succeed, the target OU must exist; the server must support the operation within the naming context and permission policies. Some servers restrict moves across naming contexts/DSAs or administrative boundaries. Do not assume from `rename` that every LDAP server allows moving any subtree across any suffix.
 
-### Không nhầm move với copy
+### Do Not Confuse Move with Copy
 
-Một rename/move thành công **không tạo bản sao entry** còn tại DN cũ. Nếu cần giữ đường truy cập tên cũ, phải thiết kế riêng cơ chế redirect/alias, ánh xạ ở ứng dụng hoặc kế hoạch di trú dữ liệu theo khả năng server. Việc đặt `deleteOldRDN=false` **không thực hiện việc copy**.
-## 10. Tham chiếu DN trong nhóm: giữ UID cũ chưa đủ
+A successful rename/move **does not create a copy of the entry** remaining at the old DN. If you need to keep an access path via the old name, you must separately design a redirect/alias mechanism, application-level mapping, or data migration plan according to server capabilities. Setting `deleteOldRDN=false` **does not perform a copy**.
+## 10. DN References in Groups: Keeping the Old UID Is Not Enough
 
-Nhiều LDAP server lưu danh sách thành viên nhóm bằng **DN đầy đủ**:
+Many LDAP servers store group memberships using **full DNs**:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -426,65 +426,65 @@ cn: developers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Khi rename người dùng thành `uid=an2,ou=people,dc=example,dc=org`, giá trị `member` ở trên vẫn là **DN cũ** nếu server không có cơ chế tự cập nhật tham chiếu. Cho dù `deleteOldRDN=false` giữ thuộc tính `uid: an`, nó **không tự thay** `member: uid=an,...` bằng `member: uid=an2,...`.
+When renaming a user to `uid=an2,ou=people,dc=example,dc=org`, the `member` value above remains the **old DN** if the server has no automatic reference-updating mechanism. Even if `deleteOldRDN=false` keeps the `uid: an` attribute, it **does not automatically replace** `member: uid=an,...` with `member: uid=an2,...`.
 
-Tùy directory, việc quản lý tham chiếu có thể thuộc về:
+Depending on the directory, reference management may belong to:
 
-- Plugin/cơ chế **referential integrity** được server cấu hình.
-- Một quy trình cập nhật thuộc tính `member` hoặc thuộc tính DN tham chiếu khác.
-- Dịch vụ đồng bộ/group-management của tổ chức.
-- Chính sách từ chối hoặc hạn chế đổi DN trong một số nhánh.
+- A server-configured **referential integrity** plugin/mechanism.
+- A workflow updating the `member` attribute or other DN-referencing attributes.
+- The organization's synchronization/group-management service.
+- A policy denying or restricting DN changes in certain branches.
 
-Không tự tin rằng `memberOf` trên entry người dùng có thể được client sửa trực tiếp: ở nhiều server nó là thuộc tính dẫn xuất. Cần kiểm tra schema và cơ chế nhóm thực tế.
+Do not assume `memberOf` on a user entry can be edited directly by a client: on many servers it is a derived attribute. Verify the actual schema and group mechanism.
 
-**Bài học quan trọng:** old RDN value và old DN reference là hai vấn đề độc lập. Muốn chuyển đổi không làm hỏng quan hệ nhóm, cần kiểm tra **cả filter tìm UID cũ lẫn các nơi lưu DN cũ**.
+**Important lesson:** the old RDN value and old DN references are two independent concerns. To transition without breaking group relationships, check **both old UID search filters and places storing the old DN**.
 
-### Những hệ thống khác có thể phụ thuộc DN
+### Other Systems That May Depend on DNs
 
-Ngoài nhóm LDAP, DN có thể được lưu trong bảng người quản lý, cache phân quyền, cơ sở dữ liệu ứng dụng, chính sách truy cập, file cấu hình, hàng đợi đồng bộ hoặc tích hợp bên thứ ba. Với hệ thống lớn, dùng một **định danh nghiệp vụ bất biến** để liên kết dữ liệu thường an toàn hơn lấy DN làm khóa vĩnh viễn.
+Besides LDAP groups, DNs may be stored in manager tables, permission caches, application databases, access policies, configuration files, sync queues, or third-party integrations. For large systems, using an **immutable business identifier** to link data is usually safer than treating the DN as a permanent key.
 
-## 11. Chọn giữ hay bỏ theo mục tiêu nghiệp vụ
+## 11. Choosing to Keep or Remove Based on Business Goals
 
-| Yêu cầu | Lựa chọn phù hợp để cân nhắc | Điều cần kiểm chứng thêm |
+| Requirement | Suitable option to consider | Additional checks needed |
 | --- | --- | --- |
-| Đổi username và **không cho dùng username cũ** | `deleteOldRDN=true` | Search theo old UID, xác thực, cache và các alias khác |
-| Chuyển đổi từng bước, **giữ UID cũ để tra cứu** | `deleteOldRDN=false`, nếu schema cho phép | Tác động tới đăng nhập và thời hạn thu hồi alias |
-| Tiếp tục lookup trực tiếp **DN cũ** | Không cờ nào đáp ứng | Cơ chế alias/redirect hoặc migration riêng |
-| Chỉ move OU, RDN không đổi | Cờ thường không quyết định xóa giá trị RDN | Quyền trên parent mới và tham chiếu DN |
-| RDN thuộc attribute `SINGLE-VALUE` | Thường không thể giữ hai giá trị cũ và mới | Ràng buộc schema |
-| Đổi từ RDN type `cn` sang `uid` | Phải bảo toàn thuộc tính `cn` MUST | Có thể cần giữ `cn` hoặc chọn chiến lược khác |
-| Hai loại nghiệp vụ cần true/false riêng | Tách client/context hoặc chọn API đặt cờ rõ ràng | Tránh thay cấu hình singleton đang dùng chung |
+| Change username and **disallow the old username** | `deleteOldRDN=true` | Search by old UID, authentication, caches, and other aliases |
+| Gradual transition, **keep old UID for lookups** | `deleteOldRDN=false`, if schema permits | Impact on login and timeline for revoking aliases |
+| Continue direct lookup of the **old DN** | Neither flag satisfies this | Separate alias/redirect mechanism or migration |
+| Only move OU, RDN unchanged | Flag typically does not delete the RDN value | Permissions on the new parent and DN references |
+| RDN belongs to a `SINGLE-VALUE` attribute | Typically cannot keep both old and new values | Schema constraints |
+| Change RDN type from `cn` to `uid` | Must preserve MUST `cn` attribute | May need to keep `cn` or choose another strategy |
+| Two business flows need distinct true/false behavior | Separate clients/contexts or choose an API with explicit flag control | Avoid mutating a shared singleton configuration |
 
-### Ví dụ chuyển đổi UID có thời hạn
+### Example of a Time-Bounded UID Transition
 
-Một tổ chức muốn giữ UID cũ để hỗ trợ đồng bộ trong thời gian chuyển đổi:
+An organization wants to keep the old UID to support synchronization during a transition window:
 
-1. Xác nhận rằng server và schema cho phép thuộc tính `uid` đa trị.
-2. Đổi RDN và dùng chế độ giữ old RDN value theo cấu hình được kiểm nghiệm.
-3. Xác nhận filter tìm theo UID cũ và UID mới đều trỏ **đúng cùng một entry**.
-4. Kiểm tra cơ chế đăng nhập có vô tình cho phép UID cũ làm username hay không; nếu không được phép, chặn tại chính sách xác thực.
-5. Cập nhật tham chiếu DN, cache và các hệ thống liên quan.
-6. Hết thời gian chuyển đổi, gỡ UID cũ bằng `modifyAttributes(...)` **chỉ sau khi xác nhận nó không còn là RDN hiện hành**, và kiểm thử không còn thành phần nào dùng nó.
+1. Confirm that the server and schema allow the `uid` attribute to be multi-valued.
+2. Rename the RDN using the verified mode that keeps the old RDN value.
+3. Confirm that filters searching by both the old UID and the new UID resolve to the **exact same entry**.
+4. Check whether the login mechanism inadvertently allows the old UID as a username; if disallowed, block it in the authentication policy.
+5. Update DN references, caches, and related systems.
+6. After the transition period ends, remove the old UID via `modifyAttributes(...)` **only after confirming it is no longer part of the current RDN**, and verify nothing still depends on it.
 
-**Không nên gọi đây là một giao dịch duy nhất.** Rename LDAP, cập nhật nhóm, đồng bộ cache và hệ thống ngoài có thể thành công/thất bại ở những thời điểm khác nhau. Cần thiết kế quy trình phục hồi và quan sát trạng thái.
+**Do not treat this as a single atomic transaction.** LDAP rename, group updates, cache synchronization, and external systems can succeed or fail at different times. Design recovery procedures and state observability accordingly.
 
-## 12. Kiểm tra trước khi gửi Modify DN
+## 12. Pre-Checks Before Sending Modify DN
 
-Một service thay tên người dùng nên có các kiểm tra sau:
+A username-renaming service should perform the following checks:
 
-| Kiểm tra | Mục tiêu |
+| Check | Purpose |
 | --- | --- |
-| DN cũ thuộc OU được phép | Không đổi nhầm service account hoặc người dùng ngoài phạm vi |
-| New RDN hợp lệ, không trùng DN | Hạn chế lỗi dữ liệu và xung đột tên |
-| Parent mới đã có và đúng vùng quản trị | Move tới vị trí hợp lệ |
-| Object class và attribute syntax hợp lệ | Không phá schema khi giữ/bỏ giá trị |
-| Chính sách `deleteOldRDN` đã xác định | Không vô tình giữ alias đăng nhập |
-| Danh sách hệ thống tham chiếu old DN | Tránh liên kết đứt gãy |
-| Người gọi có quyền nghiệp vụ | Không cho một request sửa tên bất kỳ |
-| Service bind có ACL rename/move | Server cho phép thao tác tại nhánh cũ/mới |
-| Kết nối dùng TLS và secret được quản lý | Không lộ thông tin xác thực |
+| Old DN belongs to an allowed OU | Avoid accidentally renaming service accounts or out-of-scope users |
+| New RDN is valid and has no DN collision | Reduce data errors and naming conflicts |
+| New parent exists and is in the right administrative scope | Move to a valid location |
+| Object class and attribute syntax are valid | Avoid breaking schema when keeping/removing values |
+| `deleteOldRDN` policy is explicitly defined | Avoid accidentally keeping login aliases |
+| List of systems referencing the old DN | Prevent broken links |
+| Caller has business authorization | Prevent arbitrary rename requests |
+| Service bind has rename/move ACLs | Server permits the operation at source/destination branches |
+| Connection uses TLS and secrets are managed | Prevent exposing credentials |
 
-Dùng `LdapNameBuilder` để xây DN từ input thay vì nối chuỗi:
+Use `LdapNameBuilder` to construct DNs from input instead of string concatenation:
 
 ~~~java
 import javax.naming.Name;
@@ -500,46 +500,46 @@ public static Name personDn(String uid) {
 }
 ~~~
 
-Với `ContextSource.base=dc=example,dc=org`, kết quả từ hàm là DN **tương đối với base**. Khi cần tìm người dùng theo thuộc tính, dùng `LdapQueryBuilder` và escaping của **filter**, không dùng DN escaping thay filter escaping.
+With `ContextSource.base=dc=example,dc=org`, the result from this method is a DN **relative to the base**. When searching for users by attribute, use `LdapQueryBuilder` and **filter** escaping rather than DN escaping.
 
-**Pre-check không loại bỏ race condition.** Giữa lúc client kiểm tra DN mới chưa tồn tại và lúc server nhận rename, một tiến trình khác có thể chiếm DN đó. Server vẫn có thể trả `entryAlreadyExists (68)`.
+**Pre-checks do not eliminate race conditions.** Between the time a client checks that the new DN does not exist and the time the server receives the rename, another process may claim that DN. The server can still return `entryAlreadyExists (68)`.
 
-## 13. Các lỗi đặc trưng của rename/move
+## 13. Typical Errors in Rename/Move
 
-| Tình huống | Mã hoặc biểu hiện thường gặp | Cách kiểm tra |
+| Scenario | Common code or symptom | What to check |
 | --- | --- | --- |
-| DN cũ hoặc parent mới không tồn tại | `noSuchObject (32)` | Base, OU và RDN thực tế |
-| DN mới đã được sử dụng | `entryAlreadyExists (68)` | Naming conflict và thao tác đồng thời |
-| Tài khoản thiếu quyền rename/move | `insufficientAccessRights (50)` | ACL tại nguồn/đích |
-| Giữ giá trị cũ vi phạm `SINGLE-VALUE` | `constraintViolation (19)` | Schema của naming attribute |
-| Bỏ value cũ làm thiếu MUST attribute | `objectClassViolation (65)` | Object class và thuộc tính RDN |
-| RDN mới sai cú pháp | `invalidDNSyntax (34)` | DN builder và dữ liệu đầu vào |
-| Server hạn chế thao tác | `unwillingToPerform (53)` | Chính sách/khả năng server |
-| Move vượt ranh giới không được hỗ trợ | `affectsMultipleDSAs (71)` | Naming context, DSA |
-| Rename subtree bị hạn chế | Lỗi non-leaf hoặc chính sách riêng | Các entry con, server capabilities |
-| Username cũ còn tìm thấy | Giữ `uid` cũ hoặc còn alias khác | Đọc toàn bộ UID và kiểm thử filter |
-| Nhóm còn DN cũ | Không có ref integrity tự động | Kiểm tra thuộc tính `member` |
-| LDAP/TLS timeout | Không chắc rename đã được thực hiện | Kiểm tra DN cũ/mới và entry ID trước retry |
+| Old DN or new parent does not exist | `noSuchObject (32)` | Actual base, OU, and RDN |
+| New DN is already in use | `entryAlreadyExists (68)` | Naming conflicts and concurrent operations |
+| Account lacks rename/move permissions | `insufficientAccessRights (50)` | ACLs at source/destination |
+| Keeping old value violates `SINGLE-VALUE` | `constraintViolation (19)` | Naming attribute schema |
+| Removing old value drops a MUST attribute | `objectClassViolation (65)` | Object class and RDN attributes |
+| New RDN has invalid syntax | `invalidDNSyntax (34)` | DN builder and input data |
+| Server restricts the operation | `unwillingToPerform (53)` | Server policies/capabilities |
+| Move crosses unsupported boundary | `affectsMultipleDSAs (71)` | Naming contexts, DSAs |
+| Subtree rename is restricted | Non-leaf error or custom policy | Child entries, server capabilities |
+| Old username is still searchable | Old `uid` kept or another alias exists | Read all UIDs and test filters |
+| Group still has old DN | No automatic referential integrity | Inspect `member` attribute |
+| LDAP/TLS timeout | Uncertain whether rename succeeded | Check old/new DNs and entry ID before retrying |
 
-LDAP server có thể trả mã khác khi đồng thời có nhiều ràng buộc không hợp lệ. Spring LDAP chuyển nhiều JNDI exception thành exception của framework. Không dùng thông điệp lỗi chứa đầy đủ thông tin của server làm phản hồi công khai.
+An LDAP server may return a different code when multiple constraints are violated simultaneously. Spring LDAP translates many JNDI exceptions into framework exceptions. Do not expose raw server error messages with full internal details in public responses.
 
-### Timeout sau rename: kết quả có thể chưa rõ
+### Timeout After Rename: Outcome May Be Uncertain
 
-Nếu server đã đổi tên nhưng response bị mất, gọi rename lần nữa bằng **DN cũ** có thể báo không tồn tại. Điều đó **không đủ** để khẳng định request trước thành công: entry có thể bị tác nhân khác đổi tên hoặc xóa.
+If the server already performed the rename but the response was lost, calling rename again with the **old DN** may report not found. That alone **is not enough** to prove the previous request succeeded: the entry could have been renamed or deleted by another actor.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Lookup **DN cũ** và **DN mới** nếu được phép.
-2. Dùng định danh ổn định để chứng minh entry ở DN mới là chủ thể mong đợi.
-3. Kiểm tra tập thuộc tính RDN sau rename theo chính sách.
-4. Kiểm tra các tham chiếu nhóm và ứng dụng đồng bộ.
-5. Chỉ retry hoặc hòa giải sau khi xác định trạng thái; tránh ghi đè hoặc đổi nhầm entry khác.
+1. Look up the **old DN** and **new DN** if permitted.
+2. Use an immutable identifier to verify that the entry at the new DN is the expected subject.
+3. Inspect the set of RDN attributes after rename against policy.
+4. Check group references and synchronized applications.
+5. Only retry or reconcile after determining the actual state; avoid overwriting or accidentally renaming a different entry.
 
-## 14. Unit test: kiểm tra DN và API được gọi
+## 14. Unit Test: Verifying the DN and Invoked API
 
-Một unit test có thể kiểm tra service dùng đúng DN tương đối, nhưng không xác minh được cờ `deleteOldRDN` của JNDI provider.
+A unit test can verify that the service uses the correct relative DNs, though it cannot verify the JNDI provider's `deleteOldRDN` flag.
 
-Ví dụ JUnit 5/Mockito cho `DirectoryRenameService` ở mục 8:
+JUnit 5/Mockito example for `DirectoryRenameService` from section 8:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -571,13 +571,13 @@ class DirectoryRenameServiceTest {
 }
 ~~~
 
-Nên kiểm thử thêm UID trống, quá dài hoặc chứa ký tự DN đặc biệt. Test này xác minh service chuẩn bị đúng tên, không chứng minh LDAP server có quyền rename, schema hợp lệ hoặc cách giữ/bỏ RDN value.
+You should also test blank UIDs, overly long UIDs, and UIDs containing special DN characters. This test verifies that the service prepares the names correctly; it does not prove that the LDAP server grants rename permission, satisfies schema rules, or keeps/removes the RDN value in a certain way.
 
-## 15. Integration test: kiểm chứng true và false
+## 15. Integration Test: Verifying True and False
 
-Đây là lớp kiểm thử **bắt buộc** nếu việc giữ old UID quan trọng cho bảo mật/đồng bộ. Chuẩn bị LDAP server lab có schema `inetOrgPerson`, `ou=people`, tài khoản được phép tạo/rename/đọc/xóa trong OU thử nghiệm và LDAPS/StartTLS đã xác minh chứng chỉ.
+This test layer is **mandatory** if keeping the old UID matters for security or synchronization. Set up a lab LDAP server with the `inetOrgPerson` schema, `ou=people`, an account permitted to create/rename/read/delete in the test OU, and verified LDAPS/StartTLS certificates.
 
-Entry ban đầu:
+Initial entry:
 
 ~~~ldif
 dn: uid=lab-old,ou=people,dc=lab,dc=example,dc=org
@@ -591,23 +591,23 @@ sn: Person
 mail: lab@example.org
 ~~~
 
-Thiết lập hai lượt thử riêng biệt hoặc hai context source thử nghiệm:
+Set up two separate runs or two test context sources:
 
-- **Lượt A:** xác định provider sẽ gửi `deleteOldRDN=true`.
-- **Lượt B:** xác định provider sẽ gửi `deleteOldRDN=false`.
+- **Run A:** configure the provider to send `deleteOldRDN=true`.
+- **Run B:** configure the provider to send `deleteOldRDN=false`.
 
-Sau mỗi lượt rename thành `uid=lab-new,ou=people,...`:
+After each run renames to `uid=lab-new,ou=people,...`:
 
-1. Lookup DN mới, đọc toàn bộ `uid` qua `getStringAttributes("uid")`.
-2. Xác nhận `uid: lab-new` hiện diện.
-3. Với **true**, xác nhận `lab-old` không còn (dữ liệu đầu vào chỉ có một old UID).
-4. Với **false**, xác nhận cả `lab-old` và `lab-new` có mặt nếu schema cho phép.
-5. Lookup DN cũ: không tự thấy entry mới, bất kể old UID có còn hay không.
-6. Kiểm tra `cn`, `sn`, `mail` không bị đổi ngoài ý định.
-7. Tìm theo filter `(uid=lab-old)` và so kết quả với chính sách.
-8. Dọn dữ liệu test tại **DN hiện hành** và chỉ dọn entry do test tạo.
+1. Look up the new DN and read all `uid` values via `getStringAttributes("uid")`.
+2. Confirm `uid: lab-new` is present.
+3. For **true**, confirm `lab-old` is gone (assuming the input had only one old UID).
+4. For **false**, confirm both `lab-old` and `lab-new` are present if the schema allows.
+5. Look up the old DN: it should not automatically resolve to the new entry, regardless of whether the old UID remains.
+6. Verify `cn`, `sn`, and `mail` were not unintentionally altered.
+7. Search with filter `(uid=lab-old)` and compare the result against policy.
+8. Clean up test data at the **current DN** and only delete entries created by the test.
 
-### Khung code kiểm tra sau rename
+### Post-Rename Verification Code Skeleton
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -647,15 +647,15 @@ public class RenameStateVerifier {
 }
 ~~~
 
-Đây chỉ là **helper dùng trong integration test**, không tự cấu hình server, chạy rename hay cleanup. Cần chạy cùng setup/teardown và đối chiếu đúng context source đang dùng. Đừng chạy hai lượt true/false trên cùng một entry đã bị thay đổi mà không khởi tạo lại trạng thái gốc.
+This is only a **helper for integration tests**; it does not configure the server, execute the rename, or perform cleanup. It must be run alongside setup/teardown and matched against the exact context source in use. Do not run both true/false runs on the same already-modified entry without reinitializing the original state.
 
-### Kiểm tra trường hợp chỉ move
+### Testing the Move-Only Case
 
-Đổi `uid=an,ou=people` thành `uid=an,ou=contractors` mà không đổi RDN. Sau đó kiểm tra DN đã chuyển, `uid: an` vẫn hiện diện, quyền ở OU đích phù hợp và các reference DN được xử lý. Không coi việc di chuyển OU là lệnh xóa UID cũ.
+Move `uid=an,ou=people` to `uid=an,ou=contractors` without changing the RDN. Then verify that the DN moved, `uid: an` is still present, permissions on the destination OU are appropriate, and DN references are handled. Do not treat an OU move as a command to delete the old UID.
 
-## 16. Bài thực hành: dự đoán kết quả
+## 16. Practice Exercise: Predicting Outcomes
 
-Giả sử ban đầu có:
+Suppose the initial entry is:
 
 ~~~text
 DN:  uid=an,ou=people,dc=example,dc=org
@@ -664,70 +664,70 @@ cn:  Nguyen Van An
 sn:  Nguyen
 ~~~
 
-Yêu cầu đổi sang `uid=an2,ou=people,dc=example,dc=org`.
+The request is to rename it to `uid=an2,ou=people,dc=example,dc=org`.
 
-**Câu hỏi**
+**Questions**
 
-1. Sau `deleteOldRDN=true`, DN mới và các giá trị UID dự kiến là gì?
-2. Sau `deleteOldRDN=false`, DN mới và các giá trị UID dự kiến là gì?
-3. Giữ `uid: an` có khiến lookup DN cũ hoạt động trở lại không?
-4. Vì sao `(uid=an)` có thể khớp sau `false` dù DN cũ không tồn tại?
-5. Nếu naming attribute là `SINGLE-VALUE`, `false` có thể vi phạm gì?
-6. Nếu chuyển OU nhưng giữ RDN `uid=an`, có nên xóa `uid: an` không?
-7. Giữ old UID có tự cập nhật DN thành viên trong `groupOfNames.member` không?
-8. Nếu username cũ phải ngừng hoạt động, cần kiểm thử ngoài lookup DN mới những gì?
-9. Trong Spring LDAP, có tham số Boolean trực tiếp ở lời gọi `rename(oldDn,newDn)` không?
-10. Sau timeout, dựa vào điều gì để quyết định retry?
+1. After `deleteOldRDN=true`, what are the expected new DN and UID values?
+2. After `deleteOldRDN=false`, what are the expected new DN and UID values?
+3. Does keeping `uid: an` make looking up the old DN work again?
+4. Why can `(uid=an)` still match after `false` even though the old DN no longer exists?
+5. If the naming attribute is `SINGLE-VALUE`, what might `false` violate?
+6. If moving OUs while keeping the RDN `uid=an`, should `uid: an` be deleted?
+7. Does keeping the old UID automatically update member DNs in `groupOfNames.member`?
+8. If the old username must stop working, what needs to be tested besides looking up the new DN?
+9. In Spring LDAP, is there a direct Boolean parameter in the `rename(oldDn,newDn)` call?
+10. After a timeout, what should you rely on to decide whether to retry?
 
-**Đáp án**
+**Answers**
 
-| Câu | Giải thích |
+| Question | Explanation |
 | --- | --- |
-| 1 | DN mới là `uid=an2,ou=people,...`; UID cũ `an` bị bỏ nếu chỉ có một value ban đầu |
-| 2 | DN mới như trên; `uid` có thể chứa cả `an` và `an2` khi schema cho phép |
-| 3 | Không. Old RDN value không phải old DN/alias |
-| 4 | Search lọc attribute, còn lookup truy cập tên DN hiện tại |
-| 5 | Có thể gây constraint violation vì giữ đồng thời hai giá trị |
-| 6 | Không. Giá trị RDN mới vẫn chính là `uid: an` |
-| 7 | Không bảo đảm. Server cần referential integrity hoặc ứng dụng cập nhật tham chiếu |
-| 8 | Kiểm thử filter tìm user, auth/bind, nhóm, cache và quy tắc đăng nhập |
-| 9 | Trong API `LdapTemplate.rename(...)` thông thường không có tham số đó; kiểm soát qua provider/LDAP client |
-| 10 | Đọc DN cũ/mới, đối chiếu định danh bất biến, trạng thái UID và các tham chiếu trước khi quyết định |
+| 1 | The new DN is `uid=an2,ou=people,...`; the old UID `an` is removed if there was only one initial value |
+| 2 | New DN as above; `uid` may contain both `an` and `an2` when allowed by the schema |
+| 3 | No. The old RDN value is not the old DN or an alias |
+| 4 | Search filters attributes, whereas lookup accesses the current DN name |
+| 5 | May cause a constraint violation by holding two values simultaneously |
+| 6 | No. The new RDN value is still `uid: an` itself |
+| 7 | Not guaranteed. The server needs referential integrity or the application must update references |
+| 8 | Test user search filters, auth/bind, groups, caches, and login rules |
+| 9 | In the standard `LdapTemplate.rename(...)` API there is no such parameter; control via provider/LDAP client |
+| 10 | Read old/new DNs, compare against an immutable identifier, check UID state and references before deciding |
 
-### Chọn chính sách cho ba sản phẩm
+### Choosing a Policy for Three Products
 
-**A.** Sau đổi UID, tên đăng nhập cũ phải hết hiệu lực. → Cân nhắc `true` **và** kiểm thử toàn bộ luồng đăng nhập.
+**A.** After changing a UID, the old login username must become invalid. → Consider `true` **and** test the entire login flow.
 
-**B.** Giữ khả năng tìm theo UID cũ một thời gian cho hệ thống tích hợp. → Cân nhắc `false` khi schema cho phép, có kế hoạch thu hồi alias và không vô tình giữ quyền đăng nhập cũ.
+**B.** Keep searchability by old UID temporarily for integrated systems. → Consider `false` when schema permits, have a plan to revoke the alias, and avoid accidentally keeping old login access.
 
-**C.** Chỉ chuyển OU mà không đổi UID. → Trọng tâm là DN/ACL/tham chiếu, không phải xóa giá trị RDN đã giữ nguyên.
+**C.** Only move OUs without changing the UID. → Focus on DN/ACLs/references rather than removing the unchanged RDN value.
 
-## 17. Checklist trước khi vận hành
+## 17. Pre-Production Checklist
 
-- [ ] Ghi rõ DN/RDN cũ, DN/RDN mới và parent mới khi move.
-- [ ] Xác định chính sách giữ/bỏ **old RDN attribute value** và tác động tới tìm kiếm/đăng nhập.
-- [ ] Không nhầm giữ old UID với giữ **old DN** hoặc tạo alias LDAP.
-- [ ] Kiểm tra schema: SINGLE-VALUE, MUST/MAY, syntax và matching rule.
-- [ ] Dựng DN bằng `LdapNameBuilder`; không nhận raw DN tùy ý qua API.
-- [ ] Kiểm tra `ContextSource.base`, URL, bind identity, TLS và ACL phù hợp.
-- [ ] Xác định JNDI provider và cách cài `java.naming.ldap.deleteRDN` khi cần.
-- [ ] Không thay property runtime của shared singleton để đổi hành vi giữa các request.
-- [ ] Kiểm tra OU đích, naming context và khả năng di chuyển subtree.
-- [ ] Lập kế hoạch cập nhật tham chiếu nhóm, cache và hệ thống bên ngoài.
-- [ ] Kiểm thử xung đột DN, lỗi schema/ACL và tình huống timeout chưa rõ kết quả.
-- [ ] Unit test xây DN; integration test true/false trên server lab và đọc lại tất cả giá trị RDN.
-- [ ] Có phương án rollback nghiệp vụ hoặc phục hồi trạng thái khi đồng bộ liên hệ thất bại.
+- [ ] Document the old DN/RDN, new DN/RDN, and new parent when moving.
+- [ ] Define the policy for keeping/removing the **old RDN attribute value** and its impact on search/login.
+- [ ] Do not confuse keeping the old UID with keeping the **old DN** or creating an LDAP alias.
+- [ ] Check schema: SINGLE-VALUE, MUST/MAY, syntax, and matching rules.
+- [ ] Build DNs with `LdapNameBuilder`; do not accept arbitrary raw DNs through APIs.
+- [ ] Verify `ContextSource.base`, URL, bind identity, TLS, and appropriate ACLs.
+- [ ] Identify the JNDI provider and how to set `java.naming.ldap.deleteRDN` when needed.
+- [ ] Do not mutate runtime properties of a shared singleton to alter behavior between requests.
+- [ ] Verify target OU, naming context, and subtree move capabilities.
+- [ ] Plan updates for group references, caches, and external systems.
+- [ ] Test DN collisions, schema/ACL errors, and uncertain-outcome timeout scenarios.
+- [ ] Unit test DN construction; integration test true/false on a lab server and re-read all RDN values.
+- [ ] Have a business rollback or state recovery plan when downstream synchronization fails.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`deleteOldRDN=true`** yêu cầu bỏ giá trị thuộc **RDN cũ** không còn trong RDN mới; **`false`** giữ chúng nếu hợp lệ theo schema và chính sách server.
-- **Cả hai lựa chọn đều đổi DN.** Giữ `uid: an` không giữ `uid=an,ou=people,...` làm tên entry.
-- **`LdapTemplate.rename(...)`** biểu diễn rename/move; cần xác minh cách JNDI provider truyền cờ `deleteOldRDN` và kiểm thử trên server thật.
-- **Schema và ACL** quyết định rename có được chấp nhận. Giữ old UID có thể ảnh hưởng tìm kiếm và đăng nhập; chuyển OU có thể ảnh hưởng quyền và nhóm.
-- **Tham chiếu DN không tự được bảo đảm cập nhật** chỉ vì giữ RDN value. Cần cơ chế ref integrity hoặc quy trình migration có kiểm soát.
-- **Kiểm thử trên LDAP lab** bằng lookup DN mới, search UID cũ/mới, kiểm tra toàn bộ giá trị thuộc tính RDN và các hệ thống phụ thuộc trước khi áp dụng trên production.
+- **`deleteOldRDN=true`** requests removing values belonging to the **old RDN** that are no longer in the new RDN; **`false`** retains them if valid under schema and server policy.
+- **Both options change the DN.** Keeping `uid: an` does not retain `uid=an,ou=people,...` as the entry's name.
+- **`LdapTemplate.rename(...)`** represents rename/move; verify how the JNDI provider passes the `deleteOldRDN` flag and test against a real server.
+- **Schema and ACLs** determine whether a rename is accepted. Keeping the old UID can affect searches and login; moving OUs can affect permissions and groups.
+- **DN references are not guaranteed to update automatically** just by keeping the RDN value. A referential integrity mechanism or controlled migration workflow is required.
+- **Test on an LDAP lab** by looking up the new DN, searching old/new UIDs, checking all RDN attribute values, and verifying dependent systems before deploying to production.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [RFC 4511 — LDAP Modify DN Operation](https://www.rfc-editor.org/rfc/rfc4511)

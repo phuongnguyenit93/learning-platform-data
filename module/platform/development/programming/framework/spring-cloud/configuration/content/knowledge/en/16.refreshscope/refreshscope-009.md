@@ -1,38 +1,38 @@
-# Giới hạn làm mới trong Spring AOT và native image
+# Refresh Limitations in Spring AOT and Native Images
 
-Spring Cloud Config giúp ứng dụng lấy cấu hình tập trung khi khởi động và trong một số mô hình có thể làm mới cấu hình khi ứng dụng đang chạy. `@RefreshScope`, refresh endpoint và Spring Cloud Bus thường được dùng để cập nhật giá trị mà không cần restart toàn bộ tiến trình. Tuy nhiên, **cơ chế refresh động của Spring Cloud Context không được hỗ trợ khi ứng dụng dùng Spring AOT transformations hoặc native image theo mô hình được tài liệu Spring Cloud quy định**.
+Spring Cloud Config helps applications fetch centralized configuration at startup and, in some models, refresh configuration while the application is running. `@RefreshScope`, the refresh endpoint, and Spring Cloud Bus are commonly used to update values without restarting the entire process. However, **Spring Cloud Context's dynamic refresh mechanism is not supported when applications use Spring AOT transformations or native images as specified in the Spring Cloud documentation**.
 
-Điểm cần phân biệt là nạp cấu hình ban đầu và thay đổi cấu hình sau khi ứng dụng đã khởi động. Một ứng dụng AOT/native vẫn có thể cần lấy cấu hình từ Config Server trong giai đoạn khởi động, tùy phiên bản và khả năng tương thích của các thành phần. Nhưng không nên thiết kế ứng dụng dựa trên việc thay đổi động bean graph, rebind hoặc tái tạo bean bằng `@RefreshScope` sau khi đã khởi động trong môi trường AOT/native.
+It is important to distinguish initial configuration loading from changing configuration after the application has started. An AOT/native application may still fetch configuration from Config Server during startup, depending on component versions and compatibility. However, you should not design applications around dynamically mutating the bean graph, rebinding, or recreating beans with `@RefreshScope` after startup in AOT/native environments.
 
-## 1. AOT và native image thay đổi mô hình khởi chạy như thế nào?
+## 1. How Do AOT and Native Images Change the Startup Model?
 
-Trong ứng dụng Spring Boot JVM thông thường, nhiều hoạt động framework được thực hiện lúc runtime. Spring có thể quét classpath, xử lý annotation, tạo bean definition, thiết lập proxy và khởi tạo bean trong quá trình chạy ứng dụng.
+In a traditional Spring Boot JVM application, many framework tasks occur at runtime. Spring can scan the classpath, process annotations, create bean definitions, set up proxies, and initialize beans while the application runs.
 
-Với **Ahead-of-Time (AOT) processing**, Spring phân tích ứng dụng ở build time và tạo mã hoặc metadata phục vụ quá trình khởi động. Mục tiêu là giảm công việc runtime, tối ưu startup và hỗ trợ native compilation.
+With **Ahead-of-Time (AOT) processing**, Spring analyzes the application at build time and generates code or metadata to assist startup. The goal is to reduce runtime work, optimize startup, and support native compilation.
 
-Với **GraalVM Native Image**, ứng dụng được biên dịch thành executable native. Quá trình build phân tích những lớp, phương thức, reflection, proxy và tài nguyên có thể cần thiết. Những hành vi động không được khai báo hoặc không thể dự đoán tại build time có thể không khả dụng như trên JVM thông thường.
+With **GraalVM Native Image**, the application is compiled into a native executable. The build process analyzes classes, methods, reflection, proxies, and resources that may be needed. Dynamic behaviors that are undeclared or unpredictable at build time may not be available as on a standard JVM.
 
-| Mô hình | Đặc điểm chính | Tác động tới cấu hình |
+| Model | Key Characteristics | Impact on Configuration |
 | --- | --- | --- |
-| Spring Boot JVM thông thường | Nhiều thao tác framework diễn ra ở runtime | Có thể dùng các cơ chế refresh được Spring Cloud hỗ trợ |
-| Spring AOT trên JVM | Một phần cấu hình và mã khởi tạo được chuẩn bị ở build time | Cần tuân theo giới hạn AOT của framework và thư viện |
-| Native image | Executable được tạo ở build time theo phân tích closed-world | Không thể mặc định mọi thay đổi bean/runtime động đều khả dụng |
+| Standard Spring Boot JVM | Many framework operations happen at runtime | Can use refresh mechanisms supported by Spring Cloud |
+| Spring AOT on JVM | Part of configuration and initialization code is prepared at build time | Must follow AOT restrictions of the framework and libraries |
+| Native image | Executable generated at build time under closed-world analysis | Cannot assume all dynamic bean/runtime changes are available |
 
-Native image không chỉ là một cách đóng gói JAR nhanh hơn. Nó thay đổi những gì runtime có thể khám phá và khởi tạo. Vì vậy, các tính năng dựa vào thay đổi context hoặc bean definition sau khi build cần được kiểm tra riêng.
+Native image is not merely a faster way to package a JAR. It changes what the runtime can discover and instantiate. Therefore, features relying on mutating the context or bean definitions after build must be verified separately.
 
-## 2. Vì sao refresh động bị giới hạn?
+## 2. Why Is Dynamic Refresh Limited?
 
-Spring Cloud Context cung cấp `ContextRefresher` và `@RefreshScope` để cập nhật cấu hình trong một ứng dụng đang chạy. Với ứng dụng JVM thông thường, refresh có thể làm mới `Environment`, phát sự kiện và làm mới target của các bean thuộc refresh scope.
+Spring Cloud Context provides `ContextRefresher` and `@RefreshScope` to update configuration in a running application. On a standard JVM application, refresh can update the `Environment`, publish events, and refresh targets of beans in refresh scope.
 
-`@RefreshScope` thường hoạt động thông qua scoped proxy và cache target bean. Khi refresh xảy ra, target hiện tại có thể bị loại khỏi cache; lần gọi tiếp theo tạo target mới và đọc giá trị cấu hình hiện tại. Cơ chế này phụ thuộc vào lifecycle và khả năng quản lý bean động ở runtime.
+`@RefreshScope` typically works via a scoped proxy and target bean cache. When a refresh occurs, the current target can be evicted from the cache; the next call creates a new target and reads current configuration values. This mechanism relies on runtime bean lifecycle and dynamic bean management.
 
-Trong AOT/native, Spring đã phân tích và chuẩn bị cấu trúc ứng dụng trước khi executable chạy. Thay đổi động cấu trúc bean hoặc thực hiện quy trình context refresh tổng quát không nằm trong mô hình được hỗ trợ. Vì vậy, tài liệu Spring Cloud yêu cầu tắt refresh scope khi dùng Spring AOT transformations bằng thuộc tính:
+In AOT/native, Spring has already analyzed and prepared the application structure before the executable runs. Dynamically modifying bean structure or running a general context refresh workflow is outside the supported model. Consequently, Spring Cloud documentation requires disabling refresh scope when using Spring AOT transformations via:
 
 ```properties
 spring.cloud.refresh.enabled=false
 ```
 
-Hoặc trong YAML:
+Or in YAML:
 
 ```yaml
 spring:
@@ -41,11 +41,11 @@ spring:
       enabled: false
 ```
 
-Đặt thuộc tính này trong cấu hình được nạp khi khởi động hoặc trong cấu hình build/deployment phù hợp. Hãy kiểm tra phiên bản Spring Cloud đang dùng để xác nhận chính xác các tính năng bị vô hiệu hóa. Không nên giả định chỉ cần biên dịch thành native image là `@RefreshScope` sẽ tiếp tục hoạt động như trên JVM.
+Set this property in configuration loaded at startup or in appropriate build/deployment configuration. Check your Spring Cloud version to confirm the exact features disabled. Do not assume that merely compiling into a native image will keep `@RefreshScope` working as on the JVM.
 
-## 3. Tách nạp cấu hình ban đầu khỏi refresh sau khởi động
+## 3. Separating Initial Configuration Loading from Post-Startup Refresh
 
-Config Client có thể lấy cấu hình từ Config Server trong giai đoạn Config Data khi ứng dụng khởi động:
+A Config Client can fetch configuration from Config Server during the Config Data phase at application startup:
 
 ```yaml
 spring:
@@ -58,41 +58,41 @@ spring:
       enabled: false
 ```
 
-Ví dụ này thể hiện hai việc độc lập:
+This example demonstrates two independent concerns:
 
-- `spring.config.import` khai báo nguồn cấu hình cần nạp trong quá trình khởi động.
-- `spring.cloud.refresh.enabled=false` tắt cơ chế refresh scope theo giới hạn AOT.
+- `spring.config.import` declares the configuration source to load during startup.
+- `spring.cloud.refresh.enabled=false` disables the refresh scope mechanism per AOT constraints.
 
-Nếu Config Server không khả dụng trong lúc khởi động, ứng dụng vẫn chịu chính sách import đã khai báo. Import bắt buộc sẽ làm startup thất bại khi không nạp được nguồn; tiền tố `optional:` cho phép tiếp tục với các nguồn còn lại nếu fallback an toàn.
+If Config Server is unavailable at startup, the application still follows the declared import policy. A mandatory import causes startup to fail when the source cannot be loaded; the `optional:` prefix allows continuing with remaining sources if safe fallback exists.
 
-Không nên hiểu việc tắt refresh scope là tắt toàn bộ Config Client hoặc không thể đọc cấu hình từ xa lúc startup. Cần kiểm tra tính tương thích của đúng Spring Boot, Spring Cloud release train và cách đóng gói native image đang triển khai.
+Do not interpret disabling refresh scope as disabling the entire Config Client or making it impossible to read remote configuration at startup. Verify compatibility for your exact Spring Boot version, Spring Cloud release train, and native image packaging setup.
 
-## 4. Những tính năng cần đánh giá lại trong AOT/native
+## 4. Features to Re-Evaluate in AOT/Native
 
-| Tính năng | JVM thông thường | AOT/native |
+| Feature | Standard JVM | AOT/Native |
 | --- | --- | --- |
-| Đọc cấu hình local lúc startup | Được hỗ trợ | Được hỗ trợ theo Config Data/AOT của phiên bản |
-| Lấy cấu hình Config Server lúc startup | Được hỗ trợ | Phụ thuộc hỗ trợ của phiên bản và dependency; cần kiểm thử native executable |
-| `@RefreshScope` để tạo lại target sau refresh | Có thể sử dụng khi bean và phiên bản hỗ trợ | Không được hỗ trợ với Spring AOT transformations; cần tắt refresh scope |
-| Làm mới context/bean graph tổng quát | Có giới hạn theo loại bean và framework | Không được giả định khả dụng sau AOT transformation |
-| Spring Cloud Bus phát sự kiện refresh | Có thể phát và xử lý sự kiện | Sự kiện có thể được truyền, nhưng không làm cho refresh động trở thành tính năng được hỗ trợ trong AOT/native |
-| Restart/rollout instance | Được hỗ trợ | Là cách cập nhật cấu hình runtime phù hợp và dễ dự đoán |
+| Reading local config at startup | Supported | Supported per version's Config Data/AOT support |
+| Fetching Config Server config at startup | Supported | Depends on version and dependency support; test the native executable |
+| `@RefreshScope` to recreate targets after refresh | Usable when beans and versions support it | Not supported with Spring AOT transformations; disable refresh scope |
+| General context/bean graph refresh | Bounded by bean types and framework | Do not assume availability after AOT transformation |
+| Spring Cloud Bus broadcasting refresh events | Can broadcast and handle events | Events may be delivered, yet this does not make dynamic refresh supported in AOT/native |
+| Instance restart/rollout | Supported | The appropriate and predictable way to update runtime configuration |
 
-Bảng này là hướng dẫn kiến trúc. Hỗ trợ chi tiết của Config Client, endpoint, AOT processing và native runtime thay đổi theo phiên bản. Hãy dùng ma trận tương thích và tài liệu của release train cụ thể trước khi chốt cấu hình build.
+This table serves as an architectural guide. Exact support for Config Client, endpoints, AOT processing, and native runtime varies across versions. Consult your release train's compatibility matrix and documentation before finalizing build configuration.
 
-## 5. Vì sao Spring Cloud Bus không giải quyết được giới hạn này?
+## 5. Why Doesn't Spring Cloud Bus Solve This Limitation?
 
-Spring Cloud Bus truyền sự kiện qua broker như RabbitMQ hoặc Kafka. Một sự kiện `RefreshRemoteApplicationEvent` có thể báo cho các instance rằng cần kiểm tra và làm mới cấu hình.
+Spring Cloud Bus transmits events over a broker such as RabbitMQ or Kafka. A `RefreshRemoteApplicationEvent` can signal instances to check and refresh configuration.
 
-Trong ứng dụng JVM thông thường, client nhận sự kiện có thể chạy quy trình refresh được hỗ trợ. Nhưng Bus chỉ giải quyết **phân phối tín hiệu**; nó không thay đổi khả năng runtime của ứng dụng nhận sự kiện. Nếu refresh scope và context refresh không được hỗ trợ trong AOT/native, việc nhận được sự kiện Bus không làm cho bean có thể được tái tạo động.
+In a standard JVM application, clients receiving the event can execute the supported refresh workflow. However, Bus only solves **signal distribution**; it does not change the runtime capabilities of the receiving application. If refresh scope and context refresh are unsupported in AOT/native, receiving a Bus event does not make beans dynamically recreatable.
 
-Với ứng dụng AOT/native, nên dùng sự kiện hoặc pipeline để khởi động quy trình rollout instance mới thay vì kỳ vọng `busrefresh` sẽ thay đổi bean hiện hữu. Nếu vẫn bật Bus cho mục đích khác, cần tách rõ loại sự kiện được hỗ trợ với refresh cấu hình và không quảng bá endpoint như một cơ chế cập nhật runtime cho native executable.
+For AOT/native applications, use events or pipelines to trigger a rollout of new instances rather than expecting `busrefresh` to mutate existing beans. If Bus remains enabled for other purposes, clearly separate supported event types from configuration refresh and do not advertise the endpoint as a runtime update mechanism for native executables.
 
-## 6. Thiết kế ứng dụng AOT/native theo cấu hình bất biến trong vòng đời instance
+## 6. Designing AOT/Native Applications Around Instance-Immutable Configuration
 
-Một mô hình dễ vận hành là coi cấu hình được đọc ở startup là cấu hình cố định trong suốt vòng đời instance. Khi cần thay đổi, pipeline tạo instance mới với cùng phiên bản executable nhưng nhận revision cấu hình mới, sau đó thay instance cũ theo rolling deployment.
+An easy-to-operate model treats configuration read at startup as fixed for the instance's lifetime. When changes are needed, the pipeline launches new instances with the same executable version receiving the new configuration revision, then replaces old instances via rolling deployment.
 
-Ví dụ, Config Server lưu:
+For example, Config Server stores:
 
 ```yaml
 acme:
@@ -103,20 +103,20 @@ acme:
       max-attempts: 5
 ```
 
-Khi cần thay `connect-timeout` từ `4s` thành `6s`:
+When changing `connect-timeout` from `4s` to `6s`:
 
-1. Review và merge thay đổi vào Git repository cấu hình.
-2. Chọn branch, tag hoặc commit label rõ ràng cho lần rollout.
-3. Khởi động instance AOT/native mới; Config Client nạp cấu hình trong startup.
-4. Kiểm tra metadata application, profile, label và Git revision, sau đó kiểm tra giá trị đã bind.
-5. Chờ readiness và health check của instance mới thành công.
-6. Chuyển traffic sang instance mới rồi loại bỏ instance cũ.
+1. Review and merge the change into the configuration Git repository.
+2. Select an explicit branch, tag, or commit label for the rollout.
+3. Start new AOT/native instances; Config Client loads configuration during startup.
+4. Check application, profile, label, and Git revision metadata, then verify bound values.
+5. Wait for readiness and health checks on the new instances to pass.
+6. Shift traffic to the new instances and retire the old instances.
 
-Quy trình này tạo ra dấu vết rõ ràng giữa phiên bản ứng dụng và revision cấu hình. Nó cũng cho phép rollback bằng cách triển khai lại instance với label/revision đã được kiểm chứng trước đó.
+This workflow creates a clear audit trail between application versions and configuration revisions. It also enables rollback by redeploying instances with a previously verified label/revision.
 
-## 7. Ví dụ cấu hình và bean không dùng RefreshScope
+## 7. Configuration and Bean Example Without RefreshScope
 
-Đối với ứng dụng native, ưu tiên `@ConfigurationProperties` thông thường để bind cấu hình lúc startup:
+For native applications, prefer standard `@ConfigurationProperties` to bind configuration at startup:
 
 ```java
 @ConfigurationProperties(prefix = "acme.billing")
@@ -128,7 +128,7 @@ public record BillingProperties(
 ) {}
 ```
 
-Đăng ký bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`:
+Register with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`:
 
 ```java
 @SpringBootApplication
@@ -140,86 +140,86 @@ public class BillingApplication {
 }
 ```
 
-Bean nhận giá trị đã được nạp trước khi context hoàn tất startup. Không đặt `@RefreshScope` lên bean nếu ứng dụng cần tuân thủ giới hạn AOT/native. Nếu cấu hình thay đổi, triển khai instance mới để bind lại toàn bộ cấu hình một cách nhất quán.
+The bean receives loaded values before the context finishes starting up. Do not put `@RefreshScope` on the bean if the application must respect AOT/native limitations. If configuration changes, deploy new instances to consistently rebind all configuration.
 
-Đối với thuộc tính có thể thay đổi thường xuyên mà không muốn restart ứng dụng, cân nhắc tách chúng thành dữ liệu nghiệp vụ được đọc qua một service/API có hợp đồng runtime rõ ràng, thay vì coi chúng là Spring bean configuration cần refresh. Ví dụ, feature flag có thể được đọc từ một dịch vụ flag chuyên biệt với client hỗ trợ native và cache policy được xác định rõ. Cách này cần được thiết kế, bảo mật và kiểm thử độc lập.
+For values that change frequently without wanting application restarts, consider separating them as business data read via a service/API with an explicit runtime contract, rather than treating them as refreshable Spring bean configuration. For example, feature flags can be read from a dedicated flag service using a native-compatible client and a well-defined caching policy. This requires independent design, security, and testing.
 
-## 8. Kiểm tra dependency và cấu hình trước AOT processing
+## 8. Checking Dependencies and Configuration Before AOT Processing
 
-Trước khi build AOT hoặc native image, rà soát các thành phần có liên quan tới refresh:
+Before building AOT or native images, audit components related to refresh:
 
-- Tìm các annotation `@RefreshScope` trên bean và cấu hình.
-- Kiểm tra `spring.cloud.refresh.enabled` có được đặt thành `false` trong cấu hình dùng cho AOT hay không.
-- Xác nhận không có pipeline hoặc health check phụ thuộc vào `/actuator/refresh` hoặc `/actuator/busrefresh` để cập nhật bean.
-- Kiểm tra các dependency Spring Cloud theo đúng release train tương thích.
-- Xác định các bean cần runtime proxy, reflection hoặc dynamic registration và kiểm tra chúng có được AOT hỗ trợ không.
+- Search for `@RefreshScope` annotations on beans and configurations.
+- Verify `spring.cloud.refresh.enabled` is set to `false` in configuration used for AOT.
+- Confirm no pipeline or health check relies on `/actuator/refresh` or `/actuator/busrefresh` to update beans.
+- Check Spring Cloud dependencies against the compatible release train.
+- Identify beans requiring runtime proxies, reflection, or dynamic registration and verify whether AOT supports them.
 
-Có thể tìm annotation trong mã nguồn bằng lệnh tìm kiếm của dự án, ví dụ:
+You can search for annotations in source code using the project's search command, for example:
 
 ```bash
 rg "@RefreshScope|RefreshScope|ContextRefresher|busrefresh" src
 ```
 
-Nếu ứng dụng có nhiều module, hãy tìm trong các module thực sự được đóng gói vào executable. Sau khi rà soát, build AOT và native image theo plugin/toolchain của dự án; không suy luận rằng JVM test thành công đồng nghĩa native executable sẽ có cùng hành vi.
+If the application has multiple modules, search across all modules actually packaged into the executable. After auditing, build the AOT and native image with your project's plugin/toolchain; do not infer that passing JVM tests guarantees identical native executable behavior.
 
-## 9. Kiểm thử trên JVM, AOT và native executable
+## 9. Testing on JVM, AOT, and Native Executables
 
-Nên có ma trận kiểm thử riêng vì ba chế độ có đặc tính khác nhau:
+Maintain a dedicated test matrix because the three modes have different characteristics:
 
-| Kiểm thử | JVM thường | AOT JVM | Native image |
+| Test | Standard JVM | AOT JVM | Native Image |
 | --- | --- | --- | --- |
-| Khởi động với cấu hình local | Có | Có | Có |
-| Nạp Config Server qua import | Kiểm tra | Kiểm tra | Kiểm tra trực tiếp executable |
-| Giá trị `@ConfigurationProperties` ban đầu | Kiểm tra | Kiểm tra | Kiểm tra |
-| Refresh endpoint thay đổi Environment | Kiểm tra theo thiết kế | Không dựa vào context refresh | Không dựa vào context refresh |
-| `@RefreshScope` tái tạo bean | Kiểm tra trên JVM nếu được hỗ trợ | Không dùng trong AOT transformations | Không dùng trong native theo giới hạn refresh |
-| Rollout instance với revision mới | Kiểm tra | Kiểm tra | Kiểm tra |
+| Startup with local config | Yes | Yes | Yes |
+| Loading Config Server via import | Test | Test | Test executable directly |
+| Initial `@ConfigurationProperties` values | Test | Test | Test |
+| Refresh endpoint updating Environment | Test per design | Do not rely on context refresh | Do not rely on context refresh |
+| `@RefreshScope` recreating beans | Test on JVM if supported | Do not use in AOT transformations | Do not use in native per refresh limits |
+| Instance rollout with new revision | Test | Test | Test |
 
-Quy trình thử nghiệm đề xuất:
+Recommended testing procedure:
 
-1. Build và chạy ứng dụng JVM thông thường để xác nhận cấu hình ban đầu.
-2. Bật AOT processing, đặt `spring.cloud.refresh.enabled=false` và build lại.
-3. Kiểm tra startup, binding và validation trong AOT mode.
-4. Build native executable bằng toolchain tương thích.
-5. Chạy native executable với Config Server thật hoặc môi trường kiểm thử tương đương.
-6. Thay đổi Git label/revision và khởi động một instance mới để xác nhận cấu hình mới được nạp.
-7. Kiểm tra pipeline rollout và rollback thay vì gọi refresh để cập nhật bean của instance cũ.
+1. Build and run the standard JVM application to verify initial configuration.
+2. Enable AOT processing, set `spring.cloud.refresh.enabled=false`, and rebuild.
+3. Verify startup, binding, and validation in AOT mode.
+4. Build the native executable using a compatible toolchain.
+5. Run the native executable against a real Config Server or equivalent test environment.
+6. Change the Git label/revision and start a new instance to verify the new configuration loads.
+7. Test the rollout and rollback pipeline instead of calling refresh to update an old instance's beans.
 
-Kết quả cần lưu gồm phiên bản JDK, Spring Boot, Spring Cloud, native build toolchain, Git revision cấu hình, profile, label và log startup. Không đưa secret vào log hoặc artifact kiểm thử.
+Recorded artifacts should include JDK version, Spring Boot, Spring Cloud, native build toolchain, configuration Git revision, profile, label, and startup logs. Never put secrets into logs or test artifacts.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 | --- | --- | --- |
-| AOT build báo lỗi liên quan refresh scope | Ứng dụng còn bật refresh scope hoặc bean dùng tính năng không hỗ trợ | Đặt `spring.cloud.refresh.enabled=false`, rà soát `@RefreshScope` và build lại |
-| Native image chạy nhưng bean không nhận giá trị mới sau refresh | Runtime refresh không được hỗ trợ trong mô hình AOT/native | Dùng restart/rollout để nạp cấu hình mới |
-| Bus event đã phát nhưng instance không đổi cấu hình | Event transport thành công không đồng nghĩa bean refresh khả dụng | Thiết kế Bus kích hoạt rollout hoặc xử lý tác vụ được hỗ trợ |
-| Config Server có revision mới nhưng instance cũ vẫn giữ giá trị | Instance đã nạp cấu hình ở startup và không refresh runtime | Tạo instance mới với revision mới |
-| Native startup không lấy được cấu hình | URI, DNS, TLS, credential hoặc Config Client/version chưa tương thích | Kiểm tra startup log, dependency và khả năng kết nối từ môi trường native |
-| Chạy JVM thành công nhưng native lỗi | Khác biệt AOT, reflection, proxy, resource hoặc runtime hint | Kiểm tra native build report và kiểm thử executable thực tế |
+| AOT build reports errors related to refresh scope | Refresh scope is still enabled or beans use unsupported features | Set `spring.cloud.refresh.enabled=false`, audit `@RefreshScope`, and rebuild |
+| Native image runs, yet beans do not receive new values after refresh | Runtime refresh is unsupported in the AOT/native model | Use restart/rollout to load new configuration |
+| Bus event published, yet instances do not change config | Successful event transport does not mean bean refresh is available | Use Bus to trigger rollouts or supported tasks |
+| Config Server has new revision, yet old instances keep old values | Instances loaded configuration at startup and do not refresh at runtime | Launch new instances with the new revision |
+| Native startup fails to fetch configuration | URI, DNS, TLS, credentials, or Config Client/version mismatch | Inspect startup logs, dependencies, and connectivity from the native environment |
+| JVM run succeeds, yet native fails | Differences in AOT, reflection, proxies, resources, or runtime hints | Inspect native build reports and test the actual executable |
 
-## 11. Bảo mật và quản trị thay đổi
+## 11. Security and Change Governance
 
-Với mô hình restart/rollout, cấu hình mới được nạp trong startup của instance mới. Vì vậy, pipeline cần xác định revision cấu hình được phép dùng và kiểm tra nguồn đó trước khi chuyển traffic.
+With a restart/rollout model, new configuration is loaded during new instance startup. Therefore, pipelines must specify the permitted configuration revision and validate that source before shifting traffic.
 
-- Bảo vệ Config Server bằng TLS và xác thực.
-- Cấp credential đọc tối thiểu cho Config Client; truyền secret qua secret manager hoặc nền tảng triển khai.
-- Gắn Git label/revision vào metadata của release để truy vết.
-- Kiểm tra validation và readiness trước khi đưa instance mới vào phục vụ.
-- Dùng rolling deployment để giảm gián đoạn; chuẩn bị rollback về revision cấu hình đã biết.
-- Không để endpoint refresh hoặc Bus event tạo cảm giác rằng native instance đã cập nhật cấu hình khi thực tế không có cơ chế hỗ trợ.
+- Protect Config Server with TLS and authentication.
+- Grant minimal read credentials to Config Client; pass secrets via a secret manager or deployment platform.
+- Attach the Git label/revision to release metadata for traceability.
+- Verify validation and readiness before admitting new instances to serve traffic.
+- Use rolling deployments to minimize disruption; prepare rollback to a known configuration revision.
+- Do not let refresh endpoints or Bus events create the illusion that a native instance updated configuration when no underlying support exists.
 
-## 12. Checklist trước khi triển khai AOT/native
+## 12. Pre-Deployment Checklist for AOT/Native
 
-- [ ] Xác nhận phiên bản Spring Boot và Spring Cloud hỗ trợ AOT/native theo yêu cầu dự án.
-- [ ] Tìm và đánh giá mọi `@RefreshScope`, `ContextRefresher` và endpoint refresh.
-- [ ] Đặt `spring.cloud.refresh.enabled=false` cho AOT transformations theo hướng dẫn Spring Cloud.
-- [ ] Không dựa vào `/actuator/refresh` hoặc Spring Cloud Bus để tái tạo bean runtime.
-- [ ] Xác nhận Config Client có thể nạp cấu hình ban đầu ở startup trong native executable.
-- [ ] Dùng `@ConfigurationProperties` và validation cho cấu hình startup.
-- [ ] Kiểm thử revision mới bằng cách khởi động instance mới.
-- [ ] Thiết lập readiness, rolling deployment và rollback.
-- [ ] Ghi nhận application, profile, label, Git revision và phiên bản executable.
-- [ ] Bảo vệ credential, endpoint và log cấu hình.
+- [ ] Confirm Spring Boot and Spring Cloud versions support AOT/native per project requirements.
+- [ ] Locate and evaluate all `@RefreshScope`, `ContextRefresher`, and refresh endpoint usages.
+- [ ] Set `spring.cloud.refresh.enabled=false` for AOT transformations per Spring Cloud guidance.
+- [ ] Do not rely on `/actuator/refresh` or Spring Cloud Bus to recreate beans at runtime.
+- [ ] Verify Config Client can load initial configuration at startup inside the native executable.
+- [ ] Use `@ConfigurationProperties` and validation for startup configuration.
+- [ ] Test new revisions by starting new instances.
+- [ ] Set up readiness checks, rolling deployment, and rollback.
+- [ ] Record application, profile, label, Git revision, and executable version.
+- [ ] Secure credentials, endpoints, and configuration logs.
 
-Trong ứng dụng Spring AOT và native image, nên xem cấu hình Spring là đầu vào của một lần khởi động. Config Server vẫn có thể đóng vai trò nguồn cấu hình tập trung ở startup nếu phiên bản và dependency hỗ trợ, nhưng refresh động dựa trên `@RefreshScope` và context refresh không phải chiến lược được hỗ trợ. Tổ chức cập nhật qua instance mới, kiểm tra readiness và rollout có kiểm soát sẽ tạo hành vi dễ dự đoán và có thể truy vết hơn.
+In Spring AOT and native image applications, treat Spring configuration as startup-time input. Config Server can still serve as the centralized configuration source at startup when supported by your versions and dependencies, yet dynamic refresh via `@RefreshScope` and context refresh is not a supported strategy. Organizing updates through new instances, readiness checks, and controlled rollouts yields far more predictable and traceable behavior.

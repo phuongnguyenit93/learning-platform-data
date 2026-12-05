@@ -1,65 +1,65 @@
-# Đổi tên tạm thời và TempEntryRenamingStrategy
+# Temporary Renaming and TempEntryRenamingStrategy
 
-Trong **Spring Data LDAP**, một ứng dụng Java có thể dùng `LdapRepository` hoặc `LdapTemplate` để tìm kiếm, đọc và cập nhật những entry nằm trong cây LDAP. Khi một quy trình phải thực hiện **nhiều thay đổi liên tiếp**, ta thường muốn có khả năng hoàn tác nếu bước sau thất bại. Tuy nhiên, không thể mặc nhiên áp dụng cách suy nghĩ về `COMMIT`/`ROLLBACK` của cơ sở dữ liệu quan hệ cho LDAP.
+In **Spring Data LDAP**, a Java application can use `LdapRepository` or `LdapTemplate` to search, read, and update entries inside an LDAP tree. When a workflow must perform **multiple consecutive changes**, we often want the ability to undo them if a later step fails. However, you cannot simply apply relational database `COMMIT`/`ROLLBACK` thinking to LDAP.
 
-**Spring LDAP** cung cấp cơ chế **giao dịch bù trừ phía client** (*client-side compensating transactions*). Đối với các thao tác như `unbind` (xóa entry) và `rebind` (thay entry), thư viện có thể **đổi tên entry gốc sang một DN tạm thời** trước khi quyết định xóa hẳn hoặc khôi phục nó. Chính sách tạo DN tạm được định nghĩa bởi interface **`TempEntryRenamingStrategy`**.
+**Spring LDAP** provides a **client-side compensating transactions** mechanism. For operations such as `unbind` (delete entry) and `rebind` (replace entry), the library can **rename the original entry to a temporary DN** before deciding whether to permanently delete or restore it. The policy for generating temporary DNs is defined by the **`TempEntryRenamingStrategy`** interface.
 
-Bài học thuộc chương **Giao dịch bù trừ**, tập trung vào cách đổi tên tạm thời hoạt động, hai chiến lược sẵn có, cấu hình với `ContextSourceTransactionManager`, các ràng buộc schema/ACL và phương pháp kiểm thử. Nội dung này liên quan trực tiếp tới Spring Data LDAP, nhưng phần transaction nằm trong **Spring LDAP Core**; **repository không tự có rollback kiểu JDBC** nếu chưa được nối đúng cơ chế.
+This lesson belongs to the **Compensating Transactions** chapter, focusing on how temporary renaming works, the two built-in strategies, configuration with `ContextSourceTransactionManager`, schema/ACL constraints, and testing approaches. This topic directly relates to Spring Data LDAP, though the transaction support resides in **Spring LDAP Core**; **repositories do not automatically gain JDBC-style rollback** unless wired properly into this mechanism.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao hoàn tác một thao tác LDAP `unbind` khó hơn hoàn tác một `rename`.
-2. Mô tả các bước **ghi nhận – chuẩn bị – commit/rollback** của giao dịch bù trừ.
-3. Hiểu interface `TempEntryRenamingStrategy.getTemporaryName(Name)` và phạm vi sử dụng cho `unbind`/`rebind`.
-4. Phân biệt `DefaultTempEntryRenamingStrategy` và `DifferentSubtreeTempEntryRenamingStrategy`.
-5. Cấu hình `TransactionAwareContextSourceProxy`, `LdapTemplate` và `ContextSourceTransactionManager` đúng quan hệ.
-6. Chọn nơi lưu tạm có ACL và naming context phù hợp; tránh collision, lỗi xóa cây và lộ entry tạm trong search.
-7. Kiểm thử commit, rollback, lỗi mạng, tính đồng thời và giải quyết entry tạm còn sót.
+1. Explain why undoing an LDAP `unbind` operation is harder than undoing a `rename`.
+2. Describe the **record – prepare – commit/rollback** steps of a compensating transaction.
+3. Understand the `TempEntryRenamingStrategy.getTemporaryName(Name)` interface and its scope for `unbind`/`rebind`.
+4. Distinguish `DefaultTempEntryRenamingStrategy` from `DifferentSubtreeTempEntryRenamingStrategy`.
+5. Configure `TransactionAwareContextSourceProxy`, `LdapTemplate`, and `ContextSourceTransactionManager` with the proper relationships.
+6. Choose a staging location with appropriate ACLs and naming context; avoid collisions, subtree deletion errors, and leaking temporary entries into searches.
+7. Test commit, rollback, network errors, concurrency, and handling leftover temporary entries.
 
-## 1. Giao dịch bù trừ LDAP là gì?
+## 1. What Is an LDAP Compensating Transaction?
 
-Giả sử một hệ thống nhân sự cần xóa một tài khoản trong LDAP và cập nhật nhóm quyền:
+Suppose an HR system needs to delete an account in LDAP and update a permissions group:
 
 ```text
-1. Xóa uid=lan,ou=people,dc=example,dc=org
-2. Sửa cn=developers,ou=groups,dc=example,dc=org
-3. Hoàn tất yêu cầu
+1. Delete uid=lan,ou=people,dc=example,dc=org
+2. Update cn=developers,ou=groups,dc=example,dc=org
+3. Complete the request
 ```
 
-Nếu bước 2 thất bại sau khi bước 1 đã xóa entry thật, ứng dụng không thể đơn giản gọi `ROLLBACK` lên LDAP server rồi mong mọi trạng thái quay về ban đầu. Mỗi LDAP Add/Modify/Delete/Modify DN có semantics riêng; giao thức LDAP cơ bản **không cung cấp một giao dịch ACID tự động cho nhiều request** giống JDBC.
+If step 2 fails after step 1 has already deleted the real entry, the application cannot simply issue a `ROLLBACK` to the LDAP server and expect every state to revert. Each LDAP Add/Modify/Delete/Modify DN has its own semantics; the base LDAP protocol **does not provide an automatic ACID transaction across multiple requests** like JDBC.
 
-Spring LDAP xử lý một số trường hợp bằng cách **ghi nhận thao tác ngược** và cố thực hiện nó khi giao dịch ứng dụng thất bại:
+Spring LDAP handles certain cases by **recording reverse operations** and attempting to execute them when the application transaction fails:
 
 ```text
-Phía ứng dụng
+Application side
   @Transactional("ldapTxManager")
              |
              v
   ContextSourceTransactionManager
              |
              v
-  Ghi nhận thao tác và dữ liệu hoàn tác
+  Record operations and undo data
              |
-             +--> Nếu thành công: commit những bước còn chờ
+             +--> If success: commit pending steps
              |
-             +--> Nếu lỗi: chạy các thao tác bù trừ (rollback)
+             +--> If error: run compensating operations (rollback)
              v
-  LDAP server (các operation thực tế)
+  LDAP server (actual operations)
 ```
 
-**Quan trọng:** đây là **cơ chế nỗ lực khôi phục (*best effort*) phía client**, không phải một transaction thực được server giữ kín:
+**Important:** this is a **client-side best-effort recovery mechanism**, not an isolated server-side transaction:
 
-- Server và các client khác có thể **nhìn thấy những thay đổi trung gian**.
-- Trong một giao dịch dài, các client khác có thể sửa entry liên quan và gây xung đột.
-- Nếu mất kết nối đúng lúc cần rollback, Spring LDAP **không bảo đảm** khôi phục được.
-- Crash, timeout hoặc quyền bị thu hồi có thể làm entry ở lại DN tạm.
-- `@Transactional` chỉ có tác dụng nếu luồng gọi đi qua đúng transaction manager, proxy và connection source.
+- The server and other clients can **observe intermediate changes**.
+- During a long transaction, other clients can modify related entries and cause conflicts.
+- If the connection drops right when rollback is needed, Spring LDAP **cannot guarantee** recovery.
+- Crashes, timeouts, or revoked permissions can leave entries stuck at a temporary DN.
+- `@Transactional` only takes effect if calls pass through the right transaction manager, proxy, and connection source.
 
-**Ngoại lệ cần biết:** RFC 5805 mô tả một **LDAP Transaction extension mang tính Experimental**; nó không phải tính năng có thể mặc định giả định ở mọi LDAP server, và cơ chế bù trừ `ContextSourceTransactionManager` được bàn ở đây **không phải** triển khai giao thức RFC 5805.
+**Exception worth knowing:** RFC 5805 describes an **Experimental LDAP Transaction extension**; it is not a feature you can assume every LDAP server supports by default, and the `ContextSourceTransactionManager` compensating mechanism discussed here **is not** an implementation of RFC 5805.
 
-## 2. Vì sao xóa entry cần đổi tên tạm thời?
+## 2. Why Does Deleting an Entry Require Temporary Renaming?
 
-Xét entry:
+Consider the entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -73,18 +73,18 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Nếu gọi `ldapTemplate.unbind(dn)` theo cách thông thường, server xóa entry. Khi muốn khôi phục, ứng dụng cần biết **toàn bộ dữ liệu gốc**, nhưng có thể không được phép đọc các thuộc tính nhạy cảm, operational attributes hoặc thuộc tính do server tự quản lý. Việc tạo lại bằng bản sao vài thuộc tính đọc được **không chứng minh** khôi phục đầy đủ trạng thái.
+If you call `ldapTemplate.unbind(dn)` normally, the server deletes the entry. To restore it later, the application would need **all original data**, yet it might not be permitted to read sensitive attributes, operational attributes, or server-managed attributes. Recreating the entry from a copy of a few readable attributes **does not guarantee** complete state restoration.
 
-Spring LDAP chọn một lối khác cho thao tác `unbind` nằm trong giao dịch bù trừ:
+Spring LDAP chooses another path for `unbind` inside a compensating transaction:
 
 ```text
-Entry ban đầu:
+Original entry:
 uid=lan,ou=people,dc=example,dc=org
 
-    Transaction chuẩn bị xóa
+    Transaction prepares deletion
                |
                v
-Rename sang DN tạm
+Rename to temporary DN
 uid=lan_temp,ou=people,dc=example,dc=org
 
         /                     \
@@ -92,73 +92,73 @@ uid=lan_temp,ou=people,dc=example,dc=org
   COMMIT                      ROLLBACK
      |                           |
      v                           v
-Unbind DN tạm                Rename DN tạm
-(xóa hẳn entry)              về DN ban đầu
+Unbind temporary DN          Rename temporary DN
+(permanently delete entry)   back to original DN
 ```
 
-Đây là lý do tên **`TempEntryRenamingStrategy`** có từ “đổi tên”: thay vì xóa rồi tìm cách dựng lại toàn bộ attributes, thư viện **giữ entry gốc ở một DN tạm** cho tới khi biết có nên xóa thật không.
+That is why **`TempEntryRenamingStrategy`** contains "renaming": instead of deleting and trying to rebuild all attributes, the library **keeps the original entry at a temporary DN** until it knows whether to delete it for real.
 
-### 2.1. Ba thời điểm phải phân biệt
+### 2.1. Three Moments to Distinguish
 
-| Thời điểm | Trạng thái ở DN gốc | Trạng thái ở DN tạm |
+| Moment | State at Original DN | State at Temporary DN |
 | --- | --- | --- |
-| Trước giao dịch | Có entry cũ | Chưa có |
-| Sau bước chuẩn bị `unbind` | Không còn ở DN gốc | Entry cũ đang nằm ở đây |
-| Sau **commit** thành công | Không có | Đã bị xóa |
-| Sau **rollback** thành công | Entry cũ trở về | Không còn |
+| Before transaction | Old entry present | Does not exist |
+| After `unbind` preparation step | Gone from original DN | Old entry resides here |
+| After successful **commit** | Absent | Deleted |
+| After successful **rollback** | Old entry restored | Gone |
 
-Ngay khi entry chuyển sang DN tạm, **các lookup theo DN gốc có thể không tìm thấy nó**. Điều này giúp gần giống cảm giác “đã xóa”, nhưng không có isolation: search ở nhánh chứa DN tạm vẫn có thể đọc được entry, hoặc referral/reference có thể hành xử khác.
+As soon as the entry moves to the temporary DN, **lookups against the original DN will no longer find it**. This approximates the effect of "deleted," yet provides no isolation: a search on the branch containing the temporary DN can still read the entry, or referrals/references may behave differently.
 
-### 2.2. Rebind cũng dùng DN tạm
+### 2.2. Rebind Also Uses a Temporary DN
 
-`rebind` là thao tác **thay entry hiện có** bằng object/attributes mới. Khi thực hiện trong giao dịch bù trừ, thư viện cũng có thể **đổi tên entry cũ sang nơi tạm**, rồi khi commit mới tạo nội dung mới tại DN gốc và loại bỏ entry tạm.
+`rebind` **replaces an existing entry** with a new object/attributes. When executed inside a compensating transaction, the library can likewise **rename the old entry to a temporary location**, and only at commit create the new content at the original DN and remove the temporary entry.
 
-Nếu rollback trước commit, entry gốc được đổi tên trở lại. **Không phải** vì `rebind` tự sinh bản snapshot toàn bộ attributes; cơ chế đổi tên tạm chính là cách giữ entry gốc.
+If rollback occurs before commit, the original entry is renamed back. **Not** because `rebind` creates a full-attribute snapshot; temporary renaming itself is how the original entry is preserved.
 
-## 3. Vòng đời những thao tác LDAP khi dùng transaction manager
+## 3. Lifecycle of LDAP Operations Under the Transaction Manager
 
-Theo tài liệu Spring LDAP, mỗi operation có thể gồm các pha **recording**, **preparation**, **commit** và **rollback**. Bảng sau tóm lược hành vi ở mức khái niệm:
+According to Spring LDAP documentation, each operation can involve **recording**, **preparation**, **commit**, and **rollback** phases. The table below summarizes conceptual behavior:
 
-| Thao tác LDAP | Ghi nhận | Bước chuẩn bị/thực thi | Commit | Rollback |
+| LDAP Operation | Recording | Preparation / Execution Step | Commit | Rollback |
 | --- | --- | --- | --- | --- |
-| `bind` | DN được tạo | Bind entry mới | Không cần thao tác thêm | Unbind DN vừa tạo |
-| `rename` | DN nguồn và DN đích | Rename ngay | Không cần thao tác thêm | Rename từ đích về nguồn |
-| **`unbind`** | DN nguồn, tính DN tạm | **Rename entry sang DN tạm** | **Unbind entry tạm** | **Rename DN tạm về nguồn** |
-| **`rebind`** | DN nguồn, attributes mới, DN tạm | **Rename entry cũ sang DN tạm** | Thay entry tại DN gốc, dọn entry tạm | Khôi phục entry cũ từ DN tạm |
-| `modifyAttributes` | DN và các modification bù trừ | Modify attributes | Không cần thao tác thêm | Apply modifications ngược |
+| `bind` | Created DN | Bind new entry | No extra operation needed | Unbind newly created DN |
+| `rename` | Source and target DNs | Rename immediately | No extra operation needed | Rename from target back to source |
+| **`unbind`** | Source DN, compute temporary DN | **Rename entry to temporary DN** | **Unbind temporary entry** | **Rename temporary DN back to source** |
+| **`rebind`** | Source DN, new attributes, temporary DN | **Rename old entry to temporary DN** | Replace entry at original DN, clean temporary entry | Restore old entry from temporary DN |
+| `modifyAttributes` | DN and compensating modifications | Modify attributes | No extra operation needed | Apply reverse modifications |
 
-Không nên đọc bảng này như một lời hứa về **độ nguyên tử tuyệt đối**. Chẳng hạn, commit của `rebind` gồm nhiều operation; lỗi ở một operation giữa chừng có thể để lại trạng thái cần xử lý thủ công.
+Do not read this table as a promise of **absolute atomicity**. For example, committing `rebind` involves multiple operations; a failure partway through can leave state requiring manual intervention.
 
-### 3.1. TempEntryRenamingStrategy được gọi khi nào?
+### 3.1. When Is TempEntryRenamingStrategy Called?
 
-**Chỉ một số thao tác cần DN tạm**, nhất là `unbind` và `rebind`. Nó không phải thuật toán đổi tên cho mọi lần gọi `ldapTemplate.rename(oldDn, newDn)`; lệnh rename trực tiếp có rollback là **rename ngược**, không cần chọn DN tạm từ strategy.
+**Only certain operations need a temporary DN**, primarily `unbind` and `rebind`. It is not a renaming algorithm for every `ldapTemplate.rename(oldDn, newDn)` call; a direct rename rolls back via a **reverse rename**, without consulting the strategy for a temporary DN.
 
-Đây là khác biệt quan trọng khi đọc trace:
+This is an important distinction when reading traces:
 
 ```text
-Ứng dụng gọi unbind(uid=lan)
+Application calls unbind(uid=lan)
      |
      v
 Transaction interceptor
      |
      +-- strategy.getTemporaryName(uid=lan)
      |
-     +-- server nhận Modify DN sang tên tạm
+     +-- server receives Modify DN to temporary name
      |
-     +-- commit mới nhận Delete tên tạm
+     +-- commit later receives Delete for temporary name
 ```
 
-Một audit log của server có thể thấy **Modify DN trước Delete** dù mã nguồn chỉ gọi một `unbind`. Đây không nhất thiết là hoạt động bất thường; nó có thể là hành vi chủ đích của giao dịch bù trừ.
+A server audit log may show **Modify DN before Delete** even though application code only invoked a single `unbind`. This is not necessarily anomalous activity; it can be the deliberate behavior of the compensating transaction.
 
-## 4. Interface TempEntryRenamingStrategy
+## 4. The TempEntryRenamingStrategy Interface
 
-Interface thuộc package:
+The interface belongs to package:
 
 ```java
 org.springframework.ldap.transaction.compensating.TempEntryRenamingStrategy
 ```
 
-Hợp đồng chính:
+Core contract:
 
 ```java
 import javax.naming.Name;
@@ -168,47 +168,47 @@ public interface TempEntryRenamingStrategy {
 }
 ```
 
-Phương thức nhận một **`Name` gốc** và trả về **`Name` tạm**. Trong trường hợp `ContextSource` có base `dc=example,dc=org`, tên được sử dụng trong `LdapTemplate` và strategy thường được hiểu **tương đối với base của context**.
+The method takes an **original `Name`** and returns a **temporary `Name`**. When `ContextSource` has base `dc=example,dc=org`, names used in `LdapTemplate` and the strategy are generally interpreted **relative to the context base**.
 
-**Ví dụ ý tưởng:**
+**Conceptual example:**
 
 ```text
 originalName = uid=lan,ou=people
 temporaryName = uid=lan_temp,ou=people
 ```
 
-Strategy **chỉ quyết định tên**; bản thân `getTemporaryName(...)` không tự gọi LDAP để rename và không tạo OU tạm. Việc áp dụng rename/commit/rollback do các thành phần giao dịch khác quản lý.
+The strategy **only computes the name**; `getTemporaryName(...)` itself does not call LDAP to rename anything and does not create temporary OUs. Executing rename/commit/rollback is handled by other transaction components.
 
-### 4.1. Những điều một strategy tốt cần thỏa mãn
+### 4.1. Requirements a Good Strategy Must Satisfy
 
-- **DN hợp lệ:** tên do strategy trả về phải parse được, có RDN/parent đúng.
-- **Destination hợp lệ:** parent của DN tạm phải tồn tại, cùng vùng LDAP mà thao tác Modify DN được hỗ trợ.
-- **Quyền truy cập:** bind account phải đủ quyền rename sang nơi tạm, rename ngược và xóa khi commit.
-- **Tránh xung đột:** DN tạm không được trùng entry có sẵn hoặc một giao dịch khác đang dùng.
-- **Không mở rộng phạm vi truy vấn:** dữ liệu tạm không nên xuất hiện trong các search phục vụ nghiệp vụ khi đáng lẽ entry đã bị xóa/thay thế.
-- **Có khả năng dọn dẹp:** khi ứng dụng crash hoặc mạng đứt, có phương án nhận diện entry tạm còn sót và đối soát, không xóa nhầm dữ liệu thật.
+- **Valid DN:** the returned name must parse cleanly with valid RDN/parent components.
+- **Valid destination:** the temporary DN's parent must exist within an LDAP region supporting Modify DN.
+- **Access permissions:** the bind account must have permissions to rename to the temporary location, rename back, and delete on commit.
+- **Collision avoidance:** the temporary DN must not collide with an existing entry or another active transaction.
+- **No query scope leakage:** temporary entries must not show up in business searches when the entry is logically deleted/replaced.
+- **Cleanability:** when the app crashes or the network drops, there must be a way to identify leftover temporary entries and reconcile them without deleting real data by mistake.
 
-Các yêu cầu trên **không tự được bảo đảm** chỉ bằng việc triển khai một hàm Java trả về `Name`.
+These requirements **are not automatically guaranteed** merely by implementing a Java method returning a `Name`.
 
-## 5. DefaultTempEntryRenamingStrategy: thêm hậu tố vào RDN
+## 5. DefaultTempEntryRenamingStrategy: Appending a Suffix to the RDN
 
-Spring LDAP cung cấp class:
+Spring LDAP provides the class:
 
 ```java
 org.springframework.ldap.transaction.compensating.support.DefaultTempEntryRenamingStrategy
 ```
 
-Đây là **strategy mặc định** của `ContextSourceTransactionManager`. Nó thêm hậu tố **`_temp`** vào phần cụ thể nhất (leaf RDN) và giữ nguyên parent.
+This is the **default strategy** of `ContextSourceTransactionManager`. It appends the suffix **`_temp`** to the most specific component (leaf RDN) while preserving the parent.
 
 ```text
-Trước:
+Before:
 uid=lan,ou=people,dc=example,dc=org
 
-Tạm thời:
+Temporary:
 uid=lan_temp,ou=people,dc=example,dc=org
 ```
 
-### 5.1. Dùng class trực tiếp để xem DN tạm
+### 5.1. Calling the Class Directly to Inspect the Temporary DN
 
 ```java
 import javax.naming.Name;
@@ -226,9 +226,9 @@ System.out.println(temporary);
 // uid=lan_temp,ou=people,dc=example,dc=org
 ```
 
-Đoạn code này **chỉ tính tên**; không làm thay đổi directory.
+This snippet **only computes the name**; it does not modify the directory.
 
-### 5.2. Tùy chỉnh hậu tố
+### 5.2. Customizing the Suffix
 
 ```java
 DefaultTempEntryRenamingStrategy strategy =
@@ -241,11 +241,11 @@ Name temporary = strategy.getTemporaryName(
 // uid=lan_pending_delete,ou=people
 ```
 
-`setTempSuffix(String)` thay hậu tố cố định. Đây **không** phải cơ chế đảm bảo tên duy nhất; nếu đã có entry `uid=lan_pending_delete,ou=people` hoặc hai transaction đồng thời xử lý cùng DN, thao tác có thể bị từ chối hoặc gây xung đột.
+`setTempSuffix(String)` changes the fixed suffix. This is **not** a uniqueness guarantee; if `uid=lan_pending_delete,ou=people` already exists or two concurrent transactions process the same DN, the operation can be rejected or collide.
 
-### 5.3. Vì sao chiến lược mặc định có nhược điểm?
+### 5.3. Why Does the Default Strategy Have Drawbacks?
 
-**Entry tạm vẫn nằm trong cùng subtree**. Ví dụ code nghiệp vụ tìm người:
+**The temporary entry remains in the same subtree.** Suppose business code searches for users:
 
 ```text
 Base  : ou=people,dc=example,dc=org
@@ -253,27 +253,27 @@ Scope : SUBTREE
 Filter: (objectClass=inetOrgPerson)
 ```
 
-Trong khi `uid=lan` bị đổi thành `uid=lan_temp`, entry tạm vẫn có thể khớp `(objectClass=inetOrgPerson)`. Search từ một request khác — hoặc ngay trong cùng transaction — có thể **vẫn thấy người mà nghiệp vụ tưởng đã xóa**.
+While `uid=lan` is renamed to `uid=lan_temp`, the temporary entry still matches `(objectClass=inetOrgPerson)`. A search from another request—or even inside the same transaction—can **still see the user that business logic thought was deleted**.
 
-Những hệ quả có thể xảy ra:
+Possible consequences:
 
-- Một bộ đếm người dùng vẫn đếm entry tạm.
-- Một quy trình đồng bộ khác nhận `uid=lan_temp` như một user mới.
-- Code kiểm tra “không còn entry nào dưới OU” trả kết quả sai.
-- Sự trùng DN tạm khi retry/crash làm lần sau thất bại.
-- ACL hoặc quy tắc ứng dụng phân quyền theo OU có thể đối xử entry tạm như user bình thường.
+- A user counter still counts the temporary entry.
+- Another sync job picks up `uid=lan_temp` as a brand-new user.
+- Code checking "no entries remain under this OU" gets the wrong answer.
+- Temporary DN collisions on retry/crash cause subsequent runs to fail.
+- ACLs or app authorization rules scoped by OU may treat the temporary entry like an active user.
 
-**Không nên chỉ lọc `(uid=*_temp)` để chữa mọi vấn đề**: tên thật có thể chứa hậu tố đó, và cách lọc này còn bỏ sót những tên tạm tùy chỉnh hoặc kiểu RDN khác.
+**Do not simply add `(!(uid=*_temp))` to fix everything**: real names might contain that suffix, and that filter misses custom temporary suffixes or other RDN attribute types.
 
-## 6. DifferentSubtreeTempEntryRenamingStrategy: chuyển sang nhánh tạm riêng
+## 6. DifferentSubtreeTempEntryRenamingStrategy: Moving to a Separate Temporary Branch
 
-Spring LDAP có class thứ hai:
+Spring LDAP provides a second class:
 
 ```java
 org.springframework.ldap.transaction.compensating.support.DifferentSubtreeTempEntryRenamingStrategy
 ```
 
-Thay vì giữ entry tạm trong cùng OU nghiệp vụ, strategy này chuyển entry sang **một subtree tạm đã tồn tại**:
+Instead of leaving the temporary entry inside the same business OU, this strategy moves the entry into **an already-existing temporary subtree**:
 
 ```text
 dc=example,dc=org
@@ -281,18 +281,18 @@ dc=example,dc=org
 │   ├── uid=lan
 │   └── uid=minh
 └── ou=tx-staging
-    └── (nơi giữ các entry tạm trong transaction)
+    └── (holds temporary entries during transactions)
 ```
 
-Khi `uid=lan,ou=people` bị `unbind` trong một transaction, mục đích là chuyển nó đến vùng:
+When `uid=lan,ou=people` is `unbind`ed inside a transaction, the goal is moving it to:
 
 ```text
 uid=lan<suffix>,ou=tx-staging,dc=example,dc=org
 ```
 
-Theo Javadoc hiện hành, strategy có thể thêm **hậu tố số thứ tự** vào RDN để giảm nguy cơ trùng tên, ví dụ `uid=lan1,ou=tx-staging`. **Không dựa vào tên chính xác `uid=lan1` trong code nghiệp vụ**: chỉ nên đối chiếu API và kiểm tra DN nằm dưới subtree tạm. Khả năng tránh collision trong một tiến trình cũng không bảo đảm **duy nhất toàn cục** qua nhiều instance hoặc sau restart.
+Per current Javadoc, the strategy can append a **sequential numeric suffix** to the RDN to reduce naming collisions—for example `uid=lan1,ou=tx-staging`. **Do not rely on the exact name `uid=lan1` in business code**: only rely on the API contract and verify the DN lies under the temporary subtree. Collision avoidance within one JVM process also does not guarantee **global uniqueness** across multiple instances or after restarts.
 
-### 6.1. Cách khởi tạo
+### 6.1. Instantiation
 
 ```java
 import javax.naming.Name;
@@ -306,15 +306,15 @@ Name original = new LdapName("uid=lan,ou=people");
 Name temporary = strategy.getTemporaryName(original);
 
 System.out.println(temporary);
-// Ví dụ có thể là uid=lan1,ou=tx-staging;
-// hậu tố cụ thể phụ thuộc việc cấp tên tạm của implementation.
+// Example might be uid=lan1,ou=tx-staging;
+// exact suffix depends on the implementation's temporary naming logic.
 ```
 
-**Chú ý:** `"ou=tx-staging"` trong code là DN tương đối dưới base `dc=example,dc=org` của `ContextSource`. Nếu cấu hình `ContextSource` khác, phải tính đúng tên theo **cùng naming context**. Strategy chỉ đổi tên theo quy tắc; **không tự tạo** OU `tx-staging`.
+**Note:** `"ou=tx-staging"` in code is a DN relative to `ContextSource`'s base `dc=example,dc=org`. If `ContextSource` is configured differently, compute the name relative to the **same naming context**. The strategy only computes renames; it **does not auto-create** the `tx-staging` OU.
 
-### 6.2. Tạo parent tạm trước khi giao dịch
+### 6.2. Create the Temporary Parent Before Running Transactions
 
-Directory test phải có một container thích hợp, ví dụ:
+The test directory must already contain a suitable container, for example:
 
 ```ldif
 dn: ou=tx-staging,dc=example,dc=org
@@ -324,52 +324,52 @@ ou: tx-staging
 description: Temporary staging area for compensating LDAP transactions
 ```
 
-Hãy tạo OU này qua quy trình **quản trị directory** được cấp quyền (ví dụ seed LDIF trong test), không để mỗi HTTP request tự tạo/đổi schema. Container tạm không tự xuất hiện sau khi tạo bean Java.
+Create this OU through an authorized **directory administration** process (such as LDIF seeding in tests), never letting every HTTP request create containers or alter schema. The temporary container does not appear automatically when you declare the Java bean.
 
-### 6.3. Vì sao việc chuyển subtree có lợi?
+### 6.3. Why Moving to Another Subtree Helps
 
-Nếu mọi search phục vụ người dùng đều giới hạn `base("ou=people")`, entry đang ở `ou=tx-staging` sẽ **không còn nằm trong phạm vi search đó**. Điều này phù hợp hơn với ý định logic “entry đã bị xóa tạm thời”.
+If all user-facing searches restrict their base to `base("ou=people")`, an entry sitting in `ou=tx-staging` **is no longer inside that search scope**. This aligns much better with the logical intent "the entry has been temporarily deleted."
 
-Tuy nhiên, nếu một search dùng base `dc=example,dc=org` với `SUBTREE`, entry tạm **vẫn có thể xuất hiện**. Do đó, kiến trúc phải kết hợp:
+However, if a search uses base `dc=example,dc=org` with `SUBTREE` scope, the temporary entry **can still appear**. Therefore, the architecture must combine:
 
-- Search base phù hợp từng use case.
-- ACL trên `ou=tx-staging` để ngăn client nghiệp vụ đọc dữ liệu tạm.
-- Quy tắc lọc và quyền truy cập tránh lộ những entry chưa commit.
-- Tránh dùng search trên toàn DIT cho những thao tác quyết định quyền.
+- Appropriate search bases per use case.
+- ACLs on `ou=tx-staging` to prevent business clients from reading staged data.
+- Filter rules and access controls to avoid exposing uncommitted entries.
+- Avoiding whole-DIT searches for authorization-sensitive operations.
 
-### 6.4. Hạn chế của việc move sang subtree
+### 6.4. Limitations of Moving to Another Subtree
 
-Một thao tác chuyển entry giữa hai parent có thể bị từ chối nếu:
+Moving an entry between two parents can be rejected if:
 
-1. Parent `ou=tx-staging` chưa tồn tại.
-2. DN mới trùng entry khác.
-3. Tài khoản bind không có quyền **rename/move** vào subtree, rename về source hoặc xóa sau commit.
-4. Source và destination nằm ở **naming contexts/DSA khác nhau** mà server không hỗ trợ Modify DN xuyên nhánh.
-5. Schema, objectClass hoặc naming rules không chấp nhận vị trí/RDN mới.
-6. Entry có con hoặc server áp quy tắc đặc thù về Modify DN đối với subtree.
-7. Referentials như `member`, `manager` hoặc server-side referential integrity plugin có side effect khi DN đổi.
+1. Parent `ou=tx-staging` does not exist yet.
+2. The new DN collides with another entry.
+3. The bind account lacks permission to **rename/move** into the subtree, rename back to source, or delete at commit.
+4. Source and destination live in **different naming contexts/DSAs** where the server does not support cross-branch Modify DN.
+5. Schema, objectClass, or naming rules disallow the new location or RDN.
+6. The entry has children, or the server enforces specific rules on Modify DN for subtrees.
+7. References such as `member`, `manager`, or server-side referential integrity plugins trigger side effects when the DN changes.
 
-**Không giả định một subtree tạm riêng sẽ giải quyết mọi hạn chế**. Nó cải thiện phạm vi search và một số quy trình xóa cây, nhưng đổi lại cần quản trị OU/ACL, xét naming context và đối soát dữ liệu.
+**Do not assume a separate temporary subtree solves every limitation.** It improves search scoping and certain subtree deletion workflows, at the cost of managing the OU/ACL, verifying naming contexts, and reconciling data.
 
-## 7. So sánh hai strategy
+## 7. Comparing the Two Strategies
 
-| Tiêu chí | DefaultTempEntryRenamingStrategy | DifferentSubtreeTempEntryRenamingStrategy |
+| Criterion | DefaultTempEntryRenamingStrategy | DifferentSubtreeTempEntryRenamingStrategy |
 | --- | --- | --- |
-| Cách tạo DN tạm | Thêm hậu tố vào leaf RDN; giữ parent | Chuyển entry sang subtree tạm đã cấu hình |
-| Ví dụ | `uid=lan_temp,ou=people` | `uid=lan1,ou=tx-staging` (minh họa) |
-| Cần tạo OU tạm riêng | Không | **Có**, trước khi dùng |
-| Có thể thấy trong search gốc `ou=people` | **Có** nếu filter vẫn khớp | Thường **không** |
-| Nguy cơ collision | Có, nhất là suffix cố định | Có thể giảm bằng hậu tố số nhưng không triệt tiêu |
-| Phù hợp xóa subtree đệ quy trong mô hình được tài liệu Spring LDAP mô tả | Có thể **thất bại** | Thường phù hợp hơn, nhưng cần thử với server |
-| Phụ thuộc ACL của parent khác | Chủ yếu parent hiện tại | **Có**, ở subtree đích và khi hoàn nguyên |
-| Rủi ro cross-DSA/naming context | Thấp hơn khi ở cùng parent | Cần kiểm tra rõ trước khi dùng |
-| Hoạt động khi mất mạng giữa rollback | **Không được bảo đảm** | **Không được bảo đảm** |
+| How temporary DN is formed | Appends suffix to leaf RDN; keeps parent | Moves entry to configured temporary subtree |
+| Example | `uid=lan_temp,ou=people` | `uid=lan1,ou=tx-staging` (illustrative) |
+| Requires separate temp OU | No | **Yes**, prior to use |
+| Visible in original `ou=people` search | **Yes** if filter still matches | Usually **no** |
+| Collision risk | Present, especially with fixed suffix | Reduced by numeric suffix, though not eliminated |
+| Suitable for recursive subtree delete as described in Spring LDAP docs | May **fail** | Usually more suitable, but requires server testing |
+| Depends on another parent's ACL | Primarily current parent | **Yes**, on destination subtree and when reverting |
+| Cross-DSA / naming context risk | Lower when under same parent | Must be explicitly verified before use |
+| Works when network drops during rollback | **Not guaranteed** | **Not guaranteed** |
 
-**Tóm lại:** nếu dùng `unbind/rebind` bù trừ cho nghiệp vụ có subtree, hoặc không muốn entry tạm xuất hiện trong các query thông thường, **DifferentSubtree** thường là lựa chọn hợp lý hơn. Nếu dùng Default, phải chấp nhận và kiểm soát chuyện entry tạm ở cùng subtree, cũng như va chạm tên.
+**Summary:** if using `unbind/rebind` compensation for subtree operations, or if you do not want temporary entries appearing in routine queries, **DifferentSubtree** is usually the better choice. If using Default, you must accept and control temporary entries remaining in the same subtree as well as name collisions.
 
-## 8. Vì sao xóa cây có thể thất bại với chiến lược mặc định?
+## 8. Why Can Tree Deletion Fail with the Default Strategy?
 
-Giả sử cần xóa một OU và toàn bộ entry con:
+Suppose you need to delete an OU and all its child entries:
 
 ```text
 ou=obsolete,dc=example,dc=org
@@ -377,9 +377,9 @@ ou=obsolete,dc=example,dc=org
 └── uid=user02
 ```
 
-Với thao tác xóa cây đệ quy, chương trình thường xử lý từ **lá lên gốc** (*depth-first*), vì nhiều directory không cho phép xóa trực tiếp một entry còn con bằng Delete thông thường.
+For recursive subtree deletion, code usually deletes from **leaves upward** (*depth-first*), because many directories forbid deleting a non-leaf entry with a plain Delete request.
 
-Ở chế độ bù trừ với **DefaultTempEntryRenamingStrategy**, khi định “xóa” `uid=user01`, Spring LDAP tạm rename thành `uid=user01_temp` **vẫn nằm dưới `ou=obsolete`**. Dù ứng dụng tưởng đã xóa các leaf, OU cha vẫn có **entry tạm**:
+In compensating mode with **DefaultTempEntryRenamingStrategy**, when attempting to "delete" `uid=user01`, Spring LDAP temporarily renames it to `uid=user01_temp` **still under `ou=obsolete`**. Even though the app thinks it deleted the leaves, the parent OU still contains **temporary entries**:
 
 ```text
 ou=obsolete,dc=example,dc=org
@@ -387,24 +387,24 @@ ou=obsolete,dc=example,dc=org
 └── uid=user02_temp
 ```
 
-Khi đến bước xóa OU cha, nó **vẫn còn con** và dễ gặp lỗi `notAllowedOnNonLeaf` hoặc lỗi tương đương. Tài liệu Spring LDAP đặc biệt khuyến nghị **DifferentSubtreeTempEntryRenamingStrategy** cho xóa subtree trong mô hình transaction bù trừ này.
+When it comes time to delete the parent OU, it **still has children** and easily fails with `notAllowedOnNonLeaf` or an equivalent error. Spring LDAP documentation specifically recommends **DifferentSubtreeTempEntryRenamingStrategy** for subtree deletion under this compensating transaction model.
 
-Nếu các leaf được chuyển khỏi cây sang `ou=tx-staging`, OU cũ có thể trở thành rỗng trước khi xóa. Tuy nhiên:
+If leaves are moved out of the tree to `ou=tx-staging`, the old OU can become empty before deletion. However:
 
-- Server phải cho phép move từng entry như dự kiến.
-- Cần quản lý các **subtree node còn con**, kể cả các entry có con sâu hơn.
-- Nếu dùng các thao tác xóa recursive của API, phải kiểm thử đúng đường thực thi, không chỉ dựng một ví dụ hình vẽ.
-- Nếu crash giữa chừng, cả cây nguồn lẫn subtree tạm có thể ở trạng thái dở dang và cần đối soát.
+- The server must permit moving each entry as planned.
+- **Intermediate subtree nodes with children** must be handled properly, including deeper nested entries.
+- If using recursive delete APIs, test the exact execution path rather than just drawing a diagram.
+- If a crash occurs mid-way, both the source tree and temporary subtree may be left half-processed and need reconciliation.
 
-Đừng tự triển khai “recursive delete + rename tạm” trên dữ liệu production khi chưa kiểm chứng backup/restore, ACL, transaction boundaries và hành vi trên server thực tế.
+Never deploy "recursive delete + temporary rename" on production data without verifying backup/restore, ACLs, transaction boundaries, and real server behavior.
 
-## 9. Cấu hình Java cho transaction manager và renaming strategy
+## 9. Java Configuration for the Transaction Manager and Renaming Strategy
 
-Spring LDAP sử dụng ba thành phần có quan hệ **rất cụ thể**:
+Spring LDAP uses three components with a **very specific** relationship:
 
-1. **`LdapContextSource` gốc:** nơi kết nối thực sự tới LDAP server.
-2. **`TransactionAwareContextSourceProxy`:** bọc source gốc để các thao tác `DirContext` có thể ghi nhận operation bù trừ.
-3. **`ContextSourceTransactionManager`:** điều phối giao dịch và strategy; nhận **source gốc**, **không phải proxy**.
+1. **Target `LdapContextSource`:** establishes actual connections to the LDAP server.
+2. **`TransactionAwareContextSourceProxy`:** wraps the target source so `DirContext` operations can record compensating operations.
+3. **`ContextSourceTransactionManager`:** coordinates transactions and the strategy; receives the **target source**, **not the proxy**.
 
 ```text
                   @Transactional
@@ -412,7 +412,7 @@ Spring LDAP sử dụng ba thành phần có quan hệ **rất cụ thể**:
                         v
              ContextSourceTransactionManager
                         |
-                        | nhận target ContextSource
+                        | receives target ContextSource
                         v
                 LdapContextSource
 
@@ -424,19 +424,19 @@ Application service
         v
 TransactionAwareContextSourceProxy
         |
-        | wrap
+        | wraps
         v
-  LdapContextSource (cùng object phía trên)
+  LdapContextSource (same object as above)
         |
         v
       LDAP server
 ```
 
-Nếu template trỏ **trực tiếp** vào `LdapContextSource` mà không qua transaction-aware proxy, các thao tác có thể không được intercept để ghi nhận hoàn tác. Nếu transaction manager trỏ **nhầm một source khác**, transaction và template không dùng chung tài nguyên dự kiến.
+If the template points **directly** at `LdapContextSource` without going through the transaction-aware proxy, operations will not be intercepted to record undo actions. If the transaction manager points at a **different source**, the transaction and template will not share the intended resource.
 
-### 9.1. Ví dụ Spring Java Config
+### 9.1. Spring Java Config Example
 
-Ví dụ dưới đây dùng Java configuration với Spring LDAP có những API transaction đã nêu, và giả định có Spring transaction support tương thích:
+The example below uses Java configuration for Spring LDAP versions providing these transaction APIs, assuming compatible Spring transaction support:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -496,7 +496,7 @@ public class LdapCompensationConfiguration {
 }
 ```
 
-Tương ứng một cấu hình ví dụ cho môi trường thử nghiệm:
+Corresponding example configuration for a test environment:
 
 ```yaml
 app:
@@ -506,20 +506,20 @@ app:
     bind-password: ${LDAP_TX_WRITER_PASSWORD}
 ```
 
-**Các điều kiện để dùng mẫu code:**
+**Conditions for using this sample code:**
 
-- Bean `targetContextSource` do Spring khởi tạo và gọi lifecycle cần thiết. Nếu tự `new LdapContextSource()` ngoài container, cần hoàn tất cấu hình và `afterPropertiesSet()` trước khi dùng.
-- `ou=tx-staging,dc=example,dc=org` **đã tồn tại** và nằm trong vùng server cho phép di chuyển entry.
-- Tài khoản bind có quyền phù hợp cho rename, unbind ở subtree tạm và rename ngược.
-- LDAPS có chứng chỉ/truststore/hostname validation hợp lệ; không hardcode password hay dùng trust-all TLS.
-- `ldapTemplate` thực sự inject **transaction-aware source**, không tự động bị Spring Boot tạo thêm một bean khác làm service dùng nhầm.
-- Nếu có nhiều `PlatformTransactionManager`, các method phải **chỉ định `transactionManager = "ldapTxManager"`** để tránh chọn nhầm transaction JDBC.
+- The `targetContextSource` bean is initialized by Spring so required lifecycle callbacks run. If instantiating `new LdapContextSource()` manually outside the container, finish configuration and call `afterPropertiesSet()` before use.
+- `ou=tx-staging,dc=example,dc=org` **already exists** and lies in a server region allowing entry moves.
+- The bind account has suitable permissions for rename, unbind in the temporary subtree, and reverse rename.
+- LDAPS has valid certificates/truststore/hostname validation; never hardcode passwords or use trust-all TLS.
+- `ldapTemplate` genuinely injects the **transaction-aware source**, rather than Spring Boot auto-creating another bean that services pick up by mistake.
+- If multiple `PlatformTransactionManager` beans exist, methods must **specify `transactionManager = "ldapTxManager"`** to avoid picking a JDBC transaction manager by mistake.
 
-**Không dùng cả proxy và target một cách tùy tiện cho cùng workflow.** Nên đặt tên bean đủ rõ và có integration test xác nhận thao tác đi qua đường transaction-aware. Nếu kết hợp Spring Data LDAP repository, phải kiểm tra repository đang tham chiếu `LdapTemplate` nào (ví dụ qua `@EnableLdapRepositories(ldapTemplateRef = "ldapTemplate")` khi cấu hình thủ công).
+**Never mix proxy and target arbitrarily within the same workflow.** Give beans clear names and write an integration test verifying operations travel through the transaction-aware path. When combining with Spring Data LDAP repositories, verify which `LdapTemplate` the repositories reference (for example, via `@EnableLdapRepositories(ldapTemplateRef = "ldapTemplate")` in manual configurations).
 
-### 9.2. Thay strategy mặc định khi cần
+### 9.2. Swapping the Default Strategy When Needed
 
-Nếu dự án chỉ cần chiến lược thêm suffix và đã chấp nhận giới hạn của nó:
+If a project only needs the suffix-appending strategy and accepts its limitations:
 
 ```java
 import org.springframework.ldap.transaction.compensating.support.DefaultTempEntryRenamingStrategy;
@@ -530,11 +530,11 @@ strategy.setTempSuffix("_pending");
 manager.setRenamingStrategy(strategy);
 ```
 
-Ví dụ này giả định biến `manager` có kiểu `ContextSourceTransactionManager` ở cấu hình trước; nó là đoạn **thay thế lựa chọn strategy**, không phải một bean độc lập.
+This snippet assumes `manager` is the `ContextSourceTransactionManager` from the previous configuration; it is a **strategy-replacement snippet**, not a standalone bean.
 
-## 10. Ví dụ service: unbind rồi phát sinh lỗi để kiểm tra rollback
+## 10. Example Service: Unbind Followed by Error to Test Rollback
 
-Giả sử entry `uid=lan,ou=people,dc=example,dc=org` tồn tại trong **directory test**. Phương thức service sau được gọi **từ một bean Spring khác**, đi qua transaction proxy:
+Suppose `uid=lan,ou=people,dc=example,dc=org` exists in a **test directory**. The following service method is called **from another Spring bean**, passing through the transaction proxy:
 
 ```java
 import javax.naming.Name;
@@ -558,117 +558,117 @@ public class DirectoryRemovalService {
                 .add("uid", uid)
                 .build();
 
-        // Trong transaction-aware context:
-        // Spring LDAP tạm rename entry thay vì xóa ngay.
+        // Inside a transaction-aware context:
+        // Spring LDAP temporarily renames the entry instead of deleting immediately.
         ldapTemplate.unbind(userDn);
 
         if (failAfterStaging) {
-            // Chỉ để minh họa lỗi và rollback trong môi trường test.
+            // Only to illustrate failure and rollback in a test environment.
             throw new IllegalStateException("Simulated failure after unbind");
         }
 
-        // Các thao tác LDAP khác của cùng transaction có thể ở đây.
-        // Khi method thành công, transaction manager commit:
-        // entry ở DN tạm sẽ bị xóa.
+        // Other LDAP operations in the same transaction could go here.
+        // When the method succeeds, the transaction manager commits:
+        // the entry at the temporary DN is deleted.
     }
 }
 ```
 
-### 10.1. Khi method thành công
+### 10.1. When the Method Succeeds
 
 ```text
-Gọi: removeUser("lan", false)
+Call: removeUser("lan", false)
 
-Trước:     uid=lan,ou=people tồn tại
-Trong TX:  uid=lan chuyển sang ou=tx-staging
-Commit:    unbind entry tạm
-Sau:       uid=lan không còn tại DN gốc
-            entry tạm cũng không còn
+Before:    uid=lan,ou=people exists
+In TX:     uid=lan moves to ou=tx-staging
+Commit:    unbind temporary entry
+After:     uid=lan no longer exists at original DN
+           temporary entry no longer exists either
 ```
 
-### 10.2. Khi method ném RuntimeException
+### 10.2. When the Method Throws RuntimeException
 
 ```text
-Gọi: removeUser("lan", true)
+Call: removeUser("lan", true)
 
-Trước:      uid=lan,ou=people tồn tại
-Trong TX:   uid=lan chuyển sang ou=tx-staging
+Before:     uid=lan,ou=people exists
+In TX:      uid=lan moves to ou=tx-staging
 Exception:  IllegalStateException
-Rollback:   rename entry tạm về uid=lan,ou=people
-Sau:        uid=lan trở lại nếu rollback thành công
+Rollback:   rename temporary entry back to uid=lan,ou=people
+After:      uid=lan returns if rollback succeeds
 ```
 
-**Điều kiện quan trọng:** đây là kỳ vọng trong **môi trường ổn định**. Khi kết nối đứt, server từ chối rename ngược hoặc có client khác chiếm lại DN gốc, rollback có thể thất bại. Đừng ghi log “rollback thành công” chỉ vì Java method ném exception.
+**Important condition:** this is the expectation in a **stable environment**. When connectivity drops, the server rejects the reverse rename, or another client reclaims the original DN, rollback can fail. Never log "rollback succeeded" merely because the Java method threw an exception.
 
-### 10.3. Những trường hợp @Transactional không bảo vệ
+### 10.3. Cases Where @Transactional Does Not Protect
 
-| Tình huống | Hậu quả |
+| Scenario | Consequence |
 | --- | --- |
-| Gọi `this.removeUser(...)` từ method cùng class | Có thể bypass Spring AOP proxy |
-| Template không dùng `TransactionAwareContextSourceProxy` | Không có interception để ghi nhận thao tác bù trừ |
-| `@Transactional` không chỉ định đúng manager khi có nhiều manager | Dùng sai transaction manager |
-| Lỗi bị catch và nuốt trong service | Transaction có thể commit vì method trả về bình thường |
-| Thread mới chạy thao tác LDAP nhưng không truyền transaction context | Có thể thao tác ngoài transaction hiện hành |
-| Chạy hai LDAP directory độc lập trong cùng method | Không tự có rollback/atomicity chung giữa hai server |
-| Thao tác ngoài danh sách được Spring LDAP intercept | Không thể mặc định được bù trừ bởi manager |
-| Lỗi xảy ra sau khi commit đã bắt đầu dọn DN tạm | Có thể không khôi phục hoàn chỉnh; cần đối soát |
+| Calling `this.removeUser(...)` from a method in the same class | May bypass the Spring AOP proxy |
+| Template does not use `TransactionAwareContextSourceProxy` | No interception to record compensating operations |
+| `@Transactional` does not specify the right manager when multiple exist | Uses the wrong transaction manager |
+| Error is caught and swallowed inside the service | Transaction may commit because the method returns normally |
+| New thread runs LDAP operation without propagating transaction context | Executes outside the active transaction |
+| Two independent LDAP directories in one method | No shared rollback/atomicity across two servers |
+| Operation outside the list intercepted by Spring LDAP | Cannot be automatically compensated by the manager |
+| Error occurs after commit already began cleaning the temporary DN | Restoration may be incomplete; reconciliation needed |
 
-Spring transaction mặc định rollback trên **unchecked exceptions** (`RuntimeException`/`Error`); với checked exceptions, cần cấu hình rollback rules phù hợp. Khi thử nghiệm, dùng RuntimeException có chủ đích để thấy rõ ranh giới.
+By default, Spring transactions roll back on **unchecked exceptions** (`RuntimeException`/`Error`); for checked exceptions, configure appropriate rollback rules. During testing, deliberately throw a `RuntimeException` to observe the boundary clearly.
 
-## 11. “Đổi tên tạm thời” không đồng nghĩa “đổi tên nghiệp vụ”
+## 11. "Temporary Renaming" Is Not "Business Renaming"
 
-Hai lệnh sau có mục đích khác nhau:
+These two commands serve different purposes:
 
 ```java
-ldapTemplate.rename(oldDn, newDn); // Modify DN nghiệp vụ.
-ldapTemplate.unbind(oldDn);         // Xóa entry nghiệp vụ.
+ldapTemplate.rename(oldDn, newDn); // Business Modify DN.
+ldapTemplate.unbind(oldDn);         // Business entry deletion.
 ```
 
-Trong transaction manager:
+Inside the transaction manager:
 
-- `rename(oldDn, newDn)` là **một thao tác đổi DN thực sự**. Nếu rollback, manager có thể rename ngược.
-- `unbind(oldDn)` có thể được **triển khai tạm thời bằng rename**, vì cần giữ nội dung gốc đến lúc commit.
-- `rebind(...)` cũng có thể cần DN tạm để giữ bản gốc.
+- `rename(oldDn, newDn)` is an **actual DN change operation**. On rollback, the manager can perform a reverse rename.
+- `unbind(oldDn)` can be **temporarily implemented via rename**, because the original entry must be preserved until commit.
+- `rebind(...)` can also need a temporary DN to keep the original entry.
 
-Một audit trail phía LDAP server thấy Modify DN chưa đủ để kết luận code nghiệp vụ gọi `rename`. Cần đối chiếu trace/request, bean/config và trạng thái trước/sau.
+An LDAP server audit trail showing Modify DN is not enough to conclude business code called `rename`. You must cross-check traces/requests, bean configuration, and before/after states.
 
-### 11.1. RDN cũ và các thuộc tính tên
+### 11.1. Old RDN and Naming Attributes
 
-LDAP Modify DN có thể tác động lên các giá trị thuộc tính tạo nên RDN, tùy request `deleteoldrdn` và hành vi server. Ví dụ đổi `uid=lan` sang `uid=lan_temp` có thể làm tập giá trị `uid` trên entry thay đổi theo quy tắc protocol/server.
+LDAP Modify DN can affect the attribute values forming the RDN, depending on the `deleteoldrdn` flag and server behavior. For example, renaming `uid=lan` to `uid=lan_temp` may alter the set of `uid` values on the entry per protocol/server rules.
 
-Do đó, “giữ nguyên entry bằng cách đổi DN” **không có nghĩa mọi thuộc tính và tham chiếu đều bất biến bit-for-bit**. Cần xác minh:
+Therefore, "preserving the entry by changing its DN" **does not mean every attribute and reference is bit-for-bit immutable**. You must verify:
 
-- Giá trị `uid`, `cn` hoặc naming attribute sau round-trip.
-- Operational attributes như `modifyTimestamp` / `modifiersName`.
-- Group membership `member` / `uniqueMember` hoặc tham chiếu `manager`.
-- Server-side plugins tự động cập nhật tham chiếu khi DN đổi.
+- Values of `uid`, `cn`, or naming attributes after a round-trip.
+- Operational attributes like `modifyTimestamp` / `modifiersName`.
+- Group membership `member` / `uniqueMember` or `manager` references.
+- Server-side plugins that automatically rewrite references when a DN changes.
 
-Đây cũng là lý do không thể dùng suffix-renaming tạm **bừa bãi** cho entity đang dùng làm khóa phân quyền hoặc ràng buộc định danh bên ngoài.
+This is another reason you cannot **indiscriminately** use temporary suffix-renaming on entities acting as authorization keys or external identity bindings.
 
-## 12. Sự cố thường gặp khi dùng DN tạm
+## 12. Common Issues When Using Temporary DNs
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `NameNotFoundException` khi chuyển sang subtree tạm | Parent `ou=tx-staging` chưa tồn tại hoặc base DN sai | Seed OU đúng trước khi dùng, kiểm tra DN tương đối |
-| `NameAlreadyBoundException` / `entryAlreadyExists (68)` | DN tạm trùng tên | Kiểm tra collision và strategy; không xóa DN đang tồn tại mù quáng |
-| `InsufficientAccessRightsException` / result code 50 | Thiếu quyền move/rename/unbind/rollback | Cấu hình ACL đúng tối thiểu, không dùng admin credential rộng vô cớ |
-| `NamingViolationException` / result code 64 | Tên hoặc vị trí mới vi phạm naming rule | Xem schema/objectClass và RDN |
-| `ObjectClassViolationException` / result code 65 | Attribute/RDN mới không được schema cho phép | Kiểm tra objectClass và naming attribute |
-| `affectsMultipleDSAs (71)` | Move vượt DSA/naming context hỗ trợ | Đặt staging subtree cùng naming context được hỗ trợ |
-| Search vẫn trả user “đã xóa” | Dùng Default, entry tạm còn ở `ou=people` | Dùng subtree riêng hoặc điều chỉnh search/ACL |
-| Xóa OU cha thất bại vì còn child | Default giữ child tạm trong cây | Dùng DifferentSubtree trong workflow test phù hợp |
-| Rollback không khôi phục entry | Mất mạng, DN gốc bị chiếm, ACL đổi hoặc entry tạm bị sửa/xóa | Đối soát bằng DN/ID, alert và quy trình khôi phục có kiểm soát |
-| Temp subtree còn nhiều entry sau crash | Transaction chưa commit/rollback hoàn chỉnh | Có job inventory/reconciliation, không xóa tự động khi chưa điều tra |
-| Hai instance ứng dụng đụng DN tạm | Chiến lược đặt tên không duy nhất toàn cục | Thiết kế identity/collision handling, kiểm thử concurrent |
-| Log/trace rò rỉ thông tin user | Ghi full DN, attrs, mật khẩu hoặc dữ liệu gốc | Log source/operation/result code và correlation ID, áp dụng redaction |
-| Dữ liệu group không nhất quán sau rename | Referential integrity plugin thay DN tham chiếu | Kiểm thử đường rename/rollback với group thật |
-| Application đánh dấu xóa hoàn tất quá sớm | Gửi event trước khi commit dọn entry tạm | Phát sự kiện theo trạng thái xác minh, có outbox/reconcile nếu cần |
+| `NameNotFoundException` when moving to temporary subtree | Parent `ou=tx-staging` does not exist or base DN is wrong | Seed the OU properly before use; check relative DNs |
+| `NameAlreadyBoundException` / `entryAlreadyExists (68)` | Temporary DN collision | Check collisions and strategy; never blindly delete existing DNs |
+| `InsufficientAccessRightsException` / result code 50 | Missing move/rename/unbind/rollback permission | Configure least-privilege ACLs; avoid overly broad admin credentials |
+| `NamingViolationException` / result code 64 | New name or location violates naming rules | Check schema/objectClass and RDN |
+| `ObjectClassViolationException` / result code 65 | New attribute/RDN disallowed by schema | Check objectClass and naming attributes |
+| `affectsMultipleDSAs (71)` | Move crosses supported DSA/naming context | Place staging subtree in the same supported naming context |
+| Search still returns "deleted" user | Using Default; temporary entry remains in `ou=people` | Use a separate subtree or adjust search/ACLs |
+| Parent OU deletion fails due to children | Default keeps temporary children in the tree | Use DifferentSubtree in tested workflows |
+| Rollback fails to restore entry | Network loss, original DN occupied, ACL changed, or temp entry edited/deleted | Reconcile by DN/ID, alert, and run controlled recovery |
+| Temp subtree accumulates many entries after crash | Transactions did not finish commit/rollback | Run an inventory/reconciliation job; never auto-delete without investigation |
+| Two app instances collide on temp DN | Naming strategy not globally unique | Design identity/collision handling and run concurrency tests |
+| Logs/traces leak user info | Logging full DNs, attrs, passwords, or raw data | Log source/operation/result code and correlation ID with redaction |
+| Group data inconsistent after rename | Referential integrity plugin altered referencing DNs | Test rename/rollback paths with real groups |
+| App marks deletion complete too early | Emitting events before commit deletes temp entry | Emit events based on verified state; use outbox/reconciliation if needed |
 
-**Mã lỗi LDAP** là dấu hiệu tham khảo; Spring LDAP có thể chuyển sang exception tương ứng, và hành vi/diagnostic text phụ thuộc server. Không dùng riêng một mã lỗi để tự động xóa entry tạm.
+**LDAP result codes** are reference signals; Spring LDAP maps them to corresponding exceptions, and exact behavior/diagnostic text depends on the server. Never use a single error code alone to auto-delete temporary entries.
 
-## 13. Vì sao không nên tự dọn entry tạm một cách mù quáng?
+## 13. Why You Should Not Blindly Auto-Clean Temporary Entries
 
-Sau một lần crash, có thể nhìn thấy:
+After a crash, you might see:
 
 ```text
 ou=tx-staging,dc=example,dc=org
@@ -677,71 +677,71 @@ ou=tx-staging,dc=example,dc=org
 └── uid=mai19
 ```
 
-Không có bảo đảm rằng:
+There is no guarantee that:
 
-- Mọi entry tạm đều “rác” sau N phút.
-- Mọi entry đã được commit xong.
-- Tên có hậu tố số luôn do cùng một version của ứng dụng sinh ra.
-- Chỉ cần tìm `uid=*17` là biết transaction nào đã tạo entry.
+- Every temporary entry is "garbage" after N minutes.
+- Every entry has finished committing.
+- Numeric-suffixed names were all generated by the same app version.
+- Searching `uid=*17` tells you which transaction created the entry.
 
-Một quy trình reconciliation an toàn nên:
+A safe reconciliation process should:
 
-1. Xác định **nguồn logic, DN, loại operation và thời điểm** bằng log/trace/audit có quyền truy cập.
-2. Kiểm tra entry tại DN tạm **và** DN gốc, cùng định danh bền vững nếu server cung cấp (ví dụ `entryUUID` hoặc `objectGUID`).
-3. Xem transaction/request nào đã bắt đầu, có commit hay rollback đã được xác nhận không.
-4. Kiểm tra group memberships, tham chiếu DN và side effect ở các hệ thống khác.
-5. Dừng hoặc hạn chế write cạnh tranh trong lúc phục hồi.
-6. Quyết định **khôi phục**, **hoàn tất xóa**, hoặc **cách ly để điều tra** theo quy trình được phê duyệt.
-7. Ghi lại audit sự kiện khôi phục và kiểm chứng sau thao tác.
+1. Identify the **logical source, DN, operation type, and timestamp** using authorized logs/traces/audits.
+2. Inspect the entry at both the temporary DN **and** original DN, along with any immutable identifier provided by the server (such as `entryUUID` or `objectGUID`).
+3. Check which transaction/request started, and whether a commit or rollback was confirmed.
+4. Inspect group memberships, DN references, and side effects in other systems.
+5. Pause or restrict competing writes during recovery.
+6. Decide whether to **restore**, **finalize deletion**, or **quarantine for investigation** following an approved procedure.
+7. Audit the recovery event and verify post-action state.
 
-Đừng cho một cron job tự `ldapTemplate.unbind(...)` toàn bộ subtree tạm theo TTL khi chưa có quy tắc xác định tính sở hữu. Lỗi dọn dẹp có thể **phá hủy bản gốc duy nhất** của một entry được giữ lại nhằm rollback.
+Never let a cron job run `ldapTemplate.unbind(...)` across the entire temporary subtree based solely on TTL without ownership verification rules. Faulty cleanup can **destroy the only remaining original copy** of an entry staged for rollback.
 
-## 14. Tính nhất quán khi nhiều client cùng thao tác
+## 14. Consistency When Multiple Clients Operate Concurrently
 
-Hãy xét một tình huống:
+Consider this scenario:
 
 ```text
-T0: App A bắt đầu xóa uid=lan.
-T1: App A rename uid=lan -> uid=lan_temp.
-T2: App B thấy DN gốc không tồn tại, tạo uid=lan mới.
-T3: App A phát sinh lỗi và muốn rollback.
-T4: Rename uid=lan_temp -> uid=lan thất bại vì DN đích đã có.
+T0: App A begins deleting uid=lan.
+T1: App A renames uid=lan -> uid=lan_temp.
+T2: App B sees original DN absent, creates a new uid=lan.
+T3: App A encounters an error and wants to roll back.
+T4: Rename uid=lan_temp -> uid=lan fails because target DN already exists.
 ```
 
-Đây là một ví dụ **race condition** do thiếu transaction isolation. Ngay cả khi hai ứng dụng dùng `ContextSourceTransactionManager`, LDAP server vẫn không biết chúng là hai transaction phải lock chung.
+This is an example of a **race condition** caused by the lack of transaction isolation. Even if both applications use `ContextSourceTransactionManager`, the LDAP server still does not know they are two transactions requiring mutual locking.
 
-Biện pháp giảm rủi ro:
+Risk mitigations:
 
-- Định danh entry bằng một khóa ổn định nếu directory hỗ trợ; DN có thể thay đổi.
-- Đặt lock ở tầng ứng dụng/hệ thống điều phối **nếu phù hợp**, nhưng lock ngoài LDAP cũng cần xử lý crash và hết hạn.
-- Dùng kiểm tra trạng thái trước/sau operation và các LDAP assertion controls nếu server hỗ trợ.
-- Giảm thời gian giữ transaction; tránh gọi HTTP chậm bên trong.
-- Thiết kế xử lý conflict và manual remediation cho thao tác không thể bù trừ.
+- Identify entries by a stable key if supported by the directory; DNs can change.
+- Use application/orchestrator-level locks **where appropriate**, noting that external locks also require crash and expiration handling.
+- Use pre/post-operation state checks and LDAP assertion controls if supported by the server.
+- Minimize transaction duration; avoid slow HTTP calls inside.
+- Design conflict handling and manual remediation for uncompensable operations.
 
-**Không xem một tên tạm unique là cơ chế isolation**. Nó chỉ giảm va chạm ở chỗ lưu entry; không ngăn bên thứ ba sửa cùng entry hoặc tái tạo DN cũ.
+**Never treat a unique temporary name as an isolation mechanism.** It only reduces collisions in the staging storage area; it does not prevent a third party from editing the entry or recreating the old DN.
 
-## 15. Quyền, bảo mật và vận hành subtree tạm
+## 15. Permissions, Security, and Operating the Temporary Subtree
 
-Vì entry tạm có thể chứa dữ liệu người dùng đầy đủ, ví dụ email, ảnh, thông tin nhóm, chứng chỉ hoặc attributes nhạy cảm, subtree tạm phải được coi như **dữ liệu sản xuất**, không phải “thùng rác công khai”.
+Because temporary entries can contain full user data—such as emails, photos, group info, certificates, or sensitive attributes—the temporary subtree must be treated like **production data**, not a "public trash bin."
 
-| Nguy cơ | Giảm thiểu |
+| Risk | Mitigation |
 | --- | --- |
-| Anonymous user đọc được staging OU | ACL chỉ cho service account/quản trị được phép; không cho public search |
-| Service account có quá nhiều quyền | Cấp quyền rename/move/unbind đúng nguồn và đích; kiểm soát audit |
-| Staging OU nằm ngoài domain quản lý | Đặt đúng naming context/DSA, không tạo trên server khác |
-| Chứng chỉ TLS giả mạo | LDAPS/StartTLS với CA/truststore và hostname verification hợp lệ |
-| Log chứa DN nhạy cảm | Dùng định danh correlation được quản lý, operation type, server alias và mã lỗi |
-| Đối soát tự động làm mất entry | Yêu cầu quyết định/approval cho các trường hợp không xác định |
-| Group membership bị thay đổi ngoài ý muốn | Test referential integrity plugin, các DN tham chiếu và ACL |
-| Tính năng xóa/rename bị lạm dụng | Kiểm tra authorization nghiệp vụ trước khi gọi `LdapTemplate.unbind` |
+| Anonymous users reading staging OU | Grant ACLs only to authorized service accounts/admins; disallow public searches |
+| Service account has excessive privileges | Grant rename/move/unbind permissions strictly on source and target; audit usage |
+| Staging OU outside managed domain | Place in the right naming context/DSA, never on another server |
+| Forged TLS certificates | LDAPS/StartTLS with valid CA/truststore and hostname verification |
+| Logs exposing sensitive DNs | Log managed correlation IDs, operation types, server aliases, and result codes |
+| Automated reconciliation losing entries | Require decision/approval for indeterminate cases |
+| Unintended group membership mutations | Test referential integrity plugins, referencing DNs, and ACLs |
+| Abuse of delete/rename features | Enforce business authorization before calling `LdapTemplate.unbind` |
 
-Không dùng một LDAP admin credential có quyền không giới hạn chỉ vì `DifferentSubtreeTempEntryRenamingStrategy` cần move. Hãy thiết kế OU tạm và ACL hợp lý để vừa thực thi được compensation vừa tránh tăng quyền quá mức.
+Never use an unrestricted LDAP admin credential simply because `DifferentSubtreeTempEntryRenamingStrategy` needs move permissions. Design the temporary OU and ACLs sensibly so compensation works without over-privileging.
 
-## 16. Kiểm thử unit cho các strategy
+## 16. Unit Testing the Strategies
 
-Unit test có thể xác minh **cấu trúc DN tạm** mà không cần LDAP server.
+Unit tests can verify the **temporary DN structure** without an LDAP server.
 
-### 16.1. Default strategy thêm suffix
+### 16.1. Default Strategy Appends Suffix
 
 ```java
 import javax.naming.Name;
@@ -763,9 +763,9 @@ if (!original.equals(new LdapName("uid=lan,ou=people"))) {
 }
 ```
 
-Kiểm thử này giúp phát hiện sai suffix và kiểm tra tham số nguồn không bị thay đổi. Nó **không chứng minh** server cho phép rename sang DN đó.
+This test catches wrong suffixes and verifies the source parameter is not mutated. It **does not prove** the server permits renaming to that DN.
 
-### 16.2. DifferentSubtree strategy đặt entry ra khỏi source OU
+### 16.2. DifferentSubtree Strategy Moves Entry Out of Source OU
 
 ```java
 import javax.naming.Name;
@@ -788,15 +788,15 @@ if (temporary.equals(original)) {
 }
 ```
 
-Trong JNDI `LdapName`, RDN bên phải nhất có index 0, leaf ở `size() - 1`; do đó `getPrefix(size() - 1)` lấy **parent DN**, không phải chuỗi bên trái.
+In JNDI `LdapName`, the rightmost RDN has index 0 and the leaf sits at `size() - 1`; therefore `getPrefix(size() - 1)` extracts the **parent DN**, not the leftmost string.
 
-Test **không so cứng suffix số** vì strategy có thể dùng sequence; điều cần xác minh là tên tạm có parent đúng và không bằng tên nguồn. Nếu app yêu cầu uniqueness mạnh khi chạy nhiều instance, cần thêm integration test cạnh tranh.
+Tests **must not hardcode numeric suffixes** because the strategy may use a sequence; what must be verified is that the temporary name has the right parent and differs from the source name. If the app requires strong uniqueness across multiple instances, add concurrent integration tests.
 
-## 17. Integration test cho commit và rollback trên directory test
+## 17. Integration Testing Commit and Rollback on a Test Directory
 
-Để xác minh end-to-end, cần một **LDAP server test** cho phép Modify DN và ACL liên quan. Một unit test `getTemporaryName` **không đủ**.
+To verify end-to-end behavior, you need a **test LDAP server** supporting Modify DN and relevant ACLs. A `getTemporaryName` unit test **is not enough**.
 
-### 17.1. Chuẩn bị DIT
+### 17.1. Preparing the DIT
 
 ```text
 dc=example,dc=org
@@ -807,44 +807,44 @@ dc=example,dc=org
 └── ou=tx-staging
 ```
 
-Tạo dữ liệu giả, với `ou=tx-staging` được tạo **trước khi bắt đầu transaction**. Bind account test phải có quyền đọc/rename/xóa entry ở nhánh phù hợp.
+Seed dummy data with `ou=tx-staging` created **before starting transactions**. The test bind account must have permissions to read/rename/delete entries in the relevant branches.
 
-### 17.2. Các trường hợp bắt buộc
+### 17.2. Required Test Cases
 
-| Case | Thao tác | Kiểm tra sau cùng |
+| Case | Action | Final Verification |
 | --- | --- | --- |
-| Commit `unbind` | `removeUser("lan", false)` | DN gốc không còn; không còn entry tạm của Lan |
-| Rollback `unbind` | `removeUser("lan", true)` | DN gốc khôi phục; không còn entry tạm tương ứng |
-| Parent tạm thiếu | Xóa OU staging **trong test fixture**, không trong transaction | Có lỗi rõ; không đánh dấu delete hoàn tất |
-| ACL move bị từ chối | Dùng service principal thiếu quyền | Không mất entry gốc hoặc phải phát hiện trạng thái dở dang |
-| DN tạm trùng | Seed trùng tên theo strategy phù hợp | Có tín hiệu collision; không overwrite entry khác |
-| Mất kết nối giữa thao tác | Mô phỏng server/network failure có kiểm soát | Báo trạng thái không xác định; yêu cầu reconciliation |
-| Concurrent transaction | Hai worker cùng tác động một DN | Nhận diện conflict, không giả định rollback chắc chắn |
-| Search với Default | Query dưới `ou=people` trong khi entry đang staged | Thấy rủi ro entry tạm còn nằm trong subtree |
-| Search với DifferentSubtree | Query dưới `ou=people` trong khi entry staged | Entry tạm không nằm trong subtree business |
-| Xóa recursive | Có cây nhiều tầng | Verify strategy phù hợp, không fail vì entry con tạm còn lại |
-| Rebind commit/rollback | Thay attributes trong transaction | Đọc lại entry/attributes và so với dữ liệu trước |
-| DN tham chiếu | Group có `member: uid=lan,...` | Verify plugin và membership sau rename/rollback |
+| Commit `unbind` | `removeUser("lan", false)` | Original DN is gone; no temporary entry for Lan remains |
+| Rollback `unbind` | `removeUser("lan", true)` | Original DN restored; corresponding temporary entry is gone |
+| Missing temporary parent | Delete staging OU **in test fixture**, not in transaction | Clear error raised; deletion not marked complete |
+| Move ACL denied | Use a service principal lacking permission | Original entry not lost, or half-finished state is detected |
+| Temporary DN collision | Seed colliding name per strategy | Collision signaled; other entry not overwritten |
+| Connection loss mid-operation | Controlled server/network fault simulation | Indeterminate state reported; reconciliation required |
+| Concurrent transactions | Two workers acting on one DN | Conflict detected; rollback not assumed guaranteed |
+| Search with Default | Query under `ou=people` while entry is staged | Demonstrates risk of temp entry remaining in subtree |
+| Search with DifferentSubtree | Query under `ou=people` while entry is staged | Temp entry stays outside business subtree |
+| Recursive deletion | Multi-level tree | Verify right strategy; does not fail on leftover temp children |
+| Rebind commit/rollback | Replace attributes inside transaction | Re-read entry/attributes and compare with prior data |
+| DN references | Group with `member: uid=lan,...` | Verify plugin and membership after rename/rollback |
 
-**Quan trọng:** không thể quan sát được trạng thái “đang staged” chỉ bằng cách gọi hàm transactional rồi đợi nó trả về; phải dùng test hook hoặc phối hợp thread có kiểm soát **trước commit** trong môi trường test. Không chèn `Thread.sleep` dài vào production transaction.
+**Important:** you cannot observe the "currently staged" state simply by calling the transactional method and waiting for it to return; you must use a test hook or controlled thread coordination **before commit** in the test environment. Never insert long `Thread.sleep` calls into production transactions.
 
-### 17.3. Kiểm tra DN nguồn và staging bằng lookup
+### 17.3. Checking Source and Staging DNs via Lookup
 
-Sau khi transaction kết thúc, có thể kiểm tra hai vùng bằng `LdapTemplate.search`/`lookup`. Tuy nhiên, strategy DifferentSubtree có thể thêm suffix số, nên **không dựa vào phép lookup với một DN tạm đoán trước**. Hãy:
+After the transaction completes, you can check both regions with `LdapTemplate.search`/`lookup`. However, DifferentSubtree may append numeric suffixes, so **never rely on looking up a guessed temporary DN**. Instead:
 
-1. Đối chiếu DIT trên directory test trước/sau.
-2. Nếu đang kiểm tra trong transaction, ghi lại DN do strategy tính ra ở chính test.
-3. Tra cứu staging OU trong phạm vi hẹp, có giới hạn và account test phù hợp.
-4. So sánh đúng entry bằng các thuộc tính/ID không nhạy cảm được phép đọc.
-5. Khi kiểm thử rollback, đọc lại cả những giá trị tên và DN references dễ bị server plugin thay đổi.
+1. Diff the DIT on the test directory before and after.
+2. If inspecting mid-transaction, capture the exact DN computed by the strategy inside the test itself.
+3. Search the staging OU with narrow scope, tight bounds, and an appropriate test account.
+4. Match the exact entry using readable non-sensitive attributes or IDs.
+5. When testing rollback, re-read both naming values and DN references that server plugins may modify.
 
-Không bật tự động dọn staging OU ở cuối test nếu một assertion thất bại mà không ghi lại đủ trạng thái để chẩn đoán; việc dọn fixture phải chắc chắn chỉ diễn ra trên directory test.
+Do not run automatic staging OU cleanup at the end of a failed test before capturing enough diagnostic state; make sure fixture cleanup only ever runs against the test directory.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-### Bài 1. Dự đoán DN tạm
+### Exercise 1. Predict the Temporary DN
 
-Cho:
+Given:
 
 ```text
 original = cn=Backend Team,ou=groups,dc=example,dc=org
@@ -852,74 +852,74 @@ strategy = DefaultTempEntryRenamingStrategy
 suffix   = _temp
 ```
 
-**Câu hỏi:** DN tạm là gì và có còn nằm trong `ou=groups` không?
+**Question:** What is the temporary DN, and does it still reside under `ou=groups`?
 
-*Đáp án gợi ý:* `cn=Backend Team_temp,ou=groups,dc=example,dc=org`; **có**, vì chỉ leaf RDN đổi.
+*Suggested answer:* `cn=Backend Team_temp,ou=groups,dc=example,dc=org`; **yes**, because only the leaf RDN changes.
 
-### Bài 2. Vì sao bỏ suffix không đủ?
+### Exercise 2. Why Is Stripping the Suffix Insufficient?
 
-Code search `(objectClass=groupOfNames)` dưới `ou=groups` vẫn thấy group đã unbind tạm. Tại sao filter `(cn=*_temp)` không phải cách bảo vệ hoàn chỉnh?
+Code searching `(objectClass=groupOfNames)` under `ou=groups` still sees a temporarily unbound group. Why is filtering `(!(cn=*_temp))` not a complete safeguard?
 
-*Đáp án gợi ý:* Search có thể thấy entry tạm; suffix cố định có thể trùng tên thật và không áp dụng cho mọi strategy. Thiết kế subtree tạm riêng cùng ACL/base đúng thường rõ ràng hơn.
+*Suggested answer:* Searches can see temporary entries; fixed suffixes might collide with real names and do not cover all strategies. Designing a separate temporary subtree with proper ACLs and search bases is usually clearer.
 
-### Bài 3. Chọn strategy cho recursive delete
+### Exercise 3. Choose a Strategy for Recursive Delete
 
-Một OU cần xóa cùng các entry con trong giao dịch bù trừ. Tại sao Default có thể làm xóa OU cha thất bại?
+An OU needs to be deleted along with its child entries inside a compensating transaction. Why can Default cause deleting the parent OU to fail?
 
-*Đáp án gợi ý:* Những entry con đã “xóa” vẫn tồn tại dưới cùng OU với tên tạm, nên OU cha chưa rỗng. DifferentSubtree di chuyển các entry con ra ngoài cây nguồn, nhưng vẫn cần test hỗ trợ Modify DN/ACL/server.
+*Suggested answer:* The "deleted" child entries still exist under the same OU with temporary names, so the parent OU is not empty. DifferentSubtree moves child entries out of the source tree, though Modify DN/ACL/server support must still be tested.
 
-### Bài 4. Phân biệt manager và proxy
+### Exercise 4. Distinguish Manager and Proxy
 
-Một bean transaction manager nhận `TransactionAwareContextSourceProxy`, còn `LdapTemplate` lại nhận thẳng `LdapContextSource` gốc. Sai ở đâu?
+A transaction manager bean receives `TransactionAwareContextSourceProxy`, while `LdapTemplate` receives the raw `LdapContextSource` directly. What is wrong?
 
-*Đáp án gợi ý:* Wiring đảo vai trò. Manager phải nhận **target ContextSource**; template nhận **transaction-aware proxy** được bọc quanh cùng target.
+*Suggested answer:* The wiring roles are inverted. The manager must receive the **target ContextSource**; the template must receive the **transaction-aware proxy** wrapping that same target.
 
-### Bài 5. Commit và rollback khác nhau ra sao?
+### Exercise 5. How Do Commit and Rollback Differ?
 
-Sau `ldapTemplate.unbind(dn)` trong transaction, khi nào server thực sự nhận lệnh Delete cho entry ở DN tạm?
+After `ldapTemplate.unbind(dn)` inside a transaction, when does the server actually receive the Delete command for the entry at the temporary DN?
 
-*Đáp án gợi ý:* Trong **pha commit**. Ở pha chuẩn bị Spring LDAP dùng Rename; rollback cố Rename về DN ban đầu.
+*Suggested answer:* During the **commit phase**. In the preparation phase Spring LDAP uses Rename; rollback attempts to Rename back to the original DN.
 
-### Bài 6. Rollback sau mất mạng
+### Exercise 6. Rollback After Network Loss
 
-App A đổi `uid=lan` sang staging, rồi mất kết nối trước khi rollback. Có thể trả HTTP “đã hoàn tác” ngay không?
+App A moves `uid=lan` to staging, then loses connectivity before rollback. Can it immediately return HTTP "undone"?
 
-*Đáp án gợi ý:* Không. Phải xem trạng thái không xác định, phát cảnh báo và đối soát dữ liệu thực tế.
+*Suggested answer:* No. It must treat the state as unknown, raise an alert, and reconcile against actual directory data.
 
-### Bài 7. Định danh bền vững
+### Exercise 7. Durable Identification
 
-Vì sao không chỉ dựa vào `uid=lan_temp` để nhận dạng entry cần phục hồi?
+Why should you not rely solely on `uid=lan_temp` to identify an entry needing recovery?
 
-*Đáp án gợi ý:* DN là tên có thể đổi, suffix có thể collision, client khác có thể tạo DN trùng. Cần kết hợp transaction audit và định danh ổn định nếu server hỗ trợ, cùng kiểm tra nội dung/ACL.
+*Suggested answer:* DNs can change, suffixes can collide, and another client might create a conflicting DN. You need transaction audit data paired with stable identifiers if supported by the server, plus content/ACL verification.
 
-### Bài 8. Quyền trên staging subtree
+### Exercise 8. Permissions on the Staging Subtree
 
-Tài khoản nghiệp vụ có quyền delete dưới `ou=people` nhưng không có quyền move sang `ou=tx-staging`. Kết quả gì có thể xảy ra?
+A service account has delete permission under `ou=people` but lacks move permission into `ou=tx-staging`. What can happen?
 
-*Đáp án gợi ý:* Bước chuẩn bị rename thất bại dù một lệnh delete bình thường có thể thành công. Cần thiết kế ACL tối thiểu đúng cho cả move, rollback và commit, không mở quyền toàn cây.
+*Suggested answer:* The preparation rename step fails even though a normal delete would succeed. You must design least-privilege ACLs covering move, rollback, and commit without opening up the entire tree.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **`TempEntryRenamingStrategy`** thuộc Spring LDAP, có phương thức **`Name getTemporaryName(Name originalName)`**; nó **chỉ tính DN tạm**, không tự rename LDAP entry.
-- Cơ chế bù trừ cho **`unbind`/`rebind`** dùng **rename tạm để giữ entry gốc**, rồi khi commit mới hoàn tất delete/replace; rollback cố đổi tên về DN ban đầu.
-- **`DefaultTempEntryRenamingStrategy`** thêm hậu tố **`_temp`** (có thể tùy chỉnh) vào leaf RDN, giữ entry trong **cùng subtree**, có rủi ro lọt vào search hoặc cản xóa cây.
-- **`DifferentSubtreeTempEntryRenamingStrategy`** chuyển entry sang một **subtree khác đã tồn tại**, phù hợp hơn khi cần loại entry tạm khỏi search ở nhánh nghiệp vụ. Strategy có thể thêm hậu tố số nhưng **không cam kết uniqueness tuyệt đối**.
-- Dùng **`ContextSourceTransactionManager(target)`** cùng **`TransactionAwareContextSourceProxy(target)`** cho `LdapTemplate`; xác minh đúng bean và `@Transactional(transactionManager = "ldapTxManager")`.
-- Đây là **client-side compensating transaction**, **không phải XA hay transaction ACID đa thao tác được server bảo đảm**. Không có isolation; lỗi mạng/cạnh tranh/ACL có thể khiến rollback thất bại.
-- Khi có staging OU, cần **naming context, schema, ACL, TLS, giám sát và reconciliation**. Tuyệt đối không tự dọn toàn bộ staging như “rác” nếu chưa xác minh trạng thái giao dịch.
-- Kiểm thử đầy đủ **commit, rollback, collision, xóa subtree, quyền, lỗi mạng, concurrent writes và tham chiếu DN** với directory test trước khi triển khai.
+- **`TempEntryRenamingStrategy`** belongs to Spring LDAP and defines **`Name getTemporaryName(Name originalName)`**; it **only computes the temporary DN** and does not rename LDAP entries itself.
+- Compensation for **`unbind`/`rebind`** uses **temporary renaming to preserve the original entry**, completing delete/replace only at commit; rollback attempts to rename back to the original DN.
+- **`DefaultTempEntryRenamingStrategy`** appends a **`_temp`** suffix (customizable) to the leaf RDN, keeping the entry in the **same subtree**, which risks appearing in searches or blocking tree deletion.
+- **`DifferentSubtreeTempEntryRenamingStrategy`** moves the entry to **another pre-existing subtree**, making it better suited to keep temporary entries out of business-branch searches. The strategy may add numeric suffixes but **does not promise absolute uniqueness**.
+- Use **`ContextSourceTransactionManager(target)`** paired with **`TransactionAwareContextSourceProxy(target)`** for `LdapTemplate`; verify the right beans and `@Transactional(transactionManager = "ldapTxManager")`.
+- This is a **client-side compensating transaction**, **not XA or a server-guaranteed multi-operation ACID transaction**. There is no isolation; network/concurrency/ACL failures can cause rollback to fail.
+- When using a staging OU, ensure proper **naming context, schema, ACLs, TLS, monitoring, and reconciliation**. Never wipe the entire staging area as "trash" without verifying transaction state.
+- Thoroughly test **commit, rollback, collisions, subtree deletion, permissions, network faults, concurrent writes, and DN references** against a test directory before deployment.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): giao dịch bù trừ, vòng đời các operation và renaming strategies.
-- [Spring LDAP Javadoc — TempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/TempEntryRenamingStrategy.html): contract `getTemporaryName(Name)`.
-- [Spring LDAP Javadoc — DefaultTempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/support/DefaultTempEntryRenamingStrategy.html): suffix `_temp` và caveat tìm kiếm entry tạm.
-- [Spring LDAP Javadoc — DifferentSubtreeTempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/support/DifferentSubtreeTempEntryRenamingStrategy.html): subtree staging, constructor và suffix sequence.
-- [Spring LDAP Javadoc — ContextSourceTransactionManager](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): manager, setRenamingStrategy và giới hạn rollback/isolation.
-- [Spring LDAP Javadoc — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): interception của DirContext.
-- [Spring LDAP Javadoc — UnbindOperationExecutor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/UnbindOperationExecutor.html): rename trước, delete khi commit.
-- [Spring LDAP Javadoc — RebindOperationExecutor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/RebindOperationExecutor.html): thay thế entry bằng cơ chế tạm.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ODM.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Modify DN/Delete và result codes.
-- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): RDN, DN và escaping.
-- [RFC 5805 — LDAP Transactions (Experimental)](https://www.rfc-editor.org/rfc/rfc5805): extension về transaction, không đồng nhất với client-side compensation.
+- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): compensating transactions, operation lifecycle, and renaming strategies.
+- [Spring LDAP Javadoc — TempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/TempEntryRenamingStrategy.html): `getTemporaryName(Name)` contract.
+- [Spring LDAP Javadoc — DefaultTempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/support/DefaultTempEntryRenamingStrategy.html): `_temp` suffix and temporary-entry search caveats.
+- [Spring LDAP Javadoc — DifferentSubtreeTempEntryRenamingStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/support/DifferentSubtreeTempEntryRenamingStrategy.html): subtree staging, constructor, and sequence suffixes.
+- [Spring LDAP Javadoc — ContextSourceTransactionManager](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): manager, setRenamingStrategy, and rollback/isolation limitations.
+- [Spring LDAP Javadoc — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): DirContext interception.
+- [Spring LDAP Javadoc — UnbindOperationExecutor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/UnbindOperationExecutor.html): rename first, delete on commit.
+- [Spring LDAP Javadoc — RebindOperationExecutor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/RebindOperationExecutor.html): replacing entries via temporary staging.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and ODM.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Modify DN/Delete and result codes.
+- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): RDNs, DNs, and escaping.
+- [RFC 5805 — LDAP Transactions (Experimental)](https://www.rfc-editor.org/rfc/rfc5805): transaction extension, not equivalent to client-side compensation.

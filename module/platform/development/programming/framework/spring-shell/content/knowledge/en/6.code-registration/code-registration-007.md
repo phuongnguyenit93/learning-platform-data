@@ -1,47 +1,47 @@
-# AbstractCommand và đích thực thi trả về ExitStatus trong 4.x
+# AbstractCommand and Execution Targets Returning ExitStatus in 4.x
 
-Spring Shell 4.x cho phép đăng ký command bằng code thông qua các bean triển khai `Command`. Khi cần kiểm soát rõ cách command chạy, có thể kế thừa `AbstractCommand` và cài đặt phương thức `doExecute(CommandContext)`. Phương thức này là đích thực thi của command và phải trả về một `ExitStatus` để mô tả kết quả chạy.
+Spring Shell 4.x allows registering commands in code via beans implementing `Command`. When you need explicit control over how a command runs, you can extend `AbstractCommand` and implement `doExecute(CommandContext)`. This method serves as the command's execution target and must return an `ExitStatus` describing the outcome.
 
-Cách làm này phù hợp với command cần điều phối service, xử lý đầu vào ở mức thấp, ghi output theo ý muốn hoặc trả mã kết quả riêng cho tác vụ tự động. Nó cũng giúp command được tạo hoàn toàn bằng Java mà không cần khai báo method bằng annotation.
+This approach suits commands that coordinate services, handle low-level input, write custom output, or return distinct result codes for automated tasks. It also enables defining commands entirely in Java without declaring annotated methods.
 
-Các ví dụ trong bài sử dụng API Spring Shell 4.x, thuộc package `org.springframework.shell.core.command`. API 3.x có package và mô hình đăng ký khác; không sao chép import của 3.x vào dự án 4.x.
+The examples in this article use the Spring Shell 4.x API in the `org.springframework.shell.core.command` package. The 3.x API uses different packages and registration models; do not copy 3.x imports into a 4.x project.
 
-## Command, AbstractCommand và doExecute
+## Command, AbstractCommand, and doExecute
 
-`Command` là hợp đồng mà shell dùng để mô tả và thực thi một lệnh. Nó cung cấp tên, mô tả, nhóm trợ giúp, alias, tùy chọn, đối số, cơ chế availability/completion và phương thức `execute(CommandContext)`.
+`Command` is the contract the shell uses to describe and execute a command. It provides the name, description, help group, aliases, options, arguments, availability/completion mechanisms, and the `execute(CommandContext)` method.
 
-`AbstractCommand` là lớp cơ sở trừu tượng triển khai `Command`. Lớp này lưu metadata như tên, mô tả, nhóm và nội dung trợ giúp; đồng thời cung cấp các tiện ích để xử lý tùy chọn trợ giúp `-h`/`--help` và ghi thông báo ra output của shell. Khi kế thừa, lớp con tập trung cài đặt `doExecute(CommandContext)`.
+`AbstractCommand` is an abstract base class implementing `Command`. It stores metadata such as name, description, group, and help text, while also providing utilities for handling `-h`/`--help` options and writing messages to shell output. Subclasses focus on implementing `doExecute(CommandContext)`.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Command` | Hợp đồng chung cho một command đã đăng ký |
-| `AbstractCommand` | Lớp cơ sở triển khai `Command`, cung cấp metadata và helper |
-| `CommandContext` | Ngữ cảnh của một lần gọi command: input đã phân tích, registry, reader và writer |
-| `doExecute(...)` | Phần xử lý cụ thể do lớp con triển khai |
-| `ExitStatus` | Kết quả thực thi gồm mã số và mô tả |
+| `Command` | Common contract for a registered command |
+| `AbstractCommand` | Base class implementing `Command`, providing metadata and helpers |
+| `CommandContext` | Context of a command invocation: parsed input, registry, reader, and writer |
+| `doExecute(...)` | Specific execution logic implemented by the subclass |
+| `ExitStatus` | Execution result consisting of a numeric code and description |
 
 ```mermaid
 flowchart TD
-    A[Bean triển khai Command] --> B[CommandRegistry]
-    U[Người dùng hoặc tham số tiến trình] --> P[CommandParser]
+    A[Bean implementing Command] --> B[CommandRegistry]
+    U[User or process arguments] --> P[CommandParser]
     P --> C[CommandContext]
     B --> E[CommandExecutor]
     C --> E
     E --> F[Command.execute(context)]
     F --> G[AbstractCommand.execute(context)]
     G --> H[doExecute(context)]
-    H --> I[Thực hiện nghiệp vụ và ghi output]
-    I --> J[Trả ExitStatus]
-    J --> K[Shell xử lý kết quả]
+    H --> I[Execute business logic and write output]
+    I --> J[Return ExitStatus]
+    J --> K[Shell handles result]
 ```
 
-Luồng này thể hiện trách nhiệm ở mức khái niệm. Parser tạo đầu vào đã phân tích; `CommandExecutor` tìm command trong registry và thực thi nó với `CommandContext`. Khi command là một lớp con của `AbstractCommand`, phần xử lý tùy biến nằm trong `doExecute`.
+This flow illustrates conceptual responsibilities. The parser creates parsed input; `CommandExecutor` looks up the command in the registry and executes it with `CommandContext`. When a command subclasses `AbstractCommand`, custom processing resides in `doExecute`.
 
-## Tạo command bằng bean
+## Creating a Command as a Bean
 
-Trong mô hình programmatic, một command có thể được khai báo thành bean kiểu `Command`. Spring Shell 4.x tự đưa các bean `Command` trong application context vào `CommandRegistry`. Do đó, trong ứng dụng Spring Boot thông thường, chỉ cần khai báo bean command là đủ để shell nhận diện nó.
+In the programmatic model, a command can be declared as a bean of type `Command`. Spring Shell 4.x automatically registers `Command` beans from the application context into `CommandRegistry`. Therefore, in a typical Spring Boot application, declaring the command bean is sufficient for the shell to recognize it.
 
-Ví dụ dưới đây tạo command `health` để kiểm tra trạng thái một service:
+The example below creates a `health` command to check the status of a service:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -58,17 +58,17 @@ class SystemCommandConfiguration {
     Command healthCommand(HealthService healthService) {
         return new AbstractCommand(
                 "health",
-                "Kiểm tra tình trạng dịch vụ",
-                "Hệ thống"
+                "Check service health",
+                "System"
         ) {
             @Override
             public ExitStatus doExecute(CommandContext context) {
                 if (healthService.isHealthy()) {
-                    println("Dịch vụ đang hoạt động.", context);
+                    println("Service is running.", context);
                     return ExitStatus.OK;
                 }
 
-                println("Dịch vụ chưa sẵn sàng.", context);
+                println("Service is not ready.", context);
                 return new ExitStatus(20, "SERVICE_UNHEALTHY");
             }
         };
@@ -76,52 +76,52 @@ class SystemCommandConfiguration {
 }
 ```
 
-`HealthService` là service do ứng dụng định nghĩa. Constructor của `AbstractCommand` nhận tên command, mô tả và nhóm. `doExecute` gọi service, ghi thông tin cho người dùng bằng helper `println`, rồi trả về trạng thái tương ứng.
+`HealthService` is an application-defined service. The `AbstractCommand` constructor accepts the command name, description, and group. `doExecute` calls the service, prints information for the user via the `println` helper, and returns the corresponding status.
 
-Khi bean được tạo, Spring Shell đăng ký command `health`. Người dùng có thể gọi lệnh trong phiên shell hoặc cung cấp lệnh khi khởi chạy ứng dụng ở chế độ không tương tác. Không cần tự gọi `CommandRegistry.registerCommand()` cho bean đã được auto-registration.
+When the bean is created, Spring Shell registers the `health` command. Users can invoke it in a shell session or pass it when launching the application in non-interactive mode. You do not need to manually call `CommandRegistry.registerCommand()` for beans already handled by auto-registration.
 
-## Các constructor và metadata của AbstractCommand
+## Constructors and Metadata of AbstractCommand
 
-Spring Shell 4.x cung cấp các constructor sau:
+Spring Shell 4.x provides the following constructors:
 
-| Constructor | Metadata được truyền |
+| Constructor | Metadata Passed |
 |---|---|
-| `AbstractCommand(name, description)` | Tên và mô tả |
-| `AbstractCommand(name, description, group)` | Thêm nhóm trợ giúp |
-| `AbstractCommand(name, description, group, help)` | Thêm nội dung trợ giúp chi tiết |
-| `AbstractCommand(name, description, group, help, hidden)` | Thêm cờ ẩn khỏi danh sách command thông thường |
+| `AbstractCommand(name, description)` | Name and description |
+| `AbstractCommand(name, description, group)` | Adds help group |
+| `AbstractCommand(name, description, group, help)` | Adds detailed help text |
+| `AbstractCommand(name, description, group, help, hidden)` | Adds flag to hide from regular command listings |
 
-Hãy chọn constructor phù hợp với mức thông tin mà command cần công bố. `description` nên ngắn để hiển thị trong danh sách trợ giúp; `help` có thể mô tả cú pháp và ví dụ sử dụng. `group` giúp gom các command theo miền chức năng. Cờ `hidden` chỉ điều khiển khả năng hiển thị trong các danh sách trợ giúp; nó không phải cơ chế bảo mật hay phân quyền.
+Choose the constructor matching the amount of information the command should expose. `description` should be concise for display in help listings; `help` can describe syntax and usage examples. `group` organizes commands by functional domain. The `hidden` flag only controls visibility in help listings; it is not a security or authorization mechanism.
 
-Ngoài metadata constructor, `AbstractCommand` còn cung cấp các phương thức để lấy tên, mô tả, nhóm, alias, options, availability và completion provider. Có thể cấu hình alias, options, availability provider, completion provider và `ExitStatusExceptionMapper` thông qua các setter tương ứng.
+In addition to constructor metadata, `AbstractCommand` provides getters for name, description, group, aliases, options, availability, and completion provider. You can configure aliases, options, availability providers, completion providers, and `ExitStatusExceptionMapper` via their corresponding setters.
 
-## CommandContext cung cấp gì?
+## What Does CommandContext Provide?
 
-`CommandContext` trong 4.x là record chứa dữ liệu của lần gọi command. Các thành phần chính gồm:
+`CommandContext` in 4.x is a record containing data for a command invocation. Its main components include:
 
-- `parsedInput()`: đầu vào đã được parser phân tích.
-- `commandRegistry()`: registry chứa các command mà shell biết đến.
-- `outputWriter()`: `PrintWriter` dùng để ghi output.
-- `inputReader()`: thành phần đọc dữ liệu bổ sung từ người dùng.
+- `parsedInput()`: input parsed by the parser.
+- `commandRegistry()`: registry holding commands known to the shell.
+- `outputWriter()`: `PrintWriter` used to write output.
+- `inputReader()`: component for reading additional input from the user.
 
-Context cũng có các phương thức tiện ích để lấy đối số theo vị trí và lấy tùy chọn theo tên dài, tên ngắn hoặc tên bất kỳ. Ví dụ:
+The context also provides convenience methods to fetch positional arguments and options by long name, short name, or any name. For example:
 
 ```java
 import org.springframework.shell.core.command.CommandOption;
 
 CommandOption option = context.getOptionByName("verbose");
 if (option != null && Boolean.parseBoolean(option.value())) {
-    context.outputWriter().println("Đang chạy ở chế độ chi tiết.");
+    context.outputWriter().println("Running in verbose mode.");
 }
 ```
 
-`getOptionByName()` có thể trả về `null` nếu tùy chọn không tồn tại trong context. Khi đọc một tùy chọn không bắt buộc, cần kiểm tra kết quả trước khi truy cập `value()`. Tương tự, `getArgumentByIndex()` có thể không có phần tử ở vị trí được yêu cầu.
+`getOptionByName()` may return `null` if the option is absent from the context. When reading an optional option, check the result before accessing `value()`. Similarly, `getArgumentByIndex()` may have no element at the requested position.
 
-Trong ví dụ `health`, command không cần đối số nên chỉ dùng `println`. Với command có nhiều tham số hoặc cần đọc tương tác thêm, hãy dùng `CommandContext` để lấy đúng dữ liệu đã được parser và shell chuẩn bị.
+In the `health` example, the command takes no arguments and simply uses `println`. For commands with multiple parameters or interactive prompting, use `CommandContext` to retrieve the data prepared by the parser and shell.
 
-## Trả về ExitStatus
+## Returning ExitStatus
 
-`ExitStatus` là record của Spring Shell 4.x gồm hai thành phần:
+`ExitStatus` is a Spring Shell 4.x record with two components:
 
 ```java
 ExitStatus status = new ExitStatus(20, "SERVICE_UNHEALTHY");
@@ -129,47 +129,47 @@ int code = status.code();
 String description = status.description();
 ```
 
-Trong ứng dụng, sử dụng lớp `org.springframework.shell.core.command.ExitStatus` của Spring Shell. Đây là record gồm hai thành phần `code` và `description`, có thể đọc bằng `code()` và `description()`.
+In your application, use Spring Shell's `org.springframework.shell.core.command.ExitStatus`. It is a record comprising `code` and `description`, readable via `code()` and `description()`.
 
-Spring Shell cung cấp các trạng thái dựng sẵn:
+Spring Shell provides built-in statuses:
 
-| Hằng số | Tình huống sử dụng thường gặp |
+| Constant | Common Use Case |
 |---|---|
-| `ExitStatus.OK` | Command hoàn tất thành công |
-| `ExitStatus.USAGE_ERROR` | Cách gọi hoặc dữ liệu đầu vào không phù hợp |
-| `ExitStatus.AVAILABILITY_ERROR` | Command tồn tại nhưng hiện chưa khả dụng |
-| `ExitStatus.EXECUTION_ERROR` | Có lỗi trong quá trình thực thi |
+| `ExitStatus.OK` | Command completed successfully |
+| `ExitStatus.USAGE_ERROR` | Invalid invocation or input data |
+| `ExitStatus.AVAILABILITY_ERROR` | Command exists but is currently unavailable |
+| `ExitStatus.EXECUTION_ERROR` | An error occurred during execution |
 
-Khi các trạng thái dựng sẵn không diễn đạt đủ kết quả nghiệp vụ, có thể tạo trạng thái riêng:
+When built-in statuses do not express a business outcome precisely enough, create a custom status:
 
 ```java
 return new ExitStatus(20, "SERVICE_UNHEALTHY");
 ```
 
-`code` là mã số mà ứng dụng dùng để phân loại kết quả; `description` là mô tả có thể dùng để giải thích kết quả. Hãy thống nhất mã số giữa các command và tài liệu vận hành để script, CI hoặc hệ thống gọi CLI có thể xử lý kết quả một cách ổn định.
+`code` is the numeric code the application uses to classify outcomes; `description` is text explaining the result. Standardize codes across commands and operations documentation so scripts, CI pipelines, or CLI callers can handle results reliably.
 
-Không dùng `null` làm kết quả thành công. Mỗi nhánh xử lý nên trả về một `ExitStatus` rõ ràng. Cũng không nên dùng một mã lỗi chung cho mọi tình huống nếu hệ thống gọi cần phân biệt lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng.
+Do not return `null` as a success result. Every execution branch should return an explicit `ExitStatus`. Also avoid returning a single generic error code for every failure if callers need to distinguish input errors, business errors, and infrastructure failures.
 
-### ExitStatus khác output của command
+### ExitStatus Differs from Command Output
 
-Output và trạng thái thực thi giải quyết hai việc khác nhau:
+Output and execution status solve two different concerns:
 
-- `println(...)` hoặc `context.outputWriter().println(...)` ghi thông tin mà người dùng nhìn thấy.
-- `ExitStatus` cho biết command kết thúc với mã và mô tả nào.
+- `println(...)` or `context.outputWriter().println(...)` writes information the user sees.
+- `ExitStatus` indicates which code and description the command ended with.
 
-Ví dụ, command có thể in `Không tìm thấy khách hàng C1024` và trả về một mã nghiệp vụ `CUSTOMER_NOT_FOUND`. Script có thể đọc output để hiển thị cho người vận hành, đồng thời dựa vào mã trả về để quyết định bước tiếp theo. Đừng chỉ in thông báo lỗi rồi luôn trả `ExitStatus.OK`.
+For example, a command might print `Customer C1024 not found` and return a business status `CUSTOMER_NOT_FOUND`. Scripts can read the output to show operators while branching on the returned code to decide the next step. Do not just print an error message and always return `ExitStatus.OK`.
 
-### ExitStatus của command và mã thoát của tiến trình
+### Command ExitStatus vs. Process Exit Code
 
-`ExitStatus` là kết quả của một lần thực thi command. `Command.execute(CommandContext)` và `CommandExecutor.execute(CommandContext)` trả về đối tượng này. Mã thoát của tiến trình Java là kết quả ở cấp ứng dụng/runner, được môi trường khởi chạy quan sát sau khi chương trình kết thúc.
+`ExitStatus` is the result of a single command execution. `Command.execute(CommandContext)` and `CommandExecutor.execute(CommandContext)` return this object. The Java process exit code is an application/runner-level outcome observed by the launch environment after the program terminates.
 
-Hai khái niệm liên quan nhưng nằm ở hai ranh giới khác nhau. Trong phiên tương tác, một command có thể trả trạng thái lỗi và shell vẫn tiếp tục chờ lệnh tiếp theo. Khi dùng Spring Shell như công cụ chạy tự động, cần kiểm tra cả `ExitStatus` của command và mã thoát thực tế của tiến trình trong một kiểm thử end-to-end. Không gọi `System.exit()` bên trong `doExecute()` để ép tiến trình kết thúc; làm vậy có thể bỏ qua việc shell xử lý kết quả và đóng application context.
+The two concepts are related but sit at different boundaries. In an interactive session, a command can return an error status and the shell continues waiting for the next command. When using Spring Shell as an automation tool, verify both the command's `ExitStatus` and the actual process exit code in an end-to-end test. Never call `System.exit()` inside `doExecute()` to force process termination; doing so skips shell result handling and application context shutdown.
 
-## Xử lý ngoại lệ bằng ExitStatusExceptionMapper
+## Handling Exceptions with ExitStatusExceptionMapper
 
-Nếu `doExecute()` phát sinh exception, lỗi được truyền lên shell. Spring Shell 4.x cung cấp `ExitStatusExceptionMapper` để ánh xạ exception thành `ExitStatus` và thông điệp phù hợp. Interface này là một hàm nhận `Exception` và trả về `ExitStatus`.
+If `doExecute()` throws an exception, the error propagates to the shell. Spring Shell 4.x provides `ExitStatusExceptionMapper` to map exceptions into an appropriate `ExitStatus` and message. This interface is a function accepting an `Exception` and returning an `ExitStatus`.
 
-Ví dụ ánh xạ lỗi nghiệp vụ:
+Example mapping a business error:
 
 ```java
 import org.springframework.shell.core.command.ExitStatus;
@@ -187,18 +187,18 @@ ExitStatusExceptionMapper commandExceptionMapper() {
 }
 ```
 
-`CustomerNotFoundException` là exception do ứng dụng định nghĩa. Với command kế thừa `AbstractCommand`, có thể gắn mapper qua `setExitStatusExceptionMapper(...)` trước khi trả bean cho Spring. Mô hình `Command.Builder` cũng có tùy chọn `exitStatusExceptionMapper(...)`.
+`CustomerNotFoundException` is an application-defined exception. For commands extending `AbstractCommand`, you can attach a mapper via `setExitStatusExceptionMapper(...)` before returning the bean to Spring. The `Command.Builder` model also offers an `exitStatusExceptionMapper(...)` option.
 
-Hãy phân biệt hai cách xử lý lỗi:
+Distinguish two error-handling styles:
 
-- Trường hợp nghiệp vụ dự kiến, chẳng hạn không tìm thấy dữ liệu, có thể được kiểm tra và trả `ExitStatus` ngay trong `doExecute()`.
-- Trường hợp exception phát sinh ngoài dự kiến hoặc cần chính sách ánh xạ tập trung có thể được xử lý bằng `ExitStatusExceptionMapper`.
+- Expected business cases, such as missing records, can be checked and returned directly as an `ExitStatus` inside `doExecute()`.
+- Unexpected exceptions or centralized mapping policies can be handled with `ExitStatusExceptionMapper`.
 
-Mapper nên giữ thông tin lỗi đủ để người gọi phân biệt kết quả, nhưng không đưa stack trace, thông tin kết nối hoặc dữ liệu nhạy cảm vào mô tả hiển thị cho người dùng cuối.
+The mapper should retain enough error detail for callers to distinguish outcomes without exposing stack traces, connection strings, or sensitive data in user-facing descriptions.
 
-## Đăng ký command động bằng CommandRegistry
+## Dynamic Command Registration with CommandRegistry
 
-Trong Spring Shell 4.x, `CommandRegistry` giữ tập hợp command mà ứng dụng shell biết đến. Các bean `Command` trong application context được đăng ký tự động. Khi cần thêm hoặc gỡ command trong thời gian chạy, có thể thao tác với registry theo API của phiên bản.
+In Spring Shell 4.x, `CommandRegistry` holds the set of commands known to the shell application. `Command` beans in the application context are registered automatically. When you need to add or remove commands at runtime, use the registry via your version's API.
 
 ```java
 import org.springframework.shell.core.command.Command;
@@ -224,26 +224,26 @@ class DynamicCommandManager {
 }
 ```
 
-Đăng ký động phù hợp khi command phụ thuộc tính năng được bật, trạng thái phiên hoặc cấu hình tải trong lúc ứng dụng chạy. Với tập command cố định, khai báo bean thường đơn giản và dễ kiểm soát vòng đời hơn. Khi thêm/gỡ command động, cần bảo đảm tên và alias không xung đột với command đã có.
+Dynamic registration fits when commands depend on enabled features, session state, or configuration loaded at runtime. For a fixed command set, declaring beans is usually simpler and easier to manage. When dynamically adding or removing commands, ensure names and aliases do not collide with existing commands.
 
-## CommandExecutor gọi đích thực thi như thế nào?
+## How Does CommandExecutor Invoke the Execution Target?
 
-`CommandExecutor` là thành phần thực thi command dựa trên `CommandContext`. Nó sử dụng `CommandRegistry` để tìm command tương ứng với input đã phân tích. Khi tìm được command, executor gọi `execute(context)` và nhận `ExitStatus` trả về.
+`CommandExecutor` is the component that executes commands based on `CommandContext`. It uses `CommandRegistry` to locate the command matching the parsed input. Once found, the executor calls `execute(context)` and receives the returned `ExitStatus`.
 
-Nếu command không tồn tại, executor có thể ném `CommandNotFoundException`. Nếu có lỗi khi thực thi, lỗi có thể được biểu diễn bằng `CommandExecutionException`. Vì vậy, lỗi tra cứu và lỗi trong `doExecute()` thuộc hai giai đoạn khác nhau:
+If the command does not exist, the executor may throw `CommandNotFoundException`. If an error occurs during execution, it may be represented by `CommandExecutionException`. Thus, lookup errors and errors inside `doExecute()` belong to two separate phases:
 
-| Giai đoạn | Kết quả |
+| Phase | Outcome |
 |---|---|
-| Phân giải tên command | Tìm command trong registry; không tìm thấy thì báo lỗi command không tồn tại |
-| Kiểm tra availability và đối số | Xác nhận command có thể chạy và dữ liệu đầu vào phù hợp |
-| Thực thi | Gọi `Command.execute(context)`; với `AbstractCommand`, phương thức này đi vào phần xử lý `doExecute()` |
-| Hoàn tất | Nhận `ExitStatus` để shell xử lý kết quả |
+| Command name resolution | Look up command in registry; if missing, report command-not-found error |
+| Availability and argument checks | Verify command can run and inputs are valid |
+| Execution | Invoke `Command.execute(context)`; for `AbstractCommand`, this enters `doExecute()` |
+| Completion | Receive `ExitStatus` so the shell handles the result |
 
-`CommandExecutor` là API hữu ích khi kiểm thử hoặc tích hợp luồng thực thi ở mức thấp. Trong ứng dụng Spring Shell thông thường, runner và parser đã điều phối những bước này; command không cần tự tạo `CommandExecutor` để gọi chính nó.
+`CommandExecutor` is a useful API when testing or integrating low-level execution flows. In standard Spring Shell applications, the runner and parser already orchestrate these steps; commands should not create a `CommandExecutor` to invoke themselves.
 
-## Chạy command trong chế độ không tương tác
+## Running Commands in Non-Interactive Mode
 
-Spring Shell 4.x có `NonInteractiveShellRunner` để chạy một command hoặc một script mà không mở phiên nhập lệnh tương tác. Theo tài liệu 4.x, chế độ này được bật bằng cấu hình:
+Spring Shell 4.x provides `NonInteractiveShellRunner` to execute a command or script without opening an interactive prompt. According to the 4.x documentation, this mode is enabled via configuration:
 
 ```yaml
 spring:
@@ -252,78 +252,78 @@ spring:
       enabled: false
 ```
 
-Khi tắt interactive mode, Spring Shell dùng `NonInteractiveShellRunner`. Runner có thể chạy command từ tham số tiến trình hoặc chạy một tệp script được chỉ định bằng tiền tố `@`, tùy cú pháp đầu vào của runner.
+When interactive mode is disabled, Spring Shell uses `NonInteractiveShellRunner`. The runner can execute a command from process arguments or run a script file specified with the `@` prefix, depending on the runner's input syntax.
 
-Ví dụ gọi ứng dụng:
+Example application invocation:
 
 ```bash
 java -jar customer-cli.jar health
 ```
 
-Hoặc chạy script:
+Or running a script:
 
 ```bash
 java -jar customer-cli.jar @daily-checks.txt
 ```
 
-Trong môi trường tự động, hãy xác minh output, `ExitStatus` và mã thoát của tiến trình bằng một bài kiểm thử tích hợp. Điều này đặc biệt quan trọng khi một script chứa nhiều command hoặc khi runner được cấu hình khác với mặc định. Không nên suy ra mã thoát tiến trình chỉ từ một dòng output trên terminal.
+In automated environments, verify output, `ExitStatus`, and process exit code with an integration test. This is especially important when a script contains multiple commands or when the runner is configured differently from defaults. Do not infer the process exit code solely from a single line of terminal output.
 
-## Khi nào nên dùng AbstractCommand?
+## When Should You Use AbstractCommand?
 
-| Nhu cầu | Cách triển khai phù hợp |
+| Need | Appropriate Implementation |
 |---|---|
-| Command đơn giản, thực thi bằng một lambda | Dùng `Command.builder()` |
-| Cần lớp command riêng với logic nhiều bước | Kế thừa `AbstractCommand` |
-| Cần dùng helper `println` và hành vi trợ giúp có sẵn | Kế thừa `AbstractCommand` |
-| Cần tái sử dụng một kiểu command tùy chỉnh cho nhiều lệnh | Tạo lớp cơ sở riêng kế thừa `AbstractCommand` |
-| Command chỉ cần một phương thức Java được đánh dấu annotation | Dùng annotation model `@Command` |
+| Simple command executed with a lambda | Use `Command.builder()` |
+| Dedicated command class with multi-step logic | Extend `AbstractCommand` |
+| Want to use `println` helper and built-in help behavior | Extend `AbstractCommand` |
+| Need a reusable custom command base for multiple commands | Create an application base class extending `AbstractCommand` |
+| Command only needs an annotated Java method | Use the `@Command` annotation model |
 
-`AbstractCommand` phù hợp khi command có hành vi riêng và cần một điểm mở rộng rõ ràng. Nếu chỉ ghi một dòng output và trả thành công, `Command.builder()` thường ngắn gọn hơn. Nếu command cần dùng chung logic, có thể tạo lớp cơ sở ứng dụng để chuẩn hóa logging, kiểm tra đầu vào hoặc định dạng trạng thái, nhưng không nên nhồi nghiệp vụ của nhiều miền vào một lớp command lớn.
+`AbstractCommand` fits when a command has custom behavior and needs a clear extension point. If it only writes one output line and returns success, `Command.builder()` is usually more concise. If commands need shared logic, you can create an application base class to standardize logging, input validation, or status formatting, while avoiding stuffing multi-domain business logic into one large command class.
 
-## Kiểm thử command và ExitStatus
+## Testing Commands and ExitStatus
 
-Nên kiểm tra cả hành vi command lẫn kết quả trả về:
+Test both command behavior and returned results:
 
-1. Xác nhận bean `Command` được đăng ký trong `CommandRegistry` với đúng tên.
-2. Gọi command trong tình huống thành công và xác nhận `ExitStatus.OK`.
-3. Tạo tình huống nghiệp vụ thất bại và xác nhận mã cùng mô tả trong `ExitStatus` đúng hợp đồng.
-4. Kiểm tra output được ghi qua `println` hoặc `outputWriter` và không bị trộn với mô tả trạng thái.
-5. Kiểm tra exception được ánh xạ đúng bởi `ExitStatusExceptionMapper`.
-6. Kiểm tra command không tồn tại và lỗi thực thi được phân biệt.
-7. Chạy thử non-interactive runner để xác nhận mã thoát thực tế mà shell script/CI nhận được.
-8. Nếu command được đăng ký động, kiểm tra sau khi register có thể gọi được và sau khi unregister không còn được tìm thấy.
+1. Verify the `Command` bean is registered in `CommandRegistry` under the right name.
+2. Invoke the command in a success scenario and assert `ExitStatus.OK`.
+3. Trigger a business failure scenario and verify the `ExitStatus` code and description match the contract.
+4. Check that output written via `println` or `outputWriter` is not mixed with status descriptions.
+5. Verify exceptions are mapped properly by `ExitStatusExceptionMapper`.
+6. Check that non-existent commands and execution errors are distinguished.
+7. Run the non-interactive runner to verify the actual exit code received by shell scripts/CI.
+8. If commands are registered dynamically, verify they are callable after `register` and no longer found after `unregister`.
 
-Có thể kiểm thử logic nghiệp vụ của service độc lập, kiểm thử command với dependency giả lập, rồi kiểm thử tích hợp qua parser/runner. Chỉ gọi trực tiếp service sẽ không xác minh quá trình đăng ký command, còn chỉ gọi trực tiếp `doExecute()` sẽ không xác minh parser và `CommandExecutor` đã chọn đúng command.
+You can unit-test service business logic independently, test commands with mocked dependencies, and run integration tests through the parser/runner. Calling the service directly does not verify command registration, while calling `doExecute()` directly does not verify that the parser and `CommandExecutor` selected the right command.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Bean đã tạo nhưng command không xuất hiện | Bean không có kiểu `Command` hoặc registry chưa nhận bean | Kiểm tra kiểu trả về của `@Bean` và cấu hình Spring Shell |
-| Không biên dịch được `AbstractCommand` | Dùng import của Spring Shell 3.x | Dùng package `org.springframework.shell.core.command` trong 4.x |
-| `doExecute()` chạy nhưng output không hiển thị | Ghi vào `System.out` thay vì writer của shell hoặc quên flush ở writer tùy biến | Dùng `println(message, context)` hoặc `context.outputWriter()` |
-| Luôn trả mã thành công dù nghiệp vụ thất bại | Mọi nhánh đều trả `ExitStatus.OK` | Trả status riêng cho lỗi nghiệp vụ hoặc dùng exception mapper |
-| Exception làm shell báo lỗi ngoài dự kiến | Chưa cấu hình mapper hoặc mapper không xử lý loại exception đó | Thêm `ExitStatusExceptionMapper` và kiểm thử các loại lỗi |
-| Command không nhận được option | Chưa khai báo metadata option hoặc đọc sai tên option trong context | Kiểm tra cấu hình command và `getOptionByName()` |
-| Script/CI nhận mã thoát sai | Chỉ kiểm tra output, chưa kiểm tra runner và process exit code | Chạy kiểm thử end-to-end ở non-interactive mode |
+| Bean created but command does not appear | Bean is not of type `Command` or registry did not pick it up | Check `@Bean` return type and Spring Shell configuration |
+| `AbstractCommand` fails to compile | Using Spring Shell 3.x imports | Use the `org.springframework.shell.core.command` package in 4.x |
+| `doExecute()` runs but output does not appear | Writing to `System.out` instead of shell writer, or forgetting to flush a custom writer | Use `println(message, context)` or `context.outputWriter()` |
+| Always returns success even when business fails | Every branch returns `ExitStatus.OK` | Return a distinct status for business errors or use an exception mapper |
+| Exception causes unexpected shell error | Mapper not configured or does not handle that exception type | Add `ExitStatusExceptionMapper` and test error types |
+| Command does not receive options | Option metadata not declared or reading wrong option name from context | Check command configuration and `getOptionByName()` |
+| Script/CI receives wrong exit code | Only tested output, not runner and process exit code | Run end-to-end tests in non-interactive mode |
 
-## Khác biệt API từ 3.x sang 4.x
+## API Differences from 3.x to 4.x
 
-Spring Shell 4.x thay đổi package và cách tổ chức module. Các API core được chuyển sang namespace `org.springframework.shell.core`; `AbstractCommand`, `Command`, `CommandContext` và `ExitStatus` nằm trong `org.springframework.shell.core.command`. `ExitStatusExceptionMapper` nằm trong package con `org.springframework.shell.core.command.exit`.
+Spring Shell 4.x changed packages and module structure. Core APIs moved to the `org.springframework.shell.core` namespace; `AbstractCommand`, `Command`, `CommandContext`, and `ExitStatus` live in `org.springframework.shell.core.command`. `ExitStatusExceptionMapper` lives in the `org.springframework.shell.core.command.exit` subpackage.
 
-Mô hình đăng ký programmatic trong 4.x dùng bean kiểu `Command` và `CommandRegistry`. Spring Shell 3.x dùng các API cũ hơn như `CommandRegistration` và `CommandCatalog`. Các annotation legacy `@ShellComponent`, `@ShellMethod` và `@ShellOption` đã bị loại bỏ trong 4.x; khi nâng cấp, hãy chuyển sang annotation mới hoặc đăng ký command bằng code.
+The programmatic registration model in 4.x uses `Command` beans and `CommandRegistry`. Spring Shell 3.x used older APIs such as `CommandRegistration` and `CommandCatalog`. Legacy annotations `@ShellComponent`, `@ShellMethod`, and `@ShellOption` were removed in 4.x; when upgrading, migrate to the new annotations or register commands in code.
 
-Ngoài ra, Spring Shell 4.x tách `spring-shell-core` khỏi JLine. Nếu ứng dụng cần terminal JLine, cần thêm dependency phù hợp; ví dụ trong bài chỉ dùng API core và không phụ thuộc vào JLine.
+Additionally, Spring Shell 4.x decoupled `spring-shell-core` from JLine. If an application needs a JLine terminal, add the corresponding dependency; the examples in this article use only the core API and have no dependency on JLine.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.x — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): đăng ký bằng annotation, programmatic bean và `AbstractCommand`.
-- [Spring Shell 4.0.x API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): constructor, `execute`, `doExecute` và helper methods.
-- [Spring Shell 4.0.x API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): hợp đồng command và `Command.Builder`.
-- [Spring Shell 4.0.x API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): dữ liệu runtime của một lần gọi command.
-- [Spring Shell 4.0.x API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): metadata và giá trị runtime của option.
-- [Spring Shell 4.0.x API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): tập command, tra cứu và đăng ký động.
-- [Spring Shell 4.0.x API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html): record gồm `code` và `description` cùng các trạng thái dựng sẵn.
-- [Spring Shell 4.0.x — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): ánh xạ exception thành `ExitStatus`.
-- [Spring Shell 4.0.x — Execution](https://docs.spring.io/spring-shell/reference/execution.html): interactive mode và `NonInteractiveShellRunner`.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi package, module và mô hình đăng ký command.
+- [Spring Shell 4.0.x — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): annotation registration, programmatic beans, and `AbstractCommand`.
+- [Spring Shell 4.0.x API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): constructors, `execute`, `doExecute`, and helper methods.
+- [Spring Shell 4.0.x API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): command contract and `Command.Builder`.
+- [Spring Shell 4.0.x API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): runtime data for a command invocation.
+- [Spring Shell 4.0.x API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): option metadata and runtime values.
+- [Spring Shell 4.0.x API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): command collection, lookup, and dynamic registration.
+- [Spring Shell 4.0.x API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html): record with `code`, `description`, and built-in statuses.
+- [Spring Shell 4.0.x — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): mapping exceptions to `ExitStatus`.
+- [Spring Shell 4.0.x — Execution](https://docs.spring.io/spring-shell/reference/execution.html): interactive mode and `NonInteractiveShellRunner`.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): package, module, and command registration model changes.

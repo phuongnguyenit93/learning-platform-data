@@ -1,43 +1,43 @@
-# Thông báo qua Spring Cloud Bus khi bản phát hành hỗ trợ
+# Notifying via Spring Cloud Bus When Supported by the Release
 
-Trong chương **Configuration Watcher** của module **SPRING_CLOUD_KUBERNETES**, Spring Cloud Bus là một cách chuyển thông báo cập nhật cấu hình qua broker thay cho việc watcher gọi HTTP tới từng instance. Cách này hữu ích khi hệ thống đã có hạ tầng messaging và muốn dùng một kênh quản trị sự kiện cho nhiều instance.
+In the **Configuration Watcher** chapter of the **SPRING_CLOUD_KUBERNETES** module, Spring Cloud Bus is a way to deliver configuration update notifications through a broker instead of having the watcher call HTTP on every instance. This approach is useful when the system already operates messaging infrastructure and wants a single management event channel across many instances.
 
-Điều kiện “khi bản phát hành hỗ trợ” rất quan trọng. Một tên profile xuất hiện trong tài liệu của phiên bản này không chứng minh image watcher của phiên bản khác có cùng implementation, binder hoặc quy tắc chọn người nhận.
+The condition "when supported by the release" is critical. A profile name appearing in one version's documentation does not prove a watcher image of another version includes the same implementation, binder, or recipient selection rules.
 
-Bài học dùng watcher **Spring Cloud Kubernetes 5.1.0** làm mốc cụ thể và chọn RabbitMQ cho luồng minh họa chính. Phiên bản Spring Boot, Spring Cloud Bus và Spring Cloud Stream của ứng dụng phải được quản lý bằng BOM tương thích; số phiên bản của các dự án thành phần có thể khác nhau.
+This lesson uses **Spring Cloud Kubernetes 5.1.0** watcher as a concrete baseline and selects RabbitMQ for the primary flow. Spring Boot, Spring Cloud Bus, and Spring Cloud Stream versions in the application must be managed by a compatible BOM; component project version numbers may differ.
 
-## 1. Kiểm tra khả năng của bản phát hành trước khi cấu hình
+## 1. Checking Release Capabilities Before Configuring
 
-Cần xác định cả artifact triển khai lẫn thư viện của ứng dụng nhận:
+Verify both the deployed artifact and the receiving application's libraries:
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 | --- | --- |
-| Watcher có messaging implementation | Tài liệu đúng phiên bản và implementation trong artifact |
-| Profile được hỗ trợ | Tên profile, điều kiện tạo bean và cấu hình đi kèm |
-| Binder được đóng gói | Dependency Rabbit hoặc Kafka thực sự có trong image/JAR |
-| Ứng dụng nhận có Bus | Starter tương ứng trong dependency graph của ứng dụng |
-| Tương thích phiên bản | Bộ dependency theo release train/BOM đã chọn |
-| Cách định tuyến | Quy tắc tạo địa chỉ đích và cách recipient so khớp Bus ID |
-| Chiến lược cập nhật | Refresh cấu hình hay shutdown ứng dụng |
+| Watcher includes messaging implementation | Version-matched documentation and implementation in the artifact |
+| Supported profile | Profile name, bean creation conditions, and accompanying settings |
+| Packaged binder | Rabbit or Kafka dependency actually present in the image/JAR |
+| Receiving app includes Bus | Matching starter in the application's dependency graph |
+| Version compatibility | Dependency set governed by the chosen release train/BOM |
+| Routing rules | Destination address construction rules and how recipients match Bus IDs |
+| Update strategy | Configuration refresh vs. application shutdown |
 
-Ở mốc 5.1.0, POM của watcher khai báo cả starter Bus AMQP và Bus Kafka. Đây là bằng chứng cho artifact nguồn của phiên bản đó, không phải cho mọi image tùy biến. Xem [POM watcher tại tag v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/pom.xml).
+At milestone 5.1.0, the watcher POM declares both the Bus AMQP and Bus Kafka starters. This is evidence for that version's source artifact, not for every custom image. See [Watcher POM at tag v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/pom.xml).
 
-Hai profile đi kèm có nội dung đáng chú ý:
+Two bundled profiles have notable contents:
 
-| Profile watcher | Cấu hình được kích hoạt trong bản tham chiếu |
+| Watcher Profile | Configuration Activated in Reference Build |
 | --- | --- |
-| `bus-amqp` | Bật Bus và chọn default binder `rabbit` |
-| `bus-kafka` | Bật Bus và chọn default binder `kafka` |
+| `bus-amqp` | Enables Bus and sets default binder to `rabbit` |
+| `bus-kafka` | Enables Bus and sets default binder to `kafka` |
 
-Có thể đối chiếu trực tiếp [application-bus-amqp.yaml](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application-bus-amqp.yaml) và [application-bus-kafka.yaml](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application-bus-kafka.yaml).
+You can inspect [application-bus-amqp.yaml](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application-bus-amqp.yaml) and [application-bus-kafka.yaml](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application-bus-kafka.yaml) directly.
 
-Việc đặt `SPRING_PROFILES_ACTIVE=bus-amqp` vào một ứng dụng không có profile hoặc dependency tương ứng không tự bổ sung messaging implementation. Đặc biệt, profile của watcher và dependency của ứng dụng nghiệp vụ là hai việc phải cấu hình riêng.
+Setting `SPRING_PROFILES_ACTIVE=bus-amqp` on an artifact lacking the matching profile or dependencies does not magically add a messaging implementation. In particular, the watcher's profile and the business application's dependencies must be configured separately.
 
-Nếu bản phát hành đang dùng không có đường Bus được hỗ trợ, chọn đường HTTP hoặc rollout theo nhu cầu. Không ghép property của bản mới vào image cũ rồi coi ứng dụng khởi động được là bằng chứng tính năng đã hoạt động.
+If the release in use lacks a supported Bus path, choose HTTP or a rollout according to requirements. Do not copy properties from a newer version onto an older image and treat successful startup as proof the feature works.
 
-## 2. Bus chuyển tín hiệu; ứng dụng vẫn phải đọc nguồn cấu hình
+## 2. Bus Transports the Signal; the Application Still Must Read the Source
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -46,48 +46,48 @@ sequenceDiagram
     participant B as Broker / Bus
     participant A as orders instance A
     participant C as orders instance B
-    W->>K: Theo dõi resource được chọn
-    K-->>W: Resource thay đổi
-    W->>B: Phát RefreshRemoteApplicationEvent
-    B-->>A: Chuyển sự kiện theo topology Bus
-    B-->>C: Chuyển sự kiện theo topology Bus
-    A->>A: Kiểm tra destination và thực hiện refresh
-    C->>C: Kiểm tra destination và thực hiện refresh
-    A->>K: Đọc lại nguồn nếu dùng đường API
-    C->>K: Đọc lại nguồn nếu dùng đường API
+    W->>K: Watch selected resources
+    K-->>W: Resource changed
+    W->>B: Publish RefreshRemoteApplicationEvent
+    B-->>A: Deliver event per Bus topology
+    B-->>C: Deliver event per Bus topology
+    A->>A: Check destination and execute refresh
+    C->>C: Check destination and execute refresh
+    A->>K: Reload source if using API path
+    C->>K: Reload source if using API path
 ```
 
-Spring Cloud Bus dùng broker để nối các node và truyền những sự kiện quản trị như yêu cầu refresh. Dự án cung cấp các starter cho RabbitMQ và Kafka; xem [Spring Cloud Bus: Introduction](https://docs.spring.io/spring-cloud-bus/reference/index.html).
+Spring Cloud Bus uses a broker to link nodes and broadcast management events such as refresh requests. The project provides starters for RabbitMQ and Kafka; see [Spring Cloud Bus: Introduction](https://docs.spring.io/spring-cloud-bus/reference/index.html).
 
-`RefreshRemoteApplicationEvent` không thay thế một ConfigMap PropertySource và không phải một kho cấu hình mới. Khi nhận yêu cầu, ứng dụng vẫn cần có nguồn nạp đúng, quyền đọc đúng và cơ chế cập nhật bean phù hợp.
+`RefreshRemoteApplicationEvent` does not replace a ConfigMap PropertySource and is not a new configuration store. Upon receiving the request, the application still needs a proper load path, proper read permissions, and a suitable bean update mechanism.
 
-Trong implementation Bus tham chiếu, `RefreshListener` kiểm tra sự kiện có dành cho instance hiện tại rồi gọi `ContextRefresher.refresh()`; nó không gọi HTTP vào chính ứng dụng. Xem [RefreshListener](https://github.com/spring-cloud/spring-cloud-bus/blob/v5.0.4/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/RefreshListener.java).
+In the reference Bus implementation, `RefreshListener` checks whether the event targets the current instance and then calls `ContextRefresher.refresh()`; it does not make an HTTP call into the application itself. See [RefreshListener](https://github.com/spring-cloud/spring-cloud-bus/blob/v5.0.4/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/RefreshListener.java).
 
-Vì vậy cần giữ riêng ba kết luận:
+Therefore, keep three conclusions separate:
 
-1. Watcher đã phát được sự kiện.
-2. Instance đã nhận và xử lý sự kiện phù hợp.
-3. Bean/client nghiệp vụ đã dùng cấu hình mới.
+1. The watcher successfully published the event.
+2. The instance received and handled the matching event.
+3. Business beans/clients adopted the new configuration.
 
-Thành công ở bước trước không tự chứng minh bước sau. Broker hoạt động tốt vẫn không giúp ứng dụng đọc được một ConfigMap sai namespace hoặc bind một giá trị sai kiểu.
+Success at an earlier step does not prove the next step. A healthy broker still will not help an application read a ConfigMap in the wrong namespace or bind a mis-typed value.
 
-## 3. Ba loại “destination” và định danh dễ nhầm
+## 3. Three Types of "Destination" and Easily Confused Identifiers
 
-| Giá trị | Vai trò | Ví dụ |
+| Value | Role | Example |
 | --- | --- | --- |
-| `spring.cloud.bus.destination` | Tên kênh bên middleware mà các node Bus dùng | `commerce-prod-config-bus` |
-| Destination của một sự kiện | Mẫu địa chỉ người nhận sự kiện | `orders-service:**` |
-| `spring.cloud.bus.id` | Định danh của một instance Bus | `orders-service:pod-uid-a` |
-| Tên ConfigMap | Resource được ứng dụng đọc | `orders-service` |
-| Namespace Kubernetes | Phạm vi resource/API Kubernetes | `commerce-prod` |
+| `spring.cloud.bus.destination` | Middleware channel name used by Bus nodes | `commerce-prod-config-bus` |
+| Event destination | Recipient address pattern on an event | `orders-service:**` |
+| `spring.cloud.bus.id` | Identifier of a single Bus instance | `orders-service:pod-uid-a` |
+| ConfigMap name | Resource read by the application | `orders-service` |
+| Kubernetes namespace | Kubernetes resource/API scope | `commerce-prod` |
 
-`spring.cloud.bus.destination` phải được cấu hình thống nhất giữa bên phát và bên nhận của cùng miền Bus. Nó là tên destination của middleware, không phải tên ứng dụng cần refresh. Cấu hình broker và property này được mô tả trong [Spring Cloud Bus: Configuration](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html).
+`spring.cloud.bus.destination` must be configured consistently across publishers and subscribers of the same Bus domain. It is the middleware destination name, not the name of the application to refresh. Broker settings and this property are described in [Spring Cloud Bus: Configuration](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html).
 
-Đặt watcher dùng `commerce-prod-config-bus` nhưng ứng dụng vẫn dùng destination mặc định có thể tạo hai hệ thống đều kết nối broker thành công mà không trao đổi đúng sự kiện.
+Configuring the watcher with `commerce-prod-config-bus` while the application retains the default destination creates two systems that both connect cleanly to the broker yet never exchange events.
 
-### Bus ID phải phân biệt được từng instance
+### Bus IDs Must Distinguish Individual Instances
 
-Địa chỉ Bus có thể dùng các phần phân tách bằng dấu hai chấm. Nếu tự đặt ID, giữ phần đầu trùng quy ước tên ứng dụng và phần sau phân biệt instance:
+Bus addresses can use colon-delimited segments. When setting IDs manually, keep the leading segment aligned with the application name convention and a trailing segment distinguishing each instance:
 
 ```text
 orders-service:pod-uid-a
@@ -95,17 +95,17 @@ orders-service:pod-uid-b
 inventory-service:pod-uid-c
 ```
 
-Mẫu `orders-service:**` khớp hai instance orders trong ví dụ. Không gán cùng một ID cố định `orders-service` cho mọi replica.
+The pattern `orders-service:**` matches both `orders` instances in the example. Never assign the same static ID `orders-service` to every replica.
 
-Cơ chế Bus còn dùng ID để phân biệt nguồn gửi với chính instance nhận; trùng ID có thể khiến sự kiện không được xử lý như mong đợi. Xem [Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
+The Bus mechanism also uses IDs to distinguish the sender origin from the receiving instance itself; duplicate IDs can prevent events from being processed as expected. See [Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html).
 
-Không tự thêm namespace vào đầu ID, chẳng hạn `commerce-prod:orders-service:...`, mà vẫn kỳ vọng một sự kiện đích `orders-service:**` khớp nguyên như trước. Quy ước ID và cách watcher tạo địa chỉ phải được thiết kế cùng nhau.
+Do not prepend the namespace to the ID—such as `commerce-prod:orders-service:...`—and still expect an event targeting `orders-service:**` to match unchanged. ID conventions and the watcher's address construction must be designed together.
 
-## 4. Chọn ứng dụng nhận theo hành vi đúng phiên bản
+## 4. Selecting Receiving Applications Per Version Behavior
 
-Ở mã nguồn watcher 5.1.0, thông tin resource được chuyển thành tập tên ứng dụng hoặc bộ nhãn dùng để tìm ứng dụng. Nếu không có annotation tên ứng dụng, tên resource là đích mặc định. Xem [KubernetesSourceProvider 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/KubernetesSourceProvider.java).
+In the watcher 5.1.0 source code, resource metadata is translated into a set of application names or a label set used to look up applications. Without an application-name annotation, the resource name is the default target. See [KubernetesSourceProvider 5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/KubernetesSourceProvider.java).
 
-Ví dụ chọn rõ `orders-service`:
+Example explicitly selecting `orders-service`:
 
 ```yaml
 apiVersion: v1
@@ -122,35 +122,35 @@ data:
   app.banner: "Orders configuration revision 21"
 ```
 
-Label cho biết resource thuộc tập watcher theo dõi theo quy ước mặc định. Annotation chọn ứng dụng nhận thông báo; nó không khiến ứng dụng tự đọc ConfigMap đó nếu ứng dụng chưa có nguồn nạp phù hợp.
+The label indicates the resource belongs to the watcher's watched set under default conventions. The annotation selects the notified application; it does not make the application automatically read that ConfigMap unless the application has a matching load source.
 
-### Phát theo tên ứng dụng và phát qua broker là hai tầng
+### Application-Name Targeting and Broker Distribution Are Two Layers
 
-`BusRefreshTrigger` của tag 5.1.0 phát sự kiện cho từng tên ứng dụng đã chọn. Với tên `orders-service`, cơ chế destination của Bus dùng dạng khớp các instance của ứng dụng. Xem [BusRefreshTrigger](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java) và [PathDestinationFactory](https://github.com/spring-cloud/spring-cloud-bus/blob/v5.0.4/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/PathDestinationFactory.java).
+In tag 5.1.0, `BusRefreshTrigger` publishes an event for each selected application name. With name `orders-service`, Bus destination matching targets instances of that application. See [BusRefreshTrigger](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java) and [PathDestinationFactory](https://github.com/spring-cloud/spring-cloud-bus/blob/v5.0.4/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/PathDestinationFactory.java).
 
-Không suy rằng broker phân phối rộng thì mọi instance đều thực hiện refresh; recipient còn lọc địa chỉ sự kiện. Đồng thời, không coi cơ chế lọc đó là ranh giới quyền truy cập broker.
+Do not assume that broad broker fan-out means every instance refreshes; recipients still filter by event destination. At the same time, do not treat that filtering mechanism as a broker access-control boundary.
 
-Tài liệu watcher có mô tả tổng quát về broadcast tới các instance Bus. Khi thiết kế phạm vi tác động, cần đối chiếu rule tạo destination của đúng tag/image và kiểm tra tập nhận thực tế. Bài này dùng hành vi theo tên ứng dụng của mã nguồn 5.1.0 làm căn cứ cho ví dụ.
+Watcher docs provide a general description of broadcasting to Bus instances. When scoping blast radius, inspect the destination-building rule of the exact tag/image and verify the actual recipient set. This lesson uses the application-name behavior of the 5.1.0 codebase as the basis for its examples.
 
-### Nếu dùng annotation theo nhãn
+### When Using Label-Based Annotations
 
-Phiên bản tham chiếu còn có annotation `spring.cloud.kubernetes.configmap.labels`. Watcher dùng ReactiveDiscoveryClient để tìm `ServiceInstance`, so nhãn với metadata, rồi rút về những service ID riêng biệt.
+The reference version also supports `spring.cloud.kubernetes.configmap.labels`. The watcher uses `ReactiveDiscoveryClient` to look up `ServiceInstance`s, compares labels against metadata, and reduces the result to distinct service IDs.
 
-Hệ quả là nhãn có thể giúp chọn **dịch vụ**, nhưng sự kiện tiếp theo gửi theo service ID. Nó không mặc nhiên bảo đảm chỉ một Pod canary trong dịch vụ đó được refresh. Khi cần giới hạn đến từng nhóm instance, phải kiểm tra cả bước khám phá lẫn mẫu Bus ID cuối cùng.
+As a consequence, labels can select **services**, yet the subsequent event is sent by service ID. It does not inherently guarantee that only a canary Pod within that service refreshes. When narrowing down to specific instance subsets, inspect both the discovery step and the final Bus ID pattern.
 
-Ví dụ chính dùng tên ứng dụng tường minh để tránh cần thêm đường discovery theo nhãn. Điều đó không có nghĩa mọi cấu hình Bus đều có thể tắt discovery ở watcher: tính năng nhắm đích đang chọn mới quyết định nhu cầu này.
+The main example uses an explicit application name to avoid needing an extra label-based discovery path. That does not mean every Bus setup can disable discovery on the watcher: your chosen targeting feature determines that requirement.
 
-## 5. Cấu hình watcher dùng RabbitMQ
+## 5. Configuring the Watcher With RabbitMQ
 
-Giả sử môi trường minh họa đã có:
+Assume the illustrative environment already has:
 
 - Namespace `commerce-prod`.
-- RabbitMQ tại `rabbitmq.messaging.svc.cluster.local`, có virtual host `commerce-prod`.
-- ServiceAccount `configuration-watcher` cùng Role/RoleBinding cần thiết.
-- Secret `config-bus-rabbit-watcher` trong namespace của watcher, có key `username` và `password`.
-- Đường mạng cho watcher truy cập Kubernetes API và broker.
+- RabbitMQ at `rabbitmq.messaging.svc.cluster.local`, with virtual host `commerce-prod`.
+- ServiceAccount `configuration-watcher` along with required Role/RoleBinding.
+- Secret `config-bus-rabbit-watcher` in the watcher's namespace, containing keys `username` and `password`.
+- Network paths for the watcher to reach the Kubernetes API and the broker.
 
-Deployment minh họa:
+Illustrative Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -209,32 +209,32 @@ spec:
                   key: password
 ```
 
-Đây là manifest Deployment cho luồng minh họa, chưa bao gồm việc tạo broker, Secret, RBAC hoặc probe. Image thực tế nên được ghim bằng digest đã kiểm tra trong quy trình triển khai.
+This is a Deployment manifest for the illustrative flow, excluding broker provisioning, Secrets, RBAC, or probes. Production pipelines should pin the actual image by verified digest.
 
-`POD_UID` được khai báo trước khi dùng trong `SPRING_CLOUD_BUS_ID`. Cú pháp `$(POD_UID)` ở đây do Kubernetes mở rộng giá trị biến môi trường trong Pod; nó khác placeholder `${...}` của Spring.
+`POD_UID` is declared before being referenced in `SPRING_CLOUD_BUS_ID`. The `$(POD_UID)` syntax here is Kubernetes Pod environment variable expansion; it differs from Spring's `${...}` placeholder syntax.
 
-### Giải thích những lựa chọn quan trọng
+### Explaining Key Choices
 
-| Lựa chọn | Mục đích |
+| Choice | Purpose |
 | --- | --- |
-| Profile `bus-amqp` | Chọn messaging bằng binder Rabbit trong watcher tham chiếu |
-| Bus destination riêng | Tách miền thông báo của ví dụ |
-| Bus ID có Pod UID | Phân biệt instance watcher |
-| Watch namespace cụ thể | Giới hạn nguồn resource theo thiết kế |
-| Tắt Secret | Bài chỉ cần theo dõi dữ liệu không nhạy cảm |
-| `refresh-strategy=refresh` | Phát yêu cầu refresh cấu hình |
-| Delay 5000 ms | Khoảng trì hoãn minh họa trước khi phát thông báo |
-| Credential từ Secret | Không đặt giá trị xác thực trong ConfigMap bài học |
+| `bus-amqp` profile | Selects messaging via Rabbit binder in the reference watcher |
+| Dedicated Bus destination | Isolates this example's notification domain |
+| Bus ID with Pod UID | Distinguishes watcher instances |
+| Specific watch namespace | Limits resource scope by design |
+| Disable Secrets | Lesson only needs to watch non-sensitive data |
+| `refresh-strategy=refresh` | Emits configuration refresh requests |
+| 5000 ms delay | Illustrative wait before emitting notifications |
+| Credentials from Secret | Avoids placing auth values inside lesson ConfigMaps |
 
-`refresh-strategy=shutdown` là một chiến lược khác: nó có thể phát sự kiện shutdown thay cho refresh. Bài này chủ động chọn `refresh`. Enum và property của bản tham chiếu có thể kiểm tra tại [ConfigurationWatcherConfigurationProperties](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java).
+`refresh-strategy=shutdown` is an alternative strategy: it can emit shutdown events instead of refresh. This lesson deliberately picks `refresh`. Reference enums and properties can be inspected at [ConfigurationWatcherConfigurationProperties](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java).
 
-Không bật cả `bus-amqp` và `bus-kafka` trong ví dụ rồi để thứ tự profile quyết định binder. Chọn một transport đã được kiểm tra.
+Do not enable both `bus-amqp` and `bus-kafka` in the example and let profile ordering pick the binder. Choose one verified transport.
 
-Delay 5 giây không phải SLA hoặc giá trị phù hợp sẵn cho mọi cluster. Với volume, nó cần được đối chiếu với thời gian dữ liệu thực sự tới filesystem của ứng dụng. Với API, vẫn phải kiểm tra độ trễ toàn luồng thay vì suy từ mỗi delay.
+A 5-second delay is not an SLA or a universal fit for every cluster. With volumes, compare it against how long data takes to reach the application's filesystem. With the API, still measure end-to-end latency rather than inferring from the delay alone.
 
-## 6. Cấu hình ứng dụng nhận: dependency và đường đọc nguồn
+## 6. Configuring the Receiving Application: Dependencies and Source Reading Path
 
-Một ứng dụng `orders-service` cần có Bus riêng. Thêm dependency phù hợp dưới dependency management của dự án, ví dụ Maven:
+An `orders-service` application needs its own Bus setup. Add the appropriate dependencies under project dependency management, for example in Maven:
 
 ```xml
 <dependency>
@@ -251,11 +251,11 @@ Một ứng dụng `orders-service` cần có Bus riêng. Thêm dependency phù 
 </dependency>
 ```
 
-Dependency thứ nhất cho Bus/Rabbit, thứ hai cho đường đọc cấu hình Kubernetes của ví dụ, thứ ba cung cấp Actuator và hạ tầng quan sát liên quan. Không khai báo version rời rạc cho từng starter nếu BOM đã quản lý.
+The first dependency provides Bus/Rabbit, the second provides the example's Kubernetes configuration reading path, and the third provides Actuator and related observability infrastructure. Do not hardcode separate versions on each starter when a BOM already manages them.
 
-Cơ chế tự cấu hình Bus từ classpath và các starter được trình bày trong [Spring Cloud Bus: Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html).
+Bus auto-configuration from classpath and starters is presented in [Spring Cloud Bus: Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html).
 
-Một cấu hình ứng dụng có thể là:
+An application configuration can look like:
 
 ```yaml
 spring:
@@ -295,11 +295,11 @@ management:
         include: health
 ```
 
-Cấu hình đọc ConfigMap qua `spring.config.import: "kubernetes:"` được mô tả tại [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). Không nạp đồng thời cùng dữ liệu bằng cả legacy bootstrap và Config Data.
+Reading ConfigMaps via `spring.config.import: "kubernetes:"` is described in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). Do not load the same data simultaneously via both legacy bootstrap and Config Data.
 
-Các property kết nối Rabbit dùng nhóm `spring.rabbitmq.*`; xem [Spring Boot: AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html). Địa chỉ, cổng và vhost trong bài là giả định của môi trường minh họa; bổ sung TLS/CA cùng chính sách xác thực theo broker thực tế.
+Rabbit connection properties use the `spring.rabbitmq.*` group; see [Spring Boot: AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html). Host, port, and vhost in the lesson are illustrative environment assumptions; add TLS/CA and authentication policies matching the real broker.
 
-Ứng dụng cần được cấp các biến sau trong Pod template:
+The application needs the following variables supplied in its Pod template:
 
 ```yaml
 env:
@@ -319,31 +319,31 @@ env:
         key: password
 ```
 
-Secret của ứng dụng phải tồn tại trong namespace ứng dụng. Có thể dùng tài khoản broker khác với watcher và cấp quyền phù hợp topology Bus thực tế, gồm các thao tác publish, consume hoặc tạo binding mà triển khai yêu cầu.
+The application's Secret must exist in the application's namespace. You can use a separate broker account from the watcher and grant permissions matching the actual Bus topology, including publish, consume, or binding-creation operations required by the deployment.
 
-Ứng dụng vẫn cần quyền Kubernetes để đọc ConfigMap qua API. Nhận được sự kiện từ broker không trao thêm quyền đọc cấu hình.
+The application still needs Kubernetes permissions to read the ConfigMap via the API. Receiving events from a broker does not grant additional configuration read permissions.
 
-### Vì sao không bật mọi tính năng Kubernetes?
+### Why Not Enable Every Kubernetes Feature?
 
-Ứng dụng trong ví dụ chỉ cần đọc cấu hình và nhận Bus event. Nó không cần bật DiscoveryClient hoặc Spring Cloud LoadBalancer chỉ để được Bus thông báo.
+The application in the example only needs to read configuration and receive Bus events. It does not need to enable DiscoveryClient or Spring Cloud LoadBalancer merely to be notified by Bus.
 
-`reload.enabled=false` trong ứng dụng giữ ví dụ có một đường thông báo từ watcher qua Bus, thay vì đồng thời chạy thêm cơ chế theo dõi/reload bên trong từng ứng dụng. Đây là cấu hình của ứng dụng nhận; watcher có cấu hình riêng.
+`reload.enabled=false` in the application keeps the example on a single notification path from the watcher via Bus, rather than running an additional watch/reload loop inside every application pod. This is configuration for the receiving app; the watcher has its own configuration.
 
-Việc tắt Secret PropertySource không cản Kubernetes cấp credential broker qua `secretKeyRef`. Cấp biến môi trường bằng Secret và ứng dụng tự đọc Secret qua API là hai đường khác nhau.
+Disabling the Secrets PropertySource does not prevent Kubernetes from injecting broker credentials via `secretKeyRef`. Supplying environment variables from a Secret and having the application call the Kubernetes API to read Secrets are two separate mechanisms.
 
-### Bean phải có khả năng áp dụng cấu hình
+### Beans Must Be Capable of Applying Configuration
 
-Khi Bus gọi refresh, ứng dụng vẫn chịu các giới hạn của Spring Cloud Context. JavaBean cấu hình có cơ chế rebind khác với target `@RefreshScope`; một client đã sao chép giá trị lúc khởi tạo không tự đổi chỉ vì bean thuộc tính đổi.
+When Bus triggers a refresh, the application remains subject to Spring Cloud Context limits. Configuration JavaBeans rebind differently from `@RefreshScope` targets; a client that copied a value at initialization time does not update automatically just because a properties bean changed.
 
-Constructor binding/record cấu hình, datasource không refresh được hoặc AOT/native image cần được đánh giá theo phiên bản. Xem [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+Constructor binding/configuration records, non-refreshable DataSources, or AOT/native image constraints must be evaluated per version. See [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Ví dụ chưa cung cấp bean đọc `app.banner` và `app.config.revision`. Ứng dụng thực hành cần một thành phần có khả năng cập nhật đã được kiểm tra và một cách quan sát hai trường không nhạy cảm này.
+The example has not yet supplied a bean reading `app.banner` and `app.config.revision`. A hands-on application needs a tested refreshable component and a way to observe these two non-sensitive fields.
 
-## 7. Khi chọn Kafka thay cho RabbitMQ
+## 7. Choosing Kafka Instead of RabbitMQ
 
-Nếu artifact watcher và release train hỗ trợ Kafka, thay profile watcher bằng `bus-kafka`. Ứng dụng nhận dùng `spring-cloud-starter-bus-kafka` thay starter AMQP và cùng kết nối tới miền Bus Kafka đã chọn.
+If the watcher artifact and release train support Kafka, swap the watcher profile to `bus-kafka`. The receiving application uses `spring-cloud-starter-bus-kafka` instead of the AMQP starter and connects to the same chosen Kafka Bus domain.
 
-Cấu hình binder minh họa cho hai phía:
+Illustrative binder configuration for both sides:
 
 ```yaml
 spring:
@@ -359,27 +359,27 @@ spring:
             - kafka-1.messaging.svc.cluster.local:9092
 ```
 
-Đây là fragment thay thế cho phần transport; vẫn cần giữ Bus ID, đường đọc nguồn và các cấu hình ứng dụng khác.
+This fragment replaces only the transport section; keep the Bus ID, source reading path, and other application settings.
 
-Property `spring.cloud.stream.kafka.binder.brokers` chỉ danh sách broker của Kafka binder. Không chỉ cấu hình riêng producer rồi mặc định consumer và các thành phần binder khác cũng trỏ đúng cluster. Các lựa chọn được mô tả trong [Kafka Binder Configuration Options](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/config-options.html).
+The `spring.cloud.stream.kafka.binder.brokers` property lists the Kafka binder's brokers. Do not configure only a producer setting and assume consumers and other binder components automatically point to the right cluster. Options are documented in [Kafka Binder Configuration Options](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/config-options.html).
 
-Kafka còn cần chính sách topic, ACL, SASL/TLS và tài khoản theo môi trường. Ví dụ không quyết định thay người quản trị về số partition, replication hoặc quyền tự tạo topic.
+Kafka also requires topic policies, ACLs, SASL/TLS, and accounts per environment. The example does not decide partition counts, replication, or auto-topic-creation permissions for administrators.
 
-### Giữ đúng mô hình phân phối tới nhiều instance
+### Preserving the Multi-Instance Broadcast Model
 
-Không tùy tiện cấu hình mọi replica vào một consumer group chia việc cho binding nội bộ Bus. Trong mô hình consumer group của Spring Cloud Stream, mỗi group nhận dữ liệu, nhưng một message chỉ đến một thành viên trong cùng group. Xem [Consumer Groups](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/consumer-groups.html).
+Do not arbitrarily place all replicas into a shared competing consumer group for Bus internal bindings. In Spring Cloud Stream's consumer group model, each group receives the data, yet a single message goes to only one member within the same group. See [Consumer Groups](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/consumer-groups.html).
 
-Nếu đổi topology thành competing consumers như một hàng đợi tác vụ, có thể chỉ một Pod refresh trong khi các Pod còn lại giữ giá trị cũ. Giữ topology mặc định được Bus thiết lập, và chỉ tùy biến group/binding sau khi đã chứng minh mọi instance mục tiêu đều nhận được tín hiệu cần thiết.
+If you change the topology to competing consumers like a work queue, only one Pod may refresh while the remaining Pods keep old values. Keep the default topology established by Bus, and customize groups/bindings only after proving every target instance receives the required signals.
 
-Điều cần chứng minh là fan-out theo yêu cầu cập nhật của Bus, không chỉ là “topic có một consumer nhận message”.
+What must be proven is Bus-wide fan-out per update requirements, not merely "one consumer on the topic received a message."
 
-## 8. Nhận Bus event không yêu cầu mở endpoint HTTP refresh
+## 8. Receiving Bus Events Does Not Require Exposing the HTTP Refresh Endpoint
 
-Đường watcher → broker → Bus listener không đi qua `POST /actuator/refresh` của từng ứng dụng. Vì vậy, không phải mở HTTP refresh trên mọi Pod chỉ để nhận sự kiện Bus.
+The watcher → broker → Bus listener path does not call `POST /actuator/refresh` on each application. Therefore, you do not have to expose HTTP refresh on every Pod just to receive Bus events.
 
-`/actuator/busrefresh` là một đường **khởi phát** refresh qua HTTP rồi phát lên Bus. Nó khác với consumer đang nhận sự kiện từ broker. Tài liệu [Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html) mô tả endpoint này và tác động của nó.
+`/actuator/busrefresh` is a way to **initiate** a refresh via HTTP and publish it onto the Bus. It differs from consumers receiving events from the broker. The [Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html) docs describe this endpoint and its effects.
 
-Nếu cần kiểm tra thủ công bằng endpoint trong môi trường được phép, có thể bổ sung:
+If manual endpoint testing is needed in an authorized environment, you can expose:
 
 ```yaml
 management:
@@ -389,186 +389,186 @@ management:
         include: health,busrefresh
 ```
 
-Sau khi endpoint tồn tại, được access policy cho phép và có đường truy cập quản trị hợp lệ, một ví dụ PowerShell là:
+Once the endpoint exists, is permitted by access policy, and has an authorized management route, a PowerShell example is:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18080/actuator/busrefresh/orders-service:**'
 ```
 
-Cổng local 18080 là giả định của ví dụ; cần bổ sung xác thực theo môi trường. Lệnh chưa được chạy trong bài.
+Local port 18080 is an example assumption; add authentication per your environment. This command has not been executed in the lesson.
 
-Không gọi endpoint không chỉ định đích trên một miền Bus lớn nếu mục tiêu kiểm tra chỉ là `orders-service`. Đồng thời, một lần gọi busrefresh thủ công thành công chưa chứng minh watcher đang phát thông báo từ Kubernetes đúng cách.
+Do not call the endpoint without a destination on a large Bus domain if your test target is only `orders-service`. Moreover, a successful manual `busrefresh` call does not prove the watcher is publishing notifications properly from Kubernetes.
 
-Không cần dùng `busenv` để truyền lại nội dung ConfigMap trong luồng minh họa. Nguồn chuẩn vẫn là resource mà ứng dụng được cấu hình đọc; việc tự đẩy thêm giá trị Environment qua một đường khác có thể làm khó xác định nguồn hiệu lực.
+There is no need to use `busenv` to push ConfigMap contents in the illustrative flow. The canonical source remains the resource the application is configured to read; pushing Environment overrides over another channel can obscure which source is effective.
 
-## 9. Namespace, broker ACL và quyền Kubernetes là các ranh giới khác nhau
+## 9. Namespaces, Broker ACLs, and Kubernetes Permissions Are Different Boundaries
 
-Giới hạn watcher theo namespace chỉ giới hạn **nguồn thay đổi mà watcher quan sát**. Nó không tạo namespace cho sự kiện trong broker.
+Scoping the watcher by namespace restricts only **which change sources the watcher observes**. It does not create namespaces for events inside the broker.
 
-Giả sử hai môi trường đều có Bus ID bắt đầu bằng `orders-service:`, cùng broker/vhost và cùng Bus destination. Một sự kiện đích `orders-service:**` có thể khớp instance của cả hai môi trường. Tên namespace của ConfigMap không tự được thêm vào mẫu địa chỉ đó.
+Suppose two environments both have Bus IDs starting with `orders-service:`, share the same broker/vhost, and use the same Bus destination. An event targeting `orders-service:**` can match instances in both environments. The ConfigMap's namespace name is not automatically prepended to that address pattern.
 
-Tài liệu watcher cũng lưu ý phạm vi kết nối broker có thể vượt namespace Kubernetes; xem [Messaging Implementation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#_messaging_implementation).
+Watcher documentation also notes that broker connection reach can span beyond Kubernetes namespaces; see [Messaging Implementation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#_messaging_implementation).
 
-Có thể thiết kế miền thông báo theo các lớp:
+You can design the notification domain across layers:
 
-| Lớp | Quyết định cần có |
+| Layer | Decision Required |
 | --- | --- |
-| Kubernetes watch | Namespace và resource nào được quan sát |
-| Quyền đọc API của watcher | Request nào được phép theo implementation đang bật |
-| Quyền đọc API của ứng dụng | ConfigMap/Secret nào ứng dụng cần nạp lại |
-| Broker | Tài khoản, TLS, vhost/topic và ACL |
-| Bus destination | Những node nào tham gia cùng miền thông báo |
-| Event destination | Những Bus ID nào được yêu cầu xử lý |
-| Hợp đồng cấu hình | Những phiên bản ứng dụng nào có thể dùng dữ liệu mới |
+| Kubernetes watch | Which namespaces and resources are observed |
+| Watcher API read permissions | Which requests are allowed per enabled implementation |
+| Application API read permissions | Which ConfigMaps/Secrets the application needs to reload |
+| Broker | Accounts, TLS, vhost/topics, and ACLs |
+| Bus destination | Which nodes share the same notification domain |
+| Event destination | Which Bus IDs are instructed to process the event |
+| Configuration contract | Which application versions can consume the new data |
 
-Tên destination khác nhau giúp tách luồng, nhưng cần broker ACL để kiểm soát chủ thể nào có quyền publish/consume từng luồng. Kiểm tra đích ở phía ứng dụng không thay xác thực hoặc phân quyền broker.
+Distinct destination names help separate flows, but broker ACLs are required to control which principals may publish/consume each stream. Destination filtering on the application side does not replace broker authentication or authorization.
 
-### RBAC không biến mất khi chuyển sang Bus
+### RBAC Does Not Disappear When Switching to Bus
 
-Watcher vẫn cần quyền quan sát những resource được chọn. Ứng dụng dùng API để nạp lại ConfigMap vẫn cần quyền đọc của chính nó. Nếu dùng nhắm đích theo metadata discovery, watcher còn phát sinh nhu cầu đọc các resource phục vụ khám phá.
+The watcher still needs permission to observe selected resources. Applications using the API to reload ConfigMaps still need their own read permissions. If metadata-based discovery targeting is used, the watcher also needs permissions to read discovery resources.
 
-Không áp một Role get-only cho watcher dùng informer/list/watch chỉ vì ứng dụng đích chỉ đọc một ConfigMap theo tên.
+Do not apply a get-only Role to a watcher using informers/list/watch just because the target application reads a single ConfigMap by name.
 
-Credential broker được cấp bằng Secret không đồng nghĩa ServiceAccount của ứng dụng cần quyền API để đọc tất cả Secret. Kubernetes có thể cấp giá trị qua `secretKeyRef`; yêu cầu quyền cho đường ứng dụng tự gọi API là một quyết định riêng.
+Broker credentials injected via a Secret do not imply the application's ServiceAccount needs API permissions to read all Secrets. Kubernetes can inject values via `secretKeyRef`; permissions for an app calling the API itself are a separate decision.
 
-Thông báo refresh có thể làm nhiều bean hoặc client thay đổi trạng thái. Bên được publish lên miền Bus vì vậy có quyền tác động vận hành đáng kể; tài khoản và mạng của kênh này cần nằm trong thiết kế quản trị cấu hình.
+Refresh notifications can cause many beans or clients to change state. Any principal able to publish onto the Bus domain therefore holds significant operational impact; accounts and network paths for this channel belong in configuration governance design.
 
-## 10. Độ trễ, sự kiện trùng và instance tạm thời vắng mặt
+## 10. Latency, Duplicate Events, and Temporarily Absent Instances
 
-Một lần thay đổi có thể đi qua nhiều khoảng chờ:
+A single change can pass through several waiting periods:
 
 ```text
-Thời gian áp dụng
-  = phát hiện resource thay đổi
-  + refreshDelay của watcher
-  + publish và phân phối qua broker
-  + nạp lại nguồn ở ứng dụng
-  + bind/tạo lại bean
-  + thời điểm thành phần nghiệp vụ dùng bộ mới
+Time to take effect
+  = detecting resource change
+  + watcher refreshDelay
+  + publishing and distributing via broker
+  + reloading source in the application
+  + binding/recreating beans
+  + point when business components use the new values
 ```
 
-Nếu dùng volume, phải xét thêm lúc dữ liệu được projection tới Pod. ConfigMap mount có cơ chế cập nhật theo thời gian; biến môi trường từ ConfigMap không tự đổi trong tiến trình đã chạy. Xem [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+When using volumes, also account for when data is projected into the Pod. ConfigMap mounts update over time; environment variables from ConfigMaps do not change inside a running process. See [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Một delay cố định không chứng minh mọi Pod đã có file mới. Một event đến sớm có thể khiến ứng dụng đọc lại giá trị cũ từ file, rồi không có thêm event nào đúng lúc dữ liệu cuối cùng xuất hiện. Cần kiểm tra cơ chế đang dùng và có cách đối chiếu revision sau cập nhật.
+A fixed delay does not prove every Pod has the new file. An early event can cause an application to reload stale data from the file, with no subsequent event arriving when the final data finally appears. Inspect the active mechanism and provide a post-update revision check.
 
-### Không xem sự kiện refresh là một snapshot cấu hình
+### Do Not Treat Refresh Events as Configuration Snapshots
 
-Giả sử resource lần lượt chuyển từ cfg-21 sang cfg-22 rồi cfg-23. Khi instance xử lý một thông báo còn nằm trong hàng đợi, nó có thể nạp trạng thái hiện tại cfg-23.
+Suppose a resource transitions sequentially from `cfg-21` to `cfg-22` and then `cfg-23`. When an instance processes a queued notification, it may load the current state `cfg-23`.
 
-Đối với mô hình tín hiệu “hãy đọc lại nguồn”, điều này có thể hoàn toàn phù hợp. Nếu nghiệp vụ yêu cầu xử lý chính xác từng phiên bản cấu hình theo thứ tự, cần một giao thức phát hành phiên bản riêng; một refresh event chung không đủ mô tả yêu cầu đó.
+Under a "please reload the source" signal model, this can be entirely appropriate. If business logic requires processing every single configuration version strictly in order, a dedicated versioned release protocol is needed; a generic refresh event cannot represent that requirement.
 
-Phát lại event cũ cũng không khôi phục nội dung cfg-21. Muốn rollback dữ liệu, phải phục hồi nguồn hoặc tham chiếu snapshot thích hợp rồi cho ứng dụng nạp lại.
+Replaying an old event also does not restore `cfg-21` contents. To roll back data, restore the source or switch to an appropriate snapshot reference and trigger a reload.
 
-### Sự kiện có thể đến lại hoặc bị bỏ lỡ
+### Events Can Arrive Twice or Be Missed
 
-Không xây callback refresh có tác dụng nghiệp vụ chỉ được phép xảy ra đúng một lần. Reconnect, retry, nhiều watcher chưa phối hợp hoặc thay đổi liên tiếp có thể tạo nhiều lần yêu cầu cập nhật.
+Never build a refresh callback whose business side effects are only allowed to happen once. Reconnects, retries, uncoordinated multiple watchers, or rapid consecutive edits can generate multiple update requests.
 
-Ngược lại, không khẳng định một Pod offline sẽ luôn nhận lại mọi thông báo. Điều đó phụ thuộc binder, consumer group, queue/subscription, retention và cấu hình broker.
+Conversely, do not assume an offline Pod will always receive missed notifications upon return. That depends on binder, consumer group, queue/subscription, retention, and broker settings.
 
-Một cơ chế vận hành cần có ít nhất một cách phát hiện instance bị lệch revision và đưa nó về trạng thái mong muốn, chẳng hạn kiểm tra sau phát hành hoặc rollout có kiểm soát. Startup của Pod mới cũng phải nạp được cấu hình đúng mà không phụ thuộc một event chỉ xuất hiện trước khi Pod ra đời.
+Operations needs at least one mechanism to detect revision-drifted instances and bring them back to desired state, such as post-release verification or controlled rollouts. New Pod startup must also load the proper configuration without depending on an event emitted before the Pod existed.
 
-### Tăng replica watcher cần cơ chế phối hợp đúng phiên bản
+### Scaling Watcher Replicas Requires Version-Appropriate Coordination
 
-Deployment minh họa đặt một replica để giữ luồng quan sát đơn giản. Nếu tăng nhiều replica, kiểm tra khả năng HA/leader election của đúng image và quyền API mà cơ chế đó yêu cầu.
+The illustrative Deployment sets one replica to keep observation straightforward. If scaling to multiple replicas, verify the exact image's HA/leader election support and the API permissions that mechanism requires.
 
-Tăng replica không tự bảo đảm mỗi thay đổi chỉ tạo một event. Dù có cơ chế phối hợp bên phát, bên nhận vẫn cần chịu được những lần refresh lặp lại.
+Adding replicas does not automatically ensure one change emits only one event. Even with publisher-side coordination, receivers must still tolerate duplicate refreshes.
 
-## 11. Kiểm chứng từ broker tới cấu hình hiệu lực
+## 11. Verifying From Broker to Effective Configuration
 
-Một phép kiểm tra nên có ít nhất hai instance orders và một ứng dụng không thuộc đích. Mục tiêu là chứng minh cả fan-out đúng lẫn không refresh sai phạm vi.
+A verification run should include at least two `orders` instances and one non-target application. The goal is to prove both proper fan-out and absence of out-of-scope refreshes.
 
-### Trình tự kiểm tra minh họa
+### Illustrative Verification Sequence
 
-1. Ghi nhận image watcher, profile, binder, broker/vhost/topic và Bus destination.
-2. Xác nhận Bus ID của từng instance khác nhau và khớp quy ước tên ứng dụng.
-3. Xác nhận orders A và B đang dùng cfg-21.
-4. Thay ConfigMap minh họa sang cfg-22 và đổi `app.banner`.
-5. Quan sát watcher phát sự kiện với origin/event destination phù hợp.
-6. Quan sát consumer Bus ở từng instance mục tiêu.
-7. Đọc revision và banner mà ứng dụng thực sự sử dụng.
-8. Kiểm tra ứng dụng ngoài đích không thực hiện refresh chỉ vì chia sẻ transport.
-9. Đối chiếu restart count để phân biệt refresh với việc container vô tình đã restart.
+1. Record watcher image, profile, binder, broker/vhost/topic, and Bus destination.
+2. Confirm each instance's Bus ID is unique and matches the application name convention.
+3. Confirm `orders` A and B are currently using `cfg-21`.
+4. Update the illustrative ConfigMap to `cfg-22` and change `app.banner`.
+5. Observe the watcher publishing an event with the matching origin/event destination.
+6. Observe the Bus consumer on each target instance.
+7. Read the revision and banner the application is actually serving.
+8. Verify the non-target application does not refresh merely because it shares the transport.
+9. Compare restart counts to distinguish refresh from an accidental container restart.
 
-Kết quả mong đợi:
+Expected outcome:
 
-| Instance | Đích sự kiện khớp? | Cấu hình hiệu lực sau kiểm tra |
+| Instance | Event Destination Matches? | Effective Configuration After Check |
 | --- | --- | --- |
-| orders A | Có | cfg-22, banner mới |
-| orders B | Có | cfg-22, banner mới |
-| inventory C | Không | Giữ cấu hình của inventory; không thực hiện refresh vì sự kiện orders |
+| `orders` A | Yes | `cfg-22`, new banner |
+| `orders` B | Yes | `cfg-22`, new banner |
+| `inventory` C | No | Keeps `inventory` config; does not refresh on `orders` event |
 
-Đây là kết quả dự kiến, không phải kết quả đã chạy trên cluster. Ứng dụng cần chủ động cung cấp bằng chứng revision/banner; ConfigMap có cfg-22 chưa chứng minh client đã nhìn thấy cfg-22.
+This is an expected outcome, not live cluster test output. The application must actively expose revision/banner evidence; a ConfigMap containing `cfg-22` does not prove clients see `cfg-22`.
 
-### Các loại xác nhận có ý nghĩa khác nhau
+### Different Types of Confirmation Have Different Meanings
 
-| Bằng chứng | Điều nó xác nhận |
+| Evidence | What It Confirms |
 | --- | --- |
-| Broker chấp nhận publish | Bên phát đã đưa được thông điệp vào transport theo cơ chế đó |
-| Consumer nhận message | Có đường phân phối tới consumer |
-| Bus event/ack được ghi nhận | Một bước xử lý Bus đã xảy ra theo cơ chế quan sát đang dùng |
-| Listener bắt đầu refresh | Đã đi tới đường refresh trong ứng dụng |
-| Revision hiệu lực đổi | Thành phần được quan sát đã nhìn thấy dữ liệu mới |
-| Phép thử nghiệp vụ đạt | Cấu hình đã tạo hành vi mong muốn ở phần được kiểm tra |
+| Broker accepts publish | Publisher placed the message onto the transport under that mechanism |
+| Consumer receives message | A delivery path to the consumer exists |
+| Bus event/ack recorded | A Bus processing step occurred under the active observation mechanism |
+| Listener starts refresh | Execution reached the refresh path inside the application |
+| Effective revision changes | The observed component saw the fresh data |
+| Functional test passes | Configuration produced the intended behavior in the tested area |
 
-Ack của broker hoặc Bus không phải cam kết mọi bean/client đã áp dụng thành công. Không dùng số message publish làm mẫu số duy nhất để kết luận mọi Pod đã cập nhật.
+A broker or Bus ack is not a guarantee that every bean/client applied the update cleanly. Never use published message count as the sole denominator to conclude every Pod updated.
 
-Khi quan sát event, có thể ghi event ID, origin, event destination, Bus ID của recipient, Pod và revision đã áp dụng. Không log toàn bộ Environment, payload Secret hoặc credential broker.
+When observing events, log event ID, origin, event destination, recipient Bus ID, Pod, and applied revision. Never log the full Environment, Secret payloads, or broker credentials.
 
-Các lệnh quan sát Kubernetes minh họa:
+Illustrative Kubernetes inspection commands:
 
 ```powershell
 kubectl logs -n commerce-prod deployment/configuration-watcher --tail=100
 kubectl get pods -n commerce-prod -l app=orders-service -o wide
 ```
 
-Chưa thực thi các lệnh này. Log watcher cần được ghép với log/diagnostic của từng Pod đích; một lần gọi thông qua Service có thể gặp các Pod khác nhau.
+These commands have not been executed here. Watcher logs must be paired with logs/diagnostics from each target Pod; a single call through a Service may hit different Pods.
 
-## 12. Chẩn đoán theo từng chặng của luồng
+## 12. Diagnosing Each Stage of the Flow
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Watcher khởi động nhưng không có publisher Bus | Profile, artifact, dependency và conditional configuration của đúng phiên bản |
-| Profile đúng nhưng binder không khởi tạo | Binder có trong image và default binder có được chọn đúng không |
-| Hai bên đều kết nối broker nhưng không có event tới app | Broker/vhost/cluster và Bus destination có thống nhất không |
-| Chỉ một replica đổi cấu hình | Topology consumer group, Bus ID trùng hoặc một Pod không kết nối |
-| Event tới nhưng recipient bỏ qua | Event destination có khớp Bus ID, application name và prefix không |
-| Resource có label nhưng không phát event | Namespace watch, RBAC, detector, điều kiện thay đổi và delay |
-| Nhắm theo nhãn không tìm được đích | Discovery metadata, khả năng đọc resource và phạm vi service ID được chọn |
-| Refresh nhầm môi trường/namespace | Miền Bus dùng chung, ID trùng prefix và thiếu phân tách broker/destination |
-| Listener xử lý nhưng revision vẫn cũ | Nguồn nạp sai, override, file chưa cập nhật hoặc bean/client giữ bản sao |
-| Message nhận được nhưng validation thất bại | Dữ liệu không hợp lệ; transport không sửa được lỗi hợp đồng |
-| Một thay đổi tạo nhiều refresh | Nhiều watcher, retry, reconnect hoặc nhiều sự kiện resource |
-| Đặt `shutdown` nhưng tưởng là refresh | Kiểm tra refresh strategy và loại remote event thực tế |
+| Watcher starts, yet no Bus publisher exists | Profile, artifact, dependencies, and conditional configuration of the exact version |
+| Profile is right, yet binder fails to initialize | Whether binder exists in the image and default binder is selected properly |
+| Both sides connect to broker, yet no event reaches app | Whether broker/vhost/cluster and Bus destination match |
+| Only one replica updates configuration | Consumer group topology, duplicate Bus IDs, or an unconnected Pod |
+| Event arrives, yet recipient ignores it | Whether event destination matches Bus ID, application name, and prefix |
+| Resource has label, yet no event is emitted | Watch namespace, RBAC, detector, change condition, and delay |
+| Label targeting finds no targets | Discovery metadata, resource read permissions, and selected service ID scope |
+| Wrong environment/namespace refreshes | Shared Bus domain, colliding ID prefixes, and missing broker/destination isolation |
+| Listener runs, yet revision stays stale | Wrong load source, overrides, un-updated file, or beans/clients caching copies |
+| Message received, yet validation fails | Invalid data; transport cannot fix contract violations |
+| One change causes multiple refreshes | Multiple watchers, retries, reconnects, or multiple resource events |
+| Configured `shutdown` thinking it was refresh | Check `refresh-strategy` and actual remote event type |
 
-Nếu broker gián đoạn, không giả định watcher tự chuyển sang gọi HTTP. Cần một đường phục hồi được hỗ trợ và đã kiểm tra, thay vì vô tình để cả HTTP và Bus phát thông báo trùng nhau.
+If the broker experiences an outage, do not assume the watcher automatically falls back to HTTP. Maintain a supported, tested recovery procedure instead of accidentally letting both HTTP and Bus emit duplicate notifications.
 
-Không đưa broker liveness vào thiết kế khiến mọi ứng dụng đang phục vụ tốt bị restart đồng thời khi chỉ kênh cập nhật cấu hình mất kết nối. Readiness, liveness và cảnh báo kênh quản trị cần phản ánh chính sách vận hành thực tế của ứng dụng.
+Do not tie broker liveness into application health in a way that restarts every healthy serving application simultaneously simply because the config update channel lost connectivity. Readiness, liveness, and management channel alerts must reflect actual operational policies.
 
-Khi nguồn mới không hợp lệ, dừng mở rộng thay đổi, khôi phục một bộ dữ liệu hợp lệ rồi xác minh lại revision và hành vi. Bus không tự giữ một bản cấu hình tốt cũ cho mọi bean và không tự rollback ConfigMap.
+When a new source is invalid, halt rollout of the change, restore a valid dataset, and re-verify revisions and behavior. Bus does not retain a known-good backup for every bean and does not automatically roll back ConfigMaps.
 
-## 13. Những điều cần chứng minh trước khi chọn Bus
+## 13. What Must Be Proven Before Choosing Bus
 
-Một đợt thử nghiệm đầy đủ nên bao gồm:
+A thorough test suite should cover:
 
-- Sửa một ConfigMap và quan sát mọi replica mục tiêu.
-- Kiểm tra ứng dụng ngoài đích, kể cả ứng dụng cùng tên ở môi trường khác nếu hạ tầng có chia sẻ.
-- Mất kết nối broker rồi phục hồi một instance.
-- Pod được tạo sau khi thay đổi đã xảy ra.
-- Sự kiện trùng và nhiều thay đổi liên tiếp.
-- Dữ liệu sai kiểu hoặc vi phạm validation.
-- Consumer đã nhận nhưng client chưa áp dụng.
-- Rollback nguồn cấu hình và xác nhận lại toàn bộ instance.
+- Editing a ConfigMap and observing every target replica.
+- Checking non-target apps, including identically named apps in other environments if infrastructure is shared.
+- Losing broker connectivity and recovering a single instance.
+- A Pod created after a change has already occurred.
+- Duplicate events and rapid consecutive changes.
+- Type-mismatched data or validation failures.
+- Consumer received the update yet client has not applied it.
+- Rolling back the configuration source and re-verifying all instances.
 
-Đây là các kịch bản cần thực hiện theo môi trường, chưa phải các phép thử đã chạy trong bài.
+These are scenarios to run in your environment, not tests already executed in this lesson.
 
-Có thể dùng bảng quyết định sau:
+Use this decision table:
 
-| Điều kiện hệ thống | Hướng cần đánh giá |
+| System Condition | Direction to Evaluate |
 | --- | --- |
-| Đã có broker được vận hành tốt và cần tín hiệu refresh tới nhiều instance | Bus có thể phù hợp nếu đúng bản phát hành hỗ trợ |
-| Chưa có broker và phạm vi nhận nhỏ | So sánh chi phí vận hành Bus với đường HTTP |
-| Cần kiểm soát chặt cặp image–cấu hình và khả năng khôi phục | Snapshot cấu hình cùng rollout có thể phù hợp hơn |
-| Bean/client không hỗ trợ refresh an toàn | Đổi transport không giải quyết được vòng đời; cần rollout hoặc thiết kế lại |
-| Không chứng minh được phạm vi nhận theo namespace/ứng dụng | Chưa nên mở rộng miền Bus |
+| Well-operated broker already exists and refresh signals must reach many instances | Bus may fit if supported by the exact release |
+| No broker exists and recipient scope is small | Weigh Bus operational overhead against the HTTP path |
+| Strict coupling between image–config pair and recovery is required | Snapshotted configuration with rollout may fit better |
+| Beans/clients do not support safe refresh | Switching transport does not solve lifecycle; use rollout or redesign |
+| Cannot prove reception scope by namespace/application | Do not expand the Bus domain yet |
 
-Một triển khai Bus có thể giải thích được phải chỉ ra **artifact nào hỗ trợ, transport nào được chọn, sự kiện nhắm đến Bus ID nào và từng instance đã áp dụng revision nào**. Từ đó mới quyết định thêm broker, discovery hoặc cơ chế refresh có thực sự cần cho cách triển khai Spring trên Kubernetes hay không.
+An explainable Bus deployment must identify **which artifact supports it, which transport is chosen, which Bus IDs events target, and which revision each instance applied**. Only from there should you decide whether a broker, discovery, or refresh mechanism is truly needed for running Spring on Kubernetes.

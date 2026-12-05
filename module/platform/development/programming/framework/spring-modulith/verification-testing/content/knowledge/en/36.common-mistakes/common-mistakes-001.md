@@ -1,46 +1,46 @@
-# Chỉ chạy verify một lần rồi bỏ qua trong CI
+# Running verify Once and Skipping It in CI
 
-Một nhóm phát triển vừa tách ứng dụng Spring Boot thành các application module bằng Spring Modulith. Trong ngày hoàn thành refactor, cả nhóm chạy `ApplicationModules.of(ShopApplication.class).verify()` trên máy cá nhân và nhận kết quả xanh. Hai tuần sau, một pull request thêm import từ `orders` sang `payments.internal` để “sửa nhanh” lỗi nghiệp vụ. Vì **không còn bước verify trong CI**, code được merge, module boundary bị phá vỡ, và các thay đổi tiếp theo bắt đầu tạo phụ thuộc vòng.
+A development team has just split a Spring Boot application into application modules using Spring Modulith. On the day the refactor is completed, the whole team runs `ApplicationModules.of(ShopApplication.class).verify()` on their local machines and gets a green result. Two weeks later, a pull request adds an import from `orders` to `payments.internal` as a “quick fix” for a business bug. Because **there is no longer a verify step in CI**, the code is merged, the module boundary is broken, and subsequent changes begin creating circular dependencies.
 
-Lỗi cần tránh là **coi việc verify thành công một lần như một chứng chỉ kiến trúc có hiệu lực mãi mãi**. `verify()` chỉ kiểm **trạng thái code tại lần chạy đó**. Bất kỳ commit, dependency, package move hoặc cấu hình module nào về sau đều có thể làm kết quả thay đổi. Muốn quy tắc kiến trúc phát huy tác dụng, cần biến nó thành **quality gate lặp lại, không thể bỏ qua một cách vô tình, và có bằng chứng rằng test thực sự được CI thực thi**.
+The mistake to avoid is **treating a single passing verify run as a permanently valid architectural certificate**. `verify()` only checks **the state of the code at the time of that run**. Any subsequent commit, dependency, package move, or module configuration change can alter the result. For architectural rules to take effect, verification must become a **repeatable quality gate that cannot be accidentally skipped and provides evidence that the test is actually executed by CI**.
 
-Bài nằm trong chương **Lỗi thường gặp** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng đến kiểm chứng ranh giới ứng dụng bằng `ApplicationModules` và các quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp, rồi dùng CI để ngăn phụ thuộc sai và hồi quy. Bài này tập trung **duy nhất** vào sai lầm *chạy verify một lần rồi bỏ qua trong CI*: dấu hiệu, cách cấu hình, test chứng minh gate có tác dụng và checklist vận hành, không lặp lại phần nhập môn Spring Modulith.
+This lesson is in the **Common Mistakes** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module aims to verify application boundaries using `ApplicationModules` and dependency rules, practice `@ApplicationModuleTest`, test events/databases/integrations, and use CI to prevent invalid dependencies and regressions. This lesson focuses **exclusively** on the mistake of *running verify once and skipping it in CI*: symptoms, configuration, tests proving the gate works, and an operational checklist, without repeating the Spring Modulith introduction.
 
-## 1. Vì sao một lần verify xanh không đủ?
+## 1. Why One Green Verify Run Is Not Enough
 
-`ApplicationModules.verify()` làm việc với cấu trúc module và các phụ thuộc **ở thời điểm chạy**. Nó không “khóa” repository hoặc tự thiết lập một policy trên nhánh chính.
+`ApplicationModules.verify()` operates on the module structure and dependencies **at run time**. It does not “lock” the repository or automatically enforce a policy on the main branch.
 
-| Mốc | Hoạt động | Kết quả nếu không có CI gate |
+| Milestone | Activity | Result without a CI gate |
 | --- | --- | --- |
-| Ngày 1 | Refactor thành `orders`, `payments`, `inventory`; chạy `verify()` | Kiến trúc tại commit A hợp lệ |
-| Ngày 5 | Thêm một interface vào `payments.internal`; `orders` import nó | Commit B có thể vi phạm encapsulation |
-| Ngày 10 | Thêm callback để `payments` gọi sang `orders` | Có thể phát sinh cycle |
-| Ngày 12 | PR chỉ chạy unit test business, bỏ architecture test | PR vẫn xanh nếu test khác không thấy lỗi |
-| Ngày 15 | Nhánh chính chứa phụ thuộc sai | Refactor tiếp theo khó hơn, thay đổi lan qua module |
+| Day 1 | Refactor into `orders`, `payments`, `inventory`; run `verify()` | Architecture at commit A is valid |
+| Day 5 | Add an interface to `payments.internal`; `orders` imports it | Commit B may violate encapsulation |
+| Day 10 | Add a callback so `payments` calls `orders` | A cycle may arise |
+| Day 12 | PR runs only business unit tests, skipping architecture tests | PR stays green if other tests see no error |
+| Day 15 | Main branch contains invalid dependencies | Subsequent refactoring is harder; changes ripple across modules |
 
 ```mermaid
 flowchart LR
-    A["Commit A<br/>verify PASS"] --> B["Commit B<br/>thêm import sai"]
-    B --> C["PR pipeline<br/>không chạy verify"]
+    A["Commit A<br/>verify PASS"] --> B["Commit B<br/>add invalid import"]
+    B --> C["PR pipeline<br/>skips verify"]
     C --> D["Merge"]
-    D --> E["Module boundary hỏng"]
-    B -.-> G["CI chạy ModularityTests"]
-    G --> F["verify FAIL<br/>chặn merge"]
+    D --> E["Module boundary broken"]
+    B -.-> G["CI runs ModularityTests"]
+    G --> F["verify FAIL<br/>blocks merge"]
 ```
 
-**Vấn đề không phải `verify()` không đủ mạnh** mà là tổ chức **không thực thi nó tại điểm kiểm soát thay đổi**. Developer chạy thủ công khi nhớ thì hữu ích để nhận phản hồi sớm, nhưng không thay thế quality gate bắt buộc ở pull request và nhánh bảo vệ.
+**The problem is not that `verify()` is insufficiently powerful**, but that the organization **does not enforce it at the change-control point**. Developers running it manually when they remember is useful for early feedback, but it does not replace a mandatory quality gate on pull requests and protected branches.
 
-Một quy trình tốt có hai tầng: **local test** để phát hiện nhanh khi viết code, và **CI required check** để đảm bảo mọi thay đổi đi qua cùng một quy tắc trước khi merge.
+A good workflow has two layers: **local tests** for fast detection while writing code, and a **CI required check** to ensure every change passes the same rules before merging.
 
-## 2. Hiểu chính xác `verify()` kiểm điều gì và không kiểm điều gì
+## 2. Understanding Exactly What `verify()` Checks and Does Not Check
 
-Trong cấu trúc module Spring Modulith được nhận diện đúng, `ApplicationModules.verify()` kiểm các quy tắc kiến trúc mà framework hỗ trợ, đặc biệt:
+In a properly recognized Spring Modulith module structure, `ApplicationModules.verify()` checks the architectural rules supported by the framework, specifically:
 
-1. **Không có vòng phụ thuộc** giữa các application module.
-2. **Không truy cập implementation package của module khác** trái với API/named interface được công bố.
-3. **Tuân thủ `allowedDependencies`** nếu module khai báo giới hạn phụ thuộc.
+1. **No dependency cycles** between application modules.
+2. **No access to another module's implementation packages** violating its published API/named interfaces.
+3. **Compliance with `allowedDependencies`** if a module declares dependency restrictions.
 
-Một tình huống điển hình:
+A typical scenario:
 
 ```text
 com.example.shop
@@ -56,25 +56,25 @@ com.example.shop
     internal/StockRepository.java
 ```
 
-Theo mặc định, package ở mức module root thường là API, còn package con như `payments.internal` là chi tiết triển khai không nên bị module khác import. Nếu muốn công bố một package cụ thể, thiết kế named interface có chủ đích thay vì mở toàn bộ nội bộ.
+By default, packages at the module root level are typically the API, while subpackages such as `payments.internal` are implementation details that should not be imported by other modules. If you want to expose a specific package, intentionally design a named interface instead of opening up all internals.
 
-### Giới hạn cần nêu để không đặt sai kỳ vọng
+### Limitations to State Clearly to Avoid Misplaced Expectations
 
-| `verify()` giúp phát hiện | Phải có test/cơ chế riêng |
+| What `verify()` helps detect | What requires dedicated tests/mechanisms |
 | --- | --- |
-| Phụ thuộc Java làm module graph có cycle | Bean wiring/runtime startup lỗi |
-| Tham chiếu sai vào internal API của module khác | Event có được consumer xử lý không |
-| Vi phạm `allowedDependencies` được khai báo | Giao dịch commit/rollback đúng không |
-| Vi phạm module exposure theo mô hình áp dụng | Kafka/AMQP broker nhận message không |
-| Một số phụ thuộc tĩnh qua bytecode/type reference | Coupling động qua bean name, reflection/configuration khó nhìn thấy qua static analysis |
+| Java dependencies causing a cycle in the module graph | Bean wiring/runtime startup failures |
+| Invalid references into another module's internal API | Whether events are processed by consumers |
+| Violations of declared `allowedDependencies` | Whether transactions commit/rollback properly |
+| Module exposure violations under the applied model | Whether Kafka/AMQP brokers receive messages |
+| Certain static dependencies via bytecode/type references | Dynamic coupling via bean names, reflection/configuration hard to see via static analysis |
 
-Khi ứng dụng dùng reflection, tên bean/string-based lookup, resources hoặc service locator, cần cân nhắc thêm review và test tương ứng; **không nên tuyên bố `verify()` phát hiện mọi phụ thuộc runtime**.
+When an application uses reflection, bean-name/string-based lookup, resources, or a service locator, consider adding corresponding reviews and tests; **do not claim that `verify()` detects every runtime dependency**.
 
-Trong học phần này, `@ApplicationModuleTest`, event/database/broker integration tests và architecture test **bổ trợ nhau**. Lỗi “chỉ verify một lần” không được chữa bằng cách gộp mọi thứ vào một `@SpringBootTest` nặng; ngược lại, cần giữ **một bài test kiến trúc nhanh, có mục tiêu** và chạy nó thường xuyên.
+In this module, `@ApplicationModuleTest`, event/database/broker integration tests, and architecture tests **complement one another**. The mistake of “verifying only once” is not cured by lumping everything into a heavy `@SpringBootTest`; on the contrary, keep **a fast, targeted architecture test** and run it consistently.
 
-## 3. Đóng gói `verify()` thành một JUnit test chạy được nhiều lần
+## 3. Packaging `verify()` as a Repeatable JUnit Test
 
-Một lời gọi thủ công trong `main()` hoặc một script không được gọi bởi CI rất dễ bị quên. Cách chắc chắn hơn là đặt assertion vào **JUnit Jupiter test**, nằm trong test source set của ứng dụng:
+A manual call in `main()` or a script not invoked by CI is easily forgotten. A more reliable approach is placing the assertion in a **JUnit Jupiter test** within the application's test source set:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -92,15 +92,15 @@ class ModularityTests {
 }
 ```
 
-**Vì sao mẫu này quan trọng?**
+**Why does this pattern matter?**
 
-- `ShopApplication.class` là lớp root thuộc ứng dụng modular monolith được kiểm. Nó không phải một class tùy ý nằm ở module con.
-- `ModularityTests` nằm dưới `src/test/java` và có `@Test` của JUnit Jupiter; test engine có thể phát hiện nó khi cấu hình đúng.
-- Bất kỳ vi phạm nào mà `verify()` phát hiện sẽ làm method test **ném exception/assertion failure**, để build báo đỏ.
-- Không cần `@SpringBootTest` chỉ để khởi chạy `ApplicationModules.of(...).verify()`. Cách kiểm này dựa vào mô hình/module discovery, không yêu cầu tạo toàn bộ Spring application context.
-- Không “chữa lỗi” bằng `try { verify(); } catch (Exception e) { log.warn(...); }` rồi vẫn PASS.
+- `ShopApplication.class` is the root class of the modular monolith application being checked. It is not an arbitrary class tucked inside a submodule.
+- `ModularityTests` lives under `src/test/java` and uses JUnit Jupiter's `@Test`; the test engine can discover it when properly configured.
+- Any violation detected by `verify()` causes the test method to **throw an exception/assertion failure**, turning the build red.
+- `@SpringBootTest` is not required just to run `ApplicationModules.of(...).verify()`. This check relies on the model/module discovery and does not require creating the full Spring application context.
+- Do not “fix” errors with `try { verify(); } catch (Exception e) { log.warn(...); }` and still let it PASS.
 
-Một phản ví dụ nguy hiểm:
+A dangerous anti-pattern:
 
 ```java
 @Test
@@ -109,22 +109,22 @@ void appearsToVerifyButSilentlyIgnoresFailures() {
         ApplicationModules.of(ShopApplication.class).verify();
     } catch (RuntimeException ex) {
         System.out.println("Module verification failed: " + ex);
-        // SAI: không fail test; CI vẫn có thể xanh.
+        // WRONG: does not fail the test; CI can still pass.
     }
 }
 ```
 
-**Test kiến trúc phải fail nếu phát hiện vi phạm.** Nếu một rule đã chủ động được nới lỏng, sửa đúng thiết kế/module declaration và code review; không nuốt lỗi hoặc disable test để mở đường merge.
+**Architecture tests must fail when violations are detected.** If a rule is intentionally relaxed, update the design/module declaration properly and perform code review; do not swallow errors or disable the test to clear the path for merging.
 
-### Kiểm tra phạm vi scan
+### Checking Scan Scope
 
-Phải bảo đảm `ShopApplication` là root thật và các package cần kiểm nằm trong phạm vi Spring Modulith discovery. Nếu chọn sai class gốc hoặc các module nằm ngoài vùng được nhận diện, test có thể PASS mà **không quét những module tưởng rằng nó đang kiểm**.
+Ensure `ShopApplication` is the true root and that the packages to be checked fall within Spring Modulith's discovery scope. If the wrong root class is chosen or modules sit outside the recognized area, the test may PASS while **not scanning the modules it is assumed to check**.
 
-Một hành động review cụ thể: khi thêm module mới, xác nhận nó được discovery trong mô hình module và chạy một lần **negative probe** (mục 8) để biết một dependency sai tới module ấy bị phát hiện. Không tự suy từ tên file hoặc việc Java code compile rằng mô hình module đã bao phủ toàn bộ repository.
+A concrete review action: when adding a new module, confirm it is discovered in the module model and run a **negative probe** (Section 8) once to verify that an invalid dependency to that module is caught. Do not infer from file names or the fact that Java code compiles that the module model covers the entire repository.
 
-## 4. Minh họa một hồi quy mà CI phải bắt được
+## 4. Illustrating a Regression That CI Must Catch
 
-Giả sử `orders` được phép gọi API công khai của `payments`, nhưng không được chạm vào logic nội bộ của `payments`:
+Suppose `orders` is allowed to call the public API of `payments`, but must not touch the internal logic of `payments`:
 
 ```java
 // payments/PaymentApi.java
@@ -135,13 +135,13 @@ public interface PaymentApi {
 }
 ```
 
-Một thay đổi sai:
+An invalid change:
 
 ```java
 // orders/internal/OrderService.java
 package com.example.shop.orders.internal;
 
-// PHẢN VÍ DỤ: phụ thuộc implementation package module khác.
+// ANTI-PATTERN: depends on another module's implementation package.
 import com.example.shop.payments.internal.PaymentLedger;
 
 class OrderService {
@@ -153,9 +153,9 @@ class OrderService {
 }
 ```
 
-Để lỗi biên dịch không che mục tiêu kiến trúc, giả sử `PaymentLedger` được khai báo `public` trong package `payments.internal`. Java compiler **có thể cho import**, nhưng đây vẫn là tham chiếu trái ranh giới module đã thiết kế. `ApplicationModules.verify()` phải được phép kiểm và làm test thất bại nếu `payments.internal` không phải API được công bố.
+So that a compilation error does not mask the architectural goal, suppose `PaymentLedger` is declared `public` in the `payments.internal` package. The Java compiler **may allow the import**, yet this is still a reference violating the designed module boundary. `ApplicationModules.verify()` must be allowed to check and fail the test if `payments.internal` is not a published API.
 
-Sửa theo thiết kế:
+Fixing according to the design:
 
 ```java
 // orders/internal/OrderService.java
@@ -172,20 +172,20 @@ class OrderService {
 }
 ```
 
-Một kiểu sai khác là **vòng phụ thuộc**:
+Another kind of mistake is a **dependency cycle**:
 
 ```text
-orders  --dùng payments.PaymentApi--> payments
-payments --dùng orders.OrderApi----> orders
+orders  --uses payments.PaymentApi--> payments
+payments --uses orders.OrderApi----> orders
 
 Cycle: orders -> payments -> orders
 ```
 
-Ngay cả khi cả `PaymentApi` lẫn `OrderApi` nằm ở public package, một dependency cycle vẫn là vấn đề cần kiểm. Đừng nghĩ khai báo `allowedDependencies` hai chiều sẽ tự hợp thức hóa cycle; cần thay thiết kế hoặc tách hợp đồng/module theo hướng phụ thuộc đúng.
+Even when both `PaymentApi` and `OrderApi` are in public packages, a dependency cycle remains a problem to check. Do not think that declaring bidirectional `allowedDependencies` will automatically legitimize a cycle; you must change the design or split contracts/modules along a proper dependency direction.
 
-### `allowedDependencies` chỉ là chính sách, không phải một lối thoát
+### `allowedDependencies` Is Only a Policy, Not a Loophole
 
-Nếu module `orders` chỉ được phụ thuộc `payments` và `inventory`:
+If the `orders` module is only allowed to depend on `payments` and `inventory`:
 
 ```java
 // orders/package-info.java
@@ -195,46 +195,46 @@ Nếu module `orders` chỉ được phụ thuộc `payments` và `inventory`:
 package com.example.shop.orders;
 ```
 
-Khai báo như trên **giới hạn những module `orders` được dùng**; nó không tự tạo dependency, không xóa dependency cycle và không cho phép import `payments.internal` nếu internal package chưa được công bố hợp lệ.
+Such a declaration **restricts which modules `orders` may use**; it does not create dependencies on its own, does not eliminate dependency cycles, and does not permit importing `payments.internal` if the internal package has not been validly exposed.
 
-Nếu cố sửa build bằng cách thay wildcard/cấu hình quá rộng hoặc gỡ `allowedDependencies` mà không có review, CI có thể xanh nhưng **kiến trúc đã bị nới quy tắc**. Mỗi thay đổi module declaration nên được coi là một thay đổi architecture policy.
+If someone tries to fix a broken build by substituting an overly broad wildcard/configuration or removing `allowedDependencies` without review, CI may turn green, but **the architecture's rules have been loosened**. Every change to a module declaration should be treated as an architecture policy change.
 
-## 5. Bảo đảm test thật sự được build tool khám phá
+## 5. Ensuring the Test Is Actually Discovered by the Build Tool
 
-Một file JUnit tồn tại trong repository chưa có nghĩa nó **đã chạy trong CI**. Lỗi này rất hay gặp khi nhóm dùng filter, source set riêng hoặc tên class không khớp pattern.
+A JUnit file existing in the repository does not mean it **has run in CI**. This mistake occurs frequently when teams use filters, separate source sets, or class names that do not match discovery patterns.
 
-### Maven: Surefire và Failsafe có phạm vi khác nhau
+### Maven: Surefire and Failsafe Have Different Scopes
 
-Với Maven, test tên `ModularityTests` nằm ở `src/test/java` và dùng JUnit Jupiter nên phù hợp để chạy qua **Surefire** trong phase `test`, nếu plugin/dependencies được cấu hình tương thích.
+With Maven, a test named `ModularityTests` located in `src/test/java` using JUnit Jupiter is suitable for execution via **Surefire** in the `test` phase, provided plugins/dependencies are configured compatibly.
 
 ```bash
-# Chạy toàn bộ test thuộc phase test:
+# Run all tests in the test phase:
 ./mvnw -B -ntp test
 
-# Hoặc lifecycle đầy đủ hơn (khi project cấu hình plugin phù hợp):
+# Or a fuller lifecycle (when the project configures appropriate plugins):
 ./mvnw -B -ntp verify
 
-# Chỉ chạy bài verify khi muốn tái hiện nhanh trên module sở hữu:
+# Run only the verification test when reproducing quickly on the owning module:
 ./mvnw -B -ntp -Dtest=ModularityTests test
 ```
 
-**Các lệnh này là tài liệu để developer dùng, không phải lệnh đã thực thi khi soạn bài.**
+**These commands are reference documentation for developers, not commands executed while authoring this lesson.**
 
-Nếu bạn đặt tên test là `ModularityIT` và chỉ chạy `mvn test`, class ấy có thể thuộc bộ **Failsafe integration tests** và không được thực thi nếu plugin chưa cấu hình. Không thể suy “CI chạy Maven” thành “CI chạy mọi test”.
+If you name the test `ModularityIT` and only run `mvn test`, that class may belong to the **Failsafe integration tests** suite and will not be executed if the plugin is not configured. You cannot infer “CI runs Maven” to mean “CI runs every test.”
 
-Lưu ý:
+Notes:
 
-- Kiểm tra JUnit Jupiter engine, Surefire version và dependency Spring Modulith phù hợp.
-- Kiểm `-DskipTests`, `-Dmaven.test.skip=true` hoặc cấu hình `<skip>` trong plugin.
-- Kiểm `<excludes>`/`<includes>` và profile đang bật.
-- Với **multi-module Maven build**, test phải nằm trong module có source set cần quét; chạy lệnh ở module sai có thể không kiểm đúng application root.
-- Kiểm test report, không chỉ log “BUILD SUCCESS”.
+- Check the JUnit Jupiter engine, Surefire version, and appropriate Spring Modulith dependencies.
+- Check `-DskipTests`, `-Dmaven.test.skip=true`, or `<skip>` configurations in plugins.
+- Check `<excludes>`/`<includes>` and active profiles.
+- In a **multi-module Maven build**, the test must reside in the module containing the source set to scan; running the command in the wrong module may fail to check the proper application root.
+- Inspect the test report, not just the “BUILD SUCCESS” log.
 
-Trong một cấu hình Surefire thường gặp, báo cáo JUnit XML được ghi dưới `target/surefire-reports`. Xác nhận có `ModularityTests` được thực thi với **test count khác 0**; đừng chỉ kiểm một file XML cũ còn tồn tại từ build trước.
+In a typical Surefire configuration, JUnit XML reports are written under `target/surefire-reports`. Confirm that `ModularityTests` was executed with a **non-zero test count**; do not just check an old XML file left over from a previous build.
 
-### Gradle: JUnit Platform và task được chạy
+### Gradle: JUnit Platform and Executed Tasks
 
-Với Gradle/Kotlin DSL:
+With Gradle/Kotlin DSL:
 
 ```kotlin
 // build.gradle.kts
@@ -243,23 +243,23 @@ tasks.test {
 }
 ```
 
-Lệnh minh họa:
+Example commands:
 
 ```bash
-# Chạy JUnit tests trong main test task:
+# Run JUnit tests in the main test task:
 ./gradlew test --no-daemon
 
-# Chạy riêng ModularityTests khi điều tra:
+# Run ModularityTests specifically when investigating:
 ./gradlew test --tests "*ModularityTests" --no-daemon
 ```
 
-Đừng chạy `./gradlew build -x test` rồi đánh dấu architecture gate đã hoàn tất. Tương tự, nếu dùng source set/test suite riêng, hãy kiểm `test` có bao gồm `ModularityTests` không; nếu không, CI cần gọi **task đúng** theo cấu hình thực tế.
+Do not run `./gradlew build -x test` and then mark the architecture gate as complete. Similarly, if using separate source sets or test suites, verify whether `test` includes `ModularityTests`; if not, CI must invoke **the right task** matching the actual configuration.
 
-**Chốt kiểm chứng:** run log và JUnit reports phải cho thấy `verifiesArchitecturalBoundaries` đã chạy. Một lệnh build trả exit code 0 không đủ nếu test bị skip, không được discover hoặc được exclude.
+**Verification checkpoint:** run logs and JUnit reports must show that `verifiesArchitecturalBoundaries` ran. A build command returning exit code 0 is insufficient if the test was skipped, undiscovered, or excluded.
 
-## 6. Biến JUnit verification thành job CI bắt buộc
+## 6. Turning JUnit Verification into a Mandatory CI Job
 
-Ví dụ với **GitHub Actions** cho dự án Maven sử dụng JDK 21:
+Example with **GitHub Actions** for a Maven project using JDK 21:
 
 ```yaml
 # .github/workflows/module-architecture.yml
@@ -270,7 +270,7 @@ on:
   push:
     branches:
       - main
-  # Chỉ cần khi repository sử dụng GitHub merge queue.
+  # Only needed when the repository uses GitHub merge queue.
   merge_group:
 
 permissions:
@@ -305,19 +305,19 @@ jobs:
           if-no-files-found: warn
 ```
 
-**Đây là workflow mẫu**, cần điều chỉnh JDK, Maven wrapper, repository layout, caching và phiên bản action theo chính sách dự án. Nếu repository dùng Gradle, thay bước chạy test bằng `./gradlew test --no-daemon` và cấu hình cache/report tương ứng. Không cần cài Kafka chỉ để chạy test `ApplicationModules.verify()` đơn lẻ.
+**This is a sample workflow**; adjust JDK, Maven wrapper, repository layout, caching, and action versions according to project policy. If the repository uses Gradle, replace the test step with `./gradlew test --no-daemon` and configure caching/reports accordingly. You do not need to install Kafka just to run a standalone `ApplicationModules.verify()` test.
 
-### Tại sao dùng `pull_request` và `push`?
+### Why Use Both `pull_request` and `push`?
 
-- **`pull_request`:** phát hiện vi phạm **trước khi merge**, nơi kiểm soát thay đổi hiệu quả nhất.
-- **`push` vào `main`:** kiểm tra lại trạng thái nhánh chính và phát hiện trường hợp code được cập nhật qua đường khác theo quyền đã cấp.
-- **`merge_group`:** nếu dùng **merge queue**, required checks phải có khả năng chạy trên sự kiện merge group, thay vì chỉ chạy trên PR branch rồi bỏ qua kết quả hàng đợi.
+- **`pull_request`:** detects violations **before merging**, where change control is most effective.
+- **`push` to `main`:** re-checks the state of the main branch and catches cases where code is updated via another path under granted permissions.
+- **`merge_group`:** if using **merge queue**, required checks must be able to run on merge group events, rather than running only on the PR branch and ignoring queue results.
 
-Đừng thêm bộ lọc `paths` quá hẹp chỉ để “tiết kiệm CI” khi chưa chứng minh nó bao phủ **mọi đường thay đổi phụ thuộc**, bao gồm source code, `package-info.java`, dependency/build configuration và mã được generate. Một thay đổi source không kích hoạt job đồng nghĩa gate không còn đáng tin.
+Do not add overly narrow `paths` filters just to “save CI minutes” without proving they cover **every dependency-changing path**, including source code, `package-info.java`, dependency/build configuration, and generated code. A source change that fails to trigger the job means the gate is no longer trustworthy.
 
-### Dùng exit code thật của bài test
+### Use the Real Exit Code of the Test
 
-CI phải có đặc điểm:
+CI must behave as follows:
 
 ```text
 ModularityTests passes
@@ -330,65 +330,65 @@ ModularityTests fails
     -> required check blocks merge
 ```
 
-Không viết:
+Do not write:
 
 ```bash
-# PHẢN VÍ DỤ: che exit code, biến lỗi thành xanh.
+# ANTI-PATTERN: masks the exit code, turning failure into green.
 ./mvnw -B -ntp test || true
 ```
 
-Tương tự, đừng đặt `continue-on-error: true` vào **bước kiểm kiến trúc bắt buộc**, hoặc chỉ tạo log warning thay vì để test ném lỗi. Upload artifact có thể dùng `if: always()` để giữ thông tin chẩn đoán, nhưng việc upload thành công **không được đổi trạng thái fail của bước test**.
+Similarly, do not put `continue-on-error: true` on the **mandatory architecture check step**, or merely emit a log warning instead of letting the test throw an error. Artifact upload can use `if: always()` to preserve diagnostics, but a successful upload **must not alter the failed status of the test step**.
 
-### Không khóa phụ thuộc vào việc chạy full application
+### Do Not Couple Verification to Running the Full Application
 
-`ApplicationModules.of(ShopApplication.class).verify()` là static architecture verification, không cần broker/database test infrastructure. Tách job này khỏi những integration test nặng có thể giúp phản hồi nhanh; tuy nhiên phải đảm bảo quality gate chạy đủ các test cần thiết theo chiến lược CI chung. Trong pipeline trên, `mvn test` vẫn chạy các test khác thuộc Surefire; nếu muốn architecture job riêng, hãy cấu hình lọc một cách **có kiểm chứng** trong Maven reactor cụ thể.
+`ApplicationModules.of(ShopApplication.class).verify()` is static architecture verification and does not need broker/database test infrastructure. Separating this job from heavy integration tests can provide fast feedback; however, ensure the quality gate still runs all necessary tests per the overall CI strategy. In the pipeline above, `mvn test` still runs other Surefire tests; if you want a separate architecture job, configure filtering in a **verifiable** way within the specific Maven reactor.
 
-## 7. CI xanh vẫn chưa đủ nếu merge không bị chặn
+## 7. Green CI Is Still Not Enough If Merging Is Not Blocked
 
-Một job CI có thể chạy đúng nhưng **chỉ mang tính tham khảo**: PR hiển thị lỗi mà người có quyền vẫn merge trực tiếp, hoặc branch protection chưa yêu cầu trạng thái của job.
+A CI job may run correctly yet **remain purely advisory**: the PR displays an error while someone with permissions merges directly anyway, or branch protection does not require that job's status.
 
-Để biến verify thành **chốt kiểm soát**, thiết lập tại repository hosting:
+To turn verify into a **control gate**, configure your repository hosting platform:
 
-1. **Branch protection/ruleset** cho nhánh đích như `main`.
-2. Bật **require status checks before merging** với đúng check/job `Verify module boundaries` (theo tên hiển thị thực tế).
-3. Cấu hình chỉ cho phép merge khi check thành công và branch đã cập nhật theo chính sách.
-4. Hạn chế bypass quyền quản trị/merge trực tiếp nếu chính sách yêu cầu kiểm bắt buộc.
-5. Nếu dùng **merge queue**, bảo đảm workflow xử lý `merge_group` và kết quả trong queue được dùng đúng.
-6. Kiểm tra tác dụng với một PR thử nghiệm thất bại có chủ đích.
+1. **Branch protection/ruleset** for target branches such as `main`.
+2. Enable **require status checks before merging** with the exact check/job `Verify module boundaries` (matching the actual display name).
+3. Configure merges to be allowed only when the check succeeds and the branch is up to date per policy.
+4. Restrict admin bypass/direct merges if policy mandates required checks.
+5. If using **merge queue**, ensure the workflow handles `merge_group` and queue results are properly enforced.
+6. Verify effectiveness with an intentionally failing test PR.
 
-**Không phải YAML có dòng `pull_request` là tự động chặn merge.** Trigger chỉ xác định khi nào job chạy; việc kết quả có **bắt buộc** hay không do ruleset/branch protection và quyền thực thi của nền tảng quản lý.
+**Having `pull_request` in YAML does not automatically block merges.** The trigger only determines when the job runs; whether the outcome is **mandatory** is governed by rulesets/branch protection and platform enforcement permissions.
 
-### Một số đường bypass khó nhìn thấy
+### Subtle Bypass Paths That Are Easy to Miss
 
-| Tình huống | Rủi ro | Biện pháp |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| Người review tự merge khi check đỏ | Kiến trúc sai vào nhánh chính | Required check và hạn chế bypass |
-| PR đổi base branch không có protection | Có thể né gate | Ruleset bao phủ các nhánh phát hành |
-| CI workflow được tắt hoặc xóa | Không còn kiểm kiến trúc | Quyền bảo vệ workflow và review thay đổi CI |
-| Check bị path filter bỏ qua | Kết quả không phản ánh thay đổi | Không filter quá hẹp; kiểm trạng thái skipped/pending |
-| Check chỉ là annotation/warning | PR vẫn xem là PASS | Test failure phải làm job fail |
-| Merge queue không chạy cùng workflow | Merge dựa trên kết quả cũ | Bật event và required checks phù hợp |
-| Local bypass khác với CI | Mỗi developer có tiêu chuẩn khác nhau | Chốt build và JDK trong CI |
+| Reviewer merges manually when check is red | Broken architecture enters main branch | Required check and restricted bypass |
+| PR changes base branch to an unprotected branch | Gate can be sidestepped | Rulesets covering release branches |
+| CI workflow is disabled or deleted | Architecture checks cease | Workflow protection permissions and CI change reviews |
+| Check is skipped by path filter | Results do not reflect changes | Avoid overly narrow filters; inspect skipped/pending states |
+| Check is only an annotation/warning | PR is still treated as PASS | Test failure must fail the job |
+| Merge queue does not run the same workflow | Merge relies on stale results | Enable appropriate events and required checks |
+| Local bypass differs from CI | Developers follow inconsistent standards | Pin build and JDK in CI |
 
-Khi dùng GitLab CI, Azure Pipelines, Jenkins hoặc hệ thống khác, nguyên tắc tương đương: **pipeline test kiến trúc phải được trigger theo thay đổi, và trạng thái fail phải chặn merge/release**. Tên màn hình cấu hình có thể khác; hãy xác nhận chính sách thực tế của repository.
+When using GitLab CI, Azure Pipelines, Jenkins, or other systems, the equivalent principle applies: **the architecture test pipeline must be triggered on changes, and a failure status must block merge/release**. Configuration screen names may differ; confirm the repository's actual policy.
 
-### Đừng đánh đồng “required” với “đã chạy trên code sẽ merge”
+### Do Not Equate “Required” with “Ran on the Code Being Merged”
 
-Một required check quá cũ, chạy trên commit khác hoặc không xét merge queue có thể cho cảm giác an toàn giả. Cần xem policy “up to date branch”, merge commit/merge group và cách CI nhận SHA được kiểm. Nếu business muốn bảo đảm code trên nhánh chính luôn hợp lệ, hãy kiểm tra cả pipeline sau merge và có cơ chế khắc phục ngay khi nó fail.
+A stale required check, one that ran on a different commit, or one that ignores the merge queue can create a false sense of security. Review the “up to date branch” policy, merge commit/merge group handling, and how CI receives the checked SHA. If the business wants assurance that code on the main branch always stays valid, also inspect the post-merge pipeline and have an immediate remediation process when it fails.
 
-## 8. Kiểm chứng quality gate bằng một vi phạm có chủ đích
+## 8. Verifying the Quality Gate with an Intentional Violation
 
-Một gate không nên chỉ được tin vì hôm nay nó báo xanh. Cách kiểm chứng mạnh hơn là **thử làm cho nó báo đỏ** trong một nhánh thử nghiệm riêng, sau đó bỏ thay đổi.
+A gate should not be trusted merely because it is green today. A stronger verification is **trying to make it turn red** on a separate test branch, then reverting the change.
 
-### Quy trình negative probe
+### Negative Probe Procedure
 
-1. Tạo một **nhánh thử nghiệm** từ commit sạch. Không thử trực tiếp trên nhánh phát hành.
-2. Xác nhận `ModularityTests` đang PASS và xuất hiện trong test report.
-3. Thêm một tham chiếu Java **có thể biên dịch nhưng trái quy tắc module** (ví dụ `orders` import class `public` trong `payments.internal` chưa công bố).
-4. Chạy test architecture ở máy dev và đẩy PR thử nghiệm.
-5. Kỳ vọng **JUnit FAIL → CI job FAIL → PR không thể merge** qua required check.
-6. Xóa thay đổi cố ý, chạy lại test và xác nhận CI PASS.
-7. Lưu lại evidence/test report của probe theo quy trình review nội bộ.
+1. Create a **test branch** from a clean commit. Do not test directly on release branches.
+2. Confirm `ModularityTests` is currently PASSing and appears in the test report.
+3. Add a Java reference that **compiles yet violates module rules** (for example, `orders` importing an unexposed `public` class in `payments.internal`).
+4. Run the architecture test locally on a dev machine and push a test PR.
+5. Expect **JUnit FAIL → CI job FAIL → PR cannot be merged** via the required check.
+6. Remove the intentional violation, re-run the tests, and confirm CI PASSes.
+7. Save the probe's evidence/test report per internal review procedures.
 
 ```mermaid
 flowchart LR
@@ -400,101 +400,101 @@ flowchart LR
     F --> G["CI PASS"]
 ```
 
-**Đây là một quy trình kiểm chứng cho developer thực hiện trong nhánh thử**, không phải hướng dẫn chỉnh bài học khác hoặc phá kiến trúc thật. Đừng cố đưa lỗi “chỉ để kiểm CI” vào branch production.
+**This is a verification procedure for developers to perform on a test branch**, not an instruction to alter other lessons or break real architecture. Do not try to push an error “just to test CI” into a production branch.
 
-### Nếu probe vẫn PASS, điều tra theo thứ tự
+### If the Probe Still Passes, Investigate in Order
 
-| Dấu hiệu | Nguyên nhân khả dĩ |
+| Symptom | Likely cause |
 | --- | --- |
-| Test không xuất hiện trong report | JUnit không được discover, filter/exclude hoặc task không chạy |
-| Test chạy nhưng không thấy import sai | Scope `ApplicationModules.of(...)` không bao phủ module hoặc package được expose ngoài ý định |
-| Method ném lỗi nhưng CI PASS | Shell/bước CI nuốt exit code, `continue-on-error` |
-| CI FAIL nhưng PR vẫn merge được | Check chưa được yêu cầu bởi branch protection/ruleset |
-| Job bị skip khi thay đổi package module | Path/branch filter hoặc workflow trigger thiếu |
-| Local FAIL, CI PASS | Khác JDK/dependency/classpath, test source set hoặc profile/build task |
+| Test does not appear in report | JUnit is not discovered, filtered/excluded, or the task is not running |
+| Test runs but misses the invalid import | `ApplicationModules.of(...)` scope does not cover the module, or the package is unintentionally exposed |
+| Method throws an error but CI PASSes | Shell/CI step swallows exit code, `continue-on-error` |
+| CI FAILs but PR can still merge | Check is not required by branch protection/ruleset |
+| Job is skipped when module packages change | Missing path/branch filter or workflow trigger |
+| Local FAIL, CI PASS | Different JDK/dependency/classpath, test source set, or profile/build task |
 
-Điểm quan trọng: **negative probe phải dùng một vi phạm mà kiến trúc thực sự cấm**, không phải một lời gọi hợp lệ giữa hai public API. Nếu test không fail, trước hết xác nhận mẫu vi phạm có nằm trong phạm vi rule hay chưa, rồi mới kết luận CI bị lỗi.
+Important point: **the negative probe must use a violation that the architecture genuinely forbids**, not a valid call between two public APIs. If the test does not fail, first confirm whether the violation sample falls under the rule's scope before concluding that CI is misconfigured.
 
-### Cảnh báo về các “sửa chữa” làm yếu gate
+### Warning About “Fixes” That Weaken the Gate
 
-Nếu một violation phát sinh, tránh các cách:
+If a violation occurs, avoid approaches such as:
 
 ```text
 @Disabled("architecture tests are noisy")
-return;                        // thay vì verify()
-try { verify(); } catch (...)  // nuốt lỗi
--DskipTests                    // bỏ qua toàn bộ tests
+return;                        // instead of verify()
+try { verify(); } catch (...)  // swallow error
+-DskipTests                    // skip all tests
 continue-on-error: true
-remove allowedDependencies     // nới policy không review
-expose internal package        // chỉ để tắt cảnh báo
+remove allowedDependencies     // relax policy without review
+expose internal package        // just to silence the warning
 ```
 
-Những cách này có thể làm CI trở lại xanh nhưng **không sửa dependency sai**. Quy trình đúng là xem violation, đánh giá ownership/rationale và thay code/module design hoặc phê duyệt thay đổi policy có chủ đích.
+These workarounds may turn CI green again, **but they do not fix the wrong dependency**. The right workflow is to examine the violation, evaluate ownership/rationale, and change the code/module design or approve an intentional policy update.
 
-## 9. Chẩn đoán khi verify fail: sửa kiến trúc thay vì tắt kiểm tra
+## 9. Diagnosing a Verify Failure: Fix the Architecture Instead of Disabling the Check
 
-Một failure của `ApplicationModules.verify()` thường chỉ ra chuỗi package/class/module liên quan. Khi nhận được, xử lý theo trình tự:
+An `ApplicationModules.verify()` failure typically points to the offending package/class/module chain. When one occurs, handle it in order:
 
-1. **Tái hiện lỗi** bằng cùng source/JDK/dependency classpath như CI.
-2. **Xác định module nguồn, module đích và loại phụ thuộc**: import kiểu, constructor parameter, return type, inheritance, annotation hoặc access khác mà công cụ thấy.
-3. **Kiểm tra API công bố**: module đích có package API/named interface cho nhu cầu đó không?
-4. **Xem xét vòng phụ thuộc**: edge mới có tạo cycle trực tiếp hoặc qua nhiều module?
-5. **Đánh giá vị trí đặt interface/contract**: facade/API thuộc module nào? Có thể đảo chiều phụ thuộc bằng domain event hoặc interface có ownership rõ không?
-6. **Sửa code thiết kế**, không tự nâng cấp mọi internal package thành public.
-7. **Rerun architecture test**, rồi chạy `@ApplicationModuleTest` và integration tests chịu ảnh hưởng bởi refactor.
-8. **Review diff của `package-info.java`**, vì thay named interfaces hoặc `allowedDependencies` cũng là thay đổi kiến trúc.
+1. **Reproduce the error** using the same source/JDK/dependency classpath as CI.
+2. **Identify the source module, target module, and dependency kind**: type import, constructor parameter, return type, inheritance, annotation, or other access detected by the tool.
+3. **Check published APIs**: does the target module offer an API package/named interface for that need?
+4. **Inspect dependency cycles**: does the new edge create a direct cycle or one spanning multiple modules?
+5. **Evaluate where the interface/contract belongs**: which module owns the facade/API? Can the dependency direction be inverted with a domain event or a clearly owned interface?
+6. **Fix the design in code**, rather than promoting every internal package to public.
+7. **Rerun the architecture test**, then run `@ApplicationModuleTest` and integration tests affected by the refactor.
+8. **Review the diff of `package-info.java`**, because changing named interfaces or `allowedDependencies` is also an architectural change.
 
-### Một câu chuyện debugging cụ thể
+### A Concrete Debugging Story
 
-PR thêm:
+A PR adds:
 
 ```java
 // orders/internal/OrderService.java
 import com.example.shop.payments.internal.PaymentLedger;
 ```
 
-Failure xuất hiện trong `ModularityTests` vì `orders` tham chiếu implementation package của `payments`. Các phương án:
+A failure appears in `ModularityTests` because `orders` references an implementation package of `payments`. Options:
 
-- Nếu nghiệp vụ chỉ cần biết thanh toán đã hoàn tất, dùng một **public API** của `payments` (nếu phù hợp với dependency direction).
-- Nếu đây là một thông báo sự thật đã xảy ra và các module không cần gọi đồng bộ, cân nhắc **domain event** để tách coupling theo hướng hợp lệ.
-- Nếu cả `orders` và `payments` phải dùng một contract riêng, xem lại module ownership/named interface, tránh di chuyển interface sang nơi làm phát sinh dependency cycle.
+- If business logic simply needs to know whether payment completed, use a **public API** of `payments` (if appropriate for the dependency direction).
+- If this is a notification of a fact that already occurred and the modules do not need synchronous calls, consider a **domain event** to decouple in a valid direction.
+- If both `orders` and `payments` must share a dedicated contract, revisit module ownership/named interfaces while avoiding moving the interface somewhere that creates a dependency cycle.
 
-Không nên “sửa nhanh” bằng cách cho phép `orders` import toàn bộ `payments.internal`. Điều đó có thể khiến verify PASS khi policy bị nới, nhưng tiếp tục mở cửa cho phụ thuộc không chủ đích.
+Do not “quick-fix” by allowing `orders` to import all of `payments.internal`. That might make verify PASS by loosening policy, while leaving the door open for unintended dependencies.
 
-### Phân biệt failure kiến trúc và failure môi trường
+### Distinguishing Architectural Failures from Environmental Failures
 
-| Loại failure | Cách xử lý |
+| Failure type | How to handle |
 | --- | --- |
-| Module cycle | Phân tích cạnh phụ thuộc và refactor |
-| Vi phạm API encapsulation | Dùng API/named interface hợp lệ hoặc event |
-| `allowedDependencies` violation | Đối chiếu quy tắc ownership, sửa tham chiếu |
-| Missing test dependency/JUnit engine | Sửa build để test được chạy, không bỏ test |
-| Build dùng sai root/application class | Sửa phạm vi kiểm chứng |
-| CI thiếu quyền tải artifact/dependency | Sửa môi trường CI, giữ failure visible |
+| Module cycle | Analyze dependency edges and refactor |
+| API encapsulation violation | Use a valid API/named interface or event |
+| `allowedDependencies` violation | Check ownership rules, fix the reference |
+| Missing test dependency/JUnit engine | Fix the build so the test runs; do not skip the test |
+| Build uses wrong root/application class | Fix the verification scope |
+| CI lacks permission to download artifacts/dependencies | Fix the CI environment, keeping the failure visible |
 
-Một build đỏ do mạng/dependency không nhất thiết là **kiến trúc sai**, nhưng cũng **không được coi là test kiến trúc đã PASS**. Phân biệt nguyên nhân khi báo cáo và khôi phục gate nhanh chóng.
+A red build due to network/dependency issues does not necessarily mean **broken architecture**, but it **must not be treated as a passing architecture test either**. Distinguish the cause when reporting and restore the gate promptly.
 
-## 10. Checklist chốt quy trình: từ file test tới policy repository
+## 10. Process Completion Checklist: From Test File to Repository Policy
 
-Để quyết định “đã sửa lỗi chỉ verify một lần” hay chưa, cần bằng chứng ở **ba lớp**: JUnit có chạy, CI có chạy, và kết quả CI có chặn merge.
+To decide whether the “verify once and skip” mistake has been resolved, you need evidence at **three layers**: JUnit runs, CI runs, and the CI result blocks merging.
 
-| Kiểm chứng | Cách chứng minh | Đạt khi |
+| Verification | How to prove | Passes when |
 | --- | --- | --- |
-| `ModularityTests` tồn tại | Kiểm code review ở `src/test/java` | Có `@Test` gọi `ApplicationModules.of(root).verify()` |
-| Root đúng phạm vi | Review package root/module discovery | Các module quan trọng nằm trong mô hình kiểm |
-| Test discovery hoạt động | JUnit/Surefire/Gradle report | Test có số lần chạy thực tế, không bị skip |
-| Không nuốt exception | Review test method | Violation làm method fail |
-| CI chạy theo PR | Đẩy PR thử | Job kích hoạt trên code thay đổi |
-| CI chạy trên nhánh chính | Xem workflow trigger và execution | Có `push`/pipeline phù hợp |
-| Không bị filter sai | Review paths/tasks/profiles | Thay đổi dependency/module luôn kích hoạt gate |
-| Fail làm job đỏ | Negative probe | Exit code/test failure được giữ |
-| Fail chặn merge | Required check/ruleset | PR vi phạm không thể merge theo quyền thông thường |
-| Merge queue tương thích | Test queue nếu dùng | Check chạy đúng sự kiện merge group |
-| Policy changes được review | Xem diff `package-info.java` và CI YAML | Không nới rule chỉ để xanh |
-| Regression coverage đủ lớp | CI có các test riêng khác | Runtime/event/DB/broker không bị gán nhầm cho `verify()` |
-| Bằng chứng sau merge | Pipeline trên `main`/release | Kiến trúc vẫn được kiểm sau thay đổi |
+| `ModularityTests` exists | Code review in `src/test/java` | There is a `@Test` calling `ApplicationModules.of(root).verify()` |
+| Root has correct scope | Review root package/module discovery | Key modules are included in the checked model |
+| Test discovery works | JUnit/Surefire/Gradle report | Test has an actual execution count and is not skipped |
+| Exceptions are not swallowed | Review test method | Violations fail the method |
+| CI runs on PRs | Push a test PR | Job triggers on code changes |
+| CI runs on main branch | Inspect workflow triggers and executions | Appropriate `push`/pipeline runs exist |
+| Not skipped by bad filters | Review paths/tasks/profiles | Dependency/module changes always trigger the gate |
+| Failure turns job red | Negative probe | Exit code/test failure is preserved |
+| Failure blocks merge | Required check/ruleset | Violating PR cannot merge under normal permissions |
+| Merge queue compatible | Test queue if used | Check runs properly on merge group events |
+| Policy changes reviewed | Inspect `package-info.java` and CI YAML diffs | Rules are not loosened just to turn green |
+| Multi-layer regression coverage | CI runs dedicated tests | Runtime/event/DB/broker checks are not misassigned to `verify()` |
+| Post-merge evidence | Pipeline on `main`/release | Architecture remains verified after changes |
 
-### Mẫu tiêu chí hoàn thành cho một pull request
+### Sample Definition of Done for a Pull Request
 
 ```text
 [ ] Architecture JUnit test discovered and executed
@@ -505,80 +505,80 @@ Một build đỏ do mạng/dependency không nhất thiết là **kiến trúc 
 [ ] No skip flag or workflow bypass applied
 ```
 
-Checklist này phải nằm trong **quy trình review và branch protection thực tế**, không chỉ trong một comment của test class. Việc đồng đội nhớ chạy verify thủ công vẫn đáng khuyến khích, nhưng **không phải bằng chứng thay thế CI**.
+This checklist must live in **actual review workflows and branch protection**, not merely in a comment inside a test class. Teammates remembering to run verify manually is still worth encouraging, **but it is not substitute evidence for CI**.
 
-### Quy tắc bảo trì gate
+### Gate Maintenance Rules
 
-- Khi đổi **Spring Modulith**, JUnit, Surefire/Gradle hay Java version, chạy lại negative probe để xác nhận detection không mất.
-- Khi **thêm/di chuyển application module**, xác nhận nó nằm trong scan scope và giữ đúng dependency rules.
-- Khi đổi **workflow name/job name**, kiểm tra required checks vẫn trỏ đúng check hiện hành; tránh yêu cầu một check cũ không còn phát hoặc vô tình ngừng yêu cầu check mới.
-- Khi tối ưu CI để tiết kiệm thời gian, đo **thời gian thực thi kiến trúc** trước khi quyết định skip; `verify()` thường rẻ hơn so với thiệt hại của phụ thuộc sai bị merge.
+- When upgrading **Spring Modulith**, JUnit, Surefire/Gradle, or the Java version, re-run the negative probe to confirm detection still works.
+- When **adding/moving an application module**, confirm it lies within the scan scope and obeys dependency rules.
+- When renaming a **workflow name/job name**, verify that required checks still point to the active check; avoid requiring an obsolete check that no longer emits or accidentally dropping enforcement of the new check.
+- When optimizing CI to save time, measure **architecture test execution time** before deciding to skip; `verify()` is usually far cheaper than the damage of merging bad dependencies.
 
-## 11. Bài tập tình huống và đáp án
+## 11. Scenario Exercises and Answers
 
-### Tình huống 1 — Local PASS, PR không chạy
+### Scenario 1 — Local PASS, PR Does Not Run
 
-Nhóm đã chạy `ModularityTests` một lần trên máy developer. Sau đó workflow CI chỉ chạy lệnh `./mvnw package -DskipTests`.
+The team ran `ModularityTests` once on a developer machine. Afterward, the CI workflow only ran `./mvnw package -DskipTests`.
 
-**Hỏi:** Quality gate kiến trúc có tồn tại trong CI chưa?
+**Question:** Does the architectural quality gate exist in CI yet?
 
-**Đáp án:** **Chưa.** Cần gọi lifecycle/task thực sự chạy test, bỏ skip flag, kiểm test report và cấu hình required check trên PR.
+**Answer:** **No.** You must invoke a lifecycle/task that actually executes tests, remove skip flags, inspect test reports, and configure a required check on PRs.
 
-### Tình huống 2 — Test có nhưng không được discover
+### Scenario 2 — Test Exists but Is Not Discovered
 
-File được đặt tên `ArchitectureIT.java`, Maven Surefire chạy phase `test` còn Failsafe chưa được cấu hình. Build PASS.
+The file is named `ArchitectureIT.java`, Maven Surefire runs the `test` phase, and Failsafe is unconfigured. The build PASSes.
 
-**Hỏi:** Có thể kết luận kiến trúc hợp lệ không?
+**Question:** Can we conclude the architecture is valid?
 
-**Đáp án:** **Không.** Không có bằng chứng test đã chạy. Đổi thành test thuộc pattern Surefire phù hợp hoặc cấu hình/chạy Failsafe; xác nhận test report có đúng class/method và số lần chạy.
+**Answer:** **No.** There is no evidence the test ran. Rename it to match the appropriate Surefire pattern or configure/run Failsafe; confirm the test report lists the exact class/method and run count.
 
-### Tình huống 3 — Vi phạm cycle sau khi refactor
+### Scenario 3 — Cycle Violation After Refactoring
 
-`orders` dùng `payments.PaymentApi`; `payments` thêm tham chiếu `orders.OrderApi`, dẫn tới vòng dependency.
+`orders` uses `payments.PaymentApi`; `payments` adds a reference to `orders.OrderApi`, leading to a dependency cycle.
 
-**Hỏi:** Thêm `allowedDependencies` hai chiều có sửa được không?
+**Question:** Will adding bidirectional `allowedDependencies` fix this?
 
-**Đáp án:** **Không.** Rule về cycle vẫn cần được đáp ứng. Xem lại contract ownership, direction dependency hoặc cơ chế event phù hợp; chạy `verify()` trước khi merge.
+**Answer:** **No.** The cycle rule must still be satisfied. Revisit contract ownership, dependency direction, or an appropriate event mechanism; run `verify()` before merging.
 
-### Tình huống 4 — CI đỏ nhưng merge vẫn thành công
+### Scenario 4 — CI Is Red Yet Merge Still Succeeds
 
-PR có job `Verify module boundaries` báo đỏ, nhưng maintainer vẫn merge được vì check chưa đặt ở Required status checks.
+A PR has the `Verify module boundaries` job showing red, yet a maintainer can still merge because the check is not listed under Required status checks.
 
-**Hỏi:** Lỗ hổng ở đâu?
+**Question:** Where is the gap?
 
-**Đáp án:** **Ở merge policy**, không phải ở Java test. Bật branch protection/ruleset yêu cầu check, hạn chế bypass và thử lại bằng PR negative probe.
+**Answer:** **In the merge policy**, not in the Java test. Enable branch protection/ruleset requiring the check, restrict bypasses, and re-test with a negative probe PR.
 
-### Tình huống 5 — Maven CI xanh giả
+### Scenario 5 — False Green Maven CI
 
-CI chạy `./mvnw -B -ntp verify`, log cuối ghi `BUILD SUCCESS`, nhưng report không có `ModularityTests`.
+CI runs `./mvnw -B -ntp verify`, the final log prints `BUILD SUCCESS`, yet the report does not contain `ModularityTests`.
 
-**Hỏi:** Bước điều tra đầu tiên?
+**Question:** What is the first investigation step?
 
-**Đáp án:** Kiểm **test discovery/skip/plugin/profile/source set**: test class có nằm ở module cần chạy không, JUnit engine có hoạt động không, Surefire có exclude pattern hay Maven flags skip. Không lấy tên phase `verify` làm bằng chứng architecture test đã chạy.
+**Answer:** Check **test discovery/skip/plugin/profile/source set**: is the test class in the module being executed, is the JUnit engine active, does Surefire have exclude patterns, or are Maven flags skipping tests? Do not take the `verify` phase name as proof that the architecture test ran.
 
-### Tình huống 6 — Thêm module mới ngoài scan scope
+### Scenario 6 — New Module Added Outside Scan Scope
 
-Team thêm `com.example.billing` ở ngoài root `com.example.shop`, nhưng `ApplicationModules.of(ShopApplication.class).verify()` vẫn PASS.
+The team adds `com.example.billing` outside the `com.example.shop` root, yet `ApplicationModules.of(ShopApplication.class).verify()` still PASSes.
 
-**Hỏi:** Đã kiểm tra module mới chưa?
+**Question:** Has the new module been checked?
 
-**Đáp án:** **Chưa có bằng chứng.** Phải xác định module đó thuộc cùng ứng dụng/modularity model hay là ứng dụng riêng. Nếu cùng ứng dụng, điều chỉnh package/scope/model và test discovery tương ứng; không mặc định nó được scan chỉ vì cùng repository.
+**Answer:** **There is no evidence of it.** You must determine whether that module belongs to the same application/modularity model or is a separate application. If it belongs to the same application, adjust the package/scope/model and test discovery accordingly; do not assume it is scanned simply because it lives in the same repository.
 
-### Tình huống 7 — Cố tình làm hỏng kiến trúc để thử gate
+### Scenario 7 — Intentionally Breaking Architecture to Test the Gate
 
-Một nhánh thử thêm import công khai vào `payments.internal` trái boundary. CI `ModularityTests` báo FAIL và PR bị chặn merge; xóa import thì PASS.
+A test branch adds an import to a public class in `payments.internal` violating boundaries. CI `ModularityTests` reports FAIL and the PR is blocked from merging; deleting the import makes it PASS.
 
-**Hỏi:** Thử nghiệm chứng minh điều gì?
+**Question:** What does this experiment prove?
 
-**Đáp án:** Test được phát hiện, có khả năng bắt **vi phạm đang kiểm**, failure truyền tới CI và branch protection chặn merge. Đây là một **bằng chứng mạnh về hiệu lực của gate**, nhưng không chứng minh mọi loại coupling động hoặc lỗi runtime đều được `verify()` phát hiện.
+**Answer:** The test is discovered, capable of catching **the violation being tested**, the failure propagates to CI, and branch protection blocks the merge. This is **strong evidence of the gate's effectiveness**, though it does not prove every kind of dynamic coupling or runtime error is caught by `verify()`.
 
-### Tổng kết
+### Summary
 
-**Một lần `ApplicationModules.verify()` xanh chỉ chứng minh kiến trúc tại thời điểm đó**, không bảo vệ các commit tiếp theo. Cách sửa lỗi “chỉ chạy verify một lần rồi bỏ qua trong CI” là đặt nó trong **JUnit test có thể lặp**, bảo đảm **Surefire/Gradle thực sự chạy**, đưa vào **workflow PR/branch chính**, gắn **required status check** và **thử một dependency violation có chủ đích** để xác nhận PR bị chặn.
+**A single green `ApplicationModules.verify()` run only proves the architecture at that moment**; it does not protect subsequent commits. The fix for “running verify once and skipping it in CI” is placing it in a **repeatable JUnit test**, ensuring **Surefire/Gradle actually executes it**, adding it to **PR/main-branch workflows**, attaching a **required status check**, and **testing an intentional dependency violation** to verify that PRs are blocked.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, hãy xem `verify()` là **một quality gate kiến trúc** song song với `@ApplicationModuleTest`, event/database/broker integration tests. Không quy trách nhiệm runtime delivery cho architecture check, nhưng cũng không để một merge phá ranh giới module chỉ vì test không được gọi.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, treat `verify()` as **an architectural quality gate** alongside `@ApplicationModuleTest` and event/database/broker integration tests. Do not assign runtime delivery responsibility to the architecture check, yet never let a merge break module boundaries simply because the test was not invoked.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

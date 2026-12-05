@@ -1,14 +1,14 @@
-# FindByIndexNameSessionRepository và tra cứu phiên qua chỉ mục
+# FindByIndexNameSessionRepository and Indexed Session Lookup
 
-Trong ứng dụng dùng Spring Session, dữ liệu phiên được lưu trong repository dùng chung như Redis hoặc JDBC. Khi cần liệt kê các phiên của một người dùng, cách đơn giản nhưng kém hiệu quả là tìm mọi phiên rồi đọc từng thuộc tính để so sánh tên người dùng. `FindByIndexNameSessionRepository` cung cấp một hợp đồng tra cứu theo chỉ mục để repository tìm trực tiếp những phiên có cùng giá trị chỉ mục.
+In an application using Spring Session, session data is stored in a shared repository such as Redis or JDBC. When you need to list a user's sessions, the naive but inefficient approach is to fetch every session and inspect its attributes to compare usernames. `FindByIndexNameSessionRepository` provides an index-based lookup contract so the repository can directly find sessions sharing the same index value.
 
-Khả năng này hữu ích cho màn hình quản trị phiên, chức năng đăng xuất khỏi các thiết bị khác, giới hạn số phiên đăng nhập đồng thời và điều tra các phiên của một tài khoản. Nó cũng phù hợp với kiến trúc nhiều instance: ứng dụng có thể truy vấn kho dữ liệu phiên dùng chung thay vì chỉ nhìn thấy các phiên nằm trong bộ nhớ của một máy chủ.
+This capability is useful for session administration screens, sign-out-from-other-devices features, concurrent login limits, and investigating an account's active sessions. It also fits multi-instance architectures: the application queries the shared session data store rather than seeing only sessions held in a single server's memory.
 
-## 1. Vai trò của FindByIndexNameSessionRepository
+## 1. Role of FindByIndexNameSessionRepository
 
-`SessionRepository` định nghĩa các thao tác cơ bản như tạo, lưu, tìm theo session ID và xóa phiên. `FindByIndexNameSessionRepository<S extends Session>` mở rộng hợp đồng đó bằng khả năng tìm một nhóm phiên theo tên chỉ mục và giá trị chỉ mục.
+`SessionRepository` defines basic operations such as creating, saving, finding by session ID, and deleting sessions. `FindByIndexNameSessionRepository<S extends Session>` extends that contract with the ability to find a group of sessions by index name and index value.
 
-Hai phương thức quan trọng của interface là:
+The interface's two key members are:
 
 ```java
 public interface FindByIndexNameSessionRepository<S extends Session>
@@ -27,23 +27,23 @@ public interface FindByIndexNameSessionRepository<S extends Session>
 }
 ```
 
-Đoạn mã trên minh họa hợp đồng API. `findByPrincipalName` là phương thức tiện ích dùng chỉ mục chuẩn `PRINCIPAL_NAME_INDEX_NAME`; còn `findByIndexNameAndIndexValue` cho phép truy vấn một chỉ mục khác nếu repository đã được cấu hình để tạo và duy trì chỉ mục đó.
+The snippet above illustrates the API contract. `findByPrincipalName` is a convenience method using the standard `PRINCIPAL_NAME_INDEX_NAME` index, whereas `findByIndexNameAndIndexValue` allows querying another index if the repository is configured to create and maintain that index.
 
-Kết quả là một `Map` trong đó:
+The result is a `Map` in which:
 
-- Key là session ID.
-- Value là đối tượng `Session` chứa metadata và các thuộc tính của phiên.
-- Map rỗng nếu không có phiên nào khớp; API không trả về `null`.
+- The key is the session ID.
+- The value is the `Session` object containing the session's metadata and attributes.
+- The map is empty if no sessions match; the API does not return `null`.
 
-Một người dùng đăng nhập trên trình duyệt máy tính, điện thoại và một trình duyệt khác có thể có nhiều phiên cùng principal name. Vì vậy, kết quả là một tập phiên, không phải một phiên duy nhất. `FindByIndexNameSessionRepository` chỉ có ở các repository hỗ trợ tra cứu theo chỉ mục; một bean chỉ triển khai `SessionRepository` cơ bản không cung cấp hợp đồng này.
+A user logged in on a desktop browser, a phone, and another browser can have multiple sessions with the same principal name. Therefore, the result is a collection of sessions rather than a single session. `FindByIndexNameSessionRepository` is available only on repositories that support indexed lookups; a bean implementing only the basic `SessionRepository` does not provide this contract.
 
-## 2. Chỉ mục principal name
+## 2. The Principal Name Index
 
-Chỉ mục được dùng phổ biến nhất là `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`. Giá trị của nó là tên principal gắn với phiên, thường là username hoặc một định danh ổn định của tài khoản.
+The most commonly used index is `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`. Its value is the principal name attached to the session, usually a username or a stable account identifier.
 
-Spring Session không tự biết mọi cơ chế xác thực mà ứng dụng có thể sử dụng. Vì vậy, ứng dụng phải bảo đảm principal name được đưa vào chỉ mục. `PrincipalNameIndexResolver` là bộ phân giải có sẵn: nó đọc giá trị từ thuộc tính phiên có tên `PRINCIPAL_NAME_INDEX_NAME` hoặc lấy principal từ thuộc tính Spring Security context được lưu trong phiên dưới tên `SPRING_SECURITY_CONTEXT`.
+Spring Session does not automatically know every authentication mechanism an application might use. Therefore, the application must ensure the principal name is indexed. `PrincipalNameIndexResolver` is a built-in resolver: it reads the value from the session attribute named `PRINCIPAL_NAME_INDEX_NAME` or extracts the principal from the Spring Security context stored in the session under `SPRING_SECURITY_CONTEXT`.
 
-Với luồng Spring Security tiêu chuẩn, `Authentication` được lưu trong `SecurityContext`, và resolver có thể lấy tên principal từ context này. Trong một cơ chế xác thực riêng, hoặc khi ứng dụng lưu principal theo cách khác, hãy ghi chỉ mục một cách rõ ràng sau khi xác thực thành công:
+In a standard Spring Security flow, `Authentication` is stored in `SecurityContext`, and the resolver can extract the principal name from that context. In a custom authentication mechanism, or when the application stores the principal differently, record the index explicitly after authentication succeeds:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -57,15 +57,15 @@ void recordPrincipalIndex(
 }
 ```
 
-`canonicalPrincipalName` phải là cùng một giá trị mà ứng dụng sẽ dùng khi truy vấn. Ví dụ, nếu username không phân biệt chữ hoa chữ thường, hãy chuẩn hóa nó nhất quán khi ghi và khi tìm. Một mã tài khoản nội bộ ổn định thường phù hợp hơn email nếu email có thể thay đổi.
+`canonicalPrincipalName` must be the exact same value the application will use when querying. For example, if usernames are case-insensitive, normalize them consistently both when writing and when searching. A stable internal account ID is often better than an email address if email addresses can change.
 
-Không ghi principal index trước khi xác thực thành công. Không dùng giá trị do client tự gửi mà chưa được máy chủ xác minh. Nếu session ID được thay đổi trong luồng đăng nhập để chống session fixation, hãy bảo đảm thông tin principal vẫn được lưu trên phiên sau xác thực và được repository lập chỉ mục khi lưu phiên.
+Do not record the principal index before authentication succeeds. Do not use a client-supplied value that the server has not verified. If the session ID is rotated during login to prevent session fixation, ensure the principal information remains stored on the authenticated session and is indexed by the repository when saving.
 
-## 3. Tra cứu phiên theo principal name
+## 3. Looking Up Sessions by Principal Name
 
-Ứng dụng thường inject interface `FindByIndexNameSessionRepository` thay vì phụ thuộc trực tiếp vào lớp Redis hoặc JDBC. Nhờ đó, service nghiệp vụ không cần biết cấu trúc key Redis hay câu SQL của repository.
+Applications usually inject the `FindByIndexNameSessionRepository` interface rather than depending directly on Redis or JDBC classes. This keeps business services decoupled from Redis key layouts or SQL statements in the repository.
 
-Ví dụ dưới đây lấy metadata của các phiên thuộc một principal. Service chỉ trả về thông tin cần thiết cho phần quản trị nội bộ, không trả về toàn bộ session attributes vì chúng có thể chứa dữ liệu xác thực hoặc dữ liệu riêng tư.
+The example below retrieves metadata for sessions belonging to a principal. The service returns only the fields needed for internal administration, avoiding returning all session attributes because they may contain authentication or private data.
 
 ```java
 import java.time.Duration;
@@ -130,9 +130,9 @@ public class PrincipalSessionService {
 }
 ```
 
-Trong ví dụ, `Session` cung cấp `Instant` cho thời điểm tạo và truy cập cuối, cùng `Duration` cho khoảng không hoạt động tối đa. Session ID được dùng làm khóa của kết quả; hãy cân nhắc chỉ hiển thị một phần ID hoặc một mã thay thế trong giao diện quản trị. Không đưa session ID vào URL hay log công khai.
+In the example, `Session` provides `Instant` for creation and last accessed timestamps, along with `Duration` for the maximum inactive interval. The session ID is used as the map key in the result; consider displaying only a partial ID or a surrogate identifier in admin UIs. Never expose session IDs in URLs or public logs.
 
-Nếu cần gọi API chỉ mục tổng quát, có thể viết tương đương:
+If you need to call the generic index API, you can write the equivalent:
 
 ```java
 Map<String, ? extends Session> sessions =
@@ -141,40 +141,40 @@ Map<String, ? extends Session> sessions =
                 principalName);
 ```
 
-Phương thức `findByPrincipalName` thường dễ đọc hơn khi tra cứu tài khoản. Phương thức tổng quát hữu ích khi ứng dụng có thêm chỉ mục nghiệp vụ đã được cấu hình trong repository.
+`findByPrincipalName` is usually more readable when looking up accounts. The generic method is helpful when the application has additional business indexes configured in the repository.
 
-## 4. Chỉ mục tùy chỉnh
+## 4. Custom Indexes
 
-`findByIndexNameAndIndexValue` không tự động quét mọi thuộc tính của phiên. Một chỉ mục chỉ có tác dụng khi repository có thể suy ra và duy trì giá trị chỉ mục đó. Với chỉ mục principal chuẩn, Spring Session cung cấp `PrincipalNameIndexResolver`. Với một chiều tra cứu khác, ứng dụng cần cung cấp `IndexResolver` phù hợp hoặc cấu hình repository theo khả năng của backend đang dùng.
+`findByIndexNameAndIndexValue` does not automatically scan every session attribute. An index only works when the repository can derive and maintain that index value. For the standard principal index, Spring Session provides `PrincipalNameIndexResolver`. For another lookup dimension, the application must provide an appropriate `IndexResolver` or configure the repository according to the capabilities of the backend in use.
 
-Ví dụ, một hệ thống SaaS có thể cần tìm phiên theo tenant để hỗ trợ vận hành. Có thể xác định một chỉ mục logic như `tenantId` và giá trị là mã tenant. Luồng tổng quát gồm:
+For example, a SaaS system might need to find sessions by tenant to support operations. You could define a logical index such as `tenantId` with the tenant ID as its value. The general workflow is:
 
-1. Chọn tên chỉ mục ổn định, chẳng hạn `tenantId`.
-2. Xác định cách lấy tenant đã được xác thực từ session hoặc security context.
-3. Cấu hình resolver để trả về cặp tên chỉ mục và giá trị tương ứng khi repository lưu phiên.
-4. Dùng `findByIndexNameAndIndexValue("tenantId", tenantId)` để truy vấn.
-5. Kiểm thử việc cập nhật, xóa và hết hạn phiên để bảo đảm chỉ mục được duy trì đồng bộ.
+1. Choose a stable index name, such as `tenantId`.
+2. Determine how to extract the authenticated tenant from the session or security context.
+3. Configure the resolver to return the corresponding index name and value pair when the repository saves a session.
+4. Use `findByIndexNameAndIndexValue("tenantId", tenantId)` to query.
+5. Test session updates, deletions, and expiration to verify the index stays synchronized.
 
-Không nên dùng chỉ mục tùy chỉnh để lưu dữ liệu lớn hoặc dữ liệu thay đổi liên tục. Chỉ mục nên chứa giá trị nhỏ, ổn định và phục vụ một truy vấn vận hành cụ thể. Nếu cần truy vấn theo nhiều thuộc tính phức tạp, quan hệ nhiều chiều hoặc phân trang lớn, hãy cân nhắc một kho dữ liệu nghiệp vụ chuyên dụng thay vì biến session repository thành cơ sở dữ liệu truy vấn tổng quát.
+Do not use custom indexes to store large values or rapidly changing data. Indexes should hold small, stable values serving a specific operational query. If you need queries across multiple complex attributes, multi-dimensional relationships, or large pagination, consider a dedicated business data store instead of turning the session repository into a general-purpose query database.
 
-## 5. Redis và JDBC hỗ trợ chỉ mục như thế nào?
+## 5. How Do Redis and JDBC Support Indexing?
 
-Spring Session có các triển khai repository được thiết kế cho tra cứu theo chỉ mục. Với Servlet và các phiên imperative, những lớp thường gặp là `RedisIndexedSessionRepository` và `JdbcIndexedSessionRepository`.
+Spring Session provides repository implementations designed for indexed lookups. For Servlets and imperative sessions, the common classes are `RedisIndexedSessionRepository` and `JdbcIndexedSessionRepository`.
 
-| Backend | Repository hỗ trợ chỉ mục | Cách tổ chức tra cứu |
+| Backend | Indexed Repository | How Lookup Is Organized |
 |---|---|---|
-| Redis | `RedisIndexedSessionRepository` | Lưu dữ liệu phiên và cấu trúc chỉ mục riêng để tìm các session ID theo principal/index value |
-| JDBC | `JdbcIndexedSessionRepository` | Lưu metadata phiên trong bảng Spring Session và hỗ trợ truy vấn theo principal name qua schema/chỉ mục của repository |
+| Redis | `RedisIndexedSessionRepository` | Stores session data and dedicated index structures to look up session IDs by principal/index value |
+| JDBC | `JdbcIndexedSessionRepository` | Stores session metadata in Spring Session tables and supports principal-name queries via the repository's schema/indexes |
 
-Với Redis, cần chọn cấu hình indexed repository. `RedisSessionRepository` cơ bản lưu phiên nhưng không cung cấp cùng khả năng tra cứu principal như `RedisIndexedSessionRepository`. Trong cấu hình Java tường minh, Spring Session cung cấp `@EnableRedisIndexedHttpSession` cho indexed Redis repository. Với JDBC, `JdbcIndexedSessionRepository` là triển khai có hỗ trợ tra cứu chỉ mục; schema phải tương ứng với phiên bản Spring Session đang dùng.
+With Redis, you must choose the indexed repository configuration. The basic `RedisSessionRepository` stores sessions but does not provide the same principal lookup capabilities as `RedisIndexedSessionRepository`. In explicit Java configuration, Spring Session provides `@EnableRedisIndexedHttpSession` for the indexed Redis repository. With JDBC, `JdbcIndexedSessionRepository` is the implementation that supports indexed lookups; the schema must match the Spring Session version in use.
 
-Trong Spring Boot, hãy kiểm tra dependency Spring Session, cấu hình store và repository thực tế được tạo. Đừng chỉ dựa vào việc Redis hoặc JDBC đã lưu được session để kết luận rằng truy vấn chỉ mục sẽ hoạt động. Có thể kiểm tra kiểu bean được inject hoặc viết kiểm thử tích hợp gọi trực tiếp `findByPrincipalName` sau khi tạo và lưu một phiên có principal index.
+In Spring Boot, verify the Spring Session dependencies, store configuration, and the actual repository bean created. Do not infer from Redis or JDBC simply saving sessions that indexed queries will work. You can inspect the injected bean type or write an integration test calling `findByPrincipalName` directly after creating and saving a session with a principal index.
 
-Tất cả instance của ứng dụng phải dùng cùng repository, namespace Redis hoặc schema JDBC và cùng cách phân giải principal. Nếu instance A ghi chỉ mục vào namespace này còn instance B đọc namespace khác, tra cứu có thể trả về map rỗng dù cookie phiên vẫn xuất hiện ở trình duyệt.
+All application instances must share the same repository, Redis namespace or JDBC schema, and principal resolution logic. If instance A writes indexes to one namespace while instance B reads from another, lookups may return an empty map even though the session cookie is present in the browser.
 
-## 6. Quản lý phiên và đăng xuất trên các thiết bị
+## 6. Managing Sessions and Signing Out Across Devices
 
-Một use case thường gặp là người dùng yêu cầu đăng xuất khỏi tất cả thiết bị. Sau khi lấy các phiên bằng principal name, ứng dụng có thể xóa từng phiên qua `deleteById`, phương thức được kế thừa từ `SessionRepository`.
+A common use case is a user requesting to sign out of all devices. After retrieving sessions by principal name, the application can delete each session via `deleteById`, inherited from `SessionRepository`.
 
 ```java
 public void revokeAllSessions(String principalName) {
@@ -185,7 +185,7 @@ public void revokeAllSessions(String principalName) {
 }
 ```
 
-Nếu yêu cầu chỉ đăng xuất các thiết bị khác, cần lấy session ID hiện tại từ request và bỏ qua ID đó khi xóa:
+If the requirement is to sign out only other devices, obtain the current session ID from the request and exclude that ID when deleting:
 
 ```java
 public void revokeOtherSessions(String principalName, String currentSessionId) {
@@ -198,63 +198,63 @@ public void revokeOtherSessions(String principalName, String currentSessionId) {
 }
 ```
 
-Hai ví dụ là logic ở tầng service. Endpoint gọi chúng phải xác thực người dùng, kiểm tra người gọi có quyền quản lý đúng tài khoản và không cho phép client tùy ý truyền principal name để xóa phiên của người khác. Nếu quản trị viên được phép thực hiện thao tác này, quyền đó phải được kiểm tra ở phía máy chủ và ghi nhận bằng audit log phù hợp.
+Both examples are service-layer logic. The endpoint invoking them must authenticate the user, verify the caller is authorized to manage that account, and never let clients pass arbitrary principal names to delete other users' sessions. If administrators are permitted to perform this action, enforce that permission server-side and record it in an appropriate audit log.
 
-Tra cứu và xóa là hai thao tác riêng. Một request khác có thể tạo phiên mới hoặc cập nhật phiên trong lúc danh sách đang được xử lý. Hãy chấp nhận việc một ID có thể đã bị xóa trước khi `deleteById` chạy; repository được thiết kế để thao tác xóa ID không còn tồn tại không gây lỗi chỉ vì phiên đã biến mất. Với yêu cầu bảo đảm chặt chẽ hơn, cần phối hợp thao tác với chính sách xác thực, khóa hoặc cơ chế nghiệp vụ tương ứng; không giả định rằng kết quả truy vấn là một snapshot khóa cứng.
+Lookup and deletion are two separate operations. Another request could create a new session or update a session while the list is being processed. Accept that an ID might already be deleted before `deleteById` runs; repositories are designed so deleting a non-existent ID does not fail solely because the session is gone. For stricter guarantees, coordinate operations with appropriate authentication policies, locks, or business mechanisms; do not assume the query result is a hard-locked snapshot.
 
-Không dùng việc xóa phiên như cách thu hồi một access token độc lập. Nếu ứng dụng phát hành token stateless, việc xóa session không tự động vô hiệu hóa token đó; cần thiết kế cơ chế thu hồi token riêng.
+Do not use session deletion as a substitute for revoking standalone access tokens. If the application issues stateless tokens, deleting a session does not automatically invalidate those tokens; design a separate token revocation mechanism.
 
-## 7. Kết hợp với Spring Security
+## 7. Integrating with Spring Security
 
-Spring Security có thể dùng `SpringSessionBackedSessionRegistry` để quản lý các phiên đăng nhập thông qua `FindByIndexNameSessionRepository`. Đây là lựa chọn phù hợp khi triển khai giới hạn số phiên đồng thời, hiển thị phiên đang đăng nhập hoặc áp dụng chính sách khi một tài khoản đăng nhập trên thiết bị mới.
+Spring Security can use `SpringSessionBackedSessionRegistry` to manage login sessions through `FindByIndexNameSessionRepository`. This is the right choice when implementing concurrent session limits, displaying active login sessions, or enforcing policies when an account signs in on a new device.
 
-Registry này dựa trên principal name index để tìm phiên của người dùng. Do đó, điều kiện tiên quyết vẫn là repository hỗ trợ chỉ mục và principal name được resolver ghi nhận đúng. Khi tích hợp, cần bảo đảm tên principal mà Spring Security sử dụng nhất quán với tên principal được lập chỉ mục.
+This registry relies on the principal name index to find a user's sessions. Therefore, the prerequisites remain a repository supporting indexes and proper principal recording by the resolver. When integrating, ensure the principal name used by Spring Security matches the indexed principal name consistently.
 
-Không nên tự viết một `SessionRegistry` lưu danh sách trong bộ nhớ của từng instance khi ứng dụng chạy nhiều máy chủ. Danh sách đó sẽ không đồng nhất giữa các instance. Registry dựa trên Spring Session giúp việc tra cứu sử dụng kho phiên dùng chung.
+Do not write a custom `SessionRegistry` holding an in-memory list on each instance when running across multiple servers. Those lists will diverge across instances. A Spring Session-backed registry keeps lookups using the shared session store.
 
-## 8. Vòng đời chỉ mục và các tình huống vận hành
+## 8. Index Lifecycle and Operational Scenarios
 
-Chỉ mục cần phản ánh vòng đời phiên. Khi phiên được lưu với principal index, repository cập nhật cấu trúc tra cứu; khi principal thay đổi, phiên được cập nhật hoặc bị xóa/hết hạn, repository cần điều chỉnh chỉ mục tương ứng. Cách thực hiện cụ thể phụ thuộc backend.
+Indexes must reflect the session lifecycle. When a session is saved with a principal index, the repository updates its lookup structures; when the principal changes, the session is updated, or it is deleted/expired, the repository must adjust the index accordingly. Exact implementation details depend on the backend.
 
-Một số điểm cần kiểm tra khi vận hành:
+Key operational points to check:
 
-- **Principal index bị thiếu:** `findByPrincipalName` trả về map rỗng dù phiên tồn tại. Kiểm tra thuộc tính `PRINCIPAL_NAME_INDEX_NAME`, `SPRING_SECURITY_CONTEXT` và resolver đang được dùng.
-- **Principal name không khớp:** khác biệt chữ hoa/chữ thường, khoảng trắng, domain prefix hoặc cách chuẩn hóa khiến truy vấn không tìm thấy phiên. Chuẩn hóa thống nhất khi lưu và tìm.
-- **Repository không hỗ trợ index:** ứng dụng đang dùng repository cơ bản thay vì indexed implementation. Kiểm tra dependency, cấu hình và kiểu bean thực tế.
-- **Dữ liệu hết hạn:** thời điểm xóa dữ liệu vật lý và việc dọn dẹp chỉ mục có thể phụ thuộc TTL hoặc tác vụ cleanup của backend. Không dùng việc key/bản ghi còn tồn tại làm bằng chứng phiên vẫn hợp lệ.
-- **Cập nhật đồng thời:** phiên có thể bị thay đổi hoặc xóa giữa lúc truy vấn và lúc xử lý kết quả. Thiết kế thao tác quản trị theo hướng có thể chạy lặp và xử lý ID đã biến mất.
-- **Nhiều instance:** các instance phải dùng cùng repository, namespace, schema và cấu hình resolver. Kiểm thử qua load balancer hoặc luân phiên request giữa các instance.
-- **Dữ liệu nhạy cảm:** principal name có thể là email hoặc tên đăng nhập. Giới hạn quyền truy vấn, không ghi toàn bộ danh sách session vào log và chỉ trả về metadata cần thiết.
+- **Missing principal index:** `findByPrincipalName` returns an empty map even though the session exists. Check the `PRINCIPAL_NAME_INDEX_NAME` attribute, `SPRING_SECURITY_CONTEXT`, and the active resolver.
+- **Mismatched principal names:** differences in casing, whitespace, domain prefixes, or normalization prevent queries from finding the session. Normalize consistently on both write and lookup.
+- **Repository lacks index support:** the application is using a basic repository instead of an indexed implementation. Check dependencies, configuration, and the actual bean type.
+- **Expired data:** timing of physical record deletion and index cleanup may depend on backend TTLs or cleanup jobs. Do not treat a lingering key or row as proof that a session is still valid.
+- **Concurrent updates:** a session may be modified or deleted between lookup and processing the results. Design administrative actions to be idempotent and tolerate already-vanished IDs.
+- **Multiple instances:** all instances must use the same repository, namespace, schema, and resolver configuration. Test through a load balancer or alternate requests across instances.
+- **Sensitive data:** principal names may be email addresses or usernames. Restrict query permissions, avoid logging full session lists, and return only necessary metadata.
 
-## 9. Kiểm thử tra cứu theo chỉ mục
+## 9. Testing Indexed Lookups
 
-Kiểm thử đơn vị có thể mock `FindByIndexNameSessionRepository` để xác nhận service gọi đúng principal name và xử lý map kết quả. Tuy nhiên, mock không kiểm tra việc backend tạo, cập nhật và xóa chỉ mục.
+Unit tests can mock `FindByIndexNameSessionRepository` to verify that a service queries with the right principal name and processes the result map. However, mocks do not test how the backend creates, updates, and deletes indexes.
 
-Kiểm thử tích hợp nên dùng Redis hoặc cơ sở dữ liệu thử nghiệm cùng indexed repository thực tế. Một kịch bản cơ bản gồm:
+Integration tests should use Redis or a test database with the real indexed repository. A baseline scenario includes:
 
-1. Tạo một phiên và gắn `PRINCIPAL_NAME_INDEX_NAME` với principal đã chọn.
-2. Lưu phiên qua repository.
-3. Gọi `findByPrincipalName` và xác nhận map có session ID vừa tạo.
-4. Tạo thêm phiên thứ hai cùng principal, xác nhận kết quả chứa cả hai ID.
-5. Tra cứu một principal khác và xác nhận không nhận nhầm phiên.
-6. Xóa một phiên bằng `deleteById`, tra cứu lại và xác nhận phiên đã xóa không còn trong kết quả.
-7. Để phiên hết hạn theo cấu hình repository, sau đó xác nhận hành vi tra cứu và cleanup phù hợp với backend.
-8. Nếu chạy nhiều instance, tạo phiên qua instance A và tra cứu qua instance B để xác nhận chỉ mục dùng chung.
+1. Create a session and set `PRINCIPAL_NAME_INDEX_NAME` to a chosen principal.
+2. Save the session through the repository.
+3. Call `findByPrincipalName` and confirm the map contains the newly created session ID.
+4. Create a second session for the same principal and confirm the result contains both IDs.
+5. Query another principal and confirm no unrelated sessions are returned.
+6. Delete one session with `deleteById`, query again, and confirm the deleted session no longer appears.
+7. Let a session expire per repository configuration, then verify lookup and cleanup behavior match the backend.
+8. If running multiple instances, create a session via instance A and look it up via instance B to confirm the shared index works.
 
-Đối với luồng Spring Security, cần có thêm kiểm thử đăng nhập thật qua filter chain để xác nhận `SecurityContext` được lưu trong phiên và principal resolver trích xuất đúng tên. Một bài kiểm thử chỉ tự đặt thuộc tính principal index không chứng minh toàn bộ tích hợp Spring Security đã hoạt động.
+For Spring Security flows, include end-to-end login tests through the filter chain to confirm `SecurityContext` is saved in the session and the principal resolver extracts the right name. A test that manually sets the principal index attribute alone does not prove the full Spring Security integration works.
 
-## 10. Servlet và WebFlux dùng API khác nhau
+## 10. Servlets and WebFlux Use Different APIs
 
-`FindByIndexNameSessionRepository` là API imperative thường dùng với Servlet `HttpSession`. Trong ứng dụng WebFlux, Spring Session cung cấp `ReactiveFindByIndexNameSessionRepository`; các phương thức tra cứu trả về `Mono<Map<String, S>>` thay vì `Map` trực tiếp.
+`FindByIndexNameSessionRepository` is an imperative API typically used with Servlet `HttpSession`. In WebFlux applications, Spring Session provides `ReactiveFindByIndexNameSessionRepository`, whose lookup methods return `Mono<Map<String, S>>` instead of `Map` directly.
 
-Không inject repository reactive vào service Servlet rồi xử lý như API đồng bộ, hoặc chặn luồng reactive chỉ để lấy kết quả. Hãy chọn đúng loại repository theo mô hình web của ứng dụng và giữ nhất quán kiểu xử lý ở tầng service.
+Do not inject a reactive repository into a Servlet service and treat it like a synchronous API, or block reactive threads just to obtain a result. Choose the repository type matching your application's web model and keep processing styles consistent in the service layer.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Dùng `FindByIndexNameSessionRepository` khi cần tìm nhiều phiên theo một giá trị đã được lập chỉ mục.
-- Dùng `findByPrincipalName` cho tra cứu theo principal; dùng `findByIndexNameAndIndexValue` cho chỉ mục khác đã được cấu hình.
-- Bảo đảm principal index được ghi nhận. Spring Session không thể tự suy ra principal từ mọi cơ chế xác thực.
-- Chọn indexed repository tương ứng với backend; repository lưu session cơ bản không mặc nhiên hỗ trợ truy vấn chỉ mục.
-- Dùng `deleteById` để xóa phiên qua abstraction của Spring Session, không sửa trực tiếp Redis key hoặc SQL row.
-- Bảo vệ endpoint liệt kê và thu hồi phiên; session ID và principal name đều cần được xử lý thận trọng.
-- Kiểm thử với Redis/JDBC repository thực tế và qua nhiều instance để xác nhận chỉ mục được duy trì đúng trong toàn bộ vòng đời phiên.
+- Use `FindByIndexNameSessionRepository` when you need to look up multiple sessions by an indexed value.
+- Use `findByPrincipalName` for principal lookups; use `findByIndexNameAndIndexValue` for other configured indexes.
+- Ensure the principal index is recorded. Spring Session cannot automatically infer the principal from every authentication mechanism.
+- Choose the indexed repository matching your backend; basic session-storage repositories do not automatically support indexed queries.
+- Use `deleteById` to delete sessions through Spring Session's abstraction rather than modifying Redis keys or SQL rows directly.
+- Protect endpoints that list and revoke sessions; both session IDs and principal names must be handled carefully.
+- Test against a real Redis/JDBC repository and across multiple instances to confirm indexes are maintained properly across the entire session lifecycle.

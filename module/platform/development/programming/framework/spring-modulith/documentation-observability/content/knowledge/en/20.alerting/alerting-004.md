@@ -1,100 +1,100 @@
-# Cảnh báo event type không còn được xử lý
+# Alerting When an Event Type Stops Being Processed
 
-Trong ứng dụng Spring Boot chia thành các application module bằng Spring Modulith, một module có thể phát domain event để module khác xử lý. Ví dụ, module `order` phát `OrderCompleted`; module `inventory` cập nhật tồn kho và module `notification` gửi thông báo. Khi một event type đột ngột không còn được xử lý, trạng thái đơn hàng và các bước nghiệp vụ phía sau có thể không đồng bộ dù HTTP request ban đầu đã trả về thành công.
+In a Spring Boot application divided into application modules with Spring Modulith, one module can publish domain events for other modules to process. For example, the `order` module publishes `OrderCompleted`; the `inventory` module updates stock and the `notification` module sends notifications. When an event type suddenly stops being processed, order states and downstream business steps can fall out of sync even though the initial HTTP request returned successfully.
 
-Một cảnh báo hữu ích cần phân biệt ba tình huống:
+A useful alert must distinguish three situations:
 
-1. **Không còn event được publish:** module nguồn không phát event như kỳ vọng.
-2. **Event đã được publish nhưng listener không hoàn tất:** executor bị nghẽn, listener lỗi, hoặc publication bị treo.
-3. **Listener hoàn tất nhưng metric/trace không phản ánh đúng:** thiếu instrumentation, sai nhãn, sampling hoặc cấu hình registry.
+1. **No events are being published:** the source module is not emitting events as expected.
+2. **Events are published, but listeners do not complete:** the executor is congested, the listener throws errors, or publications are stuck.
+3. **Listeners complete, but metrics/traces do not reflect it accurately:** missing instrumentation, wrong labels, sampling, or registry misconfiguration.
 
-Nếu chỉ nhìn một counter tổng số event được publish, ta không thể biết listener có xử lý thành công hay không. Bài học này kết hợp **Spring Modulith Event Publication Registry**, Micrometer metrics, Prometheus alert rules và runbook để cảnh báo khi event type không còn được xử lý.
+Looking only at an aggregate counter of published events cannot tell you whether listeners succeeded. This lesson combines the **Spring Modulith Event Publication Registry**, Micrometer metrics, Prometheus alert rules, and a runbook to alert when an event type stops being processed.
 
-Bài thuộc chương **Alerting** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Mục tiêu là kiểm chứng tương tác giữa application module trong lúc ứng dụng vận hành, đồng thời giữ cảnh báo có ý nghĩa và có thể hành động.
+This lesson belongs to the **Alerting** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The goal is to verify interactions across application modules at runtime while keeping alerts meaningful and actionable.
 
-> **Phạm vi phiên bản:** Phần lifecycle status trong bài dùng Spring Modulith 2.2.0. Các trạng thái `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và `RESUBMITTED` được giới thiệu từ 2.0; `ABANDONED` có từ 2.2. Với Spring Modulith cũ hơn, Event Publication Registry vẫn ghi nhận publication hoàn tất/chưa hoàn tất, nhưng không có đầy đủ status lifecycle mới. Luôn kiểm tra API và property theo BOM của dự án.
+> **Version Scope:** The lifecycle status section uses Spring Modulith 2.2.0. The statuses `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `RESUBMITTED` were introduced in 2.0; `ABANDONED` arrived in 2.2. In older Spring Modulith versions, the Event Publication Registry still tracks completed/incomplete publications, but lacks the full new status lifecycle. Always verify APIs and properties against your project's BOM.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt event publication, listener invocation và publication completion.
-2. Giải thích metric mặc định của Spring Modulith đo event được publish, không phải event được consume.
-3. Dùng Event Publication Registry để nhận diện publication chưa hoàn tất theo event type và listener.
-4. Thiết kế metric cho backlog, publication age, failed attempts và listener completion.
-5. Viết alert cho event không được publish, event đã publish nhưng không có listener completion, và backlog bị kẹt.
-6. Cấu hình Staleness Monitor để nhận diện publication nằm quá lâu ở trạng thái chờ hoặc đang xử lý.
-7. Phân biệt cảnh báo kỹ thuật với việc tự động retry/resubmit event.
-8. Xử lý false positive do traffic thấp, sampling, retention hoặc listener không được registry theo dõi.
+1. Distinguish event publication, listener invocation, and publication completion.
+2. Explain why Spring Modulith's default metric measures published events rather than consumed events.
+3. Use the Event Publication Registry to identify incomplete publications by event type and listener.
+4. Design metrics for backlog, publication age, failed attempts, and listener completion.
+5. Write alerts for events not being published, events published without listener completion, and stalled backlogs.
+6. Configure the Staleness Monitor to detect publications lingering too long in pending or processing states.
+7. Separate technical alerting from automatic event retries/resubmissions.
+8. Handle false positives caused by low traffic, sampling, retention, or listeners not tracked by the registry.
 
-## 2. Event type không còn được xử lý có nghĩa gì?
+## 2. What Does "An Event Type Stops Being Processed" Mean?
 
-Một event type có thể bị “im lặng” ở nhiều điểm trong luồng:
+An event type can go silent at several points in the flow:
 
 ~~~mermaid
 flowchart LR
-    Source["Module nguồn"] --> Publish["Publish OrderCompleted"]
+    Source["Source module"] --> Publish["Publish OrderCompleted"]
     Publish --> Registry["Event Publication Registry"]
-    Registry --> Listener["Listener ở module đích"]
-    Listener --> Complete["Xử lý thành công"]
-    Listener --> Failed["Lỗi / bị treo"]
-    Source -. "Không phát event" .-> NoPublish["Không có publication mới"]
-    Registry -. "Chưa hoàn tất" .-> Backlog["PUBLISHED / PROCESSING / FAILED"]
+    Registry --> Listener["Target module listener"]
+    Listener --> Complete["Processed successfully"]
+    Listener --> Failed["Error / stalled"]
+    Source -. "No events emitted" .-> NoPublish["No new publications"]
+    Registry -. "Incomplete" .-> Backlog["PUBLISHED / PROCESSING / FAILED"]
 ~~~
 
-| Tình huống | Dấu hiệu | Ý nghĩa |
+| Scenario | Symptom | Meaning |
 | --- | --- | --- |
-| Producer không phát event | Không có publication/counter mới trong cửa sổ thời gian dự kiến | Có thể producer ngừng hoạt động hoặc nghiệp vụ không phát sinh |
-| Event được publish, không có completion | Publication còn ở trạng thái chưa hoàn tất hoặc không có completion counter | Consumer có thể không chạy, bị nghẽn hoặc lỗi |
-| Listener đang chạy quá lâu | Publication ở `PROCESSING` quá ngưỡng | Listener có thể bị treo hoặc xử lý lâu hơn SLA |
-| Listener thất bại | Publication ở `FAILED` | Cần xem exception và quyết định retry |
-| Listener bị từ bỏ | Publication ở `ABANDONED` | Không còn nằm trong luồng resubmission thông thường |
-| Không có publication cho listener kỳ vọng | Event có được publish nhưng registry không có target listener tương ứng | Listener có thể không được đăng ký hoặc không thuộc nhóm listener được registry theo dõi |
+| Producer stops emitting events | No new publications/counter increments in expected window | Producer may have stopped or business activity produced none |
+| Events published, no completion | Publications remain incomplete or no completion counter increments | Consumer may not be running, is blocked, or is failing |
+| Listener running too long | Publications stay in `PROCESSING` past threshold | Listener may be hung or slower than SLA |
+| Listener failed | Publications in `FAILED` | Inspect exceptions and decide on retry |
+| Listener abandoned | Publications in `ABANDONED` | No longer in the standard resubmission flow |
+| No publications for expected listener | Event is published, but registry has no matching target listener | Listener may be unregistered or not tracked by the registry |
 
-**Không có event mới chưa chắc là lỗi.** Một event như `OrderCompleted` có thể chỉ phát sinh khi có đơn hoàn tất. Nếu trong khoảng 15 phút không có đơn nào, không có publication mới là hành vi bình thường. Alert “không có event” chỉ hợp lý khi có kỳ vọng về traffic, lịch chạy hoặc synthetic canary.
+**No new events does not necessarily mean an error.** An event like `OrderCompleted` may only occur when orders complete. If no orders occur over a 15-minute period, having no new publications is normal behavior. A "no events" alert only makes sense when traffic, a schedule, or a synthetic canary is expected.
 
-Ngược lại, nếu counter publication tăng nhưng listener không hoàn tất, đó là tín hiệu mạnh hơn về vấn đề ở consumer. Hai tình huống này cần alert riêng.
+Conversely, if the publication counter rises while listeners fail to complete, that is a much stronger signal of a consumer problem. These two scenarios require separate alerts.
 
-## 3. Phân biệt metrics publication và processing
+## 3. Distinguishing Publication Metrics from Processing Metrics
 
-Spring Modulith Insight cung cấp observability cho tương tác module và domain events. Các metrics event publication mặc định gồm:
+Spring Modulith Insight provides observability for module interactions and domain events. Default event publication metrics include:
 
-| Metric logic | Ý nghĩa |
+| Logical Metric | Meaning |
 | --- | --- |
-| `module.events.published` | Counter tổng hợp số domain event được publish |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter cho event type cụ thể, có thể bổ sung tag nghiệp vụ |
+| `module.events.published` | Aggregate counter of published domain events |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter for a specific event type, customizable with business tags |
 
-Metric tổng hợp có các low-cardinality keys như `module.event.type`, `module.identifier` và `module.name`. Metric cho event cụ thể có thể được tùy chỉnh qua `ModulithEventMetricsCustomizer`.
+The aggregate metric carries low-cardinality keys such as `module.event.type`, `module.identifier`, and `module.name`. Event-specific metrics can be customized via `ModulithEventMetricsCustomizer`.
 
-**Các metric trên đo publication.** Chúng không cho biết listener nào đã bắt đầu xử lý, listener nào hoàn tất, hay publication nào đang bị kẹt. Đừng đặt tên alert “consumer healthy” chỉ dựa trên counter publication tăng.
+**These metrics measure publication.** They do not indicate which listener started processing, which listener completed, or which publication is stuck. Do not name an alert "consumer healthy" based solely on a rising publication counter.
 
-Để biết kết quả xử lý, cần kết hợp:
+To observe processing results, combine:
 
-- **Event Publication Registry:** lưu publication theo từng transactional listener và đánh dấu hoàn tất khi listener chạy thành công.
-- **Custom listener metrics:** đếm số lần listener thành công/thất bại theo event type và listener.
-- **Backlog/age gauges:** đo số publication chưa hoàn tất và tuổi của publication cũ nhất.
-- **Logs/traces:** điều tra một publication cụ thể, exception và module span.
+- **Event Publication Registry:** persists publications per transactional listener and marks them completed when the listener succeeds.
+- **Custom listener metrics:** count listener successes/failures by event type and listener.
+- **Backlog/age gauges:** measure incomplete publication counts and the age of the oldest publication.
+- **Logs/traces:** investigate a specific publication, exception, and module span.
 
-### Một publication được ghi cho từng listener
+### One Publication Is Recorded per Listener
 
-Event Publication Registry tích hợp với cơ chế event của Spring. Khi event được publish, registry xác định các transactional event listeners sẽ nhận event và ghi publication entry trong transaction nghiệp vụ gốc. Khi listener hoàn tất thành công, entry tương ứng được đánh dấu hoàn tất. Nếu listener lỗi, entry chưa được đánh dấu hoàn tất để có thể xử lý phục hồi.
+The Event Publication Registry integrates with Spring's event mechanism. When an event is published, the registry identifies the transactional event listeners receiving the event and writes publication entries inside the original business transaction. When a listener completes successfully, its corresponding entry is marked completed. If a listener fails, the entry remains incomplete so recovery can occur.
 
-Vì registry ghi theo **event và listener target**, một event có thể có nhiều publication entries. Ví dụ `OrderCompleted` được hai listener xử lý thì có thể có hai entries riêng. Do đó, số publication không nhất thiết bằng số event duy nhất.
+Because the registry records by **event and listener target**, one event can produce multiple publication entries. For example, if `OrderCompleted` is handled by two listeners, it can have two separate entries. Thus, publication count does not necessarily equal unique event count.
 
-## 4. Event Publication Registry và lifecycle status
+## 4. Event Publication Registry and Lifecycle Statuses
 
-Từ Spring Modulith 2.0, mỗi publication có lifecycle status:
+Since Spring Modulith 2.0, each publication has a lifecycle status:
 
-| Status | Ý nghĩa | Cách diễn giải khi alert |
+| Status | Meaning | How to Interpret in Alerts |
 | --- | --- | --- |
-| `PUBLISHED` | Publication đã được ghi và đang chờ xử lý/được tiếp nhận | Có thể là backlog bình thường; cảnh báo nếu tuổi vượt SLA |
-| `PROCESSING` | Listener đã nhận publication và đang thực thi | Theo dõi tuổi xử lý để phát hiện tác vụ treo |
-| `COMPLETED` | Listener đã hoàn tất thành công | Không còn là backlog |
-| `FAILED` | Listener ném exception hoặc publication cũ bị đánh dấu stale | Cần kiểm tra lỗi và kế hoạch phục hồi |
-| `RESUBMITTED` | Publication lỗi đã được gửi lại để xử lý | Theo dõi lần xử lý tiếp theo |
-| `ABANDONED` | Theo Spring Modulith 2.2, policy quyết định dừng resubmission | Cần cảnh báo riêng vì publication đã bị từ bỏ |
+| `PUBLISHED` | Publication recorded and waiting to be processed/picked up | May be normal backlog; alert if age exceeds SLA |
+| `PROCESSING` | Listener picked up the publication and is executing | Monitor processing age to detect hung tasks |
+| `COMPLETED` | Listener finished successfully | No longer backlog |
+| `FAILED` | Listener threw an exception or an old publication was marked stale | Inspect errors and recovery plan |
+| `RESUBMITTED` | Failed publication was resent for processing | Track next processing attempt |
+| `ABANDONED` | Since Spring Modulith 2.2, policy decided to stop resubmission | Requires separate alert since publication was abandoned |
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 stateDiagram-v2
@@ -107,21 +107,21 @@ stateDiagram-v2
     FAILED --> ABANDONED
 ~~~
 
-Một publication ở `PUBLISHED` lâu có thể cho thấy executor không nhận task. `PROCESSING` lâu có thể do listener đang chạy lâu hoặc bị treo. `FAILED` thể hiện lỗi đã được ghi nhận. `RESUBMITTED` cho biết đã có thao tác gửi lại, nhưng chưa chứng minh listener đã hoàn tất.
+A publication staying in `PUBLISHED` too long can indicate the executor is not picking up tasks. Long `PROCESSING` can indicate a slow or hung listener. `FAILED` indicates a recorded failure. `RESUBMITTED` shows a retry attempt was triggered, but does not prove the listener finished.
 
-### Registry không theo dõi mọi listener mặc định
+### The Registry Does Not Track Every Listener by Default
 
-Mặc định, Event Publication Registry ghi nhận các listener được đánh dấu bằng `@TransactionalEventListener` hoặc annotation meta-annotated tương ứng. `@ApplicationModuleListener` đáp ứng điều kiện này vì nó là listener bất đồng bộ, transactional và chạy sau commit.
+By default, the Event Publication Registry tracks listeners annotated with `@TransactionalEventListener` or an equivalent meta-annotation. `@ApplicationModuleListener` qualifies because it is an asynchronous, transactional listener running after commit.
 
-Listener chỉ dùng `@EventListener` thông thường không tự động có cùng publication lifecycle. Nếu hệ thống có consumer kiểu này, cần instrument success/failure riêng hoặc chuyển sang cơ chế transactional listener phù hợp nếu nghiệp vụ yêu cầu theo dõi bền vững.
+Listeners using plain `@EventListener` do not automatically share the same publication lifecycle. If your system has such consumers, instrument success/failure separately or migrate to an appropriate transactional listener mechanism if durable tracking is required.
 
-`@ApplicationModuleListener` là shortcut cho async transactional event listener: nó chạy sau khi transaction nguồn commit và thực thi trong transaction riêng (mặc định `REQUIRES_NEW`). Vì vậy, HTTP request có thể trả response trước khi listener hoàn tất. Alert cho event listener phải dựa trên trạng thái consumer/publication, không dựa vào HTTP response của producer.
+`@ApplicationModuleListener` is a shortcut for an async transactional event listener: it runs after the source transaction commits and executes in its own transaction (default `REQUIRES_NEW`). Therefore, an HTTP request can return a response before the listener finishes. Alerts for event listeners must rely on consumer/publication state, not the producer's HTTP response.
 
-Có thể tùy chỉnh annotation kích hoạt registry bằng property `spring.modulith.events.registry-trigger-annotation`. Hãy kiểm tra cấu hình này trước khi kết luận rằng một listener không tạo publication là listener bị lỗi.
+You can customize the annotation that triggers the registry via `spring.modulith.events.registry-trigger-annotation`. Check this configuration before concluding that a listener without publications is broken.
 
-## 5. Bật observability và Event Publication Registry
+## 5. Enabling Observability and the Event Publication Registry
 
-Với Spring Modulith 2.2, starter Insight là cách thuận tiện để bật actuator và observability cho application module:
+With Spring Modulith 2.2, the Insight starter is a convenient way to enable actuator and observability for application modules:
 
 ~~~xml
 <dependency>
@@ -132,7 +132,7 @@ Với Spring Modulith 2.2, starter Insight là cách thuận tiện để bật 
 </dependency>
 ~~~
 
-Để lưu Event Publication Registry, bổ sung starter persistence phù hợp. Ví dụ với JPA:
+To persist the Event Publication Registry, add the appropriate persistence starter. For example, with JPA:
 
 ~~~xml
 <dependency>
@@ -141,7 +141,7 @@ Với Spring Modulith 2.2, starter Insight là cách thuận tiện để bật 
 </dependency>
 ~~~
 
-Hoặc dùng JDBC:
+Or using JDBC:
 
 ~~~xml
 <dependency>
@@ -150,9 +150,9 @@ Hoặc dùng JDBC:
 </dependency>
 ~~~
 
-Chọn đúng một persistence integration theo hệ thống lưu trữ của ứng dụng và quản lý version qua BOM Spring Modulith. Starter Insight cung cấp actuator/observability; starter JPA/JDBC/MongoDB cung cấp persistence cho publication registry. Hai mục đích này liên quan nhưng không thay thế nhau.
+Choose the single persistence integration matching your application's storage backend and manage versions through the Spring Modulith BOM. The Insight starter provides actuator/observability; the JPA/JDBC/MongoDB starter provides persistence for the publication registry. These two purposes are related, not interchangeable.
 
-Để xuất metrics Prometheus, cần Micrometer registry phù hợp, ví dụ `micrometer-registry-prometheus`, và expose endpoint:
+To export Prometheus metrics, you need an appropriate Micrometer registry such as `micrometer-registry-prometheus` and exposed endpoints:
 
 ~~~yaml
 management:
@@ -162,9 +162,9 @@ management:
         include: health,info,metrics,prometheus,modulith
 ~~~
 
-Không expose các endpoint quản trị công khai. Giới hạn quyền truy cập qua security/network policy và chỉ mở endpoint cần thiết.
+Do not expose management endpoints publicly. Restrict access via security/network policies and expose only required endpoints.
 
-### Kiểm tra các endpoint
+### Checking the Endpoints
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -174,15 +174,15 @@ curl -i http://localhost:8080/actuator/prometheus
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Endpoint `/actuator/modulith` cung cấp cấu trúc application module và dependencies. Nó hữu ích để kiểm tra ranh giới kiến trúc, nhưng **không phải endpoint trạng thái xử lý từng event publication**. Trạng thái publication phải được đọc từ Event Publication Registry hoặc metric tùy chỉnh dựa trên registry.
+The `/actuator/modulith` endpoint exposes application module structure and dependencies. It is useful for checking architectural boundaries, but **it is not a status endpoint for individual event publication processing**. Publication status must be read from the Event Publication Registry or custom registry-based metrics.
 
-## 6. Cấu hình Staleness Monitor
+## 6. Configuring the Staleness Monitor
 
-Một listener có thể để publication ở `PUBLISHED`, `PROCESSING` hoặc `RESUBMITTED` nếu ứng dụng crash hoặc listener bị treo. Spring Modulith 2.0 cung cấp Staleness Monitor để đánh dấu những publication quá cũ thành `FAILED`.
+A listener can leave publications in `PUBLISHED`, `PROCESSING`, or `RESUBMITTED` if the application crashes or a listener hangs. Spring Modulith 2.0 provides the Staleness Monitor to mark overly old publications as `FAILED`.
 
-Điểm cần nhớ: các ngưỡng staleness mặc định đều là `Duration.ZERO`. Khi tất cả duration bằng zero, monitor không đăng ký scheduled task và không tự động đánh dấu publication stale.
+Key point: all staleness thresholds default to `Duration.ZERO`. When all durations are zero, the monitor does not register a scheduled task and does not automatically mark publications stale.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 spring:
@@ -195,40 +195,40 @@ spring:
         resubmitted: 2m
 ~~~
 
-Các giá trị trên chỉ là ví dụ. Chọn ngưỡng dựa trên SLA và thời gian xử lý thực tế:
+These values are examples. Choose thresholds based on SLAs and actual processing times:
 
-- `published`: bao lâu một publication được phép chờ trước khi coi là stale.
-- `processing`: thời gian tối đa một listener được phép ở trạng thái đang xử lý.
-- `resubmitted`: thời gian chờ sau khi gửi lại trước khi coi là stale.
-- `check-interval`: chu kỳ kiểm tra các publication cũ.
+- `published`: how long a publication is allowed to wait before being considered stale.
+- `processing`: maximum time a listener is allowed to stay in processing state.
+- `resubmitted`: wait time after resubmission before being considered stale.
+- `check-interval`: interval for checking old publications.
 
-Staleness Monitor **chỉ đánh dấu FAILED**, không tự sửa nguyên nhân nghiệp vụ và không đảm bảo tự resubmit. Sau khi trạng thái được cập nhật, alert có thể phát hiện failure và runbook quyết định cách phục hồi.
+The Staleness Monitor **only marks records as FAILED**; it does not fix business root causes or guarantee automatic resubmission. Once status updates, alerts can detect the failure and the runbook guides recovery.
 
-Đừng đặt ngưỡng thấp hơn thời gian xử lý bình thường. Một event batch lớn hoặc downstream chậm có thể bị đánh dấu stale dù listener vẫn đang làm việc.
+Do not set thresholds lower than normal processing times. A large event batch or slow downstream dependency could be marked stale even while the listener is still legitimately working.
 
-## 7. Thiết kế metric cho listener
+## 7. Designing Metrics for Listeners
 
-Để cảnh báo event type không còn được xử lý, nên có một bộ metric theo từng cặp **event type + listener**:
+To alert when an event type stops being processed, maintain a set of metrics per **event type + listener** pair:
 
-| Metric ứng dụng | Loại | Mục đích |
+| Application Metric | Type | Purpose |
 | --- | --- | --- |
-| `shop.event.listener.completed` | Counter | Số lần listener hoàn tất thành công |
-| `shop.event.listener.failed` | Counter | Số lần listener ném lỗi |
-| `shop.event.listener.incomplete` | Gauge | Số publication chưa hoàn tất |
-| `shop.event.listener.oldest.incomplete.age.seconds` | Gauge | Tuổi của publication chưa hoàn tất lâu nhất |
-| `shop.event.listener.processing` | Gauge | Số publication đang xử lý, nếu snapshot hỗ trợ phân loại status |
+| `shop.event.listener.completed` | Counter | Number of successful listener completions |
+| `shop.event.listener.failed` | Counter | Number of exceptions thrown by the listener |
+| `shop.event.listener.incomplete` | Gauge | Count of incomplete publications |
+| `shop.event.listener.oldest.incomplete.age.seconds` | Gauge | Age of the oldest incomplete publication |
+| `shop.event.listener.processing` | Gauge | Count of currently processing publications, if snapshot classifies status |
 
-Dùng tag có tập giá trị hữu hạn, chẳng hạn:
+Use tags with finite value domains, such as:
 
 - `event_type=OrderCompleted`
 - `listener=inventory.order-completed`
 - `module=inventory`
 
-Không đưa publication UUID, order ID, tenant ID, request ID hoặc trace ID vào metric tags. Những giá trị này có cardinality cao; giữ chúng trong logs/traces để điều tra từng lần xử lý.
+Do not put publication UUIDs, order IDs, tenant IDs, request IDs, or trace IDs into metric tags. Those values have high cardinality; keep them in logs/traces for investigating individual executions.
 
-### Đếm kết quả invocation trong listener
+### Counting Invocation Outcomes Inside the Listener
 
-Có thể đếm thành công/thất bại ngay tại listener. Đặt listener ID ổn định giúp đối chiếu với publication target:
+You can count successes/failures directly inside the listener. Setting a stable listener ID helps correlate with the publication target:
 
 ~~~java
 package com.example.shop.inventory;
@@ -268,20 +268,20 @@ class InventoryManagement {
     }
 
     private void updateInventory(OrderCompleted event) {
-        // Gọi nghiệp vụ cập nhật tồn kho.
+        // Invoke inventory update business logic.
     }
 }
 ~~~
 
-Đoạn mã đếm **số lần listener invocation**. Khi một publication được retry, mỗi lần chạy có thể tăng counter thêm một lần. Counter completed không phải số event duy nhất đã hoàn tất. Nếu cần đếm publication duy nhất, hãy dùng trạng thái/ID của registry hoặc một cơ chế deduplication nghiệp vụ.
+This code counts **listener invocations**. When a publication is retried, each execution can increment the counter again. The completed counter does not represent unique completed publications. If you need unique publication counts, use registry statuses/IDs or a business deduplication mechanism.
 
-Việc ném lại exception là cần thiết để framework và Event Publication Registry nhận biết listener thất bại. Không nuốt exception sau khi tăng failure counter, vì khi đó listener có thể bị đánh dấu thành công dù nghiệp vụ chưa hoàn tất.
+Rethrowing the exception is essential so the framework and Event Publication Registry recognize that the listener failed. Do not swallow the exception after incrementing the failure counter, or the listener may be marked successful even though business work failed.
 
-## 8. Đo backlog và tuổi publication từ registry
+## 8. Measuring Backlog and Publication Age from the Registry
 
-Event Publication Registry cung cấp API để tìm publication chưa hoàn tất. Với Spring Modulith 2.2, `EventPublicationRegistry.findIncompletePublications()` trả về các publication chưa hoàn tất; mỗi publication có event, target listener, publication date, completion attempts và status.
+The Event Publication Registry provides APIs to query incomplete publications. In Spring Modulith 2.2, `EventPublicationRegistry.findIncompletePublications()` returns incomplete publications; each publication carries the event, target listener, publication date, completion attempts, and status.
 
-Với một event type quan trọng, có thể định kỳ lấy snapshot và cập nhật gauges. Trong Spring Modulith 2.2, `getLastPublicationDate()` phản ánh lần publish/resubmit gần nhất; dùng giá trị này để đo tuổi chờ sau lần resubmit thay vì luôn tính từ publication đầu tiên:
+For critical event types, you can periodically snapshot and update gauges. In Spring Modulith 2.2, `getLastPublicationDate()` reflects the most recent publish/resubmit timestamp; use this value to measure wait age after a resubmission rather than always measuring from the very first publication:
 
 ~~~java
 package com.example.shop.observability;
@@ -359,28 +359,28 @@ class OrderCompletedPublicationMetrics {
 }
 ~~~
 
-Trong ứng dụng, bật scheduling nếu chưa bật bằng `@EnableScheduling`. Listener ID trong snapshot phải khớp với `id` của listener; nếu không khai báo ID, target identifier mặc định thường dựa trên signature đầy đủ của listener method. Đối với nhiều event types/listeners, tạo một cấu hình allowlist rõ ràng thay vì dùng mọi tên event động.
+In the application, enable scheduling with `@EnableScheduling` if not already enabled. The listener ID in the snapshot must match the listener's `id`; if no ID is declared, the default target identifier is typically based on the listener method's full signature. For multiple event types/listeners, define an explicit allowlist configuration rather than accepting arbitrary dynamic event names.
 
-Ví dụ này phù hợp để minh họa và cho hệ thống có số publication chưa hoàn tất vừa phải. `findIncompletePublications()` đọc tập publication chưa hoàn tất; nếu backlog rất lớn, không nên quét toàn bộ store mỗi 30 giây. Khi đó, cân nhắc truy vấn tổng hợp/paging ở repository persistence hoặc một bảng snapshot chuyên dụng.
+This example is suitable for illustration and systems with moderate numbers of incomplete publications. `findIncompletePublications()` reads the set of incomplete publications; if the backlog is very large, do not scan the entire store every 30 seconds. In that case, consider aggregate/paged queries in the persistence repository or a dedicated snapshot table.
 
-Nếu completion mode là `DELETE`, các publication hoàn tất bị xóa khỏi registry; vì vậy không thể dùng registry để thống kê lịch sử completed. Counter listener hoặc hệ thống event analytics riêng vẫn cần thiết.
+If completion mode is `DELETE`, completed publications are removed from the registry; therefore you cannot use the registry to query historical completions. Listener counters or a separate event analytics store remain necessary.
 
-## 9. Các loại cảnh báo cần có
+## 9. Types of Alerts Needed
 
-Không nên gộp tất cả thành một alert duy nhất. Một bộ alert thực dụng gồm:
+Do not collapse everything into a single alert. A practical alert suite includes:
 
-| Alert | Điều kiện | Mức độ gợi ý |
+| Alert | Condition | Suggested Severity |
 | --- | --- | --- |
-| Event type không còn được publish | Không có publication trong cửa sổ thời gian dù nghiệp vụ dự kiến có traffic | Warning |
-| Event đã publish nhưng listener không hoàn tất | Publication counter tăng, completion counter không tăng | Critical |
-| Backlog quá cũ | Tuổi publication chưa hoàn tất vượt SLA | Warning/Critical theo ngưỡng |
-| Listener thất bại | Có publication ở `FAILED` hoặc failure counter tăng | Warning/Critical |
-| Publication bị từ bỏ | Có `ABANDONED` | Critical nếu event ảnh hưởng nghiệp vụ |
-| Consumer không có telemetry | Metric expected listener bị mất hoặc scrape target down | Warning |
+| Event type no longer published | No publications in the time window despite expected business traffic | Warning |
+| Event published but listener not completing | Publication counter increases, completion counter stays zero | Critical |
+| Backlog too old | Age of incomplete publications exceeds SLA | Warning/Critical by threshold |
+| Listener failures | Publications in `FAILED` or failure counter rises | Warning/Critical |
+| Publications abandoned | `ABANDONED` records appear | Critical if event impacts business state |
+| Consumer missing telemetry | Expected listener metric missing or scrape target down | Warning |
 
-### Alert 1 — Event type không còn được publish
+### Alert 1 — Event Type No Longer Published
 
-Dùng khi producer phải phát event theo lịch hoặc theo một lưu lượng nghiệp vụ có thể dự đoán. Có thể kiểm tra số publication trong một cửa sổ:
+Use when the producer should emit events on a schedule or predictable business volume. You can check publication counts in a window:
 
 ~~~promql
 increase(module_events_published_total{
@@ -388,13 +388,13 @@ increase(module_events_published_total{
 }[20m]) == 0
 ~~~
 
-Tên metric/label Prometheus ở ví dụ đã được chuẩn hóa từ meter/tag Micrometer; hãy xác nhận tên thật tại `/actuator/prometheus`. Alert này chỉ hợp lý nếu hệ thống kỳ vọng sẽ có đơn hoàn tất trong cửa sổ 20 phút. Nếu event hiếm hoặc traffic theo giờ làm việc, điều chỉnh cửa sổ hoặc dùng synthetic canary.
+The Prometheus metric/label names in this example are normalized from Micrometer meters/tags; verify exact names at `/actuator/prometheus`. This alert only makes sense if completed orders are expected within every 20-minute window. If events are rare or traffic follows business hours, adjust the window or use a synthetic canary.
 
-Nếu metric series chưa từng được tạo, biểu thức so sánh có thể không trả về series. Có thể dùng `absent_over_time(...)` cho trường hợp không có sample, nhưng cần ghép với điều kiện service/producer đang healthy và lịch nghiệp vụ thực sự kỳ vọng event.
+If the metric series has never been created yet, comparison expressions may return no series. You can use `absent_over_time(...)` for missing samples, combined with conditions confirming the service/producer is healthy and the business schedule actually expects events.
 
-### Alert 2 — Event được publish nhưng listener không hoàn tất
+### Alert 2 — Event Published but Listener Not Completing
 
-Đây là cảnh báo trực tiếp nhất cho chủ đề bài học:
+This is the most direct alert for this lesson's topic:
 
 ~~~promql
 increase(module_events_published_total{
@@ -407,11 +407,11 @@ increase(shop_event_listener_completed_total{
 }[15m]) == 0
 ~~~
 
-Điều kiện thứ nhất xác nhận producer đã phát event; điều kiện thứ hai xác nhận listener không ghi nhận invocation thành công trong cùng cửa sổ. Có thể thêm `for: 5m` trong Prometheus rule để tránh cảnh báo khi một batch event vừa được publish và listener đang xử lý bình thường.
+The first condition confirms the producer emitted events; the second confirms the listener recorded zero successful invocations in the same window. You can add `for: 5m` in the Prometheus rule to avoid alerting when a batch of events was just published and the listener is still processing normally.
 
-Để biểu thức này hoạt động ổn định, đăng ký counter listener ngay khi bean được tạo (như ví dụ ở phần 7), nhờ đó series có giá trị 0 trước khi event đầu tiên xuất hiện.
+For this expression to evaluate reliably, register the listener counter upon bean creation (as in section 7), ensuring the series starts at 0 before the first event arrives.
 
-### Alert 3 — Publication backlog quá cũ
+### Alert 3 — Publication Backlog Too Old
 
 ~~~promql
 shop_event_listener_oldest_incomplete_age_seconds{
@@ -420,9 +420,9 @@ shop_event_listener_oldest_incomplete_age_seconds{
 } > 300
 ~~~
 
-Ngưỡng 300 giây là ví dụ. Nếu SLA xử lý event là 30 giây, hãy chọn ngưỡng gần với SLA cộng một khoảng đệm phù hợp. Nếu listener bình thường xử lý batch trong 8 phút, ngưỡng 5 phút sẽ tạo false positive.
+The 300-second threshold is an example. If the event processing SLA is 30 seconds, pick a threshold near the SLA plus a reasonable buffer. If a listener normally processes batches in 8 minutes, a 5-minute threshold will produce false positives.
 
-### Alert 4 — Publication thất bại
+### Alert 4 — Failed Publications
 
 ~~~promql
 shop_event_listener_failed{
@@ -431,11 +431,11 @@ shop_event_listener_failed{
 } > 0
 ~~~
 
-Gauge failed trong ví dụ là số publication chưa hoàn tất có status `FAILED`. Sau khi publication được resubmit và xử lý xong, gauge sẽ giảm. Có thể bổ sung counter invocation failure để theo dõi tốc độ lỗi trong cửa sổ.
+The `failed` gauge in this example is the number of incomplete publications with status `FAILED`. Once publications are resubmitted and processed, the gauge drops. You can add an invocation failure counter to track failure rate over a window.
 
-## 10. Ví dụ Prometheus alert rules
+## 10. Example Prometheus Alert Rules
 
-Các rule sau minh họa cách nhóm cảnh báo:
+The following rules illustrate how to group alerts:
 
 ~~~yaml
 groups:
@@ -448,8 +448,8 @@ groups:
           severity: warning
           module: order
         annotations:
-          summary: "Không thấy event OrderCompleted mới"
-          description: "Kiểm tra producer và xác nhận traffic nghiệp vụ có được kỳ vọng trong cửa sổ này không."
+          summary: "No new OrderCompleted events seen"
+          description: "Check the producer and confirm whether business traffic was expected during this window."
 
       - alert: OrderCompletedNotProcessed
         expr: |
@@ -461,8 +461,8 @@ groups:
           severity: critical
           module: inventory
         annotations:
-          summary: "OrderCompleted đã publish nhưng listener chưa hoàn tất"
-          description: "Kiểm tra backlog, listener logs, executor và Event Publication Registry."
+          summary: "OrderCompleted published but listener has not completed"
+          description: "Inspect backlog, listener logs, executor, and Event Publication Registry."
 
       - alert: OrderCompletedPublicationTooOld
         expr: shop_event_listener_oldest_incomplete_age_seconds{event_type="OrderCompleted",listener="inventory.order-completed"} > 300
@@ -471,8 +471,8 @@ groups:
           severity: warning
           module: inventory
         annotations:
-          summary: "Publication OrderCompleted đang chờ quá lâu"
-          description: "Publication cũ nhất đã vượt ngưỡng tuổi cấu hình."
+          summary: "OrderCompleted publication waiting too long"
+          description: "The oldest publication has exceeded the configured age threshold."
 
       - alert: OrderCompletedPublicationFailed
         expr: shop_event_listener_failed{event_type="OrderCompleted",listener="inventory.order-completed"} > 0
@@ -481,8 +481,8 @@ groups:
           severity: critical
           module: inventory
         annotations:
-          summary: "Có publication OrderCompleted thất bại"
-          description: "Kiểm tra completion attempts, exception và quyết định resubmit."
+          summary: "Failed OrderCompleted publications detected"
+          description: "Inspect completion attempts, exceptions, and decide on resubmission."
 
       - alert: OrderCompletedPublicationAbandoned
         expr: shop_event_listener_abandoned{event_type="OrderCompleted"} > 0
@@ -491,59 +491,59 @@ groups:
           severity: critical
           module: inventory
         annotations:
-          summary: "Có publication OrderCompleted bị từ bỏ"
-          description: "Kiểm tra AbandonPolicy, dữ liệu event và quyết định xử lý thủ công."
+          summary: "Abandoned OrderCompleted publications detected"
+          description: "Inspect AbandonPolicy, event data, and decide on manual handling."
 ~~~
 
-Tên metric/label trong ví dụ là kết quả chuẩn hóa theo Prometheus và metric tùy chỉnh của bài. Hãy thay bằng exposition thực tế của ứng dụng. Không copy rule trước khi xác minh metric có tồn tại, label có đúng tên và counter được khởi tạo từ đầu.
+Metric/label names in these examples reflect Prometheus normalization and custom lesson metrics. Replace them with your application's actual exposition. Do not copy rules before verifying that metrics exist, labels match exact names, and counters are initialized upfront.
 
-## 11. Giám sát trường hợp không có traffic bằng canary
+## 11. Monitoring Low/No-Traffic Cases with a Canary
 
-Với event hiếm, alert dựa trên “không có event trong 15 phút” dễ báo sai. Có thể tạo một **synthetic event** theo lịch trong môi trường kiểm thử hoặc một luồng canary riêng:
+For rare events, alerts based on "no events in 15 minutes" easily misfire. You can build a scheduled **synthetic event** in test environments or a dedicated canary flow:
 
-1. Một scheduler phát event canary với payload tối thiểu.
-2. Listener canary xử lý và ghi completion timestamp/metric.
-3. Alert nếu canary không hoàn tất trong SLA.
-4. Canary không được thay đổi dữ liệu nghiệp vụ thật.
+1. A scheduler emits a canary event with a minimal payload.
+2. The canary listener processes it and records a completion timestamp/metric.
+3. Alert if the canary fails to complete within SLA.
+4. The canary must never mutate real business data.
 
-Canary kiểm tra được cả producer, event publication, executor, listener và đường ghi nhận completion. Tuy nhiên, nó không chứng minh mọi event business đều được xử lý đúng; vẫn cần registry/backlog metrics cho từng loại event quan trọng.
+A canary verifies the producer, event publication, executor, listener, and completion-recording path end to end. However, it does not prove every business event is handled properly; you still need registry/backlog metrics for each critical event type.
 
-Một lựa chọn khác là dựa trên business heartbeat: ví dụ mỗi phút có đơn hoàn tất hoặc mỗi giờ có một batch import. Chỉ dùng no-event alert khi lịch nghiệp vụ đó được xác nhận.
+Another option is relying on a business heartbeat: for example, an order completes every minute or an import batch runs every hour. Only use no-event alerts when that business schedule is confirmed.
 
-## 12. Xử lý retry và resubmission
+## 12. Handling Retries and Resubmission
 
-Khi alert phát hiện publication thất bại, không nên tự động resubmit mọi event ngay lập tức. Trước tiên xác định:
+When an alert detects failed publications, do not immediately resubmit all events automatically. First determine:
 
-- Listener có lỗi tạm thời hay lỗi dữ liệu không thể phục hồi?
-- Downstream service/database đã hoạt động lại chưa?
-- Event có idempotent không?
-- Có nguy cơ một event đã thực hiện side effect nhưng transaction đánh dấu completion thất bại không?
-- Publication đã được resubmit bởi instance khác chưa?
+- Is the listener hitting a transient error or unrecoverable bad data?
+- Is the downstream service/database healthy again?
+- Is the event idempotent?
+- Is there a risk that an event already executed side effects while the completion-marking transaction failed?
+- Has the publication already been resubmitted by another instance?
 
-Spring Modulith cung cấp API:
+Spring Modulith provides APIs:
 
-- `FailedEventPublications.resubmit(ResubmissionOptions)` từ 2.0 để resubmit publication ở trạng thái failed.
-- `FailedEventPublications` là abstraction cho các publication chưa hoàn tất; phương thức `resubmit(ResubmissionOptions)` chỉ gửi lại những publication đang failed.
+- `FailedEventPublications.resubmit(ResubmissionOptions)` since 2.0 to resubmit failed publications.
+- `FailedEventPublications` is the abstraction for incomplete failed publications; `resubmit(ResubmissionOptions)` only resubmits publications currently in failed state.
 
-Các options có thể giới hạn batch size, số publication in-flight, minimum age và filter. Với event quan trọng, nên resubmit theo event type/target phù hợp, có batch limit và quan sát kết quả sau từng đợt. Trong Spring Modulith 2.2, `IncompleteEventPublications` đã deprecated để chuyển sang API lifecycle mới.
+Options can bound batch size, in-flight count, minimum age, and filters. For critical events, resubmit selectively by event type/target with batch limits and observe outcomes after each batch. In Spring Modulith 2.2, `IncompleteEventPublications` was deprecated in favor of the new lifecycle APIs.
 
-**Resubmit không đồng nghĩa exactly-once.** Listener có thể được gọi nhiều lần; thao tác cập nhật dữ liệu cần idempotent hoặc có cơ chế deduplication bằng event ID/business key.
+**Resubmit does not mean exactly-once.** Listeners can be invoked multiple times; data mutations must be idempotent or use deduplication via event ID/business key.
 
-Không bật `spring.modulith.events.republish-outstanding-events-on-restart=true` một cách máy móc trong deployment nhiều instance. Tài liệu Spring Modulith lưu ý việc republish outstanding events khi restart thường không được khuyến nghị trong multi-instance deployments vì instance khác có thể vẫn đang xử lý. Hãy dùng cơ chế resubmission phù hợp và hiểu trạng thái claim/processing của registry.
+Do not blindly enable `spring.modulith.events.republish-outstanding-events-on-restart=true` in multi-instance deployments. Spring Modulith documentation notes that republishing outstanding events on restart is generally discouraged in multi-instance deployments because another instance may still be processing them. Use proper resubmission mechanisms and understand registry claim/processing states.
 
-## 13. ABANDONED và chính sách dừng retry
+## 13. `ABANDONED` and Stopping Retries by Policy
 
-Từ Spring Modulith 2.2, một publication có thể được đánh dấu `ABANDONED` nếu `AbandonPolicy` quyết định không nên retry nữa. Ví dụ:
+Since Spring Modulith 2.2, a publication can be marked `ABANDONED` if an `AbandonPolicy` decides retries should stop. For example:
 
-- Payload không thể deserialize do schema không tương thích.
-- Downstream trả lỗi permanent.
-- Số lần xử lý đã vượt giới hạn vận hành.
+- Payload cannot be deserialized due to schema incompatibility.
+- Downstream returns a permanent error.
+- Execution attempt count exceeded operational limits.
 
-Property `spring.modulith.events.resubmission.abandon-after-attempts` mặc định là `-1`, tức không bật framework default abandonment theo số lần thử. Nếu cấu hình policy/attempt limit, hãy theo dõi abandoned publications riêng vì chúng không còn được đưa vào luồng resubmission thông thường.
+The property `spring.modulith.events.resubmission.abandon-after-attempts` defaults to `-1`, meaning framework default abandonment by attempt count is disabled. If you configure a policy/attempt limit, monitor abandoned publications separately because they are no longer included in normal resubmission flows.
 
-Một publication abandoned không có nghĩa listener đã hoàn tất thành công. Không gộp `ABANDONED` vào `COMPLETED` trong dashboard hoặc alert. Đây là tín hiệu cần người vận hành xem xét và quyết định xử lý thủ công/compensation.
+An abandoned publication does not mean the listener succeeded. Never merge `ABANDONED` into `COMPLETED` in dashboards or alerts. It is a signal requiring operator review and manual handling/compensation.
 
-Spring Modulith 2.2 cung cấp bean `AbandonedEventPublications` để đọc các publication đã bị từ bỏ. Có thể dùng `findAll()` để tạo gauge theo event type:
+Spring Modulith 2.2 provides the `AbandonedEventPublications` bean to read abandoned publications. You can use `findAll()` to populate a gauge by event type:
 
 ~~~java
 long abandonedOrderCompleted = abandonedEventPublications.findAll().stream()
@@ -551,97 +551,97 @@ long abandonedOrderCompleted = abandonedEventPublications.findAll().stream()
         .count();
 ~~~
 
-Đưa giá trị này vào gauge `shop.event.listener.abandoned` với tag `event_type=OrderCompleted` để rule `OrderCompletedPublicationAbandoned` có dữ liệu. Chỉ dùng tập event types hữu hạn khi tạo metric. API này cũng cung cấp thao tác purge; không gọi purge như một cách xử lý alert vì thao tác đó xóa bằng chứng publication đã bị từ bỏ.
+Feed this value into the `shop.event.listener.abandoned` gauge with tag `event_type=OrderCompleted` so the `OrderCompletedPublicationAbandoned` rule has data. Use only a finite set of event types when creating metrics. This API also provides a purge operation; never call purge just to silence an alert because it deletes evidence of abandoned publications.
 
-Nếu cấu hình `spring.modulith.events.completion-mode: DELETE`, publication hoàn tất sẽ bị xóa thay vì giữ lại. Completion mode cũng chi phối cách lưu publication `ABANDONED`. Khi cần điều tra lịch sử, cân nhắc `UPDATE` hoặc `ARCHIVE` và đặt retention/purge policy rõ ràng.
+If `spring.modulith.events.completion-mode: DELETE` is configured, completed publications are deleted instead of retained. Completion mode also governs how `ABANDONED` publications are stored. When historical investigation is needed, consider `UPDATE` or `ARCHIVE` and define clear retention/purge policies.
 
-## 14. False positives và những giới hạn cần hiểu
+## 14. False Positives and Limitations to Understand
 
-| Nguyên nhân | Vì sao có thể báo sai | Cách giảm nhiễu |
+| Cause | Why It Can False-Alarm | How to Reduce Noise |
 | --- | --- | --- |
-| Không có traffic nghiệp vụ | Event type không được phát trong cửa sổ | Dùng lịch nghiệp vụ, volume baseline hoặc canary |
-| Sampling trace | Một số trace không xuất hiện ở backend dù listener đã chạy | Dựa vào metrics/registry, không dựa vào trace count |
-| Listener không transactional | Registry không ghi publication cho listener thông thường | Instrument custom success/failure hoặc dùng transactional listener |
-| Listener chưa đăng ký | Không có target publication cho listener mong đợi | So event type với danh sách consumer kỳ vọng và integration tests |
-| Completion mode DELETE | Registry xóa publication sau khi hoàn tất | Dùng counter completion hoặc archive mode nếu cần lịch sử |
-| Staleness monitor chưa bật | Publication bị treo có thể ở PROCESSING/PUBLISHED lâu mà chưa thành FAILED | Cấu hình duration staleness khác zero và alert theo tuổi |
-| Ngưỡng xử lý quá thấp | Listener hợp lệ bị đánh dấu stale | Chọn threshold theo phân bố latency thực tế |
-| Nhiều instance | Một instance có thể chưa thấy toàn bộ trạng thái hoặc metric cục bộ | Dùng backend tổng hợp, scrape tất cả instance và phân biệt label instance |
-| Retry tạo nhiều invocation | Completion counter tăng nhiều lần cho cùng publication | Phân biệt invocation counter và unique publication state |
-| Metric label sai | Alert query không match series thực tế | Kiểm tra `/actuator/prometheus` và test rule |
+| No business traffic | Event type was not emitted during the window | Use business schedules, volume baselines, or canaries |
+| Trace sampling | Some traces do not appear in backend even though listener ran | Rely on metrics/registry, not trace counts |
+| Non-transactional listener | Registry does not record publications for plain listeners | Instrument custom success/failure or use transactional listeners |
+| Unregistered listener | No target publication exists for an expected listener | Cross-check event types against expected consumers and integration tests |
+| Completion mode DELETE | Registry deletes publications after completion | Use completion counters or archive mode if history is needed |
+| Staleness monitor disabled | Hung publications stay in PROCESSING/PUBLISHED indefinitely without becoming FAILED | Configure non-zero staleness durations and alert on age |
+| Threshold too low | Valid slow listeners get marked stale | Choose thresholds from actual latency distributions |
+| Multiple instances | One instance may not see full state or local metrics only | Use aggregated backend, scrape all instances, preserve instance labels |
+| Retries create multiple invocations | Completion counter increments multiple times for one publication | Distinguish invocation counters from unique publication states |
+| Wrong metric labels | Alert query fails to match actual series | Inspect `/actuator/prometheus` and unit-test rules |
 
-### Event Publication Registry không phải event broker dashboard
+### Event Publication Registry Is Not an Event Broker Dashboard
 
-Registry theo dõi publication tới transactional listeners trong ứng dụng. Nếu event được externalize sang Kafka/RabbitMQ, cần theo dõi thêm broker-specific signals như consumer lag, offset commit, dead-letter queue và broker delivery failures. Publication được đánh dấu hoàn tất có thể chỉ có nghĩa listener đã hoàn thành bước gửi message tới broker, không chứng minh consumer downstream bên ngoài đã xử lý message.
+The registry tracks publications to transactional listeners inside the application. If events are externalized to Kafka/RabbitMQ, also monitor broker-specific signals such as consumer lag, offset commits, dead-letter queues, and broker delivery failures. A publication marked completed may only mean the listener finished sending the message to the broker, not that external downstream consumers have processed it.
 
-## 15. Runbook khi alert kích hoạt
+## 15. Runbook When an Alert Triggers
 
-Khi nhận `OrderCompletedNotProcessed` hoặc `OrderCompletedPublicationTooOld`:
+When receiving `OrderCompletedNotProcessed` or `OrderCompletedPublicationTooOld`:
 
-1. **Xác nhận producer:** kiểm tra counter `module.events.published`, module nguồn, traffic và log phát event.
-2. **Xác nhận target listener:** kiểm tra listener ID, bean có được đăng ký và registry có tạo publication cho target đó.
-3. **Kiểm tra status:** phân biệt `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED` và `ABANDONED`.
-4. **Xem publication age và attempts:** xác định backlog mới tăng hay một publication cũ bị kẹt; xem completion attempts và last resubmission date.
-5. **Kiểm tra executor:** queue depth, thread pool saturation, rejected tasks và thời gian chạy listener.
-6. **Kiểm tra dependency:** database, API hoặc broker mà listener cần gọi; tìm exception và trace/log correlation.
-7. **Khôi phục nguyên nhân:** sửa lỗi code/config hoặc phục hồi downstream trước khi resubmit.
-8. **Resubmit có kiểm soát:** giới hạn theo event type/target, batch size và số in-flight; xác nhận idempotency.
-9. **Xác nhận recovery:** backlog giảm, publication chuyển sang COMPLETED, completion metric tăng và alert tự clear.
-10. **Rà soát nguyên nhân gốc:** bổ sung test, dashboard, retry policy hoặc capacity phù hợp.
+1. **Verify the producer:** check `module.events.published` counter, source module, traffic, and event-publishing logs.
+2. **Verify the target listener:** check listener ID, whether the bean is registered, and whether the registry created publications for that target.
+3. **Check statuses:** distinguish `PUBLISHED`, `PROCESSING`, `FAILED`, `RESUBMITTED`, and `ABANDONED`.
+4. **Inspect publication age and attempts:** determine whether backlog grew recently or a single old publication is stuck; check completion attempts and last resubmission date.
+5. **Inspect the executor:** queue depth, thread pool saturation, rejected tasks, and listener execution duration.
+6. **Inspect dependencies:** databases, APIs, or brokers called by the listener; look for exceptions and trace/log correlation.
+7. **Fix the root cause:** resolve code/config bugs or restore downstream health before resubmitting.
+8. **Controlled resubmission:** restrict by event type/target, batch size, and in-flight count; verify idempotency.
+9. **Confirm recovery:** backlog shrinks, publications move to COMPLETED, completion metrics rise, and the alert auto-clears.
+10. **Post-incident review:** add appropriate tests, dashboards, retry policies, or capacity adjustments.
 
-Không xóa publication lỗi chỉ để làm dashboard xanh. Việc purge hoặc chuyển archive cần tuân theo chính sách lưu giữ và có bằng chứng nghiệp vụ đã được xử lý/compensate.
+Never delete failed publications just to turn a dashboard green. Purging or archiving must follow retention policies and have evidence that business state was handled or compensated.
 
-## 16. Bài thực hành: tạo alert cho OrderCompleted
+## 16. Hands-On Lab: Creating Alerts for `OrderCompleted`
 
-Chuẩn bị ứng dụng có hai module `order` và `inventory`:
+Set up an application with two modules `order` and `inventory`:
 
-1. Thêm Spring Modulith Insight và một Event Publication Registry persistence phù hợp.
-2. Tạo `OrderCompleted` được publish trong transaction của module `order`.
-3. Tạo listener `@ApplicationModuleListener(id = "inventory.order-completed")` ở module `inventory`.
-4. Xác nhận Event Publication Registry ghi entry cho listener và đánh dấu completed khi xử lý thành công.
-5. Bật Actuator metrics/Prometheus và xác nhận metric `module.events.published` tăng khi phát event.
-6. Thêm custom listener completed/failed counters và gauge backlog/oldest age.
-7. Cố ý làm listener ném exception trong môi trường test; xác nhận publication không bị đánh dấu completed và failure signal xuất hiện.
-8. Cố ý làm listener chậm hơn ngưỡng; kiểm tra Staleness Monitor sau khi cấu hình.
-9. Viết alert “published but no completion” và “oldest incomplete age exceeds SLA”.
-10. Tạm dừng phát event để kiểm tra no-publish alert; xác nhận rule chỉ kích hoạt khi traffic được kỳ vọng.
-11. Khôi phục listener và resubmit một batch có giới hạn; xác nhận backlog giảm và listener idempotent.
-12. Ghi lại metric names/labels thật, ngưỡng alert, runbook owner và bằng chứng recovery.
+1. Add Spring Modulith Insight and an appropriate Event Publication Registry persistence integration.
+2. Create `OrderCompleted` published within a transaction in the `order` module.
+3. Create an `@ApplicationModuleListener(id = "inventory.order-completed")` listener in the `inventory` module.
+4. Confirm the Event Publication Registry writes an entry for the listener and marks it completed upon success.
+5. Enable Actuator metrics/Prometheus and verify `module.events.published` increments when publishing events.
+6. Add custom listener completed/failed counters and backlog/oldest-age gauges.
+7. Deliberately throw an exception in the test listener; confirm the publication is not marked completed and failure signals appear.
+8. Deliberately slow down the listener past the threshold; verify the Staleness Monitor after configuration.
+9. Write alerts for "published but no completion" and "oldest incomplete age exceeds SLA."
+10. Pause publishing events to test the no-publish alert; verify the rule only triggers when traffic is expected.
+11. Restore the listener and resubmit a bounded batch; verify backlog drops and the listener is idempotent.
+12. Document real metric names/labels, alert thresholds, runbook owner, and recovery evidence.
 
-Mẫu ghi kết quả:
+Results recording template:
 
-| Kịch bản | Publication metric | Registry status | Listener completion | Alert mong đợi |
+| Scenario | Publication Metric | Registry Status | Listener Completion | Expected Alert |
 | --- | --- | --- | --- | --- |
-| Listener xử lý thành công | Tăng | COMPLETED | Tăng | Không |
-| Producer không phát event | Không tăng | Không có entry mới | Không tăng | No-publish nếu traffic được kỳ vọng |
-| Listener ném exception | Tăng | FAILED | Không tăng | Processing failure |
-| Listener bị treo | Tăng | PROCESSING/PUBLISHED quá lâu | Không tăng | Backlog/age |
-| Publication được resubmit | Không nhất thiết có publication mới | RESUBMITTED → PROCESSING | Tăng khi hoàn tất | Alert clear sau recovery |
-| Listener bị abandon | Tăng | ABANDONED | Không tăng | Abandoned publication |
+| Listener succeeds | Increases | COMPLETED | Increases | None |
+| Producer stops emitting | Flat | No new entry | Flat | No-publish if traffic expected |
+| Listener throws exception | Increases | FAILED | Flat | Processing failure |
+| Listener hangs | Increases | PROCESSING/PUBLISHED too long | Flat | Backlog/age |
+| Publication resubmitted | Not necessarily new publication | RESUBMITTED → PROCESSING | Increases on completion | Alert clears after recovery |
+| Listener abandoned | Increases | ABANDONED | Flat | Abandoned publication |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `module.events.published` không đủ để chứng minh listener đã xử lý event?
-2. Event Publication Registry tạo publication entry theo event hay theo từng listener target?
-3. Trạng thái `PUBLISHED` khác `PROCESSING` ở điểm nào?
-4. Vì sao `FAILED` và `ABANDONED` cần được cảnh báo riêng?
-5. Staleness Monitor có hoạt động khi mọi duration đều bằng zero không?
-6. Nếu listener dùng `@EventListener` thông thường, vì sao registry có thể không ghi publication?
-7. Vì sao alert “không có event trong 15 phút” có thể sai với event hiếm?
-8. Tại sao phải phân biệt completion invocation counter với số publication duy nhất?
-9. Completion mode `DELETE` ảnh hưởng thế nào đến việc truy vấn lịch sử completed publications?
-10. Vì sao resubmit event cần idempotency?
+1. Why is `module.events.published` insufficient to prove a listener processed an event?
+2. Does the Event Publication Registry create publication entries per event or per listener target?
+3. How does `PUBLISHED` differ from `PROCESSING`?
+4. Why do `FAILED` and `ABANDONED` need separate alerts?
+5. Does the Staleness Monitor run when all durations are zero?
+6. If a listener uses plain `@EventListener`, why might the registry not record publications?
+7. Why can a "no events in 15 minutes" alert be wrong for rare events?
+8. Why must you distinguish completion invocation counters from unique publication counts?
+9. How does completion mode `DELETE` affect querying historical completed publications?
+10. Why does event resubmission require idempotency?
 
-## 17. Tổng kết
+## 17. Summary
 
-Cảnh báo event type không còn được xử lý cần quan sát cả **phía publish** lẫn **phía consume**. Spring Modulith Insight cung cấp metrics `module.events.published` để theo dõi publication; metric này không đo listener completion. Event Publication Registry ghi publication theo từng transactional listener và cung cấp bằng chứng về các publication chưa hoàn tất. Từ Spring Modulith 2.0, status lifecycle giúp phân biệt chờ xử lý, đang xử lý, hoàn tất, thất bại và resubmit; Spring Modulith 2.2 bổ sung trạng thái abandoned.
+Alerting when an event type stops being processed requires observing both **the publishing side** and **the consuming side**. Spring Modulith Insight provides `module.events.published` metrics to track publications; these metrics do not measure listener completion. The Event Publication Registry records publications per transactional listener and provides evidence of incomplete publications. Since Spring Modulith 2.0, lifecycle statuses distinguish pending, processing, completed, failed, and resubmitted; Spring Modulith 2.2 adds abandoned.
 
-Một hệ thống cảnh báo đáng tin cậy kết hợp publication counters, listener success/failure counters, backlog/age gauges, Staleness Monitor và canary cho event có lịch kỳ vọng. Alert cần phân biệt producer không phát event với consumer không hoàn tất event, dùng ngưỡng theo SLA và tránh nhãn cardinality cao. Khi alert kích hoạt, hãy kiểm tra registry, listener target, executor, downstream dependency và idempotency trước khi resubmit. Như vậy, dashboard phản ánh được việc event thực sự đi qua các ranh giới application module và hoàn tất xử lý.
+A reliable alerting setup combines publication counters, listener success/failure counters, backlog/age gauges, the Staleness Monitor, and canaries for scheduled events. Alerts must distinguish producers not emitting events from consumers not completing them, use SLA-based thresholds, and avoid high-cardinality labels. When an alert fires, inspect the registry, listener targets, executors, downstream dependencies, and idempotency before resubmitting. That way, dashboards reflect events genuinely crossing application module boundaries and completing processing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html).
-- [Spring Modulith 2.2 — Production-ready Features và Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Spring Modulith 2.2 — Production-ready Features and Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).
 - [Spring Modulith — EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html).
 - [Spring Modulith — EventPublication API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventPublication.html).
 - [Spring Modulith — FailedEventPublications API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/FailedEventPublications.html).

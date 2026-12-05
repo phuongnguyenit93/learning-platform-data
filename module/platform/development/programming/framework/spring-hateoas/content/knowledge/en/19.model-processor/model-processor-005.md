@@ -1,41 +1,41 @@
-# Processor theo kiểu model
+# Processors by Model Type
 
-Trong Spring HATEOAS, RepresentationModelAssembler chịu trách nhiệm tạo representation từ domain object. Tuy nhiên, có những liên kết cần bổ sung sau khi model đã được tạo, chẳng hạn liên kết thanh toán cho đơn hàng, liên kết hỗ trợ cho khách hàng hoặc liên kết phụ thuộc vào quyền của người dùng hiện tại. Nếu đưa tất cả các mối quan tâm này vào assembler hoặc controller chính, các lớp đó dễ biết quá nhiều về những chức năng thuộc module khác.
+In Spring HATEOAS, RepresentationModelAssembler is responsible for building representations from domain objects. However, some links need to be added after a model has already been created, such as a payment link for an order, a support link for a customer, or a link that depends on the current user's permissions. Putting all of those concerns into the main assembler or controller causes those classes to know too much about features belonging to other modules.
 
-Spring HATEOAS cung cấp RepresentationModelProcessor để xử lý một representation model sau khi nó được tạo. Điểm quan trọng là processor được khai báo với kiểu model cụ thể bằng generic. Ví dụ, RepresentationModelProcessor<EntityModel<OrderDto>> chỉ nhắm đến model đơn hàng dạng EntityModel<OrderDto>. Spring HATEOAS dùng khai báo kiểu này để chọn processor phù hợp với model đang được trả về.
+Spring HATEOAS provides RepresentationModelProcessor to process a representation model after it is created. The key point is that a processor is declared with a specific model type using generics. For example, RepresentationModelProcessor<EntityModel<OrderDto>> targets only order models of type EntityModel<OrderDto>. Spring HATEOAS uses this type declaration to select processors that match the model being returned.
 
-Bài học này giải thích cách hoạt động của processor theo kiểu model, cách đăng ký bean, cách bổ sung liên kết mà không trộn trách nhiệm giữa các controller, cách xử lý collection rỗng và cách kiểm thử kết quả hypermedia.
+This lesson explains how processors work by model type, how to register beans, how to add links without mixing responsibilities across controllers, how to handle empty collections, and how to test the resulting hypermedia output.
 
-## 1. Model processor giải quyết vấn đề gì?
+## 1. What Problem Does a Model Processor Solve?
 
-Giả sử OrderController quản lý vòng đời đơn hàng. Controller và OrderModelAssembler tạo representation chứa mã đơn, trạng thái, tổng tiền và link self. Một module thanh toán lại cần bổ sung link để client khám phá thông tin thanh toán của đơn hàng đang chờ thanh toán.
+Suppose OrderController manages the order lifecycle. The controller and OrderModelAssembler build a representation containing the order ID, status, total amount, and a self link. Meanwhile, a payment module needs to add a link so clients can discover payment details for orders awaiting payment.
 
-Nếu thêm logic thanh toán trực tiếp vào OrderModelAssembler, assembler phải phụ thuộc vào PaymentController hoặc các quy tắc riêng của module thanh toán. Nếu đưa logic vào OrderController, controller đơn hàng phải biết thêm về chức năng thanh toán. Khi có nhiều module cần bổ sung liên kết, các lớp này sẽ ngày càng phức tạp.
+If you put payment logic directly into OrderModelAssembler, the assembler becomes coupled to PaymentController or payment-module rules. If you put that logic in OrderController, the order controller has to know about payment capabilities. As more modules need to add links, these classes grow increasingly complex.
 
-RepresentationModelProcessor cho phép xử lý model sau khi assembler đã hoàn tất:
+RepresentationModelProcessor allows you to process the model after the assembler has finished:
 
 ~~~mermaid
 flowchart TD
     A["Domain object: Order"] --> B["OrderModelAssembler"]
     B --> C["EntityModel<OrderDto>"]
     C --> D["PaymentLinkProcessor"]
-    D --> E["Representation đã bổ sung link"]
+    D --> E["Link-enriched representation"]
     E --> F["HAL serializer"]
     F --> G["HTTP response"]
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Service truy xuất domain object và thực hiện use case.
-2. Assembler chuyển domain object thành representation model.
-3. Processor nhận model đã tạo và bổ sung hoặc điều chỉnh liên kết theo kiểu model mà nó hỗ trợ.
-4. Spring tuần tự hóa model đã xử lý thành media type mà client yêu cầu.
+1. The service retrieves the domain object and executes the use case.
+2. The assembler converts the domain object into a representation model.
+3. The processor receives the created model and adds or adjusts links according to the model type it supports.
+4. Spring serializes the processed model into the media type requested by the client.
 
-Processor phù hợp với những thay đổi mang tính bổ sung hoặc xuyên suốt nhiều endpoint. Nó không thay thế assembler và không nên trở thành nơi thực hiện toàn bộ nghiệp vụ.
+A processor is well suited for additive or cross-cutting changes across multiple endpoints. It does not replace the assembler and should not become the place where core business logic is executed.
 
-## 2. RepresentationModelProcessor là gì?
+## 2. What Is RepresentationModelProcessor?
 
-Interface của Spring HATEOAS nằm trong package org.springframework.hateoas.server:
+The Spring HATEOAS interface resides in the org.springframework.hateoas.server package:
 
 ~~~java
 public interface RepresentationModelProcessor<
@@ -46,22 +46,22 @@ public interface RepresentationModelProcessor<
 }
 ~~~
 
-T là kiểu representation model mà processor xử lý. Một số kiểu phổ biến:
+T is the representation model type that the processor handles. Some common types:
 
-| Kiểu model | Mục đích |
+| Model Type | Purpose |
 | --- | --- |
-| EntityModel<OrderDto> | Model của một đơn hàng |
-| CollectionModel<OrderDto> | Model của collection đơn hàng chứa các DTO |
-| PagedModel<OrderDto> | Model của collection có metadata phân trang |
-| OrderRepresentation | Kiểu model tùy chỉnh kế thừa RepresentationModel |
+| EntityModel<OrderDto> | Model for a single order |
+| CollectionModel<OrderDto> | Collection model of orders containing DTOs |
+| PagedModel<OrderDto> | Collection model with pagination metadata |
+| OrderRepresentation | Custom model class extending RepresentationModel |
 
-Phương thức process nhận model đã được tạo và trả về model sau xử lý. Processor có thể thêm link, thay đổi link hoặc điều chỉnh dữ liệu representation nếu hợp đồng API cho phép.
+The process method receives an already-created model and returns the processed model. A processor can add links, modify links, or adjust representation data if the API contract permits.
 
-Kiểu trả về phải tương thích với kiểu đầu vào đã khai báo. Ví dụ, processor nhận EntityModel<OrderDto> phải trả EntityModel<OrderDto>. Không thể nhận EntityModel<OrderDto> rồi trả CollectionModel<OrderDto> từ cùng processor.
+The return type must be compatible with the declared input type. For example, a processor accepting EntityModel<OrderDto> must return EntityModel<OrderDto>. It cannot accept EntityModel<OrderDto> and return CollectionModel<OrderDto> from the same processor.
 
-## 3. Processor được chọn theo generic model type
+## 3. Processors Are Selected by Generic Model Type
 
-Điểm cốt lõi của chủ đề là kiểu generic quyết định processor nào có thể xử lý model:
+The core idea of this topic is that the generic type determines which processor can handle a model:
 
 ~~~java
 public class OrderProcessor
@@ -69,30 +69,30 @@ public class OrderProcessor
 
     @Override
     public EntityModel<OrderDto> process(EntityModel<OrderDto> model) {
-        // Xử lý model đơn hàng.
+        // Process the order model.
         return model;
     }
 }
 ~~~
 
-Processor trên nhắm đến EntityModel<OrderDto>. Nó không phải processor chung cho mọi EntityModel và cũng không phải processor cho CollectionModel<OrderDto>.
+The processor above targets EntityModel<OrderDto>. It is not a general processor for every EntityModel, nor is it a processor for CollectionModel<OrderDto>.
 
-Có thể hình dung các khai báo:
+You can think of the declarations as:
 
-| Khai báo processor | Model được nhắm đến |
+| Processor Declaration | Targeted Model |
 | --- | --- |
-| RepresentationModelProcessor<EntityModel<OrderDto>> | EntityModel chứa OrderDto |
-| RepresentationModelProcessor<EntityModel<CustomerDto>> | EntityModel chứa CustomerDto |
-| RepresentationModelProcessor<CollectionModel<OrderDto>> | CollectionModel chứa OrderDto |
-| RepresentationModelProcessor<PagedModel<OrderDto>> | PagedModel chứa OrderDto |
+| RepresentationModelProcessor<EntityModel<OrderDto>> | EntityModel wrapping OrderDto |
+| RepresentationModelProcessor<EntityModel<CustomerDto>> | EntityModel wrapping CustomerDto |
+| RepresentationModelProcessor<CollectionModel<OrderDto>> | CollectionModel wrapping OrderDto |
+| RepresentationModelProcessor<PagedModel<OrderDto>> | PagedModel wrapping OrderDto |
 
-Spring HATEOAS phân tích generic declaration của các processor đã đăng ký để xác định processor phù hợp. Điều này giúp các module đăng ký processor chuyên biệt mà không cần controller gọi thủ công từng processor.
+Spring HATEOAS inspects the generic declarations of registered processors to determine which ones match. This lets modules register specialized processors without requiring controllers to call each processor manually.
 
-Không nên dùng RepresentationModelProcessor<RepresentationModel<?>> chỉ để xử lý mọi model nếu logic thực tế chỉ áp dụng cho một loại tài nguyên. Khai báo kiểu càng cụ thể thì phạm vi tác động càng dễ hiểu và kiểm thử.
+Avoid using RepresentationModelProcessor<RepresentationModel<?>> to handle every model if the logic actually applies to only one resource type. The more specific the declared type, the easier it is to understand and test the scope of impact.
 
-## 4. Tạo processor cho EntityModel<OrderDto>
+## 4. Creating a Processor for EntityModel<OrderDto>
 
-Ví dụ hệ thống đơn hàng có trạng thái:
+Suppose an order system has statuses:
 
 ~~~java
 public enum OrderStatus {
@@ -102,7 +102,7 @@ public enum OrderStatus {
 }
 ~~~
 
-DTO được dùng trong representation:
+The DTO used in the representation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -115,7 +115,7 @@ public record OrderDto(
 }
 ~~~
 
-PaymentController cung cấp endpoint để xem thông tin thanh toán theo đơn hàng:
+PaymentController provides an endpoint to view payment details for an order:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -132,13 +132,13 @@ public class PaymentController {
     public EntityModel<PaymentDto> forOrder(
             @PathVariable Long orderId
     ) {
-        // Truy vấn thông tin thanh toán của đơn hàng.
+        // Query payment information for the order.
         return paymentService.getModelForOrder(orderId);
     }
 }
 ~~~
 
-Processor bổ sung link payment khi đơn hàng đang chờ thanh toán:
+The processor adds a payment link when the order is awaiting payment:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -167,11 +167,11 @@ public class PaymentLinkProcessor
 }
 ~~~
 
-Processor chỉ quan tâm đến EntityModel<OrderDto>. Nó đọc trạng thái và mã đơn hàng từ payload, sau đó thêm link đến PaymentController khi điều kiện phù hợp. Điều kiện hasLink giúp tránh thêm lại relation payment nếu model đã có liên kết đó.
+The processor only cares about EntityModel<OrderDto>. It reads the status and order ID from the payload, then adds a link to PaymentController when the condition matches. The hasLink check avoids adding the payment relation again if the model already has that link.
 
-Link được tạo bằng WebMvcLinkBuilder nên dựa trên mapping của PaymentController. Nếu mapping thay đổi, processor vẫn tham chiếu đến phương thức controller thay vì phải sửa một chuỗi URL được hard-code.
+The link is constructed with WebMvcLinkBuilder, so it relies on PaymentController's mapping. If the mapping changes, the processor references the controller method rather than requiring edits to a hardcoded URL string.
 
-Trước khi processor chạy, response của đơn hàng có thể chỉ có link self:
+Before the processor runs, the order response might only have a self link:
 
 ~~~json
 {
@@ -186,7 +186,7 @@ Trước khi processor chạy, response của đơn hàng có thể chỉ có li
 }
 ~~~
 
-Sau khi processor thêm relation payment, HAL representation có thể trở thành:
+After the processor adds the payment relation, the HAL representation can become:
 
 ~~~json
 {
@@ -204,9 +204,9 @@ Sau khi processor thêm relation payment, HAL representation có thể trở th�
 }
 ~~~
 
-## 5. Đăng ký processor vào Spring ApplicationContext
+## 5. Registering the Processor in the Spring ApplicationContext
 
-Processor cần được đăng ký thành Spring bean để cơ chế xử lý representation tìm thấy nó. Có thể dùng @Component như ví dụ trước hoặc khai báo @Bean:
+A processor must be registered as a Spring bean so the representation-handling mechanism can discover it. You can use @Component as in the previous example, or declare a @Bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -222,37 +222,37 @@ public class PaymentProcessorConfiguration {
 }
 ~~~
 
-Chỉ cần đăng ký một cách. Nếu lớp đã có @Component và nằm trong phạm vi component scan, không khai báo thêm @Bean cho cùng instance.
+Register it in only one way. If the class already has @Component and falls within component scanning, do not declare an additional @Bean for the same instance.
 
-Trong Spring MVC, Spring HATEOAS tích hợp processor vào quá trình xử lý giá trị trả về của controller. Khi controller trả một RepresentationModel phù hợp, các processor đã đăng ký được xem xét và áp dụng trước khi representation được tuần tự hóa.
+In Spring MVC, Spring HATEOAS integrates processors into controller return-value handling. When a controller returns a matching RepresentationModel, registered processors are evaluated and applied before the representation is serialized.
 
-Điều này có nghĩa controller không cần viết:
+This means the controller does not need to write:
 
 ~~~java
 return paymentLinkProcessor.process(orderAssembler.toModel(order));
 ~~~
 
-Controller vẫn trả model do assembler tạo. Hạ tầng Spring HATEOAS thực hiện bước hậu xử lý dựa trên generic model type của processor.
+The controller simply returns the model created by the assembler. The Spring HATEOAS infrastructure performs the post-processing step based on the processor's generic model type.
 
-## 6. Phân biệt assembler và processor
+## 6. Distinguishing Assemblers from Processors
 
-RepresentationModelAssembler và RepresentationModelProcessor đều làm việc với representation nhưng có vai trò khác nhau:
+RepresentationModelAssembler and RepresentationModelProcessor both work with representations, but they play different roles:
 
-| Tiêu chí | RepresentationModelAssembler | RepresentationModelProcessor |
+| Criterion | RepresentationModelAssembler | RepresentationModelProcessor |
 | --- | --- | --- |
-| Đầu vào | Domain object hoặc dữ liệu nguồn | RepresentationModel đã được tạo |
-| Đầu ra | RepresentationModel mới | RepresentationModel cùng kiểu đã xử lý |
-| Mục đích | Ánh xạ dữ liệu và tạo link cơ bản cho resource | Bổ sung hoặc điều chỉnh representation sau assembly |
-| Kiến thức chính | Domain type và API representation | Model type và mối quan tâm cần bổ sung |
-| Thường được dùng ở | Controller hoặc service trình bày | Hạ tầng hậu xử lý model của Spring HATEOAS |
+| Input | Domain object or source data | Already-created RepresentationModel |
+| Output | New RepresentationModel | Processed RepresentationModel of the same type |
+| Purpose | Map data and build core resource links | Enrich or adjust a representation after assembly |
+| Primary knowledge | Domain type and API representation | Model type and concern to be added |
+| Typically used in | Controllers or presentation services | Spring HATEOAS model post-processing infrastructure |
 
-Assembler phù hợp với các trường dữ liệu và link cốt lõi của resource. Processor phù hợp với những liên kết bổ sung thuộc một module khác hoặc một mối quan tâm dùng chung.
+Assemblers are suited for the resource's data fields and core links. Processors are suited for supplementary links belonging to another module or a cross-cutting concern.
 
-Ví dụ, OrderModelAssembler tạo link self, customer và cancel dựa trên dữ liệu đơn hàng. PaymentLinkProcessor thêm link payment cho các đơn hàng đang chờ thanh toán. Hai thành phần có trách nhiệm riêng và không cần phụ thuộc trực tiếp vào nhau.
+For example, OrderModelAssembler creates self, customer, and cancel links based on order data. PaymentLinkProcessor adds a payment link for orders awaiting payment. The two components have distinct responsibilities and do not need to depend directly on each other.
 
-## 7. Processor theo kiểu CollectionModel
+## 7. Processors for CollectionModel Types
 
-Processor cũng có thể nhắm đến collection model. Ví dụ sau dùng CollectionModel<OrderDto>, nghĩa là collection chứa các DTO trực tiếp:
+A processor can also target a collection model. The following example uses CollectionModel<OrderDto>, meaning the collection directly holds DTOs:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -280,9 +280,9 @@ public class OrderCollectionProcessor
 }
 ~~~
 
-Processor này nhắm đến CollectionModel<OrderDto>, không phải CollectionModel<EntityModel<OrderDto>>. Hai kiểu generic khác nhau và cần được khai báo đúng với kiểu controller thực sự trả về.
+This processor targets CollectionModel<OrderDto>, not CollectionModel<EntityModel<OrderDto>>. Those are two different generic types and must be declared to match what the controller actually returns.
 
-Nếu controller trả CollectionModel<EntityModel<OrderDto>>, processor cần khai báo đúng kiểu collection đó:
+If the controller returns CollectionModel<EntityModel<OrderDto>>, the processor must declare that exact collection type:
 
 ~~~java
 RepresentationModelProcessor<
@@ -290,22 +290,22 @@ RepresentationModelProcessor<
 >
 ~~~
 
-Không nên giả định processor của EntityModel<OrderDto> sẽ tự động xử lý mọi collection chứa các EntityModel<OrderDto>. Cần xác định rõ model nào là đối tượng trả về ở cấp controller và model nào là phần tử nằm bên trong collection.
+Do not assume a processor for EntityModel<OrderDto> will automatically run on every collection containing EntityModel<OrderDto>. Be explicit about which model is the top-level return value at the controller and which models are nested elements inside the collection.
 
-## 8. Collection rỗng và Java type erasure
+## 8. Empty Collections and Java Type Erasure
 
-Một trường hợp dễ bỏ sót là collection rỗng. Spring HATEOAS xác định processor phù hợp bằng cách phân tích generic declaration và, với CollectionModel, có thể kiểm tra các phần tử bên trong collection. Tuy nhiên, khi collection rỗng, runtime không còn phần tử để suy ra kiểu payload. Java type erasure cũng không giữ đầy đủ generic type của đối tượng ở runtime.
+An easily overlooked case is an empty collection. Spring HATEOAS selects matching processors by inspecting generic declarations and, for CollectionModel, by inspecting elements inside the collection. However, when a collection is empty, there are no elements at runtime to infer the payload type. Java type erasure also prevents retaining the object's full generic type at runtime.
 
-Vì vậy, processor cho CollectionModel mặc định không được gọi với collection rỗng nếu hạ tầng không thể suy ra kiểu phần tử.
+Therefore, a processor for CollectionModel will not be invoked by default on an empty collection if the infrastructure cannot infer the element type.
 
-Có thể cung cấp fallback type ngay khi tạo collection rỗng:
+You can provide a fallback type when creating an empty collection:
 
 ~~~java
 CollectionModel<OrderDto> emptyOrders =
         CollectionModel.empty(OrderDto.class);
 ~~~
 
-Hoặc cung cấp fallback type cho collection có thể rỗng:
+Or provide a fallback type for a collection that may be empty:
 
 ~~~java
 CollectionModel<OrderDto> orders =
@@ -313,13 +313,13 @@ CollectionModel<OrderDto> orders =
                 .withFallbackType(OrderDto.class);
 ~~~
 
-Fallback type cho phép Spring HATEOAS suy ra payload type để lựa chọn processor thích hợp ngay cả khi collection không có phần tử.
+The fallback type lets Spring HATEOAS infer the payload type to select the appropriate processor even when the collection has no elements.
 
-Nếu processor cần áp dụng cả khi danh sách không có dữ liệu, hãy kiểm thử riêng trường hợp rỗng. Không nên chỉ kiểm thử collection có một hoặc nhiều phần tử rồi kết luận processor luôn được gọi.
+If a processor must apply even when the list has no data, write a dedicated test for the empty case. Do not test only collections with one or more elements and assume the processor is always invoked.
 
-## 9. Điều kiện nghiệp vụ và quyền người dùng
+## 9. Business Conditions and User Permissions
 
-Processor có thể bổ sung link dựa trên trạng thái tài nguyên:
+A processor can add links based on resource state:
 
 ~~~java
 if (order.status() == OrderStatus.AWAITING_PAYMENT) {
@@ -327,9 +327,9 @@ if (order.status() == OrderStatus.AWAITING_PAYMENT) {
 }
 ~~~
 
-Trong một ứng dụng thực tế, khả năng thực hiện thao tác có thể còn phụ thuộc người dùng hiện tại. Ví dụ, chỉ nhân viên có quyền mới được xem liên kết hoàn tiền. Processor có thể sử dụng một policy hoặc authorization service để quyết định có công bố link hay không.
+In a real application, whether an action can be performed may also depend on the current user. For example, only authorized staff should see a refund link. A processor can use a policy or authorization service to decide whether to advertise the link.
 
-Nếu processor cần service:
+If the processor needs a service:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -363,41 +363,41 @@ public class RefundLinkProcessor
 }
 ~~~
 
-Ví dụ giả định OrderActionPolicy đã được cấu hình để xét quyền của principal hiện tại và trạng thái đơn hàng. Policy nên cung cấp quyết định rõ ràng; processor không nên tự chứa toàn bộ logic phân quyền.
+This example assumes OrderActionPolicy is configured to check the current principal's permissions and the order state. The policy should provide a clear decision; the processor itself should not contain all authorization logic.
 
-Không nên gọi repository riêng cho từng model nếu có thể chuẩn bị dữ liệu cần thiết ở service hoặc projection. Nếu processor được gọi cho một collection có nhiều phần tử, truy vấn bổ sung từng phần tử có thể tạo N+1 query. Hãy cân nhắc tải thông tin quyền hoặc trạng thái theo lô, hoặc đưa các dữ liệu cần thiết vào model.
+Avoid issuing a separate repository query per model if the needed data can be prepared in the service or a projection. If a processor is called for a collection with many items, extra queries per element can trigger N+1 queries. Consider batch-loading permission or status info, or including the necessary data in the model.
 
-Link không thay thế kiểm tra bảo mật ở endpoint. Người dùng có thể lưu một URI cũ và gọi lại sau khi quyền hoặc trạng thái thay đổi. Controller và service vẫn phải xác thực, phân quyền và kiểm tra invariant tại thời điểm thực thi.
+Links do not replace endpoint security checks. A user might save an old URI and invoke it later after permissions or state have changed. Controllers and services must still authenticate, authorize, and validate invariants at execution time.
 
-## 10. Giữ processor stateless và tránh tác động ngoài ý muốn
+## 10. Keeping Processors Stateless and Avoiding Unintended Side Effects
 
-Processor thường được đăng ký như một Spring bean dùng chung. Hãy thiết kế processor stateless:
+Processors are typically registered as shared singleton Spring beans. Design processors to be stateless:
 
-- Không lưu model đang xử lý vào field.
-- Không ghi dữ liệu request hoặc principal hiện tại vào field dùng chung.
-- Không sửa trạng thái domain object trong processor.
-- Không thực hiện side effect như thanh toán, hủy đơn hoặc ghi giao dịch.
-- Chỉ thay đổi representation được truyền vào và trả lại đúng kiểu model.
+- Do not store the model being processed in a field.
+- Do not write request data or the current principal into shared fields.
+- Do not mutate domain object state inside a processor.
+- Do not perform side effects such as processing payments, cancelling orders, or recording transactions.
+- Only modify the passed-in representation and return the same model type.
 
-Processor có thể được gọi ở nhiều request đồng thời. Nếu lưu trạng thái request trong field, dữ liệu của hai request có thể trộn lẫn. Hãy dùng tham số model và các dependency an toàn theo thiết kế của Spring.
+A processor may be invoked concurrently across many requests. Storing request state in fields can leak or mix data between concurrent requests. Use the model parameter and thread-safe Spring-managed dependencies.
 
-Nếu nhiều processor cùng thêm một relation, hãy quy định rõ trách nhiệm để tránh link trùng hoặc link có ý nghĩa khác nhau. Có thể kiểm tra model.hasLink("payment") trước khi thêm, hoặc dùng mapLink nếu mục tiêu là thay đổi link đã có. Không nên phụ thuộc vào thứ tự chạy giữa các processor để tạo ra kết quả đúng.
+If multiple processors add the same relation, establish clear ownership to avoid duplicate links or links with conflicting meanings. You can check model.hasLink("payment") before adding, or use mapLink if the goal is to modify an existing link. Avoid relying on execution order between processors for correctness.
 
-## 11. Processor trong Spring MVC, Spring Data REST và WebFlux
+## 11. Processors in Spring MVC, Spring Data REST, and WebFlux
 
 ### Spring MVC
 
-Spring HATEOAS tích hợp RepresentationModelProcessor vào quá trình xử lý giá trị trả về của controller MVC. Các bean processor được chọn theo kiểu model và được áp dụng trước khi response được tuần tự hóa.
+Spring HATEOAS integrates RepresentationModelProcessor into MVC controller return-value handling. Processor beans are selected by model type and applied before the response is serialized.
 
 ### Spring Data REST
 
-Spring Data REST cũng tích hợp Spring HATEOAS và có thể phát hiện các bean RepresentationModelProcessor để điều chỉnh representation được exporter tạo ra. Đây là cách hữu ích để thêm link vào tài nguyên được xuất bản từ repository mà không sửa controller do Spring Data REST quản lý.
+Spring Data REST also integrates with Spring HATEOAS and can discover RepresentationModelProcessor beans to customize representations produced by its exporters. This is a useful way to add links to repository-exposed resources without modifying controllers managed by Spring Data REST.
 
 ### Spring WebFlux
 
-RepresentationModelProcessor được tài liệu hóa như một SPI hậu xử lý representation trong luồng Spring MVC. Không nên mặc định rằng cơ chế handler return value của MVC tự động áp dụng y hệt cho Mono hoặc Flux trong WebFlux.
+RepresentationModelProcessor is documented as an SPI for post-processing representations in the Spring MVC flow. Do not assume that MVC's return-value handler mechanism automatically applies identically to Mono or Flux in WebFlux.
 
-Trong WebFlux, nếu cần áp dụng logic tương tự, hãy kết hợp xử lý model trực tiếp trong reactive pipeline hoặc sử dụng ReactiveRepresentationModelAssembler để tạo representation và link theo ServerWebExchange. Ví dụ:
+In WebFlux, if you need similar processing, apply model processing explicitly within the reactive pipeline or use ReactiveRepresentationModelAssembler to build representations and links with ServerWebExchange. For example:
 
 ~~~java
 return orderService.findById(id)
@@ -405,11 +405,11 @@ return orderService.findById(id)
         .map(paymentLinkPolicy::process);
 ~~~
 
-Trong ví dụ, paymentLinkPolicy là một thành phần ứng dụng có phương thức process nhận và trả đúng kiểu model. Việc dùng map giữ xử lý trong pipeline mà không gọi block().
+In this example, paymentLinkPolicy is an application component whose process method accepts and returns the exact model type. Using map keeps processing inside the reactive pipeline without calling block().
 
-## 12. Kiểm thử processor bằng unit test
+## 12. Unit Testing Processors
 
-Unit test xác nhận processor thêm link khi trạng thái phù hợp và giữ nguyên model khi điều kiện không phù hợp:
+Unit tests verify that the processor adds links when conditions match and leaves the model unchanged when they do not:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -454,13 +454,13 @@ class PaymentLinkProcessorTest {
 }
 ~~~
 
-Nếu processor có dependency như policy hoặc service, dùng constructor injection và mock dependency trong unit test. Không cần khởi động toàn bộ Spring context chỉ để kiểm tra logic thêm link.
+If the processor has dependencies such as a policy or service, use constructor injection and mock those dependencies in unit tests. You do not need to start an entire Spring context just to test link-addition logic.
 
-## 13. Kiểm thử processor được tự động áp dụng trong MVC
+## 13. Testing Automatic Processor Execution in MVC
 
-Unit test chỉ chứng minh process hoạt động. Một kiểm thử tích hợp MVC cần xác nhận processor được đăng ký và Spring HATEOAS thực sự gọi nó khi controller trả model.
+Unit tests only prove that process works. An MVC integration test is needed to confirm the processor is registered and Spring HATEOAS actually invokes it when the controller returns a model.
 
-Ví dụ test slice:
+Test slice example:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -506,47 +506,47 @@ class OrderProcessorMvcTest {
 }
 ~~~
 
-Đây là ví dụ test slice. Các kiểu Order, OrderDto, OrderService, OrderController, assembler và trạng thái cần được định nghĩa trong package ứng dụng. @Import đăng ký assembler và processor trong test context; service được mock để kiểm soát dữ liệu.
+This is a test slice example. The Order, OrderDto, OrderService, OrderController, assembler, and status types must be defined in the application package. @Import registers the assembler and processor in the test context; the service is mocked to control test data.
 
-Nên kiểm thử thêm:
+Additional scenarios to test:
 
-- Model thuộc kiểu khác không bị processor áp dụng.
-- Processor không thêm link khi trạng thái không cho phép.
-- Link không bị thêm trùng khi model đã có relation.
-- Processor của collection hoạt động với collection có phần tử.
-- Collection rỗng có fallback type khi cần processor chạy.
-- HAL output chứa link relation và href đúng.
-- Nhiều processor không tạo các relation mâu thuẫn.
+- Models of other types are not affected by the processor.
+- The processor does not add the link when the state does not permit it.
+- Duplicate links are not added when the model already has the relation.
+- Collection processors work on non-empty collections.
+- Empty collections include a fallback type when the processor needs to run.
+- HAL output contains the right link relation and href.
+- Multiple processors do not produce conflicting relations.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Dùng sai generic type.** Processor khai báo EntityModel<OrderDto> không nhắm đến EntityModel<CustomerDto> hoặc CollectionModel<OrderDto>. Hãy khai báo đúng kiểu controller trả về.
+**Using the wrong generic type.** A processor declared for EntityModel<OrderDto> does not target EntityModel<CustomerDto> or CollectionModel<OrderDto>. Declare the exact type returned by the controller.
 
-**Nhầm processor với assembler.** Assembler tạo model từ domain object; processor nhận model đã tạo và điều chỉnh nó. Không dùng processor để thay thế toàn bộ quy trình mapping.
+**Confusing processors with assemblers.** An assembler creates a model from a domain object; a processor receives an already-created model and modifies it. Do not use a processor to replace the entire mapping pipeline.
 
-**Quên đăng ký processor thành bean.** Processor không được phát hiện nếu không nằm trong ApplicationContext. Dùng @Component hoặc @Bean.
+**Forgetting to register the processor as a bean.** A processor will not be discovered if it is not in the ApplicationContext. Use @Component or @Bean.
 
-**Cho rằng mọi processor chạy trên mọi response.** Hạ tầng chọn processor theo kiểu model và generic declaration. Kiểm tra kiểu trả về thực tế của controller.
+**Assuming every processor runs on every response.** The infrastructure selects processors by model type and generic declaration. Verify the controller's actual return type.
 
-**Bỏ qua collection rỗng.** Type erasure khiến Spring HATEOAS không thể suy ra payload type từ collection không có phần tử. Dùng CollectionModel.empty(Payload.class) hoặc withFallbackType(Payload.class) khi cần.
+**Overlooking empty collections.** Type erasure prevents Spring HATEOAS from inferring the payload type from an empty collection. Use CollectionModel.empty(Payload.class) or withFallbackType(Payload.class) when needed.
 
-**Đặt nghiệp vụ vào processor.** Không thực hiện thanh toán, hủy đơn hoặc thay đổi trạng thái trong process. Processor chỉ nên điều chỉnh representation.
+**Putting business logic in processors.** Do not process payments, cancel orders, or mutate state inside process. A processor should only adjust the representation.
 
-**Thêm link trùng hoặc phụ thuộc thứ tự processor.** Xác định rõ module nào sở hữu relation, kiểm tra link hiện có và tránh phụ thuộc vào thứ tự thực thi.
+**Adding duplicate links or relying on processor ordering.** Clarify which module owns each relation, check existing links, and avoid depending on execution order.
 
-**Dùng processor MVC như thể tự động hỗ trợ WebFlux.** Cơ chế handler của MVC không phải pipeline reactive. Trong WebFlux, áp dụng xử lý tường minh trong Mono/Flux pipeline hoặc dùng reactive assembler.
+**Assuming MVC processors automatically support WebFlux.** MVC's handler mechanism is not the reactive pipeline. In WebFlux, apply equivalent processing explicitly in the Mono/Flux pipeline or use a reactive assembler.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-RepresentationModelProcessor<T> là SPI hậu xử lý representation của Spring HATEOAS. Generic T xác định loại model mà processor nhắm đến, ví dụ EntityModel<OrderDto> hoặc CollectionModel<OrderDto>. Phương thức process nhận và trả về cùng kiểu model, cho phép bổ sung link hoặc điều chỉnh representation trước khi response được tuần tự hóa.
+RepresentationModelProcessor<T> is Spring HATEOAS's SPI for post-processing representations. The generic type T identifies the model type the processor targets, such as EntityModel<OrderDto> or CollectionModel<OrderDto>. The process method accepts and returns the same model type, allowing you to add links or adjust the representation before the response is serialized.
 
-Hãy dùng assembler để tạo representation từ domain object và processor để bổ sung những mối quan tâm độc lập sau bước assembly. Đăng ký processor thành Spring bean để hạ tầng MVC phát hiện và áp dụng theo kiểu model. Giữ processor stateless, tránh truy vấn lặp lại và không đặt side effect nghiệp vụ trong process.
+Use assemblers to build representations from domain objects and processors to add independent concerns after assembly. Register processors as Spring beans so the MVC infrastructure discovers and applies them by model type. Keep processors stateless, avoid repeated queries, and avoid business side effects inside process.
 
-Với CollectionModel rỗng, generic type có thể không suy ra được do Java type erasure. Cung cấp fallback payload type nếu processor cần được áp dụng. Khi dùng WebFlux, xử lý tương tự một cách tường minh trong reactive pipeline thay vì giả định cơ chế MVC tự động áp dụng.
+For an empty CollectionModel, the generic type may not be inferable due to Java type erasure. Supply a fallback payload type if a processor needs to run. When using WebFlux, apply equivalent processing explicitly in the reactive pipeline rather than assuming the MVC mechanism applies automatically.
 
-Kiểm thử cả logic processor, generic model type, collection rỗng và response HAL cuối cùng. Việc kiểm thử tích hợp giúp xác nhận processor đã được đăng ký và thực sự chạy trong pipeline trả response.
+Test processor logic, generic model types, empty collections, and the final HAL response. Integration tests verify that the processor is registered and actually runs in the response pipeline.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors)
 - [RepresentationModelProcessor API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelProcessor.html)

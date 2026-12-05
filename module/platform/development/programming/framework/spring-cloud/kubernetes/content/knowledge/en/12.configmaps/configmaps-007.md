@@ -1,52 +1,52 @@
-# Hợp nhất nhiều nguồn và xử lý khóa trùng
+# Merging Multiple Sources and Handling Duplicate Keys
 
-## 1. Khi một ứng dụng cần nhiều ConfigMap
+## 1. When an application needs multiple ConfigMaps
 
-Một ứng dụng Spring chạy trên Kubernetes thường dùng cấu hình do nhiều nhóm quản lý: giá trị mặc định của nền tảng, thông số riêng của dịch vụ và điều chỉnh theo môi trường triển khai. Nếu sao chép toàn bộ cấu hình chung vào từng ConfigMap của dịch vụ, các bản sao dễ lệch nhau. Nếu nạp tất cả nguồn mà không xác định thứ tự, một thay đổi nhỏ có thể làm khóa quan trọng nhận giá trị ngoài dự kiến.
+A Spring application running on Kubernetes often uses configuration managed by multiple teams: platform defaults, service-specific parameters, and deployment environment adjustments. If the entire shared configuration is copied into each service's ConfigMap, those copies easily drift out of sync. If all sources are loaded without defining an order, a small change can cause a critical key to receive an unexpected value.
 
-Trong module `SPRING_CLOUD_KUBERNETES`, bài này thuộc chương **ConfigMap** và tập trung vào việc đưa nhiều nguồn vào cùng cấu hình Spring. Mục tiêu là xác định rõ khóa nào được kế thừa, khóa nào được ghi đè có chủ đích và khóa nào phải được tách bằng tiền tố.
+In the `SPRING_CLOUD_KUBERNETES` module, this lesson belongs to the **ConfigMap** chapter and focuses on bringing multiple sources into the same Spring configuration. The goal is to clearly determine which keys are inherited, which keys are intentionally overridden, and which keys must be separated by a prefix.
 
-Ví dụ xuyên suốt là `orders-service`, dùng hai ConfigMap:
+The running example is `orders-service`, using two ConfigMaps:
 
-- `platform-defaults`: cấu hình chung do nhóm nền tảng quản lý.
-- `orders-overrides`: các điều chỉnh dành cho dịch vụ đặt hàng.
+- `platform-defaults`: shared configuration managed by the platform team.
+- `orders-overrides`: adjustments for the orders service.
 
-Ví dụ dùng Spring Boot 3.2 và Spring Cloud Kubernetes 3.1 để giới hạn phạm vi cú pháp và hành vi minh họa. Khi áp dụng, dùng release train/BOM tương thích với Spring Boot của dự án và đối chiếu tài liệu của đúng nhánh thư viện. Các kết quả trong bài là kỳ vọng của dữ liệu thực hành, cần được xác nhận trong ứng dụng chạy thật.
+The examples use Spring Boot 3.2 and Spring Cloud Kubernetes 3.1 to bound the illustrative syntax and behavior scope. When applying this, use a release train/BOM compatible with your project's Spring Boot version and consult the documentation for that exact library branch. The results in this lesson are expectations for the practice dataset and must be verified in a running application.
 
-## 2. Hợp nhất ở tầng cấu hình ứng dụng
+## 2. Merging at the application configuration layer
 
-Hợp nhất nguồn không có nghĩa tạo một ConfigMap Kubernetes mới hoặc sửa dữ liệu của các đối tượng gốc. Ứng dụng đọc các nguồn, biểu diễn chúng thành thuộc tính và đưa vào cơ chế tra cứu của Spring.
+Merging sources does not mean creating a new Kubernetes ConfigMap or modifying data in the original objects. The application reads the sources, represents them as properties, and feeds them into Spring's lookup mechanism.
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-| Ý định | Cách tổ chức phù hợp | Ví dụ |
+| Intent | Suitable organization | Example |
 | --- | --- | --- |
-| Nguồn sau điều chỉnh nguồn trước | Cùng không gian tên thuộc tính, thứ tự được xác định | Dịch vụ ghi đè `checkout.retries` của cấu hình chung |
-| Hai bộ cấu hình cần tồn tại độc lập | Tiền tố khác nhau | Giữ cả `shared.checkout.retries` và `service.checkout.retries` |
+| Later source adjusts earlier source | Same property namespace, defined ordering | Service overrides `checkout.retries` from shared configuration |
+| Two configuration sets must coexist independently | Different prefixes | Keep both `shared.checkout.retries` and `service.checkout.retries` |
 
-Ở trường hợp ghi đè, một khóa có thể xuất hiện trong nhiều nguồn nhưng lần tra cứu lấy giá trị của nguồn ưu tiên cao hơn. Các khóa không trùng vẫn có thể cùng đóng góp vào cấu hình hiệu lực.
+In the override case, a key can appear in multiple sources, and lookup retrieves the value from the higher-priority source. Non-overlapping keys can still contribute together to the effective configuration.
 
-Ở trường hợp độc lập, tiền tố làm thay đổi tên đầy đủ của thuộc tính. Sau khi tách bằng tiền tố, hai khóa không còn tranh nhau trong cùng một phép tra cứu.
+In the independent case, prefixes change the full property names. Once separated by prefixes, the two keys no longer compete in the same lookup.
 
 ```mermaid
 flowchart TD
-    A[platform-defaults] --> C[Đọc và chuẩn hóa từng nguồn]
+    A[platform-defaults] --> C[Read and normalize each source]
     B[orders-overrides] --> C
-    C --> D{Quan hệ giữa hai bộ dữ liệu}
-    D -->|Cùng khóa và cho phép ghi đè| E[Áp dụng độ ưu tiên nguồn]
-    D -->|Cần giữ độc lập| F[Thêm tiền tố khác nhau]
-    E --> G[Environment và binding của Spring]
+    C --> D{Relationship between the two datasets}
+    D -->|Same key and override allowed| E[Apply source precedence]
+    D -->|Must stay independent| F[Add distinct prefixes]
+    E --> G[Spring Environment and binding]
     F --> G
-    G --> H[Bean sử dụng cấu hình hiệu lực]
+    G --> H[Bean uses effective configuration]
 ```
 
-Đừng đồng nhất cơ chế này với thứ tự áp dụng manifest vào cluster, thời gian tạo ConfigMap hoặc thứ tự tên được hiển thị bởi `kubectl get configmaps`.
+Do not equate this mechanism with the order in which manifests are applied to the cluster, ConfigMap creation timestamps, or the name ordering displayed by `kubectl get configmaps`.
 
-## 3. Ví dụ cơ sở với hai ConfigMap có khóa trùng
+## 3. Baseline example with two ConfigMaps sharing duplicate keys
 
-### 3.1. Dữ liệu chung
+### 3.1. Shared data
 
-Namespace thực hành `config-lab` đã tồn tại. ConfigMap thứ nhất:
+The practice namespace `config-lab` already exists. First ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -64,7 +64,7 @@ data:
       audit: true
 ```
 
-ConfigMap thứ hai:
+Second ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -81,13 +81,13 @@ data:
       express: true
 ```
 
-Hai khóa trùng là `checkout.retries` và `checkout.timeout`. Nguồn riêng không định nghĩa lại `checkout.currency`; đó là chủ ý kế thừa giá trị chung.
+The two overlapping keys are `checkout.retries` and `checkout.timeout`. The service-specific source does not redefine `checkout.currency`; that intentionally inherits the shared value.
 
-`application.yaml` trong mỗi đối tượng là khóa của trường `data`, chứa tài liệu cấu hình. Nó khác với tệp cấu hình đóng gói bên trong JAR.
+`application.yaml` inside each object is a key in the `data` field containing a configuration document. It differs from a configuration file packaged inside the JAR.
 
-### 3.2. Dependency và điều kiện truy cập
+### 3.2. Dependencies and access requirements
 
-Ứng dụng cần starter cấu hình đúng với Kubernetes client đã chọn. Với Kubernetes Java Client:
+The application needs the config starter matching the chosen Kubernetes client. For Kubernetes Java Client:
 
 ```xml
 <dependency>
@@ -96,13 +96,13 @@ Hai khóa trùng là `checkout.retries` và `checkout.timeout`. Nguồn riêng k
 </dependency>
 ```
 
-Nếu dự án chọn Fabric8, dùng `spring-cloud-starter-kubernetes-fabric8-config` thay thế. Không ghép hai họ client; danh mục chính thức mô tả các starter và phạm vi tính năng tại [Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/getting-started.html).
+If the project chooses Fabric8, use `spring-cloud-starter-kubernetes-fabric8-config` instead. Do not mix the two client families; the official catalog describes the starters and feature scopes at [Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/getting-started.html).
 
-ServiceAccount của Pod phải có quyền đọc các nguồn thực sự được chọn trong namespace tương ứng, thông qua Role/RoleBinding hoặc cơ chế phân quyền phù hợp. Phạm vi đọc được cấu hình trong `sources` không tự tạo hoặc thu hẹp quyền RBAC của tài khoản đó.
+The Pod's ServiceAccount must have permission to read the actually selected sources in the corresponding namespace, via Role/RoleBinding or an appropriate authorization mechanism. The reading scope configured in `sources` does not automatically grant or narrow that account's RBAC permissions.
 
-### 3.3. Khai báo thứ tự nguồn
+### 3.3. Declaring source ordering
 
-Cấu hình `application.yml` của ứng dụng:
+The application's `application.yml` configuration:
 
 ```yaml
 spring:
@@ -128,37 +128,37 @@ checkout:
   retries: 1
 ```
 
-Đây là phương án Config Data; không đồng thời bật cơ chế bootstrap. Với nhánh 3.1, chọn các nguồn bằng `spring.cloud.kubernetes.config.sources`, thay vì tự ghép danh sách tên ConfigMap vào chuỗi `"kubernetes:"`. Xem [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+This is the Config Data approach; do not simultaneously enable the bootstrap mechanism. In the 3.1 branch, select sources via `spring.cloud.kubernetes.config.sources` instead of appending a list of ConfigMap names into the `"kubernetes:"` string. See [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-Các thiết lập giúp phép thử rõ ràng:
+Settings that keep the test clear:
 
-- Hai nguồn được chỉ định bằng tên, trong cùng namespace.
-- Không thêm tiền tố, để các khóa trùng có thể ghi đè nhau.
-- Tắt tìm ConfigMap bổ sung theo profile trong lượt cơ sở.
-- Tắt nguồn Secret để không có một nhóm nguồn khác tham gia phép thử.
-- Giá trị local `checkout.retries=1` giúp phân biệt cấu hình đóng gói với cấu hình import.
+- Both sources are specified by name, in the same namespace.
+- No prefix is added, so duplicate keys can override each other.
+- Profile-specific ConfigMap lookup is disabled during the baseline run.
+- Secret sources are disabled so no other source group participates in the test.
+- A local value `checkout.retries=1` helps distinguish packaged configuration from imported configuration.
 
-## 4. Thứ tự trong sources quyết định gì?
+## 4. What does the order in `sources` determine?
 
-### 4.1. Nguồn sau ưu tiên hơn với khóa trùng
+### 4.1. Later source takes precedence for duplicate keys
 
-Trong phạm vi các nguồn ConfigMap được khai báo như ví dụ, nguồn đứng sau có ưu tiên cao hơn nguồn đứng trước khi cùng cung cấp một khóa. Có thể đối chiếu cách xây dựng nguồn tổng hợp và thao tác thêm nguồn vào đầu chuỗi trong [ConfigMapPropertySourceLocator của nhánh 3.1.6](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.1.6/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapPropertySourceLocator.java).
+Within ConfigMap sources declared as in the example, a later source has higher precedence than an earlier source when both supply the same key. You can inspect how the composite source is constructed and how sources are prepended in [ConfigMapPropertySourceLocator in branch 3.1.6](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.1.6/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapPropertySourceLocator.java).
 
-Với thứ tự `platform-defaults` rồi `orders-overrides`, kết quả kỳ vọng ở lượt cơ sở:
+With the order `platform-defaults` then `orders-overrides`, the expected result in the baseline run is:
 
-| Khóa | Nguồn chung | Nguồn riêng | Giá trị hiệu lực dự kiến |
+| Key | Shared source | Service source | Expected effective value |
 | --- | --- | --- | --- |
-| `checkout.currency` | `VND` | Không định nghĩa | `VND` |
+| `checkout.currency` | `VND` | Undefined | `VND` |
 | `checkout.retries` | `2` | `5` | `5` |
 | `checkout.timeout` | `2s` | `3s` | `3s` |
-| `feature.audit` | `true` | Không định nghĩa | `true` |
-| `feature.express` | Không định nghĩa | `true` | `true` |
+| `feature.audit` | `true` | Undefined | `true` |
+| `feature.express` | Undefined | `true` | `true` |
 
-Điều chỉnh `checkout.retries` không làm mất toàn bộ nhóm `checkout` của nguồn chung. Với các khóa vô hướng trong ví dụ, những đường dẫn không bị nguồn ưu tiên cao hơn định nghĩa lại vẫn có thể được tra cứu từ nguồn thấp hơn.
+Adjusting `checkout.retries` does not discard the entire `checkout` group from the shared source. For scalar keys in the example, paths not redefined by a higher-priority source can still be resolved from a lower-priority source.
 
-### 4.2. Đảo thứ tự để chứng minh chính sách ghi đè
+### 4.2. Reversing the order to prove the override policy
 
-Chỉ đổi danh sách thành:
+Change only the list to:
 
 ```yaml
 sources:
@@ -166,33 +166,33 @@ sources:
   - name: platform-defaults
 ```
 
-Đoạn này thay thế đúng danh sách `spring.cloud.kubernetes.config.sources`, không phải một khóa `sources` mới ở cấp gốc.
+This snippet replaces the `spring.cloud.kubernetes.config.sources` list specifically, not a new `sources` key at the root level.
 
-Khi khởi động một Pod mới bằng cấu hình đã đổi, `checkout.retries` dự kiến thành `2`, `checkout.timeout` thành `2s`. Khóa `feature.express` vẫn có thể giữ `true` vì nguồn chung không định nghĩa khóa đó.
+When starting a new Pod with the changed configuration, `checkout.retries` is expected to become `2`, and `checkout.timeout` to become `2s`. The `feature.express` key can still remain `true` because the shared source does not define that key.
 
-Phép thử này cho thấy “nguồn sau thắng” áp dụng theo khóa. Nó không có nghĩa bỏ toàn bộ dữ liệu của nguồn trước.
+This test shows that "later source wins" applies per key. It does not mean discarding all data from the earlier source.
 
-### 4.3. Xem thứ tự như một phần của hợp đồng cấu hình
+### 4.3. Treat ordering as part of the configuration contract
 
-Nếu quy ước là “dịch vụ có quyền điều chỉnh mặc định nền tảng”, thứ tự nguồn cần được xem xét trong thay đổi triển khai như một thay đổi hành vi. Sắp xếp tên nguồn theo bảng chữ cái chỉ để danh sách trông đẹp có thể làm đảo chính sách ghi đè.
+If the convention is "the service may adjust platform defaults," source ordering must be reviewed in deployment changes as a behavioral change. Alphabetizing source names just to make a list look tidy can invert the override policy.
 
-Một cách ghi nhận hợp đồng:
+One way to document the contract:
 
-| Nguồn | Vai trò | Khóa được phép điều chỉnh |
+| Source | Role | Keys allowed to be adjusted |
 | --- | --- | --- |
-| `platform-defaults` | Giá trị chung cho nhiều dịch vụ | Cấu hình mặc định đã thống nhất |
-| `orders-overrides` | Điều chỉnh của dịch vụ đặt hàng | Chẳng hạn `checkout.retries`, `checkout.timeout` |
-| Biến môi trường triển khai | Điều chỉnh có lý do ở lần triển khai cụ thể | Một danh sách khóa được nhóm vận hành quản lý |
+| `platform-defaults` | Shared values for multiple services | Agreed default configuration |
+| `orders-overrides` | Orders service adjustments | For example `checkout.retries`, `checkout.timeout` |
+| Deployment environment variables | Justified adjustments for a specific deployment | A key list governed by operations |
 
-Danh sách được phép ghi đè là quy ước của hệ thống, không phải chức năng tự kiểm soát do `sources` cung cấp.
+The list of keys allowed to be overridden is a system convention, not an automated enforcement feature provided by `sources`.
 
-## 5. Ba tầng ưu tiên cần kiểm tra riêng
+## 5. Three precedence layers to inspect separately
 
-### 5.1. Tầng dữ liệu bên trong một ConfigMap
+### 5.1. Data layer inside a single ConfigMap
 
-Một ConfigMap có thể vừa chứa tài liệu YAML/properties, vừa chứa các cặp khóa riêng lẻ. Với cách xử lý được mô tả trong nhánh 3.1, các cặp khóa riêng lẻ có thể ghi đè giá trị từ tài liệu cùng nguồn; dữ liệu theo profile còn có quy tắc riêng. Xem [cách xử lý dữ liệu ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+A ConfigMap can contain both a YAML/properties document and standalone key pairs. With the handling described in branch 3.1, standalone key pairs can override values from a document in the same source; profile-specific data also has its own rules. See [ConfigMap data processing](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-Ví dụ thay ConfigMap chung bằng:
+For example, replace the shared ConfigMap with:
 
 ```yaml
 apiVersion: v1
@@ -211,42 +211,42 @@ data:
   checkout.retries: "6"
 ```
 
-Ở bên trong nguồn chung, ứng viên cho `checkout.retries` lúc này là `6`. Nhưng nếu nguồn riêng vẫn đứng sau và cung cấp `5`, giá trị hiệu lực giữa hai nguồn vẫn dự kiến là `5`.
+Inside the shared source, the candidate for `checkout.retries` is now `6`. However, if the service-specific source still comes later and supplies `5`, the effective value between the two sources is still expected to be `5`.
 
-| Bước xét | Giá trị cần phân biệt |
+| Evaluation step | Value to distinguish |
 | --- | --- |
-| Xử lý nội bộ `platform-defaults` | `checkout.retries=6` |
-| Xử lý `orders-overrides` | `checkout.retries=5` |
-| Chọn giữa hai nguồn theo thứ tự cơ sở | `checkout.retries=5` |
+| Internal processing of `platform-defaults` | `checkout.retries=6` |
+| Processing of `orders-overrides` | `checkout.retries=5` |
+| Choosing between the two sources by baseline order | `checkout.retries=5` |
 
-Do đó, quy tắc của một nguồn không tự trở thành quy tắc của toàn bộ môi trường.
+Therefore, rules inside a single source do not automatically become rules for the entire environment.
 
-### 5.2. Tầng các nguồn ConfigMap
+### 5.2. ConfigMap sources layer
 
-Đây là quan hệ đang được điều khiển bằng danh sách `sources`: nguồn chung trước, nguồn riêng sau. Để giải thích một kết quả, cần ghi nhận cả danh tính nguồn lẫn danh sách có thứ tự mà ứng dụng thực sự dùng.
+This is the relationship controlled by the `sources` list: shared source first, service source second. To explain a result, record both the source identities and the ordered list actually used by the application.
 
-Nếu source có namespace riêng, danh tính của nó bao gồm cả tên và namespace. Không chỉ ghi “đã đọc orders-overrides” khi cùng tên có thể tồn tại ở nhiều namespace.
+If a source has its own namespace, its identity includes both name and namespace. Do not just note "read orders-overrides" when the same name can exist in multiple namespaces.
 
-### 5.3. Tầng toàn bộ Environment
+### 5.3. Entire Environment layer
 
-Các nguồn ConfigMap chỉ là một phần của `Environment`. Trong cơ chế Config Data thông thường của Spring Boot, biến môi trường và đối số dòng lệnh có thể ghi đè giá trị từ Config Data. Xem [thứ tự nguồn cấu hình Spring Boot](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
+ConfigMap sources are only one part of `Environment`. In Spring Boot's standard Config Data mechanism, environment variables and command-line arguments can override values from Config Data. See [Spring Boot configuration source ordering](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
 
-Ví dụ thêm biến môi trường vào container rồi tạo Pod mới:
+For example, add an environment variable to the container and create a new Pod:
 
 ```yaml
 - name: CHECKOUT_RETRIES
   value: "9"
 ```
 
-Với cấu hình cơ sở không tiền tố, `checkout.retries` lúc này dự kiến là `9`, dù thứ tự hai ConfigMap vẫn đúng. Không sửa thứ tự `sources` để xử lý một override thực sự đến từ môi trường container.
+With the unprefixed baseline configuration, `checkout.retries` is now expected to be `9`, even though the order of the two ConfigMaps is still correct. Do not alter the `sources` order to handle an override that actually comes from the container environment.
 
-Cũng không mở rộng quy tắc “nguồn sau thắng” thành một bảng ưu tiên chung cho mọi đường bootstrap cũ, nguồn tùy biến hoặc nhóm dữ liệu khác.
+Also do not extrapolate the "later source wins" rule into a universal precedence table covering legacy bootstrap paths, custom sources, or other data groups.
 
-## 6. Dùng tiền tố khi cần giữ nhiều bộ giá trị
+## 6. Using prefixes when multiple value sets must be kept
 
-### 6.1. Tiền tố theo tên ConfigMap
+### 6.1. Prefixing by ConfigMap name
 
-Thay nhánh `config` trong cấu hình ứng dụng bằng:
+Replace the `config` branch in the application configuration with:
 
 ```yaml
 config:
@@ -260,9 +260,9 @@ config:
     - name: orders-overrides
 ```
 
-Đoạn này nằm dưới `spring.cloud.kubernetes`; vẫn giữ import Kubernetes và thiết lập Secret của ví dụ. Sử dụng lại hai ConfigMap ban đầu, chưa thêm khóa trực tiếp `checkout.retries: "6"` ở phần 5.
+This snippet sits under `spring.cloud.kubernetes`; keep the Kubernetes import and Secret settings from the example. Reuse the two original ConfigMaps without the direct `checkout.retries: "6"` key added in section 5.
 
-Các khóa liên quan trở thành:
+The relevant keys become:
 
 ```text
 platform-defaults.checkout.currency = VND
@@ -272,13 +272,13 @@ orders-overrides.checkout.retries = 5
 orders-overrides.checkout.timeout = 3s
 ```
 
-Hai giá trị retries cùng tồn tại vì tên đầy đủ đã khác nhau. Riêng `checkout.retries` không còn được hai ConfigMap này cung cấp dưới tên không tiền tố; nếu vẫn giữ local `checkout.retries=1`, lần tra cứu khóa không tiền tố có thể chỉ thấy giá trị local đó.
+Both retry values coexist because their full names now differ. Meanwhile, `checkout.retries` is no longer provided by these two ConfigMaps under its unprefixed name; if local `checkout.retries=1` remains, looking up the unprefixed key may only return that local value.
 
-Đây là lý do bật tiền tố xong mà bean cũ nhận giá trị dự phòng chưa chắc là lỗi đọc ConfigMap. Bean có thể vẫn đang hỏi tên thuộc tính trước khi đổi tiền tố.
+This is why an old bean receiving a fallback value after enabling prefixes is not necessarily a ConfigMap reading bug. The bean may still be querying the property name from before prefixes were added.
 
-### 6.2. Tiền tố tường minh để ổn định tên thuộc tính
+### 6.2. Explicit prefixes to stabilize property names
 
-Nếu không muốn tên ConfigMap Kubernetes trở thành một phần của hợp đồng cấu hình ứng dụng, đặt tiền tố riêng cho từng source:
+If you do not want the Kubernetes ConfigMap name to become part of the application configuration contract, set an explicit prefix per source:
 
 ```yaml
 config:
@@ -294,7 +294,7 @@ config:
       explicitPrefix: service
 ```
 
-Kết quả kỳ vọng:
+Expected result:
 
 ```text
 shared.checkout.currency = VND
@@ -304,21 +304,21 @@ service.checkout.retries = 5
 service.checkout.timeout = 3s
 ```
 
-Trong nhánh 3.1, `explicitPrefix` được khai báo ở mức từng source và ưu tiên hơn `useNameAsPrefix`; thiết lập `useNameAsPrefix` tại source cũng có thể ghi đè mặc định chung. Cú pháp và các ví dụ chính thức được mô tả trong [ConfigMap PropertySource: tiền tố nguồn](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+In branch 3.1, `explicitPrefix` is declared at each source and takes precedence over `useNameAsPrefix`; setting `useNameAsPrefix` on a source can also override the shared default. Official syntax and examples are described in [ConfigMap PropertySource: source prefixes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-Ví dụ đổi tên tài nguyên sang `orders-runtime-v2` nhưng vẫn dùng `explicitPrefix: service` cho phép giữ tên thuộc tính `service.checkout.retries`. Tuy vậy, việc đổi tên nguồn vẫn cần được triển khai và phân quyền đúng.
+For instance, renaming the resource to `orders-runtime-v2` while keeping `explicitPrefix: service` preserves the `service.checkout.retries` property name. Still, renaming the source must be deployed and authorized properly.
 
-### 6.3. Tiền tố không tạo kế thừa giữa hai bộ cấu hình
+### 6.3. Prefixes do not create inheritance between two configuration sets
 
-Trong ví dụ tách tiền tố, không có `service.checkout.currency` vì nguồn riêng không định nghĩa currency. Spring không tự hiểu rằng thiếu khóa này thì phải tìm `shared.checkout.currency`.
+In the prefix-splitting example, there is no `service.checkout.currency` because the service-specific source does not define currency. Spring does not automatically infer that when this key is missing it should look up `shared.checkout.currency`.
 
-Nếu nghiệp vụ cần một cấu hình checkout cuối cùng với giá trị mặc định và phần điều chỉnh, hãy dùng phương án cùng không gian tên có ghi đè. Nếu nghiệp vụ thật sự cần hai bộ cấu hình riêng, đăng ký các lớp binding hoặc phép đọc tương ứng với hai tiền tố.
+If business logic needs one final checkout configuration with defaults plus adjustments, use the shared-namespace override approach. If business logic genuinely needs two separate configuration sets, register binding classes or lookups matching the two prefixes.
 
-Không bật tiền tố chỉ để “hết cảnh báo trùng khóa” rồi giữ nguyên mọi consumer. Thay đổi tên thuộc tính cần đi cùng thay đổi điểm sử dụng.
+Do not enable prefixes just to "silence duplicate key warnings" while leaving all consumers unchanged. Changing property names must go hand in hand with updating consumption points.
 
-### 6.4. Kết hợp mặc định chung với ngoại lệ từng source
+### 6.4. Combining a shared default with per-source exceptions
 
-Ví dụ:
+Example:
 
 ```yaml
 config:
@@ -332,19 +332,19 @@ config:
       explicitPrefix: service
 ```
 
-Khi ghép đúng nhánh cấu hình, nguồn chung cung cấp khóa không tiền tố như `checkout.retries=2`; nguồn riêng cung cấp `service.checkout.retries=5`. Hai giá trị không còn ghi đè nhau.
+When configured on the right branch, the shared source provides unprefixed keys such as `checkout.retries=2`; the service source provides `service.checkout.retries=5`. The two values no longer override each other.
 
-Cũng cần tránh đặt cùng `explicitPrefix` cho hai bộ muốn độc lập. Nếu cả hai cùng dùng `explicitPrefix: service`, khóa `service.checkout.retries` vẫn trùng và lại cần quy tắc độ ưu tiên.
+Also avoid assigning the same `explicitPrefix` to two sets intended to be independent. If both use `explicitPrefix: service`, the `service.checkout.retries` key still collides and requires precedence rules again.
 
-Nếu hai ConfigMap cùng tên nằm ở hai namespace khác nhau, tiền tố theo tên có thể vẫn giống nhau. Dùng tiền tố tường minh khác nhau nếu cần phân biệt cả hai bộ trong cùng ứng dụng.
+If two ConfigMaps with the same name live in different namespaces, name-based prefixes can still collide. Use distinct explicit prefixes if both sets must be distinguished inside the same application.
 
-## 7. Khóa vô hướng, Map và List không nên được hiểu giống nhau
+## 7. Scalars, Maps, and Lists should not be understood identically
 
-Với các thuộc tính vô hướng như `checkout.retries`, bảng ở phần 4 cho thấy rõ giá trị theo từng khóa. Khi bind thành cấu trúc phức tạp, cần xem quy tắc của Spring Boot Binder, không chỉ hình dung hai tài liệu YAML được nối vào nhau.
+For scalar properties like `checkout.retries`, the table in section 4 clearly shows values per key. When binding to complex structures, inspect Spring Boot Binder rules rather than merely imagining two YAML documents concatenated together.
 
-Giả sử bổ sung dữ liệu dưới cùng nhánh `checkout` của hai ConfigMap ban đầu, vẫn dùng phương án không tiền tố.
+Suppose you add data under the same `checkout` branch of the two initial ConfigMaps, still using the unprefixed approach.
 
-Phần bổ sung trong nguồn chung:
+Addition in the shared source:
 
 ```yaml
 labels:
@@ -355,7 +355,7 @@ methods:
   - BANK
 ```
 
-Phần bổ sung trong nguồn riêng:
+Addition in the service source:
 
 ```yaml
 labels:
@@ -365,7 +365,7 @@ methods:
   - COD
 ```
 
-Các đoạn này nằm bên trong `checkout`; khi ghép vào tài liệu, giữ một mapping `checkout` duy nhất. Với binding phù hợp:
+These snippets go inside `checkout`; when adding them to the documents, keep a single `checkout` mapping. With matching binding:
 
 ```java
 package example.orders;
@@ -386,7 +386,7 @@ public record CheckoutProperties(
 }
 ```
 
-Đăng ký kiểu trên bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(CheckoutProperties.class)` trong ứng dụng. Trong các nguồn riêng biệt với độ ưu tiên như ví dụ, kỳ vọng đối tượng sau binding có:
+Register this type with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(CheckoutProperties.class)` in the application. Across separate sources with the precedence in the example, the bound object is expected to have:
 
 ```text
 labels.region = apac
@@ -395,25 +395,25 @@ labels.tier = gold
 methods = [COD]
 ```
 
-Đối với `Map`, các phần tử có thể được lấy từ nhiều nguồn và khóa trùng chịu độ ưu tiên. Đối với `List`, cấu hình ưu tiên cao thay thế danh sách, không tự nối `[COD]` vào `[CARD, BANK]`. Xem [Spring Boot: Merging Complex Types](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
+For `Map`, entries can come from multiple sources and duplicate keys follow precedence. For `List`, the higher-priority configuration replaces the list rather than appending `[COD]` onto `[CARD, BANK]`. See [Spring Boot: Merging Complex Types](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
 
-Khi xác minh danh sách, kiểm tra đối tượng đã bind. Việc lần lượt đọc các khóa phẳng có chỉ số không đủ để kết luận Binder đã ghép danh sách như thế nào. Cũng không áp quy tắc ghép map của ví dụ này cho mọi cấu trúc lồng nhau hoặc bộ tiền xử lý tùy biến.
+When verifying lists, inspect the bound object. Reading flat indexed keys one by one is not enough to conclude how the Binder merged the list. Also do not apply this example's map-merging behavior to all nested structures or custom preprocessors.
 
-Nếu cần danh sách cuối cùng gồm `CARD`, `BANK`, `COD`, khai báo đầy đủ danh sách mong muốn ở nguồn ghi đè hoặc thiết kế logic kết hợp rõ ràng trong ứng dụng.
+If the final list must contain `CARD`, `BANK`, `COD`, declare the full desired list in the overriding source or design explicit combining logic in the application.
 
-## 8. Các nguồn bổ sung có thể làm thay đổi kết quả
+## 8. Additional sources can change the result
 
-### 8.1. Nguồn theo profile
+### 8.1. Profile-specific sources
 
-Theo cấu hình nhánh 3.1, ứng dụng có thể tìm thêm ConfigMap theo profile, chẳng hạn nguồn `orders-overrides` đi kèm `orders-overrides-prod` khi profile `prod` hoạt động. Ví dụ cơ sở chủ động tắt cơ chế này bằng `includeProfileSpecificSources: false` để kiểm soát tập nguồn.
+Under branch 3.1 configuration, the application can look up extra ConfigMaps by profile, such as `orders-overrides` accompanied by `orders-overrides-prod` when the `prod` profile is active. The baseline example intentionally disables this mechanism with `includeProfileSpecificSources: false` to control the source set.
 
-Khi bật lại trong hệ thống thực tế, ghi nhận đầy đủ profile và các nguồn được đọc. Đừng chỉ nhìn hai dòng trong danh sách `sources` rồi giả định ứng dụng chỉ có đúng hai bộ dữ liệu đầu vào.
+When re-enabling it in a real system, record the full active profiles and loaded sources. Do not look only at two lines in the `sources` list and assume the application has strictly two input datasets.
 
-Cần phân biệt ConfigMap theo profile với tài liệu hoặc tệp cấu hình theo profile nằm bên trong cùng một ConfigMap. Chúng là các vị trí dữ liệu khác nhau, cần được đối chiếu theo cấu hình đang dùng.
+Distinguish profile-specific ConfigMaps from profile-specific documents or configuration files inside a single ConfigMap. They are different data locations and must be verified against the active configuration.
 
-### 8.2. Nguồn ở namespace khác
+### 8.2. Sources in different namespaces
 
-Ví dụ danh sách:
+List example:
 
 ```yaml
 config:
@@ -424,29 +424,29 @@ config:
       namespace: orders-prod
 ```
 
-Nguồn đầu dùng namespace chung `config-lab`; nguồn thứ hai chỉ định `orders-prod`. Namespace là một phần của danh tính nguồn. Cách xác định namespace và ghi đè từng nguồn được mô tả tại [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/namespace-resolution.html).
+The first source uses the shared namespace `config-lab`; the second specifies `orders-prod`. Namespace is part of a source's identity. Namespace resolution and per-source overrides are described at [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/namespace-resolution.html).
 
-ServiceAccount của Pod phải được cấp quyền ở nơi chứa từng nguồn. Chỉ định namespace trong cấu hình không tự cho phép đọc chéo namespace.
+The Pod's ServiceAccount must be granted permissions where each source resides. Specifying a namespace in configuration does not automatically grant cross-namespace read access.
 
-Nếu cơ chế lựa chọn nguồn có thể trả về nhiều tài nguyên, không dùng thứ tự trả về của Kubernetes API như một hợp đồng ghi đè nghiệp vụ. Với các nguồn có vai trò khác nhau, ưu tiên biểu diễn rõ danh tính, thứ tự và tiền tố cần thiết.
+If a source selection mechanism can return multiple resources, do not rely on the Kubernetes API return order as a business override contract. For sources with distinct roles, prefer explicitly expressing identity, order, and any needed prefixes.
 
-### 8.3. Nguồn Secret
+### 8.3. Secret sources
 
-Ví dụ cơ sở tắt Secret. Nếu mở cả hai nhóm nguồn, không suy rằng “Secret chắc chắn ưu tiên hơn vì nhạy cảm hơn”. Tài liệu Spring Cloud Kubernetes 3.1 nêu ConfigMap có ưu tiên cao hơn Secret khi cùng cung cấp thuộc tính. Xem [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/order_of_configMaps_and_secrets.html).
+The baseline example disables Secrets. If both source groups are enabled, do not assume "Secrets definitely take precedence because they are more sensitive." Spring Cloud Kubernetes 3.1 documentation states that ConfigMaps have higher precedence than Secrets when both provide a property. See [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/order_of_configMaps_and_secrets.html).
 
-Không cố xử lý quan hệ giữa hai nhóm này bằng cách đảo riêng danh sách ConfigMap. Thiết kế tên khóa và trách nhiệm dữ liệu rõ ràng để cấu hình không nhạy cảm không vô tình che mất thuộc tính dự kiến lấy từ Secret.
+Do not try to manage the relationship between these two groups solely by reordering the ConfigMap list. Design key names and data responsibilities clearly so non-sensitive configuration never accidentally shadows a property intended to come from a Secret.
 
-Một giá trị bí mật vẫn phải được kiểm tra theo cách tránh xuất nội dung ra log hoặc endpoint chẩn đoán.
+A secret value must still be verified in a way that avoids exposing its contents to logs or diagnostic endpoints.
 
-## 9. Phân biệt xung đột hợp lệ với dữ liệu đầu vào sai
+## 9. Distinguishing valid conflicts from invalid input data
 
-### 9.1. Trùng giữa nguồn khác nhau
+### 9.1. Overlap across different sources
 
-`platform-defaults` và `orders-overrides` cùng định nghĩa `checkout.retries` là xung đột hợp lệ nếu chủ ý cho phép điều chỉnh. Cần có quy tắc nguồn nào thắng và cách kiểm chứng.
+`platform-defaults` and `orders-overrides` both defining `checkout.retries` is a valid conflict if adjustments are intentionally allowed. You need a rule for which source wins and a way to verify it.
 
-### 9.2. Lặp cùng khóa trong một mapping YAML
+### 9.2. Repeating the same key within a single YAML mapping
 
-Đoạn sau là ví dụ không nên viết:
+The following snippet is an example not to write:
 
 ```yaml
 checkout:
@@ -454,25 +454,25 @@ checkout:
   retries: 5
 ```
 
-Đây là khóa mapping bị lặp trong cùng tài liệu, không phải hai nguồn có độ ưu tiên. YAML yêu cầu khóa mapping duy nhất; parser có thể báo lỗi thay vì thực hiện một chính sách override như mong muốn. Xem [đặc tả YAML 1.2.2](https://yaml.org/spec/1.2.2/).
+This is a duplicate mapping key within the same document, not two sources with precedence. YAML requires unique mapping keys; the parser can fail rather than performing an intended override policy. See the [YAML 1.2.2 specification](https://yaml.org/spec/1.2.2/).
 
-### 9.3. Giá trị rỗng hoặc null để cố xóa cấu hình
+### 9.3. Empty or null values to try deleting configuration
 
-Đừng coi một giá trị rỗng hoặc `null` trong nguồn sau là giao thức xóa phổ quát cho mọi dữ liệu ở nguồn trước. Việc phân tích, tra cứu, chuyển kiểu và binding có thể tạo kết quả khác với kỳ vọng xóa.
+Do not treat an empty value or `null` in a later source as a universal delete protocol for data in an earlier source. Parsing, lookup, type conversion, and binding can produce outcomes different from an expected deletion.
 
-Nếu cần tắt tính năng, thiết kế một khóa bật/tắt có ý nghĩa rõ ràng. Nếu cần thay thế cấu trúc danh sách, cung cấp cấu trúc cuối cùng theo quy tắc binding đã chọn. Nếu một giá trị bắt buộc phải có, thêm validation phù hợp ở lớp cấu hình.
+If a feature needs to be turned off, design an explicit toggle key with clear meaning. If a list structure needs replacement, provide the final structure according to the chosen binding rules. If a value must be present, add appropriate validation in the configuration layer.
 
-### 9.4. Nguồn thiếu hoặc lỗi truy cập
+### 9.4. Missing sources or access errors
 
-Khi nguồn riêng không đọc được, một số giá trị chung có thể vẫn tạo cảm giác ứng dụng hoạt động bình thường. Ngược lại, validation nghiệp vụ có thể vẫn đạt vì nguồn chung cung cấp giá trị hợp lệ nhưng không đúng cấu hình triển khai mong muốn.
+When the service-specific source fails to load, some shared values can still give the impression that the application is running normally. Conversely, business validation might still pass because the shared source supplies valid values, yet not the intended deployment configuration.
 
-Phân biệt lỗi truy cập nguồn, sự tồn tại của tài nguyên, tính hợp lệ của giá trị và việc nguồn bắt buộc đã tham gia đúng chính sách. Không dùng `fail-fast` như bằng chứng duy nhất cho cả bốn điều kiện.
+Distinguish source access errors, resource existence, value validity, and whether mandatory sources participated according to policy. Do not use `fail-fast` as sole proof for all four conditions.
 
-## 10. Xác minh kết quả trong ứng dụng
+## 10. Verifying results in the application
 
-### 10.1. Đọc một danh sách khóa đã biết
+### 10.1. Reading a known list of keys
 
-Đoạn chẩn đoán sau áp dụng cho phương án không tiền tố và các ConfigMap cơ sở. Đặt lớp trong package được ứng dụng quét, rồi bật profile `merge-lab` khi thực hành:
+The following diagnostic snippet applies to the unprefixed approach and the baseline ConfigMaps. Place the class in a package scanned by the application, then enable the `merge-lab` profile during practice:
 
 ```java
 package example.orders;
@@ -507,9 +507,9 @@ public class MergeDiagnostics {
 }
 ```
 
-Đoạn mã chỉ in các khóa không nhạy cảm đã được chọn trước. `getRequiredProperty` tránh dùng fallback để che mất việc thiếu khóa trong lượt thử. Nó không chứng minh giá trị đã đến từ đúng nguồn nếu nhiều nguồn cùng cung cấp giá trị đó.
+The snippet prints only preselected non-sensitive keys. `getRequiredProperty` avoids using a fallback that could hide a missing key during the test run. It does not prove the value came from the right source if multiple sources supply the same value.
 
-Kỳ vọng với thứ tự cơ sở và không override từ bên ngoài:
+Expected output with the baseline ordering and no external overrides:
 
 ```text
 checkout.currency=VND
@@ -519,51 +519,51 @@ feature.audit=true
 feature.express=true
 ```
 
-Nếu thử tiền tố, đổi danh sách khóa chẩn đoán theo tên đầy đủ tương ứng. Không dùng kết quả của khóa không tiền tố để kết luận nguồn có tiền tố đã nạp hay chưa.
+If testing prefixes, update the diagnostic key list to the corresponding full names. Do not use results from unprefixed keys to conclude whether a prefixed source was loaded.
 
-### 10.2. Đối chiếu nguồn đang thắng
+### 10.2. Verifying the winning source
 
-Khi Actuator `env` đã được cho phép truy cập trong phạm vi quản trị, có thể hỏi một khóa, chẳng hạn `GET /actuator/env/checkout.retries`. Xem nguồn được chọn và những nguồn khác có ứng viên cho cùng khóa; metadata `origin` có thể có hoặc không tùy nguồn. Tham khảo [Actuator Environment API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env.retrieving-single-property).
+When Actuator `env` is permitted for administrative access, you can query a single key, such as `GET /actuator/env/checkout.retries`. Inspect the selected source and other sources holding candidates for the same key; `origin` metadata may or may not be present depending on the source. Refer to [Actuator Environment API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env.retrieving-single-property).
 
-Giữ chính sách che dữ liệu và quyền truy cập endpoint của ứng dụng. Không cần xuất toàn bộ Environment để điều tra một khóa.
+Maintain data-masking policies and endpoint access controls for the application. There is no need to dump the entire Environment to investigate one key.
 
-Khi có nhiều replica, cố định một Pod và ghi lại namespace, UID, image cùng thời điểm đọc. So sánh bằng chứng của cùng tiến trình để tránh nhầm dữ liệu giữa các lần rollout.
+With multiple replicas, pin to one Pod and record its namespace, UID, image, and timestamp when reading. Compare evidence from the same process to avoid mixing data across rollouts.
 
-### 10.3. Giá trị hiệu lực khác với giá trị bean đang giữ
+### 10.3. Effective value differs from the value held by a bean
 
-Sau khi thay đổi nguồn, kiểm tra riêng Environment và đối tượng đã bind. Bean có thể đã nhận giá trị ở thời điểm trước đó hoặc sao chép nó vào trạng thái riêng. Một nguồn mới xuất hiện không tự chứng minh mọi consumer đã nhận dữ liệu mới.
+After changing sources, check Environment and the bound object separately. A bean may have captured its value earlier or copied it into internal state. A new source appearing does not prove every consumer received the new data.
 
-Với List/Map, quan sát đối tượng cấu hình đã bind như phần 7; với thuộc tính vô hướng, đối chiếu giá trị và nguồn đang thắng.
+For List/Map, inspect the bound configuration object as in section 7; for scalar properties, cross-check the value and the winning source.
 
-## 11. Cập nhật nhiều nguồn và giữ tính nhất quán
+## 11. Updating multiple sources and maintaining consistency
 
-Nếu sửa `platform-defaults` rồi mới sửa `orders-overrides`, hai thay đổi là các cập nhật tài nguyên riêng. Không mặc định một lần nạp lại hoặc refresh sẽ nhìn thấy chúng như một giao dịch nguyên tử.
+If you edit `platform-defaults` and then edit `orders-overrides`, the two changes are separate resource updates. Do not assume a single reload or refresh will observe them as an atomic transaction.
 
-Ví dụ nguồn chung chuyển sang hợp đồng timeout mới nhưng nguồn riêng vẫn giữ giá trị theo hợp đồng cũ. Mỗi ConfigMap có thể hợp lệ khi xét riêng, trong khi tổ hợp nhất thời không đáp ứng giả định của ứng dụng.
+For example, the shared source moves to a new timeout contract while the service source still holds a value under the old contract. Each ConfigMap may be valid on its own, while the temporary combination fails the application's assumptions.
 
-Một quy trình triển khai có thể giảm rủi ro bằng cách:
+A deployment process can reduce risk by:
 
-- Giữ tương thích khi thay đổi mặc định dùng chung.
-- Gắn phiên bản hoặc marker không nhạy cảm cho các bộ cấu hình liên quan.
-- Kiểm tra tổ hợp trước khi triển khai và xác định cách quay lại cả tập nguồn.
-- Khi cần, dùng các tài nguyên có tên theo phiên bản và cập nhật tham chiếu trong một lần rollout được kiểm soát.
+- Keeping changes to shared defaults backward-compatible.
+- Tagging related configuration sets with versions or non-sensitive markers.
+- Testing combinations before deployment and defining how to roll back the entire source set.
+- When needed, using versioned resource names and updating references in a controlled rollout.
 
-Configuration Watcher có thể phát thông báo thay đổi qua HTTP refresh hoặc Spring Cloud Bus theo cấu hình. Cơ chế đó không thay thế việc xác định thứ tự ghi đè, hợp đồng dữ liệu hay khả năng bean cập nhật. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can broadcast change notifications via HTTP refresh or Spring Cloud Bus depending on configuration. That mechanism does not replace defining override ordering, data contracts, or bean refresh capability. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong bài thực hành chỉ xét nạp ban đầu, dùng Pod mới sau mỗi thay đổi để giữ cách kiểm chứng nhất quán. Nếu kiểm tra refresh, theo dõi riêng sự kiện, dữ liệu trong tiến trình và giá trị consumer sử dụng.
+In a practice exercise covering only initial loading, start a new Pod after each change to keep verification consistent. If testing refresh, track events, in-process data, and the values consumed separately.
 
-## 12. Thực hành theo các thay đổi đơn lẻ
+## 12. Practicing with single-factor changes
 
-| Lượt | Thay đổi so với dữ liệu cơ sở | Kết quả cần kiểm chứng |
+| Run | Change relative to baseline data | Result to verify |
 | --- | --- | --- |
-| A | Nguồn chung trước, nguồn riêng sau | `checkout.retries=5`, currency vẫn là `VND` |
-| B | Chỉ đảo thứ tự hai source | `checkout.retries=2`, `feature.express` vẫn được cung cấp |
-| C | Khôi phục thứ tự; thêm `CHECKOUT_RETRIES=9` | Environment chọn `9` từ nguồn bên ngoài ConfigMap |
-| D | Bỏ override; thêm khóa trực tiếp `6` trong nguồn chung | Ứng viên nguồn chung là `6`, giá trị cuối vẫn là `5` |
-| E | Khôi phục dữ liệu; bật tiền tố theo tên cho cả hai | Hai khóa retries có tiền tố cùng tồn tại |
-| F | Dùng `explicitPrefix: shared` và `explicitPrefix: service` | Tên thuộc tính ổn định theo tiền tố tường minh; không tự dự phòng chéo |
-| G | Bổ sung Map/List, trở lại phương án không tiền tố | Map giữ phần tử không trùng; List bind theo quy tắc thay thế |
+| A | Shared source first, service source second | `checkout.retries=5`, currency remains `VND` |
+| B | Reverse only the order of the two sources | `checkout.retries=2`, `feature.express` is still provided |
+| C | Restore order; add `CHECKOUT_RETRIES=9` | Environment picks `9` from outside the ConfigMaps |
+| D | Remove override; add direct key `6` in shared source | Shared source candidate is `6`, final value remains `5` |
+| E | Restore data; enable name-based prefix for both | Both prefixed retries keys coexist |
+| F | Use `explicitPrefix: shared` and `explicitPrefix: service` | Property names stay stable via explicit prefix; no automatic cross-fallback |
+| G | Add Map/List, revert to unprefixed approach | Map keeps non-overlapping entries; List binds with replacement semantics |
 
-Trước mỗi lượt, khôi phục những điều kiện không thuộc phép thử đó. Ghi lại danh sách nguồn có thứ tự, cờ tiền tố, profile, các override bên ngoài, Pod được quan sát và kết quả thực tế.
+Before each run, restore conditions outside that test's scope. Record the ordered source list, prefix flags, profiles, external overrides, observed Pod, and actual result.
 
-Một thay đổi cấu hình nhiều nguồn chỉ dễ kiểm soát khi giải thích được ba điều: tại sao các nguồn cùng tham gia, tại sao một khóa được phép ghi đè và consumer đang hỏi đúng tên thuộc tính nào. Thứ tự nguồn và tiền tố cần phản ánh các quyết định đó một cách rõ ràng.
+A multi-source configuration change is controllable only when you can explain three things: why those sources participate together, why a key is allowed to be overridden, and which exact property name the consumer is querying. Source ordering and prefixes should reflect those decisions clearly.

@@ -1,21 +1,21 @@
-# Phân biệt module logic trong một ứng dụng với module Gradle
+# Distinguishing Logical Modules Within an Application from Gradle Modules
 
-Khi thiết kế một ứng dụng Spring Boot theo hướng modular monolith, ta thường chia ứng dụng thành các phần như `catalog`, `orders` và `inventory`. Spring Modulith xem những phần này là **application module** (module logic của ứng dụng). Trong khi đó, Gradle cũng có khái niệm **project module** (module Gradle) để chia một bản build thành nhiều project.
+When designing a Spring Boot application as a modular monolith, we often divide the application into parts such as `catalog`, `orders`, and `inventory`. Spring Modulith treats these parts as **application modules** (logical modules of the application). Meanwhile, Gradle also has the concept of a **project module** (Gradle module) for splitting a build into multiple projects.
 
-Hai khái niệm cùng được gọi là “module”, nhưng trả lời hai câu hỏi khác nhau:
+Both concepts are called “modules,” yet they answer two different questions:
 
-- **Module logic của Spring Modulith:** chức năng nghiệp vụ nào thuộc về phần nào của ứng dụng, phần nào được phép phụ thuộc vào phần nào và API nào được công khai?
-- **Module Gradle:** mã nguồn nào được biên dịch trong project nào, project nào phụ thuộc vào project nào và bản build tạo ra những artifact nào?
+- **Spring Modulith logical module:** which business functionality belongs to which part of the application, which parts are allowed to depend on which parts, and which APIs are exposed?
+- **Gradle module:** which source code is compiled in which project, which project depends on which project, and which artifacts does the build produce?
 
-Hiểu rõ khác biệt này giúp ta thiết kế ranh giới nghiệp vụ trước, sau đó mới quyết định có cần tách cấu trúc build hay không.
+Understanding this difference clearly helps us design business boundaries first, and only then decide whether to split the build structure.
 
-## 1. Module logic trong Spring Modulith là gì?
+## 1. What Is a Logical Module in Spring Modulith?
 
-Module logic là một đơn vị tổ chức mã nguồn theo năng lực nghiệp vụ hoặc trách nhiệm của ứng dụng. Ví dụ, một hệ thống bán hàng có thể có các module `catalog` quản lý sản phẩm, `orders` xử lý đơn hàng và `inventory` quản lý tồn kho.
+A logical module is a unit of code organization centered on a business capability or application responsibility. For example, a sales system might have `catalog` for managing products, `orders` for handling orders, and `inventory` for managing stock.
 
-Các module này vẫn thuộc **một ứng dụng Spring Boot**. Chúng thường chạy trong cùng tiến trình, cùng JVM và được triển khai cùng ứng dụng. Việc chia module tạo ra ranh giới kiến trúc bên trong ứng dụng; nó không tự tạo ra service hay tiến trình độc lập.
+These modules still belong to **a single Spring Boot application**. They typically run in the same process, the same JVM, and are deployed together with the application. Splitting into modules creates architectural boundaries inside the application; it does not by itself create independent services or processes.
 
-Spring Modulith mặc định suy ra module từ cấu trúc package. Nếu package gốc của ứng dụng là `com.example.shop`, các package con trực tiếp như `catalog`, `orders` và `inventory` được nhận diện là những application module.
+By default, Spring Modulith infers modules from the package structure. If the application's root package is `com.example.shop`, direct subpackages such as `catalog`, `orders`, and `inventory` are recognized as application modules.
 
 ```text
 com.example.shop
@@ -35,13 +35,13 @@ com.example.shop
         └── StockRepository.java
 ```
 
-Trong ví dụ này, `catalog`, `orders` và `inventory` là ba module logic. Các package con như `catalog.internal` và `orders.internal` chứa chi tiết triển khai của module tương ứng.
+In this example, `catalog`, `orders`, and `inventory` are three logical modules. Subpackages such as `catalog.internal` and `orders.internal` contain the implementation details of the corresponding modules.
 
-### API công khai và phần triển khai nội bộ
+### Public API and Internal Implementation
 
-Theo quy ước mặc định của Spring Modulith, các kiểu dữ liệu nằm trực tiếp trong package gốc của module tạo nên API mà module khác có thể sử dụng. Các package con được xem là phần nội bộ. Vì vậy, module `orders` có thể gọi `ProductCatalog` trong package `catalog`, nhưng không nên truy cập trực tiếp `ProductEntity` hoặc repository nội bộ của `catalog`.
+By Spring Modulith's default convention, types located directly in a module's root package form the API that other modules can use. Subpackages are treated as internal parts. Thus, the `orders` module can call `ProductCatalog` in the `catalog` package, but should not directly access `ProductEntity` or internal repositories of `catalog`.
 
-Ví dụ, module `orders` sử dụng API của `catalog`:
+For example, the `orders` module uses `catalog`'s API:
 
 ```java
 package com.example.shop.orders.internal;
@@ -58,18 +58,18 @@ class OrderService {
 }
 ```
 
-Thiết kế này giữ quyền sở hữu dữ liệu và cách triển khai bên trong module `catalog`. Module `orders` chỉ biết hợp đồng mà `catalog` công khai, nhờ đó `catalog` có thể thay đổi cách lưu trữ hoặc xử lý mà ít ảnh hưởng đến bên gọi.
+This design keeps data ownership and implementation details inside the `catalog` module. The `orders` module only knows the contract exposed by `catalog`, allowing `catalog` to change how it stores or processes data with minimal impact on callers.
 
-Nếu cần công khai một API nằm trong package con, ta có thể đánh dấu package đó bằng `@NamedInterface`:
+If you need to expose an API located in a subpackage, you can mark that package with `@NamedInterface`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.shop.catalog.api;
 ```
 
-Khi đó, `catalog::api` là một named interface mà module khác có thể phụ thuộc vào. Việc mở một named interface nên là quyết định có chủ đích: package được mở trở thành một phần hợp đồng mà module sở hữu cần duy trì.
+Then `catalog::api` is a named interface that other modules can depend on. Opening a named interface should be an intentional decision: the exposed package becomes part of the contract that the owning module must maintain.
 
-Ta cũng có thể khai báo các module được phép phụ thuộc trong `@ApplicationModule`, đặt ở `package-info.java` của module cần giới hạn:
+You can also declare allowed module dependencies in `@ApplicationModule`, placed in `package-info.java` of the module to be constrained:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -78,13 +78,13 @@ Ta cũng có thể khai báo các module được phép phụ thuộc trong `@Ap
 package com.example.shop.orders;
 ```
 
-Khai báo này thể hiện `orders` được phép dùng API mặc định của `catalog` và named interface `api` của `inventory`. Tên module và tên named interface phải khớp với cấu trúc ứng dụng thực tế.
+This declaration states that `orders` is allowed to use the default API of `catalog` and the `api` named interface of `inventory`. Module names and named interface names must match the actual application structure.
 
-## 2. Module Gradle là gì?
+## 2. What Is a Gradle Module?
 
-Module Gradle thường được gọi chính xác hơn là **Gradle subproject** trong một multi-project build. Nó là một đơn vị của hệ thống build, có thể có file cấu hình riêng, source set, dependency và các task biên dịch hoặc đóng gói riêng.
+A Gradle module is more accurately referred to as a **Gradle subproject** in a multi-project build. It is a unit of the build system that can have its own configuration file, source sets, dependencies, and compilation or packaging tasks.
 
-Một build nhiều project có thể khai báo các project trong `settings.gradle`:
+A multi-project build can declare projects in `settings.gradle`:
 
 ```groovy
 rootProject.name = 'shop'
@@ -92,7 +92,7 @@ rootProject.name = 'shop'
 include(':catalog', ':orders', ':inventory')
 ```
 
-Mỗi project có thể có `build.gradle` riêng. Ví dụ, project `orders` khai báo phụ thuộc vào project `catalog`:
+Each project can have its own `build.gradle`. For example, the `orders` project declares a dependency on the `catalog` project:
 
 ```groovy
 dependencies {
@@ -100,31 +100,31 @@ dependencies {
 }
 ```
 
-Gradle dùng khai báo này để xây dựng đồ thị phụ thuộc của bản build. Tùy plugin và cấu hình, mỗi project có thể tạo ra JAR hoặc artifact khác. Gradle quản lý việc biên dịch, classpath, thứ tự task, đóng gói và các cơ chế tối ưu build.
+Gradle uses this declaration to construct the build dependency graph. Depending on plugins and configuration, each project may produce a JAR or another artifact. Gradle manages compilation, classpaths, task ordering, packaging, and build optimization mechanisms.
 
-Một Gradle project không mặc nhiên là một ứng dụng độc lập. Ví dụ, ứng dụng Spring Boot ở project `app` có thể phụ thuộc vào các project thư viện `catalog`, `orders` và `inventory`; khi đóng gói, các thư viện này vẫn có thể được đưa vào cùng một Spring Boot executable JAR và chạy trong cùng tiến trình.
+A Gradle project is not inherently a standalone application. For example, a Spring Boot application in the `app` project can depend on library projects `catalog`, `orders`, and `inventory`; when packaged, these libraries can still be bundled into the same Spring Boot executable JAR and run in the same process.
 
-Gradle hiểu quan hệ giữa các project trong bản build. Nó không tự biết `orders` là nghiệp vụ đơn hàng, package nào là API công khai của `catalog`, hay `orders` có đang truy cập nhầm phần nội bộ của `catalog` hay không. Những quy tắc kiến trúc ở cấp package cần được mô hình hóa và kiểm tra bằng công cụ phù hợp, chẳng hạn Spring Modulith.
+Gradle understands the relationships between projects in the build. It does not inherently know that `orders` is the order business area, which package is `catalog`'s public API, or whether `orders` is mistakenly accessing internal parts of `catalog`. Package-level architectural rules must be modeled and verified with an appropriate tool, such as Spring Modulith.
 
-## 3. So sánh hai loại module
+## 3. Comparing the Two Kinds of Modules
 
-| Tiêu chí | Module logic của Spring Modulith | Module Gradle |
+| Criterion | Spring Modulith Logical Module | Gradle Module |
 |---|---|---|
-| Câu hỏi chính | Ứng dụng được chia theo trách nhiệm và ranh giới nghiệp vụ như thế nào? | Mã nguồn được chia thành những project build nào? |
-| Được mô tả bằng | Chủ yếu là package; có thể bổ sung `@ApplicationModule` và `@NamedInterface` | Các project được khai báo trong `settings.gradle` và cấu hình bằng build script |
-| Phạm vi | Kiến trúc bên trong một ứng dụng | Cấu trúc của bản build |
-| Ranh giới quan trọng | API công khai, package nội bộ và hướng phụ thuộc giữa application module | Quan hệ phụ thuộc project, classpath, task và artifact |
-| Cách kiểm chứng | `ApplicationModules.verify()` kiểm tra các quy tắc module đã mô hình hóa | Gradle kiểm tra và thực thi đồ thị phụ thuộc cùng các quy tắc build |
-| Kết quả triển khai | Không tự tạo artifact hoặc tiến trình riêng | Có thể tạo JAR hoặc artifact riêng tùy plugin và cấu hình |
+| Primary question | How is the application divided by business responsibilities and boundaries? | Which build projects is the source code split into? |
+| Described by | Primarily packages; optionally `@ApplicationModule` and `@NamedInterface` | Projects declared in `settings.gradle` and configured via build scripts |
+| Scope | Architecture inside an application | Structure of the build |
+| Key boundaries | Public API, internal packages, and dependency direction between application modules | Project dependency relationships, classpaths, tasks, and artifacts |
+| How it is verified | `ApplicationModules.verify()` verifies the modeled module rules | Gradle verifies and executes the dependency graph and build rules |
+| Deployment output | Does not automatically create separate artifacts or processes | Can produce separate JARs or artifacts depending on plugins and configuration |
 
-Điểm cần nhớ là **ranh giới package và ranh giới project không đồng nhất**. Khi nhiều application module cùng nằm trong một Gradle project, trình biên dịch Java vẫn có thể nhìn thấy các lớp `public` giữa chúng. Gradle không tự ngăn một lớp trong `orders` import lớp nội bộ của `catalog`. Spring Modulith giúp phát hiện loại vi phạm kiến trúc đó khi ta chạy kiểm chứng module.
+The point to remember is that **package boundaries and project boundaries are not identical**. When multiple application modules live inside the same Gradle project, the Java compiler can still see `public` classes across them. Gradle does not automatically stop a class in `orders` from importing an internal class of `catalog`. Spring Modulith helps detect that kind of architectural violation when we run module verification.
 
-## 4. Một Gradle project có thể chứa nhiều module logic
+## 4. A Single Gradle Project Can Contain Multiple Logical Modules
 
-Đây là cách tổ chức phổ biến khi xây dựng modular monolith. Ta giữ một project Gradle cho ứng dụng Spring Boot, nhưng chia package thành nhiều application module:
+This is a common organization when building a modular monolith. We keep a single Gradle project for the Spring Boot application while dividing packages into multiple application modules:
 
 ```text
-shop/                         # Một Gradle project
+shop/                         # A single Gradle project
 ├── build.gradle
 └── src/main/java/com/example/shop/
     ├── ShopApplication.java
@@ -133,14 +133,14 @@ shop/                         # Một Gradle project
     └── inventory/            # Application module
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- Gradle xem toàn bộ mã nguồn trên là một project để biên dịch và đóng gói ứng dụng.
-- Spring Modulith nhận diện ba module logic từ các package `catalog`, `orders` và `inventory`.
-- Các module có thể được kiểm tra về chu trình phụ thuộc, truy cập package nội bộ và những giới hạn phụ thuộc đã khai báo.
-- Ứng dụng vẫn có thể được triển khai như một modular monolith duy nhất.
+- Gradle treats all of the source code above as one project to compile and package the application.
+- Spring Modulith identifies three logical modules from the `catalog`, `orders`, and `inventory` packages.
+- Modules can be checked for dependency cycles, internal package access, and declared dependency restrictions.
+- The application can still be deployed as a single modular monolith.
 
-Ta có thể thêm một bài kiểm tra kiến trúc để xác minh mô hình module:
+You can add an architectural test to verify the module model:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -155,11 +155,11 @@ class ModularityTests {
 }
 ```
 
-Khi chạy test, Spring Modulith phân tích cấu trúc ứng dụng và báo lỗi nếu phát hiện vi phạm các quy tắc module mà mô hình đang áp dụng. Nhờ đó, ranh giới kiến trúc được kiểm tra tự động trong quy trình build, dù ta chưa tách các module thành Gradle project riêng.
+When the test runs, Spring Modulith analyzes the application structure and reports an error if violations of the module rules enforced by the model are detected. As a result, architectural boundaries are verified automatically in the build pipeline even before splitting modules into separate Gradle projects.
 
-## 5. Khi nào nên tách thành nhiều Gradle project?
+## 5. When Should You Split into Multiple Gradle Projects?
 
-Ta có thể chọn ánh xạ gần một-một giữa application module và Gradle project:
+You can choose a roughly one-to-one mapping between application modules and Gradle projects:
 
 ```text
 Gradle build: shop
@@ -169,42 +169,42 @@ Gradle build: shop
 └── :inventory
 ```
 
-Cách này có thể hữu ích khi các phần cần được biên dịch hoặc tái sử dụng độc lập, có dependency ở cấp project cần quản lý chặt, có quy trình phát hành artifact riêng, hoặc bản build đủ lớn để việc tách project đem lại lợi ích rõ ràng.
+This approach can be useful when parts need to be compiled or reused independently, have project-level dependencies requiring tight management, have separate artifact release workflows, or when the build is large enough that splitting projects brings clear benefits.
 
-Tuy nhiên, tách Gradle project làm tăng số lượng build script, cấu hình dependency và quy ước phối hợp giữa các project. Nó cũng không thay thế việc thiết kế API nghiệp vụ. Nếu một Gradle project `orders` phụ thuộc trực tiếp vào quá nhiều chi tiết nội bộ của `catalog`, việc đặt chúng ở hai project riêng chưa chắc đã tạo ra một ranh giới nghiệp vụ tốt.
+However, splitting Gradle projects increases the number of build scripts, dependency configurations, and coordination conventions across projects. It also does not replace business API design. If an `orders` Gradle project directly depends on too many internal details of `catalog`, placing them in two separate projects will not necessarily create a good business boundary.
 
-Có thể dùng các dấu hiệu sau để quyết định:
+You can use the following signals to decide:
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Appropriate Direction |
 |---|---|
-| Muốn nhóm code theo nghiệp vụ, công khai API rõ ràng và kiểm tra chiều phụ thuộc | Bắt đầu bằng application module của Spring Modulith |
-| Muốn giữ một ứng dụng triển khai duy nhất, nhưng có nhiều ranh giới nghiệp vụ | Một Gradle project chứa nhiều application module thường đã đủ |
-| Cần biên dịch, tái sử dụng hoặc phát hành một phần mã nguồn như artifact riêng | Cân nhắc tách thành Gradle project |
-| Chỉ muốn tạo thêm thư mục hoặc package có tên module | Chưa đủ lý do để tạo Gradle project mới |
+| Want to group code by business area, expose clear APIs, and verify dependency direction | Start with Spring Modulith application modules |
+| Want to keep a single deployable application while having multiple business boundaries | A single Gradle project containing multiple application modules is usually sufficient |
+| Need to compile, reuse, or release part of the codebase as a separate artifact | Consider splitting into a Gradle project |
+| Simply want to create additional directories or packages named after modules | Not enough reason to create a new Gradle project |
 
-Một hướng đi thực tế là bắt đầu với một Gradle project và xác định các application module theo năng lực nghiệp vụ. Khi có nhu cầu build hoặc phân phối độc lập được chứng minh, ta mới cân nhắc chuyển một phần mã nguồn sang Gradle project riêng. Sau khi tách, vẫn cần giữ mô hình API và quy tắc phụ thuộc ở cấp ứng dụng.
+A practical approach is to start with a single Gradle project and define application modules around business capabilities. Only when a need for independent building or distribution is demonstrated should you consider moving part of the codebase to its own Gradle project. After splitting, you still need to preserve the API model and dependency rules at the application level.
 
-## 6. Đừng nhầm với Java Platform Module System
+## 6. Do Not Confuse with the Java Platform Module System
 
-Java còn có **module của JPMS** (Java Platform Module System), thường được khai báo trong `module-info.java` bằng các chỉ thị như `requires` và `exports`. JPMS quy định module Java phụ thuộc và công khai package nào ở cấp nền tảng Java.
+Java also has **JPMS modules** (Java Platform Module System), typically declared in `module-info.java` using directives such as `requires` and `exports`. JPMS governs which packages a Java module depends on and exports at the Java platform level.
 
-Ba khái niệm có mục đích khác nhau:
+The three concepts serve different purposes:
 
-- Spring Modulith application module mô tả ranh giới kiến trúc và nghiệp vụ trong ứng dụng Spring.
-- Gradle project module mô tả cách tổ chức và xây dựng source code trong build.
-- JPMS module mô tả module ở cấp hệ thống module của Java.
+- A Spring Modulith application module describes architectural and business boundaries inside a Spring application.
+- A Gradle project module describes how source code is organized and built within a build.
+- A JPMS module describes a module at the Java module system level.
 
-Một dự án có thể dùng Gradle mà không dùng JPMS; cũng có thể tổ chức nhiều application module của Spring Modulith trong một Gradle project. Không nên suy ra rằng có package module của Spring Modulith thì phải có `module-info.java`, hoặc mỗi Gradle project phải tương ứng với một tiến trình chạy riêng.
+A project can use Gradle without using JPMS; it can also organize multiple Spring Modulith application modules inside a single Gradle project. Do not infer that having Spring Modulith module packages requires `module-info.java`, or that each Gradle project must correspond to a separate runtime process.
 
-## 7. Cách suy nghĩ khi thiết kế
+## 7. How to Think When Designing
 
-Khi bắt đầu một modular monolith, hãy xác định các năng lực nghiệp vụ và quyền sở hữu dữ liệu trước. Với mỗi application module, làm rõ API mà module công khai, package nào là nội bộ và module nào được phép phụ thuộc vào nó. Sau đó dùng `ApplicationModules.of(ShopApplication.class).verify()` để đưa các quy tắc này vào kiểm tra tự động.
+When starting a modular monolith, identify business capabilities and data ownership first. For each application module, clarify which API the module exposes, which packages are internal, and which modules are allowed to depend on it. Then use `ApplicationModules.of(ShopApplication.class).verify()` to put these rules under automated checks.
 
-Tiếp theo, xem xét nhu cầu build: liệu một Gradle project duy nhất có đáp ứng được việc biên dịch, kiểm thử và đóng gói không? Nếu có, giữ cấu trúc build đơn giản và dùng Spring Modulith để bảo vệ ranh giới logic. Nếu cần artifact hoặc chu trình build độc lập, hãy tách Gradle project dựa trên nhu cầu đó và tiếp tục kiểm chứng kiến trúc ứng dụng.
+Next, evaluate build needs: can a single Gradle project handle compilation, testing, and packaging? If yes, keep the build structure simple and use Spring Modulith to guard logical boundaries. If independent artifacts or build cycles are needed, split Gradle projects based on that need and continue verifying the application architecture.
 
-Hãy ghi nhớ hai câu hỏi khi đọc một cấu trúc dự án:
+Keep two questions in mind when reading a project structure:
 
-1. **Ranh giới nghiệp vụ nằm ở đâu?** Đây là câu hỏi về application module của Spring Modulith.
-2. **Ranh giới biên dịch và đóng gói nằm ở đâu?** Đây là câu hỏi về Gradle project.
+1. **Where are the business boundaries?** This is a question about Spring Modulith application modules.
+2. **Where are the compilation and packaging boundaries?** This is a question about Gradle projects.
 
-Trả lời riêng hai câu hỏi này giúp tránh việc đồng nhất tên gọi “module” với cùng một loại ranh giới, đồng thời cho phép kiến trúc nghiệp vụ và cấu trúc build phát triển theo nhu cầu thực tế của ứng dụng.
+Answering these two questions separately avoids conflating the word “module” with a single type of boundary, while allowing business architecture and build structure to evolve according to the application's actual needs.

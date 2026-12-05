@@ -1,10 +1,10 @@
-# Ngoại lệ firewall có phạm vi cùng kiểm thử hồi quy
+# Scoped Firewall Exceptions and Regression Testing
 
-## 1. Tại sao ngoại lệ firewall phải có phạm vi?
+## 1. Why must a firewall exception be scoped?
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, người học đã gặp `StrictHttpFirewall`, các lớp bảo vệ CSRF/CORS, security headers, CSP, HSTS và quản lý session. Trong sản phẩm thực tế, một số ứng dụng legacy có thể yêu cầu một biểu diễn URL, HTTP method hoặc host mà `StrictHttpFirewall` mặc định từ chối.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, learners have encountered `StrictHttpFirewall`, CSRF/CORS protections, security headers, CSP, HSTS, and session management. In real products, some legacy applications may require a URL representation, HTTP method, or host that `StrictHttpFirewall` rejects by default.
 
-Ví dụ một trang catalog cũ dùng Spring MVC matrix variables:
+For example, a legacy catalog page using Spring MVC matrix variables:
 
 ```http
 GET /legacy/catalog/42;color=red HTTP/1.1
@@ -12,158 +12,158 @@ Host: legacy.example.test
 Accept: text/html
 ```
 
-Dấu chấm phẩy `;` trong path có thể bị `StrictHttpFirewall` từ chối theo mặc định. Team muốn giữ tương thích cho đúng tính năng catalog cũ, nhưng **không muốn** tất cả đường dẫn trên `/admin/**`, `/accounts/**` hay mọi API khác bắt đầu chấp nhận semicolon.
+The `;` character in the path can be rejected by default by `StrictHttpFirewall`. The team wants to preserve compatibility for that exact legacy catalog feature, yet **does not want** all paths under `/admin/**`, `/accounts/**`, or every other API to start accepting semicolons.
 
-Bản năng thường gặp:
+A common reflex:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 firewall.setAllowSemicolon(true);
 ```
 
-Đoạn code này thay đổi chính sách của **instance firewall**; nó không tự giới hạn ngoại lệ chỉ với `/legacy/catalog/**`. Trong cấu hình Servlet thông thường, `FilterChainProxy` sử dụng một `HttpFirewall` trước khi chọn `SecurityFilterChain`, vì vậy một setter trên firewall chung có thể mở phạm vi chấp nhận request **trước tất cả chains** do proxy đó quản lý.
+This code changes the policy of the **firewall instance**; it does not automatically restrict the exception to `/legacy/catalog/**`. In standard Servlet configuration, `FilterChainProxy` uses a single `HttpFirewall` before selecting `SecurityFilterChain`, so a setter on the shared firewall widens request acceptance **before all chains** managed by that proxy.
 
-Bài học có hai mục tiêu song song:
+This lesson has two parallel goals:
 
-1. **Thiết kế ngoại lệ tối thiểu:** chỉ mở representation thật sự cần, trong vùng tin cậy được xác minh, với owner và thời hạn rõ ràng.
-2. **Kiểm thử hồi quy:** chứng minh request hợp lệ mới hoạt động **và** request đáng ngờ ngoài phạm vi vẫn bị từ chối; phân quyền, CSRF, CORS, session và response headers không bị suy yếu.
+1. **Minimal exception design:** open only the truly needed representation, inside a verified trust zone, with an explicit owner and expiration.
+2. **Regression testing:** prove the newly allowed valid request works **and** out-of-scope suspicious requests remain rejected; authorization, CSRF, CORS, sessions, and response headers must not be weakened.
 
-**Nguyên tắc trung tâm:** một ngoại lệ được đánh giá thành công không phải vì “request `400` biến mất”, mà vì *use case được cho phép hoạt động trong khi ranh giới bảo mật còn lại vẫn được giữ nguyên*.
+**Central principle:** an exception is judged successful not because "the `400` request went away", but because *the permitted use case works while the remaining security boundary stays intact*.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt ngoại lệ theo **ký tự/representation**, theo **HTTP method**, theo **host**, theo **service** và theo **route**.
-2. Giải thích tại sao `securityMatcher("/legacy/**")` không tự giới hạn một setter của `StrictHttpFirewall`.
-3. Ưu tiên sửa client/URL contract hoặc cô lập một service trước khi nới firewall toàn cục.
-4. Thiết kế chính sách có điều kiện mà không tin raw URL chưa chuẩn hóa như một identity đã xác thực.
-5. Hiểu những giới hạn và rủi ro của một `HttpFirewall` decorator chọn delegate theo host/route.
-6. Tạo ma trận positive/negative tests, including authorization, CSRF, CORS, redirect, HTTP methods, session và proxy.
-7. Sử dụng JUnit, `FilterChainProxy`, MockMvc và phép thử HTTP trên môi trường được cho phép.
-8. Gắn metrics, canary deployment, expiration date và rollback vào vòng đời ngoại lệ.
-9. Không sao chép trực tiếp Servlet firewall config sang Reactive/WebFlux.
+1. Distinguish exceptions by **character/representation**, **HTTP method**, **host**, **service**, and **route**.
+2. Explain why `securityMatcher("/legacy/**")` does not automatically scope a `StrictHttpFirewall` setter.
+3. Prioritize fixing the client/URL contract or isolating a service before relaxing a global firewall.
+4. Design conditional policies without trusting unnormalized raw URLs as verified identities.
+5. Understand the limits and risks of an `HttpFirewall` decorator selecting delegates by host/route.
+6. Build positive/negative test matrices, including authorization, CSRF, CORS, redirects, HTTP methods, sessions, and proxies.
+7. Use JUnit, `FilterChainProxy`, MockMvc, and HTTP tests in authorized environments.
+8. Tie metrics, canary deployments, expiration dates, and rollbacks into an exception's lifecycle.
+9. Avoid copying Servlet firewall configs directly into Reactive/WebFlux.
 
-## 2. Đầu tiên cần xác định “ngoại lệ” cụ thể là gì
+## 2. First define specifically what the "exception" is
 
-Một đề xuất “cho phép request cũ” chưa đủ để review. Hãy ghi đầy đủ:
+A proposal to "allow old requests" is insufficient for review. Document thoroughly:
 
-| Câu hỏi | Ví dụ câu trả lời rõ ràng |
+| Question | Example clear answer |
 | --- | --- |
-| **Request nào** cần hoạt động? | `GET /legacy/catalog/{id};color={red|blue}`. |
-| **Tại host nào**? | Chỉ `legacy.example.test`. |
-| **Method nào**? | `GET`; HEAD và OPTIONS được xem xét riêng. |
-| **Tại sao cần**? | Client catalog cũ đã phát hành URLs chứa matrix variable. |
-| **Representation được thêm**? | Dấu `;` literal với grammar ràng buộc. |
-| **Representation vẫn cấm**? | `%2F`, `%5C`, `%25`, `..`, `//`, method lạ, untrusted Host. |
-| **Thời hạn**? | Đến khi client migration hoàn tất, có ngày review. |
-| **Owner**? | Team catalog + security reviewer + owner ingress. |
-| **Test bằng chứng**? | Bản ghi unit/integration/staging regression, negative cases. |
-| **Rollback**? | Revert policy và routing sau khi traffic legacy dừng. |
+| **Which request** needs to work? | `GET /legacy/catalog/{id};color={red|blue}`. |
+| **On which host**? | `legacy.example.test` only. |
+| **Which method**? | `GET`; HEAD and OPTIONS evaluated separately. |
+| **Why is it needed**? | Legacy catalog clients already issued URLs with matrix variables. |
+| **Added representation**? | Literal `;` with constrained grammar. |
+| **Representations still banned**? | `%2F`, `%5C`, `%25`, `..`, `//`, unfamiliar methods, untrusted Hosts. |
+| **Expiration**? | Until client migration completes, with a review date. |
+| **Owner**? | Catalog team + security reviewer + ingress owner. |
+| **Test evidence**? | Unit/integration/staging regression records, negative cases. |
+| **Rollback**? | Revert policy and routing once legacy traffic stops. |
 
-Hãy phân biệt thêm **phạm vi ngoại lệ**:
+Further distinguish the **scope of the exception**:
 
-- **Loại input:** chỉ semicolon, không mở encoded slash.
-- **Method:** chỉ GET, không vô tình hỗ trợ DELETE.
-- **Host:** chỉ hostname đã có ingress/TLS được kiểm soát.
-- **Route:** chỉ endpoint có business contract được phép dùng matrix variable.
-- **Service/deployment:** ưu tiên một ứng dụng hoặc listener riêng.
-- **Principal/resource:** dù URL hợp lệ, vẫn phải kiểm tra quyền.
-- **Thời gian:** ngoại lệ là nợ kỹ thuật có lịch thu hồi.
+- **Input type:** semicolons only, do not open encoded slashes.
+- **Method:** GET only, do not accidentally enable DELETE.
+- **Host:** only hostnames with controlled ingress/TLS.
+- **Route:** only endpoints with a business contract permitted to use matrix variables.
+- **Service/deployment:** prefer a separate application or listener.
+- **Principal/resource:** even with valid URLs, permissions still must be checked.
+- **Duration:** an exception is technical debt with a retirement schedule.
 
-Nếu không xác định được phạm vi và negative cases, **chưa nên thay default firewall**.
+If scope and negative cases cannot be defined, **do not alter the default firewall yet**.
 
-## 3. Một instance firewall không tương đương một security chain
+## 3. One firewall instance is not equivalent to one security chain
 
-### 3.1. Vị trí trong pipeline Servlet
+### 3.1. Position in the Servlet pipeline
 
 ```mermaid
 flowchart TD
     A["HTTP client"] --> B["Gateway / WAF / reverse proxy"]
-    B --> C["Servlet parser và filters"]
+    B --> C["Servlet parser and filters"]
     C --> D["DelegatingFilterProxy"]
     D --> E["FilterChainProxy"]
-    E --> F["Một HttpFirewall cho proxy"]
-    F --> G{"Request bị firewall từ chối?"}
-    G -->|Có| R["RequestRejectedException"]
+    E --> F["One HttpFirewall for the proxy"]
+    F --> G{"Request rejected by firewall?"}
+    G -->|Yes| R["RequestRejectedException"]
     R --> RR["RequestRejectedHandler / HTTP error"]
-    G -->|Không| H["FirewalledRequest"]
-    H --> I{"Chọn SecurityFilterChain"}
+    G -->|No| H["FirewalledRequest"]
+    H --> I{"Select SecurityFilterChain"}
     I --> J["/legacy/** chain"]
     I --> K["/admin/** chain"]
     I --> L["fallback chain"]
-    J --> M["Authorization và handler"]
+    J --> M["Authorization and handler"]
     K --> M
     L --> M
     M --> N["Response"]
 ```
 
-`HttpFirewall` tham gia vào `FilterChainProxy` **trước bước chọn `SecurityFilterChain`**. Vì thế:
+`HttpFirewall` participates in `FilterChainProxy` **before selecting `SecurityFilterChain`**. Therefore:
 
 ```java
 @Bean
 SecurityFilterChain legacyChain(HttpSecurity http)
         throws Exception {
     http.securityMatcher("/legacy/**");
-    // Không có API tự động để đặt một StrictHttpFirewall
-    // riêng chỉ cho securityMatcher này.
+    // There is no automatic API to attach a separate StrictHttpFirewall
+    // solely for this securityMatcher.
     return http.build();
 }
 ```
 
-Một `SecurityFilterChain` có thể có rule authorization khác, nhưng điều đó **không tạo một `StrictHttpFirewall` instance riêng theo matcher**. Tương tự, `@GetMapping("/legacy/catalog/**")` chỉ quy định route MVC, không thu hẹp ngoại lệ trước chain selection.
+A `SecurityFilterChain` can define separate authorization rules, yet that **does not create a per-matcher `StrictHttpFirewall` instance**. Likewise, `@GetMapping("/legacy/catalog/**")` only defines MVC routing, not narrowing exceptions before chain selection.
 
-### 3.2. Vì sao đặt kiểm tra trong controller là quá muộn?
+### 3.2. Why is putting checks inside the controller too late?
 
-Nếu firewall đã được nới toàn cục để request qua được, một controller chỉ dành cho catalog dù viết validation hoàn hảo cũng **không ngăn** các endpoints khác nhận được representation mới trước khi authorization và routing.
+If the firewall is relaxed globally so requests pass, a catalog-only controller with perfect validation **cannot prevent** other endpoints from receiving the new representation before authorization and routing.
 
-Ngược lại, nếu firewall vẫn strict và đã từ chối semicolon, controller catalog **không thể dùng annotation để bắt lại** request bị chặn rồi cho qua. Tầng kiểm tra có vị trí riêng.
+Conversely, if the firewall stays strict and already rejected semicolons, the catalog controller **cannot use annotations to intercept** a blocked request and let it pass. Inspection layers hold distinct positions.
 
-### 3.3. Một custom filter không tự giải quyết vấn đề
+### 3.3. A custom filter does not solve the problem on its own
 
-`HttpSecurity.addFilterBefore(...)` thêm filter vào **chain đã chọn**. Nếu ngoại lệ phải được áp tại `HttpFirewall` trước khi matcher chạy, một filter sau lựa chọn chain không phải giải pháp tương đương.
+`HttpSecurity.addFilterBefore(...)` inserts a filter into an **already selected chain**. If an exception must apply at `HttpFirewall` before matchers run, a post-chain-selection filter is not an equivalent solution.
 
-Tránh thêm filter tự decode/rewrite URL sau security matching; nó có thể thay resource identity **sau khi rule quyền đã được quyết định**.
+Avoid adding filters that decode/rewrite URLs after security matching; they can change resource identity **after permission rules were already decided**.
 
-## 4. Những lựa chọn thiết kế, từ ưu tiên đến phức tạp
+## 4. Design options, from preferred to complex
 
-| Phương án | Phạm vi tác động | Khi nên chọn | Rủi ro |
+| Option | Blast radius | When to choose | Risks |
 | --- | --- | --- | --- |
-| **Sửa client/URL contract** | Không nới firewall | Có quyền nâng client hoặc chuyển ID chứa ký tự đặc biệt sang query/body | Cần quản lý rollout của clients. |
-| **Redirect alias URL hợp lệ** | Route alias cụ thể | URL cũ đã được framework chấp nhận và có mapping rõ | Method/caching/redirect loop nếu làm sai. |
-| **Cô lập legacy service/virtual host** | Một deployment hoặc trust boundary | Legacy feature thật sự cần quy tắc khác | Tăng chi phí vận hành, cần ingress/Host/TLS/CORS policy rõ. |
-| **Một firewall decorator chọn chính sách** | Theo host/route nếu chọn được an toàn | Chỉ khi không thể cô lập và đã có security review | Chọn nhầm policy trước validation, parsing ambiguity. |
-| **Nới `StrictHttpFirewall` toàn cục** | Toàn `FilterChainProxy` | Chỉ khi mọi endpoints thực sự cùng chấp nhận representation đó | Tăng attack surface trên admin/login/API. |
-| **Đổi sang `DefaultHttpFirewall`** | Chính sách matching trên toàn proxy | Trường hợp legacy có đánh giá chuyên sâu | Khác semantics với strict, không phải biện pháp sửa URL. |
-| **`setUnsafeAllowAnyHttpMethod(true)`** | Bỏ kiểm tra method | Không khuyến nghị cho web app thông thường | HTTP verb tampering/XST và surface rộng. |
+| **Fix client/URL contract** | No firewall relaxation | Can upgrade clients or move special-char IDs to query/body | Requires managing client rollout. |
+| **Redirect valid alias URLs** | Specific alias route | Old URL is already accepted by framework with clear mapping | Method/caching/redirect loops if wrong. |
+| **Isolate legacy service/virtual host** | One deployment or trust boundary | Legacy feature genuinely needs different rules | Operational overhead; needs clear ingress/Host/TLS/CORS policies. |
+| **Firewall decorator selecting policy** | Per host/route if selectable safely | Only when isolation is impossible and security review passed | Picking wrong policy before validation; parsing ambiguity. |
+| **Relax `StrictHttpFirewall` globally** | Entire `FilterChainProxy` | Only when all endpoints truly accept that representation | Widens attack surface on admin/login/APIs. |
+| **Switch to `DefaultHttpFirewall`** | Matching policy across proxy | Deeply reviewed legacy cases | Different semantics from strict; not a URL repair tool. |
+| **`setUnsafeAllowAnyHttpMethod(true)`** | Disables method checks | Not recommended for ordinary web apps | HTTP verb tampering/XST and wide surface. |
 
-**Thứ tự khuyến nghị:** sửa contract → tách service → chính sách có điều kiện được chứng minh → ngoại lệ global chỉ khi thật sự hợp lý. Không biến bảng này thành “cứ có lỗi `400` thì thử phương án cuối”.
+**Recommended order:** fix contract → isolate service → proven conditional policy → global exception only when truly justified. Never turn this table into "whenever a `400` appears, jump to the bottom option".
 
-## 5. Ví dụ 1: sửa hợp đồng để không cần ngoại lệ
+## 5. Example 1: fix the contract to avoid needing an exception
 
-Use case: ID tài nguyên có thể chứa dấu `/`, vì thế client muốn gọi:
+Use case: resource IDs can contain `/`, so clients try calling:
 
 ```text
 GET /files/teamA%2Freport2026
 ```
 
-Đây là vấn đề quan trọng với `setAllowUrlEncodedSlash(true)`: encoded slash có thể bị proxy/container decode và làm các tầng hiểu khác ranh giới path segments.
+This is a major concern for `setAllowUrlEncodedSlash(true)`: encoded slashes can be decoded by proxies/containers, causing layers to disagree on path segment boundaries.
 
-Một thiết kế khác:
+Alternative design:
 
 ```http
 GET /files/by-id?id=teamA%2Freport2026 HTTP/1.1
 Host: app.example.test
 ```
 
-Hoặc dùng opaque ID:
+Or use an opaque ID:
 
 ```http
 GET /files/9b7c2a1d HTTP/1.1
 Host: app.example.test
 ```
 
-Trên backend:
+On the backend:
 
 ```java
 @GetMapping("/files/{opaqueId}")
@@ -180,15 +180,15 @@ ResponseEntity<?> download(
 }
 ```
 
-Đây là **khung nghiệp vụ minh họa**: `FileRecord`, repository và service do dự án định nghĩa. Điều quan trọng là **resource authorization áp trên record đã được xác định**, không dựa vào chuỗi path được decode nhiều lần.
+This is an **illustrative business skeleton**: `FileRecord`, repository, and service are project-defined. What matters is **resource authorization runs on the resolved record**, not on a multi-decoded path string.
 
-Khi thay đổi API, cần migration plan, backward compatibility window và kiểm thử các clients cũ, nhưng đây thường là hướng bền vững hơn nới encoded separators cho toàn ứng dụng.
+Changing APIs requires a migration plan, backward-compatibility window, and testing legacy clients, yet is usually far more sustainable than opening encoded separators application-wide.
 
-## 6. Ví dụ 2: cô lập ngoại lệ ở service riêng
+## 6. Example 2: isolating the exception in a dedicated service
 
-Giả sử UI hiện đại phục vụ tại `app.example.test`, còn legacy catalog buộc dùng matrix variables tại `legacy.example.test`.
+Suppose the modern UI is served at `app.example.test`, while the legacy catalog must use matrix variables at `legacy.example.test`.
 
-Topology dự kiến:
+Target topology:
 
 ```text
 app.example.test
@@ -197,12 +197,12 @@ app.example.test
 
 legacy.example.test
     -> legacy-catalog-service
-       -> StrictHttpFirewall (chỉ setAllowSemicolon(true))
-       -> chỉ cung cấp catalog routes
-       -> authentication/authorization/CSRF theo threat model riêng
+       -> StrictHttpFirewall (only setAllowSemicolon(true))
+       -> exposes only catalog routes
+       -> authentication/authorization/CSRF per its own threat model
 ```
 
-### 6.1. Cấu hình của service legacy
+### 6.1. Legacy service configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -216,65 +216,65 @@ class LegacyCatalogFirewallConfig {
     StrictHttpFirewall httpFirewall() {
         StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-        // Ngoại lệ chỉ tồn tại trong deployment legacy.
+        // Exception exists solely in the legacy deployment.
         firewall.setAllowSemicolon(true);
 
         firewall.setAllowedHostnames(host ->
             host != null &&
             host.equalsIgnoreCase("legacy.example.test"));
 
-        // Các kiểm tra encoded slash, backslash, percent,
-        // URL normalization và HTTP methods giữ default.
+        // Keep defaults for encoded slash, backslash, percent,
+        // URL normalization, and HTTP methods.
         return firewall;
     }
 }
 ```
 
-**Giới hạn phạm vi ở đây đến từ topology**, không phải từ setter `setAllowSemicolon`. Bên trong legacy service, semicolon vẫn có thể xuất hiện trên các routes khác; vì vậy service phải chỉ expose routes cần thiết và có deny-by-default authorization.
+**Scope containment here comes from topology**, not from the `setAllowSemicolon` setter. Inside the legacy service, semicolons can still appear on other routes; thus the service must expose only needed routes and keep deny-by-default authorization.
 
-### 6.2. Cấu hình ingress phải thật sự cô lập
+### 6.2. Ingress configuration must genuinely isolate
 
-Ingress cần xác minh Host/virtual host, TLS certificate, routing, trusted forwarding và network exposure:
+Ingress must enforce Host/virtual host, TLS certificates, routing, trusted forwarding, and network exposure:
 
-- `app.example.test` chỉ tới modern service.
-- `legacy.example.test` chỉ tới legacy-catalog service.
-- Unknown Host/SNI bị từ chối theo chính sách edge.
-- Backend ports không mở trực tiếp cho bên ngoài để bypass ingress.
-- Không tin `X-Forwarded-Host` do client tự gửi.
-- Không dùng wildcard routing khiến legacy domain đến nhầm modern admin endpoints.
-- Response cache/cookie/session scope tách đúng service/host.
+- `app.example.test` routes only to the modern service.
+- `legacy.example.test` routes only to the legacy-catalog service.
+- Unknown Host/SNI is rejected per edge policy.
+- Backend ports are not exposed directly externally to bypass ingress.
+- Client-supplied `X-Forwarded-Host` is never trusted.
+- Wildcard routing must not let the legacy domain reach modern admin endpoints.
+- Response cache/cookie/session scopes remain separated per service/host.
 
-Chỉ viết `setAllowedHostnames` không thể thay thế cấu hình mạng. Host do client đưa vào là dữ liệu cần được ingress xử lý tại trust boundary.
+Writing `setAllowedHostnames` alone cannot replace network configuration. Client-supplied Hosts must be handled at the ingress trust boundary.
 
-### 6.3. Không dùng host để suy quyền tenant
+### 6.3. Do not use host to infer tenant permissions
 
-Một người có quyền vào `legacy.example.test` vẫn phải được authentication/authorization kiểm tra với catalog resources. Host validation là bước định tuyến, không phải bằng chứng principal có quyền đọc hoặc sửa bất kỳ product nào.
+Someone permitted to reach `legacy.example.test` still must pass authentication/authorization for catalog resources. Host validation is a routing gate, not proof that the principal may read or edit any product.
 
-## 7. Ví dụ 3: ngoại lệ có điều kiện trong cùng Servlet app — chỉ để học cách review
+## 7. Example 3: conditional exception in the same Servlet app — solely to learn how to review
 
-Trong trường hợp không thể tách service, có thể xây một `HttpFirewall` decorator chọn giữa **hai `StrictHttpFirewall` instances**: instance mặc định và instance được nới **một** rule.
+When service separation is impossible, you could build an `HttpFirewall` decorator choosing between **two `StrictHttpFirewall` instances**: the default instance and an instance with **one** relaxed rule.
 
-Đây là kỹ thuật **nâng cao, có rủi ro cao hơn tách deployment**:
+This is an **advanced technique carrying higher risk than deployment isolation**:
 
-- Chọn delegate diễn ra **trước khi strict firewall kiểm tra đầy đủ URL**.
-- Raw path/Servlet path có thể đã bị parser hoặc proxy thay đổi.
-- Nếu điều kiện match lỏng lẻo, client có thể tự đưa request đáng ngờ vào nhánh nới.
-- `getFirewalledResponse(HttpServletResponse)` không nhận request, nên không thể chọn response policy theo path bằng interface đơn thuần.
-- Cần tests đúng Servlet container và ingress, không chỉ tests Java.
+- Delegate selection happens **before the strict firewall fully inspects the URL**.
+- Raw path/Servlet path may already have been altered by the parser or proxy.
+- If the matching condition is loose, clients can steer suspicious requests into the relaxed branch.
+- `getFirewalledResponse(HttpServletResponse)` takes no request, so response policy cannot be chosen per path via that interface alone.
+- Requires tests against the real Servlet container and ingress, not just Java unit tests.
 
-Để giữ minh họa **dễ kiểm tra, cố tình hạn chế**, ví dụ chỉ nhận:
+To keep the illustration **auditable and deliberately narrow**, the example accepts only:
 
 ```text
 Host: legacy.example.test
 Method: GET
 Context path: ""
 Servlet mapping: root
-Path: /legacy/catalog/<1..8 chữ số>;color=red|blue
+Path: /legacy/catalog/<1..8 digits>;color=red|blue
 ```
 
-Đường đi có `%`, backslash, slash thừa, dấu chấm hoặc các values khác **không đủ điều kiện**. Phạm vi hẹp này minh họa nguyên tắc, không phải production library có thể copy cho mọi topology.
+Paths containing `%`, backslashes, extra slashes, dots, or other values **are ineligible**. This tight scope illustrates the principle, not a copy-paste production library for every topology.
 
-### 7.1. Bộ định tuyến firewall theo điều kiện minh bạch
+### 7.1. Transparent conditional firewall router
 
 ```java
 import java.util.Locale;
@@ -296,8 +296,8 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
     private static final Set<String> APPROVED_HOSTS =
         Set.of("app.example.test", LEGACY_HOST);
 
-    // Regex chính xác trên dạng path mà deployment đã chốt.
-    // Không nhận percent encoding, dot segment, slash thừa.
+    // Exact regex on the path shape finalized for the deployment.
+    // Rejects percent encoding, dot segments, extra slashes.
     private static final Pattern LEGACY_CATALOG_PATH =
         Pattern.compile(
             "^/legacy/catalog/[1-9][0-9]{0,7};color=(red|blue)$");
@@ -309,7 +309,7 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
         new StrictHttpFirewall();
 
     public ScopedMatrixFirewall() {
-        // Giữ rule Host tại cả hai delegates.
+        // Enforce Host rules on both delegates.
         this.standard.setAllowedHostnames(
             this::isApprovedHost);
 
@@ -317,7 +317,7 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
             host -> host != null &&
                 LEGACY_HOST.equalsIgnoreCase(host));
 
-        // Chỉ nới semicolon trên delegate matrix.
+        // Relax semicolon only on the matrix delegate.
         this.matrix.setAllowSemicolon(true);
     }
 
@@ -339,8 +339,8 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
             return false;
         }
 
-        // Ví dụ chỉ hỗ trợ context root và servlet mapping
-        // đã được xác nhận. Khác cấu hình thì fail closed.
+        // Example supports only verified context root and
+        // servlet mapping. Other configs fail closed.
         if (!"".equals(request.getContextPath()) ||
                 request.getPathInfo() != null) {
             return false;
@@ -349,7 +349,7 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
         String uri = request.getRequestURI();
         String servletPath = request.getServletPath();
 
-        // Chỉ dùng cùng representation đã kiểm chứng.
+        // Accept only the exact verified representation.
         return uri != null &&
             uri.equals(servletPath) &&
             LEGACY_CATALOG_PATH.matcher(uri).matches();
@@ -370,34 +370,34 @@ public final class ScopedMatrixFirewall implements HttpFirewall {
     public HttpServletResponse getFirewalledResponse(
             HttpServletResponse response) {
 
-        // Hai delegates đều là StrictHttpFirewall.
-        // Dùng một response policy chung.
+        // Both delegates are StrictHttpFirewall.
+        // Use a single shared response policy.
         return standard.getFirewalledResponse(response);
     }
 }
 ```
 
-**Cảnh báo quan trọng:** ví dụ này giả định ingress đã xác nhận Host và Servlet parser trả `requestURI`/`servletPath` đúng hợp đồng. Nếu một component normalize raw request-target trước đó, matcher chỉ biết representation **sau normalization**. Nó không thể chứng minh request gốc của client đã có dạng “sạch”. Trong production, hãy ưu tiên tách service hoặc có security review riêng, test trên đúng container/gateway và bổ sung guards theo topology thật.
+**Important warning:** this example assumes ingress verified the Host and the Servlet parser produces `requestURI`/`servletPath` matching the contract. If an earlier component normalizes raw request-targets, the matcher sees only the **post-normalization** representation. It cannot prove the client originally sent a "clean" request. In production, prefer service isolation or a dedicated security review, test on the real container/gateway, and add guards matching real topology.
 
-### 7.2. Điều kiện match phải fail closed
+### 7.2. Match conditions must fail closed
 
-Với code trên:
+With the code above:
 
-| Case | Chọn delegate | Kỳ vọng |
+| Case | Chosen delegate | Expectation |
 | --- | --- | --- |
-| GET, legacy host, `/legacy/catalog/42;color=red` | `matrix` | Có thể vượt rule semicolon; còn các rule strict khác. |
-| GET, app host, cùng URL | `standard` | Semicolon bị từ chối. |
-| POST, legacy host, cùng URL | `standard` | Semicolon bị từ chối; không mở hành động ghi. |
-| GET, legacy host, `/admin;v=1` | `standard` | Semicolon bị từ chối. |
-| GET, legacy host, `/legacy/catalog/42;color=green` | `standard` | Từ chối. |
-| GET, legacy host, `/legacy/catalog/42%3Bcolor=red` | `standard` | Không khớp literal grammar; encoded semicolon không được mở. |
-| GET, legacy host, `/legacy/catalog/42;color=red/../admin` | `standard` | Từ chối traversal/semicolon. |
-| GET, unknown host, `/health` | `standard` | Host không thuộc allowlist, bị từ chối. |
-| GET, app host, `/health` | `standard` | Chấp nhận request bình thường. |
+| GET, legacy host, `/legacy/catalog/42;color=red` | `matrix` | Can pass semicolon rule; remaining strict rules still apply. |
+| GET, app host, same URL | `standard` | Semicolon rejected. |
+| POST, legacy host, same URL | `standard` | Semicolon rejected; write actions not opened. |
+| GET, legacy host, `/admin;v=1` | `standard` | Semicolon rejected. |
+| GET, legacy host, `/legacy/catalog/42;color=green` | `standard` | Rejected. |
+| GET, legacy host, `/legacy/catalog/42%3Bcolor=red` | `standard` | Does not match literal grammar; encoded semicolons stay closed. |
+| GET, legacy host, `/legacy/catalog/42;color=red/../admin` | `standard` | Traversal/semicolon rejected. |
+| GET, unknown host, `/health` | `standard` | Host outside allowlist; rejected. |
+| GET, app host, `/health` | `standard` | Normal request accepted. |
 
-Lưu ý `GET /legacy/catalog/42;color=red` được firewall cho phép **không có nghĩa** controller chắc chắn match hoặc người dùng có quyền xem catalog item 42. Security filter chain, MVC và resource-level permission vẫn quyết định tiếp.
+Note that `GET /legacy/catalog/42;color=red` being allowed by the firewall **does not mean** the controller definitely matches or the user has permission to view catalog item 42. The security filter chain, MVC, and resource-level permissions still decide next.
 
-### 7.3. Đăng ký decorator vào một `FilterChainProxy` hiện có
+### 7.3. Registering the decorator in an existing `FilterChainProxy`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -415,38 +415,38 @@ class ScopedFirewallRegistration {
 }
 ```
 
-Đây là **một phương án thay thế** cấu hình chỉ có `StrictHttpFirewall` ở mục 6, không kích hoạt đồng thời hai cấu hình. Không tự tạo thêm `FilterChainProxy` để “áp riêng” cho một route nếu framework chưa được thiết kế và test cho việc đó.
+This is an **alternative** to the `StrictHttpFirewall`-only config in section 6; do not enable both together. Never instantiate an extra `FilterChainProxy` to "apply separately" to one route unless the framework is explicitly designed and tested for it.
 
-### 7.4. Tại sao không chọn bằng `rawRequestURI.startsWith("/legacy")`?
+### 7.4. Why not select via `rawRequestURI.startsWith("/legacy")`?
 
-Một predicate kiểu:
+A predicate like:
 
 ```java
-// ANTI-PATTERN: raw path chưa validated, prefix không có ranh giới.
+// ANTI-PATTERN: unvalidated raw path, prefix without boundary.
 return request.getRequestURI().startsWith("/legacy");
 ```
 
-có thể khớp cả `/legacy-admin`, `/legacy/../admin`, hoặc dạng URI bị parser/encoder xử lý khác. Nếu điều kiện này quyết định **bỏ qua một security constraint**, hậu quả nghiêm trọng hơn một matcher business thông thường.
+can match `/legacy-admin`, `/legacy/../admin`, or URI forms mutated by parsers/encoders. When this condition decides whether to **relax a security constraint**, the impact is far more severe than an ordinary business matcher.
 
-Ngay cả regex mẫu ở trên **không phải giấy bảo đảm an toàn tuyệt đối**: phải xác minh servlet mappings, URI decoding, proxy rewrite và request-target thực trên deployment.
+Even the sample regex above **is not an absolute safety guarantee**: verify servlet mappings, URI decoding, proxy rewrites, and actual request-targets on deployment.
 
-### 7.5. Khi nào không nên dùng decorator?
+### 7.5. When should you NOT use a decorator?
 
-Không dùng nếu:
+Do not use one if:
 
-- Nhiều HTTP connectors/proxies không thống nhất path/Host.
-- Có Spring MVC servlet mappings phức tạp và không thể chứng minh representation.
-- Có request forwarding/rewriting mâu thuẫn giữa gateway và Java.
-- Một ngoại lệ cần áp ở URL mà chứa encoded separators hoặc nested decode bất thường.
-- Có nhiều tenants/custom domains tự đăng ký, host registry chưa đáng tin.
-- Không có khả năng chạy negative authorization tests.
-- Không có owner, theo dõi false positives hoặc kế hoạch thu hồi.
+- Multiple HTTP connectors/proxies treat paths/Hosts inconsistently.
+- Complex Spring MVC servlet mappings prevent proving representations.
+- Gateway and Java have conflicting request forwarding/rewriting.
+- An exception targets URLs with encoded separators or unusual nested decodes.
+- Multiple tenants/custom domains self-register and the host registry is not yet trustworthy.
+- Negative authorization tests cannot be run.
+- There is no owner, false-positive monitoring, or retirement plan.
 
-Trong các trường hợp đó, **cô lập service** hoặc **thay URL contract** thường an toàn, dễ vận hành và dễ audit hơn.
+In those situations, **isolating the service** or **changing the URL contract** is usually safer, easier to operate, and easier to audit.
 
-## 8. Những setter khác cũng có phạm vi rộng
+## 8. Other setters also have broad scope
 
-Ngoại lệ semicolon chỉ là một trong nhiều lựa chọn. `StrictHttpFirewall` có các API như:
+A semicolon exception is only one of many options. `StrictHttpFirewall` has APIs such as:
 
 ```java
 firewall.setAllowSemicolon(true);
@@ -464,85 +464,85 @@ firewall.setAllowedParameterNames(parameterNamePredicate);
 firewall.setAllowedParameterValues(parameterValuePredicate);
 ```
 
-Đây là **danh sách các khả năng cấu hình, không phải một block nên áp dụng đồng thời**. Với mỗi setter, phải nêu chính xác input được mở và regression cases.
+This is a **catalog of configuration capabilities, not a block to enable all at once**. For each setter, specify the exact input opened and its regression cases.
 
-### 8.1. Semicolon
+### 8.1. Semicolons
 
-Mặc định không cho semicolon path vì có thể gây URL-based authorization bypass trong một số ứng dụng/Servlet configurations. Matrix variables là một nhu cầu có thể tồn tại, nhưng không được suy chỉ có catalog endpoint sử dụng semicolon sau khi setter được bật chung.
+Disallowed in paths by default because they can enable URL-based authorization bypasses in some applications/Servlet configs. Matrix variables may be a valid requirement, yet never assume only the catalog endpoint receives semicolons once enabled globally.
 
 ### 8.2. Encoded slash/backslash/percent
 
-Cho phép `%2F`, `%5C` hoặc `%25` có thể tạo khác biệt giữa gateway, Servlet container và matcher. Đừng mở đồng thời chỉ vì một file ID chứa dấu phân cách; ưu tiên ID opaque.
+Allowing `%2F`, `%5C`, or `%25` can cause divergence between the gateway, Servlet container, and matchers. Never enable them together just because a file ID contains a separator; prefer opaque IDs.
 
-Đặc biệt, một setter cho phép encoded slash **không ép tất cả tầng giữ nguyên encoded slash**. Nếu container đã decode hoặc reject trước Spring, setter không thể cứu request.
+Specifically, a setter allowing encoded slashes **does not force every layer to preserve encoded slashes**. If the container already decodes or rejects before Spring, the setter cannot rescue the request.
 
 ### 8.3. HTTP method allowlist
 
-Default `StrictHttpFirewall` thường cho phép `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST` và `PUT` theo Javadoc. Khi dùng `setAllowedHttpMethods(...)`, bạn thay collection allowed method của firewall; nó không tự áp theo controller.
+Default `StrictHttpFirewall` typically allows `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, and `PUT` per Javadoc. Calling `setAllowedHttpMethods(...)` replaces the firewall's allowed-method collection; it does not scope per controller.
 
-Không dùng `setUnsafeAllowAnyHttpMethod(true)` để hỗ trợ một method mở rộng đơn lẻ. Nếu WebDAV thật sự cần `PROPFIND`, cân nhắc service riêng hoặc allowlist hẹp kèm explicit authorization/method semantics.
+Never use `setUnsafeAllowAnyHttpMethod(true)` to support one extension method. If WebDAV genuinely requires `PROPFIND`, consider a dedicated service or a narrow allowlist with explicit authorization/method semantics.
 
 ### 8.4. Host allowlist
 
-`setAllowedHostnames(Predicate<String>)` kiểm tra `request.getServerName()` ở Servlet firewall theo implementation. Nó không trực tiếp xác nhận TLS SNI, Host trên wire hoặc `X-Forwarded-Host` mà client có thể giả mạo.
+`setAllowedHostnames(Predicate<String>)` checks `request.getServerName()` in the Servlet firewall per implementation. It does not directly verify TLS SNI, wire Host, or client-spoofable `X-Forwarded-Host`.
 
-Một policy route-scoped không thể tin `getServerName()` nếu ingress không bảo vệ Host/forwarded trust boundary.
+A route-scoped policy cannot trust `getServerName()` if ingress fails to guard the Host/forwarded trust boundary.
 
 ### 8.5. Header/parameter predicates
 
-Một `Predicate<String>` có thể chỉ nhìn một tên hoặc một giá trị, không có đủ route/principal context. Đừng cố sử dụng nó để thay validation của một custom header hoặc form field riêng.
+A `Predicate<String>` sees only a single name or value without route/principal context. Never try using it to replace validation for a specific custom header or form field.
 
-Nếu cần giới hạn `X-Client-Mode` hay `q` ở **một endpoint**, validate ở tầng ứng dụng theo schema thay vì đặt một global predicate làm hỏng `Authorization`, `Cookie`, `_csrf` hoặc form login.
+To constrain `X-Client-Mode` or `q` on **one endpoint**, validate by schema at the application layer rather than writing a global predicate that breaks `Authorization`, `Cookie`, `_csrf`, or form login.
 
-## 9. Nới một rule không vô hiệu các rule còn lại
+## 9. Relaxing one rule does not disable remaining rules
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
-> “Tôi đã bật semicolon nên firewall sẽ không kiểm tra URL nữa.”
+> "I enabled semicolons, so the firewall won't check URLs anymore."
 
-Không đúng. `StrictHttpFirewall` vẫn có thể kiểm tra method, URL normalization, encoded separators, hostname, header/parameter predicates và các rule khác.
+Incorrect. `StrictHttpFirewall` still checks methods, URL normalization, encoded separators, hostnames, header/parameter predicates, and other rules.
 
-Ví dụ:
+Example:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 firewall.setAllowSemicolon(true);
 ```
 
-Với policy này:
+With this policy:
 
-- Một URL matrix-variable hợp lệ có thể qua semicolon check.
-- `/public/../admin` vẫn không trở thành hợp lệ chỉ nhờ semicolon setter.
-- `TRACE` vẫn nằm ngoài default HTTP method allowlist.
-- Encoded slash/backslash/percent vẫn bị đánh giá theo default policy.
-- Nếu đã cấu hình host allowlist, unknown host vẫn có thể bị từ chối.
+- A valid matrix-variable URL can pass the semicolon check.
+- `/public/../admin` still does not become valid from the semicolon setter alone.
+- `TRACE` remains outside the default HTTP method allowlist.
+- Encoded slash/backslash/percent remain evaluated under default policies.
+- If a host allowlist is configured, unknown hosts are still rejected.
 
-**Nhưng** điều đó không làm ngoại lệ tự có phạm vi: mọi endpoint đi qua instance này có thể chịu rule semicolon đã nới.
+**However**, that does not make the exception self-scoping: every endpoint behind this instance is subject to the relaxed semicolon rule.
 
-## 10. Threat model cho ngoại lệ có phạm vi
+## 10. Threat model for a scoped exception
 
-Một review tối thiểu cần hỏi:
+A minimal review should ask:
 
-1. Request nào đã từng bị firewall từ chối? Có `RequestRejectedException` thực hay lỗi từ ingress/parser?
-2. URL contract nào khiến client tạo representation đó?
-3. Nơi nào đang có rule authorization theo path?
-4. Có multiple `SecurityFilterChain` hoặc fallback `permitAll` không?
-5. Request matcher và MVC handler có canonicalization/decoding khác nhau không?
-6. Có proxy rewrite path, merge slashes, path parameters hoặc header trust không?
-7. Có resource identity/tenant ownership phụ thuộc raw URL không?
-8. Có CORS preflight, session cookie, CSRF token hoặc OAuth callback cần regression không?
-9. Có thể cô lập một endpoint bằng service/hostname thực sự độc lập không?
-10. Có kế hoạch quan sát, tắt ngoại lệ và kiểm tra lại sau migration không?
+1. Which exact requests were rejected by the firewall? Is there a real `RequestRejectedException` or an ingress/parser error?
+2. Which URL contract caused clients to emit that representation?
+3. Where are path-based authorization rules defined?
+4. Are there multiple `SecurityFilterChain`s or a `permitAll` fallback?
+5. Do request matchers and MVC handlers differ in canonicalization/decoding?
+6. Are there proxy path rewrites, slash merges, path parameters, or header trust assumptions?
+7. Do resource identities/tenant ownership depend on raw URLs?
+8. Do CORS preflights, session cookies, CSRF tokens, or OAuth callbacks need regressions?
+9. Can the endpoint be isolated into a truly independent service/hostname?
+10. Is there a plan for observability, retiring the exception, and re-testing after migration?
 
-### 10.1. Asset cần bảo vệ
+### 10.1. Assets to protect
 
-- Tài khoản người dùng và quản trị.
-- Session cookie, CSRF token và bearer tokens.
-- Resource IDs, files, reports và tenant data.
+- User and administrator accounts.
+- Session cookies, CSRF tokens, and bearer tokens.
+- Resource IDs, files, reports, and tenant data.
 - OAuth/OIDC redirect URIs.
-- API methods thay đổi trạng thái.
-- Cache entries và public URLs.
-- Logs/metrics không chứa secrets.
+- State-changing API methods.
+- Cache entries and public URLs.
+- Logs/metrics free of secrets.
 
 ### 10.2. Trust boundaries
 
@@ -553,40 +553,40 @@ Internet client → CDN/WAF → Ingress → Servlet parser
                 → storage/cache
 ```
 
-Mỗi hop có thể parse/normalize khác nhau. Một ngoại lệ ở Spring Security không tự thay chính sách các hops còn lại.
+Each hop can parse/normalize differently. An exception in Spring Security does not automatically align policies across remaining hops.
 
-### 10.3. Invariants (bất biến bảo mật)
+### 10.3. Security invariants
 
-Viết thành yêu cầu kiểm thử:
+Write these as test requirements:
 
-- `/admin/**` không được phép cho anonymous hoặc user không có quyền.
-- Không được chọn resource B sau khi authorization cho resource A.
-- URL traversal và encoded separator ngoài ngoại lệ tiếp tục bị từ chối.
-- `TRACE` hoặc method không dùng vẫn bị từ chối.
-- Unknown Host không được route tới app nhạy cảm.
-- CSRF token vẫn bắt buộc với state-changing requests theo threat model.
-- CORS không mở rộng origin/method/credentials.
-- Session/cookie scope không đổi bất ngờ.
-- Rejected requests không được xử lý business side effects.
-- Error responses và logs không tiết lộ secrets.
+- `/admin/**` is denied to anonymous or under-privileged users.
+- Resource B can never be selected after authorization ran for resource A.
+- Traversal URLs and encoded separators outside the exception remain rejected.
+- `TRACE` and unused methods remain rejected.
+- Unknown Hosts never route to sensitive applications.
+- CSRF tokens remain mandatory on state-changing requests per threat model.
+- CORS does not widen origins/methods/credentials.
+- Session/cookie scopes do not shift unexpectedly.
+- Rejected requests produce no business side effects.
+- Error responses and logs never leak secrets.
 
-## 11. Test pyramid: không có một phép thử nào đủ
+## 11. Test pyramid: no single test is enough
 
-| Tầng | Chứng minh được | Không chứng minh được |
+| Layer | What it proves | What it does not prove |
 | --- | --- | --- |
-| Unit `StrictHttpFirewall` | Setter có chấp nhận/từ chối request mock cụ thể không. | HTTP parser, proxy, selected chain, controller và quyền thật. |
-| Unit custom `HttpFirewall` | Bộ chọn delegate có fail closed không. | Container có chuẩn hóa URI/Host trước đó không. |
-| Unit `FilterChainProxy` | Firewall kết nối với proxy, request bị từ chối không đến downstream. | Full MVC/Boot integration và public edge. |
-| MockMvc với Spring Security filters | Method/path authorization, CSRF, controller mapping trong test context. | Real HTTP framing, TLS SNI, CDN cache và connector parsing. |
-| Embedded Servlet container | Tomcat/Jetty/Undertow phân tích/forward URL ra sao. | Gateway/CDN ngoài ứng dụng. |
-| Staging qua public HTTPS | Hành vi end-to-end của deployment cụ thể. | Mọi client/network path và mọi tương lai sau upgrade. |
-| Canary/telemetry | False positives, runtime behavior thực. | Bằng chứng logic đầy đủ nếu thiếu negative tests. |
+| `StrictHttpFirewall` unit tests | Whether setters accept/reject specific mock requests. | HTTP parser, proxy, selected chain, controller, and real permissions. |
+| Custom `HttpFirewall` unit tests | Whether delegate selection fails closed. | Whether the container normalized URI/Host earlier. |
+| `FilterChainProxy` unit tests | Firewall wires into proxy; rejected requests never reach downstream. | Full MVC/Boot integration and public edge. |
+| MockMvc with Spring Security filters | Method/path authorization, CSRF, controller mapping in test context. | Real HTTP framing, TLS SNI, CDN caching, and connector parsing. |
+| Embedded Servlet container | How Tomcat/Jetty/Undertow parses/forwards URLs. | Gateway/CDN outside the app. |
+| Staging through public HTTPS | End-to-end behavior of the specific deployment. | All future clients/network paths after upgrades. |
+| Canary/telemetry | False positives and real runtime behavior. | Full logical proof if negative tests are missing. |
 
-**Cần ít nhất hai loại test** cho một ngoại lệ URL: unit tests chứng minh **giới hạn rule**, và HTTP integration tests chứng minh **đường truyền thực**. Với route nhạy cảm, cần cả negative authorization tests.
+**At least two tiers of tests are required** for a URL exception: unit tests proving **rule boundaries**, and HTTP integration tests proving the **real wire path**. For sensitive routes, negative authorization tests are also mandatory.
 
-## 12. JUnit 5: chứng minh default policy trước khi nới
+## 12. JUnit 5: proving the default policy before relaxing
 
-Đầu tiên, tạo baseline của `StrictHttpFirewall`. Ví dụ Spring Security Servlet 6.x+, JUnit 5 và Spring Test:
+First, establish a `StrictHttpFirewall` baseline. Spring Security Servlet 6.x+, JUnit 5, and Spring Test example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -636,19 +636,19 @@ class FirewallBaselineTest {
 }
 ```
 
-**Đây là regression baseline.** Nếu sau thay đổi policy mà tất cả các test default bị thay hoặc xóa đi, ta mất cơ sở so sánh mức độ nới firewall.
+**This is the regression baseline.** If after policy changes all default tests get altered or deleted, you lose the reference point showing how much the firewall was relaxed.
 
-### 12.1. Cách tạo mock chính xác
+### 12.1. Constructing mocks accurately
 
-Luôn đặt HTTP method hợp lệ, `requestURI` và `servletPath` phù hợp mục tiêu test. `new MockHttpServletRequest()` không tham số có thể chứa method rỗng tùy phiên bản Spring Test, dẫn đến exception do method thay vì URL.
+Always set a valid HTTP method, `requestURI`, and `servletPath` matching your test target. No-arg `new MockHttpServletRequest()` can leave an empty method depending on Spring Test version, causing method rejections instead of URL tests.
 
-### 12.2. Đừng khẳng định HTTP status ở unit firewall
+### 12.2. Do not assert HTTP status in firewall unit tests
 
-`getFirewalledRequest(...)` ném `RequestRejectedException` nhưng không tự gửi `400` vì nó không nhận response. Muốn test status cuối phải gắn `RequestRejectedHandler`/`FilterChainProxy` hoặc chạy HTTP server.
+`getFirewalledRequest(...)` throws `RequestRejectedException` yet does not emit `400` because it receives no response. To test final status, wire `RequestRejectedHandler`/`FilterChainProxy` or run an HTTP server.
 
-## 13. JUnit 5: test chính xác phạm vi custom firewall
+## 13. JUnit 5: testing the exact scope of a custom firewall
 
-Sử dụng `ScopedMatrixFirewall` ở mục 7, tạo test với các biến thể host/method/path. Mock cần mô phỏng ràng buộc context root và Servlet path của ví dụ.
+Using `ScopedMatrixFirewall` from section 7, write tests across host/method/path variations. Mocks must reflect the context root and Servlet path constraints of the example.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -766,29 +766,29 @@ class ScopedMatrixFirewallTest {
 }
 ```
 
-**Điểm quan trọng:** các test này chỉ chứng minh **logic của decorator trên một `MockHttpServletRequest` đã được tạo sẵn**. Chúng **không** chứng minh HTTP client/proxy/Tomcat trình bày path có semicolon y hệt giá trị ở mock. Nếu real container đã bỏ semicolon khỏi `servletPath`, điều kiện equality sẽ fail closed và ngoại lệ không hoạt động; đó là một tín hiệu cần sửa kiến trúc/test assumptions, **không phải lý do bỏ guard mà không review**.
+**Important point:** these tests only prove **the decorator's logic on pre-built `MockHttpServletRequest` objects**. They **do not** prove the HTTP client/proxy/Tomcat exposes semicolon paths identically to the mock. If a real container strips semicolons from `servletPath`, the equality check will fail closed and the exception will not work; that is a signal to fix architecture/test assumptions, **not a reason to remove guards without review**.
 
-### 13.1. Test âm tính phải nhiều hơn test dương tính
+### 13.1. Negative tests must outnumber positive tests
 
-Một test “legacy catalog được HTTP 200” chỉ chứng minh nới rule thành công; không cho biết bạn đã mở rộng quyền ở đâu khác. Với firewall, các ca:
+One test showing "legacy catalog returns HTTP 200" only proves you relaxed a rule; it says nothing about what else you exposed. For firewalls, cases covering:
 
-- khác host;
-- khác method;
-- khác route;
+- different hosts;
+- different methods;
+- different routes;
 - encoded variants;
 - dot segments;
-- user không có quyền;
-- CSRF thiếu token;
+- under-privileged users;
+- missing CSRF tokens;
 
-cần là thành phần bắt buộc của thay đổi.
+must be mandatory parts of the change.
 
-### 13.2. Thêm tests cho case sensitivity
+### 13.2. Add tests for case sensitivity
 
-HTTP method names phân biệt hoa/thường. Nếu case `get` được client gửi, nó không được mặc nhiên đối xử như `GET` trong method allowlist. Host DNS thường không phân biệt hoa/thường nhưng phải được edge/parser xác minh trước khi đặt vào branch exception.
+HTTP method names are case-sensitive. If a client sends `get`, it must not be treated like `GET` in the method allowlist. DNS hosts are typically case-insensitive yet must be verified by edge/parsers before entering an exception branch.
 
-## 14. Test `FilterChainProxy`: request bị reject không chạy downstream
+## 14. Testing `FilterChainProxy`: rejected requests never run downstream
 
-Để xác minh firewall đã được gắn vào proxy, dùng một security chain trống **chỉ trong test**.
+To verify the firewall is wired into the proxy, use an empty security chain **solely inside the test**.
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -864,19 +864,19 @@ class ScopedFirewallProxyTest {
 }
 ```
 
-**Giới hạn:** một `DefaultSecurityFilterChain` không có filters chỉ giúp test phối hợp proxy/firewall. Production cần authentication, authorization, CSRF/CORS, header writers và route handlers. Không copy empty chain thành cấu hình thật.
+**Limitation:** a `DefaultSecurityFilterChain` with no filters only tests proxy/firewall coordination. Production requires authentication, authorization, CSRF/CORS, header writers, and route handlers. Never copy an empty chain into real configuration.
 
-### 14.1. Vì sao dùng `RequestRejectedHandler`?
+### 14.1. Why use `RequestRejectedHandler`?
 
-`StrictHttpFirewall` ném `RequestRejectedException` khi từ chối. `FilterChainProxy` trong các phiên bản hiện hành dùng `HttpStatusRequestRejectedHandler` để tạo `400` theo cấu hình. Đây là response của firewall layer, **không** phải response từ MVC controller.
+`StrictHttpFirewall` throws `RequestRejectedException` on rejection. `FilterChainProxy` in current versions uses `HttpStatusRequestRejectedHandler` to emit `400` per configuration. This is a firewall-layer response, **not** an MVC controller response.
 
-Một handler được tùy chỉnh để trả JSON error vẫn phải giữ nguyên ý nghĩa: **request bị từ chối không được tiếp tục vào business handler**.
+A custom handler returning JSON errors must still uphold the rule: **rejected requests must never proceed to business handlers**.
 
-## 15. MockMvc: kiểm tra toàn bộ security contract của endpoint
+## 15. MockMvc: verifying the endpoint's full security contract
 
-Giả sử một ứng dụng catalog thử nghiệm có endpoint đọc item và endpoint admin. Nhiệm vụ của MockMvc là kiểm tra routing/auth/CSRF/response trong context Spring, chứ không thay raw HTTP parser.
+Suppose a test catalog app has an item-read endpoint and an admin endpoint. MockMvc's job is verifying routing/auth/CSRF/responses inside the Spring context, not replacing raw HTTP parsers.
 
-### 15.1. Security configuration mẫu
+### 15.1. Sample security configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -907,9 +907,9 @@ class CatalogSecurityConfig {
 }
 ```
 
-**Lưu ý:** với matrix variables, matcher có thể xem đường dẫn khác business handler tùy Servlet/MVC matching version. Đoạn config chỉ nêu chủ đích; trước production phải kiểm tra role/resource-level authorization khi semicolon có mặt, không suy pattern `/legacy/catalog/**` tự an toàn trong mọi parser.
+**Note:** with matrix variables, matchers may see a different path than business handlers depending on Servlet/MVC matching versions. This config shows intent only; before production, verify role/resource-level authorization when semicolons are present rather than assuming `/legacy/catalog/**` is inherently safe across all parsers.
 
-### 15.2. Controller minh họa
+### 15.2. Illustrative controller
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -926,16 +926,16 @@ class CatalogController {
             @MatrixVariable(
                 name = "color", required = false) String color) {
 
-        // Demo trả metadata. Production phải tra record theo ID,
-        // xác thực quyền đọc item và kiểm tra allowed color.
+        // Demo returns metadata. Production must look up records by ID,
+        // verify read permissions on the item, and validate allowed colors.
         return id + ":" + color;
     }
 }
 ```
 
-Nếu không có `@MatrixVariable` binding phù hợp, MVC có thể không thấy `color` dù firewall đã chấp nhận semicolon. **Firewall allowance không tự bảo đảm handler semantics**.
+Without proper `@MatrixVariable` binding, MVC may not see `color` even when the firewall allowed semicolons. **Firewall allowance does not guarantee handler semantics**.
 
-### 15.3. MockMvc tests minh họa — điều kiện phụ thuộc setup
+### 15.3. Illustrative MockMvc tests — dependent on setup
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -975,68 +975,68 @@ class CatalogSecurityRegressionTest {
 }
 ```
 
-Đoạn test là **hình thức regression** trong một ứng dụng thực đã nạp catalog controller và host-scoped firewall phù hợp. Tùy thế hệ Spring Boot, package `@AutoConfigureMockMvc` có thể khác. Nếu test matrix-variable URL, cần kiểm tra `getRequestURI`/`getServletPath` mà MockMvc dựng và sửa test setup chính xác với deployment; không “bỏ guard” trong production chỉ để MockMvc pass.
+This test represents a **regression template** inside a real app loading the catalog controller and an appropriate host-scoped firewall. Depending on the Spring Boot generation, `@AutoConfigureMockMvc`'s package may differ. When testing matrix-variable URLs, inspect `getRequestURI`/`getServletPath` built by MockMvc and match test setup to deployment; never "remove guards" in production just to make MockMvc pass.
 
-### 15.4. Test CSRF và method thay đổi trạng thái
+### 15.4. Testing CSRF and state-changing methods
 
-Nếu legacy service có POST/PUT/PATCH/DELETE và dùng cookie-session authentication, test thêm:
+If the legacy service supports POST/PUT/PATCH/DELETE and uses cookie-session authentication, also test:
 
-- Request thiếu CSRF token phải bị từ chối theo CSRF policy.
-- Request có token hợp lệ còn phải đúng role và resource permission.
-- Ngoại lệ URL **không** trở thành cách bỏ qua CSRF.
-- Method override `_method` và filter order không thay effective method sau authorization.
-- Origin/method/headers của CORS preflight vẫn được kiểm soát riêng.
+- Requests missing CSRF tokens are rejected per CSRF policy.
+- Requests with valid tokens still require proper roles and resource permissions.
+- URL exceptions **never** become a way to skip CSRF.
+- Method override `_method` and filter ordering never alter the effective method after authorization.
+- CORS preflight Origin/method/headers remain controlled separately.
 
-Không giải quyết `403` bằng cách tắt `csrf` chỉ vì đã nới URL firewall.
+Never fix a `403` by disabling `csrf` just because the URL firewall was relaxed.
 
-## 16. Regression matrix: giữ nguyên các đường tấn công ngoài phạm vi
+## 16. Regression matrix: keep out-of-scope attack paths closed
 
-Đây là một bộ kiểm tra ví dụ cho ngoại lệ **literal semicolon** trên `GET /legacy/catalog/{id};color=red|blue`.
+This is a sample test suite for a **literal semicolon** exception on `GET /legacy/catalog/{id};color=red|blue`.
 
-| Loại | Request | Kỳ vọng |
+| Type | Request | Expectation |
 | --- | --- | --- |
-| **Positive** | GET catalog 42, red, legacy host | Qua firewall; handler và quyền đọc kiểm soát. |
-| **Positive** | GET catalog 42, blue, legacy host | Qua firewall; business kiểm tra enum màu. |
-| Negative scope | Cùng path trên app host | Firewall từ chối semicolon. |
-| Negative method | POST cùng path trên legacy host | Không nằm trong ngoại lệ; từ chối. |
-| Negative route | GET `/admin;mode=debug` trên legacy host | Vẫn từ chối. |
-| Negative grammar | `color=green` | Vẫn từ chối nếu chưa duyệt. |
-| Negative encoding | `%3B` thay literal `;` | Không nằm trong ngoại lệ, từ chối theo policy. |
-| Negative encoding | `%2F`, `%5C`, `%25` | Không mở thêm encoded separators. |
-| Negative traversal | `/../`, `/./` | Không cho path chưa chuẩn hóa vượt qua. |
-| Negative duplicate | `//` hoặc encoded double slash | Vẫn theo Strict defaults. |
-| Negative casing | Method `get` | Không giả định tương đương `GET`. |
-| Negative hostname | Unknown Host | Từ chối theo host policy/edge. |
-| Negative auth | USER không có `catalog:read` | `403`/`401` theo auth mechanism. |
-| Negative tenant | User tenant A đọc record tenant B | Resource authorization từ chối. |
-| Regression ordinary | `GET /health` trên app host | Không bị ảnh hưởng. |
-| Regression ordinary | GET/HEAD trên public assets | Theo policy bình thường của app. |
-| Regression CSRF | POST form thiếu token | Từ chối nếu CSRF protection áp dụng. |
-| Regression CORS | OPTIONS preflight từ origin không được phép | CORS policy từ chối; không nới origin. |
-| Regression method | TRACE/CONNECT/PROPFIND ngoài nhu cầu | Bị chặn ở firewall/parser. |
-| Regression session | Login/logout, cookie attributes, session fixation | Không thay behavior ngoài chủ đích. |
-| Regression headers | CSP/HSTS/nosniff trên 2xx/3xx/4xx | Đo response thực ở tầng tạo response. |
-| Regression error | Rejected URL qua public gateway | Không tới controller; status/headers theo error owner. |
+| **Positive** | GET catalog 42, red, legacy host | Passes firewall; handler and read permission govern. |
+| **Positive** | GET catalog 42, blue, legacy host | Passes firewall; business checks color enum. |
+| Negative scope | Same path on app host | Firewall rejects semicolon. |
+| Negative method | POST same path on legacy host | Outside exception; rejected. |
+| Negative route | GET `/admin;mode=debug` on legacy host | Still rejected. |
+| Negative grammar | `color=green` | Still rejected if unapproved. |
+| Negative encoding | `%3B` instead of literal `;` | Outside exception; rejected per policy. |
+| Negative encoding | `%2F`, `%5C`, `%25` | Do not open additional encoded separators. |
+| Negative traversal | `/../`, `/./` | Unnormalized paths cannot pass. |
+| Negative duplicate | `//` or encoded double slash | Still governed by Strict defaults. |
+| Negative casing | Method `get` | Not assumed equivalent to `GET`. |
+| Negative hostname | Unknown Host | Rejected per host policy/edge. |
+| Negative auth | USER lacking `catalog:read` | `403`/`401` per auth mechanism. |
+| Negative tenant | User in tenant A reads tenant B record | Resource authorization denies. |
+| Ordinary regression | `GET /health` on app host | Unaffected. |
+| Ordinary regression | GET/HEAD on public assets | Follows normal app policy. |
+| CSRF regression | Form POST missing token | Rejected when CSRF protection applies. |
+| CORS regression | OPTIONS preflight from disallowed origin | CORS policy denies; do not widen origins. |
+| Method regression | Unused TRACE/CONNECT/PROPFIND | Blocked at firewall/parser. |
+| Session regression | Login/logout, cookie attributes, session fixation | No unintended behavior shift. |
+| Header regression | CSP/HSTS/nosniff on 2xx/3xx/4xx | Measure real responses at response-emitting layer. |
+| Error regression | Rejected URL via public gateway | Never reaches controller; status/headers per error owner. |
 
-**Không chỉ test status**: cần kiểm tra handler/controller có chạy không, resource được chọn là gì, principal có quyền không, response headers có phù hợp và request có đến backend qua đúng host/path không.
+**Do not test only statuses**: verify whether the handler/controller ran, which resource was selected, whether the principal is authorized, whether response headers fit, and whether requests reach backend via the right host/path.
 
-## 17. Test invariants về authorization
+## 17. Testing authorization invariants
 
-Một thay đổi URL firewall có thể ảnh hưởng lựa chọn `SecurityFilterChain`. Phải có bộ negative tests với **người dùng không được phép**.
+A URL firewall change can affect `SecurityFilterChain` selection. Maintain a negative test suite with **unauthorized users**.
 
-### 17.1. Những rule nên được mô tả rõ
+### 17.1. Rules that must be stated explicitly
 
 ```text
-/admin/**         -> ROLE_ADMIN
+/admin/**          -> ROLE_ADMIN
 /legacy/catalog/** -> catalog:read
-/**               -> denyAll
+/**                -> denyAll
 ```
 
-Đối với multi-chain configuration, fallback `denyAll` cần được giữ. Không tạo một chain `permitAll` rộng chỉ để xử lý URL legacy không được matcher cũ nhận ra.
+For multi-chain configurations, preserve the `denyAll` fallback. Never create a broad `permitAll` chain just to handle legacy URLs missed by older matchers.
 
-### 17.2. Authorization không chỉ là route prefix
+### 17.2. Authorization is more than a route prefix
 
-Ví dụ một người có scope `catalog:read` vẫn không được xem mọi product nếu có phân quyền theo tenant/private SKU. Service phải:
+For instance, someone holding `catalog:read` scope still must not view every product if permissions are scoped by tenant/private SKU. The service must:
 
 ```java
 CatalogItem item =
@@ -1050,61 +1050,61 @@ if (!catalogPolicy.canRead(authentication, item)) {
 return catalogService.render(item);
 ```
 
-`CatalogItem`, `catalogPolicy` và repository là types ứng dụng minh họa. Điểm cần giữ là kiểm tra quyền trên **record đã xác định phía server**, không trên raw path do client có thể biểu diễn nhiều cách.
+`CatalogItem`, `catalogPolicy`, and repository are illustrative app types. The invariant is checking permissions on the **server-resolved record**, not on raw paths clients can encode in multiple ways.
 
-### 17.3. Parser mismatch làm test “200 cho admin” không đủ
+### 17.3. Parser mismatch makes "200 for admin" tests insufficient
 
-Khi user ADMIN được phép xem một đường dẫn bất thường, test `200` không chứng minh unprivileged user sẽ bị chặn. Test với anonymous, USER, tenant khác và method không phù hợp để bảo đảm không có bypass.
+When an ADMIN user is allowed to view an unusual path, a `200` test does not prove unprivileged users are blocked. Test with anonymous, USER, other tenants, and disallowed methods to ensure no bypass exists.
 
-## 18. Test container thật: MockMvc không phải HTTP parser
+## 18. Real container testing: MockMvc is not an HTTP parser
 
-`MockHttpServletRequest` cho phép gán URI/servletPath mà không trải qua HTTP parser của Tomcat/Jetty/Undertow. Với semicolon/encoded slash, container và reverse proxy có thể:
+`MockHttpServletRequest` lets tests assign URI/`servletPath` without passing through Tomcat/Jetty/Undertow's HTTP parser. For semicolons/encoded slashes, containers and reverse proxies may:
 
-- Từ chối sớm bằng `400`.
-- Giữ nguyên encoded representation.
-- Decode hoặc normalize một phần.
-- Strip path parameters khỏi Servlet path.
-- Rewrite URI trước backend.
-- Xử lý khác giữa HTTP/1.1 và HTTP/2.
+- Reject early with `400`.
+- Preserve encoded representations.
+- Partially decode or normalize.
+- Strip path parameters from Servlet paths.
+- Rewrite URIs before the backend.
+- Differ between HTTP/1.1 and HTTP/2.
 
-Vì vậy một custom firewall condition dựa vào `requestURI.equals(servletPath)` trong mock có thể fail closed trên production. Đó là lý do cần **nghiệm thu theo đúng connector/server** chứ không đoán.
+Hence a custom firewall condition relying on `requestURI.equals(servletPath)` in mocks can fail closed in production. That is why you must **verify against the exact connector/server** instead of guessing.
 
-### 18.1. So ba trạng thái URL
+### 18.1. Comparing three URL states
 
-| Điểm đo | Giá trị cần ghi |
+| Measurement point | Values to record |
 | --- | --- |
-| Client | URL/request-target mà HTTP client thật sự gửi. |
-| Ingress upstream | Path đã được forward, Host/SNI và scheme. |
+| Client | URL/request-target actually sent by the HTTP client. |
+| Ingress upstream | Forwarded path, Host/SNI, and scheme. |
 | Servlet | `getRequestURI()`, `getContextPath()`, `getServletPath()`, `getPathInfo()`. |
-| Firewall | Delegate được chọn; rejected hay accepted (không log dữ liệu nhạy cảm). |
-| Security | Chain/matcher đã chọn; principal/role. |
-| MVC/service | Handler và resource identity cuối cùng. |
+| Firewall | Chosen delegate; rejected or accepted (do not log sensitive data). |
+| Security | Selected chain/matcher; principal/role. |
+| MVC/service | Final handler and resource identity. |
 
-**Chỉ ghi các giá trị này trong môi trường kiểm thử với escaping và data minimization.** Raw URIs/headers có thể chứa secrets hoặc control characters; không mở debug logs toàn bộ traffic production.
+**Record these values only in test environments with escaping and data minimization.** Raw URIs/headers can contain secrets or control characters; never enable full debug logging of all production traffic.
 
-### 18.2. Kiểm tra một request hợp lệ trước
+### 18.2. Test a valid request first
 
 ```bash
-# Chỉ dùng staging/hệ thống bạn sở hữu hoặc được phép kiểm thử.
+# Use only staging/systems you own or are authorized to test.
 curl -sS -D - -o /dev/null \
   'https://legacy.staging.example.test/health'
 ```
 
-Xác minh TLS/certificate, ingress routing, Host và backend health trước khi gửi URL legacy. `curl -I` gửi HEAD; không dùng kết quả HEAD để suy GET behavior nếu policy có method scope.
+Verify TLS/certificates, ingress routing, Host, and backend health before sending legacy URLs. `curl -I` sends HEAD; do not use HEAD outcomes to infer GET behavior when policies depend on method scope.
 
-### 18.3. Gửi case được duyệt
+### 18.3. Send the approved case
 
 ```bash
 curl -sS -D - -o /dev/null \
   'https://legacy.staging.example.test/legacy/catalog/42;color=red'
 ```
 
-Nếu HTTP `400` còn xuất hiện, **xác định tầng tạo lỗi**. Không bật thêm các setters encoded slash/backslash/percent để “thử cho đến khi hết 400”.
+If HTTP `400` still occurs, **identify which layer emitted the error**. Do not turn on encoded slash/backslash/percent setters via trial-and-error until 400 disappears.
 
-### 18.4. Negative cases có kiểm soát
+### 18.4. Controlled negative cases
 
 ```bash
-# Chỉ chạy số lượng nhỏ và có quyền kiểm thử.
+# Run only in small numbers with explicit testing authorization.
 curl -sS -D - -o /dev/null \
   'https://legacy.staging.example.test/admin;mode=debug'
 
@@ -1112,11 +1112,11 @@ curl --path-as-is -sS -D - -o /dev/null \
   'https://legacy.staging.example.test/legacy/catalog/42;color=red/../admin'
 ```
 
-`--path-as-is` giảm chuẩn hóa ở curl đối với một số path, nhưng **không đảm bảo** CDN/gateway/container giữ nguyên input. Kiểm tra edge logs và backend telemetry để biết request đã đi tới firewall hay chưa.
+`--path-as-is` reduces client-side normalization in curl for certain paths, yet **does not guarantee** CDNs/gateways/containers preserve inputs untouched. Check edge logs and backend telemetry to see if requests even reached the firewall.
 
-### 18.5. So backend và public gateway đúng cách
+### 18.5. Comparing backend and public gateway properly
 
-Nếu được phép truy cập backend direct:
+When direct backend access is permitted:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -1124,15 +1124,15 @@ curl -sS -D - -o /dev/null \
   -H 'Host: legacy.example.test'
 ```
 
-Cần lưu ý public gateway có thể thêm `Forwarded`/`X-Forwarded-*`, đổi scheme/Host hoặc rewrite context path. Hai phép thử không hoàn toàn tương đương khi các yếu tố đó khác nhau. Backend port nội bộ không nên mở công khai.
+Remember the public gateway may add `Forwarded`/`X-Forwarded-*`, alter scheme/Host, or rewrite context paths. The two checks are not strictly equivalent when those differ. Internal backend ports must never be exposed publicly.
 
-## 19. Regression với CORS, CSRF, session và response headers
+## 19. Regressions across CORS, CSRF, sessions, and response headers
 
-Một URL firewall exception không tự làm thay những policy khác, nhưng nó có thể đưa thêm requests tới các filters downstream vốn trước đây chưa nhìn thấy representation này.
+A URL firewall exception does not alter other policies directly, yet it can let requests reach downstream filters that never previously saw that representation.
 
 ### 19.1. CORS preflight
 
-Browser có thể gửi:
+A browser may send:
 
 ```http
 OPTIONS /legacy/catalog/42;color=red HTTP/1.1
@@ -1140,49 +1140,49 @@ Origin: https://ui.example.test
 Access-Control-Request-Method: GET
 ```
 
-Nếu ngoại lệ chỉ áp cho GET, OPTIONS với semicolon có thể vẫn bị firewall từ chối. Điều này không mặc nhiên là lỗi: phải xác định frontend có thật sự dùng cross-origin fetch tới URL đó không.
+If the exception applies only to GET, OPTIONS with a semicolon will still be rejected by the firewall. That is not automatically a bug: verify whether the frontend genuinely issues cross-origin fetches to that URL.
 
-Nếu cần hỗ trợ preflight, phải **đặc tả OPTIONS như một case riêng**, mở đủ hẹp, kiểm tra `Origin`, `Access-Control-Request-Method` và allowed headers bằng CORS configuration, không biến `OPTIONS` hoặc mọi origins thành allow-all.
+If preflight support is needed, **explicitly specify OPTIONS as a separate case**, scoped narrowly, validating `Origin`, `Access-Control-Request-Method`, and allowed headers via CORS config rather than making `OPTIONS` or origins allow-all.
 
 ### 19.2. CSRF
 
-Nếu legacy app dùng session cookie và có form POST, CSRF protection vẫn phải áp theo cấu hình. Một URL GET được nới cho matrix variable không phải lý do mở POST hoặc tắt CSRF.
+If the legacy app uses session cookies and has form POSTs, CSRF protection must still apply per config. A GET URL relaxed for matrix variables is no reason to open POST or disable CSRF.
 
 ### 19.3. Session URL rewriting
 
-Legacy Servlet apps đôi khi dùng `;jsessionid=...`. Bật semicolon trên firewall toàn cục có thể vô tình tạo đường đi cho URL session rewriting, làm session IDs xuất hiện trong URL, logs, browser history hoặc referrers.
+Legacy Servlet apps sometimes use `;jsessionid=...`. Enabling semicolons globally on the firewall can inadvertently reopen URL session rewriting, exposing session IDs in URLs, logs, browser history, or referrers.
 
-Ưu tiên cookie-based session tracking, `Secure`, `HttpOnly` và `SameSite` theo threat model. Nếu có yêu cầu URL session rewriting đặc thù, phải được review và test riêng; không coi đó là tác dụng phụ được phép của ngoại lệ catalog.
+Prefer cookie-based session tracking with `Secure`, `HttpOnly`, and `SameSite` per threat model. If URL session rewriting is a specific requirement, review and test it separately; never accept it as a side effect of a catalog exception.
 
 ### 19.4. Security response headers
 
-Các headers như `Content-Security-Policy`, `Strict-Transport-Security` và `X-Content-Type-Options` bảo vệ browser ở tầng response. Chúng **không thay URL parsing/authorization**.
+Headers like `Content-Security-Policy`, `Strict-Transport-Security`, and `X-Content-Type-Options` protect browsers at the response layer. They **do not replace URL parsing/authorization**.
 
-Request bị `StrictHttpFirewall` từ chối trước `HeaderWriterFilter` có thể không nhận response headers do security chain phát. Nếu tổ chức yêu cầu baseline headers trên cả errors của edge/container, hãy xác định owner response policy; không để proxy và app gửi nhiều CSP/HSTS mâu thuẫn.
+Requests rejected by `StrictHttpFirewall` before `HeaderWriterFilter` may lack response headers emitted by the security chain. If the organization requires baseline headers even on edge/container errors, assign response policy ownership without letting proxy and app emit conflicting CSP/HSTS.
 
-### 19.5. Cookies và domain isolation
+### 19.5. Cookies and domain isolation
 
-Nếu ngoại lệ được cô lập theo host, xem cookie `Domain` và `Path` có cho nhiều subdomains dùng chung session ngoài ý muốn không. Host allowlist không thay tenant/resource authorization hoặc session fixation protection.
+When isolating exceptions by host, check whether cookie `Domain` and `Path` allow multiple subdomains to unintentionally share sessions. Host allowlists do not replace tenant/resource authorization or session fixation protection.
 
-## 20. Quan sát và alert trong giai đoạn rollout
+## 20. Observability and alerting during rollout
 
-### 20.1. Metrics nên đo gì?
+### 20.1. Which metrics should be measured?
 
-| Metric | Ý nghĩa | Cách tránh rủi ro |
+| Metric | Meaning | How to avoid risk |
 | --- | --- | --- |
-| Firewall rejected requests | Số lượng request bị từ chối trước business handler. | Label từ enum/cố định, không dùng raw URI. |
-| Approved legacy-case requests | Lượng traffic thật còn phụ thuộc ngoại lệ. | Gắn nhãn `legacy_catalog`, không gắn IDs. |
-| HTTP 4xx/5xx per route | False positives hoặc errors do parser/handler. | Sử dụng low-cardinality route IDs. |
-| Authorization denied | Phát hiện permission regression. | Không đưa principal/session data vào tags. |
-| CORS preflight failures | Browser integration vấn đề mới. | Phân biệt firewall, CORS và upstream. |
-| Latency/resource usage | Regex/predicate và parsing overhead. | Không gọi database đồng bộ trong firewall predicate. |
-| Canary traffic and rollback trigger | Đánh giá release an toàn. | Threshold dựa baseline và SLA thực, không bịa con số. |
+| Firewall rejected requests | Count of requests rejected before business handlers. | Fixed/enum labels; never raw URIs. |
+| Approved legacy-case requests | Actual traffic still relying on the exception. | Label `legacy_catalog`; never attach IDs. |
+| HTTP 4xx/5xx per route | False positives or parser/handler errors. | Use low-cardinality route IDs. |
+| Authorization denied | Detect permission regressions. | Never put principal/session data in tags. |
+| CORS preflight failures | New browser integration issues. | Distinguish firewall, CORS, and upstream. |
+| Latency/resource usage | Regex/predicate and parsing overhead. | Never call databases synchronously in firewall predicates. |
+| Canary traffic and rollback triggers | Evaluate safe release. | Thresholds grounded in real baselines and SLAs, not fabricated numbers. |
 
-### 20.2. Logging an toàn
+### 20.2. Safe logging
 
-`RequestRejectedException` message có thể chứa URL/representation không đáng tin; request URI/query có thể chứa token, encoded CRLF hoặc dữ liệu cá nhân.
+`RequestRejectedException` messages can contain untrusted URLs/representations; request URIs/queries can contain tokens, encoded CRLF, or personal data.
 
-Không viết:
+Never write:
 
 ```java
 // ANTI-PATTERN
@@ -1190,147 +1190,147 @@ log.warn("Rejected URI={}, cause={}",
     request.getRequestURI(), exception.getMessage());
 ```
 
-nếu chưa có escaping/redaction và policy logging rõ ràng. Với phần lớn production counters, dùng event type `firewall_rejected`, policy version, deployment ID và correlation ID server-generated.
+without escaping/redaction and an explicit logging policy. For most production counters, log event type `firewall_rejected`, policy version, deployment ID, and a server-generated correlation ID.
 
-### 20.3. Canary theo từng host/service
+### 20.3. Canarying per host/service
 
-Nếu đã tách legacy deployment, bật ngoại lệ tại service đó trước, theo dõi traffic và negative tests. Nếu dùng decorator cùng app, rolling deploy cần đảm bảo mọi instances có cùng policy; nếu không, request có thể lúc pass lúc reject tùy load balancer.
+If the legacy deployment was separated, enable the exception on that service first, monitoring traffic and negative tests. If using a decorator inside one app, rolling deployments must ensure all instances share the exact same policy; otherwise requests may intermittently pass or reject depending on the load balancer.
 
-Một tính năng đang phụ thuộc ngoại lệ nên có **rollout flag quản lý phía server** nếu phù hợp, nhưng flag không được biến thành client-supplied toggle làm tắt firewall.
+A feature depending on an exception should use a **server-managed rollout flag** if appropriate, yet never let that flag become a client-supplied toggle disabling the firewall.
 
-### 20.4. Khi nào rollback?
+### 20.4. When to roll back?
 
-Ví dụ triggers:
+Example triggers:
 
-- Negative authorization case bắt đầu pass ngoài mong đợi.
-- Unexpected host/method/route đi vào nhánh nới.
-- Browser session/CSRF/CORS behavior thay đổi có ảnh hưởng.
-- Resource identity sau parsing không ổn định.
-- Chênh lệch security chain giữa proxy/container versions.
-- Không xác định được tầng reject và team bắt đầu đề xuất nới thêm rules vô điều kiện.
+- Negative authorization cases unexpectedly start passing.
+- Unexpected hosts/methods/routes enter the relaxed branch.
+- Browser session/CSRF/CORS behavior degrades.
+- Post-parse resource identity becomes inconsistent.
+- Security chain behavior diverges across proxy/container versions.
+- Rejecting layer cannot be identified and the team starts proposing unconditional rule relaxations.
 
-Rollback nên là **quay về policy strict mặc định hoặc cô lập traffic**, không chỉ sửa error body từ 400 thành 200.
+Rollback means **reverting to default strict policy or isolating traffic**, not changing error bodies from 400 to 200.
 
-## 21. Mẫu hồ sơ ngoại lệ để review và thu hồi
+## 21. Exception record template for review and retirement
 
-Có thể ghi nhận quyết định theo format sau trong ticket/ADR nội bộ (không tạo thêm file ngoài bài học này):
+You can document decisions using this format in an internal ticket/ADR (do not create extra files outside this lesson):
 
-| Trường | Nội dung ví dụ |
+| Field | Example content |
 | --- | --- |
 | Exception ID | `FW-LEGACY-CATALOG-01` |
-| Service/environment | `legacy-catalog`, staging rồi production |
+| Service/environment | `legacy-catalog`, staging then production |
 | Owner | Catalog team; security reviewer |
-| Business reason | Matrix-variable URL từ client legacy |
+| Business reason | Matrix-variable URLs from legacy clients |
 | Allowed case | GET legacy host, exact numeric ID, `color=red|blue` |
-| Explicitly rejected | Admin semicolon, encoded semicolon/slash, traversal, POST, unknown Host |
-| Firewall change | Chỉ `setAllowSemicolon(true)` trên isolated service/delegate |
-| Trust boundary | Validated Host/TLS/ingress; backend không public |
-| Additional controls | Deny-by-default, resource-level authorization, CSRF/CORS/session |
+| Explicitly rejected | Admin semicolons, encoded semicolon/slash, traversal, POST, unknown Host |
+| Firewall change | Only `setAllowSemicolon(true)` on isolated service/delegate |
+| Trust boundary | Validated Host/TLS/ingress; backend not public |
+| Additional controls | Deny-by-default, resource-level authorization, CSRF/CORS/sessions |
 | Evidence | Unit + MockMvc + real connector + public edge negative tests |
 | Rollout | Canary + telemetry + config rollback |
-| Review date | Ngày cụ thể do owner quyết định |
-| End-of-life | Migration client và loại bỏ ngoại lệ |
+| Review date | Concrete date decided by owner |
+| End-of-life | Client migration and exception removal |
 
-**Đây là mẫu quản trị**, không phải yêu cầu viết một tệp YAML bổ sung trong bài tập. Worker và nhóm triển khai chỉ tạo các artifacts mà workflow tương ứng cho phép.
+**This is a governance template**, not an instruction to create an extra YAML file in exercises. Workers and deployment teams should create only artifacts permitted by their workflow.
 
-### 21.1. Xử lý ngoại lệ hết hạn
+### 21.1. Retiring an expired exception
 
-- Đo còn bao nhiêu request phụ thuộc ngoại lệ bằng metrics không lộ dữ liệu.
-- Thông báo clients và cung cấp URL contract thay thế.
-- Tắt nhánh nới ở staging và chạy full regression.
-- Chạy canary production nếu có thể.
-- Xóa code/config ngoại lệ và tests chỉ dùng để cho phép nó; **giữ negative security tests** như một invariant dài hạn.
-- Ghi nhận rollback/cutover và owner phê duyệt.
+- Measure remaining traffic relying on the exception via privacy-safe metrics.
+- Notify clients and provide the replacement URL contract.
+- Disable the relaxed branch in staging and run full regressions.
+- Run a production canary if feasible.
+- Delete exception code/config and tests that existed only to permit it; **keep negative security tests** as a long-term invariant.
+- Record rollback/cutover and owner sign-off.
 
-Một ngoại lệ không có ngày review dễ biến thành permanent weakening mà không ai còn nhớ lý do.
+An exception without a review date easily becomes a permanent weakening no one remembers the reason for.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common design mistakes
 
-### Lỗi A — “Đặt `securityMatcher` nên setter cũng scoped”
+### Mistake A — "We set `securityMatcher`, so the setter is scoped too"
 
-Không đúng. `HttpFirewall` của `FilterChainProxy` chạy trước chain selection. Nếu cần scope, chọn topology độc lập hoặc custom firewall delegation có security review.
+Incorrect. `FilterChainProxy`'s `HttpFirewall` runs before chain selection. To scope, choose an independent topology or a security-reviewed custom firewall delegation.
 
-### Lỗi B — “Cứ bật semicolon là chỉ matrix variables hoạt động”
+### Mistake B — "Enabling semicolons makes only matrix variables work"
 
-Nới semicolon còn có thể ảnh hưởng session URL rewriting, path parameters và cách route khác hiểu URL. Test negative paths.
+Relaxing semicolons can also affect session URL rewriting, path parameters, and how other routes interpret URLs. Test negative paths.
 
-### Lỗi C — “Một HTTP 200 là đủ chứng minh”
+### Mistake C — "One HTTP 200 is proof enough"
 
-HTTP 200 cho GET catalog không chứng minh `/admin;...` vẫn bị reject, user không quyền bị deny hoặc gateway không normalize traversal. Phải có negative matrix.
+HTTP 200 for GET catalog does not prove `/admin;...` stays rejected, under-privileged users are denied, or the gateway does not normalize traversal. A negative matrix is mandatory.
 
-### Lỗi D — “Nếu bị 400 thì tắt thêm một setter”
+### Mistake D — "If we get a 400, disable another setter"
 
-400 có thể đến từ HTTP parser/nginx/Tomcat/Servlet container, không phải firewall. Xác định đúng layer trước khi thay cấu hình.
+400s can originate from HTTP parsers/nginx/Tomcat/Servlet containers rather than the firewall. Identify the right layer before changing configuration.
 
-### Lỗi E — “Bật unsafe any method để PROPFIND hoạt động”
+### Mistake E — "Enable unsafe any-method so PROPFIND works"
 
-Không nên. Chỉ xem xét method cụ thể theo WebDAV contract, tốt nhất ở service chuyên dụng, và giữ authentication/authorization.
+Do not do that. Evaluate only the specific methods required by the WebDAV contract, ideally on a dedicated service, preserving authentication/authorization.
 
-### Lỗi F — “Chọn ngoại lệ bằng prefix raw path”
+### Mistake F — "Select exceptions using a raw path prefix"
 
-`startsWith("/legacy")` có thể khớp URL không thuộc namespace. Trước firewall, raw URI là dữ liệu chưa được validate; chỉ dùng điều kiện rõ ràng và kiểm thử parser/decode.
+`startsWith("/legacy")` can match URLs outside the namespace. Before the firewall, raw URIs are unvalidated data; use explicit conditions and test parser/decoding behavior.
 
-### Lỗi G — “Trusted host nghĩa là user có quyền”
+### Mistake G — "A trusted host means the user is authorized"
 
-Host hợp lệ chỉ cho biết địa chỉ được phục vụ; quyền trên catalog/admin/tenant vẫn cần principal và resource-level policy.
+A valid host only identifies the target site; permissions on catalog/admin/tenant still require principal and resource-level policies.
 
-### Lỗi H — “MockMvc pass nghĩa là proxy cũng pass”
+### Mistake H — "MockMvc passes, so the proxy passes too"
 
-MockMvc không mô phỏng đầy đủ HTTP/1.1/2 framing, encoded slash, Host/SNI hoặc ingress rewrite. Test HTTP server thật.
+MockMvc does not fully simulate HTTP/1.1/2 framing, encoded slashes, Host/SNI, or ingress rewrites. Test a real HTTP server.
 
-### Lỗi I — “Có CSP/HSTS thì đường dẫn an toàn”
+### Mistake I — "With CSP/HSTS present, the path is safe"
 
-CSP/HSTS bảo browser ở tầng response, không thay path authorization.
+CSP/HSTS protect browsers at the response layer; they do not replace path authorization.
 
-### Lỗi J — “Lấy raw request URI ghi metric label để truy vết”
+### Mistake J — "Attach raw request URI to metric labels for tracing"
 
-Client có thể sinh vô số URIs, gây cardinality explosion và lộ secrets. Dùng tags cố định/safe.
+Clients can generate unbounded URIs, causing cardinality explosions and leaking secrets in metrics/logs. Use fixed/safe tags.
 
-### Lỗi K — “Decorator áp một rule nới nên không cần review”
+### Mistake K — "The decorator applies a relaxed rule, so it needs no review"
 
-Đường chọn delegate **cũng là security-critical code**. Nó cần negative tests, threat model, code review và owner như chính policy được nới.
+Delegate selection logic **is itself security-critical code**. It requires negative tests, a threat model, code review, and an owner just like the relaxed policy itself.
 
-### Lỗi L — “Thêm cả Strict và Default để chắc chắn hơn”
+### Mistake L — "Add both Strict and Default to be extra safe"
 
-Nhiều firewall instances/decorators hoặc nhiều `FilterChainProxy` không tự làm app an toàn. Hiểu ordering và fail-closed semantics; không đăng ký nhiều config cạnh tranh.
+Multiple firewall instances/decorators or multiple `FilterChainProxy` instances do not automatically make an app safer. Understand ordering and fail-closed semantics; avoid competing configurations.
 
-## 23. Troubleshooting theo triệu chứng
+## 23. Troubleshooting by symptom
 
-| Triệu chứng | Chẩn đoán khả dĩ | Hành động |
+| Symptom | Likely diagnosis | Action |
 | --- | --- | --- |
-| Semicolon bị từ chối cả trong legacy case | Selector không match, container thay `servletPath` hoặc policy chưa được nạp | Đo path fields thực và instance firewall runtime. |
-| Semicolon được chấp nhận tại `/admin/**` | Ngoại lệ global hoặc selector match quá rộng | Thu hồi/nắn scope, chạy negative auth tests ngay. |
-| Same URL pass ở backend nhưng fail public | Proxy/parser khác | Kiểm tra edge URL decoding, forwarding và Host. |
-| POST cũng pass ở legacy route | Selector thiếu method constraint hoặc firewall nới toàn cục | Giới hạn method, test CSRF/authorization. |
-| `%3B` pass dù không được duyệt | Regex/decode selector mơ hồ | Tách raw vs parsed path, chặn encoded variant. |
-| `%2F` fail sau khi bật semicolon | Encoded slash là rule khác | Đúng nếu không thuộc ngoại lệ; không tự nới. |
-| Browser CORS error với GET legacy | OPTIONS preflight/Origin policy | Thiết kế preflight riêng, không dùng wildcard CORS tùy tiện. |
-| Session login thay đổi | Cookie/domain/path hoặc `;jsessionid` | Kiểm tra session tracking và reverse proxy. |
-| `400` thiếu CSP/HSTS | Error phát trước `HeaderWriterFilter` | Xác định layer tạo response. |
-| User không role đọc được resource | Rule matcher hoặc business authorization lỗi | Ưu tiên rollback, sửa policy và add negative tests. |
-| JUnit pass nhưng HTTP server reject semicolon | HTTP parser không forward representation ấy | Không tự bỏ selector guards; chỉnh API/topology. |
-| Lúc pass lúc fail khi load balancing | Policy/config drift giữa instances | Đồng bộ rollout/config; kiểm tra version. |
-| Unknown host được accept | Ingress/allowedHostnames không hạn chế | Đặt trusted virtual host và policy ở backend. |
-| Metrics spike sau release | False positive hoặc scanning | Phân loại layer, giảm cardinality, so baseline. |
-| Legacy feature đã di chuyển nhưng exception vẫn tồn tại | Không có expiration/owner | Thu hồi rule và giữ negative regression tests. |
+| Semicolon rejected even for legacy case | Selector misses, container altered `servletPath`, or policy not loaded | Measure real path fields and runtime firewall instance. |
+| Semicolon accepted under `/admin/**` | Global exception or overly broad selector match | Roll back/tighten scope; run negative auth tests immediately. |
+| Same URL passes on backend yet fails publicly | Proxy/parser differs | Check edge URL decoding, forwarding, and Host. |
+| POST also passes on legacy route | Selector lacks method constraint or firewall relaxed globally | Restrict methods; test CSRF/authorization. |
+| `%3B` passes despite being unapproved | Ambiguous regex/decoding selector | Separate raw vs. parsed paths; block encoded variants. |
+| `%2F` fails after enabling semicolons | Encoded slash is a separate rule | Expected if outside exception; do not relax blindly. |
+| Browser CORS error on legacy GET | OPTIONS preflight/Origin policy | Design dedicated preflight handling; never use arbitrary CORS wildcards. |
+| Session login behavior changes | Cookie/domain/path or `;jsessionid` | Check session tracking and reverse proxy. |
+| `400` lacks CSP/HSTS | Error emitted before `HeaderWriterFilter` | Identify response-emitting layer. |
+| User without role reads resource | Matcher rule or business authorization flaw | Prioritize rollback, fix policy, and add negative tests. |
+| JUnit passes yet HTTP server rejects semicolons | HTTP parser refuses to forward that representation | Do not strip selector guards; adjust API/topology. |
+| Intermittently passes/fails under load balancing | Policy/config drift across instances | Synchronize rollout/config; verify versions. |
+| Unknown host accepted | Ingress/`allowedHostnames` unrestricted | Configure trusted virtual hosts and backend policy. |
+| Metrics spike after release | False positives or scanning | Classify by layer, reduce cardinality, compare baseline. |
+| Legacy feature migrated yet exception remains | Missing expiration/owner | Retire the rule and retain negative regression tests. |
 
-### Quy trình chẩn đoán chín bước
+### Nine-step diagnostic process
 
-1. Ghi chính xác request use case và security invariant liên quan.
-2. Kiểm tra client có encode/normalize trước khi gửi không.
-3. Kiểm tra edge/Servlet parser có rewrite hoặc reject trước Java không.
-4. Xác nhận instance `HttpFirewall` được `FilterChainProxy` dùng.
-5. Xác nhận **điều kiện chọn ngoại lệ**, không chỉ setter trên delegate.
-6. Xác nhận selected `SecurityFilterChain`, CSRF/CORS/auth rules.
-7. Xác nhận MVC parser và resource identity mà service dùng.
-8. Chạy positive/negative regression qua mock, server và public edge.
-9. Giữ lại thay đổi nhỏ nhất, có owner/expiry/rollback, hoặc quay về Strict.
+1. Record the exact request use case and relevant security invariants.
+2. Check whether the client encoded/normalized before sending.
+3. Check whether edge/Servlet parsers rewrote or rejected before Java.
+4. Confirm which `HttpFirewall` instance `FilterChainProxy` uses.
+5. Verify **the exception selection condition**, not just setters on the delegate.
+6. Verify the selected `SecurityFilterChain`, CSRF/CORS/auth rules.
+7. Verify the MVC parser and resource identity used by the service.
+8. Run positive/negative regressions across mocks, server, and public edge.
+9. Keep the smallest change with owner/expiry/rollback, or revert to Strict.
 
-## 24. Reactive/WebFlux: tương tự về nguyên tắc, không giống API
+## 24. Reactive/WebFlux: similar principles, different APIs
 
-Module **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet và Reactive. Bài này bàn về `StrictHttpFirewall`, `HttpFirewall` và `FilterChainProxy` của Servlet.
+The **SPRING_SECURITY_HTTP_PROTECTION** module covers both Servlet and Reactive. This lesson covers Servlet's `StrictHttpFirewall`, `HttpFirewall`, and `FilterChainProxy`.
 
-| Thành phần | Servlet | Reactive/WebFlux |
+| Component | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
 | Firewall | `HttpFirewall` | `ServerWebExchangeFirewall` |
@@ -1338,159 +1338,159 @@ Module **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet và Reactive. 
 | Chain manager | `FilterChainProxy` | `WebFilterChainProxy` |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
-| Rejection | `RequestRejectedException` | Reactive rejection API theo version |
-| Test | `MockHttpServletRequest`, MockMvc, Servlet HTTP server | `MockServerWebExchange`, WebTestClient, Reactive HTTP server |
+| Rejection | `RequestRejectedException` | Reactive rejection API per version |
+| Testing | `MockHttpServletRequest`, MockMvc, Servlet HTTP server | `MockServerWebExchange`, WebTestClient, Reactive HTTP server |
 
-`StrictServerWebExchangeFirewall` có các phương thức tương ứng để kiểm soát semicolon và HTTP methods ở các phiên bản hiện đại, nhưng dùng request abstraction và lifecycle Reactive khác Servlet. **Không copy class `ScopedMatrixFirewall implements HttpFirewall` sang Reactive**. Nếu có nhu cầu ngoại lệ WebFlux, ưu tiên tách service, xem API `ServerWebExchangeFirewall` và kiểm thử cùng Reactor Netty/gateway thật.
+`StrictServerWebExchangeFirewall` provides corresponding methods to govern semicolons and HTTP methods in modern versions, yet uses Reactive request abstractions and lifecycles differing from Servlet. **Never port `ScopedMatrixFirewall implements HttpFirewall` to Reactive**. When a WebFlux exception is needed, prefer service isolation, check the `ServerWebExchangeFirewall` API, and test with real Reactor Netty/gateways.
 
-### 24.1. Test WebTestClient không thay parser
+### 24.1. WebTestClient tests do not replace the parser
 
-WebTestClient với mock exchange không tái hiện mọi HTTP server normalization/HTTP/2 framing behavior. Một đường encoded slash được mock chấp nhận có thể bị Reactor Netty hoặc public gateway từ chối. Logic route/resource authorization vẫn phải có tests độc lập.
+`WebTestClient` with mock exchanges does not reproduce all HTTP server normalization/HTTP/2 framing behaviors. An encoded-slash path accepted by mocks may be rejected by Reactor Netty or the public gateway. Route/resource authorization logic still requires independent tests.
 
-## 25. Bài tập tình huống
+## 25. Practice exercises
 
-### Bài 1 — Bật semicolon toàn cục
+### Exercise 1 — Enabling semicolons globally
 
-Một team bật `setAllowSemicolon(true)` trên bean firewall chung rồi nghĩ chỉ `@GetMapping("/legacy/**")` mới nhận semicolon.
+A team enables `setAllowSemicolon(true)` on the shared firewall bean thinking only `@GetMapping("/legacy/**")` will receive semicolons.
 
-**Đáp án định hướng:** setter áp cho instance dùng bởi `FilterChainProxy` trước chain selection. Tách service hoặc thiết kế selector custom được review; test `/admin;...` và fallback routes.
+**Guided answer:** the setter applies to the instance used by `FilterChainProxy` before chain selection. Isolate the service or design a reviewed custom selector; test `/admin;...` and fallback routes.
 
-### Bài 2 — Ngoại lệ chỉ GET
+### Exercise 2 — GET-only exception
 
-GET catalog matrix variable hoạt động; POST cùng URL bị từ chối.
+GET catalog matrix variables work; POST to the same URL is rejected.
 
-**Đáp án:** đúng với policy ví dụ. Nếu product thật sự cần POST, phải có use case/CSRF/auth test riêng, không mở POST chỉ để “cho đủ REST”.
+**Answer:** consistent with the example policy. If the product genuinely needs POST, establish dedicated use-case/CSRF/auth tests rather than opening POST just for "REST completeness".
 
-### Bài 3 — Encoded semicolon khác literal semicolon
+### Exercise 3 — Encoded semicolon differs from literal semicolon
 
-`/legacy/catalog/42%3Bcolor=red` bị chặn dù literal `;` được phép.
+`/legacy/catalog/42%3Bcolor=red` is blocked even though literal `;` is permitted.
 
-**Đáp án:** đây là lựa chọn phạm vi rõ. Không tự decode thêm hoặc mở encoded semicolon nếu chưa chứng minh consistency ở mọi tầng.
+**Answer:** this reflects an explicit scope choice. Never decode extra passes or open encoded semicolons without proving consistency across all layers.
 
-### Bài 4 — Host giả mạo
+### Exercise 4 — Spoofed Host
 
-Client Internet tự gửi `Host: legacy.example.test` và tiếp cận nhánh ngoại lệ.
+An Internet client sends `Host: legacy.example.test` directly and reaches the exception branch.
 
-**Đáp án:** nếu cùng backend cho phép truy cập trực tiếp, Host tự khai báo có thể chọn delegate. Cần ingress host validation, TLS/SNI, network isolation và policy cho service. Host check không thay authentication/authorization.
+**Answer:** if the same backend allows direct access, client-supplied Hosts can pick the delegate. Enforce ingress host validation, TLS/SNI, network isolation, and service policies. Host checks do not replace authentication/authorization.
 
-### Bài 5 — Container strip path parameters
+### Exercise 5 — Container strips path parameters
 
-Trong MockMvc, `requestURI == servletPath`; trên Tomcat setup thực, `servletPath` đã được xử lý khác và selector fail closed.
+In MockMvc, `requestURI == servletPath`; on real Tomcat setups, `servletPath` is processed differently and the selector fails closed.
 
-**Đáp án:** test đã cho thấy giả định servlet mapping sai. Không bỏ equality guard vô điều kiện; thiết kế lại scope hoặc tách service, và test qua connector thật.
+**Answer:** the test exposed a flawed servlet-mapping assumption. Never remove equality guards unconditionally; redesign scope or isolate services, and test through the real connector.
 
-### Bài 6 — Đổi sang `DefaultHttpFirewall`
+### Exercise 6 — Switching to `DefaultHttpFirewall`
 
-Developer đổi Strict sang Default vì semicolon URL hoạt động.
+A developer switches from Strict to Default because the semicolon URL starts working.
 
-**Đáp án:** đây là thay đổi security surface rộng hơn việc nới một rule; cần audit matcher, reset, authorization, parser/container, negative tests và threat model.
+**Answer:** that widens the security surface far beyond relaxing one rule; audit matchers, reset, authorization, parser/container, negative tests, and the threat model.
 
-### Bài 7 — Unknown method
+### Exercise 7 — Unknown method
 
-Một WebDAV endpoint cần `PROPFIND`, team bật `setUnsafeAllowAnyHttpMethod(true)`.
+A WebDAV endpoint needs `PROPFIND`, and the team enables `setUnsafeAllowAnyHttpMethod(true)`.
 
-**Đáp án:** không nên; chọn allowed-method list cụ thể, cô lập service và test cả methods không mong đợi.
+**Answer:** do not do that; pick an explicit allowed-method list, isolate the service, and test unexpected methods too.
 
-### Bài 8 — URL session ID
+### Exercise 8 — URL session ID
 
-Sau bật semicolon, `;jsessionid` bắt đầu xuất hiện trong logs và public URLs.
+After enabling semicolons, `;jsessionid` starts appearing in logs and public URLs.
 
-**Đáp án:** có nguy cơ lộ session IDs qua URL; ưu tiên cookie-only session tracking, xem lại config Servlet/ingress và scope ngoại lệ.
+**Answer:** risks leaking session IDs via URLs; prefer cookie-only session tracking, audit Servlet/ingress configs, and tighten exception scope.
 
-### Bài 9 — CSRF 403
+### Exercise 9 — CSRF 403
 
-POST cookie session với URL bình thường trả `403` sau release ngoại lệ GET.
+A cookie-session POST on a normal URL returns `403` after releasing the GET exception.
 
-**Đáp án:** có thể do CsrfFilter/auth, không quy ngay cho URL firewall. Giữ CSRF đúng model; test riêng.
+**Answer:** likely `CsrfFilter`/auth, not the URL firewall. Keep CSRF aligned with the auth model and test separately.
 
-### Bài 10 — CORS preflight
+### Exercise 10 — CORS preflight
 
-Frontend fetch GET matrix URL phát sinh OPTIONS request bị chặn.
+Frontend fetches to the GET matrix URL trigger OPTIONS requests that get blocked.
 
-**Đáp án:** xác định nhu cầu cross-origin, đặt riêng OPTIONS preflight path policy có review, không mặc định nới mọi methods/origins.
+**Answer:** confirm cross-origin needs, configure a reviewed OPTIONS preflight path policy, and avoid relaxing all methods/origins by default.
 
-### Bài 11 — Admin route bị lộ
+### Exercise 11 — Admin route exposed
 
-Một user USER truy cập được `/admin/reports` sau khi nhóm thay URL router.
+A USER account accesses `/admin/reports` after the team changes URL routing.
 
-**Đáp án:** đây là regression nghiêm trọng; rollback, xác định chain matcher vs handler/resource identity và bổ sung negative authorization tests.
+**Answer:** this is a severe regression; roll back, compare chain matchers vs. handler/resource identity, and add negative authorization tests.
 
-### Bài 12 — Static frontend cache
+### Exercise 12 — Static frontend caching
 
-CDN coi hai URL chứa `;` là cùng cache key nhưng backend xử lý khác nhau.
+The CDN treats two URLs containing `;` as one cache key while the backend treats them differently.
 
-**Đáp án:** cache poisoning/representation mismatch; đồng bộ cache policy với routing, không cache private tenant responses công khai.
+**Answer:** cache poisoning/representation mismatch; align cache policies with routing and never publicly cache private tenant responses.
 
-### Bài 13 — Unit test pass, production không
+### Exercise 13 — Unit tests pass, production does not
 
-`ScopedMatrixFirewallTest` pass mọi case nhưng HTTP public vẫn `400`.
+`ScopedMatrixFirewallTest` passes all cases yet public HTTP still returns `400`.
 
-**Đáp án:** gateway/container có thể reject trước Spring; dùng correlation ID/edge logs, không nới firewall theo phỏng đoán.
+**Answer:** the gateway/container may reject before Spring; inspect correlation IDs/edge logs rather than guessing firewall relaxations.
 
-### Bài 14 — Metrics có URI làm label
+### Exercise 14 — Metrics using URIs as labels
 
-Team gắn mọi raw URL bị từ chối vào Prometheus labels.
+A team puts every rejected raw URL into Prometheus labels.
 
-**Đáp án:** attacker có thể tạo cardinality không giới hạn và log/metric lộ dữ liệu. Dùng labels cố định hoặc route IDs đã normalize và được server quản lý.
+**Answer:** attackers can create unbounded cardinality and leak data in logs/metrics. Use fixed labels or server-managed normalized route IDs.
 
-### Bài 15 — Ngoại lệ không có hạn
+### Exercise 15 — Unbounded exception
 
-Sau nhiều năm, client legacy đã chuyển URL nhưng `setAllowSemicolon(true)` vẫn còn.
+Years later, legacy clients have migrated URLs yet `setAllowSemicolon(true)` remains enabled.
 
-**Đáp án:** cần owner, expiry, đo traffic, test tắt và remove policy. Giữ negative regression.
+**Answer:** assign an owner, expiry, traffic measurement, toggle-off test, and remove the policy. Retain negative regressions.
 
-### Bài 16 — HSTS/CSP có nhưng vẫn sai quyền
+### Exercise 16 — HSTS/CSP present yet wrong permissions
 
-Response chứa HSTS/CSP, người không có quyền vẫn đọc được tài nguyên tenant khác.
+Responses include HSTS/CSP, yet an unauthorized user reads another tenant's resource.
 
-**Đáp án:** browser headers không thay resource-level authorization hoặc URL parsing consistency. Kiểm tra record ownership.
+**Answer:** browser headers do not replace resource-level authorization or consistent URL parsing. Verify record ownership.
 
-### Bài 17 — Cho route thêm màu mới
+### Exercise 17 — Adding a new color to the route
 
-Business bổ sung `color=green` vào hợp đồng catalog.
+Business adds `color=green` to the catalog contract.
 
-**Đáp án:** update matcher grammar, domain enum/handler và regression theo quy trình review; không chuyển sang regex `.*` để “tránh cập nhật”.
+**Answer:** update matcher grammar, domain enum/handler, and regressions through the review process; never switch to `.*` regexes to "avoid future updates".
 
-### Bài 18 — Test chỉ thấy 200
+### Exercise 18 — Testing only 200
 
-Một PR chỉ thêm test `GET /legacy/catalog/42;color=red` trả 200.
+A PR only adds a test asserting `GET /legacy/catalog/42;color=red` returns 200.
 
-**Đáp án:** chưa đủ. Bắt buộc có negative host/method/path/encoding/traversal/role/CSRF/CORS tests và public edge verification.
+**Answer:** insufficient. Negative host/method/path/encoding/traversal/role/CSRF/CORS tests and public edge verification are mandatory.
 
-## 26. Checklist production
+## 26. Production checklist
 
-1. **Định nghĩa ngoại lệ bằng request grammar cụ thể**: host, method, path, input representation.
-2. **Ghi rõ business reason, owner, security reviewer và thời hạn thu hồi**.
-3. **Ưu tiên sửa client/URL contract** trước khi nới firewall.
-4. **Ưu tiên tách service/virtual host** nếu legacy feature cần policy khác.
-5. **Nhớ `HttpFirewall` chạy trước lựa chọn `SecurityFilterChain`**, không tự scope theo `securityMatcher`.
-6. **Không dùng controller filter sau authorization để tự sửa URL**.
-7. **Không dùng `setUnsafeAllowAnyHttpMethod(true)` chỉ để hỗ trợ một method**.
-8. **Chỉ mở setter cụ thể thật sự cần**, không bật hàng loạt rules.
-9. **Không coi `DefaultHttpFirewall` là sanitizer an toàn tuyệt đối**.
-10. **Nếu custom decorator, chọn delegate fail closed**, không dựa trên prefix raw path tùy tiện.
-11. **Kiểm tra Host/Forwarded trust tại ingress**, không tin client-supplied origin identity.
-12. **Không giả định Mock Servlet path bằng path ở server thật**; đo URI fields theo connector.
-13. **Không decode URL nhiều lần sau security matching**.
-14. **Đảm bảo matcher và business dùng cùng resource identity**.
-15. **Giữ deny-by-default fallback và object-level authorization**.
-16. **Test anonymous, thiếu quyền, tenant khác và malicious variations**.
-17. **Test positive case và ít nhất các negative host/method/route/encoding/path cases**.
-18. **Test `TRACE`, encoded slash/backslash/percent và dot segments vẫn bị chặn**.
-19. **Giữ CSRF và CORS policies**, kể cả OPTIONS preflight khi cần.
-20. **Giữ cookie/session tracking, tránh URL session leakage**.
-21. **Test 2xx/3xx/4xx response headers trên public HTTPS** khi yêu cầu CSP/HSTS.
-22. **Tách unit firewall, proxy, MockMvc và real HTTP tests**.
-23. **Dùng metrics tags low-cardinality, không log raw URI/secrets**.
-24. **Triển khai canary/rolling một cách nhất quán giữa các instances**.
-25. **Không dùng HTTP `400` đơn lẻ để xác định nơi từ chối**.
-26. **Có rollback trigger rõ ràng khi negative tests/authorization invariants bị vi phạm**.
-27. **Đối chiếu Servlet và Reactive API, không dùng `HttpFirewall` Servlet cho WebFlux**.
-28. **Review lại policy sau thay đổi proxy/container/Spring Security versions**.
-29. **Giữ negative tests sau khi xóa ngoại lệ**, phòng tái xuất hiện bypass.
-30. **Xem ngoại lệ firewall như thay đổi security boundary, không chỉ compatibility flag**.
+1. **Define the exception with a concrete request grammar**: host, method, path, input representation.
+2. **Document business reason, owner, security reviewer, and retirement date**.
+3. **Prefer fixing client/URL contracts** before relaxing the firewall.
+4. **Prefer isolating services/virtual hosts** when legacy features need different policies.
+5. **Remember `HttpFirewall` runs before `SecurityFilterChain` selection**, not scoped automatically by `securityMatcher`.
+6. **Never use post-authorization controller filters to rewrite URLs**.
+7. **Never use `setUnsafeAllowAnyHttpMethod(true)` just to support one method**.
+8. **Enable only the specific setter truly required**, never turning on rules in bulk.
+9. **Never treat `DefaultHttpFirewall` as an absolute safe sanitizer**.
+10. **If using a custom decorator, select delegates fail-closed**, never using loose raw path prefixes.
+11. **Verify Host/Forwarded trust at ingress**, never trusting client-supplied origin identities.
+12. **Do not assume Mock Servlet paths equal real server paths**; measure URI fields per connector.
+13. **Never decode URLs multiple times after security matching**.
+14. **Ensure matchers and business logic share the same resource identity**.
+15. **Keep deny-by-default fallbacks and object-level authorization**.
+16. **Test anonymous, under-privileged, cross-tenant, and malicious variations**.
+17. **Test positive cases and at least negative host/method/route/encoding/path cases**.
+18. **Test that `TRACE`, encoded slash/backslash/percent, and dot segments remain blocked**.
+19. **Keep CSRF and CORS policies intact**, including OPTIONS preflights when required.
+20. **Keep cookie/session tracking intact, avoiding URL session leakage**.
+21. **Test 2xx/3xx/4xx response headers on public HTTPS** when CSP/HSTS are required.
+22. **Separate firewall unit, proxy, MockMvc, and real HTTP tests**.
+23. **Use low-cardinality metric tags; never log raw URIs/secrets**.
+24. **Deploy canary/rolling updates consistently across instances**.
+25. **Never rely on HTTP `400` alone to pinpoint the rejecting layer**.
+26. **Define clear rollback triggers if negative tests/authorization invariants fail**.
+27. **Compare Servlet and Reactive APIs; never use Servlet `HttpFirewall` for WebFlux**.
+28. **Re-review policies after proxy/container/Spring Security upgrades**.
+29. **Keep negative tests after retiring an exception** to prevent bypass regressions.
+30. **Treat firewall exceptions as security-boundary changes, not mere compatibility flags**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security Javadoc — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1514,4 +1514,3 @@ Một PR chỉ thêm test `GET /legacy/catalog/42;color=red` trả 200.
 - [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [NGINX — Request Processing](https://nginx.org/en/docs/http/request_processing.html)
-

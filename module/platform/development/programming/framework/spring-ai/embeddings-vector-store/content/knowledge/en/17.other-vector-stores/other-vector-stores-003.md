@@ -1,14 +1,14 @@
-# MongoDB Atlas Vector Search và yêu cầu chuẩn bị chỉ mục
+# MongoDB Atlas Vector Search and Index Preparation Requirements
 
-MongoDB Atlas có thể lưu dữ liệu nghiệp vụ, nội dung tài liệu, metadata và embedding trong cùng một collection. Để tìm kiếm theo ngữ nghĩa, ứng dụng cần tạo MongoDB Vector Search index trên trường chứa vector. Index xác định đường dẫn vector, số chiều và phép đo tương đồng; các trường metadata cần dùng để lọc cũng phải được khai báo trong index. Nếu collection đã có document nhưng index chưa được tạo hoặc chưa sẵn sàng, thao tác ghi dữ liệu vẫn có thể thành công trong khi truy vấn vector chưa hoạt động đúng.
+MongoDB Atlas can store business data, document content, metadata, and embeddings in the same collection. To perform semantic search, the application needs a MongoDB Vector Search index on the field containing vectors. The index defines the vector path, number of dimensions, and similarity metric; any metadata fields used for filtering must also be declared in the index. If a collection already holds documents but the index has not been created or is not yet ready, writes may succeed while vector queries fail to work properly.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, MongoDB Atlas là một backend khác cho `VectorStore` của Spring AI. `EmbeddingModel` tạo vector, `MongoDBAtlasVectorStore` lưu `Document` và phối hợp truy vấn, còn Atlas Vector Search index xác định cách MongoDB lập chỉ mục và tìm các vector gần nhất. Chuẩn bị đúng cluster, collection, vector path, dimensions, similarity và filter fields là điều kiện để pipeline nạp dữ liệu và truy xuất vận hành nhất quán.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, MongoDB Atlas is another backend option for Spring AI's `VectorStore`. `EmbeddingModel` generates vectors, `MongoDBAtlasVectorStore` persists `Document`s and coordinates queries, and the Atlas Vector Search index determines how MongoDB indexes and locates nearest vectors. Preparing the right cluster, collection, vector path, dimensions, similarity, and filter fields is essential for consistent ingestion and retrieval pipelines.
 
-## 1. MongoDB Atlas Vector Search hoạt động như thế nào?
+## 1. How Does MongoDB Atlas Vector Search Work?
 
-MongoDB Atlas Vector Search cho phép lưu embedding như một trường array số trong MongoDB document và tìm các document có vector gần vector truy vấn. Truy vấn native dùng stage `$vectorSearch` trong aggregation pipeline. Atlas hỗ trợ approximate nearest neighbor (ANN) dựa trên HNSW và exact nearest neighbor (ENN) trên những phiên bản/deployment đáp ứng yêu cầu.
+MongoDB Atlas Vector Search stores embeddings as numeric array fields inside MongoDB documents and finds documents whose vectors are close to a query vector. Native queries use the `$vectorSearch` stage within an aggregation pipeline. Atlas supports HNSW-based approximate nearest neighbor (ANN) as well as exact nearest neighbor (ENN) on qualifying versions and deployments.
 
-Khi tích hợp Spring AI, luồng tổng quát như sau:
+When integrated with Spring AI, the overall flow looks like this:
 
 ```mermaid
 flowchart TD
@@ -21,44 +21,44 @@ flowchart TD
     G --> H[Query vector]
     H --> I[$vectorSearch]
     E --> I
-    I --> J[Document kết quả]
+    I --> J[Result Documents]
 ```
 
-Index vector là một loại index tìm kiếm riêng, khác với index B-tree thông thường của MongoDB. Nó trỏ tới trường chứa embedding, khai báo số chiều và metric để Atlas có thể thực hiện nearest-neighbor search. Có thể thêm các field metadata vào cùng index để lọc trước khi so sánh vector.
+A vector index is a dedicated search index type, distinct from standard MongoDB B-tree indexes. It points to the embedding field and declares dimensions and a similarity metric so Atlas can execute nearest-neighbor search. You can include metadata fields in the same index to pre-filter prior to vector comparison.
 
-## 2. Điều kiện cần chuẩn bị trước
+## 2. Prerequisites
 
-Trước khi cấu hình Spring AI, cần xác nhận các điều kiện sau:
+Before configuring Spring AI, confirm the following requirements:
 
-- **MongoDB Atlas cluster:** tài liệu Spring AI 2.1.0 nêu cluster chạy MongoDB 6.0.11, 7.0.2 hoặc phiên bản mới hơn, với Vector Search được bật. Khả năng cụ thể còn phụ thuộc loại deployment và phiên bản MongoDB.
-- **Network access:** địa chỉ IP của ứng dụng hoặc môi trường phát triển phải nằm trong Atlas project IP access list; production nên dùng network rule phù hợp thay vì mở truy cập rộng.
-- **Database và collection:** xác định database và collection sẽ lưu vector document. Ví dụ trong bài dùng database `knowledge` và collection `vector_store`.
-- **Database user:** user cần quyền đọc/ghi collection. Nếu ứng dụng tự tạo index, tài khoản triển khai còn cần quyền tạo search index (`createSearchIndexes`) hoặc vai trò Atlas tương ứng.
-- **EmbeddingModel:** ứng dụng phải có bean `EmbeddingModel` hoạt động và biết chính xác số chiều vector mà model trả về.
-- **Vector Search index:** tạo index trên đúng collection và đúng đường dẫn vector trước khi chạy truy vấn. Nếu bật schema initialization của Spring AI, việc tạo index được thực hiện theo cấu hình của integration.
+- **MongoDB Atlas cluster:** Spring AI 2.1.0 documentation notes clusters running MongoDB 6.0.11, 7.0.2, or newer with Vector Search enabled. Specific capabilities also depend on deployment type and MongoDB version.
+- **Network access:** The IP address of the application or development environment must be listed in the Atlas project IP access list; production should use appropriate network rules rather than broad access.
+- **Database and collection:** Identify the database and collection that will hold vector documents. Examples in this article use database `knowledge` and collection `vector_store`.
+- **Database user:** The user needs read/write permissions on the collection. If the application creates indexes itself, the deployment account also needs search index creation privileges (`createSearchIndexes`) or the corresponding Atlas role.
+- **EmbeddingModel:** The application must have a working `EmbeddingModel` bean and know the exact vector dimensions returned by the model.
+- **Vector Search index:** Create the index on the exact collection and vector path before executing queries. If Spring AI schema initialization is enabled, index creation follows the integration's configuration.
 
-Không nên dùng connection string của một cluster nhưng tạo index ở cluster khác. Hãy kiểm tra cả database, collection, tên index và môi trường trước khi nạp dữ liệu.
+Do not use a connection string pointing to one cluster while creating the index on another. Verify database, collection, index name, and environment before ingesting data.
 
-## 3. Cấu trúc document trong collection
+## 3. Document Structure in the Collection
 
-Spring AI `MongoDBAtlasVectorStore` lưu nội dung và embedding cùng metadata trong MongoDB document. Schema mặc định mà tài liệu Spring AI mô tả có các trường:
+Spring AI's `MongoDBAtlasVectorStore` stores content, embeddings, and metadata inside MongoDB documents. The default schema described in Spring AI documentation contains these fields:
 
-| Trường | Kiểu dữ liệu | Vai trò |
+| Field | Data Type | Role |
 |---|---|---|
-| `id` | String | ID của `Document` trong Spring AI |
-| `content` | String | Nội dung text của document hoặc chunk |
-| `metadata` | Document/Object | Metadata dùng để truy vết, lọc và hiển thị |
-| `embedding` | Vector/array số | Vector do `EmbeddingModel` tạo ra |
+| `id` | String | `Document` ID in Spring AI |
+| `content` | String | Text content of the document or chunk |
+| `metadata` | Document/Object | Metadata used for traceability, filtering, and display |
+| `embedding` | Vector/numeric array | Vector generated by `EmbeddingModel` |
 
-MongoDB còn có trường `_id` nội bộ để định danh document trong collection. Không nên nhầm `_id` với trường `id` mà Spring AI dùng cho `Document`.
+MongoDB also maintains an internal `_id` field to identify documents in a collection. Do not confuse `_id` with the `id` field that Spring AI uses for `Document`.
 
-Ví dụ một document được lưu có hình dạng khái quát:
+An illustrative stored document has the following general shape:
 
 ```json
 {
   "_id": "...",
   "id": "leave-policy-v3-chunk-0007",
-  "content": "Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.",
+  "content": "Employees submit leave requests to their direct manager.",
   "metadata": {
     "tenantId": "acme",
     "documentType": "policy",
@@ -70,23 +70,23 @@ Ví dụ một document được lưu có hình dạng khái quát:
 }
 ```
 
-Mảng embedding trong ví dụ được rút gọn để minh họa; vector thật có đúng số chiều do model tạo ra, ví dụ 1536. Tên `embedding` là đường dẫn mặc định của Spring AI; nếu đổi `path-name`, trường vector trong document và path trong index phải đổi đồng bộ.
+The embedding array above is abbreviated for illustration; real vectors have the exact dimensions produced by your model, such as 1536. `embedding` is Spring AI's default path; if you change `path-name`, the vector field in documents and the path in the index must be updated together.
 
-Metadata cần được thiết kế nhất quán ngay từ ingestion. Nếu `tenantId` lúc lưu là chuỗi, lúc khác lại là số hoặc nằm ở một đường dẫn khác, filter và index mapping có thể không khớp.
+Metadata should be designed consistently from ingestion onward. If `tenantId` is sometimes stored as a string and other times as a number or under a different path, filters and index mappings may fail to match.
 
-## 4. Vector Search index gồm những gì?
+## 4. What Does a Vector Search Index Contain?
 
-Một MongoDB Vector Search index có mảng `fields`. Mảng này cần ít nhất một field loại `vector`; có thể thêm nhiều field loại `filter` để hỗ trợ pre-filter.
+A MongoDB Vector Search index contains a `fields` array. This array requires at least one field of type `vector` and may include multiple fields of type `filter` to support pre-filtering.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `type: "vector"` | Khai báo field chứa embedding cần lập chỉ mục |
-| `path` | Đường dẫn trường vector trong MongoDB document |
-| `numDimensions` | Số chiều vector, phải khớp đầu ra embedding model |
-| `similarity` | Phép đo tương đồng như `cosine`, `euclidean` hoặc `dotProduct` |
-| `type: "filter"` | Khai báo field metadata được phép dùng trong pre-filter |
+| `type: "vector"` | Declares the field holding embeddings to be indexed |
+| `path` | Path to the vector field inside the MongoDB document |
+| `numDimensions` | Vector dimensions; must match the embedding model output |
+| `similarity` | Similarity metric such as `cosine`, `euclidean`, or `dotProduct` |
+| `type: "filter"` | Declares metadata fields permitted in pre-filters |
 
-Ví dụ, collection dùng trường `embedding` với vector 1536 chiều, metric cosine và ba field filter trong metadata:
+For example, a collection using the `embedding` field with 1536-dimensional vectors, cosine metric, and three metadata filter fields:
 
 ```json
 {
@@ -113,27 +113,27 @@ Ví dụ, collection dùng trường `embedding` với vector 1536 chiều, metr
 }
 ```
 
-`path` là đường dẫn tương đối trong document, vì vậy metadata lồng bên trong `metadata` phải dùng dạng `metadata.<field>`. Chỉ thêm những field cần dùng làm pre-filter; một metadata có trong document không tự động trở thành field được Vector Search index hỗ trợ lọc.
+`path` is a relative path within the document, so metadata nested under `metadata` must be written as `metadata.<field>`. Only add fields needed for pre-filtering; metadata present on a document does not automatically become filterable by the Vector Search index.
 
-## 5. Dimensions và similarity phải khớp EmbeddingModel
+## 5. Dimensions and Similarity Must Match EmbeddingModel
 
-`numDimensions` phải bằng số phần tử của vector mà `EmbeddingModel` tạo ra. Nếu model trả về 1536 chiều thì index phải khai báo `numDimensions: 1536`. Nếu đổi model hoặc cấu hình output dimensions, cần đánh giá lại index và dữ liệu đã lưu.
+`numDimensions` must equal the number of elements in vectors generated by `EmbeddingModel`. If the model outputs 1536 dimensions, the index must declare `numDimensions: 1536`. If you switch models or output dimension settings, re-evaluate both the index and stored data.
 
-Atlas Vector Search hỗ trợ các metric:
+Atlas Vector Search supports these metrics:
 
-| Metric | Ý nghĩa khái quát | Lưu ý |
+| Metric | General Meaning | Notes |
 |---|---|---|
-| `cosine` | So sánh hướng của hai vector | Thường dùng cho embedding văn bản |
-| `euclidean` | Đo khoảng cách L2 giữa hai vector | Phụ thuộc cách model và dữ liệu được biểu diễn |
-| `dotProduct` | Tích vô hướng giữa hai vector | Cần tuân theo quy ước chuẩn hóa và hướng dẫn của model |
+| `cosine` | Compares vector direction | Commonly used for text embeddings |
+| `euclidean` | Measures L2 distance between two vectors | Depends on how the model and data are represented |
+| `dotProduct` | Dot product between two vectors | Must follow normalization conventions and model guidance |
 
-Tài liệu Spring AI 2.1.0 về `MongoDBAtlasVectorStore` hiện mô tả hỗ trợ cosine similarity. Atlas native có nhiều metric, nhưng không nên suy ra rằng mọi metric đều được exposed hoặc kiểm thử bởi mọi phiên bản Spring AI integration. Nếu chọn `euclidean` hoặc `dotProduct`, hãy xác nhận tương thích với phiên bản Spring AI đang dùng.
+Spring AI 2.1.0 documentation for `MongoDBAtlasVectorStore` currently describes cosine similarity support. Atlas natively offers multiple metrics, but do not infer that every metric is exposed or tested across every Spring AI integration release. If choosing `euclidean` or `dotProduct`, confirm compatibility with your Spring AI version.
 
-MongoDB Vector Search hiện hỗ trợ vector tối đa 8192 chiều theo tài liệu overview. Giới hạn có thể thay đổi theo phiên bản và kiểu index; hãy xác nhận giới hạn thực tế của cluster và model trước khi chọn dimensions lớn.
+According to its overview documentation, MongoDB Vector Search currently supports vectors up to 8192 dimensions. Limits may vary by version and index type; confirm actual limits of your cluster and model before choosing large dimensions.
 
-## 6. Chuẩn bị cluster và dependency Spring AI
+## 6. Preparing the Cluster and Spring AI Dependency
 
-Với Spring AI 2.1.0, starter dành cho MongoDB Atlas Vector Store là:
+For Spring AI 2.1.0, the starter for MongoDB Atlas Vector Store is:
 
 ```xml
 <dependency>
@@ -142,9 +142,9 @@ Với Spring AI 2.1.0, starter dành cho MongoDB Atlas Vector Store là:
 </dependency>
 ```
 
-Quản lý phiên bản Spring AI bằng BOM phù hợp với Spring Boot của dự án, không tự ghim các phiên bản module rời rạc khác nhau. Ứng dụng cũng cần starter hoặc dependency cung cấp `EmbeddingModel` và cấu hình model tương ứng.
+Manage Spring AI versions via the BOM compatible with your project's Spring Boot version rather than pinning mismatched individual module versions. The application also needs a starter or dependency providing `EmbeddingModel` and its model configuration.
 
-Ví dụ cấu hình kết nối và vector store trong `application.yml`:
+Example connection and vector store configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -162,23 +162,23 @@ spring:
         metadata-fields-to-filter: tenantId,documentType,status
 ```
 
-Các property chính trong Spring AI 2.1.0:
+Key properties in Spring AI 2.1.0:
 
-| Property | Mặc định | Ý nghĩa |
+| Property | Default | Meaning |
 |---|---|---|
-| `initialize-schema` | `false` | Có tự khởi tạo collection/index cần thiết hay không |
-| `collection-name` | `vector_store` | Collection lưu document và embedding |
-| `index-name` | `vector_index` | Tên MongoDB Vector Search index |
-| `path-name` | `embedding` | Đường dẫn trường vector |
-| `metadata-fields-to-filter` | Danh sách rỗng | Metadata fields được phép dùng để filter |
+| `initialize-schema` | `false` | Whether to automatically initialize required collection/index |
+| `collection-name` | `vector_store` | Collection storing documents and embeddings |
+| `index-name` | `vector_index` | Name of the MongoDB Vector Search index |
+| `path-name` | `embedding` | Vector field path |
+| `metadata-fields-to-filter` | Empty list | Metadata fields permitted for filtering |
 
-Không commit connection string chứa username/password vào Git. Dùng biến môi trường hoặc secret manager cho `MONGODB_ATLAS_URI`, đồng thời giới hạn quyền của database user theo nhu cầu ứng dụng.
+Never commit connection strings containing usernames/passwords to Git. Use environment variables or a secret manager for `MONGODB_ATLAS_URI`, and restrict database user privileges to what the application requires.
 
-## 7. Tự động tạo schema hay tạo index thủ công?
+## 7. Automatic Schema Initialization or Manual Index Creation?
 
-Spring AI có thể khởi tạo cấu trúc cần thiết, nhưng từ các phiên bản hiện hành, việc này phải được bật rõ ràng bằng `initialize-schema: true`; mặc định là `false`. Đây là thay đổi quan trọng so với một số phiên bản cũ từng tự khởi tạo schema.
+Spring AI can initialize required structures, but in current versions this must be explicitly enabled via `initialize-schema: true`; the default is `false`. This is an important change from older versions that initialized schemas automatically.
 
-Trong môi trường phát triển, có thể bật:
+In development environments, you can enable:
 
 ```yaml
 spring:
@@ -188,15 +188,15 @@ spring:
         initialize-schema: true
 ```
 
-Spring AI sẽ tạo index theo cấu hình integration, collection, path và embedding dimensions mà model cung cấp. Cách này thuận tiện để thử nghiệm nhanh.
+Spring AI will create the index based on integration settings, collection, path, and the embedding dimensions reported by the model. This is convenient for rapid prototyping.
 
-Trong production, thường nên tạo index thủ công bằng Atlas UI, Atlas Administration API hoặc Atlas CLI khi cần kiểm soát mapping nâng cao, filter fields, quy trình triển khai và quyền tạo index. Khi đó giữ `initialize-schema: false` để ứng dụng không tự thay đổi index lúc khởi động.
+In production, creating the index manually via Atlas UI, Atlas Administration API, or Atlas CLI is usually preferable when you need control over advanced mappings, filter fields, deployment workflows, and index-creation permissions. In that setup, keep `initialize-schema: false` so the application does not alter indexes on startup.
 
-Không nên bật auto initialization nếu index đã tồn tại nhưng cấu hình không tương thích. Nếu một index cùng tên đã có trên collection, Spring AI không nhất thiết tạo một index mới để thay thế; một index cũ với dimensions hoặc path khác có thể khiến thao tác tìm kiếm thất bại.
+Avoid enabling auto-initialization if an incompatible index already exists. If an index with the same name is already present on the collection, Spring AI will not necessarily replace it; an old index with different dimensions or paths can cause search operations to fail.
 
-## 8. Tạo index bằng mongosh
+## 8. Creating an Index with mongosh
 
-Sau khi collection `vector_store` tồn tại, có thể tạo Vector Search index bằng `db.collection.createSearchIndex()`:
+Once the `vector_store` collection exists, create a Vector Search index using `db.collection.createSearchIndex()`:
 
 ```javascript
 db.vector_store.createSearchIndex(
@@ -218,23 +218,23 @@ db.vector_store.createSearchIndex(
 );
 ```
 
-Thao tác này yêu cầu quyền tạo search index trên database/collection. Tùy cách quản trị Atlas, có thể cần quyền project-level như Project Data Access Admin hoặc quyền `createSearchIndexes` tương ứng. Người quản trị nên cấp quyền này cho tài khoản triển khai index; tài khoản runtime chỉ nên có quyền cần thiết để đọc và ghi dữ liệu.
+This operation requires privileges to create search indexes on the database/collection. Depending on Atlas governance, it may require a project-level role such as Project Data Access Admin or the `createSearchIndexes` privilege. Administrators should grant this privilege to the index-deployment account; the runtime account should only hold permissions needed to read and write data.
 
-Tên index phải khớp với `spring.ai.vectorstore.mongodb.index-name`; path vector phải khớp `path-name`; các metadata field cần filter phải được khai báo trong phần `fields` của index và trong `metadata-fields-to-filter` của Spring AI.
+The index name must match `spring.ai.vectorstore.mongodb.index-name`; the vector path must match `path-name`; metadata fields used for filtering must be declared both in the index `fields` array and in Spring AI's `metadata-fields-to-filter`.
 
-## 9. Index build bất đồng bộ và trạng thái queryable
+## 9. Asynchronous Index Builds and Queryable Status
 
-Tạo index thành công chỉ có nghĩa yêu cầu build đã được chấp nhận. Atlas cần thời gian để xây dựng index; trong khoảng thời gian này, index có thể chưa dùng được cho truy vấn.
+Successfully submitting index creation only means the build request was accepted. Atlas needs time to build the index; during this window, the index may not yet be usable for queries.
 
-Sau khi tạo, hãy kiểm tra trạng thái index trong Atlas UI hoặc dùng lệnh/aggregation tương ứng như `$listSearchIndexes` hay `getSearchIndexes()`. Chỉ đưa ứng dụng vào bước kiểm thử truy vấn khi index đã ở trạng thái sẵn sàng/queryable.
+After creation, inspect the index status in the Atlas UI or run commands/aggregations such as `$listSearchIndexes` or `getSearchIndexes()`. Only proceed to query testing once the index reaches the ready/queryable state.
 
-Khi chỉnh sửa định nghĩa index, Atlas có thể rebuild index. Trong lúc rebuild, index cũ tiếp tục phục vụ truy vấn cho tới khi index mới sẵn sàng và được thay thế. Với thay đổi dimensions hoặc vector path, cần xác nhận dữ liệu đã có đúng hình dạng trước khi chuyển sang index mới.
+When editing an index definition, Atlas may rebuild the index. During a rebuild, the existing index continues serving queries until the new index is ready and swapped in. When changing dimensions or vector paths, ensure existing documents match the expected shape before cutting over to the new index.
 
-## 10. Khai báo metadata fields để pre-filter
+## 10. Declaring Metadata Fields for Pre-Filtering
 
-MongoDB Vector Search hỗ trợ pre-filter trên các field được khai báo là `type: "filter"`. Các kiểu dữ liệu được hỗ trợ bao gồm boolean, date, ObjectId, numeric, string, UUID và array của các kiểu này.
+MongoDB Vector Search supports pre-filtering on fields declared with `type: "filter"`. Supported data types include boolean, date, ObjectId, numeric, string, UUID, and arrays of those types.
 
-Ví dụ, nếu muốn lọc theo tenant, loại tài liệu và trạng thái, cần khai báo ba path trong index:
+For example, to filter by tenant, document type, and status, declare those three paths in the index:
 
 ```json
 {
@@ -247,7 +247,7 @@ Ví dụ, nếu muốn lọc theo tenant, loại tài liệu và trạng thái, 
 }
 ```
 
-Trong Spring AI, khai báo các field tương ứng:
+In Spring AI, declare the corresponding fields:
 
 ```yaml
 spring:
@@ -257,11 +257,11 @@ spring:
         metadata-fields-to-filter: tenantId,documentType,status
 ```
 
-Sau đó có thể tìm kiếm với filter:
+You can then run filtered searches:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình xin nghỉ phép")
+    .query("Leave request process")
     .topK(5)
     .filterExpression(
         "tenantId == 'acme' && documentType == 'policy' && status == 'PUBLISHED'"
@@ -271,13 +271,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Spring AI chuyển portable metadata filter thành biểu thức filter native của MongoDB Atlas, ví dụ các path `metadata.tenantId` và `metadata.status`. Nếu field chưa được khai báo trong index hoặc không nằm trong `metadata-fields-to-filter`, truy vấn có thể bị từ chối hoặc không chạy như mong muốn.
+Spring AI translates portable metadata filters into native MongoDB Atlas filter expressions, such as `metadata.tenantId` and `metadata.status` paths. If a field is missing from the index definition or omitted from `metadata-fields-to-filter`, the query may be rejected or behave unexpectedly.
 
-Filter theo tenant phải được tạo từ principal đã xác thực ở server. Không lấy `tenantId` từ query parameter chưa kiểm chứng rồi dùng nó làm điều kiện phân quyền. Metadata filter là pre-filter truy xuất, không thay thế authentication, authorization hoặc kiểm soát quyền đọc document.
+Tenant filters must originate from the server-side authenticated principal. Never take an unverified `tenantId` from query parameters and use it for access control. A metadata filter is a retrieval pre-filter and does not replace authentication, authorization, or document read-permission checks.
 
-## 11. numCandidates và chất lượng tìm kiếm
+## 11. numCandidates and Search Quality
 
-Spring AI MongoDB Atlas Vector Store cho phép cấu hình `numCandidates`, mặc định 200 trong builder hiện hành. Đây là số ứng viên mà Atlas cân nhắc trong quá trình ANN trước khi trả kết quả top-k.
+Spring AI's MongoDB Atlas Vector Store lets you configure `numCandidates`, which defaults to 200 in the current builder. This is the number of candidates Atlas considers during ANN search before returning top-k results.
 
 ```java
 MongoDBAtlasVectorStore vectorStore = MongoDBAtlasVectorStore.builder(
@@ -293,47 +293,47 @@ MongoDBAtlasVectorStore vectorStore = MongoDBAtlasVectorStore.builder(
     .build();
 ```
 
-Tăng `numCandidates` có thể giúp ANN xem xét nhiều ứng viên hơn và cải thiện khả năng tìm được kết quả liên quan, nhưng thường làm tăng thời gian và tài nguyên truy vấn. Không nên đặt một con số lớn tùy ý. Hãy thử nhiều mức trên tập truy vấn đại diện, so sánh Recall@k, Precision@k, độ trễ và chi phí.
+Increasing `numCandidates` lets ANN examine more candidates and can improve the likelihood of finding relevant matches, though it generally increases query latency and resource consumption. Do not pick an arbitrarily large number. Test several values on a representative query suite and compare Recall@k, Precision@k, latency, and cost.
 
-`topK` là số kết quả muốn nhận; `numCandidates` là số ứng viên nội bộ mà thuật toán ANN cân nhắc. Hai tham số có vai trò khác nhau. Nếu index và embedding model không tương thích, tăng `numCandidates` không thể sửa lỗi dimensions hoặc vector path.
+`topK` is the number of results you want returned; `numCandidates` is the internal candidate pool evaluated by the ANN algorithm. Each parameter serves a distinct role. If the index and embedding model are incompatible, increasing `numCandidates` cannot fix dimension or vector path mismatches.
 
-## 12. Những lỗi chuẩn bị index thường gặp
+## 12. Common Index Preparation Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Index không tìm thấy | Chưa tạo index, sai tên hoặc index chưa queryable | Kiểm tra collection, `index-name` và trạng thái build |
-| Sai số chiều | `numDimensions` khác đầu ra model | Đối chiếu model options với index definition và tạo lại embedding/index khi cần |
-| Sai vector path | `path-name` khác `path` trong index | Dùng cùng một tên field ở Spring AI, document và index |
-| Filter field bị từ chối | Metadata path chưa khai báo kiểu `filter` | Thêm `metadata.<field>` vào index và khai báo trong Spring AI |
-| Filter không khớp dữ liệu | Sai kiểu hoặc sai đường dẫn metadata | Chuẩn hóa schema metadata và kiểm tra document mẫu |
-| Index tồn tại nhưng cấu hình cũ | Index cùng tên có dimensions/path khác | Kiểm tra định nghĩa hiện tại, cập nhật/rebuild có kế hoạch |
-| Không tạo được index | Tài khoản thiếu quyền hoặc cluster không hỗ trợ | Kiểm tra access list, cluster version và quyền `createSearchIndexes` |
-| Ghi xong nhưng chưa tìm thấy ngay | Search index cần thời gian cập nhật sau write | Chờ index cập nhật và kiểm tra trạng thái trước khi kết luận lỗi |
+| Index not found | Index not created, wrong name, or not yet queryable | Check collection, `index-name`, and build status |
+| Dimension mismatch | `numDimensions` differs from model output | Match model options with index definition and recreate embeddings/index if needed |
+| Wrong vector path | `path-name` differs from `path` in index | Use the same field name in Spring AI, documents, and index |
+| Filter field rejected | Metadata path not declared as type `filter` | Add `metadata.<field>` to the index and declare it in Spring AI |
+| Filter matches no data | Wrong data type or wrong metadata path | Standardize metadata schema and inspect sample documents |
+| Index exists with stale configuration | Index with same name has different dimensions/path | Inspect current definition and plan an update/rebuild |
+| Cannot create index | Account lacks permissions or cluster unsupported | Check IP access list, cluster version, and `createSearchIndexes` privilege |
+| Written but not immediately searchable | Search index needs time to update after writes | Wait for index sync and verify status before assuming failure |
 
-## 13. Quy trình chuẩn bị và xác minh
+## 13. Preparation and Verification Workflow
 
-Trước khi tích hợp vào ứng dụng thật, có thể thực hiện theo thứ tự:
+Before integrating into a production application, follow these steps in order:
 
-1. Tạo hoặc chọn Atlas cluster có hỗ trợ Vector Search; xác nhận version và network access.
-2. Tạo database và collection dành cho vector document.
-3. Chọn `EmbeddingModel`; ghi nhận model ID, dimensions và similarity metric tương thích.
-4. Chốt schema document gồm `id`, `content`, `metadata` và trường vector.
-5. Chọn tên index và vector path; đảm bảo khớp cấu hình Spring AI.
-6. Khai báo vector field với `numDimensions` và `similarity` chính xác.
-7. Khai báo filter fields cho mọi metadata cần pre-filter.
-8. Tạo index bằng Spring AI initialization hoặc quy trình Atlas quản lý thủ công.
-9. Chờ index chuyển sang trạng thái queryable.
-10. Thêm một số document mẫu, kiểm tra document có đủ `id`, `content`, `metadata`, `embedding`.
-11. Chạy similarity search không filter và có filter tenant/status; kiểm tra kết quả và nguồn.
-12. Đánh giá `numCandidates`, `topK`, chất lượng retrieval và độ trễ trước khi tăng tải.
+1. Create or select an Atlas cluster supporting Vector Search; verify version and network access.
+2. Create the database and collection dedicated to vector documents.
+3. Choose an `EmbeddingModel`; record its model ID, dimensions, and compatible similarity metric.
+4. Finalize the document schema including `id`, `content`, `metadata`, and the vector field.
+5. Choose the index name and vector path; ensure they match Spring AI configuration.
+6. Declare the vector field with exact `numDimensions` and `similarity`.
+7. Declare filter fields for all metadata used in pre-filtering.
+8. Create the index via Spring AI initialization or a manually managed Atlas process.
+9. Wait for the index to enter the queryable state.
+10. Add a few sample documents and verify each contains `id`, `content`, `metadata`, and `embedding`.
+11. Run similarity searches without filters and with tenant/status filters; inspect results and sources.
+12. Evaluate `numCandidates`, `topK`, retrieval quality, and latency before scaling load.
 
-Nếu thay embedding model hoặc dimensions, hãy tạo kế hoạch versioning index và re-embedding. Không trộn vector của các model khác nhau trong cùng index chỉ vì chúng có cùng số chiều; không gian vector có thể không tương thích về ngữ nghĩa.
+When changing embedding models or dimensions, establish a plan for index versioning and re-embedding. Never mix vectors from different models in the same index merely because they share the same dimensions; their vector spaces may be semantically incompatible.
 
-## 14. Kết luận
+## 14. Conclusion
 
-MongoDB Atlas Vector Search cần một index riêng trên collection chứa embedding. Index phải trỏ đúng vector path, khai báo đúng `numDimensions` và similarity metric, đồng thời khai báo các metadata path dạng filter cho những điều kiện pre-filter. Spring AI `MongoDBAtlasVectorStore` cung cấp cấu hình collection, index, path, metadata fields và `numCandidates`; schema initialization mặc định tắt nên có thể quản lý index bằng Atlas UI, API hoặc CLI. Kiểm tra quyền tạo index, trạng thái queryable và sự tương thích giữa model, document schema và index trước khi nạp dữ liệu sẽ giúp tìm kiếm ngữ nghĩa hoạt động ổn định.
+MongoDB Atlas Vector Search requires a dedicated index on the collection storing embeddings. The index must point to the exact vector path, declare accurate `numDimensions` and similarity metrics, and register filter-type metadata paths for pre-filter predicates. Spring AI's `MongoDBAtlasVectorStore` provides configuration for collection, index, path, metadata fields, and `numCandidates`; schema initialization is disabled by default so indexes can be managed via Atlas UI, API, or CLI. Verifying index-creation privileges, queryable status, and alignment across model, document schema, and index prior to ingestion ensures stable semantic search operation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI MongoDB Atlas Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html)
 - [Spring AI MongoDBAtlasVectorStore API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/mongodb/atlas/MongoDBAtlasVectorStore.html)

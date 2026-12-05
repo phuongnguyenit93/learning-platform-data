@@ -1,35 +1,35 @@
-# Tránh giả định mọi máy chủ đều có cùng schema nhóm
+# Avoiding the Assumption That All Servers Share the Same Group Schema
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng thường phải đọc và thay đổi quan hệ giữa người dùng với nhóm để phân quyền, cấp quyền truy cập hoặc đồng bộ danh bạ. Tuy nhiên, LDAP không có một schema nhóm duy nhất được mọi máy chủ sử dụng. Một directory có thể biểu diễn nhóm bằng **groupOfNames**, **groupOfUniqueNames**, **posixGroup**, trong khi Active Directory dùng objectClass **group** và các thuộc tính riêng.
+In **SPRING_DATA_LDAP**, applications frequently need to read and modify relationships between users and groups for authorization, access provisioning, or directory synchronization. However, LDAP has no single group schema used by every server. One directory may represent groups using **groupOfNames**, **groupOfUniqueNames**, or **posixGroup**, whereas Active Directory uses the **group** objectClass and its own attributes.
 
-Các mô hình này khác nhau về:
+These models differ in:
 
-- Attribute dùng để lưu thành viên: **member**, **uniqueMember** hay **memberUid**.
-- Giá trị thành viên là DN hay username.
-- Attribute bắt buộc khi tạo group và khả năng group rỗng.
-- Cách server biểu diễn membership ngược như **memberOf**.
-- Cách xử lý nested group, primary group và membership hiệu lực.
-- Quy tắc ACL, matching rule và operation khi thêm/xóa thành viên.
+- Which attribute stores members: **member**, **uniqueMember**, or **memberUid**.
+- Whether member values are DNs or usernames.
+- Required attributes when creating a group and whether empty groups are permitted.
+- How the server represents reverse membership such as **memberOf**.
+- How nested groups, primary groups, and effective membership are handled.
+- ACL rules, matching rules, and operations when adding or removing members.
 
-Bài thuộc chương **Người dùng và nhóm**, tập trung vào cách nhận diện schema nhóm của server đang kết nối và thiết kế ứng dụng không phụ thuộc vào một mô hình duy nhất. Bạn sẽ xem các schema phổ biến, cách ánh xạ bằng Spring LDAP ODM, cách thao tác bằng **LdapTemplate** và cách đặt một adapter riêng cho từng loại directory.
+This lesson belongs to the **Users and Groups** chapter and focuses on inspecting the group schema of the connected server and designing applications that are not coupled to a single model. You will review common schemas, Spring LDAP ODM mappings, **LdapTemplate** operations, and structuring dedicated adapters per directory type.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **groupOfNames**, **groupOfUniqueNames**, **posixGroup** và Active Directory **group**.
-- Nhận biết thành viên được lưu bằng DN hay username.
-- Kiểm tra MUST/MAY attributes, syntax, objectClass và ACL trước khi viết CRUD.
-- Phân biệt direct membership, nested membership và effective membership.
-- Hiểu giới hạn của **memberOf**, primary group và server-specific matching rules.
-- Tạo ODM entity/repository riêng cho từng schema.
-- Dùng **LdapTemplate.modifyAttributes** để thêm/xóa thành viên đúng attribute.
-- Thiết kế domain service và adapter để business logic không bị gắn chặt với vendor.
-- Viết integration test trên từng loại LDAP server được hỗ trợ.
+- Distinguish **groupOfNames**, **groupOfUniqueNames**, **posixGroup**, and Active Directory **group**.
+- Recognize whether members are stored as DNs or usernames.
+- Verify MUST/MAY attributes, syntax, objectClass, and ACLs before writing CRUD code.
+- Distinguish direct membership, nested membership, and effective membership.
+- Understand the limitations of **memberOf**, primary groups, and server-specific matching rules.
+- Create separate ODM entities/repositories per schema.
+- Use **LdapTemplate.modifyAttributes** to add/remove members on the right attribute.
+- Design domain services and adapters so business logic is not tightly coupled to a vendor.
+- Write integration tests against each supported LDAP server type.
 
-## 1. Vì sao không thể giả định mọi LDAP group giống nhau?
+## 1. Why Can't You Assume All LDAP Groups Are Identical?
 
-Một ứng dụng có thể bắt đầu với entry:
+An application might start with an entry like:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -40,7 +40,7 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Ở mô hình này, thành viên được lưu trong attribute **member** dưới dạng DN. Nhưng một directory Unix/POSIX có thể lưu:
+In this model, members are stored in the **member** attribute as DNs. Yet a Unix/POSIX directory might store:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -52,26 +52,26 @@ memberUid: an
 memberUid: binh
 ~~~
 
-Hai entry có cùng ý nghĩa nghiệp vụ “nhóm developers gồm An và Binh”, nhưng cấu trúc dữ liệu khác nhau. Nếu ứng dụng luôn tìm **member**, nó sẽ không tìm thấy thành viên của **posixGroup**. Nếu ứng dụng ghi DN vào **memberUid**, server có thể từ chối hoặc lưu dữ liệu sai semantics.
+Both entries carry the same business meaning—"the developers group consists of An and Binh"—yet their data structures differ. If an application always searches **member**, it will miss members of **posixGroup**. If it writes a DN into **memberUid**, the server may reject it or store semantically wrong data.
 
-Active Directory còn có mô hình riêng: group sử dụng attribute **member** để tham chiếu DN của thành viên, **memberOf** là backlink do directory quản lý, và primary group được biểu diễn bằng **primaryGroupID** trên user. Một số truy vấn membership đệ quy dùng matching rule riêng của Microsoft.
+Active Directory has its own model too: groups use **member** to reference member DNs, **memberOf** is a directory-managed backlink, and the primary group is represented by **primaryGroupID** on the user. Certain recursive membership queries use Microsoft-specific matching rules.
 
-**Không có một entity Group duy nhất có thể tự động đại diện đúng mọi schema nếu không có adapter và policy rõ ràng.**
+**No single Group entity can automatically represent every schema accurately without explicit adapters and policies.**
 
-## 2. Bốn mô hình nhóm thường gặp
+## 2. Four Common Group Models
 
-| Mô hình | Attribute thành viên | Giá trị thành viên | Ghi chú |
+| Model | Membership attribute | Member values | Notes |
 | --- | --- | --- | --- |
-| **groupOfNames** | member | DN | Schema chuẩn phổ biến; cn và ít nhất một member là MUST |
-| **groupOfUniqueNames** | uniqueMember | DN hoặc NameAndOptionalUID | cn và uniqueMember là MUST |
-| **posixGroup** | memberUid | Username/uid dạng chuỗi | cn và gidNumber là MUST |
-| **Active Directory group** | member | DN | Có groupType, memberOf, primaryGroupID và semantics riêng của AD |
+| **groupOfNames** | member | DN | Common standard schema; `cn` and at least one `member` are MUST |
+| **groupOfUniqueNames** | uniqueMember | DN or NameAndOptionalUID | `cn` and `uniqueMember` are MUST |
+| **posixGroup** | memberUid | String username/uid | `cn` and `gidNumber` are MUST |
+| **Active Directory group** | member | DN | Includes `groupType`, `memberOf`, `primaryGroupID`, and AD-specific semantics |
 
-Các attribute tùy chọn và schema mở rộng có thể khác theo server. Hãy xem bảng này như bản đồ nhận diện ban đầu, không phải thay thế schema thực tế của directory.
+Optional attributes and extended schemas vary by server. Treat this table as an initial identification map, not a replacement for the directory's actual schema.
 
 ### 2.1. groupOfNames
 
-groupOfNames được định nghĩa trong LDAP schema chuẩn. Ví dụ:
+`groupOfNames` is defined in the standard LDAP schema. Example:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -83,19 +83,19 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- **cn** là tên nhóm.
-- **member** chứa DN của các entry thành viên.
-- **member** là attribute nhiều giá trị.
-- Theo schema chuẩn, **cn** và **member** là MUST.
-- Vì **member** bắt buộc, group không có thành viên không thể được biểu diễn bằng entry groupOfNames hợp lệ theo schema chuẩn.
+- **cn** is the group name.
+- **member** holds DNs of member entries.
+- **member** is a multi-valued attribute.
+- Under the standard schema, **cn** and **member** are MUST.
+- Because **member** is required, a group with zero members cannot be represented as a valid `groupOfNames` entry under the standard schema.
 
-Khi thêm thành viên, ứng dụng phải resolve username thành DN trước khi ghi. Khi user được move/rename, các DN tham chiếu có thể cần được cập nhật; không giả định mọi server tự rewrite mọi custom reference.
+When adding a member, the application must resolve the username to a DN before writing. When a user is moved or renamed, referenced DNs may need updating; never assume every server automatically rewrites all custom references.
 
 ### 2.2. groupOfUniqueNames
 
-Ví dụ:
+Example:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -106,18 +106,18 @@ uniqueMember: uid=an,ou=people,dc=example,dc=org
 uniqueMember: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Thành viên được lưu trong **uniqueMember**.
-- Giá trị theo schema là **NameAndOptionalUID**; thường gặp là DN, nhưng cú pháp còn cho phép thành phần UID tùy chọn.
-- **cn** và **uniqueMember** là MUST.
-- Nếu ứng dụng chỉ hỗ trợ giá trị DN thuần, cần xác nhận dữ liệu directory không dùng phần UID tùy chọn.
+- Members are stored in **uniqueMember**.
+- Values follow the **NameAndOptionalUID** schema syntax; commonly DNs, though the syntax also permits an optional UID component.
+- **cn** and **uniqueMember** are MUST.
+- If the application supports only plain DN values, confirm the directory data does not use the optional UID part.
 
-Không thay uniqueMember bằng member chỉ vì cả hai đều tham chiếu DN. Attribute name và syntax được schema định nghĩa; server sẽ áp dụng đúng loại attribute.
+Do not swap `uniqueMember` for `member` merely because both reference DNs. Attribute names and syntaxes are schema-defined; the server enforces the exact attribute type.
 
 ### 2.3. posixGroup
 
-Ví dụ:
+Example:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -129,18 +129,18 @@ memberUid: an
 memberUid: binh
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- **gidNumber** là định danh nhóm POSIX.
-- **memberUid** chứa username/uid dạng chuỗi, không phải DN.
-- **cn** và **gidNumber** là MUST theo schema POSIX group phổ biến; **memberUid** là MAY.
-- Group có thể không có memberUid mà vẫn hợp lệ nếu schema/server cho phép, khác với MUST member của groupOfNames.
+- **gidNumber** is the POSIX group identifier.
+- **memberUid** stores string usernames/uids, not DNs.
+- **cn** and **gidNumber** are MUST under the common POSIX group schema; **memberUid** is MAY.
+- A group can omit `memberUid` and remain valid if the server/schema permits, unlike `groupOfNames`'s MUST `member`.
 
-Do memberUid chỉ lưu username, việc đổi username có thể làm tham chiếu cũ bị stale. Ứng dụng cần policy đồng bộ group membership khi account rename.
+Because `memberUid` stores only usernames, changing a username can leave stale references. Applications need a group-membership sync policy when accounts are renamed.
 
-### 2.4. Active Directory group
+### 2.4. Active Directory Group
 
-Active Directory sử dụng objectClass **group**. Một entry thường có cấu trúc tương tự:
+Active Directory uses the **group** objectClass. An entry typically has a structure like:
 
 ~~~ldif
 dn: CN=Developers,OU=Groups,DC=corp,DC=example
@@ -153,20 +153,20 @@ member: CN=An Tran,OU=People,DC=corp,DC=example
 member: CN=Binh Le,OU=People,DC=corp,DC=example
 ~~~
 
-Các điểm cần chú ý:
+Key details:
 
-- **member** là linked attribute chứa DN của thành viên.
-- **memberOf** là backlink được directory quản lý; ứng dụng không nên ghi trực tiếp.
-- **groupType** mã hóa loại group và scope/security semantics của AD.
-- **sAMAccountName**, **objectSid**, **objectGUID** và một số thuộc tính khác có thể cần cho tích hợp Windows.
-- **primaryGroupID** nằm trên user và biểu diễn primary group theo RID; primary group không được xử lý như một member value thông thường trong member.
-- Nested group và transitive membership có quy tắc riêng; không thể suy ra effective membership chỉ từ một lần đọc memberOf.
+- **member** is a linked attribute holding member DNs.
+- **memberOf** is a directory-managed backlink; applications should not write it directly.
+- **groupType** encodes AD group kind and scope/security semantics.
+- **sAMAccountName**, **objectSid**, **objectGUID**, and other attributes may be needed for Windows integration.
+- **primaryGroupID** resides on the user and represents the primary group via RID; the primary group is not stored as an ordinary value inside `member`.
+- Nested groups and transitive membership follow dedicated rules; effective membership cannot be inferred from a single `memberOf` read.
 
-Giá trị groupType trong LDIF chỉ là ví dụ cho một loại group cụ thể. Không hardcode số này cho mọi group; hãy đọc và diễn giải các bit scope/security theo policy của AD.
+The `groupType` value in the LDIF is just an example for one specific group type. Never hardcode this number for all groups; read and interpret scope/security bits per AD policy.
 
-Đây là mô hình vendor-specific. Không đưa groupType, primaryGroupID hoặc matching rule của AD vào adapter OpenLDAP/POSIX.
+This is a vendor-specific model. Never leak `groupType`, `primaryGroupID`, or AD matching rules into OpenLDAP/POSIX adapters.
 
-## 3. Sơ đồ khác nhau ở đâu?
+## 3. Where Do the Diagrams Differ?
 
 ~~~mermaid
 flowchart TD
@@ -180,74 +180,74 @@ flowchart TD
     P --> MU["memberUid: username"]
     A --> AM["member: DN"]
     A --> MO["memberOf: backlink"]
-    A --> PG["primaryGroupID: trên user"]
+    A --> PG["primaryGroupID: on user"]
 ~~~
 
-Hãy xác định rõ **cái gì được lưu trong group entry**, **cái gì được server tính hoặc duy trì**, và **cái gì thuộc mô hình account**. Những khái niệm này thường bị gộp thành một field members trong ứng dụng, gây sai khi đổi server.
+Clearly separate **what is stored on the group entry**, **what is computed or maintained by the server**, and **what belongs to the account model**. These concepts are often lumped into a single `members` field in applications, breaking whenever the server changes.
 
-## 4. Kiểm tra schema của directory trước khi mapping
+## 4. Inspect the Directory Schema Before Mapping
 
-Không nên suy luận schema từ tên sản phẩm hoặc một entry mẫu duy nhất. Hãy kiểm tra server đang chạy, naming context, schema và quyền của bind identity.
+Never infer a schema from a product name or a single sample entry. Inspect the running server, naming contexts, schema, and permissions of the bind identity.
 
-### 4.1. Khám phá Root DSE
+### 4.1. Discovering the Root DSE
 
-Root DSE cung cấp thông tin về directory server và các naming context được hỗ trợ. Ví dụ dùng ldapsearch:
+The Root DSE provides information about the directory server and supported naming contexts. Example using `ldapsearch`:
 
 ~~~bash
 ldapsearch -H ldaps://ldap.example.org:636 -x -b "" -s base "(objectClass=*)" namingContexts subschemaSubentry supportedLDAPVersion
 ~~~
 
-Lệnh trên minh họa truy vấn Root DSE; cách xác thực và các thuộc tính được trả về phụ thuộc server. Không truyền password thật trên command line vì process list, shell history hoặc log có thể ghi lại.
+This command illustrates querying the Root DSE; authentication methods and returned attributes depend on the server. Never pass real passwords on the command line, as process lists, shell history, or logs may record them.
 
-### 4.2. Đọc subschema
+### 4.2. Reading the Subschema
 
-Nếu server trả subschemaSubentry, dùng DN đó để đọc objectClasses và attributeTypes:
+If the server returns `subschemaSubentry`, query that DN for `objectClasses` and `attributeTypes`:
 
 ~~~bash
 ldapsearch -H ldaps://ldap.example.org:636 -x -b "cn=subschema" -s base "(objectClass=subschema)" objectClasses attributeTypes
 ~~~
 
-cn=subschema chỉ là ví dụ DN phổ biến; hãy dùng đúng giá trị subschemaSubentry do server trả về. Một số directory có schema discovery và quyền đọc schema khác nhau.
+`cn=subschema` is only a common example DN; use the exact `subschemaSubentry` value returned by the server. Schema discovery and read permissions differ across directories.
 
-Khi đọc schema, kiểm tra:
+When reading the schema, inspect:
 
-- **NAME/OID:** tên và định danh objectClass/attribute.
-- **SUP:** objectClass kế thừa từ class nào.
-- **STRUCTURAL/AUXILIARY/ABSTRACT:** loại objectClass.
-- **MUST/MAY:** attribute bắt buộc và tùy chọn.
-- **SYNTAX:** kiểu dữ liệu LDAP.
-- **SINGLE-VALUE:** attribute chỉ được có một value hay nhiều value.
-- **NO-USER-MODIFICATION/USAGE:** attribute do server quản lý hay user được sửa.
-- **Matching rule:** cách so sánh và filter giá trị.
+- **NAME/OID:** name and identifier of the objectClass/attribute.
+- **SUP:** parent objectClass from which it inherits.
+- **STRUCTURAL/AUXILIARY/ABSTRACT:** objectClass kind.
+- **MUST/MAY:** required and optional attributes.
+- **SYNTAX:** LDAP data type.
+- **SINGLE-VALUE:** whether the attribute holds only one value or multiple values.
+- **NO-USER-MODIFICATION/USAGE:** whether the attribute is server-managed or user-modifiable.
+- **Matching rule:** how values are compared and filtered.
 
-### 4.3. Schema trên Active Directory
+### 4.3. Schema in Active Directory
 
-Active Directory có schema partition riêng. Root DSE thường cung cấp schemaNamingContext; schema object chứa class/attribute definitions. Ngoài schema, cần đọc tài liệu Microsoft về group, groupType, member, memberOf, primaryGroupID và matching rules. Không dùng kết quả schema OpenLDAP để kết luận AD có cùng semantics.
+Active Directory has its own schema partition. The Root DSE normally exposes `schemaNamingContext`; schema objects hold class/attribute definitions. Beyond the schema, read Microsoft's documentation for `group`, `groupType`, `member`, `memberOf`, `primaryGroupID`, and matching rules. Never use OpenLDAP schema output to assume AD shares identical semantics.
 
-### 4.4. Tạo bảng tương thích trước khi code
+### 4.4. Build a Compatibility Matrix Before Coding
 
-| Kiểm tra | Câu hỏi phải trả lời |
+| Check | Question to answer |
 | --- | --- |
-| Group objectClass | Server dùng groupOfNames, groupOfUniqueNames, posixGroup hay group? |
-| Member attribute | member, uniqueMember hay memberUid? |
-| Member value syntax | DN, NameAndOptionalUID hay username? |
-| Empty group | Schema có cho phép group không có member không? |
-| Reverse membership | Có memberOf không? Do server/overlay nào duy trì? |
-| Nested groups | Có hỗ trợ? Search nào trả direct/transitive? |
-| Primary group | Có khái niệm riêng như AD primaryGroupID không? |
-| Rename | Server có tự cập nhật DN references nào? |
-| ACL | Bind identity được đọc/thêm/xóa thành viên ở đâu? |
-| Vendor extensions | Có matching rule/control riêng nào cần adapter? |
+| Group objectClass | Does the server use `groupOfNames`, `groupOfUniqueNames`, `posixGroup`, or `group`? |
+| Member attribute | `member`, `uniqueMember`, or `memberUid`? |
+| Member value syntax | DN, `NameAndOptionalUID`, or username? |
+| Empty groups | Does the schema permit groups without members? |
+| Reverse membership | Does `memberOf` exist? Which server/overlay maintains it? |
+| Nested groups | Supported? Which search returns direct vs. transitive members? |
+| Primary group | Is there a separate concept like AD `primaryGroupID`? |
+| Rename | Which DN references does the server update automatically? |
+| ACLs | Where can the bind identity read, add, or remove members? |
+| Vendor extensions | Are custom matching rules/controls required in the adapter? |
 
-Không bắt đầu mapping cho đến khi các câu hỏi ảnh hưởng use case đã có câu trả lời.
+Do not start mapping until every question affecting your use cases has an answer.
 
-## 5. Ánh xạ riêng từng schema bằng Spring LDAP ODM
+## 5. Mapping Each Schema Separately with Spring LDAP ODM
 
-Không nên tạo một entity rồi đổi tên attribute bằng cấu hình tùy ý trong runtime nếu các schema có semantics khác nhau. Hãy tạo mapping class rõ ràng cho từng loại entry, sau đó chọn repository/adapter theo cấu hình directory.
+Avoid creating one entity and renaming attributes dynamically via arbitrary runtime config when schemas have different semantics. Create explicit mapping classes per entry type, then select repositories/adapters based on directory configuration.
 
-Khi dùng ODM, mọi objectClass hiện diện trên entry phải được khai báo trong @Entry để entry được xem là match với entity. Nếu server hoặc provisioning system thêm objectClass phụ, hãy cập nhật mapping sau khi xác minh schema; đừng bỏ qua class chỉ vì ứng dụng không map field của class đó.
+When using ODM, every `objectClass` present on an entry must be declared in `@Entry` for the entry to match the entity. If the server or provisioning system adds auxiliary objectClasses, update the mapping after verifying the schema; do not omit a class simply because the application does not map fields from it.
 
-### 5.1. Entity cho groupOfNames
+### 5.1. Entity for groupOfNames
 
 ~~~java
 package org.example.directory.ldap.openldap;
@@ -270,7 +270,7 @@ public class GroupOfNamesEntry {
     @Attribute(name = "cn")
     private String cn;
 
-    // member chứa DN của từng thành viên.
+    // member holds the DN of each member.
     @Attribute(name = "member")
     private Set<Name> members;
 
@@ -292,9 +292,9 @@ public class GroupOfNamesEntry {
 }
 ~~~
 
-Ở đây **Set<Name>** phù hợp khi member luôn chứa DN thuần. Nếu server có dữ liệu đặc biệt hoặc cách biểu diễn DN khác, xác minh converter và schema trước khi dùng.
+Here **Set<Name>** fits when `member` always contains plain DNs. If the server holds special data or alternative DN representations, verify converters and schema before using it.
 
-### 5.2. Repository cho groupOfNames
+### 5.2. Repository for groupOfNames
 
 ~~~java
 package org.example.directory.ldap.openldap;
@@ -309,9 +309,9 @@ public interface GroupOfNamesRepository
 }
 ~~~
 
-Repository này chỉ dành cho entry được ánh xạ theo groupOfNames. Không dùng nó để đọc posixGroup hoặc AD group rồi kỳ vọng field members tự map sang attribute khác.
+This repository is strictly for entries mapped as `groupOfNames`. Never use it to read `posixGroup` or AD groups expecting the `members` field to magically map onto another attribute.
 
-### 5.3. Entity cho posixGroup
+### 5.3. Entity for posixGroup
 
 ~~~java
 package org.example.directory.ldap.posix;
@@ -337,7 +337,7 @@ public class PosixGroupEntry {
     @Attribute(name = "gidNumber")
     private String gidNumber;
 
-    // memberUid là username, không phải DN.
+    // memberUid is a username, not a DN.
     @Attribute(name = "memberUid")
     private Set<String> memberUids;
 
@@ -356,11 +356,11 @@ public class PosixGroupEntry {
 }
 ~~~
 
-Để ý sự khác biệt: **memberUids** là Set<String>. Nếu thay bằng Set<Name>, mapping sẽ không còn đúng với kiểu dữ liệu mà posixGroup lưu.
+Notice the difference: **memberUids** is `Set<String>`. Switching it to `Set<Name>` would no longer match the data type stored by `posixGroup`.
 
-### 5.4. Entity cho groupOfUniqueNames
+### 5.4. Entity for groupOfUniqueNames
 
-uniqueMember có syntax NameAndOptionalUID. Nếu ứng dụng bảo đảm directory chỉ dùng DN thuần, có thể map thành Name. Nếu cần giữ cả dạng optional UID, dùng String hoặc converter chuyên biệt để không làm mất phần dữ liệu bổ sung:
+`uniqueMember` uses the `NameAndOptionalUID` syntax. If the application guarantees the directory uses only plain DNs, you can map to `Name`. If you need to preserve optional UIDs, use `String` or a dedicated converter so extra data is not dropped:
 
 ~~~java
 @Entry(
@@ -374,17 +374,17 @@ public class GroupOfUniqueNamesEntry {
     @Attribute(name = "cn")
     private String cn;
 
-    // String bảo toàn cả DN và phần optional UID nếu có.
+    // String preserves both the DN and the optional UID part if present.
     @Attribute(name = "uniqueMember")
     private Set<String> uniqueMembers;
 }
 ~~~
 
-Ví dụ rút gọn này chỉ minh họa phần mapping attribute; class sử dụng thật cần constructor/getter/setter theo yêu cầu ODM và application.
+This abbreviated example illustrates only attribute mapping; production classes need constructors, getters, and setters as required by ODM and the application.
 
-### 5.5. Active Directory cần mapping riêng
+### 5.5. Active Directory Requires Its Own Mapping
 
-Một mapping AD có thể cần các field như cn, sAMAccountName, groupType, member và các identifier đặc thù. Ví dụ khung:
+An AD mapping may require fields like `cn`, `sAMAccountName`, `groupType`, `member`, and AD-specific identifiers. Skeleton example:
 
 ~~~java
 @Entry(
@@ -409,29 +409,29 @@ public class ActiveDirectoryGroupEntry {
 }
 ~~~
 
-Đây là mapping khởi đầu, không phải schema AD đầy đủ. Hãy xác minh objectClass thực tế, thuộc tính bắt buộc, binary identifiers, quyền ghi và semantics của groupType trên domain đang tích hợp. Không đưa memberOf vào luồng ghi; đây là backlink do directory duy trì.
+This is a starter mapping, not a complete AD schema. Verify actual objectClasses, required attributes, binary identifiers, write permissions, and `groupType` semantics on the target domain. Never include `memberOf` in write paths; it is a directory-maintained backlink.
 
-### 5.6. Vì sao cần entity riêng?
+### 5.6. Why Separate Entities?
 
-| Entity | Thành viên Java | Attribute LDAP | Ý nghĩa |
+| Entity | Java member field | LDAP attribute | Meaning |
 | --- | --- | --- | --- |
-| GroupOfNamesEntry | Set<Name> | member | DN của member |
-| GroupOfUniqueNamesEntry | Set<String> hoặc kiểu chuyên biệt | uniqueMember | NameAndOptionalUID |
-| PosixGroupEntry | Set<String> | memberUid | Username |
-| ActiveDirectoryGroupEntry | Set<Name> | member | DN với semantics AD |
+| GroupOfNamesEntry | `Set<Name>` | `member` | Member DNs |
+| GroupOfUniqueNamesEntry | `Set<String>` or custom type | `uniqueMember` | `NameAndOptionalUID` |
+| PosixGroupEntry | `Set<String>` | `memberUid` | Usernames |
+| ActiveDirectoryGroupEntry | `Set<Name>` | `member` | DNs with AD semantics |
 
-Các class có thể cùng có field cn và members, nhưng field members không có cùng type/semantics. Tách class giúp compiler, mapper và reviewer nhìn thấy khác biệt ngay từ code.
+Classes may share `cn` and `members` fields, yet their member collections have different types and semantics. Separating classes makes those differences visible to the compiler, mapper, and reviewers right in code.
 
-## 6. Tìm group theo đúng objectClass và base
+## 6. Searching Groups with the Right objectClass and Base
 
-Với repository, finder dựa trên property của entity:
+With a repository, finders rely on entity properties:
 
 ~~~java
 List<GroupOfNamesEntry> groups =
         groupOfNamesRepository.findByCn("developers");
 ~~~
 
-Với LdapTemplate, chỉ định rõ base, scope và objectClass:
+With `LdapTemplate`, specify base, scope, and `objectClass` explicitly:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -445,28 +445,28 @@ List<GroupOfNamesEntry> groups = ldapTemplate.find(
         GroupOfNamesEntry.class);
 ~~~
 
-Ví dụ trên dùng base đã khai báo trong @Entry của GroupOfNamesEntry; query chỉ bổ sung scope và filter. Khi tìm POSIX group, filter phải dùng objectClass posixGroup. Không dùng filter chung chỉ dựa trên cn vì cùng tên nhóm có thể tồn tại ở các schema hoặc OU khác nhau.
+This example uses the base declared in `@Entry` on `GroupOfNamesEntry`; the query adds only scope and filter. When searching POSIX groups, filter with `objectClass=posixGroup`. Never use a generic filter on `cn` alone because identical group names can exist across schemas or OUs.
 
-### 6.1. Không dùng objectClass như tên hiển thị
+### 6.1. Do Not Use objectClass as a Display Name
 
-Tên objectClass xác định cấu trúc và schema. Tên hiển thị của nhóm thường đến từ cn hoặc thuộc tính ứng dụng quy định. Không suy ra loại group chỉ từ chuỗi tên nhóm như developers, admins hoặc operators.
+`objectClass` names define structure and schema. A group's display name typically comes from `cn` or an application-defined attribute. Never infer a group's schema type from group name strings like `developers`, `admins`, or `operators`.
 
-### 6.2. Xử lý kết quả trùng
+### 6.2. Handling Duplicate Matches
 
-Tên cn không nhất thiết duy nhất toàn directory. Nếu search trả nhiều group cùng cn:
+`cn` is not necessarily unique across an entire directory. If a search returns multiple groups with the same `cn`:
 
-- Giới hạn base theo OU/naming context.
-- Dùng một identifier nghiệp vụ đã được kiểm soát.
-- Phân biệt group type/schema.
-- Trả lỗi ambiguous thay vì chọn phần tử đầu.
+- Narrow the base by OU or naming context.
+- Use a controlled business identifier.
+- Distinguish group type/schema.
+- Return an ambiguity error instead of picking the first element.
 
-Không coi DN do client gửi là đã hợp lệ hoặc được phép thao tác. Resolve group theo phạm vi mà application service cho phép.
+Never treat a client-supplied DN as pre-validated or authorized. Resolve groups strictly within the scope permitted by the application service.
 
-## 7. Thêm và xóa thành viên bằng LdapTemplate
+## 7. Adding and Removing Members with LdapTemplate
 
-Khi cần cập nhật một thành viên, thao tác trực tiếp lên đúng attribute thường rõ ràng hơn việc load toàn bộ group, sửa collection rồi save entity.
+When updating a single member, modifying the exact attribute directly is usually clearer than loading the whole group, mutating a collection, and saving the entity.
 
-### 7.1. Thêm thành viên vào groupOfNames
+### 7.1. Adding a Member to groupOfNames
 
 ~~~java
 import javax.naming.Name;
@@ -499,9 +499,9 @@ public void addMemberToGroupOfNames(
 }
 ~~~
 
-Giá trị được thêm là DN của user. Trước khi gọi modify, application service cần xác minh user tồn tại, group thuộc phạm vi được phép và caller có quyền quản lý membership.
+The added value is the user's DN. Before invoking modify, the application service must confirm the user exists, the group lies in an authorized scope, and the caller is permitted to manage membership.
 
-### 7.2. Xóa thành viên khỏi groupOfNames
+### 7.2. Removing a Member from groupOfNames
 
 ~~~java
 ModificationItem[] changes = {
@@ -513,11 +513,11 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(groupDn, changes);
 ~~~
 
-Nếu đây là member cuối cùng, server có thể từ chối vì groupOfNames yêu cầu member theo schema. Không tự xóa attribute member rồi coi group vẫn hợp lệ. Policy có thể là giữ một member kỹ thuật được kiểm soát, xóa group, hoặc chuyển sang schema cho phép empty group nếu directory hỗ trợ.
+If this is the last member, the server may reject it because `groupOfNames` requires `member` per schema. Never delete the `member` attribute altogether expecting the group to remain valid. Policies may retain a controlled technical member, delete the group, or switch to a schema allowing empty groups if supported by the directory.
 
-### 7.3. Thêm thành viên vào posixGroup
+### 7.3. Adding a Member to posixGroup
 
-Ở POSIX, giá trị là username:
+In POSIX, the value is a username:
 
 ~~~java
 ModificationItem[] changes = {
@@ -529,11 +529,11 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(posixGroupDn, changes);
 ~~~
 
-Không đưa user DN vào memberUid. Nếu username thay đổi, cần cập nhật các group đang chứa username cũ theo một workflow có kiểm soát.
+Never put a user DN into `memberUid`. If a username changes, update groups holding the old username through a controlled workflow.
 
-### 7.4. Thêm thành viên vào groupOfUniqueNames
+### 7.4. Adding a Member to groupOfUniqueNames
 
-Thao tác dùng attribute uniqueMember:
+The operation targets the `uniqueMember` attribute:
 
 ~~~java
 ModificationItem[] changes = {
@@ -545,27 +545,27 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(groupDn, changes);
 ~~~
 
-Ví dụ trên chỉ dùng DN thuần. Nếu directory dùng NameAndOptionalUID, phải giữ và xử lý phần optional UID đúng syntax thay vì ép về Name hoặc bỏ phần suffix.
+The example above uses plain DNs only. If the directory uses `NameAndOptionalUID`, preserve and handle the optional UID component per syntax rather than forcing it into `Name` or stripping the suffix.
 
-### 7.5. Thêm thành viên vào Active Directory group
+### 7.5. Adding a Member to an Active Directory Group
 
-AD cũng dùng attribute member chứa DN, nhưng có các quy tắc riêng về group scope, security/distribution group, linked attribute và quyền ghi. Thao tác add/remove member phải được kiểm thử trên domain test. Không ghi trực tiếp memberOf; server tự duy trì backlink.
+AD also uses the `member` attribute holding DNs, yet enforces its own rules around group scope, security vs. distribution groups, linked attributes, and write permissions. Test add/remove member operations against a test domain. Never write `memberOf` directly; the server maintains that backlink.
 
-### 7.6. ADD, REMOVE và REPLACE không giống nhau
+### 7.6. ADD, REMOVE, and REPLACE Are Not Equivalent
 
-| LDAP modification | Ý nghĩa | Rủi ro cần tránh |
+| LDAP modification | Meaning | Risk to avoid |
 | --- | --- | --- |
-| ADD_ATTRIBUTE | Thêm attribute hoặc value | Duplicate value có thể bị server từ chối |
-| REMOVE_ATTRIBUTE | Xóa attribute hoặc một value | Có thể vi phạm MUST nếu xóa value cuối |
-| REPLACE_ATTRIBUTE | Thay toàn bộ tập value | Có thể vô tình xóa những thành viên khác |
+| `ADD_ATTRIBUTE` | Adds an attribute or value | Duplicate value may be rejected by the server |
+| `REMOVE_ATTRIBUTE` | Removes an attribute or a value | May violate MUST if removing the last value |
+| `REPLACE_ATTRIBUTE` | Replaces the entire value set | Can accidentally erase other members |
 
-Để thêm/xóa một thành viên, dùng ADD/REMOVE với đúng value. Tránh REPLACE toàn bộ member list khi request chỉ muốn thay đổi một người; hai request đồng thời có thể ghi đè thay đổi của nhau nếu ứng dụng đọc-sửa-ghi toàn collection.
+To add or remove a single member, use ADD/REMOVE with the exact value. Avoid REPLACE-ing the entire member list when a request only changes one person; concurrent requests can overwrite each other if the application reads, mutates, and writes the entire collection.
 
-## 8. Direct membership, nested membership và effective membership
+## 8. Direct Membership, Nested Membership, and Effective Membership
 
-Một group entry thường thể hiện **direct membership**: các member được liệt kê trực tiếp trong attribute. Nhưng nghiệp vụ phân quyền thường hỏi một câu rộng hơn: user có thuộc nhóm này hay không, kể cả thông qua nhóm con?
+A group entry typically expresses **direct membership**: members listed directly in the attribute. Yet authorization workflows often ask a broader question: does the user belong to this group, including via child groups?
 
-Ví dụ:
+Example:
 
 ~~~text
 developers
@@ -576,41 +576,41 @@ developers
     └── uid=dung
 ~~~
 
-- An và Binh là direct member của developers.
-- Chi và Dung là direct member của backend.
-- Nếu backend được liệt kê làm member của developers, Chi và Dung có thể là nested/effective member của developers theo policy.
+- An and Binh are direct members of `developers`.
+- Chi and Dung are direct members of `backend`.
+- If `backend` is listed as a member of `developers`, Chi and Dung can be nested/effective members of `developers` per policy.
 
-LDAP schema cơ bản không làm mọi ứng dụng tự động tính membership đệ quy. Ứng dụng phải biết server có hỗ trợ truy vấn transitive hay phải tự duyệt graph.
+Basic LDAP schemas do not make every application compute membership recursively. The application must know whether the server supports transitive queries or whether it must traverse the graph itself.
 
-### 8.1. Direct membership
+### 8.1. Direct Membership
 
-Direct membership là value hiện diện trực tiếp trong member/uniqueMember/memberUid. Đây là mức portable nhất vì nó phản ánh dữ liệu được lưu trên entry.
+Direct membership consists of values present directly in `member`/`uniqueMember`/`memberUid`. This is the most portable level because it reflects data stored directly on the entry.
 
-### 8.2. Nested membership
+### 8.2. Nested Membership
 
-Nested membership xuất hiện khi một group có thể là member của group khác. Việc có thể lưu DN của group trong member không có nghĩa mọi server đều tự mở rộng group lồng nhau khi đọc hoặc authorize.
+Nested membership arises when a group can be a member of another group. Being able to store a group's DN in `member` does not mean every server automatically expands nested groups during reads or authorization.
 
-Nếu tự duyệt graph:
+If traversing the graph yourself:
 
-- Dùng visited set để tránh vòng lặp A → B → A.
-- Giới hạn độ sâu và số entry được duyệt.
-- Xử lý group bị xóa hoặc DN stale.
-- Áp dụng cùng một quy tắc phân biệt user và group.
-- Có cache TTL và cơ chế invalidate khi membership thay đổi.
+- Use a visited set to prevent cycles like `A → B → A`.
+- Cap traversal depth and entry count.
+- Handle deleted groups or stale DNs.
+- Apply consistent rules to distinguish users from groups.
+- Define cache TTLs and invalidation mechanisms when memberships change.
 
-### 8.3. Effective membership trên Active Directory
+### 8.3. Effective Membership in Active Directory
 
-AD có matching rule in-chain với OID **1.2.840.113556.1.4.1941** để truy vấn quan hệ DN theo chuỗi liên kết. Đây là extension riêng của Microsoft, không phải filter portable cho mọi LDAP server.
+AD provides the in-chain matching rule with OID **1.2.840.113556.1.4.1941** to query chained DN relationships. This is a Microsoft-specific extension, not a portable filter across all LDAP servers.
 
-Ví dụ hình dạng filter:
+Example filter shape:
 
 ~~~text
 (member:1.2.840.113556.1.4.1941:=CN=An Tran,OU=People,DC=corp,DC=example)
 ~~~
 
-Nếu xây filter từ DN động, phải escape giá trị theo LDAP filter syntax. Không nối DN do client cung cấp trực tiếp vào raw filter.
+When building filters from dynamic DNs, escape values per LDAP filter syntax. Never concatenate client-supplied DNs directly into raw filters.
 
-Ví dụ dùng Spring LDAP:
+Example with Spring LDAP:
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -631,36 +631,36 @@ List<String> groups = ldapTemplate.search(
                 (String) attrs.get("cn").get());
 ~~~
 
-Chỉ dùng truy vấn này trên Active Directory có hỗ trợ matching rule tương ứng. Trên server khác, dùng adapter/query strategy riêng hoặc tự duyệt nested groups.
+Use this query only on Active Directory instances supporting the matching rule. On other servers, use a dedicated adapter/query strategy or traverse nested groups explicitly.
 
-### 8.4. Primary group trong Active Directory
+### 8.4. Primary Group in Active Directory
 
-AD lưu primary group qua **primaryGroupID** trên user. Nó tham chiếu RID của group trong cùng domain. Quan hệ này không nhất thiết xuất hiện như một value thông thường trong member của group hoặc trong memberOf của user.
+AD stores the primary group via **primaryGroupID** on the user. It references the group's RID within the same domain. This relationship does not necessarily appear as a regular value in the group's `member` or the user's `memberOf`.
 
-Do đó, nếu nghiệp vụ yêu cầu effective membership chính xác trên AD, cần tính cả primary group theo quy tắc AD. Không chỉ đọc memberOf rồi kết luận danh sách group đầy đủ.
+Therefore, if business requirements demand accurate effective membership on AD, compute the primary group per AD rules as well. Never read only `memberOf` and conclude the group list is complete.
 
-## 9. memberOf không phải attribute portable
+## 9. memberOf Is Not a Portable Attribute
 
-Tên memberOf xuất hiện ở nhiều directory, nhưng semantics không giống nhau:
+The name `memberOf` appears across several directories, yet its semantics differ:
 
-- Trong Active Directory, memberOf là backlink do linked attribute member duy trì. Ứng dụng không ghi trực tiếp.
-- Trong OpenLDAP, memberOf thường cần overlay/configuration riêng để duy trì reverse membership; không thể giả định server nào cũng cài overlay.
-- Với POSIX group, memberUid không tự tạo một attribute memberOf chuẩn cho user.
-- Với groupOfUniqueNames, reverse membership cần cơ chế server hoặc ứng dụng cụ thể.
+- In Active Directory, `memberOf` is a backlink maintained by the `member` linked attribute. Applications do not write it directly.
+- In OpenLDAP, `memberOf` generally requires a dedicated overlay/configuration to maintain reverse membership; you cannot assume every server enables it.
+- In POSIX groups, `memberUid` does not automatically create a standard `memberOf` attribute on users.
+- In `groupOfUniqueNames`, reverse membership requires server- or application-specific mechanisms.
 
-Khi đọc memberOf, hãy hỏi:
+When reading `memberOf`, ask:
 
-1. Attribute có tồn tại trong schema hoặc được server cung cấp không?
-2. Nó được lưu, tính động hay do overlay/plugin duy trì?
-3. Nó phản ánh direct membership hay cả nested membership?
-4. Nó có bao gồm primary group không?
-5. ACL có cho bind identity đọc không?
+1. Does the attribute exist in the schema or is it provided by the server?
+2. Is it stored, dynamically computed, or maintained by an overlay/plugin?
+3. Does it reflect direct membership only, or also nested membership?
+4. Does it include the primary group?
+5. Do ACLs allow the bind identity to read it?
 
-Không dùng memberOf làm nguồn ghi chính nếu server quản lý nó như backlink. Cập nhật attribute gốc theo schema, sau đó đọc lại backlink nếu cần xác minh.
+Never use `memberOf` as the primary write target when the server manages it as a backlink. Update the schema's authoritative forward attribute, then re-read the backlink if verification is needed.
 
-## 10. Thiết kế domain model không phụ thuộc schema
+## 10. Designing a Schema-Independent Domain Model
 
-Domain model nên mô tả ý nghĩa nghiệp vụ mà ứng dụng cần, đồng thời giữ được semantics direct/effective membership. Ví dụ:
+The domain model should express the business concepts the application needs while preserving direct vs. effective membership semantics. Example:
 
 ~~~java
 package org.example.directory.domain;
@@ -681,7 +681,7 @@ public enum GroupMembershipKind {
 }
 ~~~
 
-Application service không nên biết thành viên được lưu trong memberUid hay uniqueMember. Đặt contract theo identity nghiệp vụ:
+Application services should not know whether members are stored in `memberUid` or `uniqueMember`. Define contracts in terms of business identities:
 
 ~~~java
 package org.example.directory.application;
@@ -697,18 +697,18 @@ public interface GroupMembershipDirectory {
 }
 ~~~
 
-Mỗi adapter chịu trách nhiệm chuyển userId thành representation của server:
+Each adapter translates `userId` into the server's representation:
 
-| Adapter | Resolve userId thành | Attribute ghi |
+| Adapter | Resolves userId to | Written attribute |
 | --- | --- | --- |
-| GroupOfNames adapter | User DN | member |
-| GroupOfUniqueNames adapter | DN/NameAndOptionalUID | uniqueMember |
-| POSIX adapter | Username | memberUid |
-| Active Directory adapter | User DN và AD policy | member; memberOf do server duy trì |
+| GroupOfNames adapter | User DN | `member` |
+| GroupOfUniqueNames adapter | DN/`NameAndOptionalUID` | `uniqueMember` |
+| POSIX adapter | Username | `memberUid` |
+| Active Directory adapter | User DN and AD policy | `member`; `memberOf` maintained by server |
 
-Nếu cần effective membership, dùng contract riêng hoặc trả kết quả có loại membership rõ ràng. Không âm thầm trả nested/transitive results từ method có tên findDirectMemberIds.
+If effective membership is needed, define a separate contract or return results carrying explicit membership-kind metadata. Never silently return nested/transitive results from a method named `findDirectMemberIds`.
 
-### 10.1. Ví dụ adapter POSIX
+### 10.1. POSIX Adapter Example
 
 ~~~java
 package org.example.directory.ldap.posix;
@@ -785,54 +785,54 @@ public class PosixGroupMembershipAdapter
 }
 ~~~
 
-Đây là skeleton để thể hiện ranh giới adapter; **PosixGroupRepository**, **PosixUserLookup**, **PosixGroupDnResolver** và exception là thành phần của ứng dụng cần triển khai. Resolver chỉ trả DN sau khi kiểm tra groupId và quyền caller; adapter không parse DN tùy ý do client gửi.
+This is a skeleton illustrating the adapter boundary; **PosixGroupRepository**, **PosixUserLookup**, **PosixGroupDnResolver**, and exceptions are application components to implement. The resolver returns a DN only after validating `groupId` and caller permissions; the adapter never parses arbitrary DNs sent by clients.
 
-PosixUserLookup cũng chịu trách nhiệm chuyển memberUid thành application user ID khi đọc, và chuyển application user ID về uid khi ghi. Nếu username chính là user ID của ứng dụng, bước chuyển đổi có thể đơn giản hơn; vẫn giữ trách nhiệm đó bên trong adapter.
+`PosixUserLookup` is also responsible for converting `memberUid` to application user IDs on reads, and converting application user IDs to `uid` on writes. If usernames are already the application's user IDs, that conversion may be simpler; still keep the responsibility inside the adapter.
 
-### 10.2. Định nghĩa contract rõ về membership
+### 10.2. Define Clear Membership Contracts
 
-Không nên đặt một method mơ hồ như isMember(group, user) nếu chưa quyết định nó có tính nested/primary membership hay không. Tách rõ:
+Avoid an ambiguous method like `isMember(group, user)` without deciding whether it includes nested/primary membership. Separate them clearly:
 
-- isDirectMember: entry group có chứa user trực tiếp không?
-- isEffectiveMember: user có quyền thông qua direct, nested hoặc primary group không?
-- listDirectMembers: trả representation trực tiếp được lưu.
-- listEffectiveMembers: trả kết quả đã mở rộng theo policy server/adapter.
+- `isDirectMember`: does the group entry list the user directly?
+- `isEffectiveMember`: does the user hold membership via direct, nested, or primary group?
+- `listDirectMembers`: returns the directly stored representation.
+- `listEffectiveMembers`: returns expanded results per server/adapter policy.
 
-Tên method phải nói đúng semantics để code phân quyền không vô tình bỏ qua nested group hoặc cấp quyền rộng hơn dự kiến.
+Method names must state exact semantics so authorization code never accidentally skips nested groups or grants broader access than intended.
 
-## 11. Những khác biệt cần giữ trong adapter
+## 11. Differences That Adapters Must Preserve
 
-| Khía cạnh | groupOfNames | groupOfUniqueNames | posixGroup | Active Directory |
+| Aspect | groupOfNames | groupOfUniqueNames | posixGroup | Active Directory |
 | --- | --- | --- | --- | --- |
-| Member attribute | member | uniqueMember | memberUid | member |
-| Value type | DN | NameAndOptionalUID | Username | DN |
-| Empty group | Không theo MUST member | Không theo MUST uniqueMember | Có thể nếu schema cho phép | Thường có thể |
-| Reverse membership | Không mặc định | Không mặc định | Không mặc định | memberOf backlink |
-| Primary group | Không có khái niệm chuẩn tương đương | Không có khái niệm chuẩn tương đương | gidNumber/Unix account semantics | primaryGroupID |
-| Nested membership | Phụ thuộc ứng dụng/server | Phụ thuộc ứng dụng/server | Không được định nghĩa như group DN nesting trong RFC2307 | Có, với quy tắc AD |
-| Transitive query | Không portable | Không portable | Không portable | Có matching rule riêng |
+| Member attribute | `member` | `uniqueMember` | `memberUid` | `member` |
+| Value type | DN | `NameAndOptionalUID` | Username | DN |
+| Empty group | No, per MUST `member` | No, per MUST `uniqueMember` | Possible if schema allows | Usually possible |
+| Reverse membership | Not by default | Not by default | Not by default | `memberOf` backlink |
+| Primary group | No equivalent standard concept | No equivalent standard concept | `gidNumber`/Unix account semantics | `primaryGroupID` |
+| Nested membership | App/server dependent | App/server dependent | Not defined as group DN nesting in RFC 2307 | Yes, per AD rules |
+| Transitive query | Not portable | Not portable | Not portable | Has dedicated matching rule |
 
-Không ép tất cả khác biệt vào một Boolean hoặc một Set<String> rồi bỏ metadata. Nếu application cần phân biệt membership source, hãy lưu membership kind và directory provider trong kết quả.
+Do not collapse all differences into a single boolean or `Set<String>` while discarding metadata. If the application needs to distinguish membership sources, store the membership kind and directory provider in the result.
 
-## 12. Bảo mật khi quản lý group membership
+## 12. Security When Managing Group Membership
 
-Group thường được dùng để cấp quyền truy cập. Một lỗi ghi membership có thể cấp quyền quá rộng hoặc xóa quyền của nhiều người. Vì vậy, quản lý group cần authorization ở application layer và ACL tối thiểu ở directory.
+Groups are commonly used to grant access permissions. A membership write bug can over-privilege users or lock out many people. Thus, group management needs application-layer authorization and least-privilege directory ACLs.
 
-### 12.1. Không tin DN hoặc group name từ client
+### 12.1. Never Trust Client-Supplied DNs or Group Names
 
-Client chỉ nên gửi identifier nghiệp vụ đã được API công bố. Service cần:
+Clients should submit only business identifiers published by the API. Services must:
 
-1. Resolve group identifier trong naming context được phép.
-2. Resolve user identifier thành DN hoặc uid theo adapter.
-3. Kiểm tra caller có quyền quản lý đúng group đó.
-4. Xác minh user/group tồn tại và loại entry phù hợp.
-5. Chỉ sửa attribute membership mà use case được phép.
+1. Resolve the group identifier within a permitted naming context.
+2. Resolve the user identifier to a DN or `uid` via the adapter.
+3. Verify the caller is authorized to manage that specific group.
+4. Confirm both user and group exist and have the expected entry types.
+5. Modify only the membership attribute authorized by the use case.
 
-Không nhận raw DN từ client rồi đưa thẳng vào modifyAttributes. DN là tên định danh trong directory, không phải bằng chứng caller được phép thao tác entry đó.
+Never accept a raw DN from a client and pass it straight into `modifyAttributes`. A DN is an identifier in the directory, not proof that the caller is authorized to modify that entry.
 
-### 12.2. Filter escaping và DN escaping là hai việc khác nhau
+### 12.2. Filter Escaping and DN Escaping Are Different Concerns
 
-Khi tìm group theo giá trị do người dùng cung cấp, dùng LdapQueryBuilder:
+When searching groups by user-supplied values, use `LdapQueryBuilder`:
 
 ~~~java
 ldapTemplate.search(
@@ -842,36 +842,36 @@ ldapTemplate.search(
         mapper);
 ~~~
 
-Query builder giúp encode giá trị filter. Khi xây DN, dùng LdapNameBuilder/Rdn. Khi phải tạo raw LDAP filter cho extension của server, encode assertion value bằng API filter encoder của phiên bản Spring LDAP đang dùng. **Không dùng DN escaping thay cho filter escaping** vì hai cú pháp có quy tắc riêng.
+The query builder encodes filter values. When building DNs, use `LdapNameBuilder`/`Rdn`. When you must build a raw LDAP filter for a server extension, encode assertion values using your Spring LDAP version's filter encoder API. **Never substitute DN escaping for filter escaping**, as the two syntaxes follow separate rules.
 
-### 12.3. Least privilege và ACL
+### 12.3. Least Privilege and ACLs
 
-Tách quyền đọc và ghi nếu use case cho phép:
+Separate read and write permissions wherever the use case permits:
 
-- Service chỉ đọc group không cần quyền modify membership.
-- Service quản lý một số OU chỉ được sửa member attribute trong OU đó.
-- Không cấp quyền thay đổi objectClass, groupType, gidNumber hoặc schema nếu use case chỉ thêm user vào group.
-- Không cấp quyền ghi memberOf/backlink do server quản lý.
-- Dùng service identity riêng cho provisioning và authentication nếu quyền của chúng khác nhau.
+- Read-only group services need no permission to modify membership.
+- Services managing specific OUs should only edit member attributes within those OUs.
+- Do not grant permissions to alter `objectClass`, `groupType`, `gidNumber`, or schemas if the use case only adds users to groups.
+- Do not grant write permission on server-managed `memberOf`/backlinks.
+- Use separate service identities for provisioning and authentication if their permissions differ.
 
-Kiểm tra ACL bằng đúng bind identity mà ứng dụng dùng. Một truy vấn thành công với tài khoản administrator không chứng minh service account production có cùng quyền.
+Test ACLs using the exact bind identity the application runs with. A query succeeding under an administrator account does not prove the production service account has the same rights.
 
-### 12.4. Idempotency và cập nhật đồng thời
+### 12.4. Idempotency and Concurrent Updates
 
-ADD một value đã tồn tại có thể trả lỗi duplicate/attributeOrValueExists. REMOVE một value không tồn tại cũng có thể trả lỗi. Application service cần quyết định:
+ADDing an already-present value can return duplicate/`attributeOrValueExists`. REMOVing a missing value can also return an error. Application services must decide:
 
-- Add member đã có: trả thành công như no-op hay báo conflict?
-- Remove member không có: trả thành công như no-op hay báo not found?
-- Hai request đồng thời: có retry hoặc map result code phù hợp không?
-- Một group được cập nhật bởi nhiều service: ai là owner của membership?
+- Adding an already-present member: return success as a no-op or report conflict?
+- Removing an absent member: return success as a no-op or report not found?
+- Concurrent requests: retry or map result codes appropriately?
+- A group updated by multiple services: who is the membership owner?
 
-Có thể đọc trạng thái trước để tránh operation lặp, nhưng read-then-write vẫn có race. Hãy xử lý result code sau Modify và định nghĩa idempotency rõ ràng.
+You can read state beforehand to avoid redundant operations, yet read-then-write still has race conditions. Handle Modify result codes explicitly and define clear idempotency semantics.
 
-Một LDAP ModifyRequest trên một entry được server xử lý như một operation nguyên tử theo protocol. Nhưng chuỗi thay đổi user, group, database và audit ở nhiều hệ thống không tự trở thành một transaction phân tán. Cần workflow, retry, journal hoặc reconciliation.
+A single LDAP `ModifyRequest` on one entry is processed atomically by the server per the protocol. However, a sequence of changes across users, groups, databases, and audits in multiple systems does not automatically form a distributed transaction. Use workflows, retries, journals, or reconciliation.
 
-### 12.5. Không ghi dữ liệu nhạy cảm vào log
+### 12.5. Do Not Log Sensitive Data
 
-Không log password, token, raw DN, raw filter, toàn bộ member list hoặc attribute values không cần thiết. Có thể ghi metadata:
+Never log passwords, tokens, raw DNs, raw filters, full member lists, or unnecessary attribute values. You may log metadata:
 
 ~~~text
 operation=group-member-add
@@ -882,54 +882,54 @@ outcome=SUCCESS
 correlationId=<opaque-id>
 ~~~
 
-Nếu audit cần xác định actor và target, dùng opaque reference được kiểm soát, giới hạn quyền truy cập và retention. Không biến application log phổ thông thành bản sao danh sách group membership.
+If audits must identify actors and targets, use controlled opaque references with restricted access and retention. Never turn ordinary application logs into copies of group membership lists.
 
-## 13. Hiệu năng và quy mô membership
+## 13. Performance and Membership Scale
 
-### 13.1. Chọn base, scope và projection
+### 13.1. Choosing Base, Scope, and Projection
 
-Khi tìm group, đặt base hẹp và scope phù hợp:
+When searching groups, keep the base narrow and scope appropriate:
 
-- ONELEVEL nếu group nằm trực tiếp trong OU đã biết.
-- SUBTREE nếu cấu trúc OU lồng nhau là một phần use case.
-- Projection chỉ lấy cn, member hoặc attribute thực sự cần.
-- Đặt count/time limit cho search do request kích hoạt.
+- `ONELEVEL` if groups sit directly inside a known OU.
+- `SUBTREE` if nested OU structures are part of the use case.
+- Project only `cn`, `member`, or actually needed attributes.
+- Enforce count and time limits on request-triggered searches.
 
-Không search toàn naming context chỉ để tìm một group có identifier đã biết.
+Never search an entire naming context just to locate a group whose identifier is already known.
 
-### 13.2. Tránh N+1 khi resolve member DN
+### 13.2. Avoiding N+1 When Resolving Member DNs
 
-Một group có hàng nghìn member DN. Nếu ứng dụng lookup từng user một, nó tạo ra hàng nghìn LDAP round-trip. Thay vào đó:
+A group can have thousands of member DNs. Looking up users one by one creates thousands of LDAP round-trips. Instead:
 
-- Trả member reference khi API không cần profile đầy đủ.
-- Batch resolve theo filter được xây an toàn.
-- Giới hạn kích thước response và dùng paging/control khi phù hợp.
-- Cache profile/member metadata với TTL và invalidate khi directory thay đổi.
-- Xử lý entry bị xóa, DN stale và referral.
+- Return member references when the API does not need full profiles.
+- Batch-resolve using safely constructed filters.
+- Cap response sizes and use paging/controls where appropriate.
+- Cache profile/member metadata with TTLs and invalidate when the directory changes.
+- Handle deleted entries, stale DNs, and referrals.
 
-Với Active Directory, attribute member của group lớn có thể được trả theo cơ chế ranged retrieval (ví dụ member;range=0-1499). Không giả định một lần đọc Attributes luôn chứa toàn bộ member list; kiểm thử giới hạn của server và triển khai đọc tiếp các range khi use case cần toàn bộ thành viên.
+In Active Directory, the `member` attribute of large groups may be returned via ranged retrieval (for example, `member;range=0-1499`). Never assume a single `Attributes` read contains the full member list; test server limits and implement range iteration when a use case needs all members.
 
-Với posixGroup, memberUid là username nên batch resolution phải dùng uid filter. Với groupOfNames/AD, thành viên là DN nên batch resolution theo DN hoặc chiến lược search tương ứng.
+For `posixGroup`, `memberUid` holds usernames, so batch resolution must filter by `uid`. For `groupOfNames`/AD, members are DNs, so batch resolution uses DNs or an appropriate search strategy.
 
-### 13.3. Không tính effective membership bằng cách tải toàn directory
+### 13.3. Never Compute Effective Membership by Loading the Whole Directory
 
-Nested group có thể tạo graph lớn hoặc có cycle. Hãy dùng matching rule được server hỗ trợ nếu semantics đã được kiểm chứng; nếu tự duyệt, giới hạn depth, visited set, số entry và thời gian. Không giữ kết quả effective membership vô thời hạn nếu quyền truy cập cần cập nhật nhanh.
+Nested groups can form large graphs or cycles. Use server-supported matching rules if their semantics are verified; if traversing yourself, bound depth, visited sets, entry counts, and timeouts. Never retain effective membership results indefinitely when access controls require prompt updates.
 
-### 13.4. Cache membership phải có policy
+### 13.4. Membership Caches Must Have Explicit Policies
 
-Membership thay đổi có thể ảnh hưởng quyền truy cập. Khi cache:
+Membership changes affect access permissions. When caching:
 
-- Đặt TTL ngắn theo yêu cầu bảo mật.
-- Invalidate sau thao tác add/remove thành công.
-- Có cơ chế xử lý thay đổi được thực hiện ngoài ứng dụng.
-- Không cache lỗi/empty result như membership không tồn tại nếu lỗi ACL hoặc timeout chưa được phân biệt.
-- Xác định rõ cache lưu direct hay effective membership.
+- Set short TTLs aligned with security requirements.
+- Invalidate upon successful add/remove operations.
+- Handle changes performed outside the application.
+- Never cache errors or empty results as "no membership" if ACL or timeout errors have not been ruled out.
+- Clearly distinguish whether the cache holds direct or effective membership.
 
-## 14. Kiểm thử tương thích theo từng server
+## 14. Server-Specific Compatibility Testing
 
-Một integration test chạy với một schema không chứng minh ứng dụng tương thích với schema khác. Tạo **contract test suite** cho từng adapter và chạy trên server/profile tương ứng.
+An integration test passing against one schema does not prove compatibility with another schema. Build a **contract test suite** per adapter and run it against the matching server/profile.
 
-### 14.1. Test fixture groupOfNames
+### 14.1. groupOfNames Test Fixture
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -939,15 +939,15 @@ cn: developers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Test cần xác minh:
+Tests must verify:
 
-- ODM đọc cn và tất cả member DN.
-- Add member thêm đúng một DN vào member.
-- Remove member xóa đúng DN.
-- Không xóa member cuối nếu schema yêu cầu ít nhất một value.
-- Duplicate add được xử lý theo idempotency policy.
+- ODM reads `cn` and all member DNs.
+- Add member appends the exact DN to `member`.
+- Remove member deletes only the targeted DN.
+- Does not delete the last member if the schema requires at least one value.
+- Duplicate adds follow the idempotency policy.
 
-### 14.2. Test fixture posixGroup
+### 14.2. posixGroup Test Fixture
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -958,27 +958,27 @@ gidNumber: 2201
 memberUid: an
 ~~~
 
-Test cần xác minh:
+Tests must verify:
 
-- Mapping dùng Set<String> cho memberUid.
-- Add/remove ghi username, không ghi DN.
-- Group có thể rỗng nếu schema server cho phép.
-- Đổi username có workflow cập nhật membership tương ứng.
+- Mapping uses `Set<String>` for `memberUid`.
+- Add/remove writes usernames, never DNs.
+- Groups can be empty if the server schema allows.
+- Renaming a username triggers the corresponding membership update workflow.
 
-### 14.3. Test fixture Active Directory
+### 14.3. Active Directory Test Fixture
 
-Dùng domain test hoặc môi trường tương thích AD để xác minh:
+Use a test domain or AD-compatible environment to verify:
 
-- Group objectClass và các thuộc tính được trả về.
-- Add/remove cập nhật member.
-- memberOf được server duy trì, không ghi trực tiếp.
-- groupType/security scope đúng policy.
-- primaryGroupID được tính riêng.
-- Nested membership query dùng đúng matching rule và trả kết quả như mong đợi.
+- Group `objectClass` and returned attributes.
+- Add/remove updates `member`.
+- `memberOf` is maintained by the server, never written directly.
+- `groupType`/security scope match policy.
+- `primaryGroupID` is evaluated separately.
+- Nested membership queries use the right matching rule and return expected results.
 
-Không dùng OpenLDAP test container để kết luận AD matching rule, primary group hoặc groupType hoạt động đúng.
+Never use an OpenLDAP test container to conclude AD matching rules, primary groups, or `groupType` work properly.
 
-### 14.4. Ví dụ integration test cho adapter groupOfNames
+### 14.4. Integration Test Example for the groupOfNames Adapter
 
 ~~~java
 package org.example.directory.ldap.openldap;
@@ -1036,86 +1036,86 @@ class GroupOfNamesIntegrationTest {
 }
 ~~~
 
-Fixture phải seed user Binh trước test; test phải cleanup hoặc reset directory sau khi chạy. Đây là ví dụ khung, không phải test có thể chạy độc lập khi chưa có cấu hình LDAP test.
+The fixture must seed user Binh before the test; the test must clean up or reset the directory afterward. This is a skeleton example, not a standalone runnable test without test LDAP configuration.
 
-### 14.5. Ma trận contract test
+### 14.5. Contract Test Matrix
 
-| Ca | groupOfNames | groupOfUniqueNames | posixGroup | AD group |
+| Case | groupOfNames | groupOfUniqueNames | posixGroup | AD group |
 | --- | --- | --- | --- | --- |
-| Đọc direct members | member DN | uniqueMember | memberUid | member |
-| Add member | DN | NameAndOptionalUID/DN | username | DN |
-| Remove member | DN | NameAndOptionalUID/DN | username | DN |
-| Empty group | Schema MUST member | Schema MUST uniqueMember | Theo schema | Theo AD policy |
-| Reverse membership | Không mặc định | Không mặc định | Không mặc định | memberOf backlink |
-| Nested membership | Policy ứng dụng/server | Policy ứng dụng/server | Không mặc định | Matching rule/AD semantics |
-| Primary group | Không | Không | POSIX gid semantics | primaryGroupID |
+| Read direct members | `member` DN | `uniqueMember` | `memberUid` | `member` |
+| Add member | DN | `NameAndOptionalUID`/DN | username | DN |
+| Remove member | DN | `NameAndOptionalUID`/DN | username | DN |
+| Empty group | Schema MUST `member` | Schema MUST `uniqueMember` | Per schema | Per AD policy |
+| Reverse membership | Not by default | Not by default | Not by default | `memberOf` backlink |
+| Nested membership | App/server policy | App/server policy | Not by default | Matching rule/AD semantics |
+| Primary group | No | No | POSIX gid semantics | `primaryGroupID` |
 | Duplicate add | Result code/idempotency | Result code/idempotency | Result code/idempotency | Result code/idempotency |
-| ACL denied | Kiểm tra result | Kiểm tra result | Kiểm tra result | Kiểm tra result |
-| Rename user | Kiểm tra DN references | Kiểm tra uniqueMember references | Kiểm tra username membership | Kiểm tra linked attributes/AD |
+| ACL denied | Verify result | Verify result | Verify result | Verify result |
+| Rename user | Verify DN references | Verify `uniqueMember` references | Verify username membership | Verify linked attributes/AD |
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Search không thấy thành viên POSIX | Đang tìm attribute member thay vì memberUid | Dùng posixGroup adapter và filter đúng attribute |
-| Server từ chối tạo group rỗng | groupOfNames/groupOfUniqueNames yêu cầu member/uniqueMember | Chọn schema cho phép empty group hoặc policy khác |
-| Add member báo duplicate | Value đã tồn tại | Xử lý result code theo idempotency contract |
-| Remove member cuối thất bại | Vi phạm MUST attribute | Không xóa value cuối hoặc xóa group theo policy |
-| DN user bị lưu vào memberUid | Nhầm member representation | Resolve DN thành uid trước khi ghi |
-| Username bị lưu vào member | Nhầm member representation | Resolve user thành DN |
-| memberOf không có giá trị | Server không hỗ trợ/không cấu hình reverse membership hoặc ACL ẩn | Kiểm tra server/overlay/schema và ACL |
-| Ghi memberOf không thành công | Đây là backlink do server quản lý | Sửa attribute gốc member hoặc cấu hình server phù hợp |
-| AD báo thiếu group membership | Chỉ đọc memberOf, bỏ qua primary group | Tính primaryGroupID theo semantics AD |
-| User trong nested group không được tìm thấy | Chỉ kiểm tra direct membership | Dùng traversal hoặc query transitive được server hỗ trợ |
-| Nested membership bị lặp vô hạn | Group graph có cycle | Dùng visited set và giới hạn depth |
-| Rename user làm membership stale | DN hoặc uid được lưu làm reference | Thiết kế workflow đồng bộ và reconciliation |
-| Mapping ODM sai | Entity dùng objectClass/attribute của schema khác | Tách entity và repository theo server profile |
-| Test pass trên một LDAP nhưng fail trên production | Schema/ACL/vendor behavior khác | Chạy contract test trên đúng loại server |
+| Search misses POSIX members | Searching `member` instead of `memberUid` | Use the `posixGroup` adapter and filter the right attribute |
+| Server rejects creating empty group | `groupOfNames`/`groupOfUniqueNames` requires `member`/`uniqueMember` | Choose a schema allowing empty groups or adjust policy |
+| Add member reports duplicate | Value already exists | Handle result code per idempotency contract |
+| Removing last member fails | Violates MUST attribute | Do not delete the last value or delete the group per policy |
+| User DN stored in `memberUid` | Confused member representation | Resolve DN to `uid` before writing |
+| Username stored in `member` | Confused member representation | Resolve user to DN |
+| `memberOf` has no values | Server lacks/unconfigured reverse membership or hidden by ACL | Check server/overlay/schema and ACLs |
+| Writing `memberOf` fails | Server-managed backlink | Modify the authoritative `member` attribute or server config |
+| AD misses group memberships | Reading only `memberOf`, ignoring primary group | Compute `primaryGroupID` per AD semantics |
+| User in nested group is not found | Checking only direct membership | Traverse or use server-supported transitive queries |
+| Nested membership loops forever | Group graph contains a cycle | Use a visited set and depth limits |
+| Renaming user leaves stale membership | DN or `uid` stored as a reference | Design sync and reconciliation workflows |
+| Wrong ODM mapping | Entity uses `objectClass`/attributes from another schema | Separate entities and repositories per server profile |
+| Test passes on one LDAP but fails in production | Different schema/ACL/vendor behavior | Run contract tests against the matching server type |
 
-## 16. Checklist trước khi hỗ trợ một LDAP server mới
+## 16. Checklist Before Supporting a New LDAP Server
 
-- [ ] Xác định vendor, version và naming context.
-- [ ] Đọc Root DSE và schema definitions.
-- [ ] Xác định group objectClass và MUST/MAY attributes.
-- [ ] Xác định member attribute và syntax của value.
-- [ ] Kiểm tra group rỗng có hợp lệ không.
-- [ ] Kiểm tra memberOf/reverse membership có tồn tại và ai duy trì.
-- [ ] Xác định nested group và primary group semantics.
-- [ ] Xác định DN/username rename có ảnh hưởng membership ra sao.
-- [ ] Kiểm tra ACL của service bind identity.
-- [ ] Tạo entity/adapter riêng và không dùng nhầm repository.
-- [ ] Viết contract test cho read/add/remove/duplicate/empty/ACL.
-- [ ] Kiểm thử trên đúng server/version sẽ chạy ở production.
+- [ ] Identify vendor, version, and naming contexts.
+- [ ] Read Root DSE and schema definitions.
+- [ ] Identify group `objectClass` and MUST/MAY attributes.
+- [ ] Identify membership attribute and value syntax.
+- [ ] Check whether empty groups are valid.
+- [ ] Check whether `memberOf`/reverse membership exists and what maintains it.
+- [ ] Determine nested group and primary group semantics.
+- [ ] Determine how DN/username renames affect membership.
+- [ ] Verify ACLs for the service bind identity.
+- [ ] Create dedicated entities/adapters and never mix repositories.
+- [ ] Write contract tests for read/add/remove/duplicate/empty/ACL cases.
+- [ ] Test against the exact server/version used in production.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. So sánh LDIF của groupOfNames và posixGroup. Chỉ ra vì sao member DN không thể thay trực tiếp cho memberUid.
-2. Tra schema groupOfUniqueNames và giải thích NameAndOptionalUID khác DN thuần ở điểm nào.
-3. Tạo GroupOfNamesEntry và PosixGroupEntry. Vì sao nên dùng Set<Name> cho member và Set<String> cho memberUid?
-4. Viết hai adapter addMember: một adapter ghi member bằng DN, một adapter ghi memberUid bằng username.
-5. Thử xóa thành viên cuối cùng của groupOfNames trên server test. Giải thích schema result.
-6. Phân biệt direct membership và effective membership bằng ví dụ nested group.
-7. Vì sao memberOf trên OpenLDAP có thể không tồn tại nhưng trên AD thường được cung cấp?
-8. Viết policy tính primary group của AD và nêu vì sao chỉ đọc memberOf là chưa đủ.
-9. Thiết kế API phân biệt findDirectMemberIds và findEffectiveMemberIds.
-10. Viết contract test chạy cùng interface trên OpenLDAP và AD test environment; nêu phần nào cần implementation riêng.
-11. Thiết kế workflow khi user được rename nhưng membership đang lưu DN hoặc username.
-12. Đưa ra cách xử lý add/remove idempotent khi có hai request đồng thời.
+1. Compare LDIF entries of `groupOfNames` and `posixGroup`. Explain why a `member` DN cannot directly substitute for `memberUid`.
+2. Inspect the `groupOfUniqueNames` schema and explain how `NameAndOptionalUID` differs from a plain DN.
+3. Create `GroupOfNamesEntry` and `PosixGroupEntry`. Why use `Set<Name>` for `member` and `Set<String>` for `memberUid`?
+4. Write two `addMember` adapters: one writing `member` as a DN, and one writing `memberUid` as a username.
+5. Try deleting the last member of a `groupOfNames` entry on a test server. Explain the schema result.
+6. Distinguish direct membership from effective membership using a nested group example.
+7. Why might `memberOf` be absent on OpenLDAP while typically present on AD?
+8. Write a policy computing AD primary groups and explain why reading `memberOf` alone is insufficient.
+9. Design an API clearly separating `findDirectMemberIds` and `findEffectiveMemberIds`.
+10. Write contract tests running the same interface against OpenLDAP and an AD test environment; identify which parts need separate implementations.
+11. Design a workflow for when a user is renamed while memberships store DNs or usernames.
+12. Propose an idempotent add/remove strategy when two requests arrive concurrently.
 
-## 18. Tổng kết
+## 18. Summary
 
-LDAP group không có một schema đồng nhất. **groupOfNames** lưu DN trong member và yêu cầu member; **groupOfUniqueNames** dùng uniqueMember với syntax NameAndOptionalUID; **posixGroup** lưu username trong memberUid và có gidNumber; **Active Directory group** dùng member/memberOf cùng groupType, primaryGroupID và các semantics riêng.
+LDAP groups have no universal schema. **groupOfNames** stores DNs in `member` and requires `member`; **groupOfUniqueNames** uses `uniqueMember` with `NameAndOptionalUID` syntax; **posixGroup** stores usernames in `memberUid` and carries `gidNumber`; **Active Directory groups** use `member`/`memberOf` along with `groupType`, `primaryGroupID`, and AD-specific semantics.
 
-Trước khi viết mapping, hãy đọc schema và xác minh ACL, MUST/MAY, syntax, direct/nested membership, empty group và reverse membership. Trong Spring Data LDAP, tạo entity/repository riêng cho từng schema; dùng LdapTemplate khi cần sửa đúng một member value. Đặt business contract ở domain layer và chuyển representation bằng adapter. Nhờ vậy, việc đổi LDAP server trở thành công việc thay adapter và contract tests thay vì phải viết lại toàn bộ business logic.
+Before writing mappings, inspect the schema and verify ACLs, MUST/MAY attributes, syntaxes, direct/nested membership, empty groups, and reverse membership. In Spring Data LDAP, create separate entities/repositories per schema, and use `LdapTemplate` when updating a single member value. Keep business contracts in the domain layer and translate representations inside adapters. That way, switching LDAP servers becomes a matter of swapping adapters and running contract tests rather than rewriting all business logic.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ODM, LdapTemplate, query builder và LDAP operations.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html) — objectClass matching, @Entry, @Attribute, @DnAttribute và mapping collection Name.
-- [Spring LDAP — LdapEncoder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html) — filterEncode và nameEncode.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — LdapRepository và mapping entity.
-- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — groupOfNames, groupOfUniqueNames và các schema phổ biến.
-- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307) — posixGroup, memberUid và POSIX account information.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Search, Modify và result codes.
-- [Microsoft Learn — Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects) — Active Directory group object và membership.
-- [Microsoft Learn — LDAP_MATCHING_RULE_IN_CHAIN](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax) — matching rule mở rộng để tìm linked attribute theo chuỗi.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ODM, LdapTemplate, query builders, and LDAP operations.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html) — `objectClass` matching, `@Entry`, `@Attribute`, `@DnAttribute`, and `Name` collection mapping.
+- [Spring LDAP — LdapEncoder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapEncoder.html) — `filterEncode` and `nameEncode`.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — `LdapRepository` and entity mapping.
+- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — `groupOfNames`, `groupOfUniqueNames`, and common schemas.
+- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307) — `posixGroup`, `memberUid`, and POSIX account information.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Search, Modify, and result codes.
+- [Microsoft Learn — Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects) — Active Directory group objects and membership.
+- [Microsoft Learn — LDAP_MATCHING_RULE_IN_CHAIN](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax) — extended matching rule for chained linked attributes.

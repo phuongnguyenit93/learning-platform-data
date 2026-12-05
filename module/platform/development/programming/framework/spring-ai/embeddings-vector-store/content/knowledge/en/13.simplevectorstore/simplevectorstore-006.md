@@ -1,25 +1,25 @@
-# Giới hạn về độ bền dữ liệu, tài nguyên và khả năng dùng trong vận hành thực tế
+# Limitations on Durability, Resources, and Production Suitability
 
-SimpleVectorStore là một vector store đơn giản của Spring AI, hữu ích khi học cách tạo embedding, thử nghiệm tìm kiếm tương đồng và xây dựng prototype với một tập dữ liệu nhỏ. Cách sử dụng trực tiếp giúp người học tập trung vào Document, EmbeddingModel và VectorStore mà chưa phải triển khai một hệ quản trị vector riêng.
+SimpleVectorStore is a simple vector store in Spring AI that is useful for learning how to generate embeddings, experimenting with similarity search, and building prototypes with small datasets. Its straightforward usage lets learners focus on Document, EmbeddingModel, and VectorStore without setting up a separate vector database management system.
 
-Tuy nhiên, một kho vector chạy trong bộ nhớ của tiến trình ứng dụng có những giới hạn rõ ràng về vòng đời dữ liệu, dung lượng RAM, thời gian nạp và tìm kiếm, khả năng chia sẻ giữa nhiều instance và quy trình khôi phục sau sự cố. Một số phiên bản SimpleVectorStore hỗ trợ lưu và nạp dữ liệu qua file JSON, nhưng thao tác này vẫn mang tính snapshot của kho trong bộ nhớ; nó không tự biến SimpleVectorStore thành một cơ sở dữ liệu có transaction, replication, chỉ mục phân tán hoặc cơ chế backup vận hành đầy đủ.
+However, a vector store running inside the application process's memory has clear limitations regarding data lifecycle, RAM capacity, load and search times, sharing across multiple instances, and crash recovery workflows. Some versions of SimpleVectorStore support saving and loading data via JSON files, yet that operation remains a snapshot of the in-memory store; it does not turn SimpleVectorStore into a database with transactions, replication, distributed indexes, or complete operational backup mechanisms.
 
-Trong module SPRING_AI_EMBEDDINGS_VECTOR_STORE, cần hiểu những giới hạn đó để chọn SimpleVectorStore đúng phạm vi: học tập, kiểm thử và thử nghiệm nhỏ; đồng thời biết khi nào nên chuyển sang backend bền vững như PostgreSQL với PGvector hoặc một vector database phù hợp với tải thực tế.
+In the SPRING_AI_EMBEDDINGS_VECTOR_STORE module, understanding these limitations is essential for scoping SimpleVectorStore properly—learning, testing, and small experiments—while knowing when to move to a durable backend such as PostgreSQL with PGvector or a vector database suited to real production workloads.
 
-## 1. SimpleVectorStore hoạt động như thế nào?
+## 1. How Does SimpleVectorStore Work?
 
-SimpleVectorStore triển khai abstraction VectorStore của Spring AI. Ứng dụng đưa Document vào kho; nội dung của Document được chuyển thành embedding thông qua EmbeddingModel đã cấu hình; kho giữ vector cùng nội dung và metadata để tìm kiếm tương đồng.
+SimpleVectorStore implements Spring AI's VectorStore abstraction. The application inserts Documents into the store; Document content is converted into embeddings via the configured EmbeddingModel; and the store retains the vectors alongside content and metadata for similarity search.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Tạo EmbeddingModel cho nhà cung cấp hoặc mô hình đang dùng.
-2. Tạo SimpleVectorStore với EmbeddingModel đó.
-3. Chuẩn bị Document gồm nội dung và metadata.
-4. Gọi add để tạo embedding và đưa tài liệu vào kho.
-5. Gọi similaritySearch để tìm các tài liệu gần với câu hỏi.
-6. Đọc nội dung và metadata của các kết quả được trả về.
+1. Create an EmbeddingModel for the provider or model in use.
+2. Create a SimpleVectorStore with that EmbeddingModel.
+3. Prepare Documents consisting of content and metadata.
+4. Call add to generate embeddings and insert documents into the store.
+5. Call similaritySearch to find documents close to a query.
+6. Read the content and metadata of the returned results.
 
-Ví dụ khởi tạo và sử dụng:
+Initialization and usage example:
 
 ~~~java
 import java.util.List;
@@ -34,7 +34,7 @@ SimpleVectorStore vectorStore =
     SimpleVectorStore.builder(embeddingModel).build();
 
 Document document = new Document(
-    "Khách hàng có thể yêu cầu hoàn tiền trong vòng bảy ngày.",
+    "Customers may request a refund within seven days.",
     Map.of(
         "source", "refund-policy",
         "language", "vi"
@@ -45,33 +45,33 @@ vectorStore.add(List.of(document));
 
 List<Document> results = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Tôi có thể lấy lại tiền trong bao lâu?")
+        .query("How long do I have to get my money back?")
         .topK(5)
         .build()
 );
 ~~~
 
-Đoạn mã minh họa API của các phiên bản Spring AI hiện đại; kiểm tra import và chữ ký phương thức theo phiên bản BOM của dự án. SimpleVectorStore phù hợp để thử luồng tìm kiếm, nhưng việc chạy được ví dụ không chứng minh kho đáp ứng yêu cầu về độ bền dữ liệu hoặc tải production.
+This snippet illustrates the API of modern Spring AI versions; verify imports and method signatures against your project's BOM version. SimpleVectorStore is suitable for testing search flows, but running the example successfully does not prove the store satisfies durability or production load requirements.
 
-## 2. Vòng đời dữ liệu gắn với vòng đời tiến trình
+## 2. Data Lifecycle Is Tied to Process Lifecycle
 
-Vì SimpleVectorStore lưu dữ liệu trong bộ nhớ của ứng dụng, dữ liệu chỉ tồn tại trong phạm vi vòng đời của đối tượng và tiến trình đang chạy. Khi ứng dụng khởi động lại, container bị thay thế hoặc máy chủ gặp sự cố, dữ liệu trong RAM sẽ mất nếu ứng dụng không có cơ chế nạp lại từ nguồn lưu trữ bên ngoài.
+Because SimpleVectorStore stores data in application memory, data exists only for the lifetime of the object and the running process. When the application restarts, a container is replaced, or a server crashes, data in RAM is lost unless the application has a mechanism to reload it from external storage.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Khởi động ứng dụng lần đầu: kho bắt đầu rỗng cho tới khi ingest tài liệu.
-- Restart tiến trình: dữ liệu trong RAM được tạo lại; nếu không nạp snapshot hoặc ingest lại, kho rỗng.
-- Scale out thành nhiều instance: mỗi instance có vùng nhớ riêng và có thể giữ một tập vector khác nhau.
-- Redeploy container: filesystem tạm thời và RAM có thể bị thay thế tùy nền tảng triển khai.
-- Crash trước khi lưu snapshot: các thay đổi kể từ lần snapshot gần nhất có thể mất.
+- Initial application startup: the store starts empty until documents are ingested.
+- Process restart: RAM is recreated; without loading a snapshot or re-ingesting, the store is empty.
+- Scaling out to multiple instances: each instance has its own memory space and may hold a different set of vectors.
+- Container redeployment: ephemeral filesystems and RAM may be wiped depending on the deployment platform.
+- Crash before saving a snapshot: changes since the latest snapshot may be lost.
 
-Điều này khác với một database có lưu trữ bền vững. Database quản lý dữ liệu trên storage và có cơ chế phục hồi theo thiết kế của hệ thống. SimpleVectorStore không tự cung cấp các bảo đảm đó chỉ bằng cách triển khai interface VectorStore.
+This differs from a database with durable storage. A database manages data on persistent storage and provides recovery mechanisms by design. SimpleVectorStore does not automatically gain those guarantees simply by implementing the VectorStore interface.
 
-## 3. Lưu và nạp file là snapshot, không phải cơ chế database
+## 3. File Save and Load Are Snapshots, Not a Database Mechanism
 
-Một số phiên bản SimpleVectorStore cung cấp thao tác lưu trạng thái ra file JSON và nạp lại trạng thái đó khi khởi động. Cách làm này hữu ích cho demo, dữ liệu mẫu hoặc môi trường phát triển cần giữ lại tập vector nhỏ giữa các lần chạy.
+Some versions of SimpleVectorStore provide operations to save state to a JSON file and reload that state on startup. This approach is useful for demos, sample datasets, or development environments that need to retain a small set of vectors across runs.
 
-Ví dụ theo API save/load dạng File được cung cấp ở một số phiên bản:
+Example using the File-based save/load API available in some versions:
 
 ~~~java
 import java.io.File;
@@ -83,7 +83,7 @@ vectorStore.add(documents);
 vectorStore.save(new File("data/simple-vector-store.json"));
 ~~~
 
-Ở lần khởi động sau, ứng dụng tạo kho và nạp snapshot:
+On subsequent startup, the application creates the store and loads the snapshot:
 
 ~~~java
 SimpleVectorStore vectorStore =
@@ -92,181 +92,181 @@ SimpleVectorStore vectorStore =
 vectorStore.load(new File("data/simple-vector-store.json"));
 ~~~
 
-Tên và chữ ký API lưu/nạp có thể thay đổi theo phiên bản Spring AI. Hãy đối chiếu Javadoc hoặc tài liệu của đúng phiên bản đang dùng. Đường dẫn file trong ví dụ là đường dẫn tương đối cho môi trường minh họa; production cần cấu hình nơi lưu trữ rõ ràng.
+Save/load API names and signatures can vary across Spring AI versions. Check the Javadoc or documentation for the exact version in use. The file path in the example is a relative path for demonstration; production requires explicitly configured storage locations.
 
-Snapshot file có các giới hạn cần tính đến:
+Snapshot files come with limitations to account for:
 
-- **Không tự lưu liên tục:** nếu chỉ gọi save theo lịch hoặc tại một thời điểm cụ thể, thay đổi sau snapshot có thể mất khi tiến trình dừng đột ngột.
-- **Không có transaction cho toàn pipeline:** việc tạo embedding, cập nhật file và cập nhật trạng thái ingest có thể không nằm trong cùng một transaction.
-- **Không tự đồng bộ nhiều instance:** hai instance có thể ghi hai file snapshot riêng hoặc ghi đè dữ liệu của nhau nếu cùng dùng một đường dẫn mà không có cơ chế điều phối.
-- **Phụ thuộc filesystem:** file trong container có thể mất khi container bị thay thế nếu không dùng volume bền vững.
-- **Cần quản lý backup và phục hồi:** ứng dụng phải biết snapshot nào hợp lệ, cách kiểm tra file hỏng và cách khôi phục bản gần nhất.
-- **Có chi phí serialize và deserialize:** file lớn làm tăng thời gian lưu, nạp và sử dụng dung lượng đĩa.
+- **No continuous persistence:** if save is called only on a schedule or at specific points, changes after the snapshot can be lost on a sudden process stop.
+- **No end-to-end pipeline transactions:** generating embeddings, updating the file, and updating ingestion status may not execute within a single transaction.
+- **No automatic multi-instance synchronization:** two instances may write separate snapshot files or overwrite each other if sharing one path without coordination.
+- **Filesystem dependency:** files inside a container can disappear when the container is replaced unless backed by a persistent volume.
+- **Requires backup and recovery management:** the application must track which snapshot is valid, how to detect corrupted files, and how to restore the latest good copy.
+- **Serialization and deserialization overhead:** large files increase save/load time and disk consumption.
 
-Không xem việc có file JSON là tương đương với backup database hoặc bảo đảm durability. Snapshot là một bản chụp trạng thái tại một thời điểm; nó cần quy trình vận hành riêng nếu được dùng để giữ dữ liệu.
+Do not equate having a JSON file with database backups or durability guarantees. A snapshot is a point-in-time capture of state; it requires dedicated operational procedures if used to retain data.
 
-## 4. Rủi ro khi nhiều instance cùng sử dụng SimpleVectorStore
+## 4. Risks When Multiple Instances Use SimpleVectorStore
 
-Giả sử ứng dụng chạy ba replica sau một đợt scale out. Mỗi replica khởi tạo SimpleVectorStore riêng:
+Suppose an application runs three replicas after scaling out. Each replica initializes its own SimpleVectorStore:
 
 ~~~text
 Replica A                 Replica B                 Replica C
 SimpleVectorStore         SimpleVectorStore         SimpleVectorStore
-RAM riêng                 RAM riêng                 RAM riêng
+Separate RAM              Separate RAM              Separate RAM
 Vector set A              Vector set B              Vector set C
 ~~~
 
-Một request ingest đi vào replica A có thể chỉ cập nhật kho của A. Request tìm kiếm tiếp theo đi vào replica B có thể không thấy tài liệu mới. Nếu mỗi replica nạp snapshot tại thời điểm khởi động, các bản sao còn có thể lệch nhau theo thời gian.
+An ingestion request hitting replica A may update only A's store. A subsequent search request hitting replica B may not see the newly added document. Even if every replica loads a snapshot at startup, replicas can still drift out of sync over time.
 
-Một file snapshot dùng chung không tự giải quyết vấn đề đồng bộ. Nếu nhiều instance cùng đọc/ghi file, ứng dụng cần xử lý khóa, xung đột, cập nhật đồng thời, tính toàn vẹn và thời điểm công bố snapshot. Nếu không có cơ chế điều phối rõ ràng, có thể xảy ra ghi đè hoặc một instance nạp trạng thái cũ.
+A shared snapshot file does not automatically solve synchronization. If multiple instances read and write the file concurrently, the application must handle locking, conflicts, concurrent updates, integrity, and snapshot publication timing. Without explicit coordination, overwrites can occur or an instance may load stale state.
 
-Với hệ thống cần nhiều replica, dữ liệu vector nên nằm trong backend dùng chung có cơ chế truy cập đồng thời và lưu trữ bền vững. Mỗi instance ứng dụng khi đó gửi thao tác tới cùng kho dữ liệu, thay vì giữ một bản sao RAM độc lập.
+For systems requiring multiple replicas, vector data should reside in a shared backend with concurrent access support and durable storage. Each application instance then directs operations to the same data store rather than maintaining an independent in-memory copy.
 
-## 5. Bộ nhớ tăng theo số vector và số chiều
+## 5. Memory Grows with Vector Count and Dimensions
 
-Mỗi vector chiếm bộ nhớ theo số chiều. Nếu dùng phép ước lượng đơn giản với mỗi thành phần là số thực 32-bit, phần dữ liệu vector thô có kích thước gần:
+Every vector consumes memory proportional to its dimensionality. Using a simple estimate where each component is a 32-bit float, the raw vector data size is approximately:
 
 \[
 M_{\text{vectors}} \approx N \times D \times 4\ \text{bytes}
 \]
 
-Trong đó:
+Where:
 
-- \(N\) là số vector được lưu.
-- \(D\) là số chiều của mỗi vector.
-- 4 bytes là kích thước giả định của một giá trị float 32-bit.
+- \(N\) is the number of stored vectors.
+- \(D\) is the dimensionality of each vector.
+- 4 bytes is the assumed size of a 32-bit float value.
 
-Ví dụ với embedding 1.536 chiều:
+Example with 1,536-dimensional embeddings:
 
-| Số vector | Dung lượng vector thô ước tính |
+| Vector Count | Estimated Raw Vector Size |
 |---:|---:|
-| 10.000 | Khoảng 58,6 MiB |
-| 100.000 | Khoảng 585,9 MiB |
-| 1.000.000 | Khoảng 5,72 GiB |
+| 10,000 | About 58.6 MiB |
+| 100,000 | About 585.9 MiB |
+| 1,000,000 | About 5.72 GiB |
 
-Đây chỉ là phần vector thô theo giả định float32, không phải dự báo heap thực tế của JVM. Dung lượng thực tế còn bao gồm nội dung văn bản, metadata, map, object, cấu trúc collection, chuỗi, chi phí quản lý bộ nhớ và bản sao tạm trong quá trình xử lý. Cách biểu diễn nội bộ của từng phiên bản cũng có thể khác nhau.
+This covers only raw vectors under a float32 assumption, not an actual JVM heap forecast. Real memory usage also includes text content, metadata, maps, objects, collection structures, strings, memory management overhead, and temporary copies during processing. Internal representations can also vary across versions.
 
-Ví dụ, nếu mỗi chunk còn lưu vài kilobyte nội dung và metadata, phần văn bản có thể chiếm dung lượng đáng kể bên cạnh vector. Khi số lượng chunk tăng, GC phải xử lý nhiều object hơn; thời gian khởi động, snapshot và tìm kiếm cũng có thể tăng.
+For instance, if each chunk also retains several kilobytes of content and metadata, the text portion can occupy substantial space alongside vectors. As chunk counts rise, GC must process more objects; startup, snapshot, and search times can also increase.
 
-Vì vậy, không nên xác định giới hạn số vector chỉ dựa trên phép nhân số chiều với 4 bytes. Hãy đo heap trên dữ liệu đại diện, cộng dự phòng cho tải đỉnh, batch ingest và hoạt động của các thành phần khác trong ứng dụng.
+Therefore, do not determine vector count limits solely by multiplying dimensions by 4 bytes. Measure heap usage on representative data, plus headroom for peak load, batch ingestion, and other application components.
 
-## 6. Chi phí tìm kiếm tăng theo quy mô dữ liệu
+## 6. Search Cost Grows with Data Scale
 
-SimpleVectorStore được thiết kế để đơn giản hóa việc lưu và tìm vector trong bộ nhớ. Không nên mặc định nó có cùng khả năng mở rộng hoặc cơ chế chỉ mục ANN như một vector database chuyên dụng.
+SimpleVectorStore is designed to simplify storing and searching vectors in memory. Do not assume it has the same scalability or ANN indexing mechanisms as a dedicated vector database.
 
-Với cách tìm kiếm phải so sánh truy vấn với nhiều vector đã lưu, lượng công việc có thể tăng theo cả số vector và số chiều. Có thể hình dung độ phức tạp ở mức khái quát:
+When search must compare a query against many stored vectors, the amount of work scales with both vector count and dimensionality. High-level complexity can be approximated as:
 
 \[
 T_{\text{search}} = O(N \times D)
 \]
 
-Đây là mô hình ước lượng cho phép so sánh tuyến tính trên tập vector, không phải cam kết về chi tiết implementation của mọi phiên bản. Thời gian thực tế còn phụ thuộc phép đo, chuẩn hóa vector, phần cứng, số luồng, số kết quả cần lấy và cách backend triển khai.
+This is an estimation model for linear comparison across the vector set, not a guarantee about implementation details across all versions. Actual latency also depends on the metric, vector normalization, hardware, thread count, requested result count, and backend implementation.
 
-Khi N tăng, mỗi truy vấn có thể cần nhiều phép tính hơn. Nếu nhiều người dùng truy vấn đồng thời, tổng CPU và độ trễ có thể tăng nhanh. Việc giữ toàn bộ vector và nội dung trong RAM cũng làm giới hạn quy mô bởi bộ nhớ của từng tiến trình.
+As N grows, each query requires more computations. Under concurrent user queries, total CPU utilization and latency can climb rapidly. Keeping all vectors and content in RAM also bounds scale by a single process's memory.
 
-Các cách giảm tải ở mức ứng dụng như giới hạn kích thước corpus, lọc dữ liệu trước khi tìm kiếm, cache truy vấn phổ biến hoặc chia nhỏ tập dữ liệu có thể hữu ích trong thử nghiệm. Tuy nhiên, chúng không biến SimpleVectorStore thành một hệ thống có chỉ mục phân tán, replication hay khả năng scale ngang.
+Application-level mitigations such as capping corpus size, pre-filtering data before search, caching popular queries, or partitioning datasets can help in experiments. However, they do not turn SimpleVectorStore into a system with distributed indexing, replication, or horizontal scalability.
 
-## 7. Chi phí ingest và tạo embedding
+## 7. Ingestion and Embedding Generation Costs
 
-SimpleVectorStore không loại bỏ chi phí tạo embedding. Khi thêm Document, ứng dụng vẫn cần chuyển nội dung qua EmbeddingModel. Nếu model chạy qua API, mỗi lần ingest hoặc tạo lại vector có thể phát sinh:
+SimpleVectorStore does not eliminate embedding generation costs. When adding Documents, the application still passes content through EmbeddingModel. If the model runs via an API, every ingestion or re-embedding pass can incur:
 
-- Chi phí theo token hoặc request của nhà cung cấp.
-- Độ trễ mạng và giới hạn tốc độ.
-- Retry khi provider lỗi hoặc quá tải.
-- Tài nguyên CPU/RAM nếu dùng mô hình cục bộ.
-- Thời gian lưu vector và metadata trong bộ nhớ.
+- Provider per-token or per-request fees.
+- Network latency and rate limits.
+- Retries when the provider fails or is overloaded.
+- CPU/RAM resources when running a local model.
+- Time spent storing vectors and metadata in memory.
 
-Nếu ứng dụng khởi động lại rồi ingest lại toàn bộ tài liệu, chi phí embedding có thể phát sinh lặp lại. Có thể giảm việc tạo lại embedding bằng cách lưu trạng thái nguồn, content hash và phiên bản pipeline ở một nơi bền vững, sau đó chỉ xử lý các tài liệu thay đổi. Tuy nhiên, trạng thái ingest phải nhất quán với dữ liệu thực sự đang có trong vector store.
+If the application restarts and re-ingests all documents, embedding costs can recur repeatedly. You can reduce redundant re-embedding by storing source state, content hashes, and pipeline versions in a durable store, then processing only changed documents. However, ingestion state must remain consistent with the data actually present in the vector store.
 
-Nếu dùng snapshot để nạp lại vector đã tạo, cần bảo đảm snapshot tương thích với embedding model và cấu hình đã dùng. Khi đổi model hoặc số chiều, không thể giả định vector cũ và vector mới thuộc cùng một không gian biểu diễn.
+If using snapshots to reload pre-computed vectors, ensure the snapshot is compatible with the embedding model and configuration in use. When changing models or dimensions, never assume old and new vectors share the same representation space.
 
-## 8. Giới hạn về cập nhật, xóa và nhất quán dữ liệu
+## 8. Limitations on Updates, Deletes, and Data Consistency
 
-Một kho trong bộ nhớ có thể hỗ trợ các thao tác add, delete và similarity search, nhưng ứng dụng vẫn phải quản lý vòng đời dữ liệu:
+An in-memory store may support add, delete, and similarity search operations, yet the application still has to manage the data lifecycle:
 
-- Khi tài liệu nguồn thay đổi, xác định các chunk cần tạo lại.
-- Khi tài liệu bị xóa, xóa tất cả chunk tương ứng.
-- Khi chia chunk thay đổi, dọn các chunk cũ không còn tồn tại.
-- Khi ingest thất bại một phần, ghi nhận chunk nào đã thành công và chunk nào cần retry.
-- Khi lưu snapshot, xác định snapshot phản ánh trạng thái trước hay sau batch cập nhật.
-- Khi chạy nhiều instance, ngăn các bản sao dữ liệu lệch nhau.
+- When a source document changes, identify which chunks need regeneration.
+- When a document is deleted, remove all corresponding chunks.
+- When chunking changes, clean up obsolete chunks that no longer exist.
+- When ingestion partially fails, track which chunks succeeded and which need retries.
+- When saving a snapshot, ensure it reflects state either cleanly before or after an update batch.
+- When running multiple instances, prevent data copies from diverging.
 
-Không nên dựa vào thao tác add để suy ra hành vi upsert hoặc cập nhật ID trùng trên mọi phiên bản và backend. Hãy kiểm tra hành vi của implementation đang dùng. Với dữ liệu cần đồng bộ chính xác, cần một nguồn dữ liệu chuẩn và quy trình cập nhật có thể phát hiện, thử lại và đối chiếu.
+Do not rely on add to infer upsert or duplicate-ID overwrite behavior across all versions and backends. Verify the behavior of the implementation you are using. Data requiring exact synchronization needs a canonical data source and an update workflow capable of detection, retries, and reconciliation.
 
-SimpleVectorStore không thay thế một hệ thống quản lý dữ liệu nguồn. Tài liệu gốc, phiên bản, content hash và trạng thái ingest nên được quản lý rõ ràng để có thể tái tạo kho vector khi cần.
+SimpleVectorStore does not replace a source data management system. Original documents, versions, content hashes, and ingestion status should be tracked explicitly so the vector store can be rebuilt whenever needed.
 
-## 9. Giới hạn vận hành và khả năng quan sát
+## 9. Operational and Observability Limitations
 
-Khi chạy trong production, một vector store cần được vận hành như một thành phần dữ liệu quan trọng. Ngoài độ trễ tìm kiếm, nhóm vận hành thường cần:
+In production, a vector store must be operated as a critical data component. Beyond search latency, operations teams typically need:
 
-- Backup và kiểm tra khả năng restore.
-- Giám sát dung lượng RAM, heap, GC và thời gian khởi động.
-- Theo dõi số lượng vector, số chunk, tốc độ ingest và tỷ lệ lỗi.
-- Kiểm soát cập nhật đồng thời và tính nhất quán giữa replica.
-- Kiểm soát truy cập, cách ly tenant và lưu giữ dữ liệu.
-- Theo dõi thời gian snapshot, kích thước file và trạng thái nạp lại.
-- Có kế hoạch phục hồi khi file snapshot bị thiếu, hỏng hoặc không tương thích.
+- Backups and tested restore procedures.
+- Monitoring of RAM usage, heap, GC, and startup time.
+- Tracking vector count, chunk count, ingestion throughput, and error rates.
+- Control over concurrent updates and replica consistency.
+- Access control, tenant isolation, and data retention enforcement.
+- Monitoring snapshot duration, file size, and reload status.
+- Recovery plans when snapshot files are missing, corrupted, or incompatible.
 
-SimpleVectorStore không tự cung cấp đầy đủ những khả năng vận hành này. Ứng dụng có thể tự bổ sung một số cơ chế, nhưng khi phải tự xây dựng locking, replication, backup, restore, phân vùng và chỉ mục, lợi ích đơn giản ban đầu có thể không còn phù hợp với yêu cầu production.
+SimpleVectorStore does not provide these operational capabilities out of the box. Applications can build some safeguards themselves, but once you have to implement locking, replication, backups, restores, partitioning, and indexing manually, the initial simplicity benefit no longer aligns with production demands.
 
-## 10. Khi nào SimpleVectorStore phù hợp?
+## 10. When Is SimpleVectorStore Appropriate?
 
-SimpleVectorStore phù hợp trong những tình huống có phạm vi nhỏ và vòng đời dữ liệu đơn giản:
+SimpleVectorStore fits scenarios with a small scope and simple data lifecycle:
 
-- **Học tập:** hiểu cách Document được embedding và tìm kiếm.
-- **Demo:** trình bày luồng tìm kiếm ngữ nghĩa với một tập tài liệu mẫu.
-- **Unit test hoặc integration test:** kiểm tra logic xử lý ở phạm vi dữ liệu nhỏ, có thể tái tạo.
-- **Prototype:** xác nhận trải nghiệm truy vấn trước khi lựa chọn backend vận hành.
-- **Thử nghiệm cục bộ:** phát triển tính năng mà chưa cần dựng database vector riêng.
-- **Tập dữ liệu tạm thời:** dữ liệu có thể tái tạo từ nguồn chuẩn và không yêu cầu durability cao.
+- **Learning:** understanding how Documents are embedded and searched.
+- **Demos:** showcasing a semantic search flow with a sample document set.
+- **Unit or integration tests:** verifying processing logic over a small, reproducible dataset.
+- **Prototypes:** validating query experience before selecting an operational backend.
+- **Local experimentation:** developing features without spinning up a separate vector database.
+- **Ephemeral datasets:** data that can be rebuilt from canonical sources and does not require high durability.
 
-Nó có thể được dùng trong một ứng dụng chạy đơn instance, corpus nhỏ, tải thấp và dữ liệu có thể nạp lại. Nếu cần giữ dữ liệu qua restart, phải bổ sung cơ chế snapshot và kiểm tra khả năng phục hồi; việc đó vẫn không tự giải quyết các giới hạn còn lại.
+It can be used in a single-instance application with a small corpus, low load, and reloadable data. If data must survive restarts, you must add a snapshot mechanism and verify recovery; even then, the remaining limitations still apply.
 
-## 11. Khi nào nên chuyển sang vector store bền vững?
+## 11. When Should You Move to a Persistent Vector Store?
 
-Hãy đánh giá backend khác khi xuất hiện một hoặc nhiều yêu cầu:
+Evaluate another backend when one or more of the following requirements appear:
 
-- Dữ liệu phải tồn tại qua restart và sự cố máy chủ với mục tiêu RPO/RTO xác định.
-- Nhiều instance cần đọc và ghi cùng một tập vector.
-- Số vector hoặc số chiều làm RAM của tiến trình tăng quá mức.
-- Độ trễ tìm kiếm không đáp ứng khi corpus hoặc concurrency tăng.
-- Cần chỉ mục ANN, filter metadata hiệu quả hoặc tìm kiếm lai.
-- Cần transaction, backup, restore, replication, monitoring và quản trị dữ liệu.
-- Cần phân tách tenant hoặc kiểm soát quyền ở tầng lưu trữ.
-- Cần cập nhật và xóa dữ liệu có kiểm soát, có thể kiểm toán.
+- Data must survive restarts and server failures with defined RPO/RTO targets.
+- Multiple instances need to read and write the same vector dataset.
+- Vector count or dimensionality drives process RAM usage too high.
+- Search latency fails to meet targets as corpus size or concurrency grows.
+- ANN indexing, efficient metadata filtering, or hybrid search is required.
+- Transactions, backups, restores, replication, monitoring, and data governance are required.
+- Tenant isolation or storage-layer access control is needed.
+- Controlled, auditable data updates and deletions are required.
 
-Ví dụ lựa chọn:
+Selection examples:
 
-| Nhu cầu | Hướng đánh giá |
+| Need | Evaluation Direction |
 |---|---|
-| Ứng dụng đã dùng PostgreSQL, cần lưu vector bền vững | PGvector |
-| Cần dịch vụ vector chuyên dụng và khả năng mở rộng độc lập | Vector database phù hợp với hạ tầng |
-| Cần thử logic embedding trong bộ test nhỏ | SimpleVectorStore |
-| Cần demo cục bộ với dữ liệu tái tạo được | SimpleVectorStore, có thể dùng snapshot |
+| App already uses PostgreSQL and needs durable vector storage | PGvector |
+| Needs a dedicated vector service with independent scalability | Vector database matching infrastructure |
+| Needs to test embedding logic in a small test suite | SimpleVectorStore |
+| Needs a local demo with reproducible data | SimpleVectorStore, optionally with snapshots |
 
-Không có một backend tốt nhất cho mọi hệ thống. Cần chọn theo quy mô corpus, tải truy vấn, filter, yêu cầu durability, kỹ năng vận hành và tổng chi phí.
+No single backend is best for every system. Choose based on corpus scale, query load, filtering, durability requirements, operational expertise, and total cost.
 
-## 12. Chuyển từ SimpleVectorStore sang PGvector
+## 12. Migrating from SimpleVectorStore to PGvector
 
-Khi prototype phát triển thành ứng dụng dùng chung, có thể giữ abstraction VectorStore trong service và thay implementation bằng PGvectorStore. Cách này giảm sự phụ thuộc của logic nghiệp vụ vào chi tiết của kho, nhưng không có nghĩa dữ liệu trong SimpleVectorStore tự động được chuyển sang database.
+When a prototype grows into a shared application, you can keep the VectorStore abstraction in services and swap the implementation to PGvectorStore. This reduces business logic coupling to store internals, though it does not automatically migrate data from SimpleVectorStore into the database.
 
-Một quy trình chuyển đổi có kiểm soát:
+A controlled migration workflow:
 
-1. Xác định nguồn tài liệu chuẩn và phiên bản hiện tại của từng nguồn.
-2. Xuất hoặc đọc lại nội dung cùng metadata từ SimpleVectorStore nếu phiên bản và API đang dùng cho phép; nếu không, ingest lại từ nguồn chuẩn.
-3. Kiểm tra embedding model, số chiều và cấu hình similarity.
-4. Chuẩn bị PostgreSQL, extension PGvector, schema và quyền truy cập.
-5. Nạp lại Document vào PGvectorStore để tạo vector theo cấu hình đích.
-6. Đối chiếu số nguồn, số chunk, metadata và lỗi ingest.
-7. Chạy tập truy vấn đánh giá để so sánh kết quả, recall, precision và độ trễ.
-8. Chuyển traffic sang backend mới sau khi xác minh.
-9. Giữ phương án rollback cho tới khi hệ thống vận hành ổn định.
+1. Identify canonical document sources and the current version of each source.
+2. Export or read back content and metadata from SimpleVectorStore if your version and API permit; otherwise, re-ingest from canonical sources.
+3. Verify the embedding model, dimensions, and similarity configuration.
+4. Provision PostgreSQL, the PGvector extension, schemas, and access permissions.
+5. Re-ingest Documents into PGvectorStore to generate vectors under the target configuration.
+6. Reconcile source counts, chunk counts, metadata, and ingestion errors.
+7. Run an evaluation query set to compare results, recall, precision, and latency.
+8. Cut traffic over to the new backend after verification.
+9. Retain a rollback plan until the system operates steadily.
 
-Nếu đổi embedding model trong lúc di chuyển, cần tạo lại embedding cho toàn bộ dữ liệu cần tìm kiếm bằng model mới. Không sao chép vector cũ vào schema mới rồi giả định chúng tương thích. Nếu chỉ đổi vector store nhưng giữ cùng model và nội dung, vẫn cần xác minh cách metric, filter và ranking của hai backend tạo ra kết quả tương đương.
+If changing the embedding model during migration, regenerate embeddings for all searchable data using the new model. Never copy old vectors into a new schema assuming compatibility. Even when changing only the vector store while keeping the same model and content, still verify that both backends' metrics, filters, and rankings produce equivalent results.
 
-## 13. Ví dụ cấu hình theo môi trường
+## 13. Example Environment-Based Configuration
 
-Có thể dùng profile Spring để chọn implementation khác nhau giữa môi trường phát triển và môi trường dùng chung. Ví dụ khái quát:
+You can use Spring profiles to choose different implementations between development and shared environments. Conceptual example:
 
 ~~~java
 @Configuration
@@ -278,66 +278,66 @@ public class VectorStoreConfiguration {
         return SimpleVectorStore.builder(embeddingModel).build();
     }
 
-    // Bean PGvectorStore được cấu hình riêng cho profile triển khai phù hợp.
+    // PGvectorStore bean configured separately for the target deployment profile.
 }
 ~~~
 
-Đây là ví dụ về cách tách cấu hình theo profile; phần khởi tạo PGvectorStore phụ thuộc dependency và thuộc tính của phiên bản Spring AI trong dự án. Bảo đảm chỉ có một bean VectorStore phù hợp được chọn cho mỗi môi trường, hoặc định danh rõ bean nếu ứng dụng chủ động dùng nhiều kho.
+This illustrates separating configuration by profile; PGvectorStore initialization depends on your project's Spring AI dependencies and properties. Ensure only one matching VectorStore bean is active per environment, or qualify beans explicitly if the application intentionally uses multiple stores.
 
-Không nên để profile local vô tình được kích hoạt ở production. Hãy kiểm tra profile đang chạy, log loại VectorStore được khởi tạo và cấu hình kết nối trước khi nhận traffic.
+Never let the local profile be accidentally activated in production. Check active profiles, log the initialized VectorStore type, and verify connection settings before accepting traffic.
 
-## 14. Bộ kiểm tra trước khi chọn SimpleVectorStore
+## 14. Pre-Selection Checklist for SimpleVectorStore
 
-Trước khi quyết định dùng SimpleVectorStore, trả lời các câu hỏi:
+Before deciding to use SimpleVectorStore, answer these questions:
 
-1. Dữ liệu có thể tái tạo hoàn toàn từ nguồn chuẩn không?
-2. Mất dữ liệu trong RAM khi restart có chấp nhận được không?
-3. Nếu dùng snapshot, ai lưu file, backup, kiểm tra và restore?
-4. Snapshot có nằm trên storage bền vững hay filesystem tạm của container?
-5. Ứng dụng có chạy nhiều replica không?
-6. Số vector, số chiều và nội dung chunk cần bao nhiêu RAM khi tải đỉnh?
-7. Thời gian nạp snapshot và thời gian tìm kiếm có đáp ứng yêu cầu không?
-8. Tải truy vấn đồng thời có được đo trên phần cứng gần production không?
-9. Có cần metadata filter, ANN index, hybrid search hoặc phân quyền ở tầng kho không?
-10. Có yêu cầu audit, backup, restore, replication hoặc SLA không?
+1. Can the data be completely rebuilt from canonical sources?
+2. Is losing in-memory data on restart acceptable?
+3. If using snapshots, who handles saving, backing up, verifying, and restoring the files?
+4. Do snapshots live on durable storage or an ephemeral container filesystem?
+5. Does the application run multiple replicas?
+6. How much RAM do the vectors, dimensions, and chunk content require at peak load?
+7. Do snapshot load times and search latency meet requirements?
+8. Has concurrent query load been measured on production-like hardware?
+9. Are metadata filters, ANN indexes, hybrid search, or storage-layer authorization required?
+10. Are auditing, backups, restores, replication, or SLAs required?
 
-Nếu các câu hỏi về durability, nhiều instance, dung lượng và SLA đều có yêu cầu chặt, hãy đánh giá vector store bền vững trước khi triển khai. Đừng chờ tới khi tiến trình hết RAM hoặc dữ liệu bị mất mới bắt đầu thiết kế lại.
+If durability, multi-instance, capacity, and SLA questions carry strict requirements, evaluate a persistent vector store before deployment. Do not wait until processes run out of RAM or data is lost to redesign.
 
-## 15. Quy trình đánh giá giới hạn trong thực tế
+## 15. Practical Workflow for Evaluating Limits
 
-Một thử nghiệm nhỏ có thể giúp xác định thời điểm SimpleVectorStore không còn phù hợp:
+A small benchmark can help pinpoint when SimpleVectorStore ceases to fit:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định corpus và embedding model"] --> B["Tạo tập dữ liệu đại diện"]
-    B --> C["Đo RAM theo số vector và nội dung"]
-    C --> D["Đo thời gian ingest và startup"]
-    D --> E["Đo latency theo topK và concurrency"]
-    E --> F["Thử restart và phục hồi snapshot"]
-    F --> G["Thử nhiều instance và cập nhật đồng thời"]
-    G --> H["Đối chiếu durability, recall và SLA"]
-    H --> I{"Đạt yêu cầu vận hành?"}
-    I -->|Có| J["Giữ trong phạm vi nhỏ đã kiểm soát"]
-    I -->|Không| K["Đánh giá PGvector hoặc vector database"]
+    A["Define corpus and embedding model"] --> B["Create representative dataset"]
+    B --> C["Measure RAM by vector count and content"]
+    C --> D["Measure ingestion and startup time"]
+    D --> E["Measure latency by topK and concurrency"]
+    E --> F["Test restart and snapshot recovery"]
+    F --> G["Test multiple instances and concurrent updates"]
+    G --> H["Check durability, recall, and SLA"]
+    H --> I{"Meets operational requirements?"}
+    I -->|Yes| J["Keep within controlled small scope"]
+    I -->|No| K["Evaluate PGvector or a vector database"]
 ~~~
 
-Khi benchmark, tăng dần số lượng vector và số truy vấn đồng thời; không chỉ đo với vài chục tài liệu. Ghi lại heap sau ingest, thời gian GC, thời gian snapshot, thời gian load và phân vị độ trễ tìm kiếm. Dùng cùng bộ câu hỏi và cùng embedding model khi so sánh với backend khác.
+When benchmarking, gradually increase vector count and concurrent queries rather than measuring only a few dozen documents. Record post-ingestion heap, GC pauses, snapshot duration, load time, and search latency percentiles. Use the same query set and embedding model when comparing against other backends.
 
-Đối với durability, thử dừng tiến trình ở các thời điểm khác nhau: trước snapshot, sau snapshot và trong khi cập nhật. Xác nhận dữ liệu nào có thể phục hồi và khoảng thay đổi nào có thể mất. Đối với nhiều instance, kiểm tra một instance ghi rồi instance khác tìm; nếu không có cơ chế đồng bộ, kết quả có thể khác nhau.
+For durability, test stopping the process at different points: before snapshot, after snapshot, and during updates. Verify what data can be recovered and what window of changes may be lost. For multiple instances, test writing on one instance and searching on another; without synchronization, results can diverge.
 
-## 16. Nguyên tắc áp dụng
+## 16. Adoption Principles
 
-Khi sử dụng SimpleVectorStore, hãy ghi nhớ:
+When using SimpleVectorStore, keep in mind:
 
-1. SimpleVectorStore là lựa chọn đơn giản trong bộ nhớ, phù hợp cho học tập, demo, test và prototype nhỏ.
-2. Dữ liệu trong RAM gắn với vòng đời tiến trình; restart có thể làm mất dữ liệu nếu không nạp lại.
-3. File save/load ở các phiên bản hỗ trợ là snapshot, không thay thế database có transaction và durability.
-4. Nhiều instance có các bản sao bộ nhớ độc lập nếu không có backend dùng chung.
-5. RAM tăng theo số vector, số chiều, nội dung, metadata và overhead của JVM.
-6. Tìm kiếm và nạp dữ liệu có thể chậm dần khi corpus tăng; cần benchmark theo tải thực tế.
-7. Ingest lặp có thể phát sinh chi phí embedding; dùng hash và trạng thái nguồn để tránh tạo lại không cần thiết.
-8. Quản lý cập nhật, xóa, snapshot và phục hồi như một quy trình riêng.
-9. Khi cần durability, scale ngang, ANN, backup hoặc kiểm soát vận hành, đánh giá PGvector hay vector database phù hợp.
-10. Giữ logic nghiệp vụ làm việc qua VectorStore để có thể thay backend với chi phí thay đổi hợp lý.
+1. SimpleVectorStore is a simple in-memory option suited for learning, demos, tests, and small prototypes.
+2. Data in RAM is tied to the process lifecycle; restarts can lose data unless reloaded.
+3. File save/load in supported versions is a snapshot mechanism, not a substitute for a transactional, durable database.
+4. Multiple instances hold independent in-memory copies unless backed by a shared store.
+5. RAM grows with vector count, dimensions, content, metadata, and JVM overhead.
+6. Search and load times can degrade as the corpus grows; benchmark under realistic loads.
+7. Repeated ingestion can incur embedding costs; use hashes and source status to avoid unnecessary regeneration.
+8. Treat updates, deletions, snapshots, and recovery as a dedicated operational workflow.
+9. When durability, horizontal scaling, ANN, backups, or operational controls are needed, evaluate PGvector or an appropriate vector database.
+10. Keep business logic working through VectorStore so switching backends incurs reasonable refactoring cost.
 
-SimpleVectorStore giúp bắt đầu nhanh với tìm kiếm vector trong Spring AI, nhưng phạm vi sử dụng nên được giới hạn theo khả năng của bộ nhớ và vòng đời tiến trình. Khi dữ liệu trở thành tài sản cần bảo vệ, nhiều instance cùng truy cập hoặc tải tăng lên, hãy chuyển sang một vector store có lưu trữ bền vững và cơ chế vận hành đáp ứng yêu cầu của hệ thống.
+SimpleVectorStore makes it fast to get started with vector search in Spring AI, but its scope should remain bounded by memory capacity and process lifecycle. Once data becomes an asset that must be protected, multiple instances need shared access, or load grows, move to a vector store with durable storage and operational mechanisms matching your system's requirements.

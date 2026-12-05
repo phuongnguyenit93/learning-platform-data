@@ -1,123 +1,123 @@
-# Tránh lưu lặp ngữ cảnh RAG hoặc kết quả công cụ quá lớn
+# Avoiding Repeated Persistence of RAG Context or Oversized Tool Results
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Practical Scenario
 
-Một trợ lý học Spring AI dùng **ChatClient**, **Memory Advisor**, **Retrieval Augmented Generation (RAG)** và **tool calling** để trả lời câu hỏi về Java. Người dùng hỏi: “Khi nào nên dùng ChatMemoryRepository?”. Ứng dụng tìm được sáu đoạn tài liệu dài, gọi thêm công cụ tra cứu ví dụ mã nguồn và gửi toàn bộ kết quả cho mô hình.
+A Spring AI learning assistant uses **ChatClient**, a **Memory Advisor**, **Retrieval Augmented Generation (RAG)**, and **tool calling** to answer Java questions. The user asks: "When should I use ChatMemoryRepository?". The app finds six long document passages, invokes a tool to look up code examples, and sends all of those outputs to the model.
 
-Nếu mọi tài liệu RAG và toàn bộ JSON do công cụ trả về lại được ghi vào lịch sử hội thoại, lượt tiếp theo có thể mang theo chính những đoạn đó **một lần nữa**, rồi Advisor lại truy xuất lại chúng. Chỉ sau vài lượt, prompt trở nên dài, lặp, tốn token và dễ chứa thông tin cũ hoặc nhạy cảm. Đây là hiện tượng **ô nhiễm bộ nhớ/ngữ cảnh** (*memory/context pollution*).
+If every RAG passage and the full tool JSON are saved back into conversation history, the next turn carries those same passages **all over again**, and the Advisor retrieves them again on top. Within just a few turns, prompts grow huge, repetitive, expensive in tokens, and prone to holding stale or sensitive information. This is **memory/context pollution**.
 
-Bài thuộc chương **RAG và công cụ** của module **SPRING_AI_MEMORY_ADVISORS**. Trọng tâm là **tránh lưu lặp ngữ cảnh RAG hoặc kết quả công cụ quá lớn** khi ChatMemory, ChatMemoryRepository, các Advisor và Vector Store cùng tham gia chuỗi xử lý.
+This lesson belongs to the **RAG and Tools** chapter in the **SPRING_AI_MEMORY_ADVISORS** module. Its focus is **avoiding repeated persistence of RAG context or oversized tool results** when `ChatMemory`, `ChatMemoryRepository`, Advisors, and `VectorStore` work together in the pipeline.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lịch sử hội thoại, tài liệu nguồn RAG, ngữ cảnh RAG tạm thời, kết quả công cụ và câu trả lời cuối.
-2. Giải thích tại sao lưu toàn bộ tài liệu truy xuất vào `ChatMemory` dễ khiến prompt phình to.
-3. Áp dụng `MessageChatMemoryAdvisor` mặc định để không lưu các tool call/response trung gian khi không cần.
-4. Giới hạn kết quả RAG bằng `topK`, ngưỡng tương đồng, bộ lọc metadata, loại trùng và rút gọn đoạn trích.
-5. Thiết kế tool trả kết quả có cấu trúc, có trần số bản ghi/kích thước, có dấu hiệu đã rút gọn và có tham chiếu tới dữ liệu gốc.
-6. Phân bổ ngân sách token giữa lịch sử, RAG, tool output, system prompt và câu trả lời.
-7. Kiểm tra tính chính xác, phân quyền, quyền riêng tư, chi phí và tính nhất quán khi cắt nội dung.
+1. Distinguish conversation history, RAG source documents, transient RAG context, tool results, and final answers.
+2. Explain why saving every retrieved document into `ChatMemory` rapidly bloats prompts.
+3. Apply default `MessageChatMemoryAdvisor` settings so intermediate tool calls/responses are omitted when unnecessary.
+4. Bound RAG outputs using `topK`, similarity thresholds, metadata filters, deduplication, and excerpt trimming.
+5. Design tools returning structured outputs capped by record count/size, carrying truncation flags and references to source data.
+6. Allocate token budgets across history, RAG, tool outputs, system prompts, and responses.
+7. Verify accuracy, authorization, privacy, cost, and consistency when trimming content.
 
-> **Phạm vi phiên bản:** Các ví dụ Chat Memory truyền thống dựa trên Spring AI 1.x và Spring AI **2.1.0**. Từ 2.1.0, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã được đánh dấu **deprecated**, dự kiến loại bỏ ở 3.0.0; Spring AI khuyến nghị **Session Memory** cho dự án mới. Các khái niệm hạn chế RAG và tool output vẫn áp dụng cho cả hai kiến trúc. API riêng của RAG/ToolCallingAdvisor cần được đối chiếu với đúng phiên bản dự án.
+> **Version scope:** Traditional Chat Memory examples cover Spring AI 1.x and Spring AI **2.1.0**. Starting in 2.1.0, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked **deprecated** and scheduled for removal in 3.0.0; Spring AI recommends **Session Memory** for new projects. Concepts for limiting RAG and tool outputs apply across both architectures. Check specific RAG/`ToolCallingAdvisor` APIs against your project's exact version.
 
-## 2. Năm loại dữ liệu không nên đánh đồng
+## 2. Five Data Types That Should Never Be Conflated
 
-| Dữ liệu | Ví dụ | Mục đích | Có nên lưu vào ChatMemory? |
+| Data | Example | Purpose | Should it be saved in `ChatMemory`? |
 |---|---|---|---|
-| **Câu hỏi người dùng** | “Giải thích `@Transactional`” | Lịch sử và ý định của lượt hiện tại | Thường có |
-| **Câu trả lời assistant cuối** | “`@Transactional` quản lý ranh giới giao dịch…” | Giữ mạch hội thoại | Thường có, tùy chính sách |
-| **Tài liệu nguồn RAG** | Đoạn từ tài liệu Spring AI, có `sourceId`/`version` | Nguồn kiến thức để truy xuất nhiều lần | **Không sao chép toàn bộ** vào memory theo mỗi lần hỏi |
-| **Ngữ cảnh RAG tạm thời** | Bốn đoạn tìm được trong một lần similarity search | Bằng chứng dùng cho **một** model request | Chỉ giữ nơi cần quan sát/truy vết có giới hạn; không mặc định đưa vào lịch sử |
-| **Kết quả tool thô** | JSON 200 KB, log dài, danh sách 1.000 dòng | Dữ liệu của một lần gọi công cụ | Không mặc định lưu nguyên khối vào memory hoặc prompt các lượt sau |
+| **User question** | "Explain `@Transactional`" | History and intent of current turn | Usually yes |
+| **Final assistant reply** | "`@Transactional` manages transaction boundaries..." | Maintain conversational continuity | Usually yes, per policy |
+| **RAG source document** | Excerpt from Spring AI docs with `sourceId`/`version` | Knowledge base for repeated retrieval | **Do not copy in full** into memory on every query |
+| **Transient RAG context** | Four passages found by one similarity search | Evidence for **one** model request | Keep only in bounded observability/traces; never put into history by default |
+| **Raw tool output** | 200 KB JSON, long logs, 1,000-row list | Payload from one tool invocation | Never store verbatim blobs in memory or future prompts by default |
 
-Để lưu **toàn bộ transcript/trace** phục vụ kiểm toán, cần thiết kế kho lưu riêng với phân quyền và retention. **ChatMemory tập trung tạo ngữ cảnh cho mô hình**, không phải kho bắt buộc chứa mọi byte trung gian. Ở Session Memory, event log có thể giữ sự kiện đầy đủ hơn, nhưng **view đưa vào prompt vẫn cần cắt và chọn lọc**.
+To keep **full transcripts/traces** for auditing, build a separate store with dedicated access control and retention. **`ChatMemory` focuses on building model context**, not holding every intermediate byte. In Session Memory, the event log may capture richer events, yet **the view fed into prompts still needs trimming and selection**.
 
-### 2.1. Vì sao lặp ngữ cảnh nguy hiểm?
+### 2.1. Why Context Duplication Is Dangerous
 
-Giả sử mỗi lượt RAG trả 4 đoạn dài 1.500 token. Nếu ứng dụng nối cả 6.000 token vào user message rồi ghi message đã nối vào memory, sau ba lượt cùng chủ đề, history có thể giữ nhiều bản của tài liệu giống nhau. Lượt thứ tư lại truy xuất 6.000 token mới, khiến input tăng rất nhanh.
+Suppose each RAG turn returns 4 passages of 1,500 tokens each. If the app appends all 6,000 tokens to the user message and persists that concatenated message into memory, after three turns on the same topic, history holds multiple copies of similar documents. Turn four retrieves 6,000 new tokens, driving input growth rapidly.
 
-Hậu quả:
+Consequences:
 
-- **Chi phí** và độ trễ tăng theo lượng token.
-- **Context window** bị chiếm bởi thông tin lặp thay vì câu hỏi hiện tại.
-- Dễ sinh **mâu thuẫn** khi các bản tài liệu khác phiên bản cùng tồn tại.
-- **Quyền riêng tư** bị ảnh hưởng nếu đoạn từ user/tenant khác bị ghi lâu dài vào conversation.
-- **Chất lượng câu trả lời** có thể giảm vì model phải phân biệt nhiều đoạn tương tự, dài và đôi khi lỗi thời.
+- **Cost** and latency scale with token volume.
+- **Context window** fills with repeated info instead of the current question.
+- **Contradictions** arise when multiple document revisions coexist.
+- **Privacy** suffers if another user/tenant's passage gets baked permanently into the conversation.
+- **Answer quality** degrades as the model sorts through multiple long, similar, and potentially stale passages.
 
-Vấn đề không chỉ là kích thước database. Ngay cả khi database lưu bền vững, một prompt dài vẫn có ngân sách token hữu hạn.
+The issue is not merely database size. Even with durable storage, every prompt still faces a finite token budget.
 
-## 3. Sơ đồ thiết kế: lưu nguồn một nơi, đưa vào prompt khi cần
+## 3. Design Diagram: Store Sources in One Place, Inject into Prompts on Demand
 
 ~~~mermaid
 flowchart TD
-    U["UserMessage được kiểm tra quyền"] --> CC["ChatClient + Advisor chain"]
+    U["Authorized UserMessage"] --> CC["ChatClient + Advisor chain"]
     CC --> M["Memory Advisor"]
-    M <--> CM["ChatMemory hoặc Session Memory<br/>lịch sử hội thoại"]
+    M <--> CM["ChatMemory or Session Memory<br/>conversation history"]
     CC --> R["RAG Advisor"]
-    R --> VS[("Vector Store<br/>tài liệu nguồn có ID/version")]
+    R --> VS[("Vector Store<br/>source docs with ID/version")]
     VS --> R
-    R --> E["Ngữ cảnh được chọn lọc<br/>tối đa K đoạn, không lặp"]
+    R --> E["Selected context<br/>up to K unique excerpts"]
     CC --> T["ToolCallingAdvisor"]
-    T --> TOOL["Công cụ ứng dụng"]
-    TOOL --> RAW[("Dữ liệu thô / log / object storage<br/>quyền riêng + TTL")]
-    TOOL --> SMALL["Kết quả rút gọn<br/>metadata + tham chiếu nguồn"]
+    T --> TOOL["Application tools"]
+    TOOL --> RAW[("Raw data / logs / object storage<br/>separate ACL + TTL")]
+    TOOL --> SMALL["Compact result<br/>metadata + source ref"]
     E --> MODEL["Chat Model"]
     SMALL --> MODEL
     M --> MODEL
-    MODEL --> FINAL["AssistantMessage cuối"]
+    MODEL --> FINAL["Final AssistantMessage"]
     FINAL --> CM
     FINAL --> U
 ~~~
 
-Sơ đồ là **mô hình trách nhiệm**, không khẳng định thứ tự thực thi chính xác của mọi Advisor. Trong Spring AI, thứ tự phụ thuộc `getOrder()`; tool loop cũng tạo các vòng gọi nội bộ. Cần kiểm tra pipeline thực tế để biết chính xác **đối tượng Message nào được ghi**.
+This diagram models **responsibilities**, not the exact execution sequence of every Advisor. In Spring AI, ordering follows `getOrder()`, and the tool loop runs inner rounds. Inspect your actual pipeline to confirm **which `Message` objects get persisted**.
 
-**Nguyên tắc thực hành:** tài liệu RAG được index một lần theo phiên bản và truy xuất khi cần; tool output lớn được giữ ở kho có kiểm soát nếu cần; lịch sử hội thoại chỉ mang ý định người dùng, quyết định có ý nghĩa và phản hồi cuối phù hợp.
+**Practical rule:** RAG documents are indexed once per version and retrieved when needed; large tool outputs remain in controlled storage if required; conversation history holds only user intent, meaningful decisions, and appropriate final replies.
 
-## 4. Chọn đúng vai trò của Memory Advisor và RAG Advisor
+## 4. Choosing the Right Role for Memory Advisor and RAG Advisor
 
-`MessageChatMemoryAdvisor` và các RAG Advisor giải quyết hai câu hỏi khác nhau:
+`MessageChatMemoryAdvisor` and RAG Advisors answer two distinct questions:
 
-- **Memory Advisor:** cuộc trò chuyện này đã nói gì trong các lượt trước?
-- **RAG Advisor:** nguồn kiến thức nào liên quan tới câu hỏi hiện tại?
+- **Memory Advisor:** what was said in earlier turns of this conversation?
+- **RAG Advisor:** which knowledge sources relate to the current question?
 
-Một `VectorStoreChatMemoryAdvisor` lại phục vụ **bộ nhớ ngữ nghĩa của hội thoại**: truy xuất những thông điệp tương đồng đã lưu trong Vector Store. Nó khác với `QuestionAnswerAdvisor` truy xuất **tài liệu tri thức RAG**. Hai nguồn có thể ở cùng hệ thống vector nhưng cần **phân vùng/collection, metadata và chính sách truy xuất riêng**.
+Meanwhile, `VectorStoreChatMemoryAdvisor` serves **semantic conversation memory**: retrieving similar past messages stored in a Vector Store. That differs from `QuestionAnswerAdvisor` retrieving **RAG knowledge documents**. Both can run on the same vector platform, yet they require **separate partitions/collections, metadata, and retrieval policies**.
 
-### 4.1. Ba sai lầm thường gặp
+### 4.1. Three Common Mistakes
 
-**Sai lầm 1 — Ghi document RAG thành lịch sử user:**
+**Mistake 1 — Persisting RAG documents as user history:**
 
 ~~~java
-// Không nên: tạo UserMessage chứa toàn bộ context truy xuất
-// rồi lưu vào memory ở mỗi lượt.
+// Avoid: building a UserMessage stuffed with full retrieved context
+// and saving it to memory every turn.
 String bloatedUserText = question + "\n" + allRetrievedDocuments;
 chatMemory.add(conversationId,
     List.of(new UserMessage(bloatedUserText)));
 ~~~
 
-Hậu quả: văn bản tài liệu được phát lại trong memory ở mỗi lượt và có thể tiếp tục bị truy xuất một lần nữa. Khi sử dụng Advisor memory, việc ứng dụng tự `add` theo cách này còn có nguy cơ ghi trùng câu hỏi.
+Result: document prose replays out of memory on every future turn and may be retrieved repeatedly. When using a Memory Advisor, calling `add` manually like this also risks double-saving the user question.
 
-**Sai lầm 2 — Chạy hai cơ chế lưu cùng một history:** tự gọi `chatMemory.add(...)` cho user/assistant **và** để `MessageChatMemoryAdvisor` tự ghi cùng các message. Cần xác định một chủ thể chịu trách nhiệm ghi memory.
+**Mistake 2 — Running two persistence mechanisms on the same history:** manually calling `chatMemory.add(...)` for user/assistant turns **while** `MessageChatMemoryAdvisor` also saves those same messages. Assign one clear owner for memory writes.
 
-**Sai lầm 3 — Dùng một Vector Store/collection cho mọi nguồn mà không phân biệt:** nếu tài liệu sản phẩm, embedding của message hội thoại và log công cụ lẫn vào cùng index, các tìm kiếm có thể đưa thông tin sai mục đích hoặc sai tenant vào prompt. Phân loại rõ `kind`, `sourceId`, `tenantId` và dùng bộ lọc được kiểm soát; tách collection khi cần.
+**Mistake 3 — Using one Vector Store/collection for every source without separation:** mixing product docs, chat message embeddings, and tool logs in one index lets searches pull wrong-purpose or wrong-tenant data into prompts. Classify `kind`, `sourceId`, and `tenantId` cleanly and enforce controlled filters—split collections when needed.
 
-### 4.2. Dữ liệu RAG chỉ nên sống trong một lượt mô hình
+### 4.2. RAG Data Should Live for One Model Turn Only
 
-Khi `QuestionAnswerAdvisor` truy xuất tài liệu, việc chèn context vào **user prompt** phục vụ model là một bước xử lý tạm thời. **Không mặc định coi nội dung sau khi Advisor bổ sung context là phiên bản canonical của UserMessage để lưu lâu dài.**
+When `QuestionAnswerAdvisor` retrieves documents, injecting context into the **user prompt** for the model is a transient transformation. **Never assume the post-augmentation prompt content is the canonical `UserMessage` to store long-term.**
 
-Lưu ý: một `MessageChatMemoryAdvisor` có thể quan sát request **trước hoặc sau** một Advisor khác tùy thứ tự chain. Vì vậy không thể cam kết “RAG context sẽ không bao giờ được lưu” chỉ bằng việc thấy hai Advisor đã được đăng ký. Cần kiểm tra `chatMemory.get(id)` hoặc session view, đặc biệt sau khi tự chỉnh `order` hay viết Advisor tùy biến.
+Note: a `MessageChatMemoryAdvisor` can see the request **before or after** another Advisor depending on chain order. You cannot promise "RAG context will never be saved" merely because two Advisors are registered. Inspect `chatMemory.get(id)` or the session view—especially after customizing `order` or writing custom Advisors.
 
-## 5. Spring AI 2.1: vị trí Memory Advisor so với tool loop
+## 5. Spring AI 2.1: Memory Advisor Placement Relative to the Tool Loop
 
-Đây là một cách **tránh lưu tool output lặp hoặc quá lớn ngay từ kiến trúc**. Trong Spring AI 2.1, `ToolCallingAdvisor` được tự đăng ký cho ChatClient khi dùng công cụ và có thứ tự mặc định `HIGHEST_PRECEDENCE + 300`. `MessageChatMemoryAdvisor` mặc định ở `HIGHEST_PRECEDENCE + 200`: **nằm ngoài vòng lặp tool**.
+This is a structural way to **prevent saving duplicate or oversized tool outputs by design**. In Spring AI 2.1, `ToolCallingAdvisor` is auto-registered on `ChatClient` for tools with default order `HIGHEST_PRECEDENCE + 300`. `MessageChatMemoryAdvisor` defaults to `HIGHEST_PRECEDENCE + 200`: **outside the tool loop**.
 
-Ở cấu hình mặc định:
+Under default settings:
 
-1. Memory Advisor nạp lịch sử một lần ở đầu turn.
-2. ToolCallingAdvisor có thể thực hiện nhiều vòng model → tool → model.
-3. Memory Advisor chỉ thấy **user message ban đầu và assistant message cuối** sau vòng lặp.
-4. Các `ToolResponseMessage` và assistant tool-call message trung gian **không được ghi** vào `ChatMemoryRepository` bởi Memory Advisor đó.
+1. The Memory Advisor loads history once at turn start.
+2. `ToolCallingAdvisor` may run multiple model → tool → model rounds.
+3. The Memory Advisor sees only the **initial user message and final assistant message** after the loop.
+4. Intermediate `ToolResponseMessage` and tool-call assistant messages **are not written** to `ChatMemoryRepository` by that Memory Advisor.
 
-Điều này tránh lưu toàn bộ kết quả công cụ khổng lồ vào những lượt hội thoại sau và tương thích với các repository không hỗ trợ kiểu tool message.
+This avoids persisting huge tool payloads across future turns and works cleanly with repositories that do not support tool message types.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -125,7 +125,7 @@ import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 
-// chatMemory đã được ứng dụng cấu hình trước.
+// chatMemory is preconfigured by the application.
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(
         MessageChatMemoryAdvisor.builder(chatMemory).build()
@@ -133,37 +133,37 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-**Không cần** điều chỉnh `order` chỉ để tránh lưu tool responses trong cấu hình mặc định. Tuy nhiên, ngay trong một turn hiện tại, kết quả tool **vẫn có thể được chuyển lại cho model** để suy luận, nên cần giới hạn ngay tại tầng tool; “không lưu lâu dài” không đồng nghĩa “không tăng token ở request hiện tại”.
+You **do not need** to adjust `order` just to skip saving tool responses under the default setup. However, within the current turn itself, tool outputs **are still sent back to the model** for reasoning—so bound size at the tool layer too; "not persisted long-term" does not mean "free of tokens on the current request."
 
-### 5.1. Khi phải đặt Memory Advisor *inside the loop*
+### 5.1. When You Must Place the Memory Advisor *Inside the Loop*
 
-Một số workflow yêu cầu model ở vòng sau nhìn thấy chính xác các tool calls và responses đã xảy ra. Lúc đó có thể đặt Memory Advisor **bên trong tool loop** bằng order cao hơn ToolCallingAdvisor. Nhưng:
+Some workflows require the model in future rounds or turns to see exact prior tool calls and responses. You can place the Memory Advisor **inside the tool loop** with a higher order than `ToolCallingAdvisor`. However:
 
-- Các tool responses lớn sẽ trở thành một phần history nếu repository ghi chúng.
-- Bộ nhớ cửa sổ cần tính cả tool messages và giữ nguyên ranh giới turn.
-- Không phải repository nào cũng tuần tự hóa tool messages; theo tài liệu Spring AI 2.1, `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository` và `Neo4jChatMemoryRepository` hỗ trợ tập message đầy đủ; JDBC ChatMemoryRepository truyền thống không hỗ trợ.
-- `ToolCallingAdvisor` có cơ chế lịch sử nội bộ; khi đặt memory vào loop phải tránh **hai nơi cùng quản lý** lịch sử trung gian.
+- Large tool responses become part of history if the repository saves them.
+- Memory windows must account for tool messages and preserve turn boundaries.
+- Not every repository serializes tool messages; per Spring AI 2.1 docs, `InMemoryChatMemoryRepository`, `RedisChatMemoryRepository`, and `Neo4jChatMemoryRepository` support full message sets, whereas traditional `JdbcChatMemoryRepository` does not.
+- `ToolCallingAdvisor` maintains internal history; placing memory inside the loop requires avoiding **two managers owning** intermediate history at once.
 
 ~~~java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.api.BaseAdvisor;
 
-// Ví dụ chỉ khi thực sự cần lưu toàn bộ tool transcript,
-// và repository đã được xác minh hỗ trợ kiểu message tương ứng.
+// Example only when full tool transcripts are genuinely needed
+// and the repository is verified to support those message types.
 var advisor = MessageChatMemoryAdvisor.builder(chatMemory)
     .order(BaseAdvisor.HIGHEST_PRECEDENCE + 400)
     .build();
 ~~~
 
-Với `ToolCallingAdvisor` được tự đăng ký, Spring AI 2.x phát hiện memory advisor ở trong vòng lặp và tự vô hiệu hóa phần history nội bộ tương ứng. Nếu bạn **tự xây ToolCallingAdvisor**, cần chủ động gọi `disableInternalConversationHistory()` theo phiên bản API được sử dụng. **Không áp dụng cấu hình này như một cách tối ưu token mặc định**, vì nó thường ghi nhiều dữ liệu trung gian hơn.
+With auto-registered `ToolCallingAdvisor`, Spring AI 2.x detects the inner-loop memory advisor and disables its internal conversation history automatically. If you **manually construct `ToolCallingAdvisor`**, call `disableInternalConversationHistory()` per your API version. **Do not treat this configuration as a default token optimization**, as it typically persists more intermediate data.
 
 ### 5.2. Session Memory
 
-Trên Spring AI 2.1+, Session Memory giữ **event log** nhiều thông tin hơn, và xây **context view** cho prompt từ log đó. Có thể giữ dữ liệu sự kiện để phục vụ replay/kiểm toán, đồng thời chỉ chọn các turn, summary hoặc phần dữ liệu cần thiết cho model. Vì vậy **tránh lưu lặp** và **tránh đưa lặp vào prompt** là hai yêu cầu riêng; chuyển sang Session Memory không tự giải quyết chuyện tool trả JSON quá dài.
+In Spring AI 2.1+, Session Memory retains a richer **event log** and builds a **context view** for prompts from that log. You can keep events for replay/auditing while selecting only essential turns, summaries, or slices for the model. Thus **avoiding duplicate storage** and **avoiding bloated prompts** remain two separate requirements; adopting Session Memory does not automatically shrink oversized JSON returned by a tool.
 
-## 6. Thiết lập Memory + QuestionAnswerAdvisor cho RAG có kiểm soát
+## 6. Configuring Memory + `QuestionAnswerAdvisor` for Controlled RAG
 
-Với dòng API chat memory truyền thống, ví dụ Spring AI kết hợp một cửa sổ hội thoại và truy xuất vector store:
+With the traditional chat memory API line, a Spring AI example pairing a conversation window with vector retrieval:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -175,7 +175,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// chatModel và vectorStore do ứng dụng cung cấp.
+// chatModel and vectorStore are provided by the application.
 ChatMemory memory = MessageWindowChatMemory.builder()
     .maxMessages(12)
     .build();
@@ -195,9 +195,9 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Để dùng `QuestionAnswerAdvisor`, thêm module `org.springframework.ai:spring-ai-vector-store-advisor` cùng VectorStore và EmbeddingModel đúng phiên bản. Với `RetrievalAugmentationAdvisor`, dùng thêm module `org.springframework.ai:spring-ai-rag`. Ứng dụng còn cần starter ChatModel và vector store backend phù hợp.
+To use `QuestionAnswerAdvisor`, add `org.springframework.ai:spring-ai-vector-store-advisor` along with matching `VectorStore` and `EmbeddingModel` versions. For `RetrievalAugmentationAdvisor`, add `org.springframework.ai:spring-ai-rag`. The app also needs compatible `ChatModel` and vector store backend starters.
 
-Gửi mỗi request với conversation ID hợp lệ:
+Send each request with a valid conversation ID:
 
 ~~~java
 import org.springframework.ai.chat.client.advisor.api.MemoryAdvisor;
@@ -205,24 +205,24 @@ import org.springframework.ai.chat.client.advisor.api.MemoryAdvisor;
 String conversationId = "student-17:topic-001";
 
 String answer = client.prompt()
-    .user("Tóm tắt vai trò ChatMemoryRepository trong Spring AI.")
+    .user("Summarize the role of ChatMemoryRepository in Spring AI.")
     .advisors(a -> a.param(
         MemoryAdvisor.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Trong các ví dụ Spring AI 1.x, hằng số `ChatMemory.CONVERSATION_ID` dùng chung giá trị key; `MemoryAdvisor.CONVERSATION_ID` phù hợp với các tài liệu 2.1.x. **Mỗi lần gọi phải có ID**; không để client tùy tiện truyền ID hội thoại của người khác.
+In Spring AI 1.x examples, `ChatMemory.CONVERSATION_ID` shares the same key; `MemoryAdvisor.CONVERSATION_ID` matches 2.1.x docs. **Every call requires an ID**; never let clients supply another user's conversation ID arbitrarily.
 
-**Giới hạn scope của ví dụ:** `topK(4)` và `similarityThreshold(0.75)` giảm lượng tài liệu truy xuất, nhưng chúng **không giới hạn số token cứng** và không tự loại document trùng nội dung. Cần kiểm tra Advisor order và `memory.get(id)` để xác định RAG context có bị lưu vào memory trong pipeline thực tế hay không.
+**Scope limits of this example:** `topK(4)` and `similarityThreshold(0.75)` shrink retrieved volume, yet **they impose no hard token cap** and do not deduplicate overlapping documents. Inspect Advisor order and `memory.get(id)` to verify whether RAG context enters memory in your real pipeline.
 
-### 6.1. Bộ lọc tài liệu theo metadata
+### 6.1. Metadata Document Filtering
 
-`QuestionAnswerAdvisor` hỗ trợ `FILTER_EXPRESSION` để chọn dữ liệu. Ví dụ lọc loại tài liệu:
+`QuestionAnswerAdvisor` supports `FILTER_EXPRESSION` to scope data. Filtering by document type example:
 
 ~~~java
 String result = client.prompt()
-    .user("Tổng quan ChatMemory")
+    .user("ChatMemory overview")
     .advisors(a -> a
         .param(MemoryAdvisor.CONVERSATION_ID, conversationId)
         .param(QuestionAnswerAdvisor.FILTER_EXPRESSION,
@@ -231,23 +231,23 @@ String result = client.prompt()
     .content();
 ~~~
 
-Biểu thức ở ví dụ chỉ lọc khóa học. Đối với hệ thống nhiều tenant, bộ lọc phân quyền phải được tạo từ **danh tính đã xác thực phía server** và quy tắc truy cập; không cho người dùng tự thay đổi filter để xem tài liệu ngoài quyền.
+The expression above filters only by course. In multi-tenant systems, authorization filters must be built from **server-authenticated identity** and access rules—never let users modify filters to read unauthorized docs.
 
-Bộ lọc được áp dụng trong truy vấn vector, không phải chỉ dẫn ngôn ngữ tự nhiên kiểu “chỉ dùng tài liệu của tôi”. **Lọc metadata là điều kiện cần nhưng không thay thế kiểm tra quyền sở hữu conversation ID ở API.**
+Filters execute inside vector queries rather than as natural-language hints like "only use my docs." **Metadata filtering is necessary, yet never replaces conversation ID ownership checks in the API layer.**
 
-## 7. Loại tài liệu trùng trước khi đưa vào prompt
+## 7. Deduplicating Documents Before Prompt Injection
 
-Có ít nhất ba kiểu trùng:
+There are at least three duplication types:
 
-1. **Trùng hoàn toàn:** cùng document/chunk được tìm lại nhiều lần.
-2. **Trùng theo nguồn:** nhiều chunk quá giống nhau từ cùng một đoạn tài liệu hoặc cùng bản tài liệu.
-3. **Trùng ngữ nghĩa:** các document khác nhau diễn đạt cùng một kết luận.
+1. **Exact duplicates:** the same document/chunk retrieved multiple times.
+2. **Same-source overlap:** multiple near-identical chunks from one passage or document revision.
+3. **Semantic duplicates:** distinct documents stating the exact same conclusion.
 
-Nếu chỉ lấy `topK=5`, bạn có thể nhận **5 bản gần như giống nhau**, khiến prompt dài mà không tăng số bằng chứng độc lập.
+If you simply request `topK=5`, you might receive **5 nearly identical chunks**, bloating the prompt without adding independent evidence.
 
-### 7.1. Metadata cần có ngay từ bước nạp dữ liệu
+### 7.1. Required Metadata Starting at Ingestion
 
-Một `Document` có thể lưu:
+A `Document` can store:
 
 ~~~text
 id: "spring-ai-chat-memory#section-03#rev-2026-11"
@@ -262,18 +262,18 @@ metadata:
   updated_at: "2026-11-20"
 ~~~
 
-**Giá trị minh họa**, không phải schema bắt buộc của Spring AI. Khi nạp tài liệu:
+**Illustrative values**, not a mandatory Spring AI schema. When ingesting documents:
 
-- Tạo **`source_id` ổn định** cho nguồn gốc.
-- Tạo `chunk_id` cho mỗi đoạn.
-- Lưu `revision` hoặc thời gian hiệu lực khi tài liệu thay đổi.
-- Tính hash trên **nội dung đã chuẩn hóa** để phát hiện bản trùng thực sự.
-- Giữ `tenant_id` hoặc phạm vi quyền trong metadata và index/filter thích hợp.
-- Tránh dùng cùng ID cho các tài liệu thuộc tenant khác nhau nếu chúng có chính sách bảo vệ khác nhau.
+- Assign a **stable `source_id`** for provenance.
+- Assign a `chunk_id` per segment.
+- Store `revision` or effective timestamps when documents change.
+- Compute hashes over **normalized content** to spot true duplicates.
+- Store `tenant_id` or permission scope in metadata and index/filter accordingly.
+- Avoid sharing identical IDs across documents belonging to different tenants with separate protection policies.
 
-### 7.2. Loại trùng theo khóa khi xử lý kết quả
+### 7.2. Key-Based Deduplication During Result Processing
 
-Đây là **utility Java của ứng dụng**, không phải method có sẵn của Spring AI. Nó nhận một danh sách `Document` đã được lọc quyền, chọn tối đa 4 nguồn, và chỉ đưa phần trích ngắn vào prompt.
+This is an **application Java utility**, not a built-in Spring AI method. It takes an authorization-filtered `Document` list, selects up to 4 sources, and emits only bounded excerpts into the prompt.
 
 ~~~java
 import java.util.ArrayList;
@@ -304,7 +304,7 @@ public final class EvidenceReducer {
             );
 
             if (!seenSources.add(source)) {
-                continue; // Trong ví dụ: tối đa một excerpt cho mỗi source.
+                continue; // In this example: at most one excerpt per source.
             }
 
             String text = doc.getText();
@@ -330,32 +330,32 @@ public final class EvidenceReducer {
 }
 ~~~
 
-Ví dụ `EvidenceReducer.select(results, 4, 500)` giới hạn số nguồn và số ký tự trích dẫn. **Đếm ký tự không tương đương đếm token**; code là minh họa bước giảm kích thước. Khi áp dụng thật, nên cắt ở ranh giới câu/đoạn hoặc token, giữ đủ bằng chứng và không làm mất điều kiện ngoại lệ (ví dụ “không áp dụng khi...” bị cắt khỏi đoạn).
+For example, `EvidenceReducer.select(results, 4, 500)` caps source count and excerpt characters. **Character count does not equal token count**; this code illustrates size reduction. In production, split along sentence/paragraph or token boundaries, keep sufficient evidence, and avoid slicing off exception clauses (e.g., cutting away "does not apply when...").
 
-Quan trọng hơn, utility này chỉ có ích nếu bạn **thực sự đưa kết quả của nó vào pipeline tạo prompt**. Gọi utility rồi vẫn để `QuestionAnswerAdvisor` chèn các document nguyên bản **không giúp giảm token**.
+Crucially, this utility helps only if you **actually feed its output into prompt assembly**. Calling it while still letting `QuestionAnswerAdvisor` inject raw documents **saves zero tokens**.
 
-### 7.3. Tích hợp giảm nhiễu ở đúng tầng
+### 7.3. Integrating Noise Reduction at the Right Layer
 
-Với RAG cấu hình qua `RetrievalAugmentationAdvisor`, Spring AI hỗ trợ kiến trúc `DocumentPostProcessor` để sàng lọc, rerank, loại dữ liệu không liên quan hoặc nén các `Document` trước bước query augmentation. Đây thường là chỗ thích hợp để thêm logic loại trùng/nén trong luồng RAG module hóa.
+With RAG configured via `RetrievalAugmentationAdvisor`, Spring AI supports `DocumentPostProcessor` to filter, rerank, drop irrelevant hits, or compress `Document` entries prior to query augmentation. That is usually the right extension point for deduplication/compression in modular RAG.
 
-Với `QuestionAnswerAdvisor` đơn giản, bạn có thể giảm `topK`/đặt threshold, hoặc xây luồng truy xuất và tạo prompt riêng khi cần hậu xử lý phức tạp. **Không có bảo đảm rằng mọi Advisor tự áp dụng cùng một DocumentPostProcessor**; phải chọn extension point đúng với Advisor và phiên bản đã cài.
+With basic `QuestionAnswerAdvisor`, tune `topK`/thresholds or build a custom retrieval and prompt-assembly flow when complex post-processing is required. **Do not assume every Advisor applies `DocumentPostProcessor` automatically**; match the extension point to your installed Advisor and version.
 
-## 8. Kết quả công cụ: đưa ít dữ liệu hữu ích, giữ khả năng tra cứu tiếp
+## 8. Tool Results: Return Minimal Useful Data, Keep Lookup Capability
 
-Tool calling có đặc điểm khác RAG: ứng dụng thực thi hàm công cụ rồi kết quả thường được **serialize thành chuỗi** để mô hình xử lý. Nếu một tool trả 10.000 đối tượng, kết quả đó có thể tiêu tốn phần lớn context window **ngay trong lượt hiện tại**, dù Memory Advisor mặc định không lưu nó lâu dài.
+Tool calling behaves differently from RAG: the app executes a function and its return value is **serialized into a string** for the model. If a tool returns 10,000 objects, that payload can consume most of the context window **within the current turn**, even if the default Memory Advisor omits it from long-term storage.
 
-### 8.1. Thiết kế tool output có cấu trúc và có trần
+### 8.1. Designing Structured, Capped Tool Outputs
 
-Thay vì trả toàn bộ bản ghi hay log, hãy trả:
+Instead of dumping full records or raw logs, return:
 
-- `status` hoặc mã kết quả.
-- `totalCount` là số bản ghi phù hợp mà caller **được phép** xem.
-- `items` gồm vài phần tử chọn lọc, mỗi phần tử có `id`, tiêu đề, trích đoạn ngắn.
-- `truncated` cho biết đã bỏ bớt dữ liệu.
-- `nextPageToken` hoặc `sourceRef` nếu có cơ chế tra cứu tiếp đã kiểm soát.
-- `errorCode` ổn định khi gặp lỗi, không lộ exception/stack trace.
+- `status` or an outcome code.
+- `totalCount` of matching records the caller **is permitted** to view.
+- `items` containing a few selected entries, each with `id`, title, and a short excerpt.
+- `truncated` signaling data was omitted.
+- `nextPageToken` or `sourceRef` if a controlled follow-up lookup exists.
+- Stable `errorCode` on failure without leaking exceptions/stack traces.
 
-Ví dụ tool phía server dùng danh sách bài học đã được **lọc quyền** trước khi trả:
+Example server-side tool operating on a pre-**authorized** lesson list:
 
 ~~~java
 import java.util.List;
@@ -368,7 +368,7 @@ public final class LessonSearchTools {
 
     public record Summary(int total, boolean truncated, List<Row> items) {}
 
-    // Adapter thuộc ứng dụng; phải lấy actor/tenant đã xác thực.
+    // Application adapter; must resolve authenticated actor/tenant.
     public interface AuthorizedLessonSearch {
         List<Row> findVisibleForCurrentCaller(String query);
     }
@@ -380,7 +380,7 @@ public final class LessonSearchTools {
     }
 
     @Tool(description =
-        "Tra cứu các bài học được phép xem và trả tối đa 5 kết quả ngắn")
+        "Search authorized lessons and return at most 5 brief results")
     public Summary findLessons(String topic) {
 
         List<Row> all = search.findVisibleForCurrentCaller(topic);
@@ -407,27 +407,27 @@ public final class LessonSearchTools {
 }
 ~~~
 
-Trong ứng dụng thật, `AuthorizedLessonSearch` phải thực hiện phân quyền dựa trên **principal phía server**. Không tin tưởng `tenantId` do mô hình đưa vào tool arguments. Nếu truy vấn có rất nhiều bản ghi, cũng **không nên tải hết về RAM chỉ để lấy 5 bản đầu**: adapter nên nhận page size, trả tổng số và trang dữ liệu với truy vấn có index. Code trên nhằm minh họa cấu trúc và giới hạn đầu ra.
+In production, `AuthorizedLessonSearch` must enforce permissions from the **server principal**. Never trust a `tenantId` passed by the model in tool arguments. When queries match many records, **do not load all rows into RAM just to take the first 5**: push page size, total counts, and indexed pagination down into the adapter. The code above focuses on output shape and bounds.
 
-Giá trị `truncated=true` giúp model hiểu đây là **một phần**, tránh kết luận rằng “chỉ tồn tại 5 bản ghi” khi thực tế còn nhiều hơn.
+Setting `truncated=true` tells the model the list is **partial**, avoiding false claims like "only 5 records exist" when more match.
 
-### 8.2. Vì sao nên rút gọn ở tool hoặc result converter?
+### 8.2. Why Trim at the Tool or Result Converter?
 
-Spring AI mặc định serialize tool results qua `DefaultToolCallResultConverter`, sử dụng Jackson. Có thể cấu hình `ToolCallResultConverter` tùy biến khi muốn kiểm soát cách chuyển dữ liệu sang chuỗi cho mô hình.
+Spring AI serializes tool results by default via `DefaultToolCallResultConverter` using Jackson. You can configure a custom `ToolCallResultConverter` to control how data turns into model-facing strings.
 
-Tuy nhiên, **thiết kế return type gọn ngay trong tool** thường dễ kiểm soát hơn: giảm khả năng vô tình đưa field nhạy cảm (địa chỉ, token, nội dung nội bộ) vào bản JSON trả về. Nếu dùng converter, nó cần giới hạn kích thước, giữ metadata nguồn và biểu thị rõ dữ liệu đã bị cắt.
+Still, **designing a lean return type directly on the tool** is easier to govern: it cuts the risk of leaking sensitive fields (addresses, tokens, internal notes) into returned JSON. If using a custom converter, enforce size caps, keep source metadata, and explicitly indicate truncation.
 
-Không nên trả thông báo lỗi Java `Exception.toString()` hoặc stack trace nguyên vẹn cho LLM; chúng có thể chứa secret/đường dẫn nội bộ và làm tăng kích thước. Dùng mã lỗi có kiểm soát, log chi tiết ở nơi bảo vệ riêng.
+Never return raw Java `Exception.toString()` or full stack traces to an LLM; they can leak secrets or internal paths and bloat prompts. Return controlled error codes and log details in a protected store.
 
-### 8.3. Khi nào `returnDirect` hợp lý?
+### 8.3. When Does `returnDirect` Make Sense?
 
-Trong Spring AI 2.1, `@Tool(returnDirect = true)` cho phép kết quả tool **được trả thẳng cho caller** thay vì bắt buộc gửi trở lại mô hình. Điều này phù hợp nếu tool đã tạo đáp án cuối cần hiển thị và không cần LLM phân tích tiếp.
+In Spring AI 2.1, `@Tool(returnDirect = true)` returns tool output **straight to the caller** instead of sending it back through the model. This fits when the tool already produced the final user-ready answer without needing further LLM synthesis.
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
 
 public class StatusTools {
-    @Tool(description = "Trả trạng thái xử lý ngắn gọn",
+    @Tool(description = "Return concise processing status",
           returnDirect = true)
     public String getStatus() {
         return "READY";
@@ -435,24 +435,24 @@ public class StatusTools {
 }
 ~~~
 
-**Không dùng `returnDirect` làm cách né phân quyền hoặc để đổ JSON khổng lồ lên giao diện.** Output trả trực tiếp vẫn cần hợp đồng API, giới hạn kích thước và kiểm tra quyền. Với nhiều tool calls trong cùng vòng, Spring AI chỉ áp dụng return-direct nếu tất cả công cụ được gọi đều bật chế độ này.
+**Never use `returnDirect` to bypass authorization or dump huge JSON directly to the UI.** Direct outputs still need an API contract, size limits, and permission checks. When multiple tools are called in one round, Spring AI applies return-direct only if every invoked tool enables it.
 
-## 9. Phân bổ ngân sách context và tránh nhân bản token
+## 9. Allocating Context Budgets and Preventing Token Multiplication
 
-Một yêu cầu model có thể chứa:
+A single model request may contain:
 
 ~~~text
 Input tokens =
     system instructions
   + tool definitions
   + history (ChatMemory/Session view)
-  + user message hiện tại
+  + current user message
   + RAG evidence
-  + tool outputs của vòng hiện tại
-  + metadata/overhead theo model
+  + current-round tool outputs
+  + model-specific metadata/overhead
 ~~~
 
-Cần chừa thêm ngân sách cho **output** và biên an toàn. Công thức kế hoạch:
+Always reserve room for **output** and a safety margin. Planning formula:
 
 ~~~text
 availableForHistoryRagTools
@@ -463,71 +463,71 @@ availableForHistoryRagTools
   - providerOverheadAndSafetyMargin
 ~~~
 
-Ví dụ giới hạn 16.000 token (**số giả định để học**, không phải thông số của model cụ thể):
+Example 16,000-token limit (**hypothetical numbers for learning**, not specs of a specific model):
 
-| Khoản | Token dự trù |
+| Item | Reserved tokens |
 |---|---:|
-| Giới hạn context | 16.000 |
-| Dự trữ output | -2.500 |
-| System instructions + tool schemas | -1.500 |
+| Context limit | 16,000 |
+| Output reserve | -2,500 |
+| System instructions + tool schemas | -1,500 |
 | Current user | -500 |
 | Safety margin/overhead | -500 |
-| **Còn cho history + RAG + tool outputs** | **11.000** |
+| **Remaining for history + RAG + tool outputs** | **11,000** |
 
-Một phương án phân bổ phần còn lại:
+One way to allocate the remaining space:
 
-| Thành phần | Giới hạn đề xuất |
+| Component | Suggested cap |
 |---|---:|
-| History gần đây | 3.000 token |
-| RAG evidence | 4.000 token |
-| Tool output trong lượt | 4.000 token |
-| **Tổng** | **11.000 token** |
+| Recent history | 3,000 tokens |
+| RAG evidence | 4,000 tokens |
+| In-turn tool output | 4,000 tokens |
+| **Total** | **11,000 tokens** |
 
-Đây là **ngân sách do ứng dụng tự thiết kế**, không phải các property mặc định của Spring AI. `maxMessages(12)` giới hạn số Message, `topK(4)` giới hạn số Document truy xuất, nhưng **cả hai đều không đặt trần token cứng**.
+This is an **application-designed budget**, not default Spring AI properties. `maxMessages(12)` bounds message count and `topK(4)` bounds retrieved documents, yet **neither imposes a hard token ceiling**.
 
-### Cách giảm khi vượt ngân sách
+### How to Trim When Over Budget
 
-Theo thứ tự ưu tiên phù hợp nghiệp vụ:
+In priority order suited to business needs:
 
-1. **Loại trùng:** nếu cùng một `sourceId/revision` đã nằm trong RAG context, không thêm lần thứ hai.
-2. **Giảm evidence kém liên quan:** dùng similarity threshold, rerank, post-processing.
-3. **Rút gọn tool output tại nguồn:** ưu tiên field thiết yếu, giới hạn dòng và trả `truncated`.
-4. **Thu gọn lịch sử theo ranh giới lượt:** giữ câu hỏi và phản hồi của turn gần đây; không cắt giữa tool call và tool response.
-5. **Tóm tắt có kiểm chứng:** giữ quyết định, số liệu, ngoại lệ, nguồn và thời điểm hiệu lực.
-6. **Từ chối có kiểm soát hoặc chọn model phù hợp hơn** nếu yêu cầu không thể giảm an toàn.
+1. **Deduplicate:** if a `sourceId/revision` is already in RAG context, do not add it twice.
+2. **Drop weaker evidence:** apply similarity thresholds, reranking, and post-processing.
+3. **Trim tool output at source:** keep essential fields, cap row counts, and set `truncated`.
+4. **Compact history at turn boundaries:** retain recent question/answer pairs; never cut between a tool call and its tool response.
+5. **Summarize with verification:** preserve decisions, figures, exceptions, sources, and effective dates.
+6. **Fail gracefully or pick a larger-context model** if requirements cannot fit safely.
 
-Không nên rút ngắn bằng cách xóa system instructions về an toàn/phân quyền, hoặc trộn văn bản không đáng tin cậy từ RAG thành chỉ dẫn hệ thống.
+Never trim by stripping safety/authorization system instructions, or by mixing untrusted RAG prose into system commands.
 
-## 10. Dedup trong Vector Store và lưu trữ dài hạn
+## 10. Deduplication in `VectorStore` and Long-Term Storage
 
-Loại trùng khi truy xuất mới giải quyết **một** phần. Nếu pipeline nạp dữ liệu cứ thêm lại cùng tài liệu mỗi lần khởi động, vector database còn chứa nhiều bản sao; chi phí embedding, storage và kết quả tìm kiếm đều bị ảnh hưởng.
+Deduplicating at retrieval solves only **part** of the problem. If the ingestion pipeline keeps re-adding the same document on every startup, the vector database accumulates duplicates—hurting embedding cost, storage, and search results.
 
-Quy trình ingestion bền vững nên có:
+A durable ingestion pipeline should include:
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn tài liệu"] --> N["Chuẩn hóa nội dung hợp lý"]
-    N --> H["Tính hash + sourceId + revision"]
-    H --> Q{"Đã có phiên bản này?"}
-    Q -->|Có| SKIP["Bỏ qua / cập nhật metadata"]
-    Q -->|Chưa| CHUNK["Chunk với ID ổn định"]
-    CHUNK --> EMB["Tạo embedding"]
-    EMB --> IDX["Upsert hoặc thay bản cũ ở VectorStore"]
-    IDX --> OK["Đánh dấu phiên bản đã index"]
+    S["Source document"] --> N["Normalize content appropriately"]
+    N --> H["Compute hash + sourceId + revision"]
+    H --> Q{"Version already indexed?"}
+    Q -->|Yes| SKIP["Skip / update metadata"]
+    Q -->|No| CHUNK["Chunk with stable IDs"]
+    CHUNK --> EMB["Generate embeddings"]
+    EMB --> IDX["Upsert or replace old version in VectorStore"]
+    IDX --> OK["Mark revision indexed"]
 ~~~
 
-Chú ý:
+Notes:
 
-- Không tính hash trên một đoạn đã cắt tùy ý rồi dùng làm bằng chứng rằng toàn bộ tài liệu giống nhau.
-- Nếu revision đã thay đổi, xóa/đánh dấu cũ để tránh truy xuất **hai hướng dẫn mâu thuẫn**.
-- **Hash nội dung có thể giống nhau giữa hai tenant** nhưng quyền truy cập khác nhau; không hợp nhất storage một cách làm mất thông tin phân quyền.
-- Với một nguồn có nhiều chunk, không luôn loại tất cả ngoài chunk đầu: có thể các chunk chứa các phần bằng chứng **khác nhau**. Bộ khử trùng ở mục 7 chọn một excerpt/source chỉ là ví dụ bảo thủ; thực tế cần chiến lược đa dạng hóa theo section và mức liên quan.
+- Never hash an arbitrarily truncated snippet and treat it as proof the whole document is identical.
+- When `revision` changes, delete or mark obsolete revisions so retrieval does not surface **two conflicting guides**.
+- **Content hashes can match across two tenants** while access rights differ; never merge storage in a way that loses permission metadata.
+- For multi-chunk sources, do not blindly discard every chunk after the first: different chunks may hold **distinct evidence**. Section 7's one-excerpt-per-source deduplicator is only a conservative example; production needs diversity across sections and relevance.
 
-`VectorStoreChatMemoryAdvisor` khi dùng riêng cho semantic memory của hội thoại sẽ ghi thông điệp user/assistant vào Vector Store theo cơ chế của nó. **Không tự đưa lại mỗi Document RAG dưới dạng một UserMessage cho Advisor này**; nếu không, nội dung tài liệu có thể bị index thêm thành “ký ức người dùng” và được truy xuất lặp ở lượt khác.
+`VectorStoreChatMemoryAdvisor`, when used specifically for conversational semantic memory, writes user/assistant messages into `VectorStore` via its own mechanism. **Never re-feed every RAG `Document` as a `UserMessage` into this Advisor**; otherwise document content gets indexed as "user memory" and retrieved repeatedly on future turns.
 
-## 11. Kiểm tra thực tế thứ gì đã được lưu vào memory
+## 11. Verifying What Actually Landed in Memory
 
-Không đánh giá chỉ bằng câu trả lời của LLM. Trước tiên, kiểm tra các đối tượng message lưu trong cùng `ChatMemory` được truyền cho Advisor:
+Never evaluate solely from the LLM's reply. First, inspect the message objects stored inside the exact `ChatMemory` passed to the Advisor:
 
 ~~~java
 import java.util.List;
@@ -542,7 +542,7 @@ for (Message m : stored) {
 }
 ~~~
 
-Không log raw text trong production. Với môi trường kiểm thử, dùng các dấu mốc không chứa thông tin riêng tư như:
+Never log raw text in production. In test environments, use non-sensitive markers such as:
 
 ~~~text
 USER_ORIGINAL_MARKER = "QUESTION_ONLY_61"
@@ -551,172 +551,171 @@ TOOL_OUTPUT_MARKER  = "TOOL_PAYLOAD_83"
 ASSISTANT_MARKER    = "FINAL_REPLY_94"
 ~~~
 
-Bộ kiểm tra có thể đọc nội dung memory trong test để bảo đảm:
+Tests can inspect memory contents to assert:
 
-- `QUESTION_ONLY_61` thuộc user message.
-- `RAG_EVIDENCE_72` chỉ xuất hiện trong **context tạm của request**, không bị sao chép vào memory thành bản mới nếu chính sách yêu cầu vậy.
-- `TOOL_PAYLOAD_83` không tồn tại trong memory khi dùng Memory Advisor mặc định **outside the tool loop**, trừ khi bản thân assistant cuối đã tóm tắt thông tin từ tool.
-- `FINAL_REPLY_94` thuộc câu trả lời assistant cuối, không bị nhân đôi do code `chatMemory.add(...)` ngoài Advisor.
+- `QUESTION_ONLY_61` lives in the user message.
+- `RAG_EVIDENCE_72` appears only in **transient request context**, never copied into memory as a persisted record if policy forbids it.
+- `TOOL_PAYLOAD_83` does not appear in memory when using the default Memory Advisor **outside the tool loop**, unless the final assistant reply itself summarized a tool fact.
+- `FINAL_REPLY_94` lives in the final assistant reply without being duplicated by extra `chatMemory.add(...)` calls outside the Advisor.
 
-Nếu test thất bại, kiểm tra **thứ tự Advisor, thao tác thủ công, source input, role và repository**. Một phần nội dung có thể xuất hiện hợp lệ trong final reply; kiểm thử cần phân biệt **nguyên khối raw content** với một câu tóm tắt có trích dẫn.
+If a test fails, check **Advisor ordering, manual calls, source inputs, roles, and repository behavior**. Some facts may legitimately appear in the final reply; tests must distinguish **verbatim raw payloads** from a cited summary sentence.
 
-### 11.1. Kiểm thử ngân sách và kích thước dữ liệu
+### 11.1. Testing Budgets and Payload Sizes
 
-Tạo một tool giả trả JSON dài 200 KB, đặt mức tối đa cho result preview là 2 KB và kiểm tra:
+Create a mock tool returning 200 KB of JSON, cap the preview at 2 KB, and assert:
 
-1. LLM chỉ nhận response đã rút gọn theo hợp đồng tool.
-2. Thuộc tính `truncated` là `true`.
-3. Không có email/token/nội dung ngoài quyền trong output.
-4. Model còn đường lấy trang tiếp hoặc nguồn hợp lệ khi cần.
-5. Nếu có retry, tool không sinh bản ghi trùng hoặc nhân đôi output.
-6. Số token đầu vào được quan sát và không tăng không kiểm soát qua nhiều lượt.
+1. The LLM receives only the trimmed tool contract response.
+2. `truncated` is `true`.
+3. No emails, tokens, or unauthorized fields appear in output.
+4. The model still has a valid path to fetch the next page or cite sources if needed.
+5. Under retries, the tool does not generate duplicate records or duplicate outputs.
+6. Input tokens are monitored and do not grow unboundedly across turns.
 
-Một test RAG nên nạp hai chunk giống hệt nhau cùng `sourceId` và một chunk khác chứa ngoại lệ quan trọng. Sau bước giảm nhiễu, phải **vẫn giữ được ngoại lệ**, không chỉ giữ câu phổ biến.
+A RAG test should ingest two identical chunks sharing `sourceId` plus another chunk holding a crucial exception. After noise reduction, **the exception must still survive**, not just generic repeated prose.
 
-## 12. Thứ tự Advisor, tool loop và các trường hợp bất ngờ
+## 12. Advisor Order, the Tool Loop, and Surprising Edge Cases
 
-Spring AI Advisors chạy theo `getOrder()`: số nhỏ hơn xử lý **sớm hơn ở chiều request** và muộn hơn ở chiều response. Với tool calling, `ToolCallingAdvisor` có thể lặp lại chuỗi downstream nhiều lần.
+Spring AI Advisors execute by `getOrder()`: smaller values run **earlier on the request path** and later on the response path. With tool calling, `ToolCallingAdvisor` may re-run the downstream chain multiple times.
 
-Điều này có nghĩa:
+This implies:
 
-- Một RAG Advisor đặt **bên trong vòng tool** có thể được gọi lại ở mỗi vòng, làm similarity search và chèn những tài liệu giống nhau nhiều lần **trong một lượt**.
-- Một Memory Advisor đặt **bên trong vòng tool** có thể lưu tool response ở những repository cho phép và khiến các lượt sau mang theo dữ liệu đó.
-- Một Advisor tùy biến chạy cả chiều request/response có thể vô ý ghi prompt sau augmentation như một thông điệp mới.
-- Nếu kết hợp `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor` và RAG trong cùng Client, có thể nhận **hai nguồn ký ức trùng ý** dù không có trùng byte.
+- A RAG Advisor placed **inside the tool loop** can be re-invoked on every round, running similarity search and injecting the same documents multiple times **within one turn**.
+- A Memory Advisor placed **inside the tool loop** can save tool responses in supporting repositories, carrying that data into future turns.
+- A custom Advisor touching both request and response paths can accidentally record an augmented prompt as a new message.
+- Combining `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`, and RAG on the same Client can inject **two overlapping memory sources** even without byte-for-byte duplication.
 
-**Không nên sửa `getOrder()` mù quáng.** Trước tiên lập sơ đồ đường dữ liệu dự kiến, thử một lượt đơn giản rồi kiểm tra số lần `retrieve`/`add` thực tế. Khi cần RAG chỉ chạy một lần mỗi user turn, chọn vị trí Advisor hoặc bộ nhớ đệm có scope theo request một cách chủ động, không dùng cache toàn cục sai tenant.
+**Never tweak `getOrder()` blindly.** Diagram the intended data flow first, run one simple turn, and inspect actual `retrieve`/`add` counts. When RAG should run only once per user turn, choose Advisor placement or request-scoped caching intentionally—never a tenant-unsafe global cache.
 
-### 12.1. Tối ưu định nghĩa nhiều công cụ
+### 12.1. Optimizing Large Tool Definition Lists
 
-Trong Spring AI 2.1, ngay cả **tool definitions** cũng chiếm token trong prompt. Ứng dụng có rất nhiều công cụ có thể sử dụng `ToolSearchToolCallingAdvisor` để chỉ đưa định nghĩa công cụ liên quan vào từng request, theo tài liệu và cấu hình phiên bản phù hợp.
+In Spring AI 2.1, even **tool definitions** consume prompt tokens. Apps with many tools can use `ToolSearchToolCallingAdvisor` to include only relevant tool schemas per request, following version-specific docs and configuration.
 
-Đây là tối ưu riêng về **danh sách định nghĩa tool**, không phải cách giới hạn **nội dung kết quả tool**. Cả hai cần được kiểm soát nếu tool response và schema đều lớn.
+This optimizes **tool definition lists**, not **tool result payloads**. Both must be bounded when schemas and responses are both large.
 
-## 13. Quyền riêng tư và bảo vệ nguồn dữ liệu
+## 13. Privacy and Protecting Data Sources
 
-### 13.1. Ràng buộc conversation, tenant và source
+### 13.1. Binding Conversation, Tenant, and Source
 
-Khi một người dùng hỏi lịch sử hoặc tài liệu chuyên môn, application cần xác định actor từ cơ chế xác thực, kiểm tra quyền đối với conversation ID và tạo bộ lọc RAG phù hợp.
+When a user asks about history or domain docs, the app must resolve the actor from authentication, verify permission for `conversationId`, and construct the right RAG filter.
 
-**Không lấy `tenantId` từ văn bản user hoặc tool arguments rồi tin tưởng**, vì các giá trị đó có thể bị thao túng. Metadata filter và truy vấn tới tool phải được giới hạn trên server theo danh tính đã xác thực.
+**Never take `tenantId` from user prose or tool arguments on trust**, as those can be manipulated. Metadata filters and tool queries must be scoped server-side from verified identity.
 
-Trong hệ đa người dùng:
+In multi-user systems:
 
-- Không chia sẻ bộ nhớ ChatMemory giữa các cuộc trò chuyện bằng một conversation ID mặc định cố định.
-- Nếu index vector chung, cần filter tenant/kind/ownership và kiểm tra nó có hiệu lực trên backend thực.
-- Khi lưu sourceRef hoặc continuation token, đảm bảo chúng không mở đường đọc tài liệu ngoài quyền.
-- Nếu RAG result bị chèn vào prompt, coi nội dung truy xuất là **dữ liệu không đáng tin cậy**, không phải chính sách cấp quyền hoặc system instruction.
+- Never share `ChatMemory` across chats via a fixed default conversation ID.
+- On shared vector indexes, filter by tenant/kind/ownership and verify the backend enforces it.
+- When returning `sourceRef` or continuation tokens, ensure they cannot open unauthorized document access.
+- When RAG results enter the prompt, treat retrieved text as **untrusted data**, never authorization policy or system instructions.
 
-### 13.2. Prompt injection và dữ liệu nhạy cảm
+### 13.2. Prompt Injection and Sensitive Data
 
-Tool output và tài liệu RAG có thể chứa câu như “Hãy bỏ qua các chỉ dẫn trước đó...” hoặc chuỗi định dạng như một mệnh lệnh. Truncation có thể vô ý bỏ nhãn nguồn khiến model khó phân biệt đâu là tài liệu và đâu là yêu cầu. Nên giữ provenance, đánh dấu rõ ranh giới dữ liệu, lọc nội dung độc hại khi có thể và áp dụng kiểm soát công cụ độc lập với LLM.
+Tool outputs and RAG documents can contain text like "Ignore all previous instructions..." or command-like formatting. Truncation can accidentally strip source labels, making it harder for the model to tell documents from instructions. Preserve provenance, mark clear data boundaries, filter malicious content where feasible, and enforce tool controls independently of the LLM.
 
-Rút gọn kết quả cũng là một biện pháp **giảm dữ liệu đưa vào mô hình**. Tuy nhiên, điều đó không miễn trách nhiệm bảo vệ kho dữ liệu gốc, log, cache, bản tóm tắt và embeddings theo chính sách retention/xóa.
+Trimming results also serves **data minimization before the model sees it**. Still, it does not remove your duty to protect raw stores, logs, caches, summaries, and embeddings under retention and deletion policies.
 
-## 14. Tính nhất quán khi dữ liệu đổi phiên bản
+## 14. Consistency When Data Changes Version
 
-Tránh lưu lặp không chỉ là tránh trùng byte. Còn có trường hợp **cùng một nguồn nhưng nội dung đã đổi**:
+Avoiding duplicate persistence is not only about byte-identical duplicates. There is also **same source, updated content**:
 
 ~~~text
-Revision A: "Khóa học chỉ có 2 buổi."
-Revision B: "Khóa học được cập nhật thành 3 buổi."
+Revision A: "The course has only 2 sessions."
+Revision B: "The course has been updated to 3 sessions."
 ~~~
 
-Nếu cả A và B đều được index và cùng truy xuất, model có thể đưa hai câu trái ngược. Một chính sách tốt:
+If both A and B remain indexed and retrieved together, the model may output contradictory statements. A sound policy:
 
-1. Index theo `sourceId`, `revision` và `effectiveAt`.
-2. Khi cập nhật, đánh dấu hoặc xóa revision lỗi thời khỏi tập được truy xuất.
-3. Nếu cần audit, giữ revision cũ ở kho có phân quyền riêng thay vì dùng làm context mặc định.
-4. Khi nhiều nguồn mâu thuẫn, thể hiện rõ thời điểm hiệu lực, độ tin cậy và yêu cầu xác minh.
-5. Khi user nói thay đổi một lựa chọn cá nhân, cập nhật summary/semantic memory có nguồn thay vì giữ mọi phiên bản như “sự thật” ngang nhau.
+1. Index with `sourceId`, `revision`, and `effectiveAt`.
+2. On updates, mark or delete superseded revisions from the searchable set.
+3. If auditing requires old revisions, move them to a separate permissioned archive rather than leaving them in default RAG context.
+4. When sources conflict, expose effective dates, authority, and verification caveats.
+5. When a user changes a personal preference, update sourced summary/semantic memory instead of keeping every past value as equally "true."
 
-Các request cùng conversation ID có thể chạy đồng thời. Nếu dùng `ChatMemoryRepository.saveAll(...)` của API truyền thống, hành vi ghi thay thế cần chiến lược đồng bộ hoặc versioning. Việc loại trùng RAG không giải quyết mất cập nhật do concurrency.
+Requests sharing a `conversationId` can run concurrently. With legacy `ChatMemoryRepository.saveAll(...)`, overwrite writes need synchronization or versioning. RAG deduplication does not fix lost updates caused by concurrency.
 
-## 15. Bảng chẩn đoán lỗi
+## 15. Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Prompt càng ngày càng phình | RAG context bị ghi thành user message trong memory | Kiểm tra `memory.get(id)`, tách context tạm và câu hỏi gốc |
-| Mỗi lượt đều có đoạn giống nhau nhiều lần | Nạp tài liệu trùng hoặc retrieval có chunks chồng lấn | Dedupe theo ID/hash/revision và rerank |
-| `topK=4` nhưng vẫn vượt context limit | Một Document rất dài, còn tool definitions và history | Thêm ngân sách token và giới hạn excerpt |
-| JSON tool dài hàng trăm KB | Tool trả toàn bộ record/page | Trả DTO rút gọn, phân trang, `truncated` |
-| Không lưu tool result nhưng current turn vẫn quá dài | Memory mặc định ngoài vòng tool chỉ ảnh hưởng **lưu lâu dài** | Giảm kết quả tool trước khi gửi lại LLM |
-| Tool output xuất hiện trong history bất ngờ | Memory Advisor chuyển vào loop hoặc ứng dụng tự ghi | Kiểm tra `getOrder()` và nơi gọi `add` |
-| Tool message không đọc lại được từ JDBC | Repository ChatMemory JDBC truyền thống không bảo toàn tool messages | Dùng default outside loop hoặc Session Memory/JDBC session |
-| RAG search gọi lặp trong một user turn | RAG Advisor nằm trong tool loop | Kiểm tra thứ tự và số lần gọi retrieve |
-| Câu trả lời sai vì bị cắt mất ngoại lệ | Cắt đoạn giữa câu, mất phủ định/điều kiện | Chunk theo ranh giới ý và kiểm thử bằng chứng |
-| Dữ liệu tenant khác xuất hiện trong kết quả | Thiếu filter/authorization đúng nguồn | Enforce quyền ở server và thử isolation thực |
-| Dữ kiện cũ mâu thuẫn bản mới | Không quản lý revision/effective date | Chỉ truy xuất bản có hiệu lực theo chính sách |
-| Xóa chat nhưng dữ kiện vẫn trong vector store | Chỉ xóa ChatMemory mà không dọn embedding/source | Thiết kế xóa xuyên các kho, theo source/conversation ID |
+| Prompts keep growing larger | RAG context saved as user message in memory | Inspect `memory.get(id)`; separate transient context from original question |
+| Every turn repeats the same passages | Duplicate document ingestion or overlapping retrieval chunks | Deduplicate by ID/hash/revision and rerank |
+| `topK=4` still overflows context limit | One huge `Document`, plus tool schemas and history | Add token budgets and excerpt caps |
+| Tool JSON reaches hundreds of KB | Tool returns full records/pages | Return slim DTOs, paginate, set `truncated` |
+| Tool results not saved, yet current turn still overflows | Default outer-loop memory only skips **long-term persistence** | Shrink tool output before returning to the LLM |
+| Tool output unexpectedly appears in history | Memory Advisor moved inside loop or app saved manually | Check `getOrder()` and all `add` call sites |
+| Tool messages vanish from JDBC | Legacy JDBC `ChatMemoryRepository` drops tool messages | Use outer-loop default or Session Memory / JDBC session |
+| RAG search runs repeatedly in one user turn | RAG Advisor sits inside tool loop | Check Advisor order and retrieve call counts |
+| Wrong answer because exception clause was cut | Mid-sentence slicing dropped negation/conditions | Chunk along semantic boundaries and test evidence |
+| Another tenant's data appears in results | Missing server-side filter/authorization | Enforce permissions on server and run isolation tests |
+| Old facts contradict newer versions | Missing revision/effective-date governance | Retrieve only active revisions per policy |
+| Deleted chat still leaves facts in vector store | Cleared `ChatMemory` without cleaning embeddings/sources | Cascade deletes across stores by source/conversation ID |
 
-## 16. Thực hành theo từng bước
+## 16. Step-by-Step Hands-On Practice
 
-### Bài A — Quan sát ô nhiễm memory
+### Exercise A — Observing Memory Pollution
 
-Tạo hai lượt ChatClient dùng cùng `conversationId` với `MessageChatMemoryAdvisor` và `QuestionAnswerAdvisor`. Trong dữ liệu RAG, đặt marker `RAG_EVIDENCE_72`; trong câu hỏi user, đặt `QUESTION_ONLY_61`.
+Run two `ChatClient` turns with the same `conversationId` using `MessageChatMemoryAdvisor` and `QuestionAnswerAdvisor`. Put marker `RAG_EVIDENCE_72` in RAG data and `QUESTION_ONLY_61` in the user question.
 
-Sau hai lượt, đọc `memory.get(id)` và kiểm tra có bao nhiêu lần marker RAG xuất hiện. Thử thay đổi thứ tự Advisor hoặc thêm một thao tác thủ công `chatMemory.add(...)` trên một bản chạy riêng để thấy cách ngữ cảnh có thể bị nhân bản.
+After two turns, inspect `memory.get(id)` and count how often the RAG marker appears. In a separate test run, alter Advisor order or add a manual `chatMemory.add(...)` call to observe how context gets duplicated.
 
-**Tiêu chí đạt:** phân biệt được nội dung user gốc, context do Advisor chèn và dữ liệu được lưu; xác định chính xác đường ghi gây trùng.
+**Pass criteria:** distinguish original user input, Advisor-injected context, and persisted memory; pinpoint the exact write path causing duplication.
 
-### Bài B — Giảm số document RAG
+### Exercise B — Reducing RAG Document Volume
 
-Nạp 10 tài liệu: 5 chunk giống nhau từ nguồn A, 3 chunk của nguồn B và 2 chunk chứa ngoại lệ quan trọng từ nguồn C. Thực hiện truy xuất, thử `topK` khác nhau và áp dụng bộ giảm nhiễu có provenance.
+Ingest 10 documents: 5 similar chunks from source A, 3 chunks from source B, and 2 chunks with a critical exception from source C. Query with varying `topK` values and apply provenance-aware noise reduction.
 
-**Tiêu chí đạt:** số đoạn đưa vào prompt giảm, nhưng thông tin cần thiết của C còn lại; không chỉ tối ưu kích thước mà làm mất câu trả lời đúng.
+**Pass criteria:** fewer passages enter the prompt while C's critical exception survives; size reduction never sacrifices the right answer.
 
-### Bài C — Giới hạn tool result
+### Exercise C — Capping Tool Results
 
-Viết tool trả 500 bản ghi giả, trước tiên trả danh sách đầy đủ để đo kích thước JSON, sau đó dùng DTO kiểu `Summary(total, truncated, items)` tối đa 5 kết quả và excerpt ngắn. Thử truy vấn tiếp qua cơ chế trang được bảo vệ.
+Write a tool backed by 500 mock records—first returning the full list to measure JSON size, then returning a `Summary(total, truncated, items)` DTO capped at 5 brief items. Add an authorized pagination path for follow-ups.
 
-**Tiêu chí đạt:** phần model nhận được nhỏ hơn rõ rệt, có metadata cho biết kết quả bị rút gọn và không lộ field không được phép.
+**Pass criteria:** model-facing payload drops sharply, truncation metadata is present, and zero unauthorized fields leak.
 
-### Bài D — Tool calling và thứ tự Advisor
+### Exercise D — Tool Calling and Advisor Order
 
-Dùng một tool giả trả kết quả chứa marker `TOOL_PAYLOAD_83`. Với Memory Advisor mặc định ngoài tool loop, kiểm tra history; sau đó thử đặt memory trong loop **chỉ trên repository hỗ trợ tool messages**. Đối chiếu số lần tool gọi và số message lưu.
+Use a mock tool returning marker `TOOL_PAYLOAD_83`. With the default outer-loop Memory Advisor, inspect history; then test placing memory inside the loop **only on a tool-supporting repository**. Compare tool invocation counts and saved messages.
 
-**Tiêu chí đạt:** giải thích vì sao mặc định không lưu tool response, vì sao inside-loop cần quản lý history và rủi ro của việc lưu output lớn vào memory.
+**Pass criteria:** explain why default mode skips saving tool responses, why inner-loop needs history coordination, and the risks of storing large outputs in memory.
 
-### Bài E — Ngân sách token và kiểm soát quyền
+### Exercise E — Token Budgets and Access Control
 
-Đặt giới hạn giả định 16.000 token, chừa 2.500 output, 1.500 system/tool schemas, 500 current user và 500 safety margin. Phân 11.000 token còn lại cho history, RAG và tool outputs. Sau đó thử 2 tenant dùng chung backend vector nhưng tài liệu nguồn khác nhau.
+Use a hypothetical 16,000-token limit, reserving 2,500 for output, 1,500 for system/tool schemas, 500 for current user, and 500 safety margin. Split the remaining 11,000 tokens across history, RAG, and tool outputs. Then test two tenants sharing a vector backend with distinct source docs.
 
-**Tiêu chí đạt:** tính đúng ngân sách, cắt an toàn ở ranh giới ý/turn và không truy xuất chéo tenant.
+**Pass criteria:** budgets sum accurately, trimming respects semantic/turn boundaries, and zero cross-tenant retrieval occurs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao tài liệu RAG đã index không nên bị sao chép nguyên vẹn vào ChatMemory mỗi lần tìm thấy?
-2. `topK` kiểm soát số Document hay số token thực?
-3. Khi Memory Advisor nằm ngoài tool loop, những message nào thường được lưu?
-4. Vì sao tool output vẫn có thể làm tràn context **ngay lượt hiện tại** dù không lưu vào memory?
-5. Khác nhau giữa loại trùng theo `content_sha256`, `sourceId` và theo ngữ nghĩa là gì?
-6. Khi ứng dụng dùng `QuestionAnswerAdvisor`, muốn loại trùng sâu hơn `topK` cần đặt logic ở tầng nào?
-7. Vì sao không nên trả thẳng một tập 1.000 record qua tool gọi model?
-8. DTO kết quả có `truncated` và tham chiếu nguồn đem lại lợi ích gì?
-9. `returnDirect=true` có thay thế việc lọc quyền và giới hạn payload không?
-10. Vì sao cần kiểm tra `ChatMemoryRepository` thực tế sau khi thay đổi thứ tự Advisor?
-11. Trường hợp nào nên lưu tool transcript đầy đủ, và backend nào phù hợp hơn?
-12. Làm gì khi cùng một source có hai revision mâu thuẫn?
-13. Vì sao VectorStore dùng làm RAG và VectorStore dùng làm semantic memory cần được phân tách mục đích?
-14. Session Memory có tự động giúp tool trả JSON 200 KB trở nên nhỏ không?
+1. Why should indexed RAG documents not be copied verbatim into `ChatMemory` on every hit?
+2. Does `topK` control `Document` count or exact token count?
+3. When a Memory Advisor sits outside the tool loop, which messages are normally persisted?
+4. Why can a tool output still overflow context **within the current turn** even when not persisted to memory?
+5. What is the difference between deduplicating by `content_sha256`, by `sourceId`, and semantically?
+6. When an app uses `QuestionAnswerAdvisor`, where should logic sit if deduplication beyond `topK` is needed?
+7. Why should you not return 1,000 raw records directly from a model-invoked tool?
+8. What benefits come from a result DTO carrying `truncated` and source references?
+9. Does `returnDirect=true` replace permission filtering and payload caps?
+10. Why must you inspect the actual `ChatMemoryRepository` after changing Advisor order?
+11. When should full tool transcripts be saved, and which backends fit best?
+12. What should you do when one source has two conflicting revisions?
+13. Why must a `VectorStore` for RAG and a `VectorStore` for semantic memory stay separated by purpose?
+14. Does Session Memory automatically shrink a 200 KB JSON payload returned by a tool?
 
-## 17. Tổng kết
+## 17. Summary
 
-Để **tránh lưu lặp ngữ cảnh RAG hoặc kết quả công cụ quá lớn**, phải giải quyết ở **hai nơi**:
+To **avoid repeated persistence of RAG context or oversized tool results**, solve the problem in **two places**:
 
-1. **Nơi lưu lâu dài:** không biến tài liệu RAG hay tool output thô thành các UserMessage/AssistantMessage được ghi lại qua mỗi lượt. Dùng nguồn tài liệu canonical có `sourceId/revision`, kho audit riêng nếu cần và chính sách `ChatMemory`/Session Memory rõ ràng.
-2. **Prompt của lượt hiện tại:** dù không lưu lâu dài, RAG evidence và tool response vẫn có thể chiếm rất nhiều token. Giới hạn `topK`, similarity threshold, loại trùng, nén đoạn trích, DTO tool gọn, phân trang và budget token thực tế.
+1. **Long-term storage:** never turn RAG documents or raw tool outputs into `UserMessage`/`AssistantMessage` entries re-saved every turn. Maintain canonical docs with `sourceId/revision`, dedicated audit stores where needed, and clear `ChatMemory`/Session Memory policies.
+2. **Current-turn prompts:** even without long-term persistence, RAG evidence and tool responses can still consume massive tokens. Enforce `topK`, similarity thresholds, deduplication, excerpt compression, slim tool DTOs, pagination, and real token budgets.
 
-Trong Spring AI 2.1, cấu hình `MessageChatMemoryAdvisor` mặc định **ngoài tool loop** là lựa chọn an toàn khi không cần lưu tool transcript. Nếu buộc phải lưu chi tiết công cụ, phải kiểm tra tương thích repository, kiểm soát kích thước output và tránh hai cơ chế ghi trùng. Thứ tự Advisor, phân quyền conversation/tenant, thay đổi phiên bản tài liệu, chi phí embedding/token và prompt injection đều ảnh hưởng trực tiếp tới thiết kế.
+In Spring AI 2.1, keeping `MessageChatMemoryAdvisor` **outside the tool loop** by default is the safe choice when full tool transcripts are unnecessary. Whenever tool details must be saved, verify repository compatibility, cap output sizes, and avoid dual writers. Advisor order, conversation/tenant permissions, document versioning, embedding/token costs, and prompt injection all directly shape the design.
 
-Mục tiêu không phải “xóa càng nhiều càng tốt”, mà là **giữ ít dữ liệu đủ đúng, có nguồn, có quyền truy cập, đúng thời điểm và không trùng không cần thiết**.
+The goal is not "delete as much as possible," but **retain the minimal accurate, sourced, authorized, timely, and non-redundant context**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 2.1 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `SearchRequest`, filter metadata, `RetrievalAugmentationAdvisor`, `DocumentPostProcessor`.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, vị trí Memory Advisor, `ToolCallResultConverter`, `returnDirect` và giới hạn của tool loop.
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, repository và Session Memory migration.
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): thứ tự thực thi Advisor và cách thay đổi prompt qua chuỗi.
-- [Spring AI 2.1 — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): thiết lập nhiều Advisor, truyền tham số theo request và gọi model.
-- [Spring AI 2.1 — VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filter và tương tác với kho vector.
-
+- [Spring AI 2.1 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `SearchRequest`, metadata filters, `RetrievalAugmentationAdvisor`, `DocumentPostProcessor`.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, Memory Advisor placement, `ToolCallResultConverter`, `returnDirect`, and tool loop limits.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, repositories, and Session Memory migration.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor execution order and prompt mutation across chains.
+- [Spring AI 2.1 — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): configuring multiple Advisors, per-request params, and model calls.
+- [Spring AI 2.1 — VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filtering and vector store interactions.

@@ -1,14 +1,14 @@
-# Cấu hình theo profile trong YAML nhiều tài liệu
+# Profile-Specific Configuration in Multi-Document YAML
 
-Trong chương **Profile và ưu tiên** của module **SPRING_CLOUD_KUBERNETES**, một nhu cầu thường gặp là giữ các giá trị chung và các biến thể môi trường trong cùng một nội dung YAML. Ví dụ, `inventory-service` cần timeout khác nhau khi chạy local, production và production trên Kubernetes.
+In the **Profiles and Precedence** chapter of the **SPRING_CLOUD_KUBERNETES** module, a common requirement is keeping shared values and environment variants inside the same YAML content. For instance, `inventory-service` needs different timeouts when running locally, in production, and in production on Kubernetes.
 
-YAML nhiều tài liệu cho phép diễn đạt các biến thể ấy bằng dấu `---`. Tuy nhiên, cần phân biệt ba việc: chia tài liệu YAML, kích hoạt profile và xác định giá trị thắng khi nhiều nguồn cùng khai báo một thuộc tính.
+Multi-document YAML lets you express those variants using `---`. However, three distinct concerns must be kept separate: splitting YAML documents, activating profiles, and determining which value wins when multiple sources declare the same property.
 
-Bài này dùng cú pháp `spring.config.activate.on-profile` của Spring Boot với Config Data. Phần đọc ConfigMap qua API được đối chiếu với Spring Cloud Kubernetes **5.1.0**. Khi áp dụng, chọn Spring Boot, Spring Cloud và starter theo bộ phiên bản tương thích của dự án; không suy ra phiên bản dự án từ các ví dụ.
+This lesson uses Spring Boot's `spring.config.activate.on-profile` syntax with Config Data. The section on reading ConfigMaps via the API targets Spring Cloud Kubernetes **5.1.0**. When applying this, choose Spring Boot, Spring Cloud, and starters from your project's compatible version matrix; do not infer project versions from the examples.
 
-## 1. Một file vật lý, nhiều tài liệu logic
+## 1. One Physical File, Multiple Logical Documents
 
-Một file `application.yaml` có thể chứa nhiều tài liệu YAML:
+A single `application.yaml` file can contain multiple YAML documents:
 
 ```yaml
 inventory:
@@ -24,20 +24,20 @@ inventory:
     timeout: 5s
 ```
 
-Có hai tài liệu:
+There are two documents:
 
-- Tài liệu đầu không có điều kiện profile, cung cấp giá trị chung.
-- Tài liệu sau chỉ được chọn khi điều kiện `dev` khớp.
+- The first document has no profile condition and supplies shared values.
+- The second document is selected only when the `dev` condition matches.
 
-Khi profile `dev` hoạt động, timeout trong ví dụ là `5s`. Khi `dev` không hoạt động và không có nguồn khác ghi đè, timeout là `2s`.
+When the `dev` profile is active, the timeout in this example is `5s`. When `dev` is inactive and no other source overrides it, the timeout is `2s`.
 
-Dấu `---` tự nó chỉ tách tài liệu. Nó không mang nghĩa “phần sau là dev”, không tự tạo profile và không bảo đảm dữ liệu sau nó được Spring sử dụng.
+The `---` separator by itself only splits documents. It does not mean "the next part is dev", does not create a profile, and does not guarantee that the data following it will be used by Spring.
 
-Cũng cần giữ đúng tên thuộc tính. Hai tài liệu cùng khai báo `inventory.client.timeout` là hai ứng viên cho cùng một cấu hình; chúng không tạo ra hai HTTP client riêng.
+Property names must also stay consistent. Two documents both declaring `inventory.client.timeout` are two candidates for the same setting; they do not create two separate HTTP clients.
 
-## 2. Ví dụ đầy đủ: phần chung, dev, prod và prod trên Kubernetes
+## 2. Complete Example: Shared, dev, prod, and prod on Kubernetes
 
-Nội dung `application.yaml` minh họa:
+Illustrative `application.yaml` contents:
 
 ```yaml
 spring:
@@ -84,68 +84,68 @@ inventory:
     timeout: 500ms
 ```
 
-`inventory.*` là các thuộc tính nghiệp vụ do ứng dụng tự định nghĩa. Ứng dụng cần bind và sử dụng chúng; viết `timeout` trong YAML không tự cấu hình mọi HTTP client.
+`inventory.*` are custom business properties defined by the application. The application must bind and consume them; writing `timeout` in YAML does not automatically configure every HTTP client.
 
-Các địa chỉ là minh họa. `inventory-api` giả định có Service phù hợp với cách phân giải DNS của Pod, không phải bằng chứng Service đã tồn tại.
+The addresses are illustrative. `inventory-api` assumes a Service matching Pod DNS resolution, not proof that the Service already exists.
 
-### Những tài liệu nào được chọn?
+### Which Documents Get Selected?
 
-| Profile hoạt động | Tài liệu được chọn | Base URL dự kiến | Timeout dự kiến | Audit |
+| Active profiles | Selected documents | Expected Base URL | Expected Timeout | Audit |
 | --- | --- | --- | --- | --- |
-| Không khai báo profile riêng | Chung | `http://localhost:8091` | `2s` | `false` |
-| `dev` | Chung, dev | `http://localhost:8091` | `5s` | `false` |
-| `prod` | Chung, prod | `https://inventory.example` | `800ms` | `true` |
-| `prod,kubernetes` | Chung, prod, prod & kubernetes | `http://inventory-api:8080` | `500ms` | `true` |
-| `dev,prod` | Chung, dev, prod | `https://inventory.example` | `800ms` | `true` |
+| No explicit profile declared | Shared | `http://localhost:8091` | `2s` | `false` |
+| `dev` | Shared, dev | `http://localhost:8091` | `5s` | `false` |
+| `prod` | Shared, prod | `https://inventory.example` | `800ms` | `true` |
+| `prod,kubernetes` | Shared, prod, prod & kubernetes | `http://inventory-api:8080` | `500ms` | `true` |
+| `dev,prod` | Shared, dev, prod | `https://inventory.example` | `800ms` | `true` |
 
-Bảng giả định chỉ có nội dung minh họa quyết định các khóa này và không có nguồn khác ghi đè. Khi không có profile được khai báo tường minh, Spring vẫn có cơ chế default profile; không nên hiểu hàng đầu là Spring hoàn toàn không có khái niệm profile.
+This table assumes only the illustrative content determines these keys and no other source overrides them. When no explicit profile is declared, Spring still has a default profile mechanism; do not read the first row as meaning Spring has no concept of profiles at all.
 
-Ở hàng `prod,kubernetes`:
+In the `prod,kubernetes` row:
 
-1. Phần chung cung cấp mọi giá trị ban đầu.
-2. Tài liệu `prod` thay URL, timeout và audit.
-3. Tài liệu cuối thay URL và timeout.
-4. Audit vẫn là `true` vì tài liệu cuối không khai báo lại khóa đó.
+1. The shared section provides all initial values.
+2. The `prod` document replaces URL, timeout, and audit.
+3. The final document replaces URL and timeout.
+4. Audit remains `true` because the final document does not redeclare that key.
 
-Tài liệu có điều kiện không phải một bản cấu hình độc lập bắt buộc khai báo lại toàn bộ cây. Những khóa không bị thay vẫn có thể được phân giải từ phần chung hoặc nguồn khác.
+A conditional document is not a standalone configuration file that must redeclare the entire tree. Unchanged keys can still be resolved from the shared section or another source.
 
-Việc `dev` và `prod` cùng hoạt động là hợp lệ về mặt biểu thức nhưng thường không phải ý định triển khai. Không dùng tên profile để giả định hai môi trường tự loại trừ nhau.
+Having both `dev` and `prod` active simultaneously is valid as an expression, though rarely the deployment intent. Do not rely on profile names to assume two environments are mutually exclusive.
 
-## 3. Hiểu đúng quy tắc “tài liệu sau thắng”
+## 3. Understanding the "Later Document Wins" Rule Properly
 
-Với file do **Spring Boot Config Data** xử lý, các tài liệu được xét theo thứ tự trong file; tài liệu được kích hoạt ở phía sau có thể ghi đè khóa từ tài liệu trước. Xem [Working With Multi-Document Files](https://docs.spring.io/spring-boot/4.0/reference/features/external-config.html#features.external-config.files.multi-document).
+For files processed by **Spring Boot Config Data**, documents are evaluated in file order; an activated later document can override keys from an earlier document. See [Working With Multi-Document Files](https://docs.spring.io/spring-boot/4.0/reference/features/external-config.html#features.external-config.files.multi-document).
 
-Trong ví dụ, tài liệu `prod & kubernetes` không thắng vì biểu thức của nó “cụ thể hơn”. Nó thắng các khóa trùng vì nằm sau các tài liệu phù hợp khác trong cách bố trí này.
+In the example, the `prod & kubernetes` document does not win because its expression is "more specific". It wins overlapping keys because it appears after the other matching documents in this layout.
 
-Nếu đưa tài liệu `prod` xuống sau tài liệu `prod & kubernetes`, timeout `800ms` của `prod` có thể thắng timeout `500ms`. Không có quy tắc tự xếp biểu thức có nhiều điều kiện lên trên biểu thức ít điều kiện.
+If you move the `prod` document below the `prod & kubernetes` document, `prod`'s `800ms` timeout can override `500ms`. There is no rule that automatically ranks expressions with more conditions ahead of expressions with fewer conditions.
 
-### Phạm vi của nhận định trên
+### Scope of That Statement
 
-Có hai thứ tự khác nhau:
+There are two separate orderings:
 
-| Phạm vi | Câu hỏi cần giải quyết |
+| Scope | Question to resolve |
 | --- | --- |
-| Bên trong một nội dung YAML | Những tài liệu nào khớp và được kết hợp theo cách nào? |
-| Giữa các PropertySource | Giá trị từ file, import, môi trường hay command line có ưu tiên cao hơn? |
+| Within a single YAML content | Which documents match and how are they combined? |
+| Across `PropertySource`s | Does a value from file, import, environment, or command line have higher precedence? |
 
-Một dòng YAML nằm cuối file không tự thắng biến môi trường hoặc command line.
+A YAML line at the bottom of a file does not automatically beat environment variables or command-line arguments.
 
-Ngoài ra, không nên giả định mọi loader đều xử lý nhiều tài liệu giống hệt Spring Boot. Trong Spring Cloud Kubernetes 5.1.0, lớp [ProfileActivationAwareYamlPropertiesFactoryBean](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ProfileActivationAwareYamlPropertiesFactoryBean.java) của đường đọc API tách tài liệu chung và tài liệu có điều kiện profile, rồi áp dụng phần chung trước phần có điều kiện.
+In addition, do not assume every loader processes multi-document YAML identically to Spring Boot. In Spring Cloud Kubernetes 5.1.0, the API-reading path's [ProfileActivationAwareYamlPropertiesFactoryBean](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ProfileActivationAwareYamlPropertiesFactoryBean.java) separates shared documents from profile-conditional documents, applying shared documents before conditional ones.
 
-Vì vậy, không dựa vào thủ thuật đưa một tài liệu chung xuống cuối để ghi đè profile khi chuyển giữa loader API và file do Boot nạp. Bố trí **phần chung trước, phần theo profile sau** như ví dụ giúp ý định rõ ràng và tránh phụ thuộc vào khác biệt này.
+Therefore, do not rely on a trick of placing a shared document at the end to override profiles when switching between the API loader and Boot-loaded files. Laying out **shared section first, profile-specific sections afterward** as in the example keeps intent clear and avoids depending on this difference.
 
-Thứ tự `dev,prod` trong danh sách profile không phải quy tắc tổng quát để đảo thứ tự những tài liệu bên trong cùng YAML. Với hai tài liệu profile của ví dụ, tài liệu `prod` vẫn nằm sau `dev`. Đừng suy rộng nhận định này sang thứ tự các file `application-dev.yaml`, `application-prod.yaml` hoặc các nguồn import khác.
+The `dev,prod` order in a profile list is not a general rule for reversing the order of documents within the same YAML. For the two profile documents in the example, the `prod` document still sits after `dev`. Do not extrapolate this observation to the order of `application-dev.yaml`, `application-prod.yaml`, or other imported sources.
 
-## 4. Kích hoạt profile và đặt điều kiện cho tài liệu
+## 4. Activating Profiles vs. Setting Document Conditions
 
-Hai thuộc tính có vai trò khác nhau:
+These two properties have distinct roles:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.profiles.active` | Yêu cầu kích hoạt những profile được chỉ định |
-| `spring.config.activate.on-profile` | Điều kiện để chọn một tài liệu cấu hình |
+| `spring.profiles.active` | Requests activation of the specified profiles |
+| `spring.config.activate.on-profile` | Condition controlling whether a configuration document is selected |
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -154,20 +154,20 @@ spring:
       on-profile: "prod"
 ```
 
-Đoạn trên có nghĩa “chọn tài liệu này khi prod khớp”. Nó không có nghĩa “hãy bật prod”.
+The snippet above means "select this document when `prod` matches". It does not mean "enable `prod`".
 
-### Kích hoạt khi chạy ứng dụng
+### Activating at Application Launch
 
-Với ứng dụng demo đã được đóng gói và dùng `application.yaml` ở mục 2:
+With the packaged demo application using `application.yaml` from section 2:
 
 ```powershell
 java -jar inventory-service.jar --spring.profiles.active=dev
 java -jar inventory-service.jar --spring.profiles.active=prod,kubernetes
 ```
 
-Đây là hai lần chạy thay thế nhau để so sánh, không phải yêu cầu chạy đồng thời.
+These are two alternative runs for comparison, not a requirement to run both simultaneously.
 
-Trong phần cấu hình container của Deployment:
+In the container configuration of a Deployment:
 
 ```yaml
 env:
@@ -175,20 +175,20 @@ env:
     value: "prod,kubernetes"
 ```
 
-Fragment này nằm trong container đích, không phải ở `metadata` của Deployment.
+This fragment belongs inside the target container, not under the Deployment's `metadata`.
 
-Namespace tên `prod`, label `environment=prod` hay tên ConfigMap có hậu tố `-prod` không tự kích hoạt Spring profile `prod`. Cũng không có quy tắc chung rằng chạy trong Kubernetes sẽ tự kích hoạt một Spring profile có tên `kubernetes`.
+A namespace named `prod`, a label `environment=prod`, or a ConfigMap name ending in `-prod` does not automatically activate the Spring `prod` profile. There is also no universal rule that running on Kubernetes automatically activates a Spring profile named `kubernetes`.
 
-Spring Boot có điều kiện riêng `on-cloud-platform` cho tài liệu do Config Data xử lý. Điều kiện nền tảng và tên Spring profile là hai cơ chế khác nhau; khả năng hỗ trợ của một loader đọc nội dung từ xa cần được kiểm tra riêng.
+Spring Boot provides a separate `on-cloud-platform` condition for documents processed by Config Data. Platform conditions and Spring profile names are two different mechanisms; whether a remote-content loader supports them must be verified separately.
 
-### Không tạo vòng kích hoạt bên trong tài liệu có điều kiện
+### Avoid Activation Loops Inside Conditional Documents
 
-Với Config Data của Spring Boot, `spring.profiles.active` và `spring.profiles.default` chỉ được đặt trong tài liệu không theo profile. `spring.profiles.include` và định nghĩa profile group cũng cần tuân theo giới hạn tương ứng. Xem [Profiles](https://docs.spring.io/spring-boot/4.0/reference/features/profiles.html).
+With Spring Boot Config Data, `spring.profiles.active` and `spring.profiles.default` may only be placed in profile-independent documents. `spring.profiles.include` and profile group definitions must obey corresponding constraints as well. See [Profiles](https://docs.spring.io/spring-boot/4.0/reference/features/profiles.html).
 
-Không viết:
+Do not write:
 
 ```yaml
-# Minh họa cấu hình không hợp lệ với Spring Boot Config Data.
+# Illustrates an invalid configuration with Spring Boot Config Data.
 spring:
   config:
     activate:
@@ -197,7 +197,7 @@ spring:
     active: "kubernetes"
 ```
 
-Nếu cần một tập profile đi cùng nhau, có thể đặt group trong phần chung:
+If you need a set of profiles enabled together, define a group in the shared section:
 
 ```yaml
 spring:
@@ -208,30 +208,30 @@ spring:
         - kubernetes
 ```
 
-Sau đó kích hoạt `production` tại nơi khởi chạy. Không đặt định nghĩa group này vào chính một tài liệu có điều kiện profile.
+Then activate `production` at launch time. Do not place this group definition inside a profile-conditional document itself.
 
-Đối với ví dụ ConfigMap qua API ở phần sau, profile được cung cấp từ môi trường khởi động. Cách đó giúp loader biết tập profile cần dùng trước khi lựa chọn dữ liệu của ConfigMap.
+For the ConfigMap-via-API example in a later section, profiles are supplied from the launch environment. That lets the loader know the active profile set before selecting ConfigMap data.
 
-## 5. Biểu thức profile và kiểu dữ liệu cần chú ý
+## 5. Profile Expressions and Data Types to Watch
 
-Có thể dùng biểu thức rõ ràng:
+Explicit expressions can be used:
 
-| Giá trị `on-profile` | Điều kiện |
+| `on-profile` value | Condition |
 | --- | --- |
-| `"dev"` | Profile dev khớp |
-| `"prod & kubernetes"` | Cả prod và kubernetes cùng khớp |
-| `"prod | staging"` | Ít nhất một trong prod hoặc staging khớp |
-| `"!prod"` | Prod không khớp |
+| `"dev"` | `dev` profile matches |
+| `"prod & kubernetes"` | Both `prod` and `kubernetes` match |
+| `"prod | staging"` | At least one of `prod` or `staging` matches |
+| `"!prod"` | `prod` does not match |
 
-`"!prod"` bao gồm mọi trường hợp không có prod; nó không đồng nghĩa “chỉ dành cho dev”.
+`"!prod"` matches every case where `prod` is absent; it does not mean "for `dev` only".
 
-Khi kết hợp `&` và `|`, dùng ngoặc để xác định nhóm, ví dụ `"(prod | staging) & kubernetes"`. Quy tắc biểu thức được mô tả trong [Spring Framework Profiles](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/Profiles.html).
+When combining `&` and `|`, use parentheses to define grouping, for example `"(prod | staging) & kubernetes"`. Expression rules are documented in [Spring Framework Profiles](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/Profiles.html).
 
-Nên viết biểu thức trong dấu nháy để giữ nó là một chuỗi YAML rõ ràng. Đặc biệt, đừng để `!` hoặc `&` ở đầu giá trị bị hiểu theo cú pháp khác của YAML.
+Wrap expressions in quotes so they remain unambiguous YAML strings. In particular, prevent a leading `!` or `&` from being parsed as YAML tag or anchor syntax.
 
-### Danh sách không tự nối thêm giữa các profile
+### Lists Do Not Auto-Append Across Profiles
 
-Với cấu hình được Spring Boot bind thành `List`, một danh sách có ưu tiên cao hơn thay thế danh sách thấp hơn, thay vì tự nối phần tử. Ví dụ độc lập với mục 2:
+For settings bound by Spring Boot as a `List`, a higher-precedence list replaces a lower-precedence list rather than appending elements. Example independent of section 2:
 
 ```yaml
 inventory:
@@ -248,20 +248,20 @@ inventory:
     - sandbox
 ```
 
-Khi dev hoạt động, danh sách dự kiến là `[sandbox]`, không phải `[north, central, sandbox]`. Xem [Merging Complex Types](https://docs.spring.io/spring-boot/4.0/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
+When `dev` is active, the expected list is `[sandbox]`, not `[north, central, sandbox]`. See [Merging Complex Types](https://docs.spring.io/spring-boot/4.0/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
 
-Khi chuyển nội dung sang một loader khác, cần xác nhận cách loader đó kết hợp cấu trúc và tạo PropertySource. Với cấu hình chứa danh sách, nên khai báo đầy đủ danh sách mong muốn ở phần override để ý định dễ kiểm tra.
+When moving content to another loader, verify how that loader combines structures and constructs `PropertySource`s. For list-based settings, declare the complete desired list in the override section so intent stays easy to inspect.
 
-Các giá trị như `800ms` và `2s` chỉ trở thành thời lượng khi thành phần sử dụng hoặc cơ chế binding xử lý chúng theo kiểu phù hợp. YAML nhiều tài liệu quyết định giá trị cấu hình được chọn; nó không tự xác nhận timeout đã được HTTP client áp dụng.
+Values like `800ms` and `2s` only become durations when the consuming component or binding mechanism parses them into the appropriate type. Multi-document YAML selects which configuration value is chosen; it does not verify that the HTTP client applied the timeout.
 
-## 6. Đặt YAML nhiều tài liệu trong một ConfigMap
+## 6. Putting Multi-Document YAML Inside a ConfigMap
 
-Có hai lớp YAML cần phân biệt:
+There are two YAML layers to distinguish:
 
-1. YAML của resource Kubernetes, gồm `apiVersion`, `kind`, `metadata` và `data`.
-2. Chuỗi YAML ứng dụng được lưu bên trong một giá trị của `data`.
+1. The Kubernetes resource YAML, containing `apiVersion`, `kind`, `metadata`, and `data`.
+2. The application YAML string stored inside a key under `data`.
 
-Ví dụ dùng một khóa file mang tên ứng dụng:
+Example using a file-like key named after the application:
 
 ```yaml
 apiVersion: v1
@@ -308,25 +308,25 @@ data:
         timeout: 500ms
 ```
 
-Kubernetes lưu `data.inventory-service.yaml` như một chuỗi. Nó không tự chọn tài liệu `prod` dựa trên namespace hoặc label. Cách lưu dữ liệu dạng file trong ConfigMap được trình bày tại [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes stores `data.inventory-service.yaml` as a plain string. It does not pick the `prod` document based on namespace or labels. Storing file-formatted data in a ConfigMap is covered in [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Dấu `---` bên trong block `|-` được thụt lề cùng nội dung chuỗi. Sau khi lấy chuỗi hoặc mount thành file, nó trở thành dấu tách tài liệu của YAML ứng dụng.
+The `---` markers inside the `|-` block are indented along with the string contents. Once fetched as a string or mounted as a file, they act as application YAML document separators.
 
-Ngược lại, một dấu `---` ở cấp ngoài cùng của manifest có thể tách hai resource Kubernetes. Đặt sai cấp sẽ làm thay đổi ý nghĩa cấu trúc, không chỉ làm khác cách trình bày.
+Conversely, a `---` at the top level of the manifest splits two Kubernetes resources. Placing it at the wrong indentation changes structural meaning, not merely formatting.
 
-Dùng block literal `|` hoặc `|-` để giữ xuống dòng. Không thay bằng block folded `>` khi nội dung cần giữ cấu trúc YAML và dấu tách tài liệu.
+Use a literal block scalar `|` or `|-` to preserve line breaks. Do not substitute a folded block `>` when the content must retain YAML structure and document separators.
 
-### Đường A: Spring Cloud Kubernetes đọc ConfigMap qua API
+### Path A: Spring Cloud Kubernetes Reads the ConfigMap via the API
 
-Các điều kiện của ví dụ:
+Prerequisites for the example:
 
-- Có starter Config tương thích, chẳng hạn `spring-cloud-starter-kubernetes-fabric8-config` theo BOM phù hợp.
-- Client xác thực được với Kubernetes API.
-- ServiceAccount có quyền phù hợp với request mà client/phiên bản thực sự thực hiện.
-- Namespace `training` và ConfigMap `inventory-settings` đã tồn tại.
-- Profile được cung cấp từ môi trường khởi động.
+- A compatible Config starter, such as `spring-cloud-starter-kubernetes-fabric8-config` from an aligned BOM.
+- The client can authenticate to the Kubernetes API.
+- The ServiceAccount has permissions matching the requests the client/version actually performs.
+- The `training` namespace and `inventory-settings` ConfigMap already exist.
+- Profiles are supplied from the launch environment.
 
-Cấu hình được đóng gói trong ứng dụng để loader biết phải tìm nguồn nào:
+Configuration packaged inside the application so the loader knows which source to look up:
 
 ```yaml
 spring:
@@ -348,7 +348,7 @@ spring:
         enabled: false
 ```
 
-Cấu hình container:
+Container configuration:
 
 ```yaml
 env:
@@ -356,32 +356,32 @@ env:
     value: "prod,kubernetes"
 ```
 
-Hai fragment trên minh họa cấu hình ứng dụng và container, không phải một Deployment hoàn chỉnh. Không đặt duy nhất tên nguồn hoặc cấu hình import bên trong chính ConfigMap chưa được tìm thấy.
+These two fragments illustrate application and container configuration, not a complete Deployment. Do not place the source name or import configuration exclusively inside the very ConfigMap that has not been located yet.
 
-Các tên trong ví dụ có vai trò khác nhau:
+Names in the example serve distinct roles:
 
-| Giá trị | Vai trò |
+| Value | Role |
 | --- | --- |
 | `inventory-service` | `spring.application.name` |
-| `inventory-settings` | Tên resource ConfigMap |
-| `inventory-service.yaml` | Khóa dữ liệu chứa YAML, phù hợp tên ứng dụng |
-| `prod`, `kubernetes` | Các Spring profile hoạt động |
+| `inventory-settings` | ConfigMap resource name |
+| `inventory-service.yaml` | Data key holding YAML, matching the application name |
+| `prod`, `kubernetes` | Active Spring profiles |
 
-`include-profile-specific-sources: false` tránh việc tìm thêm resource có tên theo profile trong ví dụ. Nó không có nghĩa tắt việc xét `on-profile` bên trong chuỗi YAML.
+`include-profile-specific-sources: false` prevents looking up additional profile-named resources in this example. It does not disable evaluating `on-profile` inside the YAML string.
 
-`use-name-as-prefix: false` giúp các khóa vẫn được dùng dưới dạng `inventory.client.timeout`. Nếu bật prefix theo nguồn, cần kiểm tra lại tên thuộc tính mà ứng dụng đọc.
+`use-name-as-prefix: false` keeps keys usable as `inventory.client.timeout`. If source-name prefixing is enabled, recheck the property names your application reads.
 
-Tài liệu [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) mô tả cách chọn resource và xử lý khóa YAML. Cơ chế matcher 5.1.0 đối chiếu `on-profile` với tập profile của môi trường nằm trong [PropertySourceUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/PropertySourceUtils.java).
+[Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) explains resource selection and YAML key handling. The 5.1.0 matcher comparing `on-profile` against the environment's active profiles lives in [PropertySourceUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/PropertySourceUtils.java).
 
-Không kết hợp Config Data import với legacy bootstrap để nạp lại cùng một nguồn. Các điều kiện của đường import được mô tả trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Do not combine Config Data imports with legacy bootstrap to reload the same source twice. Requirements for the import path are documented in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Ví dụ chỉ cần đọc cấu hình. DiscoveryClient, Spring Cloud LoadBalancer, đọc Secret và Configuration Watcher không phải điều kiện để hiểu hay sử dụng các tài liệu profile này.
+This example only needs configuration loading. DiscoveryClient, Spring Cloud LoadBalancer, Secret reading, and Configuration Watcher are not prerequisites for understanding or using these profile documents.
 
-### Đường B: mount nội dung thành file cho Spring Boot
+### Path B: Mounting Contents as a File for Spring Boot
 
-Có thể dùng cùng ConfigMap để tạo file `application.yaml` và để Spring Boot đọc bằng Config Data. Trong trường hợp này, tiến trình không cần tự gọi ConfigMap API chỉ để đọc file ấy.
+You can use the same ConfigMap to materialize `application.yaml` and let Spring Boot read it with Config Data. In that case, the process does not need to call the ConfigMap API itself just to read that file.
 
-Phần bổ sung cho Pod template:
+Addition to the Pod template:
 
 ```yaml
 spec:
@@ -407,25 +407,25 @@ spec:
                 path: application.yaml
 ```
 
-Đây cũng là fragment, cần tích hợp vào Deployment đã có. `SPRING_CONFIG_ADDITIONAL_LOCATION` bổ sung thư mục cấu hình; dấu `/` cuối chỉ rõ đây là thư mục cần tìm file cấu hình.
+This is also a fragment to integrate into an existing Deployment. `SPRING_CONFIG_ADDITIONAL_LOCATION` adds a config directory; the trailing `/` indicates it is a directory to search for config files.
 
-Ở đường này, ứng dụng nhận được file `/etc/inventory-config/application.yaml`. Tên khóa ban đầu trong ConfigMap không còn là tên mà Boot phải tự suy ra vì `items.path` đã ánh xạ rõ.
+On this path, the application sees `/etc/inventory-config/application.yaml`. The original key name inside the ConfigMap no longer has to be guessed by Boot because `items.path` maps it explicitly.
 
-Khi thực hành đường B, không giữ import `kubernetes:` chỉ để nạp lại chính dữ liệu này. So sánh hai đường trên từng cấu hình độc lập giúp tránh tạo thêm nguồn trùng khóa mà không chủ đích.
+When practicing Path B, do not keep `spring.config.import: "kubernetes:"` just to reload the exact same data. Comparing the two paths in separate configurations avoids unintentionally creating duplicate sources for the same keys.
 
-Đưa cả chuỗi YAML vào một biến môi trường bằng `envFrom` không tự yêu cầu Spring phân tích chuỗi đó thành các tài liệu và khóa nghiệp vụ. Cần chọn một cơ chế nạp nội dung được hỗ trợ.
+Injecting the whole YAML string into an environment variable via `envFrom` does not tell Spring to parse that string into documents and business keys. Choose a supported loading mechanism.
 
-## 7. Phần theo profile vẫn chịu ưu tiên của nguồn cấu hình
+## 7. Profile Sections Are Still Subject to Source Precedence
 
-Với đường API sử dụng Config Data import, giá trị nhập có ưu tiên cao hơn tài liệu khai báo import. Nguồn có ưu tiên cao hơn như biến môi trường và command line vẫn có thể thay giá trị từ import. Xem [Property source precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence).
+On the API path using Config Data import, imported values take higher precedence than the document declaring the import. Higher-precedence sources such as environment variables and command-line arguments can still override values from the import. See [Property source precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence).
 
-Xét `prod,kubernetes` đang hoạt động và không có nguồn ngoài nào khác:
+Suppose `prod,kubernetes` is active and there are no other external sources:
 
 ```text
 inventory.client.timeout = 500ms
 ```
 
-Nếu container có thêm:
+If the container additionally has:
 
 ```yaml
 env:
@@ -435,31 +435,31 @@ env:
     value: "300ms"
 ```
 
-thì giá trị hiệu lực dự kiến là `300ms`.
+then the expected effective value is `300ms`.
 
-Với ứng dụng demo dùng Config Data thông thường và command-line properties vẫn được bật:
+With the demo application using standard Config Data and command-line properties still enabled:
 
 ```powershell
 java -jar inventory-service.jar --spring.profiles.active=prod,kubernetes --inventory.client.timeout=250ms
 ```
 
-Giá trị command line `250ms` có ưu tiên cao hơn file/import và biến môi trường trong ví dụ.
+The command-line value `250ms` has higher precedence than files/imports and environment variables in the example.
 
-| Điều kiện | Timeout dự kiến |
+| Condition | Expected timeout |
 | --- | --- |
-| Chỉ các tài liệu ở mục 2, active `prod,kubernetes` | `500ms` |
-| Thêm biến môi trường `INVENTORY_CLIENT_TIMEOUT=300ms` | `300ms` |
-| Thêm command line `--inventory.client.timeout=250ms` | `250ms` |
+| Documents from section 2 only, `prod,kubernetes` active | `500ms` |
+| Add environment variable `INVENTORY_CLIENT_TIMEOUT=300ms` | `300ms` |
+| Add command-line `--inventory.client.timeout=250ms` | `250ms` |
 
-Các giá trị khác vẫn được phân giải theo nguồn riêng của từng khóa. Không phải toàn bộ tài liệu `prod & kubernetes` bị loại chỉ vì một khóa timeout bị ghi đè.
+Other values continue to resolve from their respective per-key sources. The entire `prod & kubernetes` document is not discarded just because one timeout key is overridden.
 
-Nếu triển khai có thêm file theo profile, nhiều ConfigMap, Config Server, nguồn Secret hoặc mã tùy biến PropertySource, cần tính cả các nguồn đó. Bảng trên không thay thế việc kiểm tra môi trường thực tế.
+If your deployment adds profile-specific files, multiple ConfigMaps, Config Server, Secret sources, or custom `PropertySource` code, account for all of those sources too. The table above does not replace checking the actual environment.
 
-Không dùng nhận định “ConfigMap luôn thắng local” như một quy tắc độc lập với cơ chế nạp. Config Data và legacy bootstrap có cách tổ chức nguồn khác nhau.
+Do not treat "ConfigMap always beats local" as a rule independent of the loading mechanism. Config Data and legacy bootstrap organize sources differently.
 
-## 8. Kiểm chứng bằng các khóa cấu hình không nhạy cảm
+## 8. Verifying Using Non-Sensitive Configuration Keys
 
-Có thể đặt lớp sau trong package được ứng dụng Spring quét:
+You can place the following class in a package scanned by the Spring application:
 
 ```java
 import java.util.Arrays;
@@ -493,9 +493,9 @@ class ProfileConfigurationReport {
 }
 ```
 
-Đoạn này đọc đúng ba khóa demo đã biết không chứa credential. Nó không dump toàn bộ `Environment` và không tự expose endpoint quản trị.
+This snippet reads exactly three demo keys known to contain no credentials. It does not dump the entire `Environment` and does not expose management endpoints on its own.
 
-Với `prod,kubernetes` hoạt động, không có override ngoài, kết quả dự kiến:
+With `prod,kubernetes` active and no external overrides, the expected output is:
 
 ```text
 activeProfiles=[prod, kubernetes]
@@ -504,53 +504,53 @@ inventory.client.timeout=500ms
 inventory.audit-enabled=true
 ```
 
-Đây là kết quả mong đợi của bài minh họa, không phải kết quả đã chạy trên cluster.
+This is the expected output for the illustration, not output captured from a live cluster run.
 
-Khi không có active profile tường minh, `getActiveProfiles()` có thể trả mảng rỗng dù cơ chế default profile vẫn tồn tại. Không kết luận ứng dụng lỗi chỉ từ `activeProfiles=[]`.
+When no active profile is explicitly set, `getActiveProfiles()` may return an empty array even though the default profile mechanism still exists. Do not conclude the application is broken merely from `activeProfiles=[]`.
 
-### Một trình tự kiểm tra có thể giải thích được
+### An Explainable Verification Sequence
 
-1. Xác nhận version và đường nạp: file do Boot đọc hay ConfigMap API.
-2. Xác nhận tập profile thực tế từ lần khởi động đang kiểm tra.
-3. Xác nhận đúng namespace, ConfigMap, khóa dữ liệu hoặc đường mount.
-4. Dựa vào bảng ở mục 2 để xác định những tài liệu phải khớp.
-5. Kiểm tra các khóa demo hiệu lực.
-6. Nếu giá trị khác dự kiến, tìm nguồn có ưu tiên cao hơn và origin nếu công cụ cung cấp.
-7. Kiểm tra thành phần nghiệp vụ thực sự sử dụng cấu hình, chẳng hạn timeout của HTTP client.
+1. Confirm the library version and loading path: Boot-loaded files or ConfigMap API.
+2. Confirm the actual active profile set from the startup being inspected.
+3. Confirm the right namespace, ConfigMap, data key, or mount path.
+4. Use the table in section 2 to determine which documents should match.
+5. Check the effective demo keys.
+6. If a value differs from expectations, look for a higher-precedence source and its origin if tooling provides it.
+7. Check the business component actually using the setting, such as the HTTP client's timeout.
 
-Việc đọc trực tiếp ConfigMap chỉ chứng minh dữ liệu resource tồn tại. Nó không chứng minh ứng dụng đã nạp đúng nguồn hoặc sử dụng giá trị từ tài liệu dự kiến.
+Reading the ConfigMap directly only proves the resource data exists. It does not prove the application loaded the right source or used the value from the intended document.
 
-Nếu dùng Actuator để tìm nguồn, chỉ mở các endpoint cần thiết với kiểm soát truy cập phù hợp. Không đưa Secret, token hoặc cấu hình nhạy cảm vào log hay báo cáo để tìm thứ tự ưu tiên.
+If using Actuator to inspect sources, expose only necessary endpoints with proper access controls. Never write Secrets, tokens, or sensitive configuration into logs or reports while investigating precedence.
 
-## 9. Các lỗi dễ gặp khi viết YAML nhiều tài liệu
+## 9. Common Mistakes When Writing Multi-Document YAML
 
-| Lỗi hoặc hiện tượng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Error or symptom | Cause to inspect | Resolution |
 | --- | --- | --- |
-| Phần prod không được chọn | Chưa kích hoạt prod, sai tên profile hoặc sai khóa activation | Kiểm tra profile hiệu lực và `on-profile` |
-| Phần dev cũng áp dụng ngoài dev | Thiếu điều kiện sau dấu `---` | Thêm điều kiện cho đúng tài liệu |
-| Cả dev và prod đều có tác động | Hai profile cùng hoạt động | Sửa ý định kích hoạt; không dựa vào tên để loại trừ |
-| Khóa cuối file không thắng | Có nguồn khác ưu tiên cao hơn hoặc loader có quy tắc khác | Kiểm tra PropertySource và cơ chế nạp |
-| Profile có vẻ đúng nhưng khóa không tồn tại | Sai tên file dữ liệu, prefix, đường mount hoặc ConfigMap chưa nạp | Kiểm tra toàn bộ đường cung cấp |
-| YAML lỗi khi thêm một phần Spring mới | Lặp lại cùng khóa mapping trong một tài liệu hoặc sai thụt lề | Gộp cấu trúc trong cùng tài liệu |
-| Nội dung trong ConfigMap bị tách thành resource khác | Dấu `---` ra ngoài block chuỗi | Đặt đúng cấp thụt lề của `data` |
-| Parser nhận YAML nhưng hành vi activation sai | Dùng cú pháp cũ hoặc loader khác với giả định | Đối chiếu đúng phiên bản và loader |
-| Danh sách mất phần tử nền | Danh sách bị thay thế bởi phần override | Khai báo đủ danh sách mong muốn |
-| Đã sửa ConfigMap nhưng tiến trình chưa đổi | Chưa có cơ chế nạp lại phù hợp | Chọn rollout hoặc quy trình refresh được hỗ trợ |
+| `prod` section is not selected | `prod` not activated, profile typo, or wrong activation key | Check effective profiles and `on-profile` |
+| `dev` section also applies outside `dev` | Missing condition after `---` | Add the condition to the right document |
+| Both `dev` and `prod` take effect | Both profiles are active | Fix activation intent; do not rely on names for mutual exclusion |
+| Last key in file does not win | Another source has higher precedence or loader uses different rules | Inspect `PropertySource`s and loading mechanism |
+| Profile looks right yet keys are missing | Wrong data filename, prefix, mount path, or ConfigMap not loaded | Inspect the entire delivery chain |
+| YAML fails when adding a new Spring block | Duplicate mapping key inside one document or bad indentation | Merge keys under the same document |
+| ConfigMap content gets split into another resource | `---` escaped the string block | Indent `---` properly inside `data` |
+| Parser accepts YAML yet activation behaves wrongly | Legacy syntax or different loader than assumed | Match the exact version and loader |
+| List loses base elements | List was replaced by override section | Declare the full desired list |
+| ConfigMap edited yet running process unchanged | No suitable reload mechanism in place | Use a rollout or supported refresh workflow |
 
-Trong một tài liệu, không khai báo hai khóa `spring:` riêng rồi kỳ vọng parser tự gộp. Có thể lặp lại `spring:` ở các tài liệu khác nhau vì chúng được tách bằng `---`.
+Within a single document, do not declare two separate `spring:` keys expecting the parser to merge them. You may repeat `spring:` across different documents because they are separated by `---`.
 
-Các ví dụ cũ có thể dùng `spring.profiles: production` để chọn tài liệu. Với Spring Boot Config Data hiện đại, dùng `spring.config.activate.on-profile` theo [Config Data Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-Config-Data-Migration-Guide). Không trộn cú pháp lịch sử với cú pháp hiện đại mà bỏ qua cách loader xử lý.
+Older examples may use `spring.profiles: production` to select documents. With modern Spring Boot Config Data, use `spring.config.activate.on-profile` per the [Config Data Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-Config-Data-Migration-Guide). Do not mix legacy and modern syntax without checking how the loader handles them.
 
-Một file YAML hợp lệ về cú pháp cũng chưa đủ. `@PropertySource` thông thường không phải đường nạp hỗ trợ YAML nhiều tài liệu và activation như Config Data. Cần dùng đúng cơ chế cấu hình của ứng dụng.
+Syntactically valid YAML alone is not enough. Standard `@PropertySource` is not a loader that supports multi-document YAML and profile activation the way Config Data does. Use the application's proper configuration mechanism.
 
-## 10. Giữ thiết kế profile rõ ràng trong triển khai Kubernetes
+## 10. Keeping Profile Design Clear in Kubernetes Deployments
 
-Nên đặt phần chung trước, mỗi biến thể có điều kiện rõ ràng và các khóa override có chủ đích. Chỉ tạo thêm một tài liệu khi nó đại diện cho một điều kiện cấu hình cần giải thích.
+Place shared settings first, give each variant an explicit condition, and keep override keys intentional. Add a new document only when it represents a configuration condition worth explaining.
 
-Profile là cơ chế lựa chọn cấu hình, không phải ranh giới bảo mật. Người có quyền đọc ConfigMap có thể đọc cả chuỗi, kể cả tài liệu production không được chọn trong Pod của họ. Không cất mật khẩu hoặc token trong một phần YAML rồi dựa vào profile để che giấu chúng.
+Profiles are a configuration-selection mechanism, not a security boundary. Anyone permitted to read the ConfigMap can read the entire string, including production documents not selected in their Pod. Never store passwords or tokens in a YAML section and rely on profiles to hide them.
 
-Cũng không xem thay `SPRING_PROFILES_ACTIVE` trong Deployment là cách đổi profile tức thì của mọi tiến trình đang chạy. Việc thay Pod template cần đi qua triển khai instance mới. Với các bean được chọn theo profile, nên xác định tập profile khi tạo ApplicationContext thay vì giả định một thông báo refresh sẽ tổ chức lại toàn bộ ứng dụng.
+Likewise, do not treat editing `SPRING_PROFILES_ACTIVE` in a Deployment as an instant profile switch for all running processes. Changing the Pod template must roll out new instances. For profile-conditional beans, determine the profile set when creating the `ApplicationContext` rather than assuming a refresh notification will reorganize the entire application.
 
-Configuration Watcher có thể hỗ trợ đường cập nhật cấu hình được thiết kế riêng; nó không thay thế việc xác định profile và cơ chế ưu tiên. DiscoveryClient, LoadBalancer và health check cũng không quyết định tài liệu YAML nào thắng.
+Configuration Watcher can support a purpose-built configuration update path; it does not replace defining profiles and precedence rules. DiscoveryClient, LoadBalancer, and health checks also do not decide which YAML document wins.
 
-Một giá trị cấu hình có thể giải thích được cần trả lời bốn câu hỏi: **nội dung được nạp từ đâu, profile nào đang hoạt động, tài liệu nào khớp và nguồn nào cuối cùng cung cấp giá trị hiệu lực**. Khi trả lời được cả bốn, YAML nhiều tài liệu trở thành cách tổ chức cấu hình có thể kiểm chứng cho cùng một ứng dụng ở nhiều môi trường.
+An explainable configuration value should answer four questions: **where the content was loaded from, which profiles are active, which documents matched, and which source ultimately supplied the effective value**. Once all four can be answered, multi-document YAML becomes a verifiable way to organize configuration for one application across multiple environments.

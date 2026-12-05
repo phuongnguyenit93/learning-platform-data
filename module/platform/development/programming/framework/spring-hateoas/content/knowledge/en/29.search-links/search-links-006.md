@@ -1,35 +1,35 @@
-# Search sort
+# Search Sort
 
-Spring Data REST công bố các phương thức truy vấn của repository dưới dạng search resources. Mỗi phương thức tìm kiếm có một link riêng trong resource `search`; client theo link đó để thực hiện truy vấn. Nếu finder method hỗ trợ phân trang, client còn có thể gửi tiêu chí sắp xếp qua tham số `sort`.
+Spring Data REST exposes repository query methods as search resources. Each search method has its own link under the `search` resource; clients follow that link to run the query. When a finder method supports pagination, clients can also pass sorting criteria via the `sort` parameter.
 
-Khi xây dựng controller hoặc service tích hợp với các repository đã được Spring Data REST export, Spring Data REST cung cấp `RepositoryEntityLinks` để tạo link tới search resource. Các overload nhận `Sort` hoặc `Pageable` giúp đưa tiêu chí sắp xếp vào link được tạo. Nhờ vậy, link công bố cho client đã thể hiện thứ tự kết quả mong muốn và vẫn tuân theo mapping repository mà Spring Data REST quản lý.
+When building controllers or services that integrate with repositories exported by Spring Data REST, Spring Data REST provides `RepositoryEntityLinks` to build links to search resources. Overloads accepting `Sort` or `Pageable` embed sorting criteria into the generated link. As a result, links advertised to clients already carry the desired result ordering while still adhering to the repository mappings managed by Spring Data REST.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích search resource và query method resource trong Spring Data REST.
-- Khai báo finder method hỗ trợ `Pageable` để cho phép sắp xếp kết quả tìm kiếm.
-- Dùng `RepositoryEntityLinks.linkToSearchResource()` để tạo link cho một finder cụ thể.
-- Dùng `linksToSearchResources()` để lấy link của tất cả finder trong repository.
-- Truyền `Sort` hoặc `Pageable` để pre-expand thông tin sort trong link.
-- Kiểm tra relation, URI template và kết quả sort của query method resource.
-- Nhận biết các giới hạn khi sắp xếp theo thuộc tính domain.
+- Explain search resources and query method resources in Spring Data REST.
+- Declare finder methods accepting `Pageable` to enable sorting search results.
+- Use `RepositoryEntityLinks.linkToSearchResource()` to create a link to a specific finder.
+- Use `linksToSearchResources()` to retrieve links for all finders in a repository.
+- Pass `Sort` or `Pageable` to pre-expand sorting information in links.
+- Verify the relation, URI template, and sorting results of a query method resource.
+- Recognize the limitations when sorting by domain properties.
 
-## Search resource và query method resource
+## Search resources and query method resources
 
-Spring Data REST tạo collection resource cho repository được export. Nếu repository có các query method được export, collection resource cung cấp link `search` tới search resource. Search resource trả về danh sách link tới từng query method resource. Search resource và query method resource là tài nguyên chỉ đọc, được truy cập bằng HTTP `GET`.
+Spring Data REST creates a collection resource for an exported repository. If the repository has exported query methods, the collection resource exposes a `search` link pointing to the search resource. The search resource returns a list of links to each query method resource. Search resources and query method resources are read-only resources accessed via HTTP `GET`.
 
-Luồng điều hướng có dạng:
+The navigation flow looks like this:
 
 ```mermaid
 flowchart TD
     A["Collection resource /orders"] -->|"search"| B["Search resource /orders/search"]
     B -->|"byStatus"| C["Query method resource /orders/search/by-status"]
-    C -->|"GET + query parameters"| D["Kết quả tìm kiếm"]
+    C -->|"GET + query parameters"| D["Search results"]
 ```
 
-Ví dụ repository có finder tìm đơn hàng theo trạng thái:
+Example repository with a finder searching orders by status:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -51,22 +51,22 @@ public interface OrderRepository
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Repository được export tại collection resource `/orders`.
-- Search resource nằm tại `/orders/search`.
-- `@RestResource(path = "by-status", rel = "byStatus")` đặt path và relation của finder.
-- Finder trả về `Page<Order>` và nhận `Pageable`, do đó query method resource hỗ trợ phân trang và sort.
-- `@Param("status")` công bố tên query parameter dùng để truyền trạng thái.
+- The repository is exported at the `/orders` collection resource.
+- The search resource is located at `/orders/search`.
+- `@RestResource(path = "by-status", rel = "byStatus")` sets the path and relation of the finder.
+- The finder returns `Page<Order>` and takes `Pageable`, so the query method resource supports pagination and sorting.
+- `@Param("status")` publishes the query parameter name used to pass the status.
 
-Client có thể khám phá finder từ search resource thay vì tự suy ra path:
+Clients can discover the finder from the search resource instead of guessing the path:
 
 ```http
 GET /orders/search
 Accept: application/hal+json
 ```
 
-Response HAL minh họa:
+Illustrative HAL response:
 
 ```json
 {
@@ -79,50 +79,50 @@ Response HAL minh họa:
 }
 ```
 
-Tên relation và path trong response đến từ mapping của repository. URI template cho biết client có thể cung cấp `status`, `page`, `size` và `sort`. Hình thức template cụ thể phụ thuộc các tham số finder và cấu hình Spring Data REST.
+Relation names and paths in the response come from repository mappings. The URI template tells the client it can supply `status`, `page`, `size`, and `sort`. The exact template structure depends on finder parameters and Spring Data REST configuration.
 
-## Cú pháp sort cho query method resource
+## Sort syntax for query method resources
 
-Với finder hỗ trợ phân trang, Spring Data REST nhận các tham số:
+For finders supporting pagination, Spring Data REST accepts the following parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `page` | Số trang, bắt đầu từ `0` |
-| `size` | Số phần tử mỗi trang |
-| `sort` | Một hoặc nhiều tiêu chí sắp xếp |
+| `page` | Page number, starting at `0` |
+| `size` | Number of items per page |
+| `sort` | One or more sorting criteria |
 
-Một tiêu chí sort có dạng `property,direction`, trong đó direction là `asc` hoặc `desc`. Ví dụ:
+A sort criterion has the form `property,direction`, where direction is `asc` or `desc`. For example:
 
 ```http
 GET /orders/search/by-status?status=NEW&sort=createdAt,desc
 ```
 
-Có thể gửi nhiều tham số `sort` để sắp xếp theo nhiều thuộc tính:
+You can send multiple `sort` parameters to sort by multiple properties:
 
 ```http
 GET /orders/search/by-status?status=NEW&sort=createdAt,desc&sort=id,asc
 ```
 
-Ví dụ trên sắp xếp đơn hàng mới nhất trước. Nếu nhiều đơn hàng có cùng thời điểm tạo, `id` tăng dần được dùng làm tiêu chí phụ để tạo thứ tự ổn định hơn.
+The example above orders newest orders first. If multiple orders share the same creation timestamp, ascending `id` serves as a tie-breaker to produce a more stable order.
 
-Query method phải hỗ trợ `Pageable` để Spring Data REST công bố khả năng phân trang và các tham số `page`, `size`, `sort`. Một finder chỉ nhận tham số tìm kiếm thông thường và trả `List<T>` không tự động có hợp đồng phân trang/sort này.
+The query method must accept `Pageable` for Spring Data REST to advertise pagination and the `page`, `size`, and `sort` parameters. A finder that only takes plain search parameters and returns `List<T>` does not automatically get this pagination/sorting contract.
 
-## Tạo link tìm kiếm có sort bằng RepositoryEntityLinks
+## Creating sorted search links with RepositoryEntityLinks
 
-`RepositoryEntityLinks` là thành phần của Spring Data REST, triển khai `EntityLinks` và hiểu mapping của các repository được export. Dùng nó khi cần tạo link tới tài nguyên do Spring Data REST quản lý, đặc biệt là search resources.
+`RepositoryEntityLinks` is a Spring Data REST component that implements `EntityLinks` and understands mappings of exported repositories. Use it when creating links to resources managed by Spring Data REST, especially search resources.
 
-Spring Data REST cung cấp hai nhóm phương thức:
+Spring Data REST provides two groups of methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| `linkToSearchResource(type, relation)` | Link tới finder có relation được chỉ định |
-| `linkToSearchResource(type, relation, Sort)` | Link tới finder, pre-expand các biến sort nếu finder hỗ trợ |
-| `linkToSearchResource(type, relation, Pageable)` | Link tới finder, pre-expand thông tin phân trang và sort nếu có |
-| `linksToSearchResources(type)` | Tập hợp link tới tất cả finder được export |
-| `linksToSearchResources(type, Sort)` | Tập hợp link finder với thông tin sort được pre-expand nếu áp dụng |
-| `linksToSearchResources(type, Pageable)` | Tập hợp link finder với thông tin phân trang và sort được pre-expand nếu áp dụng |
+| `linkToSearchResource(type, relation)` | Link to the finder with the specified relation |
+| `linkToSearchResource(type, relation, Sort)` | Link to the finder, pre-expanding sort variables if the finder supports them |
+| `linkToSearchResource(type, relation, Pageable)` | Link to the finder, pre-expanding pagination and sort info if available |
+| `linksToSearchResources(type)` | Collection of links to all exported finders |
+| `linksToSearchResources(type, Sort)` | Collection of finder links with sort info pre-expanded where applicable |
+| `linksToSearchResources(type, Pageable)` | Collection of finder links with pagination and sort info pre-expanded where applicable |
 
-Ví dụ tạo link tới finder `byStatus` với đơn hàng mới nhất trước:
+Example creating a link to the `byStatus` finder ordered newest first:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -155,13 +155,13 @@ class OrderSearchLinks {
 }
 ```
 
-`LinkRelation.of("byStatus")` phải khớp với relation mà finder công bố qua `@RestResource(rel = "byStatus")`. `Sort` mô tả thứ tự mong muốn; `RepositoryEntityLinks` dùng metadata repository để tìm search resource và tạo URI theo mapping hiện hành.
+`LinkRelation.of("byStatus")` must match the relation published by the finder via `@RestResource(rel = "byStatus")`. `Sort` describes the desired order; `RepositoryEntityLinks` uses repository metadata to look up the search resource and generate a URI matching the active mappings.
 
-Relation truyền vào phải ánh xạ tới một finder được export. Nếu finder bị ẩn hoặc relation không khớp mapping, link search tương ứng không thể được tạo như mong muốn. Một số overload được đánh dấu nullable trong API; hãy kiểm tra chữ ký của phiên bản Spring Data REST đang dùng và xử lý kết quả nullable trước khi thêm link vào model. Lỗi thường gặp là truyền tên method Java như `findByStatus` trong khi relation đã được tùy chỉnh thành `byStatus`.
+The passed relation must map to an exported finder. If the finder is hidden or the relation does not match a mapping, the corresponding search link cannot be generated as intended. Some overloads are annotated as nullable in the API; check the signatures for your Spring Data REST version and handle nullable results before adding links to models. A common mistake is passing the Java method name such as `findByStatus` when the relation has been customized to `byStatus`.
 
-### Dependency và bean RepositoryEntityLinks
+### Dependencies and the RepositoryEntityLinks bean
 
-Với ứng dụng Spring Boot dùng Spring Data REST và JPA, có thể thêm các starter tương ứng:
+For a Spring Boot application using Spring Data REST and JPA, add the corresponding starters:
 
 ```groovy
 dependencies {
@@ -170,13 +170,13 @@ dependencies {
 }
 ```
 
-Spring Boot auto-configure Spring Data REST và cung cấp `RepositoryEntityLinks` trong application context. Có thể inject bean này qua constructor như ví dụ trên. Nếu dùng một Spring Data store khác, thay starter JPA bằng starter của store đó.
+Spring Boot auto-configures Spring Data REST and provides `RepositoryEntityLinks` in the application context. You can inject this bean via constructor injection as shown above. If using a different Spring Data store, replace the JPA starter with the starter for that store.
 
-## Pre-expand sort có nghĩa là gì?
+## What does pre-expanding sort mean?
 
-Một link tới query method resource có thể là URI template vì finder cần tham số tìm kiếm hoặc tham số phân trang. Khi truyền `Sort` vào `linkToSearchResource()`, Spring Data REST dùng đối tượng sort để pre-expand các template variable tương ứng nếu có.
+A link to a query method resource can be a URI template because the finder accepts search or pagination parameters. When passing `Sort` to `linkToSearchResource()`, Spring Data REST uses the sort object to pre-expand the corresponding template variables if present.
 
-Ví dụ sort:
+Sort example:
 
 ```java
 Sort sort = Sort.by(
@@ -191,7 +191,7 @@ Link link = entityLinks.linkToSearchResource(
 );
 ```
 
-Với finder có tham số `status`, link vẫn có thể là template cho giá trị `status`, trong khi các chỉ thị sort đã được đưa vào URI. Response có thể có hình thức tương tự:
+For a finder taking a `status` parameter, the link can remain a template for the `status` value while sort directives are already baked into the URI. The response may look similar to:
 
 ```json
 {
@@ -204,13 +204,13 @@ Với finder có tham số `status`, link vẫn có thể là template cho giá 
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc, không phải chuỗi URI cố định cho mọi phiên bản hoặc cấu hình. Thứ tự tham số, cách encode dấu phẩy và các biến còn lại phụ thuộc template variable provider và cấu hình Spring Data REST. Hãy kiểm tra `href` thực tế trong ứng dụng.
+This is a structural illustration, not a fixed URI string across all versions or configurations. Parameter ordering, comma percent-encoding, and remaining variables depend on template variable providers and Spring Data REST configuration. Check the actual `href` produced in your application.
 
-Pre-expand sort giúp server công bố thứ tự đã chọn trong link. Client vẫn cần cung cấp các biến tìm kiếm còn thiếu như `status`; nó không phải gửi lại sort đã được đưa vào link. Nếu API muốn client tự chọn sort động, có thể công bố template chưa pre-expand bằng phương thức không nhận `Sort`.
+Pre-expanding sort lets the server advertise a preselected order in the link. The client still supplies missing search variables such as `status`; it does not need to resend the sort already included in the link. If the API wants clients to pick sort criteria dynamically, advertise an unexpanded template using the overload without `Sort`.
 
-## Dùng Pageable khi cần cả page, size và sort
+## Using Pageable when page, size, and sort are all needed
 
-Nếu muốn tạo link đã xác định cả trang, kích thước trang và thứ tự sắp xếp, dùng overload nhận `Pageable`:
+If you want to create a link with a predetermined page, page size, and sort order, use the overload accepting `Pageable`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -233,13 +233,13 @@ Link firstPage = entityLinks.linkToSearchResource(
 );
 ```
 
-Overload `Pageable` hữu ích khi link cần mang theo một trạng thái truy vấn đầy đủ hơn. Nó pre-expand các template variable phân trang và sort mà finder hỗ trợ. Các tham số finder như `status` vẫn có thể là biến template để client cung cấp.
+The `Pageable` overload is useful when a link needs to carry fuller query state. It pre-expands the pagination and sort template variables supported by the finder. Finder parameters such as `status` can still remain template variables for the client to fill in.
 
-Nếu chỉ muốn gắn thứ tự sort mà không cố định trang và kích thước trang, overload nhận `Sort` diễn đạt ý định rõ hơn. Nếu muốn link cho trang đầu với size cụ thể và sort cụ thể, dùng `Pageable`.
+If you only want to attach a sort order without fixing the page or page size, the `Sort` overload expresses intent more clearly. If you want a link to the first page with a specific size and sort, use `Pageable`.
 
-## Lấy tất cả search links đã gắn sort
+## Retrieving all sorted search links
 
-Một repository có thể có nhiều finder:
+A repository can have multiple finders:
 
 ```java
 @RestResource(path = "by-status", rel = "byStatus")
@@ -252,7 +252,7 @@ Page<Order> findByCustomerEmail(
 );
 ```
 
-Nếu muốn công bố mọi search link của repository cùng một tiêu chí sort, dùng `linksToSearchResources()`:
+If you want to advertise all search links of a repository with the same sort criterion, use `linksToSearchResources()`:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -278,13 +278,13 @@ class OrderSearchNavigation {
 }
 ```
 
-Kết quả là `Links` chứa các link tới những finder được export của `OrderRepository`. Những finder hỗ trợ sort có thể được pre-expand theo sort được truyền vào; finder không có khả năng phân trang/sort không tự có thêm khả năng đó chỉ vì caller truyền `Sort`.
+The result is a `Links` instance containing links to the exported finders of `OrderRepository`. Finders supporting sort can be pre-expanded with the provided sort; finders lacking pagination/sort capability do not gain it merely because the caller passed `Sort`.
 
-Nếu chỉ cần một finder, dùng `linkToSearchResource()` sẽ diễn đạt rõ relation cần tìm và tránh phải lọc lại toàn bộ tập link.
+If you only need a single finder, `linkToSearchResource()` states the target relation clearly and avoids filtering the entire link set afterward.
 
-## Đưa search links vào representation
+## Adding search links to a representation
 
-Có thể gắn search links vào một representation của ứng dụng, chẳng hạn một trang điều hướng đơn hàng:
+You can attach search links to an application representation, such as an order navigation page:
 
 ```java
 import java.util.List;
@@ -320,21 +320,21 @@ class OrderNavigationController {
 }
 ```
 
-Representation trên chỉ minh họa việc gắn các link finder vào một resource điều hướng. Trong ứng dụng thực tế, có thể dùng một model riêng chứa mô tả các lựa chọn tìm kiếm và thêm các link vào model đó. Controller này không thay thế search resource do Spring Data REST tự xuất bản; nó chỉ tái sử dụng link tới các finder đã được export.
+This representation merely illustrates attaching finder links to a navigation resource. In a real application, you can use a dedicated model describing search options and add links to that model. This controller does not replace the search resource published automatically by Spring Data REST; it reuses links to the exported finders.
 
-## Cấu hình và giới hạn của finder
+## Finder configuration and limitations
 
-Để search sort hoạt động, cần kiểm tra các điều kiện:
+For search sorting to work, check the following requirements:
 
-1. Repository được Spring Data REST export.
-2. Finder method được export và có relation đúng.
-3. Finder nhận `Pageable` hoặc có khả năng phân trang tương đương.
-4. Thuộc tính dùng trong `Sort` là property hợp lệ của domain model.
-5. Repository implementation hỗ trợ truy vấn phân trang và sắp xếp.
+1. The repository is exported by Spring Data REST.
+2. The finder method is exported and has the right relation.
+3. The finder accepts `Pageable` or an equivalent pagination mechanism.
+4. Properties used in `Sort` are valid domain model properties.
+5. The repository implementation supports paginated and sorted queries.
 
-Spring Data REST cho phép tùy chỉnh path và relation qua `@RestResource`. Nếu method được đánh dấu `exported = false`, finder không xuất hiện trong search resource và `RepositoryEntityLinks` không thể tạo link tới finder đó.
+Spring Data REST lets you customize paths and relations via `@RestResource`. If a method is annotated with `exported = false`, the finder does not appear in the search resource and `RepositoryEntityLinks` cannot create a link to it.
 
-Ví dụ:
+Example:
 
 ```java
 @RestResource(path = "by-status", rel = "byStatus")
@@ -344,41 +344,41 @@ Page<Order> findByStatus(
 );
 ```
 
-Nếu bỏ `Pageable`:
+If `Pageable` is omitted:
 
 ```java
 @RestResource(path = "by-status", rel = "byStatus")
 List<Order> findByStatus(@Param("status") String status);
 ```
 
-Finder thứ hai không khai báo khả năng phân trang qua `Pageable`, vì vậy không nên kỳ vọng query method resource có đầy đủ tham số `page`, `size` và `sort`. Chọn kiểu trả về và chữ ký method theo khả năng mà API cần công bố.
+The second finder does not declare pagination capability via `Pageable`, so you should not expect the query method resource to expose `page`, `size`, and `sort` parameters. Choose the return type and method signature according to the capabilities the API needs to advertise.
 
-### Chỉ cho phép sort theo property phù hợp
+### Allow sorting only on appropriate properties
 
-Spring Data REST dùng tên property trong domain model để tạo sort. Có thể sắp xếp theo property cấp cao nhất và property lồng nhau bằng property path. Không thể dùng một association link như thể nó là trường scalar có thể sort.
+Spring Data REST uses domain model property names to build sorts. You can sort by top-level properties and nested properties using property paths. You cannot use an association link as if it were a sortable scalar field.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/search/by-status?status=NEW&sort=createdAt,desc
 ```
 
-Nếu `customer` là association tới một resource khác, không nên mặc định `sort=customer,asc` sẽ sắp xếp theo nội dung của resource liên kết. Nếu cần sort theo thuộc tính của đối tượng liên quan, xác định property path được persistence layer hỗ trợ và kiểm tra truy vấn thực tế.
+If `customer` is an association to another resource, do not assume `sort=customer,asc` will sort by the linked resource's content. If you need to sort by a property on a related object, specify a property path supported by the persistence layer and verify the generated query.
 
-Đối với API công khai, nên giới hạn các property được hỗ trợ sort và tài liệu hóa chúng. Điều này giúp tránh để client phụ thuộc vào tên field nội bộ hoặc yêu cầu database sắp xếp trên các cột không phù hợp.
+For public APIs, restrict and document the properties supported for sorting. This avoids coupling clients to internal field names or letting clients ask the database to sort on unsuitable columns.
 
-## Kiểm thử search sort
+## Testing search sort
 
-Kiểm thử tích hợp nên xác nhận search resource công bố finder, query method resource nhận nhiều tiêu chí sort và kết quả được trả theo thứ tự mong muốn.
+Integration tests should verify that the search resource advertises the finder, the query method resource accepts multiple sort criteria, and results come back in the expected order.
 
-Ví dụ request tìm đơn hàng theo trạng thái:
+Example request finding orders by status:
 
 ```http
 GET /orders/search/by-status?status=NEW&sort=createdAt,desc&sort=id,asc
 Accept: application/hal+json
 ```
 
-Kiểm thử search resource có thể xác nhận relation finder:
+Testing the search resource can verify the finder relation:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -408,28 +408,28 @@ class OrderSearchResourceTest {
 }
 ```
 
-Để kiểm tra sort thực sự, chuẩn bị một số đơn hàng có `createdAt` khác nhau và gọi query method resource với hai tham số `sort`. Sau đó xác nhận phần tử đầu tiên có thời điểm tạo mới nhất; nếu thời điểm bằng nhau, xác nhận thứ tự theo `id`. Dữ liệu kiểm thử cần được cô lập hoặc xóa sau mỗi test để tránh phụ thuộc thứ tự chạy.
+To verify actual sorting, seed several orders with distinct `createdAt` timestamps and call the query method resource with two `sort` parameters. Then assert that the first item has the newest creation timestamp; when timestamps match, assert ordering by `id`. Test data should be isolated or cleaned up after each test to avoid order-dependent failures.
 
-Khi kiểm tra link được tạo bởi `RepositoryEntityLinks`, nên phân tích URI và query parameters thay vì so sánh toàn bộ chuỗi `href`. Cách này tránh test bị phụ thuộc thứ tự tham số hoặc cách percent-encode dấu phẩy.
+When verifying links generated by `RepositoryEntityLinks`, parse the URI and query parameters instead of comparing the full `href` string. This keeps tests resilient to changes in parameter ordering or comma percent-encoding.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Finder không nhận `Pageable` nhưng kỳ vọng có sort | Query method resource không công bố khả năng phân trang/sort như mong đợi | Thêm `Pageable` và kiểu trả về `Page<T>` hoặc kiểu hỗ trợ phù hợp |
-| Dùng tên method Java thay cho relation tùy chỉnh | `linkToSearchResource()` không tìm thấy finder | Truyền `LinkRelation` khớp `@RestResource(rel = "...")` |
-| Tự ghép path `/search/...` | Link hỏng khi đổi repository path hoặc finder path | Dùng `RepositoryEntityLinks` |
-| Nghĩ truyền `Sort` sẽ tạo sort cho mọi finder | Finder không hỗ trợ paging/sort vẫn không có khả năng đó | Kiểm tra chữ ký finder và URI template được công bố |
-| Nhầm overload `Sort` với `Pageable` | Link thiếu trạng thái page hoặc size mong muốn | Dùng `Sort` cho thứ tự; dùng `Pageable` khi cần cả page, size và sort |
-| Bỏ qua kết quả nullable của `linkToSearchResource()` | Có thể thêm link null hoặc gây lỗi runtime | Kiểm tra relation và xử lý trường hợp finder không được export |
-| Sort theo association như sort một field thông thường | Query có thể lỗi hoặc không mang nghĩa mong muốn | Dùng property path được hỗ trợ và xác minh truy vấn |
-| So sánh toàn bộ href trong test | Test dễ vỡ khi thứ tự/encoding query thay đổi | Parse URI và kiểm tra từng query parameter |
+| Finder does not accept `Pageable` but sorting is expected | Query method resource does not advertise pagination/sort as expected | Add `Pageable` and return `Page<T>` or another supported type |
+| Passing the Java method name instead of the custom relation | `linkToSearchResource()` does not find the finder | Pass a `LinkRelation` matching `@RestResource(rel = "...")` |
+| Concatenating `/search/...` paths manually | Links break when repository or finder paths change | Use `RepositoryEntityLinks` |
+| Assuming passing `Sort` enables sorting for every finder | Finders without paging/sort still lack that capability | Check finder signature and advertised URI template |
+| Confusing the `Sort` and `Pageable` overloads | Links lack the desired page or size state | Use `Sort` for ordering only; use `Pageable` when page, size, and sort are all needed |
+| Ignoring nullable results from `linkToSearchResource()` | May add a null link or cause a runtime error | Verify the relation and handle cases where the finder is not exported |
+| Sorting by an association like a normal field | Query may fail or behave unexpectedly | Use a supported property path and verify the query |
+| Comparing the entire `href` string in tests | Tests become brittle when query order or encoding changes | Parse the URI and assert on individual query parameters |
 
-## Ghi nhớ
+## Key takeaways
 
-Spring Data REST tạo search resource để client khám phá các finder được export. Finder nhận `Pageable` có thể hỗ trợ `page`, `size` và nhiều tham số `sort`. `RepositoryEntityLinks.linkToSearchResource()` tạo link tới một finder theo domain type và relation; overload nhận `Sort` pre-expand thứ tự sắp xếp, còn overload nhận `Pageable` có thể pre-expand cả thông tin phân trang. `linksToSearchResources()` tạo link cho tất cả finder của repository. Hãy dùng relation đúng với `@RestResource`, kiểm tra finder có hỗ trợ phân trang, giới hạn property sort hợp lệ và kiểm thử query parameters trên link thực tế.
+Spring Data REST creates a search resource so clients can discover exported finders. Finders accepting `Pageable` can support `page`, `size`, and multiple `sort` parameters. `RepositoryEntityLinks.linkToSearchResource()` creates a link to a finder by domain type and relation; the `Sort` overload pre-expands the sort order, while the `Pageable` overload can also pre-expand pagination parameters. `linksToSearchResources()` creates links for all finders of a repository. Match the relation with `@RestResource`, verify the finder supports pagination, restrict sortable properties to valid ones, and test query parameters on the generated links.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data REST – Repository resources and search resources](https://docs.spring.io/spring-data/rest/reference/repository-resources.html)
 - [Spring Data REST – Programmatic links](https://docs.spring.io/spring-data/rest/reference/integration.html)

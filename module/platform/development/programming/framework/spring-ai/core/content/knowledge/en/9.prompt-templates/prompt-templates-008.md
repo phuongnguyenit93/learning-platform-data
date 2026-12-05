@@ -1,16 +1,16 @@
-# Xử lý dấu ngoặc trong JSON, mã nguồn và văn bản mẫu
+# Handling Braces in JSON, Source Code, and Template Text
 
-Spring AI sử dụng template để chèn dữ liệu động vào prompt. Với renderer mặc định, các cặp dấu ngoặc nhọn { và } được dùng để nhận diện biến. Quy tắc này thuận tiện cho những mẫu như “Xin chào {name}”, nhưng có thể xung đột với JSON, mã Java, biểu thức hoặc tài liệu kỹ thuật vốn dùng chính các dấu ngoặc đó như ký tự văn bản.
+Spring AI uses templates to inject dynamic data into prompts. With the default renderer, curly brace pairs { and } are used to identify variables. This convention works well for templates like "Hello {name}", but it can conflict with JSON, Java code, expressions, or technical documents that use those same braces as literal characters.
 
-Ví dụ, một prompt yêu cầu model trả JSON có thể chứa { "status": "ok" }. Nếu gửi nguyên văn nội dung này qua PromptTemplate với renderer mặc định, template engine có thể hiểu phần trong ngoặc nhọn là biểu thức template thay vì JSON cần giữ nguyên. Cách xử lý phù hợp là chọn delimiter khác cho biến, truyền khối văn bản phức tạp như một giá trị dữ liệu, hoặc tắt render khi prompt đã hoàn chỉnh.
+For example, a prompt asking the model to return JSON might contain { "status": "ok" }. If this text is sent verbatim through PromptTemplate with the default renderer, the template engine may treat the content inside curly braces as a template expression rather than JSON to preserve. Appropriate solutions include choosing different variable delimiters, passing complex text blocks as data values, or disabling rendering when a prompt is already complete.
 
-## 1. Vì sao dấu ngoặc nhọn gây xung đột?
+## 1. Why Do Curly Braces Cause Conflicts?
 
-PromptTemplate sử dụng TemplateRenderer để thay thế biến trong mẫu. Renderer mặc định của Spring AI là StTemplateRenderer, dựa trên StringTemplate. Trong cấu hình mặc định, biến được viết bằng cặp { và }:
+PromptTemplate uses a TemplateRenderer to substitute variables in a template. Spring AI's default renderer is StTemplateRenderer, based on StringTemplate. Under the default configuration, variables are written with { and }:
 
 ~~~java
 PromptTemplate template = new PromptTemplate(
-    "Xin chào {name}. Hãy giải thích {topic} bằng tiếng Việt."
+    "Hello {name}. Please explain {topic} in Vietnamese."
 );
 
 String prompt = template.render(Map.of(
@@ -19,16 +19,16 @@ String prompt = template.render(Map.of(
 ));
 ~~~
 
-Kết quả được render:
+The rendered output:
 
 ~~~text
-Xin chào Lan. Hãy giải thích dependency injection bằng tiếng Việt.
+Hello Lan. Please explain dependency injection in Vietnamese.
 ~~~
 
-Đây là cú pháp dễ đọc khi nội dung mẫu chủ yếu là văn bản tự nhiên. Nhưng JSON và nhiều ngôn ngữ lập trình cũng dùng {}:
+This syntax is easy to read when template content is mostly natural text. However, JSON and many programming languages also use {}:
 
 ~~~text
-Hãy trả lời theo cấu trúc JSON:
+Please respond using this JSON structure:
 {
   "name": "string",
   "active": true,
@@ -36,13 +36,13 @@ Hãy trả lời theo cấu trúc JSON:
 }
 ~~~
 
-Khi renderer mặc định phân tích đoạn này, các dấu ngoặc JSON có thể bị hiểu là dấu phân cách biểu thức template. Tùy nội dung, quá trình render có thể báo lỗi cú pháp template hoặc hiểu tên thuộc tính như biến cần truyền. Việc dùng Java text block, chuỗi nhiều dòng hay đọc prompt từ file không tự loại bỏ xung đột này: renderer vẫn phân tích nội dung template.
+When the default renderer parses this block, JSON braces may be interpreted as template expression delimiters. Depending on the content, rendering may throw a template syntax error or treat property names as variables that need to be supplied. Using Java text blocks, multi-line strings, or reading prompts from files does not automatically avoid this conflict: the renderer still parses the template content.
 
-## 2. Cách 1: Đổi delimiter của StTemplateRenderer
+## 2. Approach 1: Changing StTemplateRenderer Delimiters
 
-Đây là cách phù hợp khi một template cần chứa nhiều JSON, mã nguồn hoặc văn bản có dấu ngoặc nhọn. Spring AI cho phép cấu hình ký tự bắt đầu và kết thúc của biến qua StTemplateRenderer.Builder.
+This approach is suitable when a template must contain significant JSON, source code, or text with curly braces. Spring AI lets you configure the start and end characters for variables through StTemplateRenderer.Builder.
 
-Ví dụ dùng « và » làm delimiter:
+Example using « and » as delimiters:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -53,31 +53,31 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
 PromptTemplate template = PromptTemplate.builder()
     .renderer(renderer)
     .template("""
-        Bạn là trợ lý trích xuất dữ liệu.
-        Đọc yêu cầu và trả lời bằng một JSON object theo cấu trúc:
+        You are a data extraction assistant.
+        Read the request and respond with a JSON object matching this structure:
         {
           "customerName": "string",
           "orderId": "string",
           "isUrgent": true
         }
 
-        Yêu cầu cần xử lý:
+        Request to process:
         «request»
         """)
     .build();
 
 String prompt = template.render(Map.of(
-    "request", "Khách hàng Nguyễn An hỏi về đơn hàng ORD-2048."
+    "request", "Customer An Nguyen is asking about order ORD-2048."
 ));
 ~~~
 
-Sau khi render, phần JSON vẫn giữ nguyên dấu ngoặc nhọn, còn «request» được thay bằng nội dung đầu vào. Chọn delimiter ít xuất hiện trong JSON, mã nguồn và văn bản nghiệp vụ. Các ký tự « và » là ví dụ; dự án có thể chọn cặp ký tự khác miễn là hai ký tự phân biệt và không xuất hiện ngoài ý muốn trong mẫu.
+After rendering, the JSON portion retains its curly braces intact, while «request» is replaced with the input content. Choose delimiters that rarely appear in JSON, source code, and business text. The characters « and » are an example; a project can choose another character pair as long as the two characters are distinct and do not appear unintentionally in the template.
 
-Nếu template chứa mã Java với generic như Map<String, Integer>, cặp < và > cũng có thể gây xung đột khi được chọn làm delimiter. Khi prompt chứa nhiều ngôn ngữ hoặc cú pháp lồng nhau, hãy chọn delimiter hiếm gặp như « và » thay vì chọn dấu < và >.
+If a template contains Java code with generics such as Map<String, Integer>, the pair < and > can also cause conflicts if chosen as delimiters. When prompts contain multiple languages or nested syntax, pick uncommon delimiters like « and » instead of < and >.
 
-### 2.1. Cấu hình delimiter trên ChatClient
+### 2.1. Configuring Delimiters on ChatClient
 
-Khi tạo prompt qua API fluent của ChatClient, có thể cấu hình renderer cho một request:
+When building prompts via ChatClient's fluent API, you can configure a renderer for a single request:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -88,21 +88,21 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
 String answer = chatClient.prompt()
     .user(user -> user
         .text("""
-            Hãy phân tích đoạn JSON sau và nêu các trường quan trọng:
+            Analyze the following JSON snippet and list the important fields:
             {
               "orderId": "ORD-2048",
               "status": "SHIPPED"
             }
 
-            Câu hỏi: «question»
+            Question: «question»
             """)
-        .param("question", "Đơn hàng này đang ở trạng thái nào?"))
+        .param("question", "What is the current status of this order?"))
     .templateRenderer(renderer)
     .call()
     .content();
 ~~~
 
-Nếu mọi prompt của một client đều dùng cùng quy ước, có thể đặt renderer mặc định trên builder:
+If every prompt on a client follows the same convention, you can set a default renderer on the builder:
 
 ~~~java
 ChatClient jsonChatClient = ChatClient.builder(chatModel)
@@ -115,11 +115,11 @@ ChatClient jsonChatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Renderer được cấu hình trực tiếp trên request hoặc client áp dụng cho nội dung system/user do chuỗi gọi ChatClient tạo ra. Các template nội bộ của Advisor, ví dụ template của QuestionAnswerAdvisor, có cơ chế cấu hình riêng. Đổi delimiter trên ChatClient không tự động đổi delimiter trong template của Advisor.
+A renderer configured directly on a request or client applies to system/user content produced by the ChatClient call chain. Internal templates inside Advisors, such as QuestionAnswerAdvisor's template, have their own configuration mechanisms. Changing delimiters on ChatClient does not automatically change delimiters inside an Advisor's template.
 
-## 3. Cách 2: Truyền khối JSON hoặc mã nguồn như một biến
+## 3. Approach 2: Passing JSON or Code Blocks as a Variable
 
-Nếu chỉ có một vài đoạn JSON hoặc code cần giữ nguyên, có thể đặt chúng trong một biến rồi chèn biến đó vào template. Template chính vẫn dùng cú pháp {variable} mặc định, còn dấu ngoặc bên trong giá trị được truyền vào sẽ là dữ liệu được chèn.
+If there are only a few JSON or code blocks that need to stay intact, you can store them in a variable and insert that variable into the template. The main template keeps the default {variable} syntax, while braces inside the passed value are treated simply as inserted data.
 
 ~~~java
 String jsonExample = """
@@ -131,19 +131,19 @@ String jsonExample = """
     """;
 
 PromptTemplate template = new PromptTemplate("""
-    Giải thích ý nghĩa từng trường trong JSON sau:
+    Explain the meaning of each field in the following JSON:
     {jsonExample}
 
-    Câu hỏi: {question}
+    Question: {question}
     """);
 
 String prompt = template.render(Map.of(
     "jsonExample", jsonExample,
-    "question", "Trường items nên chứa loại dữ liệu nào?"
+    "question", "What kind of data should the items field hold?"
 ));
 ~~~
 
-Renderer phân tích template gốc và thay giá trị của biến vào vị trí tương ứng. Cách này giúp tách nội dung tĩnh phức tạp khỏi cấu trúc template. Cũng có thể áp dụng cho mã nguồn:
+The renderer parses the base template and substitutes the variable's value into the corresponding position. This approach separates complex static content from template structure. It can also be applied to source code:
 
 ~~~java
 String sourceCode = """
@@ -157,33 +157,33 @@ String sourceCode = """
     """;
 
 PromptTemplate template = new PromptTemplate("""
-    Hãy giải thích đoạn Java sau theo từng bước:
+    Please explain the following Java snippet step by step:
     {sourceCode}
 
-    Trọng tâm cần giải thích: {focus}
+    Focus area to explain: {focus}
     """);
 
 String prompt = template.render(Map.of(
     "sourceCode", sourceCode,
-    "focus", "Cách Map.merge cập nhật số lần xuất hiện"
+    "focus", "How Map.merge updates occurrence counts"
 ));
 ~~~
 
-Đây thường là lựa chọn tốt khi code hoặc JSON được tạo từ dữ liệu ứng dụng, được lưu trong file riêng hoặc được đọc từ một nguồn khác. Đừng nối dữ liệu người dùng trực tiếp vào chuỗi template trước khi render; truyền dữ liệu qua map hoặc tham số của ChatClient để giữ ranh giới giữa mẫu và giá trị.
+This is often a good option when code or JSON is generated from application data, stored in a separate file, or read from another source. Never concatenate user input directly into the template string before rendering; pass data via a map or ChatClient parameters to preserve the boundary between template and values.
 
-## 4. Cách 3: Dùng NoOpTemplateRenderer khi không cần thay biến
+## 4. Approach 3: Using NoOpTemplateRenderer When No Substitution Is Needed
 
-Nếu prompt đã hoàn chỉnh và không có biến template, có thể dùng NoOpTemplateRenderer. Renderer này trả lại nguyên văn chuỗi mẫu mà không phân tích dấu phân cách:
+If a prompt is already complete and has no template variables, you can use NoOpTemplateRenderer. This renderer returns the template string verbatim without parsing delimiters:
 
 ~~~java
 String promptText = """
-    Hãy đọc cấu trúc JSON sau:
+    Please read the following JSON structure:
     {
       "service": "spring-ai",
       "enabled": true
     }
 
-    Giải thích vai trò của từng thuộc tính.
+    Explain the role of each property.
     """;
 
 PromptTemplate template = PromptTemplate.builder()
@@ -194,27 +194,27 @@ PromptTemplate template = PromptTemplate.builder()
 String prompt = template.render();
 ~~~
 
-No-op có nghĩa là không thực hiện thay thế biến. Nếu template có {question} hoặc delimiter tùy chỉnh cần thay giá trị, renderer này sẽ giữ nguyên phần placeholder. Vì vậy, chỉ dùng nó khi nội dung đã hoàn chỉnh hoặc ứng dụng tự thực hiện bước thay thế có kiểm soát trước đó.
+No-op means no variable substitution is performed. If the template contains {question} or custom delimiters expecting replacement values, this renderer leaves those placeholders untouched. Therefore, only use it when the content is completely static or the application has already performed controlled substitution beforehand.
 
-Với ChatClient, cũng có thể dùng new NoOpTemplateRenderer() qua templateRenderer(...) hoặc defaultTemplateRenderer(...) nếu toàn bộ nội dung request đã hoàn chỉnh và không cần nội suy.
+With ChatClient, you can also pass new NoOpTemplateRenderer() via templateRenderer(...) or defaultTemplateRenderer(...) if the entire request content is already complete and needs no interpolation.
 
-## 5. Xử lý mã nguồn có nhiều loại dấu ngoặc
+## 5. Handling Source Code with Multiple Bracket Types
 
-Mã nguồn thường có nhiều ký tự có ý nghĩa đồng thời với template engine:
+Source code often contains multiple characters that simultaneously carry meaning for a template engine:
 
-| Cú pháp trong mã | Ví dụ | Rủi ro khi dùng delimiter mặc định {} |
+| Syntax in Code | Example | Risk When Using Default {} Delimiters |
 | --- | --- | --- |
-| Khối lệnh | if (valid) { ... } | Dấu ngoặc khối có thể bị phân tích như biểu thức template |
-| Class hoặc record | record User(String name) {} | Cặp ngoặc rỗng có thể làm template không hợp lệ |
-| Generic Java | Map<String, List<Integer>> | Không xung đột với {} nhưng có thể xung đột nếu chọn < và > làm delimiter |
-| JSON object | {"id": 10} | Dấu ngoặc nhọn xung đột trực tiếp với delimiter mặc định |
-| Placeholder thật | {className} | Cần được render thành giá trị |
+| Code block | if (valid) { ... } | Block braces may be parsed as a template expression |
+| Class or record | record User(String name) {} | Empty brace pair may render the template invalid |
+| Java generics | Map<String, List<Integer>> | Does not conflict with {}, but conflicts if < and > are chosen as delimiters |
+| JSON object | {"id": 10} | Curly braces conflict directly with default delimiters |
+| Actual placeholder | {className} | Must be rendered into a value |
 
-Ví dụ template yêu cầu giải thích một class Java có cả generic và block:
+Example template requesting an explanation of a Java class containing both generics and blocks:
 
 ~~~java
 String codeTemplate = """
-    Hãy giải thích class Java sau:
+    Please explain the following Java class:
 
     public class Repository<T, ID> {
         private final Map<ID, T> records = new HashMap<>();
@@ -224,7 +224,7 @@ String codeTemplate = """
         }
     }
 
-    Tên lớp cần tập trung: «className»
+    Class name to focus on: «className»
     """;
 
 PromptTemplate template = PromptTemplate.builder()
@@ -238,20 +238,20 @@ PromptTemplate template = PromptTemplate.builder()
 String prompt = template.render(Map.of("className", "Repository"));
 ~~~
 
-Đổi delimiter giúp giữ nguyên cả dấu ngoặc khối và dấu < > của generic. Với các prompt dài chứa nhiều ngôn ngữ, nên chọn một cặp delimiter thống nhất cho cả bộ template và ghi rõ quy ước trong tài liệu dự án.
+Changing delimiters preserves both block curly braces and generic < > angle brackets intact. For long prompts spanning multiple languages, choose one consistent delimiter pair across the template suite and document the convention clearly in project documentation.
 
-## 6. Dùng delimiter tùy chỉnh với ChatClient và PromptTemplate
+## 6. Using Custom Delimiters with ChatClient and PromptTemplate
 
-Hai API có thể dùng cùng một renderer:
+Both APIs can share the same renderer:
 
-| API | Cách cấu hình | Khi phù hợp |
+| API | Configuration Method | When Appropriate |
 | --- | --- | --- |
-| PromptTemplate | PromptTemplate.builder().renderer(renderer) | Tạo prompt hoặc message ở mức thấp, lưu template thành đối tượng riêng |
-| ChatClient cho một request | .templateRenderer(renderer) | Một request có JSON/code đặc biệt |
-| ChatClient.Builder | .defaultTemplateRenderer(renderer) | Mọi prompt trực tiếp của client dùng cùng delimiter |
-| Không render | new NoOpTemplateRenderer() | Prompt hoàn chỉnh, không có biến cần thay |
+| PromptTemplate | PromptTemplate.builder().renderer(renderer) | Creating prompts or messages at a low level, storing templates as separate objects |
+| ChatClient per request | .templateRenderer(renderer) | A specific request contains special JSON/code |
+| ChatClient.Builder | .defaultTemplateRenderer(renderer) | All direct prompts on the client use the same delimiters |
+| No rendering | new NoOpTemplateRenderer() | Prompt is complete with no variables to substitute |
 
-Ví dụ dùng một renderer chung:
+Example using a shared renderer:
 
 ~~~java
 private static final StTemplateRenderer TECHNICAL_RENDERER =
@@ -263,7 +263,7 @@ private static final StTemplateRenderer TECHNICAL_RENDERER =
 PromptTemplate promptTemplate = PromptTemplate.builder()
     .renderer(TECHNICAL_RENDERER)
     .template("""
-        Phân tích đoạn cấu hình:
+        Analyze this configuration snippet:
         {
           "spring": {
             "application": {
@@ -279,19 +279,19 @@ Prompt prompt = promptTemplate.create(Map.of(
 ));
 ~~~
 
-Khi dùng renderer chung, bảo đảm mọi template được render bằng đúng quy ước delimiter. Một template dùng {name} sẽ không được nội suy nếu renderer của nó đã chuyển sang «name».
+When sharing a renderer, ensure all templates are rendered using the matching delimiter convention. A template written with {name} will not be interpolated if its renderer has switched to «name».
 
-## 7. Kiểm tra biến thiếu và tên biến sai
+## 7. Detecting Missing Variables and Misnamed Variables
 
-StTemplateRenderer kiểm tra các biến trong template theo ValidationMode. Mặc định là THROW: nếu template có biến không được cung cấp, renderer ném exception. Hai chế độ còn lại là:
+StTemplateRenderer checks variables in a template according to ValidationMode. The default is THROW: if the template references a variable that is not supplied, the renderer throws an exception. The other two modes are:
 
-| Chế độ | Hành vi | Khuyến nghị |
+| Mode | Behavior | Recommendation |
 | --- | --- | --- |
-| THROW | Ném exception khi phát hiện biến thiếu hoặc không khớp | Phù hợp để phát hiện lỗi template sớm |
-| WARN | Ghi cảnh báo rồi tiếp tục render | Chỉ dùng khi có lý do rõ ràng; không phù hợp làm mặc định production |
-| NONE | Bỏ qua bước kiểm tra biến | Chỉ dùng khi ứng dụng tự kiểm soát đầy đủ dữ liệu |
+| THROW | Throws an exception when missing or mismatched variables are detected | Recommended to catch template errors early |
+| WARN | Logs a warning and continues rendering | Use only with clear justification; unsuitable as a production default |
+| NONE | Skips variable validation | Use only when the application fully controls data integrity |
 
-Ví dụ cấu hình kiểm tra mặc định:
+Example configuring the default validation mode:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -299,13 +299,13 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
     .build();
 ~~~
 
-Với template dùng delimiter tùy chỉnh, kiểm tra đúng tên biến theo delimiter đó. Ví dụ «request» yêu cầu map có khóa request. Nếu viết sai thành «requset», lỗi sẽ xuất hiện khi render thay vì âm thầm gửi prompt thiếu dữ liệu.
+For templates using custom delimiters, verify exact variable names under those delimiters. For example, «request» expects a map key named request. If misspelled as «requset», the error surfaces at render time rather than silently sending a prompt with missing data.
 
-Một số tên như first, rest hoặc length cũng có thể được nhận diện là tên hàm của StringTemplate. Nếu template thực sự dùng các hàm tích hợp, có thể gọi validateStFunctions() trên builder để validation không coi tên hàm đó là biến đầu vào bắt buộc.
+Certain names like first, rest, or length can also be recognized as StringTemplate built-in function names. If a template actually uses built-in functions, you can call validateStFunctions() on the builder so validation does not treat those function names as mandatory input variables.
 
-## 8. Lưu template trong Resource hoặc file riêng
+## 8. Storing Templates in Resources or Separate Files
 
-Prompt dài có JSON Schema, ví dụ mã nguồn hoặc chỉ dẫn nhiều dòng thường dễ quản lý hơn khi đặt trong file tài nguyên. Spring AI hỗ trợ Resource cho template:
+Long prompts with JSON Schemas, code examples, or multi-line instructions are often easier to manage when placed in resource files. Spring AI supports Resource for templates:
 
 ~~~java
 @Value("classpath:/prompts/review-code.st")
@@ -314,26 +314,26 @@ private Resource reviewCodeResource;
 PromptTemplate promptTemplate = new PromptTemplate(reviewCodeResource);
 ~~~
 
-Nếu file dùng delimiter mặc định, các dấu ngoặc JSON hoặc mã nguồn trong file vẫn có nguy cơ xung đột. Hãy chọn quy ước delimiter cho nội dung file và bảo đảm renderer dùng đúng quy ước đó. Khi cần renderer tùy chỉnh, tạo PromptTemplate bằng builder và gắn renderer tương ứng trước khi render.
+If the file uses default delimiters, JSON or source-code braces in the file still risk conflicting. Pick a delimiter convention for file contents and ensure the renderer uses that exact convention. When a custom renderer is needed, construct PromptTemplate via the builder and attach the corresponding renderer before rendering.
 
-Nên quản lý prompt như một phần của mã nguồn: đặt tên file có ý nghĩa, lưu ví dụ đầu vào, kiểm tra biến bắt buộc và version hóa các thay đổi có thể làm đổi hành vi model.
+Treat prompts as part of source code: use meaningful filenames, store sample inputs, validate required variables, and version changes that may alter model behavior.
 
-## 9. Phân biệt lỗi template với lỗi JSON đầu ra
+## 9. Distinguishing Template Errors from Output JSON Errors
 
-Hai lỗi này xảy ra ở hai giai đoạn khác nhau:
+These two kinds of errors happen at different stages:
 
-| Giai đoạn | Ví dụ lỗi | Cách xử lý |
+| Stage | Error Example | Resolution |
 | --- | --- | --- |
-| Render template | JSON literal bị coi là biến hoặc biểu thức template | Đổi delimiter, truyền JSON qua biến hoặc dùng NoOp renderer |
-| Kiểm tra biến | Thiếu question, sai tên customerId | Đối chiếu tên placeholder và map tham số |
-| Model sinh nội dung | Model trả thêm lời dẫn trước JSON | Cải thiện prompt hoặc dùng structured output nếu provider hỗ trợ |
-| Parse JSON | Thiếu dấu phẩy, sai kiểu dữ liệu, JSON không hoàn chỉnh | Parse, validate schema và xử lý lỗi đầu ra |
+| Template rendering | JSON literal treated as a variable or template expression | Change delimiters, pass JSON via a variable, or use NoOp renderer |
+| Variable validation | Missing question, misspelled customerId | Cross-check placeholder names against the parameter map |
+| Model generation | Model returns introductory prose before JSON | Improve the prompt or use structured output if supported by the provider |
+| JSON parsing | Missing comma, wrong data type, incomplete JSON | Parse, validate schema, and handle output errors |
 
-Render thành công chỉ chứng minh template đã được ghép thành chuỗi. Nó không chứng minh model sẽ trả JSON hợp lệ. Nếu ứng dụng cần dữ liệu máy đọc được, hãy parse kết quả, kiểm tra schema và miền giá trị trước khi sử dụng. Khi phù hợp, ưu tiên structured output hoặc ràng buộc schema ở provider thay vì chỉ yêu cầu model bằng ngôn ngữ tự nhiên.
+Successful rendering only proves the template was assembled into a string. It does not prove the model will return valid JSON. If the application requires machine-readable data, parse the result, validate its schema and value domains before using it. Where appropriate, prefer structured output or provider-side schema constraints rather than relying solely on natural-language instructions.
 
-## 10. Kiểm thử template có dấu ngoặc
+## 10. Testing Templates Containing Braces
 
-Không cần gọi model thật để kiểm tra việc render. Có thể viết unit test cho chuỗi sau render:
+You do not need to call a real model to verify rendering. You can write unit tests against the rendered string:
 
 ~~~java
 class PromptTemplateTest {
@@ -356,60 +356,60 @@ class PromptTemplateTest {
             .build();
 
         String rendered = template.render(Map.of(
-            "question", "Giải thích ChatClient"
+            "question", "Explain ChatClient"
         ));
 
         assertThat(rendered).contains("{", "}", "\"answer\"", "\"ok\"");
-        assertThat(rendered).contains("Question: Giải thích ChatClient");
+        assertThat(rendered).contains("Question: Explain ChatClient");
         assertThat(rendered).doesNotContain("«question»");
     }
 }
 ~~~
 
-Nên có thêm các trường hợp:
+Additional test cases to cover:
 
-- Template chứa JSON object lồng nhau và mảng.
-- Template chứa Java class, block, annotation và generic.
-- Giá trị truyền vào chứa dấu ngoặc nhọn, dấu nháy kép hoặc nhiều dòng.
-- Thiếu biến bắt buộc và sai tên biến.
-- Template không vô tình dùng delimiter đã chọn ở những vị trí văn bản thường.
-- NoOp renderer giữ nguyên toàn bộ nội dung, kể cả placeholder chưa render.
-- Template được đọc từ Resource vẫn dùng đúng renderer đã chọn.
+- Templates containing nested JSON objects and arrays.
+- Templates containing Java classes, blocks, annotations, and generics.
+- Input values containing curly braces, double quotes, or multiple lines.
+- Missing required variables and misspelled variable names.
+- Ensuring templates do not accidentally use the chosen delimiter in ordinary prose.
+- Ensuring the NoOp renderer preserves all content verbatim, including unrendered placeholders.
+- Ensuring templates loaded from a Resource still use the chosen renderer.
 
-Trong kiểm thử, xác minh cả phần dấu ngoặc được giữ nguyên và phần placeholder được thay đúng. Chỉ kiểm tra rằng không có exception là chưa đủ vì prompt vẫn có thể bị mất một phần JSON hoặc mã nguồn.
+In tests, assert both that braces are preserved intact and that placeholders are substituted properly. Checking only that no exception occurred is insufficient because the prompt could still lose part of its JSON or source code.
 
-## 11. Những lỗi thường gặp và cách khắc phục
+## 11. Common Pitfalls and Fixes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Template có JSON báo lỗi khi render | {} bị coi là cú pháp biến | Đổi delimiter sang cặp ký tự khác |
-| Mã Java bị lỗi khi dùng delimiter < > | Generic List<String> bị coi là placeholder | Chọn delimiter ít xuất hiện như « » |
-| Prompt gửi đi còn nguyên {question} | Dùng NoOp renderer hoặc sai delimiter | Chọn renderer có xử lý template và truyền đúng map |
-| Lỗi thiếu biến | Placeholder và tên khóa map không trùng nhau | Dùng ValidationMode.THROW và kiểm tra tên biến |
-| Đã đổi renderer trên ChatClient nhưng RAG template vẫn lỗi | Advisor có template riêng | Cấu hình renderer trong template của Advisor |
-| Prompt render được nhưng JSON trả về sai | Model không tuân thủ định dạng được yêu cầu | Parse và validate, cân nhắc structured output |
-| Nội dung người dùng làm hỏng template | Nối input trực tiếp vào chuỗi mẫu | Truyền input dưới dạng giá trị biến |
+| Template with JSON errors on render | {} treated as variable syntax | Change delimiters to another character pair |
+| Java code errors when using < > delimiters | Generic List<String> treated as a placeholder | Pick uncommon delimiters such as « » |
+| Outgoing prompt still has literal {question} | Using NoOp renderer or mismatched delimiters | Choose a template-processing renderer and pass the right map |
+| Missing-variable error | Placeholder and map key names do not match | Use ValidationMode.THROW and verify variable names |
+| Changed ChatClient renderer but RAG template still fails | Advisor has its own template | Configure the renderer in the Advisor's template |
+| Prompt renders fine but returned JSON is invalid | Model did not follow requested formatting | Parse and validate, consider structured output |
+| User content breaks template | Concatenating input directly into the template string | Pass input as variable values |
 
-Không nên dùng cách nhân đôi dấu ngoặc như {{ và }} theo thói quen từ một template engine khác nếu chưa xác minh hành vi của StringTemplate. Spring AI cho phép cấu hình delimiter rõ ràng; dùng đúng renderer sẽ dễ đọc và dễ kiểm thử hơn.
+Avoid doubling braces like {{ and }} out of habit from other template engines without verifying StringTemplate's behavior. Spring AI provides explicit delimiter configuration; using the right renderer is cleaner to read and easier to test.
 
-## 12. Quy trình chọn cách xử lý
+## 12. Workflow for Choosing an Approach
 
-Khi prompt chứa JSON, mã nguồn hoặc văn bản có nhiều dấu ngoặc, có thể quyết định theo trình tự:
+When a prompt contains JSON, source code, or heavily braced text, decide in this order:
 
-1. Xác định phần nào là biến thực sự cần thay và phần nào là nội dung phải giữ nguyên.
-2. Nếu template có nhiều {} literal, đổi delimiter của StTemplateRenderer.
-3. Nếu chỉ một khối JSON/code phức tạp, cân nhắc truyền khối đó như một biến dữ liệu.
-4. Nếu không có biến nào, dùng NoOpTemplateRenderer hoặc tạo message trực tiếp.
-5. Nếu dùng ChatClient với Advisor, kiểm tra riêng renderer của Advisor.
-6. Render và kiểm thử chuỗi cuối cùng trước khi gửi đến model.
-7. Parse và validate đầu ra nếu ứng dụng yêu cầu JSON hoặc cấu trúc dữ liệu chính xác.
+1. Identify which parts are true variables to substitute and which content must remain literal.
+2. If the template contains many literal {} characters, change StTemplateRenderer delimiters.
+3. If only one complex JSON/code block is needed, consider passing that block as a data variable.
+4. If there are no variables at all, use NoOpTemplateRenderer or build messages directly.
+5. If using ChatClient with an Advisor, check the Advisor's own renderer separately.
+6. Render and unit-test the final string before sending it to the model.
+7. Parse and validate output if the application requires exact JSON or structured data.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI Reference — Prompt API](https://docs.spring.io/spring-ai/reference/api/prompt.html): PromptTemplate, TemplateRenderer, StTemplateRenderer, delimiter tùy chỉnh và validation biến.
-- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): template variables, templateRenderer() và defaultTemplateRenderer().
-- [Spring AI API — StTemplateRenderer.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/st/StTemplateRenderer.Builder.html): cấu hình delimiter và validation.
-- [Spring AI API — ValidationMode](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/ValidationMode.html): các chế độ THROW, WARN và NONE.
-- [StringTemplate 4 — Templates](https://github.com/antlr/stringtemplate4/blob/master/doc/templates.md): cú pháp template và cách escape delimiter của StringTemplate.
+- [Spring AI Reference — Prompt API](https://docs.spring.io/spring-ai/reference/api/prompt.html): PromptTemplate, TemplateRenderer, StTemplateRenderer, custom delimiters, and variable validation.
+- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): template variables, templateRenderer(), and defaultTemplateRenderer().
+- [Spring AI API — StTemplateRenderer.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/st/StTemplateRenderer.Builder.html): delimiter configuration and validation.
+- [Spring AI API — ValidationMode](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/ValidationMode.html): THROW, WARN, and NONE modes.
+- [StringTemplate 4 — Templates](https://github.com/antlr/stringtemplate4/blob/master/doc/templates.md): StringTemplate template syntax and delimiter escaping.
 
-Các ví dụ API trong bài dựa trên tài liệu Spring AI 2.1.0. Với phiên bản khác, hãy kiểm tra package và phương thức tương ứng trước khi áp dụng.
+API examples in this lesson are based on Spring AI 2.1.0 documentation. For other versions, verify the corresponding packages and methods before applying.

@@ -1,58 +1,58 @@
-# Tùy chỉnh argument resolver và chính sách của ứng dụng
+# Customizing Argument Resolvers and Application Policies
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Trong chương **Tham số web** của module **Spring Data Commons**, argument resolver là điểm nối giữa dữ liệu HTTP và các abstraction như `Pageable`, `Sort`. Việc tùy chỉnh điểm nối này giúp ứng dụng thực thi một hợp đồng web nhất quán trước khi truy vấn dữ liệu.
+In the **Web Parameters** chapter of the **Spring Data Commons** module, argument resolvers bridge HTTP data and abstractions such as `Pageable` and `Sort`. Customizing this bridge allows the application to enforce a consistent web contract before querying data.
 
-Sau bài học, bạn cần làm được:
+After this lesson, you should be able to:
 
-- Giải thích cách Spring MVC chọn resolver cho một tham số controller.
-- Phân biệt đổi cấu hình resolver có sẵn với viết resolver mới.
-- Áp dụng mặc định, giới hạn và quy tắc sort phù hợp với ứng dụng.
-- Giới hạn phạm vi của resolver tùy chỉnh để tránh ảnh hưởng các endpoint khác.
-- Chuyển đầu vào không hợp lệ thành lỗi HTTP rõ ràng.
-- Kiểm tra rằng request thực sự đi qua resolver được cấu hình.
+- Explain how Spring MVC chooses a resolver for a controller parameter.
+- Distinguish modifying built-in resolver configuration from writing a new resolver.
+- Apply defaults, limits, and sort rules appropriate for the application.
+- Scope a custom resolver to avoid affecting other endpoints.
+- Turn invalid inputs into clear HTTP errors.
+- Verify that requests actually pass through the configured resolver.
 
-Ví dụ dùng **Spring MVC** và Java 17 trở lên. Các lớp `HandlerMethodArgumentResolver`, `NativeWebRequest` và `WebMvcConfigurer` thuộc hạ tầng MVC; các kiểu `Pageable`, `PageRequest`, `Sort` thuộc Spring Data Commons.
+The examples use **Spring MVC** and Java 17 or later. `HandlerMethodArgumentResolver`, `NativeWebRequest`, and `WebMvcConfigurer` belong to MVC infrastructure; `Pageable`, `PageRequest`, and `Sort` belong to Spring Data Commons.
 
-Bài không giả định một loại database cụ thể. Việc repository hoặc template thực thi `Pageable`, truy vấn đếm hay scrolling phải được xác nhận theo mô-đun lưu trữ đang dùng.
+This lesson does not assume a specific database. Whether a repository or template executes `Pageable`, count queries, or scrolling must be confirmed per the storage module in use.
 
-## 2. Argument resolver nằm ở đâu trong luồng xử lý?
+## 2. Where Does an Argument Resolver Sit in the Flow?
 
-Một controller có thể nhận trực tiếp:
+A controller can accept directly:
 
 ~~~java
 @GetMapping("/books")
 Object list(Pageable pageable) {
-    // Dùng pageable để gọi dịch vụ.
+    // Use pageable to invoke the service.
     return null;
 }
 ~~~
 
-Đây chỉ là hình dạng minh họa chữ ký, chưa phải endpoint hoàn chỉnh. Spring MVC cần hạ tầng phù hợp để tạo giá trị cho tham số `pageable`.
+This is only an illustrative signature shape, not a complete endpoint. Spring MVC needs the appropriate infrastructure to produce a value for the `pageable` parameter.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 HTTP query parameters
         |
         v
-Spring MVC xác định phương thức controller
+Spring MVC resolves controller method
         |
         v
-Chọn resolver hỗ trợ từng tham số
+Selects resolver supporting each parameter
         |
         v
-Chuyển đổi + mặc định + kiểm tra theo chính sách
+Conversion + defaults + policy validation
         |
         v
-Giá trị tham số Java
+Java parameter value
         |
         v
 Controller -> service -> repository/template -> store
 ~~~
 
-Hai phương thức quan trọng của một resolver:
+Two key methods of a resolver:
 
 ~~~java
 boolean supportsParameter(MethodParameter parameter);
@@ -64,31 +64,31 @@ Object resolveArgument(
         WebDataBinderFactory binderFactory) throws Exception;
 ~~~
 
-`supportsParameter` quyết định tham số nào thuộc trách nhiệm resolver. `resolveArgument` tạo giá trị tương ứng cho request hiện tại.
+`supportsParameter` decides which parameters belong to the resolver's responsibility. `resolveArgument` produces the corresponding value for the current request.
 
-MVC chọn resolver hỗ trợ tham số trong chuỗi resolver đã đăng ký; việc một bean resolver tồn tại chưa chứng minh nó được dùng. Khi nhiều resolver đều hỗ trợ cùng một tham số, thứ tự trong chuỗi là điều cần kiểm soát.
+MVC picks a supporting resolver from the registered resolver chain; the existence of a resolver bean alone does not prove it is used. When multiple resolvers support the same parameter, ordering in the chain must be controlled.
 
-Không nên đưa logic truy vấn database vào resolver chỉ để tạo một `Pageable`. Parsing tham số có thể hoàn tất trước khi gọi tầng dữ liệu.
+Do not put database query logic inside a resolver just to build a `Pageable`. Parameter parsing can finish before calling the data layer.
 
-## 3. Chọn mức tùy biến nhỏ nhất đáp ứng chính sách
+## 3. Choosing the Minimal Level of Customization That Satisfies the Policy
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Đổi tên page/size, size mặc định hoặc trần size | Properties của Boot hoặc customizer cho resolver chuẩn |
-| Mặc định khác nhau theo endpoint | `@PageableDefault`, `@SortDefault` khi phù hợp |
-| Hai bộ phân trang trong cùng phương thức | Qualifier cùng cấu hình đặt tên tham số |
-| Quy tắc sort công khai khác property của domain | Ánh xạ có kiểm soát trước khi tạo Sort |
-| Phải từ chối đầu vào sai thay vì fallback | Kiểm tra đầu vào gốc hoặc resolver riêng |
-| Một nhóm endpoint có hợp đồng đặc thù | Annotation và kiểu tham số chuyên biệt |
-| Thay đổi toàn bộ cơ chế phân giải Pageable | Cấu hình hạ tầng có chủ đích, xác minh chuỗi resolver thực tế |
+| Rename page/size, change default size, or cap size | Boot properties or customizer for the standard resolver |
+| Per-endpoint defaults | `@PageableDefault`, `@SortDefault` when appropriate |
+| Two pagination sets in one method | Qualifiers along with parameter naming configuration |
+| Public sort keys differing from domain properties | Controlled mapping before constructing `Sort` |
+| Must reject invalid input instead of fallback | Raw input validation or a dedicated resolver |
+| One endpoint group with a bespoke contract | Dedicated annotation and parameter type |
+| Replace the entire `Pageable` resolution mechanism | Deliberate infrastructure setup and verifying actual resolver chain |
 
-Không cần viết lại toàn bộ parser chỉ để đổi tên `page` thành `p`.
+There is no need to rewrite an entire parser just to rename `page` to `p`.
 
-Ngược lại, đổi tên tham số hoặc đặt `maxPageSize` chưa đủ để tạo một API nghiêm ngặt. Resolver chuẩn có thể chuẩn hóa hoặc fallback một số đầu vào sai; hợp đồng yêu cầu HTTP 400 phải được thực hiện rõ ràng.
+Conversely, renaming parameters or setting `maxPageSize` is not enough to create a strict API. The standard resolver may normalize or fall back on some invalid inputs; a contract requiring HTTP 400 must be implemented explicitly.
 
-## 4. Tùy chỉnh resolver chuẩn
+## 4. Customizing the Standard Resolver
 
-### 4.1. Properties khi Spring Boot tự cấu hình Spring Data Web
+### 4.1. Properties When Spring Boot Auto-Configures Spring Data Web
 
 ~~~yaml
 spring:
@@ -102,15 +102,15 @@ spring:
         one-indexed-parameters: false
 ~~~
 
-Đây là lựa chọn đơn giản khi chính sách chỉ cần các thiết lập tương ứng và auto-configuration đang có hiệu lực.
+This is the simplest choice when the policy only needs these settings and auto-configuration is active.
 
-Các thuộc tính này không thay đổi mọi `PageRequest.of` được tạo thủ công trong tác vụ nền hoặc service khác.
+These properties do not change `PageRequest.of` calls constructed manually in background jobs or other services.
 
-Nếu dự án tự thay thế cấu hình Spring Data Web, cần xác nhận properties vẫn được hạ tầng đang dùng áp dụng. Không chỉ nhìn vào một khối YAML để kết luận request đã được giới hạn.
+If the project replaces Spring Data Web configuration manually, confirm the properties are still applied by the active infrastructure. Do not look solely at a YAML block and conclude requests are bounded.
 
-### 4.2. Customizer cho pageable và sort
+### 4.2. Customizers for pageable and sort
 
-Trong ứng dụng có tích hợp Spring Data Web áp dụng các bean customizer:
+In an application whose Spring Data Web integration applies customizer beans:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -146,28 +146,28 @@ class StandardPagingConfiguration {
 }
 ~~~
 
-Đây là một cách cấu hình bằng code; không cần lặp lại cùng chính sách ở cả properties lẫn nhiều customizer độc lập.
+This is a code-based configuration option; do not duplicate the same policy across both properties and multiple independent customizers.
 
-Một số điểm mở rộng cần phân biệt:
+Several extension points to distinguish:
 
-| Thiết lập | Tác động |
+| Setting | Effect |
 | --- | --- |
-| Tên page/size | Query parameter được resolver đọc |
-| Fallback Pageable | Giá trị dự phòng khi không có mặc định phù hợp khác |
-| Max page size | Trần kích thước được resolver chuẩn tạo |
-| One-indexed parameters | Quy đổi chỉ số đầu vào ở biên HTTP |
-| Prefix | Thêm tiền tố cho tên tham số phân trang |
-| Qualifier delimiter | Quy tắc ghép qualifier với tên tham số |
-| Sort parameter | Tên tham số chứa chỉ dẫn sắp xếp |
-| Fallback Sort | Thứ tự dự phòng của sort resolver |
+| Page/size names | Query parameters read by the resolver |
+| Fallback `Pageable` | Fallback value when no other suitable default is present |
+| Max page size | Size ceiling produced by the standard resolver |
+| One-indexed parameters | Input index conversion at the HTTP boundary |
+| Prefix | Prepends a prefix to pagination parameter names |
+| Qualifier delimiter | Rule for joining qualifier with parameter name |
+| Sort parameter | Parameter name holding sort instructions |
+| Fallback `Sort` | Fallback order of the sort resolver |
 
-Prefix của pageable và tên tham số sort không phải cùng một thiết lập. Khi tạo nhiều bộ phân trang có qualifier, hãy kiểm tra cả page, size và sort thay vì chỉ đổi một tên.
+The pageable prefix and the sort parameter name are not the same setting. When creating multiple qualified pagination sets, check `page`, `size`, and `sort` rather than renaming only one.
 
-Ví dụ endpoint có `@Qualifier("books") Pageable` và `@Qualifier("authors") Pageable` thường dùng nhóm tham số có tên tương ứng như `books_page`, `books_size`, `books_sort`; quy tắc cuối cùng phụ thuộc tên và delimiter đã cấu hình.
+For example, an endpoint with `@Qualifier("books") Pageable` and `@Qualifier("authors") Pageable` typically uses parameter groups named `books_page`, `books_size`, `books_sort`; exact rules depend on configured names and delimiter.
 
-Qualifier phân biệt các bộ tham số; nó không xác định quyền truy cập một tập dữ liệu.
+Qualifiers separate parameter sets; they do not determine access permissions for a dataset.
 
-### 4.3. Annotation mặc định không phải ràng buộc bắt buộc
+### 4.3. Default Annotations Are Not Mandatory Constraints
 
 ~~~java
 @GetMapping("/books")
@@ -177,27 +177,27 @@ Object list(
 }
 ~~~
 
-Snippet chỉ minh họa annotation. Mặc định tại tham số có thể được dùng thay cho fallback toàn cục. Client vẫn có thể gửi size khác theo chính sách resolver.
+The snippet only illustrates the annotation. Parameter-level defaults can be used instead of the global fallback. Clients can still send a different size per the resolver's policy.
 
-Nếu endpoint cần size tối đa khác hoặc sort chỉ thuộc một danh sách cho phép, không coi annotation mặc định là cơ chế đã thực hiện đầy đủ các kiểm tra đó.
+If an endpoint needs a different maximum size or sorting restricted to an allowlist, do not treat the default annotation as having performed those checks.
 
-## 5. Chính sách ứng dụng cần được viết rõ
+## 5. Application Policies Must Be Written Explicitly
 
-Giả sử nhóm endpoint catalog chọn một hợp đồng đặc thù:
+Suppose a group of catalog endpoints chooses a bespoke contract:
 
-| Thành phần | Chính sách |
+| Component | Policy |
 | --- | --- |
-| Số trang công khai | `p`, bắt đầu từ 1 |
-| Kích thước trang | `limit`, mặc định 25, tối đa 100 |
-| Chỉ dẫn sort | `order`, được phép lặp |
-| Cú pháp order | `tênCôngKhai,asc` hoặc `tênCôngKhai,desc` |
-| Tên sort công khai | `name`, `created`, `id` |
-| Mặc định sort | `created` giảm dần, sau đó `id` tăng dần |
-| Trang ngoài miền, số sai, tham số lặp không hợp lệ | HTTP 400 |
-| Tham số ngoài hợp đồng | HTTP 400 |
-| Offset tối đa | 100.000 |
+| Public page number | `p`, 1-based |
+| Page size | `limit`, default 25, max 100 |
+| Sort instruction | `order`, repeatable |
+| Order syntax | `publicName,asc` or `publicName,desc` |
+| Public sort names | `name`, `created`, `id` |
+| Default sort | `created` descending, then `id` ascending |
+| Out-of-range page, malformed number, invalid repeated params | HTTP 400 |
+| Out-of-contract parameters | HTTP 400 |
+| Max offset | 100,000 |
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~http
 GET /catalog/books
@@ -205,21 +205,21 @@ GET /catalog/books?p=2&limit=25
 GET /catalog/books?order=name,asc&order=created,desc
 ~~~
 
-Các tên công khai được ánh xạ sang property của domain:
+Public names are mapped to domain properties:
 
-| Tên trong HTTP | Property chuyển vào Sort |
+| Name in HTTP | Property passed to `Sort` |
 | --- | --- |
 | `name` | `title` |
 | `created` | `createdAt` |
 | `id` | `id` |
 
-Đây là ánh xạ property của mô hình truy vấn, không phải chỗ ghép tên cột hoặc biểu thức SQL từ chuỗi client.
+This is a mapping to query model properties, not a place to splice column names or SQL expressions from client strings.
 
-Hợp đồng trong bài cố ý chỉ có ba tham số `p`, `limit`, `order`. Nếu endpoint cần bộ lọc, phải bổ sung tên tham số và chính sách tương ứng.
+The contract in this lesson intentionally has only three parameters `p`, `limit`, and `order`. If an endpoint needs filters, add the corresponding parameter names and policies.
 
-## 6. Dùng kiểu tham số chuyên biệt để giới hạn phạm vi resolver
+## 6. Using a Dedicated Parameter Type to Scope the Resolver
 
-Có thể để resolver mới xử lý trực tiếp `Pageable`, nhưng như vậy nó có thể cạnh tranh với resolver chuẩn. Một lựa chọn rõ ràng cho nhóm endpoint đặc thù là dùng một kiểu bọc:
+You could have a new resolver handle `Pageable` directly, but doing so risks competing with the standard resolver. A clear choice for a specialized endpoint group is using a wrapper type:
 
 ~~~java
 import java.util.Objects;
@@ -234,7 +234,7 @@ public record CatalogPage(Pageable pageable) {
 }
 ~~~
 
-Và một annotation đánh dấu:
+And a marker annotation:
 
 ~~~java
 import java.lang.annotation.Documented;
@@ -250,21 +250,21 @@ public @interface CatalogPaging {
 }
 ~~~
 
-Mỗi kiểu `public` đặt trong file Java tương ứng khi triển khai thật. Các đoạn code của bài là ví dụ học tập trong tài liệu, không yêu cầu tạo các file đó tại bước viết nội dung này.
+Each `public` type goes into its own Java file in real implementation. The code snippets in this lesson are documentation learning examples and do not require creating those files at this writing step.
 
-Controller sẽ nhận:
+The controller will accept:
 
 ~~~java
 @CatalogPaging CatalogPage paging
 ~~~
 
-Resolver chỉ hỗ trợ đúng tổ hợp annotation và kiểu này. `Pageable` thông thường ở các endpoint khác tiếp tục thuộc hạ tầng chuẩn.
+The resolver supports only this exact combination of annotation and type. Standard `Pageable` in other endpoints remains under the standard infrastructure.
 
-Annotation tự tạo không có hiệu lực nếu resolver chưa được đăng ký. Ngược lại, không nên viết `supportsParameter` chỉ kiểm tra annotation rồi trả về một object không tương thích với kiểu tham số.
+A custom annotation has no effect if the resolver has not been registered. Conversely, do not write `supportsParameter` checking only the annotation and then return an object incompatible with the parameter type.
 
-## 7. Implementation resolver theo chính sách catalog
+## 7. Resolver Implementation Following the Catalog Policy
 
-Resolver dưới đây không giữ trạng thái riêng của từng request trong field. Toàn bộ dữ liệu request nằm trong biến cục bộ; các hằng số và tập ánh xạ là bất biến.
+The resolver below holds no per-request state in fields. All request data lives in local variables; constants and mapping sets are immutable.
 
 ~~~java
 import java.util.ArrayList;
@@ -322,17 +322,17 @@ public final class CatalogPageResolver
                 "limit", single(request, "limit"), DEFAULT_LIMIT);
 
         if (externalPage > MAX_EXTERNAL_PAGE) {
-            throw badRequest("p vượt giới hạn trang cho phép");
+            throw badRequest("p exceeds allowed page limit");
         }
 
         if (limit > MAX_LIMIT) {
-            throw badRequest("limit phải nằm trong khoảng 1..100");
+            throw badRequest("limit must be between 1..100");
         }
 
         int internalPage = externalPage - 1;
         long offset = (long) internalPage * limit;
         if (offset > MAX_OFFSET) {
-            throw badRequest("Offset yêu cầu vượt giới hạn");
+            throw badRequest("Requested offset exceeds limit");
         }
 
         Sort sort = parseSort(request.getParameterValues("order"));
@@ -346,7 +346,7 @@ public final class CatalogPageResolver
 
         for (String name : request.getParameterMap().keySet()) {
             if (!QUERY_PARAMETERS.contains(name)) {
-                throw badRequest("Tham số không được hỗ trợ: " + name);
+                throw badRequest("Unsupported parameter: " + name);
             }
         }
     }
@@ -361,7 +361,7 @@ public final class CatalogPageResolver
 
         if (values.length != 1 || values[0] == null) {
             throw badRequest(
-                    "Tham số " + name + " phải có đúng một giá trị");
+                    "Parameter " + name + " must have exactly one value");
         }
 
         return values[0];
@@ -376,7 +376,7 @@ public final class CatalogPageResolver
 
         if (!raw.matches("[0-9]+")) {
             throw badRequest(
-                    "Tham số " + name + " phải là số nguyên dương");
+                    "Parameter " + name + " must be a positive integer");
         }
 
         final int value;
@@ -384,12 +384,12 @@ public final class CatalogPageResolver
             value = Integer.parseInt(raw);
         } catch (NumberFormatException exception) {
             throw badRequest(
-                    "Tham số " + name + " vượt miền số nguyên hỗ trợ");
+                    "Parameter " + name + " exceeds supported integer range");
         }
 
         if (value < 1) {
             throw badRequest(
-                    "Tham số " + name + " phải lớn hơn hoặc bằng 1");
+                    "Parameter " + name + " must be greater than or equal to 1");
         }
 
         return value;
@@ -403,7 +403,7 @@ public final class CatalogPageResolver
         }
 
         if (rawRules.length < 1 || rawRules.length > MAX_SORT_RULES) {
-            throw badRequest("order chỉ được có tối đa 3 quy tắc");
+            throw badRequest("order may contain at most 3 rules");
         }
 
         List<Sort.Order> orders = new ArrayList<>();
@@ -411,19 +411,19 @@ public final class CatalogPageResolver
 
         for (String rawRule : rawRules) {
             if (rawRule == null) {
-                throw badRequest("order không được rỗng");
+                throw badRequest("order must not be empty");
             }
 
             String[] parts = rawRule.split(",", -1);
             if (parts.length != 2) {
                 throw badRequest(
-                        "order phải có dạng tênThuộcTính,asc|desc");
+                        "order must follow the format propertyName,asc|desc");
             }
 
             String property = SORT_PROPERTIES.get(parts[0]);
             if (property == null) {
                 throw badRequest(
-                        "Tên sắp xếp không được hỗ trợ: " + parts[0]);
+                        "Unsupported sort name: " + parts[0]);
             }
 
             Sort.Direction direction;
@@ -432,12 +432,12 @@ public final class CatalogPageResolver
             } else if ("desc".equals(parts[1])) {
                 direction = Sort.Direction.DESC;
             } else {
-                throw badRequest("Hướng sắp xếp phải là asc hoặc desc");
+                throw badRequest("Sort direction must be asc or desc");
             }
 
             if (!seenProperties.add(property)) {
                 throw badRequest(
-                        "Không được lặp thuộc tính sắp xếp");
+                        "Duplicate sort property is not allowed");
             }
 
             orders.add(new Sort.Order(direction, property));
@@ -457,37 +457,37 @@ public final class CatalogPageResolver
 }
 ~~~
 
-### 7.1. Vì sao kiểm tra trước khi tạo PageRequest?
+### 7.1. Why Validate Before Creating PageRequest?
 
-`PageRequest` bảo vệ những điều kiện cơ bản như page không âm, size lớn hơn 0. Nó không biết trần 100, quy ước `p` bắt đầu từ 1 hay alias `name` của ứng dụng.
+`PageRequest` protects basic invariants such as non-negative page and size greater than 0. It knows nothing about the ceiling of 100, the 1-based `p` convention, or the application's `name` alias.
 
-Resolver thực hiện chính sách trước, sau đó tạo một giá trị Commons hợp lệ.
+The resolver enforces policy first, then creates a valid Commons value.
 
-Công thức offset nhân theo `long` ngay từ đầu. Giới hạn external page được kiểm tra trước khi chuyển đổi, nên không dựa vào phép trừ trên một số ngoài miền để phát hiện lỗi.
+The offset formula multiplies using `long` from the start. External page bounds are checked before conversion, so error detection does not rely on subtracting from an out-of-range number.
 
-### 7.2. Vì sao không gọi database trong supportsParameter?
+### 7.2. Why Not Query the Database Inside supportsParameter?
 
-`supportsParameter` chỉ cần kiểm tra metadata của tham số. Truy vấn dữ liệu tại đây làm quá trình chọn resolver phát sinh chi phí và side effect không liên quan.
+`supportsParameter` only needs to inspect parameter metadata. Querying data there causes unrelated cost and side effects during resolver selection.
 
-Ngay cả trong `resolveArgument`, ví dụ cũng chỉ chuyển đổi đầu vào. Việc xác định người dùng có được xem sách nào thuộc trách nhiệm authorization và tầng ứng dụng.
+Even inside `resolveArgument`, the example only converts input. Determining which books a user may view belongs to authorization and the application layer.
 
-### 7.3. Vì sao thêm id vào cuối Sort?
+### 7.3. Why Append id to the End of Sort?
 
-Nhiều sách có thể cùng title hoặc createdAt. Tiêu chí id phụ giúp tạo thứ tự xác định hơn nếu id là duy nhất trong tập dữ liệu.
+Multiple books can share the same `title` or `createdAt`. A secondary `id` criterion produces more deterministic ordering if `id` is unique within the dataset.
 
-Nếu client đã gửi `order=id,desc`, resolver giữ lựa chọn đó và không thêm một order id mâu thuẫn.
+If the client already sent `order=id,desc`, the resolver preserves that choice and does not append a conflicting `id` order.
 
-Đây không phải cơ chế snapshot. Khi dữ liệu thay đổi giữa các request, phân trang offset vẫn có thể quan sát phần tử dịch chuyển.
+This is not a snapshot mechanism. When data changes between requests, offset pagination can still observe shifting items.
 
-### 7.4. Cú pháp nghiêm ngặt là lựa chọn có chủ đích
+### 7.4. Strict Syntax Is an Intentional Choice
 
-Ví dụ không trim chuỗi, không nhận dấu cộng và chỉ nhận direction viết thường. Các giá trị như `limit= 25` hoặc `order=name,ASC` bị từ chối.
+The example does not trim strings, does not accept plus signs, and only accepts lowercase directions. Values like `limit= 25` or `order=name,ASC` are rejected.
 
-Ứng dụng có thể chọn cú pháp dễ dãi hơn, nhưng phải thay đổi parser cùng tài liệu và kiểm tra tương ứng.
+An application may choose a more lenient syntax, but must update the parser alongside documentation and tests accordingly.
 
-Giới hạn ba quy tắc áp dụng cho đầu vào `order`. Khi client không chỉ định id, resolver có thể thêm một tiêu chí id phụ vào kết quả hiệu lực.
+The three-rule limit applies to `order` inputs. When the client omits `id`, the resolver can append a secondary `id` criterion to the effective result.
 
-## 8. Đăng ký đúng vào chuỗi MVC
+## 8. Registering Properly in the MVC Chain
 
 ~~~java
 import java.util.List;
@@ -508,15 +508,15 @@ class CatalogWebConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Resolver ví dụ không có dependency nên có thể tạo trực tiếp tại cấu hình. Nếu cần một policy object hoặc một dịch vụ ánh xạ thuần, hãy inject dependency đó và đăng ký đúng instance.
+The example resolver has no dependencies so it can be instantiated directly in configuration. If it needs a policy object or a pure mapping service, inject that dependency and register the proper instance.
 
-Chỉ đánh dấu resolver bằng `@Component` không có nghĩa mọi cấu hình MVC sẽ tự thêm nó vào danh sách argument resolver.
+Simply annotating a resolver with `@Component` does not mean every MVC configuration will automatically add it to the argument resolver list.
 
-Trong ứng dụng Boot, không thêm `@EnableWebMvc` chỉ vì muốn đăng ký resolver này. Annotation đó liên quan đến quyền điều khiển cấu hình MVC và có thể làm thay đổi auto-configuration ngoài mục tiêu đang thực hiện. `WebMvcConfigurer` là điểm mở rộng cần dùng trong ví dụ.
+In a Boot application, do not add `@EnableWebMvc` just to register this resolver. That annotation affects MVC configuration ownership and can alter auto-configuration beyond the intended goal. `WebMvcConfigurer` is the extension point to use in the example.
 
-Resolver chuyên biệt không cần giành ưu tiên với pageable resolver chuẩn, vì kiểu đầu vào là `CatalogPage`. Nếu một dự án khác cũng có resolver hỗ trợ kiểu này, vẫn phải kiểm tra chuỗi thực tế.
+A specialized resolver does not need to compete for priority with the standard pageable resolver, because the input type is `CatalogPage`. If another part of the project also has a resolver supporting this type, still verify the actual chain.
 
-## 9. Controller giữ vai trò điều phối
+## 9. Controller Acts as Coordinator
 
 ~~~java
 import java.time.Instant;
@@ -572,17 +572,17 @@ class CatalogBookController {
 }
 ~~~
 
-`CatalogSearchService` là hợp đồng do ứng dụng định nghĩa; cần implementation dùng repository hoặc template phù hợp với store.
+`CatalogSearchService` is an application-defined contract; an implementation using a repository or template appropriate for the store is required.
 
-Ví dụ chọn `Slice` vì chỉ cần biết còn dữ liệu tiếp theo, không công bố tổng số phần tử. Không thêm `totalElements` bằng cách đoán từ page size.
+The example chooses `Slice` because it only needs to know whether more data follows, without exposing total element counts. Do not add `totalElements` by guessing from page size.
 
-Chỉ số trong `Pageable` và `Slice` bắt đầu từ 0. DTO chuyển sang chỉ số công khai bắt đầu từ 1 đúng một lần khi tạo phản hồi.
+Indexes in `Pageable` and `Slice` are 0-based. The DTO converts to a 1-based public index exactly once when creating the response.
 
-Controller không lặp lại parser. Các request không hợp lệ bị từ chối trước khi gọi service; các quy tắc nghiệp vụ như phạm vi catalog hay quyền xem dữ liệu vẫn do tầng ứng dụng xử lý.
+The controller does not duplicate the parser. Invalid requests are rejected before calling the service; business rules such as catalog scope or read permissions are still handled by the application layer.
 
-## 10. Nếu cần giữ nguyên chữ ký Pageable
+## 10. If Keeping the Pageable Signature Is Required
 
-Một số dự án muốn controller tiếp tục nhận:
+Some projects want controllers to continue accepting:
 
 ~~~java
 @GetMapping("/books")
@@ -591,90 +591,90 @@ Object list(@ApplicationPaging Pageable pageable) {
 }
 ~~~
 
-Đây là một thiết kế khác, không phải annotation đã được implementation ở trên cung cấp.
+This is a different design, not the annotation implemented above.
 
-Nếu viết resolver cho tổ hợp annotation và `Pageable`, resolver chuẩn cũng có thể hỗ trợ cùng tham số theo kiểu `Pageable`. Khi đó phải giải quyết:
+If writing a resolver for the combination of an annotation and `Pageable`, the standard resolver may also support the same parameter by type `Pageable`. Then you must resolve:
 
-1. Resolver nào xuất hiện trước trong chuỗi thực tế.
-2. Annotation nào xác định phạm vi chính sách.
-3. Endpoint không có annotation sẽ đi qua resolver nào.
-4. Mặc định và qualifier có còn được bảo toàn không.
-5. Test chứng minh resolver ứng dụng được chọn.
+1. Which resolver appears earlier in the actual chain.
+2. Which annotation defines the policy scope.
+3. Which resolver endpoints without the annotation go through.
+4. Whether defaults and qualifiers are still preserved.
+5. Tests proving the application resolver is chosen.
 
-Không coi `@Order` trên chính class resolver là cam kết đủ để nó tự có thứ tự mong muốn trong mọi cơ chế đăng ký. Cách các configurer thêm resolver và thứ tự cuối cùng trong handler adapter mới quyết định hành vi.
+Do not treat `@Order` on the resolver class itself as sufficient guarantee that it gets the desired order in every registration mechanism. How configurers add resolvers and the final ordering in the handler adapter determine behavior.
 
-Nếu muốn thay toàn bộ resolver chuẩn, dùng điểm mở rộng cấu hình Spring Data Web phù hợp với phiên bản và các tích hợp đang có. Đặc biệt, ứng dụng dùng liên kết phân trang hoặc Spring HATEOAS cần giữ nhất quán cơ chế parse tham số và cơ chế tạo liên kết.
+If you want to replace the standard resolver entirely, use the Spring Data Web configuration extension point matching your version and active integrations. In particular, applications using pagination links or Spring HATEOAS must keep parameter parsing and link generation consistent.
 
-Trong phần lớn trường hợp có hợp đồng riêng cho một nhóm endpoint, kiểu bọc chuyên biệt giúp tránh sự cạnh tranh đó và làm chính sách hiện rõ ngay tại chữ ký.
+In most cases with a dedicated contract for an endpoint group, a specialized wrapper type avoids that competition and makes the policy visible directly in the signature.
 
-## 11. Tách chính sách HTTP khỏi nghiệp vụ và bảo mật
+## 11. Separating HTTP Policy from Business Logic and Security
 
-Resolver có thể kiểm tra cú pháp và miền đầu vào, nhưng không nên trở thành nơi tập trung mọi logic.
+A resolver can validate syntax and input bounds, but should not become a dumping ground for all logic.
 
-| Quy tắc | Vị trí thích hợp |
+| Rule | Appropriate place |
 | --- | --- |
-| Query parameter có đúng tên không | Biên HTTP/resolver |
-| p, limit có đúng cú pháp và miền không | Resolver hoặc parser của hợp đồng |
-| Alias sort được phép là gì | Policy của endpoint hoặc nhóm endpoint |
-| Người dùng được truy cập tenant nào | Authorization và tầng ứng dụng |
-| Query có hỗ trợ Sort đó không | Implementation truy vấn của mô-đun lưu trữ |
-| Chỉ mục, timeout, execution plan | Thiết kế và cấu hình store |
-| Giới hạn batch cho tác vụ nền | Tầng ứng dụng của đường gọi đó |
+| Do query parameters have the right names | HTTP/resolver boundary |
+| Do `p` and `limit` have valid syntax and range | Resolver or contract parser |
+| Which sort aliases are permitted | Endpoint or endpoint-group policy |
+| Which tenant may the user access | Authorization and application layer |
+| Does the query support that `Sort` | Storage module query implementation |
+| Indexes, timeouts, execution plans | Store design and configuration |
+| Batch limits for background jobs | Application layer of that call path |
 
-Không lấy `tenantId` từ query rồi coi nó là bằng chứng người dùng được phép truy cập tenant đó.
+Do not take `tenantId` from the query and treat it as proof that the user is allowed to access that tenant.
 
-Danh sách sort cho phép giúp giới hạn hợp đồng và các truy vấn hỗ trợ. Nó không thay thế parameter binding hoặc cơ chế chống injection của đường truy vấn.
+A sort allowlist restricts the contract and supported queries. It does not replace parameter binding or injection defenses on the query path.
 
-Tương tự, limit nhỏ không bảo đảm mọi truy vấn rẻ. Offset lớn, join, bộ lọc và cách store tạo kết quả có thể chi phối chi phí.
+Similarly, a small limit does not guarantee every query is cheap. Deep offsets, joins, filters, and how the store produces results can dominate cost.
 
-Nếu service được gọi từ cả HTTP lẫn tác vụ nền, các ràng buộc nghiệp vụ cần thiết phải tồn tại tại tầng dùng chung. Resolver chỉ bảo vệ đường HTTP được cấu hình qua nó.
+If a service is called from both HTTP and background jobs, necessary business constraints must live in the shared layer. Resolvers only guard HTTP paths configured through them.
 
-## 12. Thiết kế lỗi và tính nhất quán
+## 12. Error Design and Consistency
 
-`ResponseStatusException` trong ví dụ biểu diễn HTTP 400. Body lỗi phụ thuộc cơ chế xử lý exception của ứng dụng; không mặc định reason sẽ luôn được serialize thành một trường cụ thể.
+`ResponseStatusException` in the example represents HTTP 400. The error body depends on the application's exception handling mechanism; do not assume `reason` is always serialized into a specific field.
 
-Với API cần định dạng ổn định, có thể dùng exception chính sách riêng và `@RestControllerAdvice` để ánh xạ sang cấu trúc lỗi thống nhất.
+For APIs needing a stable format, use a dedicated policy exception and `@RestControllerAdvice` to map to a uniform error structure.
 
-Một hợp đồng lỗi nên giúp client phân biệt:
+An error contract should help clients distinguish:
 
-- Sai cú pháp số.
-- Ngoài miền cho phép.
-- Tham số lặp.
-- Tên sort không được hỗ trợ.
-- Trùng thuộc tính sort.
-- Vượt giới hạn độ sâu trang.
+- Invalid numeric syntax.
+- Out-of-bounds values.
+- Repeated parameters.
+- Unsupported sort names.
+- Duplicate sort properties.
+- Exceeding page depth limits.
 
-Không trả stack trace hoặc thông tin hạ tầng query cho client chỉ để giải thích một lỗi input.
+Do not return stack traces or query infrastructure details to clients just to explain an input error.
 
-Metadata thành công cũng phải phản ánh chính sách đã áp dụng. Nếu code bổ sung id vào Sort hoặc chuyển p sang chỉ số nội bộ, tầng tiếp theo cần nhận giá trị đã được chuẩn hóa; response không nên mâu thuẫn với cách phân trang thực sự.
+Success metadata must also reflect the applied policy. If code adds `id` to `Sort` or converts `p` to an internal index, downstream layers must receive normalized values; the response should not contradict how pagination actually ran.
 
-Khi đổi tên tham số hoặc chuyển quy ước chỉ số trong API đã có client, cần xem đây là một thay đổi hợp đồng HTTP. Thực hiện phiên bản hóa hoặc lộ trình chuyển đổi phù hợp thay vì đổi âm thầm.
+When renaming parameters or changing indexing conventions in an API that already has clients, treat it as a breaking HTTP contract change. Version or provide an appropriate migration path instead of changing silently.
 
-## 13. Kiểm tra resolver và đường HTTP
+## 13. Testing the Resolver and HTTP Path
 
-### 13.1. Kiểm tra phạm vi hỗ trợ
+### 13.1. Testing Support Scope
 
-| Tham số controller | supportsParameter của resolver ví dụ |
+| Controller parameter | Example resolver `supportsParameter` |
 | --- | --- |
 | `@CatalogPaging CatalogPage` | true |
-| `CatalogPage` không annotation | false |
+| `CatalogPage` without annotation | false |
 | `@CatalogPaging Pageable` | false |
-| `Pageable` thông thường | false |
-| `String` thông thường | false |
+| Standard `Pageable` | false |
+| Standard `String` | false |
 
-Việc trả false cho một tổ hợp không hợp lệ không có nghĩa ứng dụng sẽ luôn tạo một lỗi cấu hình dễ hiểu. Cần kiểm tra chữ ký endpoint để tránh annotation đặt sai.
+Returning `false` for an invalid combination does not mean the application will always produce an intuitive configuration error. Check endpoint signatures to avoid misplaced annotations.
 
-### 13.2. Kiểm tra giá trị được tạo
+### 13.2. Testing Generated Values
 
-| Query | Kết quả cần xác minh |
+| Query | Result to verify |
 | --- | --- |
-| Không có tham số | Page nội bộ 0, size 25, sort createdAt DESC và id ASC |
-| `p=2&limit=25` | Page nội bộ 1, offset 25 |
-| `order=name,asc` | title ASC, sau đó id ASC |
-| `order=id,desc` | id DESC, không có id ASC bổ sung |
-| `order=name,asc&order=created,desc` | Giữ thứ tự hai quy tắc và thêm id ASC |
+| No parameters | Internal page 0, size 25, sort `createdAt DESC` and `id ASC` |
+| `p=2&limit=25` | Internal page 1, offset 25 |
+| `order=name,asc` | `title ASC`, then `id ASC` |
+| `order=id,desc` | `id DESC`, without extra `id ASC` |
+| `order=name,asc&order=created,desc` | Preserves order of both rules and appends `id ASC` |
 
-Một kiểm tra resolver trực tiếp có thể dựng request như sau:
+A direct resolver test can build a request as follows:
 
 ~~~java
 MockHttpServletRequest servletRequest =
@@ -693,27 +693,27 @@ assertEquals(25, resolved.pageable().getPageSize());
 assertEquals(25L, resolved.pageable().getOffset());
 ~~~
 
-Snippet giả định `methodParameter` đại diện cho tham số `@CatalogPaging CatalogPage`, cùng các import từ Spring Test, Spring Web và thư viện assertion. Nó minh họa kiểm tra parser và giá trị kết quả, chưa chứng minh cấu hình MVC đã đăng ký resolver.
+The snippet assumes `methodParameter` represents `@CatalogPaging CatalogPage`, along with imports from Spring Test, Spring Web, and an assertion library. It illustrates testing the parser and resulting values; it does not prove MVC configuration has registered the resolver.
 
-### 13.3. Kiểm tra các nhánh HTTP 400
+### 13.3. Testing HTTP 400 Branches
 
-| Query | Nguyên nhân từ chối |
+| Query | Rejection reason |
 | --- | --- |
-| `p=0` hoặc `p=-1` | Không thuộc miền p dương |
-| `p=abc` hoặc `p=` | Sai cú pháp |
-| `p=2147483648` | Vượt miền int |
-| `p=10002` | Vượt trần external page |
-| `p=2001&limit=100` | Offset 200.000 vượt giới hạn |
-| `limit=0` hoặc `limit=101` | Size ngoài miền |
-| `p=1&p=2` | p xuất hiện nhiều lần |
-| `order=price,asc` | Sort ngoài danh sách cho phép |
-| `order=name,ASC` | Direction không đúng cú pháp đã chọn |
-| `order=name` | Thiếu direction |
-| `order=name,asc&order=name,desc` | Trùng property |
-| Bốn giá trị order | Vượt số quy tắc đầu vào |
-| `page=1` | Tên tham số ngoài hợp đồng catalog |
+| `p=0` or `p=-1` | Outside positive `p` domain |
+| `p=abc` or `p=` | Syntax error |
+| `p=2147483648` | Exceeds `int` range |
+| `p=10002` | Exceeds external page ceiling |
+| `p=2001&limit=100` | Offset 200,000 exceeds limit |
+| `limit=0` or `limit=101` | Size out of bounds |
+| `p=1&p=2` | `p` appears multiple times |
+| `order=price,asc` | Sort outside allowlist |
+| `order=name,ASC` | Direction does not match chosen syntax |
+| `order=name` | Missing direction |
+| `order=name,asc&order=name,desc` | Duplicate property |
+| Four `order` values | Exceeds input rule limit |
+| `page=1` | Parameter name outside catalog contract |
 
-Với MockMvc đã cấu hình đúng controller và resolver:
+With MockMvc properly configured with controller and resolver:
 
 ~~~java
 mockMvc.perform(get("/catalog/books")
@@ -723,11 +723,11 @@ mockMvc.perform(get("/catalog/books")
 verifyNoInteractions(service);
 ~~~
 
-Snippet giả định mock service sạch tại đầu test và các static import tương ứng. Điều quan trọng là chứng minh service chưa được gọi khi input sai.
+The snippet assumes a clean mock service at the start of the test and corresponding static imports. The key point is proving the service is never called when input is invalid.
 
-### 13.4. Kiểm tra wiring thật
+### 13.4. Testing Real Wiring
 
-Có thể dùng test standalone với:
+You can use a standalone test with:
 
 ~~~java
 MockMvcBuilders.standaloneSetup(controller)
@@ -735,42 +735,42 @@ MockMvcBuilders.standaloneSetup(controller)
     .build();
 ~~~
 
-Cách này kiểm tra controller và resolver được cung cấp trong test, nhưng chưa chứng minh class cấu hình của ứng dụng đã được scan.
+This tests the controller and resolver provided in the test, but does not prove the application's configuration class was scanned.
 
-Cần thêm kiểm tra MVC với context ứng dụng phù hợp để xác nhận:
+Additional MVC tests with the appropriate application context are needed to verify:
 
-- Resolver được đăng ký qua cấu hình thật.
-- Endpoint catalog nhận đúng policy.
-- Endpoint `Pageable` thông thường vẫn hoạt động theo cấu hình chuẩn.
-- Exception được chuyển thành định dạng lỗi đã công bố.
-- Chỉ số phản hồi và liên kết điều hướng khớp quy ước công khai.
+- The resolver is registered via real configuration.
+- Catalog endpoints receive the right policy.
+- Standard `Pageable` endpoints still work under standard configuration.
+- Exceptions are mapped to the published error format.
+- Response indexes and navigation links match the public convention.
 
-Không dùng một test gọi trực tiếp `resolveArgument` để kết luận thứ tự resolver hoặc auto-configuration đã đúng.
+Do not use a test calling `resolveArgument` directly to conclude resolver ordering or auto-configuration is correct.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Chỉ tạo bean resolver | MVC có thể không dùng nó | Đăng ký qua cấu hình MVC phù hợp |
-| supportsParameter nhận mọi Pageable | Chính sách lan sang endpoint ngoài ý muốn | Giới hạn annotation/kiểu hoặc cấu hình thay thế có chủ đích |
-| Cho rằng maxPageSize luôn trả 400 | Hợp đồng khác với hành vi fallback/cắt giảm | Viết kiểm tra raw input khi cần nghiêm ngặt |
-| Tùy chỉnh pageable nhưng bỏ quên sort | Tên tham số và chính sách không đồng bộ | Cấu hình và kiểm tra cả hai |
-| Bật @EnableWebMvc chỉ để thêm resolver | Có thể thay đổi cấu hình Boot rộng hơn dự kiến | Dùng điểm mở rộng WebMvcConfigurer |
-| Lưu dữ liệu request vào field mutable | Request đồng thời có thể ảnh hưởng nhau | Dùng biến cục bộ và policy bất biến |
-| Truy vấn database trong supportsParameter | Chọn resolver gây I/O không cần thiết | Chỉ kiểm tra metadata tham số |
-| Nhận trực tiếp tên sort bất kỳ | Query không được hỗ trợ hoặc lộ cấu trúc nội bộ | Dùng danh sách cho phép và ánh xạ |
-| Chuyển chỉ số bắt đầu từ 1 hai lần | Lấy sai cửa sổ dữ liệu | Chuyển ở một điểm duy nhất |
-| Chỉ test parser | Không phát hiện lỗi wiring MVC | Kiểm tra thêm đường HTTP có context |
+| Only creating a resolver bean | MVC may not use it | Register via appropriate MVC configuration |
+| `supportsParameter` accepts any `Pageable` | Policy leaks to unintended endpoints | Scope by annotation/type or deliberate replacement config |
+| Assuming `maxPageSize` always returns 400 | Contract differs from fallback/capping behavior | Write raw input validation when strictness is needed |
+| Customizing pageable while forgetting sort | Parameter names and policies fall out of sync | Configure and verify both |
+| Enabling `@EnableWebMvc` just to add a resolver | May alter Boot config more broadly than intended | Use the `WebMvcConfigurer` extension point |
+| Storing request data in mutable fields | Concurrent requests can interfere with each other | Use local variables and immutable policy |
+| Querying the database in `supportsParameter` | Resolver selection causes unnecessary I/O | Only inspect parameter metadata |
+| Accepting any sort name directly | Unsupported queries or exposing internal structure | Use an allowlist and mapping |
+| Converting 1-based index twice | Fetches the wrong data window | Convert in one single place |
+| Only testing the parser | Misses MVC wiring bugs | Also test the HTTP path with context |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-1. Xác định một hợp đồng phân trang hiện có và liệt kê phần nào giải quyết được bằng resolver chuẩn.
-2. Cấu hình mặc định và trần size bằng properties hoặc customizer, tránh khai báo chồng chéo.
-3. Thiết kế một nhóm endpoint có chính sách riêng bằng annotation và kiểu tham số chuyên biệt.
-4. Ánh xạ tối thiểu hai tên sort công khai sang property domain.
-5. Từ chối số sai, tham số lặp, sort không hỗ trợ và offset vượt giới hạn trước khi gọi service.
-6. Giữ controller chỉ điều phối và phản hồi metadata nhất quán với quy ước chỉ số.
-7. Kiểm tra phạm vi supportsParameter, giá trị phân giải và wiring MVC.
-8. Giải thích những quy tắc nào vẫn phải được bảo vệ tại tầng ứng dụng và mô-đun lưu trữ.
+1. Identify an existing pagination contract and list which parts can be handled by the standard resolver.
+2. Configure defaults and size cap via properties or a customizer, avoiding overlapping declarations.
+3. Design an endpoint group with a bespoke policy using a dedicated annotation and parameter type.
+4. Map at least two public sort names to domain properties.
+5. Reject invalid numbers, repeated parameters, unsupported sorts, and excessive offsets before calling the service.
+6. Keep the controller purely coordinating and return metadata consistent with the indexing convention.
+7. Test `supportsParameter` scope, resolved values, and MVC wiring.
+8. Explain which rules must still be enforced at the application layer and storage module.
 
-Bài thực hành hoàn thành khi resolver trở thành một biên chuyển đổi rõ ràng: **hợp đồng HTTP được áp dụng có phạm vi**, **đầu vào sai có kết quả xác định**, và **các abstraction Spring Data Commons được truyền xuống tầng truy vấn với đúng ý nghĩa**.
+The practice is complete when the resolver becomes a clear conversion boundary: **the HTTP contract is applied with defined scope**, **invalid input produces deterministic outcomes**, and **Spring Data Commons abstractions are passed down to the query layer with the right semantics**.

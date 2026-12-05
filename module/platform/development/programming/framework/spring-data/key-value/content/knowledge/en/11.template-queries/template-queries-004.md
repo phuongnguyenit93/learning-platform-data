@@ -1,25 +1,25 @@
-# Tạo điều kiện bằng SpEL với SpelQueryEngine
+# Creating Conditions with SpEL and SpelQueryEngine
 
-Spring Data KeyValue có thể dùng Spring Expression Language (SpEL) để mô tả điều kiện truy vấn. Khi một `KeyValueAdapter` sử dụng `SpelQueryEngine`, biểu thức SpEL được đánh giá trên dữ liệu thuộc keyspace của entity để xác định những đối tượng thỏa điều kiện. Cách này cho phép viết điều kiện trực tiếp khi dùng `KeyValueTemplate`, thay vì phải tự duyệt collection và viết vòng lặp lọc trong service.
+Spring Data KeyValue can use Spring Expression Language (SpEL) to describe query conditions. When a `KeyValueAdapter` uses `SpelQueryEngine`, the SpEL expression is evaluated against data in the entity's keyspace to determine which objects satisfy the condition. This approach lets you write conditions directly when using `KeyValueTemplate`, rather than manually iterating over a collection and writing filtering loops in a service.
 
-Ví dụ, biểu thức `lastname == 'targaryen'` chọn các đối tượng có thuộc tính `lastname` bằng chuỗi `targaryen`. Bài này trình bày cách tạo `KeyValueQuery`, thực thi bằng template, kết hợp điều kiện, sắp xếp, những yêu cầu đối với entity và các giới hạn về hiệu năng cũng như bảo mật.
+For example, the expression `lastname == 'targaryen'` selects objects whose `lastname` property equals the string `targaryen`. This article covers how to create a `KeyValueQuery`, execute it via the template, combine conditions, sort results, entity requirements, and performance as well as security limitations.
 
-## 1. SpEL và SpelQueryEngine có vai trò gì?
+## 1. What Are the Roles of SpEL and SpelQueryEngine?
 
-SpEL là ngôn ngữ biểu thức của Spring. Nó cho phép mô tả phép so sánh, logic và truy cập thuộc tính đối tượng. Trong Spring Data KeyValue, `SpelQueryEngine` là một implementation của `QueryEngine`, có nhiệm vụ thực thi các truy vấn dựa trên biểu thức SpEL đối với `KeyValueAdapter`.
+SpEL is Spring's expression language. It allows describing comparisons, logical operations, and object property access. In Spring Data KeyValue, `SpelQueryEngine` is a `QueryEngine` implementation responsible for executing queries based on SpEL expressions against a `KeyValueAdapter`.
 
-Các thành phần liên quan:
+Related components:
 
-- **`KeyValueAdapter`:** cung cấp dữ liệu và thao tác lưu trữ theo keyspace cho query engine.
-- **`KeyValueQuery`:** bao bọc điều kiện truy vấn và các tùy chọn như sắp xếp.
-- **`SpelQueryEngine`:** diễn giải điều kiện SpEL và đánh giá chúng trên các đối tượng trong keyspace.
-- **`KeyValueTemplate`:** cung cấp API `find` để gửi query và nhận các đối tượng phù hợp.
+- **`KeyValueAdapter`:** provides data and keyspace-scoped storage operations to the query engine.
+- **`KeyValueQuery`:** wraps the query condition and options such as sorting.
+- **`SpelQueryEngine`:** interprets SpEL conditions and evaluates them against objects in the keyspace.
+- **`KeyValueTemplate`:** provides the `find` API to submit a query and receive matching objects.
 
-Khi không cấu hình query engine khác, Spring Data KeyValue có thể sử dụng `SpelQueryEngine` cho truy vấn. Adapter cũng có thể cung cấp query engine riêng để tận dụng chức năng native của backend. Do đó, hãy xác minh engine thực tế của adapter nếu ứng dụng phụ thuộc vào một kiểu truy vấn cụ thể.
+When no other query engine is configured, Spring Data KeyValue may use `SpelQueryEngine` for queries. An adapter may also provide its own query engine to leverage native backend capabilities. Therefore, verify the adapter's actual engine if your application depends on a specific query style.
 
-## 2. Tạo truy vấn đầu tiên bằng KeyValueQuery
+## 2. Creating Your First Query with KeyValueQuery
 
-Giả sử ứng dụng có entity `Person`:
+Suppose the application has a `Person` entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -47,7 +47,7 @@ public class Person {
 }
 ```
 
-Tạo một `KeyValueQuery` chứa biểu thức SpEL, sau đó truyền query cùng kiểu entity vào `find`:
+Create a `KeyValueQuery` containing a SpEL expression, then pass both the query and entity type into `find`:
 
 ```java
 import java.util.List;
@@ -61,30 +61,30 @@ KeyValueQuery<String> query =
 List<Person> people = template.find(query, Person.class);
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `KeyValueQuery<String>` giữ điều kiện dưới dạng chuỗi.
-2. `lastname == 'targaryen'` là biểu thức SpEL được query engine đánh giá.
-3. `Person.class` xác định kiểu dữ liệu và metadata/keyspace cần truy vấn.
-4. `find` trả về danh sách các `Person` thỏa điều kiện.
+1. `KeyValueQuery<String>` holds the condition as a string.
+2. `lastname == 'targaryen'` is the SpEL expression evaluated by the query engine.
+3. `Person.class` specifies the data type and metadata/keyspace to query.
+4. `find` returns the list of `Person` instances matching the condition.
 
-Chuỗi truyền vào `KeyValueQuery` là biểu thức SpEL trực tiếp, không cần bọc thêm `#{...}`. Cú pháp `#{...}` thường gặp ở các ngữ cảnh value expression hoặc annotation khác của Spring; đừng tự động áp dụng nó vào chuỗi điều kiện `KeyValueQuery`.
+The string passed to `KeyValueQuery` is a direct SpEL expression and does not need to be wrapped in `#{...}`. The `#{...}` syntax is common in other Spring value-expression or annotation contexts; do not automatically apply it to `KeyValueQuery` condition strings.
 
-## 3. Điều kiện so sánh thuộc tính
+## 3. Property Comparison Conditions
 
-Biểu thức truy vấn thường bắt đầu bằng một phép so sánh giữa thuộc tính entity và giá trị. Ví dụ:
+A query expression usually starts with a comparison between an entity property and a value. For example:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 |---|---|
-| `lastname == 'targaryen'` | Họ bằng `targaryen`. |
-| `age >= 18` | Tuổi từ 18 trở lên. |
-| `age < 65` | Tuổi nhỏ hơn 65. |
-| `active == true` | Trạng thái active là `true`. |
-| `nickname == null` | Thuộc tính nickname đang là `null`. |
+| `lastname == 'targaryen'` | Last name equals `targaryen`. |
+| `age >= 18` | Age is 18 or older. |
+| `age < 65` | Age is under 65. |
+| `active == true` | Active status is `true`. |
+| `nickname == null` | The nickname property is `null`. |
 
-Tên thuộc tính trong biểu thức phải tương ứng với property của entity. Với SpEL query trong Spring Data KeyValue, entity cần có getter và setter cho các property được truy vấn. Vì vậy, hãy kiểm tra JavaBean accessor của entity thay vì chỉ khai báo field private rồi kỳ vọng query engine luôn truy cập được.
+Property names in the expression must correspond to properties on the entity. For SpEL queries in Spring Data KeyValue, the entity needs getters and setters for the queried properties. Therefore, check the entity's JavaBean accessors instead of only declaring private fields and expecting the query engine to always be able to access them.
 
-Ví dụ lọc người từ 18 tuổi:
+Example filtering people aged 18 or older:
 
 ```java
 KeyValueQuery<String> adultsQuery =
@@ -93,11 +93,11 @@ KeyValueQuery<String> adultsQuery =
 List<Person> adults = template.find(adultsQuery, Person.class);
 ```
 
-Hãy bắt đầu với một điều kiện đơn giản, xác minh kết quả, sau đó mới kết hợp nhiều biểu thức. Khi dùng property lồng nhau hoặc kiểu dữ liệu đặc biệt, cần kiểm tra cú pháp SpEL và khả năng truy cập property của entity trong phiên bản đang dùng.
+Start with a simple condition, verify the results, and only then combine multiple expressions. When using nested properties or special data types, check the SpEL syntax and entity property accessibility in the version you are using.
 
-## 4. Kết hợp nhiều điều kiện
+## 4. Combining Multiple Conditions
 
-SpEL hỗ trợ các toán tử logic phổ biến như `and`, `or` và `not`. Ví dụ, tìm người có họ `targaryen` và tuổi ít nhất 18:
+SpEL supports common logical operators such as `and`, `or`, and `not`. For example, finding people with last name `targaryen` and age at least 18:
 
 ```java
 KeyValueQuery<String> query = new KeyValueQuery<>(
@@ -107,7 +107,7 @@ KeyValueQuery<String> query = new KeyValueQuery<>(
 List<Person> adults = template.find(query, Person.class);
 ```
 
-Có thể dùng ngoặc để làm rõ thứ tự kết hợp:
+You can use parentheses to clarify the order of combination:
 
 ```java
 KeyValueQuery<String> query = new KeyValueQuery<>(
@@ -115,11 +115,11 @@ KeyValueQuery<String> query = new KeyValueQuery<>(
 );
 ```
 
-Đọc biểu thức như một điều kiện boolean: mỗi property được đọc từ entity, các phép so sánh tạo ra kết quả đúng/sai, rồi toán tử logic kết hợp các kết quả đó. Việc đặt ngoặc giúp người đọc hiểu rõ nhóm điều kiện được áp dụng trước.
+Read the expression as a boolean condition: each property is read from the entity, comparisons produce true/false results, and logical operators combine those results. Using parentheses helps readers clearly see which condition group is evaluated first.
 
-## 5. Ví dụ đầy đủ với KeyValueTemplate
+## 5. Complete Example with KeyValueTemplate
 
-Đoạn mã sau minh họa luồng tạo query và thực thi. Giả sử `template` là một bean `KeyValueTemplate` đã được cấu hình với adapter có hỗ trợ SpEL query:
+The following code illustrates the flow of creating and executing a query. Assume `template` is a `KeyValueTemplate` bean configured with an adapter that supports SpEL queries:
 
 ```java
 import java.util.List;
@@ -145,11 +145,11 @@ public class PersonSearchService {
 }
 ```
 
-Trong ứng dụng Spring, nên inject template qua constructor như ví dụ. Nếu có nhiều template cho nhiều backend hoặc keyspace, dùng qualifier để chỉ rõ bean cần sử dụng. Không tự tạo adapter mới trong mỗi lần gọi query vì như vậy có thể truy vấn một store khác với store đang chứa dữ liệu.
+In a Spring application, inject the template via constructor as shown. If you have multiple templates for multiple backends or keyspaces, use a qualifier to specify the exact bean to use. Do not create a new adapter on every query call, as doing so could query a store different from the one holding your data.
 
-## 6. Sắp xếp kết quả cùng điều kiện SpEL
+## 6. Sorting Results Alongside SpEL Conditions
 
-`KeyValueQuery` có thể mang thêm thông tin sort. Ví dụ tìm người có họ `baratheon` và sắp xếp tuổi giảm dần:
+`KeyValueQuery` can also carry sorting information. For example, finding people with last name `baratheon` and sorting by age descending:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -163,54 +163,54 @@ query.setSort(Sort.by(Sort.Direction.DESC, "age"));
 List<Person> people = template.find(query, Person.class);
 ```
 
-Query engine có thể thực hiện sort thông qua cơ chế comparator dựa trên property. Với SpEL sorting, entity cũng cần getter và setter cho property được dùng để sắp xếp. Khả năng và chi phí sắp xếp còn phụ thuộc adapter; một số backend có thể hỗ trợ thứ tự native, trong khi adapter khác phải xử lý kết quả ở tầng query engine.
+The query engine can perform sorting through a property-based comparator mechanism. For SpEL sorting, the entity also needs getters and setters for the properties used for sorting. Sorting capability and cost also depend on the adapter; some backends support native ordering, while other adapters must process results at the query engine layer.
 
-Không nên mặc định thứ tự trả về của một truy vấn không có sort là ổn định. Nếu nghiệp vụ cần thứ tự xác định, hãy khai báo sort rõ ràng.
+Do not assume the return order of an unsorted query is stable. If the business logic requires a deterministic order, declare the sort explicitly.
 
-## 7. Giới hạn của SpEL query và hiệu năng
+## 7. Limitations of SpEL Queries and Performance
 
-SpEL giúp mô tả điều kiện linh hoạt, nhưng không đồng nghĩa mọi truy vấn đều được backend thực hiện bằng index hoặc native query. Tùy adapter, query engine có thể cần duyệt các entry trong keyspace rồi đánh giá biểu thức trên từng đối tượng. Khi dữ liệu tăng, chi phí có thể tăng theo số lượng entry cần xét.
+SpEL allows flexible condition expressions, but it does not mean every query is executed by the backend using an index or native query. Depending on the adapter, the query engine may need to scan entries in the keyspace and evaluate the expression on each object. As data grows, cost can increase with the number of entries that must be inspected.
 
-Hãy cân nhắc:
+Consider the following:
 
-- Kiểm tra query engine mà adapter đang dùng.
-- Đo thời gian thực thi với kích thước dữ liệu gần thực tế.
-- Tránh biểu thức quá phức tạp nếu một query đơn giản đáp ứng yêu cầu.
-- Dùng backend có index hoặc native query khi khối lượng dữ liệu và mẫu truy vấn đòi hỏi.
-- Chỉ sort khi cần và kiểm tra chi phí của việc sắp xếp tập kết quả lớn.
+- Check which query engine the adapter is using.
+- Measure execution time with a data size close to production.
+- Avoid overly complex expressions if a simpler query meets the requirement.
+- Use a backend with indexing or native queries when data volume and query patterns demand it.
+- Sort only when needed and check the cost of sorting large result sets.
 
-Tài liệu Spring Data KeyValue khuyến nghị dùng SpEL expression compilation để cải thiện hiệu năng khi phù hợp. Có thể bật chế độ compiler bằng JVM system property:
+Spring Data KeyValue documentation recommends using SpEL expression compilation to improve performance where appropriate. You can enable compiler mode with the JVM system property:
 
 ```bash
 -Dspring.expression.compiler.mode=IMMEDIATE
 ```
 
-Hãy đo trước và sau khi bật trong phiên bản Spring Framework đang sử dụng. Compilation không biến một truy vấn quét toàn bộ keyspace thành truy vấn có index; nó chỉ có thể giảm chi phí đánh giá biểu thức.
+Measure before and after enabling it in the Spring Framework version you are using. Compilation does not turn a full keyspace scan into an indexed query; it can only reduce expression evaluation overhead.
 
-## 8. Bảo mật: không nhận biểu thức SpEL tùy ý từ người dùng
+## 8. Security: Do Not Accept Arbitrary SpEL Expressions from Users
 
-SpEL là ngôn ngữ biểu thức mạnh, có khả năng truy cập property và trong một số evaluation context có thể gọi phương thức hoặc tham chiếu thành phần khác. Nếu ứng dụng lấy nguyên chuỗi từ HTTP request rồi đưa thẳng vào `KeyValueQuery`, người dùng có thể điều khiển logic được đánh giá.
+SpEL is a powerful expression language capable of accessing properties and, in some evaluation contexts, invoking methods or referencing other components. If an application takes a raw string from an HTTP request and passes it straight into `KeyValueQuery`, users can control the logic being evaluated.
 
-Không làm như sau:
+Do not do this:
 
 ```java
-// Không an toàn: expression đến trực tiếp từ request.
+// Unsafe: expression comes directly from the request.
 KeyValueQuery<String> query = new KeyValueQuery<>(request.getParameter("filter"));
 ```
 
-Thay vào đó:
+Instead:
 
-- Định nghĩa các biểu thức cố định trong mã nguồn hoặc cấu hình đáng tin cậy.
-- Kiểm tra và ánh xạ lựa chọn lọc của người dùng sang những query đã được cho phép.
-- Với giá trị tìm kiếm động, ưu tiên repository query method có tham số hoặc một API truy vấn có cơ chế binding an toàn phù hợp.
-- Không ghép chuỗi đầu vào tùy ý vào biểu thức SpEL.
-- Giới hạn dữ liệu và quyền truy cập ở tầng service; không coi việc giới hạn biểu thức là cơ chế phân quyền.
+- Define fixed expressions in source code or trusted configuration.
+- Validate and map user filter choices onto pre-approved queries.
+- For dynamic search values, prefer parameterized repository query methods or a query API with a safe binding mechanism.
+- Do not concatenate arbitrary user input into SpEL expressions.
+- Restrict data and access rights at the service layer; do not treat expression filtering as an authorization mechanism.
 
-Ví dụ, nếu người dùng chỉ được chọn trạng thái `ACTIVE` hoặc `INACTIVE`, hãy kiểm tra enum đó rồi gọi một phương thức truy vấn cố định thay vì cho phép họ gửi bất kỳ biểu thức SpEL nào.
+For example, if users may only choose between `ACTIVE` or `INACTIVE` status, validate that enum and call a fixed query method instead of allowing them to submit arbitrary SpEL expressions.
 
-## 9. SpEL query với repository
+## 9. SpEL Queries with Repositories
 
-Nếu ứng dụng sử dụng repository, có thể khai báo query method để Spring Data tạo truy vấn từ tên phương thức. Ví dụ:
+If the application uses repositories, you can declare query methods so Spring Data generates queries from method names. For example:
 
 ```java
 import java.util.List;
@@ -224,54 +224,54 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Map repositories có thể sử dụng `SpelQueryCreator` để tạo điều kiện và sort từ tên phương thức. Đây là một đường dùng repository abstraction; khi cần viết điều kiện trực tiếp qua template, bạn có thể tạo `KeyValueQuery` với biểu thức SpEL và gọi `find`.
+Map repositories can use `SpelQueryCreator` to build conditions and sorts from method names. This is the repository-abstraction path; when you need to write conditions directly through the template, you can create a `KeyValueQuery` with a SpEL expression and call `find`.
 
-| Cách tiếp cận | Điểm mạnh | Cần lưu ý |
+| Approach | Strengths | Things to Watch |
 |---|---|---|
-| `KeyValueQuery` + `SpelQueryEngine` | Mô tả điều kiện trực tiếp, linh hoạt khi thao tác qua template | Người viết phải quản lý biểu thức và tránh đầu vào không tin cậy. |
-| Repository derived query | API theo miền, tham số được truyền tách khỏi tên phương thức | Phụ thuộc khả năng phân tích và hỗ trợ của query creator/adapter. |
-| Query engine riêng của adapter | Có thể tận dụng truy vấn native hoặc index của backend | Phụ thuộc backend và implementation cụ thể. |
+| `KeyValueQuery` + `SpelQueryEngine` | Direct condition specification, flexible when working via template | The author must manage expressions and avoid untrusted input. |
+| Repository derived query | Domain-oriented API, parameters passed separately from method name | Depends on the parsing and support of the query creator/adapter. |
+| Adapter-specific query engine | Can leverage native queries or backend indexes | Depends on the specific backend and implementation. |
 
-Chọn cách diễn đạt phù hợp với tầng ứng dụng. Repository thường thích hợp cho truy vấn nghiệp vụ lặp lại; template và query engine hữu ích khi cần điều khiển trực tiếp truy vấn ở tầng dữ liệu.
+Choose the style that fits the application layer. Repositories are usually well-suited for recurring business queries; templates and query engines are useful when direct query control at the data layer is needed.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to Fix |
 |---|---|---|
-| Dùng `#{...}` quanh toàn bộ query string | Nhầm cú pháp value expression với biểu thức `KeyValueQuery` | Truyền biểu thức SpEL trực tiếp, ví dụ `lastname == 'targaryen'`. |
-| SpEL không đọc được property | Entity thiếu getter/setter hoặc tên property sai | Bổ sung accessor và kiểm tra chính tả tên property. |
-| Query trả về rỗng | Dữ liệu, kiểu so sánh hoặc giá trị literal không khớp | Kiểm tra entity mẫu và thử một điều kiện đơn giản trước. |
-| Truy vấn chậm khi dữ liệu lớn | Query engine/adapter phải xét nhiều entry hoặc sort tập lớn | Đo hiệu năng, xem xét index hoặc native query. |
-| Ghép chuỗi request vào SpEL | Người dùng có thể điều khiển biểu thức được đánh giá | Dùng biểu thức tin cậy và ánh xạ input vào query được phép. |
-| Kết quả không có thứ tự ổn định | Không khai báo sort | Thêm `Sort` khi thứ tự là yêu cầu nghiệp vụ. |
-| Query hoạt động khác giữa các adapter | Query engine và khả năng backend khác nhau | Kiểm thử trên adapter thực tế và kiểm tra tài liệu backend. |
+| Wrapping the entire query string in `#{...}` | Confusing value expression syntax with `KeyValueQuery` expressions | Pass the SpEL expression directly, e.g., `lastname == 'targaryen'`. |
+| SpEL cannot read property | Entity is missing getter/setter or property name is misspelled | Add accessors and check the spelling of the property name. |
+| Query returns empty | Data, comparison type, or literal value does not match | Inspect sample entities and test a simpler condition first. |
+| Query slows down on large datasets | Query engine/adapter has to inspect many entries or sort a large set | Measure performance, consider indexes or native queries. |
+| Concatenating request strings into SpEL | Users can control the evaluated expression | Use trusted expressions and map inputs to allowed queries. |
+| Unstable result ordering | No sort declared | Add `Sort` when ordering is a business requirement. |
+| Query behaves differently across adapters | Different query engines and backend capabilities | Test against the actual adapter and check backend documentation. |
 
-## 11. Bài tập thực hành và checklist
+## 11. Practice Exercises and Checklist
 
-**Bài 1 — So sánh chuỗi:** lưu một số `Person` với các họ khác nhau, tạo `KeyValueQuery` lọc `lastname == 'targaryen'` và xác nhận kết quả.
+**Exercise 1 — String comparison:** save several `Person` instances with different last names, create a `KeyValueQuery` filtering `lastname == 'targaryen'`, and verify the results.
 
-**Bài 2 — So sánh số:** tạo query `age >= 18`, sau đó kết hợp thêm điều kiện họ bằng `and`.
+**Exercise 2 — Numeric comparison:** create a query `age >= 18`, then combine it with a last name condition using `and`.
 
-**Bài 3 — Logic OR:** tìm người có họ `targaryen` hoặc `stark`, đồng thời tuổi từ 18 trở lên. Dùng ngoặc để biểu diễn đúng thứ tự logic.
+**Exercise 3 — Logical OR:** find people with last name `targaryen` or `stark`, and age 18 or older. Use parentheses to express the intended logical precedence.
 
-**Bài 4 — Sort:** thêm `Sort` giảm dần theo tuổi và xác nhận thứ tự kết quả. Đảm bảo entity có accessor cần thiết.
+**Exercise 4 — Sort:** add a descending `Sort` on age and verify the result order. Ensure the entity has the required accessors.
 
-**Bài 5 — So sánh cách truy vấn:** viết một derived query trong `PersonRepository` và một query trực tiếp bằng `KeyValueTemplate`; so sánh độ rõ ràng và khả năng tái sử dụng.
+**Exercise 5 — Comparing query styles:** write a derived query in `PersonRepository` and a direct query with `KeyValueTemplate`; compare clarity and reusability.
 
-**Bài 6 — An toàn biểu thức:** thiết kế API lọc cho phép người dùng chọn một số trường và toán tử giới hạn. Ánh xạ lựa chọn sang query được kiểm soát, không nhận raw SpEL từ request.
+**Exercise 6 — Expression safety:** design a filter API allowing users to pick from a limited set of fields and operators. Map the selection to controlled queries and do not accept raw SpEL from the request.
 
-- [ ] Tôi giải thích được vai trò của `KeyValueQuery` và `SpelQueryEngine`.
-- [ ] Tôi tạo được biểu thức SpEL và thực thi bằng `template.find`.
-- [ ] Tôi biết entity cần getter/setter cho property được query.
-- [ ] Tôi kết hợp được điều kiện bằng `and`, `or` và ngoặc.
-- [ ] Tôi khai báo được sort khi cần thứ tự ổn định.
-- [ ] Tôi hiểu hiệu năng phụ thuộc query engine và adapter.
-- [ ] Tôi không nhận raw SpEL expression từ đầu vào người dùng.
-- [ ] Tôi biết khi nào nên dùng repository derived query hoặc native query của backend.
+- [ ] I can explain the roles of `KeyValueQuery` and `SpelQueryEngine`.
+- [ ] I can create a SpEL expression and execute it using `template.find`.
+- [ ] I know an entity needs getters/setters for queried properties.
+- [ ] I can combine conditions using `and`, `or`, and parentheses.
+- [ ] I can declare a sort when deterministic ordering is needed.
+- [ ] I understand performance depends on the query engine and adapter.
+- [ ] I do not accept raw SpEL expressions from user input.
+- [ ] I know when to use repository derived queries or backend native queries.
 
-Khi dùng SpEL với Spring Data KeyValue, hãy bắt đầu bằng một biểu thức đơn giản, xác nhận property mapping và kết quả trên adapter đang sử dụng, rồi mới tăng độ phức tạp. `SpelQueryEngine` giúp diễn đạt điều kiện linh hoạt, nhưng khả năng truy vấn, hiệu năng và mức độ an toàn vẫn phụ thuộc query engine, adapter và cách ứng dụng kiểm soát biểu thức.
+When using SpEL with Spring Data KeyValue, start with a simple expression, verify property mapping and results on the adapter in use, and only then increase complexity. `SpelQueryEngine` provides flexible condition expression, while query capability, performance, and safety still depend on the query engine, adapter, and how the application controls expressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — SpelQueryEngine API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/SpelQueryEngine.html)

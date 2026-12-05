@@ -1,63 +1,63 @@
-# Tổ chức cấu hình `spring.ai.mcp.server` và `spring.ai.mcp.client`
+# Organizing `spring.ai.mcp.server` and `spring.ai.mcp.client` Configuration
 
-## Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Khi tích hợp **Model Context Protocol (MCP)** bằng Spring AI, ứng dụng có thể **công bố công cụ, tài nguyên và prompt** cho hệ thống khác hoặc **kết nối đến MCP Server** để đưa các khả năng đó vào `ChatClient`. Hai trách nhiệm tương ứng với hai nhánh cấu hình **`spring.ai.mcp.server.*`** và **`spring.ai.mcp.client.*`** trong Spring Boot.
+When integrating the **Model Context Protocol (MCP)** with Spring AI, an application can **expose tools, resources, and prompts** to other systems or **connect to an MCP Server** to bring those capabilities into `ChatClient`. Those two responsibilities correspond to the two configuration branches **`spring.ai.mcp.server.*`** and **`spring.ai.mcp.client.*`** in Spring Boot.
 
-Bài học thuộc chương **Chuẩn bị môi trường và cấu hình dự án** của module **SPRING_AI_MCP**. Sau bài này, bạn có thể:
+This lesson belongs to the **Project Setup and Configuration** chapter of the **SPRING_AI_MCP** module. After this lesson, you will be able to:
 
-1. Giải thích vai trò và phạm vi của hai nhánh cấu hình MCP.
-2. Chọn đúng starter, `SYNC`/`ASYNC`, transport **STDIO** hoặc **Streamable HTTP**.
-3. Cấu hình server công bố tools/resources/prompts và client kết nối nhiều server.
-4. Sử dụng profile, biến môi trường và secret bên ngoài source control.
-5. Gắn MCP tools vào `ChatClient`, phân quyền theo request và gỡ lỗi handshake, discovery, tool calling.
+1. Explain the role and scope of both MCP configuration branches.
+2. Choose the right starter, `SYNC`/`ASYNC` mode, and **STDIO** or **Streamable HTTP** transport.
+3. Configure a server exposing tools/resources/prompts and a client connecting to multiple servers.
+4. Use profiles, environment variables, and secrets outside source control.
+5. Attach MCP tools to `ChatClient`, enforce per-request authorization, and debug handshake, discovery, and tool calling issues.
 
-> **Ràng buộc phiên bản:** Tên starter và tên property của Spring AI MCP thay đổi qua các nhánh phát hành, đặc biệt khi MCP chuyển từ HTTP+SSE sang Streamable HTTP. Những ví dụ dưới đây minh họa kiểu cấu hình của họ starter `spring-ai-starter-mcp-*`. Phải đối chiếu BOM Spring AI, phiên bản Spring Boot, MCP Java SDK và tài liệu của **phiên bản thực tế** trước khi chạy. Chỗ nào phụ thuộc phiên bản đều được ghi rõ; không xem ví dụ minh họa là cam kết hỗ trợ của mọi bản Spring AI.
+> **Version constraint:** Spring AI MCP starter names and property names change across release branches, especially as MCP shifted from HTTP+SSE to Streamable HTTP. The examples below illustrate the configuration style of the `spring-ai-starter-mcp-*` starter family. Verify the Spring AI BOM, Spring Boot version, MCP Java SDK, and documentation for your **actual release** before running. Version-dependent parts are noted explicitly; do not treat illustrative examples as a guarantee across all Spring AI releases.
 
-## 1. Hai vai trò và ranh giới cấu hình
+## 1. Two Roles and Configuration Boundaries
 
-**MCP Server** cung cấp endpoint hoặc STDIO process; khai báo định danh, transport và khả năng phục vụ `tools/list`, `tools/call`, `resources/list`, `prompts/list`... tùy tính năng được triển khai. **MCP Client** kết nối và khởi tạo phiên, khám phá khả năng và đưa công cụ vào ứng dụng AI. **ChatClient** thuộc lớp tương tác mô hình, không phải một MCP transport.
+An **MCP Server** provides an endpoint or STDIO process; it declares its identity, transport, and capability to serve `tools/list`, `tools/call`, `resources/list`, `prompts/list`, and so on depending on implemented features. An **MCP Client** connects, initializes a session, discovers capabilities, and feeds tools into the AI application. **ChatClient** belongs to the model-interaction layer, not an MCP transport.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> A["support-assistant\nChatClient"]
+    U["User"] --> A["support-assistant\nChatClient"]
     A --> C["MCP Client\nspring.ai.mcp.client"]
-    C <-->|"MCP qua HTTP"| S["orders-service\nspring.ai.mcp.server"]
+    C <-->|"MCP over HTTP"| S["orders-service\nspring.ai.mcp.server"]
     S --> T["get_order_status"]
-    T --> P["Policy và nghiệp vụ"]
+    T --> P["Policy and business logic"]
     P --> D[("Orders DB")]
 ~~~
 
-Ví dụ xuyên suốt: tiến trình **`orders-service`** (cổng minh họa 8090) công bố công cụ đọc trạng thái đơn hàng; **`support-assistant`** (cổng minh họa 8080) gọi công cụ qua MCP để trả lời câu hỏi.
+Running example throughout: the **`orders-service`** process (illustrative port 8090) exposes a tool to read order status; **`support-assistant`** (illustrative port 8080) calls that tool over MCP to answer questions.
 
-| Thành phần | Khóa cấu hình chính | Chịu trách nhiệm |
+| Component | Primary Configuration Keys | Responsibility |
 | --- | --- | --- |
-| `orders-service` | `spring.ai.mcp.server.*` | Công bố server, đăng ký tool và kiểm quyền thực thi |
-| `support-assistant` | `spring.ai.mcp.client.*` | Khai báo kết nối và lấy công cụ từ MCP Server |
-| ChatClient của assistant | Cấu hình model + tool callbacks | Cho model chọn công cụ và tổng hợp câu trả lời |
-| Registry/discovery tùy chọn | Hợp đồng riêng của hệ thống | Cung cấp endpoint và metadata server để client chọn |
+| `orders-service` | `spring.ai.mcp.server.*` | Expose the server, register tools, and enforce execution permissions |
+| `support-assistant` | `spring.ai.mcp.client.*` | Declare connections and fetch tools from MCP Servers |
+| Assistant's ChatClient | Model config + tool callbacks | Let the model pick tools and synthesize answers |
+| Optional registry/discovery | System-specific contract | Provide endpoints and server metadata for the client to select |
 
-Hai nhóm property có thể cùng tồn tại trong một ứng dụng, nhưng việc gộp vai trò chỉ nên làm khi cần thiết. Tách hai tiến trình giúp quan sát rõ đường đi quyền truy cập và lỗi transport.
+Both property groups can coexist in one application, though combining roles should only be done when necessary. Separating the two processes makes permission paths and transport failures clearer to observe.
 
-## 2. Chọn dependency đúng vai trò
+## 2. Choosing Role-Appropriate Dependencies
 
-Với hệ sinh thái starter Spring AI gần đây, bảng định hướng thường gặp:
+In the recent Spring AI starter ecosystem, common mappings are:
 
-| Nhu cầu | Artifact thường gặp | Khi sử dụng |
+| Need | Typical Artifact | When Used |
 | --- | --- | --- |
-| MCP Server STDIO | `spring-ai-starter-mcp-server` | Tiến trình cục bộ giao tiếp qua stdin/stdout |
-| MCP Server HTTP/Spring MVC | `spring-ai-starter-mcp-server-webmvc` | Dịch vụ web theo Servlet stack |
-| MCP Server HTTP/WebFlux | `spring-ai-starter-mcp-server-webflux` | Dịch vụ web theo Reactive stack |
-| MCP Client | `spring-ai-starter-mcp-client` | Ứng dụng Spring Boot tiêu thụ MCP |
-| MCP Client dùng WebFlux | `spring-ai-starter-mcp-client-webflux` | Khi stack vận hành cần WebFlux |
-| Mô hình ngôn ngữ | Ví dụ `spring-ai-starter-model-openai` | Chỉ với ứng dụng cần gọi model/ChatClient |
+| STDIO MCP Server | `spring-ai-starter-mcp-server` | Local process communicating over stdin/stdout |
+| HTTP/Spring MVC MCP Server | `spring-ai-starter-mcp-server-webmvc` | Web service on the Servlet stack |
+| HTTP/WebFlux MCP Server | `spring-ai-starter-mcp-server-webflux` | Web service on the Reactive stack |
+| MCP Client | `spring-ai-starter-mcp-client` | Spring Boot application consuming MCP |
+| WebFlux MCP Client | `spring-ai-starter-mcp-client-webflux` | When the runtime stack requires WebFlux |
+| Language model | e.g. `spring-ai-starter-model-openai` | Only for applications calling a model/`ChatClient` |
 
-Trong `pom.xml` nên nhập Spring AI BOM để các module Spring AI nhất quán:
+In `pom.xml`, import the Spring AI BOM to keep Spring AI modules consistent:
 
 ~~~xml
 <properties>
-    <!-- Thay bằng phiên bản đã xác nhận tương thích Spring Boot. -->
-    <spring-ai.version>VERSION_DA_CHON</spring-ai.version>
+    <!-- Replace with a version confirmed compatible with Spring Boot. -->
+    <spring-ai.version>CHOSEN_VERSION</spring-ai.version>
 </properties>
 
 <dependencyManagement>
@@ -73,9 +73,9 @@ Trong `pom.xml` nên nhập Spring AI BOM để các module Spring AI nhất qu�
 </dependencyManagement>
 ~~~
 
-`VERSION_DA_CHON` là placeholder cần thay bằng bản phát hành hợp lệ, không phải tên version có thật. Chọn phiên bản dựa trên tài liệu phù hợp với Spring Boot hiện tại.
+`CHOSEN_VERSION` is a placeholder to replace with a valid release, not a real version name. Pick a version based on documentation matching your current Spring Boot version.
 
-Dependency cho `orders-service` dùng Spring MVC:
+Dependency for `orders-service` using Spring MVC:
 
 ~~~xml
 <dependency>
@@ -84,7 +84,7 @@ Dependency cho `orders-service` dùng Spring MVC:
 </dependency>
 ~~~
 
-Dependency cho `support-assistant` gồm MCP Client và model provider:
+Dependencies for `support-assistant` including MCP Client and model provider:
 
 ~~~xml
 <dependency>
@@ -97,23 +97,23 @@ Dependency cho `support-assistant` gồm MCP Client và model provider:
 </dependency>
 ~~~
 
-MCP Server công bố tools thông thường không cần model key. MCP Client cũng không nhất thiết cần ChatClient nếu nó chỉ tự gọi MCP. Chỉ thêm starter model khi ứng dụng cần tương tác LLM.
+An MCP Server that only exposes tools typically does not need a model API key. Likewise, an MCP Client does not necessarily need `ChatClient` if it only calls MCP directly. Add a model starter only when the application needs LLM interaction.
 
-## 3. Tổ chức `spring.ai.mcp.server`
+## 3. Organizing `spring.ai.mcp.server`
 
-Nhánh **`spring.ai.mcp.server`** mô tả **MCP Server mà tiến trình đang công bố**, không phải các server bên ngoài mà nó muốn gọi.
+The **`spring.ai.mcp.server`** branch describes **the MCP Server exposed by the current process**, not external servers it wants to call.
 
-| Thuộc tính/nhóm | Chức năng | Cần lưu ý |
+| Property / Group | Function | Notes |
 | --- | --- | --- |
-| `enabled` | Bật/tắt auto-configuration MCP Server | Phụ thuộc starter có mặt |
-| `name` | Định danh server trong handshake | Không dùng làm địa chỉ endpoint |
-| `version` | Version phần mềm server | Khác `protocolVersion` của MCP |
-| `type` | Kiểu thực thi, thường `SYNC` hoặc `ASYNC` | Khớp callbacks và runtime thực tế |
-| `protocol` | Transport HTTP được starter hỗ trợ, chẳng hạn `STREAMABLE` | Không phải mọi phiên bản đều có enum/property này |
-| `capabilities` | Nhóm tool, resource, prompt được công bố | Không tự động đăng ký công cụ nghiệp vụ |
-| Endpoint-specific properties | Đường dẫn HTTP/SSE hoặc STDIO setting | Kiểm tra key và mặc định của đúng starter |
+| `enabled` | Enable/disable MCP Server auto-configuration | Depends on the starter being present |
+| `name` | Server identifier during handshake | Not used as an endpoint address |
+| `version` | Server software version | Distinct from MCP `protocolVersion` |
+| `type` | Execution mode, usually `SYNC` or `ASYNC` | Must match callbacks and actual runtime |
+| `protocol` | HTTP transport supported by the starter, e.g. `STREAMABLE` | Not every version has this enum/property |
+| `capabilities` | Exposed tool, resource, prompt groups | Does not automatically register business tools |
+| Endpoint-specific properties | HTTP/SSE path or STDIO settings | Check keys and defaults for the exact starter |
 
-Ví dụ **`orders-service/src/main/resources/application.yml`** cho starter MCP Server WebMVC hỗ trợ Streamable HTTP:
+Example **`orders-service/src/main/resources/application.yml`** for the WebMVC MCP Server starter supporting Streamable HTTP:
 
 ~~~yaml
 server:
@@ -136,17 +136,17 @@ spring:
           prompt: false
 ~~~
 
-Đây là cấu hình mẫu, cần xác nhận `protocol` và các key `capabilities` được bản starter đang chạy hỗ trợ. Một property không được binder nhận có thể bị bỏ qua mà không làm Spring Boot dừng ngay; hãy kiểm tra thực sự qua MCP handshake và catalog.
+This is an example configuration; verify that `protocol` and `capabilities` keys are supported by the starter version you are running. An unrecognized property can be silently ignored by the binder without halting Spring Boot immediately; verify behavior through an actual MCP handshake and catalog check.
 
-### 3.1. `SYNC` và `ASYNC` khác nhau ở đâu?
+### 3.1. How Do `SYNC` and `ASYNC` Differ?
 
-- `SYNC`: phù hợp các tool callback đồng bộ, như truy vấn đơn hàng qua service thông thường.
-- `ASYNC`: dành cho execution model mà Spring AI starter/MCP SDK tương ứng hỗ trợ bất đồng bộ.
-- Đổi giá trị từ `SYNC` sang `ASYNC` **không tự biến** JDBC/HTTP blocking thành non-blocking. Nếu dùng WebFlux, cần xử lý tác vụ blocking ở tầng ứng dụng.
+- `SYNC`: suited for synchronous tool callbacks, such as querying orders through a standard service.
+- `ASYNC`: intended for the asynchronous execution model supported by the corresponding Spring AI starter/MCP SDK.
+- Switching from `SYNC` to `ASYNC` **does not automatically make** blocking JDBC/HTTP calls non-blocking. When using WebFlux, handle blocking tasks properly at the application layer.
 
-### 3.2. Capabilities không đồng nghĩa với tool registration
+### 3.2. Capabilities Are Not Tool Registration
 
-Bật `capabilities.tool: true` cho biết server hỗ trợ nhóm tools; để `tools/list` trả công cụ thật, cần đăng ký tool callback/provider. Ví dụ phương thức `@Tool` trong Spring AI:
+Setting `capabilities.tool: true` indicates the server supports the tools group; for `tools/list` to return actual tools, you must register tool callbacks/providers. Example `@Tool` method in Spring AI:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -165,9 +165,9 @@ class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Đọc trạng thái một đơn hàng được phép xem")
+    @Tool(description = "Read the status of an order allowed to be viewed")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         return orderService.getVisibleStatusForCurrentActor(orderId);
     }
 }
@@ -183,25 +183,25 @@ class ToolConfiguration {
 }
 ~~~
 
-**`OrderService` là thành phần nghiệp vụ phải tự viết**, trong đó xác định principal của request, kiểm scope/tenant và chỉ trả trạng thái của đơn được phép xem. Không lấy danh tính từ tham số do model tự sinh hoặc tin rằng việc ẩn tool khỏi client đã đủ bảo vệ.
+**`OrderService` is a business component you must implement yourself**, determining the request's principal, checking scopes/tenants, and returning only statuses of orders allowed to be viewed. Never take identity from model-generated arguments or assume hiding a tool from a client is sufficient protection.
 
-Khi bổ sung **resources** hoặc **prompts**, bật capability tương ứng **và** đăng ký provider/handler phù hợp với MCP SDK. Không nên gộp tất cả vào một tool nếu mục tiêu thực sự là phục vụ resource URI hoặc prompt template.
+When adding **resources** or **prompts**, enable the corresponding capability **and** register the provider/handler required by the MCP SDK. Do not cram everything into a tool if your real goal is serving a resource URI or prompt template.
 
-## 4. Tổ chức `spring.ai.mcp.client`
+## 4. Organizing `spring.ai.mcp.client`
 
-Nhánh **`spring.ai.mcp.client`** mô tả MCP Client mà ứng dụng dùng **để kết nối tới các server khác**.
+The **`spring.ai.mcp.client`** branch describes the MCP Client the application uses **to connect to other servers**.
 
-| Thuộc tính/nhóm | Vai trò | Nguy cơ cấu hình sai |
+| Property / Group | Role | Misconfiguration Risk |
 | --- | --- | --- |
-| `enabled` | Bật auto-configuration client | Sai profile hoặc không có starter |
-| `name`, `version` | Thông tin định danh phần mềm client | Dùng nhầm làm phiên bản giao thức |
-| `type` | Client đồng bộ hoặc bất đồng bộ | Không khớp API/stack dự án |
-| `request-timeout` | Giới hạn thời gian chờ nếu bản starter hỗ trợ | Để quá ngắn hoặc vô hạn |
-| `streamable-http.connections` | Map các kết nối HTTP | Nhầm base URL với endpoint MCP |
-| `stdio.connections` / `stdio.servers-configuration` | Khai báo tiến trình con | Sai executable, đường dẫn, stdout |
-| `toolcallback.enabled` | Cầu nối callbacks MCP, nếu bản starter có key này | Model không thấy tools dù MCP Client đã kết nối |
+| `enabled` | Enable client auto-configuration | Wrong profile or missing starter |
+| `name`, `version` | Client software identification | Mistaken for protocol version |
+| `type` | Synchronous or asynchronous client | Mismatch with project API/stack |
+| `request-timeout` | Wait limit if supported by the starter | Set too short or unbounded |
+| `streamable-http.connections` | Map of HTTP connections | Confusing base URL with MCP endpoint |
+| `stdio.connections` / `stdio.servers-configuration` | Child process declarations | Wrong executable, path, or stdout pollution |
+| `toolcallback.enabled` | MCP callback bridge, if supported by the starter | Model sees no tools even though MCP Client connected |
 
-Ví dụ **`support-assistant/src/main/resources/application.yml`**:
+Example **`support-assistant/src/main/resources/application.yml`**:
 
 ~~~yaml
 server:
@@ -224,9 +224,9 @@ spring:
               url: ${MCP_ORDERS_URL:http://localhost:8090}
 ~~~
 
-`orders` chỉ là **tên cấu hình kết nối**, không bắt buộc trùng `orders-mcp` mà server công bố. Đường dẫn `url` có thể được starter hiểu là **base URL** hoặc URL endpoint đầy đủ tùy bản và transport. Không kết luận rằng MCP hoạt động vì HTTP root path trả 200; phải kiểm tra được `initialize` và `tools/list` tại endpoint tương thích (ví dụ `/mcp` trong nhiều triển khai Streamable HTTP).
+`orders` is just the **connection configuration name**; it does not have to match `orders-mcp` advertised by the server. Depending on the version and transport, `url` may be interpreted by the starter as a **base URL** or full endpoint URL. Never conclude MCP works just because the HTTP root path returns 200; verify `initialize` and `tools/list` at a compatible endpoint (for example `/mcp` in many Streamable HTTP deployments).
 
-### 4.1. Client kết nối nhiều server
+### 4.1. Client Connecting to Multiple Servers
 
 ~~~yaml
 spring:
@@ -241,11 +241,11 @@ spring:
               url: ${MCP_CATALOG_URL:http://localhost:8091}
 ~~~
 
-Nên dùng connection ID ổn định: `orders`, `catalog`, `billing`. Kiểm tra **tên tool trùng nhau** khi gộp callback từ nhiều server. Hai server cùng công bố `search` có thể làm model hoặc adapter không biết nên gọi tool nào; chọn tên rõ như `search_orders` và `search_catalog`, hoặc dùng cơ chế namespace được bản SDK hỗ trợ.
+Use stable connection IDs: `orders`, `catalog`, `billing`. Watch for **duplicate tool names** when merging callbacks from multiple servers. Two servers both exposing `search` can make the model or adapter unable to tell which tool to call; pick clear names like `search_orders` and `search_catalog`, or use a namespacing mechanism supported by your SDK version.
 
-Client có thể khởi tạo kết nối ở startup hoặc khi cần sử dụng, tùy cơ chế auto-configuration. Vì thế, phải kiểm thử hành vi khi một MCP Server không sẵn sàng: ứng dụng có fail fast hay chạy trong chế độ thiếu một nhóm tool?
+Depending on auto-configuration, the client may initialize connections at startup or on demand. Test behavior when an MCP Server is unavailable: does the application fail fast or run in degraded mode missing one group of tools?
 
-### 4.2. Những bước mà cấu hình client thực sự kích hoạt
+### 4.2. What Client Configuration Actually Triggers
 
 ~~~mermaid
 sequenceDiagram
@@ -254,37 +254,37 @@ sequenceDiagram
     participant S as orders-mcp
     participant P as Policy
 
-    A->>C: Nạp connection orders
+    A->>C: Load orders connection
     C->>S: initialize(version, client capabilities)
     S-->>C: serverInfo + server capabilities
     C->>S: notifications/initialized
     C->>S: tools/list
     S-->>C: tool descriptions + inputSchema
-    A->>C: Gọi get_order_status(orderId)
+    A->>C: Call get_order_status(orderId)
     C->>S: tools/call
-    S->>P: Kiểm quyền actor và orderId
+    S->>P: Check actor and orderId permissions
     P-->>S: ALLOW / DENY
-    S-->>C: Kết quả / lỗi
+    S-->>C: Result / error
 ~~~
 
-Kết quả `initialize.capabilities` cho biết phía server **hỗ trợ nhóm chức năng** nào; `tools/list` cho biết **công cụ cụ thể**; kiểm quyền **mỗi request `tools/call`** là bước riêng. Quyền thực thi không được suy ra từ cấu hình `capabilities.tool: true`.
+`initialize.capabilities` shows **which feature groups** the server supports; `tools/list` shows **specific tools**; authorization on **each `tools/call` request** is a separate step. Execution permissions cannot be inferred from `capabilities.tool: true`.
 
-## 5. Chọn transport và cấu hình theo mô hình triển khai
+## 5. Choosing Transport and Configuration by Deployment Model
 
 ### 5.1. Streamable HTTP
 
-Phù hợp khi MCP Server là dịch vụ chạy độc lập, có nhiều ứng dụng cần kết nối. Server HTTP dùng starter WebMVC/WebFlux, client cấu hình `streamable-http.connections`, đồng thời cần:
+Suited when the MCP Server is a standalone service serving multiple applications. The HTTP server uses the WebMVC/WebFlux starter, the client configures `streamable-http.connections`, and you must handle:
 
-- Endpoint/URL đúng đường dẫn MCP và đúng phiên bản transport.
-- TLS, xác thực token, phân quyền, session handling và giới hạn kết nối.
-- Timeout và chiến lược retry phù hợp; tool tạo tác dụng phụ cần idempotency.
-- Cấu hình proxy/gateway không phá luồng streaming hoặc session của SDK.
+- Endpoint/URL with the exact MCP path and matching transport version.
+- TLS, token authentication, authorization, session handling, and connection limits.
+- Appropriate timeouts and retry strategies; tools with side effects need idempotency.
+- Proxy/gateway settings that do not break streaming or SDK sessions.
 
-**HTTP+SSE** ở những bản MCP cũ và **Streamable HTTP** không mặc nhiên hoán đổi cho nhau. Nếu có server SSE cũ, hãy dùng đúng adapter/starter hỗ trợ SSE của phiên bản tương ứng hoặc nâng cấp cả hai phía có kiểm soát.
+**HTTP+SSE** in older MCP releases and **Streamable HTTP** are not automatically interchangeable. If you have an older SSE server, use the matching SSE adapter/starter for that version or perform a controlled upgrade on both sides.
 
 ### 5.2. STDIO
 
-STDIO phù hợp khi MCP Server chạy như **tiến trình con** trên cùng máy. Server thường không cần HTTP port. Ví dụ cấu hình kiểu STDIO (kiểm tra key ở bản bạn sử dụng):
+STDIO fits when the MCP Server runs as a **child process** on the same machine. The server usually needs no HTTP port. Example STDIO-style configuration (verify keys for your version):
 
 ~~~yaml
 spring:
@@ -300,7 +300,7 @@ spring:
         stdio: true
 ~~~
 
-Phía client một số starter chấp nhận đường dẫn tới cấu hình server processes:
+On the client side, some starters accept a path to a server processes config file:
 
 ~~~yaml
 spring:
@@ -311,7 +311,7 @@ spring:
           servers-configuration: classpath:mcp-servers.json
 ~~~
 
-Nội dung ví dụ của file cấu hình STDIO được nhắc đến (đây là **mẫu để người học tự tạo trong dự án**, không phải file cần tạo khi viết bài):
+Example contents of the referenced STDIO config file (this is a **template for learners to create in their own project**, not a file to create while reading):
 
 ~~~json
 {
@@ -324,23 +324,23 @@ Nội dung ví dụ của file cấu hình STDIO được nhắc đến (đây l
 }
 ~~~
 
-Một số bản starter hỗ trợ khai báo trực tiếp `stdio.connections` thay vì `servers-configuration`. Chọn **một** cách mà phiên bản hiện tại thực sự hỗ trợ.
+Some starter releases support declaring `stdio.connections` directly instead of `servers-configuration`. Pick **one** approach actually supported by your current version.
 
-**Quan trọng:** STDIO sử dụng **stdout để truyền JSON-RPC**. Không in banner, `System.out.println`, log application hoặc stacktrace tùy ý ra stdout. Chuyển log sang stderr hoặc hệ thống logging khác, đồng thời đảm bảo command, arguments, đường dẫn file, env và quyền chạy tiến trình đúng.
+**Important:** STDIO uses **stdout to transmit JSON-RPC**. Do not print banners, `System.out.println`, application logs, or arbitrary stack traces to stdout. Redirect logs to stderr or another logging destination, and verify the command, arguments, file path, env, and process execution permissions.
 
-| Tiêu chí | STDIO | Streamable HTTP |
+| Criterion | STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Nơi chạy server | Tiến trình con trên máy client | Dịch vụ HTTP độc lập |
-| Cấu hình kết nối | Command, arguments, env/working directory | URL, endpoint, HTTP transport/auth |
-| Bảo mật | Quyền OS/process, giới hạn filesystem | TLS, token, session, network policy |
-| Vận hành | Quản lý lifecycle child process, stdout sạch | Health/readiness, networking, timeout, gateway |
-| Tình huống phù hợp | Tool local, dev tooling, sandbox | Microservice, hệ thống multi-user |
+| Where the server runs | Child process on the client machine | Standalone HTTP service |
+| Connection config | Command, arguments, env/working directory | URL, endpoint, HTTP transport/auth |
+| Security | OS/process permissions, filesystem limits | TLS, tokens, sessions, network policies |
+| Operations | Child process lifecycle, clean stdout | Health/readiness, networking, timeouts, gateway |
+| Best-fit scenarios | Local tools, dev tooling, sandboxes | Microservices, multi-user systems |
 
-Không cấu hình `server.port` rồi kỳ vọng nó quyết định địa chỉ của STDIO server; STDIO không dùng HTTP port.
+Do not configure `server.port` expecting it to control a STDIO server's address; STDIO does not use an HTTP port.
 
-## 6. Cấu hình theo môi trường bằng profile
+## 6. Environment-Specific Configuration with Profiles
 
-Một dự án có thể có cấu trúc:
+A project can have this layout:
 
 ~~~text
 orders-service/
@@ -358,13 +358,13 @@ support-assistant/
     application-prod.yml
 ~~~
 
-Tách các nhóm thông tin:
+Separate configuration into three categories:
 
-- **Dùng chung:** tên ứng dụng, vai trò, loại client/server, tên connection, timeout mặc định.
-- **Thay theo môi trường:** URL, port, mức logging, profile, transport khi hạ tầng thực sự khác nhau.
-- **Nhạy cảm:** model API key, bearer token, client secret, credentials. Lấy từ secret manager/biến môi trường, không commit giá trị thật.
+- **Shared:** application name, role, client/server type, connection names, default timeouts.
+- **Environment-specific:** URLs, ports, logging levels, profiles, transports when infrastructure genuinely differs.
+- **Sensitive:** model API keys, bearer tokens, client secrets, credentials. Load from a secret manager/environment variables; never commit real values.
 
-Ví dụ `application.yml` ở assistant giữ key chung và bắt buộc biến môi trường:
+Example `application.yml` in the assistant holding shared keys and requiring an environment variable:
 
 ~~~yaml
 spring:
@@ -381,7 +381,7 @@ spring:
               url: ${MCP_ORDERS_URL}
 ~~~
 
-`application-local.yml` ghi đè endpoint cho local:
+`application-local.yml` overrides the endpoint for local runs:
 
 ~~~yaml
 spring:
@@ -397,7 +397,7 @@ spring:
               url: http://localhost:8090
 ~~~
 
-`application-prod.yml` lấy địa chỉ thật từ môi trường:
+`application-prod.yml` reads the real address from the environment:
 
 ~~~yaml
 spring:
@@ -413,11 +413,11 @@ spring:
               url: ${MCP_ORDERS_URL}
 ~~~
 
-Khi kích hoạt profile `local`, property trong profile có thể ghi đè URL theo quy tắc precedence của Spring Boot. Nếu hệ thống CI/CD dùng biến môi trường để override, cần nắm rõ nguồn cấu hình nào có thứ tự ưu tiên cao hơn. Tránh dùng fallback `localhost` ở production vì ứng dụng có thể kết nối sai đích khi cấu hình bị thiếu.
+When the `local` profile is active, profile properties can override URLs according to Spring Boot's precedence rules. If CI/CD overrides values using environment variables, know which configuration source takes higher precedence. Avoid defaulting to `localhost` in production, as the app could connect to the wrong target if configuration is missing.
 
-### 6.1. Bảo vệ secrets và request context
+### 6.1. Protecting Secrets and Request Context
 
-Ví dụ model provider key lấy từ env (đây là key của model, **không tự động là token MCP**):
+Example model provider key loaded from an env var (this is the model's key, **not automatically an MCP token**):
 
 ~~~yaml
 spring:
@@ -426,13 +426,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ~~~
 
-MCP HTTP authorization có thể cần transport request customizer, header provider, OAuth integration hoặc gateway, tùy phiên bản SDK. **Không tự sáng tạo property YAML `authorization`** nếu tài liệu starter không nêu. Test request thực tế để chắc token đến đúng server. Với nhiều user, tránh dùng một service token quyền cao và tưởng mọi tool call đã được kiểm quyền theo từng user.
+MCP HTTP authorization may require a transport request customizer, header provider, OAuth integration, or gateway, depending on the SDK version. **Do not invent an `authorization` YAML property** if the starter documentation does not list one. Test actual requests to confirm tokens reach the right server. With multiple users, avoid using one high-privilege service token and assuming every tool call is authorized per user.
 
-Nếu endpoint MCP được phát hiện từ registry, phải kiểm chứng nguồn, hostname/scheme và allowlist trước khi gắn bearer token; đây là chỗ dễ mắc lỗi SSRF hoặc gửi token tới server giả.
+If an MCP endpoint is discovered from a registry, validate its source, hostname/scheme, and allowlist before attaching a bearer token; this is a common spot for SSRF or sending tokens to a rogue server.
 
-## 7. Tích hợp MCP tools với `ChatClient`
+## 7. Integrating MCP Tools with `ChatClient`
 
-Khi Spring AI MCP Client starter của bản đang dùng đã expose `ToolCallbackProvider`, một cấu hình cơ bản:
+Once your Spring AI MCP Client starter exposes `ToolCallbackProvider`, a basic setup looks like:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -448,9 +448,9 @@ class ChatConfiguration {
             ToolCallbackProvider mcpToolCallbacks) {
         return builder
                 .defaultSystem("""
-                    Bạn hỗ trợ tra cứu đơn hàng.
-                    Chỉ dùng công cụ khi cần.
-                    Khi công cụ trả lỗi, không tự đoán dữ liệu.
+                    You assist with order status lookups.
+                    Use tools only when needed.
+                    When a tool returns an error, do not guess data.
                     """)
                 .defaultToolCallbacks(mcpToolCallbacks)
                 .build();
@@ -458,104 +458,104 @@ class ChatConfiguration {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng có **một provider MCP phù hợp**. Khi có nhiều `ToolCallbackProvider`, phải dùng qualifier hoặc phương án tổng hợp phù hợp để tránh ambiguity lúc tạo Spring bean. Một số bản thư viện cung cấp API adapter/callback provider riêng; phải kiểm tra tên lớp thực tế. Nếu tool list có thể thay đổi, cũng cần cơ chế refresh theo notification/support của phiên bản đó.
+This example assumes the application has **one suitable MCP provider**. When multiple `ToolCallbackProvider` beans exist, use qualifiers or an appropriate aggregation strategy to avoid Spring bean ambiguity. Some library versions provide dedicated adapter/callback provider APIs; verify the actual class names. If the tool list can change dynamically, also set up a refresh mechanism matching that version's notification/support capabilities.
 
-Đường đi của yêu cầu:
+Request flow:
 
 ~~~text
-Người dùng hỏi "Đơn ORD-1001 đang ở đâu?"
-    -> ChatClient gửi yêu cầu đến model
-    -> Model chọn get_order_status(orderId="ORD-1001")
-    -> MCP ToolCallback gửi tools/call
-    -> MCP Server xác thực actor và kiểm quyền đơn ORD-1001
-    -> Service trả trạng thái hoặc lỗi bị từ chối
-    -> ChatClient tạo câu trả lời từ kết quả
+User asks "Where is order ORD-1001?"
+    -> ChatClient sends request to the model
+    -> Model selects get_order_status(orderId="ORD-1001")
+    -> MCP ToolCallback sends tools/call
+    -> MCP Server authenticates actor and checks permission for order ORD-1001
+    -> Service returns status or access denied error
+    -> ChatClient generates response from the result
 ~~~
 
-**ChatClient không phải lớp phân quyền.** Client có thể lọc callback theo người dùng để giảm nguy cơ lộ công cụ, nhưng một caller vẫn có thể gọi raw `tools/call`; phía server phải tự từ chối khi thiếu quyền.
+**`ChatClient` is not an authorization layer.** The client can filter callbacks per user to reduce tool exposure, yet a caller could still invoke raw `tools/call`; the server itself must reject unauthorized requests.
 
-## 8. Khởi động, version negotiation và quan sát
+## 8. Startup, Version Negotiation, and Observability
 
-Có ba nhóm version khác nhau:
+There are three distinct version groups:
 
-| Nhóm | Ví dụ | Vì sao cần tách |
+| Group | Example | Why Separate |
 | --- | --- | --- |
-| Spring Boot và Spring AI | BOM của Spring AI/Spring Boot | Chi phối starter, auto-configuration, property binding |
-| MCP Java SDK | Dependency gián tiếp theo bản Spring AI | Chi phối API, transport, lifecycle |
-| MCP protocol | `protocolVersion` trong `initialize` | Chi phối method và wire-level contract |
+| Spring Boot and Spring AI | Spring AI/Spring Boot BOM | Governs starters, auto-configuration, property binding |
+| MCP Java SDK | Transitive dependency via Spring AI | Governs APIs, transports, lifecycle |
+| MCP protocol | `protocolVersion` in `initialize` | Governs methods and wire-level contract |
 
-`spring.ai.mcp.server.version`/`spring.ai.mcp.client.version` mô tả phiên bản **phần mềm**, không tự đặt `protocolVersion`. MCP Client và Server phải thống nhất phiên bản giao thức mà hai bên hỗ trợ, sau đó mới liệt kê tools/resources/prompts tùy capabilities.
+`spring.ai.mcp.server.version`/`spring.ai.mcp.client.version` describe the **software** version; they do not set `protocolVersion`. The MCP Client and Server must agree on a protocol version supported by both sides before listing tools/resources/prompts according to capabilities.
 
-Với hai tiến trình HTTP, trình tự kiểm tra thực hành:
+With two HTTP processes, a practical verification sequence is:
 
-1. Chạy `orders-service`, xác nhận MCP endpoint thực sự lắng nghe đúng transport.
-2. Chạy `support-assistant` với URL đúng, secrets và profile phù hợp.
-3. Kiểm chứng `initialize` thành công, thông tin server và `protocolVersion`.
-4. Kiểm chứng `tools/list` trả `get_order_status` với `inputSchema` hợp lệ.
-5. Gọi từ `ChatClient` và xác nhận có request `tools/call` trên server.
-6. Kiểm tra trường hợp user khác tenant và user thiếu scope: server từ chối ngay ở lời gọi.
+1. Start `orders-service` and confirm the MCP endpoint actually listens on the right transport.
+2. Start `support-assistant` with the correct URL, secrets, and active profile.
+3. Verify `initialize` succeeds, checking server info and `protocolVersion`.
+4. Verify `tools/list` returns `get_order_status` with a valid `inputSchema`.
+5. Call from `ChatClient` and confirm a `tools/call` request arrives at the server.
+6. Test a user from another tenant and a user lacking required scopes: the server rejects the call immediately.
 
-Nếu MCP Server ngừng hoạt động lúc startup, ứng dụng có thể fail fast hoặc thiếu tool tùy bản starter. Hãy quyết định rõ liệu server là **phụ thuộc bắt buộc** hay **phụ thuộc tùy chọn**: đối với phụ thuộc bắt buộc, readiness phải phản ánh kết nối MCP; đối với phụ thuộc tùy chọn, cần cách báo chế độ suy giảm chức năng và retry/backoff có giới hạn.
+If the MCP Server is down at startup, the application may fail fast or start without tools depending on the starter. Decide explicitly whether the server is a **required dependency** or an **optional dependency**: for a required dependency, readiness should reflect MCP connectivity; for an optional dependency, provide degraded-mode reporting and bounded retry/backoff.
 
-## 9. Bảng lỗi cấu hình thường gặp
+## 9. Common Configuration Errors Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify / Fix |
 | --- | --- | --- |
-| Không có MCP Server bean | Thiếu starter, `enabled` sai hoặc property không được bind | Kiểm tra dependency, startup logs, cấu hình effective |
-| Không tạo MCP Client connection | Nhầm `client.*`, profile chưa bật hoặc env không có | Kiểm tra map `connections` và URL thực tế |
-| HTTP 404 khi gọi MCP | Nhầm port/endpoint hoặc transport | Kiểm tra endpoint MCP thay vì HTTP `/` |
-| HTTP 401 hoặc 403 | Token thiếu, hết hạn, sai scope | Kiểm tra auth flow; không tắt kiểm quyền để vượt lỗi |
-| `-32601 Method not found` | Method không được server/phiên bản hỗ trợ | Đối chiếu `protocolVersion`, capabilities và method |
-| `tools/list` trả rỗng | Không đăng ký tool callback, capability tắt, danh sách được lọc | Kiểm tra bean/provider và policy |
-| Model không gọi tool | Không gắn callback, tool description/schema kém hoặc model thiếu tool calling | Kiểm tra cấu hình `ChatClient` và request model |
-| Model gọi nhưng tool báo lỗi | Arguments sai hoặc bị từ chối nghiệp vụ | Kiểm tra `inputSchema`, validation, quyền trên tài nguyên |
-| STDIO báo parse JSON sai | Log/banner làm nhiễu stdout hoặc command sai | Chuyển log ra stderr; kiểm tra child process |
-| Tool có tên trùng | Nhiều server công bố cùng tên | Dùng tên nghiệp vụ rõ hoặc namespace được SDK hỗ trợ |
-| Gọi tool quá lâu | Timeout, mạng, proxy/session hoặc dịch vụ xử lý chậm | Đo latency, điều chỉnh timeout và retry an toàn |
-| User thấy dữ liệu sai tenant | Server chỉ kiểm scope mà thiếu resource authorization | Chặn truy cập chéo tenant tại tool/service |
+| No MCP Server bean | Missing starter, wrong `enabled`, or property not bound | Inspect dependencies, startup logs, and effective config |
+| MCP Client connection not created | Mistake in `client.*`, profile inactive, or missing env var | Check `connections` map and resolved URL |
+| HTTP 404 calling MCP | Wrong port/endpoint or transport | Check the MCP endpoint instead of HTTP `/` |
+| HTTP 401 or 403 | Missing/expired token or wrong scope | Inspect auth flow; never disable authorization to bypass errors |
+| `-32601 Method not found` | Method unsupported by server/version | Check `protocolVersion`, capabilities, and method name |
+| `tools/list` returns empty | Tool callback not registered, capability off, or list filtered | Check beans/providers and filtering policies |
+| Model does not call tools | Callbacks not attached, weak description/schema, or model lacks tool calling | Inspect `ChatClient` config and model request payload |
+| Model calls tool yet tool errors | Invalid arguments or business denial | Check `inputSchema`, validation, and resource permissions |
+| STDIO reports invalid JSON parse | Logs/banner polluting stdout or wrong command | Redirect logs to stderr; inspect child process |
+| Duplicate tool names | Multiple servers expose the same tool name | Use clear business names or SDK-supported namespacing |
+| Tool call takes too long | Timeout, network, proxy/session, or slow backend service | Measure latency; tune timeouts and safe retries |
+| User sees wrong tenant's data | Server checks scopes only without resource authorization | Block cross-tenant access in tools/services |
 
-**Phân biệt ba lớp lỗi:** HTTP/transport error, JSON-RPC error và tool result lỗi nghiệp vụ. Một tool có thể trả `isError: true` bên trong MCP result; điều này khác với HTTP 401/403 xảy ra trước khi tool được thực thi. Tránh tự retry một tool có tác dụng phụ khi không biết nó đã chạy thành công hay chưa.
+**Distinguish three error layers:** HTTP/transport errors, JSON-RPC errors, and tool business-logic errors. A tool can return `isError: true` inside an MCP result; this differs from HTTP 401/403 occurring before the tool executes. Avoid blindly retrying a tool with side effects when you do not know whether it already ran.
 
-## 10. Bộ kiểm thử cấu hình tối thiểu
+## 10. Minimal Configuration Test Suite
 
-Chuẩn bị hai account: `reader` có `orders:read` ở tenant A và `approver` có thêm `refund:approve`. Chuẩn bị đơn thuộc tenant A và B. Các phép thử đáng thực hiện:
+Prepare two accounts: `reader` with `orders:read` in tenant A, and `approver` additionally having `refund:approve`. Prepare orders belonging to tenant A and tenant B. Valuable tests to run:
 
-1. **Handshake:** client/server đồng ý `protocolVersion` và công bố capabilities dự kiến.
-2. **Discovery tools:** `tools/list` trả schema tên `get_order_status`, có `orderId` bắt buộc.
-3. **Request hợp lệ:** `reader` xem đơn tenant A nhận kết quả đúng.
-4. **Request vượt tenant:** cùng user sửa `orderId` thành đơn tenant B; server từ chối.
-5. **Request vượt quyền:** gọi trực tiếp `tools/call` cho công cụ bị ẩn hoặc không được cấp quyền; server vẫn chặn.
-6. **Thay đổi quyền:** thu hồi scope sau lúc `tools/list`, tiếp tục gọi trên cùng kết nối; lời gọi mới bị từ chối.
-7. **Lỗi kết nối:** dừng server, sai URL, sai transport, sai token; lỗi được ghi nhận rõ ràng và không treo.
-8. **Thay đổi catalog:** nếu server hỗ trợ `listChanged`, xác minh client refresh tool description/schema.
-9. **STDIO nếu dùng:** stdout sạch, tiến trình khởi chạy thành công, tắt tiến trình con được xử lý.
-10. **Nhiều server:** không xảy ra xung đột tên tool ngoài ý muốn.
+1. **Handshake:** client/server agree on `protocolVersion` and advertise expected capabilities.
+2. **Tool discovery:** `tools/list` returns a schema named `get_order_status` with required `orderId`.
+3. **Valid request:** `reader` viewing a tenant A order gets the accurate result.
+4. **Cross-tenant request:** same user changes `orderId` to a tenant B order; server denies it.
+5. **Privilege escalation request:** call `tools/call` directly for a hidden or unauthorized tool; server still blocks it.
+6. **Permission revocation:** revoke scopes after `tools/list`, then call again on the same connection; the new call is denied.
+7. **Connection failures:** stop server, wrong URL, wrong transport, bad token; errors are logged clearly without hanging.
+8. **Catalog changes:** if the server supports `listChanged`, verify the client refreshes tool descriptions/schemas.
+9. **STDIO if used:** clean stdout, child process starts cleanly, child process shutdown is handled.
+10. **Multiple servers:** no unintended tool name collisions occur.
 
-Kiểm thử qua transport thật giúp phát hiện lỗi propagation của principal, cấu hình URL, lifecycle và callback mà unit test chỉ gọi service trực tiếp không nhận ra.
+Testing over the real transport catches principal propagation bugs, URL misconfigurations, lifecycle issues, and callback wiring defects that unit tests calling the service directly miss.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive Practice Exercise
 
-**Yêu cầu:** Tạo một `orders-service` MCP Server và một `support-assistant` MCP Client. Server công bố tool `get_order_status(orderId)`; assistant dùng `ChatClient` trả lời “Đơn ORD-1001 hiện đang ở trạng thái nào?”.
+**Requirements:** Build an `orders-service` MCP Server and a `support-assistant` MCP Client. The server exposes `get_order_status(orderId)`; the assistant uses `ChatClient` to answer "What is the current status of order ORD-1001?".
 
-Các bước:
+Steps:
 
-1. Khóa Spring AI BOM phù hợp với Spring Boot; chọn starter MCP Server WebMVC và starter MCP Client + model cho assistant.
-2. Khai báo `spring.ai.mcp.server` trong `orders-service`, dùng Streamable HTTP, đăng ký `@Tool` và `ToolCallbackProvider`.
-3. Khai báo `spring.ai.mcp.client` trong `support-assistant`, đặt connection `orders`, timeout và URL lấy qua biến môi trường/profile.
-4. Gắn tool callbacks của MCP vào `ChatClient`; kiểm tra `initialize`, `tools/list`, `tools/call` lần lượt.
-5. Thêm kiểm tra user, scope và tenant trong nghiệp vụ; thử truy cập đơn trái quyền và xác minh server từ chối.
-6. Cố tình sai URL, transport, token rồi xác định lỗi ở lớp nào. Không bỏ kiểm quyền để làm test qua.
-7. Nếu cần mở rộng, tạo server thứ hai hoặc chuyển sang STDIO cục bộ, kiểm tra trường hợp trùng tên tool và stdout bị nhiễu.
+1. Lock a Spring AI BOM compatible with Spring Boot; choose the WebMVC MCP Server starter and the MCP Client + model starters for the assistant.
+2. Configure `spring.ai.mcp.server` in `orders-service` using Streamable HTTP, and register `@Tool` and `ToolCallbackProvider`.
+3. Configure `spring.ai.mcp.client` in `support-assistant`, defining the `orders` connection, timeout, and URL via environment variables/profiles.
+4. Wire MCP tool callbacks into `ChatClient`; verify `initialize`, `tools/list`, and `tools/call` in sequence.
+5. Add user, scope, and tenant checks in the business layer; test accessing an unauthorized order and verify the server denies it.
+6. Intentionally misconfigure the URL, transport, and token, then identify which layer fails. Do not disable authorization to make tests pass.
+7. If extending further, add a second server or switch to local STDIO, testing duplicate tool names and noisy stdout.
 
-**Tiêu chí hoàn thành:** Server công bố chính xác tool và schema, client kết nối đúng transport, ChatClient sử dụng được tool; cấu hình local/prod tách rõ; secrets nằm ngoài source control; lỗi cấu hình được chẩn đoán; mọi lời gọi trái quyền bị server từ chối.
+**Completion criteria:** The server accurately exposes the tool and schema, the client connects over the right transport, `ChatClient` invokes the tool; local/prod configs are cleanly separated; secrets live outside source control; configuration errors are diagnosed accurately; all unauthorized calls are rejected by the server.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **`spring.ai.mcp.server`** dùng để **công bố MCP Server**; **`spring.ai.mcp.client`** dùng để **kết nối MCP Server**. Hai nhánh không thay thế cho nhau.
-- **Starter, transport và property phải cùng phiên bản Spring AI**. Đừng suy ra endpoint chỉ từ `server.port`.
-- Capabilities được công bố, catalog của `tools/list` và **quyền thực thi theo request** là ba khái niệm riêng.
-- Với **STDIO**, giữ stdout sạch; với **Streamable HTTP**, xử lý đầy đủ URL, TLS, token, session, timeout.
-- Dùng **profile, biến môi trường và secret manager** để quản lý cấu hình nhiều môi trường.
-- `ChatClient` có thể gọi tool qua MCP callbacks nhưng **server phải kiểm quyền cho mỗi `tools/call`**.
+- **`spring.ai.mcp.server`** is for **exposing an MCP Server**; **`spring.ai.mcp.client`** is for **connecting to MCP Servers**. The two branches are not interchangeable.
+- **Starters, transports, and properties must match the same Spring AI version**. Do not infer endpoints solely from `server.port`.
+- Advertised capabilities, the `tools/list` catalog, and **per-request execution authorization** are three separate concepts.
+- With **STDIO**, keep stdout clean; with **Streamable HTTP**, handle URLs, TLS, tokens, sessions, and timeouts properly.
+- Use **profiles, environment variables, and a secret manager** to manage multi-environment configuration.
+- `ChatClient` can invoke tools via MCP callbacks, yet **the server must authorize every `tools/call`**.
 
-**Tài liệu tham khảo để đối chiếu phiên bản:** Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Specification — https://modelcontextprotocol.io/specification. Đọc phần transport, auto-configuration, authentication và protocol lifecycle của bản dự án thực sự sử dụng.
+**Reference docs for version verification:** Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Specification — https://modelcontextprotocol.io/specification. Read the transport, auto-configuration, authentication, and protocol lifecycle sections for the exact version your project uses.

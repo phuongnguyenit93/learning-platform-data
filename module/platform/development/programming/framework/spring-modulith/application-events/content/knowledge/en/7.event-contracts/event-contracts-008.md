@@ -1,10 +1,10 @@
-# Cam kết tương thích cho hợp đồng sự kiện trong Spring Modulith
+# Compatibility Guarantees for Event Contracts in Spring Modulith
 
-## 1. Vì sao một sự kiện cần có cam kết tương thích?
+## 1. Why Does an Event Need a Compatibility Guarantee?
 
-Một ứng dụng Spring Modulith có thể chia thành các module `order` (đơn hàng), `billing` (hóa đơn), `inventory` (tồn kho) và `notification` (thông báo). Khi `order` phát `OrderConfirmed`, các module khác có thể xử lý sự kiện đó mà không cần gọi trực tiếp service nội bộ của `order`. Đây là một cách giảm coupling và bảo vệ ranh giới nghiệp vụ.
+A Spring Modulith application can be divided into `order`, `billing`, `inventory`, and `notification` modules. When `order` publishes `OrderConfirmed`, other modules can handle that event without directly calling `order`'s internal services. This reduces coupling and protects business boundaries.
 
-Tuy nhiên, sự độc lập đó chỉ bền vững khi **hợp đồng sự kiện đủ ổn định**. Giả sử module `order` ban đầu phát:
+However, that independence is sustainable only when **the event contract is sufficiently stable**. Suppose the `order` module initially emits:
 
 ```json
 {
@@ -15,78 +15,78 @@ Tuy nhiên, sự độc lập đó chỉ bền vững khi **hợp đồng sự k
 }
 ```
 
-Sau một lần refactor, publisher đổi `orderId` thành `purchaseId`, hoặc âm thầm chuyển `totalAmount` từ **VND** sang **đơn vị nghìn VND**. Consumer cũ có thể không tìm thấy trường cần thiết hoặc vẫn đọc được dữ liệu nhưng tính toán sai. Với listener xử lý sau commit, vấn đề còn có thể xuất hiện **sau khi ứng dụng đã được triển khai**: registry lưu một publication cũ, listener bị lỗi và cần phát lại khi code consumer đã nâng cấp.
+After a refactor, the publisher renames `orderId` to `purchaseId`, or silently switches `totalAmount` from **VND** to **thousands of VND**. Old consumers may fail to find the required field, or still parse the data yet miscalculate. With after-commit listeners, issues can even surface **after the application is deployed**: the registry stores an old publication, the listener fails, and it must be replayed once consumer code has already upgraded.
 
-**Cam kết tương thích** (compatibility guarantee) là quy định rõ những thay đổi nào publisher được phép thực hiện mà consumer đang được hỗ trợ vẫn có thể đọc và xử lý event đúng nghĩa. Cam kết cần bao trùm **cấu trúc dữ liệu**, **ý nghĩa nghiệp vụ** và **hành vi giao sự kiện**, không chỉ câu hỏi JSON có deserialize thành công hay không.
+A **compatibility guarantee** clearly specifies which changes a publisher may make while supported consumers can still read and process events with accurate semantics. The guarantee must cover **data structure**, **business semantics**, and **event delivery behavior**, not merely whether JSON deserializes without throwing.
 
-Mục tiêu của bài học trong chương **Hợp đồng sự kiện**, thuộc module **SPRING_MODULITH_APPLICATION_EVENTS**, là giúp bạn:
+The goal of this lesson in the **Event Contracts** chapter of **SPRING_MODULITH_APPLICATION_EVENTS** is to help you:
 
-- Phân biệt tương thích ngược, xuôi, hai chiều và những giới hạn cụ thể của chúng.
-- Thiết kế event Java record/DTO có quy tắc thay đổi và giá trị mặc định rõ ràng.
-- Biết khi nào có thể thêm trường, khi nào phải tạo phiên bản hợp đồng mới.
-- Hiểu ảnh hưởng của Spring Modulith Event Publication Registry, listener sau commit và retry đối với event cũ.
-- Viết contract test, kiểm thử replay và kế hoạch triển khai an toàn khi các module phát/nhận sự kiện thay đổi.
+- Distinguish backward, forward, and full compatibility along with their concrete limits.
+- Design event Java records/DTOs with clear evolution rules and defaults.
+- Know when you can add fields and when you must create a new contract version.
+- Understand the impact of Spring Modulith's Event Publication Registry, after-commit listeners, and retries on legacy events.
+- Write contract tests, replay tests, and safe rollout plans when publishing/consuming modules change.
 
-> **Giới hạn cần nhớ:** Spring Modulith cung cấp cơ chế application events, ranh giới module và registry cho những publication phù hợp. Nó **không mặc định tự cam kết** mọi kiểu event Java sẽ luôn tương thích qua tất cả phiên bản, và không tự upcast event cũ sang một schema mới. Chính đội phát triển phải định nghĩa hợp đồng và kiểm thử các bảo đảm đó.
+> **Limitation to remember:** Spring Modulith provides application event mechanics, module boundaries, and a registry for supported publications. It **does not by default guarantee** that every Java event type remains compatible across all versions, nor does it automatically upcast legacy events to a new schema. The development team itself must define the contract and test those guarantees.
 
-## 2. Tương thích ngược, tương thích xuôi và tương thích hai chiều
+## 2. Backward, Forward, and Full Compatibility
 
-Gọi `P1` là dữ liệu do publisher phiên bản 1 tạo, `P2` là dữ liệu phiên bản 2 tạo; `C1` và `C2` là consumer đọc phiên bản cũ và mới.
+Let `P1` be data produced by publisher version 1 and `P2` be data produced by version 2; let `C1` and `C2` be consumers reading the old and new versions.
 
-| Thuật ngữ | Điều cần chứng minh | Tình huống minh họa |
+| Term | What Must Be Proven | Illustrative Scenario |
 | --- | --- | --- |
-| **Backward compatibility** (tương thích ngược) | Consumer mới `C2` vẫn đọc và hiểu được sự kiện cũ `P1` | Listener phiên bản mới xử lý publication được lưu trước nâng cấp |
-| **Forward compatibility** (tương thích xuôi) | Consumer cũ `C1` vẫn đọc và hiểu được sự kiện mới `P2` | Publisher đã thêm một trường tùy chọn nhưng consumer cũ chưa cập nhật |
-| **Full compatibility** (tương thích hai chiều) | Cả `C2(P1)` và `C1(P2)` đều hoạt động đúng | Đội muốn triển khai reader và writer không phụ thuộc chặt thứ tự |
-| **Breaking change** | Một hoặc nhiều cặp reader/writer đang được hỗ trợ không còn hoạt động đúng | Xóa trường bắt buộc, đổi loại dữ liệu, đổi ý nghĩa tiền tệ |
+| **Backward compatibility** | New consumer `C2` still reads and understands old event `P1` | New listener version processes publications saved before an upgrade |
+| **Forward compatibility** | Old consumer `C1` still reads and understands new event `P2` | Publisher added an optional field while old consumer has not upgraded |
+| **Full compatibility** | Both `C2(P1)` and `C1(P2)` work properly | Team wants to deploy readers and writers without strict ordering |
+| **Breaking change** | One or more supported reader/writer pairs stop working properly | Removing a required field, changing data type, altering monetary meaning |
 
-Sơ đồ các trường hợp đọc:
+Diagram of reading combinations:
 
 ```mermaid
 flowchart LR
-    P1["Publisher v1 / Event cũ"] -->|"backward?"| C2["Consumer v2"]
-    P2["Publisher v2 / Event mới"] -->|"forward?"| C1["Consumer v1"]
+    P1["Publisher v1 / Old event"] -->|"backward?"| C2["Consumer v2"]
+    P2["Publisher v2 / New event"] -->|"forward?"| C1["Consumer v1"]
     P1 --> C1
     P2 --> C2
 ```
 
-Một thay đổi chỉ được gọi là tương thích khi **có điều kiện cụ thể**:
+A change is compatible only under **specific conditions**:
 
-- Reader có thể bỏ qua trường chưa biết hoặc có quy tắc xử lý mở rộng rõ ràng.
-- Trường mới là tùy chọn, hoặc có default đúng nghĩa khi đọc dữ liệu cũ.
-- Ý nghĩa và các giá trị đã công bố của trường hiện có được giữ nguyên.
-- Consumer vẫn được đáp ứng các giả định về thời điểm phát, số lần xử lý và quan hệ với transaction.
-- Định dạng lưu trữ và cơ chế deserialize thực tế có hỗ trợ các thay đổi đó.
+- Readers can ignore unknown fields or have explicit extensibility rules.
+- New fields are optional, or have a semantically valid default when reading legacy data.
+- Meanings and published values of existing fields remain unchanged.
+- Consumers' assumptions regarding emission timing, execution multiplicity, and transaction relationship remain satisfied.
+- The actual storage format and deserialization mechanism support those changes.
 
-Ví dụ, thêm trường `campaignCode` là bước **có thể** tương thích; nếu consumer cũ dùng JSON parser mặc định cấu hình từ chối trường lạ, nó vẫn có thể lỗi. Tương tự, JSON parse thành công chưa bảo đảm việc gán giá trị thiếu sẽ không làm sai nghiệp vụ.
+For example, adding `campaignCode` **can** be compatible; yet if an old consumer uses a JSON parser configured by default to reject unknown fields, it can still fail. Likewise, successful JSON parsing does not guarantee that substituting a missing value will avoid business bugs.
 
-### 2.1. Tương thích thuộc về các cặp phiên bản được hỗ trợ
+### 2.1. Compatibility Applies to Supported Version Pairs
 
-Không có “tương thích tuyệt đối” với mọi consumer từng tồn tại. Cam kết cần quy định phạm vi, chẳng hạn:
+There is no "absolute compatibility" with every consumer that has ever existed. A guarantee must define scope, such as:
 
-> “Trong hai phiên bản ứng dụng liên tiếp, producer của `OrderConfirmed` giữ nguyên các trường bắt buộc và ngữ nghĩa; trường mới chỉ được thêm dưới dạng tùy chọn. Consumer mới đọc được serialized events được giữ từ phiên bản trước. Thay đổi phá vỡ schema được phát hành bằng event type/version mới.”
+> "Across two consecutive application versions, the `OrderConfirmed` producer preserves required fields and semantics; new fields are added only as optional. New consumers can read serialized events retained from the previous version. Schema-breaking changes are published under a new event type/version."
 
-Ví dụ trên là **chính sách đề xuất**, không phải một cam kết do Spring Modulith áp sẵn. Nhóm có thể chọn thời hạn hỗ trợ dài hơn dựa vào tuổi thọ publication, consumer bên ngoài, quy định lưu dữ liệu và thời gian chuyển đổi thực tế.
+The example above is a **suggested policy**, not a guarantee built into Spring Modulith. Teams may choose a longer support window based on publication lifetime, external consumers, data-retention rules, and real migration timelines.
 
-## 3. Ba lớp tương thích cần xem xét
+## 3. Three Compatibility Layers to Consider
 
-### 3.1. Tương thích dữ liệu (wire/storage compatibility)
+### 3.1. Data Compatibility (Wire/Storage Compatibility)
 
-Đây là khả năng đọc một event được serialize (ví dụ JSON, Avro hoặc Protobuf) khi schema writer/reader khác phiên bản.
+This is the ability to read a serialized event (e.g., JSON, Avro, or Protobuf) when writer and reader schemas differ in version.
 
-Các câu hỏi:
+Questions to ask:
 
-- Trường nào bắt buộc? Trường nào có thể vắng mặt hoặc null?
-- Tên trường, kiểu dữ liệu, format số và timestamp có ổn định?
-- Reader xử lý trường chưa biết, enum chưa biết và event type chưa biết thế nào?
-- Định dạng được lưu có kèm tên class Java/Java type metadata không?
-- Bản event từ trước nâng cấp còn có thể deserialize sau khi đổi tên class/package?
+- Which fields are required? Which may be absent or null?
+- Are field names, data types, number formats, and timestamp formats stable?
+- How do readers handle unknown fields, unknown enums, and unknown event types?
+- Does the persisted format embed Java class names or Java type metadata?
+- Can pre-upgrade event records still deserialize after renaming a class or package?
 
-### 3.2. Tương thích API Java (source/binary compatibility)
+### 3.2. Java API Compatibility (Source/Binary Compatibility)
 
-Spring Modulith chạy trong ứng dụng Java/Spring Boot, nên event thường là class hoặc record được module khác import trực tiếp. Dù JSON tương thích, đổi mã Java vẫn có thể phá code caller.
+Spring Modulith runs inside a Java/Spring Boot application, so events are typically classes or records imported directly by other modules. Even when JSON is compatible, changing Java code can break callers.
 
-Ví dụ, với:
+For example, given:
 
 ```java
 public record OrderConfirmed(
@@ -94,38 +94,38 @@ public record OrderConfirmed(
         String currency) {}
 ```
 
-Nếu thêm một thành phần record `campaignCode`, **chữ ký canonical constructor đổi**. Lời gọi Java cũ `new OrderConfirmed(orderId, "VND")` không còn biên dịch nếu không cung cấp constructor tương thích. Code đã biên dịch trước đó, nếu được nạp cạnh class mới mà constructor cũ không còn, cũng có thể gặp lỗi liên kết nhị phân.
+If you add a `campaignCode` record component, **the canonical constructor signature changes**. Existing Java calls `new OrderConfirmed(orderId, "VND")` no longer compile unless a compatibility constructor is provided. Previously compiled bytecode loaded alongside the new class without the old constructor can also fail binary linkage.
 
-Với modular monolith triển khai toàn bộ cùng một artifact, việc build lại các module giúp phát hiện nhiều lỗi nguồn. Nhưng ứng dụng vẫn có thể phải đọc **publication được lưu từ phiên bản trước**, hoặc chia sẻ event DTO cho hệ thống bên ngoài. Vì vậy, kiểm tra Java source không thay thế kiểm tra dữ liệu cũ.
+In a modular monolith deployed as a single artifact, rebuilding all modules catches many source errors. Yet the application may still need to read **publications saved by a prior version** or share event DTOs with external systems. Thus checking Java source code does not replace testing legacy data.
 
-### 3.3. Tương thích hành vi và ngữ nghĩa nghiệp vụ
+### 3.3. Behavioral and Business-Semantic Compatibility
 
-Giả sử `OrderConfirmed.totalAmount` luôn là `BigDecimal` và JSON vẫn hợp lệ, nhưng publisher đổi ngầm ý nghĩa từ **tổng đơn đã bao gồm thuế** sang **tổng chưa gồm thuế**. Không parser nào phát hiện được lỗi này.
+Suppose `OrderConfirmed.totalAmount` remains `BigDecimal` and JSON stays valid, yet the publisher silently changes its meaning from **tax-inclusive total** to **pre-tax subtotal**. No parser will catch this bug.
 
-Tương tự, đổi một sự kiện từ “đơn hàng đã commit thành công” sang “đã gửi yêu cầu tạo đơn nhưng có thể rollback” là thay đổi **ngữ nghĩa thời điểm phát**, dù không thêm hay xóa trường.
+Similarly, changing an event from "order committed successfully" to "order request received, may still roll back" breaks **emission-timing semantics**, even without adding or removing a single field.
 
-Cam kết tốt vì vậy phải mô tả rõ:
+A sound guarantee therefore specifies:
 
-| Khía cạnh | Cần ghi vào hợp đồng |
+| Aspect | What to Document in the Contract |
 | --- | --- |
-| Sự kiện nói lên điều gì? | Một sự thật nghiệp vụ đã xảy ra, không phải dự định chưa chắc thành công |
-| Khi nào được phát? | Sau thao tác nghiệp vụ nào; có gắn với transaction/commit không |
-| Đơn vị và kiểu tiền | Ví dụ `BigDecimal totalAmount` theo đơn vị tiền của `currency`, không phải số nghìn |
-| Định danh | `eventId` riêng cho mỗi domain event; `orderId` là ID đối tượng nghiệp vụ |
-| Thời gian | ISO-8601/UTC hay timezone cụ thể; thời điểm phát và thời điểm xảy ra có khác nhau không |
-| Lặp và retry | Consumer phải chấp nhận redelivery thế nào; idempotency dựa trên khóa nào |
-| Ordering | Có được bảo đảm thứ tự giữa nhiều event cho cùng `orderId` hay không |
-| Bảo mật và retention | Payload có chứa dữ liệu cá nhân không; lịch sử được giữ bao lâu |
+| What does the event state? | A business fact that occurred, not an unconfirmed intent |
+| When is it emitted? | After which business step; whether tied to a transaction/commit |
+| Monetary units and types | E.g., `BigDecimal totalAmount` in `currency` units, not thousands |
+| Identity | Dedicated `eventId` per domain event; `orderId` is the business entity ID |
+| Time | ISO-8601/UTC or specific timezone; whether publish time differs from occurrence time |
+| Duplicates and retries | How consumers handle redelivery; which key governs idempotency |
+| Ordering | Whether ordering across multiple events for the same `orderId` is guaranteed |
+| Security and retention | Whether payloads carry personal data; how long history is retained |
 
-## 4. Hợp đồng mẫu: OrderConfirmed phiên bản đầu tiên
+## 4. Sample Contract: First Version of OrderConfirmed
 
-Xét dự án `com.example.shop` có module `order` sở hữu sự kiện và `billing` lắng nghe. Package được tổ chức theo nghiệp vụ:
+Consider project `com.example.shop` with module `order` owning the event and `billing` listening. Packages are organized by domain:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── order/
-│   ├── OrderConfirmed.java           ← API của module order
+│   ├── OrderConfirmed.java           ← API of the order module
 │   ├── OrderManagement.java
 │   └── internal/
 │       └── OrderRepository.java
@@ -134,7 +134,7 @@ com.example.shop
         └── OrderConfirmedListener.java
 ```
 
-Lớp khởi động ứng dụng ở package `com.example.shop`, ví dụ:
+The application bootstrap class in package `com.example.shop`, for example:
 
 ```java
 package com.example.shop;
@@ -151,7 +151,7 @@ public class ShopApplication {
 }
 ```
 
-Với Gradle, dự án cần dependency Spring Boot, Spring Modulith và JUnit/Jackson phù hợp. Một tập phụ thuộc minh họa (phiên bản do dependency management/BOM tương thích quyết định):
+With Gradle, the project needs appropriate Spring Boot, Spring Modulith, and JUnit/Jackson dependencies. An illustrative dependency set (versions resolved by compatible dependency management/BOM):
 
 ```groovy
 dependencies {
@@ -164,9 +164,9 @@ dependencies {
 }
 ```
 
-Khi dùng Jackson trong phần mã ứng dụng, cần bảo đảm Jackson annotations/databind thực sự có mặt qua dependencies thích hợp. Event Publication Registry có persistence cần thêm adapter/backend và cấu hình database tương ứng; riêng các dependency trên không có nghĩa publication đã được lưu bền.
+When using Jackson in application code, ensure Jackson annotations/databind are present via appropriate dependencies. A persistent Event Publication Registry also requires its adapter/backend and database configuration; these dependencies alone do not imply publications are durably persisted.
 
-Ở hợp đồng đầu tiên, event có bốn trường:
+In the first contract, the event has four fields:
 
 ```java
 package com.example.shop.order;
@@ -183,7 +183,7 @@ public record OrderConfirmed(
         String currency) {}
 ```
 
-Serialized JSON tương ứng (định dạng minh họa):
+Corresponding serialized JSON (illustrative format):
 
 ```json
 {
@@ -194,57 +194,57 @@ Serialized JSON tương ứng (định dạng minh họa):
 }
 ```
 
-Ở ví dụ này, ta định nghĩa rõ:
+In this example, we explicitly define:
 
-1. `eventId` là ID bất biến của **lần phát sinh sự kiện**, không phải ID của đơn hàng.
-2. `orderId` là ID nghiệp vụ của đơn được xác nhận.
-3. `totalAmount` là **tổng tiền đơn vị VND**, không mang đơn vị “nghìn VND”; `BigDecimal` được dùng thay cho `double` để tránh sai số nhị phân thông thường.
-4. `currency` theo mã tiền tệ tiêu chuẩn mà ứng dụng chấp nhận; ví dụ `"VND"`.
-5. Event nói rằng **đơn hàng đã được xác nhận thành công theo giao dịch nghiệp vụ của publisher**, không nói rằng hóa đơn đã phát hành hoặc email đã gửi.
-6. Consumer có thể nhận lại cùng `eventId` trong một lần giao lại và phải xử lý lặp an toàn.
+1. `eventId` is the immutable ID of **the event occurrence**, not the order's ID.
+2. `orderId` is the business ID of the confirmed order.
+3. `totalAmount` is the **total amount in VND**, not in "thousands of VND"; `BigDecimal` is used instead of `double` to avoid typical binary floating-point rounding errors.
+4. `currency` follows a standard currency code accepted by the application, e.g., `"VND"`.
+5. The event states that **the order has been confirmed under the publisher's business transaction**, not that an invoice has been issued or an email sent.
+6. Consumers may receive the same `eventId` again on redelivery and must handle duplicates safely.
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` làm một Jackson reader bỏ qua những trường chưa biết khi deserialize **đúng kiểu này**. Annotation không điều khiển mọi serializer, không áp dụng cho consumer không dùng Jackson và không bảo đảm ngữ nghĩa của những trường mới.
+`@JsonIgnoreProperties(ignoreUnknown = true)` instructs a Jackson reader to ignore unknown properties when deserializing **this specific type**. The annotation does not govern all serializers, does not apply to non-Jackson consumers, and does not guarantee the semantics of new fields.
 
-### 4.1. Công bố event ở package API
+### 4.1. Exposing Events in the API Package
 
-`order.OrderConfirmed` nằm trực tiếp tại package gốc `order`, nên với Spring Modulith module đóng mặc định, module `billing` có thể sử dụng như API công khai. Nếu đưa event vào `order.internal` nhưng vẫn import từ `billing`, `ApplicationModules.verify()` có thể báo vi phạm ranh giới.
+`order.OrderConfirmed` lives directly in the root `order` package, so under Spring Modulith's default closed-module rules, `billing` can use it as public API. If the event were placed in `order.internal` yet still imported from `billing`, `ApplicationModules.verify()` would report a boundary violation.
 
-Nếu muốn có package `order.events`, cần công bố named interface phù hợp. Cơ chế này liên quan đến **phạm vi module được phép phụ thuộc**, khác với việc đảm bảo **phiên bản dữ liệu event có tương thích**. Cần thỏa mãn cả hai điều kiện.
+If you prefer an `order.events` package, expose an appropriate named interface. That mechanism controls **module dependency visibility**, which differs from ensuring **event data version compatibility**. Both requirements must be satisfied.
 
-## 5. Ma trận đánh giá thay đổi hợp đồng
+## 5. Contract Change Evaluation Matrix
 
-Bảng dưới là hướng dẫn quyết định **với JSON và consumer được thiết kế cho evolution**. Các thay đổi “có thể tương thích” luôn cần contract test và quy tắc ngữ nghĩa.
+The table below provides a decision guide **assuming JSON and consumers designed for evolution**. "Potentially compatible" changes always require contract tests and semantic rules.
 
-| Thay đổi ở producer | Đánh giá mặc định | Điều kiện hoặc cách xử lý |
+| Producer Change | Default Assessment | Condition or Handling |
 | --- | --- | --- |
-| Thêm trường **tùy chọn** `campaignCode` | Có thể tương thích hai chiều | Reader cũ bỏ qua trường mới; reader mới có default hợp nghĩa khi thiếu |
-| Thêm trường **bắt buộc** `paymentMethod` | Dễ phá tương thích ngược | Event cũ không có trường; cần default hoặc event version mới |
-| Xóa trường `currency` | Breaking với reader dùng trường này | Giữ trường cũ đến hết thời gian hỗ trợ hoặc tạo hợp đồng mới |
-| Đổi `orderId` thành `purchaseId` | Breaking | Dual-read/alias trong giai đoạn chuyển đổi hoặc type mới |
-| Đổi `totalAmount` từ số sang chuỗi | Breaking với parser/schema typed | Chỉ làm với chuyển đổi có chủ đích và test |
-| Đổi ý nghĩa `totalAmount` từ “có thuế” sang “chưa thuế” | **Breaking về ngữ nghĩa** | Tên và phiên bản hợp đồng mới; không đổi âm thầm |
-| Bổ sung một giá trị `status` trong enum | Có thể breaking | Consumer cũ phải có nhánh `UNKNOWN`/fallback phù hợp |
-| Thay event name/type từ `OrderConfirmed` sang `OrderAccepted` | Breaking nếu listener chỉ đăng ký type cũ | Cần hỗ trợ giai đoạn chuyển đổi, routing/mapping |
-| Thêm một consumer mới | Không sửa payload | Nhưng có thể tăng số publication và yêu cầu kiểm thử idempotency |
-| Thay publisher phát trước commit thay vì sau commit | Breaking về thời điểm/ngữ nghĩa | Đánh giá transaction và phản ứng của consumer |
-| Đổi ID sự kiện khi retry cùng publication | Breaking về identity | Retry phải giữ ID event gốc; attempt là dữ liệu vận hành |
-| Đổi package/tên class Java của event | Rủi ro lớn | Mã import, persisted type metadata và listener routing có thể bị ảnh hưởng |
+| Adding an **optional** `campaignCode` field | Potentially full-compatible | Old readers ignore new field; new readers have a valid default when absent |
+| Adding a **required** `paymentMethod` field | Likely breaks backward compatibility | Legacy events lack the field; requires default or new event version |
+| Removing `currency` field | Breaking for readers using it | Retain old field until support expires or create a new contract |
+| Renaming `orderId` to `purchaseId` | Breaking | Dual-read/alias during transition or new type |
+| Changing `totalAmount` from number to string | Breaking for typed parsers/schemas | Do only with intentional migration and tests |
+| Changing `totalAmount` meaning from "tax-inclusive" to "pre-tax" | **Semantic breaking change** | New contract name and version; never alter silently |
+| Adding a `status` enum value | Potentially breaking | Old consumers must have an `UNKNOWN`/fallback branch |
+| Renaming event type from `OrderConfirmed` to `OrderAccepted` | Breaking if listeners subscribe strictly to old type | Needs transition period, routing/mapping support |
+| Adding a new consumer | No payload change | Still increases publications and requires idempotency tests |
+| Changing publisher to emit before commit instead of after commit | Timing/semantic breaking change | Re-evaluate transactions and consumer reactions |
+| Changing event ID when retrying the same publication | Identity breaking change | Retries must preserve original event ID; attempt count is operational data |
+| Renaming the event's Java package/class | High risk | Imports, persisted type metadata, and listener routing may break |
 
-### 5.1. “Thêm trường tùy chọn” vẫn phải được kiểm chứng
+### 5.1. "Adding an Optional Field" Still Requires Verification
 
-Một thay đổi chỉ thật sự an toàn nếu:
+A change is truly safe only if:
 
-- **Producer mới** có thể phát trường tùy chọn khi đã biết giá trị.
-- **Consumer cũ** có thể bỏ qua trường chưa biết (hoặc cơ chế serialize đã định nghĩa rõ).
-- **Consumer mới** không phụ thuộc bắt buộc vào giá trị đó khi đọc event cũ.
-- Nếu trường bị thiếu và default được dùng, default không làm sai kết quả nghiệp vụ.
-- Khi event đang lưu ở registry hoặc audit log, cơ chế deserialize phù hợp với version đang đọc.
+- **New producers** emit the optional field when known.
+- **Old consumers** can ignore unknown fields (or serialization defines how they are handled).
+- **New consumers** do not mandatorily depend on that value when reading legacy events.
+- If the field is missing and a default is applied, that default does not distort business outcomes.
+- When events reside in a registry or audit log, the deserializer handles the version being read.
 
-Ví dụ thêm `campaignCode` có thể đặt default `null` với nghĩa “không có hoặc không được cung cấp”; không nên tự gán `"FREE_ORDER"` vì việc đó sẽ thay đổi giá trị kinh doanh khi replay event cũ.
+For example, adding `campaignCode` can default to `null` meaning "none or not provided"; never default it to `"FREE_ORDER"`, as doing so would alter business value when replaying legacy events.
 
-## 6. Mở rộng record theo hướng tương thích
+## 6. Extending a Record Compatibly
 
-Giữ tên type `OrderConfirmed`, bổ sung trường tùy chọn `campaignCode`, giữ bốn trường cũ nguyên tên/kiểu/ngữ nghĩa:
+Keep the type name `OrderConfirmed`, add optional `campaignCode`, and preserve the four original fields' names, types, and semantics:
 
 ```java
 package com.example.shop.order;
@@ -275,13 +275,13 @@ public record OrderConfirmed(
             throw new IllegalArgumentException("currency is required");
         }
 
-        // Vắng mặt hoặc chuỗi trắng được hiểu là không có campaign.
+        // Absent or blank string means no campaign.
         campaignCode = campaignCode == null || campaignCode.isBlank()
                 ? null
                 : campaignCode;
     }
 
-    // Giữ lời gọi constructor bốn tham số của caller Java trước đây.
+    // Preserve the four-argument constructor for existing Java callers.
     public OrderConfirmed(
             UUID eventId,
             UUID orderId,
@@ -293,19 +293,19 @@ public record OrderConfirmed(
 }
 ```
 
-Điểm chính:
+Key points:
 
-- JSON cũ thiếu `campaignCode` sẽ được Jackson hỗ trợ record thông thường deserialize với giá trị `null`, sau đó qua compact constructor chuẩn hóa.
-- JSON mới có `campaignCode` vẫn có thể được **consumer cũ đã được cấu hình bỏ qua trường lạ** đọc bằng record bốn trường.
-- Constructor bốn tham số giữ khả năng gọi `new OrderConfirmed(eventId, orderId, totalAmount, currency)` trong mã Java mới, đồng thời cung cấp chữ ký cũ cho những caller trước đây sử dụng constructor đó.
-- Consumer mới vẫn phải xử lý trường `campaignCode == null`; không được đổi từ “tùy chọn” thành “bắt buộc” chỉ vì producer mới thường gửi giá trị.
-- Việc giữ constructor chỉ giải quyết một phần tương thích **API Java**. Record còn có thay đổi `equals()`, `hashCode()`, `toString()` và cấu trúc thành phần; code phụ thuộc vào số lượng thành phần, reflection, schema generator hoặc persistence serializer vẫn cần được kiểm tra.
+- Old JSON missing `campaignCode` is deserialized with `null` by standard record-aware Jackson, then normalized by the compact constructor.
+- New JSON containing `campaignCode` can still be read by **old consumers configured to ignore unknown fields** using the four-field record.
+- The four-argument constructor preserves `new OrderConfirmed(eventId, orderId, totalAmount, currency)` in new Java code while keeping the old signature for prior callers.
+- New consumers must still handle `campaignCode == null`; do not convert it from "optional" to "required" simply because the new producer usually populates it.
+- Keeping the constructor solves only part of **Java API** compatibility. A record also changes `equals()`, `hashCode()`, `toString()`, and component count; code relying on component count, reflection, schema generators, or persistence serializers still needs checking.
 
-**Không suy ra rằng mọi record đều tương thích chỉ vì thêm constructor cũ.** Ví dụ mới dùng **Jackson có hỗ trợ Java records** để minh họa một lựa chọn; serializer khác có thể có quy tắc creator, trường bắt buộc và type metadata khác.
+**Do not infer that every record becomes compatible merely by adding an old constructor.** This example uses **Jackson with Java record support** to illustrate one option; other serializers may have different creator rules, required-field behavior, and type metadata.
 
-### 6.1. JSON cũ và JSON mới
+### 6.1. Old JSON vs. New JSON
 
-**Dữ liệu trước khi thêm trường:**
+**Data before adding the field:**
 
 ```json
 {
@@ -316,7 +316,7 @@ public record OrderConfirmed(
 }
 ```
 
-**Dữ liệu sau khi thêm trường:**
+**Data after adding the field:**
 
 ```json
 {
@@ -328,24 +328,24 @@ public record OrderConfirmed(
 }
 ```
 
-Hai payload dùng chung `eventId` chỉ để **so sánh hai biểu diễn schema của cùng một ví dụ sự kiện**. Trong hệ thống thật, mỗi lần một sự kiện nghiệp vụ **mới** xảy ra phải có `eventId` riêng; không dùng chung ID cho hai sự kiện khác nhau.
+Both payloads share `eventId` solely to **compare two schema representations of the same sample event**. In a real system, every **new** business event occurrence must have its own `eventId`; never share one ID across distinct events.
 
-### 6.2. Hướng triển khai giảm rủi ro
+### 6.2. Lower-Risk Rollout Order
 
-Thêm trường tùy chọn thường an toàn hơn nếu triển khai theo trình tự:
+Adding an optional field is usually safer when deployed in sequence:
 
-1. Chuẩn bị consumer để **bỏ qua trường lạ** và có default/nhánh xử lý khi vắng mặt.
-2. Bổ sung contract test đọc dữ liệu cũ bằng code mới.
-3. Chỉ sau khi phạm vi consumer được hỗ trợ đã sẵn sàng mới cho publisher đưa trường mới vào payload.
-4. Theo dõi lỗi deserialize và xử lý event sau triển khai; nếu có consumer ngoài chưa cập nhật, không tự cho rằng họ sẽ bỏ qua trường mới.
+1. **Consumers first:** support missing fields, unknown fields, and legacy data.
+2. **Add contract tests** reading legacy data with the new code.
+3. **Producers afterward:** only once supported consumers are ready should the publisher include the new field in payloads.
+4. **Monitor** deserialization errors and post-deployment event processing; if un-upgraded external consumers exist, do not assume they ignore new fields.
 
-Trong modular monolith đồng triển khai, nhiều bước có thể nằm trong một bản phát hành ứng dụng. Nhưng nếu có **event còn lưu trong registry**, consumer chưa được nâng cấp hoặc event được externalize cho hệ thống khác, vẫn cần cách nghĩ theo các phiên bản reader/writer cùng tồn tại.
+In a co-deployed modular monolith, several steps can ship in a single release. Even so, if **events remain stored in a registry**, un-upgraded consumers exist, or events are externalized to other systems, think in terms of coexisting reader/writer versions.
 
-## 7. Contract test cho cả hai chiều tương thích
+## 7. Contract Tests for Both Directions of Compatibility
 
-Một phép thử có ích hơn việc chỉ compile project là dùng **golden events**: những JSON được lưu cố định từ phiên bản producer/consumer cần hỗ trợ. Ví dụ dùng Java 17+, JUnit 5 và Jackson.
+A more meaningful check than merely compiling the project is using **golden events**: frozen JSON fixtures from every supported producer/consumer version. Example using Java 17+, JUnit 5, and Jackson.
 
-Tạo `src/test/java/com/example/shop/order/OrderConfirmedCompatibilityTests.java`:
+Create `src/test/java/com/example/shop/order/OrderConfirmedCompatibilityTests.java`:
 
 ```java
 package com.example.shop.order;
@@ -384,7 +384,7 @@ class OrderConfirmedCompatibilityTests {
         }
         """;
 
-    // Đóng vai contract reader cũ của chính ví dụ.
+    // Acts as the legacy contract reader in this example.
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record OldOrderConfirmed(
             UUID eventId,
@@ -434,22 +434,22 @@ class OrderConfirmedCompatibilityTests {
 }
 ```
 
-Test này chứng minh trường hợp **cụ thể**: JSON và hai reader được minh họa trong code. Nó không chứng minh mọi consumer cũ bên ngoài đều tương thích, cũng không chứng minh Spring Modulith đã deserialize publication từ database thành công.
+This test proves a **specific** case: the JSON payloads and two readers shown in code. It does not prove every legacy external consumer is compatible, nor that Spring Modulith successfully deserializes publications from the database.
 
-Một bộ contract test tốt nên bổ sung:
+A thorough contract test suite should also verify:
 
-- JSON thiếu trường **bắt buộc** phải bị từ chối thay vì tạo object có dữ liệu âm thầm sai.
-- JSON có trường lạ được đọc đúng theo chính sách.
-- Giá trị `totalAmount`, `currency` và `eventId` còn nguyên ý nghĩa sau serialize/deserialize.
-- Consumer xử lý được cả `campaignCode = null`, chuỗi rỗng (nếu cho phép) và giá trị hợp lệ.
-- Cấu hình `ObjectMapper` dùng trong test phải tương thích hoặc được lấy từ serializer **thực sự** sử dụng ở runtime khi kiểm tra khả năng replay.
-- Nếu code dùng khác Jackson hoặc đã bật tính năng strict binding, có bộ thử phù hợp với serializer đó.
+- JSON missing **required** fields is rejected rather than creating an object with silently wrong data.
+- JSON with unknown fields is read per policy.
+- `totalAmount`, `currency`, and `eventId` values retain their meaning across serialization/deserialization.
+- Consumers handle `campaignCode = null`, blank strings (if permitted), and valid values.
+- The `ObjectMapper` configured in tests matches or comes from the serializer **actually** used at runtime when testing replay capability.
+- If code uses a non-Jackson serializer or strict binding settings, write tests matching that serializer.
 
-## 8. Khi nào phải tạo phiên bản event mới?
+## 8. When Must You Create a New Event Version?
 
-Một hợp đồng mới là lựa chọn an toàn khi thay đổi **không thể biểu diễn hợp lý như thêm trường tùy chọn**. Ví dụ doanh nghiệp thay “đơn đã xác nhận” thành một quy trình hai bước gồm “đã chấp nhận yêu cầu” và “đã xác nhận thanh toán”; đổi tên `OrderConfirmed` nhưng giữ nguyên consumer cũ sẽ khiến listener hành động sai thời điểm.
+A new contract is the safe choice when a change **cannot reasonably be expressed as adding an optional field**. For instance, the business splits "order confirmed" into a two-step workflow of "request accepted" and "payment confirmed"; altering `OrderConfirmed` while keeping old consumers would cause listeners to act at the wrong milestone.
 
-Một cách là công bố event type riêng, chẳng hạn:
+One approach is publishing a separate event type, such as:
 
 ```java
 package com.example.shop.order;
@@ -458,7 +458,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-// Hợp đồng đã phát hành, giữ để đọc những event/consumer còn hỗ trợ.
+// Already-published contract, retained to read still-supported events/consumers.
 public record OrderConfirmedV1(
         UUID eventId,
         UUID orderId,
@@ -473,8 +473,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-// Hợp đồng mới minh họa một sự kiện khác ý nghĩa:
-// yêu cầu được chấp nhận, chưa cam kết thanh toán đã hoàn tất.
+// New contract illustrating an event with different semantics:
+// request accepted, without guaranteeing payment has completed.
 public record OrderAcceptedV2(
         UUID eventId,
         UUID orderId,
@@ -483,54 +483,54 @@ public record OrderAcceptedV2(
         Instant acceptedAt) {}
 ```
 
-Hai snippet biểu diễn **hai file Java khác nhau**, cùng nằm trong package `order`. Trong code thực tế, không được đặt hai khai báo `public` này trong cùng một file.
+The two snippets represent **two separate Java files** in the `order` package. In real code, do not put both `public` declarations in the same file.
 
-Vì ngữ nghĩa khác nhau, `OrderAcceptedV2` nên được coi là một **loại event mới**, không chỉ đổi tên class rồi kỳ vọng các listener cũ vẫn xử lý như trước.
+Because semantics differ, `OrderAcceptedV2` should be treated as a **new event type**, rather than merely renaming a class and expecting old listeners to behave as before.
 
-### 8.1. Ba chiến lược xử lý breaking change
+### 8.1. Three Strategies for Handling Breaking Changes
 
-| Chiến lược | Khi nào phù hợp | Điểm cần quản lý |
+| Strategy | When Appropriate | What Must Be Managed |
 | --- | --- | --- |
-| **Event type mới** như `OrderAcceptedV2` | Ý nghĩa thay đổi đáng kể hoặc consumer cũ không thể hiểu | Cập nhật publisher/listener, quá trình ngừng hỗ trợ type cũ |
-| **Adapter/upcaster** cho dữ liệu đã lưu | Event cũ vẫn cần replay thành model mới | Quy tắc chuyển đổi dữ liệu có căn cứ; xử lý field không suy ra được |
-| **Hỗ trợ song song v1/v2 có thời hạn** | Cần chuyển consumer ở nhiều thời điểm | Tránh nhân đôi side effect, có lịch kết thúc và đo lưu lượng v1 |
+| **New event type** like `OrderAcceptedV2` | Semantics changed substantially or old consumers cannot understand it | Update publishers/listeners; sunsetting process for old type |
+| **Adapter/upcaster** for persisted data | Old events still need replay into the new model | Well-grounded data transformation rules; handling underivable fields |
+| **Time-boxed parallel v1/v2 support** | Consumers must migrate on different schedules | Avoid duplicate side effects; set end date and measure v1 traffic |
 
-Một **upcaster** đọc dữ liệu cũ và chuyển đổi thành representation mà code mới hiểu. Đây là cơ chế **phải xây dựng/cấu hình phù hợp với serializer và nơi lưu event**. Spring Modulith không tự cung cấp một bộ quy tắc migration tổng quát cho mọi loại event do ứng dụng định nghĩa.
+An **upcaster** reads old data and transforms it into a representation new code understands. This mechanism **must be built and configured for your actual serializer and event store**. Spring Modulith does not provide a built-in universal migration ruleset for all user-defined event types.
 
-Không nên lặng lẽ “sửa” một sự kiện cũ bằng cách tưởng tượng dữ liệu chưa từng tồn tại. Ví dụ, nếu v1 không có `acceptedAt`, dùng thời gian replay làm `acceptedAt` sẽ đánh tráo thời điểm nghiệp vụ. Có thể để trường không xác định theo chính sách, bổ sung dữ liệu lịch sử đáng tin cậy hoặc giữ adapter riêng cho sự kiện cũ.
+Do not silently "fix" an old event by fabricating data that never existed. For instance, if v1 lacked `acceptedAt`, filling in replay time as `acceptedAt` falsifies the business timestamp. Leave the field unknown per policy, enrich from reliable historical data, or maintain a dedicated adapter for old events.
 
-### 8.2. Cẩn thận khi dual-publish
+### 8.2. Be Careful When Dual-Publishing
 
-Trong giai đoạn chuyển đổi, publisher có thể tạm thời phát `OrderConfirmedV1` và `OrderAcceptedV2` cho cùng một hoạt động nghiệp vụ. Nếu hai event cùng đến consumer thực hiện tạo hóa đơn hoặc gửi email, consumer có thể chạy tác vụ **hai lần**.
+During a transition period, a publisher may temporarily emit both `OrderConfirmedV1` and `OrderAcceptedV2` for the same business activity. If both events reach a consumer that creates an invoice or sends an email, the consumer might execute the action **twice**.
 
-Vì vậy, phải xác định rõ:
+Therefore, clarify:
 
-1. Hai event có thực sự mô tả cùng một sự kiện nghiệp vụ hay đại diện hai thời điểm khác nhau?
-2. Consumer nào còn subscribe v1, consumer nào đã nhận v2?
-3. Có một **business occurrence ID** hoặc khóa idempotency dùng xuyên các phiên bản nếu chúng biểu diễn cùng một hoạt động?
-4. Cần thử nghiệm migration với publication đang chờ, retry và khởi động lại ứng dụng.
-5. Thời điểm nào chắc chắn không còn consumer cần v1 và không còn dữ liệu v1 chưa được xử lý?
+1. Do the two events describe the exact same business occurrence or two distinct milestones?
+2. Which consumers still subscribe to v1, and which have migrated to v2?
+3. Is there a **business occurrence ID** or cross-version idempotency key when both represent the same action?
+4. Test migration with pending publications, retries, and application restarts.
+5. When are we certain no consumers still need v1 and no unprocessed v1 data remains?
 
-Đừng cho rằng hai phiên bản có `eventId` khác nhau thì idempotency dựa trên `eventId` đủ ngăn xử lý trùng nghiệp vụ: nếu chúng diễn đạt cùng một hành động, cần một **định danh nghiệp vụ ổn định** dùng cho mục đích loại trùng xuyên phiên bản.
+Do not assume that because v1 and v2 have distinct `eventId` values, `eventId`-based idempotency prevents business duplication: if both express the same action, use a **stable business identifier** for cross-version deduplication.
 
-## 9. Bối cảnh riêng của Spring Modulith
+## 9. Spring Modulith-Specific Context
 
-### 9.1. Sự kiện nội bộ trong cùng JVM
+### 9.1. In-JVM Internal Events
 
-Với `ApplicationEventPublisher`, đối tượng event là một Java object được dispatch tới các listener đã đăng ký trong Spring application context. Ở luồng đơn giản không có persistence hoặc externalization, consumer thường nhận object cùng kiểu Java, không có bước JSON serialize qua mạng.
+With `ApplicationEventPublisher`, an event object is a Java object dispatched to registered listeners in the Spring application context. In a simple flow without persistence or externalization, consumers receive an object of the exact same Java type with no network JSON serialization step.
 
-Điều này làm thay đổi rủi ro so với broker:
+This changes the risk profile compared to a broker:
 
-- Hai module cùng build/deploy có thể được compiler kiểm tra phụ thuộc Java trực tiếp.
-- Nếu thêm một record component, các caller/consumer trực tiếp có thể phải cập nhật trong cùng đợt build.
-- Một listener nhận object bằng type Java được công bố; nếu bỏ/đổi tên class hoặc package, code import cũ có thể fail compile.
-- **Không vì thế mà hợp đồng trở nên vô thời hạn**: publication còn lưu hoặc external consumer có thể vẫn phụ thuộc dữ liệu/type cũ.
+- Modules built and deployed together have direct Java dependencies checked by the compiler.
+- Adding a record component may require updating direct callers/consumers in the same build.
+- Listeners subscribe by the published Java type; removing or renaming a class or package can break compilation of importing code.
+- **That does not make contracts timeless**: persisted publications or external consumers may still rely on old data or types.
 
-### 9.2. Event Publication Registry và publication cũ
+### 9.2. Event Publication Registry and Legacy Publications
 
-Spring Modulith có **Event Publication Registry** để theo dõi publication cho những transactional listener phù hợp. Khi được cấu hình với backend persistence, registry lưu thông tin phục vụ theo dõi các publication chưa hoàn tất; một publication có thể được xử lý lại sau lỗi hoặc khởi động lại tùy cấu hình/phiên bản.
+Spring Modulith provides the **Event Publication Registry** to track publications for supported transactional listeners. When configured with a persistence backend, the registry stores metadata to track incomplete publications; a publication can be reprocessed after failures or restarts depending on configuration and version.
 
-Giả sử:
+Suppose:
 
 ```mermaid
 sequenceDiagram
@@ -539,28 +539,28 @@ sequenceDiagram
     participant B as billing
     participant D as Deployment
 
-    O->>R: Lưu publication OrderConfirmed v1
-    O-->>B: Giao event sau commit
-    B--xR: Listener lỗi, chưa hoàn tất
-    D->>B: Triển khai billing v2
-    R-->>B: Phát lại publication v1
-    Note over R,B: v2 phải đọc và xử lý được v1
+    O->>R: Persist OrderConfirmed v1 publication
+    O-->>B: Deliver event after commit
+    B--xR: Listener fails, incomplete
+    D->>B: Deploy billing v2
+    R-->>B: Replay v1 publication
+    Note over R,B: v2 must read and process v1
 ```
 
-Tại điểm phát lại, code chạy là **consumer mới** nhưng dữ liệu được tạo bởi **producer cũ**. Vì vậy, backward compatibility là yêu cầu thật sự ngay cả trong một modular monolith triển khai chung một artifact.
+At replay time, the running code is **the new consumer**, while the data was created by **the old producer**. Thus backward compatibility is a real requirement even inside a single-artifact modular monolith.
 
-Điểm dễ bỏ sót:
+Easy-to-miss details:
 
-- Một persistence implementation/serializer có thể lưu payload kèm **kiểu Java** hoặc type metadata. Đổi tên package/class hay xóa class cũ có thể làm việc deserialize event lịch sử thất bại.
-- Một event đã được gửi tới nhiều listener có thể tương ứng với nhiều publication record. Việc thay đổi danh tính listener có thể ảnh hưởng cách hạ tầng nhận diện phần việc còn đang chờ.
-- Cấu hình database, serialization, cleanup, completion và cách resubmission khác nhau theo phiên bản/adapter. Không được suy ra từ bài viết này rằng **mọi publication tự retry**.
-- Event Publication Registry hỗ trợ độ tin cậy giao sự kiện, nhưng **không tự biến event schema cũ thành schema mới** và không thay thế idempotency của tác vụ bên ngoài.
+- A persistence implementation/serializer may store payloads alongside **Java class names** or type metadata. Renaming a package/class or deleting an old class can break deserialization of historical events.
+- One event delivered to multiple listeners can correspond to multiple publication records. Changing a listener's identity can affect how infrastructure identifies pending work.
+- Database setup, serialization, cleanup, completion, and resubmission behavior vary by version and adapter. Do not infer from this article that **every publication retries automatically**.
+- The Event Publication Registry aids delivery reliability, yet **does not convert old event schemas into new schemas** and does not replace idempotency for external side effects.
 
-Trước khi xóa class v1, đổi FQCN hoặc thay cấu trúc dữ liệu bắt buộc, hãy xác định **có còn serialized publication v1 hay không** và xây dựng đường xử lý an toàn cho chúng. Cần kiểm tra trên chính backend registry/serializer mà ứng dụng dùng, thay vì chỉ test ObjectMapper tùy ý.
+Before deleting a v1 class, changing its FQCN, or altering required structure, determine **whether serialized v1 publications still exist** and build a safe handling path for them. Test against the actual registry backend and serializer used by the application, not just an ad-hoc `ObjectMapper`.
 
-### 9.3. Listener sau commit và “tương thích hành vi”
+### 9.3. After-Commit Listeners and "Behavioral Compatibility"
 
-Ví dụ consumer:
+Consumer example:
 
 ```java
 package com.example.shop.billing.internal;
@@ -574,34 +574,34 @@ class OrderConfirmedListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Bổ sung idempotency, kiểm tra orderId và
-        // tạo hóa đơn theo nghiệp vụ thực tế.
+        // Add idempotency, validate orderId, and
+        // create the invoice per real business rules.
         if (event.campaignCode() != null) {
-            // Trường tùy chọn; có thể không tồn tại trong event cũ.
+            // Optional field; may not exist in legacy events.
         }
     }
 }
 ```
 
-`@ApplicationModuleListener` kết hợp listener giao dịch sau commit, xử lý bất đồng bộ và transaction riêng theo cơ chế Spring Modulith. Sự kiện được publish phải nằm trong transaction nguồn phù hợp để listener mặc định nhận sau commit; xuất bản từ code không có transaction có thể dẫn tới listener không được gọi theo ngữ nghĩa mặc định của `@TransactionalEventListener`.
+`@ApplicationModuleListener` combines a post-commit transactional listener, asynchronous execution, and a separate transaction per Spring Modulith mechanics. Events must be published inside an appropriate source transaction for default listeners to fire after commit; publishing from non-transactional code may prevent the listener from running under `@TransactionalEventListener`'s default semantics.
 
-Nếu publisher đổi thời điểm phát từ **sau khi lưu đơn thành công** thành **ngay khi nhận yêu cầu nhưng chưa chắc commit**, payload vẫn có thể giống hệt, song listener lại có thể tạo hóa đơn cho đơn hàng bị hủy. Đây là breaking change về **cam kết nghiệp vụ**.
+If a publisher changes emission timing from **after successfully saving the order** to **immediately upon receiving the request before commit is assured**, the payload may look identical while the listener ends up invoicing cancelled orders. That is a breaking change to the **business commitment**.
 
-### 9.4. Event được đưa ra ngoài JVM
+### 9.4. Events Externalized Beyond the JVM
 
-Khi dùng Spring Modulith event externalization hoặc tích hợp broker/HTTP, hợp đồng trở thành **wire contract** giữa các process. Lúc này cần xác định rõ:
+When using Spring Modulith event externalization or broker/HTTP integration, the contract becomes a **wire contract** across processes. Explicitly define:
 
-- Tên event type bên ngoài có ổn định và độc lập với FQCN Java không.
-- JSON/schema headers sử dụng format và naming policy nào.
-- Reader các phiên bản cũ bỏ qua trường mới hay từ chối?
-- Có schema registry, sự kiện mẫu (golden fixtures), version trong envelope hoặc routing theo version không?
-- Thời gian trễ/retention trên broker có thể kéo dài hơn kỳ triển khai ứng dụng không?
+- Whether external event type names are stable and independent of Java FQCNs.
+- Which JSON/schema headers, format, and naming policies are used.
+- Whether older readers ignore new fields or reject them.
+- Whether there is a schema registry, golden fixtures, envelope version, or version-based routing.
+- Whether broker latency/retention windows can outlast application deployment cycles.
 
-Đừng tự suy đoán event type external được quyết định bằng một thuật toán cố định: cách đặt tên, routing, serialization và headers tùy cơ chế externalization và cấu hình ứng dụng. Hãy coi giao thức đã công bố với subscriber là hợp đồng cần được kiểm thử riêng.
+Do not assume external event types are derived by one fixed algorithm: naming, routing, serialization, and headers depend on the externalization mechanism and application config. Treat the protocol published to subscribers as a contract requiring dedicated tests.
 
-## 10. Cam kết tương thích với định danh, thứ tự và retry
+## 10. Compatibility Commitments for Identity, Ordering, and Retries
 
-Một event contract thường chứa nhiều hơn domain fields. Metadata có thể gồm `eventId`, `correlationId`, `causationId`, `occurredAt` và một trường `schemaVersion` khi cần:
+An event contract often includes more than domain fields. Metadata may include `eventId`, `correlationId`, `causationId`, `occurredAt`, and a `schemaVersion` field when needed:
 
 ```json
 {
@@ -619,100 +619,100 @@ Một event contract thường chứa nhiều hơn domain fields. Metadata có t
 }
 ```
 
-Đây là **envelope minh họa do ứng dụng tự thiết kế**. `schemaVersion` và các ID trong JSON này không phải những trường mặc định mà `ApplicationEventPublisher` của Spring tự chèn vào mọi event.
+This is an **illustrative application-designed envelope**. `schemaVersion` and these IDs are not default fields automatically injected by Spring's `ApplicationEventPublisher` into every event.
 
-Một cam kết cần làm rõ:
+Commitments to clarify:
 
-| Thuộc tính | Cam kết đề xuất |
+| Attribute | Recommended Commitment |
 | --- | --- |
-| `eventId` | Cùng một domain event được redeliver vẫn giữ cùng ID; event mới có ID khác |
-| `correlationId` | Các event trong cùng workflow có thể liên kết qua một ID ổn định |
-| `causationId` | Trỏ tới nguyên nhân trực tiếp theo quy ước command/event |
-| `occurredAt` | Thời điểm nghiệp vụ được ghi nhận, không được ghi lại thành thời điểm retry |
-| `schemaVersion` | Biểu thị version hợp đồng serialization, **không đồng nhất** với số lần delivery |
-| Thứ tự xử lý | Nếu không có cơ chế ordering riêng, consumer không được giả định thứ tự toàn cục |
-| Giao lặp | Consumer phải có idempotency khi side effect có thể gây hại nếu làm nhiều lần |
-| Giao sau commit | Khi cam kết dùng listener sau commit, publisher/consumer phải kiểm thử rollback |
+| `eventId` | Redelivering the same domain event preserves the same ID; a new event gets a new ID |
+| `correlationId` | Events in the same workflow link through a stable ID |
+| `causationId` | Points to the direct cause per command/event conventions |
+| `occurredAt` | Timestamp when the business fact was recorded; never overwritten with retry time |
+| `schemaVersion` | Indicates serialization contract version, **not** delivery attempt count |
+| Processing order | Without an explicit ordering mechanism, consumers must not assume global ordering |
+| Duplicate delivery | Consumers must implement idempotency when repeated side effects cause harm |
+| After-commit delivery | When committing to after-commit listeners, publishers/consumers must test rollback |
 
-**Event ID không phải publication ID.** Registry có thể quản lý nhiều publication cho cùng một event, mỗi publication ứng với listener phù hợp. `eventId` thuộc domain event; ID hàng database/publication phục vụ hạ tầng là định danh khác và không nên thay nhau.
+**Event ID is not publication ID.** The registry can manage multiple publications for a single event, one per matching listener. `eventId` belongs to the domain event; the database/publication row ID serves infrastructure and the two must not be conflated.
 
-### 10.1. Idempotency là một phần của compatibility
+### 10.1. Idempotency Is Part of Compatibility
 
-Giả sử một listener đã gửi hóa đơn thành công nhưng ứng dụng lỗi trước khi ghi nhận completion của publication. Sau restart, event có thể được giao lại. Nếu code mới vô tình bỏ cơ chế kiểm tra `(listener, eventId)` hoặc đổi khóa loại trùng không có migration, hành vi của consumer không còn tương thích với dữ liệu/side effect cũ.
+Suppose a listener already generated an invoice successfully, then crashed before recording publication completion. After restart, the event may be redelivered. If new code accidentally drops the `(listener, eventId)` check or changes the deduplication key without migration, the consumer's behavior is no longer compatible with prior data/side effects.
 
-Để thực hiện idempotency:
+To implement idempotency:
 
-1. Giữ `eventId` bất biến cho lần xử lý lại cùng event.
-2. Lưu marker xử lý theo consumer và event ID khi phù hợp.
-3. Khi dùng cùng database, đặt marker và thay đổi nghiệp vụ trong transaction có tính nguyên tử phù hợp.
-4. Với side effect bên ngoài (email, thanh toán), dùng idempotency key/trạng thái đối soát phía đích nếu có; database transaction cục bộ **không tạo ra exactly-once** giữa hai hệ thống.
-5. Với dual-publish v1/v2 biểu diễn cùng hành động, phải có khóa nghiệp vụ xuyên version, vì hai event khác nhau có thể mang `eventId` khác nhau.
+1. Keep `eventId` immutable across reprocessing of the same event.
+2. Persist processing markers keyed by consumer and event ID when appropriate.
+3. When sharing the same database, place the marker and business update in an appropriately atomic transaction.
+4. For external side effects (email, payments), use destination idempotency keys/reconciliation state if available; a local DB transaction **does not create exactly-once across two systems**.
+5. For v1/v2 dual-publishing representing the same action, use a cross-version business key because two distinct events may carry different `eventId` values.
 
-## 11. Quy trình thay đổi và triển khai hợp đồng an toàn
+## 11. Safe Workflow for Changing and Rolling Out Contracts
 
-Một thay đổi có thể chia thành bốn pha:
+A change can be organized into four phases:
 
 ```mermaid
 flowchart TD
-    A["Đề xuất thay đổi event"] --> B["Phân loại additive hay breaking"]
-    B --> C["Xác định consumer và publication cũ"]
-    C --> D["Viết golden fixtures và contract tests"]
-    D --> E{"Reader cũ/mới hiểu đúng?"}
-    E -->|"Có"| F["Triển khai reader chịu được dữ liệu cũ"]
-    E -->|"Không"| G["Thiết kế version mới hoặc adapter"]
+    A["Propose event change"] --> B["Classify additive vs. breaking"]
+    B --> C["Identify consumers and legacy publications"]
+    C --> D["Write golden fixtures and contract tests"]
+    D --> E{"Old/new readers interpret properly?"}
+    E -->|"Yes"| F["Deploy readers tolerant of legacy data"]
+    E -->|"No"| G["Design new version or adapter"]
     G --> D
-    F --> H["Triển khai publisher thay đổi"]
-    H --> I["Quan sát deserialize, retry, completion"]
-    I --> J["Kết thúc hỗ trợ version cũ khi an toàn"]
+    F --> H["Deploy publisher changes"]
+    H --> I["Monitor deserialization, retries, completion"]
+    I --> J["Retire old version support when safe"]
 ```
 
-### 11.1. Preflight trước khi thay đổi event
+### 11.1. Preflight Before Changing an Event
 
-- Xác định **owner**: module nào tạo và chịu trách nhiệm về sự kiện.
-- Liệt kê **consumer nội bộ** trong code, cùng consumer được externalize nếu có.
-- Xác minh tuổi thọ của event tồn đọng trong registry, queue, audit log hay outbox.
-- Đối chiếu phiên bản Java/Spring/Jackson/serializer đang dùng; không giả định mọi parser xử lý field lạ giống nhau.
-- Kiểm tra event được phát trong transaction nào và listener có chạy sau commit không.
-- Chọn rõ **compatible extension**, **new event type** hoặc **adapter**.
-- Xác định tiêu chí kết thúc giai đoạn hỗ trợ cũ có thể quan sát được.
+- Identify the **owner**: which module creates and is accountable for the event.
+- Inventory **internal consumers** in code plus any externalized consumers.
+- Check the lifetime of pending events in the registry, queues, audit logs, or outbox.
+- Verify active Java/Spring/Jackson/serializer versions; never assume every parser handles unknown fields identically.
+- Check which transaction publishes the event and whether listeners run after commit.
+- Explicitly choose **compatible extension**, **new event type**, or **adapter**.
+- Define observable criteria for ending legacy version support.
 
-### 11.2. Nếu chỉ thêm trường tùy chọn
+### 11.2. When Only Adding an Optional Field
 
-Với consumer có vòng đời độc lập, thứ tự thường an toàn hơn:
+With independently lifecycle-managed consumers, the safer order is usually:
 
-1. **Consumer trước:** hỗ trợ field vắng mặt, field lạ và dữ liệu cũ.
-2. **Producer sau:** bắt đầu gửi field tùy chọn.
-3. **Quan sát:** tỷ lệ deserialize lỗi, listener retry, publication chưa hoàn tất, lỗi nghiệp vụ và side effect lặp.
-4. **Kiểm tra phạm vi hỗ trợ:** mọi consumer được hỗ trợ đã đáp ứng cam kết mới trước khi tăng yêu cầu bắt buộc.
+1. **Consumers first:** support missing fields, unknown fields, and legacy data.
+2. **Producers afterward:** start populating the optional field.
+3. **Observe:** deserialization error rate, listener retries, incomplete publications, business errors, and duplicate side effects.
+4. **Verify support scope:** confirm all supported consumers meet the new commitment before tightening requirements.
 
-Với các module build trong cùng Spring Boot artifact, có thể triển khai code cùng lúc, nhưng vẫn nên dùng các golden event cũ để kiểm chứng dữ liệu còn lưu.
+For modules built into the same Spring Boot artifact, code can ship together, yet golden fixtures from old events should still verify persisted data.
 
-### 11.3. Nếu là breaking change
+### 11.3. When Making a Breaking Change
 
-1. Công bố event type/schema version mới với ngữ nghĩa tường minh.
-2. Tạo adapter/upcaster nếu dữ liệu cũ có thể ánh xạ trung thực, hoặc giữ đường xử lý riêng cho v1.
-3. Di chuyển từng consumer và thử lỗi/rollback/restart.
-4. Trong thời gian dual-publish, kiểm soát duplicate side effects.
-5. Chỉ ngừng hỗ trợ v1 khi consumer phụ thuộc v1 đã được di chuyển và publication/dữ liệu lịch sử cần xử lý đã có chiến lược rõ ràng.
+1. Publish a new event type/schema version with explicit semantics.
+2. Build an adapter/upcaster if legacy data maps faithfully, or maintain a dedicated handling path for v1.
+3. Migrate consumers individually and test failures, rollbacks, and restarts.
+4. During dual-publishing, guard against duplicate side effects.
+5. Retire v1 support only once v1-dependent consumers have migrated and pending publications/historical data have a clear strategy.
 
-Đổi schema và xóa dữ liệu tồn đọng nhằm “giải quyết” lỗi deserialize là quyết định nghiệp vụ/retention nghiêm trọng, cần cơ chế phục hồi và phê duyệt phù hợp. Trong quy trình thông thường, hãy ưu tiên **giữ khả năng đọc dữ liệu cũ** và chuyển đổi một cách có kiểm soát.
+Changing schemas and deleting backlogged records to "solve" deserialization errors is a serious business/retention decision requiring proper recovery mechanisms and approval. In standard workflows, prioritize **preserving readability of legacy data** and migrating under control.
 
-## 12. Kiểm thử theo nhiều lớp
+## 12. Multi-Layer Testing
 
-Một bài test JSON duy nhất không xác nhận đầy đủ cam kết. Nên chia thử nghiệm theo mục tiêu:
+A single JSON test does not confirm full compatibility. Split tests by objective:
 
-| Nhóm kiểm thử | Câu hỏi | Ví dụ |
+| Test Group | Question | Example |
 | --- | --- | --- |
-| **Schema/serialization contract test** | Reader hiện tại đọc được payload ở các version hỗ trợ? | Jackson test với golden JSON cũ và mới |
-| **Semantic test** | Thiếu field tùy chọn có dẫn đến xử lý đúng? | `campaignCode = null` không tạo ưu đãi giả |
-| **Architecture test** | Consumer chỉ phụ thuộc API event công khai? | `ApplicationModules.of(ShopApplication.class).verify()` |
-| **Publisher test** | Sự kiện được phát khi đúng điều kiện nghiệp vụ? | Giao dịch xác nhận đơn thành công publish `OrderConfirmed` |
-| **Listener integration test** | Event cũ vẫn kích hoạt đúng listener sau commit? | Replay event cũ qua cấu hình event handling thật |
-| **Registry recovery test** | Publication cũ chưa hoàn tất có đọc và retry sau deploy? | Lưu bằng code v1, nâng lên v2, khôi phục trên backend test |
-| **Idempotency test** | Nhận một event hai lần có tạo side effect hai lần? | Hai attempt cùng `eventId` chỉ tạo một hóa đơn |
-| **External contract test** | Subscriber bên ngoài đọc schema mới? | Consumer-driven contract/golden events của đối tác |
+| **Schema/serialization contract test** | Can the current reader parse payloads from supported versions? | Jackson test with old and new golden JSON |
+| **Semantic test** | Does omitting an optional field yield accurate processing? | `campaignCode = null` does not apply a fake discount |
+| **Architecture test** | Do consumers depend only on public event APIs? | `ApplicationModules.of(ShopApplication.class).verify()` |
+| **Publisher test** | Is the event emitted under the right business conditions? | Successful order confirmation publishes `OrderConfirmed` |
+| **Listener integration test** | Do legacy events still trigger listeners properly after commit? | Replay legacy event through real event-handling config |
+| **Registry recovery test** | Are old incomplete publications read and retried post-deploy? | Save with v1 code, upgrade to v2, recover against test backend |
+| **Idempotency test** | Does receiving an event twice cause double side effects? | Two attempts with the same `eventId` create only one invoice |
+| **External contract test** | Can external subscribers read the new schema? | Partner consumer-driven contracts / golden events |
 
-### 12.1. Test kiến trúc với Spring Modulith
+### 12.1. Architecture Tests with Spring Modulith
 
 ```java
 package com.example.shop;
@@ -729,23 +729,23 @@ class ModuleArchitectureTests {
 }
 ```
 
-Test này có tác dụng phát hiện phụ thuộc sai ranh giới và vòng phụ thuộc module. Nó **không biết** dữ liệu JSON cũ có deserialize được vào record mới hay không và cũng không tự phát hiện thay đổi ngữ nghĩa như đổi đơn vị tiền.
+This test catches boundary violations and cyclic module dependencies. It **does not know** whether legacy JSON deserializes into a new record, nor does it automatically detect semantic changes like switching currency units.
 
-### 12.2. Kiểm thử publisher/listener sau commit
+### 12.2. Testing Publishers and Listeners After Commit
 
-Khi sử dụng `@ApplicationModuleListener`, bài integration test cần:
+When using `@ApplicationModuleListener`, integration tests must:
 
-- Có Spring transaction manager và persistence phù hợp, publish event trong transaction nguồn thực sự.
-- Kiểm tra listener chỉ xử lý event từ transaction đã **commit**, không xử lý event từ transaction rollback theo cấu hình mặc định.
-- Thử event cũ được serialize, lưu và giao lại với **backend registry thực tế đang dùng**.
-- Xác minh metadata `eventId`, `correlationId`, `causationId` không thay đổi khi retry.
-- Kiểm tra một hoặc nhiều consumer thất bại không khiến side effect bị lặp ngoài dự định.
+- Configure a real Spring transaction manager and persistence, publishing events inside an actual source transaction.
+- Verify listeners process only events from **committed** transactions, not rolled-back ones under default settings.
+- Test serialized, stored, and redelivered legacy events against **the real registry backend in use**.
+- Verify `eventId`, `correlationId`, and `causationId` metadata remain unchanged across retries.
+- Verify failures in one or more consumers do not cause unintended duplicate side effects.
 
-Nếu dự án cấu hình `@TransactionalEventListener(fallbackExecution = true)` hoặc event listener kiểu khác, các giả định trên có thể thay đổi; phải ghi nhận rõ trong hợp đồng và test theo cấu hình triển khai thực tế.
+If the project configures `@TransactionalEventListener(fallbackExecution = true)` or another listener style, those assumptions may shift; document them explicitly in the contract and test against actual deployment configuration.
 
-### 12.3. Golden fixtures nên được quản lý như API công khai
+### 12.3. Manage Golden Fixtures Like a Public API
 
-Đối với mỗi event type được cam kết hỗ trợ, lưu mẫu dữ liệu:
+For each supported event type, store sample payloads:
 
 ```text
 contracts/
@@ -757,68 +757,68 @@ contracts/
     └── README.md
 ```
 
-Đây là **cấu trúc minh họa để áp dụng cho dự án**, không phải tệp cần tạo trong phạm vi bài học hiện tại. Mỗi fixture cần nêu version, producer, giả định nghiệp vụ và kết quả consumer mong đợi. Khi nâng version, không sửa fixture v1 để “làm cho test xanh”; nếu v1 thực tế đã từng phát, fixture phải tiếp tục phản ánh bản đó.
+This is an **illustrative project structure**, not files you must create within this lesson's scope. Each fixture should document version, producer, business assumptions, and expected consumer behavior. When bumping versions, never edit v1 fixtures to "make tests pass"; if v1 was actually emitted in production, the fixture must continue reflecting that version.
 
-## 13. Những lỗi phổ biến khi cam kết tương thích
+## 13. Common Compatibility Pitfalls
 
-| Sai lầm | Tại sao nguy hiểm | Cách xử lý |
+| Mistake | Why Dangerous | Remedy |
 | --- | --- | --- |
-| Chỉ chạy compile rồi kết luận event tương thích | Code hiện tại compile nhưng publication cũ có thể không đọc được | Thử deserialize/replay dữ liệu được lưu từ trước |
-| Thêm field mới nhưng consumer không chịu field lạ | Forward compatibility thất bại | Cấu hình reader phù hợp và contract test |
-| Cho trường mới có default gây thay đổi nghiệp vụ | Schema đọc được nhưng hành vi sai | Default có ý nghĩa thực, hoặc event version mới |
-| Đổi `totalAmount` sang nghìn đồng mà giữ tên trường | Sai số nghiệp vụ không bị parser phát hiện | Thay đổi contract/version và ghi rõ đơn vị |
-| Đổi package/class event nhưng chưa xét registry | Publication cũ có thể không deserialize được | Kiểm tra type metadata và kế hoạch migration |
-| Tưởng `@ApplicationModuleListener` đồng nghĩa delivery exactly-once | Side effect có thể lặp khi retry | Dùng idempotency, quản lý completion và side effect |
-| Tưởng `schemaVersion` tự làm upcast | Reader vẫn cần ánh xạ dữ liệu cũ | Cung cấp adapter hoặc xử lý version riêng |
-| Dùng chung `eventId` cho hai event mới v1/v2 mà không có quy tắc | Gây khó truy vết và duplicate handling | Xác định business occurrence ID và chính sách identity rõ |
-| Đặt event class tại `internal` rồi cho module khác import | Vi phạm API/module boundary | Đưa event ra package API hoặc named interface |
-| Xóa event v1 ngay sau khi đổi publisher | Consumer và publication cũ có thể chưa hết | Xem retention, tồn đọng, lộ trình ngừng hỗ trợ |
-| Dual-publish mà không kiểm soát consumer | Gửi email/lập hóa đơn hai lần | Theo dõi subscribe và áp dụng idempotency xuyên version |
-| Chỉ so sánh tên field | Bỏ sót thời điểm commit, ordering, lặp, ý nghĩa giá trị | Viết behavioral contract và integration test |
+| Running only compile checks and declaring events compatible | Current code compiles, yet legacy publications fail to read | Test deserialization/replay against previously saved data |
+| Adding a new field while consumers reject unknown fields | Forward compatibility breaks | Configure tolerant readers and write contract tests |
+| Giving a new field a default that alters business behavior | Schema parses, yet behavior is wrong | Use a semantically accurate default or a new event version |
+| Switching `totalAmount` to thousands of VND while keeping the field name | Business calculation error missed by parsers | Bump contract/version and document units explicitly |
+| Renaming an event package/class without checking the registry | Legacy publications may fail deserialization | Check type metadata and migration plan |
+| Assuming `@ApplicationModuleListener` means exactly-once delivery | Side effects can repeat on retries | Implement idempotency, completion tracking, and side-effect guards |
+| Assuming `schemaVersion` upcasts automatically | Readers still need to map old data | Provide adapters or version-specific handling |
+| Sharing `eventId` across two new v1/v2 events without rules | Breaks tracing and deduplication | Define business occurrence IDs and clear identity policies |
+| Putting event classes in `internal` and letting other modules import them | Violates API/module boundaries | Move events to the API package or a named interface |
+| Deleting v1 events immediately after changing the publisher | Legacy consumers and publications may still exist | Check retention, backlogs, and sunset schedule |
+| Dual-publishing without controlling consumers | Double emails or double invoicing | Track subscriptions and enforce cross-version idempotency |
+| Comparing field names only | Misses commit timing, ordering, duplicates, and value semantics | Write behavioral contracts and integration tests |
 
-## 14. Bài thực hành: thêm field mà không phá consumer cũ
+## 14. Hands-On Exercise: Adding a Field Without Breaking Old Consumers
 
-**Bối cảnh:** hệ thống `com.example.booking` gồm module `reservation`, `payment` và `email`. `reservation` phát `ReservationConfirmed` có `eventId`, `reservationId`, `totalAmount`, `currency`. `payment` tạo ghi nhận thanh toán; `email` gửi thư xác nhận sau commit. Có thể còn publication cũ đang chờ xử lý.
+**Context:** system `com.example.booking` contains `reservation`, `payment`, and `email` modules. `reservation` emits `ReservationConfirmed` with `eventId`, `reservationId`, `totalAmount`, and `currency`. `payment` records payment; `email` sends a confirmation email after commit. Legacy incomplete publications may still be pending.
 
-### Yêu cầu
+### Requirements
 
-1. Thiết kế một trường `couponCode` **tùy chọn** cho `ReservationConfirmed`. Viết lại record và cung cấp constructor cũ để lời gọi Java bốn tham số vẫn hợp lệ.
-2. Định nghĩa rõ khi `couponCode` vắng mặt thì consumer xử lý như thế nào; tránh suy diễn “có mã giảm giá” từ một giá trị rỗng.
-3. Tạo hai fixture JSON trước/sau khi thêm trường. Viết test consumer mới đọc được payload cũ và consumer cũ bỏ qua field mới.
-4. Giải thích tại sao payload cũ đã tồn tại trong Event Publication Registry có thể được phát lại sau triển khai; xác định cần kiểm thử serializer nào.
-5. Giả sử publisher muốn đổi `totalAmount` thành **số tiền đã trừ khuyến mãi** trong khi trước đó là **số tiền chưa giảm**. Phân loại thay đổi và đề xuất hợp đồng mới.
-6. Thiết kế `eventId` và khóa idempotency cho `payment`, kể cả khi listener nhận lại cùng event sau lỗi.
-7. Chạy `ApplicationModules.verify()` để kiểm tra `email`/`payment` chỉ import event API công khai của `reservation`, không import repository nội bộ.
+1. Design an **optional** `couponCode` field for `ReservationConfirmed`. Rewrite the record and provide the legacy constructor so four-argument Java calls remain valid.
+2. Define clearly how consumers behave when `couponCode` is absent; avoid inferring "coupon applied" from an empty value.
+3. Create two JSON fixtures before and after adding the field. Write tests verifying new consumers read old payloads and old consumers ignore the new field.
+4. Explain why old payloads already persisted in the Event Publication Registry may still be replayed post-deploy; identify which serializer must be tested.
+5. Suppose the publisher wants to change `totalAmount` to **post-discount amount** when it was previously **pre-discount amount**. Classify the change and propose a new contract.
+6. Design `eventId` and idempotency keys for `payment`, including when the listener receives the same event again after failure.
+7. Run `ApplicationModules.verify()` to confirm `email`/`payment` import only `reservation`'s public event API, not internal repositories.
 
-### Hướng giải
+### Solution Guidance
 
-Trường `couponCode` là additive, có thể tương thích khi consumer cũ chịu được unknown fields và consumer mới có nhánh xử lý khi field không có. Đổi ngữ nghĩa `totalAmount` là **breaking semantic change**, cần trường/hợp đồng khác rõ ràng như `grossAmount`/`netAmount` hoặc event version mới cùng kế hoạch chuyển đổi.
+`couponCode` is additive and can be compatible when old consumers tolerate unknown fields and new consumers handle missing values explicitly. Changing the meaning of `totalAmount` is a **breaking semantic change**, requiring distinct fields/contracts such as `grossAmount`/`netAmount` or a new event version with a migration plan.
 
-Khi registry phát lại cùng `ReservationConfirmed`, `eventId` của event vẫn phải giữ nguyên. `payment` nên áp dụng idempotency tương ứng để không ghi nhận thanh toán lặp. Test Java code hiện hành chưa đủ; cần thử dữ liệu lịch sử trên serializer và persistence adapter được dùng thực tế.
+When the registry replays the same `ReservationConfirmed`, the event's `eventId` must remain intact. `payment` should enforce corresponding idempotency so it never records duplicate payments. Testing current Java code alone is insufficient; test historical data against your actual serializer and persistence adapter.
 
-## 15. Checklist phát hành một thay đổi event contract
+## 15. Release Checklist for an Event Contract Change
 
-Trước khi merge/publish thay đổi:
+Before merging or publishing a change:
 
-- [ ] Có tài liệu mô tả **event owner**, ý nghĩa, điều kiện phát và consumer đang được hỗ trợ.
-- [ ] Biết rõ trường **required/optional**, giá trị mặc định, đơn vị, format, nullable và enum.
-- [ ] Đã phân loại thay đổi là **backward/forward/full compatible** hoặc **breaking** với giả định cụ thể.
-- [ ] Không đổi ngầm **ngữ nghĩa nghiệp vụ**, thời điểm phát, thứ tự, identity và retry guarantee.
-- [ ] Golden fixtures từ các version còn hỗ trợ vẫn giữ nguyên.
-- [ ] Consumer mới xử lý được dữ liệu cũ; consumer cũ xử lý dữ liệu mới nếu cam kết forward compatibility.
-- [ ] Khi đổi Java record/class, đã xem xét source/binary compatibility và type metadata đang lưu.
-- [ ] Khi có registry/broker/outbox, đã kiểm tra dữ liệu còn chờ và thời hạn lưu trữ.
-- [ ] Breaking change có event type/version mới hoặc adapter được chứng minh đúng.
-- [ ] Giai đoạn dual-publish có kế hoạch ngăn side effect trùng và thời điểm kết thúc.
-- [ ] `ApplicationModules.verify()`, tests serialize/replay, after-commit và idempotency đều đạt yêu cầu của thay đổi.
-- [ ] Có giám sát publication lỗi, deserialize lỗi, consumer chưa di chuyển và quy trình xử lý dữ liệu cũ.
+- [ ] Documentation identifies the **event owner**, meaning, emission conditions, and supported consumers.
+- [ ] **Required/optional** fields, defaults, units, formats, nullability, and enums are clear.
+- [ ] The change is classified as **backward/forward/full compatible** or **breaking** under explicit assumptions.
+- [ ] No silent changes to **business semantics**, emission timing, ordering, identity, or retry guarantees.
+- [ ] Golden fixtures from all still-supported versions remain intact.
+- [ ] New consumers handle legacy data; old consumers handle new data if forward compatibility is promised.
+- [ ] When modifying Java records/classes, source/binary compatibility and persisted type metadata have been reviewed.
+- [ ] When using a registry/broker/outbox, pending data and retention windows have been checked.
+- [ ] Breaking changes have a new event type/version or a proven adapter.
+- [ ] Any dual-publish window has a plan to prevent duplicate side effects and a clear end date.
+- [ ] `ApplicationModules.verify()`, serialization/replay tests, after-commit tests, and idempotency tests all pass for the change.
+- [ ] Monitoring covers failed publications, deserialization errors, un-migrated consumers, and legacy data handling.
 
-**Nguyên tắc trung tâm:** một event là **hợp đồng giữa các module**. Spring Modulith giúp module giao tiếp qua sự kiện và theo dõi việc phát/giao đáng tin cậy, nhưng tính tương thích phải được đội phát triển bảo vệ bằng schema rõ ràng, cam kết ngữ nghĩa, lộ trình versioning và bài test với dữ liệu cũ. Khi làm đúng, module có thể phát triển mà không vô tình phá consumer đang hoạt động hoặc những publication đang chờ được khôi phục.
+**Core principle:** an event is **a contract between modules**. Spring Modulith helps modules communicate via events and track reliable publishing/delivery, yet compatibility must be safeguarded by the development team through clear schemas, semantic commitments, versioning roadmaps, and tests against legacy data. Done right, modules can evolve without accidentally breaking active consumers or publications awaiting recovery.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, transactional listener, Event Publication Registry và cơ chế giao tiếp.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): ranh giới module và kiểm tra quan hệ phụ thuộc.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): transaction phase và điều kiện kích hoạt `@TransactionalEventListener`.
-- [Jackson — JsonIgnoreProperties](https://fasterxml.github.io/jackson-annotations/javadoc/2.15/com/fasterxml/jackson/annotation/JsonIgnoreProperties.html): hành vi bỏ qua field không biết trong Jackson.
-- [CloudEvents — Specification](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md): mô hình event envelope khi gửi ra ngoài, gồm `id`, `source`, `type` và extension attributes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, transactional listeners, Event Publication Registry, and communication mechanics.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module boundaries and dependency verification.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): transaction phases and `@TransactionalEventListener` activation rules.
+- [Jackson — JsonIgnoreProperties](https://fasterxml.github.io/jackson-annotations/javadoc/2.15/com/fasterxml/jackson/annotation/JsonIgnoreProperties.html): behavior for ignoring unknown fields in Jackson.
+- [CloudEvents — Specification](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md): event envelope model for external delivery, including `id`, `source`, `type`, and extension attributes.

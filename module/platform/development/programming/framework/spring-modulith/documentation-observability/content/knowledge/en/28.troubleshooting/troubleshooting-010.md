@@ -1,28 +1,28 @@
-# Cardinality tăng đột biến
+# Sudden Cardinality Spike
 
-## 1. Bối cảnh: hệ thống vẫn chạy nhưng observability quá tải
+## 1. Context: System Runs Normally, but Observability Overloads
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, các application module có thể giao tiếp qua lời gọi đồng bộ hoặc domain event. Nhóm phát triển dùng module graph, Actuator, event metrics, tracing và context propagation để xem ranh giới kiến trúc có đúng như thiết kế, đồng thời quan sát lỗi khi hệ thống vận hành.
+In a Spring Boot application using **Spring Modulith**, application modules communicate via synchronous calls or domain events. The development team uses the module graph, Actuator, event metrics, tracing, and context propagation to verify architectural boundaries match design while monitoring runtime failures.
 
-Một sự cố thường gặp là số lượng **time series** trong hệ thống metrics tăng đột ngột sau một lần triển khai, mặc dù lượng truy cập chỉ tăng nhẹ. Prometheus bắt đầu dùng nhiều RAM, truy vấn dashboard chậm, remote-write tồn đọng và chi phí lưu trữ tăng. Ở ứng dụng Java, số lượng meter động cũng có thể làm `MeterRegistry` lớn dần, tăng áp lực bộ nhớ.
+A common incident is a sudden surge in **time series** inside the metrics system after a deployment, even though traffic rose only slightly. Prometheus starts consuming excessive RAM, dashboard queries time out, remote-write queues back up, and storage costs climb. Inside the Java application, growing numbers of dynamic meters can also bloat `MeterRegistry` and increase heap pressure.
 
-Nguyên nhân có thể là một instrumentation mới gắn `orderId`, `eventId`, `traceId`, email hoặc URL đầy đủ làm **metric tag**. Mỗi giá trị khác nhau tạo ra một tổ hợp nhãn mới, khiến hệ thống không còn chỉ theo dõi “số lần xử lý sự kiện”, mà vô tình tạo một chuỗi metrics riêng cho từng đơn hàng hoặc từng sự kiện.
+A likely cause is a new instrumentation attaching `orderId`, `eventId`, `traceId`, email, or full URLs as **metric tags**. Every distinct value creates a new label combination, causing the system to track a separate metric series per order or per event instead of simply counting "event processing executions."
 
-Chủ đề **“Cardinality tăng đột biến”** thuộc chương **Chẩn đoán lỗi** tập trung vào cách phân biệt cardinality cao với lượng event lớn, khoanh vùng nguyên nhân ở Spring Modulith/Micrometer/Actuator và xử lý sao cho giữ được thông tin vận hành cần thiết.
+The **"Sudden cardinality spike"** topic in the **Troubleshooting** chapter focuses on distinguishing high cardinality from high event volume, isolating causes across Spring Modulith/Micrometer/Actuator, and remediating without losing needed operational visibility.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cardinality theo định nghĩa tập nhãn của metric, phân biệt active series và series churn.
-2. Tìm nhãn hoặc metric gây tăng số chuỗi, từ dấu hiệu Prometheus đến instrumentation trong ứng dụng.
-3. Thiết kế nhãn an toàn cho module, operation, event type, outcome và đường HTTP đã chuẩn hóa.
-4. Áp dụng cách khắc phục trong Micrometer, kiểm soát độ nhạy của dữ liệu và đánh giá ảnh hưởng tới tracing.
-5. Xác nhận sau sửa rằng thời gian xử lý, event publication, module graph và các cảnh báo vận hành vẫn có ý nghĩa.
+1. Explain cardinality via a metric's label set definition, distinguishing active series from series churn.
+2. Locate the label or metric driving series growth, from Prometheus symptoms back to application instrumentation.
+3. Design safe labels for modules, operations, event types, outcomes, and normalized HTTP routes.
+4. Apply Micrometer fixes, control data sensitivity, and assess tracing impact.
+5. Verify post-fix that execution durations, event publications, the module graph, and operational alerts remain meaningful.
 
-## 2. Cardinality là gì?
+## 2. What Is Cardinality?
 
-Một chuỗi metric được định danh bởi **tên metric + toàn bộ tổ hợp giá trị label/tag**. Ví dụ:
+A metric series is uniquely identified by **metric name + the complete combination of label/tag values**. Example:
 
 ~~~text
 shop_module_event_processed_total{
@@ -38,67 +38,67 @@ shop_module_event_processed_total{
 } 17
 ~~~
 
-Đây là **metric và tên label minh họa do ứng dụng tự định nghĩa**, không phải lời khẳng định Spring Modulith luôn tự sinh metric này.
+These are **illustrative application-defined metric and label names**, not a claim that Spring Modulith always generates this exact metric.
 
-Hai dòng trên là hai time series khác nhau vì giá trị `outcome` khác nhau. Với một metric có các tập giá trị độc lập, số tổ hợp tiềm năng xấp xỉ:
+The two lines above are two distinct time series because `outcome` differs. For a metric with independent value sets, the potential number of combinations is roughly:
 
 \[
 N_{\text{series}} \approx |L_1| \times |L_2| \times \cdots \times |L_n|
 \]
 
-Đây là **ước lượng cận trên theo tích Descartes** khi mọi tổ hợp có thể xuất hiện, không phải quy tắc bảo đảm hệ thống thực sự sinh đủ các tổ hợp. Số series còn chịu ảnh hưởng bởi tên metric, histogram, instance/pod, nhãn từ hệ thu thập và thời điểm ghi nhận.
+This is a **Cartesian-product upper bound** assuming every combination can appear, not a guarantee the system actually produces all combinations. Series counts are also affected by metric names, histograms, instances/pods, collector-added labels, and recording timing.
 
-Ví dụ trong cùng một ứng dụng:
+Example within one application:
 
-| Nhãn | Số giá trị khác nhau |
+| Label | Distinct Values |
 | --- | ---: |
 | `module` | 8 |
 | `event_type` | 12 |
 | `outcome` | 3 |
 | `instance` | 6 |
-| Tổng tổ hợp có thể | 8 × 12 × 3 × 6 = **1.728** |
+| Total possible combinations | 8 × 12 × 3 × 6 = **1,728** |
 
-Nếu thêm `order_id` có **50.000 giá trị**, số tổ hợp về lý thuyết có thể tăng lên đến **86.400.000**. Trong thực tế không phải mọi đơn hàng đều đi qua mọi module, event và instance, nhưng chỉ cần một phần nhỏ cũng đủ gây ra hàng trăm nghìn hoặc hàng triệu series.
+Adding `order_id` with **50,000 values** pushes the theoretical combination count up to **86,400,000**. In practice not every order hits every module, event, and instance, yet even a tiny fraction suffices to generate hundreds of thousands or millions of series.
 
-### High cardinality khác với số lượng event lớn
+### High Cardinality vs. High Event Volume
 
-- **Traffic lớn:** một counter `event_type="OrderPlaced"` được tăng một triệu lần, nhưng vẫn là một series cho cùng tổ hợp nhãn.
-- **Cardinality lớn:** một triệu event tạo một triệu giá trị `event_id` khác nhau, có thể sinh một triệu series dù mỗi series chỉ tăng một lần.
-- **Series churn lớn:** có nhiều series mới được tạo và biến mất liên tục, ví dụ dùng UUID làm nhãn. Churn gây áp lực lên bộ nhớ, index, WAL và remote-write kể cả khi số series đang hoạt động tại một thời điểm không quá cao.
+- **High traffic:** a single `event_type="OrderPlaced"` counter increments one million times, yet remains one series for that label combination.
+- **High cardinality:** one million events produce one million distinct `event_id` values, potentially spawning one million series even though each increments only once.
+- **High series churn:** new series are continually created and evicted, for instance by using UUIDs as labels. Churn stresses memory, indices, WAL, and remote-write even if active series at any instant seem moderate.
 
-Một lần “bùng nổ cardinality” cũng có thể do thêm nhiều buckets histogram/SLO, thêm histogram cho nhiều route hoặc đưa một dimension mới vào một metric đã có nhiều nhãn. Khi bật histogram, một tập nhãn nghiệp vụ có thể tương ứng nhiều chuỗi `_bucket`, `_sum`, `_count`; hệ số nhân phụ thuộc cấu hình bucket và exporter.
+A "cardinality explosion" can also come from enabling many histogram/SLO buckets, adding histograms across many routes, or introducing a new dimension to a metric that already carries several labels. When histograms are enabled, one business label set fans out into multiple `_bucket`, `_sum`, and `_count` series; the multiplier depends on bucket config and the exporter.
 
-## 3. Dấu hiệu và mức độ ảnh hưởng
+## 3. Symptoms and Impact Levels
 
-| Dấu hiệu | Điều có thể suy ra | Điều cần xác minh |
+| Symptom | What Can Be Inferred | What Needs Verification |
 | --- | --- | --- |
-| Prometheus `head series` tăng mạnh | Số series lưu tại TSDB tăng | Xảy ra sau deploy nào, target/job nào tăng? |
-| Series created tăng nhanh dù QPS ổn định | Nhãn động hoặc target churn | Có thêm tag theo event/request/ID? |
-| RAM của Prometheus tăng, query timeout | Index và tập series lớn | Chi phí query, retention, tải thực tế |
-| Remote-write queue hoặc bytes tăng | Số mẫu/series gửi ra backend lớn | Metric/nhãn nào chịu trách nhiệm? |
-| Ingest quota/billing tăng | Cardinality gây chi phí vận hành | Series từ ứng dụng, exporter hay service khác? |
-| Heap hoặc `MeterRegistry` ứng dụng tăng | Meter được đăng ký theo giá trị tag động | Dùng code/instrumentation nào tạo meter mới? |
-| Dashboard thiếu số liệu sau khi bật filter | Filter chặn cả dữ liệu cần thiết | Metric nào bị deny, ngưỡng có hợp lý? |
-| Trace volume tăng | Có thể do sampling/span count, không nhất thiết do metric cardinality | Trace attributes có bị đưa sang metric labels không? |
+| Prometheus `head series` spikes | Series stored in TSDB increased | Which deploy triggered it, and which target/job grew? |
+| Series creation rises rapidly despite steady QPS | Dynamic labels or target churn | Was a per-event/request/ID tag added? |
+| Prometheus RAM climbs, queries time out | Large index and active series set | Query cost, retention, actual load |
+| Remote-write queue or bytes spike | High sample/series volume shipped to backend | Which metric/label is responsible? |
+| Ingest quota/billing spikes | Cardinality drives operational cost | Series from app, exporter, or another service? |
+| App heap or `MeterRegistry` grows | Meters registered with dynamic tag values | Which code/instrumentation creates new meters? |
+| Dashboard loses data after enabling filter | Filter blocks valid data too | Which metrics were denied, and are thresholds reasonable? |
+| Trace volume rises | Likely sampling/span counts, not necessarily metric cardinality | Were trace attributes copied into metric labels? |
 
-Không nên kết luận ngay “do Spring Modulith” chỉ vì sự cố xảy ra sau khi bật hỗ trợ module observability. Các nguồn khác như HTTP server metrics, JVM metrics, Kafka client, database instrumentation, custom metric, OpenTelemetry Collector hoặc service discovery cũng có thể gây tăng chuỗi.
+Do not immediately blame "Spring Modulith" solely because the issue started after enabling module observability. Other sources such as HTTP server metrics, JVM metrics, Kafka clients, database instrumentation, custom metrics, OpenTelemetry Collector, or service discovery can also drive series growth.
 
-## 4. Tình huống minh họa ở hệ thống nhiều module
+## 4. Illustrative Multi-Module Scenario
 
-Một cửa hàng có bốn module:
+A store has four modules:
 
 ~~~text
 shop
-├── ordering      -> tạo OrderPlaced
-├── inventory     -> trừ tồn kho
-├── payment       -> thu tiền
-└── notification  -> gửi thông báo
+├── ordering      -> emits OrderPlaced
+├── inventory     -> deducts inventory
+├── payment       -> collects payment
+└── notification  -> sends notifications
 ~~~
 
-Instrumentation cũ chỉ theo dõi `module`, `event_type` và `outcome`. Một thay đổi mới thêm `event_id`:
+Older instrumentation tracked only `module`, `event_type`, and `outcome`. A new change added `event_id`:
 
 ~~~java
-// Ví dụ sai: mỗi event có một tag duy nhất
+// Bad example: each event gets a unique tag
 Counter.builder("shop.module.event.processed")
     .tag("module", "notification")
     .tag("event.type", "OrderPlaced")
@@ -107,12 +107,12 @@ Counter.builder("shop.module.event.processed")
     .increment();
 ~~~
 
-Mỗi giá trị `event.id()` tạo một meter khác nhau. Cứ 100.000 sự kiện mới có thể tạo thêm 100.000 tổ hợp nhãn. Đội vận hành thấy số series tăng theo tốc độ event và nhầm rằng “listener bị chạy lặp vô hạn”. Trong khi đó business event rate vẫn bình thường.
+Every `event.id()` value registers a separate meter. Every 100,000 new events can create 100,000 new label combinations. Operations sees series counts climbing at event velocity and mistakenly assumes "listeners are looping infinitely," while actual business event rates are normal.
 
-Cách sửa là để metric mô tả nhóm hành vi, còn thông tin theo từng event chỉ được giữ ở những nơi thực sự cần thiết và được bảo vệ:
+The fix is to let metrics describe behavioral groups while keeping per-event details only where truly needed and secured:
 
 ~~~java
-// Ví dụ tốt hơn: tập nhãn nhỏ, ổn định
+// Better example: small, stable label set
 Counter.builder("shop.module.event.processed")
     .tag("module", "notification")
     .tag("event.type", "OrderPlaced")
@@ -121,77 +121,77 @@ Counter.builder("shop.module.event.processed")
     .increment();
 ~~~
 
-Nếu cần tra cứu một sự kiện cụ thể, có thể sử dụng log có quyền truy cập phù hợp hoặc truy vấn event publication registry theo nghiệp vụ. Không đưa ID sự kiện vào metric label để phục vụ tìm kiếm từng bản ghi.
+To look up a specific event, use access-controlled logs or query the event publication registry by business key. Never place event IDs into metric labels to search individual records.
 
-## 5. Phân biệt ba loại dữ liệu quan sát
+## 5. Distinguish Three Types of Telemetry Data
 
-Trong hệ kết hợp Spring Modulith và Micrometer, ba luồng dữ liệu phục vụ các mục đích khác nhau:
+In a stack combining Spring Modulith and Micrometer, three data streams serve distinct purposes:
 
-| Loại | Dùng để làm gì? | Cardinality và dữ liệu nhạy cảm |
+| Type | Purpose | Cardinality and Sensitive Data |
 | --- | --- | --- |
-| **Metric** | Tổng hợp tần suất, tỷ lệ lỗi, latency theo nhóm | Label phải có số giá trị thấp, ổn định |
-| **Trace** | Xem các bước của một request hoặc event, độ trễ và quan hệ nhân quả | Thuộc tính có thể chi tiết hơn metric nhưng vẫn phải kiểm soát PII/secret và chi phí |
-| **Log / event registry** | Điều tra một ca cụ thể, audit hoặc trạng thái event publication | Có thể chứa dữ liệu chi tiết nếu chính sách cho phép, cần kiểm soát quyền và retention |
+| **Metric** | Aggregate frequencies, error rates, latencies by group | Labels must have low, stable value counts |
+| **Trace** | Inspect steps of a request or event, latency, and causality | Attributes can be richer than metrics, yet still require PII/secret and cost controls |
+| **Log / event registry** | Investigate an individual case, audit, or event publication status | Can hold detailed data if policy permits; requires access and retention controls |
 
-Trong Micrometer Observation, **low-cardinality key values** thường được dùng cho metric tags, còn **high-cardinality key values** có thể được dùng cho trace context/attributes khi observation handler tương ứng xử lý. Việc đánh dấu high-cardinality không biến một giá trị bí mật thành an toàn; cần kiểm tra nó có được xuất ra backend nào và có thực sự cần thu thập không.
+In Micrometer Observation, **low-cardinality key values** typically become metric tags, whereas **high-cardinality key values** can go into trace context/attributes when handled by a tracing handler. Marking something high-cardinality does not make a secret safe; verify which backend receives it and whether collecting it is genuinely necessary.
 
-Quan trọng: nhiều giá trị khác nhau trong trace attributes **không tự động làm tăng Prometheus time series**. Vấn đề xảy ra khi chúng được chuyển thành nhãn metrics, ví dụ thông qua custom convention, span-to-metrics processor hoặc connector tạo metrics từ traces. Đừng xử lý sự cố nhãn Prometheus bằng cách tắt mọi tracing trước khi xác minh đường chuyển dữ liệu.
+Important: having many distinct values in trace attributes **does not automatically inflate Prometheus time series**. Trouble begins when they are converted into metric labels—for example via a custom convention, span-to-metrics processor, or trace-to-metric connector. Never fix Prometheus label explosions by disabling all tracing before verifying the conversion path.
 
-## 6. Quy trình chẩn đoán theo từng tầng
+## 6. Layer-by-Layer Diagnostic Workflow
 
-Một sơ đồ định hướng:
+A guiding flowchart:
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo series tăng / TSDB quá tải"] --> B["Xác định khoảng thời gian và job"]
-    B --> C["Tìm metric tăng series"]
-    C --> D["Tìm label có nhiều giá trị"]
-    D --> E{"Nguồn tạo label?"}
+    A["Alert: series spike / TSDB overload"] --> B["Identify time window and job"]
+    B --> C["Find metric growing in series"]
+    C --> D["Find label with many values"]
+    D --> E{"Source creating the label?"}
     E --> F["HTTP / custom meter"]
     E --> G["Event / module observation"]
     E --> H["Collector / relabel / spanmetrics"]
-    F --> I["Sửa tag schema và thêm giới hạn"]
+    F --> I["Fix tag schema and add guardrails"]
     G --> I
     H --> I
-    I --> J["Kiểm tra traffic, latency, lỗi và series sau rollout"]
-    J --> K["Lưu regression test và dashboard an toàn"]
+    I --> J["Verify traffic, latency, errors, and series post-rollout"]
+    J --> K["Save regression tests and safe dashboards"]
 ~~~
 
-Nên thực hiện theo thứ tự để tránh tốn thời gian tìm ở listener khi nguyên nhân thực tế nằm trong exporter hoặc reverse proxy.
+Follow the order carefully to avoid wasting time searching listeners when the real culprit sits in an exporter or reverse proxy.
 
-### Bước 1 — Ghi phạm vi sự cố
+### Step 1 — Scope the Incident
 
-Ghi lại thời điểm bắt đầu, service/job/pod bị ảnh hưởng, phiên bản ứng dụng, thay đổi cấu hình, thay đổi sampling/histogram và số lượng target scrape. So sánh QPS và số event processed với tốc độ tạo series. Nếu hệ thống tăng số instance gấp đôi thì số series có thể tăng theo số instance, nhưng vẫn cần kiểm tra liệu mức tăng có phù hợp hay vượt xa mức đó.
+Record start time, affected services/jobs/pods, application version, config changes, sampling/histogram changes, and scrape target counts. Compare QPS and processed event counts against series creation rate. If instance count doubled, series count can double proportionally, yet still verify whether growth matches scaling or far exceeds it.
 
-Đặt câu hỏi: có vừa thêm tag, chuyển từ URL template sang URL đầy đủ, kích hoạt telemetry cho một module, tăng số loại event hay thay đổi collector processor không?
+Ask: was a tag recently added, did URL templates switch to raw URLs, was telemetry enabled for a module, did event types multiply, or did collector processors change?
 
-### Bước 2 — Quan sát sức khỏe TSDB trước
+### Step 2 — Check TSDB Health First
 
-Với Prometheus tự vận hành, có thể xem các chỉ số nội bộ như:
+For self-managed Prometheus, inspect internal metrics such as:
 
 ~~~promql
 prometheus_tsdb_head_series
 ~~~
 
-Và tốc độ tạo series:
+And series creation rate:
 
 ~~~promql
 rate(prometheus_tsdb_head_series_created_total[5m])
 ~~~
 
-Tên metric nội bộ và availability phụ thuộc phiên bản/kiểu backend. Đây là tín hiệu **cấp Prometheus server**, không tự phân chia nguyên nhân theo application module. Với dịch vụ metrics managed, dùng dashboard series/head/ingestion do nhà cung cấp hỗ trợ.
+Internal metric names and availability depend on backend version/type. These are **Prometheus server-level** signals, not broken down by application module. With managed metrics services, check the provider's series/head/ingestion dashboards.
 
-Đồng thời kiểm tra số target scrape, tốc độ mẫu, remote-write backlog, CPU/RAM và query latency. Một sự cố có thể kết hợp tăng số series với tăng số mẫu do scrape interval thay đổi.
+Also check scrape target count, sample ingestion rate, remote-write backlog, CPU/RAM, and query latency. An incident can combine series growth with higher sample rates from scrape interval changes.
 
-### Bước 3 — Tìm job và metric gây tăng series
+### Step 3 — Find the Job and Metric Driving Series Growth
 
-Giới hạn câu truy vấn vào job nghi ngờ, ví dụ `job="shop-service"`:
+Restrict the query to the suspected job, e.g., `job="shop-service"`:
 
 ~~~promql
 count({job="shop-service"})
 ~~~
 
-Đây là số chuỗi hiện diện theo selector tại thời điểm truy vấn, không đo tất cả series lịch sử đã bị xóa. Để tìm tên metric có nhiều series, có thể dùng:
+This counts series present for the selector at query time, not historical deleted series. To list metric names with the most series:
 
 ~~~promql
 topk(
@@ -200,9 +200,9 @@ topk(
 )
 ~~~
 
-Kết quả là danh sách tên metric và số series theo tên. Trên Prometheus lớn, truy vấn quét nhiều series có thể nặng; nên lọc thêm `namespace`, `instance` hoặc prefix metric, sử dụng công cụ cardinality analysis của backend khi có, và chạy ngoài lúc hệ thống quá tải.
+The result lists metric names and series counts per name. On large Prometheus instances, scanning many series can be heavy; narrow by `namespace`, `instance`, or metric prefix, use backend cardinality analysis tools where available, and avoid running heavy scans during peak overload.
 
-Sau khi đã tìm được metric nghi ngờ (giả sử tên metric Prometheus là `shop_module_event_processed_total`), tiếp tục khoanh vùng label:
+Once you spot a suspect metric (suppose the Prometheus metric name is `shop_module_event_processed_total`), narrow down its labels:
 
 ~~~promql
 count by (module) (
@@ -216,9 +216,9 @@ count by (event_type) (
 )
 ~~~
 
-Các truy vấn trên đếm **số series thuộc mỗi giá trị label**, không đếm số event. Nếu `module` chỉ có 8 giá trị nhưng `event_type` có 40.000 giá trị, xem xét một loại event đang bị gắn trực tiếp tên động hay payload làm event type.
+These queries count **the number of series per label value**, not event counts. If `module` has only 8 values while `event_type` has 40,000, investigate whether dynamic names or payloads are being stuffed directly into event type.
 
-Để ước lượng số giá trị `event_type` khác nhau trong những series hiện diện:
+To estimate how many distinct `event_type` values appear in active series:
 
 ~~~promql
 count(
@@ -228,23 +228,23 @@ count(
 )
 ~~~
 
-Không phải metric nào cũng có label `event_type`; trước tiên cần đọc tên label thực tế của tập series nghi ngờ. Nếu nhãn vắng mặt, kết quả có thể gây hiểu nhầm. Dùng query tương ứng với tên nhãn trong exporter.
+Not every metric has an `event_type` label; read the actual label names of the suspect series first. If a label is absent, results can be misleading. Query using the exact label names present in the exporter.
 
-### Bước 4 — Kiểm tra HTTP metric và route
+### Step 4 — Check HTTP Metrics and Routes
 
-Một nguồn gây cardinality rất phổ biến là đường dẫn HTTP đầy đủ:
+A very common cardinality culprit is unparameterized HTTP paths:
 
 ~~~text
-Tốt:
+Good:
   uri="/orders/{orderId}"
 
-Không tốt:
+Bad:
   uri="/orders/ORD-000001"
   uri="/orders/ORD-000002"
   uri="/orders/ORD-000003"
 ~~~
 
-Với Micrometer, tên Java meter thường là `http.server.requests`, còn khi xuất sang Prometheus, tên có thể thành họ metric như `http_server_requests_seconds_count` tùy cấu hình và phiên bản. Một truy vấn tham khảo:
+In Micrometer, the Java meter name is typically `http.server.requests`, which exports to Prometheus as a family like `http_server_requests_seconds_count` depending on configuration and version. Reference query:
 
 ~~~promql
 count by (uri) (
@@ -252,28 +252,28 @@ count by (uri) (
 )
 ~~~
 
-Nếu kết quả hiển thị quá nhiều path có ID cụ thể, cần kiểm tra cách tạo `uri` tag, route mapping, custom `ObservationConvention` hoặc filter thêm tag. Khi framework không nhận diện được route, một fallback path hoặc giá trị `UNKNOWN` có thể xuất hiện; phải kiểm tra cấu hình thực tế trước khi tự sửa.
+If output shows many concrete ID paths, inspect how the `uri` tag is populated, route mappings, custom `ObservationConvention` implementations, or tag-adding filters. When the framework cannot match a route, a fallback path or `UNKNOWN` may appear; check actual config before writing custom fixes.
 
-Dùng route pattern ổn định (ví dụ `/orders/{orderId}`). Không sao chép URL chứa query string, JWT hoặc customer identifier vào `uri` tag.
+Use stable route patterns (such as `/orders/{orderId}`). Never copy URLs containing query strings, JWTs, or customer identifiers into the `uri` tag.
 
-### Bước 5 — Từ metric quay về mã nguồn instrumentation
+### Step 5 — Trace from Metric Back to Instrumentation Source Code
 
-Khi đã xác định tên metric và label, tìm nơi đăng ký meter, thêm tag hoặc chuyển observation thành metric. Những điểm cần kiểm tra trong mã ứng dụng:
+Once you know the metric name and label, find where meters are registered, tags added, or observations converted to metrics. Places to inspect in application code:
 
 - `Counter.builder(...)`, `Timer.builder(...)`, `Gauge.builder(...)`, `DistributionSummary.builder(...)`.
-- `meterRegistry.counter(name, tags...)` hoặc `Timer.Sample.stop(...)` với tags động.
-- `Observation.createNotStarted(...)` và các convention gắn low-cardinality key values.
-- Annotation metrics/observation với tham số làm metric tag.
-- HTTP instrumentation, scheduler, messaging, database client hoặc custom interceptor.
-- Processor trong collector chuyển span attribute/event attribute thành label metric.
+- `meterRegistry.counter(name, tags...)` or `Timer.Sample.stop(...)` with dynamic tags.
+- `Observation.createNotStarted(...)` and conventions attaching low-cardinality key values.
+- Metric/observation annotations accepting parameters as metric tags.
+- HTTP instrumentation, schedulers, messaging, database clients, or custom interceptors.
+- Collector processors converting span attributes/event attributes into metric labels.
 
-Không chỉ tìm chữ `eventId`: tag có thể mang tên `key`, `identifier`, `entity`, `name`, `uri`, `exception` hoặc `operation` nhưng giá trị được sinh động từ input. Cần đọc cách **tạo giá trị** của label, không chỉ tên label.
+Do not grep only for `eventId`: a tag might be named `key`, `identifier`, `entity`, `name`, `uri`, `exception`, or `operation` while its value is dynamically built from inputs. Read **how the label value is constructed**, not just the label name.
 
-## 7. Các nguồn cardinality thường gặp trong Spring Modulith
+## 7. Common Cardinality Sources in Spring Modulith
 
-### 7.1. Gắn ID của domain event vào metric
+### 7.1. Putting Domain Event IDs into Metrics
 
-Ví dụ sai:
+Bad example:
 
 ~~~java
 Timer.builder("shop.module.event.duration")
@@ -283,32 +283,32 @@ Timer.builder("shop.module.event.duration")
     .register(meterRegistry);
 ~~~
 
-Nếu mỗi event có ID khác nhau, mỗi lần gọi `register` với ID khác tạo ra một meter identity mới.
+If every event has a unique ID, every `register` call with a new ID creates a new meter identity.
 
-Sửa bằng cách loại `event.id` khỏi metric tags và giữ các chiều có tập giá trị đã biết: module, event type, outcome. Nếu cần time correlation, dùng trace ID do hệ tracing cấp và chỉ đưa vào log/traces phù hợp; không biến trace ID thành metric tag.
+Fix by removing `event.id` from metric tags and keeping known bounded dimensions: module, event type, outcome. For time correlation, use trace IDs from the tracing system in appropriate logs/traces; never turn trace IDs into metric tags.
 
-### 7.2. Dùng tên class động hoặc nội dung `toString()` làm event type
+### 7.2. Using Dynamic Class Names or `toString()` as Event Type
 
-Không nên:
+Avoid:
 
 ~~~java
-String eventType = event.toString(); // Có thể chứa orderId, email, dữ liệu động
+String eventType = event.toString(); // May contain orderId, email, dynamic data
 counter.tag("event.type", eventType);
 ~~~
 
-Tốt hơn là chọn một tên event type ổn định từ danh mục đã kiểm soát, ví dụ `OrderPlaced`, `PaymentAuthorized`, `StockLow`; không sử dụng nguyên payload hoặc tên class tạo động từ dữ liệu người dùng.
+Instead, pick a stable event type name from a controlled catalog such as `OrderPlaced`, `PaymentAuthorized`, `StockLow`; never use raw payloads or dynamically generated class names from user inputs.
 
-Nếu module xử lý nhiều loại event do plugin phát sinh, cần đưa chúng vào taxonomy có giới hạn và nhóm ngoại lệ về `other` sau khi thống nhất phạm vi quan sát.
+If a module processes many plugin-supplied event types, map them into a bounded taxonomy and bucket outliers under `other` after agreeing on observability scope.
 
-### 7.3. Gắn tên module hoặc operation không ổn định
+### 7.3. Attaching Unstable Module or Operation Names
 
-Tên module trong Spring Modulith thường là tập nhỏ do ứng dụng phát hiện. Tuy nhiên, nếu instrumentation tạo tag `module` từ input như `tenantId`, `documentName` hoặc `orderId`, nhãn này không còn là tên module thật.
+Module names in Spring Modulith are normally a small application-detected set. However, if custom instrumentation populates a `module` tag from inputs like `tenantId`, `documentName`, or `orderId`, that label no longer represents a real module name.
 
-Đối với operation, dùng tên logic ổn định `placeOrder`, `reserveStock`, `publishEvent`, không dùng `operation=process-order-12345`.
+For operations, use stable logical names like `placeOrder`, `reserveStock`, `publishEvent`, never `operation=process-order-12345`.
 
-### 7.4. Gắn email hoặc user ID vào metrics
+### 7.4. Putting Emails or User IDs into Metrics
 
-Một nhãn vừa nhiều giá trị vừa có nguy cơ lộ thông tin:
+A label that is both high-cardinality and a data-exposure risk:
 
 ~~~java
 Counter.builder("shop.module.error")
@@ -318,52 +318,52 @@ Counter.builder("shop.module.error")
     .increment();
 ~~~
 
-Sửa bằng `error.category=validation` hoặc `integration=payment`, `outcome=failure`. Nếu cần phân tích theo khách hàng, thực hiện ở hệ thống truy vấn nghiệp vụ có kiểm soát quyền và dữ liệu, không dùng metrics time series làm kho tìm kiếm khách hàng.
+Fix with `error.category=validation` or `integration=payment`, `outcome=failure`. If per-customer analysis is needed, query business data systems with proper access and data controls rather than turning time-series metrics into a customer search store.
 
-### 7.5. Bật histogram quá rộng
+### 7.5. Overly Broad Histograms
 
-Sau khi một Timer/DistributionSummary bật percentile histogram hoặc nhiều SLO buckets, số series có thể tăng đáng kể ngay cả khi tập label không đổi. Kiểm tra cấu hình phân phối, loại metric và số buckets. Histogram là lựa chọn có ích để tính percentiles hoặc SLO tổng hợp; không cần tắt toàn bộ mà nên xác định operation cần đo và bộ buckets phù hợp.
+Once a `Timer`/`DistributionSummary` enables percentile histograms or numerous SLO buckets, series count can grow dramatically even with an unchanged label set. Review distribution settings, metric types, and bucket counts. Histograms are valuable for percentiles or aggregate SLOs; rather than disabling all histograms, select the exact operations needing them and tune bucket sets.
 
-### 7.6. Collector tạo metrics từ trace
+### 7.6. Collector Generating Metrics from Traces
 
-Một collector có thể sinh latency/call-count metrics từ spans. Nếu processor lấy `span.name` hoặc một span attribute chứa URL đầy đủ, event ID hoặc user ID làm label, metric cardinality tăng dù mã Spring không gọi `Counter.builder`. Cần xem cấu hình processor và metric exporter trong tuyến telemetry đang dùng.
+A collector can synthesize latency/call-count metrics from spans. If a processor copies `span.name` or a span attribute holding full URLs, event IDs, or user IDs into a metric label, metric cardinality surges even though Spring code never calls `Counter.builder`. Inspect processor and metric exporter configs in your telemetry pipeline.
 
-Module graph hoặc Actuator không tự biến dependency thành một chuỗi metrics cho mỗi request. Số module hữu hạn thường không gây bùng nổ; **tag động** trên các tương tác mới là nguyên nhân cần tìm.
+Neither the module graph nor Actuator turns dependencies into per-request metric series on its own. A finite set of modules rarely explodes; **dynamic tags** on new interactions are what to look for.
 
-## 8. Thiết kế bộ nhãn chuẩn cho observability module
+## 8. Designing a Standard Label Schema for Module Observability
 
-Một schema nhãn metric cho tương tác application module nên có tập giá trị hữu hạn:
+A metric label schema for application module interactions should use finite value sets:
 
-| Nhãn | Ví dụ | Lý do hữu ích |
+| Label | Example | Why It Is Useful |
 | --- | --- | --- |
-| `module` | `ordering`, `payment` | Theo dõi nguồn/tác nhân trong kiến trúc module |
-| `target_module` | `inventory`, `notification` | So sánh đường tương tác đã được thiết kế |
-| `event.type` | `OrderPlaced`, `StockLow` | Phân loại luồng event |
-| `operation` | `reserveStock`, `charge` | Theo dõi operation ổn định |
-| `outcome` | `success`, `failure` | Tính tỷ lệ lỗi |
-| `error.category` | `timeout`, `validation`, `other` | Chẩn đoán nhóm lỗi |
-| `environment` | `prod`, `staging` | So sánh môi trường nếu backend thu nhiều môi trường |
+| `module` | `ordering`, `payment` | Tracks source/actor within module architecture |
+| `target_module` | `inventory`, `notification` | Compares against designed interaction paths |
+| `event.type` | `OrderPlaced`, `StockLow` | Classifies event streams |
+| `operation` | `reserveStock`, `charge` | Tracks stable operations |
+| `outcome` | `success`, `failure` | Computes error rates |
+| `error.category` | `timeout`, `validation`, `other` | Diagnoses failure groups |
+| `environment` | `prod`, `staging` | Compares environments when backend collects multiple |
 
-Không phải metric nào cũng cần đủ bảy nhãn. Bắt đầu bằng ít nhãn nhất đáp ứng câu hỏi giám sát. Mỗi nhãn bổ sung làm tăng số tổ hợp có thể; cần kiểm tra khi thêm một dimension.
+Not every metric needs all seven labels. Start with the fewest labels that answer monitoring questions. Every extra label multiplies possible combinations; evaluate before adding a dimension.
 
-Những giá trị **không nên** trở thành tag: `eventId`, `orderId`, `requestId`, `traceId`, `customerEmail`, `jwt`, session token, IP người dùng, path URL đầy đủ có ID, exception message có tham số, raw SQL và nội dung payload.
+Values that **must never** become tags: `eventId`, `orderId`, `requestId`, `traceId`, `customerEmail`, `jwt`, session tokens, user IPs, full URL paths containing IDs, parameterized exception messages, raw SQL, and payload contents.
 
-### Ngân sách cardinality
+### Cardinality Budgets
 
-Một nhóm có thể đặt ngân sách định tính rồi đo bằng dữ liệu thật. Ví dụ bảng ngân sách *minh họa*:
+Teams can set qualitative budgets and validate them against real data. An *illustrative* budget table:
 
-| Metric | Nhãn được phép | Giới hạn cần giám sát |
+| Metric | Allowed Labels | Monitored Bound |
 | --- | --- | --- |
-| Event processed | `module`, `event.type`, `outcome` | Tập module và event type đã đăng ký |
-| HTTP request duration | `method`, `uri` dạng route, `status` | Số route có kiểm soát |
-| Module call duration | `source.module`, `target.module`, `operation`, `outcome` | Không vượt số module/operation trong kiến trúc |
-| Event publication backlog | `module`, `event.type`, `state` | Tránh label theo publication ID |
+| Event processed | `module`, `event.type`, `outcome` | Registered modules and event types |
+| HTTP request duration | `method`, templated `uri`, `status` | Controlled route set |
+| Module call duration | `source.module`, `target.module`, `operation`, `outcome` | Cannot exceed architectural modules/operations |
+| Event publication backlog | `module`, `event.type`, `state` | Avoid labeling by publication ID |
 
-Các con số budget cụ thể phải xác định từ kích thước hệ thống, số replica, số buckets và chi phí backend. Nếu thêm module mới, một số label value mới là hợp lệ; nếu thêm event ID mới mỗi request thì mức tăng không bị chặn bởi catalog đó.
+Concrete numeric budgets must be derived from system size, replica count, bucket count, and backend cost. Adding a new module legitimately introduces a few new label values; adding a new event ID per request breaks any bounded catalog.
 
-## 9. Instrumentation bằng Micrometer không tạo tag động
+## 9. Micrometer Instrumentation Without Dynamic Tags
 
-Một ví dụ cho thời gian xử lý event, giả định `meterRegistry` được inject và `handleBusinessEvent` xử lý nghiệp vụ:
+Example for event processing duration, assuming `meterRegistry` is injected and `handleBusinessEvent` executes the business work:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -393,13 +393,13 @@ void onOrderPlaced(OrderPlaced event) {
 }
 ~~~
 
-`OrderPlaced`, `handleBusinessEvent` và `meterRegistry` là các thành phần minh họa của dự án; đây là phần method chứ không phải một class Java độc lập. Các giá trị tag cố định hoặc thuộc enum nhỏ, vì thế mỗi tổ hợp được dùng lại để cập nhật cùng meter.
+`OrderPlaced`, `handleBusinessEvent`, and `meterRegistry` are illustrative project components; this is a method snippet rather than a standalone Java class. Tag values are fixed or drawn from a small enum, so each combination reuses and updates the same meter.
 
-Không dùng exception message hoặc `ex.getMessage()` làm `error.category`. Nếu cần phân loại, ánh xạ exception thành một tập mã ổn định như `timeout`, `validation`, `dependency_failure`, `other`.
+Never use exception messages or `ex.getMessage()` for `error.category`. When classifying failures, map exceptions to a stable code set like `timeout`, `validation`, `dependency_failure`, `other`.
 
-### Nếu cần quan sát qua Observation API
+### Observing via the Observation API
 
-Có thể dùng low-cardinality key values với một tập khóa/value có chủ đích:
+Use low-cardinality key values with an intentional key/value set:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -415,15 +415,15 @@ void observeOrderPlaced(ObservationRegistry registry,
 }
 ~~~
 
-Instrumentation cụ thể có tạo meter hoặc span hay không còn phụ thuộc các ObservationHandlers được cấu hình. Nếu kết hợp cả manual Timer và một Observation tạo timer cho cùng thao tác, cần kiểm tra tránh double-count. Không đưa `event.id()` vào low-cardinality key values.
+Whether a specific observation creates meters or spans depends on configured `ObservationHandler`s. If combining a manual `Timer` with an `Observation` that also produces a timer for the same work, verify you do not double-count. Never pass `event.id()` into low-cardinality key values.
 
-## 10. Sử dụng `MeterFilter` như lớp bảo vệ bổ sung
+## 10. Using `MeterFilter` as an Additional Guardrail
 
-Sửa giá trị tag tại nguồn vẫn là ưu tiên đầu tiên. Trong lúc khắc phục sự cố hoặc bảo vệ tránh hồi quy, Micrometer hỗ trợ `MeterFilter` để lọc/giới hạn meter được đăng ký.
+Fixing tag values at the source remains the top priority. During incident mitigation or regression protection, Micrometer provides `MeterFilter` to filter/cap registered meters.
 
-### 10.1. Xóa tag nguy hiểm khỏi một số metric
+### 10.1. Stripping Dangerous Tags from Metrics
 
-Một ví dụ filter bảo vệ ở mức registry:
+Example registry-level protective filter:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -444,11 +444,11 @@ class MetricsGuardConfiguration {
 }
 ~~~
 
-`ignoreTags` áp dụng ở mức registry, nên có thể ảnh hưởng nhiều metric. Nó chỉ hữu ích khi nhóm đã thống nhất rằng các tag ấy không nên có trong bất kỳ metric nào được quản lý bởi registry đó. Nếu tên tag thực tế khác, filter sẽ không chặn được; cần đọc mẫu metric đã xuất.
+`ignoreTags` applies registry-wide, so it affects multiple metrics. It is appropriate once the team agrees those tags must never appear on any metric managed by that registry. If actual tag names differ, the filter will not strip them; inspect exported metric samples.
 
-### 10.2. Giới hạn số giá trị tag
+### 10.2. Capping Tag Value Counts
 
-Ví dụ thêm một ngưỡng để tránh event type tăng vô hạn:
+Example adding a cap so event types cannot grow unbounded:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -464,100 +464,100 @@ MeterFilter capEventTypeValues() {
 }
 ~~~
 
-Ý tưởng là khi số giá trị tag `event.type` vượt ngưỡng 50 cho các meter có prefix chỉ định, những meter mới vượt ngưỡng bị từ chối đăng ký. Đây là **cầu chì an toàn**, không phải cách sửa tận gốc. Một event type hợp lệ xuất hiện sau khi đã hết ngân sách có thể bị mất metric; phải có cảnh báo, log an toàn hoặc quy trình điều tra riêng cho việc bị deny.
+Once distinct `event.type` values exceed 50 for meters matching the given prefix, new over-limit meters are denied registration. This is a **safety fuse**, not a root-cause fix. A valid new event type arriving after the budget is exhausted will lose metrics; pair it with alerts, safe logs, or an investigation process for denials.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Chọn prefix metric và tên tag chính xác, xác định ngưỡng dựa trên ngân sách đã thống nhất.
-- Filter không retroactively xóa mọi meter đã tồn tại trong registry.
-- Đặt filter sớm trong vòng đời ứng dụng trước khi instrumentation đăng ký nhiều meter.
-- Kiểm tra thứ tự tương tác giữa các filter và liệu metrics auto-config/custom registry có nhận filter.
-- Không dùng filter để hợp thức hóa việc đưa dữ liệu cá nhân vào metric trong một khoảng ngắn; dữ liệu có thể đã được xuất trước khi bị chặn.
+- Match the exact metric prefix and tag name, choosing thresholds based on agreed budgets.
+- Filters do not retroactively remove meters already registered in the registry.
+- Register filters early in the application lifecycle before instrumentation registers many meters.
+- Verify filter ordering interactions and ensure auto-configured/custom registries pick up the filter beans.
+- Never use a filter to justify temporarily emitting personal data into metrics; data can still export before the cap triggers.
 
-### 10.3. Không đưa user input thành nhãn `uri`
+### 10.3. Do Not Pass User Input into the `uri` Tag
 
-Một filter generic không phải lúc nào cũng có thể biến `/orders/123` thành `/orders/{id}` chính xác. Tốt nhất là sửa nơi tạo HTTP observation để lấy route template đã được framework nhận diện, hoặc viết quy tắc chuẩn hóa có kiểm thử. Regex cắt bừa path có thể trộn nhiều endpoint quan trọng hoặc vẫn bỏ sót các ID mới.
+A generic filter cannot always turn `/orders/123` into `/orders/{id}` accurately. It is far better to fix the HTTP observation source to use framework-recognized route templates, or write tested normalization rules. Ad-hoc regex truncation can collapse distinct critical endpoints or still leak new ID formats.
 
-## 11. Vai trò của Actuator và module graph trong quá trình khoanh vùng
+## 11. Role of Actuator and the Module Graph During Isolation
 
-Actuator là bề mặt hữu ích để xem meter registry và dữ liệu quản trị. Ví dụ, nếu ứng dụng expose metrics endpoint cho nhóm vận hành đã xác thực, có thể kiểm tra tên meter:
+Actuator is a helpful surface for inspecting the meter registry and management state. For instance, if the app exposes the metrics endpoint to authenticated operators, inspect meter names:
 
 ~~~text
 GET /actuator/metrics
 GET /actuator/metrics/http.server.requests
 ~~~
 
-Endpoint metrics của Spring Boot có thể hiển thị `availableTags` và số đo của một meter tùy tên meter/phiên bản. Nó giúp thấy tag key và một phần tag values **trong registry ứng dụng**, nhưng không thay thế phân tích toàn bộ TSDB vì Prometheus thêm target labels, có retention và có thể thu dữ liệu từ nhiều replica.
+Spring Boot's metrics endpoint displays `availableTags` and measurements for a meter depending on name/version. It reveals tag keys and partial tag values **inside that app's registry**, though it does not replace full TSDB analysis since Prometheus adds target labels, applies retention, and scrapes multiple replicas.
 
-Nếu ứng dụng cấu hình endpoint Prometheus:
+If the app configures the Prometheus endpoint:
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Chỉ truy cập từ mạng/role vận hành đã được cho phép. Việc expose metrics có thể làm lộ tên endpoint, tên module hoặc tag nhạy cảm đã lỡ ghi; đừng mở công khai để debug cardinality.
+Restrict access to authorized operational networks/roles. Exposing metrics can leak endpoint names, module names, or accidentally recorded sensitive tags; never open it publicly just to debug cardinality.
 
-### Dùng module graph để tìm phạm vi tương tác
+### Using the Module Graph to Scope Interactions
 
-Tài liệu tạo từ Spring Modulith `Documenter` và mô hình `ApplicationModules` có thể cho biết module nào có nhiều dependency, event listener nào thuộc module nào và các đường đi tiềm năng cần xem xét. Chẳng hạn, nếu `notification` vừa được thêm listener cho nhiều event của `ordering`, bắt đầu kiểm tra timer/counter của module đó.
+Documentation from Spring Modulith `Documenter` and the `ApplicationModules` model shows which modules hold many dependencies, which event listeners belong to which modules, and potential call paths to inspect. For instance, if `notification` recently added listeners for multiple `ordering` events, start by checking that module's timers and counters.
 
-Tuy nhiên **module graph là hình ảnh phụ thuộc kiến trúc**, không phải thống kê số time series. Nó không tự chỉ ra nhãn `event.id` bị tạo động. Để khoanh vùng đầy đủ, phải đối chiếu graph với metric name, label set, traces và thay đổi instrumentation.
+However, **the module graph shows architectural dependencies**, not time-series counts. It will not highlight a dynamically generated `event.id` tag on its own. To isolate completely, cross-check the graph with metric names, label sets, traces, and recent instrumentation changes.
 
-## 12. Sự cố giả lập: sau triển khai, Prometheus tăng 20 lần
+## 12. Simulated Incident: Post-Deploy, Prometheus Series Surge 20x
 
-**Bối cảnh.** Ứng dụng có 6 application module. Nhóm vừa bật observability cho các event listener trong `notification` và triển khai một collector mới. Sau 30 phút:
+**Context.** The application has 6 application modules. The team just enabled observability for event listeners in `notification` and deployed a new collector. After 30 minutes:
 
-- Số head series tăng mạnh.
-- Tốc độ request HTTP và số đơn hàng xử lý chỉ tăng nhẹ.
-- Dashboard event duration load chậm, remote-write queue xuất hiện độ trễ.
+- Head series count jumps sharply.
+- HTTP request rate and order volume increased only slightly.
+- Event duration dashboards load slowly, and the remote-write queue builds lag.
 
-**Bước xác định nguồn.** Truy vấn số series theo tên metric cho `job="shop-service"` cho thấy `shop_module_event_duration_seconds_bucket` nằm đầu danh sách. Kiểm tra metric tags thấy có label `event_id`. Đây là nhãn mới xuất hiện cùng lần triển khai.
+**Source isolation.** Querying series counts by metric name for `job="shop-service"` places `shop_module_event_duration_seconds_bucket` at the top. Inspecting metric tags reveals an `event_id` label—a brand-new label introduced in this deployment.
 
-**Nguyên nhân.** Mỗi sự kiện `OrderPlaced` có một UUID riêng. Timer được đăng ký theo UUID rồi exporter còn tạo nhiều bucket histogram cho mỗi tổ hợp tag. Cardinality tăng theo **số sự kiện duy nhất × số buckets × các dimension khác**, chứ không theo số loại nghiệp vụ.
+**Root cause.** Every `OrderPlaced` event has a unique UUID. A Timer was registered per UUID, and the exporter generated multiple histogram buckets per tag combination. Cardinality grew as **unique events × buckets × remaining dimensions**, instead of business categories.
 
-**Khắc phục.** Loại `event_id` khỏi metric, giữ `module`, `event_type` và `outcome`. Chỉ bật histogram cho operation thật sự cần tính latency distribution; xem lại bucket config. Tạo filter làm cầu chì an toàn cho số tag values.
+**Fix.** Remove `event_id` from the metric, keeping `module`, `event_type`, and `outcome`. Enable histograms only on operations genuinely needing latency distributions; review bucket settings. Add a filter as a safety fuse on tag value counts.
 
-**Xác nhận.** Sau khi rollout, tốc độ tạo series mới giảm. Việc Prometheus `head_series` không lập tức trở về mức trước không đồng nghĩa bản sửa thất bại: các series cũ có thể còn trong TSDB và các meter cũ có thể tồn tại cho đến khi pod cũ được thay thế. Theo dõi qua nhiều scrape interval, quy tắc staleness/retention và số series mới, đồng thời xác nhận tỷ lệ event processing, lỗi và latency còn đầy đủ.
+**Verification.** After rollout, new series creation rate drops. Prometheus `head_series` not immediately returning to prior levels does not mean the fix failed: old series remain in TSDB until staleness/retention expires, and old meters live until old pods terminate. Monitor across multiple scrape intervals, staleness/retention rules, and new-series rates while confirming event processing rates, error rates, and latency remain intact.
 
-Nếu sau sửa số series tiếp tục tăng, kiểm tra collector span-to-metrics hoặc các replica chưa cập nhật. Một ứng dụng đã sửa code nhưng collector vẫn chuyển `traceId` thành label có thể tiếp tục gặp cùng triệu chứng.
+If series still keep climbing post-fix, check collector span-to-metrics processors or un-updated replicas. Even after fixing application code, a collector still converting `traceId` into a metric label will sustain the symptom.
 
-## 13. Phương án ứng phó khi production đang quá tải
+## 13. Response Plan When Production Is Overloaded
 
-Khi sức khỏe của metrics backend đang bị ảnh hưởng, cân nhắc ưu tiên theo mức độ:
+When metrics backend health is actively degraded, prioritize by impact:
 
-1. **Chặn nguồn tạo nhãn động** ở service/collector bằng cấu hình đã kiểm tra hoặc bản sửa instrumentation.
-2. **Giới hạn ingestion của metric gây hại** theo chính sách backend, cân nhắc drop riêng metric hoặc series nguy hiểm. Ghi rõ dashboard/alert nào tạm bị ảnh hưởng.
-3. **Kiểm soát khả năng hiển thị telemetry**; không lưu raw event payload, credential hoặc customer ID vào log/trace để thay thế metrics.
-4. **Giảm query tốn tài nguyên** và kiểm tra remote-write/TSDB. Không chạy truy vấn toàn bộ series lặp đi lặp lại khi Prometheus đang mất ổn định.
-5. **Phục hồi instrumentation có nhãn cố định**, triển khai theo nhóm nhỏ nếu cần, theo dõi series creation rate, memory, scrape samples và nghiệp vụ.
-6. **Khôi phục cảnh báo và dashboard** sau khi bảo đảm các label chủ chốt vẫn được xuất đầy đủ.
+1. **Block the dynamic label source** at the service or collector using a verified config or instrumentation fix.
+2. **Throttle ingestion of the offending metric** per backend policy, considering targeted drops of the dangerous metric or series. Document which dashboards/alerts are temporarily affected.
+3. **Control telemetry visibility**; never dump raw event payloads, credentials, or customer IDs into logs/traces as a substitute for metrics.
+4. **Reduce expensive queries** and check remote-write/TSDB health. Do not repeatedly run full-series scans while Prometheus is unstable.
+5. **Restore fixed-label instrumentation**, rolling out in small batches if needed while monitoring series creation rate, memory, scraped samples, and business metrics.
+6. **Re-enable alerts and dashboards** after confirming key labels export cleanly.
 
-Tăng RAM hoặc giới hạn retention có thể giúp backend tồn tại tạm thời nhưng không xử lý nguyên nhân nếu ứng dụng vẫn phát hành hàng nghìn nhãn mới mỗi phút.
+Adding RAM or shortening retention can keep the backend alive temporarily, but does not fix the root cause if the app still emits thousands of new label combinations every minute.
 
-Đặt ngưỡng cảnh báo theo baseline thật của hệ thống; một thay đổi hợp lệ như thêm module hoặc tăng replica vẫn tạo thêm series. Cần theo dõi cả **mức tuyệt đối** và **tốc độ tạo series** thay vì chỉ một ngưỡng cố định.
+Set alert thresholds against your system's real baseline; legitimate changes like adding modules or scaling replicas also add series. Monitor both **absolute counts** and **series creation rates** instead of relying on a single static threshold.
 
-## 14. Kiểm chứng sau sửa: đừng chỉ nhìn biểu đồ series
+## 14. Post-Fix Verification: Do Not Look Only at Series Charts
 
-Một bản sửa tốt vừa giảm cardinality vừa giữ khả năng chẩn đoán hệ thống:
+A solid fix lowers cardinality while preserving system diagnosability:
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Prometheus head series | Ngừng tăng bất thường, dần ổn định theo lifecycle |
-| Series creation rate | Giảm rõ so với giai đoạn gặp sự cố |
-| Metrics theo module/event type | Vẫn có giá trị hợp lệ, không bị filter chặn hết |
-| Counter event processed | Tổng tăng phù hợp lượng event thực tế |
-| Timer event latency | Ghi được duration cần thiết, bucket hợp lý |
-| Actuator metrics | Tên meter và tag keys khớp schema đã duyệt |
-| Traces | Vẫn liên kết được request và listener khi cấu hình propagation cho phép |
-| Dữ liệu nhạy cảm | Không có ID cá nhân, payload, token trong metric tags |
-| Module graph / kiểm tra ranh giới | Không thay đổi thiết kế module ngoài phạm vi sửa |
-| Ứng dụng Java | MeterRegistry/heap không còn lớn lên theo số request/event duy nhất |
+| Prometheus head series | Stops growing abnormally and stabilizes over lifecycle |
+| Series creation rate | Drops noticeably compared to the incident window |
+| Per-module / event-type metrics | Still carry valid values, not blocked entirely by filters |
+| Event processed counter | Total increases in line with actual event volume |
+| Event latency timer | Records needed durations with sensible buckets |
+| Actuator metrics | Meter names and tag keys match approved schema |
+| Traces | Still link requests and listeners when propagation allows |
+| Sensitive data | No personal IDs, payloads, or tokens in metric tags |
+| Module graph / boundary checks | No module design changes outside fix scope |
+| Java application | `MeterRegistry`/heap no longer grows with unique request/event counts |
 
-Nếu đang có hệ thống trace hoặc event publication registry, nên kiểm tra riêng một case lỗi retry và một case xử lý bất đồng bộ. Việc bỏ `eventId` khỏi metric không nên làm mất event delivery, module correlation hay thông tin lỗi nghiệp vụ vì các cơ chế đó độc lập với tập nhãn metrics.
+If tracing or an event publication registry is active, test one retry-on-failure case and one async handling case separately. Removing `eventId` from metrics should never break event delivery, module correlation, or business error visibility, as those mechanisms are independent of metric label sets.
 
-### Thử nghiệm phát hiện cardinality regression
+### Cardinality Regression Detection Test
 
-Một integration test có thể tạo nhiều event khác ID nhưng cùng event type, sau đó kiểm tra số meter identity của metric ứng dụng không tăng theo số event. Ý tưởng:
+An integration test can emit many events with distinct IDs and the same event type, then verify the metric's meter-identity count does not grow with event count. Concept:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -585,15 +585,15 @@ void eventIdsDoNotCreateNewMetricSeries() {
 }
 ~~~
 
-`EventMetrics` ở đây là **class minh họa cần được triển khai**; method `recordProcessed` nhận ID để test chứng minh instrumentation không dùng nó làm tag. Giả định method tăng một counter duy nhất và không tạo thêm meter khác cùng tên. Test này kiểm tra cấu trúc metric identity trong Micrometer, không cần chạy Prometheus và không kiểm tra tất cả processor ở collector.
+`EventMetrics` here is an **illustrative class to be implemented**; `recordProcessed` accepts the ID so the test proves instrumentation does not use it as a tag. This assumes the method increments a single counter without registering extra meters under the same name. The test validates metric identity structure in Micrometer; it does not run Prometheus or test collector processors.
 
-Có thể bổ sung contract test cho low-cardinality labels, lint/tag allowlist và kiểm thử smoke kiểm tra export sau một tập request đại diện. Không nên dùng một test chỉ phản chiếu cách xây tags hiện tại; hãy khẳng định **giới hạn có ý nghĩa**, ví dụ 1.000 event IDs không tạo thêm 1.000 meter identities.
+You can supplement with contract tests for low-cardinality labels, tag allowlist linting, and smoke tests checking export after representative requests. Avoid tests that merely mirror how tags are currently built; assert **meaningful bounds**, such as 1,000 event IDs not creating 1,000 meter identities.
 
-## 15. Lưu ý khi có tracing và context propagation
+## 15. Considerations with Tracing and Context Propagation
 
-Khi một HTTP request kích hoạt domain event bất đồng bộ, correlation giữa `ordering` và `notification` có thể cần context propagation. Tình trạng thiếu trace liên kết và tăng cardinality có thể xuất hiện cùng lúc sau khi thay đổi instrumentation nhưng có nguyên nhân khác nhau.
+When an HTTP request triggers async domain events, correlating `ordering` and `notification` may require context propagation. Unlinked traces and rising cardinality can surface together after instrumentation changes while having completely separate causes.
 
-Ví dụ:
+Example:
 
 ~~~text
 trace A
@@ -603,31 +603,31 @@ trace A
         notification.onOrderPlaced
 ~~~
 
-Có thể giữ `traceId` trong hệ tracing để đối chiếu span với log an toàn. Nhưng **không** gắn `traceId` thành tag của Timer/Counter, vì mỗi trace thường mang một ID khác. Tương tự, request ID trong MDC nên được giới hạn ở log/trace nếu phù hợp, không tự chuyển sang metric dimensions.
+Keep `traceId` inside the tracing system to safely correlate spans with logs. **Never** attach `traceId` as a Timer/Counter tag, since every trace usually carries a different ID. Likewise, keep MDC request IDs scoped to logs/traces as appropriate, without copying them into metric dimensions.
 
-Baggage có thể được truyền tới thread hoặc service khác theo cấu hình; nếu baggage chứa user ID, tenant ID hoặc dữ liệu cá nhân rồi một ObservationConvention lấy baggage làm low-cardinality tag, cardinality và rủi ro lộ dữ liệu sẽ tăng cùng lúc. Rà soát các convention và processor chuyển thuộc tính từ tracing sang metrics.
+Baggage can propagate across threads or services depending on configuration; if baggage contains user IDs, tenant IDs, or personal data and an `ObservationConvention` promotes baggage into low-cardinality tags, both cardinality and data-leak risks rise together. Audit conventions and processors that copy attributes from tracing into metrics.
 
-Mỗi hệ telemetry có quy tắc sampling và retention riêng. Giảm trace sampling không tự làm giảm series từ một `Counter.builder` gắn ID động; phải sửa chính đường tạo label.
+Each telemetry system has its own sampling and retention rules. Lowering trace sampling will not shrink series created by a `Counter.builder` attaching dynamic IDs; fix the label creation path itself.
 
-## 16. Kiểm soát thay đổi dài hạn
+## 16. Long-Term Change Controls
 
-Sau khi phục hồi hệ thống, nên đưa một số nguyên tắc thành quy ước phát triển:
+After restoring service health, turn key rules into engineering standards:
 
-- Mỗi metric mới phải có tài liệu về tên, mục đích, đơn vị, các nhãn cho phép, số giá trị dự kiến và nguồn dữ liệu.
-- Mỗi nhãn mới phải được review: giá trị là tập enum/route ổn định hay được sinh theo user/event/request?
-- Cấm thông tin cá nhân, token, secret, payload và ID duy nhất trong metric tags.
-- Kiểm tra các custom `MeterFilter`, histogram config và collector processor khi thay Spring Boot, Spring Modulith, Micrometer hoặc exporter.
-- Với `@Observed` và các ObservationConvention tự viết, phân biệt low/high cardinality và kiểm tra output metrics thực tế.
-- Định kỳ review dashboard để phát hiện metric có series lớn dù không còn hữu ích.
-- Đối chiếu module graph với catalog các nhãn `module` và `event_type`; loại bỏ nhãn module được tạo từ input động.
-- Khi thêm metric event publication, không dùng publication ID làm tag dù muốn dễ tra cứu từng event.
-- Đặt cảnh báo cho series creation rate, active series, ingestion quota và độ trễ remote-write.
+- Every new metric must document name, purpose, unit, allowed labels, expected value counts, and data source.
+- Every new label must undergo review: are values a stable enum/route set or generated per user/event/request?
+- Ban personal data, tokens, secrets, payloads, and unique IDs from metric tags.
+- Review custom `MeterFilter`s, histogram configs, and collector processors when upgrading Spring Boot, Spring Modulith, Micrometer, or exporters.
+- For `@Observed` and custom `ObservationConvention`s, separate low/high cardinality and verify actual exported metrics.
+- Periodically audit dashboards to retire metrics with large series counts that no longer provide value.
+- Cross-check the module graph against catalogs of `module` and `event_type` labels; remove module labels derived from dynamic inputs.
+- When adding event publication metrics, never use publication ID as a tag just to look up individual events easily.
+- Alert on series creation rate, active series, ingestion quota, and remote-write lag.
 
-Một nhóm tốt sẽ đo được module nào thường lỗi, listener nào chậm và luồng nào liên quan qua traces, **mà không tạo một time series cho mỗi đơn hàng**.
+A strong team can measure which module fails most often, which listener is slow, and which flows connect via traces **without creating a time series per order**.
 
-## 17. Bài thực hành có hướng dẫn
+## 17. Guided Practice Exercise
 
-Giả sử một ứng dụng Spring Boot tích hợp Spring Modulith với `inventory` và `ordering`. Một metric tùy biến đang được đăng ký:
+Suppose a Spring Boot app with Spring Modulith has `inventory` and `ordering`. A custom metric is registered:
 
 ~~~java
 Counter.builder("shop.order.processed")
@@ -638,39 +638,39 @@ Counter.builder("shop.order.processed")
     .increment();
 ~~~
 
-### Nhiệm vụ
+### Tasks
 
-1. Giải thích vì sao `order.id` làm cardinality tăng khi mỗi request tạo order mới.
-2. Dùng `SimpleMeterRegistry` gửi thử 100, 1.000 và 10.000 order ID giả rồi đo số `Meter.Id` của `shop.order.processed`. Chỉ dùng dữ liệu giả và môi trường test.
-3. Sửa instrumentation để chỉ dùng `module`, `operation`, `outcome`; chạy lại và giải thích vì sao counter tăng giá trị nhưng số meter không tăng theo order.
-4. Tạo một metric latency với Timer. Thử bật histogram trong môi trường test và so sánh số series khi xuất Prometheus với không bật histogram.
-5. Đặt `MeterFilter` giới hạn tag values cho một metric tùy biến; xác minh khi vượt ngưỡng, thông tin nào bị mất.
-6. Nếu có Prometheus thử nghiệm, sử dụng các truy vấn `count by (__name__)` và `count by (uri)` để tìm metric/tags nhiều giá trị.
-7. Cho một event chuyển từ `ordering` sang `inventory`, kiểm tra trace liên kết giữa module. Xác nhận trace ID không bị dùng làm metric label.
-8. Ghi lại kết quả: series trước/sau, tốc độ tạo series, mức heap ứng dụng, độ đầy đủ của dashboard và những trường telemetry không nên thu.
+1. Explain why `order.id` increases cardinality whenever each request creates a new order.
+2. Using `SimpleMeterRegistry`, simulate 100, 1,000, and 10,000 synthetic order IDs and measure the count of `Meter.Id`s for `shop.order.processed`. Use synthetic data and a test environment only.
+3. Fix instrumentation to use only `module`, `operation`, and `outcome`; re-run and explain why the counter value increases while meter count does not grow with orders.
+4. Create a latency metric with `Timer`. Enable histograms in a test environment and compare Prometheus exported series counts with histograms on vs. off.
+5. Add a `MeterFilter` capping tag values on a custom metric; verify what data is lost when the limit is exceeded.
+6. If a test Prometheus instance is available, use `count by (__name__)` and `count by (uri)` queries to identify high-value metrics/tags.
+7. Emit an event from `ordering` to `inventory` and check the cross-module trace link. Confirm `traceId` is not used as a metric label.
+8. Record findings: before/after series counts, series creation rate, app heap level, dashboard completeness, and telemetry fields that should not be collected.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao 100.000 event không nhất thiết tạo 100.000 time series?
-- Khi thêm `orderId` vào một Timer có histogram, ảnh hưởng có thể lớn hơn thêm vào Counter như thế nào?
-- Vì sao `prometheus_tsdb_head_series` tăng không đủ để xác định lỗi nằm ở module nào?
-- Khi nào cần xem collector thay vì sửa mã Spring?
-- `MeterFilter.deny()` có thể gây tác dụng phụ gì nếu quá nhiều loại event hợp lệ xuất hiện?
-- Vì sao high-cardinality trace attribute không giống metric label và vẫn có rủi ro bảo mật riêng?
+- Why do 100,000 events not necessarily create 100,000 time series?
+- Why can adding `orderId` to a histogram-enabled Timer have a much larger impact than adding it to a Counter?
+- Why is rising `prometheus_tsdb_head_series` alone insufficient to pinpoint which module caused the bug?
+- When should you inspect the collector instead of editing Spring code?
+- What side effect can `MeterFilter.deny()` cause if too many legitimate event types appear?
+- Why is a high-cardinality trace attribute different from a metric label yet still carries distinct security risks?
 
-## 18. Checklist xử lý sự cố và tiêu chí hoàn thành
+## 18. Troubleshooting Checklist and Completion Criteria
 
-- [ ] Xác định thời điểm cardinality tăng, deployment và các target/job liên quan.
-- [ ] So sánh traffic, event rate, active series và tốc độ tạo series để phân biệt nguyên nhân.
-- [ ] Tìm được tên metric và label có số giá trị tăng bất thường.
-- [ ] Truy ngược được nguồn tạo label: ứng dụng, HTTP instrumentation, module observation hay collector.
-- [ ] Loại ID động, email, token, payload và raw URL khỏi metric dimensions.
-- [ ] Nhãn `module`, `event_type`, `operation`, `outcome` có catalog ổn định.
-- [ ] Đã đánh giá histogram/buckets, số instance và tag bổ sung từ backend.
-- [ ] Đã kiểm tra `MeterFilter` như lớp dự phòng, có theo dõi metric bị từ chối.
-- [ ] Còn đủ counter, duration, error rate cho các module và listener quan trọng.
-- [ ] Trace/context propagation vẫn hoạt động và không rò dữ liệu nhạy cảm sang metrics.
-- [ ] Đã theo dõi nhiều chu kỳ scrape và xác nhận series creation rate giảm sau rollout.
-- [ ] Có test hoặc quy trình review chặn việc thêm nhãn theo từng user/order/event sau này.
+- [ ] Identified when cardinality spiked, the triggering deployment, and affected targets/jobs.
+- [ ] Compared traffic, event rate, active series, and series creation rate to distinguish causes.
+- [ ] Found the metric name and label with abnormally growing value counts.
+- [ ] Traced the label source back to app code, HTTP instrumentation, module observation, or collector.
+- [ ] Removed dynamic IDs, emails, tokens, payloads, and raw URLs from metric dimensions.
+- [ ] `module`, `event_type`, `operation`, and `outcome` labels follow a stable catalog.
+- [ ] Evaluated histograms/buckets, instance counts, and backend-added tags.
+- [ ] Verified `MeterFilter` as a safeguard, with monitoring on denied meters.
+- [ ] Retained sufficient counters, durations, and error rates for critical modules and listeners.
+- [ ] Trace/context propagation still works without leaking sensitive data into metrics.
+- [ ] Observed multiple scrape intervals and confirmed series creation rate dropped post-rollout.
+- [ ] Added tests or review gates blocking per-user/order/event labels in the future.
 
-**Tiêu chí xác nhận:** Sự cố được giải quyết khi nguồn tạo nhãn động đã bị loại bỏ hoặc giới hạn có kiểm soát, các series mới không còn tăng bất thường và các tín hiệu quan sát cần thiết cho Spring Modulith vẫn chính xác. Chỉ tăng dung lượng Prometheus hoặc giảm sampling khi chưa tìm nhãn gây lỗi là chưa xử lý nguyên nhân.
+**Acceptance criterion:** The incident is resolved once the dynamic label source is eliminated or bounded under control, new series no longer grow abnormally, and required Spring Modulith observability signals remain accurate. Merely scaling Prometheus capacity or reducing sampling without finding the offending label does not address the root cause.

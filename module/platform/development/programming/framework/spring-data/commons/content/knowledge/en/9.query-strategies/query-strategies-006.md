@@ -1,25 +1,25 @@
-# Tham số nghiệp vụ và tham số đặc biệt như Pageable hoặc Sort
+# Business Parameters and Special Parameters Such as `Pageable` or `Sort`
 
-Trong chương **Chiến lược truy vấn** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này giải thích cách một query method tiếp nhận điều kiện nghiệp vụ cùng yêu cầu phân trang, sắp xếp. Đây là nền tảng để thiết kế repository có chữ ký rõ ràng và chọn đúng kiểu kết quả.
+In the **Query Strategies** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson explains how a query method receives business conditions alongside pagination and sorting directives. This is the foundation for designing repositories with clear signatures and choosing the right result type.
 
-Commons định nghĩa các abstraction dùng chung; module như JPA hoặc MongoDB quyết định cách chuyển chúng thành thao tác với kho dữ liệu. Các ví dụ chính dưới đây dùng repository dạng imperative. Khả năng hỗ trợ query method, kiểu trả về và cách thực thi vẫn phải phù hợp với module đang sử dụng.
+Commons defines the shared abstractions; modules such as JPA or MongoDB decide how to translate them into operations against the data store. The main examples below use imperative repositories. Support for query methods, return types, and execution still depends on the module you use.
 
-## 1. Hai nhóm tham số có hai trách nhiệm khác nhau
+## 1. Two Parameter Groups with Two Distinct Responsibilities
 
-Giả sử màn hình hỗ trợ cần tìm ticket đang mở trong hàng đợi `SUPPORT`, hiển thị 20 ticket mỗi trang và ưu tiên ticket mới tạo.
+Suppose a support screen needs to find open tickets in the `SUPPORT` queue, display 20 tickets per page, and prioritize newly created tickets.
 
-Yêu cầu có thể tách thành:
+The requirement can be split into:
 
-| Thành phần | Giá trị minh họa | Trách nhiệm |
+| Component | Illustrative Value | Responsibility |
 | --- | --- | --- |
-| Trạng thái | `OPEN` | Chỉ nhận ticket thỏa trạng thái. |
-| Hàng đợi | `SUPPORT` | Chỉ nhận ticket thuộc hàng đợi này. |
-| Trang và kích thước | Trang chỉ số 0, tối đa 20 phần tử | Chọn một khoảng kết quả. |
-| Thứ tự | `createdAt DESC, id DESC` | Xác định thứ tự trước khi chọn khoảng. |
+| Status | `OPEN` | Include only tickets matching this status. |
+| Queue | `SUPPORT` | Include only tickets belonging to this queue. |
+| Page and size | Page index 0, up to 20 elements | Select a slice of results. |
+| Ordering | `createdAt DESC, id DESC` | Determine ordering before slicing. |
 
-Hai dòng đầu là **tham số nghiệp vụ**, thường được bind vào điều kiện truy vấn. Hai dòng sau được thể hiện bằng **tham số đặc biệt** mà hạ tầng nhận diện.
+The first two rows are **business parameters**, typically bound into query conditions. The last two rows are expressed via **special parameters** recognized by the infrastructure.
 
-Ví dụ chữ ký:
+Example signature:
 
 ```java
 Page<Ticket> findByStatusAndQueueCode(
@@ -29,55 +29,55 @@ Page<Ticket> findByStatusAndQueueCode(
 );
 ```
 
-Trong chữ ký này, `status` và `queueCode` tương ứng với hai điều kiện trong tên method. `pageable` không đại diện cho một điều kiện thứ ba tên là “pageable”.
+In this signature, `status` and `queueCode` correspond to the two conditions in the method name. `pageable` does not represent a third condition named "pageable".
 
-Spring Data Commons mô hình hóa việc phân biệt này qua metadata tham số; tập tham số bindable loại bỏ những tham số được nhận diện là đặc biệt. Không nên lấy tổng số tham số Java rồi kết luận query phải có đúng bấy nhiêu giá trị lọc. Xem [API Parameters](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Parameters.html).
+Spring Data Commons models this distinction through parameter metadata; the bindable parameter set excludes parameters recognized as special. Do not count the total number of Java parameters and assume the query must have that exact number of filter values. See [API Parameters](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Parameters.html).
 
-## 2. Nhận diện theo kiểu tham số, không theo tên biến
+## 2. Recognized by Parameter Type, Not Variable Name
 
-Các import quan trọng trong bài là:
+The key imports in this lesson are:
 
 ```java
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 ```
 
-Một biến Java tên `pageable` nhưng có kiểu `String` không trở thành yêu cầu phân trang. Tương tự, một chuỗi tên `sort` không tự biến thành đối tượng sắp xếp.
+A Java variable named `pageable` of type `String` does not become a pagination request. Likewise, a string named `sort` does not turn into a sorting object on its own.
 
-Hãy đọc chữ ký theo hai bước:
+Read a signature in two steps:
 
-1. Xác định các kiểu đặc biệt được Spring Data và module nhận diện.
-2. Đối chiếu những tham số nghiệp vụ còn lại với điều kiện của query.
+1. Identify the special types recognized by Spring Data and the module.
+2. Match the remaining business parameters against the query's conditions.
 
-Ví dụ:
+For example:
 
 ```java
 List<Ticket> findByQueueCode(String queueCode, Sort order);
 ```
 
-Tên biến `order` không làm mất vai trò của `Sort`. Ngược lại:
+The variable name `order` does not strip `Sort` of its role. Conversely:
 
 ```java
-// Không phải một chữ ký để bật dynamic sorting.
+// Not a valid signature for enabling dynamic sorting.
 List<Ticket> findByQueueCode(String queueCode, String sort);
 ```
 
-Với derived query thông thường, chuỗi thứ hai là một tham số bindable thừa so với điều kiện `QueueCode`. Đổi tên biến không sửa được vấn đề; cần đổi hợp đồng method sang kiểu tham số đúng.
+In a regular derived query, the second string is an extra bindable parameter beyond the `QueueCode` condition. Renaming the variable does not fix the problem; you must change the method contract to the right parameter type.
 
-Cũng không tự thêm hai tham số `int page, int size` vào query method rồi chờ framework ghép chúng thành `Pageable`. Service có thể nhận hai số đó, nhưng cần tạo đối tượng phân trang trước khi gọi repository.
+Also, do not add two parameters `int page, int size` to a query method expecting the framework to assemble them into a `Pageable`. The service layer may accept those two numbers, but it should construct the pagination object before calling the repository.
 
-## 3. Một repository minh họa đầy đủ các dạng thường dùng
+## 3. A Repository Illustrating Common Forms
 
-Giả sử mô hình `Ticket` đã được ánh xạ theo module, có các thuộc tính:
+Assume the `Ticket` model is mapped per the module, with these properties:
 
-| Thuộc tính Java | Kiểu | Ý nghĩa |
+| Java Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất. |
-| `status` | `TicketStatus` | Ví dụ `OPEN`, `CLOSED`. |
-| `queueCode` | `String` | Mã hàng đợi. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
+| `id` | `Long` | Unique identifier. |
+| `status` | `TicketStatus` | E.g., `OPEN`, `CLOSED`. |
+| `queueCode` | `String` | Queue code. |
+| `createdAt` | `Instant` | Creation timestamp. |
 
-Repository sau chỉ minh họa hợp đồng truy vấn; cấu hình kho dữ liệu và mapping của `Ticket` được chuẩn bị riêng:
+The repository below only illustrates query contracts; data store configuration and `Ticket` mappings are prepared separately:
 
 ```java
 import java.util.List;
@@ -113,13 +113,13 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Hai overload cuối có cùng điều kiện nghiệp vụ nhưng phục vụ hai nhu cầu: sắp xếp tập kết quả, hoặc lấy một khoảng kết quả. Không chọn overload nhận `Sort` nếu yêu cầu thực sự là giới hạn 20 ticket; `Sort` tự nó không mang kích thước trang.
+The last two overloads share the same business condition yet serve two needs: sorting the result set, or taking a slice of results. Do not pick the `Sort` overload when the actual requirement is limiting to 20 tickets; `Sort` by itself carries no page size.
 
-Việc kế thừa `CrudRepository` cung cấp những thao tác CRUD cơ sở. Các query method tự khai báo vẫn cần được module giải quyết theo chiến lược truy vấn có hiệu lực.
+Extending `CrudRepository` provides base CRUD operations. Custom-declared query methods still need to be resolved by the module under the active query lookup strategy.
 
-## 4. Sort mô tả thứ tự, không giới hạn số lượng
+## 4. `Sort` Describes Order, Without Limiting Count
 
-Tạo thứ tự ưu tiên ticket mới nhất:
+Creating a newest-first ordering:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -133,37 +133,37 @@ List<Ticket> tickets =
     repository.findByQueueCode("SUPPORT", newestFirst);
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `queueCode` xác định ticket được chọn.
-- `createdAt DESC` đưa ticket mới lên trước.
-- `id DESC` phân định thứ tự khi nhiều ticket có cùng thời điểm tạo.
+- `queueCode` determines which tickets are selected.
+- `createdAt DESC` puts newer tickets first.
+- `id DESC` breaks ties when multiple tickets share the same creation timestamp.
 
-`Sort` chứa các yêu cầu sắp xếp. Những thao tác như `and(...)` trả về đối tượng kết hợp mới, vì vậy cần dùng giá trị trả về. Xem [API Sort](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html).
+`Sort` holds sorting directives. Operations such as `and(...)` return a new combined object, so make sure to capture the return value. See [API Sort](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html).
 
-Ví dụ một lỗi ở phía gọi:
+Example of a caller-side mistake:
 
 ```java
 Sort sort = Sort.by("createdAt").descending();
 
-// Giá trị kết hợp bị bỏ đi.
+// The combined value is discarded.
 sort.and(Sort.by("id").descending());
 ```
 
-Cách viết đúng:
+Correct way:
 
 ```java
 Sort sort = Sort.by("createdAt").descending()
     .and(Sort.by("id").descending());
 ```
 
-Trong derived query dựa trên mô hình này, dùng tên thuộc tính `createdAt`, không mặc nhiên dùng tên cột SQL như `created_at`. Với declared query, alias và biểu thức sort có thể có quy tắc riêng của module.
+In derived queries based on this model, use the property name `createdAt`, rather than assuming SQL column names like `created_at`. With declared queries, aliases and sort expressions may follow module-specific rules.
 
-Nếu không có giới hạn khác, method trả `List` chỉ nhận `Sort` có thể lấy toàn bộ tập khớp. Một danh sách đã sắp xếp vẫn có thể quá lớn để tải vào bộ nhớ.
+Without another limit, a method returning `List` and accepting only `Sort` can fetch the entire matching set. A sorted list can still be too large to load into memory.
 
-## 5. Pageable kết hợp khoảng kết quả và Sort
+## 5. `Pageable` Combines a Result Range and `Sort`
 
-`Pageable` là abstraction mô tả yêu cầu phân trang, gồm thông tin trang, kích thước và thứ tự. `PageRequest` là một implementation thường dùng. Xem [API Pageable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
+`Pageable` is the abstraction describing a pagination request, containing page number, page size, and sort order. `PageRequest` is a commonly used implementation. See [API Pageable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
 
 ```java
 import org.springframework.data.domain.Page;
@@ -185,43 +185,43 @@ Page<Ticket> page = repository.findByStatusAndQueueCode(
 );
 ```
 
-Với `PageRequest`, chỉ số trang bắt đầu từ 0. Chỉ số phải không âm; kích thước trang phải lớn hơn 0. Tham số thứ nhất là số trang, không phải số bản ghi cần bỏ qua. Xem [API PageRequest](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageRequest.html).
+With `PageRequest`, page indices start at 0. The index must be non-negative; page size must be greater than 0. The first argument is the page number, not the number of records to skip. See [API PageRequest](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageRequest.html).
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Ý nghĩa trong mô hình offset |
+| Request | Meaning in the Offset Model |
 | --- | --- |
-| `PageRequest.of(0, 20, sort)` | Bắt đầu từ offset 0. |
-| `PageRequest.of(1, 20, sort)` | Bắt đầu từ offset 20. |
-| `PageRequest.of(2, 20, sort)` | Bắt đầu từ offset 40. |
+| `PageRequest.of(0, 20, sort)` | Starts at offset 0. |
+| `PageRequest.of(1, 20, sort)` | Starts at offset 20. |
+| `PageRequest.of(2, 20, sort)` | Starts at offset 40. |
 
-Công thức với yêu cầu có phân trang là:
+The formula for a paged request is:
 
 ```text
-offset = chỉ số trang × kích thước trang
+offset = page index × page size
 ```
 
-Một trang yêu cầu 20 phần tử có thể trả ít hơn 20, hoặc không có phần tử nào. Đây là kích thước tối đa của khoảng lấy, không phải lời bảo đảm có đủ dữ liệu.
+A page requesting 20 elements may return fewer than 20, or zero elements. That is the maximum size of the slice, not a guarantee that enough data exists.
 
-Mô hình để hình dung lời gọi ở trên:
+Mental model for the invocation above:
 
 ```text
 Ticket
-  -> lọc status = OPEN và queueCode = SUPPORT
-  -> sắp xếp createdAt giảm dần, id giảm dần
-  -> lấy khoảng bắt đầu từ offset 0, tối đa 20 phần tử
-  -> đóng gói kết quả theo kiểu trả về
+  -> filter status = OPEN and queueCode = SUPPORT
+  -> sort createdAt descending, id descending
+  -> take slice starting from offset 0, at most 20 elements
+  -> package result according to return type
 ```
 
-Đây là mô hình ngữ nghĩa; không có nghĩa ứng dụng phải tải toàn bộ ticket rồi lọc, sort và cắt bằng Java.
+This is a semantic model; it does not mean the application must load all tickets and filter, sort, and slice in Java.
 
-## 6. Kiểu trả về quyết định thông tin cần lấy thêm
+## 6. The Return Type Determines What Extra Information Is Fetched
 
-Có tham số `Pageable` chưa đủ để biết kết quả có tổng số phần tử hay không. Cần đọc cả kiểu trả về.
+Having a `Pageable` parameter is not enough to know whether the result carries a total element count. You must also read the return type.
 
-### 6.1. Page: nội dung cùng tổng số
+### 6.1. `Page`: Content Plus Total Count
 
-`Page<T>` mở rộng `Slice<T>` và bổ sung tổng số phần tử, tổng số trang. Xem [API Page](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html).
+`Page<T>` extends `Slice<T>` and adds total element count and total page count. See [API Page](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html).
 
 ```java
 List<Ticket> content = page.getContent();
@@ -233,15 +233,15 @@ long totalMatches = page.getTotalElements();
 int totalPages = page.getTotalPages();
 ```
 
-Trong bài toán màn hình quản trị, `totalMatches` phục vụ dòng “có 1.240 ticket phù hợp”, còn `returnedCount` chỉ đếm số ticket của trang đang hiển thị.
+In an admin screen use case, `totalMatches` powers "1,240 matching tickets", whereas `returnedCount` counts only the tickets on the currently displayed page.
 
-Để cung cấp tổng số, hạ tầng thường cần truy vấn đếm bổ sung. Không nên khẳng định mọi lần gọi `Page` luôn phát đúng hai câu truy vấn; có trường hợp tổng số được suy ra từ kết quả hoặc có tối ưu tùy module. Điểm thiết kế cần nhớ là yêu cầu tổng số có thể mang thêm chi phí.
+To supply the total count, infrastructure usually needs an extra count query. Do not claim every `Page` call always issues exactly two queries; in some cases the total can be inferred from the results or optimized depending on the module. The design point to remember is that requesting a total count can incur extra cost.
 
-### 6.2. Slice: có nội dung và biết còn phần tiếp theo
+### 6.2. `Slice`: Content Plus Knowledge of Whether More Follows
 
-`Slice<T>` cung cấp nội dung, thông tin vị trí và khả năng điều hướng như `hasNext()`, `nextPageable()`, nhưng không có hợp đồng tổng số phần tử như `Page`. Xem [API Slice](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Slice.html).
+`Slice<T>` provides the content, position info, and navigation helpers such as `hasNext()` and `nextPageable()`, without `Page`'s total-element contract. See [API Slice](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Slice.html).
 
-Ví dụ màn hình chỉ có nút “Tải thêm”:
+Example for a screen with only a "Load more" button:
 
 ```java
 Slice<Ticket> slice = repository.findByStatus(
@@ -253,15 +253,15 @@ display(slice.getContent());
 
 if (slice.hasNext()) {
     Pageable nextRequest = slice.nextPageable();
-    // Dùng nextRequest khi người dùng yêu cầu tải tiếp.
+    // Use nextRequest when the user asks to load more.
 }
 ```
 
-`display(...)` đại diện cho mã hiển thị của ứng dụng. Kiểm tra `hasNext()` trước khi quyết định yêu cầu phần tiếp theo.
+`display(...)` stands for the application's rendering code. Check `hasNext()` before deciding to request the next slice.
 
-Một cách thực thi phổ biến lấy dư một phần tử để biết còn kết quả. Phần tử dùng để xác định `hasNext` không có nghĩa giao diện phải hiển thị 21 ticket khi kích thước yêu cầu là 20.
+A common execution technique fetches one extra element to detect whether more results remain. Fetching an extra element to determine `hasNext` does not mean the UI should display 21 tickets when the requested size is 20.
 
-### 6.3. List kết hợp Pageable: chỉ lấy nội dung của khoảng
+### 6.3. `List` Combined with `Pageable`: Fetch Only the Slice Content
 
 ```java
 List<Ticket> batch = repository.findByQueueCode(
@@ -270,22 +270,22 @@ List<Ticket> batch = repository.findByQueueCode(
 );
 ```
 
-Ở dạng này, hạ tầng áp dụng khoảng lấy nhưng không tạo metadata tổng số của `Page`. Riêng việc trả `List` không cung cấp `hasNext()`.
+In this form, infrastructure applies the slice range without producing `Page`'s total metadata. Returning a plain `List` does not provide `hasNext()`.
 
-Không kết luận “còn trang sau” chỉ vì `batch.size() == 20`: có thể đúng 20 ticket khớp và đó là toàn bộ dữ liệu. Nếu giao diện cần tín hiệu còn dữ liệu, dùng hợp đồng `Slice` phù hợp thay vì tự đoán.
+Do not conclude "there is a next page" just because `batch.size() == 20`: there might be exactly 20 matching tickets in total. If the UI needs a signal for remaining data, use `Slice` rather than guessing.
 
-| Nhu cầu của ứng dụng | Dạng kết quả phù hợp để cân nhắc |
+| Application Need | Suitable Result Shape to Consider |
 | --- | --- |
-| Hiển thị tổng số và số trang | `Page<T>` với `Pageable`. |
-| Đi từng phần, biết còn phần tiếp theo | `Slice<T>` với `Pageable`. |
-| Chỉ cần nội dung của một khoảng | `List<T>` với `Pageable`. |
-| Chỉ cần thứ tự, đã có cơ chế kiểm soát quy mô kết quả | `List<T>` với `Sort`. |
+| Display total count and page count | `Page<T>` with `Pageable`. |
+| Step through batches, knowing if more remains | `Slice<T>` with `Pageable`. |
+| Only need the content of one slice | `List<T>` with `Pageable`. |
+| Only need ordering, with result scale already bounded | `List<T>` with `Sort`. |
 
-Các dạng query method và chi phí đếm được mô tả trong [Spring Data Commons — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
+Query method shapes and counting costs are covered in [Spring Data Commons — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
 
-## 7. Không truyền null để biểu đạt “không áp dụng”
+## 7. Do Not Pass `null` to Mean "Not Applied"
 
-Dùng đối tượng diễn đạt rõ ý định:
+Use objects that express the intent explicitly:
 
 ```java
 List<Ticket> unsorted =
@@ -295,22 +295,22 @@ List<Ticket> unpaged =
     repository.findByQueueCode("SUPPORT", Pageable.unpaged());
 ```
 
-Các API query method nhận `Sort` hoặc `Pageable` yêu cầu giá trị không null; xem [quy tắc tham số đặc biệt của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
+Query method APIs taking `Sort` or `Pageable` require non-null values; see [Commons special parameter rules](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
 
-`unsorted()` biểu đạt không bổ sung yêu cầu dynamic sort; không hứa rằng kho dữ liệu sẽ trả theo thứ tự chèn. Một thứ tự tĩnh trong query vẫn có thể tồn tại.
+`unsorted()` expresses no additional dynamic sort directive; it does not promise the data store will return rows in insertion order. A static sort inside the query may still apply.
 
-`unpaged()` biểu đạt không áp dụng phân trang; nó không đồng nghĩa “lấy trang đầu”. Trong ví dụ hàng đợi, gọi unpaged cho hàng đợi có hàng triệu ticket có thể làm thay đổi mạnh lượng dữ liệu cần lấy.
+`unpaged()` expresses no pagination; it does not mean "fetch the first page". In the queue example, calling unpaged on a queue with millions of tickets can drastically change the amount of data fetched.
 
-Khi xây helper nhận mọi `Pageable`, cần kiểm tra `isPaged()` trước khi dùng số trang, kích thước hoặc offset. Đối tượng unpaged không cung cấp những giá trị này theo cùng hợp đồng với yêu cầu có phân trang. Xem [API Pageable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
+When building a helper that accepts any `Pageable`, check `isPaged()` before reading page number, size, or offset. An unpaged instance does not provide those values under the same contract as a paged request. See [API Pageable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
 
-Tham số nghiệp vụ null là một vấn đề khác: ý nghĩa phụ thuộc loại truy vấn, annotation và module. Không suy từ quy tắc special parameter rằng `status = null` tự động có nghĩa “bỏ qua lọc trạng thái”.
+A `null` business parameter is a different matter: its meaning depends on the query kind, annotations, and module. Do not infer from special-parameter rules that `status = null` automatically means "skip the status filter".
 
-## 8. Những chữ ký cần tránh
+## 8. Signatures to Avoid
 
-### 8.1. Nhận cả Pageable và Sort
+### 8.1. Accepting Both `Pageable` and `Sort`
 
 ```java
-// Không hợp lệ cho query method của hạ tầng repository.
+// Invalid for a repository-infrastructure query method.
 Page<Ticket> findByStatus(
     TicketStatus status,
     Pageable pageable,
@@ -318,16 +318,16 @@ Page<Ticket> findByStatus(
 );
 ```
 
-`Pageable` đã chứa `Sort`. Đưa thứ tự vào yêu cầu phân trang:
+`Pageable` already contains `Sort`. Put the ordering inside the page request:
 
 ```java
 Pageable request = PageRequest.of(0, 20, sort);
 ```
 
-### 8.2. Lặp cùng một loại tham số đặc biệt
+### 8.2. Repeating the Same Special Parameter Type
 
 ```java
-// Không dùng hai Sort để biểu đạt thứ tự chính và phụ.
+// Do not use two Sort parameters to express primary and secondary order.
 List<Ticket> findByQueueCode(
     String queueCode,
     Sort primary,
@@ -335,19 +335,19 @@ List<Ticket> findByQueueCode(
 );
 ```
 
-Kết hợp thứ tự thành một `Sort` trước lời gọi. Tương tự, không dùng hai `Pageable` để mô tả hai khoảng kết quả trong cùng query method.
+Combine the orderings into a single `Sort` before calling. Likewise, do not use two `Pageable` parameters to describe two result ranges in the same query method.
 
-Ở API có hỗ trợ `Limit`, cũng không kết hợp `Pageable` với `Limit` trong một query method, vì yêu cầu phân trang đã mang giới hạn kích thước.
+In APIs supporting `Limit`, also do not combine `Pageable` with `Limit` in one query method, since the page request already carries a size limit.
 
-Các tổ hợp loại trừ và quy tắc không lặp special parameter được nêu trong [tài liệu Commons về tham số đặc biệt](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
+Mutually exclusive combinations and non-repetition rules for special parameters are listed in [Commons documentation on special parameters](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.special-parameters).
 
-Các quy tắc này nói về query method do hạ tầng repository xử lý. Một method trong custom fragment có thân triển khai riêng phải tự thực hiện hợp đồng mà nó công bố; chỉ nhận `Pageable` không tự khiến mã tùy chỉnh được phân trang.
+These rules apply to query methods handled by repository infrastructure. A method in a custom fragment with its own body must fulfill whatever contract it publishes; merely accepting `Pageable` does not make custom code paginated automatically.
 
-## 9. Với declared query, vẫn tách điều kiện khỏi điều khiển thực thi
+## 9. With Declared Queries, Still Separate Conditions from Execution Control
 
-Chiến lược truy vấn quyết định nguồn định nghĩa query. Việc query được suy từ tên hay lấy từ khai báo không biến `Pageable` thành một giá trị nghiệp vụ.
+The query lookup strategy determines the source of the query definition. Whether a query is derived from the name or taken from a declaration does not turn `Pageable` into a business value.
 
-Ví dụ dưới đây **riêng cho Spring Data JPA**, giả sử `Ticket` là tên entity và repository JPA đã được cấu hình:
+The example below is **specific to Spring Data JPA**, assuming `Ticket` is the entity name and JPA repositories are configured:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -355,7 +355,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Đặt method này trong interface repository JPA của Ticket.
+// Place this method inside the JPA repository interface for Ticket.
 @Query(
     value = "select t from Ticket t "
         + "where t.status = :status and t.queueCode = :queue",
@@ -369,15 +369,15 @@ Page<Ticket> findQueueTickets(
 );
 ```
 
-Hai named parameter trong JPQL nhận hai giá trị nghiệp vụ. Không thêm `:pageable` hoặc `:sort` vào điều kiện để bind toàn bộ đối tượng điều khiển. Query nội dung và query đếm phải mô tả cùng tập ticket cần thống kê.
+The two named parameters in JPQL take the two business values. Do not add `:pageable` or `:sort` into the condition to bind the control object itself. The data query and the count query must describe the same set of tickets being counted.
 
-Ví dụ viết rõ `countQuery` để thấy trách nhiệm của hai query; không có nghĩa mọi JPQL đơn giản đều bắt buộc khai báo nó. Với query phức tạp, đặc biệt native query, khả năng suy ra count và áp dụng dynamic sort còn tùy dạng query cùng module. Xem [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+The example writes `countQuery` explicitly to show the responsibility of both queries; that does not mean every simple JPQL query must declare one. For complex queries—especially native queries—whether counts can be derived and dynamic sorting applied depends on the query shape and module. See [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Không đưa annotation `org.springframework.data.jpa.repository.Query` sang repository MongoDB chỉ vì cùng đang dùng Commons. Ngôn ngữ query, mapping và khả năng hỗ trợ thuộc module cụ thể.
+Do not copy `org.springframework.data.jpa.repository.Query` to a MongoDB repository just because both use Commons. Query language, mapping, and support belong to each specific module.
 
-## 10. Chuẩn hóa đầu vào trước khi gọi repository
+## 10. Normalizing Inputs Before Calling the Repository
 
-Service nên chuyển yêu cầu của giao diện thành hợp đồng repository rõ ràng. Ví dụ sau giới hạn kích thước và chỉ cho phép một số khóa sắp xếp của màn hình:
+The service layer should translate UI requests into an explicit repository contract. The following example caps page size and restricts allowed sort keys for the screen:
 
 ```java
 import java.util.Objects;
@@ -421,33 +421,33 @@ static Pageable buildRequest(
 }
 ```
 
-Đây là chính sách ví dụ của ứng dụng, không phải giới hạn mặc định 100 của Commons. Nếu API giao diện đánh số trang từ 1, cần chuyển đổi và kiểm tra tại ranh giới API trước khi gọi helper.
+This is an example application policy, not a default Commons limit of 100. If the external API uses 1-based page numbers, convert and validate at the API boundary before calling the helper.
 
-Danh sách khóa sort cho phép giúp giữ hợp đồng giao diện ổn định: phía ngoài dùng `created`, còn mô hình nội bộ dùng `createdAt`. Không cần công khai mọi thuộc tính của entity.
+An allowlist of sort keys keeps the UI contract stable: externally it uses `created`, while the internal model uses `createdAt`. There is no need to expose every entity property.
 
-Helper này cũng không thay thế kiểm tra quyền. Ví dụ, nếu người dùng chỉ được xem một hàng đợi nhất định, service phải lấy hoặc xác minh `queueCode` được phép rồi truyền nó như điều kiện nghiệp vụ. Phân trang và sắp xếp không cung cấp cơ chế giới hạn phạm vi dữ liệu được truy cập.
+This helper also does not replace authorization checks. For instance, if a user is only permitted to view a specific queue, the service must retrieve or verify the allowed `queueCode` and pass it as a business filter. Pagination and sorting provide no mechanism for restricting accessible data scope.
 
-## 11. Sắp xếp ổn định và giới hạn của offset
+## 11. Deterministic Sorting and Offset Limitations
 
-Giả sử bốn ticket đều có `createdAt = 10:00:00`. Chỉ sort theo thời điểm tạo chưa phân định thứ tự giữa bốn ticket đó. Khi lấy hai trang riêng biệt, ứng dụng không nên dựa vào thứ tự ngẫu nhiên giữa các giá trị bằng nhau.
+Suppose four tickets all have `createdAt = 10:00:00`. Sorting only by creation timestamp leaves the order among those four tickets undetermined. When fetching separate pages, the application should not rely on arbitrary ordering among equal values.
 
-Thêm định danh duy nhất làm tiêu chí phụ giúp định nghĩa thứ tự đầy đủ cho tập dữ liệu đang xét. Trong ví dụ, `createdAt DESC, id DESC` quy định cả trường hợp trùng thời điểm.
+Adding a unique identifier as a secondary criterion establishes a total order over the dataset in question. In the example, `createdAt DESC, id DESC` resolves ties in timestamp.
 
-Tuy nhiên, thứ tự đầy đủ không đóng băng dữ liệu qua nhiều lần gọi:
+However, a total order does not freeze data across multiple calls:
 
 ```text
-Lần 1: lấy trang 0, kích thước 2 -> ticket 105, 104.
-Sau đó: một ticket 106 được thêm vào đầu.
-Lần 2: lấy trang 1, kích thước 2 -> ticket 104, 103.
+Call 1: fetch page 0, size 2 -> tickets 105, 104.
+Next: ticket 106 is added at the top.
+Call 2: fetch page 1, size 2 -> tickets 104, 103.
 ```
 
-Ticket 104 có thể xuất hiện lại vì vị trí offset đã dịch chuyển. Đây là tình huống dữ liệu thay đổi giữa hai yêu cầu. Nếu nghiệp vụ cần duyệt nhất quán qua tập biến động, phải thiết kế thêm cách chốt dữ liệu hoặc cơ chế duyệt phù hợp với module.
+Ticket 104 can appear again because offset positions shifted. This occurs when data changes between two requests. If the business case requires consistent traversal over mutating data, design an explicit anchor or a traversal mechanism suited to the module.
 
-Tương tự, yêu cầu kích thước 20 ở một offset rất sâu không bảo đảm công việc của database chỉ tương đương đọc 20 hàng. Khi phân trang sâu trở thành vấn đề, cần xem cách thực thi và kế hoạch truy vấn của kho dữ liệu.
+Similarly, requesting size 20 at a very deep offset does not guarantee the database only does work equivalent to reading 20 rows. When deep pagination becomes an issue, inspect the data store's execution strategy and query plan.
 
-## 12. Bài thực hành nhỏ: dự đoán dữ liệu và metadata
+## 12. Mini Practice: Predicting Data and Metadata
 
-Cho dữ liệu cố định sau; thời điểm dùng cùng ngày, cùng múi giờ:
+Given the following fixed data; timestamps are on the same day and time zone:
 
 | id | status | queueCode | createdAt |
 | --- | --- | --- | --- |
@@ -457,7 +457,7 @@ Cho dữ liệu cố định sau; thời điểm dùng cùng ngày, cùng múi g
 | 102 | OPEN | SUPPORT | 10:02 |
 | 101 | OPEN | SUPPORT | 10:01 |
 
-Thực hiện:
+Execute:
 
 ```java
 Sort order = Sort.by(
@@ -472,15 +472,15 @@ Page<Ticket> result = repository.findByStatusAndQueueCode(
 );
 ```
 
-Kết quả cần dự đoán:
+Predicted results:
 
-- Tập khớp gồm ticket 105, 102, 101.
-- Trang chỉ số 0 có ticket 105 và 102.
-- Số phần tử hiện tại là 2; tổng số phần tử khớp là 3.
-- Tổng số trang là 2.
-- Cùng điều kiện với trang chỉ số 1 sẽ có ticket 101.
+- Matching set consists of tickets 105, 102, 101.
+- Page index 0 contains tickets 105 and 102.
+- Current element count is 2; total matching elements is 3.
+- Total pages is 2.
+- The same condition with page index 1 will contain ticket 101.
 
-Sau đó đổi lời gọi sang:
+Next, change the call to:
 
 ```java
 List<Ticket> result = repository.findByQueueCode(
@@ -489,15 +489,15 @@ List<Ticket> result = repository.findByQueueCode(
 );
 ```
 
-Lần này ticket 104 được phép xuất hiện: method chỉ lọc hàng đợi, không lọc trạng thái. Kết quả là 105 và 104. `Pageable` không giữ hộ điều kiện `OPEN` từ một lần gọi trước đó.
+This time ticket 104 is allowed to appear: the method filters only by queue, not status. The result is 105 and 104. `Pageable` does not carry over the `OPEN` condition from a previous call.
 
-Tiếp tục gọi overload nhận `Sort`:
+Next, call the `Sort` overload:
 
 ```java
 List<Ticket> result =
     repository.findByQueueCode("SUPPORT", order);
 ```
 
-Kết quả gồm 105, 104, 102, 101; yêu cầu này không chứa giới hạn hai phần tử.
+The result includes 105, 104, 102, 101; this request has no two-element limit.
 
-Ba lời gọi trên cho thấy trách nhiệm cần đọc từ chữ ký: điều kiện nằm ở query và tham số nghiệp vụ; khoảng lấy cùng thứ tự nằm ở tham số điều khiển; metadata nhận được phụ thuộc kiểu trả về.
+These three calls show the responsibilities to read from a signature: conditions live in the query and business parameters; range and ordering live in special control parameters; returned metadata depends on the return type.

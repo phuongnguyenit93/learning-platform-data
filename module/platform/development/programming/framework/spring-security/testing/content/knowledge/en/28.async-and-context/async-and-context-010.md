@@ -1,20 +1,20 @@
-# Virtual time cho timer Reactor khác với Clock dùng để xác minh hạn token
+# Virtual Time for Reactor Timers Differs from the Clock Used to Verify Token Expiration
 
-Trong kiểm thử Spring Security Reactive, hai câu hỏi nghe có vẻ giống nhau nhưng thuộc **hai cơ chế thời gian hoàn toàn khác nhau**:
+In Spring Security Reactive testing, two similar-sounding questions belong to **two completely different time mechanisms**:
 
-1. “Một chuỗi Reactor dùng `delay`, `timeout` hoặc `retryWhen` sẽ làm gì sau 10 phút?” — kiểm thử bằng **virtual time** của Reactor, thường thông qua `StepVerifier.withVirtualTime(...)`.
-2. “JWT này đã hết hạn theo claim `exp` hoặc chưa được phép dùng theo `nbf` chưa?” — kiểm thử bằng **đồng hồ `java.time.Clock` mà JWT validator sử dụng**, cùng chính sách clock skew và các validator khác.
+1. "What will a Reactor chain using `delay`, `timeout`, or `retryWhen` do after 10 minutes?" — tested with Reactor's **virtual time**, typically via `StepVerifier.withVirtualTime(...)`.
+2. "Has this JWT expired per its `exp` claim, or is it not yet valid per `nbf`?" — tested with the **`java.time.Clock` used by the JWT validator**, along with clock skew policy and other validators.
 
-Khi gọi `thenAwait(Duration.ofHours(2))` trong `StepVerifier`, **không có nghĩa đồng hồ hệ thống hoặc đồng hồ của Spring Security đã tăng thêm hai giờ**. Một test chạy xanh với `StepVerifier.withVirtualTime(...)` chưa chứng minh token quá hạn sẽ bị từ chối. Ngược lại, `Clock.fixed(...)` giúp test JWT expiration ổn định nhưng không làm `Mono.delay(...)` chạy ngay.
+Calling `thenAwait(Duration.ofHours(2))` in `StepVerifier` **does not mean the system clock or Spring Security's clock moved forward by two hours**. A passing test with `StepVerifier.withVirtualTime(...)` does not prove an expired token will be rejected. Conversely, `Clock.fixed(...)` makes JWT expiration tests deterministic, yet does not make `Mono.delay(...)` fire immediately.
 
-Bài học nằm trong module **SPRING_SECURITY_TESTING**, kết hợp kiểm thử xác thực/phân quyền HTTP với `WebTestClient`, `SecurityContext`, JWT/OAuth2/opaque token và kiểm thử luồng bất đồng bộ bằng Reactor. Mục tiêu là lựa chọn **đúng loại đồng hồ cho đúng trách nhiệm**, tránh ca kiểm thử giả lập timer nhưng lại kết luận sai về hiệu lực token.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, combining HTTP authentication/authorization testing via `WebTestClient`, `SecurityContext`, JWT/OAuth2/opaque tokens with testing asynchronous flows via Reactor. Its goal is choosing **the right kind of clock for each responsibility**, avoiding tests that mock timers while drawing false conclusions about token validity.
 
-## 1. Nhìn tổng quan: hai trục thời gian độc lập
+## 1. Overview: Two Independent Time Axes
 
 ```mermaid
 flowchart TD
-    T["Một test Spring Security Reactive"] --> V["Trục A: thời gian của Reactor Scheduler"]
-    T --> C["Trục B: thời gian thực của Security validator"]
+    T["A Spring Security Reactive test"] --> V["Axis A: Reactor Scheduler time"]
+    T --> C["Axis B: Security validator wall/clock time"]
 
     V --> S["VirtualTimeScheduler"]
     S --> D["Mono.delay / delayElement / timeout / retryWhen"]
@@ -22,32 +22,32 @@ flowchart TD
 
     C --> CLOCK["java.time.Clock"]
     CLOCK --> VAL["JwtTimestampValidator"]
-    VAL --> EXP["Kiểm tra exp / nbf, clock skew"]
+    VAL --> EXP["Check exp / nbf, clock skew"]
     EXP --> DEC["NimbusReactiveJwtDecoder / Resource Server"]
 
-    P -. "Không tự thay đổi" .-> CLOCK
-    CLOCK -. "Không tự tăng thời gian" .-> S
+    P -. "Does not automatically alter" .-> CLOCK
+    CLOCK -. "Does not automatically advance" .-> S
 ```
 
-| Khái niệm | Thời gian lấy từ đâu? | Thay đổi trong test bằng gì? | Ý nghĩa |
+| Concept | Where does time come from? | What alters it in tests? | Meaning |
 | --- | --- | --- | --- |
-| `Mono.delay(Duration)` | Reactor `Scheduler` | `VirtualTimeScheduler`, `StepVerifier.withVirtualTime` | Khi nào publisher phát tín hiệu |
-| `Flux.interval(Duration)` | Reactor `Scheduler` | Virtual time | Khi nào có tick định kỳ |
-| `Mono.timeout(Duration)` | Reactor scheduler cho timeout | Virtual time | Khi nào phát lỗi `TimeoutException` |
-| `retryWhen(Retry.fixedDelay(...))` | Scheduler được retry strategy dùng | Virtual time khi scheduler được thiết lập đúng | Khi nào thực hiện lần retry |
-| `JwtTimestampValidator` | `Clock` của validator | `setClock(Clock)` | `exp`/`nbf` có hợp lệ tại “bây giờ” không |
-| `JwtValidators.createDefault...` | Các validator hiện hành; timestamp thường dùng clock hệ thống | Cấu hình validator/Clock đúng phiên bản | Chính sách xác thực token |
-| `Instant.now()` trong code bất kỳ | Đồng hồ hệ thống (khi không truyền `Clock`) | Đưa `Clock` vào code thay cho gọi trực tiếp | Thời điểm của logic ứng dụng |
-| Trạng thái opaque token `active` | Introspection endpoint / nhà cung cấp | Stub endpoint HTTP hoặc môi trường thử nghiệm | Token còn active theo nguồn xác thực |
-| OAuth2 authorized-client expiration | Clock/chính sách của OAuth2 client provider | Test seam/clock của provider phù hợp | Có tái dùng, refresh hoặc xin token mới không |
+| `Mono.delay(Duration)` | Reactor `Scheduler` | `VirtualTimeScheduler`, `StepVerifier.withVirtualTime` | When the publisher emits its signal |
+| `Flux.interval(Duration)` | Reactor `Scheduler` | Virtual time | When periodic ticks occur |
+| `Mono.timeout(Duration)` | Reactor scheduler for timeout | Virtual time | When `TimeoutException` is emitted |
+| `retryWhen(Retry.fixedDelay(...))` | Scheduler used by retry strategy | Virtual time when scheduler is wired properly | When retry attempts occur |
+| `JwtTimestampValidator` | Validator's `Clock` | `setClock(Clock)` | Whether `exp`/`nbf` are valid "now" |
+| `JwtValidators.createDefault...` | Active validators; timestamps normally use system clock | Configure validator/Clock per version | Token validation policy |
+| `Instant.now()` in arbitrary code | System clock (when no `Clock` is passed) | Inject `Clock` into code instead of calling directly | Point in time of application logic |
+| Opaque token `active` state | Introspection endpoint / provider | Stub HTTP endpoint or test environment | Whether token is still active per authority |
+| OAuth2 authorized-client expiration | OAuth2 client provider's clock/policy | Matching provider test seam/clock | Whether to reuse, refresh, or fetch a new token |
 
-Điểm đáng nhớ: **virtual time không có nghĩa là “mọi đồng hồ trong JVM đều ảo”**. Nó thay cách một nhóm scheduler Reactor lập lịch; `Clock.systemUTC()`, `System.currentTimeMillis()`, JWT claims, HTTP server khác và Authorization Server không tự thay đổi theo.
+Key point to remember: **virtual time does not mean "every clock in the JVM is virtual"**. It replaces how a set of Reactor schedulers schedules tasks; `Clock.systemUTC()`, `System.currentTimeMillis()`, JWT claims, other HTTP servers, and Authorization Servers do not advance with it.
 
-## 2. Thiết lập môi trường ví dụ
+## 2. Example Environment Setup
 
-Sử dụng Java 17+, Reactor, Spring Boot 3.x, Spring Security và JUnit 5. Các ví dụ được chia thành **unit test thời gian Reactor**, **unit test validator JWT**, và **integration test Reactive Resource Server**. Đừng ghép tất cả vào một test class nếu các cách thiết lập bean khác nhau.
+Uses Java 17+, Reactor, Spring Boot 3.x, Spring Security, and JUnit 5. Examples are split into **Reactor timing unit tests**, **JWT validator unit tests**, and **Reactive Resource Server integration tests**. Do not cram everything into one test class if bean setups differ.
 
-Dependency Gradle điển hình:
+Typical Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -60,7 +60,7 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-test` thường cung cấp `reactor-test` trong dự án Spring Boot WebFlux; nếu dependency management của dự án không mang theo, khai báo `testImplementation 'io.projectreactor:reactor-test'` theo BOM đang dùng. Trong mã test sử dụng:
+`spring-boot-starter-test` normally brings `reactor-test` in a Spring Boot WebFlux project; if your project's dependency management does not include it, declare `testImplementation 'io.projectreactor:reactor-test'` per your BOM. In test code, use:
 
 ```java
 import java.time.Clock;
@@ -73,11 +73,11 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 ```
 
-Các static import của AssertJ, Mockito, Spring Security và JUnit được thêm tại test class tương ứng. `reactor-test` không phải API bảo mật: nó kiểm thử tiến trình phát tín hiệu của publisher.
+Static imports from AssertJ, Mockito, Spring Security, and JUnit are added in each test class. `reactor-test` is not a security API: it tests publisher signal emission progress.
 
-## 3. Dùng StepVerifier.withVirtualTime đúng mục đích
+## 3. Using StepVerifier.withVirtualTime for Its Intended Purpose
 
-Một cách test ngây thơ như sau sẽ chờ thời gian thật:
+A naive test like this will wait in real wall time:
 
 ```java
 @Test
@@ -91,7 +91,7 @@ void delayedSignalUsingWallTime() {
 }
 ```
 
-Thực tế bạn không muốn bài kiểm thử CI phải chạy 10 phút. Virtual time giúp chuyển thời gian scheduler về phía trước ngay trong test:
+In practice you do not want a CI test running for 10 minutes. Virtual time fast-forwards scheduler time directly inside the test:
 
 ```java
 @Test
@@ -108,20 +108,20 @@ void reactorDelayRunsWithVirtualTime() {
 }
 ```
 
-`withVirtualTime` nhận **`Supplier<Publisher<?>>`**, không phải một publisher đã dựng sẵn. Supplier được chạy sau khi test thiết lập virtual scheduler, nhờ vậy `Mono.delay(...)` dùng scheduler ảo thay vì giữ một scheduler thật đã được capture trước đó.
+`withVirtualTime` accepts a **`Supplier<Publisher<?>>`**, not a pre-built publisher. The supplier runs after the test installs the virtual scheduler, so `Mono.delay(...)` uses the virtual scheduler instead of capturing a real scheduler beforehand.
 
-Diễn giải:
+Explanation:
 
-- `expectSubscription()` xác nhận việc subscribe trước khi chờ tín hiệu tiếp theo. Không gọi `expectNoEvent(...)` trước khi đã nhận subscription nếu không muốn bắt nhầm tín hiệu `onSubscribe`.
-- `expectNoEvent(9 phút)` cho biết chưa có `onNext`/`onComplete` sớm.
-- `thenAwait(1 phút)` đẩy thêm virtual time, không chờ một phút trên đồng hồ thật.
-- `expectNext("ready")` và `verifyComplete()` chứng minh logic phát tín hiệu sau tổng 10 phút virtual time.
+- `expectSubscription()` confirms subscription before waiting for subsequent signals. Do not call `expectNoEvent(...)` before receiving the subscription unless you want to trip on the `onSubscribe` signal.
+- `expectNoEvent(9 minutes)` verifies no premature `onNext`/`onComplete` occurred.
+- `thenAwait(1 minute)` advances virtual time without waiting one real clock minute.
+- `expectNext("ready")` and `verifyComplete()` prove the logic emits after 10 total minutes of virtual time.
 
-Đây là bằng chứng tốt cho **cơ chế timer Reactor**, không phải bằng chứng JWT sau 10 phút phải hết hạn.
+This is solid evidence for **Reactor timer mechanics**, not evidence that a JWT expires after 10 minutes.
 
-### 3.1. Kiểm tra timeout và retry
+### 3.1. Testing Timeouts and Retries
 
-Ví dụ timeout:
+Timeout example:
 
 ```java
 @Test
@@ -137,7 +137,7 @@ void timeoutUsesReactorVirtualClock() {
 }
 ```
 
-Ví dụ retry với backoff cố định:
+Fixed-backoff retry example:
 
 ```java
 @Test
@@ -166,21 +166,21 @@ void retryDelayUsesVirtualTime() {
 }
 ```
 
-Test thứ hai kỳ vọng một lần đăng ký ban đầu và **hai lần retry**. Khi vượt số lần thử, Reactor phát lỗi *retry exhausted* bọc lỗi `IllegalStateException` ban đầu, nên test dùng `Exceptions.isRetryExhausted(...)` (thuộc `reactor.core.Exceptions`) thay vì mong lỗi gốc xuất hiện trực tiếp. Độ trễ 30 giây giữa các lần được tiến nhanh bằng virtual scheduler. Khi dùng `Retry.backoff(...)`, jitter có thể làm thời điểm không hoàn toàn xác định; nếu đang test mốc thời gian chính xác, cấu hình backoff/jitter minh bạch hoặc dùng `Retry.fixedDelay`.
+The second test expects one initial subscription and **two retries**. Once retries are exhausted, Reactor emits a *retry exhausted* error wrapping the original `IllegalStateException`, so the test uses `Exceptions.isRetryExhausted(...)` (in `reactor.core.Exceptions`) rather than expecting the raw error directly. The 30-second interval between attempts is fast-forwarded by the virtual scheduler. When using `Retry.backoff(...)`, jitter can make exact timing non-deterministic; if testing exact timestamps, configure transparent backoff/jitter or use `Retry.fixedDelay`.
 
-**Lưu ý:** scheduler được tạo ngoài supplier, các publisher đã được subscribe trước test, `ScheduledExecutorService`, `Thread.sleep`, network timeout và những đồng hồ không thuộc Reactor có thể vẫn chạy theo thời gian thật. Không sử dụng virtual time như một phép “đóng băng” toàn bộ hệ thống.
+**Note:** schedulers created outside the supplier, publishers already subscribed before the test, `ScheduledExecutorService`, `Thread.sleep`, network timeouts, and non-Reactor clocks may still run in wall time. Do not treat virtual time as "freezing" the entire system.
 
-## 4. JWT expiration sử dụng Clock, không sử dụng VirtualTimeScheduler
+## 4. JWT Expiration Uses Clock, Not VirtualTimeScheduler
 
-Trong JWT, claim `exp` và `nbf` biểu thị thời điểm tuyệt đối, thường được mã hóa dưới dạng NumericDate. Spring Security cung cấp `JwtTimestampValidator` để đánh giá các mốc thời gian đó dựa trên `Clock` và một mức clock skew cho phép.
+In JWTs, the `exp` and `nbf` claims represent absolute points in time, typically encoded as NumericDate. Spring Security provides `JwtTimestampValidator` to evaluate those timestamps against a `Clock` and an allowed clock skew.
 
-- `exp` (*expiration time*): token không còn hợp lệ sau khi vượt qua mốc hết hạn, có xét clock skew theo policy.
-- `nbf` (*not before*): token chưa được sử dụng trước mốc bắt đầu hiệu lực, cũng có xét clock skew.
-- `iat` (*issued at*): thời điểm phát hành. **Đừng tự suy rằng có `iat` là có kiểm tra TTL**; nếu ứng dụng cần giới hạn tuổi token theo `iat`, phải cấu hình validator/chính sách tương ứng.
+- `exp` (*expiration time*): token is no longer valid after passing the expiration instant, accounting for policy clock skew.
+- `nbf` (*not before*): token cannot be used before its validity start instant, also accounting for clock skew.
+- `iat` (*issued at*): issuance time. **Do not assume having `iat` implies a TTL check**; if the app requires limiting token age by `iat`, configure a matching validator/policy.
 
-### 4.1. Unit test JwtTimestampValidator với Clock cố định
+### 4.1. Unit Testing JwtTimestampValidator with a Fixed Clock
 
-Đoạn test này không liên quan đến Reactor scheduler và không cần WebTestClient. Nó cho thấy đúng cơ chế xác minh hạn token.
+This test has nothing to do with Reactor schedulers and needs no `WebTestClient`. It demonstrates the exact token-expiration verification mechanism.
 
 ```java
 class JwtTimestampValidatorClockTest {
@@ -261,23 +261,23 @@ class JwtTimestampValidatorClockTest {
 }
 ```
 
-Trong unit test, `Jwt` được dựng trực tiếp bằng `Jwt.withTokenValue(...)`, vì mục tiêu **chỉ là thử `JwtTimestampValidator`**. Chuỗi `fixture-not-a-signed-jwt` không có chữ ký thật; một test này không kiểm tra JWS signature. Khi muốn xác minh cả chữ ký lẫn claim, dùng decoder thật như mục 7.
+In this unit test, `Jwt` is constructed directly with `Jwt.withTokenValue(...)` because the goal **is solely testing `JwtTimestampValidator`**. The string `fixture-not-a-signed-jwt` has no real signature; this test does not check JWS signatures. To verify both signatures and claims, use a real decoder as in section 7.
 
-Dùng `Duration.ZERO` cho clock skew để phân biệt các mốc rõ ràng. Spring Security có thể cho phép một độ lệch đồng hồ mặc định (thường 60 giây, tùy cấu hình/phiên bản). Tránh đặt token hết hạn chỉ vài giây trong quá khứ rồi kỳ vọng `401` nếu validator production vẫn cho phép skew. Trong test sát ranh giới, phải ghi rõ chính sách skew; để tránh khác biệt tại **đúng giây bằng `exp`**, test ví dụ dùng các thời điểm cách xa ranh giới.
+Using `Duration.ZERO` for clock skew cleanly separates boundaries. Spring Security may allow a default clock skew (often 60 seconds, depending on config/version). Avoid creating a token expired only a few seconds in the past and expecting `401` if the production validator still allows skew. In boundary-hugging tests, state the skew policy explicitly; to avoid edge differences at **the exact second matching `exp`**, the example uses timestamps spaced away from boundaries.
 
-### 4.2. Vì sao Clock.fixed() không làm timer chạy ngay?
+### 4.2. Why Doesn't Clock.fixed() Make Timers Fire Immediately?
 
-`Clock.fixed(T0, UTC)` luôn trả `T0` khi gọi `clock.instant()`. Nó không tiến theo thời gian thật hoặc virtual time. Tương tự, `Clock.offset(base, duration)` biểu diễn đồng hồ cơ sở được dịch đi một khoảng, chứ không sửa cách Reactor scheduling được thực hiện.
+`Clock.fixed(T0, UTC)` always returns `T0` when calling `clock.instant()`. It does not advance with wall time or virtual time. Similarly, `Clock.offset(base, duration)` represents a base clock shifted by an offset rather than altering Reactor scheduling.
 
-Vì vậy:
+Therefore:
 
-- Muốn test **khi nào publisher hoàn thành**: kiểm soát `Scheduler`.
-- Muốn test **token có hiệu lực tại một mốc Instant**: kiểm soát `Clock` của validator.
-- Muốn test **cả hai**: phải kiểm soát *cả hai thành phần một cách tường minh*.
+- To test **when a publisher completes**: control the `Scheduler`.
+- To test **whether a token is valid at a given Instant**: control the validator's `Clock`.
+- To test **both**: control *both components explicitly*.
 
-## 5. Minh họa bẫy: tăng virtual time nhưng JWT vẫn được coi là hợp lệ
+## 5. Demonstrating the Trap: Advancing Virtual Time Yet JWT Remains Valid
 
-Đây là một ví dụ đặc biệt hữu ích vì nó có thể tạo ra kết luận sai nếu chỉ nhìn test pass.
+This example is especially instructive because it can lead to false conclusions if you only look at a passing test.
 
 ```java
 @Test
@@ -301,14 +301,14 @@ void twoHoursOfVirtualTimeDoNotExpireJwtByThemselves() {
         )
         .expectSubscription()
         .thenAwait(Duration.ofHours(2))
-        .expectNext(false) // JWT vẫn hợp lệ theo Clock.fixed(t0).
+        .expectNext(false) // JWT is still valid under Clock.fixed(t0).
         .verifyComplete();
 }
 ```
 
-Mặc dù `Mono.delay` đã “đi qua” hai giờ virtual time, `JwtTimestampValidator` vẫn đọc `T0` từ `Clock.fixed`. Token hết hạn tại `T0 + 60 giây` nên **vẫn được coi là chưa hết hạn bởi đồng hồ đó**.
+Even though `Mono.delay` "elapsed" two hours of virtual time, `JwtTimestampValidator` still reads `T0` from `Clock.fixed`. The token expires at `T0 + 60 seconds`, so it is **still considered unexpired by that clock**.
 
-Ví dụ này cố ý kiểm chứng sự độc lập của hai đồng hồ, **không phải cách viết test mong muốn để bảo đảm expiration**. Để xác minh hết hạn, phải cho validator đọc một `Clock` ở sau `exp`:
+This example deliberately verifies the independence of the two clocks; it is **not how you write a test to verify expiration**. To verify expiration, have the validator read a `Clock` positioned past `exp`:
 
 ```java
 Instant afterExpiry = t0.plusSeconds(61);
@@ -324,15 +324,15 @@ assertThat(
 ).isTrue();
 ```
 
-Một biến thể khác là dùng `Clock` test có thể điều chỉnh và đặt giá trị mới trước khi subscribe. Nếu làm vậy, cần quản lý tính thread-safe khi nhiều subscription hoặc test chạy song song; không sử dụng đồng hồ mutable static chia sẻ toàn bộ suite.
+Another variant uses an adjustable test `Clock` and sets a new value before subscribing. If you do that, manage thread safety when multiple subscriptions or tests run in parallel; never use a mutable static clock shared across the entire suite.
 
-**Không đồng nhất `thenAwait(2 giờ)` với `clock.instant().plus(2 giờ)`.** Đây là khác biệt cốt lõi của bài.
+**Never equate `thenAwait(2 hours)` with `clock.instant().plus(2 hours)`.** This is the core distinction of the lesson.
 
-## 6. Clock skew và các ranh giới thời gian của token
+## 6. Clock Skew and Token Time Boundaries
 
-Máy phát token, Resource Server và hệ thống chạy test có thể lệch đồng hồ nhau một ít. `JwtTimestampValidator` hỗ trợ `clockSkew` để tránh từ chối một token hợp lệ chỉ vì khác biệt rất nhỏ của đồng hồ.
+Token issuers, Resource Servers, and test machines can have slight clock drift. `JwtTimestampValidator` supports `clockSkew` to avoid rejecting a valid token over tiny clock differences.
 
-Ví dụ cho phép 60 giây lệch:
+Example allowing 60 seconds of skew:
 
 ```java
 JwtTimestampValidator withSkew =
@@ -340,34 +340,34 @@ JwtTimestampValidator withSkew =
 withSkew.setClock(Clock.fixed(T0, ZoneOffset.UTC));
 ```
 
-Khi viết test:
+When writing tests:
 
-| Token | `Clock` kiểm tra | Clock skew | Kết luận kỳ vọng |
+| Token | Inspection `Clock` | Clock skew | Expected conclusion |
 | --- | --- | --- | --- |
-| `exp = T0 + 5 phút` | `T0` | 0 | Hợp lệ theo `exp` |
-| `exp = T0 - 5 phút` | `T0` | 0 hoặc 60 giây | Hết hạn |
-| `exp = T0 - 30 giây` | `T0` | 60 giây | Có thể được chấp nhận trong khoảng skew |
-| `nbf = T0 + 5 phút` | `T0` | 0 hoặc 60 giây | Chưa có hiệu lực |
-| `nbf = T0 + 30 giây` | `T0` | 60 giây | Có thể được chấp nhận trong khoảng skew |
-| Không có `exp` | `T0` | Bất kỳ | Không được tự khẳng định token có TTL nếu validator/policy không yêu cầu claim |
+| `exp = T0 + 5 minutes` | `T0` | 0 | Valid per `exp` |
+| `exp = T0 - 5 minutes` | `T0` | 0 or 60 seconds | Expired |
+| `exp = T0 - 30 seconds` | `T0` | 60 seconds | May be accepted within skew window |
+| `nbf = T0 + 5 minutes` | `T0` | 0 or 60 seconds | Not yet valid |
+| `nbf = T0 + 30 seconds` | `T0` | 60 seconds | May be accepted within skew window |
+| Missing `exp` | `T0` | Any | Cannot assume token has a TTL unless validator/policy requires the claim |
 
-Khi policy yêu cầu `exp`/`nbf` bắt buộc, cần **validator riêng kiểm tra sự hiện diện của claim** nếu implementation mặc định chỉ kiểm tra khi claim có mặt. Đừng coi test “không có `exp` vẫn pass” là kết luận an toàn theo nghiệp vụ; đó có thể là lỗ hổng cấu hình policy.
+When policy mandates `exp`/`nbf`, you need **a dedicated validator checking claim presence** if the default implementation only checks claims when present. Never treat "missing `exp` still passes" as safe business behavior; that can be a policy configuration gap.
 
-Nếu API yêu cầu issuer, audience, token type hoặc max token age, bổ sung validators tương ứng. Điều chỉnh `Clock` chỉ giúp test thời gian, **không thay thế** các kiểm tra identity, chữ ký, issuer hoặc audience.
+If the API requires issuer, audience, token type, or max token age, add matching validators. Adjusting `Clock` only tests time checks; it **does not replace** identity, signature, issuer, or audience checks.
 
-### 6.1. Đừng làm thay đổi production skew chỉ để test pass
+### 6.1. Do Not Alter Production Skew Just to Make Tests Pass
 
-Nếu production cho phép 60 giây skew và test dùng `Duration.ZERO`, cần nói rõ test đó đang kiểm chứng **một policy thử nghiệm**. Có thể thêm test riêng với cấu hình chính xác như production để kiểm chứng ranh giới skew thực.
+If production allows 60 seconds of skew and a test uses `Duration.ZERO`, state clearly that the test checks **an experimental test policy**. Add separate tests using the exact production configuration to verify real skew boundaries.
 
-Trường hợp test decoder thật ở mục 7 dùng `Duration.ZERO` để minh họa rõ hiệu ứng của `Clock.fixed`. Khi chuyển vào dự án, thay nó bằng skew được phê duyệt trong production và viết cả test ở gần/lâu hơn ngưỡng.
+The real-decoder test in section 7 uses `Duration.ZERO` to clearly highlight the effect of `Clock.fixed`. When adapting it to a project, replace it with the production-approved skew and write tests both inside and outside the threshold.
 
-## 7. Xác minh hạn JWT trên HTTP bằng decoder thật và WebTestClient
+## 7. Verifying JWT Expiration Over HTTP with a Real Decoder and WebTestClient
 
-Unit test `JwtTimestampValidator` chứng minh validator hoạt động theo `Clock`. Nhưng một API Spring Security còn phải nhận Bearer header, parse JWT, xác minh chữ ký, gọi validator và áp dụng authorization. Để kiểm tra toàn bộ đường đi, dùng **JWT được ký thật + `NimbusReactiveJwtDecoder` thật + `WebTestClient`**.
+Unit testing `JwtTimestampValidator` proves the validator respects `Clock`. Yet a Spring Security API must also accept the Bearer header, parse the JWT, verify the signature, invoke validators, and enforce authorization. To test the full path, use a **real signed JWT + real `NimbusReactiveJwtDecoder` + `WebTestClient`**.
 
-Các đoạn sau mô tả một **test application context riêng**, không dùng `mockJwt()` hay `@WithMockUser` trong các ca xác thực mật mã.
+The snippets below describe a **dedicated test application context**, without using `mockJwt()` or `@WithMockUser` in cryptographic verification cases.
 
-### 7.1. Controller và SecurityWebFilterChain mẫu
+### 7.1. Sample Controller and SecurityWebFilterChain
 
 ```java
 @RestController
@@ -404,11 +404,11 @@ class JwtTimeSecurityConfig {
 }
 ```
 
-Với cấu hình Resource Server JWT thông thường, `scope: "reports.read"` được chuyển thành `SCOPE_reports.read`. Nếu ứng dụng dùng custom converter hoặc multiple security chains, integration test phải nạp đúng chain và converter production tương ứng.
+With standard Resource Server JWT configuration, `scope: "reports.read"` maps to `SCOPE_reports.read`. If the app uses a custom converter or multiple security chains, integration tests must load the matching production chain and converter.
 
-### 7.2. Tạo một test-only ReactiveJwtDecoder sử dụng Clock cố định
+### 7.2. Creating a Test-Only ReactiveJwtDecoder Using a Fixed Clock
 
-Đặt test class dưới application context WebFlux có `TimeProbeController` và `JwtTimeSecurityConfig`, hoặc dùng `@Import` hai thành phần này vào context test thích hợp. Ví dụ dùng Spring Boot application đã chứa chúng:
+Place the test class under a WebFlux application context containing `TimeProbeController` and `JwtTimeSecurityConfig`, or `@Import` both into an appropriate test context. Example using a Spring Boot application containing them:
 
 ```java
 @SpringBootTest(
@@ -469,17 +469,17 @@ class JwtExpirationHttpIT {
         }
     }
 
-    // Hàm ký token và các @Test nằm trong cùng class.
+    // Token signing helper and @Test methods live in the same class.
 }
 ```
 
-`JwtTimestampValidator.setClock(...)` kiểm soát `bây giờ` của bước xác minh claim. `NimbusReactiveJwtDecoder.withPublicKey(...)` kiểm soát bước kiểm tra chữ ký JWS. Các bước này **tách biệt** và đều được giữ thật trong integration test.
+`JwtTimestampValidator.setClock(...)` controls "now" for claim verification. `NimbusReactiveJwtDecoder.withPublicKey(...)` controls JWS signature verification. These steps are **separate** and both remain real in the integration test.
 
-Ví dụ đã thay bộ validator mặc định bằng `DelegatingOAuth2TokenValidator` gồm timestamp và issuer. Đây là **cấu hình minh họa có chủ đích**; trong dự án thực, khi gọi `setJwtValidator(...)` bạn phải giữ/khôi phục **mọi validator cần thiết** (audience, token type, max age, các custom constraints), tránh vô tình bỏ sót một quy tắc production. `@Primary` không thay decoder đã được gắn cố định vào một filter chain khác; nếu có bean/DSL tùy biến, phải cô lập test context hoặc import đúng cấu hình.
+This example replaced the default validator set with a `DelegatingOAuth2TokenValidator` containing timestamp and issuer. This is an **intentional illustrative configuration**; in a real project, when calling `setJwtValidator(...)` you must preserve/restore **all required validators** (audience, token type, max age, custom constraints) so no production rule is accidentally dropped. `@Primary` does not override a decoder pinned directly on another filter chain; with custom beans/DSLs, isolate the test context or import the matching config.
 
-### 7.3. Tạo JWT compact có chữ ký RSA thật
+### 7.3. Creating a Real RSA-Signed Compact JWT
 
-Nimbus JOSE + JWT có thể tạo một `SignedJWT` và ký bằng private key trong test. Không dùng private key sản xuất, không ghi token thật ra log.
+Nimbus JOSE + JWT can build a `SignedJWT` and sign it with a test private key. Never use a production private key, and never log real tokens.
 
 ```java
 private static String signedJwt(
@@ -512,9 +512,9 @@ private static String signedJwt(
 }
 ```
 
-Hàm `signedJwt` được đặt bên trong `JwtExpirationHttpIT` ở mục 7.2. `SignedJWT.serialize()` trả chuỗi compact `header.payload.signature`; chữ ký đúng khi test sử dụng `TRUSTED_KEYS.getPrivate()`.
+The `signedJwt` helper lives inside `JwtExpirationHttpIT` from section 7.2. `SignedJWT.serialize()` returns the compact `header.payload.signature` string; the signature is valid when the test uses `TRUSTED_KEYS.getPrivate()`.
 
-### 7.4. Các trường hợp hợp lệ, hết hạn, chưa có hiệu lực và sai quyền
+### 7.4. Valid, Expired, Not-Yet-Valid, and Unauthorized Cases
 
 ```java
 @Test
@@ -602,32 +602,32 @@ void signatureFromUntrustedKeyGets401() throws Exception {
 }
 ```
 
-Điều mà bộ test chứng minh:
+What this test suite proves:
 
-- `200`: token có chữ ký khớp public key, đã qua validator timestamp/issuer đã cấu hình và có scope cần thiết.
-- `401` với `exp` cũ: token bị decoder/validator thời gian từ chối. Kết quả **không** dựa vào virtual time.
-- `401` với `nbf` tương lai: token chưa đến thời điểm cho phép sử dụng.
-- `403` với scope sai: token qua được authentication nhưng không qua authorization.
-- `401` với khóa không tin cậy: JWS signature verification thực sự được thử.
+- `200`: the token has a signature matching the public key, passed configured timestamp/issuer validators, and has the required scope.
+- `401` with old `exp`: the token was rejected by the decoder/timestamp validator. The result does **not** rely on virtual time.
+- `401` with future `nbf`: the token has not reached its valid start time.
+- `403` with wrong scope: the token passed authentication yet failed authorization.
+- `401` with untrusted key: JWS signature verification was genuinely exercised.
 
-Những test này chưa chứng minh OAuth2 Authorization Server production cấp token, JWKS rotation hay issuer discovery. Chúng xác minh **một public key được test tin cậy** và những validators được cấu hình trong test. Muốn kiểm tra `jwk-set-uri`, `kid`, cache và xoay khóa, cần test riêng với JWKS HTTP server giả lập.
+These tests do not prove production OAuth2 Authorization Server issuance, JWKS rotation, or issuer discovery. They verify **a test-trusted public key** and the validators configured in tests. To test `jwk-set-uri`, `kid`, caching, and key rotation, write separate tests with a mock JWKS HTTP server.
 
-### 7.5. Không lấy Instant.now() trong test xác minh hạn cố định
+### 7.5. Do Not Use Instant.now() in Fixed-Expiration Verification Tests
 
-Nếu một test cố tạo token như sau:
+If a test tries to create a token like this:
 
 ```java
 Instant expiry = Instant.now().plusMillis(50);
 String token = signWithExpiry(expiry);
 ```
 
-thì kết quả có thể thay đổi theo máy chạy CI, tải hệ thống, scheduler, network và clock skew. Trong ví dụ integration phía trên, token dùng mốc `T0` rõ ràng và decoder cũng dùng `Clock.fixed(T0)`; vì thế test chạy hôm nay hoặc tháng sau vẫn kiểm tra cùng tình huống.
+outcomes can vary with CI runners, system load, schedulers, network latency, and clock skew. In the integration example above, tokens use an explicit `T0` and the decoder also uses `Clock.fixed(T0)`; thus the test runs identically today or next month.
 
-**Chú ý:** một số logic khác trong ứng dụng có thể vẫn dùng `Clock.systemUTC()` và không tuân theo test Clock. Test cần bảo đảm decoder thực sự được cấu hình với `Clock` kiểm soát; không tự cho rằng chỉ `@Bean Clock` là Spring Security tự động dùng bean đó.
+**Attention:** other logic in the application might still use `Clock.systemUTC()` and ignore the test Clock. Tests must verify the decoder is actually wired with the controlled `Clock`; never assume merely defining `@Bean Clock` makes Spring Security use that bean automatically.
 
-## 8. mockJwt() không thay thế test hết hạn token
+## 8. mockJwt() Does Not Replace Token Expiration Tests
 
-Ở tầng test policy, `mockJwt()` rất hữu ích:
+At the policy-testing layer, `mockJwt()` is very useful:
 
 ```java
 client.mutateWith(mockJwt()
@@ -646,11 +646,11 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Đây là ví dụ **trong WebFlux test in-process có `springSecurity()` được áp dụng**. Nó có thể trả `200` dù claim `exp` đã ở quá khứ, vì `mockJwt()` tạo `JwtAuthenticationToken` giả và **không gọi `ReactiveJwtDecoder`/`JwtTimestampValidator` để xác minh token**.
+This is an example **in an in-process WebFlux test with `springSecurity()` applied**. It can return `200` even though `exp` is in the past, because `mockJwt()` builds a fake `JwtAuthenticationToken` and **does not invoke `ReactiveJwtDecoder`/`JwtTimestampValidator` to validate the token**.
 
-Không kết luận rằng API production chấp nhận token đã hết hạn từ test này. Test trên chỉ kiểm tra authorization khi principal và authority được cung cấp sẵn.
+Never conclude from this test that the production API accepts expired tokens. The test above only verifies authorization when principal and authorities are pre-supplied.
 
-Để kiểm tra Resource Server nhận Bearer header và gọi đúng decoder interface nhưng không xác minh crypto, có thể mock `ReactiveJwtDecoder`:
+To test that the Resource Server reads the Bearer header and invokes the decoder interface without cryptographic verification, you can mock `ReactiveJwtDecoder`:
 
 ```java
 when(decoder.decode("raw-fixture"))
@@ -665,11 +665,11 @@ client.get()
 verify(decoder).decode("raw-fixture");
 ```
 
-Đây là mức kiểm thử nằm giữa `mockJwt()` và decoder thật. Mockito có thể trả một `Jwt` với `exp` bất kỳ, nên test này vẫn **không khẳng định validator đã kiểm tra expiration**. Cần ca với decoder thật và JWT ký thật ở mục 7 nếu muốn có bằng chứng về xác minh hạn token.
+This test level sits between `mockJwt()` and a real decoder. Mockito can return a `Jwt` with any arbitrary `exp`, so this test still **does not prove the validator checked expiration**. Use the real decoder and signed JWT cases from section 7 when you need evidence of expiration verification.
 
-## 9. Timeout của API và hạn token là hai loại lỗi khác nhau
+## 9. API Timeouts and Token Expiration Are Two Different Error Types
 
-Giả sử endpoint gọi một downstream API theo Reactive pipeline và đặt timeout:
+Suppose an endpoint calls a downstream API in a Reactive pipeline with a timeout:
 
 ```java
 Mono<Report> loadReport() {
@@ -678,34 +678,34 @@ Mono<Report> loadReport() {
 }
 ```
 
-`timeout(3 giây)` phản ánh **thời gian chờ completion signal** của publisher. Khi vượt ngưỡng, nó phát `TimeoutException` (hoặc đi theo fallback đã thiết kế). JWT expiration phản ánh **thời điểm token không còn hợp lệ để xác thực**. Hai điều kiện này không tương đương.
+`timeout(3 seconds)` reflects **waiting time for the publisher's completion signal**. When exceeded, it emits `TimeoutException` (or takes a designed fallback). JWT expiration reflects **the moment a token is no longer valid for authentication**. These two conditions are not equivalent.
 
-| Hiện tượng | Cơ chế kiểm tra | Test phù hợp |
+| Phenomenon | Checking mechanism | Appropriate test |
 | --- | --- | --- |
-| Downstream không phát dữ liệu trong 3 giây | Reactor `timeout` | `StepVerifier.withVirtualTime` |
-| Retry sau 30 giây | Reactor `retryWhen` + scheduler | Virtual time và kiểm tra số lần retry |
-| Token hết hạn theo `exp` | `JwtTimestampValidator` với `Clock` | Fixed/adjustable Clock và negative test |
-| Token chưa đến thời điểm `nbf` | JWT timestamp validator | Clock trước/sau `nbf` |
-| JWT có chữ ký sai | `ReactiveJwtDecoder`/JWS verifier | Token ký bằng private key khác, kỳ vọng `401` |
-| Access token bị thu hồi | Introspection/authorization server | HTTP introspection hoặc integration với test issuer |
-| Authorization client thấy token sắp hết hạn và xin lại token | `ReactiveOAuth2AuthorizedClientManager` và policy của provider | Test manager/provider và clock seam tương ứng |
-| Response stream bị timeout sau khi đã gửi body | Reactor và HTTP transport/commit | Integration test thích hợp, không chỉ `StepVerifier` |
+| Downstream emits no data within 3 seconds | Reactor `timeout` | `StepVerifier.withVirtualTime` |
+| Retry after 30 seconds | Reactor `retryWhen` + scheduler | Virtual time and assert retry count |
+| Token expired per `exp` | `JwtTimestampValidator` with `Clock` | Fixed/adjustable Clock and negative tests |
+| Token before `nbf` | JWT timestamp validator | Clock before/after `nbf` |
+| JWT has invalid signature | `ReactiveJwtDecoder`/JWS verifier | Token signed with another private key, expect `401` |
+| Access token revoked | Introspection / authorization server | HTTP introspection or test issuer integration |
+| Authorization client sees token nearing expiry and refreshes | `ReactiveOAuth2AuthorizedClientManager` and provider policy | Test manager/provider and matching clock seam |
+| Response stream times out after body started | Reactor and HTTP transport/commit | Appropriate integration test, not just `StepVerifier` |
 
-### 9.1. Đừng quy mọi timeout thành 401
+### 9.1. Do Not Turn Every Timeout into 401
 
-Nếu JWT đã xác thực thành công nhưng downstream API bị timeout, ứng dụng có thể trả `504`, `503` hoặc error response khác theo chính sách. Đây **không mặc nhiên là `401 Unauthorized`**. Ngược lại, khi `ReactiveJwtDecoder` từ chối token hết hạn, request có thể bị chặn ngay ở security filter chain mà không hề gọi service downstream.
+If JWT authentication succeeded yet the downstream API timed out, the application may return `504`, `503`, or another policy-defined error response. That is **not automatically `401 Unauthorized`**. Conversely, when `ReactiveJwtDecoder` rejects an expired token, the request can be blocked right in the security filter chain without ever calling the downstream service.
 
-Một test HTTP tốt nên phân biệt:
+A good HTTP test distinguishes:
 
-- `401`: Bearer credential không hợp lệ theo decoder/validators thực.
-- `403`: đã xác thực nhưng thiếu authority.
-- Timeout/`5xx`/fallback: hệ thống phụ thuộc không đáp ứng hoặc lỗi nghiệp vụ; xử lý theo contract, không ngụy trang thành lỗi xác thực.
+- `401`: Invalid Bearer credential per real decoder/validators.
+- `403`: Authenticated yet missing required authority.
+- Timeout/`5xx`/fallback: Dependent system unresponsive or business failure; handle per contract, never disguise as an authentication error.
 
-## 10. Bẫy thường gặp với virtual time trong test bảo mật
+## 10. Common Traps with Virtual Time in Security Tests
 
-### 10.1. Dựng publisher trước withVirtualTime
+### 10.1. Building the Publisher Before withVirtualTime
 
-Sai về ý nghĩa test:
+Semantically wrong test:
 
 ```java
 Mono<Long> delay = Mono.delay(Duration.ofMinutes(10));
@@ -716,91 +716,91 @@ StepVerifier.withVirtualTime(() -> delay)
     .verifyComplete();
 ```
 
-Publisher có thể đã capture scheduler trước lúc virtual time được cài đặt (tùy operator và assembly). Hãy tạo các time-based publishers **bên trong supplier**, đặc biệt nếu code của bạn tạo scheduler hoặc cache các publisher ở giai đoạn khởi tạo.
+The publisher may have captured a scheduler before virtual time was installed (depending on operators and assembly). Create time-based publishers **inside the supplier**, especially if your code creates schedulers or caches publishers during initialization.
 
-### 10.2. Dùng Thread.sleep để “đợi exp”
+### 10.2. Using Thread.sleep to "Wait for exp"
 
-Không viết:
+Do not write:
 
 ```java
-Thread.sleep(61_000); // Chờ token thực sự quá hạn.
+Thread.sleep(61_000); // Wait for token to actually expire.
 assertThat(responseIsUnauthorized()).isTrue();
 ```
 
-Test chậm, khó ổn định và phụ thuộc CI. Dùng `Clock.fixed`/`Clock.offset` hoặc clock test điều chỉnh được để kiểm tra expiration có tính quyết định. Nếu cần kiểm tra một hệ thống bên ngoài không cho inject clock, tách loại test và chọn token fixture có `exp` cách xa thời điểm hiện tại để tránh race ở ranh giới.
+This is slow, brittle, and CI-dependent. Use `Clock.fixed`/`Clock.offset` or an adjustable test clock for deterministic expiration tests. If testing an external system where clock injection is impossible, separate that test tier and use token fixtures with `exp` far enough from the current time to avoid boundary races.
 
-### 10.3. Tưởng VirtualTimeScheduler thay System.currentTimeMillis
+### 10.3. Thinking VirtualTimeScheduler Replaces System.currentTimeMillis
 
-`StepVerifier.withVirtualTime` không tự thay `System.currentTimeMillis()`, `Instant.now()`, `Clock.systemUTC()` hoặc đồng hồ của OAuth2 Authorization Server ngoài process. Nếu code dùng các hàm đó, virtual time sẽ không giúp “token quá hạn”.
+`StepVerifier.withVirtualTime` does not replace `System.currentTimeMillis()`, `Instant.now()`, `Clock.systemUTC()`, or an out-of-process OAuth2 Authorization Server's clock. If code uses those calls, virtual time will not make a token expire.
 
-Nếu service tự tính TTL bằng `Instant.now()`, thiết kế lại để inject `Clock`. Không dùng monkey-patch global time API hoặc ép clock mutable dùng chung cho các test chạy song song.
+If a service computes TTLs via `Instant.now()`, refactor it to inject `Clock`. Never monkey-patch global time APIs or force a shared mutable clock across parallel tests.
 
-### 10.4. Đổi default scheduler trong test khác
+### 10.4. Mutating Default Schedulers in Other Tests
 
-`VirtualTimeScheduler` và Scheduler factory có yếu tố chia sẻ trạng thái trong quá trình dùng test. Nếu nhiều test phụ thuộc virtual scheduler toàn cục chạy song song hoặc tự gọi `Schedulers.resetFactory()` không đúng lúc, test có thể ảnh hưởng lẫn nhau.
+`VirtualTimeScheduler` and `Schedulers` factories carry shared state during test runs. If multiple tests relying on global virtual schedulers run in parallel or call `Schedulers.resetFactory()` at the wrong time, tests can interfere with one another.
 
-Ưu tiên `StepVerifier.withVirtualTime` và tạo publisher bên trong supplier. Nếu cần điều khiển `VirtualTimeScheduler` trực tiếp, quản lý vòng đời và làm sạch scheduler theo API đang sử dụng; không thay factory global cho toàn test suite khi không cần.
+Prefer `StepVerifier.withVirtualTime` and construct publishers inside the supplier. If controlling `VirtualTimeScheduler` directly, manage its lifecycle and clean up per your version's API; never alter global factories for the entire test suite unnecessarily.
 
-### 10.5. Đem mutator vào integration test rồi kỳ vọng time validator chạy
+### 10.5. Using Mutators in Integration Tests and Expecting Time Validators to Run
 
-`mockJwt()` và `mockOpaqueToken()` tạo authentication giả để test authorization. Chúng không chạy JWT decoder/introspector, bất kể bạn có dùng virtual scheduler hay fixed Clock. Khi muốn thử `exp`, hãy gửi compact Bearer token qua HTTP vào một decoder thật; với opaque token, hãy kiểm tra `active` từ introspection endpoint.
+`mockJwt()` and `mockOpaqueToken()` construct fake authentications for authorization tests. They do not run the JWT decoder/introspector regardless of whether you use virtual schedulers or a fixed Clock. To test `exp`, send a compact Bearer token over HTTP into a real decoder; for opaque tokens, test `active` via an introspection endpoint.
 
-### 10.6. Quên Reactor Context / SecurityContext
+### 10.6. Forgetting Reactor Context / SecurityContext
 
-`ReactiveSecurityContextHolder` lưu thông tin xác thực theo **Reactor Context**. Nó không lấy thời gian từ `Clock` và không được “reset” chỉ vì bạn chuyển virtual time. Một test ghép nhiều request dùng cùng `WebTestClient` nên giữ authentication độc lập:
+`ReactiveSecurityContextHolder` stores authentication in **Reactor Context**. It does not read time from `Clock` and is not "reset" just because you advance virtual time. A test issuing multiple requests with the same `WebTestClient` should keep authentications independent:
 
 ```java
 WebTestClient alice = base.mutateWith(mockUser("alice"));
 WebTestClient bob = base.mutateWith(mockUser("bob"));
 ```
 
-Khi muốn kiểm tra danh tính và thời gian đồng thời, cần assertion **identity** và **time behavior** riêng. Đừng dùng một `SecurityContextHolder` static/ThreadLocal để mô phỏng request reactive.
+When verifying identity and time behavior together, keep separate assertions for **identity** and **time behavior**. Never use a static/ThreadLocal `SecurityContextHolder` to simulate reactive requests.
 
-### 10.7. Quên skew khi so sánh thời điểm cực sát
+### 10.7. Ignoring Skew When Comparing Extremely Tight Timestamps
 
-Test đặt `exp` đúng bằng `now` hoặc cách vài mili-giây rất dễ phụ thuộc cách làm tròn NumericDate, độ chính xác epoch seconds và logic so sánh của validator. Trong bài này, các mốc cố tình cách nhau hàng chục/ hàng trăm giây. Test biên chính xác chỉ nên viết khi contract quy định rõ độ chính xác và skew.
+Tests setting `exp` equal to `now` or a few milliseconds apart easily depend on NumericDate rounding, epoch-second precision, and validator comparison operators. In this lesson, timestamps are deliberately spaced tens or hundreds of seconds apart. Exact boundary tests should only be written when the contract specifies exact precision and skew.
 
-## 11. Chiến lược kết hợp hai loại test
+## 11. Strategy for Combining Both Types of Tests
 
-Một ứng dụng Reactive thực có thể vừa chạy tác vụ chờ/timeout, vừa phải bảo vệ endpoint bằng JWT. Thay vì viết một test dài trộn mọi trách nhiệm, tổ chức thành các lớp:
+A real Reactive application may both run delayed/timeout tasks and protect endpoints with JWTs. Instead of writing one sprawling test mixing every responsibility, organize into layers:
 
-1. **Reactor unit test:** test `Mono.delay`, `Flux.interval`, `timeout`, `retryWhen` với `StepVerifier.withVirtualTime`. Không cần security context hoặc access token.
-2. **JWT validator unit test:** dựng `Jwt` fixture và `JwtTimestampValidator.setClock(Clock.fixed(...))`. Kiểm tra `exp`, `nbf` và skew. Không khẳng định chữ ký đã được xác minh.
-3. **Decoder integration test:** ký token RSA test, sử dụng `NimbusReactiveJwtDecoder` thật với validator sử dụng Clock test. Kiểm tra ký đúng/sai, hết hạn, chưa có hiệu lực và issuer.
-4. **HTTP authorization test:** gửi header Bearer qua `WebTestClient`, kiểm tra `200/401/403` và controller không được gọi khi authentication thất bại.
-5. **OAuth2 provider test (nếu có):** kiểm tra token refresh/client credentials theo clock hoặc fake server; không nhầm thời gian retry HTTP của Reactor với vòng đời token phía Authorization Server.
+1. **Reactor unit tests:** test `Mono.delay`, `Flux.interval`, `timeout`, and `retryWhen` with `StepVerifier.withVirtualTime`. No security context or access token needed.
+2. **JWT validator unit tests:** build `Jwt` fixtures and call `JwtTimestampValidator.setClock(Clock.fixed(...))`. Test `exp`, `nbf`, and skew. Do not claim signatures were verified.
+3. **Decoder integration tests:** sign test RSA tokens, use a real `NimbusReactiveJwtDecoder` with validators wired to the test Clock. Verify valid/invalid signatures, expired, not-yet-valid, and issuer.
+4. **HTTP authorization tests:** send Bearer headers via `WebTestClient`, check `200/401/403`, and verify controllers are not invoked when authentication fails.
+5. **OAuth2 provider tests (if applicable):** test token refresh/client credentials against a clock or fake server; do not confuse Reactor HTTP retry delays with Authorization Server token lifetimes.
 
-Một bảng so sánh giúp khi review PR:
+A comparison table for PR reviews:
 
-| Tên test | Có virtual scheduler? | Có Clock kiểm soát? | Có xác minh JWS? | Phát biểu phù hợp |
+| Test name | Uses virtual scheduler? | Uses controlled Clock? | Verifies JWS? | Valid conclusion |
 | --- | :---: | :---: | :---: | --- |
-| `delayTenMinutesEmitsOnce` | Có | Không | Không | Reactor delay phát tín hiệu đúng |
-| `timeoutAfterFiveMinutes` | Có | Không | Không | Reactor timeout đúng ngưỡng |
-| `jwtExpiredAtFixedInstant` | Không | Có | Không | Timestamp validator từ chối token fixture hết hạn |
-| `jwtSignedButExpiredReturns401` | Không | Có | Có | Decoder và HTTP chain từ chối JWS đã ký nhưng hết hạn |
-| `mockJwtAllowsReader` | Không bắt buộc | Không | Không | Authorization cho authentication giả hoạt động |
-| `opaqueTokenActiveFalseReturns401` | Không bắt buộc | Theo introspector/server | Không áp dụng | Introspection HTTP từ chối token inactive |
+| `delayTenMinutesEmitsOnce` | Yes | No | No | Reactor delay emits on schedule |
+| `timeoutAfterFiveMinutes` | Yes | No | No | Reactor timeout triggers at threshold |
+| `jwtExpiredAtFixedInstant` | No | Yes | No | Timestamp validator rejects expired fixture token |
+| `jwtSignedButExpiredReturns401` | No | Yes | Yes | Decoder and HTTP chain reject signed but expired JWS |
+| `mockJwtAllowsReader` | Optional | No | No | Authorization works for mocked authentication |
+| `opaqueTokenActiveFalseReturns401` | Optional | Per introspector/server | N/A | HTTP introspection rejects inactive token |
 
-Khi đối chiếu kết quả, đặc biệt cần phân biệt **không có cryptographic verification** với **test cryptographic verification có negative cases**.
+When reviewing results, strictly distinguish **tests without cryptographic verification** from **cryptographic verification tests with negative cases**.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-1. Viết `Mono.delay(Duration.ofMinutes(20))` và kiểm thử bằng `StepVerifier.withVirtualTime`. Dùng `expectNoEvent` sau 19 phút rồi `thenAwait` 1 phút, khẳng định tín hiệu đến đúng lúc.
-2. Viết pipeline `Mono.never().timeout(Duration.ofMinutes(3))`. Dùng virtual time để kiểm tra `TimeoutException` mà không chờ ba phút thật.
-3. Dựng một `Jwt` có `exp = T0 + 60 giây`, `nbf = T0 - 60 giây`. Dùng `JwtTimestampValidator(Duration.ZERO)` với `Clock.fixed(T0)` và `Clock.fixed(T0 + 120 giây)`. Khẳng định trước/sau hạn có kết quả khác nhau.
-4. Dùng `StepVerifier.withVirtualTime` đẩy `Mono.delay` hai giờ nhưng **giữ nguyên `Clock.fixed(T0)`** của validator. Giải thích vì sao token vẫn được đánh giá hợp lệ.
-5. Cấu hình `NimbusReactiveJwtDecoder` thật với public key kiểm thử và custom timestamp validator sử dụng Clock cố định. Ký token với private key test, gửi qua `WebTestClient`: token hợp lệ `200`, hết hạn `401`, `nbf` tương lai `401`, scope sai `403` và chữ ký sai `401`.
-6. Thử thay token ở bước 5 bằng `mockJwt()` với `exp` quá khứ. Quan sát test policy có thể vẫn `200` và giải thích vì sao đây không phải kết quả của decoder.
-7. Kiểm tra thiết kế test có ghi rõ timestamp, skew, issuer validator và sự khác biệt giữa scheduler ảo với Clock không.
+1. Write `Mono.delay(Duration.ofMinutes(20))` and test it with `StepVerifier.withVirtualTime`. Use `expectNoEvent` for 19 minutes then `thenAwait` 1 minute, asserting the signal arrives on time.
+2. Write the pipeline `Mono.never().timeout(Duration.ofMinutes(3))`. Use virtual time to assert `TimeoutException` without waiting three real minutes.
+3. Build a `Jwt` with `exp = T0 + 60 seconds` and `nbf = T0 - 60 seconds`. Use `JwtTimestampValidator(Duration.ZERO)` with `Clock.fixed(T0)` and `Clock.fixed(T0 + 120 seconds)`. Verify before/after expiration outcomes differ.
+4. Use `StepVerifier.withVirtualTime` to advance `Mono.delay` by two hours while **keeping `Clock.fixed(T0)` unchanged** on the validator. Explain why the token is still evaluated as valid.
+5. Configure a real `NimbusReactiveJwtDecoder` with a test public key and a custom timestamp validator using a fixed Clock. Sign tokens with the test private key and send them via `WebTestClient`: valid token `200`, expired `401`, future `nbf` `401`, wrong scope `403`, and bad signature `401`.
+6. Replace the token in step 5 with `mockJwt()` using a past `exp`. Observe that the policy test can still return `200` and explain why this is not a decoder result.
+7. Review your test design to confirm timestamp, skew, issuer validator, and the distinction between virtual schedulers and `Clock` are explicitly documented.
 
-**Tiêu chí hoàn thành:** bạn sử dụng `VirtualTimeScheduler` để kiểm thử timer Reactor nhanh và ổn định, nhưng dùng `Clock` kiểm soát để kiểm chứng hiệu lực JWT. Khi cần tuyên bố HTTP Resource Server từ chối token hết hạn, bạn có test **Bearer token đã ký thật**, decoder/validators thật, và negative case `401` — không chỉ một test `StepVerifier.thenAwait(...)` hoặc `mockJwt()` chạy xanh.
+**Completion criteria:** You use `VirtualTimeScheduler` for fast, deterministic Reactor timer tests, and a controlled `Clock` to verify JWT validity. When claiming an HTTP Resource Server rejects expired tokens, you have tests with **real signed Bearer tokens**, real decoders/validators, and `401` negative cases — not merely a passing `StepVerifier.thenAwait(...)` or `mockJwt()` test.
 
-## Tài liệu tham khảo
+## References
 
-- [Project Reactor — Testing / Manipulating Time](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier.withVirtualTime`, `thenAwait` và `expectNoEvent`.
-- [Reactor Test API — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): API cho virtual time và verification.
-- [Spring Security — Reactive OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): `ReactiveJwtDecoder`, JWT validation và scope authorities.
-- [Spring Security — JwtTimestampValidator API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/jwt/JwtTimestampValidator.html): `clockSkew` và `setClock(Clock)`.
-- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOpaqueToken()` và ranh giới của mutator.
-- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` trong test WebFlux.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): NumericDate, `exp`, `nbf` và `iat`.
+- [Project Reactor — Testing / Manipulating Time](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier.withVirtualTime`, `thenAwait`, and `expectNoEvent`.
+- [Reactor Test API — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): API for virtual time and verification.
+- [Spring Security — Reactive OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): `ReactiveJwtDecoder`, JWT validation, and scope authorities.
+- [Spring Security — JwtTimestampValidator API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/jwt/JwtTimestampValidator.html): `clockSkew` and `setClock(Clock)`.
+- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOpaqueToken()`, and mutator boundaries.
+- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` in WebFlux tests.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): NumericDate, `exp`, `nbf`, and `iat`.

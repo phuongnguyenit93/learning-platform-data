@@ -1,76 +1,76 @@
-# Khác biệt JSON phân trang hoặc binding HTTP sau nâng phiên bản
+# Pagination JSON or HTTP binding differences after a version upgrade
 
-## 1. Cùng repository nhưng hợp đồng HTTP vẫn có thể thay đổi
+## 1. The same repository can still have a changed HTTP contract
 
-Trong chương **Lỗi và chẩn đoán** của **SPRING_DATA_COMMONS**, một sự cố sau nâng phiên bản có thể xuất hiện ở lớp web dù truy vấn repository vẫn chạy đúng.
+In the **Errors and diagnostics** chapter of **SPRING_DATA_COMMONS**, a post-upgrade regression can appear at the web layer even while repository queries still run fine.
 
-Ví dụ:
+For example:
 
-- Client không còn tìm thấy totalElements ở vị trí cũ.
-- Cùng page=1 nhưng server trả một nhóm dữ liệu khác.
-- size không còn có giá trị mặc định như trước.
-- Sort được hiểu khác do cách truyền tham số.
-- Một PathVariable không còn chuyển được thành domain object.
-- Response có thêm metadata nội bộ hoặc chuyển sang dạng có liên kết.
+- Clients no longer find `totalElements` at the old path.
+- The same `page=1` makes the server return a different slice of data.
+- `size` no longer has the previous default value.
+- `Sort` is parsed differently due to parameter syntax.
+- A `PathVariable` no longer converts into a domain object.
+- Responses gain extra internal metadata or switch to a linked representation.
 
-Cần tách hai hướng biến đổi:
+Separate the two directions of transformation:
 
 ~~~text
-Request HTTP
+HTTP request
   → Argument resolver / conversion
-    → Pageable, Sort, ID hoặc domain object
-      → Service và repository
-        → Page, Slice hoặc kết quả domain
+    → Pageable, Sort, ID, or domain object
+      → Service and repository
+        → Page, Slice, or domain result
           → Message converter / JSON serialization
-            → Response HTTP
+            → HTTP response
 ~~~
 
-Một thay đổi ở đầu vào không được sửa bằng serializer. Một thay đổi JSON không được sửa bằng cách đổi query nếu query đã trả đúng dữ liệu.
+An input binding change must not be patched in the serializer. A JSON layout change must not be patched by altering queries if queries already return the right data.
 
-Mục tiêu của bài là xác định ranh giới thay đổi, khôi phục hợp đồng cần giữ và kiểm chứng bằng request/response cụ thể.
+The goal of this lesson is to locate the boundary of change, restore the contract to preserve, and verify with concrete requests and responses.
 
-## 2. Phân loại triệu chứng trước khi sửa
+## 2. Classify symptoms before fixing
 
-| Triệu chứng | Tầng cần kiểm tra trước |
+| Symptom | Layer to inspect first |
 | --- | --- |
-| Bản ghi đúng nhưng metadata JSON đổi | Serialization của kết quả phân trang |
-| Cùng URI nhưng khác trang dữ liệu | Binding page, size, sort và quy ước đánh số |
-| Request từng được chấp nhận nay trả lỗi | Conversion, argument resolver, validation |
-| Không tìm thấy field theo đường dẫn JSON cũ | DTO, naming strategy, module hoặc representation |
-| Xuất hiện _links hoặc dạng nhúng khác | HATEOAS và content negotiation |
-| ID URL không chuyển được thành entity | DomainClassConverter, repository discovery, conversion ID |
-| Chỉ một controller khác hành vi | Annotation/default cục bộ hoặc cấu hình resolver |
-| Test slice khác ứng dụng chạy thật | Context, auto-configuration hoặc bean được nạp khác nhau |
+| Records are right, yet JSON metadata changed | Pagination result serialization |
+| Same URI returns a different page of data | Binding of `page`, `size`, `sort`, and numbering convention |
+| Previously accepted request now fails | Conversion, argument resolver, validation |
+| Field missing at old JSON path | DTO, naming strategy, module, or representation |
+| `_links` or a different embedded shape appears | HATEOAS and content negotiation |
+| URL ID fails to convert to entity | `DomainClassConverter`, repository discovery, ID conversion |
+| Only one controller behaves differently | Local annotations/defaults or resolver configuration |
+| Slice test differs from running application | Different context, auto-configuration, or loaded beans |
 
-Không bắt đầu bằng giả định “Spring Data đổi query”. Trước hết so sánh tham số đã bind và đối tượng trả về từ service.
+Do not start by assuming "Spring Data changed the query." First compare the bound parameters and the objects returned by the service.
 
-Một phép chẩn đoán có ích phải trả lời:
+A useful check should answer:
 
 ~~~text
-Request có giống không?
-Giá trị sau binding có giống không?
-Kết quả nghiệp vụ có giống không?
-JSON và media type có giống không?
+Is the request identical?
+Are the post-binding values identical?
+Is the business result identical?
+Are the JSON and media type identical?
 ~~~
 
-## 3. Page là abstraction Java, không tự là schema JSON cố định
+## 3. `Page` is a Java abstraction, not automatically a fixed JSON schema
 
-Page mô tả nội dung phân trang và metadata như số trang, kích thước trang, tổng phần tử và tổng trang. Một implementation như PageImpl còn có cấu trúc cùng các accessor phục vụ API Java.
+`Page` describes paginated content and metadata such as page number, page size, total elements, and total pages. An implementation such as `PageImpl` also has structure and accessors serving a Java API.
 
-Nếu controller trả trực tiếp Page hoặc PageImpl, JSON có thể phụ thuộc:
+If a controller returns `Page` or `PageImpl` directly, the JSON can depend on:
 
-- Implementation thực tế.
-- Phiên bản thư viện.
-- JSON module được đăng ký.
-- Naming strategy, mixin hoặc custom serializer.
-- Cấu hình web và message converter.
-- Cơ chế HATEOAS nếu có.
+- The actual implementation class.
+- The library version.
+- Registered JSON modules.
+- Naming strategy, mixins, or custom serializers.
+- Web and message converter configuration.
+- HATEOAS mechanisms, if present.
 
-Các chi tiết như pageable, sort, first, last hoặc empty không nên mặc định được xem là hợp đồng công khai ổn định chỉ vì chúng từng xuất hiện trong response.
+Details such as `pageable`, `sort`, `first`, `last`, or `empty` should not automatically be treated as a stable public contract just because they once appeared in responses.
 
-### Ví dụ khác vị trí metadata
+### Example of differing metadata placement
 
-Hai response minh họa có thể diễn đạt cùng một kết quả nhưng khác schema:
+Two illustrative responses can express the same result with different schemas:
 
 ~~~json
 {
@@ -94,27 +94,27 @@ Hai response minh họa có thể diễn đạt cùng một kết quả nhưng k
 }
 ~~~
 
-Đây là ví dụ về khác biệt cấu trúc, không phải khẳng định mọi nâng phiên bản đều tự chuyển từ dạng thứ nhất sang dạng thứ hai.
+This illustrates a structural difference, not a claim that every version upgrade automatically switches from the first form to the second.
 
-Nếu client đọc response.totalElements trong khi server trả response.page.totalElements, repository đúng vẫn không ngăn được lỗi phía client.
+If the client reads `response.totalElements` while the server returns `response.page.totalElements`, a working repository still cannot prevent client-side failures.
 
-Đổi thứ tự các field trong JSON object cũng khác với đổi tên hoặc đổi vị trí field. Không dùng so sánh chuỗi JSON thuần để kết luận một thay đổi có ý nghĩa hợp đồng.
+Changing JSON field ordering also differs from renaming or moving fields. Do not use raw JSON string comparisons to decide whether a contract-breaking change occurred.
 
-## 4. Chọn representation phân trang có chủ đích
+## 4. Choose a pagination representation intentionally
 
-Có ba hướng thường gặp:
+There are three common approaches:
 
-| Hướng | Ý nghĩa | Điều cần kiểm soát |
+| Approach | Meaning | What to control |
 | --- | --- | --- |
-| Trả Page trực tiếp | Phụ thuộc cơ chế serialization đang có | Cấu trúc thực tế và độ ổn định của hợp đồng |
-| Dùng representation do Spring Data hỗ trợ | Tách phần response khỏi nhiều chi tiết PageImpl | API có trong phiên bản và cấu hình đang dùng |
-| DTO do ứng dụng sở hữu | Ứng dụng quy định field và quy ước rõ | Mapping, tài liệu và contract test |
+| Returning `Page` directly | Depends on active serialization mechanism | Actual structure and contract stability |
+| Using a Spring Data-supported representation | Decouples responses from many `PageImpl` details | API availability in the active version and configuration |
+| Application-owned DTO | Application explicitly defines fields and conventions | Mapping, documentation, and contract tests |
 
-### Representation DTO của Spring Data
+### Spring Data's DTO representation
 
-Trong những phiên bản có hỗ trợ, Spring Data cung cấp PagedModel ở package org.springframework.data.web và chế độ serialization VIA_DTO.
+In supported versions, Spring Data provides `PagedModel` in package `org.springframework.data.web` and serialization mode `VIA_DTO`.
 
-Một lựa chọn cấu hình có dạng:
+A configuration option looks like:
 
 ~~~java
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
@@ -126,29 +126,29 @@ class DataWebConfiguration {
 }
 ~~~
 
-Cần dùng API có trong phiên bản thực tế của dự án. Không sao chép annotation này vào mọi ứng dụng mà chưa xác định hạ tầng web đang được cấu hình qua cơ chế nào.
+Use the API present in the project's actual version. Do not copy this annotation into every application without checking how web infrastructure is configured.
 
-Khi môi trường đã có auto-configuration, việc thêm cấu hình web tường minh có thể ảnh hưởng những bean hoặc customizer đang được sử dụng. Cần kiểm tra context sau thay đổi.
+When an environment already uses auto-configuration, adding explicit web configuration can affect active beans or customizers. Inspect the context after the change.
 
-Một lựa chọn khác trong phiên bản hỗ trợ là trả PagedModel tường minh:
+Another option in supported versions is returning `PagedModel` explicitly:
 
 ~~~java
 return new org.springframework.data.web.PagedModel<>(page);
 ~~~
 
-Representation này giúp tránh gắn client trực tiếp với nhiều chi tiết nội bộ của PageImpl. Tuy vậy, vẫn cần contract test cho schema mà ứng dụng chọn sử dụng.
+This representation avoids coupling clients directly to many internal details of `PageImpl`. Even so, contract tests are still needed for the schema the application chooses to expose.
 
-### Phân biệt hai PagedModel
+### Distinguish the two `PagedModel` classes
 
-org.springframework.data.web.PagedModel và org.springframework.hateoas.PagedModel không phải cùng một kiểu.
+`org.springframework.data.web.PagedModel` and `org.springframework.hateoas.PagedModel` are not the same type.
 
-Representation HATEOAS có thể kèm link và cấu trúc khác tùy media type cùng assembler. Không thay import chỉ để code biên dịch mà không kiểm tra response.
+HATEOAS representations can include links and different structure depending on media type and assembler. Do not swap imports just to make code compile without inspecting the response.
 
-Cần xem cả Content-Type và Accept. JSON thông thường và HAL không tự là hai response có thể hoán đổi mà client không thay đổi.
+Check both `Content-Type` and `Accept`. Plain JSON and HAL are not interchangeable responses without client changes.
 
-## 5. DTO ứng dụng giúp xác định rõ hợp đồng
+## 5. Application DTOs clarify the contract
 
-Ví dụ ứng dụng chọn một schema gồm content và page:
+Example where the application chooses a schema with `content` and `page`:
 
 ~~~java
 import java.util.List;
@@ -177,21 +177,21 @@ public record PageResponse<T>(
 }
 ~~~
 
-Ví dụ dùng Java 17 và JSON serializer được cấu hình để xử lý record. Contract của ứng dụng cần xác định rõ:
+This example uses Java 17 and a JSON serializer configured for records. The application contract must define clearly:
 
-- number là chỉ số trang nội bộ gốc 0 trong ví dụ.
-- size là kích thước trang, không phải số phần tử thực có trong trang cuối.
-- totalElements là tổng theo điều kiện truy vấn.
-- totalPages là metadata lấy từ Page.
-- content gồm các DTO nghiệp vụ.
+- `number` is the 0-based internal page index in this example.
+- `size` is the requested page size, not the actual element count on the last page.
+- `totalElements` is the total matching the query criteria.
+- `totalPages` is the metadata taken from `Page`.
+- `content` holds the business DTOs.
 
-Nếu API cũ còn cam kết sort, first, last hoặc link, DTO mới phải giữ hoặc thay thế chúng theo kế hoạch tương thích. Đoạn DTO trên không tự giữ mọi field từng có trong PageImpl.
+If an older API also promised `sort`, `first`, `last`, or links, the new DTO must preserve or replace them according to a compatibility plan. The DTO above does not automatically retain every field previously exposed by `PageImpl`.
 
-Cũng không lấy PageResponse có totalElements rồi điền một giá trị giả khi service chỉ trả Slice. Nếu không có tổng số theo hợp đồng, nên có response tương ứng thay vì làm metadata trông đầy đủ nhưng sai.
+Nor should you take a `PageResponse` with `totalElements` and fill in a fake value when the service only returns a `Slice`. If no total exists under the contract, expose a matching response instead of making metadata look complete while wrong.
 
-## 6. Ví dụ controller với ranh giới rõ
+## 6. Controller example with clear boundaries
 
-DTO nghiệp vụ:
+Business DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -203,7 +203,7 @@ public record InvoiceDto(
 }
 ~~~
 
-Service ứng dụng:
+Application service:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -249,82 +249,82 @@ public class InvoiceController {
 }
 ~~~
 
-Controller này tách hai hợp đồng:
+This controller separates two contracts:
 
 ~~~text
-Argument resolver chịu trách nhiệm HTTP → Pageable.
-PageResponse chịu trách nhiệm Page → response công khai.
+Argument resolver is responsible for HTTP → Pageable.
+PageResponse is responsible for Page → public response.
 ~~~
 
-Tuy vậy, annotation mặc định không thay thế toàn bộ cấu hình resolver, giới hạn kích thước trang hoặc quy tắc validation của sản phẩm. Các phần đó vẫn phải được xác định và kiểm thử.
+Even so, default annotations do not replace full resolver configuration, page-size caps, or product validation rules. Those parts must still be specified and tested.
 
-## 7. Binding Pageable: cùng chuỗi page có thể mang nghĩa khác
+## 7. `Pageable` binding: the same `page` string can mean different things
 
-Hạ tầng Spring Data Web thường sử dụng các tham số như page, size và sort theo cấu hình tương ứng. Tên tham số, prefix, delimiter, fallback và giới hạn có thể được tùy chỉnh.
+Spring Data Web infrastructure typically uses parameters such as `page`, `size`, and `sort` according to configuration. Parameter names, prefixes, delimiters, fallbacks, and limits can all be customized.
 
-Một khác biệt dễ gây lỗi là quy ước đánh số từ 0 hay từ 1.
+A common source of errors is 0-based vs. 1-based numbering conventions.
 
-### Đầu vào gốc 0
+### 0-based input
 
 ~~~text
 HTTP page=0 → Pageable.getPageNumber() = 0.
 HTTP page=1 → Pageable.getPageNumber() = 1.
 ~~~
 
-### Đầu vào gốc 1 khi được cấu hình như vậy
+### 1-based input when configured that way
 
 ~~~text
 HTTP page=1 → Pageable.getPageNumber() = 0.
 HTTP page=2 → Pageable.getPageNumber() = 1.
 ~~~
 
-Quy ước đầu vào không tự làm Page đổi cách đánh số nội bộ. Nếu response muốn dùng số trang gốc 1, adapter response phải thực hiện chuyển đổi theo hợp đồng và kiểm tra tránh cộng hai lần.
+Input convention does not automatically change `Page`'s internal numbering. If the response wants 1-based page numbers, the response adapter must convert per contract and verify it does not add 1 twice.
 
-### Dấu hiệu sau nâng phiên bản
+### Post-upgrade symptom
 
-Trước đây ứng dụng có customizer bật one-indexed input. Sau nâng phiên bản, customizer không còn được nạp do thay đổi context hoặc cách cấu hình.
+Previously the application had a customizer enabling one-indexed input. After upgrading, the customizer is no longer loaded due to context or configuration changes.
 
-Cùng page=1 có thể chuyển từ trang đầu sang trang thứ hai. JSON serialization có thể không hề thay đổi.
+The same `page=1` can shift from the first page to the second page. JSON serialization may not have changed at all.
 
-Cách kiểm tra là quan sát Pageable sau binding, không chỉ nhìn URI và response cuối.
+The check is to inspect `Pageable` after binding, not only the URI and final response.
 
-Không mặc định mọi thay đổi số trang là do một default mới của framework. Có thể cấu hình cũ đã không còn có hiệu lực.
+Do not assume every page-numbering shift comes from a new framework default. An old configuration may simply no longer be active.
 
-## 8. Default, fallback, max size và input không hợp lệ
+## 8. Defaults, fallbacks, max size, and invalid input
 
-Có nhiều nguồn cấu hình cùng ảnh hưởng Pageable:
+Multiple configuration sources can affect `Pageable` at once:
 
-- Annotation như PageableDefault tại method.
-- Fallback của resolver.
-- Tên và prefix tham số.
-- Cấu hình one-indexed.
-- Giới hạn page size.
-- Bean customizer.
-- Cơ chế auto-configuration.
-- Resolver tùy biến.
+- Method-level annotations such as `PageableDefault`.
+- Resolver fallbacks.
+- Parameter names and prefixes.
+- One-indexed configuration.
+- Page size limits.
+- Customizer beans.
+- Auto-configuration mechanisms.
+- Custom resolvers.
 
-Cần biết nguồn nào đang có hiệu lực cho đúng controller.
+Know which source takes effect for the specific controller.
 
-| Request | Câu hỏi cần xác định |
+| Request | Question to answer |
 | --- | --- |
-| Không truyền page và size | Giá trị mặc định thực tế là gì? |
-| Chỉ truyền size | Page và sort lấy từ đâu? |
-| size vượt giới hạn | Bị giới hạn, dùng fallback hay trả lỗi theo chính sách nào? |
-| page âm hoặc không phải số | Resolver xử lý và ứng dụng trả status gì? |
-| size bằng 0 | Có hợp lệ không, ai kiểm tra? |
-| Có nhiều Pageable | Tên tham số được phân biệt ra sao? |
+| Neither `page` nor `size` passed | What are the actual defaults? |
+| Only `size` passed | Where do `page` and `sort` come from? |
+| `size` exceeds limit | Is it capped, fallen back, or rejected per policy? |
+| Negative or non-numeric `page` | How does the resolver handle it and what status does the app return? |
+| `size` equals `0` | Is it valid, and what validates it? |
+| Multiple `Pageable` parameters | How are parameter names disambiguated? |
 
-Không giả định mọi input không hợp lệ đều tự trả HTTP 400. Resolver và validation có thể chuẩn hóa, fallback hoặc từ chối theo cấu hình.
+Do not assume every invalid input automatically returns HTTP 400. Resolvers and validation may normalize, fall back, or reject depending on configuration.
 
-Nếu API yêu cầu từ chối rõ một miền giá trị, cần thiết kế kiểm tra ở ranh giới HTTP phù hợp. Một giới hạn nội bộ của resolver không tự đồng nghĩa với schema lỗi mà client mong đợi.
+If the API requires explicitly rejecting a value range, design checks at the right HTTP boundary. An internal resolver cap does not automatically equate to the error schema clients expect.
 
-### Tránh kiểm thử nhầm đường binding
+### Avoid testing the wrong binding path
 
-Một method nhận RequestParam int page dùng đường conversion khác một method nhận Pageable. Kết quả của một test không tự đại diện cho method còn lại.
+A method taking `RequestParam int page` uses a different conversion path from a method taking `Pageable`. A test result on one does not represent the other.
 
-## 9. Binding Sort cần giữ đúng cấu trúc tham số
+## 9. `Sort` binding requires preserving parameter structure
 
-Một request minh họa:
+An illustrative request:
 
 ~~~text
 /invoices?tenantId=t-1&page=0&size=20
@@ -332,26 +332,26 @@ Một request minh họa:
 &sort=id,asc
 ~~~
 
-Trong cấu hình hỗ trợ cú pháp đó, mỗi sort parameter biểu đạt một tiêu chí. Không coi mọi cách gộp nhiều property và direction thành một chuỗi đều tương đương.
+In configurations supporting that syntax, each `sort` parameter expresses one criterion. Do not treat every way of merging multiple properties and directions into one string as equivalent.
 
-Cần kiểm tra:
+Check:
 
-- Property nhận được.
-- Direction của từng property.
-- Thứ tự các Sort.Order.
-- Delimiter và tên tham số.
-- Default sort khi không có sort request.
-- Hành vi khi có sort request tường minh.
+- Received property name.
+- Direction of each property.
+- Order of `Sort.Order` entries.
+- Delimiter and parameter name.
+- Default sort when no `sort` request parameter is sent.
+- Behavior when an explicit `sort` request parameter is present.
 
-Ví dụ ứng dụng đổi tên field JSON từ createdAt sang created_at không tự làm repository hiểu created_at là domain property hợp lệ.
+For instance, renaming a JSON field from `createdAt` to `created_at` does not make the repository understand `created_at` as a valid domain property.
 
-Tên sort công khai và property domain cần có hợp đồng rõ. Nếu API dùng alias, lớp chuyển đổi phải thực hiện mapping đó thay vì trông chờ serializer đổi tên ngược cho resolver.
+Public sort names and domain properties need a clear contract. If the API uses aliases, a translation layer must perform that mapping rather than expecting the serializer to rename parameters backward for the resolver.
 
-Query tường minh hoặc native query còn có quy tắc sort riêng theo module. Phải kiểm tra đường query thật sau khi HTTP binding đã đúng.
+Explicit queries or native queries also have module-specific sorting rules. Test the real query path once HTTP binding is right.
 
-## 10. Nhiều Pageable và qualifier
+## 10. Multiple `Pageable` parameters and qualifiers
 
-Nếu controller nhận nhiều bộ tham số phân trang, qualifier có thể được dùng để phân biệt:
+If a controller accepts multiple sets of pagination parameters, qualifiers can distinguish them:
 
 ~~~java
 public Response list(
@@ -361,7 +361,7 @@ public Response list(
 }
 ~~~
 
-Qualifier ở đây là annotation của Spring beans. Với cấu hình delimiter tương ứng, tên tham số có thể có dạng:
+`Qualifier` here is Spring beans' annotation. With a matching delimiter configuration, parameter names can take the form:
 
 ~~~text
 invoices_page
@@ -370,17 +370,17 @@ customers_page
 customers_size
 ~~~
 
-Tên thực tế phụ thuộc cấu hình. Không suy ra prefix hoặc delimiter chỉ từ một ví dụ.
+Exact names depend on configuration. Do not infer prefixes or delimiters from a single example alone.
 
-Sau nâng phiên bản, nếu một custom resolver không còn được đăng ký, các tham số prefixed có thể không còn được xử lý như trước hoặc fallback xuất hiện. Test cần gửi đúng request nhiều bộ tham số và kiểm tra riêng từng Pageable.
+After an upgrade, if a custom resolver is no longer registered, prefixed parameters may stop being processed as before or fall back to defaults. Tests must send requests with multiple parameter sets and inspect each `Pageable` separately.
 
-Cũng cần dùng cơ chế resolver/customizer đúng với stack MVC hoặc WebFlux của ứng dụng. Một cấu hình cho MVC không tự tác động đến resolver reactive.
+Also use the resolver/customizer mechanism matching the application's MVC or WebFlux stack. An MVC configuration does not automatically affect reactive resolvers.
 
-## 11. DomainClassConverter là một đường binding khác
+## 11. `DomainClassConverter` is another binding path
 
-Spring Data Web có thể hỗ trợ chuyển một giá trị URL thành domain object khi được bật và có repository phù hợp.
+Spring Data Web can convert a URL value into a domain object when enabled and backed by a suitable repository.
 
-Ví dụ:
+For example:
 
 ~~~java
 @GetMapping("/{id}")
@@ -390,93 +390,93 @@ public InvoiceDto detail(
 }
 ~~~
 
-Đường xử lý có thể gồm:
+The processing path can include:
 
 ~~~text
-Chuỗi ID trong URL
-  → Conversion sang kiểu ID
-    → Repository tìm đối tượng
-      → Bind vào tham số controller
+ID string in URL
+  → Conversion to ID type
+    → Repository looks up object
+      → Bind to controller parameter
 ~~~
 
-Nếu đường này thay đổi sau nâng phiên bản, cần kiểm tra:
+If this path changes after an upgrade, check:
 
-- Hạ tầng web support có được nạp không.
-- Repository có được phát hiện và đủ điều kiện cho cơ chế conversion không.
-- Conversion String sang kiểu ID.
-- Domain và kiểu ID của repository.
-- Resolver cùng exception handler đang được dùng.
-- Bản ghi có tồn tại hay không.
+- Is web support infrastructure loaded?
+- Is the repository discovered and eligible for the conversion mechanism?
+- Conversion from `String` to the ID type.
+- Domain and ID types of the repository.
+- Active resolver and exception handler.
+- Whether the record actually exists.
 
-Trong cơ chế discovery này, repository CRUD phù hợp là một yếu tố cần kiểm tra; một interface chỉ mang tên Repository không tự bảo đảm mọi tích hợp conversion đều có hiệu lực.
+In this discovery mechanism, a matching CRUD repository is one factor to verify; an interface merely extending `Repository` does not guarantee every conversion integration applies.
 
-### Phân biệt ID sai định dạng với không có bản ghi
+### Distinguish malformed IDs from missing records
 
-Hai tình huống này khác nhau:
+These two situations differ:
 
 ~~~text
-ID không chuyển được sang kiểu cần thiết.
-ID hợp lệ nhưng không tìm thấy entity.
+ID cannot be converted to the required type.
+ID is valid, yet no entity was found.
 ~~~
 
-Status và body lỗi thực tế còn phụ thuộc resolver cùng cách ứng dụng xử lý. Không mặc định mọi trường hợp đều tự trở thành cùng một 404.
+Actual status codes and error bodies depend on the resolver and application error handling. Do not assume both cases automatically turn into the exact same 404.
 
-Nếu cần kiểm soát rõ hợp đồng, có thể nhận ID tường minh rồi để service xử lý tìm kiếm và lỗi theo quy tắc ứng dụng.
+If strict control over the contract is needed, accept the ID explicitly and let the service handle lookup and errors per application rules.
 
-Việc đổi sang cách này là thay đổi thiết kế binding, không phải một cách sửa JSON phân trang.
+Switching to explicit IDs is a binding design change, not a pagination JSON fix.
 
-## 12. Quy trình chẩn đoán trước và sau nâng phiên bản
+## 12. Diagnostic workflow before and after an upgrade
 
-### Bước 1: Cố định request và dữ liệu
+### Step 1: Fix the request and data
 
-Giữ cùng URI, query parameters, header Accept và dữ liệu có thứ tự xác định. Nếu dữ liệu thay đổi, không thể quy mọi khác biệt nội dung cho binding.
+Keep the exact URI, query parameters, `Accept` header, and deterministically ordered data. If data changes, you cannot attribute content differences solely to binding.
 
-### Bước 2: Ghi nhận response cũ và mới
+### Step 2: Record old and new responses
 
-So sánh:
+Compare:
 
 ~~~text
 HTTP status.
 Content-Type.
-Cấu trúc JSON và kiểu dữ liệu.
-Đường dẫn metadata.
-Số phần tử và ID trong content.
-Link hoặc cấu trúc nhúng nếu có.
+JSON structure and data types.
+Metadata paths.
+Element counts and IDs inside content.
+Links or embedded structures, if any.
 ~~~
 
-Không chỉ so sánh nội dung content rồi bỏ qua metadata mà client đang dùng.
+Do not compare only `content` items while ignoring metadata consumed by clients.
 
-### Bước 3: Quan sát giá trị đã bind
+### Step 3: Inspect bound values
 
-Kiểm tra pageNumber, pageSize và từng Sort.Order ngay tại ranh giới service.
+Check `pageNumber`, `pageSize`, and each `Sort.Order` right at the service boundary.
 
-Nếu chúng đã khác, tập trung vào resolver/configuration trước khi sửa query.
+If those already differ, focus on resolvers/configuration before touching queries.
 
-### Bước 4: So sánh kết quả service trước serialization
+### Step 4: Compare service output before serialization
 
-Nếu Page đã có đúng nội dung, tổng số và số trang, nhưng HTTP JSON khác, tập trung vào DTO/serializer/module/media type.
+If `Page` already has the right content, total elements, and page count, yet HTTP JSON differs, focus on DTOs, serializers, modules, and media types.
 
-Nếu service đã nhận sai Pageable hoặc trả sai dữ liệu, serializer không phải nguồn gốc.
+If the service already received the wrong `Pageable` or returned wrong data, the serializer is not the root cause.
 
-### Bước 5: Kiểm tra cấu hình hiệu lực
+### Step 5: Check active configuration
 
-Đối chiếu phiên bản và cách nạp Spring Data Web, JSON module, ObjectMapper, HATEOAS cùng customizer.
+Verify versions and loading of Spring Data Web, JSON modules, `ObjectMapper`, HATEOAS, and customizers.
 
-Một ObjectMapper tự tạo có thể khác bean được auto-configure. Một cấu hình thủ công có thể khiến cấu hình tự động không còn áp dụng như trước.
+A manually constructed `ObjectMapper` can differ from an auto-configured bean. Manual configuration can also cause auto-configuration to back off compared to before.
 
-### Bước 6: Chọn hợp đồng cần giữ
+### Step 6: Decide the contract to preserve
 
-Quyết định giữ schema cũ, dùng representation mới hay cung cấp một version API khác. Không để client tự đoán từ implementation nội bộ.
+Decide whether to preserve the old schema, adopt the new representation, or offer a new API version. Do not leave clients guessing from internal implementations.
 
-### Bước 7: Thêm test cho đúng ranh giới thay đổi
+### Step 7: Add tests at the exact boundary of change
 
-Giữ test HTTP với context phản ánh cấu hình thật, đồng thời dùng integration test repository khi cần xác minh phần truy vấn.
+Keep HTTP tests with a context reflecting real configuration, alongside repository integration tests when query verification is needed.
 
-## 13. Kiểm thử binding và JSON trong cùng request
+## 13. Test binding and JSON in the same request
 
-Ví dụ sau giả định một môi trường MVC test đã có MockMvc, controller thật, cấu hình web/JSON cần kiểm tra và một InvoiceQueryService mock được đăng ký bằng cơ chế phù hợp với phiên bản dự án.
+The following example assumes an MVC test environment with `MockMvc`, the real controller, the web/JSON configuration under test, and a mocked `InvoiceQueryService` registered via a mechanism appropriate for the project version.
 
-Service được mock để cô lập hợp đồng HTTP; test này không chứng minh query database.
+The service is mocked to isolate the HTTP contract; this test does not verify database queries.
 
 ~~~java
 @Test
@@ -522,76 +522,76 @@ void bindsPageAndSortAndReturnsTheChosenSchema() throws Exception {
 }
 ~~~
 
-Đoạn test dùng JUnit Jupiter, Mockito, AssertJ và các API MockMvc tương ứng. Cấu hình minh họa mong đợi input gốc 0; nếu sản phẩm dùng input gốc 1 thì request và assertion phải đổi theo hợp đồng đó.
+This test uses JUnit Jupiter, Mockito, AssertJ, and corresponding `MockMvc` APIs. The illustrative setup expects 0-based input; if the product uses 1-based input, adjust both the request and assertions to match that contract.
 
-Assertion service argument giúp phát hiện binding sai ngay cả khi response tình cờ trông hợp lệ.
+Asserting the service argument catches binding bugs even when the response happens to look right.
 
-Không dựng test controller bằng một bộ resolver mặc định khác ứng dụng rồi coi đó là bằng chứng cấu hình production đúng.
+Do not build a controller test using default resolvers different from the application and treat it as proof that production configuration is valid.
 
-## 14. Ma trận contract test nên giữ khi nâng phiên bản
+## 14. Contract test matrix to maintain across upgrades
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to verify |
 | --- | --- |
-| Không có page/size/sort | Default và fallback |
-| Trang đầu tường minh | Quy ước gốc 0 hoặc gốc 1 |
-| Trang tiếp theo | Chuyển đổi không lệch một trang |
-| Trang cuối chưa đầy | size khác số phần tử content theo định nghĩa |
-| Không có kết quả | Schema metadata đúng hợp đồng |
-| Trang ngoài dữ liệu | Status, content và metadata theo chính sách |
-| Nhiều sort parameter | Property, direction và thứ tự |
-| Size vượt giới hạn | Chuẩn hóa hoặc lỗi đúng quy tắc |
-| Input sai kiểu | Status và schema lỗi |
-| Nhiều Pageable | Prefix/qualifier đúng |
-| Accept khác nhau | Representation và Content-Type |
-| DomainClassConverter | ID sai định dạng và entity không tồn tại |
-| JSON naming/module tùy chỉnh | Field không đổi ngoài chủ đích |
+| No `page`/`size`/`sort` | Defaults and fallbacks |
+| Explicit first page | 0-based or 1-based convention |
+| Next page | Conversion without off-by-one shift |
+| Partial last page | `size` differs from `content` element count by definition |
+| Empty results | Metadata schema matches contract |
+| Out-of-range page | Status, content, and metadata per policy |
+| Multiple `sort` parameters | Properties, directions, and order |
+| `size` exceeding limit | Capped or rejected per rules |
+| Invalid input type | Status and error schema |
+| Multiple `Pageable`s | Correct prefix/qualifier |
+| Different `Accept` headers | Representation and `Content-Type` |
+| `DomainClassConverter` | Malformed ID vs. nonexistent entity |
+| Custom JSON naming/modules | Fields unchanged unintentionally |
 
-JSONPath hoặc so sánh cấu trúc thường phù hợp hơn việc khóa thứ tự field trong chuỗi JSON object.
+JSONPath or structural assertions are usually better than locking field ordering in raw JSON strings.
 
-Nếu dùng snapshot response, fixture phải ổn định và snapshot cần được đánh giá theo thay đổi hợp đồng. Không tự cập nhật toàn bộ snapshot chỉ để test xanh.
+If using response snapshots, keep fixtures stable and review snapshot diffs against intentional contract changes. Never blindly regenerate all snapshots just to turn tests green.
 
-## 15. Chọn cách khắc phục theo tầng
+## 15. Choose fixes by layer
 
-| Nguyên nhân | Hướng xử lý |
+| Cause | Handling direction |
 | --- | --- |
-| JSON phụ thuộc PageImpl thay đổi | Chọn representation/DTO rõ và kiểm thử |
-| Client cần đường dẫn metadata cũ | Giữ adapter tương thích hoặc thay client theo kế hoạch |
-| One-indexed configuration mất hiệu lực | Khôi phục đúng resolver/customizer và test |
-| Fallback/default khác | Cấu hình tường minh ở phạm vi phù hợp |
-| Sort request không đúng cú pháp | Sửa contract tham số và test nhiều tiêu chí |
-| Naming JSON bị dùng nhầm làm property sort | Mapping alias HTTP sang domain rõ ràng |
-| HATEOAS hoặc media type khác | Chọn representation và content negotiation có chủ đích |
-| ObjectMapper khác cấu hình dự kiến | Đồng bộ module/serializer với bean thật được sử dụng |
-| DomainClassConverter không hoạt động | Sửa web support, discovery hoặc nhận ID tường minh |
-| Test context khác ứng dụng | Nạp cấu hình đúng ranh giới cần chứng minh |
+| JSON changed due to `PageImpl` changes | Choose an explicit representation/DTO and test it |
+| Client expects old metadata path | Keep a compatibility adapter or migrate clients per plan |
+| One-indexed config lost effect | Restore the right resolver/customizer and test |
+| Different fallback/default | Configure explicitly in the proper scope |
+| Invalid `sort` parameter syntax | Fix parameter contract and test multiple criteria |
+| JSON naming used mistakenly as sort property | Map HTTP aliases to domain properties explicitly |
+| Different HATEOAS or media type | Configure representation and content negotiation intentionally |
+| `ObjectMapper` differs from expected config | Align modules/serializers with the real bean in use |
+| `DomainClassConverter` stopped working | Fix web support, discovery, or accept explicit IDs |
+| Test context differs from application | Load configuration matching the boundary being verified |
 
-Không đổi query lookup strategy, entity mapping hoặc index nếu bằng chứng cho thấy thay đổi nằm hoàn toàn ở HTTP serialization.
+Do not alter query lookup strategy, entity mapping, or indexes if evidence shows the change lies purely in HTTP serialization.
 
-Không bật một serializer hoặc annotation toàn cục chỉ để sửa một endpoint mà chưa xem tác động đến các endpoint còn lại cùng dùng Page.
+Do not enable a global serializer or annotation just to fix one endpoint without reviewing its impact on other endpoints also returning `Page`.
 
-## 16. Những kết luận cần tránh
+## 16. Conclusions to avoid
 
-- “Nâng Spring Data thì mọi response Page đều tự đổi sang cùng một dạng.”
-- “Bật input gốc 1 thì JSON number cũng tự thành gốc 1.”
-- “PageableDefault bảo đảm mọi input sai đều bị từ chối.”
-- “Tên field JSON luôn dùng được làm property Sort.”
-- “Hai PagedModel cùng tên là cùng một representation.”
-- “Repository test xanh thì binding HTTP cũng đúng.”
-- “MockMvc test với service mock chứng minh database đã phân trang đúng.”
-- “Domain object không bind được thì chắc chắn bản ghi không tồn tại.”
-- “Chỉ khác thứ tự field JSON là schema đã thay đổi.”
+- "Upgrading Spring Data automatically changes every `Page` response to the same shape."
+- "Enabling 1-based input automatically makes JSON `number` 1-based too."
+- "`PageableDefault` guarantees every invalid input is rejected."
+- "JSON field names can always be used as `Sort` properties."
+- "Two `PagedModel` classes with the same simple name are the same representation."
+- "Green repository tests mean HTTP binding is also right."
+- "`MockMvc` tests with a mocked service prove the database paginated properly."
+- "If a domain object fails to bind, the record definitely does not exist."
+- "A different field order in JSON means the schema changed."
 
-Cần kết luận từ request, giá trị sau binding, kết quả nghiệp vụ và response thực tế của cấu hình đang chạy.
+Draw conclusions from the actual request, post-binding values, business results, and responses produced by the running configuration.
 
-## 17. Bài tập áp dụng
+## 17. Practice exercises
 
-1. Ghi lại một request phân trang gồm page, size và hai tiêu chí sort.
-2. Kiểm tra Pageable mà service nhận được trước và sau một thay đổi cấu hình.
-3. Chọn một schema response rõ, xác định quy ước số trang đầu vào và đầu ra.
-4. Viết test metadata JSON thay vì dựa vào chi tiết PageImpl.
-5. Kiểm tra trường hợp không truyền tham số, input sai và size vượt giới hạn.
-6. Nếu dùng HATEOAS, kiểm tra Accept và Content-Type tương ứng.
-7. Nếu dùng domain binding, phân biệt ID sai định dạng với entity không tồn tại.
-8. Mô tả cách giữ tương thích cho client đang dùng hợp đồng cũ.
+1. Capture a pagination request containing `page`, `size`, and two sort criteria.
+2. Inspect the `Pageable` received by the service before and after a configuration change.
+3. Choose an explicit response schema and define both input and output page numbering conventions.
+4. Write JSON metadata tests rather than relying on `PageImpl` internals.
+5. Test missing parameters, invalid inputs, and sizes exceeding limits.
+6. If using HATEOAS, test corresponding `Accept` and `Content-Type` headers.
+7. If using domain binding, distinguish malformed IDs from nonexistent entities.
+8. Describe how to maintain compatibility for clients using the old contract.
 
-Chẩn đoán thay đổi sau nâng phiên bản cần theo dõi riêng hai chiều HTTP vào và JSON ra. Khi binding, representation và hợp đồng công khai được xác định rõ, có thể sửa đúng tầng và ngăn lỗi lặp lại bằng contract test.
+Diagnosing post-upgrade changes requires tracking inbound HTTP binding and outbound JSON serialization separately. Once binding, representation, and public contracts are clearly defined, you can fix the exact layer and prevent regressions with contract tests.

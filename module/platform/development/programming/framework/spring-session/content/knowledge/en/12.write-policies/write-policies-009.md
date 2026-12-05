@@ -1,27 +1,27 @@
-# Ảnh hưởng của save mode đến ghi đè giữa các yêu cầu đồng thời
+# How Save Mode Affects Overwrites Between Concurrent Requests
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session cho phép nhiều request cùng sử dụng một session, kể cả khi các request được xử lý trên những instance Spring khác nhau. Mỗi request có thể tải một bản trạng thái session, đọc thuộc tính, thay đổi dữ liệu rồi lưu lại. Khi hai request chồng lấn, cả hai có thể ghi các snapshot khác nhau của cùng session. Nếu không hiểu cách repository chọn thuộc tính để lưu, một request có thể vô tình ghi đè thay đổi mà request kia vừa thực hiện.
+Spring Session allows multiple requests to share a session, even when requests are handled on different Spring instances. Each request can load a copy of the session state, read attributes, modify data, and save it back. When two requests overlap, both can write different snapshots of the same session. Without understanding how the repository selects attributes to save, one request can accidentally overwrite changes just made by the other.
 
-Spring Session cung cấp `SaveMode` để xác định thuộc tính nào được đưa vào quá trình lưu session. Save mode ảnh hưởng đến phạm vi dữ liệu có thể bị ghi đè, nhưng không tự giải quyết xung đột khi hai request cùng sửa một thuộc tính.
+Spring Session provides `SaveMode` to determine which attributes are included during session saving. Save mode affects the scope of data that can be overwritten, but does not by itself resolve conflicts when two requests modify the same attribute.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao các request đồng thời có thể giữ những snapshot session khác nhau.
-- Phân biệt `SaveMode.ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE` và `ALWAYS`.
-- Dự đoán nguy cơ ghi đè khi các request sửa thuộc tính khác nhau hoặc cùng một thuộc tính.
-- Hiểu quan hệ giữa save mode và flush mode.
-- Viết code cập nhật session rõ ràng bằng `setAttribute` và `removeAttribute`.
-- Chọn nơi lưu phù hợp cho bộ đếm và dữ liệu nghiệp vụ cần cập nhật nguyên tử.
-- Thiết kế optimistic locking, atomic operation hoặc distributed lock khi cần.
-- Kiểm thử race condition trên Redis/JDBC bằng cùng Session ID.
+- Explain why concurrent requests can hold different session snapshots.
+- Distinguish `SaveMode.ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, and `ALWAYS`.
+- Predict overwrite risks when requests modify different attributes versus the same attribute.
+- Understand the relationship between save mode and flush mode.
+- Write explicit session update code using `setAttribute` and `removeAttribute`.
+- Choose the right store for counters and business data requiring atomic updates.
+- Design optimistic locking, atomic operations, or distributed locks when needed.
+- Test race conditions on Redis/JDBC using the same Session ID.
 
-## 1. Vì sao request đồng thời có thể ghi đè session?
+## 1. Why Concurrent Requests Can Overwrite a Session
 
-Một session thường được truy cập qua nhiều request. Người dùng có thể mở nhiều tab, trình duyệt gửi request nền, frontend gọi nhiều API song song hoặc load balancer chuyển request đến nhiều instance.
+A single session is often accessed across multiple requests. A user may open multiple tabs, a browser may send background requests, a frontend may invoke parallel APIs, or a load balancer may route requests across multiple instances.
 
-Giả sử session chứa:
+Suppose a session holds:
 
 ~~~text
 cart = { itemCount: 1 }
@@ -29,16 +29,16 @@ theme = "light"
 locale = "vi"
 ~~~
 
-Hai request A và B cùng mang một Session ID. Chúng có thể tải session gần như cùng thời điểm:
+Two requests A and B carry the same Session ID. They may load the session at nearly the same moment:
 
-- A tải snapshot S0.
-- B tải snapshot S0.
-- A đổi giỏ hàng rồi lưu.
-- B đổi theme rồi lưu.
+- A loads snapshot S0.
+- B loads snapshot S0.
+- A updates the cart and saves.
+- B changes the theme and saves.
 
-Mỗi request làm việc trên trạng thái mà nó đã tải. B không tự động nhận được thay đổi mới nhất mà A vừa ghi. Nếu B lưu toàn bộ snapshot S0 đã sửa, dữ liệu giỏ hàng mới của A có thể bị ghi đè.
+Each request operates on the state it loaded. B does not automatically receive the latest change A just wrote. If B saves the entire modified snapshot S0, A's new cart data can be overwritten.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -48,64 +48,64 @@ sequenceDiagram
 
     A->>R: Load session S0
     B->>R: Load session S0
-    Note over A,B: Hai request giữ hai snapshot riêng
+    Note over A,B: Two requests hold two separate snapshots
     A->>A: Update cart
     B->>B: Update theme
     A->>R: Save session
-    R-->>A: Cart đã cập nhật
+    R-->>A: Cart updated
     B->>R: Save session snapshot
-    R-->>B: Theme đã cập nhật
-    Note over R: Nếu B ghi cả snapshot cũ,<br/>cart của A có thể bị ghi đè
+    R-->>B: Theme updated
+    Note over R: If B writes the entire old snapshot,<br/>A's cart may be overwritten
 ~~~
 
-Đây là dạng lost update: một thay đổi đã được lưu nhưng bị một lần ghi khác dựa trên dữ liệu cũ thay thế.
+This is a form of lost update: a change that was already saved is replaced by another write based on stale data.
 
-Tình huống này có thể xảy ra trong một JVM và cũng có thể xảy ra giữa nhiều instance. Redis hoặc JDBC là kho chia sẻ, nhưng việc dùng chung kho dữ liệu không tự biến các thao tác đọc-sửa-ghi thành một transaction nguyên tử.
+This can happen within a single JVM as well as across multiple instances. Redis or JDBC is a shared store, yet sharing a data store does not automatically turn read-modify-write operations into an atomic transaction.
 
-## 2. SaveMode điều khiển điều gì?
+## 2. What Does SaveMode Control?
 
-`SaveMode` xác định tập thuộc tính session được đưa vào quá trình lưu khi session được save. Nó ảnh hưởng đến phạm vi ghi dữ liệu và do đó ảnh hưởng đến khả năng một request ghi đè thuộc tính do request khác cập nhật.
+`SaveMode` determines the set of session attributes included when saving a session. It affects write scope and therefore affects the likelihood of one request overwriting attributes updated by another request.
 
-Ba chế độ phổ biến:
+The three common modes:
 
-| Save mode | Thuộc tính được đưa vào lần lưu | Đặc điểm |
+| Save mode | Attributes included in the save | Characteristics |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Thuộc tính được đặt qua `setAttribute` trong request hiện tại; các thay đổi thuộc tính được repository theo dõi | Giảm việc ghi lại những thuộc tính chỉ được đọc hoặc không thay đổi |
-| `ON_GET_ATTRIBUTE` | Thuộc tính được đọc qua `getAttribute` hoặc được đặt trong request | Hỗ trợ trường hợp object khả biến được sửa sau khi đọc mà không gọi lại setAttribute |
-| `ALWAYS` | Tất cả thuộc tính session | Cách lưu rộng nhất; dễ ghi lại snapshot cũ và tăng lượng dữ liệu được ghi |
+| `ON_SET_ATTRIBUTE` | Attributes set via `setAttribute` during the current request; attribute changes tracked by the repository | Reduces rewriting attributes that were only read or unchanged |
+| `ON_GET_ATTRIBUTE` | Attributes read via `getAttribute` or set during the request | Supports mutable objects modified after reading without calling setAttribute again |
+| `ALWAYS` | All session attributes | Broadest save scope; easily rewrites stale snapshots and increases written data volume |
 
-Trong nhiều cấu hình Spring Session hiện đại, `ON_SET_ATTRIBUTE` là lựa chọn mặc định. Hãy kiểm tra mặc định và khả năng hỗ trợ của repository trong phiên bản đang dùng.
+In many modern Spring Session configurations, `ON_SET_ATTRIBUTE` is the default choice. Check the defaults and repository support in the version you use.
 
-Save mode không phải cơ chế khóa, không so sánh version của snapshot và không tự hợp nhất hai thay đổi. Nó chỉ quyết định thuộc tính nào được đưa vào lần lưu.
+Save mode is not a locking mechanism, does not compare snapshot versions, and does not automatically merge two changes. It only decides which attributes are included in a save.
 
-### Thuộc tính được theo dõi như thế nào?
+### How Are Attributes Tracked?
 
-Với `ON_SET_ATTRIBUTE`, ứng dụng nên biểu đạt rõ thay đổi bằng API session:
+With `ON_SET_ATTRIBUTE`, the application should express changes explicitly via the session API:
 
 ~~~java
 session.setAttribute("cart", updatedCart);
 session.removeAttribute("temporarySelection");
 ~~~
 
-Nếu chỉ lấy một object khả biến ra rồi sửa field bên trong, repository có thể không nhận biết rằng thuộc tính đã thay đổi theo cách bạn mong đợi.
+If you merely retrieve a mutable object and mutate fields inside it, the repository may not recognize that the attribute changed the way you expect.
 
-Ví dụ:
+Example:
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
 cart.setItemCount(cart.getItemCount() + 1);
 
-// Đặt lại thuộc tính để đánh dấu thay đổi rõ ràng.
+// Re-set the attribute to mark the change explicitly.
 session.setAttribute("cart", cart);
 ~~~
 
-Thiết kế tốt hơn thường là dùng object bất biến hoặc tạo một snapshot mới, sau đó gọi `setAttribute`. Điều này làm rõ thời điểm thay đổi và giảm phụ thuộc vào việc phát hiện mutation bên trong object.
+A cleaner design is usually using immutable objects or constructing a new snapshot and then calling `setAttribute`. This clarifies when the change occurs and reduces reliance on detecting internal object mutations.
 
-## 3. ON_SET_ATTRIBUTE: chỉ lưu thuộc tính được thay đổi
+## 3. ON_SET_ATTRIBUTE: Saving Only Modified Attributes
 
-`SaveMode.ON_SET_ATTRIBUTE` giới hạn việc lưu vào những thuộc tính được đặt trong request thông qua API session. Đây thường là lựa chọn phù hợp khi muốn giảm ghi đè giữa các request sửa các thuộc tính khác nhau.
+`SaveMode.ON_SET_ATTRIBUTE` restricts saving to attributes set during the request through the session API. This is usually the right choice when you want to reduce overwrites between requests modifying different attributes.
 
-Giả sử hai request cùng tải:
+Suppose two requests both load:
 
 ~~~text
 S0:
@@ -126,136 +126,136 @@ Request B:
 session.setAttribute("theme", "dark");
 ~~~
 
-Với `ON_SET_ATTRIBUTE`, A chỉ cần lưu thuộc tính cart mà nó đã thay đổi, B chỉ cần lưu theme. Khi repository hỗ trợ cập nhật thuộc tính theo cách tương ứng, thay đổi ở hai thuộc tính độc lập có thể cùng tồn tại thay vì request cuối ghi lại toàn bộ snapshot.
+With `ON_SET_ATTRIBUTE`, A only needs to save the cart attribute it changed, and B only needs to save theme. When the repository supports attribute-level updates accordingly, changes to two independent attributes can coexist instead of the last request rewriting the entire snapshot.
 
-### Timeline khi thay đổi thuộc tính khác nhau
+### Timeline When Modifying Different Attributes
 
-| Thời điểm | Request A | Request B | Repository |
+| Time | Request A | Request B | Repository |
 |---|---|---|---|
-| T1 | Đọc cart=C0, theme=light | | S0 |
-| T2 | | Đọc cart=C0, theme=light | S0 |
-| T3 | Đặt cart=C1 | | S0 |
-| T4 | | Đặt theme=dark | S0 |
-| T5 | Lưu cart=C1 | | cart=C1, theme=light |
-| T6 | | Lưu theme=dark | cart=C1, theme=dark |
+| T1 | Read cart=C0, theme=light | | S0 |
+| T2 | | Read cart=C0, theme=light | S0 |
+| T3 | Set cart=C1 | | S0 |
+| T4 | | Set theme=dark | S0 |
+| T5 | Save cart=C1 | | cart=C1, theme=light |
+| T6 | | Save theme=dark | cart=C1, theme=dark |
 
-Save mode này giảm việc B ghi lại cart cũ khi B chỉ thay theme.
+This save mode keeps B from rewriting stale cart when B only changed theme.
 
-Tuy nhiên, kết quả phụ thuộc repository và phiên bản triển khai. Hãy kiểm thử với Redis/JDBC repository thực tế, đặc biệt khi dùng custom repository hoặc custom session implementation.
+However, the outcome depends on the repository and implementation version. Test against your actual Redis/JDBC repository, especially when using custom repositories or custom session implementations.
 
-### ON_SET_ATTRIBUTE không bảo vệ cùng một thuộc tính
+### ON_SET_ATTRIBUTE Does Not Protect the Same Attribute
 
-Nếu cả A và B đều sửa cart:
+If both A and B modify cart:
 
-- A tải C0 và tạo C1.
-- B tải C0 và tạo C2.
-- A lưu C1.
-- B lưu C2.
+- A loads C0 and creates C1.
+- B loads C0 and creates C2.
+- A saves C1.
+- B saves C2.
 
-Cả hai đều gọi `setAttribute("cart", ...)`. Vì vậy cả hai đều có quyền ghi thuộc tính cart theo snapshot riêng. Lần ghi sau có thể thay thế lần ghi trước.
+Both call `setAttribute("cart", ...)`. Thus both are eligible to write the cart attribute from their respective snapshots. The later write can replace the earlier write.
 
-`ON_SET_ATTRIBUTE` không biết rằng C2 được tính từ C0 đã cũ. Nó không phát hiện xung đột logic và không tự merge hai giỏ hàng.
+`ON_SET_ATTRIBUTE` does not know that C2 was computed from stale C0. It neither detects logical conflicts nor automatically merges two carts.
 
-Đây là giới hạn quan trọng nhất cần nhớ: save mode giảm ghi đè thuộc tính không thay đổi, nhưng không giải quyết xung đột trên cùng một thuộc tính.
+This is the most important limitation to remember: save mode reduces overwrites of untouched attributes, but does not resolve conflicts on the same attribute.
 
-## 4. ON_GET_ATTRIBUTE: lưu cả thuộc tính được đọc
+## 4. ON_GET_ATTRIBUTE: Also Saving Read Attributes
 
-`SaveMode.ON_GET_ATTRIBUTE` đưa vào lần lưu các thuộc tính được đọc qua `getAttribute`, cùng với các thuộc tính được đặt trong request.
+`SaveMode.ON_GET_ATTRIBUTE` includes attributes read via `getAttribute`, along with attributes set during the request, in the save operation.
 
-Chế độ này hữu ích khi ứng dụng lưu object khả biến và thay đổi object sau khi đọc mà không gọi lại `setAttribute`.
+This mode is helpful when an application stores mutable objects and modifies an object after reading it without calling `setAttribute` again.
 
-Ví dụ:
+Example:
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
 
-// Sửa object đã lấy từ session.
+// Mutate the object retrieved from the session.
 cart.setItemCount(cart.getItemCount() + 1);
 
-// Không gọi session.setAttribute("cart", cart).
+// Without calling session.setAttribute("cart", cart).
 ~~~
 
-Với `ON_SET_ATTRIBUTE`, thay đổi bên trong object có thể không được ghi vì thuộc tính chưa được đánh dấu là đã đặt trong request. Với `ON_GET_ATTRIBUTE`, việc đọc cart làm thuộc tính đó nằm trong tập được lưu, do đó thay đổi bên trong object có thể được ghi lại.
+With `ON_SET_ATTRIBUTE`, the internal object change may not be written because the attribute was not marked as set during the request. With `ON_GET_ATTRIBUTE`, reading cart places that attribute in the save set, allowing the internal object change to be persisted.
 
-### Rủi ro stale read
+### Stale Read Risk
 
-Cùng hành vi đó có thể làm tăng nguy cơ ghi đè snapshot cũ.
+The same behavior can increase the risk of overwriting with stale snapshots.
 
-Ví dụ:
+Example:
 
-1. A tải cart=C0.
-2. B tải cart=C0.
-3. B thay cart thành C1 và lưu.
-4. A chỉ đọc cart, sau đó thay đổi một thuộc tính khác.
-5. Vì A đã đọc cart, `ON_GET_ATTRIBUTE` đưa cart=C0 vào lần lưu của A.
-6. Nếu A lưu sau B, cart=C1 có thể bị thay bằng C0.
+1. A loads cart=C0.
+2. B loads cart=C0.
+3. B changes cart to C1 and saves.
+4. A only reads cart, then modifies another attribute.
+5. Because A read cart, `ON_GET_ATTRIBUTE` includes cart=C0 in A's save.
+6. If A saves after B, cart=C1 may be replaced with C0.
 
-A không chủ ý sửa cart nhưng việc đọc thuộc tính khiến nó được đưa vào tập lưu. Vì vậy, `ON_GET_ATTRIBUTE` có thể làm tăng lượng dữ liệu ghi và tạo thêm cơ hội ghi đè dữ liệu mới bằng snapshot cũ.
+A had no intention of modifying cart, yet reading the attribute put it into the save set. Therefore, `ON_GET_ATTRIBUTE` can increase write volume and create additional chances to overwrite fresh data with a stale snapshot.
 
-Chọn chế độ này khi thật sự cần hỗ trợ mutation bên trong object và đã đánh giá tác động đồng thời. Nếu có thể, hãy sửa code để dùng object bất biến hoặc gọi `setAttribute` sau mutation.
+Choose this mode only when you genuinely need internal object mutation support and have evaluated concurrency impact. Where possible, refactor code to use immutable objects or call `setAttribute` after mutating.
 
-## 5. ALWAYS: lưu tất cả thuộc tính
+## 5. ALWAYS: Saving All Attributes
 
-`SaveMode.ALWAYS` yêu cầu repository lưu tất cả thuộc tính session mỗi khi session được lưu.
+`SaveMode.ALWAYS` instructs the repository to save every session attribute whenever the session is saved.
 
-Ưu điểm là đơn giản đối với ứng dụng có object khả biến và không muốn phụ thuộc vào việc theo dõi thuộc tính được đọc hoặc được đặt. Tuy nhiên, đây là chế độ có phạm vi ghi rộng nhất.
+Its advantage is simplicity for applications with mutable objects that do not want to rely on tracking which attributes were read or set. However, it has the broadest write scope.
 
-### Nguy cơ ghi đè snapshot
+### Snapshot Overwrite Risk
 
-Giả sử A và B tải cùng S0:
+Suppose A and B both load S0:
 
-- A đổi cart thành C1.
-- B đổi theme thành dark.
-- A lưu toàn bộ thuộc tính.
-- B lưu toàn bộ snapshot của nó, trong đó cart vẫn là C0.
+- A changes cart to C1.
+- B changes theme to dark.
+- A saves all attributes.
+- B saves its entire snapshot, in which cart is still C0.
 
-Sau khi B lưu, cart có thể trở về C0 dù A đã ghi C1. B chỉ định đổi theme nhưng thao tác lưu toàn bộ snapshot làm mất thay đổi của A.
+After B saves, cart can revert to C0 even though A already wrote C1. B only intended to change theme, yet saving the full snapshot wiped out A's change.
 
-`ALWAYS` cũng làm tăng serialization, số byte ghi và tải database/Redis. Khi session có nhiều thuộc tính hoặc object lớn, chi phí này có thể đáng kể.
+`ALWAYS` also increases serialization, bytes written, and database/Redis load. When sessions hold many attributes or large objects, this overhead can be significant.
 
-Không nên chọn `ALWAYS` chỉ vì nó làm một lỗi mutation biến mất. Hãy đo chi phí và kiểm tra các request đồng thời trước khi áp dụng.
+Do not pick `ALWAYS` simply because it makes a mutation bug vanish. Measure costs and test concurrent requests before adopting it.
 
-## 6. So sánh ba chế độ qua các tình huống
+## 6. Comparing the Three Modes Across Scenarios
 
-| Tình huống | ON_SET_ATTRIBUTE | ON_GET_ATTRIBUTE | ALWAYS |
+| Scenario | ON_SET_ATTRIBUTE | ON_GET_ATTRIBUTE | ALWAYS |
 |---|---|---|---|
-| Request chỉ đọc thuộc tính | Thường không ghi lại thuộc tính chỉ đọc | Thuộc tính đã đọc được đưa vào tập lưu | Tất cả thuộc tính được lưu |
-| Request gọi setAttribute | Lưu thuộc tính được đặt | Lưu thuộc tính được đặt | Lưu toàn bộ thuộc tính |
-| Sửa object khả biến sau getAttribute, không set lại | Có thể không lưu thay đổi bên trong | Có thể lưu vì thuộc tính đã được đọc | Lưu toàn bộ object |
-| Hai request sửa hai thuộc tính khác nhau | Giảm nguy cơ ghi đè chéo | Có thể ghi lại thuộc tính đọc nhưng không đổi | Có nguy cơ ghi đè chéo cao hơn |
-| Hai request sửa cùng một thuộc tính | Vẫn có thể last-write-wins | Vẫn có thể last-write-wins | Vẫn có thể last-write-wins |
-| Lượng dữ liệu ghi | Thường thấp hơn | Phụ thuộc số thuộc tính đọc/đặt | Thường cao nhất |
+| Request only reads an attribute | Usually does not rewrite read-only attribute | Read attribute is included in save set | All attributes are saved |
+| Request calls setAttribute | Saves the set attribute | Saves the set attribute | Saves all attributes |
+| Mutate mutable object after getAttribute without re-setting | May not save internal mutation | May save because attribute was read | Saves the whole object |
+| Two requests modify two different attributes | Reduces cross-overwrite risk | May rewrite read-but-unchanged attributes | Higher cross-overwrite risk |
+| Two requests modify the same attribute | Still susceptible to last-write-wins | Still susceptible to last-write-wins | Still susceptible to last-write-wins |
+| Written data volume | Typically lower | Depends on read/set attribute count | Typically highest |
 
-Bảng mô tả nguyên tắc chung. Chi tiết cách repository phát hiện thuộc tính, ghi xóa thuộc tính và cập nhật metadata có thể khác theo implementation. Cần xác minh hành vi thực tế của Redis, JDBC hoặc custom repository đang dùng.
+This table describes general principles. Details of how a repository detects attributes, writes attribute deletions, and updates metadata can differ by implementation. Verify actual behavior of the Redis, JDBC, or custom repository in use.
 
-### Ví dụ về cùng một thuộc tính
+### Example on the Same Attribute
 
-Giả sử thuộc tính visits bắt đầu bằng 0. Hai request cùng thực hiện:
+Suppose the visits attribute starts at 0. Two requests both execute:
 
 ~~~java
 Integer visits = (Integer) session.getAttribute("visits");
 session.setAttribute("visits", visits + 1);
 ~~~
 
-Cả A và B có thể đọc 0 rồi cùng ghi 1. Kết quả cuối có thể là 1 thay vì 2, dù dùng `ON_SET_ATTRIBUTE`.
+Both A and B can read 0 and both write 1. The final result can be 1 instead of 2, even under `ON_SET_ATTRIBUTE`.
 
-Lý do là cả hai request đều ghi cùng thuộc tính với giá trị tính từ cùng snapshot cũ. Save mode không thực hiện phép cộng nguyên tử và không biết giá trị 1 của request B cần được cộng tiếp lên giá trị 1 mà A đã ghi.
+The reason is that both requests write the same attribute with a value computed from the same stale snapshot. Save mode does not perform atomic addition and has no idea that request B's increment should build on top of the 1 already written by A.
 
-## 7. SaveMode khác FlushMode như thế nào?
+## 7. How Does SaveMode Differ from FlushMode?
 
-`SaveMode` và `FlushMode` giải quyết hai câu hỏi khác nhau:
+`SaveMode` and `FlushMode` answer two different questions:
 
-- Save mode: thuộc tính nào được đưa vào lần lưu?
-- Flush mode: thay đổi được ghi xuống repository vào thời điểm nào?
+- Save mode: which attributes are included in the save?
+- Flush mode: when are changes written to the repository?
 
-Hai lựa chọn phổ biến của flush mode:
+Two common flush mode options:
 
-| Flush mode | Hành vi tổng quát |
+| Flush mode | General behavior |
 |---|---|
-| `FlushMode.ON_SAVE` | Gom thay đổi và ghi khi session được lưu, thường trong quá trình hoàn tất request |
-| `FlushMode.IMMEDIATE` | Đẩy thay đổi xuống repository sớm ngay khi có thao tác cập nhật |
+| `FlushMode.ON_SAVE` | Batches changes and writes when the session is saved, typically while completing the request |
+| `FlushMode.IMMEDIATE` | Pushes changes to the repository early as update operations occur |
 
-Ví dụ:
+Example:
 
 ~~~java
 @EnableRedisHttpSession(
@@ -266,21 +266,21 @@ class SessionConfiguration {
 }
 ~~~
 
-Cấu hình này giới hạn tập thuộc tính theo dõi và gom thay đổi đến lúc lưu session.
+This configuration limits the tracked attribute set and batches changes until session save.
 
-Nếu chuyển sang `FlushMode.IMMEDIATE`, thay đổi có thể xuất hiện trong repository sớm hơn, nhưng điều đó không biến chuỗi đọc-sửa-ghi thành atomic operation. A và B vẫn có thể đọc cùng giá trị cũ rồi ghi hai kết quả khác nhau.
+Switching to `FlushMode.IMMEDIATE` may make changes appear in the repository sooner, yet it does not turn read-modify-write into an atomic operation. A and B can still read the same stale value and write conflicting results.
 
-### Vì sao flush mode cũng ảnh hưởng cảm nhận race?
+### Why Flush Mode Also Affects How Races Manifest
 
-Với `ON_SAVE`, nhiều thay đổi trong request có thể được ghi khi request kết thúc. Hai request có thể hoàn tất theo thứ tự khác với thứ tự bắt đầu.
+With `ON_SAVE`, multiple changes within a request may be written when the request completes. Two requests may finish in a different order than they started.
 
-Với `IMMEDIATE`, một thay đổi có thể được ghi giữa lúc request khác vẫn đang xử lý. Điều này thay đổi thứ tự quan sát được của các lần ghi, nhưng không có nghĩa repository tự khóa session hoặc hợp nhất dữ liệu.
+With `IMMEDIATE`, one change can be written while another request is still executing. That changes the observable ordering of writes, but does not mean the repository locks the session or merges data.
 
-Không chọn flush mode để thay thế chiến lược đồng bộ. Hãy chọn theo yêu cầu độ trễ ghi, số lần ghi và hành vi repository, rồi xử lý race ở tầng dữ liệu cần tính đúng đắn.
+Do not pick a flush mode as a substitute for a synchronization strategy. Choose it based on write latency, write count, and repository behavior, and handle races at the data layer requiring correctness.
 
-## 8. Cấu hình SaveMode cho Redis và JDBC
+## 8. Configuring SaveMode for Redis and JDBC
 
-Spring Session cung cấp cấu hình repository để chọn save mode. Ví dụ với Redis:
+Spring Session provides repository configuration to select save mode. Redis example:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -297,7 +297,7 @@ public class RedisSessionConfiguration {
 }
 ~~~
 
-Với JDBC:
+With JDBC:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -314,23 +314,23 @@ public class JdbcSessionConfiguration {
 }
 ~~~
 
-Các ví dụ sử dụng annotation cấu hình Servlet. Không dùng chúng cho WebFlux; ứng dụng reactive có repository và API cấu hình riêng.
+These examples use Servlet configuration annotations. Do not use them for WebFlux; reactive applications have their own repositories and configuration APIs.
 
-Nếu dùng Spring Boot auto-configuration, có thể cấu hình bằng properties được phiên bản Boot hỗ trợ thay vì bật annotation thủ công. Tên property và khả năng hỗ trợ có thể khác giữa các dòng Boot. Hãy kiểm tra configuration metadata của đúng release và tránh đăng ký đồng thời nhiều cấu hình repository.
+When using Spring Boot auto-configuration, you can configure via properties supported by your Boot version rather than enabling annotations manually. Property names and support levels vary across Boot lines. Check the configuration metadata of your exact release and avoid registering multiple repository configurations simultaneously.
 
-### Cần đồng nhất cấu hình giữa các instance
+### Keep Configuration Consistent Across Instances
 
-Trong môi trường nhiều nút, tất cả instance nên dùng cùng save mode, flush mode, serializer và phiên bản Spring Session tương thích.
+In a multi-node environment, all instances should run with compatible save mode, flush mode, serializer, and Spring Session versions.
 
-Nếu A dùng `ON_SET_ATTRIBUTE` còn B dùng `ALWAYS`, cùng một session có thể được lưu theo các quy tắc khác nhau tùy request đi đến instance nào. Điều này làm kết quả khó dự đoán và khó tái hiện.
+If A uses `ON_SET_ATTRIBUTE` while B uses `ALWAYS`, the same session may be saved under different rules depending on which instance handles each request. That makes outcomes unpredictable and hard to reproduce.
 
-Không nên thay save mode trong rolling deployment mà không kiểm thử tương tác giữa instance cũ và mới. Nếu cấu hình lưu thay đổi, kiểm thử cả hai chiều trong giai đoạn chuyển tiếp.
+Do not change save mode during a rolling deployment without testing interactions between old and new instances. If persistence configuration changes, test both directions during the transition window.
 
-## 9. Viết code để giảm ghi đè ngoài ý muốn
+## 9. Writing Code to Reduce Unintended Overwrites
 
-Một nguyên tắc hữu ích là mỗi request chỉ cập nhật thuộc tính mà nó thực sự sở hữu và thay đổi.
+A helpful rule is for each request to update only the attributes it actually owns and modifies.
 
-Ví dụ không tốt:
+Poor example:
 
 ~~~java
 SessionState state = (SessionState) session.getAttribute("state");
@@ -342,9 +342,9 @@ state.setLocale("vi");
 session.setAttribute("state", state);
 ~~~
 
-Nếu state là một object lớn chứa nhiều phần dữ liệu do các request khác nhau cập nhật, một thay đổi theme có thể ghi lại cả cart cũ.
+If state is a large object containing multiple parts updated by different requests, changing theme alone can rewrite a stale cart.
 
-Một cách tổ chức tốt hơn là tách các thuộc tính độc lập:
+A better organization splits independent attributes:
 
 ~~~java
 session.setAttribute("theme", "dark");
@@ -352,18 +352,18 @@ session.setAttribute("locale", "vi");
 session.setAttribute("cartSnapshot", updatedCart);
 ~~~
 
-Việc tách thuộc tính giúp `ON_SET_ATTRIBUTE` giới hạn tập dữ liệu cần lưu. Tuy nhiên, nếu các giá trị phải nhất quán như một đơn vị, tách thuộc tính có thể tạo trạng thái cập nhật dở dang. Khi đó, hãy lưu chúng trong một aggregate nghiệp vụ có version và cập nhật nguyên tử ở kho dữ liệu phù hợp.
+Splitting attributes lets `ON_SET_ATTRIBUTE` scope each save to the modified data. However, if values must remain consistent as a single unit, splitting them can produce partially updated states. In that case, store them as a versioned business aggregate updated atomically in an appropriate data store.
 
-### Ưu tiên object bất biến
+### Prefer Immutable Objects
 
-Ví dụ DTO bất biến:
+Immutable DTO example:
 
 ~~~java
 public record CartSnapshot(int itemCount, long version) {
 }
 ~~~
 
-Cập nhật tạo object mới:
+Update by constructing a new object:
 
 ~~~java
 CartSnapshot current =
@@ -375,23 +375,23 @@ CartSnapshot updated =
 session.setAttribute("cart", updated);
 ~~~
 
-Cách này làm thay đổi rõ ràng và tương thích tốt với `ON_SET_ATTRIBUTE`. Nhưng version trong ví dụ mới chỉ là dữ liệu đi kèm; nếu không có thao tác compare-and-set hoặc kiểm tra version ở kho dữ liệu, nó chưa tự ngăn lost update.
+This makes changes explicit and pairs cleanly with `ON_SET_ATTRIBUTE`. Still, version in this example is merely accompanying data; without compare-and-set or a version check in the data store, it does not prevent lost updates on its own.
 
-## 10. Khi nào cần atomic operation thay vì session attribute?
+## 10. When Do You Need Atomic Operations Instead of Session Attributes?
 
-Không nên dùng session làm nơi duy nhất lưu dữ liệu cần cập nhật đồng thời và chính xác.
+Do not use the session as the sole store for data requiring accurate concurrent updates.
 
-Các ví dụ thường cần atomicity:
+Common examples needing atomicity:
 
-- Bộ đếm lượt dùng hoặc số lần thử.
-- Số lượng tồn kho.
-- Số dư hoặc hạn mức.
-- Trạng thái đơn hàng.
-- Điểm thưởng.
-- Giới hạn số kết nối hoặc số thiết bị.
-- Trạng thái quy trình được nhiều request cập nhật.
+- Usage or attempt counters.
+- Inventory quantities.
+- Balances or quotas.
+- Order statuses.
+- Reward points.
+- Connection or device limits.
+- Workflow state updated by concurrent requests.
 
-Với bộ đếm Redis, dùng lệnh nguyên tử trên key nghiệp vụ riêng:
+For Redis counters, use atomic commands on a dedicated business key:
 
 ~~~java
 Long value = stringRedisTemplate
@@ -399,9 +399,9 @@ Long value = stringRedisTemplate
         .increment("metrics:login-attempts");
 ~~~
 
-Lệnh increment được Redis thực hiện nguyên tử cho key đó. Đây là dữ liệu nghiệp vụ riêng của ứng dụng, không phải key nội bộ do Spring Session quản lý.
+Redis executes the increment atomically for that key. This is the application's own business data, not an internal key managed by Spring Session.
 
-Với SQL, có thể dùng câu lệnh cập nhật nguyên tử:
+With SQL, you can use an atomic update statement:
 
 ~~~sql
 UPDATE shopping_cart
@@ -409,17 +409,17 @@ SET item_count = item_count + 1
 WHERE cart_id = :cartId;
 ~~~
 
-Database thực hiện phép tăng trong một câu lệnh thay vì ứng dụng đọc giá trị rồi ghi giá trị mới dựa trên snapshot cũ.
+The database performs the increment in a single statement rather than the application reading a value and writing a new one from a stale snapshot.
 
-Session có thể giữ cart ID hoặc thông tin giao diện. Trạng thái nghiệp vụ chính nên nằm ở kho dữ liệu được thiết kế cho transaction và concurrency.
+The session can hold a cart ID or UI details. Primary business state belongs in a data store designed for transactions and concurrency.
 
-## 11. Optimistic locking cho cập nhật cùng một bản ghi
+## 11. Optimistic Locking for Updates to the Same Record
 
-Nếu hai request cần sửa cùng một aggregate và không thể dùng phép cập nhật nguyên tử đơn giản, có thể dùng optimistic locking.
+If two requests must modify the same aggregate and a simple atomic update is not possible, optimistic locking can be used.
 
-Mỗi bản ghi có version. Request đọc version V, tính trạng thái mới rồi chỉ cập nhật nếu version trong database vẫn là V.
+Each record carries a version. A request reads version V, computes the new state, and updates only if the database version is still V.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE shopping_cart
@@ -429,244 +429,243 @@ WHERE cart_id = :cartId
   AND version = :expectedVersion;
 ~~~
 
-Nếu số hàng được cập nhật là 1, request thắng và version được tăng. Nếu số hàng là 0, một request khác đã cập nhật trước; request hiện tại cần tải lại, hợp nhất hoặc báo xung đột theo nghiệp vụ.
+If 1 row is updated, the request wins and the version increments. If 0 rows are updated, another request updated first; the current request must reload, merge, or report a conflict per business rules.
 
-### Quy trình optimistic locking
+### Optimistic Locking Workflow
 
-1. Đọc dữ liệu cùng version.
-2. Tính thay đổi trên snapshot.
-3. Gửi update có điều kiện version.
-4. Nếu update thành công, trả kết quả.
-5. Nếu version không còn khớp, tải lại dữ liệu.
-6. Áp dụng lại thao tác nếu có thể hoặc trả conflict.
+1. Read data together with its version.
+2. Compute changes on the snapshot.
+3. Send conditional update checking the version.
+4. If the update succeeds, return the result.
+5. If the version no longer matches, reload data.
+6. Reapply the operation if possible or return a conflict.
 
-Không chỉ đặt một field version trong session rồi so sánh ở Java. Việc kiểm tra và ghi version phải được thực hiện nguyên tử ở kho dữ liệu có thẩm quyền. Nếu không, hai request vẫn có thể cùng đọc một version và cùng ghi đè.
+Do not merely put a version field in the session and compare it in Java. Checking and updating the version must execute atomically in an authoritative data store. Otherwise, two requests can still read the same version and both overwrite.
 
-## 12. Distributed lock: chỉ dùng khi thật sự cần
+## 12. Distributed Locks: Use Only When Truly Necessary
 
-Một số nghiệp vụ phức tạp cần tuần tự hóa thao tác trên một tài nguyên. Khi đó có thể cân nhắc distributed lock trong Redis hoặc hệ thống khóa chuyên dụng.
+Some complex workflows require serializing operations on a resource. In those cases, consider a distributed lock in Redis or a dedicated locking system.
 
-Không dùng:
+Do not use:
 
 ~~~java
 synchronized (session) {
-    // Cập nhật session
+    // Update session
 }
 ~~~
 
-Đối tượng session trong request A không nhất thiết là cùng một object Java với request B. Trên nhiều instance, monitor trong JVM A hoàn toàn không khóa được JVM B.
+The session object in request A is not necessarily the same Java object as in request B. Across multiple instances, a monitor in JVM A does not lock JVM B at all.
 
-Nếu dùng distributed lock, cần thiết kế:
+If using a distributed lock, design:
 
-- Khóa có TTL để tránh giữ vô hạn khi worker chết.
-- Token chủ sở hữu duy nhất.
-- Cơ chế release chỉ bởi đúng chủ sở hữu.
-- Timeout chờ khóa và xử lý contention.
-- Fencing token hoặc cơ chế bảo vệ thao tác cũ sau khi lease hết hạn.
-- Idempotency cho retry.
-- Metric về thời gian chờ và số lần timeout.
+- Lock TTL to prevent holding forever if a worker crashes.
+- Unique owner token.
+- Release mechanism verifying the caller owns the lock.
+- Lock wait timeout and contention handling.
+- Fencing token or protection against stale operations after lease expiration.
+- Idempotency for retries.
+- Metrics for wait time and timeout count.
 
-Một lock đơn giản với TTL vẫn có thể gặp trường hợp worker cũ tiếp tục chạy sau khi khóa hết hạn và worker mới đã lấy khóa. Fencing token giúp kho dữ liệu từ chối thao tác của worker cũ có token thấp hơn.
+A simple lock with TTL can still suffer when an old worker continues running after lock expiry and a new worker acquires the lock. Fencing tokens help the data store reject operations from an older worker carrying a lower token.
 
-Distributed lock tăng độ phức tạp và có thể giảm throughput. Nếu có thể biểu diễn nghiệp vụ bằng atomic update, optimistic locking hoặc transaction, các cách đó thường dễ kiểm soát hơn.
+Distributed locks add complexity and can reduce throughput. Whenever business logic can be expressed with atomic updates, optimistic locking, or transactions, those approaches are usually easier to control.
 
-## 13. Cùng một thuộc tính và nhiều thuộc tính: phân tích ví dụ
+## 13. Same Attribute vs. Multiple Attributes: Case Analysis
 
-Giả sử session có:
+Suppose a session has:
 
 ~~~text
 profile = { theme: light, locale: vi }
 cart = { itemCount: 1 }
 ~~~
 
-Hai request:
+Two requests:
 
-- A thay đổi theme trong profile.
-- B thay đổi locale trong profile.
+- A changes theme inside profile.
+- B changes locale inside profile.
 
-Nếu cả hai cùng lưu một object profile duy nhất, chúng cùng sửa một thuộc tính session là profile. Dù save mode là `ON_SET_ATTRIBUTE`, cả hai có thể ghi toàn bộ object profile từ snapshot riêng. Thay đổi của request ghi sau có thể mất thay đổi của request trước.
+If both save a single profile object, they modify the same session attribute, profile. Even with `SaveMode.ON_SET_ATTRIBUTE`, both write the entire profile object from their own snapshots. The later write can erase the earlier request's change.
 
-Nếu tách thành hai session attributes `theme` và `locale`, `ON_SET_ATTRIBUTE` có thể giới hạn mỗi lần lưu vào đúng thuộc tính được thay đổi. Điều này giảm ghi đè chéo.
+If split into two session attributes `theme` and `locale`, `ON_SET_ATTRIBUTE` can restrict each save to the specific attribute that changed. This reduces cross-overwrites.
 
-Tuy nhiên, nếu theme và locale phải được cập nhật cùng nhau theo một quy tắc nghiệp vụ, tách chúng thành hai thuộc tính có thể không phù hợp. Cần xác định ranh giới aggregate theo tính nhất quán, không tách chỉ để giảm số byte ghi.
+However, if theme and locale must be updated together under a business rule, splitting them into two attributes may be inappropriate. Define aggregate boundaries based on consistency needs, not merely to reduce bytes written.
 
-### Bảng quyết định
+### Decision Table
 
-| Kiểu dữ liệu | Hướng xử lý |
+| Data pattern | Recommended approach |
 |---|---|
-| Thuộc tính độc lập, ít phụ thuộc nhau | Tách thuộc tính và dùng ON_SET_ATTRIBUTE |
-| DTO nhỏ, bất biến, request cập nhật rõ ràng | Gọi setAttribute với object mới |
-| Object khả biến cần mutation tại chỗ | Cân nhắc ON_GET_ATTRIBUTE hoặc đặt lại thuộc tính; đánh giá stale overwrite |
-| Nhiều request sửa cùng counter | Dùng atomic increment ngoài session |
-| Aggregate cần kiểm tra xung đột | Dùng optimistic locking/version ở database |
-| Tác vụ cần tuần tự hóa phức tạp | Cân nhắc distributed lock có fencing |
+| Independent attributes with minimal coupling | Split attributes and use ON_SET_ATTRIBUTE |
+| Small immutable DTO with explicit request updates | Call setAttribute with a new object |
+| Mutable object needing in-place mutation | Consider ON_GET_ATTRIBUTE or re-setting attribute; evaluate stale overwrites |
+| Concurrent requests updating the same counter | Use atomic increments outside the session |
+| Aggregate requiring conflict detection | Use optimistic locking/versioning in the database |
+| Operations needing complex serialization | Consider distributed locks with fencing |
 
-## 14. Kiểm thử race condition với cùng Session ID
+## 14. Testing Race Conditions with the Same Session ID
 
-Kiểm thử cần bảo đảm hai request thực sự dùng cùng một Session ID và có phần thực thi chồng lấn.
+Tests must ensure two requests truly share one Session ID and overlap in execution.
 
-Một quy trình:
+A procedure:
 
-1. Khởi động ứng dụng với Redis hoặc JDBC repository thật.
-2. Tạo session có cart=C0 và theme=light.
-3. Lấy cookie Session ID.
-4. Tạo hai request client cùng gửi cookie đó.
-5. Dùng barrier hoặc latch trong test để cả hai request tải session trước khi một request lưu.
-6. A chỉ sửa cart.
-7. B chỉ sửa theme.
-8. Điều khiển thứ tự lưu để tái hiện race.
-9. Đọc session bằng request thứ ba.
-10. So sánh kết quả với kỳ vọng của save mode.
+1. Start the application with a real Redis or JDBC repository.
+2. Create a session with cart=C0 and theme=light.
+3. Capture the Session ID cookie.
+4. Create two request clients sending that same cookie.
+5. Use a barrier or latch in the test so both requests load the session before either saves.
+6. A modifies only cart.
+7. B modifies only theme.
+8. Control save ordering to reproduce the race.
+9. Read the session via a third request.
+10. Compare the outcome against save mode expectations.
 
-### Kiểm thử same-attribute race
+### Testing a Same-Attribute Race
 
-Lặp lại kịch bản nhưng A và B cùng đọc visits=0 rồi cùng đặt visits=1. Test cần thể hiện rằng `ON_SET_ATTRIBUTE` không tự cộng dồn hai lần tăng.
+Repeat the scenario, except A and B both read visits=0 and both set visits=1. The test should show that `ON_SET_ATTRIBUTE` does not automatically accumulate two increments.
 
-Không nên viết test chỉ gửi hai request nhanh rồi hy vọng chúng chồng lấn. Nếu không có barrier, test có thể chạy tuần tự và không tái hiện race.
+Do not write tests that simply fire two requests quickly and hope they overlap. Without a barrier, tests may run sequentially and fail to reproduce the race.
 
-### So sánh các save mode
+### Comparing Save Modes
 
-Có thể chạy cùng kịch bản với:
+You can run the same scenario with:
 
-- `ON_SET_ATTRIBUTE`: kiểm tra thay đổi ở thuộc tính độc lập có tránh ghi lại thuộc tính không được đặt không.
-- `ON_GET_ATTRIBUTE`: kiểm tra thuộc tính được đọc có thể bị lưu lại từ snapshot cũ.
-- `ALWAYS`: kiểm tra request cuối có thể ghi lại toàn bộ snapshot.
-- Flush mode `ON_SAVE` và `IMMEDIATE`: quan sát khác biệt về thời điểm ghi, nhưng không kỳ vọng mode nào tự giải quyết same-attribute lost update.
+- `ON_SET_ATTRIBUTE`: check whether changes on independent attributes avoid rewriting untouched attributes.
+- `ON_GET_ATTRIBUTE`: check whether a read attribute can be rewritten from a stale snapshot.
+- `ALWAYS`: check whether the last request can rewrite the entire snapshot.
+- `ON_SAVE` and `IMMEDIATE` flush modes: observe differences in write timing, without expecting either mode to solve same-attribute lost updates.
 
-Các assertion phải dựa trên repository và phiên bản thực tế. Không giả định mọi implementation lưu từng thuộc tính theo cùng một câu SQL hoặc cùng thứ tự.
+Assertions must match the actual repository and version. Do not assume every implementation writes individual attributes with the exact same SQL statements or ordering.
 
-## 15. Kiểm thử bằng MockMvc và repository thật
+## 15. Testing with MockMvc vs. Real Repositories
 
-MockMvc hữu ích để kiểm tra Servlet filter chain và cùng một application context. Nhưng nếu dùng mock session trong bộ nhớ, nó không xác minh cách Spring Session lưu các thuộc tính hoặc hành vi giữa nhiều instance.
+MockMvc is helpful for testing the Servlet filter chain and a single application context. However, using an in-memory mock session does not verify how Spring Session persists attributes or behaves across multiple instances.
 
-Để kiểm thử đúng save mode:
+To test save mode properly:
 
-- Dùng Spring Session repository thật.
-- Dùng Redis test instance hoặc Testcontainers nếu dùng Redis.
-- Dùng database tương ứng nếu dùng JDBC.
-- Gửi hai request HTTP với cùng cookie.
-- Đảm bảo request chồng lấn bằng latch/barrier.
-- Kiểm tra thuộc tính cuối qua request mới hoặc repository API.
-- Lặp lại với hai instance để xác minh hành vi phân tán.
+- Use a real Spring Session repository.
+- Use a test Redis instance or Testcontainers when using Redis.
+- Use the corresponding database when using JDBC.
+- Send two HTTP requests with the same cookie.
+- Ensure request overlap using a latch/barrier.
+- Inspect final attributes via a fresh request or repository API.
+- Repeat across two instances to verify distributed behavior.
 
-Với nhiều instance, cần bảo đảm hai request thật sự đi đến hai JVM khác nhau. Nếu sticky session khiến cả hai đến cùng một node, test không chứng minh được concurrency qua repository dùng chung.
+With multiple instances, ensure the two requests actually hit two different JVMs. If sticky sessions route both to the same node, the test does not prove concurrency through the shared repository.
 
-### Các kết quả nên kiểm tra
+### Outcomes to Verify
 
-1. Request chỉ đọc thuộc tính không vô tình làm thay đổi dữ liệu theo mode đã chọn.
-2. Request gọi setAttribute lưu được giá trị mới.
-3. Hai request sửa hai thuộc tính độc lập không ghi đè ngoài ý muốn với mode phù hợp.
-4. Hai request sửa cùng thuộc tính thể hiện rõ lost update nếu không có concurrency control.
-5. ON_GET_ATTRIBUTE lưu mutation bên trong object đã đọc nhưng có thể ghi snapshot cũ.
-6. ALWAYS ghi rộng hơn và có thể tạo nhiều ghi hơn.
-7. Flush mode thay đổi thời điểm ghi, không tạo atomic merge.
+1. Requests that only read attributes do not unintentionally alter data under the chosen mode.
+2. Requests calling setAttribute persist the new value.
+3. Two requests modifying two independent attributes do not unintentionally overwrite each other under the appropriate mode.
+4. Two requests modifying the same attribute clearly show lost updates without concurrency control.
+5. ON_GET_ATTRIBUTE saves internal mutations on read objects, but can rewrite stale snapshots.
+6. ALWAYS writes more broadly and can generate more writes.
+7. Flush mode changes write timing, not atomic merging.
 
-## 16. Đo tác động hiệu năng của SaveMode
+## 16. Measuring the Performance Impact of SaveMode
 
-Save mode ảnh hưởng số thuộc tính cần serialize và ghi xuống repository. Khi session chứa nhiều object hoặc payload lớn, khác biệt có thể đáng kể.
+Save mode affects how many attributes must be serialized and written to the repository. When sessions hold many objects or large payloads, the difference can be substantial.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số lần save session trên request.
-- Số thuộc tính được serialize.
-- Tổng byte session được ghi.
-- Thời gian serialize/deserialize.
-- Thời gian repository save.
-- Redis command latency hoặc JDBC update latency.
-- Số request gặp lost update hoặc conflict ở tầng nghiệp vụ.
-- Tỷ lệ lỗi serialization.
+- Session saves per request.
+- Number of attributes serialized.
+- Total session bytes written.
+- Serialization/deserialization duration.
+- Repository save duration.
+- Redis command latency or JDBC update latency.
+- Requests encountering lost updates or business-layer conflicts.
+- Serialization error rate.
 
-Không đo hiệu năng chỉ bằng một request đơn lẻ. Hãy dùng workload có nhiều request đồng thời và phân bố thuộc tính tương tự production.
+Do not benchmark performance with a single request. Use a workload with concurrent requests and attribute distributions resembling production.
 
-`ON_SET_ATTRIBUTE` thường giảm công việc khi request chỉ sửa một vài thuộc tính. `ON_GET_ATTRIBUTE` phụ thuộc số thuộc tính được đọc. `ALWAYS` thường có chi phí cao hơn vì lưu toàn bộ thuộc tính. Nhưng kết quả thực tế còn phụ thuộc repository, serializer, kích thước object và cách request sử dụng session.
+`ON_SET_ATTRIBUTE` usually reduces work when requests modify only a few attributes. `ON_GET_ATTRIBUTE` depends on how many attributes are read. `ALWAYS` typically costs more because it saves all attributes. Yet actual results also depend on repository, serializer, object sizes, and how requests use the session.
 
-Đừng tối ưu save mode mà bỏ qua tính đúng đắn. Giảm byte ghi không có ý nghĩa nếu làm mất cập nhật nghiệp vụ.
+Never optimize save mode at the expense of correctness. Reducing bytes written is pointless if business updates are lost.
 
-## 17. Những lỗi và hiểu nhầm thường gặp
+## 17. Common Mistakes and Misconceptions
 
-**ON_SET_ATTRIBUTE ngăn mọi lost update.**  
-Không. Hai request cùng đặt một thuộc tính vẫn có thể ghi đè nhau. Save mode không có version check hoặc merge.
+**ON_SET_ATTRIBUTE prevents all lost updates.**  
+No. Two requests setting the same attribute can still overwrite each other. Save mode has no version check or merge.
 
-**ALWAYS an toàn hơn vì luôn lưu mọi thứ.**  
-Không. Lưu toàn bộ snapshot cũ có thể ghi đè nhiều thuộc tính mới hơn và tăng chi phí ghi.
+**ALWAYS is safer because it always saves everything.**  
+No. Saving an entire stale snapshot can overwrite multiple newer attributes and increase write costs.
 
-**ON_GET_ATTRIBUTE chỉ lưu thuộc tính đã sửa.**  
-Không. Việc đọc thuộc tính cũng có thể đưa nó vào tập được lưu. Một snapshot cũ đã đọc có thể ghi đè thay đổi mới của request khác.
+**ON_GET_ATTRIBUTE saves only modified attributes.**  
+No. Reading an attribute can also place it into the save set. A stale snapshot that was read can overwrite newer changes from another request.
 
-**Sửa object trong session là repository tự nhận ra.**  
-Không nên giả định điều đó. Với ON_SET_ATTRIBUTE, gọi setAttribute sau khi sửa hoặc dùng object bất biến để đánh dấu thay đổi rõ ràng.
+**Mutating an object in the session is automatically detected by the repository.**  
+Do not assume that. With ON_SET_ATTRIBUTE, call setAttribute after mutating or use immutable objects to mark changes explicitly.
 
-**FlushMode.IMMEDIATE giải quyết race.**  
-Không. Nó thay đổi thời điểm ghi, không cung cấp atomic read-modify-write hay conflict detection.
+**FlushMode.IMMEDIATE solves races.**  
+No. It changes write timing; it does not provide atomic read-modify-write or conflict detection.
 
-**synchronized(session) khóa session trên mọi instance.**  
-Không. Monitor Java chỉ đồng bộ các thread dùng cùng object trong cùng JVM, không phải khóa phân tán.
+**synchronized(session) locks the session across all instances.**  
+No. A Java monitor only synchronizes threads using the same object inside one JVM, not a distributed lock.
 
-**Hai request dùng cùng cookie là dữ liệu tự động merge.**  
-Không. Cùng Session ID chỉ giúp tìm cùng session trong repository; mỗi request vẫn có thể giữ snapshot riêng.
+**Two requests sharing a cookie automatically merge data.**  
+No. Sharing a Session ID only looks up the same session in the repository; each request can still hold its own snapshot.
 
-**Sticky session là cách giải quyết concurrency.**  
-Không. Nó có thể giữ request ở một node nhưng không loại bỏ request song song trong cùng JVM và không thay thế concurrency control.
+**Sticky sessions solve concurrency.**  
+No. They may pin requests to one node, but do not eliminate parallel requests inside the same JVM and do not replace concurrency control.
 
-**Session là nơi phù hợp để giữ counter nghiệp vụ.**  
-Không nếu counter cần cập nhật chính xác dưới tải đồng thời. Dùng atomic operation hoặc transaction ở kho dữ liệu nghiệp vụ.
+**Sessions are a good place for business counters.**  
+Not if counters need accurate updates under concurrent load. Use atomic operations or transactions in the business data store.
 
-## 18. Checklist lựa chọn và vận hành
+## 18. Selection and Operations Checklist
 
-Trước khi chọn save mode, hãy trả lời:
+Before choosing a save mode, answer:
 
-- Session có bao nhiêu thuộc tính và kích thước trung bình là bao nhiêu?
-- Request thường đọc hay ghi những thuộc tính nào?
-- Object có khả biến không?
-- Có nhiều request cùng cập nhật một thuộc tính không?
-- Thuộc tính có độc lập hay thuộc cùng một aggregate cần nhất quán?
-- Repository có theo dõi thay đổi bằng set/remove attribute như mong đợi không?
-- Save mode và flush mode nào được hỗ trợ trong phiên bản đang dùng?
-- Tất cả instance có cùng cấu hình không?
-- Có integration test race với cùng Session ID không?
-- Dữ liệu nào nên chuyển khỏi session sang database/Redis nghiệp vụ?
-- Có optimistic locking hoặc atomic operation cho dữ liệu quan trọng không?
-- Có metric về số byte ghi và lỗi cập nhật không?
+- How many attributes does a session have, and what is its average size?
+- Which attributes do requests typically read or write?
+- Are objects mutable?
+- Do multiple requests update the same attribute concurrently?
+- Are attributes independent, or part of one aggregate requiring consistency?
+- Does the repository track changes via set/remove attribute as expected?
+- Which save modes and flush modes are supported in the version in use?
+- Do all instances share identical configuration?
+- Are there integration tests for races using the same Session ID?
+- Which data should move out of the session into a business database/Redis?
+- Are optimistic locking or atomic operations in place for critical data?
+- Are metrics tracking bytes written and update errors?
 
-Một lựa chọn khởi đầu phổ biến là `ON_SET_ATTRIBUTE` cùng code cập nhật rõ ràng bằng `setAttribute`. Sau đó, đo workload và kiểm thử race. Chỉ chọn `ON_GET_ATTRIBUTE` hoặc `ALWAYS` khi hành vi mutation yêu cầu và tác động ghi đè đã được hiểu rõ.
+A common starting point is `ON_SET_ATTRIBUTE` paired with explicit updates via `setAttribute`. Afterward, measure workload and test races. Choose `ON_GET_ATTRIBUTE` or `ALWAYS` only when mutation patterns demand it and overwrite consequences are well understood.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-1. Vì sao hai request có cùng Session ID vẫn có thể ghi đè dữ liệu của nhau?
-2. `SaveMode` quyết định điều gì khi session được lưu?
-3. `ON_SET_ATTRIBUTE` giúp giảm loại ghi đè nào?
-4. Vì sao `ON_SET_ATTRIBUTE` không giải quyết được hai request cùng sửa một thuộc tính?
-5. `ON_GET_ATTRIBUTE` hỗ trợ object khả biến như thế nào?
-6. Vì sao ON_GET_ATTRIBUTE có thể ghi lại một snapshot cũ dù request chỉ đọc thuộc tính?
-7. Vì sao `ALWAYS` có nguy cơ ghi đè rộng hơn?
-8. `SaveMode` khác `FlushMode` ở điểm nào?
-9. Vì sao `FlushMode.IMMEDIATE` không phải atomic operation?
-10. Khi nào nên chuyển counter ra khỏi session?
-11. Optimistic locking phát hiện xung đột bằng cách nào?
-12. Vì sao `synchronized(session)` không bảo vệ session giữa nhiều instance?
-13. Cần làm gì để test thật sự tái hiện hai request đồng thời?
-14. Những metric nào giúp đánh giá tác động hiệu năng của save mode?
+1. Why can two requests with the same Session ID still overwrite each other's data?
+2. What does `SaveMode` decide when a session is saved?
+3. Which kind of overwrite does `ON_SET_ATTRIBUTE` help reduce?
+4. Why does `ON_SET_ATTRIBUTE` not solve two requests modifying the same attribute?
+5. How does `ON_GET_ATTRIBUTE` support mutable objects?
+6. Why can ON_GET_ATTRIBUTE rewrite a stale snapshot even if a request only reads an attribute?
+7. Why does `ALWAYS` carry a broader overwrite risk?
+8. How does `SaveMode` differ from `FlushMode`?
+9. Why is `FlushMode.IMMEDIATE` not an atomic operation?
+10. When should counters be moved out of the session?
+11. How does optimistic locking detect conflicts?
+12. Why does `synchronized(session)` fail to protect a session across multiple instances?
+13. What must a test do to genuinely reproduce two concurrent requests?
+14. Which metrics help evaluate the performance impact of save mode?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Mỗi request có thể tải một snapshot riêng; lần lưu sau có thể ghi dữ liệu dựa trên snapshot đã cũ.
-2. Tập thuộc tính được đưa vào lần lưu.
-3. Nó giảm việc ghi lại thuộc tính chỉ được đọc hoặc không thay đổi trong request.
-4. Cả hai request đều đặt cùng thuộc tính; lần ghi sau có thể thay thế giá trị của lần ghi trước.
-5. Thuộc tính đã đọc được đưa vào tập lưu, nên mutation bên trong object có thể được ghi dù không gọi setAttribute lại.
-6. Vì request giữ object từ snapshot cũ và việc đọc khiến thuộc tính được lưu lại.
-7. Nó lưu tất cả thuộc tính, bao gồm những thuộc tính request không sửa nhưng có thể đã cũ.
-8. SaveMode chọn thuộc tính nào được lưu; FlushMode chọn thời điểm ghi.
-9. Nó chỉ đẩy ghi sớm hơn, không khóa chuỗi đọc-sửa-ghi hoặc so sánh version.
-10. Khi counter cần tăng chính xác, không được mất cập nhật và có nhiều request đồng thời.
-11. Update chỉ thành công nếu version hiện tại vẫn bằng version đã đọc; nếu không, request phát hiện conflict.
-12. Monitor chỉ đồng bộ thread dùng cùng object trong cùng JVM, không phối hợp giữa JVM.
-13. Dùng cùng cookie, barrier/latch để cả hai request đọc trước khi một request ghi, rồi điều khiển thứ tự lưu.
-14. Số lần save, số thuộc tính serialize, byte ghi, thời gian serialize/save, Redis/JDBC latency và conflict rate.
+1. Each request can load its own snapshot; a later save can write data based on a stale snapshot.
+2. The set of attributes included in the save.
+3. It reduces rewriting attributes that were only read or unchanged in the request.
+4. Both requests set the same attribute; the later write can replace the earlier write's value.
+5. Read attributes are included in the save set, so internal object mutations can be written even without calling setAttribute again.
+6. Because the request holds an object from a stale snapshot, and reading causes the attribute to be saved again.
+7. It saves all attributes, including untouched attributes that may already be stale.
+8. SaveMode selects which attributes are saved; FlushMode selects when writes happen.
+9. It only pushes writes earlier; it does not lock read-modify-write or compare versions.
+10. When counters must increment accurately without lost updates under concurrent requests.
+11. An update succeeds only if the current version still matches the version read; otherwise, the request detects a conflict.
+12. A monitor only synchronizes threads on the same object within one JVM, not across JVMs.
+13. Use the same cookie, a barrier/latch so both requests read before either writes, and control save ordering.
+14. Save count, serialized attribute count, bytes written, serialization/save duration, Redis/JDBC latency, and conflict rate.
 
-## Kết luận
+## Conclusion
 
-`SaveMode` quyết định thuộc tính nào được đưa vào lần lưu session. `ON_SET_ATTRIBUTE` thường là lựa chọn khởi đầu tốt vì chỉ ghi những thuộc tính được request thay đổi rõ ràng, giúp giảm việc một request ghi lại snapshot cũ của các thuộc tính khác. `ON_GET_ATTRIBUTE` hỗ trợ object khả biến đã được đọc nhưng có thể lưu lại dữ liệu stale; `ALWAYS` lưu toàn bộ thuộc tính và có phạm vi ghi rộng nhất.
+`SaveMode` decides which attributes are included in a session save. `ON_SET_ATTRIBUTE` is usually a strong starting point because it writes only attributes explicitly changed by the request, reducing the chance of one request rewriting stale snapshots of other attributes. `ON_GET_ATTRIBUTE` supports mutable objects that were read but can persist stale data; `ALWAYS` saves all attributes and has the widest write scope.
 
-Không save mode nào tự giải quyết xung đột khi hai request cùng sửa một thuộc tính. `FlushMode` cũng chỉ điều khiển thời điểm ghi. Với counter, số dư, tồn kho hoặc aggregate cần nhất quán, hãy dùng atomic operation, transaction hoặc optimistic locking ở kho dữ liệu nghiệp vụ. Kiểm thử bằng cùng Session ID, request chồng lấn và Redis/JDBC repository thật để xác nhận cả tính đúng đắn lẫn chi phí ghi.
-
+No save mode automatically resolves conflicts when two requests modify the same attribute. `FlushMode` likewise controls only write timing. For counters, balances, inventory, or aggregates needing consistency, use atomic operations, transactions, or optimistic locking in the business data store. Test using the same Session ID, overlapping requests, and a real Redis/JDBC repository to verify both correctness and write cost.

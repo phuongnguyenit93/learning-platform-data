@@ -1,41 +1,41 @@
-# Phân biệt transaction test với transaction production
+# Distinguishing Test Transactions from Production Transactions
 
-Một bài `@ApplicationModuleTest` có `@Transactional` thường khiến dữ liệu được rollback khi test kết thúc. Điều đó tiện để giữ database sạch, nhưng có thể làm nhóm phát triển hiểu sai rằng đã kiểm chứng được **transaction của ứng dụng khi chạy production**. Chẳng hạn, phương thức đặt hàng ở production tự mở transaction rồi commit trước khi trả kết quả; trong test có `@Transactional`, chính phương thức đó có thể chỉ **tham gia transaction do Spring Test mở**, còn commit thực chưa bao giờ xảy ra. Một listener `AFTER_COMMIT` sẽ không chạy trong bài test rollback mặc định, dù sự kiện đã được publish trong transaction.
+An `@ApplicationModuleTest` annotated with `@Transactional` typically rolls back data when the test ends. While convenient for keeping the database clean, this can mislead a team into believing it has verified **how application transactions behave in production**. For instance, an order-placement method in production opens its own transaction and commits before returning; inside a `@Transactional` test, that very method may simply **join the transaction opened by Spring Test**, so a real commit never occurs. An `AFTER_COMMIT` listener will not run in a default-rollback test, even though the event was published inside the transaction.
 
-Ngược lại, một bài test không được bọc transaction có thể để lại dữ liệu đã commit; nếu không reset fixture, các bài test sau dễ thất bại ngẫu nhiên. Hiểu rõ hai loại transaction giúp chọn đúng **điểm quan sát**: khi nào cần dữ liệu được tự dọn, khi nào cần kiểm tra commit, khi nào cần kiểm tra rollback do lỗi và khi nào cần một bài integration test xuyên module.
+Conversely, a test without an enclosing transaction can leave committed data behind; without resetting fixtures, subsequent tests can fail intermittently. Understanding both transaction types helps pick the right **observation point**: when data should clean itself up, when real commits must be verified, when error-triggered rollbacks must be tested, and when a cross-module integration test is required.
 
-Bài **“Phân biệt transaction test với transaction production”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ kết hợp `@ApplicationModuleTest`, `ApplicationModules.verify()`, kiểm thử sự kiện và database thật, rồi thiết kế quality gate CI để bắt hồi quy về giao dịch và phụ thuộc sai giữa các module.
+The lesson **“Distinguishing Test Transactions from Production Transactions”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will combine `@ApplicationModuleTest`, `ApplicationModules.verify()`, event testing, and real databases, then design CI quality gates to catch transaction regressions and invalid dependencies between modules.
 
-> **Thông điệp cốt lõi:** Transaction do **Spring Test** quản lý phục vụ vòng đời kiểm thử; transaction do **ứng dụng** quản lý bảo vệ một đơn vị công việc nghiệp vụ. Chúng có thể tham gia cùng một physical transaction trong test, nhưng điều đó **không có nghĩa** ranh giới commit/rollback giống production.
+> **Core message:** A **Spring Test-managed** transaction serves the test lifecycle; an **application-managed** transaction protects a business unit of work. They may share the same physical transaction during a test, yet that **does not mean** commit/rollback boundaries match production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **test-managed transaction**, **Spring-managed transaction của application service** và transaction do ứng dụng tự quản lý ở cấp JDBC/JPA.
-2. Giải thích tác động của `@Transactional` ở **lớp test** lên một service `@Transactional(propagation = REQUIRED)`.
-3. Nhận biết một test xanh nhưng **chưa từng kiểm tra commit thật**, flush thật hoặc callback `AFTER_COMMIT`.
-4. Viết hai kiểu test bổ sung: **rollback để dọn dữ liệu** và **service tự commit/rollback theo ranh giới production**.
-5. Đánh giá `REQUIRES_NEW`, `NOT_SUPPORTED`, `NESTED`, self-invocation, exception checked/unchecked và lời gọi khác thread.
-6. Chọn fixture, transaction manager và database production-type phù hợp cho test Spring Modulith.
-7. Kiểm chứng thao tác lưu aggregate và event consumer sau commit mà không đánh đồng publication với delivery.
-8. Đưa architecture test, module test, database/concurrency và integration tests vào CI.
+1. Distinguish **test-managed transactions**, **Spring-managed transactions of application services**, and programmatic transactions managed at the JDBC/JPA level.
+2. Explain the effect of `@Transactional` on a **test class** over a `@Transactional(propagation = REQUIRED)` service.
+3. Recognize a passing test that **never actually verified a real commit**, a real flush, or an `AFTER_COMMIT` callback.
+4. Write two complementary test styles: **rollback for test cleanup** and **service committing/rolling back along production boundaries**.
+5. Evaluate `REQUIRES_NEW`, `NOT_SUPPORTED`, `NESTED`, self-invocation, checked/unchecked exceptions, and cross-thread calls.
+6. Choose fixtures, transaction managers, and production-type databases suited to Spring Modulith tests.
+7. Verify aggregate saves and post-commit event consumers without conflating publication with delivery.
+8. Wire architecture tests, module tests, database/concurrency tests, and integration tests into CI.
 
-## 2. Ba tầng quản lý transaction
+## 2. Three Transaction Management Layers
 
-Cùng annotation `@Transactional` có thể xuất hiện ở nhiều vị trí, nhưng mục đích khác nhau:
+The same `@Transactional` annotation can appear in multiple places with different purposes:
 
-| Tầng | Ai bắt đầu/kết thúc? | Phạm vi điển hình | Mục đích |
+| Layer | Who starts/ends it? | Typical scope | Purpose |
 | --- | --- | --- | --- |
-| **Test-managed** | Spring Test `TransactionalTestExecutionListener` | Phương thức test và các callback per-test phù hợp | Cô lập fixture, rollback sau test hoặc chủ động commit |
-| **Spring-managed production** | Transaction interceptor/proxy khi gọi bean Spring | Một use case/service/repository được khai báo `@Transactional` | Bảo đảm tính nguyên tử của nghiệp vụ |
-| **Programmatic/application-managed** | Code dùng `TransactionTemplate`, `PlatformTransactionManager`, `EntityTransaction` hoặc JDBC APIs | Đơn vị công việc do lập trình viên xác định | Chủ động kiểm soát transaction và thời điểm kết thúc |
+| **Test-managed** | Spring Test `TransactionalTestExecutionListener` | Test method and matching per-test callbacks | Isolate fixtures, roll back after tests, or explicitly commit |
+| **Spring-managed production** | Transaction interceptor/proxy on Spring bean calls | A use case/service/repository annotated `@Transactional` | Guarantee atomicity of business work |
+| **Programmatic/application-managed** | Code using `TransactionTemplate`, `PlatformTransactionManager`, `EntityTransaction`, or JDBC APIs | Developer-defined unit of work | Explicitly control transactions and completion timing |
 
-**Chú ý từ ngữ:** “Spring-managed” không đối lập hoàn toàn với “test-managed” về hạ tầng: Spring Test cũng dùng `PlatformTransactionManager` để thao tác transaction. Điểm phân biệt là **ai quyết định ranh giới và thời điểm kết thúc**.
+**Terminology note:** “Spring-managed” and “test-managed” are not infrastructure opposites: Spring Test also uses `PlatformTransactionManager` to drive transactions. The distinction is **who decides the boundary and completion point**.
 
-### 2.1. Test-managed transaction
+### 2.1. Test-Managed Transaction
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleTest
@@ -44,17 +44,17 @@ class InventoryTests {
 
     @Test
     void reserveStock() {
-        // Code test và những lời gọi tham gia transaction hiện tại.
-        // Spring Test rollback transaction mặc định sau test.
+        // Test code and calls joining the current transaction.
+        // Spring Test rolls back the transaction by default after the test.
     }
 }
 ```
 
-Nếu Spring Test tìm được transaction manager phù hợp, nó bắt đầu transaction trước khi thực thi phần test thuộc phạm vi và rollback khi kết thúc, trừ khi được cấu hình khác. Đây là **chính sách của môi trường kiểm thử**, không phải bằng chứng rằng use case production đã tự commit.
+If Spring Test finds a matching transaction manager, it starts a transaction before running the scoped test phase and rolls back upon completion unless configured otherwise. This is a **test-harness policy**, not proof that the production use case commits on its own.
 
-### 2.2. Spring-managed production transaction
+### 2.2. Spring-Managed Production Transaction
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -62,34 +62,34 @@ class StockReservationService {
 
     @Transactional
     public ReservationReceipt reserve(ReserveStock command) {
-        // Cập nhật tồn và ghi phiếu giữ trong một đơn vị công việc.
+        // Update stock and write reservation within one unit of work.
         return doReserve(command);
     }
 }
 ```
 
-Khi một lời gọi đi qua Spring transactional proxy phù hợp, interceptor sẽ tham gia hoặc bắt đầu transaction tùy `Propagation`, rồi commit/rollback khi method kết thúc theo chính sách. Nếu caller **không** có transaction, `REQUIRED` mặc định thường mở một transaction mới; nếu caller **đã** có transaction tương thích, method thường tham gia transaction đó.
+When a call passes through an active Spring transactional proxy, the interceptor joins or starts a transaction per `Propagation`, then commits or rolls back when the method returns per policy. When the caller has **no** active transaction, default `REQUIRED` typically opens a new transaction; when the caller **already** has a compatible transaction, the method typically joins it.
 
-### 2.3. Programmatic transaction
+### 2.3. Programmatic Transaction
 
-Một service có thể dùng:
+A service may use:
 
 ```java
 TransactionTemplate template = new TransactionTemplate(transactionManager);
 
 var result = template.execute(status -> {
-    // Những thao tác tham gia transaction do template kiểm soát.
+    // Operations joining the transaction controlled by template.
     return performBusinessWork();
 });
 ```
 
-`TransactionTemplate` có thể được dùng trong **production code** hoặc **test infrastructure**, nhưng test phải hiểu transaction manager nào được cấp và các thao tác có thực sự tham gia tài nguyên đó không. `TransactionTemplate.execute(...)` kết thúc transaction của chính scope đó; nếu thực tế nó chỉ **tham gia transaction ngoài** theo propagation, boundary commit vật lý vẫn có thể nằm ở caller.
+`TransactionTemplate` can be used in **production code** or **test infrastructure**, but tests must understand which transaction manager is wired and whether operations actually enlist with that resource. `TransactionTemplate.execute(...)` concludes its own scoped transaction; if it actually **joined an outer transaction** per propagation rules, the physical commit boundary still sits with the caller.
 
-## 3. Cùng một service, hai timeline khác nhau
+## 3. Same Service, Two Different Timelines
 
-Giả sử service `InventoryReservations.reserve(...)` có `@Transactional` mặc định.
+Suppose `InventoryReservations.reserve(...)` has default `@Transactional`.
 
-### 3.1. Gọi ở production, không có transaction bên ngoài
+### 3.1. Production Call Without an Outer Transaction
 
 ```mermaid
 sequenceDiagram
@@ -99,17 +99,17 @@ sequenceDiagram
     participant D as PostgreSQL
     C->>P: reserve(command)
     P->>D: BEGIN
-    P->>S: gọi method
-    S->>D: UPDATE tồn
+    P->>S: invoke method
+    S->>D: UPDATE stock
     S->>D: INSERT reservation
     S-->>P: receipt
     P->>D: COMMIT
     P-->>C: receipt
 ```
 
-Với lời gọi đồng bộ và transaction manager hợp lệ, điểm trả kết quả ở caller có thể xảy ra **sau khi proxy kết thúc commit**. Nếu lỗi phát sinh tại commit, caller có thể nhận exception thay vì receipt.
+With a synchronous call and valid transaction manager, returning to the caller happens **after the proxy completes the commit**. If an error occurs at commit time, the caller receives an exception rather than a receipt.
 
-### 3.2. Gọi cùng service từ test có transaction bao ngoài
+### 3.2. Calling the Same Service from a Test with an Enclosing Transaction
 
 ```mermaid
 sequenceDiagram
@@ -119,53 +119,53 @@ sequenceDiagram
     participant D as PostgreSQL
     J->>D: BEGIN test transaction
     J->>P: reserve(command)
-    P->>S: tham gia transaction hiện có (REQUIRED)
+    P->>S: join existing transaction (REQUIRED)
     S->>D: UPDATE + INSERT
     S-->>J: receipt
-    J->>D: SELECT trong transaction
-    Note over J,D: Test có thể thấy dữ liệu chưa commit
-    J->>D: ROLLBACK sau test
+    J->>D: SELECT inside transaction
+    Note over J,D: Test can observe uncommitted data
+    J->>D: ROLLBACK after test
 ```
 
-Điểm khác biệt quyết định: **service method đã trả về nhưng transaction vật lý chưa commit**. Nếu một assertion chỉ đọc dữ liệu trong cùng transaction rồi cho test kết thúc rollback, nó chứng minh **logic và trạng thái chưa commit**, không chứng minh production commit hoặc event sau commit đã chạy.
+The decisive difference: **the service method has returned, yet the physical transaction has not committed**. If an assertion simply queries inside the same transaction and lets the test roll back at the end, it proves **logic and uncommitted state**, not that production commits or post-commit events ran.
 
-### 3.3. Một bảng so sánh hữu ích
+### 3.3. A Helpful Comparison Table
 
-| Đặc điểm | `@Transactional` trên test | Không `@Transactional` trên test, service tự quản lý |
+| Characteristic | `@Transactional` on test | No `@Transactional` on test, service manages itself |
 | --- | --- | --- |
-| Ai mở transaction ngoài cùng? | Spring Test | Service proxy (khi không có caller transaction) |
-| Service `REQUIRED` làm gì? | Thường tham gia test transaction | Thường bắt đầu transaction tại service |
-| Khi service trả về đã commit chưa? | **Chưa chắc; thường chưa** | **Thông thường đã kết thúc** transaction của service |
-| Test kết thúc mặc định | Rollback | Không có rollback test-level để dọn |
-| Assertion nhìn thấy dữ liệu chưa commit? | Có thể | Không nếu đã kết thúc transaction và đọc qua connection khác |
-| `AFTER_COMMIT` của service có chạy? | Không nếu test transaction rollback | Có khi service transaction commit thành công |
-| Phải dọn fixture đã commit? | Chủ yếu dữ liệu ngoài test transaction | **Có**, bằng cleanup/isolation có chủ đích |
+| Who opens the outermost transaction? | Spring Test | Service proxy (when no caller transaction exists) |
+| What does a `REQUIRED` service do? | Typically joins the test transaction | Typically starts a transaction at the service |
+| Has it committed when the service returns? | **Not guaranteed; usually no** | **Normally yes**, service transaction has finished |
+| Default test termination | Rollback | No test-level rollback for cleanup |
+| Can assertions see uncommitted data? | Yes | No, once transaction finished and read on another connection |
+| Do service `AFTER_COMMIT` listeners run? | No if test transaction rolls back | Yes when service transaction commits cleanly |
+| Must committed fixtures be cleaned up? | Mainly data outside the test transaction | **Yes**, via deliberate cleanup/isolation |
 
-## 4. Vì sao `@ApplicationModuleTest` không thay thế transaction test?
+## 4. Why `@ApplicationModuleTest` Does Not Replace Transaction Tests
 
-`@ApplicationModuleTest` kiểm soát **phạm vi Spring bean/application module** trong test, chứ không tự quyết định mọi transaction bắt đầu và kết thúc khi nào.
+`@ApplicationModuleTest` controls the **scope of Spring beans/application modules** in a test; it does not decide when every transaction starts or ends.
 
-| Chú thích/cơ chế | Câu hỏi nó giải quyết |
+| Annotation / mechanism | Question it answers |
 | --- | --- |
-| `@ApplicationModuleTest` | Bean của những module nào được khởi động để test? |
-| `BootstrapMode.STANDALONE` | Chỉ test module hiện tại hay cần collaborator ngoài? |
-| `BootstrapMode.DIRECT_DEPENDENCIES` | Có cần nạp các module phụ thuộc trực tiếp? |
-| `@Transactional` trên test | Test có được Spring Test bọc transaction không? |
-| `@Transactional` trên service | Use case có transaction policy gì khi được gọi qua Spring không? |
-| `@Rollback`/`@Commit` | Transaction của test nên kết thúc bằng rollback hay commit? |
-| `ApplicationModules.verify()` | Đồ thị dependency giữa các module có hợp lệ không? |
+| `@ApplicationModuleTest` | Which modules' beans boot for the test? |
+| `BootstrapMode.STANDALONE` | Test only the current module or include external collaborators? |
+| `BootstrapMode.DIRECT_DEPENDENCIES` | Should direct dependency modules be loaded? |
+| `@Transactional` on test | Does Spring Test wrap the test in a transaction? |
+| `@Transactional` on service | What transaction policy applies when called through Spring? |
+| `@Rollback`/`@Commit` | Should the test transaction end in rollback or commit? |
+| `ApplicationModules.verify()` | Is the dependency graph between modules valid? |
 
-Trong Spring Modulith, Inventory có thể được kiểm thử riêng (`STANDALONE`) với PostgreSQL thật, còn Ordering có thể được kiểm thử cùng Inventory (`DIRECT_DEPENDENCIES`). **Cả hai** vẫn phải lựa chọn test-managed transaction hoặc production-style transaction tùy điều cần chứng minh.
+In Spring Modulith, Inventory can be tested alone (`STANDALONE`) against real PostgreSQL, while Ordering can be tested with Inventory (`DIRECT_DEPENDENCIES`). **Both** must still choose between test-managed transactions and production-style transactions depending on what needs proving.
 
-### 4.1. Một ngộ nhận phổ biến
+### 4.1. A Common Misconception
 
-> “Test dùng `@ApplicationModuleTest` và `@Transactional`, do đó vừa xác nhận module đúng ranh giới, vừa xác nhận transaction production.”
+> “The test uses `@ApplicationModuleTest` and `@Transactional`, so it verifies both module boundaries and production transactions.”
 
-Phát biểu này **quá mức**. `@ApplicationModuleTest` không tự kiểm chứng dependency của toàn ứng dụng thay `ApplicationModules.verify()`, còn transaction test-level có thể che điểm commit thực của service. Cần test **khác nhau** cho kiến trúc, hành vi module và transaction production.
+That claim goes **too far**. `@ApplicationModuleTest` does not verify app-wide dependencies in place of `ApplicationModules.verify()`, and test-level transactions can mask the service's real commit point. **Different tests** are needed for architecture, module behavior, and production transactions.
 
-## 5. Ví dụ xuyên suốt: giữ hàng trong Inventory
+## 5. Running Example: Reserving Stock in Inventory
 
-Ứng dụng bán hàng gồm:
+An e-commerce application contains:
 
 ```text
 com/example/shop/
@@ -191,7 +191,7 @@ com/example/shop/
     └── internal/OrderPlacedListener.java
 ```
 
-`inventory` sở hữu invariant: **không trừ tồn khả dụng quá số lượng còn lại**, và nếu phiếu giữ không được ghi thì việc trừ tồn phải được rollback. `ordering` chỉ được gọi API công khai của Inventory.
+`inventory` owns the invariant: **never deduct more than available stock**, and if the reservation record fails to persist, the stock deduction must roll back. `ordering` may only invoke Inventory's public API.
 
 ```mermaid
 flowchart LR
@@ -199,12 +199,12 @@ flowchart LR
     A --> S["StockReservationService"]
     S --> R["StockJpaRepository + ReservationJpaRepository"]
     R --> DB[("PostgreSQL<br/>inventory_stock / inventory_reservation")]
-    O -.->|"không truy cập trực tiếp"| R
+    O -.->|"does not access directly"| R
 ```
 
-### 5.1. Lược đồ PostgreSQL
+### 5.1. PostgreSQL Schema
 
-Ví dụ migration trong `src/main/resources/db/migration`:
+Example migration in `src/main/resources/db/migration`:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -221,11 +221,11 @@ CREATE TABLE inventory_reservation (
 );
 ```
 
-Đây là lược đồ rút gọn để dạy transaction. Production có thể cần `status`, `expires_at`, lệnh nhả hàng, ledger, khóa/idempotency và cách xử lý concurrency phù hợp. `request_id UNIQUE` giúp tránh ghi hai reservation với cùng ID, **không tự định nghĩa** cách ứng dụng trả kết quả khi một request được retry.
+This is a trimmed schema for teaching transactions. Production may need `status`, `expires_at`, release commands, a ledger, locking/idempotency, and concurrency handling. `request_id UNIQUE` prevents inserting two reservations with the same ID, **without defining** what the application returns when a request is retried.
 
-### 5.2. API công khai
+### 5.2. Public API
 
-Trong `inventory/reservations/package-info.java`:
+In `inventory/reservations/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservations")
@@ -242,7 +242,7 @@ public record ReserveStock(String sku, int quantity, UUID requestId) {
     public ReserveStock {
         if (sku == null || sku.isBlank() ||
             quantity <= 0 || requestId == null) {
-            throw new IllegalArgumentException("Yêu cầu giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation request");
         }
     }
 }
@@ -266,11 +266,11 @@ public interface InventoryReservations {
 }
 ```
 
-Consumer chỉ cần những kiểu trên, không biết entity/repository/migration của Inventory.
+Consumers need only these types, with zero knowledge of Inventory's entities, repositories, or migrations.
 
-## 6. Một service production có ranh giới transaction rõ
+## 6. A Production Service with Clear Transaction Boundaries
 
-Repository dùng cập nhật có điều kiện:
+Repository using a conditional update:
 
 ```java
 // inventory/internal/persistence/StockJpaRepository.java
@@ -296,9 +296,9 @@ public interface StockJpaRepository extends JpaRepository<StockRow, String> {
 }
 ```
 
-`StockRow` là entity JPA nội bộ với khóa `sku`, trường `available` map đúng bảng `inventory_stock`; cần triển khai khi đưa code vào dự án.
+`StockRow` is an internal JPA entity with key `sku` and field `available` mapped to `inventory_stock`; implement it when putting this code into a project.
 
-Một entity reservation tối giản:
+A minimal reservation entity:
 
 ```java
 // inventory/internal/persistence/ReservationRow.java
@@ -391,7 +391,7 @@ class StockReservationService implements InventoryReservations {
         );
 
         if (affected != 1) {
-            throw new IllegalStateException("Không đủ tồn hoặc SKU không tồn tại");
+            throw new IllegalStateException("Insufficient stock or SKU does not exist");
         }
 
         UUID id = UUID.randomUUID();
@@ -407,19 +407,19 @@ class StockReservationService implements InventoryReservations {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Transactional` được đặt trên **method service của module sở hữu dữ liệu**.
-- Câu `UPDATE` có điều kiện tránh mẫu read-then-write không an toàn đơn giản.
-- `saveAndFlush` gửi INSERT sớm hơn để lộ một số lỗi constraint ngay trong method, nhưng **không phải commit**.
-- Nếu INSERT thất bại với exception phù hợp rollback, cả việc trừ tồn cũng phải rollback khi cùng một transaction.
-- Khi service được gọi qua Spring proxy từ một caller **không có transaction**, commit thường xảy ra trước khi proxy trả kết quả cho caller.
+- `@Transactional` sits on the **service method of the module owning the data**.
+- The conditional `UPDATE` avoids naive unsafe read-then-write patterns.
+- `saveAndFlush` dispatches the INSERT early so certain constraint errors surface inside the method, yet **is not a commit**.
+- If the INSERT fails with a rollback-triggering exception, the stock decrement rolls back too when sharing the same transaction.
+- When the service is called via the Spring proxy from a caller **without a transaction**, commit typically happens before the proxy returns to the caller.
 
-Đoạn code minh họa và chưa triển khai idempotent retry, phiếu giữ có thời hạn, event publication hoặc phân biệt toàn bộ lỗi nghiệp vụ. Dù vậy nó đủ để thấy **test-managed transaction có thể thay đổi boundary quan sát**.
+This illustrative code does not implement idempotent retries, expiring holds, event publication, or full business error differentiation. Even so, it suffices to show how **a test-managed transaction changes the observed boundary**.
 
-## 7. Cách A: test dùng transaction để cô lập fixture
+## 7. Approach A: Tests Using Transactions to Isolate Fixtures
 
-Bài test dưới đây **cố tình** đặt `@Transactional` trên lớp test:
+The test below **deliberately** places `@Transactional` on the test class:
 
 ```java
 package com.example.shop.inventory;
@@ -462,7 +462,7 @@ class InventoryTransactionalFixtureTests {
 }
 ```
 
-Fixture SQL giả định:
+Assumed SQL fixture:
 
 ```sql
 -- src/test/resources/fixtures/inventory/stock-five.sql
@@ -470,37 +470,37 @@ INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-TEST', 5);
 ```
 
-**Điều kiện:** Database test cần có migration và không có bản ghi `SKU-TEST` cũ; script `@Sql` tham gia transaction của test theo cấu hình mặc định phù hợp. Nếu test thành công, Spring Test **thường rollback cả fixture lẫn thay đổi của service** ở cuối.
+**Preconditions:** The test database has migrations applied and no existing `SKU-TEST` row; the `@Sql` script joins the test transaction under default configuration. When the test finishes, Spring Test **typically rolls back both the fixture and the service changes**.
 
-### 7.1. Bài test này chứng minh được gì?
+### 7.1. What Does This Test Prove?
 
-Nó cung cấp tín hiệu rằng:
+It gives signal that:
 
-1. Bean `InventoryReservations` có thể được wire trong phạm vi module test.
-2. Trong một transaction có dữ liệu đầu vào hợp lệ, lệnh `reserve` cập nhật tồn như mong đợi.
-3. Dữ liệu trong transaction được nhìn thấy qua query sau lời gọi.
-4. Transaction do test quản lý có thể dùng để dọn thay đổi ở cuối.
+1. The `InventoryReservations` bean wires properly inside module-test scope.
+2. Inside a transaction with valid input data, `reserve` updates stock as expected.
+3. Changes inside the transaction are visible via queries after the call.
+4. A test-managed transaction can clean up changes at the end.
 
-### 7.2. Bài test này **chưa** chứng minh được gì?
+### 7.2. What Does This Test **Not** Prove?
 
-Nó không chứng minh:
+It does not prove:
 
-- Service tự mở transaction đúng khi **không có transaction ngoài**.
-- Commit thực sự thành công trên PostgreSQL.
-- Một listener `@TransactionalEventListener(AFTER_COMMIT)` đã chạy.
-- Lỗi xảy ra tại thời điểm commit được xử lý đúng.
-- Transaction khác/thread khác nhìn thấy đúng dữ liệu đã commit.
-- Một `REQUIRES_NEW` bên trong hoặc side effect bên ngoài database đã được rollback.
+- That the service opens its own transaction properly when **no outer transaction exists**.
+- That committing actually succeeds on PostgreSQL.
+- That a `@TransactionalEventListener(AFTER_COMMIT)` listener executed.
+- That errors occurring at commit time are handled properly.
+- That other transactions/threads see the committed data properly.
+- That an inner `REQUIRES_NEW` or external side effect was rolled back.
 
-**Không đổi tên bài này thành `productionTransactionCommitsCorrectly`** chỉ vì đã dùng database thật.
+**Never rename this test to `productionTransactionCommitsCorrectly`** merely because it talked to a real database.
 
-### 7.3. `@Rollback` mặc định không làm nên transaction mới
+### 7.3. Default `@Rollback` Does Not Create a Transaction
 
-Spring Test thường rollback **test-managed transaction** theo mặc định. `@Rollback` hoặc `@Rollback(true)` làm rõ chính sách; `@Commit` hoặc `@Rollback(false)` yêu cầu commit ở cuối test. Tuy nhiên, những annotation đó **không tự tạo** một test-managed transaction khi test chưa có `@Transactional`/cấu hình phù hợp.
+Spring Test rolls back **test-managed transactions** by default. `@Rollback` or `@Rollback(true)` states the policy explicitly; `@Commit` or `@Rollback(false)` requests committing at the end of the test. However, those annotations **do not create** a test-managed transaction on their own if the test lacks `@Transactional` or equivalent configuration.
 
-## 8. Cách B: test transaction production thực sự commit
+## 8. Approach B: Testing That Production Transactions Actually Commit
 
-Để kiểm tra service tự commit theo đường production, hãy **không** bọc method test trong `@Transactional`.
+To verify the service commits on its own as in production, **do not** wrap the test method in `@Transactional`.
 
 ```java
 package com.example.shop.inventory;
@@ -555,68 +555,68 @@ class InventoryProductionTransactionTests {
 }
 ```
 
-Ví dụ fixture:
+Example fixture:
 
 ```sql
 -- src/test/resources/fixtures/inventory/reset-and-seed.sql
--- Chỉ dùng trên database/schema test riêng và khi test không chạy song song.
+-- Use only on an isolated test database/schema and when tests do not run in parallel.
 DELETE FROM inventory_reservation;
 DELETE FROM inventory_stock;
 INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-TEST', 5);
 ```
 
-Ở ví dụ này, nếu test không có transaction bao ngoài và service là Spring bean proxied đúng, lời gọi `inventory.reserve(...)` tự có transaction production-style. Sau khi nó trả về, `JdbcTemplate` truy vấn dữ liệu từ một scope mới. Như vậy ta có bằng chứng **mạnh hơn** rằng state đã commit, thay vì chỉ nhìn thấy state chưa commit trong transaction của test.
+In this example, with no enclosing test transaction and a properly proxied Spring bean, calling `inventory.reserve(...)` runs a production-style transaction. Once it returns, `JdbcTemplate` queries data from a fresh scope. This yields **stronger evidence** that state truly committed rather than merely reading uncommitted changes inside a test transaction.
 
-### 8.1. Đừng vô tình tạo false positive
+### 8.1. Do Not Accidentally Create a False Positive
 
-Kiểm tra các giả định:
+Verify these assumptions:
 
-- `InventoryReservations` được inject từ Spring context, không phải `new StockReservationService(...)`.
-- Bean thật có transactional advice, không phải mock hoặc proxy bị thay thế bởi test double.
-- `@Transactional` của service có hiệu lực qua đường gọi hiện tại.
-- Không có `@Transactional` trên lớp test hoặc một scope bao ngoài khác làm service chỉ tham gia transaction có sẵn.
-- `JdbcTemplate` đang truy vấn **cùng database** nhưng ngoài transaction vừa kết thúc.
-- Fixture được tạo trước hành động, không được nạp sẵn reservation mà test muốn chứng minh.
+- `InventoryReservations` is injected from the Spring context, not instantiated via `new StockReservationService(...)`.
+- The real bean carries transactional advice rather than being replaced by a mock or test double.
+- The service's `@Transactional` applies through the active call path.
+- No `@Transactional` on the test class or outer scope causes the service to join an existing transaction.
+- `JdbcTemplate` queries the **same database** outside the finished transaction.
+- Fixtures are seeded before the action, never pre-seeding the reservation the test intends to prove.
 
-### 8.2. Cleanup trở thành trách nhiệm của test
+### 8.2. Cleanup Becomes the Test's Responsibility
 
-Trong test không có rollback tự động, hàng tồn và reservation **đã commit**. Phải dùng chiến lược reset:
+Without automatic rollback, stock changes and reservations **commit**. Pick a reset strategy:
 
-| Chiến lược | Khi phù hợp | Điều cần kiểm soát |
+| Strategy | When suitable | Things to control |
 | --- | --- | --- |
-| `@Sql` reset trước mỗi test | Suite tuần tự, test database cô lập | Không xóa dữ liệu của test chạy song song |
-| Cleanup `@Sql` sau mỗi test | Muốn database sạch sau test | Thứ tự FK và transaction mode |
-| Mỗi suite có schema/database mới | Kiểm tra commit và migration | Chi phí khởi động/tài nguyên |
-| Namespace SKU/request ID riêng | Suite chia sẻ database | Tránh collision, cleanup theo key cụ thể |
-| Container riêng cho nhóm test | Integration/concurrency lớn | Container lifecycle, migration, quota CI |
+| `@Sql` reset before each test | Sequential suites, isolated test DB | Must not wipe rows of parallel tests |
+| `@Sql` cleanup after each test | Wanting DB clean after test | FK order and transaction mode |
+| Fresh schema/DB per suite | Testing commits and migrations | Startup/resource cost |
+| Dedicated SKU/request ID namespaces | Shared database suite | Prevent collisions, clean up by specific keys |
+| Dedicated container per test group | Heavy integration/concurrency | Container lifecycle, migrations, CI quotas |
 
-`@DirtiesContext` **không phải lệnh dọn bảng**: nó tác động đến Spring context cache, không mặc nhiên xóa dữ liệu đã commit trong database còn tồn tại.
+`@DirtiesContext` **is not a table-cleanup command**: it resets Spring's context cache and does not automatically erase committed rows in an existing database.
 
-## 9. Kiểm tra rollback **của service**, không phải rollback **của test**
+## 9. Testing **Service** Rollback, Not **Test** Rollback
 
-Một test `@Transactional` cuối cùng rollback dữ liệu có thể xanh dù service production không tự rollback đúng khi lỗi. Để kiểm tra trách nhiệm transaction của service, tạo ca lỗi **sau bước trừ tồn, trước khi hoàn tất ghi reservation**, sau đó đọc state ngoài transaction.
+A `@Transactional` test that rolls back at the end can pass even when the production service fails to roll back properly on errors. To test the service's transaction responsibility, inject a failure **after decrementing stock and before completing the reservation write**, then read state outside the transaction.
 
-### 9.1. Tiền điều kiện và kết quả
+### 9.1. Preconditions and Expected Outcome
 
 ```text
-Trước use case:
+Before use case:
     inventory_stock('SKU-TEST').available = 5
-    không có reservation cho request R
+    no reservation for request R
 
-Trong Inventory.reserve(R, qty=2):
-    UPDATE tồn: 5 → 3
-    INSERT reservation: cố ý lỗi
-    → Transaction phải rollback
+Inside Inventory.reserve(R, qty=2):
+    UPDATE stock: 5 → 3
+    INSERT reservation: deliberate error
+    → Transaction must roll back
 
-Sau use case thất bại:
+After failed use case:
     inventory_stock.available = 5
-    không có reservation mới không hợp lệ
+    no invalid new reservation exists
 ```
 
-Với schema có `request_id UNIQUE`, một test có thể tạo xung đột unique có chủ đích. Nhưng nếu implementation production đã **idempotent đúng** khi gặp request lặp, lỗi unique có thể không phát sinh; lúc đó cần một điểm gây lỗi phù hợp, không thay đổi hợp đồng nghiệp vụ chỉ để test dễ hơn.
+With a `request_id UNIQUE` schema, a test can deliberately trigger a unique conflict. Yet if the production implementation is already **properly idempotent** on duplicate requests, no unique violation occurs; in that case choose an appropriate failure point instead of weakening the business contract just to make testing easier.
 
-### 9.2. Khung test có lỗi sau update
+### 9.2. Test Skeleton with Failure After Update
 
 ```java
 @ApplicationModuleTest
@@ -627,44 +627,44 @@ class InventoryFailureTransactionTests {
 
     @Test
     void failureDuringReservationInsertRollsBackStockDecrement() {
-        // Arrange: fixture đã commit, tồn 5, chọn tình huống
-        // khiến bước INSERT reservation lỗi sau UPDATE.
+        // Arrange: committed fixture, stock 5, set up a scenario
+        // causing INSERT reservation to fail after UPDATE.
 
-        // Act: gọi service thật qua interface Spring bean.
+        // Act: call the real service via the Spring bean interface.
         // assertThatThrownBy(() -> inventory.reserve(command))
         //     .isInstanceOf(...);
 
-        // Assert: sau khi transaction của service kết thúc,
-        // SELECT từ database thấy available=5 và không có row mới.
+        // Assert: after the service transaction concludes,
+        // SELECT from database sees available=5 and no new row.
     }
 }
 ```
 
-Đây là **khung định hướng**, chưa phải một test có assertion thực thi: dự án phải cung cấp setup lỗi nhất quán, exception dự kiến và các query assert. Phân biệt rõ tình huống lỗi **trước** khi trừ tồn (dễ dàng giữ state nguyên) với lỗi **sau** khi trừ tồn (mới kiểm chứng rollback nhiều bước).
+This is a **guiding skeleton**, not a runnable test yet: the project must supply consistent fault setup, expected exception types, and query assertions. Clearly distinguish failing **before** decrementing stock (trivially keeps state untouched) from failing **after** decrementing stock (actually proves multi-step rollback).
 
-### 9.3. Có thể dùng constraint để làm lỗi lặp được
+### 9.3. Using a Constraint for a Repeatable Failure
 
-Trong một kịch bản đơn giản chưa hỗ trợ idempotent replay, có thể:
+In a simple scenario without idempotent replay support yet, you can:
 
-1. Seed một reservation cũ có `request_id=R` và `sku='SKU-OTHER'`.
-2. Seed `SKU-TEST` còn tồn `5`.
-3. Gọi `reserve("SKU-TEST", 2, R)`.
-4. Code thực hiện `UPDATE` thành `3`, sau đó INSERT reservation với `request_id=R` bị database từ chối.
-5. Assert transaction rollback, `SKU-TEST` trở lại `5`, reservation cũ không đổi.
+1. Seed an old reservation with `request_id=R` and `sku='SKU-OTHER'`.
+2. Seed `SKU-TEST` with stock `5`.
+3. Call `reserve("SKU-TEST", 2, R)`.
+4. Code runs `UPDATE` to `3`, then `INSERT` reservation with `request_id=R` is rejected by the database.
+5. Assert transaction rollback, `SKU-TEST` back at `5`, and old reservation unchanged.
 
-Kịch bản này kiểm chứng transaction theo **implementation minh họa**, không nên áp dụng mù quáng khi service có policy trả lại kết quả cho request lặp. Với những constraint bị hoãn đến commit, exception có thể chỉ xuất hiện khi proxy kết thúc transaction — đó là lý do test cần để service commit/rollback thật.
+This scenario verifies transactions against the **illustrative implementation** and should not be applied blindly if the service policy returns prior results for duplicate requests. With deferred constraints evaluated at commit, exceptions may only surface when the proxy concludes the transaction—another reason tests must let the service genuinely commit/roll back.
 
-## 10. `save`, `flush` và `commit` khác nhau thế nào?
+## 10. How `save`, `flush`, and `commit` Differ
 
-Với Spring Data JPA, ba thao tác thường bị đánh đồng:
+In Spring Data JPA, three operations are frequently conflated:
 
-| Thao tác | Ý nghĩa | Có bảo đảm commit? |
+| Operation | Meaning | Guarantees commit? |
 | --- | --- | --- |
-| `repository.save(entity)` | Yêu cầu persistence context quản lý/lưu entity | **Không** |
-| `entityManager.flush()` hoặc `saveAndFlush(...)` | Đẩy các thay đổi đang pending tới database trong transaction | **Không** |
-| Transaction commit | Kết thúc thành công transaction, xác nhận thay đổi bền vững theo database | **Có**, nếu commit thực sự thành công |
+| `repository.save(entity)` | Tells persistence context to manage/persist entity | **No** |
+| `entityManager.flush()` or `saveAndFlush(...)` | Pushes pending SQL changes to DB inside the transaction | **No** |
+| Transaction commit | Successfully completes transaction, making changes durable in DB | **Yes**, if commit genuinely succeeds |
 
-### 10.1. Test chỉ nhìn managed entity chưa đủ
+### 10.1. Inspecting Only Managed Entities Is Insufficient
 
 ```java
 reservation.setQuantity(2);
@@ -673,119 +673,119 @@ repository.save(reservation);
 assertThat(reservation.getQuantity()).isEqualTo(2);
 ```
 
-Đoạn assert này rất yếu: nó có thể đúng chỉ vì object Java vừa được sửa. Ngay cả truy vấn qua repository trong cùng persistence context cũng có thể lấy lại entity managed thay vì đọc trạng thái mới từ database.
+This assertion is very weak: it can pass simply because the Java object was mutated in memory. Even querying via the repository in the same persistence context can return the cached managed entity instead of reading durable database state.
 
-Để kiểm chứng durable state:
+To verify durable state:
 
-1. Gọi use case từ test không có transaction bao ngoài.
-2. Chờ lời gọi transactional hoàn tất và proxy trả kết quả.
-3. Đọc bằng `JdbcTemplate`, connection hoặc persistence context mới.
-4. Assert các hàng/constraint thật.
+1. Call the use case from a test without an enclosing transaction.
+2. Wait for the transactional call to finish and the proxy to return.
+3. Query using `JdbcTemplate`, a fresh connection, or a fresh persistence context.
+4. Assert actual database rows and constraints.
 
-### 10.2. Lỗi khi flush khác lỗi khi commit
+### 10.2. Flush Errors Differ from Commit Errors
 
-Một constraint PostgreSQL thông thường có thể lỗi ngay khi INSERT/UPDATE hoặc flush. Một ràng buộc **deferrable** được hoãn kiểm tra có thể lỗi tại commit. Một số flush xảy ra tự động trước query hoặc khi transaction kết thúc.
+An ordinary PostgreSQL constraint can fail immediately on `INSERT`/`UPDATE` or flush. A **deferrable** constraint checked at commit fails at commit time. Some flushes trigger automatically before queries or at transaction end.
 
-Vì vậy, test có `saveAndFlush()` và assertion trong cùng test transaction **vẫn chưa chứng minh được commit production**, đặc biệt với constraint/trigger cần kiểm chứng ở thời điểm kết thúc.
+Hence, a test calling `saveAndFlush()` and asserting inside the same test transaction **still does not prove production commits**, especially for constraints or triggers evaluated at completion.
 
-### 10.3. Exception PostgreSQL khiến transaction bị aborted
+### 10.3. PostgreSQL Exceptions Put Transactions in an Aborted State
 
-Khi một câu SQL lỗi trong transaction PostgreSQL, transaction hiện hành thường rơi vào trạng thái không thể tiếp tục bình thường cho tới khi rollback. Bài test không nên:
+When an SQL statement fails inside a PostgreSQL transaction, the active transaction becomes unusable until rolled back. Tests must not do:
 
 ```java
-// Phản mẫu: sau khi SQL lỗi trong cùng transaction,
-// tiếp tục SELECT trong transaction aborted.
-assertThatThrownBy(() -> jdbc.update("... SQL lỗi ..."));
+// Anti-pattern: after SQL failure in the same transaction,
+// running SELECT inside the aborted transaction.
+assertThatThrownBy(() -> jdbc.update("... failing SQL ..."));
 assertThat(jdbc.queryForObject("SELECT ...", Integer.class)).isEqualTo(5);
 ```
 
-Hãy để transaction lỗi **kết thúc/rollback**, rồi truy vấn bằng transaction mới. Điều này cũng giúp phân biệt “lỗi đã được ném” với “dữ liệu được giữ nguyên sau rollback”.
+Let the failed transaction **finish/roll back**, then query in a fresh transaction. That also distinguishes “an exception was thrown” from “data remained intact after rollback.”
 
-## 11. Spring AOP: method có `@Transactional` chưa chắc được intercept
+## 11. Spring AOP: `@Transactional` Methods Are Not Always Intercepted
 
-Trong chế độ proxy-based transaction management thông thường, `@Transactional` được áp dụng khi lời gọi **đi qua Spring proxy thích hợp**. Một số lỗi rất dễ bị che bởi test-managed transaction:
+Under standard proxy-based transaction management, `@Transactional` applies only when calls **pass through the appropriate Spring proxy**. Several bugs are easily masked by test-managed transactions:
 
-### 11.1. Self-invocation
+### 11.1. Self-Invocation
 
 ```java
 @Service
 class ReservationWorkflow {
 
     public void reserve() {
-        this.saveReservation(); // Gọi trực tiếp trong cùng object.
+        this.saveReservation(); // Direct call within the same object.
     }
 
     @Transactional
     public void saveReservation() {
-        // Có thể KHÔNG được proxy intercept khi gọi qua this.
+        // May NOT be intercepted by the proxy when called via this.
     }
 }
 ```
 
-Nếu test có `@Transactional`, code trong `saveReservation()` vẫn có thể chạy **bên trong test transaction** và test xanh. Nhưng khi production gọi `reserve()` từ ngoài, lời gọi `this.saveReservation()` không qua proxy, transaction mong đợi tại method con có thể không được mở.
+If the test carries `@Transactional`, `saveReservation()` still executes **inside the test transaction** and the test passes. Yet in production when `reserve()` is called externally, `this.saveReservation()` bypasses the proxy and the expected transaction on the helper method may never open.
 
-**Cách sửa theo thiết kế:** đặt transaction tại boundary method public thực sự được gọi qua proxy, hoặc tách phần transactional sang một bean khác được inject. Không dùng test transaction để che một ranh giới proxy bị bỏ qua.
+**Design fix:** place transaction boundaries on public methods genuinely invoked through the proxy, or extract the transactional piece into a separate injected bean. Never let a test transaction mask a bypassed proxy boundary.
 
-### 11.2. Private/final method và kiểu proxy
+### 11.2. Private/Final Methods and Proxy Modes
 
-Không suy rằng mọi method có annotation đều được proxy xử lý. Khả năng intercept phụ thuộc chế độ proxy, mức truy cập, class final, loại proxy JDK/CGLIB và cấu hình. Trong một dự án thực, nên ưu tiên **API service public, được gọi qua Spring bean**, và kiểm tra cấu hình cụ thể khi có ngoại lệ.
+Do not assume every annotated method is intercepted. Interception depends on proxy mode, visibility, `final` classes/methods, JDK vs. CGLIB proxies, and configuration. In real projects, prefer **public service APIs called via Spring beans**, and verify explicit configuration for any exceptions.
 
-### 11.3. Tự `new` service
+### 11.3. Manually Instantiating with `new`
 
 ```java
-// Không đi qua Spring bean/proxy.
+// Does not go through a Spring bean/proxy.
 var service = new StockReservationService(stocks, reservations);
 service.reserve(command);
 ```
 
-Code này có thể kiểm thử logic thuần khi dependencies được thay bằng test double, nhưng **không** là bằng chứng transaction annotation hoạt động. Khi muốn test transaction, inject bean từ Spring context.
+This tests pure logic when collaborators are test doubles, yet **provides zero evidence** that transaction annotations work. To test transactions, inject the bean from the Spring context.
 
-### 11.4. Dấu hiệu nghi ngờ
+### 11.4. Warning Signs
 
-- `@Transactional` đặt trên method được gọi bằng `this.method()`.
-- Dùng `new` để tạo service trong integration test.
-- Annotate một helper private rồi kỳ vọng transaction riêng.
-- Lớp test `@Transactional` che việc service không có proxy.
-- Chỉ assert state ở trong cùng transaction, không có test production-style.
+- `@Transactional` placed on a method invoked via `this.method()`.
+- Using `new` to instantiate services in integration tests.
+- Annotating a `private` helper expecting a separate transaction.
+- Test-class `@Transactional` hiding an unproxied service.
+- Asserting only inside the same transaction with zero production-style tests.
 
-## 12. `Propagation`: một annotation, nhiều hành vi
+## 12. `Propagation`: One Annotation, Many Behaviors
 
-Spring `@Transactional` mặc định có `Propagation.REQUIRED`, nhưng policy có thể khác:
+Spring `@Transactional` defaults to `Propagation.REQUIRED`, though policies vary:
 
-| Propagation | Khi có transaction ngoài | Ý nghĩa với test-managed transaction |
+| Propagation | When an outer transaction exists | Effect with test-managed transactions |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện tại | Service thường tham gia test transaction và chưa tự commit |
-| `REQUIRES_NEW` | Tạm dừng transaction ngoài và mở transaction mới | Có thể commit độc lập, dữ liệu còn sau rollback test |
-| `SUPPORTS` | Tham gia nếu có; nếu không có thì không tự mở | Test có transaction có thể che production chạy ngoài transaction |
-| `MANDATORY` | Bắt buộc có transaction đang hoạt động | Test có transaction làm lời gọi thành công dù production caller không có sẽ lỗi |
-| `NOT_SUPPORTED` | Tạm dừng transaction ngoài, chạy ngoài transaction | Thao tác có thể escape rollback của test |
-| `NEVER` | Báo lỗi nếu có transaction | Test `@Transactional` có thể thất bại dù production gọi không transaction thì hợp lệ |
-| `NESTED` | Dùng nested scope/savepoint nếu manager/resource hỗ trợ | Không giống physical transaction độc lập của `REQUIRES_NEW` |
+| `REQUIRED` | Joins the current transaction | Service joins test transaction and does not commit on its own |
+| `REQUIRES_NEW` | Suspends outer transaction and opens a new one | Commits independently; rows remain after test rollback |
+| `SUPPORTS` | Joins if present; runs non-transactionally otherwise | Transactional test can hide non-transactional production execution |
+| `MANDATORY` | Requires an active transaction | Transactional test succeeds even if production callers lack one |
+| `NOT_SUPPORTED` | Suspends outer transaction, runs without transaction | Operations can escape test rollback |
+| `NEVER` | Fails if a transaction is active | `@Transactional` test fails even though non-transactional production calls work |
+| `NESTED` | Uses nested scope/savepoint if supported | Not equivalent to an independent physical transaction like `REQUIRES_NEW` |
 
-### 12.1. Một test `@Transactional` có thể che lỗi `MANDATORY`
+### 12.1. A `@Transactional` Test Can Hide `MANDATORY` Errors
 
 ```java
 @Transactional(propagation = Propagation.MANDATORY)
 public void finalizeReservation() {
-    // Đòi hỏi caller đã tạo transaction.
+    // Requires caller to already have an active transaction.
 }
 ```
 
-Nếu test có transaction ngoài, method chạy thành công. Nhưng một production caller không có transaction sẽ nhận lỗi. Vì vậy phải test cả **hợp đồng caller**: hệ thống có thật sự bảo đảm `finalizeReservation()` luôn được gọi bên trong transaction không?
+If the test has an outer transaction, the method succeeds. Yet a production caller lacking a transaction fails. Therefore, test the **caller contract** as well: does the system truly guarantee `finalizeReservation()` is always called inside a transaction?
 
-### 12.2. `SUPPORTS` cũng dễ tạo cảm giác sai
+### 12.2. `SUPPORTS` Also Creates False Confidence
 
-Một method `SUPPORTS` có thể chạy trong transaction do test mở, nhưng khi production gọi độc lập thì nó không tự mở transaction. Nếu use case cần thay đổi nhiều hàng nguyên tử, cần đánh giá lại propagation và viết test production-style.
+A `SUPPORTS` method runs inside the transaction opened by a test, yet opens no transaction when called standalone in production. If the use case requires atomic multi-row updates, reconsider propagation and write production-style tests.
 
-### 12.3. Đừng dùng propagation của test để mô phỏng production
+### 12.3. Do Not Use Test Propagation to Simulate Production
 
-Spring Test chỉ hỗ trợ một tập semantics `@Transactional` ở cấp test; ví dụ `NOT_SUPPORTED` và `NEVER` có thể làm test **không** được chạy trong test-managed transaction. Nhiều thuộc tính như timeout, isolation hay propagation nâng cao **không nên được kỳ vọng áp dụng như khi đặt trên service** chỉ bằng cách chuyển annotation sang test.
+Spring Test supports only a subset of `@Transactional` semantics at the test level; for instance, `NOT_SUPPORTED` and `NEVER` can cause a test **not** to run inside a test-managed transaction. Attributes like timeouts, isolation, or advanced propagation **should not be expected to behave identically to service annotations** just by placing them on a test.
 
-Để kiểm chứng `REQUIRES_NEW` hoặc `NESTED`, hãy đặt policy trên **Spring bean production** và gọi nó theo đúng luồng cần kiểm tra.
+To verify `REQUIRES_NEW` or `NESTED`, configure the policy on the **production Spring bean** and invoke it along the actual execution path.
 
-## 13. `REQUIRES_NEW`: rollback test có thể để sót dữ liệu
+## 13. `REQUIRES_NEW`: Test Rollback Can Leave Data Behind
 
-Giả sử hệ thống lưu audit trong transaction riêng:
+Suppose the system records audit logs in an independent transaction:
 
 ```java
 @Service
@@ -793,53 +793,53 @@ class AuditService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordAttempt(UUID requestId, String outcome) {
-        // Ghi vào audit_entry, dùng repository thuộc module sở hữu.
+        // Write to audit_entry using repository owned by this module.
     }
 }
 ```
 
-Nếu test có `@Transactional` và gọi một workflow dẫn đến `AuditService.recordAttempt(...)` qua proxy, audit transaction có thể **commit trước khi transaction của test rollback**.
+If a `@Transactional` test invokes a workflow calling `AuditService.recordAttempt(...)` through a proxy, the audit transaction can **commit before the test transaction rolls back**.
 
 ```text
-Test transaction T0 bắt đầu
-    Inventory workflow gọi audit
-        T0 bị tạm dừng
-        Audit mở T1 (REQUIRES_NEW)
+Test transaction T0 starts
+    Inventory workflow invokes audit
+        T0 is suspended
+        Audit opens T1 (REQUIRES_NEW)
         INSERT audit_entry
         COMMIT T1
-        tiếp tục T0
-    Test kết thúc và ROLLBACK T0
+        resume T0
+    Test finishes and ROLLBACK T0
 
-Kết quả:
-    thay đổi thuộc T0 được rollback
-    audit thuộc T1 có thể vẫn còn
+Outcome:
+    changes in T0 are rolled back
+    audit rows from T1 may persist
 ```
 
-### 13.1. Khi nào đây là hành vi đúng?
+### 13.1. When Is This Intended Behavior?
 
-Một audit “đã thử thao tác dù cuối cùng thất bại” có thể **cố ý** được lưu độc lập. Ngược lại, phiếu giữ hàng phải rollback cùng việc trừ tồn; nếu một phần quy trình giữ hàng dùng `REQUIRES_NEW` vô tình, có thể để lại reservation mồ côi.
+An audit log meaning “an attempt happened even though it ultimately failed” may **intentionally** persist independently. Conversely, stock reservations must roll back alongside stock decrements; accidentally placing `REQUIRES_NEW` inside part of the reservation flow can leave orphaned holds behind.
 
-**Hãy hỏi theo nghiệp vụ:** dữ liệu nào phải tồn tại sau khi use case thất bại? Trả lời đó mới quyết định `REQUIRES_NEW` đúng hay sai, không phải mục tiêu dọn test cho dễ.
+**Ask from a business standpoint:** which data must survive when the use case fails? That answer governs whether `REQUIRES_NEW` is right or wrong—not test-cleanup convenience.
 
-### 13.2. Lưu ý khi test với PostgreSQL
+### 13.2. Notes When Testing with PostgreSQL
 
-- `REQUIRES_NEW` có thể cần **connection khác** trong lúc transaction ngoài vẫn giữ connection.
-- Connection pool phải đủ dung lượng; nếu nhiều thread cùng giữ T0 và mở T1, pool cạn có thể gây timeout.
-- Nếu transaction ngoài giữ lock trên hàng mà transaction mới cần, hai transaction có thể tự chặn nhau.
-- Fixture được insert nhưng chưa commit ở T0 có thể **không nhìn thấy** từ T1.
-- Rollback T0 không dọn những hàng T1 đã commit.
+- `REQUIRES_NEW` may require a **second connection** while the outer transaction still holds one.
+- The connection pool must be large enough; if multiple threads hold `T0` and open `T1`, pool exhaustion can cause timeouts.
+- If the outer transaction holds row locks needed by the inner transaction, both transactions can block each other.
+- Fixtures inserted but uncommitted in `T0` are **invisible** to `T1`.
+- Rolling back `T0` does not erase rows committed by `T1`.
 
-Một bài test tốt phải seed dữ liệu nền **đã commit** trước kịch bản `REQUIRES_NEW`, kiểm tra dữ liệu còn lại sau rollback ngoài, và cleanup bằng một transaction riêng.
+A good test seeds **committed** baseline data before a `REQUIRES_NEW` scenario, inspects remaining data after outer rollback, and cleans up in a separate transaction.
 
-### 13.3. `NESTED` khác `REQUIRES_NEW`
+### 13.3. `NESTED` Differs from `REQUIRES_NEW`
 
-Khi transaction manager/resource hỗ trợ savepoint, `NESTED` cho phép rollback một phần về savepoint nhưng thường vẫn thuộc **cùng physical transaction** với transaction ngoài. Nếu transaction ngoài rollback, thay đổi nested cũng không được commit bền vững. Không được giả định JPA transaction manager và mọi driver đều hỗ trợ nested semantics giống JDBC savepoint; cần kiểm tra cấu hình đang dùng.
+When supported by the transaction manager/resource, `NESTED` enables partial rollback to a savepoint while remaining in the **same physical transaction** as the outer transaction. If the outer transaction rolls back, nested changes are not durably committed either. Never assume JPA transaction managers and every driver support nested semantics like JDBC savepoints; verify your actual configuration.
 
-## 14. Exception và quy tắc rollback của production
+## 14. Exceptions and Production Rollback Rules
 
-Theo mặc định Spring transaction management thường rollback khi có **unchecked exception (`RuntimeException`) hoặc `Error`**, còn checked exception không tự kích hoạt rollback nếu không cấu hình.
+By default, Spring transaction management rolls back on **unchecked exceptions (`RuntimeException`) or `Error`**, while checked exceptions do not automatically trigger rollback unless configured.
 
-### 14.1. Ví dụ checked exception có thể vẫn commit
+### 14.1. Example Where a Checked Exception May Still Commit
 
 ```java
 class ReservationReviewRequired extends Exception {
@@ -851,23 +851,23 @@ class ReservationReviewRequired extends Exception {
 @Transactional
 public void reserveWithReview() throws ReservationReviewRequired {
     repository.updateSomething();
-    throw new ReservationReviewRequired("Cần người kiểm duyệt");
+    throw new ReservationReviewRequired("Human review required");
 }
 ```
 
-Nếu không có rollback rule khác, transaction có thể **commit thay đổi** mặc dù method ném checked exception. Nếu nghiệp vụ yêu cầu toàn bộ thao tác rollback, khai báo:
+Without an explicit rollback rule, the transaction can **commit the update** even though the method throws a checked exception. If business rules require full rollback, declare:
 
 ```java
 @Transactional(rollbackFor = ReservationReviewRequired.class)
 public void reserveWithReview() throws ReservationReviewRequired {
     repository.updateSomething();
-    throw new ReservationReviewRequired("Cần người kiểm duyệt");
+    throw new ReservationReviewRequired("Human review required");
 }
 ```
 
-Đây là **trích đoạn phương thức**, không phải lớp hoàn chỉnh; `repository` đại diện collaborator được inject. Với phiên bản/cấu hình transaction có default rollback policy khác, phải kiểm tra rule thực tế của dự án.
+This is a **method excerpt**, not a full class; `repository` represents an injected collaborator. When using custom transaction configurations with different default rollback policies, check your project's actual rules.
 
-### 14.2. Catch exception có thể đổi kết quả transaction
+### 14.2. Catching Exceptions Can Alter Transaction Outcomes
 
 ```java
 @Transactional
@@ -881,34 +881,34 @@ public ReservationReceipt reserve(ReserveStock command) {
 }
 ```
 
-Nếu exception bị bắt và method trả về bình thường, transaction interceptor có thể cố commit, trừ khi transaction đã bị đánh dấu rollback-only bởi tầng khác hoặc code chủ động đánh dấu rollback. Với JPA/database exception, transaction có thể đã bị đánh dấu rollback-only, dẫn đến `UnexpectedRollbackException` khi interceptor cố commit.
+If an exception is caught and the method returns normally, the transaction interceptor attempts to commit unless the transaction was already marked rollback-only by an inner layer or explicitly flagged. With JPA/database exceptions, the transaction may already be marked rollback-only, causing `UnexpectedRollbackException` when the interceptor tries to commit.
 
-Không viết test chỉ assert `fallbackReceipt()` rồi kết luận database chắc chắn rollback. Hãy đọc DB **sau ranh giới transaction** và xác nhận kết quả được thiết kế.
+Never write a test asserting only `fallbackReceipt()` and assume the database rolled back. Query the DB **after the transaction boundary** and verify the intended outcome.
 
-### 14.3. Bài test nên phân biệt
+### 14.3. Cases Tests Should Distinguish
 
-| Kịch bản | Chính sách kỳ vọng | Test |
+| Scenario | Expected policy | Test |
 | --- | --- | --- |
-| `RuntimeException` thoát khỏi service | Thường rollback | Assert DB không đổi sau call lỗi |
-| Checked exception không có rollback rule | Có thể commit theo mặc định | Assert state theo policy, không suy đoán |
-| `rollbackFor` được khai báo | Rollback theo rule | Trigger checked exception, đọc DB sau kết thúc |
-| Exception bị bắt trong service | Có thể vẫn commit hoặc rollback-only | Assert kết quả service và state DB |
-| Constraint violation tại commit | Proxy ném exception trước khi trả caller | Gọi service production-style, không chỉ flush trong test transaction |
+| `RuntimeException` escapes service | Normally rolls back | Assert DB unchanged after failing call |
+| Checked exception without rollback rule | May commit by default | Assert state per policy, do not guess |
+| `rollbackFor` declared | Rolls back per rule | Trigger checked exception, read DB after completion |
+| Exception caught inside service | May commit or become rollback-only | Assert both service return value and DB state |
+| Constraint violation at commit | Proxy throws before returning to caller | Invoke service production-style, not just flush in test tx |
 
-## 15. `@BeforeTransaction`, `@AfterTransaction` và `@Sql`
+## 15. `@BeforeTransaction`, `@AfterTransaction`, and `@Sql`
 
-Khi dùng test-managed transaction, **thời điểm tạo fixture** quyết định dữ liệu nào được rollback.
+When using test-managed transactions, **when fixtures are created** determines which rows roll back.
 
-### 15.1. Callback per-test và callback ngoài transaction
+### 15.1. Per-Test Callbacks vs. Out-of-Transaction Callbacks
 
-Với JUnit Jupiter + Spring Test:
+With JUnit Jupiter + Spring Test:
 
-- `@BeforeEach` và `@AfterEach` của một transactional test thường chạy **trong** test-managed transaction.
-- `@BeforeAll`/`@AfterAll` không mặc nhiên thuộc transaction của từng phương thức.
-- `@BeforeTransaction` chạy **trước khi** test-managed transaction bắt đầu.
-- `@AfterTransaction` chạy **sau khi** test-managed transaction kết thúc.
+- `@BeforeEach` and `@AfterEach` in a transactional test normally run **inside** the test-managed transaction.
+- `@BeforeAll`/`@AfterAll` do not automatically belong to per-method transactions.
+- `@BeforeTransaction` runs **before** the test-managed transaction begins.
+- `@AfterTransaction` runs **after** the test-managed transaction finishes.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 @ApplicationModuleTest
@@ -917,24 +917,24 @@ class InventoryTransactionLifecycleTests {
 
     @BeforeTransaction
     void seedCommittedBaseline() {
-        // Seed đã commit để có thể quan sát sau rollback.
+        // Committed seed so it remains observable after rollback.
     }
 
     @Test
     void workInsideTestTransaction() {
-        // Có thể thấy thay đổi chưa commit.
+        // Can observe uncommitted changes.
     }
 
     @AfterTransaction
     void checkRollbackThenCleanup() {
-        // Đọc state sau rollback rồi cleanup fixture đã commit.
+        // Read state after rollback, then clean up committed fixtures.
     }
 }
 ```
 
-Nếu seed trong `@BeforeEach` rồi rollback, cả fixture cũng có thể bị xóa. Khi đó `@AfterTransaction` không nên kỳ vọng bản ghi seed còn tồn tại. Đây là khác biệt giữa **fixture đã commit ngoài transaction** và **fixture tạm nằm trong transaction của test**.
+If you seed inside `@BeforeEach` and roll back, the fixture rolls back too. In that case `@AfterTransaction` should not expect seeded rows to remain. That is the difference between **committed fixtures outside the transaction** and **temporary fixtures inside the test transaction**.
 
-### 15.2. `@Sql` và transaction mode
+### 15.2. `@Sql` and Transaction Modes
 
 ```java
 @Sql(
@@ -943,7 +943,7 @@ Nếu seed trong `@BeforeEach` rồi rollback, cả fixture cũng có thể bị
 )
 ```
 
-Khi Spring Test có transaction manager phù hợp và test đang transactional, script có thể tham gia transaction hiện tại. Với `ISOLATED`:
+When Spring Test has a transaction manager and the test is transactional, the script joins the active transaction. With `ISOLATED`:
 
 ```java
 @Sql(
@@ -955,22 +955,22 @@ Khi Spring Test có transaction manager phù hợp và test đang transactional,
 )
 ```
 
-Script được yêu cầu thực thi trong **transaction độc lập và commit**, hữu ích khi thread khác cần thấy fixture. Nhưng rollback test sau đó **không** xóa fixture đã commit. Phải có cleanup sau test hoặc database/schema riêng.
+The script runs in an **independent transaction and commits immediately**, useful when other threads must see the fixture. However, subsequent test rollback **will not** delete committed fixtures. Provide post-test cleanup or an isolated database/schema.
 
-### 15.3. Không dọn sạch database bằng `TRUNCATE` vô điều kiện
+### 15.3. Never Unconditionally Wipe Databases with `TRUNCATE`
 
-Nếu CI chạy test song song, `DELETE FROM inventory_stock` hoặc `TRUNCATE ... CASCADE` có thể phá dữ liệu của test khác. Chọn:
+If CI runs tests in parallel, `DELETE FROM inventory_stock` or `TRUNCATE ... CASCADE` can destroy another test's data. Choose:
 
-- Database/schema riêng cho suite cần commit thật.
-- SKU/request ID duy nhất cho mỗi test và cleanup theo key.
-- `@Sql` reset toàn bảng **chỉ** khi suite dùng database chuyên dụng, chạy tuần tự và hiểu quan hệ FK.
-- Fixture bất biến, deterministic, không dựa vào dữ liệu từ lần chạy trước.
+- Separate databases/schemas for suites needing real commits.
+- Unique SKUs/request IDs per test with key-scoped cleanup.
+- Whole-table `@Sql` resets **only** when the suite uses a dedicated database sequentially and respects FK order.
+- Immutable, deterministic fixtures independent of prior runs.
 
-## 16. `TestTransaction`: điều khiển transaction của test khi cần
+## 16. `TestTransaction`: Controlling Test Transactions When Needed
 
-Spring Test cung cấp `TestTransaction` để chủ động kết thúc và bắt đầu **test-managed transaction** trong một test đã được cấu hình transactional.
+Spring Test provides `TestTransaction` to explicitly end and start **test-managed transactions** inside a transactional test.
 
-### 16.1. Commit ở giữa test
+### 16.1. Committing Mid-Test
 
 ```java
 @ApplicationModuleTest
@@ -979,23 +979,23 @@ class ExplicitCommitTests {
 
     @Test
     void canObserveAfterCommit() {
-        // Arrange/Act trong test-managed transaction.
+        // Arrange/Act inside the test-managed transaction.
         inventory.reserve(command);
 
         TestTransaction.flagForCommit();
-        TestTransaction.end();  // Commit test transaction hiện tại.
+        TestTransaction.end();  // Commit the current test transaction.
 
-        // Quan sát DB ngoài transaction vừa kết thúc.
+        // Inspect DB outside the finished transaction.
         assertThat(readCommittedState()).isEqualTo(expectedState);
 
-        // Đã commit; phải cleanup bằng chiến lược riêng.
+        // Already committed; must clean up with a separate strategy.
     }
 }
 ```
 
-Các biến `inventory`, `command`, `expectedState` và helper là **placeholder** cho test hoàn chỉnh; cần import `org.springframework.test.context.transaction.TestTransaction` và cấu hình Spring Test transactional. `TestTransaction.end()` kết thúc transaction theo cờ đã đặt. Không thể mong rollback cuối test hoàn tác phần đã commit.
+`inventory`, `command`, `expectedState`, and helpers are **placeholders** for a full test; import `org.springframework.test.context.transaction.TestTransaction` and enable Spring Test transaction management. `TestTransaction.end()` concludes the transaction per its flag. End-of-test rollback cannot undo what was already committed.
 
-### 16.2. Tạo transaction test mới
+### 16.2. Starting a Fresh Test Transaction
 
 ```java
 assertThat(TestTransaction.isActive()).isTrue();
@@ -1004,21 +1004,21 @@ TestTransaction.flagForCommit();
 TestTransaction.end();
 assertThat(TestTransaction.isActive()).isFalse();
 
-// Đọc kết quả sau commit.
+// Read post-commit results.
 
 TestTransaction.start();
-// Transaction test mới có thể rollback mặc định khi kết thúc.
+// New test transaction rolls back by default when ended.
 ```
 
-`flagForRollback()` có thể dùng khi muốn chủ động rollback transaction hiện tại. Tuy nhiên, **không cần dùng TestTransaction cho mọi test**: bài kiểm chứng production boundary thường đơn giản và dễ đọc hơn khi **không có `@Transactional` trên test**.
+`flagForRollback()` explicitly marks the active transaction for rollback. Still, **do not force `TestTransaction` into every test**: tests verifying production boundaries are usually simpler and clearer **without `@Transactional` on the test**.
 
-### 16.3. `@Commit` cũng không giống production boundary
+### 16.3. `@Commit` Also Differs from Production Boundaries
 
-`@Commit` trên test yêu cầu Spring Test commit test-managed transaction ở cuối test. Điều đó giúp kiểm tra dữ liệu đã được ghi, nhưng **caller production** vẫn có thể có transaction boundary khác. Nếu mục tiêu là service tự quản lý transaction như khi được gọi bình thường, hãy viết test không bọc transaction và quan sát qua bean interface.
+`@Commit` on a test instructs Spring Test to commit the test-managed transaction at the end of the test. That verifies written data, yet **production callers** may still have different transaction boundaries. If your goal is verifying that the service manages transactions on its own during normal calls, write a test without an enclosing test transaction and observe via the bean interface.
 
-## 17. Event `AFTER_COMMIT`: nơi khác biệt lộ rõ nhất
+## 17. `AFTER_COMMIT` Events: Where Differences Stand Out Most
 
-Một module Inventory có thể publish `StockReserved` sau khi lưu aggregate. Consumer Fulfillment dùng sự kiện để tạo picking task.
+An Inventory module may publish `StockReserved` after saving an aggregate. Fulfillment consumes the event to create a picking task.
 
 ```java
 package com.example.shop.inventory.events;
@@ -1037,74 +1037,74 @@ class StockReservedListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(StockReserved event) {
-        // Phản ứng sau khi transaction producer commit.
+        // React after the producer transaction commits.
     }
 }
 ```
 
-Đây là **trích đoạn listener**; cần import Spring annotations và event type tương ứng. `@TransactionalEventListener(phase = AFTER_COMMIT)` phản ứng với **commit thành công** của transaction phát event phù hợp. Nếu test-managed transaction mặc định rollback, callback này sẽ **không được kích hoạt bởi một commit chưa xảy ra**.
+This is a **listener excerpt**; import the appropriate Spring annotations and event type. `@TransactionalEventListener(phase = AFTER_COMMIT)` reacts to the **successful commit** of the event-publishing transaction. If a test-managed transaction rolls back by default, this callback **will not fire for a commit that never happened**.
 
-### 17.1. Đừng đánh đồng `PublishedEvents` với `AFTER_COMMIT`
+### 17.1. Do Not Equate `PublishedEvents` with `AFTER_COMMIT`
 
-Spring Modulith cung cấp `PublishedEvents` để kiểm tra application events đã được publish trong module test. Khi event được publish **bên trong transaction**, `PublishedEvents` có thể thấy nó trước khi commit, ngay cả khi transaction sau đó rollback.
+Spring Modulith provides `PublishedEvents` to inspect application events published during a module test. When an event is published **inside a transaction**, `PublishedEvents` can observe it prior to commit, even if the transaction later rolls back.
 
-| Điều muốn chứng minh | Bằng chứng đúng |
+| Claim to prove | Right evidence |
 | --- | --- |
-| Aggregate đăng ký event đúng | Unit/domain test hoặc đường publication của Spring Data |
-| Event đã publish | `PublishedEvents`/publisher spy |
-| State producer đã commit | DB read sau transaction hoàn tất |
-| Listener `AFTER_COMMIT` đã chạy | Side effect/probe sau commit thật |
-| Consumer async hoàn tất và idempotent | Integration test, DB consumer, retry/replay |
+| Aggregate registered event properly | Unit/domain test or Spring Data publication path |
+| Event was published | `PublishedEvents` / publisher spy |
+| Producer state committed | DB read after transaction concludes |
+| `AFTER_COMMIT` listener ran | Observable side effect / probe after real commit |
+| Async consumer finished and is idempotent | Integration test, consumer DB, retry/replay |
 
-Một bài `@ApplicationModuleTest @Transactional` có thể assert event trong `PublishedEvents` nhưng vẫn rollback toàn bộ. Không nên gọi đó là “event committed and consumed”.
+An `@ApplicationModuleTest @Transactional` test can assert an event in `PublishedEvents` while rolling back everything. Never label that “event committed and consumed.”
 
-### 17.2. Test cho commit thật
+### 17.2. Testing Real Commits
 
-Một kịch bản hợp lý:
+A sound scenario:
 
-1. Test **không** có `@Transactional` ở lớp test.
-2. Seed database theo cách độc lập và đã commit.
-3. Gọi Inventory service qua Spring proxy; service commit khi thành công.
-4. Lắng nghe event `AFTER_COMMIT` bằng probe hoặc consumer thật.
-5. Assert state DB producer và tác dụng phụ consumer.
-6. Nếu consumer async, chờ điều kiện với timeout, không `Thread.sleep` cố định.
-7. Cleanup các hàng đã commit và state của probe.
+1. Test has **no** `@Transactional` on the test class.
+2. Seed the database independently and commit it.
+3. Call the Inventory service via its Spring proxy; the service commits on success.
+4. Observe the `AFTER_COMMIT` event via a probe or real consumer.
+5. Assert both producer DB state and consumer side effects.
+6. If the consumer is async, await conditions with a timeout—never fixed `Thread.sleep`.
+7. Clean up committed rows and probe state.
 
-### 17.3. Test cho rollback
+### 17.3. Testing Rollback
 
-1. Tạo một transaction qua `TransactionTemplate` hoặc một service production transaction đúng.
-2. Thực hiện thao tác nghiệp vụ, publish event trong transaction.
-3. Cố ý ném lỗi **sau khi publish nhưng trước commit**.
-4. Transaction rollback; đọc lại DB bằng transaction mới.
-5. Assert **không có tác dụng phụ của listener sau commit** liên quan đến event đã rollback.
+1. Open a transaction via `TransactionTemplate` or a proper production-transaction service.
+2. Perform business work, publishing the event inside the transaction.
+3. Deliberately throw an error **after publication but before commit**.
+4. Transaction rolls back; re-read DB in a fresh transaction.
+5. Assert **zero post-commit listener side effects** for the rolled-back event.
 
-Ở kịch bản này không được khẳng định `PublishedEvents` bắt buộc rỗng: publication có thể đã diễn ra **trước rollback**.
+In this scenario, do not assert `PublishedEvents` must be empty: publication may already have occurred **before rollback**.
 
-### 17.4. Ghi database từ callback sau commit
+### 17.4. Writing to the Database from an `AFTER_COMMIT` Callback
 
-Khi `@TransactionalEventListener(AFTER_COMMIT)` cần ghi bảng consumer, hãy kiểm tra transaction semantics của việc ghi đó. Resource transaction producer có thể còn gắn với thread trong pha callback; nếu cần transaction ghi độc lập, consumer thường cần một transaction mới phù hợp (ví dụ service `REQUIRES_NEW` được gọi qua proxy) hoặc cơ chế `@ApplicationModuleListener` của Spring Modulith theo cấu hình.
+When `@TransactionalEventListener(AFTER_COMMIT)` must write to consumer tables, verify the transaction semantics of that write. Producer transaction resources may still be bound to the thread during the callback phase; if an independent write transaction is needed, consumers typically require a fresh transaction (e.g., a `REQUIRES_NEW` service called through a proxy) or Spring Modulith's `@ApplicationModuleListener` per configuration.
 
-Không giả định một lời gọi `repository.save(...)` trong callback `AFTER_COMMIT` luôn được commit bền vững chỉ vì callback đã chạy.
+Never assume a `repository.save(...)` inside an `AFTER_COMMIT` callback automatically commits durably just because the callback ran.
 
-## 18. `@ApplicationModuleListener` và event publication registry
+## 18. `@ApplicationModuleListener` and the Event Publication Registry
 
-Spring Modulith hỗ trợ `@ApplicationModuleListener` để xử lý application event liên module bằng cơ chế transactional/asynchronous tương ứng phiên bản và cấu hình. Trong một hệ thống có **Event Publication Registry**, việc ghi publication và đánh dấu consumer hoàn tất có thể giúp xử lý lại những publication chưa hoàn thành.
+Spring Modulith provides `@ApplicationModuleListener` to handle cross-module application events with transactional/asynchronous semantics depending on framework version and configuration. In a system using the **Event Publication Registry**, persisting publications and marking consumer completion enables re-submitting incomplete publications.
 
-Điều quan trọng khi test:
+Key checks when testing:
 
-- Producer transaction **đã commit** hay chưa?
-- Listener **được bootstrap** trong test context hay nằm ngoài module scope?
-- Listener xử lý đồng bộ hay bất đồng bộ?
-- Có persistence cho event publication registry không, schema đã được migrate chưa?
-- Khi consumer lỗi sau commit, publication có còn được đánh dấu chưa hoàn thành không?
-- Có cơ chế retry/republication phù hợp để khôi phục không?
-- Consumer có idempotent nếu cùng event được nhận lại không?
+- Has the producer transaction **genuinely committed**?
+- Is the listener **bootstrapped** inside the test context or outside module scope?
+- Does the listener execute synchronously or asynchronously?
+- Is persistence for the event publication registry configured and its schema migrated?
+- When the consumer fails after commit, does the publication remain incomplete in the registry?
+- Is an appropriate retry/republication mechanism enabled for recovery?
+- Is the consumer idempotent if the same event is redelivered?
 
-**Không suy rằng annotation listener bảo đảm exactly-once.** Trong các quy trình có retry, mục tiêu hợp lý thường là **delivery có thể lặp + tác dụng nghiệp vụ idempotent**.
+**Never assume a listener annotation guarantees exactly-once execution.** In retryable workflows, the realistic target is **at-least-once delivery + idempotent business effects**.
 
-### 18.1. Event là quan hệ module có hướng riêng
+### 18.1. Events Have a Distinct Source-Dependency Direction
 
-Ví dụ:
+Example:
 
 ```java
 // inventory/events/package-info.java
@@ -1120,95 +1120,95 @@ package com.example.shop.inventory.events;
 package com.example.shop.fulfillment;
 ```
 
-Fulfillment import **kiểu event** từ Inventory, nên dependency mã nguồn là `fulfillment → inventory::events`. Lúc chạy, event được phát từ Inventory tới Fulfillment. Đây là **hai chiều mô tả khác nhau**. Không cho Inventory import `fulfillment.internal.PickingTaskRepository` chỉ để “gọi nhanh” vì dễ tạo vòng và làm sai ownership.
+Fulfillment imports the **event type** from Inventory, so the source-code dependency is `fulfillment → inventory::events`. At runtime, events flow from Inventory to Fulfillment. These are **two distinct directions**. Never let Inventory import `fulfillment.internal.PickingTaskRepository` for a “quick direct call,” which invites cycles and breaks ownership.
 
-### 18.2. Khi một module test không thấy listener
+### 18.2. When a Module Test Does Not See a Listener
 
-Một test `STANDALONE` của Inventory thường không chủ đích khởi động toàn bộ Fulfillment. `PublishedEvents` có thể thấy event, nhưng consumer không chạy vì nó **không nằm trong phạm vi test**. Khi cần kiểm tra đường Inventory → Fulfillment, viết một integration test có **đủ module và event infrastructure**; không nên tăng mọi module test sang `ALL_DEPENDENCIES` mà không có lý do.
+A `STANDALONE` test of Inventory intentionally does not boot all of Fulfillment. `PublishedEvents` sees the event, yet the consumer does not run because it is **outside the test's scope**. To test the Inventory → Fulfillment path, write an integration test booting **the participating modules and event infrastructure** rather than switching every module test to `ALL_DEPENDENCIES` unnecessarily.
 
-## 19. Web transaction và thread trong integration test
+## 19. Web Transactions and Threads in Integration Tests
 
-Một tình huống quan trọng khi chuyển từ module test sang HTTP integration test:
+A crucial pitfall when moving from module tests to HTTP integration tests:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Transactional
 class OrderHttpTests {
-    // Gửi request thật tới cổng HTTP của ứng dụng.
+    // Send real requests to the application's HTTP port.
 }
 ```
 
-Spring Boot khởi động server ở một **thread/process execution context** khác với thread JUnit gửi request. Test-managed transaction gắn với thread test **không tự bao bọc transaction của request HTTP** được xử lý bên phía server. Vì vậy:
+Spring Boot runs the server on a **different thread/execution context** from the JUnit thread sending the request. A test-managed transaction bound to the test thread **does not wrap the HTTP request's transaction** handled on the server side. Consequently:
 
-- Service xử lý HTTP có thể tự commit transaction.
-- Rollback của thread test **không dọn** những hàng mà request server đã commit.
-- Dữ liệu fixture chưa commit ở thread test có thể **không nhìn thấy** từ request HTTP.
-- `@Transactional` trên lớp test HTTP **không** là giải pháp cleanup tin cậy.
+- The HTTP handler service commits its own transaction.
+- Test-thread rollback **does not clean up** rows committed by the server request.
+- Uncommitted fixtures on the test thread can be **invisible** to the HTTP request.
+- `@Transactional` on an HTTP test class is **not** a reliable cleanup mechanism.
 
-### 19.1. Ví dụ kịch bản đúng
+### 19.1. Proper Scenario Example
 
-1. Seed database đã commit trước khi gửi HTTP request.
-2. Gửi POST thực tới API đặt hàng.
-3. Nhận status/body; đừng coi HTTP 200 là bằng chứng duy nhất của DB state.
-4. Đọc lại database sau request để xác minh commit/side effect.
-5. Kiểm tra event consumer nếu use case có event.
-6. Cleanup bằng schema/database test riêng, fixture key riêng hoặc dọn state đã commit.
+1. Seed and commit database baselines before sending the HTTP request.
+2. Send a real `POST` to the ordering endpoint.
+3. Check status/body; never treat HTTP 200 as sole proof of DB state.
+4. Re-query the database after the request to verify commits and side effects.
+5. Verify event consumers if the use case emits events.
+6. Clean up via an isolated test DB/schema, unique fixture keys, or explicit cleanup of committed state.
 
-### 19.2. Vì sao `MockMvc` có thể khác?
+### 19.2. Why Can `MockMvc` Behave Differently?
 
-Với nhiều cấu hình `MockMvc`, request được xử lý trong thread test và có thể tham gia test-managed transaction tùy cách test setup. Nhưng **không nên suy** hành vi transaction của `MockMvc` sẽ giống request HTTP thật qua `RANDOM_PORT`.
+In many `MockMvc` configurations, requests execute on the test thread and can join a test-managed transaction depending on setup. However, **never assume** `MockMvc`'s transaction behavior matches real HTTP requests over `RANDOM_PORT`.
 
-Khi một bug phụ thuộc vào thread, filter/interceptor, commit hoặc cơ chế bất đồng bộ, cần test ở **đúng mức tích hợp** thay vì chỉ dựa vào mock web layer.
+When a bug depends on threads, filters/interceptors, commits, or async mechanisms, test at the **right integration level** instead of relying solely on a mocked web layer.
 
-### 19.3. `@Async` và timeout preemptive
+### 19.3. `@Async` and Preemptive Timeouts
 
-Transaction context thông thường gắn với thread. Lời gọi `@Async`, `ExecutorService` hoặc scheduler chạy trên thread khác không tự động chia sẻ transaction của test. Tương tự, cơ chế preemptive timeout chạy code test trong thread khác có thể khiến các thao tác không còn ở trong test-managed transaction đã chuẩn bị ở thread gốc.
+Transaction contexts are normally thread-bound. `@Async`, `ExecutorService`, or scheduler invocations on other threads do not automatically share the test's transaction. Similarly, preemptive timeout assertions run test lambdas on a separate thread, pulling operations out of the test-managed transaction prepared on the main thread.
 
-Khi test dựa vào rollback, hãy kiểm tra **thread nào** thực hiện câu SQL và **transaction manager nào** đang quản lý nó. Đừng dùng `Thread.sleep(...)` làm cách cố gắng đồng bộ hóa transaction.
+When tests depend on rollback, check **which thread** runs the SQL and **which transaction manager** governs it. Never use `Thread.sleep(...)` to try synchronizing transactions.
 
-## 20. Concurrency: muốn giống production phải có transaction độc lập
+## 20. Concurrency: Realistic Contention Needs Independent Transactions
 
-Giả sử kho chỉ còn một đơn vị SKU `SKU-ONE`. Hai request đồng thời cùng giữ `1` đơn vị.
+Suppose stock has only one unit of `SKU-ONE`. Two concurrent requests each try to reserve `1` unit.
 
-### 20.1. Kỳ vọng nghiệp vụ
+### 20.1. Business Expectations
 
-- Tối đa một yêu cầu được chấp nhận.
-- Nếu theo hợp đồng từ chối ngay, chính xác một thành công và một lỗi hết tồn.
-- Tồn cuối cùng bằng `0`, không âm.
-- Nếu mỗi giữ hàng tạo reservation, chỉ có một reservation hợp lệ.
+- At most one request is accepted.
+- Under immediate-rejection semantics, exactly one succeeds and one receives an out-of-stock error.
+- Final stock equals `0`, never negative.
+- If reservations are recorded, only one valid reservation exists.
 
-### 20.2. Setup test đúng
+### 20.2. Proper Test Setup
 
 ```text
 Main test thread:
     seed SKU-ONE.available = 1
     COMMIT fixture
-    chuẩn bị latch đồng bộ
+    prepare synchronization latches
 
 Worker A:
-    gọi InventoryReservations.reserve(...)
-    transaction A riêng
+    call InventoryReservations.reserve(...)
+    independent transaction A
 
 Worker B:
-    gọi InventoryReservations.reserve(...)
-    transaction B riêng
+    call InventoryReservations.reserve(...)
+    independent transaction B
 
 Main test thread:
-    chờ cả hai hoàn tất với timeout
-    đọc DB sau transaction A/B
+    wait for both with timeout
+    read DB after transactions A/B finish
     assert invariant + cleanup
 ```
 
-Nếu fixture được tạo trong test-managed transaction chưa commit, worker threads có thể không thấy SKU-ONE. Một test như vậy thất bại vì **setup transaction sai**, không nhất thiết vì race condition trong service.
+If the fixture sits inside an uncommitted test-managed transaction, worker threads cannot see `SKU-ONE`. Such a test fails due to **broken transaction setup**, not necessarily a service race condition.
 
-### 20.3. Khung kiểm thử hai request đồng thời
+### 20.3. Two-Request Contention Test Skeleton
 
-Ví dụ dùng `ExecutorService`, `CountDownLatch` và `Future`:
+Example using `ExecutorService`, `CountDownLatch`, and `Future`:
 
 ```java
 @Test
 void twoRequestsCannotReserveTheLastUnit() throws Exception {
-    // Fixture SKU-ONE.available = 1 đã được commit.
+    // Fixture SKU-ONE.available = 1 is already committed.
     var pool = Executors.newFixedThreadPool(2);
     var ready = new CountDownLatch(2);
     var start = new CountDownLatch(1);
@@ -1217,7 +1217,7 @@ void twoRequestsCannotReserveTheLastUnit() throws Exception {
         Callable<Boolean> attempt = () -> {
             ready.countDown();
             if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Worker chưa được bắt đầu");
+                throw new IllegalStateException("Worker was not started");
             }
             try {
                 inventory.reserve(new ReserveStock(
@@ -1248,27 +1248,27 @@ void twoRequestsCannotReserveTheLastUnit() throws Exception {
 }
 ```
 
-Import cần có: `java.util.UUID`, `java.util.concurrent.*`, `java.util.stream.Stream` và các API AssertJ; `inventory` và `available(...)` là dependency/helper của lớp test đầy đủ. Test **không** dùng `@Transactional` ở cấp test, fixture phải commit trước đó, và connection pool có đủ kết nối.
+Required imports: `java.util.UUID`, `java.util.concurrent.*`, `java.util.stream.Stream`, and AssertJ APIs; `inventory` and `available(...)` are dependencies/helpers of the enclosing test class. The test **must not** carry `@Transactional` at the test level, fixtures must be committed beforehand, and the connection pool needs enough connections.
 
-Một test dùng hai thread chạy một lần **không chứng minh mọi lịch xen kẽ đều an toàn**. Kết hợp thao tác SQL atomic/locking, constraint, database engine production-type và nhiều kịch bản transaction isolation; tránh “chữa” race bằng sleep.
+A single two-thread run **does not prove every interleaving is safe**. Combine atomic SQL/locking, constraints, a production-type database engine, and multiple isolation scenarios; avoid “fixing” races with sleeps.
 
-## 21. H2, PostgreSQL và Testcontainers: engine cũng ảnh hưởng kết luận
+## 21. H2, PostgreSQL, and Testcontainers: The Engine Shapes Conclusions
 
-Transaction test chạy H2 có giá trị, nhưng không chứng minh mọi semantics về khóa, isolation, SQL dialect và constraint của PostgreSQL/MySQL/Oracle.
+Transaction tests on H2 have value, yet do not prove PostgreSQL/MySQL/Oracle semantics around locking, isolation, SQL dialects, and constraints.
 
-| Nhu cầu kiểm thử | Mock/fake | H2 | PostgreSQL production-type |
+| Testing need | Mock/fake | H2 | Production-type PostgreSQL |
 | --- | --- | --- | --- |
-| Quyết định điều phối đơn giản | Phù hợp | Có thể | Có thể, thường nặng |
-| Entity mapping và CRUD cơ bản | Không đủ | Có ích | Có ích và sát production hơn |
-| Commit/rollback với constraint PostgreSQL | Không | Không tương đương | **Ưu tiên** |
-| Native SQL, `RETURNING`, partial index | Không | Hạn chế | **Ưu tiên** |
-| Lock, isolation, deadlock/race | Không | Semantics riêng | **Ưu tiên mạnh** |
-| Event sau commit gắn với DB thật | Không đủ | Một phần | **Nên có** |
-| Migration production | Không | Có thể không tương thích | **Nên chạy đúng engine** |
+| Simple orchestration decisions | Suitable | Possible | Possible, often heavier |
+| Basic entity mapping and CRUD | Insufficient | Useful | Useful and closer to production |
+| Commit/rollback with PostgreSQL constraints | No | Not equivalent | **Preferred** |
+| Native SQL, `RETURNING`, partial indexes | No | Limited | **Preferred** |
+| Locks, isolation, deadlocks/races | No | Different semantics | **Strongly preferred** |
+| Post-commit events tied to real DB | Insufficient | Partial | **Recommended** |
+| Production migrations | No | May be incompatible | **Must run on exact engine** |
 
-### 21.1. Kết nối `@ApplicationModuleTest` với PostgreSQL
+### 21.1. Connecting `@ApplicationModuleTest` to PostgreSQL
 
-Khi dự án dùng Spring Boot 3.1+ cùng tích hợp Testcontainers phù hợp:
+When using Spring Boot 3.1+ with matching Testcontainers integration:
 
 ```java
 package com.example.shop.inventory;
@@ -1288,54 +1288,54 @@ class InventoryPostgresBoundaryTests {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Bổ sung @Test cho service commit/rollback, fixture và assertions.
+    // Add @Test methods for service commit/rollback, fixtures, and assertions.
 }
 ```
 
-Đây là **khung cấu hình**, không phải test hoàn chỉnh. Cần dependency Spring Boot Testcontainers, Testcontainers PostgreSQL/JUnit Jupiter, JDBC driver, Spring Modulith test starter, migration và container runtime. `postgres:16-alpine` chỉ là major version minh họa; chọn engine/version/extension tương thích production.
+This is a **configuration skeleton**, not a full test. It needs Spring Boot Testcontainers, Testcontainers PostgreSQL/JUnit Jupiter, JDBC drivers, Spring Modulith test starter, migrations, and a container runtime. `postgres:16-alpine` is an illustrative major version; match engine/version/extensions to production.
 
-### 21.2. Migration là một phần của test
+### 21.2. Migrations Are Part of the Test
 
-Có thể cấu hình:
+You can configure:
 
 ```properties
 spring.flyway.enabled=true
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Khi dự án dùng Flyway và JPA, migration phải thực sự tạo schema; `validate` giúp phát hiện một số lệch mapping nhưng không kiểm tra đầy đủ index, trigger, check constraint và transaction policy.
+When using Flyway and JPA, migrations must actually build the schema; `validate` catches certain mapping drifts without checking all indexes, triggers, check constraints, or transaction policies.
 
-Testcontainers **không tự sinh** schema/fixture. Nếu CI thiếu container runtime, bài test phải báo lỗi rõ; không âm thầm chuyển sang H2 rồi coi kết quả tương đương.
+Testcontainers **does not generate** schemas or fixtures itself. If CI lacks a container runtime, tests must fail explicitly rather than silently falling back to H2 and pretending verification is equivalent.
 
-## 22. Nhiều datasource, broker và side effect ngoài DB
+## 22. Multiple Datasources, Brokers, and Non-DB Side Effects
 
-Một ranh giới transaction production không tự mở rộng ra tất cả hệ thống:
+A single production transaction boundary does not automatically extend across every system:
 
-| Tài nguyên | Có tự tham gia `@Transactional` của cùng JPA manager? | Cần gì thêm? |
+| Resource | Automatically joins the same JPA manager's `@Transactional`? | What else is needed? |
 | --- | --- | --- |
-| Cùng datasource, cùng transaction manager | Có thể, nếu code tham gia đúng | Kiểm tra propagation và rollback |
-| Datasource thứ hai | **Không tự động** | Transaction manager khác, workflow nhất quán hoặc kỹ thuật distributed transaction có chủ đích |
-| Kafka/RabbitMQ | **Không mặc nhiên** | Chính sách publish/consume, outbox, registry/retry |
-| HTTP tới payment provider | **Không** | Idempotency key, trạng thái trung gian, compensation |
-| Email/SMS | **Không** | Queue/retry, gửi sau commit, chống thông báo trùng |
-| Cache/Redis ngoài DB | **Không tự động** | Invalidations, TTL, retry, nhất quán cuối cùng |
-| File/object storage | **Không** | Quy trình cleanup/compensation và transaction boundary rõ |
+| Same datasource, same transaction manager | Yes, if code participates properly | Verify propagation and rollback |
+| Second datasource | **Not automatically** | Separate transaction manager, consistency workflow, or deliberate distributed tx |
+| Kafka/RabbitMQ | **Not by default** | Publish/consume policies, outbox, registry/retries |
+| HTTP to payment provider | **No** | Idempotency keys, intermediate states, compensation |
+| Email/SMS | **No** | Queues/retries, send post-commit, deduplication |
+| External cache/Redis | **Not automatically** | Invalidations, TTL, retries, eventual consistency |
+| File/object storage | **No** | Cleanup/compensation workflows and clear boundaries |
 
-### 22.1. Hai module dùng chung datasource
+### 22.1. Two Modules Sharing a Datasource
 
-Trong modular monolith, `ordering` có thể gọi `inventory.reserve(...)` trong cùng một request. Nếu cả hai dùng cùng datasource và transaction manager, một transaction ngoài có thể bao trùm cả hai **khi có chính sách propagation phù hợp**. Tuy nhiên, ownership vẫn đúng: Ordering phải yêu cầu Inventory giữ hàng qua API; nó không được tự sửa bảng Inventory chỉ vì hai thao tác nằm trong cùng transaction.
+In a modular monolith, `ordering` can call `inventory.reserve(...)` within one request. If both use the same datasource and transaction manager, an outer transaction can span both **under suitable propagation settings**. Still, ownership holds: Ordering must request stock holds through Inventory's API rather than editing Inventory tables just because both share a transaction.
 
-### 22.2. Hai datasource độc lập
+### 22.2. Two Independent Datasources
 
-Khi Inventory lưu ở DB A và Ordering lưu ở DB B, một `@Transactional` mặc định gắn với transaction manager A **không tự bảo đảm** DB B rollback khi A lỗi. Muốn giao dịch phân tán nguyên tử cần cơ chế rõ ràng và có chi phí; trong nhiều ứng dụng, chọn workflow trạng thái trung gian, bù trừ và eventual consistency thay vì giả định một `@Transactional` đã đủ.
+When Inventory stores in DB A and Ordering stores in DB B, `@Transactional` tied to transaction manager A **does not guarantee** DB B rolls back when A fails. Cross-resource atomicity requires explicit, costly mechanisms; most applications choose intermediate workflow states, compensation, and eventual consistency rather than assuming one `@Transactional` suffices.
 
-### 22.3. Event publication không phải commit của consumer
+### 22.3. Event Publication Is Not Consumer Commit
 
-Producer có thể commit rồi publish/ghi nhận event. Consumer thất bại sau đó **không quay ngược** commit producer. Kiểm thử cần xét delivery/retry/idempotency và dữ liệu ở consumer, không chỉ assert entity producer.
+A producer can commit and publish/record an event. A consumer failing afterward **does not undo** the producer's commit. Tests must check delivery/retries/idempotency and consumer data, not merely assert producer entities.
 
-## 23. Kiến trúc Spring Modulith: test transaction không tự chặn import sai
+## 23. Spring Modulith Architecture: Transaction Tests Do Not Block Bad Imports
 
-Giới hạn module Inventory:
+Inventory module boundary:
 
 ```java
 // inventory/reservations/package-info.java
@@ -1351,7 +1351,7 @@ package com.example.shop.inventory.reservations;
 package com.example.shop.ordering;
 ```
 
-Và kiểm chứng:
+And verification:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1369,133 +1369,133 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp phát hiện vòng phụ thuộc, truy cập phần nội bộ của closed module và phụ thuộc vượt quy tắc được khai báo. Nó **không tự kiểm tra** transaction propagation, rollback, commit, SQL string ghi bảng module khác hay tính idempotent của consumer.
+`ApplicationModules.verify()` catches dependency cycles, access to closed-module internals, and disallowed dependencies. It **does not inspect** transaction propagation, rollbacks, commits, raw SQL strings mutating another module's tables, or consumer idempotency.
 
-### 23.1. Hai lỗi độc lập cần hai loại test
+### 23.1. Two Independent Faults Need Two Kinds of Tests
 
-| Lỗi | Bài test nào nên bắt? |
+| Fault | Which test should catch it? |
 | --- | --- |
-| `ordering` import `inventory.internal.StockJpaRepository` | `ApplicationModules.verify()` |
-| Service không rollback sau khi update tồn mà INSERT lỗi | Module test với DB thật, không bọc test transaction |
-| `ordering` dùng `JdbcTemplate` sửa bảng Inventory | Review SQL/quyền DB và integration checks bổ sung |
-| Event được publish nhưng listener không chạy do rollback test | Commit/event integration test |
-| Hai request giữ tồn cuối đều thành công | Concurrency test với transaction riêng |
+| `ordering` imports `inventory.internal.StockJpaRepository` | `ApplicationModules.verify()` |
+| Service fails to roll back stock update when INSERT errors | Module test with real DB, no enclosing test transaction |
+| `ordering` uses `JdbcTemplate` to edit Inventory tables | SQL/DB privilege reviews and extra integration checks |
+| Event published yet listener never runs due to test rollback | Commit/event integration tests |
+| Two requests reserving the last unit both succeed | Concurrency test with independent transactions |
 
-Không dùng một bài test kiến trúc xanh để khẳng định transaction đúng, và không dùng một bài transaction xanh để hợp thức hóa import repository chéo module.
+Never treat a passing architecture test as proof of transaction correctness, and never treat a passing transaction test as license for cross-module repository imports.
 
-### 23.2. `BootstrapMode` phải phù hợp điều muốn chứng minh
+### 23.2. `BootstrapMode` Must Match What You Are Proving
 
-| Mode | Ví dụ sử dụng |
+| Mode | Example usage |
 | --- | --- |
-| `STANDALONE` | Test Inventory và transaction/persistence do nó sở hữu |
-| `DIRECT_DEPENDENCIES` | Test Ordering cùng Inventory thật khi dependency đã được công bố |
-| `ALL_DEPENDENCIES` | Test use case cần cả phụ thuộc bắc cầu có chủ đích |
+| `STANDALONE` | Testing Inventory and its owned transactions/persistence |
+| `DIRECT_DEPENDENCIES` | Testing Ordering with real Inventory once dependencies are published |
+| `ALL_DEPENDENCIES` | Testing use cases intentionally needing transitive dependencies |
 
-Khi chọn `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES`, test có thể cần schema/fixture cho các module được nạp, nhưng **không tự tạo một transaction bao trùm mọi datasource**. Chọn mode theo mục tiêu, không dùng mode lớn nhất để chữa lỗi thiếu bean.
+When choosing `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES`, tests may need schemas/fixtures for loaded modules, yet **do not automatically create a single transaction across all datasources**. Pick modes by goal rather than picking the broadest mode to silence missing-bean errors.
 
-## 24. Ma trận kiểm thử transaction: tránh kết luận quá mức
+## 24. Transaction Testing Matrix: Avoid Over-Claiming
 
-Một hệ thống muốn bảo vệ transaction production cần nhiều tầng test:
+Protecting production transactions requires multiple test layers:
 
-| ID | Tình huống | Transaction của test? | Bằng chứng quan trọng |
+| ID | Scenario | Test transaction? | Key evidence |
 | --- | --- | --- | --- |
-| T1 | Use case lưu đúng trong một scope | Có thể có, rollback | State nội transaction và contract |
-| T2 | Service tự commit thành công | **Không** | DB read sau service proxy return |
-| T3 | Service gặp lỗi sau một phần ghi | **Không** | DB trở về baseline sau rollback service |
-| T4 | Checked exception và rollback rule | **Không** | Commit/rollback đúng rule công bố |
-| T5 | `REQUIRES_NEW` từ workflow | Theo kịch bản | Dữ liệu transaction mới tồn tại riêng |
-| T6 | Listener `AFTER_COMMIT` | **Không**, hoặc commit `TestTransaction` có chủ đích | Side effect chỉ sau commit |
-| T7 | Rollback trước commit sau event publish | Transaction điều khiển riêng | Không có side effect AFTER_COMMIT |
-| T8 | Hai request cạnh tranh tồn cuối | **Không** ở thread test | Hai transaction độc lập, invariant DB |
-| T9 | HTTP `RANDOM_PORT` | Không dựa vào rollback test | Server tự commit, cleanup riêng |
-| T10 | Kiến trúc module | Không cần DB | `ApplicationModules.verify()` |
-| T11 | Consumer xử lý event lặp | **Không** nếu cần side effect commit | Idempotent DB consumer |
-| T12 | Migration nâng cấp schema | DB mới/cũ theo mục tiêu | DDL/constraint chạy trên engine thật |
+| T1 | Use case saves cleanly in one scope | Optional, rolls back | In-transaction state and contract |
+| T2 | Service commits on its own | **No** | DB read after service proxy returns |
+| T3 | Service fails mid-write | **No** | DB returns to baseline after service rollback |
+| T4 | Checked exceptions and rollback rules | **No** | Commits/rolls back per published rule |
+| T5 | `REQUIRES_NEW` inside workflow | Per scenario | Inner transaction rows persist independently |
+| T6 | `AFTER_COMMIT` listener | **No**, or explicit `TestTransaction` commit | Side effects occur only after commit |
+| T7 | Rollback before commit after event publish | Explicitly controlled transaction | Zero `AFTER_COMMIT` side effects |
+| T8 | Two requests compete for last stock | **No** on test thread | Two independent transactions, DB invariant |
+| T9 | `RANDOM_PORT` HTTP | Do not rely on test rollback | Server commits independently; explicit cleanup |
+| T10 | Module architecture | No DB needed | `ApplicationModules.verify()` |
+| T11 | Consumer handles duplicate events | **No** if asserting committed side effect | Idempotent DB consumer |
+| T12 | Schema upgrade migrations | Fresh/prior DB as targeted | DDL/constraints run on real engine |
 
-**Đừng đặt `@Transactional` đồng loạt lên mọi test** chỉ để giải quyết dữ liệu rò rỉ. Mỗi bài test phải nói rõ: nó muốn **rollback fixture**, **kiểm chứng production transaction** hay **kiểm chứng event sau commit**?
+**Never slap `@Transactional` onto every test** just to patch data leaks. Every test must make clear whether it intends to **roll back fixtures**, **verify production transactions**, or **verify post-commit events**.
 
-## 25. Chẩn đoán những kết quả test dễ gây hiểu nhầm
+## 25. Diagnosing Misleading Test Outcomes
 
-| Triệu chứng | Khả năng sai ở đâu? | Cách xác minh |
+| Symptom | Likely root cause | How to verify |
 | --- | --- | --- |
-| Test có `@Transactional` xanh nhưng production không rollback | Service không có proxy/rollback rule đúng | Test không bọc transaction, gây lỗi sau update |
-| `PublishedEvents` thấy event nhưng không có consumer side effect | Test transaction rollback hoặc consumer ngoài scope | Commit thật, khởi động consumer và kiểm tra sau commit |
-| Service method trả kết quả, DB chưa có hàng | Test chỉ nhìn dữ liệu chưa commit hoặc DB khác | Đọc từ connection mới sau transaction |
-| `@Rollback` không xóa audit | Audit `REQUIRES_NEW` commit riêng | Test/cleanup transaction độc lập |
-| `@Sql` fixture không thấy từ worker thread | Seed chưa commit | Seed bằng transaction độc lập |
-| Test HTTP để lại database state | Server thread tự commit | Cleanup riêng cho test `RANDOM_PORT` |
-| `@Transactional` annotation không có tác dụng | Self-invocation, bean không qua proxy | Gọi qua Spring bean đúng đường |
-| Sau exception service vẫn commit | Checked exception/catch exception/rollback rule | Kiểm tra policy và DB state sau call |
-| SELECT sau SQL lỗi cũng lỗi PostgreSQL | Cùng transaction đã aborted | Rollback trước, đọc bằng transaction mới |
-| `@DirtiesContext` không xóa rows | Spring context khác database storage | Reset DB/schema/fixture |
-| Test concurrency xanh nhưng chưa đủ | Không có hai transaction thật hoặc interleaving quá ít | Seed commit, worker threads, engine thật |
-| H2 xanh, PostgreSQL fail | Khác dialect/isolation/constraint | Testcontainers production-type |
-| `verify()` xanh nhưng SQL chéo bảng | Dependency ẩn trong SQL string | Review DB ownership, permissions và integration test |
+| `@Transactional` test passes yet production fails to roll back | Service lacks proxy or proper rollback rule | Test without enclosing transaction, inject failure after update |
+| `PublishedEvents` sees event yet no consumer side effect | Test transaction rolled back or consumer out of scope | Commit genuinely, boot consumer, inspect post-commit |
+| Service method returns yet DB lacks rows | Test read uncommitted state or wrong DB | Read from a fresh connection after transaction |
+| `@Rollback` does not remove audit rows | `REQUIRES_NEW` audit committed independently | Test/clean up independent transaction |
+| `@Sql` fixture invisible to worker threads | Seed not yet committed | Seed in an isolated committed transaction |
+| HTTP test leaves DB state behind | Server thread committed independently | Explicit cleanup for `RANDOM_PORT` tests |
+| `@Transactional` annotation has no effect | Self-invocation or unproxied bean | Call through Spring bean properly |
+| Service still commits after exception | Checked exception, caught exception, or rollback rule | Check policy and DB state after call |
+| `SELECT` after failed SQL also fails in PostgreSQL | Same transaction marked aborted | Roll back first, query in a fresh transaction |
+| `@DirtiesContext` leaves rows behind | Spring context differs from DB storage | Reset DB/schema/fixtures |
+| Concurrency test passes yet lacks coverage | Missing two real transactions or insufficient interleaving | Committed seeds, worker threads, real engine |
+| H2 passes, PostgreSQL fails | Dialect/isolation/constraint differences | Production-type Testcontainers |
+| `verify()` passes yet cross-table SQL exists | Dependency hidden in SQL string | Review DB ownership, privileges, integration tests |
 
-### 25.1. Trình tự debug một lỗi giao dịch
+### 25.1. Ordered Transaction Debugging Sequence
 
-1. **Ai là caller?** JUnit test, service khác, HTTP request hay event listener?
-2. **Thread nào chạy?** Cùng thread JUnit hay thread server/async?
-3. **Có transaction ngoài chưa?** Test-managed, caller-managed hoặc không có?
-4. **Propagation của method là gì?** `REQUIRED`, `REQUIRES_NEW`, `SUPPORTS`, `MANDATORY`, v.v.
-5. **Lời gọi có qua Spring proxy không?** Hay `this.method()`/`new`?
-6. **Transaction manager và datasource nào được dùng?** Có cùng resource không?
-7. **Lỗi xảy ra khi nào?** Trước query, khi flush, khi commit hay sau commit?
-8. **Exception thuộc loại nào?** Có `rollbackFor`/`noRollbackFor`, bị catch hay đánh dấu rollback-only?
-9. **Kết quả được đọc ở đâu?** Trong persistence context hiện tại hay transaction mới?
-10. **Có side effect không transactional không?** Broker, email, HTTP, audit `REQUIRES_NEW`.
-11. **Fixture đã commit chưa?** Có dữ liệu của test khác can thiệp không?
-12. **Test đang chứng minh điều gì?** Isolation, transaction correctness hay event delivery?
+1. **Who is the caller?** JUnit test, another service, HTTP request, or event listener?
+2. **Which thread executes?** JUnit thread or server/async thread?
+3. **Is an outer transaction active?** Test-managed, caller-managed, or none?
+4. **What is the method's propagation?** `REQUIRED`, `REQUIRES_NEW`, `SUPPORTS`, `MANDATORY`, etc.
+5. **Does the call cross a Spring proxy?** Or `this.method()`/`new`?
+6. **Which transaction manager and datasource apply?** Are resources shared?
+7. **When did the error occur?** Before query, on flush, at commit, or after commit?
+8. **What kind of exception occurred?** Any `rollbackFor`/`noRollbackFor`, caught, or flagged rollback-only?
+9. **Where is the result read?** Same persistence context or fresh transaction?
+10. **Are there non-transactional side effects?** Broker, email, HTTP, `REQUIRES_NEW` audit.
+11. **Did fixtures commit?** Could another test's data interfere?
+12. **What is the test proving?** Isolation, transaction correctness, or event delivery?
 
-Đi theo thứ tự này giúp tránh “sửa” lỗi bằng việc thêm annotation vào test và vô tình che vấn đề production.
+Following this sequence prevents “fixing” failures by adding annotations to tests and accidentally masking production bugs.
 
-## 26. Bài thực hành: Booking–SeatAllocation–Payment
+## 26. Hands-On Exercise: Booking–SeatAllocation–Payment
 
-Hệ thống bán vé có:
+A ticketing system includes:
 
-- `booking`: tạo yêu cầu đặt vé, trạng thái `PENDING_PAYMENT` và sự kiện `BookingPlaced`.
-- `seatallocation`: giữ ghế, bảo đảm không có hai phiếu giữ hiệu lực cùng ghế/suất diễn.
-- `payment`: nhận `BookingPlaced`, tạo yêu cầu thu tiền theo `bookingId`, chống xử lý lặp.
+- `booking`: creates booking requests, `PENDING_PAYMENT` state, and `BookingPlaced` events.
+- `seatallocation`: holds seats, ensuring no two active holds exist for the same seat/show.
+- `payment`: receives `BookingPlaced`, creates payment requests by `bookingId`, and prevents duplicate processing.
 
-Ứng dụng modular monolith cùng một JVM. `booking` và `seatallocation` dùng chung PostgreSQL; `payment` có thể dùng database riêng hoặc cùng database tùy cấu hình. Nhóm phát triển có lớp test `@ApplicationModuleTest @Transactional`, chỉ assert `BookingPlaced` có trong `PublishedEvents` và phiếu giữ ghế tồn tại trong transaction.
+The application is a single-JVM modular monolith. `booking` and `seatallocation` share PostgreSQL; `payment` may use a separate database or the same database depending on configuration. The team currently has an `@ApplicationModuleTest @Transactional` class that only asserts `BookingPlaced` is in `PublishedEvents` and the hold exists inside the transaction.
 
-### 26.1. Nhiệm vụ
+### 26.1. Tasks
 
-1. Xác định **ai mở transaction** khi Booking gọi SeatAllocation trong production và trong test đã cho.
-2. Chỉ ra những kết luận test hiện tại **chưa** chứng minh được.
-3. Thiết kế test `SeatHolds.hold(...)` không bọc test transaction để chứng minh **commit thật**.
-4. Thiết kế test gây lỗi **sau khi ghi giữ ghế nhưng trước khi lưu booking**, rồi kiểm tra rollback/bù trừ theo kiến trúc đã chọn.
-5. Test event `BookingPlaced` và listener `AFTER_COMMIT` không tạo payment request khi Booking transaction rollback.
-6. Test event consumer chạy sau commit và xử lý lặp không tạo hai payment request.
-7. Nếu Payment dùng `REQUIRES_NEW`, xác định dữ liệu nào có thể còn sau rollback transaction ngoài.
-8. Viết test concurrency hai request cùng giữ một ghế, nêu cách seed đã commit.
-9. Viết `ApplicationModules.verify()` để chặn Booking import `seatallocation.internal.SeatHoldRepository`.
-10. Đề xuất quality gate CI chạy các bài kiến trúc, transaction, concurrency và event integration.
+1. Identify **who opens transactions** when Booking calls SeatAllocation in production vs. in the current test.
+2. State which conclusions the current test has **not** yet proven.
+3. Design a `SeatHolds.hold(...)` test without an enclosing test transaction to prove **real commit**.
+4. Design a failure test **after persisting the hold but before saving the booking**, then verify rollback/compensation per chosen architecture.
+5. Test `BookingPlaced` and an `AFTER_COMMIT` listener so no payment request is created when the Booking transaction rolls back.
+6. Test the consumer running after commit and handling duplicate deliveries without creating two payment requests.
+7. If Payment uses `REQUIRES_NEW`, identify which rows can survive outer transaction rollback.
+8. Write a concurrency test with two requests holding the same seat, specifying how fixtures commit beforehand.
+9. Write `ApplicationModules.verify()` blocking Booking from importing `seatallocation.internal.SeatHoldRepository`.
+10. Propose CI quality gates running architecture, transaction, concurrency, and event integration tests.
 
-### 26.2. Gợi ý phân tích
+### 26.2. Analysis Hints
 
-Một bảng phân biệt:
+A differentiating table:
 
-| Kịch bản | Transaction boundary cần test | Điều kiện thành công |
+| Scenario | Transaction boundary to test | Success criterion |
 | --- | --- | --- |
-| SeatAllocation giữ ghế | Service transaction hoặc transaction do workflow hợp lệ mở | Phiếu giữ và trạng thái ghế commit nguyên tử |
-| Booking gọi SeatAllocation, cùng datasource | Cần làm rõ transaction ngoài ở Booking và propagation SeatAllocation | Không tạo booking được xác nhận nếu giữ ghế không hợp lệ |
-| Booking rollback sau khi giữ ghế | Nếu cùng physical transaction: rollback cả hai; nếu khác resource: cần bù trừ | Không để phiếu giữ mồ côi |
-| Event `BookingPlaced` | Publication có thể trước commit; consumer theo pha | Không xử lý “đã đặt” khi transaction rollback |
-| Payment xử lý event | Transaction consumer độc lập sau producer commit | Một payment request cho một booking ID |
-| HTTP booking endpoint | Transaction do server thực thi | Test không dựa vào rollback của thread JUnit |
-| Test concurrency | Hai transaction khác nhau | Không giữ trùng cùng ghế |
+| SeatAllocation holds seat | Service transaction or valid workflow transaction | Hold record and seat state commit atomically |
+| Booking calls SeatAllocation, same datasource | Clarify outer tx in Booking and SeatAllocation propagation | No confirmed booking created if holding seat fails |
+| Booking rolls back after holding seat | If same physical tx: both roll back; if separate resources: compensation | No orphaned seat holds left behind |
+| `BookingPlaced` event | Publication can precede commit; consumer follows phase | Never treat “booked” as committed on rollback |
+| Payment processes event | Independent consumer transaction after producer commit | One payment request per booking ID |
+| HTTP booking endpoint | Server-executed transaction | Tests do not rely on JUnit-thread rollback |
+| Concurrency test | Two distinct transactions | Never double-hold the same seat |
 
-### 26.3. Ví dụ chính sách dependency
+### 26.3. Example Dependency Policy
 
-Trong `seatallocation/holds/package-info.java`:
+In `seatallocation/holds/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("holds")
 package com.example.tickets.seatallocation.holds;
 ```
 
-Trong `booking/package-info.java`:
+In `booking/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -1504,14 +1504,14 @@ Trong `booking/package-info.java`:
 package com.example.tickets.booking;
 ```
 
-Trong `booking/events/package-info.java`:
+In `booking/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.tickets.booking.events;
 ```
 
-Trong `payment/package-info.java`:
+In `payment/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -1520,7 +1520,7 @@ Trong `payment/package-info.java`:
 package com.example.tickets.payment;
 ```
 
-Kiểm chứng:
+Verification:
 
 ```java
 package com.example.tickets;
@@ -1537,118 +1537,118 @@ class ModularityTests {
 }
 ```
 
-Sơ đồ dependency mã nguồn là `booking → seatallocation::holds` và `payment → booking::events`, không tạo vòng theo ví dụ. Dù `verify()` xanh, test vẫn phải chứng minh **transaction và event behavior**. Nếu về sau Booking cần nhận kết quả thanh toán, hãy thiết kế contract/workflow không tạo chu trình module.
+The source-code dependency graph is `booking → seatallocation::holds` and `payment → booking::events`, acyclic by design. Even when `verify()` passes, tests must still prove **transaction and event behavior**. If Booking later needs payment outcomes, design contracts/workflows without introducing module cycles.
 
-### 26.4. Phương án test gợi ý
+### 26.4. Suggested Test Plan
 
-**Module test SeatAllocation:**
+**SeatAllocation module tests:**
 
-- Dùng PostgreSQL Testcontainers và Flyway.
-- Seed ghế khả dụng đã commit.
-- Gọi `SeatHolds.hold(...)` qua bean thật, **không** có `@Transactional` trên test.
-- Đọc database sau khi method trả về, assert một phiếu giữ hợp lệ.
-- Gây lỗi giữa update và insert; assert transaction rollback về baseline.
+- Use PostgreSQL Testcontainers and Flyway.
+- Seed a committed available seat.
+- Call `SeatHolds.hold(...)` on the real bean **without** `@Transactional` on the test.
+- Query the database after returning; assert one valid hold.
+- Inject an error between update and insert; assert the transaction rolls back to baseline.
 
-**Module test Booking:**
+**Booking module tests:**
 
-- Test logic điều phối với test double cho SeatAllocation khi chỉ muốn test phản ứng lỗi.
-- Khi muốn kiểm chứng commit chung, dùng `DIRECT_DEPENDENCIES` hoặc integration test khởi động modules liên quan và transaction manager thật.
-- Assert đơn không được coi là đã đặt thành công khi giữ ghế thất bại.
+- Test orchestration logic with a SeatAllocation test double when testing error reactions alone.
+- When testing joint commits, use `DIRECT_DEPENDENCIES` or an integration test booting participating modules and real transaction managers.
+- Assert the booking is never treated as placed when holding the seat fails.
 
-**Event integration test:**
+**Event integration tests:**
 
-- Producer commit thật và consumer khởi động trong phạm vi test.
-- Assert Payment tạo một yêu cầu thu tiền, sau khi listener hoàn tất.
-- Producer rollback thì không có side effect `AFTER_COMMIT`.
-- Publish/replay event lặp và assert tác dụng nghiệp vụ idempotent.
+- Producer genuinely commits and consumer boots in test scope.
+- Assert Payment creates one payment request after the listener completes.
+- On producer rollback, verify zero `AFTER_COMMIT` side effects.
+- Replay duplicate events and assert business effects stay idempotent.
 
-**Architecture gate:** Chạy `ApplicationModules.verify()` trong CI và review những SQL string ghi bảng do module khác sở hữu, vì kiểm tra kiểu không tự phát hiện tất cả đường SQL.
+**Architecture gate:** Run `ApplicationModules.verify()` in CI and review SQL strings writing to tables owned by other modules, since type checks do not catch all raw SQL paths.
 
-### 26.5. Câu hỏi phản biện
+### 26.5. Review Questions
 
-- **Tại sao test rollback mặc định có thể thấy phiếu giữ tồn tại?** Vì test đọc trong chính transaction chưa commit của nó.
-- **Nếu `@Commit` được thêm vào test, đã giống production hoàn toàn chưa?** Chưa; vẫn phải xem caller/proxy/propagation và điểm commit.
-- **Nếu Payment listener dùng `REQUIRES_NEW`, rollback transaction Booking có xóa payment request đã commit riêng không?** Không; nhưng listener sau commit chỉ chạy khi có commit producer phù hợp. Cần test đúng từng quan hệ.
-- **Nếu hai module dùng chung datasource thì có được phép truy cập repository của nhau không?** Không mặc định; ownership và contract là một vấn đề độc lập.
-- **Nếu HTTP test có `@Transactional`, request server có nằm trong test transaction không?** Không nên giả định; request ở server thread thường có transaction riêng.
+- **Why can a default-rollback test see the seat hold existing?** Because the test queries inside its own uncommitted transaction.
+- **If `@Commit` is added to the test, does it match production completely?** Not yet; you must still examine caller/proxy/propagation and commit timing.
+- **If Payment's listener uses `REQUIRES_NEW`, will rolling back Booking's transaction delete an independently committed payment request?** No; however, post-commit listeners only trigger on a successful producer commit. Test each relationship accurately.
+- **If two modules share a datasource, may they access each other's repositories?** Not by default; ownership and contracts are independent concerns.
+- **If an HTTP test carries `@Transactional`, does the server request join the test transaction?** Never assume so; server-thread requests normally open separate transactions.
 
-## 27. Quality gate CI: phân lớp thay vì “một test để làm tất cả”
+## 27. CI Quality Gates: Layered Instead of “One Test to Rule Them All”
 
-Một pipeline có thể dùng:
+A pipeline can be structured as:
 
 ```text
 Pull request
    |
    +-- Unit tests
-   |      → Luật domain, service orchestration, test double
+   |      → Domain rules, service orchestration, test doubles
    |
    +-- Architecture gate
    |      → ApplicationModules.verify()
-   |      → Không cycle, không import internal, đúng allowedDependencies
+   |      → No cycles, no internal imports, valid allowedDependencies
    |
-   +-- @ApplicationModuleTest với test-managed rollback
-   |      → Kiểm tra behavior nhanh và fixture isolation
+   +-- @ApplicationModuleTest with test-managed rollback
+   |      → Fast behavioral checks and fixture isolation
    |
-   +-- @ApplicationModuleTest trên PostgreSQL/Testcontainers
-   |      → Service commit/rollback thật, JPA/constraint/isolation
+   +-- @ApplicationModuleTest on PostgreSQL/Testcontainers
+   |      → Real service commits/rollbacks, JPA/constraints/isolation
    |
    +-- Event/integration tests
-   |      → AFTER_COMMIT, retry/idempotency, HTTP/async khi cần
+   |      → AFTER_COMMIT, retries/idempotency, HTTP/async where needed
    |
-   +-- Các gate bắt buộc đạt → đủ điều kiện xem xét merge
+   +-- Required gates pass → eligible for merge review
 ```
 
-### 27.1. Tiêu chí thiết kế gate
+### 27.1. Gate Design Criteria
 
-- Bài test commit thật phải chạy **không có test-managed transaction ngoài**, trừ khi chủ động dùng `TestTransaction` để commit và quan sát.
-- Test DB phải dùng migration chính thức và engine production-type cho các semantics rủi ro.
-- Test có fixture/cleanup độc lập với thứ tự chạy và không xóa dữ liệu test song song.
-- Test event sau commit phải bảo đảm producer đã commit và consumer được bootstrap đúng.
-- Test async phải chờ theo điều kiện với timeout, không ngủ một khoảng cố định.
-- Test `REQUIRES_NEW`/audit phải cleanup cả những hàng đã commit độc lập.
-- Architecture gate phải chạy `ApplicationModules.verify()` thực sự, không chỉ có file test nhưng bị skip.
-- Lỗi migration/container runtime/test assertion phải làm CI thất bại, không tự hạ mức test sang H2 rồi coi tương đương.
+- Real-commit tests must run **without an enclosing test-managed transaction**, unless deliberately using `TestTransaction` to commit and inspect.
+- DB tests must use official migrations and production-type engines for high-risk semantics.
+- Tests must keep fixtures/cleanup independent of run order and safe from wiping parallel tests.
+- Post-commit event tests must ensure the producer genuinely commits and consumers are bootstrapped properly.
+- Async tests must await conditions with timeouts rather than fixed sleeps.
+- `REQUIRES_NEW`/audit tests must also clean up independently committed rows.
+- The architecture gate must actually execute `ApplicationModules.verify()`, not sit skipped on disk.
+- Migration/container runtime/assertion failures must fail CI, never silently fall back to H2 as equivalent.
 
-### 27.2. Một số ca làm đổi lựa chọn test
+### 27.2. Changes That Should Alter Your Test Choice
 
-| Thay đổi mã nguồn | Bài test cần chạy hoặc bổ sung |
+| Code change | Tests to run or add |
 | --- | --- |
-| Thêm `@Transactional` vào service | Test production-style commit + rollback |
-| Chuyển method sang `REQUIRES_NEW` | Test transaction độc lập và cleanup |
-| Đưa method transactional vào helper cùng class | Test proxy/self-invocation |
-| Bắt một exception thay vì ném ra ngoài | Test rollback rules và state sau commit |
-| Chuyển listener sync → async | Event integration test có điều kiện chờ |
-| Thêm datasource mới | Cross-resource consistency/compensation test |
-| Đổi `@Sql` từ transaction mặc định sang `ISOLATED` | Test fixture visibility và cleanup |
-| Chuyển `MockMvc` sang HTTP `RANDOM_PORT` | Kiểm tra boundary thread/server, reset DB |
-| Đổi query/locking tồn kho | PostgreSQL concurrency test |
-| Thêm dependency giữa module | `ApplicationModules.verify()` và contract test |
+| Adding `@Transactional` to a service | Production-style commit + rollback tests |
+| Switching a method to `REQUIRES_NEW` | Independent-transaction and cleanup tests |
+| Moving a transactional method to a same-class helper | Proxy/self-invocation tests |
+| Catching an exception instead of rethrowing | Rollback-rule and post-commit state tests |
+| Switching listener sync → async | Event integration tests with condition waiting |
+| Adding a new datasource | Cross-resource consistency/compensation tests |
+| Changing `@Sql` from default tx to `ISOLATED` | Fixture visibility and cleanup tests |
+| Switching `MockMvc` to `RANDOM_PORT` HTTP | Thread/server boundary and DB-reset checks |
+| Changing stock queries/locking | PostgreSQL concurrency tests |
+| Adding an inter-module dependency | `ApplicationModules.verify()` and contract tests |
 
-Với Maven, `./mvnw -B test` có thể chạy JUnit test nếu Surefire được cấu hình phù hợp; một số dự án dùng Failsafe/stage integration riêng. Gradle dùng task test/integration tương ứng. Cần kiểm tra test discovery, tags và cấu hình CI thay vì giả định mọi test container hoặc integration tự được chạy.
+With Maven, `./mvnw -B test` can run JUnit tests when Surefire is configured appropriately; some projects use Failsafe/separate integration stages. Gradle uses corresponding test/integration tasks. Check test discovery, tags, and CI settings rather than assuming container or integration tests run automatically.
 
-## 28. Checklist phân biệt transaction test và production
+## 28. Checklist for Distinguishing Test and Production Transactions
 
-- [ ] Xác định **mục tiêu test**: cô lập fixture, kiểm tra commit, rollback, event hay concurrency.
-- [ ] Biết transaction nào do Spring Test mở và transaction nào do service/workflow mở.
-- [ ] Không mặc định `@ApplicationModuleTest` đồng nghĩa test luôn có rollback transaction.
-- [ ] Không gắn `@Transactional` lên mọi test nếu cần kiểm tra service commit thật.
-- [ ] Nếu test có `@Transactional`, hiểu rằng service `REQUIRED` thường tham gia transaction của test.
-- [ ] Test commit thật đọc database **sau khi proxy method kết thúc** bằng transaction/connection phù hợp.
-- [ ] Phân biệt `save`, `flush` và `commit`; không chỉ đọc managed entity.
-- [ ] Lỗi giữa nhiều bước ghi được test **sau khi transaction service rollback**.
-- [ ] Có test checked exception, exception bị catch và rollback rules nếu nghiệp vụ cần.
-- [ ] Các method transactional được gọi qua Spring proxy phù hợp; tránh self-invocation bị bỏ qua.
-- [ ] Đã xem xét `REQUIRES_NEW`, `SUPPORTS`, `MANDATORY`, `NOT_SUPPORTED`, `NESTED` theo rủi ro.
-- [ ] Fixture ngoài test transaction có cleanup riêng; fixture trong transaction có thể bị rollback.
-- [ ] `@BeforeTransaction`, `@AfterTransaction`, `@Sql` và `ISOLATED` được dùng đúng thời điểm.
-- [ ] Nếu dùng `TestTransaction`, hiểu phần nào đã commit và không thể rollback ở cuối test.
-- [ ] Không giả định `@DirtiesContext` xóa database hoặc rollback side effect ngoài DB.
-- [ ] Test HTTP/server/async không dựa vào transaction gắn với thread JUnit.
-- [ ] Test đồng thời seed fixture đã commit, dùng nhiều transaction và engine database phù hợp.
-- [ ] Event publication được phân biệt với commit và xử lý consumer `AFTER_COMMIT`.
-- [ ] Database production-type/Testcontainers kiểm chứng migration, constraint, locking khi cần.
-- [ ] `ApplicationModules.verify()` chạy trong CI để chặn phụ thuộc module sai.
-- [ ] Có event/integration tests để kiểm tra retry, idempotency và external side effects.
-- [ ] CI thực thi các gate bắt buộc; test thất bại chặn merge.
+- [ ] Identify the **test objective**: isolating fixtures, testing commits, rollbacks, events, or concurrency.
+- [ ] Know which transaction is opened by Spring Test and which by the application service/workflow.
+- [ ] Never assume `@ApplicationModuleTest` implies every test runs in a rolling-back transaction.
+- [ ] Never annotate every test with `@Transactional` when verifying real service commits.
+- [ ] When a test has `@Transactional`, understand that `REQUIRED` services normally join the test transaction.
+- [ ] Real-commit tests read the database **after the proxy method finishes** via an appropriate transaction/connection.
+- [ ] Distinguish `save`, `flush`, and `commit`; never inspect managed entities alone.
+- [ ] Multi-step write failures are asserted **after the service transaction rolls back**.
+- [ ] Cover checked exceptions, caught exceptions, and rollback rules where business rules require them.
+- [ ] Transactional methods are invoked via Spring proxies; avoid bypassed self-invocations.
+- [ ] Account for `REQUIRES_NEW`, `SUPPORTS`, `MANDATORY`, `NOT_SUPPORTED`, and `NESTED` according to risk.
+- [ ] Fixtures outside test transactions have dedicated cleanup; in-transaction fixtures can roll back.
+- [ ] `@BeforeTransaction`, `@AfterTransaction`, `@Sql`, and `ISOLATED` are used at the right boundaries.
+- [ ] When using `TestTransaction`, understand what already committed and cannot roll back at test end.
+- [ ] Never assume `@DirtiesContext` wipes databases or rolls back non-DB side effects.
+- [ ] HTTP/server/async tests do not rely on transactions bound to the JUnit thread.
+- [ ] Concurrency tests commit seed fixtures first and use multiple transactions on an appropriate database engine.
+- [ ] Event publication is kept distinct from commit and `AFTER_COMMIT` consumer execution.
+- [ ] Production-type databases/Testcontainers verify migrations, constraints, and locking where needed.
+- [ ] `ApplicationModules.verify()` runs in CI to block invalid module dependencies.
+- [ ] Event/integration tests cover retries, idempotency, and external side effects.
+- [ ] CI runs mandatory gates; failing tests block merges.
 
-**Ghi nhớ:** **Test-managed transaction trả lời “dữ liệu có thể được cô lập trong bài test không?”; transaction production trả lời “một hành vi nghiệp vụ có commit hoặc rollback đúng ranh giới không?”** Chúng sử dụng hạ tầng Spring tương tự nhưng không có cùng caller, thread, propagation, thời điểm commit hoặc cleanup. Để tránh test xanh giả, hãy dùng cả bài test rollback phục vụ fixture **và** bài test production-style không bọc transaction, đọc dữ liệu sau commit/rollback; bổ sung kiểm thử sự kiện, đồng thời và `ApplicationModules.verify()` trong CI để bảo vệ dữ liệu lẫn ranh giới giữa các module.
+**Takeaway:** **A test-managed transaction answers “can data be isolated during this test?”; a production transaction answers “does a business action commit or roll back at the right boundary?”** They share similar Spring infrastructure, yet differ in caller, thread, propagation, commit timing, and cleanup. To prevent false-green suites, use both rollback tests for fixture isolation **and** non-transactional production-style tests reading data after commit/rollback; combine them with event, concurrency, and `ApplicationModules.verify()` checks in CI to safeguard both data and module boundaries.

@@ -1,123 +1,123 @@
-# Chạy lại ca xác thực thật cùng ma trận phân quyền sau chuyển đổi
+# Rerunning Real Authentication Cases and Authorization Matrices After Migration
 
-Nâng cấp Spring Boot, Spring Security hoặc chuyển ứng dụng từ Servlet sang Reactive không chỉ là việc sửa API đã bị deprecated rồi chờ project biên dịch thành công. Một ứng dụng vẫn có thể khởi động và các test `@WithMockUser` vẫn xanh, nhưng **password thật không được xác minh**, JWT decoder dùng sai issuer, một request matcher không còn bảo vệ URL cũ, hoặc authority được ánh xạ khác trước. Những sai lệch này đặc biệt nguy hiểm vì chúng có thể thay đổi quyền truy cập mà không tạo lỗi compile-time.
+Upgrading Spring Boot, Spring Security, or migrating an application from Servlet to Reactive is not just fixing deprecated APIs and waiting for the project to compile. An application can start cleanly and `@WithMockUser` tests can remain green while **real passwords are no longer verified**, a JWT decoder uses the wrong issuer, a request matcher no longer covers legacy URLs, or authorities map differently than before. Such discrepancies are especially dangerous because they alter access control without causing compile-time errors.
 
-Bài này thuộc chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**. Module phục vụ việc kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Trọng tâm bài học là **chạy lại một luồng xác thực thật bằng credential thử nghiệm** và **tái kiểm tra ma trận phân quyền đầy đủ sau chuyển đổi**, thay vì chỉ chạy lại các mock principal hoặc happy path.
+This lesson belongs to the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module. The module covers verifying authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive apps, via `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, simulated JWT/OAuth2/OIDC, and allow/deny cases. This lesson focuses on **rerunning a real authentication flow with test credentials** and **re-testing the full authorization matrix after migration**, rather than relying solely on mock principals or happy paths.
 
-> **Thông điệp chính:** sau migration, cần kiểm tra lại hai cánh cửa độc lập: **authentication** (*ai đã đăng nhập, bằng cơ chế nào, credential có được xác minh không?*) và **authorization** (*người ấy được làm gì, trên tài nguyên nào?*). Một bộ test chỉ kiểm tra một trong hai cửa không chứng minh hệ thống vẫn an toàn.
+> **Core takeaway:** after migration, re-verify two independent gates: **authentication** (*who signed in, through which mechanism, and were credentials verified?*) and **authorization** (*what may that identity do, and on which resources?*). A test suite checking only one gate does not prove the system remains secure.
 
-## 1. “Chạy lại” nghĩa là giữ contract cũ và đối chiếu hệ thống mới
+## 1. "Rerunning" means preserving the old contract and checking the new system
 
-Một kế hoạch migration nghiêm túc cần có **baseline** ở phiên bản cũ. Baseline là kỳ vọng của API trước chuyển đổi: status code, redirect, cookie/session, HTTP headers và đặc biệt là quyền truy cập. Khi chuyển sang phiên bản mới, giữ nguyên các kịch bản quan trọng rồi chạy lại trên implementation mới.
+A rigorous migration plan needs a **baseline** on the old version. The baseline records API expectations prior to migration: status codes, redirects, cookies/sessions, HTTP headers, and especially access permissions. When moving to the new version, keep the same critical scenarios and rerun them against the new implementation.
 
 ```mermaid
 flowchart TD
-    A[Phiên bản trước migration] --> B[Chốt security contract]
-    B --> C[Fixture người dùng, roles, tokens, tài nguyên]
-    C --> D[Chạy baseline tests và lưu kết quả]
-    D --> E[Migration framework/configuration]
-    E --> F[Chạy lại real-auth tests]
-    F --> G[Chạy lại authorization matrix]
-    G --> H{Kết quả giống contract?}
-    H -->|Không| I[Phân loại regression hoặc thay đổi có chủ đích]
-    I --> J[Sửa code hoặc phê duyệt contract mới]
+    A[Pre-migration version] --> B[Lock security contract]
+    B --> C[User, role, token, resource fixtures]
+    C --> D[Run baseline tests and record results]
+    D --> E[Migrate framework/configuration]
+    E --> F[Rerun real-auth tests]
+    F --> G[Rerun authorization matrix]
+    G --> H{Results match contract?}
+    H -->|No| I[Classify regression or intentional change]
+    I --> J[Fix code or approve new contract]
     J --> F
-    H -->|Có| K[CI gates và kiểm thử hạ tầng]
+    H -->|Yes| K[CI gates and infrastructure tests]
 ```
 
-**Không so sánh một cách mù quáng mọi chi tiết:** có những thay đổi được chấp nhận như chuyển response unauthorized từ redirect HTML sang JSON 401 cho REST API, hoặc bỏ một endpoint legacy. Nhưng mỗi khác biệt phải có **lý do và kỳ vọng được cập nhật có kiểm soát**, chứ không chỉ sửa assertion để test xanh.
+**Do not blindly compare every minor detail:** some changes are acceptable, such as changing an unauthorized REST API response from an HTML redirect to JSON 401, or retiring a legacy endpoint. However, every difference must have a **documented reason and controlled expectation update**, never a silent assertion edit just to turn tests green.
 
-Một bản ghi baseline tối thiểu gồm:
+A minimal baseline record includes:
 
-| Trường | Giá trị ví dụ | Vai trò |
+| Field | Example value | Role |
 | --- | --- | --- |
-| Tính năng | Tạo đơn hàng | Hành động được bảo vệ |
-| HTTP method/path | `POST /api/orders` | Ranh giới security matcher |
-| Danh tính | Alice (reader), Bob (writer) | Phân biệt chủ thể |
-| Cơ chế xác thực | HTTP Basic, LDAP, JWT, OIDC | Cách credential được kiểm chứng |
-| Credential | Password/token giả trong fixture | Dữ liệu đầu vào thử nghiệm |
-| Quyền kỳ vọng | `SCOPE_orders.read` / `SCOPE_orders.write` | Chính sách phân quyền |
-| Status/response | 201, 401, 403, redirect hoặc error JSON | Contract HTTP |
-| Side effect | OrderService/DB có hoặc không được gọi | Ngăn hành động trái phép |
-| Session/cookie | Có/không và vòng đời | Tính liên tục của đăng nhập |
-| Phiên bản | Trước/sau migration | Truy vết kết quả |
+| Feature | Create order | Protected action |
+| HTTP method/path | `POST /api/orders` | Security matcher boundary |
+| Identity | Alice (reader), Bob (writer) | Distinguish subjects |
+| Authentication mechanism | HTTP Basic, LDAP, JWT, OIDC | How credentials are verified |
+| Credential | Synthetic fixture password/token | Test input data |
+| Expected permission | `SCOPE_orders.read` / `SCOPE_orders.write` | Authorization policy |
+| Status/response | 201, 401, 403, redirect, or JSON error | HTTP contract |
+| Side effects | Whether OrderService/DB is invoked | Prevent unauthorized actions |
+| Session/cookie | Present/absent and lifecycle | Login continuity |
+| Version | Before/after migration | Result traceability |
 
-## 2. Các thay đổi khi nâng cấp dễ làm lệch security contract
+## 2. Upgrade areas likely to shift the security contract
 
-Khi nâng cấp Spring Security 5.x → 6.x hoặc Spring Boot 2.x → 3.x, cần rà soát các khu vực thường chịu tác động. Những mục dưới là **điểm kiểm tra hồi quy**, không có nghĩa tất cả đều thay đổi trong mọi bản nâng cấp:
+When upgrading Spring Security 5.x → 6.x or Spring Boot 2.x → 3.x, review commonly affected areas. Items below are **regression checkpoints**, not a claim that all of them change in every upgrade:
 
-| Khu vực | Điều cần xác nhận sau chuyển đổi | Ca regression quan trọng |
+| Area | What to confirm post-migration | Key regression case |
 | --- | --- | --- |
-| **Java/Jakarta** | `javax.servlet.*` được thay bằng `jakarta.servlet.*` khi sang Spring Framework 6/Boot 3 | Filter/controller còn chạy và không bị bỏ khỏi chain |
-| **SecurityFilterChain** | Bean-based `SecurityFilterChain` thay cho kiểu kế thừa `WebSecurityConfigurerAdapter` cũ | Mọi URL cũ vẫn đi đúng chain |
-| **Request matching** | `authorizeHttpRequests`, `requestMatchers`, servlet path, matcher order | URL cho phép/bị chặn đúng như baseline |
-| **Method security** | `@EnableMethodSecurity` / `@EnableReactiveMethodSecurity` và proxy | `@PreAuthorize` thật sự có hiệu lực |
-| **Authority mapping** | `ROLE_`, `SCOPE_`, JWT claims và converter | Role/scope không tự tăng hoặc mất |
-| **CSRF/CORS** | Rule cho unsafe methods và CORS preflight | 403 đúng nguyên nhân, OPTIONS không bị chặn nhầm |
-| **Session/SecurityContext** | Lưu/khôi phục context, login/logout, session fixation | Logout xong không truy cập được bằng session cũ |
-| **Password encoding** | `PasswordEncoder`, prefix `{bcrypt}`/delegating, legacy hashes | Credential đúng được nhận, sai bị từ chối |
-| **JWT Resource Server** | Decoder, JWK, issuer/audience, clock skew | Token sai chữ ký/issuer/audience/expiry bị 401 |
-| **OAuth2/OIDC Login** | Client registration, redirect URI, state/nonce, authorized client | Flow thật hoạt động, token sai không tạo login |
-| **LDAP** | User search, bind DN/password, group-to-authority | Password sai 401, group thiếu quyền 403 |
-| **Reactive** | `SecurityWebFilterChain` và Reactor Context | Không mất/leak Authentication giữa subscriptions |
+| **Java/Jakarta** | `javax.servlet.*` replaced by `jakarta.servlet.*` in Spring Framework 6/Boot 3 | Custom filters/controllers still execute and stay in chain |
+| **SecurityFilterChain** | Bean-based `SecurityFilterChain` replacing legacy `WebSecurityConfigurerAdapter` | All legacy URLs still route to the right chain |
+| **Request matching** | `authorizeHttpRequests`, `requestMatchers`, servlet path, matcher order | Allowed/blocked URLs match baseline |
+| **Method security** | `@EnableMethodSecurity` / `@EnableReactiveMethodSecurity` and proxies | `@PreAuthorize` actually executes |
+| **Authority mapping** | `ROLE_`, `SCOPE_`, JWT claims, and converters | Roles/scopes neither escalate nor vanish |
+| **CSRF/CORS** | Unsafe-method rules and CORS preflight | `403` for the right reason; `OPTIONS` not misblocked |
+| **Session/SecurityContext** | Context save/restore, login/logout, session fixation | Post-logout old session cannot regain access |
+| **Password encoding** | `PasswordEncoder`, `{bcrypt}`/delegating prefixes, legacy hashes | Valid credentials accepted; invalid rejected |
+| **JWT Resource Server** | Decoder, JWK, issuer/audience, clock skew | Bad signature/issuer/audience/expired tokens return 401 |
+| **OAuth2/OIDC Login** | Client registration, redirect URI, state/nonce, authorized clients | Real flow works; bad tokens do not establish login |
+| **LDAP** | User search, bind DN/password, group-to-authority | Wrong password 401; missing group 403 |
+| **Reactive** | `SecurityWebFilterChain` and Reactor Context | No lost or leaked `Authentication` across subscriptions |
 
-Không dùng hàng “application starts” để thay thế bất kỳ ca bảo mật nào. Một security chain bỏ mất `.authorizeHttpRequests(...)` vẫn có thể biên dịch và server vẫn có thể khởi động.
+Never treat "application starts" as a substitute for any security check. A security chain missing `.authorizeHttpRequests(...)` can still compile and boot the server.
 
-## 3. Thiết kế ma trận phân quyền trước khi viết test
+## 3. Designing the authorization matrix before writing tests
 
-Giả sử ứng dụng có ba endpoint:
+Suppose an app has three endpoints:
 
-- `GET /api/orders/{id}`: người dùng phải có `SCOPE_orders.read`.
-- `POST /api/orders`: phải có `SCOPE_orders.write` và CSRF hợp lệ theo chính sách ví dụ.
-- `GET /api/admin/audit`: phải có `ROLE_ADMIN`.
+- `GET /api/orders/{id}`: user must hold `SCOPE_orders.read`.
+- `POST /api/orders`: must hold `SCOPE_orders.write` and valid CSRF per the example policy.
+- `GET /api/admin/audit`: must hold `ROLE_ADMIN`.
 
-Có bốn danh tính:
+There are five identity states:
 
-| Identity fixture | Trạng thái xác thực | Authorities | Ý nghĩa |
+| Identity fixture | Authentication state | Authorities | Meaning |
 | --- | --- | --- | --- |
-| Anonymous | Chưa có Authentication | — | Không được vào endpoint bảo vệ |
-| Alice | Password đúng | `SCOPE_orders.read` | Chỉ đọc |
-| Bob | Password đúng | `SCOPE_orders.read`, `SCOPE_orders.write` | Đọc và ghi |
-| Charlie | Password đúng | `ROLE_AUDITOR` | Có đăng nhập, không có scope orders |
-| Admin | Password đúng | `ROLE_ADMIN` | Truy cập audit, không tự có scope orders |
+| Anonymous | No Authentication | — | Must not access protected endpoints |
+| Alice | Valid password | `SCOPE_orders.read` | Read-only |
+| Bob | Valid password | `SCOPE_orders.read`, `SCOPE_orders.write` | Read and write |
+| Charlie | Valid password | `ROLE_AUDITOR` | Authenticated, lacks order scopes |
+| Admin | Valid password | `ROLE_ADMIN` | Accesses audit, does not automatically hold order scopes |
 
-Ma trận hồi quy mức URL:
+URL-level regression matrix:
 
 | Request | Anonymous | Alice | Bob | Charlie | Admin |
 | --- | --- | --- | --- | --- | --- |
 | `GET /api/orders/o-1` | 401 | 200 | 200 | 403 | 403 |
-| `POST /api/orders`, **có CSRF** | 401/403 tùy CSRF processing | 403 | 201 | 403 | 403 |
-| `POST /api/orders`, **không CSRF** | 403 theo cấu hình mẫu | 403 | 403 | 403 | 403 |
+| `POST /api/orders`, **with CSRF** | 401/403 depending on CSRF processing | 403 | 201 | 403 | 403 |
+| `POST /api/orders`, **without CSRF** | 403 under sample config | 403 | 403 | 403 | 403 |
 | `GET /api/admin/audit` | 401 | 403 | 403 | 403 | 200 |
 
-**Ghi chú về cột anonymous ở POST:** nếu CSRF filter chạy trước authentication và request đã có CSRF token hợp lệ, HTTP entry point mới xử lý việc chưa đăng nhập (ví dụ 401). Nếu thiếu CSRF token, request có thể dừng ở **403 do CSRF** trước khi xét authentication. Để kiểm chứng 401 của anonymous trên POST, phải cung cấp CSRF hợp lệ; để kiểm chứng CSRF, cố ý bỏ token ở một test khác.
+**Note on the anonymous POST column:** if the CSRF filter runs before authentication and the request already carries a valid CSRF token, the HTTP entry point handles the unauthenticated state (e.g., 401). Without a CSRF token, the request may stop at **403 due to CSRF** before authentication is checked. To verify anonymous 401 on POST, supply valid CSRF; to verify CSRF itself, omit the token in a separate test.
 
-Ma trận chỉ là **mức URL**. Nếu GET của Alice đọc được order của Bob chỉ vì Alice có scope read, ứng dụng còn thiếu kiểm tra quyền **trên đối tượng/tenant**. Phải có ma trận thứ hai cho object ownership ở service/repository.
+This matrix is **URL-level only**. If Alice's GET can read Bob's order merely because Alice holds the read scope, the app still lacks **object/tenant-level** checks. Maintain a second matrix for object ownership at the service/repository layer.
 
-Đường dẫn `/api/admin/audit` là **ca mở rộng của ma trận toàn ứng dụng**. Mini-app ở mục 5 cố ý chỉ triển khai hai endpoint orders, nên `anyRequest().denyAll()` sẽ từ chối đường dẫn audit; muốn thực thi ca Admin=200, cần bổ sung controller và rule `hasRole("ADMIN")` vào cấu hình production/test tương ứng.
+The `/api/admin/audit` route is an **app-wide matrix extension**. The mini-app in section 5 intentionally implements only the two orders endpoints, so `anyRequest().denyAll()` denies the audit route; to run the Admin=200 case, add the audit controller and a `hasRole("ADMIN")` rule to your matching production/test config.
 
-## 4. Xác thực thật khác mock principal ở điểm nào?
+## 4. How does real authentication differ from a mock principal?
 
-Trong Spring Security Test, các công cụ phổ biến đều hữu ích, nhưng không thay thế được nhau:
+In Spring Security Test, all common tools are useful, yet none replaces another:
 
-| Công cụ | Có đi qua cơ chế kiểm credential thật? | Dùng cho |
+| Tool | Exercises real credential checks? | Best used for |
 | --- | --- | --- |
-| `@WithMockUser` | **Không** | Method/controller đã có Authentication giả |
-| `MockMvc.with(user("alice"))` | **Không** | HTTP authorization với principal giả |
-| `MockMvc.with(jwt())` | **Không kiểm chữ ký JWT** | JWT authorities/claims theo fixture |
-| `WebTestClient.mutateWith(mockJwt())` | **Không kiểm chữ ký JWT** | Reactive Resource Server authorization |
-| `oauth2Login()` / `mockOAuth2Login()` | **Không làm authorization code flow** | Controller sau login |
-| `MockMvc.with(httpBasic("alice", "password"))` | **Có**, nếu chain dùng AuthenticationProvider thật | HTTP Basic qua `AuthenticationManager` |
-| `MockMvc.perform(formLogin().with(csrf()))` | **Có**, nếu form filter/provider thật | Form login, handler, session |
-| Bearer token **được ký bằng test key** qua header HTTP | **Có**, nếu cấu hình decoder/validator thật | Signature, issuer, audience, expiry |
-| LDAP bind với embedded server test | **Có** | DN search, bind, password/group mapping |
-| OAuth2/OIDC flow với provider test | **Có** trong phạm vi provider stub | State, redirect, code/token exchange, ID Token |
+| `@WithMockUser` | **No** | Methods/controllers given a synthetic Authentication |
+| `MockMvc.with(user("alice"))` | **No** | HTTP authorization with a synthetic principal |
+| `MockMvc.with(jwt())` | **Does NOT check JWT signature** | JWT authorities/claims per fixture |
+| `WebTestClient.mutateWith(mockJwt())` | **Does NOT check JWT signature** | Reactive Resource Server authorization |
+| `oauth2Login()` / `mockOAuth2Login()` | **Does NOT run authorization code flow** | Post-login controllers |
+| `MockMvc.with(httpBasic("alice", "password"))` | **Yes**, when chain uses a real `AuthenticationProvider` | HTTP Basic via `AuthenticationManager` |
+| `MockMvc.perform(formLogin().with(csrf()))` | **Yes**, when using real form filter/provider | Form login, handlers, sessions |
+| Bearer token **signed with test key** in HTTP header | **Yes**, when real decoder/validator is configured | Signature, issuer, audience, expiry |
+| LDAP bind against embedded test server | **Yes** | DN search, bind, password/group mapping |
+| OAuth2/OIDC flow with test provider | **Yes** within scope of provider stub | State, redirect, code/token exchange, ID Token |
 
-Trong bảng, “thật” nghĩa là **pipeline xác thực được chạy**, với credential và hạ tầng **do bài test kiểm soát**. Nó không có nghĩa được phép gửi tài khoản hoặc secret production vào test. Đồng thời, một test HTTP Basic với người dùng in-memory chứng minh pipeline Basic và password encoder, **không chứng minh LDAP/OIDC production**.
+In this table, "real" means **the authentication pipeline executes** with credentials and infrastructure **controlled by the test**. It never means putting production accounts or secrets into tests. Likewise, an HTTP Basic test with in-memory users verifies the Basic pipeline and password encoder—**it does not verify production LDAP/OIDC**.
 
-## 5. Ví dụ Servlet: controller được bảo vệ sau migration
+## 5. Servlet example: protected controller after migration
 
-Sau đây là một mini-application dùng cho bài thực hành. Nó chạy trên Java 17+, Spring Boot 3.4+/Spring Security 6.x và JUnit 5. Những lớp độc lập có thể được đặt trong các file Java tương ứng; các đoạn mã dùng các import đã hiển thị hoặc import từ IDE.
+Below is a mini-application for hands-on practice. It runs on Java 17+, Spring Boot 3.4+/Spring Security 6.x, and JUnit 5. Independent classes can live in their own Java files; snippets use the shown imports or IDE-resolved imports.
 
 ```java
 import org.springframework.http.*;
@@ -155,9 +155,9 @@ class OrderController {
 }
 ```
 
-Controller chuyển danh tính đang xác thực tới service. Trong production, `OrderService.find` phải kiểm tra quyền truy cập **trên order cụ thể**; scope URL không tự thực thi owner/tenant isolation. Đoạn ví dụ sẽ kiểm tra riêng ranh giới HTTP trước khi đi sâu vào DB.
+The controller passes the authenticated identity to the service. In production, `OrderService.find` must enforce access checks **on the specific order**; URL scopes alone do not enforce owner/tenant isolation. This example tests the HTTP boundary first before going down to the DB.
 
-### SecurityFilterChain sau migration
+### Post-migration SecurityFilterChain
 
 ```java
 import org.springframework.context.annotation.*;
@@ -181,19 +181,19 @@ class MigratedOrderSecurity {
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
             .formLogin(AbstractHttpConfigurer::disable)
-            // Giữ CSRF bật để kiểm tra POST trong ví dụ.
+            // Keep CSRF enabled to test POST in this example.
             .build();
     }
 }
 ```
 
-Cấu hình này cho GET của Alice và Bob, cho POST của Bob, chặn Charlie, và yêu cầu Authentication cho các endpoint bảo vệ. Nó dùng **HTTP Basic** với challenge 401; không bật form login để tránh redirect HTML trong ma trận API. Nếu muốn form login, hãy thử ở một lớp/config khác, không trộn cả hai kỳ vọng vào cùng một test không rõ entry point.
+This configuration allows GET for Alice and Bob, POST for Bob, blocks Charlie, and requires Authentication on protected endpoints. It uses **HTTP Basic** with a 401 challenge; form login is disabled to avoid HTML redirects in the API matrix. If testing form login, use a separate class/config rather than mixing two entry-point expectations in one ambiguous test.
 
-**Điểm migration cần đối chiếu:** thứ tự `requestMatchers`; quy tắc method cụ thể; đường dẫn `/api/orders/*` so với `/api/orders/**`; servlet path/context path nếu có; matcher cho những endpoint không nằm trong ví dụ. Không được tự động đổi `anyRequest().denyAll()` thành `permitAll()` chỉ để vượt qua test.
+**Migration checkpoints to compare:** `requestMatchers` ordering; method-specific rules; `/api/orders/*` vs `/api/orders/**`; servlet path/context path if present; matchers for endpoints outside this sample. Never change `anyRequest().denyAll()` to `permitAll()` just to make a test pass.
 
-## 6. Fixture người dùng thật cho AuthenticationManager
+## 6. Real user fixtures for AuthenticationManager
 
-Để kiểm chứng credential qua HTTP Basic mà không cần hạ tầng bên ngoài, tạo `UserDetailsService` và `PasswordEncoder` **test-only**. Chúng vẫn được gọi qua `BasicAuthenticationFilter → AuthenticationManager → DaoAuthenticationProvider` của Spring Security.
+To test credentials over HTTP Basic without external infrastructure, create a **test-only** `UserDetailsService` and `PasswordEncoder`. They are still invoked through Spring Security's `BasicAuthenticationFilter → AuthenticationManager → DaoAuthenticationProvider`.
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -232,9 +232,9 @@ class TestPasswordIdentity {
 }
 ```
 
-Test này **không** dùng `@WithMockUser` để chứng minh password. Nó sử dụng credential test riêng, được BCrypt xác minh bởi provider. Tuy nhiên, nó **không kiểm tra user repository, LDAP bind hoặc OIDC provider production**: nếu ứng dụng thật dùng các hệ thống đó, cần bổ sung integration test với đúng provider.
+This test **does not** use `@WithMockUser` to prove passwords. It uses dedicated test credentials verified by BCrypt in the provider. However, it **does not test production user repositories, LDAP binds, or OIDC providers**: if your real app uses those, add integration tests against the corresponding provider.
 
-Để tránh nạp nhầm SecurityFilterChain production khác vào mini-app, một test Spring Boot context độc lập có thể cấu hình:
+To avoid accidentally loading another production `SecurityFilterChain` into the mini-app, an isolated Spring Boot test context can configure:
 
 ```java
 import org.springframework.boot.SpringBootConfiguration;
@@ -248,11 +248,11 @@ class MigrationMiniApplication {
 }
 ```
 
-Với migration thật trong một codebase đã có Spring Boot application, **ưu tiên dùng configuration production đang được nâng cấp** và chỉ thay user store/provider **theo test profile**. Mini-app ở đây giúp minh họa cú pháp và đường đi HTTP; nếu chỉ test một security config sao chép riêng cho test, kết quả không đủ chứng minh cấu hình production đã được di chuyển đúng.
+For real migrations in an existing Spring Boot codebase, **prefer using the production configuration being upgraded** and swapping only the user store/provider **under a test profile**. The mini-app here illustrates syntax and HTTP flow; testing only a test-copied security config does not prove the production configuration migrated cleanly.
 
-## 7. MockMvc integration: gửi username/password để thử xác thực thật
+## 7. MockMvc integration: sending username/password for real authentication
 
-Trong lớp test sau, `httpBasic(...)` đưa header Authorization lên request. Nó không tạo Authentication sẵn như `user(...)`. Điều kiện là `SecurityFilterChain` thật được áp dụng và AuthenticationManager thực sự dùng `UserDetailsService`/PasswordEncoder fixture.
+In the test class below, `httpBasic(...)` puts an Authorization header on the request. Unlike `user(...)`, it does not pre-build Authentication. The precondition is that the real `SecurityFilterChain` is active and `AuthenticationManager` actually uses the fixture `UserDetailsService`/`PasswordEncoder`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -332,21 +332,21 @@ class RealBasicAuthenticationRegressionTest {
 }
 ```
 
-Kết quả minh họa:
+Illustrative outcomes:
 
-| Kịch bản | Password có được provider kiểm tra? | Kỳ vọng |
+| Scenario | Password checked by provider? | Expectation |
 | --- | --- | --- |
-| Alice đúng password | Có | 200, owner Alice |
-| Alice sai password | Có, không khớp | 401, service không gọi |
-| User không tồn tại | Có thử lookup nhưng không có user | 401, service không gọi |
-| Anonymous | Không có credential | 401, service không gọi |
-| Charlie đúng password nhưng thiếu scope read | Có, xác thực thành công | 403, service không gọi |
+| Alice valid password | Yes | 200, owner Alice |
+| Alice wrong password | Yes, mismatch | 401, service not called |
+| Non-existent user | Lookup attempted, user absent | 401, service not called |
+| Anonymous | No credentials | 401, service not called |
+| Charlie valid password lacking read scope | Yes, authentication succeeds | 403, service not called |
 
-Ở test MVC, `@MockitoBean` được dùng ở **service nghiệp vụ**, không phải `AuthenticationManager`. Nhờ vậy luồng xác thực vẫn được kiểm chứng; ta có thể xác nhận nghiệp vụ không chạy ở các nhánh từ chối. Annotation `@MockitoBean` phù hợp Spring Framework 6.2+/Spring Boot 3.4+; dự án phiên bản cũ phải dùng API mock bean tương ứng.
+In this MVC test, `@MockitoBean` mocks the **business service**, not `AuthenticationManager`. Thus the real authentication flow executes while we verify business logic never runs on denied paths. `@MockitoBean` fits Spring Framework 6.2+/Spring Boot 3.4+; older versions should use the corresponding mock-bean API.
 
-## 8. Chạy ma trận POST: quyền ghi và CSRF là hai điều kiện khác nhau
+## 8. Running the POST matrix: write permission and CSRF are two separate conditions
 
-Thêm vào lớp `RealBasicAuthenticationRegressionTest`:
+Add to `RealBasicAuthenticationRegressionTest`:
 
 ```java
 @Test
@@ -401,25 +401,25 @@ void anonymousPostWithCsrfCannotWrite() throws Exception {
 }
 ```
 
-Không dùng riêng một ca `403` thiếu CSRF để kết luận role/scope được bảo vệ. **Reader + CSRF hợp lệ** phải nhận `403` do thiếu `SCOPE_orders.write`. **Writer + CSRF hợp lệ** phải thành công. **Writer không CSRF** phải bị chặn vì CSRF. Đây là ba điều kiện khác nhau, cần giữ ba assertions độc lập sau khi nâng cấp.
+Never use a single missing-CSRF `403` to conclude role/scope permissions are enforced. **Reader + valid CSRF** must get `403` for lacking `SCOPE_orders.write`. **Writer + valid CSRF** must succeed. **Writer without CSRF** must be blocked by CSRF. These are three distinct conditions; keep all three independent assertions after upgrading.
 
-Một số API stateless chỉ nhận bearer tokens có thể cấu hình CSRF khác với web application dùng cookie/session. Khi nâng cấp, đừng bật/tắt CSRF theo thói quen: cần giữ chính sách đúng mô hình threat của ứng dụng và có test minh bạch cho cấu hình đó.
+Stateless APIs accepting only bearer tokens may configure CSRF differently from cookie/session web apps. During upgrades, never toggle CSRF out of habit: preserve the policy matching the application's threat model with transparent tests for that configuration.
 
-## 9. Đừng làm “real auth” thành mock sau migration
+## 9. Do not turn "real auth" into mocks after migration
 
-Một anti-pattern thường gặp trong quá trình sửa test cho phiên bản mới:
+A common anti-pattern when fixing tests for a new version:
 
 ```java
-// Không dùng cách này để chứng minh password đã được xác minh.
+// Do NOT use this to prove passwords were verified.
 mvc.perform(get("/api/orders/o-1")
         .with(user("alice").authorities(
             new SimpleGrantedAuthority("SCOPE_orders.read"))))
     .andExpect(status().isOk());
 ```
 
-Đoạn trên vẫn hữu ích trong **bộ fast** để kiểm tra HTTP authorization. Nhưng nó bỏ qua password encoder, lookup user, LDAP bind và cơ chế đăng nhập. Nếu migration làm hỏng `UserDetailsService` hoặc `AuthenticationProvider`, test vẫn có thể xanh.
+That snippet remains useful in a **fast suite** checking HTTP authorization. Yet it bypasses password encoders, user lookups, LDAP binds, and login flows. If migration breaks `UserDetailsService` or `AuthenticationProvider`, this test can still pass.
 
-Trong **real-auth suite**, thay bằng:
+In the **real-auth suite**, replace with:
 
 ```java
 mvc.perform(get("/api/orders/o-1")
@@ -427,22 +427,22 @@ mvc.perform(get("/api/orders/o-1")
     .andExpect(status().isOk());
 ```
 
-Cần giữ cả **đúng password** và **sai password**. Test chỉ xác nhận credential đúng được chấp nhận chưa đủ để phát hiện một provider bị cấu hình “allow all”. Nếu sau migration test sai password cũng nhận 200, đó là lỗi nghiêm trọng.
+Keep both **valid password** and **wrong password**. Testing only that valid credentials succeed fails to catch an "allow-all" misconfigured provider. If a post-migration wrong-password test returns 200, that is a critical failure.
 
-Dù dùng HTTP Basic thật, còn một giới hạn quan trọng: fixture in-memory chỉ kiểm tra pipeline Basic và DaoAuthenticationProvider. Nếu production dùng LDAP/JDBC/OIDC, phải có ca chạy qua **provider đó**.
+Even with real HTTP Basic, note one key limit: an in-memory fixture only tests the Basic pipeline and `DaoAuthenticationProvider`. If production uses LDAP/JDBC/OIDC, include tests running through **that provider**.
 
-## 10. HTTP Basic khác form login và session regression
+## 10. HTTP Basic vs form login and session regressions
 
-Một hệ thống có thể dùng form login thay vì HTTP Basic. Khi đó “real authentication” nên bao gồm:
+A system may use form login instead of HTTP Basic. In that case, "real authentication" should cover:
 
-1. Gửi `POST /login` với username/password thử nghiệm và CSRF hợp lệ nếu đang bật CSRF.
-2. Xác nhận success/failure handler phản hồi theo **contract thực tế** (thường redirect, nhưng có thể tùy biến thành 204/401 cho API).
-3. Giữ HTTP session/cookie được thiết lập sau login.
-4. Gửi request tiếp theo **không có `@WithMockUser`/`user(...)` và không truyền lại password**; xác nhận SecurityContext được khôi phục từ session.
-5. Logout/invalidate, dùng lại session cũ: endpoint riêng tư phải bị từ chối.
-6. Đăng nhập Alice/Bob trên hai session khác nhau, xen kẽ request và kiểm tra không rò rỉ danh tính.
+1. Submitting `POST /login` with test username/password and valid CSRF if CSRF is enabled.
+2. Asserting success/failure handlers respond per the **real contract** (usually redirect, or customized 204/401 for APIs).
+3. Retaining the HTTP session/cookie issued after login.
+4. Sending the next request **without `@WithMockUser`/`user(...)` and without resending passwords**; confirming `SecurityContext` is restored from the session.
+5. Logging out/invalidating and reusing the old session: private endpoints must deny access.
+6. Signing in Alice and Bob on separate sessions, interleaving requests, and confirming zero identity leakage.
 
-Ví dụ với `MockMvc` ở **cấu hình khác có bật form login**, dùng HTTP request thật:
+Example with `MockMvc` in a **different configuration with form login enabled**, using real HTTP requests:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -461,29 +461,29 @@ MvcResult result = mvc.perform(post("/login")
 MockHttpSession session =
     (MockHttpSession) result.getRequest().getSession(false);
 
-// Chỉ sau khi đã có session hợp lệ:
+// Only after obtaining a valid session:
 mvc.perform(get("/api/orders/o-1").session(session))
     .andExpect(status().isOk());
 ```
 
-Đoạn này là **khung**: cần có form login filter, session policy cho phép lưu SecurityContext, service stub hoặc dữ liệu thật của `o-1`. Không chạy nó trong mini-app ở mục 5 vì mini-app đã **tắt** form login. Bài test hoàn chỉnh phải xác minh session không null, assert identity/owner và thêm ca wrong-password; không chỉ kiểm tra redirect chung chung.
+This snippet is a **skeleton**: it requires a form login filter, a session policy allowing `SecurityContext` persistence, and stubbed service/real data for `o-1`. Do not run it inside section 5's mini-app because that mini-app **disables** form login. A complete test must assert the session is non-null, verify identity/ownership, and include a wrong-password case rather than checking a generic redirect alone.
 
-**Điểm migration nhạy cảm:** thay đổi cách lưu `SecurityContext`, filter order, session fixation strategy hoặc logout handler có thể khiến POST login thành công nhưng request tiếp theo trở thành anonymous. Ca hai-request qua session phát hiện điều này tốt hơn test chỉ nhìn status login.
+**Sensitive migration point:** changes to `SecurityContext` saving, filter ordering, session fixation strategy, or logout handlers can let POST login succeed while the next request becomes anonymous. Two-request session tests catch this far better than checking login status alone.
 
-## 11. JWT thật sau nâng cấp: phải đi qua chữ ký và validator
+## 11. Real JWTs after upgrade: must pass through signature and validators
 
-Với OAuth2 Resource Server, không thể chứng minh decoder hoạt động nếu vẫn dùng `.with(jwt())` của MockMvc hoặc `mockJwt()` của WebTestClient. Hai công cụ này đã cung cấp Authentication giả, bỏ qua bước đọc và xác minh bearer token.
+With an OAuth2 Resource Server, you cannot prove the decoder works using MockMvc's `.with(jwt())` or WebTestClient's `mockJwt()`. Both supply a synthetic Authentication, skipping bearer-token parsing and verification.
 
-Với JWT tích hợp thật, cần:
+For real JWT integration, you need:
 
-- Một test RSA/EC key pair hoặc JWKS server chỉ dành cho test.
-- JWT **được ký** bằng private key test, gửi qua HTTP header `Authorization: Bearer ...`.
-- Spring Security `JwtDecoder` / `ReactiveJwtDecoder` thật, dùng public key/JWK test.
-- Validator cho chữ ký, expiry, issuer và **audience nếu policy yêu cầu**.
-- Converter claims → authorities thật; kiểm tra `scope`/`scp` và prefix `SCOPE_`.
-- Ma trận token hợp lệ/không hợp lệ + truy cập được phép/bị từ chối.
+- A test-only RSA/EC key pair or test-only JWKS server.
+- JWTs **signed** with the test private key, sent in the `Authorization: Bearer ...` HTTP header.
+- A real Spring Security `JwtDecoder` / `ReactiveJwtDecoder` configured with the test public key/JWK.
+- Validators for signature, expiry, issuer, and **audience if required by policy**.
+- Real claims → authorities converter; testing `scope`/`scp` and the `SCOPE_` prefix.
+- A matrix of valid/invalid tokens + allow/deny access.
 
-### Ví dụ tạo JWT RS256 fixture bằng Nimbus
+### Example: creating an RS256 JWT fixture with Nimbus
 
 ```java
 import java.security.interfaces.RSAPrivateKey;
@@ -512,9 +512,9 @@ static String signedToken(
 }
 ```
 
-Trong test fixture, tạo cặp RSA key bằng `KeyPairGenerator` (ví dụ 2048 bit) và chỉ đưa **public key** cho decoder. Khi cần một ca chữ ký sai, ký token bằng cặp key **khác** rồi gửi đến decoder đang tin public key gốc.
+In test fixtures, generate an RSA key pair with `KeyPairGenerator` (e.g., 2048-bit) and pass only the **public key** to the decoder. When testing an invalid signature, sign the token with a **different** key pair and send it to the decoder trusting the original public key.
 
-### Ví dụ decoder có validator issuer và audience
+### Example: decoder with issuer and audience validators
 
 ```java
 import java.security.interfaces.RSAPublicKey;
@@ -543,7 +543,7 @@ static JwtDecoder testDecoder(RSAPublicKey publicKey) {
 }
 ```
 
-Khi ứng dụng dùng JWT resource server, cấu hình `SecurityFilterChain` phải có `.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))` và bean `JwtDecoder` thật. Test gửi token bằng:
+When using a JWT resource server, `SecurityFilterChain` must include `.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))` and a real `JwtDecoder` bean. The test sends the token via:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -556,42 +556,42 @@ mvc.perform(get("/api/orders/o-1")
     .andExpect(status().isOk());
 ```
 
-Đoạn trên là **một phần của test JWT riêng**, không chạy dưới mini-app HTTP Basic ở mục 5 nếu chưa cấu hình Resource Server/JwtDecoder. Nó phải có data/service fixture để HTTP 200 có nghĩa.
+This snippet is **part of a dedicated JWT test**, not runnable under section 5's HTTP Basic mini-app unless Resource Server/`JwtDecoder` is configured. It also needs fixture data/service stubs so HTTP 200 is meaningful.
 
-**Ma trận JWT regression:**
+**JWT regression matrix:**
 
-| Token | Authentication | Authorization | Kết quả thường mong đợi |
+| Token | Authentication | Authorization | Typical expected result |
 | --- | --- | --- | --- |
-| RS256 ký đúng, iss/aud/exp hợp lệ, đủ scope | Pass | Pass | 200/2xx |
-| Token ký bằng key không được tin cậy | Fail chữ ký | Không tới controller | 401 |
-| Token hết hạn | Fail validator expiry | Không tới controller | 401 |
-| Issuer sai | Fail validator issuer | Không tới controller | 401 |
-| Audience sai với policy bật audience check | Fail validator audience | Không tới controller | 401 |
-| JWT hợp lệ nhưng thiếu `SCOPE_orders.read` | Pass | Fail authority | 403 |
-| Không có bearer token | Không xác thực | — | 401/entry point theo API |
-| `alg` không được decoder chấp nhận | Fail | — | 401 |
+| Validly signed RS256, valid iss/aud/exp, sufficient scope | Pass | Pass | 200/2xx |
+| Token signed with untrusted key | Signature fails | Does not reach controller | 401 |
+| Expired token | Expiry validator fails | Does not reach controller | 401 |
+| Wrong issuer | Issuer validator fails | Does not reach controller | 401 |
+| Wrong audience when audience check enabled | Audience validator fails | Does not reach controller | 401 |
+| Valid JWT missing `SCOPE_orders.read` | Pass | Authority fails | 403 |
+| Missing bearer token | Unauthenticated | — | 401/entry point per API |
+| `alg` rejected by decoder | Fail | — | 401 |
 
-**Chú ý:** chỉ cấu hình `issuer-uri` hoặc public-key decoder chưa chắc đã kiểm audience theo contract của bạn. Nếu hệ thống cần audience validation, hãy xác nhận validator thật đang được cấu hình và test phải đỏ với audience sai. Đừng “thử” audience sai rồi nhận 200 mà sửa ma trận thành 200.
+**Caution:** merely setting `issuer-uri` or a public-key decoder does not guarantee audience validation per your contract. If the system requires audience validation, confirm the real validator is wired and verify wrong-audience tests fail with 401. Never test a wrong audience, get 200, and edit the matrix to expect 200.
 
-## 12. LDAP và password migration: test bind và group mapping thật
+## 12. LDAP and password migration: test real bind and group mapping
 
-Nếu ứng dụng dùng LDAP hoặc Active Directory, test dùng `@WithMockUser("alice")` chỉ xác minh quyền sau khi Authentication đã có. Migration có thể làm sai:
+If the app uses LDAP or Active Directory, `@WithMockUser("alice")` only checks permissions after an Authentication already exists. Migration can break:
 
 - LDAP URL / base DN, group search base, user search filter.
-- LDAP bind DN, password encoder/manager, cách đối xử với tài khoản bị khóa.
-- Group membership → `ROLE_...`; khác biệt chữ hoa, prefix, nested groups.
-- Filter chain xử lý HTTP Basic hoặc form login khi LDAP server không sẵn sàng.
+- LDAP bind DN, password encoder/manager, handling of locked accounts.
+- Group membership → `ROLE_...`; case differences, prefixes, nested groups.
+- Filter chain behavior for HTTP Basic or form login when the LDAP server is unavailable.
 
-Dùng LDAP server test (UnboundID embedded, OpenLDAP container hoặc môi trường test chuyên biệt) với người dùng và nhóm giả:
+Use a test LDAP server (UnboundID embedded, OpenLDAP container, or a dedicated test environment) with synthetic users and groups:
 
-| LDAP fixture | Password | Nhóm | Expected |
+| LDAP fixture | Password | Group | Expected |
 | --- | --- | --- | --- |
-| Alice | Đúng | readers | GET read 200, POST write 403 |
-| Bob | Đúng | writers | POST write 2xx nếu nhóm được ánh xạ |
-| Alice | Sai | readers | 401 |
-| Unknown user | Bất kỳ | — | 401 |
+| Alice | Valid | readers | GET read 200, POST write 403 |
+| Bob | Valid | writers | POST write 2xx if group is mapped |
+| Alice | Wrong | readers | 401 |
+| Unknown user | Any | — | 401 |
 
-Ví dụ integration qua `httpBasic(...)`, **với AuthenticationProvider được nối tới LDAP test server thật**:
+Integration example via `httpBasic(...)`, **with `AuthenticationProvider` connected to a real test LDAP server**:
 
 ```java
 mvc.perform(get("/api/ldap-profile")
@@ -603,110 +603,110 @@ mvc.perform(get("/api/ldap-profile")
     .andExpect(status().isUnauthorized());
 ```
 
-Endpoint và server trong snippet này thuộc **môi trường LDAP integration riêng**, không nằm trong mini-app Basic in-memory ở mục 5. Cần thêm test kiểm tra nhóm LDAP được ánh xạ thành authority đang được HTTP/method security sử dụng. Nếu password đúng mà không đủ quyền, kết quả cần là **403 sau xác thực**, không phải 401.
+The endpoint and server in this snippet belong to a **dedicated LDAP integration environment**, not section 5's in-memory Basic mini-app. Add tests confirming LDAP groups map to the exact authorities used by HTTP/method security. If the password is valid yet permissions are insufficient, the result must be **403 after authentication**, not 401.
 
-Không sử dụng LDAP production hoặc tài khoản nhân viên thật. Máy chủ test cần fixture riêng, port ngẫu nhiên/loopback khi có thể và cleanup entry phù hợp.
+Never test against production LDAP or real employee accounts. Test servers must use dedicated fixtures, random/loopback ports where possible, and proper entry cleanup.
 
-## 13. OAuth2/OIDC Login: kiểm tra lại flow thực, không chỉ principal giả
+## 13. OAuth2/OIDC Login: re-test the real flow, not just mock principals
 
-Với OAuth2 Client hoặc OIDC Login, migration có thể phá vỡ:
+For OAuth2 Client or OIDC Login, migration can break:
 
-- `ClientRegistration`, `registrationId`, redirect URI và endpoint discovery.
-- Tham số `state` / PKCE verifier, cơ chế callback và token exchange.
-- OIDC ID Token: `iss`, `aud`, `nonce`, chữ ký và thời hạn.
-- UserInfo mapping và `@AuthenticationPrincipal` nhận đúng `OAuth2User`/`OidcUser`.
-- Authorized-client persistence, refresh token và phân tách giữa Alice/Bob.
-- Session sau login/logout hoặc chuyển tài khoản.
+- `ClientRegistration`, `registrationId`, redirect URIs, and endpoint discovery.
+- `state` / PKCE verifier parameters, callback handling, and token exchange.
+- OIDC ID Token: `iss`, `aud`, `nonce`, signature, and expiration.
+- UserInfo mapping and `@AuthenticationPrincipal` receiving the right `OAuth2User`/`OidcUser`.
+- Authorized-client persistence, refresh tokens, and isolation between Alice and Bob.
+- Post-login/logout sessions or account switching.
 
-Bộ fast vẫn nên giữ `oauth2Login()` / `mockOAuth2Login()` / `oidcLogin()` / `mockOidcLogin()` để test controller và mapping danh tính. Nhưng bộ integration cần một **authorization/OIDC server do test sở hữu** hoặc stub đủ hành vi giao thức.
+Keep `oauth2Login()` / `mockOAuth2Login()` / `oidcLogin()` / `mockOidcLogin()` in the fast suite for controllers and identity mapping. Yet the integration suite needs a **test-owned authorization/OIDC server** or a stub exercising full protocol behavior.
 
-Một kế hoạch integration OIDC điển hình:
+Typical OIDC integration test plan:
 
-1. Mở login endpoint → kiểm tra redirect sang authorization endpoint của test provider.
-2. Theo dõi correlation state và callback; kiểm tra state sai bị từ chối.
-3. Provider trả authorization code thử nghiệm → ứng dụng exchange tại token endpoint.
-4. Provider phát ID Token được ký bằng key test, có issuer/audience/nonce/exp phù hợp → login thành công.
-5. Gửi request kế tiếp với session/cookie có từ login → principal và claims đúng.
-6. Thử ID Token chữ ký sai/issuer sai/nonce sai → **không** tạo phiên đăng nhập hợp lệ.
-7. Alice và Bob login trong session riêng → không dùng authorized client hoặc access token của nhau.
-8. Logout/thu hồi authorized client → không tự tái sử dụng token cũ nếu policy cấm.
+1. Hit login endpoint → verify redirect to the test provider's authorization endpoint.
+2. Track correlation `state` and callback; confirm invalid `state` is rejected.
+3. Provider returns a test authorization code → application exchanges it at the token endpoint.
+4. Provider issues an ID Token signed with a test key containing valid issuer/audience/nonce/exp → login succeeds.
+5. Send follow-up request with the session/cookie from login → principal and claims match.
+6. Test ID Token with bad signature/wrong issuer/wrong nonce → **must not** establish a valid login session.
+7. Alice and Bob log in on separate sessions → never reuse each other's authorized client or access token.
+8. Logout/revoke authorized client → old tokens cannot be reused if prohibited by policy.
 
-Đây là **kịch bản hệ thống**, không phải một snippet `mockOidcLogin()` có thể thay thế. Các HTTP status/redirect cụ thể tùy login entry point và error handler; test phải theo contract đã chốt ở baseline.
+This is a **system scenario**, not something a `mockOidcLogin()` snippet can replace. Exact HTTP statuses/redirects depend on login entry points and error handlers; tests must match the baseline contract.
 
-## 14. Request matcher và security chain phải được chạy lại theo URL thực
+## 14. Request matchers and security chains must be rerun on real URLs
 
-Một thay đổi matcher có thể nghiêm trọng hơn một exception runtime. Ví dụ trong migration, developer sửa:
+A matcher bug can be worse than a runtime exception. Suppose during migration a developer edits:
 
 ```java
-// Ý định: chỉ POST /api/orders cần scope write.
+// Intent: only POST /api/orders needs write scope.
 .requestMatchers(HttpMethod.POST, "/api/orders")
     .hasAuthority("SCOPE_orders.write")
 ```
 
-Nhưng vô tình thêm `.anyRequest().permitAll()`, hoặc thay wildcard để endpoint nhạy cảm mới không nằm trong matcher. Happy-path Bob vẫn xanh; chỉ các ca âm tính mới phát hiện policy bị nới.
+but accidentally adds `.anyRequest().permitAll()`, or alters a wildcard so a new sensitive endpoint falls outside the matcher. Bob's happy path stays green; only negative tests catch the weakened policy.
 
-Bổ sung kiểm thử cho:
+Include tests for:
 
-- **HTTP methods**: GET/POST/PUT/PATCH/DELETE/OPTIONS trên cùng path không tự có quyền giống nhau.
-- **Static paths và path variables**: `/api/orders`, `/api/orders/123`, `/api/orders/123/items`.
-- **Trailing slash và encoding**: hành vi phụ thuộc MVC/WebFlux path matcher và cách server chuẩn hóa đường dẫn.
-- **Servlet path/context path**: ứng dụng sau migration có thể mount dưới prefix khác.
-- **Nhiều SecurityFilterChain**: `securityMatcher` + `@Order` phải khớp; “default chain” không được âm thầm cho phép request.
-- **DispatcherType FORWARD/ERROR**: kiểm tra quyền tương ứng với forwarding/error dispatch nếu ứng dụng sử dụng chúng.
-- **CORS preflight**: `OPTIONS` từ browser không được bị xử lý như một request tạo dữ liệu, nhưng CORS không được biến thành lỗ hổng bypass authorization.
+- **HTTP methods**: GET/POST/PUT/PATCH/DELETE/OPTIONS on the same path do not share permissions automatically.
+- **Static paths and path variables**: `/api/orders`, `/api/orders/123`, `/api/orders/123/items`.
+- **Trailing slashes and encoding**: behavior depends on MVC/WebFlux path matchers and server normalization.
+- **Servlet path/context path**: post-migration apps may mount under a different prefix.
+- **Multiple `SecurityFilterChain`s**: `securityMatcher` + `@Order` must align; no "default chain" may silently allow requests.
+- **`DispatcherType` FORWARD/ERROR**: check permissions on forward/error dispatches if the app uses them.
+- **CORS preflight**: browser `OPTIONS` must not behave like a write request, nor may CORS become an authorization bypass.
 
-Khi URL mới xuất hiện trong phiên bản target, bổ sung **ít nhất một ca bị từ chối** trước khi viết happy path. Mặc định từ chối những đường dẫn không công bố thường an toàn hơn mặc định cho phép trong một REST API nhạy cảm.
+Whenever a new URL appears in the target version, add **at least one deny test** before writing the happy path. Default-deny for undeclared routes is normally safer than default-permit in sensitive REST APIs.
 
-## 15. Role và scope sau migration: tránh cấp quyền sai vì prefix
+## 15. Roles and scopes after migration: avoid wrong grants via prefixes
 
-Spring Security thường dùng:
+Spring Security commonly uses:
 
-- `hasRole("ADMIN")` tương đương kiểm `ROLE_ADMIN` với mặc định role prefix.
-- `hasAuthority("ROLE_ADMIN")` kiểm đúng chuỗi authority đã nêu.
-- JWT Resource Server thường ánh xạ `scope` hoặc `scp` thành `SCOPE_...` qua converter mặc định, nhưng ứng dụng có thể dùng custom converter.
+- `hasRole("ADMIN")` checking `ROLE_ADMIN` under the default role prefix.
+- `hasAuthority("ROLE_ADMIN")` checking the exact authority string.
+- JWT Resource Server mapping `scope` or `scp` to `SCOPE_...` via the default converter, though apps can supply custom converters.
 
-Bảng đối chiếu ví dụ:
+Reference mapping table:
 
-| Nguồn | Giá trị vào | Authority ứng dụng mong đợi | Rule |
+| Source | Input value | Expected application authority | Rule |
 | --- | --- | --- | --- |
 | Database role | ADMIN | `ROLE_ADMIN` | `hasRole("ADMIN")` |
 | LDAP group | `cn=editors` | `ROLE_EDITORS` | `hasRole("EDITORS")` |
 | JWT scope | `orders.read` | `SCOPE_orders.read` | `hasAuthority("SCOPE_orders.read")` |
-| JWT custom claim | `permissions=["ORDER_WRITE"]` | Theo converter do ứng dụng định nghĩa | Theo contract riêng |
+| Custom JWT claim | `permissions=["ORDER_WRITE"]` | Per application-defined converter | Per custom contract |
 
-**Không tự động coi claim `role` hoặc `permissions` trong JWT là `GrantedAuthority`** nếu converter production chưa làm điều đó. Một test `.with(jwt().authorities(...))` có thể vượt qua bước converter, nên phải có một integration test với bearer token thật để kiểm chứng mapping sau migration.
+**Do not assume `role` or `permissions` claims in a JWT automatically become `GrantedAuthority`** unless the production converter maps them. `.with(jwt().authorities(...))` skips the converter step, so include an integration test with a real bearer token to verify post-migration mapping.
 
-Một cặp test hữu ích:
+A useful test pair:
 
-1. Token thật có `scope=orders.read` → GET được phép, POST bị 403.
-2. Token thật có `scope=orders.write` → POST được phép (và CSRF theo chính sách tương ứng), nhưng không suy ra có scope read nếu không được cấp.
+1. Real token with `scope=orders.read` → GET allowed, POST 403.
+2. Real token with `scope=orders.write` → POST allowed (with CSRF per policy), without implying read scope unless granted.
 
-Nếu có thay đổi rule từ `ROLE_` sang `SCOPE_` trong migration, cập nhật ma trận theo quyết định security design được review, không chỉ đổi chuỗi trong test cho pass.
+If migration switches rules from `ROLE_` to `SCOPE_`, update the matrix per reviewed security design—never just edit test strings to pass.
 
-## 16. Object-level authorization và dữ liệu thật sau migration
+## 16. Object-level authorization and real data after migration
 
-Ma trận HTTP role/scope chỉ bảo vệ **loại hành động**. Nó chưa chắc bảo vệ **bản ghi cụ thể**. Ví dụ Alice có `SCOPE_orders.read` nhưng không được xem order thuộc Bob.
+HTTP role/scope matrices only guard **action types**. They do not guarantee **specific record** protection. For instance, Alice holds `SCOPE_orders.read` yet must not view Bob's order.
 
-Thiết kế thêm một ma trận cấp tài nguyên:
+Design an additional resource-level matrix:
 
-| Danh tính | Tài nguyên | Quyền API | Kỳ vọng | Side effect |
+| Identity | Resource | API permission | Expectation | Side effects |
 | --- | --- | --- | --- | --- |
-| Alice | Order của Alice | read | 200 | Không đổi dữ liệu |
-| Alice | Order của Bob | read | 403 **hoặc** 404 theo contract | Không lộ dữ liệu Bob |
-| Bob | Order của Bob | read | 200 | Không đổi dữ liệu |
-| Charlie | Order của Alice | không có read | 403 | Không gọi nghiệp vụ đọc nhạy cảm |
-| Bob | Tạo order thuộc Bob | write | 201 | Owner là Bob |
-| Bob | Cố gửi owner="alice" trong body | write | Bị bỏ qua/reject theo contract | Không tạo order trái owner |
+| Alice | Alice's order | read | 200 | No data modified |
+| Alice | Bob's order | read | 403 **or** 404 per contract | Bob's data not leaked |
+| Bob | Bob's order | read | 200 | No data modified |
+| Charlie | Alice's order | no read | 403 | Sensitive read logic not invoked |
+| Bob | Create Bob's order | write | 201 | Owner is Bob |
+| Bob | Tries sending `owner="alice"` in body | write | Ignored/rejected per contract | Never creates cross-owner order |
 
-Trong test MVC với mock `OrderService`, chỉ có thể chứng minh controller truyền `auth.getName()`; không thể chứng minh repository hoặc query đã lọc theo tenant. Vì vậy sau migration cần **một bài integration với service/repository thật**, dữ liệu Alice/Bob thực sự tồn tại, để xác minh không đọc/ghi chéo.
+In an MVC test with a mocked `OrderService`, you only prove the controller passed `auth.getName()`; you cannot prove the repository or query filtered by tenant. Therefore, after migration, run **an integration test with the real service/repository** where Alice's and Bob's data both exist to verify zero cross-reads/cross-writes.
 
-Một service trả `404` thay vì `403` cho tài nguyên không thuộc owner có thể là chính sách chống lộ sự tồn tại của đối tượng. Hãy chốt contract trước khi so sánh baseline; không kết luận 404 là lỗi nếu đó là chủ đích.
+A service returning `404` instead of `403` for a non-owned resource may be an intentional anti-enumeration policy. Lock the contract before comparing against baseline; do not treat 404 as a bug if intentional.
 
-## 17. Negative test phải xác minh nghiệp vụ không chạy
+## 17. Negative tests must verify business logic did not execute
 
-Sau khi nâng cấp, một endpoint có thể trả 403 nhưng đã gọi service trước khi từ chối. Điều này nguy hiểm với thao tác ghi dữ liệu.
+After an upgrade, an endpoint might return 403 yet have already invoked the service before denying. That is dangerous for write operations.
 
-Với MockMvc có `@MockitoBean OrderService`:
+In MockMvc with `@MockitoBean OrderService`:
 
 ```java
 mvc.perform(post("/api/orders")
@@ -719,7 +719,7 @@ mvc.perform(post("/api/orders")
 verifyNoInteractions(orders);
 ```
 
-Trong ca thành công, xác minh collaborator được gọi đúng một lần với **owner hiện tại**:
+In the success case, verify the collaborator is called exactly once with **the current owner**:
 
 ```java
 when(orders.create("BOOK-1", "bob"))
@@ -735,23 +735,23 @@ mvc.perform(post("/api/orders")
 verify(orders, times(1)).create("BOOK-1", "bob");
 ```
 
-Nếu ứng dụng dùng `@PreAuthorize` ở service, request có thể đã tới **proxy của service** nhưng bị chặn trước method body. Khi ấy cần xác minh collaborator gây tác dụng phụ **bên trong method** (repository, message publisher), không giả định proxy chưa được gọi. Ở WebFlux, `StepVerifier` xác minh lỗi bảo mật trên publisher và collaborator chưa được subscribe/gọi.
+If the app places `@PreAuthorize` on a service, requests reach **the service proxy** before being blocked ahead of the method body. In that case, verify side-effecting collaborators **inside the method** (repositories, message publishers) were not invoked rather than assuming the proxy was never entered. In WebFlux, `StepVerifier` verifies the security error on the publisher and confirms downstream collaborators were never subscribed to or called.
 
-## 18. Reactive migration: kiểm tra cả WebFilter và method security
+## 18. Reactive migration: check both WebFilter and method security
 
-Nếu migration có chuyển Servlet → WebFlux, bộ thử cần thay đổi công cụ, nhưng **ma trận contract** vẫn giữ:
+If migration includes Servlet → WebFlux, tests change tools while **the contract matrix** stays intact:
 
-| Servlet | Reactive | Điều vẫn phải kiểm chứng |
+| Servlet | Reactive | Still must be verified |
 | --- | --- | --- |
-| `MockMvc` | `WebTestClient` | Response HTTP và principal |
-| `SecurityFilterChain` | `SecurityWebFilterChain` | Rule URL và authentication entry point |
+| `MockMvc` | `WebTestClient` | HTTP responses and principals |
+| `SecurityFilterChain` | `SecurityWebFilterChain` | URL rules and authentication entry points |
 | `HttpSecurity` | `ServerHttpSecurity` | CSRF, CORS, authorize exchanges |
-| `@WithMockUser` / `user()` | `mockUser()` | Principal/authority mô phỏng |
-| `jwt()` | `mockJwt()` | Authorization với JWT giả |
-| `SecurityContextHolder` | `ReactiveSecurityContextHolder` | Context theo subscription |
-| Servlet method security | `@EnableReactiveMethodSecurity` | Proxy và rule `@PreAuthorize` |
+| `@WithMockUser` / `user()` | `mockUser()` | Simulated principals/authorities |
+| `jwt()` | `mockJwt()` | Authorization with synthetic JWT |
+| `SecurityContextHolder` | `ReactiveSecurityContextHolder` | Per-subscription context |
+| Servlet method security | `@EnableReactiveMethodSecurity` | Proxy and `@PreAuthorize` rules |
 
-Ví dụ WebTestClient **mock context** (bộ fast):
+Example **mock-context** `WebTestClient` (fast suite):
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -766,9 +766,9 @@ reader.get().uri("/api/orders/o-1")
     .expectStatus().isOk();
 ```
 
-Cần `baseClient` được bind vào context Reactive có `SecurityWebFilterChain` và đã `apply(springSecurity())`; endpoint/service fixture trả response phù hợp. Mẫu trên **không** chứng minh LDAP/JWT credential thật.
+This requires `baseClient` bound to a Reactive context containing `SecurityWebFilterChain` with `apply(springSecurity())` applied, plus an endpoint/service fixture returning the response. This sample **does not** verify real LDAP/JWT credentials.
 
-Với kiểm thử Reactive method security trực tiếp:
+For direct Reactive method security tests:
 
 ```java
 import static org.springframework.security.core.context
@@ -786,135 +786,135 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Mẫu này yêu cầu một bean Reactive service có proxy `@EnableReactiveMethodSecurity`, dữ liệu kiểm thử và publisher phù hợp. Muốn kiểm tra bearer token thật trong WebFlux, **không** dùng `mockJwt()`; gửi HTTP Authorization Bearer vào WebTestClient đã bind với Resource Server sử dụng `ReactiveJwtDecoder` thật.
+This requires a Reactive service bean proxied by `@EnableReactiveMethodSecurity`, test data, and a compatible publisher. To test real bearer tokens in WebFlux, **do not** use `mockJwt()`; send an HTTP Authorization Bearer header via `WebTestClient` bound to a Resource Server using a real `ReactiveJwtDecoder`.
 
-## 19. Mẫu ma trận regression đầy đủ theo cơ chế xác thực
+## 19. Sample full regression matrix by authentication mechanism
 
-Một bảng thực dụng cho migration lớn có thể sử dụng các nhóm sau:
+A practical table for major migrations can organize checks as follows:
 
-| ID | Cơ chế | Input | Expected | Đường chứng minh |
+| ID | Mechanism | Input | Expected | Proof path |
 | --- | --- | --- | --- | --- |
-| BASIC-01 | Basic | Username/password hợp lệ | 200 | Filter + provider thật |
-| BASIC-02 | Basic | Password sai | 401 | Provider từ chối, không gọi service |
-| BASIC-03 | Basic | User không tồn tại | 401 | User lookup fail |
-| AUTHZ-01 | Scope | Alice chỉ đọc → POST + CSRF | 403 | Có auth nhưng không đủ quyền |
-| AUTHZ-02 | Scope | Bob ghi → POST + CSRF | 201 | Owner Bob, service gọi một lần |
-| CSRF-01 | CSRF | Bob ghi → POST thiếu CSRF | 403 | Không bị nhầm với thiếu role |
-| URL-01 | Matcher | URL không được khai báo | 403/401 theo chain | Default deny |
-| JWT-01 | JWT | Chữ ký hợp lệ/đủ scope | 2xx | Decoder + converter thật |
-| JWT-02 | JWT | Chữ ký sai / expired / wrong issuer | 401 | Validator thật |
-| JWT-03 | JWT | Token hợp lệ thiếu scope | 403 | Authorization thật |
-| LDAP-01 | LDAP | Password đúng, group phù hợp | 2xx | LDAP bind + group search |
-| LDAP-02 | LDAP | Password sai | 401 | LDAP bind thất bại |
-| LDAP-03 | LDAP | Password đúng, group thiếu | 403 | Xác thực thành công, thiếu role |
-| OIDC-01 | OIDC | Code + ID token hợp lệ | Login thành công | Callback/session/claims |
-| OIDC-02 | OIDC | State/nonce/issuer sai | Không tạo phiên hợp lệ | Negative protocol test |
-| SESSION-01 | Session | Logout rồi dùng cookie cũ | Không truy cập được | Session persistence/revocation |
-| TENANT-01 | Object | Alice yêu cầu order Bob | 403/404 | Real service/repository |
-| REACT-01 | Reactive | Alice/Bob qua hai subscriptions | Không lẫn principal | Reactor context |
-| SIDE-01 | Side effect | Denied POST | Không ghi DB/queue | Verify hoặc DB assertion |
+| BASIC-01 | Basic | Valid username/password | 200 | Real filter + provider |
+| BASIC-02 | Basic | Wrong password | 401 | Provider rejects; service not called |
+| BASIC-03 | Basic | Non-existent user | 401 | User lookup fails |
+| AUTHZ-01 | Scope | Read-only Alice → POST + CSRF | 403 | Authenticated, insufficient permission |
+| AUTHZ-02 | Scope | Bob writes → POST + CSRF | 201 | Owner Bob; service called once |
+| CSRF-01 | CSRF | Bob writes → POST missing CSRF | 403 | Not confused with missing role |
+| URL-01 | Matcher | Undeclared URL | 403/401 per chain | Default deny |
+| JWT-01 | JWT | Valid signature / sufficient scope | 2xx | Real decoder + converter |
+| JWT-02 | JWT | Bad signature / expired / wrong issuer | 401 | Real validator |
+| JWT-03 | JWT | Valid token missing scope | 403 | Real authorization |
+| LDAP-01 | LDAP | Valid password, matching group | 2xx | LDAP bind + group search |
+| LDAP-02 | LDAP | Wrong password | 401 | LDAP bind fails |
+| LDAP-03 | LDAP | Valid password, missing group | 403 | Authentication succeeds, missing role |
+| OIDC-01 | OIDC | Valid code + ID token | Login succeeds | Callback/session/claims |
+| OIDC-02 | OIDC | Wrong state/nonce/issuer | No valid session created | Negative protocol test |
+| SESSION-01 | Session | Logout then reuse old cookie | Access denied | Session persistence/revocation |
+| TENANT-01 | Object | Alice requests Bob's order | 403/404 | Real service/repository |
+| REACT-01 | Reactive | Alice/Bob across two subscriptions | No principal mixing | Reactor context |
+| SIDE-01 | Side effect | Denied POST | No DB/queue writes | Verify or DB assertion |
 
-**Không nhất thiết ứng dụng nào cũng có đủ Basic, LDAP, JWT và OIDC.** Chọn những dòng ứng với cơ chế production đang dùng; giữ ít nhất một ca **credential hợp lệ** và một ca **credential không hợp lệ** cho mỗi cơ chế thật sự tồn tại. Các nhánh authorization phải bao gồm cả cho phép và từ chối.
+**Not every app uses all of Basic, LDAP, JWT, and OIDC.** Pick rows matching production mechanisms; maintain at least one **valid-credential** and one **invalid-credential** test for each real mechanism. Authorization branches must cover both allow and deny.
 
-## 20. Tổ chức bộ test trong CI trước và sau migration
+## 20. Organizing test suites in CI before and after migration
 
-Nên chia ít nhất hai tầng:
+Split into at least two tiers:
 
-- **Fast security tests:** MockMvc/WebTestClient với principal giả, converter tests, method security và logic thuần. Chạy nhanh trên mọi pull request.
-- **Real-auth / infrastructure tests:** HTTP Basic qua provider, JWT ký test và decoder thật, LDAP embedded, OIDC provider stub, database thật và session. Chạy trong CI có hạ tầng, đặt làm **required check** nếu bảo vệ luồng nhạy cảm.
+- **Fast security tests:** MockMvc/WebTestClient with synthetic principals, converter tests, method security, and pure logic. Runs fast on every pull request.
+- **Real-auth / infrastructure tests:** HTTP Basic through providers, test-signed JWTs with real decoders, embedded LDAP, OIDC provider stubs, real databases, and sessions. Runs in CI with infrastructure and acts as a **required check** when protecting sensitive flows.
 
-Một ví dụ JUnit 5:
+A JUnit 5 example:
 
 ```java
 import org.junit.jupiter.api.Tag;
 
 @Tag("real-auth")
 class RealBasicAuthenticationRegressionTest {
-    // Các ca từ mục 7 và 8.
+    // Cases from sections 7 and 8.
 }
 
 @Tag("infra")
 class LdapBindRegressionIT {
-    // Chạy với embedded LDAP/test server và credential giả.
+    // Runs against embedded LDAP/test server and synthetic credentials.
 }
 ```
 
-Đừng chỉ gắn tag rồi tin rằng CI tự chạy chúng. Gradle `test` hoặc `integrationTest` phải có filter phù hợp; một task `realAuthTest` được khai báo riêng nếu cần. Với việc chuyển phiên bản lớn, các ca âm tính về chữ ký JWT, password sai, group role và tenant crossing nên là **gates trước merge**, không chỉ là test nightly có thể bị bỏ qua.
+Do not just slap tags on classes and assume CI runs them. Gradle `test` or `integrationTest` needs matching filters, or a dedicated `realAuthTest` task if needed. For major version transitions, negative tests for JWT signatures, wrong passwords, group roles, and tenant crossings should be **pre-merge gates**, not skippable nightly tests.
 
-Trong pipeline, giữ artifact/report theo task và xuất số test **executed, failed, skipped**. Một job trả exit code 0 nhưng không discover được test nào không phải bằng chứng migration thành công. Nếu chạy Testcontainers/LDAP stub, hạ tầng không có sẵn phải là **failure rõ ràng** đối với required job, không auto-skip lặng lẽ.
+In the pipeline, retain per-task artifacts/reports and print **executed, failed, and skipped** test counts. A job returning exit code 0 after discovering zero tests is not proof of a successful migration. When using Testcontainers/LDAP stubs, missing infrastructure must **explicitly fail** required jobs rather than silently auto-skipping.
 
-## 21. Chạy baseline và target theo cùng dữ liệu, nhưng không chia sẻ state
+## 21. Running baseline and target against equivalent data without sharing state
 
-Muốn đối chiếu hai phiên bản công bằng:
+For a fair comparison between two versions:
 
-1. **Chốt cùng security contract** và cùng danh sách principal/authority.
-2. **Cấp dữ liệu giả tương đương** cho cả hai môi trường; không lấy DB/LDAP production làm fixture.
-3. **Không cho hai test suites dùng chung database/schema có thể bị sửa**, session store, Redis namespace hoặc OAuth2 authorized-client repository.
-4. **Dùng test keys/issuers khác production**; tạo JWT với thời gian phù hợp (hoặc dùng Clock test) để tránh flaky do hết hạn giữa các lần chạy.
-5. **Ghi rõ expected vs actual** theo từng ca, cả HTTP status lẫn side effect.
-6. **Phân loại delta**: breaking change có chủ đích; lỗi cấu hình; lỗi authority mapping; thiếu test; sai môi trường.
-7. **Sửa và chạy lại toàn ma trận**, không chỉ test đã thất bại.
-8. **Kiểm tra chạy độc lập và chạy suite** để phát hiện dữ liệu ca trước còn sót.
+1. **Lock the same security contract** and the same principal/authority list.
+2. **Provision equivalent synthetic data** in both environments; never use production DB/LDAP as fixtures.
+3. **Never share mutable databases/schemas**, session stores, Redis namespaces, or OAuth2 authorized-client repositories between parallel suites.
+4. **Use non-production test keys/issuers**; issue JWTs with controlled timestamps (or a test `Clock`) to prevent mid-run expiry flakiness.
+5. **Record expected vs actual** per case, covering both HTTP status and side effects.
+6. **Classify deltas**: intentional breaking change; config bug; authority-mapping bug; missing test; environment mismatch.
+7. **Fix and rerun the entire matrix**, not only the failed test.
+8. **Run both individually and as a full suite** to catch leftover state from earlier tests.
 
-Ví dụ bảng đối chiếu:
+Sample comparison table:
 
-| Case | Baseline | Sau migration lần đầu | Quyết định |
+| Case | Baseline | First post-migration run | Decision |
 | --- | --- | --- | --- |
-| JWT sai issuer | 401 | 200 | **Regression bảo mật**, kiểm tra validator |
-| Bob không có write scope | 403 | 403 | PASS, kiểm tra thêm CSRF để xác nhận nguyên nhân |
-| LDAP Alice đúng password | 200 | 401 | Lỗi kết nối/bind/search/group, cần điều tra |
-| Alice đọc order Bob | 404 | 200 | **Rò rỉ dữ liệu**, chặn release |
-| Form login success | 302 | 204 | Chỉ chấp nhận nếu contract API đã được duyệt |
+| JWT wrong issuer | 401 | 200 | **Security regression**, inspect validator |
+| Bob lacks write scope | 403 | 403 | PASS, also verify CSRF to confirm exact cause |
+| LDAP Alice valid password | 200 | 401 | Connection/bind/search/group bug; investigate |
+| Alice reads Bob's order | 404 | 200 | **Data leak**, block release |
+| Form login success | 302 | 204 | Accept only if API contract change was approved |
 
-Không “sửa” regression bảo mật bằng cách nới rule hay bỏ assertions. Một ứng dụng sau migration trả ít lỗi hơn chưa chắc là tốt hơn: có thể nó đã vô tình cho phép nhiều hơn.
+Never "fix" a security regression by relaxing rules or deleting assertions. An application returning fewer errors post-migration is not necessarily healthier—it may simply be allowing too much.
 
-## 22. Chẩn đoán nhanh khi kết quả khác baseline
+## 22. Quick diagnostics when outcomes diverge from baseline
 
-| Biểu hiện | Nguyên nhân thường gặp | Nơi nên kiểm tra trước |
+| Symptom | Common cause | Where to check first |
 | --- | --- | --- |
-| Mọi credential đều 401 | Provider/decoder không được đăng ký, password encoder sai, LDAP URL sai | AuthenticationManager, chain được chọn, fixture |
-| Sai password vẫn 200 | Test dùng `@WithMockUser`/`user()` hoặc auth provider quá dễ dãi | Xác minh request có credential thật và provider |
-| User có role nhưng 403 | Prefix `ROLE_`/`SCOPE_`, converter, group mapping | `Authentication.getAuthorities()` trong test |
-| Tất cả POST đều 403 | Thiếu CSRF token, thay đổi CSRF policy | CSRF filter trước khi kết luận thiếu scope |
-| Anonymous nhận 302 thay vì 401 | Bật form login entry point | Chain/entry point, contract browser vs API |
-| JWT wrong-audience nhận 200 | Audience validator chưa bật | `JwtDecoder` và `OAuth2TokenValidator` |
-| JWT scope hợp lệ nhưng 403 | Converter bỏ scope, prefix sai | JWT claim mapping |
-| Test method-security xanh dù bỏ `@PreAuthorize` | Bean không qua proxy hoặc chỉ assert success | `@EnableMethodSecurity`, negative test |
-| Bob đọc được order Alice | Thiếu owner/tenant predicate hoặc cache key sai | Service/repository và auth principal |
-| Sau login request kế tiếp thành anonymous | Session/security context không được lưu/khôi phục | Session policy, SecurityContextRepository |
-| Test riêng xanh, suite đỏ | Dữ liệu DB/LDAP, mock, token/session còn sót | Isolation, fixture và cleanup |
-| CI báo xanh mà không có JWT/LDAP test | Tag/source set/task bị lọc hoặc skipped | Gradle discovery/report/executed count |
+| All credentials return 401 | Provider/decoder not registered, wrong password encoder, bad LDAP URL | `AuthenticationManager`, selected chain, fixtures |
+| Wrong password returns 200 | Test uses `@WithMockUser`/`user()` or overly permissive provider | Confirm request carries real credentials and hits real provider |
+| User has role yet gets 403 | `ROLE_`/`SCOPE_` prefix, converter, group mapping | `Authentication.getAuthorities()` in test |
+| All POSTs return 403 | Missing CSRF token, changed CSRF policy | Check CSRF filter before concluding missing scope |
+| Anonymous receives 302 instead of 401 | Form login entry point enabled | Chain/entry point, browser vs API contract |
+| Wrong-audience JWT gets 200 | Audience validator not enabled | `JwtDecoder` and `OAuth2TokenValidator` |
+| Valid JWT scope still gets 403 | Converter drops scope or wrong prefix | JWT claim mapping |
+| Method-security test passes even without `@PreAuthorize` | Bean bypasses proxy or test only asserts success | `@EnableMethodSecurity`, negative test |
+| Bob reads Alice's order | Missing owner/tenant predicate or bad cache key | Service/repository and auth principal |
+| Follow-up request after login becomes anonymous | Session/security context not saved/restored | Session policy, `SecurityContextRepository` |
+| Isolated test passes, full suite fails | Leftover DB/LDAP data, mocks, tokens/sessions | Isolation, fixtures, and cleanup |
+| CI green yet no JWT/LDAP tests ran | Tag/source set/task filtered or skipped | Gradle discovery/reports/executed counts |
 
-Tránh giải quyết lỗi bằng tăng timeout hoặc retry vô hạn khi nguyên nhân thực là sai khóa, sai issuer, filter order, dữ liệu stale hoặc quyền đã bị nới. Mỗi sửa đổi cần được xác nhận bằng **ca âm tính** tương ứng.
+Avoid "fixing" errors by raising timeouts or adding infinite retries when the true root cause is a wrong key, wrong issuer, filter order, stale data, or widened permissions. Confirm every fix with the corresponding **negative test**.
 
-## 23. Bài thực hành: migration không làm mất xác thực và phân quyền
+## 23. Hands-on exercise: migrating without losing authentication or authorization
 
-Giả sử bạn nâng cấp một API quản lý tài liệu từ phiên bản Spring Security cũ sang mới. Ứng dụng có HTTP Basic cho internal API, JWT cho external API, PostgreSQL để lưu tài liệu và một WebFlux endpoint báo cáo.
+Suppose you upgrade a document-management API from an older Spring Security version to a newer one. The application uses HTTP Basic for internal APIs, JWT for external APIs, PostgreSQL for document storage, and a WebFlux reporting endpoint.
 
-Hãy thực hiện:
+Execute these steps:
 
-1. Ghi baseline cho `GET /api/documents/{id}`, `POST /api/documents` và endpoint admin: anonymous, reader, writer, admin; ghi cả 401/403/2xx và side effects.
-2. Chuyển cấu hình sang `SecurityFilterChain` và `authorizeHttpRequests` phù hợp phiên bản mục tiêu; giữ nguyên rule theo method/path, không đổi policy khi chưa được duyệt.
-3. Viết test **real HTTP Basic**: credential đúng 200/201, password sai 401, user không tồn tại 401, authenticated thiếu scope 403.
-4. Tách riêng POST có và không có CSRF; bảo đảm 403 thiếu quyền không bị che bởi 403 do CSRF.
-5. Viết một integration test JWT: token ký test hợp lệ được chấp nhận, chữ ký sai/expired/wrong issuer/wrong audience bị 401, token hợp lệ thiếu scope bị 403.
-6. Kiểm tra claims → authorities thật qua converter sau migration, không dùng `jwt().authorities(...)` để thay thế.
-7. Seed hai document thuộc Alice/Bob ở DB test; Alice không được đọc document Bob, Bob không tự ghi dưới owner Alice.
-8. Thử một phương thức có `@PreAuthorize`; xác nhận khi thiếu quyền repository/message publisher **không bị gọi**.
-9. Với WebFlux endpoint, dùng WebTestClient để kiểm tra HTTP và `StepVerifier + contextWrite` để kiểm tra Reactive method security; không để context của hai subscriptions lẫn nhau.
-10. Nếu có LDAP/OIDC production, thêm ca bind/callback thật dùng server thử nghiệm độc lập; không chỉ dùng `@WithMockUser` hoặc `mockOidcLogin()`.
-11. Chạy cùng ma trận trước/sau migration với fixture tương đương; lập bảng delta và phân loại mọi khác biệt.
-12. Đưa cả fast tests và real-auth tests vào CI gates; xác nhận không có test bị skipped hoặc không được discover.
+1. Capture the baseline for `GET /api/documents/{id}`, `POST /api/documents`, and an admin endpoint across anonymous, reader, writer, and admin; record 401/403/2xx and side effects.
+2. Migrate configuration to `SecurityFilterChain` and `authorizeHttpRequests` for the target version; keep method/path rules unchanged without explicit approval.
+3. Write **real HTTP Basic** tests: valid credentials 200/201, wrong password 401, non-existent user 401, authenticated missing scope 403.
+4. Separate POSTs with and without CSRF; ensure insufficient-permission 403s are not masked by CSRF 403s.
+5. Write a JWT integration test: valid test-signed token accepted, bad signature/expired/wrong issuer/wrong audience return 401, valid token missing scope returns 403.
+6. Test real claims → authorities mapping through the converter post-migration; do not substitute `jwt().authorities(...)`.
+7. Seed two documents owned by Alice and Bob in a test DB; verify Alice cannot read Bob's document and Bob cannot write under Alice's ownership.
+8. Test a `@PreAuthorize`-guarded method; confirm repositories/message publishers **are never called** when unauthorized.
+9. For the WebFlux endpoint, use `WebTestClient` for HTTP and `StepVerifier + contextWrite` for Reactive method security; confirm contexts across two subscriptions never bleed into each other.
+10. If production uses LDAP/OIDC, add real bind/callback tests using an isolated test server rather than relying solely on `@WithMockUser` or `mockOidcLogin()`.
+11. Rerun the exact same matrix pre- and post-migration with equivalent fixtures; build a delta table and classify every difference.
+12. Wire both fast tests and real-auth tests into CI gates; confirm zero tests are skipped or missed by discovery.
 
-**Tiêu chí hoàn thành:** biết phân biệt “đã mock Authentication” với “đã xác minh credential”, xây được ma trận HTTP và object-level authorization, kiểm tra 401/403/CSRF đúng nguyên nhân, chứng minh nghiệp vụ không chạy khi bị từ chối, phát hiện sai decoder/group/authority mapping sau nâng cấp, và không chấp nhận regression bảo mật chỉ để làm test xanh.
+**Completion criteria:** distinguish "mocked Authentication" from "verified credentials," build HTTP and object-level authorization matrices, verify 401/403/CSRF for the right reasons, prove business logic never executes when denied, detect broken decoder/group/authority mappings post-upgrade, and never accept security regressions just to turn tests green.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Migration](https://docs.spring.io/spring-security/reference/migration/index.html): các hướng dẫn chuyển phiên bản và lưu ý breaking changes.
-- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chain, authentication và exception translation.
-- [Spring Security — Servlet Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp Spring Security và request postprocessors.
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoder, validation và authority mapping.
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind, user search và group authority.
-- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): WebTestClient và mock security.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` và `@PreAuthorize`.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): context lifecycle và integration test isolation.
+- [Spring Security — Migration](https://docs.spring.io/spring-security/reference/migration/index.html): version upgrade guides and breaking-change notes.
+- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chains, authentication, and exception translation.
+- [Spring Security — Servlet Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): Spring Security integration and request post-processors.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoders, validation, and authority mapping.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind, user search, and group authorities.
+- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): WebTestClient and mock security.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity` and `@PreAuthorize`.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): context lifecycle and integration test isolation.

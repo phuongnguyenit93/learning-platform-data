@@ -1,37 +1,37 @@
-# Tổ chức cấu hình local, kiểm thử và chạy trong cluster
+# Organizing Local, Test, and In-Cluster Configuration
 
-## 1. Cùng một ứng dụng, ba bối cảnh chạy
+## 1. One Application, Three Execution Contexts
 
-Ứng dụng Spring trong module `SPRING_CLOUD_KUBERNETES` thường chạy qua ba bối cảnh: local trên máy phát triển, môi trường kiểm thử tự động hoặc namespace dùng cho integration test, và cluster nơi workload được triển khai thật. Mục tiêu không phải làm ba bản ứng dụng khác nhau, mà là giữ một artifact và thay đổi nguồn cấu hình, dependency hạ tầng cùng cách kết nối theo từng môi trường.
+A Spring application in the `SPRING_CLOUD_KUBERNETES` module typically runs across three contexts: locally on a developer machine, in an automated test environment or integration-test namespace, and in a cluster where the workload is actually deployed. The goal is not to build three separate versions of the application, but to keep a single artifact and vary configuration sources, infrastructure dependencies, and connection details per environment.
 
-Spring Boot cung cấp profile và externalized configuration. Kubernetes cung cấp namespace, Service, ConfigMap, Secret, ServiceAccount và Pod lifecycle. Spring Cloud Kubernetes có thể nối ứng dụng với discovery, ConfigMap, Secret, LoadBalancer hoặc Configuration Watcher khi nhu cầu yêu cầu. Không nên để logic nghiệp vụ biết mình đang chạy local hay trong cluster.
+Spring Boot provides profiles and externalized configuration. Kubernetes provides namespaces, Services, ConfigMaps, Secrets, ServiceAccounts, and Pod lifecycles. Spring Cloud Kubernetes can wire the application to discovery, ConfigMaps, Secrets, LoadBalancer, or Configuration Watcher when requirements demand them. Business logic should never need to know whether it is running locally or inside a cluster.
 
 ```mermaid
 flowchart LR
-    Code[Source và một artifact] --> Local[Local: profile local]
-    Code --> Test[Test: test profile và hạ tầng kiểm thử]
+    Code[Source and single artifact] --> Local[Local: local profile]
+    Code --> Test[Test: test profile and test infrastructure]
     Code --> Cluster[Cluster: Deployment, ConfigMap, Secret]
     Local --> Boot[Spring Boot Environment]
     Test --> Boot
     Cluster --> Boot
-    Boot --> App[Nghiệp vụ giống nhau]
+    Boot --> App[Identical business logic]
 ```
 
-Khác biệt giữa môi trường nên được biểu diễn bằng cấu hình và hạ tầng được kiểm soát. Nếu local cần URL database riêng, đặt URL đó trong nguồn local. Nếu cluster cần DNS Service, đưa DNS vào ConfigMap hoặc biến môi trường. Nếu integration test cần Kubernetes thật, tạo namespace và tài nguyên test riêng thay vì đọc nhầm tài nguyên production.
+Differences between environments should be expressed through controlled configuration and infrastructure. If local runs need a dedicated database URL, put that URL in the local source. If the cluster needs Service DNS, put the DNS name in a ConfigMap or environment variable. If integration tests need real Kubernetes, create a dedicated test namespace and test resources rather than accidentally reading production resources.
 
-## 2. Quy tắc cấu hình nền
+## 2. Baseline Configuration Rules
 
-Spring Boot có thể nhận cấu hình từ nhiều nguồn: file trong artifact, profile, biến môi trường, tham số command line và các nguồn tích hợp khác. Khi nhiều nguồn cùng chứa một key, thứ tự ưu tiên quyết định giá trị hiệu lực. Vì vậy, cần biết key đến từ đâu trước khi sửa một giá trị đang chạy sai.
+Spring Boot can receive configuration from multiple sources: files inside the artifact, profiles, environment variables, command-line arguments, and other integrated sources. When multiple sources define the same key, precedence determines the effective value. Therefore, identify where a key originates before changing a misbehaving runtime value.
 
-Nên tách cấu hình thành ba nhóm:
+Separate configuration into three groups:
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Group | Example | Management Approach |
 | --- | --- | --- |
-| Mặc định an toàn | Timeout hợp lý, cổng mặc định, feature tắt | File cấu hình version control |
-| Theo môi trường | URL Service, log level, tên profile | Profile, ConfigMap hoặc biến môi trường |
-| Nhạy cảm | Password, token, private key | Secret hoặc secret store, không commit vào source |
+| Safe defaults | Reasonable timeouts, default port, features disabled | Version-controlled configuration files |
+| Environment-specific | Service URLs, log levels, profile names | Profiles, ConfigMaps, or environment variables |
+| Sensitive | Passwords, tokens, private keys | Secrets or secret stores; never commit to source |
 
-File mặc định có thể chứa giá trị an toàn cho local:
+The default file can hold safe defaults for local runs:
 
 ```yaml
 spring:
@@ -48,11 +48,11 @@ management:
         include: health,info
 ```
 
-Không đặt password thật hoặc token Kubernetes vào file này. Tên ứng dụng nên ổn định giữa các môi trường để log, metrics và discovery có thể nhận diện cùng một service.
+Never place real passwords or Kubernetes tokens in this file. The application name should remain stable across environments so logs, metrics, and discovery identify the same service.
 
-## 3. Dùng profile mà không nhân bản ứng dụng
+## 3. Using Profiles Without Duplicating the Application
 
-Profile có thể chọn cấu hình phù hợp bối cảnh:
+Profiles can select context-appropriate settings:
 
 ```yaml
 # application-local.yml
@@ -80,9 +80,9 @@ logging:
     root: INFO
 ```
 
-Profile `local` có thể dùng URL localhost hoặc container port được expose. Profile `cluster` dùng DNS Service trong namespace. Cùng một bean HTTP client đọc `inventory.base-url`; code nghiệp vụ không cần if-else theo tên môi trường.
+The `local` profile can point to `localhost` or an exposed container port. The `cluster` profile uses Service DNS inside the namespace. The same HTTP client bean reads `inventory.base-url`; business code needs no `if-else` checks on environment names.
 
-Trong Deployment, profile có thể được chọn qua biến môi trường:
+In a Deployment, the active profile can be selected via an environment variable:
 
 ```yaml
 env:
@@ -90,13 +90,13 @@ env:
     value: cluster
 ```
 
-Hoặc dùng ConfigMap nếu giá trị cần được quản lý ngoài image. Cần quy ước một nguồn chính để tránh tình trạng file nói `local` nhưng biến môi trường ép sang `cluster` mà người vận hành không nhận ra.
+Or via a ConfigMap if the value should be managed outside the image. Establish a single authoritative source so you avoid situations where a file says `local` while an environment variable silently forces `cluster` without operators noticing.
 
-Không nên đặt `spring.profiles.active` cứng trong image production nếu Deployment cần quyết định profile. Ngược lại, nếu mọi Pod trong một workload phải có cùng profile, khai báo tại Deployment hoặc ConfigMap giúp cấu hình có thể quan sát.
+Do not hardcode `spring.profiles.active` inside a production image if the Deployment needs to choose the profile. Conversely, if every Pod in a workload must share the same profile, declaring it in the Deployment or ConfigMap keeps configuration observable.
 
-## 4. Cấu hình cluster qua ConfigMap và Secret
+## 4. Cluster Configuration via ConfigMap and Secret
 
-ConfigMap phù hợp cho dữ liệu không nhạy cảm; Secret dùng cho dữ liệu cần bảo vệ. Một Deployment có thể đưa key vào biến môi trường:
+ConfigMaps are suited for non-sensitive data; Secrets are for data requiring protection. A Deployment can inject keys into environment variables:
 
 ```yaml
 apiVersion: v1
@@ -124,7 +124,7 @@ spec:
                 name: order-settings
 ```
 
-Secret có thể được tham chiếu tương tự:
+Secrets can be referenced similarly:
 
 ```yaml
 env:
@@ -135,15 +135,15 @@ env:
         key: password
 ```
 
-Biến môi trường thường được đọc khi container khởi động. Đổi ConfigMap hoặc Secret không tự đổi biến môi trường trong tiến trình đang chạy. Nếu muốn nhận giá trị mới, cần rollout Pod hoặc dùng một cơ chế đọc lại và refresh đã được thiết kế, kiểm thử.
+Environment variables are typically read when the container starts. Updating a ConfigMap or Secret does not automatically update environment variables inside a running process. To pick up new values, you need a Pod rollout or a designed, tested reload and refresh mechanism.
 
-Base64 trong manifest không phải mã hóa đầy đủ. Secret vẫn cần RBAC tối thiểu, quản lý lưu trữ và quy trình không log dữ liệu nhạy cảm. ServiceAccount của ứng dụng chỉ nên có quyền cần thiết cho ConfigMap, Secret hoặc discovery mà nó thực sự sử dụng.
+Base64 in manifests is not full encryption. Secrets still require least-privilege RBAC, secure storage management, and practices that keep sensitive data out of logs. The application's ServiceAccount should only hold permissions needed for the ConfigMaps, Secrets, or discovery resources it actually uses.
 
-## 5. Cấu hình ngoài cluster cho local
+## 5. Out-of-Cluster Configuration for Local Development
 
-Local không nhất thiết phải truy cập Kubernetes API. Nếu mục tiêu chỉ là phát triển nghiệp vụ, dùng profile local với dependency giả lập hoặc container phụ trợ có thể nhanh và ổn định hơn.
+Local runs do not strictly have to access the Kubernetes API. When the goal is business feature development, using a `local` profile with mocked dependencies or helper containers can be faster and more reliable.
 
-Ví dụ local dùng URL rõ ràng:
+Local example with explicit URLs:
 
 ```yaml
 # application-local.yml
@@ -155,28 +155,28 @@ spring:
     username: orders_local
 ```
 
-Credentials local nên lấy từ biến môi trường, file ngoài source hoặc secret manager dành cho máy phát triển. Không sao chép Secret production về máy cá nhân chỉ để làm local run.
+Local credentials should come from environment variables, files outside source control, or a developer secret manager. Never copy production Secrets onto a personal machine just for a local run.
 
-Nếu local cần mô phỏng discovery, có thể dùng một registry giả lập hoặc cấu hình URL cố định. Chỉ thêm Spring Cloud Kubernetes discovery vào đường chạy local khi mục tiêu là kiểm thử chính integration đó và môi trường local có Kubernetes API phù hợp.
+If local development needs simulated discovery, use a mock registry or fixed URL configuration. Only include Spring Cloud Kubernetes discovery in the local execution path when the goal is testing that exact integration and the local environment has an appropriate Kubernetes API.
 
-## 6. Kiểm thử theo tầng
+## 6. Tiered Testing
 
-Không phải mọi test đều cần khởi động Kubernetes. Chia test theo mục tiêu giúp phản hồi nhanh và lỗi dễ định vị:
+Not every test needs to spin up Kubernetes. Separating tests by objective gives faster feedback and makes failures easier to pinpoint:
 
-| Tầng test | Kiểm tra | Hạ tầng cần có |
+| Test Layer | What It Verifies | Required Infrastructure |
 | --- | --- | --- |
-| Unit test | Logic thuần, mapper, policy, validation | Không cần cluster |
-| Slice test | Một phần Spring context, web hoặc data | Hạ tầng tối thiểu hoặc mock |
-| Application test | Boot context, binding và health | Có thể dùng dependency giả lập |
-| Integration test | HTTP, database, message broker, config | Container phụ trợ hoặc môi trường test |
-| Kubernetes integration | Service, RBAC, ConfigMap, Secret, rollout | Cluster test và namespace riêng |
-| Smoke test cluster | Artifact thật sau deploy | Deployment và endpoint test |
+| Unit tests | Pure logic, mappers, policies, validation | No cluster needed |
+| Slice tests | Portion of Spring context, web, or data | Minimal infrastructure or mocks |
+| Application tests | Boot context, binding, and health | Can use mocked dependencies |
+| Integration tests | HTTP, database, message broker, config | Helper containers or test environment |
+| Kubernetes integration | Service, RBAC, ConfigMap, Secret, rollout | Test cluster and dedicated namespace |
+| Cluster smoke tests | Real artifact after deployment | Deployment and test endpoints |
 
-Unit test không nên phụ thuộc DNS Kubernetes. Kubernetes integration test mới kiểm tra selector, ServiceAccount, Role, ConfigMap, Secret và hành vi Pod. Nếu một test cần API server nhưng được gắn nhãn như unit test, pipeline sẽ chậm và dễ thất bại do môi trường không phù hợp.
+Unit tests should not depend on Kubernetes DNS. Kubernetes integration tests are where selectors, ServiceAccounts, Roles, ConfigMaps, Secrets, and Pod behavior belong. If a test requires the API server yet is tagged as a unit test, pipelines become slow and brittle due to environment mismatches.
 
-## 7. Kiểm tra binding cấu hình
+## 7. Testing Configuration Binding
 
-Với thuộc tính nghiệp vụ, dùng `@ConfigurationProperties` để có kiểu dữ liệu và kiểm tra binding rõ ràng:
+For business properties, use `@ConfigurationProperties` for strong typing and explicit binding checks:
 
 ```java
 @ConfigurationProperties(prefix = "orders")
@@ -184,25 +184,25 @@ public record OrderProperties(int maxItems, Duration timeout) {
 }
 ```
 
-Test có thể nạp profile test và xác minh giá trị:
+Tests can load the `test` profile and verify values:
 
 ```java
 @SpringBootTest
 @ActiveProfiles("test")
 class OrderPropertiesTest {
-    // Xác minh binding và validation của orders.*
+    // Verify binding and validation of orders.*
 }
 ```
 
-Trong bài viết, đoạn test là khung minh họa. Dự án cần đăng ký `@ConfigurationProperties` bằng cơ chế phù hợp như scan hoặc enable configuration properties. Nếu key không bind được, lỗi nên xuất hiện lúc khởi động thay vì âm thầm dùng giá trị sai.
+In this article, the test snippet is an illustrative skeleton. Projects must register `@ConfigurationProperties` via an appropriate mechanism such as scanning or enabling configuration properties. If a key fails to bind, startup should fail fast rather than silently falling back to wrong values.
 
-Profile test nên dùng database, URL và credentials riêng. Không để test tự động đọc `application-local.yml` rồi vô tình gọi dependency đang chạy trên máy developer.
+The `test` profile should use isolated databases, URLs, and credentials. Never let tests accidentally read `application-local.yml` and call dependencies running on a developer's workstation.
 
-## 8. Kiểm thử HTTP và dependency
+## 8. Testing HTTP and Dependencies
 
-Ở tầng application test, có thể kiểm tra controller, validation và error mapping mà không cần Kubernetes. Ở tầng integration, gọi dependency bằng URL do test cung cấp hoặc dùng container phụ trợ. Điều cần xác minh là timeout, retry, lỗi 4xx/5xx và trạng thái degraded, không chỉ đường thành công.
+At the application test layer, you can test controllers, validation, and error mapping without Kubernetes. At the integration layer, call dependencies via test-provided URLs or helper containers. Verify timeouts, retries, 4xx/5xx responses, and degraded states—not just the happy path.
 
-Ví dụ cấu hình timeout theo profile:
+Example per-profile timeout configuration:
 
 ```yaml
 # application-test.yml
@@ -220,11 +220,11 @@ inventory:
   read-timeout: 3s
 ```
 
-URL khác nhau giữa test và cluster không nên làm thay đổi contract của client. Test nên kiểm tra rằng khi dependency chậm hoặc mất, ứng dụng trả phản hồi phù hợp và không giữ thread vô hạn.
+Different URLs between test and cluster should not alter the client contract. Tests should verify that when a dependency is slow or down, the application returns an appropriate response without holding threads indefinitely.
 
-## 9. Kubernetes integration test trong namespace riêng
+## 9. Kubernetes Integration Tests in a Dedicated Namespace
 
-Khi cần kiểm tra sự tích hợp thật với Kubernetes, dùng namespace dành riêng cho test, ví dụ `orders-it-<run-id>`. Tài nguyên test cần có tên hoặc label để truy vết và dọn dẹp:
+When testing real Kubernetes integration, use a dedicated test namespace such as `orders-it-<run-id>`. Test resources should carry names or labels for traceability and cleanup:
 
 ```yaml
 apiVersion: v1
@@ -237,13 +237,13 @@ metadata:
     owner: commerce-platform
 ```
 
-Không chạy test bằng namespace production. RoleBinding, Secret và ConfigMap test phải nằm trong phạm vi test. Nếu test cần quyền cluster, ghi rõ lý do và giảm quyền ngay sau khi thiết kế được cách namespaced.
+Never run tests in a production namespace. Test RoleBindings, Secrets, and ConfigMaps must stay within the test scope. If a test temporarily requires cluster-wide permissions, document why and reduce permissions as soon as a namespaced design is ready.
 
-Fixture test cần tạo theo thứ tự hợp lý: namespace, ServiceAccount/RBAC, ConfigMap/Secret, Deployment, Service, rồi chờ Pod ready. Khi test kết thúc, dọn tài nguyên theo label hoặc namespace riêng. Dọn dở dang làm các run sau dùng nhầm Pod hoặc Secret cũ.
+Test fixtures should be created in a sensible order: namespace, ServiceAccount/RBAC, ConfigMap/Secret, Deployment, Service, then wait for Pod readiness. When tests finish, clean up resources by label or dedicated namespace. Incomplete cleanup causes subsequent runs to pick up stale Pods or Secrets.
 
-## 10. Kiểm thử RBAC và ServiceAccount
+## 10. Testing RBAC and ServiceAccounts
 
-Ứng dụng Spring Cloud Kubernetes có thể cần đọc Service, ConfigMap hoặc Secret. Test tích hợp nên kiểm tra quyền đúng thao tác thay vì chỉ kiểm tra Pod có token:
+Spring Cloud Kubernetes applications may need to read Services, ConfigMaps, or Secrets. Integration tests should verify exact operation permissions instead of only checking whether the Pod has a token:
 
 ```text
 kubectl auth can-i get configmap/order-settings \
@@ -251,13 +251,13 @@ kubectl auth can-i get configmap/order-settings \
   -n orders-it-example
 ```
 
-Quyền `get` một resource cụ thể khác với `list` mọi resource. Discovery có thể cần quyền `get`, `list` hoặc `watch` tùy implementation và cách cấu hình. Cấp quyền rộng hơn để test chạy xanh sẽ che lỗi thiết kế và làm production risk tăng.
+`get` permission on a specific resource differs from `list` across all resources. Discovery may need `get`, `list`, or `watch` depending on implementation and configuration. Granting overly broad permissions just to make tests pass hides design flaws and increases production risk.
 
-Test nên bao gồm trường hợp quyền bị thiếu nếu ứng dụng cần xử lý lỗi rõ ràng. Một Pod có thể Running nhưng startup hoặc discovery thất bại vì API trả `403 Forbidden`. Log cần nêu loại tài nguyên và namespace, không in token hoặc Secret.
+Tests should also cover missing permissions if the application needs explicit error handling. A Pod can show `Running` while startup or discovery fails because the API returns `403 Forbidden`. Logs should mention the resource type and namespace without printing tokens or Secrets.
 
-## 11. Chạy image thật trong cluster
+## 11. Running the Real Image in a Cluster
 
-Local run và test JVM không chứng minh image production chạy đúng. Image thật có thể khác JDK, filesystem, user, certificate store, entrypoint hoặc biến môi trường. Smoke test cluster nên dùng chính image được pipeline phát hành.
+Local runs and JVM tests do not prove the production image runs properly. The real image may differ in JDK, filesystem, user, certificate store, entrypoint, or environment variables. Cluster smoke tests should use the exact image produced by the release pipeline.
 
 ```yaml
 containers:
@@ -276,11 +276,11 @@ containers:
         port: http
 ```
 
-Smoke test cần chờ readiness trước khi gọi endpoint nghiệp vụ. `Running` chỉ cho biết container đang chạy; `Ready` mới là tín hiệu Pod được coi là có thể nhận traffic theo probe.
+Smoke tests must wait for readiness before calling business endpoints. `Running` only indicates the container has started; `Ready` is the signal that probes consider the Pod able to receive traffic.
 
-## 12. Local, test và cluster không nên khác contract
+## 12. Local, Test, and Cluster Should Share the Same Contract
 
-Giữ cùng tên thuộc tính giúp code không phân nhánh theo môi trường:
+Keeping identical property names prevents environment-based branching in code:
 
 ```yaml
 orders:
@@ -289,108 +289,107 @@ inventory:
   base-url: http://inventory-service:8080
 ```
 
-Local có thể thay `inventory.base-url` thành localhost; test có thể trỏ tới container hoặc mock server; cluster dùng Service DNS. Bean và controller vẫn đọc `inventory.base-url` như nhau.
+Local can override `inventory.base-url` to `localhost`; tests can point to a container or mock server; the cluster uses Service DNS. Beans and controllers read `inventory.base-url` identically across all three.
 
-Không nên tạo `if (environment == production)` trong nghiệp vụ để đổi cách tính hoặc bỏ validation. Nếu hành vi thực sự cần khác, biểu diễn bằng policy hoặc feature flag có tên, mặc định an toàn và được test trong từng profile.
+Never write `if (environment == production)` in business logic to change calculations or skip validation. If behavior genuinely must vary, express it through named policies or feature flags with safe defaults tested under each profile.
 
-## 13. Discovery và URL cố định
+## 13. Discovery vs. Fixed URLs
 
-Trước khi thêm DiscoveryClient, hỏi liệu Service DNS đã đáp ứng chưa. Ứng dụng có thể gọi `http://inventory-service:8080` mà không cần đọc Kubernetes API. Cách này giảm dependency, RBAC và điểm lỗi.
+Before adding `DiscoveryClient`, ask whether Service DNS already suffices. An application can call `http://inventory-service:8080` without reading the Kubernetes API. This reduces dependencies, RBAC, and failure points.
 
-DiscoveryClient và Spring Cloud LoadBalancer phù hợp khi ứng dụng cần abstraction discovery, chọn instance phía client hoặc chính sách lựa chọn riêng. Khi chọn integration này, test cần kiểm tra namespace, quyền, instance không sẵn sàng, timeout và hành vi khi API server tạm thời không truy cập được.
+`DiscoveryClient` and Spring Cloud LoadBalancer fit when the application needs a discovery abstraction, client-side instance selection, or custom selection policies. When choosing that integration, tests must cover namespaces, permissions, unready instances, timeouts, and behavior when the API server is temporarily unreachable.
 
-Local không cần giả lập toàn bộ Kubernetes API nếu test chỉ kiểm tra nghiệp vụ gọi inventory. Ngược lại, Kubernetes integration test phải chứng minh discovery thật nếu đó là tính năng cần phát hành.
+Local development does not need to emulate the entire Kubernetes API if tests only verify business calls to inventory. Conversely, Kubernetes integration tests must verify real discovery if that is a feature being released.
 
-## 14. Configuration Watcher và thay đổi lúc chạy
+## 14. Configuration Watcher and Runtime Changes
 
-Nếu ConfigMap đổi, ứng dụng chỉ nhận giá trị mới khi đường phân phối và cơ chế nạp lại hỗ trợ điều đó. Biến môi trường hiện có không tự đổi. Volume có thể cập nhật file theo cơ chế của Kubernetes, nhưng ứng dụng vẫn phải đọc lại.
+If a ConfigMap changes, the application only receives new values when both the delivery path and reload mechanism support it. Existing environment variables do not update automatically. Volumes can update files via Kubernetes mechanisms, yet the application still has to re-read them.
 
-Configuration Watcher có thể phát hiện thay đổi và kích hoạt thông báo hoặc refresh theo kiến trúc đã chọn. Test cần xác minh ba bước:
+Configuration Watcher can detect changes and trigger notifications or refreshes according to the chosen architecture. Tests must verify three steps:
 
-1. Tài nguyên thay đổi được phát hiện.
-2. Ứng dụng nhận sự kiện hoặc nguồn cấu hình mới.
-3. Bean và trạng thái nội bộ thực sự dùng giá trị mới.
+1. The resource change is detected.
+2. The application receives the event or new configuration source.
+3. Beans and internal state actually adopt the new values.
 
-Không coi event watcher thành công là bằng chứng mọi request đã dùng cấu hình mới. Với connection pool, cache hoặc credential, có thể cần khởi tạo lại tài nguyên. Nếu refresh khó chứng minh an toàn, rollout Pod là phương án dễ quan sát hơn.
+Do not treat a successful watcher event as proof that all requests now use the new configuration. Connection pools, caches, or credentials may need to be re-initialized. If safe refresh is hard to prove, rolling out Pods is easier to observe.
 
-## 15. Kiểm soát thứ tự cấu hình
+## 15. Controlling Configuration Precedence
 
-Khi cùng một key xuất hiện trong file, profile, biến môi trường và ConfigMap, cần biết nguồn nào có ưu tiên cao hơn. Một cách thực tế là ghi bảng nguồn cấu hình:
+When the same key appears in files, profiles, environment variables, and ConfigMaps, know which source takes precedence. A practical way is to maintain a configuration source table:
 
-| Key | Local | Test | Cluster | Chủ sở hữu |
+| Key | Local | Test | Cluster | Owner |
 | --- | --- | --- | --- | --- |
-| `spring.application.name` | File mặc định | File mặc định | File mặc định | Source |
-| `inventory.base-url` | Profile local | Profile test | ConfigMap/env | Deploy config |
-| `orders.max-items` | Test fixture | ConfigMap test | ConfigMap cluster | Product config |
-| `db.password` | Env local | Secret test | Secret cluster | Secret manager |
+| `spring.application.name` | Default file | Default file | Default file | Source |
+| `inventory.base-url` | Local profile | Test profile | ConfigMap/env | Deploy config |
+| `orders.max-items` | Test fixture | Test ConfigMap | Cluster ConfigMap | Product config |
+| `db.password` | Local env | Test Secret | Cluster Secret | Secret manager |
 
-Không sửa file mặc định để chữa một giá trị cluster đang sai nếu giá trị đó thuộc Deployment hoặc ConfigMap. Xác định nguồn hiệu lực trước, sau đó sửa đúng chủ sở hữu.
+Do not edit the default file to fix an incorrect cluster value if that value belongs to the Deployment or ConfigMap. Identify the effective source first, then fix the proper owner.
 
-## 16. CI pipeline và artifact
+## 16. CI Pipeline and Artifacts
 
-Pipeline nên tách các bước kiểm tra nhanh khỏi test cần cluster:
+Pipelines should separate fast checks from checks requiring a cluster:
 
 ```text
-compile và unit test
+compile and unit tests
         ↓
-application test và dependency test
+application tests and dependency tests
         ↓
-build image một lần
+build image once
         ↓
-deploy image vào namespace test
+deploy image to test namespace
         ↓
-Kubernetes integration và smoke test
+Kubernetes integration and smoke tests
         ↓
-publish hoặc promote cùng artifact
+publish or promote the same artifact
 ```
 
-Build image một lần rồi promote digest giúp test và production dùng cùng binary. Nếu mỗi môi trường build lại source, lỗi có thể do artifact khác chứ không phải do cluster.
+Building the image once and promoting its digest ensures tests and production run the exact same binary. If each environment rebuilds from source, failures may stem from artifact differences rather than the cluster.
 
-Thông tin build như commit, image digest và profile dự kiến nên xuất hiện trong metadata hoặc log an toàn. Không đưa token vào annotation hoặc log. Nếu pipeline truyền Secret, dùng cơ chế secret của CI và tránh ghi command line chứa giá trị nhạy cảm.
+Build metadata such as commit, image digest, and expected profile should appear in metadata or safe logs. Never place tokens in annotations or logs. When pipelines pass Secrets, use the CI system's secret mechanism and avoid printing command lines containing sensitive values.
 
-## 17. Chẩn đoán theo lớp
+## 17. Layered Diagnostics
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check First |
 | --- | --- |
-| Local chạy, cluster không khởi động | JDK image, profile, env, Secret, RBAC và log startup |
-| Pod Running nhưng không Ready | Endpoint Actuator, cổng, readiness và dependency |
-| App dùng URL local trong cluster | Profile active, ConfigMap, biến môi trường và thứ tự nguồn |
-| Discovery trả rỗng | Namespace, quyền API, selector và implementation |
-| ConfigMap đổi nhưng bean không đổi | Đường phân phối, watcher, refresh scope và cache |
-| Integration test thất thường | Namespace dùng chung, fixture cũ, readiness và cleanup |
-| Test cần quyền admin | Thiết kế fixture và Role đang quá rộng hoặc chưa đúng |
+| Runs locally, fails to start in cluster | Image JDK, profile, env, Secret, RBAC, and startup logs |
+| Pod Running but not Ready | Actuator endpoint, port, readiness, and dependencies |
+| App uses local URL inside cluster | Active profile, ConfigMap, environment variables, and source precedence |
+| Discovery returns empty | Namespace, API permissions, selector, and implementation |
+| ConfigMap changes yet beans stay unchanged | Delivery path, watcher, refresh scope, and cache |
+| Flaky integration tests | Shared namespace, stale fixtures, readiness, and cleanup |
+| Tests require admin permissions | Fixture and Role design are overly broad or incorrect |
 
-Đừng thêm Spring Cloud Kubernetes để chữa lỗi image, selector, probe hoặc DNS. Đừng tăng quyền RBAC để chữa lỗi key ConfigMap. Xác định lớp chịu trách nhiệm giúp thay đổi nhỏ hơn và dễ rollback.
+Do not add Spring Cloud Kubernetes to fix an image, selector, probe, or DNS mistake. Do not broaden RBAC permissions to fix a wrong ConfigMap key. Identifying the responsible layer keeps fixes smaller and rollbacks simpler.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-### Có cần một file cấu hình khác nhau cho mỗi môi trường không?
+### Do we need a separate configuration file for every environment?
 
-Có thể có profile file khác nhau, nhưng nên giữ cùng tên thuộc tính và contract. Artifact và code nghiệp vụ nên dùng chung; chỉ thay nguồn giá trị hoặc hạ tầng cần thiết.
+You can have separate profile files, yet keep property names and contracts identical. Artifacts and business code should be shared; change only value sources or infrastructure as needed.
 
-### Local có bắt buộc chạy Kubernetes không?
+### Must local development run Kubernetes?
 
-Không. Local có thể dùng profile, dependency giả lập hoặc container phụ trợ. Chỉ cần Kubernetes local khi mục tiêu là kiểm thử tích hợp Kubernetes.
+No. Local development can use profiles, mocked dependencies, or helper containers. Local Kubernetes is only needed when testing Kubernetes integrations directly.
 
-### Pod Running có nghĩa smoke test được chưa?
+### Does Pod `Running` mean smoke tests can begin?
 
-Chưa. Cần chờ readiness và kiểm tra endpoint nghiệp vụ. Container có thể Running nhưng ứng dụng chưa bind cổng, chưa kết nối dependency hoặc readiness đang thất bại.
+Not yet. Wait for readiness and verify business endpoints. A container can be `Running` while the app hasn't bound its port, connected to dependencies, or passed readiness.
 
-### ConfigMap đổi có làm biến môi trường đổi không?
+### Does updating a ConfigMap change environment variables?
 
-Không với container đang chạy. Biến môi trường thường được nạp khi process khởi động; cần rollout hoặc cơ chế refresh khác.
+Not for already-running containers. Environment variables are loaded when the process starts; you need a rollout or a different refresh mechanism.
 
-### Khi nào test cần Spring Cloud Kubernetes thật?
+### When do tests need real Spring Cloud Kubernetes?
 
-Khi tính năng cần phát hành phụ thuộc discovery, đọc ConfigMap/Secret qua Kubernetes API, LoadBalancer tích hợp hoặc Configuration Watcher. Unit và application test không cần khởi động API server cho các tính năng không được kiểm tra.
+When released features rely on discovery, reading ConfigMaps/Secrets via the Kubernetes API, integrated LoadBalancer, or Configuration Watcher. Unit and application tests do not need to spin up an API server for untested features.
 
-### Vì sao phải dùng namespace riêng cho integration test?
+### Why use a dedicated namespace for integration tests?
 
-Để tránh test đọc hoặc sửa tài nguyên của môi trường khác, đồng thời giúp cleanup, RBAC và chẩn đoán có phạm vi rõ ràng.
+To prevent tests from reading or modifying resources in other environments, while giving cleanup, RBAC, and diagnostics a clear boundary.
 
-## Kết luận
+## Conclusion
 
-Tổ chức cấu hình local, kiểm thử và chạy trong cluster hiệu quả khi một artifact đi qua nhiều môi trường bằng các nguồn cấu hình và hạ tầng được kiểm soát. Spring Boot quản lý profile và binding; Kubernetes quản lý namespace, Service, ConfigMap, Secret, ServiceAccount và Pod; Spring Cloud Kubernetes chỉ được thêm khi yêu cầu tích hợp cần đến nó.
+Organizing local, test, and in-cluster configuration works best when a single artifact moves across environments backed by controlled configuration sources and infrastructure. Spring Boot manages profiles and binding; Kubernetes manages namespaces, Services, ConfigMaps, Secrets, ServiceAccounts, and Pods; Spring Cloud Kubernetes is added only when integration requirements call for it.
 
-Giữ contract thuộc tính ổn định, phân tầng test, dùng namespace test riêng, kiểm tra RBAC tối thiểu và smoke test image thật. Khi cấu hình hoặc discovery lỗi, chẩn đoán theo đường đi từ nguồn cấu hình tới bean, từ Deployment tới Pod Ready và từ Service tới dependency. Cách này giúp local nhanh, test đáng tin và rollout cluster có thể quan sát.
-
+Keep property contracts stable, layer your tests, use isolated test namespaces, verify least-privilege RBAC, and smoke-test the real image. When configuration or discovery fails, trace along the path from configuration source to beans, from Deployment to Pod Ready, and from Service to dependencies. This keeps local feedback fast, tests trustworthy, and cluster rollouts observable.

@@ -1,28 +1,28 @@
-# Thời điểm tạo span cho listener
+# When to Start a Span for a Listener
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Bài học thuộc chương **Sự kiện bất đồng bộ** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Với Spring Modulith, chúng ta vừa có thể mô tả **ranh giới application module** (module graph, Actuator), vừa quan sát **tương tác thực tế giữa các module** (Micrometer Observation, tracing, event metrics). Khi một module phát sự kiện và một module khác tiếp nhận bất đồng bộ, câu hỏi quan trọng là:
+This lesson belongs to the **Asynchronous Events** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. With Spring Modulith, we can both describe **application module boundaries** (module graph, Actuator) and observe **actual interactions between modules** (Micrometer Observation, tracing, event metrics). When one module publishes an event and another receives it asynchronously, the key question is:
 
-> **Span đo hoạt động của listener cần bắt đầu lúc phát sự kiện, lúc transaction commit, lúc đưa công việc vào executor, hay lúc listener thực sự chạy?**
+> **Should the span measuring a listener's work start when the event is published, when the transaction commits, when the task is submitted to the executor, or when the listener actually runs?**
 
-Câu trả lời cho **span đo thời gian xử lý listener** là: **bắt đầu khi lời gọi listener thực sự được thực thi trên thread xử lý (hoặc ngay ở interceptor bao quanh lời gọi đó), và kết thúc khi phần xử lý được đo hoàn thành hoặc thất bại**. Khoảng thời gian sự kiện chờ commit/chờ executor là một chỉ số khác; không nên cộng nó một cách vô ý vào thời gian thực thi nghiệp vụ của listener.
+The answer for a **span measuring listener processing time** is: **start when the listener invocation actually executes on the worker thread (or immediately at the interceptor wrapping that invocation), and stop when the measured processing completes or fails**. The time the event spends waiting for commit or waiting in the executor is a separate measurement; do not inadvertently add it to the listener's business execution time.
 
-Đây là nguyên tắc thiết kế phép đo. Với **span tự động do Spring Modulith tạo**, điểm bắt đầu/kết thúc chính xác còn phụ thuộc vào interceptor, proxy và phạm vi instrumentation của phiên bản đang dùng. Với **span tự tạo bằng Micrometer**, bạn chủ động lựa chọn chính xác đoạn mã cần đo.
+This is a measurement-design principle. For **automatic spans created by Spring Modulith**, the exact start/end points also depend on the interceptors, proxies, and instrumentation scope of the version in use. For **custom spans created with Micrometer**, you explicitly choose the exact block of code to measure.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt span của **publisher**, span của **listener** và thời gian chờ để listener được xử lý.
-- Xác định đúng ranh giới span đối với `@EventListener`, `@TransactionalEventListener` và `@ApplicationModuleListener`.
-- Dùng Spring Modulith Observability để nhận diện một **module entry span** cho lời gọi sự kiện; giải thích khi nào cần tạo observation riêng.
-- Cấu hình **context propagation** qua `@Async`/`TaskExecutor` để các span liên quan có thể nằm trong cùng trace.
-- Kiểm tra trace, module graph, metrics và các trường hợp retry/failure mà không nhầm số lần phát sự kiện với số lần xử lý thành công.
+- Distinguish between the **publisher** span, the **listener** span, and the wait time before the listener executes.
+- Define accurate span boundaries for `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener`.
+- Use Spring Modulith Observability to identify a **module entry span** for an event invocation; explain when a custom observation is needed.
+- Configure **context propagation** across `@Async`/`TaskExecutor` so related spans can belong to the same trace.
+- Inspect traces, the module graph, metrics, and retry/failure scenarios without confusing event publication counts with successful processing counts.
 
-## 2. Phân biệt ba đồng hồ thời gian
+## 2. Distinguishing Three Clocks
 
-Xét ứng dụng Spring Boot gồm module `orders` phát sự kiện `OrderPlaced`; module `inventory` lắng nghe để giữ hàng. Khi dùng listener bất đồng bộ, một request có thể hoàn tất trước khi giữ hàng xong.
+Consider a Spring Boot application where the `orders` module publishes `OrderPlaced`, and the `inventory` module listens to reserve stock. With an asynchronous listener, a request can finish before inventory reservation completes.
 
 ~~~mermaid
 sequenceDiagram
@@ -34,82 +34,82 @@ sequenceDiagram
     participant I as inventory listener
     H->>O: placeOrder()
     activate O
-    O->>DB: Lưu đơn và publishEvent(OrderPlaced)
-    Note over O,DB: t0: tạo sự kiện trong transaction
-    DB-->>O: Đăng ký xử lý sau commit
+    O->>DB: Save order and publishEvent(OrderPlaced)
+    Note over O,DB: t0: event created inside transaction
+    DB-->>O: Register post-commit handling
     O->>DB: commit
-    Note over DB,Q: t1: commit thành công
+    Note over DB,Q: t1: commit succeeded
     DB->>Q: Schedule listener
-    Note over Q: t2: task đã được submit
+    Note over Q: t2: task submitted
     deactivate O
-    Q->>I: Bắt đầu thực thi trên worker
+    Q->>I: Start execution on worker
     activate I
-    Note over I: t3: listener span bắt đầu
-    I->>I: Giữ hàng, ghi dữ liệu, gọi API
-    Note over I: t4: xử lý xong hoặc ném lỗi
+    Note over I: t3: listener span starts
+    I->>I: Reserve stock, persist data, call API
+    Note over I: t4: processing finished or threw error
     deactivate I
 ~~~
 
-Có ba khoảng thời gian khác nhau:
+There are three distinct intervals:
 
-| Phép đo | Điểm bắt đầu | Điểm kết thúc | Ý nghĩa |
+| Measurement | Start Point | End Point | Meaning |
 | --- | --- | --- | --- |
-| **Publisher span** | Bắt đầu thao tác nghiệp vụ phát sự kiện | Thao tác phía publisher kết thúc | Thời gian xử lý của module phát sự kiện; có thể bao gồm transaction/commit tùy lớp đo |
-| **Event-to-listener lag** | Lúc sự kiện được tạo/ghi nhận, hoặc lúc commit, theo định nghĩa metric | Lúc listener bắt đầu | Độ trễ đưa sự kiện đến lúc xử lý, gồm các thành phần khác nhau tùy mốc ban đầu |
-| **Listener execution span** | Ngay trước đoạn xử lý listener cần quan sát (`t3`) | Khi đoạn xử lý đó trả về hoặc lỗi (`t4`) | Thời gian thực thi của listener |
+| **Publisher span** | Start of the event-publishing business operation | Publisher-side operation ends | Execution time of the publishing module; may include transaction/commit depending on the instrumented layer |
+| **Event-to-listener lag** | When the event is created/recorded, or at commit, per metric definition | When the listener starts | Delivery latency until processing begins, consisting of different segments depending on the origin timestamp |
+| **Listener execution span** | Right before the listener processing block being observed (`t3`) | When that processing block returns or fails (`t4`) | Execution duration of the listener |
 
-Cần nói rõ mốc gốc của độ trễ. Nếu `occurredAt` được đặt ngay lúc tạo sự kiện trước commit, hiệu `listenerStart - occurredAt` bao gồm **thời gian transaction chưa commit** và **thời gian chờ thực thi**. Nó không phải chỉ riêng thời gian đứng trong queue. Muốn đo đúng thời gian chờ executor, phải ghi thời điểm task được submit (`t2`) hoặc sử dụng instrumentation tại lớp executor.
+Be explicit about the lag baseline. If `occurredAt` is set when the event is created before commit, `listenerStart - occurredAt` includes **uncommitted transaction time** plus **execution wait time**. It is not solely queue wait time. To measure pure executor wait time, record when the task was submitted (`t2`) or instrument at the executor layer.
 
-**Ví dụ số:** sự kiện sinh lúc 10:00:00.000, commit lúc 10:00:00.120, submit lúc 10:00:00.125, listener chạy lúc 10:00:00.500 và kết thúc lúc 10:00:00.570.
+**Numerical example:** an event is created at 10:00:00.000, committed at 10:00:00.120, submitted at 10:00:00.125, listener starts at 10:00:00.500 and ends at 10:00:00.570.
 
-- Event-to-listener lag từ lúc tạo sự kiện: **500 ms**.
-- Executor waiting từ lúc submit: **375 ms**.
+- Event-to-listener lag from event creation: **500 ms**.
+- Executor waiting from submission: **375 ms**.
 - Listener execution: **70 ms**.
 
-Nếu khởi tạo listener span tại `publishEvent()` rồi dừng khi listener xong, span dài **570 ms** và dễ khiến người xem trace tưởng nghiệp vụ giữ hàng chạy rất chậm, trong khi phần lớn thời gian là chờ. Có thể tạo **một span/observation riêng** cho vòng đời giao nhận hoặc một metric độ trễ giao hàng nếu đó thực sự là điều cần quan sát.
+If you start the listener span at `publishEvent()` and stop it when the listener finishes, the span is **570 ms** long and easily misleads trace readers into thinking inventory reservation is very slow, when most of that time was spent waiting. You can create **a separate span/observation** for the delivery lifecycle or a delivery-lag metric if that is actually what you want to observe.
 
-## 3. Thời điểm gọi listener phụ thuộc loại sự kiện
+## 3. Listener Invocation Timing Depends on Listener Type
 
-Một annotation khác nhau có thể đổi cả thread thực thi lẫn mốc xử lý trong transaction.
+Different annotations can change both the execution thread and the point within the transaction lifecycle.
 
-| Cách đăng ký listener | Thời điểm thường thực thi | Thread | Điều nên đo |
+| Listener Registration | Typical Execution Timing | Thread | What to Measure |
 | --- | --- | --- | --- |
-| `@EventListener` mặc định | Trong lời gọi `publishEvent()` | Cùng thread, đồng bộ | Span có thể nằm trực tiếp dưới publisher nếu tracing còn hiệu lực |
-| `@TransactionalEventListener` mặc định | Pha `AFTER_COMMIT`, khi transaction phát sự kiện commit thành công | Thông thường cùng thread nếu không thêm `@Async` | Span bắt đầu khi callback thực sự được gọi, không phải ngay lúc publish |
-| `@Async @TransactionalEventListener` | Sau commit rồi được đưa qua executor | Worker thread | Span bắt đầu ở worker; cần truyền trace context |
-| `@ApplicationModuleListener` | Shortcut cho `@Async` + `@TransactionalEventListener` + `@Transactional(propagation = REQUIRES_NEW)` | Worker thread, transaction mới | Span bắt đầu tại điểm entry của listener, hoặc trong thân listener nếu đo thủ công |
+| Default `@EventListener` | Inside the `publishEvent()` call | Same thread, synchronous | The span can nest directly under the publisher if tracing is active |
+| Default `@TransactionalEventListener` | `AFTER_COMMIT` phase, once the publishing transaction commits successfully | Usually the same thread unless `@Async` is added | Start the span when the callback is actually invoked, not at publish time |
+| `@Async @TransactionalEventListener` | After commit, then dispatched via an executor | Worker thread | Span starts on the worker; trace context must be propagated |
+| `@ApplicationModuleListener` | Shorthand for `@Async` + `@TransactionalEventListener` + `@Transactional(propagation = REQUIRES_NEW)` | Worker thread, new transaction | Span starts at listener entry, or inside the listener body if measured manually |
 
-`@ApplicationModuleListener` là cách được Spring Modulith cung cấp để tích hợp module qua sự kiện, tách đơn vị xử lý của module nhận khỏi transaction ban đầu. Khi commit bị rollback thì callback `AFTER_COMMIT` không chạy. Khi listener chạy trong transaction mới, **transaction context của publisher không được chuyển sang worker**; transaction mới là có chủ đích. **Trace context** lại là ngữ cảnh quan sát có thể truyền qua thread nếu có cấu hình phù hợp.
+`@ApplicationModuleListener` is Spring Modulith's recommended way to integrate modules via events, isolating the receiving module's unit of work from the initial transaction. When a commit rolls back, the `AFTER_COMMIT` callback does not run. When the listener runs in a new transaction, **the publisher's transaction context is not transferred to the worker**; a new transaction is intentional. **Trace context**, by contrast, is observability context that can be propagated across threads with proper configuration.
 
-Cần phân biệt thêm: nếu bạn cấu hình `ApplicationEventMulticaster` dùng executor riêng, hành vi của các listener có thể khác mặc định. `@TransactionalEventListener` còn phụ thuộc transaction synchronization, vì vậy không nên suy rằng mọi loại listener đều được chạy bằng cùng một thread pool hay đều chạy sau commit.
+Also distinguish: if you configure `ApplicationEventMulticaster` with a custom executor, listener behavior can differ from defaults. `@TransactionalEventListener` also relies on transaction synchronization, so do not assume all listener kinds run on the same thread pool or all run after commit.
 
-## 4. Spring Modulith tạo span gì?
+## 4. What Spans Does Spring Modulith Create?
 
-Spring Modulith có hỗ trợ quan sát tương tác giữa các application module. Khi cấu hình runtime phù hợp, các lời gọi được instrumentation vào **module entry** có thể tạo Micrometer spans, kể cả lời gọi đi qua event listener. Theo tài liệu Spring Modulith, nhóm span module entry có các thuộc tính:
+Spring Modulith supports observing interactions across application modules. With appropriate runtime configuration, instrumented calls entering a **module entry** can create Micrometer spans, including calls delivered via event listeners. According to Spring Modulith documentation, the module entry span group includes these attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `module.identifier` | Mã định danh module |
-| `module.name` | Tên module hiển thị |
-| `module.invocation-type` | Kiểu gọi: `event listener` hoặc `bean` |
-| `module.method` | Phương thức đã được gọi |
+| `module.identifier` | Module identifier |
+| `module.name` | Display name of the module |
+| `module.invocation-type` | Invocation type: `event listener` or `bean` |
+| `module.method` | Method that was invoked |
 
-Khi tìm trace, hãy lọc theo `module.invocation-type=event listener` và đối chiếu `module.identifier` của module tiếp nhận. Đây là cách xác nhận **đường tương tác runtime** cùng với module graph đã khai báo.
+When searching traces, filter by `module.invocation-type=event listener` and match the receiving module's `module.identifier`. This confirms **runtime interaction paths** alongside the declared module graph.
 
-**Không giả định mọi method có `@EventListener` đều tự động có span.** Instrumentation phụ thuộc module được Spring Modulith nhận diện, điểm entry được bao quanh, cấu hình tracing, proxy và sampling. Spring Framework bản thân nó không mặc định tạo Observation cho mọi `@EventListener`. Nếu thiếu span, trước hết kiểm tra phạm vi instrumentation và đường gọi thực tế; chỉ tạo observation thủ công khi cần đo thêm một đoạn mã cụ thể.
+**Do not assume every method with `@EventListener` automatically gets a span.** Instrumentation depends on modules recognized by Spring Modulith, intercepted entry points, tracing configuration, proxies, and sampling. Spring Framework itself does not create an `Observation` for every `@EventListener` by default. If a span is missing, first check instrumentation scope and the actual call path; only create a manual observation when you need to measure an additional specific code block.
 
-Spring Modulith còn công bố các counter như `module.events.published` và metric riêng theo module/event. **Counter phát sự kiện không đo thời gian listener, cũng không chứng minh đã xử lý thành công.** Khi phân tích sự cố, kết hợp event metrics, Event Publication Registry và trace.
+Spring Modulith also publishes counters such as `module.events.published` and per-module/per-event metrics. **An event-published counter does not measure listener duration, nor does it prove processing succeeded.** When diagnosing incidents, combine event metrics, the Event Publication Registry, and traces.
 
-## 5. Cấu hình nền tảng quan sát
+## 5. Configuring the Observability Foundation
 
-Các mảnh ghép cần có:
+Required building blocks:
 
-1. Spring Boot Actuator, Micrometer Observation và một tracing bridge/exporter phù hợp để đẩy trace tới hệ thống quan sát.
-2. Spring Modulith Insight starter (hoặc các thành phần Actuator/Observability tương đương) để quan sát ranh giới module.
-3. Executor chạy `@Async` có **context propagation**.
-4. Một listener có khối nghiệp vụ cụ thể cần đo và hệ thống thu thập trace đã cấu hình nhận dữ liệu.
+1. Spring Boot Actuator, Micrometer Observation, and an appropriate tracing bridge/exporter to ship traces to an observability backend.
+2. Spring Modulith Insight starter (or equivalent Actuator/Observability components) to observe module boundaries.
+3. The `@Async` executor configured with **context propagation**.
+4. A listener with concrete business work to measure and a trace collector configured to receive data.
 
-Ví dụ dependency Maven trọng tâm (để BOM Spring Boot và Spring Modulith quản lý các phiên bản tương thích):
+Core Maven dependencies example (letting the Spring Boot and Spring Modulith BOMs manage compatible versions):
 
 ~~~xml
 <dependencies>
@@ -123,18 +123,18 @@ Ví dụ dependency Maven trọng tâm (để BOM Spring Boot và Spring Modulit
         <scope>runtime</scope>
     </dependency>
 
-    <!-- Một ví dụ cầu nối Micrometer Tracing sang OpenTelemetry -->
+    <!-- Example Micrometer Tracing bridge to OpenTelemetry -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
     </dependency>
-    <!-- Bổ sung exporter OTLP phù hợp với phiên bản Spring Boot đã chọn -->
+    <!-- Add an OTLP exporter matching your selected Spring Boot version -->
 </dependencies>
 ~~~
 
-Ví dụ trên mô tả **một hướng tích hợp**. Tên starter, cách thiết lập exporter và thuộc tính cấu hình có thể khác giữa Spring Boot 3.x/4.x và Spring Modulith 1.x/2.x; hãy dùng cùng một dải phiên bản được hỗ trợ bởi BOM dự án. Chỉ thêm `spring-modulith-starter-insight` không có nghĩa trace đã được xuất thành công nếu chưa cấu hình tracing/exporter.
+The example above shows **one integration approach**. Starter names, exporter setup, and configuration properties can differ across Spring Boot 3.x/4.x and Spring Modulith 1.x/2.x; stay within a single version family supported by your project BOM. Simply adding `spring-modulith-starter-insight` does not mean traces are exported unless tracing and an exporter are also configured.
 
-Trong môi trường phát triển, có thể dùng cấu hình quan sát tương tự:
+In a development environment, you can use an observability configuration like:
 
 ~~~yaml
 management:
@@ -144,16 +144,16 @@ management:
         include: health,info,modulith
   tracing:
     sampling:
-      probability: 1.0 # Chỉ nên đặt 100% để kiểm tra trong môi trường thử nghiệm
+      probability: 1.0 # Only set 100% for verification in test environments
 ~~~
 
-Endpoint `/actuator/modulith` thể hiện cấu trúc module và dependencies (ví dụ loại `EVENT_LISTENER`); **Actuator module graph không cung cấp timeline xử lý của từng sự kiện**. Timeline phải đọc từ trace hoặc metric có gắn thời điểm. Giới hạn quyền truy cập endpoint vận hành theo chính sách của môi trường.
+The `/actuator/modulith` endpoint exposes module structure and dependencies (such as `EVENT_LISTENER` types); **the Actuator module graph does not provide a processing timeline for individual events**. Timelines must be read from traces or timestamped metrics. Restrict operational endpoint access according to environment policies.
 
-### Truyền context qua worker thread
+### Propagating Context Across Worker Threads
 
-Với `@Async`, trace/observation hiện tại thường nằm trong `ThreadLocal` và không tự xuất hiện trên worker thread. `ContextPropagatingTaskDecorator` có thể sao chép **ngữ cảnh quan sát đã được đăng ký để truyền** từ thời điểm submit task sang lúc thực thi.
+With `@Async`, the current trace/observation typically lives in `ThreadLocal` and does not automatically appear on the worker thread. `ContextPropagatingTaskDecorator` can copy **registered propagated observation contexts** from task submission time to execution time.
 
-Cấu hình rõ ràng một executor dành cho listener:
+Explicitly configure an executor for listeners:
 
 ~~~java
 package com.example.modulith.config;
@@ -183,15 +183,15 @@ class AsyncListenerConfiguration {
 }
 ~~~
 
-Tên `taskExecutor` cho phép hạ tầng `@Async` tìm executor mặc định trong trường hợp không có cấu hình executor khác ưu tiên hơn. Nếu ứng dụng có nhiều executor, hãy kiểm tra executor **thực tế được `@ApplicationModuleListener` sử dụng**; trang trí nhầm executor sẽ không giúp trace của listener. Với các phiên bản Spring Boot có hỗ trợ thuộc tính `spring.task.execution.propagate-context` cho executor tự cấu hình, có thể dùng thuộc tính đó thay cho cấu hình executor thủ công. Đừng bật hai cách một cách mù quáng.
+The bean name `taskExecutor` allows `@Async` infrastructure to pick it up as the default executor when no higher-priority executor config exists. If the application defines multiple executors, verify which executor **is actually used by `@ApplicationModuleListener`**; decorating the wrong executor will not help listener traces. In Spring Boot versions that support `spring.task.execution.propagate-context` for the auto-configured executor, you can use that property instead of manual executor configuration. Do not blindly enable both.
 
-**Context propagation chỉ tái lập những context có accessor tương ứng** (đặc biệt Micrometer Observation/Tracing khi tracing được thiết lập). Nó không mặc nhiên chuyển giao transaction, entity manager, mọi dữ liệu `ThreadLocal` hay security context của request. Đặc biệt, không dùng việc có cùng trace ID như bằng chứng listener có cùng transaction.
+**Context propagation only restores contexts that have registered accessors** (notably Micrometer Observation/Tracing when tracing is configured). It does not implicitly transfer the transaction, entity manager, arbitrary `ThreadLocal` values, or the request's security context. In particular, never use a shared trace ID as evidence that the listener shares a transaction.
 
-## 6. Ví dụ: đo span đúng thời điểm trong listener
+## 6. Example: Timing the Listener Span Correctly
 
-Giả sử module `orders` phát sự kiện sau khi ghi đơn vào transaction, và module `inventory` giữ hàng sau commit.
+Suppose the `orders` module publishes an event after saving an order in a transaction, and the `inventory` module reserves stock after commit.
 
-Đặt event trong API công khai của module gửi để module nhận có thể tham chiếu hợp lệ:
+Place the event in the publishing module's public API so the receiving module can reference it legitimately:
 
 ~~~java
 package com.example.shop.orders;
@@ -199,11 +199,11 @@ package com.example.shop.orders;
 import java.time.Instant;
 import java.util.UUID;
 
-// occurredAt ghi nhận lúc sự kiện được tạo, trước transaction commit.
+// occurredAt is recorded when the event is created, before transaction commit.
 public record OrderPlaced(UUID orderId, Instant occurredAt) {}
 ~~~
 
-Publisher bên `orders`:
+Publisher in `orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -231,13 +231,13 @@ public class OrderService {
 
     @Transactional
     public void place(UUID orderId) {
-        orders.insertPending(orderId); // Repository ứng dụng cung cấp.
+        orders.insertPending(orderId); // Provided by the application repository.
         publisher.publishEvent(new OrderPlaced(orderId, Instant.now(clock)));
     }
 }
 ~~~
 
-Đo một khối xử lý trong listener bằng `ObservationRegistry`. Ví dụ này đo **từ lúc chuẩn bị giữ hàng đến lúc kết thúc giữ hàng**; không đo từ lúc phát event.
+Measure a processing block inside the listener using `ObservationRegistry`. This example measures **from starting inventory reservation until reservation completes**; it does not measure from event publication.
 
 ~~~java
 package com.example.shop.inventory;
@@ -273,14 +273,14 @@ public class InventoryOnOrderPlaced {
 
     @ApplicationModuleListener
     public void on(OrderPlaced event) {
-        // Đã đi qua commit và được executor đưa tới thread xử lý.
+        // Passed commit and dispatched by the executor to the processing thread.
         Instant listenerStartedAt = Instant.now(clock);
         long eventToListenerLagMs =
                 Math.max(0L, Duration.between(
                         event.occurredAt(), listenerStartedAt).toMillis());
 
-        // Ghi một metric/histogram riêng cho lag nếu cần;
-        // không dùng ID từng đơn làm low-cardinality tag.
+        // Record a separate metric/histogram for lag if needed;
+        // do not use individual order IDs as low-cardinality tags.
         log.debug("OrderPlaced delivery lag (ms): {}", eventToListenerLagMs);
 
         Observation work = Observation
@@ -288,142 +288,141 @@ public class InventoryOnOrderPlaced {
                 .lowCardinalityKeyValue("listener", "inventory-order-placed")
                 .lowCardinalityKeyValue("module", "inventory");
 
-        // Đây là thời điểm span/observation thủ công được bắt đầu.
+        // This is when the manual span/observation starts.
         work.start();
         try (Observation.Scope scope = work.openScope()) {
-            // Hàm nghiệp vụ phải idempotent khi event được gửi lại.
+            // Business method must be idempotent when events are redelivered.
             inventory.reserveOnce(event.orderId());
         } catch (RuntimeException ex) {
             work.error(ex);
-            throw ex; // Để registry nhận biết xử lý thất bại.
+            throw ex; // So the registry recognizes processing failed.
         } finally {
-            // Dừng cả trong đường đi thành công lẫn lỗi.
+            // Stop on both success and failure paths.
             work.stop();
         }
     }
 }
 ~~~
 
-`Clock`, `OrderRepository` và `InventoryService` là các bean dịch vụ của ứng dụng, được bỏ qua phần cài đặt để tập trung vào thời gian của span; cấu hình một `Clock.systemUTC()` bean nếu ứng dụng chưa có.
+`Clock`, `OrderRepository`, and `InventoryService` are application service beans whose implementations are omitted to focus on span timing; configure a `Clock.systemUTC()` bean if the application does not already have one.
 
-Các điểm cần đọc kỹ:
+Key points to read carefully:
 
-- **`@ApplicationModuleListener`** đảm bảo listener được gắn với cơ chế bất đồng bộ/transactional của Spring Modulith; hàm `on(...)` đang chạy trong nhánh xử lý sau commit.
-- **`Observation.createNotStarted(...)`** chỉ chuẩn bị observation; **`work.start()`** mới ghi nhận thời điểm bắt đầu. **`work.openScope()`** đưa observation này vào context hiện tại của thread để lời gọi con có thể thấy nó.
-- **`work.error(ex)`** đánh dấu lỗi rồi **ném tiếp** exception. Nếu nuốt lỗi, registry có thể tưởng listener thành công và không thực hiện cơ chế retry tương ứng.
-- **`work.stop()`** trong `finally` đánh dấu kết thúc cả khi có exception. Nếu quên stop, duration/trace có thể thiếu hoặc sai.
-- Nếu Spring Modulith **đã tạo module entry span** cho listener, observation thủ công ở trên có thể trở thành **span con** để đo riêng `reserveOnce(...)`. Hãy tránh gắn `@Observed` hoặc tạo thêm span giống hệt vòng bao ngoài, nếu không trace sẽ thừa các span cùng ý nghĩa.
-- Vì annotation `@Transactional(REQUIRES_NEW)` thường được áp dụng qua interceptor bao ngoài method body, span bắt đầu **bên trong** `on(...)` không nhất thiết đo được cả thời gian mở/commit transaction. Muốn đo trọn vòng gọi listener, dùng span module entry hoặc instrumentation bao ngoài lời gọi.
+- **`@ApplicationModuleListener`** ensures the listener is wired to Spring Modulith's async/transactional machinery; `on(...)` runs in the post-commit branch.
+- **`Observation.createNotStarted(...)`** only prepares the observation; **`work.start()`** records the start timestamp. **`work.openScope()`** binds this observation to the current thread context so child calls can see it.
+- **`work.error(ex)`** marks the error and then **rethrows** the exception. If you swallow the error, the registry may assume the listener succeeded and skip the corresponding retry mechanism.
+- **`work.stop()`** in `finally` marks completion even when an exception occurs. Forgetting to stop can lead to missing or inaccurate durations/traces.
+- If Spring Modulith **already creates a module entry span** for the listener, the manual observation above can act as a **child span** measuring `reserveOnce(...)` specifically. Avoid adding `@Observed` or another identical outer wrapper span, or the trace will contain redundant spans representing the same thing.
+- Because `@Transactional(REQUIRES_NEW)` is typically applied via an interceptor wrapping the method body, a span started **inside** `on(...)` will not necessarily capture transaction begin/commit time. To measure the entire listener invocation, rely on the module entry span or outer instrumentation around the call.
 
-Nếu chỉ muốn quan sát thời gian chạy toàn bộ listener và Spring Modulith đã tạo span module entry, bạn **không cần** khởi tạo observation thủ công; nên ưu tiên xem span sẵn có. Chỉ thêm span tùy biến khi có một đoạn nghiệp vụ quan trọng hoặc metric riêng cần tách.
+If you only want to observe the overall runtime of the entire listener and Spring Modulith already creates a module entry span, you **do not need** to create a manual observation; prefer viewing the existing span. Only add custom spans when isolating a critical sub-operation or a distinct metric.
 
-## 7. Quan hệ parent-child và trace context bất đồng bộ
+## 7. Parent-Child Relationships and Asynchronous Trace Context
 
-Span có hai khía cạnh độc lập: **thời gian** (start/end) và **quan hệ nhân quả** (trace/span ID).
+A span has two independent aspects: **timing** (start/end) and **causality** (trace/span IDs).
 
-### Khi context được truyền đúng
+### When Context Is Propagated Properly
 
 ~~~mermaid
 flowchart TB
-    A["HTTP request span<br/>orders / placeOrder"] --> B["Commit transaction<br/>và schedule event"]
-    B -. "Truyền trace context lúc submit" .-> C["Worker thread"]
+    A["HTTP request span<br/>orders / placeOrder"] --> B["Commit transaction<br/>and schedule event"]
+    B -. "Propagate trace context at submit" .-> C["Worker thread"]
     C --> D["Module entry span<br/>inventory listener"]
     D --> E["Custom work span<br/>reserveOnce"]
 ~~~
 
-Nếu executor truyền context từ điểm submit sang worker và tracing vẫn còn parent hợp lệ để tham chiếu, span của listener có thể chia sẻ `traceId` với publisher và có quan hệ parent-child thể hiện đúng nhân quả. Parent span **có thể đã kết thúc** vào lúc listener chạy; điều đó không khiến span con trở thành không hợp lệ.
+If the executor propagates context from submission to the worker and tracing still has a valid parent reference, the listener span can share the publisher's `traceId` and exhibit an accurate causal parent-child relationship. The parent span **may already have finished** by the time the listener runs; that does not make the child span invalid.
 
-Nếu executor **không** truyền context, listener vẫn có thể sinh span, nhưng là **root span của trace khác** hoặc không thấy trace context mong đợi. Khi đó chúng ta mất khả năng nối toàn bộ luồng xử lý qua các module bằng trace đơn lẻ. Việc listener vẫn chạy đúng nghiệp vụ không có nghĩa context đã được bảo toàn.
+If the executor does **not** propagate context, the listener can still produce a span, but as the **root span of a different trace** or without the expected trace context. You then lose the ability to follow the full cross-module flow within a single trace. The fact that the listener still runs its business logic correctly does not mean context was preserved.
 
-### Khi sự kiện được xử lý lại sau restart
+### When an Event Is Reprocessed After Restart
 
-Một retry hoặc re-publication nhiều phút sau không còn context gốc trong `ThreadLocal`. Event Publication Registry quản lý **độ bền và trạng thái xử lý** của publication, không tự bảo đảm truyền lại toàn bộ distributed trace context sau restart. Để nối sự kiện với request gốc, cân nhắc:
+A retry or re-publication minutes later no longer has the original `ThreadLocal` context. The Event Publication Registry manages **durability and processing state** of publications, and does not automatically guarantee restoring the full distributed trace context after a restart. To link the event back to the original request, consider:
 
-- Lưu một **correlation ID**/event ID ổn định vào metadata nghiệp vụ (được phép ghi log có kiểm soát).
-- Dùng một trace mới cho mỗi lần thử và gắn quan hệ liên quan bằng ID hoặc span link nếu tracing stack hỗ trợ và dữ liệu context được lưu một cách có chủ đích.
-- Không tái sử dụng một span đang mở từ request cũ hoặc kéo dài span qua thời gian tồn đọng nhiều giờ.
+- Storing a stable **correlation ID**/event ID in business metadata (logged under proper controls).
+- Starting a new trace per attempt and linking related executions via IDs or span links if your tracing stack supports them and context data is intentionally persisted.
+- Never reusing an open span from an old request or keeping a span open across hours of backlog.
 
-**Trace context và business correlation là hai loại dữ liệu khác nhau.** Correlation cho phép tìm mọi lần thử của cùng sự kiện dù chúng thuộc nhiều trace. Khi xử lý lại, idempotency tại service đích mới bảo đảm không giữ hàng hai lần.
+**Trace context and business correlation are two different kinds of data.** Correlation lets you find all attempts for the same event even across multiple traces. During reprocessing, idempotency at the target service is what prevents reserving stock twice.
 
-## 8. Span listener chưa đo được những gì?
+## 8. What Does a Listener Span Not Measure?
 
-Có nhiều mục tiêu vận hành; mỗi mục tiêu cần phép đo phù hợp.
+There are multiple operational goals; each requires the right measurement.
 
-| Cần biết | Nguồn/đo lường đề xuất | Tránh hiểu nhầm |
+| Question | Recommended Source / Measurement | Misconception to Avoid |
 | --- | --- | --- |
-| Một listener xử lý mất bao lâu | Module entry span hoặc custom Observation bao quanh xử lý | Không cộng thời gian chờ executor vào thời gian CPU/nghiệp vụ |
-| Sự kiện bị chậm đến mức nào | Duration từ event `occurredAt` đến lúc bắt đầu; metric riêng cho queue khi có mốc submit | Event-to-listener lag gồm cả thời gian trước commit |
-| Bao nhiêu sự kiện đã được phát | `module.events.published` và metric sự kiện tương ứng | Counter không xác nhận listener thành công |
-| Một publication đã hoàn tất chưa | Event Publication Registry / trạng thái publication | Đã publish chưa có nghĩa đã hoàn tất |
-| Module nào phụ thuộc nhau | Tài liệu module graph, `/actuator/modulith` | Quan hệ kiến trúc không cho biết latency thực tế |
-| Một lần xử lý lỗi vì sao | Span lỗi + log có correlation ID + trạng thái publication | HTTP request thành công không bảo đảm async listener thành công |
+| How long does a listener take to process? | Module entry span or custom `Observation` around processing | Do not add executor wait time into business/CPU execution time |
+| How delayed is the event? | Duration from event `occurredAt` to start; dedicated queue metric when submission time is captured | Event-to-listener lag includes pre-commit duration |
+| How many events were published? | `module.events.published` and corresponding event metrics | A counter does not confirm listener success |
+| Has a publication completed? | Event Publication Registry / publication status | Published does not mean completed |
+| Which modules depend on which? | Module graph documentation, `/actuator/modulith` | Architectural relationships do not reveal runtime latency |
+| Why did an attempt fail? | Error span + logs with correlation ID + publication status | A successful HTTP request does not guarantee the async listener succeeded |
 
-**Lưu ý cardinality:** đưa `module.identifier`, tên listener, loại event vào tags hữu hạn là hợp lý; không đưa `orderId`, `customerId`, UUID hoặc trace ID vào **low-cardinality metric tag**. Các ID đó nên xuất hiện trong log/audit hoặc trace metadata được kiểm soát theo chính sách.
+**Cardinality note:** putting `module.identifier`, listener name, and event type into bounded tags is appropriate; never put `orderId`, `customerId`, UUIDs, or trace IDs into **low-cardinality metric tags**. Those IDs belong in logs/audits or policy-controlled trace metadata.
 
-## 9. Kiểm thử thời điểm bắt đầu và kết thúc span
+## 9. Testing Span Start and End Timing
 
-Chuẩn bị một môi trường thử nghiệm với tracer/exporter quan sát được (hoặc registry/collector in-memory) và một listener có thể giả lập trì hoãn. Nên kiểm tra hành vi observable ở cấp tích hợp, thay vì kiểm tra nội bộ cài đặt interceptor của framework.
+Set up a test environment with an observable tracer/exporter (or an in-memory registry/collector) and a listener that can simulate delays. Test observable behavior at the integration level rather than asserting on internal framework interceptor classes.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Gửi sự kiện và transaction commit thành công | Listener bắt đầu sau commit; span listener bắt đầu khi method/đoạn work chạy và kết thúc sau khi work xong |
-| Transaction bị rollback | Listener `AFTER_COMMIT` không chạy; không có span của một lần xử lý listener vốn không diễn ra |
-| Executor chờ lâu nhưng work rất nhanh | Event-to-listener lag lớn, listener execution span ngắn |
-| Cố ý ngủ trong `reserveOnce(...)` | Duration của custom work span tăng tương ứng |
-| Listener ném exception | Span được đánh dấu lỗi và kết thúc; publication không bị đánh dấu thành công |
-| Bật context propagation | Span listener có trace context liên quan tới publisher khi task được submit trong context thích hợp |
-| Tắt context propagation trong môi trường thử nghiệm | Có thể mất quan hệ trace ở worker; kết quả này phụ thuộc instrumentation khác đang bật |
-| Resubmit sau lỗi hoặc restart | Có span mới cho lần thử mới và correlation ID giúp nối các lần thử |
-| Module entry span đã được instrument | Tránh tạo thêm span toàn listener có cùng mục đích; kiểm tra `module.invocation-type` và `module.identifier` |
+| Publish event and transaction commits | Listener starts after commit; listener span starts when method/work executes and ends after work completes |
+| Transaction rolls back | `AFTER_COMMIT` listener does not run; no span exists for a listener execution that never happened |
+| Executor waits a long time while work is fast | Large event-to-listener lag, short listener execution span |
+| Intentional sleep inside `reserveOnce(...)` | Custom work span duration increases accordingly |
+| Listener throws an exception | Span is marked with error and ended; publication is not marked completed |
+| Context propagation enabled | Listener span carries trace context linked to the publisher when submitted in an active context |
+| Context propagation disabled in test | Trace linkage on the worker may be lost; exact outcome depends on other active instrumentation |
+| Resubmit after failure or restart | A new span exists for the new attempt, and correlation ID ties attempts together |
+| Module entry span already instrumented | Avoid creating another full-listener span with the same purpose; verify `module.invocation-type` and `module.identifier` |
 
-Một phép thử quan trọng cho **ranh giới thời gian**:
+An important test for **timing boundaries**:
 
-1. Cho thread pool chỉ có một worker và tạm giữ worker bằng công việc giả lập, khiến event thứ hai phải xếp hàng.
-2. Phát event thứ hai, commit và đo `event-to-listener lag`.
-3. Nhả worker, đo khoảng bắt đầu đến kết thúc của listener thứ hai.
-4. Xác nhận **lag tăng mạnh** do chờ, còn **listener execution duration** chỉ phản ánh công việc thật.
+1. Limit the thread pool to a single worker and temporarily occupy it with a dummy task so the second event queues up.
+2. Publish the second event, commit, and measure `event-to-listener lag`.
+3. Release the worker and measure the start-to-end duration of the second listener.
+4. Verify that **lag increases significantly** due to queuing, while **listener execution duration** reflects only the actual work.
 
-Đừng dùng chỉ `Thread.sleep` trong listener để giả lập queue delay: ngủ trong listener sẽ kéo dài **execution span**, làm sai mục tiêu phép thử. Chỉ sử dụng cấu hình pool bị giới hạn tại môi trường test.
+Do not merely use `Thread.sleep` inside the listener to simulate queue delay: sleeping inside the listener lengthens the **execution span**, defeating the test's purpose. Use a constrained pool configuration in the test environment instead.
 
-### Gợi ý kiểm tra trace thực tế
+### Tips for Inspecting Live Traces
 
-Trong Zipkin/Grafana/Tempo hoặc backend tương ứng:
+In Zipkin/Grafana/Tempo or your trace backend:
 
-- Tra trace theo `traceId` từ request hoặc correlation ID lưu ở log.
-- Xem mốc timestamp bắt đầu của span `inventory` so với thời điểm commit/submit task từ log.
-- Lọc tag `module.invocation-type=event listener` nếu đang dùng module entry span.
-- Quan sát thứ tự span và các khoảng trống trên timeline; lưu ý trace exporter/sampler có thể không thu tất cả span.
-- Khi không thấy listener span, kiểm tra sampling, cấu hình exporter, registration của listener, executor và phạm vi instrumentation trước khi kết luận listener không chạy.
+- Look up traces by `traceId` from the request or by correlation ID saved in logs.
+- Compare the start timestamp of the `inventory` span against the commit/task-submit timestamps in logs.
+- Filter by `module.invocation-type=event listener` if using module entry spans.
+- Inspect span ordering and gaps on the timeline; note that trace exporters/samplers may not collect every span.
+- When a listener span is missing, check sampling, exporter setup, listener registration, the executor, and instrumentation scope before concluding the listener did not run.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-**Tạo span lúc `publishEvent()` và giữ mở đến khi async listener hoàn tất.** Span sẽ gộp transaction, queue và nghiệp vụ; khó phân tích độ trễ. Nếu muốn đo toàn bộ pipeline, định nghĩa thêm metric hoặc span riêng với tên thể hiện chính xác phạm vi đó.
+**Creating a span at `publishEvent()` and keeping it open until the async listener finishes.** The span conflates transaction, queue, and business logic, making latency hard to analyze. If you want to measure the whole pipeline, define a separate metric or span whose name accurately reflects that scope.
 
-**Bắt đầu span trên thread publisher rồi stop ở thread listener.** Scope và context gắn với thread; việc truyền đối tượng span/scope tùy tiện qua thread dễ tạo sai quan hệ hoặc lỗi resource lifecycle. Hãy truyền trace context bằng cơ chế context propagation, sau đó bắt đầu span tương ứng trong luồng xử lý của listener.
+**Starting a span on the publisher thread and stopping it on the listener thread.** Scopes and contexts are thread-bound; passing span/scope objects arbitrarily across threads easily corrupts relationships or breaks resource lifecycles. Propagate trace context via context propagation, then start the appropriate span on the listener's execution path.
 
-**Chỉ truyền MDC bằng tay.** Sao chép một chuỗi `traceId` cho log không tự tạo quan hệ span và không thay thế `Observation`/Micrometer context propagation. Dùng cơ chế dành cho tracing.
+**Manually propagating only MDC.** Copying a `traceId` string for logs does not create span relationships or replace `Observation`/Micrometer context propagation. Use the mechanism designed for tracing.
 
-**Tạo trùng span do cả Modulith, `@Observed` và manual Observation cùng đo một method.** Trace có thể có nhiều cấp trùng tên/duration. Xác định rõ: module entry để xem ranh giới module; span thủ công chỉ cho tác vụ con cần quan sát.
+**Creating duplicate spans because Modulith, `@Observed`, and manual `Observation` all wrap the same method.** Traces end up with multiple nested levels sharing names/durations. Define clear roles: module entry for module boundaries; manual spans only for sub-tasks that need focused measurement.
 
-**Coi trace là cơ chế bảo đảm giao sự kiện.** Trace giúp thấy những lần xử lý đã được instrument; Event Publication Registry và cơ chế retry mới phục vụ độ bền, còn idempotency phục vụ tính đúng khi xử lý lại.
+**Treating traces as an event delivery guarantee.** Traces show executions that were instrumented; the Event Publication Registry and retry mechanisms provide durability, while idempotency ensures correctness on redelivery.
 
-**Bỏ qua version và các bean thực tế.** Cơ chế `@Async` phụ thuộc executor do Spring chọn; các dependency tracing và annotation instrumentation còn tùy phiên bản. Khi cấu hình không có hiệu lực, kiểm tra bean được inject/được chọn và phiên bản thư viện của dự án.
+**Ignoring actual versions and wired beans.** `@Async` relies on the executor Spring selects; tracing dependencies and annotation instrumentation vary by version. When configuration has no effect, check which beans are injected/selected and verify project library versions.
 
-## Câu hỏi tự đánh giá
+## Self-Check Questions
 
-1. Nếu một event được tạo tại `t0`, commit tại `t1` và listener bắt đầu tại `t3`, nên dùng mốc nào để đo chính xác thời gian xử lý của listener? Vì sao?
-2. Vì sao `@ApplicationModuleListener` khác `@EventListener` đồng bộ về transaction và thread?
-3. Nếu có listener span nhưng trace ID khác trace publisher, bạn sẽ kiểm tra lớp nào trước?
-4. Khi nào việc tự tạo `Observation` ngay trong listener sẽ tạo thông tin có ích, và khi nào nó chỉ tạo span trùng?
-5. Vì sao metric `module.events.published` không thể dùng làm số lượng event đã xử lý thành công?
-6. Sau restart, làm cách nào liên hệ trace mới của một lần retry với nghiệp vụ ban đầu?
-7. Làm sao thử nghiệm để tách thời gian chờ executor ra khỏi thời gian thực thi listener?
+1. If an event is created at `t0`, commits at `t1`, and the listener starts at `t3`, which timestamp should be used to accurately measure listener processing duration? Why?
+2. Why does `@ApplicationModuleListener` differ from a synchronous `@EventListener` in transaction and thread behavior?
+3. If a listener span exists but has a different trace ID from the publisher trace, which layer would you inspect first?
+4. When does creating a manual `Observation` inside a listener add useful information, and when does it just create a duplicate span?
+5. Why can't the `module.events.published` metric be used as the count of successfully processed events?
+6. After a restart, how can you link a retry attempt's new trace back to the original business operation?
+7. How would you design a test that isolates executor wait time from listener execution time?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): semantics của `@ApplicationModuleListener`, transaction và Event Publication Registry.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Modulith actuator, module entry spans và event metrics.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing, context propagation qua `@Async`.
-- [Spring Framework — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): giới hạn instrumentation mặc định của Spring events.
-- [Micrometer Tracing — Configuring](https://docs.micrometer.io/tracing/reference/configuring.html): mối quan hệ giữa Observation, Tracing và context propagation.
-
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): semantics of `@ApplicationModuleListener`, transactions, and the Event Publication Registry.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Modulith actuator, module entry spans, and event metrics.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing, and context propagation over `@Async`.
+- [Spring Framework — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): default instrumentation limits of Spring events.
+- [Micrometer Tracing — Configuring](https://docs.micrometer.io/tracing/reference/configuring.html): relationship between Observation, Tracing, and context propagation.

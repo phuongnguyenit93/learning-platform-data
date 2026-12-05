@@ -1,38 +1,38 @@
-# Module sở hữu dữ liệu
+# Module Data Ownership
 
-## 1. Quyền sở hữu dữ liệu là gì trong modular monolith?
+## 1. What is data ownership in a modular monolith?
 
-Trong một **modular monolith**, nhiều module nghiệp vụ cùng chạy trong một ứng dụng và thường cùng sử dụng một cơ sở dữ liệu vật lý. Tuy nhiên, việc dùng chung kết nối database **không có nghĩa là mọi module đều có quyền đọc, ghi hoặc tùy ý sửa cấu trúc mọi bảng**. Kiến trúc module hiệu quả đòi hỏi phân định rõ **module nào sở hữu dữ liệu nào**.
+In a **modular monolith**, multiple business modules run inside one application and typically share a single physical database. However, sharing a database connection **does not mean every module has the right to read, write, or arbitrarily alter the schema of every table**. An effective modular architecture requires clearly defining **which module owns which data**.
 
-**Module sở hữu dữ liệu (data ownership)** nghĩa là một module chịu trách nhiệm về vòng đời, quy tắc nghiệp vụ và tính đúng đắn của một tập thông tin. Với dữ liệu mà nó sở hữu, module quyết định:
+**Module data ownership** means a single module is responsible for the lifecycle, business rules, and correctness of a specific set of information. For the data it owns, that module decides:
 
-- Cấu trúc lưu trữ (entity, bảng, quan hệ, chỉ mục và cách migration).
-- Điều kiện để dữ liệu được tạo, sửa, chuyển trạng thái hoặc xóa.
-- API nào cho phép module khác yêu cầu thao tác hoặc lấy thông tin.
-- Sự kiện nghiệp vụ nào được phát ra khi trạng thái quan trọng thay đổi.
-- Cách kiểm thử, quan sát và khôi phục dữ liệu sau khi có lỗi.
+- Storage structure (entities, tables, relationships, indexes, and migrations).
+- Rules under which data can be created, updated, transitioned, or deleted.
+- Which APIs allow other modules to request operations or retrieve data.
+- Which business events are emitted when significant states change.
+- How data is tested, observed, and recovered after errors.
 
-Ví dụ trong hệ thống thương mại điện tử:
+Example in an e-commerce system:
 
-| Module | Dữ liệu thuộc quyền sở hữu | Quy tắc chính |
+| Module | Data under ownership | Key rules |
 | --- | --- | --- |
-| `orders` | Đơn hàng, dòng hàng, trạng thái đơn | Khi nào được đặt, xác nhận, hủy đơn |
-| `inventory` | Số lượng tồn, các lượt giữ hàng | Không giữ vượt số lượng có thể bán |
-| `payments` | Giao dịch, trạng thái thu tiền | Không ghi nhận thu tiền thành công hai lần |
-| `loyalty` | Sổ cộng/trừ điểm và số dư điểm | Cộng điểm đúng điều kiện, chống cộng trùng |
-| `notifications` | Trạng thái gửi thông báo | Gửi đúng người, ghi nhận và xử lý lỗi gửi |
+| `orders` | Orders, line items, order status | When an order may be placed, confirmed, or canceled |
+| `inventory` | Stock quantities, stock reservations | Never reserve more than sellable quantity |
+| `payments` | Transactions, payment capture state | Never record a successful capture twice |
+| `loyalty` | Point credit/debit ledger and point balances | Credit points under valid conditions; prevent duplicate credits |
+| `notifications` | Notification delivery states | Send to the right recipient; record and handle delivery failures |
 
-`orders` có thể biết mã giao dịch hoặc trạng thái thanh toán đã được công bố, nhưng **không sở hữu** bản ghi giao dịch của `payments`. Tương tự, `loyalty` có thể nhận sự kiện đơn đã thanh toán, nhưng không được tự cập nhật bảng đơn hàng để đánh dấu đã trả tiền.
+`orders` may know a transaction ID or published payment status, yet it **does not own** `payments`' transaction records. Likewise, `loyalty` may receive an order-paid event, yet must never directly update the orders table to mark an order as paid.
 
-Sau bài này, bạn cần phân biệt được **sở hữu dữ liệu** với **vị trí lưu dữ liệu**, nhận diện phụ thuộc xuyên ranh giới module, thiết kế API và application event cho các nhu cầu tích hợp, đồng thời xác định cách bảo đảm tính nhất quán khi listener xử lý sau commit.
+After this lesson, you should be able to distinguish **data ownership** from **where data is stored**, identify cross-module boundary violations, design APIs and application events for integration needs, and determine how to preserve consistency when listeners run after commit.
 
-## 2. Sở hữu logic khác với sở hữu database vật lý
+## 2. Logical ownership differs from physical database ownership
 
-Một ứng dụng Spring Modulith có thể dùng **một PostgreSQL instance, một database và thậm chí cùng một schema** trong khi vẫn thực thi quyền sở hữu dữ liệu ở cấp module. Ngược lại, việc đặt mỗi module ở một schema riêng chưa đủ chứng minh có ranh giới tốt nếu code vẫn tùy ý truy cập dữ liệu của nhau.
+A Spring Modulith application can use **a single PostgreSQL instance, a single database, and even the same schema** while still enforcing data ownership at the module level. Conversely, putting each module in its own schema does not guarantee sound boundaries if code still accesses another module's data arbitrarily.
 
 ~~~mermaid
 flowchart TB
-    subgraph APP["Một Spring Boot application"]
+    subgraph APP["Single Spring Boot application"]
         subgraph ORDER["Module orders"]
             OS["OrderService"] --> OR["OrderRepository"]
         end
@@ -43,7 +43,7 @@ flowchart TB
             LS["LoyaltyService"] --> LR["RewardRepository"]
         end
     end
-    subgraph DB["Một cơ sở dữ liệu vật lý"]
+    subgraph DB["Single physical database"]
         OT[("orders_*")]
         PT[("payments_*")]
         LT[("loyalty_*")]
@@ -53,25 +53,25 @@ flowchart TB
     LR --> LT
 ~~~
 
-Trong sơ đồ, các mũi tên từ repository đến bảng thể hiện **quyền ghi chính**. Database dùng chung đem lại sự thuận tiện về vận hành, migration và transaction cục bộ, nhưng trách nhiệm giữ đúng ranh giới thuộc về mã nguồn, review và các phép kiểm thử cấu trúc.
+In the diagram, arrows from repositories to tables denote **primary write ownership**. A shared database brings convenience in operations, migrations, and local transactions, while enforcing boundaries rests on source code, code reviews, and structural tests.
 
-Có thể áp dụng nhiều mức cô lập:
+Multiple levels of isolation can be applied:
 
-1. **Cấp mã nguồn:** `orders` chỉ khai báo repository và thực thể cho dữ liệu đơn hàng; các module khác truy cập qua API công khai.
-2. **Cấp schema:** dùng schema riêng theo module, ví dụ `orders.*`, `payments.*`. Cách này làm trách nhiệm sở hữu dễ nhìn hơn.
-3. **Cấp quyền database:** tùy chính sách và khả năng triển khai, có thể hạn chế quyền truy cập của từng thành phần; trong một ứng dụng sử dụng chung một database user, mức này thường chưa tạo ra rào chắn thực sự giữa các module.
+1. **Source-code level:** `orders` exclusively declares repositories and entities for order data; other modules interact through public APIs.
+2. **Schema level:** use per-module schemas, such as `orders.*` and `payments.*`. This makes ownership boundaries more visible.
+3. **Database-privilege level:** depending on policies and deployment capabilities, restrict permissions per component; in an application sharing one database user, this level usually does not create real barriers between modules.
 
-Các cấp này có thể kết hợp, nhưng **không bắt buộc phải tách database** để gọi ứng dụng là modular monolith. Điều quan trọng là module sở hữu kiểm soát các thao tác thay đổi dữ liệu và định nghĩa hợp đồng cho module còn lại.
+These levels can be combined, yet **splitting databases is not mandatory** for an application to be a modular monolith. What matters is that the owning module controls data-mutating operations and defines contracts for the rest of the system.
 
-## 3. Vì sao truy cập trực tiếp vào dữ liệu module khác gây hại?
+## 3. Why is direct access to another module's data harmful?
 
-Giả sử `loyalty` cần cộng điểm khi đơn hàng đã được thanh toán. Một triển khai không phù hợp là tự đọc bảng đơn hàng qua repository của `orders` rồi tự chỉnh sửa trạng thái liên quan:
+Suppose `loyalty` needs to award points once an order is paid. An inappropriate implementation reads the orders table directly via `orders`' repository and inspects or alters related state:
 
 ~~~java
-// Minh họa anti-pattern trong module loyalty
+// Anti-pattern illustration inside the loyalty module
 @Service
 class LoyaltyService {
-    private final OrderRepository orders;  // Repository nội bộ của orders
+    private final OrderRepository orders;  // Internal repository of orders
     private final RewardRepository rewards;
 
     void grantPoints(UUID orderId) {
@@ -83,63 +83,63 @@ class LoyaltyService {
 }
 ~~~
 
-Đoạn mã tạo ra các vấn đề:
+This snippet creates several problems:
 
-- **Phụ thuộc vào mô hình nội bộ:** đổi tên field, đổi mapping ORM hay chia bảng của `orders` có thể làm `loyalty` hỏng, dù hợp đồng nghiệp vụ không đổi.
-- **Lách quy tắc nghiệp vụ:** module khác có thể chỉnh entity/repository mà không đi qua điều kiện kiểm tra trong service sở hữu.
-- **Khó xác định trách nhiệm:** khi dữ liệu sai, không rõ module nào là nguồn gây ra thay đổi.
-- **Phụ thuộc vào transaction và persistence context:** truy cập lazy property, transaction đang mở hay cách khóa dữ liệu của module khác có thể gây lỗi khó dự đoán.
-- **Khó tách module về sau:** một module đã phụ thuộc vào bảng và entity nội bộ của module kia rất khó triển khai hay kiểm thử độc lập.
+- **Coupling to internal models:** renaming fields, changing ORM mappings, or splitting tables in `orders` can break `loyalty`, even when the business contract has not changed.
+- **Bypassing business rules:** other modules can manipulate entities/repositories without passing through validation checks in the owning service.
+- **Unclear accountability:** when data becomes corrupted, it is unclear which module caused the change.
+- **Coupling to transactions and persistence contexts:** accessing lazy properties, open transactions, or another module's locking behavior can trigger unpredictable bugs.
+- **Hard to extract modules later:** a module tied to another module's internal tables and entities is very difficult to deploy or test independently.
 
-Truy vấn SQL liên bảng trực tiếp cũng có thể gây ràng buộc tương tự, kể cả khi không import một Java repository nào. Vì vậy, **kiểm thử dependency của Spring Modulith là cần thiết nhưng chưa đủ**: các truy vấn SQL, câu lệnh native, truy cập dùng chung `JdbcTemplate` và công cụ báo cáo cũng cần được xem xét.
+Direct cross-table SQL queries can introduce the exact same coupling, even without importing any Java repository. Therefore, **Spring Modulith dependency checks are necessary but not sufficient**: SQL queries, native statements, shared `JdbcTemplate` usage, and reporting tools must also be reviewed.
 
-Không phải mọi quan hệ khóa ngoại giữa các bảng thuộc nhiều module đều bị cấm trong mọi hệ thống. Tuy nhiên, một khóa ngoại hay cascade xuyên module có thể khiến quá trình thay đổi schema và vòng đời dữ liệu bị ràng buộc chặt. Đó là **quyết định kiến trúc cần chủ động đánh giá**, đặc biệt nếu muốn tăng mức độc lập của các module trong tương lai.
+Not all foreign-key relationships across tables belonging to different modules are forbidden in every system. However, cross-module foreign keys or cascades can tightly couple schema evolution and data lifecycles. That is an **architectural decision to evaluate deliberately**, especially if you want greater module independence in the future.
 
-## 4. Tổ chức ranh giới dữ liệu bằng package Spring Modulith
+## 4. Organizing data boundaries with Spring Modulith packages
 
-Spring Modulith thường khám phá application module từ các package trực tiếp dưới package gốc của ứng dụng. Public API của module có thể đặt ở package gốc; các chi tiết implementation nằm trong package nội bộ hoặc package không được xuất ra như API.
+Spring Modulith typically discovers application modules from direct subpackages under the application's root package. A module's public API can live in its root package; implementation details belong in an internal package or packages not exposed as API.
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── orders/
-│   ├── OrderPaid.java                  # Event công khai
-│   ├── OrderLookup.java                # API tra cứu công khai
-│   ├── OrderSummary.java               # DTO công khai
+│   ├── OrderPaid.java                  # Public event
+│   ├── OrderLookup.java                # Public lookup API
+│   ├── OrderSummary.java               # Public DTO
 │   └── internal/
-│       ├── OrderEntity.java            # Mô hình persistence riêng
-│       ├── OrderRepository.java        # Repository riêng
-│       └── OrderService.java           # Thay đổi trạng thái đơn
+│       ├── OrderEntity.java            # Private persistence model
+│       ├── OrderRepository.java        # Private repository
+│       └── OrderService.java           # Mutates order status
 ├── payments/
-│   ├── PaymentConfirmed.java           # Event thuộc payments
+│   ├── PaymentConfirmed.java           # Event owned by payments
 │   └── internal/
 │       ├── PaymentEntity.java
 │       └── PaymentRepository.java
 └── loyalty/
     └── internal/
-        ├── RewardCreditEntity.java     # Dữ liệu điểm thuộc loyalty
+        ├── RewardCreditEntity.java     # Points data owned by loyalty
         ├── RewardRepository.java
         └── LoyaltyOrderPaidListener.java
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `orders.internal.OrderRepository` không phải API cho các module khác.
-- `orders.OrderLookup` và `orders.OrderSummary` cho phép truy vấn thông tin đơn hàng được công bố mà không lộ entity.
-- `orders.OrderPaid` là hợp đồng event mà `loyalty` có thể tiêu thụ.
-- `loyalty` chỉ ghi các bảng `loyalty` sở hữu, chẳng hạn `reward_credit` và `reward_balance`.
+- `orders.internal.OrderRepository` is not an API for other modules.
+- `orders.OrderLookup` and `orders.OrderSummary` allow querying exposed order details without revealing the entity.
+- `orders.OrderPaid` is an event contract that `loyalty` can consume.
+- `loyalty` writes only to tables owned by `loyalty`, such as `reward_credit` and `reward_balance`.
 
-Với API lớn, Spring Modulith hỗ trợ mô tả các *named interface* để công khai một phần package rõ ràng hơn. Dù tổ chức theo cách nào, nguyên tắc vẫn là **module sử dụng chỉ phụ thuộc vào hợp đồng mà module sở hữu chủ động công bố**.
+For larger APIs, Spring Modulith supports *named interfaces* to expose parts of packages more explicitly. Regardless of layout, the rule remains: **consuming modules depend only on contracts intentionally exposed by the owning module**.
 
-Hãy tránh trả về trực tiếp `OrderEntity` từ public API: đối tượng JPA thường mang theo mapping, trạng thái managed/detached, lazy loading và chi tiết persistence không nên trở thành hợp đồng liên module.
+Avoid returning `OrderEntity` directly from a public API: JPA objects often carry mappings, managed/detached states, lazy loading, and persistence details that should never become inter-module contracts.
 
-## 5. Hai cách hợp lệ để module khác lấy dữ liệu
+## 5. Two valid ways for other modules to obtain data
 
-Module `loyalty` có thể cần biết giá trị đơn hàng; `reporting` cần thống kê đơn theo ngày. Không có một cơ chế nào phù hợp với mọi trường hợp. Lựa chọn chủ yếu phụ thuộc vào **yêu cầu về thời điểm và tính nhất quán của thông tin**.
+The `loyalty` module may need the order total; `reporting` needs daily order statistics. No single mechanism fits every situation. The choice mainly depends on **timing and data consistency requirements**.
 
-### 5.1. Gọi API công khai của module sở hữu khi cần kết quả hiện tại
+### 5.1. Call the owning module's public API when current results are required
 
-`orders` có thể cung cấp API chỉ đọc. Hai kiểu `public` sau được đặt trong **hai file Java riêng** cùng package:
+`orders` can expose a read-only API. The following two `public` types reside in **two separate Java files** in the same package:
 
 ~~~java
 package com.example.shop.orders;
@@ -159,13 +159,13 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Implementation trong `orders.internal` sử dụng `OrderRepository` để ánh xạ entity thành DTO. Module khác chỉ phụ thuộc `OrderLookup` và `OrderSummary`.
+The implementation in `orders.internal` uses `OrderRepository` to map the entity into a DTO. Other modules depend only on `OrderLookup` and `OrderSummary`.
 
-Lợi thế là bên gọi nhận phản hồi trực tiếp và có thể xử lý lỗi ngay trong request. Đổi lại, bên gọi **phụ thuộc vào sự sẵn sàng và thời gian xử lý API**; gọi lặp lại nhiều lần có thể tăng độ trễ và tạo chỗ thắt hiệu năng. Nếu hành vi thay đổi trạng thái cần đồng bộ, module sở hữu nên cung cấp một API command có kiểm tra điều kiện nghiệp vụ và trả kết quả thích hợp, thay vì cho sửa entity từ bên ngoài.
+The benefit is that callers receive a direct response and can handle errors within the request. Conversely, callers **depend on the API's availability and response time**; repeated calls can add latency and create bottlenecks. If state-changing behavior must be synchronous, the owning module should provide a command API that validates business rules and returns an appropriate result, instead of letting external code mutate entities.
 
-### 5.2. Nhận event và giữ bản sao đọc cục bộ khi chấp nhận cập nhật trễ
+### 5.2. Consume events and keep a local read copy when eventual updates are acceptable
 
-Module `reporting` có thể nghe `OrderPaid` và lưu một bản ghi chỉ phục vụ mục đích báo cáo. `reporting` **sở hữu bảng projection của chính mình**, dù thông tin được dẫn xuất từ event của `orders`.
+The `reporting` module can listen to `OrderPaid` and store a record solely for reporting purposes. `reporting` **owns its own projection table**, even though the information derives from `orders` events.
 
 ~~~mermaid
 sequenceDiagram
@@ -173,31 +173,31 @@ sequenceDiagram
     participant D as Database
     participant E as Event bus
     participant R as reporting
-    O->>D: Xác nhận trạng thái thanh toán
+    O->>D: Confirm payment status
     O->>E: publish(OrderPaid)
-    O->>D: Commit transaction orders
-    E-->>R: Giao event sau commit
-    R->>D: Ghi order_report_projection
-    Note over O,R: Projection có thể cập nhật muộn hơn dữ liệu gốc
+    O->>D: Commit orders transaction
+    E-->>R: Deliver event post-commit
+    R->>D: Write order_report_projection
+    Note over O,R: Projection may lag behind source data
 ~~~
 
-Đây là dạng **event-driven projection**: module nguồn là nơi quyết định sự thật nghiệp vụ; module nhận xây dựng góc nhìn phù hợp với nhu cầu của mình. Phải chấp nhận độ trễ và có cách xử lý sự kiện bị lặp, đến muộn hoặc không đúng thứ tự.
+This is an **event-driven projection**: the source module decides the business truth; the receiving module builds a view tailored to its own needs. You must accept latency and handle duplicated, late, or out-of-order events.
 
-| Nhu cầu | Cách phối hợp thường phù hợp | Lý do |
+| Need | Typically suitable coordination | Reason |
 | --- | --- | --- |
-| Kiểm tra điều kiện bắt buộc trước khi xác nhận đơn | Gọi API đồng bộ của module có thẩm quyền | Cần kết quả ngay để quyết định commit hay từ chối |
-| Hiển thị thông tin đơn mới nhất trong trang quản trị | API truy vấn của `orders` | Cần nguồn sự thật hiện hành |
-| Gửi thông báo sau khi thanh toán | Application event sau commit | Không cần chặn luồng thanh toán vì email |
-| Tổng hợp doanh thu theo ngày | Event + projection trong `reporting` | Có thể tối ưu đọc và chấp nhận cập nhật trễ |
-| Đồng bộ điểm thưởng | Event + dữ liệu riêng và chống trùng | Module `loyalty` tự quản lý vòng đời điểm |
+| Check mandatory preconditions before confirming an order | Synchronous call to authoritative module's API | Needs an immediate answer to decide commit or reject |
+| Display latest order details on an admin screen | Query API on `orders` | Needs the current source of truth |
+| Send notification after payment | Post-commit application event | No need to block the payment flow for email |
+| Aggregate daily revenue | Events + projection in `reporting` | Optimizes reads and tolerates slight update lag |
+| Sync loyalty points | Events + private data with deduplication | `loyalty` manages the points lifecycle itself |
 
-**Quyền sở hữu bản sao dữ liệu không đồng nghĩa quyền sửa nguồn.** `reporting` có thể cập nhật projection riêng, nhưng không trở thành module sở hữu trạng thái đơn hàng. Khi định nghĩa hợp đồng, cần ghi rõ dữ liệu nào là nguồn chuẩn (*source of truth*), dữ liệu nào là bản sao phục vụ đọc.
+**Owning a data copy does not mean having permission to edit the source.** `reporting` can update its own projection, yet it does not become the owner of order status. When defining contracts, clearly document which data is the *source of truth* and which data is a read replica.
 
-## 6. Ví dụ end-to-end: orders phát event, loyalty sở hữu sổ điểm
+## 6. End-to-end example: orders emits event, loyalty owns the points ledger
 
-Giả sử một đơn đã được thanh toán thành công sẽ cộng 10 điểm cho khách hàng. `orders` sở hữu trạng thái đơn hàng; `loyalty` sở hữu sổ ghi điểm. Sau commit thanh toán, `loyalty` có thể nhận event và ghi điểm trong transaction của chính mình.
+Suppose a successfully paid order awards 10 points to the customer. `orders` owns order status; `loyalty` owns the points ledger. After payment commits, `loyalty` can receive the event and record points in its own transaction.
 
-### 6.1. Định nghĩa event công khai
+### 6.1. Define the public event
 
 ~~~java
 package com.example.shop.orders;
@@ -213,9 +213,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Event mang **giá trị bất biến** và đủ thông tin để listener xử lý, không chứa `OrderEntity` hay `OrderRepository`. `eventId` giúp theo dõi từng lần phát sự kiện; `orderId` là khóa nghiệp vụ để bảo đảm một đơn chỉ được cộng điểm đúng chính sách. Nếu một đơn có thể thanh toán nhiều lần từng phần, khóa chống trùng và tên sự kiện phải phản ánh đúng mô hình đó, không mặc định `orderId` luôn là duy nhất.
+The event carries **immutable values** and enough data for listeners to process, without containing `OrderEntity` or `OrderRepository`. `eventId` tracks each event emission; `orderId` acts as the business key ensuring an order earns points only once per policy. If an order can accept multiple partial payments, deduplication keys and event names must reflect that model rather than assuming `orderId` is always unique.
 
-### 6.2. Module sở hữu cập nhật trạng thái rồi publish
+### 6.2. Owning module updates state and publishes
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -246,9 +246,9 @@ public class OrderPaymentService {
     public void recordPayment(UUID orderId) {
         OrderEntity order = orders.findById(orderId).orElseThrow();
         if (order.isPaid()) {
-            return; // Không phát lại khi ghi nhận trạng thái đã thanh toán
+            return; // Do not republish when already recorded as paid
         }
-        order.markPaid(); // Chỉ orders được đổi trạng thái của đơn
+        order.markPaid(); // Only orders may change order state
         publisher.publishEvent(new OrderPaid(
                 UUID.randomUUID(), order.getId(),
                 order.getCustomerId(), Instant.now(clock)));
@@ -256,9 +256,9 @@ public class OrderPaymentService {
 }
 ~~~
 
-Đây là mã minh họa, giả định repository, entity và `Clock` đã được cấu hình. Trong ứng dụng thực, cần xác thực kết quả thanh toán từ module có thẩm quyền, chống callback thanh toán trùng và bảo đảm chuyển trạng thái hợp lệ. Điều cần tập trung ở đây là `orders` **không gọi `LoyaltyRepository`**, và việc publish nằm trong transaction cập nhật dữ liệu nguồn.
+This is illustrative code assuming repositories, entities, and `Clock` are configured. In a real application, validate payment confirmation from the authoritative module, guard against duplicate payment callbacks, and enforce valid state transitions. The focus here is that `orders` **does not call `LoyaltyRepository`**, and publishing occurs inside the transaction updating the source data.
 
-### 6.3. Module nhận tự quyết định cách ghi điểm
+### 6.3. Receiving module decides how to record points
 
 ~~~java
 package com.example.shop.loyalty.internal;
@@ -283,9 +283,9 @@ class LoyaltyOrderPaidListener {
 }
 ~~~
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp listener sau commit, thực thi bất đồng bộ và transaction mới (thông qua `REQUIRES_NEW`). Cần cấu hình hỗ trợ xử lý bất đồng bộ (`@EnableAsync` và executor phù hợp khi ứng dụng chưa có) và các dependency tương ứng. Vì listener chạy sau khi transaction nguồn commit, việc gửi/ghi điểm thất bại **không thể hoàn tác đơn đã được thanh toán**.
+Spring Modulith's `@ApplicationModuleListener` combines post-commit listening, asynchronous execution, and a new transaction (via `REQUIRES_NEW`). Configure asynchronous execution support (`@EnableAsync` and a suitable executor if the application does not already have one) along with required dependencies. Because the listener runs after the source transaction commits, a failure in recording points **cannot undo the paid order**.
 
-Trong `LoyaltyService.creditPaidOrder(...)`, thao tác ghi sổ điểm và tăng số dư phải nằm trong **một transaction** của `loyalty`. Để tránh cộng điểm nhiều lần khi event được giao lại, cần một ràng buộc duy nhất trong database. Ví dụ với PostgreSQL:
+Inside `LoyaltyService.creditPaidOrder(...)`, writing the ledger entry and incrementing the balance must occur in **one transaction** inside `loyalty`. To prevent crediting points multiple times when an event is redelivered, enforce a database unique constraint. Example with PostgreSQL:
 
 ~~~sql
 CREATE TABLE loyalty.reward_credit (
@@ -296,7 +296,7 @@ CREATE TABLE loyalty.reward_credit (
     created_at      TIMESTAMPTZ NOT NULL
 );
 
--- Chạy trong cùng transaction với bước tăng số dư.
+-- Run in the same transaction as incrementing the balance.
 INSERT INTO loyalty.reward_credit
     (id, order_id, customer_id, points, created_at)
 VALUES
@@ -304,52 +304,52 @@ VALUES
 ON CONFLICT (order_id) DO NOTHING;
 ~~~
 
-Chỉ khi câu lệnh `INSERT` thực sự thêm **một bản ghi mới** (affected rows = 1) mới tăng `reward_balance`. Khi affected rows = 0, đơn đã có bản ghi thưởng và không tăng số dư lần nữa. Hai thao tác ghi sổ và cập nhật số dư phải cùng transaction, đồng thời thao tác tăng số dư cần an toàn khi nhiều request cùng cập nhật một khách hàng (ví dụ atomic SQL update hoặc khóa phù hợp).
+Only when the `INSERT` statement actually adds **one new row** (affected rows = 1) should `reward_balance` be incremented. When affected rows = 0, the order already has a reward record and the balance is not increased again. Both writing the ledger and updating the balance must share one transaction, and incrementing the balance must be concurrency-safe when multiple requests update the same customer simultaneously (e.g., atomic SQL update or appropriate locking).
 
-**Đây là ví dụ minh họa theo PostgreSQL**, không phải SQL di động cho mọi hệ quản trị. Nếu nghiệp vụ cho phép nhiều loại cộng điểm trên cùng đơn, thay khóa duy nhất bằng `(order_id, reward_type)`; nếu mỗi payment có thể tạo phần thưởng khác nhau, chọn khóa tương ứng với quy tắc nghiệp vụ thực tế.
+**This is a PostgreSQL-specific illustration**, not portable SQL across every DBMS. If business rules allow multiple reward types per order, replace the unique key with `(order_id, reward_type)`; if each payment can generate a distinct reward, pick a key matching actual business rules.
 
-### 6.4. Kết quả đạt được
+### 6.4. Outcome achieved
 
-`orders` có thể triển khai thêm module `loyalty` mà không cần sửa code xác nhận đơn mỗi khi xuất hiện consumer mới. `loyalty` kiểm soát toàn bộ dữ liệu điểm, có thể thay đổi công thức điểm, cấu trúc bảng, cơ chế retry hoặc hệ thống gửi thông báo nội bộ của mình mà không yêu cầu `orders` import các implementation đó.
+`orders` can add support for a `loyalty` module without modifying order-confirmation code whenever a new consumer appears. `loyalty` controls all points data and can change its points formula, table schema, retry behavior, or internal notification system without requiring `orders` to import any of those implementations.
 
-## 7. Transaction và tính nhất quán khi mỗi module sở hữu dữ liệu
+## 7. Transactions and consistency when each module owns its data
 
-**Ranh giới module không tự động tạo ranh giới transaction vật lý.** Trong modular monolith, một lời gọi trực tiếp có thể thực thi trên cùng database transaction nếu được cấu hình như vậy. Nhưng nếu mục tiêu là để module có thể phát triển độc lập, thiết kế nên làm rõ phần nào cần nhất quán tức thì và phần nào chấp nhận **eventual consistency**.
+**Module boundaries do not automatically create physical transaction boundaries.** In a modular monolith, a direct call can execute inside the same database transaction if configured that way. Yet if the goal is allowing modules to evolve independently, the design should clarify which parts require immediate consistency and which parts accept **eventual consistency**.
 
-| Tình huống | Kết quả khi dùng event sau commit | Cần thiết kế thêm |
+| Situation | Outcome with post-commit events | Additional design needed |
 | --- | --- | --- |
-| Transaction của `orders` rollback | Listener `AFTER_COMMIT` không được gọi | Đảm bảo publish nằm trong transaction nguồn |
-| `orders` commit nhưng `loyalty` xử lý chậm | Đơn đã thanh toán; điểm cập nhật muộn | Giao diện/luồng nghiệp vụ chấp nhận trễ, có chỉ báo xử lý nếu cần |
-| `loyalty` ném lỗi | Transaction điểm rollback; đơn không rollback | Registry bền vững, cơ chế phát lại, giám sát lỗi |
-| Cùng event được gửi hai lần | Listener có thể được gọi hai lần | Unique constraint, idempotency ở module nhận |
-| Event đến sai thứ tự | Projection có thể thành trạng thái cũ | Version, sequence hoặc quy tắc bỏ qua event cũ |
-| Thay đổi dữ liệu nguồn và event không cùng commit | Có nguy cơ sai lệch hoặc mất thông báo | Publication registry/outbox hoặc cơ chế transaction tương đương |
+| `orders` transaction rolls back | `AFTER_COMMIT` listener is not invoked | Ensure publishing occurs inside the source transaction |
+| `orders` commits, but `loyalty` processes slowly | Order is paid; points update later | UI/business flow tolerates delay and shows processing indicator if needed |
+| `loyalty` throws an exception | Points transaction rolls back; order does not roll back | Persistent registry, replay mechanism, error monitoring |
+| Same event delivered twice | Listener may be invoked twice | Unique constraints and idempotency in the receiving module |
+| Events arrive out of order | Projection could regress to stale state | Versions, sequences, or rules ignoring older events |
+| Source data update and event do not commit together | Risk of divergence or lost notifications | Publication registry/outbox or equivalent transactional mechanism |
 
-Với bài toán mà hai module phải đạt một bất biến nghiệp vụ tức thời, hãy cân nhắc **API đồng bộ do module sở hữu cung cấp**, hoặc thiết kế lại quy trình có trạng thái trung gian và xử lý thất bại rõ ràng. Event phù hợp khi bên nhận **phản ứng với sự thật đã xảy ra**, không phải khi module nguồn đang chờ kết quả để xác định sự thật đó có được phép xảy ra hay không.
+When two modules must satisfy an immediate business invariant together, consider a **synchronous API provided by the owning module**, or redesign the workflow with explicit intermediate states and failure handling. Events fit when consumers **react to a fact that already happened**, not when the source module is waiting on a result to decide whether that fact is allowed to happen.
 
-Đặc biệt, một listener `@EventListener` thông thường có thể chạy **đồng bộ ngay tại `publishEvent(...)`**, trong cùng transaction của publisher; ngoại lệ của listener có thể khiến transaction nguồn rollback. `@TransactionalEventListener` mặc định chạy `AFTER_COMMIT`, nhưng bản thân annotation này **không tự bật async hoặc mở transaction ghi mới**. Hãy chọn annotation theo nhu cầu thực tế thay vì giả định mọi event đều xử lý bất đồng bộ.
+In particular, a standard `@EventListener` can run **synchronously right inside `publishEvent(...)`**, sharing the publisher's transaction; an exception in the listener can cause the source transaction to roll back. `@TransactionalEventListener` defaults to `AFTER_COMMIT`, yet the annotation itself **does not enable async execution or open a new write transaction**. Choose annotations based on actual requirements instead of assuming all events run asynchronously.
 
-## 8. Lưu vết và phục hồi event để bảo vệ dữ liệu module nhận
+## 8. Tracking and recovering events to protect receiving-module data
 
-Tách trách nhiệm bằng event sẽ phát sinh một khoảng thời gian giữa việc **module nguồn commit** và **module nhận xử lý xong**. Nếu JVM dừng hoặc listener lỗi trong khoảng đó, cơ chế chỉ lưu event trong bộ nhớ có thể bỏ sót tác vụ.
+Decoupling via events introduces a window between **the source module committing** and **the receiving module finishing**. If the JVM stops or the listener errors during that window, an in-memory-only event dispatch can drop the task.
 
-**Event Publication Registry** của Spring Modulith giúp lưu bản ghi publication dành cho transactional listener và theo dõi việc xử lý. Với một implementation bền vững phù hợp (như JDBC/JPA được cấu hình với database và transaction tương thích), việc publish event có thể tạo các publication tương ứng listener trong transaction nguồn. Khi listener xử lý thành công, registry ghi nhận hoàn tất; bản ghi chưa hoàn tất có thể được tìm và **gửi lại theo chính sách vận hành/khôi phục** của ứng dụng.
+Spring Modulith's **Event Publication Registry** helps persist publication records for transactional listeners and track processing. With a suitable persistent implementation (such as JDBC or JPA configured with a compatible database and transaction setup), publishing an event creates listener publication entries inside the source transaction. When a listener succeeds, the registry records completion; incomplete records can be queried and **republished according to the application's operational/recovery policy**.
 
-Lưu ý các giới hạn:
+Note these limitations:
 
-- `@ApplicationModuleListener` **không tự động bảo đảm exactly-once**; một listener có thể thực hiện thành công tác động bên ngoài rồi gặp sự cố trước lúc ghi nhận completion.
-- Registry cần **implementation lưu trữ thực**; chỉ thêm annotation listener không đồng nghĩa các bản ghi đã được lưu bền.
-- Cơ chế resubmit/retry phải được kiểm soát theo phiên bản và cấu hình đang sử dụng; không mặc định mọi lỗi đều được tự động thử lại vô hạn.
-- Nếu module nhận thực hiện side effect bên ngoài (email, thanh toán, HTTP API), sử dụng idempotency key ở hệ thống đích nếu có và lưu trạng thái dispatch phù hợp.
-- Theo dõi số publication chưa hoàn tất, tuổi của publication, exception, số lần thử lại và thời gian xử lý để phát hiện sai lệch giữa các module.
+- `@ApplicationModuleListener` **does not automatically guarantee exactly-once processing**; a listener can execute an external side effect successfully and fail right before recording completion.
+- The registry needs a **real persistence implementation**; adding a listener annotation alone does not mean records are durably stored.
+- Resubmit/retry behavior must be governed by the version and configuration in use; do not assume all errors are automatically retried forever.
+- If the receiving module performs external side effects (emails, payments, HTTP APIs), pass an idempotency key to the target system when available and store appropriate dispatch state.
+- Monitor incomplete publication counts, publication age, exceptions, retry counts, and processing duration to catch discrepancies between modules.
 
-Trong ứng dụng kết nối với dịch vụ ở JVM khác, application event nội bộ không phải message broker liên tiến trình. Khi cần truyền sự kiện ra Kafka/RabbitMQ hoặc dịch vụ ngoài, dùng cơ chế externalization hay messaging thích hợp và thiết kế riêng việc giao nhận bền vững.
+In applications communicating with services in other JVMs, internal application events are not an inter-process message broker. When events must be sent to Kafka, RabbitMQ, or external services, use appropriate externalization or messaging mechanisms and design durable delivery explicitly.
 
-## 9. Kiểm thử quyền sở hữu dữ liệu và hợp đồng liên module
+## 9. Testing data ownership and cross-module contracts
 
-Một bộ kiểm thử hợp lý xác nhận **cả cấu trúc phụ thuộc** lẫn **hành vi dữ liệu**:
+A sound test suite verifies **both dependency structure** and **data behavior**:
 
-### 9.1. Kiểm tra cấu trúc với Spring Modulith
+### 9.1. Verify structure with Spring Modulith
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -364,70 +364,70 @@ class ModuleStructureTest {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc kiến trúc module mà Spring Modulith nhận diện, gồm các phụ thuộc không hợp lệ và vòng phụ thuộc. Ví dụ `loyalty.internal` import `orders.internal.OrderRepository` thường bị phát hiện là truy cập implementation không công khai. Tuy nhiên, kiểm tra này **không thể khẳng định mọi truy vấn native SQL đều đúng quyền sở hữu**.
+`verify()` checks module architecture rules recognized by Spring Modulith, including invalid dependencies and dependency cycles. For example, `loyalty.internal` importing `orders.internal.OrderRepository` is typically caught as accessing non-public internals. However, this check **cannot verify that every native SQL query respects data ownership**.
 
-### 9.2. Kiểm thử chức năng và transaction
+### 9.2. Functional and transaction testing
 
-Tạo các test tình huống:
+Create test scenarios for:
 
-1. Gọi `OrderPaymentService.recordPayment` cho một đơn hợp lệ, kiểm tra trạng thái nguồn chuyển thành `PAID` và event có `orderId` chính xác.
-2. Cho transaction nguồn rollback, xác minh không có bản ghi cộng điểm sau commit.
-3. Cho listener chạy thành công, xác minh sổ `reward_credit` và số dư điểm cùng cập nhật.
-4. Giao cùng event hai lần hoặc chạy hai listener đồng thời, xác minh unique constraint bảo vệ **chỉ một lần cộng điểm**.
-5. Cố tình làm listener lỗi giữa quá trình xử lý, xác minh transaction của `loyalty` rollback đầy đủ và publication còn có khả năng được phục hồi.
-6. Truy vấn từ module khác qua `OrderLookup`, bảo đảm caller không phải phụ thuộc `OrderEntity`.
+1. Calling `OrderPaymentService.recordPayment` for a valid order; verifying source status changes to `PAID` and the event carries the right `orderId`.
+2. Rolling back the source transaction; verifying no post-commit point-credit record is written.
+3. Letting the listener succeed; verifying both `reward_credit` ledger and point balance update together.
+4. Delivering the same event twice or running two listeners concurrently; verifying the unique constraint enforces **at most one credit**.
+5. Intentionally failing the listener mid-processing; verifying `loyalty`'s transaction rolls back cleanly and the publication remains recoverable.
+6. Querying from another module via `OrderLookup`; ensuring callers do not depend on `OrderEntity`.
 
-Với listener sau commit, test phải **thực sự commit transaction nguồn** trước khi chờ kết quả; test được bao bởi transaction tự rollback có thể không kích hoạt listener `AFTER_COMMIT`. Với listener async, dùng cơ chế chờ có timeout có giới hạn thay vì giả định xử lý xong ngay sau lời gọi publish.
+For post-commit listeners, tests must **actually commit the source transaction** before awaiting results; tests wrapped in auto-rollback transactions may never trigger `AFTER_COMMIT` listeners. For async listeners, use bounded timeout waiting mechanisms instead of assuming processing finishes immediately upon calling publish.
 
-### 9.3. Kiểm tra quy tắc ở mức code và database
+### 9.3. Code-level and database-level rule checks
 
-Ngoài `verify()`, có thể tổ chức code review hoặc static checks để phát hiện:
+Beyond `verify()`, use code reviews or static checks to spot:
 
-- Một module import repository/entity trong package nội bộ của module khác.
-- SQL hay JPQL từ module này đọc/ghi trực tiếp bảng của module khác.
-- Mapper, DTO công khai mang theo entity persistence hoặc đối tượng mutable nội bộ.
-- Migration làm thay đổi bảng thuộc module khác mà không có hợp đồng hoặc phối hợp rõ ràng.
+- A module importing repositories or entities from another module's internal packages.
+- SQL or JPQL in one module directly reading/writing tables belonging to another module.
+- Public mappers or DTOs carrying persistence entities or mutable internal objects.
+- Migrations altering another module's tables without a clear contract or coordination.
 
-## 10. Cải tiến hệ thống đang dùng bảng chung
+## 10. Improving an existing system that uses shared tables
 
-Khi tiếp nhận monolith cũ, dữ liệu có thể đang được nhiều service truy cập tùy tiện. Không nhất thiết phải tách database hoặc sửa toàn bộ code trong một lần. Có thể tiến hành theo thứ tự:
+When inheriting a legacy monolith, tables may be accessed arbitrarily by many services. You do not have to split databases or rewrite everything at once. Proceed sequentially:
 
-1. **Lập bản đồ dữ liệu:** xác định module nghiệp vụ, bảng, thực thể, người ghi, người đọc và các transaction liên quan.
-2. **Chọn một owner cho từng dữ liệu nguồn:** ví dụ chỉ `orders` được thay đổi `order_status`; ghi rõ các trạng thái nghiệp vụ thuộc quyền ai.
-3. **Cố định các hành vi ghi:** đưa quy tắc chỉnh sửa về service của owner; module khác gọi API công khai thay cho việc truy cập repository trực tiếp.
-4. **Tách nhu cầu đọc:** truy vấn cần chính xác hiện thời dùng API; bảng báo cáo hoặc read model có thể chuyển dần sang projection nhận event.
-5. **Bổ sung event và độ tin cậy:** phát sự kiện sau thay đổi trạng thái, cấu hình registry bền vững khi cần, chống xử lý trùng và bổ sung giám sát.
-6. **Khóa ranh giới bằng kiểm thử:** dùng `ApplicationModules.verify()` cùng các kiểm tra repository/query và tình huống rollback, retry.
-7. **Tùy nhu cầu, tách schema hoặc quyền database:** thực hiện sau khi đã có ranh giới hợp đồng rõ ràng, giảm nguy cơ migration phá vỡ những truy cập chéo còn sót.
+1. **Map the data:** identify business modules, tables, entities, writers, readers, and relevant transactions.
+2. **Pick one owner per source data set:** e.g., only `orders` modifies `order_status`; document who owns which business states.
+3. **Encapsulate write paths:** move mutation rules into the owner's service; have other modules call public APIs instead of touching repositories directly.
+4. **Separate read needs:** queries needing live accuracy use APIs; reporting tables or read models can gradually move to event-driven projections.
+5. **Add events and reliability:** emit events after state changes, configure a persistent registry when needed, add deduplication, and add monitoring.
+6. **Lock down boundaries with tests:** use `ApplicationModules.verify()` alongside repository/query checks and rollback/retry test scenarios.
+7. **Optionally isolate schemas or DB permissions:** do this after contract boundaries are clear, lowering the risk of migrations breaking hidden cross-table accesses.
 
-Chú ý **thay đổi quyền sở hữu dữ liệu là thay đổi hành vi và hợp đồng**, không chỉ là đổi package. Một module từng cập nhật trực tiếp bảng khác có thể đang dựa vào tính nguyên tử của cùng transaction; khi chuyển sang event sau commit, cần đánh giá lại quy tắc nhất quán và cách phục hồi khi listener thất bại.
+Note that **changing data ownership changes behavior and contracts**, not just package names. A module that previously updated another table directly may have relied on sharing the same transaction; when moving to post-commit events, re-evaluate consistency rules and failure recovery.
 
-## 11. Thực hành: phân định dữ liệu orders, payments, notifications
+## 11. Exercise: separate data across orders, payments, and notifications
 
-Thiết kế ba module theo yêu cầu:
+Design three modules according to these requirements:
 
-- `orders` sở hữu `orders` và `order_items`; giữ trạng thái xử lý đơn.
-- `payments` sở hữu `payment_transactions` và idempotency của xác nhận từ cổng thanh toán.
-- `notifications` sở hữu `notification_deliveries` và trạng thái gửi email.
+- `orders` owns `orders` and `order_items`; maintains order processing status.
+- `payments` owns `payment_transactions` and gateway callback idempotency.
+- `notifications` owns `notification_deliveries` and email delivery state.
 
-Yêu cầu thực hiện:
+Tasks to complete:
 
-1. Vẽ sơ đồ package sao cho không module nào import repository hoặc entity nội bộ của module khác.
-2. Xác định **ai là owner** của trạng thái thanh toán; tách rõ trạng thái giao dịch trong `payments` và trạng thái hiển thị liên quan trong `orders` nếu chúng tồn tại đồng thời.
-3. Tạo event `PaymentConfirmed` trong API của `payments` với ID giao dịch, ID đơn và thời điểm xảy ra.
-4. Giải thích `orders` nên phản ứng bằng event hay cần một API đồng bộ trong trường hợp nghiệp vụ có điều kiện giao hàng đặc biệt.
-5. Thiết kế listener của `notifications` và bảng delivery có unique key để không gửi lại một thông báo chỉ vì event được retry.
-6. Viết ít nhất ba test: transaction thanh toán rollback, listener lỗi và nhận lại cùng event hai lần.
+1. Sketch the package layout so no module imports another module's internal repositories or entities.
+2. Identify **who owns** payment status; clearly separate transaction state in `payments` from related display state in `orders` if both exist.
+3. Create the `PaymentConfirmed` event in `payments`' API with transaction ID, order ID, and timestamp.
+4. Explain whether `orders` should react via event or needs a synchronous API when special shipping conditions apply.
+5. Design `notifications`' listener and a delivery table with a unique key so an email is not resent merely because an event was retried.
+6. Write at least three tests: payment transaction rollback, listener failure, and duplicate delivery of the same event.
 
-**Câu hỏi tự kiểm tra:** Nếu `notifications` truy cập trực tiếp bảng `orders` để đọc email người mua, ranh giới nào đang bị vượt qua? Nếu báo cáo chấp nhận cập nhật chậm 5 giây, nên gọi API `orders` theo từng dòng hay tạo projection riêng? Nếu gửi email thành công nhưng ghi completion thất bại, module nhận cần điều kiện nào để tránh gửi trùng?
+**Self-check questions:** If `notifications` queries the `orders` table directly to read the buyer's email, which boundary is being crossed? If reporting tolerates a 5-second update lag, should it call an `orders` API row by row or build its own projection? If an email succeeds yet recording completion fails, what condition does the receiving module need to avoid duplicate sends?
 
-## 12. Những nguyên tắc cần giữ khi thiết kế
+## 12. Principles to uphold during design
 
-Một module **sở hữu dữ liệu** khi nó kiểm soát ý nghĩa, điều kiện thay đổi và hợp đồng truy cập dữ liệu đó; không phải chỉ vì các bảng được đặt chung thư mục hay cùng tên schema. Với Spring Modulith, có thể dùng public API/module interface cho truy vấn hoặc command đồng bộ, và **application events** cho phản ứng sau khi một sự kiện nghiệp vụ đã xảy ra. Module nhận có thể sở hữu bản sao dữ liệu đọc riêng, song phải phân biệt rõ với nguồn sự thật.
+A module **owns data** when it controls the semantics, mutation preconditions, and access contracts for that data—not merely because tables sit in the same folder or share a schema prefix. With Spring Modulith, you can use public APIs/module interfaces for synchronous queries or commands, and **application events** for reactions after a business event has occurred. Receiving modules may own their own read copies, yet must clearly distinguish them from the source of truth.
 
-Khi dùng event sau commit, cần thiết kế trước cho **eventual consistency, xử lý trùng, lỗi bất đồng bộ và phục hồi publication**. Sự kết hợp giữa ranh giới package, repository nội bộ, Event Publication Registry và kiểm thử giao dịch mới giúp các module giữ được mức độc lập thực tế khi phát triển cùng một ứng dụng Spring Boot.
+When adopting post-commit events, design upfront for **eventual consistency, duplicate handling, asynchronous failures, and publication recovery**. Combining package boundaries, internal repositories, the Event Publication Registry, and transaction testing enables modules to maintain practical independence while running inside the same Spring Boot application.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

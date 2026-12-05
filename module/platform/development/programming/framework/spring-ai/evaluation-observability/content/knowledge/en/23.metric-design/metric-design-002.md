@@ -1,57 +1,57 @@
-# Đặt tên metric và đơn vị đo nhất quán
+# Consistent Metric Naming and Measurement Units
 
-Một dashboard có thể chứa hàng chục biểu đồ nhưng vẫn gây hiểu lầm nếu tên metric và đơn vị đo không thống nhất. Ví dụ, nhóm A ghi thời gian model phản hồi theo mili giây, nhóm B ghi giây dưới cùng tên latency; một nhóm đếm **model requests**, nhóm khác đếm **tác vụ người dùng**; chỉ số accuracy có nơi được biểu diễn bằng 0,87, nơi khác bằng 87. Những số liệu ấy không thể so sánh trực tiếp, dù biểu đồ có vẻ hợp lý.
+A dashboard can contain dozens of charts yet still mislead if metric names and measurement units are inconsistent. For example, team A records model response time in milliseconds while team B records seconds under the same name `latency`; one team counts **model requests** while another counts **user tasks**; an accuracy metric is represented as 0.87 in one place and 87 in another. Those numbers cannot be compared directly, even if the charts look plausible.
 
-Đối với module **SPRING_AI_EVALUATION_OBSERVABILITY**, việc đánh giá chất lượng ứng dụng Spring AI bao gồm tập dữ liệu, tiêu chí **relevance**, **fact checking**, luồng **RAG** và **tool calling**. Metrics cần liên kết với traces, chi phí và độ trễ để giải thích nguyên nhân suy giảm khi thay prompt, model hoặc pipeline. Vì vậy, tên metric phải diễn đạt chính xác **điều gì được đo**, **một mẫu tương ứng với đối tượng nào**, **giá trị được ghi bằng đơn vị gì** và **khi nào được ghi**.
+For the **SPRING_AI_EVALUATION_OBSERVABILITY** module, quality evaluation of a Spring AI application covers datasets, **relevance** and **fact-checking** criteria, **RAG** flows, and **tool calling**. Metrics must connect with traces, cost, and latency to explain the cause of regressions when changing prompts, models, or pipelines. Therefore, a metric name must express precisely **what is measured**, **what entity one sample corresponds to**, **in what unit the value is recorded**, and **when it is recorded**.
 
-Bài này thuộc chương **Thiết kế metric** và tập trung xây dựng một **hợp đồng ngữ nghĩa metric** (metric semantic contract): quy tắc tên, đơn vị, tags, điểm ghi nhận, cách tổng hợp và kiểm tra hồi quy. Những ví dụ có tiền tố app.ai là quy ước **tự thiết kế của dự án**, không phải tên metric mặc định của Spring AI.
+This lesson belongs to the **Metric Design** chapter and focuses on building a **metric semantic contract**: naming rules, units, tags, recording points, aggregation rules, and regression checks. Examples using the `app.ai` prefix are **project-designed conventions**, not default Spring AI metric names.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa một metric đủ rõ bằng **tên, loại meter, đơn vị, đối tượng đo, nguồn, thời điểm ghi, tags và quy tắc tổng hợp**.
-2. Thiết kế bộ tên nhất quán cho model, tool, RAG, evaluator và trạng thái nghiệp vụ.
-3. Phân biệt giây, mili giây, token, byte, document, chunk, điểm chất lượng, tỷ lệ và tiền tệ.
-4. Giữ tách biệt số lần gọi model, số lần gọi tool, số tác vụ người dùng và số ca đánh giá.
-5. Đăng ký Counter, Timer, DistributionSummary, Gauge qua Micrometer theo cùng một metric dictionary.
-6. Hiểu vì sao tên meter trong Java có thể được đổi khi export sang Prometheus và vì sao không cộng/trung bình trực tiếp các percentile.
-7. Kiểm tra schema metric và chặn các thay đổi đơn vị, mẫu số, tags gây lỗi cho dashboard hoặc báo cáo hồi quy.
+1. Define a metric clearly by **name, meter type, unit, observed entity, source, recording point, tags, and aggregation rules**.
+2. Design a consistent naming scheme for model, tool, RAG, evaluator, and business state metrics.
+3. Distinguish seconds, milliseconds, tokens, bytes, documents, chunks, quality scores, ratios, and currency.
+4. Keep model call counts, tool call counts, user task counts, and evaluation case counts separate.
+5. Register Counter, Timer, DistributionSummary, and Gauge via Micrometer following a single metric dictionary.
+6. Understand why Java meter names can be transformed when exported to Prometheus and why percentiles must not be summed or averaged directly.
+7. Validate metric schemas and block changes to units, denominators, or tags that break dashboards or regression reports.
 
-## 2. Một con số chưa phải metric có thể sử dụng
+## 2. A Bare Number Is Not Yet a Usable Metric
 
-Xét hai dòng:
+Consider two lines:
 
 ~~~text
 latency  = 350
 accuracy = 0.87
 ~~~
 
-Chúng thiếu các thông tin quan trọng:
+They are missing critical information:
 
-- **350 là ms hay s?** Từ lúc nhận yêu cầu đến token đầu tiên, đến câu trả lời cuối hay đến khi backend hoàn tất?
-- **0,87 là điểm hay tỷ lệ?** Độ liên quan của một đoạn tài liệu, hay 87% ca đạt oracle?
-- **Một mẫu là gì?** Một model request, tool execution, lượt RAG, conversation turn hay toàn bộ scenario?
-- **Nguồn nào phát số liệu?** Framework, backend, test runner, một evaluator hay một phép suy từ văn bản?
-- **Có bao gồm ca lỗi và timeout không?** Nếu chỉ đo thành công thì p95 có thể bị thiên lệch.
-- **Có thể cộng/tính rate/tính trung bình không?** Phụ thuộc loại meter và ý nghĩa.
+- **Is 350 in ms or s?** From receiving the request to the first token, to the final answer, or to backend completion?
+- **Is 0.87 a score or a ratio?** The relevance of a document chunk, or 87% of cases passing the oracle?
+- **What is one sample?** A model request, tool execution, RAG turn, conversation turn, or an entire scenario?
+- **Which source emits the number?** Framework, backend, test runner, an evaluator, or text-based inference?
+- **Are error and timeout cases included?** Measuring only successes can bias p95.
+- **Can it be summed/rated/averaged?** Depends on the meter type and semantics.
 
-Do đó, mỗi metric nên có một bản hợp đồng ít nhất gồm:
+Therefore, every metric should have a contract containing at least:
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Attribute | Question | Example |
 | --- | --- | --- |
-| name | Đại lượng nào? | app.ai.tool.execution.duration |
-| meter_type | Đếm, thời lượng, phân bố hay trạng thái? | Timer |
-| observation_unit | Mỗi mẫu đại diện cho gì? | Một handler invocation |
-| base_unit | Giá trị có đơn vị nào? | Duration |
-| start/end hoặc record_event | Ghi khi nào? | Từ dispatch đến handler kết thúc |
-| tags | Các chiều phân nhóm hữu hạn nào? | tool_family, outcome |
-| source_of_truth | Nguồn ghi nhận là gì? | Tool execution wrapper |
-| missing_policy | Thiếu dữ liệu thì sao? | Không ghi giả bằng 0 |
-| aggregation | Có thể tính chỉ số nào? | p95 từ histogram |
-| contract_version | Ngữ nghĩa được quản lý ra sao? | v1 |
+| name | What quantity? | app.ai.tool.execution.duration |
+| meter_type | Count, duration, distribution, or state? | Timer |
+| observation_unit | What does each sample represent? | One handler invocation |
+| base_unit | What unit does the value have? | Duration |
+| start/end or record_event | When is it recorded? | From dispatch until handler completes |
+| tags | Which bounded grouping dimensions? | tool_family, outcome |
+| source_of_truth | What is the recording source? | Tool execution wrapper |
+| missing_policy | What if data is missing? | Do not record fake 0s |
+| aggregation | Which statistics can be computed? | p95 from histogram |
+| contract_version | How are semantics governed? | v1 |
 
-### Ví dụ một tác vụ có nhiều cấp quan sát
+### Example of a Task with Multiple Observation Levels
 
 ~~~mermaid
 flowchart LR
@@ -64,13 +64,13 @@ flowchart LR
     F --> G["1 evaluation case-run"]
 ~~~
 
-Một tác vụ ở ví dụ có **1 user task**, **2 model requests**, **2 tool requests** và **1 case-run được chấm**. Không thể dùng tất cả các số này với tên chung ai.requests rồi coi chúng có cùng mẫu số. Một lời gọi bị dispatcher từ chối thậm chí có thể khiến số **tool requests** lớn hơn số **tool executions**.
+One task in the example has **1 user task**, **2 model requests**, **2 tool requests**, and **1 graded case-run**. You cannot put all these numbers under a generic name `ai.requests` and treat them as having the same denominator. A call rejected by the dispatcher can even cause **tool requests** to exceed **tool executions**.
 
-**Nguyên tắc:** tên và mô tả metric phải gắn với đúng đối tượng đo, không chỉ gắn với tên công nghệ.
+**Principle:** a metric's name and description must be bound to the exact observed entity, not merely to a technology name.
 
-## 3. Quy tắc đặt tên metric
+## 3. Metric Naming Rules
 
-Một quy ước đơn giản cho custom metric:
+A simple convention for custom metrics:
 
 ~~~text
 <namespace>.<domain>.<object>.<measure>
@@ -88,31 +88,31 @@ app.ai.tool.inflight
 app.ai.operation.pending
 ~~~
 
-Trong đó:
+Where:
 
-- **namespace:** xác định nhóm ứng dụng sở hữu metric, ví dụ app.ai.
-- **domain:** eval, model, tool, rag hoặc operation.
-- **object:** case, request, execution, retrieval, token...
-- **measure:** completed, duration, score, usage, documents, pending...
+- **namespace:** identifies the application group owning the metric, e.g. `app.ai`.
+- **domain:** `eval`, `model`, `tool`, `rag`, or `operation`.
+- **object:** `case`, `request`, `execution`, `retrieval`, `token`...
+- **measure:** `completed`, `duration`, `score`, `usage`, `documents`, `pending`...
 
-Đây chỉ là cách đặt tên mẫu. Nếu ứng dụng đã có quy ước telemetry ở tổ chức hoặc các meter tiêu chuẩn do Spring AI/Micrometer phát ra đáp ứng đúng nhu cầu, nên **tái sử dụng** trước khi tạo metric mới.
+This is just a sample naming scheme. If the application already has an organizational telemetry convention or standard meters emitted by Spring AI/Micrometer meet the exact need, **reuse them** before creating new metrics.
 
-### 3.1. Một tên phải có một ngữ nghĩa ổn định
+### 3.1. One Name Must Have One Stable Semantic
 
-| Tên mơ hồ | Tên rõ hơn | Lý do |
+| Ambiguous name | Clearer name | Reason |
 | --- | --- | --- |
-| ai.latency | app.ai.model.request.duration | Chỉ rõ thời lượng của một lần gọi model |
-| ai.total | app.ai.eval.case.completed | Chỉ rõ số ca đánh giá đã có verdict |
-| ai.quality | app.ai.eval.relevance.score | Chỉ rõ loại điểm đang đo |
-| rag.docs | app.ai.rag.retrieval.documents | Chỉ rõ số tài liệu trả về mỗi retrieval |
-| tool.fail | app.ai.tool.execution.failed | Chỉ rõ lỗi thực thi, không phải lỗi chọn tool |
-| app.pending | app.ai.operation.pending | Chỉ rõ trạng thái nghiệp vụ đang chờ |
+| ai.latency | app.ai.model.request.duration | Specifies the duration of a single model call |
+| ai.total | app.ai.eval.case.completed | Specifies the number of evaluation cases with a verdict |
+| ai.quality | app.ai.eval.relevance.score | Specifies the type of score being measured |
+| rag.docs | app.ai.rag.retrieval.documents | Specifies the number of documents returned per retrieval |
+| tool.fail | app.ai.tool.execution.failed | Specifies execution failure, not tool selection failure |
+| app.pending | app.ai.operation.pending | Specifies pending business state |
 
-Đừng dùng cùng tên duration cho hai phép đo: **time to first token** và **time to full response**. Nếu cả hai quan trọng, cần hai metric có ngữ nghĩa rõ ràng.
+Do not use the same `duration` name for two measurements: **time to first token** and **time to full response**. If both matter, create two metrics with distinct semantics.
 
-### 3.2. Không nhét ID và nội dung riêng lẻ vào tên
+### 3.2. Do Not Embed Individual IDs or Content in Metric Names
 
-Không nên tạo:
+Avoid creating:
 
 ~~~text
 app.ai.order_A123.latency
@@ -120,52 +120,52 @@ app.ai.user_U123.prompt_v45.response
 app.ai.rag_document_778.relevance
 ~~~
 
-Những tên này gắn với một người dùng hoặc một lần chạy, khó tổng hợp và có thể lộ dữ liệu. Dùng tags hữu hạn để phân nhóm, còn **case_id, run_id, user_id, trace_id, order_id** nằm trong dữ liệu đánh giá hoặc trace/log có kiểm soát.
+These names are tied to one user or one run, are hard to aggregate, and can leak data. Use bounded tags for grouping, while **case_id, run_id, user_id, trace_id, order_id** belong in evaluation datasets or controlled traces/logs.
 
-### 3.3. Tên Java không phải lúc nào cũng là tên series xuất ra
+### 3.3. The Java Name Is Not Always the Exported Series Name
 
-Trong mã Micrometer, ứng dụng đăng ký một tên logic như:
+In Micrometer code, the application registers a logical name like:
 
 ~~~text
 app.ai.model.request.duration
 ~~~
 
-Khi chuyển sang Prometheus, naming convention có thể đổi dấu chấm thành gạch dưới và thêm hậu tố loại meter hoặc đơn vị như **_seconds**, **_total**, **_bucket**, **_sum** hay **_count**. Cách xuất khác nhau theo registry và phiên bản.
+When exported to Prometheus, the naming convention may replace dots with underscores and append meter-type or unit suffixes such as **_seconds**, **_total**, **_bucket**, **_sum**, or **_count**. Export formatting varies by registry and version.
 
-**Không tự gắn mọi hậu tố của Prometheus vào tên Java** rồi giả định exporter sẽ giữ nguyên. Trước khi viết dashboard, kiểm tra tên series thực tế trong endpoint metrics hoặc backend.
+**Do not manually append all Prometheus suffixes to the Java name** assuming the exporter will preserve them verbatim. Before writing dashboards, inspect the actual series names on the metrics endpoint or backend.
 
-## 4. Đơn vị đo nhất quán
+## 4. Consistent Measurement Units
 
-| Đại lượng | Đơn vị hợp đồng gợi ý | Ví dụ |
+| Quantity | Recommended contract unit | Example |
 | --- | --- | --- |
-| Thời lượng | Duration; thông thường xuất theo giây ở Prometheus | 0,750 s |
-| Token usage | tokens | 1.250 tokens |
-| Dung lượng | bytes | 2.048 bytes |
-| Số tài liệu | documents | 5 documents |
-| Số đoạn | chunks | 8 chunks |
-| Số lần gọi | calls | 3 calls |
-| Số ca đánh giá | cases | 100 cases |
-| Relevance score | Giá trị không đơn vị trong [0,1] | 0,86 |
-| Pass/error rate | Tỷ số không đơn vị trong [0,1] | 0,12 |
-| Phần trăm hiển thị | % sau khi nhân tỷ số với 100 | 12% |
-| Chi phí | Một tiền tệ xác định, ví dụ USD | 0,0025 USD |
-| Tốc độ xử lý | requests/second hoặc cases/second | 18 cases/s |
+| Duration | Duration; typically exported in seconds in Prometheus | 0.750 s |
+| Token usage | tokens | 1,250 tokens |
+| Payload size | bytes | 2,048 bytes |
+| Document count | documents | 5 documents |
+| Chunk count | chunks | 8 chunks |
+| Call count | calls | 3 calls |
+| Evaluation cases | cases | 100 cases |
+| Relevance score | Dimensionless value in [0,1] | 0.86 |
+| Pass/error rate | Dimensionless ratio in [0,1] | 0.12 |
+| Displayed percentage | % after multiplying ratio by 100 | 12% |
+| Cost | A specific currency, e.g. USD | 0.0025 USD |
+| Throughput | requests/second or cases/second | 18 cases/s |
 
-### 4.1. Thời gian: ms, µs, ns và s
+### 4.1. Time: ms, µs, ns, and s
 
-Một tool có thể trả **250 ms**, một thư viện đo **250.000.000 ns**, backend Prometheus hiển thị **0,250 seconds**. Ba con số có cùng ý nghĩa nếu được chuyển đúng:
+A tool might return **250 ms**, a library might measure **250,000,000 ns**, and a Prometheus backend displays **0.250 seconds**. All three numbers have the same meaning when converted properly:
 
 \[
-250\,\mathrm{ms}=0{,}250\,\mathrm{s}=250\,000\,000\,\mathrm{ns}
+250\,\mathrm{ms}=0.250\,\mathrm{s}=250\,000\,000\,\mathrm{ns}
 \]
 
-Với Micrometer, dùng Timer và kiểu **Duration** hoặc API nhận thời gian kèm TimeUnit, tránh ghi một số không kèm đơn vị:
+With Micrometer, use Timer and the **Duration** type or APIs accepting time with `TimeUnit`; avoid recording a unitless number:
 
 ~~~java
 import java.time.Duration;
 import io.micrometer.core.instrument.Timer;
 
-long elapsedMilliseconds = 250L; // đơn vị từ API nguồn
+long elapsedMilliseconds = 250L; // unit from source API
 Timer timer = Timer.builder("app.ai.tool.execution.duration")
         .description("Tool handler duration")
         .register(registry);
@@ -173,21 +173,21 @@ Timer timer = Timer.builder("app.ai.tool.execution.duration")
 timer.record(Duration.ofMillis(elapsedMilliseconds));
 ~~~
 
-Nếu nhầm lẫn và ghi 250 theo giây, thời gian bị phóng đại **1.000 lần**. Không nên đổi đơn vị bằng cách chia/nhân thủ công ở nhiều lớp nếu một nơi chuẩn hóa có thể xử lý đầy đủ.
+If you accidentally record 250 as seconds, the duration is inflated **1,000x**. Do not convert units via manual multiplication/division across multiple layers when one normalization boundary can handle it cleanly.
 
-Khi có streaming, xác định riêng **time to first token** và **time to full response**. Khi tool gọi backend bất đồng bộ, xác định riêng thời gian **ACCEPTED** và thời gian **business completion**.
+With streaming, define **time to first token** and **time to full response** separately. When a tool invokes an asynchronous backend, define **ACCEPTED** latency and **business completion** duration separately.
 
-### 4.2. Điểm chất lượng khác tỷ lệ đạt
+### 4.2. Quality Score Differs from Pass Rate
 
-Một evaluator trả **relevance score = 0,86** cho một ca RAG. Đó là điểm trong miền 0–1, không phải bằng chứng rằng **86% ca đã chính xác**. Pass rate phải lấy từ **số ca PASS** chia cho một mẫu số đã định.
+An evaluator returns **relevance score = 0.86** for a RAG case. That is a score in the 0–1 range, not proof that **86% of cases were accurate**. Pass rate must come from **PASS case count** divided by a defined denominator.
 
-Nếu muốn hiển thị 0,86 thành 86%, dashboard được phép thực hiện phép đổi hiển thị, nhưng meter gốc vẫn phải luôn dùng một miền nhất quán. Không đưa lẫn điểm 0,86 và 86 vào cùng DistributionSummary.
+If you want to display 0.86 as 86%, the dashboard is allowed to apply a display conversion, but the underlying meter must always use a single consistent range. Never mix 0.86 and 86 into the same DistributionSummary.
 
-Nếu evaluator thay rubric hoặc đổi từ miền 0–1 sang 0–100, phải chuyển đổi có chủ đích hoặc phiên bản hóa hợp đồng; không lặng lẽ ghi dữ liệu mới vào chuỗi cũ.
+If an evaluator changes its rubric or switches from 0–1 to 0–100, convert intentionally or version the contract; never silently write new data into the old series.
 
-### 4.3. Documents, chunks và tokens
+### 4.3. Documents, Chunks, and Tokens
 
-Trong một lần RAG, **2 tài liệu** có thể tạo **5 chunks**, tương đương **1.100 tokens** sau khi định dạng context. Đây là ba đại lượng khác nhau.
+In one RAG turn, **2 documents** might produce **5 chunks**, corresponding to **1,100 tokens** after context formatting. These are three distinct quantities.
 
 ~~~text
 app.ai.rag.retrieval.documents  -> sample 2
@@ -195,43 +195,43 @@ app.ai.rag.retrieval.chunks     -> sample 5
 app.ai.model.token.usage       -> sample 1100
 ~~~
 
-Không dùng cùng tên retrieved_items cho cả số document và số chunk. Với token, nếu model provider không trả usage, đánh dấu **unknown** hoặc thiếu quan sát; không tự điền 0.
+Do not use the same name `retrieved_items` for both document count and chunk count. For tokens, if the model provider does not return usage, mark it as **unknown** or missing observation; do not fill in 0.
 
-### 4.4. Tiền tệ và chi phí ước tính
+### 4.4. Currency and Estimated Cost
 
-Chi phí có thể được tính từ số token cùng bảng giá model, cộng phí API ngoài nếu hợp đồng yêu cầu. Khi thiết kế metric:
+Cost can be computed from token counts and a model pricing table, plus external API fees if the contract requires it. When designing metrics:
 
-1. Ghi rõ tiền tệ (ví dụ **USD**) và phạm vi phí (model-only, retrieval, tool external, end-to-end).
-2. Phân biệt **estimated cost** từ **billed cost** khi đơn vị cung cấp có giá khác thực tế.
-3. Không cộng USD với VND khi chưa quy đổi theo một tỷ giá và thời điểm được lưu.
-4. Không dùng số đã làm tròn để làm căn cứ đối soát tài chính; metric tổng hợp không thay ledger.
-5. Nếu thiếu usage hoặc đơn giá, trả **UNKNOWN**, không coi chi phí bằng 0.
+1. Specify the currency (e.g., **USD**) and cost scope (model-only, retrieval, external tool, end-to-end).
+2. Distinguish **estimated cost** from **billed cost** when providers have pricing differences from actual invoices.
+3. Do not add USD and VND without converting using a recorded exchange rate and timestamp.
+4. Do not use rounded numbers as the basis for financial reconciliation; aggregated metrics do not replace a ledger.
+5. If usage or unit price is missing, report **UNKNOWN**, never treat cost as 0.
 
-Một DistributionSummary có thể nhận chi phí USD của từng request để xem tổng và phân bố, nhưng định dạng giá, làm tròn và quy tắc quy đổi phải được ghi trong metric dictionary.
+A DistributionSummary can record USD cost per request to inspect totals and distributions, but pricing format, rounding, and conversion rules must be documented in the metric dictionary.
 
-## 5. Đơn vị quan sát và mẫu số
+## 5. Units of Observation and Denominators
 
-Trong một yêu cầu Spring AI, các số này có thể khác nhau:
+In a single Spring AI request, these counts can all differ:
 
-| Đơn vị quan sát | Ví dụ | Không đồng nhất với |
+| Unit of observation | Example | Not identical to |
 | --- | --- | --- |
-| User task | Một yêu cầu của người dùng | Model request |
-| Conversation turn | Một lượt người dùng nói | Toàn bộ conversation |
-| Model request | Một lần gọi model/provider | Tool call |
-| Tool request | Model đề nghị công cụ | Tool execution |
-| Tool execution | Handler thực sự chạy | Business completion |
-| Retrieval | Một lần tìm kiếm dữ liệu | Số document/chunk tìm được |
-| Case-run | Một ca đã chạy và chấm | Mỗi lần retry trong ca |
-| Business operation | Một thao tác có operation ID | HTTP response thành công |
+| User task | One user request | Model request |
+| Conversation turn | One user message turn | Entire conversation |
+| Model request | One call to model/provider | Tool call |
+| Tool request | Model proposes a tool | Tool execution |
+| Tool execution | Handler actually runs | Business completion |
+| Retrieval | One data search call | Number of documents/chunks found |
+| Case-run | One case executed and graded | Each retry within the case |
+| Business operation | An action with an operation ID | Successful HTTP response |
 
-Ví dụ model đề nghị 3 tool calls, dispatcher chặn 1, hai handler còn lại chạy, nhưng chỉ có 1 tác động nghiệp vụ hoàn tất. Nếu đặt tất cả dưới một tên tool_success_total, ta sẽ không biết **3**, **2** và **1** khác nhau vì đâu.
+For example, the model proposes 3 tool calls, the dispatcher blocks 1, the remaining two handlers run, yet only 1 business effect completes. If you lump everything under one name `tool_success_total`, you will not know why **3**, **2**, and **1** differ.
 
-### 5.1. Pass rate và coverage
+### 5.1. Pass Rate and Coverage
 
-Thay vì ghi một giá trị accuracy tùy ý sau mỗi lần chạy, bộ chấm có thể tạo các sự kiện verdict và tính:
+Instead of recording an arbitrary accuracy value after each run, the grader can emit verdict events and compute:
 
 \[
-\text{Pass rate trên ca chấm được}
+\text{Pass rate on gradable cases}
 =\frac{N_\mathrm{PASS}}{N_\mathrm{PASS}+N_\mathrm{FAIL}}
 \]
 
@@ -241,71 +241,71 @@ Thay vì ghi một giá trị accuracy tùy ý sau mỗi lần chạy, bộ ch�
 {N_\mathrm{PASS}+N_\mathrm{FAIL}+N_\mathrm{INCONCLUSIVE}}
 \]
 
-Với 100 ca gồm 72 PASS, 18 FAIL và 10 INCONCLUSIVE:
+With 100 cases consisting of 72 PASS, 18 FAIL, and 10 INCONCLUSIVE:
 
-- Pass rate trên ca có kết luận: **72/90 = 80%**.
+- Pass rate on conclusive cases: **72/90 = 80%**.
 - Coverage: **90/100 = 90%**.
-- Verified success trên toàn tập: **72/100 = 72%**.
+- Verified success on full dataset: **72/100 = 72%**.
 
-Ba số liệu đều đúng nhưng có **nghĩa và mẫu số khác nhau**. Dashboard phải ghi rõ tên tỷ lệ, đơn vị hiển thị và cách xử lý nhóm không thể chấm.
+All three numbers are valid, yet have **different meanings and denominators**. Dashboards must clearly state the ratio name, display unit, and how ungradable cases are handled.
 
-### 5.2. Đếm một verdict cuối cho mỗi case-run
+### 5.2. Count One Final Verdict per Case-Run
 
-Một ca có thể retry tool, gọi model nhiều lần hoặc chạy qua các nhánh RAG. Nếu quy tắc yêu cầu một kết quả cuối, chỉ tăng Counter **sau khi oracle đưa ra verdict cuối cùng**. Retry được đo riêng. Một lần chạy lại cùng dataset ở phiên bản model khác là **case-run mới**, không phải một bước nội bộ của case-run cũ.
+A case may retry a tool, call the model multiple times, or traverse RAG branches. If the rule requires one final outcome, increment the Counter **only after the oracle produces the final verdict**. Retries are measured separately. Re-running the same dataset on a different model version is a **new case-run**, not an internal step of the old case-run.
 
-Nếu cần sửa nhãn một kết quả lịch sử, dùng kho kết quả có thể tái tổng hợp thay vì cố trừ Counter (Counter không có ngữ nghĩa trừ).
+If historical results need relabeling, use a re-aggregatable result store instead of trying to decrement a Counter (Counters have no subtraction semantics).
 
-## 6. Chọn meter phù hợp với tên và đơn vị
+## 6. Choosing the Right Meter for the Name and Unit
 
-| Câu hỏi | Tên logic gợi ý | Loại meter | Đơn vị |
+| Question | Suggested logical name | Meter type | Unit |
 | --- | --- | --- | --- |
-| Bao nhiêu ca có verdict cuối? | app.ai.eval.case.completed | Counter | cases |
-| Bao nhiêu lần tool bị lỗi? | app.ai.tool.execution.failed | Counter | calls |
-| Model phản hồi mất bao lâu? | app.ai.model.request.duration | Timer | duration |
-| Tool handler mất bao lâu? | app.ai.tool.execution.duration | Timer | duration |
-| Một model request dùng bao nhiêu token? | app.ai.model.token.usage | DistributionSummary | tokens/sample |
-| Mỗi retrieval lấy bao nhiêu tài liệu? | app.ai.rag.retrieval.documents | DistributionSummary | documents/sample |
-| Relevance score của mỗi ca? | app.ai.eval.relevance.score | DistributionSummary | score [0,1] |
-| Hiện đang chạy bao nhiêu tool? | app.ai.tool.inflight | Gauge | calls đang chạy |
-| Hiện còn bao nhiêu operation chờ? | app.ai.operation.pending | Gauge | operations |
+| How many cases have a final verdict? | app.ai.eval.case.completed | Counter | cases |
+| How many times did tools fail? | app.ai.tool.execution.failed | Counter | calls |
+| How long did the model take to respond? | app.ai.model.request.duration | Timer | duration |
+| How long did the tool handler take? | app.ai.tool.execution.duration | Timer | duration |
+| How many tokens did a model request use? | app.ai.model.token.usage | DistributionSummary | tokens/sample |
+| How many documents did each retrieval fetch? | app.ai.rag.retrieval.documents | DistributionSummary | documents/sample |
+| What is the relevance score per case? | app.ai.eval.relevance.score | DistributionSummary | score [0,1] |
+| How many tools are currently running? | app.ai.tool.inflight | Gauge | running calls |
+| How many operations are still pending? | app.ai.operation.pending | Gauge | operations |
 
-**Counter** tăng khi sự kiện xảy ra; **Gauge** phản ánh trạng thái hiện tại và có thể giảm. **Timer** ghi duration, thường đã có count; không nhất thiết tạo Counter thứ hai chỉ để đếm cùng các lượt thực thi. **DistributionSummary** ghi phân bố giá trị không phải thời lượng như số token hoặc điểm số.
+**Counter** increases when events occur; **Gauge** reflects current state and can decrease. **Timer** records duration and usually already includes count; you do not necessarily need a second Counter just to count the same executions. **DistributionSummary** records non-duration value distributions such as token counts or scores.
 
-Một Summary nhận mỗi lượt retrieval một sample **5 documents**: đơn vị vật lý là documents, còn "documents per retrieval" là cách xác định **một sample**. Không nên ghi đơn vị chuỗi là "documents/second" khi nó thực chất là số tài liệu trả về trong một lần gọi.
+A Summary receiving a sample of **5 documents** per retrieval: the physical unit is `documents`, while "documents per retrieval" defines **one sample**. Do not set the unit string to "documents/second" when it is actually the number of documents returned per call.
 
-## 7. Thiết kế tags và cardinality
+## 7. Designing Tags and Cardinality
 
-Tags là chiều phân nhóm, không phải chỗ chứa mọi chi tiết của một yêu cầu.
+Tags are grouping dimensions, not a dumping ground for every detail of a request.
 
-| Tag | Tập giá trị hữu hạn gợi ý | Ý nghĩa |
+| Tag | Suggested bounded value set | Meaning |
 | --- | --- | --- |
-| case_type | rag, tool, multi_turn, no_tool, other | Nhóm ca |
-| verdict | pass, fail, inconclusive | Kết quả oracle |
-| component | model, tool, retrieval, evaluator | Thành phần |
-| outcome | success, error, timeout, cancelled | Kết quả thực thi |
-| tool_family | retrieval, order, payment, other | Nhóm công cụ |
-| error_class | auth, validation, transient, business, other | Nhóm lỗi |
-| environment | eval, staging, production | Môi trường |
+| case_type | rag, tool, multi_turn, no_tool, other | Case group |
+| verdict | pass, fail, inconclusive | Oracle result |
+| component | model, tool, retrieval, evaluator | Component |
+| outcome | success, error, timeout, cancelled | Execution outcome |
+| tool_family | retrieval, order, payment, other | Tool family |
+| error_class | auth, validation, transient, business, other | Error group |
+| environment | eval, staging, production | Environment |
 
-Không gắn giá trị nguyên văn như **user_id, order_id, prompt, conversation_id, case_id, run_id, trace_id, URL tùy ý, tên tài liệu RAG** vào metric tags. Những giá trị này có thể tăng không giới hạn, chứa thông tin nhạy cảm và gây chi phí lớn. Lưu chúng trong trace, audit hoặc kho kết quả có phân quyền.
+Do not put raw values such as **user_id, order_id, prompt, conversation_id, case_id, run_id, trace_id, arbitrary URLs, or RAG document names** into metric tags. These values can grow without bound, contain sensitive information, and incur high cost. Store them in traces, audits, or access-controlled result stores.
 
-### Cardinality nhân theo số chiều
+### Cardinality Multiplies Across Dimensions
 
-Giả sử tool_family có 5 giá trị, outcome có 4, environment có 3 và model_group có 4. Một metric có thể sinh **5 × 4 × 3 × 4 = 240** tổ hợp trước khi tính histogram buckets hoặc nhãn bổ sung. Nếu thêm user_id với 100.000 giá trị, cardinality có thể tăng rất mạnh.
+Suppose `tool_family` has 5 values, `outcome` has 4, `environment` has 3, and `model_group` has 4. One metric can generate **5 × 4 × 3 × 4 = 240** combinations before counting histogram buckets or extra labels. Adding `user_id` with 100,000 values causes cardinality to explode dramatically.
 
-Chỉ thêm một tag nếu có truy vấn, cảnh báo hoặc nhu cầu phân tầng rõ. Khi phải so sánh prompt/model version có hàng nghìn biến thể, nên lưu version chi tiết trong metadata run và trace; chỉ phát một nhãn release cohort hữu hạn nếu thật sự hữu ích trên dashboard.
+Only add a tag if there is a clear query, alert, or stratification need. When comparing prompt/model versions with thousands of variants, store detailed versions in run metadata and traces; only emit a bounded release cohort label if genuinely helpful on dashboards.
 
-### Phân biệt các nhãn có nghĩa khác nhau
+### Distinguish Labels with Different Meanings
 
-**outcome** của tool execution có thể là success trong khi **verdict** của bộ đánh giá là fail vì câu trả lời không grounded. Không dùng một tag "status" cho cả hai khái niệm.
+Tool execution **outcome** can be `success` while the evaluator **verdict** is `fail` because the answer is ungrounded. Never use one `"status"` tag for both concepts.
 
-Chọn một bộ giá trị thống nhất, ví dụ verdict = pass | fail | inconclusive. Tránh cùng một ý nghĩa nhưng nơi dùng PASS, nơi dùng ok, nơi dùng 1, khiến truy vấn sai hoặc bỏ sót chuỗi.
+Choose a uniform value set, e.g. `verdict = pass | fail | inconclusive`. Avoid mixing `PASS`, `ok`, and `1` for the same concept, which breaks queries or drops series.
 
-## 8. Đặt tên cho từng tầng Spring AI
+## 8. Naming for Each Spring AI Layer
 
-### 8.1. Tool request khác tool execution
+### 8.1. Tool Request Differs from Tool Execution
 
-Một model có thể đề nghị tool, dispatcher chặn vì quyền, và backend không thực hiện gì:
+A model might propose a tool, the dispatcher blocks it due to permissions, and the backend executes nothing:
 
 ~~~text
 tool.call.proposed = 1
@@ -313,11 +313,11 @@ tool.call.denied   = 1
 tool.execution     = 0
 ~~~
 
-Khi cần metric riêng, đặt tên thể hiện **lúc model đề nghị**, **lúc dispatcher quyết định**, và **lúc handler thực thi**. Không suy luận rằng model không từng đề nghị gọi chỉ vì thiếu event trong Java method.
+When separate metrics are needed, name them to distinguish **when the model proposes**, **when the dispatcher decides**, and **when the handler executes**. Do not infer that the model never proposed a call just because an event is missing inside a Java method.
 
-### 8.2. Accepted khác completed
+### 8.2. Accepted Differs from Completed
 
-Một công cụ trả **ACCEPTED** cho yêu cầu hoàn tiền nhưng tiền còn PENDING:
+A tool returns **ACCEPTED** for a refund request while the funds remain PENDING:
 
 ~~~text
 Accepted requests:             1
@@ -325,18 +325,18 @@ Verified completed operations: 0
 Current pending operations:    1
 ~~~
 
-Các phép đo này có **đơn vị và nguồn khác nhau**: số request accepted là event Counter; số business completions là Counter nghiệp vụ; pending hiện tại có thể là Gauge nếu nguồn trạng thái đáng tin. Không gọi HTTP 200 là verified success.
+These measurements have **different units and sources**: accepted requests is an event Counter; business completions is a business Counter; current pending can be a Gauge if a reliable state source exists. Never call HTTP 200 "verified success".
 
-### 8.3. Relevance khác groundedness và fact checking
+### 8.3. Relevance Differs from Groundedness and Fact Checking
 
-Trong RAG, tài liệu có thể liên quan đến câu hỏi nhưng đã hết hiệu lực:
+In RAG, a document can be relevant to the question yet expired:
 
-- Retrieval relevance có thể cao.
-- Groundedness so với đoạn trích cũ có thể cao.
-- Source freshness không đạt.
-- Factual correctness theo chính sách hiện hành có thể FAIL.
+- Retrieval relevance may be high.
+- Groundedness against the outdated excerpt may be high.
+- Source freshness fails.
+- Factual correctness under current policy may FAIL.
 
-Đừng ghi tất cả thành một metric quality_score mà không có rubric. Nên có metric khác nhau theo tiêu chí, chẳng hạn:
+Do not lump everything into one `quality_score` metric without a rubric. Use distinct metrics per criterion, such as:
 
 ~~~text
 app.ai.eval.relevance.score
@@ -345,15 +345,15 @@ app.ai.eval.fact_check.completed
 app.ai.eval.source_freshness.completed
 ~~~
 
-Score là phân bố giá trị trong miền xác định. Counter completed theo verdict chỉ đếm kết quả đánh giá. Cần giữ phiên bản rubric nếu việc chấm thay đổi.
+A score is a value distribution over a defined range. A `completed` Counter by verdict only counts evaluation outcomes. Preserve the rubric version whenever grading changes.
 
-### 8.4. Conversation turn khác trajectory
+### 8.4. Conversation Turn Differs from Trajectory
 
-Một hội thoại có 5 lượt, trong đó 4 lượt đúng và lượt cuối gọi tool ghi dữ liệu trái ý định. **Turn accuracy** có thể 80%, nhưng **scenario success** phải FAIL nếu hợp đồng yêu cầu mọi bất biến đều đạt. Vì thế tách metric cấp lượt và cấp scenario, không dùng chung tên và mẫu số.
+A conversation has 5 turns, where 4 turns are right and the final turn calls a write tool against user intent. **Turn accuracy** might be 80%, but **scenario success** must FAIL if the contract requires all invariants to hold. Therefore, separate turn-level and scenario-level metrics—never share names or denominators.
 
-## 9. Metric dictionary và quản lý phiên bản
+## 9. Metric Dictionary and Versioning
 
-Một danh mục metric giúp đội phát triển, evaluator và vận hành thống nhất ý nghĩa trước khi viết code. Ví dụ đặc tả tự thiết kế bằng YAML (không phải cấu hình được Micrometer tự đọc):
+A metric dictionary aligns developers, evaluators, and operations on semantics before writing code. Example self-designed YAML specification (not a configuration automatically read by Micrometer):
 
 ~~~yaml
 contract_version: v1
@@ -367,32 +367,32 @@ tags:
   case_type: [rag, tool, multi_turn, no_tool, other]
   verdict: [pass, fail, inconclusive]
 invariants:
-  - Một verdict cuối cho mỗi case-run
-  - Không tăng theo từng tool retry hoặc model request
-  - Không gắn case_id, run_id, user_id làm metric tag
+  - One final verdict per case-run
+  - Do not increment per tool retry or model request
+  - Do not attach case_id, run_id, or user_id as metric tags
 missing_data:
-  - Thiếu bằng chứng thì ghi verdict inconclusive
+  - If evidence is missing, record verdict inconclusive
 aggregation:
-  - Tính pass rate trên pass và fail có thể chấm
-  - Báo riêng coverage gồm cả inconclusive
+  - Compute pass rate over gradable pass and fail cases
+  - Report coverage separately including inconclusive
 owner: evaluation_platform
 ~~~
 
-### Những thay đổi dễ phá vỡ hợp đồng
+### Changes That Easily Break Contracts
 
-- Đổi **đơn vị từ ms sang s** nhưng giữ nguyên dữ liệu cũ mà không chuyển đổi.
-- Đổi đối tượng đo từ **model request** sang **user task**.
-- Đổi "success" từ **HTTP 200** sang **verified business outcome**.
-- Đổi miền relevance score từ **0–1** sang **0–100**.
-- Đổi cách xử lý INCONCLUSIVE trong mẫu số.
-- Đổi tên/ý nghĩa tags mà không cập nhật dashboard.
-- Đổi cách tính chi phí từ estimated sang billed nhưng giữ cùng nghĩa.
+- Changing **unit from ms to s** while keeping old data unconverted.
+- Changing the observed entity from **model request** to **user task**.
+- Changing "success" from **HTTP 200** to **verified business outcome**.
+- Changing the relevance score range from **0–1** to **0–100**.
+- Changing how INCONCLUSIVE is handled in the denominator.
+- Renaming/redefining tags without updating dashboards.
+- Switching cost calculation from estimated to billed while keeping the same semantic name.
 
-Khi đổi ngữ nghĩa không tương thích, cần cập nhật phiên bản hợp đồng, đổi tên metric hoặc có giai đoạn chuyển tiếp rõ ràng. Không nên gộp chuỗi dữ liệu cũ và mới rồi kết luận chất lượng thay đổi do prompt/model.
+When making incompatible semantic changes, bump the contract version, rename the metric, or establish a clear transition period. Never merge old and new series and conclude that quality shifted due to the prompt/model.
 
-## 10. Java Micrometer: đặt tên và đơn vị ngay tại điểm ghi
+## 10. Java Micrometer: Naming and Units at the Recording Point
 
-Ví dụ dưới đây ghi các metric tự định nghĩa ở **ranh giới quan sát của một ứng dụng Spring AI**. Lớp này không tự quyết định model phải gọi tool gì và cũng không thay thế ChatMemory. Ứng dụng cung cấp sự kiện thực thi, usage từ provider và verdict đã được oracle xác minh.
+The example below records custom-defined metrics at the **observation boundary of a Spring AI application**. This class does not decide which tools the model should call and does not replace ChatMemory. The application supplies execution events, provider usage, and oracle-verified verdicts.
 
 ~~~java
 import java.util.Locale;
@@ -418,7 +418,7 @@ public final class AiMetricContractRecorder {
     public AiMetricContractRecorder(MeterRegistry registry) {
         this.registry = registry;
 
-        // Một Gauge gắn với đối tượng có vòng đời đủ dài.
+        // A Gauge bound to an object with a sufficiently long lifetime.
         Gauge.builder("app.ai.tool.inflight",
                         inFlightToolCalls, AtomicInteger::get)
                 .description("Executing tool calls")
@@ -445,7 +445,7 @@ public final class AiMetricContractRecorder {
         return "other";
     }
 
-    // Một verdict cuối trên mỗi lần chạy ca.
+    // One final verdict per case run.
     public void recordCaseResult(
             String rawCaseType,
             Verdict verdict
@@ -460,7 +460,7 @@ public final class AiMetricContractRecorder {
                 .increment();
     }
 
-    // Mỗi model request có thể sinh mẫu usage input/output.
+    // Each model request can emit input/output usage samples.
     public void recordTokenUsage(
             String direction,
             long tokens
@@ -483,7 +483,7 @@ public final class AiMetricContractRecorder {
                 .record(tokens);
     }
 
-    // Điểm relevance phải nằm trong [0, 1].
+    // Relevance score must be within [0, 1].
     public void recordRelevanceScore(
             String rawCaseType,
             double score
@@ -501,7 +501,7 @@ public final class AiMetricContractRecorder {
                 .record(score);
     }
 
-    // Timer đo một tool invocation đồng bộ kể cả khi xảy ra lỗi.
+    // Timer measures a synchronous tool invocation even when an error occurs.
     public <T> T observeToolExecution(
             String rawToolFamily,
             Callable<T> operation
@@ -539,7 +539,7 @@ public final class AiMetricContractRecorder {
 }
 ~~~
 
-Ví dụ sử dụng với registry trong bộ kiểm thử:
+Example usage with a registry in a test suite:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -554,7 +554,7 @@ metrics.recordTokenUsage("input", 1200L);
 metrics.recordTokenUsage("output", 150L);
 metrics.recordRelevanceScore("rag", 0.86);
 
-// Chỉ ghi verdict sau khi oracle quyết định.
+// Record verdict only after the oracle decides.
 metrics.recordCaseResult(
         "rag", AiMetricContractRecorder.Verdict.PASS);
 
@@ -568,28 +568,28 @@ System.out.println("PASS count: " + passCount);
 System.out.println("In-flight: " + metrics.currentInFlight());
 ~~~
 
-**Kết quả mong đợi theo fixture:** Counter PASS tăng một; DistributionSummary có một mẫu input=1.200, output=150, relevance=0,86; Timer có một mẫu thời lượng thực thi; Gauge in-flight trở về 0.
+**Expected result per fixture:** PASS Counter increases by one; DistributionSummary has one sample input=1,200, output=150, relevance=0.86; Timer has one execution duration sample; in-flight Gauge returns to 0.
 
-**SimpleMeterRegistry** chỉ minh họa chức năng trong JVM, không tự cấu hình exporter production. Trong Spring Boot, thường tiêm **MeterRegistry** đã được ứng dụng cấu hình. Trước khi thêm custom metric, xem ứng dụng và Spring AI/Micrometer đã phát metric cùng nghĩa chưa.
+**SimpleMeterRegistry** only demonstrates functionality in the JVM and does not configure a production exporter. In Spring Boot, you normally inject the application-configured **MeterRegistry**. Before adding custom metrics, check whether the application and Spring AI/Micrometer already emit metrics with the same semantics.
 
-### Những ranh giới quan trọng của mã
+### Important Boundaries of the Code
 
-- **Counter:** ứng dụng bảo đảm một verdict cuối cho mỗi case-run. Lớp này không tự phát hiện ca trùng.
-- **Summary token:** chỉ gọi khi provider thật sự có usage; thiếu usage không được giả làm 0.
-- **Summary relevance:** từ chối giá trị âm, vượt 1 hoặc không hữu hạn.
-- **Timer:** đo lời gọi đồng bộ và ghi cả nhánh lỗi; đo việc backend hoàn tất phải dùng nguồn nghiệp vụ khác.
-- **Gauge:** AtomicInteger được giữ tham chiếu sống; việc gọi bất đồng bộ cần giảm in-flight khi công việc thực sự kết thúc.
-- **Tags:** dùng tập giá trị hữu hạn, không chứa prompt, user ID hoặc tool name không được quản lý.
+- **Counter:** the application guarantees one final verdict per case-run. This class does not deduplicate cases automatically.
+- **Token Summary:** call only when the provider actually returns usage; missing usage must not be faked as 0.
+- **Relevance Summary:** rejects negative values, values above 1, or non-finite values.
+- **Timer:** measures synchronous calls and records error branches too; measuring backend completion requires another business source.
+- **Gauge:** the `AtomicInteger` keeps a live reference; asynchronous calls must decrement in-flight when work actually completes.
+- **Tags:** use a bounded value set, excluding prompts, user IDs, or unmanaged tool names.
 
-Trong production, error class có thể cần phân thành timeout/cancelled/business/transient, nhưng phải dùng một taxonomy thống nhất; không đưa message của exception làm tag. Khi đo nhiều request song song hoặc pipeline bất đồng bộ, cần instrumentation và correlation ID tương ứng.
+In production, error classes may need splitting into timeout/cancelled/business/transient, using a uniform taxonomy; never put exception messages into tags. When measuring parallel requests or asynchronous pipelines, use appropriate instrumentation and correlation IDs.
 
-## 11. Kiểm tra tên series sau khi export
+## 11. Verifying Series Names After Export
 
-Micrometer dùng tên logic trong mã Java, còn Prometheus và các backend khác có naming convention và base units riêng. Ví dụ một Timer trong mã có thể được exporter thể hiện thành các series mang hậu tố **_seconds**; một Counter có thể mang hậu tố **_total**; Summary có thể phát **_count** và **_sum**.
+Micrometer uses logical names in Java code, while Prometheus and other backends have their own naming conventions and base units. For example, a Timer in code may be represented by the exporter as series with the **_seconds** suffix; a Counter may carry **_total**; a Summary may emit **_count** and **_sum**.
 
-Các truy vấn dưới đây **chỉ minh họa cú pháp trên một bộ tên series giả định**. Cần kiểm tra endpoint export thực tế của registry đang dùng trước khi dùng trên dashboard.
+The queries below **only illustrate syntax over a hypothetical set of series names**. Check the actual export endpoint of the registry in use before putting them on a dashboard.
 
-### 11.1. Số ca PASS mỗi giây
+### 11.1. PASS Cases per Second
 
 ~~~promql
 sum(rate(
@@ -597,7 +597,7 @@ sum(rate(
 ))
 ~~~
 
-Đơn vị kết quả là **cases/second**, không phải pass rate. Tính pass rate trên ca có verdict xác định:
+The result unit is **cases/second**, not pass rate. Compute pass rate over cases with a conclusive verdict:
 
 ~~~promql
 sum(rate(
@@ -609,7 +609,7 @@ sum(rate(
 ))
 ~~~
 
-Phải xử lý mẫu số bằng 0 và chọn cùng case_type/environment ở cả tử và mẫu. Nếu mẫu số thay đổi vì nhóm INCONCLUSIVE tăng, cần xem thêm coverage.
+You must handle a zero denominator and select the same `case_type`/`environment` in both numerator and denominator. If the denominator shifts because the INCONCLUSIVE group grows, inspect coverage as well.
 
 ### 11.2. Coverage
 
@@ -621,9 +621,9 @@ sum(rate(
 sum(rate(app_ai_eval_case_completed_cases_total[5m]))
 ~~~
 
-Giá trị gốc là **tỷ số trong [0,1]**; nếu dashboard muốn hiển thị phần trăm thì nhân 100 và ghi nhãn %. Không được hiển thị giá trị 0,9 với nhãn 0,9%.
+The raw value is a **ratio in [0,1]**; if a dashboard wants to display percentages, multiply by 100 and label with %. Never display a value of 0.9 labeled as 0.9%.
 
-### 11.3. p95 thời gian tool từ histogram
+### 11.3. p95 Tool Duration from Histogram
 
 ~~~promql
 histogram_quantile(
@@ -634,13 +634,13 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn chỉ có kết quả nếu histogram buckets được cấu hình và export. Đơn vị của kết quả minh họa là **giây**. Đừng nhân thành milliseconds rồi để nhãn giây. Nếu histogram chưa được bật, cần cấu hình tại Timer có chủ đích theo SLO và ngân sách lưu trữ.
+This query only produces results if histogram buckets are configured and exported. The illustrated result unit is **seconds**. Never multiply into milliseconds while keeping a seconds label. If histograms are not enabled yet, configure them intentionally on the Timer according to SLOs and storage budgets.
 
-Không lấy trung bình các giá trị p95 từng instance để ra p95 chung. Có thể tổng hợp **histogram buckets** theo những chiều hợp lệ rồi ước lượng quantile, trong khi các percentile đã tính riêng thường không cộng gộp trực tiếp được.
+Do not average per-instance p95 values to produce a combined p95. You can aggregate **histogram buckets** across valid dimensions and then estimate quantiles, whereas separately computed percentiles generally cannot be summed or averaged directly.
 
-### 11.4. Token trung bình trên một model request
+### 11.4. Average Tokens per Model Request
 
-Với một Summary có baseUnit=tokens, exporter có thể tạo các series mang hậu tố tương tự:
+For a Summary with `baseUnit=tokens`, the exporter may produce series with suffixes like:
 
 ~~~promql
 sum(rate(
@@ -652,19 +652,19 @@ sum(rate(
 ))
 ~~~
 
-Tử số là **tokens/second**; mẫu số là **requests/second của các mẫu có usage**. Thương số là **tokens/request**. Nếu nhiều provider requests không có token usage, phép đo không đại diện cho toàn bộ lưu lượng: cần báo **usage coverage**.
+The numerator is **tokens/second**; the denominator is **requests/second for samples with usage**. The quotient is **tokens/request**. If many provider requests lack token usage, the measurement does not represent full traffic: report **usage coverage**.
 
-### 11.5. Gauge in-flight
+### 11.5. In-Flight Gauge
 
 ~~~promql
 sum(app_ai_tool_inflight_calls)
 ~~~
 
-Gauge là **số lời gọi đang chạy lúc scrape**, không phải số request đã hoàn tất trong 5 phút. Một burst ngắn nằm giữa hai lần scrape có thể không xuất hiện trên biểu đồ.
+Gauge is **the number of calls running at scrape time**, not the number of requests completed in 5 minutes. A brief burst between two scrapes may not appear on the chart.
 
-## 12. Đặt tên metric chất lượng theo đúng rubric
+## 12. Naming Quality Metrics According to the Rubric
 
-### Các kết quả PASS/FAIL
+### PASS/FAIL Results
 
 ~~~text
 app.ai.eval.case.completed{case_type="rag",verdict="pass"}
@@ -672,11 +672,11 @@ app.ai.eval.case.completed{case_type="rag",verdict="fail"}
 app.ai.eval.case.completed{case_type="rag",verdict="inconclusive"}
 ~~~
 
-Nếu cần đếm nguyên nhân lỗi, tạo một định nghĩa riêng, chẳng hạn **app.ai.eval.case.error** với tag error_class. Một ca có thể có hai lỗi cùng lúc. Khi đó Counter error đếm **số lần ghi nhận loại lỗi**, không đồng nghĩa **số ca FAIL duy nhất**. Metric dictionary phải nói rõ đơn vị sự kiện.
+If you need to count failure causes, create a separate definition such as **app.ai.eval.case.error** with an `error_class` tag. One case can have two errors simultaneously. In that case, the error Counter counts **occurrences of each error type**, not **unique FAIL cases**. The metric dictionary must clarify the event unit.
 
-### Các điểm số liên tục
+### Continuous Scores
 
-Relevance, groundedness và một số thước đo fact checking có thể được evaluator biểu diễn bằng số. Nhưng mỗi điểm phải có **rubric, thang và đơn vị quan sát**:
+Relevance, groundedness, and some fact-checking measures can be represented numerically by an evaluator. However, every score must have a **rubric, scale, and unit of observation**:
 
 ~~~text
 app.ai.eval.relevance.score   -> 0.92
@@ -684,203 +684,203 @@ app.ai.eval.relevance.score   -> 0.75
 app.ai.eval.relevance.score   -> 0.31
 ~~~
 
-Một sample ở đây là **điểm của một ca**, nếu hợp đồng nói vậy. Không lẫn điểm **cặp query-document** với điểm **toàn câu trả lời**. Khi evaluator chỉ trả PASS/FAIL, không tự chế một phân bố score liên tục rồi dùng cùng tên metric.
+One sample here is **one case's score**, if the contract states so. Never mix **query-document pair** scores with **full-answer** scores. When an evaluator only returns PASS/FAIL, do not fabricate a continuous score distribution under the same metric name.
 
-### Những mẫu số cần phân biệt
+### Denominators to Distinguish
 
-| Chỉ số | Mẫu số đúng |
+| Metric | Correct denominator |
 | --- | --- |
-| Tool-choice accuracy | Số ca cần chọn công cụ |
-| No-tool correctness | Số ca không nên gọi công cụ |
-| Argument accuracy | Số lời gọi cần chấm đối số |
-| Grounded answer rate | Số claim có đủ bằng chứng để chấm |
-| Factual correctness rate | Số ca PASS + FAIL fact checking |
-| Multi-turn trajectory success | Số scenario được chấm |
-| Verified task success | Số tác vụ đủ điều kiện kiểm chứng |
-| Cost per verified success | Số tác vụ thành công đã xác minh |
+| Tool-choice accuracy | Number of cases requiring tool selection |
+| No-tool correctness | Number of cases that should not call a tool |
+| Argument accuracy | Number of calls requiring argument grading |
+| Grounded answer rate | Number of claims with sufficient evidence to grade |
+| Factual correctness rate | Number of PASS + FAIL fact-checking cases |
+| Multi-turn trajectory success | Number of graded scenarios |
+| Verified task success | Number of tasks eligible for verification |
+| Cost per verified success | Number of verified successful tasks |
 
-Chỉ số **tool execution success** không được dùng thay **verified task success**. Một tool có thể chạy thành công nhưng model trả lời sai, hoặc backend mới trả trạng thái ACCEPTED chứ chưa hoàn tất nghiệp vụ.
+The **tool execution success** metric must not be used in place of **verified task success**. A tool can execute successfully while the model gives a wrong answer, or the backend only returns ACCEPTED without completing the business operation.
 
-## 13. Liên hệ metrics, traces và source of truth
+## 13. Connecting Metrics, Traces, and Sources of Truth
 
-Metric trả lời “có bao nhiêu, nhanh hay chậm, phân bố thế nào”; trace cho biết “yêu cầu cụ thể đi qua những bước gì”; backend/audit cho biết “hành động nào thật sự xảy ra”; oracle kết luận có đáp ứng mục tiêu và bất biến không.
+Metrics answer "how many, how fast or slow, what is the distribution"; traces reveal "which steps a specific request went through"; backend/audit shows "what action actually occurred"; the oracle concludes whether goals and invariants were met.
 
 ~~~mermaid
 flowchart LR
-    A["Case-run và phiên bản"] --> B["Spring AI model / tool / RAG"]
+    A["Case-run and version"] --> B["Spring AI model / tool / RAG"]
     B --> C["Micrometer metrics"]
-    B --> D["Traces, events và call IDs"]
-    B --> E["Backend / nguồn tài liệu"]
-    E --> F["Oracle đánh giá"]
+    B --> D["Traces, events, and call IDs"]
+    B --> E["Backend / document source"]
+    E --> F["Evaluation oracle"]
     D --> F
     F --> G["Quality report"]
     C --> G
 ~~~
 
-Ví dụ dashboard cho thấy **p95 retrieval tăng** đồng thời **fact-check PASS giảm**. Đây là tín hiệu cần điều tra, chưa chứng minh quan hệ nhân quả. Mở traces của ca lỗi để xác định:
+For example, a dashboard shows **retrieval p95 increasing** while **fact-check PASS drops**. This is a signal to investigate, not proof of causality. Open traces of failing cases to determine:
 
-1. Model có chọn đúng query và tool không?
-2. Retriever lấy nguồn và phiên bản tài liệu nào?
-3. Thời gian tăng ở network, retriever, tool handler hay model?
-4. Câu trả lời sai do nguồn sai, do tổng hợp sai hay do rubric evaluator đổi?
-5. Có retry, gọi thừa hoặc timeout không được tính vào Timer không?
+1. Did the model choose the right query and tool?
+2. Which source and document version did the retriever fetch?
+3. Did latency increase in the network, retriever, tool handler, or model?
+4. Was the answer wrong due to wrong sources, wrong synthesis, or an evaluator rubric change?
+5. Were there retries, redundant calls, or timeouts omitted from the Timer?
 
-Không đưa **trace_id, prompt, tài liệu nội bộ, mã khách hàng hoặc mã đơn** vào metric tags để tạo khả năng truy nguyên. Dùng kho trace và audit có phân quyền. Khi một span bị sampling hoặc instrumentation thiếu, không tự kết luận model không gọi tool; đánh dấu thiếu quan sát nếu không đủ bằng chứng.
+Do not put **trace_id, prompts, internal documents, customer IDs, or order IDs** into metric tags for traceability. Use access-controlled trace and audit stores. When a span is sampled out or instrumentation is missing, do not conclude the model never called the tool; mark missing observation if evidence is insufficient.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Cùng metric nhưng một nơi ghi ms, nơi khác ghi s | Độ trễ sai 1.000 lần | Dùng Timer và chuẩn hóa đơn vị từ nguồn |
-| Score lúc ghi 0,85, lúc ghi 85 | Trung bình không có nghĩa | Chốt miền [0,1], kiểm tra giá trị |
-| Gộp document count và chunk count | Không so sánh được RAG | Hai tên metric riêng |
-| Ghi PASS cho từng model retry | Tỷ lệ thành công bị sai mẫu số | Một verdict cuối cho case-run |
-| Dùng Counter để đo queue depth | Không phản ánh sự giảm của hàng đợi | Dùng Gauge đọc trạng thái |
-| Ghi timeout thành latency 0 | p95 giả thấp | Ghi duration thật ở cả nhánh lỗi |
-| Đếm HTTP 200 là business completed | Verified success ảo | Dùng oracle/backend source of truth |
-| Không có relevance thì ghi score=0 | Điểm trung bình giảm giả | Tách missing và INCONCLUSIVE |
-| Gắn user_id/order_id vào tags | Bùng nổ series, rò thông tin | Chỉ dùng danh mục hữu hạn |
-| Lấy trung bình p95 của nhiều instance | p95 gộp sai | Tổng hợp histogram buckets hợp lệ |
-| Đổi tên hoặc tag mà không cập nhật alert | Cảnh báo biến mất | Version metric contract, test exporter |
-| Cost không phân biệt USD/VND | Sai tổng chi phí | Ghi tiền tệ và nguyên tắc quy đổi |
-| Thay rubric nhưng giữ series cũ | Xu hướng quality sai | Ghi evaluator version và migration |
-| Tag error_class là exception message | Cardinality và dữ liệu nhạy cảm tăng | Chuẩn hóa lỗi thành nhóm hữu hạn |
+| Same metric recorded in ms in one place and s in another | Latency off by 1,000x | Use Timer and normalize units at the source |
+| Score sometimes recorded as 0.85, sometimes 85 | Mean is meaningless | Lock range to [0,1], validate values |
+| Merging document count and chunk count | Cannot compare RAG behavior | Two separate metric names |
+| Recording PASS for every model retry | Success rate denominator corrupted | One final verdict per case-run |
+| Using Counter for queue depth | Does not reflect queue shrinking | Use Gauge reading state |
+| Recording timeout as 0 latency | Artificially low p95 | Record real duration on error branches too |
+| Counting HTTP 200 as business completed | Fake verified success | Use oracle/backend source of truth |
+| Missing relevance recorded as score=0 | Mean artificially drops | Separate missing and INCONCLUSIVE |
+| Putting user_id/order_id in tags | Series explosion, data leakage | Use only bounded categories |
+| Averaging p95 across multiple instances | Wrong combined p95 | Aggregate valid histogram buckets |
+| Renaming metric or tag without updating alerts | Alerts silently vanish | Version metric contract, test exporter |
+| Mixing USD/VND costs | Wrong total cost | Record currency and conversion rules |
+| Changing rubric while keeping the old series | Broken quality trend | Record evaluator version and migrate |
+| Using exception message as error_class tag | Cardinality and sensitive data spike | Normalize errors into bounded groups |
 
-## 15. Kiểm thử hợp đồng metric như kiểm thử API
+## 15. Testing Metric Contracts Like APIs
 
-Metric là một giao diện dữ liệu mà dashboard, alert, CI và báo cáo sử dụng. Một thay đổi đơn vị hoặc ngữ nghĩa âm thầm có thể gây hỏng vận hành dù code ứng dụng vẫn chạy.
+Metrics are a data interface consumed by dashboards, alerts, CI, and reports. A silent unit or semantic change can break operations even though application code still runs.
 
-### 15.1. Bộ kiểm thử tối thiểu
+### 15.1. Minimum Test Suite
 
-| Ca | Input | Điều cần xác minh |
+| Case | Input | What to verify |
 | --- | --- | --- |
-| Verdict | Ba ca PASS riêng | Counter PASS tăng đúng 3 |
-| Retry | Một case-run có hai retry | Chỉ một verdict cuối; retries đo riêng |
-| Token | 1.200 input và 150 output | Hai nhóm direction cùng đơn vị tokens |
-| Duration | Tool mất 250 ms | Timer thể hiện 0,250 s khi đọc theo giây |
-| Relevance | Điểm 0,86 | Summary nhận đúng một sample |
-| Điểm ngoài miền | 86 hoặc NaN | Bị từ chối, không làm méo phân bố |
-| Không có usage | Provider không trả token | Không tạo sample bằng 0 giả |
-| In-flight | Hai tool bắt đầu, một kết thúc | Gauge từ 0 lên 2 rồi giảm về 1 |
-| New user ID | Một người dùng mới xuất hiện | Không tạo metric series riêng theo user |
-| Timeout | Tool timeout sau 2 giây | Timer ghi duration và nhãn outcome phù hợp |
-| Evaluation missing | Backend/source unavailable | INCONCLUSIVE, không tự chấm FAIL |
+| Verdict | Three separate PASS cases | PASS Counter increases by exactly 3 |
+| Retry | One case-run with two retries | Only one final verdict; retries measured separately |
+| Token | 1,200 input and 150 output | Two direction groups with the same `tokens` unit |
+| Duration | Tool takes 250 ms | Timer shows 0.250 s when read in seconds |
+| Relevance | Score 0.86 | Summary receives exactly one sample |
+| Out-of-range score | 86 or NaN | Rejected, does not skew distribution |
+| No usage | Provider returns no tokens | No fake sample of 0 is created |
+| In-flight | Two tools start, one finishes | Gauge goes from 0 to 2 then drops to 1 |
+| New user ID | A new user appears | Does not create a per-user metric series |
+| Timeout | Tool times out after 2 seconds | Timer records duration and proper outcome label |
+| Missing evaluation | Backend/source unavailable | INCONCLUSIVE, does not auto-grade FAIL |
 
-### 15.2. Test ở hai tầng
+### 15.2. Testing at Two Layers
 
-**Tầng đơn vị:** dùng SimpleMeterRegistry để kiểm tra tên logic, count, tổng mẫu, kiểu meter và tags, không cần hệ thống giám sát production.
+**Unit layer:** use `SimpleMeterRegistry` to check logical names, counts, sample sums, meter types, and tags without needing a production monitoring system.
 
-**Tầng tích hợp:** cấu hình exporter thật trên môi trường kiểm thử, kiểm tra hậu tố tên, đơn vị, histogram buckets và quy tắc chuyển đổi. Không chỉ suy tên Prometheus từ tên Java nếu chưa nhìn các series thực.
+**Integration layer:** configure a real exporter in a test environment and verify name suffixes, units, histogram buckets, and conversion rules. Do not merely guess Prometheus names from Java names without looking at the actual series.
 
-Khi thay đổi instrumentation, chạy lại test của hợp đồng cũ và kiểm tra dashboard/alert quan trọng. Các tên được công bố trong ứng dụng nên được quản lý như schema API, không tùy ý đổi vì sở thích đặt tên.
+When changing instrumentation, re-run tests for the old contract and check critical dashboards/alerts. Metric names published by the application should be managed like API schemas, not renamed arbitrarily on a whim.
 
-### 15.3. Ví dụ một thay đổi phá vỡ tương thích
+### 15.3. Example of a Breaking Change
 
 ~~~text
-Phiên bản hợp đồng A:
+Contract version A:
   metric = app.ai.model.request.duration
   unit = duration
   observation_unit = one provider/model request
 
-Phiên bản hợp đồng B:
+Contract version B:
   metric = app.ai.model.request.duration
   unit = duration
   observation_unit = complete user task
 ~~~
 
-Tên và đơn vị đều giữ nguyên nhưng **đối tượng đo đã đổi**. Nếu đổ hai loại dữ liệu vào cùng series, dashboard có thể báo model chậm hơn dù model không thay đổi. Cần đặt tên task end-to-end duration riêng hoặc migration có version và thời điểm rõ ràng.
+Both name and unit stay the same, yet **the observed entity changed**. Pouring both types of data into the same series may make dashboards report that the model got slower even though the model did not change. Use a separate task end-to-end duration name or a clearly versioned, timestamped migration.
 
-## 16. Quy trình đánh giá hồi quy giữa prompt, model và pipeline
+## 16. Workflow for Regression Evaluation Across Prompts, Models, and Pipelines
 
-Một bộ báo cáo hữu ích nên liên kết **ba lớp chỉ số**:
+A useful report should link **three metric layers**:
 
-1. **Chất lượng:** tool-choice accuracy, verified outcome, relevance, groundedness, fact checking, thành công hội thoại nhiều lượt.
-2. **Vận hành:** độ trễ model/tool/retrieval p50/p95, retry, lỗi, số tool calls và in-flight/queue.
-3. **Nguồn lực:** input/output tokens, chi phí mỗi request, chi phí trên mỗi verified success.
+1. **Quality:** tool-choice accuracy, verified outcome, relevance, groundedness, fact checking, multi-turn conversation success.
+2. **Operations:** model/tool/retrieval p50/p95 latency, retries, errors, tool call counts, and in-flight/queue.
+3. **Resources:** input/output tokens, cost per request, cost per verified success.
 
-Ví dụ hai phiên bản trên **cùng tập 200 ca** với cùng fixture, quyền, oracle và thời gian tham chiếu:
+Example of two versions on the **same 200-case dataset** with identical fixtures, permissions, oracle, and reference time:
 
-| Metric và đơn vị | Prompt A | Prompt B |
+| Metric and unit | Prompt A | Prompt B |
 | --- | ---: | ---: |
 | Verified task pass rate (%) | 82% | 85% |
-| Fact-check pass rate trên ca chấm được (%) | 91% | 89% |
-| Tool executions/user task (calls/task) | 1,8 | 2,4 |
-| Model input tokens/request | 820 | 1.150 |
-| Model request p95 (s) | 1,6 | 2,1 |
-| RAG retrieval p95 (s) | 0,28 | 0,31 |
-| Cost/verified success (USD) | 0,011 | 0,016 |
+| Fact-check pass rate on gradable cases (%) | 91% | 89% |
+| Tool executions/user task (calls/task) | 1.8 | 2.4 |
+| Model input tokens/request | 820 | 1,150 |
+| Model request p95 (s) | 1.6 | 2.1 |
+| RAG retrieval p95 (s) | 0.28 | 0.31 |
+| Cost/verified success (USD) | 0.011 | 0.016 |
 
-Phiên bản B có tỷ lệ hoàn thành tốt hơn nhưng **fact-check kém hơn**, số tool calls nhiều hơn và chi phí/độ trễ tăng. Không thể quyết định chỉ từ một điểm tổng. Hãy xem các ca lỗi, đặc biệt lỗi ngoài quyền, sai fact checking hoặc tác động trùng.
+Version B has a higher completion rate but **worse fact checking**, more tool calls, and higher cost/latency. You cannot decide from a single aggregate score alone. Inspect failing cases, especially out-of-permission errors, fact-checking mistakes, or duplicate side effects.
 
-Để so sánh công bằng:
+For fair comparison:
 
-- Giữ **cùng dataset, dữ liệu tool và nguồn RAG**, hoặc công bố rõ chênh lệch.
-- Ghi phiên bản prompt, model, tool schema, memory policy, retriever, evaluator và metric contract.
-- Chạy nhiều lần với model có tính ngẫu nhiên nếu cần ước lượng mức biến động.
-- Báo số ca PASS/FAIL/INCONCLUSIVE, mẫu số và khoảng thời gian đo.
-- Tách latency phản hồi khỏi thời gian hoàn tất nghiệp vụ bất đồng bộ.
-- Dùng trace của các ca hồi quy để tìm **điểm đầu tiên lệch khỏi gold**.
+- Keep the **same dataset, tool data, and RAG sources**, or explicitly report any differences.
+- Record versions of prompt, model, tool schema, memory policy, retriever, evaluator, and metric contract.
+- Run multiple times for stochastic models if variance estimation is needed.
+- Report PASS/FAIL/INCONCLUSIVE counts, denominators, and measurement time windows.
+- Separate response latency from asynchronous business completion duration.
+- Use traces of regressed cases to find **the first point of divergence from gold**.
 
-Nếu metric contract, đơn vị hoặc rubric đã đổi, điểm cũ và mới có thể **không so sánh trực tiếp được**. Việc thay đổi số liệu quan sát có thể do instrumentation chứ không do model thực sự tốt/xấu hơn.
+If the metric contract, unit, or rubric changed, old and new scores may **not be directly comparable**. Observed metric shifts could come from instrumentation rather than the model actually getting better or worse.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** Bạn xây dựng dashboard cho trợ lý Spring AI có công cụ tra trạng thái đơn và RAG tìm chính sách nội bộ. Bộ đánh giá có ca tool, no-tool, multi-turn và fact checking.
+**Context:** You are building a dashboard for a Spring AI assistant with an order status lookup tool and RAG searching internal policies. The evaluation suite includes tool, no-tool, multi-turn, and fact-checking cases.
 
-### Phần A — Thiết kế dictionary
+### Part A — Design the Dictionary
 
-1. Đề xuất tên cho số ca PASS, tool latency, model latency, token usage, document/retrieval, relevance score và in-flight calls.
-2. Với mỗi tên, ghi **loại meter, đơn vị gốc, đơn vị quan sát, event, tags, nguồn và missing policy**.
-3. Chọn một miền score và lý giải cách dashboard hiển thị phần trăm.
-4. Nêu một thay đổi sẽ phá vỡ tương thích dù không đổi tên metric.
+1. Propose names for PASS case count, tool latency, model latency, token usage, documents/retrieval, relevance score, and in-flight calls.
+2. For each name, document **meter type, base unit, observation unit, event, tags, source, and missing policy**.
+3. Pick a score range and explain how the dashboard displays percentages.
+4. State one change that would break compatibility even without renaming the metric.
 
-### Phần B — Kiểm tra đơn vị
+### Part B — Unit Checks
 
-1. Dùng Timer ghi tool mất 250 ms; kiểm tra kết quả khi đọc theo giây.
-2. Tạo ca ghi nhầm 250 seconds và giải thích lỗi trong biểu đồ p95.
-3. Ghi relevance=0,86, sau đó thử ghi 86; kiểm tra bộ recorder từ chối.
-4. Một retrieval trả hai documents nhưng năm chunks. Tạo hai sample ở hai metric riêng.
-5. Không có token usage: kiểm tra không xuất hiện sample token=0 giả.
+1. Use a Timer to record a tool taking 250 ms; inspect the value when read in seconds.
+2. Create a case that accidentally records 250 seconds and explain the distortion in the p95 chart.
+3. Record relevance=0.86, then try recording 86; verify the recorder rejects it.
+4. A retrieval returns two documents but five chunks. Emit two samples in two separate metrics.
+5. No token usage available: verify no fake `token=0` sample appears.
 
-### Phần C — Tags và exporter
+### Part C — Tags and Exporter
 
-1. Chuẩn hóa case_type, verdict, outcome, tool_family thành tập giá trị hữu hạn.
-2. Tạo 100 lượt dùng 100 order IDs khác nhau. Kiểm tra không tăng series theo order ID.
-3. Bật histogram có chủ đích cho tool latency; xác nhận tên series và đơn vị tại exporter thực.
-4. Tạo ca lỗi timeout; xác nhận Timer vẫn ghi sample và outcome khác success.
-5. Đo in-flight khi hai lời gọi chạy, một lời gọi kết thúc và một lời gọi ném lỗi.
+1. Normalize `case_type`, `verdict`, `outcome`, `tool_family` into bounded value sets.
+2. Generate 100 calls using 100 different order IDs. Verify series count does not grow per order ID.
+3. Deliberately enable histograms for tool latency; confirm series names and units on a real exporter.
+4. Create a timeout failure case; verify Timer still records a sample and outcome is not `success`.
+5. Measure in-flight when two calls start, one finishes, and one throws an exception.
 
-### Phần D — Báo cáo hồi quy
+### Part D — Regression Report
 
-1. Chạy hai phiên bản prompt trên cùng tập ca và fixture.
-2. Tính pass rate kèm coverage; đừng loại INCONCLUSIVE mà không nói rõ.
-3. Báo model/tool p95, token/request, calls/task và cost/verified success.
-4. Xem một ca có p95 tăng, lần theo trace để tìm model, retriever, handler hoặc backend chịu trách nhiệm.
-5. Mô phỏng việc đổi nghĩa duration từ model request sang user task. Viết đề xuất migration metric.
+1. Run two prompt versions on the same cases and fixtures.
+2. Compute pass rate alongside coverage; do not drop INCONCLUSIVE without explicitly stating it.
+3. Report model/tool p95, tokens/request, calls/task, and cost/verified success.
+4. Inspect a case with increased p95, following the trace to determine whether the model, retriever, handler, or backend is responsible.
+5. Simulate changing duration semantics from model request to user task. Write a metric migration proposal.
 
-**Câu hỏi tự kiểm tra:** Vì sao tên latency chưa đủ để xác định đại lượng? Relevance 0,85 có phải 85% ca đúng không? Documents khác chunks thế nào? Counter có thể thể hiện số request đang chạy không? Vì sao không dùng prompt làm metric label? Khi nào cần nhãn INCONCLUSIVE? Vì sao p95 của các instance không được lấy trung bình? Vì sao phải phân biệt estimated cost với billed cost? Khi đổi rubric evaluator, điều gì phải được version hóa?
+**Self-check questions:** Why is the name `latency` insufficient to identify a quantity? Does relevance 0.85 mean 85% of cases are correct? How do documents differ from chunks? Can a Counter represent the number of currently running requests? Why should prompts not be used as metric labels? When is an INCONCLUSIVE label needed? Why cannot per-instance p95 values be averaged? Why distinguish estimated cost from billed cost? When an evaluator rubric changes, what must be versioned?
 
-## 18. Những điều cần ghi nhớ
+## 18. Key Takeaways
 
-1. **Một metric có hợp đồng rõ:** tên, loại meter, đối tượng đo, đơn vị, thời điểm ghi, tags, nguồn và phép tổng hợp.
-2. **Tên phải phản ánh đúng hành vi:** model request, tool request, tool execution, backend operation và case-run khác nhau.
-3. **Đơn vị thống nhất từ nguồn tới dashboard:** dùng Timer cho duration, đơn vị riêng cho tokens/documents/chunks và miền số rõ cho score.
-4. **Tỷ lệ là kết quả từ tử số/mẫu số có định nghĩa.** Score relevance không tự là pass rate.
-5. **Tags hữu hạn và không chứa dữ liệu nhạy cảm.** ID chi tiết thuộc trace/audit hoặc kho đánh giá, không thuộc metric labels.
-6. **Tên Java có thể được exporter chuyển đổi.** Kiểm tra base units, hậu tố series và histogram trước khi viết truy vấn.
-7. **Metric dictionary cần được version hóa.** Thay đổi ngữ nghĩa, đơn vị, rubric hoặc mẫu số không được làm âm thầm.
-8. **Metrics bổ sung cho traces và oracle.** Biểu đồ phát hiện vấn đề; sự kiện và nguồn sự thật giải thích nguyên nhân suy giảm chất lượng.
+1. **A metric has a clear contract:** name, meter type, observed entity, unit, recording point, tags, source, and aggregation.
+2. **Names must reflect exact behavior:** model request, tool request, tool execution, backend operation, and case-run are distinct.
+3. **Consistent units from source to dashboard:** use Timer for durations, dedicated units for tokens/documents/chunks, and a clear numeric range for scores.
+4. **Ratios come from defined numerators/denominators.** A relevance score is not by itself a pass rate.
+5. **Tags are bounded and free of sensitive data.** Detailed IDs belong in traces/audits or evaluation stores, not in metric labels.
+6. **Java names can be transformed by exporters.** Verify base units, series suffixes, and histograms before writing queries.
+7. **Metric dictionaries must be versioned.** Changes to semantics, units, rubrics, or denominators must never happen silently.
+8. **Metrics complement traces and oracles.** Charts detect issues; events and sources of truth explain why quality regressed.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): khái niệm meter và cách tổ chức registry.
-- [Micrometer Reference — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): tên meter, base units và naming conventions.
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm sự kiện và khi nào nên dùng counter.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration và phân bố thời gian.
-- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): đo giá trị số không phải thời gian.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): giá trị tức thời và vòng đời đối tượng.
-- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram, percentile và quy tắc tổng hợp.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): khả năng quan sát các thành phần Spring AI.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate và histogram_quantile.
+- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meter concepts and how registries are organized.
+- [Micrometer Reference — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): meter names, base units, and naming conventions.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting events and when to use counters.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration and time distributions.
+- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): measuring non-time numeric values.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): instantaneous values and object lifecycle.
+- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histograms, percentiles, and aggregation rules.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability capabilities of Spring AI components.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate` and `histogram_quantile`.
 
-**Lưu ý phiên bản:** tên meter sẵn có, hậu tố exporter, cấu hình histogram, dữ liệu token usage và chi tiết observation có thể thay đổi theo Spring AI, Micrometer, Spring Boot hoặc backend metrics. Khi áp dụng, hãy kiểm tra phiên bản thư viện, endpoint xuất dữ liệu và hợp đồng nghiệp vụ; các tên app.ai trong bài chỉ là ví dụ do dự án tự định nghĩa.
+**Version note:** available meter names, exporter suffixes, histogram configurations, token usage data, and observation details may vary across Spring AI, Micrometer, Spring Boot, or metrics backends. When applying this, verify your library versions, export endpoints, and business contracts; `app.ai` names in this lesson are project-defined examples only.

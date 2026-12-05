@@ -1,12 +1,12 @@
-# Đặt tên keyspace tường minh bằng `@KeySpace`
+# Naming Keyspaces Explicitly with `@KeySpace`
 
-Trong Spring Data KeyValue, keyspace là vùng logic nhóm các mục dữ liệu có cùng mục đích lưu trữ. Một mục được định vị bằng cặp `(keyspace, key)`: keyspace xác định vùng dữ liệu, còn key thường được lấy từ thuộc tính ID của entity. Đặt tên keyspace tường minh giúp mô hình lưu trữ ổn định, dễ đọc và ít phụ thuộc vào tên lớp Java.
+In Spring Data KeyValue, a keyspace is a logical region that groups data items sharing the same storage purpose. An item is located by a `(keyspace, key)` pair: the keyspace identifies the data region, while the key is typically taken from the entity's ID property. Naming keyspaces explicitly makes the storage model stable, readable, and less coupled to Java class names.
 
-Annotation `@KeySpace` cho phép khai báo tên keyspace ngay trên persistent entity. Khi dùng `KeyValueRepository` hoặc `KeyValueTemplate`, Spring Data lấy metadata của entity để xác định keyspace tương ứng. Adapter sau đó ánh xạ thao tác tới cấu trúc lưu trữ cụ thể, chẳng hạn Map trong bộ nhớ hoặc một backend khác.
+The `@KeySpace` annotation allows declaring the keyspace name directly on the persistent entity. When using `KeyValueRepository` or `KeyValueTemplate`, Spring Data reads the entity's metadata to determine the corresponding keyspace. The adapter then maps operations to a concrete storage structure, such as an in-memory Map or another backend.
 
-## 1. Keyspace giải quyết vấn đề gì?
+## 1. What Problem Does a Keyspace Solve?
 
-Một kho key-value cần phân biệt các nhóm dữ liệu. Ví dụ, ứng dụng có thể lưu khách hàng, đơn hàng và sản phẩm:
+A key-value store needs to distinguish data groups. For example, an application may store customers, orders, and products:
 
 ```text
 customers
@@ -22,20 +22,20 @@ products
   prd-302 -> Product(...)
 ```
 
-Trong ví dụ này, `customers`, `orders` và `products` là các keyspace. `cus-101`, `ord-201` và `prd-301` là key trong từng vùng. Hai đối tượng có thể dùng cùng một chuỗi ID nếu chúng nằm ở hai keyspace khác nhau, vì địa chỉ đầy đủ của mục dữ liệu bao gồm cả keyspace lẫn key.
+In this example, `customers`, `orders`, and `products` are keyspaces. `cus-101`, `ord-201`, and `prd-301` are keys within each region. Two objects can use the same ID string if they reside in two different keyspaces, because the full address of a data item includes both the keyspace and the key.
 
-Keyspace mang lại một ranh giới logic:
+A keyspace provides a logical boundary:
 
-- Nhóm các entity cùng loại hoặc cùng mục đích truy cập.
-- Tránh xung đột ID giữa các nhóm dữ liệu độc lập.
-- Giúp repository và template biết vùng dữ liệu cần thao tác.
-- Tạo quy ước rõ ràng khi kiểm thử, quan sát và bảo trì adapter.
+- Groups entities of the same type or access purpose.
+- Avoids ID collisions between independent data groups.
+- Tells repositories and templates which data region to operate on.
+- Establishes clear conventions when testing, observing, and maintaining the adapter.
 
-Keyspace là khái niệm logic của Spring Data KeyValue. Không nên mặc định nó tương đương với table trong cơ sở dữ liệu quan hệ, collection trong một sản phẩm cụ thể, hay một file vật lý. Cách biểu diễn keyspace phụ thuộc adapter.
+A keyspace is a logical concept of Spring Data KeyValue. Do not assume it equates to a table in a relational database, a collection in a specific product, or a physical file. How a keyspace is represented depends on the adapter.
 
-## 2. Khai báo tên tường minh bằng `@KeySpace`
+## 2. Declaring an Explicit Name with `@KeySpace`
 
-Đặt `@KeySpace` trên lớp entity và truyền tên keyspace muốn sử dụng:
+Place `@KeySpace` on the entity class and pass the keyspace name you want to use:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -73,9 +73,9 @@ public class Customer {
 }
 ```
 
-`@KeySpace("customers")` chỉ định tên keyspace là `customers`. `@Id` đánh dấu thuộc tính `id` dùng để định danh mỗi customer trong vùng đó. Hai thông tin có vai trò khác nhau: `@KeySpace` chọn vùng lưu trữ, còn `@Id` chọn mục dữ liệu trong vùng.
+`@KeySpace("customers")` specifies the keyspace name as `customers`. `@Id` marks the `id` property used to identify each customer in that region. The two annotations serve different roles: `@KeySpace` selects the storage region, while `@Id` selects the data item within the region.
 
-Một entity khác có thể khai báo keyspace riêng:
+Another entity can declare its own keyspace:
 
 ```java
 @KeySpace("orders")
@@ -87,49 +87,49 @@ public class Order {
     private String customerId;
     private OrderStatus status;
 
-    // Constructor, getter và hành vi miền.
+    // Constructor, getters, and domain behavior.
 }
 ```
 
-Khi đó, `Customer("101", ...)` và `Order("101", ...)` không nhất thiết trùng địa chỉ vì chúng nằm ở hai keyspace khác nhau: `(customers, 101)` và `(orders, 101)`.
+In that case, `Customer("101", ...)` and `Order("101", ...)` do not collide in address because they reside in two different keyspaces: `(customers, 101)` and `(orders, 101)`.
 
-## 3. Vì sao nên đặt tên tường minh?
+## 3. Why Name Explicitly?
 
-Nếu không khai báo tên keyspace, Spring Data KeyValue sử dụng cơ chế phân giải keyspace dựa trên metadata và `KeySpaceResolver` được cấu hình. Cách phân giải mặc định thường gắn keyspace với kiểu entity. Điều này thuận tiện khi bắt đầu, nhưng có thể khiến tên vùng dữ liệu phụ thuộc vào tên lớp hoặc cấu hình mapping.
+If no keyspace name is declared, Spring Data KeyValue uses the keyspace resolution mechanism based on metadata and the configured `KeySpaceResolver`. The default resolution typically ties the keyspace to the entity type. This is convenient when getting started, but can make the data region name dependent on the class name or mapping configuration.
 
-Khai báo tường minh bằng `@KeySpace` có một số lợi ích:
+Declaring explicitly with `@KeySpace` offers several benefits:
 
-**Ổn định khi đổi tên lớp.** Nếu đổi `Customer` thành `AccountHolder` nhưng vẫn giữ `@KeySpace("customers")`, tên keyspace logic không cần đổi theo tên lớp.
+**Stability when renaming classes.** If you rename `Customer` to `AccountHolder` while keeping `@KeySpace("customers")`, the logical keyspace name does not need to change with the class name.
 
-**Dễ đọc khi xem mô hình.** Người đọc có thể nhận ra vùng lưu trữ ngay tại khai báo entity mà không phải lần theo resolver.
+**Readability when inspecting the model.** Readers can identify the storage region directly at the entity declaration without tracing through a resolver.
 
-**Thống nhất quy ước giữa các module.** Các module có thể dùng chung quy ước tên keyspace theo miền nghiệp vụ, giảm nguy cơ tạo các tên không nhất quán.
+**Consistent conventions across modules.** Modules can share keyspace naming conventions aligned with the business domain, reducing the risk of inconsistent names.
 
-**Giảm nhầm lẫn khi cấu hình adapter.** Khi kiểm thử hoặc quan sát store, tên keyspace phản ánh mục đích dữ liệu thay vì chi tiết tên package hay tên lớp.
+**Reduced confusion when configuring adapters.** When testing or inspecting the store, the keyspace name reflects the data's purpose rather than package or class naming details.
 
-Tên tường minh không tự tạo thêm độ bền, index, giao dịch hoặc phân vùng vật lý. Nó chỉ xác định namespace logic được dùng khi Spring Data thao tác với entity.
+Explicit naming does not by itself add durability, indexes, transactions, or physical partitioning. It only defines the logical namespace used when Spring Data operates on the entity.
 
-## 4. Quy ước đặt tên keyspace
+## 4. Keyspace Naming Conventions
 
-Tên keyspace nên ngắn, ổn định và thể hiện được ý nghĩa dữ liệu. Một quy ước thực tế có thể dùng chữ thường, số và dấu gạch ngang:
+A keyspace name should be short, stable, and convey the meaning of the data. A practical convention can use lowercase letters, digits, and hyphens:
 
-| Tên đề xuất | Ý nghĩa |
+| Suggested Name | Meaning |
 |---|---|
-| `customers` | Hồ sơ khách hàng |
-| `orders` | Đơn hàng |
-| `catalog-products` | Sản phẩm trong danh mục |
-| `shopping-carts` | Giỏ hàng |
-| `payment-attempts` | Lần thử thanh toán |
+| `customers` | Customer records |
+| `orders` | Orders |
+| `catalog-products` | Products in the catalog |
+| `shopping-carts` | Shopping carts |
+| `payment-attempts` | Payment attempts |
 
-Khi chọn tên, nên lưu ý:
+When choosing a name, keep in mind:
 
-1. **Dùng danh từ theo miền nghiệp vụ.** `orders` dễ hiểu hơn một tên chung chung như `data` hoặc `objects`.
-2. **Giữ quy ước nhất quán.** Nếu dùng số nhiều cho một nhóm, hãy dùng cùng quy tắc cho các nhóm khác.
-3. **Tránh tên phụ thuộc môi trường.** Không nên đặt tên như `orders-dev` hoặc `orders-prod` trong entity nếu môi trường được quản lý bởi cấu hình backend.
-4. **Tránh nhúng phiên bản vào tên khi không cần thiết.** Phiên bản schema thường được quản lý bằng metadata hoặc quy trình migration; tạo keyspace mới chỉ khi cần một vùng dữ liệu tách biệt.
-5. **Kiểm tra giới hạn của adapter.** Một backend có thể giới hạn ký tự, độ dài hoặc cách chuẩn hóa tên. Chọn tập ký tự bảo thủ giúp dễ chuyển đổi giữa các adapter.
+1. **Use business-domain nouns.** `orders` is clearer than a generic name like `data` or `objects`.
+2. **Keep conventions consistent.** If you use plural form for one group, apply the same rule to other groups.
+3. **Avoid environment-dependent names.** Do not use names like `orders-dev` or `orders-prod` in the entity if environments are managed by backend configuration.
+4. **Avoid embedding versions in names unnecessarily.** Schema versions are typically managed via metadata or migration processes; create a new keyspace only when a separate data region is required.
+5. **Check adapter limits.** A backend may restrict characters, length, or name normalization. Choosing a conservative character set makes switching between adapters easier.
 
-Ví dụ:
+Example:
 
 ```java
 @KeySpace("catalog-products")
@@ -142,11 +142,11 @@ public class Product {
 }
 ```
 
-`catalog-products` thể hiện nhóm dữ liệu sản phẩm của danh mục. Tên này có thể giữ ổn định ngay cả khi lớp Java được đổi tên hoặc chuyển package.
+`catalog-products` represents the catalog products data group. This name can remain stable even if the Java class is renamed or moved to another package.
 
-## 5. Dùng keyspace với repository
+## 5. Using Keyspaces with Repositories
 
-Repository sử dụng metadata entity để xác định loại dữ liệu cần thao tác:
+A repository uses entity metadata to determine the type of data to operate on:
 
 ```java
 import java.util.List;
@@ -160,7 +160,7 @@ public interface CustomerRepository
 }
 ```
 
-Khi gọi repository, ứng dụng làm việc với entity `Customer`; Spring Data dùng mapping metadata của entity để xác định keyspace `customers` và ID kiểu `String`:
+When calling the repository, the application works with the `Customer` entity; Spring Data uses the entity's mapping metadata to determine the `customers` keyspace and the `String` ID type:
 
 ```java
 Customer customer = new Customer(
@@ -177,11 +177,11 @@ Customer loaded = customerRepository.findById("cus-101")
 List<Customer> matches = customerRepository.findByName("Nguyen An");
 ```
 
-Repository không cần nhận tên keyspace ở mỗi lời gọi. Keyspace được suy ra từ metadata của kiểu entity mà repository quản lý. Phương thức `findByName` là derived query; khả năng và hiệu năng truy vấn phụ thuộc query engine cùng adapter đang sử dụng.
+The repository does not need to receive the keyspace name on every call. The keyspace is inferred from the metadata of the entity type managed by the repository. The `findByName` method is a derived query; query capabilities and performance depend on the query engine and adapter in use.
 
-## 6. Dùng keyspace với `KeyValueTemplate`
+## 6. Using Keyspaces with `KeyValueTemplate`
 
-`KeyValueTemplate` phù hợp khi ứng dụng cần thao tác trực tiếp với entity mà không muốn khai báo repository cho từng kiểu:
+`KeyValueTemplate` is suitable when the application needs to operate directly on entities without declaring a repository for every type:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -212,13 +212,13 @@ public class CustomerStore {
 }
 ```
 
-Các thao tác nhận entity hoặc kiểu entity làm đầu vào. Nhờ metadata, template có thể xác định keyspace và ID tương ứng. Vì vậy, khi đổi `@KeySpace`, những thao tác template dựa trên entity đó cũng chuyển sang namespace mới.
+These operations accept an entity or an entity type as input. Through metadata, the template can determine the corresponding keyspace and ID. Therefore, when `@KeySpace` changes, template operations based on that entity also move to the new namespace.
 
-Các ví dụ trên giả định `KeyValueTemplate` đã được cấu hình với adapter và mapping context phù hợp. Tên bean, cách khởi tạo template và adapter phụ thuộc cấu hình ứng dụng.
+The examples above assume `KeyValueTemplate` has been configured with an appropriate adapter and mapping context. Bean names and how the template and adapter are initialized depend on the application configuration.
 
-## 7. Nhiều entity dùng chung một keyspace
+## 7. Multiple Entities Sharing One Keyspace
 
-Có thể gán cùng một tên keyspace cho nhiều entity nếu chúng được thiết kế để dùng chung namespace:
+You can assign the same keyspace name to multiple entities if they are designed to share a namespace:
 
 ```java
 @KeySpace("catalog-items")
@@ -238,15 +238,15 @@ public class Device {
 }
 ```
 
-Khi dùng chung keyspace, ID cần duy nhất trên toàn bộ vùng `catalog-items`. Ví dụ, `Book` có ID `item-101` và `Device` cũng có ID `item-101` sẽ cùng địa chỉ logic `(catalog-items, item-101)`. Một thao tác ghi có thể ghi đè mục trước đó hoặc tạo ra hành vi không mong muốn tùy adapter.
+When sharing a keyspace, IDs must be unique across the entire `catalog-items` region. For example, a `Book` with ID `item-101` and a `Device` with ID `item-101` will share the same logical address `(catalog-items, item-101)`. A write operation may overwrite the previous entry or cause unintended behavior depending on the adapter.
 
-Nếu các kiểu dữ liệu không cần dùng chung namespace, hãy chọn tên keyspace riêng như `books` và `devices`. Việc mỗi kiểu có repository riêng không tự tạo keyspace riêng; tên `@KeySpace` mới xác định namespace logic.
+If the data types do not need to share a namespace, choose separate keyspace names such as `books` and `devices`. Having separate repositories per type does not automatically create separate keyspaces; the `@KeySpace` name is what defines the logical namespace.
 
-Khi chia sẻ keyspace giữa nhiều kiểu, cần kiểm tra thêm cách adapter giữ runtime type, cách query engine lọc kết quả và cách repository chuyển đổi value khi đọc. Không nên giả định repository cho `Book` tự động loại bỏ mọi value thuộc `Device` trên tất cả adapter.
+When sharing a keyspace among multiple types, also verify how the adapter preserves runtime types, how the query engine filters results, and how the repository converts values on read. Do not assume that a repository for `Book` automatically filters out all values belonging to `Device` on every adapter.
 
-## 8. Đổi tên keyspace và tương thích dữ liệu
+## 8. Renaming Keyspaces and Data Compatibility
 
-Tên keyspace là một phần của địa chỉ dữ liệu. Giả sử entity ban đầu dùng:
+The keyspace name is part of the data address. Suppose an entity initially uses:
 
 ```java
 @KeySpace("customers")
@@ -256,7 +256,7 @@ public class Customer {
 }
 ```
 
-Sau đó đổi thành:
+Later it is changed to:
 
 ```java
 @KeySpace("client-profiles")
@@ -266,27 +266,27 @@ public class Customer {
 }
 ```
 
-Các thao tác đọc và ghi qua metadata mới sẽ dùng keyspace `client-profiles`. Dữ liệu cũ đang nằm trong `customers` không tự động chuyển sang tên mới. Với adapter lưu trữ bền vững, ứng dụng có thể không tìm thấy dữ liệu cũ dù ID vẫn giữ nguyên.
+Read and write operations through the new metadata will use the `client-profiles` keyspace. Old data still residing in `customers` is not automatically moved to the new name. With a persistent storage adapter, the application may fail to find old data even though the ID remains unchanged.
 
-Trước khi đổi tên keyspace trong môi trường có dữ liệu, cần lập kế hoạch chuyển đổi:
+Before renaming a keyspace in an environment with existing data, create a migration plan:
 
-1. Xác định adapter đang dùng và cách liệt kê hoặc đọc toàn bộ dữ liệu trong keyspace cũ.
-2. Sao lưu dữ liệu nếu backend hỗ trợ và xác định thời gian chuyển đổi.
-3. Đọc từng mục ở namespace cũ và ghi sang namespace mới, bảo toàn ID cùng các thuộc tính cần thiết.
-4. Kiểm tra số lượng, nội dung và khả năng đọc dữ liệu bằng phiên bản ứng dụng mới.
-5. Chuyển luồng đọc/ghi sang keyspace mới; chỉ dọn vùng cũ khi đã xác nhận không còn consumer cần dùng.
+1. Identify the adapter in use and how to list or read all data in the old keyspace.
+2. Back up data if the backend supports it and define the cutover window.
+3. Read each item from the old namespace and write it to the new namespace, preserving IDs and required properties.
+4. Verify item counts, contents, and readability using the new application version.
+5. Switch read/write traffic to the new keyspace; only clean up the old region once confirmed that no consumers still need it.
 
-Với Map adapter chỉ giữ dữ liệu trong bộ nhớ, khởi động lại tiến trình thường làm mất dữ liệu nên migration có thể không cần thiết cho dữ liệu tạm. Tuy nhiên, nếu ứng dụng nạp dữ liệu ban đầu hoặc có cơ chế snapshot riêng, vẫn cần cập nhật nguồn nạp và các bước khôi phục tương ứng.
+With an in-memory-only Map adapter, restarting the process typically loses data so migration may be unnecessary for temporary data. However, if the application preloads initial data or has its own snapshot mechanism, you still need to update the seed source and corresponding recovery steps.
 
-## 9. Keyspace không phải ranh giới bảo mật
+## 9. Keyspaces Are Not Security Boundaries
 
-Tên keyspace giúp tổ chức dữ liệu, nhưng không tự cung cấp kiểm soát truy cập. Việc đặt dữ liệu nhạy cảm vào keyspace riêng không có nghĩa người dùng khác không thể truy cập dữ liệu đó. Quyền truy cập phải được thực thi ở tầng ứng dụng, adapter hoặc backend có hỗ trợ bảo mật.
+Keyspace names help organize data, but they do not by themselves provide access control. Placing sensitive data in a separate keyspace does not mean other users cannot access that data. Access permissions must be enforced at the application layer, adapter, or a backend with security support.
 
-Tương tự, không nên dùng `@KeySpace` tĩnh để tạo namespace động theo từng người dùng hoặc tenant. Annotation mô tả metadata của entity và thường có giá trị cố định trong mã nguồn. Với ứng dụng đa tenant, cần thiết kế cơ chế phân vùng tenant rõ ràng, chẳng hạn đưa tenant ID vào key theo quy tắc thống nhất hoặc dùng store/adapter có hỗ trợ namespace tenant. Phải bảo đảm kiểm tra quyền ở mọi thao tác để tránh truy cập chéo tenant.
+Similarly, do not use static `@KeySpace` to create dynamic namespaces per user or tenant. Annotations describe entity metadata and typically have fixed values in source code. For multi-tenant applications, design an explicit tenant partitioning mechanism, such as including the tenant ID in the key under a consistent rule or using a store/adapter that supports tenant namespaces. Ensure authorization checks on every operation to prevent cross-tenant access.
 
-## 10. Quan hệ giữa keyspace và adapter Map
+## 10. Relationship Between Keyspace and the Map Adapter
 
-Với Map adapter, keyspace thường được biểu diễn bằng một Map chứa các cặp key–value. Có thể hình dung:
+With the Map adapter, a keyspace is typically represented as a Map holding key-value pairs. You can visualize it as:
 
 ```text
 MapKeyValueAdapter
@@ -295,18 +295,18 @@ MapKeyValueAdapter
   └── products  -> Map<String, Product>
 ```
 
-Đây là hình dung logic về cách phân vùng dữ liệu; cấu trúc nội bộ cụ thể phụ thuộc implementation của adapter. Trong cấu hình Map lưu trong JVM:
+This is a logical view of how data is partitioned; the exact internal structure depends on the adapter implementation. In a JVM-stored Map configuration:
 
-- Các mục trong Map tồn tại theo vòng đời của store và tiến trình.
-- Dữ liệu thường mất khi tiến trình dừng hoặc khởi động lại.
-- Mỗi instance ứng dụng có Map riêng nếu không có cơ chế chia sẻ khác.
-- `ConcurrentHashMap` hỗ trợ truy cập đồng thời ở cấp cấu trúc Map, nhưng không tự bảo đảm giao dịch nguyên tử cho chuỗi thao tác nghiệp vụ trên nhiều key.
+- Entries in the Map live for the lifecycle of the store and the process.
+- Data is typically lost when the process stops or restarts.
+- Each application instance has its own Map unless another sharing mechanism exists.
+- `ConcurrentHashMap` supports concurrent access at the Map structure level, but does not automatically guarantee atomic transactions for multi-key business operation sequences.
 
-Đặt tên keyspace rõ ràng giúp hiểu và kiểm thử cấu trúc dữ liệu, nhưng không thay đổi giới hạn độ bền của adapter Map. Nếu dữ liệu cần tồn tại lâu dài hoặc được chia sẻ giữa nhiều instance, hãy chọn backend có các bảo đảm phù hợp.
+Clear keyspace naming helps in understanding and testing the data structure, but does not change the durability limits of the Map adapter. If data needs to persist long-term or be shared across multiple instances, choose a backend with appropriate guarantees.
 
-## 11. Kiểm thử ánh xạ keyspace
+## 11. Testing Keyspace Mapping
 
-Một kiểm thử tích hợp nên xác minh rằng entity được lưu và đọc lại qua đúng keyspace đã khai báo. Ví dụ với repository:
+An integration test should verify that an entity is saved and read back through the declared keyspace. Example with a repository:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -335,39 +335,39 @@ class CustomerRepositoryTest {
 }
 ```
 
-Đây là ví dụ minh họa; test cần có cấu hình Spring và Map repository phù hợp. Nếu store được chia sẻ giữa các test, hãy dọn dữ liệu hoặc dùng ID riêng để tránh phụ thuộc thứ tự chạy.
+This is an illustrative example; the test requires appropriate Spring and Map repository configuration. If the store is shared across tests, clean up data or use distinct IDs to avoid run-order dependencies.
 
-Nên bổ sung các trường hợp:
+Consider adding test cases for:
 
-1. Lưu hai entity ở hai keyspace khác nhau nhưng có cùng ID và xác nhận chúng không ghi đè nhau.
-2. Lưu hai entity cùng keyspace và cùng ID để xác nhận quy tắc xung đột của adapter; ứng dụng nên ngăn trường hợp vi phạm.
-3. Kiểm tra thao tác `findById`, `update` và `delete` dùng đúng entity type cùng keyspace.
-4. Nếu đổi tên keyspace, kiểm tra quy trình migration hoặc xác nhận rõ dữ liệu cũ được xử lý như thế nào.
-5. Chạy kiểm thử với adapter thật sẽ dùng ở môi trường triển khai, vì Map adapter không đại diện cho mọi đặc tính của backend khác.
+1. Saving two entities in two different keyspaces with the same ID and confirming they do not overwrite each other.
+2. Saving two entities in the same keyspace with the same ID to verify the adapter's conflict behavior; the application should prevent violations.
+3. Testing `findById`, `update`, and `delete` operations using the right entity type and keyspace.
+4. If renaming a keyspace, testing the migration procedure or explicitly verifying how old data is handled.
+5. Running tests against the real adapter that will be used in the deployment environment, as the Map adapter does not represent all characteristics of other backends.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-**Nhầm `@KeySpace` với `@Id`.** `@KeySpace` chọn vùng dữ liệu; `@Id` xác định mục dữ liệu trong vùng. Một entity thường cần cả hai khái niệm để địa chỉ lưu trữ rõ ràng.
+**Confusing `@KeySpace` with `@Id`.** `@KeySpace` selects the data region; `@Id` identifies the data item within the region. An entity typically needs both concepts for a clear storage address.
 
-**Đổi tên lớp và vô tình đổi namespace.** Nếu dựa vào resolver mặc định, tên lớp có thể ảnh hưởng keyspace. Dùng `@KeySpace` tường minh khi muốn giữ namespace ổn định qua refactor.
+**Renaming a class and accidentally changing the namespace.** When relying on the default resolver, the class name can affect the keyspace. Use `@KeySpace` explicitly when you want to keep the namespace stable across refactorings.
 
-**Dùng chung keyspace nhưng ID chỉ duy nhất theo lớp.** Khi hai entity cùng keyspace, ID phải duy nhất trong toàn vùng để tránh va chạm.
+**Sharing a keyspace when IDs are only unique per class.** When two entities share a keyspace, IDs must be unique across the entire region to avoid collisions.
 
-**Cho rằng keyspace là table hoặc collection vật lý.** Đây là namespace logic; adapter quyết định cách biểu diễn thực tế.
+**Assuming a keyspace is a physical table or collection.** It is a logical namespace; the adapter decides the actual representation.
 
-**Đổi giá trị annotation mà không chuyển dữ liệu.** Keyspace mới tạo ra địa chỉ logic khác. Dữ liệu cũ không tự di chuyển.
+**Changing the annotation value without migrating data.** A new keyspace creates a different logical address. Old data does not move automatically.
 
-**Coi keyspace là cơ chế phân quyền.** Tên namespace không thay thế xác thực, phân quyền hoặc cách ly tenant.
+**Treating a keyspace as an authorization mechanism.** Namespace names do not replace authentication, authorization, or tenant isolation.
 
-## 13. Checklist trước khi chốt tên keyspace
+## 13. Checklist Before Finalizing Keyspace Names
 
-- Tên keyspace mô tả đúng nhóm dữ liệu và tuân theo quy ước chung.
-- Entity được gắn `@KeySpace` tường minh khi cần namespace ổn định.
-- Thuộc tính `@Id` có kiểu phù hợp với repository và giá trị ID ổn định.
-- Nếu nhiều entity dùng chung keyspace, quy tắc ID duy nhất được áp dụng trên toàn vùng.
-- Adapter hỗ trợ tên keyspace đã chọn và hành vi truy vấn mong muốn.
-- Các thay đổi tên keyspace có kế hoạch migration nếu dữ liệu cần được giữ lại.
-- Quyền truy cập và phân vùng tenant được kiểm soát độc lập với tên keyspace.
-- Kiểm thử xác nhận thao tác repository/template đi tới đúng vùng dữ liệu.
+- The keyspace name accurately describes the data group and follows shared conventions.
+- The entity is annotated with `@KeySpace` explicitly when a stable namespace is required.
+- The `@Id` property has a type matching the repository and produces stable ID values.
+- If multiple entities share a keyspace, ID uniqueness rules are enforced across the entire region.
+- The adapter supports the chosen keyspace name and desired query behavior.
+- Keyspace name changes have a migration plan if data must be retained.
+- Access permissions and tenant partitioning are controlled independently of keyspace names.
+- Tests verify that repository/template operations target the correct data region.
 
-Đặt tên keyspace tường minh bằng `@KeySpace` giúp Spring Data KeyValue ánh xạ entity tới một namespace có ý nghĩa và ổn định. Khi kết hợp tên keyspace rõ ràng với ID phù hợp, repository dễ hiểu và các thay đổi mô hình lưu trữ dễ được đánh giá hơn.
+Explicitly naming keyspaces with `@KeySpace` helps Spring Data KeyValue map entities to meaningful and stable namespaces. Combining clear keyspace names with appropriate IDs makes repositories easier to understand and storage model changes easier to evaluate.

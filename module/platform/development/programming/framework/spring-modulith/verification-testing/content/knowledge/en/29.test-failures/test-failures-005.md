@@ -1,23 +1,23 @@
-# Lỗi named interface không khớp package
+# Named Interface Package Mismatch Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, lỗi cấu trúc module không chỉ đến từ phụ thuộc vòng hoặc việc truy cập một repository nội bộ. Một lỗi tinh vi hơn xuất hiện khi nhóm phát triển **đã khai báo `@NamedInterface`**, nhưng đặt annotation ở **package khác** với package chứa API mà module tiêu thụ đang import. Java vẫn có thể biên dịch, một số module test vẫn khởi động, nhưng `ApplicationModules.verify()` phải kiểm tra xem dependency có thực sự đi qua API được công khai.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, module structural errors do not stem solely from circular dependencies or accessing an internal repository. A subtler bug arises when a team **has declared `@NamedInterface`**, yet places the annotation in a **different package** from the one containing the API imported by the consuming module. Java can still compile, some module tests still start, yet `ApplicationModules.verify()` checks whether the dependency genuinely passes through an exposed API.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **application module**, **Java package**, **named interface** và **tên bean Spring**.
-- Xác định vì sao `@NamedInterface("availability")` trong `inventory.spi` không tự công khai `inventory.api.StockAvailability`.
-- Đọc một lỗi kiến trúc liên quan đến named interface để chỉ ra **module nguồn, module đích, kiểu bị tham chiếu và package đang được expose**.
-- Đặt `package-info.java` và khai báo `package` chính xác cho API package, đồng thời cấu hình `allowedDependencies = "inventory :: availability"` nhất quán.
-- Viết test `ApplicationModules.of(…).verify()` và `@ApplicationModuleTest` + `PublishedEvents` để bảo vệ lần lượt **kiến trúc** và **hành vi**.
-- Phân biệt lỗi named interface với `NoSuchBeanDefinitionException` do bootstrap hẹp, lỗi classpath và lỗi Spring component scanning.
-- Tránh “sửa” bằng cách public hóa `internal`, bật scan toàn ứng dụng hoặc nới `allowedDependencies` tùy tiện.
-- Đưa kiến trúc gate vào CI cùng event, database và integration tests nhằm ngăn hồi quy.
+- Explain the difference between an **application module**, a **Java package**, a **named interface**, and a **Spring bean name**.
+- Identify why `@NamedInterface("availability")` in `inventory.spi` does not automatically expose `inventory.api.StockAvailability`.
+- Read an architecture error involving a named interface to pinpoint the **source module, target module, referenced type, and currently exposed package**.
+- Place `package-info.java` and declare `package` accurately for the API package, while configuring `allowedDependencies = "inventory :: availability"` consistently.
+- Write `ApplicationModules.of(…).verify()` and `@ApplicationModuleTest` + `PublishedEvents` tests to safeguard **architecture** and **behavior**, respectively.
+- Distinguish named interface errors from `NoSuchBeanDefinitionException` caused by narrow bootstrap, classpath errors, and Spring component scanning errors.
+- Avoid "fixing" errors by making `internal` public, enabling app-wide scanning, or loosening `allowedDependencies` arbitrarily.
+- Put architectural gates into CI alongside event, database, and integration tests to prevent regressions.
 
-## 1. Bốn khái niệm dễ bị lẫn
+## 1. Four Concepts Easy to Confuse
 
-Giả sử ứng dụng Java 17+, Spring Boot và Spring Modulith có ba package con trực tiếp bên dưới `com.example.shop`:
+Suppose a Java 17+, Spring Boot, and Spring Modulith application has three direct subpackages beneath `com.example.shop`:
 
 ```text
 com.example.shop
@@ -35,22 +35,22 @@ com.example.shop
     └── ...
 ```
 
-Với cách nhận diện mặc định thường gặp, `orders`, `inventory` và `billing` là ba **application module**. Những package `inventory.api`, `inventory.spi` và `inventory.internal` là các **package con của cùng module inventory**, không tự động trở thành ba module độc lập.
+Under common default detection, `orders`, `inventory`, and `billing` are three **application modules**. The packages `inventory.api`, `inventory.spi`, and `inventory.internal` are **subpackages of the same inventory module**; they do not automatically become three independent modules.
 
-| Khái niệm | Ví dụ | Chức năng |
+| Concept | Example | Function |
 | --- | --- | --- |
-| **Application module** | `inventory` | Biên sở hữu năng lực nghiệp vụ; Spring Modulith phân tích dependency giữa các module |
-| **Java package** | `com.example.shop.inventory.api` | Namespace chứa class và `package-info.java` |
-| **Named interface** | `availability` | Tên logic của một phần API module được công khai có chủ đích |
-| **Bean name** | `stockAvailabilityAdapter` | Định danh một Spring bean trong ApplicationContext |
+| **Application module** | `inventory` | Ownership boundary for a business capability; Spring Modulith analyzes dependencies between modules |
+| **Java package** | `com.example.shop.inventory.api` | Namespace containing classes and `package-info.java` |
+| **Named interface** | `availability` | Logical name of an intentionally exposed part of a module's API |
+| **Bean name** | `stockAvailabilityAdapter` | Identifier of a Spring bean in the ApplicationContext |
 
-**Named interface không phải Java interface**, dù cùng dùng từ “interface”. Nó là một **nhóm API của application module** mà module khác được phép phụ thuộc theo quy tắc kiến trúc.
+**A named interface is not a Java interface**, despite sharing the word "interface". It is an **API group of an application module** that other modules are permitted to depend on under architectural rules.
 
-Quan trọng nhất: `@NamedInterface("availability")` đặt trên một package **không tự tìm các class tên `Availability`** và **không tự tìm class trong package `api`**. Annotation được gắn với package mà `package-info.java` khai báo; tên `availability` là nhãn logic của API đó.
+Most importantly: `@NamedInterface("availability")` placed on a package **does not automatically search for classes named `Availability`** and **does not automatically search for classes in package `api`**. The annotation attaches to the package declared by `package-info.java`; the name `availability` is the logical label for that API.
 
-### 1.1. Public theo Java chưa đủ
+### 1.1. Being Java `public` Is Not Enough
 
-Một interface như:
+An interface like:
 
 ```java
 package com.example.shop.inventory.api;
@@ -60,27 +60,27 @@ public interface StockAvailability {
 }
 ```
 
-có thể được import từ `orders` vì nó là `public` theo quy tắc Java. Nhưng nếu `inventory.api` chưa được Spring Modulith nhận diện là một phần API công khai của module `inventory`, phụ thuộc từ `orders` vẫn có thể **vi phạm ranh giới module**.
+can be imported from `orders` because it is `public` by Java rules. However, if `inventory.api` has not been recognized by Spring Modulith as part of `inventory`'s public API, a dependency from `orders` can still **violate module boundaries**.
 
-Đặc biệt, một class `public` trong `inventory.internal` vẫn có thể là implementation detail và không nên được module khác dùng trực tiếp.
+In particular, a `public` class in `inventory.internal` can still be an implementation detail and should not be used directly by other modules.
 
-## 2. Trường hợp lỗi: annotation nằm ở spi, interface lại ở api
+## 2. Error Scenario: Annotation in spi, Interface in api
 
-Team muốn module `orders` dùng public port `StockAvailability` của `inventory`, chỉ cho phép phụ thuộc nhóm API được gọi là `availability`.
+The team wants the `orders` module to use `inventory`'s public port `StockAvailability`, permitting dependencies only on the API group called `availability`.
 
-Nhưng file được tạo như sau:
+However, the files were created like this:
 
 ```text
 src/main/java/com/example/shop/inventory/
 ├── api/
-│   └── StockAvailability.java              ← Kiểu mà orders import
+│   └── StockAvailability.java              ← Type imported by orders
 ├── spi/
-│   └── package-info.java                   ← Annotation nằm ở đây
+│   └── package-info.java                   ← Annotation sits here
 └── internal/
     └── StockAvailabilityAdapter.java
 ```
 
-Nội dung **sai vị trí**:
+**Misplaced** content:
 
 ```java
 // File: inventory/spi/package-info.java
@@ -88,7 +88,7 @@ Nội dung **sai vị trí**:
 package com.example.shop.inventory.spi;
 ```
 
-Trong khi interface thực tế ở:
+While the actual interface lives at:
 
 ```java
 // File: inventory/api/StockAvailability.java
@@ -100,34 +100,34 @@ public interface StockAvailability {
 }
 ```
 
-Và `orders` import:
+And `orders` imports:
 
 ```java
 import com.example.shop.inventory.api.StockAvailability;
 ```
 
-`@NamedInterface("availability")` bên trên khai báo **named interface cho package `inventory.spi`**, không phải cho `inventory.api`. Vì vậy, việc tạo named interface với tên đúng **chưa đủ** nếu nó không chứa những kiểu API cần công khai.
+The `@NamedInterface("availability")` above declares a **named interface for package `inventory.spi`**, not for `inventory.api`. Therefore, creating a named interface with the right name **is not enough** if it does not contain the API types intended to be exposed.
 
-### 2.1. Sơ đồ sai và đúng
+### 2.1. Wrong vs. Right Diagram
 
 ```mermaid
 flowchart TB
-    subgraph WRONG["Sai: named interface không khớp package"]
+    subgraph WRONG["Wrong: named interface mismatches package"]
         O1["orders.OrderPlacementService"] --> A1["inventory.api.StockAvailability"]
-        N1["@NamedInterface availability trên inventory.spi"] -. "không công khai StockAvailability" .-> A1
+        N1["@NamedInterface availability on inventory.spi"] -. "does not expose StockAvailability" .-> A1
     end
-    subgraph RIGHT["Đúng: named interface gắn với package chứa API"]
+    subgraph RIGHT["Right: named interface attached to package holding API"]
         O2["orders.OrderPlacementService"] --> A2["inventory.api.StockAvailability"]
-        N2["@NamedInterface availability trên inventory.api"] --> A2
+        N2["@NamedInterface availability on inventory.api"] --> A2
         I2["inventory.internal.StockAvailabilityAdapter"] -. "implements" .-> A2
     end
 ```
 
-Hình minh họa nhấn mạnh **độ khớp giữa package được annotate và package của kiểu**. Dòng dependency `orders → inventory` có thể hợp lệ sau khi sửa nếu không còn vi phạm quy tắc khác, chẳng hạn cycle hoặc `allowedDependencies`.
+The diagram emphasizes the **alignment between the annotated package and the type's package**. The `orders → inventory` dependency can become valid after fixing, provided no other rule is violated, such as cycles or `allowedDependencies`.
 
-## 3. Lỗi xuất hiện ở đâu và đọc như thế nào?
+## 3. Where Does the Error Surface and How Do You Read It?
 
-Một kiến trúc test có thể viết:
+An architecture test can be written as:
 
 ```java
 package com.example.shop;
@@ -144,9 +144,9 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` tại package gốc của ứng dụng mẫu. Đoạn test này **không cần `@SpringBootTest`**: nó kiểm chứng mô hình module, không cần tạo toàn bộ Spring bean.
+`ShopApplication` is the `@SpringBootApplication` class at the root package of the sample application. This test **does not need `@SpringBootTest`**: it validates the module model without instantiating every Spring bean.
 
-Khi model phát hiện `orders` phụ thuộc `inventory.api.StockAvailability` nhưng package đó chưa được expose phù hợp, test có thể fail với thông báo về **module dependency tới kiểu không được công khai**. Một log rút gọn **minh họa ý nghĩa**, không phải bản trích nguyên văn của mọi phiên bản Spring Modulith:
+When the model detects that `orders` depends on `inventory.api.StockAvailability` while that package is not properly exposed, the test can fail with a message about a **module dependency on an unexposed type**. A concise log **illustrating the meaning**, not a verbatim quote across every Spring Modulith version:
 
 ```text
 Module dependency verification failed.
@@ -162,41 +162,41 @@ Annotated package: com.example.shop.inventory.spi
 Referenced package: com.example.shop.inventory.api
 ```
 
-**Cảnh báo về log minh họa:** Các dòng “Annotated package” và “Referenced package” ở trên là thông tin được người điều tra **tổng hợp từ source**, không bảo đảm Spring Modulith luôn in đầy đủ từng dòng như vậy. Định dạng thông báo và thời điểm kiểm tra có thể khác giữa các phiên bản.
+**Warning about the illustrative log:** The "Annotated package" and "Referenced package" lines above are details **synthesized from source by an investigator**, with no guarantee Spring Modulith always prints every line in that exact format. Message formatting and check timing can vary across versions.
 
-Khi đọc lỗi thật, hãy tự lập bảng:
+When reading a real error, fill in a table for yourself:
 
-| Câu hỏi | Ví dụ cần ghi |
+| Question | Example to record |
 | --- | --- |
-| Module nguồn là gì? | `orders` |
-| Kiểu nguồn tạo dependency là gì? | `orders.OrderPlacementService` |
-| Kiểu đích là gì? | `inventory.api.StockAvailability` |
-| Module sở hữu kiểu đích là gì? | `inventory` |
-| Named interface được mong đợi? | `inventory :: availability` |
-| `@NamedInterface` đang khai báo package nào? | `inventory.spi` — **sai** |
-| Kiểu cần expose đang ở package nào? | `inventory.api` |
+| What is the source module? | `orders` |
+| What is the source type creating the dependency? | `orders.OrderPlacementService` |
+| What is the target type? | `inventory.api.StockAvailability` |
+| Which module owns the target type? | `inventory` |
+| Expected named interface? | `inventory :: availability` |
+| Which package is `@NamedInterface` declaring? | `inventory.spi` — **wrong** |
+| Which package contains the type to expose? | `inventory.api` |
 
-### 3.1. Khi nào vấn đề là sai tên, không phải sai package?
+### 3.1. When Is the Issue a Wrong Name Instead of a Wrong Package?
 
-Cũng có trường hợp `package-info.java` đặt **đúng** `inventory.api` nhưng annotation là:
+There is also the case where `package-info.java` is placed in the **right** `inventory.api` package, yet the annotation is:
 
 ```java
 @org.springframework.modulith.NamedInterface("stock")
 package com.example.shop.inventory.api;
 ```
 
-Trong khi module `orders` khai báo `allowedDependencies = "inventory :: availability"`. Khi đó **package chứa đúng kiểu**, nhưng **tên named interface trong dependency rule không trùng** với tên thực sự được khai báo.
+Meanwhile the `orders` module declares `allowedDependencies = "inventory :: availability"`. Here **the package contains the right type**, but **the named interface name in the dependency rule does not match** the name actually declared.
 
-Hai loại lỗi cần phân biệt:
+Two error types to distinguish:
 
-1. **Sai package:** `@NamedInterface("availability")` đặt ở `inventory.spi`, type nằm ở `inventory.api`.
-2. **Sai tên:** annotation tại `inventory.api` nhưng tên là `stock`, còn `allowedDependencies` tham chiếu `availability`.
+1. **Wrong package:** `@NamedInterface("availability")` placed on `inventory.spi`, while the type sits in `inventory.api`.
+2. **Wrong name:** annotation on `inventory.api` yet named `stock`, while `allowedDependencies` references `availability`.
 
-Một bài test có thể gặp **cả hai** nếu vừa đổi cấu trúc package vừa đổi tên API mà chưa cập nhật rule.
+A test can encounter **both** if someone both restructures packages and renames an API without updating the rule.
 
-## 4. Sửa đúng: đặt package-info.java cùng package chứa API
+## 4. Proper Fix: Put package-info.java in the Same Package Holding the API
 
-Giả sử team quyết định API công khai của tồn kho phải là `inventory.api.StockAvailability` và tên named interface là `availability`. Cấu trúc đúng:
+Suppose the team decides inventory's public API must be `inventory.api.StockAvailability` with the named interface `availability`. The right structure:
 
 ```text
 src/main/java/com/example/shop/inventory/
@@ -208,7 +208,7 @@ src/main/java/com/example/shop/inventory/
     └── StockAvailabilityAdapter.java
 ```
 
-Nội dung file **đúng**:
+**Correct** file contents:
 
 ```java
 // File: src/main/java/com/example/shop/inventory/api/package-info.java
@@ -216,7 +216,7 @@ Nội dung file **đúng**:
 package com.example.shop.inventory.api;
 ```
 
-Tệp `StockAvailability.java` tiếp tục thuộc **cùng package**:
+`StockAvailability.java` stays in the **same package**:
 
 ```java
 // File: src/main/java/com/example/shop/inventory/api/StockAvailability.java
@@ -228,46 +228,46 @@ public interface StockAvailability {
 }
 ```
 
-**Ba giá trị phải nhất quán:**
+**Three values must match consistently:**
 
-1. Đường dẫn nguồn: `inventory/api/package-info.java`.
+1. Source path: `inventory/api/package-info.java`.
 2. Package statement: `package com.example.shop.inventory.api;`.
-3. Package của kiểu muốn expose: `package com.example.shop.inventory.api;`.
+3. Package of the exposed type: `package com.example.shop.inventory.api;`.
 
-Annotation `@NamedInterface("availability")` tạo **tên logic** `availability` cho API package đó; không phải đổi package Java thành `inventory.availability`.
+The `@NamedInterface("availability")` annotation gives that API package the **logical name** `availability`; it does not rename the Java package to `inventory.availability`.
 
-### 4.1. Cẩn thận với tên tệp và vị trí source set
+### 4.1. Watch Out for Filenames and Source Set Locations
 
-`package-info.java` là file Java đặc biệt chứa metadata cấp package. Những lỗi phổ biến:
+`package-info.java` is a special Java file holding package-level metadata. Common mistakes:
 
-- Đặt file ở `inventory/spi` nhưng ghi chú “API là inventory.api”.
-- Đặt file trong `src/test/java` trong khi type production được phân tích từ `src/main/java`, khiến test/bộ mô hình build không nhìn nhận metadata như dự kiến.
-- Copy file sang `inventory/api` nhưng để nguyên khai báo `package com.example.shop.inventory.spi;`.
-- Đổi package của `StockAvailability` từ `inventory.api` sang `inventory.publicapi` mà không chuyển metadata phù hợp.
-- Viết sai tên annotation hoặc import dẫn tới lỗi compile chứ chưa đến verify.
+- Placing the file in `inventory/spi` while writing a comment "API is inventory.api".
+- Placing the file in `src/test/java` while production types are analyzed from `src/main/java`, causing tests/model builders not to observe the metadata as intended.
+- Copying the file into `inventory/api` while leaving `package com.example.shop.inventory.spi;` unchanged.
+- Changing `StockAvailability`'s package from `inventory.api` to `inventory.publicapi` without moving the metadata accordingly.
+- Misspelling annotation names or imports, causing compile errors before even reaching verification.
 
-Không chỉ dựa vào vị trí thư mục được hiển thị trong IDE. **Package statement và metadata được biên dịch** mới là yếu tố Spring Modulith đọc khi dựng mô hình. Các dự án có source layout không tiêu chuẩn cần bảo đảm file được đưa vào nguồn biên dịch phù hợp.
+Do not rely only on the directory location shown in your IDE. **The compiled `package` statement and metadata** are what Spring Modulith reads when constructing the model. Projects with non-standard source layouts must ensure the file is included in the proper compilation sources.
 
-### 4.2. Không đặt @NamedInterface trên implementation detail để “sửa nhanh”
+### 4.2. Do Not Put @NamedInterface on Implementation Details as a “Quick Fix”
 
-Nếu `orders` chỉ cần hỏi còn hàng, hãy expose `StockAvailability` và giữ `StockReader`/repository trong `inventory.internal`. Không chuyển một JPA repository sang `inventory.api` chỉ vì `verify()` đang đỏ.
+If `orders` only needs to ask whether stock is available, expose `StockAvailability` and keep `StockReader`/repositories in `inventory.internal`. Do not move a JPA repository into `inventory.api` just because `verify()` is red.
 
-Mục tiêu là **phân định hợp đồng và implementation**:
+The goal is **separating contracts from implementations**:
 
 ```text
 orders
-  └── import inventory.api.StockAvailability   [public contract]
+  └── imports inventory.api.StockAvailability   [public contract]
 
 inventory.internal.StockAvailabilityAdapter
   ├── implements inventory.api.StockAvailability
-  └── gọi inventory.internal.StockReader        [internal]
+  └── calls inventory.internal.StockReader      [internal]
 ```
 
-## 5. allowedDependencies phải tham chiếu đúng tên named interface
+## 5. allowedDependencies Must Reference the Exact Named Interface Name
 
-Spring Modulith cho phép giới hạn dependency của module nguồn bằng `@ApplicationModule(allowedDependencies = …)`.
+Spring Modulith allows restricting a source module's dependencies via `@ApplicationModule(allowedDependencies = …)`.
 
-Tệp `src/main/java/com/example/shop/orders/package-info.java`:
+File `src/main/java/com/example/shop/orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -275,41 +275,41 @@ Tệp `src/main/java/com/example/shop/orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-Ở đây:
+Here:
 
-- `inventory` là **tên application module đích**, không phải tên bean.
-- `availability` là **tên named interface đã khai báo** qua `@NamedInterface("availability")`.
-- `::` là cú pháp định danh nhóm API của một module trong rule.
+- `inventory` is the **target application module name**, not a bean name.
+- `availability` is the **declared named interface name** via `@NamedInterface("availability")`.
+- `::` is the syntax identifying an API group of a module in the rule.
 
-### 5.1. Ba chuỗi tương tự nhưng không thay thế nhau
+### 5.1. Three Similar Strings That Are Not Interchangeable
 
-| Chuỗi | Nghĩa | Có phải tên để tham chiếu named interface này? |
+| String | Meaning | Valid identifier to reference this named interface? |
 | --- | --- | --- |
-| `inventory.api` | Tên Java package chứa interface | Không |
-| `availability` | Tên logic của named interface trong module | Chưa đủ nếu thiếu module đích |
-| `inventory :: availability` | Tham chiếu tên module + named interface | **Có** |
+| `inventory.api` | Java package name holding the interface | No |
+| `availability` | Logical name of the named interface within the module | Incomplete without target module |
+| `inventory :: availability` | Module name + named interface reference | **Yes** |
 
-Không nên viết `allowedDependencies = "inventory.api"` với kỳ vọng framework hiểu đó là tên named interface. Đó là package Java, còn định danh named interface trong rule phải khớp tên module và tên nhóm API.
+Do not write `allowedDependencies = "inventory.api"` expecting the framework to interpret it as a named interface name. That is a Java package, whereas the named interface identifier in the rule must match the module name and API group name.
 
-### 5.2. Sửa allowlist hay sửa package?
+### 5.2. Fix the Allowlist or Fix the Package?
 
-Hãy xác định contract trước:
+Determine the contract first:
 
-| Tình huống | Cách sửa ưu tiên |
+| Situation | Preferred fix |
 | --- | --- |
-| API thật nằm ở `inventory.api`, nhưng annotation nằm ở `inventory.spi` | Chuyển/sửa `package-info.java` để annotate `inventory.api` |
-| Package đúng, annotation tên `stock`, còn allowlist dùng `availability` | Thống nhất tên theo quyết định thiết kế |
-| Consumer cố import `inventory.internal.StockReader` | Đổi dependency sang public port, không expose `internal` tùy tiện |
-| `orders` thật sự không được phụ thuộc `inventory` | Thay đổi hướng tương tác/orchestration, không nới rule vô lý |
-| Có nhiều named interface và consumer chỉ được dùng một nhóm | Giữ allowlist hẹp theo đúng nhóm cần thiết |
+| Actual API sits in `inventory.api`, yet annotation sits in `inventory.spi` | Move/update `package-info.java` to annotate `inventory.api` |
+| Right package, annotation named `stock`, yet allowlist uses `availability` | Align the name per the design decision |
+| Consumer tries to import `inventory.internal.StockReader` | Switch dependency to the public port; do not expose `internal` arbitrarily |
+| `orders` is truly forbidden from depending on `inventory` | Change interaction direction/orchestration; do not loosen rules unreasonably |
+| Multiple named interfaces exist and consumer may only use one group | Keep allowlist narrow to the exact needed group |
 
-Nếu team chủ đích đổi tên từ `availability` sang `stock`, hãy cập nhật annotation và các rule tham chiếu **cùng một lần thay đổi**. Không nên sửa tên trong `allowedDependencies` chỉ để test xanh nếu nó mở ra một API khác so với yêu cầu.
+If the team intentionally renames `availability` to `stock`, update the annotation and referencing rules **in the same change**. Do not edit the name in `allowedDependencies` just to pass tests if doing so opens up a different API from what was intended.
 
-## 6. Ví dụ hoàn chỉnh: hai module orders và inventory
+## 6. Complete Example: Two Modules orders and inventory
 
-Để thực hành, giả sử ứng dụng Spring Boot có package gốc `com.example.shop`; Spring Modulith nhận diện `orders` và `inventory` là hai application module. Ở đây API tồn kho được tổ chức dưới **named interface** `availability`.
+For hands-on practice, assume a Spring Boot application with root package `com.example.shop`; Spring Modulith detects `orders` and `inventory` as two application modules. Here the inventory API is organized under the **named interface** `availability`.
 
-### 6.1. Cấu trúc đề xuất
+### 6.1. Recommended Structure
 
 ```text
 src/main/java/com/example/shop/
@@ -331,7 +331,7 @@ src/test/java/com/example/shop/
     └── OrderPlacementModuleTests.java
 ```
 
-Giả sử `ShopApplication`:
+Assume `ShopApplication`:
 
 ```java
 package com.example.shop;
@@ -348,7 +348,7 @@ public class ShopApplication {
 }
 ```
 
-Phụ thuộc test Maven minh họa (version Spring Modulith được quản lý bởi BOM tương thích với Spring Boot):
+Illustrative Maven test dependency (Spring Modulith version managed by a Spring Boot–compatible BOM):
 
 ```xml
 <dependency>
@@ -358,16 +358,16 @@ Phụ thuộc test Maven minh họa (version Spring Modulith được quản lý
 </dependency>
 ```
 
-### 6.2. Public port và implementation của inventory
+### 6.2. Public Port and Implementation of inventory
 
-Tệp `src/main/java/com/example/shop/inventory/api/package-info.java`:
+File `src/main/java/com/example/shop/inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.shop.inventory.api;
 ```
 
-Tệp `src/main/java/com/example/shop/inventory/api/StockAvailability.java`:
+File `src/main/java/com/example/shop/inventory/api/StockAvailability.java`:
 
 ```java
 package com.example.shop.inventory.api;
@@ -378,7 +378,7 @@ public interface StockAvailability {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/inventory/internal/StockAvailabilityAdapter.java`:
+File `src/main/java/com/example/shop/inventory/internal/StockAvailabilityAdapter.java`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -391,17 +391,17 @@ class StockAvailabilityAdapter implements StockAvailability {
 
     @Override
     public boolean isAvailable(String sku) {
-        // Ví dụ: hàng có mã SKU hợp lệ đang có sẵn.
+        // Example: valid SKU items are currently available.
         return sku != null && !sku.isBlank();
     }
 }
 ```
 
-Adapter thuộc module `inventory`, chỉ việc implements interface trong cùng module không tạo violation xuyên module. Trong production, implementation có thể đọc JPA repository hoặc gọi kho ngoài; những chi tiết đó không nên bị `orders` import trực tiếp.
+The adapter belongs to the `inventory` module; merely implementing the interface inside the same module creates no cross-module violation. In production, the implementation might read a JPA repository or call an external warehouse; those details should never be imported directly by `orders`.
 
-### 6.3. Module orders chỉ được dùng inventory :: availability
+### 6.3. Module orders Restricted to inventory :: availability
 
-Tệp `src/main/java/com/example/shop/orders/package-info.java`:
+File `src/main/java/com/example/shop/orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -409,7 +409,7 @@ Tệp `src/main/java/com/example/shop/orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -422,7 +422,7 @@ public record OrderPlaced(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
+File `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -463,11 +463,11 @@ public class OrderPlacementService {
 }
 ```
 
-**Hướng phụ thuộc duy nhất giữa hai module:** `orders.OrderPlacementService → inventory.api.StockAvailability`. Nó đi qua nhóm API đã được đánh dấu named interface đúng package, phù hợp allowlist nếu không có cấu hình mâu thuẫn khác.
+**Single dependency direction between the two modules:** `orders.OrderPlacementService → inventory.api.StockAvailability`. It goes through the API group marked as a named interface on the right package, matching the allowlist assuming no conflicting configuration.
 
-### 6.4. Architecture test bảo vệ ranh giới
+### 6.4. Architecture Test Protecting the Boundary
 
-Tệp `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
+File `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
 
 ```java
 package com.example.shop;
@@ -484,22 +484,22 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Test này bảo vệ việc `orders` chỉ sử dụng những dependency được module model cho phép. Nếu cố tình chuyển `@NamedInterface("availability")` sang `inventory.spi` trong khi type vẫn ở `inventory.api`, kiến trúc gate cần giúp phát hiện phụ thuộc không được expose, tùy các rule và cách xác định module API của dự án.
+This test ensures `orders` only uses dependencies permitted by the module model. If someone intentionally moves `@NamedInterface("availability")` to `inventory.spi` while leaving the type in `inventory.api`, the architecture gate should help detect the unexposed dependency, subject to the project's rules and module API detection settings.
 
-**Giới hạn:** `verify()` không phải bài test xác minh `StockAvailabilityAdapter` trả `true` cho SKU nào; nó cũng không tự dựng database để kiểm tra stock thật.
+**Limitation:** `verify()` is not a test verifying which SKU `StockAvailabilityAdapter` returns `true` for; nor does it spin up a database to check real inventory.
 
-## 7. Module test: public API đúng chưa bảo đảm đủ bean
+## 7. Module Tests: Valid Public API Does Not Guarantee Available Beans
 
-Sau khi sửa named interface, một `@ApplicationModuleTest` của `orders` có thể vẫn gặp `NoSuchBeanDefinitionException` nếu không có bean `StockAvailability` trong context của module test.
+Even after fixing the named interface, an `@ApplicationModuleTest` for `orders` may still hit `NoSuchBeanDefinitionException` if there is no `StockAvailability` bean in the module test context.
 
-Đây không phải bằng chứng `@NamedInterface` sai. Lý do có thể là `@ApplicationModuleTest` ở chế độ `STANDALONE` **không bootstrap implementation ở module inventory**. Cần chọn một trong hai mục tiêu:
+This is not proof that `@NamedInterface` is wrong. The reason may be that `@ApplicationModuleTest` in `STANDALONE` mode **does not bootstrap implementations from the inventory module**. Choose one of two objectives:
 
-- **Test contract của orders:** cấp một test double cho public interface `inventory.api.StockAvailability`.
-- **Test tích hợp orders–inventory:** mở bootstrap các module phụ thuộc theo thiết kế bằng `DIRECT_DEPENDENCIES` và cấu hình hạ tầng cần thiết.
+- **Test `orders`'s contract:** provide a test double for the public `inventory.api.StockAvailability` interface.
+- **Test `orders`–`inventory` integration:** bootstrap dependent modules per design using `DIRECT_DEPENDENCIES` and configure required infrastructure.
 
-### 7.1. Test với @TestConfiguration và PublishedEvents
+### 7.1. Testing with @TestConfiguration and PublishedEvents
 
-Tệp `src/test/java/com/example/shop/orders/OrderPlacementModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPlacementModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -565,13 +565,13 @@ class OrderPlacementModuleTests {
 }
 ```
 
-Test không cần tạo bean inventory thật; nó kiểm tra hợp đồng của module `orders` với một public port được cấp từ test. Trong ví dụ không dùng kho dữ liệu dùng chung, nên fixture không cần cleanup database.
+The test does not need to instantiate a real inventory bean; it verifies the `orders` module's contract against a public port supplied from the test. Since the example uses no shared datastore, fixtures require no database cleanup.
 
-**Nhưng test này không tự chứng minh `@NamedInterface` đặt đúng.** Java code có thể compile và test stub có thể giúp context chạy ngay cả khi package API chưa được expose đúng trong module model. Vì vậy **architecture test ở phần 6.4 là bắt buộc** nếu mục tiêu là ngăn lỗi named interface.
+**However, this test alone does not prove `@NamedInterface` is placed properly.** Java code can compile and test stubs can let the context run even when the API package is not exposed properly in the module model. Therefore **the architecture test in section 6.4 is mandatory** if your goal is preventing named interface errors.
 
-### 7.2. Test integration khi cần implementation thật
+### 7.2. Integration Tests When Real Implementations Are Needed
 
-Nếu muốn dùng `StockAvailabilityAdapter` thật của module `inventory`:
+If you want to use `inventory`'s real `StockAvailabilityAdapter`:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -580,33 +580,33 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 @ApplicationModuleTest(
         mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersInventoryIntegrationTests {
-    // Inject OrderPlacementService và kiểm tra behavior với inventory thật.
+    // Inject OrderPlacementService and verify behavior with real inventory.
 }
 ```
 
-Đây là **mẫu annotation**, không phải lớp test hoàn chỉnh. Việc module `inventory` được bootstrap tùy dependency graph và cách nhận diện module; nếu adapter thật cần JPA, datasource hoặc migration, integration test phải chuẩn bị hạ tầng đó. `DIRECT_DEPENDENCIES` giúp kiểm tra wiring nhiều module, không thay thế `ApplicationModules.verify()`.
+This is an **annotation pattern**, not a complete test class. Whether `inventory` is bootstrapped depends on the dependency graph and module detection; if the real adapter needs JPA, a datasource, or migrations, the integration test must provide that infrastructure. `DIRECT_DEPENDENCIES` verifies multi-module wiring and does not replace `ApplicationModules.verify()`.
 
-## 8. Cách xác định loại lỗi qua dấu hiệu
+## 8. How to Identify Error Types from Symptoms
 
-Một số triệu chứng trông tương tự nhưng bản chất khác nhau:
+Several symptoms look similar yet differ fundamentally:
 
-| Dấu hiệu | Khả năng nguyên nhân | Nơi cần xem |
+| Symptom | Likely cause | Where to inspect |
 | --- | --- | --- |
-| `verify()` báo phụ thuộc `orders → inventory.api.StockAvailability` không hợp lệ | `inventory.api` chưa được expose đúng named interface | `inventory/api/package-info.java`, source package, module model |
-| `verify()` không nhận tên `inventory :: availability` như kỳ vọng | Tên named interface hoặc module ID không khớp | `@NamedInterface("...")`, `allowedDependencies`, module naming |
-| `verify()` báo `orders → inventory.internal.StockReader` | Consumer import implementation detail, không phải lỗi đặt file API | Import từ orders, public port inventory |
-| `verify()` báo cycle | Hai chiều phụ thuộc module, kể cả qua event type | Toàn bộ dependency graph |
-| `Failed to load ApplicationContext` + `NoSuchBeanDefinitionException` | Bean triển khai không nằm trong test context hoặc profile/scan sai | Bootstrap mode, `@TestConfiguration`, bean registration |
-| `BeanDefinitionOverrideException` | Hai definition cùng bean name | `@Bean`/`@Component`, test config |
-| `ClassNotFoundException` | Dependency runtime thiếu class | Build/classpath |
-| `PublishedEvents` không có `OrderPlaced` | Context chạy nhưng service không publish hoặc nhánh nghiệp vụ từ chối | Service, fixture, matching predicate |
-| `Scenario` timeout | Listener async/hậu commit chưa hoàn thành, sai điều kiện hoặc scope | Transaction, listener, executor, correlation |
+| `verify()` flags invalid dependency `orders → inventory.api.StockAvailability` | `inventory.api` is not exposed properly as a named interface | `inventory/api/package-info.java`, source package, module model |
+| `verify()` does not recognize `inventory :: availability` as expected | Named interface name or module ID mismatch | `@NamedInterface("...")`, `allowedDependencies`, module naming |
+| `verify()` reports `orders → inventory.internal.StockReader` | Consumer imports an implementation detail, not a misplaced API file | Imports from orders, inventory public port |
+| `verify()` reports a cycle | Bidirectional module dependency, including via event types | Entire dependency graph |
+| `Failed to load ApplicationContext` + `NoSuchBeanDefinitionException` | Implementation bean absent from test context or wrong profile/scan | Bootstrap mode, `@TestConfiguration`, bean registration |
+| `BeanDefinitionOverrideException` | Two definitions share the same bean name | `@Bean`/`@Component`, test config |
+| `ClassNotFoundException` | Class missing at runtime | Build/classpath |
+| `PublishedEvents` lacks `OrderPlaced` | Context runs, yet service fails to publish or business branch rejects | Service, fixtures, matching predicate |
+| `Scenario` timeout | Async/post-commit listener incomplete, wrong condition or scope | Transaction, listener, executor, correlation |
 
-**Tóm tắt quy tắc phân loại:** Architecture verifier hỏi **dependency này được phép không?**; Spring Context hỏi **có bean phù hợp để inject không?**; event assertions hỏi **nghiệp vụ có tạo event mong đợi không?**
+**Summary of the classification rule:** The architecture verifier asks **is this dependency allowed?**; the Spring Context asks **is there a matching bean to inject?**; event assertions ask **did business logic produce the expected event?**
 
-### 8.1. Trường hợp @NamedInterface có tên đúng nhưng vẫn fail
+### 8.1. Case Where @NamedInterface Has the Right Name Yet Still Fails
 
-Ví dụ:
+For example:
 
 ```text
 inventory/api/package-info.java:
@@ -620,66 +620,66 @@ orders/OrderPlacementService.java:
   import com.example.shop.inventory.internal.StockReader;
 ```
 
-Named interface đã đúng, allowlist đã đúng, nhưng code **vẫn phụ thuộc vào kiểu internal**. Đây là dependency khác và bị kiểm tra độc lập. Phải sửa import sang `inventory.api.StockAvailability`, không sửa lại `@NamedInterface` vốn đang hợp lệ.
+The named interface is right and the allowlist is right, yet the code **still depends on an internal type**. This is a separate dependency and is checked independently. Fix the import to `inventory.api.StockAvailability`; do not touch the already-valid `@NamedInterface`.
 
-### 8.2. Trường hợp sửa package nhưng chưa cập nhật import
+### 8.2. Case Where Package Was Changed Without Updating Imports
 
-Nếu di chuyển `StockAvailability` từ `inventory.spi` sang `inventory.api` để khớp hợp đồng, mọi import và các configuration thực sự sử dụng kiểu đó cần được cập nhật:
+If you move `StockAvailability` from `inventory.spi` to `inventory.api` to match the contract, every import and configuration using that type must be updated:
 
 ```java
-// Cũ: import không còn đúng sau refactor
+// Old: import no longer valid after refactoring
 import com.example.shop.inventory.spi.StockAvailability;
 
-// Mới: interface đã được chuyển sang api
+// New: interface moved to api
 import com.example.shop.inventory.api.StockAvailability;
 ```
 
-Mã nguồn sẽ cần biên dịch lại. Một lỗi `cannot find symbol` sau khi move class là **lỗi Java compilation**, không phải lỗi `ApplicationModules.verify()`; xử lý compilation trước, rồi chạy kiến trúc gate.
+The source will need recompilation. A `cannot find symbol` error after moving a class is a **Java compilation error**, not an `ApplicationModules.verify()` error; fix compilation first, then run the architecture gate.
 
-## 9. Đọc package-info.java đúng cách
+## 9. Reading package-info.java Correctly
 
-Một tệp `package-info.java` hợp lệ cho named interface có dạng:
+A valid `package-info.java` file for a named interface looks like:
 
 ```java
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.shop.inventory.api;
 ```
 
-Khi đọc file, hãy kiểm tra:
+When reading the file, check:
 
-1. **Annotation type:** `org.springframework.modulith.NamedInterface`, không phải một annotation khác có tên tương tự.
-2. **Tên được đặt:** `availability` chính xác, kể cả chữ hoa/thường và khoảng trắng nếu dự án có quy ước.
-3. **Package statement:** phải là `com.example.shop.inventory.api` theo API muốn expose.
-4. **Vị trí file:** được biên dịch từ source set phù hợp, thường là `src/main/java/com/example/shop/inventory/api/package-info.java`.
-5. **Kiểu API:** `StockAvailability` cũng thuộc `com.example.shop.inventory.api`.
-6. **Module root:** parent package `com.example.shop.inventory` có đúng là application module `inventory` không.
-7. **Consumer restriction:** `allowedDependencies = "inventory :: availability"` dùng đúng tên module và interface.
+1. **Annotation type:** `org.springframework.modulith.NamedInterface`, not another similarly named annotation.
+2. **Declared name:** `availability` accurately, including casing and whitespace if the project has conventions.
+3. **Package statement:** must be `com.example.shop.inventory.api` matching the API to expose.
+4. **File location:** compiled from the right source set, typically `src/main/java/com/example/shop/inventory/api/package-info.java`.
+5. **API type:** `StockAvailability` also belongs to `com.example.shop.inventory.api`.
+6. **Module root:** does the parent package `com.example.shop.inventory` match the `inventory` application module?
+7. **Consumer restriction:** `allowedDependencies = "inventory :: availability"` uses the exact module and interface names.
 
-Nếu chỉ sửa chú thích trong file mà quên `package` statement, Spring Modulith sẽ không nhận interface ở package mong muốn. **Tên thư mục là dấu hiệu để review; tên package biên dịch là dữ kiện kỹ thuật cần đối chiếu.**
+If you only edit comments inside the file while forgetting the `package` statement, Spring Modulith will not recognize the interface in the intended package. **Folder names are review clues; the compiled package name is the technical fact to verify.**
 
-### 9.1. Thư mục con có tự được công khai không?
+### 9.1. Are Subdirectories Automatically Exposed?
 
-Không nên mặc định việc đánh dấu `inventory.api` sẽ công khai mọi package con lồng sâu như `inventory.api.internal` theo ý muốn thiết kế. Phạm vi chính xác của named interface phụ thuộc cách khai báo và các quy tắc package/type của phiên bản Spring Modulith đang dùng.
+Do not assume marking `inventory.api` automatically exposes every deeply nested subpackage such as `inventory.api.internal` as intended by design. The exact scope of a named interface depends on how it is declared and the package/type rules of your Spring Modulith version.
 
-Cách an toàn trong ví dụ: đặt những interface public cần expose **trực tiếp trong package `inventory.api`** đã được annotate; giữ implementation ở `inventory.internal`. Nếu có thêm nhóm API, khai báo rõ và kiểm tra bằng architecture test thay vì suy luận rằng tất cả subpackage đều tự public.
+Safe practice in the example: put the public interfaces to expose **directly in the annotated `inventory.api` package**; keep implementations in `inventory.internal`. If you add more API groups, declare them explicitly and verify with an architecture test rather than assuming all subpackages become public automatically.
 
-### 9.2. Có nên để @NamedInterface trên từng type?
+### 9.2. Should @NamedInterface Be Placed on Individual Types?
 
-Một số mô hình/phương án sử dụng annotation tại các điểm khác nhau tùy API Spring Modulith được hỗ trợ. Trong bài này ta chọn **annotation cấp package qua `package-info.java`**, vì nó làm rõ nhóm interface được expose bằng chính package sở hữu các type.
+Some patterns/versions allow placing annotations at different points depending on supported Spring Modulith APIs. In this lesson we choose **package-level annotation via `package-info.java`**, because it makes the exposed interface group explicit via the package owning the types.
 
-Khi dự án có yêu cầu expose chọn lọc từng type, cần kiểm tra API và cách khai báo được hỗ trợ ở đúng phiên bản Spring Modulith trước khi thay đổi. Không chuyển annotation tùy ý rồi giả định semantics giữ nguyên.
+When a project requires selectively exposing individual types, check the supported API and declaration style in your exact Spring Modulith version before making changes. Do not move annotations around arbitrarily assuming semantics remain identical.
 
-## 10. Checklist xử lý lỗi named interface
+## 10. Checklist for Handling Named Interface Errors
 
-Một quy trình có thể áp dụng cho mọi pull request:
+A repeatable workflow for every pull request:
 
-### Bước 1 — Lấy bằng chứng architecture violation
+### Step 1 — Gather Architecture Violation Evidence
 
-Xác định JUnit test chứa `ApplicationModules.of(ShopApplication.class).verify()` và đọc danh sách violation tương ứng. Không bắt đầu bằng đổi bean configuration.
+Identify the JUnit test containing `ApplicationModules.of(ShopApplication.class).verify()` and read the corresponding violation list. Do not start by changing bean configurations.
 
-### Bước 2 — Chỉ ra cạnh module nguồn → đích
+### Step 2 — Pinpoint the Source → Target Module Edge
 
-Ví dụ:
+For example:
 
 ```text
 source module: orders
@@ -689,9 +689,9 @@ target type: inventory.api.StockAvailability
 expected API: inventory :: availability
 ```
 
-### Bước 3 — So ba vị trí
+### Step 3 — Compare Three Locations
 
-Đối chiếu:
+Cross-check:
 
 ```text
 inventory/api/StockAvailability.java
@@ -706,180 +706,180 @@ orders/package-info.java
   package com.example.shop.orders;
 ```
 
-Nếu khác ở một chỗ, sửa theo hợp đồng API đã được team chọn.
+If any one of them differs, fix it according to the API contract chosen by the team.
 
-### Bước 4 — Kiểm tra consumer chỉ import kiểu được expose
+### Step 4 — Ensure Consumer Imports Only Exposed Types
 
-Tìm dependency đến `inventory.internal`, repository hoặc DTO implementation. Nếu có, refactor qua public port thay vì expose cả internal package.
+Look for dependencies on `inventory.internal`, repositories, or implementation DTOs. If found, refactor through a public port rather than exposing the whole internal package.
 
-### Bước 5 — Kiểm tra cycle và các rule còn lại
+### Step 5 — Check Cycles and Remaining Rules
 
-Named interface đúng không bảo đảm module graph không có chu trình. Nếu `inventory` import ngược `orders`, verifier vẫn có thể báo cycle. Xử lý từng violation thay vì chỉ sửa một dòng annotation.
+A valid named interface does not guarantee the module graph is acyclic. If `inventory` imports back from `orders`, the verifier can still report a cycle. Handle each violation rather than tweaking just one annotation line.
 
-### Bước 6 — Rerun architecture test
+### Step 6 — Re-run the Architecture Test
 
-Khi được phép thực thi trong môi trường dự án, câu lệnh minh họa cho Maven Wrapper:
+When execution is permitted in the project environment, illustrative command for Maven Wrapper:
 
 ```bash
 ./mvnw -Dtest=ArchitectureVerificationTests test
 ```
 
-Hoặc với Gradle Wrapper:
+Or with Gradle Wrapper:
 
 ```bash
 ./gradlew test --tests "com.example.shop.ArchitectureVerificationTests" --stacktrace
 ```
 
-Đây là **các lệnh tham khảo**; bài học không khẳng định những lệnh đó đã được chạy. Nếu còn vi phạm, đọc thông tin mới và tiếp tục sửa module dependency thực sự.
+These are **reference commands**; this lesson does not claim they were run. If violations remain, read the updated output and keep fixing real module dependencies.
 
-### Bước 7 — Rerun module behavior test
+### Step 7 — Re-run Module Behavior Tests
 
-Sau khi sửa package/import, chạy `OrderPlacementModuleTests` để kiểm tra `PublishedEvents` và hành vi từ chối SKU không có hàng. Nếu test context gặp thiếu bean, bổ sung stub hoặc bootstrap mode phù hợp thay vì nới exposure của named interface.
+After fixing packages/imports, run `OrderPlacementModuleTests` to verify `PublishedEvents` and rejection behavior for unavailable SKUs. If the test context hits a missing bean, add a stub or appropriate bootstrap mode instead of loosening named interface exposure.
 
-### Bước 8 — Chạy integration test khi có thay đổi implementation
+### Step 8 — Run Integration Tests When Implementations Change
 
-Nếu refactor ảnh hưởng implementation inventory, repository hoặc transaction, chạy integration tests tương ứng. Một architecture test pass không chứng minh schema DB hoặc event listener sau commit hoạt động.
+If refactoring touches inventory implementations, repositories, or transactions, run the corresponding integration tests. A passing architecture test does not prove DB schemas or post-commit event listeners work.
 
-## 11. Các anti-pattern nên tránh
+## 11. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-pattern | Why it is wrong | Fix |
 | --- | --- | --- |
-| Chỉ sửa tên annotation, không kiểm tra package | Named interface có tên đúng nhưng không chứa type | Đối chiếu `package-info.java` và package của API |
-| Đổi tên Java package vì muốn nó giống tên named interface | Tên logic và package Java không bắt buộc giống nhau | Giữ cấu trúc API hợp lý, dùng `inventory :: availability` |
-| Dùng `allowedDependencies = "inventory.api"` | Nhầm Java package với cú pháp module/named interface | Dùng tên module và tên named interface |
-| Expose toàn bộ `inventory.internal` | Mất tính đóng gói, consumer phụ thuộc implementation | Công khai public port nhỏ |
-| Mở component scan toàn ứng dụng | Không sửa dependency kiến trúc, tăng scope test | Sửa package/annotation/allowlist |
-| Dùng `@MockBean` để “pass verify” | Mock bean runtime không xóa import sai khỏi source | Refactor dependency cấu trúc |
-| Nới allowlist cho mọi module | Làm mất mục đích hạn chế coupling | Chỉ cho phép dependency đã được chấp nhận |
-| Chuyển annotation sang `src/test/java` | Metadata production có thể không được phân tích như kỳ vọng | Giữ API metadata trong main source set |
-| Chỉ chạy `@ApplicationModuleTest` | Test behavior có thể pass dù exposure sai | Chạy `ApplicationModules.verify()` riêng |
-| Chỉ chạy architecture test | Không biết wiring/DB/event xử lý đúng không | Kết hợp module và integration tests |
-| Bỏ qua lỗi Java compile sau move type | Không đến được bước kiểm tra kiến trúc | Sửa import/classpath trước |
+| Editing only the annotation name without checking package | Named interface has the right name yet lacks the type | Cross-check `package-info.java` and API's package |
+| Renaming the Java package to match the named interface name | Logical name and Java package do not have to be identical | Keep sensible API structure, use `inventory :: availability` |
+| Using `allowedDependencies = "inventory.api"` | Confuses Java package with module/named interface syntax | Use module name and named interface name |
+| Exposing all of `inventory.internal` | Loses encapsulation; consumers couple to implementations | Expose a small public port |
+| Opening app-wide component scan | Does not fix architectural dependencies, widens test scope | Fix package/annotation/allowlist |
+| Using `@MockBean` to "pass verify" | Runtime mock beans do not delete invalid imports from source | Refactor structural dependencies |
+| Loosening allowlist for every module | Defeats the purpose of constraining coupling | Permit only approved dependencies |
+| Moving annotation into `src/test/java` | Production metadata may not be analyzed as expected | Keep API metadata in the main source set |
+| Running only `@ApplicationModuleTest` | Behavior tests can pass even when exposure is invalid | Run `ApplicationModules.verify()` separately |
+| Running only architecture tests | Does not verify wiring/DB/event handling works | Combine with module and integration tests |
+| Ignoring Java compile errors after moving types | Never reaches the architecture verification step | Fix imports/classpath first |
 
-## 12. Tác động tới database, event và listener
+## 12. Impact on Databases, Events, and Listeners
 
-Named interface kiểm soát **API dependency**, không trực tiếp kiểm soát transaction hay thời điểm một event được xử lý.
+Named interfaces control **API dependencies**, not transactions or when an event is processed.
 
-### 12.1. Database repository
+### 12.1. Database Repositories
 
-Nếu `inventory.internal.StockRepository` là repository JPA, việc thêm `@NamedInterface` cho `inventory.api` không có nghĩa repository tự công khai cho module `orders`. Module orders nên gọi public `StockAvailability`; implementation của inventory quyết định query database. Với integration test, cần datasource, migration và transaction hợp lệ.
+If `inventory.internal.StockRepository` is a JPA repository, adding `@NamedInterface` to `inventory.api` does not automatically expose the repository to `orders`. The orders module should call public `StockAvailability`; inventory's implementation owns database queries. For integration tests, valid datasource, migrations, and transactions are required.
 
-Nếu module test `STANDALONE` dùng test stub, nó **không chứng minh** SQL/ORM hoạt động. Cần test repository hoặc module integration riêng.
+If a `STANDALONE` module test uses a test stub, it **does not prove** SQL/ORM works. Separate repository or module integration tests are needed.
 
-### 12.2. Event public contract
+### 12.2. Public Event Contracts
 
-Khi module `orders` phát `OrderPlaced`, module khác có thể lắng nghe event bằng `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` tùy thiết kế. Import kiểu event của module khác vẫn là **dependency ở cấp mã Java**; Spring Modulith vẫn có thể kiểm tra hướng phụ thuộc và cycle.
+When `orders` publishes `OrderPlaced`, another module can listen via `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` depending on design. Importing another module's event type is still a **Java code-level dependency**; Spring Modulith can still check dependency direction and cycles.
 
-Nếu event contract nằm trong named interface của module producer, các consumer phải dùng đúng exposed API và dependency rule. Không giả định dùng event thì tự động tránh mọi vi phạm kiến trúc.
+If the event contract resides in a named interface of the producer module, consumers must follow the exposed API and dependency rules. Do not assume using events automatically avoids all architectural violations.
 
 ### 12.3. Async/AFTER_COMMIT
 
-Một kiến trúc gate pass không chứng minh listener bất đồng bộ đã hoàn tất hoặc database của listener đã commit. `PublishedEvents` có thể ghi nhận event nguồn nhưng side effect downstream chưa xong. Khi hợp đồng có listener hậu commit, dùng `Scenario` hoặc điều kiện chờ repository sau transaction thực sự commit.
+A passing architecture gate does not prove an async listener finished or committed to its database. `PublishedEvents` can record the source event while downstream side effects have not completed. When the contract includes post-commit listeners, use `Scenario` or repository assertions after the transaction genuinely commits.
 
-Tách ba phép kiểm:
+Separate the three checks:
 
-1. **Dependency hợp lệ:** `ApplicationModules.verify()`.
-2. **Publisher đúng event:** `@ApplicationModuleTest` + `PublishedEvents`.
-3. **Consumer hoàn thành:** listener/integration test, `Scenario`, repository assertion khi cần.
+1. **Valid dependencies:** `ApplicationModules.verify()`.
+2. **Publisher emits right event:** `@ApplicationModuleTest` + `PublishedEvents`.
+3. **Consumer completes:** listener/integration test, `Scenario`, repository assertions when needed.
 
-## 13. Quality gate CI để chặn hồi quy package
+## 13. CI Quality Gates to Block Package Regressions
 
-Trong **Spring Modulith Verification & Testing**, kiến trúc module là hợp đồng cần được kiểm tra lặp lại mỗi khi source thay đổi. Một team có thể vô tình chuyển `StockAvailability` sang package khác hoặc đổi tên `@NamedInterface` mà không cập nhật consumer.
+In **Spring Modulith Verification & Testing**, module architecture is a contract that must be re-verified on every source change. A team might accidentally move `StockAvailability` to another package or rename `@NamedInterface` without updating consumers.
 
-| Gate | Mục tiêu | Trường hợp nên fail |
+| Gate | Objective | Cases that should fail |
 | --- | --- | --- |
-| **Compile** | Tên package, classpath và import hợp lệ | Source move làm import cũ không còn tồn tại |
-| **Architecture** | `ApplicationModules.of(…).verify()` | Named interface sai package, import internal, cycle, allowedDependencies sai |
-| **Module test** | `@ApplicationModuleTest` | Thiếu bean/test fixture hoặc event logic sai |
-| **Event assertion** | `PublishedEvents` | Event thiếu, trùng, payload sai |
-| **Listener integration** | `Scenario`, transaction assertions | Listener không hoàn tất hoặc rollback |
-| **Database integration** | Repository/migration | Schema hoặc side effect không bền vững |
+| **Compile** | Valid package names, classpath, and imports | Source moves break old imports |
+| **Architecture** | `ApplicationModules.of(…).verify()` | Named interface package mismatch, internal imports, cycles, wrong allowlists |
+| **Module tests** | `@ApplicationModuleTest` | Missing bean/test fixture or broken event logic |
+| **Event assertions** | `PublishedEvents` | Missing/duplicate events, wrong payload |
+| **Listener integration** | `Scenario`, transaction assertions | Listener fails to complete or rolls back |
+| **Database integration** | Repositories/migrations | Invalid schema or unpersisted side effects |
 
-### 13.1. Đặt architecture gate gần đầu pipeline
+### 13.1. Place the Architecture Gate Near the Start of the Pipeline
 
-Một kiến trúc test thuần như `ApplicationModules.verify()` thường dễ chạy hơn một bài integration test có database, broker và nhiều module. Vì vậy có thể chạy nhanh nó cùng unit tests ở đầu pipeline, trước khi các integration tests nặng bắt đầu.
+A pure architecture test like `ApplicationModules.verify()` is typically lighter to run than an integration test involving a database, broker, and multiple modules. Thus it can run fast alongside unit tests early in the pipeline, before heavy integration tests begin.
 
-Khi kiến trúc gate fail, thông tin cần lưu gồm:
+When the architecture gate fails, record:
 
-- Module nguồn và đích, kiểu Java làm phát sinh dependency.
-- `package-info.java` đã khai báo `@NamedInterface` ở đâu.
-- Giá trị `allowedDependencies` của module nguồn nếu có.
-- Vị trí package của kiểu API được tham chiếu.
-- Cạnh dependency/cycle khác đang bị verifier báo.
+- Source and target modules, plus the Java type causing the dependency.
+- Where `package-info.java` declared `@NamedInterface`.
+- The `allowedDependencies` value of the source module, if any.
+- The package location of the referenced API type.
+- Any other dependency edges/cycles reported by the verifier.
 
-Không sửa bằng cách bỏ `verify()` khỏi CI: điều đó loại bỏ hàng rào phát hiện hồi quy package sau mỗi lần refactor.
+Do not "fix" failures by removing `verify()` from CI: that removes the guardrail catching package regressions after every refactor.
 
-### 13.2. Checklist cho pull request thay đổi public API
+### 13.2. Checklist for Pull Requests Changing Public APIs
 
-Trước khi merge:
+Before merging:
 
-1. API package có metadata `@NamedInterface` đúng tên và đúng package không?
-2. Consumer có import đúng kiểu được expose không?
-3. Danh sách `allowedDependencies` còn phản ánh quyết định kiến trúc không?
-4. Có module mới hoặc package move làm thay đổi ownership không?
-5. Architecture test đã chạy và không còn violation chưa?
-6. Module test của publisher/consumer liên quan đã chạy chưa?
-7. Nếu đổi adapter DB hoặc listener, integration test tương ứng đã chạy chưa?
+1. Does the API package have `@NamedInterface` metadata with the right name and right package?
+2. Do consumers import the properly exposed type?
+3. Does the `allowedDependencies` list still reflect the architectural decision?
+4. Did any new module or package move alter ownership?
+5. Has the architecture test run with zero violations?
+6. Have module tests for affected publishers/consumers run?
+7. If DB adapters or listeners changed, have the corresponding integration tests run?
 
-Tách kết quả kiểm tra **đã chạy thực tế** với các bước còn cần làm; không tự tuyên bố suite xanh chỉ vì source đã được chỉnh.
+Separate **actually executed** checks from remaining steps; never claim the suite is green merely because source files were edited.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-Lấy cấu trúc `orders` và `inventory` ở phần 6, thực hiện theo thứ tự:
+Taking the `orders` and `inventory` structure from section 6, proceed in order:
 
-1. **Tạo lỗi sai package:** chuyển `@NamedInterface("availability")` sang `inventory/spi/package-info.java`, giữ `StockAvailability` ở `inventory.api`. Dự đoán kiến trúc test sẽ báo dependency không được expose.
-2. **Đọc violation:** ghi module nguồn `orders`, module đích `inventory`, kiểu `StockAvailability` và package mà annotation đang thuộc về.
-3. **Sửa đúng package:** chuyển `package-info.java` vào `inventory/api` và dùng `package com.example.shop.inventory.api;`. Không chuyển adapter/repository ra ngoài `internal`.
-4. **Lỗi sai tên:** giữ package đúng nhưng đổi annotation thành `@NamedInterface("stock")`, trong khi `orders` vẫn `allowedDependencies = "inventory :: availability"`. Giải thích khác biệt giữa lỗi tên và lỗi package.
-5. **Sửa tên:** đồng bộ tên named interface và dependency rule theo một quyết định rõ ràng, sau đó chạy lại architecture test.
-6. **Nhầm package Java với named interface:** thử dùng `inventory.api` trong allowlist và xác định vì sao đó không phải định danh named interface dự kiến.
-7. **Internal leak:** đổi import trong `OrderPlacementService` sang một class `inventory.internal`. Giải thích vì sao annotation API đúng vẫn không hợp thức hóa import đó.
-8. **Module behavior:** dùng `@ApplicationModuleTest` với stub `StockAvailability`; kiểm chứng một `OrderPlaced` cho SKU có hàng và không có event cho SKU hết hàng.
-9. **Bootstrap hẹp:** bỏ stub trong test `STANDALONE` để quan sát `NoSuchBeanDefinitionException`; phân biệt lỗi Spring bean với architecture violation.
-10. **Integration thật:** dùng `DIRECT_DEPENDENCIES` khi cần adapter thật và chuẩn bị DB/migration nếu implementation chuyển sang JPA.
-11. **CI:** tạo một checklist review public API package và yêu cầu `ApplicationModules.verify()` chạy khi thay đổi `package-info.java` hoặc `allowedDependencies`.
+1. **Create the package mismatch error:** move `@NamedInterface("availability")` to `inventory/spi/package-info.java`, keeping `StockAvailability` in `inventory.api`. Predict that the architecture test will report an unexposed dependency.
+2. **Read the violation:** record source module `orders`, target module `inventory`, type `StockAvailability`, and the package the annotation currently belongs to.
+3. **Fix the package:** move `package-info.java` into `inventory/api` and use `package com.example.shop.inventory.api;`. Do not move the adapter/repository out of `internal`.
+4. **Name mismatch error:** keep the right package yet change the annotation to `@NamedInterface("stock")`, while `orders` still uses `allowedDependencies = "inventory :: availability"`. Explain the difference between a name error and a package error.
+5. **Fix the name:** align the named interface name and dependency rule per an explicit decision, then re-run the architecture test.
+6. **Confusing Java package with named interface:** try using `inventory.api` in the allowlist and explain why that is not the expected named interface identifier.
+7. **Internal leak:** change the import in `OrderPlacementService` to a class in `inventory.internal`. Explain why a correct API annotation still does not legitimize that import.
+8. **Module behavior:** use `@ApplicationModuleTest` with a `StockAvailability` stub; verify one `OrderPlaced` for an in-stock SKU and zero events for an out-of-stock SKU.
+9. **Narrow bootstrap:** remove the stub in a `STANDALONE` test to observe `NoSuchBeanDefinitionException`; distinguish a Spring bean error from an architecture violation.
+10. **Real integration:** use `DIRECT_DEPENDENCIES` when a real adapter is needed, and prepare DB/migrations if the implementation moves to JPA.
+11. **CI:** write a public API package review checklist and require `ApplicationModules.verify()` to run whenever `package-info.java` or `allowedDependencies` changes.
 
-**Tiêu chí đạt:** người học phân biệt được *tên interface* với *Java package*, chỉ đúng vị trí cần sửa, không expose implementation, hiểu vì sao module test dùng stub có thể pass trong khi verify fail, và biết tổ chức các quality gate bổ sung nhau.
+**Completion criteria:** the learner distinguishes *interface name* from *Java package*, pinpoints the exact location to fix, avoids exposing implementations, understands why a module test with a stub can pass while verify fails, and knows how to organize complementary quality gates.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `@NamedInterface("availability")` nằm tại `inventory.spi.package-info.java`, nhưng `StockAvailability` ở `inventory.api`. Annotation đã expose interface đó chưa?
+**Question 1.** `@NamedInterface("availability")` is in `inventory.spi.package-info.java`, while `StockAvailability` is in `inventory.api`. Has the annotation exposed that interface?
 
-**Trả lời:** Không theo cấu trúc bài mẫu. Annotation cấp package gắn với `inventory.spi`, không tự công khai type ở `inventory.api`. Phải đặt metadata tại package sở hữu API hoặc thiết kế lại nhóm API một cách có chủ đích.
+**Answer:** Not in the sample layout. A package-level annotation attaches to `inventory.spi` and does not automatically expose types in `inventory.api`. Metadata must be placed on the package owning the API or the API grouping must be redesigned intentionally.
 
-**Câu 2.** `availability` có bắt buộc là tên Java package không?
+**Question 2.** Must `availability` be a Java package name?
 
-**Trả lời:** Không. Đây là nhãn logic của named interface; Java package vẫn có thể là `com.example.shop.inventory.api`. Chuỗi rule sử dụng tên module và nhãn, ví dụ `inventory :: availability`.
+**Answer:** No. It is a logical label of the named interface; the Java package can remain `com.example.shop.inventory.api`. Rule strings combine module name and label, e.g., `inventory :: availability`.
 
-**Câu 3.** Nếu named interface ở đúng package nhưng `allowedDependencies` viết `inventory :: stock`, có thể gặp lỗi gì?
+**Question 3.** If the named interface is on the right package yet `allowedDependencies` specifies `inventory :: stock`, what error can occur?
 
-**Trả lời:** Dependency rule tham chiếu một tên khác với named interface được khai báo. Phải đồng bộ tên theo contract; không sửa bằng cách công khai thêm internal type.
+**Answer:** The dependency rule references a different name from the declared named interface. Align the names per the contract; do not fix it by exposing additional internal types.
 
-**Câu 4.** `@ApplicationModuleTest` với test stub `StockAvailability` pass. Có chứng minh `@NamedInterface` đúng không?
+**Question 4.** `@ApplicationModuleTest` with a `StockAvailability` test stub passes. Does that prove `@NamedInterface` is right?
 
-**Trả lời:** Không. Module test kiểm tra Spring wiring và behavior trong phạm vi bootstrap; test stub có thể hoạt động dù source dependency không được expose hợp lệ. Cần `ApplicationModules.verify()`.
+**Answer:** No. Module tests check Spring wiring and behavior within the bootstrap scope; test stubs can work even if source dependencies are not validly exposed. `ApplicationModules.verify()` is required.
 
-**Câu 5.** Vì sao không nên đổi `inventory.internal.StockRepository` thành public API chỉ để verifier pass?
+**Question 5.** Why shouldn't you turn `inventory.internal.StockRepository` into a public API just to make the verifier pass?
 
-**Trả lời:** Repository là chi tiết lưu trữ do inventory sở hữu. Công khai nó làm consumer phụ thuộc sâu vào implementation; public port nhỏ giữ kiến trúc thay đổi được.
+**Answer:** A repository is a persistence detail owned by inventory. Exposing it couples consumers deeply to the implementation; a small public port keeps the architecture evolvable.
 
-**Câu 6.** `ApplicationModules.verify()` pass có chứng minh listener async đã ghi dữ liệu sau commit không?
+**Question 6.** Does `ApplicationModules.verify()` passing prove an async listener persisted data after commit?
 
-**Trả lời:** Không. Verifier kiểm tra kiến trúc module; xử lý async, transaction và database phải được kiểm chứng riêng bằng `Scenario`, repository assertions hoặc integration test.
+**Answer:** No. The verifier checks module architecture; async processing, transactions, and database persistence must be verified separately using `Scenario`, repository assertions, or integration tests.
 
-**Câu 7.** Sau khi di chuyển `StockAvailability` giữa package, build báo `cannot find symbol`. Đây là lỗi named interface hay lỗi gì trước tiên?
+**Question 7.** After moving `StockAvailability` between packages, the build reports `cannot find symbol`. Is that a named interface error or something else first?
 
-**Trả lời:** Đây là lỗi compile do import hoặc classpath chưa cập nhật. Phải sửa Java compilation trước, rồi mới chạy architecture verification để phát hiện dependency rule.
+**Answer:** It is a compile error caused by outdated imports or classpath. Fix Java compilation first, then run architecture verification to check dependency rules.
 
-**Câu 8.** Nếu có một cycle `orders → inventory → orders`, việc sửa `@NamedInterface` có bảo đảm `verify()` pass không?
+**Question 8.** If a cycle `orders → inventory → orders` exists, will fixing `@NamedInterface` guarantee `verify()` passes?
 
-**Trả lời:** Không. Named interface chỉ giải quyết exposure của API, còn cycle là quy tắc độc lập. Phải xử lý hướng dependency hoặc tách orchestration.
+**Answer:** No. Named interfaces only govern API exposure, whereas cycles are an independent rule. You must address dependency direction or extract orchestration.
 
-## Kết luận
+## Conclusion
 
-**Lỗi named interface không khớp package** là lỗi về **ranh giới API của application module**: annotation có thể mang tên đúng nhưng gắn với package không chứa kiểu mà consumer đang dùng. Hãy đối chiếu **package của public type**, **`package-info.java` được biên dịch**, **tên `@NamedInterface`** và **`allowedDependencies`** trước khi refactor. Trong Spring Modulith, `ApplicationModules.verify()` phát hiện vấn đề dependency mà Java compiler và `@ApplicationModuleTest` không nhất thiết phát hiện; còn `PublishedEvents`, `Scenario` và test repository bảo vệ hành vi sau khi kiến trúc đã hợp lệ. Đưa tất cả vào CI để tránh package move, API exposure hoặc dependency rule sai lọt vào nhánh chính.
+**Named interface package mismatch errors** are **application module API boundary** issues: an annotation may carry the right name yet sit on a package that does not hold the type the consumer is using. Cross-check the **public type's package**, **compiled `package-info.java`**, **`@NamedInterface` name**, and **`allowedDependencies`** before refactoring. In Spring Modulith, `ApplicationModules.verify()` catches dependency issues that the Java compiler and `@ApplicationModuleTest` do not necessarily catch; `PublishedEvents`, `Scenario`, and repository tests safeguard behavior once the architecture is valid. Putting all of them in CI prevents broken package moves, API exposure mistakes, or bad dependency rules from reaching the main branch.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html#fundamentals.application-modules.explicitly-named-interfaces)

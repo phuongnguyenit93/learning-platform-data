@@ -1,95 +1,95 @@
-# Chọn repository cơ bản hay có chỉ mục theo khả năng thực sự cần
+# Choosing a Basic or Indexed Repository Based on Required Capabilities
 
-Spring Session có thể lưu `HttpSession` trong Redis bằng repository cơ bản hoặc repository có chỉ mục. Cả hai đều cho phép ứng dụng tạo, đọc, cập nhật và xóa phiên qua API Spring Session; khác biệt quan trọng là repository có chỉ mục hỗ trợ tra cứu phiên theo principal, chẳng hạn tìm các phiên đang hoạt động của một người dùng để quản lý thiết bị, giới hạn số phiên đăng nhập hoặc thu hồi mọi phiên.
+Spring Session can store `HttpSession` in Redis using either a basic repository or an indexed repository. Both allow an application to create, read, update, and delete sessions through the Spring Session API; the key difference is that the indexed repository supports looking up sessions by principal—such as finding a user's active sessions for device management, limiting login counts, or revoking all sessions.
 
-Việc chọn repository nên xuất phát từ thao tác nghiệp vụ mà hệ thống thực sự cần. Nếu ứng dụng chỉ cần khôi phục phiên khi client gửi session ID, repository cơ bản thường đủ. Nếu cần tìm phiên khi chưa biết session ID, đặc biệt theo tên principal, cần implementation hỗ trợ index như `RedisIndexedSessionRepository`. Repository có chỉ mục bổ sung cấu trúc dữ liệu và công việc vận hành trong Redis; không nên chọn nó chỉ vì có nhiều API hơn.
+Choosing a repository should be driven by the business operations the system genuinely needs. If the application only needs to restore a session when a client sends a session ID, the basic repository is usually sufficient. If you need to locate sessions without knowing the session ID—especially by principal name—you need an index-capable implementation such as `RedisIndexedSessionRepository`. An indexed repository adds Redis data structures and operational overhead; do not select it merely because it exposes more APIs.
 
-## 1. Hai loại repository và hợp đồng chung
+## 1. Two Repository Types and Their Shared Contract
 
-`SessionRepository` là hợp đồng lưu trữ session mà `SessionRepositoryFilter` dùng để tích hợp với Servlet API. Các thao tác cơ bản gồm tạo session, lưu session, tìm theo session ID và xóa theo session ID. Cả repository Redis cơ bản (`RedisSessionRepository`) và repository Redis có chỉ mục (`RedisIndexedSessionRepository`) đều đáp ứng nhu cầu này.
+`SessionRepository` is the session storage contract used by `SessionRepositoryFilter` to integrate with the Servlet API. Basic operations include creating sessions, saving sessions, finding by session ID, and deleting by session ID. Both the basic Redis repository (`RedisSessionRepository`) and the indexed Redis repository (`RedisIndexedSessionRepository`) satisfy this contract.
 
-Repository cơ bản tập trung vào tra cứu trực tiếp bằng session ID. Client gửi cookie hoặc header chứa ID; Spring Session dùng ID đó để đọc dữ liệu phiên. Repository không cần biết người dùng sở hữu phiên là ai để phục vụ luồng đọc cơ bản.
+The basic repository focuses on direct lookup by session ID. The client sends a cookie or header carrying the ID; Spring Session uses that ID to load session data. The repository does not need to know which user owns the session to serve basic read flows.
 
-Repository có chỉ mục bổ sung khả năng tra cứu theo thuộc tính như principal name. Nó triển khai `FindByIndexNameSessionRepository`, cho phép ứng dụng tìm các session liên quan đến một principal mà không cần biết trước từng session ID. Việc này hữu ích cho màn hình quản lý thiết bị, đăng xuất tất cả thiết bị và chính sách giới hạn số phiên đăng nhập.
+The indexed repository adds the ability to look up sessions by attributes such as principal name. It implements `FindByIndexNameSessionRepository`, allowing the application to find sessions belonging to a principal without knowing each session ID in advance. This supports device management screens, signing out all devices, and concurrent session limit policies.
 
 ```mermaid
 flowchart TD
-    A[Request mang session ID] --> B[SessionRepositoryFilter]
+    A[Request carrying session ID] --> B[SessionRepositoryFilter]
     B --> C[SessionRepository]
-    C --> D[Tra cứu trực tiếp theo ID]
+    C --> D[Direct lookup by ID]
     D --> E[(Redis session data)]
-    C --> F{Cần tra cứu theo principal?}
-    F -->|Không| G[Repository cơ bản]
-    F -->|Có| H[RedisIndexedSessionRepository]
+    C --> F{Need lookup by principal?}
+    F -->|No| G[Basic repository]
+    F -->|Yes| H[RedisIndexedSessionRepository]
     H --> I[(Redis principal index)]
     H --> E
 ```
 
-Sơ đồ thể hiện khác biệt về khả năng tra cứu. Cả hai loại vẫn lưu dữ liệu session trong Redis và được truy cập qua cùng lớp tích hợp Servlet; index là dữ liệu bổ sung để tìm phiên theo thuộc tính.
+This diagram illustrates the difference in lookup capabilities. Both still store session data in Redis and are accessed through the same Servlet integration layer; the index is additional data for finding sessions by attribute.
 
-## 2. Khi nào repository cơ bản là đủ?
+## 2. When Is the Basic Repository Enough?
 
-Chọn `RedisSessionRepository` khi yêu cầu chính của ứng dụng là:
+Choose `RedisSessionRepository` when the application's core requirements are:
 
-- Lấy phiên theo session ID do client gửi trong cookie hoặc header.
-- Lưu và đọc các thuộc tính `HttpSession` trong request.
-- Xóa một phiên khi người dùng đăng xuất hoặc phiên bị thu hồi khi đã biết session ID.
-- Dùng Redis làm kho phiên chung cho nhiều instance.
-- Không cần truy vấn danh sách phiên theo principal hoặc một thuộc tính index khác.
+- Retrieving a session by the session ID sent by the client in a cookie or header.
+- Reading and writing `HttpSession` attributes during requests.
+- Deleting a session on logout or revoking a session when its session ID is already known.
+- Using Redis as a shared session store across multiple instances.
+- Having no requirement to query session lists by principal or another indexed attribute.
 
-Ví dụ, một ứng dụng nội bộ có một phiên đăng nhập cho mỗi client và chỉ cần xác thực từng request theo session ID. Khi logout, request mang cookie của chính phiên cần xóa; ứng dụng có thể invalidate phiên hiện tại mà không cần tìm các phiên khác của cùng principal.
+For example, an internal application allows one login session per client and only needs to validate each request by session ID. On logout, the request carries the cookie of the exact session to delete; the application can invalidate the current session without searching for other sessions of the same principal.
 
-Repository cơ bản giảm số cấu trúc index phải duy trì. Điều đó có thể giúp mô hình dữ liệu và vận hành Redis đơn giản hơn, giảm các thao tác ghi phụ và tránh chi phí index khi số phiên lớn. Tuy nhiên, nó không làm mất chi phí lưu session, TTL, serialization, kết nối Redis hoặc bảo vệ dữ liệu phiên. Ứng dụng vẫn phải giám sát dung lượng, độ trễ và lỗi repository.
+The basic repository reduces the number of index structures to maintain. That can simplify your data model and Redis operations, reduce extra writes, and avoid index overhead at high session counts. However, it does not eliminate the cost of storing sessions, TTLs, serialization, Redis connections, or protecting session data. The application still must monitor capacity, latency, and repository errors.
 
-Nếu sau này xuất hiện yêu cầu thu hồi tất cả phiên theo người dùng, cần đánh giá lại repository. Không nên giả định có thể tìm mọi session của một principal từ repository cơ bản nếu implementation không lưu chỉ mục đó.
+If a requirement later emerges to revoke all sessions for a user, re-evaluate your repository choice. Never assume you can list all sessions of a principal from a basic repository if the implementation does not store that index.
 
-## 3. Khi nào cần repository có chỉ mục?
+## 3. When Do You Need the Indexed Repository?
 
-Chọn `RedisIndexedSessionRepository` khi có một hoặc nhiều yêu cầu cụ thể:
+Choose `RedisIndexedSessionRepository` when you have one or more specific requirements:
 
-- Tìm tất cả phiên đang hoạt động của một người dùng theo principal name.
-- Hiển thị danh sách thiết bị hoặc phiên đăng nhập trong trang bảo mật tài khoản.
-- Thu hồi tất cả phiên khi người dùng đổi mật khẩu, tài khoản bị khóa hoặc phát hiện sự cố.
-- Giới hạn số phiên đăng nhập đồng thời cho một principal.
-- Tích hợp `SpringSessionBackedSessionRegistry` của Spring Security để quản lý phiên đồng thời.
-- Xử lý sự kiện vòng đời phiên theo khả năng mà repository có chỉ mục hỗ trợ.
+- Finding all active sessions of a user by principal name.
+- Displaying a list of signed-in devices or sessions on an account security page.
+- Revoking all sessions when a user changes their password, an account is locked, or an incident is detected.
+- Limiting concurrent login sessions per principal.
+- Integrating Spring Security's `SpringSessionBackedSessionRegistry` to manage concurrent sessions.
+- Handling session lifecycle events according to what the indexed repository supports.
 
-Ví dụ, một cổng quản trị cho phép người dùng xem các phiên đang đăng nhập trên máy tính và điện thoại, rồi đăng xuất một thiết bị bị mất. Ứng dụng cần biết những session ID nào gắn với principal đó; index giúp tìm tập phiên trước khi gọi xóa từng phiên.
+For instance, a portal lets users view their active logins across desktop and mobile and sign out a lost device. The application must know which session IDs belong to that principal; the index locates the session set before calling delete on each one.
 
-Repository có chỉ mục cũng có thể hỗ trợ các sự kiện tạo, xóa và hết hạn phiên tùy cấu hình Redis và phiên bản Spring Session. Nếu nghiệp vụ dựa vào event, cần xác minh đúng implementation, bật các Redis keyspace notifications cần thiết và thiết kế listener chịu được event đến trễ hoặc không được giao. Index không biến event thành hệ thống audit đảm bảo giao nhận đúng một lần.
+The indexed repository can also support session creation, deletion, and expiration events depending on Redis configuration and Spring Session version. If business logic relies on events, verify the exact implementation, enable required Redis keyspace notifications, and design listeners to tolerate delayed or missed events. Indexing does not turn events into an exactly-once audit system.
 
-Không chọn repository indexed chỉ vì ứng dụng có đăng nhập. Hầu hết ứng dụng dùng session đều có principal, nhưng không phải ứng dụng nào cũng cần tìm phiên theo principal. Câu hỏi quyết định là: có nghiệp vụ nào phải tìm session khi chỉ biết người dùng, thay vì đã có session ID của request hiện tại hay không?
+Do not choose the indexed repository just because the application has login. Almost every session-based application has principals, yet not every application needs to query sessions by principal. The deciding question is: does any business flow need to find sessions knowing only the user, rather than already having the current request's session ID?
 
-## 4. So sánh khả năng và chi phí
+## 4. Comparing Capabilities and Costs
 
-| Tiêu chí | `RedisSessionRepository` | `RedisIndexedSessionRepository` |
+| Criterion | `RedisSessionRepository` | `RedisIndexedSessionRepository` |
 |---|---|---|
-| Tìm session theo ID | Có | Có |
-| Lưu/đọc `HttpSession` | Có | Có |
-| Xóa session theo ID | Có | Có |
-| Tìm phiên theo principal name | Không cung cấp khả năng index này | Có, qua `FindByIndexNameSessionRepository` |
-| Quản lý danh sách phiên của người dùng | Phải có cơ chế riêng bên ngoài nếu cần | Có thể tra cứu qua principal index |
-| Giới hạn phiên đồng thời theo principal | Không có tra cứu index cần thiết từ repository cơ bản | Có thể tích hợp Spring Security session registry |
-| Cấu trúc Redis | Dữ liệu phiên và cơ chế expiration cơ bản | Dữ liệu phiên cùng các cấu trúc index bổ sung |
-| Công việc ghi/cập nhật | Tập trung vào dữ liệu phiên | Có thêm cập nhật index khi thông tin principal liên quan thay đổi |
-| Vận hành | Ít thành phần index hơn | Cần theo dõi index, keyspace notifications và tính nhất quán index |
-| Lựa chọn phù hợp | Luồng request chỉ cần session ID | Quản lý phiên theo principal hoặc cần tính năng index |
+| Look up session by ID | Yes | Yes |
+| Read/write `HttpSession` | Yes | Yes |
+| Delete session by ID | Yes | Yes |
+| Look up sessions by principal name | Does not provide this indexing capability | Yes, via `FindByIndexNameSessionRepository` |
+| Managing a user's session list | Requires an external mechanism if needed | Queryable via principal index |
+| Limiting concurrent sessions per principal | Lacks required index queries from the basic repository | Can integrate with Spring Security session registry |
+| Redis layout | Session data and basic expiration handling | Session data plus auxiliary index structures |
+| Write/update work | Focused on session data | Adds index updates when relevant principal info changes |
+| Operations | Fewer index components | Must monitor indexes, keyspace notifications, and index consistency |
+| Best fit | Request flows that only need session IDs | Principal-based session management or index features |
 
-Repository indexed thường cần thêm thao tác Redis để duy trì index. Khi tạo, thay đổi thuộc tính định danh hoặc xóa phiên, index tương ứng phải được cập nhật. Điều đó làm tăng công việc ghi và thêm dữ liệu cần giám sát. Mức chi phí thực tế phụ thuộc số phiên, tần suất cập nhật, Redis topology, serializer và phiên bản Spring Session.
+The indexed repository generally requires extra Redis operations to maintain indexes. When a session is created, its identifying attributes change, or it is deleted, corresponding indexes must be updated. That adds write work and more structures to monitor. Actual overhead depends on session volume, update frequency, Redis topology, serializers, and Spring Session version.
 
-Không thể kết luận repository indexed luôn chậm hoặc luôn tốn bộ nhớ nhiều hơn theo một tỷ lệ cố định. Hãy đo bằng workload đại diện: số phiên đồng thời, số lần cập nhật session, số lần tìm theo principal, độ trễ Redis và kích thước index.
+You cannot assume the indexed repository is always slower or uses more memory by a fixed ratio. Measure with a representative workload: concurrent session count, session update rate, principal lookup frequency, Redis latency, and index footprint.
 
-## 5. Hiểu principal index hoạt động ra sao
+## 5. Understanding How the Principal Index Works
 
-`FindByIndexNameSessionRepository` định nghĩa tên thuộc tính index dành cho principal:
+`FindByIndexNameSessionRepository` defines the index attribute name for principals:
 
 ```java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ```
 
-Repository có chỉ mục dùng thông tin principal name để duy trì quan hệ giữa principal và các session ID. Khi ứng dụng gọi `findByPrincipalName`, repository trả về map các phiên tìm được cho principal đó.
+The indexed repository uses the principal name to maintain the mapping between principals and session IDs. When the application calls `findByPrincipalName`, the repository returns a map of matching sessions for that principal.
 
-Với Spring Security, Spring Session có thể xác định principal từ ngữ cảnh bảo mật được lưu trong session thông qua cơ chế index resolver mặc định của phiên bản. Với cơ chế xác thực tùy chỉnh, ứng dụng phải bảo đảm principal được nhận diện đúng để index được tạo. Một cách tường minh là lưu thuộc tính index sau khi đã xác thực:
+With Spring Security, Spring Session can determine the principal from the security context stored in the session using the version's default index resolver mechanism. With custom authentication, the application must ensure the principal is recognized properly so the index is populated. One explicit way is storing the index attribute after authentication:
 
 ```java
 session.setAttribute(
@@ -98,9 +98,9 @@ session.setAttribute(
 );
 ```
 
-Chỉ lấy tên từ principal đã được xác thực. Không dùng username do request tự gửi để gắn session vào một tài khoản khác. Khi principal thay đổi hoặc session được tái sử dụng theo luồng đặc biệt, cần cập nhật hoặc xóa index phù hợp. Hãy kiểm tra cách `IndexResolver` của phiên bản đang dùng tìm principal trước khi tự ghi thuộc tính để tránh hai cơ chế index mâu thuẫn.
+Take the name strictly from an authenticated principal. Never use a client-submitted username to attach a session to another account. When the principal changes or a session is reused in a special flow, update or remove the index appropriately. Check how your version's `IndexResolver` resolves principals before setting attributes manually so two indexing mechanisms do not conflict.
 
-Ví dụ tra cứu:
+Lookup example:
 
 ```java
 Map<String, ? extends Session> sessions =
@@ -111,13 +111,13 @@ sessions.forEach((sessionId, session) -> {
 });
 ```
 
-Trong log thực tế, không ghi session ID hoặc thuộc tính phiên nhạy cảm. Đoạn code chỉ minh họa API tra cứu; biến `indexedRepository` phải có kiểu `FindByIndexNameSessionRepository` và được inject từ implementation hỗ trợ index.
+In real logs, never print session IDs or sensitive session attributes. This snippet merely demonstrates the lookup API; `indexedRepository` must have type `FindByIndexNameSessionRepository` and be injected from an index-capable implementation.
 
-Index principal là một cách tra cứu, không phải bằng chứng phân quyền. Trước khi hiển thị hoặc thu hồi phiên, ứng dụng vẫn phải xác minh người gọi có quyền quản lý principal đó. Một quản trị viên có thể có quyền xem phiên người khác; người dùng thông thường chỉ nên xem hoặc kết thúc phiên thuộc tài khoản của họ.
+The principal index is a lookup tool, not authorization proof. Before displaying or revoking sessions, the application must still verify the caller is authorized to manage that principal. An administrator may be authorized to view another user's sessions; regular users should only view or terminate sessions belonging to their own account.
 
-## 6. Tìm và thu hồi phiên của một người dùng
+## 6. Finding and Revoking a User's Sessions
 
-Với repository indexed, có thể tìm tất cả session theo principal name rồi xóa các phiên cần thu hồi:
+With the indexed repository, you can find all sessions by principal name and delete the ones to revoke:
 
 ```java
 @Service
@@ -140,15 +140,15 @@ public class UserSessionService {
 }
 ```
 
-Đây là ví dụ tối giản. Trong production, nên xác thực quyền của người gọi, ghi nhận lý do thu hồi và xử lý lỗi từng phiên theo chính sách. Danh sách trả về là ảnh chụp tại thời điểm truy vấn; một request đăng nhập mới có thể tạo phiên sau khi truy vấn hoàn tất. Nếu cần bảo đảm mọi phiên cũ bị từ chối sau khi đổi mật khẩu hoặc khóa tài khoản, kết hợp thu hồi với `sessionVersion`, trạng thái tài khoản hoặc marker thu hồi được kiểm tra ở các request tiếp theo.
+This is a minimal example. In production, authorize the caller, record the revocation reason, and handle per-session errors per policy. The returned list is a snapshot at query time; a new login request could create a session after the query completes. If every old session must be rejected after a password change or account lock, combine revocation with a `sessionVersion`, account status check, or revocation marker verified on subsequent requests.
 
-Xóa từng phiên là thao tác có thể lặp an toàn ở mức repository nếu session đã biến mất, nhưng toàn bộ quy trình nghiệp vụ vẫn cần idempotency. Ví dụ, gửi thông báo đăng xuất cho người dùng, ghi audit hoặc thu hồi token ngoài session có thể bị lặp nếu worker chạy lại. Dùng event key, outbox hoặc trạng thái công việc riêng khi các tác vụ phụ cần chống lặp.
+Deleting individual sessions is safely repeatable at the repository level if a session has already vanished, yet the overall business workflow still needs idempotency. For instance, sending logout notifications, writing audit logs, or revoking non-session tokens might execute twice if a worker retries. Use an event key, outbox, or job state tracking when side effects require deduplication.
 
-## 7. Giới hạn phiên đăng nhập đồng thời
+## 7. Limiting Concurrent Login Sessions
 
-Một yêu cầu thường gặp là giới hạn mỗi tài khoản chỉ được đăng nhập tối đa một hoặc một số thiết bị. `SpringSessionBackedSessionRegistry` tích hợp với `FindByIndexNameSessionRepository` để Spring Security có thể tra cứu phiên của principal.
+A common requirement is restricting each account to at most one or a small number of devices. `SpringSessionBackedSessionRegistry` integrates with `FindByIndexNameSessionRepository` so Spring Security can query a principal's sessions.
 
-Ví dụ khai báo registry:
+Example registry declaration:
 
 ```java
 @Bean
@@ -158,35 +158,35 @@ SpringSessionBackedSessionRegistry<? extends Session> sessionRegistry(
 }
 ```
 
-Sau đó có thể cấu hình session management của Spring Security để dùng registry này cho chính sách concurrent session control theo phiên bản Spring Security đang sử dụng. Cấu hình DSL cụ thể thay đổi giữa các phiên bản, vì vậy cần tham khảo API đúng với dự án.
+You can then configure Spring Security's session management to use this registry for concurrent session control according to your Spring Security version. Exact DSL syntax varies across versions, so consult the API for your project.
 
-Repository cơ bản không cung cấp truy vấn index theo principal mà registry cần. Nếu yêu cầu giới hạn phiên đồng thời là bắt buộc, chọn repository indexed hoặc một cơ chế quản lý phiên tương đương có thể tra cứu và điều phối theo principal.
+The basic repository does not provide the principal-based index queries this registry needs. If concurrent session limits are mandatory, choose the indexed repository or an equivalent session management mechanism that can look up and coordinate by principal.
 
-Lưu ý rằng giới hạn phiên đồng thời trong môi trường nhiều instance có thể gặp race condition: hai lần đăng nhập cùng lúc đều nhìn thấy số phiên dưới ngưỡng rồi cùng tạo phiên. Nếu giới hạn là yêu cầu bảo mật nghiêm ngặt, cần kiểm thử đăng nhập đồng thời và cân nhắc một cơ chế đồng bộ hoặc cập nhật nguyên tử bổ sung. Index giúp tìm phiên; nó không tự bảo đảm mọi quy tắc nghiệp vụ được thực hiện nguyên tử.
+Note that concurrent session limits in a multi-instance environment can still face race conditions: two simultaneous logins may both observe the count below the threshold and both create sessions. If the limit is a strict security requirement, test concurrent logins and consider additional synchronization or atomic updates. Indexing locates sessions; it does not make business rules atomic on its own.
 
-## 8. Sự kiện vòng đời và phụ thuộc Redis
+## 8. Lifecycle Events and Redis Dependencies
 
-Repository indexed có thể phát các sự kiện Spring Session như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent` thông qua cơ chế theo dõi keyspace notifications của Redis. Các sự kiện hữu ích cho việc cập nhật metric, dọn metadata phụ trợ hoặc kích hoạt công việc sau khi phiên thay đổi.
+The indexed repository can publish Spring Session events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent` via Redis keyspace notifications. These events are helpful for updating metrics, cleaning up auxiliary metadata, or triggering follow-up work when session state changes.
 
-Để nhận sự kiện hết hạn, Redis cần được cấu hình keyspace notifications theo yêu cầu của phiên bản Spring Session và môi trường. Một Redis instance dùng chung có thể phục vụ nhiều ứng dụng; thay đổi `notify-keyspace-events` có thể ảnh hưởng listener khác. Không tự đặt lại cấu hình Redis production nếu chưa đánh giá các consumer đang dùng.
+To receive expiration events, Redis must be configured with keyspace notifications as required by your Spring Session version and environment. A shared Redis instance may serve multiple applications; changing `notify-keyspace-events` can affect other listeners. Never alter production Redis settings without evaluating existing consumers.
 
-Sự kiện không thay thế kiểm tra repository. Phiên hết hạn phải bị từ chối khi `findById` được thực hiện, ngay cả khi listener chưa nhận event. Event có thể đến trễ, listener có thể tạm mất kết nối và các cơ chế event không nên được xem như một hệ thống message delivery đảm bảo đúng một lần.
+Events do not replace repository validation. Expired sessions must be rejected on `findById`, even if listeners have not received an event yet. Events can lag, listeners can temporarily disconnect, and event pipelines should not be treated as guaranteed exactly-once message delivery.
 
-Nếu ứng dụng không dùng index principal và không phụ thuộc các sự kiện do indexed repository cung cấp, hãy cân nhắc xem repository cơ bản có đáp ứng đủ. Nếu cần event, kiểm tra khả năng event thực tế của implementation đang chọn thay vì suy ra chỉ từ tên interface.
+If the application neither uses the principal index nor depends on events provided by the indexed repository, evaluate whether the basic repository suffices. If events are needed, verify the actual event capabilities of the chosen implementation rather than inferring them from interface names alone.
 
-## 9. Chọn implementation trong ứng dụng Spring Boot
+## 9. Choosing the Implementation in Spring Boot Applications
 
-Cách Spring Boot chọn Redis repository có thể phụ thuộc phiên bản Boot, phiên bản Spring Session, dependency có mặt và cấu hình. Không nên giả định mọi phiên bản đều chọn cùng một implementation hoặc chỉ nhìn thấy dependency Redis rồi kết luận repository nào đang chạy.
+How Spring Boot selects a Redis repository can depend on Boot version, Spring Session version, classpath dependencies, and configuration properties. Do not assume every version chooses the same default or infer which repository is running solely from seeing a Redis dependency.
 
-Quy trình cấu hình an toàn:
+Safe configuration workflow:
 
-1. Kiểm tra phiên bản Spring Boot/Spring Session do dependency management quản lý.
-2. Xem cấu hình Spring Session Redis của đúng phiên bản để xác định cách chọn repository cơ bản hoặc indexed.
-3. Xác nhận bean `SessionRepository` thực tế trong application context.
-4. Nếu cần tra cứu principal, xác nhận bean cũng triển khai `FindByIndexNameSessionRepository`.
-5. Không đồng thời bật nhiều cấu hình tạo repository hoặc khai báo hai implementation cùng cạnh tranh cho một `SessionRepositoryFilter`.
+1. Check the Spring Boot and Spring Session versions managed by dependency management.
+2. Consult the Redis session configuration for that exact version to see how basic versus indexed repositories are selected.
+3. Verify the actual `SessionRepository` bean in the application context.
+4. If principal lookups are needed, verify the bean also implements `FindByIndexNameSessionRepository`.
+5. Never enable multiple competing repository configurations or declare two implementations competing for one `SessionRepositoryFilter`.
 
-Trong cấu hình Java tường minh, repository cơ bản có thể được tạo từ Redis operations đã cấu hình:
+In explicit Java configuration, the basic repository can be instantiated from configured Redis operations:
 
 ```java
 @Bean
@@ -196,61 +196,61 @@ RedisSessionRepository sessionRepository(
 }
 ```
 
-Đoạn cấu hình minh họa cho ứng dụng Spring Boot nơi auto-configuration nhận bean repository do ứng dụng cung cấp. Cần xác nhận constructor và kiểu serializer với phiên bản Spring Session thực tế. Không kết hợp bean này với một `@EnableRedisHttpSession` khác đang tạo indexed repository; chỉ có một repository được dùng cho Servlet session trong cấu hình này.
+This configuration illustrates a Spring Boot setup where auto-configuration accepts an application-provided repository bean. Verify the exact constructor and serializer types for your Spring Session version. Do not combine this bean with another `@EnableRedisHttpSession` creating an indexed repository; only one repository should back Servlet sessions in this setup.
 
-Nếu muốn dùng indexed repository, dùng cấu hình Spring Session Redis được hỗ trợ bởi phiên bản dự án và xác nhận bean cuối cùng là `RedisIndexedSessionRepository`. Một số phiên bản Spring Boot cung cấp thuộc tính lựa chọn repository type; tên và giá trị hợp lệ cần đối chiếu metadata cấu hình đúng phiên bản. Không sao chép property từ phiên bản khác mà không kiểm tra binding.
+When you want the indexed repository, use the Spring Session Redis configuration supported by your project's version and confirm the resulting bean is `RedisIndexedSessionRepository`. Some Spring Boot versions expose a repository-type selection property; check valid names and values against your exact version's configuration metadata. Do not copy properties from another version without verifying binding.
 
-## 10. Những điều cần kiểm tra trong Redis
+## 10. What to Inspect in Redis
 
-Repository indexed duy trì thêm cấu trúc dữ liệu phục vụ tra cứu. Khi điều tra, cần phân biệt key dữ liệu phiên với key index, key expiration và các key phụ phục vụ event. Tên key và định dạng cụ thể phụ thuộc namespace, implementation và phiên bản.
+The indexed repository maintains additional data structures for lookups. During investigations, distinguish session data keys from index keys, expiration keys, and auxiliary event keys. Exact key names and formats depend on namespace, implementation, and version.
 
-Không dùng `KEYS *` trên Redis production để tìm tất cả key. Nếu cần khảo sát, dùng `SCAN` với pattern hẹp và cursor, đồng thời giới hạn tốc độ và phạm vi. Không xóa thủ công key index hoặc key session vì có thể làm dữ liệu giữa session và index mất đồng bộ.
+Never run `KEYS *` on production Redis to list all keys. When inspection is required, use `SCAN` with a narrow pattern and cursor while throttling rate and scope. Never manually delete index or session keys, as doing so can desynchronize sessions from their indexes.
 
-Các điểm giám sát nên có:
+Monitoring points to include:
 
-- Số lượng session và số lượng index theo principal.
-- Dung lượng Redis, memory pressure và eviction.
-- Độ trễ lệnh đọc/ghi và lỗi kết nối.
-- Tỷ lệ tìm phiên theo principal và số lượng kết quả mỗi lần tìm.
-- Số lần cập nhật hoặc xóa session thất bại.
-- Trạng thái Redis keyspace notifications nếu ứng dụng phụ thuộc event.
-- Số phiên trong index không còn bản ghi session tương ứng, nếu có công cụ đối soát an toàn.
+- Session counts and index counts per principal.
+- Redis memory usage, memory pressure, and evictions.
+- Read/write command latency and connection errors.
+- Principal lookup rate and result sizes per lookup.
+- Failed session updates or deletions.
+- Redis keyspace notification status if the application depends on events.
+- Count of index entries lacking a backing session record, if a safe reconciliation tool exists.
 
-Index có thể cần được đối soát khi có sự cố mất kết nối, khôi phục Redis từ backup hoặc thay đổi phiên bản. Cách đối soát phải dựa trên API và công cụ phù hợp; không sửa key nội bộ bằng tay khi chưa hiểu schema dữ liệu của repository.
+Indexes may require reconciliation after outages, restoring Redis from backups, or version upgrades. Reconciliation must rely on appropriate APIs and tools; never hand-edit internal keys without understanding the repository's data schema.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Không tìm thấy phiên theo principal | Repository cơ bản đang được dùng hoặc principal chưa được index | Kiểm tra kiểu bean và `IndexResolver`/principal attribute |
-| `findByPrincipalName` không có trên bean | Bean chỉ có kiểu `SessionRepository` hoặc implementation không hỗ trợ index | Chọn repository indexed và inject đúng interface |
-| Trang quản lý thiết bị hiển thị thiếu phiên | Index không được cập nhật, principal name không nhất quán hoặc session mới được tạo đồng thời | Kiểm tra resolver, luồng đăng nhập và đối soát |
-| Thu hồi mọi phiên nhưng vẫn còn phiên mới | Phiên được tạo sau lần truy vấn index hoặc request đang chạy | Dùng session version/revocation marker và kiểm thử race |
-| Concurrent session control không hoạt động | Chưa dùng `SpringSessionBackedSessionRegistry` hoặc principal index không có | Kiểm tra cấu hình Spring Security và repository |
-| Không nhận event hết hạn | Keyspace notifications hoặc listener chưa được cấu hình | Kiểm tra Redis và cấu hình đúng phiên bản |
-| Redis tăng dung lượng sau khi chuyển indexed | Index bổ sung, session nhiều hoặc cleanup không đúng | Theo dõi keyspace, TTL, index và cleanup |
-| Một instance tìm thấy phiên, instance khác không | Các node dùng namespace, Redis endpoint hoặc cấu hình repository khác nhau | Đồng nhất cấu hình trên toàn cụm |
+| Cannot find sessions by principal | Basic repository is active or principal is not indexed | Check bean type and `IndexResolver`/principal attribute |
+| `findByPrincipalName` missing on bean | Bean is typed only as `SessionRepository` or uses a non-indexed implementation | Select the indexed repository and inject the proper interface |
+| Device management page misses sessions | Index not updated, inconsistent principal names, or concurrent session creation | Check resolver, login flow, and reconciliation |
+| Revoked all sessions yet a new session remains | Session created after the index query or during an in-flight request | Use session version/revocation markers and test races |
+| Concurrent session control fails to trigger | Not using `SpringSessionBackedSessionRegistry` or principal index missing | Check Spring Security and repository configuration |
+| Expiration events never arrive | Keyspace notifications or listener misconfigured | Check Redis and version-specific configuration |
+| Redis memory grows after switching to indexed | Additional indexes, high session counts, or broken cleanup | Monitor keyspace, TTLs, indexes, and cleanup |
+| One instance finds sessions while another does not | Nodes use different namespaces, Redis endpoints, or repository configs | Standardize configuration across the entire cluster |
 
-Khi điều tra, ghi lại loại repository, phiên bản thư viện, namespace, principal index resolver, instance và mã tương quan. Không ghi session ID hoặc thuộc tính nhạy cảm vào log.
+When troubleshooting, record repository type, library version, namespace, principal index resolver, instance ID, and correlation ID. Never write session IDs or sensitive attributes to logs.
 
-## 12. Kiểm thử lựa chọn repository và index
+## 12. Testing Repository Selection and Indexing
 
-Nên kiểm tra cả cấu hình lẫn hành vi thực tế:
+Test both configuration and runtime behavior:
 
-| Kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test | How to Execute | What to Confirm |
 |---|---|---|
-| Repository cơ bản | Khởi động profile dùng implementation cơ bản | Bean hỗ trợ `SessionRepository`; không kỳ vọng tra cứu principal |
-| Repository indexed | Khởi động profile dùng indexed implementation | Bean hỗ trợ `FindByIndexNameSessionRepository` |
-| Lưu và đọc session | Tạo session rồi đọc bằng ID | Cả hai implementation khôi phục được thuộc tính |
-| Index principal | Tạo session đã gắn principal rồi gọi `findByPrincipalName` | Trả về session thuộc principal đó |
-| Thu hồi principal | Tạo nhiều session cho một principal và xóa theo danh sách tìm được | Các phiên đã chọn không còn khôi phục được |
-| Principal tùy chỉnh | Dùng authentication principal riêng | Index resolver nhận diện đúng tên principal |
-| Concurrent login | Gửi nhiều yêu cầu đăng nhập cùng principal | Chính sách giới hạn phiên được thực thi theo thiết kế |
-| Session expiration | Để session hết TTL rồi truy vấn | Phiên hết hạn không được trả như phiên đang hoạt động |
-| Session events | Bật cấu hình Redis cần thiết và theo dõi event | Listener nhận event theo khả năng implementation; xử lý lặp an toàn |
-| Nhiều instance | Tạo session ở A và tra cứu theo principal ở B | Index dùng chung được nhìn thấy nhất quán theo cấu hình |
+| Basic repository | Boot profile using basic implementation | Bean implements `SessionRepository`; no principal lookup expected |
+| Indexed repository | Boot profile using indexed implementation | Bean implements `FindByIndexNameSessionRepository` |
+| Save and read session | Create session then load by ID | Both implementations restore attributes |
+| Principal index | Create principal-bound session then call `findByPrincipalName` | Returns sessions belonging to that principal |
+| Principal revocation | Create multiple sessions for a principal and delete via lookup | Selected sessions can no longer be restored |
+| Custom principal | Use a custom authentication principal | Index resolver extracts the expected principal name |
+| Concurrent login | Send multiple login requests for the same principal | Session limit policy executes as designed |
+| Session expiration | Let session TTL expire then query | Expired session is not returned as active |
+| Session events | Enable required Redis config and observe events | Listener receives events per implementation; handles duplicates safely |
+| Multiple instances | Create session on A and query by principal on B | Shared index is observed consistently per configuration |
 
-Ví dụ kiểm thử index có thể gọi API repository:
+Example index test calling the repository API:
 
 ```java
 Map<String, ? extends Session> found =
@@ -259,34 +259,34 @@ Map<String, ? extends Session> found =
 assertThat(found).hasSize(2);
 ```
 
-Test cần tạo hai session thực sự được index cho principal `alice`, dùng Redis test và dọn dữ liệu sau test. Không chỉ mock `FindByIndexNameSessionRepository`, vì mock không chứng minh index Redis được ghi và đọc đúng.
+The test must create two actually indexed sessions for principal `alice`, run against a test Redis instance, and clean up afterward. Do not only mock `FindByIndexNameSessionRepository`, because mocks do not prove Redis indexes are written and read properly.
 
-## 13. Cây quyết định chọn repository
+## 13. Decision Tree for Choosing a Repository
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng lưu HttpSession trong Redis] --> B{Có cần tìm phiên khi chỉ biết principal?}
-    B -->|Không| C[RedisSessionRepository cơ bản]
-    B -->|Có| D{Có cần quản lý nhiều phiên, concurrent login hoặc thu hồi theo user?}
-    D -->|Có| E[RedisIndexedSessionRepository]
-    D -->|Không, nhưng cần index/event cụ thể| F[Kiểm tra capability và event của implementation]
+    A[Application stores HttpSession in Redis] --> B{Need to find sessions knowing only principal?}
+    B -->|No| C[Basic RedisSessionRepository]
+    B -->|Yes| D{Need multi-session management, concurrent login, or per-user revocation?}
+    D -->|Yes| E[RedisIndexedSessionRepository]
+    D -->|No, but need specific index/events| F[Check implementation capabilities and events]
     F --> E
-    C --> G[Kiểm thử lưu, đọc, xóa theo ID]
-    E --> H[Kiểm thử principal index, event và chi phí Redis]
+    C --> G[Test save, read, delete by ID]
+    E --> H[Test principal index, events, and Redis cost]
 ```
 
-Nếu câu trả lời cho nhu cầu tra cứu theo principal là không, bắt đầu với repository cơ bản. Nếu có, chọn indexed và xác minh index thực sự được tạo cho principal. Nếu yêu cầu chỉ là event, cần kiểm tra implementation nào hỗ trợ đúng loại event và cách cấu hình Redis; đừng mặc định rằng mọi repository có cùng hành vi.
+If the answer to needing principal-based lookup is no, start with the basic repository. If yes, select the indexed repository and verify indexes are actually created for principals. If the requirement is events alone, verify which implementation supports the specific event type and Redis configuration; never assume all repositories share identical behavior.
 
-## 14. Nguyên tắc triển khai
+## 14. Deployment Principles
 
-- Chọn repository theo thao tác nghiệp vụ cần hỗ trợ, không theo tiêu chí “nhiều tính năng hơn”.
-- Dùng repository cơ bản khi chỉ cần lưu, khôi phục và xóa session theo ID.
-- Dùng repository indexed khi cần tìm session theo principal, quản lý thiết bị, thu hồi nhiều phiên hoặc concurrent session control.
-- Bảo đảm principal được index từ danh tính đã xác thực và resolver phù hợp.
-- Không xem index là cơ chế phân quyền; luôn kiểm tra quyền trước khi xem hoặc thu hồi phiên.
-- Đánh giá chi phí ghi, bộ nhớ, keyspace và cleanup của index bằng tải thực tế.
-- Xác minh implementation thực sự được Spring Boot tạo ra trong phiên bản đang dùng.
-- Kiểm thử index, session expiration, event và hành vi nhiều instance bằng Redis test.
-- Không chỉnh sửa key nội bộ hoặc ghi session ID vào log để chẩn đoán.
+- Choose the repository based on the business operations you must support, not "more features".
+- Use the basic repository when you only need to save, restore, and delete sessions by ID.
+- Use the indexed repository when you need principal-based lookup, device management, bulk revocation, or concurrent session control.
+- Ensure principals are indexed from verified identities using an appropriate resolver.
+- Never treat an index as an authorization mechanism; always check permissions before viewing or revoking sessions.
+- Evaluate index write, memory, keyspace, and cleanup costs under realistic load.
+- Verify the actual implementation Spring Boot instantiates for your version.
+- Test indexing, session expiration, events, and multi-instance behavior against test Redis.
+- Never edit internal keys manually or log session IDs for diagnostics.
 
-Hai repository Redis của Spring Session cùng phục vụ việc lưu và khôi phục `HttpSession`. Repository cơ bản đáp ứng luồng tra cứu trực tiếp theo session ID; repository indexed bổ sung khả năng tìm các phiên theo principal và hỗ trợ những nghiệp vụ quản lý phiên rộng hơn. Lựa chọn đúng dựa trên việc ứng dụng có thật sự cần tìm phiên theo người dùng hay không, sau đó xác minh bean, index, chi phí Redis và hành vi trong môi trường nhiều instance.
+Both Spring Session Redis repositories serve to store and restore `HttpSession`. The basic repository handles direct lookup by session ID; the indexed repository adds principal-based lookups and supports broader session management workflows. Choosing well depends on whether the application truly needs to search sessions by user, followed by verifying the runtime bean, indexing, Redis cost, and multi-instance behavior.

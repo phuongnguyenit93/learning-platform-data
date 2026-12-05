@@ -1,12 +1,12 @@
-# Phân trang theo khóa bằng Cypher tùy chỉnh cho dữ liệu lớn
+# Keyset pagination with custom Cypher for large datasets
 
-Khi một truy vấn Neo4j trả về hàng chục nghìn hoặc hàng triệu node, phân trang bằng `SKIP` và `LIMIT` có thể trở nên tốn kém ở những trang sâu. Neo4j vẫn phải tìm và bỏ qua các dòng trước vị trí yêu cầu. Với dữ liệu lớn, một lựa chọn phù hợp là keyset pagination, còn gọi là seek pagination: thay vì gửi số dòng cần bỏ qua, client gửi giá trị của bản ghi cuối cùng ở trang trước để truy vấn tiếp tục từ vị trí đó.
+When a Neo4j query returns tens of thousands or millions of nodes, paginating with `SKIP` and `LIMIT` can become expensive on deep pages. Neo4j still has to locate and skip rows preceding the requested position. For large datasets, a suitable alternative is keyset pagination, also known as seek pagination: instead of sending the number of rows to skip, the client sends the values of the last record from the previous page so the query resumes from that position.
 
-Trong Spring Data Neo4j (SDN), có thể triển khai cách này bằng Cypher tùy chỉnh qua `@Query`, trả về projection gọn, rồi đóng gói khóa cuối trang thành cursor cho lần gọi kế tiếp. Cách làm này đặc biệt hữu ích cho feed, danh sách sự kiện, lịch sử giao dịch hoặc màn hình cuộn vô hạn.
+In Spring Data Neo4j (SDN), this can be implemented with custom Cypher via `@Query`, returning a lightweight projection, and encoding the last page's keys into a cursor for the next call. This approach is especially useful for feeds, event lists, transaction histories, or infinite scroll screens.
 
-## 1. Vì sao keyset pagination phù hợp với dữ liệu lớn?
+## 1. Why is keyset pagination suited for large datasets?
 
-Phân trang offset thường có dạng:
+Offset pagination typically looks like:
 
 ~~~cypher
 MATCH (person:Person {status: $status})
@@ -16,9 +16,9 @@ SKIP $offset
 LIMIT $limit
 ~~~
 
-`SKIP` yêu cầu truy vấn bỏ qua một số dòng đầu tiên. Khi offset tăng lớn, database vẫn cần xử lý phần dữ liệu đứng trước trang được yêu cầu. Ngoài chi phí đó, dữ liệu được thêm hoặc xóa giữa hai lần gọi có thể làm vị trí của các dòng dịch chuyển: người dùng có thể thấy bản ghi lặp hoặc bỏ sót khi chuyển trang.
+`SKIP` requires the query to discard an initial number of rows. As the offset grows large, the database still has to process the data preceding the requested page. Beyond that cost, data inserted or deleted between two calls can shift row positions: users may see duplicate or skipped records while paging.
 
-Keyset pagination dùng giá trị sắp xếp của bản ghi cuối cùng đã nhận:
+Keyset pagination uses the sort values of the last received record:
 
 ~~~cypher
 MATCH (person:Person {status: $status})
@@ -29,36 +29,36 @@ ORDER BY person.createdAt ASC, person.id ASC
 LIMIT $limit
 ~~~
 
-Điều kiện `WHERE` yêu cầu database chỉ tìm các bản ghi đứng sau cursor. Truy vấn không cần đếm hoặc bỏ qua toàn bộ các dòng trước đó. Với index phù hợp và kế hoạch thực thi tốt, cách này thường duy trì hiệu năng ổn định hơn khi người dùng đi sâu qua nhiều trang.
+The `WHERE` condition tells the database to find only records after the cursor. The query does not need to count or skip all preceding rows. With suitable indexes and a good execution plan, this approach generally maintains more stable performance as users traverse deeply through many pages.
 
-## 2. Chọn khóa sắp xếp ổn định
+## 2. Choosing deterministic sort keys
 
-Keyset pagination chỉ đúng khi thứ tự kết quả là xác định. Nếu chỉ sắp xếp theo `createdAt`, nhiều node có thể cùng thời điểm tạo. Khi đó, cursor không thể xác định chính xác vị trí giữa các node có cùng giá trị.
+Keyset pagination is only correct when result ordering is deterministic. If sorting only by `createdAt`, multiple nodes can share the same creation timestamp. In that case, the cursor cannot pinpoint the exact position among nodes with identical values.
 
-Hãy thêm một khóa duy nhất làm tiêu chí phụ, ví dụ ID nghiệp vụ:
+Add a unique key as a secondary criterion, such as a business ID:
 
 ~~~cypher
 ORDER BY person.createdAt ASC, person.id ASC
 ~~~
 
-Thứ tự của mỗi dòng là bộ khóa `(createdAt, id)`. Điều kiện trang tiếp theo phải so sánh theo thứ tự từ trái sang phải:
+The position of each row is the key tuple `(createdAt, id)`. The next-page predicate must compare from left to right:
 
 ~~~cypher
 person.createdAt > $afterCreatedAt
 OR (person.createdAt = $afterCreatedAt AND person.id > $afterId)
 ~~~
 
-Đây là phép so sánh từ điển (lexicographic): bản ghi đứng sau nếu thời điểm tạo lớn hơn, hoặc thời điểm bằng nhau và ID lớn hơn. ID cần duy nhất trong tập kết quả và hai khóa phải có giá trị ổn định.
+This is a lexicographic comparison: a record comes after if its creation timestamp is greater, or if timestamps are equal and its ID is greater. The ID must be unique within the result set and both keys must have stable values.
 
-Các nguyên tắc khi chọn cursor key:
+Guidelines for choosing cursor keys:
 
-- Khóa sắp xếp phải có giá trị trên mọi node trong tập kết quả; tránh `null` hoặc quy tắc null phức tạp.
-- Khóa cuối cùng nên duy nhất, chẳng hạn ID đã có uniqueness constraint.
-- Ưu tiên trường bất biến trong suốt quá trình phân trang, như thời điểm tạo và ID.
-- Dùng cùng biểu thức `ORDER BY` và điều kiện cursor ở mọi trang.
-- Nếu sắp xếp theo nhiều trường, xây dựng điều kiện so sánh theo từng tiền tố bằng nhau rồi mới so sánh trường tiếp theo.
+- Sort keys must be populated on every node in the result set; avoid `null` or complex null rules.
+- The final key should be unique, such as an ID backed by a uniqueness constraint.
+- Prefer fields that remain immutable throughout pagination, such as creation timestamp and ID.
+- Use the exact same `ORDER BY` expression and cursor predicate across every page.
+- If sorting by multiple fields, build the comparison condition matching each equal prefix before comparing the next field.
 
-Nếu người dùng chọn sắp xếp giảm dần, đổi cả thứ tự và phép so sánh. Ví dụ:
+If users select descending order, flip both the ordering and the comparison operators. For example:
 
 ~~~cypher
 WHERE person.createdAt < $afterCreatedAt
@@ -68,13 +68,13 @@ ORDER BY person.createdAt DESC, person.id DESC
 LIMIT $limit
 ~~~
 
-Không được đổi `ORDER BY` mà vẫn giữ dấu `>` của truy vấn tăng dần; nếu làm vậy, cursor sẽ đi sai chiều hoặc lặp kết quả.
+Never change `ORDER BY` while keeping the `>` operator from an ascending query; doing so will cause the cursor to move in the wrong direction or repeat results.
 
-## 3. Chuẩn bị dữ liệu và index
+## 3. Preparing data and indexes
 
-Ví dụ sử dụng node `Person` có các property `id`, `status`, `name` và `createdAt`. Thời điểm `createdAt` được lưu dưới dạng Neo4j `LOCAL DATETIME`, tương ứng với `java.time.LocalDateTime` trong ví dụ Java.
+The example uses `Person` nodes with properties `id`, `status`, `name`, and `createdAt`. The `createdAt` timestamp is stored as a Neo4j `LOCAL DATETIME`, corresponding to `java.time.LocalDateTime` in the Java example.
 
-Có thể tạo dữ liệu mẫu với `localdatetime()` để bảo đảm kiểu thời gian phù hợp:
+Sample data can be created with `localdatetime()` to ensure the proper temporal type:
 
 ~~~cypher
 CREATE (person:Person {
@@ -85,9 +85,9 @@ CREATE (person:Person {
 })
 ~~~
 
-Trong ứng dụng thực tế, hãy đặt `createdAt` một lần khi tạo node và không sửa nó trong các lần cập nhật thông thường.
+In real applications, set `createdAt` once when creating the node and do not modify it during normal updates.
 
-Định danh nên được bảo vệ bằng uniqueness constraint:
+The identifier should be protected by a uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -95,7 +95,7 @@ FOR (person:Person)
 REQUIRE person.id IS UNIQUE
 ~~~
 
-Có thể tạo composite index cho điều kiện lọc và trường sắp xếp chính:
+You can create a composite index for the filter condition and primary sort field:
 
 ~~~cypher
 CREATE INDEX person_status_created_at IF NOT EXISTS
@@ -103,13 +103,13 @@ FOR (person:Person)
 ON (person.status, person.createdAt)
 ~~~
 
-Index giúp Neo4j tìm tập node theo `status` và điều kiện trên `createdAt` hiệu quả hơn trong nhiều trường hợp. Việc index có thể đáp ứng toàn bộ thứ tự `createdAt, id` hay không còn phụ thuộc phiên bản Neo4j, cấu trúc index và kế hoạch thực thi. Hãy kiểm tra bằng `EXPLAIN` và `PROFILE` trên dữ liệu có quy mô gần thực tế; không mặc định rằng chỉ cần tạo index là truy vấn chắc chắn tối ưu.
+An index helps Neo4j locate nodes by `status` and predicates on `createdAt` more efficiently in many cases. Whether the index can satisfy the full `createdAt, id` ordering depends on the Neo4j version, index structure, and execution plan. Verify with `EXPLAIN` and `PROFILE` on production-like data sizes; do not assume merely creating an index guarantees an optimal query.
 
-Các node thiếu `createdAt` không tham gia truy vấn mẫu. Nếu đó là dữ liệu hợp lệ trong domain, hãy xác định quy tắc sắp xếp rõ ràng hoặc bổ sung giá trị trước khi đưa chúng vào tập phân trang.
+Nodes missing `createdAt` are excluded by the sample query. If that represents valid domain data, define explicit sorting rules or populate the value before including them in the paginated set.
 
-## 4. Tạo projection cho một dòng kết quả
+## 4. Creating a projection for a result row
 
-Không nhất thiết phải tải toàn bộ entity graph nếu danh sách chỉ cần vài trường. Khai báo projection cho một dòng:
+There is no need to load the full entity graph if the list only requires a few fields. Declare a row projection:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -121,13 +121,13 @@ public interface PersonCursorRow {
 }
 ~~~
 
-Projection có `createdAt` và `id` vì service cần hai giá trị này để tạo cursor. Người dùng có thể chỉ nhìn thấy `name`, nhưng cursor phải giữ toàn bộ khóa sắp xếp.
+The projection includes `createdAt` and `id` because the service needs both values to build the cursor. Users may only see `name`, but the cursor must retain all sort keys.
 
-## 5. Viết truy vấn cho trang đầu và trang tiếp theo
+## 5. Writing queries for the first page and next pages
 
-Trang đầu không có cursor. Tách truy vấn đầu tiên khỏi truy vấn tiếp theo giúp tránh điều kiện `OR $cursor IS NULL` trên mọi lần gọi và làm rõ logic seek.
+The first page has no cursor. Separating the first-page query from the next-page query avoids an `OR $cursor IS NULL` condition on every call and keeps the seek logic clear.
 
-Repository có thể khai báo hai method:
+The repository can declare two methods:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -175,20 +175,20 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Cả hai truy vấn đều trả các alias `id`, `name`, `createdAt` khớp với getter của `PersonCursorRow`. Trang đầu sắp xếp theo hai khóa; trang tiếp theo dùng chính hai khóa đó để xác định vị trí bắt đầu.
+Both queries return aliases `id`, `name`, and `createdAt` matching the getters on `PersonCursorRow`. The first page sorts by the two keys; the next page uses those same two keys to determine the starting position.
 
-Giữ phần `WHERE` và `ORDER BY` nhất quán là điều bắt buộc. Nếu trang đầu dùng một bộ lọc nhưng trang tiếp theo dùng bộ lọc khác, hoặc nếu cursor được tạo theo thứ tự khác, kết quả phân trang sẽ không còn liên tục.
+Keeping `WHERE` and `ORDER BY` consistent is mandatory. If the first page uses one filter while the next page uses another, or if the cursor is generated under a different order, pagination results will lose continuity.
 
-## 6. Lấy dư một dòng để biết còn trang sau
+## 6. Fetching one extra row to detect the next page
 
-Keyset pagination thường không cần truy vấn `COUNT(*)` chỉ để biết có trang kế tiếp hay không. Hãy yêu cầu `pageSize + 1` dòng:
+Keyset pagination typically does not need a `COUNT(*)` query just to know whether a next page exists. Request `pageSize + 1` rows:
 
-- Nếu số dòng trả về không vượt `pageSize`, đây là trang cuối.
-- Nếu trả về `pageSize + 1`, có ít nhất một dòng tiếp theo.
-- Chỉ trả `pageSize` dòng đầu cho client.
-- Cursor tiếp theo phải lấy từ dòng cuối cùng được trả cho client, không lấy từ dòng dư.
+- If the number of returned rows does not exceed `pageSize`, this is the last page.
+- If `pageSize + 1` rows are returned, at least one next row exists.
+- Return only the first `pageSize` rows to the client.
+- The next cursor must be taken from the last row actually returned to the client, not from the extra lookahead row.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -226,13 +226,13 @@ if (hasNext && !items.isEmpty()) {
 }
 ~~~
 
-Đây là luồng xử lý minh họa trong service; `PersonCursorCodec` và `validatePageSize` là thành phần ứng dụng tự định nghĩa, không phải API có sẵn của SDN. Codec cần kiểm tra cursor thuộc đúng bộ lọc `status` trước khi trả về khóa seek. `validatePageSize` cần từ chối số âm/0 và giới hạn kích thước tối đa theo chính sách API.
+This illustrates the flow in the service; `PersonCursorCodec` and `validatePageSize` are application-defined components, not built-in SDN APIs. The codec should verify that the cursor belongs to the matching `status` filter before returning the seek keys. `validatePageSize` should reject non-positive values and cap the maximum size per API policy.
 
-Nếu dùng dòng dư làm cursor, dòng đó sẽ bị bỏ qua ở trang tiếp theo vì truy vấn mới tìm strictly after cursor. Vì vậy, cursor phải được tạo từ dòng cuối thực sự được gửi đi.
+If you use the extra lookahead row as the cursor, that row will be skipped on the next page because the next query searches strictly after the cursor. Therefore, the cursor must be built from the last row actually sent to the client.
 
-## 7. Thiết kế cursor cho API
+## 7. Designing cursors for an API
 
-Một cursor cần chứa đủ khóa để tiếp tục truy vấn. Với ví dụ này, payload logic có thể gồm:
+A cursor must contain enough keys to resume the query. For this example, the logical payload might be:
 
 ~~~json
 {
@@ -241,13 +241,13 @@ Một cursor cần chứa đủ khóa để tiếp tục truy vấn. Với ví d
 }
 ~~~
 
-API thường mã hóa payload thành chuỗi opaque, ví dụ Base64 URL-safe. Base64 chỉ là encoding, không bảo vệ tính toàn vẹn hoặc che giấu dữ liệu. Nếu client không được phép sửa khóa cursor, hãy ký payload bằng MAC hoặc dùng cơ chế token có xác thực phù hợp.
+APIs commonly encode the payload into an opaque string, such as URL-safe Base64. Base64 is only an encoding; it does not protect integrity or hide data. If clients must not alter cursor keys, sign the payload with a MAC or use an appropriate authenticated token mechanism.
 
-Cursor nên được ràng buộc với điều kiện lọc và thứ tự sắp xếp. Ví dụ, cursor được tạo cho `status = ACTIVE` không nên được tái sử dụng với `status = INACTIVE`. Có thể đưa filter, sort version và page size vào payload hoặc kiểm tra chúng cùng cursor ở server.
+Cursors should be bound to the filter conditions and sort order. For example, a cursor created for `status = ACTIVE` should not be reused with `status = INACTIVE`. You can include filter values, sort version, and page size in the payload or validate them alongside the cursor on the server.
 
-Khi giải mã cursor, cần xác thực cấu trúc, kiểu dữ liệu, giới hạn độ dài và phiên bản định dạng. Không dùng cursor như bằng chứng phân quyền; mọi request vẫn phải được xác thực và kiểm tra quyền truy cập dữ liệu.
+When decoding a cursor, validate structure, data types, length limits, and format version. Never treat a cursor as proof of authorization; every request must still be authenticated and checked for data access permissions.
 
-Response có thể dùng một DTO tổng quát:
+The response can use a generic DTO:
 
 ~~~java
 import java.util.List;
@@ -259,64 +259,64 @@ public record CursorPage<T>(
 ) {}
 ~~~
 
-Trang cuối trả `hasNext = false` và `nextCursor = null`. API keyset thường không cung cấp tổng số trang hoặc tổng số bản ghi vì việc đếm có thể tốn kém và không cần thiết cho trải nghiệm cuộn tiếp.
+The last page returns `hasNext = false` and `nextCursor = null`. Keyset APIs usually do not provide total pages or total record counts because counting can be expensive and is unnecessary for infinite-scroll experiences.
 
-## 8. Xử lý dữ liệu thay đổi giữa các lần gọi
+## 8. Handling data changes between calls
 
-Keyset pagination tránh việc các dòng trước cursor bị dịch chuyển do insert/delete như offset pagination, nhưng không tự tạo snapshot nhất quán qua nhiều request.
+Keyset pagination avoids shifting rows before the cursor due to inserts/deletes as happens in offset pagination, but it does not automatically create a consistent snapshot across multiple requests.
 
-Ví dụ:
+For example:
 
-- Một node mới được thêm với khóa sắp xếp lớn hơn cursor hiện tại có thể xuất hiện ở trang sau.
-- Một node đã hiển thị bị xóa trước lần gọi tiếp theo sẽ không xuất hiện nữa.
-- Nếu `createdAt` hoặc một khóa sắp xếp bị sửa, node có thể chuyển từ trước cursor sang sau cursor hoặc ngược lại, gây lặp hoặc bỏ sót.
+- A new node inserted with a sort key greater than the current cursor may appear on a subsequent page.
+- A node already displayed that is deleted before the next call will no longer appear.
+- If `createdAt` or a sort key is modified, a node can move from before the cursor to after the cursor or vice versa, causing duplication or omission.
 
-Để giảm vấn đề, ưu tiên dùng khóa sắp xếp bất biến. Với feed cần giới hạn dữ liệu tại thời điểm bắt đầu, có thể chụp một watermark ở trang đầu, chẳng hạn thời điểm bắt đầu hoặc giá trị ID tối đa, rồi áp dụng cùng điều kiện watermark cho mọi trang. Watermark giới hạn các bản ghi mới hơn mốc đó nhưng không tạo snapshot tuyệt đối nếu dữ liệu cũ có thể được chèn trễ hoặc các property lọc/sắp xếp bị cập nhật.
+To mitigate this, prefer immutable sort keys. For feeds that need to bound data at the starting point, you can capture a watermark on the first page—such as a starting timestamp or maximum ID value—and apply that same watermark condition to every page. A watermark excludes records newer than that threshold, though it does not create an absolute snapshot if older records can be inserted late or if filter/sort properties are updated.
 
-Nếu yêu cầu nghiệp vụ cần snapshot nhất quán tuyệt đối qua nhiều trang, phải thiết kế cơ chế snapshot/version riêng; không nên cho rằng nhiều HTTP request sẽ tự chia sẻ cùng một transaction Neo4j.
+If business requirements demand an absolute consistent snapshot across multiple pages, design a dedicated snapshot/versioning mechanism; do not assume multiple HTTP requests will automatically share the same Neo4j transaction.
 
-## 9. Bộ lọc và thứ tự động
+## 9. Filters and dynamic ordering
 
-Các giá trị lọc như `status`, thời điểm cursor và ID nên được truyền bằng tham số Cypher. Không nối chuỗi trực tiếp từ dữ liệu client vào câu query.
+Filter values such as `status`, cursor timestamps, and IDs should be passed as Cypher parameters. Never concatenate client-supplied strings directly into queries.
 
-Tên property và hướng sắp xếp không thể thay thế an toàn bằng một parameter value thông thường trong `ORDER BY`. Nếu API hỗ trợ nhiều kiểu sort, hãy whitelist các lựa chọn hợp lệ và dùng query/method tương ứng cho từng thứ tự, bảo đảm mỗi kiểu có predicate cursor đúng với chiều sắp xếp.
+Property names and sort directions cannot be safely substituted using ordinary parameter values inside `ORDER BY`. If an API supports multiple sort options, allowlist valid choices and use a dedicated query/method for each ordering, ensuring every option has a cursor predicate matching its sort direction.
 
-Với thứ tự nhiều trường, ví dụ `createdAt ASC, priority DESC, id ASC`, predicate phải mô tả đúng phép so sánh từ điển hỗn hợp: trường đầu lớn hơn, hoặc trường đầu bằng và trường thứ hai nhỏ hơn, hoặc hai trường đầu bằng và ID lớn hơn. Không dùng một dấu so sánh chung cho tất cả trường.
+For multi-field ordering such as `createdAt ASC, priority DESC, id ASC`, the predicate must express the exact mixed lexicographic comparison: first field greater, or first field equal and second field smaller, or first two fields equal and ID greater. Never apply a single comparison operator across all fields.
 
-## 10. Tối ưu và xác minh truy vấn
+## 10. Optimizing and verifying queries
 
-Để keyset pagination hoạt động tốt ở dữ liệu lớn:
+For keyset pagination to perform well on large datasets:
 
-1. Bắt đầu từ nhãn node và điều kiện equality có chọn lọc.
-2. Tạo index phù hợp với các property lọc và khóa sắp xếp chính.
-3. Giữ cursor ngắn, gồm các giá trị scalar cần thiết.
-4. Chỉ trả các cột mà màn hình và cursor cần.
-5. Giới hạn page size để tránh tải quá nhiều node cùng lúc.
-6. Dùng `EXPLAIN` để xem kế hoạch và `PROFILE` để đo DB hits, số dòng cùng các operator thực tế.
-7. Đo cả trang đầu lẫn trang sâu với phân bố dữ liệu gần production.
+1. Start from selective node labels and equality filters.
+2. Create indexes suited to filter properties and primary sort keys.
+3. Keep cursors compact, containing only necessary scalar values.
+4. Return only the columns needed by the screen and the cursor.
+5. Cap page size to avoid loading too many nodes at once.
+6. Use `EXPLAIN` to inspect the plan and `PROFILE` to measure DB hits, row counts, and actual operators.
+7. Benchmark both the first page and deep pages using production-like data distributions.
 
-Nếu một node có nhiều relationship và truy vấn cần lọc qua chúng, hãy kiểm tra cardinality của từng nhánh. Tránh tạo nhiều dòng trung gian rồi mới `DISTINCT` nếu có thể lọc sớm hoặc dùng `EXISTS`/subquery phù hợp. Keyset chỉ tối ưu cách định vị trang; nó không làm một pattern graph đắt đỏ trở nên rẻ tự động.
+If a node has many relationships and the query needs to filter across them, check the cardinality of each branch. Avoid generating many intermediate rows only to apply `DISTINCT` if you can filter early or use `EXISTS`/subqueries appropriately. Keyset only optimizes page positioning; it does not automatically make an expensive graph pattern cheap.
 
-## 11. Keyset và offset: chọn theo nhu cầu
+## 11. Keyset vs. offset: choosing by need
 
-| Tiêu chí | Offset (`SKIP`/`LIMIT`) | Keyset (cursor) |
+| Criterion | Offset (`SKIP`/`LIMIT`) | Keyset (cursor) |
 | --- | --- | --- |
-| Đi đến trang số bất kỳ | Thuận tiện | Cần cursor của vị trí trước đó |
-| Trang sâu trên tập lớn | Chi phí bỏ qua có thể tăng | Tìm từ khóa cursor, thường ổn định hơn với index phù hợp |
-| Dữ liệu thay đổi giữa các lần gọi | Dễ dịch vị trí dòng | Ít bị ảnh hưởng bởi thay đổi trước cursor, nhưng không phải snapshot |
-| Hiển thị tổng số trang | Thường kết hợp count query | Thường không cần count |
-| Điều hướng ngược | Dễ tính offset | Cần cursor và thứ tự truy vấn ngược riêng |
+| Jump to arbitrary page number | Convenient | Requires cursor from prior position |
+| Deep pages on large sets | Skip cost can grow | Seeks from cursor keys; usually more stable with proper indexes |
+| Data changes between calls | Prone to row position shifts | Less affected by changes before cursor, though not a snapshot |
+| Display total page count | Usually paired with count query | Usually does not require count |
+| Backward navigation | Easy to compute offset | Requires reverse cursor and query ordering |
 
-Offset phù hợp với bảng nhỏ hoặc giao diện cần nhảy trực tiếp đến trang cụ thể. Keyset phù hợp với dữ liệu lớn, truy cập tuần tự và cuộn vô hạn. Có thể kết hợp hai chiến lược ở các màn hình khác nhau trong cùng ứng dụng.
+Offset fits small tables or UIs that need direct jumps to specific pages. Keyset fits large datasets, sequential access, and infinite scroll. You can combine both strategies across different screens in the same application.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-1. Vì sao `SKIP` lớn có thể làm truy vấn tốn kém trên tập dữ liệu lớn?
-2. Vì sao chỉ sắp xếp theo `createdAt` chưa đủ để tạo cursor ổn định?
-3. Với thứ tự `createdAt ASC, id ASC`, hãy viết điều kiện `WHERE` cho trang tiếp theo.
-4. Vì sao service nên lấy `pageSize + 1` dòng và tạo cursor từ dòng cuối đã trả cho client?
-5. Cursor cần chứa và xác thực những thông tin nào ngoài khóa sắp xếp?
-6. Keyset pagination có bảo đảm snapshot tuyệt đối khi node bị cập nhật giữa các lần gọi không?
-7. Cần dùng `EXPLAIN` và `PROFILE` để xác minh điều gì sau khi tạo index?
+1. Why can a large `SKIP` make queries expensive on large datasets?
+2. Why is sorting only by `createdAt` insufficient for a deterministic cursor?
+3. Given the ordering `createdAt ASC, id ASC`, write the `WHERE` predicate for the next page.
+4. Why should the service fetch `pageSize + 1` rows and build the cursor from the last row returned to the client?
+5. Besides sort keys, what information should a cursor carry and validate?
+6. Does keyset pagination guarantee an absolute snapshot when nodes are updated between calls?
+7. What should you verify with `EXPLAIN` and `PROFILE` after creating indexes?
 
-Khi hoàn thành bài học, bạn cần thiết kế được cursor ổn định từ nhiều khóa sắp xếp, viết truy vấn Cypher trang đầu và trang tiếp theo, tích hợp chúng với repository/service SDN và hiểu các giới hạn khi graph thay đổi giữa những lần gọi. Đây là nền tảng để phân trang hiệu quả trên các tập dữ liệu Neo4j lớn.
+Upon completing this lesson, you should be able to design a deterministic cursor from multiple sort keys, write first-page and next-page Cypher queries, integrate them with SDN repositories/services, and understand the limitations when the graph changes between calls. This forms the foundation for efficient pagination on large Neo4j datasets.

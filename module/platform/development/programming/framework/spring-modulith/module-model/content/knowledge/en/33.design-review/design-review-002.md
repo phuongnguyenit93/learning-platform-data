@@ -1,12 +1,12 @@
-# Kiểm tra API, internal và named interface
+# Reviewing APIs, Internal Packages, and Named Interfaces
 
-Một thiết kế mô-đun tốt phải trả lời được ba câu hỏi: mô-đun khác được phép sử dụng hợp đồng nào, phần nào chỉ phục vụ triển khai nội bộ, và mỗi quan hệ phụ thuộc đã được khai báo có chủ đích hay chưa. Trong Spring Modulith, package là cơ sở để biểu diễn các ranh giới này. Vì vậy, design review cần xem xét cả package, chữ ký API, kiểu dữ liệu được chia sẻ và dependency giữa các mô-đun.
+A good modular design must answer three questions: which contracts are other modules allowed to use, which parts serve only internal implementation, and whether every declared dependency is intentional. In Spring Modulith, packages are the foundation for representing these boundaries. Therefore, a design review must examine packages, API signatures, shared data types, and dependencies between modules.
 
-Bài học này hướng dẫn review một modular monolith theo ba vùng: API mặc định ở package gốc, package nội bộ và Named Interface. Bạn sẽ lập bản đồ các quan hệ phụ thuộc, phát hiện việc lộ kiểu nội bộ, đánh giá Named Interface và dùng `ApplicationModules.verify()` để kiểm chứng các quy tắc kiến trúc.
+This lesson guides you through reviewing a modular monolith across three areas: the default API in the root package, internal packages, and Named Interfaces. You will map dependencies, detect internal type leakage, evaluate Named Interfaces, and use `ApplicationModules.verify()` to verify architectural rules.
 
-## 1. Bắt đầu bằng module map
+## 1. Start with a Module Map
 
-Giả sử ứng dụng bán hàng có các mô-đun `orders`, `inventory`, `customers` và `shipping`:
+Suppose the sales application has `orders`, `inventory`, `customers`, and `shipping` modules:
 
 ```text
 com.acme.shop
@@ -34,9 +34,9 @@ com.acme.shop
     └── ShippingService.java
 ```
 
-Với cấu trúc mặc định của Spring Modulith, package gốc của một mô-đun là API được công khai mặc định. Các package con là nội bộ, trừ những package được công khai có chủ đích bằng `@NamedInterface`. Ví dụ, `com.acme.shop.inventory.Inventory` nằm trong package gốc của `inventory`, còn `com.acme.shop.inventory.internal.StockRepository` thuộc phần triển khai nội bộ.
+With Spring Modulith's default structure, a module's root package is its default exposed API. Subpackages are internal, except those intentionally exposed using `@NamedInterface`. For example, `com.acme.shop.inventory.Inventory` is in `inventory`'s root package, while `com.acme.shop.inventory.internal.StockRepository` belongs to the internal implementation.
 
-Trước khi review từng lớp, hãy vẽ module map ở cấp mô-đun. Một mũi tên `A → B` biểu thị mã nguồn của mô-đun `A` phụ thuộc vào API của mô-đun `B`:
+Before reviewing individual classes, draw a module map at the module level. An arrow `A → B` indicates that module `A`'s source code depends on module `B`'s API:
 
 ```mermaid
 flowchart LR
@@ -45,34 +45,34 @@ flowchart LR
     shipping --> customers[customers]
 ```
 
-Module map giúp nhóm review nhìn thấy dependency direction và phát hiện sớm các quan hệ hai chiều. Sau đó mới đi sâu vào package và kiểu Java tạo ra từng cạnh.
+A module map helps the review team see dependency directions and spot bidirectional relationships early. Only then should you dive into the Java packages and types that create each edge.
 
-## 2. Phân loại package thành API và internal
+## 2. Classify Packages into API and Internal
 
-Hãy xem từng package từ góc nhìn của consumer:
+Examine each package from the consumer's perspective:
 
-| Package | Phân loại mặc định | Câu hỏi review |
+| Package | Default Classification | Review Question |
 |---|---|---|
-| `com.acme.shop.orders` | API công khai mặc định của `orders` | Các kiểu ở đây có phải hợp đồng ổn định mà mô-đun khác cần dùng không? |
-| `com.acme.shop.orders.api` | Internal nếu chưa được đánh dấu | Có cần công khai riêng package này bằng Named Interface không? |
-| `com.acme.shop.orders.events` | Internal nếu chưa được đánh dấu | Event contract có cần consumer ở mô-đun khác tham chiếu không? |
-| `com.acme.shop.orders.internal` | Internal | Có consumer nào đang import entity hoặc repository ở đây không? |
+| `com.acme.shop.orders` | Default public API of `orders` | Are the types here stable contracts that other modules need to use? |
+| `com.acme.shop.orders.api` | Internal if not yet annotated | Does this package need to be explicitly exposed via a Named Interface? |
+| `com.acme.shop.orders.events` | Internal if not yet annotated | Do event contracts need to be referenced by consumers in other modules? |
+| `com.acme.shop.orders.internal` | Internal | Are any consumers importing entities or repositories from here? |
 
-Một lớp Java có modifier `public` không tự động trở thành API công khai của mô-đun. Ví dụ, `public class StockRepository` trong `inventory.internal` vẫn thuộc package nội bộ theo mô hình Spring Modulith. Modifier Java quyết định khả năng truy cập ở cấp ngôn ngữ; package boundary của Spring Modulith quyết định mô-đun khác được phép phụ thuộc vào phần nào.
+A Java class with the `public` modifier does not automatically become the module's public API. For example, `public class StockRepository` in `inventory.internal` still belongs to an internal package in Spring Modulith's model. Java modifiers govern language-level accessibility; Spring Modulith's package boundaries govern what other modules are permitted to depend on.
 
-Khi review, đừng chỉ nhìn modifier của lớp. Hãy kiểm tra package chứa lớp và package mà consumer thực sự import. Nếu một consumer truy cập `inventory.internal`, đó là dấu hiệu vượt boundary, dù mã nguồn vẫn biên dịch được trước khi chạy architecture test.
+During review, do not look solely at class modifiers. Check the package containing the class and the package the consumer actually imports. If a consumer accesses `inventory.internal`, that is a sign of boundary violation, even though the code still compiles before running architecture tests.
 
-## 3. Đánh giá chất lượng của public API
+## 3. Evaluate Public API Quality
 
-API công khai nên mô tả khả năng nghiệp vụ mà consumer cần, đồng thời giữ chi tiết triển khai bên trong mô-đun sở hữu. Hãy review chữ ký đầy đủ của mỗi public type và method:
+A public API should describe the business capability the consumer needs while keeping implementation details inside the owning module. Review the full signature of every public type and method:
 
-- Kiểu trả về và kiểu phần tử trong `List`, `Optional`, `Map` hoặc generic khác.
-- Kiểu tham số và command mà consumer phải tạo.
-- Exception được khai báo hoặc kiểu lỗi mà consumer phải xử lý.
-- Interface cha, kiểu generic bound và các kiểu công khai được kế thừa.
-- DTO có chứa dữ liệu cần thiết hay vô tình phơi bày entity/persistence model.
+- Return types and element types inside `List`, `Optional`, `Map`, or other generics.
+- Parameter types and commands that the consumer must construct.
+- Declared exceptions or error types that the consumer must handle.
+- Parent interfaces, generic bounds, and inherited public types.
+- Whether DTOs contain only necessary data or inadvertently expose entities/persistence models.
 
-Ví dụ không tốt là API trả về entity nội bộ:
+A bad example is an API returning an internal entity:
 
 ```java
 package com.acme.shop.orders;
@@ -88,9 +88,9 @@ public interface OrderLookup {
 }
 ```
 
-Consumer phải biết `OrderEntity` để đọc kết quả. Nếu entity thay đổi vì mapping database, quan hệ JPA hoặc cách lưu trữ, consumer có thể bị ảnh hưởng dù nghiệp vụ tra cứu đơn hàng không đổi.
+The consumer must know `OrderEntity` to read the result. If the entity changes due to database mapping, JPA relationships, or storage layout, the consumer can break even though the order lookup business capability has not changed.
 
-Thiết kế tốt hơn là trả về một DTO thuộc API công khai:
+A better design returns a DTO belonging to the public API:
 
 ```java
 package com.acme.shop.orders;
@@ -116,13 +116,13 @@ public interface OrderLookup {
 }
 ```
 
-Implementation trong mô-đun `orders` chịu trách nhiệm đọc entity và chuyển đổi thành `OrderSummary`. Consumer chỉ phụ thuộc vào hợp đồng nghiệp vụ, không cần biết repository hoặc cấu trúc persistence.
+The implementation inside `orders` is responsible for reading the entity and converting it into `OrderSummary`. Consumers depend only on the business contract without needing to know about repositories or persistence structure.
 
-Một API tốt cũng không nên phơi bày quá nhiều thao tác chỉ vì implementation hiện có sẵn các method đó. Hãy giữ bề mặt API nhỏ, tập trung vào use case thực sự được consumer cần và có thể duy trì ổn định.
+A good API should also avoid exposing too many operations merely because the current implementation happens to have those methods. Keep the API surface small, focused on the use cases consumers genuinely need, and maintainable over time.
 
-## 4. Khi nào nên tạo Named Interface?
+## 4. When Should You Create a Named Interface?
 
-Package gốc đã là API mặc định. Named Interface hữu ích khi một mô-đun có nhiều nhóm hợp đồng và muốn công khai từng nhóm với tên rõ ràng. Ví dụ, `orders` có thể cung cấp API đồng bộ và event contract riêng:
+The root package is already the default API. A Named Interface is useful when a module has multiple contract groups and wants to expose each group with a clear name. For example, `orders` can provide separate synchronous APIs and event contracts:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
@@ -134,9 +134,9 @@ package com.acme.shop.orders.api;
 package com.acme.shop.orders.events;
 ```
 
-Mỗi khai báo đặt trong file `package-info.java` tương ứng. Package `orders.api` chứa các hợp đồng mà consumer gọi trực tiếp; `orders.events` chứa event type mà listener ở mô-đun khác cần tham chiếu.
+Each declaration goes into its respective `package-info.java` file. The `orders.api` package holds contracts that consumers call directly; `orders.events` holds event types that listeners in other modules need to reference.
 
-Một mô-đun `inventory` có thể công khai API kiểm tra tồn kho:
+An `inventory` module can expose a stock check API:
 
 ```java
 package com.acme.shop.inventory.api;
@@ -147,7 +147,7 @@ public interface StockAvailability {
 }
 ```
 
-Consumer `orders` có thể khai báo chỉ cho phép dependency tới named interface `inventory::api`:
+The consumer `orders` can declare that it only allows dependencies on the named interface `inventory::api`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -156,24 +156,24 @@ Consumer `orders` có thể khai báo chỉ cho phép dependency tới named int
 package com.acme.shop.orders;
 ```
 
-Tên `inventory::api` gồm tên mô-đun đích và tên Named Interface. Cách khai báo này làm rõ `orders` được phép dùng hợp đồng nào của `inventory`. Nó không cho phép `orders` truy cập `inventory.internal`.
+The name `inventory::api` consists of the target module name and the Named Interface name. This declaration makes clear which contract of `inventory` `orders` is permitted to use. It does not allow `orders` to access `inventory.internal`.
 
-### Chọn mức độ chia Named Interface
+### Choosing the Granularity of Named Interfaces
 
-Không nên tạo Named Interface cho mọi package con. Chỉ tạo khi có nhóm hợp đồng có ý nghĩa và consumer rõ ràng:
+Do not create a Named Interface for every subpackage. Create one only when there is a meaningful contract group with clear consumers:
 
-| Nhóm hợp đồng | Ví dụ tên | Khi phù hợp |
+| Contract Group | Example Name | When Appropriate |
 |---|---|---|
-| API đồng bộ | `api` | Consumer gọi service hoặc interface nghiệp vụ |
-| Event contract | `events` | Mô-đun khác lắng nghe sự kiện do mô-đun sở hữu phát hành |
-| Port/SPI tích hợp | `spi` hoặc `ports` | Adapter hoặc mô-đun khác triển khai abstraction được công khai |
-| API quản trị riêng | Tên phản ánh chức năng | Chỉ khi có consumer và ranh giới trách nhiệm cụ thể |
+| Synchronous API | `api` | Consumers call business services or interfaces |
+| Event contract | `events` | Other modules listen to events published by the owning module |
+| Integration port/SPI | `spi` or `ports` | Adapters or other modules implement an exposed abstraction |
+| Dedicated admin API | Name reflecting the function | Only when there are specific consumers and responsibility boundaries |
 
-Named Interface nên phản ánh mục đích của hợp đồng, không phải tên kỹ thuật chung chung như `common`, `misc` hoặc `utils`. Nếu nhiều nhóm consumer cần các hợp đồng khác nhau, tách interface theo nhu cầu thực tế để giới hạn dependency.
+A Named Interface should reflect the purpose of the contract, not generic technical names like `common`, `misc`, or `utils`. If different consumer groups require different contracts, split interfaces according to actual needs to restrict dependencies.
 
-## 5. Review dependency của consumer
+## 5. Review Consumer Dependencies
 
-Sau khi xác định API, kiểm tra các mô-đun tiêu thụ. Ví dụ, `orders` dùng `inventory::api` và `customers` dùng package gốc công khai của `customers`:
+After identifying APIs, check the consuming modules. For example, `orders` uses `inventory::api` and `customers`'s exposed root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -185,20 +185,20 @@ Sau khi xác định API, kiểm tra các mô-đun tiêu thụ. Ví dụ, `order
 package com.acme.shop.orders;
 ```
 
-Khi mô-đun khai báo `allowedDependencies`, các dependency của nó phải nằm trong danh sách được phép. Review cần xác nhận từng entry có lý do nghiệp vụ và consumer chỉ sử dụng đúng phần API được công khai.
+When a module declares `allowedDependencies`, its dependencies must be within the allowed list. The review should confirm each entry has a business rationale and that the consumer uses only the exposed API portion.
 
-| Consumer | Dependency khai báo | Kiểu/package đang dùng | Đánh giá |
+| Consumer | Declared Dependency | Type/Package Used | Evaluation |
 |---|---|---|---|
-| `orders` | `inventory::api` | `inventory.api.StockAvailability` | Hợp lệ nếu package được đánh dấu Named Interface `api` |
-| `orders` | `customers` | `customers.CustomerLookup` | Hợp lệ nếu kiểu nằm trong package gốc công khai |
-| `shipping` | `orders::api` | `orders.api.OrderLookup` | Hợp lệ nếu Named Interface `api` được công khai |
-| `shipping` | `orders::api` | `orders.internal.OrderEntity` | Vi phạm vì kiểu tham chiếu thuộc package internal |
+| `orders` | `inventory::api` | `inventory.api.StockAvailability` | Valid if the package is annotated with Named Interface `api` |
+| `orders` | `customers` | `customers.CustomerLookup` | Valid if the type is in the exposed root package |
+| `shipping` | `orders::api` | `orders.api.OrderLookup` | Valid if Named Interface `api` is exposed |
+| `shipping` | `orders::api` | `orders.internal.OrderEntity` | Violation because the referenced type belongs to an internal package |
 
-Không thêm toàn bộ mô-đun vào allow-list chỉ để làm verification pass. Nếu consumer chỉ cần một Named Interface, hãy khai báo đúng interface đó. Điều này giúp reviewer thấy rõ bề mặt tích hợp mà mô-đun đang phụ thuộc.
+Do not add the entire module to the allowlist just to make verification pass. If a consumer only needs one Named Interface, declare that exact interface. This helps reviewers clearly see the integration surface a module depends on.
 
-## 6. Review event contract và chiều dependency
+## 6. Review Event Contracts and Dependency Direction
 
-Event là hợp đồng công khai khi listener ở mô-đun khác cần tham chiếu event type. Giả sử `orders` sở hữu event `OrderCompleted` và `inventory` lắng nghe:
+Events are public contracts when listeners in other modules need to reference the event type. Suppose `orders` owns the `OrderCompleted` event and `inventory` listens to it:
 
 ```java
 package com.acme.shop.orders.events;
@@ -209,7 +209,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId, Instant completedAt) {}
 ```
 
-Listener trong `inventory` tham chiếu event:
+The listener in `inventory` references the event:
 
 ```java
 package com.acme.shop.inventory;
@@ -223,12 +223,12 @@ class InventoryOnOrderCompleted {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật quy trình tồn kho theo orderId.
+        // Update inventory process by orderId.
     }
 }
 ```
 
-Khi package event được đánh dấu `@NamedInterface("events")`, mô-đun `inventory` có thể giới hạn dependency:
+When the event package is annotated with `@NamedInterface("events")`, the `inventory` module can restrict its dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -237,29 +237,29 @@ Khi package event được đánh dấu `@NamedInterface("events")`, mô-đun `i
 package com.acme.shop.inventory;
 ```
 
-Luồng runtime là `orders` publish event và `inventory` xử lý event. Dependency kiến trúc là `inventory → orders::events`, vì listener import event type thuộc `orders`. Publisher không cần import listener hoặc service của `inventory`.
+The runtime flow is `orders` publishes the event and `inventory` processes it. The architectural dependency is `inventory → orders::events`, because the listener imports the event type belonging to `orders`. The publisher does not need to import `inventory`'s listener or service.
 
-Trong review, hãy xác nhận event biểu diễn một sự việc nghiệp vụ đã xảy ra, payload chỉ chứa dữ liệu cần thiết và không mang theo entity hoặc object nội bộ. Nếu consumer cần truy vấn hoặc gọi một khả năng đồng bộ, event có thể không phải hợp đồng phù hợp; hãy cân nhắc API hoặc port.
+During review, verify that the event represents a business fact that has occurred, that the payload contains only necessary data, and that it does not carry internal entities or objects. If a consumer needs to query or invoke a synchronous capability, an event may not be the right contract; consider an API or port.
 
-## 7. Phát hiện các dấu hiệu rò rỉ internal
+## 7. Detect Signs of Internal Leakage
 
-Các trường hợp sau cần được đánh dấu trong design review:
+The following cases should be flagged during a design review:
 
-| Dấu hiệu | Rủi ro | Hướng xử lý |
+| Sign | Risk | Remediation |
 |---|---|---|
-| Consumer import `*.internal.*` | Vượt package boundary | Chuyển sang API hoặc Named Interface |
-| API trả về JPA entity | Lộ persistence model | Chuyển đổi sang DTO nghiệp vụ |
-| Public method nhận internal command | Consumer phải biết kiểu triển khai | Đưa command hợp đồng vào API công khai |
-| Named Interface chứa repository hoặc adapter | Công khai chi tiết triển khai | Tách contract khỏi implementation |
-| Named Interface tên `common` chứa nhiều loại hợp đồng không liên quan | Bề mặt API quá rộng, khó quản lý | Tách theo mục đích và consumer |
-| Allow-list cho phép cả mô-đun dù chỉ cần một interface | Consumer được cấp quyền rộng hơn nhu cầu | Dùng `module::namedInterface` |
-| Hai mô-đun công khai kiểu phụ thuộc lẫn nhau | Nguy cơ chu trình và coupling | Xem lại quyền sở hữu contract hoặc dùng event/port |
+| Consumer imports `*.internal.*` | Crosses package boundary | Switch to an API or Named Interface |
+| API returns JPA entity | Exposes persistence model | Convert to a business DTO |
+| Public method accepts internal command | Consumer must know implementation types | Move the contract command to the public API |
+| Named Interface contains repository or adapter | Exposes implementation details | Separate contract from implementation |
+| Named Interface named `common` holds unrelated contract types | API surface too broad, hard to manage | Split by purpose and consumer |
+| Allowlist permits the whole module when only one interface is needed | Consumer granted broader access than needed | Use `module::namedInterface` |
+| Two modules expose mutually dependent types | Risk of cycles and coupling | Re-examine contract ownership or use events/ports |
 
-Một kiểu nằm trong package `internal` vẫn có thể được khai báo `public` để các lớp trong ứng dụng truy cập theo Java. Điều đó không phải lý do để công khai package ấy. Nếu consumer đang dùng kiểu đó, hãy tìm hợp đồng nghiệp vụ tối thiểu mà consumer cần và đưa hợp đồng về đúng mô-đun sở hữu.
+A type inside an `internal` package can still be declared `public` so classes within the application can access it in Java. That is no reason to expose that package. If a consumer is using that type, identify the minimal business contract the consumer needs and move that contract to the owning module.
 
-## 8. Kiểm chứng design review bằng ApplicationModules
+## 8. Verify the Design Review with ApplicationModules
 
-Sau khi review package và dependency, dùng `ApplicationModules` để kiểm tra mô hình thực tế:
+After reviewing packages and dependencies, use `ApplicationModules` to verify the actual model:
 
 ```java
 package com.acme.shop;
@@ -279,51 +279,51 @@ class ModularityTests {
 }
 ```
 
-`modules.forEach(System.out::println)` giúp reviewer quan sát mô-đun, base package, bean và visibility được phát hiện. `verify()` kiểm tra các quy tắc cốt lõi như dependency cycle, truy cập API và `allowedDependencies`.
+`modules.forEach(System.out::println)` lets reviewers inspect detected modules, base packages, beans, and visibility. `verify()` checks core rules such as dependency cycles, API access, and `allowedDependencies`.
 
-Nếu verification thất bại, hãy đọc module nguồn, module đích và package/type liên quan. Một lỗi package access thường chỉ ra consumer đang dùng internal package; lỗi dependency allow-list chỉ ra quan hệ chưa được khai báo; lỗi cycle yêu cầu review toàn bộ đường đi dependency.
+If verification fails, read the source module, target module, and the involved package/type. A package access error usually indicates a consumer is using an internal package; a dependency allowlist error indicates an undeclared relationship; a cycle error requires reviewing the entire dependency path.
 
-Verification không đánh giá thay con người chất lượng nghiệp vụ của API. Test có thể pass trong khi API vẫn quá rộng, DTO lộ dữ liệu không cần thiết hoặc tên Named Interface khó hiểu. Vì vậy, cần kết hợp kiểm tra tự động với review hợp đồng và consumer.
+Verification does not replace human judgment on the business quality of an API. Tests can pass while an API remains too broad, a DTO exposes unnecessary fields, or a Named Interface name is unclear. Therefore, combine automated checks with contract and consumer reviews.
 
-## 9. Checklist cho reviewer
+## 9. Reviewer Checklist
 
-Sử dụng checklist sau trong một buổi design review:
+Use the following checklist in a design review session:
 
-| Hạng mục | Câu hỏi | Kết quả cần ghi |
+| Item | Question | Output to Record |
 |---|---|---|
-| Module ownership | Mỗi API và event contract có mô-đun sở hữu rõ ràng không? | Tên mô-đun sở hữu |
-| Default API | Package gốc có chứa đúng các kiểu cần công khai không? | Danh sách public types |
-| Internal packages | Repository, entity, adapter và helper có được giữ nội bộ không? | Các package cần đóng |
-| API signatures | Return type, parameter, generic và exception có lộ internal type không? | Chữ ký cần sửa |
-| Named Interfaces | Mỗi interface có mục đích và consumer cụ thể không? | Tên interface và consumer |
-| Allowed dependencies | Allow-list có giới hạn đúng module/interface cần dùng không? | Dependency được chấp thuận |
-| Event contracts | Event type có ổn định, đủ dữ liệu và thuộc đúng publisher không? | Event owner và listener |
-| Dependency direction | Các cạnh có đi theo hướng hợp lý và không tạo chu trình không? | Module graph đã review |
-| Automated verification | `ApplicationModules.verify()` có chạy trong CI không? | Kết quả verification |
-| Migration impact | Có consumer cũ cần chuyển khỏi internal API không? | Owner và kế hoạch di chuyển |
+| Module ownership | Does every API and event contract have a clear owning module? | Owning module name |
+| Default API | Does the root package contain only types that should be public? | List of public types |
+| Internal packages | Are repositories, entities, adapters, and helpers kept internal? | Packages to close |
+| API signatures | Do return types, parameters, generics, and exceptions leak internal types? | Signatures to fix |
+| Named Interfaces | Does each interface have a specific purpose and consumer? | Interface name and consumers |
+| Allowed dependencies | Does the allowlist restrict strictly to needed modules/interfaces? | Approved dependencies |
+| Event contracts | Are event types stable, self-contained, and owned by the publisher? | Event owner and listeners |
+| Dependency direction | Do edges flow logically without forming cycles? | Reviewed module graph |
+| Automated verification | Does `ApplicationModules.verify()` run in CI? | Verification result |
+| Migration impact | Are there legacy consumers that need to move off internal APIs? | Owner and migration plan |
 
-## 10. Ghi kết quả review và quyết định
+## 10. Record Review Findings and Decisions
 
-Mỗi phát hiện nên có vị trí cụ thể, mức độ ảnh hưởng và hành động tiếp theo. Có thể ghi kết quả theo mẫu:
+Each finding should include a specific location, severity level, and next action. You can record findings using this template:
 
-| Finding | Mức độ | Bằng chứng | Quyết định |
+| Finding | Severity | Evidence | Decision |
 |---|---|---|---|
-| `shipping` import `orders.internal.OrderEntity` | Blocker | Import và kiểu trả về trong `ShippingService` | Thay bằng `orders::api.OrderSummary` |
-| `orders` phụ thuộc toàn bộ `inventory` nhưng chỉ dùng stock contract | Improvement | `package-info.java` cho phép `inventory` | Tách `inventory::api` và thu hẹp allow-list |
-| `inventory` lắng nghe `OrderCompleted` | Accepted | Listener chỉ tham chiếu `orders::events` | Giữ dependency một chiều `inventory → orders::events` |
-| `customers` công khai DTO có field persistence-only | Change required | `CustomerDetails` chứa cột nội bộ | Tạo DTO chỉ gồm dữ liệu consumer cần |
+| `shipping` imports `orders.internal.OrderEntity` | Blocker | Import and return type in `ShippingService` | Replace with `orders::api.OrderSummary` |
+| `orders` depends on all of `inventory` but only uses stock contract | Improvement | `package-info.java` permits `inventory` | Split `inventory::api` and narrow allowlist |
+| `inventory` listens to `OrderCompleted` | Accepted | Listener only references `orders::events` | Keep one-way dependency `inventory → orders::events` |
+| `customers` exposes DTO with persistence-only fields | Change required | `CustomerDetails` contains internal columns | Create DTO containing only data consumers need |
 
-Phân loại có thể dùng ba mức:
+Classification can use three levels:
 
-- **Blocker:** vi phạm boundary, lộ internal type hoặc dependency cycle cần sửa trước khi chấp nhận thiết kế.
-- **Change required:** API hoặc Named Interface chưa rõ mục đích, cần chỉnh trước khi merge hoặc hoàn tất review.
-- **Accepted:** dependency có chủ đích, contract rõ ràng và verification xác nhận hợp lệ.
+- **Blocker:** boundary violation, internal type leakage, or dependency cycle that must be fixed before accepting the design.
+- **Change required:** unclear purpose for an API or Named Interface that needs adjustment before merging or completing the review.
+- **Accepted:** intentional dependency with a clear contract confirmed valid by verification.
 
-Không đánh dấu một finding là accepted chỉ vì `ApplicationModules.verify()` pass. Reviewer vẫn phải xác nhận consumer cần đúng hợp đồng đó và package được công khai ở phạm vi tối thiểu.
+Do not mark a finding as accepted just because `ApplicationModules.verify()` passes. Reviewers must still confirm that the consumer needs that exact contract and that packages are exposed at minimal scope.
 
-## 11. Bài tập design review
+## 11. Design Review Exercise
 
-Xét thiết kế sau:
+Consider the following design:
 
 ```text
 orders
@@ -338,44 +338,44 @@ shipping
   └── ShippingService
 ```
 
-Các quan hệ được ghi nhận:
+Recorded relationships:
 
-1. `orders` gọi `inventory.api.StockAvailability`.
-2. `shipping` import `orders.internal.OrderEntity`.
-3. `inventory` lắng nghe `orders.events.OrderCompleted`.
-4. `orders` khai báo `allowedDependencies = "inventory"` dù chỉ dùng `inventory::api`.
+1. `orders` calls `inventory.api.StockAvailability`.
+2. `shipping` imports `orders.internal.OrderEntity`.
+3. `inventory` listens to `orders.events.OrderCompleted`.
+4. `orders` declares `allowedDependencies = "inventory"` even though it only uses `inventory::api`.
 
-Hãy review từng quan hệ:
+Review each relationship:
 
-| Quan hệ | Đánh giá | Hành động đề xuất |
+| Relationship | Evaluation | Proposed Action |
 |---|---|---|
-| `orders` dùng `inventory::api` | Hợp lệ nếu package đã được đánh dấu Named Interface | Giữ API và thu hẹp allow-list về `inventory::api` |
-| `shipping` dùng `orders.internal.OrderEntity` | Vi phạm boundary | Tạo DTO/API công khai trong `orders` và chuyển consumer |
-| `inventory` nghe `orders::events` | Hợp lệ nếu event package được công khai và payload ổn định | Giữ dependency một chiều từ listener tới event owner |
-| `orders` cho phép toàn bộ `inventory` | Rộng hơn nhu cầu hiện tại | Chuyển allow-list sang named interface cần thiết |
+| `orders` uses `inventory::api` | Valid if the package is annotated as a Named Interface | Keep API and narrow allowlist to `inventory::api` |
+| `shipping` uses `orders.internal.OrderEntity` | Boundary violation | Create public DTO/API in `orders` and migrate consumer |
+| `inventory` listens to `orders::events` | Valid if event package is exposed and payload is stable | Keep one-way dependency from listener to event owner |
+| `orders` allows all of `inventory` | Broader than currently needed | Switch allowlist to the required named interface |
 
-Sau đó thực hiện các bước:
+Then carry out these steps:
 
-1. Viết hoặc cập nhật `package-info.java` để đánh dấu `inventory.api` và `orders.events` bằng `@NamedInterface`.
-2. Thay `OrderEntity` trong hợp đồng của `shipping` bằng DTO công khai thuộc `orders`.
-3. Thu hẹp `allowedDependencies` của `orders` và `inventory` theo các named interface thực sự được dùng.
-4. In module model và chạy `ApplicationModules.verify()`.
-5. Ghi lại các finding còn lại, owner xử lý và điều kiện để review được chấp nhận.
+1. Write or update `package-info.java` to annotate `inventory.api` and `orders.events` with `@NamedInterface`.
+2. Replace `OrderEntity` in `shipping`'s contract with a public DTO belonging to `orders`.
+3. Narrow `allowedDependencies` of `orders` and `inventory` to the named interfaces actually used.
+4. Print the module model and run `ApplicationModules.verify()`.
+5. Record remaining findings, assigned owners, and criteria for review acceptance.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-| Câu hỏi | Câu trả lời cần đạt |
+| Question | Expected Answer |
 |---|---|
-| Một lớp `public` trong package `internal` có tự trở thành API không? | Không. Visibility theo mô hình mô-đun phụ thuộc package và khai báo Named Interface. |
-| Khi nào package gốc là đủ? | Khi mô-đun có một bề mặt API nhỏ, rõ ràng và không cần phân nhóm hợp đồng riêng. |
-| Khi nào nên tạo Named Interface? | Khi có một nhóm hợp đồng có mục đích và consumer rõ ràng cần được công khai riêng. |
-| `inventory::api` biểu diễn điều gì? | Named Interface `api` của mô-đun `inventory`. |
-| Vì sao API không nên trả về JPA entity nội bộ? | Nó làm consumer phụ thuộc vào persistence detail và cản trở refactor. |
-| `verify()` có thay thế design review không? | Không. Nó kiểm tra quy tắc tự động, còn reviewer đánh giá ý nghĩa và phạm vi hợp đồng. |
+| Does a `public` class in an `internal` package automatically become an API? | No. Visibility in the module model depends on packages and Named Interface declarations. |
+| When is the root package sufficient? | When the module has a small, clear API surface and does not need separate contract groups. |
+| When should you create a Named Interface? | When there is a contract group with a clear purpose and specific consumers that needs to be exposed separately. |
+| What does `inventory::api` represent? | The Named Interface `api` of the `inventory` module. |
+| Why should APIs not return internal JPA entities? | It couples consumers to persistence details and hinders refactoring. |
+| Does `verify()` replace a design review? | No. It checks automated rules, while reviewers evaluate contract semantics and scope. |
 
-Sau bài học, bạn cần có thể phân loại package, nhận diện internal leakage, quyết định khi nào dùng Named Interface, review allow-list và ghi kết quả review có bằng chứng. Mục tiêu là để mỗi dependency giữa các mô-đun đều đi qua một hợp đồng có chủ sở hữu, phạm vi và lý do rõ ràng.
+After this lesson, you should be able to classify packages, detect internal leakage, decide when to use Named Interfaces, review allowlists, and document evidence-based review findings. The goal is for every inter-module dependency to pass through a contract with a clear owner, scope, and rationale.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

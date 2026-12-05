@@ -1,84 +1,84 @@
-# Chạy đồng thời công cụ độc lập khi kiến trúc cho phép
+# Running Independent Tools Concurrently When Architecture Allows
 
-Khi tích hợp Spring AI Tool Calling, một yêu cầu người dùng có thể cần nhiều nguồn dữ liệu: xem trạng thái đơn hàng, tra vận đơn, đọc tồn kho hoặc đối chiếu khuyến mại. Nếu các lời gọi **độc lập về dữ liệu, quyền truy cập và side effect**, chạy chúng đồng thời có thể giảm thời gian chờ. Nhưng bật tùy chọn “parallel tool calls” của provider không có nghĩa ứng dụng đã thực thi các `ToolCallback` bằng nhiều luồng. Việc tối ưu phải đặt đúng tầng: **mô hình có thể đề xuất nhiều tool; ứng dụng quyết định lịch chạy, giới hạn đồng thời, kiểm tra quyền và cách ghép kết quả**.
+When integrating Spring AI Tool Calling, a user request may require multiple data sources: checking order status, looking up a shipment, reading inventory, or verifying promotions. When calls are **independent in data, access permissions, and side effects**, running them concurrently can reduce wait time. However, enabling a provider's "parallel tool calls" option does not mean the application already executes `ToolCallback` instances across multiple threads. Optimization must sit at the right layer: **the model can propose multiple tools; the application decides execution scheduling, concurrency limits, permission checks, and result assembly**.
 
-Bài học thuộc chương **Hiệu năng và chi phí** của mô-đun `SPRING_AI_TOOL_CALLING`. Trọng tâm là phối hợp `@Tool`/`ToolCallback`, `ToolContext`, model/tool loop, giới hạn tài nguyên và quan sát để giảm latency mà không tăng quá nhiều chi phí hoặc làm sai kết quả nghiệp vụ. Tất cả ví dụ đều cần được đối chiếu với phiên bản Spring AI và provider thực tế trước khi đưa vào production.
+This lesson belongs to the **Performance and Cost** chapter of the `SPRING_AI_TOOL_CALLING` module. The focus is coordinating `@Tool`/`ToolCallback`, `ToolContext`, the model/tool loop, resource limits, and observability to cut latency without inflating costs or corrupting business outcomes. Every example must be verified against your actual Spring AI and provider versions before production rollout.
 
-## 1. Phân biệt ba kiểu “đồng thời”
+## 1. Distinguishing Three Types of "Concurrency"
 
-| Khái niệm | Ai quyết định? | Ý nghĩa | Có bảo đảm callback chạy song song? |
+| Concept | Who decides? | Meaning | Guaranteed parallel callback execution? |
 | --- | --- | --- | --- |
-| **Model trả nhiều tool calls trong một reply** | Mô hình và tùy chọn của provider | Một lần gọi mô hình có thể đề xuất nhiều công cụ | **Không** |
-| **Nhiều callback thực thi đồng thời** | Ứng dụng, `ToolCallingManager` hoặc custom scheduler | Nhiều tác vụ I/O chạy chồng thời gian | Chỉ khi executor thực sự triển khai |
-| **Nhiều user turns/requests cùng lúc** | Web server và hệ thống thực thi | Nhiều người dùng gọi ChatClient song song | Không đồng nghĩa tool calls của *cùng một reply* song song |
+| **Model returns multiple tool calls in one reply** | Model and provider options | One model invocation can propose multiple tools | **No** |
+| **Multiple callbacks execute concurrently** | Application, `ToolCallingManager`, or custom scheduler | Multiple I/O tasks overlap in time | Only when an executor actually implements it |
+| **Multiple user turns/requests at once** | Web server and execution runtime | Multiple users call `ChatClient` concurrently | Does not mean tool calls *within the same reply* run in parallel |
 
-Ví dụ OpenAI provider có option `parallel-tool-calls` (tùy phiên bản thường ánh xạ sang `OpenAiChatOptions.parallelToolCalls(true)`). Tùy chọn này chủ yếu cho phép **mô hình đề xuất nhiều tool call trong một phản hồi**. Nó không phải switch biến vòng Java của `DefaultToolCallingManager` thành một executor song song.
+For instance, the OpenAI provider has a `parallel-tool-calls` option (depending on version, usually mapped to `OpenAiChatOptions.parallelToolCalls(true)`). This option primarily allows **the model to propose multiple tool calls in a single response**. It is not a switch that turns `DefaultToolCallingManager`'s Java loop into a parallel executor.
 
-Theo mã triển khai `DefaultToolCallingManager` được đối chiếu ở dòng Spring AI 2.1/main, nhiều tool call trong `AssistantMessage` được duyệt theo vòng `for` và callback được gọi trực tiếp từng cái. Đã có issue đề xuất hỗ trợ chạy song song ở manager; vì vậy **không được hứa Spring AI mặc định chạy song song chỉ vì model trả nhiều call**. Nếu phiên bản tương lai thêm executor/mode thực thi, hãy kiểm tra source/API của đúng dependency và test chứng minh có overlap.
+Based on `DefaultToolCallingManager` checked in Spring AI 2.1/main, multiple tool calls in an `AssistantMessage` are iterated in a `for` loop and each callback is invoked sequentially. An issue has been filed proposing parallel execution support in the manager; therefore, **never promise that Spring AI runs callbacks in parallel by default just because the model returns multiple calls**. If a future release adds an executor/execution mode, inspect the source/API of that exact dependency and write a test proving overlap.
 
-## 2. Khi nào nên cho hai tool chạy cùng lúc?
+## 2. When Should Two Tools Run at the Same Time?
 
-Hai tác vụ chỉ được xem là độc lập nếu đồng thời đáp ứng:
+Two tasks are considered independent only if all of the following hold:
 
-1. **Không có phụ thuộc dữ liệu**: đầu vào của tool B không lấy từ kết quả của tool A.
-2. **Không có quan hệ thứ tự nghiệp vụ**: A không bắt buộc phải commit trước B.
-3. **Không tranh chấp tài nguyên gây thay đổi semantics**: không cùng sửa record, inventory hoặc hạn mức không đồng bộ.
-4. **Caller có quyền với từng thao tác**: cùng một `ToolContext` không có nghĩa tất cả action đều được phép.
-5. **Có budget tổng**: concurrency, timeout, rate limit, token/tool-call quota và chi phí được kiểm soát.
-6. **Có cách ghép kết quả và lỗi rõ**: mỗi kết quả gắn đúng lời gọi hoặc tài nguyên đã yêu cầu.
+1. **No data dependency**: tool B's input does not come from tool A's output.
+2. **No business ordering requirement**: A is not required to commit before B.
+3. **No resource contention altering semantics**: they do not mutate the same record, inventory, or quota without synchronization.
+4. **Caller has permission for each operation**: sharing one `ToolContext` does not mean every action is authorized.
+5. **Bounded by a shared budget**: concurrency, timeouts, rate limits, token/tool-call quotas, and costs are controlled.
+6. **Clear result and error mapping**: every result maps cleanly back to the requested call or resource.
 
-Ví dụ các tác vụ có thể chạy độc lập:
+Examples of tasks that can run independently:
 
-- Tra trạng thái đơn hàng đã được xác thực và tra vận đơn bằng `shipmentId` **đã có sẵn trước fan-out**.
-- Tra tồn kho ở ba kho độc lập để tổng hợp khả năng giao hàng.
-- Tải ba bản ghi thuộc cùng phạm vi tenant mà backend đã kiểm tra quyền.
-- Đọc thông tin khách hàng và quy tắc giá từ hai dịch vụ chỉ đọc mà không phụ thuộc output của nhau.
+- Looking up an already-authorized order status and looking up shipment tracking using a `shipmentId` **already known before fan-out**.
+- Querying inventory across three independent warehouses to summarize fulfillment availability.
+- Loading three records within the same tenant scope after backend permission verification.
+- Reading customer details and pricing rules from two read-only services that do not depend on each other's output.
 
-Ví dụ các tác vụ **không độc lập**:
+Examples of **non-independent** tasks:
 
-- `findOrder(orderNumber)` rồi mới lấy `shipmentId` từ kết quả để gọi `findShipment(shipmentId)`.
-- Trừ tồn kho rồi tạo đơn hàng: có thứ tự và transaction/saga.
-- Cấp quyền rồi xuất dữ liệu dựa trên quyền vừa cấp.
-- Hoàn tiền rồi gửi email xác nhận “đã hoàn tiền”.
-- Hai yêu cầu cập nhật cùng tài khoản hoặc cùng dòng version mà không có cơ chế concurrency control.
-- Tool phải chờ người dùng xác nhận trước khi side effect được thực hiện.
+- Calling `findOrder(orderNumber)` first to extract `shipmentId` before calling `findShipment(shipmentId)`.
+- Deducting inventory and then creating an order: requires ordering and a transaction/saga.
+- Granting a permission and then exporting data using that newly granted permission.
+- Issuing a refund and then sending a "refund completed" confirmation email.
+- Two requests updating the same account or versioned row without concurrency control.
+- A tool waiting for user confirmation before side effects can run.
 
-**Độc lập về kỹ thuật không đồng nghĩa độc lập về nghiệp vụ.** Hai HTTP endpoint khác nhau vẫn có thể dùng chung database hoặc quota phía backend.
+**Technical independence does not mean business independence.** Two distinct HTTP endpoints can still share the same database or backend quota.
 
-## 3. Nhìn bài toán như đồ thị phụ thuộc (DAG)
+## 3. Viewing the Problem as a Dependency Graph (DAG)
 
-Hãy biểu diễn mỗi tool/service step thành một nút và mỗi quan hệ “phải xong trước” thành một cạnh:
+Model each tool/service step as a node and each "must finish before" relationship as an edge:
 
 ~~~mermaid
 flowchart TD
-  U["User: Tình trạng đơn và giao hàng?"] --> A["Xác thực caller + tra metadata order"]
-  A --> B["Đọc OrderSummary"]
-  A --> C["Đọc ShipmentSummary"]
-  B --> D["Tổng hợp OrderOverview"]
+  U["User: Order and delivery status?"] --> A["Authenticate caller + read order metadata"]
+  A --> B["Read OrderSummary"]
+  A --> C["Read ShipmentSummary"]
+  B --> D["Aggregate OrderOverview"]
   C --> D
-  D --> M["Model tạo phản hồi"]
+  D --> M["Model generates response"]
 ~~~
 
-Trong sơ đồ, `B` và `C` có thể chạy đồng thời **sau khi A hoàn thành**. Không nên chạy `C` từ đầu nếu chưa có `shipmentId` hoặc chưa xác thực quyền đối với shipment. Một scheduler chỉ được fan-out các nút cùng cấp phụ thuộc; không chạy toàn bộ DAG cùng lúc.
+In this diagram, `B` and `C` can run concurrently **after A completes**. Do not launch `C` upfront if `shipmentId` is unknown or shipment permissions have not been checked yet. A scheduler may only fan out nodes at the same dependency level; never run the entire DAG at once.
 
-So sánh:
+Comparison:
 
 ~~~text
-Tuần tự:
+Sequential:
 A ──▶ B ──▶ C ──▶ D
        250ms 320ms
 
-Có fan-out sau A:
+With fan-out after A:
           ┌─ B: 250ms ─┐
 A ────────┤             ├──▶ D
           └─ C: 320ms ─┘
 ~~~
 
-Giả sử overhead khởi tạo/ghép nhỏ, đoạn B+C từ khoảng 570 ms giảm xuống gần 320 ms. **Tổng thời gian người dùng** còn có model round-trip, network, A, D và stream response nên không nhất thiết giảm cùng tỷ lệ.
+Assuming small spawn/join overhead, the B+C segment drops from roughly 570 ms to nearly 320 ms. **Total user-perceived latency** still includes model round-trips, network, A, D, and response streaming, so it does not necessarily shrink in the same proportion.
 
-## 4. Công thức ước tính lợi ích và những giới hạn
+## 4. Benefit Estimation Formula and Limits
 
-Với `n` công việc độc lập có thời gian `T1…Tn`:
+For `n` independent tasks taking times `T1…Tn`:
 
 \[
 T_{\text{serial}} \approx \sum_{i=1}^{n} T_i
@@ -88,34 +88,34 @@ T_{\text{serial}} \approx \sum_{i=1}^{n} T_i
 T_{\text{parallel}} \approx \max_i(T_i) + T_{\text{scheduler}} + T_{\text{contention}}
 \]
 
-Đây là xấp xỉ; phần gọi model trước/sau, transaction, serialization và rate limits cần cộng riêng. Trong thực tế:
+This is an approximation; preceding/following model calls, transactions, serialization, and rate limits add separately. In practice:
 
-- `T_parallel` bị chi phối bởi tool chậm nhất (“straggler”).
-- Càng nhiều fan-out, xác suất có ít nhất một dependency chậm/lỗi càng tăng.
-- Pool/connection lớn không đồng nghĩa throughput tăng vô hạn; database có thể bão hòa.
-- Chạy nhiều tool cùng lúc không tự làm giảm số lần gọi tool hoặc token.
-- Chạy nhanh hơn có thể giảm *latency* nhưng không giảm *giá provider* nếu prompt/model calls không đổi.
-- Nếu model cần nhiều vòng để phụ thuộc kết quả trước, không thể cắt vòng chỉ bằng Java executor.
+- `T_parallel` is dominated by the slowest tool ("straggler").
+- The wider the fan-out, the higher the probability that at least one dependency is slow or fails.
+- Larger pools/connections do not mean infinite throughput; the database can still saturate.
+- Running multiple tools simultaneously does not automatically reduce tool call counts or tokens.
+- Running faster may reduce *latency* without reducing *provider cost* if prompts and model calls remain unchanged.
+- If the model needs multiple rounds because of data dependencies, a Java executor alone cannot eliminate those rounds.
 
-Ví dụ ba HTTP requests lần lượt mất 180, 220 và 280 ms: chạy tuần tự tốn khoảng 680 ms; chạy đồng thời lý tưởng gần 280 ms, cộng overhead. Nhưng nếu dịch vụ đích chỉ cho 2 requests đồng thời, request thứ ba phải đợi và thời gian thực có thể lớn hơn.
+For example, three HTTP requests taking 180, 220, and 280 ms: sequentially they take around 680 ms; concurrently they ideally approach 280 ms plus overhead. Yet if the target service allows only 2 concurrent requests, the third request must wait and real latency will be higher.
 
-## 5. Lựa chọn tầng triển khai trước khi viết custom ToolCallingManager
+## 5. Choosing the Implementation Layer Before Writing a Custom `ToolCallingManager`
 
-Ưu tiên theo mức độ phức tạp:
+Order of preference by complexity:
 
-| Cách triển khai | Khi phù hợp | Đánh đổi |
+| Approach | When appropriate | Trade-off |
 | --- | --- | --- |
-| **Một `@Tool` tổng hợp, fan-out ở service** | Nhiều read-only dependencies biết trước, có cùng mục tiêu nghiệp vụ | Rõ policy, dễ test, ít sửa Spring AI internals |
-| **Batch API ở service đích** | Backend hỗ trợ truy vấn nhiều ID trong một request | Giảm overhead mạng, đôi khi tốt hơn concurrency |
-| **Application orchestration DAG** | Có nhiều bước phụ thuộc và checkpoint | Chủ động lịch chạy, cần quản lý state/history |
-| **Custom concurrent tool-call execution** | Cần giữ nhiều tool call *do model đề xuất trong cùng reply* và thực thi song song | Phải bảo toàn ToolCall IDs, confirmation, limits, errors, traces, order |
-| **Giữ mặc định tuần tự** | Side effect, dependencies, traffic ít hoặc chi phí kiểm soát quan trọng hơn latency | Đơn giản và dễ dự đoán nhất |
+| **One composite `@Tool`, fan-out in service** | Multiple known read-only dependencies serving one business goal | Clear policies, easy testing, minimal Spring AI customization |
+| **Batch API on target service** | Backend supports querying multiple IDs in one request | Cuts network overhead; sometimes better than concurrency |
+| **Application orchestration DAG** | Multiple dependent steps and checkpoints | Full schedule control; requires managing state/history |
+| **Custom concurrent tool-call execution** | Must keep multiple tool calls *proposed by model in one reply* and run them in parallel | Must preserve ToolCall IDs, confirmation, limits, errors, traces, ordering |
+| **Keep sequential default** | Side effects, dependencies, low traffic, or predictability matters more than latency | Simplest and most predictable |
 
-Nếu nghiệp vụ luôn cần hai nguồn độc lập để dựng một báo cáo, **tạo một tool nghiệp vụ rõ ngữ nghĩa** thường tốt hơn để model phải chọn hai tool kỹ thuật rồi dựa vào custom scheduler. Mô hình nhìn thấy một contract “getOrderOverview”; service quyết định gọi hai dependency song song khi an toàn.
+If a workflow always needs two independent sources to assemble one report, **creating one semantically clear business tool** is usually better than forcing the model to pick two technical tools and relying on a custom scheduler. The model sees a single `getOrderOverview` contract; the service decides to fetch both dependencies concurrently when safe.
 
-## 6. Ví dụ `@Tool` tổng hợp: fan-out sau bước kiểm tra quyền
+## 6. Composite `@Tool` Example: Fan-Out After Permission Check
 
-Ví dụ ứng dụng có sẵn hai service chỉ đọc: `OrderReadService` và `ShipmentReadService`. Backend tra một metadata record và xác thực quyền đầu tiên, lấy được cả `orderId` và `shipmentId`. Hai bước đọc sau đó không phụ thuộc kết quả lẫn nhau.
+Suppose the application has two read-only services: `OrderReadService` and `ShipmentReadService`. The backend reads a metadata record and verifies permissions first, obtaining both `orderId` and `shipmentId`. The two subsequent reads do not depend on each other's output.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -144,17 +144,17 @@ public class OrderOverviewTools {
     }
 
     @Tool(description = """
-            Xem tổng quan một đơn hàng và tình trạng giao hàng
-            trong phạm vi caller hiện tại. Chỉ đọc, không thay đổi dữ liệu.
+            View an overview of an order and its delivery status
+            within the current caller's scope. Read-only, makes no changes.
             """)
     public OrderOverview getOrderOverview(
-            @ToolParam(description = "Mã đơn hàng chính xác")
+            @ToolParam(description = "Exact order number")
             String orderNumber,
             ToolContext toolContext) {
 
         CallerContext caller = requireCaller(toolContext);
 
-        // Bước có thứ tự: xác thực caller và lấy IDs đã được cấp quyền.
+        // Ordered step: authenticate caller and retrieve authorized IDs.
         AuthorizedOrderRef ref =
                 accessService.requireVisibleOrder(caller, orderNumber);
 
@@ -169,7 +169,7 @@ public class OrderOverviewTools {
                 toolIoExecutor);
 
         try {
-            // Chỉ chờ hai công việc độc lập; giới hạn thời gian ở service.
+            // Wait only for the two independent tasks; enforce service timeout.
             CompletableFuture.allOf(orderFuture, shipmentFuture)
                     .orTimeout(2, TimeUnit.SECONDS)
                     .join();
@@ -180,19 +180,19 @@ public class OrderOverviewTools {
             orderFuture.cancel(true);
             shipmentFuture.cancel(true);
             throw new OrderOverviewUnavailableException(
-                    "Không thể tạo tổng quan đơn hàng.", ex);
+                    "Unable to build order overview.", ex);
         }
     }
 }
 ~~~
 
-`CallerContext`, `AuthorizedOrderRef`, `OrderOverview` và các service là kiểu do ứng dụng định nghĩa. `requireCaller` lấy danh tính tin cậy từ `ToolContext`; không lấy `tenantId` hoặc `isAdmin` từ model arguments. Ví dụ trên giả định order và shipment đều tồn tại: nếu đơn chưa có vận đơn, cần xử lý `shipmentId=null` bằng business policy thay vì gọi với `null`.
+`CallerContext`, `AuthorizedOrderRef`, `OrderOverview`, and the services are application-defined types. `requireCaller` extracts trusted identity from `ToolContext`; never take `tenantId` or `isAdmin` from model arguments. The example assumes both order and shipment exist: if an order has no shipment yet, handle `shipmentId=null` via business policy instead of calling with `null`.
 
-**Điểm quan trọng về timeout:** `CompletableFuture.orTimeout(...)` chỉ làm future chuyển sang trạng thái lỗi sau deadline; `cancel(true)` với các tác vụ `supplyAsync` **không bảo đảm** cắt được HTTP request hay giải phóng luồng ngay. Phải đặt timeout riêng ở HTTP client/DB và giới hạn deadline của toàn request; cancellation chỉ là tín hiệu best-effort. Nếu service dùng Reactor/non-blocking client, có thể dùng `Mono.zip(...)`/`timeout(...)`, nhưng phải kiểm tra cancellation của client và không gọi `block()` trên Netty event loop.
+**Important timeout caveat:** `CompletableFuture.orTimeout(...)` only completes the future exceptionally after the deadline; `cancel(true)` on `supplyAsync` tasks **does not guarantee** aborting the HTTP request or freeing the thread immediately. Configure dedicated timeouts on the HTTP client/DB and cap the full request deadline; cancellation is only a best-effort signal. If the service uses Reactor/non-blocking clients, `Mono.zip(...)`/`timeout(...)` can be used, provided client cancellation is verified and `block()` is never called on a Netty event loop.
 
-## 7. Thread pool riêng và backpressure
+## 7. Dedicated Thread Pool and Backpressure
 
-Dùng `ForkJoinPool.commonPool()` cho blocking HTTP/database calls có thể tranh tài nguyên với công việc khác. Với Spring Boot, nên có executor riêng cho các thao tác I/O này.
+Using `ForkJoinPool.commonPool()` for blocking HTTP/database calls can starve unrelated work. In Spring Boot, dedicate a separate executor for these I/O operations.
 
 ~~~java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -219,27 +219,27 @@ public class ToolIoConfiguration {
 }
 ~~~
 
-Các con số 4/8/32 chỉ là ví dụ. Không dùng `Executors.newFixedThreadPool(8)` với queue không giới hạn rồi coi đó là hệ thống đã có backpressure. Khi pool và queue đã đầy, scheduler nên trả `RESOURCE_BUSY`/429 hoặc fallback theo policy, không chờ vô hạn.
+The numbers 4/8/32 are only examples. Never use `Executors.newFixedThreadPool(8)` with an unbounded queue and assume the system has backpressure. When the pool and queue are full, the scheduler should return `RESOURCE_BUSY`/429 or fall back per policy rather than waiting indefinitely.
 
-Có **hai giới hạn khác nhau**:
+There are **two distinct limits**:
 
-- **Per-request fan-out:** tối đa bao nhiêu tool của một turn chạy đồng thời.
-- **Global/per-tenant concurrency:** tổng tải đồng thời trên toàn instance và từng dependency.
+- **Per-request fan-out:** maximum tools in one turn running concurrently.
+- **Global/per-tenant concurrency:** total concurrent load across the instance and per dependency.
 
-Pool trên chỉ giới hạn tác vụ của **một instance**; nếu có nhiều replica, tổng tải có thể tăng gấp số replica. Dùng bulkhead/semaphore ở tầng service, rate limit theo tenant, connection pool và quota của backend. Không đặt semaphore/bộ đếm permission trong biến local rồi giả định nó áp dụng cho cả cluster.
+The pool above caps tasks within **one instance**; with multiple replicas, total load scales by the replica count. Apply bulkheads/semaphores at the service layer, per-tenant rate limits, connection pools, and backend quotas. Never put a semaphore or permission counter in a local variable and assume it applies cluster-wide.
 
-## 8. ToolContext, thread-safety và propagation
+## 8. `ToolContext`, Thread Safety, and Propagation
 
-Khi gọi hai service trên hai thread:
+When invoking two services across two threads:
 
-- `ToolContext` là input của lời gọi, nhưng object trong map có thể mutable. Chỉ truyền DTO ngữ cảnh **bất biến**.
-- Không dùng shared `HashMap` hoặc mutable collector giữa tasks mà không đồng bộ.
-- `SecurityContextHolder`, MDC và tracing context có thể là thread-local; `CompletableFuture.supplyAsync` **không tự bảo đảm** mang chúng sang worker thread.
-- Truyền caller/tenant/request scope trực tiếp vào service methods và xác thực quyền tại service.
-- Nếu cần trace liên tục, dùng Micrometer Context Propagation hoặc task decorator được dự án cấu hình, rồi kiểm chứng span parent-child thực tế.
-- Không dùng lại `ToolContext` mutable giữa người dùng/tenant; mỗi request cần context riêng.
+- `ToolContext` is the call input, yet objects inside its map may be mutable. Pass only **immutable** context DTOs.
+- Never share a `HashMap` or mutable collector across tasks without synchronization.
+- `SecurityContextHolder`, MDC, and tracing contexts may be thread-local; `CompletableFuture.supplyAsync` **does not automatically guarantee** propagating them to worker threads.
+- Pass caller/tenant/request scope explicitly into service methods and verify permissions in the service.
+- If continuous tracing is needed, use Micrometer Context Propagation or project-configured task decorators, and verify parent-child spans in practice.
+- Never reuse a mutable `ToolContext` across users/tenants; each request needs its own context.
 
-Ví dụ DTO ngữ cảnh:
+Context DTO example:
 
 ~~~java
 public record CallerContext(
@@ -250,30 +250,30 @@ public record CallerContext(
 
 static CallerContext requireCaller(ToolContext context) {
     if (context == null || context.getContext() == null) {
-        throw new AccessDeniedException("Thiếu caller context.");
+        throw new AccessDeniedException("Missing caller context.");
     }
     Object caller = context.getContext().get("caller");
     if (caller instanceof CallerContext trusted) {
         return trusted;
     }
-    throw new AccessDeniedException("Thiếu caller context.");
+    throw new AccessDeniedException("Missing caller context.");
 }
 ~~~
 
-Việc model “biết” orderId không cấp quyền đọc shipmentId. `ShipmentReadService.readAuthorized(...)` phải kiểm tra đúng caller, tenant và ACL, kể cả khi bước `accessService.requireVisibleOrder(...)` đã kiểm tra sơ bộ trước fan-out.
+The model "knowing" an `orderId` grants no permission to read `shipmentId`. `ShipmentReadService.readAuthorized(...)` must verify caller, tenant, and ACLs, even when `accessService.requireVisibleOrder(...)` already performed an initial check prior to fan-out.
 
-## 9. Lỗi trong một nhánh: fail-fast hay kết quả một phần?
+## 9. Failure in One Branch: Fail-Fast or Partial Result?
 
-Một cặp HTTP reads độc lập có thể có ba kết quả: cả hai thành công, một nhánh lỗi, hoặc cả hai lỗi. Quy tắc xử lý phải dựa trên nghiệp vụ.
+A pair of independent HTTP reads has three outcomes: both succeed, one fails, or both fail. Handling rules must follow business semantics.
 
-| Hợp đồng | Khi một nhánh lỗi | Ví dụ |
+| Contract | When one branch fails | Example |
 | --- | --- | --- |
-| **All-or-nothing** | Toàn bộ tool trả lỗi chuẩn hóa | Tính tổng thanh toán cần đủ mọi khoản |
-| **Partial result** | Trả dữ liệu thành công + phần lỗi và cờ `partial=true` | Dashboard tổng hợp có thể chấp nhận thiếu vận đơn |
-| **Fallback** | Chuyển sang nguồn thay thế đã được cấp phép | Tra cứu kho phụ khi kho chính tạm unavailable |
-| **Queue/retry async** | Trả job ID và tiếp tục xử lý ở background | Đồng bộ nhiều kho lớn |
+| **All-or-nothing** | Whole tool returns a standardized error | Payment total requiring all line items |
+| **Partial result** | Returns successful data + failed section and `partial=true` flag | Summary dashboard tolerating missing shipment tracking |
+| **Fallback** | Switches to an authorized secondary source | Querying backup warehouse when primary is temporarily unavailable |
+| **Queue/retry async** | Returns a job ID and continues processing in the background | Syncing across many large warehouses |
 
-Ví dụ DTO rõ ràng:
+Clear DTO example:
 
 ~~~java
 public record SourceResult<T>(
@@ -290,17 +290,17 @@ public record OrderOverviewPartial(
 }
 ~~~
 
-Không trả “Thành công” nếu chỉ 1/2 nguồn hoàn tất mà nghiệp vụ cần cả hai. Cũng không để mô hình suy đoán shipment status khi shipment service lỗi. Trả `partial=true` và mô tả giới hạn dữ liệu hoặc yêu cầu retry có kiểm soát.
+Never report "Success" if only 1 of 2 sources completed when the business logic requires both. Nor should the model guess shipment status when the shipment service fails. Return `partial=true` and state the data limitation or trigger a controlled retry.
 
-### Vấn đề fail-fast với fan-out
+### The Fail-Fast Trap With Fan-Out
 
-`CompletableFuture.allOf(...)` hoàn thành khi tất cả future kết thúc; exception của một nhánh làm aggregate result thất bại nhưng các nhánh khác có thể đã và vẫn đang thực thi. Timeout ở parent không tự rollback/cancel side effects ở child. Nếu cần fail-fast thật, phải thiết kế cancellation và các client timeout/circuit breaker tương ứng; với thao tác ghi phải xử lý compensation.
+`CompletableFuture.allOf(...)` completes once all futures finish; an exception in one branch makes the aggregated result fail while sibling branches may already have executed or still be running. A parent timeout does not roll back or cancel child side effects. True fail-fast requires explicit cancellation plus per-client timeouts and circuit breakers; for writes, compensation is required.
 
-Với hai read-only tasks, có thể “collect all” và dùng kết quả một phần. Với side effect không thể hoàn tác, **không song song chỉ vì cần giảm latency**.
+With two read-only tasks, you can "collect all" and return partial results. With irreversible side effects, **never parallelize solely to shave latency**.
 
-## 10. Giữ kết quả đúng theo tool-call ID và thứ tự ban đầu
+## 10. Preserving Tool-Call IDs and Original Ordering
 
-Nếu mô hình đề xuất nhiều tool calls trong một reply, mỗi call có tên, arguments và thường có `id`. Ví dụ:
+If the model proposes multiple tool calls in a single reply, each call has a name, arguments, and usually an `id`. Example:
 
 ~~~json
 {
@@ -311,76 +311,76 @@ Nếu mô hình đề xuất nhiều tool calls trong một reply, mỗi call c�
 }
 ~~~
 
-Khi thực thi đồng thời, `getShipment` có thể hoàn thành trước `getOrder`. **Không xây tool responses theo thứ tự hoàn thành** rồi vô tình gán `call_A` cho dữ liệu của `call_B`. Mỗi result phải giữ `toolCallId`, tên tool và vị trí index gốc.
+When executed concurrently, `getShipment` may finish before `getOrder`. **Never build tool responses in completion order** and accidentally assign `call_A` to `call_B`'s payload. Every result must retain its `toolCallId`, tool name, and original index position.
 
-Nguyên tắc tập hợp:
+Assembly rules:
 
-1. Đánh index theo vị trí trong danh sách assistant tool calls ban đầu.
-2. Lưu kết quả cùng ID/ tên tool / outcome tương ứng.
-3. Chờ/thu thập các tác vụ được phép chạy theo policy.
-4. Sắp xếp lại theo index gốc trước khi tạo `ToolResponseMessage`.
-5. Giữ nguyên assistant message có tool calls và một message chứa responses khớp ID ở conversation history.
-6. Không đưa một raw result từ tool B vào entry của tool A chỉ vì nó đến sớm hơn.
+1. Index each call by its position in the original assistant tool-calls list.
+2. Store each result alongside its matching ID, tool name, and outcome.
+3. Wait for/collect tasks permitted to run by policy.
+4. Sort back to the original index before constructing `ToolResponseMessage`.
+5. Keep the assistant message containing tool calls and a response message matching every ID in conversation history.
+6. Never place raw output from tool B into tool A's slot just because it arrived earlier.
 
-Provider có thể yêu cầu ID hoặc có cơ chế thay thế khi thiếu ID; phải tuân thủ hợp đồng của provider/Spring AI đang dùng. Không sửa ID hoặc tự đổi tên callback trong lúc chạy.
+Providers may require IDs or have fallback handling when IDs are absent; obey the contract of your provider and Spring AI version. Never alter IDs or swap callback names at runtime.
 
-## 11. Tình huống cần tránh: hai tool gọi cùng bản ghi ghi dữ liệu
+## 11. Situation to Avoid: Two Tools Mutating the Same Record
 
-Ví dụ model đề xuất:
+Suppose the model proposes:
 
 ~~~text
 1. reserveInventory(orderId=42, item=A, qty=2)
 2. reserveInventory(orderId=42, item=A, qty=3)
 ~~~
 
-Nếu cả hai callback cùng kiểm tra “còn hàng” trước khi trừ kho, có thể oversell. Dù kết quả mô hình mong muốn là “đặt tổng 5”, hai request độc lập về JSON arguments nhưng **không độc lập về tài nguyên**.
+If both callbacks check "in stock" before deducting inventory, overselling can happen. Even though the model wants "reserve 5 total", the two requests are independent in JSON arguments yet **not independent in underlying resources**.
 
-Cần chọn một trong các hướng:
+Pick one of these designs:
 
-- Gộp thành một lệnh nghiệp vụ `reserveInventoryBatch` có transaction/invariant chung.
-- Dùng optimistic locking/version hoặc row lock ở database.
-- Dùng per-resource serial queue/actor để đảm bảo thứ tự.
-- Gửi lệnh đến inventory service hỗ trợ idempotency/atomic reservation.
-- Nếu không có cơ chế đảm bảo, giữ chạy tuần tự và vẫn kiểm tra race giữa **nhiều user turns**.
+- Consolidate into one business command `reserveInventoryBatch` with a single transaction/invariant.
+- Use optimistic locking/versioning or database row locks.
+- Use a per-resource serial queue/actor to enforce ordering.
+- Send commands to an inventory service supporting idempotency/atomic reservations.
+- Without safety guarantees, keep execution sequential and still guard against races across **multiple user turns**.
 
-**Đồng thời hóa các side effect không có cơ chế đồng bộ là đổi hiệu năng lấy sai dữ liệu.** Bài tối ưu này ưu tiên truy vấn độc lập/chỉ đọc hoặc thao tác ghi đã được chứng minh an toàn.
+**Parallelizing side effects without synchronization trades correctness for speed.** This optimization lesson prioritizes independent read-only queries or writes proven safe.
 
-## 12. Chính sách chọn chạy song song theo dependency và risk
+## 12. Parallelism Policy Based on Dependency and Risk
 
-Một scheduler có thể duy trì registry do ứng dụng quản lý:
+A scheduler can maintain an application-managed registry:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `toolName` | Khóa định danh callback |
-| `sideEffect` | READ_ONLY / IDEMPOTENT_WRITE / NON_IDEMPOTENT |
-| `resourceKey` | Tài nguyên hoặc lock key có thể bị tác động |
-| `requiresApproval` | Có gate xác nhận hay không |
-| `dependsOn` | Input cần kết quả từ bước nào |
-| `timeout` | Deadline riêng cho tool |
-| `bulkheadGroup` | Nhóm backend/connection quota |
-| `maxConcurrency` | Mức đồng thời an toàn cho dependency |
-| `retryPolicy` | Chỉ retry khi semantics cho phép |
-| `authorizationPolicy` | Quyền cần có trên action/resource |
+| `toolName` | Callback identifier key |
+| `sideEffect` | `READ_ONLY` / `IDEMPOTENT_WRITE` / `NON_IDEMPOTENT` |
+| `resourceKey` | Target resource or lock key that may be affected |
+| `requiresApproval` | Whether a confirmation gate applies |
+| `dependsOn` | Which step's output is needed as input |
+| `timeout` | Tool-specific deadline |
+| `bulkheadGroup` | Backend/connection quota group |
+| `maxConcurrency` | Safe concurrency level for the dependency |
+| `retryPolicy` | Retry only when semantics permit |
+| `authorizationPolicy` | Required permissions on action/resource |
 
-Mô hình có thể đề xuất tool list, nhưng **không được tự ghi `sideEffect=false`, `requiresApproval=false` hoặc `maxConcurrency=100` trong arguments để vượt policy**. Metadata quyết định được lấy từ catalog/server và resource state hiện hành.
+The model may propose a tool list, yet **must never override policy by writing `sideEffect=false`, `requiresApproval=false`, or `maxConcurrency=100` in arguments**. Policy metadata comes from the server catalog and current resource state.
 
-Một chính sách khởi đầu bảo thủ:
+A conservative starting policy:
 
-- Chỉ đưa các **read-only tool** không phụ thuộc dữ liệu vào nhóm concurrent mặc định.
-- Với write tool, chỉ cho phép concurrency khi business service công bố rõ cơ chế idempotency/locking.
-- Nếu có approval pending, tạm dừng toàn bộ batch theo cơ chế confirmation của phiên bản dùng, không “cho đọc chạy trước” nếu hợp đồng yêu cầu atomic pause.
-- Khi dữ liệu không đủ để chứng minh độc lập, fallback tuần tự hoặc hỏi thêm.
+- Admit only **read-only tools** with no data dependencies into the default concurrent pool.
+- For write tools, permit concurrency only when the business service explicitly guarantees idempotency/locking.
+- If approval is pending, pause the entire batch per your version's confirmation contract rather than "running reads early" if the contract requires an atomic pause.
+- When independence cannot be proven, fall back to sequential execution or ask for clarification.
 
 
-## 13. Muốn chạy song song nhiều tool call do model đề xuất thì sao?
+## 13. What If You Want to Run Multiple Model-Proposed Tool Calls in Parallel?
 
-Có hai trường hợp cần phân biệt:
+Distinguish two cases:
 
-**Trường hợp A — một tool nghiệp vụ fan-out bên trong:** `getOrderOverview` là một callback; implementation tự chạy hai HTTP reads đồng thời. `ToolCallingManager` nhìn thấy một tool response bình thường. Đây là cách minh họa ở mục 6, ít can thiệp vào internals Spring AI.
+**Case A — one business tool fanning out internally:** `getOrderOverview` is a single callback; its implementation runs two concurrent HTTP reads. `ToolCallingManager` sees one normal tool response. This is the pattern in Section 6, minimizing intrusion into Spring AI internals.
 
-**Trường hợp B — model trả hai hoặc nhiều tool calls trong cùng `AssistantMessage`:** muốn thực thi chúng đồng thời thì phải có **manager/scheduler thực sự hỗ trợ concurrency**. Trong bản triển khai `DefaultToolCallingManager` đã đối chiếu, `executeToolCalls(...)` chạy từng callback theo vòng lặp; gọi API này từ hai thread hoặc bật `parallel-tool-calls` ở provider không tự biến batch thành song song.
+**Case B — model returns two or more tool calls in the same `AssistantMessage`:** running them concurrently requires a **manager/scheduler that actually supports concurrency**. In the checked `DefaultToolCallingManager` implementation, `executeToolCalls(...)` loops over callbacks sequentially; calling this API from two threads or enabling `parallel-tool-calls` on the provider does not automatically parallelize the batch.
 
-Với Spring AI 2.x, để tự điều phối vòng tool call, có thể tắt auto tool loop ở từng request bằng:
+In Spring AI 2.x, to orchestrate the tool loop yourself, disable the automatic tool loop per request via:
 
 ~~~java
 ChatClientResponse rawResponse = chatClient.prompt()
@@ -391,13 +391,13 @@ ChatClientResponse rawResponse = chatClient.prompt()
         .chatClientResponse();
 ~~~
 
-Khi đó ứng dụng tự kiểm tra `rawResponse.chatResponse().hasToolCalls()`, phân loại call, thực thi và tạo message history cho round kế tiếp. Tài liệu Spring AI có ví dụ user-controlled execution với `ToolCallingManager.executeToolCalls(prompt, response)`; **ví dụ đó vẫn dùng manager mặc định nên không mặc nhiên là concurrent batch**.
+The application then inspects `rawResponse.chatResponse().hasToolCalls()`, classifies calls, executes them, and appends message history for the next round. Spring AI documentation shows user-controlled execution with `ToolCallingManager.executeToolCalls(prompt, response)`; **that example still uses the default manager, so it is not concurrent by default**.
 
-Nếu thay bằng custom scheduler, phải tự đảm nhận các chức năng mặc định: tool resolution chỉ trong scope, schema validation, `ToolContext`, logging/tracing, exception processing, call limits, confirmation, `returnDirect`, conversation history và kiểm soát duplicate side effect. Không copy mỗi đoạn `CompletableFuture.allOf(...)` rồi gọi là tương đương với `ToolCallingManager`.
+If replacing it with a custom scheduler, you must own all default responsibilities: scoped tool resolution, schema validation, `ToolContext`, logging/tracing, exception processing, call limits, confirmation, `returnDirect`, conversation history, and duplicate side-effect protection. Never drop in `CompletableFuture.allOf(...)` and claim equivalence with `ToolCallingManager`.
 
-## 14. Thuật toán lập lịch cho một batch độc lập
+## 14. Scheduling Algorithm for an Independent Batch
 
-Pseudocode ở dưới là **thiết kế ứng dụng**, không phải API dựng sẵn của Spring AI:
+The pseudocode below is an **application design**, not a built-in Spring AI API:
 
 ~~~text
 handleToolBatch(prompt, assistantMessage, caller):
@@ -416,7 +416,7 @@ handleToolBatch(prompt, assistantMessage, caller):
     groups = dependencyPlanner.buildWaves(planned)
     results = []
     for wave in groups:
-        // Chỉ chạy đồng thời các call được chứng minh độc lập.
+        // Run concurrently only calls proven independent.
         futures = submitBounded(wave, deadline, quota)
         waveResults = waitAndCollect(futures)
         results.addAll(waveResults)
@@ -425,20 +425,20 @@ handleToolBatch(prompt, assistantMessage, caller):
             stop scheduling next waves
             break
 
-    // Sort theo index tool call ban đầu, không theo completion time.
+    // Sort by original tool call index, not by completion time.
     orderedResponses = sortByOriginalIndex(results)
     return appendAssistantCallAndToolResponses(prompt, orderedResponses)
 ~~~
 
-Điểm khó không phải tạo futures, mà là chứng minh *wave nào thật sự độc lập*. Nếu mô hình không cung cấp được thông tin dependency hoặc tool catalog không mô tả semantics rõ, scheduler nên giữ tuần tự. Việc chia wave thường cần resource IDs, lock keys, side-effect classification và dữ liệu quyền lấy từ ứng dụng, không từ nội dung tự suy luận của mô hình.
+The hard part is not creating futures, but proving *which wave is genuinely independent*. If the model supplies no dependency info or the tool catalog lacks clear semantics, keep execution sequential. Splitting into waves generally requires resource IDs, lock keys, side-effect classification, and authorization data from the application—not from model speculation.
 
-Ở batch có một tool chờ xác nhận, Spring AI 2.1 Tool Call Confirmation **dừng toàn bộ reply trước khi thực thi**; custom scheduler phải giữ nguyên invariant đó. Không chạy các read-only tool trước khi hiển thị confirmation nếu pipeline đã cam kết “chưa tool nào của batch chạy trước quyết định”.
+When a batch contains a tool awaiting confirmation, Spring AI 2.1 Tool Call Confirmation **pauses the entire reply before execution**; a custom scheduler must uphold that invariant. Do not run read-only tools before showing confirmation if the pipeline guarantees "no tool in the batch runs before approval".
 
-## 15. Trả tool responses đúng format để model hiểu
+## 15. Returning Tool Responses in the Right Format for the Model
 
-Spring AI dùng `ToolResponseMessage` để gửi kết quả callback về mô hình. Về nguyên tắc, mỗi `ToolResponseMessage.ToolResponse` phải khớp đúng tool-call ID và tool name.
+Spring AI uses `ToolResponseMessage` to send callback outputs back to the model. As a rule, every `ToolResponseMessage.ToolResponse` must match the exact tool-call ID and tool name.
 
-Ví dụ phác thảo **chỉ cho bước tập hợp** sau khi custom executor đã hoàn tất và kiểm tra quyền:
+Sketch **solely for the assembly step** after a custom executor has finished and checked permissions:
 
 ~~~java
 public record IndexedToolResult(
@@ -463,26 +463,26 @@ ToolResponseMessage responseMessage =
                 .build();
 ~~~
 
-`indexedResults` là danh sách đã được custom scheduler tạo ra. Code này **không** thay thế phần thực thi/callback policy của manager. Cần ghép vào lịch sử đầy đủ theo thứ tự:
+`indexedResults` is the list produced by your custom scheduler. This code **does not** replace the manager's execution/callback policies. Append it into the full history in order:
 
 ~~~text
 UserMessage
 AssistantMessage(toolCalls: [call_A, call_B, ...])
 ToolResponseMessage(responses: [result_A, result_B, ...])
-AssistantMessage(final response hoặc tool calls tiếp)
+AssistantMessage(final response or next tool calls)
 ~~~
 
-Không tự tạo một lời gọi model mới với tool responses nhưng bỏ qua assistant message chứa tool calls: provider có thể báo lỗi vì kết quả không có lời gọi tương ứng. Trường hợp bị từ chối trước execution cần tool response lỗi/decision theo cơ chế được hỗ trợ, không tạo response “thành công giả”.
+Never issue a new model call with tool responses while omitting the assistant message containing the tool calls: providers may reject orphaned responses. When a call is denied before execution, emit an error/decision tool response per the supported contract rather than fabricating a "fake success" response.
 
-## 16. `returnDirect`, confirmation và giới hạn call trong batch
+## 16. `returnDirect`, Confirmation, and Call Limits in a Batch
 
-Có ba rule cần giữ khi custom hóa:
+Three rules to preserve when customizing:
 
-**`returnDirect`:** nếu reply chứa nhiều tool calls, Spring AI `ToolCallingAdvisor` chỉ trả trực tiếp tool results mà không gọi lại model khi **mọi tool thực thi trong batch đều yêu cầu return-direct** (và không có call bị từ chối). Một call `returnDirect=true` nằm cạnh call thường không làm cho toàn reply đột ngột kết thúc. Custom scheduler cần giữ semantics này.
+**`returnDirect`:** if a reply contains multiple tool calls, Spring AI's `ToolCallingAdvisor` returns tool results directly without calling the model again only when **all executed tools in the batch request return-direct** (and none were denied). One `returnDirect=true` call alongside a normal call must not abruptly terminate the whole reply. Custom schedulers must preserve this semantics.
 
-**Approval:** `@Tool(requiresConfirmation=true)` từ Spring AI 2.1 là policy về việc **chưa chạy**, không phải policy về concurrency. Nếu một call cần confirmation, manager có thể pause toàn bộ reply. Custom scheduler không được “tối ưu” bằng cách chạy các nhánh khác trước và chỉ chờ nhánh ghi.
+**Approval:** `@Tool(requiresConfirmation=true)` in Spring AI 2.1 is a policy about **not executing yet**, not a concurrency policy. If one call requires confirmation, the manager may pause the entire reply. A custom scheduler must not "optimize" by executing other branches early while waiting on the write branch.
 
-**Limits:** giới hạn số tool calls theo tool/tổng trong một turn phải áp dụng **trước khi dispatch wave**, đồng thời đếm cả những call trùng tên trong cùng batch. Với Spring AI 2.1, có thể cấu hình manager:
+**Limits:** per-tool and total tool call limits in a turn must be enforced **before dispatching a wave**, counting duplicate tool names within the same batch as well. In Spring AI 2.1, the manager can be configured via:
 
 ~~~java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -492,13 +492,13 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ~~~
 
-Ví dụ này cấu hình giới hạn cho manager mặc định, **không** tự kích hoạt concurrent execution. Nếu ứng dụng tự viết scheduler, phải tự enforcement tương đương hoặc dùng các thành phần được framework hỗ trợ khi có. Không tăng vô hạn `maxTotalToolCalls` chỉ để loại bỏ lỗi; một batch fan-out lớn có thể vượt quota downstream hoặc chi phí API.
+This example configures limits on the default manager; it **does not** enable concurrent execution. If writing a custom scheduler, enforce equivalent checks or use framework-supported components where available. Never raise `maxTotalToolCalls` indiscriminately just to silence errors; a huge fan-out batch can blow downstream quotas or API budgets.
 
-## 17. Deadline: phân bổ thời gian của cả request
+## 17. Deadlines: Allocating Time Across the Entire Request
 
-Một lỗi thường gặp là đặt `timeout=2s` cho từng tool nhưng cho phép model retry nhiều vòng không hạn định. Nếu caller chỉ chờ tối đa 5 giây, mỗi nhánh cần dùng **deadline còn lại**, không khởi tạo một timeout mới nguyên vẹn ở mỗi bước.
+A common mistake is setting `timeout=2s` per tool while allowing unlimited model retry rounds. If the caller waits at most 5 seconds, every branch must consume the **remaining deadline**, never start a fresh full timeout at each step.
 
-Ví dụ phân bổ:
+Allocation example:
 
 ~~~text
 User request deadline: 5.0s
@@ -510,55 +510,55 @@ User request deadline: 5.0s
   Total:               5.0s
 ~~~
 
-Đây là một budget minh họa, không phải cấu hình mặc định. Khi mô hình/phía backend đã tiêu nhiều thời gian hơn dự tính, phải kiểm tra `remainingDeadline` trước khi fan-out tiếp; nếu còn quá ít, trả lỗi/partial/queued theo hợp đồng, không bắt đầu tác vụ biết chắc quá hạn.
+This is an illustrative budget, not a default setting. When the model or backend takes longer than planned, check `remainingDeadline` before fanning out further; if too little remains, return an error/partial/queued response per contract instead of starting work doomed to time out.
 
-Phân biệt:
+Distinguish:
 
-- **Connect timeout:** giới hạn thiết lập kết nối.
-- **Read/response timeout:** chặn dependency treo.
-- **Batch deadline:** giới hạn toàn bộ nhóm concurrently executing.
-- **Model/tool loop deadline:** giới hạn cả lượt hội thoại.
-- **Job deadline:** cho tác vụ chạy nền nếu đã chuyển sang asynchronous workflow.
+- **Connect timeout:** bounds connection establishment.
+- **Read/response timeout:** stops hung dependencies.
+- **Batch deadline:** bounds the entire concurrently executing group.
+- **Model/tool loop deadline:** bounds the full conversation turn.
+- **Job deadline:** for background work once switched to an asynchronous workflow.
 
-Hủy một `CompletableFuture` không bảo đảm cắt side effect đã commit. Với thao tác ghi, timeout phải dẫn tới trạng thái “chưa rõ” để đối soát, không tự retry ngay.
+Canceling a `CompletableFuture` does not guarantee aborting a committed side effect. For writes, a timeout must yield an "unknown" state for reconciliation rather than an immediate retry.
 
-## 18. Backpressure và bảo vệ từng backend
+## 18. Backpressure and Protecting Each Backend
 
-Giả sử một request fan-out ba service calls và 100 requests được gửi cùng lúc: tối đa có thể xuất hiện 300 calls tới dependencies. Điều đó có thể làm backend sập dù p95 latency đơn lẻ trước đây rất tốt.
+Suppose one request fans out three service calls and 100 requests arrive simultaneously: up to 300 dependency calls can fire at once. That can overwhelm a backend even if its isolated p95 latency looked great.
 
-Các lớp giới hạn cần phối hợp:
+Limit layers to combine:
 
-| Lớp | Ví dụ | Tác dụng |
+| Layer | Example | Effect |
 | --- | --- | --- |
-| Per-turn fan-out | Tối đa 2–3 tool reads song song | Không để một prompt bùng nổ |
-| Executor queue | Bounded thread + queue | Tránh tăng bộ nhớ vô hạn |
-| Bulkhead theo dependency | `inventory-read` tối đa 20 inflight | Không làm quá tải một service |
-| Tenant/user quota | Max requests/tokens/tool calls | Công bằng và hạn chế lạm dụng |
-| DB connection pool | HikariCP max pool size | Khống chế kết nối, nhưng không thay circuit breaker |
-| Client retry policy | Backoff + jitter + số lần tối đa | Không nhân tải khi backend lỗi |
-| Circuit breaker | Tạm ngừng gọi backend đang suy giảm | Tránh cascading failure |
+| Per-turn fan-out | Max 2–3 concurrent tool reads | Prevents a single prompt from exploding |
+| Executor queue | Bounded threads + queue | Prevents unbounded memory growth |
+| Per-dependency bulkhead | `inventory-read` max 20 in-flight | Protects individual services from overload |
+| Tenant/user quota | Max requests/tokens/tool calls | Fairness and abuse prevention |
+| DB connection pool | HikariCP max pool size | Caps connections, though not a circuit breaker |
+| Client retry policy | Backoff + jitter + max attempts | Avoids multiplying load during backend errors |
+| Circuit breaker | Temporarily pauses calls to degraded backends | Prevents cascading failures |
 
-Khi worker pool từ chối task do đầy, không chuyển sang chạy trực tiếp trên model/event-loop thread trừ khi đó là một quyết định có kiểm soát và an toàn; cách “CallerRuns” có thể làm nghẽn thread cần phục vụ nhiều request. Một policy rõ hơn là trả lỗi tạm thời `RESOURCE_BUSY` hoặc tiếp nhận job trong queue bền vững.
+When the worker pool rejects a task because it is full, do not fall back to running directly on the model/event-loop thread unless that is a deliberate, safe choice; `CallerRuns` can stall threads serving many requests. A cleaner policy is returning a transient `RESOURCE_BUSY` error or enqueuing into a durable queue.
 
-Không dùng một semaphore per-tenant lưu trong `ConcurrentHashMap` mãi mà không có eviction nếu tenant ID có cardinality không giới hạn. Chọn limiter được quản lý vòng đời và có quota theo chính sách hệ thống.
+Never store per-tenant semaphores in an unbounded `ConcurrentHashMap` without eviction if tenant IDs have high cardinality. Use lifecycle-managed limiters with system-level quota policies.
 
-## 19. Không tạo race condition khi cập nhật trạng thái
+## 19. Avoid Race Conditions When Updating State
 
-Fan-out chỉ đọc đã cần tính tới consistency: đọc order lúc 10:00:00.1 và shipment lúc 10:00:00.4 có thể cho snapshot khác thời điểm. Đây không phải bug concurrency trong Java, mà là vấn đề **mức nhất quán dữ liệu**.
+Even read-only fan-out must consider consistency: reading the order at `10:00:00.1` and shipment at `10:00:00.4` can return snapshots from different instants. This is not a Java concurrency bug, but a **data consistency level** issue.
 
-Các chiến lược:
+Strategies:
 
-- Với dashboard chỉ đọc chấp nhận eventual consistency: trả `retrievedAt`, `sourceVersion` và cảnh báo stale.
-- Với báo cáo bắt buộc snapshot chung: truyền `asOf`/snapshot version hoặc dùng transaction/read view phù hợp.
-- Với giao dịch tài chính: không ghép các kết quả đọc độc lập rồi coi là một commit nhất quán.
-- Với cùng một record ghi: dùng optimistic lock/version, row lock, resource-level serialization hoặc lệnh batch nguyên tử.
-- Với cross-service write: dùng saga/outbox/idempotency, không cố bọc mọi HTTP call trong một database transaction local.
+- For read-only dashboards accepting eventual consistency: return `retrievedAt`, `sourceVersion`, and staleness warnings.
+- For reports requiring a shared snapshot: pass an `asOf`/snapshot version or use a consistent transaction/read view.
+- For financial transactions: never combine independent reads and treat them as an atomic commit.
+- For writes to the same record: use optimistic locking/versioning, row locks, resource-level serialization, or atomic batch commands.
+- For cross-service writes: use sagas/outbox/idempotency rather than trying to wrap HTTP calls inside one local database transaction.
 
-Nếu kết quả từ hai nhánh mâu thuẫn, trả trạng thái *không nhất quán* hoặc yêu cầu xác minh lại; không để model tùy ý chọn kết quả “có vẻ đúng” nhất để khẳng định giao dịch đã hoàn tất.
+If results from two branches conflict, return an *inconsistent* status or request re-verification; never let the model pick whichever result "looks right" to declare a transaction complete.
 
-## 20. Reactor/WebFlux: khi bất đồng bộ thật sự có lợi
+## 20. Reactor/WebFlux: When Async Truly Helps
 
-Trong ứng dụng reactive, có thể chạy hai non-blocking network calls bằng `Mono.zip`:
+In a reactive application, two non-blocking network calls can run via `Mono.zip`:
 
 ~~~java
 Mono<OrderOverview> overview(
@@ -577,72 +577,72 @@ Mono<OrderOverview> overview(
 }
 ~~~
 
-Đây là ví dụ **service reactive**. Việc gọi method `@Tool` qua `ToolCallback` vẫn phụ thuộc hợp đồng callback và cơ chế framework/version; đừng mặc định trả một `Mono` từ mọi `@Tool` sẽ được chờ hoặc serialize như kết quả đã resolve. Nếu tool callback yêu cầu kết quả đồng bộ, cần adapter được framework hỗ trợ hoặc dùng service blocking ở executor phù hợp; **không gọi `block()` trên Netty event loop**.
+This is a **reactive service** example. Calling a `@Tool` method via `ToolCallback` still depends on the callback contract and framework/version mechanics; never assume returning a `Mono` from any `@Tool` will automatically be awaited or serialized as a resolved result. If a tool callback requires a synchronous result, use a framework-supported adapter or run a blocking service on a suitable executor; **never call `block()` on a Netty event loop**.
 
-`Mono.zip` cũng có semantics fail-fast/cancellation theo Reactor. Cần test khi một nguồn lỗi hoặc trả empty, khi subscriber cancel và khi dependency đã có side effect. Reactive không tự thay thế authorization, quota hay idempotency.
+`Mono.zip` also carries Reactor fail-fast and cancellation semantics. Test what happens when one source errors or emits empty, when the subscriber cancels, and when a dependency already triggered a side effect. Reactive code never replaces authorization, quotas, or idempotency.
 
-## 21. Chạy đồng thời nhiều conversation: bài toán khác
+## 21. Running Multiple Conversations Concurrently: A Different Problem
 
-Khi 50 user requests cùng gọi một `ChatClient`, ứng dụng có concurrency ở **cấp request** ngay cả khi callback trong mỗi model reply vẫn tuần tự. Vì vậy:
+When 50 user requests call one `ChatClient` simultaneously, the application has **request-level** concurrency even if callbacks inside each model reply run sequentially. Therefore:
 
-- Không lưu `conversationId`, `CallerContext`, state advisor hoặc list kết quả vào field mutable singleton.
-- Không tái sử dụng `ToolContext` của user A cho user B.
-- Chỉ dùng shared `ChatClient`/service khi các dependencies của chúng thread-safe.
-- Nếu giữ session memory, phân tách session ID theo user/tenant và kiểm tra quyền.
-- Tránh chạy hai turn ghi dữ liệu của cùng conversation song song khi ứng dụng cần thứ tự hội thoại.
-- Thực thi qua nhiều replica vẫn phải có quota/lock ở tầng dữ liệu hoặc gateway.
+- Never store `conversationId`, `CallerContext`, advisor state, or result lists in mutable singleton fields.
+- Never reuse user A's `ToolContext` for user B.
+- Share `ChatClient`/services only when their dependencies are thread-safe.
+- When maintaining session memory, isolate session IDs by user/tenant and verify permissions.
+- Avoid running two mutating turns of the same conversation concurrently when conversational ordering matters.
+- Multi-replica deployments still require quotas/locks at the data or gateway layer.
 
-Một bài benchmark báo “100 concurrent requests đạt thông lượng cao” **không chứng minh** các tool call trong từng reply được chạy song song. Hai chiều concurrency cần được đo và test riêng.
+A benchmark claiming "100 concurrent requests achieved high throughput" **does not prove** tool calls within a single reply executed in parallel. Both concurrency dimensions must be measured and tested separately.
 
-## 22. Quan sát hiệu năng và chi phí đúng cách
+## 22. Observing Performance and Cost Properly
 
-Spring AI có Micrometer observation `spring.ai.tool` cho callback execution, `gen_ai.client.operation` cho model calls, và `spring.ai.chat.client` cho ChatClient. Có thể bổ sung metric ứng dụng:
+Spring AI provides Micrometer observations `spring.ai.tool` for callback execution, `gen_ai.client.operation` for model calls, and `spring.ai.chat.client` for `ChatClient`. You can add application metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `app.ai.batch.tool.count` | Số tool proposals/executions trong batch |
-| `app.ai.batch.parallelism.max` | Số tasks đang active tối đa |
-| `app.ai.batch.duration` | Thời gian từ dispatch wave đến khi collect |
-| `app.ai.tool.wait.duration` | Thời gian chờ trong executor/queue |
-| `app.ai.tool.timeout.count` | Nhánh quá deadline |
-| `app.ai.tool.business.outcome` | SUCCESS/PARTIAL/DENIED/DEPENDENCY_FAILED |
-| `app.ai.turn.model.calls` | Số model rounds trong turn |
-| `app.ai.turn.duration` | End-to-end latency người dùng |
-| `app.ai.turn.token.usage` | Token từ provider theo loại, nếu có |
-| `app.ai.bulkhead.rejected` | Số task bị từ chối do quota |
+| `app.ai.batch.tool.count` | Tool proposals/executions in a batch |
+| `app.ai.batch.parallelism.max` | Peak active concurrent tasks |
+| `app.ai.batch.duration` | Duration from wave dispatch to collection |
+| `app.ai.tool.wait.duration` | Time spent queued in the executor |
+| `app.ai.tool.timeout.count` | Branches exceeding deadline |
+| `app.ai.tool.business.outcome` | `SUCCESS`/`PARTIAL`/`DENIED`/`DEPENDENCY_FAILED` |
+| `app.ai.turn.model.calls` | Model rounds per turn |
+| `app.ai.turn.duration` | User-facing end-to-end latency |
+| `app.ai.turn.token.usage` | Provider tokens by category, when available |
+| `app.ai.bulkhead.rejected` | Tasks rejected by quota |
 
-Các tên `app.ai.*` là **metric đề xuất của ứng dụng**, không phải meter có sẵn của Spring AI. Không dùng `conversationId`, `userId`, raw URL, tool arguments hay `toolCallId` làm Prometheus label; đưa IDs vào trace/audit đã bảo vệ. Nếu có tracing xuyên executor, kiểm chứng context propagation tới child spans và tránh ghi payload nhạy cảm.
+The `app.ai.*` names are **suggested application metrics**, not built-in Spring AI meters. Never put `conversationId`, `userId`, raw URLs, tool arguments, or `toolCallId` in Prometheus labels; keep IDs inside access-controlled traces/audits. When tracing across executors, verify context propagation to child spans and avoid recording sensitive payloads.
 
-Đừng cộng timer của ChatClient + model + tool rồi gọi đó là tổng độ trễ, vì timer có thể lồng nhau. So sánh end-to-end p50/p95/p99, số model calls/turn, tool count/turn, backend load và chi phí token trước/sau tối ưu.
+Never sum `ChatClient` + model + tool timers and call that total latency, as timers nest. Compare end-to-end p50/p95/p99, model calls/turn, tool count/turn, backend load, and token cost before and after optimization.
 
-## 23. Phân tích chi phí: song song hóa không luôn rẻ hơn
+## 23. Cost Analysis: Parallelization Is Not Always Cheaper
 
-Một phép so sánh nên có nhiều chỉ số hơn mỗi latency:
+A fair comparison tracks more than latency alone:
 
-| Thay đổi | Có thể tốt hơn | Có thể tệ hơn |
+| Change | Potentially better | Potentially worse |
 | --- | --- | --- |
-| Một model reply gọi nhiều tools | Ít model rounds hơn nếu model chủ động batch | Nhiều tool không cần thiết được gọi cùng lúc |
-| Đồng thời ba reads | Giảm thời gian chờ | Tăng peak traffic/connection/quota |
-| Tool tổng hợp trả DTO gọn | Model nhận ít metadata, dễ dùng | Backend thực hiện thêm logic aggregation |
-| Partial result | UI có dữ liệu sớm | Model có thể suy đoán từ dữ liệu thiếu |
-| Retry song song | Tăng khả năng có nhánh thành công nhanh | Retry storm, chi phí và duplicate side effects |
-| Cache nguồn đọc | Ít HTTP calls/giảm latency | Stale data/ACL leakage nếu key sai |
-| Batch API thay fan-out | Giảm overhead mạng và CPU | API backend có thể là điểm nghẽn tập trung |
+| One model reply calling multiple tools | Fewer model rounds if model batches well | Unnecessary tools called simultaneously |
+| Three concurrent reads | Lower wait latency | Higher peak traffic/connections/quota draw |
+| Composite tool returning compact DTO | Model sees less metadata, easier to use | Backend executes extra aggregation logic |
+| Partial result | UI receives data sooner | Model may speculate from incomplete data |
+| Parallel retries | Higher chance one branch finishes fast | Retry storms, extra cost, duplicate side effects |
+| Caching read sources | Fewer HTTP calls / lower latency | Stale data / ACL leakage if keys are wrong |
+| Batch API instead of fan-out | Less network and CPU overhead | Backend API can become a central bottleneck |
 
-**Tối ưu tổng chi phí/giá trị hoàn tất**, không chỉ giảm p50 latency. Nếu ba tool reads song song khiến toàn yêu cầu thất bại khi một nguồn quá tải, hiệu năng nhìn có vẻ nhanh hơn nhưng task completion thấp hơn.
+**Optimize total cost per completed value**, not just p50 latency. If three parallel tool reads cause the entire request to fail whenever one source is overloaded, apparent speed rises while task completion drops.
 
-Khi benchmark, giữ cố định model/version, dataset, tool catalog, backend load và quota; đo tối thiểu:
+When benchmarking, hold model/version, dataset, tool catalog, backend load, and quotas constant; measure at minimum:
 
-- `turn p50/p95/p99`, `tool p95`, queue wait và throughput.
-- `total tool executions`, model rounds, tokens/input-output và ước tính cost.
-- Error/timeout/partial-result rate và task completion rate.
-- DB connections, downstream RPS, retry count và bulkhead rejections.
+- `turn p50/p95/p99`, `tool p95`, queue wait, and throughput.
+- `total tool executions`, model rounds, input/output tokens, and estimated cost.
+- Error/timeout/partial-result rates and task completion rate.
+- DB connections, downstream RPS, retry counts, and bulkhead rejections.
 
-Không dùng một lần đo đơn lẻ để tuyên bố “nhanh hơn 2 lần”; chạy warm-up và nhiều lượt ở mức tải phù hợp, báo sample count, confidence và điều kiện đo.
+Never claim "2x faster" from a single measurement; warm up and run multiple repetitions at realistic load, reporting sample counts, confidence, and test conditions.
 
-## 24. Test chứng minh hai nhánh thực sự overlap
+## 24. Test Proving Two Branches Actually Overlap
 
-Test bằng thời gian tổng có thể bị flaky do CI/CPU khác nhau. Có thể dùng `CountDownLatch` để chứng minh cả hai service được gọi trước khi release:
+Wall-clock timing tests can flake across CI/CPU environments. Use a `CountDownLatch` to prove both services are invoked before either returns:
 
 ~~~java
 @Test
@@ -652,12 +652,12 @@ void independentReadsShouldStartBeforeEitherCompletes()
     CountDownLatch bothStarted = new CountDownLatch(2);
     CountDownLatch releaseReads = new CountDownLatch(1);
 
-    // Hai fake read services dùng cùng hành vi:
+    // Two fake read services sharing this behavior:
     // bothStarted.countDown();
     // if (!releaseReads.await(2, TimeUnit.SECONDS)) {
     //     throw new AssertionError("Read timed out in fixture");
     // }
-    // return DTO tổng hợp giả lập;
+    // return mocked composite DTO;
 
     try {
         CompletableFuture<OrderOverview> result =
@@ -666,7 +666,7 @@ void independentReadsShouldStartBeforeEitherCompletes()
                                 "ORD-TEST-1", trustedToolContext));
 
         assertThat(bothStarted.await(1, TimeUnit.SECONDS))
-                .as("Hai nhánh phải bắt đầu trước khi bất kỳ nhánh nào xong")
+                .as("Both branches must start before either completes")
                 .isTrue();
         releaseReads.countDown();
 
@@ -674,67 +674,67 @@ void independentReadsShouldStartBeforeEitherCompletes()
                 .isNotNull();
     }
     finally {
-        releaseReads.countDown(); // Tránh treo fixture khi assertion thất bại.
+        releaseReads.countDown(); // Avoid hanging fixture when assertion fails.
     }
 }
 ~~~
 
-Đây là **test template**, giả định mock/fake `OrderReadService` và `ShipmentReadService` được cấu hình để gọi `bothStarted.countDown()` rồi chờ `releaseReads`. Nếu một service chỉ bắt đầu sau khi service kia kết thúc, điều kiện `bothStarted.await(...)` sẽ fail mà không cần đo sai số millisecond.
+This is a **test template** assuming mocked/fake `OrderReadService` and `ShipmentReadService` call `bothStarted.countDown()` and then wait on `releaseReads`. If one service starts only after the other finishes, `bothStarted.await(...)` fails deterministically without millisecond jitter.
 
-Bổ sung kiểm thử kết quả đúng theo ID, tenant scope và timeout, không chỉ overlap.
+Add tests verifying accurate ID mapping, tenant scoping, and timeouts—not just overlap.
 
-## 25. Ma trận kiểm thử cần có trước khi bật parallelism
+## 25. Test Matrix Required Before Enabling Parallelism
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hai read-only tools độc lập | Có overlap, kết quả đúng |
-| Tool B phụ thuộc output tool A | Không chạy B trước khi A xong |
-| Hai calls cùng resource ghi | Tuần tự/lock/idempotency, không lost update |
-| Một nhánh bị `DENIED` | Không gửi request tới resource bị cấm |
-| Một tool cần confirmation | Cả model reply pause trước khi có callback chạy theo contract 2.1 |
-| Hai tool calls hoàn thành đảo thứ tự | `ToolResponseMessage` vẫn gắn ID/tên/index đúng |
-| Một nhánh timeout | Nhánh khác có kết quả nhưng policy quyết định partial/error; client timeout thật |
-| One-of-two failure | All-or-nothing hoặc partial result đúng hợp đồng |
-| Executor đầy | Rejection/bulkhead hoạt động, không queue vô hạn |
-| Nhiều tenant đồng thời | Không trộn `ToolContext`/SecurityContext/MDC |
-| User disconnect | Không nhân đôi side effect; job đã nhận tiếp tục theo lifecycle riêng |
-| Provider đưa hai tool calls cùng lượt | Không giả định callback mặc định chạy song song |
-| Callback `returnDirect=true` xen callback thường | Batch semantics giữ nguyên |
-| Tool call limit bị vượt | Không dispatch vượt quota; partial work được ghi/đối soát đúng |
-| Một lời gọi được retry | Kết quả idempotency và metric không double-count |
-| Model streaming/tool loop nhiều vòng | History tool-call/tool-response đầy đủ, không mất ID |
+| Two independent read-only tools | Execution overlaps, results accurate |
+| Tool B depends on tool A output | B never runs before A completes |
+| Two calls mutating the same resource | Sequential/locked/idempotent, no lost updates |
+| One branch `DENIED` | No request sent to the forbidden resource |
+| One tool requires confirmation | Entire model reply pauses before any callback runs per 2.1 contract |
+| Two tool calls finish out of order | `ToolResponseMessage` preserves exact IDs, names, and indices |
+| One branch times out | Sibling may finish, but policy decides partial/error; real client timeout triggers |
+| One-of-two failure | All-or-nothing or partial result matches contract |
+| Executor saturated | Rejection/bulkhead engages, no unbounded queue |
+| Multiple concurrent tenants | No mixing of `ToolContext`/SecurityContext/MDC |
+| User disconnects | No duplicated side effects; accepted jobs continue per their own lifecycle |
+| Provider emits two tool calls in one turn | Never assume default callbacks run in parallel |
+| `returnDirect=true` callback mixed with normal callback | Batch semantics preserved |
+| Tool call limit exceeded | Stops dispatching beyond quota; partial work logged/reconciled properly |
+| One call retried | Idempotency holds and metrics do not double-count |
+| Multi-round streaming/tool loop | Full tool-call/tool-response history preserved without lost IDs |
 
-Với test integration của `ToolCallingManager` mặc định, xác minh hành vi của phiên bản đang dùng; không dựa vào tên `parallelToolCalls` để suy luận concurrency. Với custom scheduler, test cả error-result serialization, observability context propagation, callback resolution và cancellation.
+For integration tests of the default `ToolCallingManager`, verify your actual version's behavior; do not infer concurrency from the name `parallelToolCalls`. For custom schedulers, also test error-result serialization, observability context propagation, callback resolution, and cancellation.
 
-## 26. Checklist áp dụng trong dự án
+## 26. Project Adoption Checklist
 
-- [ ] Vẽ dependency DAG cho các tool/service steps.
-- [ ] Chỉ fan-out những nhánh không phụ thuộc dữ liệu và không xung đột side effect.
-- [ ] Phân biệt “model đề xuất nhiều tool calls” với “application thực thi cùng lúc”.
-- [ ] Xác minh behavior của Spring AI `DefaultToolCallingManager` theo version thực tế.
-- [ ] Ưu tiên composite `@Tool` hoặc batch service API trước khi tự viết manager.
-- [ ] Giữ `ToolContext`/caller bất biến, check authz cho từng tool và từng resource.
-- [ ] Không đưa mutable request state vào singleton/thread-local không được propagate.
-- [ ] Dùng executor riêng, bounded queue, per-request fan-out và per-backend quota.
-- [ ] Có timeout ở client, batch deadline, total turn deadline và cancellation policy.
-- [ ] Nếu custom scheduler, bảo toàn ID, thứ tự, error mapping, `returnDirect`, confirmation, call limits và history.
-- [ ] Chỉ retry tác vụ idempotent, có backoff và đối soát nếu kết quả không chắc.
-- [ ] Xác định khi nào trả partial, khi nào fail cả batch.
-- [ ] Có kiểm soát consistency/snapshot nếu các read song song cần cùng thời điểm dữ liệu.
-- [ ] Đo p95/p99, queue wait, backend RPS, tool count, model rounds, token cost và task completion.
-- [ ] Có test overlap bằng latch, test đảo completion order, timeout, bulkhead và cross-tenant.
-- [ ] Đặt rollout/canary và rollback nếu latency giảm nhưng lỗi hoặc downstream load tăng.
+- [ ] Draw the dependency DAG for tool/service steps.
+- [ ] Fan out only branches with no data dependencies and no conflicting side effects.
+- [ ] Distinguish "model proposes multiple tool calls" from "application executes concurrently".
+- [ ] Verify `DefaultToolCallingManager` behavior on your exact Spring AI version.
+- [ ] Prefer a composite `@Tool` or batch service API before writing a custom manager.
+- [ ] Keep `ToolContext`/caller immutable; check authorization per tool and per resource.
+- [ ] Never store mutable request state in singletons or unpropagated thread-locals.
+- [ ] Use a dedicated executor, bounded queue, per-request fan-out cap, and per-backend quotas.
+- [ ] Enforce client timeouts, batch deadlines, overall turn deadlines, and cancellation policies.
+- [ ] With a custom scheduler, preserve IDs, ordering, error mapping, `returnDirect`, confirmation, call limits, and history.
+- [ ] Retry only idempotent operations, with backoff and reconciliation when outcomes are uncertain.
+- [ ] Define clearly when to return partial results vs. fail the whole batch.
+- [ ] Control consistency/snapshots if parallel reads must observe the same point in time.
+- [ ] Measure p95/p99 latency, queue wait, backend RPS, tool counts, model rounds, token costs, and task completion.
+- [ ] Include latch-based overlap tests, out-of-order completion tests, timeout, bulkhead, and cross-tenant tests.
+- [ ] Plan rollout/canary and rollback if latency drops while errors or downstream load climb.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling và Tool Calling Loop](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — ToolCallingAdvisor, user-controlled execution và returnDirect](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1 — Tool Calling and Tool Calling Loop](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1 — ToolCallingAdvisor, user-controlled execution, and returnDirect](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1 — Tool Call Limits](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html)
 - [Spring AI — OpenAI Chat Options: parallel-tool-calls](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
 - [Spring AI source — DefaultToolCallingManager](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/model/tool/DefaultToolCallingManager.java)
-- [Spring AI issue #5195 — Thảo luận thực thi nhiều tool call đồng thời](https://github.com/spring-projects/spring-ai/issues/5195)
+- [Spring AI issue #5195 — Discussion on concurrent execution of multiple tool calls](https://github.com/spring-projects/spring-ai/issues/5195)
 - [JDK — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
 - [Project Reactor — Mono.zip](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)
 
-Chạy nhiều tool đồng thời là một **quyết định kiến trúc của ứng dụng**, không phải hệ quả tự động khi mô hình sinh một batch tool calls. Hãy nhận diện dependency trước, ưu tiên fan-out các phép đọc độc lập trong service, dùng executor và quota có giới hạn, bảo toàn ngữ cảnh người gọi, xử lý deadline/error/partial response minh bạch và kiểm thử tính đúng đắn dưới tải. Nếu phải thay toàn bộ batch execution của Spring AI, hãy giữ đầy đủ quy tắc tool-call IDs, confirmation, quyền thực thi, kết quả và history. **Giảm độ trễ chỉ có giá trị khi chi phí, mức tải và kết quả nghiệp vụ vẫn được kiểm soát.**
+Running multiple tools concurrently is an **application architecture decision**, not an automatic consequence of the model emitting a batch of tool calls. Identify dependencies first, prefer fanning out independent reads inside services, apply bounded executors and quotas, preserve caller context, handle deadlines/errors/partial responses transparently, and test correctness under load. If you must replace Spring AI's full batch execution, uphold every rule for tool-call IDs, confirmation, authorization, results, and history. **Lower latency is only valuable when cost, system load, and business outcomes remain under control.**

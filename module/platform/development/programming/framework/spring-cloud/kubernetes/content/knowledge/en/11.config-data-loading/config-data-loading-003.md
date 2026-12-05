@@ -1,57 +1,57 @@
-# Nạp bắt buộc và nạp tùy chọn khi nguồn cấu hình không có
+# Required and Optional Loading When a Configuration Source Is Absent
 
-Trong chương **Nạp Config Data** của module **Spring Cloud Kubernetes (SPRING_CLOUD_KUBERNETES)**, bài học này trả lời một câu hỏi vận hành: ứng dụng nên dừng khởi động hay tiếp tục dùng giá trị mặc định khi không nhận được cấu hình từ Kubernetes?
+In the **Config Data Loading** chapter of the **Spring Cloud Kubernetes (SPRING_CLOUD_KUBERNETES)** module, this lesson answers an operational question: should an application halt startup or continue using default values when it does not receive configuration from Kubernetes?
 
-Một dịch vụ đơn hàng có thể chạy với thông báo giao diện mặc định nếu thiếu ConfigMap trang trí. Tuy nhiên, dịch vụ không nên nhận đơn khi chưa biết vùng xử lý hoặc giới hạn số mặt hàng. Vì vậy, quyết định “bắt buộc” phải gắn với yêu cầu của ứng dụng, thay vì chỉ dựa vào việc có hay không có tiền tố `optional:`.
+An order service might run with a default UI banner if a cosmetic ConfigMap is missing. However, the service should not accept orders without knowing its processing region or item count limit. Therefore, deciding what is "required" must be tied to application requirements rather than solely relying on the presence or absence of the `optional:` prefix.
 
-Các ví dụ dùng cơ chế Config Data của Spring Boot và Spring Cloud Kubernetes; không kết hợp với cơ chế bootstrap cũ. Với phần đọc API, ví dụ và nhận xét về nguồn không tồn tại được giới hạn ở **Spring Cloud Kubernetes 3.3.3, client Fabric8**. Khi áp dụng vào dự án, chọn Spring Boot và Spring Cloud BOM tương thích với nhau, đồng thời kiểm tra hành vi của phiên bản và client đang sử dụng. Cách kích hoạt Config Data bằng `spring.config.import` và yêu cầu chọn một trong hai cơ chế được mô tả trong [tài liệu Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The examples use the Config Data mechanism of Spring Boot and Spring Cloud Kubernetes; they do not combine with the legacy bootstrap mechanism. For API reads, the examples and observations about nonexistent sources are scoped to **Spring Cloud Kubernetes 3.3.3, Fabric8 client**. When applying this to a project, choose compatible Spring Boot and Spring Cloud BOMs, and verify the behavior of the specific version and client in use. How to enable Config Data with `spring.config.import` and the requirement to choose one of the two mechanisms are described in the [Spring Cloud Kubernetes 3.3 documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 1. Xác định chính xác điều gì đang thiếu
+## 1. Identify Exactly What Is Missing
 
-Cụm từ “không có cấu hình” có thể chỉ nhiều tình huống khác nhau:
+The phrase "no configuration" can refer to several different situations:
 
-| Tình huống | Ví dụ | Điều cần quyết định hoặc kiểm tra |
+| Situation | Example | What to decide or check |
 | --- | --- | --- |
-| Không có location hoặc tài nguyên Config Data | File được import chưa được mount | Location có được phép vắng mặt không? |
-| Không có đối tượng Kubernetes theo tên cần tìm | Không có ConfigMap `orders-required` trong namespace `config-data-lab` | Loader coi đó là nguồn rỗng hay phát sinh lỗi? |
-| Có đối tượng nhưng thiếu khóa | Có ConfigMap, thiếu `app.orders.region` | Ứng dụng có mặc định hoặc validation cho khóa này không? |
-| Không được phép đọc | ServiceAccount thiếu quyền `list configmaps` | Sửa RBAC và chính sách xử lý lỗi truy cập |
-| Không liên lạc được với API server | Timeout, lỗi DNS hoặc lỗi TLS | Chẩn đoán kết nối; cân nhắc retry có giới hạn |
-| Có dữ liệu nhưng dữ liệu không hợp lệ | `app.orders.max-items=abc` hoặc số âm | Sửa dữ liệu; kiểm tra chuyển kiểu và ràng buộc nghiệp vụ |
-| Đọc nhầm phạm vi | Nhầm namespace, tên hoặc profile | Kiểm tra đích tra cứu trước khi kết luận nguồn bị thiếu |
+| Missing Config Data location or resource | Imported file is not mounted | Is the location allowed to be absent? |
+| Missing Kubernetes object by lookup name | No ConfigMap `orders-required` in namespace `config-data-lab` | Does the loader treat it as an empty source or raise an error? |
+| Object exists but key is missing | ConfigMap exists, missing `app.orders.region` | Does the application have a default or validation for this key? |
+| Not permitted to read | ServiceAccount lacks `list configmaps` permission | Fix RBAC and access-error handling policy |
+| Cannot reach API server | Timeout, DNS error, or TLS error | Diagnose connectivity; consider bounded retries |
+| Data exists but is invalid | `app.orders.max-items=abc` or negative number | Fix data; check type conversion and business constraints |
+| Reading wrong scope | Wrong namespace, name, or profile | Verify lookup target before concluding the source is missing |
 
-Một nguồn tồn tại chưa chắc đã đủ dữ liệu. Ngược lại, ứng dụng có thể đủ dữ liệu nhờ biến môi trường dù ConfigMap không tồn tại. Cần xác định hợp đồng mong muốn là **bắt buộc có giá trị hợp lệ** hay **bắt buộc có đúng một đối tượng Kubernetes**.
+An existing source is not guaranteed to contain complete data. Conversely, an application might still have sufficient data via environment variables even when the ConfigMap does not exist. You must define whether the intended contract is **requiring valid values** or **requiring a specific Kubernetes object to exist**.
 
-Ví dụ, “phải biết vùng xử lý” là yêu cầu về giá trị. “Mỗi bản phát hành phải tham chiếu ConfigMap có tên và phiên bản đã phê duyệt” còn là yêu cầu triển khai; validation một thuộc tính Java không chứng minh được danh tính của đối tượng đã cung cấp thuộc tính ấy.
+For example, "must know the processing region" is a requirement on values. "Each release must reference an approved ConfigMap name and version" is also a deployment requirement; validating a Java property does not prove the identity of the object that supplied it.
 
-## 2. Ba lớp chính sách cần tách biệt
+## 2. Three Policy Layers to Keep Separate
 
-Có ba câu hỏi cần trả lời theo thứ tự:
+There are three questions to answer in order:
 
-1. **Location có được phép không tồn tại không?** Đây là phạm vi của `optional:` trong Config Data, khi resolver hoặc loader báo lỗi không tìm thấy tương ứng.
-2. **Lỗi đọc nguồn Kubernetes có làm khởi động thất bại không?** Với Spring Cloud Kubernetes, xem các thuộc tính `config.fail-fast`, `secrets.fail-fast` và retry của từng loại nguồn.
-3. **Bộ giá trị cuối cùng có đủ và hợp lệ không?** Ứng dụng phải kiểm tra các thuộc tính thiết yếu sau khi tổng hợp cấu hình.
+1. **Is the location allowed not to exist?** This is the scope of `optional:` in Config Data, when the resolver or loader reports a corresponding not-found condition.
+2. **Should an error reading a Kubernetes source fail startup?** With Spring Cloud Kubernetes, check `config.fail-fast`, `secrets.fail-fast`, and retry settings for each source type.
+3. **Is the final set of values complete and valid?** The application must validate essential properties after configuration has been aggregated.
 
-Sơ đồ sau diễn tả quyết định thiết kế, không phải cam kết rằng mọi client đều phân loại lỗi giống nhau:
+The following diagram illustrates the design decision, not a promise that all clients classify errors identically:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu nạp cấu hình"] --> B{"Đọc được nguồn?"}
-    B -->|Có| C["Gộp các thuộc tính"]
-    B -->|Không| D{"Nguồn vắng mặt được chấp nhận?"}
-    D -->|Có| E["Dùng các nguồn còn lại và mặc định an toàn"]
-    D -->|Không| F["Dừng khởi động"]
+    A["Start configuration loading"] --> B{"Source readable?"}
+    B -->|Yes| C["Merge properties"]
+    B -->|No| D{"Absent source acceptable?"}
+    D -->|Yes| E["Use remaining sources and safe defaults"]
+    D -->|No| F["Halt startup"]
     E --> C
-    C --> G{"Thuộc tính thiết yếu hợp lệ?"}
-    G -->|Có| H["Tiếp tục khởi động"]
-    G -->|Không| F
+    C --> G{"Essential properties valid?"}
+    G -->|Yes| H["Continue startup"]
+    G -->|No| F
 ~~~
 
-Trong thiết kế này, việc tiếp tục khởi động chỉ được chấp nhận khi ứng dụng vẫn hoạt động đúng với dữ liệu còn lại. “Tiến trình Java chưa thoát” chưa đủ để kết luận dịch vụ có thể nhận lưu lượng.
+In this design, continuing startup is acceptable only when the application still operates correctly with the remaining data. "The Java process has not exited" is not enough to conclude the service can receive traffic.
 
-## 3. Hiểu `optional:` bằng nguồn file trước
+## 3. Understand `optional:` with a File Source First
 
-Với một file được import trực tiếp, sự khác biệt rất rõ:
+With a directly imported file, the difference is clear:
 
 ~~~yaml
 spring:
@@ -59,9 +59,9 @@ spring:
     import: "file:/etc/order-policy/policy.properties"
 ~~~
 
-Nếu file bắt buộc này không tồn tại, quá trình nạp Config Data thất bại.
+If this required file does not exist, Config Data loading fails.
 
-Để cho phép file vắng mặt:
+To allow the file to be absent:
 
 ~~~yaml
 spring:
@@ -69,15 +69,15 @@ spring:
     import: "optional:file:/etc/order-policy/policy.properties"
 ~~~
 
-Tiền tố `optional:` gắn với location đó. Spring Boot mô tả cơ chế này trong phần [Optional Locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.optional). Nó không tạo giá trị mặc định cho các khóa của ứng dụng. File vắng mặt được bỏ qua nhưng một thuộc tính bắt buộc chưa có giá trị vẫn cần được phát hiện ở lớp kiểm tra cấu hình.
+The `optional:` prefix attaches to that location. Spring Boot describes this mechanism under [Optional Locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.optional). It does not invent default values for application keys. An absent file is skipped, yet a required property still lacking a value must still be caught at the configuration validation layer.
 
-Không nên dùng `spring.config.on-not-found=ignore` như lựa chọn mặc định cho cả ứng dụng: phạm vi bỏ qua lỗi không tìm thấy sẽ rộng hơn việc đánh dấu riêng một location là tùy chọn.
+Do not use `spring.config.on-not-found=ignore` as an application-wide default: ignoring not-found errors globally has a broader blast radius than marking a single location optional.
 
-Cũng không coi `optional:` là cơ chế sửa YAML sai cú pháp, giá trị không chuyển được sang số hoặc cấu hình nghiệp vụ không hợp lệ. Cho phép thiếu nguồn và chấp nhận dữ liệu sai là hai chính sách khác nhau.
+Also do not treat `optional:` as a way to fix malformed YAML, values that fail integer conversion, or invalid business configuration. Allowing a missing source and accepting bad data are two different policies.
 
-## 4. Áp dụng cho `kubernetes:`: cẩn thận với ý nghĩa “bắt buộc”
+## 4. Applying to `kubernetes:`: Be Careful with What "Required" Means
 
-Hai cách khai báo thường gặp là:
+Two common declarations are:
 
 ~~~yaml
 spring:
@@ -85,7 +85,7 @@ spring:
     import: "kubernetes:"
 ~~~
 
-và:
+and:
 
 ~~~yaml
 spring:
@@ -93,26 +93,26 @@ spring:
     import: "optional:kubernetes:"
 ~~~
 
-Đặt chuỗi có dấu `:` trong dấu nháy khi viết YAML. Tên ConfigMap, namespace và lựa chọn loại nguồn được cấu hình bằng các thuộc tính Spring Cloud Kubernetes tương ứng; không tự suy ra cú pháp dạng `kubernetes:ten-configmap` cho ví dụ trong bài.
+Enclose strings containing `:` in quotes when writing YAML. ConfigMap name, namespace, and source type selection are configured via the corresponding Spring Cloud Kubernetes properties; do not invent syntax such as `kubernetes:configmap-name` for this lesson's examples.
 
-### 4.1. Không có `optional:` chưa bảo đảm ConfigMap theo tên phải tồn tại
+### 4.1. Omitting `optional:` Does Not Guarantee a Named ConfigMap Must Exist
 
-Với nguồn được tra cứu theo tên trong Spring Cloud Kubernetes 3.3.3/Fabric8, đường đọc ConfigMap có thể trả về dữ liệu rỗng khi không tìm thấy đối tượng phù hợp. `NamedSourceData` xử lý tập tên tìm thấy rỗng bằng một nguồn rỗng, còn `KubernetesConfigDataLoader` lấy các PropertySource từ locator.
+For sources looked up by name in Spring Cloud Kubernetes 3.3.3/Fabric8, the ConfigMap reading path can return empty data when no matching object is found. `NamedSourceData` handles an empty set of matched names with an empty source, and `KubernetesConfigDataLoader` retrieves PropertySources from the locator.
 
-Từ mã nguồn này, có thể suy ra: chỉ khai báo `spring.config.import="kubernetes:"` không đủ để khẳng định “thiếu ConfigMap theo tên thì ứng dụng chắc chắn dừng”. Đây là nhận xét theo phiên bản và đường đọc đã nêu, không phải quy tắc chung cho mọi bản phát hành. Xem [NamedSourceData tại tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java) và [KubernetesConfigDataLoader tại tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/KubernetesConfigDataLoader.java).
+From that source code, we can infer: simply declaring `spring.config.import="kubernetes:"` is not enough to guarantee "if the named ConfigMap is missing, the application will definitely halt." This observation applies to the stated version and read path, not as a universal rule across all releases. See [NamedSourceData at tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java) and [KubernetesConfigDataLoader at tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/KubernetesConfigDataLoader.java).
 
-Do đó, một chính sách bắt buộc đáng tin cậy cần ghi rõ:
+Therefore, a reliable mandatory policy must state explicitly:
 
-- Nạp từ nguồn nào, tên gì, namespace nào.
-- Khi đọc nguồn phát sinh lỗi thì có dừng hay không.
-- Các thuộc tính thiết yếu phải có giá trị gì hoặc thỏa ràng buộc nào.
-- Có cho phép biến môi trường hoặc nguồn khác cung cấp các thuộc tính ấy không.
+- Which source, name, and namespace to load from.
+- Whether an error reading the source should halt startup.
+- What values or constraints essential properties must satisfy.
+- Whether environment variables or other sources are allowed to supply those properties.
 
-Nếu hợp đồng triển khai bắt buộc sự tồn tại của chính ConfigMap, cần thêm kiểm tra đối tượng trong quy trình triển khai hoặc một cơ chế kiểm tra nguồn được thiết kế riêng. Không dùng một giá trị mặc định ngầm để thay thế yêu cầu đó.
+If the deployment contract requires the existence of the ConfigMap object itself, add an object check in the deployment pipeline or a purpose-built source check. Do not use an implicit default value as a substitute for that requirement.
 
-### 4.2. `fail-fast` xử lý lỗi nạp nguồn, không thay thế validation
+### 4.2. `fail-fast` Handles Source Loading Errors, Not Validation
 
-Ví dụ chính sách đọc ConfigMap:
+Example ConfigMap reading policy:
 
 ~~~yaml
 spring:
@@ -124,36 +124,36 @@ spring:
           enabled: false
 ~~~
 
-Thuộc tính đầy đủ là `spring.cloud.kubernetes.config.fail-fast`. Tài liệu ghi mặc định là `false`; bật `true` để lỗi nạp ConfigMap làm khởi động thất bại. Ví dụ tắt retry nhằm giúp quan sát lỗi trong lab dễ hơn. Xem [cấu hình ConfigMap và fail-fast](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+The full property is `spring.cloud.kubernetes.config.fail-fast`. Documentation notes the default is `false`; set `true` so ConfigMap loading errors cause startup to fail. The example disables retry to make errors easier to observe in the lab. See [ConfigMap configuration and fail-fast](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Không đồng nhất “không có đối tượng phù hợp” với “lệnh gọi API phát sinh ngoại lệ”. Trong đường đọc đã phân tích, trường hợp đầu có thể tạo nguồn rỗng; trường hợp sau mới đi qua cơ chế xử lý lỗi.
+Do not equate "no matching object exists" with "the API call threw an exception." In the analyzed read path, the former can produce an empty source, whereas the latter goes through error handling.
 
-Nếu sau này bật retry, cần các dependency hỗ trợ đúng với phiên bản đang dùng, đặt số lần thử và khoảng chờ hữu hạn. Retry phù hợp với lỗi tạm thời; nó không tự tạo ConfigMap hay cấp quyền còn thiếu.
+If enabling retry later, include the supporting dependencies matching your version and configure a finite attempt count and wait interval. Retry suits transient errors; it will not create a ConfigMap or grant missing permissions.
 
-### 4.3. Cấu hình chính sách ở nơi ứng dụng đọc được trước
+### 4.3. Place Policy Configuration Where the Application Can Read It First
 
-Các lựa chọn phục vụ việc tìm và đọc nguồn phải có sẵn trước lần đọc đó. Đặt `spring.config.import`, tên nguồn, namespace, `fail-fast` và lựa chọn retry trong cấu hình đóng gói cùng ứng dụng hoặc trong nguồn khởi động thích hợp.
+Options needed to locate and read the source must be available before that read occurs. Put `spring.config.import`, source name, namespace, `fail-fast`, and retry choices in configuration packaged with the application or in an appropriate startup source.
 
-Ví dụ, không đặt duy nhất `fail-fast: true` trong chính ConfigMap mà ứng dụng chưa đọc được rồi kỳ vọng giá trị ấy sẽ điều khiển lần đọc thất bại đầu tiên.
+For example, do not put `fail-fast: true` solely inside the very ConfigMap the application cannot yet read and expect that value to govern the first failed read.
 
-## 5. Tình huống A: cấu hình đơn hàng là bắt buộc
+## 5. Scenario A: Order Configuration Is Required
 
-Giả sử ứng dụng `order-service` cần:
+Suppose `order-service` requires:
 
-| Thuộc tính | Hợp đồng |
+| Property | Contract |
 | --- | --- |
-| `app.orders.region` | Phải có chuỗi khác rỗng |
-| `app.orders.max-items` | Phải có số nguyên từ 1 đến 100 |
-| Nguồn dự kiến | ConfigMap `orders-required` |
-| Namespace lab | `config-data-lab` |
-| Lỗi gọi API | Làm khởi động thất bại |
-| Giá trị mặc định cho hai thuộc tính | Không đặt trong tình huống bắt buộc |
+| `app.orders.region` | Must be a non-blank string |
+| `app.orders.max-items` | Must be an integer from 1 to 100 |
+| Expected source | ConfigMap `orders-required` |
+| Lab namespace | `config-data-lab` |
+| API call error | Must fail startup |
+| Defaults for the two properties | None set in the required scenario |
 
-Đây là hợp đồng của ví dụ. Mỗi hệ thống phải chọn ràng buộc theo nghiệp vụ thực tế; giới hạn 100 không phải giới hạn của Spring hay Kubernetes.
+This is the example's contract. Each system must choose constraints based on real business needs; the limit of 100 is not a Spring or Kubernetes limit.
 
-### 5.1. Điều kiện thực hành
+### 5.1. Lab Prerequisites
 
-Ứng dụng mẫu có Java 17 trở lên, Spring Boot 3.x tương thích với Spring Cloud Kubernetes 3.3.3 qua BOM phù hợp, cùng hai dependency sau. Đoạn XML chỉ minh họa phần dependency; không phải toàn bộ file build:
+The sample application uses Java 17 or later, Spring Boot 3.x compatible with Spring Cloud Kubernetes 3.3.3 via an appropriate BOM, and the following two dependencies. The XML snippet illustrates only the dependency entries, not a complete build file:
 
 ~~~xml
 <dependency>
@@ -166,11 +166,11 @@ Giả sử ứng dụng `order-service` cần:
 </dependency>
 ~~~
 
-Bài chỉ cần tính năng cấu hình. Không cần thêm DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher để minh họa lần nạp ban đầu. Chỉ bổ sung những tính năng đó khi bài toán triển khai có yêu cầu tương ứng.
+The lesson needs only configuration features. There is no need to add DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher to demonstrate initial loading. Add those features only when deployment requirements call for them.
 
-### 5.2. Cấu hình ứng dụng
+### 5.2. Application Configuration
 
-Nội dung `application.yaml` cho tình huống A:
+Contents of `application.yaml` for Scenario A:
 
 ~~~yaml
 spring:
@@ -192,13 +192,13 @@ spring:
         enabled: false
 ~~~
 
-Ví dụ chỉ đọc một ConfigMap theo tên và không tìm thêm nguồn theo profile. Việc tắt Secrets giữ phạm vi quan sát gọn: không có lần đọc Secret API không cần thiết.
+The example reads a single ConfigMap by name and does not search for extra profile-specific sources. Disabling Secrets keeps the observation scope clean: no unnecessary Secret API calls occur.
 
-Tên và namespace được ghi rõ để lỗi gõ nhầm không bị che bởi cơ chế suy ra tên nguồn. Cách lựa chọn ConfigMap qua `config.name`, `spring.application.name` và danh sách `sources` được trình bày trong [tài liệu nguồn ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Name and namespace are written explicitly so typos are not masked by source-name inference. How ConfigMaps are selected via `config.name`, `spring.application.name`, and the `sources` list is described in the [ConfigMap source documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-### 5.3. Kiểm tra thuộc tính khi khởi động
+### 5.3. Validate Properties at Startup
 
-Tạo một kiểu cấu hình được bind và validate:
+Create a bound and validated configuration type:
 
 ~~~java
 package example.orders;
@@ -218,7 +218,7 @@ public record OrderPolicyProperties(
 }
 ~~~
 
-Đăng ký bằng cách quét `@ConfigurationProperties` trong package của ứng dụng:
+Register it by scanning `@ConfigurationProperties` in the application package:
 
 ~~~java
 package example.orders;
@@ -237,15 +237,15 @@ public class OrderApplication {
 }
 ~~~
 
-Dùng `Integer` cùng `@NotNull` để phân biệt việc thiếu `max-items` với một số được cung cấp. `@Min` và `@Max` kiểm tra miền giá trị; `@NotBlank` loại chuỗi null, rỗng hoặc chỉ có khoảng trắng.
+Using `Integer` with `@NotNull` distinguishes missing `max-items` from a supplied number. `@Min` and `@Max` check the value range; `@NotBlank` rejects null, empty, or whitespace-only strings.
 
-Trong ví dụ này, bean cấu hình được đăng ký lúc khởi động, dependency validation có trên classpath và không trì hoãn việc kiểm tra bằng lazy initialization. Nhờ đó, thiếu thuộc tính thiết yếu được phát hiện trong quá trình tạo application context.
+In this example, the configuration bean is registered at startup, the validation dependency is on the classpath, and checking is not deferred via lazy initialization. As a result, missing essential properties are detected during application context creation.
 
-Validation kiểm tra **giá trị cuối cùng**. Nếu biến môi trường hoặc nguồn hợp lệ khác đã cung cấp đủ thuộc tính, ứng dụng có thể khởi động dù ConfigMap dự kiến không tồn tại. Nếu yêu cầu cấm điều này, phải bổ sung chính sách kiểm tra nguồn, thay vì suy diễn từ kết quả validation.
+Validation checks the **final values**. If an environment variable or another valid source already supplies all required properties, the application can start even if the expected ConfigMap does not exist. If the policy forbids this, add a source verification policy rather than inferring it from validation results.
 
-### 5.4. Dữ liệu cần cung cấp
+### 5.4. Data to Supply
 
-ConfigMap tương ứng:
+Corresponding ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -258,15 +258,15 @@ data:
   app.orders.max-items: "20"
 ~~~
 
-Các giá trị trong `data` được viết dưới dạng chuỗi. Hai khóa được dùng trực tiếp để bind vào `OrderPolicyProperties`.
+Values in `data` are written as strings. Both keys are used directly to bind into `OrderPolicyProperties`.
 
-Khi thực hành, cần áp dụng namespace và RBAC ở phần 7, tạo ConfigMap rồi chạy image của ứng dụng với đúng ServiceAccount. Không đặt hai giá trị này trong biến môi trường của lần thử thiếu nguồn, vì chúng sẽ làm thay đổi kết quả cần quan sát.
+When practicing, apply the namespace and RBAC from Section 7, create the ConfigMap, and run the application image with the appropriate ServiceAccount. Do not set these two values as environment variables during the missing-source test, as they would alter the observed outcome.
 
-## 6. Tình huống B: nguồn tùy chọn với mặc định an toàn
+## 6. Scenario B: Optional Source with Safe Defaults
 
-Trong một môi trường đào tạo độc lập, ứng dụng được phép dùng vùng `training` và tối đa 10 mặt hàng. ConfigMap chỉ cung cấp phần tùy chỉnh giao diện. Đây là lựa chọn có chủ đích cho lab, không phải mặc định dùng khi hệ thống đơn hàng thật bị mất cấu hình.
+In a standalone training environment, the application is allowed to use the `training` region and at most 10 items. The ConfigMap provides only UI customization. This is an intentional choice for the lab, not a default to use when a real order system loses configuration.
 
-Thay toàn bộ `application.yaml` của tình huống A bằng mẫu sau khi thử tình huống B; không ghép hai mẫu thành hai khóa `spring` trùng nhau:
+Replace the entire `application.yaml` from Scenario A with the following template when testing Scenario B; do not merge the two templates into duplicate `spring` keys:
 
 ~~~yaml
 spring:
@@ -292,15 +292,15 @@ app:
     region: "training"
     max-items: 10
   ui:
-    banner: "Môi trường học tập"
+    banner: "Learning environment"
     promotion-enabled: false
 ~~~
 
-Giữ `fail-fast: true` là chủ ý: việc không tìm thấy nguồn theo tên được phép dẫn tới sử dụng mặc định trong đường đọc đã nêu, nhưng lỗi truy cập API không được coi như một lần triển khai bình thường.
+Keeping `fail-fast: true` is intentional: a missing named source may fall back to defaults in the described read path, while an API access error should not be treated as a normal deployment.
 
-Với phiên bản/client trong bài, thiếu ConfigMap `order-display` có thể trả về nguồn rỗng; các mặc định lab vẫn đáp ứng validation. Điều này không chứng minh rằng riêng `optional:` đã bắt và bỏ qua mọi lỗi của API server.
+With the version/client in this lesson, a missing `order-display` ConfigMap can return an empty source; the lab defaults still satisfy validation. This does not prove that `optional:` alone catches and ignores every API server error.
 
-Một ConfigMap giao diện có thể cung cấp:
+A UI ConfigMap might provide:
 
 ~~~yaml
 apiVersion: v1
@@ -309,17 +309,17 @@ metadata:
   name: order-display
   namespace: config-data-lab
 data:
-  app.ui.banner: "Thực hành Config Data"
+  app.ui.banner: "Config Data Lab"
   app.ui.promotion-enabled: "false"
 ~~~
 
-Theo quy tắc ưu tiên Config Data, giá trị được import có thể ghi đè giá trị trong tài liệu khai báo import; biến môi trường vẫn có thể ghi đè Config Data. Do đó, khi kiểm tra banner, phải biết cả cấu hình trong image lẫn biến môi trường của Pod. Xem [thứ tự ưu tiên Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence).
+Under Config Data precedence rules, imported values can override values in the document declaring the import; environment variables can still override Config Data. Therefore, when inspecting the banner, you must know both the in-image configuration and the Pod's environment variables. See [Kubernetes PropertySource precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence).
 
-Không nên tạo mặc định “an toàn giả”, chẳng hạn tự chọn vùng xử lý thật khi mất cấu hình hoặc tự bật một tính năng có tác động nghiệp vụ. Một mặc định chỉ phù hợp khi chủ sở hữu ứng dụng đã xác định hành vi đó là đúng cho môi trường đang chạy.
+Avoid creating "false safety" defaults, such as picking a real production processing region on config loss or enabling a business-impacting feature flag by default. A default is appropriate only when the application owner has confirmed that behavior is right for the target environment.
 
-## 7. RBAC cho lab đọc ConfigMap qua API
+## 7. RBAC for the API ConfigMap Lab
 
-Đọc API và đọc file đã mount là hai đường khác nhau. Trong lab API, ứng dụng sử dụng ServiceAccount riêng và quyền trong namespace lab:
+Reading via API and reading mounted files are two distinct paths. In the API lab, the application uses a dedicated ServiceAccount and permissions in the lab namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -358,7 +358,7 @@ roleRef:
   name: order-configmap-reader
 ~~~
 
-Đoạn cần đặt trong Pod template của Deployment là:
+The snippet to place in the Deployment's Pod template is:
 
 ~~~yaml
 spec:
@@ -367,26 +367,26 @@ spec:
       serviceAccountName: order-config-reader
 ~~~
 
-Đây là đoạn trích để tích hợp vào Deployment của ứng dụng, không phải manifest Deployment hoàn chỉnh.
+This is an excerpt to integrate into your application Deployment, not a complete Deployment manifest.
 
-Đường đọc Fabric8 3.3.3 dùng danh sách ConfigMap trong namespace trước khi lọc theo tên, nên lab có quyền `list` dù ứng dụng khai báo một tên cụ thể. Xem [Fabric8ConfigUtils tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java). Không tự giới hạn Role bằng `resourceNames` rồi giả định một lệnh list không lọc tên sẽ hoạt động.
+The Fabric8 3.3.3 read path lists ConfigMaps in the namespace before filtering by name, so the lab includes `list` permission even though the application specifies a concrete name. See [Fabric8ConfigUtils at v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigUtils.java). Do not restrict the Role with `resourceNames` and assume an unfiltered list call will work.
 
-Lab chỉ minh họa nạp cấu hình ban đầu, vì vậy Role không cấp quyền đọc Secret hoặc quyền Discovery. Nếu sau này bật cơ chế theo dõi thay đổi, cần đánh giá quyền `watch` theo cách hoạt động thực tế. Quan hệ giữa dependency và quyền tài nguyên được mô tả trong [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
+The lab demonstrates only initial configuration loading, so the Role does not grant Secret read permissions or Discovery permissions. If enabling change-watching later, evaluate `watch` permissions based on actual runtime behavior. The relationship between dependencies and resource permissions is documented in [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
 
-Dưới tài khoản quản trị có quyền impersonation phù hợp, có thể kiểm tra quyền dự kiến bằng:
+Under an administrative account with appropriate impersonation permissions, you can verify intended permissions with:
 
 ~~~shell
 kubectl auth can-i list configmaps --namespace=config-data-lab --as=system:serviceaccount:config-data-lab:order-config-reader
 kubectl auth can-i get configmaps --namespace=config-data-lab --as=system:serviceaccount:config-data-lab:order-config-reader
 ~~~
 
-Kết quả `yes` chỉ kiểm tra phân quyền cho danh tính được hỏi. Nó chưa chứng minh Pod đã dùng đúng ServiceAccount, đã tìm đúng tên nguồn hoặc đã nhận được các giá trị cần thiết.
+A `yes` result only verifies authorization for the queried identity. It does not prove the Pod uses that ServiceAccount, looked up the right source name, or received the needed values.
 
-## 8. Secret và volume: hai ý nghĩa “tùy chọn” khác nhau
+## 8. Secrets and Volumes: Two Different Meanings of "Optional"
 
-### 8.1. Nếu đọc Secret qua Spring Cloud Kubernetes
+### 8.1. If Reading Secrets via Spring Cloud Kubernetes
 
-Chính sách lỗi của Secret có thuộc tính riêng:
+Secret error policies have their own properties:
 
 ~~~yaml
 spring:
@@ -402,13 +402,13 @@ spring:
           enabled: false
 ~~~
 
-Đây là cấu hình cho một phương án riêng; không cần bật trong hai lab ConfigMap ở trên. Nếu dùng phương án này, phải cấp quyền Secret thích hợp. Không suy ra rằng `config.fail-fast=true` đã áp dụng cho Secret.
+This is configuration for a separate option; it does not need to be enabled in the two ConfigMap labs above. If using this option, you must grant appropriate Secret permissions. Do not assume `config.fail-fast=true` applies to Secrets.
 
-Tài liệu khuyến nghị cân nhắc Secret được mount thay vì mở quyền đọc Secret qua API; xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html). Dù nhận Secret bằng cách nào, ứng dụng vẫn cần kiểm tra thông tin xác thực bắt buộc. Không dùng mật khẩu mẫu hoặc chuỗi rỗng để biến việc thiếu Secret thành một lần khởi động “thành công”.
+The documentation recommends considering mounted Secrets instead of opening Secret read permissions via the API; see [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html). Regardless of how Secrets are delivered, the application still needs to validate required credentials. Do not use dummy passwords or empty strings to turn a missing Secret into a "successful" startup.
 
-### 8.2. Nếu mount ConfigMap thành file
+### 8.2. If Mounting a ConfigMap as Files
 
-Giả sử Pod có đoạn volume sau:
+Suppose the Pod includes the following volume section:
 
 ~~~yaml
 spec:
@@ -426,9 +426,9 @@ spec:
         optional: true
 ~~~
 
-Đây là đoạn trích Pod spec; cần thay image và tích hợp vào manifest hoàn chỉnh khi thực hành. Nếu ConfigMap có khóa `display.properties`, nội dung khóa sẽ xuất hiện thành file `/etc/order-display/display.properties`.
+This is a Pod spec excerpt; replace the image and integrate it into a complete manifest when practicing. If the ConfigMap has key `display.properties`, its content appears as `/etc/order-display/display.properties`.
 
-Cấu hình Spring tương ứng:
+Corresponding Spring configuration:
 
 ~~~yaml
 spring:
@@ -437,19 +437,19 @@ spring:
 
 app:
   ui:
-    banner: "Môi trường học tập"
+    banner: "Learning environment"
 ~~~
 
-Ở đây có hai bên đưa ra quyết định:
+Here, two parties make decisions:
 
-| Thiết lập | Bên thực thi | Vai trò |
+| Setting | Enforcer | Role |
 | --- | --- | --- |
-| `configMap.optional: true` | Kubernetes/kubelet | Cho phép tham chiếu ConfigMap vắng mặt; nội dung volume có thể rỗng |
-| `optional:file:...` | Spring Boot | Cho phép file được import không tồn tại |
+| `configMap.optional: true` | Kubernetes/kubelet | Allows referencing an absent ConfigMap; the volume directory may be empty |
+| `optional:file:...` | Spring Boot | Allows the imported file not to exist |
 
-Chỉ đặt tiền tố ở Spring không giúp container chạy qua một lỗi mount nguồn bắt buộc của Kubernetes. Ngược lại, chỉ cho phép volume rỗng không giúp Spring bỏ qua một file import bắt buộc bị thiếu. Kubernetes mô tả các trường hợp này trong [Optional references và Optional ConfigMaps](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#optional-references).
+Setting the prefix in Spring alone will not let the container bypass a Kubernetes error mounting a required volume source. Conversely, allowing an empty volume alone will not make Spring skip a missing required import file. Kubernetes describes these cases under [Optional references and Optional ConfigMaps](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#optional-references).
 
-Với Secret volume, thuộc tính của nguồn volume dùng `secretName`:
+For a Secret volume, the volume source property uses `secretName`:
 
 ~~~yaml
 volumes:
@@ -459,34 +459,34 @@ volumes:
       optional: false
 ~~~
 
-Kubernetes mặc định yêu cầu các Secret không tùy chọn phải có trước khi container khởi động; xem [Optional Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets). Đây là điều kiện do kubelet thực thi trước hoặc ngoài quá trình nạp Config Data của Java.
+By default, Kubernetes requires non-optional Secrets to exist before the container starts; see [Optional Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets). This condition is enforced by the kubelet before or outside Java's Config Data loading.
 
-Nếu chỉ cần đọc các file đã mount bằng `file:` hoặc `configtree:`, hãy cân nhắc khả năng của Spring Boot trước khi thêm client Kubernetes vào ứng dụng. Lựa chọn tính năng nên đi theo nhu cầu đọc API, discovery, cân bằng tải hoặc cập nhật cấu hình thực tế.
+If you only need to read mounted files via `file:` or `configtree:`, evaluate Spring Boot's built-in capabilities before adding a Kubernetes client to the application. Feature choice should follow actual needs for API reading, discovery, load balancing, or configuration updates.
 
-## 9. Ma trận quan sát cho hai tình huống API
+## 9. Observation Matrix for the Two API Scenarios
 
-Các kết quả dưới đây là **kỳ vọng thực hành** theo cấu hình và phạm vi phiên bản của bài. Thực hiện từng tình huống trong namespace lab, với đúng ServiceAccount. Để quan sát việc thiếu cấu hình, không cung cấp lại các khóa đang thử qua biến môi trường hoặc tham số khởi động.
+The outcomes below are **lab expectations** for the configuration and version scope in this lesson. Run each scenario in the lab namespace with the right ServiceAccount. To observe missing configuration, do not re-supply the tested keys via environment variables or startup arguments.
 
-| Lần thử | Thay đổi đầu vào | Kỳ vọng |
+| Run | Input change | Expectation |
 | --- | --- | --- |
-| A1 | ConfigMap `orders-required` có đủ hai khóa hợp lệ | Ứng dụng vượt qua bước kiểm tra cấu hình |
-| A2 | Không có `orders-required`, không có nguồn nào khác cấp hai khóa | Nguồn có thể rỗng; validation làm ứng dụng thất bại khi khởi động |
-| A3 | ConfigMap chỉ có `app.orders.region` | Validation phát hiện `maxItems` chưa có |
-| A4 | `app.orders.max-items` có giá trị `abc` | Binding thất bại vì không chuyển được sang số nguyên |
-| A5 | `app.orders.max-items` bằng `0` | Binding có thể chuyển kiểu, nhưng validation không cho phép giá trị |
-| A6 | ServiceAccount mất quyền list ConfigMap | Lỗi đọc API; `fail-fast=true` làm khởi động thất bại |
-| B1 | Không có `order-display`, API vẫn đọc được namespace | Ứng dụng dùng mặc định lab và vượt qua validation |
-| B2 | Có `order-display` với banner hợp lệ | Nguồn import cung cấp banner tùy chỉnh |
-| B3 | Có `optional:kubernetes:` nhưng bị từ chối quyền đọc | Không coi `optional:` là bảo đảm khởi động; xử lý theo lỗi và fail-fast |
-| B4 | Có mặc định nhưng một nguồn ưu tiên cao hơn cấp số không hợp lệ | Mặc định không cứu được giá trị ghi đè sai; kiểm tra cấu hình vẫn thất bại |
+| A1 | ConfigMap `orders-required` has both valid keys | Application passes configuration validation |
+| A2 | No `orders-required`, no other source supplies the two keys | Source may be empty; validation fails application startup |
+| A3 | ConfigMap has only `app.orders.region` | Validation detects missing `maxItems` |
+| A4 | `app.orders.max-items` has value `abc` | Binding fails because it cannot convert to integer |
+| A5 | `app.orders.max-items` equals `0` | Binding may convert the type, but validation rejects the value |
+| A6 | ServiceAccount loses ConfigMap list permission | API read error; `fail-fast=true` fails startup |
+| B1 | No `order-display`, API still reads namespace | Application uses lab defaults and passes validation |
+| B2 | `order-display` exists with a valid banner | Imported source provides the custom banner |
+| B3 | `optional:kubernetes:` is set but read permission is denied | Do not treat `optional:` as a startup guarantee; handled by error and fail-fast |
+| B4 | Defaults exist, but a higher-precedence source supplies an invalid number | Defaults cannot rescue an invalid override; configuration check still fails |
 
-Với nguồn file, thử riêng hai biến thể ở phần 3: cùng một đường dẫn chưa có file, bản bắt buộc phải dừng ở Config Data còn bản tùy chọn đi tiếp đến các bước kiểm tra tiếp theo.
+For file sources, test the two variants in Section 3 separately: with the same missing file path, the required version must stop at Config Data while the optional version proceeds to subsequent checks.
 
-Nếu kết quả khác kỳ vọng, ghi lại phiên bản Spring Boot, Spring Cloud Kubernetes, loại client, profile đang active, tên nguồn, namespace và danh sách nguồn có thể cấp cùng khóa. Những thông tin này giúp phân biệt khác biệt phiên bản với một biến môi trường còn sót từ lần thử trước.
+If observed behavior differs from expectations, record the Spring Boot version, Spring Cloud Kubernetes version, client type, active profiles, source name, namespace, and the list of sources capable of supplying the same key. These details help distinguish version differences from leftover environment variables from a prior run.
 
-## 10. Chẩn đoán bằng log, sự kiện và sức khỏe Pod
+## 10. Diagnose via Logs, Events, and Pod Health
 
-Dùng các lệnh đọc sau, thay `POD_NAME` bằng Pod của ứng dụng:
+Use the following read commands, replacing `POD_NAME` with your application Pod:
 
 ~~~shell
 kubectl get configmap orders-required --namespace=config-data-lab
@@ -496,43 +496,43 @@ kubectl logs POD_NAME --namespace=config-data-lab --container=order-service
 kubectl logs POD_NAME --namespace=config-data-lab --container=order-service --previous
 ~~~
 
-Lệnh `--previous` chỉ có dữ liệu khi đã có container instance trước đó và log còn khả dụng.
+The `--previous` flag has data only when a previous container instance existed and its logs are still available.
 
-Đọc bằng chứng theo lớp:
+Read evidence by layer:
 
-- **Không có log Java, Events báo lỗi mount hoặc tham chiếu cấu hình:** kiểm tra Pod spec, ConfigMap/Secret, namespace và tính tùy chọn của tham chiếu Kubernetes.
-- **Có log Java báo Forbidden:** kiểm tra ServiceAccount và RoleBinding; một ConfigMap tồn tại không có nghĩa ứng dụng được phép đọc.
-- **Có log timeout hoặc lỗi TLS:** kiểm tra đường kết nối và cấu hình client trước khi thay đổi chính sách bắt buộc.
-- **Có lỗi binding hoặc validation:** nguồn có thể đã được đọc thành công nhưng thiếu khóa hoặc có giá trị sai.
-- **Ứng dụng chạy nhưng giá trị vẫn là mặc định:** kiểm tra tên nguồn, profile, namespace và thứ tự ưu tiên của các nguồn cùng khóa.
+- **No Java logs, Events report mount or configuration reference errors:** check Pod spec, ConfigMap/Secret, namespace, and optionality of Kubernetes references.
+- **Java logs report Forbidden:** check ServiceAccount and RoleBinding; an existing ConfigMap does not mean the application has permission to read it.
+- **Logs show timeout or TLS errors:** check network connectivity and client configuration before changing mandatory policy.
+- **Binding or validation error:** the source may have been read successfully but lacks a key or contains an invalid value.
+- **Application runs but values remain defaults:** check source name, profile, namespace, and precedence order of sources sharing the same key.
 
-Không dùng riêng trạng thái `Running` để xác nhận bài toán đã đúng. Với tình huống bắt buộc, cần thấy ứng dụng dừng vì thiếu cấu hình thiết yếu. Với tình huống tùy chọn, cần thấy ứng dụng có hành vi mặc định đã định nghĩa và readiness phản ánh khả năng phục vụ thực tế.
+Do not use `Running` status alone to confirm correctness. In the required scenario, confirm the application stops when essential configuration is missing. In the optional scenario, confirm the application exhibits the defined default behavior and readiness reflects real serving capability.
 
-Readiness và liveness phục vụ các mục đích khác nhau. Không tự biến sự vắng mặt của một ConfigMap giao diện tùy chọn thành nguyên nhân khởi động lại liên tục. Ngược lại, cũng không báo sẵn sàng khi ứng dụng chưa đáp ứng hợp đồng cấu hình nghiệp vụ.
+Readiness and liveness serve different purposes. Do not turn the absence of an optional UI ConfigMap into a reason for continuous restarts. Conversely, do not report ready when the application has not satisfied its business configuration contract.
 
-Khi ghi nhận kết quả, chỉ ghi tên nguồn, phạm vi và trạng thái kiểm tra cần thiết. Không in mật khẩu, token hoặc toàn bộ nội dung Secret để chứng minh việc nạp thành công.
+When recording results, log only source names, scopes, and necessary verification status. Do not print passwords, tokens, or full Secret contents to prove loading succeeded.
 
-## 11. Nguồn xuất hiện sau khi khởi động không đồng nghĩa Java đã nhận thay đổi
+## 11. A Source Appearing After Startup Does Not Mean Java Received the Change
 
-Một nguồn tùy chọn có thể chưa có ở thời điểm Pod khởi động và xuất hiện sau đó. Cần xác định riêng cơ chế để ứng dụng nhận cấu hình mới.
+An optional source may be absent when a Pod starts and appear later. You must separately define how the application picks up new configuration.
 
-Config Data chủ yếu giải quyết lần nạp cấu hình khi khởi động. Nếu file trong volume được Kubernetes cập nhật, không suy ra rằng bean Java đã tự bind lại. Có thể chọn rollout/restart theo quy trình triển khai, hoặc thiết kế cơ chế refresh phù hợp.
+Config Data primarily addresses configuration loading at startup. If a file inside a volume is updated by Kubernetes, do not assume Java beans automatically re-bind. You can choose a rollout/restart in your deployment workflow, or design an appropriate refresh mechanism.
 
-Spring Cloud Kubernetes Configuration Watcher là một lựa chọn cho nhu cầu thông báo thay đổi và refresh; nó không phải điều kiện để dùng `optional:`. Tài liệu giải thích sự khác biệt giữa file volume được cập nhật và Spring application context được refresh trong [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Spring Cloud Kubernetes Configuration Watcher is an option for change notification and refresh; it is not a prerequisite for using `optional:`. The documentation explains the difference between updated volume files and refreshing a Spring application context in [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Ứng dụng chỉ cần cấu hình ở lần khởi động đầu tiên có thể chọn một quy trình triển khai rõ ràng mà chưa cần thêm Watcher. Nếu dùng refresh, cần xác định lại cách kiểm tra giá trị mới và cách xử lý cấu hình không hợp lệ, thay vì chỉ dựa vào kiểm tra lúc khởi động.
+Applications needing configuration only at initial startup can choose a clean deployment workflow without adding a Watcher. If using refresh, redefine how new values are validated and how invalid configuration is handled, rather than relying solely on startup checks.
 
-## 12. Tiêu chí hoàn thành chính sách nạp cấu hình
+## 12. Completion Criteria for a Configuration Loading Policy
 
-Một chính sách có thể đưa vào triển khai khi nhóm vận hành và nhóm phát triển trả lời thống nhất các điểm sau:
+A policy is ready for deployment when operations and development teams agree on the following points:
 
-- Mỗi nguồn được xác định bằng cơ chế đọc, tên, namespace hoặc đường dẫn cụ thể.
-- Nguồn tùy chọn có mặc định được chấp nhận cho đúng môi trường; không lấy mặc định lab thay cho cấu hình production.
-- Các thuộc tính thiết yếu được kiểm tra về sự hiện diện, kiểu dữ liệu và miền giá trị.
-- Chính sách `fail-fast` và retry được chọn riêng cho ConfigMap và Secret.
-- Lỗi không tồn tại được phân biệt với lỗi phân quyền, mạng và dữ liệu sai.
-- Khi cần bắt buộc sự tồn tại của một đối tượng cụ thể, quy trình triển khai có kiểm tra đối tượng tương ứng.
-- Kết quả thử có bằng chứng từ log hoặc Events và giá trị hiệu lực không nhạy cảm, thay vì chỉ từ trạng thái Pod.
-- Cách nhận cấu hình sau khi nguồn xuất hiện hoặc thay đổi đã được xác định.
+- Each source is identified by a concrete reading mechanism, name, namespace, or path.
+- Optional sources have defaults approved for the specific environment; lab defaults are never substituted for production configuration.
+- Essential properties are checked for presence, data type, and valid value range.
+- `fail-fast` and retry policies are chosen separately for ConfigMaps and Secrets.
+- Not-found conditions are distinguished from authorization, network, and invalid-data errors.
+- When the existence of a specific object must be enforced, the deployment workflow verifies that object explicitly.
+- Test evidence comes from logs or Events and non-sensitive effective values, not solely from Pod status.
+- How configuration updates are received after a source appears or changes is explicitly defined.
 
-Kết quả mong muốn là một quyết định rõ ràng: thiếu nguồn nào thì dừng, thiếu nguồn nào thì chạy với hành vi mặc định nào, và lỗi nào phải được xử lý trước khi cho ứng dụng nhận lưu lượng.
+The desired outcome is an unambiguous decision: which missing source halts startup, which missing source runs with what default behavior, and which errors must be resolved before letting the application serve traffic.

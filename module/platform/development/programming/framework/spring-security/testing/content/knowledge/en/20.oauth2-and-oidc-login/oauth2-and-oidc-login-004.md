@@ -1,12 +1,12 @@
-# OidcIdToken, OidcUserInfo và nguồn lấy từng claim
+# OidcIdToken, OidcUserInfo, and Where Each Claim Comes From
 
-## 1. Cùng một claim có thể đến từ hai nguồn
+## 1. The Same Claim Can Come From Two Sources
 
-Một ứng dụng dùng OpenID Connect (OIDC) đăng nhập người dùng rồi hiển thị email trên trang hồ sơ. Sau khi đăng nhập thành công, Spring Security cung cấp `OidcUser`. Tuy nhiên, claim `email` của người dùng có thể nằm trong **ID Token**, trong **phản hồi UserInfo**, xuất hiện ở cả hai hoặc vắng mặt.
+An application uses OpenID Connect (OIDC) to log users in and displays their email on a profile page. After a successful login, Spring Security provides `OidcUser`. However, the user's `email` claim might be inside the **ID Token**, inside the **UserInfo response**, in both, or absent altogether.
 
-Ví dụ phản hồi của nhà cung cấp định danh (OpenID Provider - OP):
+Example responses from an Identity Provider (OpenID Provider - OP):
 
-**ID Token (payload minh họa):**
+**ID Token (illustrative payload):**
 
 ```json
 {
@@ -32,21 +32,21 @@ Ví dụ phản hồi của nhà cung cấp định danh (OpenID Provider - OP):
 }
 ```
 
-Cùng một người dùng, hai nguồn chứa email khác nhau. Nếu chỉ gọi `oidcUser.getEmail()`, ứng dụng không thể giải thích chính xác **email đó đến từ nguồn nào**. Đó là lý do cần phân biệt `OidcIdToken`, `OidcUserInfo` và map claims tổng hợp của `OidcUser`.
+For the same user, the two sources contain different emails. If you only call `oidcUser.getEmail()`, the application cannot accurately explain **which source that email came from**. That is why you need to distinguish `OidcIdToken`, `OidcUserInfo`, and the merged claims map of `OidcUser`.
 
-Bài thuộc chương **Đăng nhập OAuth2 và OIDC** trong module **SPRING_SECURITY_TESTING**, với mục tiêu kiểm chứng xác thực, phân quyền và hành vi HTTP bằng `spring-security-test`. Nội dung gắn với `MockMvc` cho Servlet, `WebTestClient` cho Reactive, đồng thời phân biệt xác thực OIDC giả lập bằng `oidcLogin()`/`mockOidcLogin()` với kiểm thử giao thức và token thực.
+This lesson belongs to the **OAuth2 and OIDC Login** chapter in the **SPRING_SECURITY_TESTING** module, aimed at verifying authentication, authorization, and HTTP behavior with `spring-security-test`. The material covers `MockMvc` for Servlet, `WebTestClient` for Reactive, and distinguishes mock OIDC authentication via `oidcLogin()`/`mockOidcLogin()` from testing the real protocol and real tokens.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc chính xác claim từ ID Token hoặc UserInfo, không nhầm với bản tổng hợp.
-- Xác định claim thường có ở đâu, khi nào UserInfo vắng mặt và tại sao cùng key có thể có giá trị khác nhau.
-- Thiết kế chính sách chọn nguồn cho email, tên và các thông tin hồ sơ.
-- Dùng test OIDC giả lập để phát hiện lỗi lấy nhầm nguồn, lỗi `null`, lỗi sai kiểu và lỗi phân quyền.
-- Nêu rõ giới hạn của `@WithMockUser`, `SecurityContext`, `oidcLogin()` và test tích hợp OIDC thực.
+- Read claims accurately from the ID Token or UserInfo without confusing them with the merged map.
+- Identify where claims typically appear, when UserInfo is absent, and why the same key can have different values.
+- Design a source-selection policy for email, name, and profile information.
+- Use mock OIDC tests to catch wrong-source reads, `null` errors, type-mismatch errors, and authorization bugs.
+- Clearly state the boundaries of `@WithMockUser`, `SecurityContext`, `oidcLogin()`, and real OIDC integration tests.
 
-## 2. Luồng OIDC và ba đối tượng không được nhầm
+## 2. The OIDC Flow and Three Objects Not to Confuse
 
-Trong Authorization Code Flow điển hình, trình duyệt được chuyển đến OP để đăng nhập; ứng dụng đổi authorization code lấy token, xác minh ID Token rồi tùy cấu hình sử dụng access token để gọi UserInfo Endpoint.
+In a typical Authorization Code Flow, the browser is redirected to the OP to log in; the application exchanges the authorization code for tokens, verifies the ID Token, and then—depending on configuration—uses the access token to call the UserInfo Endpoint.
 
 ```mermaid
 sequenceDiagram
@@ -55,45 +55,45 @@ sequenceDiagram
     participant A as Spring Security OIDC Client
     participant P as OpenID Provider
     B->>A: GET /me
-    A-->>B: 302 tới Authorization Endpoint
-    B->>P: Đăng nhập và chấp thuận quyền
-    P-->>B: Redirect với code và state
+    A-->>B: 302 to Authorization Endpoint
+    B->>P: Log in and grant consent
+    P-->>B: Redirect with code and state
     B->>A: Callback (code, state)
-    A->>P: Đổi code tại Token Endpoint
-    P-->>A: ID Token và Access Token
-    A->>A: Xác minh ID Token
-    opt Có cấu hình và điều kiện gọi UserInfo
-        A->>P: GET UserInfo bằng Access Token
-        P-->>A: UserInfo JSON chứa sub
-        A->>A: Đối chiếu subject và dựng OidcUser
+    A->>P: Exchange code at Token Endpoint
+    P-->>A: ID Token and Access Token
+    A->>A: Verify ID Token
+    opt Configured and eligible to call UserInfo
+        A->>P: GET UserInfo with Access Token
+        P-->>A: UserInfo JSON containing sub
+        A->>A: Match subject and build OidcUser
     end
-    A-->>B: Phiên đăng nhập hợp lệ
+    A-->>B: Valid login session
 ```
 
-| Đối tượng | Dùng để làm gì? | Các lưu ý |
+| Object | What Is It Used For? | Notes |
 |---|---|---|
-| **ID Token** | Khẳng định sự kiện xác thực và danh tính của người dùng **đối với OIDC client** | Thường là JWT ký với `iss`, `sub`, `aud`, `iat`, `exp`; có thể chứa thêm claims hồ sơ |
-| **UserInfo response** | Trả về thông tin người dùng khi client truy vấn UserInfo Endpoint | JSON chứa `sub`, có thể kèm `email`, `name`, `picture`... tùy scope, consent và OP |
-| **Access Token** | Ủy quyền client truy cập tài nguyên, trong đó có UserInfo Endpoint | Không tự động là ID Token; có thể là JWT hoặc opaque token |
+| **ID Token** | Asserts the authentication event and user identity **to the OIDC client** | Usually a signed JWT with `iss`, `sub`, `aud`, `iat`, `exp`; may also carry profile claims |
+| **UserInfo response** | Returns user information when the client queries the UserInfo Endpoint | JSON containing `sub`, potentially with `email`, `name`, `picture`, etc. depending on scope, consent, and OP |
+| **Access Token** | Authorizes the client to access resources, including the UserInfo Endpoint | Not automatically an ID Token; can be a JWT or an opaque token |
 
-**ID Token khác access token.** `aud` của ID Token thường gắn với `client_id` của OIDC client; không vì ID Token chứa `email` mà được dùng nó làm bearer credential để gọi API resource server. Quy tắc xác minh JWT access token của API và quy tắc xác minh ID Token trong OIDC login có ranh giới riêng.
+**An ID Token is not an access token.** The `aud` of an ID Token is typically tied to the OIDC client's `client_id`; you must not use it as a bearer credential to call a resource server API simply because the ID Token contains `email`. Rules for verifying API JWT access tokens and rules for verifying ID Tokens in OIDC login have separate boundaries.
 
-Trong một số ứng dụng, UserInfo Endpoint không được gọi do provider không khai báo endpoint, scope/consent không phù hợp, hoặc service lấy UserInfo được tùy biến. **`OidcUser.getUserInfo()` có thể là `null`**, dù người dùng đăng nhập hợp lệ bằng OIDC.
+In some applications, the UserInfo Endpoint is not called because the provider does not declare the endpoint, scope/consent is unsuitable, or the UserInfo retrieval service is customized. **`OidcUser.getUserInfo()` can be `null`**, even when the user logged in validly with OIDC.
 
-## 3. API Spring Security: nguồn trực tiếp và nguồn tổng hợp
+## 3. Spring Security APIs: Direct Sources vs. Merged Source
 
-Các API chính thường dùng:
+Commonly used APIs:
 
-| API | Nguồn | Ý nghĩa |
+| API | Source | Meaning |
 |---|---|---|
-| `OidcUser.getIdToken()` | `OidcIdToken` | Đọc trực tiếp ID Token đã gắn với principal |
-| `OidcUser.getUserInfo()` | `OidcUserInfo` | Đọc UserInfo nếu có; có thể `null` |
-| `OidcUser.getClaims()` | Map tổng hợp | Thuận tiện cho giao diện nhưng không thể hiện xuất xứ từng key |
-| `OidcUser.getEmail()`, `getFullName()` | Accessor của principal | Không nói email/tên do ID Token hay UserInfo cung cấp |
-| `OidcIdToken.getClaims()` | Claims riêng của ID Token | Phù hợp để kiểm tra provenance ID Token |
-| `OidcUserInfo.getClaims()` | Claims riêng của UserInfo | Phù hợp để kiểm tra provenance UserInfo |
+| `OidcUser.getIdToken()` | `OidcIdToken` | Directly reads the ID Token attached to the principal |
+| `OidcUser.getUserInfo()` | `OidcUserInfo` | Reads UserInfo if present; may be `null` |
+| `OidcUser.getClaims()` | Merged map | Convenient for UIs, but does not reveal the provenance of each key |
+| `OidcUser.getEmail()`, `getFullName()` | Principal accessors | Do not indicate whether email/name came from the ID Token or UserInfo |
+| `OidcIdToken.getClaims()` | Claims specific to the ID Token | Suitable for checking ID Token provenance |
+| `OidcUserInfo.getClaims()` | Claims specific to UserInfo | Suitable for checking UserInfo provenance |
 
-Ví dụ:
+Example:
 
 ```java
 OidcIdToken idToken = oidcUser.getIdToken();
@@ -107,38 +107,38 @@ Object fromMergedPrincipal =
     oidcUser.getClaims().get("email");
 ```
 
-Ba phép đọc này không tương đương. `DefaultOidcUser` xây dựng claims tổng hợp từ ID Token và UserInfo; khi cùng key có mặt ở hai nguồn, giá trị nhìn qua `getClaims()` phụ thuộc quy tắc tổng hợp của implementation và phiên bản. Nếu yêu cầu nghiệp vụ là **“lấy email từ UserInfo”**, hãy đọc trực tiếp `getUserInfo().getClaims()` và viết test xác nhận nguồn. Không dùng giá trị tổng hợp để suy diễn nó đến từ đâu.
+These three reads are not equivalent. `DefaultOidcUser` builds merged claims from the ID Token and UserInfo; when the same key is present in both sources, the value visible via `getClaims()` depends on the merging rules of the implementation and version. If a business requirement is **"read email from UserInfo"**, read `getUserInfo().getClaims()` directly and write a test confirming the source. Do not use the merged value to infer where it came from.
 
-### 3.1. Nguồn thường gặp của từng claim
+### 3.1. Common Sources of Each Claim
 
-| Claim | Nguồn có thể xuất hiện | Cách hiểu đúng |
+| Claim | Where It May Appear | How to Understand It Correctly |
 |---|---|---|
-| `iss` | ID Token | Issuer, phải khớp nguồn tin cậy trong giao thức |
-| `sub` | ID Token **và** UserInfo | Định danh subject; khi dùng UserInfo, hai nguồn **phải khớp** |
-| `aud` | ID Token | Audience của ID Token, có thể là string hoặc tập giá trị theo chuẩn |
-| `iat`, `exp` | ID Token | Thời điểm phát hành/hết hạn |
-| `nonce` | ID Token khi flow sử dụng | Liên kết ID Token với authentication request |
-| `auth_time`, `acr`, `amr` | Thường ID Token, nếu OP cấp | Thời gian và bối cảnh xác thực |
-| `name`, `given_name`, `family_name` | ID Token hoặc UserInfo | Tùy OP và scope `profile` |
-| `preferred_username` | ID Token hoặc UserInfo | Tên hiển thị, có thể thay đổi, không thay `sub` |
-| `email`, `email_verified` | ID Token hoặc UserInfo | Nên kiểm tra email và trạng thái verified từ cùng nguồn |
-| `picture`, `locale`, `zoneinfo` | ID Token hoặc UserInfo | Claim hồ sơ tùy scope/consent |
-| `phone_number`, `address` | ID Token hoặc UserInfo | Dữ liệu riêng tư; không nên log bừa bãi |
+| `iss` | ID Token | Issuer; must match the trusted source in the protocol |
+| `sub` | ID Token **and** UserInfo | Subject identifier; when UserInfo is used, both sources **must match** |
+| `aud` | ID Token | Audience of the ID Token; can be a string or a collection per spec |
+| `iat`, `exp` | ID Token | Issued-at and expiration timestamps |
+| `nonce` | ID Token when used by the flow | Binds the ID Token to the authentication request |
+| `auth_time`, `acr`, `amr` | Typically ID Token, if issued by OP | Authentication time and context |
+| `name`, `given_name`, `family_name` | ID Token or UserInfo | Depends on the OP and `profile` scope |
+| `preferred_username` | ID Token or UserInfo | Display name; mutable, does not replace `sub` |
+| `email`, `email_verified` | ID Token or UserInfo | Check email and verification status from the same source |
+| `picture`, `locale`, `zoneinfo` | ID Token or UserInfo | Profile claims depending on scope/consent |
+| `phone_number`, `address` | ID Token or UserInfo | Private data; should not be logged indiscriminately |
 
-Các claim hồ sơ không mặc nhiên có trong mọi token hoặc response. Scope `openid` giúp nhận diện yêu cầu OIDC; `profile`, `email`, `address`, `phone` liên quan nhóm thông tin yêu cầu, **không bảo đảm OP nhất định trả về đầy đủ**.
+Profile claims are not guaranteed to appear in every token or response. The `openid` scope identifies an OIDC request; `profile`, `email`, `address`, and `phone` relate to requested info groups, **without guaranteeing that the OP will return all of them**.
 
-### 3.2. Hai cấp độ của “nguồn claim”
+### 3.2. Two Levels of "Claim Source"
 
-Cần phân biệt:
+You must distinguish:
 
-1. **Nguồn giao thức:** claim có nằm trong ID Token do Token Endpoint trả về, hay nằm trong JSON của UserInfo Endpoint?
-2. **Nguồn trong Java:** ứng dụng đọc `OidcIdToken`, `OidcUserInfo` hay `OidcUser` đã tổng hợp?
+1. **Protocol source:** Is the claim in the ID Token returned by the Token Endpoint, or in the JSON from the UserInfo Endpoint?
+2. **Java source:** Does the application read `OidcIdToken`, `OidcUserInfo`, or the merged `OidcUser`?
 
-Một log chỉ ghi `OidcUser.getEmail()` không chứng minh được nguồn giao thức. Muốn biết chính xác, phải quan sát từng nguồn và cách triển khai principal/service OIDC.
+A log line that only prints `OidcUser.getEmail()` does not prove the protocol source. To know for certain, observe each source and how the OIDC principal/service is implemented.
 
-## 4. Ví dụ thực tế: API hiển thị nguồn claim
+## 4. Practical Example: API Exposing Claim Sources
 
-Để kiểm tra dễ dàng, ta tạo endpoint `GET /me/claim-sources` chỉ trả một số trường có mục đích học tập, không công khai ID Token hoặc toàn bộ hồ sơ.
+To test easily, we create an endpoint `GET /me/claim-sources` that returns only a few fields for learning purposes, without exposing the raw ID Token or full profile.
 
 ```java
 @RestController
@@ -183,21 +183,21 @@ class OidcClaimController {
 }
 ```
 
-Ví dụ dùng Java 17+, Spring MVC và các import cơ bản: `@RestController`, `@GetMapping`, `@AuthenticationPrincipal`, `OidcUser`, `OidcIdToken`, `OidcUserInfo`, `Map`, `HttpStatus`, `ResponseStatusException`. Trong ứng dụng, endpoint cần được bảo vệ bằng security rule `authenticated()`; trường hợp principal bất thường không nên chuyển thành response chứa dữ liệu người dùng khác.
+The example uses Java 17+, Spring MVC, and basic imports: `@RestController`, `@GetMapping`, `@AuthenticationPrincipal`, `OidcUser`, `OidcIdToken`, `OidcUserInfo`, `Map`, `HttpStatus`, `ResponseStatusException`. In an application, the endpoint should be protected by the `authenticated()` security rule; an unexpected principal case should never turn into a response containing another user's data.
 
-Giải thích hợp đồng tự định nghĩa:
+Explanation of the self-defined contract:
 
-- `subject` lấy từ ID Token.
-- `idTokenEmail` lấy duy nhất từ `OidcIdToken`.
-- `userInfoEmail` và `userInfoGivenName` lấy duy nhất từ `OidcUserInfo`.
-- `userInfoAvailable` cho biết có UserInfo object hay không.
-- Nếu claim thiếu hoặc không phải string, hàm `textClaim` trả `null` thay vì ép kiểu không an toàn.
+- `subject` is read from the ID Token.
+- `idTokenEmail` is read exclusively from `OidcIdToken`.
+- `userInfoEmail` and `userInfoGivenName` are read exclusively from `OidcUserInfo`.
+- `userInfoAvailable` indicates whether a UserInfo object is present.
+- If a claim is missing or not a string, `textClaim` returns `null` instead of performing an unsafe cast.
 
-Đây là API minh họa cho test, không phải định dạng JSON bắt buộc của Spring Security. Trong production, chỉ trả thông tin được phép hiển thị và tuân thủ quy tắc quyền riêng tư.
+This is an illustrative API for testing, not a mandatory JSON format from Spring Security. In production, return only information permitted for display and follow privacy rules.
 
-## 5. Kiểm chứng Servlet bằng MockMvc và oidcLogin()
+## 5. Verifying Servlet Behavior with MockMvc and oidcLogin()
 
-Cần phụ thuộc kiểm thử Spring Security cùng phiên bản với ứng dụng:
+You need Spring Security test dependencies matching the application's version:
 
 ```kotlin
 // build.gradle.kts
@@ -208,7 +208,7 @@ dependencies {
 }
 ```
 
-`SecurityMockMvcRequestPostProcessors.oidcLogin()` tạo OIDC authentication giả lập. Với `idToken(...)` và `userInfoToken(...)`, test có thể đặt từng claim vào đúng nguồn mà không cần OP, token endpoint hay kết nối mạng.
+`SecurityMockMvcRequestPostProcessors.oidcLogin()` creates a mock OIDC authentication. With `idToken(...)` and `userInfoToken(...)`, tests can place each claim in the exact source without needing an OP, token endpoint, or network connection.
 
 ```java
 @SpringBootTest
@@ -266,17 +266,17 @@ class OidcClaimMvcTest {
 }
 ```
 
-Các static import cơ bản: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.oidcLogin`. Ngoài ra cần `@Test`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Autowired` và `MockMvc`. Test giả định `OidcClaimController` và security chain cần thiết được nạp trong ứng dụng; với `@WebMvcTest`, phải chủ động import cấu hình cần dùng.
+Basic static imports: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.oidcLogin`. Also required are `@Test`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Autowired`, and `MockMvc`. The test assumes `OidcClaimController` and the required security chain are loaded in the application; with `@WebMvcTest`, you must explicitly import the needed configurations.
 
-**Tại sao cố ý đặt email khác nhau?** Nếu controller lấy `user.getEmail()` cho cả `idTokenEmail` và `userInfoEmail`, hai giá trị có thể trùng sai và ít nhất một assertion sẽ thất bại. Nếu test dùng email giống nhau ở hai nguồn, lỗi lấy nhầm nguồn rất khó bị phát hiện.
+**Why intentionally set different emails?** If the controller reads `user.getEmail()` for both `idTokenEmail` and `userInfoEmail`, the two values will wrongly match and at least one assertion will fail. If a test uses the same email in both sources, a wrong-source read bug is very hard to spot.
 
-Test thứ hai chứng minh một tình huống khác: **UserInfo có nhưng không có email**, trong khi ID Token có email. Code đã chọn nguồn rõ ràng nên không âm thầm lấy email từ ID Token gán vào trường `userInfoEmail`.
+The second test demonstrates another situation: **UserInfo exists without an email**, while the ID Token has an email. Because the code chooses the source explicitly, it does not silently pull the email from the ID Token into the `userInfoEmail` field.
 
-Với response JSON có trường `null`, serialization phụ thuộc cấu hình Jackson (ví dụ có bỏ các trường null hay không). Khi muốn test `userInfoEmail` null, chọn `jsonPath(...).value(nullValue())` hoặc `doesNotExist()` theo contract JSON thật; không nên gọi đó là khác biệt của OIDC.
+For JSON responses with `null` fields, serialization depends on Jackson configuration (for example, whether null fields are omitted). When testing a null `userInfoEmail`, choose `jsonPath(...).value(nullValue())` or `doesNotExist()` according to your real JSON contract; do not mistake that for an OIDC difference.
 
-### 5.1. Khi UserInfo hoàn toàn không có
+### 5.1. When UserInfo Is Completely Absent
 
-`OidcUser.getUserInfo()` có thể trả `null`. Để kiểm tra nhánh này một cách chắc chắn, có thể tạo `DefaultOidcUser` từ **chỉ ID Token** rồi truyền vào `oidcLogin().oidcUser(...)`:
+`OidcUser.getUserInfo()` can return `null`. To test this branch reliably, you can construct a `DefaultOidcUser` from **only an ID Token** and pass it to `oidcLogin().oidcUser(...)`:
 
 ```java
 @Test
@@ -309,11 +309,11 @@ void supportsPrincipalWithoutUserInfo() throws Exception {
 }
 ```
 
-Import thêm `Instant`, `List`, `Map`, `DefaultOidcUser` và `SimpleGrantedAuthority`. Chuỗi `fake-test-id-token` không được ký hay giải mã; test chỉ dựng principal ở bộ nhớ. **Không gọi đó là test chữ ký ID Token thật**.
+Additional imports: `Instant`, `List`, `Map`, `DefaultOidcUser`, and `SimpleGrantedAuthority`. The string `fake-test-id-token` is neither signed nor decoded; the test only constructs the principal in memory. **Do not call this a real ID Token signature test.**
 
-### 5.2. Claim không phải authority
+### 5.2. Claims Are Not Authorities
 
-`OidcUser` có claims và authorities. Việc có claim `groups` hoặc `roles` trong token **không tự động cấp quyền** tương ứng nếu ứng dụng chưa có mapping. Khi endpoint được bảo vệ bằng `hasAuthority("ROLE_MEMBER")`, có thể kiểm tra:
+`OidcUser` has claims and authorities. Having a `groups` or `roles` claim in the token **does not automatically grant the corresponding authority** if the application has no mapping configured. When an endpoint is protected with `hasAuthority("ROLE_MEMBER")`, you can verify:
 
 ```java
 mvc.perform(get("/me/claim-sources").with(
@@ -327,11 +327,11 @@ mvc.perform(get("/me/claim-sources").with(
     .andExpect(status().isForbidden());
 ```
 
-Hai assertion trên chỉ phù hợp nếu endpoint thực sự có quy tắc `ROLE_MEMBER`. Nếu ứng dụng chỉ yêu cầu `authenticated()`, không thể mong nhận 403 cho người dùng đã xác thực thiếu role. Hãy kiểm tra cả matcher, method security và quy tắc chuyển claim thành `GrantedAuthority`.
+The two assertions above are only valid if the endpoint actually has the `ROLE_MEMBER` rule. If the application only requires `authenticated()`, you cannot expect 403 for an authenticated user lacking a role. Check the matcher, method security, and the rules that convert claims into `GrantedAuthority`.
 
-## 6. Kiểm chứng Reactive bằng WebTestClient và mockOidcLogin()
+## 6. Verifying Reactive Behavior with WebTestClient and mockOidcLogin()
 
-Với WebFlux, áp dụng cách đặt claim tương tự nhưng dùng `WebTestClient` và `SecurityMockServerConfigurers.mockOidcLogin()`:
+In WebFlux, apply a similar claim-setup approach using `WebTestClient` and `SecurityMockServerConfigurers.mockOidcLogin()`:
 
 ```java
 @SpringBootTest
@@ -366,7 +366,7 @@ class OidcClaimWebFluxTest {
 }
 ```
 
-Đoạn code giả định một ứng dụng WebFlux đã có `SecurityWebFilterChain`, handler hoặc controller cho `/me/claim-sources`, và test context nạp được các bean liên quan. Static import là `SecurityMockServerConfigurers.mockOidcLogin`. Khi dựng WebTestClient từ application context thủ công, cần áp dụng Spring Security test configurer:
+This snippet assumes a WebFlux application already has a `SecurityWebFilterChain`, a handler or controller for `/me/claim-sources`, and a test context loading the relevant beans. The static import is `SecurityMockServerConfigurers.mockOidcLogin`. When building `WebTestClient` manually from an application context, apply the Spring Security test configurer:
 
 ```java
 WebTestClient client = WebTestClient
@@ -375,20 +375,20 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`mockOidcLogin()` tác động lên **mock exchange gắn application context**. Nếu dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` để gửi HTTP qua cổng thật, nó không tự đưa mock authentication vào server. Muốn test HTTP thật, phải thực hiện login hoặc cấp credential theo cơ chế xác thực của server.
+`mockOidcLogin()` operates on a **mock exchange bound to the application context**. If you use `@SpringBootTest(webEnvironment = RANDOM_PORT)` to send HTTP requests over a real port, it does not automatically inject the mock authentication into the server. To test real HTTP, you must perform login or supply credentials according to the server's authentication mechanism.
 
-Nguồn dữ liệu của `OidcUser` không thay đổi giữa Servlet và Reactive: `getIdToken()` và `getUserInfo()` vẫn là hai nguồn tách biệt. Khác biệt nằm ở security filter chain và cơ chế gắn principal vào request.
+`OidcUser` data sources do not change between Servlet and Reactive: `getIdToken()` and `getUserInfo()` remain two separate sources. The difference lies in the security filter chain and the mechanism that attaches the principal to the request.
 
-## 7. Thiếu claim, sai kiểu và xác định policy
+## 7. Missing Claims, Wrong Types, and Defining Policy
 
-Không nên ép kiểu không kiểm tra:
+Do not cast without checking:
 
 ```java
-// Sai: dễ lỗi ClassCastException nếu claim không phải String.
+// Wrong: prone to ClassCastException if the claim is not a String.
 String email = (String) user.getClaims().get("email");
 ```
 
-Tốt hơn là kiểm tra kiểu, thiếu key và dữ liệu rỗng:
+It is better to check types, missing keys, and blank data:
 
 ```java
 static Optional<String> nonBlankString(
@@ -401,23 +401,23 @@ static Optional<String> nonBlankString(
 }
 ```
 
-| Trạng thái claim | `containsKey` | `get` | Cách xử lý |
+| Claim State | `containsKey` | `get` | How to Handle |
 |---|---|---|---|
-| Không có key | false | null | Coi là thiếu |
-| Có key nhưng JSON null | true | null | Cần xác định policy |
-| Kiểu number thay string | true | `Number` | Không ép mù sang string |
-| String rỗng | true | `""` | Kiểm tra `isBlank()` nếu cần |
-| Email string | true | `String` | Chưa đủ chứng minh email đã được xác minh |
+| Key absent | false | null | Treat as missing |
+| Key present with JSON null | true | null | Define explicit policy |
+| Number type instead of string | true | `Number` | Do not blindly convert to string |
+| Empty string | true | `""` | Check `isBlank()` if needed |
+| Email string | true | `String` | Not enough to prove the email is verified |
 
-Một claim `email_verified` có thể là Boolean (theo contract OIDC), nhưng nếu test tự đặt string `"true"` thì không nên vô tình coi đó là boolean true. Với dữ liệu từ OP thực, validation/conversion nên tuân theo chuẩn và chính sách issuer.
+An `email_verified` claim is a Boolean (per the OIDC specification), so if a test sets the string `"true"`, do not accidentally treat it as boolean true. With data from a real OP, validation/conversion should follow the standard and issuer policy.
 
-### 7.1. Chọn email đã xác minh, luôn giữ nguồn
+### 7.1. Choosing a Verified Email While Preserving Source
 
-Ứng dụng cần định nghĩa rõ **khi nào** sử dụng email và **nguồn nào** được ưu tiên. Ví dụ policy sau:
+The application should clearly define **when** an email is used and **which source** takes priority. For example, consider this policy:
 
-- Ưu tiên email trong UserInfo **nếu** chính UserInfo có `email_verified=true` (boolean).
-- Nếu không đạt, xét cặp `email` / `email_verified` trong ID Token.
-- Nếu không nguồn nào đạt, trả trạng thái thiếu; không tự coi email chưa xác minh là đáng tin.
+- Prefer the email in UserInfo **if** UserInfo itself has `email_verified=true` (boolean).
+- If not met, evaluate the `email` / `email_verified` pair in the ID Token.
+- If neither source qualifies, return a missing status; never treat an unverified email as trustworthy.
 
 ```java
 record ChosenEmail(String value, String source) {}
@@ -451,25 +451,25 @@ static Optional<ChosenEmail> chooseEmail(OidcUser user) {
 }
 ```
 
-Đây là **policy minh họa của ứng dụng**, không phải quy tắc bắt buộc của OIDC hay `DefaultOidcUser`. Ứng dụng có thể cấm fallback hoàn toàn, yêu cầu xác minh bổ sung hoặc chỉ sử dụng UserInfo. Điều quan trọng là policy được thể hiện trong code/test, và `email_verified` được đọc **cùng nguồn với email**.
+This is an **illustrative application policy**, not a mandatory rule of OIDC or `DefaultOidcUser`. An application can forbid fallback altogether, require additional verification, or use only UserInfo. What matters is that the policy is explicit in code/tests and `email_verified` is read **from the same source as the email**.
 
-Ma trận test nên có:
+Recommended test matrix:
 
-| ID Token | UserInfo | Kết quả theo policy minh họa |
+| ID Token | UserInfo | Result per Illustrative Policy |
 |---|---|---|
 | Email A, verified=false | Email B, verified=true | B, `user_info` |
 | Email A, verified=true | Email B, verified=false | A, `id_token` |
-| Email A, verified=false | Không có UserInfo | Không chọn email |
-| Email A, verified=true | UserInfo thiếu email | A, `id_token` |
-| Email A, verified=true | Email B, verified là string `"true"` | A, `id_token` |
+| Email A, verified=false | No UserInfo | No email selected |
+| Email A, verified=true | UserInfo missing email | A, `id_token` |
+| Email A, verified=true | Email B, verified is string `"true"` | A, `id_token` |
 
-Để kiểm chứng nguồn claim chính xác, dùng email khác nhau ở hai nguồn trong test. Hai giá trị giống nhau dễ che khuất việc chọn sai.
+To verify the claim source accurately, use different emails in the two sources in tests. Matching values easily hide wrong-source bugs.
 
-## 8. UserInfo phải cùng subject với ID Token
+## 8. UserInfo Must Share the Same Subject as the ID Token
 
-`sub` là định danh chủ thể trong OIDC. Khi client lấy UserInfo, **`sub` trong UserInfo response phải khớp chính xác `sub` của ID Token**. Nếu không, dữ liệu UserInfo có thể thuộc người dùng khác; không dùng để cập nhật hồ sơ.
+`sub` is the subject identifier in OIDC. When the client fetches UserInfo, **`sub` in the UserInfo response must match the ID Token's `sub` exactly**. Otherwise, the UserInfo data may belong to another user; do not use it to update a profile.
 
-Ví dụ minh họa phép kiểm tra trong một lớp xử lý UserInfo tùy biến:
+Illustrative check in a custom UserInfo handler:
 
 ```java
 OidcIdToken idToken = user.getIdToken();
@@ -484,31 +484,31 @@ if (userInfo != null
 }
 ```
 
-`IllegalStateException` ở đây chỉ để minh họa **ràng buộc dữ liệu**. Với OIDC login thực, sự không khớp phải được xử lý thành **authentication failure an toàn** tại bước tiếp nhận UserInfo, không để một exception tùy ý làm lộ thông tin hoặc gây 500 không kiểm soát. Khi viết `OidcUserService` hay reactive service tùy biến, phải giữ các kiểm tra subject và quy tắc giao thức của Spring Security.
+`IllegalStateException` here only illustrates the **data constraint**. In real OIDC login, a mismatch must be handled as a **safe authentication failure** when receiving UserInfo, rather than letting an arbitrary exception leak details or cause an uncontrolled 500. When writing a custom `OidcUserService` or reactive service, preserve Spring Security's subject checks and protocol rules.
 
-**Không dùng email làm định danh bất biến.** Email, tên và `preferred_username` có thể thay đổi. Thường liên kết tài khoản nội bộ theo **cặp `(iss, sub)`**. Provider có thể sử dụng pairwise subject, nên không tự giả định `sub` được giữ nguyên giữa mọi client/sector.
+**Do not use email as an immutable identifier.** Email, name, and `preferred_username` can change. Internal accounts are typically linked by the **`(iss, sub)` pair**. Providers may use pairwise subjects, so do not assume `sub` stays the same across all clients/sectors.
 
-Test `oidcLogin()` chỉ gắn các claim do test tạo; nó **không chứng minh UserInfo endpoint thật đã được đối chiếu `sub`**. Để chứng minh điều đó, cần kiểm thử luồng đăng nhập OIDC tích hợp với OP giả lập.
+An `oidcLogin()` test only attaches claims created by the test; it **does not prove that a real UserInfo endpoint was checked against `sub`**. To prove that, you need an integration test of the OIDC login flow against a mock OP.
 
-## 9. Đúng loại principal: @WithMockUser, oauth2Login và oidcLogin
+## 9. Choosing the Right Principal Type: @WithMockUser, oauth2Login, and oidcLogin
 
-| Công cụ | Điều test được | Điều chưa chứng minh |
+| Tool | What It Can Test | What It Does Not Prove |
 |---|---|---|
-| `@WithMockUser` | Phân quyền với username/roles trong `SecurityContext` | Principal là `OidcUser` hay có nguồn ID Token/UserInfo |
-| `with(user(...))` | Người dùng Servlet mock thông thường | Claim ID Token và UserInfo |
-| `with(oauth2Login())` | OAuth2User login giả lập | Có `OidcIdToken` và `OidcUserInfo` của OIDC |
-| `with(oidcLogin())` | Dùng OIDC principal giả lập trong MockMvc | Chữ ký ID Token, callback và UserInfo network |
-| `mutateWith(mockOidcLogin())` | OIDC authentication trong mock WebFlux exchange | Flow OIDC qua HTTP server thật |
-| `with(authentication(...))` hoặc `securityContext(...)` | Tự cấp authentication cho test | Parser/validator token không tự chạy |
-| JWT `with(jwt())`, `mockJwt()` | Authorization của resource server với JWT giả lập | OIDC ID Token login, UserInfo, chứng thực ký thật |
+| `@WithMockUser` | Authorization with username/roles in `SecurityContext` | That principal is `OidcUser` or has ID Token/UserInfo sources |
+| `with(user(...))` | Standard mock Servlet user | ID Token and UserInfo claims |
+| `with(oauth2Login())` | Mock `OAuth2User` login | Presence of OIDC `OidcIdToken` and `OidcUserInfo` |
+| `with(oidcLogin())` | Using a mock OIDC principal in MockMvc | ID Token signature, callback, and UserInfo network call |
+| `mutateWith(mockOidcLogin())` | OIDC authentication in a mock WebFlux exchange | OIDC flow over a real HTTP server |
+| `with(authentication(...))` or `securityContext(...)` | Manually supplying an authentication for tests | Token parser/validator does not run automatically |
+| JWT `with(jwt())`, `mockJwt()` | Resource server authorization with a mock JWT | OIDC ID Token login, UserInfo, real signature verification |
 
-`@WithMockUser` thường tạo một `UsernamePasswordAuthenticationToken` với principal không phải `OidcUser`. Nếu controller yêu cầu `@AuthenticationPrincipal OidcUser`, test cần dùng `oidcLogin()` hoặc tạo `Authentication` chứa principal OIDC đúng kiểu.
+`@WithMockUser` usually creates a `UsernamePasswordAuthenticationToken` with a non-`OidcUser` principal. If a controller requires `@AuthenticationPrincipal OidcUser`, the test must use `oidcLogin()` or build an `Authentication` holding an OIDC principal of the right type.
 
-Cả OAuth2 Client và Resource Server đều có thể dùng JWT nhưng mục tiêu khác nhau. **`oidcLogin()`** giả lập người dùng OIDC đã đăng nhập; **`jwt()`** giả lập một JWT authentication của resource server. Không dùng chúng thay thế nhau khi cần kiểm tra claim `email` trong UserInfo.
+Both OAuth2 Client and Resource Server can use JWTs, yet their purposes differ. **`oidcLogin()`** mocks a logged-in OIDC user; **`jwt()`** mocks a resource server JWT authentication. Do not substitute one for the other when you need to test the `email` claim in UserInfo.
 
-## 10. Vì sao test mock OIDC login chưa đủ cho giao thức thật?
+## 10. Why Mock OIDC Login Tests Are Not Enough for the Real Protocol
 
-Ví dụ:
+Example:
 
 ```java
 mvc.perform(get("/me/claim-sources").with(
@@ -517,54 +517,54 @@ mvc.perform(get("/me/claim-sources").with(
 ));
 ```
 
-Đoạn này giúp test logic sau khi đã có principal. Nó **không** kiểm tra:
+This snippet helps test logic after a principal already exists. It does **not** test:
 
-- Redirect đến Authorization Endpoint với đúng `client_id`, `redirect_uri`, `state`, `scope`.
-- Authorization code callback và các ràng buộc giao thức tương ứng.
-- Chữ ký, issuer, audience, thời gian sống hoặc nonce của ID Token.
-- Việc sử dụng access token khi gọi UserInfo Endpoint.
-- UserInfo JSON có được đọc/kiểm tra đúng, và `sub` có trùng với ID Token không.
-- Mapping authorities từ claims thật của OP, nếu mock test đã tự đặt authorities.
+- Redirecting to the Authorization Endpoint with the right `client_id`, `redirect_uri`, `state`, and `scope`.
+- The authorization code callback and corresponding protocol constraints.
+- The ID Token's signature, issuer, audience, lifetime, or nonce.
+- Using the access token when calling the UserInfo Endpoint.
+- Whether UserInfo JSON is read/validated properly, and whether `sub` matches the ID Token.
+- Authority mapping from real OP claims, if the mock test manually set authorities.
 
-Muốn kiểm thử đầy đủ, tạo OpenID Provider giả lập với authorization endpoint, token endpoint, JWKS và UserInfo endpoint; tiến hành callback trong test client giữ session/cookie. Có thể dùng WireMock hoặc mock server tương đương để điều khiển phản hồi, kiểm tra ứng dụng thực sự gọi UserInfo và từ chối `sub` không khớp.
+To test thoroughly, set up a mock OpenID Provider with authorization, token, JWKS, and UserInfo endpoints; run the callback in a test client that preserves session/cookies. You can use WireMock or an equivalent mock server to control responses, verify that the application actually calls UserInfo, and confirm it rejects a mismatched `sub`.
 
-Bộ test nên phân lớp:
+Your test suite should be layered:
 
-1. **Test controller/service với `oidcLogin()`:** nguồn claim, policy ưu tiên, null, sai kiểu và authorization.
-2. **Test tích hợp OIDC client:** issuer/JWKS và ID Token ký bằng khóa thử nghiệm; authorization-code callback, UserInfo call, subject consistency.
-3. **Test HTTP cho phép/từ chối:** không đăng nhập nhận redirect hoặc 401 theo entry point; đăng nhập nhưng thiếu quyền nhận 403; đủ quyền nhận 200 nếu controller thành công.
-4. **Test JWT bearer Resource Server riêng:** khi cần kiểm chứng access token thật, gửi header `Authorization: Bearer` qua `JwtDecoder`/`ReactiveJwtDecoder` thay vì dùng `oidcLogin()`.
+1. **Controller/service tests with `oidcLogin()`:** claim sources, priority policies, nulls, wrong types, and authorization.
+2. **OIDC client integration tests:** issuer/JWKS and ID Tokens signed with test keys; authorization-code callback, UserInfo call, subject consistency.
+3. **HTTP allow/deny tests:** unauthenticated receives redirect or 401 per entry point; authenticated lacking permission receives 403; sufficient permission receives 200 if the controller succeeds.
+4. **Separate Resource Server JWT bearer tests:** when verifying real access tokens, send the `Authorization: Bearer` header through `JwtDecoder`/`ReactiveJwtDecoder` instead of using `oidcLogin()`.
 
-## 11. Những lỗi thường gặp và cách kiểm tra
+## 11. Common Pitfalls and How to Verify
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm chứng/cách xử lý |
+| Symptom | Common Cause | Verification / Fix |
 |---|---|---|
-| `getUserInfo() == null` | Client không tải UserInfo, OP không cung cấp endpoint hoặc scope/config không phù hợp | Test cả có và không có UserInfo; tránh dereference null |
-| Email trên giao diện khác payload ID Token | Trùng claim giữa hai nguồn, principal đã merge | Đọc `getIdToken()` và `getUserInfo()` riêng |
-| Email không xuất hiện dù scope `email` | OP không trả, consent/policy khác, UserInfo không được gọi | Kiểm tra config provider và integration test |
-| Lấy claim bị ClassCastException | Claim thiếu hoặc sai kiểu | Kiểm tra `instanceof` và contract |
-| Email đã hiển thị dù `email_verified=false` | Ứng dụng chưa thực hiện policy | Đọc email + verified từ cùng nguồn |
-| Test `@WithMockUser` không tạo dữ liệu OIDC | Mock user không phải OIDC principal | Dùng `oidcLogin()`/`mockOidcLogin()` |
-| Có claim `roles` nhưng bị 403 | Chưa map claim thành authority hoặc thiếu rule | Kiểm tra `GrantedAuthority` và security matcher |
-| Test mock pass nhưng login thực fail | Mock bypass OAuth2/OIDC protocol | Test tích hợp OP giả lập, ID Token verify và UserInfo |
-| `sub` của hai nguồn khác nhau | Phản hồi UserInfo không nhất quán | Từ chối trong luồng authentication, không sử dụng dữ liệu |
-| Test Resource Server fail dù OIDC login pass | ID Token khác access token và cách xác minh | Tách test theo loại token và security chain |
+| `getUserInfo() == null` | Client did not fetch UserInfo, OP provides no endpoint, or scope/config does not trigger it | Test both with and without UserInfo; avoid null dereference |
+| Email in UI differs from ID Token payload | Overlapping claim across both sources, merged by principal | Read `getIdToken()` and `getUserInfo()` separately |
+| Email missing despite `email` scope | OP does not return it, different consent/policy, UserInfo not called | Check provider config and integration test |
+| `ClassCastException` when reading claim | Missing or wrong-typed claim | Check `instanceof` and contract |
+| Email displayed even when `email_verified=false` | Application has not enforced policy | Read email + verified from the same source |
+| `@WithMockUser` test does not populate OIDC data | Mock user is not an OIDC principal | Use `oidcLogin()`/`mockOidcLogin()` |
+| Has `roles` claim but gets 403 | Claim not mapped to authority or missing rule | Check `GrantedAuthority` and security matcher |
+| Mock test passes but real login fails | Mock bypasses the OAuth2/OIDC protocol | Write integration test with mock OP, ID Token verification, and UserInfo |
+| `sub` differs across the two sources | Inconsistent UserInfo response | Reject in the authentication flow; do not use the data |
+| Resource Server test fails even though OIDC login passes | ID Token differs from access token and its verification | Separate tests by token type and security chain |
 
-Khi cần debug, có thể ghi **tên claim, nguồn, việc có/không có UserInfo** trong môi trường kiểm thử. Không log toàn bộ ID Token, access token, email, số điện thoại, địa chỉ hoặc dữ liệu nhận dạng cá nhân từ OP. Nếu cần so sánh payload, sử dụng tài khoản và thông tin giả trong fixture.
+When debugging, you may log **claim names, source, and presence/absence of UserInfo** in the test environment. Do not log full ID Tokens, access tokens, emails, phone numbers, addresses, or personal identity data from an OP. When comparing payloads, use mock accounts and fake data in fixtures.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Exercise
 
-Tạo API `GET /me/claim-sources` và một hàm chọn email có chính sách nguồn rõ ràng. Viết các ca sau:
+Create the `GET /me/claim-sources` API and an email-selection function with an explicit source policy. Write the following test cases:
 
-1. **ID Token và UserInfo cùng có email nhưng khác nhau:** mỗi trường phản ánh chính xác nguồn.
-2. **ID Token có email, UserInfo không có email:** không tự fallback cho trường chỉ đọc UserInfo.
-3. **Có UserInfo với tên nhưng thiếu email:** API vẫn trả được tên.
-4. **Không có UserInfo object:** `userInfoAvailable=false`, không phát sinh NullPointerException.
-5. **UserInfo email_verified=true, ID Token false:** nếu chính sách ưu tiên email đã verified thì chọn UserInfo.
-6. **email_verified là string `"true"`:** không coi là boolean true.
-7. **OIDC principal đủ/thiếu authority:** kiểm chứng 200/403 theo rule thực tế.
-8. **Chưa đăng nhập:** kiểm tra redirect hoặc 401 theo entry point của ứng dụng.
-9. **UserInfo sub khác ID Token:** test luồng tích hợp phải từ chối dữ liệu không nhất quán.
-10. **Reactive:** lặp lại ít nhất case email khác nguồn với `WebTestClient` + `mockOidcLogin()`.
+1. **Both ID Token and UserInfo have email, with different values:** each field reflects its exact source.
+2. **ID Token has email, UserInfo has no email:** do not fall back automatically for the UserInfo-only field.
+3. **UserInfo has name but lacks email:** the API still returns the name.
+4. **No UserInfo object:** `userInfoAvailable=false`, no `NullPointerException` thrown.
+5. **UserInfo `email_verified=true`, ID Token false:** if policy prioritizes verified email, select UserInfo.
+6. **`email_verified` is the string `"true"`:** do not treat as boolean true.
+7. **OIDC principal with/without authority:** verify 200/403 against real rules.
+8. **Unauthenticated:** verify redirect or 401 per the application's entry point.
+9. **UserInfo `sub` differs from ID Token:** integration test must reject inconsistent data.
+10. **Reactive:** repeat at least the different-source email case with `WebTestClient` + `mockOidcLogin()`.
 
-**Tiêu chí hoàn thành:** Giải thích và chứng minh được claim nào đọc trực tiếp từ `OidcIdToken`, claim nào đọc từ `OidcUserInfo`, khi nào UserInfo có thể thiếu, cách test collision/missing/typed claims và vì sao `OidcUser.getClaims()` không phải bằng chứng đủ để xác định provenance. Đồng thời phân biệt rõ **test nghiệp vụ với OIDC principal giả lập** và **test xác minh giao thức OIDC/ID Token/UserInfo thực tế**.
+**Completion criteria:** Explain and prove which claims are read directly from `OidcIdToken`, which from `OidcUserInfo`, when UserInfo can be absent, how to test colliding/missing/typed claims, and why `OidcUser.getClaims()` is not sufficient proof of provenance. Also clearly distinguish **business logic tests with a mock OIDC principal** from **tests verifying the real OIDC/ID Token/UserInfo protocol**.

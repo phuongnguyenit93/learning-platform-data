@@ -1,12 +1,12 @@
-# Module rỗng và package chỉ chứa technical class
+# Empty Modules and Packages Containing Only Technical Classes
 
-Spring Modulith phát hiện application module chủ yếu dựa trên cấu trúc package của ứng dụng. Với chiến lược mặc định, mỗi package con trực tiếp của package chứa lớp `@SpringBootApplication` được xem là một package mô-đun. Framework không tự hiểu rằng `orders` là năng lực nghiệp vụ còn `config`, `mapper` hay `persistence` chỉ là package kỹ thuật. Vì vậy, một package cấp cao chỉ chứa class cấu hình hoặc helper vẫn có thể bị nhận diện thành một module.
+Spring Modulith detects application modules primarily based on the application's package structure. Under the default strategy, every direct sub-package of the package containing the `@SpringBootApplication` class is treated as a module package. The framework does not automatically know that `orders` is a business capability while `config`, `mapper`, or `persistence` are merely technical packages. Consequently, a top-level package containing only configuration or helper classes can still be recognized as a module.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, điều quan trọng là đặt ranh giới package phù hợp với trách nhiệm nghiệp vụ, sau đó dùng `ApplicationModules` để kiểm tra mô hình được phát hiện. Một thư mục rỗng trong IDE không tự trở thành module; Spring Modulith làm việc với cấu trúc package và các kiểu được tìm thấy trên classpath. Ngược lại, chỉ một class kỹ thuật ở package con trực tiếp cũng đủ khiến package đó trở thành ứng viên module theo chiến lược mặc định.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, it is important to place package boundaries in alignment with business responsibilities, then use `ApplicationModules` to inspect the discovered model. An empty folder in the IDE does not automatically become a module; Spring Modulith operates on the package structure and types found on the classpath. Conversely, even a single technical class in a direct sub-package is enough to make that package a module candidate under the default strategy.
 
-## 1. Quy tắc phát hiện mặc định
+## 1. The Default Detection Rule
 
-Package chứa lớp ứng dụng chính là root package. Ví dụ:
+The package containing the main application class is the root package. For example:
 
 ```java
 package com.acme.shop;
@@ -18,7 +18,7 @@ public class ShopApplication {
 }
 ```
 
-Với cấu trúc trên, Spring Modulith mặc định xem các package con trực tiếp của `com.acme.shop` là application module:
+With the structure above, Spring Modulith defaults to treating direct sub-packages of `com.acme.shop` as application modules:
 
 ```text
 com.acme.shop                         // root package
@@ -28,14 +28,14 @@ com.acme.shop                         // root package
 └── customers                         // module
 ```
 
-Đây là quy tắc cấu trúc, không phải phân tích ý nghĩa tên package. Nếu package `orders` chứa nghiệp vụ đơn hàng thì nó là một module hợp lý. Nếu package `config` chỉ chứa cấu hình Spring, nó vẫn nằm ở cùng cấp và có thể bị phát hiện như một module khác.
+This is a structural rule, not a semantic analysis of package names. If `orders` holds order business logic, it is a sensible module. If `config` only holds Spring configuration, it still sits at the same level and can be detected as another module.
 
-Các package sâu hơn thuộc về module cha theo mặc định:
+Deeper packages belong to their parent module by default:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
-└── orders                            // module orders
+└── orders                            // orders module
     ├── OrderManagement.java
     ├── application
     ├── domain
@@ -44,23 +44,23 @@ com.acme.shop
     └── internal
 ```
 
-`orders.persistence`, `orders.config` và `orders.internal` là các package bên trong module `orders`; chúng không tự trở thành module ngang hàng. Từ Spring Modulith 1.3, package con có thể trở thành nested application module nếu được khai báo tường minh bằng `@ApplicationModule`. Nếu không có khai báo nested module, các package con vẫn thuộc module cha.
+`orders.persistence`, `orders.config`, and `orders.internal` are packages inside the `orders` module; they do not automatically become sibling modules. Since Spring Modulith 1.3, a sub-package can become a nested application module if explicitly declared with `@ApplicationModule`. Without a nested module declaration, sub-packages remain part of the parent module.
 
-## 2. Thư mục rỗng khác với package có metadata
+## 2. Empty Folders vs. Packages with Metadata
 
-Một thư mục `reports/` mới tạo trong IDE nhưng không chứa source type, `package-info.java` hoặc metadata được biên dịch không tạo ra một Java package hữu hình trong mô hình classpath. Spring Modulith không đọc danh sách thư mục trống trên ổ đĩa để tự sinh application module.
+A newly created `reports/` folder in the IDE containing no source types, `package-info.java`, or compiled metadata does not produce a visible Java package in the classpath model. Spring Modulith does not scan empty directories on disk to generate application modules automatically.
 
-Khi package có source hoặc metadata được biên dịch, tình hình khác đi:
+When a package has compiled sources or metadata, the situation changes:
 
-- Một class trong `com.acme.shop.reports` làm package trở thành package có type trên classpath. Theo chiến lược mặc định, package con trực tiếp này được xem là một module, kể cả class duy nhất chỉ là helper kỹ thuật.
-- `package-info.java` có thể mang annotation và được biên dịch thành `package-info.class`. `@ApplicationModule` khai báo metadata của module; `@NamedInterface` đánh dấu một package là API được công khai của module đã tồn tại, không phải annotation thay thế `@ApplicationModule` trong chiến lược phát hiện `explicitly-annotated`.
-- Với chiến lược `explicitly-annotated`, package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module` có thể được chọn làm module base package, kể cả khi package không chứa service hay domain class thông thường.
+- A class in `com.acme.shop.reports` makes the package one with types on the classpath. Under the default strategy, this direct sub-package is treated as a module, even if the sole class is just a technical helper.
+- `package-info.java` can carry annotations and be compiled into `package-info.class`. `@ApplicationModule` declares module metadata; `@NamedInterface` marks a package as an exposed API of an existing module, not as a replacement for `@ApplicationModule` under the `explicitly-annotated` detection strategy.
+- Under the `explicitly-annotated` strategy, a package annotated with `@ApplicationModule` or jMolecules `@Module` can be selected as a module base package, even if the package contains no ordinary service or domain classes.
 
-Do đó, cần phân biệt một package không có gì trên classpath với một module có metadata nhưng chưa có nghiệp vụ. Trường hợp thứ nhất không tạo ra module chỉ vì thư mục tồn tại. Trường hợp thứ hai có thể được phát hiện vì package đã được thể hiện bằng class hoặc metadata.
+Therefore, distinguish a package with nothing on the classpath from a module that has metadata without business code yet. The first case does not create a module just because a folder exists. The second case can be detected because the package is represented by classes or metadata.
 
-## 3. Package chỉ chứa technical class vẫn có thể thành module
+## 3. Packages Containing Only Technical Classes Can Still Become Modules
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the structure:
 
 ```text
 com.acme.shop
@@ -77,27 +77,27 @@ com.acme.shop
     └── JpaConfiguration.java
 ```
 
-Theo chiến lược mặc định, `config`, `mapper` và `persistence` cũng là các module vì chúng là package con trực tiếp của root package. Spring Modulith không yêu cầu package phải chứa domain service, aggregate hoặc Spring bean mới được nhận diện. Chỉ dựa vào cấu trúc package, những package kỹ thuật này đã là các module ứng viên.
+Under the default strategy, `config`, `mapper`, and `persistence` are also modules because they are direct sub-packages of the root package. Spring Modulith does not require a package to contain domain services, aggregates, or Spring beans to be recognized. Based solely on package structure, these technical packages are already candidate modules.
 
-Điều đó có thể dẫn đến mô hình kiến trúc không phản ánh nghiệp vụ:
+That can lead to an architectural model that does not reflect the business domain:
 
-- Báo cáo module hiển thị `config`, `mapper` và `persistence` như các đơn vị chức năng ngang hàng với `orders` và `inventory`.
-- Code nghiệp vụ có thể bị xem là phụ thuộc vào các module kỹ thuật riêng, tạo thêm quan hệ cần quản lý.
-- Quy tắc `allowedDependencies` có thể phải khai báo các dependency kỹ thuật vốn chỉ là chi tiết bên trong một năng lực nghiệp vụ.
-- Module integration test hoặc tài liệu kiến trúc có thể phản ánh các nhóm package kỹ thuật thay vì các năng lực nghiệp vụ.
-- Việc thay đổi một mapper hoặc cấu hình persistence có thể tạo cảm giác như đang thay đổi một module độc lập, dù trách nhiệm thực tế thuộc về `orders` hoặc `inventory`.
+- Module reports display `config`, `mapper`, and `persistence` as functional units on par with `orders` and `inventory`.
+- Business code may be considered dependent on separate technical modules, creating extra relationships to manage.
+- `allowedDependencies` rules may have to declare technical dependencies that are really just internal details of a business capability.
+- Module integration tests or architecture documentation may reflect technical package groupings instead of business capabilities.
+- Modifying a mapper or persistence configuration can feel like modifying an independent module, even though the actual responsibility belongs to `orders` or `inventory`.
 
-Tên package không quyết định trách nhiệm kiến trúc. Vị trí của nó trong cây package mới là yếu tố quan trọng đối với chiến lược phát hiện mặc định.
+A package name does not determine architectural responsibility. Its position in the package tree is what matters to the default detection strategy.
 
-## 4. Đưa technical class về bên trong module nghiệp vụ
+## 4. Moving Technical Classes Inside Business Modules
 
-Nếu `OrderMapper` chỉ phục vụ đơn hàng, hãy đặt nó trong module `orders`:
+If `OrderMapper` serves only orders, place it inside the `orders` module:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
-├── orders                            // module orders
-│   ├── OrderManagement.java          // API mặc định
+├── orders                            // orders module
+│   ├── OrderManagement.java          // default API
 │   ├── application
 │   │   └── PlaceOrderService.java
 │   ├── persistence
@@ -106,40 +106,40 @@ com.acme.shop
 │   │   └── OrderMapper.java
 │   └── config
 │       └── OrderConfiguration.java
-└── inventory                         // module inventory
+└── inventory                         // inventory module
     ├── InventoryOperations.java
     └── internal
         └── InventoryRepository.java
 ```
 
-Giờ đây, `orders.persistence`, `orders.mapper` và `orders.config` thuộc module `orders`. Chúng có thể phối hợp nội bộ theo thiết kế của module mà không tạo thêm các module cấp cao.
+Now `orders.persistence`, `orders.mapper`, and `orders.config` belong to the `orders` module. They can collaborate internally per the module's design without creating extra top-level modules.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Technical class phục vụ riêng một năng lực nghiệp vụ nên nằm trong module sở hữu năng lực đó.
-- Repository, entity, mapper, configuration, exception và helper nội bộ nên ở package con phù hợp như `internal`, `persistence`, `mapping` hoặc `config` bên trong module.
-- Chỉ tạo module `shared` hoặc `integration` khi nó thực sự có trách nhiệm, hợp đồng và vòng đời độc lập đủ rõ.
-- Không gom mọi class kỹ thuật của toàn hệ thống vào một package cấp cao chỉ vì chúng cùng loại kỹ thuật; cách đó thường tách một năng lực nghiệp vụ ra khỏi các thành phần của nó.
+- Technical classes serving a single business capability should reside in the module owning that capability.
+- Repositories, entities, mappers, configurations, exceptions, and internal helpers should sit in appropriate sub-packages such as `internal`, `persistence`, `mapping`, or `config` inside the module.
+- Only create a `shared` or `integration` module when it genuinely has a clear independent responsibility, contract, and lifecycle.
+- Do not lump all technical classes of the entire system into one top-level package just because they share a technical category; doing so typically separates a business capability from its components.
 
-## 5. Khi nào một technical module riêng là hợp lý?
+## 5. When Does a Separate Technical Module Make Sense?
 
-Không phải mọi package kỹ thuật đều cần được gộp vào module nghiệp vụ. Một module kỹ thuật riêng có thể hợp lý nếu nó cung cấp một năng lực dùng chung có hợp đồng rõ và được nhiều module tiêu thụ.
+Not every technical package needs to be folded into a business module. A separate technical module can make sense if it provides a shared capability with a clear contract consumed by multiple modules.
 
-Ví dụ, `identity` có thể là một module nghiệp vụ/kỹ thuật độc lập nếu nó sở hữu xác thực, phân quyền và chính sách danh tính. `messaging` có thể là module riêng nếu nó quản lý việc gửi thông báo với API và quy tắc retry riêng. `shared-kernel` có thể tồn tại nếu nhóm xác định rõ những kiểu dùng chung ổn định và giới hạn phạm vi của chúng.
+For example, `identity` can be an independent business/technical module if it owns authentication, authorization, and identity policies. `messaging` can be a separate module if it manages message delivery with its own API and retry rules. `shared-kernel` can exist if the team clearly defines stable shared types and bounds their scope.
 
-Hãy tự hỏi:
+Ask yourself:
 
-1. Package này có trách nhiệm hoặc năng lực được mô tả độc lập không?
-2. Nó có API mà consumer thực sự cần không?
-3. Nó có sở hữu quy tắc, dữ liệu hoặc vòng đời thay đổi riêng không?
-4. Các consumer có thể phụ thuộc vào hợp đồng ổn định thay vì vào helper triển khai không?
-5. Việc giữ nó thành module riêng có làm ranh giới rõ hơn không?
+1. Does this package have an independently describable responsibility or capability?
+2. Does it have an API that consumers genuinely need?
+3. Does it own distinct rules, data, or an independent change lifecycle?
+4. Can consumers depend on a stable contract rather than implementation helpers?
+5. Does keeping it as a separate module make boundaries clearer?
 
-Nếu câu trả lời chủ yếu là “đây là nơi chứa mapper/config/repository”, package đó nhiều khả năng chỉ là một phần triển khai của module nghiệp vụ khác.
+If the answer is mainly "this is where mappers/configs/repositories go," that package is likely just an implementation part of another business module.
 
-## 6. Xem các module Spring Modulith thực sự phát hiện
+## 6. Inspecting Which Modules Spring Modulith Actually Detects
 
-Không nên suy đoán từ tên folder. Hãy tạo mô hình từ lớp ứng dụng và liệt kê identifier cùng package nền:
+Do not guess from folder names. Build the model from the application class and list the identifiers along with base packages:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -153,7 +153,7 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-Nếu đầu ra có các mục như:
+If the output contains entries like:
 
 ```text
 config -> com.acme.shop.config
@@ -162,9 +162,9 @@ mapper -> com.acme.shop.mapper
 orders -> com.acme.shop.orders
 ```
 
-thì `config` và `mapper` đã được mô hình hóa thành module. Đây là tín hiệu để xem lại package arrangement: các package đó là năng lực độc lập hay chỉ là technical class của một module khác?
+then `config` and `mapper` have been modeled as modules. This is a signal to review the package arrangement: are those packages independent capabilities or merely technical classes belonging to another module?
 
-Có thể kiểm tra một package cụ thể đang thuộc module nào:
+You can check which module a specific package belongs to:
 
 ```java
 var owner = modules.getModuleForPackage("com.acme.shop.orders.persistence")
@@ -173,44 +173,44 @@ var owner = modules.getModuleForPackage("com.acme.shop.orders.persistence")
 System.out.println(owner.getIdentifier()); // orders
 ```
 
-`getModuleForPackage()` hữu ích khi một package sâu cần được xác nhận là package nội bộ của module nào. Sau khi điều chỉnh cấu trúc, gọi `verify()` để kiểm tra lại các dependency:
+`getModuleForPackage()` is helpful when a deep package needs to be confirmed as an internal package of a particular module. After adjusting the structure, call `verify()` to re-check dependencies:
 
 ```java
 modules.verify();
 ```
 
-## 7. Chọn chiến lược phát hiện phù hợp
+## 7. Choosing an Appropriate Detection Strategy
 
-Spring Modulith cung cấp ba hướng chính để xác định module base package.
+Spring Modulith offers three main approaches to determining module base packages.
 
-### Chiến lược mặc định: direct sub-packages
+### Default Strategy: Direct Sub-packages
 
-Đây là lựa chọn mặc định. Mọi package con trực tiếp của package ứng dụng được xem là module base package. Cách này đơn giản và phù hợp khi nhóm tổ chức package cấp cao theo năng lực nghiệp vụ.
+This is the default choice. Every direct sub-package of the application package is treated as a module base package. This approach is simple and works well when the team organizes top-level packages by business capability.
 
-Không cần khai báo annotation trên từng module. Vì vậy, nếu dự án có nhiều package kỹ thuật ở cấp cao, hãy cân nhắc di chuyển chúng vào module sở hữu hoặc chọn một chiến lược phát hiện rõ ràng hơn.
+There is no need to declare annotations on each module. Therefore, if a project has many technical packages at the top level, consider moving them into their owning modules or choosing a more explicit detection strategy.
 
-### Chỉ phát hiện package được đánh dấu
+### Detecting Only Annotated Packages
 
-Nếu muốn tự chọn module, cấu hình:
+If you want to choose modules manually, configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Sau đó đánh dấu package module bằng `@ApplicationModule` trong `package-info.java`:
+Then annotate module packages with `@ApplicationModule` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.orders;
 ```
 
-Một package kỹ thuật như `com.acme.shop.config` sẽ không trở thành module chỉ vì nó là package con trực tiếp, miễn là nó không được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module`.
+A technical package like `com.acme.shop.config` will not become a module merely because it is a direct sub-package, as long as it is not annotated with `@ApplicationModule` or jMolecules `@Module`.
 
-Chiến lược này làm ý định phát hiện tường minh hơn, nhưng nhóm phải duy trì annotation cho từng module. Package có annotation cũng cần được xem xét về trách nhiệm; đánh dấu tất cả package kỹ thuật không làm chúng trở thành module nghiệp vụ tốt.
+This strategy makes detection intent more explicit, though the team must maintain annotations for every module. Annotated packages also need to be evaluated for responsibility; annotating every technical package does not make them good business modules.
 
-### Tạo custom ApplicationModuleDetectionStrategy
+### Creating a Custom `ApplicationModuleDetectionStrategy`
 
-Khi quy tắc của dự án phức tạp hơn, có thể viết chiến lược riêng. Ví dụ, giữ các package con trực tiếp nhưng bỏ các package kỹ thuật có tên `config`, `mapper` và `persistence`:
+When project rules are more complex, you can write a custom strategy. For example, keeping direct sub-packages while excluding technical packages named `config`, `mapper`, and `persistence`:
 
 ```java
 package com.acme.shop.architecture;
@@ -238,17 +238,17 @@ public class BusinessModuleDetectionStrategy
 }
 ```
 
-Đăng ký class trong `application.properties`:
+Register the class in `application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ```
 
-Đây chỉ là ví dụ theo tên package. Trong dự án thật, có thể dùng allowlist các năng lực nghiệp vụ hoặc kiểm tra metadata thay vì blacklist. Một blacklist có thể bỏ sót package kỹ thuật mới nếu nhóm quên cập nhật; một allowlist có thể yêu cầu cập nhật mỗi khi thêm module. Hãy chọn quy tắc mà nhóm có thể duy trì và kiểm thử.
+This is only an example by package name. In a real project, you might use an allowlist of business capabilities or check metadata instead of a blacklist. A blacklist can miss new technical packages if the team forgets to update it; an allowlist may require updates whenever adding a module. Choose a rule the team can maintain and test.
 
-## 8. Loại trừ package khỏi inspection có phải cách sửa tốt?
+## 8. Is Excluding Packages from Inspection a Good Fix?
 
-`ApplicationModules.of(...)` có overload nhận predicate để loại class hoặc package khỏi việc kiểm tra. Ví dụ tài liệu Spring Modulith:
+`ApplicationModules.of(...)` has an overload accepting a predicate to exclude classes or packages from inspection. Example from Spring Modulith documentation:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -260,38 +260,38 @@ ApplicationModules modules = ApplicationModules.of(
 );
 ```
 
-Package matcher `com.acme.shop.db..` khớp package `db` và các package con. Cơ chế này phù hợp khi có code nằm ngoài phạm vi kiến trúc mà nhóm muốn kiểm tra, chẳng hạn adapter hoặc code được quản lý như thư viện riêng.
+The package matcher `com.acme.shop.db..` matches the `db` package and its sub-packages. This mechanism is suitable when code lies outside the architectural scope the team wants to verify, such as adapters or code managed as a separate library.
 
-Không nên dùng exclusion để che một package nghiệp vụ hoặc technical dependency nội bộ của ứng dụng. Khi loại class khỏi inspection, nhóm cũng mất khả năng phát hiện một số dependency phát sinh từ những class đó. Nếu package chỉ đặt sai cấp, di chuyển nó vào module sở hữu hoặc điều chỉnh detection strategy thường diễn đạt ý định kiến trúc tốt hơn.
+Do not use exclusion to hide a business package or internal technical dependencies of the application. When excluding classes from inspection, the team also loses the ability to detect certain dependencies originating from those classes. If a package is merely placed at the wrong level, moving it into its owning module or adjusting the detection strategy usually expresses architectural intent better.
 
-## 9. Checklist xử lý module rỗng hoặc module kỹ thuật
+## 9. Checklist for Handling Empty or Technical Modules
 
-Khi `ApplicationModules` hiển thị một module không có nội dung nghiệp vụ rõ ràng, hãy kiểm tra theo thứ tự:
+When `ApplicationModules` displays a module with no clear business content, check in order:
 
-1. Xác định package nền và vị trí của nó so với root package ứng dụng.
-2. Liệt kê các type trong package đó và phân loại domain, application, infrastructure, configuration hoặc helper.
-3. Nếu package chỉ chứa technical class phục vụ một năng lực, di chuyển chúng vào package con của module nghiệp vụ sở hữu.
-4. Nếu module kỹ thuật có trách nhiệm và API độc lập, giữ nó thành module và công khai hợp đồng có chủ đích.
-5. Nếu cần kiểm soát module bằng annotation, cân nhắc `explicitly-annotated`.
-6. Nếu có quy ước phát hiện riêng, triển khai `ApplicationModuleDetectionStrategy` và kiểm thử chiến lược đó.
-7. Liệt kê lại `ApplicationModules` để xác nhận mô hình mới phản ánh đúng ranh giới mong muốn.
-8. Chạy `ApplicationModules.verify()` để kiểm tra dependency sau khi tổ chức lại package.
+1. Identify the base package and its position relative to the application root package.
+2. List the types in that package and classify them as domain, application, infrastructure, configuration, or helper.
+3. If the package only holds technical classes serving one capability, move them into a sub-package of the owning business module.
+4. If the technical module has an independent responsibility and API, keep it as a module and intentionally expose its contract.
+5. If annotation-based control is needed, consider `explicitly-annotated`.
+6. If a custom detection convention is used, implement `ApplicationModuleDetectionStrategy` and test that strategy.
+7. Re-list `ApplicationModules` to confirm the new model reflects the intended boundaries.
+8. Run `ApplicationModules.verify()` to check dependencies after reorganizing packages.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **“Chỉ package có service nghiệp vụ mới được phát hiện.”** Chiến lược mặc định dựa vào package con trực tiếp, không phân loại class theo ý nghĩa nghiệp vụ.
-- **“Folder rỗng trong IDE tự tạo module.”** Folder không có type hoặc package metadata trên classpath không đủ để tạo module trong mô hình.
-- **“Package chỉ có `@Configuration` không phải module.”** Nếu nó là package con trực tiếp, nó vẫn có thể được phát hiện theo mặc định.
-- **“Mọi package con đều là module.”** Chỉ package con trực tiếp của root package là module theo chiến lược mặc định; package sâu hơn thuộc module cha, trừ khi được khai báo là nested module.
-- **“Đổi tên `config` thành `infrastructure` sẽ giải quyết.”** Nếu vẫn ở cấp trực tiếp dưới root package, package mới vẫn có thể được phát hiện thành module.
-- **“Dùng explicitly-annotated là đủ để có ranh giới tốt.”** Annotation quyết định package nào là module; nhóm vẫn phải chọn module dựa trên trách nhiệm và hợp đồng phù hợp.
-- **“Loại trừ package luôn an toàn.”** Exclusion làm giảm phạm vi code được kiểm tra và có thể che giấu dependency cần quản lý.
+- **"Only packages with business services are detected."** The default strategy relies on direct sub-packages, without classifying classes by business meaning.
+- **"Empty folders in the IDE automatically create modules."** Folders without types or package metadata on the classpath are insufficient to create a module in the model.
+- **"A package with only `@Configuration` is not a module."** If it is a direct sub-package, it can still be detected by default.
+- **"Every sub-package is a module."** Only direct sub-packages of the root package are modules under the default strategy; deeper packages belong to the parent module unless declared as nested modules.
+- **"Renaming `config` to `infrastructure` will fix it."** If it remains directly beneath the root package, the new package can still be detected as a module.
+- **"Using `explicitly-annotated` is enough for good boundaries."** Annotations determine which packages are modules; the team must still choose modules based on coherent responsibilities and contracts.
+- **"Excluding packages is always safe."** Exclusion narrows the inspected code scope and can hide dependencies that need to be managed.
 
-## Kết luận
+## Conclusion
 
-Một module rỗng về nghiệp vụ hoặc package chỉ chứa technical class thường là dấu hiệu cần xem lại cách tổ chức package. Theo mặc định, Spring Modulith nhận diện package con trực tiếp của root package thành module mà không đánh giá chúng có chứa năng lực nghiệp vụ hay không. Hãy đặt technical class bên trong module sở hữu chúng, chỉ giữ module kỹ thuật riêng khi nó có trách nhiệm và API độc lập, hoặc dùng `explicitly-annotated`/custom `ApplicationModuleDetectionStrategy` khi cấu trúc dự án cần quy tắc phát hiện khác. Luôn kiểm tra mô hình thực tế bằng `ApplicationModules` trước khi dựa vào nó để xác minh kiến trúc.
+A business-empty module or a package containing only technical classes is usually a sign to review package organization. By default, Spring Modulith recognizes direct sub-packages of the root package as modules without evaluating whether they contain business capabilities. Place technical classes inside their owning modules, keep a separate technical module only when it has an independent responsibility and API, or use `explicitly-annotated`/a custom `ApplicationModuleDetectionStrategy` when project structure demands different detection rules. Always inspect the actual model with `ApplicationModules` before relying on it for architectural verification.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Simple and Advanced Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

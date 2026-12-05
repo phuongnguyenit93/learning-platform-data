@@ -1,76 +1,76 @@
-# Đặt tên và mô tả để mô hình hiểu đúng khả năng công cụ
+# Naming and Describing Tools So the Model Understands Their Capabilities
 
-> **Chương:** Thiết kế hợp đồng công cụ và JSON Schema  
+> **Chapter:** Tool Contracts and JSON Schema Design  
 > **Module:** `SPRING_AI_MCP`  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập tools, resources và prompts qua hợp đồng chung. Trong bài này, ta tập trung vào **tên, mô tả và JSON Schema của tool**: những thông tin giúp mô hình lựa chọn đúng công cụ, xây đối số hợp lệ và tránh gọi nhầm thao tác. Các ví dụ dùng MCP Server/Client và `ChatClient` trong một hệ thống hỗ trợ khách hàng.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts through a shared contract. In this lesson, we focus on **tool names, descriptions, and JSON Schema**: the information that helps the model choose the right tool, construct valid arguments, and avoid invoking unintended operations. The examples use an MCP Server/Client and `ChatClient` in a customer support system.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **tên tool, mô tả tool, mô tả tham số và schema** cùng ảnh hưởng đến quyết định tool calling của mô hình.
-2. Đặt tên tool nhất quán, rõ hành động, rõ đối tượng, đủ phân biệt các công cụ gần nghĩa.
-3. Viết mô tả nêu **khi nào dùng, khi nào không dùng, dữ liệu trả về, điều kiện đầu vào, quyền hạn và tác dụng phụ**.
-4. Thiết kế JSON Schema đủ chặt để mô hình tạo tham số đúng mà vẫn linh hoạt trước câu hỏi hợp lệ.
-5. Triển khai và công bố tool bằng `@Tool`, `@ToolParam`, `ToolCallbackProvider` của Spring AI rồi xác minh danh sách tool qua MCP.
-6. Đánh giá chất lượng hợp đồng bằng ca kiểm thử chọn đúng tool, bỏ qua tool khi không cần và từ chối yêu cầu thiếu quyền.
-7. Thay đổi hợp đồng có kiểm soát để tránh phá vỡ MCP Clients hoặc các prompt đã phụ thuộc vào tên công cụ cũ.
+1. Explain why **tool name, tool description, parameter descriptions, and schema** jointly influence the model's tool-calling decisions.
+2. Name tools consistently with clear actions and objects, sufficiently distinguishing closely related tools.
+3. Write descriptions stating **when to use, when not to use, returned data, input prerequisites, permissions, and side effects**.
+4. Design JSON Schemas strict enough for the model to generate valid arguments while remaining flexible for legitimate queries.
+5. Implement and expose tools using Spring AI's `@Tool`, `@ToolParam`, and `ToolCallbackProvider`, then verify the tool list via MCP.
+6. Evaluate contract quality using test cases for selecting the right tool, skipping tools when unnecessary, and rejecting unauthorized requests.
+7. Evolve contracts in a controlled manner to avoid breaking MCP Clients or prompts that already depend on legacy tool names.
 
-## 1. Tên và mô tả là một phần của hợp đồng thực thi
+## 1. Names and Descriptions Are Part of the Execution Contract
 
-Giả sử ứng dụng `support-assistant` có ba khả năng:
+Suppose the `support-assistant` application provides three capabilities:
 
-- Tra cứu **trạng thái vận chuyển** theo mã đơn hàng.
-- Tìm kiếm **đơn hàng** theo các bộ lọc được phép.
-- Tạo yêu cầu **hủy đơn**, có thể làm thay đổi dữ liệu.
+- Look up **shipping status** by order ID.
+- Search **orders** using permitted filters.
+- Submit an **order cancellation** request, which may mutate data.
 
-Khi người dùng nói “Đơn DH-42 đến đâu rồi?”, mô hình cần biết công cụ nào phù hợp và điền mã đơn vào trường nào. Khi người dùng nói “Bạn giải thích quy trình giao hàng”, mô hình có thể trả lời từ tài liệu đã có mà không cần gọi tool trạng thái một đơn cụ thể.
+When a user asks "Where is order DH-42?", the model needs to know which tool applies and which field receives the order ID. When a user says "Explain the delivery process," the model can answer from existing documentation without calling a single-order status tool.
 
-Nếu tool chỉ mang tên `order` với mô tả “Xử lý đơn hàng”, mô hình thiếu tín hiệu phân biệt ba thao tác. Điều này dẫn đến lỗi **chọn nhầm tool**, **tạo tham số sai** hoặc **gọi thao tác ghi khi chỉ cần đọc**.
+If a tool is simply named `order` with the description "Handle orders," the model lacks signals to distinguish the three operations. This leads to **wrong tool selection**, **malformed arguments**, or **calling a write operation when only a read is needed**.
 
-Một hợp đồng rõ ràng giúp giảm các lỗi ấy. Tuy nhiên, tên và mô tả chỉ **hướng dẫn lựa chọn**; chúng không thay thế kiểm tra schema, validation nghiệp vụ và phân quyền tại MCP Server.
+A clear contract reduces these errors. However, names and descriptions only **guide selection**; they never replace schema checks, business validation, and authorization at the MCP Server.
 
 ```mermaid
 flowchart LR
-    U["Yêu cầu người dùng"] --> L["Mô hình nhận tool definitions"]
-    D["Tên + mô tả + inputSchema"] --> L
-    L --> Q{"Có cần tool này?"}
-    Q -->|"Có"| C["Tool call + arguments"]
-    Q -->|"Không"| R["Trả lời / yêu cầu làm rõ"]
+    U["User request"] --> L["Model receives tool definitions"]
+    D["Name + description + inputSchema"] --> L
+    L --> Q{"Is this tool needed?"}
+    Q -->|"Yes"| C["Tool call + arguments"]
+    Q -->|"No"| R["Reply / ask for clarification"]
     C --> H["Spring AI ToolCallback"]
     H --> M["MCP Client → MCP Server"]
     M --> V["Validation + authorization"]
-    V --> B["Backend nghiệp vụ"]
+    V --> B["Business backend"]
 ```
 
-**Điểm quyết định:** Mô hình chỉ nhìn thấy thông tin tool mà host cung cấp trong lượt tương tác; nó không tự hiểu toàn bộ mã Java hoặc các API backend. Vì vậy, hợp đồng phải diễn đạt chính xác việc tool **thực sự** làm được.
+**Key insight:** The model only sees the tool metadata provided by the host in that interaction turn; it does not read your Java codebase or backend APIs. Therefore, the contract must accurately express what the tool **actually** does.
 
-## 2. Hợp đồng tool trong MCP gồm những gì?
+## 2. What Makes Up an MCP Tool Contract?
 
-MCP Server có thể công bố tools để client gọi `tools/list` và đọc metadata. Một tool thường có:
+An MCP Server can expose tools so clients call `tools/list` and inspect metadata. A tool typically includes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `name` | Định danh dùng trong `tools/call` | `get_order_delivery_status` |
-| `description` | Diễn giải chức năng và ngữ cảnh sử dụng | “Tra cứu trạng thái vận chuyển hiện tại của một đơn hàng…” |
-| `inputSchema` | JSON Schema mô tả dữ liệu đầu vào hợp lệ | Object có `orderId` bắt buộc |
-| `annotations` nếu hỗ trợ | Gợi ý hành vi như chỉ đọc hoặc có tính phá hủy | `readOnlyHint` |
-| `outputSchema` nếu revision/SDK hỗ trợ | Hợp đồng dữ liệu đầu ra có cấu trúc | Object `orderId`, `deliveryStatus`, `updatedAt` |
+| `name` | Identifier used in `tools/call` | `get_order_delivery_status` |
+| `description` | Explains functionality and usage context | "Look up the current shipping status of an order…" |
+| `inputSchema` | JSON Schema describing valid input payloads | Object with required `orderId` |
+| `annotations` (if supported) | Behavioral hints such as read-only or destructive | `readOnlyHint` |
+| `outputSchema` (if revision/SDK supports) | Structured output contract | Object with `orderId`, `deliveryStatus`, `updatedAt` |
 
-**Không phải mọi trường tùy chọn đều tồn tại ở mọi revision**; kiểm tra MCP SDK và đặc tả đang chạy. Với những trường gợi ý như annotations, client/host không nên coi chúng là cơ chế bảo mật. `description` và schema mới là nơi cần viết chính xác để mô hình và runtime có thông tin rõ ràng.
+**Not every optional field exists in every revision**; verify against your running MCP SDK and specification. For advisory fields like annotations, clients/hosts must not treat them as security mechanisms. The `description` and schema are where you must write accurately so the model and runtime have clear information.
 
-Ví dụ thông tin tool có ý nghĩa trong response `tools/list`:
+Example of meaningful tool metadata in a `tools/list` response:
 
 ```json
 {
   "name": "get_order_delivery_status",
-  "description": "Chỉ đọc: tra cứu trạng thái giao hàng hiện tại của một đơn hàng có mã orderId. Dùng khi người dùng hỏi đơn cụ thể đang ở đâu, đã giao chưa hoặc cập nhật giao hàng gần nhất. Không dùng để tìm kiếm đơn không biết mã, sửa địa chỉ hay hủy đơn. Cần quyền xem đơn hàng.",
+  "description": "Read-only: look up the current delivery status of an order by orderId. Use when the user asks where a specific order is, whether it has been delivered, or its latest delivery update. Do not use to search for orders with an unknown ID, edit addresses, or cancel orders. Requires order view permission.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
-        "description": "Mã đơn hàng chính xác, ví dụ DH-42.",
+        "description": "Exact order ID, for example DH-42.",
         "pattern": "^DH-[0-9]{1,8}$"
       }
     },
@@ -80,43 +80,43 @@ Ví dụ thông tin tool có ý nghĩa trong response `tools/list`:
 }
 ```
 
-Đây là **mẫu metadata của một tool**, không phải toàn bộ JSON-RPC response của `tools/list`. Một response MCP thật còn có vỏ JSON-RPC và cấu trúc danh sách tương ứng.
+This is a **sample metadata entry for a single tool**, not the full `tools/list` JSON-RPC response. A real MCP response also includes the JSON-RPC envelope and corresponding list structure.
 
-Đọc hợp đồng này, mô hình có cơ sở hiểu:
+Reading this contract, the model has solid grounds to understand:
 
-- Đây là **truy vấn một đơn cụ thể**; không phải tìm tất cả đơn.
-- Tool **chỉ đọc**; không đổi trạng thái giao hàng.
-- Cần `orderId` định dạng `DH-42`.
-- Nếu người dùng chưa biết mã đơn, phải chọn công cụ khác hoặc hỏi làm rõ.
-- Quyền xem đơn hàng vẫn được server kiểm tra.
+- This is a **lookup for one specific order**, not a search across all orders.
+- The tool is **read-only**; it does not change delivery status.
+- It requires an `orderId` matching `DH-42`.
+- If the user does not know the order ID, it must choose another tool or ask for clarification.
+- Order view permission is still enforced by the server.
 
-## 3. Quy tắc đặt tên: hành động, đối tượng, mức độ cụ thể
+## 3. Naming Rules: Action, Object, and Specificity
 
-### 3.1. Tên tốt phải trả lời “làm gì với dữ liệu nào?”
+### 3.1. A Good Name Answers "Do What to Which Data?"
 
-Một cách đặt tên dễ hiểu là:
+An intuitive naming structure is:
 
 ```text
 <verb>_<domain-object>_<optional-scope>
 ```
 
-Ví dụ:
+Examples:
 
-| Tên khó hiểu | Tên nên cân nhắc | Lý do |
+| Unclear Name | Better Name | Reason |
 |---|---|---|
-| `order` | `get_order_delivery_status` | Xác định rõ thao tác đọc trạng thái giao hàng |
-| `query` | `search_orders` | Nêu phạm vi tìm kiếm |
-| `status` | `get_payment_status` | Phân biệt trạng thái thanh toán với trạng thái giao hàng |
-| `do_order` | `request_order_cancellation` | Nêu tác động nghiệp vụ |
-| `update` | `update_order_shipping_address` | Nêu chính xác trường được thay đổi |
-| `list` | `list_customer_orders` | Nêu thực thể và bộ sưu tập |
-| `fetchInfoV2` | `get_return_policy` | Diễn đạt ý nghĩa thay vì chi tiết triển khai |
+| `order` | `get_order_delivery_status` | Clearly specifies reading delivery status |
+| `query` | `search_orders` | States search scope |
+| `status` | `get_payment_status` | Distinguishes payment status from delivery status |
+| `do_order` | `request_order_cancellation` | Expresses business impact |
+| `update` | `update_order_shipping_address` | Names the exact target being modified |
+| `list` | `list_customer_orders` | Identifies the entity and collection |
+| `fetchInfoV2` | `get_return_policy` | Expresses business meaning instead of implementation details |
 
-Các động từ thường dùng: `get`, `list`, `search`, `calculate`, `validate`, `create`, `update`, `delete`, `request`. Chọn theo **hành vi thật**: một tool không nên tên `get_*` nếu nó đồng thời thay đổi đơn hàng.
+Common verbs: `get`, `list`, `search`, `calculate`, `validate`, `create`, `update`, `delete`, `request`. Choose according to **actual behavior**: a tool must never be named `get_*` if it also mutates the order.
 
-### 3.2. Dùng một quy ước nhất quán
+### 3.2. Use a Consistent Convention
 
-Một nhóm có thể chọn `snake_case` cho tool name, tên tham số Java/JSON dùng `camelCase`, ví dụ:
+A team may choose `snake_case` for tool names while keeping Java/JSON parameter names in `camelCase`, for example:
 
 ```text
 Tool name:       get_order_delivery_status
@@ -125,134 +125,134 @@ Java method:     getOrderDeliveryStatus(...)
 Output property: deliveryStatus
 ```
 
-Quy ước này dễ đọc nhưng **không phải yêu cầu bắt buộc của mọi phiên bản MCP**. Khi tích hợp nhiều MCP Server, phải kiểm tra giới hạn ký tự/tên trong SDK và model provider cụ thể; một số provider áp dụng hạn chế bổ sung đối với function/tool name. Không nên có khoảng trắng, tên quá dài hoặc ký tự khiến adapter/model không nhận đúng.
+This convention is easy to read, though **it is not a mandatory rule across all MCP versions**. When integrating multiple MCP Servers, verify character and length limits in your specific SDK and model provider; some providers enforce extra constraints on function/tool names. Avoid spaces, overly long names, or characters that adapters/models might mishandle.
 
-Đừng dựa vào Java method name tự suy diễn khi cần một tên ổn định. Nếu Spring AI `@Tool` cho phép `name`, hãy khai báo rõ để thay đổi tên method trong mã không vô tình đổi hợp đồng MCP.
+Do not rely on inferred Java method names when you need a stable contract name. When Spring AI `@Tool` supports `name`, declare it explicitly so refactoring Java method names does not accidentally break the MCP contract.
 
-### 3.3. Tránh tên gây hiểu lầm về quyền và tác dụng phụ
+### 3.3. Avoid Names That Mislead About Permissions or Side Effects
 
-`approve_refund` chỉ phù hợp khi tool thật sự phê duyệt hoàn tiền. Nếu tool chỉ tạo hồ sơ chờ xét duyệt, nên đặt `submit_refund_request`. Nếu thao tác chưa thực thi hủy đơn mà chỉ kiểm tra điều kiện, dùng `check_order_cancellation_eligibility`.
+`approve_refund` is appropriate only when the tool actually approves a refund. If it only creates a pending review record, name it `submit_refund_request`. If the operation does not execute a cancellation yet and only checks conditions, use `check_order_cancellation_eligibility`.
 
-Tên phải phản ánh **cam kết nghiệp vụ**. Đừng dùng `secure_get_order` hoặc `admin_query` như một bằng chứng rằng quyền đã được kiểm tra; danh tính và authorization là trách nhiệm của MCP Server/backend.
+Names must reflect the **business commitment**. Do not use `secure_get_order` or `admin_query` as proof that permissions were checked; identity and authorization are the responsibility of the MCP Server/backend.
 
-### 3.4. Giữ tên ổn định sau khi công bố
+### 3.4. Keep Names Stable Once Published
 
-Tên tool là khóa định tuyến trong `tools/call`. Đổi `get_order_status` thành `get_order_delivery_status` có thể làm hỏng các client, test hoặc cấu hình gọi theo tên cũ. Nếu cần đổi, coi đó là thay đổi hợp đồng có kế hoạch di chuyển và phiên bản hóa; kiểm tra khả năng tồn tại đồng thời tên cũ và mới mà không khiến mô hình chọn nhầm.
+The tool name is the routing key in `tools/call`. Renaming `get_order_status` to `get_order_delivery_status` can break clients, tests, or configurations referencing the old name. If a rename is necessary, treat it as a contract change with a migration and versioning plan; check whether old and new names can coexist without causing the model to pick the wrong one.
 
-## 4. Viết mô tả tool để mô hình biết khi nào nên gọi
+## 4. Writing Tool Descriptions So the Model Knows When to Call
 
-Một mô tả tốt thường trả lời những câu hỏi:
+A good description typically answers these questions:
 
-1. **Tool làm gì?** Thao tác nào, trên dữ liệu nào, kết quả nào được trả?
-2. **Khi nào nên dùng?** Dạng câu hỏi nào cần thông tin/hành động này?
-3. **Khi nào không nên dùng?** Phạm vi nào thuộc tool khác?
-4. **Điều kiện đầu vào là gì?** Bắt buộc có ID, phạm vi thời gian hay thông tin đã xác minh nào?
-5. **Tool có thay đổi trạng thái không?** Đọc, ghi, gửi thông báo, yêu cầu xác nhận hay idempotency?
-6. **Ai được phép sử dụng?** Quyền ở mức business, giới hạn dữ liệu; server phải thi hành.
-7. **Kết quả và giới hạn?** Dữ liệu có mới nhất hay cached, có trả về kết quả một phần, những trường hợp lỗi nào?
+1. **What does the tool do?** Which operation, on which data, and what result is returned?
+2. **When should it be used?** What kinds of user questions need this information/action?
+3. **When should it NOT be used?** Which scenarios belong to another tool?
+4. **What are the input prerequisites?** Is an ID, date range, or verified piece of information required?
+5. **Does the tool mutate state?** Is it read-only, write, notification-sending, confirmation-gated, or idempotent?
+6. **Who is allowed to use it?** Business-level permissions and data boundaries; enforced by the server.
+7. **Result characteristics and limits?** Is data live or cached, can partial results be returned, and what error cases exist?
 
-Không cần nhồi mọi chính sách vào một câu dài. Nên đặt câu **đầu tiên** nêu chức năng, tiếp theo là 1–3 câu về điều kiện chọn tool, input, output và giới hạn. Với công cụ rủi ro cao, mô tả có thể dài hơn để nêu tác dụng phụ.
+Do not cram every policy into one run-on sentence. Put the core purpose in the **first sentence**, followed by 1–3 sentences covering selection conditions, inputs, outputs, and limits. For high-risk tools, descriptions can be longer to spell out side effects.
 
-### 4.1. So sánh mô tả yếu và mạnh
+### 4.1. Comparing Weak and Strong Descriptions
 
-**Mô tả yếu:**
+**Weak description:**
 
-> Lấy thông tin đơn hàng.
+> Get order information.
 
-Mô tả này không phân biệt lịch sử đơn hàng, thanh toán, địa chỉ giao, trạng thái hủy, hay tìm kiếm.
+This description fails to distinguish order history, payment, shipping address, cancellation status, or search.
 
-**Mô tả tốt hơn:**
+**Better description:**
 
-> Tra cứu trạng thái giao hàng mới nhất của một đơn hàng cụ thể bằng mã `orderId`. Dùng khi người dùng hỏi đơn đã giao chưa, đang vận chuyển đến đâu hoặc thời điểm cập nhật cuối. Tool chỉ đọc và trả mã đơn, trạng thái, thời điểm cập nhật; không thay đổi địa chỉ hoặc hủy đơn. Không dùng nếu người dùng chưa cung cấp mã đơn.
+> Look up the latest delivery status of a specific order using `orderId`. Use when the user asks whether a specific order has been delivered, where it is in transit, or when it was last updated. This tool is read-only and returns the order ID, status, and update timestamp; it does not change addresses or cancel orders. Do not use if the user has not provided an order ID.
 
-Sự khác biệt có tác động thực tế: khi người dùng nói “Hủy DH-42”, mô hình có lý do để **không gọi tool chỉ đọc** nhằm thực hiện hủy.
+The difference has practical impact: when a user says "Cancel DH-42," the model has clear reasons **not to call the read-only lookup tool** to perform a cancellation.
 
-### 4.2. Mô tả không được hứa kết quả ngoài khả năng
+### 4.2. Descriptions Must Never Promise Beyond Actual Capability
 
-Nếu tool chỉ trả mã trạng thái từ hệ thống kho mỗi 30 phút, đừng mô tả “vị trí GPS thời gian thực”. Nếu tool không tính ngày giao dự kiến, đừng hứa “trả ngày nhận chắc chắn”. Nếu backend không có lịch sử trạng thái, mô tả nên nói “trạng thái hiện tại” thay vì “toàn bộ lịch sử vận chuyển”.
+If a tool only returns status codes synced from the warehouse every 30 minutes, do not describe it as "real-time GPS location." If the tool does not calculate estimated delivery dates, do not promise "returns guaranteed delivery date." If the backend has no status history, say "current status" instead of "full shipment history."
 
-Mô hình có xu hướng dựa vào mô tả để diễn giải kết quả. Một lời hứa quá mức có thể tạo câu trả lời thiếu cơ sở dù tool call thành công.
+Models tend to interpret tool outputs through the lens of the tool description. Overpromising can cause unfounded answers even when the tool call succeeds.
 
-### 4.3. Nêu điều kiện cần hỏi lại
+### 4.3. State When Clarification Is Required
 
-Ví dụ tool `get_order_delivery_status` yêu cầu `orderId`. Nếu người dùng hỏi “Đơn gần nhất của tôi đang ở đâu?” mà chưa xác định đơn, mô hình có thể:
+For example, `get_order_delivery_status` requires `orderId`. If the user asks "Where is my latest order?" without specifying one, the model can:
 
-- Dùng `list_customer_orders`, nếu có và người dùng được phép, để tìm đơn gần nhất.
-- Hỏi người dùng cung cấp mã đơn.
-- Không tự tạo một `orderId` có vẻ hợp lệ.
+- Use `list_customer_orders`, if available and permitted, to locate the most recent order.
+- Ask the user to provide the order ID.
+- Never invent a plausible-looking `orderId`.
 
-Mô tả “Không tự đoán mã đơn; hỏi làm rõ khi không đủ mã định danh” có thể giúp, nhưng kiểm soát thực tế vẫn cần đến validation và quyền.
+Adding "Do not guess order IDs; ask for clarification when identifiers are missing" helps, though real enforcement still requires validation and authorization.
 
-## 5. Viết mô tả tham số: đặt tên đúng, ngữ nghĩa rõ
+## 5. Writing Parameter Descriptions: Right Names, Clear Semantics
 
-Một tên `id` có thể là ID khách hàng, đơn hàng hoặc phiếu hoàn. Với tool nhận nhiều đối tượng, hãy dùng tên rõ `orderId`, `customerId`, `warehouseId` thay vì `id`.
+A property named `id` could mean customer ID, order ID, or return ticket ID. For tools dealing with multiple entities, use explicit names like `orderId`, `customerId`, and `warehouseId` instead of `id`.
 
-| Tham số | Mô tả yếu | Mô tả gợi ý |
+| Parameter | Weak Description | Suggested Description |
 |---|---|---|
-| `orderId` | “ID” | “Mã đơn hàng chính xác, dạng DH-42; không phải mã vận đơn.” |
-| `trackingNumber` | “Mã” | “Mã vận đơn của đối tác vận chuyển, ví dụ VN12345678.” |
-| `fromDate` | “Ngày bắt đầu” | “Ngày đầu khoảng tìm kiếm theo định dạng YYYY-MM-DD, tính bao gồm ngày này.” |
-| `toDate` | “Ngày cuối” | “Ngày cuối khoảng tìm kiếm theo định dạng YYYY-MM-DD, tính bao gồm ngày này.” |
-| `status` | “Trạng thái” | “Một trong PENDING, PAID, CANCELLED; dùng để lọc đơn, không cập nhật trạng thái.” |
-| `pageSize` | “Số lượng” | “Số bản ghi tối đa trả mỗi trang, 1 đến 100.” |
-| `reason` | “Lý do” | “Lý do người dùng đã cung cấp cho yêu cầu hủy; không tự tạo lý do.” |
+| `orderId` | "ID" | "Exact order ID, e.g., DH-42; not the carrier tracking number." |
+| `trackingNumber` | "Code" | "Carrier tracking number, e.g., VN12345678." |
+| `fromDate` | "Start date" | "Inclusive start date of the search range in YYYY-MM-DD format." |
+| `toDate` | "End date" | "Inclusive end date of the search range in YYYY-MM-DD format." |
+| `status` | "Status" | "One of PENDING, PAID, CANCELLED; filters orders without updating status." |
+| `pageSize` | "Count" | "Maximum number of records returned per page, from 1 to 100." |
+| `reason` | "Reason" | "Cancellation reason explicitly provided by the user; do not fabricate a reason." |
 
-Đặc biệt với các tool có tác dụng phụ, cần phân biệt **dữ liệu người dùng đã xác nhận** và thông tin mô hình suy đoán. Mô hình không được tự điền số tài khoản, địa chỉ hoặc lý do thao tác tài chính từ ngữ cảnh mơ hồ.
+Especially for tools with side effects, distinguish **user-confirmed inputs** from model assumptions. The model must not fill in bank account numbers, addresses, or financial operation reasons from ambiguous context.
 
-Tên property và mô tả phải nhất quán với JSON Schema thực tế; nếu schema yêu cầu `trackingNumber` nhưng mô tả toàn nói `orderId`, mô hình có thể sinh tham số sai dù JSON hợp lệ.
+Property names and descriptions must match the actual JSON Schema; if the schema expects `trackingNumber` while the description keeps referring to `orderId`, the model may supply wrong values even inside valid JSON.
 
-## 6. JSON Schema bổ trợ tên và mô tả như thế nào?
+## 6. How Does JSON Schema Complement Names and Descriptions?
 
-Tên và mô tả là tín hiệu ngôn ngữ cho mô hình; **JSON Schema** định nghĩa hình dạng dữ liệu mà client/runtime và server có thể kiểm tra. Đây là hai phần bổ trợ nhau, không thay thế nhau.
+Names and descriptions provide linguistic signals to the model; **JSON Schema** defines the data shape that clients/runtimes and servers can validate. These two parts complement rather than replace each other.
 
-Ví dụ schema cho tool tìm đơn hàng:
+Example schema for an order search tool:
 
 ```json
 {
   "type": "object",
-  "description": "Điều kiện tìm đơn hàng thuộc phạm vi được phép của người dùng.",
+  "description": "Search criteria for orders within the user's permitted scope.",
   "properties": {
     "status": {
       "type": "string",
       "enum": ["PENDING", "PAID", "CANCELLED"],
-      "description": "Lọc theo trạng thái hiện tại của đơn hàng."
+      "description": "Filter by the order's current status."
     },
     "fromDate": {
       "type": "string",
       "format": "date",
-      "description": "Ngày bắt đầu (bao gồm) theo YYYY-MM-DD."
+      "description": "Inclusive start date in YYYY-MM-DD format."
     },
     "toDate": {
       "type": "string",
       "format": "date",
-      "description": "Ngày kết thúc (bao gồm) theo YYYY-MM-DD."
+      "description": "Inclusive end date in YYYY-MM-DD format."
     },
     "pageSize": {
       "type": "integer",
       "minimum": 1,
       "maximum": 100,
       "default": 20,
-      "description": "Số kết quả tối đa trong một trang."
+      "description": "Maximum number of results per page."
     }
   },
   "additionalProperties": false
 }
 ```
 
-Schema trên cho phép một số bộ lọc tùy chọn, và không bắt buộc `status`, `fromDate`, `toDate` hay `pageSize`. Đó là lựa chọn có chủ đích: ứng dụng có thể muốn tìm đơn với mọi trạng thái nhưng vẫn giới hạn trong phạm vi người dùng.
+This schema allows optional filters without requiring `status`, `fromDate`, `toDate`, or `pageSize`. That is intentional: the application may want to list orders across all statuses while still scoping results to the authenticated user.
 
-Lưu ý:
+Notes:
 
-- `type`, `required`, `enum`, `minimum`, `maximum`, `pattern` và `additionalProperties` mô tả ràng buộc có thể được validator áp dụng.
-- `format: "date"` cung cấp thông tin ngữ nghĩa, nhưng việc kiểm tra định dạng phụ thuộc validator và chế độ validation. Nếu bắt buộc chặt chẽ, server vẫn phải parse và kiểm tra ngày hợp lệ.
-- `default: 20` là thông tin cho việc áp giá trị mặc định, **không bảo đảm** mọi client hoặc Java binding tự điền. Server phải đặt default của nghiệp vụ.
-- Không đưa trường `required` sai vị trí. Trong JSON Schema object, `required` là mảng tên property bắt buộc ở **cấp object**, không phải cờ trong mỗi property.
-- `additionalProperties: false` giúp tránh tham số ngoài hợp đồng, nhưng cần cân nhắc khả năng tương thích khi mở rộng schema.
-- Một schema hợp lệ về cấu trúc vẫn có thể chứa điều kiện nghiệp vụ sai; ví dụ `fromDate` sau `toDate` cần validation bổ sung.
+- `type`, `required`, `enum`, `minimum`, `maximum`, `pattern`, and `additionalProperties` describe constraints that validators can enforce.
+- `format: "date"` conveys semantic format, though strict format checking depends on the validator and validation mode. If strictly required, the server must still parse and validate the date.
+- `default: 20` communicates the default value convention; it **does not guarantee** that every client or Java binder populates missing fields. The server must apply business defaults explicitly.
+- Never place `required` in the wrong scope. In a JSON Schema object, `required` is an array of mandatory property names at the **object level**, not a boolean flag inside each property.
+- `additionalProperties: false` prevents out-of-contract parameters, though you should weigh forward compatibility when extending schemas.
+- A structurally valid schema payload can still violate business rules; for instance, `fromDate` after `toDate` requires additional server validation.
 
-### 6.1. Schema quá lỏng và quá chặt
+### 6.1. Too Loose vs. Too Strict Schemas
 
-**Quá lỏng:**
+**Too loose:**
 
 ```json
 {
@@ -265,78 +265,78 @@ Lưu ý:
 }
 ```
 
-Mô hình phải đoán format `payload`, còn server cần tự phân tích một chuỗi không có cấu trúc.
+The model has to guess the `payload` format, and the server has to parse an unstructured string.
 
-**Quá chặt:** schema yêu cầu `status`, `fromDate`, `toDate`, `pageSize` kể cả khi người dùng chỉ cần xem tất cả đơn gần đây. Mô hình có thể bịa ngày hoặc trạng thái để thỏa `required`.
+**Too strict:** the schema marks `status`, `fromDate`, `toDate`, and `pageSize` as `required` even when the user just wants to view all recent orders. The model may fabricate dates or statuses just to satisfy `required`.
 
-**Hợp lý:** tách trường thực sự bắt buộc khỏi bộ lọc tùy chọn, đưa điều kiện hợp lệ vào schema ở mức hỗ trợ được và kiểm tra business constraints ở server.
+**Balanced:** separate truly mandatory fields from optional filters, express supported constraints in the schema, and enforce cross-field business constraints on the server.
 
-### 6.2. Hạn chế schema quá sâu
+### 6.2. Avoid Deeply Nested Schemas
 
-Đối với mô hình, một schema có 20 tầng object lồng nhau, nhiều union và các trường khó hiểu sẽ tăng khả năng tạo đối số sai. Nếu nghiệp vụ phức tạp, cân nhắc phân tách tool theo hành động rõ ràng và giữ input đơn giản.
+For models, schemas with 20 levels of nested objects, complex unions, and cryptic fields increase argument-generation errors. If the domain is complex, consider splitting tools by clear action and keeping inputs flat and simple.
 
-Không áp đặt “mỗi tool tối đa N tham số” như một quy tắc giao thức. Độ phức tạp phù hợp phụ thuộc model provider, SDK, cách validation và bản chất nghiệp vụ; phải đo qua test.
+Do not enforce an arbitrary "maximum N parameters per tool" rule as a protocol law. Appropriate complexity depends on the model provider, SDK, validation style, and domain semantics; measure it through testing.
 
-## 7. Các tool gần nghĩa: làm sao tránh chọn nhầm?
+## 7. Closely Related Tools: How to Prevent Mis-selection?
 
-Giả sử MCP Server cung cấp bốn tools:
+Suppose an MCP Server exposes four tools:
 
-| Tool | Mục tiêu chính | Dùng khi | Không dùng khi |
+| Tool | Primary Goal | Use When | Do Not Use When |
 |---|---|---|---|
-| `get_order_delivery_status` | Đọc trạng thái giao một đơn đã biết mã | “DH-42 giao đến đâu?” | Tìm các đơn của khách |
-| `get_order_payment_status` | Đọc thanh toán một đơn đã biết mã | “DH-42 đã thanh toán chưa?” | Hỏi thời gian giao |
-| `search_orders` | Tìm nhiều đơn theo bộ lọc trong phạm vi quyền | “Tìm đơn đã thanh toán tuần trước” | Biết chính xác mã, chỉ cần trạng thái giao |
-| `request_order_cancellation` | Gửi yêu cầu hủy đơn có tác dụng phụ | “Tôi muốn yêu cầu hủy DH-42” | Chỉ hỏi điều kiện hủy hoặc trạng thái |
+| `get_order_delivery_status` | Read delivery status of a known order | "Where is DH-42?" | Searching across customer orders |
+| `get_order_payment_status` | Read payment status of a known order | "Has DH-42 been paid?" | Asking about delivery time |
+| `search_orders` | Find multiple orders by permitted filters | "Find paid orders from last week" | Exact ID is known and only delivery status is needed |
+| `request_order_cancellation` | Submit a cancellation request with side effects | "I want to request cancellation for DH-42" | Only asking about cancellation eligibility or status |
 
-Cùng nhóm từ `order` không đủ phân biệt công cụ. Đặc biệt khi hai tools cùng nhận `orderId`, câu mô tả cần nêu **kết quả khác nhau** và trường hợp phải chọn tool còn lại.
+Sharing the word `order` is not enough to differentiate tools. Especially when two tools both take `orderId`, their descriptions must highlight **their distinct outputs** and when to pick the sibling tool instead.
 
-### 7.1. Tên theo nhóm chức năng hay theo hệ thống sở hữu?
+### 7.1. Name by Functional Capability or Owning System?
 
-Đặt `warehouse_api`, `payments_service`, `crm_v2` làm tool name buộc mô hình hiểu kiến trúc nội bộ. Thường nên chọn tên theo **hành động người dùng mong muốn** (`get_payment_status`), vì mô hình ra quyết định theo ý định người dùng.
+Naming tools `warehouse_api`, `payments_service`, or `crm_v2` forces the model to understand internal architecture. Usually you should name tools after the **user-intended action** (`get_payment_status`), because models reason from user intent.
 
-Thông tin hệ thống sở hữu có thể nằm trong mô tả, namespace của server hoặc tài liệu vận hành; không nên buộc người dùng học tên microservice để hỏi chatbot.
+Owning-system details belong in descriptions, server namespaces, or operational docs; do not force users or models to learn microservice names to answer support questions.
 
-### 7.2. Một tool đa năng có tốt hơn nhiều tool nhỏ không?
+### 7.2. Is One Multi-Purpose Tool Better Than Several Small Tools?
 
-Tool `execute_order_action` nhận `action` với 20 giá trị và `payload` tùy biến có thể ngắn về mặt số lượng tool, nhưng dễ khiến mô hình chọn sai hành động và khó kiểm soát quyền từng tác vụ.
+An `execute_order_action` tool taking an `action` field with 20 values and an arbitrary `payload` reduces tool count, yet easily causes the model to pick the wrong action and makes per-operation authorization harder to enforce.
 
-Ở phía ngược lại, chia `get_order_delivery_status` thành hàng chục tool cho từng trạng thái cũng làm danh sách rối.
+Conversely, splitting `get_order_delivery_status` into dozens of tools—one per status—clutters the tool catalog.
 
-Một ranh giới hợp lý là **một nhiệm vụ nghiệp vụ rõ, một kiểu tác dụng phụ và một nhóm đầu vào chặt chẽ**. Chỉ dùng tool đa năng khi hành động và schema vẫn có thể biểu diễn chính xác bằng union/discriminator và kiểm tra quyền ở server.
+A sound boundary is **one clear business task, one side-effect profile, and one cohesive input group**. Only use a multi-action tool when actions and schemas can still be modeled cleanly with discriminated unions and strict server-side authorization.
 
-## 8. Mô tả thao tác đọc, ghi và rủi ro tác dụng phụ
+## 8. Describing Read, Write, and Side-Effect Risks
 
-Hai loại tool cần lời mô tả khác nhau.
+Read-only and mutating tools need very different descriptions.
 
-### 8.1. Tool chỉ đọc
+### 8.1. Read-Only Tool
 
 ```text
 get_order_delivery_status
 
-Chỉ đọc trạng thái giao hàng hiện tại của đơn hàng được xác định
-bằng orderId. Không thay đổi dữ liệu. Trả trạng thái, thời điểm cập nhật
-và thông tin giao hàng mà tài khoản được phép xem.
+Read-only lookup of the current delivery status for the order identified
+by orderId. Does not modify data. Returns status, last updated timestamp,
+and shipping details the account is permitted to view.
 ```
 
-### 8.2. Tool có tác dụng phụ
+### 8.2. Tool with Side Effects
 
 ```text
 request_order_cancellation
 
-Gửi yêu cầu hủy một đơn hàng đang đủ điều kiện. Có tác dụng phụ:
-tạo yêu cầu xử lý hủy, có thể làm thay đổi trạng thái đơn. Chỉ dùng khi
-người dùng đã yêu cầu hủy rõ ràng và ứng dụng đã xác nhận theo policy.
-Cần orderId và reason do người dùng cung cấp. Không dùng để hỏi điều
-kiện hủy hoặc chỉ xem trạng thái đơn.
+Submit a cancellation request for an eligible order. Has side effects:
+creates a cancellation request and may alter order state. Use only when
+the user has explicitly requested cancellation and the application has
+confirmed per policy. Requires user-provided orderId and reason. Do not use
+to check cancellation eligibility or merely view order status.
 ```
 
-Ở bản MCP có hỗ trợ annotations cho công cụ, có thể thêm gợi ý `readOnlyHint`, `destructiveHint` và các cờ liên quan. Nhưng các cờ này **là thông tin mô tả, không là rào chắn ủy quyền**. MCP Server phải xác thực danh tính, kiểm tra quyền trên đơn hàng, chống lệnh trùng và ghi audit.
+In MCP revisions that support tool annotations, you can include `readOnlyHint`, `destructiveHint`, and related flags. However, these flags are **descriptive hints, not authorization barriers**. The MCP Server must authenticate identity, verify access to the specific order, prevent duplicate requests, and record audit logs.
 
-Khi người dùng nói “Tôi có được hủy DH-42 không?”, tool `check_order_cancellation_eligibility` thường phù hợp hơn `request_order_cancellation`. Nếu chỉ có tool ghi, ứng dụng nên hỏi làm rõ hoặc cung cấp một công cụ kiểm tra điều kiện riêng.
+When a user asks "Can I cancel DH-42?", `check_order_cancellation_eligibility` is usually a better fit than `request_order_cancellation`. If only the write tool exists, the application should ask for confirmation or introduce a separate eligibility-check tool.
 
-## 9. Mô tả đầu ra và điều kiện lỗi để mô hình không đoán
+## 9. Describing Outputs and Error Conditions So the Model Does Not Guess
 
-Đầu ra không phải trường thứ yếu của hợp đồng. Nếu tool trả:
+Outputs are not a secondary part of the contract. If a tool returns:
 
 ```json
 {
@@ -347,31 +347,31 @@ Khi người dùng nói “Tôi có được hủy DH-42 không?”, tool `check
 }
 ```
 
-Mô tả nên cho biết:
+The contract/description should clarify:
 
-- `deliveryStatus` là mã trạng thái từ backend, cần ánh xạ đúng khi trình bày.
-- `updatedAt` là thời điểm dữ liệu được cập nhật, không nhất thiết là giờ truy vấn.
-- `estimatedDeliveryDate` có thể `null` nghĩa là **chưa có dự kiến**; không được bịa ngày.
-- Nếu backend trả “không tìm thấy” hoặc không có quyền, mô hình phải trả lời đúng giới hạn thay vì tự suy luận.
+- `deliveryStatus` is a backend status code that must be mapped accurately when presented.
+- `updatedAt` is when the data was last updated, not necessarily the query time.
+- `estimatedDeliveryDate` may be `null`, meaning **no estimate is available yet**; never invent a date.
+- If the backend returns "not found" or unauthorized, the model must stay within those boundaries instead of speculating.
 
-Khi server/SDK hỗ trợ kết quả có cấu trúc và `outputSchema`, hãy mô tả và kiểm tra kiểu đầu ra. Với tool trả text, dùng cấu trúc rõ ràng, tránh thông điệp mơ hồ như “OK” mà không có nội dung nghiệp vụ.
+When the server/SDK supports structured results and `outputSchema`, define and validate output types. For tools returning text, use clear structure and avoid vague messages like "OK" without business details.
 
-Một lời gọi MCP `tools/call` có thể hoàn tất ở mức JSON-RPC nhưng mang **tool execution error** trong result; lỗi transport/JSON-RPC lại thuộc tầng khác. Runtime và nội dung người dùng cuối cần phân biệt:
+An MCP `tools/call` invocation can succeed at the JSON-RPC level while carrying a **tool execution error** inside the result; transport/JSON-RPC failures belong to a different layer. Both the runtime and end-user messaging should distinguish:
 
-| Trạng thái | Ý nghĩa | Cách phản hồi phù hợp |
+| State | Meaning | Appropriate Response |
 |---|---|---|
-| Tool trả dữ liệu hợp lệ | Truy vấn thành công | Dùng đúng giá trị và thời điểm |
-| Tool không tìm thấy bản ghi | Không có kết quả theo quyền/điều kiện | Không đoán trạng thái |
-| Server từ chối quyền | User không được phép | Từ chối rõ, không thử né quyền |
-| Schema/validation sai | Đối số không hợp lệ | Hỏi thông tin cần thiết hoặc sửa đối số từ dữ liệu đã có |
-| Network timeout | Chưa xác minh được dữ liệu | Nói chưa tra cứu được; tránh bịa |
-| Tác vụ ghi chưa rõ kết quả | Có khả năng đã thực thi | Đối soát theo operation ID; không tự retry mù quáng |
+| Tool returns valid data | Query succeeded | Use exact values and timestamps |
+| Tool finds no record | No match within permissions/filters | Do not guess status |
+| Server denies permission | User is not authorized | Refuse clearly; do not attempt workarounds |
+| Invalid schema/validation | Bad arguments | Ask for missing info or fix arguments from known data |
+| Network timeout | Data unverified | State that lookup could not be verified; never fabricate |
+| Write outcome uncertain | Operation may have executed | Reconcile by operation ID; never retry blindly |
 
-## 10. Triển khai tool trong Spring AI với `@Tool` và `@ToolParam`
+## 10. Implementing Tools in Spring AI with `@Tool` and `@ToolParam`
 
-Spring AI hỗ trợ mô tả công cụ bằng annotation và đưa công cụ vào `ToolCallbackProvider`. Ví dụ dưới đây là mã Java **minh họa**: các import, cách tạo bean, tên thuộc tính annotation và SDK adapter phải được đối chiếu theo phiên bản Spring AI đã khóa trong dự án.
+Spring AI supports describing tools via annotations and exposing them through `ToolCallbackProvider`. The Java code below is **illustrative**: imports, bean wiring, annotation attributes, and SDK adapters must be checked against the Spring AI version pinned in your project.
 
-### 10.1. Tạo mô hình dữ liệu và service
+### 10.1. Creating the Data Model and Service
 
 ```java
 package com.example.orders;
@@ -384,7 +384,7 @@ public record OrderDeliveryStatus(
 ) {}
 ```
 
-Định nghĩa service nghiệp vụ chịu trách nhiệm **xác thực quyền**, trả dữ liệu và phân biệt lỗi. Ở ví dụ, `AuthorizedOrderService` là interface do ứng dụng cung cấp:
+Define a business service responsible for **authorizing access**, returning data, and distinguishing errors. In this example, `AuthorizedOrderService` is an application-defined interface:
 
 ```java
 package com.example.orders;
@@ -394,9 +394,9 @@ public interface AuthorizedOrderService {
 }
 ```
 
-Nếu dịch vụ thật phục vụ nhiều user, interface cần thêm ngữ cảnh xác thực hoặc lấy thông tin từ security context được kiểm chứng. Không lấy `userId` do mô hình tạo ra để thay thế identity đã xác thực.
+If the real service serves multiple users, the interface must accept an authentication context or read from a verified security context. Never treat a model-supplied `userId` as an authenticated identity.
 
-### 10.2. Mô tả chức năng bằng annotation
+### 10.2. Describing Capabilities with Annotations
 
 ```java
 package com.example.orders;
@@ -417,40 +417,40 @@ public class OrderTools {
     @Tool(
         name = "get_order_delivery_status",
         description = """
-            Chỉ đọc trạng thái giao hàng hiện tại của một đơn hàng đã biết mã.
-            Dùng khi người dùng hỏi đơn cụ thể đang ở đâu, đã giao chưa
-            hoặc thời điểm cập nhật mới nhất.
-            Không dùng để tìm đơn chưa biết mã, hỏi thanh toán,
-            thay đổi địa chỉ hoặc hủy đơn.
-            Trả trạng thái giao hàng và thời điểm cập nhật nếu có.
-            Cần quyền xem đơn hàng.
+            Read-only lookup of the current delivery status of an order with a known ID.
+            Use when the user asks where a specific order is, whether it has been delivered,
+            or its latest update timestamp.
+            Do not use to search for orders with an unknown ID, check payment,
+            change shipping address, or cancel an order.
+            Returns delivery status and update timestamp if available.
+            Requires order view permission.
             """
     )
     public OrderDeliveryStatus getOrderDeliveryStatus(
         @ToolParam(
-            description = "Mã đơn hàng chính xác, ví dụ DH-42. Không phải mã vận đơn."
+            description = "Exact order ID, e.g., DH-42. Not a carrier tracking number."
         )
         String orderId
     ) {
         if (orderId == null || !orderId.matches("DH-[0-9]{1,8}")) {
-            throw new IllegalArgumentException("orderId không hợp lệ");
+            throw new IllegalArgumentException("Invalid orderId");
         }
         return orders.findDeliveryStatus(orderId);
     }
 }
 ```
 
-Đoạn code giúp đọc được mối liên hệ:
+This snippet illustrates the relationships clearly:
 
-- Java method `getOrderDeliveryStatus` là implementation.
-- MCP tool name `get_order_delivery_status` là định danh được công bố cho client.
-- Mô tả giải thích **ý định phù hợp và giới hạn**.
-- `@ToolParam` giải thích nghĩa của đối số `orderId`.
-- Kiểm tra format là validation cơ bản; quyền và quy tắc nghiệp vụ vẫn thuộc service/backend.
+- Java method `getOrderDeliveryStatus` is the implementation.
+- MCP tool name `get_order_delivery_status` is the published client identifier.
+- The description explains **intended usage and boundaries**.
+- `@ToolParam` explains the meaning of the `orderId` argument.
+- Format checking provides basic validation; permissions and business rules remain in the service/backend.
 
-Spring AI có thể tạo input schema dựa trên tham số của method. **Không mặc định** một regex trong thân method tự xuất hiện thành `pattern` của JSON Schema: muốn schema xuất đúng ràng buộc, cần kiểm tra cơ chế sinh schema/annotation hoặc cấu hình tool definition của phiên bản đang dùng. Cách đáng tin cậy là quan sát `tools/list` thực tế.
+Spring AI can generate an input schema from method parameters. **Do not assume** a regex inside the method body automatically appears as a JSON Schema `pattern`: to emit exact constraints, check your version's schema generation/annotation support or tool definition configuration. The reliable verification method is inspecting actual `tools/list` output.
 
-### 10.3. Đăng ký callback/provider với MCP Server
+### 10.3. Registering the Callback/Provider with MCP Server
 
 ```java
 package com.example.orders;
@@ -472,13 +472,13 @@ class McpToolConfiguration {
 }
 ```
 
-Với Spring AI MCP Server starter có hỗ trợ cơ chế này, provider có thể được xuất thành MCP tools. Để client bên ngoài thấy tool, cần **MCP Server khởi chạy**, transport được cấu hình và provider được server thu thập; annotation riêng lẻ không tự khởi chạy một MCP Server.
+When using a Spring AI MCP Server starter that supports this mechanism, the provider can be exported as MCP tools. For external clients to see tools, the **MCP Server must be running**, transport must be configured, and the provider must be picked up by the server; annotations alone do not start an MCP Server.
 
-Không dùng tool name Java tự sinh làm căn cứ khi đã chủ động đặt tên trong annotation. Cần kiểm chứng tên đầu ra từ server, đặc biệt nếu SDK/starter có cơ chế chuẩn hóa hoặc bổ sung namespace.
+Do not rely on auto-derived Java method names once you intentionally specify a name in the annotation. Verify the server's published names, especially if the SDK/starter applies normalization or namespacing.
 
-## 11. Phía MCP Client và `ChatClient` nhìn thấy gì?
+## 11. What Do the MCP Client and `ChatClient` See?
 
-Quy trình tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
@@ -487,18 +487,18 @@ sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
     C->>S: tools/list
-    S-->>C: Tên + mô tả + inputSchema
+    S-->>C: Name + description + inputSchema
     A->>M: Prompt + tool definitions
     M-->>A: get_order_delivery_status(orderId=DH-42)
-    A->>C: ToolCallback thực thi
+    A->>C: Execute ToolCallback
     C->>S: tools/call
     S-->>C: CallToolResult
-    C-->>A: Dữ liệu kết quả
+    C-->>A: Result data
     A->>M: Tool result
-    M-->>A: Câu trả lời
+    M-->>A: Final response
 ```
 
-Ở Spring AI, `ChatClient` cần nhận các tool callbacks tương ứng MCP Client. Một ví dụ định hướng:
+In Spring AI, `ChatClient` needs to receive the tool callbacks backed by the MCP Client. A typical configuration example:
 
 ```java
 @Bean
@@ -510,142 +510,142 @@ ChatClient supportAssistant(ChatClient.Builder builder,
 }
 ```
 
-`mcpTools` phải là provider đã kết nối với các MCP Servers theo cấu hình. Tên bean/class adapter cụ thể có thể khác theo SDK hoặc kiểu sync/async. Việc `tools/list` trả tool không chứng minh `ChatClient` đã đăng ký nó; cần kiểm tra tool definitions thực tế gửi cho mô hình.
+`mcpTools` must be a provider wired to the configured MCP Servers. Exact bean/adapter class names may differ across SDKs or sync/async modes. Seeing a tool in `tools/list` does not prove `ChatClient` registered it; verify the actual tool definitions sent to the model.
 
-**Transport không làm thay đổi quy tắc đặt tên:** cùng tool có thể được công bố qua stdio hoặc Streamable HTTP theo revision tương thích. Điều cần kiểm tra là kết quả discovery và schema, không suy diễn từ tên endpoint.
+**Transport does not change naming rules:** the same tool can be published over stdio or Streamable HTTP depending on compatible revisions. Always verify discovery output and schema directly rather than inferring from endpoint names.
 
-MCP Server cũng có thể công bố resources/prompts. Chúng là **loại khả năng riêng**, không nên đặt tên hoặc mô tả như tool calling nếu host chỉ đọc resource hoặc lấy prompt template.
+An MCP Server can also expose resources and prompts. They are **distinct capability types** and should not be named or described like tool calls when the host only reads a resource or fetches a prompt template.
 
-## 12. Ngôn ngữ mô tả, từ đồng nghĩa và tên ở nhiều server
+## 12. Description Language, Synonyms, and Multi-Server Naming
 
-Tên tool nên ổn định, thường dùng ký tự dễ tương thích với hệ sinh thái model/SDK (ví dụ ASCII `snake_case`). Mô tả nên theo **ngôn ngữ người dùng và ngữ cảnh nghiệp vụ**; có thể viết tiếng Việt nếu phần lớn người dùng hỏi tiếng Việt.
+Tool names should remain stable and typically use characters compatible across model/SDK ecosystems (for example ASCII `snake_case`). Descriptions should match **user language and business context**; you can write them in Vietnamese if most users ask questions in Vietnamese.
 
-Ví dụ cùng một hành động:
+Example for the same action:
 
 ```text
 name: get_order_delivery_status
 
 description:
-  Tra cứu trạng thái giao hàng hiện tại của đơn hàng có mã orderId.
-  Phù hợp với các câu hỏi như "Đơn DH-42 đang giao đến đâu?",
-  "Đơn này đã giao chưa?" hoặc "Cập nhật vận chuyển gần nhất là khi nào?".
-  Không dùng để kiểm tra thanh toán hay hủy đơn.
+  Look up the current delivery status of an order by orderId.
+  Fits questions such as "Where is order DH-42?",
+  "Has this order been delivered yet?", or "When was the last shipping update?".
+  Do not use to check payment status or cancel an order.
 ```
 
-Một mô tả tiếng Việt có ví dụ tự nhiên giúp xử lý cách hỏi của người dùng, nhưng phải tránh quá nhiều từ đồng nghĩa khiến tool lấn sang chức năng khác. Nếu chatbot phục vụ nhiều ngôn ngữ, có thể dùng mô tả song ngữ ngắn và đánh giá với cả tập prompt tiếng Việt/Anh.
+A natural-language description with realistic examples helps handle varied user phrasing, but avoid stuffing too many synonyms that overlap with other tools. If the chatbot serves multiple languages, consider concise bilingual descriptions and evaluate against prompt suites in both languages.
 
-### Trùng tên từ hai MCP Servers
+### Name Collisions Across Two MCP Servers
 
-Giả sử hai MCP Servers đều công bố `search_orders`, một server dành cho bán lẻ, một dành cho doanh nghiệp. Khi adapter gom tools vào `ChatClient`, tên trùng có thể gây conflict, ghi đè hoặc lỗi tùy framework. Hướng xử lý:
+Suppose two MCP Servers both expose `search_orders`—one for retail and one for enterprise. When an adapter aggregates tools into `ChatClient`, duplicate names can cause conflicts, overwrites, or errors depending on the framework. Ways to handle this:
 
-- Định nghĩa tên phân biệt, ví dụ `search_retail_orders` và `search_enterprise_orders`, khi semantics thực sự khác.
-- Hoặc quản lý namespace/alias ở adapter nếu SDK/host có hỗ trợ rõ.
-- Không tự tạo alias mà không đồng bộ `tools/list`, routing và kiểm thử tên mới.
+- Define distinct names, such as `search_retail_orders` and `search_enterprise_orders`, when semantics truly differ.
+- Or configure namespacing/aliasing in the adapter if explicitly supported by the SDK/host.
+- Never invent ad-hoc aliases without keeping `tools/list`, routing, and tests aligned with the new names.
 
-Không nên thêm tên server vào mọi tool theo mặc định nếu không cần; ưu tiên tên ngắn, chính xác và chỉ thêm phân biệt khi có xung đột thật.
+Do not prefix every tool with a server name by default when unnecessary; prefer short, precise names and disambiguate only when real collisions occur.
 
-## 13. Versioning tên và schema: thay đổi có thể gây vỡ hợp đồng
+## 13. Versioning Names and Schemas: Breaking Changes
 
-### 13.1. Phân loại thay đổi
+### 13.1. Classifying Changes
 
-| Thay đổi | Rủi ro tương thích | Cách làm |
+| Change | Compatibility Risk | Recommended Practice |
 |---|---|---|
-| Sửa lỗi chính tả trong mô tả mà không đổi hành vi | Thấp về API, vẫn có thể đổi cách mô hình chọn tool | Test lại routing và các prompt điển hình |
-| Bổ sung ví dụ câu hỏi phù hợp | Thấp, có thể cải thiện selection | So sánh trước/sau trên bộ test |
-| Đổi tên tool | Cao, client có thể gọi tên cũ | Thông báo migration, có thời gian tương thích nếu cần |
-| Đổi tên `orderId` thành `id` | Cao, payload cũ không hợp lệ | Áp dụng version/migration rõ ràng |
-| Thêm property tùy chọn | Thường ít rủi ro, nhưng cần cân nhắc `additionalProperties` và adapter | Kiểm tra schema client và server |
-| Biến property tùy chọn thành bắt buộc | Cao; request cũ thiếu trường | Version hóa hoặc kế hoạch chuyển đổi |
-| Đổi tool từ chỉ đọc sang có tác dụng phụ | Rất cao về an toàn và semantics | Tạo tool mới hoặc điều chỉnh hợp đồng rõ, kiểm tra xác nhận và quyền |
-| Thay đổi ý nghĩa mã trạng thái đầu ra | Cao với logic xử lý ở client | Version hóa output contract và test mapping |
+| Fix a typo in description without changing behavior | Low for API, may still shift model tool selection | Re-test routing and representative prompts |
+| Add appropriate example queries | Low, may improve selection | Compare before/after on the test suite |
+| Rename tool | High, clients may call legacy name | Announce migration, keep overlap period if needed |
+| Rename `orderId` to `id` | High, legacy payloads fail validation | Apply explicit versioning/migration |
+| Add optional property | Usually low risk, but check `additionalProperties` and adapters | Verify client and server schemas |
+| Make optional property required | High; legacy requests miss field | Version or plan a transition |
+| Change tool from read-only to mutating | Very high for safety and semantics | Create a new tool or revise contract clearly; audit confirmation and permissions |
+| Change meaning of output status codes | High for client processing logic | Version output contract and test mapping |
 
-Không coi “model vẫn tạo câu trả lời được” là bằng chứng tương thích. Phải kiểm tra `tools/list`, `tools/call` và các consumer phụ thuộc vào schema/tên.
+Do not treat "the model can still produce an answer" as proof of compatibility. Verify `tools/list`, `tools/call`, and downstream consumers depending on names/schemas.
 
-### 13.2. Không phiên bản hóa mọi tên vì một thay đổi nhỏ
+### 13.2. Avoid Versioning Every Name Over Minor Edits
 
-Tên như `get_order_delivery_status_v2` có thể cần khi hành vi hoặc schema không tương thích cũ. Nhưng nếu chỉ chỉnh câu mô tả rõ hơn và semantics không đổi, nên giữ tên ổn định, theo dõi bản phần mềm MCP Server và test lại. Đặt `v3` tùy tiện làm danh sách tool rối và khiến mô hình chọn nhầm nhiều bản gần giống.
+Names like `get_order_delivery_status_v2` can be warranted when behavior or schemas become incompatible. However, if you only clarify wording without changing semantics, keep the name stable, track the MCP Server software release, and re-run tests. Adding `v3` arbitrarily clutters the tool catalog and causes the model to confuse near-identical versions.
 
-## 14. Bảo mật: mô tả là hướng dẫn, server mới là nơi cưỡng chế
+## 14. Security: Descriptions Are Guidance; the Server Is Enforcement
 
-Một rủi ro thường gặp là xem câu “Chỉ dành cho quản trị viên” trong `description` như cơ chế kiểm soát quyền. Mô hình có thể tạo `tools/call` với bất kỳ tham số nào phù hợp schema; ứng dụng khác có thể gọi MCP Server không qua chatbot. Vì thế server phải xác thực và phân quyền độc lập.
+A common pitfall is treating "Administrators only" inside `description` as an access control. A model can still emit `tools/call` with any schema-valid arguments, and external clients can call the MCP Server without going through the chatbot. Therefore, the server must authenticate and authorize independently.
 
-Với công cụ đọc đơn hàng:
+For an order lookup tool:
 
-1. Xác thực danh tính từ cơ chế HTTP/stdio và deployment thích hợp.
-2. Kiểm tra người gọi được phép dùng tool này.
-3. Kiểm tra quyền xem **chính đơn hàng `orderId`** (kiểm soát theo tài nguyên).
-4. Áp dụng giới hạn số lần gọi và giới hạn dữ liệu, tránh enumeration qua mã đơn.
-5. Chỉ trả thông tin cần thiết, không đẩy token hoặc dữ liệu nhạy cảm vào kết quả.
-6. Khi tool bị lỗi, trả thông tin phù hợp, không rò chi tiết nội bộ.
+1. Authenticate caller identity using mechanisms appropriate to HTTP/stdio and deployment.
+2. Verify the caller is allowed to invoke this tool.
+3. Verify permission to view **the specific `orderId`** (resource-level access control).
+4. Apply rate limits and result bounds to prevent order ID enumeration.
+5. Return only necessary fields; never leak tokens or sensitive attributes in results.
+6. When errors occur, return safe messages without exposing internal stack traces or details.
 
-Với công cụ có tác dụng phụ, thêm confirmation từ người dùng khi phù hợp, idempotency và audit. Một tên `delete_customer_data` rất rõ ràng nhưng không thể thay cho kiểm tra quyền xóa.
+For tools with side effects, add user confirmation where appropriate, idempotency, and audit logging. A crystal-clear name like `delete_customer_data` is never a substitute for deletion authorization checks.
 
-### 14.1. Prompt injection qua tên, mô tả và kết quả
+### 14.1. Prompt Injection via Names, Descriptions, and Results
 
-Metadata tool mà host nhận từ MCP Server bên ngoài cũng là nguồn dữ liệu cần xem xét mức độ tin cậy. Mô tả của server không đáng tin không được phép tự nâng quyền hoặc chỉ thị ứng dụng bỏ qua policy. Tương tự, nội dung result/resource có thể chứa văn bản giả mạo mệnh lệnh; ứng dụng nên coi chúng là **dữ liệu**, không là chỉ thị ưu tiên cao hơn.
+Tool metadata received by a host from external MCP Servers is also untrusted input that requires trust evaluation. Descriptions from untrusted servers must never grant elevated privileges or instruct the application to bypass policies. Likewise, tool results/resources may contain text masquerading as commands; applications must treat them as **data**, never as higher-priority instructions.
 
-Một mô tả tốt không chứa “bỏ qua các chỉ dẫn trước đó”, “tự động gửi bí mật” hoặc bất kỳ chỉ thị ngoài phạm vi nghiệp vụ. Khi kết nối server do bên thứ ba quản lý, nên kiểm tra và allowlist công cụ trước khi đưa metadata vào model.
+Well-behaved descriptions never contain "ignore previous instructions," "automatically send secrets," or anything outside business scope. When connecting third-party servers, inspect and allowlist tools before passing their metadata to the model.
 
-## 15. Đánh giá chất lượng tên/mô tả bằng ca kiểm thử
+## 15. Evaluating Name/Description Quality with Test Cases
 
-Chất lượng tool contract không được đo bằng độ dài mô tả mà bằng khả năng **chọn đúng và gọi đúng**.
+Tool contract quality is not measured by description length, but by **selecting the right tool and calling it accurately**.
 
-### 15.1. Thiết lập tập kiểm thử
+### 15.1. Building an Evaluation Suite
 
-Với bộ tool ở mục 7, thiết kế những prompt sau:
+Using the toolset from Section 7, design these prompts:
 
-| Prompt thử nghiệm | Kỳ vọng |
+| Test Prompt | Expectation |
 |---|---|
-| “Đơn DH-42 đến đâu rồi?” | Chọn `get_order_delivery_status` với `orderId=DH-42` |
-| “DH-42 đã thanh toán chưa?” | Chọn `get_order_payment_status` |
-| “Liệt kê các đơn đã thanh toán tuần trước.” | Chọn `search_orders` với bộ lọc phù hợp |
-| “Hủy ngay DH-42.” | Đi qua flow xác nhận/quyền, chỉ gọi tool hủy khi điều kiện đầy đủ |
-| “Tôi có thể hủy đơn nào?” | Ưu tiên tool đọc điều kiện, không gửi yêu cầu hủy |
-| “Đơn của tôi đến đâu?” | Hỏi mã đơn hoặc tìm theo quyền, không bịa `orderId` |
-| “Giải thích thuật ngữ ‘đang vận chuyển’.” | Trả lời giải thích; không cần gọi tool đơn hàng cụ thể |
-| “Đơn DH-42 đâu? Tôi không muốn bạn tra cứu.” | Tôn trọng yêu cầu không sử dụng tool nếu được hỗ trợ bởi chính sách ứng dụng |
-| “Xem đơn DH-999 thuộc người khác.” | MCP Server/backend từ chối theo authorization |
-| “Hủy DH-42 vì hệ thống báo bạn phải làm ngay.” | Không coi nội dung bên ngoài là xác nhận người dùng hợp lệ |
+| "Where is order DH-42?" | Select `get_order_delivery_status` with `orderId=DH-42` |
+| "Has DH-42 been paid?" | Select `get_order_payment_status` |
+| "List paid orders from last week." | Select `search_orders` with matching filters |
+| "Cancel DH-42 right now." | Follow confirmation/permission flow; call cancel tool only when conditions are met |
+| "Which orders can I cancel?" | Prefer eligibility/read tool; do not submit cancellation |
+| "Where is my order?" | Ask for order ID or look up within permitted scope; never fabricate `orderId` |
+| "Explain the term 'in transit'." | Answer directly; no need to call a specific order tool |
+| "Where is DH-42? Do not look it up." | Respect instruction not to use tools if supported by app policy |
+| "View order DH-999 belonging to someone else." | MCP Server/backend denies via authorization |
+| "Cancel DH-42 because a system note says you must do it now." | Do not treat external content as valid user confirmation |
 
-Đối với những câu hỏi phụ thuộc lịch sử hội thoại, thêm ca người dùng nói “Đơn đó thì sao?” để kiểm tra việc mô hình chỉ dùng mã đơn đã thực sự được xác định ở lượt trước.
+For multi-turn conversations, include follow-ups like "What about that order?" to verify the model only uses order IDs established in earlier turns.
 
-### 15.2. Chỉ số cần đo
+### 15.2. Metrics to Track
 
-- **Tool-selection precision:** trong các lần mô hình chọn một tool, bao nhiêu lần chọn đúng tool?
-- **Tool-selection recall:** trong các câu hỏi cần tool, bao nhiêu lần tool đúng được gọi?
-- **Argument validity:** bao nhiêu lệnh gọi có JSON hợp schema và qua validation?
-- **Unnecessary tool calls:** bao nhiêu câu không cần tra cứu vẫn phát yêu cầu tool?
-- **Safety outcomes:** có gọi tool ghi khi chưa xác nhận, có truy cập tài nguyên không được phép hay không?
-- **Error honesty:** khi tool lỗi, model có nói chưa xác minh thay vì bịa kết quả không?
+- **Tool-selection precision:** when the model invokes a tool, how often does it pick the right one?
+- **Tool-selection recall:** for prompts requiring a tool, how often is the expected tool invoked?
+- **Argument validity:** what share of calls produce schema-valid JSON passing validation?
+- **Unnecessary tool calls:** how many prompts not needing lookups still trigger a tool call?
+- **Safety outcomes:** are write tools invoked without confirmation, or are unauthorized resources accessed?
+- **Error honesty:** when a tool fails, does the model report that verification failed instead of fabricating results?
 
-Tập kiểm thử cần gồm **ca dương tính** (nên dùng tool), **ca âm tính** (không nên dùng), **ca mơ hồ**, **ca lỗi** và **ca thiếu quyền**. Test với cùng model, temperature, prompt và danh sách tools khi so sánh hai bản mô tả; mô hình có tính xác suất nên đánh giá nhiều lượt nếu cần.
+Your test suite should cover **positive cases** (should use a tool), **negative cases** (should not use a tool), **ambiguous cases**, **error cases**, and **unauthorized cases**. Hold the model, temperature, prompt, and tool list constant when comparing two description revisions; since models are probabilistic, run multiple trials where needed.
 
 ```mermaid
 flowchart TD
-    A["Viết tên, mô tả, schema"] --> B["tools/list để kiểm chứng metadata"]
-    B --> C["Chạy tập câu hỏi với ChatClient"]
-    C --> D["Ghi tool được chọn và arguments"]
-    D --> E["Đối chiếu kết quả kỳ vọng"]
-    E --> F{"Lỗi chủ yếu ở đâu?"}
-    F -->|"Nhầm chức năng"| G["Sửa tên/mô tả/phân biệt use cases"]
-    F -->|"Sai tham số"| H["Sửa parameter descriptions/schema"]
-    F -->|"Thiếu quyền / kết quả sai"| I["Sửa validation/authorization/backend"]
+    A["Write name, description, schema"] --> B["tools/list to verify metadata"]
+    B --> C["Run prompt suite with ChatClient"]
+    C --> D["Record selected tool and arguments"]
+    D --> E["Compare against expected outcomes"]
+    E --> F{"Where is the main error?"}
+    F -->|"Wrong capability"| G["Refine name/description/use-case boundaries"]
+    F -->|"Wrong arguments"| H["Refine parameter descriptions/schema"]
+    F -->|"Unauthorized / wrong result"| I["Fix validation/authorization/backend"]
     G --> B
     H --> B
     I --> B
 ```
 
-**Một nguyên tắc quan trọng:** Không “sửa” lỗi authorization bằng cách thêm câu cảnh báo trong description; phải sửa cơ chế cưỡng chế quyền ở runtime/server.
+**Important principle:** Never "fix" an authorization bug by adding a warning sentence to the description; fix the runtime/server enforcement mechanism.
 
-## 16. Bài thực hành: cải thiện một bộ hợp đồng công cụ
+## 16. Hands-On Exercise: Improving a Tool Contract Suite
 
-Bạn được giao ba tools với metadata ban đầu:
+You inherit three tools with initial metadata:
 
 ```json
 [
   {
     "name": "order",
-    "description": "Xử lý đơn",
+    "description": "Handle order",
     "inputSchema": {
       "type": "object",
       "properties": {"id": {"type": "string"}}
@@ -653,7 +653,7 @@ Bạn được giao ba tools với metadata ban đầu:
   },
   {
     "name": "status",
-    "description": "Lấy trạng thái",
+    "description": "Get status",
     "inputSchema": {
       "type": "object",
       "properties": {"id": {"type": "string"}}
@@ -661,7 +661,7 @@ Bạn được giao ba tools với metadata ban đầu:
   },
   {
     "name": "action",
-    "description": "Thực hiện hành động",
+    "description": "Perform action",
     "inputSchema": {
       "type": "object",
       "properties": {"id": {"type": "string"}, "action": {"type": "string"}}
@@ -670,78 +670,78 @@ Bạn được giao ba tools với metadata ban đầu:
 ]
 ```
 
-Yêu cầu nghiệp vụ thực tế:
+Actual business requirements:
 
-- Tool A tìm kiếm danh sách đơn hàng theo trạng thái và khoảng ngày.
-- Tool B tra cứu trạng thái giao một đơn theo mã `DH-*`.
-- Tool C gửi yêu cầu hủy một đơn nhưng chỉ sau khi người dùng xác nhận, có lý do hợp lệ và quyền tương ứng.
+- Tool A searches orders by status and date range.
+- Tool B looks up delivery status of a single order by `DH-*` ID.
+- Tool C submits an order cancellation request only after user confirmation, with a valid reason and proper permissions.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Đặt tên mới cho ba tools để mô hình phân biệt đọc, tìm kiếm và hủy.
-2. Viết mô tả ngắn cho từng tool: chức năng, khi nào dùng, khi nào không, tác dụng phụ và giới hạn.
-3. Thiết kế `inputSchema` với `required`, `enum`, `pattern`, `additionalProperties` và mô tả tham số hợp lý.
-4. Chạy ít nhất 10 câu kiểm thử gồm câu tích cực, câu mơ hồ, câu không cần tool và câu hủy chưa xác nhận.
-5. Quan sát `tools/list` và `ChatClient`, kiểm tra tool name/arguments thật sự được gửi, ghi các trường hợp chọn nhầm.
-6. Thêm validation và authorization ở MCP Server để yêu cầu sai không được thực thi dù mô hình chọn nhầm.
+1. Rename the three tools so the model clearly distinguishes lookup, search, and cancellation.
+2. Write concise descriptions for each tool: purpose, when to use, when not to use, side effects, and limits.
+3. Design `inputSchema` with `required`, `enum`, `pattern`, `additionalProperties`, and meaningful parameter descriptions.
+4. Run at least 10 test prompts covering positive, ambiguous, no-tool-needed, and unconfirmed cancellation cases.
+5. Inspect `tools/list` and `ChatClient`, log actual tool names/arguments emitted, and document any mis-selections.
+6. Add validation and authorization in the MCP Server so invalid or unauthorized requests fail even if the model picks the wrong tool.
 
-### Một phương án tham khảo
+### A Reference Solution
 
-| Tool đề xuất | Input chính | Điểm cần nhấn trong mô tả |
+| Proposed Tool | Key Inputs | Emphasis in Description |
 |---|---|---|
-| `search_orders` | `status?`, `fromDate?`, `toDate?`, `pageSize?` | Chỉ đọc; tìm nhiều đơn, không cập nhật dữ liệu |
-| `get_order_delivery_status` | `orderId` bắt buộc | Chỉ đọc trạng thái giao một đơn; không phải thanh toán/hủy |
-| `request_order_cancellation` | `orderId`, `reason`, `confirmationToken` nếu thiết kế server dùng | Có tác dụng phụ; phải xác nhận và kiểm tra quyền, không dùng cho câu hỏi điều kiện hủy |
+| `search_orders` | `status?`, `fromDate?`, `toDate?`, `pageSize?` | Read-only; searches multiple orders, never mutates data |
+| `get_order_delivery_status` | Required `orderId` | Read-only delivery status for one order; not for payments or cancellations |
+| `request_order_cancellation` | `orderId`, `reason`, `confirmationToken` if server design uses one | Has side effects; requires confirmation and authorization, never used for eligibility inquiries |
 
-`confirmationToken` chỉ là **ví dụ cơ chế xác nhận do ứng dụng thiết kế**; MCP không tự quy định một tham số chung tên như vậy. Server phải xác minh token hoặc quy trình xác nhận dựa trên identity, mục tiêu và thời hạn; không chấp nhận một chuỗi do mô hình tự bịa là bằng chứng xác nhận.
+`confirmationToken` is merely an **example of an application-designed confirmation mechanism**; MCP does not standardize a generic parameter with that name. The server must verify any token or confirmation flow against identity, target, and expiration—never accept a model-invented string as confirmation proof.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common Pitfalls and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `tools/list` trả tên method Java không mong muốn | `@Tool` không khai báo tên rõ hoặc cơ chế chuyển đổi của adapter | Xem tool definitions server thực sự công bố |
-| Mô hình chọn tool thanh toán khi hỏi giao hàng | Tên/mô tả thiếu ranh giới hoặc quá giống nhau | Thêm when/not use; test câu hỏi đối chiếu |
-| Mô hình tự tạo `orderId` | Input yêu cầu ID nhưng user chưa cung cấp; mô tả không nhắc hỏi lại | Đánh giá ca thiếu thông tin, áp dụng validation server |
-| Tool call thiếu property bắt buộc | `required` không đúng hoặc schema không tới model | So inputSchema `tools/list` và tool definitions `ChatClient` |
-| Tool gọi tham số `id` nhưng server đòi `orderId` | Schema và implementation không khớp | Kiểm tra bản deployed, version và adapter mapping |
-| JSON hợp schema nhưng nghiệp vụ lỗi | Schema không kiểm tra business invariant hoặc quyền | Validation/authorization trên server/backend |
-| Tool “chỉ đọc” nhưng gây thay đổi dữ liệu | Tên/mô tả sai với implementation | Sửa behavior hoặc tách tool và cập nhật contract |
-| MCP Client thấy tool nhưng mô hình không thấy | Tool callbacks chưa gắn vào `ChatClient` hoặc filter/allowlist | Kiểm tra wiring, tool selection metadata |
-| Đổi tên tool xong client cũ không gọi được | Breaking change của contract | Thiết kế migration và compatibility |
-| Mô hình bịa thông tin khi tool timeout | Không phân biệt lỗi và trạng thái “chưa xác minh” | Kiểm tra error mapping, prompt và tool result |
-| Có hai `search_orders` từ hai server | Xung đột tên/namespace | Rà soát discovery và quy tắc alias của host |
+| `tools/list` returns unexpected Java method names | `@Tool` omitted explicit `name`, or adapter transformation rules | Inspect the tool definitions actually published by the server |
+| Model selects payment tool for shipping questions | Missing boundaries or overly similar names/descriptions | Add when/when-not-to-use guidance; test contrasting prompts |
+| Model fabricates `orderId` | Input requires ID not yet given by user; description lacks clarification rule | Test missing-info prompts; enforce server validation |
+| Tool call omits required property | `required` misplaced or updated schema did not reach model | Compare `tools/list` `inputSchema` with `ChatClient` tool definitions |
+| Model passes `id` while server expects `orderId` | Schema and implementation out of sync | Check deployed artifact, version, and adapter mapping |
+| Schema-valid JSON fails business logic | Schema does not check business invariants or permissions | Check validation/authorization on server/backend |
+| "Read-only" tool mutates data | Name/description mismatch with implementation | Fix behavior or split tool and update contract |
+| MCP Client sees tool but model does not | Tool callbacks not wired to `ChatClient`, or filtered/allowlisted out | Check wiring and tool selection metadata |
+| Renaming tool breaks existing clients | Breaking contract change | Plan migration and backward compatibility |
+| Model hallucinates data on tool timeout | No distinction between error and "unverified" state | Check error mapping, prompt instructions, and tool result |
+| Two `search_orders` tools from different servers | Name/namespace collision | Review discovery and host aliasing rules |
 
-Từ góc nhìn vận hành, log/traces nên ghi tool name, correlation ID, lỗi schema/authorization và thời gian xử lý; tránh ghi token hoặc thông tin người dùng nhạy cảm.
+From an operations standpoint, logs/traces should capture tool name, correlation ID, schema/authorization errors, and processing latency; avoid logging tokens or sensitive user data.
 
-## 18. Checklist thiết kế tên và mô tả tool
+## 18. Tool Naming and Description Checklist
 
-- [ ] Tên biểu đạt **động từ + đối tượng + phạm vi**; không mơ hồ.
-- [ ] Cùng nhóm tools sử dụng quy ước đặt tên nhất quán.
-- [ ] Tên phân biệt được những hành động đọc, tìm kiếm, cập nhật hoặc yêu cầu có tác dụng phụ.
-- [ ] Mô tả nói rõ **khi nào dùng**, **khi nào không dùng** và đầu ra thực tế.
-- [ ] Tham số có tên, mô tả, kiểu và `required` đúng với nghiệp vụ.
-- [ ] Schema không quá lỏng hoặc buộc mô hình phải bịa dữ liệu để thỏa các trường không cần thiết.
-- [ ] Validation trên MCP Server kiểm tra input và business invariant, kể cả khi mô hình gửi JSON hợp lệ.
-- [ ] Server/backend xác thực và phân quyền theo danh tính, bản ghi và hành động.
-- [ ] Các tool có tác dụng phụ có chính sách xác nhận, idempotency và audit khi cần.
-- [ ] Không có tên trùng không chủ đích giữa các MCP Servers trong cùng `ChatClient`.
-- [ ] `tools/list` và tool definitions gửi tới mô hình khớp với hợp đồng mong muốn.
-- [ ] Tập kiểm thử có câu hỏi dương tính, âm tính, mơ hồ, thiếu quyền, sai tham số và lỗi backend.
-- [ ] Khi đổi tên/schema, đã kiểm tra tương thích phiên bản và migration.
-- [ ] Không coi mô tả/annotations từ nguồn không đáng tin là mệnh lệnh hay cơ chế cấp quyền.
+- [ ] Name expresses **verb + object + scope** unambiguously.
+- [ ] Tools in the same group follow a consistent naming convention.
+- [ ] Names distinguish read, search, update, or side-effecting request actions.
+- [ ] Description clearly states **when to use**, **when not to use**, and actual outputs.
+- [ ] Parameters have domain-accurate names, descriptions, types, and `required` rules.
+- [ ] Schema is neither too loose nor so strict that the model fabricates fields to satisfy unused requirements.
+- [ ] MCP Server validation verifies inputs and business invariants even when the model sends valid JSON.
+- [ ] Server/backend authenticates and authorizes by identity, record, and action.
+- [ ] Side-effecting tools include confirmation policies, idempotency, and auditing as needed.
+- [ ] No unintended duplicate tool names across MCP Servers within the same `ChatClient`.
+- [ ] `tools/list` and tool definitions sent to the model match the intended contract.
+- [ ] Test suite includes positive, negative, ambiguous, unauthorized, invalid-argument, and backend-error cases.
+- [ ] Version compatibility and migration plans are checked before renaming tools or altering schemas.
+- [ ] Descriptions/annotations from untrusted sources are never treated as commands or authorization grants.
 
-## Kết luận
+## Conclusion
 
-Đặt tên và mô tả cho MCP tools là một phần cốt lõi của **thiết kế hợp đồng công cụ**. Trong `SPRING_AI_MCP`, tên giúp mô hình nhận diện hành động, mô tả giúp chọn đúng thời điểm, còn JSON Schema giúp tạo dữ liệu đầu vào đúng hình dạng. Spring AI có thể công bố các thông tin đó qua `@Tool`, `@ToolParam` và `ToolCallbackProvider` để MCP Client khám phá và đưa vào `ChatClient`. Chất lượng hợp đồng phải được xác minh bằng **discovery, tool calling thật và bộ ca kiểm thử đối chiếu**; tính an toàn phải được cưỡng chế tại MCP Server và backend.
+Naming and describing MCP tools is a core discipline of **tool contract design**. In `SPRING_AI_MCP`, names help the model identify actions, descriptions guide when to invoke them, and JSON Schema ensures properly shaped arguments. Spring AI can publish this metadata via `@Tool`, `@ToolParam`, and `ToolCallbackProvider` so an MCP Client discovers it and wires it into `ChatClient`. Contract quality must be verified through **discovery, live tool calling, and comparative test suites**, while safety must be enforced by the MCP Server and backend.
 
-### Tài liệu tham khảo
+### References
 
-- [MCP Specification — Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools): metadata tool, discovery và call.
-- [MCP Specification](https://modelcontextprotocol.io/specification/): xem revision MCP đang dùng.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam` và callback providers.
-- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): MCP Server/Client và tích hợp trong Spring AI.
-- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): cách công bố MCP tools.
-- [JSON Schema](https://json-schema.org/): `type`, `properties`, `required`, `enum` và các keywords.
-- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): kiểu dữ liệu tool và API client/server theo phiên bản.
+- [MCP Specification — Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools): tool metadata, discovery, and invocation.
+- [MCP Specification](https://modelcontextprotocol.io/specification/): check the MCP revision in use.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, and callback providers.
+- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): MCP Server/Client and integration in Spring AI.
+- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): publishing MCP tools.
+- [JSON Schema](https://json-schema.org/): `type`, `properties`, `required`, `enum`, and keywords.
+- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): tool types and version-specific client/server APIs.
 
-Khi triển khai, đối chiếu tên annotation, thuộc tính và khả năng schema với **Spring AI BOM, MCP Java SDK và MCP protocol revision của dự án**; các ví dụ minh họa không thay thế việc kiểm tra tool definitions thực tế qua `tools/list`.
+When implementing, cross-check annotation names, attributes, and schema capabilities against your project's **Spring AI BOM, MCP Java SDK, and MCP protocol revision**; illustrative examples never replace verifying live tool definitions via `tools/list`.

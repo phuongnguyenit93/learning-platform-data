@@ -1,26 +1,26 @@
-# Log SDK, thông tin chẩn đoán và endpoint kết nối
+# SDK Logs, Diagnostics, and Connection Endpoints
 
-## 1. Tại sao một lỗi kết nối khó chẩn đoán hơn dòng “database down”?
+## 1. Why Is a Connection Error Harder to Diagnose Than “database down”?
 
-Ứng dụng **Spring Data Couchbase** đã startup và trả HTTP, nhưng thỉnh thoảng `findById` timeout, trong khi `findByCustomerId` lại báo lỗi Query Service. Một pod khác vẫn đọc Order bình thường. Nếu chỉ lưu dòng log `Couchbase unavailable`, đội vận hành khó biết đang hỏng:
+A **Spring Data Couchbase** application has started and is serving HTTP, yet `findById` occasionally times out while `findByCustomerId` reports a Query Service error. Another pod still reads Orders normally. If you only log `Couchbase unavailable`, operations will struggle to tell whether the failure is in:
 
-- DNS/địa chỉ seed/bootstrap.
-- Kết nối TCP, TLS hoặc certificate trust.
-- Xác thực hay phân quyền trên bucket/scope/collection.
-- Endpoint của **Data/KV**, **Query** hoặc một dịch vụ khác.
-- Index chưa online hoặc query plan sai, dù Query Service vẫn chạy.
-- Timeout do nghẽn tài nguyên, retry/cancellation hoặc tải tăng.
-- Cache/mapping làm sai kết quả dù kết nối Couchbase bình thường.
+- DNS / seed / bootstrap addresses.
+- TCP connection, TLS, or certificate trust.
+- Authentication or authorization on the bucket/scope/collection.
+- Endpoints of **Data/KV**, **Query**, or another service.
+- An index not online yet or a bad query plan, even while the Query Service is running.
+- Timeouts caused by resource contention, retries/cancellations, or rising load.
+- Caches/mapping producing wrong results despite healthy Couchbase connectivity.
 
-Bài học thuộc chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, `CouchbaseRepository`, `CouchbaseTemplate` và SQL++; đồng thời quan tâm bucket/scope/collection, index, TTL, CAS, giao dịch, reactive API và hiệu năng.
+This lesson belongs to the **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, and SQL++; while paying attention to buckets/scopes/collections, indexes, TTL, CAS, transactions, reactive APIs, and performance.
 
-**Mục tiêu:** Bạn biết thu thập log có cấu trúc, bật logging SDK có giới hạn, sử dụng `ping()` và `diagnostics()` đúng ngữ nghĩa, hiểu cách SDK kết nối tới các service endpoints, tương quan với Actuator/metrics/traces, phân loại lỗi timeout–TLS–RBAC–index, xây runbook và kiểm thử chẩn đoán an toàn.
+**Objectives:** You will learn how to collect structured logs, enable bounded SDK logging, use `ping()` and `diagnostics()` with proper semantics, understand how the SDK connects to service endpoints, correlate with Actuator/metrics/traces, classify timeout–TLS–RBAC–index errors, build a runbook, and write safe diagnostic tests.
 
-**Nguyên tắc:** Không viết “Couchbase DOWN” nếu bằng chứng mới chỉ chứng minh **một operation trên một endpoint thất bại tại một thời điểm**.
+**Principle:** Do not log “Couchbase DOWN” if the evidence only proves **one operation on one endpoint failed at a single point in time**.
 
-## 2. Tình huống xuyên suốt: Orders API trên một cluster nhiều dịch vụ
+## 2. Running Scenario: Orders API on a Multi-Service Cluster
 
-Giả sử ứng dụng quản lý đơn hàng có:
+Suppose an order-management application has:
 
 ~~~text
 Bucket       : shop
@@ -29,7 +29,7 @@ Collection   : orders
 Document ID  : order::o-1001
 ~~~
 
-Một document minh họa:
+An illustrative document:
 
 ~~~json
 {
@@ -40,20 +40,20 @@ Một document minh họa:
 }
 ~~~
 
-Các đường truy cập quan trọng:
+Key access paths:
 
-| Chức năng | API Spring | Đường Couchbase |
+| Feature | Spring API | Couchbase Path |
 | --- | --- | --- |
-| Chi tiết Order | `repository.findById(id)` | KV theo key |
-| Tạo Order | `repository.save(order)` | KV mutation, có thể dùng CAS/durability |
-| Lịch sử Order | `findByCustomerId(id)` | SQL++ qua Query và thường GSI |
-| Query động | `CouchbaseTemplate.findByQuery(...)` | SQL++, mapper/converter |
-| Tìm kiếm toàn văn | Search SDK/API nếu triển khai | Search Service, Search index riêng |
-| Báo cáo phân tích | Analytics nếu sử dụng | Analytics Service/dataset |
+| Order detail | `repository.findById(id)` | KV by key |
+| Create Order | `repository.save(order)` | KV mutation, possibly with CAS/durability |
+| Order history | `findByCustomerId(id)` | SQL++ via Query and typically GSI |
+| Dynamic query | `CouchbaseTemplate.findByQuery(...)` | SQL++, mapper/converter |
+| Full-text search | Search SDK/API if deployed | Search Service, separate Search index |
+| Analytical reports | Analytics if used | Analytics Service/dataset |
 
-Ở mỗi đường, log cần đủ để trả lời **operation nào**, **keyspace nào**, **dịch vụ nào**, **kết quả/lỗi nào**, **độ trễ bao nhiêu**, nhưng không để lộ full document hoặc thông tin người dùng.
+On each path, logs must say enough to answer **which operation**, **which keyspace**, **which service**, **what outcome/error**, and **how much latency**, without exposing full documents or user details.
 
-## 3. Bản đồ chẩn đoán: từ HTTP request tới service endpoint
+## 3. Diagnostic Map: From HTTP Request to Service Endpoint
 
 ~~~mermaid
 flowchart LR
@@ -64,59 +64,59 @@ flowchart LR
     BOOT --> KV[("Data/KV endpoints")]
     BOOT --> Q[("Query endpoints")]
     Q --> IDX[("Index Service / GSI")]
-    SDK --> SEARCH[("Search endpoints, nếu dùng")]
-    SDK --> ANA[("Analytics endpoints, nếu dùng")]
+    SDK --> SEARCH[("Search endpoints, if used")]
+    SDK --> ANA[("Analytics endpoints, if used")]
     API --> LOG["App logs / trace spans"]
     SDK --> D["SDK events, diagnostics, metrics"]
 ~~~
 
-Không phải API nào cũng gọi mọi service. Một KV `get` **không cần SQL++**; một câu `SELECT RAW 1` có thể chạy mà **không dùng GSI trên collection**. Khi thấy lỗi, hãy bắt đầu từ **đường thực sự được thực thi**, không gán ngay cho toàn cluster.
+Not every API calls every service. A KV `get` **does not need SQL++**; a `SELECT RAW 1` statement can run **without using a GSI on the collection**. When an error appears, start from **the path actually executed** instead of immediately blaming the whole cluster.
 
-Một ứng dụng có thể vừa trả chi tiết Order thành công vừa lỗi lịch sử vì Query/Index. Một ping thành công tới KV endpoint cũng không chứng minh Query Service hoặc Search index khả dụng.
+An application can return Order details successfully while failing order history due to Query/Index. Likewise, a successful ping to a KV endpoint does not prove the Query Service or Search index is usable.
 
-## 4. Năm loại bằng chứng bổ trợ nhau
+## 4. Five Complementary Evidence Sources
 
-| Nguồn | Câu hỏi chính | Giới hạn |
+| Source | Primary Question | Limitation |
 | --- | --- | --- |
-| **Application structured logs** | Request nào, nghiệp vụ nào, operation gì, elapsed và kết quả? | Không tự biết trạng thái mọi SDK endpoint |
-| **SDK/core event logs** | Bootstrap, connection, retry, timeout hoặc transport đang diễn biến ra sao? | Không tự chứng minh business correctness |
-| **SDK ping result** | Endpoint/service được thử có phản hồi lúc kiểm tra không? | Không thay query trên đúng index/keyspace |
-| **SDK diagnostics snapshot** | Client đang biết những endpoints và trạng thái kết nối nào? | Snapshot không nhất thiết là live request thành công |
-| **Metrics/tracing/server dashboards** | Lỗi có lan rộng, p95/p99 tăng, Index Service backlog hay không? | Cần correlation theo thời điểm/topology |
+| **Application structured logs** | Which request, business flow, operation, elapsed time, and outcome? | Does not directly know the state of every SDK endpoint |
+| **SDK/core event logs** | How are bootstrap, connections, retries, timeouts, or transport unfolding? | Does not prove business correctness |
+| **SDK ping result** | Did the tested endpoints/services respond at check time? | Does not replace queries on the right index/keyspace |
+| **SDK diagnostics snapshot** | Which endpoints and connection states does the client know about? | A snapshot is not necessarily a successful live request |
+| **Metrics/tracing/server dashboards** | Are errors widespread, are p95/p99 rising, is Index Service backlogged? | Requires correlation by timestamp/topology |
 
-Không có một nguồn “chính xác tuyệt đối” cho mọi sự cố. Một log timeout chỉ là điểm xuất phát; cần kết hợp **request timing, error type, endpoint, server metrics và kết quả phép thử khác**.
+There is no single “silver bullet” source for every incident. A timeout log is only a starting point; combine **request timing, error type, endpoint, server metrics, and other check results**.
 
-### 4.1. “Kết nối thành công” phải gắn phạm vi
+### 4.1. “Connection Succeeded” Must Be Scoped
 
-`Cluster.connect(...)` tạo client/khởi động bootstrap theo semantics SDK; việc có đối tượng `Cluster` trong Spring Context không tự xác nhận mọi network request, mọi collection hay mọi index đã sẵn sàng. Ngay cả startup health UP cũng không bảo đảm request một giây sau sẽ không gặp outage.
+`Cluster.connect(...)` creates the client / starts bootstrap according to SDK semantics; having a `Cluster` object in the Spring Context does not automatically confirm that every network request, collection, or index is ready. Even a startup health UP does not guarantee a request one second later will not hit an outage.
 
-### 4.2. Tín hiệu âm cũng cần ngữ cảnh
+### 4.2. Negative Signals Also Need Context
 
-Không có log Query Service trong một request `findById` **không phải** Query Service khỏe hay lỗi; request KV vốn không cần Query. Cũng vậy, query trả 0 rows có thể là response thành công chứ không phải lỗi kết nối.
+The absence of Query Service logs in a `findById` request does **not** mean the Query Service is healthy or broken; KV requests simply do not use Query. Similarly, a query returning 0 rows can be a successful response rather than a connection failure.
 
-## 5. Hiểu các thành phần Java SDK trong Spring
+## 5. Understanding Java SDK Components in Spring
 
-Ví dụ kết nối được Spring Boot quản lý bằng `spring-boot-starter-data-couchbase`. SDK Java 3.x có các khái niệm:
+Suppose connections are managed by Spring Boot via `spring-boot-starter-data-couchbase`. The Java SDK 3.x includes concepts such as:
 
-- **ClusterEnvironment:** giữ cấu hình môi trường client như timeouts, I/O, tracing/metrics/logging options tùy phiên bản.
-- **Cluster:** entry point cho truy cập cluster và các cluster-level operations như SQL++ query.
-- **Bucket, Scope, Collection:** định vị data namespace cho KV và các thao tác tương ứng.
-- **Service endpoints:** các địa chỉ mà SDK biết tới sau bootstrap/discovery, có thể khác seed node ban đầu.
-- **Error context / diagnostics:** thông tin về operation/endpoint/lỗi mà SDK ghi nhận theo API và phiên bản.
+- **ClusterEnvironment:** holds client environment configuration such as timeouts, I/O, and tracing/metrics/logging options depending on version.
+- **Cluster:** entry point for cluster access and cluster-level operations like SQL++ queries.
+- **Bucket, Scope, Collection:** locates the data namespace for KV and corresponding operations.
+- **Service endpoints:** addresses the SDK discovers after bootstrap/discovery, which may differ from the initial seed nodes.
+- **Error context / diagnostics:** details about the operation/endpoint/error captured by the SDK depending on API and version.
 
-**Không tạo một Cluster hoặc ClusterEnvironment mới cho mỗi HTTP request**. Spring quản lý lifecycle cho connection pool, bootstrap và tài nguyên I/O; tạo nhiều client gây chi phí và có thể làm sự cố trở nên tệ hơn.
+**Do not create a new `Cluster` or `ClusterEnvironment` per HTTP request.** Spring manages the lifecycle for connection pools, bootstrap, and I/O resources; creating many clients adds overhead and can make incidents worse.
 
-### 5.1. Bootstrap seed không nhất thiết là tất cả endpoints
+### 5.1. Bootstrap Seeds Are Not Necessarily All Endpoints
 
-Connection string có thể nêu một hoặc vài seed addresses. Sau khi lấy cluster configuration, SDK kết nối tới các node/service endpoints thích hợp. Do đó, chỉ thử TCP tới **một seed node** rồi kết luận toàn bộ hoạt động là không đủ.
+The connection string may list one or a few seed addresses. After fetching cluster configuration, the SDK connects to the appropriate node/service endpoints. Thus, only testing TCP to **one seed node** and concluding everything works is insufficient.
 
-### 5.2. Khi nào `waitUntilReady` hữu ích?
+### 5.2. When Is `waitUntilReady` Useful?
 
-SDK có những API chờ tài nguyên sẵn sàng trong timeout, ví dụ `bucket.waitUntilReady(Duration)`. Chúng hữu ích khi startup hoặc integration-test fixture cần chờ một điều kiện cụ thể, **không** thay quyền/query/index checks, và không nên gọi liên tục trong business request hay readiness probe.
+The SDK provides APIs to wait for resources to become ready within a timeout, such as `bucket.waitUntilReady(Duration)`. They are useful when startup or an integration-test fixture needs to wait for a specific condition; they **do not** replace permission/query/index checks and should not be called repeatedly in business requests or readiness probes.
 
-## 6. Thiết lập log của Spring Boot và Java SDK có kiểm soát
+## 6. Configuring Spring Boot and Java SDK Logging Safely
 
-Với các phiên bản dùng SLF4J/logging facade thích hợp, Spring Boot quản lý mức logger qua cấu hình:
+In versions using SLF4J or a compatible logging facade, Spring Boot controls logger levels via configuration:
 
 ~~~yaml
 logging:
@@ -126,7 +126,7 @@ logging:
     com.couchbase.client: WARN
 ~~~
 
-Khi điều tra trong thời gian giới hạn, có thể tăng mức cho phạm vi cần thiết, ví dụ:
+During a time-boxed investigation, you can raise the level for the required scope, for example:
 
 ~~~yaml
 logging:
@@ -135,27 +135,27 @@ logging:
     com.couchbase.client.core: DEBUG
 ~~~
 
-Đây là **mẫu cấu hình logger category** thường dùng, cần xác minh logger name/output thực tế với phiên bản Spring Data/SDK đang chạy. Không mặc định SDK mọi thế hệ đều dùng cùng category hay mọi class đều phát log như nhau.
+This is a **common logger-category pattern**; verify actual logger names and output on your Spring Data/SDK version. Do not assume all SDK generations use identical categories or emit identical logs.
 
-### 6.1. DEBUG/TRACE là công cụ tạm thời, không phải trạng thái thường trực
+### 6.1. DEBUG/TRACE Is a Temporary Tool, Not a Permanent State
 
-- Log volume có thể tăng rất nhanh dưới tải.
-- I/O, serialization và backend log ingestion có thể ảnh hưởng latency.
-- Một số logs có thể chứa endpoint, query parameters, metadata hoặc thông tin nhạy cảm tùy API.
-- TRACE có thể tạo chi phí lớn hơn DEBUG.
-- Không cần bật cả root logger ở DEBUG chỉ để điều tra một Query timeout.
+- Log volume can grow rapidly under load.
+- I/O, serialization, and backend log ingestion can hurt latency.
+- Some logs may contain endpoints, query parameters, metadata, or sensitive information depending on the API.
+- TRACE can incur even heavier overhead than DEBUG.
+- Do not set the entire root logger to DEBUG just to investigate a Query timeout.
 
-**Thực hành:** Giới hạn thời gian, số pod và phạm vi logger; xác định người chịu trách nhiệm tắt lại, không commit cấu hình debug dài hạn vào environment chung.
+**Practice:** Bound duration, pod count, and logger scope; assign someone responsible for turning it back off, and never commit long-term debug config to shared environments.
 
-### 6.2. Dùng đúng một logging backend
+### 6.2. Use Exactly One Logging Backend
 
-Spring Boot thường tích hợp Logback trong cấu hình mặc định. Nếu ứng dụng dùng Log4j2 hoặc một backend khác, hãy bảo đảm binding và format tương thích; tránh nhiều logging bindings cùng lúc gây output bất ngờ. Không cần chỉnh nội bộ SDK bằng patch chỉ để bật logger.
+Spring Boot integrates Logback by default. If the application uses Log4j2 or another backend, ensure bindings and formats are compatible; avoid having multiple logging bindings simultaneously causing unexpected output. Do not patch SDK internals just to enable loggers.
 
-## 7. Application logs: phải có correlation ID và operation boundary
+## 7. Application Logs: Must Include Correlation ID and Operation Boundary
 
-SDK logs mô tả transport và operation theo góc nhìn client. Application logs thêm ngữ cảnh mà SDK không thể tự biết: request ID, endpoint, service method và user-visible outcome.
+SDK logs describe transport and operations from the client's perspective. Application logs add context the SDK cannot know on its own: request ID, endpoint, service method, and user-visible outcome.
 
-Một record có cấu trúc **giả định**:
+An **illustrative** structured record:
 
 ~~~text
 ts=2026-11-25T08:00:00Z
@@ -169,7 +169,7 @@ elapsedMs=47
 outcome=success
 ~~~
 
-Đối với một Query timeout:
+For a Query timeout:
 
 ~~~text
 requestId=req-b24
@@ -183,27 +183,27 @@ outcome=timeout
 errorClass=UnambiguousTimeoutException
 ~~~
 
-Hai record là **format minh họa do ứng dụng tự chọn**, không phải log tự động của Couchbase. Không sử dụng một tên exception giả làm bằng chứng SDK đang ném đúng loại đó; khi log ở runtime hãy lấy từ exception thực.
+Both records are **application-chosen illustrative formats**, not automatic Couchbase logs. Do not treat a sample exception name as proof the SDK throws that exact class; at runtime, extract it from the actual exception.
 
-### 7.1. Những field hữu ích và an toàn
+### 7.1. Useful and Safe Fields
 
-| Field | Giá trị sử dụng |
+| Field | Value in Practice |
 | --- | --- |
-| `requestId/traceId` | Nối HTTP request với DB operation/span |
-| `route` | Template route, **không** nguyên URL chứa PII |
+| `requestId/traceId` | Links the HTTP request with DB operations/spans |
+| `route` | Route template, **not** raw URLs containing PII |
 | `operation` | `kv_get`, `kv_upsert`, `query`, `search` |
-| `service` | KV/Query/Search/... để phân loại dependency |
-| `keyspace` | Tên namespace đã duyệt theo policy |
-| `durationMs` | Đo bằng monotonic clock |
+| `service` | KV/Query/Search/... to categorize dependency |
+| `keyspace` | Policy-approved namespace name |
+| `durationMs` | Measured with a monotonic clock |
 | `outcome/errorCategory` | success, timeout, auth, missing index... |
-| `retryAttempt` | Khi ứng dụng chủ động retry theo policy |
-| `queryShape` | Tên query template cố định, không raw SQL++ có dữ liệu |
+| `retryAttempt` | When the app actively retries per policy |
+| `queryShape` | Fixed query template name, not raw SQL++ with data |
 
-**Tránh** log document body, mật khẩu, access token, username đăng nhập, raw document ID gắn với người dùng hoặc full query parameters khi không có nhu cầu và quyền hợp lệ.
+**Avoid** logging document bodies, passwords, access tokens, login usernames, user-linked raw document IDs, or full query parameters without valid need and authorization.
 
-## 8. Ví dụ Spring service ghi log thời gian KV an toàn
+## 8. Example Spring Service Safely Logging KV Timing
 
-Một service wrapper tối giản, dùng SLF4J và đo duration với `System.nanoTime()`:
+A minimal service wrapper using SLF4J and measuring duration with `System.nanoTime()`:
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -244,27 +244,27 @@ public class OrderDetailService {
 }
 ~~~
 
-Mã trên giả định `OrderRepository` đã được tạo và Order entity mapping hợp lệ. Nó **không log ID hoặc body**; trong dự án thực dùng trace/MDC để liên kết request.
+This code assumes `OrderRepository` exists and Order entity mapping is valid. It **does not log IDs or bodies**; in a real project, use traces/MDC to correlate requests.
 
-### 8.1. Lỗi không tìm thấy document khác lỗi kết nối
+### 8.1. Document-Not-Found Errors Differ from Connection Errors
 
-`NoSuchElementException` ở ví dụ có thể phát sinh khi KV đọc thành công nhưng document không tồn tại. Nếu log mọi `RuntimeException` thành `couchbase down` thì đó là **phân loại sai**. Trong production hãy tách:
+`NoSuchElementException` in the example can occur when the KV read succeeded but the document does not exist. Logging every `RuntimeException` as `couchbase down` is **misclassification**. In production, separate:
 
-- `document_not_found`: điều kiện dữ liệu/API, có thể trả 404.
-- `timeout`: operation quá deadline.
-- `permission/authentication`: credential/RBAC.
+- `document_not_found`: data/API condition, can return 404.
+- `timeout`: operation exceeded deadline.
+- `permission/authentication`: credentials/RBAC.
 - `transport/service_unavailable`: network/endpoint.
-- `business_validation` hoặc optimistic-lock conflict: xử lý domain.
+- `business_validation` or optimistic-lock conflict: domain handling.
 
-Ví dụ cố ý đơn giản để minh họa scope logging; handler và loại exception phải được chuẩn hóa theo dự án.
+This example is intentionally simple to illustrate logging scope; handlers and exception types should be standardized per project.
 
-### 8.2. Không nuốt exception thành danh sách rỗng
+### 8.2. Do Not Swallow Exceptions into Empty Lists
 
-Nếu SQL++ timeout, trả `Collections.emptyList()` có thể khiến người dùng tin “không có đơn hàng”. Giữ error semantics rõ để logs, metrics, API status và SLO có thể phát hiện outage.
+If SQL++ times out, returning `Collections.emptyList()` can mislead users into thinking “there are no orders”. Preserve clear error semantics so logs, metrics, API statuses, and SLOs can detect outages.
 
-## 9. Log một truy vấn SQL++ mà không tiết lộ parameter
+## 9. Logging a SQL++ Query Without Exposing Parameters
 
-Query theo customerId nên dùng parameter binding và đặt query template cố định:
+Queries by `customerId` should use parameter binding and a fixed query template name:
 
 ~~~sql
 SELECT META(o).id AS documentId, o.status, o.createdAt
@@ -274,7 +274,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Ở service layer:
+At the service layer:
 
 ~~~text
 operation=query
@@ -286,53 +286,53 @@ durationMs=85
 outcome=success
 ~~~
 
-**Không log `customerId` nguyên văn**, đặc biệt khi đây là PII hoặc correlation key nhạy cảm. Hạn chế lưu raw SQL++ nếu nó có literal dữ liệu; ưu tiên tên template/plan ID ổn định.
+**Do not log `customerId` verbatim**, especially when it is PII or a sensitive correlation key. Avoid storing raw SQL++ if it embeds literal values; prefer stable template/plan IDs.
 
-### 9.1. Spring Data generated SQL++ khác câu query tự viết
+### 9.1. Spring Data Generated SQL++ Differs from Hand-Written Queries
 
-Derived query hoặc `CouchbaseTemplate` có thể thêm type discriminator, alias hoặc mapping/projection. Khi kết quả khác SDK raw SQL++, hãy so generated query và mapping trước khi kết luận lỗi network/index. Bật log SQL++ chi tiết tạm thời trong môi trường được kiểm soát, sau đó tắt.
+Derived queries or `CouchbaseTemplate` may add type discriminators, aliases, or mapping/projections. When results differ from raw SDK SQL++, compare the generated query and mapping before blaming network/index errors. Temporarily enable detailed SQL++ logging in a controlled environment, then turn it off.
 
-## 10. Phân loại timeout: biết thao tác nào chưa hoàn thành
+## 10. Classifying Timeouts: Know Which Operation Did Not Complete
 
-Các tình huống cần phân biệt:
+Situations to distinguish:
 
-| Kịch bản | Ví dụ | Hướng xử lý |
+| Scenario | Example | Handling Direction |
 | --- | --- | --- |
-| **KV get timeout** | Không nhận phản hồi cho key đã biết | Kiểm tra Data endpoints, network, load, deadline |
-| **Query timeout** | SQL++ không hoàn tất | Query/Index plan, scan consistency, capacity |
-| **Write timeout ambiguous** | Không rõ server đã áp dụng mutation chưa | Xác minh qua key/idempotency; tránh retry tạo ID mới |
-| **Bootstrap/discovery timeout** | Không lấy được cluster config | DNS, TCP/TLS, seed, firewall, alternate address |
-| **Application HTTP timeout** | Client bỏ request trước khi SDK xong | Kiểm tra timeout budgets/cancellation |
-| **SDK retry kéo dài** | Nhiều lần thử vì transient failure | Kiểm tra retry reason và tổng request latency |
+| **KV get timeout** | No response for a known key | Check Data endpoints, network, load, deadline |
+| **Query timeout** | SQL++ did not finish | Query/Index plan, scan consistency, capacity |
+| **Ambiguous write timeout** | Unclear if server applied the mutation | Verify via key/idempotency; avoid retrying with new ID |
+| **Bootstrap/discovery timeout** | Could not fetch cluster config | DNS, TCP/TLS, seeds, firewall, alternate addresses |
+| **Application HTTP timeout** | Client canceled before SDK finished | Inspect timeout budgets/cancellation |
+| **Prolonged SDK retries** | Multiple attempts due to transient failures | Inspect retry reasons and total request latency |
 
-Couchbase SDK phân biệt một số dạng timeout và failure context theo phiên bản. **Đừng giả định mọi timeout đều có nghĩa thao tác không thực thi**. Đặc biệt với write, client có thể không nhận được ACK dù server đã xử lý. Đặt idempotency key và chính sách xác minh kết quả theo nguồn có thẩm quyền.
+The Couchbase SDK distinguishes several timeout types and failure contexts by version. **Do not assume every timeout means the operation did not execute.** Especially for writes, the client may miss the ACK even though the server processed it. Establish idempotency keys and result-verification policies against an authoritative source.
 
-### 10.1. Retry có thể khuếch đại sự cố
+### 10.1. Retries Can Amplify Incidents
 
-Một Query Service đang quá tải có thể bị nhiều client retry cùng lúc, làm p99 và backlog tăng thêm. Không retry vô hạn, không dùng UUID mới cho retry tạo Order, và không “tăng timeout lên vô hạn” như cách chữa lỗi thiếu index/RBAC.
+An overloaded Query Service can get hammered by concurrent client retries, worsening p99 and backlogs. Do not retry endlessly, do not generate a new UUID when retrying Order creation, and do not “raise timeouts to infinity” as a fix for missing indexes/RBAC.
 
-## 11. Error context: hữu ích nhưng phải xem và che thông tin
+## 11. Error Context: Useful, but Inspect and Redact Information
 
-Một exception SDK có thể cung cấp error context, retry reasons, service/endpoint/request ID hoặc timing details tùy loại operation/version.
+An SDK exception may carry error context, retry reasons, service/endpoint/request IDs, or timing details depending on operation type and version.
 
-**Khi đọc exception:**
+**When reading an exception:**
 
-1. Xác nhận exception class/category và operation được gọi.
-2. Xem thời gian chờ, request lifecycle và có retry không.
-3. Phân biệt lỗi trước/sau khi mutation có thể đã gửi.
-4. Xác định endpoint và service có liên quan, nhưng **không tự suy một node lỗi thì cluster down**.
-5. Đối chiếu server logs và metrics tương ứng thời điểm.
-6. Chỉ đưa **trường đã qua redaction** vào logs công khai.
+1. Confirm the exception class/category and the called operation.
+2. Check wait time, request lifecycle, and whether retries occurred.
+3. Distinguish errors before vs. after a mutation may have been sent.
+4. Identify the involved endpoint and service, without **assuming one failing node means the cluster is down**.
+5. Correlate server logs and metrics for the same timestamp.
+6. Put only **redacted fields** into public-facing logs.
 
-Không log `failure.toString()` hay toàn bộ exception context ở nơi người dùng bên ngoài truy cập. Stack trace và context có thể hữu ích trong hệ thống bảo mật nhưng phải có retention, quyền truy cập và quy tắc loại bỏ sensitive fields.
+Do not expose `failure.toString()` or full exception contexts where external users can read them. Stack traces and contexts are helpful in secure internal systems, provided retention, access control, and sensitive-field stripping rules exist.
 
-### 11.1. Exception type không thay root-cause analysis
+### 11.1. Exception Type Does Not Replace Root-Cause Analysis
 
-`TimeoutException` chỉ là triệu chứng. Một query có thể timeout vì Index backlog, thiếu Query capacity, large sort, network latency hoặc client timeout budget quá thấp. Cần so với Query Service/Index Service metrics và query plan.
+`TimeoutException` is just a symptom. A query can time out due to Index backlog, insufficient Query capacity, a large sort, network latency, or too tight a client timeout budget. Correlate with Query Service/Index Service metrics and query plans.
 
-## 12. Ping và diagnostics: hai câu hỏi khác nhau
+## 12. Ping and Diagnostics: Two Different Questions
 
-SDK Java 3.x có các entry points thuận tiện từ `Cluster`:
+The Java SDK 3.x exposes convenient entry points on `Cluster`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -348,20 +348,20 @@ public final class CouchbaseDiagnosticSampler {
         var ping = cluster.ping();
         var snapshot = cluster.diagnostics();
 
-        // Phân tích report theo service/endpoint bằng API đúng version.
-        // Chỉ phát hành metric/status đã loại thông tin nhạy cảm.
-        // Không đưa raw report vào HTTP response công khai.
+        // Analyze reports per service/endpoint using the exact version's API.
+        // Publish only sanitized metrics/statuses.
+        // Do not put raw reports in public HTTP responses.
     }
 }
 ~~~
 
-**Ping:** thực hiện phép thử reachability/response tới những loại dịch vụ và endpoints được SDK hỗ trợ trong phạm vi call/options.
+**Ping:** performs reachability/responsiveness checks against service types and endpoints supported by the SDK within the call/options scope.
 
-**Diagnostics:** chụp trạng thái các endpoints/connection mà SDK đang biết; hữu ích để kiểm tra client view nhưng không nhất thiết tạo một query KV/SQL++ mới tới toàn bộ services.
+**Diagnostics:** captures the state of endpoints/connections currently known to the SDK; useful for inspecting the client's view, though it does not necessarily issue fresh KV/SQL++ queries to every service.
 
-### 12.1. Kết quả cần xem theo từng service/endpoint
+### 12.1. Inspect Results Per Service/Endpoint
 
-Đừng chỉ đọc một boolean `allHealthy`, nếu API không thật sự hứa điều đó. Một report có thể biểu hiện:
+Do not just read an `allHealthy` boolean if the API does not actually promise that. A report may show:
 
 ~~~text
 KV endpoint A        responsive
@@ -371,19 +371,19 @@ QUERY endpoint D     unavailable
 SEARCH endpoint E    not observed / not configured
 ~~~
 
-Đây là **sơ đồ minh họa**, không phải JSON output/enum cố định của SDK. `not observed` khác `DOWN`: dịch vụ có thể không được client dùng hoặc không nằm trong scope của phép thử.
+This is an **illustrative diagram**, not a fixed SDK JSON output or enum. `not observed` differs from `DOWN`: the service may be unused by the client or outside the check's scope.
 
-### 12.2. Ping response không chứng minh Index readiness
+### 12.2. Ping Response Does Not Prove Index Readiness
 
-Một Query endpoint có thể ping tốt nhưng named GSI `ix_orders_customer_created` chưa online. Kiểm tra Index qua metadata/management/query plan và query thật. `SELECT RAW 1` cũng không đi qua GSI của Orders.
+A Query endpoint may ping fine while named GSI `ix_orders_customer_created` is not online. Check Indexes via metadata/management/query plans and real queries. `SELECT RAW 1` does not touch Orders' GSI either.
 
-### 12.3. Diagnostics là ảnh chụp, không phải dự báo
+### 12.3. Diagnostics Is a Snapshot, Not a Forecast
 
-Endpoint healthy lúc chụp không loại trừ lỗi mới ngay sau đó. Một endpoint chưa có request trước đó có thể có trạng thái chưa đủ thông tin; không diễn giải thiếu quan sát thành outage chắc chắn.
+An endpoint healthy at snapshot time does not rule out a failure immediately afterward. An endpoint with no prior requests may have an inconclusive state; do not interpret lack of observations as a confirmed outage.
 
-## 13. Endpoint kết nối: seed, bootstrap, discovery và đường mạng
+## 13. Connection Endpoints: Seeds, Bootstrap, Discovery, and Network Paths
 
-Một connection string minh họa:
+An illustrative connection string:
 
 ~~~yaml
 spring:
@@ -396,64 +396,64 @@ spring:
       bucket-name: shop
 ~~~
 
-`couchbase://` thường diễn tả kết nối không TLS theo cấu hình, còn `couchbases://` định hướng kết nối TLS; cần thiết lập trust/certificates đúng môi trường. Dùng secret manager/environment injection cho credentials, không commit vào repository.
+`couchbase://` generally indicates a non-TLS connection by configuration, whereas `couchbases://` indicates TLS; configure environment trust/certificates properly. Use a secret manager/environment injection for credentials—never commit them to a repository.
 
-**Luồng khái niệm:**
+**Conceptual flow:**
 
 ~~~mermaid
 flowchart TD
-    A["Connection string seeds / DNS"] --> B["TCP và TLS handshake nếu bật"]
+    A["Connection string seeds / DNS"] --> B["TCP and TLS handshake if enabled"]
     B --> C["Cluster bootstrap/config discovery"]
-    C --> D["SDK biết topology và service endpoints"]
-    D --> E["KV request tới Data node"]
-    D --> F["SQL++ request tới Query node"]
-    D --> G["Search/Analytics request khi được dùng"]
+    C --> D["SDK learns topology and service endpoints"]
+    D --> E["KV requests to Data nodes"]
+    D --> F["SQL++ requests to Query nodes"]
+    D --> G["Search/Analytics requests when used"]
 ~~~
 
-Một seed host có thể chỉ là **điểm bắt đầu**; SDK cần reach tới những node/service endpoints quảng bá trong cluster config. Đường mạng tới seed thành công không tự chứng minh ứng dụng có thể kết nối tới mọi endpoint sau discovery.
+A seed host may be only the **starting point**; the SDK must reach the node/service endpoints advertised in the cluster config. A successful network path to a seed does not automatically prove the app can reach every discovered endpoint.
 
-## 14. DNS, TLS, NAT và alternate addresses
+## 14. DNS, TLS, NAT, and Alternate Addresses
 
-Khi app chạy trên Kubernetes, VM, VPN hoặc cloud private network, các vấn đề phổ biến:
+When running on Kubernetes, VMs, VPNs, or private cloud networks, common issues include:
 
-- DNS tên seed không phân giải hoặc trả địa chỉ không thể route.
-- DNS/SRV record và service discovery không phù hợp topology.
-- Firewall/NetworkPolicy chỉ mở một cổng bootstrap nhưng chặn KV/Query endpoints.
-- Cluster quảng bá **địa chỉ nội bộ** mà ứng dụng ngoài mạng không route tới.
-- NAT/load balancer cần cơ chế **alternate addresses/external network configuration** phù hợp.
-- TLS server certificate chưa được trust hoặc hostname không khớp SAN.
-- Credential hợp lệ nhưng user thiếu quyền trên đúng collection.
+- Seed DNS fails to resolve or resolves to unroutable addresses.
+- DNS/SRV records and service discovery do not match the topology.
+- Firewalls/NetworkPolicies open only a bootstrap port while blocking KV/Query endpoints.
+- The cluster advertises **internal addresses** that apps outside the network cannot route to.
+- NAT/load balancers require proper **alternate addresses/external network configuration**.
+- TLS server certificates are untrusted or hostnames fail SAN verification.
+- Credentials are valid, but the user lacks permissions on the right collection.
 
-### 14.1. Cẩn thận với ví dụ port
+### 14.1. Be Careful with Port Examples
 
-Các service Couchbase có cổng mặc định khác nhau cho TLS/non-TLS và có thể thay đổi theo deployment. Không dùng một danh sách port copy từ môi trường khác làm sự thật tuyệt đối. Hãy lấy **đúng endpoint/port quảng bá, phiên bản Server và network policy** trong cluster mục tiêu.
+Couchbase services use different default ports for TLS vs. non-TLS and can vary by deployment. Do not treat a port list copied from another environment as absolute truth. Retrieve **the actual advertised endpoints/ports, Server version, and network policy** in your target cluster.
 
-### 14.2. Network path khác nhau giữa các pod
+### 14.2. Network Paths Can Differ Across Pods
 
-Một pod ở node A có thể route được KV endpoints, pod ở node B không; hoặc proxy/service mesh chỉ áp với một namespace. So sánh cùng request/connection diagnostics giữa pods, tránh kết luận cluster lỗi toàn cục từ một pod.
+A pod on node A may reach KV endpoints while a pod on node B cannot; or a proxy/service mesh may apply only to one namespace. Compare request/connection diagnostics across pods rather than concluding a cluster-wide outage from a single pod.
 
-### 14.3. TLS error khác authentication error
+### 14.3. TLS Errors Differ from Authentication Errors
 
-TLS handshake/trust failure xảy ra trước hoặc trong thiết lập kênh bảo mật. Authentication failure liên quan thông tin đăng nhập/cơ chế xác thực. Authorization failure xảy ra khi identity đã được nhận nhưng **không đủ quyền** cho operation. Ba loại lỗi dẫn tới ba hướng xử lý khác nhau.
+TLS handshake/trust failures happen before or during secure channel setup. Authentication failures involve login credentials/mechanisms. Authorization failures happen when identity is accepted yet **lacks permissions** for the operation. These three error classes lead to three different fixes.
 
-## 15. Những phép kiểm tra kết nối tối thiểu, có giới hạn
+## 15. Minimal, Bounded Connectivity Checks
 
-| Phép thử | Kiểm tra được | Giới hạn |
+| Check | What It Verifies | Limitation |
 | --- | --- | --- |
-| DNS lookup seed | Phân giải tên | Không xác nhận TCP/TLS hoặc SDK config |
-| TCP connect tới endpoint | Network reachability ở lớp kết nối | Không chứng minh authentication/operation |
-| TLS handshake phù hợp | Trust/hostname/certificate path | Không chứng minh RBAC/query |
-| SDK ping KV | Một số Data endpoints phản hồi | Không chứng minh đúng collection |
-| SDK `Collection.exists` | Một KV operation trên collection | Không chứng minh Query/index hoặc quyền write |
-| SQL++ `SELECT RAW 1` | Query Engine đáp ứng | Không xác minh named GSI |
-| SQL++ read-only theo field | Đường Query/Index cụ thể có thể chạy | Không chứng minh mutation mới đã được index |
-| Search read-only query | Search path/index liên quan | Không thay GSI/Analytics checks |
+| Seed DNS lookup | Name resolution | Does not confirm TCP/TLS or SDK config |
+| TCP connect to endpoint | Network reachability at transport layer | Does not prove auth or operations |
+| Proper TLS handshake | Trust/hostname/certificate path | Does not prove RBAC/query |
+| SDK KV ping | Some Data endpoints respond | Does not prove right collection |
+| SDK `Collection.exists` | A KV operation on the collection | Does not prove Query/index or write permissions |
+| SQL++ `SELECT RAW 1` | Query Engine responds | Does not verify named GSIs |
+| Read-only field SQL++ | Specific Query/Index path executes | Does not prove recent mutations are indexed |
+| Read-only Search query | Relevant Search path/index | Does not replace GSI/Analytics checks |
 
-Dùng phép thử ít tốn tài nguyên nhất mà vẫn trả lời câu hỏi đang điều tra. Trên production, ưu tiên **read-only, bounded timeout, không tự tạo dữ liệu**, và không dùng health check để thực hiện DDL.
+Use the cheapest check that still answers the question under investigation. In production, prefer **read-only, timeout-bounded checks that create no data**, and never run DDL in health checks.
 
-## 16. Ví dụ KV diagnostic bằng Java SDK
+## 16. Example KV Diagnostic with the Java SDK
 
-Một phép thử `exists` với sentinel key không cần tồn tại:
+An `exists` check with a sentinel key that does not need to exist:
 
 ~~~java
 import java.time.Duration;
@@ -472,7 +472,7 @@ public class OrdersKvProbe {
     }
 
     public void checkConnectivity() {
-        // Một response exists=false vẫn chứng minh KV operation chạy.
+        // An exists=false response still proves the KV operation succeeded.
         orders.exists(
                 "__readiness_orders_probe__",
                 ExistsOptions.existsOptions()
@@ -481,17 +481,17 @@ public class OrdersKvProbe {
 }
 ~~~
 
-**Ưu điểm:** Đi đúng collection; không write/delete fixture, không cần index; có timeout.
+**Advantages:** Targets the exact collection; avoids writing/deleting fixtures; needs no index; bounded by timeout.
 
-**Giới hạn:** Không chứng minh `insert/replace` quyền ghi, CAS, durability, transaction hoặc SQL++ query availability. Một KV operation thành công ở thời điểm T không bảo đảm T+1 không có outage.
+**Limitations:** Does not prove `insert/replace` write permissions, CAS, durability, transactions, or SQL++ query availability. One successful KV operation at time T does not guarantee T+1 is outage-free.
 
-### 16.1. Đừng lấy `exists() == false` làm DOWN
+### 16.1. Do Not Treat `exists() == false` as DOWN
 
-Khi sentinel không có trong database, một response false là **thành công về connectivity**. Nếu muốn khẳng định dữ liệu sentinel luôn tồn tại, đó là functional check riêng phải có fixture quản lý.
+When the sentinel is absent from the database, a `false` response is a **connectivity success**. If you want to assert a sentinel always exists, that is a separate functional check with managed fixtures.
 
-## 17. Ví dụ Query Engine và Index path: hai phép thử tách biệt
+## 17. Example Query Engine and Index Path: Two Separate Checks
 
-**Query Engine check**, không cần GSI:
+**Query Engine check**, no GSI required:
 
 ~~~java
 import java.time.Duration;
@@ -515,7 +515,7 @@ public class QueryEngineProbe {
 }
 ~~~
 
-**Query/Index path check**, dùng keyspace và GSI phù hợp:
+**Query/Index path check**, using the right keyspace and GSI:
 
 ~~~sql
 SELECT RAW META(o).id
@@ -524,17 +524,17 @@ WHERE o.customerId = $customerId
 LIMIT 1;
 ~~~
 
-Có thể chạy với `QueryOptions.scanConsistency(QueryScanConsistency.NOT_BOUNDED)` để kiểm tra khả năng **thực thi query theo field** mà không yêu cầu index đợi mốc request. Phải xác minh `EXPLAIN` để biết index nào thực sự được chọn.
+This can run with `QueryOptions.scanConsistency(QueryScanConsistency.NOT_BOUNDED)` to verify the ability to **execute the field-based query** without forcing the index to wait for the request watermark. Verify with `EXPLAIN` which index is actually chosen.
 
-Nếu Query Engine check thành công nhưng query theo `customerId` thất bại, hướng điều tra là index online/plan, Query RBAC trên keyspace, Data fetch path hoặc logic query, không mặc định do DNS/bootstrap.
+If the Query Engine check passes while the `customerId` query fails, investigate online index/plan, Query RBAC on the keyspace, Data fetch path, or query logic—do not assume DNS/bootstrap failure.
 
-### 17.1. Đừng dùng REQUEST_PLUS cho mọi health query
+### 17.1. Do Not Use `REQUEST_PLUS` for Every Health Query
 
-`REQUEST_PLUS` có thể chờ Index Service bắt kịp mutation. Nó hữu ích cho yêu cầu freshness/read-after-write, nhưng một health probe chạy nhiều lần có thể tăng latency và readiness flapping khi GSI backlog. Đưa freshness validation sang integration/synthetic tests có kiểm soát khi phù hợp.
+`REQUEST_PLUS` can wait for the Index Service to catch up with mutations. It is useful for freshness/read-after-write requirements, but a frequently polled health probe can raise latency and cause readiness flapping during GSI backlogs. Move freshness validation into controlled integration/synthetic tests when appropriate.
 
-## 18. Spring Boot Actuator: health check không phải toàn bộ diagnostics
+## 18. Spring Boot Actuator: Health Checks Are Not All Diagnostics
 
-Spring Boot Actuator thường cung cấp:
+Spring Boot Actuator typically provides:
 
 ~~~text
 GET /actuator/health
@@ -542,7 +542,7 @@ GET /actuator/health/liveness
 GET /actuator/health/readiness
 ~~~
 
-Ví dụ bật probe và giới hạn chi tiết:
+Example enabling probes and limiting details:
 
 ~~~yaml
 management:
@@ -557,19 +557,19 @@ management:
         include: health,info
 ~~~
 
-**Phân biệt:**
+**Distinguish:**
 
-- **Liveness:** JVM/process còn hoạt động; không nên kéo DOWN khi Couchbase outage tạm thời.
-- **Readiness:** instance có nên nhận traffic mới theo business contract.
-- **Couchbase auto health contributor:** phụ thuộc Spring Boot version/classpath, phải xác minh phạm vi của contributor `couchbase` nếu có.
-- **Custom indicator:** dùng khi cần kiểm tra chính xác Orders KV collection hoặc capability đặc biệt.
-- **Admin diagnostics:** có thể cần ping/diagnostics, nhưng không được tự động phơi toàn bộ SDK report cho người dùng công khai.
+- **Liveness:** JVM/process still running; should not go DOWN on a temporary Couchbase outage.
+- **Readiness:** whether the instance should receive new traffic per the business contract.
+- **Couchbase auto health contributor:** depends on Spring Boot version/classpath; verify the scope of the `couchbase` contributor if present.
+- **Custom indicator:** use when you need to check the exact Orders KV collection or a specific capability.
+- **Admin diagnostics:** may use ping/diagnostics, but must never expose full SDK reports to public users automatically.
 
-Nếu Couchbase lỗi chung khiến mọi pod cùng NotReady, Kubernetes Service có thể mất hết endpoints. Đây là quyết định routing phải được cân nhắc, không phải thuốc chữa Database.
+If a shared Couchbase failure marks every pod NotReady, the Kubernetes Service may lose all endpoints. That is a routing decision to weigh carefully, not a cure for the database.
 
-## 19. Custom HealthIndicator kiểm tra đúng Orders KV collection
+## 19. Custom HealthIndicator Checking the Right Orders KV Collection
 
-Khi KV là dependency bắt buộc của hầu hết Orders API, có thể viết `HealthIndicator` ngắn, read-only, có timeout.
+When KV is a mandatory dependency for most of the Orders API, you can write a short, read-only, timeout-bounded `HealthIndicator`.
 
 ~~~java
 import java.time.Duration;
@@ -603,7 +603,7 @@ public class OrdersKvHealthIndicator implements HealthIndicator {
                     .withDetail("check", "orders-kv")
                     .build();
         } catch (RuntimeException failure) {
-            // Loại lỗi và timing chỉ ghi trong logs bảo mật.
+            // Error category and timing belong in secure internal logs only.
             return Health.down()
                     .withDetail("check", "orders-kv")
                     .build();
@@ -612,9 +612,9 @@ public class OrdersKvHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-`exists(false)` vẫn là **KV operation thành công**: key sentinel không cần tồn tại. Đây không phải test quyền write, query SQL++, transaction, CAS hoặc durability.
+`exists(false)` is still a **successful KV operation**: the sentinel key need not exist. This is not a test of write permissions, SQL++ queries, transactions, CAS, or durability.
 
-Đưa custom indicator vào readiness **nếu** policy yêu cầu KV:
+Include the custom indicator in readiness **if** policy requires KV:
 
 ~~~yaml
 management:
@@ -627,13 +627,13 @@ management:
           include: readinessState,ordersKv
 ~~~
 
-Contributor ID phải được đăng ký đúng. Không đưa query nặng, create/delete document hoặc `REQUEST_PLUS` vào liveness. Nếu cả một Query Service chỉ phục vụ chức năng phụ gặp lỗi, có thể xuất health group/cảnh báo riêng thay vì hạ toàn bộ Orders pod.
+The contributor ID must be registered properly. Do not put heavy queries, document create/delete, or `REQUEST_PLUS` in liveness. If a Query Service serving only secondary features fails, expose a separate health group/alert rather than taking down all Orders pods.
 
-## 20. Cách đọc một incident bằng app log và SDK diagnostics
+## 20. Reading an Incident with App Logs and SDK Diagnostics
 
-Giả sử 10:05 sáng người dùng báo lịch sử đơn timeout, còn chi tiết đơn vẫn hoạt động.
+Suppose at 10:05 AM users report order history timeouts while order details still work.
 
-### 20.1. Application log, định dạng minh họa
+### 20.1. Application Log, Illustrative Format
 
 ~~~text
 10:05:01 requestId=req-581 route=/customers/{id}/orders
@@ -645,9 +645,9 @@ Giả sử 10:05 sáng người dùng báo lịch sử đơn timeout, còn chi t
         elapsedMs=18 outcome=success
 ~~~
 
-Các trường là logging convention tự thiết kế, **không phải log tự động SDK**.
+These fields follow a custom logging convention, **not automatic SDK logs**.
 
-### 20.2. SDK diagnostics snapshot minh họa
+### 20.2. Illustrative SDK Diagnostics Snapshot
 
 ~~~text
 sampleAt=10:05:03
@@ -657,19 +657,19 @@ QUERY endpoint C   degraded / unavailable
 QUERY endpoint D   responsive
 ~~~
 
-Đây là sơ đồ trạng thái, không phải enum hoặc JSON SDK cố định. Một endpoint Query lỗi không chứng minh tất cả Query nodes đều lỗi.
+This is a state diagram, not a fixed SDK enum or JSON format. One failing Query endpoint does not prove all Query nodes are failing.
 
-### 20.3. Đối chiếu metrics và query plan
+### 20.3. Correlating Metrics and Query Plans
 
-Kiểm tra SQL++ p95/p99, timeout rate, Query Service load, Index Service mutation backlog, named index state và `EXPLAIN`. Nếu KV vẫn ổn mà Query path xấu, ưu tiên điều tra Query/Index, không chạy restart toàn bộ pod trước khi biết nguyên nhân.
+Check SQL++ p95/p99, timeout rates, Query Service load, Index Service mutation backlog, named index state, and `EXPLAIN`. If KV is healthy while the Query path is degraded, investigate Query/Index first—do not restart all pods before identifying the cause.
 
-### 20.4. Khi không có SDK log mới
+### 20.4. When There Are No Recent SDK Logs
 
-Cache hit có thể trả dữ liệu cũ mà không chạm Couchbase. Nếu HTTP response sai nhưng không thấy KV/SQL++ span, kiểm tra Spring Cache/Redis/HTTP cache/frontend state và **instrumentation có được bật hay không** trước khi suy rằng Query Service không chạy.
+A cache hit can return stale data without touching Couchbase. If HTTP responses are wrong yet no KV/SQL++ spans appear, check Spring Cache/Redis/HTTP caches/frontend state and **whether instrumentation is enabled** before concluding the Query Service did not run.
 
-## 21. Distributed tracing: nối request tới đúng SDK operation
+## 21. Distributed Tracing: Linking Requests to the Right SDK Operation
 
-Một request xuyên qua nhiều lớp:
+A request traverses multiple layers:
 
 ~~~mermaid
 sequenceDiagram
@@ -683,90 +683,90 @@ sequenceDiagram
     S->>R: findByCustomerId
     R->>C: SQL++ query
     C->>Q: request
-    Q-->>C: rows hoặc timeout
+    Q-->>C: rows or timeout
     C-->>R: result/error
     R-->>S: entities/error
     S-->>H: HTTP response
 ~~~
 
-Các thuộc tính hữu ích cho tracing:
+Useful tracing attributes:
 
-- `traceId`, `spanId`, route template và service/operation name.
-- `db.system`/dependency type theo conventions mà dự án sử dụng.
-- `keyspace` đã chuẩn hóa, không chứa dữ liệu cá nhân.
-- `duration` và error category.
-- Query template name/shape, không log raw parameters.
-- SDK retry/timeout information nếu instrumentation thực sự cung cấp.
+- `traceId`, `spanId`, route template, and service/operation name.
+- `db.system`/dependency type per your project's conventions.
+- Normalized `keyspace`, containing no personal data.
+- `duration` and error category.
+- Query template name/shape, without logging raw parameters.
+- SDK retry/timeout information if instrumentation actually provides it.
 
-**Không mặc định** Spring Data, SDK và OpenTelemetry/Micrometer tự truyền toàn bộ context trong mọi phiên bản. Phải kiểm thử một request end-to-end. Thiếu span không chứng minh operation không xảy ra; có thể do tracing config.
+**Do not assume** Spring Data, the SDK, and OpenTelemetry/Micrometer automatically propagate full context across all versions. Test a request end-to-end. A missing span does not prove the operation never happened; it may be a tracing config gap.
 
-### 21.1. Tránh label có cardinality quá lớn
+### 21.1. Avoid High-Cardinality Labels
 
-Không gắn full document ID, customerId, UUID, raw SQL++ hoặc URL chứa ID vào metrics labels. Cardinality lớn tăng chi phí lưu trữ và rủi ro lộ thông tin. Dùng `service=kv`, `operation=get`, `outcome=timeout`, `route=/orders/{id}`.
+Do not put full document IDs, customerIds, UUIDs, raw SQL++, or ID-bearing URLs into metric labels. High cardinality explodes storage costs and risks data leaks. Use `service=kv`, `operation=get`, `outcome=timeout`, `route=/orders/{id}`.
 
-## 22. Metrics bổ sung log và ping/diagnostics
+## 22. Metrics Complement Logs and Ping/Diagnostics
 
-| Nhóm | Cần quan sát | Ý nghĩa |
+| Group | What to Observe | Meaning |
 | --- | --- | --- |
-| HTTP | 5xx rate, p50/p95/p99 theo route | Người dùng bị ảnh hưởng đến đâu |
-| KV | request latency, timeout, mutation rate | Data path khỏe/chậm |
-| Query | query count, latency, errors, scan/fetch/sort | Query Service và plan |
-| Index | index online state, mutation backlog, update pressure | GSI readiness/freshness |
-| SDK client | retry, endpoint reachability, timeout | Khả năng kết nối từ client |
-| Network | DNS/TLS errors, round-trip latency | Lỗi trước business operation |
-| JVM/pod | CPU/GC, threads, readiness flaps, restarts | App và probe overhead |
-| Search/Analytics | endpoint errors, index/dataset lag nếu dùng | Từng capability riêng |
+| HTTP | 5xx rate, p50/p95/p99 per route | How severely users are impacted |
+| KV | Request latency, timeouts, mutation rate | Whether Data path is healthy/slow |
+| Query | Query count, latency, errors, scan/fetch/sort | Query Service and query plans |
+| Index | Index online state, mutation backlog, update pressure | GSI readiness/freshness |
+| SDK client | Retries, endpoint reachability, timeouts | Connectivity from the client side |
+| Network | DNS/TLS errors, round-trip latency | Failures before business operations |
+| JVM/pod | CPU/GC, threads, readiness flaps, restarts | App and probe overhead |
+| Search/Analytics | Endpoint errors, index/dataset lag if used | Individual capabilities |
 
-Tên metric, đơn vị và API SDK instrument có thể thay đổi theo Server/SDK/observability stack version. Lấy từ môi trường thực tế, **không tự giả định tên metric là chuẩn**.
+Exact metric names, units, and SDK instrumentation APIs vary by Server/SDK/observability stack version. Verify them in your real environment—**do not assume metric names are universal**.
 
-### 22.1. Tail latency quan trọng hơn trung bình khi có backlog
+### 22.1. Tail Latency Matters More Than Averages During Backlogs
 
-Một query `REQUEST_PLUS` có thể chờ index khi mutation backlog tăng. Average vẫn thấp nếu đa số request nhanh, nhưng p99 và timeout xấu. Báo cáo số request thành công, timeout và p95/p99 cùng lúc; đừng loại timeout khỏi biểu đồ rồi tuyên bố SLO đạt.
+A `REQUEST_PLUS` query may wait on indexes when mutation backlogs grow. Averages look fine if most requests are fast, while p99 and timeouts degrade sharply. Report successful counts, timeouts, and p95/p99 together; never drop timeouts from charts and claim SLOs are met.
 
-### 22.2. Availability khác freshness
+### 22.2. Availability Differs from Freshness
 
-Một named index online chưa chắc đã bắt kịp mutation. SDK `ping` responsive không nói GSI/Search/Analytics đã cập nhật dữ liệu. Độ mới có SLO và phép thử riêng, không được suy từ health `UP`.
+An online named index has not necessarily caught up to recent mutations. A responsive SDK `ping` does not mean GSI/Search/Analytics have updated data. Freshness has its own SLOs and tests and must not be inferred from `UP` health.
 
-## 23. Timeout budget và retry khi kết nối không ổn định
+## 23. Timeout Budgets and Retries on Unstable Connections
 
-Một ngân sách minh họa:
+An illustrative budget:
 
 ~~~text
 HTTP deadline                2.0s
-  Controller/validation      một phần
+  Controller/validation      a portion
   SQL++ SDK timeout          1.2s
-  Serialization/network      phần còn lại
+  Serialization/network      the remainder
 ~~~
 
-Các con số chỉ để minh họa; phải chọn từ SLO thực.
+These numbers are illustrative only; derive them from real SLOs.
 
-Điều cần kiểm tra trong logs:
+Things to inspect in logs:
 
-1. HTTP timeout xảy ra trước hay sau SDK timeout?
-2. SDK đã retry bao nhiêu lần, vì lỗi nào?
-3. Có nhiều query/publisher tồn tại dù client đã hủy request?
-4. Query có chờ Index Service do `REQUEST_PLUS` hay chậm ở scan/fetch/sort?
-5. Network lỗi từ một pod hay toàn bộ cluster?
-6. Timeout đã bị application catch rồi trả success/empty list sai nghĩa chưa?
+1. Did the HTTP timeout fire before or after the SDK timeout?
+2. How many times did the SDK retry, and for which error?
+3. Do queries/publishers remain running after the client cancels the request?
+4. Is the query waiting on Index Service due to `REQUEST_PLUS`, or slow during scan/fetch/sort?
+5. Are network errors coming from one pod or the entire cluster?
+6. Has the application caught a timeout and wrongly returned success or an empty list?
 
-### 23.1. Write timeout có thể ambiguous
+### 23.1. Write Timeouts Can Be Ambiguous
 
-Lệnh `insert`/`replace`/`upsert` timeout không chứng minh server chưa xử lý mutation. Nếu retry với UUID mới có thể tạo đơn trùng. Dùng ID/idempotency key ổn định, xác minh kết quả ở nguồn khi phù hợp và có chính sách xử lý trạng thái chưa xác định.
+An `insert`/`replace`/`upsert` timeout does not prove the server did not process the mutation. Retrying with a new UUID can create duplicate orders. Use stable IDs/idempotency keys, verify outcomes at the authoritative source when appropriate, and define a policy for ambiguous states.
 
-### 23.2. Retry storm
+### 23.2. Retry Storms
 
-Một Query Service đang nghẽn có thể bị retry liên tục từ nhiều pods khiến tình hình xấu hơn. Giới hạn retry/concurrency, backoff và budget tổng; không tăng mọi timeout hoặc bật retry vô hạn để che lỗi cấu hình/permission.
+A congested Query Service hit by continuous retries across many pods gets worse rapidly. Bound retries/concurrency, use backoff and total budgets; do not raise every timeout or enable infinite retries to mask configuration/permission errors.
 
-## 24. Diagnostics endpoint cho operator: không mở công khai
+## 24. Operator Diagnostics Endpoint: Never Open to the Public
 
-Có thể phân tầng kiểm tra như sau:
+Checks can be tiered as follows:
 
-- **Actuator health:** lightweight trạng thái phục vụ routing.
-- **SDK ping/diagnostics:** thu thập trạng thái endpoints có kiểm soát khi điều tra.
-- **Synthetic monitor:** thử Query/Index/Search path định kỳ với tần suất giới hạn.
-- **Business API:** không cho người dùng ngoài kích hoạt debug SDK hoặc raw diagnostics tùy ý.
+- **Actuator health:** lightweight status for routing.
+- **SDK ping/diagnostics:** controlled endpoint state collection during investigations.
+- **Synthetic monitors:** periodic Query/Index/Search path checks at bounded frequency.
+- **Business APIs:** never let external users trigger SDK debug mode or raw diagnostics arbitrarily.
 
-Một schema output **tự thiết kế** đã lược bỏ host/secret:
+A **custom-designed** output schema stripping hosts/secrets:
 
 ~~~json
 {
@@ -778,19 +778,19 @@ Một schema output **tự thiết kế** đã lược bỏ host/secret:
 }
 ~~~
 
-`DEGRADED` ở đây cần do hệ thống vận hành định nghĩa theo số endpoint, thời gian phản hồi và khả năng phục vụ; **không phải field mặc định trong `cluster.diagnostics()`**.
+Here `DEGRADED` must be defined by operations based on endpoint counts, response times, and serving capacity; **it is not a built-in default field in `cluster.diagnostics()`**.
 
-Nếu triển khai admin endpoint, cần RBAC/network isolation, audit, rate limiting, retention và allowlist fields. Không trả raw `pingReport.toString()`, exception context hoặc connection string có credential tới browser không được cấp quyền.
+If an admin endpoint is implemented, enforce RBAC/network isolation, auditing, rate limiting, retention, and field allowlists. Never return raw `pingReport.toString()`, exception contexts, or credential-bearing connection strings to unauthorized browsers.
 
-### 24.1. Không tạo mutation trong health handler
+### 24.1. Do Not Mutate Data Inside Health Handlers
 
-Một probe `insert → query → delete` có thể tạo GSI updates, Eventing side effects, dữ liệu rác khi timeout và áp lực hệ thống. Chuyển nó sang smoke/integration test cô lập nếu cần kiểm tra write path.
+An `insert → query → delete` probe triggers GSI updates, Eventing side effects, garbage data on timeouts, and system pressure. Move write-path checks into isolated smoke/integration tests.
 
-## 25. Chẩn đoán trên Windows, Linux và Kubernetes
+## 25. Diagnosing on Windows, Linux, and Kubernetes
 
-Các lệnh sau giúp xác minh **một tầng** của kết nối. Chúng chỉ là ví dụ chạy từ đúng máy/pod/network namespace; không phải chứng minh Couchbase sẵn sàng hoàn toàn.
+The following commands verify **one layer** of connectivity. They are examples run from the relevant machine/pod/network namespace; they do not prove Couchbase is completely ready.
 
-### 25.1. DNS seed
+### 25.1. Seed DNS
 
 ~~~powershell
 Resolve-DnsName couchbase.example.internal
@@ -801,9 +801,9 @@ getent hosts couchbase.example.internal
 nslookup couchbase.example.internal
 ~~~
 
-DNS resolve được chưa chứng minh TCP/TLS và SDK discovery đến mọi node thành công.
+Successful DNS resolution does not prove TCP/TLS and SDK discovery to every node succeed.
 
-### 25.2. TCP endpoint
+### 25.2. TCP Endpoint
 
 ~~~powershell
 Test-NetConnection -ComputerName couchbase.example.internal -Port 11207
@@ -813,82 +813,82 @@ Test-NetConnection -ComputerName couchbase.example.internal -Port 11207
 nc -vz couchbase.example.internal 11207
 ~~~
 
-`11207` chỉ minh họa một cổng KV TLS thường gặp; **phải xác minh ports/endpoints thực tế của cluster và TLS mode đang dùng**. Một seed TCP reachable chưa chứng minh discovered Data/Query endpoints đều reachable.
+`11207` only illustrates a common KV TLS port; **verify the actual cluster ports/endpoints and TLS mode in use**. Reaching a seed over TCP does not prove discovered Data/Query endpoints are reachable.
 
-### 25.3. Pod logs
+### 25.3. Pod Logs
 
 ~~~bash
 kubectl logs deployment/orders-api --since=15m
 ~~~
 
-Trong cluster thật cần chọn đúng namespace/container và RBAC. Distroless images có thể không có shell hoặc `nc`; dùng debug container/pod được ủy quyền. Không export logs chứa secret sang kênh chia sẻ công khai.
+In real clusters, specify the right namespace/container and have RBAC. Distroless images may lack a shell or `nc`; use an authorized debug container/pod. Never export logs containing secrets to public channels.
 
-### 25.4. So sánh pod A và B
+### 25.4. Comparing Pod A and Pod B
 
-Nếu chỉ một pod lỗi, đối chiếu image version, secret, DNS resolution, trust store, network policy, service mesh, SDK endpoint snapshots và resource pressure. Không tự kết luận cluster chết vì một pod gặp timeout.
+If only one pod fails, compare image versions, secrets, DNS resolution, trust stores, network policies, service mesh rules, SDK endpoint snapshots, and resource pressure. Never conclude the cluster is dead because one pod timed out.
 
-## 26. Reactive WebFlux: log phải bám theo tín hiệu I/O thực
+## 26. Reactive WebFlux: Logs Must Follow Actual I/O Signals
 
-Trong WebFlux, một request có thể chạy qua nhiều thread/scheduler. Một `ThreadLocal MDC` đặt ở controller không mặc định tự đi cùng mọi signal của Reactor pipeline nếu context propagation chưa được thiết lập.
+In WebFlux, a request can hop across threads/schedulers. A `ThreadLocal MDC` set in the controller does not automatically follow every Reactor pipeline signal unless context propagation is configured.
 
-**Nguyên tắc:**
+**Principles:**
 
-1. Dùng trace/`Reactor Context` và cơ chế context propagation tương thích Spring Boot–Reactor–Micrometer version.
-2. Kiểm chứng request ID ở Controller, Repository/Template và operation SDK thực tế.
-3. Đo duration tới khi Publisher kết thúc bằng success/error, không tính ngay lúc tạo `Mono`.
-4. Không `subscribe()` rồi log “save thành công” trước khi có ACK.
-5. Không dùng blocking SDK operation trên event loop chỉ để gọi `ping` hoặc `get`.
-6. Giữ timeout, cancellation và retry có giới hạn trong reactive chain.
+1. Use traces/`Reactor Context` and context propagation compatible with your Spring Boot–Reactor–Micrometer versions.
+2. Verify request IDs in the Controller, Repository/Template, and actual SDK operations.
+3. Measure duration until the Publisher finishes with success or error, not right when creating the `Mono`.
+4. Never call `subscribe()` and log “save succeeded” before receiving an ACK.
+5. Never run blocking SDK operations on the event loop just to call `ping` or `get`.
+6. Keep timeouts, cancellation, and retries bounded in reactive chains.
 
-Phản ví dụ:
+Anti-patterns:
 
 ~~~java
-// Sai: blocking call chạy ngay trước khi Mono được tạo.
+// Wrong: blocking call runs right before the Mono is created.
 Mono.just(blockingRepository.findById(id));
 
-// Sai: chặn event loop.
+// Wrong: blocks the event loop.
 reactiveRepository.findById(id).block();
 
-// Sai: tự subscribe không quản lý completion/error.
+// Wrong: subscribes without managing completion/error.
 reactiveRepository.save(order).subscribe();
 log.info("Saved order");
 ~~~
 
-Một thiếu sót trong tracing có thể khiến SDK log và HTTP request log mất correlation, nhưng **không có span không chứng minh request DB không xảy ra**. Phải kiểm tra instrumentation.
+A tracing gap can break correlation between SDK logs and HTTP request logs, yet **a missing span does not prove the DB request did not happen**. Check instrumentation.
 
-### 26.1. Reactive không xóa độ trễ phía Couchbase
+### 26.1. Reactive Does Not Erase Couchbase-Side Latency
 
-Một query `REQUEST_PLUS` vẫn có thể chờ GSI bắt kịp. Reactive tránh chặn thread khi chờ I/O theo thiết kế, nhưng latency cuối-đầu và tải Query/Index Service vẫn tồn tại.
+A `REQUEST_PLUS` query can still wait for GSI to catch up. Reactive programming avoids blocking threads while waiting for I/O by design, yet end-to-end latency and Query/Index Service load remain.
 
-## 27. Kiểm thử chẩn đoán: phân biệt policy và kết nối thực
+## 27. Testing Diagnostics: Separate Policy from Real Connectivity
 
-Một bộ test nên có **unit/contract tests** và **integration tests**.
+A test suite should have **unit/contract tests** and **integration tests**.
 
-### 27.1. Unit test cho phân loại lỗi
+### 27.1. Unit Tests for Error Classification
 
-Fake gateway có thể mô phỏng:
+Fake gateways can simulate:
 
 ~~~text
 A: KV success, Query timeout
   -> log service=query, errorCategory=timeout
-  -> không báo Data Service DOWN
+  -> do not report Data Service DOWN
 
 B: KV exists returns false
-  -> operation success, không báo DOWN
+  -> operation success, do not report DOWN
 
 C: Query engine success, named index missing
   -> query-engine UP, orders-index-path FAILED
 
 D: Write outcome ambiguous
-  -> không retry tạo Order với UUID mới
+  -> do not retry Order creation with a new UUID
 
 E: Cache hit
-  -> không có new SDK call; kiểm tra cache riêng
+  -> no new SDK call; test cache separately
 ~~~
 
-Mock chỉ chứng minh **logic phân loại, logging và health policy** của application, không chứng minh server Couchbase thật đang khỏe.
+Mocks only prove the application's **classification, logging, and health policy**, not that a real Couchbase server is healthy.
 
-### 27.2. Spring Boot integration test KV path
+### 27.2. Spring Boot Integration Test for the KV Path
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -917,15 +917,15 @@ class OrdersConnectivityIT {
 
         assertNotNull(result);
 
-        // Không assert result.exists() == true:
-        // sentinel key không nhất thiết tồn tại.
+        // Do not assert result.exists() == true:
+        // the sentinel key does not need to exist.
     }
 }
 ~~~
 
-**Yêu cầu fixture:** Test cluster riêng với bucket/scope/collection và user quyền KV phù hợp; không dùng production. Nếu cần bảo đảm key không có, dùng UUID ngẫu nhiên. Không bắt buộc sửa document mỗi lần test.
+**Fixture requirements:** A dedicated test cluster with the bucket/scope/collection and a user with appropriate KV permissions; never use production. If you need to guarantee key absence, use a random UUID. Tests do not have to mutate a document every run.
 
-### 27.3. Integration test Query Engine và GSI path
+### 27.3. Integration Test for Query Engine and GSI Path
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -965,199 +965,199 @@ class QueryConnectivityIT {
 }
 ~~~
 
-Query đầu kiểm tra engine; query sau kiểm tra collection/index path. Nếu query thứ hai trả zero rows vẫn có thể thành công. **Phải chuẩn bị GSI online** và quyền SELECT; nếu SDK raw query khác generated Spring Data query về type discriminator thì không tự kết luận đây là lỗi endpoint.
+The first query tests the engine; the second tests the collection/index path. Zero rows returned from the second query can still pass. **Prepare the online GSI** and SELECT permissions beforehand; if the raw SDK query differs from generated Spring Data queries due to type discriminators, do not automatically assume an endpoint error.
 
-### 27.4. Tránh test flaky về độ mới
+### 27.4. Avoid Flaky Freshness Tests
 
-Không assert một query `NOT_BOUNDED` sau insert **phải** stale. Index có thể bắt kịp trước lúc query. Nếu kiểm chứng read-after-write qua GSI, dùng `REQUEST_PLUS` hoặc `MutationState/consistentWith` với fixture/conditions phù hợp; đó là bài kiểm tra freshness, **khác** connectivity.
+Do not assert that a `NOT_BOUNDED` query right after an insert **must** be stale. The index may catch up before the query runs. When testing read-after-write via GSI, use `REQUEST_PLUS` or `MutationState/consistentWith` with proper fixtures/conditions; that is a freshness test, **distinct** from connectivity.
 
-## 28. Ma trận triệu chứng và nguyên nhân có thể
+## 28. Matrix of Symptoms and Possible Causes
 
-| Quan sát | Những giả thuyết cần kiểm tra |
+| Observation | Hypotheses to Verify |
 | --- | --- |
-| App startup tốt, request đầu timeout | Lazy I/O/bootstrap, DNS, SDK topology, network |
-| DNS seed fail | Resolver/config/NetworkPolicy |
-| TCP seed OK, KV operation fail | Discovered endpoints, TLS, auth, Data service, keyspace |
-| TLS handshake fail | CA trust, hostname/SAN, certificate rotation |
-| Authentication fail | Secret/credential/identity |
-| Authorization fail | RBAC bucket/scope/collection, Query role |
-| KV `findById` OK, SQL++ fail | Query/Index path, missing index, query timeout |
-| `SELECT RAW 1` OK, list query fail | GSI, WHERE/type mapping, index plan, Query RBAC |
-| Query latency tăng sau giờ cao điểm | Index lag, sort/fetch, CPU, network, concurrency |
-| Một pod lỗi, pod khác OK | Node routing, trust store, DNS, secret, config |
-| SDK ping OK, browser vẫn thấy dữ liệu cũ | Cache stale, index freshness, frontend state |
-| Write timeout, client retry tạo trùng | Ambiguous mutation và thiếu idempotency |
-| Liveness DOWN khi Couchbase lỗi | Health policy gắn dependency vào process liveness |
-| Actuator health UP nhưng SQL++ lỗi | Health check không kiểm tra đúng Query/Index capability |
+| App starts fine, first request times out | Lazy I/O/bootstrap, DNS, SDK topology, networking |
+| Seed DNS fails | Resolver/config/NetworkPolicy |
+| TCP to seed OK, KV operation fails | Discovered endpoints, TLS, auth, Data service, keyspace |
+| TLS handshake fails | CA trust, hostname/SAN, certificate rotation |
+| Authentication fails | Secret/credentials/identity |
+| Authorization fails | Bucket/scope/collection RBAC, Query role |
+| KV `findById` OK, SQL++ fails | Query/Index path, missing index, query timeout |
+| `SELECT RAW 1` OK, list query fails | GSI, WHERE/type mapping, index plan, Query RBAC |
+| Query latency climbs after peak hours | Index lag, sort/fetch, CPU, network, concurrency |
+| One pod fails, others OK | Node routing, trust store, DNS, secrets, config |
+| SDK ping OK, browser still shows stale data | Stale cache, index freshness, frontend state |
+| Write timeout, client retry creates duplicates | Ambiguous mutation and lack of idempotency |
+| Liveness DOWN when Couchbase fails | Health policy couples dependency to process liveness |
+| Actuator health UP yet SQL++ fails | Health check does not cover the Query/Index capability |
 
-**Không dùng bảng này thay root-cause analysis.** Mỗi dòng là giả thuyết; xác minh bằng operation read-only đúng phạm vi, logs, query plan và metrics liên quan.
+**Do not use this table as a substitute for root-cause analysis.** Each row is a hypothesis; verify with scoped read-only operations, logs, query plans, and relevant metrics.
 
-## 29. Runbook điều tra “Couchbase connection failed”
+## 29. Runbook for Investigating “Couchbase connection failed”
 
 ~~~mermaid
 flowchart TD
-    A["HTTP API lỗi khi dùng Couchbase"] --> B{"Operation: KV hay SQL++?"}
-    B --> K["KV: đúng collection và Data endpoints"]
+    A["HTTP API fails using Couchbase"] --> B{"Operation: KV or SQL++?"}
+    B --> K["KV: right collection and Data endpoints"]
     B --> Q["Query: engine + named GSI"]
     K --> C["DNS / TCP / TLS / auth / RBAC"]
-    Q --> D["SELECT RAW 1, query thực, EXPLAIN"]
-    C --> E["SDK ping/diagnostics theo endpoint"]
+    Q --> D["SELECT RAW 1, real query, EXPLAIN"]
+    C --> E["SDK ping/diagnostics per endpoint"]
     D --> E
     E --> F["Client & server metrics, latency, backlog"]
-    F --> G["Sửa đúng nguyên nhân, đo recovery"]
+    F --> G["Fix root cause, measure recovery"]
 ~~~
 
-**Các bước on-call:**
+**On-call steps:**
 
-1. Xác định ảnh hưởng: route, tỉ lệ lỗi, thời gian bắt đầu, số pod, region/tenant nào liên quan.
-2. Lấy correlation IDs và operation type từ application logs.
-3. Phân loại timeout, authentication, authorization, missing index, network hoặc application bug.
-4. Xem SDK logs và ping/diagnostics **theo từng service/endpoint**, không coi một health boolean là đủ.
-5. Nếu bootstrap lỗi, kiểm tra seed, DNS/SRV, TLS trust, advertised/alternate addresses và các ports thực.
-6. Nếu KV lỗi, thử read-only KV trên đúng bucket/scope/collection.
-7. Nếu SQL++ lỗi, tách `SELECT RAW 1` với query cần GSI; kiểm tra `EXPLAIN`/index online.
-8. Nếu latency cao, xem Query Service p95/p99, Index backlog, retry concurrency và SDK/HTTP timeout budgets.
-9. Nếu browser hiện dữ liệu cũ, kiểm tra cache, mapping và scan consistency; không quy hết cho network.
-10. Nếu chỉ một pod lỗi, so image, credentials, endpoint reports và network từ đúng pod đó.
-11. Với write timeout, không retry mù nếu có nguy cơ ambiguous; dùng idempotency key.
-12. Đưa ra hành động khôi phục đúng nguyên nhân: sửa config/RBAC/network, tối ưu index hoặc capacity, rollback thay đổi nếu cần.
-13. Sau phục hồi, đo lại error rate/p95/p99, readiness transitions và user impact.
-14. Tắt DEBUG/TRACE, lưu kết quả điều tra an toàn, cập nhật alerts và runbook.
+1. Determine impact: routes, error rates, start time, affected pods, regions/tenants.
+2. Pull correlation IDs and operation types from application logs.
+3. Classify timeout, authentication, authorization, missing index, network, or application bug.
+4. Inspect SDK logs and ping/diagnostics **per service/endpoint**, never treating a single health boolean as enough.
+5. If bootstrap fails, inspect seeds, DNS/SRV, TLS trust, advertised/alternate addresses, and actual ports.
+6. If KV fails, run a read-only KV operation on the exact bucket/scope/collection.
+7. If SQL++ fails, separate `SELECT RAW 1` from GSI-dependent queries; check `EXPLAIN`/index online status.
+8. If latency is high, inspect Query Service p95/p99, Index backlog, retry concurrency, and SDK/HTTP timeout budgets.
+9. If the browser shows stale data, check caches, mapping, and scan consistency; do not blame everything on the network.
+10. If only one pod fails, compare images, credentials, endpoint reports, and networking from that exact pod.
+11. For write timeouts, do not retry blindly if ambiguous; use idempotency keys.
+12. Remediate the root cause: fix config/RBAC/network, tune indexes or capacity, or roll back changes if needed.
+13. Post-recovery, re-measure error rate/p95/p99, readiness transitions, and user impact.
+14. Turn off DEBUG/TRACE, store investigation notes safely, and update alerts and runbooks.
 
-Tránh restart đồng loạt khi shared dependency đang lỗi, vì bootstrap/connection storm có thể làm tình hình tệ hơn.
+Avoid mass restarts during a shared dependency outage, since bootstrap/connection storms can make matters worse.
 
-## 30. Bảo mật SDK logs và diagnostics
+## 30. Securing SDK Logs and Diagnostics
 
-Những thông tin cần xem là nhạy cảm hoặc có thể hỗ trợ tấn công:
+Information that must be treated as sensitive or useful to attackers:
 
-- Password, bearer token, connection string chứa secret.
-- Username/identity, client certificates, trust material.
-- Customer ID, email, địa chỉ, thông tin thanh toán, document body.
-- Query text có literal dữ liệu hoặc parameters chứa PII.
-- Private IP, hostname, topology, service/port mapping.
-- Raw exception/stacktrace xuất trong public API response.
+- Passwords, bearer tokens, connection strings containing secrets.
+- Usernames/identities, client certificates, trust material.
+- Customer IDs, emails, addresses, payment details, document bodies.
+- Query text containing literal data or parameters carrying PII.
+- Private IPs, hostnames, topology, service/port mappings.
+- Raw exceptions/stack traces exposed in public API responses.
 
-**Chính sách tối thiểu:**
+**Minimum policy:**
 
-1. Dùng query template names, service names, timing, error category.
-2. Không log raw document body hoặc SQL++ parameter values.
-3. Redact raw SDK context trước khi chia sẻ.
-4. Chỉ operator được bật DEBUG/TRACE và xem diagnostics sâu.
-5. Có retention và access controls cho logging backend.
-6. Dùng sampling khi traffic lớn, không in mỗi ping report.
-7. Tách log nội bộ với thông điệp HTTP cho người dùng; response chỉ cần mã lỗi an toàn và correlation ID.
-8. Không lưu secret trong file cấu hình hoặc bài kiểm thử.
+1. Log query template names, service names, timing, and error categories.
+2. Never log raw document bodies or SQL++ parameter values.
+3. Redact raw SDK contexts before sharing.
+4. Only allow operators to enable DEBUG/TRACE and view deep diagnostics.
+5. Enforce retention and access controls on the logging backend.
+6. Use sampling at high traffic; do not print every ping report.
+7. Separate internal logs from HTTP messages returned to users; responses only need a safe error code and correlation ID.
+8. Never store secrets in config files or tests.
 
-### 30.1. Dùng logs để kết luận vừa đủ
+### 30.1. Draw Proportionate Conclusions from Logs
 
-Một error log từ Query endpoint không chứng minh Data Service down; một successful KV ping không chứng minh Search/Analytics/Eventing khỏe. Trạng thái phải được diễn đạt theo **đúng capability mà phép thử đã thực hiện**.
+An error log from a Query endpoint does not prove Data Service is down; a successful KV ping does not prove Search/Analytics/Eventing are healthy. Express status strictly in terms of **the exact capability the check exercised**.
 
-## 31. Các sai lầm vận hành cần tránh
+## 31. Operational Mistakes to Avoid
 
-1. Thấy Spring Boot started rồi kết luận mọi Couchbase services connected.
-2. Coi một seed TCP reachable nghĩa mọi discovered endpoints reachable.
-3. Gộp lẫn TLS handshake, authentication và authorization failures.
-4. Coi SDK ping là business query test.
-5. Coi diagnostics snapshot là bảo đảm request tiếp theo thành công.
-6. Coi `SELECT RAW 1` là GSI/index readiness test.
-7. Dùng query timeout đồng nghĩa zero rows.
-8. Coi timeout ghi chắc chắn chưa ghi và retry với ID mới.
-9. Bật DEBUG/TRACE toàn cluster vô thời hạn.
-10. In password/query parameters/document body vào logs.
-11. Dùng documentId/customerId làm high-cardinality metrics labels.
-12. Tạo Cluster mới mỗi health probe.
-13. Gắn Query Service vào liveness khiến restart storm.
-14. Chạy query REQUEST_PLUS nặng trong readiness quá thường xuyên.
-15. Cứ vài giây insert/delete sentinel để “test tất cả”.
-16. Không xem Query/Index metrics khi SQL++ p99 tăng.
-17. Không tách cache stale khỏi index lag.
-18. Coi non-blocking Publisher được tạo là I/O đã hoàn thành.
-19. Phớt lờ correlation ID giữa HTTP và SDK logs.
-20. Coi lỗi một pod là outage toàn cluster.
-21. Tin mock test là chứng cứ connection thật hoạt động.
-22. Không dọn debug level sau khi incident kết thúc.
+1. Seeing Spring Boot started and concluding all Couchbase services are connected.
+2. Treating one reachable seed TCP port as proof every discovered endpoint is reachable.
+3. Lumping TLS handshake, authentication, and authorization failures together.
+4. Treating SDK ping as a business query test.
+5. Treating a diagnostics snapshot as a guarantee the next request will succeed.
+6. Treating `SELECT RAW 1` as a GSI/index readiness test.
+7. Treating query timeouts as equivalent to zero rows.
+8. Assuming a write timeout definitely did not write and retrying with a new ID.
+9. Leaving DEBUG/TRACE enabled cluster-wide indefinitely.
+10. Printing passwords/query parameters/document bodies into logs.
+11. Using documentId/customerId as high-cardinality metric labels.
+12. Creating a new `Cluster` on every health probe.
+13. Binding Query Service into liveness and triggering restart storms.
+14. Running heavy `REQUEST_PLUS` queries too frequently inside readiness.
+15. Inserting/deleting a sentinel every few seconds to “test everything”.
+16. Ignoring Query/Index metrics when SQL++ p99 climbs.
+17. Failing to separate stale caches from index lag.
+18. Assuming a non-blocking Publisher being created means I/O has finished.
+19. Ignoring correlation IDs between HTTP and SDK logs.
+20. Treating a single pod's failure as a cluster-wide outage.
+21. Trusting mock tests as proof that real connections work.
+22. Forgetting to reset debug log levels after an incident closes.
 
-## 32. Bài tập tình huống và câu hỏi tự kiểm tra
+## 32. Case Exercises and Self-Check Questions
 
-### A. KV hoạt động, SQL++ timeout
+### A. KV Works, SQL++ Times Out
 
-`findById` thành công, `findByCustomerId` timeout.
+`findById` succeeds, `findByCustomerId` times out.
 
-**Gợi ý:** Xem Query endpoint, `SELECT RAW 1`, named index, `EXPLAIN`, Query latency, Index backlog và consistency mode. Chưa có chứng cứ Data/KV chết.
+**Hint:** Inspect Query endpoints, `SELECT RAW 1`, named indexes, `EXPLAIN`, Query latency, Index backlog, and consistency mode. There is no evidence Data/KV is dead.
 
-### B. TLS ở một pod thất bại
+### B. TLS Fails on One Pod
 
-Pod A chạy, pod B log TLS handshake failure.
+Pod A works, pod B logs a TLS handshake failure.
 
-**Gợi ý:** So trust store, certificate SAN/rotation, image, network proxy và DNS của B. Không thay CAS/index trước khi xử lý tầng kết nối.
+**Hint:** Compare B's trust store, certificate SAN/rotation, image, network proxy, and DNS. Do not touch CAS/indexes before fixing the transport layer.
 
-### C. SDK ping trả endpoints nhưng application vẫn lỗi
+### C. SDK Ping Returns Endpoints Yet the App Still Errors
 
-**Gợi ý:** Ping chỉ kiểm tra phạm vi endpoints được chọn. Thử operation thật trên đúng collection/query path, RBAC, timeout và service-specific metrics.
+**Hint:** Ping only checks the selected endpoint scope. Test a real operation on the exact collection/query path, RBAC, timeouts, and service-specific metrics.
 
-### D. Một query trả empty list
+### D. A Query Returns an Empty List
 
-**Gợi ý:** Có thể là query thành công. Kiểm tra `WHERE`/`LIMIT`/type discriminator; không coi empty result là Query Service down.
+**Hint:** That can be a successful query. Check `WHERE`/`LIMIT`/type discriminators; do not assume empty results mean the Query Service is down.
 
-### E. Log file quá lớn
+### E. Log Files Grow Too Large
 
-Bật SDK DEBUG cho hàng trăm pods làm log volume tăng vọt.
+Enabling SDK DEBUG across hundreds of pods causes log volume to explode.
 
-**Gợi ý:** Giới hạn category/pod/time, sampling và redaction; tắt sau incident, đo log ingestion overhead.
+**Hint:** Scope by category/pod/time, add sampling and redaction; turn it off after the incident and measure log ingestion overhead.
 
-### F. Write timeout tạo đơn trùng
+### F. Write Timeout Creates Duplicate Orders
 
-**Gợi ý:** Operation có thể ambiguous; dùng Order ID/idempotency key ổn định và verify outcome, không retry với UUID mới.
+**Hint:** The operation may be ambiguous; use a stable Order ID/idempotency key and verify the outcome rather than retrying with a new UUID.
 
-### G. Tất cả pods NotReady khi Index backlog tăng
+### G. All Pods Go NotReady When Index Backlog Grows
 
-**Gợi ý:** Readiness đang query `REQUEST_PLUS` quá đắt. Tách readiness lightweight khỏi freshness synthetic check; kiểm soát concurrency và theo dõi Index backlog.
+**Hint:** Readiness is running an expensive `REQUEST_PLUS` query. Separate lightweight readiness from synthetic freshness checks; bound concurrency and watch Index backlog.
 
-### H. SDK logs không có trace ID
+### H. SDK Logs Lack Trace IDs
 
-**Gợi ý:** Kiểm tra Micrometer/OpenTelemetry propagation và Reactor context trên đúng version; đừng chỉ đặt ThreadLocal MDC rồi mặc định nó xuyên qua mọi thread.
+**Hint:** Check Micrometer/OpenTelemetry propagation and Reactor context for your exact version; do not simply set ThreadLocal MDC and assume it crosses every thread.
 
-### I. Response HTTP chứa raw SDK exception
+### I. HTTP Responses Contain Raw SDK Exceptions
 
-**Gợi ý:** Trả mã lỗi + request ID an toàn; redacted context nằm trong hệ thống internal logs phân quyền.
+**Hint:** Return a safe error code + request ID; keep redacted context in access-controlled internal logs.
 
-### J. Data mới nhưng giao diện còn cũ
+### J. Data Is Fresh Yet the UI Still Shows Old Data
 
-**Gợi ý:** Phân biệt KV source, SQL++ GSI lag, Spring Cache/Redis, HTTP cache và frontend state. SDK ping không thể chẩn đoán toàn bộ.
+**Hint:** Distinguish KV source, SQL++ GSI lag, Spring Cache/Redis, HTTP caches, and frontend state. SDK ping cannot diagnose all of those.
 
-## 33. Checklist production: log SDK và endpoint diagnostics
+## 33. Production Checklist: SDK Logs and Endpoint Diagnostics
 
-- [ ] Mỗi operation KV/Query/Search có tên, outcome, duration và correlation ID?
-- [ ] Application logs phân biệt not found, timeout, RBAC và business error?
-- [ ] Timeout không bị chuyển thành empty result hoặc HTTP success giả?
-- [ ] Write ambiguous có idempotency và quy trình xác minh?
-- [ ] Spring Data/SDK logger levels được kiểm soát theo version?
-- [ ] DEBUG/TRACE chỉ bật có thời hạn, phạm vi nhỏ và có quy trình tắt?
-- [ ] Không log credential, PII, payment data hoặc raw query parameters?
-- [ ] Metrics labels tránh document ID/customer ID high cardinality?
-- [ ] Cluster/ClusterEnvironment được tái sử dụng theo application lifecycle?
-- [ ] `ping()` và `diagnostics()` được hiểu đúng phạm vi?
-- [ ] Không dùng ping để kết luận mọi Index/Search/Analytics đều sẵn sàng?
-- [ ] Có bằng chứng từ đúng pod/network namespace khi lỗi cục bộ?
-- [ ] Seed DNS, TCP/TLS, cluster topology, discovered endpoints được phân biệt?
-- [ ] RBAC kiểm tra đúng bucket/scope/collection và operation?
-- [ ] KV exists false không bị coi là DOWN?
-- [ ] `SELECT RAW 1` không bị hiểu nhầm là business GSI test?
-- [ ] Query index path có kiểm tra `EXPLAIN`/index state?
-- [ ] SDK/HTTP probe timeouts có ngân sách thống nhất và giới hạn retry?
-- [ ] Liveness không phụ thuộc Couchbase shared outage?
-- [ ] Readiness dependency phù hợp traffic contract, không query nặng mỗi probe?
-- [ ] Diagnostics endpoint có RBAC, audit, rate limit và redaction?
-- [ ] Tracing/MDC có kiểm thử propagation nếu dùng WebFlux?
-- [ ] Dashboard có p95/p99, errors, retry, Index backlog và HTTP impact?
-- [ ] Test suite có connectivity KV và Query riêng trên cluster test?
-- [ ] Có runbook theo operation/service/endpoint thay vì restart tất cả?
-- [ ] CAS, durability, TTL, transaction, data freshness và cache coherence được kiểm tra riêng?
+- [ ] Does every KV/Query/Search operation record name, outcome, duration, and correlation ID?
+- [ ] Do application logs distinguish not found, timeout, RBAC, and business errors?
+- [ ] Are timeouts prevented from silently turning into empty results or fake HTTP successes?
+- [ ] Do ambiguous writes have idempotency and a verification workflow?
+- [ ] Are Spring Data/SDK logger levels controlled for the exact version?
+- [ ] Are DEBUG/TRACE enabled only time-boxed, narrowly scoped, and with a turn-off process?
+- [ ] Are credentials, PII, payment data, and raw query parameters excluded from logs?
+- [ ] Do metric labels avoid high-cardinality document IDs/customer IDs?
+- [ ] Are `Cluster`/`ClusterEnvironment` reused across the application lifecycle?
+- [ ] Are `ping()` and `diagnostics()` understood with their exact scopes?
+- [ ] Is ping avoided as proof that all Index/Search/Analytics services are ready?
+- [ ] Is evidence gathered from the right pod/network namespace during local failures?
+- [ ] Are seed DNS, TCP/TLS, cluster topology, and discovered endpoints clearly distinguished?
+- [ ] Is RBAC verified for the exact bucket/scope/collection and operations?
+- [ ] Is KV `exists` returning `false` not treated as DOWN?
+- [ ] Is `SELECT RAW 1` not mistaken for a business GSI test?
+- [ ] Does the query index path verify `EXPLAIN`/index state?
+- [ ] Do SDK/HTTP probe timeouts share a coherent budget and bounded retries?
+- [ ] Is liveness independent of shared Couchbase outages?
+- [ ] Do readiness dependencies match the traffic contract without heavy queries per probe?
+- [ ] Do diagnostics endpoints enforce RBAC, auditing, rate limits, and redaction?
+- [ ] Is tracing/MDC context propagation tested if using WebFlux?
+- [ ] Do dashboards include p95/p99, errors, retries, Index backlog, and HTTP impact?
+- [ ] Does the test suite have separate KV and Query connectivity tests against a test cluster?
+- [ ] Are there per-operation/service/endpoint runbooks instead of restarting everything?
+- [ ] Are CAS, durability, TTL, transactions, data freshness, and cache coherence tested separately?
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Log SDK, thông tin chẩn đoán và endpoint kết nối là ba nguồn chứng cứ bổ trợ nhưng không thay thế nhau.** Application logs giải thích request/nghiệp vụ; SDK logs hỗ trợ điều tra bootstrap, transport, retry và timeout; `ping()`/`diagnostics()` cho thấy khả năng liên lạc và trạng thái endpoint theo phạm vi được kiểm tra; metrics/tracing và server dashboards xác định mức ảnh hưởng và điểm nghẽn.
+**SDK logs, diagnostics, and connection endpoints are three complementary sources of evidence—not substitutes for one another.** Application logs explain requests and business context; SDK logs help investigate bootstrap, transport, retries, and timeouts; `ping()`/`diagnostics()` reveal reachability and endpoint states within the probed scope; and metrics/tracing plus server dashboards quantify impact and bottlenecks.
 
-Trong **Spring Data Couchbase**, hãy chẩn đoán theo thứ tự **request → operation KV/SQL++ → seed/discovered endpoints → DNS/TLS/auth/RBAC → query/index plan → timeout/latency và data freshness**, đồng thời tách riêng cache và lỗi nghiệp vụ. Giữ logs có cấu trúc, correlation ID, redaction, timeout có ngân sách và retry an toàn; không biến health probe thành nguồn mutation hoặc restart storm.
+In **Spring Data Couchbase**, diagnose in order: **request → KV/SQL++ operation → seed/discovered endpoints → DNS/TLS/auth/RBAC → query/index plan → timeout/latency and data freshness**, while isolating caching and business logic errors. Keep logs structured with correlation IDs, redaction, budgeted timeouts, and safe retries; never turn health probes into mutation sources or restart storms.
 
-Hệ thống dễ vận hành không phải hệ thống ghi nhiều log nhất, mà là hệ thống mà **mỗi log, diagnostic và probe trả lời đúng một câu hỏi, an toàn và có thể kiểm chứng**.
+An operable system is not the one that writes the most logs, but the one where **every log, diagnostic, and probe answers one clear question safely and verifiably**.

@@ -1,27 +1,27 @@
-# Đổi tên bảng, schema và tên bảng thuộc tính liên quan
+# Renaming Tables, Schemas, and Related Attribute Tables
 
-Spring Session JDBC lưu một phiên vào các bảng quan hệ. Với `JdbcIndexedSessionRepository`, cấu trúc mặc định thường gồm bảng `SPRING_SESSION` chứa metadata của phiên và bảng `SPRING_SESSION_ATTRIBUTES` chứa các thuộc tính được serialize. Khi ứng dụng cần đặt tên theo quy ước nội bộ, dùng schema riêng hoặc chia sẻ một database giữa nhiều ứng dụng, cần tùy chỉnh tên bảng và DDL đồng bộ với cấu hình repository.
+Spring Session JDBC stores a session in relational tables. With `JdbcIndexedSessionRepository`, the default structure typically consists of the `SPRING_SESSION` table containing session metadata and the `SPRING_SESSION_ATTRIBUTES` table containing serialized attributes. When an application needs to follow internal naming conventions, use a separate schema, or share a database across multiple applications, you must customize the table names and DDL in sync with the repository configuration.
 
-Điểm cần phân biệt là tên bảng gốc, tên bảng thuộc tính đi kèm và schema/database namespace. Thuộc tính `spring.session.jdbc.table-name` điều khiển tên bảng phiên mà repository sử dụng; bảng thuộc tính thường được suy ra bằng cách thêm hậu tố `_ATTRIBUTES`. Thuộc tính `spring.session.jdbc.schema` lại chỉ vị trí script DDL dùng để khởi tạo schema của Spring Session, không phải tên schema namespace trong database. Nếu nhầm hai ý nghĩa này, ứng dụng có thể khởi động được nhưng truy vấn vào bảng sai hoặc gặp lỗi không tìm thấy bảng.
+A key distinction is between the base table name, the accompanying attributes table name, and the database schema/namespace. The property `spring.session.jdbc.table-name` controls the session table name used by the repository; the attributes table is typically derived by appending the `_ATTRIBUTES` suffix. The property `spring.session.jdbc.schema`, on the other hand, points to the location of the DDL script used to initialize the Spring Session schema, not the schema namespace name in the database. Confusing these two meanings can allow the application to start but query the wrong table or fail with a table-not-found error.
 
-## 1. Hai bảng mặc định và quan hệ giữa chúng
+## 1. The Two Default Tables and Their Relationship
 
-`JdbcIndexedSessionRepository` lưu metadata và attributes tách biệt:
+`JdbcIndexedSessionRepository` stores metadata and attributes separately:
 
-| Bảng mặc định | Vai trò | Dữ liệu điển hình |
+| Default Table | Role | Typical Data |
 | --- | --- | --- |
-| `SPRING_SESSION` | Một hàng cho mỗi phiên | `PRIMARY_ID`, `SESSION_ID`, thời điểm tạo/truy cập, timeout, thời điểm hết hạn và principal name |
-| `SPRING_SESSION_ATTRIBUTES` | Một hàng cho mỗi thuộc tính của phiên | `SESSION_PRIMARY_ID`, `ATTRIBUTE_NAME`, dữ liệu đã serialize trong `ATTRIBUTE_BYTES` |
+| `SPRING_SESSION` | One row per session | `PRIMARY_ID`, `SESSION_ID`, creation/access timestamps, timeout, expiry time, and principal name |
+| `SPRING_SESSION_ATTRIBUTES` | One row per session attribute | `SESSION_PRIMARY_ID`, `ATTRIBUTE_NAME`, serialized data in `ATTRIBUTE_BYTES` |
 
-`PRIMARY_ID` là khóa nội bộ của bản ghi phiên. `SESSION_ID` là định danh phiên được trao đổi với client. Bảng attributes tham chiếu tới bản ghi session bằng `SESSION_PRIMARY_ID`, thường thông qua khóa ngoại tới `SPRING_SESSION.PRIMARY_ID`. Vì một phiên có thể có nhiều attributes, quan hệ giữa hai bảng là một-nhiều.
+`PRIMARY_ID` is the internal key of the session record. `SESSION_ID` is the session identifier exchanged with the client. The attributes table references the session record via `SESSION_PRIMARY_ID`, typically through a foreign key to `SPRING_SESSION.PRIMARY_ID`. Because one session can have multiple attributes, the relationship between the two tables is one-to-many.
 
-Các cột và kiểu dữ liệu cụ thể phụ thuộc script schema của database và phiên bản Spring Session. Ví dụ, PostgreSQL thường dùng `BYTEA` cho dữ liệu thuộc tính; một hệ quản trị khác có thể dùng `BLOB` hoặc kiểu nhị phân tương ứng. Không sao chép nguyên kiểu dữ liệu của PostgreSQL sang Oracle, SQL Server hoặc MySQL mà không đối chiếu schema script dành cho nền tảng đó.
+Exact columns and data types depend on the database schema script and Spring Session version. For example, PostgreSQL typically uses `BYTEA` for attribute data; another database engine may use `BLOB` or an equivalent binary type. Do not copy PostgreSQL data types verbatim to Oracle, SQL Server, or MySQL without checking the schema script for that platform.
 
-Khi đổi tên bảng phiên, bảng attributes liên quan cũng phải đổi theo quy ước mà repository đang sử dụng. Ví dụ, nếu tên bảng gốc là `APP_SESSION`, repository thường truy cập bảng thuộc tính `APP_SESSION_ATTRIBUTES`. Chỉ đổi tên bảng metadata trong database mà không tạo bảng attributes tương ứng sẽ khiến thao tác lưu hoặc đọc session attributes thất bại.
+When renaming the session table, the related attributes table must also be renamed according to the convention used by the repository. For example, if the base table name is `APP_SESSION`, the repository typically accesses the `APP_SESSION_ATTRIBUTES` attributes table. Renaming only the metadata table in the database without creating the corresponding attributes table will cause saving or reading session attributes to fail.
 
-## 2. Đổi tên bảng bằng Spring Boot
+## 2. Renaming the Table with Spring Boot
 
-Với Spring Boot, cấu hình tên bảng thường nằm ở `spring.session.jdbc.table-name`. Ví dụ:
+With Spring Boot, the table name configuration typically resides at `spring.session.jdbc.table-name`. Example:
 
 ```yaml
 spring:
@@ -31,9 +31,9 @@ spring:
       initialize-schema: never
 ```
 
-Trong ví dụ này, repository dùng `APP_SESSION` làm bảng metadata và tên bảng thuộc tính liên quan theo quy ước `APP_SESSION_ATTRIBUTES`. `initialize-schema: never` phù hợp khi schema đã được tạo và quản lý bằng migration của dự án. Khi mới thử nghiệm trên môi trường local hoặc database nhúng, có thể dùng tùy chọn khởi tạo schema phù hợp, nhưng không nên để ứng dụng production tự thay đổi DDL ngoài quy trình quản lý database.
+In this example, the repository uses `APP_SESSION` as the metadata table and the related attributes table following the `APP_SESSION_ATTRIBUTES` convention. `initialize-schema: never` is appropriate when the schema is already created and managed by project migrations. When experimenting locally or with an embedded database, you can use an appropriate schema initialization option, but production applications should not modify DDL on their own outside the database management process.
 
-Nếu dùng cấu hình Java thay vì auto-configuration, `@EnableJdbcHttpSession` có thuộc tính `tableName` trong các phiên bản hỗ trợ:
+If using Java configuration instead of auto-configuration, `@EnableJdbcHttpSession` has a `tableName` attribute in supported versions:
 
 ```java
 @Configuration
@@ -42,13 +42,13 @@ class JdbcSessionConfiguration {
 }
 ```
 
-Chỉ chọn một cách cấu hình repository nhất quán. Nếu Spring Boot đã auto-configure JDBC Session, không khai báo thêm một cấu hình `@EnableJdbcHttpSession` chỉ để đổi tên bảng mà chưa kiểm tra tác động tới auto-configuration. Hai cấu hình cùng tạo repository/filter có thể gây bean conflict hoặc làm ứng dụng dùng repository khác với dự kiến.
+Choose only one consistent way to configure the repository. If Spring Boot already auto-configures JDBC Session, do not declare an additional `@EnableJdbcHttpSession` configuration just to rename the table without checking its impact on auto-configuration. Two configurations creating a repository/filter can cause bean conflicts or cause the application to use a different repository than intended.
 
-Tên bảng là cấu hình tĩnh do ứng dụng kiểm soát. Không lấy tên bảng trực tiếp từ request, header hoặc tham số người dùng. Repository đưa tên này vào câu SQL; chỉ dùng identifier đã được xác định trong cấu hình và phù hợp quy tắc đặt tên của database.
+The table name is static configuration controlled by the application. Do not take the table name directly from a request, header, or user parameter. The repository inserts this name into SQL statements; only use an identifier defined in configuration that complies with database naming rules.
 
-## 3. Đổi tên bảng thuộc tính liên quan
+## 3. Renaming the Related Attributes Table
 
-Trong cấu hình chuẩn của `JdbcIndexedSessionRepository`, tên bảng attributes được xây dựng từ tên bảng session với hậu tố `_ATTRIBUTES`. Vì vậy, khi đổi:
+In the standard configuration of `JdbcIndexedSessionRepository`, the attributes table name is constructed from the session table name with the `_ATTRIBUTES` suffix. Therefore, when changing:
 
 ```yaml
 spring:
@@ -57,23 +57,23 @@ spring:
       table-name: PORTAL_SESSION
 ```
 
-schema cần có cả:
+the schema must contain both:
 
 - `PORTAL_SESSION`
 - `PORTAL_SESSION_ATTRIBUTES`
 
-Không có một property tiêu chuẩn độc lập trong cấu hình Boot thông thường để đặt tùy ý tên bảng attributes thành một tên hoàn toàn khác, chẳng hạn `PORTAL_SESSION_DATA`, trong khi bảng metadata là `PORTAL_SESSION`. Nếu cần quy ước tên độc lập, hãy kiểm tra API của phiên bản đang dùng. Có thể cần repository tùy chỉnh hoặc implementation mở rộng, đồng thời phải điều chỉnh các câu SQL, mapping và DDL cho nhất quán. Không đổi tên bảng attributes thủ công rồi hy vọng repository tự phát hiện.
+There is no independent standard property in regular Boot configuration to arbitrarily set the attributes table name to an unrelated name, such as `PORTAL_SESSION_DATA`, while the metadata table is `PORTAL_SESSION`. If an independent naming convention is required, check the API of the version in use. A custom repository or extended implementation may be needed, and SQL statements, mappings, and DDL must be adjusted consistently. Do not manually rename the attributes table and expect the repository to auto-detect it.
 
-Hậu tố `_ATTRIBUTES` là một phần của quy ước triển khai. Hãy chọn tên bảng gốc sao cho tên được ghép không vượt giới hạn identifier của database và không đụng tên bảng đã có. Ví dụ `APP_SESSION` tạo tên `APP_SESSION_ATTRIBUTES`, thường dễ quản lý hơn tên quá dài hoặc có dấu cách.
+The `_ATTRIBUTES` suffix is part of the implementation convention. Choose a base table name so that the combined name does not exceed the database's identifier length limit and does not collide with an existing table. For example, `APP_SESSION` produces `APP_SESSION_ATTRIBUTES`, which is usually easier to manage than overly long names or names containing spaces.
 
-## 4. Schema namespace khác với schema initialization script
+## 4. Schema Namespace vs. Schema Initialization Script
 
-Từ “schema” có hai ý nghĩa thường gặp trong cấu hình JDBC:
+The word "schema" has two common meanings in JDBC configuration:
 
-1. **Database schema/namespace:** vùng chứa các bảng trong database, ví dụ `portal_data.APP_SESSION` trong PostgreSQL hoặc `APPDATA.APP_SESSION` trong Oracle.
-2. **Schema SQL script:** file DDL tạo bảng và index, ví dụ file `schema-postgresql.sql` mà Spring Session chạy khi khởi tạo.
+1. **Database schema/namespace:** the container holding tables in the database, such as `portal_data.APP_SESSION` in PostgreSQL or `APPDATA.APP_SESSION` in Oracle.
+2. **Schema SQL script:** the DDL file that creates tables and indexes, such as `schema-postgresql.sql` executed by Spring Session on initialization.
 
-Property `spring.session.jdbc.schema` dùng để chỉ resource chứa script DDL cho Spring Session. Nó không tự chuyển các bảng vào namespace `portal_data` và cũng không đặt `search_path` của PostgreSQL. Ví dụ:
+The property `spring.session.jdbc.schema` specifies the resource containing the DDL script for Spring Session. It does not automatically move tables into the `portal_data` namespace and does not set PostgreSQL's `search_path`. Example:
 
 ```yaml
 spring:
@@ -83,13 +83,13 @@ spring:
       initialize-schema: always
 ```
 
-Ở đây `classpath:db/session-schema.sql` là vị trí file SQL trong ứng dụng. Script đó phải chứa câu lệnh tạo đúng các bảng và index trong namespace mong muốn. `initialize-schema: always` yêu cầu cơ chế khởi tạo chạy script theo cấu hình; lựa chọn này chủ yếu hữu ích trong môi trường kiểm thử hoặc môi trường được kiểm soát. Trong production, nên dùng migration tool và để Spring Session không tự chạy DDL.
+Here `classpath:db/session-schema.sql` is the location of the SQL file in the application. That script must contain statements creating the exact tables and indexes in the desired namespace. `initialize-schema: always` instructs the initialization mechanism to run the configured script; this option is mainly useful in test or controlled environments. In production, use a migration tool and prevent Spring Session from executing DDL itself.
 
-## 5. Đặt bảng vào schema riêng của database
+## 5. Placing Tables in a Separate Database Schema
 
-Cách đặt schema namespace phụ thuộc hệ quản trị và cấu hình `DataSource`. Một phương án thường dễ vận hành là cấu hình schema mặc định cho user/database connection, sau đó dùng `table-name` làm tên bảng không kèm namespace.
+How you set the schema namespace depends on the database system and `DataSource` configuration. An approach that is often easy to operate is configuring the default schema for the database user/connection, then using `table-name` as an unqualified table name.
 
-Ví dụ PostgreSQL có schema `portal_data`. Có thể cấu hình user database hoặc JDBC connection để dùng schema mặc định đó, rồi tạo `APP_SESSION` và `APP_SESSION_ATTRIBUTES` trong `portal_data`. Với PostgreSQL JDBC driver, tham số `currentSchema` trong JDBC URL có thể được dùng để thiết lập schema search path cho connection:
+For example, suppose PostgreSQL has a `portal_data` schema. You can configure the database user or JDBC connection to use that default schema, then create `APP_SESSION` and `APP_SESSION_ATTRIBUTES` in `portal_data`. With the PostgreSQL JDBC driver, the `currentSchema` parameter in the JDBC URL can be used to set the schema search path for the connection:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://db.internal:5432/portal?currentSchema=portal_data
@@ -100,15 +100,15 @@ spring.session.jdbc.table-name=APP_SESSION
 spring.session.jdbc.initialize-schema=never
 ```
 
-Đây là ví dụ theo PostgreSQL. Với SQL Server, Oracle, MySQL hoặc database khác, cách chọn schema mặc định và cách định danh bảng có thể khác. Một số hệ quản trị coi schema gần như user namespace; một số khác phân biệt database, catalog và schema. Hãy dùng cơ chế được JDBC driver/database hỗ trợ.
+This is a PostgreSQL-specific example. For SQL Server, Oracle, MySQL, or other databases, how the default schema is selected and how tables are qualified may differ. Some database systems treat a schema similarly to a user namespace; others distinguish between database, catalog, and schema. Use the mechanism supported by your JDBC driver/database.
 
-Nếu phiên bản Spring Session và database cho phép tên bảng có namespace, có thể cấu hình tên đầy đủ như `portal_data.APP_SESSION`; repository thường suy ra tên bảng thuộc tính từ cùng tên gốc. Tuy nhiên, cần xác minh cách implementation ghép hậu tố và cách database xử lý identifier. Đặc biệt, tên có dấu quote hoặc identifier phân biệt hoa/thường có thể làm câu SQL được tạo không hợp lệ nếu repository nối chuỗi tên bảng. Cấu hình schema mặc định của connection thường ít rủi ro hơn so với identifier có quoting phức tạp.
+If the Spring Session version and database allow schema-qualified table names, you can configure a qualified name such as `portal_data.APP_SESSION`; the repository typically derives the attributes table name from the same base name. However, verify how the implementation appends the suffix and how the database handles identifiers. In particular, quoted names or case-sensitive identifiers can produce invalid generated SQL if the repository concatenates the table name string. Configuring the connection's default schema is usually less risky than complex quoted identifiers.
 
-Không nhầm database/catalog với schema namespace. Nếu database có nhiều lớp định danh, hãy kiểm tra chính xác câu SQL cuối cùng đang trỏ tới đâu và quyền của user trên cả hai bảng.
+Do not confuse database/catalog with schema namespace. If the database has multiple identifier layers, verify precisely where the final SQL points and what permissions the user has on both tables.
 
-## 6. DDL tùy chỉnh phải khớp với tên repository
+## 6. Custom DDL Must Match the Repository Name
 
-Khi dùng tên bảng tùy chỉnh, script DDL phải tạo bảng metadata, bảng attributes, khóa chính, khóa ngoại và index mà repository cần. Ví dụ dưới đây minh họa cấu trúc PostgreSQL rút gọn cho tên `APP_SESSION`; cần đối chiếu script chính thức của đúng phiên bản Spring Session và điều chỉnh kiểu dữ liệu theo database thực tế:
+When using a custom table name, the DDL script must create the metadata table, attributes table, primary keys, foreign keys, and indexes required by the repository. The example below illustrates a condensed PostgreSQL structure for the name `APP_SESSION`; compare against the official script of your exact Spring Session version and adjust data types for the actual database:
 
 ```sql
 CREATE TABLE portal_data.APP_SESSION (
@@ -144,45 +144,45 @@ CREATE TABLE portal_data.APP_SESSION_ATTRIBUTES (
 );
 ```
 
-Đây là mẫu minh họa, không phải script dùng chung cho mọi database. Schema chính thức có thể thay đổi theo phiên bản, nền tảng, độ dài cột và cách tạo index. Hãy lấy schema script tương ứng với phiên bản Spring Session và dialect, sau đó chỉnh tên bảng/schema có kiểm soát. Không bỏ cột hoặc index chỉ vì ứng dụng hiện tại chưa dùng một chức năng; repository có thể cần chúng cho truy vấn tìm session, dọn phiên hết hạn hoặc principal lookup.
+This is an illustrative sample, not a universal script for all databases. The official schema can vary by version, platform, column lengths, and index creation syntax. Obtain the schema script matching your Spring Session version and dialect, then adjust table/schema names carefully. Do not omit columns or indexes simply because the application does not currently use a feature; the repository may need them for session lookup queries, expired session cleanup, or principal lookup.
 
-Các thành phần cần đồng bộ:
+Components that must stay synchronized:
 
-- Tên bảng metadata phải khớp `table-name`.
-- Tên bảng attributes phải khớp quy ước hậu tố hoặc repository tùy chỉnh.
-- Khóa ngoại phải tham chiếu đúng bảng metadata và cột `PRIMARY_ID`.
-- Index trên session ID cần bảo đảm tra cứu ID đúng và hiệu quả.
-- Index trên expiry time hỗ trợ tác vụ dọn phiên hết hạn.
-- Index trên principal name hỗ trợ các truy vấn theo principal nếu repository sử dụng.
-- Kiểu nhị phân của `ATTRIBUTE_BYTES` phải tương thích database và serializer.
+- The metadata table name must match `table-name`.
+- The attributes table name must match the suffix convention or custom repository.
+- The foreign key must reference the correct metadata table and `PRIMARY_ID` column.
+- The index on session ID must ensure accurate and efficient ID lookup.
+- The index on expiry time supports the expired session cleanup task.
+- The index on principal name supports principal-based queries if used by the repository.
+- The binary type of `ATTRIBUTE_BYTES` must be compatible with the database and serializer.
 
-## 7. Quyền database và schema riêng
+## 7. Database Permissions and Dedicated Schemas
 
-Khi đặt bảng trong schema riêng, tài khoản ứng dụng cần quyền trên cả hai bảng. Tùy database, quyền có thể gồm `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên bảng session và attributes; quyền sequence nếu schema sử dụng sequence; quyền sử dụng schema hoặc quyền tạo bảng nếu ứng dụng được phép tự khởi tạo.
+When placing tables in a dedicated schema, the application account needs permissions on both tables. Depending on the database, permissions may include `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the session and attributes tables; sequence privileges if the schema uses sequences; schema usage privileges; or table creation privileges if the application is allowed to self-initialize.
 
-Trong production, thường nên tách quyền migration và quyền runtime:
+In production, it is usually best to separate migration permissions from runtime permissions:
 
-- Tài khoản migration được cấp quyền tạo/sửa bảng, index, constraint trong schema session.
-- Tài khoản ứng dụng chỉ có quyền thao tác dữ liệu cần thiết trên các bảng đã tạo.
-- Tài khoản runtime không cần quyền `CREATE TABLE` nếu DDL được quản lý bằng Flyway/Liquibase hoặc quy trình DBA.
+- The migration account is granted permissions to create/alter tables, indexes, and constraints in the session schema.
+- The application account only has the data manipulation permissions needed on the already created tables.
+- The runtime account does not need `CREATE TABLE` permission if DDL is managed via Flyway/Liquibase or a DBA process.
 
-Nếu ứng dụng kết nối thành công nhưng nhận lỗi `permission denied`, kiểm tra quyền schema và quyền bảng attributes, không chỉ quyền trên bảng session chính. Nếu nhận lỗi `relation does not exist` hoặc `table not found`, kiểm tra schema mặc định, tên bảng, chữ hoa/thường và search path của connection.
+If the application connects successfully but receives a `permission denied` error, check permissions on the schema and the attributes table, not just on the main session table. If receiving `relation does not exist` or `table not found`, check the default schema, table name, letter casing, and the connection's search path.
 
-Không cấp quyền rộng trên toàn database chỉ để xử lý lỗi thiếu quyền ở schema session. Cấp quyền tối thiểu trên namespace và các bảng cần thiết.
+Do not grant broad database-wide permissions just to fix a missing-permission error on the session schema. Grant least-privilege permissions on the required namespace and tables.
 
-## 8. Quản lý DDL bằng Flyway hoặc Liquibase
+## 8. Managing DDL with Flyway or Liquibase
 
-Trong production, nên quản lý thay đổi tên bảng bằng migration có version. Một quy trình thường dùng:
+In production, table name changes should be managed with versioned migrations. A common workflow:
 
-1. Tạo schema namespace nếu chưa có.
-2. Tạo bảng metadata và bảng attributes với tên mới.
-3. Tạo đầy đủ primary key, foreign key và index.
-4. Cấp quyền runtime cho user ứng dụng.
-5. Cấu hình `spring.session.jdbc.table-name` và schema mặc định/qualified name tương ứng.
-6. Triển khai ứng dụng và xác minh CRUD session.
-7. Chỉ xóa bảng cũ sau khi không còn instance nào truy cập và dữ liệu cần thiết đã được xử lý.
+1. Create the schema namespace if it does not already exist.
+2. Create the metadata table and attributes table with the new names.
+3. Create all primary keys, foreign keys, and indexes.
+4. Grant runtime permissions to the application user.
+5. Configure `spring.session.jdbc.table-name` and the corresponding default schema/qualified name.
+6. Deploy the application and verify session CRUD operations.
+7. Drop the old tables only after no instances are accessing them and any needed data has been handled.
 
-Ví dụ cấu hình production:
+Production configuration example:
 
 ```yaml
 spring:
@@ -192,85 +192,85 @@ spring:
       initialize-schema: never
 ```
 
-Flyway hoặc Liquibase chịu trách nhiệm tạo schema. Không bật `initialize-schema: always` đồng thời với migration mà không có lý do rõ ràng; hai cơ chế có thể cùng tạo hoặc sửa cấu trúc, khiến startup thất bại hoặc schema drift.
+Flyway or Liquibase is responsible for creating the schema. Do not enable `initialize-schema: always` alongside migrations without a clear reason; both mechanisms may attempt to create or modify structures, causing startup failures or schema drift.
 
-Đổi tên bảng không tự động di chuyển dữ liệu. Nếu bảng cũ đang có session còn hiệu lực, việc tạo bảng mới rỗng rồi đổi cấu hình có thể làm mọi người dùng bị đăng xuất vì repository không tìm thấy phiên cũ. Nếu cần giữ phiên, migration phải chuyển dữ liệu metadata và attributes theo đúng quan hệ, serializer và cấu trúc schema. Cũng cần đánh giá việc các instance cũ đang chạy song song vẫn truy cập bảng cũ trong rolling deployment.
+Renaming tables does not automatically migrate data. If the old tables still hold active sessions, creating empty new tables and switching configuration can log out all users because the repository cannot find existing sessions. If sessions must be preserved, the migration must copy metadata and attribute data while preserving relationships, serialization format, and schema structure. Also evaluate whether older instances running concurrently during a rolling deployment still access the old tables.
 
-## 9. Chiến lược đổi tên bảng khi ứng dụng đang chạy
+## 9. Table Renaming Strategies While the Application Is Running
 
-Đổi tên bảng trực tiếp trong production có thể ảnh hưởng mọi request đang sử dụng session. Không nên chỉ chạy `ALTER TABLE ... RENAME` rồi triển khai một phiên bản ứng dụng mới nếu vẫn còn instance cũ dùng tên cũ.
+Renaming tables directly in production can affect every request using sessions. You should not simply run `ALTER TABLE ... RENAME` and deploy a new application version if older instances are still running with the old name.
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Cách làm | Khi phù hợp | Rủi ro cần kiểm soát |
+| Approach | When Suitable | Risks to Control |
 | --- | --- | --- |
-| Giữ nguyên bảng, chỉ đổi schema trong môi trường mới | Tách namespace cho lần triển khai mới | Cần cấu hình datasource và quyền đúng |
-| Tạo bảng mới rồi copy dữ liệu | Cần giữ phiên đang hoạt động | Phải chuyển cả metadata, attributes, index và dữ liệu serialize |
-| Đổi tên bảng tại chỗ trong maintenance window | Có thể chấp nhận gián đoạn và đăng xuất người dùng | Instance cũ/mới có thể không tương thích trong thời gian chuyển đổi |
-| Dùng migration nhiều giai đoạn | Rolling deployment cần hạn chế downtime | Cần xác định rõ giai đoạn đọc/ghi và thời điểm loại bỏ bảng cũ |
+| Keep table names, change schema only in the new environment | Isolating namespaces for a new deployment | Requires proper datasource and permission configuration |
+| Create new tables and copy data | Active sessions must be preserved | Must migrate metadata, attributes, indexes, and serialized data |
+| Rename tables in place during a maintenance window | Brief outage and user logouts are acceptable | Old/new instances may be incompatible during transition |
+| Use a multi-phase migration | Rolling deployment needs minimal downtime | Must clearly define read/write phases and when old tables are removed |
 
-Nếu không cần giữ phiên cũ, có thể chủ động vô hiệu hóa session theo kế hoạch, thông báo người dùng đăng nhập lại và tạo bảng mới. Nếu cần giữ phiên, kiểm tra schema migration bằng bản sao dữ liệu production, bao gồm dữ liệu attributes đã serialize. Không dùng thao tác copy đơn giản nếu schema, primary key hoặc serializer đã thay đổi.
+If preserving old sessions is not required, you can proactively invalidate sessions on schedule, prompt users to log in again, and create the new tables. If preserving sessions is required, test the schema migration against a copy of production data, including serialized attribute data. Do not use a naive copy operation if the schema, primary keys, or serializer have changed.
 
-## 10. Identifier, chữ hoa/thường và từ khóa SQL
+## 10. Identifiers, Case Sensitivity, and SQL Keywords
 
-Tên bảng và schema là SQL identifier, không phải giá trị dữ liệu. Quy tắc của database có thể khác nhau:
+Table and schema names are SQL identifiers, not data values. Database rules vary:
 
-- PostgreSQL chuyển identifier không quote về chữ thường; identifier được quote có thể phân biệt hoa/thường.
-- Oracle thường lưu identifier không quote ở dạng chữ hoa.
-- SQL Server có thể phụ thuộc collation và quy tắc identifier của database.
-- MySQL có thể có khác biệt về chữ hoa/thường theo hệ điều hành và cấu hình.
+- PostgreSQL folds unquoted identifiers to lowercase; quoted identifiers can be case-sensitive.
+- Oracle typically stores unquoted identifiers in uppercase.
+- SQL Server can depend on database collation and identifier rules.
+- MySQL can have case-sensitivity differences depending on the operating system and configuration.
 
-Để giảm khác biệt, ưu tiên tên đơn giản như `APP_SESSION` và `APP_SESSION_ATTRIBUTES`, không có dấu cách, dấu gạch nối hoặc từ khóa SQL. Tránh dùng tên cần quoting phức tạp. Nếu dùng schema-qualified identifier, xác nhận cách repository tạo câu SQL với tên đó và kiểm thử trên đúng database production.
+To minimize differences, prefer simple names such as `APP_SESSION` and `APP_SESSION_ATTRIBUTES`, without spaces, hyphens, or SQL keywords. Avoid names requiring complex quoting. If using a schema-qualified identifier, verify how the repository generates SQL with that name and test against the actual production database engine.
 
-Không ghép tên schema/bảng từ dữ liệu người dùng. Cấu hình tên bảng cần được cố định khi khởi động và chỉ thay đổi qua release/migration đã kiểm soát. Nếu database yêu cầu quote identifier, cần xác minh repository có hỗ trợ đúng cú pháp; không tự thêm quote một cách phỏng đoán vì hậu tố `_ATTRIBUTES` có thể được nối vào sai vị trí.
+Do not construct schema/table names from user data. Table name configuration should be fixed at startup and changed only through controlled releases/migrations. If the database requires quoted identifiers, verify that the repository supports the exact syntax; do not add quotes speculatively because the `_ATTRIBUTES` suffix could be appended in the wrong position.
 
-## 11. Kiểm thử cấu hình bảng và schema
+## 11. Testing Table and Schema Configuration
 
-Kiểm thử phải chứng minh repository thực sự sử dụng bảng đã tùy chỉnh, không chỉ chứng minh DDL tồn tại. Một bộ kiểm tra hữu ích:
+Testing must prove that the repository actually uses the customized tables, not merely that the DDL exists. A useful test checklist:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Ứng dụng khởi động với `table-name` mới | Repository tạo và truy vấn đúng bảng metadata |
-| Tạo session | Bản ghi xuất hiện trong bảng metadata mới |
-| Lưu session attribute | Bản ghi xuất hiện trong bảng attributes tương ứng |
-| Đọc lại session | Metadata và attributes được khôi phục đầy đủ |
-| Cập nhật attribute | Dữ liệu được ghi đúng bảng và đúng schema |
-| Xóa/invalidate session | Bảng attributes được dọn theo FK hoặc logic repository |
-| Session hết hạn | Tác vụ cleanup dùng đúng bảng và index expiry |
-| Nhiều instance | Tất cả instance dùng cùng table name và schema namespace |
-| User thiếu quyền | Lỗi quyền được phát hiện và phân biệt với lỗi không tìm thấy bảng |
-| Migration dữ liệu cũ | Session còn hiệu lực được đọc đúng hoặc bị vô hiệu hóa theo kế hoạch |
+| Application starts with new `table-name` | Repository creates and queries the right metadata table |
+| Create session | Record appears in the new metadata table |
+| Save session attribute | Record appears in the corresponding attributes table |
+| Read session back | Metadata and attributes are fully restored |
+| Update attribute | Data is written to the correct table and schema |
+| Delete/invalidate session | Attributes table is cleaned up via FK or repository logic |
+| Expired session | Cleanup task uses the right table and expiry index |
+| Multiple instances | All instances use the same table name and schema namespace |
+| User lacks permissions | Permission errors are detected and distinguished from table-not-found errors |
+| Legacy data migration | Valid sessions are read properly or invalidated according to plan |
 
-Nên chạy integration test với cùng loại database và dialect production, ví dụ Testcontainers cho PostgreSQL hoặc database tương ứng. H2 có thể hữu ích cho kiểm thử nhanh nhưng không chứng minh cú pháp DDL, schema qualification, kiểu BLOB/BYTEA, identifier quoting và index behavior trên database production.
+Run integration tests against the same database type and dialect as production, such as Testcontainers for PostgreSQL or the corresponding database. H2 can be helpful for fast checks, but it does not prove DDL syntax, schema qualification, BLOB/BYTEA types, identifier quoting, or index behavior on the production database.
 
-Sau khi triển khai, kiểm tra metadata database để xác nhận bảng nằm đúng schema, index/foreign key tồn tại và user runtime có quyền cần thiết. Có thể bật log SQL ở môi trường test để xác minh tên bảng được repository sử dụng; tránh bật log có chứa dữ liệu session nhạy cảm trong production.
+After deployment, inspect database metadata to confirm tables are in the right schema, indexes/foreign keys exist, and the runtime user has required permissions. You can enable SQL logging in test environments to verify table names used by the repository; avoid enabling logs containing sensitive session data in production.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-**Bảng metadata được tìm thấy nhưng lưu attributes thất bại.** Kiểm tra bảng `<table-name>_ATTRIBUTES` đã được tạo trong cùng schema chưa, tên có đúng quy ước không, kiểu `ATTRIBUTE_BYTES` có phù hợp không và user runtime có quyền ghi không.
+**Metadata table is found, but saving attributes fails.** Check whether the `<table-name>_ATTRIBUTES` table was created in the same schema, whether its name follows the convention, whether the `ATTRIBUTE_BYTES` type is appropriate, and whether the runtime user has write permissions.
 
-**Ứng dụng vẫn truy vấn `SPRING_SESSION` sau khi đã đổi tên.** Kiểm tra property `spring.session.jdbc.table-name`, profile đang active và repository bean thực tế. Nếu dùng `@EnableJdbcHttpSession`, kiểm tra `tableName` của annotation. Xác nhận không có cấu hình auto/manual chồng chéo.
+**Application still queries `SPRING_SESSION` after renaming.** Check the `spring.session.jdbc.table-name` property, active profiles, and the actual repository bean. If using `@EnableJdbcHttpSession`, check the annotation's `tableName`. Confirm there are no overlapping auto/manual configurations.
 
-**Đặt `spring.session.jdbc.schema=portal_data` nhưng bảng không nằm trong schema đó.** Property này chỉ định script DDL, không phải database namespace. Cấu hình schema mặc định/qualified table name qua datasource hoặc cơ chế database tương ứng, đồng thời sửa DDL để tạo bảng đúng namespace.
+**Set `spring.session.jdbc.schema=portal_data`, yet tables are not in that schema.** This property specifies a DDL script, not a database namespace. Configure the default schema/qualified table name via the datasource or corresponding database mechanism, and update the DDL to create tables in the right namespace.
 
-**Lỗi relation/table not found.** Kiểm tra database user, default schema/search path, schema-qualified identifier, chữ hoa/thường và tên bảng attributes. Xác minh DDL đã chạy trên đúng database mà ứng dụng đang kết nối.
+**Relation/table not found error.** Check the database user, default schema/search path, schema-qualified identifier, letter casing, and attributes table name. Verify the DDL ran against the exact database the application connects to.
 
-**Lỗi permission denied.** Kiểm tra quyền trên schema và cả hai bảng, cùng quyền sequence nếu database cần. Tách quyền migration khỏi quyền runtime thay vì cấp quyền quản trị toàn database.
+**Permission denied error.** Check permissions on the schema and both tables, plus sequence permissions if the database requires them. Separate migration permissions from runtime permissions rather than granting database-wide admin privileges.
 
-**Đăng nhập bị mất sau khi đổi tên bảng.** Repository mới có thể đang đọc bảng rỗng trong khi dữ liệu cũ vẫn ở bảng trước. Nếu cần giữ phiên, phải migrate cả bảng session và attributes; nếu không, chủ động vô hiệu hóa phiên cũ và thông báo đăng nhập lại.
+**Logins are lost after renaming tables.** The new repository may be reading empty tables while old data remains in the previous tables. If sessions must be kept, migrate both session and attributes tables; otherwise, proactively invalidate old sessions and prompt users to sign in again.
 
-**Migration chạy thành công nhưng Spring Session không lưu được.** Kiểm tra DDL có khớp phiên bản Spring Session không, đặc biệt cột, kiểu dữ liệu nhị phân, khóa chính, khóa ngoại và index. Không tự lược bỏ cột/index dựa trên một truy vấn test đơn giản.
+**Migration succeeds, but Spring Session fails to save.** Check whether the DDL matches the Spring Session version, especially columns, binary data types, primary keys, foreign keys, and indexes. Do not drop columns or indexes based solely on a single simple test query.
 
-## 13. Quy trình triển khai đề xuất
+## 13. Recommended Deployment Workflow
 
-1. Xác định database/dialect, phiên bản Spring Session và repository JDBC thực tế.
-2. Chọn tên bảng gốc ngắn, ổn định; xác định tên bảng attributes theo hậu tố repository sử dụng.
-3. Chọn schema namespace bằng default schema của datasource hoặc qualified identifier đã được kiểm thử.
-4. Tạo DDL từ schema script chính thức của đúng phiên bản/dialect rồi chỉnh tên bảng/schema.
-5. Quản lý DDL bằng Flyway/Liquibase; đặt `initialize-schema: never` trong production.
-6. Cấu hình `spring.session.jdbc.table-name` hoặc `@EnableJdbcHttpSession(tableName = ...)` theo một cơ chế duy nhất.
-7. Cấp quyền tối thiểu cho runtime user trên cả hai bảng và các đối tượng database liên quan.
-8. Kiểm thử tạo, đọc, cập nhật, xóa, timeout, attributes và nhiều instance trên đúng loại database.
-9. Nếu đổi tên trên hệ thống đã có dữ liệu, lập kế hoạch migration/gián đoạn và xác minh phiên cũ trước khi loại bỏ bảng cũ.
+1. Identify the database/dialect, Spring Session version, and actual JDBC repository.
+2. Choose a short, stable base table name; determine the attributes table name using the suffix the repository uses.
+3. Choose the schema namespace via the datasource default schema or a tested qualified identifier.
+4. Generate DDL from the official schema script of the exact version/dialect, then adjust table/schema names.
+5. Manage DDL with Flyway/Liquibase; set `initialize-schema: never` in production.
+6. Configure `spring.session.jdbc.table-name` or `@EnableJdbcHttpSession(tableName = ...)` using a single mechanism.
+7. Grant least-privilege permissions to the runtime user on both tables and related database objects.
+8. Test creation, reading, updating, deletion, timeout, attributes, and multiple instances on the target database type.
+9. If renaming on a system with existing data, plan migration/downtime and verify old sessions before removing the old tables.
 
-Đổi tên bảng và schema trong Spring Session JDBC là thay đổi đồng bộ giữa cấu hình repository, DDL, database namespace và quyền truy cập. Bảng metadata và bảng attributes phải cùng tuân theo quy ước mà repository sử dụng; script `spring.session.jdbc.schema` chỉ cung cấp DDL để khởi tạo. Khi quản lý thay đổi bằng migration và kiểm thử trên đúng database, ứng dụng có thể đặt session tables trong namespace riêng mà vẫn duy trì việc lưu, khôi phục và dọn phiên nhất quán giữa nhiều instance.
+Renaming tables and schemas in Spring Session JDBC requires synchronized changes across repository configuration, DDL, database namespace, and access permissions. Both the metadata table and attributes table must follow the convention used by the repository; `spring.session.jdbc.schema` only supplies initialization DDL. When changes are managed with migrations and tested against the target database, applications can place session tables in a dedicated namespace while maintaining consistent saving, restoration, and cleanup across multiple instances.

@@ -1,35 +1,35 @@
-# Ghép nhiều fragment vào một repository
+# Composing Multiple Fragments into One Repository
 
-Repository fragment cho phép mở rộng repository bằng các nhóm hành vi có hợp đồng và implementation riêng. Một repository có thể đồng thời cung cấp CRUD, tìm kiếm tùy chỉnh, thống kê và những khả năng khác mà không cần gom toàn bộ mã mở rộng vào một lớp lớn.
+Repository fragments allow extending a repository with groups of behavior that have their own contracts and implementations. A single repository can simultaneously provide CRUD, custom search, statistics, and other capabilities without cramming all extension code into one giant class.
 
-Trong Spring Data Commons, cơ chế này được xây dựng theo hướng composition: repository khai báo các interface fragment, còn Spring Data ghép các implementation phù hợp vào repository proxy. Việc ghép nhiều fragment tạo ra một đối tượng repository có nhiều khả năng, không tạo ra một chuỗi tự động chạy tất cả implementation.
+In Spring Data Commons, this mechanism is built around composition: the repository declares the fragment interfaces, and Spring Data composes the matching implementations into the repository proxy. Composing multiple fragments produces one repository object with multiple capabilities; it does not create a chain that automatically runs every implementation.
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chia phần mở rộng repository thành nhiều hợp đồng có trách nhiệm rõ ràng.
-- Khai báo một repository kế thừa nhiều interface fragment.
-- Đặt tên và bố trí implementation để Spring Data phát hiện đúng.
-- Phân biệt fragment, repository proxy và implementation CRUD của module.
-- Giải thích cách xử lý phương thức trùng chữ ký.
-- Thiết kế nơi phối hợp nhiều thao tác và ranh giới transaction phù hợp.
+- Split repository extensions into multiple contracts with clear responsibilities.
+- Declare a repository that extends multiple fragment interfaces.
+- Name and organize implementations so Spring Data discovers them properly.
+- Distinguish fragments, the repository proxy, and the module's CRUD implementation.
+- Explain how methods with overlapping signatures are resolved.
+- Design where to coordinate multiple operations and set appropriate transaction boundaries.
 
-Cơ chế composition thuộc Commons. Các API truy cập dữ liệu như EntityManager, template hoặc client của một kho cụ thể thuộc module và công nghệ lưu trữ tương ứng.
+The composition mechanism belongs to Commons. Data access APIs such as EntityManager, templates, or a specific store's client belong to the corresponding module and storage technology.
 
-Ví dụ thực hành trong bài dùng JPA để có implementation cụ thể. Những câu JPQL và annotation persistence trong ví dụ không phải yêu cầu chung cho mọi fragment Spring Data.
+The hands-on examples in this lesson use JPA to provide a concrete implementation. The JPQL statements and persistence annotations in the examples are not universal requirements for all Spring Data fragments.
 
-## 2. Cấu trúc của một repository ghép từ nhiều phần
+## 2. Structure of a repository composed from multiple parts
 
-Giả sử repository khách hàng cần ba nhóm khả năng:
+Suppose the customer repository needs three capability groups:
 
-| Nhóm khả năng | Thành phần cung cấp |
+| Capability group | Providing component |
 | --- | --- |
-| CRUD cơ bản | Implementation repository của module |
-| Tìm khách hàng đang kích hoạt theo quốc gia | Fragment CustomerSearch |
-| Đếm khách hàng chưa kích hoạt theo quốc gia | Fragment CustomerStatistics |
+| Basic CRUD | The module's repository implementation |
+| Find active customers by country | Fragment CustomerSearch |
+| Count inactive customers by country | Fragment CustomerStatistics |
 
-Repository tổng hợp:
+The composed repository:
 
 ```java
 public interface CustomerRepository
@@ -39,39 +39,39 @@ public interface CustomerRepository
 }
 ```
 
-Hai quan hệ cần phân biệt:
+Two relationships must be distinguished:
 
-- Java nhìn thấy CustomerRepository kế thừa toàn bộ hợp đồng phương thức.
-- Spring Data cần có các implementation fragment tương ứng để thực thi phần tùy chỉnh.
+- Java sees CustomerRepository inheriting the entire method contract.
+- Spring Data needs the corresponding fragment implementations to execute the custom parts.
 
-Chỉ khai báo interface không tự tạo mã thực thi tùy chỉnh. Ngược lại, chỉ tạo một lớp implementation nhưng không ghép interface fragment vào repository cũng chưa làm các phương thức trở thành một phần API của repository đó.
+Declaring only the interfaces does not automatically generate custom execution logic. Conversely, merely creating an implementation class without composing its fragment interface into the repository does not make those methods part of that repository's API either.
 
-### 2.1. Một proxy, nhiều điểm chuyển tiếp lời gọi
+### 2.1. One proxy, multiple call forwarding targets
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Thành phần gọi
+Caller
       |
       v
 CustomerRepository proxy
       |
-      +-- save / findById / delete ... --> repository cơ sở của module
+      +-- save / findById / delete ... --> module's base repository
       |
       +-- findActiveInCountry(...) ---> CustomerSearchImpl
       |
       +-- countInactiveInCountry(...) -> CustomerStatisticsImpl
 ```
 
-Đây là sơ đồ trách nhiệm ở mức khái niệm. Không cần giả định proxy có một superclass do ứng dụng tự viết chứa tất cả các phương thức.
+This is a conceptual diagram of responsibilities. You do not need to assume the proxy has an application-written superclass containing all the methods.
 
-Khi gọi findActiveInCountry, Spring Data chuyển lời gọi đến implementation cung cấp phương thức đó. Nó không tự gọi tiếp countInactiveInCountry.
+When `findActiveInCountry` is called, Spring Data routes the call to the implementation providing that method. It does not automatically go on to call `countInactiveInCountry`.
 
-## 3. Thiết kế hai hợp đồng fragment
+## 3. Designing two fragment contracts
 
-Một fragment nên biểu diễn một khả năng có tên và hành vi rõ ràng.
+A fragment should represent one capability with a clear name and behavior.
 
-### 3.1. Hợp đồng tìm kiếm
+### 3.1. Search contract
 
 ```java
 package com.example.customer;
@@ -84,7 +84,7 @@ public interface CustomerSearch {
 }
 ```
 
-### 3.2. Hợp đồng thống kê
+### 3.2. Statistics contract
 
 ```java
 package com.example.customer;
@@ -95,18 +95,18 @@ public interface CustomerStatistics {
 }
 ```
 
-Hai phương thức phục vụ hai câu hỏi khác nhau:
+The two methods serve two distinct questions:
 
-- Danh sách khách hàng nào đang kích hoạt?
-- Có bao nhiêu khách hàng chưa kích hoạt?
+- Which customers are active?
+- How many customers are inactive?
 
-Không cần để implementation thống kê tải danh sách khách hàng rồi đếm. Mỗi fragment có thể chọn cách truy cập dữ liệu phù hợp với hợp đồng của nó.
+There is no need for the statistics implementation to load the list of customers and then count them. Each fragment can choose the data access approach that fits its contract.
 
-Cũng không cần để CustomerStatistics kế thừa CustomerSearch chỉ vì chúng cùng truy cập Customer. Quan hệ kế thừa nên thể hiện nhu cầu hợp đồng thực sự, không chỉ sự trùng nhau về domain.
+Nor does CustomerStatistics need to extend CustomerSearch just because both access Customer. Inheritance relationships should reflect genuine contract needs, not merely domain overlap.
 
-## 4. Bố trí interface và implementation
+## 4. Laying out interfaces and implementations
 
-Với hậu tố implementation mặc định Impl, cấu trúc minh họa là:
+With the default implementation postfix Impl, the illustrative structure is:
 
 ```text
 com.example.customer
@@ -119,39 +119,39 @@ com.example.customer
   CustomerReportService.java
 ```
 
-Quan hệ tên cần chú ý:
+Naming relationship to note:
 
 ```text
 CustomerSearch       -> CustomerSearchImpl
 CustomerStatistics   -> CustomerStatisticsImpl
 ```
 
-Tên implementation được gắn với tên interface fragment. Không phải mọi phần tùy chỉnh đều phải đặt trong một lớp CustomerRepositoryImpl.
+The implementation name is tied to the fragment interface name. Not every customization has to live inside a single CustomerRepositoryImpl class.
 
-Cách tổ chức dựa trên nhiều interface fragment giúp tái sử dụng và phân chia trách nhiệm rõ ràng. Không nên lấy mô hình một implementation tùy chỉnh theo tên repository làm nền tảng để gom lại mọi khả năng.
+Organizing around multiple fragment interfaces supports reuse and clean separation of responsibilities. You should not treat the single repository-named custom implementation model as the default place to lump all capabilities together.
 
-### 4.1. Điều kiện phát hiện implementation
+### 4.1. Implementation discovery conditions
 
-Ví dụ giả định:
+The example assumes:
 
-- Repository scanning đã bao phủ package minh họa.
-- Implementation nằm trong phạm vi mà cơ chế phát hiện fragment của module kiểm tra.
-- Hậu tố implementation đang là giá trị mặc định Impl.
-- Không có ứng viên implementation mơ hồ do trùng tên hoặc cấu hình bean khác.
+- Repository scanning covers the illustrative package.
+- Implementations reside within the scope checked by the module's fragment discovery mechanism.
+- The implementation postfix is the default value Impl.
+- There are no ambiguous implementation candidates caused by duplicate names or conflicting bean configuration.
 
-Nếu dự án đã đổi hậu tố qua cấu hình repository của module, tên implementation phải khớp với cấu hình đó. Không suy hậu tố từ một dự án khác.
+If a project has changed the postfix via the module's repository configuration, implementation names must match that configuration. Do not infer the postfix from another project.
 
-Implementation fragment là đối tượng được Spring quản lý trong quá trình tạo repository, nên có thể được inject các dependency phù hợp. Trong quy ước phát hiện mặc định, không cần thêm một annotation stereotype chỉ để lớp có hậu tố Impl được nhận diện như fragment.
+A fragment implementation is an object managed by Spring during repository creation, so appropriate dependencies can be injected into it. Under the default discovery convention, you do not need to add a stereotype annotation just for a class with the Impl postfix to be recognized as a fragment.
 
-Nếu đăng ký bean thủ công hoặc có nhiều ứng viên, phải đối chiếu thêm quy tắc tên bean và cách module lắp fragment. Ví dụ cơ bản cố ý dùng một ứng viên rõ ràng cho mỗi hợp đồng.
+If registering beans manually or dealing with multiple candidates, you must also check bean naming rules and how the module wires fragments. The basic example intentionally uses one unambiguous candidate per contract.
 
-## 5. Implementation minh họa bằng JPA
+## 5. Illustrative implementation with JPA
 
-Phần này giả định ứng dụng đã cấu hình Spring Data JPA, persistence provider, EntityManagerFactory và repository scanning phù hợp.
+This section assumes the application has configured Spring Data JPA, a persistence provider, EntityManagerFactory, and appropriate repository scanning.
 
-Ví dụ dùng namespace jakarta.persistence. Với một hệ JPA dùng namespace khác, cần dùng bộ API cùng module tương thích; không trộn hai hệ kiểu persistence.
+The example uses the jakarta.persistence namespace. For a JPA stack using a different namespace, you must use the compatible API set from the same module; do not mix two persistence type systems.
 
-### 5.1. Domain tối giản
+### 5.1. Minimal domain
 
 ```java
 package com.example.customer;
@@ -186,9 +186,9 @@ public class Customer {
 }
 ```
 
-Đây là model tối giản phục vụ truy vấn trong bài. Annotation đặt trên field nên ví dụ sử dụng field access của JPA. Cách tạo dữ liệu, cấp ID và các hành vi ghi cần được bổ sung theo mô hình của ứng dụng.
+This is a minimal model for the queries in this lesson. Annotations are placed on fields, so the example uses JPA field access. Data creation, ID generation, and write behaviors should be added according to the application's model.
 
-### 5.2. Implementation fragment tìm kiếm
+### 5.2. Search fragment implementation
 
 ```java
 package com.example.customer;
@@ -224,11 +224,11 @@ public class CustomerSearchImpl implements CustomerSearch {
 }
 ```
 
-Fragment này chỉ thực hiện truy vấn danh sách. Sắp xếp theo ID giúp ví dụ có thứ tự rõ ràng; đó là quyết định của truy vấn, không phải hiệu ứng tự động của composition.
+This fragment only executes a list query. Sorting by ID gives the example a deterministic order; that is a query decision, not an automatic side effect of composition.
 
-Tham số được truyền qua setParameter. Tên country trong JPQL là thuộc tính entity, không phải giả định về tên cột trong bảng.
+The parameter is passed via setParameter. The name country in JPQL refers to the entity property, not an assumption about the table column name.
 
-### 5.3. Implementation fragment thống kê
+### 5.3. Statistics fragment implementation
 
 ```java
 package com.example.customer;
@@ -263,11 +263,11 @@ public class CustomerStatisticsImpl
 }
 ```
 
-Fragment thống kê yêu cầu số đếm trực tiếp thay vì tải các Customer rồi tính kích thước danh sách.
+The statistics fragment asks for a count directly instead of loading Customers and computing the list size.
 
-Hai implementation cùng dùng EntityManager không có nghĩa chúng cần kế thừa nhau. EntityManager được inject theo cấu hình JPA của ứng dụng. Nếu có nhiều persistence unit, cần cấu hình chọn đúng unit và transaction manager tương ứng.
+Just because both implementations use EntityManager does not mean they need to inherit from each other. EntityManager is injected according to the application's JPA configuration. If there are multiple persistence units, you must configure selection of the right unit and corresponding transaction manager.
 
-## 6. Ghép hai fragment vào repository chính
+## 6. Composing both fragments into the main repository
 
 ```java
 package com.example.customer;
@@ -281,15 +281,15 @@ public interface CustomerRepository
 }
 ```
 
-Repository này cung cấp đồng thời:
+This repository simultaneously provides:
 
 ```text
-Các phương thức từ CrudRepository
-Các phương thức từ CustomerSearch
-Các phương thức từ CustomerStatistics
+Methods from CrudRepository
+Methods from CustomerSearch
+Methods from CustomerStatistics
 ```
 
-Một thành phần gọi chỉ cần dependency vào CustomerRepository:
+A caller only needs a dependency on CustomerRepository:
 
 ```java
 List<Customer> active =
@@ -299,15 +299,15 @@ long inactiveCount =
     customerRepository.countInactiveInCountry("VN");
 ```
 
-Thành phần gọi không cần tự tạo CustomerSearchImpl hoặc CustomerStatisticsImpl. Nếu tự new các lớp này, đối tượng sẽ không tự có EntityManager được inject hoặc các cơ chế quản lý cần thiết của Spring.
+The caller does not need to instantiate CustomerSearchImpl or CustomerStatisticsImpl itself. If you manually instantiate these classes with `new`, the objects will not automatically receive an injected EntityManager or Spring's required management mechanisms.
 
-Thêm một fragment thứ ba có thể thực hiện bằng cách bổ sung hợp đồng và implementation tương ứng, rồi ghép interface đó vào repository. Không cần sửa implementation CRUD của module để mỗi lần có thêm một khả năng.
+Adding a third fragment can be done by adding the corresponding contract and implementation, then extending that interface in the repository. You do not need to modify the module's CRUD implementation every time a capability is added.
 
-## 7. Phối hợp các fragment tại service
+## 7. Coordinating fragments in a service
 
-Composition làm các phương thức cùng xuất hiện trên repository, nhưng việc gọi nhiều phương thức theo một kịch bản nghiệp vụ vẫn cần được viết rõ ràng.
+Composition makes the methods appear together on the repository, but calling multiple methods as part of a business scenario still needs to be written explicitly.
 
-### 7.1. Kiểu kết quả báo cáo
+### 7.1. Report result type
 
 ```java
 package com.example.customer;
@@ -322,9 +322,9 @@ public record CountryCustomerReport(
 }
 ```
 
-Ví dụ dùng cú pháp record của Java 17 trở lên. Có thể thay bằng DTO class thông thường.
+The example uses Java 17+ record syntax. It can be replaced with a regular DTO class.
 
-### 7.2. Service điều phối
+### 7.2. Coordinating service
 
 ```java
 package com.example.customer;
@@ -348,7 +348,7 @@ public class CustomerReportService {
     public CountryCustomerReport report(String country) {
         if (country == null || country.isBlank()) {
             throw new IllegalArgumentException(
-                "Quốc gia không được để trống"
+                "Country must not be blank"
             );
         }
 
@@ -367,26 +367,26 @@ public class CustomerReportService {
 }
 ```
 
-Service nhận một repository nhưng sử dụng hai khả năng. Đây là nơi thể hiện rõ việc phối hợp, thay vì khiến hai implementation fragment phụ thuộc vòng vào nhau.
+The service takes one repository yet uses two capabilities. This is the right place to express coordination, rather than creating circular dependencies between the two fragment implementations.
 
-### 7.3. Một transaction không mặc nhiên là một snapshot
+### 7.3. One transaction is not automatically one snapshot
 
-Khi cấu hình transaction JPA phù hợp và lời gọi đi qua proxy cần thiết, transaction của service có thể bao phủ hai lần đọc.
+When JPA transaction configuration is properly set up and calls go through the required proxy, the service's transaction can encompass both reads.
 
-Tuy nhiên:
+However:
 
-- Ghép fragment không tự tạo transaction chung cho nhiều lời gọi.
-- Hai lời gọi có thể là hai truy vấn riêng.
-- Khả năng nhìn thấy cùng một snapshot phụ thuộc mức cô lập và kho dữ liệu.
-- Thuộc tính readOnly không tự tạo mọi bảo đảm nhất quán hoặc cấm mọi thay đổi ở tất cả provider.
+- Fragment composition does not automatically create a shared transaction across multiple calls.
+- Two calls may still execute as two separate queries.
+- Whether both see the same snapshot depends on the isolation level and the data store.
+- The readOnly attribute does not automatically provide every consistency guarantee or forbid every modification across all providers.
 
-Annotation transaction trên từng implementation giúp diễn đạt nhu cầu khi gọi riêng lẻ, còn thao tác phối hợp cần ranh giới phù hợp với nghiệp vụ.
+Transaction annotations on individual implementations express requirements when called standalone, whereas coordinated operations need boundaries aligned with the business requirement.
 
-Nếu có nhiều transaction manager hoặc nhiều nguồn dữ liệu, phải xác định rõ manager nào quản lý thao tác. Chỉ gọi qua cùng một repository interface không tự tạo transaction phân tán.
+If there are multiple transaction managers or multiple data sources, you must specify clearly which manager governs the operation. Simply calling through the same repository interface does not create a distributed transaction.
 
-## 8. Kết quả logic trên dữ liệu minh họa
+## 8. Logical results on sample data
 
-Giả sử dữ liệu:
+Assume the following data:
 
 | id | country | active |
 | --- | --- | --- |
@@ -395,25 +395,25 @@ Giả sử dữ liệu:
 | 3 | VN | true |
 | 4 | TH | false |
 
-Các kết quả mong đợi:
+Expected results:
 
-| Lời gọi | Kết quả |
+| Call | Result |
 | --- | --- |
-| findActiveInCountry("VN") | Danh sách ID 1 và 3 theo thứ tự tăng dần |
+| findActiveInCountry("VN") | List of IDs 1 and 3 in ascending order |
 | countInactiveInCountry("VN") | 1 |
-| findActiveInCountry("JP") | Danh sách rỗng |
+| findActiveInCountry("JP") | Empty list |
 | countInactiveInCountry("JP") | 0 |
-| report("VN") | Báo cáo chứa danh sách ID 1, 3 và số chưa kích hoạt bằng 1 |
+| report("VN") | Report containing list of IDs 1, 3 and inactive count equal to 1 |
 
-Lời gọi report có hai thao tác được service viết rõ. Không phải lời gọi tìm kiếm tự kích hoạt fragment thống kê.
+The report call executes two operations explicitly written in the service. Calling the search method does not automatically trigger the statistics fragment.
 
-Ví dụ giả định tập dữ liệu ổn định trong thời điểm đối chiếu. Với tập lớn, hợp đồng tìm kiếm cần xem xét giới hạn hoặc phân trang; composition không tự thêm phân trang cho một phương thức trả List.
+The example assumes a stable dataset at the moment of verification. With large datasets, the search contract should consider limits or pagination; composition does not automatically add pagination to a method returning List.
 
-## 9. Khi hai fragment có cùng chữ ký phương thức
+## 9. When two fragments share the same method signature
 
-### 9.1. Trùng hợp đồng có thể hợp lệ về mặt Java
+### 9.1. Overlapping contracts can be valid in Java
 
-Xét ví dụ độc lập với hai fragment:
+Consider an independent example with two fragments:
 
 ```java
 interface PrimaryLabel {
@@ -425,7 +425,7 @@ interface SecondaryLabel {
 }
 ```
 
-Repository ghép chúng:
+A repository composing them:
 
 ```java
 interface CustomerLabelRepository
@@ -435,36 +435,36 @@ interface CustomerLabelRepository
 }
 ```
 
-Ở đây Repository là `org.springframework.data.repository.Repository`. Giả định cả hai fragment có implementation được phát hiện đúng và cùng cung cấp label.
+Here Repository is `org.springframework.data.repository.Repository`. Assume both fragments have properly discovered implementations that both provide label.
 
-Trong cơ chế composition, thứ tự các fragment được khai báo có vai trò giải quyết trường hợp nhiều implementation cung cấp cùng chữ ký. Với cấu trúc minh họa, PrimaryLabel đứng trước nên implementation của nó được ưu tiên cho lời gọi label.
+In the composition mechanism, the order in which fragments are declared plays a role in resolving cases where multiple implementations provide the same signature. With the illustrated structure, PrimaryLabel comes first, so its implementation takes precedence for calls to label.
 
-Đổi thứ tự có thể làm thay đổi implementation được chọn mà không đổi tên phương thức. Vì vậy, thứ tự interface không còn chỉ là cách trình bày khi tồn tại chữ ký trùng.
+Changing the order can change which implementation is chosen without changing any method name. Therefore, interface order is no longer merely stylistic when overlapping signatures exist.
 
-### 9.2. Đây là chọn implementation, không phải chạy tuần tự
+### 9.2. This is implementation selection, not sequential execution
 
-Một lần gọi label không tự chạy PrimaryLabelImpl rồi SecondaryLabelImpl. Nó được chuyển đến implementation phù hợp theo quy tắc composition.
+Calling label once does not automatically run PrimaryLabelImpl followed by SecondaryLabelImpl. It is routed to the winning implementation according to composition rules.
 
-Nếu nghiệp vụ cần kết hợp hai kết quả, hãy đặt tên phương thức khác nhau hoặc viết một phương thức điều phối rõ ràng. Không dựa vào vị trí trong danh sách extends để biểu diễn một pipeline.
+If business logic needs to combine two results, give the methods distinct names or write an explicit coordinating method. Do not rely on position in the extends list to represent a pipeline.
 
-### 9.3. Java vẫn phải chấp nhận hợp đồng trước
+### 9.3. Java must still accept the contract first
 
-Cơ chế Spring Data không sửa được mọi xung đột kế thừa:
+Spring Data's mechanism cannot fix every inheritance conflict:
 
-- Hai phương thức có kiểu trả về không tương thích có thể làm interface không biên dịch.
-- Xung đột default method cần được giải quyết theo quy tắc của Java.
-- Các overload khác danh sách tham số là những phương thức khác nhau.
-- Chữ ký sau khi xét generic cũng cần được kiểm tra cẩn thận.
+- Two methods with incompatible return types can prevent the interface from compiling.
+- Default method conflicts must be resolved according to Java's rules.
+- Overloads with different parameter lists are distinct methods.
+- Signatures after generic resolution must also be checked carefully.
 
-Chỉ sau khi hợp đồng Java hợp lệ mới có ý nghĩa xét Spring Data sẽ chuyển lời gọi đến implementation nào.
+Only after the Java contract is valid does it make sense to consider which implementation Spring Data routes the call to.
 
-Ưu tiên thiết kế tránh trùng tên/chữ ký ngoài ý muốn. Nếu chủ động dùng tính ưu tiên để thay thế hành vi, phải mô tả mục đích và giữ kiểm chứng phù hợp.
+Prefer designs that avoid unintentional name/signature collisions. If you intentionally rely on precedence to replace behavior, document the intent and keep appropriate verification in place.
 
-## 10. Trùng với phương thức của repository cơ sở
+## 10. Overlapping with a base repository method
 
-Fragment tùy chỉnh có thể cung cấp phương thức trùng với hành vi repository cơ sở. Trong composition, implementation tùy chỉnh có mức ưu tiên để thay thế phương thức tương ứng của repository cơ sở.
+A custom fragment can provide a method whose signature matches base repository behavior. In composition, the custom implementation takes precedence to replace the corresponding base repository method.
 
-Ví dụ một hợp đồng tùy chỉnh có thể khai báo đúng chữ ký generic của save:
+For example, a custom contract can declare the exact generic signature of save:
 
 ```java
 interface CustomerSaveCustomization {
@@ -473,20 +473,20 @@ interface CustomerSaveCustomization {
 }
 ```
 
-Nếu ghép fragment này cùng CrudRepository và cung cấp implementation phù hợp, đây là quyết định thay đổi hành vi save, không chỉ là bổ sung một tên phương thức mới.
+If you compose this fragment alongside CrudRepository and provide a matching implementation, that is a decision to replace save behavior, not merely adding a new method name.
 
-Cần đặc biệt chú ý:
+Pay special attention to:
 
-- Giữ đúng chữ ký và hợp đồng mà thành phần gọi kỳ vọng.
-- Xác định transaction cùng cách lưu dữ liệu thực tế.
-- Không gọi ngược customerRepository.save từ chính implementation đang thay thế save với kỳ vọng tự chuyển đến bản gốc; lời gọi có thể quay lại chính fragment.
-- Không giả định method tùy chỉnh được gọi xong thì base repository sẽ tự chạy tiếp.
+- Preserving the exact signature and contract callers expect.
+- Defining transactions along with actual data saving behavior.
+- Not calling back to customerRepository.save from inside the implementation replacing save expecting it to forward to the original; the call may route back to the fragment itself.
+- Not assuming the base repository will automatically run afterward once the custom method finishes.
 
-Nếu cần thay đổi hành vi cơ sở cho cả một nhóm repository, custom base repository là một lựa chọn thiết kế khác. Không nên mở rộng việc override cục bộ thành một cơ chế toàn hệ thống chỉ bằng các chữ ký trùng không được quản lý.
+If you need to change base behavior across a whole group of repositories, a custom base repository is an alternative design option. You should not turn local overrides into a system-wide mechanism merely via unmanaged overlapping signatures.
 
-## 11. Tái sử dụng các fragment đã thiết kế
+## 11. Reusing designed fragments
 
-Một repository khác cho cùng domain có thể chọn lại các khả năng cần dùng:
+Another repository for the same domain can cherry-pick the capabilities it needs:
 
 ```java
 package com.example.customer;
@@ -500,123 +500,123 @@ public interface CustomerReadRepository
 }
 ```
 
-CustomerReadRepository chỉ công khai những khả năng của hai fragment trong ví dụ, còn CustomerRepository trước đó công khai thêm CRUD.
+CustomerReadRepository only exposes the capabilities of the two fragments in the example, whereas the earlier CustomerRepository also exposed CRUD.
 
-Đây là tái sử dụng hợp đồng và implementation theo composition. Hai interface repository không vì vậy trở thành cùng một bean repository.
+This is contract and implementation reuse via composition. The two repository interfaces do not thereby become the same repository bean.
 
-Cũng không mặc định mỗi repository có một instance fragment riêng. Bean implementation có thể được dùng chung theo cấu hình và cơ chế lắp ghép của ứng dụng.
+Nor should you assume each repository gets its own separate fragment instance. An implementation bean can be shared depending on the application's configuration and wiring mechanism.
 
-Vì vậy, tránh giữ dữ liệu của một lần gọi trong field của fragment:
-
-```text
-Không giữ country hiện tại trong một field để truy vấn sau.
-Không giữ danh sách kết quả của request trước.
-Dùng tham số phương thức và biến cục bộ cho dữ liệu từng lần gọi.
-```
-
-Dependency được quản lý như EntityManager trong ví dụ có vòng đời do hạ tầng quyết định; nó không phải nơi lưu trạng thái tìm kiếm của người dùng.
-
-### 11.1. Tái sử dụng không tự làm implementation độc lập kho dữ liệu
-
-Một fragment dùng EntityManager và JPQL vẫn phụ thuộc JPA. Ghép cùng interface đó vào repository của loại kho khác không tự chuyển JPQL thành lệnh phù hợp với kho mới.
-
-Có thể giữ hợp đồng nghiệp vụ tương tự nhưng cần implementation khác, được lựa chọn và cấu hình đúng theo module.
-
-Tương tự, nếu thiết kế fragment generic, ứng dụng cần xác định đúng domain type, mapping và các dependency mà implementation dùng. Một tham số kiểu T không tự làm các câu truy vấn cụ thể trở thành tổng quát.
-
-## 12. Tránh phụ thuộc vòng giữa các fragment
-
-Một thiết kế dễ gây khó hiểu là:
+Therefore, avoid storing per-call data in fragment fields:
 
 ```text
-CustomerSearchImpl cần CustomerRepository
-CustomerRepository cần lắp CustomerSearchImpl
+Do not store the current country in a field for later queries.
+Do not store the result list from a previous request.
+Use method parameters and local variables for per-call data.
 ```
 
-Tùy cách khởi tạo và proxy, thiết kế đó có thể gây phụ thuộc vòng hoặc khiến lời gọi quay lại chính phương thức đang xử lý.
+Managed dependencies such as EntityManager in the example have a lifecycle controlled by the infrastructure; they are not a place to store per-user search state.
 
-Nếu hai fragment cần dùng chung một phần tính toán hoặc truy cập dữ liệu, cân nhắc tách dependency dùng chung:
+### 11.1. Reuse does not automatically make an implementation store-independent
+
+A fragment using EntityManager and JPQL still depends on JPA. Composing that same interface into a repository for another store type does not automatically convert JPQL into commands suitable for the new store.
+
+You can keep a similar business contract, but you will need a different implementation selected and configured appropriately for the module.
+
+Similarly, if designing a generic fragment, the application must properly resolve the domain type, mapping, and dependencies used by the implementation. A type parameter T does not automatically make concrete query statements generic.
+
+## 12. Avoiding circular dependencies involving fragments
+
+A design that easily causes confusion is:
+
+```text
+CustomerSearchImpl needs CustomerRepository
+CustomerRepository needs to wire CustomerSearchImpl
+```
+
+Depending on initialization and proxying, that design can cause a circular dependency or send calls back into the very method being processed.
+
+If two fragments need to share part of a calculation or data access logic, consider extracting a shared dependency:
 
 ```text
 CustomerSearchImpl --------+
-                          +--> helper hoặc thành phần truy cập chung
+                          +--> shared helper or access component
 CustomerStatisticsImpl ---+
 ```
 
-Nếu cần phối hợp nhiều hành vi thành một kịch bản, service như CustomerReportService là vị trí rõ ràng.
+If multiple behaviors need to be coordinated into one workflow, a service like CustomerReportService is a clear place for it.
 
-Không dùng việc inject repository tổng hợp vào chính fragment như một cách mặc định để truy cập implementation cơ sở. Cần hiểu chính xác đường chuyển tiếp lời gọi trước khi thiết kế delegation.
+Do not use injecting the composite repository into the fragment itself as a default way to reach the base implementation. You must understand the exact call-forwarding path before designing delegation.
 
-## 13. Khi nào nên dùng nhiều fragment?
+## 13. When should you use multiple fragments?
 
-| Nhu cầu | Điểm bắt đầu phù hợp |
+| Need | Suitable starting point |
 | --- | --- |
-| Một truy vấn đơn giản diễn đạt rõ bằng tên phương thức | Derived query của module |
-| Một câu truy vấn riêng có thể khai báo trực tiếp | Cơ chế query annotation phù hợp của module |
-| Một nhóm truy vấn tùy chỉnh cùng trách nhiệm | Một fragment |
-| Nhiều nhóm khả năng độc lập cần ghép vào repository | Nhiều fragment |
-| Điều phối nhiều repository hoặc dịch vụ thành một nghiệp vụ | Service |
-| Thay đổi hành vi cơ sở cho nhiều repository | Cơ chế custom base repository phù hợp |
+| A simple query clearly expressed by method name | Module's derived query |
+| A standalone custom query that can be declared directly | Module's appropriate query annotation mechanism |
+| A group of custom queries with a shared responsibility | One fragment |
+| Multiple independent capability groups to compose into a repository | Multiple fragments |
+| Coordinating multiple repositories or services into a business flow | Service |
+| Changing base behavior across many repositories | Appropriate custom base repository mechanism |
 
-Hai truy vấn JPA trong bài được giữ đơn giản để minh họa cách lắp ghép. Một ứng dụng thực tế có thể diễn đạt chúng bằng derived queries mà không cần custom implementation.
+The two JPA queries in this lesson are kept simple to illustrate composition. A real application could express them with derived queries without needing custom implementations.
 
-Giá trị của fragment rõ hơn khi có logic tùy chỉnh, API kho dữ liệu chuyên biệt hoặc một nhóm hành vi cần tái sử dụng. Không cần tạo một fragment mới cho từng phương thức nếu các phương thức đó thuộc cùng một trách nhiệm.
+The value of fragments becomes clearer when there is custom logic, specialized data store APIs, or a reusable group of behaviors. There is no need to create a new fragment for every individual method if those methods share the same responsibility.
 
-## 14. Chẩn đoán khi repository không được ghép đúng
+## 14. Diagnosing when a repository is not composed properly
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Repository không có phương thức custom ở compile time | Interface repository đã extends interface fragment chưa |
-| Spring cố phân tích phương thức custom như derived query | Implementation fragment có được phát hiện và lắp đúng không |
-| Báo lỗi không tìm thấy thuộc tính từ một tên phương thức tùy chỉnh | Kiểm tra discovery trước khi kết luận tên truy vấn sai |
-| Implementation không được chọn | Tên lớp, hậu tố, package và cấu hình repository scanning |
-| Có nhiều ứng viên implementation | Quy tắc tên bean và đăng ký implementation tường minh |
-| EntityManager null trong đối tượng tự tạo | Có đang new implementation ngoài Spring hay không |
-| Gọi một phương thức nhưng chạy implementation khác mong đợi | Chữ ký trùng và thứ tự fragment |
-| Lời gọi lặp hoặc phụ thuộc vòng | Fragment có gọi ngược repository đang chứa nó không |
-| Hai thao tác không cùng transaction | Ranh giới service, transaction manager và cách đi qua proxy |
-| Chạy được trên module này nhưng lỗi trên module khác | Implementation có phụ thuộc API hoặc mapping của kho cụ thể không |
+| Repository lacks the custom method at compile time | Does the repository interface extend the fragment interface |
+| Spring tries to parse the custom method as a derived query | Was the fragment implementation discovered and wired properly |
+| Error reporting property not found from a custom method name | Check discovery before concluding the query name is wrong |
+| Implementation is not picked up | Class name, postfix, package, and repository scanning configuration |
+| Multiple implementation candidates exist | Bean naming rules and explicit implementation registration |
+| EntityManager is null in a manually constructed object | Is the implementation being instantiated with `new` outside Spring |
+| Calling a method runs a different implementation than expected | Overlapping signatures and fragment order |
+| Recursive calls or circular dependency | Does the fragment call back into the repository containing it |
+| Two operations do not share a transaction | Service boundaries, transaction manager, and proxy traversal |
+| Works on one module but fails on another | Does the implementation depend on a specific store's API or mapping |
 
-Có hai tầng cần xác minh riêng:
+There are two separate layers to verify:
 
-1. **Lắp ghép:** repository có đúng fragment và chuyển lời gọi đúng implementation.
-2. **Truy cập dữ liệu:** implementation có query, mapping, transaction và dependency đúng.
+1. **Wiring:** the repository has the right fragments and routes calls to the right implementations.
+2. **Data access:** the implementation has valid queries, mappings, transactions, and dependencies.
 
-Một lỗi ở câu JPQL không có nghĩa composition sai. Ngược lại, một implementation query đúng vẫn không giúp repository hoạt động nếu implementation chưa được phát hiện.
+An error in a JPQL statement does not mean composition is broken. Conversely, a correct query implementation still will not make the repository work if the implementation has not been discovered.
 
-## 15. Các điểm cần hiểu khi thay đổi cấu trúc
+## 15. Points to review when changing structure
 
-Khi bổ sung hoặc sắp xếp lại fragment:
+When adding or rearranging fragments:
 
-- Kiểm tra tên phương thức và chữ ký có trùng với fragment khác hoặc repository cơ sở không.
-- Nếu có trùng, xác định rõ implementation nào được chọn và vì sao.
-- Giữ cùng trách nhiệm trong một fragment để hợp đồng dễ hiểu.
-- Đặt logic phối hợp nhiều thao tác ở nơi thể hiện rõ trình tự và transaction.
-- Kiểm tra khả năng phát hiện implementation theo đúng cấu hình module.
-- Xác định phạm vi tái sử dụng thật sự của implementation.
+- Check whether method names and signatures collide with other fragments or the base repository.
+- If there is an overlap, determine clearly which implementation is selected and why.
+- Keep related responsibilities in one fragment so contracts stay easy to understand.
+- Place multi-operation coordination logic where execution order and transactions are explicit.
+- Verify implementation discovery according to the module's configuration.
+- Determine the actual reuse scope of each implementation.
 
-Các điểm trên giúp đánh giá thay đổi composition. Những thuộc tính như độ đúng của truy vấn, tải quan hệ và hiệu năng vẫn cần được xem xét trên kho dữ liệu thực tế.
+These points help evaluate composition changes. Properties such as query correctness, relationship loading, and performance still need to be verified against the actual data store.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-1. CustomerRepository cần khai báo gì để có cả phương thức tìm kiếm và thống kê trong bài?
-2. Tạo CustomerSearchImpl nhưng không ghép CustomerSearch vào repository có tự thêm phương thức vào API repository không?
-3. Gọi findActiveInCountry có tự gọi countInactiveInCountry sau đó không?
-4. Vì sao tên CustomerSearchImpl liên quan đến CustomerSearch, thay vì bắt buộc đặt mọi mã trong CustomerRepositoryImpl?
-5. Nếu hai fragment custom cùng cung cấp một chữ ký hợp lệ, yếu tố nào cần xét để biết implementation được ưu tiên?
-6. Vì sao một service gọi hai fragment cần tự xác định ranh giới transaction?
-7. Có thể dùng nguyên implementation JPQL này cho mọi module Spring Data không?
-8. Nếu phương thức custom bị phân tích như derived query, nên kiểm tra điều gì trước?
+1. What must CustomerRepository declare to have both the search and statistics methods in this lesson?
+2. Does creating CustomerSearchImpl without composing CustomerSearch into the repository automatically add the method to the repository API?
+3. Does calling findActiveInCountry automatically call countInactiveInCountry afterward?
+4. Why is the name CustomerSearchImpl tied to CustomerSearch instead of forcing all code into CustomerRepositoryImpl?
+5. If two custom fragments both provide a valid matching signature, what factor must be examined to know which implementation takes precedence?
+6. Why does a service calling two fragments need to define its own transaction boundary?
+7. Can this exact JPQL implementation be used as-is across every Spring Data module?
+8. If a custom method is parsed as a derived query, what should you check first?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. Kế thừa cả CustomerSearch và CustomerStatistics, đồng thời có các implementation tương ứng được phát hiện.
-2. Không. API repository cần ghép hợp đồng fragment.
-3. Không. Mỗi lời gọi được chuyển đến implementation của phương thức đó.
-4. Vì mô hình fragment gắn implementation với từng hợp đồng khả năng, giúp ghép nhiều phần độc lập.
-5. Thứ tự các fragment tùy chỉnh trong composition, cùng các quy tắc ưu tiên liên quan.
-6. Composition chỉ ghép khả năng, không tự gom nhiều lời gọi thành một đơn vị transaction.
-7. Không. JPQL và EntityManager là phần phụ thuộc JPA.
-8. Kiểm tra tên implementation, hậu tố, phạm vi phát hiện và việc ghép fragment.
+1. Extend both CustomerSearch and CustomerStatistics, while ensuring the corresponding implementations are discovered.
+2. No. The repository API must compose the fragment contract.
+3. No. Each call is routed to the implementation of that specific method.
+4. Because the fragment model ties implementations to individual capability contracts, making it easy to compose multiple independent parts.
+5. The order of custom fragments in composition, along with the associated precedence rules.
+6. Composition only combines capabilities; it does not automatically group multiple calls into a single transaction unit.
+7. No. JPQL and EntityManager are JPA-specific dependencies.
+8. Check the implementation name, postfix, discovery scope, and fragment composition.
 
-Nguyên tắc áp dụng là chia hợp đồng theo khả năng, cung cấp implementation tương ứng rồi ghép chúng qua repository interface. Trình tự nghiệp vụ, transaction và khả năng của kho dữ liệu cần được thiết kế rõ bên cạnh cơ chế composition.
+The guiding principle is to split contracts by capability, provide corresponding implementations, and compose them via the repository interface. Business sequencing, transactions, and data store capabilities must be designed explicitly alongside the composition mechanism.

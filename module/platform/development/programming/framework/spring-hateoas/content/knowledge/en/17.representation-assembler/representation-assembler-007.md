@@ -1,14 +1,14 @@
-# Tách assembler khỏi controller
+# Separating the Assembler from the Controller
 
-Trong một REST API dùng Spring HATEOAS, controller nên tập trung tiếp nhận HTTP request, gọi nghiệp vụ và trả response. Việc chuyển domain object thành dữ liệu công khai, gắn link `self`, link collection và các link hành động nên được gom vào một lớp assembler. Spring HATEOAS cung cấp `RepresentationModelAssembler` để chuẩn hóa ranh giới này.
+In a REST API using Spring HATEOAS, the controller should focus on receiving HTTP requests, invoking business logic, and returning responses. Converting a domain object into public data and attaching `self` links, collection links, and action links should be gathered into an assembler class. Spring HATEOAS provides `RepresentationModelAssembler` to standardize this boundary.
 
-Khi chưa tách assembler, controller thường vừa gọi service, vừa tạo DTO, vừa dựng URI, vừa quyết định relation nào xuất hiện. Một controller có nhiều endpoint sẽ lặp lại cách ánh xạ và tạo link. Khi cấu trúc response thay đổi, phải sửa nhiều nơi và rất dễ làm các endpoint trả representation không nhất quán.
+Without separating the assembler, a controller often calls the service, builds the DTO, constructs URIs, and decides which relations appear all at once. A controller with multiple endpoints will repeat mapping and link-building logic. When the response structure changes, you must edit multiple places and risk making endpoints return inconsistent representations.
 
-Tách assembler giúp mỗi thành phần có một trách nhiệm rõ ràng: service thực hiện nghiệp vụ và truy xuất dữ liệu; assembler chuyển domain object thành resource representation cùng hypermedia link; controller điều phối HTTP và gọi assembler. Đây là cách tổ chức phù hợp với mục tiêu của Spring HATEOAS: công bố tài nguyên có dữ liệu và các quan hệ điều hướng để client khám phá.
+Separating the assembler gives each component a clear responsibility: the service executes business logic and retrieves data; the assembler converts domain objects into resource representations with hypermedia links; the controller coordinates HTTP and calls the assembler. This organization matches the goal of Spring HATEOAS: exposing resources with data and navigational relations for clients to discover.
 
-## Ranh giới trách nhiệm
+## Responsibility Boundaries
 
-Giả sử API quản lý đơn hàng. Khi client gọi `GET /api/orders/{id}`, ứng dụng cần tìm đơn hàng, chuyển nó thành DTO công khai và gắn các link như `self`, `orders`, `cancel` nếu thao tác còn khả dụng.
+Consider an order management API. When a client calls `GET /api/orders/{id}`, the application needs to locate the order, convert it into a public DTO, and attach links such as `self`, `orders`, and `cancel` if the operation is still available.
 
 ```mermaid
 flowchart LR
@@ -20,18 +20,18 @@ flowchart LR
     F --> G[HTTP response]
 ```
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Should Not Do |
 | --- | --- | --- |
-| Controller | Ánh xạ endpoint, đọc path/query/body, gọi service và trả status/header/body. | Tự viết lặp lại logic ánh xạ từng trường và ghép URL bằng chuỗi. |
-| Service | Thực hiện quy tắc nghiệp vụ, kiểm tra trạng thái/quyền và lấy domain data. | Tạo JSON hoặc phụ thuộc vào `EntityModel` nếu domain không cần biết HTTP. |
-| Assembler | Chuyển domain object thành DTO/resource model và thêm link theo ngữ cảnh representation. | Truy vấn database, thực hiện nghiệp vụ hoặc gọi controller bean. |
-| DTO/resource model | Định nghĩa dữ liệu và hypermedia được công bố cho client. | Phơi bày toàn bộ JPA entity và quan hệ lưu trữ nội bộ. |
+| Controller | Map endpoints, read path/query/body, call the service, and return status/headers/body. | Duplicate field-mapping logic and concatenate URLs with strings. |
+| Service | Enforce business rules, check state/permissions, and retrieve domain data. | Build JSON or depend on `EntityModel` when the domain does not need to know about HTTP. |
+| Assembler | Convert domain objects into DTOs/resource models and add links based on representation context. | Query the database, execute business logic, or invoke controller beans. |
+| DTO/resource model | Define the data and hypermedia exposed to clients. | Expose raw JPA entities and internal storage relationships. |
 
-Assembler là lớp chuyển đổi ở ranh giới API. Nó có thể biết endpoint controller để tạo link theo mapping, nhưng không cần inject controller như một Spring bean hoặc gọi trực tiếp method controller. `methodOn(...)` tạo một mô tả method để Spring HATEOAS phân tích mapping; nó không phải lời gọi HTTP và không thực thi nghiệp vụ controller.
+The assembler is a conversion layer at the API boundary. It may know about controller endpoints to build links from mappings, but it does not need to inject the controller as a Spring bean or invoke controller methods directly. `methodOn(...)` creates a method description for Spring HATEOAS to inspect the mapping; it is not an HTTP call and does not execute controller logic.
 
-## Bắt đầu từ DTO và resource representation
+## Starting from DTOs and Resource Representations
 
-Không nên mặc định trả trực tiếp JPA entity. Hãy định nghĩa dữ liệu mà client cần đọc. Ví dụ, response đơn hàng chỉ công bố mã, trạng thái và tổng tiền:
+Avoid returning JPA entities directly by default. Define the data that clients need to read. For example, an order response exposes only the ID, status, and total amount:
 
 ```java
 import java.math.BigDecimal;
@@ -45,15 +45,15 @@ public record OrderDto(
 }
 ```
 
-`OrderDto` không chứa link. `EntityModel<OrderDto>` sẽ bọc DTO cùng các link của resource. Cách này giữ riêng dữ liệu công khai và metadata hypermedia, đồng thời cho phép domain model thay đổi mà không buộc response phải thay đổi theo.
+`OrderDto` does not contain links. `EntityModel<OrderDto>` wraps the DTO together with the resource's links. This keeps public data separate from hypermedia metadata and allows the domain model to change without forcing the response to change along with it.
 
-Nếu cần một resource có cấu trúc riêng, có thể định nghĩa class kế thừa `RepresentationModel`. Tuy nhiên, với DTO đã mô tả đầy đủ nội dung, `EntityModel<DTO>` thường là lựa chọn ngắn gọn và dễ đọc.
+If you need a resource with a custom structure, you can define a class extending `RepresentationModel`. However, when a DTO already describes the content completely, `EntityModel<DTO>` is usually the concise and readable choice.
 
-## Dùng RepresentationModelAssembler
+## Using RepresentationModelAssembler
 
-`RepresentationModelAssembler<T, D>` là interface của Spring HATEOAS. `T` là kiểu domain input; `D` là kiểu representation được tạo và phải kế thừa `RepresentationModel`. Phương thức quan trọng nhất là `toModel(T entity)`, nhận một đối tượng và trả về resource model.
+`RepresentationModelAssembler<T, D>` is a Spring HATEOAS interface. `T` is the domain input type; `D` is the generated representation type and must extend `RepresentationModel`. The most important method is `toModel(T entity)`, which accepts one object and returns a resource model.
 
-Assembler cho đơn hàng có thể được viết như sau:
+An assembler for orders can be written as follows:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -90,13 +90,13 @@ public class OrderModelAssembler
 }
 ```
 
-Trong ví dụ, `Order` là domain object; `OrderDto` là dữ liệu response; `EntityModel<OrderDto>` là representation hoàn chỉnh có link. `linkTo(...)` và `methodOn(...)` tạo URI theo mapping controller. Relation `cancel` chỉ xuất hiện khi trạng thái đơn hàng cho phép hủy. `canBeCancelled()` là quy tắc domain giả định của ứng dụng, không phải method của Spring HATEOAS.
+In this example, `Order` is the domain object; `OrderDto` is the response data; `EntityModel<OrderDto>` is the complete representation with links. `linkTo(...)` and `methodOn(...)` generate URIs from controller mappings. The `cancel` relation only appears when the order status permits cancellation. `canBeCancelled()` is an assumed application domain rule, not a Spring HATEOAS method.
 
-Assembler không gọi `OrderService` để tự tìm đơn hàng. Controller hoặc tầng ứng dụng cung cấp domain object đã được tải và kiểm tra. Nhờ vậy, phép chuyển đổi có đầu vào rõ ràng, dễ kiểm thử và không phát sinh truy vấn ẩn trong lúc serialize response.
+The assembler does not call `OrderService` to look up the order itself. The controller or application layer provides the loaded and validated domain object. As a result, the conversion has a clear input, is easy to test, and does not trigger hidden queries while serializing the response.
 
-## Controller chỉ điều phối request
+## The Controller Only Coordinates Requests
 
-Sau khi có assembler, controller không cần ánh xạ từng trường hoặc tạo link cho từng đơn hàng:
+Once the assembler is in place, the controller no longer needs to map individual fields or create links for each order:
 
 ```java
 import java.net.URI;
@@ -155,46 +155,46 @@ class OrderController {
 }
 ```
 
-Controller chỉ biết service và assembler. Endpoint chi tiết lấy domain object rồi chuyển cho `toModel`. Endpoint collection dùng `toCollectionModel`, phương thức mặc định của `RepresentationModelAssembler`, để ánh xạ từng phần tử thành model. Controller thêm self link cho collection vì đây là link của endpoint collection hiện tại.
+The controller only knows about the service and the assembler. The detail endpoint fetches the domain object and passes it to `toModel`. The collection endpoint uses `toCollectionModel`, the default method of `RepresentationModelAssembler`, to map each element to a model. The controller adds the collection's self link because it is a link for the current collection endpoint.
 
-Trong ví dụ `create()` được rút gọn để làm rõ luồng; ứng dụng thực tế thường nhận request DTO, validate dữ liệu, truyền command vào service và trả response `201 Created` cùng `Location`. Link `self` của resource vừa tạo có thể được dùng làm URI trong header `Location`, giúp body và header cùng trỏ đến một tài nguyên.
+In the example, `create()` is abbreviated to highlight the flow; real-world applications typically accept a request DTO, validate input, pass a command to the service, and return a `201 Created` response with `Location`. The `self` link of the newly created resource can be used as the URI in the `Location` header, ensuring both body and header point to the same resource.
 
-Nếu muốn gom cả self link collection vào assembler, có thể override `toCollectionModel(...)`. Chỉ nên làm vậy khi assembler luôn biết chính xác endpoint collection cần đại diện. Nếu cùng loại item được trả trong nhiều collection khác nhau, hãy để controller hoặc một assembler chuyên biệt thêm link theo ngữ cảnh collection.
+If you want to include the collection self link inside the assembler as well, you can override `toCollectionModel(...)`. Only do this when the assembler always knows the exact collection endpoint to represent. If the same item type is returned in multiple different collections, let the controller or a specialized assembler add links based on the collection context.
 
-## Tách assembler không có nghĩa là bỏ mọi liên hệ với controller
+## Separating the Assembler Does Not Mean Dropping All Ties to the Controller
 
-Trong ví dụ, `OrderModelAssembler` tham chiếu `OrderController.class` để dùng `methodOn`. Đây là phụ thuộc kiểu ở mức biên dịch, không phải phụ thuộc bean lúc chạy. Assembler không inject `OrderController`, không gọi `one()` trực tiếp và không phụ thuộc vào `OrderService`.
+In the example, `OrderModelAssembler` references `OrderController.class` to use `methodOn`. This is a compile-time type dependency, not a runtime bean dependency. The assembler does not inject `OrderController`, does not call `one()` directly, and does not depend on `OrderService`.
 
-Sự phân tách có ý nghĩa ở chỗ controller không chứa logic dựng representation, còn assembler không điều phối HTTP request. Nếu cần giảm phụ thuộc vào class controller hơn nữa, có thể xem xét các abstraction tạo link theo entity như `EntityLinks` hoặc một dịch vụ URI riêng. Cách đó phù hợp khi ứng dụng có quy ước URI thống nhất hoặc muốn tách hẳn mapping khỏi assembler; không cần thêm abstraction nếu một tham chiếu `methodOn` đã đủ rõ ràng.
+The separation is meaningful because the controller contains no representation-building logic, and the assembler does not orchestrate HTTP requests. If you need to reduce coupling to the controller class even further, you can consider entity-based link abstractions such as `EntityLinks` or a dedicated URI service. That approach fits when the application has a uniform URI convention or wants to completely decouple mappings from the assembler; do not add extra abstractions if a `methodOn` reference is already clear enough.
 
-Không nên inject controller vào assembler để gọi method controller. Việc đó tạo phụ thuộc vòng giữa controller và assembler, trộn trách nhiệm HTTP với chuyển đổi representation và khiến kiểm thử khó hơn. `methodOn` chỉ dùng để mô tả method/mapping khi tạo URI.
+Do not inject a controller into an assembler to invoke controller methods. That creates a circular dependency between controller and assembler, mixes HTTP responsibilities with representation conversion, and makes testing harder. `methodOn` is only for describing the method/mapping when building URIs.
 
-## Đặt điều kiện link đúng nơi
+## Placing Link Conditions in the Right Place
 
-Assembler có thể quyết định link nào được công bố dựa trên trạng thái đã có trong domain object. Ví dụ, link `cancel` chỉ xuất hiện với đơn hàng `PENDING`. Nếu quyết định phụ thuộc quyền người dùng hoặc một chính sách phức tạp, hãy tính khả năng đó ở tầng ứng dụng/security rồi truyền kết quả vào assembler, hoặc inject một collaborator chuyên đánh giá khả năng thao tác.
+The assembler can decide which links to advertise based on state already present in the domain object. For example, the `cancel` link appears only for `PENDING` orders. If the decision depends on user permissions or a complex policy, compute that capability in the application/security layer and pass the result to the assembler, or inject a dedicated collaborator that evaluates action eligibility.
 
-Tránh để assembler tự truy vấn repository hay lặp lại quy tắc nghiệp vụ. Nếu `toModel` phải gọi database để xác định quyền, assembler sẽ trở thành một service khó nhận biết, có thể tạo N+1 query khi ánh xạ collection. Đầu vào của assembler nên chứa đủ dữ liệu cần thiết để xây representation.
+Avoid letting the assembler query repositories or duplicate business rules. If `toModel` has to call the database to check permissions, the assembler becomes an obscured service that can cause N+1 queries when mapping collections. The assembler's input should already contain all the data needed to build the representation.
 
-Link không phải cơ chế bảo mật. Dù response không có link `cancel`, endpoint hủy vẫn phải xác thực, kiểm tra quyền và kiểm tra trạng thái mỗi khi nhận request. Trạng thái có thể thay đổi sau khi client nhận representation.
+Links are not a security mechanism. Even if a response omits the `cancel` link, the cancellation endpoint must still authenticate, authorize, and validate state on every request. State can change after the client receives a representation.
 
-## Tổ chức nhiều assembler theo use case
+## Organizing Multiple Assemblers by Use Case
 
-Một loại domain object có thể có nhiều cách biểu diễn. Ví dụ, danh sách đơn hàng chỉ cần mã và trạng thái, còn trang chi tiết cần thêm tổng tiền, địa chỉ giao hàng và link hóa đơn. Có thể tạo các DTO/resource riêng như `OrderSummaryModel` và `OrderDetailModel`, cùng assembler tương ứng.
+One domain object type can have multiple representations. For instance, an order list may only need ID and status, while a detail page needs total amount, shipping address, and an invoice link. You can create separate DTOs/resources such as `OrderSummaryModel` and `OrderDetailModel`, along with corresponding assemblers.
 
-| Trường hợp | Cách tổ chức |
+| Case | Organization |
 | --- | --- |
-| Cùng dữ liệu, cùng tập link ở nhiều endpoint | Dùng một assembler chung. |
-| Danh sách và chi tiết có payload khác nhau | Tách DTO và assembler theo representation. |
-| Link phụ thuộc ngữ cảnh collection | Thêm link ở controller collection hoặc assembler chuyên biệt. |
-| Nhiều domain type có chung một relation/URI convention | Cân nhắc abstraction dùng chung sau khi có nhu cầu thực tế. |
+| Same data, same set of links across multiple endpoints | Use one shared assembler. |
+| List and detail have different payloads | Split DTOs and assemblers per representation. |
+| Links depend on collection context | Add links in the collection controller or a specialized assembler. |
+| Multiple domain types share a relation/URI convention | Consider a shared abstraction once an actual need arises. |
 
-Không nên tạo một assembler duy nhất với nhiều cờ boolean như `toModel(order, true, false, true)` để điều khiển mọi biến thể. Các tham số như vậy khiến ý nghĩa response khó đọc và dễ tạo tổ hợp không hợp lệ. Tên assembler theo use case giúp hợp đồng rõ ràng hơn.
+Do not create a single assembler with multiple boolean flags like `toModel(order, true, false, true)` to control all variants. Such parameters make response semantics hard to read and can easily produce invalid combinations. Naming assemblers by use case keeps the contract clearer.
 
-## Kiểm thử assembler và controller
+## Testing the Assembler and Controller
 
-Nên kiểm thử hai lớp ở hai mức khác nhau. Unit test assembler tập trung vào ánh xạ trường và quy tắc thêm link. Kiểm thử controller qua MockMvc xác nhận wiring, status, media type và JSON HAL mà client thực sự nhận.
+Test the two layers at two different levels. Assembler unit tests focus on field mapping and link-addition rules. Controller tests via MockMvc verify wiring, status codes, media types, and the HAL JSON that clients actually receive.
 
-Ví dụ kiểm thử tích hợp:
+Integration test example:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -231,37 +231,37 @@ class OrderControllerTest {
 }
 ```
 
-Test cần có fixture cho UUID đã dùng. Nếu kiểm thử riêng assembler với `WebMvcLinkBuilder`, hãy thiết lập request context giả lập phù hợp cho việc dựng base URI, hoặc dùng kiểm thử tích hợp qua MockMvc để Spring cung cấp request context. Luôn dọn `RequestContextHolder` sau unit test để tránh rò rỉ context giữa các test.
+The test needs a fixture for the UUID used. When testing the assembler directly with `WebMvcLinkBuilder`, set up an appropriate mock request context for building base URIs, or use integration testing via MockMvc so Spring supplies the request context. Always clean up `RequestContextHolder` after unit tests to prevent context leaks between tests.
 
-Các trường hợp nên kiểm tra thêm:
+Additional cases worth testing:
 
-- `toModel` ánh xạ đúng các trường được phép công bố và không để lộ thuộc tính nội bộ.
-- Mỗi resource có self link trỏ đến đúng ID.
-- Link hành động xuất hiện khi trạng thái và quyền cho phép, đồng thời vắng mặt khi không cho phép.
-- `toCollectionModel` tạo đúng item model; collection có self link phù hợp với endpoint.
-- Controller trả đúng `Content-Type`, status và `Location` khi tạo tài nguyên.
-- Lỗi từ service như không tìm thấy hoặc không có quyền được chuyển thành HTTP response theo hợp đồng.
+- `toModel` accurately maps allowed public fields and does not leak internal properties.
+- Each resource has a `self` link pointing to the correct ID.
+- Action links appear when state and permissions allow, and are absent when disallowed.
+- `toCollectionModel` produces the expected item models; the collection has a self link matching the endpoint.
+- The controller returns the expected `Content-Type`, status, and `Location` when creating a resource.
+- Service errors such as not found or forbidden are translated into HTTP responses per contract.
 
-## Lỗi thường gặp khi chưa tách assembler
+## Common Mistakes When Not Separating the Assembler
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Solution |
 | --- | --- | --- |
-| Controller tự tạo DTO và link ở nhiều method | Logic lặp lại và response không đồng nhất. | Chuyển ánh xạ item sang `RepresentationModelAssembler`. |
-| Assembler inject controller bean | Có thể tạo dependency vòng và trộn trách nhiệm. | Dùng `methodOn(Controller.class)` để tham chiếu mapping. |
-| Assembler truy vấn repository | Tạo N+1 query và làm lớp chuyển đổi khó kiểm thử. | Tải dữ liệu ở service trước, truyền domain object đầy đủ vào assembler. |
-| Assembler thực hiện quy tắc nghiệp vụ | Logic domain bị phân tán ở lớp biểu diễn. | Để service/domain quyết định trạng thái và khả năng thao tác. |
-| Dùng một DTO cho mọi representation | Payload thừa hoặc thiếu trường theo use case. | Tạo DTO/assembler theo summary, detail hoặc use case cụ thể. |
-| Chỉ kiểm thử mapper, không kiểm thử HTTP | Có thể bỏ sót cấu hình HAL, content negotiation hoặc controller wiring. | Bổ sung MockMvc contract test. |
+| Controller creates DTOs and links in multiple methods | Duplicated logic and inconsistent responses. | Move item mapping into a `RepresentationModelAssembler`. |
+| Assembler injects a controller bean | Can create circular dependencies and mix responsibilities. | Use `methodOn(Controller.class)` to reference mappings. |
+| Assembler queries repositories | Causes N+1 queries and makes the conversion layer hard to test. | Load data in the service first, passing a complete domain object to the assembler. |
+| Assembler enforces business rules | Domain logic becomes scattered in the representation layer. | Let the service/domain decide state and action eligibility. |
+| Using one DTO for every representation | Payload has extra or missing fields depending on the use case. | Create DTOs/assemblers for summary, detail, or specific use cases. |
+| Testing only the mapper, not HTTP | Can miss HAL configuration, content negotiation, or controller wiring issues. | Add MockMvc contract tests. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng `RepresentationModelAssembler` để gom việc chuyển domain object thành resource representation.
-- Giữ controller tập trung vào HTTP orchestration và lời gọi service.
-- Dùng DTO riêng để kiểm soát dữ liệu công khai; bọc DTO bằng `EntityModel` khi cần link.
-- Tạo URI bằng `linkTo(methodOn(...))`, không ghép URL thủ công.
-- Không inject hoặc gọi controller bean từ assembler; `methodOn` chỉ mô tả mapping.
-- Không truy vấn database hay triển khai nghiệp vụ trong assembler.
-- Tách assembler theo use case khi payload hoặc tập link khác nhau đáng kể.
-- Kiểm thử cả phép ánh xạ và response HAL cuối cùng.
+- Use `RepresentationModelAssembler` to centralize converting domain objects into resource representations.
+- Keep controllers focused on HTTP orchestration and service calls.
+- Use dedicated DTOs to control public data; wrap DTOs with `EntityModel` when links are needed.
+- Build URIs with `linkTo(methodOn(...))`, not manual URL concatenation.
+- Do not inject or invoke controller beans from an assembler; `methodOn` only describes the mapping.
+- Do not query the database or implement business logic inside an assembler.
+- Split assemblers by use case when payloads or link sets differ significantly.
+- Test both the mapping logic and the final HAL response.
 
-Khi assembler chịu trách nhiệm tạo representation, controller trở nên ngắn và dễ đọc hơn. Quy tắc ánh xạ cùng hypermedia link được tập trung, tái sử dụng và kiểm thử độc lập; controller chỉ điều phối request và để service xử lý nghiệp vụ. Ranh giới này giúp API giữ response nhất quán khi số endpoint và quan hệ tài nguyên tăng lên.
+When the assembler takes responsibility for building representations, controllers become shorter and easier to read. Mapping rules and hypermedia links are centralized, reused, and tested independently; controllers merely coordinate requests and leave business logic to services. This boundary helps the API maintain consistent responses as the number of endpoints and resource relationships grows.

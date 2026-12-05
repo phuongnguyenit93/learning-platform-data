@@ -1,97 +1,97 @@
-# Ranh giới giữa kiểu giá trị dùng chung và engine tìm kiếm của store
+# Boundaries between shared value types and store search engines
 
-Một ứng dụng tạo được `Range`, `Point` hoặc `Vector` chưa chứng minh kho dữ liệu có thể tìm kiếm theo kiểu đó. Kiểu Java mô tả giá trị và ý định; query translator, mapping, driver, index và engine của store mới quyết định cách thực thi.
+An application being able to construct `Range`, `Point`, or `Vector` does not prove the data store can search by those types. Java types describe values and intent; the store's query translator, mapping, driver, indexes, and engine determine how execution actually happens.
 
-Bài học thuộc chương **Kiểu dữ liệu dùng chung** của module **SPRING_DATA_COMMONS**. Mục tiêu là sử dụng abstraction chung của Spring Data mà vẫn nhận biết những quyết định phải đặt ở mô-đun lưu trữ hoặc ứng dụng: ngữ nghĩa cận, hệ tọa độ, embedding, score, điều kiện lọc, phân trang và khả năng truy vấn thực tế.
+This lesson belongs to the **Shared Data Types** chapter of the **SPRING_DATA_COMMONS** module. The goal is to use Spring Data's shared abstractions while recognizing which decisions must live in the storage module or application: bound semantics, coordinate systems, embeddings, scores, filter predicates, pagination, and real query capabilities.
 
-## 1. Bốn lớp trách nhiệm trong một truy vấn
+## 1. Four layers of responsibility in a query
 
-Có thể nhìn một yêu cầu tìm kiếm qua bốn lớp:
+A search request can be viewed across four layers:
 
 ```text
-Ý định của ứng dụng
+Application intent
     |
     v
-Kiểu giá trị và hợp đồng Java
+Value types and Java contracts
     |
     v
-Mapping + dịch truy vấn của store module
+Store module mapping + query translation
     |
     v
-Driver + database/search engine + index
+Driver + database/search engine + indexes
 ```
 
-Ví dụ “tìm 10 sản phẩm gần một query embedding, trong khoảng giá đã chọn” cần nhiều quyết định:
+For example, "find 10 products near a query embedding, within a chosen price range" requires multiple decisions:
 
-| Lớp | Quyết định |
+| Layer | Decisions |
 | --- | --- |
-| Ứng dụng | Phạm vi tenant, khoảng giá, model tương thích, ý nghĩa “gần” |
-| Commons | Dùng kiểu như `Range`, `Vector`, kiểu kết quả phù hợp |
-| Store module | Chuyển điều kiện sang ngôn ngữ truy vấn, chuyển kiểu dữ liệu |
-| Engine/index | Chọn ứng viên, áp dụng thuật toán tìm kiếm, trả dữ liệu và score |
+| Application | Tenant scope, price range, compatible model, meaning of "near" |
+| Commons | Using types like `Range`, `Vector`, and suitable result types |
+| Store module | Translating conditions into query language, converting data types |
+| Engine/index | Selecting candidates, applying search algorithms, returning data and scores |
 
-Commons giúp các lớp giao tiếp bằng những kiểu quen thuộc. Nó không cung cấp một engine tìm kiếm thay thế cho mọi database.
+Commons helps layers communicate with familiar types. It does not provide a universal search engine replacing every database.
 
-Cũng cần tránh suy luận ngược: hai store sử dụng cùng một lớp Vector không có nghĩa chúng có cùng index, cùng thuật toán, cùng thang điểm hoặc cùng chi phí truy vấn.
+Also avoid reverse reasoning: two stores using the same Vector class do not necessarily share the same indexes, algorithms, score scales, or query costs.
 
-## 2. Kiểu dùng chung cam kết điều gì?
+## 2. What do shared types guarantee?
 
-| Kiểu hoặc abstraction | Thể hiện trong Java | Không tự cung cấp |
+| Type or abstraction | Expressed in Java | Not provided automatically |
 | --- | --- | --- |
-| `Range<T>` | Hai cận và ngữ nghĩa nhận/loại giá trị biên | Query range cho mọi property trên mọi store |
-| `Point` | Giá trị tọa độ x, y | Toàn bộ quy ước hệ tọa độ và index không gian |
-| `Distance` | Độ lớn gắn với metric | Engine tính khoảng cách từ mọi loại tọa độ |
-| `Vector` | Dãy số có số chiều cố định | Model tạo embedding và index vector |
-| `Score` | Giá trị điểm gắn với ngữ nghĩa scoring | Một thang điểm thống nhất cho mọi engine |
-| `GeoResults<T>`, `SearchResults<T>` | Nội dung và metadata của kết quả tương ứng | Khả năng sinh ra kết quả đó từ mọi repository |
-| `Pageable`, `Sort` | Ý định phân trang và sắp xếp | Mọi chế độ phân trang hoặc mọi khóa sort đều hợp lệ |
+| `Range<T>` | Two bounds and inclusive/exclusive boundary semantics | Range queries for every property on every store |
+| `Point` | Coordinate values x, y | Full coordinate system conventions and spatial indexes |
+| `Distance` | Magnitude paired with a metric | Engine computing distance from arbitrary coordinate types |
+| `Vector` | Fixed-dimension sequence of numbers | Embedding generation models and vector indexes |
+| `Score` | Score value paired with scoring semantics | A uniform score scale across all engines |
+| `GeoResults<T>`, `SearchResults<T>` | Content and corresponding result metadata | Ability to produce those results from every repository |
+| `Pageable`, `Sort` | Pagination and sorting intent | That every pagination mode or sort key is valid |
 
-Một số kiểu có thao tác Java hữu ích, chẳng hạn `Range.contains`. Thao tác đó vẫn không phải một truy vấn chạy trong database và không cho biết index nào sẽ được dùng.
+Some types offer useful Java operations, such as `Range.contains`. Even so, that operation is not a query running inside a database and reveals nothing about which index will be used.
 
-Tài liệu Commons lưu ý rằng từ khóa query và kiểu kết quả phải được đối chiếu với từng store. Có thể xem [query keywords](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html) và [query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html). Các wrapper geospatial chỉ có ý nghĩa thực thi trên những store có khả năng truy vấn tương ứng.
+Commons documentation notes that query keywords and return types must be checked against each store. See [query keywords](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html) and [query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html). Geospatial wrappers only carry execution meaning on stores with corresponding query support.
 
-## 3. Tạo đối tượng, lưu dữ liệu và tìm kiếm là ba mức khác nhau
+## 3. Object construction, data persistence, and search are three distinct levels
 
-### 3.1. Mức một: biểu diễn giá trị
+### 3.1. Level one: value representation
 
 ```java
 Range<Integer> quantity = Range.rightOpen(10, 20);
 Vector query = Vector.of(0.2f, -0.1f, 0.7f);
 ```
 
-Đoạn mã này chứng minh ứng dụng có API tương ứng trên classpath và tạo được các đối tượng Java.
+This snippet proves the application has the corresponding APIs on its classpath and can construct those Java objects.
 
-Nó chưa chứng minh:
+It does not prove that:
 
-- Một entity có field cùng kiểu sẽ được mapping đúng.
-- Driver truyền được biểu diễn native mà database yêu cầu.
-- Repository factory hiểu một chữ ký query cụ thể.
-- Database đã có cấu hình và index để tìm kiếm.
-- Kết quả trả về đáp ứng hợp đồng nghiệp vụ.
+- An entity with fields of those types will be mapped properly.
+- The driver transmits the native representation required by the database.
+- The repository factory understands a particular query signature.
+- The database already has the configuration and indexes to search.
+- Returned results satisfy the business contract.
 
-### 3.2. Mức hai: mapping và lưu trữ
+### 3.2. Level two: mapping and persistence
 
-Một converter có thể chuyển một kiểu Java thành mảng số, document, chuỗi hoặc kiểu native. Đọc lại được cùng dữ liệu là một bằng chứng về đường mapping.
+A converter can turn a Java type into a numeric array, document, string, or native type. Reading back the same data is evidence of the mapping path.
 
-Nhưng lưu Vector thành một mảng số chưa biến mảng đó thành index vector. Lưu Point thành hai số chưa chứng minh engine dùng đúng mô hình địa lý để tìm điểm gần nhất.
+However, persisting a Vector as a numeric array does not turn that array into a vector index. Persisting a Point as two numbers does not prove the engine uses the right geographic model to find nearest points.
 
-### 3.3. Mức ba: thực thi truy vấn có ngữ nghĩa
+### 3.3. Level three: semantically accurate query execution
 
-Một query có thể cần:
+A query may require:
 
 ```text
-Kiểu dữ liệu native đúng
-    + toán tử đúng
-    + phiên bản server hỗ trợ
-    + index hoặc cấu hình tìm kiếm thích hợp
-    + tham số query đúng
+Correct native data type
+    + right operator
+    + supporting server version
+    + appropriate index or search configuration
+    + valid query parameters
 ```
 
-Khi một trong các thành phần này thiếu, hành vi có thể là lỗi, truy vấn chậm hoặc một cách thực thi khác với kỳ vọng. Không dùng việc save thành công làm bằng chứng rằng mọi chức năng tìm kiếm đã sẵn sàng.
+When any of these pieces is missing, behavior can be an error, a slow query, or execution differing from expectations. Do not treat a successful save as proof that all search capabilities are ready.
 
-## 4. Ví dụ Range: cùng ngữ nghĩa Java, khả năng dịch tùy store
+## 4. Range example: shared Java semantics, store-dependent translation
 
-### 4.1. Ý nghĩa của khoảng phải được giữ nguyên
+### 4.1. Range meaning must be preserved
 
 ```java
 import org.springframework.data.domain.Range;
@@ -99,19 +99,19 @@ import org.springframework.data.domain.Range;
 Range<Integer> quantities = Range.rightOpen(10, 20);
 ```
 
-Ý định là:
+The intent is:
 
 ```text
 quantity >= 10 AND quantity < 20
 ```
 
-Một translator đúng cho hợp đồng này phải phân biệt cận trên mở với cận trên đóng. Không thể thay bằng một biểu thức nhận cả hai đầu rồi coi là tương đương.
+A correct translator for this contract must distinguish an exclusive upper bound from an inclusive upper bound. It cannot be replaced with an expression inclusive on both ends and treated as equivalent.
 
-Cũng cần xác định cách xử lý cận không giới hạn, giá trị null của property và kiểu dữ liệu thực tế của field.
+You must also define how unbounded endpoints, null property values, and the actual field data type are handled.
 
-### 4.2. Một ví dụ được hỗ trợ bởi Spring Data MongoDB
+### 4.2. An example supported by Spring Data MongoDB
 
-Trong phiên bản Spring Data MongoDB có hỗ trợ chữ ký này, có thể khai báo:
+In a Spring Data MongoDB version supporting this signature, you can declare:
 
 ```java
 import java.util.List;
@@ -135,24 +135,24 @@ interface StockRepository
 }
 ```
 
-Ví dụ giả định Java 17 trở lên, store module và kết nối MongoDB đã được cấu hình, repository được phát hiện và quantity được lưu theo kiểu số phù hợp.
+This example assumes Java 17 or later, the store module and MongoDB connection are configured, the repository is detected, and quantity is stored with an appropriate numeric type.
 
-Với:
+With:
 
 ```java
 repository.findByQuantityBetween(
         Range.rightOpen(10, 20));
 ```
 
-translator của mô-đun hỗ trợ chọn các toán tử cận tương ứng. Tài liệu MongoDB nêu riêng cách `Between` nhận `Range` và quyết định `$gt`, `$gte`, `$lt`, `$lte`; xem [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+a supporting module's translator selects the corresponding bound operators. MongoDB documentation specifically describes how `Between` accepts `Range` and decides `$gt`, `$gte`, `$lt`, and `$lte`; see [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-Đây là bằng chứng của một đường tích hợp trong một mô-đun cụ thể. Không chuyển chữ ký đó sang một repository của store khác rồi mặc định có cùng hỗ trợ.
+This is evidence of an integration path in one specific module. Do not copy that signature to a repository for another store and assume it has the same support.
 
-Việc query đúng về giá trị còn khác với việc có kế hoạch truy vấn hiệu quả. Kiểu field, phân bố dữ liệu và cấu hình index vẫn thuộc phần cần đánh giá ở store.
+Querying the right values also differs from having an efficient query plan. Field types, data distribution, and index configuration still belong to store-level evaluation.
 
-## 5. Ví dụ địa lý: Point và Distance chưa định nghĩa toàn bộ phép tìm gần
+## 5. Geographic example: Point and Distance do not define the entire proximity search
 
-Có thể tạo các giá trị:
+You can construct the values:
 
 ```java
 import org.springframework.data.geo.Distance;
@@ -163,27 +163,27 @@ Point reference = new Point(106.7009, 10.7769);
 Distance radius = new Distance(3, Metrics.KILOMETERS);
 ```
 
-Trong ví dụ này, ứng dụng chủ động quy ước tọa độ đầu là kinh độ, tọa độ sau là vĩ độ trong hệ tọa độ địa lý đã chọn.
+In this example, the application intentionally adopts the convention that the first coordinate is longitude and the second is latitude in the chosen geographic coordinate system.
 
-Tuy nhiên, riêng constructor `Point(x, y)` không mang theo toàn bộ quyết định về hệ quy chiếu, thứ tự tọa độ của một format native hoặc cách engine tính khoảng cách. `Distance` gắn độ lớn với metric; không tự triển khai một truy vấn tìm mọi địa điểm trong bán kính.
+However, the `Point(x, y)` constructor alone does not carry full decisions about the coordinate reference system, native format coordinate order, or how the engine calculates distance. `Distance` pairs a magnitude with a metric; it does not implement a query finding all places within a radius.
 
-Hợp đồng của hai lớp được mô tả trong [Point API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Point.html) và [Distance API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
+The contracts of both classes are documented in the [Point API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Point.html) and [Distance API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
 
-Trước khi thực thi, cần biết:
+Before executing, verify:
 
-| Câu hỏi | Vì sao ảnh hưởng kết quả? |
-| --- | --- |
-| Store đang nhận tọa độ theo format nào? | Cùng hai con số có thể được diễn giải khác |
-| Có đúng hệ tọa độ và đơn vị không? | Không được so độ góc với kilometer như cùng đại lượng |
-| Dùng mô hình phẳng hay địa lý? | Ngữ nghĩa khoảng cách khác nhau |
-| Toán tử yêu cầu index gì? | Khả năng thực thi và chi phí có thể phụ thuộc index |
-| Khoảng cách trả về theo đơn vị nào? | Client phải đọc đúng metadata |
+| Question | Why does it affect results? |
+|---|---|
+| Which coordinate format does the store expect? | The same two numbers can be interpreted differently |
+| Are the coordinate system and units right? | Angular degrees cannot be compared with kilometers as the same quantity |
+| Planar or geographic model? | Distance semantics differ |
+| Which index does the operator require? | Execution support and cost can depend on indexes |
+| Which unit are returned distances in? | Clients must read the metadata properly |
 
-Một `GeoResults<T>` có thể mang nội dung và thông tin khoảng cách. Wrapper này không tự tạo index không gian hoặc sửa dữ liệu tọa độ đã lưu sai.
+A `GeoResults<T>` can carry content and distance information. This wrapper does not create spatial indexes or fix mis-stored coordinate data.
 
-## 6. Ví dụ vector: biểu diễn embedding không phải engine similarity
+## 6. Vector example: representing an embedding is not a similarity engine
 
-Một Vector cho biết tọa độ và số chiều:
+A Vector conveys coordinates and dimension count:
 
 ```java
 import org.springframework.data.domain.Vector;
@@ -196,62 +196,62 @@ Vector embedding = Vector.of(
 int dimensions = embedding.size(); // 3
 ```
 
-Các số chỉ dùng minh họa, không gắn với một model thật.
+These numbers are illustrative only, not tied to a real model.
 
-Để tìm kiếm ngữ nghĩa, còn cần:
+For semantic search, you also need:
 
-- Model hoặc cặp encoder tạo query và tài liệu trong không gian tương thích.
-- Dimension, kiểu số và quy tắc chuẩn hóa phù hợp.
-- Mapping hoặc converter được store hỗ trợ.
-- Index vector và hàm đo đã được cấu hình.
-- Query API, giới hạn kết quả và điều kiện lọc hợp lệ.
-- Chính sách khi dữ liệu hoặc index chưa đồng bộ.
+- A model or compatible encoder pair producing query and document embeddings in a compatible space.
+- Matching dimensions, numeric type, and normalization rules.
+- Store-supported mappings or converters.
+- Configured vector index and similarity measure.
+- Valid query APIs, result limits, and filter conditions.
+- A policy for when data or indexes are out of sync.
 
-Cùng số chiều không chứng minh hai embedding từ hai model khác nhau có thể so sánh. Chuyển mảng double sang float cũng không tự biến dữ liệu thành một dạng index mới.
+Matching dimension count does not prove two embeddings from two different models are comparable. Converting a double array to float does not turn data into a new index type either.
 
-Hạ tầng vector search có thể sử dụng nhiều kiểu biểu diễn và khả năng thực thi riêng. Ví dụ, tài liệu Spring Data MongoDB mô tả index, các tham số query và giới hạn riêng của đường tìm kiếm này; xem [MongoDB Vector Search](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/vector-search.html).
+Vector search infrastructure can use diverse representations and store-specific execution capabilities. For example, Spring Data MongoDB documentation describes the indexes, query parameters, and limits specific to its search path; see [MongoDB Vector Search](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/vector-search.html).
 
-Không dùng `Vector.of` hoặc một annotation mapping như bằng chứng rằng engine đã sinh embedding hay tự xây toàn bộ cấu hình tìm kiếm.
+Do not treat `Vector.of` or a mapping annotation as proof that the engine generated embeddings or built the full search configuration itself.
 
-## 7. Score và kiểu kết quả không xóa khác biệt của engine
+## 7. Scores and result types do not erase engine differences
 
-### 7.1. Một con số giống nhau chưa có cùng ý nghĩa
+### 7.1. The same number does not carry the same meaning
 
-Giả sử hai hệ thống cùng trả số 0.8. Nó có thể là:
+Suppose two systems both return 0.8. It could be:
 
 ```text
-Một similarity đã chuẩn hóa
-Một distance sau phép biến đổi
-Một điểm relevance theo cấu hình engine
+A normalized similarity
+A transformed distance
+An engine-configured relevance score
 ```
 
-Không mặc định đó là xác suất 80% nội dung đúng, và không mặc định ngưỡng 0.8 có thể chuyển nguyên từ engine này sang engine khác.
+Do not assume it means an 80% probability of being correct, and do not assume a 0.8 threshold can be transferred verbatim from one engine to another.
 
-`Score` mang giá trị và ngữ nghĩa scoring liên quan. Điểm cao hơn có thể thể hiện similarity cao hơn hoặc distance lớn hơn tùy hàm. Xem [Score API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Score.html).
+`Score` carries a value and associated scoring semantics. A higher score may indicate higher similarity or greater distance depending on the function. See the [Score API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Score.html).
 
-Thông tin về hàm tính điểm mà ứng dụng nhận được cũng phụ thuộc store. Một wrapper không tự suy ra thông tin mà engine không trả về hoặc không thể hiện qua query/index.
+What function metadata the application receives also depends on the store. A wrapper cannot infer information that the engine did not return or expose through the query/index.
 
-### 7.2. Wrapper kết quả giúp tổ chức dữ liệu
+### 7.2. Result wrappers organize data
 
-`SearchResults<T>` tổ chức các kết quả có nội dung và score tương ứng; nó không phải bộ máy tự so sánh toàn bộ dữ liệu.
+`SearchResults<T>` organizes results with their content and corresponding scores; it is not an engine that compares the entire dataset itself.
 
-Một mô-đun cũng có thể có wrapper riêng với metadata chuyên biệt. Khi chuyển sang DTO chung của ứng dụng, phải quyết định thông tin nào được giữ, thông tin nào được công bố và score được giải thích theo hợp đồng nào.
+A module may also have its own wrapper with specialized metadata. When mapping to a shared application DTO, decide which details to retain, which to expose, and which contract governs score interpretation.
 
-Không ép một kiểu kết quả tìm kiếm thành `Page<T>` có tổng số bản ghi chính xác nếu đường tìm kiếm chỉ cung cấp top-k. Tổng số phần tử đã nhận không tự trở thành tổng số kết quả của toàn bộ truy vấn.
+Do not force a search result type into a `Page<T>` with an exact total record count if the search path only provides top-k. The count of received elements does not automatically become the total count of matching results for the whole query.
 
-### 7.3. Sort theo property khác xếp hạng relevance
+### 7.3. Sorting by property differs from relevance ranking
 
-`Sort.by("title")` diễn tả thứ tự theo thuộc tính title nếu store/query hỗ trợ. Nó không tự có nghĩa “sắp theo relevance rồi dùng title để phân định”.
+`Sort.by("title")` expresses ordering by the title attribute if the store/query supports it. It does not mean "sort by relevance and use title as tie-breaker".
 
-Tương tự, `Sort.by("score")` không tự biến metadata score ngoài domain thành một property mà mọi translator đều hiểu. Phải xem query API cụ thể hỗ trợ thứ tự nào và nó tương tác với ranking ra sao.
+Similarly, `Sort.by("score")` does not turn non-domain score metadata into a property understood by every translator. Check which orderings a specific query API supports and how they interact with ranking.
 
-Commons mô tả các abstraction cho vector search, nhưng lưu ý phần thực thi gắn với khả năng store; xem [Vector Search của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/vector-search.html).
+Commons describes vector search abstractions, while noting that execution is tied to store capabilities; see [Commons Vector Search](https://docs.spring.io/spring-data/commons/reference/repositories/vector-search.html).
 
-## 8. Thiết kế hợp đồng tìm kiếm của ứng dụng
+## 8. Designing an application search contract
 
-Một cách giữ ranh giới rõ ràng là mô tả yêu cầu nghiệp vụ qua một cổng truy vấn, rồi cài đặt bằng store cụ thể.
+One way to keep boundaries crisp is to describe business requirements via a query port, then implement it per concrete store.
 
-Ví dụ sau dùng Java 17 trở lên và Commons 4.0 trở lên vì có `SearchResults`:
+The following example uses Java 17 or later and Commons 4.0 or later because of `SearchResults`:
 
 ```java
 import java.math.BigDecimal;
@@ -279,139 +279,139 @@ interface CatalogSearchPort {
 }
 ```
 
-Đây là interface do ứng dụng định nghĩa, không tự có implementation chỉ nhờ tên `search`. Store adapter phải thực hiện query hoặc ủy quyền tới repository/template/client được hỗ trợ.
+This is an application-defined interface; it does not gain an automatic implementation just from naming the method `search`. The store adapter must execute the query or delegate to a supported repository, template, or client.
 
-Hợp đồng cần được diễn giải rõ:
+The contract must be made explicit:
 
-| Giá trị | Trách nhiệm |
+| Value | Responsibility |
 | --- | --- |
-| trustedTenantId | Service xác định từ ngữ cảnh hợp lệ, không nhận tùy ý từ client |
-| priceRange | Ứng dụng xác minh cận; adapter giữ đúng ngữ nghĩa khi dịch |
-| queryVector | Có dimension và dữ liệu phù hợp |
-| embeddingSpaceId | Chọn đúng model/index hoặc cấu hình đã được quản lý |
-| topK | Có giới hạn của ứng dụng và hợp lệ với engine |
+| trustedTenantId | Resolved by service from a valid context, never taken arbitrarily from client |
+| priceRange | Application validates bounds; adapter preserves semantics when translating |
+| queryVector | Has matching dimensions and data |
+| embeddingSpaceId | Selects the right managed model/index or configuration |
+| topK | Bounded by application limits and valid for the engine |
 
-Ví dụ record chưa tự validation các điều kiện trên. Chúng phải được áp dụng tại nơi tạo yêu cầu và tại ranh giới adapter cần thiết.
+The example record does not validate these conditions itself. Validation must be enforced where requests are constructed and at necessary adapter boundaries.
 
-Luồng adapter có thể là:
+The adapter flow can look like:
 
 ```text
-Nhận yêu cầu đã kiểm tra
-    -> Xác nhận khả năng store và cấu hình index
-    -> Dịch Range thành điều kiện native
-    -> Gắn phạm vi tenant vào đúng đường lọc
-    -> Truyền query vector theo kiểu driver hỗ trợ
-    -> Thực thi search với giới hạn phù hợp
-    -> Đọc nội dung, score và metadata
-    -> Chuyển thành hợp đồng kết quả của ứng dụng
+Receive validated request
+    -> Verify store capability and index configuration
+    -> Translate Range into native conditions
+    -> Attach tenant scope in the proper filter path
+    -> Pass query vector in driver-supported format
+    -> Execute search with appropriate limit
+    -> Read content, score, and metadata
+    -> Map to application result contract
 ```
 
-Nếu không thể giữ một yêu cầu bắt buộc, adapter phải báo giới hạn hoặc dùng chiến lược thay thế đã được thiết kế tường minh. Không âm thầm bỏ điều kiện chỉ để query chạy được.
+If a mandatory requirement cannot be satisfied, the adapter must report the limitation or use an explicitly designed alternative strategy. Never silently drop a condition just to make the query run.
 
-## 9. Thứ tự lọc và tìm top-k có thể thay đổi kết quả
+## 9. Order of filtering and top-k selection can change results
 
-Giả sử score lớn hơn là tốt hơn trong một query cụ thể:
+Suppose a higher score is better in a particular query:
 
-| Bản ghi | Tenant | Score |
+| Record | Tenant | Score |
 | --- | --- | --- |
-| A | Khác tenant hiện tại | 0.99 |
-| B | Khác tenant hiện tại | 0.98 |
-| C | Tenant hiện tại | 0.95 |
-| D | Tenant hiện tại | 0.90 |
+| A | Different from current tenant | 0.99 |
+| B | Different from current tenant | 0.98 |
+| C | Current tenant | 0.95 |
+| D | Current tenant | 0.90 |
 
-Hai cách làm không tương đương:
+These two approaches are not equivalent:
 
 ```text
-Lấy top 2 toàn hệ thống
+Take global top 2
     -> A, B
-    -> Lọc tenant hiện tại
-    -> Không còn kết quả
+    -> Filter for current tenant
+    -> No results left
 
-Lọc tenant hiện tại trong phạm vi tìm kiếm
+Filter current tenant within search scope
     -> C, D
-    -> Lấy top 2
+    -> Take top 2
     -> C, D
 ```
 
-Không thay thế lọc trước tìm kiếm bằng lọc sau top-k rồi vẫn hứa cùng hợp đồng “hai kết quả tốt nhất trong tenant”.
+Do not replace pre-search filtering with post-top-k filtering while still promising the same "two best results in the tenant" contract.
 
-Khả năng kết hợp filter với truy vấn vector hoặc geospatial phụ thuộc engine và đường query cụ thể. Nếu một backend không đáp ứng yêu cầu lọc bắt buộc, ứng dụng phải xử lý giới hạn này ở kiến trúc truy vấn.
+Whether filters can combine with vector or geospatial queries depends on the engine and specific query path. If a backend cannot enforce a mandatory filter, the application must address that limitation in its query architecture.
 
-Tương tự, một thuật toán tìm gần đúng không tự có cùng cam kết với phép tính exact trên toàn bộ tập dữ liệu. Cần công bố yêu cầu chất lượng và đánh giá trên tập dữ liệu phù hợp; tên Vector không quyết định thuật toán đó.
+Likewise, an approximate search algorithm does not carry the same guarantee as an exact scan over the entire dataset. Document quality requirements and evaluate against a suitable dataset; the Vector type name does not determine the algorithm.
 
-## 10. Những đường thay thế dễ làm sai hợp đồng
+## 10. Alternatives that easily break the contract
 
-### 10.1. Tải tất cả rồi tìm trong Java
+### 10.1. Loading everything and searching in Java
 
-Có thể viết chương trình nhỏ tải dữ liệu và kiểm tra `Range.contains` hoặc tính khoảng cách thủ công. Cách làm đó hữu ích để hiểu ngữ nghĩa hoặc xây dữ liệu đối chiếu nhỏ.
+You can write a small program that loads data and checks `Range.contains` or computes distances manually. That is useful for understanding semantics or building small reference fixtures.
 
-Nhưng nó không tự là đường thay thế tương đương cho truy vấn có index:
+However, it is not an equivalent substitute for an indexed query:
 
-- Dữ liệu phải được đọc và truyền về trước khi lọc.
-- Chi phí tăng theo lượng dữ liệu cần xét.
-- Điều kiện phân trang có thể bị áp dụng trước bộ lọc.
-- Phạm vi snapshot và cập nhật đồng thời có thể khác.
-- Metadata tổng có thể không còn khớp danh sách.
+- Data must be read and transferred before filtering.
+- Cost scales with the amount of data inspected.
+- Pagination may be applied before filtering.
+- Snapshot visibility and concurrent updates may differ.
+- Total metadata may no longer match the filtered list.
 
-Nếu chỉ tải một Page rồi lọc trong Java, các phần tử phù hợp ở trang khác không được xét. Kết quả không thể được gọi là toàn bộ kết quả của bộ lọc chỉ vì sử dụng cùng một Range.
+If you load just one Page and filter in Java, matching items on other pages are never examined. The outcome cannot be called the full filter result merely because it uses the same Range.
 
-### 10.2. Giả lập tìm kiếm ngữ nghĩa bằng phép bằng dữ liệu
+### 10.2. Faking semantic search with data equality
 
-So sánh hai mảng số bằng nhau không phải truy vấn similarity. Query by Example hoặc derived query equality không tự trở thành nearest-neighbor search.
+Comparing two numeric arrays for equality is not a similarity query. Query by Example or equality derived queries do not turn into nearest-neighbor search.
 
-Tương tự, một phép chứa chuỗi không tự tương đương full-text search với tokenizer, analyzer, cấu hình ngôn ngữ và ranking của engine. Nếu đổi cơ chế, phải kiểm tra lại ngữ nghĩa mà API đã hứa.
+Similarly, substring containment is not equivalent to full-text search with an engine's tokenizer, analyzer, language rules, and ranking. When changing mechanisms, re-verify the semantics promised by the API.
 
-### 10.3. Dùng converter như bằng chứng về khả năng tìm kiếm
+### 10.3. Treating a converter as proof of search capability
 
-Converter giải quyết biểu diễn và chuyển kiểu. Nó không tự thêm toán tử, tạo index hoặc chọn thuật toán.
+Converters handle representation and type translation. They do not add query operators, create indexes, or pick algorithms.
 
-Ở Spring Data Elasticsearch, tài liệu còn tách rõ `IndexOperations`, `DocumentOperations` và `SearchOperations`; xem [Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html). Sự phân tách này cho thấy quản lý index, lưu tài liệu và tìm kiếm là các nhóm trách nhiệm khác nhau ngay cả trong cùng một mô-đun.
+In Spring Data Elasticsearch, the documentation separates `IndexOperations`, `DocumentOperations`, and `SearchOperations`; see [Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html). This separation shows that index management, document storage, and search are distinct responsibility groups even within the same module.
 
-## 11. Phiên bản và metadata vận hành là một phần của khả năng thực tế
+## 11. Versions and operational metadata are part of real capability
 
-### 11.1. Kiểm tra từng API, không chỉ tên dự án Spring Data
+### 11.1. Check each API, not just the Spring Data project name
 
-Một số mốc cần biết:
+Milestones to know:
 
-| API Commons | Mốc được công bố |
+| Commons API | Documented milestone |
 | --- | --- |
 | Vector | 3.5 |
 | SearchResults | 4.0 |
 | Score | 4.0 |
 
-Các mốc nằm trong [Vector API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Vector.html), [SearchResults API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/SearchResults.html) và [Score API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Score.html).
+These milestones are in [Vector API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Vector.html), [SearchResults API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/SearchResults.html), and [Score API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Score.html).
 
-Có Vector trong 3.5 không chứng minh ví dụ dùng SearchResults của 4.x sẽ biên dịch. Có class trên classpath cũng không chứng minh driver hoặc server có tính năng tương ứng.
+Having Vector in 3.5 does not prove an example using 4.x SearchResults will compile. Having a class on the classpath also does not prove the driver or server has the corresponding feature.
 
-Các mô-đun Spring Data có thể có số phiên bản khác nhau. Sử dụng bộ dependency tương thích theo cơ chế quản lý của dự án; không nâng riêng một artifact chỉ để có một import mới mà bỏ qua phần còn lại. Cách quản lý phiên bản được mô tả trong [Dependencies của Commons](https://docs.spring.io/spring-data/commons/reference/dependencies.html).
+Spring Data modules can carry different version numbers. Use compatible dependency sets managed by your project's BOM/dependency management; do not bump a single artifact just to get a new import while ignoring the rest. Version management is described in [Commons Dependencies](https://docs.spring.io/spring-data/commons/reference/dependencies.html).
 
-### 11.2. Theo dõi đúng metadata cho từng loại dữ liệu
+### 11.2. Track the right metadata for each data type
 
-Một đường truy vấn có thể cần biết:
+A query path may need to know:
 
 ```text
-Khoảng thời gian -> kiểu thời gian, múi giờ, độ chính xác
-Dữ liệu địa lý   -> hệ tọa độ, thứ tự tọa độ, đơn vị
-Embedding       -> model/revision, dimension, normalization, phiên bản nội dung
-Search index    -> schema, cấu hình metric/analyzer, trạng thái sẵn sàng
+Time interval   -> temporal type, time zone, precision
+Geographic data -> coordinate system, axis order, units
+Embedding       -> model/revision, dimensions, normalization, content version
+Search index    -> schema, metric/analyzer configuration, readiness state
 ```
 
-Metadata auditing như thời điểm tạo hoặc người sửa giúp theo dõi domain. Nó không tự cho biết search index đã đồng bộ, embedding thuộc đúng thế hệ model hay một bộ analyzer đã được áp dụng lại cho dữ liệu cũ.
+Auditing metadata such as creation timestamp or modifier helps track domain records. It does not automatically tell you whether the search index is synchronized, whether the embedding came from the right model generation, or whether an analyzer was re-applied to older data.
 
-Một lệnh ghi thành công và thời điểm kết quả xuất hiện trong một đường tìm kiếm cũng có thể thuộc hai cơ chế khác nhau. Cần theo hợp đồng của store về khả năng nhìn thấy dữ liệu, thay vì suy ra từ một wrapper Commons.
+A successful write and when the result becomes visible to a search path can also be governed by two different mechanisms. Follow the store's visibility contract rather than inferring it from a Commons wrapper.
 
-## 12. Chọn bằng chứng phù hợp với điều muốn xác nhận
+## 12. Choose evidence matching what you want to verify
 
-| Bằng chứng | Xác nhận được | Chưa xác nhận được |
+| Evidence | What it confirms | What it does not confirm yet |
 | --- | --- | --- |
-| Tạo được value object trong Java | API và biểu diễn đầu vào tồn tại | Mapping và query của store |
-| Ghi rồi đọc lại dữ liệu | Đường chuyển kiểu hoạt động ở tình huống đó | Index hoặc ranking đúng |
-| Repository được khởi tạo | Factory chấp nhận cấu hình/chữ ký ở bước khởi tạo | Mọi trường hợp chạy query đều hợp lệ |
-| Query trả một danh sách | Có một đường thực thi trả dữ liệu | Đúng cận, phạm vi, metric và hiệu năng |
-| Đối chiếu dữ liệu tại biên | Ngữ nghĩa điều kiện ở những giá trị quan trọng | Khả năng vận hành ở dữ liệu lớn |
-| Quan sát query và kế hoạch/index | Cách engine thực thi trong môi trường đó | Chất lượng ranking cho mọi nội dung |
-| Đánh giá kết quả tìm kiếm theo tập mẫu | Mức phù hợp của ranking theo mục tiêu | Tự động áp dụng cho model/index khác |
+| Value object constructed in Java | API and input representation exist | Store mapping and query execution |
+| Write followed by readback | Type conversion path works for that case | Correct indexing or ranking |
+| Repository initialized | Factory accepts config/signature at startup | All runtime query cases are valid |
+| Query returns a list | An execution path returns data | Correct bounds, scoping, metric, and performance |
+| Boundary fixture checks | Condition semantics at critical values | Scalability on large datasets |
+| Inspecting query and plan/index | How the engine executes in that environment | Ranking quality across all content |
+| Evaluating search results on sample set | Ranking alignment with target goals | Automatic validity on another model/index |
 
-Với Range, ưu tiên các giá trị đúng cận và ngay ngoài cận. Với geospatial, dùng điểm có vị trí và khoảng cách đã biết theo hệ quy chiếu được chọn. Với vector search, dùng dữ liệu và query tương thích model, kiểm tra phạm vi lọc và cách diễn giải score.
+For Range, prioritize values right on and just outside bounds. For geospatial, use points with known positions and distances under the chosen coordinate system. For vector search, use model-compatible data and queries, checking filter scoping and score interpretation.
 
-Kiểu dùng chung giúp diễn đạt yêu cầu bằng một ngôn ngữ Java rõ ràng. Việc đáp ứng yêu cầu đó vẫn phải được chứng minh tại đường mapping, query và engine của store mà ứng dụng thực sự sử dụng.
+Shared types express requirements in clear Java vocabulary. Satisfying those requirements must still be proven at the mapping, query, and engine layers of the store your application actually uses.

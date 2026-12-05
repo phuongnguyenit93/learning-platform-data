@@ -1,79 +1,79 @@
-# Event flow cho cấp phát, cập nhật, thu hồi và last operation
+# Event Flows for Provisioning, Updating, Deprovisioning, and Last Operation
 
-Service broker thường phải phối hợp nhiều thành phần để quản lý một service instance: HTTP endpoint của Open Service Broker API (OSB API), service layer của Spring, database nội bộ, worker, provider adapter và hệ thống cấp phát tài nguyên bên ngoài. Nếu mỗi thành phần tự cập nhật trạng thái mà không có một luồng sự kiện rõ ràng, broker dễ rơi vào tình trạng database báo đã cấp phát nhưng provider chưa tạo tài nguyên, worker xử lý lặp, hoặc platform polling nhận kết quả không nhất quán.
+A service broker typically coordinates multiple components to manage a service instance: Open Service Broker API (OSB API) HTTP endpoints, Spring's service layer, an internal database, workers, provider adapters, and external resource provisioning systems. If each component updates state independently without an explicit event flow, the broker easily ends up with a database reporting a provisioned instance when the provider never created the resource, workers processing duplicate tasks, or platform polling receiving inconsistent results.
 
-Event flow mô tả cách một yêu cầu đi qua các thành phần và cách các thay đổi trạng thái được thông báo, lưu trữ, xử lý tiếp. Với Spring Cloud Open Service Broker, framework nhận request OSB và gọi các service interface tương ứng. Ứng dụng có thể mở rộng luồng này bằng domain event của chính mình, Spring application event, message broker hoặc transactional outbox.
+An event flow describes how a request travels across components and how state changes are notified, persisted, and processed further. With Spring Cloud Open Service Broker, the framework accepts OSB requests and invokes the corresponding service interfaces. The application can extend this flow with its own domain events, Spring application events, a message broker, or a transactional outbox.
 
-Một điểm cần phân biệt ngay từ đầu: các domain event trong bài là event nội bộ do ứng dụng định nghĩa. Chúng không phải endpoint hoặc tên event bắt buộc của OSB API. Endpoint `last_operation` là một truy vấn để platform đọc trạng thái operation đã lưu; nó không khởi chạy lại provision, update hay deprovision và cũng không phải webhook nhận event từ broker.
+One distinction should be clear from the start: the domain events discussed in this lesson are internal events defined by the application. They are not mandatory endpoints or event names in the OSB API. The `last_operation` endpoint is a query for the platform to read persisted operation state; it does not re-trigger provision, update, or deprovision, nor is it a webhook receiving events from the broker.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng request từ OSB endpoint qua service interface của Spring tới provider.
-- Thiết kế domain event cho provision, update và deprovision.
-- Phân biệt event yêu cầu xử lý, event kết quả và trạng thái operation.
-- Chọn xử lý đồng bộ hoặc bất đồng bộ dựa trên thời gian thực thi.
-- Dùng transaction và transactional outbox để không mất event sau khi lưu trạng thái.
-- Thiết kế listener/worker có idempotency, kiểm soát thứ tự và retry.
-- Xây dựng `last_operation` như một read model nhất quán cho platform polling.
-- Theo dõi toàn bộ luồng bằng operation ID, correlation ID và metric.
+- Describe the request flow from OSB endpoints through Spring service interfaces to providers.
+- Design domain events for provision, update, and deprovision.
+- Distinguish request events, outcome events, and operation state.
+- Choose synchronous or asynchronous processing based on execution duration.
+- Use transactions and a transactional outbox to avoid losing events after persisting state.
+- Design idempotent listeners/workers with ordering control and retries.
+- Build `last_operation` as a consistent read model for platform polling.
+- Trace the entire flow using operation IDs, correlation IDs, and metrics.
 
-## 1. Những thành phần tham gia vào event flow
+## 1. Components Participating in an Event Flow
 
-Trong một ứng dụng Spring Cloud Service Broker, luồng xử lý thường có các thành phần sau:
+In a Spring Cloud Service Broker application, the processing flow typically involves these components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB HTTP layer | Nhận request catalog, provision, update, deprovision hoặc last operation; kiểm tra giao thức và ánh xạ request thành model. |
-| Spring service interface | Điểm mở rộng nghiệp vụ như `ServiceInstanceService` và `LastOperationService`. |
-| Application/domain service | Kiểm tra chính sách, quyền tenant, plan, parameters và điều phối vòng đời instance. |
-| Repository | Lưu instance, operation, revision và lịch sử trạng thái. |
-| Domain event publisher | Tạo event nội bộ để thông báo một yêu cầu hoặc thay đổi nghiệp vụ. |
-| Outbox/queue | Lưu và chuyển event bền vững tới worker hoặc hệ thống khác. |
-| Worker/listener | Claim event, thực hiện bước nghiệp vụ và xử lý retry/reconciliation. |
-| Provider adapter | Gọi API database, cloud, Kubernetes hoặc nhà cung cấp tài nguyên. |
-| Operation query/read model | Trả trạng thái cho endpoint `last_operation`. |
+| OSB HTTP layer | Receives catalog, provision, update, deprovision, or last-operation requests; validates protocol rules and maps requests into models. |
+| Spring service interfaces | Business extension points such as `ServiceInstanceService` and `LastOperationService`. |
+| Application/domain service | Checks policies, tenant permissions, plans, parameters, and coordinates the instance lifecycle. |
+| Repository | Persists instances, operations, revisions, and state history. |
+| Domain event publisher | Produces internal events announcing a business request or state change. |
+| Outbox/queue | Durably stores and delivers events to workers or other systems. |
+| Worker/listener | Claims events, executes business steps, and handles retries/reconciliation. |
+| Provider adapter | Calls database, cloud, Kubernetes, or resource provider APIs. |
+| Operation query/read model | Serves status for the `last_operation` endpoint. |
 
-Framework xử lý phần giao thức OSB và gọi các service interface mà ứng dụng triển khai. Domain event, outbox, worker và provider adapter thường là phần kiến trúc ứng dụng cần xây dựng theo nhu cầu. Không nên mặc định Spring Cloud Open Service Broker tự tạo một event bus bền vững hoặc tự retry mọi listener.
+The framework handles the OSB protocol layer and invokes the service interfaces implemented by the application. Domain events, outboxes, workers, and provider adapters belong to the application architecture built to meet reliability requirements. Do not assume Spring Cloud Open Service Broker automatically creates a durable event bus or retries arbitrary listeners.
 
-### 1.1. Phân biệt request, event và operation
+### 1.1. Distinguishing Requests, Events, and Operations
 
-- **Request** là yêu cầu HTTP mà platform gửi theo OSB API, ví dụ `PUT /v2/service_instances/{instance_id}`.
-- **Event** là thông báo về một sự kiện nghiệp vụ, ví dụ `ServiceInstanceProvisionRequested` hoặc `ServiceInstanceProvisioned`.
-- **Operation** là một lần thực hiện có trạng thái và định danh, đặc biệt quan trọng khi thao tác chạy bất đồng bộ.
+- **Request** is the HTTP request sent by the platform per the OSB API, such as `PUT /v2/service_instances/{instance_id}`.
+- **Event** is a notification of a business occurrence, such as `ServiceInstanceProvisionRequested` or `ServiceInstanceProvisioned`.
+- **Operation** is a stateful execution instance with an identifier, especially critical when the work runs asynchronously.
 
-Một request provision có thể tạo operation `op-123`, ghi event `ServiceInstanceProvisionRequested`, rồi worker xử lý provider. Khi hoàn tất, broker cập nhật operation thành `SUCCEEDED` và phát event `ServiceInstanceProvisioned`. Platform không cần biết tên event nội bộ; platform theo dõi operation qua response OSB và `last_operation`.
+A provision request might create operation `op-123`, record a `ServiceInstanceProvisionRequested` event, and have a worker handle the provider. Upon completion, the broker updates the operation to `SUCCEEDED` and emits `ServiceInstanceProvisioned`. The platform does not need to know internal event names; it tracks the operation through the OSB response and `last_operation`.
 
-## 2. Luồng tổng quát từ OSB request tới provider
+## 2. General Flow from OSB Request to Provider
 
-Một luồng bất đồng bộ điển hình có thể biểu diễn như sau:
+A typical asynchronous flow can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A[Platform gửi OSB request] --> B[OSB HTTP layer và xác thực]
+    A[Platform sends OSB request] --> B[OSB HTTP layer and authentication]
     B --> C[Spring service interface]
-    C --> D[Validate request và quyền]
-    D --> E[Lưu instance/operation và outbox trong transaction]
+    C --> D[Validate request and permissions]
+    D --> E[Persist instance/operation and outbox in transaction]
     E --> F[Commit transaction]
-    F --> G[Trả 202 Accepted + operation ID]
-    F --> H[Outbox dispatcher phát event]
-    H --> I[Worker claim event]
-    I --> J[Provider adapter thực hiện thao tác]
-    J --> K[Cập nhật instance/operation]
-    K --> L[Phát event kết quả]
+    F --> G[Return 202 Accepted + operation ID]
+    F --> H[Outbox dispatcher publishes event]
+    H --> I[Worker claims event]
+    I --> J[Provider adapter executes operation]
+    J --> K[Update instance/operation]
+    K --> L[Emit outcome event]
     L --> M[Audit/notification/metrics]
-    N[Platform polling last_operation] --> O[Đọc operation read model]
-    O --> P[Trả in progress / succeeded / failed]
+    N[Platform polls last_operation] --> O[Read operation read model]
+    O --> P[Return in progress / succeeded / failed]
 ```
 
-Thứ tự quan trọng là trạng thái và event phải được ghi bền vững trước khi broker xác nhận đã tiếp nhận operation. Nếu broker trả `202 Accepted` nhưng process dừng trước khi lưu operation hoặc event, platform có thể polling một operation không tồn tại hoặc operation không bao giờ được worker xử lý.
+The critical ordering rule is that state and events must be durably persisted before the broker confirms acceptance of the operation. If the broker returns `202 Accepted` and the process crashes before persisting the operation or event, the platform may poll an unknown operation or the operation may never be picked up by a worker.
 
-Trong luồng đồng bộ, service có thể gọi provider và chờ kết quả trong cùng request nếu thao tác đủ nhanh. Khi đó broker trả response cuối thay vì `202`. Domain event vẫn có thể được phát sau khi commit để audit hoặc cập nhật hệ thống phụ trợ.
+In a synchronous flow, the service can call the provider and await the result within the same request if the operation finishes quickly. In that case, the broker returns the final response instead of `202`. Domain events can still be emitted after commit for auditing or updating auxiliary systems.
 
-## 3. Provision: từ yêu cầu tạo instance tới event hoàn tất
+## 3. Provision: From Instance Creation Request to Completion Event
 
-Provision thường bắt đầu từ request:
+Provisioning typically starts with a request:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -90,26 +90,26 @@ Content-Type: application/json
 }
 ```
 
-OSB layer ánh xạ request thành model provision rồi gọi service interface do ứng dụng cung cấp, thường là `ServiceInstanceService`. Service layer kiểm tra service/plan, parameters, tenant, quota và idempotency trước khi quyết định tạo tài nguyên.
+The OSB layer maps the request to a provision model and calls the application-provided service interface, usually `ServiceInstanceService`. The service layer validates service/plan, parameters, tenant, quota, and idempotency before deciding to create the resource.
 
-### 3.1. Các bước trong provision flow
+### 3.1. Steps in the Provision Flow
 
-1. Xác thực platform và kiểm tra request theo OSB API version.
-2. Xác minh `instance_id`, `service_id`, `plan_id`, parameters và quyền tenant.
-3. Tra cứu instance để nhận diện request lặp hoặc xung đột.
-4. Tạo instance record ở trạng thái nội bộ `PROVISIONING`.
-5. Tạo operation record ở trạng thái `QUEUED` hoặc `IN_PROGRESS`.
-6. Ghi event `ServiceInstanceProvisionRequested` vào outbox cùng transaction.
-7. Commit dữ liệu; nếu request cho phép async, trả `202 Accepted` và operation ID.
-8. Worker nhận event và gọi provider adapter.
-9. Khi provider hoàn tất, lưu provider resource ID, cấu hình đã xác nhận và trạng thái instance `ACTIVE`.
-10. Cập nhật operation `SUCCEEDED`, sau đó phát event kết quả `ServiceInstanceProvisioned`.
+1. Authenticate the platform and validate the request against the OSB API version.
+2. Verify `instance_id`, `service_id`, `plan_id`, parameters, and tenant permissions.
+3. Look up the instance to detect duplicate requests or conflicts.
+4. Create an instance record in the internal `PROVISIONING` state.
+5. Create an operation record in the `QUEUED` or `IN_PROGRESS` state.
+6. Insert a `ServiceInstanceProvisionRequested` event into the outbox in the same transaction.
+7. Commit the data; if the request allows async, return `202 Accepted` and the operation ID.
+8. A worker picks up the event and calls the provider adapter.
+9. When the provider finishes, save the provider resource ID, verified configuration, and `ACTIVE` instance state.
+10. Update the operation to `SUCCEEDED`, then emit the `ServiceInstanceProvisioned` outcome event.
 
-Nếu provider thất bại, worker phân loại lỗi. Lỗi tạm thời có thể chuyển operation sang `RETRY_WAIT`; kết quả timeout chưa rõ cần `RECONCILING`; lỗi vĩnh viễn có thể kết thúc `FAILED` sau khi xử lý tài nguyên tạo dở. Không phát event `ServiceInstanceProvisioned` trước khi provider state và bản ghi nội bộ đã được xác minh.
+If the provider fails, the worker classifies the error. Transient failures can move the operation to `RETRY_WAIT`; ambiguous timeouts require `RECONCILING`; permanent failures can end in `FAILED` after cleaning up any partial resources. Never emit `ServiceInstanceProvisioned` before both provider state and internal records are verified.
 
-### 3.2. Ví dụ event nội bộ
+### 3.2. Example Internal Event
 
-Event yêu cầu provision có thể chứa dữ liệu như sau:
+A provision request event can contain fields like:
 
 ```json
 {
@@ -129,27 +129,27 @@ Event yêu cầu provision có thể chứa dữ liệu như sau:
 }
 ```
 
-Đây là event schema nội bộ minh họa, không phải JSON body của OSB API. Event chỉ nên chứa dữ liệu cần để xử lý. Nếu parameters có password hoặc secret, chỉ gửi secret reference hoặc mã định danh được bảo vệ; không đưa secret thô vào queue, event log hay dead-letter record.
+This is an illustrative internal event schema, not an OSB API JSON body. Events should carry only the data required for processing. If parameters contain passwords or secrets, pass only a secret reference or protected identifier; never place raw secrets into queues, event logs, or dead-letter records.
 
-## 4. Update: điều phối thay đổi và giữ revision nhất quán
+## 4. Update: Coordinating Changes and Keeping Revisions Consistent
 
-Update service instance thường đến từ `PATCH /v2/service_instances/{instance_id}`. Request có thể yêu cầu đổi plan hoặc parameters. Trước khi tạo event, broker cần xác minh instance đang ở trạng thái cho phép update, plan mới thuộc đúng service và parameters hợp lệ.
+Service instance updates typically arrive via `PATCH /v2/service_instances/{instance_id}`. The request may ask to change the plan or parameters. Before producing an event, the broker must verify that the instance is in a state that allows updates, that the new plan belongs to the same service, and that parameters are valid.
 
-Một flow update tham khảo:
+A reference update flow:
 
-1. Đọc instance và revision hiện tại.
-2. Validate quyền, plan, parameters, quota và khả năng update.
-3. Kiểm tra không có operation xung đột đang chạy trên cùng instance.
-4. Tạo operation update với revision nguồn và cấu hình đích.
-5. Ghi `ServiceInstanceUpdateRequested` vào outbox.
-6. Worker claim operation và gọi provider adapter.
-7. Provider thực hiện thay đổi; worker xác minh kết quả và health.
-8. Commit cấu hình mới/revision mới và operation terminal state.
-9. Phát `ServiceInstanceUpdated` hoặc `ServiceInstanceUpdateFailed` theo kết quả.
+1. Read the instance and its current revision.
+2. Validate permissions, plan, parameters, quota, and updatability.
+3. Verify no conflicting operation is already running on the same instance.
+4. Create an update operation recording the source revision and target configuration.
+5. Write `ServiceInstanceUpdateRequested` into the outbox.
+6. Worker claims the operation and calls the provider adapter.
+7. Provider applies the change; worker verifies the outcome and health.
+8. Commit the new configuration/revision and terminal operation state.
+9. Emit `ServiceInstanceUpdated` or `ServiceInstanceUpdateFailed` according to the outcome.
 
-### 4.1. Event update cần mang ý định, không chỉ mang dữ liệu tùy ý
+### 4.1. Update Events Should Carry Intent, Not Just Arbitrary Payloads
 
-Event nên tham chiếu tới cấu hình đích đã validate và revision mà update bắt đầu từ đó. Ví dụ:
+The event should reference the validated target configuration and the revision from which the update started. Example:
 
 ```json
 {
@@ -167,80 +167,80 @@ Event nên tham chiếu tới cấu hình đích đã validate và revision mà 
 }
 ```
 
-Worker cần kiểm tra `expected_revision` hoặc version của instance trước khi commit. Nếu instance đã thay đổi bởi operation khác, worker không được ghi đè cấu hình mới bằng kết quả cũ. Dùng optimistic locking, sequence number hoặc cơ chế tuần tự hóa theo `instance_id`.
+The worker should verify `expected_revision` or the instance version before committing. If the instance was modified by another operation in the meantime, the worker must not overwrite the newer configuration with stale results. Use optimistic locking, sequence numbers, or per-`instance_id` serialization.
 
-### 4.2. Update thất bại và event kết quả
+### 4.2. Failed Updates and Outcome Events
 
-Nếu provider chỉ thay đổi một phần, broker cần reconciliation hoặc compensation trước khi quyết định trạng thái instance. Event `ServiceInstanceUpdateFailed` nên phản ánh kết quả đã xác minh và mã lỗi an toàn. Không phát thông báo “instance vẫn active” nếu broker chưa xác nhận cấu hình hiện tại thực sự hoạt động.
+If the provider applied only a partial change, the broker needs reconciliation or compensation before deciding the instance state. The `ServiceInstanceUpdateFailed` event should reflect the verified outcome and a safe error code. Never emit an "instance remains active" notification without verifying that the current configuration is actually operational.
 
-## 5. Deprovision: event thu hồi tài nguyên và xử lý lặp
+## 5. Deprovision: Resource Reclamation Events and Duplicate Handling
 
-Deprovision thường đến từ:
+Deprovisioning typically arrives via:
 
 ```http
 DELETE /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Broker phải xác minh instance và quyền của caller, sau đó tạo operation deprovision. Event nội bộ có thể là `ServiceInstanceDeprovisionRequested`.
+The broker must verify the instance and caller permissions, then create a deprovision operation. The internal event might be `ServiceInstanceDeprovisionRequested`.
 
-### 5.1. Luồng thu hồi
+### 5.1. Deprovision Flow
 
-1. Tra cứu instance và xác định trạng thái hiện tại.
-2. Kiểm tra quyền và các điều kiện deprovision theo chính sách broker.
-3. Chặn hoặc tuần tự hóa các thao tác update/bind xung đột.
-4. Ghi operation deprovision và event vào outbox.
-5. Trả response đồng bộ hoặc `202 Accepted` nếu xử lý nền.
-6. Worker gọi provider để xóa tài nguyên và các thành phần phụ thuộc.
-7. Xác minh tài nguyên đã bị xóa hoặc đã ở trạng thái không tồn tại theo semantics provider.
-8. Đánh dấu instance `DEPROVISIONED`/tombstone và operation `SUCCEEDED`.
-9. Phát `ServiceInstanceDeprovisioned` để audit, cập nhật quota và xử lý phụ trợ.
+1. Look up the instance and determine its current state.
+2. Validate permissions and deprovision preconditions per broker policy.
+3. Block or serialize conflicting update/bind operations.
+4. Write the deprovision operation and event into the outbox.
+5. Return a synchronous response or `202 Accepted` if processed in the background.
+6. Worker calls the provider to delete the resource and dependent components.
+7. Verify the resource has been deleted or no longer exists per provider semantics.
+8. Mark the instance as `DEPROVISIONED`/tombstone and the operation as `SUCCEEDED`.
+9. Emit `ServiceInstanceDeprovisioned` for auditing, quota release, and auxiliary processing.
 
-### 5.2. Deprovision lặp phải idempotent
+### 5.2. Repeated Deprovision Must Be Idempotent
 
-Queue có thể giao lại event hoặc platform có thể gửi lại request sau khi mất response. Worker cần nhận diện instance đã deprovision, không tạo side effect không cần thiết và trả kết quả nhất quán. Nếu provider trả `NotFound`, broker chỉ coi đó là thành công khi hợp đồng deprovision cho phép trạng thái tài nguyên đã không còn được xem là kết quả mong muốn.
+Queues may redeliver events or the platform may resend requests after a lost response. Workers must recognize an already-deprovisioned instance, avoid unnecessary side effects, and return a consistent result. If the provider returns `NotFound`, the broker treats it as success only when the deprovision contract permits an already-absent resource as the desired state.
 
-Không xóa instance record ngay khi nhận request. Giữ tombstone và operation history đủ lâu để nhận diện retry, ngăn tạo nhầm lại cùng ID và phục vụ audit. Việc dọn dữ liệu cũ thực hiện theo retention policy riêng.
+Do not hard-delete the instance record immediately on request receipt. Keep a tombstone and operation history long enough to detect retries, prevent accidental ID reuse, and support auditing. Purging old data should follow a separate retention policy.
 
-## 6. `last_operation`: truy vấn trạng thái, không phải event handler
+## 6. `last_operation`: Status Query, Not Event Handler
 
-Với thao tác bất đồng bộ, broker trả `202 Accepted` và có thể cung cấp `operation` trong response. Platform dùng endpoint `last_operation` để hỏi kết quả của operation:
+For asynchronous operations, the broker returns `202 Accepted` and may include an `operation` token in the response. The platform uses the `last_operation` endpoint to query the operation's outcome:
 
 ```http
 GET /v2/service_instances/instance-123/last_operation?service_id=postgres-service&plan_id=standard-plan&operation=op-update-124 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Response đang chạy:
+In-progress response:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang cập nhật cấu hình database"
+  "description": "Updating database configuration"
 }
 ```
 
-Response thành công:
+Success response:
 
 ```json
 {
   "state": "succeeded",
-  "description": "Cập nhật đã hoàn tất"
+  "description": "Update completed"
 }
 ```
 
-Response thất bại:
+Failure response:
 
 ```json
 {
   "state": "failed",
-  "description": "Provider không thể áp dụng cấu hình mới"
+  "description": "Provider could not apply the new configuration"
 }
 ```
 
-`last_operation` đọc operation store hoặc read model tương ứng và ánh xạ trạng thái nội bộ sang ba giá trị chuẩn `in progress`, `succeeded`, `failed`. Các trạng thái nội bộ như `QUEUED`, `RUNNING`, `RETRY_WAIT` và `RECONCILING` đều có thể được ánh xạ thành `in progress`.
+`last_operation` reads the operation store or corresponding read model and maps internal states to the three standard values: `in progress`, `succeeded`, and `failed`. Internal states such as `QUEUED`, `RUNNING`, `RETRY_WAIT`, and `RECONCILING` can all map to `in progress`.
 
-### 6.1. Luồng polling
+### 6.1. Polling Flow
 
 ```mermaid
 sequenceDiagram
@@ -252,28 +252,28 @@ sequenceDiagram
 
     P->>API: GET last_operation
     API->>Q: getLastOperation(request)
-    Q->>DB: Đọc operation theo instance/operation ID
+    Q->>DB: Read operation by instance/operation ID
     DB-->>Q: state + description
-    Q-->>API: Response OSB
+    Q-->>API: OSB response
     API-->>P: in progress / succeeded / failed
-    Note over W,DB: Worker cập nhật operation độc lập với polling
+    Note over W,DB: Worker updates operation independently of polling
 ```
 
-Polling không phát lại `ServiceInstanceProvisionRequested`, không gọi provider và không tạo operation mới. Nếu endpoint polling làm những việc đó, mỗi lần platform hỏi trạng thái có thể lặp side effect và phá vỡ idempotency.
+Polling does not re-publish `ServiceInstanceProvisionRequested`, call the provider, or create a new operation. If the polling endpoint performed those actions, every status check from the platform could repeat side effects and break idempotency.
 
-### 6.2. `last_operation` không phải push event
+### 6.2. `last_operation` Is Not Push Event Delivery
 
-OSB API dùng mô hình platform chủ động hỏi trạng thái (polling). Domain event nội bộ có thể được gửi tới audit system, notification service hoặc worker, nhưng không tự động trở thành webhook OSB cho platform. Nếu cần push notification, đó là tích hợp riêng được hai bên thống nhất, không thay thế hợp đồng `last_operation`.
+The OSB API uses a model where the platform actively polls for status. Internal domain events can be sent to audit systems, notification services, or workers, but they do not automatically become OSB webhooks to the platform. If push notifications are needed, that is a separate integration agreed upon by both sides, not a replacement for the `last_operation` contract.
 
-### 6.3. Operation ID và lịch sử
+### 6.3. Operation ID and History
 
-Nếu broker trả operation ID, ID đó cần ổn định trong toàn bộ vòng đời operation và được tra cứu đúng với `instance_id`. Khi một instance có nhiều operation theo thời gian, không trả nhầm trạng thái operation mới nhất cho request đang hỏi operation cũ. Nếu API/platform không gửi operation ID trong một trường hợp cụ thể, broker cần bảo đảm cách xác định operation hiện hành phù hợp với hợp đồng và không để nhiều operation xung đột chạy đồng thời trên một instance.
+If the broker returns an operation ID, that ID must remain stable throughout the operation's lifecycle and be looked up alongside `instance_id`. When an instance has multiple operations over time, never mistakenly return the latest operation's status for a query asking about an older operation. If the API/platform omits an operation ID in a specific case, the broker must ensure its current-operation lookup matches the contract and prevent conflicting operations from running concurrently on the same instance.
 
-## 7. Event nội bộ trong Spring: ApplicationEvent và listener
+## 7. Internal Events in Spring: `ApplicationEvent` and Listeners
 
-Spring cung cấp `ApplicationEventPublisher` để ứng dụng phát event trong phạm vi application context. Listener có thể đăng ký bằng `@EventListener`. Với xử lý cần chạy sau khi transaction commit, ứng dụng imperative có thể dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`.
+Spring provides `ApplicationEventPublisher` so applications can publish events scoped to the application context. Listeners can subscribe using `@EventListener`. For work that should execute after a transaction commits, imperative applications can use `@TransactionalEventListener(phase = AFTER_COMMIT)`.
 
-Ví dụ event nội bộ do ứng dụng định nghĩa:
+Example application-defined internal event:
 
 ```java
 public record ServiceInstanceProvisionRequested(
@@ -284,7 +284,7 @@ public record ServiceInstanceProvisionRequested(
 ) {}
 ```
 
-Phát event:
+Publishing the event:
 
 ```java
 publisher.publishEvent(new ServiceInstanceProvisionRequested(
@@ -295,7 +295,7 @@ publisher.publishEvent(new ServiceInstanceProvisionRequested(
 ));
 ```
 
-Listener imperative có thể đăng ký sau commit:
+An imperative listener can subscribe after commit:
 
 ```java
 @Component
@@ -303,78 +303,78 @@ public class ProvisionEventListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onProvisionRequested(ServiceInstanceProvisionRequested event) {
-        // Chuyển giao công việc hoặc gọi coordinator theo thiết kế ứng dụng.
+        // Hand off work or invoke coordinator per application design.
     }
 }
 ```
 
-Đây là event và listener do ứng dụng định nghĩa, không phải tên class event bắt buộc của Spring Cloud Open Service Broker. `@TransactionalEventListener` giúp tránh chạy listener khi transaction rollback, nhưng event in-process không phải message queue bền vững. Nếu process dừng sau commit nhưng trước khi listener thực hiện xong, ứng dụng có thể mất công việc cần xử lý.
+These event and listener types are application-defined, not mandatory event classes from Spring Cloud Open Service Broker. `@TransactionalEventListener` avoids running the listener when a transaction rolls back, but an in-process event is not a durable message queue. If the process stops after commit before the listener finishes, the application can lose pending work.
 
-### 7.1. Khi nào dùng Spring application event?
+### 7.1. When to Use Spring Application Events?
 
-Phù hợp cho thông báo nội bộ trong cùng application, ví dụ:
+They fit internal notifications within the same application, such as:
 
-- Cập nhật metric hoặc audit không quan trọng tới tính đúng đắn của tài nguyên.
-- Làm mới cache sau khi trạng thái đã commit.
-- Kích hoạt một bước phụ trợ nhẹ có thể chạy lại hoặc bỏ qua.
-- Tách module nghiệp vụ trong cùng process mà không tạo phụ thuộc gọi trực tiếp.
+- Updating metrics or audits that are not critical to resource correctness.
+- Refreshing a cache after state has committed.
+- Triggering a lightweight auxiliary step that can be safely rerun or skipped.
+- Decoupling business modules inside the same process without direct call coupling.
 
-Không nên dùng listener in-process làm cơ chế duy nhất cho provision/deprovision quan trọng nếu yêu cầu đảm bảo công việc tồn tại qua restart, deploy hoặc crash.
+Do not rely on in-process listeners as the sole mechanism for critical provisioning or deprovisioning if work must survive restarts, deployments, or crashes.
 
-### 7.2. Async listener và lỗi
+### 7.2. Async Listeners and Failures
 
-`@Async` có thể chuyển listener sang executor khác, nhưng cần cấu hình thread pool, queue capacity, exception handling và shutdown behavior. Việc thêm `@Async` không biến event thành durable. Khi executor đầy hoặc process dừng, event có thể không được xử lý như mong đợi.
+`@Async` can offload a listener to another executor, but thread pools, queue capacity, exception handling, and shutdown behavior must be configured. Adding `@Async` does not make an event durable. When an executor fills up or the process shuts down, events may not execute as expected.
 
-Với tác vụ quan trọng, dùng outbox và queue bền vững; Spring event có thể đóng vai trò thông báo phụ trong cùng process.
+For critical tasks, use an outbox and durable queue; Spring events can serve as secondary in-process notifications.
 
-## 8. Transactional outbox: giữ dữ liệu và event nhất quán
+## 8. Transactional Outbox: Keeping Data and Events Consistent
 
-Một lỗi thường gặp là lưu instance/operation trong database rồi gửi message tới queue bằng hai thao tác độc lập:
+A common bug is saving an instance/operation in the database and sending a queue message in two separate operations:
 
-1. Database commit thành công.
-2. Broker crash trước khi publish event.
+1. The database commit succeeds.
+2. The broker crashes before publishing the event.
 
-Khi đó operation tồn tại nhưng worker không bao giờ nhận được việc. Trường hợp ngược lại cũng nguy hiểm: message được publish nhưng transaction database rollback, worker nhận event cho một operation không tồn tại.
+Then the operation exists, yet no worker ever receives the job. The opposite failure is equally dangerous: the message is published while the database transaction rolls back, leaving a worker processing an event for a nonexistent operation.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi bản ghi nghiệp vụ và bản ghi event vào cùng một transaction database. Một dispatcher đọc outbox chưa gửi và publish tới queue sau commit.
+The transactional outbox solves this gap by writing both the business record and the event record inside the same database transaction. A dispatcher reads unpublished outbox records and publishes them to the queue after commit.
 
-### 8.1. Luồng outbox
+### 8.1. Outbox Flow
 
 ```mermaid
 flowchart TD
-    A[Service nhận request] --> B[DB transaction]
+    A[Service receives request] --> B[DB transaction]
     B --> C[Save instance/operation]
     C --> D[Insert outbox event]
-    D --> E[Commit cùng transaction]
+    D --> E[Commit in same transaction]
     E --> F[Outbox dispatcher]
     F --> G[Publish queue message]
     G --> H[Mark outbox delivered]
-    G --> I[Worker xử lý event]
+    G --> I[Worker processes event]
     I --> J[Update operation/instance]
 ```
 
-Nếu transaction rollback, cả operation và outbox event đều không tồn tại. Nếu dispatcher crash sau khi publish nhưng trước khi đánh dấu delivered, event có thể được publish lần nữa; consumer phải idempotent.
+If the transaction rolls back, neither the operation nor the outbox event exists. If the dispatcher crashes after publishing but before marking the row delivered, the event may be published again; consumers must be idempotent.
 
-### 8.2. Bảng outbox tham khảo
+### 8.2. Reference Outbox Table
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `event_id` | ID duy nhất để consumer nhận diện event trùng. |
-| `aggregate_type` | Loại aggregate, ví dụ `ServiceInstance`. |
-| `aggregate_id` | ID instance dùng để phân vùng/thứ tự event. |
-| `event_type` | Loại event nghiệp vụ. |
-| `schema_version` | Phiên bản payload. |
-| `payload` | Dữ liệu event đã được lọc secret. |
-| `created_at` | Thời điểm ghi event. |
-| `published_at` | Thời điểm dispatcher xác nhận publish. |
-| `attempt_count` | Số lần dispatcher thử gửi. |
-| `next_attempt_at` | Thời điểm thử gửi tiếp theo. |
+| `event_id` | Unique ID allowing consumers to detect duplicate events. |
+| `aggregate_type` | Aggregate type, e.g. `ServiceInstance`. |
+| `aggregate_id` | Instance ID used for event partitioning/ordering. |
+| `event_type` | Business event type. |
+| `schema_version` | Payload schema version. |
+| `payload` | Secret-sanitized event payload. |
+| `created_at` | Timestamp when the event was recorded. |
+| `published_at` | Timestamp when the dispatcher confirmed publication. |
+| `attempt_count` | Number of dispatch attempts. |
+| `next_attempt_at` | Next scheduled dispatch attempt timestamp. |
 
-Dispatcher nên claim bản ghi nguyên tử, giới hạn số event mỗi batch, retry publish có backoff và chuyển event lỗi kéo dài sang dead-letter hoặc trạng thái cần xử lý. Không xóa event ngay sau publish nếu hệ thống cần audit/replay; áp dụng retention phù hợp.
+The dispatcher should claim records atomically, bound batch sizes, retry publishing with backoff, and move persistently failing events to a dead-letter state or manual handling queue. Do not delete events immediately upon publishing if the system needs auditing or replay; apply an appropriate retention policy.
 
-### 8.3. Ví dụ reactive transaction
+### 8.3. Reactive Transaction Example
 
-Với repository reactive, có thể dùng `TransactionalOperator` để lưu instance, operation và outbox trong cùng reactive transaction:
+With reactive repositories, you can use `TransactionalOperator` to save the instance, operation, and outbox record inside the same reactive transaction:
 
 ```java
 public Mono<ProvisionAccepted> acceptProvision(ProvisionCommand command) {
@@ -387,41 +387,41 @@ public Mono<ProvisionAccepted> acceptProvision(ProvisionCommand command) {
 }
 ```
 
-Đây là skeleton minh họa; các repository phải tham gia cùng transaction manager/connection phù hợp. Chỉ sau khi transaction commit thành công, response handler mới trả `202 Accepted`. Dispatcher riêng đọc outbox và gửi event tới queue.
+This is an illustrative skeleton; the repositories must participate in the same compatible transaction manager/connection. Only after the transaction commits successfully does the response handler return `202 Accepted`. A separate dispatcher reads the outbox and pushes events to the queue.
 
-## 9. Listener và worker: delivery ít nhất một lần, xử lý idempotent
+## 9. Listeners and Workers: At-Least-Once Delivery, Idempotent Processing
 
-Hầu hết message broker và outbox dispatcher thực tế cần chấp nhận khả năng event được giao nhiều lần. Không nên giả định mỗi event chỉ được nhận đúng một lần. Thiết kế phổ biến là at-least-once delivery kết hợp consumer idempotent.
+Most real-world message brokers and outbox dispatchers must account for events being delivered more than once. Never assume each event is delivered strictly once. The standard pattern is at-least-once delivery paired with an idempotent consumer.
 
-Worker có thể xử lý theo trình tự:
+A worker can process events in this sequence:
 
-1. Đọc message và xác thực schema/version.
-2. Kiểm tra `event_id` đã được xử lý chưa.
-3. Claim operation theo `operation_id` và `instance_id` bằng transaction/lease.
-4. Kiểm tra trạng thái hiện tại và điều kiện transition.
-5. Gọi provider với idempotency key ổn định.
-6. Lưu kết quả và event kết quả/outbox trong transaction.
-7. Đánh dấu message đã xử lý sau khi dữ liệu cần thiết được commit.
+1. Read the message and validate schema/version.
+2. Check whether `event_id` has already been processed.
+3. Claim the operation by `operation_id` and `instance_id` using a transaction or lease.
+4. Check current state and transition preconditions.
+5. Call the provider with a stable idempotency key.
+6. Persist the outcome and outcome event/outbox entry inside a transaction.
+7. Acknowledge the message only after required data has committed.
 
-Ví dụ bảng inbox có unique constraint trên `consumer_name` và `event_id`. Khi message đến lần thứ hai, worker nhận ra event đã được xử lý và không thực hiện side effect lại.
+For example, an inbox table can have a unique constraint on `consumer_name` and `event_id`. When a message arrives a second time, the worker recognizes the event has already been processed and avoids repeating side effects.
 
-### 9.1. Không tuyên bố exactly-once end-to-end
+### 9.1. Do Not Claim End-to-End Exactly-Once
 
-Transaction database không thể tự bảo đảm một side effect bên ngoài như tạo database trên cloud được thực hiện đúng một lần. Nếu provider đã tạo resource nhưng broker crash trước khi lưu kết quả, worker có thể phải gọi lại. Cần provider idempotency key, resource name ổn định hoặc reconciliation để đạt hiệu quả tương đương một lần trong phạm vi nghiệp vụ.
+A database transaction alone cannot guarantee that an external side effect such as creating a cloud database executes exactly once. If the provider created the resource but the broker crashed before saving the outcome, the worker may have to retry. Provider idempotency keys, deterministic resource names, or reconciliation are needed to achieve effectively-once behavior within the business scope.
 
-### 9.2. Ordering theo service instance
+### 9.2. Ordering per Service Instance
 
-Provision, update và deprovision trên cùng instance thường có thứ tự phụ thuộc. Nếu `DeprovisionRequested` chạy trước một `UpdateRequested` cũ, worker update có thể tạo lại hoặc sửa tài nguyên đang bị xóa.
+Provision, update, and deprovision on the same instance typically have ordering dependencies. If `DeprovisionRequested` runs before an older `UpdateRequested`, the update worker could recreate or mutate a resource currently being deleted.
 
-Có thể phân vùng queue theo `aggregate_id`, dùng sequence/revision, hoặc cho phép một operation active trên mỗi instance. Worker cần từ chối event có sequence cũ hơn trạng thái hiện tại. Deprovision thường cần chặn các operation mới và chờ operation xung đột kết thúc hoặc được hủy theo chính sách.
+You can partition queues by `aggregate_id`, use sequence/revision numbers, or allow only one active operation per instance. Workers should reject events carrying an older sequence than the current state. Deprovisioning generally needs to block new operations and wait for conflicting in-flight operations to finish or cancel per policy.
 
-## 10. Quản lý trạng thái operation và phát event kết quả
+## 10. Managing Operation State and Emitting Outcome Events
 
-Operation store là nguồn trạng thái để phục vụ `last_operation`. Event là phương tiện thông báo thay đổi cho worker hoặc hệ thống khác. Hai phần cần được cập nhật nhất quán.
+The operation store is the source of truth serving `last_operation`. Events are the medium announcing changes to workers or other systems. Both must be updated consistently.
 
-Một state model nội bộ có thể gồm:
+An internal state model can include:
 
-| State nội bộ | OSB `last_operation.state` |
+| Internal state | OSB `last_operation.state` |
 |---|---|
 | `QUEUED` | `in progress` |
 | `RUNNING` | `in progress` |
@@ -430,7 +430,7 @@ Một state model nội bộ có thể gồm:
 | `SUCCEEDED` | `succeeded` |
 | `FAILED` | `failed` |
 
-Khi worker hoàn tất, transaction nên cập nhật operation, instance và outbox event kết quả cùng nhau. Ví dụ provision thành công:
+When a worker completes, its transaction should update the operation, instance, and outcome outbox event together. Example for successful provisioning:
 
 ```json
 {
@@ -446,15 +446,15 @@ Khi worker hoàn tất, transaction nên cập nhật operation, instance và ou
 }
 ```
 
-Event kết quả không cần chứa credentials. Nếu một consumer cần thông tin binding, consumer nên lấy qua cơ chế có phân quyền và secret reference phù hợp.
+Outcome events do not need to carry credentials. If a downstream consumer needs binding information, it should retrieve it through an authorized mechanism with appropriate secret references.
 
-Không phát event thành công trước khi operation state được commit. Nếu event kết quả được dùng để kích hoạt workflow khác, event đó phải đại diện cho trạng thái đã lưu bền vững.
+Never emit a success event before the operation state has committed. If an outcome event triggers downstream workflows, that event must represent durably committed state.
 
-## 11. Thiết kế `last_operation` trong Spring
+## 11. Designing `last_operation` in Spring
 
-Spring Cloud Open Service Broker cung cấp extension point cho truy vấn last operation, thường thông qua `LastOperationService`. Handler nhận request model, tra cứu operation và trả response model tương ứng. Phần mapping nên tập trung trong một service để mọi loại thao tác có cách diễn giải nhất quán.
+Spring Cloud Open Service Broker provides an extension point for last-operation queries, typically via `LastOperationService`. The handler receives the request model, looks up the operation, and returns the corresponding response model. Mapping should be centralized in one service so all operation types follow a consistent interpretation.
 
-Ví dụ ở mức khái niệm:
+Conceptual example:
 
 ```java
 public Mono<GetLastServiceOperationResponse> getLastOperation(
@@ -471,128 +471,128 @@ public Mono<GetLastServiceOperationResponse> getLastOperation(
 }
 ```
 
-Đây là ví dụ minh họa cách tổ chức; tên accessor/builder có thể khác theo phiên bản Spring Cloud Open Service Broker đang dùng. Hãy kiểm tra API của dependency trong dự án khi triển khai. Ý nghĩa kiến trúc vẫn giữ nguyên: endpoint đọc operation đã lưu và không gọi provider.
+This example illustrates the overall structure; exact accessor and builder names may vary by Spring Cloud Open Service Broker version. Check the API docs for your project's dependency version during implementation. The architectural principle remains the same: the endpoint reads persisted operations and never calls the provider.
 
-### 11.1. Mapping state và description
+### 11.1. Mapping State and Description
 
-Description nên ngắn, ổn định và không tiết lộ nội bộ. Ví dụ:
+Descriptions should be brief, stable, and leak no internal details. Examples:
 
-- `QUEUED`: “Đã tiếp nhận yêu cầu và đang chờ xử lý”.
-- `RUNNING`: “Đang tạo tài nguyên”.
-- `RETRY_WAIT`: “Đang chờ nhà cung cấp sẵn sàng để tiếp tục”.
-- `RECONCILING`: “Đang xác minh trạng thái tài nguyên”.
-- `SUCCEEDED`: “Thao tác đã hoàn tất”.
-- `FAILED`: “Không thể hoàn tất thao tác theo yêu cầu”.
+- `QUEUED`: "Request accepted and queued for processing".
+- `RUNNING`: "Provisioning resource".
+- `RETRY_WAIT`: "Waiting for provider availability to continue".
+- `RECONCILING`: "Verifying resource state".
+- `SUCCEEDED`: "Operation completed".
+- `FAILED`: "Unable to complete the requested operation".
 
-Không trả stack trace, URL quản trị nội bộ, SQL, access token hoặc secret trong description. Mã lỗi chi tiết và exception đã làm sạch có thể lưu trong log/audit nội bộ theo chính sách truy cập.
+Never return stack traces, internal admin URLs, SQL, access tokens, or secrets in `description`. Detailed error codes and sanitized exceptions can be recorded in internal logs/audits under access controls.
 
-### 11.2. Polling không được đọc trạng thái cache cũ vô thời hạn
+### 11.2. Polling Must Not Serve Stale Cache Indefinitely
 
-Nếu `last_operation` đọc từ cache, cần có invalidation hoặc TTL phù hợp để platform nhận trạng thái mới sau khi worker commit. Với operation quan trọng, ưu tiên nguồn dữ liệu có tính nhất quán phù hợp. Không cache `in progress` quá lâu sau khi operation đã terminal.
+If `last_operation` reads from a cache, use appropriate invalidation or TTLs so the platform observes the new state after a worker commits. For critical operations, prefer a data source with appropriate consistency. Do not cache `in progress` for too long after an operation has reached a terminal state.
 
-Nếu broker trả `Retry-After`, giá trị nên dựa trên thời gian xử lý dự kiến và tải hệ thống. Polling quá thường xuyên không làm worker hoàn tất nhanh hơn.
+If the broker returns `Retry-After`, base the value on expected processing time and system load. Polling too aggressively does not make workers finish any faster.
 
-## 12. Đồng bộ và bất đồng bộ trong cùng event architecture
+## 12. Synchronous and Asynchronous Flows in the Same Event Architecture
 
-Không phải mọi operation đều cần queue. Quyết định sync/async phụ thuộc thời gian xử lý, khả năng provider và hợp đồng OSB API.
+Not every operation needs a queue. The sync/async decision depends on processing time, provider capabilities, and the OSB API contract.
 
-| Trường hợp | Cách xử lý | Response |
+| Scenario | Handling | Response |
 |---|---|---|
-| Kiểm tra/ghi nhận hoàn tất nhanh | Service gọi nghiệp vụ/provider và commit kết quả trong request | Response thành công cuối cùng. |
-| Provider cần thời gian dài và platform cho phép async | Lưu operation + outbox, trả response sớm, worker tiếp tục | `202 Accepted` và operation ID nếu có. |
-| Broker bắt buộc async nhưng platform không gửi `accepts_incomplete=true` | Không tạo công việc nền mà platform không thể theo dõi theo hợp đồng | `422 Unprocessable Entity` với lỗi `AsyncRequired`. |
-| Event phụ trợ như audit/cache | Phát sau commit hoặc dispatch từ outbox | Không làm thay đổi response nghiệp vụ đã trả. |
+| Fast validation/recording completion | Service runs business/provider call and commits within request | Final success response. |
+| Provider takes a long time and platform allows async | Persist operation + outbox, respond early, worker continues | `202 Accepted` and operation ID if applicable. |
+| Broker requires async but platform omits `accepts_incomplete=true` | Do not start background work the platform cannot track per contract | `422 Unprocessable Entity` with `AsyncRequired` error. |
+| Auxiliary events such as audit/cache | Emit after commit or dispatch from outbox | Does not alter the already-returned business response. |
 
-Với thao tác sync, nếu provider call thất bại trước khi trả response, broker cần cập nhật trạng thái nội bộ và xử lý tài nguyên dở dang. Với thao tác async, operation state và outbox phải được lưu trước `202`. Trong cả hai trường hợp, event kết quả chỉ phát sau khi trạng thái đã được xác nhận.
+For synchronous operations, if the provider call fails before returning a response, the broker must update internal state and handle partial resources. For asynchronous operations, operation state and outbox entries must be persisted before `202`. In both cases, outcome events are emitted only after state is confirmed.
 
-## 13. Lỗi listener, retry và dead-letter
+## 13. Listener Failures, Retries, and Dead Letters
 
-Listener/worker có thể thất bại vì provider timeout, lỗi schema, thiếu credential, database tạm thời không khả dụng hoặc code bug. Cần phân loại lỗi:
+Listeners and workers can fail due to provider timeouts, schema mismatches, missing credentials, temporary database unavailability, or code bugs. Classify errors:
 
-| Loại lỗi | Hành động |
+| Error category | Action |
 |---|---|
-| Tạm thời | Retry có giới hạn, exponential backoff, jitter và tôn trọng `Retry-After`. |
-| Kết quả provider chưa rõ | Chuyển `RECONCILING`, tra cứu provider trước khi gửi lại side effect. |
-| Lỗi nghiệp vụ/vĩnh viễn | Ghi operation `FAILED` sau khi xác định trạng thái tài nguyên và cleanup cần thiết. |
-| Event schema không hỗ trợ | Đưa dead-letter, cảnh báo và triển khai consumer tương thích; không bỏ qua âm thầm. |
-| Event trùng | Inbox/idempotency nhận diện và không lặp side effect. |
+| Transient | Bounded retry with exponential backoff, jitter, and honoring `Retry-After`. |
+| Ambiguous provider outcome | Transition to `RECONCILING`; query provider before re-dispatching side effects. |
+| Business/permanent failure | Mark operation `FAILED` after verifying resource state and required cleanup. |
+| Unsupported event schema | Route to dead-letter, alert, and deploy compatible consumer; never drop silently. |
+| Duplicate event | Detected via inbox/idempotency; do not repeat side effects. |
 
-Dead-letter queue không phải nơi xóa lỗi. Cần lưu lý do, event ID, attempt, thời điểm, consumer version và hướng dẫn replay. Khi replay, worker vẫn phải kiểm tra trạng thái instance/operation vì trạng thái có thể đã thay đổi kể từ lần xử lý trước.
+A dead-letter queue is not a place to discard errors. Record the failure reason, event ID, attempt count, timestamp, consumer version, and replay instructions. During replay, the worker must still inspect current instance/operation state because state may have changed since the original attempt.
 
-## 14. Observability: theo dấu một lifecycle qua nhiều thành phần
+## 14. Observability: Tracing One Lifecycle Across Multiple Components
 
-Một operation có thể đi qua HTTP request, database, outbox dispatcher, queue, worker và provider. Nếu mỗi thành phần tạo ID riêng mà không liên kết, rất khó tìm nguyên nhân sự cố.
+A single operation can pass through an HTTP request, database, outbox dispatcher, queue, worker, and provider. If each component generates unconnected IDs, root-cause analysis becomes very difficult.
 
-Nên duy trì các trường:
+Maintain these fields consistently:
 
-- `instance_id`: định danh service instance.
-- `operation_id`: định danh lần provision/update/deprovision.
-- `event_id`: định danh từng event cụ thể.
-- `correlation_id`: nối các log cùng một request/workflow.
-- `causation_id`: chỉ event hoặc command đã tạo ra event hiện tại.
-- `aggregate_version`: thứ tự thay đổi của instance.
-- `provider_request_id`: ID do provider trả về nếu có.
+- `instance_id`: service instance identifier.
+- `operation_id`: identifier for the provision/update/deprovision run.
+- `event_id`: identifier for each specific event.
+- `correlation_id`: links logs across a single request/workflow.
+- `causation_id`: identifies the event or command that produced the current event.
+- `aggregate_version`: mutation sequence of the instance.
+- `provider_request_id`: ID returned by the provider if available.
 
-Metric nên theo dõi số operation theo state, tuổi operation, độ trễ từ request tới worker, outbox backlog, queue lag, listener retry, dead-letter count, thời gian provider và tỷ lệ `last_operation` trả `in progress`. Cảnh báo khi operation treo, outbox chưa publish quá lâu hoặc event kết quả không được tạo.
+Metrics should track operation counts by state, operation age, request-to-worker latency, outbox backlog, queue lag, listener retries, dead-letter counts, provider duration, and the rate of `last_operation` returning `in progress`. Alert on stuck operations, outbox items unpublished for too long, or missing outcome events.
 
-Log và event payload không được chứa credentials, password, token hoặc secret. Dùng secret reference và dữ liệu đã làm sạch; giới hạn quyền đọc log/audit theo tenant và vai trò vận hành.
+Logs and event payloads must never contain credentials, passwords, tokens, or secrets. Use secret references and sanitized data; restrict log/audit access by tenant and operational role.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-- **Publish event trước khi lưu operation:** worker có thể nhận event nhưng không tìm thấy trạng thái cần xử lý.
-- **Commit database rồi publish trực tiếp không có outbox:** crash ở giữa làm mất event.
-- **Coi Spring application event là durable queue:** event in-process có thể mất khi process dừng.
-- **Không idempotent listener:** queue redelivery tạo database, user hoặc binding trùng.
-- **Không tuần tự hóa theo instance:** update và deprovision có thể chạy đồng thời và ghi đè nhau.
-- **Phát event thành công quá sớm:** provider chưa hoàn tất hoặc database chưa commit nhưng consumer khác đã hành động.
-- **Dùng `last_operation` để khởi chạy công việc:** polling gây lặp side effect.
-- **Trả state nội bộ trực tiếp:** platform nhận `QUEUED` hoặc `RETRY_WAIT` thay vì ba state OSB chuẩn.
-- **Không lưu operation ID và lịch sử:** broker trả nhầm trạng thái khi instance có nhiều operation.
-- **Đưa secret vào event:** queue, dead-letter và audit trở thành nơi rò rỉ credentials.
-- **Replay dead-letter không kiểm tra state:** event cũ có thể tác động lên instance đã update hoặc deprovision.
-- **Không theo dõi correlation ID:** không thể nối request platform với provider call và event kết quả.
+- **Publishing events before persisting the operation:** workers can receive an event without finding any state to process.
+- **Committing the database and publishing directly without an outbox:** crashing in between loses the event.
+- **Treating Spring application events as a durable queue:** in-process events are lost when the process terminates.
+- **Non-idempotent listeners:** queue redelivery creates duplicate databases, users, or bindings.
+- **Not serializing per instance:** update and deprovision can run concurrently and overwrite each other.
+- **Emitting success events too early:** the provider has not finished or the database has not committed, yet downstream consumers already act.
+- **Using `last_operation` to trigger work:** polling causes repeated side effects.
+- **Returning internal states directly:** platform receives `QUEUED` or `RETRY_WAIT` instead of the three standard OSB states.
+- **Not persisting operation IDs and history:** broker returns the wrong status when an instance has multiple operations.
+- **Putting secrets into events:** queues, dead-letter queues, and audits become credential leak vectors.
+- **Replaying dead letters without checking state:** stale events can mutate already-updated or deprovisioned instances.
+- **Not propagating correlation IDs:** impossible to connect platform requests with provider calls and outcome events.
 
-## 16. Checklist triển khai event flow
+## 16. Event Flow Implementation Checklist
 
-- [ ] OSB HTTP layer gọi đúng service interface của Spring Cloud Open Service Broker.
-- [ ] Domain event được phân biệt với request OSB và operation record.
-- [ ] Event name, schema version và aggregate ID được định nghĩa rõ.
-- [ ] Provision/update/deprovision validate và authorize trước side effect.
-- [ ] Instance, operation và outbox event được ghi trong cùng transaction.
-- [ ] Chỉ trả `202 Accepted` sau khi operation/event đã được lưu bền vững.
-- [ ] Worker claim event nguyên tử, có lease và idempotency.
-- [ ] Provider call dùng idempotency key hoặc reconciliation khi kết quả chưa rõ.
-- [ ] Update/deprovision được tuần tự hóa theo instance hoặc kiểm soát revision.
-- [ ] Event kết quả chỉ phát sau khi trạng thái đã commit.
-- [ ] `last_operation` chỉ đọc operation store và ánh xạ sang `in progress`, `succeeded`, `failed`.
-- [ ] Polling không tạo event hoặc gọi provider.
-- [ ] Retry có giới hạn; lỗi kéo dài có dead-letter và quy trình replay.
-- [ ] Event payload, log và description không chứa secret.
-- [ ] Có correlation ID, metric, tracing và cảnh báo cho operation/outbox bị treo.
-- [ ] Kiểm thử crash giữa commit/publish, duplicate delivery, ordering và provider timeout.
+- [ ] The OSB HTTP layer invokes the right Spring Cloud Open Service Broker service interfaces.
+- [ ] Domain events are clearly distinguished from OSB requests and operation records.
+- [ ] Event names, schema versions, and aggregate IDs are explicitly defined.
+- [ ] Provision/update/deprovision validate and authorize before side effects.
+- [ ] Instance, operation, and outbox event are written inside the same transaction.
+- [ ] `202 Accepted` is returned only after operation and event are durably persisted.
+- [ ] Workers claim events atomically with leases and idempotency.
+- [ ] Provider calls use idempotency keys or reconciliation when outcomes are ambiguous.
+- [ ] Update/deprovision operations are serialized per instance or guarded by revision checks.
+- [ ] Outcome events are emitted only after state is committed.
+- [ ] `last_operation` only reads the operation store and maps to `in progress`, `succeeded`, `failed`.
+- [ ] Polling never emits events or calls providers.
+- [ ] Retries are bounded; persistent failures have a dead-letter queue and replay process.
+- [ ] Event payloads, logs, and descriptions contain no secrets.
+- [ ] Correlation IDs, metrics, tracing, and alerts for stuck operations/outboxes are in place.
+- [ ] Crash between commit and publish, duplicate delivery, ordering, and provider timeouts are tested.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài tập 1: Thiết kế provision event flow
+### Exercise 1: Designing a Provision Event Flow
 
-Platform gửi provision với `accepts_incomplete=true`. Hãy xác định những bản ghi cần lưu trước khi trả `202`, event nào được tạo và worker cần cập nhật những state nào sau khi provider hoàn tất.
+The platform sends a provision request with `accepts_incomplete=true`. Identify which records must be persisted before returning `202`, which event is created, and which states the worker must update once the provider finishes.
 
-### Bài tập 2: Crash giữa database và queue
+### Exercise 2: Crash Between Database and Queue
 
-Broker commit instance và operation thành công nhưng process dừng trước khi publish message. Hãy giải thích transactional outbox giải quyết tình huống này ra sao và vì sao consumer vẫn phải idempotent.
+The broker commits the instance and operation successfully, but the process crashes before publishing the queue message. Explain how a transactional outbox resolves this scenario and why consumers must still be idempotent.
 
-### Bài tập 3: Update cạnh tranh với deprovision
+### Exercise 3: Update Racing with Deprovision
 
-Một event update cũ được giao sau event deprovision mới. Hãy đề xuất cách dùng aggregate version, queue partition hoặc operation lock để ngăn update tác động lên instance đã thu hồi.
+An older update event is delivered after a newer deprovision event. Propose how to use aggregate versions, queue partitioning, or operation locks to prevent the update from affecting an already-deprovisioned instance.
 
-### Bài tập 4: Last operation
+### Exercise 4: Last Operation
 
-Worker đang ở `RETRY_WAIT`, platform gọi `last_operation`. Hãy xác định response OSB cần trả và giải thích vì sao endpoint này không được publish lại event provision.
+A worker is in `RETRY_WAIT`, and the platform calls `last_operation`. Determine which OSB response to return and explain why this endpoint must never re-publish the provision event.
 
-### Bài tập 5: Spring listener hay outbox?
+### Exercise 5: Spring Listener or Outbox?
 
-Một event chỉ dùng để làm mới cache và một event dùng để tạo database. Hãy chọn cơ chế xử lý cho từng event, nêu lý do và cách xử lý khi listener thất bại.
+One event only refreshes a cache, while another event creates a database. Choose the processing mechanism for each event, explain your reasoning, and describe how to handle listener failures.
 
-## Kết luận
+## Conclusion
 
-Event flow giúp service broker tách việc tiếp nhận request OSB khỏi các bước xử lý provider và hệ thống phụ trợ. Spring Cloud Open Service Broker cung cấp các service interface cho provision, update, deprovision và last operation; ứng dụng bổ sung domain event, listener, worker và outbox theo yêu cầu độ tin cậy. Khi instance, operation và outbox được lưu nhất quán, worker idempotent, event được sắp thứ tự theo instance và `last_operation` chỉ đọc trạng thái đã commit, broker có thể xử lý lifecycle bền vững dù provider chậm, message được giao lặp hoặc process restart.
+Event flows help a service broker decouple accepting OSB requests from processing provider calls and auxiliary systems. Spring Cloud Open Service Broker provides the service interfaces for provision, update, deprovision, and last operation; the application adds domain events, listeners, workers, and outboxes according to reliability requirements. When instances, operations, and outbox records are persisted consistently, workers are idempotent, events are ordered per instance, and `last_operation` reads only committed state, the broker can handle the lifecycle reliably even when providers are slow, messages are redelivered, or processes restart.

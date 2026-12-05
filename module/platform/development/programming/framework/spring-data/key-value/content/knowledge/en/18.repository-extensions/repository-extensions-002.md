@@ -1,18 +1,18 @@
-# Tổ chức repository fragment và lớp triển khai
+# Organizing Repository Fragments and Implementation Classes
 
-Spring Data KeyValue cung cấp repository cho các thao tác lưu trữ cơ bản, nhưng một ứng dụng thường cần thêm hành vi riêng theo nghiệp vụ. Thay vì gom mọi phần mở rộng vào một lớp triển khai lớn, Spring Data cho phép chia hành vi repository thành các **fragment**: mỗi fragment gồm một interface mô tả hợp đồng và một lớp triển khai tương ứng. Repository chính kết hợp các fragment cần dùng, còn Spring Data tạo proxy để ghép chúng với chức năng repository nền tảng.
+Spring Data KeyValue provides repositories for basic storage operations, but applications often need additional business-specific behavior. Instead of bundling every extension into one large implementation class, Spring Data allows splitting repository behavior into **fragments**: each fragment consists of an interface describing the contract and a corresponding implementation class. The main repository composes the needed fragments, and Spring Data creates a proxy to combine them with the base repository functionality.
 
-Cách tổ chức này giúp mỗi phần mở rộng có phạm vi rõ ràng, có thể tái sử dụng và kiểm thử độc lập. Với Spring Data KeyValue, fragment có thể sử dụng `KeyValueOperations` hoặc `KeyValueTemplate` để thực hiện truy vấn và cập nhật trên keyspace, trong khi repository chính vẫn cung cấp các thao tác CRUD.
+This organization keeps each extension clearly scoped, reusable, and independently testable. With Spring Data KeyValue, a fragment can use `KeyValueOperations` or `KeyValueTemplate` to execute queries and updates against the keyspace, while the main repository continues to provide CRUD operations.
 
-## 1. Repository được tạo từ nhiều thành phần
+## 1. A Repository Composed from Multiple Parts
 
-Một repository Spring Data không nhất thiết chỉ là một interface ánh xạ tới một lớp triển khai duy nhất. Repository proxy có thể kết hợp:
+A Spring Data repository is not necessarily a single interface mapped to a single implementation class. A repository proxy can combine:
 
-- **Repository interface chính**: khai báo kiểu entity, kiểu ID và các query method.
-- **Repository fragment interface**: khai báo một nhóm hành vi mở rộng.
-- **Fragment implementation**: thực thi các phương thức được khai báo trong fragment.
-- **Store-specific base implementation**: cung cấp các thao tác nền tảng phù hợp với module lưu trữ, ví dụ thao tác repository của KeyValue.
-- **Repository aspects và infrastructure**: bổ sung các cơ chế Spring Data khác nếu được cấu hình.
+- **Main repository interface**: declares the entity type, ID type, and query methods.
+- **Repository fragment interface**: declares a group of extension behaviors.
+- **Fragment implementation**: implements the methods declared in the fragment.
+- **Store-specific base implementation**: provides base operations suited to the storage module, such as KeyValue repository operations.
+- **Repository aspects and infrastructure**: adds other Spring Data mechanisms when configured.
 
 ```mermaid
 flowchart TB
@@ -28,13 +28,13 @@ flowchart TB
     H --> I
 ```
 
-Sơ đồ mô tả composition ở mức khái niệm. Spring Data phát hiện repository và các fragment implementation, sau đó tạo proxy điều phối lời gọi tới thành phần phù hợp.
+The diagram illustrates composition at a conceptual level. Spring Data discovers the repository and fragment implementations, then creates a proxy that routes calls to the appropriate component.
 
-## 2. Tạo fragment interface
+## 2. Creating a Fragment Interface
 
-Giả sử ứng dụng quản lý `Person` trong keyspace `people`. Repository nền tảng đã có `findById`, `save`, `deleteById` và các thao tác CRUD khác. Ta muốn bổ sung một hành vi nghiệp vụ: chỉ đổi tên người đang hoạt động.
+Suppose an application manages `Person` entities in the `people` keyspace. The base repository already provides `findById`, `save`, `deleteById`, and other CRUD operations. We want to add a business behavior: rename a person only if they are active.
 
-Entity ví dụ:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -64,14 +64,14 @@ public class Person {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
         this.name = newName;
     }
 }
 ```
 
-Khai báo fragment interface chỉ mô tả hành vi mà repository cần cung cấp:
+Declare a fragment interface that describes only the behavior the repository needs to provide:
 
 ```java
 public interface PersonMaintenance {
@@ -80,11 +80,11 @@ public interface PersonMaintenance {
 }
 ```
 
-Fragment interface không cần kế thừa `Repository` hoặc `CrudRepository`. Nó là một hợp đồng Java thông thường; repository chính sẽ kế thừa interface này để đưa hành vi vào proxy.
+A fragment interface does not need to extend `Repository` or `CrudRepository`. It is a plain Java contract; the main repository extends this interface to include the behavior in the proxy.
 
-## 3. Tạo lớp triển khai fragment
+## 3. Creating the Fragment Implementation Class
 
-Theo quy ước mặc định của Spring Data, lớp triển khai fragment có tên interface cộng hậu tố `Impl`. Với `PersonMaintenance`, tên lớp là `PersonMaintenanceImpl`:
+By Spring Data's default convention, the fragment implementation class is named after the interface plus the `Impl` suffix. For `PersonMaintenance`, the class name is `PersonMaintenanceImpl`:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -112,21 +112,21 @@ public class PersonMaintenanceImpl implements PersonMaintenance {
 }
 ```
 
-`KeyValueOperations` là abstraction thao tác key-value; `KeyValueTemplate` triển khai abstraction này. Constructor injection giúp fragment nhận template/operations do Spring quản lý, không tự tạo adapter hoặc Map mới.
+`KeyValueOperations` is the key-value operations abstraction; `KeyValueTemplate` implements this abstraction. Constructor injection lets the fragment receive the Spring-managed template/operations without creating a new adapter or Map itself.
 
-Phương thức trên thực hiện các bước:
+The method performs these steps:
 
-1. Tìm `Person` theo ID trong keyspace của kiểu `Person`.
-2. Trả về `false` nếu không tìm thấy hoặc người đó không hoạt động.
-3. Gọi hành vi miền `rename` để kiểm tra và thay đổi tên.
-4. Ghi entity đã thay đổi bằng `operations.update`.
-5. Trả về `true` khi thao tác hoàn tất.
+1. Find `Person` by ID in the keyspace for type `Person`.
+2. Return `false` if not found or if the person is inactive.
+3. Invoke the domain behavior `rename` to validate and change the name.
+4. Persist the modified entity using `operations.update`.
+5. Return `true` when the operation completes.
 
-Đây là ví dụ minh họa cho cách fragment phối hợp với KeyValue API. Chuỗi đọc–sửa–ghi vẫn có thể gặp cập nhật đồng thời; việc đặt code trong fragment không tự làm nó thành transaction hay thao tác nguyên tử.
+This example illustrates how a fragment coordinates with the KeyValue API. A read-modify-write sequence can still encounter concurrent updates; placing code in a fragment does not automatically make it a transaction or an atomic operation.
 
-## 4. Kết hợp fragment vào repository chính
+## 4. Composing the Fragment into the Main Repository
 
-Repository chính kế thừa cả abstraction KeyValue và fragment interface:
+The main repository extends both the KeyValue abstraction and the fragment interface:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -136,9 +136,9 @@ public interface PersonRepository
 }
 ```
 
-Khi Spring Data tạo proxy cho `PersonRepository`, proxy kết hợp các thao tác có sẵn từ `KeyValueRepository` và phương thức `renameIfActive` từ fragment `PersonMaintenance`.
+When Spring Data creates a proxy for `PersonRepository`, the proxy combines the built-in operations from `KeyValueRepository` with the `renameIfActive` method from the `PersonMaintenance` fragment.
 
-Ứng dụng có thể gọi cả hai nhóm hành vi qua cùng một repository bean:
+The application can call both sets of behavior through the same repository bean:
 
 ```java
 Person person = new Person("p-101", "An", true);
@@ -150,32 +150,32 @@ Person updated = personRepository.findById("p-101")
     .orElseThrow();
 ```
 
-Service không cần biết phương thức `renameIfActive` nằm trong lớp `PersonMaintenanceImpl`. Nó làm việc với hợp đồng của repository.
+The service does not need to know that `renameIfActive` resides in `PersonMaintenanceImpl`. It works against the repository contract.
 
-## 5. Quy ước phát hiện lớp triển khai
+## 5. Implementation Discovery Conventions
 
-Spring Data tìm fragment implementation theo quy ước đặt tên và phạm vi quét repository. Với hậu tố mặc định `Impl`:
+Spring Data locates fragment implementations using naming conventions and repository scanning scope. With the default `Impl` suffix:
 
-| Fragment interface | Lớp triển khai theo quy ước |
+| Fragment interface | Implementation class by convention |
 |---|---|
 | `PersonMaintenance` | `PersonMaintenanceImpl` |
 | `PersonSearch` | `PersonSearchImpl` |
 | `PersonExport` | `PersonExportImpl` |
 
-Để việc phát hiện rõ ràng:
+To make discovery unambiguous:
 
-- Đặt implementation trong package có thể được Spring Data dò tìm cùng repository/fragment interface.
-- Giữ tên lớp khớp với tên fragment interface và hậu tố cấu hình.
-- Đảm bảo implementation có thể được Spring khởi tạo, thường bằng constructor injection.
-- Không tạo thêm một bean thủ công trùng với implementation đã được Spring Data phát hiện.
+- Place the implementation in a package where Spring Data can discover it alongside the repository/fragment interface.
+- Keep the class name matching the fragment interface name and the configured suffix.
+- Ensure Spring can instantiate the implementation, typically via constructor injection.
+- Do not manually register an extra bean that duplicates an implementation already discovered by Spring Data.
 
-Hậu tố implementation mặc định là `Impl`. Một số cấu hình repository cho phép thay đổi hậu tố thông qua thuộc tính cấu hình implementation postfix. Nếu dự án tùy chỉnh hậu tố, tên lớp triển khai phải khớp cấu hình đó. Hãy kiểm tra thuộc tính của annotation cấu hình repository trong phiên bản Spring Data KeyValue đang sử dụng.
+The default implementation suffix is `Impl`. Some repository configurations allow changing the suffix via an implementation postfix configuration attribute. If the project customizes the suffix, the implementation class name must match that configuration. Check the attributes of the repository configuration annotation in the Spring Data KeyValue version you are using.
 
-Nếu có nhiều lớp cùng tên fragment implementation trong các package khác nhau, Spring có thể phát hiện nhầm hoặc gặp xung đột bean. Khi cần, dùng tên bean tường minh và cấu hình fragment/repository phù hợp để xác định đúng implementation.
+If multiple classes have the same fragment implementation name across different packages, Spring may discover the wrong one or encounter a bean conflict. When necessary, use explicit bean names and appropriate fragment/repository configuration to identify the right implementation.
 
-## 6. Chia repository thành nhiều fragment
+## 6. Splitting a Repository into Multiple Fragments
 
-Khi repository có nhiều nhóm hành vi, hãy tách chúng thành các fragment theo trách nhiệm:
+When a repository has multiple groups of behaviors, separate them into fragments by responsibility:
 
 ```java
 public interface PersonMaintenance {
@@ -199,7 +199,7 @@ public interface PersonExport {
 }
 ```
 
-Mỗi interface có implementation riêng:
+Each interface has its own implementation:
 
 ```text
 PersonMaintenance       -> PersonMaintenanceImpl
@@ -207,7 +207,7 @@ PersonSearch            -> PersonSearchImpl
 PersonExport            -> PersonExportImpl
 ```
 
-Repository chính ghép những fragment cần thiết:
+The main repository composes the required fragments:
 
 ```java
 public interface PersonRepository extends
@@ -218,13 +218,13 @@ public interface PersonRepository extends
 }
 ```
 
-Mỗi fragment nên có một trách nhiệm liên quan. Ví dụ, tìm kiếm nâng cao thuộc `PersonSearch`; thay đổi trạng thái hoặc thông tin thuộc `PersonMaintenance`; xuất dữ liệu thuộc `PersonExport`. Cách chia này giúp thay đổi một nhóm hành vi mà ít ảnh hưởng nhóm còn lại.
+Each fragment should have a cohesive set of responsibilities. For example, advanced search belongs to `PersonSearch`; changing status or details belongs to `PersonMaintenance`; exporting data belongs to `PersonExport`. This separation allows modifying one group of behaviors with minimal impact on the others.
 
-## 7. Thứ tự composition và phương thức trùng chữ ký
+## 7. Composition Order and Duplicate Method Signatures
 
-Thứ tự fragment được khai báo trong interface repository có ý nghĩa khi nhiều thành phần cung cấp phương thức cùng chữ ký. Các fragment được ghép theo thứ tự khai báo; fragment xuất hiện trước có độ ưu tiên cao hơn khi có xung đột phương thức.
+The order in which fragments are declared on the repository interface matters when multiple components provide methods with the same signature. Fragments are composed in declaration order; a fragment appearing earlier takes higher precedence when method conflicts occur.
 
-Ví dụ, hai fragment cùng khai báo `findVisiblePeople()`:
+For example, two fragments both declare `findVisiblePeople()`:
 
 ```java
 import java.util.List;
@@ -238,7 +238,7 @@ public interface AdminPersonSearch {
 }
 ```
 
-Nếu repository khai báo:
+If the repository declares:
 
 ```java
 public interface PersonRepository extends
@@ -248,13 +248,13 @@ public interface PersonRepository extends
 }
 ```
 
-thì fragment đứng trước có độ ưu tiên cao hơn trong composition. Dù vậy, thiết kế tốt nhất là tránh hai fragment không liên quan cùng cung cấp một chữ ký nhưng mang ý nghĩa khác nhau. Hãy đặt tên method theo hành vi nghiệp vụ cụ thể để người đọc biết rõ phương thức nào được gọi.
+then the earlier fragment takes higher precedence in the composition. Even so, the best design avoids having two unrelated fragments expose the same signature with different meanings. Name methods after specific business behaviors so readers clearly see which method is called.
 
-Fragment cũng có thể cung cấp một phương thức trùng với phương thức của base repository implementation để tùy chỉnh hành vi. Đây là một điểm mở rộng có chủ đích; cần kiểm tra thứ tự composition và viết test để xác nhận proxy thực sự gọi implementation mong muốn.
+A fragment can also declare a method matching a base repository implementation method to customize its behavior. This is an intentional extension point; check composition order and write tests to verify the proxy actually invokes the intended implementation.
 
-## 8. Dùng `KeyValueOperations` bên trong fragment
+## 8. Using `KeyValueOperations` Inside a Fragment
 
-Fragment implementation thường cần truy cập store. Nên phụ thuộc vào abstraction `KeyValueOperations` thay vì gắn chặt vào một Map hoặc cấu trúc nội bộ của adapter:
+Fragment implementations often need to access the store. Prefer depending on the `KeyValueOperations` abstraction instead of coupling tightly to a Map or internal adapter structure:
 
 ```java
 import java.util.ArrayList;
@@ -289,13 +289,13 @@ public class PersonSearchImpl implements PersonSearch {
 }
 ```
 
-Ví dụ này minh họa cách fragment dùng query API chung rồi áp dụng thêm điều kiện tiền tố ở tầng Java. Nó có thể phải duyệt toàn bộ Person có trạng thái `ACTIVE`, vì vậy chỉ phù hợp khi kích thước tập kết quả được kiểm soát. Nếu query engine hỗ trợ điều kiện tiền tố phù hợp, nên cân nhắc đẩy điều kiện xuống query thay vì lọc thủ công.
+This example illustrates how a fragment uses the general query API and then applies an additional prefix filter in the Java layer. It may have to scan every Person with status `ACTIVE`, so it is only appropriate when the result set size is bounded. If the query engine supports a suitable prefix condition, consider pushing the condition down into the query instead of filtering manually.
 
-Việc phụ thuộc `KeyValueOperations` giúp fragment ít gắn với `MapKeyValueAdapter`. Khi thay adapter, fragment có thể giữ nguyên nếu adapter mới thực hiện cùng hợp đồng thao tác.
+Depending on `KeyValueOperations` keeps the fragment less coupled to `MapKeyValueAdapter`. When changing adapters, the fragment can remain unchanged if the new adapter implements the same operations contract.
 
-## 9. Cấu hình phát hiện repository
+## 9. Configuring Repository Discovery
 
-Với Map repository, ứng dụng có thể kích hoạt quét repository bằng `@EnableMapRepositories`:
+For Map repositories, the application can enable repository scanning with `@EnableMapRepositories`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -307,27 +307,27 @@ public class KeyValueRepositoryConfiguration {
 }
 ```
 
-Package chứa `PersonRepository` được dùng làm điểm bắt đầu quét. Fragment interface và implementation nên được tổ chức ở package mà cơ chế phát hiện repository có thể tìm thấy theo quy ước Spring Data.
+The package containing `PersonRepository` serves as the scanning starting point. The fragment interface and implementation should be placed in packages that repository discovery can locate according to Spring Data conventions.
 
-Trong ứng dụng Spring Boot hoặc cấu hình repository khác, cần bảo đảm chỉ có cấu hình phù hợp đăng ký repository tương ứng. Nếu repository không được phát hiện, kiểm tra package scan và bean infrastructure trước khi sửa fragment implementation.
+In a Spring Boot application or with other repository configurations, ensure only the appropriate configuration registers the corresponding repository. If a repository is not discovered, check package scanning and bean infrastructure before modifying the fragment implementation.
 
-## 10. Fragment hay custom repository base class?
+## 10. Fragment or Custom Repository Base Class?
 
-Fragment và custom base class giải quyết hai phạm vi khác nhau:
+Fragments and custom base classes address two different scopes:
 
-| Tiêu chí | Repository fragment | Custom base class |
+| Criterion | Repository fragment | Custom base class |
 |---|---|---|
-| Phạm vi | Một hoặc một số repository cần hành vi riêng | Thường áp dụng cho toàn bộ repository thuộc cấu hình |
-| Tổ chức | Nhiều interface và implementation theo trách nhiệm | Một lớp nền tùy chỉnh kế thừa base implementation phù hợp |
-| Tái sử dụng | Có thể ghép chọn lọc vào repository | Được áp dụng rộng theo cấu hình |
-| Phù hợp khi | Hành vi chỉ thuộc một miền hoặc một nhóm repository | Muốn thay đổi hành vi nền tảng chung của repository |
-| Cấu hình | Repository kế thừa fragment interface | Cấu hình repository chỉ định `repositoryBaseClass` nếu annotation hỗ trợ |
+| Scope | One or a few repositories needing specific behavior | Typically applies to all repositories under the configuration |
+| Organization | Multiple interfaces and implementations by responsibility | One custom base class extending the appropriate base implementation |
+| Reusability | Selectively composed into repositories | Applied broadly via configuration |
+| Suitable when | Behavior belongs to one domain or a group of repositories | You want to change shared base repository behavior |
+| Configuration | Repository extends the fragment interface | Repository configuration specifies `repositoryBaseClass` if supported by the annotation |
 
-Ví dụ cấu hình base class là một điểm mở rộng ở cấp infrastructure, không thay thế fragment cho mọi nhu cầu nghiệp vụ. Nếu chỉ một repository cần phương thức đặc thù, fragment thường giúp phạm vi ảnh hưởng rõ ràng hơn.
+Configuring a base class is an infrastructure-level extension point, not a replacement for fragments for all business needs. If only one repository needs a specialized method, a fragment usually keeps the blast radius clearer.
 
-## 11. Kiểm thử repository fragment
+## 11. Testing Repository Fragments
 
-Kiểm thử tích hợp nên gọi phương thức custom qua repository proxy, không chỉ khởi tạo trực tiếp lớp `PersonMaintenanceImpl`. Như vậy test mới xác nhận Spring Data đã phát hiện fragment và ghép implementation đúng.
+Integration tests should invoke custom methods through the repository proxy, not merely by instantiating `PersonMaintenanceImpl` directly. That way, the test verifies that Spring Data discovered the fragment and wired the implementation properly.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -365,37 +365,37 @@ class PersonRepositoryFragmentTest {
 }
 ```
 
-Ví dụ cần application context có Map repository được cấu hình. Nếu test dùng chung Map store, hãy dọn dữ liệu hoặc dùng ID riêng để test không phụ thuộc thứ tự chạy. Có thể bổ sung test xác minh fragment được phát hiện, nhiều fragment cùng hoạt động và phương thức trùng chữ ký được dispatch theo thứ tự mong muốn.
+The example requires an application context with Map repositories configured. If tests share a Map store, clean up data or use distinct IDs so tests do not depend on execution order. Additional tests can verify fragment discovery, multiple fragments working together, and duplicate method signatures dispatching in the expected order.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-**Đặt sai tên implementation.** Với hậu tố mặc định, fragment `PersonMaintenance` cần implementation `PersonMaintenanceImpl`. Đặt `PersonRepositoryImpl` không phải quy ước fragment tương ứng.
+**Misnaming the implementation.** With the default suffix, fragment `PersonMaintenance` requires implementation `PersonMaintenanceImpl`. Naming it `PersonRepositoryImpl` does not follow the corresponding fragment convention.
 
-**Implementation nằm ngoài phạm vi phát hiện.** Kiểm tra package repository, package fragment và quy tắc scan của cấu hình.
+**Implementation outside the discovery scope.** Check the repository package, fragment package, and configuration scanning rules.
 
-**Quên cho repository chính kế thừa fragment interface.** Có implementation class thôi chưa đủ; repository cần kết hợp interface fragment để phương thức xuất hiện trong proxy.
+**Forgetting to have the main repository extend the fragment interface.** Having the implementation class alone is not enough; the repository must compose the fragment interface for the method to appear on the proxy.
 
-**Tự tạo `KeyValueTemplate` trong implementation.** Việc này có thể tạo store hoặc adapter khác với store repository đang dùng. Hãy inject `KeyValueOperations`/template do Spring quản lý.
+**Creating `KeyValueTemplate` manually inside the implementation.** Doing so may create a store or adapter different from the one the repository uses. Inject the Spring-managed `KeyValueOperations`/template.
 
-**Gom mọi hành vi vào một fragment lớn.** Fragment mất ý nghĩa phân tách nếu nó chứa tìm kiếm, xuất dữ liệu, cập nhật và logic không liên quan. Chia theo trách nhiệm nghiệp vụ.
+**Putting all behavior into one large fragment.** A fragment loses the benefit of separation if it contains search, export, update, and unrelated logic. Split by business responsibility.
 
-**Hai fragment trùng method nhưng không kiểm soát thứ tự.** Composition có quy tắc ưu tiên; hãy tránh xung đột hoặc xác minh thứ tự bằng test.
+**Two fragments sharing a method signature without controlling order.** Composition has precedence rules; avoid conflicts or verify precedence with tests.
 
-**Nhầm fragment với transaction.** Một phương thức custom có thể gồm nhiều lần đọc/ghi và vẫn chịu giới hạn đồng thời, atomicity của adapter.
+**Confusing a fragment with a transaction.** A custom method can perform multiple reads/writes and remains subject to the adapter's concurrency and atomicity limits.
 
-**Dùng lọc thủ công trên tập dữ liệu lớn.** Nếu fragment tải toàn bộ entity rồi lọc trong Java, cần đánh giá bộ nhớ và chi phí; ưu tiên query engine hỗ trợ điều kiện phù hợp.
+**Manual filtering on large datasets.** If a fragment loads all entities and filters in Java, evaluate memory and time costs; prefer letting a capable query engine handle the conditions.
 
-## 13. Checklist tổ chức repository extension
+## 13. Checklist for Organizing Repository Extensions
 
-- Mỗi fragment interface mô tả một nhóm hành vi liên quan.
-- Repository chính kế thừa đúng các fragment cần dùng.
-- Tên implementation tuân theo quy ước fragment interface + hậu tố.
-- Implementation được phát hiện trong phạm vi package/configuration phù hợp.
-- Constructor injection nhận `KeyValueOperations` hoặc template do Spring quản lý.
-- Logic nghiệp vụ được đặt trong fragment phù hợp và dùng domain method để bảo vệ invariant.
-- Thứ tự composition được xác định nếu có phương thức trùng chữ ký.
-- Chỉ dùng custom base class khi cần thay đổi hành vi nền tảng ở phạm vi rộng.
-- Test gọi custom method qua repository proxy trên adapter thực tế.
-- Đã đánh giá các giới hạn truy vấn, đồng thời và transaction của KeyValue adapter.
+- Each fragment interface describes a cohesive group of related behaviors.
+- The main repository extends exactly the fragments it needs.
+- Implementation names follow the fragment interface + suffix convention.
+- Implementations are discovered within the appropriate package/configuration scope.
+- Constructor injection receives the Spring-managed `KeyValueOperations` or template.
+- Business logic is placed in the appropriate fragment and uses domain methods to protect invariants.
+- Composition order is defined if duplicate method signatures exist.
+- Custom base classes are used only when base behavior must change across a broad scope.
+- Tests invoke custom methods through the repository proxy against the real adapter.
+- Query, concurrency, and transaction limitations of the KeyValue adapter have been evaluated.
 
-Repository fragment giúp mở rộng Spring Data KeyValue theo từng trách nhiệm nhỏ: interface xác định hợp đồng, implementation thực thi hành vi, còn repository chính ghép các fragment với CRUD nền tảng. Khi tuân thủ quy ước phát hiện, phụ thuộc vào `KeyValueOperations` và kiểm thử qua proxy, phần mở rộng dễ tái sử dụng và ít gắn chặt với backend lưu trữ hơn.
+Repository fragments help extend Spring Data KeyValue by small, focused responsibilities: the interface defines the contract, the implementation executes the behavior, and the main repository composes fragments with base CRUD operations. When you follow discovery conventions, depend on `KeyValueOperations`, and test through the proxy, extensions become easier to reuse and less tightly coupled to the storage backend.

@@ -1,88 +1,88 @@
-# Theo dõi event publication trong test
+# Tracking Event Publications in Tests
 
-Trong ứng dụng Spring Modulith, một lời gọi `ApplicationEventPublisher.publishEvent(...)` thành công **chưa đủ chứng minh** module khác đã xử lý sự kiện. Sự kiện có thể đã được công bố trong Spring context nhưng transaction chưa commit; listener có thể chạy bất đồng bộ, thất bại hoặc phải thử lại. Nếu test chỉ tìm thấy một đối tượng event mà kết luận “tích hợp thành công”, lỗi thực tế sẽ lọt qua CI.
+In a Spring Modulith application, a successful `ApplicationEventPublisher.publishEvent(...)` call **is not enough to prove** another module has processed the event. The event may have been published within the Spring context while the transaction has not yet committed; listeners may run asynchronously, fail, or need retries. If a test merely finds an event object and concludes "integration succeeded," real defects will slip past CI.
 
-**Theo dõi event publication trong test** nghĩa là xác định rõ mình đang quan sát **sự kiện được phát**, **sự kiện được listener tiếp nhận**, **publication được ghi nhận để xử lý đáng tin cậy**, hay **publication đã xử lý hoàn tất**. Đây là những mốc khác nhau, cần các phép kiểm tra khác nhau.
+**Tracking event publications in tests** means clarifying whether you are observing **the event being published**, **the event being received by a listener**, **a publication being recorded for reliable processing**, or **the publication completing**. These are distinct milestones requiring distinct checks.
 
-Bài thuộc chương **Observability tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn khả năng kiểm chứng ranh giới bằng `ApplicationModules`, kết hợp `@ApplicationModuleTest`, test sự kiện, dữ liệu và tích hợp, rồi đưa các kiểm tra kiến trúc và hành vi vào **quality gate CI**.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track: sharpening your ability to verify boundaries with `ApplicationModules`, combining `@ApplicationModuleTest`, event, data, and integration tests, and integrating architectural and behavioral checks into **CI quality gates**.
 
-> **Nguyên tắc:** Test “đã publish” không tự chứng minh “đã commit”, “đã giao”, “đã xử lý” hoặc “đã đánh dấu hoàn tất”. Cần đặt tên test và assertion theo đúng **mốc quan sát** mà nó thực sự kiểm chứng.
+> **Principle:** A test verifying "published" does not automatically prove "committed," "delivered," "processed," or "marked completed." Name your tests and write assertions according to the exact **observation milestone** they actually verify.
 
-## 1. Từ publish đến xử lý: phải phân biệt bốn mốc
+## 1. From Publish to Processing: Distinguishing Four Milestones
 
-Giả sử module `order` tạo đơn hàng và phát `OrderPlaced`. Module `billing` nghe sự kiện để bắt đầu quy trình lập hóa đơn. Một luồng lý tưởng có thể được mô tả:
+Suppose the `order` module creates an order and emits `OrderPlaced`. The `billing` module listens for the event to start invoicing. An idealized flow can be illustrated as:
 
 ```mermaid
 sequenceDiagram
-    participant Client as Người gọi
-    participant Order as Module order
+    participant Client as Caller
+    participant Order as Order module
     participant Bus as Spring ApplicationEventPublisher
     participant Registry as Event Publication Registry
-    participant Billing as Listener billing
+    participant Billing as Billing listener
     Client->>Order: placeOrder(...)
-    Order->>Order: lưu đơn trong transaction
+    Order->>Order: save order inside transaction
     Order->>Bus: publishEvent(OrderPlaced)
-    Note over Bus: Event được công bố vào hạ tầng sự kiện
-    Bus-->>Registry: ghi publication cho listener phù hợp (khi đã cấu hình)
-    Order-->>Client: trả orderId sau khi phương thức hoàn tất
-    Note over Order,Billing: Commit và cơ chế dispatch phụ thuộc transaction/listener
-    Bus-->>Billing: xử lý event sau commit (với transactional listener)
-    Billing->>Billing: ghi nhận hóa đơn
-    Billing-->>Registry: hoàn tất publication khi xử lý thành công
+    Note over Bus: Event is published to event infrastructure
+    Bus-->>Registry: record publication for eligible listener (when configured)
+    Order-->>Client: return orderId after method completes
+    Note over Order,Billing: Commit and dispatch mechanics depend on transaction/listener
+    Bus-->>Billing: process event after commit (with transactional listener)
+    Billing->>Billing: record invoice
+    Billing-->>Registry: complete publication on successful handling
 ```
 
-Sơ đồ là **mô hình khái niệm**. Thứ tự chi tiết và thời điểm lưu publication/dispatch phụ thuộc phiên bản Spring Modulith, giao dịch và cách cấu hình listener hoặc registry. Đặc biệt, `ApplicationEventPublisher` không phải message broker bên ngoài và không tự đem lại bảo đảm xử lý thành công.
+This diagram is a **conceptual model**. Exact ordering and timing of publication persistence/dispatch depend on the Spring Modulith version, transactions, and how listeners or the registry are configured. Notably, `ApplicationEventPublisher` is not an external message broker and does not automatically guarantee successful processing.
 
-| Mốc | Câu hỏi | Ví dụ phép kiểm tra |
+| Milestone | Question | Example check |
 | --- | --- | --- |
-| **E1 — Published** | Mã đã phát một `OrderPlaced` có payload đúng chưa? | `@RecordApplicationEvents` + `ApplicationEvents` |
-| **E2 — Transactionally eligible** | Giao dịch liên quan đã commit để listener sau commit có thể xử lý chưa? | Test transaction và kiểm chứng điều kiện sau commit |
-| **E3 — Delivery/processing** | Listener thực sự thực hiện tác dụng phụ mong muốn chưa? | Test tích hợp + quan sát bất đồng bộ có chờ điều kiện |
-| **E4 — Publication lifecycle** | Publication cho listener có được lưu/đánh dấu hoàn tất hoặc còn chưa hoàn tất khi lỗi không? | Test tích hợp với **Event Publication Registry** và kho lưu trữ tương ứng |
+| **E1 — Published** | Did code publish an `OrderPlaced` with the right payload? | `@RecordApplicationEvents` + `ApplicationEvents` |
+| **E2 — Transactionally eligible** | Did the enclosing transaction commit so after-commit listeners can run? | Transaction test and post-commit condition check |
+| **E3 — Delivery/processing** | Did the listener actually perform the expected side effect? | Integration test + bounded async wait |
+| **E4 — Publication lifecycle** | Was the listener publication persisted/marked completed, or left incomplete on failure? | Integration test with **Event Publication Registry** and its store |
 
-Trong một số ứng dụng chỉ cần E1; trong luồng hóa đơn, thanh toán hay tích hợp quan trọng, **E1 không đủ**. Chọn phép kiểm tra theo rủi ro nghiệp vụ, không theo độ tiện của API test.
+In some applications E1 suffices; in billing, payment, or critical integration flows, **E1 is insufficient**. Choose checks based on business risk rather than test API convenience.
 
-## 2. Hai cơ chế hay bị nhầm: `ApplicationEvents` và Event Publication Registry
+## 2. Two Commonly Confused Mechanisms: `ApplicationEvents` vs. Event Publication Registry
 
 ### Spring Test `ApplicationEvents`
 
-Spring Framework cung cấp `@RecordApplicationEvents` và `ApplicationEvents` để test ghi lại các **application event được phát** trong `ApplicationContext` của bài test.
+Spring Framework provides `@RecordApplicationEvents` and `ApplicationEvents` so tests can record **application events published** within the test's `ApplicationContext`.
 
-Nó phù hợp để trả lời các câu như: “Một lần tạo đơn hợp lệ có phát `OrderPlaced` không?”, “`orderId` trong event có đúng không?”, “Khi đầu vào sai có phát event không?”.
+It is well suited for answering questions like: "Does a valid order creation publish `OrderPlaced`?", "Is the `orderId` in the event right?", "Does invalid input avoid publishing an event?".
 
-**Giới hạn:** recorder không phải kho lưu publication bền vững, không cho biết liệu một transactional listener bất đồng bộ đã chạy xong, có retry hoặc đã cập nhật database phía nhận hay chưa.
+**Limitation:** the recorder is not a durable publication store and does not tell whether an asynchronous transactional listener finished running, retried, or updated the consumer's database.
 
 ### Spring Modulith Event Publication Registry
 
-Spring Modulith có **Event Publication Registry**, dùng để theo dõi publication đến những listener thuộc cơ chế transactional event publication khi đã cấu hình hạ tầng phù hợp. Registry hỗ trợ quan sát trạng thái publication còn chờ/chưa hoàn tất và việc xử lý thành công; các store tương ứng có thể dùng JDBC, JPA hoặc cách lưu trữ khác tùy module và phiên bản.
+Spring Modulith includes the **Event Publication Registry** to track publications to listeners participating in transactional event publication when matching infrastructure is configured. The registry helps observe pending/incomplete publications and successful completions; backing stores may use JDBC, JPA, or other persistence options depending on the module and version.
 
-Registry không phải một cơ chế được Spring Test tự động bổ sung chỉ bằng `@RecordApplicationEvents`. Muốn kiểm thử nó, cần có **listener phù hợp, module lưu publication và hạ tầng lưu trữ được cấu hình trong test**. Đừng giả định cứ gọi `publishEvent` là sẽ có bản ghi publication nếu chưa có transactional listener tương ứng hoặc registry backend đang không được kích hoạt.
+The registry is not something Spring Test adds automatically just via `@RecordApplicationEvents`. To test it, you need **eligible listeners, a publication store module, and configured persistence infrastructure in tests**. Do not assume every `publishEvent` call produces a publication record if no eligible transactional listener exists or the registry backend is inactive.
 
-| Đặc điểm | Spring Test `ApplicationEvents` | Spring Modulith Event Publication Registry |
+| Characteristic | Spring Test `ApplicationEvents` | Spring Modulith Event Publication Registry |
 | --- | --- | --- |
-| Mục đích | Ghi lại event phát trong test context | Theo dõi vòng đời publication cho listener được hỗ trợ |
-| Tính bền vững | Phục vụ phạm vi test, không phải kho durable | Phụ thuộc backend lưu trữ và cấu hình |
-| Cần listener để thấy event? | **Không** | Cần publication target/listener phù hợp để phát sinh bản ghi |
-| Xác nhận handler hoàn tất? | **Không** | Có thể hỗ trợ xác định publication còn chờ/đã hoàn tất |
-| Tình huống test | Kiểm chứng contract payload, điều kiện phát | Kiểm chứng retry, lỗi listener, completion và recovery |
-| Test thay thế được DB? | Không | Không; vẫn phải kiểm tra tác dụng phụ nghiệp vụ |
+| Purpose | Record events published inside test context | Track publication lifecycle for supported listeners |
+| Durability | Test-scoped, not a durable store | Depends on storage backend and configuration |
+| Needs a listener to observe events? | **No** | Needs an eligible publication target/listener to produce records |
+| Confirms handler completion? | **No** | Helps determine pending/completed publications |
+| Test use cases | Verify payload contract, publication conditions | Verify retries, listener failures, completion, and recovery |
+| Replaces DB checks? | No | No; must still verify business side effects |
 
-## 3. Bối cảnh ví dụ: module `order` phát, `billing` nhận
+## 3. Sample Context: `order` Publishes, `billing` Receives
 
-Giả sử ứng dụng có `@SpringBootApplication` ở `com.example.store.StoreApplication`, các package con trực tiếp là application module theo cách phát hiện mặc định:
+Suppose the application has `@SpringBootApplication` at `com.example.store.StoreApplication`, with direct subpackages acting as application modules under default detection:
 
 ```text
 com.example.store
 ├── StoreApplication.java
-├── order/                                 ← application module order
-│   ├── OrderPlacementService.java        ← service nghiệp vụ
+├── order/                                 ← order application module
+│   ├── OrderPlacementService.java        ← business service
 │   ├── events/
 │   │   ├── package-info.java             ← @NamedInterface("events")
 │   │   └── OrderPlaced.java
 │   └── internal/
 │       ├── OrderEntity.java
 │       └── OrderRepository.java
-└── billing/                               ← application module billing
+└── billing/                               ← billing application module
     ├── package-info.java                 ← allowedDependencies=order::events
     └── internal/
         ├── OnOrderPlaced.java             ← @ApplicationModuleListener
@@ -90,7 +90,7 @@ com.example.store
         └── InvoiceRepository.java
 ```
 
-Mục tiêu là **phụ thuộc tĩnh một chiều**: module `billing` tham chiếu kiểu event `OrderPlaced` mà `order` công bố; `order` **không cần tham chiếu lớp hay repository của billing**.
+The goal is a **one-way static dependency**: the `billing` module references the `OrderPlaced` event type exposed by `order`; `order` **does not need to reference classes or repositories in `billing`**.
 
 ```mermaid
 flowchart LR
@@ -109,22 +109,22 @@ flowchart LR
     Listener -->|"order::events"| Event
 ```
 
-**Chiều event được phát** là `order → billing` khi nhìn theo luồng nghiệp vụ. **Chiều dependency mã Java** là `billing → order` vì listener import kiểu do `order` sở hữu. Đó không phải chu trình nếu `order` không import lại kiểu ở `billing`.
+**The event flow direction** is `order → billing` from a business perspective. **The Java dependency direction** is `billing → order` because the listener imports the type owned by `order`. This is not a cycle as long as `order` does not import types back from `billing`.
 
-### Công bố kiểu event bằng named interface
+### Exposing the Event Type with a Named Interface
 
 File `src/main/java/com/example/store/order/events/package-info.java`:
 
 ```java
 /**
- * Những sự kiện của order được công bố cho module tiêu thụ.
- * Payload không mang entity/repository nội bộ.
+ * Order events exposed for consuming modules.
+ * Payloads must not carry internal entities or repositories.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.store.order.events;
 ```
 
-Kiểu event:
+Event type:
 
 ```java
 // src/main/java/com/example/store/order/events/OrderPlaced.java
@@ -141,9 +141,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-Đây là một **hợp đồng dữ liệu công khai**. Các trường phải có ngữ nghĩa ổn định: `orderId` định danh đơn, `sku` và `quantity` phản ánh đơn đã đặt, `occurredAt` là thời điểm nghiệp vụ tạo event. Không trả cả `OrderEntity` chỉ vì việc lấy entity đang thuận tiện.
+This is a **public data contract**. Fields must carry stable semantics: `orderId` identifies the order, `sku` and `quantity` reflect what was ordered, and `occurredAt` is the business timestamp of event creation. Do not return the full `OrderEntity` simply because fetching the entity happens to be convenient.
 
-Phía `billing`, file `package-info.java`:
+On the `billing` side, `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -152,13 +152,13 @@ Phía `billing`, file `package-info.java`:
 package com.example.store.billing;
 ```
 
-Ký hiệu `order::events` dùng trong cấu hình Spring Modulith; code Java vẫn import `com.example.store.order.events.OrderPlaced`.
+The `order::events` notation is used in Spring Modulith configuration; Java code still imports `com.example.store.order.events.OrderPlaced`.
 
-## 4. Publisher: phát event trong luồng lưu dữ liệu
+## 4. Publisher: Emitting Events During Data Persistence
 
-Ví dụ thực tế nên đặt việc tạo đơn và phát sự kiện trong cùng **luồng nghiệp vụ có ranh giới transaction rõ ràng**.
+A realistic example should place order creation and event emission inside the same **business flow with clear transaction boundaries**.
 
-Entity nội bộ:
+Internal entity:
 
 ```java
 // src/main/java/com/example/store/order/internal/OrderEntity.java
@@ -194,7 +194,7 @@ public class OrderEntity {
 }
 ```
 
-Repository nội bộ:
+Internal repository:
 
 ```java
 // src/main/java/com/example/store/order/internal/OrderRepository.java
@@ -203,12 +203,12 @@ package com.example.store.order.internal;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-/** Public vì nhu cầu truy cập Java nội bộ module, KHÔNG phải API Modulith. */
+/** Public for module-internal Java access, NOT a Modulith API. */
 public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ```
 
-Service tại package gốc của `order`:
+Service in the root package of `order`:
 
 ```java
 // src/main/java/com/example/store/order/OrderPlacementService.java
@@ -254,20 +254,20 @@ public class OrderPlacementService {
 }
 ```
 
-**Những giả định của ví dụ:**
+**Example assumptions:**
 
-- Ứng dụng có Spring Data JPA, transaction manager, database test, schema và cấu hình persistence phù hợp. Mã chưa bao gồm migration hoặc các luật đặt hàng thực tế.
-- Phương thức được gọi **qua Spring proxy** để `@Transactional` có hiệu lực. Tự gọi cùng class (*self-invocation*) có thể làm annotation transaction không được áp dụng như mong muốn.
-- Việc gọi `publishEvent` xảy ra **bên trong transaction**. Test recorder có thể ghi nhận event ngay lúc được phát; các listener `AFTER_COMMIT` chỉ có cơ hội xử lý sau commit thật.
-- Một hệ thống thật cần xử lý đồng thời, trạng thái đơn và chính sách phát sự kiện khi ghi dữ liệu lỗi; đoạn mã này tập trung vào quy trình test publication.
+- The application has Spring Data JPA, a transaction manager, a test database, schema, and persistence configuration in place. The snippet omits migrations and real ordering rules.
+- The method is invoked **through a Spring proxy** so `@Transactional` takes effect. Calling it within the same class (*self-invocation*) can bypass transaction interception.
+- `publishEvent` occurs **inside the transaction**. The test recorder can observe the event immediately when emitted; `AFTER_COMMIT` listeners only get to handle it after an actual commit.
+- A production system needs concurrency handling, order statuses, and failure policies around data writes; this snippet focuses on the publication testing flow.
 
-**Không nên nhầm `orders.save(...)` với commit**. Commit diễn ra ở ranh giới transaction do Spring quản lý; nếu transaction rollback sau `publishEvent`, việc recorder từng nhìn thấy event không bảo đảm đơn đã được lưu bền vững.
+**Do not confuse `orders.save(...)` with commit.** Commit occurs at the Spring-managed transaction boundary; if the transaction rolls back after `publishEvent`, the recorder having seen the event does not guarantee the order was durably persisted.
 
-## 5. Test E1: ghi lại event bằng `@RecordApplicationEvents`
+## 5. Test E1: Recording Events with `@RecordApplicationEvents`
 
-Đây là phép thử đầu tiên: **publisher có phát đúng kiểu và đúng payload không?**
+This is the first check: **does the publisher emit the right type and payload?**
 
-Đặt test tại `src/test/java/com/example/store/order/OrderPublicationTest.java`:
+Place the test at `src/test/java/com/example/store/order/OrderPublicationTest.java`:
 
 ```java
 package com.example.store.order;
@@ -318,46 +318,46 @@ class OrderPublicationTest {
 }
 ```
 
-**Tại sao có `@ApplicationModuleTest`?** Test khởi tạo module `order` theo phạm vi bootstrap Spring Modulith, giúp kiểm tra publisher và các bean của module trong một Spring context. Mặc định, test module độc lập không nhất thiết nạp các module tiêu thụ, nên test này có thể xác nhận **`OrderPlaced` được phát ngay cả khi `billing` chưa được bootstrap**.
+**Why `@ApplicationModuleTest`?** It bootstraps the `order` module within Spring Modulith's module scope, allowing you to test the publisher and module beans in a Spring context. By default, standalone module tests do not necessarily load consuming modules, so this test verifies **`OrderPlaced` is published even when `billing` is not bootstrapped**.
 
-**Tại sao có `@RecordApplicationEvents`?** Đây là cơ chế của Spring Test ghi lại các application events trong context của test. `ApplicationEvents.stream(OrderPlaced.class)` cung cấp stream các event đúng kiểu để filter và assert. Đây không phải bảng event publication của Spring Modulith.
+**Why `@RecordApplicationEvents`?** This is Spring Test's mechanism for recording application events published inside the test context. `ApplicationEvents.stream(OrderPlaced.class)` gives a stream of matching events to filter and assert. It is not Spring Modulith's event publication table.
 
-**Điều kiện chạy:** test cần một test database được cấu hình để JPA repository có thể lưu `OrderEntity`; nếu không, context có thể lỗi trước khi chạy test. Trong môi trường dùng migration hoặc Testcontainers, phải cung cấp schema và hạ tầng test trước. Không nên bỏ JPA repository khỏi module chỉ để làm một assertion event xanh.
+**Prerequisites:** the test requires a configured test database so the JPA repository can save `OrderEntity`; otherwise, context startup may fail before tests execute. In environments using migrations or Testcontainers, supply schema and test infrastructure beforehand. Never strip the JPA repository out of the module just to make an event assertion pass.
 
-### Tại sao lọc theo `orderId`?
+### Why Filter by `orderId`?
 
-Ứng dụng có thể có những event được phát trong quá trình test context khởi tạo hoặc các thao tác khác. Lọc bằng ID được tạo trong test giúp assertion tập trung vào đúng nghiệp vụ. Với test yêu cầu “chính xác một `OrderPlaced`”, có thể kiểm tra tổng số nhưng cần chắc chắn test không có thêm nguồn phát event ngoài dự kiến.
+The application may emit events during test context initialization or other operations. Filtering by the ID created inside the test keeps assertions focused on the exact business action. When asserting "exactly one `OrderPlaced`," you can check total count as long as you are sure no unexpected event sources exist in the test.
 
-**Kiểm thử chỉ bằng event class name là quá yếu**: một event có ID sai, số lượng sai hoặc được phát cả khi đơn bị từ chối cũng là lỗi contract cần phát hiện.
+**Testing only the event class name is too weak:** an event with a wrong ID, wrong quantity, or emitted even when an order is rejected is also a contract bug that must be caught.
 
-## 6. Hiểu đúng giới hạn của recorder
+## 6. Understanding the Recorder's Limitations
 
-Giả sử phương thức phát event rồi có một ngoại lệ khiến transaction rollback. `@RecordApplicationEvents` **có thể đã ghi lại sự kiện được publish** dù dữ liệu nghiệp vụ không commit. Bởi vậy, không suy luận từ test E1 rằng event đã đến listener sau commit.
+Suppose the method publishes an event and then throws an exception causing the transaction to roll back. `@RecordApplicationEvents` **may still have recorded the published event** even though business data did not commit. Therefore, never infer from an E1 test that the event reached an after-commit listener.
 
-| Điều `ApplicationEvents` có thể xác nhận | Điều chưa được xác nhận |
+| What `ApplicationEvents` can confirm | What remains unconfirmed |
 | --- | --- |
-| Một đối tượng `OrderPlaced` được phát trong test context | Giao dịch tạo đơn đã commit |
-| `orderId`, SKU, số lượng, thời điểm trong payload | Bản ghi order đã tồn tại sau commit trong DB |
-| Event được phát khi thao tác được gọi | Listener `billing` đã chạy xong |
-| Không có event với một nhánh đầu vào sai (nếu test được thiết kế đúng) | Retry, durable publication hoặc recovery đã hoạt động |
-| Số event được recorder quan sát cho một thao tác | Không có sự kiện trùng ở một giao dịch thử lại khác |
+| An `OrderPlaced` object was published in the test context | That the order transaction committed |
+| `orderId`, SKU, quantity, and timestamp in the payload | That the order row exists post-commit in the DB |
+| The event was published when the operation ran | That the `billing` listener finished executing |
+| Absence of events on an invalid branch (if test is well designed) | That retries, durable publication, or recovery work |
+| Number of events observed by the recorder for one operation | That duplicate events cannot happen in another retry transaction |
 
-### Cạm bẫy `@Transactional` trên test
+### The `@Transactional` Pitfall on Tests
 
-Một test Spring gắn `@Transactional` ở mức class/method có thể được **tự động rollback cuối test**. Nếu listener sử dụng `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `@ApplicationModuleListener`, listener **không nhất thiết chạy** vì không có commit thật.
+A Spring test annotated with `@Transactional` at the class/method level typically **rolls back automatically at the end of the test**. If a listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)` or `@ApplicationModuleListener`, the listener **will not necessarily run** because no real commit occurs.
 
-Do đó, khi mục tiêu là kiểm tra xử lý sau commit:
+Therefore, when the goal is testing post-commit handling:
 
-1. Không tùy tiện gắn `@Transactional` bao ngoài toàn bộ test.
-2. Gọi một **service transactional thực tế** qua Spring proxy để nó tạo và commit transaction.
-3. Nếu buộc dùng transaction do test điều khiển, hãy sử dụng cơ chế commit của Spring Test (`TestTransaction`) hoặc `TransactionTemplate` phù hợp, rồi kiểm tra hậu quả sau commit.
-4. Với listener bất đồng bộ, chờ điều kiện bằng timeout hữu hạn, không dùng `Thread.sleep(...)` cố định làm “bằng chứng” xử lý xong.
+1. Do not casually put `@Transactional` around the entire test.
+2. Invoke a **real transactional service** through its Spring proxy so it creates and commits a transaction.
+3. If you must use a test-managed transaction, use Spring Test's commit mechanism (`TestTransaction`) or `TransactionTemplate` appropriately, then inspect post-commit outcomes.
+4. For asynchronous listeners, wait on a condition with a bounded timeout rather than relying on a fixed `Thread.sleep(...)` as "proof" of completion.
 
-Test E1 ở trên **không tự chứng minh các điều kiện sau commit**; cần tầng kiểm thử tiếp theo.
+Test E1 above **does not prove post-commit conditions by itself**; you need the next layer of tests.
 
-## 7. Module tiêu thụ dùng `@ApplicationModuleListener`
+## 7. Consuming Module Using `@ApplicationModuleListener`
 
-Listener của module `billing` có thể dùng annotation tiện ích `@ApplicationModuleListener` để xử lý event theo mô hình listener module của Spring Modulith. Ví dụ:
+The `billing` module's listener can use the `@ApplicationModuleListener` convenience annotation to handle events under Spring Modulith's module listener model. For example:
 
 ```java
 // src/main/java/com/example/store/billing/internal/OnOrderPlaced.java
@@ -383,32 +383,32 @@ class OnOrderPlaced {
 }
 ```
 
-`InvoiceService` trong ví dụ là dịch vụ thuộc module `billing`, có trách nhiệm ghi nhận hóa đơn, bảo đảm không tạo trùng với cùng `orderId` và cung cấp hành vi quan sát được cho test. Phần triển khai repository/bảng hóa đơn không được cung cấp ở đây vì sẽ phụ thuộc cơ sở dữ liệu và quy tắc hóa đơn của từng dự án; phải bổ sung trước khi chạy tích hợp.
+In this example, `InvoiceService` belongs to `billing`, is responsible for creating invoices, prevents duplicates for the same `orderId`, and exposes observable behavior for tests. The invoice repository/table implementation is omitted here because it depends on each project's database and billing rules; add it before running integration tests.
 
-Điểm quan trọng: **annotation trên listener không tự biến việc xử lý thành idempotent**. Nếu event được giao lại hoặc xử lý lại sau lỗi, `invoices.startInvoiceOnce(...)` phải bảo đảm tính đúng đắn; thường cần một khóa định danh nghiệp vụ/unique constraint hoặc cơ chế ghi nhận trạng thái ở database.
+Crucial point: **the listener annotation does not automatically make processing idempotent**. If an event is redelivered or reprocessed after failure, `invoices.startInvoiceOnce(...)` must ensure correctness—typically via a business key / unique constraint or database state tracking.
 
-Tương tự, **`@ApplicationModuleListener` không phải một API của module `order`**. Module `billing` sở hữu listener, `order` chỉ công bố kiểu event; quyền phụ thuộc được kiểm soát bằng `order::events`.
+Likewise, **`@ApplicationModuleListener` is not an API of the `order` module**. `billing` owns the listener while `order` only exposes the event type; dependency permissions are governed by `order::events`.
 
-### Phân biệt phạm vi test module
+### Separating Module Test Scopes
 
-Test `@ApplicationModuleTest` của `order` ở chế độ độc lập có thể **không chứa listener `billing`**. Việc không thấy trạng thái xử lý hóa đơn trong test ấy **không có nghĩa event không được phát**. Để kiểm tra listener, chạy một test `billing` với cấu hình phù hợp hoặc test tích hợp `@SpringBootTest` nạp cả publisher và consumer.
+A standalone `@ApplicationModuleTest` for `order` may **exclude the `billing` listener**. Not seeing invoice state in that test **does not mean the event was not published**. To verify the listener, run a suitably configured `billing` test or a `@SpringBootTest` integration test loading both publisher and consumer.
 
-Đây là lý do một suite tốt thường có cả **publisher contract test** và **consumer/integration test**, thay vì cố gắng dùng một test cho mọi tầng.
+This is why a solid test suite usually includes both **publisher contract tests** and **consumer/integration tests**, instead of forcing one test to cover every layer.
 
-## 8. Test E2/E3: chờ hiệu ứng xử lý sau commit
+## 8. Tests E2/E3: Waiting for Post-Commit Processing Effects
 
-Khi listener hoạt động theo cơ chế bất đồng bộ hoặc được kích hoạt sau commit, assertion ngay sau lời gọi tạo đơn có thể chạy **trước listener** và cho kết quả không ổn định.
+When a listener runs asynchronously or triggers after commit, asserting immediately after the order-creation call can execute **before the listener**, causing flaky results.
 
-### Cách tiếp cận
+### Approach
 
-Một integration test cần:
+An integration test should:
 
-- Gọi service `order` qua Spring bean và để transaction thực sự commit.
-- Nạp listener `billing`, repository/bảng hóa đơn và các dependency cần thiết.
-- Chờ **một điều kiện nghiệp vụ quan sát được**, ví dụ đã có invoice cho `orderId`, trong thời hạn xác định.
-- Dùng timeout và báo lỗi rõ nếu điều kiện không xảy ra; không bỏ qua failure chỉ vì xử lý bất đồng bộ.
+- Call the `order` service through its Spring bean and allow the transaction to truly commit.
+- Load the `billing` listener, invoice repository/table, and required dependencies.
+- Wait for **an observable business condition**, such as an invoice existing for `orderId`, within a bounded duration.
+- Enforce a timeout and fail clearly if the condition does not happen; never ignore failures merely because processing is async.
 
-Ví dụ test sau giả định ứng dụng đã có bảng `billing_invoices` chứa `order_id` và listener thật ghi bản ghi tương ứng:
+The following example assumes the application already has a `billing_invoices` table containing `order_id` and a real listener writing the corresponding record:
 
 ```java
 // src/test/java/com/example/store/OrderToBillingIntegrationTest.java
@@ -451,114 +451,114 @@ class OrderToBillingIntegrationTest {
 }
 ```
 
-**Điều kiện và giới hạn của đoạn mã:**
+**Conditions and limitations of this snippet:**
 
-- Đây là **ví dụ tích hợp có giả định schema**. Muốn chạy cần implementation thật của `InvoiceService`, bảng `billing_invoices`, transaction manager, dữ liệu/migration và dependency Awaitility.
-- Cần gọi publisher trong một transaction được commit; test trên không có `@Transactional` bao ngoài, nên `@Transactional` tại service có thể commit sau khi method trở về.
-- Timeout 10 giây là giá trị minh họa; hãy lựa chọn dựa trên thời gian thực tế của pipeline.
-- Nếu bảng hóa đơn có thể được tạo bởi tác vụ không liên quan, test nên dùng `orderId` riêng cho lần chạy và môi trường dữ liệu được cô lập.
-- Query JDBC kiểm tra **tác dụng phụ đã xảy ra**, nhưng **không chứng minh một publication trong registry đã được đánh dấu hoàn tất**. Phần đó cần kiểm tra riêng.
+- This is an **integration example with schema assumptions**. Running it requires a real `InvoiceService` implementation, `billing_invoices` table, transaction manager, data/migrations, and the Awaitility dependency.
+- The publisher must be called inside a committing transaction; the test above has no enclosing `@Transactional`, allowing the service's `@Transactional` to commit before the method returns.
+- The 10-second timeout is illustrative; pick a value suited to your pipeline's real timings.
+- If other tasks can populate the invoice table, each test run should use a unique `orderId` and isolated data environment.
+- The JDBC query checks that **the side effect occurred**, yet **does not prove a publication in the registry was marked completed**. That requires a dedicated check.
 
-**Vì sao không dùng `Thread.sleep(1000)`?** Scheduler, CI và database có độ trễ khác nhau. Một lần ngủ cố định có thể quá ngắn (flaky) hoặc lãng phí khi điều kiện đã đúng. Công cụ chờ theo điều kiện với giới hạn thời gian làm test ổn định và dễ chẩn đoán hơn.
+**Why not use `Thread.sleep(1000)`?** Schedulers, CI runners, and databases have variable latency. A fixed sleep can be too short (flaky) or wasteful once the condition is already satisfied. Conditional waiting with a bounded timeout keeps tests stable and easier to diagnose.
 
-### Test consumer với sự kiện giả lập
+### Testing the Consumer with Synthetic Events
 
-Để test riêng nghiệp vụ listener, có thể gọi handler thông qua test trong cùng module hoặc dùng một ứng dụng test context phát `OrderPlaced` theo giao dịch thích hợp. Khi đó test phải kiểm tra **tác dụng phụ của `billing`** và nhánh xử lý trùng, không chỉ kiểm tra method `on(...)` không ném exception.
+To test listener business logic in isolation, invoke the handler from an intra-module test or use a test application context publishing `OrderPlaced` in an appropriate transaction. The test must verify **`billing`'s side effects** and duplicate-handling paths, not merely check that `on(...)` throws no exception.
 
-Không nên để một bài test module tiêu thụ sửa trực tiếp repository của module phát hoặc import class `order.internal` chỉ để tạo dữ liệu. Nếu cần thiết lập trạng thái, dùng fixture của module sở hữu hoặc một API/test support được thiết kế riêng.
+Do not let a consuming module's test directly mutate the publisher's repository or import `order.internal` classes just to seed data. If setup state is required, use fixtures from the owning module or a dedicated API/test support utility.
 
-## 9. Event Publication Registry: quan sát publication chưa hoàn tất
+## 9. Event Publication Registry: Observing Incomplete Publications
 
-Spring Modulith hỗ trợ **Event Publication Registry** để theo dõi việc gửi event tới listener theo cơ chế transactional event publication. Khi được cấu hình với backend lưu trữ phù hợp, registry có thể ghi các publication cần xử lý và đánh dấu chúng hoàn tất sau khi listener xử lý thành công.
+Spring Modulith supports the **Event Publication Registry** to track event delivery to listeners using transactional event publication. When configured with an appropriate persistence backend, the registry records pending publications and marks them completed once the listener succeeds.
 
-Đây là tầng khác với recorder của Spring Test:
+This is a separate layer from Spring Test's recorder:
 
 ```mermaid
 flowchart TD
-    P["OrderPlaced được publish"] --> R["Publication được ghi cho listener phù hợp"]
-    R --> T{"Listener xử lý thành công?"}
-    T -->|"Có"| C["Publication hoàn tất"]
-    T -->|"Không / lỗi"| I["Publication còn chưa hoàn tất"]
-    I --> RECOVERY["Cơ chế retry/republication hoặc khôi phục được cấu hình"]
+    P["OrderPlaced published"] --> R["Publication recorded for eligible listener"]
+    R --> T{"Listener handles successfully?"}
+    T -->|"Yes"| C["Publication completed"]
+    T -->|"No / error"| I["Publication remains incomplete"]
+    I --> RECOVERY["Configured retry/republication or recovery mechanism"]
     RECOVERY --> T
 ```
 
-Sơ đồ mô tả **vòng đời khái niệm**. Cách đánh dấu complete, lưu trạng thái, thực hiện retry/republication và giữ lại lịch sử phụ thuộc **phiên bản, module event publication store và cấu hình ứng dụng**. Không nên suy luận rằng mọi loại `ApplicationEventPublisher` hoặc listener đều mặc nhiên có durable publication.
+This diagram shows a **conceptual lifecycle**. How completions are marked, statuses are stored, retries/republications run, and history is retained depend on **the Spring Modulith version, event publication store module, and application config**. Never assume every `ApplicationEventPublisher` call or listener automatically has durable publication.
 
-### Cần cấu hình những gì khi test registry?
+### What Must Be Configured When Testing the Registry?
 
-Một test đầy đủ thường yêu cầu:
+A complete test typically requires:
 
-1. **Spring Modulith events infrastructure** và backend publication store tương ứng với ứng dụng, ví dụ module JDBC hoặc JPA của Spring Modulith.
-2. **DataSource/EntityManager** và schema dành cho publication store (theo tài liệu của phiên bản đang sử dụng), không chỉ schema đơn hàng.
-3. **Transactional event listener** đủ điều kiện nhận publication, ví dụ listener module `billing`.
-4. **Giao dịch thật sự commit**, để kiểm chứng xử lý sau commit và kết quả hoàn tất có ý nghĩa.
-5. **Cơ chế quan sát trạng thái registry** được hỗ trợ trong phiên bản dùng tại dự án: API công khai, repository test adapter được hỗ trợ hoặc truy vấn read-only theo schema đã xác nhận.
-6. **Bài test khôi phục/cleanup** tách biệt để không làm bản ghi từ test trước ảnh hưởng kết quả.
+1. **Spring Modulith events infrastructure** and the matching publication store backend, such as Spring Modulith's JDBC or JPA module.
+2. **DataSource/EntityManager** and the schema for the publication store (per your version's documentation), not only the orders schema.
+3. **A transactional event listener** eligible to receive publications, such as the `billing` listener.
+4. **A genuinely committing transaction** so post-commit processing and completion outcomes are meaningful.
+5. **A supported registry observation mechanism** for your project's version: public APIs, supported test repository adapters, or read-only queries against verified schema.
+6. **Isolated recovery/cleanup tests** so records from earlier tests do not skew results.
 
-Không đưa tên bảng, tên cột, method của registry hay semantics của retry vào test bằng suy đoán. **Hợp đồng API/DDL cụ thể cần được xác nhận theo đúng phiên bản Spring Modulith và backend publication store**.
+Never guess table names, column names, registry methods, or retry semantics in tests. **Specific API/DDL contracts must be verified against your exact Spring Modulith version and publication store backend**.
 
-### Ma trận trạng thái cần kiểm chứng
+### State Matrix to Verify
 
-| Thí nghiệm | Event đã publish? | Listener | Registry kỳ vọng | Bằng chứng bổ sung |
+| Experiment | Event published? | Listener | Expected registry state | Supporting evidence |
 | --- | --- | --- | --- | --- |
-| **A — Thành công** | Có | Xử lý thành công sau commit | Publication không còn ở tập **chưa hoàn tất**, hoặc được đánh dấu completed theo backend | Hóa đơn tồn tại đúng một lần |
-| **B — Lỗi listener** | Có | Ném exception hoặc lỗi DB | Publication còn **chưa hoàn tất** theo semantics được cấu hình | Không có hoặc chưa có hóa đơn hoàn tất |
-| **C — Khôi phục** | Đã publish từ trước | Được retry/republication có chủ đích | Trạng thái chuyển theo quy tắc completion | Side effect được thực thi mà không tạo trùng |
-| **D — Transaction rollback** | Recorder có thể từng nhìn thấy | Listener sau commit không nên thực thi | Không suy luận một publication bền vững đã hoàn tất; kiểm tra theo backend | Không có đơn đã commit/hóa đơn tương ứng |
-| **E — Không có listener phù hợp** | Có | Không có publication target | Không mặc định xuất hiện publication cho listener không tồn tại | Test E1 vẫn có thể PASS |
+| **A — Success** | Yes | Succeeds after commit | Publication no longer in **incomplete** set, or marked completed per backend | Exactly one invoice exists |
+| **B — Listener failure** | Yes | Throws exception or DB error | Publication stays **incomplete** per configured semantics | No completed invoice exists yet |
+| **C — Recovery** | Published earlier | Deliberately retried/republished | Status transitions per completion rules | Side effect executes without duplicates |
+| **D — Transaction rollback** | Recorder may have seen it | After-commit listener must not execute | Do not assume a durable publication completed; verify per backend | No committed order or matching invoice |
+| **E — No eligible listener** | Yes | No publication target | No publication appears by default for nonexistent listeners | E1 test can still PASS |
 
-Đây là **kỳ vọng thiết kế để xây dựng test**; chưa phải kết quả chạy trên một project. Với lỗi bất đồng bộ, test phải có timeout và cơ chế đồng bộ hóa phù hợp trước khi kiểm tra kho registry, nếu không kết quả “chưa hoàn tất” có thể chỉ là do listener đang chạy.
+These are **design expectations for writing tests**, not execution results from a project. On asynchronous errors, tests need timeouts and proper synchronization before inspecting the registry store; otherwise an "incomplete" result might just mean the listener is still running.
 
-### Kỹ thuật tạo lỗi có kiểm soát
+### Controlled Fault-Injection Technique
 
-Có thể dùng một test double của dịch vụ `InvoiceService` để **ném exception đúng một lần** khi listener xử lý; sau đó cho dịch vụ hoạt động bình thường và kích hoạt cơ chế retry/republication của phiên bản đang dùng.
+You can use a test double for `InvoiceService` that **throws an exception exactly once** when the listener runs, then behaves normally and triggers the retry/republication mechanism of your version.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Publish một `OrderPlaced` với `orderId` duy nhất trong transaction commit.
-2. Đảm bảo listener đã đi vào nhánh lỗi (đồng bộ hóa bằng tín hiệu/latch hoặc quan sát được trong test, không chỉ chờ tùy tiện).
-3. Xác nhận publication ở trạng thái **chưa hoàn tất** qua cơ chế quan sát hỗ trợ.
-4. Cho listener xử lý thành công ở lần tiếp theo bằng cơ chế retry/republication thực sự.
-5. Xác nhận completion và dữ liệu hóa đơn chỉ có một bản ghi phù hợp.
-6. Cleanup các publication và dữ liệu test để lần chạy sau độc lập.
+1. Publish an `OrderPlaced` with a unique `orderId` inside a committing transaction.
+2. Ensure the listener entered the failure branch (synchronize with a signal/latch or observable test condition rather than arbitrary waiting).
+3. Verify the publication is **incomplete** via the supported observation mechanism.
+4. Let the listener succeed on the next pass using the real retry/republication mechanism.
+5. Confirm completion and that invoice data contains only a single matching row.
+6. Clean up publications and test data so subsequent runs remain independent.
 
-Nếu phần registry và recovery không được cấu hình trong ứng dụng, **không được báo bài test E4 đã PASS chỉ vì test E1/E3 đều PASS**.
+If the registry and recovery are not configured in the application, **never report an E4 test as PASSING simply because E1/E3 tests PASS**.
 
-## 10. Idempotency: vì sao publication hoàn tất vẫn chưa đủ?
+## 10. Idempotency: Why Publication Completion Alone Is Not Enough
 
-Một listener có thể ghi dữ liệu thành công nhưng lỗi xảy ra ngay trước khi hệ thống đánh dấu publication hoàn tất. Sau đó event được xử lý lại, làm phát sinh **side effect trùng** nếu mã không bảo vệ idempotency.
+A listener may commit its business write right before an error interrupts marking the publication completed. Later, the event is reprocessed, causing **duplicate side effects** if the code does not enforce idempotency.
 
-Với nghiệp vụ hóa đơn, nên sử dụng `orderId` làm khóa nghiệp vụ:
+For invoicing, use `orderId` as a business key:
 
 ```sql
--- Ví dụ cấu trúc bảng của module billing:
+-- Example table structure in billing module:
 create table billing_invoices (
     order_id uuid primary key,
     status varchar(32) not null
 );
 ```
 
-Một phương thức `InvoiceService.startInvoiceOnce(orderId)` cần được hiện thực bằng giao dịch và thao tác ghi dữ liệu an toàn trước cạnh tranh. **Kiểm tra tồn tại rồi insert không có khóa/unique constraint** vẫn có nguy cơ tạo trùng khi nhiều worker chạy đồng thời.
+An `InvoiceService.startInvoiceOnce(orderId)` method must be implemented with transactions and concurrency-safe writes. **Check-then-insert without a key/unique constraint** still risks creating duplicates when multiple workers run concurrently.
 
-Các ca test quan trọng:
+Critical test cases:
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Nhận một event lần đầu | Tạo một invoice cho `orderId` |
-| Nhận cùng event lần thứ hai | Không tạo invoice thứ hai hoặc side effect lặp không mong muốn |
-| Hai listener xử lý cùng ID gần đồng thời | Không vượt unique constraint hoặc gây trạng thái nghiệp vụ bất hợp lệ |
-| Listener thất bại trước commit DB | Không có dữ liệu nửa chừng; publication có thể cần xử lý lại |
-| DB commit nhưng completion registry gặp lỗi | Retry an toàn nhờ idempotency |
-| Event tới chậm so với thay đổi trạng thái order | Có quy tắc xử lý trạng thái hiện tại, không ghi đè sai |
+| Receiving an event the first time | Creates one invoice for `orderId` |
+| Receiving the same event a second time | Creates no second invoice or unwanted duplicate side effects |
+| Two listeners handling the same ID near-simultaneously | Does not bypass the unique constraint or corrupt business state |
+| Listener fails before DB commit | No partial data; publication may require reprocessing |
+| DB commits but registry completion fails | Safe retry thanks to idempotency |
+| Event arrives late relative to order state changes | Rules handle current state without invalid overwrites |
 
-**Publication tracking không thay thế idempotency**. Registry giúp biết phần công việc cần xử lý lại; tính đúng đắn khi xử lý lại vẫn là trách nhiệm của module nhận và database.
+**Publication tracking does not replace idempotency.** The registry identifies work needing reprocessing; correctness during reprocessing remains the responsibility of the consuming module and database.
 
-## 11. Kiểm chứng ranh giới bằng `ApplicationModules.verify()`
+## 11. Verifying Boundaries with `ApplicationModules.verify()`
 
-Một luồng event có thể xử lý thành công nhưng cấu trúc module lại sai. Ví dụ, `billing` gọi trực tiếp `order.internal.OrderRepository` thay vì chỉ dùng kiểu `OrderPlaced`. Lúc này test phát/nhận sự kiện có thể vẫn xanh, nhưng module nhận đã phụ thuộc vào chi tiết triển khai của module phát.
+An event flow can process successfully while module structure is still wrong. For instance, `billing` might call `order.internal.OrderRepository` directly instead of relying solely on `OrderPlaced`. Event publish/consume tests may stay green while the consuming module has become coupled to the publisher's internal details.
 
-Đặt một JUnit architecture test ở package gốc:
+Place a JUnit architecture test in the root package:
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -576,37 +576,37 @@ class ModulithArchitectureTest {
 }
 ```
 
-`verify()` kiểm chứng mô hình application module, gồm những quy tắc trọng yếu như **chu trình phụ thuộc**, **truy cập phần không công bố của closed module** và **giới hạn `allowedDependencies`**. Phép kiểm chứng này thường không cần khởi tạo Spring ApplicationContext hoặc truy vấn database chỉ để phân tích dependency graph.
+`verify()` verifies the application module model, enforcing critical rules such as **dependency cycles**, **accessing unexposed internals of closed modules**, and **`allowedDependencies` limits**. This check typically does not need to boot a Spring `ApplicationContext` or query a database merely to analyze the dependency graph.
 
-| Thay đổi | `verify()` | Event test |
+| Change | `verify()` | Event tests |
 | --- | --- | --- |
-| `billing` chỉ tham chiếu `order::events` | PASS nếu toàn mô hình hợp lệ | Cần test publish và xử lý |
-| `billing` tham chiếu `order.internal.OrderRepository` public | **FAIL** nếu quan hệ được phân tích | Có thể vẫn PASS |
-| `billing` tham chiếu một named interface khác của `order` chưa được cho phép | **FAIL** | Có thể vẫn PASS |
-| `order` phụ thuộc ngược vào `billing` gây chu trình | **FAIL** | Không chắc phát hiện |
-| Event có payload sai nhưng cấu trúc đúng | Có thể PASS | **FAIL** nếu assertion đủ mạnh |
-| Listener không chạy vì không commit | Có thể PASS | Test E3 phải phát hiện |
-| Registry còn publication chưa hoàn tất sau lỗi | Có thể PASS | Test E4 cần theo dõi |
+| `billing` references only `order::events` | PASS if entire model is valid | Need publish and handling tests |
+| `billing` references public `order.internal.OrderRepository` | **FAIL** if relationship is analyzed | May still PASS |
+| `billing` references another unauthorized named interface in `order` | **FAIL** | May still PASS |
+| `order` depends back on `billing`, creating a cycle | **FAIL** | Unlikely to detect |
+| Event has wrong payload while structure is valid | May PASS | **FAIL** if assertions are thorough |
+| Listener never runs because transaction did not commit | May PASS | Test E3 must catch |
+| Registry retains incomplete publication after error | May PASS | Test E4 must track |
 
-Nếu một kiểu nội bộ là package-private, Java có thể chặn import từ module khác trước khi test kiến trúc chạy. Khi muốn tạo thí nghiệm FAIL riêng cho `verify()`, dùng một **kiểu public giả lập trong subpackage internal** và thật sự tham chiếu kiểu đó từ field hoặc method. Một import thừa không sử dụng có thể không tạo dependency nhận diện được trong bytecode.
+If an internal type is package-private, Java may block cross-module imports before architecture tests run. When constructing a standalone FAIL experiment for `verify()`, use a **dummy public type inside the internal subpackage** and actually reference it in a field or method. An unused import may not generate a bytecode-detectable dependency.
 
-## 12. Log event publication sao cho dễ chẩn đoán và an toàn
+## 12. Logging Event Publications for Safe Diagnostics
 
-Trong test event, một dòng log “Publishing OrderPlaced” không chứng minh việc xử lý hoàn tất. Tuy nhiên, log có cấu trúc và correlation ID giúp gắn các mốc E1–E4 với cùng một nghiệp vụ.
+In event tests, a log line saying `"Publishing OrderPlaced"` does not prove processing completed. However, structured logs with correlation IDs link milestones E1–E4 to the same business operation.
 
-### Những trường nên dùng
+### Recommended Fields
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventType` | Ví dụ `OrderPlaced` |
-| `orderId` | Correlation key xuyên các module |
-| `publicationTarget` | Listener hoặc thành phần đích, khi registry có cung cấp |
-| `stage` | `PUBLISHED`, `HANDLING`, `COMPLETED`, `FAILED` theo mô hình log của ứng dụng |
-| `attempt` | Lần xử lý/retry nếu hệ thống có theo dõi |
-| `duration` | Thời gian xử lý khi đo được |
-| `failureCategory` | Nhóm lỗi đã phân loại, tránh log nguyên dữ liệu nhạy cảm |
+| `eventType` | For example `OrderPlaced` |
+| `orderId` | Correlation key across modules |
+| `publicationTarget` | Target listener or component, when provided by registry |
+| `stage` | `PUBLISHED`, `HANDLING`, `COMPLETED`, `FAILED` per application log model |
+| `attempt` | Execution/retry attempt if tracked by the system |
+| `duration` | Processing time when measurable |
+| `failureCategory` | Categorized error group, avoiding raw sensitive data |
 
-Ví dụ log **minh họa do ứng dụng tự định nghĩa**, không phải format mặc định Spring Modulith:
+Example **application-defined illustrative log**, not Spring Modulith's default format:
 
 ```text
 INFO  order  eventType=OrderPlaced stage=PUBLISHED orderId=8f... 
@@ -615,76 +615,76 @@ WARN  billing eventType=OrderPlaced stage=FAILED orderId=8f... failureCategory=D
 INFO  billing eventType=OrderPlaced stage=COMPLETED orderId=8f... attempt=2
 ```
 
-Không log token, dữ liệu thẻ thanh toán, mật khẩu hay toàn bộ entity khách hàng. `orderId` trong test cần là ID riêng để loại bỏ nhầm lẫn giữa các test song song. Log có giá trị chẩn đoán nhưng **assertion vẫn cần đọc trạng thái/tác dụng phụ thật**, không chỉ tìm một chuỗi `COMPLETED` trong log.
+Never log tokens, payment card details, passwords, or entire customer entities. Each test's `orderId` should be unique to prevent confusion across parallel tests. Logs aid diagnostics, yet **assertions must still inspect real state/side effects**, not merely search logs for a `COMPLETED` string.
 
-### Điều kiện để log hữu ích
+### Conditions for Useful Logs
 
-- Có **một correlation ID ổn định** cho cả publisher và listener.
-- Ghi rõ **giai đoạn** đang quan sát thay vì dùng từ chung chung “sent”.
-- Thời gian xử lý bất đồng bộ có timeout hữu hạn trong test.
-- Khi listener thất bại, giữ được stack trace hoặc phân loại lỗi phù hợp trong JUnit report.
-- Không assert thứ tự toàn bộ log giữa các thread, vì thứ tự đó có thể không ổn định.
+- Include **one stable correlation ID** across both publisher and listener.
+- Explicitly record the **stage** observed instead of vague words like `"sent"`.
+- Bound asynchronous processing wait times with finite timeouts in tests.
+- When listeners fail, preserve stack traces or error categories in JUnit reports.
+- Never assert global log line ordering across threads, as thread interleaving is nondeterministic.
 
-## 13. Xây dựng ma trận test không bị “PASS giả”
+## 13. Building a Test Matrix Without "False PASSes"
 
-Một test suite về event cần xác định rõ **nó đảm bảo mốc nào**:
+An event test suite must explicitly declare **which milestone it guarantees**:
 
-| Test | E1 publish | E2 commit | E3 xử lý | E4 registry |
+| Test | E1 publish | E2 commit | E3 handling | E4 registry |
 | --- | :---: | :---: | :---: | :---: |
-| `OrderPublicationTest` + `ApplicationEvents` | ✅ | Không đủ | Không đủ | Không đủ |
-| Test repository kiểm tra đơn sau commit | Gián tiếp | ✅ theo trạng thái DB được kiểm tra | Không đủ | Không đủ |
-| Integration test chờ hóa đơn | Gián tiếp | Phụ thuộc thiết kế test | ✅ | Không đủ |
-| Test publication store với listener lỗi | Gián tiếp | ✅ khi có giao dịch và backend | Phát hiện lỗi/khôi phục | ✅ |
-| `ApplicationModules.verify()` | Không | Không | Không | Không |
-| `@ApplicationModuleTest` chỉ assert bean tồn tại | Không | Không | Không | Không |
+| `OrderPublicationTest` + `ApplicationEvents` | ✅ | Insufficient | Insufficient | Insufficient |
+| Repository test checking order post-commit | Indirect | ✅ per checked DB state | Insufficient | Insufficient |
+| Integration test awaiting invoice | Indirect | Depends on test design | ✅ | Insufficient |
+| Publication store test with failing listener | Indirect | ✅ with transaction and backend | Detects error/recovery | ✅ |
+| `ApplicationModules.verify()` | No | No | No | No |
+| `@ApplicationModuleTest` only asserting bean presence | No | No | No | No |
 
-Chú thích: ô ✅ chỉ là **khả năng kiểm chứng khi test được viết và cấu hình tương ứng**; nó không khẳng định đoạn mã minh họa đã được chạy trên workspace thực tế.
+Note: ✅ cells denote **verification capability when the test is written and configured accordingly**; they do not claim these illustrative snippets were executed in a live workspace.
 
-### Dấu hiệu của test event yếu
+### Signs of Weak Event Tests
 
-**“Có `@RecordApplicationEvents` nên chắc chắn listener đã xử lý.”** Sai; recorder ghi nhận publish, không đợi handler hoàn tất.
+**"`@RecordApplicationEvents` is present, so the listener definitely handled it."** False; the recorder captures publication and does not wait for handlers to finish.
 
-**“Có `@ApplicationModuleListener` nên tự động có retry bền vững.”** Không nên suy luận vậy. Cần xem cấu hình event publication store, transaction và cơ chế recovery đang dùng.
+**"`@ApplicationModuleListener` automatically provides durable retries."** Never assume this. Inspect your event publication store configuration, transactions, and recovery mechanism.
 
-**“Có một lần event xuất hiện trong log nên bảo đảm exactly once.”** Không. Một event có thể được xử lý lại. Cần thiết kế idempotency và test xử lý trùng.
+**"The event appeared once in logs, so exactly-once delivery is guaranteed."** False. Events can be reprocessed. Design idempotency and test duplicate delivery.
 
-**“Test chạy một giây không thấy invoice nên listener sai.”** Có thể listener chưa đến lượt chạy. Dùng điều kiện chờ và timeout có giới hạn, kết hợp kiểm tra root cause.
+**"No invoice appeared after one second, so the listener is broken."** The listener might simply not have been scheduled yet. Use bounded conditional waits combined with root-cause checks.
 
-**“Không có bản ghi registry nghĩa là không publish.”** Có thể ứng dụng không có listener phù hợp hoặc registry chưa được cấu hình. Dùng recorder cho E1 và kiểm tra cấu hình cho E4.
+**"No registry record means nothing was published."** The application might lack an eligible listener or have no configured registry. Use the recorder for E1 and inspect configuration for E4.
 
-**“`verify()` PASS nghĩa là mọi event đều được phát và tiêu thụ.”** Không. `verify()` chỉ kiểm chứng cấu trúc dependency.
+**"`verify()` PASSED, so every event is published and consumed."** False. `verify()` only verifies static dependency structure.
 
-**“Gắn `@Transactional` lên test sẽ giống luồng production hơn.”** Không nhất thiết. Transaction của test mặc định có thể rollback, làm `AFTER_COMMIT` listener không chạy.
+**"Adding `@Transactional` to the test makes it closer to production."** Not necessarily. Spring Test transactions roll back by default, preventing `AFTER_COMMIT` listeners from firing.
 
-## 14. Đưa event publication tests vào CI quality gate
+## 14. Putting Event Publication Tests into CI Quality Gates
 
-Với Gradle, bài test kiến trúc và unit/module tests thường có thể chạy:
+With Gradle, architecture and unit/module tests typically run via:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn -B test
 ```
 
-Khi test E3/E4 dùng database thật, publication store, Testcontainers hoặc asynchronous listeners, dự án có thể tách chúng sang **integrationTest task** (Gradle) hoặc một pha/plugin integration-test riêng (Maven). **Không mặc định `test` đã bao gồm mọi suite**; CI phải chạy các bước mà repository thực sự cấu hình.
+When E3/E4 tests use real databases, publication stores, Testcontainers, or asynchronous listeners, a project may isolate them into an **`integrationTest` task** (Gradle) or a dedicated integration-test phase/plugin (Maven). **Do not assume `test` includes every suite**; CI must run the steps actually configured in the repository.
 
-Một chính sách CI phù hợp:
+A sound CI policy:
 
-1. **Architecture gate bắt buộc:** `ApplicationModules.of(StoreApplication.class).verify()` phải PASS.
-2. **Publisher contract gate:** test E1 xác nhận event type, payload, điều kiện có/không phát.
-3. **Consumer integration gate:** test E3 chờ tác dụng phụ sau commit bằng timeout hữu hạn, seed/cleanup dữ liệu đúng cách.
-4. **Publication lifecycle gate (nếu ứng dụng dùng registry):** test E4 kiểm tra trạng thái pending/completed, lỗi listener và recovery qua hạ tầng publication store tương ứng.
-5. **Database/idempotency gate:** xử lý lặp và concurrent delivery không tạo dữ liệu nghiệp vụ trùng.
-6. **Báo cáo khi thất bại:** lưu JUnit reports, stack traces và log có correlation ID; không nuốt exception của test.
-7. **Required status check:** khi các bước bắt buộc FAIL, pull request không được hợp nhất theo chính sách nhánh.
+1. **Mandatory architecture gate:** `ApplicationModules.of(StoreApplication.class).verify()` must PASS.
+2. **Publisher contract gate:** E1 tests verify event type, payload, and publish/no-publish conditions.
+3. **Consumer integration gate:** E3 tests wait for post-commit side effects using bounded timeouts with clean data seeding/cleanup.
+4. **Publication lifecycle gate (if using the registry):** E4 tests verify pending/completed states, listener errors, and recovery through the matching publication store infrastructure.
+5. **Database/idempotency gate:** duplicate and concurrent deliveries do not create duplicate business data.
+6. **Failure reporting:** archive JUnit reports, stack traces, and correlation-ID logs; never swallow test exceptions.
+7. **Required status check:** when mandatory steps FAIL, branch policy blocks pull requests from merging.
 
-Một lỗi CI thường gặp là cho phép job vẫn thành công dù test bất đồng bộ timeout, hoặc chỉ in warning khi kho publication còn bản ghi chưa hoàn tất. Nếu E4 là yêu cầu nghiệp vụ, phép kiểm tra phải có assertion và **làm job thất bại** khi không đạt.
+A common CI mistake is letting a job succeed despite async test timeouts, or only printing a warning when the publication store retains incomplete records. If E4 is a business requirement, checks must assert it and **fail the job** on non-compliance.
 
-### Ví dụ GitHub Actions (minh họa)
+### Example GitHub Actions Workflow (Illustrative)
 
 ```yaml
 name: Modulith event tests
@@ -725,61 +725,61 @@ jobs:
           if-no-files-found: warn
 ```
 
-**Điều kiện:** workflow chỉ chạy được khi project có Gradle wrapper, task `integrationTest` được định nghĩa, database/test infrastructure có sẵn và phiên bản Java tương thích. Nếu chưa cấu hình task đó, phải bổ sung cấu hình build thích hợp; không coi đây là pipeline đã triển khai hoặc đã chạy.
+**Prerequisites:** this workflow only runs if the project has a Gradle wrapper, defines an `integrationTest` task, has database/test infrastructure available, and uses a compatible Java version. If that task is not configured, add the appropriate build setup; do not treat this snippet as an already-deployed or executed pipeline.
 
-Để chặn merge, còn phải thiết lập branch protection/ruleset yêu cầu job thành công. Việc upload report bằng `if: always()` giúp thu thập chẩn đoán **mà không biến test FAIL thành PASS**.
+To block merges, also configure branch protection/rulesets requiring the job to succeed. Uploading reports with `if: always()` preserves diagnostics **without turning a FAILED test into a PASS**.
 
-## 15. Bài thực hành: nhìn thấy publish, lỗi listener và recovery
+## 15. Exercise: Observing Publish, Listener Failures, and Recovery
 
-### Bối cảnh
+### Context
 
-Ứng dụng bán hàng có module `order` tạo đơn và phát `OrderPlaced`. `billing` nghe sự kiện để tạo hóa đơn. Nhóm muốn biết liệu một pull request có làm mất sự kiện, phát sai payload, xử lý không hoàn tất hoặc tạo hóa đơn trùng hay không.
+An e-commerce application has an `order` module creating orders and emitting `OrderPlaced`. `billing` listens for the event to create invoices. The team wants to know whether a pull request drops events, emits wrong payloads, leaves processing incomplete, or creates duplicate invoices.
 
-### Yêu cầu
+### Requirements
 
-1. **Thiết kế module:** tạo `order` và `billing` là hai application module; `order::events` công bố `OrderPlaced`, `billing` chỉ được phụ thuộc vào phần API đó.
-2. **Viết publisher:** `OrderPlacementService.placeOrder` lưu một đơn và phát `OrderPlaced` trong ranh giới transaction thực tế.
-3. **Test E1:** dùng `@ApplicationModuleTest` + `@RecordApplicationEvents` + `ApplicationEvents`; assert event được phát đúng `orderId`, SKU, quantity và chỉ phát khi yêu cầu hợp lệ.
-4. **Test E2:** xác minh dữ liệu đơn được commit và một listener sau commit chỉ chạy khi điều kiện giao dịch phù hợp. Thử trường hợp rollback để hiểu giới hạn recorder.
-5. **Viết listener `billing`:** dùng `@ApplicationModuleListener`, gọi thao tác tạo hóa đơn idempotent.
-6. **Test E3:** chạy full integration test, chờ một bản ghi hóa đơn bằng Awaitility (hoặc cơ chế chờ theo điều kiện tương đương), timeout hữu hạn và dữ liệu độc lập giữa các test.
-7. **Bật registry nếu hệ thống yêu cầu:** cấu hình Event Publication Registry và backend lưu trữ theo phiên bản, chuẩn bị schema, quan sát trạng thái publication bằng API/adapter đã xác nhận.
-8. **Test E4 lỗi:** làm listener lỗi một lần, chờ trạng thái chưa hoàn tất được quan sát; cho xử lý lại có chủ đích, xác nhận completion và không tạo hóa đơn trùng.
-9. **Thử phụ thuộc sai:** cho `billing` tham chiếu một kiểu `public` giả lập trong `order.internal`; chạy `ApplicationModules.verify()` và giải thích vì sao test E1 vẫn có thể PASS.
-10. **Khôi phục và khóa CI:** bỏ lỗi cố ý, chạy architecture/module/integration suites phù hợp, lưu test reports và yêu cầu trạng thái PASS trước merge.
+1. **Design modules:** create `order` and `billing` as two application modules; `order::events` exposes `OrderPlaced`, and `billing` may depend only on that API.
+2. **Write publisher:** `OrderPlacementService.placeOrder` saves an order and emits `OrderPlaced` within a real transaction boundary.
+3. **E1 test:** use `@ApplicationModuleTest` + `@RecordApplicationEvents` + `ApplicationEvents`; assert the event fires with matching `orderId`, SKU, and quantity, and only on valid requests.
+4. **E2 test:** verify order data commits and an after-commit listener only fires under proper transaction conditions. Try a rollback case to understand recorder limits.
+5. **Write `billing` listener:** use `@ApplicationModuleListener` calling an idempotent invoice-creation operation.
+6. **E3 test:** run a full integration test awaiting an invoice record using Awaitility (or an equivalent conditional wait), bounded timeout, and isolated data per test.
+7. **Enable registry if required:** configure the Event Publication Registry and version-appropriate persistence backend, prepare schemas, and inspect publication status via verified APIs/adapters.
+8. **E4 failure test:** make the listener fail once, observe the incomplete publication state; trigger intentional reprocessing, verify completion and zero duplicate invoices.
+9. **Test invalid dependency:** make `billing` reference a dummy `public` type in `order.internal`; run `ApplicationModules.verify()` and explain why E1 tests can still PASS.
+10. **Restore and lock CI:** remove intentional faults, run architecture/module/integration suites, preserve test reports, and require PASS before merge.
 
-### Bảng nghiệm thu
+### Acceptance Table
 
-| Tình trạng | Test E1 | Test E3 | Test E4 | `verify()` |
+| State | Test E1 | Test E3 | Test E4 | `verify()` |
 | --- | --- | --- | --- | --- |
-| Publish, commit, listener xử lý và hoàn tất đúng | PASS | PASS | PASS khi registry được cấu hình | PASS nếu cấu trúc hợp lệ |
-| Không phát `OrderPlaced` | **FAIL** | Thường FAIL | Không được suy luận nếu không có publication | Có thể PASS |
-| Phát event nhưng listener lỗi | PASS | **FAIL** hoặc timeout | Có thể thấy publication chưa hoàn tất | Có thể PASS |
-| Dữ liệu rollback, recorder đã thấy event | Có thể PASS cho kiểm tra “publish” | Không nên ghi side effect sau commit | Phụ thuộc backend/transaction | Có thể PASS |
-| Listener tạo hóa đơn trùng khi retry | PASS | **FAIL** nếu test kiểm tra số bản ghi | Có thể completed sau xử lý lỗi nghiệp vụ | Có thể PASS |
-| `billing` gọi repository nội bộ của `order` | Có thể PASS | Có thể PASS | Có thể PASS | **FAIL** |
+| Publish, commit, listener handles and completes properly | PASS | PASS | PASS when registry is configured | PASS if structure is valid |
+| Fails to emit `OrderPlaced` | **FAIL** | Usually FAIL | Cannot infer without publication | May PASS |
+| Publishes event but listener fails | PASS | **FAIL** or timeout | May show incomplete publication | May PASS |
+| Data rolls back, recorder saw event | May PASS for "publish" check | Must not record post-commit side effects | Depends on backend/transaction | May PASS |
+| Listener creates duplicate invoice on retry | PASS | **FAIL** if test checks row count | May mark completed despite business bug | May PASS |
+| `billing` calls `order`'s internal repository | May PASS | May PASS | May PASS | **FAIL** |
 
-Bảng ghi **kỳ vọng theo thiết kế**, không phải kết quả đã thực thi trong một repository cụ thể.
+This table states **design expectations**, not execution logs from a specific repository.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. `@RecordApplicationEvents` kiểm chứng điều gì?** Nó ghi nhận các event được phát vào Spring ApplicationContext trong test, phù hợp để assert kiểu, payload và điều kiện phát; không mặc nhiên xác nhận listener đã chạy xong hoặc registry hoàn tất.
+**1. What does `@RecordApplicationEvents` verify?** It records events published to the Spring ApplicationContext in tests, useful for asserting type, payload, and publish conditions; it does not automatically confirm listener completion or registry completion.
 
-**2. Vì sao test có `@Transactional` dễ gây hiểu nhầm với listener sau commit?** Spring Test thường rollback transaction do test quản lý; listener `AFTER_COMMIT` sẽ không chạy nếu không có commit thật.
+**2. Why do `@Transactional` tests easily mislead with after-commit listeners?** Spring Test typically rolls back test-managed transactions; `AFTER_COMMIT` listeners will not execute without an actual commit.
 
-**3. Khi nào cần Event Publication Registry?** Khi muốn theo dõi vòng đời publication đến transactional listeners và hỗ trợ xử lý/khôi phục đáng tin cậy theo hạ tầng được cấu hình, thay vì chỉ ghi nhận một event đã được publish.
+**3. When is the Event Publication Registry needed?** When you need to track publication lifecycles to transactional listeners and support reliable processing/recovery via configured infrastructure, rather than merely recording that an event was published.
 
-**4. Vì sao event publication có thể còn chưa hoàn tất dù hóa đơn đã được ghi?** Có thể lỗi giữa tác dụng phụ nghiệp vụ và bước đánh dấu publication hoàn tất; listener cần idempotent để xử lý lại an toàn.
+**4. Why can an event publication remain incomplete even after an invoice row was written?** A failure can occur between the business side effect and marking the publication completed; listeners must be idempotent for safe reprocessing.
 
-**5. Tại sao test E3 cần chờ theo điều kiện?** Vì listener có thể chạy bất đồng bộ hoặc sau commit; assertion ngay lập tức có thể chạy quá sớm, gây flaky test.
+**5. Why do E3 tests require conditional waiting?** Because listeners may run asynchronously or post-commit; immediate assertions can execute too early and cause flaky tests.
 
-**6. `ApplicationModules.verify()` có phát hiện listener chưa xử lý không?** Không. Nó kiểm chứng ranh giới và quan hệ phụ thuộc tĩnh; event publication tracking là kiểm thử hành vi và trạng thái runtime.
+**6. Does `ApplicationModules.verify()` catch unhandled listeners?** No. It verifies static boundaries and dependencies; event publication tracking tests runtime behavior and state.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Theo dõi event publication đúng cách là phân biệt “đã phát”, “đã commit”, “đã xử lý” và “đã hoàn tất publication”.** Dùng **`@RecordApplicationEvents` / `ApplicationEvents`** trong `@ApplicationModuleTest` để kiểm tra contract của publisher. Dùng **test tích hợp** với commit thật và chờ theo điều kiện để kiểm chứng listener. Khi ứng dụng cấu hình **Spring Modulith Event Publication Registry**, bổ sung kiểm thử publication chưa hoàn tất, completion, xử lý lỗi và recovery theo backend được dùng. Thiết kế listener **idempotent** và kiểm thử database để tránh side effect trùng. Cuối cùng, chạy **`ApplicationModules.verify()`** như architecture gate độc lập, rồi đưa tất cả phép kiểm tra quan trọng vào **CI** để chặn cả phụ thuộc sai lẫn hồi quy sự kiện.
+**Properly tracking event publications means separating "published," "committed," "handled," and "publication completed."** Use **`@RecordApplicationEvents` / `ApplicationEvents`** inside `@ApplicationModuleTest` to test the publisher's contract. Use **integration tests** with real commits and conditional waits to verify listeners. When the application configures the **Spring Modulith Event Publication Registry**, add tests for incomplete publications, completion, failure handling, and recovery matching your persistence backend. Design **idempotent** listeners and test the database to prevent duplicate side effects. Finally, run **`ApplicationModules.verify()`** as an independent architecture gate, and bring all critical checks into **CI** to block both invalid dependencies and event regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

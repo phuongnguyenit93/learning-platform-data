@@ -1,26 +1,26 @@
-# Nạp cấu hình từ Consul KV bằng `spring.config.import`
+# Loading Configuration from Consul KV Using `spring.config.import`
 
-Spring Cloud Consul Config cho phép ứng dụng Spring Boot đọc cấu hình trực tiếp từ Consul Key/Value Store (KV) và đưa các giá trị đó vào Spring `Environment`. Ứng dụng dùng `spring.config.import` để khai báo Consul là một nguồn Config Data; Spring Cloud Consul tự tìm các context theo tên ứng dụng và profile, tạo các `PropertySource`, rồi áp dụng chúng theo thứ tự ưu tiên.
+Spring Cloud Consul Config allows a Spring Boot application to read configuration directly from the Consul Key/Value Store (KV) and place those values into the Spring `Environment`. The application uses `spring.config.import` to declare Consul as a Config Data source; Spring Cloud Consul automatically looks up contexts by application name and profile, creates `PropertySource` instances, and applies them in order of precedence.
 
-Mô hình này giúp nhiều ứng dụng dùng chung cấu hình nền trong Consul và ghi đè bằng cấu hình riêng theo application/profile. Không cần triển khai một Spring Cloud Config Server riêng: mỗi Config Client kết nối tới Consul Agent/API để đọc KV. Đổi lại, Consul trở thành dependency trực tiếp trong quá trình khởi động và cập nhật cấu hình của từng ứng dụng.
+This model allows multiple applications to share base configuration in Consul and override it with application/profile-specific configuration. There is no need to deploy a separate Spring Cloud Config Server: each Config Client connects to a Consul Agent/API to read KV. In return, Consul becomes a direct dependency during the startup and configuration update process of each application.
 
-## 1. Consul KV và Spring Cloud Consul Config
+## 1. Consul KV and Spring Cloud Consul Config
 
-Consul KV là kho lưu trữ key/value có thể dùng cho cấu hình và metadata. Consul lưu dữ liệu trên các server trong cluster; Consul Agent cung cấp API để client truy cập. Spring Cloud Consul dùng HTTP API của Consul để đọc các key theo prefix và chuyển chúng thành property source trong Spring. Mỗi datacenter có KV store riêng; Consul không tự nhân bản KV giữa các datacenter, vì vậy cần có kế hoạch đồng bộ nếu ứng dụng đọc cấu hình từ nhiều DC.
+Consul KV is a key/value store that can be used for configuration and metadata. Consul stores data on the servers in the cluster; the Consul Agent provides an API for clients to access it. Spring Cloud Consul uses Consul's HTTP API to read keys by prefix and convert them into property sources in Spring. Each datacenter has its own KV store; Consul does not automatically replicate KV across datacenters, so a synchronization plan is required if applications read configuration from multiple DCs.
 
-Các thành phần chính:
+Main components:
 
-- **Consul Server cluster:** lưu trữ dữ liệu KV và đồng bộ trạng thái trong cùng datacenter.
-- **Consul Agent:** endpoint mà ứng dụng Spring Cloud Consul kết nối; mặc định là `localhost:8500`.
-- **Consul KV:** nơi lưu các key và value cấu hình.
-- **Spring Cloud Consul Config:** starter và auto-configuration đọc KV, xác định context theo application/profile và thêm property source vào Environment.
-- **Spring Boot Config Data:** cơ chế nạp nguồn cấu hình qua `spring.config.import`.
+- **Consul Server cluster:** stores KV data and synchronizes state within the same datacenter.
+- **Consul Agent:** the endpoint that the Spring Cloud Consul application connects to; defaults to `localhost:8500`.
+- **Consul KV:** where configuration keys and values are stored.
+- **Spring Cloud Consul Config:** the starter and auto-configuration that reads KV, resolves contexts by application/profile, and adds property sources to the Environment.
+- **Spring Boot Config Data:** the mechanism for loading configuration sources via `spring.config.import`.
 
-Spring Cloud Consul Config là một cách nạp cấu hình tập trung thay thế mô hình Config Server/Client. Ứng dụng đọc trực tiếp từ Consul; Consul không tự cung cấp toàn bộ chức năng quản trị Git, label, API Environment và phân phối cấu hình của Spring Cloud Config Server.
+Spring Cloud Consul Config is a centralized configuration loading approach that replaces the Config Server/Client model. Applications read directly from Consul; Consul does not natively provide all the Git management, labels, Environment API, and configuration distribution features of Spring Cloud Config Server.
 
-## 2. Thêm dependency
+## 2. Adding the Dependency
 
-Trong ứng dụng Config Client, thêm starter `spring-cloud-starter-consul-config`. Dùng Spring Cloud BOM tương thích với phiên bản Spring Boot của dự án để quản lý version:
+In the Config Client application, add the `spring-cloud-starter-consul-config` starter. Use a Spring Cloud BOM compatible with the project's Spring Boot version to manage versions:
 
 ```xml
 <dependencyManagement>
@@ -43,13 +43,13 @@ Trong ứng dụng Config Client, thêm starter `spring-cloud-starter-consul-con
 </dependencies>
 ```
 
-Không tự chọn version starter khác release train đang dùng. Hãy kiểm tra bảng tương thích Spring Boot/Spring Cloud và dependency tree khi nâng cấp.
+Do not manually choose a starter version different from the release train in use. Check the Spring Boot/Spring Cloud compatibility matrix and dependency tree when upgrading.
 
-## 3. Khai báo `spring.config.import`
+## 3. Declaring `spring.config.import`
 
-Spring Boot 2.4 trở lên cung cấp Config Data API thông qua `spring.config.import`. Đây là cách mặc định được Spring Cloud Consul khuyến nghị để nạp cấu hình từ Consul.
+Spring Boot 2.4 and later provide the Config Data API through `spring.config.import`. This is the default approach recommended by Spring Cloud Consul for loading configuration from Consul.
 
-Ví dụ tối giản trong `application.yml`:
+Minimal example in `application.yml`:
 
 ```yaml
 spring:
@@ -59,7 +59,7 @@ spring:
     import: "consul:"
 ```
 
-Nếu không chỉ định host/port trong import, client kết nối Consul Agent tại `http://localhost:8500`. Có thể khai báo địa chỉ trong import:
+If no host/port is specified in the import, the client connects to the Consul Agent at `http://localhost:8500`. You can specify the address in the import:
 
 ```yaml
 spring:
@@ -67,7 +67,7 @@ spring:
     import: "consul:consul-agent.internal:8500"
 ```
 
-Hoặc cấu hình host và port riêng:
+Or configure the host and port separately:
 
 ```yaml
 spring:
@@ -77,11 +77,11 @@ spring:
       port: 8500
 ```
 
-Khi URI trong `spring.config.import` có host/port, giá trị đó được ưu tiên hơn `spring.cloud.consul.host` và `spring.cloud.consul.port`.
+When the URI in `spring.config.import` includes a host/port, that value takes precedence over `spring.cloud.consul.host` and `spring.cloud.consul.port`.
 
-### Bắt buộc kết nối hay cho phép thiếu Consul?
+### Requiring Connection or Allowing Missing Consul?
 
-Hai dạng import có hành vi khác nhau:
+The two import forms have different behaviors:
 
 ```yaml
 spring:
@@ -89,7 +89,7 @@ spring:
     import: "consul:"
 ```
 
-Không có tiền tố `optional:` nghĩa là nguồn Consul được yêu cầu. Nếu Config Client không kết nối hoặc không nạp được nguồn bắt buộc, quá trình khởi động sẽ thất bại.
+Without the `optional:` prefix, the Consul source is required. If the Config Client cannot connect or fails to load the required source, startup fails.
 
 ```yaml
 spring:
@@ -97,15 +97,15 @@ spring:
     import: "optional:consul:"
 ```
 
-Có `optional:` nghĩa là ứng dụng có thể tiếp tục khởi động khi Consul không sẵn sàng hoặc nguồn cấu hình tùy chọn không tồn tại. Cách này phù hợp với một số môi trường phát triển/test có default an toàn. Trong production, nếu endpoint database, chế độ bảo mật hoặc giới hạn nghiệp vụ bắt buộc phải lấy từ Consul, hãy dùng import bắt buộc để tránh chạy âm thầm với cấu hình thiếu.
+With `optional:`, the application can continue starting when Consul is unavailable or the optional configuration source does not exist. This suits certain development/test environments that have safe defaults. In production, if database endpoints, security modes, or business limits must be fetched from Consul, use a required import to avoid running silently with missing configuration.
 
-Thuộc tính `spring.cloud.consul.config.fail-fast` cũng điều khiển cách Config module xử lý lỗi tra cứu: mặc định `true` sẽ ném exception; đặt `false` sẽ ghi warning và cho phép ứng dụng tiếp tục. Hãy chọn rõ chính sách lỗi thay vì dùng optional/fail-fast để che giấu sự cố Consul.
+The `spring.cloud.consul.config.fail-fast` property also controls how the Config module handles lookup errors: the default `true` throws an exception; setting `false` logs a warning and allows the application to continue. Explicitly choose an error policy rather than using optional/fail-fast to hide Consul outages.
 
-## 4. Không cần `bootstrap.yml` khi dùng Config Data import
+## 4. No `bootstrap.yml` Needed When Using Config Data Import
 
-Với mô hình `spring.config.import`, khai báo kết nối Consul và các tùy chọn Consul Config trong `application.yml` là đủ. Không cần thêm `spring-cloud-starter-bootstrap` chỉ để đọc KV.
+With the `spring.config.import` model, declaring the Consul connection and Consul Config options in `application.yml` is sufficient. You do not need to add `spring-cloud-starter-bootstrap` just to read KV.
 
-Ví dụ cấu hình hoàn chỉnh cho một ứng dụng:
+Complete configuration example for an application:
 
 ```yaml
 spring:
@@ -131,21 +131,21 @@ spring:
           wait-time: 55
 ```
 
-Trong ví dụ này, `CONSUL_CONFIG_ACL_TOKEN` phải được cấp từ môi trường triển khai hoặc secret manager. Không lưu token duy nhất trong Consul KV mà chính token đó cần truy cập.
+In this example, `CONSUL_CONFIG_ACL_TOKEN` must be supplied from the deployment environment or a secret manager. Do not store the token solely inside the Consul KV that the token itself is needed to access.
 
-Nếu dự án chủ động bật legacy bootstrap bằng `spring.cloud.bootstrap.enabled=true`, `spring.config.use-legacy-processing=true` hoặc thêm `spring-cloud-starter-bootstrap`, các thuộc tính Consul Config cần được đặt trong `bootstrap.yml` theo cơ chế legacy. Không trộn hai mô hình nạp cấu hình nếu không có lý do rõ ràng.
+If the project intentionally enables legacy bootstrap via `spring.cloud.bootstrap.enabled=true`, `spring.config.use-legacy-processing=true`, or adds `spring-cloud-starter-bootstrap`, Consul Config properties must be placed in `bootstrap.yml` according to the legacy mechanism. Do not mix the two configuration loading models without a clear reason.
 
-## 5. Bốn context Consul được tra cứu tự động
+## 5. Four Consul Contexts Looked Up Automatically
 
-Spring Cloud Consul tạo các context dựa trên:
+Spring Cloud Consul builds contexts based on:
 
-- `spring.cloud.consul.config.prefixes`: một hoặc nhiều prefix KV. Mặc định là một prefix `config`.
-- `spring.cloud.consul.config.name`: tên application dùng để tra cứu; mặc định lấy từ `spring.application.name`.
-- `spring.cloud.consul.config.default-context`: context dùng chung; mặc định là `application`.
-- Active profiles của Spring Environment.
-- `spring.cloud.consul.config.profile-separator`: ký tự phân tách profile; mặc định là dấu phẩy `,`.
+- `spring.cloud.consul.config.prefixes`: one or more KV prefixes. Defaults to a single prefix `config`.
+- `spring.cloud.consul.config.name`: the application name used for lookup; defaults to `spring.application.name`.
+- `spring.cloud.consul.config.default-context`: the shared context; defaults to `application`.
+- Active profiles of the Spring Environment.
+- `spring.cloud.consul.config.profile-separator`: the profile separator character; defaults to a comma `,`.
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ```yaml
 spring:
@@ -155,7 +155,7 @@ spring:
     active: prod
 ```
 
-Với prefix `config`, default context `application` và profile separator `,`, các context được tạo theo thứ tự cụ thể đến tổng quát:
+With prefix `config`, default context `application`, and profile separator `,`, the contexts are generated in specific-to-general order:
 
 ```text
 config/order-service,prod/
@@ -164,9 +164,9 @@ config/application,prod/
 config/application/
 ```
 
-Property source cụ thể hơn đứng trước và có ưu tiên cao hơn. Các key trong `config/application/` là cấu hình nền có thể dùng chung cho các ứng dụng. Các key trong `config/order-service/` chỉ áp dụng cho application có tên `order-service`.
+More specific property sources come first and have higher precedence. Keys in `config/application/` are base configuration that can be shared across applications. Keys in `config/order-service/` apply only to the application named `order-service`.
 
-Ví dụ cùng một thuộc tính được khai báo ở nhiều context:
+Example of the same property declared across multiple contexts:
 
 | Context | `orders.timeout` |
 |---|---:|
@@ -175,13 +175,13 @@ Ví dụ cùng một thuộc tính được khai báo ở nhiều context:
 | `config/order-service/` | `3s` |
 | `config/order-service,prod/` | `5s` |
 
-Với thứ tự property source ở trên, `order-service` chạy profile `prod` nhận `5s`. Giá trị ở context cụ thể nhất thắng. Nếu một key không có ở context đó, Spring tiếp tục lấy giá trị từ context có độ ưu tiên thấp hơn.
+With the property source order above, `order-service` running with the `prod` profile receives `5s`. The value in the most specific context wins. If a key is absent in that context, Spring continues resolving the value from lower-precedence contexts.
 
-Khi ứng dụng có nhiều active profile, hãy kiểm tra property source thực tế trong môi trường chạy thay vì tự suy luận thứ tự kết hợp profile. Profile separator có thể tùy chỉnh, nhưng phải dùng cùng quy ước khi tạo key trong Consul.
+When an application has multiple active profiles, inspect the actual property sources in the runtime environment rather than assuming the profile combination order. The profile separator is customizable, but the same convention must be used when creating keys in Consul.
 
-## 6. Tổ chức prefix và context
+## 6. Organizing Prefixes and Contexts
 
-Trong Spring Cloud Consul 5.1, nên dùng `prefixes` để khai báo một hoặc nhiều thư mục gốc:
+In Spring Cloud Consul 5.1, you should use `prefixes` to declare one or more root folders:
 
 ```yaml
 spring:
@@ -195,9 +195,9 @@ spring:
         profile-separator: "::"
 ```
 
-Với cấu hình trên, Spring Cloud Consul tìm context theo prefix `configuration` và `shared`, dùng `applications` làm context chung và nối profile bằng `::`.
+With the configuration above, Spring Cloud Consul looks up contexts under the `configuration` and `shared` prefixes, uses `applications` as the shared context, and joins profiles with `::`.
 
-Ví dụ context có thể được tạo thành:
+Example contexts that may be generated:
 
 ```text
 configuration/order-service::prod/
@@ -210,30 +210,30 @@ shared/applications::prod/
 shared/applications/
 ```
 
-`spring.cloud.consul.config.prefix` là thuộc tính đơn lẻ cũ và đã được đánh dấu deprecated trong tài liệu hiện hành; dùng `prefixes` cho cấu hình mới. Có thể khai báo danh sách bằng YAML hoặc chuỗi phân tách dấu phẩy trong `application.properties`.
+`spring.cloud.consul.config.prefix` is the legacy singular property and is marked deprecated in the current documentation; use `prefixes` for new configurations. You can declare the list in YAML or as a comma-separated string in `application.properties`.
 
-Nếu muốn tự chỉ định các context thay vì để Spring Cloud Consul tính bốn context mặc định, có thể đưa chúng vào URI import:
+If you want to specify contexts manually instead of letting Spring Cloud Consul compute the four default contexts, you can include them in the import URI:
 
 ```properties
 spring.config.import=optional:consul:consul-agent.internal:8500/contextone;/context/two
 ```
 
-Ví dụ này yêu cầu nạp tùy chọn từ `/contextone` và `/context/two`. Khi dùng danh sách context tùy chỉnh, hãy xác minh lại cấu trúc key và thứ tự ưu tiên mà ứng dụng cần.
+This example requests optional loading from `/contextone` and `/context/two`. When using a custom context list, verify the key structure and precedence order required by the application.
 
-## 7. Chọn định dạng dữ liệu trong Consul KV
+## 7. Choosing the Data Format in Consul KV
 
-Spring Cloud Consul hỗ trợ nhiều cách biểu diễn cấu hình trong KV. Thuộc tính `spring.cloud.consul.config.format` quyết định cách đọc:
+Spring Cloud Consul supports multiple ways to represent configuration in KV. The `spring.cloud.consul.config.format` property determines how it is read:
 
-| Format | Cách lưu | Phù hợp khi |
+| Format | Storage layout | Best suited when |
 |---|---|---|
-| `KEY_VALUE` | Mỗi thuộc tính là một KV entry riêng | Muốn cập nhật từng key và tổ chức key theo prefix |
-| `YAML` | Một tài liệu YAML được lưu trong key `data` (mặc định) của context | Muốn giữ cấu trúc YAML và nhóm thuộc tính liên quan |
-| `PROPERTIES` | Một nội dung Java Properties trong key `data` | Muốn dùng định dạng `.properties` |
-| `FILES` | Mỗi file YAML/Properties được đưa vào một key riêng | Dùng cùng công cụ `git2consul` để đồng bộ file từ Git vào KV |
+| `KEY_VALUE` | Each property is a separate KV entry | You want to update individual keys and organize keys by prefix |
+| `YAML` | A YAML document stored in the `data` key (default) of the context | You want to preserve YAML structure and group related properties |
+| `PROPERTIES` | Java Properties content in the `data` key | You want to use `.properties` format |
+| `FILES` | Each YAML/Properties file is placed into a separate key | Used with `git2consul` to sync files from Git into KV |
 
-### KEY_VALUE: một key cho mỗi thuộc tính
+### KEY_VALUE: One Key per Property
 
-`KEY_VALUE` là format mặc định. Ví dụ:
+`KEY_VALUE` is the default format. Example:
 
 ```text
 config/application/server/port = 8080
@@ -242,13 +242,13 @@ config/order-service,prod/orders/timeout = 5s
 config/order-service,prod/orders/retry-limit = 3
 ```
 
-Các đoạn đường dẫn dưới context được ánh xạ thành tên thuộc tính phân tách bằng dấu chấm. Ví dụ `config/order-service,prod/orders/timeout` cung cấp thuộc tính `orders.timeout` cho context tương ứng.
+Path segments under the context are mapped to dot-separated property names. For example, `config/order-service,prod/orders/timeout` provides the `orders.timeout` property for the corresponding context.
 
-Ưu điểm của cách này là có thể thay một thuộc tính mà không ghi lại cả tài liệu YAML. Khi cần cập nhật nhiều key liên quan như một đơn vị, nên dùng quy trình ghi có kiểm soát và kiểm tra kết quả để tránh ứng dụng đọc trạng thái cấu hình dở dang giữa các lần ghi.
+The advantage of this approach is that you can change a single property without rewriting the entire YAML document. When you need to update multiple related keys as a unit, use a controlled write workflow and verify the result to prevent applications from reading a partial configuration state mid-write.
 
-### YAML: một tài liệu trong key `data`
+### YAML: One Document in the `data` Key
 
-Đặt format:
+Set the format:
 
 ```yaml
 spring:
@@ -259,7 +259,7 @@ spring:
         data-key: data
 ```
 
-Với `order-service` và profile `prod`, các key được tra cứu có thể là:
+With `order-service` and profile `prod`, the keys looked up can be:
 
 ```text
 config/order-service,prod/data
@@ -268,7 +268,7 @@ config/application,prod/data
 config/application/data
 ```
 
-Giá trị của key `config/order-service,prod/data` là nội dung YAML:
+The value of the `config/order-service,prod/data` key is YAML content:
 
 ```yaml
 orders:
@@ -279,11 +279,11 @@ payment:
   gateway-url: https://payments.internal
 ```
 
-`data-key` mặc định là `data`; có thể đổi nếu quy ước lưu trữ của tổ chức dùng tên khác. Hãy bảo đảm nội dung trong key là một tài liệu YAML hợp lệ.
+`data-key` defaults to `data`; it can be changed if your organization's storage convention uses a different name. Ensure that the content inside the key is a valid YAML document.
 
-### PROPERTIES: một tài liệu Java Properties
+### PROPERTIES: One Java Properties Document
 
-Đặt `format: PROPERTIES`; key `data` (hoặc tên `data-key` đã cấu hình) chứa nội dung dạng:
+Set `format: PROPERTIES`; the `data` key (or the configured `data-key` name) holds content such as:
 
 ```properties
 orders.timeout=5s
@@ -291,11 +291,11 @@ orders.retry-limit=3
 payment.gateway-url=https://payments.internal
 ```
 
-Các context và quy tắc ưu tiên vẫn dựa trên application/profile; chỉ cách phân tích value thay đổi.
+The contexts and precedence rules are still based on application/profile; only the value parsing changes.
 
-### FILES: tích hợp với git2consul
+### FILES: Integration with git2consul
 
-`git2consul` là công cụ cộng đồng đồng bộ file từ Git vào Consul KV. Khi dùng format `FILES`, Spring Cloud Consul đọc các key có tên file, ví dụ:
+`git2consul` is a community tool that synchronizes files from Git into Consul KV. When using the `FILES` format, Spring Cloud Consul reads keys named after files, for example:
 
 ```text
 config/application.yml
@@ -304,11 +304,11 @@ config/order-service-prod.yml
 config/inventory-service.yml
 ```
 
-Giá trị của mỗi key phải là nội dung YAML hoặc Properties hợp lệ. Với profile `prod` và application `order-service`, Spring Cloud Consul có thể tạo property source từ file theo tên ứng dụng/profile và file chung. Chọn `FILES` khi pipeline đã dùng git2consul; nếu tự ghi key/value trực tiếp, dùng `KEY_VALUE`, `YAML` hoặc `PROPERTIES` phù hợp hơn.
+The value of each key must be valid YAML or Properties content. With profile `prod` and application `order-service`, Spring Cloud Consul can create property sources from files matching the application/profile name and shared files. Choose `FILES` when the pipeline already uses git2consul; if writing key/values directly, `KEY_VALUE`, `YAML`, or `PROPERTIES` is more appropriate.
 
-## 8. Ghi và kiểm tra key bằng Consul CLI
+## 8. Writing and Inspecting Keys with the Consul CLI
 
-Trong môi trường phát triển, có thể dùng Consul CLI để kiểm tra dữ liệu:
+In a development environment, you can use the Consul CLI to inspect data:
 
 ```bash
 consul kv put config/application/server/port 8080
@@ -317,15 +317,15 @@ consul kv get config/order-service,prod/orders/timeout
 consul kv get -recurse config/order-service,prod/
 ```
 
-Lệnh `kv put` ghi một key; `kv get` đọc một key; `-recurse` liệt kê và đọc các key dưới prefix. Khi bật ACL, lệnh CLI phải dùng token có quyền tương ứng.
+`kv put` writes a key; `kv get` reads a key; `-recurse` lists and reads keys under a prefix. When ACL is enabled, CLI commands must use a token with the corresponding permissions.
 
-Đối với YAML format, tạo key context có tên `data` và lưu toàn bộ tài liệu YAML vào value. Không tạo từng key con như `orders/timeout` trong cùng context nếu ứng dụng đang cấu hình `format: YAML`; format YAML chờ một blob trong `data-key`.
+For the YAML format, create a context key named `data` and store the entire YAML document in its value. Do not create individual subkeys like `orders/timeout` in the same context if the application is configured with `format: YAML`; the YAML format expects a single blob in `data-key`.
 
-Consul KV coi key là chuỗi opaque. Dấu `/` hữu ích để tổ chức prefix và truy vấn đệ quy, nhưng không phải thư mục filesystem thực. Consul KV giới hạn mỗi value tối đa 512 KB; không dùng KV để lưu file nhị phân lớn hoặc dữ liệu cần một hệ quản trị chuyên dụng.
+Consul KV treats keys as opaque strings. The `/` character is useful for organizing prefixes and recursive queries, but it is not a real filesystem directory. Consul KV limits each value to a maximum of 512 KB; do not use KV to store large binary files or data that belongs in a dedicated management system.
 
-## 9. Bảo vệ Consul KV bằng ACL token
+## 9. Securing Consul KV with an ACL Token
 
-Khi bật Consul ACL, ứng dụng cần token hợp lệ có quyền đọc KV. Spring Cloud Consul Config có thuộc tính riêng:
+When Consul ACL is enabled, the application needs a valid token with permission to read KV. Spring Cloud Consul Config has its own property:
 
 ```yaml
 spring:
@@ -335,13 +335,13 @@ spring:
         acl-token: ${CONSUL_CONFIG_ACL_TOKEN}
 ```
 
-Đây là token cho Config KV. Nếu ứng dụng đồng thời dùng Consul Service Discovery, thuộc tính `spring.cloud.consul.discovery.acl-token` là token cho các thao tác discovery; không mặc định rằng hai phạm vi quyền cần dùng chung một token.
+This is the token for Config KV. If the application also uses Consul Service Discovery, `spring.cloud.consul.discovery.acl-token` is the token for discovery operations; do not assume that both permission scopes should share the same token.
 
-Token phải được cấp trước khi Config Data import truy cập Consul. Đưa token vào biến môi trường, secret manager hoặc cơ chế cấp bí mật của nền tảng. Không đặt token chỉ trong chính Consul KV mà token đó cần đọc; như vậy sẽ tạo vòng phụ thuộc.
+The token must be provisioned before Config Data import accesses Consul. Supply the token via an environment variable, a secret manager, or the platform's secret injection mechanism. Do not place the token only inside the Consul KV that the token itself needs to read; doing so creates a circular dependency.
 
-### Policy chỉ đọc cho một ứng dụng
+### Read-Only Policy for an Application
 
-Với Consul 1.10 trở lên, thao tác đọc đệ quy một prefix KV cần quyền `list` trên prefix; quyền `list` cũng cho phép đọc các key con. Policy `list` cần được bật trong cấu hình ACL của Consul (`acl.enable_key_list_policy=true`) nếu cluster chưa bật sẵn. Ví dụ policy minh họa cho `order-service` và context dùng chung `application`:
+With Consul 1.10 and later, recursively reading a KV prefix requires the `list` permission on the prefix; the `list` permission also allows reading child keys. The `list` policy must be enabled in Consul's ACL configuration (`acl.enable_key_list_policy=true`) if the cluster does not already enable it. Illustrative policy example for `order-service` and the shared `application` context:
 
 ```hcl
 key_prefix "config/order-service/" {
@@ -361,15 +361,15 @@ key_prefix "config/application," {
 }
 ```
 
-Hai prefix cho application bao phủ context không có profile (`order-service/`) và context có profile (`order-service,prod/`). Hai prefix `application` cho phép đọc cấu hình nền mà ứng dụng kế thừa. Nếu dùng prefix khác, default context khác, profile separator khác hoặc nhiều prefixes, hãy điều chỉnh policy cho đúng đường dẫn thực tế.
+The two prefixes for the application cover the profile-less context (`order-service/`) and profile-specific contexts (`order-service,prod/`). The two `application` prefixes allow reading the base configuration inherited by the application. If you use a different prefix, a different default context, a different profile separator, or multiple prefixes, adjust the policy to match the actual paths.
 
-Policy trên chỉ minh họa quyền đọc đệ quy. Không cấp `write` cho Config Client nếu ứng dụng chỉ cần nạp cấu hình. Dùng token quản trị chỉ để tạo policy/token; không dùng management token cho workload.
+The policy above only illustrates recursive read permissions. Do not grant `write` to a Config Client if the application only needs to load configuration. Use management tokens only to create policies/tokens; never use a management token for workloads.
 
-## 10. Kết nối HTTPS và bảo vệ token
+## 10. HTTPS Connections and Token Protection
 
-Mặc định Consul Agent được truy cập qua HTTP ở cổng `8500`. Trong production, hãy dùng HTTPS/TLS theo cấu hình của Consul cluster và xác minh chứng thư của agent/server. Không tắt xác minh TLS để xử lý nhanh lỗi certificate.
+By default, the Consul Agent is accessed over HTTP on port `8500`. In production, use HTTPS/TLS according to the Consul cluster configuration and verify the agent/server certificate. Do not disable TLS verification as a shortcut to work around certificate errors.
 
-Ví dụ khai báo scheme:
+Example scheme declaration:
 
 ```yaml
 spring:
@@ -382,23 +382,23 @@ spring:
         acl-token: ${CONSUL_CONFIG_ACL_TOKEN}
 ```
 
-Nếu Consul dùng certificate hoặc trust store riêng, cấu hình các thuộc tính TLS của Spring Cloud Consul theo cách triển khai của tổ chức. Bảo vệ file certificate/private key và password của keystore như các secret khác.
+If Consul uses custom certificates or trust stores, configure Spring Cloud Consul's TLS properties according to your organization's deployment setup. Protect certificate/private key files and keystore passwords like any other secret.
 
-Token ACL thường được gửi trong header `X-Consul-Token` khi client gọi Consul HTTP API. Không ghi header này vào log, trace hoặc exception report. Nên cấp token read-only theo từng ứng dụng hoặc nhóm ứng dụng, rotate khi có thay đổi quyền và thu hồi token cũ sau khi rollout hoàn tất.
+The ACL token is typically sent in the `X-Consul-Token` header when the client calls the Consul HTTP API. Do not log this header into logs, traces, or exception reports. Issue read-only tokens per application or application group, rotate them when permissions change, and revoke old tokens after rollout completes.
 
-## 11. Config Watch và cập nhật khi KV thay đổi
+## 11. Config Watch and Updates When KV Changes
 
-Nếu bật Config Watch (mặc định `true`), Spring Cloud Consul dùng khả năng blocking query theo prefix của Consul để phát hiện key liên quan đến ứng dụng đã thay đổi. Khi có dữ liệu mới, một Refresh Event được phát trong ứng dụng; hành vi này tương đương việc gọi endpoint Actuator `/refresh`.
+If Config Watch is enabled (default `true`), Spring Cloud Consul uses Consul's prefix-based blocking query capability to detect changes to keys relevant to the application. When new data is available, a Refresh Event is published in the application; this behavior is equivalent to calling the Actuator `/refresh` endpoint.
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Property | Default | Meaning |
 |---|---:|---|
-| `spring.cloud.consul.config.watch.enabled` | `true` | Bật/tắt Config Watch |
-| `spring.cloud.consul.config.watch.delay` | `1000` ms | Khoảng nghỉ sau khi lần watch trước hoàn tất trước khi bắt đầu lần tiếp theo |
-| `spring.cloud.consul.config.watch.wait-time` | `55` giây | Thời gian blocking query chờ Consul trả kết quả |
+| `spring.cloud.consul.config.watch.enabled` | `true` | Enable/disable Config Watch |
+| `spring.cloud.consul.config.watch.delay` | `1000` ms | Pause interval after the previous watch completes before starting the next one |
+| `spring.cloud.consul.config.watch.wait-time` | `55` seconds | Duration the blocking query waits for Consul to return a result |
 
-Ví dụ tắt watch:
+Example of disabling watch:
 
 ```yaml
 spring:
@@ -409,13 +409,13 @@ spring:
           enabled: false
 ```
 
-Watch dùng `TaskScheduler`; mặc định là `ThreadPoolTaskScheduler` với một thread. `wait-time` mặc định 55 giây thấp hơn timeout mặc định 60 giây của Consul client. Nếu tăng wait-time, phải bảo đảm HTTP client timeout lớn hơn thời gian chờ blocking query; nếu không request có thể bị timeout trước khi Consul trả lời.
+Watch uses a `TaskScheduler`; by default this is a `ThreadPoolTaskScheduler` with one thread. The default `wait-time` of 55 seconds is lower than the Consul client's default 60-second timeout. If you increase `wait-time`, ensure that the HTTP client timeout is greater than the blocking query wait time; otherwise, requests may time out before Consul responds.
 
-Config Watch không có nghĩa mọi bean singleton đều được tạo lại. Refresh Event cập nhật Environment và kích hoạt các cơ chế refresh/rebinding được Spring Cloud hỗ trợ. Bean cần tái tạo target thường phải dùng `@RefreshScope`; bean giữ giá trị đã copy trong field có thể tiếp tục giữ giá trị cũ. Kiểm tra `@ConfigurationProperties`, `@RefreshScope` và lifecycle của các dependency trước khi coi một thuộc tính là runtime-refreshable.
+Config Watch does not mean every singleton bean is recreated. A Refresh Event updates the Environment and triggers refresh/rebinding mechanisms supported by Spring Cloud. Beans that need target recreation typically must use `@RefreshScope`; beans that hold copied values in fields may continue holding stale values. Check `@ConfigurationProperties`, `@RefreshScope`, and dependency lifecycles before treating a property as runtime-refreshable.
 
-## 12. Fail-fast và retry khi Consul không sẵn sàng
+## 12. Fail-Fast and Retry When Consul Is Unavailable
 
-`spring.cloud.consul.config.fail-fast` mặc định là `true`. Nếu Config Client không thể nạp cấu hình bắt buộc, ứng dụng dừng khởi động. Có thể đặt `false` để ghi warning và tiếp tục với các nguồn cấu hình còn lại:
+`spring.cloud.consul.config.fail-fast` defaults to `true`. If the Config Client cannot load required configuration, the application stops starting up. You can set it to `false` to log a warning and continue with the remaining configuration sources:
 
 ```yaml
 spring:
@@ -425,9 +425,9 @@ spring:
         fail-fast: false
 ```
 
-Chỉ dùng cách này khi ứng dụng có default an toàn và nhóm chấp nhận chạy mà thiếu một phần cấu hình Consul. Không dùng nó cho giá trị bắt buộc như credential database, policy bảo mật hoặc endpoint thanh toán nếu thiếu cấu hình sẽ làm ứng dụng hoạt động sai.
+Only use this when the application has safe defaults and the team accepts running without part of the Consul configuration. Do not use it for mandatory values such as database credentials, security policies, or payment endpoints where missing configuration would cause the application to behave incorrectly.
 
-Spring Cloud Consul cũng hỗ trợ retry khi agent tạm thời không sẵn sàng. Các thuộc tính thường dùng:
+Spring Cloud Consul also supports retry when the agent is temporarily unavailable. Commonly used properties:
 
 ```yaml
 spring:
@@ -441,89 +441,89 @@ spring:
         multiplier: 1.1
 ```
 
-Theo tài liệu Spring Cloud Consul 5.0.x, retry cần `spring-retry` và `spring-boot-starter-aspectj` trên classpath; tên dependency có thể thay đổi theo release train đang chạy. Mặc định được tài liệu mô tả là sáu lần thử, backoff ban đầu một giây và multiplier 1.1; `max-interval` giới hạn khoảng nghỉ tối đa. Kiểm tra dependency tree và tài liệu đúng phiên bản trước khi dựa vào retry trong production.
+According to the Spring Cloud Consul 5.0.x documentation, retry requires `spring-retry` and `spring-boot-starter-aspectj` on the classpath; dependency names may vary depending on the release train in use. The documented defaults are six attempts, an initial backoff of one second, and a multiplier of 1.1; `max-interval` caps the maximum sleep interval. Check the dependency tree and documentation for your exact version before relying on retry in production.
 
-Retry chỉ giúp xử lý gián đoạn tạm thời. Nếu token hết hạn, ACL thiếu quyền, prefix sai hoặc YAML không hợp lệ, tăng số lần retry không sửa được nguyên nhân.
+Retry only helps handle transient interruptions. If the token has expired, ACL permissions are missing, the prefix is wrong, or the YAML is invalid, increasing retry attempts will not fix the root cause.
 
-## 13. Xác minh ứng dụng đã nhận đúng cấu hình
+## 13. Verifying That the Application Received the Right Configuration
 
-Sau khi ghi KV và khởi động client, kiểm tra theo thứ tự:
+After writing KV and starting the client, check in the following order:
 
-1. **Kết nối Consul Agent:** host/port/scheme đúng; agent có thể truy cập từ container hoặc máy chạy ứng dụng.
-2. **ACL:** token được cấp đúng và có quyền `list`/`read` trên mọi prefix mà ứng dụng cần.
-3. **Application/profile:** `spring.application.name`, active profile và `spring.cloud.consul.config.name` đúng với context đang lưu.
-4. **Prefix/context:** `prefixes`, `default-context` và `profile-separator` khớp key thực tế.
-5. **Format:** `KEY_VALUE`, `YAML`, `PROPERTIES` hoặc `FILES` khớp cách dữ liệu được ghi.
-6. **Environment:** kiểm tra property source và giá trị đã phân giải trong Spring.
-7. **Bean:** xác nhận `@ConfigurationProperties` hoặc `@RefreshScope` thực sự nhận giá trị mới sau refresh.
+1. **Consul Agent connectivity:** host/port/scheme are correct; the agent is reachable from the container or machine running the application.
+2. **ACL:** the token is provisioned properly and has `list`/`read` permissions on every prefix the application needs.
+3. **Application/profile:** `spring.application.name`, active profiles, and `spring.cloud.consul.config.name` match the stored contexts.
+4. **Prefix/context:** `prefixes`, `default-context`, and `profile-separator` match the actual keys.
+5. **Format:** `KEY_VALUE`, `YAML`, `PROPERTIES`, or `FILES` matches how the data was written.
+6. **Environment:** inspect the property sources and resolved values in Spring.
+7. **Beans:** confirm that `@ConfigurationProperties` or `@RefreshScope` beans actually receive new values after refresh.
 
-Trong ứng dụng có Actuator, endpoint `env` giúp xem property source và giá trị hiện tại; `configprops` giúp kiểm tra giá trị đã bind vào bean. Chỉ expose endpoint chẩn đoán trong mạng quản trị, bật xác thực/phân quyền và giữ sanitization cho password/token.
+In applications with Actuator, the `env` endpoint helps inspect property sources and current values; `configprops` helps verify values bound into beans. Only expose diagnostic endpoints on an administrative network, enable authentication/authorization, and keep sanitization enabled for passwords/tokens.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ứng dụng không khởi động và báo Consul Config Data resource không tồn tại | Consul không truy cập được, sai host/port hoặc import bắt buộc | Kiểm tra agent, network, URI và quyết định optional/required |
-| Consul trả `403` | ACL token thiếu quyền hoặc token không đúng | Kiểm tra `spring.cloud.consul.config.acl-token`, policy và quyền `list` trên prefix |
-| Discovery hoạt động nhưng Config không đọc được KV | Có `discovery.acl-token` nhưng thiếu token riêng cho config, hoặc policy chỉ cấp service permission | Cấu hình `config.acl-token` và quyền KV phù hợp |
-| Không thấy key dù Consul UI có dữ liệu | Sai prefix, default context, application name hoặc profile separator | Đối chiếu đường dẫn context mà client tính với key trong KV |
-| YAML không được bind | Chọn `KEY_VALUE` nhưng lưu blob YAML, hoặc thiếu key `data` | Chọn `format: YAML`, kiểm tra `data-key` và nội dung YAML |
-| Một số thuộc tính không có | Sai cấu trúc key, sai format hoặc key nằm ngoài context được đọc | Dùng `consul kv get -recurse` kiểm tra prefix và key path |
-| Giá trị từ context chung thắng ngoài dự kiến | Sai giả định về thứ tự property source | Kiểm tra thứ tự bốn context; application-specific context đứng trước context chung |
-| KV đổi nhưng bean vẫn dùng giá trị cũ | Watch tắt, refresh event không tới hoặc bean không hỗ trợ refresh | Kiểm tra watch log, Environment, `@ConfigurationProperties` và `@RefreshScope` |
-| Watch thường xuyên timeout | `wait-time` lớn hơn HTTP client timeout hoặc mạng tới agent không ổn định | Giữ wait-time thấp hơn client timeout, kiểm tra TLS/network |
-| App vẫn khởi động dù thiếu cấu hình | Import có `optional:` hoặc `fail-fast=false` | Kiểm tra policy lỗi và default an toàn |
+| Application fails to start and reports Consul Config Data resource does not exist | Consul is unreachable, wrong host/port, or required import | Check agent, network, URI, and decide between optional/required |
+| Consul returns `403` | ACL token lacks permissions or is invalid | Check `spring.cloud.consul.config.acl-token`, policy, and `list` permission on prefixes |
+| Discovery works but Config cannot read KV | `discovery.acl-token` is set without a separate config token, or policy only grants service permissions | Configure `config.acl-token` and appropriate KV permissions |
+| Keys not found even though data appears in Consul UI | Wrong prefix, default context, application name, or profile separator | Compare the context paths computed by the client with the keys in KV |
+| YAML is not bound | `KEY_VALUE` selected while storing a YAML blob, or missing `data` key | Select `format: YAML`, check `data-key` and YAML content |
+| Some properties are missing | Wrong key structure, wrong format, or keys outside the read contexts | Use `consul kv get -recurse` to inspect prefixes and key paths |
+| Value from shared context wins unexpectedly | Incorrect assumption about property source precedence | Check the order of the four contexts; application-specific contexts precede shared contexts |
+| KV changes but bean still uses old value | Watch disabled, refresh event not arriving, or bean does not support refresh | Check watch logs, Environment, `@ConfigurationProperties`, and `@RefreshScope` |
+| Watch frequently times out | `wait-time` is larger than HTTP client timeout or unstable network to agent | Keep wait-time lower than client timeout, check TLS/network |
+| App still starts despite missing configuration | Import has `optional:` or `fail-fast=false` | Review error policy and safe defaults |
 
-## 15. Quản trị thay đổi và vận hành Consul KV
+## 15. Change Management and Operating Consul KV
 
-Consul KV là kho lưu trữ cấu hình, không tự cung cấp workflow review và lịch sử pull request giống Git. Để quản trị thay đổi nhất quán, nên:
+Consul KV is a configuration store; it does not natively provide a review workflow and pull request history like Git. To manage changes consistently, you should:
 
-- Định nghĩa quy ước prefix, application, profile và format trước khi nhiều nhóm cùng ghi dữ liệu.
-- Giữ `application` context cho giá trị thực sự dùng chung; đặt giá trị riêng dịch vụ dưới application context.
-- Dùng ACL token riêng cho writer/pipeline và read-only token cho workload đọc cấu hình.
-- Thực hiện review thay đổi trong Git hoặc pipeline trước khi ghi vào KV.
-- Ghi nhận người thay đổi, thời điểm, key path và giá trị trước/sau trong audit log; không log secret dạng rõ.
-- Có backup và phương án khôi phục. Consul hỗ trợ snapshot để sao lưu trạng thái; kiểm thử quy trình restore định kỳ.
-- Tránh ghi nhiều key liên quan thành các trạng thái không đồng bộ; nếu cần cập nhật nhiều KV pair có tính nguyên tử, xem xét Consul transaction API và giới hạn của nó.
-- Theo dõi Config Watch, lỗi ACL, thời gian lấy cấu hình và trạng thái refresh của ứng dụng.
-- Xem xét tách prefix hoặc Consul cluster/trust zone khi các nhóm có yêu cầu bí mật và quyền truy cập khác nhau.
+- Define conventions for prefixes, applications, profiles, and formats before multiple teams write data together.
+- Reserve the `application` context for truly shared values; place service-specific values under the application's context.
+- Use dedicated ACL tokens for writers/pipelines and read-only tokens for workloads reading configuration.
+- Perform change reviews in Git or a pipeline before writing to KV.
+- Record who made the change, timestamp, key path, and before/after values in an audit log; do not log secrets in plaintext.
+- Maintain backups and a recovery plan. Consul supports snapshots for backing up state; test the restore procedure periodically.
+- Avoid writing multiple related keys into inconsistent intermediate states; if atomic updates across multiple KV pairs are needed, consider the Consul transaction API and its limitations.
+- Monitor Config Watch, ACL errors, configuration fetch latency, and application refresh status.
+- Consider separating prefixes or Consul clusters/trust zones when teams have different secret and access-control requirements.
 
-## 16. Checklist triển khai
+## 16. Deployment Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Acceptance criteria |
 |---|---|
-| Dependency | Có `spring-cloud-starter-consul-config` và Spring Cloud BOM tương thích |
-| Config Data | Có `spring.config.import=consul:` hoặc URI Consul chính xác |
-| Agent | Consul Agent truy cập được từ môi trường chạy ứng dụng |
-| Application/profile | Tên ứng dụng và profile khớp context KV |
-| Prefixes | Prefix và default context thống nhất với quy ước lưu key |
-| Format | Cấu trúc KV khớp `KEY_VALUE`, `YAML`, `PROPERTIES` hoặc `FILES` |
-| ACL | Token riêng, quyền đọc đệ quy đúng prefix, không dùng management token |
-| TLS | HTTPS/certificate được xác minh trong production |
-| Watch | Bật/tắt theo nhu cầu; wait-time nhỏ hơn HTTP client timeout |
-| Fail-fast | Có quyết định rõ khi Consul không sẵn sàng |
-| Retry | Có dependency hỗ trợ và backoff hữu hạn phù hợp |
-| Refresh | Bean được thiết kế để rebinding hoặc refresh scope khi cần |
-| Observability | Có log, metric, kiểm tra Environment/configprops và cảnh báo ACL |
-| Backup | Có snapshot và quy trình khôi phục được kiểm thử |
+| Dependency | Has `spring-cloud-starter-consul-config` and a compatible Spring Cloud BOM |
+| Config Data | Has `spring.config.import=consul:` or the exact Consul URI |
+| Agent | Consul Agent is reachable from the application's runtime environment |
+| Application/profile | Application name and profile match KV contexts |
+| Prefixes | Prefixes and default context align with key storage conventions |
+| Format | KV structure matches `KEY_VALUE`, `YAML`, `PROPERTIES`, or `FILES` |
+| ACL | Dedicated token, recursive read permissions on exact prefixes, no management token used |
+| TLS | HTTPS/certificates verified in production |
+| Watch | Enabled/disabled as needed; wait-time smaller than HTTP client timeout |
+| Fail-fast | Clear decision made for when Consul is unavailable |
+| Retry | Supporting dependencies present and finite backoff configured appropriately |
+| Refresh | Beans designed for rebinding or refresh scope when needed |
+| Observability | Logging, metrics, Environment/configprops checks, and ACL alerting in place |
+| Backup | Snapshots and recovery procedures tested |
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-- Dùng `spring-cloud-starter-consul-config` và `spring.config.import=consul:` để nạp KV vào Spring Boot Config Data.
-- `optional:consul:` cho phép khởi động khi Consul không sẵn sàng; import bắt buộc sẽ làm startup thất bại khi không nạp được nguồn.
-- Consul Agent mặc định ở `localhost:8500`; URI trong import có host/port ưu tiên hơn `spring.cloud.consul.host/port`.
-- Context mặc định dùng prefix `config`, application từ `spring.application.name`, default context `application` và profile separator dấu phẩy.
-- Context application/profile cụ thể có ưu tiên cao hơn context tổng quát; `application` là cấu hình nền dùng chung.
-- Dùng `prefixes` cho cấu hình mới; `prefix` đơn đã deprecated.
-- `KEY_VALUE` lưu từng thuộc tính thành key riêng; `YAML` và `PROPERTIES` lưu nội dung trong `data-key` mặc định `data`; `FILES` dành cho luồng git2consul.
-- Cấp `spring.cloud.consul.config.acl-token` với quyền KV tối thiểu; quyền discovery là một phạm vi riêng.
-- Config Watch dùng blocking query để phát Refresh Event; không phải mọi singleton bean đều tự được tạo lại.
-- Đặt `wait-time` nhỏ hơn timeout HTTP client; xử lý lỗi tạm thời bằng retry có giới hạn.
-- Bảo vệ token, dùng TLS, backup Consul KV và quản trị thay đổi qua review/audit.
+- Use `spring-cloud-starter-consul-config` and `spring.config.import=consul:` to load KV into Spring Boot Config Data.
+- `optional:consul:` allows startup when Consul is unavailable; a required import fails startup when the source cannot be loaded.
+- Consul Agent defaults to `localhost:8500`; a host/port in the import URI takes precedence over `spring.cloud.consul.host/port`.
+- Default contexts use prefix `config`, application from `spring.application.name`, default context `application`, and a comma as profile separator.
+- Specific application/profile contexts have higher precedence than general contexts; `application` holds shared base configuration.
+- Use `prefixes` for new configurations; the singular `prefix` is deprecated.
+- `KEY_VALUE` stores each property as a separate key; `YAML` and `PROPERTIES` store content under `data-key` defaulting to `data`; `FILES` is for git2consul workflows.
+- Provision `spring.cloud.consul.config.acl-token` with least-privilege KV permissions; discovery permissions are a separate scope.
+- Config Watch uses blocking queries to publish a Refresh Event; not every singleton bean is automatically recreated.
+- Set `wait-time` smaller than the HTTP client timeout; handle transient errors with bounded retry.
+- Protect tokens, use TLS, back up Consul KV, and govern changes via review/audit.
 
-`spring.config.import` nối Spring Boot với Consul KV ngay trong giai đoạn nạp Config Data. Khi quy ước prefix, application/profile, format và ACL được thiết kế rõ ràng, nhiều ứng dụng có thể dùng chung cấu hình nền và ghi đè bằng context riêng. Config Watch giúp phát hiện thay đổi trong KV, còn việc áp dụng giá trị vào bean phụ thuộc vào cơ chế refresh mà ứng dụng lựa chọn.
+`spring.config.import` connects Spring Boot with Consul KV right during the Config Data loading phase. When prefix, application/profile, format, and ACL conventions are clearly designed, multiple applications can share base configuration and override it with their own contexts. Config Watch helps detect changes in KV, while applying values to beans depends on the refresh mechanism the application chooses.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Consul 5.1 — Distributed Configuration with Consul](https://docs.spring.io/spring-cloud-consul/reference/config.html)
 - [Spring Cloud Consul — Common Application Properties](https://docs.spring.io/spring-cloud-consul/reference/appendix.html)

@@ -1,71 +1,71 @@
-# Quan hệ module và bounded context
+# Module Relationships and Bounded Contexts
 
-Một hệ thống thương mại có thể có các module `catalog`, `ordering`, `inventory`, `billing` và `shipping`. Cùng một từ **“sản phẩm”** đôi khi có nghĩa khác nhau ở mỗi nơi: danh mục quản lý thông tin bán hàng, kho quản lý đơn vị có thể xuất, còn đơn hàng lưu **ảnh chụp sản phẩm tại thời điểm đặt**. Nếu các module chia sẻ một `ProductEntity` toàn cục, thay đổi trong danh mục sẽ lan sang tồn kho và đặt hàng, dù quyết định nghiệp vụ của chúng khác nhau.
+An e-commerce system may have `catalog`, `ordering`, `inventory`, `billing`, and `shipping` modules. The same word **"product"** sometimes means different things in each place: catalog manages sales information, inventory manages shippable units, and ordering stores **a product snapshot at the time of purchase**. If modules share a global `ProductEntity`, changes in catalog ripple into inventory and ordering, even though their business decisions differ.
 
-**Bounded context** trong Domain-Driven Design (DDD) giúp xác định **ranh giới mà một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán**. **Application module** của Spring Modulith là **ranh giới cấu trúc trong mã nguồn** mà ta có thể công bố API và kiểm chứng phụ thuộc. Hai khái niệm liên quan chặt chẽ, nhưng **không đồng nhất** và không tự động ánh xạ một-một trong mọi dự án.
+A **bounded context** in Domain-Driven Design (DDD) identifies **the boundary within which a domain model and business language have consistent meaning**. Spring Modulith's **application module** is a **structural boundary in source code** where we can publish APIs and verify dependencies. The two concepts are closely related, yet **not identical** and do not automatically map one-to-one in every project.
 
-Bài học thuộc chương **Thiết kế module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Ta sẽ chuyển hiểu biết về bounded context thành quy tắc package, giao diện công khai, `allowedDependencies` và `ApplicationModules.verify()`, sau đó kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI để giữ được cả ranh giới mã nguồn lẫn cam kết nghiệp vụ.
+This lesson belongs to the **Module Design** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will translate bounded-context understanding into package rules, public interfaces, `allowedDependencies`, and `ApplicationModules.verify()`, then pair them with `@ApplicationModuleTest`, event, database, and integration tests and CI quality gates to protect both code boundaries and business commitments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **subdomain**, **bounded context**, **application module** và **microservice**.
-2. Giải thích vì sao một thuật ngữ hoặc entity có thể mang ý nghĩa khác nhau giữa hai bounded context.
-3. Chọn cách ánh xạ bounded context sang application module theo quy mô và trách nhiệm thực tế.
-4. Đọc **context map** và phân biệt quan hệ hợp tác nghiệp vụ với chiều phụ thuộc mã nguồn.
-5. Thiết kế Published Language, Open Host Service hoặc Anti-Corruption Layer để tránh làm rò rỉ mô hình của context này sang context khác.
-6. Biểu diễn ranh giới bằng API package, `@NamedInterface`, `allowedDependencies`, rồi kiểm chứng bằng `ApplicationModules.verify()`.
-7. Chọn kiểm thử module, sự kiện, database và tích hợp để bảo vệ những quy tắc mà kiểm tra cấu trúc không thể tự chứng minh.
+1. Distinguish **subdomain**, **bounded context**, **application module**, and **microservice**.
+2. Explain why a term or entity can carry different meanings across two bounded contexts.
+3. Choose how to map bounded contexts to application modules based on real scale and responsibilities.
+4. Read a **context map** and distinguish business collaboration relationships from source-code dependency directions.
+5. Design a Published Language, Open Host Service, or Anti-Corruption Layer to avoid leaking one context's model into another.
+6. Express boundaries using API packages, `@NamedInterface`, and `allowedDependencies`, then verify them with `ApplicationModules.verify()`.
+7. Choose module, event, database, and integration tests to protect rules that structural checks cannot prove alone.
 
-## 2. Bounded context thực sự giới hạn điều gì?
+## 2. What Does a Bounded Context Actually Bound?
 
-Trong DDD, một **bounded context (BC)** là phạm vi mà các thuật ngữ, quy tắc và mô hình domain có một cách hiểu nhất quán. Nó thường gắn với một phần trách nhiệm và một nhóm người tham gia nghiệp vụ, nhưng không được xác định đơn thuần bằng tên phòng ban hoặc sơ đồ tổ chức.
+In DDD, a **bounded context (BC)** is the scope within which terms, rules, and domain models share a single consistent meaning. It often aligns with a slice of responsibility and a group of domain stakeholders, yet it is not defined merely by department names or org charts.
 
-Ví dụ cùng thuật ngữ `Order`:
+Example with the same term `Order`:
 
-| Context | `Order` có ý nghĩa gì? | Trạng thái/luật trọng tâm |
+| Context | What does `Order` mean? | Core states / rules |
 | --- | --- | --- |
-| `ordering` | Yêu cầu mua hàng đã được ghi nhận, có dòng hàng và giá chốt | Có được hủy, sửa, xác nhận không? |
-| `fulfillment` | Công việc đóng gói và hoàn tất giao hàng | Đã phân bổ hàng, đã bàn giao đơn vị vận chuyển chưa? |
-| `billing` | Tham chiếu để đối soát khoản tiền cần thu/hoàn | Khoản thu nào đã xử lý, yêu cầu nào bị lặp? |
+| `ordering` | Recorded purchase request with line items and locked prices | Can it be canceled, edited, or confirmed? |
+| `fulfillment` | Packing and delivery completion work | Has stock been allocated and handed to the carrier? |
+| `billing` | Reference for reconciling amounts to collect or refund | Which charges were processed, which requests are duplicates? |
 
-Các context có thể dùng cùng `orderId` để liên hệ, nhưng **không nhất thiết chia sẻ một class `Order`**. Trong `billing`, một `OrderPaymentReference` hoặc `PayableOrder` có thể là mô hình phù hợp hơn `ordering.internal.OrderEntity`.
+Contexts may use the same `orderId` to correlate, yet **do not need to share a single `Order` class**. Inside `billing`, an `OrderPaymentReference` or `PayableOrder` may fit better than `ordering.internal.OrderEntity`.
 
-### 2.1. Ubiquitous Language có phạm vi
+### 2.1. Ubiquitous Language Is Scoped
 
-*Ubiquitous Language* là ngôn ngữ thống nhất giữa chuyên gia nghiệp vụ và người phát triển **trong một bounded context**. Từ “giữ hàng” ở `inventory` có thể là một reservation có thời hạn; trong `ordering`, “đã đặt” có thể có nghĩa đơn đã được hệ thống chấp nhận và lưu bền vững. Hai trạng thái không nhất thiết xảy ra cùng lúc.
+*Ubiquitous Language* is the shared language between domain experts and developers **inside one bounded context**. "Reserve" in `inventory` may mean a time-bounded hold; in `ordering`, "placed" may mean the order was accepted and durably saved. These two states need not happen simultaneously.
 
-Khi một cuộc họp có những câu như “đã xác nhận nhưng chưa xác nhận theo nghĩa của kho”, đó là tín hiệu cần làm rõ **ranh giới ngữ nghĩa** và ngôn ngữ. Không nên tìm cách giải quyết chỉ bằng cách thêm một enum `GlobalStatus` có hàng chục giá trị áp dụng cho toàn hệ thống.
+When a meeting includes sentences like "confirmed, yet not confirmed in the warehouse's sense", that signals a need to clarify **semantic boundaries** and language. Never try to resolve it merely by adding a `GlobalStatus` enum with dozens of values spanning the whole system.
 
-### 2.2. Subdomain không phải bounded context
+### 2.2. A Subdomain Is Not a Bounded Context
 
-**Subdomain** mô tả một phần bài toán kinh doanh: ví dụ bán hàng, định giá, vận hành kho hoặc thanh toán. Bounded context là **ranh giới của mô hình được dùng để giải quyết bài toán đó**. Một subdomain có thể được nhiều context hỗ trợ, hoặc một context có thể xử lý những phần liên quan của nhiều subdomain, tùy lịch sử và thiết kế.
+A **subdomain** describes part of the business problem space: e.g., sales, pricing, warehouse operations, or payments. A bounded context is **the boundary of a model built to solve that problem**. One subdomain may be supported by multiple contexts, or one context may handle related parts of multiple subdomains, depending on history and design.
 
-Các nhãn *core*, *supporting*, *generic* của subdomain giúp ưu tiên đầu tư: nơi tạo lợi thế cạnh tranh đáng được mô hình hóa sâu; năng lực hỗ trợ có thể dùng giải pháp đơn giản hơn. Chúng **không** trực tiếp quyết định số lượng package hay cách cấu hình Spring Modulith.
+Subdomain classifications—*core*, *supporting*, *generic*—help prioritize investment: areas creating competitive advantage deserve deep modeling; supporting capabilities can use simpler solutions. They **do not** directly dictate package counts or Spring Modulith configuration.
 
-### 2.3. Bounded context không có nghĩa mỗi context phải là một dịch vụ mạng
+### 2.3. Bounded Context Does Not Mean Every Context Must Be a Network Service
 
-Bounded context là **ranh giới ngữ nghĩa và quyền sở hữu**. Nó có thể được triển khai trong cùng một tiến trình Java, trong một modular monolith hoặc trong hệ thống phân tán. Việc tách context thành microservice là một quyết định triển khai có thêm chi phí vận hành, dữ liệu phân tán và giao tiếp qua mạng.
+A bounded context is a **semantic and ownership boundary**. It can be deployed inside one Java process, in a modular monolith, or in a distributed system. Splitting a context into a microservice is a deployment decision carrying operational overhead, distributed data complexity, and network communication.
 
-Spring Modulith đặc biệt hữu ích khi ta muốn **giữ sự phân biệt đó trong một ứng dụng triển khai cùng nhau**: mỗi application module có API và nội bộ, các phụ thuộc sai được phát hiện trong kiểm thử, nhưng toàn ứng dụng vẫn có thể chạy trong một tiến trình Spring Boot.
+Spring Modulith is particularly useful when you want to **preserve that separation inside one co-deployed application**: each application module has its API and internals, invalid dependencies are caught in tests, yet the entire application can still run inside one Spring Boot process.
 
-## 3. Application module và bounded context giống và khác nhau ở đâu?
+## 3. How Are Application Modules and Bounded Contexts Similar and Different?
 
-| Góc nhìn | Bounded context (DDD) | Application module (Spring Modulith) |
+| Perspective | Bounded context (DDD) | Application module (Spring Modulith) |
 | --- | --- | --- |
-| Mục đích | Giữ mô hình, thuật ngữ và quyết định nghiệp vụ nhất quán | Tổ chức mã nguồn, công bố API và giới hạn phụ thuộc |
-| Cách xác định | Phân tích nghiệp vụ, trách nhiệm, mô hình và quan hệ với context khác | Quy tắc phát hiện module và cấu hình Spring Modulith |
-| Ranh giới nhìn thấy | Ngôn ngữ, sự kiện, hợp đồng và quyền sở hữu dữ liệu | Package/module, kiểu công khai, named interface, dependency graph |
-| Cơ chế bảo vệ | Context map, review domain, contract và test nghiệp vụ | `ApplicationModules.verify()`, `@ApplicationModuleTest`, test bổ sung |
-| Có bắt buộc là tiến trình riêng? | Không | Không |
-| Có tự phát hiện sai nghĩa nghiệp vụ? | Cần con người và kiểm thử chuyên biệt | Không; kiểm chứng chủ yếu các quan hệ cấu trúc |
+| Purpose | Keep models, vocabulary, and business decisions consistent | Organize source code, publish APIs, and restrict dependencies |
+| How it is identified | Business analysis, ownership, models, and inter-context relationships | Spring Modulith module detection rules and configuration |
+| Visible boundary | Language, events, contracts, and data ownership | Packages/modules, public types, named interfaces, dependency graph |
+| Protection mechanism | Context map, domain reviews, contract and business tests | `ApplicationModules.verify()`, `@ApplicationModuleTest`, supporting tests |
+| Must be a separate process? | No | No |
+| Automatically detects semantic misuse? | Needs humans and dedicated tests | No; verifies primarily structural relationships |
 
-Không nên tuyên bố `@ApplicationModule` **tạo ra** bounded context. Annotation chỉ là một phần cơ chế biểu diễn module; nếu mọi module cùng sửa một bảng và dùng một mô hình entity chung, bounded context vẫn chưa thật sự được bảo vệ.
+Never claim `@ApplicationModule` **creates** a bounded context. An annotation is only part of representing a module; if all modules still edit the same table and share one entity model, bounded contexts are not yet genuinely protected.
 
-### 3.1. Cách ánh xạ phổ biến: một context, một application module
+### 3.1. Common Mapping: One Context, One Application Module
 
-Với ứng dụng vừa phải, chọn một application module cho mỗi bounded context là **điểm khởi đầu dễ hiểu**:
+For a medium-sized application, picking one application module per bounded context is an **accessible starting point**:
 
 ```text
 com.example.commerce/
@@ -77,41 +77,41 @@ com.example.commerce/
 └── shipping/      # Shipping BC
 ```
 
-Mỗi module có quyền kiểm soát mô hình và database logic của nó; bên ngoài chỉ tương tác qua API hoặc sự kiện được công bố. Cách này làm context map có thể tương ứng gần với dependency graph, nhưng **hai sơ đồ vẫn trả lời hai câu hỏi khác nhau**.
+Each module controls its own model and database logic; outsiders interact only through published APIs or events. This approach makes the context map align closely with the dependency graph, yet **the two diagrams still answer different questions**.
 
-### 3.2. Một bounded context có thể gồm nhiều module
+### 3.2. One Bounded Context Can Contain Multiple Modules
 
-Một context lớn, ví dụ `fulfillment`, có thể có nhiều nhóm chức năng nội bộ như lập kế hoạch đóng gói, phân bổ kho và xử lý giao nhận. Nếu chúng dùng cùng ngôn ngữ và cùng một ranh giới ngữ nghĩa, không cần tự động gọi mỗi nhóm là một bounded context độc lập.
+A large context, such as `fulfillment`, can have multiple internal functional groups like packing planning, warehouse allocation, and carrier dispatch. If they share one language and semantic boundary, you do not automatically have to call each group an independent bounded context.
 
-Có thể tổ chức thành **package nội bộ** của một application module `fulfillment`, hoặc thiết kế **nhiều application module** trong cùng một bounded context khi cần giới hạn phụ thuộc chi tiết hơn. Khi dùng nhiều application module, phải giải thích cả hai tầng: module nào được phép gọi module nào và chúng cùng thuộc context nghiệp vụ nào. Việc phát hiện module lồng nhau phụ thuộc cấu hình Spring Modulith; không nên giả định một thư mục con tự động trở thành application module ngang hàng.
+They can be organized as **internal packages** inside one `fulfillment` application module, or designed as **multiple application modules** inside the same bounded context when finer-grained dependency limits are desired. When using multiple application modules, explain both layers: which module may call which, and which shared business context they belong to. Nested module detection depends on Spring Modulith configuration; never assume a subfolder automatically becomes a peer application module.
 
-### 3.3. Một module chứa nhiều context là tín hiệu cần xem lại
+### 3.3. One Module Containing Multiple Contexts Is a Warning Sign
 
-Một module `commerce` vừa quản lý thuật toán khuyến mãi, quyền ghi tồn, đối soát thanh toán và đặt đơn có thể phản ánh **ranh giới kỹ thuật quá rộng**. Nó khiến thay đổi ở nhiều chuyên môn đụng nhau và khó biết ai chịu trách nhiệm cho từng invariant.
+A `commerce` module handling promotion formulas, inventory writes, payment reconciliation, and order placement likely reflects an **overly broad technical boundary**. It causes changes across different specialties to collide and obscures who owns each invariant.
 
-Tuy nhiên, trong hệ thống nhỏ hoặc giai đoạn chuyển đổi, một package lớn có thể tạm chứa nhiều mô hình. Hãy ghi rõ phần cần tách, ưu tiên nơi có **ngữ nghĩa xung đột, vòng đời riêng hoặc dữ liệu bị ghi chéo**. Không tách máy móc chỉ vì tên context trong bản vẽ.
+Still, in a small system or during transition, a large package might temporarily hold multiple models. Explicitly record what needs separating, prioritizing areas with **conflicting semantics, separate lifecycles, or cross-written data**. Never split mechanically merely to match context names on a diagram.
 
-## 4. Ví dụ: cùng một “sản phẩm”, ba mô hình khác nhau
+## 4. Example: One "Product", Three Different Models
 
-Xét ứng dụng thương mại với các ngữ cảnh:
+Consider a commerce app with these contexts:
 
-- **Catalog:** quản lý SKU, tên hiển thị, trạng thái kinh doanh, giá niêm yết.
-- **Inventory:** quản lý đơn vị hàng, tồn khả dụng, phiếu giữ hàng.
-- **Ordering:** quản lý các dòng đơn, giá đã chốt, vòng đời đặt/hủy đơn.
+- **Catalog:** manages SKU, display name, sales status, list price.
+- **Inventory:** manages stock units, available quantity, stock reservations.
+- **Ordering:** manages order lines, locked prices, order placement/cancellation lifecycle.
 
-Nếu dùng một `ProductEntity` toàn hệ thống, các cột về quảng cáo, tồn kho và dòng đơn có thể bị trộn trong một mô hình. Một thay đổi JPA mapping ở catalog có thể phá code inventory; một cập nhật giá niêm yết có thể vô tình thay ý nghĩa của đơn cũ.
+Using one system-wide `ProductEntity` merges marketing, stock, and order-line columns into one model. A JPA mapping change in catalog can break inventory code; a list-price update can accidentally alter the meaning of historical orders.
 
-### 4.1. Phân biệt các kiểu có chủ sở hữu
+### 4.1. Distinguishing Owned Types
 
-| Context | Kiểu nội bộ minh họa | Dữ liệu nó sở hữu | Vì sao không chia sẻ nguyên class? |
+| Context | Illustrative internal type | Data it owns | Why not share one single class? |
 | --- | --- | --- | --- |
-| `catalog` | `Product` | Tên, điều kiện bán, giá niêm yết | Thông tin tiếp thị và lifecycle riêng |
-| `inventory` | `StockItem`, `Reservation` | Tồn khả dụng, giữ/nhả hàng | Invariant đồng thời, không phụ thuộc mapping catalog |
-| `ordering` | `OrderLine` | SKU tham chiếu, tên và giá đã chốt | Đơn cũ không tự thay khi catalog đổi |
+| `catalog` | `Product` | Name, sellability rules, list price | Marketing info and separate lifecycle |
+| `inventory` | `StockItem`, `Reservation` | Available quantity, stock holds/releases | Concurrency invariants, independent of catalog mapping |
+| `ordering` | `OrderLine` | Referenced SKU, locked name and price | Past orders must not change when catalog changes |
 
-**Chia sẻ một mã định danh** như `sku` không đồng nghĩa chia sẻ aggregate, repository hoặc quyền cập nhật. `inventory` có thể cần biết SKU hợp lệ, nhưng không nhất thiết import `catalog.internal.ProductEntity`. `ordering` có thể lưu `sku`, `displayName`, `priceAtPurchase` như một bản chụp do chính nó sở hữu.
+**Sharing an identifier** like `sku` does not mean sharing aggregates, repositories, or update authority. `inventory` may need to recognize valid SKUs without importing `catalog.internal.ProductEntity`. `ordering` can store `sku`, `displayName`, and `priceAtPurchase` as a snapshot it owns itself.
 
-### 4.2. Các ranh giới giao tiếp cần thiết
+### 4.2. Necessary Communication Boundaries
 
 ```mermaid
 flowchart LR
@@ -119,55 +119,55 @@ flowchart LR
     C["Catalog BC<br/>Product / Offer"]
     I["Inventory BC<br/>Stock / Reservation"]
     B["Billing BC<br/>Payment"]
-    O -->|"tra cứu sản phẩm được bán"| C
-    O -->|"yêu cầu giữ hàng"| I
-    B -->|"tham chiếu sự kiện đơn"| O
+    O -->|"looks up sellable product"| C
+    O -->|"requests stock reservation"| I
+    B -->|"references order event"| O
 ```
 
-Sơ đồ thể hiện **phụ thuộc mã nguồn tới hợp đồng**: `ordering` tham chiếu API của catalog và inventory; `billing` tham chiếu kiểu sự kiện công khai của ordering. Về mặt **event runtime**, thông báo `OrderPlaced` đi từ ordering đến billing, tức hướng truyền thông tin khác hướng import kiểu sự kiện.
+The diagram shows **source-code dependencies toward contracts**: `ordering` references APIs of catalog and inventory; `billing` references ordering's public event type. For **runtime events**, the `OrderPlaced` notification flows from ordering to billing, meaning information flow runs opposite to the event-type import direction.
 
-Không cần một class `GlobalOrderAndProduct` dùng chung cho mọi context. Chính **hợp đồng trao đổi** là chỗ những mô hình riêng của chúng gặp nhau.
+No shared `GlobalOrderAndProduct` class across all contexts is needed. The **exchange contract** itself is where their separate models meet.
 
-## 5. Context map: quan hệ giữa các bounded context
+## 5. Context Map: Relationships Between Bounded Contexts
 
-DDD sử dụng **context map** để mô tả các context và cách chúng phối hợp, bao gồm quan hệ tổ chức, quyền ảnh hưởng đến hợp đồng và cơ chế tích hợp. Một context map tốt không chỉ là sơ đồ gọi hàm.
+DDD uses a **context map** to describe contexts and how they collaborate, including organizational relationships, contract influence, and integration mechanisms. A good context map is more than a function-call graph.
 
-### 5.1. Những kiểu quan hệ thường gặp
+### 5.1. Common Relationship Patterns
 
-| Quan hệ trong DDD | Ý nghĩa | Ví dụ và tác động triển khai |
+| Pattern in DDD | Meaning | Example and implementation impact |
 | --- | --- | --- |
-| **Customer–Supplier** | Context cung cấp năng lực chủ động đáp ứng một phần nhu cầu của context tiêu thụ | `inventory` cung cấp API giữ hàng cho `ordering`; hai nhóm phối hợp phiên bản hợp đồng |
-| **Open Host Service** | Context cung cấp giao diện tích hợp có chủ đích cho nhiều consumer | `catalog` công bố `CatalogOffers` thay vì mỗi caller truy cập repository riêng |
-| **Published Language** | Các bên thống nhất biểu diễn trao đổi rõ, ổn định | `ProductOffer`, `OrderPlaced` hoặc schema event có ý nghĩa công khai |
-| **Anti-Corruption Layer (ACL)** | Bên tiêu thụ dịch mô hình bên ngoài sang ngôn ngữ của mình | `ordering` ánh xạ `CatalogOffer` thành dữ liệu `OrderLine` |
-| **Conformist** | Bên tiêu thụ chấp nhận mô hình nhà cung cấp khi không thể ảnh hưởng nó | Tích hợp hệ thống cũ; cần hiểu chi phí ràng buộc và thường bao bằng adapter |
-| **Shared Kernel** | Hai context cố ý chia sẻ một phần mô hình nhỏ với quy trình thay đổi chung | Dùng một số value object nền tảng, nhưng phải kiểm soát chặt quyền sở hữu |
-| **Partnership** | Hai nhóm phối hợp sâu, cùng lập kế hoạch và thay đổi | Hai năng lực buộc đồng bộ sản phẩm/hợp đồng theo một kế hoạch thống nhất |
-| **Separate Ways** | Tránh tích hợp không cần thiết | Hai context có dữ liệu gần giống nhưng không có use case trao đổi thực sự |
+| **Customer–Supplier** | Provider context actively accommodates a consumer context's needs | `inventory` supplies a reservation API to `ordering`; teams coordinate contract versions |
+| **Open Host Service** | Context exposes an intentional integration interface for multiple consumers | `catalog` publishes `CatalogOffers` rather than each caller reading its repository |
+| **Published Language** | Parties agree on a clear, stable interchange representation | `ProductOffer`, `OrderPlaced`, or event schemas with public meaning |
+| **Anti-Corruption Layer (ACL)** | Consumer translates the external model into its own language | `ordering` maps `CatalogOffer` into `OrderLine` data |
+| **Conformist** | Consumer adopts the provider's model when unable to influence it | Legacy system integration; understand coupling cost and often wrap with an adapter |
+| **Shared Kernel** | Two contexts intentionally share a small model subset under shared change control | Foundational value objects, with strict ownership governance |
+| **Partnership** | Two teams coordinate deeply, planning and evolving together | Two capabilities forced to align releases/contracts under a unified schedule |
+| **Separate Ways** | Avoid unnecessary integration | Two contexts with similar-looking data but no real exchange use case |
 
-Không phải mọi dự án đều cần đủ các mẫu này. Mẫu quan hệ giúp nhóm **diễn đạt lựa chọn và chi phí**, không phải danh sách annotation Spring Modulith. Ví dụ `@NamedInterface` là cách công bố package trong Java; nó không tự biến hợp đồng thành *Published Language* tốt nếu payload vẫn là JPA entity.
+Not every project needs all of these patterns. Relationship patterns help teams **express trade-offs and costs**, rather than serving as a Spring Modulith annotation checklist. For instance, `@NamedInterface` exposes a Java package; it does not turn a contract into a good *Published Language* if the payload is still a JPA entity.
 
-### 5.2. Upstream/Downstream phải gắn với hợp đồng
+### 5.2. Upstream/Downstream Must Tie to Specific Contracts
 
-Trong quan hệ Customer–Supplier, một context thường **cung cấp** mô hình/giao diện (upstream) và bên kia **tiêu thụ** (downstream). Ví dụ trong hợp đồng tra cứu hàng, catalog cung cấp `ProductOffer`, ordering tiêu thụ. Đối với một quan hệ khác, một context có thể đổi vai trò.
+In a Customer–Supplier relationship, one context typically **provides** a model/interface (upstream) and the other **consumes** it (downstream). For example, in the product-lookup contract, catalog provides `ProductOffer` and ordering consumes it. For another contract, a context can switch roles.
 
-Đừng suy rằng upstream/downstream luôn trùng hướng **lời gọi runtime**, hoặc rằng cùng một nhóm luôn là upstream cho mọi thứ. Cần ghi rõ **hợp đồng cụ thể** và **mô hình nào được coi là nguồn chân lý**.
+Do not assume upstream/downstream always matches **runtime call direction**, or that the same team is always upstream for everything. Specify the **exact contract** and **which model is the source of truth**.
 
-### 5.3. Context map và dependency graph trả lời hai câu hỏi khác nhau
+### 5.3. Context Maps and Dependency Graphs Answer Different Questions
 
-**Context map:** Ai sở hữu nghĩa của `ProductOffer`, ai có quyền đổi schema, hai nhóm thương lượng hợp đồng ra sao?
+**Context map:** Who owns the meaning of `ProductOffer`, who has authority to change the schema, and how do teams negotiate contracts?
 
-**Dependency graph:** Bytecode/kiểu Java trong `ordering` đang tham chiếu những application module và named interface nào, có tạo vòng hoặc truy cập `internal` không?
+**Dependency graph:** Which application modules and named interfaces do bytecode/Java types in `ordering` reference, and do they introduce cycles or `internal` access?
 
-Kết quả mong muốn là hai sơ đồ **phù hợp nhau**, nhưng không nên dùng đồ thị `ApplicationModules` như bằng chứng tự động rằng mọi quan hệ tổ chức/ngữ nghĩa DDD đều đúng.
+The desired outcome is for both diagrams to **align**, yet never treat an `ApplicationModules` graph as automatic proof that every DDD semantic and organizational relationship is healthy.
 
-## 6. Thiết kế hợp đồng xuyên context: dịch, không xuất khẩu entity
+## 6. Designing Cross-Context Contracts: Translate, Do Not Export Entities
 
-Một hợp đồng công khai nên thể hiện **dữ liệu và hành vi đủ dùng cho quan hệ**, không cố buộc consumer hiểu toàn bộ mô hình của provider.
+A public contract should express **sufficient data and behavior for the relationship**, without forcing consumers to understand the provider's entire model.
 
-### 6.1. Catalog công bố một ngôn ngữ trao đổi nhỏ
+### 6.1. Catalog Exposes a Small Interchange Language
 
-Cấu trúc:
+Structure:
 
 ```text
 com/example/commerce/
@@ -208,9 +208,9 @@ com/example/commerce/
     └── internal/OrderPlacedListener.java
 ```
 
-`catalog`, `inventory`, `ordering`, `billing` là các package con trực tiếp của package chứa `CommerceApplication`, phù hợp cách phát hiện application module thông dụng. Các package `internal` chứa triển khai của từng context, không phải bề mặt API xuyên context.
+`catalog`, `inventory`, `ordering`, and `billing` are direct sub-packages of the package containing `CommerceApplication`, matching standard application module detection. `internal` packages hold each context's implementation, not cross-context API surfaces.
 
-Định nghĩa named interface:
+Named interface definitions:
 
 ```java
 // catalog/offers/package-info.java
@@ -245,11 +245,11 @@ public interface CatalogOffers {
 }
 ```
 
-Những record/interface này không chứa `ProductEntity`, JPA annotation, tên bảng hoặc `JpaRepository`. Chúng là **hợp đồng để trao đổi**, không phải bản sao toàn bộ domain của catalog. Các consumer cần biết rõ quy tắc: `Optional.empty()` ứng với SKU không tồn tại; `sellable=false` ứng với sản phẩm có tồn tại nhưng không thể bán.
+These records/interfaces contain no `ProductEntity`, JPA annotations, table names, or `JpaRepository`. They are **interchange contracts**, not duplicates of catalog's entire domain. Consumers must clearly know the rules: `Optional.empty()` corresponds to a nonexistent SKU; `sellable=false` corresponds to an existing product that cannot be sold.
 
-Ở ứng dụng thương mại thật, giá tại thời điểm đặt có thể cần `PriceQuote`, hạn hiệu lực, thuế, chương trình khuyến mãi hoặc khóa giá. Khi đó nên thiết kế một API báo giá chuyên biệt hoặc context `pricing` tùy trách nhiệm. **Không nên coi `listPrice` tự động là giá đã chốt hợp lệ cho mọi giao dịch.**
+In a real commerce app, order-time pricing may require `PriceQuote`, validity expiration, taxes, promotions, or price locking. Design a dedicated quote API or `pricing` context depending on responsibility. **Never treat `listPrice` automatically as a valid finalized transaction price.**
 
-### 6.2. Inventory công bố hành vi, không công bố trạng thái nội bộ
+### 6.2. Inventory Exposes Behavior, Not Internal State
 
 ```java
 // inventory/reservations/package-info.java
@@ -264,7 +264,7 @@ package com.example.commerce.inventory.reservations;
 public record ReserveStock(String sku, int quantity) {
     public ReserveStock {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Yêu cầu giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid stock reservation request");
         }
     }
 }
@@ -288,11 +288,11 @@ public interface InventoryReservations {
 }
 ```
 
-`inventory` chịu trách nhiệm transaction, khóa/cập nhật có điều kiện và luật chống giữ vượt tồn. Khi trả `ReservationReceipt`, nó không trao `StockEntity` cho `ordering`. Một API thực tế cần định nghĩa thêm hành vi thiếu hàng, hết hạn, nhả hàng, idempotency key khi gọi lặp và ý nghĩa kết quả sau lỗi; các đoạn mã trên chỉ minh họa ranh giới hợp đồng.
+`inventory` owns transactions, locks/conditional updates, and anti-over-reservation rules. Returning `ReservationReceipt` avoids handing `StockEntity` to `ordering`. A production API must also define out-of-stock behavior, expiration, release, idempotency keys on retries, and result semantics after failures; these snippets illustrate contract boundaries only.
 
-### 6.3. Ordering dùng Anti-Corruption Layer để giữ mô hình riêng
+### 6.3. Ordering Uses an Anti-Corruption Layer to Keep Its Own Model
 
-Đặt translator/adapter tại **bên tiêu thụ** nếu mục tiêu là che ngôn ngữ catalog khỏi domain ordering:
+Place a translator/adapter on the **consumer side** when the goal is shielding ordering's domain from catalog's language:
 
 ```java
 // ordering/internal/CatalogOfferTranslator.java
@@ -306,7 +306,7 @@ final class CatalogOfferTranslator {
 
     OrderLineDraft toOrderLine(ProductOffer offer, int quantity) {
         if (!offer.sellable()) {
-            throw new IllegalStateException("Sản phẩm không thể đặt");
+            throw new IllegalStateException("Product cannot be ordered");
         }
         return new OrderLineDraft(
             offer.sku(), offer.displayName(),
@@ -322,9 +322,9 @@ final class CatalogOfferTranslator {
 }
 ```
 
-`OrderLineDraft` là mô hình **nội bộ của ordering**, không phải kiểu catalog bắt ordering dùng cho toàn bộ vòng đời. Trong hệ thống thật, tên `agreedUnitPrice` chỉ phù hợp khi luồng có chính sách chốt giá rõ ràng; translator có thể cần nhận **báo giá đã được xác nhận** thay vì `listPrice`. Các chi tiết đó thuộc logic hợp đồng của hệ thống cụ thể.
+`OrderLineDraft` is **ordering's internal model**, not a catalog type forcing ordering's entire lifecycle. In a real system, the name `agreedUnitPrice` fits only when the workflow has an explicit price-locking policy; the translator might need a **confirmed price quote** instead of `listPrice`. Those details belong to the concrete system's contract logic.
 
-`PlaceOrderService` có thể sử dụng các hợp đồng:
+`PlaceOrderService` can consume the contracts:
 
 ```java
 // ordering/internal/PlaceOrderService.java
@@ -348,27 +348,27 @@ class PlaceOrderService {
 
     void place(String sku, int quantity) {
         var offer = catalog.findBySku(sku)
-            .orElseThrow(() -> new IllegalArgumentException("SKU không tồn tại"));
+            .orElseThrow(() -> new IllegalArgumentException("SKU does not exist"));
         var line = translator.toOrderLine(offer, quantity);
         var reservation = inventory.reserve(new ReserveStock(sku, quantity));
 
-        // ordering tự lưu đơn với line và reservation.reservationId().
-        // Quy tắc chốt giá, giao dịch, lỗi và sự kiện cần triển khai riêng.
+        // ordering saves the order itself with line and reservation.reservationId().
+        // Price locking, transactions, errors, and events must be implemented separately.
     }
 }
 ```
 
-Đây là **mã minh họa phân chia trách nhiệm**, không phải use case độc lập chạy ngay: còn thiếu aggregate, repository, kiểm tra giá, xử lý lỗi và các điều kiện transaction. Lợi ích kiến trúc là `ordering` **không** import `catalog.internal.Product`, `catalog.internal.ProductRepository` hoặc `inventory.internal.StockRepository`.
+This is **code illustrating responsibility separation**, not a runnable standalone use case: aggregates, repositories, price validation, error handling, and transaction conditions are omitted. The architectural gain is that `ordering` does **not** import `catalog.internal.Product`, `catalog.internal.ProductRepository`, or `inventory.internal.StockRepository`.
 
-**ACL không bắt buộc là lớp mang tên `AntiCorruptionLayer`.** Nó là trách nhiệm dịch thuật tại ranh giới: có thể là mapper nhỏ, facade hoặc adapter phức tạp tùy mức khác biệt giữa hai mô hình. Không tạo lớp chuyển đổi rỗng cho mọi DTO nếu hai bên đã thống nhất một hợp đồng đủ ổn định và không có khác biệt ngữ nghĩa cần bảo vệ.
+**An ACL does not have to be a class named `AntiCorruptionLayer`.** It is a translation responsibility at the boundary: a small mapper, facade, or complex adapter depending on how much two models diverge. Do not build empty wrapper classes for every DTO if both sides share a stable contract with no semantic differences to shield.
 
-## 7. Biểu diễn ranh giới trong Spring Modulith
+## 7. Expressing Boundaries in Spring Modulith
 
-Định nghĩa context map giúp ta biết **quan hệ nào hợp lý**; Spring Modulith giúp chuyển quyết định thành **chính sách phụ thuộc có thể chạy kiểm thử**.
+Defining a context map tells us **which relationships make sense**; Spring Modulith turns that decision into **an executable dependency policy**.
 
-### 7.1. Module đích công bố giao diện cần thiết
+### 7.1. Target Modules Expose Required Interfaces
 
-Ở module `catalog` và `inventory`, ta đã đánh dấu:
+On `catalog` and `inventory`, we annotated:
 
 ```java
 @org.springframework.modulith.NamedInterface("offers")
@@ -380,11 +380,11 @@ package com.example.commerce.catalog.offers;
 package com.example.commerce.inventory.reservations;
 ```
 
-Với application module loại `CLOSED` (mặc định), API ở **package gốc** là phần công khai mặc định; các package con như `offers` và `reservations` cần được công bố có chủ đích. Việc một class trong `internal` có modifier Java `public` không biến nó thành API hợp lệ của module đóng.
+For default `CLOSED` application modules, the **root-package** API is the default public slice; sub-packages like `offers` and `reservations` must be intentionally exposed. Having a `public` modifier on a class inside `internal` does not make it a valid closed-module API.
 
-### 7.2. Module nguồn giới hạn dependency
+### 7.2. Source Modules Constrain Dependencies
 
-Trong `ordering/package-info.java`:
+In `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -396,11 +396,11 @@ Trong `ordering/package-info.java`:
 package com.example.commerce.ordering;
 ```
 
-Định danh `"catalog::offers"` nghĩa là **application module `catalog` + named interface `offers`**, không phải tên package Java hoặc tên class. Nhờ vậy `ordering` có thể import `CatalogOffers`, nhưng không được truy cập `catalog.internal.ProductRepository` hoặc một named interface khác chưa được chấp thuận trong chính sách này.
+The identifier `"catalog::offers"` means **application module `catalog` + named interface `offers`**, not a Java package or class name. Thus `ordering` can import `CatalogOffers`, yet cannot access `catalog.internal.ProductRepository` or another unapproved named interface under this policy.
 
-### 7.3. Công bố sự kiện từ Ordering cho Billing
+### 7.3. Publishing Events from Ordering to Billing
 
-Trong `ordering/events/package-info.java`:
+In `ordering/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
@@ -416,7 +416,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Và trong `billing/package-info.java`:
+And in `billing/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -425,7 +425,7 @@ Và trong `billing/package-info.java`:
 package com.example.commerce.billing;
 ```
 
-Listener có thể nhận sự kiện bằng một kiểu công khai:
+The listener can receive the event using a public type:
 
 ```java
 // billing/internal/OrderPlacedListener.java
@@ -440,84 +440,84 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Billing quyết định cách khởi tạo/đối soát yêu cầu thanh toán.
-        // Bảo đảm idempotency theo orderId và chính sách thực tế.
+        // Billing decides how to initiate/reconcile the payment request.
+        // Ensure idempotency by orderId and real policy.
     }
 }
 ```
 
-Đây là **khung listener**, không chứa xử lý thanh toán thật và chưa kiểm thử retry hoặc idempotency. Cấu hình event publication, transaction và cơ chế retry cần được kiểm tra theo phiên bản/dependency Spring Modulith của ứng dụng.
+This is a **listener skeleton**, containing no real payment handling and no retry or idempotency tests yet. Event publication, transaction, and retry configurations must be verified against your application's Spring Modulith version/dependencies.
 
-**Chiều phụ thuộc mã nguồn:** `billing → ordering::events`, vì listener import `OrderPlaced`. **Chiều thông báo lúc chạy:** sự kiện được phát tại `ordering` và chuyển tới listener của `billing`. Hai hướng cần được phân biệt để tránh vô tình tạo `ordering → billing → ordering`.
+**Source-code dependency direction:** `billing → ordering::events`, because the listener imports `OrderPlaced`. **Runtime notification direction:** the event is published in `ordering` and delivered to `billing`'s listener. Keep these two directions distinct to avoid accidentally creating `ordering → billing → ordering`.
 
-### 7.4. Không lạm dụng OPEN module để che context bị trộn
+### 7.4. Do Not Abuse `OPEN` Modules to Mask Mixed Contexts
 
-Chuyển `catalog` thành `OPEN` giúp nới quy tắc đóng gói ở cấp application module, nhưng **không giải quyết** việc `ordering` phải hiểu cách `ProductEntity` hoạt động hoặc việc nhiều context cùng sửa một bảng. Trong hệ thống cũ, `OPEN` có thể được dùng **tạm thời** theo kế hoạch migration; nó không thay cho context map, Published Language hay ACL.
+Switching `catalog` to `OPEN` relaxes encapsulation checks at the application-module level, yet **does not solve** `ordering` needing to understand `ProductEntity` or multiple contexts writing to the same table. In legacy systems, `OPEN` can be used **temporarily** under a migration plan; it does not replace a context map, Published Language, or ACL.
 
-## 8. Ma trận bề mặt giao tiếp giữa các context
+## 8. Interface Surface Matrix Between Contexts
 
-Một cách làm thực dụng là ghi lại **mô hình xuất bản**, **mô hình bên tiêu thụ** và **cách chuyển đổi**:
+A pragmatic practice is documenting **published model**, **consumer model**, and **who translates**:
 
-| Context cung cấp | Contract công khai | Context dùng | Mô hình của consumer | Ai dịch? |
+| Provider context | Public contract | Consumer context | Consumer model | Who translates? |
 | --- | --- | --- | --- | --- |
-| Catalog | `ProductOffer` qua `catalog::offers` | Ordering | `OrderLine` và giá đã chốt | Adapter/translator của Ordering |
-| Inventory | `ReservationReceipt` qua `inventory::reservations` | Ordering | Liên kết reservation với đơn | Ordering diễn giải receipt, không tự sửa tồn |
-| Ordering | `OrderPlaced` qua `ordering::events` | Billing | Yêu cầu thanh toán/đối soát | Listener/service của Billing |
-| Ordering | `OrderPlaced` hoặc sự kiện phù hợp | Shipping | Yêu cầu chuẩn bị giao | Shipping quyết định workflow riêng |
+| Catalog | `ProductOffer` via `catalog::offers` | Ordering | `OrderLine` and locked price | Ordering's adapter/translator |
+| Inventory | `ReservationReceipt` via `inventory::reservations` | Ordering | Reservation link on order | Ordering interprets receipt without editing stock |
+| Ordering | `OrderPlaced` via `ordering::events` | Billing | Payment/reconciliation request | Billing's listener/service |
+| Ordering | `OrderPlaced` or suitable event | Shipping | Shipment preparation request | Shipping decides its own workflow |
 
-Không nên để `billing` nhận `OrderEntity` rồi đọc mọi trường private; cũng không nên để `ordering` tự ghi bảng `stock` để “giảm bước gọi API”. Một contract nhỏ được bảo vệ tốt thường rẻ hơn phụ thuộc xuyên context vào schema nội bộ.
+Never pass `OrderEntity` to `billing` to read private fields; never let `ordering` write to the `stock` table directly to "save an API call". A small, well-guarded contract is usually far cheaper than cross-context coupling to internal schemas.
 
-### 8.1. Bảng phân loại phụ thuộc
+### 8.1. Dependency Classification Table
 
-| Phụ thuộc | Chấp nhận trong thiết kế mẫu? | Lý do |
+| Dependency | Accepted in sample design? | Reason |
 | --- | --- | --- |
-| `ordering → catalog::offers` | **Có** | Hợp đồng tra cứu đã công bố, đúng nhu cầu đặt đơn |
-| `ordering → inventory::reservations` | **Có** | Inventory sở hữu luật giữ hàng |
-| `billing → ordering::events` | **Có** | Nhận sự kiện đã công bố |
-| `ordering → catalog.internal.ProductRepository` | **Không** | Xâm nhập mô hình/persistence của context khác |
-| `ordering → inventory.internal.StockEntity` | **Không** | Trộn quyền cập nhật và invariant |
-| `ordering → billing.internal.PaymentService` | **Không trong đồ thị mẫu** | Truy cập nội bộ, có nguy cơ chu trình với `billing → ordering` |
-| `billing` chạy SQL đọc thẳng bảng `ordering.orders` | **Không theo nguyên tắc sở hữu ở đây** | Phụ thuộc ẩn qua dữ liệu, không nhất thiết bị `verify()` bắt |
+| `ordering → catalog::offers` | **Yes** | Published lookup contract matching order placement need |
+| `ordering → inventory::reservations` | **Yes** | Inventory owns stock reservation rules |
+| `billing → ordering::events` | **Yes** | Consumes published event |
+| `ordering → catalog.internal.ProductRepository` | **No** | Intrudes on another context's model/persistence |
+| `ordering → inventory.internal.StockEntity` | **No** | Mixes update authority and invariants |
+| `ordering → billing.internal.PaymentService` | **No in sample graph** | Internal access; risks cycle with `billing → ordering` |
+| `billing` runs SQL directly reading `ordering.orders` | **No under ownership rules here** | Hidden data dependency not necessarily caught by `verify()` |
 
-Một hệ thống khác có thể cần `ordering` gọi đồng bộ API công khai của `billing` để xác nhận trước khi đặt đơn. Khi đó phải **thiết kế lại các cạnh** để không có vòng và xác định hợp đồng/thời điểm cam kết; không cấm máy móc chỉ vì bảng mẫu này không có cạnh đó.
+Another system might require `ordering` to call a public `billing` API synchronously to authorize before placing an order. In that case, **redesign the edges** to prevent cycles and define contracts and commitment points; never reject it mechanically just because this sample table lacks that edge.
 
-## 9. Dữ liệu, transaction và nhất quán xuyên bounded context
+## 9. Data, Transactions, and Consistency Across Bounded Contexts
 
-**Tách mô hình không tự động tách database.** Một modular monolith có thể dùng chung một datasource vật lý, nhưng phải có **quyền sở hữu logic** đối với dữ liệu.
+**Separating models does not automatically separate databases.** A modular monolith can share one physical datasource while still maintaining **logical ownership** over data.
 
-### 9.1. Quyền sở hữu và bản chụp
+### 9.1. Ownership and Snapshots
 
-`catalog` sở hữu giá niêm yết hiện tại. `ordering` sở hữu giá đã chốt trên dòng đơn. Nếu catalog đổi giá sau khi đơn được xác nhận, ordering có thể tiếp tục giữ bản chụp để bảo đảm lịch sử. Việc hai context cùng lưu một giá trị ở những thời điểm khác nhau không nhất thiết là duplication sai; đó có thể là hai **nghĩa nghiệp vụ** khác nhau.
+`catalog` owns current list prices. `ordering` owns locked prices on order lines. If catalog changes a price after an order is confirmed, ordering retains its snapshot to preserve historical truth. Two contexts storing a price at different points in time is not automatically bad duplication; it can represent two distinct **business meanings**.
 
-Ngược lại, hai module cùng trực tiếp `UPDATE stock` hoặc cùng sửa cột trạng thái đơn có thể phá invariant. Cần một chủ sở hữu cho thao tác ghi hoặc một quy trình đồng bộ/điều phối có cam kết rõ.
+Conversely, two modules directly running `UPDATE stock` or mutating the same order-status column can break invariants. Assign one owner for writes, or design a clear synchronization/orchestration flow.
 
-### 9.2. Đồng bộ hay bất đồng bộ?
+### 9.2. Synchronous or Asynchronous?
 
-| Nhu cầu | Lựa chọn thường gặp | Điều phải kiểm chứng |
+| Need | Common choice | What must be verified |
 | --- | --- | --- |
-| Đặt đơn chỉ hợp lệ khi tồn kho đã được giữ | Lệnh đồng bộ `InventoryReservations.reserve(...)` | Lỗi hết hàng, race condition, rollback/bù trừ |
-| Thanh toán bắt đầu sau khi đơn đã xác nhận | Sự kiện `OrderPlaced` | Event payload, xử lý lại, thứ tự, retry |
-| Billing cần thông tin đơn để đối soát | Query API hoặc read model có chủ sở hữu | Độ mới dữ liệu, quyền truy cập, tương thích hợp đồng |
-| Giao hàng cần cập nhật tiến độ riêng | Event/lệnh nghiệp vụ của shipping | Thời điểm cam kết, trạng thái trung gian, idempotency |
+| Placing an order is valid only once stock is reserved | Synchronous command `InventoryReservations.reserve(...)` | Out-of-stock errors, race conditions, rollback/compensation |
+| Payment starts after an order is confirmed | Event `OrderPlaced` | Event payload, reprocessing, ordering, retries |
+| Billing needs order details for reconciliation | Query API or owned read model | Data freshness, access rights, contract compatibility |
+| Shipping tracks its own fulfillment progress | Shipping's business events/commands | Commitment point, intermediate states, idempotency |
 
-`@Transactional` với cùng datasource có thể hỗ trợ một số thao tác xuyên module trong cùng transaction nếu mọi thành phần thực sự tham gia transaction đó. **Không suy rộng** điều này cho HTTP, broker hoặc nhiều datasource độc lập. Nếu cần nhất quán cuối cùng, phải thiết kế trạng thái trung gian, retry, bù trừ và cách quan sát lỗi.
+`@Transactional` against a shared datasource can coordinate some cross-module operations within one transaction if every component genuinely participates in it. **Do not generalize** this to HTTP calls, brokers, or independent datasources. Where eventual consistency is needed, design intermediate states, retries, compensation, and failure observability.
 
-### 9.3. Sự kiện là hợp đồng nghiệp vụ, không phải entity serialization
+### 9.3. Events Are Business Contracts, Not Entity Serialization
 
-Tránh kiểu sự kiện:
+Avoid event types like:
 
 ```java
-// Phản mẫu: sự kiện làm rò rỉ JPA entity và toàn bộ mô hình nội bộ.
+// Anti-pattern: event leaks JPA entity and entire internal model.
 public record OrderPlaced(OrderEntity order) {}
 ```
 
-Thay bằng dữ kiện công khai đủ để consumer phản ứng. Nếu billing cần tổng tiền đã chốt, hãy thêm một hợp đồng phù hợp với ngữ nghĩa thanh toán, có quy định version/schema và quyền sở hữu; không chuyển toàn bộ entity để “cho tiện”.
+Replace them with public facts sufficient for consumers to react. If billing needs the locked total amount, add a contract fitting billing semantics with clear versioning/schema and ownership; never pass the whole entity "for convenience".
 
-Sự kiện có thể được xử lý lặp hoặc thất bại tùy cấu hình publication và listener. `@NamedInterface` chỉ công bố **kiểu được phép tham chiếu**; nó không tự bảo đảm *exactly once* hoặc sửa lỗi xử lý bất đồng bộ.
+Events can be reprocessed or fail depending on publication and listener configuration. `@NamedInterface` only publishes **referenceable types**; it does not guarantee *exactly-once* delivery or fix async handling errors.
 
-## 10. Kiểm chứng ranh giới mã nguồn với `ApplicationModules`
+## 10. Verifying Source-Code Boundaries with `ApplicationModules`
 
-Để biến chính sách package/đồ thị module thành một quality gate có thể chạy lại, tạo JUnit 5:
+To turn package/module-graph policies into a repeatable quality gate, add a JUnit 5 test:
 
 ```java
 // src/test/java/com/example/commerce/ModularityTests.java
@@ -535,15 +535,15 @@ class ModularityTests {
 }
 ```
 
-Trong mô hình closed application module thông dụng, `verify()` phát hiện những vi phạm kiến trúc như:
+In the standard closed application module model, `verify()` detects architectural violations such as:
 
-1. **Phụ thuộc vòng** giữa application module.
-2. **Truy cập nội bộ** của module khác thay vì bề mặt API được công bố.
-3. **Phụ thuộc vượt `allowedDependencies`** khi module nguồn đã khai báo giới hạn.
+1. **Cyclic dependencies** between application modules.
+2. **Access to internals** of another module instead of published API surfaces.
+3. **Dependencies exceeding `allowedDependencies`** when the source module declares limits.
 
-### 10.1. Thử tạo một phụ thuộc sai
+### 10.1. Trying an Invalid Dependency
 
-Ví dụ đoạn dưới ở `ordering`:
+For example, in `ordering`:
 
 ```java
 package com.example.commerce.ordering.internal;
@@ -559,26 +559,26 @@ class WrongOrderingDependency {
 }
 ```
 
-Nếu `ProductRepository` có modifier Java cho phép import, code có thể **biên dịch** nhưng vẫn **sai ranh giới** vì `ordering` đã đi vào nội bộ `catalog`. Việc tạo field/constructor thật giúp hình thành một quan hệ kiểu đáng tin cậy cho công cụ kiểm tra; chỉ thêm import không sử dụng có thể không tạo phụ thuộc trong bytecode.
+If `ProductRepository` has Java modifiers permitting import, the code may **compile** yet still **violate boundaries** because `ordering` reached into `catalog`'s internals. Creating an actual field/constructor establishes a reliable type dependency for the checker; an unused import alone may produce no bytecode dependency.
 
-Cách sửa là cho `ordering` phụ thuộc `CatalogOffers` và để catalog tự truy cập repository. **Không** mở `catalog.internal` thành API hoặc chuyển module thành `OPEN` chỉ để lỗi biến mất.
+Fix it by having `ordering` depend on `CatalogOffers` and letting catalog access its repository itself. **Never** open `catalog.internal` into an API or mark the module `OPEN` merely to make the error disappear.
 
-### 10.2. `verify()` xanh có đủ để công nhận bounded context đúng?
+### 10.2. Is a Green `verify()` Enough to Confirm Bounded Contexts Are Right?
 
-**Không.** Công cụ không tự nhận biết rằng “giá niêm yết” và “giá đã chốt” phải là hai mô hình khác nhau, hoặc một `OrderEntity` bị dùng với nghĩa mâu thuẫn ở hai context. Nó cũng không tự phát hiện mọi SQL string đọc/ghi bảng thuộc context khác, hành vi gọi HTTP, lộ dữ liệu qua JSON hay lỗi xử lý transaction.
+**No.** The tool does not automatically know that "list price" and "locked price" must be distinct models, or that an `OrderEntity` is used with conflicting meanings across two contexts. It also does not catch every raw SQL string reading/writing another context's tables, HTTP calls, JSON data leaks, or transaction handling bugs.
 
-Cần **hai lớp đánh giá**:
+**Two evaluation layers** are needed:
 
-- **Đánh giá ngữ nghĩa:** chuyên gia nghiệp vụ và nhóm kỹ thuật thống nhất tên, trách nhiệm, invariant, context map và lời hứa hợp đồng.
-- **Đánh giá thực thi:** Spring Modulith kiểm chứng phụ thuộc, test module và test tích hợp xác minh hành vi thực tế.
+- **Semantic evaluation:** domain experts and engineering agree on names, ownership, invariants, context map, and contract promises.
+- **Execution evaluation:** Spring Modulith verifies dependencies, while module and integration tests verify runtime behavior.
 
-Việc dùng `verify()` để chặn `ordering → catalog.internal` là đúng; dùng nó như bằng chứng toàn bộ thiết kế DDD tự động chính xác là quá mức.
+Using `verify()` to block `ordering → catalog.internal` is right; treating it as proof that the entire DDD design is automatically sound goes too far.
 
-## 11. Kiểm thử ứng dụng theo ranh giới bounded context
+## 11. Testing the Application Along Bounded Context Boundaries
 
-### 11.1. `@ApplicationModuleTest` tại context sở hữu
+### 11.1. `@ApplicationModuleTest` in the Owning Context
 
-Ví dụ kiểm thử contract của catalog trong phạm vi module:
+Example testing catalog's contract within module scope:
 
 ```java
 // src/test/java/com/example/commerce/catalog/CatalogModuleTests.java
@@ -598,15 +598,15 @@ class CatalogModuleTests {
 
     @Test
     void unknownSkuProducesNoOffer() {
-        // Fixture phải bảo đảm SKU-NOT-FOUND không có trong dữ liệu test.
+        // Fixture must ensure SKU-NOT-FOUND is absent from test data.
         assertThat(catalog.findBySku("SKU-NOT-FOUND")).isEmpty();
     }
 }
 ```
 
-Đây là **ví dụ cấu trúc có assertion**, cần triển khai adapter và repository, cấu hình datasource và fixture trước khi chạy. Test quan trọng tiếp theo là sản phẩm tồn tại nhưng `sellable=false`, dữ liệu giá/tiền tệ đúng và thay đổi mapping persistence không đổi contract đã cam kết.
+This is a **structural example with an assertion**; adapters, repositories, datasource, and fixtures must be implemented and configured before running. Follow-up critical tests include an existing product with `sellable=false`, accurate price/currency data, and confirming persistence-mapping edits do not alter the committed contract.
 
-### 11.2. Kiểm thử Ordering với các dependency trực tiếp
+### 11.2. Testing Ordering with Direct Dependencies
 
 ```java
 // src/test/java/com/example/commerce/ordering/OrderingModuleTests.java
@@ -621,145 +621,145 @@ class OrderingModuleTests {
 
     @Test
     void orderingUsesPublishedCatalogAndInventoryContracts() {
-        // Arrange: fixture sản phẩm, tồn kho và dữ liệu đặt hàng.
-        // Act: gọi OrderingOperations qua API được công bố.
-        // Assert: đơn lưu đúng ảnh chụp, giữ hàng đúng và lỗi được xử lý.
+        // Arrange: product, stock, and order fixtures.
+        // Act: invoke OrderingOperations via published API.
+        // Assert: order saves snapshot accurately, stock is reserved, and errors are handled.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` có thể khởi động module đang kiểm thử cùng những module mà nó phụ thuộc trực tiếp; `STANDALONE` phù hợp khi muốn kiểm tra riêng với test double, còn `ALL_DEPENDENCIES` phục vụ các bài tích hợp cần phụ thuộc bắc cầu. Test có thân chỉ gồm comment ở trên là **khung cấu hình**, không được coi là kiểm thử hành vi đã hoàn tất.
+`DIRECT_DEPENDENCIES` can start the module under test together with its direct dependency modules; `STANDALONE` fits isolated testing with test doubles, while `ALL_DEPENDENCIES` supports integration tests needing transitive dependencies. A test body containing only comments above is a **configuration skeleton**, not a completed behavioral test.
 
-Một thiết kế bounded context tốt thường cho phép kiểm thử một năng lực mà không phải nạp mọi chi tiết persistence/domain của các context khác, trừ khi bài test **cố ý** kiểm tra hợp đồng tích hợp giữa chúng.
+A well-designed bounded context usually lets you test a capability without loading every persistence/domain detail of other contexts, unless the test **intentionally** tests integration contracts between them.
 
-### 11.3. Kiểm thử Anti-Corruption Layer
+### 11.3. Testing the Anti-Corruption Layer
 
-Vì ordering dịch `ProductOffer` thành `OrderLineDraft`, hãy kiểm thử ý nghĩa:
+Because ordering translates `ProductOffer` into `OrderLineDraft`, test the semantics:
 
-- SKU và tên hiển thị được sao chép đúng thời điểm đặt.
-- Giá, tiền tệ và quy tắc chốt giá được xử lý đúng, không tự động thay khi catalog sửa về sau.
-- Sản phẩm không được bán không được chuyển thành dòng đơn hợp lệ.
-- Một trường mới của DTO catalog không làm ordering vô tình phụ thuộc vào chi tiết không cần thiết.
+- SKU and display name are copied accurately at order time.
+- Price, currency, and price-locking rules apply properly without mutating retroactively when catalog changes later.
+- Unsellable products are never turned into valid order lines.
+- A new field on catalog's DTO does not cause ordering to accidentally depend on unneeded details.
 
-Khi catalog thay ORM, các test này giúp xác nhận ranh giới ngữ nghĩa ổn định. Khi catalog **đổi ý nghĩa** của `sellable` hoặc `listPrice`, đó là thay đổi hợp đồng cần phối hợp review và kiểm thử consumer, không chỉ refactor adapter.
+When catalog changes ORMs, these tests confirm the semantic boundary remains stable. When catalog **changes the meaning** of `sellable` or `listPrice`, that is a contract change requiring coordinated review and consumer tests, not merely an adapter refactor.
 
-### 11.4. Kiểm thử database và sự kiện
+### 11.4. Database and Event Testing
 
-| Hợp đồng/invariant | Nơi sở hữu | Kiểm thử cần có |
+| Contract / invariant | Owner | Required tests |
 | --- | --- | --- |
-| Không giữ vượt tồn | Inventory | Hai request giữ cùng lượng hàng cuối, transaction/locking đúng |
-| Giá đơn không bị thay theo catalog mới | Ordering | Lưu đơn, đổi giá catalog, đọc lại đơn giữ ảnh chụp |
-| Sự kiện `OrderPlaced` phản ánh đơn đã chấp nhận | Ordering | Payload đúng và không tạo event xác nhận khi use case rollback |
-| Không thu tiền hai lần khi nhận lại event | Billing | Xử lý cùng `orderId`/event ID lặp, chỉ một tác dụng phụ |
-| Schema/DTO giữa context tương thích | Provider + consumer | Contract test và integration test các kịch bản lỗi |
+| Never reserve over available stock | Inventory | Two requests reserving the last stock concurrently; proper locking/transactions |
+| Order price does not change with new catalog price | Ordering | Save order, update catalog price, reload order verifying snapshot holds |
+| `OrderPlaced` event reflects an accepted order | Ordering | Valid payload, and no confirmation event emitted when use case rolls back |
+| Never charge twice on duplicate event | Billing | Process same `orderId`/event ID repeatedly; only one side effect |
+| Cross-context schema/DTO compatibility | Provider + consumer | Contract and integration tests including failure scenarios |
 
-Nếu các context dùng cùng datasource, việc test transaction phải kiểm tra **các thay đổi thật** và rollback thực tế. Nếu tích hợp qua broker hoặc hệ thống ngoài, cần kiểm tra retry, phát lại, mất kết nối và idempotency. **Không thể dùng `ApplicationModules.verify()` thay thế các bài kiểm thử này.**
+If contexts share a datasource, transaction tests must verify **real data changes** and real rollbacks. If integrating via brokers or external systems, test retries, replay, dropped connections, and idempotency. **`ApplicationModules.verify()` cannot replace these tests.**
 
-## 12. Lộ trình từ mô hình dùng chung sang bounded context rõ ràng
+## 12. Roadmap from Shared Models to Clear Bounded Contexts
 
-Nhiều hệ thống cũ có `com.example.common.ProductEntity`, `OrderEntity` và các `GlobalService` được mọi module sử dụng. Chuyển đổi nên từng bước để giảm rủi ro hồi quy.
+Many legacy systems have `com.example.common.ProductEntity`, `OrderEntity`, and `GlobalService` used everywhere. Migrate incrementally to reduce regression risk.
 
-### Bước 1 — Phát hiện xung đột ngữ nghĩa
+### Step 1 — Detect Semantic Conflicts
 
-Phỏng vấn người hiểu nghiệp vụ và xem các use case: “sản phẩm” có nghĩa khác giữa catalog, kho và đơn hàng không? “Đã xác nhận” là xác nhận điều gì? Ai chịu trách nhiệm sửa luật và xử lý khi invariant bị phá?
+Interview domain experts and inspect use cases: does "product" mean different things across catalog, inventory, and ordering? What does "confirmed" confirm? Who is accountable for updating rules and handling broken invariants?
 
-Viết bảng **thuật ngữ → ý nghĩa trong context → dữ liệu sở hữu → quyết định được phép đưa ra**.
+Write a table: **term → meaning in context → owned data → permitted decisions**.
 
-### Bước 2 — Vẽ context map dựa trên hợp đồng có thật
+### Step 2 — Draw a Context Map Based on Real Contracts
 
-Ghi rõ provider, consumer, mẫu quan hệ (ví dụ Customer–Supplier hay ACL), kênh giao tiếp, điều kiện thay đổi hợp đồng và trách nhiệm xử lý lỗi. Một event có tên `OrderPlaced` cần có nghĩa nghiệp vụ rõ, không phải chỉ là thông báo “entity vừa được save”.
+Document providers, consumers, relationship patterns (e.g., Customer–Supplier or ACL), channels, contract-change conditions, and error-handling duties. An event named `OrderPlaced` must carry clear business meaning, not merely notify "entity was saved".
 
-### Bước 3 — Tách mô hình nội bộ
+### Step 3 — Separate Internal Models
 
-Để `catalog` sở hữu entity sản phẩm; `inventory` sở hữu stock/reservation; `ordering` sở hữu order/order line. Có thể tiếp tục dùng cùng database vật lý trong giai đoạn đầu, nhưng module khác **không tự đọc/ghi bảng nội bộ** nếu không có một chính sách được thiết kế rõ ràng.
+Let `catalog` own product entities; `inventory` own stock/reservations; `ordering` own orders/order lines. You can keep the same physical database initially, yet other modules **must not read/write internal tables directly** without an explicitly designed policy.
 
-### Bước 4 — Định nghĩa Published Language và ACL
+### Step 4 — Define Published Language and ACLs
 
-Tạo API/DTO có ý nghĩa đối với quan hệ, như `catalog::offers` và `inventory::reservations`. Consumer dịch từ hợp đồng sang mô hình nội bộ thay vì giữ trực tiếp entity của context khác. Đặc biệt chú ý hợp đồng lỗi, null/empty, đơn vị tiền, thời điểm chốt dữ liệu và hành vi gọi lặp.
+Create meaningful APIs/DTOs for relationships, such as `catalog::offers` and `inventory::reservations`. Consumers translate from contracts into internal models instead of holding entities from other contexts. Pay close attention to error contracts, null/empty semantics, currencies, data-locking points, and repeated calls.
 
-### Bước 5 — Thay caller theo từng lát cắt nghiệp vụ
+### Step 5 — Migrate Callers Vertical Slice by Vertical Slice
 
-Chuyển dần caller khỏi các class `common` hoặc `internal` đang bị dùng xuyên context. Với mỗi nhánh, viết test hành vi trước/sau và kiểm tra database/transaction liên quan. Nếu còn nợ kiến trúc trong ứng dụng brownfield, ghi rõ các import cần xóa và tiêu chí đưa module về `CLOSED`.
+Gradually move callers off cross-context `common` or `internal` classes. For each slice, write before/after behavioral tests and check related database/transaction behavior. If architectural debt remains in a brownfield app, list imports slated for removal and exit criteria to return modules to `CLOSED`.
 
-### Bước 6 — Chốt giới hạn phụ thuộc và đưa vào CI
+### Step 6 — Lock Dependency Constraints and Enforce in CI
 
-Thêm `@NamedInterface`, `allowedDependencies`, bài `ApplicationModules.verify()` và các bài kiểm thử module/integration. Không xem chỉ đổi package là xong nếu nhiều context vẫn cùng ghi bảng hoặc còn một mô hình `GlobalOrderStatus` không ai sở hữu.
+Add `@NamedInterface`, `allowedDependencies`, `ApplicationModules.verify()`, and module/integration tests. Do not consider merely moving packages done if multiple contexts still write to the same table or an unowned `GlobalOrderStatus` model remains.
 
-## 13. Quality gate để giữ context map và code không lệch nhau
+## 13. Quality Gates to Keep Context Maps and Code Aligned
 
-| Tầng bảo vệ | Chứng minh điều gì? | Ví dụ hồi quy cần chặn |
+| Protection layer | What does it prove? | Example regression to block |
 | --- | --- | --- |
-| **Review context map** | Ý nghĩa, chủ sở hữu, quan hệ provider/consumer được mô tả rõ | Đưa luật hoàn tiền sang Ordering dù Billing mới là chủ sở hữu |
-| **`ApplicationModules.verify()`** | Không vòng, không import nội bộ, không vượt phụ thuộc đã khai báo | Ordering import `catalog.internal.ProductRepository` |
-| **Review API/ACL** | Không làm rò rỉ mô hình nội bộ và ngữ nghĩa mâu thuẫn | DTO công khai trả JPA entity hoặc trạng thái không rõ |
-| **`@ApplicationModuleTest`** | Hành vi của module qua hợp đồng được công bố | `CatalogOffers` trả sai trạng thái bán |
-| **Database/concurrency tests** | Transaction và invariant ở đúng chủ sở hữu | Hai đơn giữ vượt tồn cuối cùng |
-| **Event/integration tests** | Payload, transaction, retry và consumer idempotency đúng | Event lặp gây thanh toán trùng |
-| **CI** | Các lớp kiểm tra bắt buộc được chạy trước khi merge | Pull request đưa lại phụ thuộc sai nhưng vẫn qua pipeline |
+| **Context map review** | Meanings, owners, and provider/consumer ties are clearly documented | Placing refund rules in Ordering when Billing is the owner |
+| **`ApplicationModules.verify()`** | No cycles, no internal imports, no exceeding declared dependencies | Ordering imports `catalog.internal.ProductRepository` |
+| **API / ACL review** | No leaked internal models or conflicting semantics | Public DTO returns JPA entity or ambiguous status |
+| **`@ApplicationModuleTest`** | Module behavior through published contracts | `CatalogOffers` returns wrong sellable status |
+| **Database / concurrency tests** | Transactions and invariants hold at the right owner | Two orders reserve past the final unit of stock |
+| **Event / integration tests** | Payloads, transactions, retries, and consumer idempotency hold | Duplicate event charges twice |
+| **CI** | Mandatory checks execute before merge | Pull request reintroduces invalid dependency yet passes pipeline |
 
-Ví dụ dự án Maven có thể chạy `./mvnw -B test` để thực thi JUnit, bao gồm `ModularityTests`, nếu test đã cấu hình đúng; Gradle dùng tác vụ test tương ứng. Những bài cần database/broker thật có thể nằm trong stage riêng. Quan trọng là **bài kiểm thử ranh giới phải được thực thi thực sự và có khả năng làm pipeline thất bại**.
+For instance, a Maven project can run `./mvnw -B test` to execute JUnit, including `ModularityTests`, when properly configured; Gradle projects use the matching test task. Suites needing real databases/brokers can sit in separate stages. What matters is that **boundary tests actually run and can fail the pipeline**.
 
-### 13.1. Mỗi lần đổi API xuyên context nên review gì?
+### 13.1. What Should Be Reviewed on Every Cross-Context API Change?
 
-1. Kiểu mới có thuộc **ngôn ngữ được công bố** hay đang kéo model nội bộ ra ngoài?
-2. Bên nào sở hữu ngữ nghĩa và có quyền đổi field/enum?
-3. Những consumer nào đang phụ thuộc vào contract, kể cả qua JSON/event schema?
-4. Việc đổi dữ liệu có làm thay đổi ý nghĩa lịch sử hay thời điểm chốt nghiệp vụ?
-5. Có cần phiên bản hóa, giai đoạn tương thích, migration hoặc consumer contract test không?
-6. Cạnh phụ thuộc mới có được phép bởi `allowedDependencies` và có gây chu trình không?
+1. Does the new type belong to the **published language** or drag an internal model outward?
+2. Which party owns the semantics and has authority to alter fields/enums?
+3. Which consumers depend on the contract, including via JSON/event schemas?
+4. Does changing the data alter historical meaning or business lock-in timing?
+5. Are versioning, a compatibility phase, migrations, or consumer contract tests required?
+6. Is the new dependency edge permitted by `allowedDependencies`, and does it introduce a cycle?
 
-Context map nên được xem là **tài liệu sống**: khi thay quan hệ thật giữa các context, cập nhật cách hiểu và hợp đồng tương ứng; không chỉ sửa annotation.
+Treat the context map as a **living document**: when real relationships between contexts change, update shared understanding and contracts accordingly—do not merely tweak annotations.
 
-## 14. Phản mẫu thường gặp
+## 14. Common Anti-Patterns
 
-| Phản mẫu | Vấn đề | Hướng điều chỉnh |
+| Anti-pattern | Problem | Correction |
 | --- | --- | --- |
-| **Một domain model toàn cục** cho sản phẩm, đơn, thanh toán | Từ vựng khác ngữ cảnh bị ép chung | Giữ model nội bộ theo BC, trao đổi DTO/event có chủ ý |
-| **Một bảng dữ liệu được nhiều module tự ghi** | Invariant không còn chủ sở hữu | Chọn chủ sở hữu logic, dùng API hoặc workflow nhất quán |
-| **Mỗi bảng là một BC** | Bỏ qua luật và vòng đời nghiệp vụ | Chia theo mô hình/decision, không theo schema |
-| **Mỗi package là một BC** | Nhầm cấu trúc Java với ranh giới ngữ nghĩa | Phân tích Ubiquitous Language, trách nhiệm và context map |
-| **Mỗi BC bắt buộc là microservice** | Tăng chi phí phân tán không cần thiết | Dùng modular monolith nếu cùng tiến trình phù hợp |
-| **Đưa mọi DTO vào `shared`** | Không ai rõ quyền sở hữu contract, lan truyền thay đổi | Để hợp đồng ở provider hoặc thiết kế Shared Kernel rất nhỏ có quản trị |
-| **Dùng entity làm event payload** | Lộ persistence/lazy loading và quá nhiều trường | Event bất biến mang sự thật nghiệp vụ công khai |
-| **Đổi `OPEN` khi `verify()` báo lỗi** | Hợp thức hóa phụ thuộc nội bộ thay vì sửa mô hình | Thiết kế named interface/ACL, migration có tiêu chí |
-| **Tất cả giao tiếp phải là event** | Quyết định cần kết quả ngay bị trì hoãn mơ hồ | Gọi đồng bộ khi kết quả là điều kiện; event cho phản ứng thích hợp |
-| **Chỉ cần `verify()` xanh là DDD đúng** | Công cụ không hiểu ý nghĩa nghiệp vụ | Review ngữ nghĩa, API contract và kiểm thử hành vi |
+| **One global domain model** for products, orders, payments | Context-specific vocabulary is forced into one shape | Keep internal models per BC; exchange intentional DTOs/events |
+| **One table written directly by many modules** | Invariants lose a single owner | Pick logical owner; use APIs or consistent workflows |
+| **One table equals one BC** | Ignores business rules and lifecycles | Split by model/decisions, not database schema |
+| **One package equals one BC** | Confuses Java structure with semantic boundaries | Analyze Ubiquitous Language, responsibilities, and context maps |
+| **Every BC must be a microservice** | Adds unnecessary distributed overhead | Use a modular monolith when single-process deployment fits |
+| **Putting every DTO in `shared`** | Unclear contract ownership; cascading changes | Keep contracts with providers or use a tiny governed Shared Kernel |
+| **Using entities as event payloads** | Leaks persistence/lazy loading and excess fields | Immutable events carrying public business facts |
+| **Switching to `OPEN` when `verify()` fails** | Legalizes internal coupling instead of fixing models | Design named interfaces/ACLs; migrate with clear criteria |
+| **Forcing all communication to events** | Decisions needing immediate outcomes are awkwardly delayed | Synchronous calls when outcome is a precondition; events for reactions |
+| **Assuming green `verify()` equals sound DDD** | Tool does not understand business meaning | Review semantics, API contracts, and run behavioral tests |
 
-## 15. Bài thực hành: context map cho hệ thống đặt vé
+## 15. Practice Exercise: Context Map for a Ticket-Booking System
 
-Ứng dụng bán vé có các thuật ngữ:
+A ticketing application uses these terms:
 
-- **Booking:** đặt vé, hủy vé, trạng thái yêu cầu.
-- **Seating:** ghế có thể chọn và phiếu giữ ghế, với quy tắc không giữ cùng ghế cho hai người.
-- **Pricing:** giá vé theo suất diễn và chính sách giảm giá.
-- **Payment:** thu tiền và hoàn tiền, xử lý lại khi cổng thanh toán timeout.
-- **Notification:** gửi thông báo xác nhận hoặc hủy.
+- **Booking:** reserve tickets, cancel tickets, request status.
+- **Seating:** selectable seats and seat holds, with a rule against holding the same seat for two buyers.
+- **Pricing:** ticket prices by showtime and discount policies.
+- **Payment:** payment capture and refunds, retrying when the payment gateway times out.
+- **Notification:** send confirmation or cancellation notices.
 
-Nhóm đang dùng một `TicketEntity` lớn chứa trạng thái đặt vé, giá, số ghế, thanh toán và cờ gửi email. `BookingService` trực tiếp gọi `SeatRepository`, `PaymentRepository` và `EmailSender`.
+The team currently uses one giant `TicketEntity` storing booking status, price, seat number, payment state, and email-sent flags. `BookingService` directly calls `SeatRepository`, `PaymentRepository`, and `EmailSender`.
 
-### 15.1. Yêu cầu
+### 15.1. Requirements
 
-1. Đề xuất các bounded context và xác định trách nhiệm/luật quan trọng của mỗi context.
-2. Chỉ ra **hai trường hợp cùng từ nhưng khác nghĩa**, ví dụ “vé đã xác nhận” ở Booking và “vé đã thanh toán” ở Payment.
-3. Vẽ context map với ít nhất ba hợp đồng trao đổi và phân biệt provider/downstream.
-4. Đề xuất cấu trúc Spring Modulith với các application module ở cấp gốc, API, named interface và package nội bộ.
-5. Khai báo `allowedDependencies` cho Booking, Payment và Notification sao cho không tạo vòng mã nguồn.
-6. Đề xuất một ACL giúp Booking sử dụng kết quả báo giá mà không import `PricingEntity`.
-7. Viết bài `ApplicationModules.verify()` và liệt kê các test quan trọng cho ghế, thanh toán, sự kiện và transaction.
+1. Propose bounded contexts and identify key responsibilities/rules for each context.
+2. Point out **two cases of the same term carrying different meanings**, e.g., "confirmed ticket" in Booking vs. "paid ticket" in Payment.
+3. Draw a context map with at least three exchange contracts and distinguish provider/downstream roles.
+4. Propose a Spring Modulith layout with root-level application modules, APIs, named interfaces, and internal packages.
+5. Declare `allowedDependencies` for Booking, Payment, and Notification without creating source-code cycles.
+6. Propose an ACL allowing Booking to use quote results without importing `PricingEntity`.
+7. Write an `ApplicationModules.verify()` test and list critical tests for seats, payments, events, and transactions.
 
-### 15.2. Một phương án đối chiếu
+### 15.2. One Reference Solution
 
-Có thể xác định các context `booking`, `seating`, `pricing`, `payment`, `notification`, với ranh giới như sau:
+You can define contexts `booking`, `seating`, `pricing`, `payment`, and `notification`, with boundaries as follows:
 
-| Context | Sở hữu | Hợp đồng công khai đề xuất |
+| Context | Owns | Proposed public contracts |
 | --- | --- | --- |
-| Booking | Vòng đời đặt/hủy, mã vé và dữ liệu vé đã chốt | `BookingOperations`, `booking::events` |
-| Seating | Sơ đồ ghế, khả dụng, phiếu giữ ghế | `seating::reservations` |
-| Pricing | Giá niêm yết, ưu đãi, báo giá theo ngữ cảnh | `pricing::quotes` |
-| Payment | Giao dịch thu/hoàn tiền, idempotency | Có thể tiêu thụ `booking::events` hoặc công bố API lệnh khi có use case |
-| Notification | Template, kênh và trạng thái gửi | Có thể chỉ tiêu thụ `booking::events` |
+| Booking | Booking/cancellation lifecycle, ticket IDs, locked ticket data | `BookingOperations`, `booking::events` |
+| Seating | Seat map, availability, seat holds | `seating::reservations` |
+| Pricing | List prices, promotions, contextual quotes | `pricing::quotes` |
+| Payment | Payment/refund transactions, idempotency | Can consume `booking::events` or expose a command API if use cases require |
+| Notification | Templates, channels, delivery status | Can simply consume `booking::events` |
 
-Các `package-info.java` minh họa:
+Illustrative `package-info.java` files:
 
 ```java
 // booking/package-info.java
@@ -788,11 +788,11 @@ package com.example.tickets.payment;
 package com.example.tickets.notification;
 ```
 
-Giả định `seating.reservations`, `pricing.quotes` và `booking.events` có `@NamedInterface` tương ứng. Trong hướng thiết kế này, Booking không import service nội bộ của Payment, tránh chu trình `booking → payment → booking`.
+Assume `seating.reservations`, `pricing.quotes`, and `booking.events` have matching `@NamedInterface` annotations. Under this design, Booking does not import Payment's internal services, avoiding a `booking → payment → booking` cycle.
 
-ACL của Booking dịch `TicketQuote` thuộc Pricing sang `BookedTicketPrice` nội bộ, giữ **giá chốt cùng tiền tệ và thời điểm xác nhận**. Khi Pricing đổi chiến dịch, Booking không tự tính lại giá vé đã bán. Seating sở hữu invariant không giữ một ghế cho hai yêu cầu; Payment chịu trách nhiệm chống ghi nhận cùng khoản thu hai lần.
+Booking's ACL translates Pricing's `TicketQuote` into an internal `BookedTicketPrice`, keeping **the locked price, currency, and confirmation timestamp**. When Pricing updates campaigns, Booking does not recalculate prices on sold tickets. Seating owns the invariant against holding one seat for two requests; Payment is accountable for preventing duplicate payment capture records.
 
-Kiểm thử kiến trúc:
+Architecture test:
 
 ```java
 package com.example.tickets;
@@ -809,31 +809,31 @@ class ModularityTests {
 }
 ```
 
-Kiểm thử bổ sung gồm `@ApplicationModuleTest` cho đặt vé/báo giá, test cạnh tranh hai yêu cầu cùng một ghế, test giá vé đã chốt không đổi theo bảng giá mới, test event xác nhận/hủy và listener Payment xử lý lặp an toàn. Khi hoàn tiền đi qua nhiều hệ thống, cần test trạng thái trung gian, retry và bù trừ theo quy trình thực tế.
+Supporting tests include `@ApplicationModuleTest` for booking/quoting, concurrency tests with two requests for the same seat, tests verifying locked ticket prices stay unchanged when price tables update, confirmation/cancellation event tests, and Payment listener tests for safe duplicate handling. When refunds span multiple systems, test intermediate states, retries, and compensation per real workflows.
 
-### 15.3. Câu hỏi phản biện
+### 15.3. Challenge Questions
 
-- Nếu `seating` và `booking` dùng chung bảng `tickets`, có chắc chúng là cùng bounded context không? **Không**; cần tìm quyền ghi và nghĩa của dữ liệu, sau đó chọn cách lưu/đồng bộ phù hợp.
-- Nếu Pricing công bố `PriceQuote`, Booking có bắt buộc lưu nguyên object đó mãi không? **Không**; Booking có thể dịch thành giá đã chốt do mình sở hữu.
-- Nếu `payment` nhận `BookingConfirmed`, mã nguồn của module nào phụ thuộc vào kiểu event của module nào? **Payment phụ thuộc Booking** khi listener import event.
-- Nếu `ApplicationModules.verify()` đạt, có thể khẳng định một ghế không bán hai lần không? **Không**; cần database/concurrency test.
-- Nếu cả Booking và Seating thường cùng thay đổi khi thêm tính năng “đổi ghế”, có cần gộp hai context không? **Chưa chắc**; đây có thể là use case xuyên context chính đáng. Xét tiếp invariant, trách nhiệm, hợp đồng và chi phí phối hợp.
+- If `seating` and `booking` share the `tickets` table, are they necessarily the same bounded context? **No**; identify write ownership and data meanings, then choose appropriate storage or synchronization.
+- If Pricing exposes `PriceQuote`, must Booking store that exact object forever? **No**; Booking can translate it into its own locked-price value.
+- If `payment` receives `BookingConfirmed`, which module's source code depends on which module's event type? **Payment depends on Booking** when the listener imports the event.
+- If `ApplicationModules.verify()` passes, can you conclude a seat can never be sold twice? **No**; database/concurrency tests are required.
+- If both Booking and Seating frequently change together when adding a "change seat" feature, must both contexts merge? **Not necessarily**; this may be a legitimate cross-context use case. Weigh invariants, ownership, contracts, and coordination costs.
 
-## 16. Checklist trước khi chốt quan hệ module và bounded context
+## 16. Checklist Before Locking Module and Bounded Context Relationships
 
-- [ ] Mỗi bounded context có mô tả ngôn ngữ, mô hình, trách nhiệm và invariant riêng.
-- [ ] Không đồng nhất máy móc subdomain, bounded context, application module và microservice.
-- [ ] Mỗi application module có vị trí rõ trong bản đồ context hoặc có lý do tách kỹ thuật cụ thể.
-- [ ] Các thuật ngữ trùng tên nhưng khác nghĩa không bị ép dùng một entity/enum toàn cục.
-- [ ] Có context map mô tả provider/consumer, hợp đồng và cách thay đổi chúng.
-- [ ] Dữ liệu và quyết định ghi có chủ sở hữu; không truy cập chéo repository một cách tùy tiện.
-- [ ] Có Published Language/DTO/event hoặc ACL khi mô hình của hai context khác nhau.
-- [ ] API công khai ở package gốc hoặc named interface có chủ đích; `internal` không bị xuất bản vô tình.
-- [ ] `allowedDependencies` thể hiện những cạnh mã nguồn hợp lệ, không tạo phụ thuộc vòng.
-- [ ] Đã phân biệt hướng sự kiện lúc chạy với hướng import kiểu sự kiện.
-- [ ] Có `ApplicationModules.verify()` trong quality gate CI.
-- [ ] Có `@ApplicationModuleTest` cho hành vi trong context và test hợp đồng phía consumer.
-- [ ] Database/concurrency test bảo vệ invariant; event/integration test bảo vệ payload, transaction, retry và idempotency.
-- [ ] Review định kỳ context map khi đổi ngữ nghĩa hoặc ranh giới trách nhiệm.
+- [ ] Each bounded context has its own documented language, model, responsibilities, and invariants.
+- [ ] Subdomain, bounded context, application module, and microservice are not mechanically equated.
+- [ ] Each application module has a clear place in the context map or a concrete technical rationale.
+- [ ] Homonymous terms with distinct meanings are not forced into one global entity or enum.
+- [ ] A context map documents providers/consumers, contracts, and how they evolve.
+- [ ] Data and write decisions have clear owners; no arbitrary cross-repository access exists.
+- [ ] Published Language/DTOs/events or ACLs exist when two contexts' models differ.
+- [ ] Public APIs reside intentionally in the root package or named interfaces; `internal` is never exposed accidentally.
+- [ ] `allowedDependencies` reflects valid source-code edges without forming dependency cycles.
+- [ ] Runtime event flow is distinguished from event-type import direction.
+- [ ] `ApplicationModules.verify()` is part of the CI quality gate.
+- [ ] `@ApplicationModuleTest` covers behavior inside contexts and consumer contract tests exist.
+- [ ] Database/concurrency tests protect invariants; event/integration tests protect payloads, transactions, retries, and idempotency.
+- [ ] Context maps are reviewed periodically when semantics or ownership boundaries shift.
 
-**Điểm cần nhớ:** **Bounded context xác định nơi một mô hình nghiệp vụ có ý nghĩa và ai sở hữu quyết định; application module xác định ranh giới mã nguồn có thể công bố và kiểm chứng.** Dùng context map để thiết kế quan hệ, dùng hợp đồng/ACL để dịch mô hình và dùng Spring Modulith để phát hiện phụ thuộc sai. Kết hợp kiểm thử kiến trúc với kiểm thử nghiệp vụ, dữ liệu và sự kiện mới bảo đảm các context có thể hợp tác mà không đánh mất trách nhiệm riêng.
+**Key takeaway:** **Bounded contexts define where a business model makes sense and who owns decisions; application modules define source-code boundaries that can be published and verified.** Use context maps to design relationships, use contracts/ACLs to translate models, and use Spring Modulith to catch invalid dependencies. Only by combining architectural verification with business, data, and event tests can contexts collaborate without losing their distinct responsibilities.

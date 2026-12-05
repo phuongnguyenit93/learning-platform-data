@@ -1,37 +1,37 @@
-# Vì sao deleteById không có cùng điều kiện phát sự kiện?
+# Why Does deleteById Not Share the Same Event-Publishing Conditions?
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Trong Spring Data Commons, sự kiện aggregate được lấy từ chính aggregate root thông qua phương thức đánh dấu `@DomainEvents`. Hạ tầng repository có hỗ trợ cơ chế này cần một aggregate instance để gọi phương thức đó.
+In Spring Data Commons, aggregate events are retrieved from the aggregate root itself via a method annotated with `@DomainEvents`. Repository infrastructure supporting this mechanism needs an aggregate instance to invoke that method.
 
-`deleteById(id)` chỉ nhận một định danh. Hợp đồng của phương thức không yêu cầu implementation phải tải aggregate và không cung cấp aggregate đang giữ các sự kiện chờ phát cho bên gọi. Vì thế, không thể xem `deleteById(id)` là điểm phát aggregate events tương đương với `delete(aggregate)`.
+`deleteById(id)` accepts only an identifier. The method's contract does not require the implementation to load an aggregate and does not supply an aggregate holding pending events from the caller. Therefore, `deleteById(id)` cannot be treated as an aggregate-event publication point equivalent to `delete(aggregate)`.
 
-Sự khác biệt nằm ở điều kiện đầu vào và đường tích hợp, không nằm ở việc ID có hợp lệ hay câu lệnh xóa có thực thi thành công.
+The difference lies in the input conditions and integration path, not in whether the ID is valid or whether the delete statement executes successfully.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Giải thích mối liên hệ giữa aggregate instance, bộ đệm sự kiện và repository.
-- Phân biệt hợp đồng của `deleteById` với chi tiết implementation của từng store.
-- Thiết kế một luồng xóa có kiểm tra nghiệp vụ và cung cấp domain event.
-- Nhận biết giới hạn liên quan đến transaction, bulk delete, callback JPA và độ tin cậy khi gửi sự kiện ra ngoài.
+- Explain the relationship between an aggregate instance, the event buffer, and the repository.
+- Distinguish the `deleteById` contract from store-specific implementation details.
+- Design a deletion flow with business validation and domain event emission.
+- Recognize limits regarding transactions, bulk deletes, JPA callbacks, and reliability when sending events externally.
 
-Các ví dụ cụ thể sử dụng Spring Data JPA đồng bộ. Annotation sự kiện thuộc Commons, còn mapping, khóa và transaction trong ví dụ thuộc JPA. Khi áp dụng cho store khác, phải xác minh khả năng tích hợp của module đó.
+Concrete examples use synchronous Spring Data JPA. Event annotations belong to Commons, while mapping, locking, and transactions in the examples belong to JPA. When applying to another store, verify that module's integration capabilities.
 
-## 1. Điều kiện để aggregate events được công bố
+## 1. Conditions for aggregate events to be published
 
-Một aggregate có thể tự ghi nhận sự kiện trong bộ nhớ sau khi thực hiện hành vi nghiệp vụ:
+An aggregate can record events in memory after executing business behavior:
 
 ```text
-aggregate kiểm tra điều kiện
-    -> chấp nhận thay đổi nghiệp vụ
-    -> thêm event object vào bộ đệm
-    -> ứng dụng gọi repository qua đường được hỗ trợ
-    -> hạ tầng đọc @DomainEvents trên aggregate
-    -> Spring công bố các application event
-    -> hạ tầng gọi cleanup
+aggregate checks preconditions
+    -> accepts business change
+    -> adds event object to buffer
+    -> application calls repository via supported path
+    -> infrastructure reads @DomainEvents on the aggregate
+    -> Spring publishes application events
+    -> infrastructure calls cleanup
 ```
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ```java
 @DomainEvents
@@ -45,92 +45,92 @@ public void clearDomainEvents() {
 }
 ```
 
-Hai annotation này thuộc package `org.springframework.data.domain`.
+Both annotations belong to the `org.springframework.data.domain` package.
 
-Có ba điều kiện khác nhau:
+There are three distinct conditions:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| Có aggregate instance | Có đối tượng để gọi phương thức cung cấp sự kiện |
-| Aggregate có sự kiện đang chờ | Provider trả về event object thay vì collection rỗng |
-| Đi qua điểm repository được hỗ trợ | Hạ tầng có cơ hội đọc và công bố các sự kiện |
+| An aggregate instance exists | There is an object on which to call the event-providing method |
+| The aggregate has pending events | The provider returns event objects rather than an empty collection |
+| Execution passes through a supported repository point | Infrastructure gets the opportunity to read and publish the events |
 
-Chỉ có aggregate instance là chưa đủ. Gọi `delete(entity)` trên một entity không có sự kiện đang chờ không tự sinh ra một event nghiệp vụ như `OrderDeleted`.
+Having an aggregate instance alone is not enough. Calling `delete(entity)` on an entity with no pending events does not spontaneously generate a business event like `OrderDeleted`.
 
-Ngược lại, aggregate đã giữ sự kiện nhưng ứng dụng ghi dữ liệu bằng một API không tham gia cơ chế repository này thì sự kiện cũng không tự được công bố.
+Conversely, if an aggregate holds events but the application writes data using an API that does not participate in this repository mechanism, the events will not be published automatically either.
 
-## 2. deleteById chỉ cung cấp định danh
+## 2. deleteById provides only an identifier
 
-Xét hai lời gọi:
+Consider two calls:
 
 ```java
 repository.deleteById(orderId);
 repository.delete(order);
 ```
 
-Ở lời gọi thứ nhất, đối số là một ID, ví dụ `UUID`. Ở lời gọi thứ hai, đối số là aggregate có thể đang chứa metadata, trạng thái nghiệp vụ và bộ đệm sự kiện.
+In the first call, the argument is an ID, such as a `UUID`. In the second call, the argument is an aggregate that may hold metadata, business state, and an event buffer.
 
-| Khía cạnh | `deleteById(id)` | `delete(aggregate)` |
+| Aspect | `deleteById(id)` | `delete(aggregate)` |
 |---|---|---|
-| Dữ liệu bên gọi cung cấp | Định danh | Aggregate instance |
-| Bộ đệm sự kiện trên đối số | Không có bộ đệm của aggregate | Có thể có |
-| Bắt buộc tải aggregate theo hợp đồng API | Không | Bên gọi đã cung cấp một instance |
-| Có thể đọc provider trên aggregate đầu vào | Không dựa vào ID để làm việc này | Có điều kiện đầu vào phù hợp |
-| Tự tạo event nghiệp vụ | Không | Không |
-| Bảo đảm transaction đã commit khi công bố event | Không | Không |
+| Input supplied by caller | Identifier | Aggregate instance |
+| Event buffer on argument | No aggregate buffer | May be present |
+| Required by API contract to load aggregate | No | Caller already supplied an instance |
+| Can read provider on input aggregate | Cannot rely on an ID for this | Has suitable input conditions |
+| Automatically creates business events | No | No |
+| Guarantees transaction committed when event is published | No | No |
 
-Một store có thể triển khai xóa theo ID bằng câu lệnh tương đương:
+A store can implement deletion by ID using a statement equivalent to:
 
 ```sql
 DELETE FROM purchase_order WHERE id = ?;
 ```
 
-Lệnh này không cần tạo object `PurchaseOrder` trong bộ nhớ. Không có object thì cũng không có phương thức `@DomainEvents` của object đó để đọc.
+This statement does not need to instantiate a `PurchaseOrder` object in memory. Without an object, there is no `@DomainEvents` method on that object to read.
 
-Ngay cả khi ID xác định duy nhất một hàng, nó vẫn chỉ cho biết danh tính, không chứa:
+Even though an ID uniquely identifies a row, it only tells you identity; it does not contain:
 
-- Các sự kiện mà aggregate đã ghi nhận trong phiên xử lý hiện tại.
-- Các dữ kiện trước khi xóa, trừ khi được đọc thêm.
-- Kết quả kiểm tra quy tắc nghiệp vụ trên aggregate.
-- Lý do xóa và tác nhân thực hiện nếu ứng dụng chưa cung cấp.
+- Events the aggregate recorded during the current processing session.
+- Pre-deletion facts, unless additionally fetched.
+- Results of checking business rules on the aggregate.
+- Deletion reason and acting user unless the application supplies them.
 
-Commons không tự dựng một aggregate từ ID rồi đoán những sự kiện cần phát.
+Commons does not reconstruct an aggregate from an ID and guess which events should be published.
 
-## 3. Tải entity bên trong implementation không thay đổi hợp đồng
+## 3. Loading an entity internally does not change the contract
 
-Một implementation có thể tải entity trước khi xóa vì nhu cầu của store hoặc ORM. Ví dụ khái niệm:
+An implementation might load an entity before deleting it due to store or ORM needs. Conceptual example:
 
 ```text
 deleteById(id)
-    -> tìm entity theo id
-    -> thực hiện xóa bằng cơ chế của store
+    -> find entity by id
+    -> perform deletion via store mechanism
 ```
 
-Điều này vẫn không làm `deleteById` có cùng điều kiện phát aggregate events với lời gọi `delete(aggregate)` từ ứng dụng.
+This still does not give `deleteById` the same aggregate-event publishing conditions as calling `delete(aggregate)` from the application.
 
-### 3.1. Object được tải không phải bộ đệm sự kiện của bên gọi
+### 3.1. The loaded object is not the caller's event buffer
 
-Giả sử một aggregate đã được tải ở nơi khác và đã ghi nhận event trong một danh sách transient. Việc đọc một entity từ database không khôi phục danh sách event đó, vì danh sách không được lưu như trạng thái persistent thông thường.
+Suppose an aggregate was loaded elsewhere and recorded events in a transient list. Reading an entity from the database does not restore that event list, because the list is not stored as regular persistent state.
 
-Một object vừa được materialize có thể có bộ đệm rỗng. Có dữ liệu nghiệp vụ trong entity không đồng nghĩa có event đang chờ.
+A freshly materialized object can have an empty buffer. Having business data in an entity does not mean there are pending events.
 
-### 3.2. Đường gọi công khai vẫn là deleteById
+### 3.2. The public call path is still deleteById
 
-Cơ chế phát aggregate events được nối vào những điểm repository được hỗ trợ. Không được suy ra rằng mọi lời gọi nội bộ của implementation sẽ đi lại qua đúng lớp proxy/interceptor như lời gọi từ ứng dụng.
+The aggregate-event publishing mechanism hooks into supported repository entry points. Do not infer that every internal call inside an implementation goes back through the exact same proxy/interceptor layer as a call from the application.
 
-Nếu một implementation gọi một hàm `delete` nội bộ, đó có thể là self-invocation trên target. Không thể dùng tên hàm nội bộ làm bằng chứng rằng interceptor phát aggregate events đã chạy.
+If an implementation calls an internal `delete` helper, that may be self-invocation on the target. An internal method name cannot be used as proof that the aggregate-event publishing interceptor ran.
 
-### 3.3. Chi tiết implementation có thể khác giữa các store
+### 3.3. Implementation details can vary across stores
 
-Một store có thể đọc entity để xóa; một store khác có thể xóa trực tiếp bằng ID. Một phiên bản implementation cũng có thể thay đổi chiến lược thực hiện.
+One store may read an entity to delete it; another may delete directly by ID. An implementation version may also change its execution strategy.
 
-Đó là lý do thiết kế ở mức Commons phải dựa trên hợp đồng API và khả năng tích hợp được hỗ trợ, thay vì dựa vào giả định rằng “tôi thấy một lần SELECT trước DELETE nên event chắc chắn được phát”.
+That is why Commons-level design must rely on the API contract and supported integration capabilities, rather than assuming "I saw a SELECT before DELETE so events were definitely published".
 
-Nếu ứng dụng tự tùy biến một API xóa theo ID để tải aggregate, thực hiện hành vi và công bố sự kiện, đó là hợp đồng do ứng dụng xây dựng. Nó không phải bảo đảm mặc định của `deleteById`.
+If an application customizes a delete-by-ID API to load an aggregate, invoke behavior, and publish events, that is a contract built by the application. It is not a default guarantee of `deleteById`.
 
-## 4. Mẫu dễ sai: chuẩn bị event rồi vẫn gọi deleteById
+## 4. Common anti-pattern: preparing an event and still calling deleteById
 
-Xét luồng sau:
+Consider this flow:
 
 ```java
 PurchaseOrder order = repository.findById(orderId).orElseThrow();
@@ -140,11 +140,11 @@ order.approveDeletion(actorId, clock.instant());
 repository.deleteById(orderId);
 ```
 
-Vấn đề không phải aggregate chưa được tải. Aggregate đã được tải và có thể đang giữ event, nhưng lời gọi xóa chỉ truyền ID.
+The issue is not that the aggregate wasn't loaded. The aggregate was loaded and may hold an event, yet the delete call passes only the ID.
 
-Hạ tầng không có trách nhiệm tìm khắp persistence context, cache hay các biến local để phát hiện object nào đang giữ sự kiện tương ứng với ID đó.
+The infrastructure is not responsible for scanning the entire persistence context, caches, or local variables to discover which object happens to hold pending events for that ID.
 
-Luồng phù hợp hơn với cơ chế aggregate events:
+A flow aligned with the aggregate events mechanism:
 
 ```java
 PurchaseOrder order = repository.findById(orderId).orElseThrow();
@@ -154,17 +154,17 @@ order.approveDeletion(actorId, clock.instant());
 repository.delete(order);
 ```
 
-Sự thay đổi quan trọng là truyền chính aggregate đã thực hiện hành vi vào đường repository được hỗ trợ.
+The critical change is passing the exact aggregate that executed the behavior into the supported repository path.
 
-Cũng không nên tạo một object chỉ có ID rồi coi đó là bản thay thế tương đương cho việc tải aggregate. Một object như vậy không có đủ trạng thái để kiểm tra quy tắc nghiệp vụ hoặc chụp các dữ kiện cần thiết trước khi xóa.
+Also avoid constructing a dummy object with only an ID and treating it as equivalent to loading the aggregate. Such an object lacks sufficient state to check business rules or capture necessary pre-deletion facts.
 
-## 5. Ví dụ: chỉ đơn hàng nháp mới được phép xóa
+## 5. Example: only draft orders may be deleted
 
-Giả sử hệ thống cho phép xóa vật lý đơn hàng ở trạng thái `DRAFT`. Đơn hàng đã `CONFIRMED` phải đi qua một quy trình nghiệp vụ khác.
+Suppose the system permits physical deletion of orders in `DRAFT` status. Orders already `CONFIRMED` must go through a different business workflow.
 
-Sự kiện `OrderDeletionApproved` mô tả việc aggregate chấp nhận xóa theo quy tắc. Tên này không khẳng định rằng transaction database đã commit ngay tại lúc event được tạo.
+The `OrderDeletionApproved` event describes that the aggregate accepted deletion according to rules. This name does not assert that the database transaction has already committed at the moment the event is created.
 
-### 5.1. Payload sự kiện
+### 5.1. Event payload
 
 ```java
 import java.time.Instant;
@@ -180,13 +180,13 @@ public record OrderDeletionApproved(
 }
 ```
 
-Payload mang những giá trị cần dùng sau khi xóa. Listener không phải tải lại một đơn hàng đã không còn trong database để biết `customerId`.
+The payload carries values needed after deletion. Listeners do not have to reload an order that no longer exists in the database just to know `customerId`.
 
-Không đưa cả entity vào payload để bên nhận tùy ý truy cập về sau. Một entity đã bị xóa hoặc tách khỏi persistence context không phải nguồn dữ liệu ổn định cho listener.
+Do not put the entire entity into the payload for consumers to access arbitrarily later. A deleted entity or one detached from the persistence context is not a stable data source for listeners.
 
-### 5.2. Aggregate kiểm tra quy tắc và ghi nhận event
+### 5.2. Aggregate validates rules and records the event
 
-Mỗi kiểu public trong các ví dụ được hiểu là một đơn vị mã nguồn riêng trong ứng dụng.
+Each public type in these examples is intended as a separate source unit in the application.
 
 ```java
 import java.time.Instant;
@@ -291,21 +291,21 @@ public class PurchaseOrder {
 }
 ```
 
-Các lựa chọn trong ví dụ có ý nghĩa cụ thể:
+The choices in this example have specific meanings:
 
-- Kiểm tra nghiệp vụ diễn ra trước khi thêm sự kiện.
-- `pendingEvents` không được JPA persist vì có `jakarta.persistence.Transient`.
-- `deletionApproved` chỉ ngăn việc phê duyệt lặp trên cùng instance; nó không phải cơ chế chống xử lý trùng được lưu bền.
-- Provider trả snapshot và không tự tạo event mới trong mỗi lần đọc.
-- Cleanup dọn bộ đệm sau bước công bố của hạ tầng.
-- UUID được cấp trước, nên payload có ID ổn định.
-- `@Version Long` thuộc lựa chọn mapping và quản lý phiên bản của JPA, không phải điều kiện của annotation sự kiện.
+- Business validation happens before adding the event.
+- `pendingEvents` is not persisted by JPA due to `jakarta.persistence.Transient`.
+- `deletionApproved` only prevents repeated approval on the same instance; it is not a durably persisted deduplication mechanism.
+- The provider returns a snapshot and does not generate a new event on every read.
+- Cleanup clears the buffer after the infrastructure's publication step.
+- The UUID is assigned up front, so the payload has a stable ID.
+- `@Version Long` is part of JPA mapping and version management, not a prerequisite for the event annotations.
 
-Khi chuyển sang MongoDB, JDBC hoặc store khác, dùng mapping và cơ chế loại trừ thuộc tính phù hợp. Không mặc định annotation JPA có cùng hiệu lực với mọi store.
+When moving to MongoDB, JDBC, or other stores, use the appropriate mapping and field-exclusion mechanism. Do not assume JPA annotations carry the same effect in every store.
 
-## 6. Service tải aggregate rồi gọi delete(aggregate)
+## 6. Service loads the aggregate and calls delete(aggregate)
 
-Ví dụ JPA sau chọn khóa ghi khi tải để làm rõ chính sách xử lý cạnh tranh trong luồng kiểm tra rồi xóa.
+The following JPA example chooses a write lock on load to clarify the concurrency policy in the check-then-delete flow.
 
 ```java
 import java.util.Optional;
@@ -327,7 +327,7 @@ public interface OrderRepository
 }
 ```
 
-Khóa JPA trong ví dụ là một lựa chọn về tính nhất quán khi truy cập dữ liệu, không phải yêu cầu để `@DomainEvents` hoạt động. Khả năng và hành vi khóa cần phù hợp với database đang dùng.
+The JPA lock in this example is a data-access consistency choice, not a requirement for `@DomainEvents` to work. Locking capabilities and behavior must match the database in use.
 
 Application service:
 
@@ -373,114 +373,114 @@ public class OrderDeletionService {
 }
 ```
 
-Ứng dụng cần cung cấp bean `Clock`, chẳng hạn `Clock.systemUTC()`, cùng cấu hình JPA và schema tương ứng. `actorId` phải lấy từ nguồn danh tính có thẩm quyền của ứng dụng; không dùng tùy ý giá trị do client khai báo.
+The application must provide a `Clock` bean, such as `Clock.systemUTC()`, along with corresponding JPA configuration and schema. `actorId` must come from an authoritative identity source in the application; never blindly trust a client-supplied value.
 
-Luồng thực thi có các bước rõ ràng:
+The execution flow has clear steps:
 
-1. Tìm đơn hàng trong transaction.
-2. Nếu không có, trả `false` và không tạo event phê duyệt xóa.
-3. Aggregate kiểm tra trạng thái và ghi nhận event.
-4. Truyền chính aggregate đó vào `repository.delete(order)`.
-5. Hạ tầng repository được hỗ trợ đọc các sự kiện đang chờ.
-6. Transaction hoàn tất theo kết quả xử lý.
+1. Find the order within the transaction.
+2. If absent, return `false` and create no deletion-approved event.
+3. The aggregate validates state and records the event.
+4. Pass that same aggregate to `repository.delete(order)`.
+5. Supported repository infrastructure reads the pending events.
+6. The transaction completes according to execution outcome.
 
-Không cần `save(order)` chỉ để “mồi” việc phát event trước khi gọi xóa. Nếu làm vậy, event có thể được công bố ở điểm save trước khi lệnh delete được thực hiện, gây nhầm ý nghĩa thời điểm.
+Do not call `save(order)` merely to "prime" event publication before calling delete. Doing so can publish the event at the save point before the delete statement is executed, confusing timing semantics.
 
-Khi JPA đánh dấu entity là removed, object Java vẫn có thể tồn tại trong bộ nhớ để provider trả payload đã chuẩn bị. Điều này không đòi hỏi đọc lại entity từ database sau khi xóa.
+When JPA marks an entity as removed, the Java object can remain in memory so the provider returns the prepared payload. This does not require re-reading the entity from the database after deletion.
 
-## 7. delete(aggregate) vẫn không phải bảo đảm đã xóa một hàng
+## 7. delete(aggregate) still does not guarantee a row was deleted
 
-Điểm nối phát aggregate events không phải một cơ chế theo dõi số hàng bị xóa ở database.
+The aggregate-event publishing hook is not a mechanism for tracking how many rows were deleted in the database.
 
-Có aggregate instance và lời gọi repository hoàn tất bình thường chưa đủ để kết luận rằng:
+Having an aggregate instance and a repository call returning normally is not enough to conclude that:
 
-- Một hàng có tồn tại ngay trước thao tác.
-- Chính xác một hàng vừa bị xóa.
-- Mọi ràng buộc database đã được kiểm tra xong tại thời điểm phát event.
-- Transaction bao ngoài chắc chắn sẽ commit.
+- A row existed immediately before the operation.
+- Exactly one row was just deleted.
+- All database constraints had already been verified at the time of event publication.
+- The outer transaction is guaranteed to commit.
 
-Một implementation có thể trì hoãn SQL đến khi flush. Một thao tác cũng có thể không tạo thay đổi dữ liệu theo semantics của store.
+An implementation may defer SQL until flush. An operation may also produce no data change depending on store semantics.
 
-Vì vậy, không làm theo cách sau:
+Therefore, avoid doing this:
 
 ```text
-Tạo object chỉ có ID
-    -> thêm một event khẳng định đã xóa
-    -> gọi delete(object)
-    -> coi event là bằng chứng hàng đã bị xóa và commit
+Construct an object with only an ID
+    -> attach an event asserting deletion occurred
+    -> call delete(object)
+    -> treat the event as proof the row was deleted and committed
 ```
 
-Thiết kế mẫu trong bài tải aggregate thật để kiểm tra quy tắc trước khi xóa. Tuy vậy, event vẫn cần được diễn giải cùng transaction; nó không thay thế việc xử lý lỗi khi flush hoặc commit.
+The example design loads the real aggregate to check rules before deleting. Even so, the event must still be interpreted together with the transaction; it does not replace error handling during flush or commit.
 
-Nếu nghiệp vụ yêu cầu số hàng ảnh hưởng làm một phần kết quả, cần chọn một API phù hợp với store hoặc xây dựng thao tác có hợp đồng kết quả rõ ràng. Đừng suy số hàng ảnh hưởng từ việc listener được gọi.
+If business logic requires the affected row count as part of the outcome, choose a store-appropriate API or build an operation with an explicit result contract. Never infer affected row count from a listener being called.
 
-## 8. Phân biệt aggregate events với callback JPA và trigger database
+## 8. Distinguishing aggregate events from JPA callbacks and database triggers
 
-Các cơ chế dưới đây có thể cùng xuất hiện trong một ứng dụng nhưng có điểm kích hoạt khác nhau:
+The mechanisms below can coexist in an application, but have different trigger points:
 
-| Cơ chế | Điểm tích hợp | Nội dung chính |
+| Mechanism | Integration point | Primary content |
 |---|---|---|
-| `@DomainEvents` | Hạ tầng repository có hỗ trợ | Event do aggregate đã ghi nhận |
-| `@PreRemove`, `@PostRemove` | Vòng đời entity của JPA provider | Callback liên quan thao tác remove entity |
-| Trigger database | Thực thi thay đổi tại database theo cấu hình | Logic gắn với thao tác dữ liệu |
-| Listener ứng dụng tự viết | Điểm gọi do ứng dụng thiết kế | Hợp đồng do ứng dụng quy định |
+| `@DomainEvents` | Supported repository infrastructure | Events already recorded by the aggregate |
+| `@PreRemove`, `@PostRemove` | JPA provider entity lifecycle | Callbacks related to entity removal operations |
+| Database trigger | Executes changes in the database per configuration | Logic bound to data operations |
+| Custom application listener | Call point designed by the application | Contract defined by the application |
 
-Một implementation `deleteById` có thể tải entity và đi qua callback JPA. Điều đó không tự nối callback JPA với provider `@DomainEvents`.
+A `deleteById` implementation might load an entity and trigger JPA callbacks. That does not automatically connect JPA callbacks to the `@DomainEvents` provider.
 
-Tương tự:
+Similarly:
 
-- `@PostRemove` không phải cam kết rằng transaction đã commit.
-- Xóa bằng bulk JPQL có thể bỏ qua lifecycle callback của từng entity.
-- Cascade remove không tự biến mọi object con thành aggregate root được repository đọc domain events.
-- Trigger database không tự tạo application event trong Spring nếu không có một cầu nối được triển khai.
+- `@PostRemove` is not a commitment that the transaction has committed.
+- Deleting via bulk JPQL can bypass per-entity lifecycle callbacks.
+- Cascade remove does not automatically turn every child object into an aggregate root whose domain events are read by a repository.
+- Database triggers do not automatically create Spring application events unless an explicit bridge is implemented.
 
-Khi điều tra hiện tượng “callback chạy nhưng listener event không chạy”, trước hết phải xác định đang nói đến cơ chế nào.
+When investigating "the callback ran but the event listener did not", first identify which mechanism is actually involved.
 
-## 9. Xóa hàng loạt và truy vấn xóa chuyên biệt
+## 9. Batch deletion and specialized delete queries
 
-Tên phương thức bắt đầu bằng “delete” không tạo ra một hợp đồng aggregate events chung cho mọi API.
+Having a method name starting with "delete" does not establish a universal aggregate-events contract across every API.
 
-| Đường xóa | Đầu vào | Điều cần hiểu |
+| Delete path | Input | What to understand |
 |---|---|---|
-| `delete(aggregate)` | Một aggregate | Có instance để đọc event khi tích hợp được hỗ trợ |
-| `deleteAll(aggregates)` | Các aggregate | Có các instance; cần hiểu hỗ trợ và semantics của module |
-| `deleteById(id)` | Một ID | Không dựa vào nó để lấy event của aggregate |
-| `deleteAllById(ids)` | Các ID | Danh sách ID không phải danh sách aggregate có bộ đệm |
-| `deleteAll()` không đối số | Không cung cấp instance | Không mặc định hạ tầng sẽ tải mọi aggregate để phát event |
-| Bulk query hoặc SQL trực tiếp | Điều kiện truy vấn | Không tự đọc provider của từng aggregate |
+| `delete(aggregate)` | One aggregate | Has an instance to read events when integration is supported |
+| `deleteAll(aggregates)` | Aggregates | Has the instances; understand module support and semantics |
+| `deleteById(id)` | One ID | Do not rely on it to retrieve aggregate events |
+| `deleteAllById(ids)` | IDs | A list of IDs is not a list of aggregates with buffers |
+| `deleteAll()` with no arguments | Supplies no instances | Do not assume infrastructure will load every aggregate to publish events |
+| Bulk query or direct SQL | Query predicate | Does not automatically read each aggregate's provider |
 
-Ở Spring Data JPA còn có các API batch riêng. Phải phân biệt overload nhận entity với API chỉ nhận ID, và kiểm tra method nào có tích hợp aggregate events trong bộ phiên bản dùng thực tế.
+Spring Data JPA also has dedicated batch APIs. Distinguish overloads accepting entities from APIs accepting only IDs, and check which methods integrate aggregate events in your actual version stack.
 
-Một thao tác batch nhận các aggregate có thể cho hạ tầng repository những object để đọc event, trong khi câu SQL bulk bên dưới vẫn không chạy callback JPA cho từng entity. Đây là hai lớp xử lý độc lập.
+A batch operation accepting aggregates may give repository infrastructure objects from which to read events, while the underlying bulk SQL still skips per-entity JPA callbacks. These are two independent processing layers.
 
-Nếu cần kiểm tra quy tắc nghiệp vụ và event riêng cho từng đối tượng, hãy cân nhắc:
+If you need per-object business rule validation and events, consider:
 
-- Tải các aggregate cần xử lý theo lô có kích thước kiểm soát.
-- Thực hiện hành vi hợp lệ trên từng aggregate.
-- Dùng đường repository hỗ trợ và transaction phù hợp.
-- Thiết kế bộ nhớ, khóa và cách xử lý khi một đối tượng trong lô thất bại.
+- Loading the target aggregates in controlled batch sizes.
+- Executing valid behavior on each aggregate.
+- Using a supported repository path and appropriate transactions.
+- Designing memory usage, locking, and failure handling when one object in a batch fails.
 
-Nếu mục tiêu là dọn dữ liệu kỹ thuật theo một điều kiện lớn và không cần domain event cho từng hàng, một bulk delete có hợp đồng riêng có thể phù hợp hơn. Đừng gắn một event tổng hợp với ý nghĩa “mọi aggregate đã chấp nhận xóa” khi chưa thực sự kiểm tra từng aggregate.
+If the goal is technical data cleanup by a broad predicate without needing per-row domain events, a bulk delete with its own explicit contract may fit better. Never attach a synthetic summary event claiming "all aggregates accepted deletion" without actually checking each aggregate.
 
-## 10. Thời điểm phát event và thời điểm commit
+## 10. Event publication timing vs. commit timing
 
-Với transaction bao quanh service, event có thể được công bố trong khi transaction vẫn còn mở:
+With a transaction wrapping the service, events can be published while the transaction is still open:
 
 ```text
-Bắt đầu transaction
-    -> tải aggregate
-    -> chấp nhận xóa và ghi nhận event
+Begin transaction
+    -> load aggregate
+    -> approve deletion and record event
     -> repository.delete(aggregate)
-    -> công bố application event
-    -> tiếp tục xử lý
-    -> flush/commit hoặc rollback
+    -> publish application event
+    -> continue processing
+    -> flush/commit or rollback
 ```
 
-Sơ đồ thể hiện quan hệ khái quát. Thứ tự flush chi tiết phụ thuộc store và implementation.
+This diagram shows the general relationship. Exact flush ordering depends on the store and implementation.
 
-Một listener thông thường có thể đã quan sát event trước commit. Nếu sau đó transaction rollback vì ràng buộc dữ liệu, listener đã gọi HTTP hoặc gửi email thì tác dụng phụ đó không tự biến mất.
+A regular listener may already observe the event before commit. If the transaction later rolls back due to a data constraint, side effects such as HTTP calls or sent emails will not automatically disappear.
 
-Nếu chỉ muốn xử lý sau khi transaction commit, dùng listener theo transaction:
+If you want processing only after the transaction commits, use a transactional listener:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -506,150 +506,150 @@ public class OrderDeletionObserver {
 }
 ```
 
-Điều kiện cần nhớ:
+Conditions to remember:
 
-- Event phải được phát trong ngữ cảnh transaction thích hợp để đăng ký listener theo phase.
-- Mặc định, listener theo transaction không xử lý event khi không có transaction.
-- `AFTER_COMMIT` không làm việc gửi message bên ngoài trở thành nguyên tử với thao tác delete.
-- Lỗi xảy ra sau commit không thể hoàn tác transaction đã hoàn tất.
+- The event must be published in an appropriate transaction context to register phase-bound listeners.
+- By default, a transactional listener does not handle events when there is no transaction.
+- `AFTER_COMMIT` does not make sending an external message atomic with the delete operation.
+- Errors occurring after commit cannot undo an already completed transaction.
 
-`@AfterDomainEventPublication` chỉ dọn bộ đệm sau bước công bố của hạ tầng repository. Nó không phải callback after-commit và không phải xác nhận từ broker.
+`@AfterDomainEventPublication` only clears the buffer after the repository infrastructure's publication step. It is not an after-commit callback and not a broker acknowledgment.
 
-Nếu cleanup đã chạy rồi transaction rollback, bộ đệm trong object có thể đã rỗng. Không nên giả định có thể giữ nguyên instance đó và retry như chưa từng có gì xảy ra.
+If cleanup ran and then the transaction rolled back, the object's buffer may already be empty. Do not assume you can keep that same instance and retry as if nothing happened.
 
-## 11. Không tìm thấy dữ liệu và yêu cầu xóa lặp
+## 11. Missing data and repeated delete requests
 
-Cần xác định ý nghĩa nghiệp vụ khi không có aggregate tương ứng với ID.
+You must define the business meaning when no aggregate corresponds to the ID.
 
-Ví dụ service trong bài chọn:
+The service example in this lesson chooses:
 
 ```text
-Không tìm thấy đơn hàng
-    -> trả false
-    -> không có aggregate để kiểm tra quy tắc
-    -> không phát OrderDeletionApproved
+Order not found
+    -> return false
+    -> no aggregate to check rules against
+    -> do not publish OrderDeletionApproved
 ```
 
-Đây là chính sách của application service, không phải một quy tắc rằng mọi hệ thống phải báo lỗi khi xóa lại một tài nguyên đã vắng mặt.
+This is an application service policy, not a universal rule that every system must fail when deleting an already absent resource again.
 
-Nếu API chọn hành vi idempotent, lần xóa tiếp theo có thể vẫn được xem là hoàn tất theo hợp đồng API. Tuy nhiên, “yêu cầu xóa đã được tiếp nhận” khác với “một aggregate hiện hữu vừa được xóa”.
+If an API chooses idempotent behavior, a subsequent delete request may still be considered complete per the API contract. However, "delete request was accepted" differs from "an existing aggregate was just deleted".
 
-Phân biệt các loại thông tin:
+Distinguish the types of information:
 
-| Thông tin cần ghi nhận | Nguồn thích hợp |
+| Information to record | Appropriate source |
 |---|---|
-| Người dùng gửi yêu cầu xóa một ID | Application service hoặc cơ chế ghi nhận request |
-| Aggregate hiện hữu chấp nhận xóa | Hành vi trên aggregate đã được tải |
-| Transaction chứa thao tác xóa đã commit | Xử lý gắn với transaction hoặc cơ chế lưu bền phù hợp |
-| Consumer bên ngoài xử lý xong message | Giao thức và trạng thái của luồng tích hợp |
+| User submitted a delete request for an ID | Application service or request logging mechanism |
+| Existing aggregate accepted deletion | Behavior on the loaded aggregate |
+| Transaction containing the delete committed | Transaction-bound handler or suitable durable storage |
+| External consumer finished processing message | Integration flow protocol and state |
 
-Không phát thêm sự kiện “aggregate vừa bị xóa” chỉ để mỗi request xóa lặp đều có một event cùng tên.
+Do not emit an extra "aggregate was just deleted" event merely so every repeated delete request yields an event of the same name.
 
-Nếu cần chống xử lý trùng, `eventId` có thể là một phần dữ liệu hỗ trợ, nhưng cần thêm chính sách lưu trạng thái và nhận diện lần xử lý. Tạo UUID mới cho mỗi lần retry không tự nhận diện được rằng hai lần đó thuộc cùng một yêu cầu nghiệp vụ.
+If deduplication is needed, `eventId` can serve as supporting data, but you also need state persistence and execution-tracking policies. Generating a new UUID on every retry does not by itself identify that two attempts belong to the same business request.
 
-## 12. Khi cần chuyển sự kiện ra ngoài tiến trình
+## 12. When events need to leave the process
 
-Một rủi ro của luồng xóa là dữ liệu gốc đã biến mất, trong khi thông báo ra bên ngoài vẫn cần được gửi hoặc gửi lại.
+One risk in deletion flows is that the original record disappears, while external notifications still need to be sent or retried.
 
-Nếu chỉ giữ payload trong bộ nhớ rồi gửi sau commit, tiến trình có thể dừng giữa commit và lần gửi. Application event không tự khôi phục phần việc còn thiếu.
+If you only hold the payload in memory and send after commit, the process can crash between commit and sending. Application events do not automatically recover missing work.
 
-Một thiết kế có thể dùng transactional outbox:
+A design can use a transactional outbox:
 
 ```text
-Cùng một transaction database
-    -> kiểm tra aggregate
-    -> xóa aggregate
-    -> lưu payload outbox
+Same database transaction
+    -> validate aggregate
+    -> delete aggregate
+    -> save outbox payload
     -> commit
 
-Bộ phát riêng
-    -> đọc outbox
-    -> gửi message
-    -> quản lý retry và trạng thái xử lý
+Separate relay
+    -> read outbox
+    -> send message
+    -> manage retries and processing status
 ```
 
-Điểm quan trọng là bản ghi outbox được lưu trong cùng transaction với việc xóa. Nếu chờ đến `AFTER_COMMIT` mới bắt đầu lưu outbox, hai việc đó không còn nguyên tử trong transaction đã kết thúc.
+The key point is that the outbox record is saved in the same transaction as the deletion. If you wait until `AFTER_COMMIT` to save the outbox record, the two operations are no longer atomic because the transaction has ended.
 
-Payload outbox cần chứa đủ dữ kiện để xử lý khi aggregate không còn tồn tại. Cũng cần thiết kế vòng đời và quan hệ dữ liệu để outbox không bị xóa cascade cùng aggregate.
+The outbox payload must contain enough facts to process once the aggregate no longer exists. Also design the lifecycle and data relationships so the outbox is not cascade-deleted alongside the aggregate.
 
-Đây là một cơ chế bổ sung phải triển khai rõ ràng. `@DomainEvents` không tự tạo outbox, không tự lưu event và không tự bảo đảm giao nhận đúng một lần.
+This is an additional mechanism that must be implemented explicitly. `@DomainEvents` does not create an outbox, store events, or guarantee exactly-once delivery.
 
-Với soft delete, aggregate vẫn tồn tại nhưng chuyển sang trạng thái bị đánh dấu xóa. Khi đó có thể thiết kế một hành vi và sự kiện khác rồi lưu bằng đường repository phù hợp. Việc thay đổi mô hình xóa không làm `deleteById` mặc nhiên có thêm khả năng phát aggregate events.
+With soft delete, the aggregate still exists and transitions to a deleted-marked state. In that case, you can design a distinct behavior and event, then save via a supported repository path. Changing the deletion model does not magically give `deleteById` aggregate-event publishing capability.
 
-## 13. Kiểm tra hành vi đúng trong ứng dụng
+## 13. Verifying proper behavior in the application
 
-### 13.1. Kiểm tra ở mức aggregate
+### 13.1. Aggregate-level testing
 
-Kiểm tra logic object thuần có thể bao gồm:
+Pure object logic tests can include:
 
-1. Đơn hàng nháp chấp nhận xóa và cung cấp đúng một event.
-2. Payload chứa đúng mã đơn hàng, khách hàng, tác nhân và thời gian.
-3. Đơn hàng ở trạng thái không được phép xóa ném lỗi trước khi ghi nhận event.
-4. Provider không sinh thêm event khi được đọc nhiều lần.
-5. Cleanup làm collection sự kiện trở về rỗng.
+1. A draft order approves deletion and supplies exactly one event.
+2. The payload contains the expected order ID, customer, actor, and timestamp.
+3. An order in a non-deletable status throws before recording an event.
+4. The provider does not generate extra events when read multiple times.
+5. Cleanup returns the event collection to empty.
 
-Những kiểm tra này chưa chứng minh rằng Spring repository tự phát event.
+These tests do not prove that Spring repositories automatically publish events.
 
-### 13.2. Kiểm tra tích hợp repository
+### 13.2. Repository integration testing
 
-Dùng repository thật được Spring tạo với store phù hợp. Một mock repository không tự có interceptor công bố aggregate events.
+Use a real Spring-created repository with an appropriate store. A mock repository does not carry the aggregate-event publishing interceptor.
 
-Các kịch bản có ích:
+Useful scenarios:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Tải aggregate, ghi nhận event, gọi `delete(aggregate)` | Event được công bố qua tích hợp hỗ trợ |
-| Chỉ gọi `deleteById(id)` | Không dựa vào đó để lấy event đang chờ của aggregate |
-| Chuẩn bị event trên object rồi vẫn gọi `deleteById(id)` | Việc object tồn tại trong bộ nhớ không thay thế đường tích hợp |
-| Không tìm thấy aggregate trong service mẫu | Không có event phê duyệt xóa |
-| Xóa bằng bulk query | Không tự đọc provider cho từng aggregate |
-| Transaction rollback | Listener after-commit không chạy như một commit thành công |
-| Commit thật | Dữ liệu và listener theo phase phản ánh kết quả đã commit |
+| Load aggregate, record event, call `delete(aggregate)` | Event is published via supported integration |
+| Call `deleteById(id)` only | Do not rely on it to pick up pending aggregate events |
+| Prepare event on object, then still call `deleteById(id)` | The object existing in memory does not replace the integration path |
+| Aggregate not found in sample service | No deletion-approved event |
+| Delete via bulk query | Does not automatically read each aggregate's provider |
+| Transaction rolls back | After-commit listener does not run as a successful commit |
+| Real commit | Data and phase-bound listeners reflect committed outcome |
 
-Với JPA, cần hoàn tất flush hoặc commit khi kịch bản yêu cầu để không nhầm việc đánh dấu removed trong bộ nhớ với việc database đã chấp nhận thao tác.
+With JPA, complete flush or commit when the scenario requires it so you do not confuse marking an entity removed in memory with the database accepting the operation.
 
-Một integration test tự rollback ở cuối không đủ để xác minh listener `AFTER_COMMIT`. Muốn kiểm tra phase đó, phải có kịch bản commit thực sự.
+An integration test that automatically rolls back at the end is insufficient to verify an `AFTER_COMMIT` listener. To test that phase, you need an actual commit scenario.
 
-### 13.3. Kiểm tra cạnh tranh và lỗi
+### 13.3. Concurrency and failure testing
 
-Transaction không tự giải quyết mọi vấn đề cạnh tranh. Cần chọn và kiểm tra cơ chế nhất quán phù hợp, chẳng hạn khóa như ví dụ JPA hoặc kiểm tra phiên bản theo store.
+Transactions do not automatically solve every concurrency issue. Choose and test an appropriate consistency mechanism, such as locking as in the JPA example or store-specific version checks.
 
-Cũng cần biết ứng dụng làm gì khi:
+Also know what the application does when:
 
-- Đơn hàng đổi trạng thái trong lúc một yêu cầu khác muốn xóa.
-- Database từ chối xóa do ràng buộc tham chiếu.
-- Listener đồng bộ ném exception.
-- Transaction thất bại sau khi bộ đệm event đã được dọn.
-- Tiến trình dừng sau commit nhưng trước khi gửi thông báo.
+- The order changes status while another request tries to delete it.
+- The database rejects deletion due to referential constraints.
+- A synchronous listener throws an exception.
+- The transaction fails after the event buffer was cleared.
+- The process crashes after commit but before sending the notification.
 
-Những kịch bản đó xác minh chính sách nghiệp vụ và độ tin cậy của luồng xử lý, không thay đổi lý do gốc khiến `deleteById` thiếu aggregate instance.
+Those scenarios verify business policy and flow reliability; they do not change the root reason why `deleteById` lacks an aggregate instance.
 
-## 14. Chẩn đoán nhanh
+## 14. Quick diagnostics
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Xóa thành công nhưng không nhận event | Đã gọi `deleteById`, bulk query hay đường repository nhận aggregate? |
-| Có SELECT trước DELETE mà vẫn không có event | Có đang nhầm chi tiết implementation với hợp đồng aggregate events không? |
-| `@PreRemove` chạy nhưng listener không chạy | Callback JPA và provider Commons có bị coi là cùng một cơ chế không? |
-| Gọi `delete(aggregate)` mà không có event | Aggregate có thực sự ghi nhận sự kiện và provider trả đúng collection không? |
-| Chuẩn bị event rồi gọi xóa bằng ID | Có truyền chính aggregate đang giữ event vào đường hỗ trợ không? |
-| Event được nhận nhưng transaction rollback | Listener có chạy trước commit không? |
-| Listener sau commit thiếu dữ kiện | Payload có phụ thuộc vào việc tải lại aggregate đã bị xóa không? |
-| Đổi store hoặc sang reactive thì hành vi khác | Module đích có tích hợp cùng điểm repository và mô hình thực thi không? |
+| Deletion succeeds but no event received | Did you call `deleteById`, a bulk query, or a repository path taking the aggregate? |
+| SELECT runs before DELETE yet still no event | Are you confusing an implementation detail with the aggregate events contract? |
+| `@PreRemove` runs but event listener does not | Are JPA callbacks and Commons providers being treated as the same mechanism? |
+| Calling `delete(aggregate)` produces no event | Did the aggregate actually record the event and does the provider return the right collection? |
+| Prepared event then deleted by ID | Did you pass the exact aggregate holding the event into a supported path? |
+| Event received yet transaction rolled back | Did the listener run before commit? |
+| Post-commit listener missing data | Did the payload depend on reloading an already deleted aggregate? |
+| Behavior differs after changing stores or switching to reactive | Does the target module integrate the same repository hook and execution model? |
 
-Không áp dụng nguyên ví dụ repository JPA đồng bộ cho mọi store hoặc publisher reactive. Phải xác minh module, method và thời điểm thực thi thực tế; một abstraction chung của Commons không bảo đảm mọi implementation có cùng lifecycle.
+Do not apply the synchronous JPA repository example unchanged to every store or reactive publisher. Verify the actual module, method, and execution timing; a shared Commons abstraction does not guarantee every implementation shares the same lifecycle.
 
-## 15. Bài thực hành
+## 15. Practice exercise
 
-Xây dựng luồng xóa một aggregate với quy tắc nghiệp vụ cụ thể:
+Build an aggregate deletion flow with an explicit business rule:
 
-1. Chọn store và ghi rõ điều kiện được phép xóa.
-2. Thiết kế event mang đủ dữ kiện trước khi dữ liệu bị xóa.
-3. Cho aggregate kiểm tra quy tắc và ghi nhận event.
-4. Tải aggregate trong service và gọi `delete(aggregate)` qua repository hỗ trợ.
-5. Chọn rõ chính sách khi không tìm thấy dữ liệu.
-6. So sánh với lời gọi `deleteById(id)` và giải thích khác biệt về đầu vào.
-7. Quan sát thời điểm listener thông thường và listener sau commit.
-8. Nếu cần gửi ra ngoài tiến trình, mô tả cách lưu bền thông tin cần gửi và xử lý retry.
+1. Choose a store and state clearly the condition permitting deletion.
+2. Design an event carrying sufficient facts before data is deleted.
+3. Have the aggregate validate rules and record the event.
+4. Load the aggregate in the service and call `delete(aggregate)` through a supported repository.
+5. Choose an explicit policy when the record is not found.
+6. Compare against calling `deleteById(id)` and explain the input difference.
+7. Observe the timing of regular listeners vs. post-commit listeners.
+8. If out-of-process delivery is needed, describe how to durably store outbound data and handle retries.
 
-Điểm cần nắm là: **ID xác định đối tượng cần xóa, còn aggregate instance cung cấp trạng thái và sự kiện nghiệp vụ đang chờ**. `deleteById` không có cùng điều kiện phát aggregate events vì hợp đồng của nó không mang aggregate đó qua điểm tích hợp; việc implementation có tải entity nội bộ cũng không tạo ra bảo đảm tương đương.
+The key takeaway is: **the ID identifies the object to delete, whereas the aggregate instance supplies business state and pending events**. `deleteById` does not share the same aggregate-event publishing conditions because its contract does not carry that aggregate across the integration point; whether an implementation loads the entity internally does not create an equivalent guarantee.

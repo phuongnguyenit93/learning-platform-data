@@ -1,51 +1,51 @@
-# Fail-fast, thư viện retry và chính sách giãn cách thử lại
+# Fail-Fast, Retry Libraries, and Retry Backoff Policies
 
-Khi một ứng dụng Spring Boot khởi động và lấy cấu hình từ Spring Cloud Config Server, kết nối có thể thất bại vì server chưa sẵn sàng, mạng tạm thời gián đoạn hoặc backend Git đang cập nhật. Nhóm phát triển cần quyết định ứng dụng sẽ tiếp tục chạy với cấu hình cục bộ, dừng khởi động ngay hay chờ và thử kết nối lại trong một khoảng thời gian có giới hạn.
+When a Spring Boot application starts up and fetches configuration from Spring Cloud Config Server, the connection may fail because the server is not ready yet, the network is temporarily disrupted, or the Git backend is updating. The development team must decide whether the application should continue running with local configuration, fail startup immediately, or wait and retry connecting within a bounded period.
 
-Spring Cloud Config Client cung cấp hai cơ chế quan trọng cho quyết định này: **fail-fast** xác định ứng dụng có được phép khởi động khi không lấy được cấu hình từ xa hay không; **retry** điều khiển số lần thử lại và khoảng chờ giữa các lần thử. Kết hợp đúng hai cơ chế giúp tránh khởi động một dịch vụ với cấu hình thiếu, đồng thời chịu được những gián đoạn ngắn của Config Server.
+Spring Cloud Config Client provides two key mechanisms for this decision: **fail-fast** determines whether the application is allowed to start when remote configuration cannot be fetched; **retry** controls the number of retry attempts and the wait interval between attempts. Combining both mechanisms properly prevents starting a service with incomplete configuration while tolerating brief Config Server disruptions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Config Data import tùy chọn với import bắt buộc và chế độ bootstrap cũ.
-- Cấu hình fail-fast cho Config Client theo đúng cách tích hợp.
-- Chọn dependency retry phù hợp với phiên bản Spring Cloud Config.
-- Thiết lập `max-attempts`, `initial-interval`, `max-interval` và `multiplier`.
-- Giải thích exponential backoff và tác động của timeout lên tổng thời gian khởi động.
-- Phân biệt lỗi tạm thời với lỗi cấu hình hoặc xác thực cần sửa.
-- Kết hợp retry với nhiều địa chỉ Config Server và kiểm thử hành vi khi server không sẵn sàng.
+- Distinguish optional Config Data imports from mandatory imports and legacy bootstrap mode.
+- Configure fail-fast for Config Client according to the integration approach.
+- Choose the retry dependency matching your Spring Cloud Config version.
+- Configure `max-attempts`, `initial-interval`, `max-interval`, and `multiplier`.
+- Explain exponential backoff and the impact of timeouts on total startup duration.
+- Distinguish transient failures from configuration or authentication errors that require fixing.
+- Combine retry with multiple Config Server addresses and test behavior when the server is unavailable.
 
-## Điều gì xảy ra khi Config Client không lấy được cấu hình?
+## What Happens When Config Client Fails to Fetch Configuration?
 
-Trong lúc khởi động, Config Client gọi Config Server để lấy property source theo application, profile và label. Nếu lời gọi thất bại, ứng dụng cần một chính sách rõ ràng:
+During startup, Config Client calls Config Server to fetch property sources by application, profile, and label. If the call fails, the application needs a clear policy:
 
-- **Cho phép tiếp tục:** ứng dụng bỏ qua nguồn từ xa và dùng các giá trị cục bộ hoặc mặc định. Cách này chỉ an toàn khi cấu hình cục bộ đủ để ứng dụng hoạt động đúng.
-- **Fail-fast:** ứng dụng dừng quá trình khởi động vì cấu hình trung tâm là điều kiện bắt buộc.
-- **Retry rồi fail:** ứng dụng chờ và thử lại một số lần. Nếu server vẫn không sẵn sàng sau giới hạn đã đặt, ứng dụng dừng khởi động.
+- **Allow continuation:** the application skips the remote source and uses local or default values. This is only safe when local configuration is sufficient for the application to operate properly.
+- **Fail-fast:** the application aborts startup because centralized configuration is a mandatory requirement.
+- **Retry then fail:** the application waits and retries a limited number of times. If the server is still unavailable after the configured limit, the application aborts startup.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng bắt đầu khởi động] --> B[Config Client gọi Config Server]
-    B --> C{Lấy cấu hình thành công?}
-    C -->|Có| D[Nạp property sources]
-    D --> E[Tiếp tục khởi động]
-    C -->|Không| F{Import optional?}
-    F -->|Có| G[Bỏ qua cấu hình từ xa]
+    A[Application starts up] --> B[Config Client calls Config Server]
+    B --> C{Configuration fetched?}
+    C -->|Yes| D[Load property sources]
+    D --> E[Continue startup]
+    C -->|No| F{Optional import?}
+    F -->|Yes| G[Skip remote configuration]
     G --> E
-    F -->|Không / fail-fast| H{Còn lần thử lại?}
-    H -->|Có| I[Chờ theo backoff]
+    F -->|No / fail-fast| H{Retries remaining?}
+    H -->|Yes| I[Wait per backoff]
     I --> B
-    H -->|Không| J[Khởi động thất bại]
+    H -->|No| J[Startup fails]
 ```
 
-Fail-fast và retry thường được dùng cùng nhau: retry xử lý gián đoạn có thể tự hết, còn fail-fast bảo đảm ứng dụng không chạy tiếp khi đã hết cơ hội lấy cấu hình bắt buộc.
+Fail-fast and retry are commonly used together: retry handles transient disruptions that can resolve on their own, while fail-fast ensures the application does not keep running once all chances to fetch mandatory configuration are exhausted.
 
-## Config Data import: tùy chọn hay bắt buộc?
+## Config Data Import: Optional or Mandatory?
 
-Với Spring Boot 2.4 trở lên, cách mặc định để kết nối Config Server là Config Data API qua `spring.config.import`.
+For Spring Boot 2.4 and above, the default way to connect to Config Server is the Config Data API via `spring.config.import`.
 
-Import tùy chọn:
+Optional import:
 
 ```yaml
 spring:
@@ -55,9 +55,9 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Tiền tố `optional:` cho phép ứng dụng tiếp tục khởi động nếu Config Server không truy cập được. Đây là hành vi phù hợp khi cấu hình từ xa thực sự không bắt buộc và các giá trị cục bộ có thể dùng an toàn.
+The `optional:` prefix allows the application to continue starting up if Config Server is unreachable. This is appropriate when remote configuration is genuinely non-mandatory and local values can be used safely.
 
-Import bắt buộc:
+Mandatory import:
 
 ```yaml
 spring:
@@ -67,15 +67,15 @@ spring:
     import: "configserver:http://localhost:8888"
 ```
 
-Khi bỏ `optional:`, Config Client không thể hoàn tất quá trình nạp cấu hình nếu Config Server không truy cập được. Đây là cách thể hiện fail-fast cho Config Data import. Không cần tạo `bootstrap.yml` cho luồng Config Data này.
+When omitting `optional:`, Config Client cannot complete configuration loading if Config Server is unreachable. This is how fail-fast is expressed for Config Data import. There is no need to create `bootstrap.yml` for this Config Data flow.
 
-Ví dụ, `order-service` cần địa chỉ database production và thông tin kết nối thanh toán từ Config Server. Nếu khởi động bằng giá trị mặc định hoặc giá trị cục bộ cũ có thể khiến service ghi dữ liệu sai nơi, import bắt buộc là lựa chọn hợp lý. Với một banner hoặc một tùy chọn giao diện không thiết yếu, import tùy chọn có thể phù hợp hơn.
+For example, `order-service` requires production database addresses and payment connection details from Config Server. If starting with defaults or stale local values could cause the service to write data to the wrong place, a mandatory import is the sensible choice. For a banner or non-essential UI option, an optional import may be more appropriate.
 
-## Bootstrap legacy và thuộc tính `fail-fast`
+## Legacy Bootstrap and the `fail-fast` Property
 
-Các hệ thống cũ có thể sử dụng bootstrap context. Khi đó, cần bật bootstrap bằng `spring-cloud-starter-bootstrap` hoặc thiết lập `spring.cloud.bootstrap.enabled=true` từ system property hay environment variable.
+Older systems may use the bootstrap context. In that case, enable bootstrap via `spring-cloud-starter-bootstrap` or by setting `spring.cloud.bootstrap.enabled=true` via a system property or environment variable.
 
-Ví dụ `bootstrap.yml`:
+Example `bootstrap.yml`:
 
 ```yaml
 spring:
@@ -85,27 +85,27 @@ spring:
       fail-fast: true
 ```
 
-Trong bootstrap legacy, `spring.cloud.config.fail-fast=true` yêu cầu client ném exception và dừng khởi động nếu không thể lấy cấu hình từ Config Server. Nếu để `false`, client có thể tiếp tục với các property source cục bộ.
+In legacy bootstrap, `spring.cloud.config.fail-fast=true` tells the client to throw an exception and abort startup if it cannot retrieve configuration from Config Server. If set to `false`, the client can continue with local property sources.
 
-Hai cách cấu hình cần được phân biệt:
+The two configuration styles must be distinguished:
 
-| Cách tích hợp | Cách yêu cầu cấu hình từ xa | Cách bật fail-fast |
+| Integration approach | How remote config is requested | How fail-fast is enabled |
 |---|---|---|
-| Config Data API | `spring.config.import=configserver:...` | Bỏ tiền tố `optional:` |
-| Bootstrap legacy | `spring.cloud.config.uri` trong bootstrap context | `spring.cloud.config.fail-fast=true` |
+| Config Data API | `spring.config.import=configserver:...` | Omit the `optional:` prefix |
+| Legacy bootstrap | `spring.cloud.config.uri` in bootstrap context | `spring.cloud.config.fail-fast=true` |
 
-Không trộn `bootstrap.yml`, `spring-cloud-starter-bootstrap` và Config Data import theo thói quen. Hãy xác định dự án đang dùng luồng nào trước khi cấu hình retry.
+Do not mix `bootstrap.yml`, `spring-cloud-starter-bootstrap`, and Config Data import out of habit. Identify which flow the project uses before configuring retry.
 
-## Retry cần thư viện nào? Phụ thuộc phiên bản
+## Which Library Does Retry Need? Version Dependencies
 
-Đây là điểm quan trọng khi nâng cấp Spring Cloud Config. Cơ chế retry đã thay đổi ở phiên bản 5.1:
+This is an important detail when upgrading Spring Cloud Config. The retry mechanism changed in version 5.1:
 
-| Phiên bản Spring Cloud Config | Cơ chế retry | Dependency cần thêm |
+| Spring Cloud Config version | Retry mechanism | Dependencies to add |
 |---|---|---|
-| Trước 5.1, ví dụ 4.3.x | Spring Retry | `org.springframework.retry:spring-retry` và `org.springframework.boot:spring-boot-starter-aop` |
-| Từ 5.1 | Retry support của Spring Framework | Không cần thêm dependency retry riêng |
+| Before 5.1, e.g. 4.3.x | Spring Retry | `org.springframework.retry:spring-retry` and `org.springframework.boot:spring-boot-starter-aop` |
+| From 5.1 | Spring Framework retry support | No separate retry dependency required |
 
-Với dòng 4.x, sau khi đặt `spring.cloud.config.fail-fast=true`, thêm hai dependency sau vào Config Client:
+With the 4.x line, after setting `spring.cloud.config.fail-fast=true`, add the following two dependencies to Config Client:
 
 ```xml
 <dependencies>
@@ -121,15 +121,15 @@ Với dòng 4.x, sau khi đặt `spring.cloud.config.fail-fast=true`, thêm hai 
 </dependencies>
 ```
 
-Để BOM tương thích quản lý phiên bản của các dependency này. Không tự chọn một phiên bản Spring Retry khác với hệ sinh thái Spring Boot/Spring Cloud mà dự án đang dùng.
+Let the compatible BOM manage the versions of these dependencies. Do not manually pick a Spring Retry version incompatible with the Spring Boot/Spring Cloud ecosystem the project is using.
 
-Từ Spring Cloud Config 5.1, retry dựa trên retry support của Spring Framework. Bật bằng `spring.cloud.config.retry.enabled=true`; không cần thêm Spring Retry hoặc AOP chỉ để có retry cho Config Client. Khi nâng từ 5.0 hoặc 4.x lên 5.1, hãy kiểm tra và bỏ các giả định cũ về dependency, đồng thời xác nhận cấu hình retry đã được bật rõ ràng.
+Starting in Spring Cloud Config 5.1, retry is based on Spring Framework's retry support. Enable it with `spring.cloud.config.retry.enabled=true`; you do not need to add Spring Retry or AOP solely for Config Client retry. When upgrading from 5.0 or 4.x to 5.1, review and remove old assumptions about dependencies, and confirm retry configuration is explicitly enabled.
 
-Nếu không tùy chỉnh, tài liệu 5.1 mô tả mặc định sáu lần gọi tổng cộng, khoảng chờ ban đầu 1.000 ms và hệ số nhân 1,1. `max-attempts` tính cả lần gọi đầu tiên, nên sáu lần gọi tương đương một lần đầu và tối đa năm lần retry. Khi triển khai, nên đặt rõ các giá trị thay vì phụ thuộc vào mặc định có thể thay đổi giữa các release train.
+Without customization, the 5.1 documentation describes defaults of six total calls, an initial interval of 1,000 ms, and a multiplier of 1.1. `max-attempts` includes the initial call, so six calls equal one initial attempt and up to five retries. In deployments, explicitly set these values instead of relying on defaults that may change across release trains.
 
-## Cấu hình retry cho Config Data API
+## Configuring Retry for Config Data API
 
-Ví dụ cho Spring Cloud Config 5.1:
+Example for Spring Cloud Config 5.1:
 
 ```yaml
 spring:
@@ -150,24 +150,24 @@ spring:
       request-read-timeout: 5000
 ```
 
-Trong ví dụ:
+In this example:
 
-- Import không có `optional:` nên Config Server là nguồn bắt buộc.
-- `fail-fast: true` thể hiện rõ ý định dừng khởi động khi không thể lấy cấu hình.
-- `retry.enabled: true` bật cơ chế retry trong Spring Cloud Config 5.1.
-- `max-attempts: 8` giới hạn tổng số lần gọi, tính cả lần đầu tiên.
-- `initial-interval: 1000` đặt khoảng chờ ban đầu là 1.000 ms.
-- `multiplier: 1.5` nhân khoảng chờ sau mỗi lần thất bại.
-- `max-interval: 5000` giới hạn khoảng chờ tối đa ở 5.000 ms.
-- Hai thuộc tính timeout đặt giới hạn thời gian kết nối và đọc phản hồi; đơn vị là mili giây.
+- The import has no `optional:`, so Config Server is a mandatory source.
+- `fail-fast: true` explicitly signals intent to abort startup when configuration cannot be retrieved.
+- `retry.enabled: true` enables the retry mechanism in Spring Cloud Config 5.1.
+- `max-attempts: 8` caps the total number of calls, including the initial attempt.
+- `initial-interval: 1000` sets the initial wait interval to 1,000 ms.
+- `multiplier: 1.5` multiplies the wait interval after each failure.
+- `max-interval: 5000` caps the maximum wait interval at 5,000 ms.
+- The two timeout properties set limits for connecting and reading the response; the unit is milliseconds.
 
-Retry ở đây phục vụ việc Config Client lấy cấu hình trong quá trình khởi động/Config Data resolution. Nó không phải chính sách retry dùng chung cho các lời gọi HTTP nghiệp vụ giữa những microservice; các lời gọi đó cần chính sách timeout/retry riêng ở HTTP client hoặc thư viện resilience phù hợp.
+Retry here serves Config Client fetching configuration during startup/Config Data resolution. It is not a shared retry policy for business HTTP calls between microservices; those calls need separate timeout/retry policies in their HTTP client or an appropriate resilience library.
 
-Với Spring Cloud Config trước 5.1, giữ cấu hình backoff tương ứng nhưng thêm `spring-retry` và `spring-boot-starter-aop`. Không dùng `retry.enabled` như một yêu cầu chung cho các phiên bản cũ nếu tài liệu release train đó không định nghĩa thuộc tính này.
+For Spring Cloud Config before 5.1, keep the corresponding backoff configuration while adding `spring-retry` and `spring-boot-starter-aop`. Do not use `retry.enabled` as a general requirement for older versions if that release train's documentation does not define this property.
 
-## Cấu hình retry cho bootstrap legacy
+## Configuring Retry for Legacy Bootstrap
 
-Với bootstrap legacy và Spring Cloud Config 4.x, có thể cấu hình như sau:
+With legacy bootstrap and Spring Cloud Config 4.x, you can configure as follows:
 
 ```yaml
 spring:
@@ -182,13 +182,13 @@ spring:
         multiplier: 1.5
 ```
 
-Đảm bảo `spring-retry` và `spring-boot-starter-aop` đã có trên classpath. Với Config Data API, dùng `spring.config.import` như phần trước; không sao chép nguyên cấu hình bootstrap sang Config Data mà bỏ qua quy tắc import.
+Ensure `spring-retry` and `spring-boot-starter-aop` are on the classpath. With the Config Data API, use `spring.config.import` as shown in the previous section; do not copy bootstrap configuration verbatim into Config Data while ignoring import rules.
 
-## Import được khai báo trong profile riêng
+## Imports Declared in Profile-Specific Files
 
-Nếu `spring.config.import` nằm trong một file profile như `application-prod.yml`, các thuộc tính retry cần thiết cho lần resolve import phải được truyền dưới dạng query parameters của URL theo hướng dẫn Config Client.
+If `spring.config.import` is inside a profile file such as `application-prod.yml`, the retry properties needed when resolving that import must be passed as URL query parameters according to the Config Client guide.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -196,76 +196,76 @@ spring:
     import: "configserver:https://config.example.com?fail-fast=true&max-attempts=8&max-interval=5000&multiplier=1.5&initial-interval=1000"
 ```
 
-Trong Config Client 5.1, bật `spring.cloud.config.retry.enabled=true` ở cấu hình được nạp trước lần resolve profile-specific import. Các tham số URL trên điều chỉnh fail-fast và backoff cho import đó. Hãy kiểm tra tài liệu đúng phiên bản nếu sử dụng nhiều import location hoặc cấu hình xác thực riêng cho từng server.
+In Config Client 5.1, enable `spring.cloud.config.retry.enabled=true` in configuration loaded before resolving the profile-specific import. The URL parameters above adjust fail-fast and backoff for that import. Check your exact version's documentation if using multiple import locations or per-server authentication settings.
 
-Không đưa username, password hoặc token dài hạn vào URL query. URL có thể xuất hiện trong log, diagnostic output hoặc lịch sử triển khai. Dùng cơ chế credential được hỗ trợ và secret injection phù hợp.
+Do not place usernames, passwords, or long-lived tokens in URL query parameters. URLs can appear in logs, diagnostic output, or deployment history. Use supported credential mechanisms and proper secret injection.
 
-## Exponential backoff hoạt động như thế nào?
+## How Does Exponential Backoff Work?
 
-Nếu nhiều client cùng retry liên tục sau một lỗi, chúng có thể tiếp tục dồn request vào Config Server đúng lúc server đang phục hồi. Exponential backoff làm khoảng chờ tăng dần sau mỗi lần thất bại.
+If many clients retry continuously at the same rate after an error, they can keep flooding Config Server right as it is recovering. Exponential backoff progressively increases the wait interval after each failure.
 
-Với cấu hình:
+With this configuration:
 
-- Khoảng chờ ban đầu: `I = 1.000 ms`
-- Hệ số nhân: `m = 1,5`
-- Khoảng chờ tối đa: `M = 5.000 ms`
+- Initial interval: `I = 1,000 ms`
+- Multiplier: `m = 1.5`
+- Maximum interval: `M = 5,000 ms`
 
-Khoảng chờ sau lần thất bại thứ (n) có thể mô tả gần đúng bằng:
+The wait interval after the $n$-th failure can be approximated by:
 
 \[
 T_n = \min(I \times m^{n-1}, M)
 \]
 
-Lịch chờ minh họa:
+Illustrative wait schedule:
 
-| Lần chờ | Khoảng chờ |
+| Wait # | Wait interval |
 |---:|---:|
-| 1 | 1.000 ms |
-| 2 | 1.500 ms |
-| 3 | 2.250 ms |
-| 4 | 3.375 ms |
-| 5 trở đi | 5.000 ms |
+| 1 | 1,000 ms |
+| 2 | 1,500 ms |
+| 3 | 2,250 ms |
+| 4 | 3,375 ms |
+| 5 onward | 5,000 ms |
 
-Với `max-attempts: 8`, client thực hiện tối đa tám lần gọi, tức một lần đầu và tối đa bảy lần thử lại. Tổng thời gian khởi động còn bao gồm thời gian mỗi request chờ kết nối/đọc phản hồi; vì vậy, không thể chỉ cộng các khoảng backoff để suy ra toàn bộ startup timeout.
+With `max-attempts: 8`, the client makes at most eight calls—that is, one initial attempt and up to seven retries. Total startup time also includes the time each request spends connecting/reading the response; therefore, you cannot simply sum the backoff intervals to deduce total startup timeout.
 
-Một số phiên bản Spring Retry hỗ trợ random exponential backoff để phân tán thời điểm retry của nhiều client. Tuy nhiên, `spring.cloud.config.retry.useRandomPolicy` đã bị đánh dấu deprecated trong Spring Cloud Config 5.1. Khi nâng cấp, hãy theo tài liệu hiện hành và không xây chính sách mới phụ thuộc vào thuộc tính đã deprecated.
+Some versions of Spring Retry support random exponential backoff to spread retry timing across multiple clients. However, `spring.cloud.config.retry.useRandomPolicy` has been marked deprecated in Spring Cloud Config 5.1. When upgrading, follow current documentation and avoid building new policies dependent on deprecated properties.
 
-## Chọn chính sách retry hợp lý
+## Choosing a Sensible Retry Policy
 
-Không có một bộ giá trị đúng cho mọi hệ thống. Hãy chọn dựa trên thời gian sẵn sàng của Config Server, timeout mạng và yêu cầu triển khai:
+There is no single set of values right for every system. Choose based on Config Server readiness time, network timeouts, and deployment requirements:
 
-| Tình huống | Hướng cấu hình |
+| Scenario | Configuration approach |
 |---|---|
-| Config Server thường khởi động chậm hơn client vài giây | Fail-fast kết hợp một số lần retry với backoff ngắn |
-| Config Server phụ thuộc Git hoặc cloud backend có thể gián đoạn ngắn | Tăng giới hạn thời gian retry nhưng vẫn có tổng thời gian tối đa rõ ràng |
-| Nhiều instance cùng khởi động sau khi node phục hồi | Dùng backoff tăng dần; cân nhắc jitter nếu phiên bản hỗ trợ |
-| Config Server là nguồn cấu hình bắt buộc của production | Import bắt buộc hoặc fail-fast; không cho chạy với cấu hình thiếu |
-| Cấu hình từ xa chỉ bổ sung và local defaults đã được kiểm thử | Có thể dùng optional import, đồng thời giám sát việc bỏ qua remote config |
+| Config Server typically starts a few seconds slower than clients | Fail-fast combined with a few retries and short backoff |
+| Config Server depends on Git or a cloud backend that can have brief glitches | Increase retry time limit while keeping a clear overall cap |
+| Many instances start simultaneously after node recovery | Use increasing backoff; consider jitter if supported by the version |
+| Config Server is a mandatory production configuration source | Mandatory import or fail-fast; do not allow running with missing configuration |
+| Remote configuration is supplementary and local defaults are tested | Can use optional import while monitoring skipped remote config events |
 
-Không đặt `max-attempts` quá cao để che lỗi kéo dài. Một ứng dụng chờ quá lâu có thể làm chậm rollout, autoscaling và recovery. Cần thống nhất startup budget với orchestration platform, readiness/liveness probe và thời gian triển khai.
+Do not set `max-attempts` too high to mask prolonged outages. An application that waits too long can stall rollouts, autoscaling, and recovery. Align startup budgets with your orchestration platform, readiness/liveness probes, and deployment timeouts.
 
-## Retry không sửa được lỗi cấu hình
+## Retry Cannot Fix Configuration Errors
 
-Retry hữu ích với lỗi có khả năng tự hết, ví dụ:
+Retry is useful for errors likely to resolve on their own, for example:
 
-- Config Server vừa khởi động và chưa mở cổng HTTP.
-- DNS hoặc kết nối mạng tạm thời thất bại.
-- Một instance Config Server tạm thời không phản hồi.
-- Git backend đang phục hồi sau gián đoạn ngắn.
+- Config Server just started and has not opened its HTTP port yet.
+- Temporary DNS or network connectivity failure.
+- One Config Server instance is temporarily unresponsive.
+- Git backend is recovering from a brief disruption.
 
-Retry không thay thế việc xử lý lỗi cố định:
+Retry does not replace fixing persistent errors:
 
-- Sai URL hoặc context path.
-- Sai username/password, token hết hạn hoặc thiếu quyền (401/403).
-- Sai application, profile, label hoặc repository không tồn tại.
-- File cấu hình sai cú pháp hoặc giá trị không hợp lệ.
-- TLS certificate hoặc truststore cấu hình sai.
+- Wrong URL or context path.
+- Wrong username/password, expired token, or missing permissions (401/403).
+- Wrong application, profile, label, or non-existent repository.
+- Syntax errors in configuration files or invalid values.
+- Misconfigured TLS certificate or truststore.
 
-Trong các trường hợp này, retry chỉ làm ứng dụng chờ lâu hơn trước khi thất bại. Hãy đọc exception gốc, HTTP status, log Config Server và kiểm tra cấu hình mạng/xác thực.
+In these cases, retry only makes the application wait longer before failing. Read the root exception, HTTP status, and Config Server logs, and inspect network/authentication configuration.
 
-## Kết hợp nhiều địa chỉ Config Server
+## Combining Multiple Config Server Addresses
 
-Retry một endpoint và dự phòng sang nhiều Config Server là hai lớp bảo vệ khác nhau. Với bootstrap legacy, có thể khai báo nhiều URI phân tách bằng dấu phẩy:
+Retrying one endpoint and failing over to multiple Config Servers are two different layers of protection. With legacy bootstrap, you can declare multiple comma-separated URIs:
 
 ```yaml
 spring:
@@ -276,15 +276,15 @@ spring:
       fail-fast: true
 ```
 
-Mặc định, client thử các URI theo thứ tự cho đến khi có request thành công. `multiple-uri-strategy: connection-timeout-only` giới hạn việc chuyển sang URI tiếp theo cho các trường hợp server không chạy hoặc kết nối timeout. Một lỗi 401 hay 500 không nhất thiết được xem là lỗi kết nối để chuyển sang server khác.
+By default, the client tries URIs in order until a request succeeds. `multiple-uri-strategy: connection-timeout-only` restricts switching to the next URI to cases where the server is down or the connection times out. A 401 or 500 error is not necessarily treated as a connection error that triggers failing over to another server.
 
-Với Config Data API, có thể khai báo nhiều location trong `spring.config.import`. Các location được xử lý theo thứ tự. Khi fail-fast được bật, lỗi ở location đầu tiên có thể làm client dừng ngay; nếu cần fallback, hãy thiết kế import và chính sách lỗi phù hợp với tài liệu phiên bản đang dùng. Không giả định `multiple-uri-strategy` của thuộc tính `spring.cloud.config.uri` áp dụng y hệt cho danh sách import.
+With the Config Data API, multiple locations can be declared in `spring.config.import`. Locations are processed in order. When fail-fast is enabled, an error on the first location can stop the client immediately; if fallback is needed, design imports and error policies according to the documentation for your version. Do not assume `multiple-uri-strategy` on `spring.cloud.config.uri` applies identically to an import list.
 
-## Timeout và tổng thời gian khởi động
+## Timeouts and Total Startup Duration
 
-Retry chỉ có ý nghĩa khi mỗi request có timeout hữu hạn. Nếu kết nối không có timeout phù hợp, một lần thử có thể chờ quá lâu và làm toàn bộ lịch retry mất kiểm soát.
+Retry is only meaningful when each request has finite timeouts. If a connection lacks proper timeouts, a single attempt can hang for too long and make the entire retry schedule uncontrollable.
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
 ```yaml
 spring:
@@ -294,23 +294,23 @@ spring:
       request-read-timeout: 5000
 ```
 
-Connection timeout giới hạn thời gian thiết lập kết nối. Read timeout giới hạn thời gian chờ dữ liệu phản hồi sau khi kết nối. Giá trị cụ thể cần dựa trên mạng và độ trễ backend. Hãy tính startup budget gồm thời gian request tối đa nhân số lần gọi, các khoảng backoff và những lượt resolve profile mà Config Data có thể thực hiện.
+Connection timeout limits the time to establish the connection. Read timeout limits the time spent waiting for response data after connecting. Concrete values should reflect network and backend latency. Calculate the startup budget including maximum request time multiplied by attempt count, backoff intervals, and profile resolution passes Config Data may execute.
 
-Nếu ứng dụng chạy trong Kubernetes hoặc nền tảng orchestration khác, đặt startup/readiness probe và rollout timeout đủ rộng cho chính sách retry. Liveness probe quá ngắn có thể liên tục kill process đang chờ Config Server, khiến mọi retry không bao giờ hoàn tất.
+If the application runs in Kubernetes or another orchestration platform, set startup/readiness probes and rollout timeouts wide enough for the retry policy. An overly short liveness probe can repeatedly kill a process waiting for Config Server, preventing retries from ever completing.
 
-## Kiểm thử fail-fast và retry
+## Testing Fail-Fast and Retry
 
-Nên kiểm thử các trường hợp sau trong môi trường thử nghiệm:
+Test the following scenarios in a staging or test environment:
 
-1. **Server sẵn sàng:** ứng dụng lấy cấu hình và khởi động bình thường.
-2. **Server chưa sẵn sàng lúc đầu:** khởi động client trước, sau đó bật Config Server; xác nhận client retry và tiếp tục khi nhận được cấu hình.
-3. **Server không bao giờ sẵn sàng:** xác nhận client dừng sau `max-attempts` và log chỉ rõ lỗi cuối cùng.
-4. **Import optional:** tắt Config Server và xác nhận ứng dụng tiếp tục chỉ khi cấu hình local đủ để chạy an toàn.
-5. **Sai credential:** xác nhận retry có giới hạn, không kéo dài vô tận và log cho biết lỗi xác thực.
-6. **Nhiều URI:** làm một endpoint lỗi và endpoint còn lại hoạt động; kiểm tra hành vi fallback theo `multiple-uri-strategy` hoặc import locations.
-7. **Timeout:** làm chậm phản hồi server và xác nhận thời gian chờ nằm trong startup budget.
+1. **Server ready:** application fetches configuration and starts normally.
+2. **Server initially unready:** start the client first, then start Config Server; verify the client retries and proceeds once configuration is received.
+3. **Server never becomes ready:** verify the client stops after `max-attempts` and logs clearly indicate the final error.
+4. **Optional import:** stop Config Server and verify the application continues only when local configuration is sufficient to run safely.
+5. **Wrong credentials:** verify retry is bounded, does not stall indefinitely, and logs indicate an authentication error.
+6. **Multiple URIs:** break one endpoint while keeping the other running; verify fallback behavior per `multiple-uri-strategy` or import locations.
+7. **Timeout:** delay server responses and verify wait times stay within the startup budget.
 
-Có thể mô phỏng server chưa sẵn sàng bằng cách dùng một cổng chưa mở trong môi trường local, ví dụ:
+You can simulate an unready server by pointing to an unopened port in a local environment, for example:
 
 ```yaml
 spring:
@@ -329,28 +329,28 @@ spring:
       request-read-timeout: 1000
 ```
 
-Ví dụ dùng thuộc tính `retry.enabled` của Config 5.1. Với phiên bản trước 5.1, thêm hai dependency Spring Retry/AOP tương ứng và bỏ thuộc tính `retry.enabled` nếu release train không hỗ trợ nó. Sau khi thử nghiệm, kiểm tra log để đếm số lần gọi, thời gian chờ và lỗi cuối cùng.
+This example uses the `retry.enabled` property from Config 5.1. For versions prior to 5.1, add the corresponding Spring Retry/AOP dependencies and omit `retry.enabled` if the release train does not support it. After testing, check logs to count attempts, wait times, and the final error.
 
-## Vận hành và quan sát
+## Operations and Observability
 
-Để retry giúp ích trong production, cần theo dõi:
+For retry to help in production, monitor:
 
-- Số lần khởi động thất bại do không lấy được cấu hình.
-- Tỷ lệ request Config Server thành công/thất bại và HTTP status.
-- Thời gian kết nối, thời gian đọc phản hồi và tổng thời gian startup.
-- Số lần retry trung bình, số lần chạm `max-attempts` và số instance phải restart.
-- Trạng thái Config Server, Git backend, DNS, network và secret/credential.
+- Startup failures caused by inability to fetch configuration.
+- Config Server request success/failure rate and HTTP statuses.
+- Connection time, response read time, and total startup duration.
+- Average retry count, `max-attempts` exhaustion count, and instances requiring restart.
+- Status of Config Server, Git backend, DNS, network, and secrets/credentials.
 
-Không log token, password hoặc nội dung bí mật trong exception và diagnostic output. Khi Config Server không sẵn sàng, cần phân biệt lỗi của client với lỗi backend để đội vận hành khắc phục đúng tầng.
+Do not log tokens, passwords, or secret contents in exceptions or diagnostic output. When Config Server is unavailable, distinguish client-side errors from backend errors so the operations team can fix the right layer.
 
-## Kết luận
+## Conclusion
 
-Fail-fast quyết định ứng dụng có được khởi động khi không lấy được cấu hình trung tâm hay không. Retry giúp chịu được gián đoạn tạm thời bằng số lần thử hữu hạn và backoff có kiểm soát. Với Config Data API, import bắt buộc được thể hiện bằng cách bỏ `optional:`; với bootstrap legacy, dùng `spring.cloud.config.fail-fast=true`.
+Fail-fast determines whether an application may start when centralized configuration cannot be retrieved. Retry helps tolerate transient disruptions using bounded attempts and controlled backoff. With Config Data API, mandatory imports are expressed by omitting `optional:`; with legacy bootstrap, use `spring.cloud.config.fail-fast=true`.
 
-Dependency retry phụ thuộc phiên bản: trước Spring Cloud Config 5.1 cần Spring Retry và Spring AOP; từ 5.1 sử dụng retry support của Spring Framework và bật `spring.cloud.config.retry.enabled=true`. Hãy kết hợp backoff, timeout, nhiều URI và startup budget phù hợp, đồng thời sửa lỗi xác thực hoặc cấu hình thay vì lặp lại một request chắc chắn thất bại.
+Retry dependencies depend on version: before Spring Cloud Config 5.1, Spring Retry and Spring AOP are required; from 5.1 onward, Spring Framework's retry support is used and enabled with `spring.cloud.config.retry.enabled=true`. Combine backoff, timeouts, multiple URIs, and an appropriate startup budget, and fix authentication or configuration errors rather than repeating requests guaranteed to fail.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Client – tài liệu hiện hành 5.1](https://docs.spring.io/spring-cloud-config/reference/client.html)
-- [Spring Cloud Config Client – tài liệu 4.3](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
+- [Spring Cloud Config Client – current 5.1 reference](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Config Client – 4.3 reference](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
 - [Spring Retry](https://github.com/spring-projects/spring-retry)

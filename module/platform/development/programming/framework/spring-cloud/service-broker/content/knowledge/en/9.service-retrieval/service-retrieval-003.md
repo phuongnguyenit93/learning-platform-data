@@ -1,100 +1,100 @@
-# Truy xuất cấu hình hiện tại và các tham số được phép công bố
+# Retrieving Current Configuration and Disclosable Parameters
 
-Service broker không chỉ tạo và thay đổi tài nguyên; trong một số nền tảng, broker còn phải cho phép truy vấn lại thông tin của một service instance đã tồn tại. Chức năng này giúp nền tảng đồng bộ trạng thái, hiển thị cấu hình đang áp dụng và hỗ trợ vận hành. Tuy nhiên, dữ liệu broker lưu để quản lý tài nguyên thường phong phú hơn nhiều so với dữ liệu được phép trả ra ngoài. Một cấu hình có thể chứa password, token, khóa truy cập, địa chỉ nội bộ hoặc thông tin tenant mà caller không được xem.
+A service broker does not only create and modify resources; on some platforms, it must also allow querying back information about an existing service instance. This capability helps the platform synchronize state, display the active configuration, and support operations. However, the data a broker stores to manage resources is typically far richer than what is permitted to be returned externally. A configuration may contain passwords, tokens, access keys, internal addresses, or tenant information that callers must not view.
 
-Với module SPRING_CLOUD_SERVICE_BROKER, cần tách ba việc: lưu cấu hình thực tế của instance, xác định caller có quyền truy xuất instance đó và chọn các trường được phép công bố theo hợp đồng OSB. Endpoint retrieval chỉ trả dữ liệu đã được kiểm tra và lọc; nó không được trả nguyên object persistence hoặc toàn bộ parameters đã nhận khi provision.
+With the SPRING_CLOUD_SERVICE_BROKER module, three responsibilities must be separated: persisting the instance's actual configuration, determining whether the caller is authorized to retrieve that instance, and selecting the fields permitted to be disclosed under the OSB contract. The retrieval endpoint only returns validated and filtered data; it must not return the raw persistence object or all parameters received during provisioning.
 
-## 1. Truy xuất service instance trong Open Service Broker API
+## 1. Retrieving a Service Instance in the Open Service Broker API
 
-OSB API có thao tác Retrieve a Service Instance để nền tảng truy vấn thông tin của một instance đã được provision. Endpoint thường có dạng:
+The OSB API provides the Retrieve a Service Instance operation so the platform can query information about a provisioned instance. The endpoint typically has the form:
 
     GET /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}
     X-Broker-API-Version: 2.17
     Authorization: Basic ...
 
-instance_id xác định instance trong đường dẫn; service_id và plan_id được gửi trong query string theo hợp đồng của endpoint. Broker cần đối chiếu các giá trị này với bản ghi instance đã lưu. Không nên chỉ tin query parameter vì caller có thể gửi ID không khớp với instance thực tế.
+instance_id identifies the instance in the path; service_id and plan_id are sent in the query string according to the endpoint contract. The broker should cross-check these values against the stored instance record. Do not simply trust query parameters, because callers may send IDs that do not match the actual instance.
 
-Khả năng truy xuất instance được công bố ở service definition bằng capability instances_retrievable. Trong Java builder của Spring Cloud Open Service Broker, API thường biểu diễn bằng method instancesRetrievable(true). Khi bật capability này, broker cam kết hỗ trợ thao tác retrieval theo phiên bản OSB và framework đang dùng.
+Instance retrievability is advertised in the service definition via the instances_retrievable capability. In the Java builder of Spring Cloud Open Service Broker, the API is typically represented by the instancesRetrievable(true) method. When this capability is enabled, the broker commits to supporting the retrieval operation according to the active OSB and framework versions.
 
-Ví dụ khai báo service definition:
+Example service definition declaration:
 
     ServiceDefinition service = ServiceDefinition.builder()
             .id("postgres-service-id")
             .name("postgresql-database")
-            .description("Dịch vụ cơ sở dữ liệu PostgreSQL")
+            .description("PostgreSQL database service")
             .bindable(true)
             .instancesRetrievable(true)
             .plans(plans)
             .build();
 
-Tên method và model cần được đối chiếu với phiên bản Spring Cloud Open Service Broker trong ứng dụng. Capability chỉ nên bật khi broker có thể trả kết quả retrieval đáng tin cậy và đúng hợp đồng. Nếu broker không hỗ trợ retrieval, không công bố capability này như thể endpoint đã sẵn sàng.
+Method names and models must be verified against the Spring Cloud Open Service Broker version in the application. The capability should only be enabled when the broker can return reliable, contract-compliant retrieval results. If the broker does not support retrieval, do not advertise this capability as if the endpoint were ready.
 
-## 2. Phân biệt retrieval với các thao tác đọc khác
+## 2. Distinguishing Retrieval from Other Read Operations
 
-Một số thao tác có thể cùng trả dữ liệu về một instance nhưng mục đích và hợp đồng khác nhau:
+Several operations may return data about the same instance, yet their purposes and contracts differ:
 
-| Thao tác | Câu hỏi được trả lời | Dữ liệu phù hợp |
+| Operation | Question Answered | Appropriate Data |
 |---|---|---|
-| Retrieve service instance | Instance đang được cấu hình như thế nào? | Service ID, plan ID và các thuộc tính cấu hình được phép công bố |
-| Last operation | Provision/update/deprovision gần nhất đang ở bước nào? | Operation state, mô tả tiến độ hoặc lỗi đã chuẩn hóa |
-| Retrieve service binding | Binding đã tạo có thông tin gì? | Thông tin binding theo capability và chính sách bảo mật |
-| Internal state lookup | Broker cần dữ liệu nào để điều phối? | Toàn bộ trạng thái nội bộ cần thiết, chỉ dành cho thành phần được ủy quyền |
+| Retrieve service instance | How is the instance currently configured? | Service ID, plan ID, and disclosable configuration attributes |
+| Last operation | Which step is the latest provision/update/deprovision at? | Operation state, progress description, or normalized error |
+| Retrieve service binding | What details was the binding created with? | Binding information per capability and security policy |
+| Internal state lookup | What data does the broker need for orchestration? | Full required internal state, exclusively for authorized components |
 
-GET service instance không thay thế last operation. Nếu một thao tác update đang chạy bất đồng bộ, endpoint retrieval cần phản ánh cấu hình đã được xác nhận là có hiệu lực theo mô hình trạng thái của broker. Endpoint last operation trả tiến độ của yêu cầu đang chạy. Không lấy cấu hình đích chưa áp dụng rồi trình bày như cấu hình hiện tại.
+GET service instance does not replace last operation. If an update operation is running asynchronously, the retrieval endpoint should reflect the configuration confirmed as active under the broker's state model. The last operation endpoint returns the progress of the running request. Never take an unapplied target configuration and present it as the current configuration.
 
-## 3. Phân biệt cấu hình yêu cầu, cấu hình mong muốn và cấu hình thực tế
+## 3. Distinguishing Requested, Desired, and Actual Configuration
 
-Trong vòng đời một service instance, có thể tồn tại ba phiên bản cấu hình:
+During a service instance's lifecycle, three versions of configuration may exist:
 
-- **Requested configuration:** các giá trị nền tảng gửi trong request provision hoặc update.
-- **Desired configuration:** cấu hình broker đã chấp nhận và đang cố gắng áp dụng.
-- **Observed/current configuration:** cấu hình đã được backend xác nhận đang có hiệu lực.
+- **Requested configuration:** the values sent by the platform in a provision or update request.
+- **Desired configuration:** the configuration accepted by the broker and currently being applied.
+- **Observed/current configuration:** the configuration confirmed by the backend to be in effect.
 
-Ba trạng thái này không phải lúc nào cũng giống nhau. Ví dụ instance đang chạy với 100 GB storage. Người dùng gửi update lên 200 GB; broker chấp nhận operation nhưng backend vẫn đang mở rộng volume. Trong thời gian này, desired configuration là 200 GB nhưng observed/current configuration vẫn có thể là 100 GB.
+These three states are not always identical. For example, an instance is running with 100 GB storage. A user submits an update to 200 GB; the broker accepts the operation while the backend is still expanding the volume. During this window, the desired configuration is 200 GB, while the observed/current configuration may still be 100 GB.
 
-Mô hình persistence có thể lưu riêng các trường:
+The persistence model can store separate fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| instanceId | Định danh instance theo OSB |
-| serviceId, planId | Service và plan đã được xác nhận |
-| currentParameters | Cấu hình thực tế đã áp dụng và xác minh |
-| desiredParameters | Cấu hình đích của operation đang chạy, nếu có |
-| resourceReference | Tham chiếu tài nguyên backend |
-| status | Trạng thái vòng đời instance |
-| activeOperationId | Operation đang xử lý |
-| version | Phiên bản bản ghi để kiểm soát cập nhật đồng thời |
-| updatedAt | Thời điểm trạng thái được xác nhận gần nhất |
+| instanceId | Instance identifier per OSB |
+| serviceId, planId | Confirmed service and plan |
+| currentParameters | Actual applied and verified configuration |
+| desiredParameters | Target configuration of an in-progress operation, if any |
+| resourceReference | Backend resource reference |
+| status | Instance lifecycle status |
+| activeOperationId | Operation currently being processed |
+| version | Record version for concurrent update control |
+| updatedAt | Timestamp when state was last confirmed |
 
-Không nhất thiết phải lưu đúng các field này trong mọi hệ thống. Điều quan trọng là retrieval phải biết trường nào thể hiện cấu hình hiện tại, trường nào mới là cấu hình dự kiến và trường nào chỉ phục vụ điều phối nội bộ.
+Not every system needs to store these exact fields. What matters is that retrieval knows which field represents the current configuration, which represents only the intended configuration, and which serves strictly internal orchestration.
 
-## 4. Xác định những tham số được phép công bố
+## 4. Determining Which Parameters Are Disclosable
 
-Parameters trong request provision có thể chứa nhiều loại dữ liệu. Một số trường mô tả cấu hình có thể trả về cho nền tảng; một số trường là bí mật hoặc chỉ dùng nội bộ. Broker nên phân loại trường ngay khi định nghĩa schema.
+Parameters in a provision request can contain many kinds of data. Some fields describe configuration that can be returned to the platform; some fields are secrets or internal-only. The broker should classify fields when defining the schema.
 
-Ví dụ cho dịch vụ PostgreSQL:
+Example for a PostgreSQL service:
 
-| Tham số | Phân loại | Có thể trả qua retrieval? | Lý do |
+| Parameter | Classification | Returnable via retrieval? | Reason |
 |---|---|---:|---|
-| engineVersion | Cấu hình | Có, nếu chính sách cho phép | Hữu ích để hiển thị phiên bản database |
-| storageGb | Cấu hình | Có | Mô tả dung lượng đã cấp |
-| backupEnabled | Cấu hình | Có | Cho biết tính năng đang bật |
-| backupRetentionDays | Cấu hình | Có, nếu được phép | Mô tả chính sách backup |
-| region | Metadata triển khai | Tùy chính sách | Có thể tiết lộ vị trí hạ tầng |
-| connectionLimit | Cấu hình | Có | Giúp nền tảng hiển thị giới hạn |
-| adminPassword | Bí mật | Không | Có thể dùng để đăng nhập quản trị |
-| accessToken | Bí mật | Không | Là thông tin xác thực |
-| privateKey | Bí mật | Không | Có thể cấp quyền truy cập tài nguyên |
-| internalEndpoint | Thông tin nội bộ | Tùy chính sách, mặc định không | Có thể tiết lộ topology hoặc mạng riêng |
-| tenantInternalId | Dữ liệu nội bộ | Không | Không cần công bố cho caller |
+| engineVersion | Configuration | Yes, if policy permits | Useful to display database version |
+| storageGb | Configuration | Yes | Describes provisioned capacity |
+| backupEnabled | Configuration | Yes | Indicates whether feature is enabled |
+| backupRetentionDays | Configuration | Yes, if permitted | Describes backup policy |
+| region | Deployment metadata | Depends on policy | May reveal infrastructure location |
+| connectionLimit | Configuration | Yes | Helps platform display limits |
+| adminPassword | Secret | No | Can be used for admin login |
+| accessToken | Secret | No | Authentication credential |
+| privateKey | Secret | No | May grant resource access |
+| internalEndpoint | Internal info | Policy-dependent, default no | May expose topology or private network |
+| tenantInternalId | Internal data | No | Does not need to be disclosed to caller |
 
-Không nên suy luận rằng một trường an toàn chỉ vì tên trường không có chữ password hoặc secret. Một URL có thể chứa token trong query string; một object metadata có thể lồng credential; một trường endpoint có thể tiết lộ mạng nội bộ. Việc phân loại cần dựa trên ngữ nghĩa và luồng sử dụng của dữ liệu.
+Do not infer that a field is safe merely because its name lacks the words password or secret. A URL may contain a token in its query string; a metadata object may embed credentials; an endpoint field may expose an internal network. Classification must be based on the semantics and data usage flow.
 
-Một chính sách công bố nên theo nguyên tắc allowlist: chỉ trường được đánh dấu rõ ràng là có thể công bố mới được đưa vào response. Không dùng denylist đơn giản kiểu “loại bỏ các key có tên password” vì secret có thể mang tên khác hoặc nằm sâu trong object lồng nhau.
+A disclosure policy should follow an allowlist principle: only fields explicitly marked as disclosable are included in the response. Do not use a naive denylist such as "strip keys named password" because secrets may have other names or be nested inside objects.
 
-## 5. Xây dựng mô hình cấu hình công khai riêng
+## 5. Building a Dedicated Public Configuration Model
 
-Không trả thẳng entity persistence hoặc Map<String, Object> thô từ database. Tạo DTO riêng cho dữ liệu được phép công bố:
+Do not return persistence entities or raw Map<String, Object> directly from the database. Create a dedicated DTO for disclosable data:
 
     public record PublicInstanceConfiguration(
             String engineVersion,
@@ -117,9 +117,9 @@ Không trả thẳng entity persistence hoặc Map<String, Object> thô từ dat
             long version) {
     }
 
-ServiceInstanceRecord là mô hình nội bộ; nó chứa tenant, desired parameters, operation và version nên không được serialize trực tiếp ra response OSB. PublicInstanceConfiguration là mô hình được phép công bố sau khi mapper đã chọn đúng trường và kiểm tra kiểu dữ liệu.
+ServiceInstanceRecord is an internal model; it contains tenant, desired parameters, operation, and version, so it must never be serialized directly into an OSB response. PublicInstanceConfiguration is the disclosable model produced after the mapper selects the proper fields and validates data types.
 
-Mapper có thể được triển khai rõ ràng:
+The mapper can be implemented explicitly:
 
     public final class PublicConfigurationMapper {
 
@@ -168,38 +168,38 @@ Mapper có thể được triển khai rõ ràng:
         }
     }
 
-Đây là ví dụ minh họa cho allowlist có kiểu. Trong hệ thống thật, cần định nghĩa cách xử lý trường cũ hoặc thiếu sau khi nâng cấp schema. Không nên tự động trả null cho mọi lỗi parse, vì việc đó có thể che giấu dữ liệu persistence hỏng. Có thể phân biệt trường tùy chọn với trường bắt buộc và ghi nhận lỗi dữ liệu nội bộ bằng mã lỗi an toàn.
+This is an illustrative example of a typed allowlist. In a real system, define how to handle legacy or missing fields after schema upgrades. Do not silently return null for every parse failure, as that can mask corrupted persistence data. Distinguish optional fields from required fields and log internal data errors with safe error codes.
 
-## 6. Luồng retrieval trong Spring Cloud Open Service Broker
+## 6. Retrieval Flow in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp extension point để ứng dụng triển khai truy xuất service instance. Ở các phiên bản phổ biến, logic này thuộc ServiceInstanceService và nhận request model tương ứng, ví dụ GetServiceInstanceRequest. Handler nên chuyển request thành lệnh truy xuất nội bộ; application service kiểm tra quyền và lấy trạng thái; mapper tạo response theo model của framework.
+Spring Cloud Open Service Broker provides an extension point for applications to implement service instance retrieval. In common versions, this logic belongs to ServiceInstanceService and receives the corresponding request model, such as GetServiceInstanceRequest. The handler should translate the request into an internal retrieval command; the application service validates permissions and reads state; the mapper builds the response using the framework's model.
 
-Một luồng xử lý:
+A processing flow:
 
-1. Nhận instance_id, service_id, plan_id từ request OSB.
-2. Xác thực caller theo cơ chế bảo vệ broker.
-3. Đọc instance theo ID từ repository.
-4. Kiểm tra instance tồn tại và thuộc tenant/organization mà caller được phép truy cập.
-5. Đối chiếu service_id và plan_id trong request với bản ghi đã lưu theo quy tắc của OSB.
-6. Chọn currentParameters đã được xác nhận, không lấy desiredParameters chưa hoàn tất.
-7. Map sang DTO công khai bằng allowlist.
-8. Tạo response retrieval bằng model của phiên bản Spring Cloud Open Service Broker đang sử dụng.
+1. Extract instance_id, service_id, and plan_id from the OSB request.
+2. Authenticate the caller according to the broker's security mechanism.
+3. Read the instance by ID from the repository.
+4. Verify the instance exists and belongs to a tenant/organization the caller is permitted to access.
+5. Cross-check service_id and plan_id in the request against the persisted record per OSB rules.
+6. Select the confirmed currentParameters, not uncompleted desiredParameters.
+7. Map to the public DTO using the allowlist.
+8. Construct the retrieval response using the model of the active Spring Cloud Open Service Broker version.
 
-Sơ đồ trình tự:
+Sequence diagram:
 
     Platform -> OSB Retrieval Handler: GET service_instances/{id}
     OSB Retrieval Handler -> Application Service: Retrieve command
-    Application Service -> Access Policy: Kiểm tra caller và tenant
+    Application Service -> Access Policy: Check caller and tenant
     Access Policy --> Application Service: Access granted
-    Application Service -> Instance Repository: Tìm instance theo ID
+    Application Service -> Instance Repository: Find instance by ID
     Instance Repository --> Application Service: Current instance state
-    Application Service -> Application Service: Đối chiếu serviceId/planId
-    Application Service -> Public Mapper: Chọn trường công khai
+    Application Service -> Application Service: Verify serviceId/planId
+    Application Service -> Public Mapper: Select public fields
     Public Mapper --> Application Service: Public configuration
     Application Service --> OSB Retrieval Handler: Retrieval result
     OSB Retrieval Handler --> Platform: OSB response
 
-Ví dụ pseudocode ở lớp application:
+Application-layer pseudocode example:
 
     public Mono<RetrievedInstance> retrieve(
             RetrieveInstanceCommand command) {
@@ -229,108 +229,108 @@ Ví dụ pseudocode ở lớp application:
                 });
     }
 
-Đây là pseudocode mô tả trách nhiệm, không phải chữ ký API bắt buộc của framework. Cần ánh xạ RetrievedInstance sang response model thực tế của Spring Cloud Open Service Broker và phiên bản OSB đang hỗ trợ. Nếu framework đã cung cấp originating identity hoặc tenant context trong request model, hãy dùng điểm tích hợp đó thay vì tự đọc HTTP request ở sâu trong application service.
+This is pseudocode illustrating responsibilities, not a mandatory framework API signature. Map RetrievedInstance to the actual response model of Spring Cloud Open Service Broker and the supported OSB version. If the framework already provides originating identity or tenant context in the request model, use that integration point instead of reading the HTTP request directly deep inside the application service.
 
-## 7. Kiểm soát quyền truy xuất instance
+## 7. Controlling Instance Retrieval Permissions
 
-Biết instance_id không có nghĩa caller được phép đọc instance. Broker cần xác minh quan hệ giữa caller, tenant và tài nguyên.
+Knowing instance_id does not mean the caller is allowed to read the instance. The broker must verify the relationship among caller, tenant, and resource.
 
-Các kiểm tra thường cần có:
+Checks typically required:
 
-- Caller đã xác thực và được phép gọi endpoint OSB.
-- Tenant được xác định từ nguồn tin cậy, không lấy từ query string hoặc parameters tùy ý.
-- Instance thuộc tenant hoặc phạm vi mà caller được quyền quản lý.
-- Service ID và plan ID trong request khớp với bản ghi hiện tại hoặc được xử lý theo quy tắc tương thích đã định nghĩa.
-- Caller chỉ được nhận trường dữ liệu phù hợp với vai trò và mục đích truy cập.
+- The caller is authenticated and permitted to call the OSB endpoint.
+- The tenant is determined from a trusted source, not taken from arbitrary query strings or parameters.
+- The instance belongs to the tenant or scope the caller is authorized to manage.
+- Service ID and plan ID in the request match the current record or are handled according to defined compatibility rules.
+- The caller receives only fields appropriate for their role and access purpose.
 
-Nếu broker hỗ trợ nhiều nền tảng hoặc nhiều loại caller, policy có thể khác nhau. Ví dụ, nền tảng quản lý broker có thể được phép truy vấn trạng thái vận hành; tenant application chỉ được xem một tập thông tin công khai. Không nên dùng cùng một DTO nội bộ cho mọi loại caller.
+If the broker supports multiple platforms or multiple caller types, policies may differ. For example, the platform managing the broker may be permitted to query operational state; a tenant application may only view a subset of public information. Do not reuse the same internal DTO for every caller type.
 
-Trường hợp instance không tồn tại và trường hợp caller không có quyền cũng cần được xử lý theo chính sách tránh lộ thông tin. Trong một số hệ thống, trả thông báo phân biệt rõ hai trường hợp có thể giúp dò tìm ID instance của tenant khác. Error mapper nên theo hợp đồng OSB và threat model của broker để quyết định thông tin nào được công bố.
+The case where an instance does not exist and the case where the caller lacks permission must also follow policies that prevent information leakage. In some systems, returning messages that clearly distinguish the two cases can enable probing instance IDs belonging to other tenants. The error mapper should follow the OSB contract and the broker's threat model to decide what information is disclosed.
 
-## 8. Truy xuất trong khi operation đang chạy
+## 8. Retrieving While an Operation Is in Progress
 
-Với provision hoặc update bất đồng bộ, retrieval có thể xảy ra khi backend chưa hoàn tất. Broker cần xác định rõ trạng thái nào được coi là current:
+With asynchronous provisioning or updating, retrieval may occur before the backend finishes. The broker must clearly define which state counts as current:
 
-| Tình huống | Cấu hình nên được coi là hiện tại | Nơi xem tiến độ |
+| Situation | Configuration Considered Current | Where to Check Progress |
 |---|---|---|
-| Provision đang chạy, tài nguyên chưa sẵn sàng | Chưa có cấu hình active hoàn chỉnh; chỉ trả những trường mà hợp đồng cho phép | Last operation |
-| Provision thành công | Cấu hình đã xác minh sau provision | Retrieval |
-| Update đang chạy | Cấu hình trước update vẫn là current cho đến khi backend xác nhận thay đổi | Last operation |
-| Update thành công | Cấu hình mới đã xác minh | Retrieval |
-| Update thất bại một phần | Trạng thái quan sát từ backend sau reconcile; không tự giả định rollback hoàn tất | Last operation và trạng thái lỗi đã chuẩn hóa |
-| Deprovision đang chạy | Instance đang trong quá trình thu hồi; response theo trạng thái và hợp đồng retrieval được hỗ trợ | Last operation |
+| Provision in progress, resource not ready | No complete active configuration yet; return only fields permitted by contract | Last operation |
+| Provision succeeded | Configuration verified after provision | Retrieval |
+| Update in progress | Pre-update configuration remains current until backend confirms changes | Last operation |
+| Update succeeded | New verified configuration | Retrieval |
+| Partial update failure | State observed from backend after reconciliation; do not assume complete rollback | Last operation and normalized error state |
+| Deprovision in progress | Instance is being reclaimed; response follows supported retrieval state and contract | Last operation |
 
-Nếu operation đang chạy, có thể trả metadata không nhạy cảm về trạng thái hiện tại nếu response model cho phép, nhưng không nên trộn progress fields vào cấu hình công khai một cách tùy tiện. Dữ liệu tiến độ thuộc endpoint last operation. Sau khi worker hoàn tất, repository phải cập nhật current configuration và operation trong một quy trình nhất quán.
+If an operation is running, non-sensitive metadata about the current state may be returned if the response model allows, but progress fields should not be arbitrarily mixed into public configuration. Progress data belongs to the last operation endpoint. After the worker completes, the repository must update current configuration and operation in a consistent process.
 
-## 9. Schema versioning và tương thích tham số
+## 9. Schema Versioning and Parameter Compatibility
 
-Schema parameters có thể thay đổi theo thời gian. Ví dụ phiên bản đầu dùng storageGb, phiên bản sau bổ sung storageClass hoặc đổi tên một trường. Instance cũ có thể vẫn lưu schema trước đó trong nhiều năm.
+Parameter schemas can evolve over time. For example, an initial version uses storageGb, while a later version adds storageClass or renames a field. Older instances may retain previous schemas in storage for years.
 
-Nên lưu version schema hoặc version cấu hình cùng instance:
+Store the schema version or configuration version alongside the instance:
 
     public record StoredConfiguration(
             int schemaVersion,
             Map<String, Object> values) {
     }
 
-Khi retrieval:
+During retrieval:
 
-1. Đọc schema version của instance.
-2. Chuyển dữ liệu cũ qua mapper tương thích nếu cần.
-3. Chọn allowlist theo schema và chính sách công bố hiện tại.
-4. Chuẩn hóa kiểu dữ liệu.
-5. Tạo response ổn định theo API version mà nền tảng đang sử dụng.
+1. Read the instance's schema version.
+2. Transform legacy data via a compatibility mapper if needed.
+3. Apply the allowlist according to the current schema and disclosure policy.
+4. Normalize data types.
+5. Produce a stable response matching the API version the platform is using.
 
-Không xóa ngay field cũ khỏi persistence khi catalog hoặc application code được nâng cấp. Cần có giai đoạn tương thích để retrieval, update và deprovision vẫn xử lý được instance cũ. Nếu một trường không còn được phép công bố, có thể ngừng trả trường đó mà vẫn giữ dữ liệu nội bộ nếu còn cần cho vận hành.
+Do not immediately drop legacy fields from persistence when upgrading the catalog or application code. Maintain a compatibility period so retrieval, update, and deprovision continue handling older instances. If a field is no longer permitted to be disclosed, stop returning that field while keeping the internal data if still needed for operations.
 
-## 10. Cache, nhất quán và hiệu năng
+## 10. Caching, Consistency, and Performance
 
-Retrieval thường được gọi trong các quy trình đồng bộ trạng thái của nền tảng. Endpoint nên đọc từ state store có thẩm quyền hoặc một read model được cập nhật có kiểm soát.
+Retrieval is frequently invoked during platform state synchronization workflows. The endpoint should read from an authoritative state store or a controlled read model.
 
-Một số nguyên tắc:
+Several principles:
 
-- Dùng index theo instance ID để truy vấn trực tiếp.
-- Không gọi backend chậm cho mọi GET nếu trạng thái đã được lưu và đủ mới để trả theo hợp đồng.
-- Nếu cần đối chiếu backend, xác định rõ độ trễ chấp nhận được và cách biểu diễn trạng thái chưa đồng bộ.
-- Cache chỉ chứa dữ liệu phù hợp với phạm vi tenant/caller; không dùng cache key chỉ theo instance ID nếu response có thể khác theo quyền.
-- Khi update hoàn tất, invalidation hoặc cập nhật read model phải được phối hợp với transaction trạng thái.
-- GET nên không tạo side effect như cấp phát, rotate credentials hoặc sửa plan.
+- Index by instance ID for direct lookup.
+- Do not call a slow backend on every GET if persisted state is sufficiently fresh to satisfy the contract.
+- If backend reconciliation is needed, clearly define acceptable staleness and how unsynchronized states are represented.
+- Cache only data appropriate to the tenant/caller scope; do not key caches solely by instance ID if responses can vary by permissions.
+- When an update completes, cache invalidation or read model updates must be coordinated with the state transaction.
+- GET should produce no side effects such as provisioning, rotating credentials, or modifying plans.
 
-Nếu dùng read replica hoặc cache eventual consistency, cần cân nhắc nền tảng vừa gửi update xong có thể lập tức truy vấn retrieval. Không trả dữ liệu cũ vô thời hạn. Có thể dùng version, updatedAt hoặc operation completion marker để xác định read model đã bắt kịp.
+If using read replicas or an eventually consistent cache, consider that the platform may call retrieval immediately after sending an update. Do not serve stale data indefinitely. Use a version, updatedAt, or operation completion marker to determine whether the read model has caught up.
 
-## 11. Kiểm thử retrieval và chính sách công bố
+## 11. Testing Retrieval and Disclosure Policies
 
-Kiểm thử cần chứng minh broker trả đúng dữ liệu, lọc đúng dữ liệu và kiểm tra quyền đúng:
+Testing must demonstrate that the broker returns accurate data, filters data properly, and enforces permissions correctly:
 
-| Phạm vi | Ca kiểm thử | Kết quả mong đợi |
+| Scope | Test Case | Expected Result |
 |---|---|---|
-| Catalog | Service có instancesRetrievable(true) | Catalog công bố đúng capability |
-| Handler | GET với instance ID hợp lệ | Trả response theo OSB/framework version |
-| Identifier | Query service/plan ID không khớp instance | Từ chối theo quy tắc hợp đồng |
-| Authorization | Caller thuộc tenant sở hữu instance | Cho phép đọc trường được công bố |
-| Authorization | Caller thuộc tenant khác | Không tiết lộ dữ liệu instance |
-| Allowlist | Parameters chứa storage và engine version | Chỉ các trường được cho phép xuất hiện |
-| Secret filtering | Parameters có password, token và private key | Không trường bí mật nào xuất hiện trong response hoặc log |
-| Async update | Desired plan khác current plan trong lúc operation chạy | Retrieval không trình bày desired config như current |
-| Schema migration | Instance lưu schema version cũ | Mapper tương thích tạo response an toàn |
-| Cache | Update hoàn tất rồi GET ngay | Response không bị giữ ở trạng thái cũ quá giới hạn |
-| Side effect | Gọi GET nhiều lần | Không tạo tài nguyên hoặc thay đổi instance |
+| Catalog | Service with instancesRetrievable(true) | Catalog accurately advertises capability |
+| Handler | GET with valid instance ID | Returns response matching OSB/framework version |
+| Identifier | Query service/plan ID does not match instance | Rejected per contract rules |
+| Authorization | Caller belongs to tenant owning instance | Permitted to read disclosable fields |
+| Authorization | Caller belongs to another tenant | Does not leak instance data |
+| Allowlist | Parameters contain storage and engine version | Only permitted fields appear |
+| Secret filtering | Parameters contain password, token, and private key | No secret fields appear in response or logs |
+| Async update | Desired plan differs from current plan while operation runs | Retrieval does not present desired config as current |
+| Schema migration | Instance stores legacy schema version | Compatibility mapper produces safe response |
+| Cache | Update completes followed immediately by GET | Response is not held at stale state past boundary |
+| Side effects | Repeated GET calls | Does not create resources or mutate instance |
 
-Nên có unit test cho PublicConfigurationMapper với payload lồng nhau và các kiểu dữ liệu sai; contract test cho JSON response; integration test cho authorization và persistence; test bảo mật xác nhận secret không xuất hiện trong body, exception message hoặc log.
+Write unit tests for PublicConfigurationMapper covering nested payloads and malformed types; contract tests for JSON responses; integration tests for authorization and persistence; and security tests verifying that secrets never appear in bodies, exception messages, or logs.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- Bật instances_retrievable nhưng chưa triển khai endpoint retrieval.
-- Trả nguyên entity persistence hoặc toàn bộ parameters đã nhận từ request.
-- Chỉ loại bỏ các key có tên password, bỏ sót token hoặc secret lồng nhau.
-- Lấy desired parameters đang xử lý làm cấu hình hiện tại.
-- Tin service ID, plan ID hoặc tenant ID do caller gửi mà không đối chiếu state store.
-- Cho rằng biết instance ID là đủ quyền truy xuất.
-- Dùng GET để gọi backend có side effect hoặc tự động sửa trạng thái.
-- Cache dữ liệu theo instance ID nhưng bỏ qua khác biệt quyền giữa các caller.
-- Thay schema parameters mà không hỗ trợ retrieval cho instance cũ.
-- Ghi nguyên parameters hoặc response retrieval vào log dù có dữ liệu nhạy cảm.
+- Enabling instances_retrievable without implementing the retrieval endpoint.
+- Returning the raw persistence entity or all parameters received in the request.
+- Stripping only keys named password while missing tokens or nested secrets.
+- Treating in-flight desired parameters as the current configuration.
+- Trusting service ID, plan ID, or tenant ID sent by the caller without checking the state store.
+- Assuming knowing the instance ID suffices for retrieval authorization.
+- Using GET to call backends with side effects or auto-repair state.
+- Caching data by instance ID while ignoring permission differences across callers.
+- Changing parameter schemas without supporting retrieval for legacy instances.
+- Logging raw parameters or retrieval responses containing sensitive data.
 
-## Kết luận
+## Conclusion
 
-Truy xuất cấu hình hiện tại giúp nền tảng và hệ thống vận hành đọc lại trạng thái service instance sau khi provision hoặc update. Trong Spring Cloud Open Service Broker, broker công bố khả năng này bằng instances_retrievable và triển khai extension point retrieval phù hợp với phiên bản framework. Trước khi trả response, broker phải xác thực caller, kiểm tra quyền trên instance, đối chiếu service/plan ID và chuyển cấu hình thực tế qua một allowlist có kiểu. Giữ riêng requested, desired và current configuration giúp retrieval không công bố nhầm thay đổi chưa hoàn tất; DTO công khai riêng và kiểm thử secret filtering giúp broker chỉ tiết lộ đúng những tham số được phép công bố.
+Retrieving current configuration enables platforms and operational systems to read back service instance state after provisioning or updating. In Spring Cloud Open Service Broker, a broker advertises this capability via instances_retrievable and implements the retrieval extension point matching its framework version. Before returning a response, the broker must authenticate the caller, check instance permissions, verify service/plan IDs, and pass the actual configuration through a typed allowlist. Keeping requested, desired, and current configurations separate prevents retrieval from prematurely exposing incomplete changes; dedicated public DTOs and secret filtering tests ensure the broker discloses only permitted parameters.

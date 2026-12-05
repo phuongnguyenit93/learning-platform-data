@@ -1,140 +1,140 @@
-# Phân biệt lọc trước với lọc sau tìm kiếm và ảnh hưởng đến số kết quả
+# Distinguishing Pre-Filtering from Post-Filtering and Impact on Result Count
 
-Tìm kiếm vector xếp hạng tài liệu theo mức gần nhau giữa embedding của câu hỏi và embedding đã lưu. Trong ứng dụng thực tế, không phải mọi tài liệu trong kho đều được phép hoặc phù hợp để tham gia một truy vấn. Hệ thống có thể cần giới hạn theo tenant, loại tài liệu, ngôn ngữ, trạng thái hiệu lực hoặc thời gian cập nhật. Vị trí áp dụng điều kiện lọc ảnh hưởng trực tiếp đến tập ứng viên, số kết quả trả về, độ trễ và khả năng bảo vệ dữ liệu.
+Vector search ranks documents by proximity between the query embedding and stored embeddings. In real-world applications, not every document in the store is permitted or relevant to participate in a query. A system may need to restrict by tenant, document type, language, effective status, or update time. Where the filter condition is applied directly affects the candidate set, returned result count, latency, and data protection.
 
-Hai cách xử lý thường được nhắc đến là **lọc trước tìm kiếm (pre-filter)** và **lọc sau tìm kiếm (post-filter)**. Lọc trước giới hạn tập tài liệu đủ điều kiện trước khi chọn các vector gần nhất. Lọc sau lấy một tập ứng viên gần nhất trước, rồi mới loại những tài liệu không thỏa điều kiện. Nếu lọc sau chỉ nhận một số lượng ứng viên nhỏ, kết quả cuối cùng có thể ít hơn topK dù trong kho vẫn còn nhiều tài liệu phù hợp với bộ lọc.
+Two commonly discussed approaches are **pre-filtering** and **post-filtering**. Pre-filtering restricts the eligible document set before selecting the nearest vectors. Post-filtering retrieves a set of nearest candidates first, then removes documents that fail the condition. If post-filtering starts from only a small candidate pool, the final result count may be less than `topK` even when the store still contains many documents matching the filter.
 
-Trong Spring AI, SearchRequest có thể mang filterExpression để chuyển điều kiện lọc xuống VectorStore. Tuy nhiên, cách backend thực thi điều kiện đó phụ thuộc từng vector store và loại chỉ mục. Cần phân biệt ý nghĩa logic của điều kiện lọc với cách bộ máy tìm kiếm thực sự duyệt chỉ mục vector.
+In Spring AI, `SearchRequest` can carry `filterExpression` to pass filter conditions down to `VectorStore`. However, how the backend executes that condition depends on each vector store and index type. You must distinguish the logical meaning of a filter condition from how the search engine physically traverses the vector index.
 
-## 1. Bài toán lọc trong tìm kiếm tương đồng
+## 1. The Filtering Problem in Similarity Search
 
-Giả sử kho tri thức của một ứng dụng có 10.000 chunk từ nhiều khách hàng. Một người dùng thuộc tenant A hỏi: “Điều kiện hoàn tiền là gì?”. Kho có 1.000 chunk của tenant A, 4.000 chunk của tenant B và phần còn lại thuộc các tenant khác.
+Suppose an application's knowledge base holds 10,000 chunks across multiple customers. A user belonging to tenant A asks: "What are the refund conditions?". The store contains 1,000 chunks for tenant A, 4,000 chunks for tenant B, and the remainder for other tenants.
 
-Ứng dụng cần tìm các đoạn gần nghĩa với câu hỏi trong phạm vi tenant A. Nếu tìm kiếm vector trên toàn bộ kho trước rồi mới loại các kết quả không thuộc tenant A, một số vị trí đầu có thể bị chiếm bởi tài liệu của tenant khác. Khi đó, ứng dụng nhận được ít kết quả hơn số lượng yêu cầu, mặc dù tenant A có nhiều tài liệu.
+The application needs passages semantically close to the question within tenant A's scope. If vector search runs over the entire store first and only afterward discards results not belonging to tenant A, some top positions may be occupied by other tenants' documents. Then the application receives fewer results than requested, even though tenant A has plenty of documents.
 
-Điều kiện lọc có thể phục vụ nhiều mục đích:
+Filter conditions can serve many purposes:
 
-- **Phân tách tenant:** chỉ truy xuất dữ liệu thuộc tenant của người dùng đã xác thực.
-- **Phân loại nội dung:** chỉ tìm trong chính sách, hướng dẫn, FAQ hoặc tài liệu kỹ thuật.
-- **Ngôn ngữ:** giới hạn tài liệu theo ngôn ngữ phù hợp với truy vấn.
-- **Trạng thái:** chỉ tìm tài liệu đang hiệu lực hoặc đã được phê duyệt.
-- **Thời gian:** giới hạn theo khoảng thời gian hoặc phiên bản nghiệp vụ.
-- **Phạm vi quyền:** chỉ đưa vào tìm kiếm tài liệu mà người dùng có quyền xem.
+- **Tenant isolation:** retrieve only data belonging to the authenticated user's tenant.
+- **Content classification:** search only within policies, guides, FAQs, or technical docs.
+- **Language:** restrict documents to the language matching the query.
+- **Status:** search only active or approved documents.
+- **Time:** restrict by time range or business version.
+- **Permission scope:** include in search only documents the user is permitted to view.
 
-Điều kiện lọc phải xuất phát từ yêu cầu nghiệp vụ và ngữ cảnh đáng tin cậy. Với tenant và quyền truy cập, ứng dụng phải xác định điều kiện ở phía máy chủ dựa trên danh tính đã xác thực.
+Filter conditions must originate from business rules and a trusted context. For tenant and access permissions, the application must determine conditions server-side based on the authenticated identity.
 
-## 2. Lọc trước tìm kiếm (pre-filter)
+## 2. Pre-Filtering
 
-Lọc trước giới hạn tập dữ liệu đủ điều kiện trước khi chọn các vector gần nhất. Có thể hình dung quy trình:
+Pre-filtering restricts the eligible dataset before selecting the nearest vectors. You can picture the workflow:
 
-1. Áp dụng điều kiện metadata để xác định tập tài liệu được phép tham gia.
-2. Tìm các vector gần câu hỏi nhất trong tập đủ điều kiện.
-3. Xếp hạng và trả về tối đa topK kết quả, đồng thời áp dụng các điều kiện khác như ngưỡng tương đồng.
+1. Apply metadata conditions to determine the eligible document set.
+2. Find the vectors nearest to the query within the eligible set.
+3. Rank and return up to `topK` results, while applying other constraints such as similarity threshold.
 
-Ví dụ, nếu truy vấn chỉ được phép tìm trong tenant A, tập ứng viên của phép tìm kiếm được giới hạn vào các tài liệu có tenantId bằng tenant-a. Các vector thuộc tenant khác không cạnh tranh vị trí trong danh sách kết quả.
+For example, if a query may only search within tenant A, the candidate pool for the search is restricted to documents with `tenantId` equal to `tenant-a`. Vectors from other tenants do not compete for slots in the result list.
 
-### 2.1. Đặc điểm của pre-filter
+### 2.1. Characteristics of Pre-Filtering
 
-- Kết quả gần nhất được chọn trong phạm vi đã lọc.
-- Nếu tập đủ điều kiện có ít nhất topK tài liệu phù hợp với truy vấn và backend tìm được chúng, hệ thống có thể trả đủ topK.
-- Nếu bộ lọc quá hẹp hoặc không có tài liệu phù hợp, số kết quả vẫn có thể thấp hơn topK hoặc bằng không.
-- Điều kiện lọc được thực thi trong backend có thể giảm lượng dữ liệu phải chuyển về ứng dụng.
-- Với truy vấn phân quyền, lọc tại backend giúp giới hạn dữ liệu tham gia truy xuất và giảm nguy cơ để nội dung ngoài phạm vi xuất hiện trong tầng ứng dụng.
+- The nearest results are selected within the filtered scope.
+- If the eligible set contains at least `topK` documents matching the query and the backend finds them, the system can return the full `topK`.
+- If the filter is too narrow or no documents match, the result count can still be below `topK` or zero.
+- Executing the filter inside the backend can reduce the amount of data transferred back to the application.
+- For authorization-scoped queries, filtering in the backend helps constrain which data participates in retrieval and reduces the risk of out-of-scope content reaching the application layer.
 
-Pre-filter không tự động bảo đảm tìm kiếm chính xác hoặc đủ kết quả. Với chỉ mục vector gần đúng (ANN), backend có thể duyệt một số ứng viên từ chỉ mục rồi áp dụng điều kiện metadata trong quá trình tìm kiếm. Nếu chỉ mục hoặc cấu hình không duyệt đủ ứng viên, kết quả vẫn có thể ít hơn topK. Cần kiểm tra cách backend kết hợp lọc với chỉ mục.
+Pre-filtering does not automatically guarantee exact search or full result counts. With approximate nearest neighbor (ANN) indexes, the backend may traverse a number of candidates from the index and apply metadata conditions during the search. If the index or configuration does not inspect enough candidates, results can still be fewer than `topK`. Verify how your backend combines filtering with indexing.
 
-## 3. Lọc sau tìm kiếm (post-filter)
+## 3. Post-Filtering
 
-Lọc sau lấy một tập các vector gần nhất từ kho trước, sau đó mới áp dụng điều kiện metadata:
+Post-filtering retrieves a set of nearest vectors from the store first, and only afterward applies metadata conditions:
 
-1. Tìm candidateK vector gần câu hỏi nhất trên tập dữ liệu mà truy vấn ban đầu nhìn thấy.
-2. Nhận các tài liệu ứng viên.
-3. Loại tài liệu không thỏa điều kiện metadata.
-4. Trả về tối đa topK tài liệu còn lại.
+1. Find `candidateK` vectors nearest to the query across the dataset visible to the initial search.
+2. Receive the candidate documents.
+3. Discard documents failing the metadata condition.
+4. Return up to `topK` remaining documents.
 
-Ví dụ, ứng dụng lấy 5 kết quả gần nhất trên toàn bộ kho rồi lọc tenant A. Nếu trong 5 kết quả chỉ có một tài liệu thuộc tenant A, danh sách cuối cùng chỉ còn một tài liệu. Kho có thể vẫn chứa hàng trăm tài liệu phù hợp của tenant A, nhưng chúng không nằm trong 5 ứng viên ban đầu nên không được xem xét.
+For example, the application fetches the top 5 nearest results across the entire store and then filters for tenant A. If only one of those 5 results belongs to tenant A, the final list has only one document. The store may hold hundreds of matching documents for tenant A, yet because they fell outside the initial 5 candidates, they are never considered.
 
-### 3.1. Đặc điểm của post-filter
+### 3.1. Characteristics of Post-Filtering
 
-- Có thể dễ triển khai ở tầng ứng dụng khi backend không hỗ trợ bộ lọc cần thiết.
-- Có thể dùng như bước kiểm tra bổ sung sau khi backend truy xuất.
-- Số kết quả sau lọc thường thấp hơn hoặc bằng số ứng viên ban đầu.
-- Có nguy cơ bỏ lỡ tài liệu phù hợp nằm ngoài tập ứng viên đã lấy.
-- Có thể cần lấy nhiều ứng viên hơn, làm tăng chi phí truy vấn, dữ liệu truyền về và thời gian xử lý.
+- Can be straightforward to implement in the application layer when the backend lacks the needed filter support.
+- Can serve as an additional verification step after backend retrieval.
+- Post-filter result count is always less than or equal to the initial candidate count.
+- Carries the risk of missing relevant documents outside the fetched candidate pool.
+- May require fetching more candidates, increasing query cost, network transfer, and processing time.
 
-Post-filter không nên là ranh giới phân quyền chính. Nếu backend đã trả tài liệu ngoài tenant vào tiến trình ứng dụng rồi mới lọc, nội dung đó đã đi qua một tầng xử lý có thể ghi log, đo đạc hoặc xử lý nhầm. Với dữ liệu cần cách ly, hãy đẩy điều kiện quyền truy cập xuống backend và xác minh backend thực sự áp dụng điều kiện đó trong truy vấn.
+Post-filtering should not serve as the primary authorization boundary. If the backend already returned cross-tenant documents into the application process before filtering, that content has already passed through a layer where it could be logged, metered, or mishandled. For isolated data, push access-control conditions down to the backend and verify that the backend actually enforces them in the query.
 
-## 4. So sánh pre-filter và post-filter
+## 4. Comparing Pre-Filtering and Post-Filtering
 
-| Tiêu chí | Pre-filter | Post-filter |
+| Criterion | Pre-filter | Post-filter |
 |---|---|---|
-| Thời điểm lọc | Giới hạn tập đủ điều kiện trước khi chọn kết quả gần nhất | Lọc sau khi đã lấy một tập ứng viên gần nhất |
-| Tập được xếp hạng | Các tài liệu thỏa điều kiện lọc | Tập ứng viên ban đầu, có thể chứa tài liệu không thỏa điều kiện |
-| Số kết quả | Có thể đạt topK nếu đủ tài liệu phù hợp và backend tìm được chúng | Không vượt số ứng viên đã lấy; thường có thể thiếu topK |
-| Khả năng bỏ lỡ tài liệu phù hợp | Phụ thuộc cách backend kết hợp filter và chỉ mục | Cao hơn khi tài liệu phù hợp nằm ngoài tập ứng viên ban đầu |
-| Chi phí | Có thể giảm dữ liệu ứng viên; hiệu năng phụ thuộc backend và độ chọn lọc | Có thể tăng số ứng viên phải lấy và xử lý |
-| Phân quyền | Phù hợp hơn khi backend thực thi filter đáng tin cậy | Không nên dùng làm cơ chế phân quyền duy nhất |
-| Cách triển khai | Filter expression hoặc điều kiện truy vấn của vector store | Lấy kết quả rồi lọc trong ứng dụng hoặc tầng truy vấn ngoài |
+| Filtering timing | Restricts eligible set before selecting nearest results | Filters after fetching a pool of nearest candidates |
+| Ranked set | Documents satisfying the filter condition | Initial candidate pool, which may include non-matching documents |
+| Result count | Can reach `topK` if enough matching documents exist and the backend finds them | Cannot exceed fetched candidates; often falls short of `topK` |
+| Risk of missing relevant docs | Depends on how the backend combines filter and index | Higher when relevant documents fall outside the initial candidate pool |
+| Cost | Can shrink candidate data; performance depends on backend and selectivity | Can increase the number of candidates fetched and processed |
+| Authorization | Better suited when the backend reliably executes the filter | Should not be used as the sole authorization mechanism |
+| Implementation | Filter expression or vector store query predicate | Fetch results, then filter in the application or an outer query layer |
 
-Khác biệt cốt lõi là tập tài liệu nào được tham gia vào bước chọn các vector gần nhất. Với pre-filter, thứ hạng được xác định trong tập đã lọc. Với post-filter, ứng dụng chỉ giữ lại những tài liệu thỏa điều kiện trong danh sách đã được xếp hạng trước đó.
+The core difference is which set of documents participates in selecting the nearest vectors. With pre-filtering, ranking is determined inside the filtered set. With post-filtering, the application merely retains matching documents from a previously ranked list.
 
-## 5. Ảnh hưởng đến số lượng kết quả
+## 5. Impact on Result Count
 
-Giả sử người dùng yêu cầu topK bằng 5. Trong toàn bộ kho, 20% tài liệu thuộc tenant đang truy vấn.
+Suppose a user requests `topK` equal to 5. Across the whole store, 20% of documents belong to the querying tenant.
 
-Nếu post-filter lấy đúng 5 ứng viên gần nhất toàn cục, số tài liệu thuộc tenant có thể rất ít. Với giả định minh họa rằng phân bố tenant trong các ứng viên gần giống tỷ lệ toàn kho, số kết quả còn lại trung bình chỉ khoảng:
+If post-filtering fetches exactly 5 global nearest candidates, the number of documents belonging to the tenant can be very small. Under the illustrative assumption that tenant distribution among nearest candidates mirrors the overall store proportion, the average remaining result count is only around:
 
 \[
 5 \times 20\% = 1
 \]
 
-Đây chỉ là phép ước lượng trực quan. Các tài liệu gần câu hỏi có thể tập trung ở một tenant cụ thể, nên kết quả thực tế không nhất thiết tuân theo tỷ lệ toàn kho.
+This is only an intuitive estimate. Documents close to the question might cluster within a specific tenant, so actual counts do not necessarily follow overall store ratios.
 
-Với pre-filter, hệ thống chọn 5 tài liệu gần nhất trong tập tenant đã giới hạn. Nếu tập đó có đủ tài liệu và backend tìm được các ứng viên phù hợp, kết quả có thể đạt đủ 5.
+With pre-filtering, the system selects the 5 nearest documents within the restricted tenant set. If that set has enough documents and the backend locates suitable candidates, the result can reach all 5.
 
-### 5.1. Ví dụ số lượng
+### 5.1. Count Example
 
-| Bước | Post-filter | Pre-filter |
+| Step | Post-filter | Pre-filter |
 |---|---:|---:|
-| Số tài liệu trong kho | 10.000 | 10.000 |
-| Tài liệu thỏa filter tenant A | 2.000 | 2.000 |
-| Số ứng viên lấy trước/sau lọc | 5 ứng viên toàn kho | Tìm trong 2.000 tài liệu đủ điều kiện |
-| Ứng viên thuộc tenant A | 1 | Không áp dụng |
-| Kết quả cuối | 1 | Tối đa 5 |
+| Documents in store | 10,000 | 10,000 |
+| Documents matching tenant A filter | 2,000 | 2,000 |
+| Candidates fetched pre/post filter | 5 global candidates | Search within 2,000 eligible documents |
+| Candidates belonging to tenant A | 1 | Not applicable |
+| Final results | 1 | Up to 5 |
 
-Nếu post-filter lấy trước 50 ứng viên, có thể thu được nhiều hơn 1 tài liệu tenant A. Tuy nhiên, không có bảo đảm 50 ứng viên sẽ chứa đủ 5 tài liệu phù hợp. Khi bộ lọc có độ chọn lọc cao, cần tăng lượng ứng viên hoặc dùng cách lọc trong backend.
+If post-filtering initially fetches 50 candidates, it may obtain more than 1 tenant A document. Still, there is no guarantee 50 candidates will contain 5 matching documents. When a filter is highly selective, you must increase candidate count or perform filtering inside the backend.
 
-### 5.2. Công thức ước lượng khi lấy dư ứng viên
+### 5.2. Estimation Formula When Over-Fetching Candidates
 
-Gọi:
+Let:
 
-- K là số kết quả ứng dụng mong muốn.
-- C là số ứng viên lấy trước khi post-filter.
-- s là tỷ lệ tài liệu thỏa bộ lọc trong tập ứng viên.
+- K be the number of results desired by the application.
+- C be the number of candidates fetched before post-filtering.
+- s be the fraction of documents satisfying the filter within the candidate pool.
 
-Theo một giả định phân bố đơn giản, số kết quả còn lại kỳ vọng xấp xỉ:
+Under a simple distributional assumption, the expected remaining result count is approximately:
 
 \[
 E[\text{results}] \approx C \times s
 \]
 
-Để có kỳ vọng ít nhất K kết quả, có thể ước lượng:
+To expect at least K results, you can estimate:
 
 \[
 C \approx \frac{K}{s}
 \]
 
-Ví dụ, cần 5 kết quả và ước lượng chỉ 10% ứng viên thỏa filter thì có thể bắt đầu thử lấy khoảng 50 ứng viên. Đây không phải bảo đảm thống kê cho từng truy vấn. Tỷ lệ thỏa filter trong nhóm vector gần câu hỏi có thể khác tỷ lệ toàn kho; phải đo trên dữ liệu thực tế.
+For example, needing 5 results when estimating only 10% of candidates pass the filter suggests starting around 50 candidates. This is not a statistical guarantee per query. The pass rate among vectors near the question can differ from the store-wide ratio; measure on real data.
 
-Lấy dư ứng viên giúp giảm tình trạng thiếu kết quả, nhưng không khắc phục triệt để giới hạn của post-filter. Nó có thể làm tăng độ trễ, chi phí truyền dữ liệu và bộ nhớ. Nếu candidateK vượt giới hạn backend hoặc ứng dụng, cần thiết kế truy vấn khác thay vì tiếp tục tăng số lượng.
+Over-fetching candidates reduces result shortages, yet it does not fundamentally resolve post-filtering's limitations. It can raise latency, data transfer cost, and memory usage. If `candidateK` exceeds backend or application limits, redesign the query instead of continuing to raise the count.
 
-## 6. Dùng filterExpression trong Spring AI
+## 6. Using filterExpression in Spring AI
 
-Spring AI cho phép truyền điều kiện metadata qua SearchRequest. Ví dụ tìm tối đa 5 tài liệu trong tenant A và nhóm chính sách:
+Spring AI allows passing metadata conditions via `SearchRequest`. Example searching for up to 5 documents in tenant A and the policy group:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Điều kiện để được hoàn tiền là gì?")
+    .query("What are the conditions for a refund?")
     .topK(5)
     .filterExpression(
         "tenantId == 'tenant-a' && documentType == 'policy'"
@@ -144,21 +144,21 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Trong trường hợp backend hỗ trợ filter expression, điều kiện được chuyển tới vector store để thực thi cùng truy vấn. Đây là cách ưu tiên khi cần giới hạn tập dữ liệu ngay tại kho.
+When the backend supports filter expressions, the condition is passed to the vector store to execute with the query. This is the preferred approach when constraining the dataset right at the store.
 
-Một số lưu ý:
+Key considerations:
 
-- Cú pháp filter expression và toán tử được hỗ trợ phụ thuộc phiên bản Spring AI và vector store.
-- Kiểu dữ liệu metadata phải khớp với cách biểu thức so sánh.
-- Giá trị tenant phải lấy từ ngữ cảnh bảo mật phía máy chủ.
-- Không nối trực tiếp chuỗi filter từ input người dùng; xây dựng biểu thức từ các trường đã xác thực và escape theo parser của backend.
-- Kiểm tra backend có thực sự áp dụng filter trong quá trình tìm kiếm hay chỉ lọc các ứng viên đã duyệt.
+- Supported filter expression syntax and operators depend on the Spring AI version and vector store.
+- Metadata data types must match how the expression compares them.
+- Tenant values must come from the server-side security context.
+- Never concatenate filter strings directly from user input; build expressions from validated fields and escape per the backend parser.
+- Verify whether the backend actually applies the filter during search or merely filters traversed candidates.
 
-Nếu backend không hỗ trợ biểu thức hoặc không hỗ trợ kiểu lọc cần thiết, cần chọn adapter, truy vấn native hoặc chiến lược khác có thể kiểm soát được. Không giả định mọi implementation VectorStore có cùng mức hỗ trợ metadata.
+If the backend does not support the expression or required filter type, choose an adapter, native query, or another controllable strategy. Never assume every `VectorStore` implementation has identical metadata support.
 
-## 7. Minh họa post-filter ở tầng ứng dụng
+## 7. Illustrating Application-Layer Post-Filtering
 
-Post-filter có thể được viết bằng cách lấy một số ứng viên lớn hơn topK, sau đó lọc metadata trong Java:
+Post-filtering can be written by fetching more candidates than `topK`, then filtering metadata in Java:
 
 ~~~java
 import java.util.List;
@@ -188,15 +188,15 @@ public List<Document> searchWithPostFilter(
 }
 ~~~
 
-Đây là ví dụ để minh họa ảnh hưởng của post-filter. authorizedTenantId phải được lấy từ security context hoặc dịch vụ phân quyền đáng tin cậy. Không dùng giá trị tenant do client gửi trực tiếp. Trong hệ thống đa tenant có dữ liệu nhạy cảm, không dùng cách này thay cho filter phía backend.
+This example illustrates the impact of post-filtering. `authorizedTenantId` must come from the security context or a trusted authorization service. Never use a client-submitted tenant value directly. In multi-tenant systems with sensitive data, do not use this pattern in place of backend filtering.
 
-Nếu chỉ lấy candidateK bằng requestedK, danh sách sau lọc thường thiếu kết quả khi một phần ứng viên thuộc tenant khác. Tăng candidateK có thể cải thiện số lượng nhưng không bảo đảm đủ kết quả và có thể làm tăng chi phí.
+If you fetch `candidateK` equal to `requestedK`, the filtered list will frequently lack results whenever part of the candidate pool belongs to other tenants. Raising `candidateK` can improve counts but does not guarantee full results and can increase cost.
 
-Ngoài ra, ví dụ giả định metadata có trường tenantId kiểu chuỗi. Nếu dữ liệu lưu kiểu khác, cần chuẩn hóa và so sánh đúng kiểu. Nếu metadata có thể null, cần kiểm tra an toàn trước khi truy cập.
+Additionally, the example assumes metadata contains a string `tenantId` field. If stored as another type, normalize and compare with matching types. If metadata can be null, guard safely before accessing it.
 
-## 8. Điều kiện lọc trong truy vấn PostgreSQL/PGvector
+## 8. Filter Conditions in PostgreSQL/PGvector Queries
 
-Với PGvector, điều kiện metadata có thể được biểu diễn trong câu truy vấn SQL cùng phép đo khoảng cách vector. Ví dụ khái quát dùng toán tử cosine distance <=>:
+With PGvector, metadata conditions can be expressed in the SQL query alongside the vector distance operator. A general example using the cosine distance operator `<=>`:
 
 ~~~sql
 SELECT id, content, metadata
@@ -206,161 +206,161 @@ ORDER BY embedding <=> CAST(:query_vector AS vector)
 LIMIT :top_k;
 ~~~
 
-Về mặt logic SQL, WHERE giới hạn các hàng đủ điều kiện trước khi ORDER BY và LIMIT xác định kết quả. Đây là dạng truy vấn có ngữ nghĩa pre-filter.
+In SQL logical semantics, `WHERE` restricts eligible rows before `ORDER BY` and `LIMIT` determine the results. This is a query form with pre-filtering semantics.
 
-Tên bảng, cột embedding, cột metadata và cách bind vector phải khớp schema thực tế của ứng dụng. Ví dụ này mô tả ý tưởng truy vấn; không phải tên bảng cố định của mọi cấu hình PGvectorStore.
+Table names, embedding columns, metadata columns, and vector binding must match the application's actual schema. This example illustrates the query idea; it is not a fixed table name across all `PGvectorStore` configurations.
 
-### 8.1. Chú ý khi dùng chỉ mục ANN
+### 8.1. Notes When Using ANN Indexes
 
-Ngữ nghĩa của câu SQL không đồng nghĩa với việc chỉ mục vector luôn duyệt toàn bộ tập đã lọc trước khi tìm gần nhất. Với chỉ mục gần đúng như HNSW hoặc IVFFlat, backend có thể duyệt các ứng viên từ chỉ mục rồi áp dụng điều kiện metadata trong quá trình hoặc sau bước duyệt. Khi bộ lọc có độ chọn lọc cao, số hàng còn lại có thể thấp hơn LIMIT.
+SQL logical semantics do not imply that a vector index always scans the entire filtered set before finding nearest neighbors. With approximate indexes such as HNSW or IVFFlat, the backend may traverse candidates from the index and apply metadata conditions during or after traversal. When the filter is highly selective, remaining rows can be fewer than `LIMIT`.
 
-PGvector có các tùy chọn và cơ chế iterative index scan ở những phiên bản hỗ trợ, cho phép tiếp tục duyệt thêm ứng viên khi điều kiện lọc làm số kết quả chưa đủ. Cấu hình và hành vi phụ thuộc phiên bản extension, loại chỉ mục và tham số tìm kiếm. Cần đọc tài liệu đúng phiên bản, đo trên dữ liệu thực và kiểm tra số kết quả thực nhận.
+PGvector provides options and iterative index scan mechanisms in supported versions, allowing continued scanning for more candidates when filtering leaves too few results. Configuration and behavior depend on the extension version, index type, and search parameters. Read the documentation for your exact version, measure on real data, and inspect actual returned counts.
 
-Vì vậy, khi đánh giá pre-filter với PGvector, cần xem cả:
+Therefore, when evaluating pre-filtering with PGvector, examine all of:
 
-- Câu SQL có đặt điều kiện metadata trong truy vấn hay không.
-- PostgreSQL chọn kế hoạch thực thi nào.
-- Chỉ mục vector là exact scan hay approximate scan.
-- Số ứng viên được duyệt và số hàng còn lại sau filter.
-- Cấu hình iterative scan hoặc tham số tìm kiếm có áp dụng không.
-- Độ trễ, mức sử dụng tài nguyên và recall trên tập đánh giá.
+- Whether the SQL query includes metadata conditions in the query.
+- Which execution plan PostgreSQL chooses.
+- Whether the vector index performs an exact scan or an approximate scan.
+- How many candidates are scanned and how many rows remain after filtering.
+- Whether iterative scan settings or search parameters apply.
+- Latency, resource utilization, and recall on an evaluation set.
 
-Không nên kết luận rằng chỉ cần có WHERE là mọi truy vấn ANN sẽ luôn trả đủ topK tài liệu thỏa filter.
+Do not conclude that simply having a `WHERE` clause guarantees every ANN query will always return a full `topK` of matching documents.
 
-## 9. Lọc trước, lọc sau và độ chính xác tìm kiếm gần đúng
+## 9. Pre-Filtering, Post-Filtering, and Approximate Search Accuracy
 
-Pre-filter và post-filter là hai khái niệm về thứ tự logic. Khi có ANN index, cách backend thực hiện vật lý có thể phức tạp hơn:
+Pre-filtering and post-filtering are two concepts about logical ordering. When an ANN index is present, physical backend execution can be more nuanced:
 
-1. **Exact search trên tập đã lọc:** backend xét các vector thuộc tập đủ điều kiện và xếp hạng chính xác theo phép đo đã chọn. Nếu đủ dữ liệu, đây là cơ sở rõ ràng để nhận topK trong tập lọc.
-2. **ANN với filter tích hợp:** backend duyệt chỉ mục gần đúng và kết hợp điều kiện metadata. Tùy cách triển khai, bộ lọc có thể khiến chỉ một phần ứng viên được giữ lại.
-3. **ANN rồi post-filter:** backend lấy một số ứng viên gần nhất trước, sau đó loại những ứng viên không thỏa điều kiện.
-4. **Iterative filtering/scan:** backend tiếp tục duyệt thêm ứng viên cho tới khi đạt số lượng hoặc chạm giới hạn cấu hình.
+1. **Exact search over the filtered set:** the backend evaluates vectors within the eligible set and ranks exactly under the chosen metric. Given enough data, this provides a clear basis for obtaining `topK` within the filtered set.
+2. **ANN with integrated filtering:** the backend traverses the approximate index while incorporating metadata conditions. Depending on implementation, filtering may retain only a subset of candidates.
+3. **ANN followed by post-filtering:** the backend fetches nearest candidates first, then discards those failing the condition.
+4. **Iterative filtering/scan:** the backend continues scanning additional candidates until reaching the target count or hitting a configured limit.
 
-Một hệ thống có thể nhận filter expression ở API nhưng vẫn dùng cơ chế ANN có hành vi gần với post-filter ở tầng chỉ mục. Do đó, cần phân biệt:
+A system may accept a filter expression at the API layer yet use an ANN mechanism at the index layer whose behavior resembles post-filtering. Hence, distinguish:
 
-- **Filter semantics:** tài liệu nào được phép xuất hiện trong kết quả cuối.
-- **Execution strategy:** backend áp dụng filter và duyệt vector index theo thứ tự nào.
+- **Filter semantics:** which documents are allowed to appear in the final results.
+- **Execution strategy:** in what order the backend applies the filter and traverses the vector index.
 
-Filter semantics phải được bảo đảm cho mọi truy vấn. Execution strategy cần được đánh giá để kiểm soát recall, số kết quả và hiệu năng.
+Filter semantics must be guaranteed for every query. Execution strategy must be evaluated to control recall, result counts, and performance.
 
-## 10. Bộ lọc có độ chọn lọc cao và thấp
+## 10. High-Selectivity vs. Low-Selectivity Filters
 
-Độ chọn lọc (selectivity) mô tả tỷ lệ tài liệu thỏa điều kiện trong tập dữ liệu. Một filter chọn lọc cao chỉ giữ lại một phần nhỏ kho; filter chọn lọc thấp giữ lại phần lớn kho.
+Selectivity describes the proportion of documents in the dataset matching the condition. A high-selectivity filter keeps only a small fraction of the store; a low-selectivity filter keeps most of the store.
 
-| Ví dụ filter | Đặc điểm | Tác động cần xem xét |
+| Example filter | Characteristics | Impact to consider |
 |---|---|---|
-| language = 'vi' khi phần lớn kho là tiếng Việt | Selectivity thấp | Có thể ít ảnh hưởng số ứng viên |
-| documentType = 'policy' trong kho có nhiều loại tài liệu | Selectivity trung bình | Cần đo số ứng viên còn lại |
-| tenantId = 'tenant-a' khi tenant A có ít dữ liệu | Selectivity cao | Post-filter dễ thiếu kết quả; ANN có thể cần duyệt thêm |
-| status = 'active' khi phần lớn tài liệu đã hết hiệu lực | Selectivity cao | Cần kiểm tra số lượng bản ghi còn đủ để trả topK |
-| Kết hợp tenant, ngôn ngữ, loại và trạng thái | Có thể rất cao | Cần đánh giá filter kết hợp và index hỗ trợ |
+| `language = 'vi'` when most of the store is Vietnamese | Low selectivity | Likely minimal impact on candidate count |
+| `documentType = 'policy'` in a store with diverse types | Medium selectivity | Measure remaining candidate count |
+| `tenantId = 'tenant-a'` when tenant A has little data | High selectivity | Post-filtering easily drops below `topK`; ANN may need extra scanning |
+| `status = 'active'` when most documents are expired | High selectivity | Check whether enough matching records exist to return `topK` |
+| Combining tenant, language, type, and status | Potentially very high | Evaluate combined filter and supporting indexes |
 
-Một filter đơn lẻ có thể có selectivity thấp nhưng tổ hợp nhiều điều kiện lại rất cao. Không nên ước lượng dựa trên từng trường riêng biệt; cần đo số bản ghi thỏa tổ hợp điều kiện thực tế.
+Individual filters may have low selectivity while their combination has very high selectivity. Do not estimate from individual fields in isolation; measure how many records satisfy the actual combined predicate.
 
-## 11. Kết hợp filter với similarityThreshold và topK
+## 11. Combining Filters with similarityThreshold and topK
 
-Số kết quả cuối cùng thường chịu ảnh hưởng đồng thời của:
+The final result count is typically shaped simultaneously by:
 
-- Tập tài liệu thỏa filter.
-- Số ứng viên backend duyệt được.
-- Giới hạn topK.
-- Ngưỡng similarityThreshold.
-- Cách backend triển khai exact search hoặc ANN.
+- The set of documents satisfying the filter.
+- How many candidates the backend can scan.
+- The `topK` limit.
+- The `similarityThreshold`.
+- How the backend implements exact search or ANN.
 
-Ví dụ, topK bằng 5 và similarityThreshold bằng 0.75 không bảo đảm có 5 kết quả. Nếu chỉ có 3 tài liệu thỏa filter và vượt ngưỡng, kết quả tối đa là 3. Nếu ANN chỉ tìm được 2 ứng viên đủ điều kiện, kết quả có thể còn 2 dù kho có nhiều tài liệu liên quan hơn.
+For example, `topK` of 5 and `similarityThreshold` of 0.75 do not guarantee 5 results. If only 3 documents satisfy the filter and clear the threshold, the maximum result count is 3. If ANN finds only 2 eligible candidates, results may drop to 2 even when the store holds more relevant documents.
 
-Khi kết quả ít hơn mong đợi, kiểm tra theo thứ tự:
+When fewer results arrive than expected, check in order:
 
-1. Có đủ bản ghi thỏa filter không?
-2. Filter có đúng kiểu và giá trị metadata không?
-3. Ngưỡng tương đồng có quá cao không?
-4. topK có bị giới hạn bởi backend không?
-5. ANN index có duyệt đủ ứng viên sau khi lọc không?
-6. Dữ liệu đã ingest đầy đủ và thuộc phiên bản hiện hành chưa?
+1. Do enough records match the filter?
+2. Does the filter match the metadata data types and values?
+3. Is the similarity threshold too high?
+4. Is `topK` capped by the backend?
+5. Does the ANN index traverse enough candidates after filtering?
+6. Has the data been fully ingested and marked with the current version?
 
-Không tự động bỏ filter phân quyền hoặc hạ ngưỡng đến mức đưa tài liệu ngoài phạm vi vào kết quả chỉ để đạt số lượng yêu cầu.
+Never automatically drop authorization filters or lower thresholds enough to pull out-of-scope documents into results just to hit a target count.
 
-## 12. Kiểm tra số lượng và chất lượng kết quả
+## 12. Checking Result Quantity and Quality
 
-Nên xây dựng tập truy vấn kiểm thử có nhãn, bao gồm các trường hợp filter rộng, filter hẹp, filter kết hợp và không có dữ liệu phù hợp. Với mỗi truy vấn, ghi nhận:
+Build a labeled evaluation query set covering broad filters, narrow filters, combined filters, and zero-match cases. For each query, record:
 
-- requestedTopK: số kết quả ứng dụng yêu cầu.
-- candidateCount: số ứng viên backend hoặc bước tìm kiếm đầu tiên trả về, nếu quan sát được.
-- eligibleCount: số ứng viên còn lại sau filter.
-- returnedCount: số kết quả cuối.
-- filterSelectivity: tỷ lệ bản ghi thỏa filter trong kho hoặc tập ứng viên.
-- latency: thời gian truy vấn.
-- recallAtK và precisionAtK: chất lượng tìm kiếm trên tập có nhãn.
+- `requestedTopK`: number of results requested by the application.
+- `candidateCount`: number of candidates returned by the backend or first retrieval step, if observable.
+- `eligibleCount`: number of candidates remaining after filtering.
+- `returnedCount`: final result count.
+- `filterSelectivity`: fraction of store or candidate records matching the filter.
+- `latency`: query duration.
+- `recallAtK` and `precisionAtK`: search quality on the labeled set.
 
-Một số phép so sánh hữu ích:
+Useful comparisons:
 
-| Thử nghiệm | Mục đích |
+| Experiment | Purpose |
 |---|---|
-| Exact search với filter trên tập nhỏ | Tạo kết quả tham chiếu trong tập đủ điều kiện |
-| ANN với filter | Đo tốc độ và mức độ gần với kết quả tham chiếu |
-| ANN với post-filter và candidateK tăng dần | Đo mức thiếu kết quả và chi phí lấy dư |
-| Filter rộng so với filter hẹp | Xem tác động của selectivity |
-| Filter đơn so với filter kết hợp | Phát hiện điều kiện kết hợp làm giảm số kết quả |
-| Cùng truy vấn với threshold khác nhau | Phân biệt thiếu ứng viên do filter và do ngưỡng |
+| Exact search with filter on a small set | Establish reference results within the eligible set |
+| ANN with filter | Measure speed and closeness to reference results |
+| ANN with post-filtering and increasing `candidateK` | Measure result shortages and over-fetch cost |
+| Broad filter vs. narrow filter | Observe selectivity impact |
+| Single filter vs. combined filter | Spot compound conditions shrinking result counts |
+| Same query with varying thresholds | Separate candidate shortages caused by filtering vs. threshold |
 
-Nếu backend không cung cấp candidateCount hoặc số ứng viên đã duyệt, ghi nhận những số liệu ứng dụng có thể quan sát và dùng công cụ quản trị hoặc kế hoạch truy vấn của backend để phân tích sâu hơn. Không suy đoán số ứng viên nội bộ từ số kết quả cuối.
+If the backend does not expose `candidateCount` or scanned candidate metrics, record what the application can observe and use backend admin tools or query plans for deeper analysis. Do not guess internal candidate counts from final result counts.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lấy topK nhỏ rồi mới lọc tenant | Kết quả cuối thiếu dù kho có dữ liệu phù hợp | Đưa filter xuống backend hoặc tăng candidateK có đo lường |
-| Coi filterExpression luôn là pre-filter vật lý | Có thể đánh giá sai hành vi ANN | Kiểm tra execution strategy và index của backend |
-| Dùng post-filter làm cơ chế phân quyền | Nội dung ngoài phạm vi có thể đi vào tầng ứng dụng | Áp dụng filter quyền ở backend và kiểm tra lại trước khi trả |
-| Chỉ tăng candidateK mà không đo | Tăng độ trễ và chi phí nhưng vẫn có thể thiếu | Đo selectivity và hiệu quả từng mức candidateK |
-| Dùng metadata sai kiểu | Filter không khớp hoặc backend báo lỗi | Chuẩn hóa kiểu dữ liệu khi ingest |
-| Bỏ qua threshold khi phân tích thiếu kết quả | Nhầm lẫn giữa lọc metadata và lọc tương đồng | Kiểm tra từng điều kiện riêng |
-| Không kiểm tra filter kết hợp | Tổ hợp điều kiện có thể loại gần hết dữ liệu | Đo số bản ghi thỏa toàn bộ predicate |
-| Tin rằng SQL WHERE bảo đảm ANN trả đủ topK | Bỏ qua cách index duyệt và lọc ứng viên | Kiểm tra phiên bản, index và iterative scan |
+| Fetching a small `topK` then filtering by tenant | Final results fall short despite matching data in store | Push filter to backend or increase `candidateK` with measurement |
+| Treating `filterExpression` as always physical pre-filter | May misjudge ANN behavior | Check backend execution strategy and index behavior |
+| Using post-filtering as an authorization boundary | Out-of-scope content can enter the application layer | Enforce permission filters in the backend and re-check before returning |
+| Increasing `candidateK` without measuring | Higher latency and cost while still risking shortages | Measure selectivity and yield at each `candidateK` level |
+| Using mismatched metadata types | Filter fails to match or backend errors | Normalize data types at ingestion |
+| Ignoring threshold when analyzing empty/low results | Confusing metadata filtering with similarity filtering | Inspect each condition separately |
+| Failing to test combined filters | Compound predicates may eliminate nearly all data | Measure records matching the entire predicate |
+| Assuming SQL `WHERE` guarantees ANN returns full `topK` | Overlooking how the index traverses and filters candidates | Check version, indexes, and iterative scan behavior |
 
-## 14. Quy trình chọn và kiểm tra chiến lược lọc
+## 14. Workflow for Choosing and Testing a Filtering Strategy
 
-Luồng quyết định có thể tổ chức như sau:
+The decision flow can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận truy vấn và ngữ cảnh quyền"] --> B["Xây dựng metadata predicate ở server"]
-    B --> C{"Backend hỗ trợ filter trong truy vấn?"}
-    C -->|Có| D["Truyền filterExpression tới VectorStore"]
-    C -->|Không| E["Đánh giá adapter hoặc backend khác"]
-    D --> F["Kiểm tra cách index thực thi filter"]
-    F --> G{"Số kết quả và recall đạt yêu cầu?"}
-    G -->|Có| H["Trả kết quả đã kiểm tra phạm vi"]
-    G -->|Không| I["Điều chỉnh ANN scan, candidate hoặc chiến lược lọc"]
+    A["Receive query and permission context"] --> B["Build metadata predicate on server"]
+    B --> C{"Does backend support in-query filter?"}
+    C -->|Yes| D["Pass filterExpression to VectorStore"]
+    C -->|No| E["Evaluate another adapter or backend"]
+    D --> F["Inspect how the index executes the filter"]
+    F --> G{"Do result count and recall meet requirements?"}
+    G -->|Yes| H["Return scope-verified results"]
+    G -->|No| I["Tune ANN scan, candidates, or filtering strategy"]
     I --> F
-    E --> J["Nếu post-filter, lấy dư ứng viên có giới hạn"]
-    J --> K["Lọc tại server và đo số kết quả còn lại"]
-    K --> L["Kiểm tra quyền trước khi trả"]
+    E --> J["If post-filtering, fetch bounded excess candidates"]
+    J --> K["Filter on server and measure remaining result count"]
+    K --> L["Verify permissions before returning"]
     L --> H
 ~~~
 
-Khi chọn chiến lược:
+When choosing a strategy:
 
-1. Xác định filter nào là điều kiện phân quyền và filter nào chỉ phục vụ chất lượng tìm kiếm.
-2. Ưu tiên thực thi điều kiện phân quyền trong backend.
-3. Xác minh backend dùng exact search, ANN, filter tích hợp hay post-filter ở tầng index.
-4. Đo selectivity của filter đơn và filter kết hợp.
-5. Thử nhiều giá trị topK, threshold và cấu hình tìm kiếm.
-6. Nếu cần post-filter, chọn candidateK có giới hạn và đo tỷ lệ đủ kết quả.
-7. Kiểm tra nội dung, tenant và phiên bản của mọi kết quả trước khi đưa vào RAG.
+1. Identify which filters are authorization conditions and which only improve search quality.
+2. Prefer executing authorization conditions inside the backend.
+3. Verify whether the backend uses exact search, ANN, integrated filtering, or index-level post-filtering.
+4. Measure selectivity of individual filters and combined filters.
+5. Test multiple `topK`, threshold, and search configuration values.
+6. If post-filtering is necessary, pick a bounded `candidateK` and measure result-sufficiency rates.
+7. Verify content, tenant, and version of every result before feeding into RAG.
 
-## 15. Nguyên tắc áp dụng với Spring AI VectorStore
+## 15. Principles for Applying with Spring AI VectorStore
 
-Khi phân biệt lọc trước và lọc sau tìm kiếm, hãy ghi nhớ:
+When distinguishing pre-filtering and post-filtering, keep in mind:
 
-1. Pre-filter giới hạn tập tài liệu đủ điều kiện trước khi chọn các vector gần nhất.
-2. Post-filter loại tài liệu sau khi đã lấy một tập ứng viên; số kết quả cuối có thể thấp hơn topK.
-3. Lấy dư ứng viên có thể giảm thiếu kết quả nhưng làm tăng chi phí và không bảo đảm đủ topK.
-4. Dùng SearchRequest.filterExpression khi backend hỗ trợ, nhưng xác minh cách implementation thực thi filter.
-5. Không đồng nhất điều kiện WHERE về mặt logic với việc ANN index luôn lọc trước khi duyệt ứng viên.
-6. Đo ảnh hưởng của selectivity, topK, threshold, loại chỉ mục và cấu hình iterative scan.
-7. Xây dựng điều kiện tenant và quyền truy cập từ ngữ cảnh tin cậy ở phía máy chủ.
-8. Không dùng post-filter ở tầng ứng dụng làm ranh giới bảo mật duy nhất.
-9. Kiểm tra cả số lượng, chất lượng, độ trễ và phạm vi quyền của kết quả.
+1. Pre-filtering restricts the eligible document set before selecting nearest vectors.
+2. Post-filtering removes documents after fetching a candidate pool; final result counts can drop below `topK`.
+3. Over-fetching candidates can reduce result shortages but increases cost and does not guarantee a full `topK`.
+4. Use `SearchRequest.filterExpression` when the backend supports it, while verifying how the implementation executes filters.
+5. Do not equate logical `WHERE` conditions with an ANN index always filtering prior to candidate traversal.
+6. Measure the impact of selectivity, `topK`, threshold, index type, and iterative scan configuration.
+7. Construct tenant and access-control conditions from a trusted server-side context.
+8. Never use application-layer post-filtering as the sole security boundary.
+9. Evaluate quantity, quality, latency, and permission scope of results together.
 
-Trong Spring AI, VectorStore và SearchRequest tạo giao diện thống nhất để truyền truy vấn cùng điều kiện metadata. Tuy nhiên, hiệu quả và thứ tự thực thi filter phụ thuộc backend. Hiểu rõ pre-filter, post-filter và cách chỉ mục gần đúng xử lý điều kiện lọc giúp ứng dụng trả đủ kết quả phù hợp, kiểm soát chi phí và bảo vệ đúng phạm vi dữ liệu.
+In Spring AI, `VectorStore` and `SearchRequest` provide a unified interface for passing queries alongside metadata conditions. Still, filter effectiveness and execution order depend on the backend. Understanding pre-filtering, post-filtering, and how approximate indexes handle filter predicates helps applications return sufficient relevant results, control costs, and enforce proper data boundaries.

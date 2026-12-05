@@ -1,45 +1,45 @@
-# Phương thức instance, static và phạm vi truy cập được hỗ trợ
+# Supported Instance, Static, and Access Modifier Methods
 
-Trong Spring AI, một phương thức Java có thể trở thành tool bằng cách gắn annotation `@Tool`. Phương thức đó không bắt buộc phải là `public`, cũng không bắt buộc phải là phương thức instance. Spring AI hỗ trợ phương thức `public`, `protected`, package-private và `private`; phương thức có thể là instance hoặc `static`.
+In Spring AI, a Java method can become a tool by annotating it with `@Tool`. That method does not have to be `public`, nor does it have to be an instance method. Spring AI supports `public`, `protected`, package-private, and `private` methods; methods can be instance or `static`.
 
-Điều cần quyết định khi thiết kế tool là phương thức có cần trạng thái và dependency của một object hay không, cách ứng dụng tạo hoặc lấy object đó, và nơi đặt lớp chứa phương thức. Phạm vi truy cập được Spring AI hỗ trợ không xóa bỏ các quy tắc truy cập của Java khi ứng dụng khởi tạo lớp, cũng không tự động giải quyết giới hạn reflection của môi trường native image.
+What needs to be decided when designing a tool is whether the method requires an object's state and dependencies, how the application instantiates or retrieves that object, and where the enclosing class resides. The access modifiers supported by Spring AI do not bypass Java access rules when the application instantiates the class, nor do they automatically resolve reflection constraints in native image environments.
 
-Bài học này tập trung vào cách Spring AI xử lý các kiểu phương thức và phạm vi truy cập, cách đăng ký chúng với `ChatClient` hoặc `MethodToolCallback`, cùng những lựa chọn phù hợp khi xây dựng công cụ nghiệp vụ.
+This lesson focuses on how Spring AI handles method types and access modifiers, how to register them with `ChatClient` or `MethodToolCallback`, and suitable choices when building business tools.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Will Be Able To
 
-- Phân biệt tool được khai báo trên phương thức instance và phương thức `static`.
-- Biết các mức truy cập method được Spring AI hỗ trợ.
-- Phân biệt visibility của method với khả năng truy cập và khởi tạo class chứa method.
-- Chọn cách đăng ký tool phù hợp: truyền tool object qua `ChatClient` hay tạo `MethodToolCallback` trực tiếp.
-- Nhận biết yêu cầu reflection khi đóng gói ứng dụng thành GraalVM native image.
-- Thiết kế tool dễ kiểm thử, có dependency rõ ràng và không giữ trạng thái request trong biến dùng chung.
+- Distinguish tools declared on instance methods from `static` methods.
+- Know the method visibility levels supported by Spring AI.
+- Distinguish method visibility from the accessibility and instantiation of the enclosing class.
+- Choose an appropriate tool registration approach: passing a tool object to `ChatClient` or building a `MethodToolCallback` directly.
+- Recognize reflection requirements when packaging an application as a GraalVM native image.
+- Design testable tools with clear dependencies that do not hold request state in shared fields.
 
-## Spring AI hỗ trợ những dạng phương thức nào?
+## Which Method Forms Does Spring AI Support?
 
-Với cách khai báo annotation, Spring AI có thể tạo tool từ một method được đánh dấu `@Tool`. Theo tài liệu Spring AI 1.0, method đó có thể là:
+With the annotation-based approach, Spring AI can build a tool from a method annotated with `@Tool`. According to the Spring AI 1.0 documentation, that method can be:
 
-- **Instance method:** cần một object để thực thi và có thể dùng dependency hoặc trạng thái thuộc instance.
-- **Static method:** được gọi trên class, không cần object chứa method để thực thi.
-- **Public, protected, package-private hoặc private:** Spring AI có thể tìm và gọi method qua cơ chế reflection.
+- **Instance method:** requires an object to execute and can use instance dependencies or state.
+- **Static method:** invoked on the class, requiring no enclosing object instance to execute.
+- **Public, protected, package-private, or private:** Spring AI can discover and invoke the method via reflection.
 
-Class chứa method có thể là class top-level hoặc nested class. Class cũng có thể có phạm vi truy cập khác nhau, miễn là nó truy cập được tại nơi ứng dụng cần khởi tạo hoặc đăng ký tool. Trong Java, class top-level chỉ có thể là `public` hoặc package-private; các mức `private` và `protected` chỉ áp dụng cho nested class.
+The enclosing class can be a top-level class or a nested class. The class can also have varying access levels, as long as it is accessible where the application needs to instantiate or register the tool. In Java, a top-level class can only be `public` or package-private; `private` and `protected` apply only to nested classes.
 
-| Thuộc tính | Các dạng được hỗ trợ | Điều cần lưu ý |
+| Attribute | Supported Forms | Things to Note |
 |---|---|---|
-| Loại method | Instance, `static` | Instance cần object; static không cần object để gọi |
-| Visibility của method | `public`, `protected`, package-private, `private` | Spring AI dùng reflection để thực thi method |
-| Class chứa method | Top-level hoặc nested class | Class phải truy cập được tại nơi tạo hoặc đăng ký tool |
-| Kiểu trả về | `void` hoặc kiểu có thể serialize | Giá trị trả về được chuyển thành kết quả gửi cho model |
-| Tham số | Nhiều kiểu Java thông dụng | Tham số được ánh xạ thành JSON schema; một số kiểu đặc biệt không được hỗ trợ |
+| Method kind | Instance, `static` | Instance needs an object; static needs no object to invoke |
+| Method visibility | `public`, `protected`, package-private, `private` | Spring AI uses reflection to execute the method |
+| Enclosing class | Top-level or nested class | The class must be accessible where the tool is created or registered |
+| Return type | `void` or serializable type | Return value is converted into a result sent to the model |
+| Parameters | Many standard Java types | Parameters are mapped to JSON schema; certain special types are unsupported |
 
-Như vậy, một method private vẫn có thể là tool. Tuy nhiên, việc Spring AI có thể gọi method private không có nghĩa mọi class private đều có thể được tạo từ mọi nơi trong mã Java. Hai vấn đề này cần được xem xét riêng.
+Thus, a private method can still be a tool. However, Spring AI's ability to invoke a private method does not mean every private class can be instantiated from anywhere in Java code. These two concerns must be evaluated separately.
 
-## Instance method: lựa chọn phổ biến cho tool nghiệp vụ
+## Instance Methods: Common Choice for Business Tools
 
-Instance method phù hợp khi tool cần sử dụng dependency do Spring quản lý, ví dụ repository, service, client HTTP, cấu hình hoặc thành phần nghiệp vụ khác.
+Instance methods are appropriate when a tool needs Spring-managed dependencies such as repositories, services, HTTP clients, configuration, or other business components.
 
-Ví dụ, tool tra cứu trạng thái đơn hàng cần gọi `OrderQueryService`:
+For example, an order status lookup tool needs to call `OrderQueryService`:
 
 ~~~java
 @Component
@@ -51,37 +51,37 @@ public class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái của đơn hàng theo mã đơn hàng")
+    @Tool(description = "Look up the status of an order by order ID")
     public OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId) {
+            @ToolParam(description = "Order ID to look up") String orderId) {
 
         return orderQueryService.getStatus(orderId);
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `OrderTools` là Spring bean, được tạo thông qua dependency injection.
-- `getOrderStatus` là instance method, vì vậy nó có thể truy cập field `orderQueryService` của object.
-- `@Tool` đánh dấu method là khả năng có thể được model yêu cầu gọi.
-- `@ToolParam` mô tả ý nghĩa tham số `orderId`, giúp Spring AI tạo schema đầu vào cho model.
+- `OrderTools` is a Spring bean created through dependency injection.
+- `getOrderStatus` is an instance method, so it can access the object's `orderQueryService` field.
+- `@Tool` marks the method as a capability that the model can request to call.
+- `@ToolParam` describes the meaning of the `orderId` parameter, helping Spring AI generate the input schema for the model.
 
-Khi đăng ký tool theo cách khai báo, truyền object đã được Spring tạo vào `ChatClient`:
+When registering tools declaratively, pass the Spring-created object to `ChatClient`:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Kiểm tra trạng thái đơn hàng DH-1024")
+        .user("Check the status of order DH-1024")
         .tools(orderTools)
         .call()
         .content();
 ~~~
 
-Spring AI tạo các `ToolCallback` từ những method có `@Tool` trên object được cung cấp. Vì vậy, khi tool cần repository hoặc service, hãy truyền bean đã được inject dependency thay vì tự tạo object bằng `new` ở nhiều nơi.
+Spring AI builds `ToolCallback` instances from the `@Tool`-annotated methods on the provided object. Therefore, when a tool needs a repository or service, pass the dependency-injected bean rather than instantiating the object with `new` in multiple places.
 
-### Vì sao instance method thường phù hợp với nghiệp vụ?
+### Why Are Instance Methods Often Suited for Business Logic?
 
-Một tool nghiệp vụ thường là adapter mỏng giữa yêu cầu của model và service hiện có. Instance method giúp adapter nhận dependency qua constructor:
+A business tool is usually a thin adapter between the model's request and an existing service. Instance methods allow the adapter to receive dependencies via constructor injection:
 
 ~~~java
 @Component
@@ -97,9 +97,9 @@ public class CustomerTools {
         this.accessPolicy = accessPolicy;
     }
 
-    @Tool(description = "Tra cứu thông tin khách hàng theo mã khách hàng")
+    @Tool(description = "Look up customer details by customer ID")
     private CustomerSummary findCustomer(
-            @ToolParam(description = "Mã khách hàng") String customerId,
+            @ToolParam(description = "Customer ID") String customerId,
             ToolContext toolContext) {
 
         String userId = (String) toolContext.getContext().get("userId");
@@ -110,15 +110,15 @@ public class CustomerTools {
 }
 ~~~
 
-Method `findCustomer` là `private`, nhưng vẫn có thể được Spring AI gọi. Nó sử dụng các dependency của instance để kiểm tra quyền và truy vấn dữ liệu. `ToolContext` mang ngữ cảnh do ứng dụng cung cấp; nó không phải tham số do model tự khai báo trong JSON.
+The `findCustomer` method is `private`, yet Spring AI can still invoke it. It uses the instance's dependencies to enforce permissions and query data. `ToolContext` carries application-supplied context; it is not a parameter the model declares in JSON.
 
-Lưu ý rằng Spring bean mặc định thường có scope singleton. Instance method không có nghĩa mỗi lần gọi tool sẽ có một object mới. Không lưu dữ liệu riêng của người dùng hoặc trạng thái từng request vào field có thể thay đổi của tool bean. Hãy truyền ngữ cảnh theo tham số phù hợp, chẳng hạn `ToolContext`, và để dịch vụ nghiệp vụ kiểm tra quyền ở phía server.
+Note that Spring beans typically default to singleton scope. Having an instance method does not mean a new object is created for each tool call. Do not store per-user data or per-request state in mutable fields of a tool bean. Pass context through appropriate parameters such as `ToolContext`, and let business services verify permissions on the server side.
 
-## Static method: phù hợp với thao tác không cần instance
+## Static Methods: Suited for Stateless Operations Without Instance Dependencies
 
-Static method phù hợp khi thao tác là hàm tiện ích độc lập, không cần dependency được inject và không cần trạng thái của object.
+Static methods are suitable when the operation is a standalone utility function that requires no injected dependencies and no object state.
 
-Ví dụ một hàm chuẩn hóa mã tham chiếu:
+Example of a reference code normalization function:
 
 ~~~java
 public final class ReferenceCodeTools {
@@ -126,12 +126,12 @@ public final class ReferenceCodeTools {
     private ReferenceCodeTools() {
     }
 
-    @Tool(description = "Chuẩn hóa mã tham chiếu thành chữ in hoa và loại bỏ khoảng trắng thừa")
+    @Tool(description = "Normalize a reference code to uppercase and trim extra whitespace")
     public static String normalizeReference(
-            @ToolParam(description = "Mã tham chiếu cần chuẩn hóa") String value) {
+            @ToolParam(description = "Reference code to normalize") String value) {
 
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Mã tham chiếu không được để trống");
+            throw new IllegalArgumentException("Reference code must not be blank");
         }
 
         return value.trim().toUpperCase(Locale.ROOT);
@@ -139,13 +139,13 @@ public final class ReferenceCodeTools {
 }
 ~~~
 
-Method `normalizeReference` không đọc field của object và không gọi dependency bên ngoài. Kết quả chỉ phụ thuộc vào tham số đầu vào, nên static method có thể là lựa chọn hợp lý cho phép chuyển đổi dữ liệu đơn giản.
+The `normalizeReference` method reads no object fields and calls no external dependencies. Its output depends solely on its input parameters, so a static method can be a reasonable choice for simple data transformations.
 
-Tuy nhiên, không nên biến mọi tool thành static chỉ để tránh tạo bean. Nếu tool cần database, HTTP client, cấu hình, kiểm tra quyền hoặc logic nghiệp vụ, instance method với constructor injection thường dễ quản lý và kiểm thử hơn.
+However, do not turn every tool into a static method just to avoid creating a bean. If a tool needs a database, HTTP client, configuration, authorization checks, or business logic, an instance method with constructor injection is generally easier to manage and test.
 
-### Đăng ký static method bằng MethodToolCallback
+### Registering a Static Method with MethodToolCallback
 
-Khi cần tạo callback trực tiếp từ một method, Spring AI cung cấp `MethodToolCallback`. Với static method, không cần cung cấp `toolObject`:
+When you need to create a callback directly from a method, Spring AI provides `MethodToolCallback`. For a static method, you do not need to supply `toolObject`:
 
 ~~~java
 Method method = ReflectionUtils.findMethod(
@@ -155,42 +155,42 @@ Method method = ReflectionUtils.findMethod(
 );
 
 if (method == null) {
-    throw new IllegalStateException("Không tìm thấy normalizeReference");
+    throw new IllegalStateException("normalizeReference not found");
 }
 
 ToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(
                 ToolDefinitions.builder(method)
-                        .description("Chuẩn hóa mã tham chiếu")
+                        .description("Normalize a reference code")
                         .build()
         )
         .toolMethod(method)
         .build();
 ~~~
 
-Sau đó có thể truyền callback vào yêu cầu của `ChatClient`:
+You can then pass the callback into a `ChatClient` request:
 
 ~~~java
 String result = chatClient.prompt()
-        .user("Chuẩn hóa mã tham chiếu ab- 1024")
+        .user("Normalize reference code ab- 1024")
         .toolCallbacks(callback)
         .call()
         .content();
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `toolMethod(method)` chỉ định method Java cần thực thi.
-- `toolDefinition(...)` xác định tên, mô tả và schema đầu vào của tool.
-- Không có `toolObject(...)` vì method là static.
+- `toolMethod(method)` specifies the Java method to execute.
+- `toolDefinition(...)` defines the tool's name, description, and input schema.
+- `toolObject(...)` is omitted because the method is static.
 
-Nếu method là instance method, builder cần object chứa method:
+If the method is an instance method, the builder requires the object containing the method:
 
 ~~~java
 ToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(
                 ToolDefinitions.builder(instanceMethod)
-                        .description("Tra cứu trạng thái đơn hàng")
+                        .description("Look up order status")
                         .build()
         )
         .toolMethod(instanceMethod)
@@ -198,18 +198,18 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ~~~
 
-`MethodToolCallback` hữu ích khi cần tạo callback động, tùy chỉnh tool definition hoặc đăng ký method mà không muốn dựa hoàn toàn vào việc truyền tool object theo cách khai báo. Nếu chỉ cần sử dụng một nhóm method có `@Tool` ổn định, cách truyền bean vào `ChatClient` thường gọn hơn.
+`MethodToolCallback` is useful when creating callbacks dynamically, customizing tool definitions, or registering methods without relying entirely on declarative tool object passing. If you only need to use a stable group of `@Tool`-annotated methods, passing the bean to `ChatClient` is usually cleaner.
 
-## Visibility của method: public không phải điều kiện bắt buộc
+## Method Visibility: Public Is Not Mandatory
 
-Trong Java, visibility quyết định nơi mã nguồn có thể truy cập một member theo quy tắc ngôn ngữ. Spring AI sử dụng reflection để tìm và gọi các method được khai báo làm tool, vì vậy method không bắt buộc phải là public.
+In Java, visibility determines where source code can access a member under language rules. Spring AI uses reflection to discover and invoke methods declared as tools, so methods do not have to be public.
 
 ### Public
 
-Public method có thể được gọi từ mọi nơi có quyền truy cập class. Cách khai báo này dễ nhận biết khi đọc code và phù hợp nếu method đồng thời là một API công khai của class.
+A public method can be called from anywhere that has access to the class. This declaration is easy to spot when reading code and fits well if the method is also part of the class's public API.
 
 ~~~java
-@Tool(description = "Lấy tỷ giá của một cặp tiền tệ")
+@Tool(description = "Get the exchange rate for a currency pair")
 public ExchangeRate getExchangeRate(String currencyPair) {
     return exchangeRateService.find(currencyPair);
 }
@@ -217,10 +217,10 @@ public ExchangeRate getExchangeRate(String currencyPair) {
 
 ### Protected
 
-Protected method có thể được truy cập từ class cùng package và các subclass theo quy tắc Java. Spring AI vẫn hỗ trợ method này làm tool.
+A protected method can be accessed by classes in the same package and by subclasses under Java rules. Spring AI still supports this method as a tool.
 
 ~~~java
-@Tool(description = "Tra cứu hạn mức giao dịch của khách hàng")
+@Tool(description = "Look up a customer's transaction limit")
 protected TransactionLimit getTransactionLimit(String customerId) {
     return limitService.getLimit(customerId);
 }
@@ -228,52 +228,52 @@ protected TransactionLimit getTransactionLimit(String customerId) {
 
 ### Package-private
 
-Khi không khai báo modifier, method có phạm vi package-private. Mã nguồn trong cùng package có thể truy cập method theo quy tắc Java.
+When no modifier is declared, the method has package-private visibility. Code in the same package can access the method under Java rules.
 
 ~~~java
-@Tool(description = "Kiểm tra trạng thái xác minh khách hàng")
+@Tool(description = "Check customer verification status")
 CustomerVerificationStatus getVerificationStatus(String customerId) {
     return verificationService.getStatus(customerId);
 }
 ~~~
 
-Package-private có thể phù hợp khi tool chỉ là chi tiết triển khai của một module và không cần trở thành API công khai của class.
+Package-private can be fitting when a tool is an internal module implementation detail and does not need to be part of the class's public API.
 
 ### Private
 
-Private method chỉ được truy cập trực tiếp từ bên trong class khai báo nó theo quy tắc Java. Spring AI vẫn có thể gọi method private thông qua cơ chế reflection.
+A private method can only be accessed directly from inside its declaring class under Java rules. Spring AI can still invoke private methods via reflection.
 
 ~~~java
-@Tool(description = "Kiểm tra một mã tham chiếu có hợp lệ hay không")
+@Tool(description = "Check whether a reference code is valid")
 private boolean isReferenceValid(String reference) {
     return reference != null && reference.matches("[A-Z]{2}-\\d{4}");
 }
 ~~~
 
-Private method hữu ích khi muốn giữ chi tiết triển khai bên trong class. Nhưng hãy cân nhắc khả năng bảo trì: một tool private có thể khó được phát hiện khi người đọc chỉ tìm các API public. Mô tả `@Tool` rõ ràng và kiểm thử đăng ký tool giúp làm rõ chủ đích.
+Private methods are useful when keeping implementation details encapsulated within the class. However, consider maintainability: a private tool can be harder to discover when readers only scan public APIs. Clear `@Tool` descriptions and tool registration tests help clarify intent.
 
-| Visibility | Spring AI hỗ trợ làm `@Tool`? | Phạm vi truy cập theo Java |
+| Visibility | Supported by Spring AI as `@Tool`? | Java Access Scope |
 |---|---|---|
-| `public` | Có | Mọi nơi có thể truy cập class |
-| `protected` | Có | Cùng package và subclass theo quy tắc Java |
-| Package-private | Có | Cùng package |
-| `private` | Có | Bên trong class khai báo |
+| `public` | Yes | Anywhere the class is accessible |
+| `protected` | Yes | Same package and subclasses under Java rules |
+| Package-private | Yes | Same package |
+| `private` | Yes | Within the declaring class |
 
-Hãy chọn visibility theo thiết kế class và phạm vi sử dụng trong mã ứng dụng. Không cần đổi method thành public chỉ để Spring AI nhận diện nó.
+Choose visibility according to class design and usage scope in your application code. There is no need to make a method public solely so Spring AI can recognize it.
 
-## Visibility của class chứa tool
+## Visibility of the Enclosing Tool Class
 
-Phạm vi của method và phạm vi của class là hai vấn đề riêng. Dù Spring AI hỗ trợ method private, mã ứng dụng vẫn phải có cách lấy hoặc tạo object nếu method là instance method.
+Method visibility and class visibility are two separate issues. Even though Spring AI supports private methods, application code must still have a way to obtain or instantiate an object if the method is an instance method.
 
-Các dạng class thường gặp:
+Common class forms:
 
-- **Top-level public class:** có thể được tham chiếu từ package khác nếu package và module cho phép.
-- **Top-level package-private class:** chỉ có thể được tham chiếu trực tiếp trong cùng package.
-- **Static nested class:** có thể được tham chiếu mà không cần object của lớp bên ngoài; visibility của nested class tuân theo modifier khai báo.
-- **Non-static inner class:** cần một instance của lớp bên ngoài để tạo instance của inner class.
-- **Private nested class:** chỉ có thể được truy cập trực tiếp từ phạm vi cho phép bên trong lớp bao ngoài; nơi đăng ký tool phải có khả năng tạo hoặc nhận instance hợp lệ.
+- **Top-level public class:** can be referenced from other packages if package and module rules allow.
+- **Top-level package-private class:** can only be referenced directly within the same package.
+- **Static nested class:** can be referenced without an outer class instance; nested class visibility follows its declared modifier.
+- **Non-static inner class:** requires an outer class instance to instantiate the inner class.
+- **Private nested class:** can only be accessed directly from permitted scopes inside the enclosing class; the tool registration site must be able to create or obtain a valid instance.
 
-Ví dụ một static nested class:
+Example of a static nested class:
 
 ~~~java
 public class SupportToolContainer {
@@ -287,7 +287,7 @@ public class SupportToolContainer {
             this.ticketQueryService = ticketQueryService;
         }
 
-        @Tool(description = "Tra cứu yêu cầu hỗ trợ theo mã")
+        @Tool(description = "Look up a support ticket by ID")
         private TicketSummary getTicket(String ticketId) {
             return ticketQueryService.getSummary(ticketId);
         }
@@ -295,49 +295,49 @@ public class SupportToolContainer {
 }
 ~~~
 
-Static nested class không cần instance của `SupportToolContainer` để tạo. Nếu dùng nested class làm Spring bean, hãy đảm bảo cấu trúc class và component scanning phù hợp với cấu hình ứng dụng. Trong phần lớn dự án, một top-level class riêng cho mỗi nhóm tool thường dễ tìm kiếm và quản lý hơn.
+A static nested class does not require an instance of `SupportToolContainer` to be instantiated. If using a nested class as a Spring bean, ensure class structure and component scanning align with your application configuration. In most projects, a dedicated top-level class per tool group is easier to locate and manage.
 
-Với instance method, đường đăng ký cần có object:
+For instance methods, the registration path needs an object:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Tra cứu yêu cầu hỗ trợ TK-100")
+        .user("Look up support ticket TK-100")
         .tools(ticketTools)
         .call()
         .content();
 ~~~
 
-Nếu class không thể được truy cập tại nơi tạo instance, hãy điều chỉnh cấu trúc package/class hoặc cung cấp bean từ một cấu hình có quyền truy cập phù hợp. Việc đổi modifier method không giải quyết được việc class chứa nó không thể được khởi tạo.
+If the class is inaccessible at the instantiation site, adjust the package/class structure or supply the bean from a configuration with appropriate access. Changing the method's modifier does not resolve an enclosing class that cannot be instantiated.
 
-## Chọn instance hay static trong tình huống thực tế
+## Choosing Instance vs. Static in Practice
 
-| Nhu cầu của tool | Lựa chọn phù hợp | Lý do |
+| Tool Requirement | Suitable Choice | Reason |
 |---|---|---|
-| Truy vấn database qua repository | Instance method | Cần dependency được inject |
-| Gọi API qua HTTP client | Instance method | Dùng client, cấu hình và timeout do Spring quản lý |
-| Kiểm tra quyền hoặc chính sách nghiệp vụ | Instance method | Cần service và ngữ cảnh của ứng dụng |
-| Chuẩn hóa chuỗi theo quy tắc cố định | Static method có thể phù hợp | Không cần trạng thái hoặc dependency |
-| Chuyển đổi giá trị thuần túy | Static method có thể phù hợp | Đầu ra chỉ phụ thuộc tham số |
-| Tạo callback từ method được chọn lúc chạy | `MethodToolCallback` | Có thể chỉ định method và object tường minh |
+| Query database via repository | Instance method | Needs injected dependency |
+| Call API via HTTP client | Instance method | Uses Spring-managed client, configuration, and timeouts |
+| Check permissions or business policy | Instance method | Needs service and application context |
+| Normalize string with fixed rules | Static method may fit | Requires no state or dependencies |
+| Pure value transformation | Static method may fit | Output depends only on parameters |
+| Build callback from method chosen at runtime | `MethodToolCallback` | Can specify method and object explicitly |
 
-Một số câu hỏi giúp chọn nhanh:
+Quick questions to help choose:
 
-1. Method có cần repository, service hoặc client được inject không? Nếu có, dùng instance method.
-2. Kết quả có phụ thuộc trạng thái của object không? Nếu có, dùng instance method và quản lý trạng thái theo request ở đúng nơi.
-3. Method có thực sự là phép tính thuần túy, không phụ thuộc cấu hình hoặc dịch vụ không? Nếu có, static method có thể phù hợp.
-4. Tool class có được Spring tạo và quản lý không? Nếu có, truyền bean vào `ChatClient` giúp dependency injection hoạt động đúng.
-5. Có cần tạo tool động từ một `java.lang.reflect.Method` không? Nếu có, cân nhắc `MethodToolCallback`.
+1. Does the method need an injected repository, service, or client? If yes, use an instance method.
+2. Does the result depend on object state? If yes, use an instance method and manage per-request state in the proper place.
+3. Is the method genuinely a pure computation independent of configuration or services? If yes, a static method may fit.
+4. Is the tool class created and managed by Spring? If yes, passing the bean to `ChatClient` keeps dependency injection working properly.
+5. Do you need to construct tools dynamically from a `java.lang.reflect.Method`? If yes, consider `MethodToolCallback`.
 
-Không dùng static field để lưu user ID, tenant ID, access token hoặc dữ liệu hội thoại. Static state được chia sẻ giữa các lần gọi và có thể gây rò rỉ dữ liệu giữa người dùng. Với instance bean singleton, cũng không lưu trạng thái request trong field mutable. Cả hai kiểu method đều cần thiết kế an toàn khi nhiều request chạy đồng thời.
+Do not use static fields to store user IDs, tenant IDs, access tokens, or conversation data. Static state is shared across calls and can leak data between users. For singleton instance beans as well, never store request state in mutable fields. Both method styles must be designed to be safe under concurrent requests.
 
-## Reflection và GraalVM native image
+## Reflection and GraalVM Native Image
 
-Việc gọi method private hoặc method có visibility khác public thường dựa vào reflection. Trong ứng dụng chạy trên JVM thông thường, Spring AI hỗ trợ các method được khai báo làm tool theo các quy tắc đã nêu. Khi biên dịch Ahead-of-Time hoặc tạo GraalVM native image, reflection cần được khai báo để công cụ build biết member nào sẽ được truy cập lúc runtime.
+Invoking private methods or non-public methods typically relies on reflection. In applications running on a standard JVM, Spring AI supports methods declared as tools under the rules described above. When compiling Ahead-of-Time or building a GraalVM native image, reflection must be declared so the build tool knows which members will be accessed at runtime.
 
-Spring AI cung cấp hỗ trợ AOT cho class chứa method `@Tool` khi class đó là Spring bean, ví dụ được đánh dấu `@Component`. Nếu class không phải Spring bean, cần cung cấp reflection hint tương ứng. Tài liệu Spring AI 1.0 minh họa bằng `@RegisterReflection`:
+Spring AI provides AOT support for classes containing `@Tool` methods when the class is a Spring bean, such as one annotated with `@Component`. If the class is not a Spring bean, you must supply the corresponding reflection hint. The Spring AI 1.0 documentation illustrates this with `@RegisterReflection`:
 
 ~~~java
 @RegisterReflection(
@@ -345,62 +345,62 @@ Spring AI cung cấp hỗ trợ AOT cho class chứa method `@Tool` khi class đ
 )
 public class UtilityTools {
 
-    @Tool(description = "Chuẩn hóa mã tham chiếu")
+    @Tool(description = "Normalize a reference code")
     private static String normalize(String value) {
         return value.trim().toUpperCase(Locale.ROOT);
     }
 }
 ~~~
 
-Các import cụ thể gồm annotation và member category của Spring AOT. Hãy kiểm tra API theo phiên bản Spring Framework/Spring Boot mà dự án đang dùng. Reflection hint cần phù hợp với các method thực sự được gọi; không mở reflection cho toàn bộ classpath nếu chỉ cần một nhóm method.
+Specific imports include the annotation and member category from Spring AOT. Verify the exact API for the Spring Framework/Spring Boot version used by your project. Reflection hints should match the methods actually invoked; do not open reflection across the entire classpath when only a small group of methods needs it.
 
-Nếu ứng dụng chỉ chạy trên JVM, không cần thêm cấu hình native image chỉ vì method có visibility private. Nếu dự án triển khai native image, hãy kiểm tra build AOT và chạy test trên binary native để phát hiện thiếu reflection metadata.
+If the application runs only on the JVM, no extra native image configuration is needed merely because a method has private visibility. If the project deploys a native image, verify the AOT build and run tests on the native binary to catch missing reflection metadata.
 
-## Giới hạn của chữ ký method
+## Method Signature Limitations
 
-Spring AI hỗ trợ nhiều kiểu tham số và giá trị trả về thông dụng như primitive, POJO, enum, list, array và map. Giá trị trả về phải có thể serialize để gửi về model; method có thể trả về `void` nếu chỉ thực hiện thao tác.
+Spring AI supports many common parameter and return types such as primitives, POJOs, enums, lists, arrays, and maps. Return values must be serializable to be sent back to the model; a method can return `void` if it only performs an action.
 
-Tuy nhiên, tài liệu Spring AI 1.0 liệt kê một số kiểu chưa được hỗ trợ làm tham số hoặc giá trị trả về của method-based tool:
+However, the Spring AI 1.0 documentation lists several types not yet supported as parameters or return types of method-based tools:
 
 - `Optional`;
-- các kiểu bất đồng bộ như `CompletableFuture` và `Future`;
-- các kiểu reactive như `Mono`, `Flux` và `Flow`;
-- các kiểu hàm như `Function`, `Supplier` và `Consumer`.
+- asynchronous types such as `CompletableFuture` and `Future`;
+- reactive types such as `Mono`, `Flux`, and `Flow`;
+- functional types such as `Function`, `Supplier`, and `Consumer`.
 
-Nếu cần công cụ dựa trên `Function`, `Supplier` hoặc `Consumer`, hãy dùng `FunctionToolCallback` thay vì khai báo chúng như tham số/giá trị trả về của method-based tool. Với dữ liệu có thể vắng mặt, hãy dùng kiểu dữ liệu được schema hỗ trợ cùng `@ToolParam(required = false)` hoặc `@Nullable` thay cho `Optional`.
+If you need tools based on `Function`, `Supplier`, or `Consumer`, use `FunctionToolCallback` instead of declaring them as parameters/return types of a method-based tool. For data that may be absent, use schema-supported types alongside `@ToolParam(required = false)` or `@Nullable` instead of `Optional`.
 
-### @ToolParam không phụ thuộc instance hay static
+### `@ToolParam` Is Independent of Instance vs. Static
 
-Dù method là instance hay static, các tham số hiển thị cho model vẫn được mô tả bằng cùng cơ chế schema. Ví dụ:
+Whether a method is instance or static, parameters exposed to the model are described through the same schema mechanism. For example:
 
 ~~~java
-@Tool(description = "Tìm sản phẩm theo mã và ngôn ngữ hiển thị")
+@Tool(description = "Find a product by SKU and display language")
 public ProductSummary findProduct(
-        @ToolParam(description = "Mã SKU chính xác") String sku,
-        @ToolParam(description = "Mã ngôn ngữ, ví dụ vi hoặc en", required = false)
+        @ToolParam(description = "Exact SKU code") String sku,
+        @ToolParam(description = "Language code, e.g., vi or en", required = false)
         String locale) {
 
     return productService.findSummary(sku, locale);
 }
 ~~~
 
-Mặc định các tham số là bắt buộc. Có thể đánh dấu tham số không bắt buộc bằng `@ToolParam(required = false)` hoặc `@Nullable`. Mô tả nên nói rõ định dạng, phạm vi giá trị và điều kiện sử dụng. Schema đầu vào là hợp đồng với model; việc validation nghiệp vụ vẫn phải diễn ra trong ứng dụng.
+By default, parameters are required. You can mark a parameter optional with `@ToolParam(required = false)` or `@Nullable`. Descriptions should state format, value range, and usage conditions. The input schema is the contract with the model; business validation must still run in the application.
 
-`ToolContext` có thể được truyền vào method để cung cấp dữ liệu nội bộ do ứng dụng xác định. Dữ liệu này không phải trường JSON để model tự gửi. Vì vậy, method có thể dùng `ToolContext` cùng các tham số nghiệp vụ dù nó là instance hay static, miễn là cách đăng ký và chữ ký method phù hợp với phiên bản Spring AI.
+`ToolContext` can be passed to the method to provide internal data determined by the application. This data is not a JSON field for the model to supply. Thus, a method can use `ToolContext` alongside business parameters whether it is instance or static, provided the registration style and method signature match your Spring AI version.
 
-## Kiểm thử method-based tool
+## Testing Method-Based Tools
 
-Kiểm thử nên xác nhận cả việc method được phát hiện lẫn hành vi khi callback thực thi.
+Tests should verify both method discovery and callback execution behavior.
 
-- **Kiểm thử đăng ký:** xác nhận method có `@Tool` được tạo thành callback và tên tool không bị trùng trong tập tool của request.
-- **Kiểm thử visibility:** kiểm tra các method public, protected, package-private hoặc private cần dùng có thể được Spring AI gọi trong cấu hình dự án.
-- **Kiểm thử instance:** xác nhận callback dùng đúng object và dependency đã được inject.
-- **Kiểm thử static:** xác nhận callback thực thi mà không cần truyền `toolObject`.
-- **Kiểm thử schema:** xác nhận tên tham số, mô tả, kiểu dữ liệu và trạng thái required/optional đúng như dự kiến.
-- **Kiểm thử đồng thời:** xác nhận tool không dùng mutable state dùng chung để giữ dữ liệu của từng request.
-- **Kiểm thử AOT:** nếu phát hành native image, chạy kiểm thử trên binary native để phát hiện thiếu reflection hint.
+- **Registration checks:** verify that `@Tool` methods become callbacks and tool names do not collide within the request's tool set.
+- **Visibility checks:** verify that required public, protected, package-private, or private methods can be invoked by Spring AI in your project setup.
+- **Instance checks:** verify that the callback uses the expected object and injected dependencies.
+- **Static checks:** verify that the callback executes without supplying a `toolObject`.
+- **Schema checks:** verify that parameter names, descriptions, data types, and required/optional status match expectations.
+- **Concurrency checks:** verify that the tool does not use shared mutable state to hold per-request data.
+- **AOT checks:** if shipping a native image, run tests on the native binary to detect missing reflection hints.
 
-Một test tập trung cho instance method có thể kiểm tra rằng service được gọi đúng một lần với mã đầu vào:
+A focused test for an instance method can verify that the service is called once with the input ID:
 
 ~~~java
 @Test
@@ -415,32 +415,31 @@ void shouldLookupOrderThroughInjectedService() {
 }
 ~~~
 
-Test service trực tiếp xác minh logic nghiệp vụ. Ngoài ra, nên có test callback hoặc integration test để xác nhận Spring AI thực sự tạo và gọi tool theo schema. Không nên xem unit test gọi method Java trực tiếp là bằng chứng đầy đủ rằng reflection, schema và đăng ký tool đều hoạt động.
+Testing the service directly verifies business logic. In addition, write callback or integration tests to confirm Spring AI actually creates and invokes the tool per the schema. Do not treat a unit test calling the Java method directly as full proof that reflection, schema generation, and tool registration all work.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Cho rằng method bắt buộc phải public.** Spring AI hỗ trợ nhiều mức truy cập. Hãy chọn visibility theo thiết kế class, rồi kiểm thử đường đăng ký thực tế.
+**Assuming methods must be public.** Spring AI supports multiple access levels. Choose visibility to fit your class design, then test the actual registration path.
 
-**Dùng static method để gọi dependency được quản lý bởi Spring.** Static method không có instance để nhận constructor injection. Hãy dùng instance method và inject service qua constructor.
+**Using static methods to access Spring-managed dependencies.** Static methods have no instance to receive constructor injection. Use instance methods and inject services via constructor.
 
-**Dùng private class rồi cố khởi tạo từ package khác.** Spring AI có thể gọi method private, nhưng Java vẫn áp dụng quy tắc truy cập class. Hãy đảm bảo class có thể được tạo hoặc bean có thể được inject tại nơi đăng ký.
+**Using a private class and trying to instantiate it from another package.** Spring AI can invoke private methods, but Java still enforces class access rules. Ensure the class can be instantiated or the bean can be injected at the registration site.
 
-**Truyền object mới thay cho bean đã inject.** Nếu tool cần repository hoặc client, `new ToolClass()` có thể bỏ qua dependency injection. Hãy truyền bean được Spring quản lý.
+**Passing a new object instead of an injected bean.** If a tool needs a repository or client, `new ToolClass()` bypasses dependency injection. Pass the Spring-managed bean.
 
-**Lưu dữ liệu người dùng vào static field hoặc field mutable của singleton.** Nhiều request có thể dùng chung object. Truyền ngữ cảnh theo request và giữ tool bean stateless.
+**Storing user data in static fields or mutable singleton fields.** Multiple requests can share the same object. Pass context per request and keep tool beans stateless.
 
-**Dùng chữ ký method không được hỗ trợ.** Không dùng `Optional`, `Mono` hoặc `CompletableFuture` làm tham số/giá trị trả về của method-based tool theo danh sách giới hạn của Spring AI 1.0. Chọn kiểu dữ liệu tuần tự hóa được hoặc callback theo Function API.
+**Using unsupported method signatures.** Avoid `Optional`, `Mono`, or `CompletableFuture` as parameters/return types of method-based tools per Spring AI 1.0's limitation list. Choose serializable types or Function API callbacks.
 
-**Quên reflection metadata khi tạo native image.** Một method hoạt động trên JVM có thể không được gọi nếu native image thiếu hint. Kiểm tra AOT và đăng ký reflection theo yêu cầu.
+**Forgetting reflection metadata when building a native image.** A method that works on the JVM may fail to invoke in a native image if hints are missing. Verify AOT builds and register reflection as required.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-Spring AI cho phép method `@Tool` là instance hoặc static, đồng thời hỗ trợ các mức truy cập public, protected, package-private và private. Instance method phù hợp với tool nghiệp vụ cần dependency injection; static method phù hợp với thao tác độc lập không cần trạng thái object. Method private vẫn có thể được gọi qua reflection, nhưng class chứa method phải truy cập được tại nơi ứng dụng khởi tạo hoặc đăng ký tool.
+Spring AI allows `@Tool` methods to be instance or static and supports `public`, `protected`, package-private, and `private` access levels. Instance methods fit business tools needing dependency injection; static methods fit standalone operations needing no object state. Private methods can still be called via reflection, but the enclosing class must remain accessible where the application instantiates or registers the tool.
 
-Hãy chọn cấu trúc class, cách đăng ký callback và visibility theo trách nhiệm của tool. Với dự án chạy native image, bổ sung và kiểm tra reflection metadata. Với mọi kiểu method, giữ logic nghiệp vụ trong service phù hợp, xác thực đầu vào và quyền ở phía ứng dụng, rồi kiểm thử cả method lẫn callback mà model sẽ sử dụng.
+Choose class structure, callback registration style, and visibility according to the tool's responsibility. For projects targeting native images, add and verify reflection metadata. For all method types, keep business logic in appropriate services, validate inputs and permissions on the application side, and test both the method and the callback the model uses.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-

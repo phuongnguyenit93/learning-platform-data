@@ -1,29 +1,29 @@
-# Type API bị báo là internal
+# An API Type Is Reported as Internal
 
-Một type có thể được khai báo `public` trong Java nhưng vẫn bị Spring Modulith xem là internal. Hai khái niệm này kiểm tra hai điều khác nhau: Java visibility quyết định code có thể tham chiếu type về mặt ngôn ngữ; module visibility quyết định application module khác có được phép phụ thuộc vào type đó hay không.
+A type can be declared `public` in Java and still be treated as internal by Spring Modulith. These two concepts check two different things: Java visibility determines whether code can reference a type at the language level; module visibility determines whether another application module is allowed to depend on that type.
 
-Theo quy ước mặc định, root package của application module là API package. Các package con như `internal`, `service`, `persistence` hoặc `api` đều được xem là internal cho đến khi được công bố rõ ràng bằng named interface. Vì vậy, một interface `public` nằm trong `com.acme.orders.api` vẫn có thể bị báo là internal nếu package đó chưa được đánh dấu `@NamedInterface`.
+By default convention, the root package of an application module is its API package. Subpackages such as `internal`, `service`, `persistence`, or `api` are all treated as internal until explicitly exposed using a named interface. Consequently, a `public` interface inside `com.acme.orders.api` can still be reported as internal if that package has not been annotated with `@NamedInterface`.
 
-Bài học này hướng dẫn cách xác định đúng module base package, đọc kết quả `ApplicationModules`, phân biệt lỗi internal access với lỗi `allowedDependencies`, công bố API qua root package hoặc named interface và kiểm tra lại bằng verification.
+This lesson guides you through identifying the actual module base package, reading `ApplicationModules` output, distinguishing internal access errors from `allowedDependencies` errors, exposing APIs via the root package or named interfaces, and re-checking with verification.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Java `public` với API visibility của Spring Modulith.
-- Giải thích vì sao type ở subpackage vẫn internal dù được khai báo `public`.
-- Xác định module base package thực tế từ application root và module detection.
-- Phân biệt root package API, named interface, nested module và package nội bộ.
-- Công bố package bổ sung bằng `@NamedInterface` hoặc type metadata `@PackageInfo`.
-- Kiểm tra tác động của `allowedDependencies` và cú pháp `module :: interface`.
-- Phân biệt vi phạm architecture verification với cảnh báo IDE hoặc lỗi Spring bean wiring.
-- Sửa dependency bằng cách đưa hợp đồng ra đúng API boundary và xác minh lại.
+- Distinguish Java `public` from Spring Modulith API visibility.
+- Explain why a type in a subpackage remains internal even when declared `public`.
+- Identify the actual module base package from the application root and module detection.
+- Distinguish root package APIs, named interfaces, nested modules, and internal packages.
+- Expose additional packages using `@NamedInterface` or `@PackageInfo` type metadata.
+- Check the effect of `allowedDependencies` and the `module :: interface` syntax.
+- Distinguish architecture verification violations from IDE warnings or Spring bean wiring errors.
+- Fix dependencies by moving contracts to the right API boundary and re-verifying.
 
-## Java visibility và module visibility là hai lớp khác nhau
+## Java visibility and module visibility are two different layers
 
-Trong Java, `public` cho phép type được tham chiếu từ package khác nếu module Java và classpath cho phép. Spring Modulith áp dụng thêm quy tắc ở cấp application module để xác định package nào được công bố cho module khác.
+In Java, `public` allows a type to be referenced from another package if Java modules and the classpath permit. Spring Modulith applies an extra rule at the application module level to decide which packages are exposed to other modules.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme
@@ -36,7 +36,7 @@ com.acme
     └── ShippingService.java
 ```
 
-Giả sử `OrderLookup` được khai báo như sau:
+Suppose `OrderLookup` is declared as follows:
 
 ```java
 package com.acme.orders.api;
@@ -50,9 +50,9 @@ public interface OrderLookup {
 }
 ```
 
-Type này là `public` theo Java. Tuy nhiên, `com.acme.orders.api` là package con của module `orders`, nên Spring Modulith mặc định xem nó là internal. Nếu `shipping` import `OrderLookup`, module verification có thể báo lỗi truy cập package nội bộ.
+This type is `public` in Java. However, `com.acme.orders.api` is a subpackage of the `orders` module, so Spring Modulith treats it as internal by default. If `shipping` imports `OrderLookup`, module verification may report an internal package access violation.
 
-Trong cấu trúc này, API mặc định là package `com.acme.orders`, không phải mọi package có tên gợi ý như `api`, `public` hoặc `service`.
+In this structure, the default API is the package `com.acme.orders`, not every package with a suggestive name like `api`, `public`, or `service`.
 
 ```mermaid
 flowchart TD
@@ -68,15 +68,15 @@ flowchart TD
     Shipping -. import OrderLookup .-> OrdersApi
 ```
 
-Java compiler có thể chấp nhận import đó vì interface là `public`. Spring Modulith mới là lớp kiểm tra module boundary và từ chối dependency vào package nội bộ.
+The Java compiler accepts that import because the interface is `public`. Spring Modulith is the layer that checks module boundaries and rejects dependencies into an internal package.
 
-## Xác định module base package trước khi sửa
+## Identify the module base package before fixing
 
-Đừng bắt đầu bằng cách thêm `@NamedInterface` ngay. Trước hết, cần xác định Spring Modulith đang coi package nào là module base package.
+Do not start by adding `@NamedInterface` immediately. First, determine which package Spring Modulith regards as the module base package.
 
-Application root thường là package chứa lớp `@SpringBootApplication`. Mặc định, mỗi direct subpackage của root được xem là application module. Ví dụ, nếu `Application.java` nằm trong `com.acme`, module `orders` có base package `com.acme.orders`.
+The application root is usually the package containing the `@SpringBootApplication` class. By default, each direct subpackage of the root is treated as an application module. For example, if `Application.java` resides in `com.acme`, the `orders` module has base package `com.acme.orders`.
 
-Tạo mô hình và in các module:
+Build the model and print the modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -85,36 +85,36 @@ var modules = ApplicationModules.of(Application.class);
 modules.forEach(System.out::println);
 ```
 
-Đầu ra cho biết logical name, base package và các Spring bean được phát hiện. Phần hiển thị cũng thể hiện bean nào được xem là API và bean nào là internal. Hãy xác nhận:
+The output shows each logical name, base package, and discovered Spring beans. It also indicates which beans are considered API and which are internal. Confirm:
 
-- Module có logical name đúng với dependency đang khai báo không.
-- Base package có phải package mà bạn nghĩ là root API không.
-- Type đang bị báo internal thực sự nằm ở package nào.
-- Package đó là root package, named interface, nested module hay package con thông thường.
+- Whether the module's logical name matches the declared dependency.
+- Whether the base package is the package you consider the root API.
+- Which package the type reported as internal actually lives in.
+- Whether that package is a root package, named interface, nested module, or ordinary subpackage.
 
-Nếu application class nằm trong `com.acme.platform` thì module có thể là `com.acme.platform.orders`, không phải `com.acme.orders`. Đưa interface vào nhầm package `com.acme.orders` sẽ không làm nó trở thành API của module được phát hiện ở `com.acme.platform.orders`.
+If the application class sits in `com.acme.platform`, the module may be `com.acme.platform.orders` rather than `com.acme.orders`. Moving an interface into the wrong package `com.acme.orders` will not make it part of the API of a module detected at `com.acme.platform.orders`.
 
-Nếu dùng `@Modulithic(additionalPackages = …)`, custom `ApplicationModuleDetectionStrategy` hoặc `explicitly-annotated`, hãy kiểm tra cả cấu hình đó. Module detection quyết định phạm vi module trước khi Spring Modulith đánh giá visibility của từng type.
+If you use `@Modulithic(additionalPackages = …)`, a custom `ApplicationModuleDetectionStrategy`, or `explicitly-annotated`, check that configuration as well. Module detection determines module scope before Spring Modulith evaluates the visibility of individual types.
 
-## Đọc đúng loại lỗi
+## Read the exact error type
 
-Không phải mọi lỗi dependency đều có nghĩa type đang internal. Hãy đọc thông báo verification và xác định quy tắc nào bị vi phạm:
+Not every dependency error means a type is internal. Read the verification message and identify which rule was violated:
 
-| Dấu hiệu trong lỗi | Ý nghĩa | Hướng kiểm tra |
+| Clue in error | Meaning | What to check |
 |---|---|---|
-| Access to an internal type/package | Consumer tham chiếu type trong package không được công bố | Kiểm tra base package và named interface |
-| Dependency not allowed / not explicitly allowed | Module có `allowedDependencies`, nhưng dependency chưa được khai báo | Kiểm tra logical module name và named interface trong allowlist |
-| Cyclic dependency | Module graph có chu trình | Kiểm tra dependency theo cả hai chiều và module `OPEN` |
-| Cannot resolve bean / no qualifying bean | Spring không tìm được bean để inject | Kiểm tra component scan, bean registration và runtime wiring |
-| Class/package không xuất hiện trong module model | Module detection hoặc package root không bao phủ type | Kiểm tra application root, strategy và additional packages |
+| Access to an internal type/package | Consumer references a type in an unexposed package | Check base package and named interfaces |
+| Dependency not allowed / not explicitly allowed | Module specifies `allowedDependencies`, but the dependency is not declared | Check logical module name and named interface in the allowlist |
+| Cyclic dependency | The module graph contains a cycle | Check dependencies in both directions and `OPEN` modules |
+| Cannot resolve bean / no qualifying bean | Spring cannot find a bean to inject | Check component scan, bean registration, and runtime wiring |
+| Class/package missing from module model | Module detection or package root does not cover the type | Check application root, strategy, and additional packages |
 
-`ApplicationModules.verify()` kiểm tra module graph, internal access và explicit allowed dependencies. Nó không thay thế Spring context startup để xác nhận mọi bean đều được đăng ký.
+`ApplicationModules.verify()` checks the module graph, internal access, and explicit allowed dependencies. It does not replace Spring context startup for confirming that every bean is registered.
 
-## Trường hợp 1: Type cần dùng thực ra thuộc API root package
+## Case 1: The needed type actually belongs in the root API package
 
-Nếu type là hợp đồng chính mà module muốn cung cấp, cách đơn giản nhất là đặt type trong base package của module.
+If the type is a primary contract that the module intends to provide, the simplest option is to place the type in the module's base package.
 
-Trước khi sửa:
+Before fixing:
 
 ```text
 com.acme.orders
@@ -124,7 +124,7 @@ com.acme.orders
     └── DefaultOrderManagement.java
 ```
 
-Sau khi đưa hợp đồng ra root:
+After moving the contract to the root:
 
 ```text
 com.acme.orders
@@ -146,7 +146,7 @@ public interface OrderManagement {
 }
 ```
 
-Implementation tiếp tục nằm trong package con:
+The implementation remains in a subpackage:
 
 ```java
 package com.acme.orders.internal;
@@ -162,13 +162,13 @@ class DefaultOrderManagement implements OrderManagement {
 
     @Override
     public OrderSummary findOrder(UUID orderId) {
-        // Truy cập repository và chuyển dữ liệu nội bộ thành API result.
+        // Access repository and map internal data to the API result.
         return null;
     }
 }
 ```
 
-Consumer chỉ phụ thuộc vào interface:
+The consumer depends only on the interface:
 
 ```java
 package com.acme.shipping;
@@ -187,13 +187,13 @@ class ShippingService {
 }
 ```
 
-Không inject `DefaultOrderManagement` từ package `internal`. Spring có thể tạo bean implementation và inject nó qua interface công khai. Consumer không cần biết class triển khai cụ thể.
+Do not inject `DefaultOrderManagement` from the `internal` package. Spring can instantiate the implementation bean and inject it through the exposed interface. The consumer does not need to know the concrete implementation class.
 
-## Trường hợp 2: Type thuộc một package API bổ sung
+## Case 2: The type belongs to an additional API package
 
-Nếu muốn giữ các type trong package con để tổ chức hợp đồng theo nhóm, hãy công bố package đó bằng named interface.
+If you want to keep types in subpackages to organize contracts by group, expose that package with a named interface.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.acme.orders
@@ -205,14 +205,14 @@ com.acme.orders
     └── DefaultOrderManagement.java
 ```
 
-Trong `com.acme.orders.events/package-info.java`:
+In `com.acme.orders.events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.orders.events;
 ```
 
-Type event:
+Event type:
 
 ```java
 package com.acme.orders.events;
@@ -223,11 +223,11 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId, Instant completedAt) {}
 ```
 
-Package `events` giờ là named interface có tên `events`. Module khác có thể tham chiếu các type thuộc package đó.
+The `events` package is now a named interface named `events`. Other modules can reference types in that package.
 
-### Dùng type metadata khi không có `package-info.java`
+### Using type metadata when there is no `package-info.java`
 
-Trong Kotlin hoặc trường hợp dùng type thay thế package-info, đặt `@PackageInfo` và `@NamedInterface` trên một class trong package cần công bố:
+In Kotlin or when using a type instead of package-info, place `@PackageInfo` and `@NamedInterface` on a class inside the package to expose:
 
 ```kotlin
 package com.acme.orders.events
@@ -240,11 +240,11 @@ import org.springframework.modulith.PackageInfo
 class EventsMetadata
 ```
 
-`@PackageInfo` đánh dấu type là nguồn package metadata thay thế. `@NamedInterface("events")` mới là annotation công bố package thành API. Không đặt `@PackageInfo` trực tiếp trước package declaration trong Java; annotation này có target `TYPE`.
+`@PackageInfo` marks the type as an alternative package metadata source. `@NamedInterface("events")` is the annotation that exposes the package as an API. Do not place `@PackageInfo` directly before a package declaration in Java; this annotation targets `TYPE`.
 
-### Khai báo dependency đến named interface
+### Declaring dependencies on a named interface
 
-Nếu module consumer sử dụng `allowedDependencies`, khai báo đúng module identifier và tên named interface:
+If a consumer module uses `allowedDependencies`, declare the exact module identifier and named interface name:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -253,28 +253,28 @@ Nếu module consumer sử dụng `allowedDependencies`, khai báo đúng module
 package com.acme.notifications;
 ```
 
-Consumer giờ được phép tham chiếu `com.acme.orders.events`. Nó không tự động được phép tham chiếu root API `com.acme.orders` chỉ vì đã khai báo `orders :: events`.
+The consumer is now allowed to reference `com.acme.orders.events`. It is not automatically allowed to reference the root API `com.acme.orders` solely because `orders :: events` was declared.
 
-## Trường hợp 3: Nhầm named interface với nested application module
+## Case 3: Confusing a named interface with a nested application module
 
-Một package con được đánh dấu `@ApplicationModule` có thể trở thành nested application module. Đây là một ranh giới module mới, không phải cách công bố package bổ sung của module cha.
+A subpackage annotated with `@ApplicationModule` can become a nested application module. That creates a new module boundary rather than exposing an additional package of the parent module.
 
-Phân biệt:
+Distinguish them:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@NamedInterface("api")` | Công bố package con như một API package của module cha |
-| `@ApplicationModule` trên package con | Tạo nested application module với boundary riêng |
-| `@PackageInfo` | Đánh dấu type làm nguồn package metadata; tự nó không công bố API |
-| `@ApplicationModule(type = OPEN)` trên module cha | Mở rộng quyền truy cập package con trong giai đoạn chuyển đổi legacy |
+| `@NamedInterface("api")` | Exposes a subpackage as an API package of the parent module |
+| `@ApplicationModule` on a subpackage | Creates a nested application module with its own boundary |
+| `@PackageInfo` | Marks a type as a source of package metadata; does not expose an API by itself |
+| `@ApplicationModule(type = OPEN)` on the parent module | Widens access to subpackages during legacy migration |
 
-Nếu mục tiêu chỉ là cho module `shipping` dùng `OrderLookup` trong `orders.api`, hãy dùng `@NamedInterface("api")`. Chỉ tạo nested module khi package con thực sự có trách nhiệm và lifecycle module riêng.
+If the goal is simply to let the `shipping` module use `OrderLookup` in `orders.api`, use `@NamedInterface("api")`. Only create a nested module when the subpackage truly has its own module responsibility and lifecycle.
 
-## Trường hợp 4: `allowedDependencies` giới hạn API đang dùng
+## Case 4: `allowedDependencies` restricts the API being used
 
-Một type có thể nằm đúng API package nhưng consumer vẫn bị từ chối vì `allowedDependencies` chưa cho phép module hoặc named interface đó.
+A type may reside in the right API package, yet the consumer is still rejected because `allowedDependencies` does not yet allow that module or named interface.
 
-Ví dụ, consumer chỉ cho phép `orders::events`:
+For example, the consumer allows only `orders::events`:
 
 ```java
 @ApplicationModule(
@@ -283,24 +283,24 @@ Ví dụ, consumer chỉ cho phép `orders::events`:
 package com.acme.shipping;
 ```
 
-Nếu `ShippingService` lại import `com.acme.orders.OrderManagement` từ root package, lỗi là dependency chưa được cho phép theo khai báo hiện tại. Đây không phải lỗi type ở package internal.
+If `ShippingService` imports `com.acme.orders.OrderManagement` from the root package, the error is that the dependency is not allowed under the current declaration. This is not an error caused by the type being in an internal package.
 
-Các dạng khai báo thường gặp:
+Common declaration forms:
 
-| Khai báo | Phạm vi được phép |
+| Declaration | Allowed scope |
 |---|---|
-| `"orders"` | Dependency đến module `orders` theo API được công bố của module |
-| `"orders :: events"` | Chỉ named interface `events` |
-| `"orders :: *"` | Tất cả named interface được khai báo, không bao gồm base package |
-| `"orders :: **"` | Base package và tất cả named interface được khai báo |
+| `"orders"` | Dependency on the `orders` module via its exposed API |
+| `"orders :: events"` | Only the `events` named interface |
+| `"orders :: *"` | All declared named interfaces, excluding the base package |
+| `"orders :: **"` | Base package and all declared named interfaces |
 
-Chọn phạm vi nhỏ nhất phù hợp với hợp đồng consumer cần dùng. Nếu consumer cần cả root API và các named interface, hãy khai báo `orders` hoặc `orders :: **` theo chính sách dependency mà nhóm muốn áp dụng.
+Choose the smallest scope matching the contract the consumer needs. If the consumer needs both the root API and named interfaces, declare `orders` or `orders :: **` according to the dependency policy your team wants to enforce.
 
-## Trường hợp 5: Module đang OPEN hoặc CLOSED
+## Case 5: The module is OPEN or CLOSED
 
-Module `CLOSED` là chế độ mặc định. Chỉ base package và các named interface được công bố mới được module khác tham chiếu.
+A `CLOSED` module is the default mode. Only the base package and exposed named interfaces may be referenced by other modules.
 
-Module `OPEN` cho phép module khác truy cập các type nội bộ nói chung; các type ở subpackage được đưa vào unnamed interface, trừ type đã được gán vào named interface khác. Chế độ này hữu ích khi modularize codebase legacy từng bước.
+An `OPEN` module allows other modules to access internal types in general; types in subpackages are placed into an unnamed interface, except types already assigned to another named interface. This mode is useful when modularizing a legacy codebase incrementally.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -309,13 +309,13 @@ Module `OPEN` cho phép module khác truy cập các type nội bộ nói chung;
 package com.acme.orders;
 ```
 
-Nếu module đã `OPEN` nhưng một type vẫn bị báo internal, hãy kiểm tra lại module model, package thực tế và loại dependency trong thông báo. Có thể type đang nằm ngoài module base package, thuộc một nested module riêng hoặc bị giới hạn bởi dependency declaration.
+If a module is already `OPEN` yet a type is still reported as internal, re-check the module model, actual package, and dependency kind in the message. The type may lie outside the module base package, belong to a separate nested module, or be restricted by a dependency declaration.
 
-Không nên mở toàn bộ module chỉ để che một lỗi API. `OPEN` nới lỏng internal access và làm giảm hiệu lực một số kiểm tra kiến trúc; hãy dùng nó như trạng thái chuyển đổi có thời hạn.
+Do not open an entire module just to hide a single API error. `OPEN` relaxes internal access and weakens several architectural checks; use it as a time-bounded transitional state.
 
-## Kiểm tra bằng `ApplicationModules.verify()`
+## Verify with `ApplicationModules.verify()`
 
-Sau khi sửa package hoặc metadata, chạy model verification:
+After fixing packages or metadata, run model verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -330,7 +330,7 @@ class ModuleStructureTests {
 }
 ```
 
-Nếu cần xem các vi phạm trước khi ném exception:
+If you need to inspect violations before throwing an exception:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -340,62 +340,62 @@ violations.getMessages().forEach(System.err::println);
 violations.throwIfPresent();
 ```
 
-Khi kiểm tra thủ công, in mô hình trước:
+When checking manually, print the model first:
 
 ```java
 var modules = ApplicationModules.of(Application.class);
 modules.forEach(System.out::println);
 ```
 
-Xác nhận module base package và API bean đã hiển thị đúng. Sau đó mới đọc violation để biết consumer đang truy cập package nào.
+Confirm that the module base packages and API beans display properly. Only then inspect the violation to see which package the consumer is accessing.
 
-## Quy trình chẩn đoán từng bước
+## Step-by-step diagnostic workflow
 
-Khi một type API bị báo internal, thực hiện theo thứ tự sau:
+When an API type is reported as internal, follow these steps in order:
 
-1. **Đọc đầy đủ violation.** Ghi lại module consumer, module được tham chiếu và fully qualified class name bị báo.
-2. **Kiểm tra Java package của type.** Xác định type nằm ở root package hay package con.
-3. **In module model.** Dùng `ApplicationModules.of(Application.class)` để xác nhận base package và module logical name.
-4. **Kiểm tra detection.** Xem application root, `additionalPackages`, `explicitly-annotated` hoặc custom strategy có nhận đúng module không.
-5. **Chọn API boundary.** Nếu type là API chính, đưa nó về base package; nếu là API bổ sung, khai báo named interface.
-6. **Kiểm tra annotation metadata.** Với Java, kiểm tra `package-info.java` ở đúng package; với Kotlin, dùng `@PackageInfo` trên type metadata cùng `@NamedInterface`.
-7. **Kiểm tra dependency allowlist.** Đảm bảo `allowedDependencies` cho phép đúng module và interface mà consumer dùng.
-8. **Kiểm tra nested/open module.** Xác nhận package không vô tình trở thành nested module và trạng thái `OPEN`/`CLOSED` đúng ý định.
-9. **Chạy lại model verification.** Dùng `verify()` hoặc `detectViolations().throwIfPresent()`.
-10. **Kiểm tra runtime wiring riêng.** Nếu interface đã hợp lệ nhưng Spring không inject được bean, dùng module integration test để kiểm tra bean registration và component scan.
+1. **Read the full violation.** Record the consumer module, the target module, and the reported fully qualified class name.
+2. **Check the type's Java package.** Determine whether the type is in the root package or a subpackage.
+3. **Print the module model.** Use `ApplicationModules.of(Application.class)` to confirm the base package and logical module name.
+4. **Check detection.** Verify whether the application root, `additionalPackages`, `explicitly-annotated`, or a custom strategy detects the right modules.
+5. **Choose the API boundary.** If the type is a primary API, move it to the base package; if it is an additional API, declare a named interface.
+6. **Check metadata annotations.** For Java, verify `package-info.java` is in the right package; for Kotlin, use `@PackageInfo` on the metadata type alongside `@NamedInterface`.
+7. **Check the dependency allowlist.** Ensure `allowedDependencies` permits the exact module and interface used by the consumer.
+8. **Check nested/open modules.** Confirm the package has not accidentally become a nested module and that `OPEN`/`CLOSED` matches intent.
+9. **Re-run model verification.** Use `verify()` or `detectViolations().throwIfPresent()`.
+10. **Check runtime wiring separately.** If the interface is valid yet Spring cannot inject the bean, use a module integration test to check bean registration and component scanning.
 
 ```mermaid
 flowchart TD
-    Error[Type API bị báo internal]
-    Package[Kiểm tra package và module base package]
-    Root{Type ở root package?}
-    Named[Đánh dấu package bằng NamedInterface]
-    Allow{allowedDependencies có cho phép?}
-    Config[Sửa module identifier / named interface allowlist]
-    Verify[Chạy ApplicationModules.verify]
-    Runtime[Kiểm tra Spring bean wiring nếu còn lỗi]
-    Done[Boundary hợp lệ]
+    Error[API type reported as internal]
+    Package[Check package and module base package]
+    Root{Type in root package?}
+    Named[Annotate package with NamedInterface]
+    Allow{Allowed by allowedDependencies?}
+    Config[Fix module identifier / named interface allowlist]
+    Verify[Run ApplicationModules.verify]
+    Runtime[Check Spring bean wiring if errors remain]
+    Done[Valid boundary]
     Error --> Package --> Root
-    Root -->|Có| Allow
-    Root -->|Không, cần API chính| Move[Đưa hợp đồng ra root package]
-    Root -->|Không, cần API bổ sung| Named
+    Root -->|Yes| Allow
+    Root -->|No, primary API needed| Move[Move contract to root package]
+    Root -->|No, additional API needed| Named
     Move --> Allow
     Named --> Allow
-    Allow -->|Không| Config --> Verify
-    Allow -->|Có| Verify
+    Allow -->|No| Config --> Verify
+    Allow -->|Yes| Verify
     Verify -->|Pass| Runtime
     Runtime --> Done
 ```
 
-## Ví dụ tổng hợp: công bố `OrderLookup`
+## Combined example: exposing `OrderLookup`
 
-Ban đầu, module `shipping` import trực tiếp:
+Initially, the `shipping` module imports directly:
 
 ```java
 import com.acme.orders.persistence.OrderRepository;
 ```
 
-Đây là dependency vào implementation persistence. Thay bằng một hợp đồng query:
+This is a dependency on a persistence implementation. Replace it with a query contract:
 
 ```java
 package com.acme.orders;
@@ -408,7 +408,7 @@ public interface OrderLookup {
 }
 ```
 
-DTO trả về cũng nằm trong API package:
+The returned DTO also resides in the API package:
 
 ```java
 package com.acme.orders;
@@ -418,7 +418,7 @@ import java.util.UUID;
 public record OrderSummary(UUID id, String status) {}
 ```
 
-Implementation trong module:
+Implementation inside the module:
 
 ```java
 package com.acme.orders.internal;
@@ -435,7 +435,7 @@ class DefaultOrderLookup implements OrderLookup {
 
     @Override
     public Optional<OrderSummary> findById(UUID orderId) {
-        // Repository được truy cập nội bộ và ánh xạ sang DTO công khai.
+        // Repository is accessed internally and mapped to the public DTO.
         return Optional.empty();
     }
 }
@@ -459,7 +459,7 @@ class ShippingService {
 }
 ```
 
-Nếu `shipping` khai báo explicit dependency:
+If `shipping` declares explicit dependencies:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -468,37 +468,37 @@ Nếu `shipping` khai báo explicit dependency:
 package com.acme.shipping;
 ```
 
-Giờ consumer chỉ phụ thuộc vào hợp đồng `OrderLookup` và `OrderSummary`. Repository cùng persistence entity vẫn được module `orders` sở hữu.
+Now the consumer depends only on the `OrderLookup` contract and `OrderSummary`. The repository and persistence entities remain owned by the `orders` module.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Vì sao xảy ra | Cách sửa |
+| Mistake | Why it happens | How to fix |
 |---|---|---|
-| Đổi class thành `public` nhưng vẫn bị báo internal | Java visibility không công bố package cho module khác | Đưa type ra root hoặc dùng named interface |
-| Đặt type trong package tên `api` nhưng không có `@NamedInterface` | Tên package không tự tạo API boundary | Đánh dấu package bằng `@NamedInterface` |
-| Đặt `@NamedInterface` trên package khác với package của type | Metadata không áp dụng cho package chứa type | Đặt annotation trong đúng `package-info.java` hoặc type metadata của package đó |
-| Dùng `@PackageInfo` trực tiếp trên package declaration | `@PackageInfo` có target `TYPE` | Dùng `@NamedInterface` trong `package-info.java`, hoặc `@PackageInfo` trên class metadata |
-| Dùng `@ApplicationModule` cho package muốn công bố API | Package có thể trở thành nested module | Dùng `@NamedInterface` nếu chỉ muốn thêm API package |
-| Consumer dùng implementation class thay interface | Dependency vẫn trỏ vào package nội bộ | Inject interface ở API package |
-| `allowedDependencies` chỉ cho `orders :: events` nhưng consumer dùng root API | Allowlist chỉ mở named interface đã nêu | Cho phép `orders` hoặc `orders :: **` theo nhu cầu |
-| API nằm ngoài module base package | Module detection đang chọn root khác | Kiểm tra application root và detection strategy |
-| IDE báo internal nhưng model test pass | IDE có thể dùng model/cache/configuration khác hoặc cảnh báo khác loại | In module model và chạy verification bằng cùng application class/configuration |
+| Changed class to `public`, yet still reported as internal | Java visibility does not expose a package to other modules | Move type to root or use a named interface |
+| Placed type in a package named `api` without `@NamedInterface` | Package names do not automatically create API boundaries | Annotate the package with `@NamedInterface` |
+| Placed `@NamedInterface` on a different package than the type | Metadata does not apply to the package containing the type | Put the annotation in the right `package-info.java` or type metadata of that package |
+| Used `@PackageInfo` directly on a package declaration | `@PackageInfo` targets `TYPE` | Use `@NamedInterface` in `package-info.java`, or `@PackageInfo` on a metadata class |
+| Used `@ApplicationModule` for a package meant to expose an API | The package may become a nested module | Use `@NamedInterface` if you only want an additional API package |
+| Consumer uses implementation class instead of interface | Dependency still points into an internal package | Inject the interface from the API package |
+| `allowedDependencies` only permits `orders :: events`, yet consumer uses root API | Allowlist opens only the named interface listed | Permit `orders` or `orders :: **` as needed |
+| API resides outside the module base package | Module detection is selecting a different root | Check application root and detection strategy |
+| IDE warns internal while model tests pass | IDE may use a different model/cache/configuration or a different warning type | Print the module model and run verification with the same application class and configuration |
 
-## Checklist trước khi kết luận API đã được công bố
+## Checklist before concluding the API is exposed
 
-- [ ] Type nằm trong base package của module hoặc package được công bố bằng named interface.
-- [ ] Module base package được xác nhận từ `ApplicationModules` output.
-- [ ] Package metadata nằm đúng package chứa type.
-- [ ] `@PackageInfo` chỉ được dùng trên type metadata, không đặt trực tiếp trên package declaration.
-- [ ] Package con không bị đánh dấu nhầm thành nested application module.
-- [ ] Consumer import interface/DTO công khai thay vì implementation, repository hoặc entity nội bộ.
-- [ ] `allowedDependencies` cho phép đúng module và named interface.
-- [ ] `ApplicationModules.verify()` chạy thành công.
-- [ ] Nếu còn lỗi injection, Spring runtime test xác nhận bean implementation được đăng ký và implement đúng API.
+- [ ] The type is in the module's base package or a package exposed via a named interface.
+- [ ] The module base package is confirmed from `ApplicationModules` output.
+- [ ] Package metadata is located in the exact package containing the type.
+- [ ] `@PackageInfo` is used only on type metadata, not directly on a package declaration.
+- [ ] Subpackages are not mistakenly annotated as nested application modules.
+- [ ] Consumers import exposed interfaces/DTOs instead of internal implementations, repositories, or entities.
+- [ ] `allowedDependencies` permits the exact module and named interface.
+- [ ] `ApplicationModules.verify()` passes.
+- [ ] If injection errors remain, a Spring runtime test confirms the implementation bean is registered and implements the right API.
 
-## Bài tập tự đánh giá
+## Self-assessment exercise
 
-Ứng dụng có module `orders` với cấu trúc:
+An application has an `orders` module with this structure:
 
 ```text
 com.acme.orders
@@ -509,23 +509,23 @@ com.acme.orders
     └── JpaOrderRepository.java
 ```
 
-`OrderLookup` là `public`, nhưng module `shipping` import type này và `ApplicationModules.verify()` báo truy cập package nội bộ. `shipping` còn khai báo `allowedDependencies = "orders :: events"`.
+`OrderLookup` is `public`, yet the `shipping` module imports this type and `ApplicationModules.verify()` reports internal package access. `shipping` also declares `allowedDependencies = "orders :: events"`.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao `public interface OrderLookup` vẫn bị coi là internal?
-2. Có những cách nào để công bố `com.acme.orders.api`?
-3. Nếu muốn giữ `OrderLookup` trong package `api`, cần thêm annotation nào và đặt ở đâu?
-4. Vì sao `allowedDependencies = "orders :: events"` vẫn không cho phép consumer dùng `OrderLookup`?
-5. Làm thế nào xác nhận module base package và named interface đã được phát hiện đúng?
+1. Why is `public interface OrderLookup` still considered internal?
+2. What ways exist to expose `com.acme.orders.api`?
+3. If you want to keep `OrderLookup` in the `api` package, which annotation is needed and where should it be placed?
+4. Why does `allowedDependencies = "orders :: events"` still disallow the consumer from using `OrderLookup`?
+5. How do you confirm the module base package and named interface were detected properly?
 
-Một hướng giải quyết là đánh dấu `com.acme.orders.api` bằng `@NamedInterface("api")`, rồi khai báo `allowedDependencies = "orders :: api"` ở `shipping`. Nếu `OrderLookup` là API chính, có thể chuyển nó lên `com.acme.orders` và cho phép dependency `orders`. Sau đó in `ApplicationModules`, kiểm tra named interface và chạy `verify()` để xác nhận boundary.
+One solution is to annotate `com.acme.orders.api` with `@NamedInterface("api")`, then declare `allowedDependencies = "orders :: api"` on `shipping`. If `OrderLookup` is the primary API, you can move it up to `com.acme.orders` and allow the `orders` dependency. Afterward, print `ApplicationModules`, check the named interfaces, and run `verify()` to confirm the boundary.
 
-## Kết luận
+## Conclusion
 
-Type `public` chưa chắc là API của application module. Spring Modulith coi base package là API mặc định; các package con là internal trừ khi được công bố bằng named interface. Khi gặp lỗi, hãy xác định module base package, kiểm tra package metadata, phân biệt internal access với `allowedDependencies`, rồi chọn đưa hợp đồng ra root hoặc công bố named interface. Dùng `ApplicationModules` để xem mô hình và `verify()` để xác nhận thay đổi. Giữ implementation, repository và entity trong module sở hữu để consumer chỉ phụ thuộc vào hợp đồng ổn định.
+A `public` type is not necessarily an application module API. Spring Modulith treats the base package as the default API; subpackages are internal unless exposed with a named interface. When errors occur, identify the module base package, check package metadata, distinguish internal access from `allowedDependencies`, and choose between moving the contract to the root or exposing a named interface. Use `ApplicationModules` to inspect the model and `verify()` to confirm changes. Keep implementations, repositories, and entities inside the owning module so consumers depend only on stable contracts.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Advanced Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

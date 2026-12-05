@@ -1,93 +1,93 @@
-# Tách kết nối publisher khỏi consumer bằng cấu hình phù hợp
+# Separating Publisher and Consumer Connections with Proper Configuration
 
-Trong một dịch vụ **Spring AMQP**, chúng ta có thể vừa dùng **RabbitTemplate** để publish sự kiện, vừa dùng **@RabbitListener** để nhận công việc từ RabbitMQ. Nếu hai vai trò cùng sử dụng một kết nối AMQP vật lý, những vấn đề ở chiều publish có thể ảnh hưởng đến chiều consume. Tình huống dễ thấy là RabbitMQ kích hoạt **resource alarm** khi thiếu bộ nhớ hoặc dung lượng đĩa: broker có thể chặn một kết nối đang publish, khiến các hoạt động khác trên cùng kết nối cũng bị ảnh hưởng.
+In a **Spring AMQP** service, we can use **RabbitTemplate** to publish events while also using **@RabbitListener** to consume work from RabbitMQ. If both roles share a single physical AMQP connection, issues on the publish side can impact the consume side. An obvious scenario is when RabbitMQ triggers a **resource alarm** due to low memory or disk space: the broker can block a publishing connection, affecting all other operations on that same connection.
 
-Vì vậy, trong ứng dụng vừa gửi vừa nhận message, có thể cần **tách kết nối publisher khỏi consumer**. Đây là bài học của chương **Kết nối và channel**: hiểu cấp kết nối bị ảnh hưởng, dùng cách tách sẵn có trong **RabbitTemplate**, biết khi nào phải tạo hai **ConnectionFactory** riêng, và kiểm chứng hành vi thực tế qua RabbitMQ Management.
+Therefore, in an application that both sends and receives messages, it may be necessary to **separate the publisher connection from the consumer connection**. This lesson in the **Connections and Channels** chapter covers: understanding which connection layer is affected, using the built-in separation in **RabbitTemplate**, knowing when to create two separate **ConnectionFactory** beans, and verifying real behavior through RabbitMQ Management.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TCP/AMQP connection**, **channel**, **CachingConnectionFactory**, **RabbitTemplate** và **@RabbitListener**.
-2. Giải thích vì sao broker **blocked connection** là một lý do tách publisher/consumer.
-3. Chọn đúng cách cấu hình **setUsePublisherConnection(true)** hoặc hai ConnectionFactory độc lập.
-4. Tránh những lỗi liên quan **RabbitAdmin**, publisher confirms/returns và transaction của listener.
-5. Quan sát, điều chỉnh số lượng connection/channel và xác minh hai luồng thực sự dùng các kết nối khác nhau.
+1. Distinguish **TCP/AMQP connections**, **channels**, **CachingConnectionFactory**, **RabbitTemplate**, and **@RabbitListener**.
+2. Explain why broker **blocked connections** are a reason to separate publishers and consumers.
+3. Choose the right approach between configuring **setUsePublisherConnection(true)** or two independent ConnectionFactories.
+4. Avoid pitfalls involving **RabbitAdmin**, publisher confirms/returns, and listener transactions.
+5. Observe and tune connection/channel counts and verify that both flows genuinely use different connections.
 
-## 1. Cần hiểu rõ connection và channel trước khi tách
+## 1. Understand Connections and Channels Clearly Before Separating
 
-RabbitMQ sử dụng **AMQP connection** (thông thường qua một kết nối TCP) để trao đổi dữ liệu giữa ứng dụng và broker. Mỗi connection có thể mang **nhiều AMQP channel**, là những phiên làm việc logic dùng để publish, consume, ack hoặc khai báo exchange, queue và binding.
+RabbitMQ uses an **AMQP connection** (typically over a TCP connection) to exchange data between the application and broker. Each connection can carry **multiple AMQP channels**, which are logical sessions used to publish, consume, ack, or declare exchanges, queues, and bindings.
 
 ~~~mermaid
 flowchart TD
-    APP["Một ứng dụng Spring Boot"] --> CF["CachingConnectionFactory"]
+    APP["Single Spring Boot Application"] --> CF["CachingConnectionFactory"]
     CF --> CONN["AMQP Connection / TCP"]
-    CONN --> PCH["Channel publish<br/>RabbitTemplate"]
-    CONN --> CCH["Channel consume<br/>@RabbitListener"]
-    CONN --> ACH["Channel quản trị<br/>RabbitAdmin"]
+    CONN --> PCH["Publish channel<br/>RabbitTemplate"]
+    CONN --> CCH["Consume channel<br/>@RabbitListener"]
+    CONN --> ACH["Admin channel<br/>RabbitAdmin"]
     PCH --> R[("RabbitMQ broker")]
     CCH --> R
     ACH --> R
 ~~~
 
-Ở mô hình này, việc producer và consumer có **channel khác nhau** vẫn chưa đồng nghĩa đã có **connection khác nhau**. Cả hai có thể cùng nằm trong một TCP connection và cùng chịu tác động nếu broker đánh dấu connection đó là blocked.
+In this model, having **different channels** for producer and consumer does not mean having **different connections**. Both can reside inside a single TCP connection and suffer together if the broker marks that connection as blocked.
 
-| Thành phần | Chức năng | Vòng đời thường gặp |
+| Component | Function | Typical Lifecycle |
 | --- | --- | --- |
-| **ConnectionFactory** | Tạo hoặc cung cấp AMQP connection; trong Spring AMQP đây là interface của framework | Tồn tại lâu dài như bean ứng dụng |
-| **CachingConnectionFactory** | Quản lý và tái sử dụng connection/channel | Thường dùng chế độ cache **CHANNEL** |
-| **Connection** | Kết nối vật lý hoặc proxy được framework quản lý | Thường được tái sử dụng |
-| **Channel** | Phiên logic chạy trên connection, dùng publish/consume/ack | Publisher mượn rồi trả channel; listener có thể giữ channel suốt thời gian hoạt động |
-| **RabbitTemplate** | Gửi message, request/reply, một số thao tác nhận chủ động | Có thể cấu hình dùng publisher connection riêng |
-| **@RabbitListener** | Listener container đăng ký consumer và quản lý nhận/ack | Dùng ConnectionFactory của container |
-| **RabbitAdmin** | Khai báo và kiểm tra topology (exchange/queue/binding) | Cần đi qua đúng connection phục vụ phần tài nguyên |
+| **ConnectionFactory** | Creates or supplies AMQP connections; in Spring AMQP this is a framework interface | Long-lived as an application bean |
+| **CachingConnectionFactory** | Manages and reuses connections/channels | Usually uses **CHANNEL** cache mode |
+| **Connection** | Physical connection or framework-managed proxy | Usually reused |
+| **Channel** | Logical session running on a connection, used for publish/consume/ack | Publishers borrow and return channels; listeners may hold channels while active |
+| **RabbitTemplate** | Sends messages, request/reply, some active receive operations | Can be configured to use a separate publisher connection |
+| **@RabbitListener** | Listener container registering consumers and managing receive/ack | Uses the container's ConnectionFactory |
+| **RabbitAdmin** | Declares and inspects topology (exchanges/queues/bindings) | Must go through the proper connection for those resources |
 
-Ví dụ: một ứng dụng có 1 connection và 12 channel (2 cho listener, một số phục vụ publish, một số đang được cache). Tăng số channel **không** tạo ra một miền cô lập mới trước việc broker block cả connection.
+For example: an application has 1 connection and 12 channels (2 for listeners, some for publishing, some cached). Increasing channel count **does not** create a new isolation boundary against the broker blocking the entire connection.
 
-## 2. Vì sao một connection chung có thể gây vấn đề?
+## 2. Why Can a Shared Connection Cause Problems?
 
-RabbitMQ có cơ chế **resource alarm**, chẳng hạn memory alarm hoặc disk alarm, để bảo vệ broker khi tài nguyên khan hiếm. Broker có thể **chặn hoạt động publish** trên kết nối đang gửi message. Vì chặn theo **connection**, một ứng dụng trộn publish và consume trên cùng connection có nguy cơ bị ảnh hưởng cả hai chiều.
+RabbitMQ has a **resource alarm** mechanism, such as memory alarms or disk alarms, to protect the broker when resources become scarce. The broker can **block publishing** on a connection sending messages. Because blocking operates at the **connection** level, an application mixing publish and consume on one connection risks impacting both directions.
 
 ~~~mermaid
 flowchart LR
-    A["Publisher"] --> C["Một AMQP connection chung"]
+    A["Publisher"] --> C["Single shared AMQP connection"]
     B["Consumer"] --> C
     C --> R[("RabbitMQ<br/>resource alarm")]
-    R -.->|"Block connection do publish"| C
-    R -->|"Khó tiêu thụ để giải phóng tài nguyên"| Q[("Queue backlog")]
+    R -.->|"Block connection due to publish"| C
+    R -->|"Hard to consume and free resources"| Q[("Queue backlog")]
 ~~~
 
-Một chuỗi sự cố có thể diễn ra:
+A failure cascade can unfold:
 
-1. Ứng dụng nhận message từ một queue, xử lý và publish một sự kiện tiếp theo.
-2. Broker thiếu tài nguyên và chặn connection đang publish.
-3. Vì consumer cũng dùng connection đó, việc xử lý/nhận message có thể bị cản trở.
-4. Consumer không kịp giải phóng backlog, làm tình trạng thiếu tài nguyên kéo dài.
+1. The application receives a message from a queue, processes it, and publishes a downstream event.
+2. The broker runs low on resources and blocks the publishing connection.
+3. Because the consumer also uses that connection, message processing/receiving can be impeded.
+4. Consumers fail to drain the backlog in time, prolonging the resource shortage.
 
-Tách connection giúp hạn chế vòng phụ thuộc này: **publisher connection** có thể bị block trong khi **consumer connection** vẫn có cơ hội tiếp tục nhận/ack message để giảm tải broker. Đây là lý do chính để dùng tính năng tách kết nối.
+Separating connections mitigates this dependency loop: the **publisher connection** can be blocked while the **consumer connection** still has a chance to keep receiving/acking messages to relieve broker load. This is the primary reason to use connection separation.
 
-**Phạm vi bảo vệ:** tách connection chỉ giảm rủi ro do trạng thái/block ở **cấp connection**. Nếu cả broker mất kết nối, không có quyền truy cập, hoặc một node đang ngừng phục vụ, hai connection vẫn có thể cùng lỗi. Đây không phải cơ chế failover broker, replication hay xác nhận giao nhận message.
+**Scope of protection:** connection separation only reduces risks from **connection-level** state/blocking. If the entire broker disconnects, lacks permissions, or a node goes down, both connections can still fail together. This is not broker failover, replication, or delivery confirmation.
 
-## 3. Lựa chọn cấu hình nào phù hợp?
+## 3. Which Configuration Option Fits?
 
-Có hai hướng phổ biến:
+There are two common approaches:
 
-| Cách | Khi dùng | Đặc điểm |
+| Approach | When to Use | Characteristics |
 | --- | --- | --- |
-| **A. Một CachingConnectionFactory chính + RabbitTemplate.setUsePublisherConnection(true)** | Một broker/vhost, ứng dụng vừa publish vừa consume; muốn thay đổi ít | Framework dùng publisher connection factory riêng khi có thể; listener tiếp tục dùng factory chính |
-| **B. Hai ConnectionFactory độc lập + gán rõ RabbitTemplate và listener container** | Cần cấu hình riêng cho từng vai trò, nhiều endpoint/credential hoặc giới hạn connection/channel khác nhau | Quyền kiểm soát rõ ràng, nhưng cần tự liên kết đúng các bean |
+| **A. One primary CachingConnectionFactory + RabbitTemplate.setUsePublisherConnection(true)** | Single broker/vhost, app both publishes and consumes; minimal changes desired | Framework uses an internal separate publisher connection factory when supported; listeners keep using the main factory |
+| **B. Two independent ConnectionFactories + explicit assignment to RabbitTemplate and listener containers** | Separate settings per role, multiple endpoints/credentials, or distinct connection/channel limits | Explicit control, but requires manually wiring the beans properly |
 
-**Khuyến nghị cho đa số ứng dụng Spring Boot dùng RabbitMQ AMQP 0-9-1:** bắt đầu với cách A nếu cùng broker/vhost và không có yêu cầu phức tạp. Cách B phù hợp khi cần quản trị vòng đời, tài khoản, connection name hoặc tham số cache khác hẳn giữa hai vai trò.
+**Recommendation for most Spring Boot apps using RabbitMQ AMQP 0-9-1:** start with approach A if targeting the same broker/vhost without complex requirements. Approach B fits when lifecycle management, accounts, connection names, or cache parameters differ significantly between the two roles.
 
-Không nên cố giải quyết bằng cách chỉ tăng **spring.rabbitmq.cache.channel.size**: đó là cấu hình cache channel, chưa đảm bảo publisher và consumer nằm trên hai connection vật lý.
+Do not try to solve this merely by raising **spring.rabbitmq.cache.channel.size**: that configures channel caching and does not place publishers and consumers on two separate physical connections.
 
-## 4. Cách A: Sử dụng publisher connection riêng của RabbitTemplate
+## 4. Approach A: Using RabbitTemplate's Dedicated Publisher Connection
 
-Spring AMQP cung cấp **RabbitTemplate.setUsePublisherConnection(true)**. Khi bật và ConnectionFactory hỗ trợ **getPublisherConnectionFactory()**, thao tác publish thông thường của template sẽ dùng connection của factory dành cho publisher, tách khỏi connection mà listener container đang dùng.
+Spring AMQP provides **RabbitTemplate.setUsePublisherConnection(true)**. When enabled and the ConnectionFactory supports **getPublisherConnectionFactory()**, regular template publish operations use the publisher-dedicated factory's connection, isolated from the connection used by listener containers.
 
-Với **CachingConnectionFactory**, Spring AMQP có thể quản lý một publisher connection factory nội bộ và dùng cùng thông tin kết nối cơ bản (broker, virtual host, xác thực) với factory chính. Chế độ này hỗ trợ các ứng dụng vừa gửi vừa nhận trên cùng broker nhưng muốn cô lập **connection**.
+With **CachingConnectionFactory**, Spring AMQP can manage an internal publisher connection factory sharing the same basic connection details (broker, virtual host, credentials) as the primary factory. This mode helps apps that both send and receive on the same broker while wanting **connection** isolation.
 
-### 4.1. Ví dụ với Spring Boot 3.x: tùy chỉnh template được auto-configure
+### 4.1. Spring Boot 3.x Example: Customizing the Auto-Configured Template
 
-Thêm starter AMQP:
+Add the AMQP starter:
 
 ~~~groovy
 dependencies {
@@ -95,7 +95,7 @@ dependencies {
 }
 ~~~
 
-Một **application.yml** tối thiểu:
+A minimal **application.yml**:
 
 ~~~yaml
 spring:
@@ -116,9 +116,9 @@ spring:
       mandatory: true
 ~~~
 
-Giá trị **app/local_dev_password** chỉ là tài khoản ví dụ của môi trường lab. Hãy dùng user thực tế của RabbitMQ và đưa secret qua biến môi trường hoặc hệ thống quản lý bí mật khi triển khai thật.
+The **app/local_dev_password** values are just lab example credentials. Use a real RabbitMQ user and pass secrets via environment variables or a secret management system in real deployments.
 
-Trong **Spring Boot 3.x**, có thể khai báo **RabbitTemplateCustomizer**:
+In **Spring Boot 3.x**, you can declare a **RabbitTemplateCustomizer**:
 
 ~~~java
 import org.springframework.boot.autoconfigure.amqp.RabbitTemplateCustomizer;
@@ -136,13 +136,13 @@ public class PublisherConnectionConfig {
 }
 ~~~
 
-**Lợi ích:** Spring Boot tiếp tục tạo và cấu hình RabbitTemplate theo properties, converter, retry/observation khi có; customizer chỉ bật **usePublisherConnection**. Trong các bản Spring Boot 4.x, package của **RabbitTemplateCustomizer** có thể khác (đặc biệt giữa 4.0, 4.1 và 4.2); hãy đối chiếu API theo phiên bản dự án. Chính phương thức **RabbitTemplate.setUsePublisherConnection(true)** thuộc Spring AMQP vẫn là điểm cấu hình cần hiểu.
+**Benefit:** Spring Boot continues creating and configuring RabbitTemplate from properties, converters, and retry/observation settings when present; the customizer merely enables **usePublisherConnection**. In Spring Boot 4.x releases, the package of **RabbitTemplateCustomizer** may differ (especially between 4.0, 4.1, and 4.2); verify the API for your project version. The **RabbitTemplate.setUsePublisherConnection(true)** method itself belongs to Spring AMQP and remains the key setting to understand.
 
-**Lưu ý về YAML:** các thiết lập **publisher-confirm-type**, **publisher-returns** và **template.mandatory** ở ví dụ phục vụ quan sát xác nhận và phát hiện message không được route; **chúng không phải điều kiện bắt buộc để tách connection**. Muốn kiểm chứng tách kết nối tối thiểu, chỉ cần bật usePublisherConnection và phát sinh cả thao tác publish lẫn consume.
+**Note on YAML:** **publisher-confirm-type**, **publisher-returns**, and **template.mandatory** in this example serve confirm observation and unroutable detection; **they are not prerequisites for separating connections**. To verify minimal connection separation, you only need to enable usePublisherConnection and trigger both publish and consume activity.
 
-### 4.2. Ví dụ thuần Spring AMQP: tạo template chủ động
+### 4.2. Plain Spring AMQP Example: Creating the Template Explicitly
 
-Nếu không dùng Spring Boot customizer hoặc cần một template chuyên dùng để publish:
+If not using a Spring Boot customizer or needing a dedicated publishing template:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -162,17 +162,17 @@ public class DedicatedPublishingTemplateConfig {
 }
 ~~~
 
-Ở đây **connectionFactory** cần là loại hỗ trợ publisher connection factory tách biệt, chẳng hạn **CachingConnectionFactory**. Đừng giả định mọi triển khai custom của interface **ConnectionFactory** đều cung cấp factory phụ.
+Here **connectionFactory** must be a type supporting a separate publisher connection factory, such as **CachingConnectionFactory**. Do not assume every custom implementation of the **ConnectionFactory** interface provides an auxiliary factory.
 
-Nếu tự khai báo RabbitTemplate trong Spring Boot, bean mặc định của Boot có thể **không được tạo** nữa. Khi cần bảo toàn message converter, retry, mandatory, observability hoặc cấu hình khác do Boot quản lý, hãy dùng **RabbitTemplateConfigurer** tương ứng phiên bản Boot để cấu hình template tùy chỉnh trước khi bật **setUsePublisherConnection(true)**. Đừng vô tình mất cấu hình chỉ vì muốn tách connection.
+If you declare a RabbitTemplate bean manually in Spring Boot, Boot's default bean may **no longer be created**. When you need to preserve message converters, retries, mandatory, observability, or other Boot-managed settings, use the **RabbitTemplateConfigurer** matching your Boot version to configure the custom template before enabling **setUsePublisherConnection(true)**. Do not accidentally lose configuration just to separate connections.
 
-### 4.3. Minh họa đường đi khi bật usePublisherConnection
+### 4.3. Routing Path Diagram When usePublisherConnection Is Enabled
 
 ~~~mermaid
 flowchart TD
-    APP["Spring Boot application"] --> MAIN["CachingConnectionFactory chính"]
+    APP["Spring Boot application"] --> MAIN["Primary CachingConnectionFactory"]
     MAIN --> C["Consumer connection"]
-    MAIN --> PUB["Publisher connection factory nội bộ"]
+    MAIN --> PUB["Internal publisher connection factory"]
     PUB --> P["Publisher connection"]
     APP --> RT["RabbitTemplate<br/>usePublisherConnection=true"]
     APP --> RL["@RabbitListener"]
@@ -182,13 +182,13 @@ flowchart TD
     P --> R
 ~~~
 
-Các publisher và consumer vẫn có thể sử dụng **cùng broker và cùng virtual host**. Tách connection **không** tự tạo exchange, binding, queue hoặc sao chép message; topology vẫn quyết định đường đi. Một message publish bằng RabbitTemplate vẫn được route theo exchange và routing key.
+Publishers and consumers can still use **the same broker and same virtual host**. Connection separation **does not** automatically create exchanges, bindings, queues, or copy messages; topology still determines routing. A message published via RabbitTemplate is still routed by exchange and routing key.
 
-### 4.4. Đặt tên connection để kiểm chứng trên Management UI
+### 4.4. Naming Connections for Verification in Management UI
 
-Spring AMQP hỗ trợ **ConnectionNameStrategy** nhằm gắn tên dễ đọc vào connection. Với publisher connection factory nội bộ, Spring AMQP thường dùng tên tạo từ strategy chính kèm hậu tố **.publisher**. Tên thực tế có thể chịu ảnh hưởng của phiên bản và cấu hình tùy chỉnh.
+Spring AMQP supports **ConnectionNameStrategy** to attach readable names to connections. For the internal publisher connection factory, Spring AMQP typically uses the name generated by the main strategy with a **.publisher** suffix. Actual names can be affected by version and custom configuration.
 
-Ví dụ Spring Boot auto-configure CachingConnectionFactory có thể nhận bean:
+For example, a Spring Boot auto-configured CachingConnectionFactory can pick up the bean:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionNameStrategy;
@@ -205,18 +205,18 @@ public class ConnectionNamesConfig {
 }
 ~~~
 
-Trong **RabbitMQ Management → Connections**, sau khi cả publisher và consumer đã tạo kết nối, bạn có thể thấy các tên tương tự:
+In **RabbitMQ Management → Connections**, once both publisher and consumer have opened connections, you can see names similar to:
 
 ~~~text
 orders-service
 orders-service.publisher
 ~~~
 
-Đây là **tên hiển thị** hỗ trợ quan sát, không phải định danh độc nhất để đảm bảo bảo mật hay ràng buộc quyền.
+These are **display names** for observability, not unique identifiers for security or permission enforcement.
 
-## 5. Cấu hình queue, publisher và listener để thử
+## 5. Configuring Queue, Publisher, and Listener for Testing
 
-Ví dụ khai báo một direct exchange, queue và binding; consumer tiếp nhận sự kiện đã publish:
+Example declaring a direct exchange, queue, and binding; the consumer receives published events:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -253,7 +253,7 @@ public class OrderTopology {
 }
 ~~~
 
-**RabbitAdmin** dùng connection factory chính (consumer) để tự động khai báo topology khi kết nối phù hợp được mở. Nếu trong context có nhiều admin hoặc queue được hạ tầng quản lý, cần xác định rõ admin chịu trách nhiệm và đảm bảo các khai báo tồn tại trước khi publish/consume.
+**RabbitAdmin** uses the primary (consumer) connection factory to auto-declare topology when the matching connection opens. If multiple admins exist in the context or queues are managed by infrastructure, identify the responsible admin clearly and ensure declarations exist before publishing/consuming.
 
 Publisher:
 
@@ -294,7 +294,7 @@ public class OrderListener {
 }
 ~~~
 
-Để publish một message sau khi ứng dụng khởi động, thêm runner:
+To publish a message after startup, add a runner:
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -310,26 +310,26 @@ class DemoRunnerConfig {
 }
 ~~~
 
-Sau khi chạy, log ứng dụng sẽ có thông điệp tương tự:
+After running, application logs should show something like:
 
 ~~~text
 [listener] order.created:O-1001
 ~~~
 
-Kiểm tra trên RabbitMQ Management: có **connection cho listener** và **connection khác cho publisher** (nếu đều đã được khởi tạo và kết nối chưa bị đóng), đồng thời queue có consumer và message được deliver/ack. **Không chỉ dựa vào log listener** để khẳng định đã tách kết nối; log chỉ chứng minh message đi đến consumer.
+Check RabbitMQ Management: there should be a **connection for the listener** and a **different connection for the publisher** (assuming both were initialized and have not closed), while the queue shows a consumer and delivered/acked messages. **Do not rely solely on listener logs** to claim connections are separated; logs only prove the message reached the consumer.
 
-## 6. Publisher confirms và returns vẫn cần cấu hình đúng
+## 6. Publisher Confirms and Returns Still Need Proper Configuration
 
-Tách kết nối publisher không đồng nghĩa publish đã được xác nhận thành công. Hãy phân biệt:
+Separating the publisher connection does not mean publishes are automatically confirmed. Distinguish:
 
-| Cơ chế | Điều xác nhận | Cấu hình liên quan |
+| Mechanism | What It Confirms | Related Configuration |
 | --- | --- | --- |
-| **Publisher confirm** | Broker xác nhận đã xử lý publish theo publisher-confirm protocol | **publisher-confirm-type: correlated** |
-| **Publisher return** | Message không được route tới queue trong trường hợp mandatory | **publisher-returns: true**, template **mandatory: true** |
-| **Consumer ack** | Message đã được consumer/container xác nhận sau xử lý | Cấu hình ack của listener |
-| **Dead-letter / retry** | Cách xử lý message lỗi hoặc bị reject | Queue DLX, chính sách retry/listener |
+| **Publisher confirm** | Broker confirms it processed the publish per the publisher-confirm protocol | **publisher-confirm-type: correlated** |
+| **Publisher return** | Message was not routed to any queue under mandatory mode | **publisher-returns: true**, template **mandatory: true** |
+| **Consumer ack** | Message was acknowledged by consumer/container after processing | Listener ack settings |
+| **Dead-letter / retry** | How failed or rejected messages are handled | Queue DLX, retry/listener policies |
 
-Ví dụ Spring Boot cấu hình:
+Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -340,7 +340,7 @@ spring:
       mandatory: true
 ~~~
 
-Để nhận callback, cần đăng ký trên RabbitTemplate tương ứng:
+To receive callbacks, register them on the corresponding RabbitTemplate:
 
 ~~~java
 rabbitTemplate.setConfirmCallback((correlation, ack, cause) -> {
@@ -355,51 +355,51 @@ rabbitTemplate.setReturnsCallback(returned -> {
 });
 ~~~
 
-Đây là đoạn mã đặt **trong phần cấu hình template** khi template đã được tạo; **không tự động xuất hiện chỉ nhờ YAML**. Nếu cần gắn publisher confirm với từng yêu cầu nghiệp vụ, dùng **CorrelationData** và theo dõi kết quả/callback một cách có kiểm soát.
+This code goes **inside template configuration** once the template is created; **it does not appear automatically just from YAML**. If you need to tie publisher confirms to individual business requests, use **CorrelationData** and track results/callbacks in a controlled manner.
 
-**Chú ý:** publisher confirm **ACK** không xác nhận mọi queue/consumer đã xử lý nghiệp vụ. Khi exchange tồn tại nhưng không có binding khớp, publish có thể vẫn được confirm ACK nhưng message không được route; publisher return với mandatory giúp phát hiện trường hợp không có queue đích. Retry hoặc gọi publish lần hai cũng có thể tạo message trùng, nên consumer vẫn cần thiết kế idempotency.
+**Note:** a publisher confirm **ACK** does not verify every queue/consumer completed business processing. When an exchange exists without a matching binding, the publish may still be confirmed ACK even though the message was not routed; publisher returns with mandatory detect missing target queues. Retrying or calling publish a second time can also produce duplicates, so consumers still need idempotency.
 
-## 7. Ngoại lệ quan trọng: publish nằm trong consumer transaction
+## 7. Important Exception: Publishing Inside a Consumer Transaction
 
-**setUsePublisherConnection(true)** có giới hạn có chủ đích: nếu RabbitTemplate đang tham gia **transaction được bắt đầu bởi listener container**, Spring AMQP dùng **channel của consumer transaction**, ngay cả khi template được cấu hình sử dụng publisher connection riêng.
+**setUsePublisherConnection(true)** has an intentional boundary: if RabbitTemplate participates in a **transaction started by a listener container**, Spring AMQP uses the **consumer transaction's channel**, even when the template is configured to use a separate publisher connection.
 
-Ví dụ nghiệp vụ nhận message, xử lý và publish tiếp trong cùng AMQP transaction:
+Example workflow that receives a message, processes it, and publishes a follow-up event inside the same AMQP transaction:
 
 ~~~text
-Consumer listener bắt đầu AMQP transaction
+Consumer listener starts AMQP transaction
     |
-    +-- consume từ input.queue
-    +-- xử lý và gửi output event bằng RabbitTemplate transacted
-    +-- commit/rollback transaction của channel
+    +-- consume from input.queue
+    +-- process and send output event with transacted RabbitTemplate
+    +-- commit/rollback channel transaction
 
-Khi publish tham gia transaction ấy:
-    -> dùng channel transaction đã gắn với thread listener
-    -> không tách sang publisher connection độc lập
+When publish participates in that transaction:
+    -> uses the transaction channel already bound to the listener thread
+    -> does not split onto an independent publisher connection
 ~~~
 
-Lý do là một AMQP transaction gắn với **channel**; nếu publish chuyển sang channel/connection khác, nó không còn tham gia cùng transaction. Spring AMQP ưu tiên giữ đúng ngữ nghĩa transaction.
+The reason is that an AMQP transaction is scoped to a **channel**; switching the publish to another channel/connection would break transaction participation. Spring AMQP prioritizes preserving transaction semantics.
 
-| Tình huống | usePublisherConnection=true có tách publish không? |
+| Scenario | Does usePublisherConnection=true Separate Publishes? |
 | --- | --- |
-| HTTP request hoặc service method publish thông thường | **Có**, khi ConnectionFactory hỗ trợ và không có transaction tiêu thụ ràng buộc |
-| Scheduled job publish message | **Có**, với điều kiện tương tự |
-| Listener nhận message rồi gọi publisher **ngoài** một AMQP transaction chia sẻ | **Thường có**, tùy cấu hình template và transaction thực tế |
-| Template transacted chạy trong transaction của listener | **Không**; dùng channel transaction đang liên kết với listener |
-| Custom ConnectionFactory không có publisher factory riêng | **Không thể giả định** sẽ có kết nối thứ hai |
+| HTTP request or ordinary service method publishing | **Yes**, when ConnectionFactory supports it and no consumer transaction binds it |
+| Scheduled job publishing messages | **Yes**, under the same conditions |
+| Listener receives a message and calls publisher **outside** a shared AMQP transaction | **Usually yes**, depending on template and actual transaction configuration |
+| Transacted template running inside a listener transaction | **No**; uses the transactional channel bound to the listener |
+| Custom ConnectionFactory without a dedicated publisher factory | **Cannot assume** a second connection will exist |
 
-**Đừng hiểu tách connection là giao dịch nguyên tử giữa database và RabbitMQ.** Dù dùng một hay hai connection, Spring AMQP không tự cung cấp distributed transaction exactly-once giữa DB và broker. Với nghiệp vụ cần độ tin cậy cao, thường phải cân nhắc idempotency, transactional outbox hoặc cơ chế nhất quán phù hợp.
+**Do not mistake connection separation for an atomic transaction between a database and RabbitMQ.** Whether using one or two connections, Spring AMQP does not automatically provide an exactly-once distributed transaction between DB and broker. High-reliability workflows typically require idempotency, transactional outbox, or an appropriate consistency mechanism.
 
-### RabbitAdmin nên dùng connection nào?
+### Which Connection Should RabbitAdmin Use?
 
-Với topology mà listener sẽ tiêu thụ, **RabbitAdmin** thường nên sử dụng **consumer/main ConnectionFactory**, đặc biệt khi có **exclusive queue** hoặc **AnonymousQueue** phụ thuộc vòng đời connection.
+For topology that listeners will consume, **RabbitAdmin** should normally use the **consumer/main ConnectionFactory**, especially when **exclusive queues** or **AnonymousQueue**s depend on connection lifetime.
 
-Không nên khởi tạo RabbitAdmin từ **RabbitTemplate đã bật usePublisherConnection=true** rồi dùng nó để khai báo queue độc quyền cho listener: queue có thể bị khai báo trên publisher connection và không thể được consumer dùng như dự kiến. Ưu tiên constructor **RabbitAdmin(ConnectionFactory)** với main factory.
+Do not initialize RabbitAdmin from a **RabbitTemplate with usePublisherConnection=true enabled** and use it to declare exclusive queues for listeners: the queue could be declared on the publisher connection and fail to be consumed as expected. Prefer the **RabbitAdmin(ConnectionFactory)** constructor with the main factory.
 
-## 8. Cách B: tạo hai ConnectionFactory độc lập
+## 8. Approach B: Creating Two Independent ConnectionFactories
 
-Nếu publisher và consumer cần các tham số khác nhau, ví dụ connection name, cache size, broker endpoint hoặc credential riêng, hãy khai báo tường minh hai **CachingConnectionFactory**, gắn RabbitTemplate cho publisher và listener container cho consumer.
+If publishers and consumers need different settings—such as distinct connection names, cache sizes, broker endpoints, or credentials—explicitly declare two **CachingConnectionFactory** beans, wiring RabbitTemplate to the publisher factory and the listener container to the consumer factory.
 
-Ví dụ dưới đây dùng cùng broker/vhost nhưng **hai connection factory độc lập** để minh họa ranh giới. Đây là lựa chọn thay thế cho cách A, không cần bật **setUsePublisherConnection(true)** trên template dùng dedicated publisherConnectionFactory.
+The example below uses the same broker/vhost yet **two independent connection factories** to illustrate the boundary. This is an alternative to approach A, with no need to enable **setUsePublisherConnection(true)** on a template already using a dedicated publisherConnectionFactory.
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -474,41 +474,41 @@ public class TwoConnectionFactoriesConfig {
 }
 ~~~
 
-Ở cấu hình này:
+In this configuration:
 
-- **consumerConnectionFactory** dành cho listener container và RabbitAdmin.
-- **publisherConnectionFactory** dành cho RabbitTemplate gửi message.
-- **@Primary** giúp injection không chỉ định qualifier ưu tiên main/consumer factory, nhưng với các thành phần quan trọng vẫn nên dùng **@Qualifier** rõ ràng.
-- **rabbitListenerContainerFactory** là tên factory mặc định mà @RabbitListener tìm khi không đặt containerFactory tường minh.
-- **setPublisherConfirmType(CORRELATED)** và **setPublisherReturns(true)** áp dụng cho factory trực tiếp dùng để publish.
-- **RabbitTemplate.setUsePublisherConnection(true) không cần thiết** ở đây; template đã trỏ tới publisher factory riêng. Bật thêm có thể khiến nó tìm một publisher factory phụ khác.
+- **consumerConnectionFactory** serves the listener container and RabbitAdmin.
+- **publisherConnectionFactory** serves RabbitTemplate for sending messages.
+- **@Primary** lets unqualified injection default to the main/consumer factory, though explicit **@Qualifier** is still best practice for critical components.
+- **rabbitListenerContainerFactory** is the default factory name @RabbitListener looks up when no explicit containerFactory is specified.
+- **setPublisherConfirmType(CORRELATED)** and **setPublisherReturns(true)** apply directly to the factory used for publishing.
+- **RabbitTemplate.setUsePublisherConnection(true) is unnecessary** here; the template already points to its own publisher factory. Enabling it as well can make it look for yet another secondary publisher factory.
 
-**Lưu ý với Spring Boot:** khi tự cung cấp ConnectionFactory và listener container factory, bạn chịu trách nhiệm kiểm tra các tùy chọn Boot thường cấu hình tự động (TLS, retry, listener ack, conversion, observations, health và các tham số khác). Ví dụ cố ý dùng credential lab và không thay cho cấu hình production. Để tránh nhân bản cấu hình, có thể dùng các **Configurer** của Spring Boot tương ứng đúng phiên bản khi xây bean tùy chỉnh.
+**Note for Spring Boot:** when providing your own ConnectionFactory and listener container factory, you are responsible for checking options Boot normally auto-configures (TLS, retries, listener ack, converters, observations, health, etc.). This example intentionally uses lab credentials and is not a substitute for production config. To avoid duplicating configuration, use the Spring Boot **Configurer** classes matching your version when building custom beans.
 
-### Khi nào cần endpoint hoặc vhost khác nhau?
+### When Are Different Endpoints or Vhosts Needed?
 
-Hai factory trong ví dụ dùng chung host/port/vhost để minh họa sự tách biệt **connection**. Nếu thiết kế dùng broker, virtual host hoặc tài khoản khác nhau, thay từng factory cho phù hợp. Khi đó:
+Both factories in the example share host/port/vhost to illustrate **connection** separation. If your design uses different brokers, virtual hosts, or accounts, adjust each factory accordingly. In that case:
 
-1. Topology phải tồn tại ở **broker/vhost mà listener thực sự kết nối**.
-2. Publisher phải gửi tới exchange ở **broker/vhost tương ứng với publisher factory**.
-3. Nếu publisher và consumer kết nối hai broker khác nhau, chúng **không tự trao đổi message** chỉ vì exchange và queue trùng tên.
-4. Cần giải pháp định tuyến liên broker/federation/shovel hoặc hệ thống trung gian riêng nếu thật sự muốn chuyển message giữa broker.
+1. Topology must exist on the **broker/vhost the listener actually connects to**.
+2. Publishers must send to exchanges on the **broker/vhost matching the publisher factory**.
+3. If publishers and consumers connect to two different brokers, they **do not automatically exchange messages** just because exchange and queue names match.
+4. Inter-broker routing/federation/shovel or a dedicated intermediary is needed if you genuinely want messages transferred between brokers.
 
-Trong phần lớn ứng dụng vừa publish vừa consume cùng một topology, **hai connection vào cùng broker/vhost** là phạm vi tách phù hợp nhất.
+In most applications publishing and consuming on the same topology, **two connections to the same broker/vhost** is the right separation boundary.
 
-## 9. Điều chỉnh connection và channel cache theo tải
+## 9. Tuning Connection and Channel Caches for Load
 
-**CachingConnectionFactory** mặc định dùng **CacheMode.CHANNEL**: có thể tái sử dụng một connection chính, còn các channel được cache để giảm chi phí tạo mới. Khi dùng connection publisher riêng, có thể điều chỉnh **channel cache** cho từng vai trò nếu hệ thống thực sự cần.
+**CachingConnectionFactory** defaults to **CacheMode.CHANNEL**: it reuses a primary connection while channels are cached to reduce creation cost. When using a separate publisher connection, you can tune the **channel cache** per role if the system genuinely needs it.
 
-| Thuộc tính | Tác dụng | Điều cần nhớ |
+| Property | Effect | Key Reminder |
 | --- | --- | --- |
-| **channelCacheSize** | Số channel nhàn rỗi được giữ lại trong cache | Mặc định đây không phải giới hạn số channel đồng thời |
-| **channelCheckoutTimeout** | Nếu lớn hơn 0, việc lấy channel có thể phải chờ | Khi bật timeout, kích thước channel cache trở thành giới hạn channel được checkout theo connection |
-| **CacheMode.CHANNEL** | Cache channel trên connection | Thường phù hợp cho RabbitAdmin auto-declare |
-| **CacheMode.CONNECTION** | Cache nhiều connection | Có các lưu ý riêng; auto-declaration của RabbitAdmin không được hỗ trợ ở chế độ này theo tài liệu Spring AMQP |
-| **connectionLimit** | Giới hạn tổng số connection khi dùng connection cache mode phù hợp | Không nhầm với connectionCacheSize chỉ giữ số connection idle |
+| **channelCacheSize** | Number of idle channels retained in cache | By default this is not a concurrent channel limit |
+| **channelCheckoutTimeout** | If greater than 0, acquiring a channel may wait | When timeout is enabled, channel cache size becomes the per-connection checkout limit |
+| **CacheMode.CHANNEL** | Caches channels on a connection | Usually suitable for RabbitAdmin auto-declare |
+| **CacheMode.CONNECTION** | Caches multiple connections | Has special caveats; RabbitAdmin auto-declaration is not supported in this mode per Spring AMQP docs |
+| **connectionLimit** | Caps total connections when using the matching connection cache mode | Do not confuse with connectionCacheSize, which only caps idle connections |
 
-Trong Spring Boot có thể cấu hình cơ bản:
+In Spring Boot, basic configuration looks like:
 
 ~~~yaml
 spring:
@@ -521,15 +521,15 @@ spring:
         checkout-timeout: 0ms
 ~~~
 
-**0ms** có nghĩa không dùng cơ chế chờ để áp giới hạn channel theo timeout; cache size lúc này chỉ là số channel nhàn rỗi có thể giữ lại. Giá trị cache được chọn theo số listener, tốc độ publish và quan sát channel thực tế. Đặt cache quá nhỏ ở workload nhiều publisher có thể khiến channel mở/đóng liên tục, còn quá lớn tiêu tốn tài nguyên broker.
+**0ms** means not using waiting to enforce a timeout-based channel limit; cache size here is just the number of idle channels retained. Choose cache size based on listener count, publish rate, and observed channel usage. Setting the cache too small under heavy publishing causes constant channel churn, while setting it too large consumes broker resources.
 
-Để tùy chỉnh factory publisher nội bộ trong cách A, có thể kiểm tra loại factory:
+To customize the internal publisher factory in approach A, check the factory type first:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 
-// Đặt trong đoạn cấu hình nhận CachingConnectionFactory mainFactory.
+// Place in configuration code receiving CachingConnectionFactory mainFactory.
 ConnectionFactory publisherFactory =
         mainFactory.getPublisherConnectionFactory();
 
@@ -538,86 +538,86 @@ if (publisherFactory instanceof CachingConnectionFactory cachingPublisher) {
 }
 ~~~
 
-Không nên ép kiểu khi chưa kiểm tra: Spring AMQP có thể cho phép publisher factory kiểu khác tùy phiên bản/cấu hình. Cũng không nên đặt cache channel của publisher để cố giới hạn số connection: chúng là hai loại tài nguyên khác nhau.
+Do not cast blindly without checking: Spring AMQP may allow a different publisher factory type depending on version/configuration. Nor should you configure publisher channel cache size hoping to cap connection count: they are two different resources.
 
-## 10. Xác minh tách connection bằng RabbitMQ Management
+## 10. Verifying Connection Separation with RabbitMQ Management
 
-Một bài kiểm chứng hoàn chỉnh:
+A complete verification walkthrough:
 
-1. Khởi chạy RabbitMQ cục bộ, bật plugin **Management** (giao diện thông thường ở **http://localhost:15672**).
-2. Khởi động ứng dụng Spring Boot có @RabbitListener. Kiểm tra queue và consumer trên Management UI.
-3. Publish message bằng RabbitTemplate đã bật **usePublisherConnection**.
-4. Mở tab **Connections**, xác nhận ít nhất hai connection phục vụ vai trò consumer/publisher của ứng dụng (trong điều kiện các connection đã được tạo).
-5. Đối chiếu connection name, channels trên từng connection và hoạt động publish/deliver/ack.
-6. Dừng publisher hoặc thay điều kiện publish thử nghiệm, quan sát consumer vẫn dùng kết nối riêng của mình.
+1. Start RabbitMQ locally with the **Management** plugin enabled (typically at **http://localhost:15672**).
+2. Start the Spring Boot app with @RabbitListener. Check the queue and consumer in the Management UI.
+3. Publish a message via RabbitTemplate with **usePublisherConnection** enabled.
+4. Open the **Connections** tab and verify at least two connections serve your app's consumer/publisher roles (once both connections have been initialized).
+5. Cross-check connection names, channels under each connection, and publish/deliver/ack activity.
+6. Stop publishing or alter test publish conditions, and observe the consumer continuing to use its own connection.
 
-Các chỉ số đáng kiểm tra:
+Key metrics to inspect:
 
-| Nơi xem | Cần thấy gì? |
+| Where to Look | What to See? |
 | --- | --- |
-| **Connections** | Các connection tách biệt, tên gợi ý **orders-service** và **orders-service.publisher** hoặc tên bạn tự cấu hình |
-| **Channels** | Channel publish nằm dưới publisher connection; channel consume nằm dưới consumer connection |
-| **Queues** | Consumer count, Ready, Unacked và tốc độ deliver/ack |
-| **Exchanges** | Exchange/binding phù hợp để message được route |
-| **Overview** | Memory, disk, message rates và dấu hiệu resource alarms |
-| **Spring logs** | Kết nối thành công, exceptions/timeout, publisher callback, lỗi listener |
+| **Connections** | Separate connections, suggested names **orders-service** and **orders-service.publisher** or your custom names |
+| **Channels** | Publish channels under the publisher connection; consume channels under the consumer connection |
+| **Queues** | Consumer count, Ready, Unacked, and deliver/ack rates |
+| **Exchanges** | Proper exchange/bindings so messages route |
+| **Overview** | Memory, disk, message rates, and resource alarm indicators |
+| **Spring logs** | Successful connections, exceptions/timeouts, publisher callbacks, listener errors |
 
-Nếu dùng Docker Compose service tên **rabbitmq**, có thể xem từ CLI:
+If using a Docker Compose service named **rabbitmq**, you can inspect from the CLI:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_connections name state channels
 docker compose exec rabbitmq rabbitmqctl list_channels connection number consumer_count
 ~~~
 
-Các cột và cách hiển thị có thể khác giữa các bản RabbitMQ; dùng **rabbitmqctl help list_connections** hoặc **rabbitmqctl help list_channels** khi CLI báo không hỗ trợ tên cột. Việc nhìn thấy hai connection cùng địa chỉ broker **không chứng minh** chúng có quyền, retry hoặc mục tiêu khác nhau; hãy kiểm tra chúng được tạo bởi những factory nào trong ứng dụng.
+Columns and output formatting can vary across RabbitMQ versions; run **rabbitmqctl help list_connections** or **rabbitmqctl help list_channels** if the CLI reports an unsupported column name. Seeing two connections to the same broker address **does not prove** they have different permissions, retries, or targets; inspect which factories in the application created them.
 
-### Thử tình huống blocked connection có kiểm soát
+### Testing Controlled Blocked-Connection Scenarios
 
-Trên môi trường lab phù hợp, bạn có thể quan sát memory/disk alarm và sự khác biệt giữa publisher connection và consumer connection bằng công cụ giám sát broker. Tuy nhiên **không nên cố tình làm đầy đĩa hoặc tăng sử dụng bộ nhớ trên broker dùng chung**. Khi có resource alarm thực, mục tiêu là kiểm tra publisher bị chặn trong khi consumer vẫn có cơ hội tiến hành giao nhận và giải phóng backlog, không phải khẳng định hệ thống hoạt động bình thường trong mọi trường hợp thiếu tài nguyên.
+In a suitable lab environment, you can observe memory/disk alarms and the difference between publisher and consumer connections using broker monitoring tools. However, **never intentionally fill disk or exhaust memory on a shared broker**. Under a real resource alarm, the goal is verifying that the publisher is blocked while consumers still have a chance to deliver and drain backlog—not claiming the system works normally under arbitrary resource starvation.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Chỉ thấy một connection | Template chưa bật **usePublisherConnection**, chưa có publish, hoặc đang dùng factory không hỗ trợ publisher factory | Kiểm tra cấu hình template, ConnectionFactory thực và chạy publish thử |
-| Đã tăng channel cache nhưng consumer vẫn bị block | Producer/consumer vẫn dùng chung connection | Tách publisher connection thay vì chỉ tăng cache channel |
-| Không thấy queue sau khi cấu hình factory thứ hai | RabbitAdmin dùng nhầm publisher ConnectionFactory hoặc thiếu quyền | Đặt admin với main/consumer factory, kiểm tra vhost và logs |
-| **ACCESS_REFUSED** | Sai user/password/vhost hoặc quyền | Kiểm tra cấu hình của **cả hai** connection factory |
-| **PRECONDITION_FAILED** | Khai báo queue/exchange khác thuộc tính đã tồn tại | So sánh queue type, durable, arguments; lên kế hoạch sửa topology |
-| Publisher confirm ACK nhưng listener không nhận | Không có binding, sai exchange/routing key, listener dùng broker khác hoặc message bị route sai | Kiểm tra publisher returns, topology và consumer connection |
-| Listener báo queue không tồn tại | Listener dùng sai broker/vhost hoặc RabbitAdmin chưa declare | Xác minh factory mà listener dùng và queue trên broker |
-| Có hai factory nhưng tự động inject sai | Thiếu **@Qualifier** hoặc cấu hình factory mặc định | Đặt tên bean và qualifier tường minh, dùng @Primary có chủ đích |
-| Bật separate publishing nhưng publish trong listener transaction vẫn dùng connection chung | Spring dùng channel transaction gắn với consumer | Kiểm tra phạm vi transaction; không phá ngữ nghĩa transaction chỉ để tách connection |
-| Nhiều channel mở/đóng liên tục | Cache channel quá nhỏ so với tải | Quan sát channel churn rồi điều chỉnh cache theo số liệu thực |
-| Chỉ thấy một connection sau khi thử publish một lần rồi chờ lâu | Connection publisher chưa được tạo, đã tự đóng, hoặc không hiển thị trong phạm vi lọc UI | Mở đúng vhost/broker, phát sinh traffic và xem logs |
+| Only one connection appears | Template lacks **usePublisherConnection**, no publish has happened yet, or using a factory without publisher factory support | Check template config, actual ConnectionFactory, and trigger a publish |
+| Raised channel cache yet consumer is still blocked | Producer/consumer still share the same connection | Separate the publisher connection rather than only raising channel cache |
+| Queue missing after configuring second factory | RabbitAdmin accidentally uses publisher ConnectionFactory or lacks permissions | Wire admin to main/consumer factory, check vhost and logs |
+| **ACCESS_REFUSED** | Wrong user/password/vhost or permissions | Check config of **both** connection factories |
+| **PRECONDITION_FAILED** | Declaring queue/exchange with attributes differing from existing one | Compare queue type, durable, arguments; plan a topology fix |
+| Publisher confirm ACKed yet listener receives nothing | Missing binding, wrong exchange/routing key, listener on different broker, or misrouted | Check publisher returns, topology, and consumer connection |
+| Listener reports queue does not exist | Listener on wrong broker/vhost or RabbitAdmin has not declared | Verify factory used by listener and queues on broker |
+| Two factories exist yet wrong one auto-injected | Missing **@Qualifier** or default factory setup | Use explicit bean names and qualifiers, and intentional @Primary |
+| Separate publishing enabled yet publish inside listener transaction still uses shared connection | Spring uses the consumer-bound transactional channel | Check transaction scope; do not break transaction semantics just to split connections |
+| Frequent continuous channel open/close | Channel cache too small for load | Monitor channel churn and tune cache based on real metrics |
+| Only one connection visible after publishing once and waiting long | Publisher connection not yet created, closed, or hidden by UI filter | Open the right vhost/broker, generate traffic, and check logs |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Một ứng dụng có một connection và 30 channel. Vì sao vẫn có nguy cơ publisher làm consumer bị ảnh hưởng khi broker block connection?
+**Question 1.** An application has one connection and 30 channels. Why is there still a risk of publishers affecting consumers if the broker blocks the connection?
 
-**Câu 2.** Bạn bật **RabbitTemplate.setUsePublisherConnection(true)** trên CachingConnectionFactory nhưng gọi publish khi đang tham gia AMQP transaction của listener. Publish sẽ nhất thiết dùng connection thứ hai không?
+**Question 2.** You enable **RabbitTemplate.setUsePublisherConnection(true)** on CachingConnectionFactory, but call publish while participating in a listener's AMQP transaction. Will the publish necessarily use the second connection?
 
-**Câu 3.** Có một main ConnectionFactory dùng bởi @RabbitListener và một publisher factory riêng. RabbitAdmin khai báo **AnonymousQueue** để listener consume nên gắn vào factory nào?
+**Question 3.** You have a main ConnectionFactory used by @RabbitListener and a separate publisher factory. Which factory should RabbitAdmin attach to when declaring an **AnonymousQueue** for the listener to consume?
 
-**Câu 4.** Bật publisher confirm và nhận ACK. Điều đó có chứng minh listener đã ghi database thành công không? Nếu không có binding khớp, cơ chế nào giúp phát hiện?
+**Question 4.** Publisher confirm is enabled and returns ACK. Does that prove the listener successfully wrote to the database? If no binding matches, which mechanism helps detect it?
 
-**Câu 5.** Bạn khai báo hai CachingConnectionFactory khác nhau, RabbitTemplate gắn trực tiếp vào publisher factory. Có cần bật thêm **usePublisherConnection=true** không?
+**Question 5.** You declare two distinct CachingConnectionFactories, with RabbitTemplate wired directly to the publisher factory. Do you still need to enable **usePublisherConnection=true**?
 
-**Đáp án:**
+**Answers:**
 
-1. Vì blocked là trạng thái **cấp connection**; nhiều channel trên cùng connection vẫn chia sẻ rủi ro.
-2. **Không**; Spring AMQP sử dụng channel transaction của listener để giữ ngữ nghĩa AMQP transaction.
-3. **Main/consumer ConnectionFactory**; queue exclusive có vòng đời phụ thuộc connection, tránh tạo ở publisher connection rồi consume ở connection khác.
-4. **Không**; confirm không xác nhận xử lý nghiệp vụ. Dùng **publisher returns + mandatory** để phát hiện message không route được trong các trường hợp áp dụng.
-5. **Không cần**; template đã dùng dedicated publisher factory. Bật thêm có thể làm chọn một publisher factory phụ khác.
+1. Because blocking is a **connection-level** state; multiple channels on the same connection still share that risk.
+2. **No**; Spring AMQP uses the listener's transactional channel to preserve AMQP transaction semantics.
+3. **Main/consumer ConnectionFactory**; exclusive queues have lifecycles tied to the connection, so avoid creating them on the publisher connection and consuming on another.
+4. **No**; confirms do not verify business processing. Use **publisher returns + mandatory** to detect unroutable messages where applicable.
+5. **No**; the template already uses a dedicated publisher factory. Enabling it as well can make it look for an auxiliary publisher factory.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-Hãy xác nhận **vai trò từng ConnectionFactory**, broker/vhost, cách template được tạo, có bật **usePublisherConnection** hay đã dùng factory riêng, RabbitAdmin sở hữu topology nào, listener container thật sự sử dụng factory nào, channel cache và timeout, publisher confirms/returns, transaction của listener, monitoring và kịch bản mất kết nối.
+Confirm **each ConnectionFactory's role**, broker/vhost, how templates are constructed, whether **usePublisherConnection** is enabled or separate factories are used, which RabbitAdmin owns which topology, which factory listener containers actually use, channel cache and timeouts, publisher confirms/returns, listener transactions, monitoring, and disconnect scenarios.
 
-Tách connection là một kỹ thuật **cô lập tải và sự cố ở tầng AMQP connection**. Nó giúp một dịch vụ Spring AMQP vừa publish vừa consume có khả năng vận hành ổn định hơn khi broker chặn kết nối do publish, nhưng không thay thế **ack, retry, dead-letter, idempotency, giao dịch và quan sát hệ thống**. Hãy kiểm chứng bằng **Connections/Channels** trên RabbitMQ Management thay vì chỉ nhìn số message xử lý thành công.
+Connection separation is a technique for **isolating load and failures at the AMQP connection layer**. It helps a Spring AMQP service that both publishes and consumes stay more resilient when the broker blocks publishing connections, yet it does not replace **acks, retries, dead-lettering, idempotency, transactions, and observability**. Verify via **Connections/Channels** in RabbitMQ Management rather than looking only at successfully processed message counts.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html)
 - [Spring AMQP – AmqpTemplate, Using a Separate Connection](https://docs.spring.io/spring-amqp/reference/amqp/template.html#using-a-separate-connection)

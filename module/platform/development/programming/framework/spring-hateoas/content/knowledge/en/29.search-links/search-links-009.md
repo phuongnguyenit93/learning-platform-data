@@ -1,46 +1,46 @@
-# Search suggestion với Spring HATEOAS
+# Search Suggestions with Spring HATEOAS
 
-## Mục tiêu bài học
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt link tìm kiếm với link lấy gợi ý tìm kiếm.
-- Công bố endpoint search và suggestions dưới dạng URI template trong representation.
-- Dùng `methodOn` và `linkTo` để Spring HATEOAS tạo link từ mapping của controller.
-- Trả về gợi ý có link dẫn đến kết quả tìm kiếm tương ứng.
-- Kiểm thử hợp đồng hypermedia và thiết kế endpoint gợi ý an toàn, dễ mở rộng.
+- Distinguish a search link from a search suggestions link.
+- Advertise search and suggestions endpoints as URI templates in representations.
+- Use `methodOn` and `linkTo` so Spring HATEOAS builds links from controller mappings.
+- Return suggestions carrying links leading to the corresponding search results.
+- Test the hypermedia contract and design a safe, extensible suggestions endpoint.
 
-## 1. Search suggestion trong API hypermedia
+## 1. Search suggestions in a hypermedia API
 
-Một giao diện tìm kiếm thường có hai bước. Người dùng nhập một phần từ khóa, hệ thống đưa ra một số gợi ý phù hợp; sau đó người dùng chọn một gợi ý hoặc gửi từ khóa để xem kết quả đầy đủ.
+A search UI often involves two steps. The user types a partial keyword, and the system presents matching suggestions; the user then selects a suggestion or submits the keyword to view full results.
 
-API có thể cung cấp hai khả năng riêng:
+The API can provide two distinct capabilities:
 
-- **Search:** thực hiện truy vấn và trả về tập kết quả phù hợp với từ khóa.
-- **Suggestions:** nhận một phần từ khóa và trả về các cụm từ hoặc mục phù hợp để người dùng lựa chọn.
+- **Search:** executes a query and returns the result set matching the keyword.
+- **Suggestions:** accepts a partial keyword and returns matching phrases or items for the user to choose from.
 
-Trong Spring HATEOAS, server có thể công bố cả hai khả năng bằng các link trong representation. Client khám phá link, đọc URI template và điền tham số cần thiết. Client không cần tự đoán rằng endpoint tìm kiếm luôn nằm ở `/api/products/search` hoặc endpoint gợi ý luôn nằm ở `/api/products/suggestions`.
+In Spring HATEOAS, the server can advertise both capabilities via links in representations. Clients discover the links, read the URI templates, and fill in the required parameters. Clients do not need to assume that the search endpoint always lives at `/api/products/search` or the suggestions endpoint always lives at `/api/products/suggestions`.
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart TD
-    A[Client đọc representation danh mục] --> B[Khám phá link suggestions]
-    B --> C[Mở rộng URI template với q và limit]
-    C --> D[Gửi yêu cầu lấy gợi ý]
-    D --> E[Nhận danh sách gợi ý]
-    E --> F[Chọn một gợi ý]
-    F --> G[Theo link search có sẵn từ gợi ý]
-    G --> H[Nhận kết quả tìm kiếm]
+    A[Client reads catalog representation] --> B[Discover suggestions link]
+    B --> C[Expand URI template with q and limit]
+    C --> D[Send request for suggestions]
+    D --> E[Receive list of suggestions]
+    E --> F[Select a suggestion]
+    F --> G[Follow search link provided on suggestion]
+    G --> H[Receive search results]
 ~~~
 
-Hai link có mục đích khác nhau. Link `search` dẫn đến thao tác tìm kiếm đầy đủ. Link gợi ý dẫn đến tài nguyên cung cấp các lựa chọn dựa trên một phần từ khóa. Khi một gợi ý được chọn, representation của gợi ý có thể cung cấp link `search` đã chứa từ khóa tương ứng.
+The two links serve different purposes. The `search` link leads to the full search operation. The suggestions link leads to a resource providing choices based on a partial keyword. When a suggestion is selected, the suggestion's representation can include a `search` link pre-populated with the corresponding keyword.
 
-## 2. URI template cho tham số tìm kiếm
+## 2. URI templates for search parameters
 
-Một link tìm kiếm thường cần tham số như `q`, `category`, `page` hoặc `size`. Spring HATEOAS có thể tạo URI template từ mapping của controller. Client nhận được link có `templated: true`, sau đó mở rộng các biến theo nhu cầu.
+A search link typically needs parameters such as `q`, `category`, `page`, or `size`. Spring HATEOAS can generate a URI template from controller mappings. Clients receive a link with `templated: true` and expand the variables as needed.
 
-Ví dụ một link tìm kiếm có thể được tuần tự hóa thành:
+For example, a search link can be serialized as:
 
 ~~~json
 {
@@ -53,18 +53,18 @@ Ví dụ một link tìm kiếm có thể được tuần tự hóa thành:
 }
 ~~~
 
-Phần `{?q}` biểu thị biến query parameter có tên `q`. Khi client cung cấp từ khóa `laptop`, URI được mở rộng thành dạng `/api/products/search?q=laptop`. Thư viện xử lý URI template cần mã hóa giá trị đúng quy tắc; client không nên nối chuỗi thủ công để tạo query string.
+The `{?q}` portion denotes a query parameter variable named `q`. When the client supplies the keyword `laptop`, the URI expands to `/api/products/search?q=laptop`. URI template libraries must encode values according to the specification; clients should not manually concatenate strings to form query strings.
 
-Khi controller khai báo rõ tên tham số bằng `@RequestParam("q")`, Spring HATEOAS có thông tin cần thiết để xây dựng template ổn định. Việc khai báo tên tường minh cũng tránh phụ thuộc vào tên tham số được giữ lại trong quá trình biên dịch.
+When a controller explicitly declares parameter names using `@RequestParam("q")`, Spring HATEOAS has the metadata required to build a stable template. Explicitly declaring names also avoids relying on parameter names being preserved during compilation.
 
-## 3. Khai báo search link và suggestion link
+## 3. Declaring search and suggestion links
 
-Giả sử API quản lý danh mục sản phẩm có hai endpoint:
+Suppose a product catalog API has two endpoints:
 
-- `GET /api/products/search?q=...` trả về sản phẩm phù hợp.
-- `GET /api/products/suggestions?q=...&limit=...` trả về một số gợi ý cho phần từ khóa đã nhập.
+- `GET /api/products/search?q=...` returns matching products.
+- `GET /api/products/suggestions?q=...&limit=...` returns suggestions for the typed partial keyword.
 
-Controller có thể công bố hai link này trong representation danh mục:
+The controller can advertise both links in the catalog representation:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -157,9 +157,9 @@ class ProductSearchController {
 }
 ~~~
 
-Đây là ví dụ minh họa cách tổ chức controller; `Product`, `SearchSuggestion`, `ProductSearchService` và `ProductModelAssembler` là các kiểu của ứng dụng.
+This example illustrates how to structure the controller; `Product`, `SearchSuggestion`, `ProductSearchService`, and `ProductModelAssembler` are application types.
 
-Điểm quan trọng nằm ở hai lời gọi:
+The key lies in these two calls:
 
 ~~~java
 linkTo(methodOn(ProductSearchController.class).search(null))
@@ -169,9 +169,9 @@ linkTo(methodOn(ProductSearchController.class).suggestions(null, null))
     .withRel(SUGGESTIONS);
 ~~~
 
-`methodOn` tạo proxy để ghi nhận phương thức và đối số. Spring HATEOAS dựa trên mapping cùng các annotation của controller để tạo URI template. Những giá trị `null` trong lời gọi này được dùng để biểu diễn các tham số chưa được điền vào template; phương thức xử lý request không được gọi như một request thực.
+`methodOn` creates a proxy to record the method and arguments. Spring HATEOAS inspects controller mappings and annotations to build URI templates. The `null` values in these calls represent unpopulated template parameters; the request handler method is not invoked as an actual request.
 
-Với các khai báo `@RequestParam` trong ví dụ, link được tạo có dạng khái quát:
+With the `@RequestParam` declarations in this example, the generated links have the general form:
 
 ~~~json
 {
@@ -188,26 +188,26 @@ Với các khai báo `@RequestParam` trong ví dụ, link được tạo có d�
 }
 ~~~
 
-Tên biến trong URI template đến từ mapping và khai báo tham số của controller. Nếu đổi tên tham số công khai, hợp đồng hypermedia cũng có thể thay đổi; vì vậy nên đặt tên query parameter rõ ràng và xem việc đổi tên là một thay đổi API cần đánh giá tương thích.
+Variable names in the URI template come from controller mappings and parameter declarations. Changing public parameter names can alter the hypermedia contract; therefore, choose clear query parameter names and treat renames as API changes requiring compatibility review.
 
-## 4. Quan hệ link cho chức năng search và suggestions
+## 4. Link relations for search and suggestions
 
-`search` là một link relation đã được đăng ký trong bộ quan hệ IANA. Spring HATEOAS cung cấp hằng `IanaLinkRelations.SEARCH`, giúp tránh gõ tên relation tùy ý.
+`search` is a link relation registered in the IANA relation registry. Spring HATEOAS provides the `IanaLinkRelations.SEARCH` constant, helping avoid ad-hoc relation strings.
 
-Quan hệ dành riêng cho gợi ý là một phần mở rộng của API. Trong ví dụ, relation được khai báo bằng URI:
+A dedicated relation for suggestions is an API extension. In the example, the relation is declared as a URI:
 
 ~~~java
 private static final LinkRelation SUGGESTIONS =
     LinkRelation.of("https://api.example.com/rels/suggestions");
 ~~~
 
-Dùng URI làm extension relation giúp client nhận diện ý nghĩa của relation theo một định danh ổn định. Nếu API cấu hình CURIE cho HAL, relation này có thể được biểu diễn bằng tên rút gọn như `ex:suggestions`; client tra cứu CURIE để biết URI đầy đủ. Với API công khai, tài liệu của relation nên mô tả phương thức HTTP, tham số, kiểu kết quả và ý nghĩa của gợi ý.
+Using a URI as an extension relation lets clients recognize the relation's meaning via a stable identifier. If the API configures CURIEs for HAL, this relation can be rendered in compact form such as `ex:suggestions`; clients resolve the CURIE to obtain the full URI. For public APIs, documentation for the relation should describe the HTTP method, parameters, result type, and meaning of suggestions.
 
-Không nên dùng một relation tùy ý mà không định nghĩa ý nghĩa của nó. Nếu client không biết link đó cung cấp gợi ý, client khó có thể sử dụng nó một cách tổng quát.
+Do not use an arbitrary relation without defining its semantics. If a client does not know the link provides suggestions, it cannot use it generically.
 
-## 5. Gắn link tìm kiếm vào từng gợi ý
+## 5. Attaching a search link to each suggestion
 
-Một gợi ý nên mang dữ liệu đủ để client hiển thị lựa chọn, ví dụ nhãn và từ khóa dùng để tìm kiếm:
+A suggestion should carry enough data for the client to display the choice, such as a label and the query keyword used to search:
 
 ~~~java
 public record SearchSuggestion(
@@ -216,7 +216,7 @@ public record SearchSuggestion(
 ) {}
 ~~~
 
-Ví dụ một kết quả gợi ý:
+Example of a suggestion item:
 
 ~~~json
 {
@@ -230,7 +230,7 @@ Ví dụ một kết quả gợi ý:
 }
 ~~~
 
-Trong controller ở phần trước, link được tạo bằng lời gọi:
+In the controller from the previous section, the link was built with:
 
 ~~~java
 Link search = linkTo(
@@ -238,40 +238,40 @@ Link search = linkTo(
 ).withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Ở đây `suggestion.query()` là giá trị cụ thể, nên link dẫn đến một truy vấn đã được điền sẵn. Client có thể theo link đó ngay sau khi người dùng chọn gợi ý. Client không cần tự lấy `query`, tự ghép URL hoặc phải biết cấu trúc route của server.
+Here `suggestion.query()` is a concrete value, so the link points to a pre-filled query. The client can follow that link as soon as the user picks the suggestion. The client does not need to extract `query`, assemble a URL manually, or know the server's route layout.
 
-Có thể mở rộng representation của gợi ý bằng link đến tài nguyên tương ứng nếu gợi ý đại diện cho một sản phẩm, thương hiệu hoặc danh mục đã tồn tại. Khi đó, cần phân biệt rõ link `search` dùng để thực hiện truy vấn với link `item` hoặc relation riêng dùng để mở tài nguyên được gợi ý.
+You can enrich a suggestion's representation with a link to the corresponding resource if the suggestion represents an existing product, brand, or category. In that case, clearly distinguish the `search` link used to execute a query from an `item` link or dedicated relation used to open the suggested resource.
 
-## 6. Xử lý tham số và kết quả gợi ý
+## 6. Handling suggestion parameters and results
 
-Endpoint suggestions cần có quy tắc rõ ràng cho đầu vào và số lượng kết quả. Một số quyết định thường gặp:
+The suggestions endpoint needs clear rules for inputs and result counts. Common design decisions include:
 
-- Từ khóa rỗng hoặc chỉ có khoảng trắng: trả về danh sách rỗng hoặc lỗi validation theo hợp đồng đã chọn.
-- Từ khóa quá ngắn: có thể trả về danh sách rỗng để tránh truy vấn quá rộng.
-- `limit` không được gửi: dùng giá trị mặc định hợp lý.
-- `limit` nhỏ hơn 1 hoặc vượt giới hạn: chuẩn hóa hoặc từ chối theo chính sách API.
-- Không có kết quả: trả về collection rỗng, giữ cấu trúc representation ổn định.
+- Empty or whitespace-only keyword: return an empty list or a validation error according to the chosen contract.
+- Too-short keyword: may return an empty list to avoid overly broad queries.
+- Omitted `limit`: use a sensible default value.
+- `limit` below 1 or exceeding the maximum: clamp or reject according to API policy.
+- No results: return an empty collection while keeping the representation structure stable.
 
-Trong ví dụ, `limit` được giới hạn trong khoảng 1 đến 10. Việc giới hạn này bảo vệ tài nguyên server và giúp client nhận được danh sách gợi ý ngắn, dễ hiển thị. Ngưỡng tối thiểu của từ khóa và thuật toán xếp hạng phụ thuộc nghiệp vụ; chúng nên được xử lý ở service tìm kiếm thay vì đặt rải rác trong assembler.
+In the example, `limit` is bounded between 1 and 10. Limiting results protects server resources and keeps suggestion lists short and easy to display on the client. Minimum keyword thresholds and ranking algorithms depend on business requirements; handle them inside the search service rather than scattering them across assemblers.
 
-Gợi ý có thể đến từ tên sản phẩm, danh mục, thương hiệu hoặc lịch sử tìm kiếm. Hãy giữ mô hình response nhất quán và chỉ đưa ra những trường mà client cần để hiển thị và theo link tiếp theo.
+Suggestions may come from product names, categories, brands, or search history. Keep the response model consistent and include only the fields clients need to display items and follow subsequent links.
 
-## 7. Kiểm thử hợp đồng hypermedia
+## 7. Testing the hypermedia contract
 
-Kiểm thử chức năng tìm kiếm chỉ xác nhận rằng endpoint trả về kết quả phù hợp. Với search suggestion, cần kiểm tra cả các link được công bố và khả năng điều hướng từ link đó.
+Testing search behavior alone only confirms that the endpoint returns matching results. With search suggestions, you must test both advertised links and navigation from those links.
 
-Các kiểm tra nên có:
+Checks to include:
 
-1. Representation danh mục chứa relation `search`.
-2. Link `search` có `templated: true` và template chứa biến `q`.
-3. Representation danh mục có relation extension dành cho suggestions.
-4. Link suggestions chứa các biến cần thiết, chẳng hạn `q` và `limit`.
-5. Gọi endpoint suggestions với một phần từ khóa trả về các gợi ý phù hợp.
-6. Mỗi gợi ý có link `search` với từ khóa tương ứng đã được điền và mã hóa đúng.
-7. Khi không có gợi ý, API vẫn trả về representation collection hợp lệ.
-8. Giới hạn `limit`, quyền truy cập và quy tắc validation được áp dụng đúng.
+1. The catalog representation contains the `search` relation.
+2. The `search` link has `templated: true` and its template includes the `q` variable.
+3. The catalog representation contains the extension relation for suggestions.
+4. The suggestions link includes the required variables, such as `q` and `limit`.
+5. Calling the suggestions endpoint with a partial keyword returns matching suggestions.
+6. Each suggestion carries a `search` link with the corresponding keyword pre-filled and properly encoded.
+7. When there are no suggestions, the API still returns a valid collection representation.
+8. `limit` bounds, access control, and validation rules are enforced accurately.
 
-Ví dụ kiểm tra link tìm kiếm bằng MockMvc:
+Example verifying the search link with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/api/products"))
@@ -281,52 +281,51 @@ mockMvc.perform(get("/api/products"))
         .value(containsString("{?q}")));
 ~~~
 
-Với relation extension, có thể phân tích JSON response rồi xác nhận key relation đã khai báo có tồn tại và link có `templated: true`. Khi kiểm thử, tránh phụ thuộc vào host hoặc port tuyệt đối của môi trường chạy; tập trung vào relation, đường dẫn và các biến template thuộc hợp đồng.
+For extension relations, parse the JSON response and verify that the declared relation key exists and its link has `templated: true`. In tests, avoid depending on absolute hosts or ports of the runtime environment; focus on relations, paths, and template variables belonging to the contract.
 
-Cũng nên kiểm tra link của một gợi ý với từ khóa có dấu cách, ký tự Unicode hoặc ký tự đặc biệt. URI phải được mã hóa đúng; kiểm thử này giúp phát hiện lỗi khi ứng dụng tự nối chuỗi hoặc xử lý query parameter không đúng cách.
+Also test a suggestion's link when the keyword contains spaces, Unicode characters, or special characters. The URI must be encoded properly; this test catches bugs where the application concatenates strings manually or mishandles query parameters.
 
-## 8. Bảo mật, quyền truy cập và cache
+## 8. Security, access control, and caching
 
-Gợi ý tìm kiếm có thể làm lộ dữ liệu nếu service trả về những mục mà người dùng hiện tại không được phép xem. Vì vậy, endpoint suggestions cần áp dụng cùng chính sách phân quyền và phạm vi dữ liệu như endpoint search. Không nên cho rằng dữ liệu chỉ là gợi ý nên có thể bỏ qua kiểm tra quyền.
+Search suggestions can leak data if the service returns items the current user is not permitted to view. Therefore, the suggestions endpoint must enforce the same authorization policies and data scoping as the search endpoint. Never assume suggestion data is harmless enough to skip permission checks.
 
-Một số điểm cần lưu ý:
+Important considerations:
 
-- Không đưa thông tin bí mật hoặc dữ liệu cá nhân nhạy cảm vào query parameter. URL có thể xuất hiện trong access log, lịch sử trình duyệt, proxy và hệ thống giám sát.
-- Giới hạn độ dài từ khóa, số lượng kết quả và tần suất gọi để giảm nguy cơ lạm dụng.
-- Nếu gợi ý phụ thuộc vào người dùng hoặc lịch sử tìm kiếm riêng, cấu hình cache phải ngăn response riêng tư bị dùng chung cho người khác.
-- Nếu nội dung gợi ý công khai và ổn định, có thể cân nhắc cache HTTP, ETag hoặc thời gian sống ngắn.
-- Không để response tiết lộ sự tồn tại của tài nguyên mà người gọi không có quyền truy cập.
+- Do not put secrets or sensitive personal data in query parameters. URLs can appear in access logs, browser history, proxies, and monitoring systems.
+- Limit keyword length, result count, and request rate to mitigate abuse.
+- If suggestions depend on the user or private search history, configure caching so private responses are never shared with other users.
+- If suggestion content is public and stable, consider HTTP caching, ETag, or short TTLs.
+- Do not let responses reveal the existence of resources the caller is unauthorized to access.
 
-Link hypermedia chỉ mô tả khả năng điều hướng. Việc client nhìn thấy link không thay thế kiểm tra xác thực và phân quyền ở endpoint đích. Server vẫn phải xác minh quyền trên mỗi request.
+Hypermedia links only describe navigation capabilities. Seeing a link does not replace authentication and authorization checks at the target endpoint. The server must verify permissions on every request.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Client tự ghép `/search?q=...` | Client phụ thuộc vào cấu trúc URL nội bộ | Công bố relation `search` và URI template |
-| Chỉ trả về text gợi ý, không có link | Client phải tự đoán bước tiếp theo | Thêm link `search` đã điền từ khóa cho từng gợi ý |
-| Dùng cùng một relation cho search và suggestions | Client không phân biệt được hai khả năng | Dùng `search` cho truy vấn và extension relation được định nghĩa cho suggestions |
-| Không giới hạn `limit` | Request có thể tạo ra quá nhiều kết quả | Đặt giá trị mặc định và giới hạn tối đa |
-| Truy vấn suggestions không kiểm tra quyền | Có thể tiết lộ dữ liệu ngoài phạm vi người dùng | Áp dụng chính sách truy cập như endpoint search |
-| Ghép query string bằng nối chuỗi | Có thể mã hóa sai ký tự và tạo URL không hợp lệ | Dùng URI template và link builder của Spring HATEOAS |
+| Client builds `/search?q=...` manually | Client depends on internal URL structure | Advertise the `search` relation and URI template |
+| Returning only suggestion text without links | Client must guess the next step | Attach a pre-filled `search` link to each suggestion |
+| Using the same relation for search and suggestions | Client cannot distinguish the two capabilities | Use `search` for queries and a defined extension relation for suggestions |
+| Leaving `limit` unbounded | Requests may return excessive results | Set a default value and a maximum cap |
+| Querying suggestions without authorization checks | May leak data outside the user's scope | Enforce the same access policies as the search endpoint |
+| Building query strings via string concatenation | Can mis-encode characters and produce invalid URLs | Use URI templates and Spring HATEOAS link builders |
 
-## 10. Bài tập vận dụng
+## 10. Practice exercise
 
-Một API bán hàng có endpoint danh mục sản phẩm. Giao diện cần gợi ý tên sản phẩm khi người dùng nhập từ khóa. API hiện có endpoint tìm kiếm nhưng client đang tự ghép URL.
+An e-commerce API has a product catalog endpoint. The UI needs to suggest product names as the user types a keyword. The API already has a search endpoint, but the client is currently constructing URLs manually.
 
-Hãy thiết kế hợp đồng hypermedia cho yêu cầu này:
+Design the hypermedia contract for this requirement:
 
-1. Chọn relation cho chức năng tìm kiếm và relation cho chức năng gợi ý.
-2. Xác định query parameter của hai endpoint và biểu diễn chúng bằng URI template.
-3. Thiết kế representation của một gợi ý sao cho client có thể theo link để thực hiện tìm kiếm.
-4. Đề xuất quy tắc xử lý từ khóa rỗng, từ khóa ngắn và `limit`.
-5. Viết các kiểm tra xác nhận relation, template và link tìm kiếm của một gợi ý.
+1. Choose a relation for the search capability and a relation for the suggestions capability.
+2. Define query parameters for both endpoints and express them as URI templates.
+3. Design a suggestion representation so clients can follow a link to execute the search.
+4. Propose rules for handling empty keywords, short keywords, and `limit`.
+5. Write tests verifying the relations, templates, and a suggestion's search link.
 
-Khi hoàn thành, client chỉ cần khám phá representation, mở rộng template và theo các link được cung cấp để thực hiện luồng tìm kiếm. Nếu đường dẫn endpoint thay đổi, server có thể cập nhật link builder trong khi client tiếp tục dựa trên relation đã được công bố.
+Once completed, the client only needs to inspect representations, expand templates, and follow the provided links to execute the search flow. If endpoint paths change, the server can update its link builders while clients continue relying on the advertised relations.
 
-## Kết luận
+## Conclusion
 
-Search suggestion là một khả năng điều hướng hữu ích trong API hypermedia. Spring HATEOAS cho phép server công bố link `search` và link suggestions dưới dạng URI template, sau đó gắn link tìm kiếm đã điền sẵn vào từng gợi ý.
+Search suggestions are a helpful navigation capability in a hypermedia API. Spring HATEOAS lets the server advertise `search` and `suggestions` links as URI templates, then attach pre-filled search links to individual suggestions.
 
-Hãy đặt tên relation rõ ràng, khai báo query parameter tường minh, dùng `methodOn` và `linkTo` để tạo link từ mapping, kiểm thử hợp đồng hypermedia và áp dụng chính sách giới hạn, phân quyền, cache phù hợp. Client nhờ đó có thể khám phá chức năng tìm kiếm và tiếp tục điều hướng mà không phải phụ thuộc vào cấu trúc URL do server triển khai.
-
+Name relations clearly, declare query parameters explicitly, use `methodOn` and `linkTo` to derive links from mappings, test the hypermedia contract, and enforce appropriate limits, authorization, and caching policies. Clients can then discover search capabilities and continue navigating without depending on the server's internal URL structure.

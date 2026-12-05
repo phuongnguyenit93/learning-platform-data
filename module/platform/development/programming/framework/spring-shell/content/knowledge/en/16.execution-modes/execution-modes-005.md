@@ -1,61 +1,61 @@
-# ShellApplicationRunner và chuyển đối số khởi động trong mô hình 3.x
+# ShellApplicationRunner and Forwarding Startup Arguments in the 3.x Model
 
-Khi một ứng dụng Spring Shell được khởi chạy bằng `java -jar`, các đối số người dùng truyền vào đi qua Spring Boot trước khi đến bộ thực thi shell. Spring Boot đóng gói chúng trong `ApplicationArguments`. Spring Shell dùng `ShellApplicationRunner` để nhận các đối số khởi động đó và chọn một `ShellRunner` phù hợp, chẳng hạn chạy command một lần, đọc file script hoặc mở phiên tương tác.
+When a Spring Shell application is launched with `java -jar`, the arguments passed by the user go through Spring Boot before reaching the shell executor. Spring Boot wraps them in `ApplicationArguments`. Spring Shell uses `ShellApplicationRunner` to receive those startup arguments and choose an appropriate `ShellRunner`, such as running a single command, reading a script file, or opening an interactive session.
 
-Hiểu rõ ranh giới giữa `ApplicationArguments`, `ShellApplicationRunner` và `ShellRunner` giúp tránh mất option khi chuyển đối số, tránh mở nhầm chế độ shell và biết đúng điểm cần mở rộng khi muốn tùy chỉnh cách khởi chạy.
+Understanding the boundary between `ApplicationArguments`, `ShellApplicationRunner`, and `ShellRunner` helps prevent losing options when forwarding arguments, avoids launching the wrong shell mode, and identifies the right extension point when customizing startup behavior.
 
-## Luồng khởi động trong Spring Shell 3.x
+## Startup flow in Spring Shell 3.x
 
-Trong ứng dụng Spring Boot, phương thức `main` chuyển `String[] args` cho `SpringApplication.run(...)`. Spring Boot tạo `ApplicationContext`, phân tích đối số khởi động thành `ApplicationArguments`, khởi tạo các bean và gọi những bean triển khai `ApplicationRunner` sau khi context đã sẵn sàng. Spring Shell đăng ký một runner chuyên biệt trong giai đoạn này.
+In a Spring Boot application, the `main` method passes `String[] args` to `SpringApplication.run(...)`. Spring Boot creates the `ApplicationContext`, parses startup arguments into `ApplicationArguments`, initializes beans, and invokes beans implementing `ApplicationRunner` once the context is ready. Spring Shell registers a dedicated runner during this phase.
 
 ```mermaid
 flowchart TD
     A[main String[] args] --> B[SpringApplication.run]
-    B --> C[Spring Boot tạo ApplicationContext]
-    C --> D[Phân tích ApplicationArguments]
+    B --> C[Spring Boot creates ApplicationContext]
+    C --> D[Parse ApplicationArguments]
     D --> E[ShellApplicationRunner.run]
     E --> F[DefaultShellApplicationRunner]
-    F --> G[Danh sách ShellRunner đã sắp xếp]
-    G --> H{Runner nào nhận xử lý?}
-    H -->|Script| I[ScriptShellRunner đọc file @script]
-    H -->|Command args| J[NonInteractiveShellRunner chạy command]
-    H -->|Không có runner trước nhận| K[InteractiveShellRunner mở REPL]
-    I --> L[Kết thúc tiến trình sau script]
-    J --> M[Trả kết quả và kết thúc]
-    K --> N[Người dùng tiếp tục nhập lệnh]
+    F --> G[Ordered list of ShellRunners]
+    G --> H{Which runner claims handling?}
+    H -->|Script| I[ScriptShellRunner reads @script file]
+    H -->|Command args| J[NonInteractiveShellRunner runs command]
+    H -->|No earlier runner claims| K[InteractiveShellRunner opens REPL]
+    I --> L[Terminate process after script]
+    J --> M[Return result and exit]
+    K --> N[User continues entering commands]
 ```
 
-Ba thành phần có trách nhiệm khác nhau:
+The three components have distinct responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ApplicationArguments` | Đại diện cho các đối số khởi động mà Spring Boot nhận được |
-| `ShellApplicationRunner` | Điểm tích hợp giữa vòng đời `ApplicationRunner` của Spring Boot và Spring Shell |
-| `ShellRunner` | Thực hiện một cách chạy shell cụ thể dựa trên đối số đầu vào |
+| `ApplicationArguments` | Represents the startup arguments received by Spring Boot |
+| `ShellApplicationRunner` | Integration point between Spring Boot's `ApplicationRunner` lifecycle and Spring Shell |
+| `ShellRunner` | Performs a specific shell execution mode based on the input arguments |
 
-Trong mô hình 3.x, `ShellApplicationRunner` là interface chuyên biệt dựa trên `ApplicationRunner`. Chỉ nên có một bean triển khai `ShellApplicationRunner` trong một application context. Mặc định, Spring Shell cung cấp `DefaultShellApplicationRunner`; lớp này nhận danh sách `ShellRunner` và dispatch tới runner đầu tiên có thể xử lý lần khởi chạy hiện tại.
+In the 3.x model, `ShellApplicationRunner` is a specialized interface extending `ApplicationRunner`. There should be only one bean implementing `ShellApplicationRunner` in an application context. By default, Spring Shell provides `DefaultShellApplicationRunner`; this class receives the list of `ShellRunner` beans and dispatches to the first runner capable of handling the current launch.
 
-Nếu chỉ cần đọc thêm cấu hình hoặc chuẩn bị dữ liệu lúc ứng dụng khởi động, có thể dùng một bean `ApplicationRunner` riêng. Chỉ thay `ShellApplicationRunner` khi thực sự muốn thay đổi cách Spring Shell chọn và gọi các runner.
+If you only need to read additional configuration or prepare data when the application starts, use a separate `ApplicationRunner` bean. Replace `ShellApplicationRunner` only when you truly want to change how Spring Shell selects and invokes runners.
 
-## ApplicationArguments của Spring Boot
+## Spring Boot's ApplicationArguments
 
-`ApplicationArguments` thuộc Spring Boot, không phải API riêng của Spring Shell. Nó cung cấp cả mảng đối số gốc lẫn cách nhìn đã phân loại option và non-option:
+`ApplicationArguments` belongs to Spring Boot, not Spring Shell's own API. It provides both the original argument array and a parsed view categorized into options and non-options:
 
-| Phương thức | Nội dung |
+| Method | Description |
 |---|---|
-| `getSourceArgs()` | Mảng `String[]` nguyên gốc truyền vào `SpringApplication.run(...)`, giữ nguyên thứ tự và các token |
-| `getOptionNames()` | Tập tên các option dạng `--name` hoặc `--name=value` |
-| `containsOption(name)` | Kiểm tra có option với tên tương ứng hay không |
-| `getOptionValues(name)` | Lấy các giá trị được gắn với option |
-| `getNonOptionArgs()` | Danh sách token mà parser Spring Boot phân loại là đối số không phải option |
+| `getSourceArgs()` | The raw `String[]` array passed to `SpringApplication.run(...)`, preserving order and tokens |
+| `getOptionNames()` | Set of option names in `--name` or `--name=value` form |
+| `containsOption(name)` | Checks whether an option with the given name exists |
+| `getOptionValues(name)` | Retrieves the values bound to the option |
+| `getNonOptionArgs()` | List of tokens classified by Spring Boot's parser as non-option arguments |
 
-Ví dụ khởi chạy:
+Launch example:
 
 ```text
 java -jar customer-cli.jar deploy --environment=staging --tag=release-42
 ```
 
-Spring Boot có thể cung cấp các thông tin tương ứng:
+Spring Boot provides corresponding information:
 
 ```text
 getSourceArgs()
@@ -74,11 +74,11 @@ getNonOptionArgs()
   ["deploy"]
 ```
 
-`getNonOptionArgs()` không phải bản sao của command line. Các token bắt đầu bằng `--` được Spring Boot phân loại thành option; giá trị có dạng `--key=value` cũng được tách thành tên và giá trị. Vì vậy, nếu cần chuyển toàn bộ cú pháp command cho Spring Shell, hãy giữ nguyên `getSourceArgs()`.
+`getNonOptionArgs()` is not a copy of the command line. Tokens starting with `--` are classified by Spring Boot as options; values in `--key=value` form are split into name and value. Therefore, if you need to forward the full command syntax to Spring Shell, preserve `getSourceArgs()`.
 
-`getSourceArgs()` cũng giữ lại các option cấu hình của Spring Boot, ví dụ `--spring.profiles.active=prod`. Nếu chuyển nguyên mảng này vào `ShellRunner`, các token cấu hình đó vẫn nằm trong đầu vào mà runner nhận. Để tránh nhầm lẫn với option của command, nên đặt cấu hình Boot trong `application.yml`/`application.properties`; nếu bắt buộc truyền qua command line, custom dispatcher cần loại các key Boot đã biết trước khi chuyển phần còn lại cho shell.
+`getSourceArgs()` also retains Spring Boot configuration options, such as `--spring.profiles.active=prod`. If you pass this entire array to a `ShellRunner`, those configuration tokens remain in the input the runner receives. To avoid confusion with command options, put Boot configuration in `application.yml`/`application.properties`; if passing them on the command line is unavoidable, a custom dispatcher should strip known Boot keys before forwarding the remainder to the shell.
 
-Ví dụ đọc đối số khởi động trong một bean Spring Boot:
+Example of reading startup arguments in a Spring Boot bean:
 
 ```java
 import java.util.Arrays;
@@ -102,58 +102,58 @@ class StartupArgumentInspector implements ApplicationRunner {
 }
 ```
 
-Ví dụ này chỉ minh họa cách một bean đọc cấu hình khởi động. Bean `ApplicationRunner` này vẫn được Spring Boot gọi theo thứ tự `@Order` cùng với runner của Spring Shell; nó không thay thế `ShellApplicationRunner`.
+This example merely demonstrates how a bean reads startup configuration. This `ApplicationRunner` bean is still invoked by Spring Boot in `@Order` sequence alongside Spring Shell's runner; it does not replace `ShellApplicationRunner`.
 
-### Vì sao phải giữ mảng đối số gốc?
+### Why preserve the raw argument array?
 
-Giả sử command nhận option `--environment` và `--tag`. Nếu lấy `getNonOptionArgs()`, hai option có thể biến mất khỏi danh sách; command chỉ còn tên `deploy`. Nếu người dùng viết option theo dạng tách token như `--environment staging`, parser Spring Boot còn có thể phân loại `staging` thành non-option. `getSourceArgs()` giữ lại đúng chuỗi token mà người dùng đã truyền để Spring Shell tự phân tích theo cú pháp command của nó.
+Suppose a command accepts `--environment` and `--tag` options. If you use `getNonOptionArgs()`, those two options disappear from the list, leaving only `deploy`. If the user writes options as separate tokens like `--environment staging`, Spring Boot's parser might even classify `staging` as a non-option. `getSourceArgs()` keeps the exact token sequence passed by the user so Spring Shell can parse it using its own command syntax.
 
-Quy tắc thực hành:
+Best practices:
 
-- Dùng `getOptionValues()` khi cần đọc một cấu hình dành cho Spring Boot hoặc ứng dụng.
-- Dùng `getSourceArgs()` khi cần chuyển nguyên dòng đối số cho `ShellRunner`.
-- Không dựng lại command bằng cách nối `getNonOptionArgs()` nếu command có named option.
-- Không giả định việc Spring Boot nhận diện một token là option đồng nghĩa Spring Shell đã bind token đó vào tham số command.
+- Use `getOptionValues()` when reading configuration meant for Spring Boot or the application.
+- Use `getSourceArgs()` when forwarding the complete argument line to `ShellRunner`.
+- Do not reconstruct a command by joining `getNonOptionArgs()` if the command accepts named options.
+- Do not assume that Spring Boot recognizing a token as an option means Spring Shell has bound it to a command parameter.
 
-## ShellApplicationRunner mặc định
+## Default ShellApplicationRunner
 
-Spring Shell cung cấp `DefaultShellApplicationRunner`, triển khai `ShellApplicationRunner`. Nó nhận `List<ShellRunner>` đã được Spring sắp xếp theo thứ tự và hỏi từng runner xem có thể xử lý đầu vào hay không. Runner xử lý xong sẽ báo rằng nó đã nhận trách nhiệm; các runner sau không được gọi cho cùng lần khởi chạy.
+Spring Shell provides `DefaultShellApplicationRunner`, which implements `ShellApplicationRunner`. It receives `List<ShellRunner>` already ordered by Spring and queries each runner to see if it can handle the input. Once a runner handles execution, it signals that it claimed responsibility; subsequent runners are not called for the same launch.
 
-Thông thường, không cần tự tạo `ShellApplicationRunner`. Hãy để cấu hình tự động của Spring Shell đăng ký runner mặc định. Cách này giữ nguyên cơ chế ưu tiên và các runner được bật bằng property.
+Normally, you do not need to create `ShellApplicationRunner` yourself. Let Spring Shell's auto-configuration register the default runner. This preserves the priority mechanism and property-enabled runners.
 
-Nếu ứng dụng cần điều phối riêng, có thể cung cấp một bean `ShellApplicationRunner` thay cho bean mặc định. Không đăng ký nhiều `ShellApplicationRunner` cùng lúc vì đây là điểm điều phối duy nhất của shell.
+If the application needs custom coordination, you can provide a `ShellApplicationRunner` bean to replace the default. Do not register multiple `ShellApplicationRunner` beans simultaneously because this is the single coordination point for the shell.
 
-## Ba loại ShellRunner trong mô hình 3.x
+## Three types of ShellRunner in the 3.x model
 
-Spring Shell 3.x có ba runner chính:
+Spring Shell 3.x has three main runners:
 
-| Runner | Cách hoạt động | Ví dụ sử dụng |
+| Runner | How it works | Usage example |
 |---|---|---|
-| `ScriptShellRunner` | Tìm đối số bắt đầu bằng `@`, đọc file được chỉ định như một script command rồi kết thúc | `java -jar customer-cli.jar @deploy.shell` |
-| `NonInteractiveShellRunner` | Nhận command và option từ đối số tiến trình, chạy command mà không mở REPL | `java -jar customer-cli.jar deploy --environment=staging` |
-| `InteractiveShellRunner` | Mở vòng lặp REPL để người dùng nhập nhiều command | `java -jar customer-cli.jar` |
+| `ScriptShellRunner` | Looks for an argument starting with `@`, reads the specified file as a command script, and exits | `java -jar customer-cli.jar @deploy.shell` |
+| `NonInteractiveShellRunner` | Receives command and options from process arguments, runs the command without opening a REPL | `java -jar customer-cli.jar deploy --environment=staging` |
+| `InteractiveShellRunner` | Opens a REPL loop so users can enter multiple commands | `java -jar customer-cli.jar` |
 
-Trong các API 3.4.x, thứ tự ưu tiên mặc định là `ScriptShellRunner` (`@Order(-100)`), `NonInteractiveShellRunner` (`@Order(-50)`) rồi `InteractiveShellRunner` (`@Order(0)`). Runner có thứ tự cao hơn được xem xét trước. Một runner trả về `true` từ `run(String[])` nghĩa là nó đã xử lý lần chạy hiện tại; trả về `false` để runner tiếp theo có cơ hội.
+In 3.4.x APIs, the default priority order is `ScriptShellRunner` (`@Order(-100)`), `NonInteractiveShellRunner` (`@Order(-50)`), and then `InteractiveShellRunner` (`@Order(0)`). Higher-priority runners are evaluated first. A runner returning `true` from `run(String[])` indicates it handled the current run; returning `false` gives the next runner a chance.
 
 ### InteractiveShellRunner
 
-Runner này mở REPL, giữ shell hoạt động để người dùng nhập nhiều lệnh. Những lệnh chỉ có ý nghĩa trong một phiên tương tác, như `exit` hoặc điều khiển lịch sử, thường được thiết kế cho chế độ này.
+This runner opens a REPL, keeping the shell active so users can enter multiple commands. Commands that only make sense within an interactive session, such as `exit` or history navigation, are typically designed for this mode.
 
-Trong Spring Shell 3.3.x trở đi, interactive runner không còn được bật mặc định. Cần bật property `spring.shell.interactive.enabled` nếu muốn ứng dụng khởi chạy REPL.
+Starting in Spring Shell 3.3.x, the interactive runner is no longer enabled by default. You must enable the `spring.shell.interactive.enabled` property if you want the application to launch a REPL.
 
 ### NonInteractiveShellRunner
 
-Runner này nhận các đối số command từ tiến trình và thực thi command mà không mở prompt. Đây là chế độ phù hợp cho script CI/CD, cron, tác vụ tự động hoặc lời gọi từ một tiến trình khác.
+This runner receives command arguments from the process and executes the command without opening a prompt. This is the right mode for CI/CD scripts, cron jobs, automated tasks, or invocations from another process.
 
-API 3.3.x trở đi có `setCommandsFromArgs(Function<String[], List<String>>)` để tùy chỉnh cách chuyển mảng đối số đầu vào thành một hoặc nhiều chuỗi command. Mỗi chuỗi được mô tả như một command cùng option, ví dụ `history --file myHistory.txt`. Nếu tùy chỉnh cách ánh xạ, cần bảo toàn giá trị có khoảng trắng và quy tắc quoting của parser.
+The 3.3.x+ API provides `setCommandsFromArgs(Function<String[], List<String>>)` to customize how the input argument array is converted into one or more command strings. Each string is formatted as a command with options, e.g., `history --file myHistory.txt`. When customizing the mapping, preserve values containing spaces and the parser's quoting rules.
 
-Trong auto-configuration, có thể dùng `NonInteractiveShellRunnerCustomizer` để nhận runner non-interactive được tạo sẵn và cấu hình `setCommandsFromArgs(...)`. Hàm tùy chỉnh nhận `String[]` đối số gốc và trả về `List<String>` gồm zero hoặc nhiều chuỗi command. Hãy dùng extension point này khi ứng dụng cần ánh xạ cú pháp CLI riêng thành command Spring Shell. Nếu phải dựng lại chuỗi command từ token, cần escape theo parser; nối token bằng một dấu cách có thể làm mất ranh giới của giá trị chứa khoảng trắng hoặc dấu nháy.
+In auto-configuration, you can use `NonInteractiveShellRunnerCustomizer` to receive the pre-created non-interactive runner and configure `setCommandsFromArgs(...)`. The customizer function takes the raw `String[]` args and returns a `List<String>` containing zero or more command strings. Use this extension point when the application needs to map a custom CLI syntax into Spring Shell commands. If you must rebuild command strings from tokens, escape them according to the parser; joining tokens with a single space can lose boundaries of values containing spaces or quotes.
 
 ### ScriptShellRunner
 
-Runner này nhận đối số có tiền tố `@` và xem phần còn lại là đường dẫn file script. Các dòng trong file được đọc và thực thi như command shell; sau khi xử lý script, tiến trình kết thúc.
+This runner looks for an argument prefixed with `@` and treats the remainder as a script file path. Lines in the file are read and executed as shell commands; after processing the script, the process terminates.
 
-Ví dụ `deploy.shell`:
+Example `deploy.shell`:
 
 ```text
 connect
@@ -163,26 +163,26 @@ resource-use customer-api
 deploy
 ```
 
-Khởi chạy:
+Launch:
 
 ```text
 java -jar customer-cli.jar @deploy.shell
 ```
 
-Script runner có độ ưu tiên cao hơn non-interactive runner, do đó đối số `@deploy.shell` được dùng để nhận diện chế độ script khi runner này đã được bật.
+The script runner has higher priority than the non-interactive runner, so the `@deploy.shell` argument triggers script mode when this runner is enabled.
 
-## Thay đổi quan trọng từ Spring Shell 3.3.x
+## Important changes starting in Spring Shell 3.3.x
 
-API `ShellRunner` đã thay đổi ở mốc 3.3. Điều này quan trọng nếu ứng dụng có custom runner hoặc nâng từ 3.2.x:
+The `ShellRunner` API changed at the 3.3 milestone. This matters if your application has a custom runner or is upgrading from 3.2.x:
 
-| Phiên bản | Hợp đồng chính của `ShellRunner` | Ý nghĩa |
+| Version | Primary `ShellRunner` contract | Meaning |
 |---|---|---|
-| Spring Shell 3.0.x–3.2.x | `canRun(ApplicationArguments)` và `run(ApplicationArguments)` | Runner tự kiểm tra khả năng xử lý rồi thực thi bằng đối tượng Spring Boot |
-| Spring Shell 3.3.x–3.4.x | `run(String[] args)` | Runner nhận mảng đối số gốc và trả `boolean` để báo đã xử lý hay chưa |
+| Spring Shell 3.0.x–3.2.x | `canRun(ApplicationArguments)` and `run(ApplicationArguments)` | Runner checks capability itself and executes using Spring Boot's object |
+| Spring Shell 3.3.x–3.4.x | `run(String[] args)` | Runner receives the raw argument array and returns a `boolean` indicating whether it handled the run |
 
-Từ 3.3.x, phương thức `run(String[])` là API chính. Các phương thức cũ nhận `ApplicationArguments` đã bị deprecated để loại bỏ trong tương lai. Không viết custom runner mới theo cặp `canRun(ApplicationArguments)`/`run(ApplicationArguments)` nếu dự án dùng 3.3.x trở lên.
+From 3.3.x onward, `run(String[])` is the primary API. Older methods taking `ApplicationArguments` were deprecated for future removal. Do not write new custom runners using `canRun(ApplicationArguments)`/`run(ApplicationArguments)` if your project uses 3.3.x or later.
 
-Ví dụ custom runner cho Spring Shell 3.3.x trở lên:
+Example custom runner for Spring Shell 3.3.x and later:
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -199,31 +199,31 @@ class BootstrapShellRunner implements ShellRunner {
             return false;
         }
 
-        // Xử lý lệnh bootstrap đặc biệt của ứng dụng.
-        // Trả true để các ShellRunner sau không nhận cùng lần chạy.
+        // Handle the application's special bootstrap command.
+        // Return true so subsequent ShellRunners do not process the same run.
         return true;
     }
 }
 ```
 
-`@Order(-75)` đặt runner này sau script runner (`-100`) nhưng trước non-interactive runner (`-50`). Chỉ dùng thứ tự này nếu ứng dụng thực sự có một kiểu khởi chạy đặc biệt cần được xử lý trước command thông thường. Nếu không, runner mặc định đã đủ.
+`@Order(-75)` places this runner after the script runner (`-100`) but before the non-interactive runner (`-50`). Only use this ordering if the application genuinely has a special launch mode that must be handled ahead of regular commands. Otherwise, the default runners are sufficient.
 
-## Cấu hình runner theo phiên bản
+## Configuring runners by version
 
-Các property chính:
+Main properties:
 
-| Property | Runner được điều khiển |
+| Property | Controlled runner |
 |---|---|
 | `spring.shell.interactive.enabled` | `InteractiveShellRunner` |
 | `spring.shell.noninteractive.enabled` | `NonInteractiveShellRunner` |
 | `spring.shell.script.enabled` | `ScriptShellRunner` |
 
-Điểm khác biệt mặc định giữa các phiên bản:
+Default differences across versions:
 
-- Đến hết dòng 3.2.x: cả ba runner được bật mặc định.
-- Từ 3.3.x: chỉ `NonInteractiveShellRunner` được bật mặc định; interactive và script cần bật tường minh.
+- Through 3.2.x: all three runners are enabled by default.
+- From 3.3.x: only `NonInteractiveShellRunner` is enabled by default; interactive and script must be enabled explicitly.
 
-Ví dụ cấu hình Spring Shell 3.3.x/3.4.x để hỗ trợ cả REPL và script:
+Example Spring Shell 3.3.x/3.4.x configuration to support both REPL and scripts:
 
 ```yaml
 spring:
@@ -236,19 +236,19 @@ spring:
       enabled: true
 ```
 
-Nếu chỉ muốn ứng dụng chạy command từ đối số tiến trình, có thể giữ cấu hình non-interactive mặc định và không bật hai runner còn lại. Nếu ứng dụng cần prompt, bật `interactive.enabled`. Nếu cần xử lý file `@script`, bật `script.enabled`.
+If you only want the application to run commands from process arguments, keep the default non-interactive configuration and leave the other two runners disabled. If the application needs a prompt, enable `interactive.enabled`. If it needs to process `@script` files, enable `script.enabled`.
 
-## Phân biệt runner selection và interactionMode của command
+## Distinguishing runner selection from command interactionMode
 
-`ShellApplicationRunner`/`ShellRunner` quyết định shell sẽ chạy theo cách nào. `InteractionMode` quyết định một command có được xem là phù hợp trong chế độ hiện tại hay không. Hai cơ chế có liên quan nhưng không thay thế nhau.
+`ShellApplicationRunner`/`ShellRunner` determines how the shell is launched. `InteractionMode` determines whether a command is considered appropriate for the current mode. The two mechanisms are related but do not replace each other.
 
-Trong API legacy annotation của Spring Shell 3.x, `@ShellMethod` có thuộc tính `interactionMode`. Annotation model mới `@Command` trong 3.x cũng hỗ trợ thuộc tính này; điểm khác là `@Command` dùng mảng `InteractionMode[]`, còn `@ShellMethod` dùng một giá trị `InteractionMode`. Các giá trị gồm:
+In Spring Shell 3.x's legacy annotation API, `@ShellMethod` has an `interactionMode` attribute. The newer `@Command` annotation model in 3.x also supports this attribute; the difference is that `@Command` uses an `InteractionMode[]` array, whereas `@ShellMethod` uses a single `InteractionMode` value. The values are:
 
-- `InteractionMode.ALL`: command dùng được ở cả hai chế độ; đây là mặc định.
-- `InteractionMode.INTERACTIVE`: command chỉ phù hợp với REPL.
-- `InteractionMode.NONINTERACTIVE`: command chỉ phù hợp khi chạy command từ đối số hoặc script.
+- `InteractionMode.ALL`: the command works in both modes; this is the default.
+- `InteractionMode.INTERACTIVE`: the command is only appropriate for the REPL.
+- `InteractionMode.NONINTERACTIVE`: the command is only appropriate when running from arguments or scripts.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.context.InteractionMode;
@@ -260,7 +260,7 @@ class SessionCommands {
 
     @ShellMethod(key = "session-exit", interactionMode = InteractionMode.INTERACTIVE)
     public String sessionExit() {
-        return "Thoát phiên tương tác.";
+        return "Exiting interactive session.";
     }
 
     @ShellMethod(key = "health-check", interactionMode = InteractionMode.NONINTERACTIVE)
@@ -270,18 +270,18 @@ class SessionCommands {
 }
 ```
 
-`session-exit` chỉ có ý nghĩa khi có phiên REPL cần kết thúc. `health-check` phù hợp với pipeline hoặc script tự động. `interactionMode` là gợi ý khả dụng cho command; nó không tự bật hoặc tắt runner tương ứng.
+`session-exit` only makes sense when there is a REPL session to terminate. `health-check` fits pipelines or automated scripts. `interactionMode` is an availability hint for a command; it does not automatically enable or disable the corresponding runner.
 
-## Khi nào cần thay ShellApplicationRunner?
+## When should you replace ShellApplicationRunner?
 
-Hầu hết ứng dụng nên dùng `DefaultShellApplicationRunner`. Chỉ thay thế khi cần thay đổi chính sách điều phối, chẳng hạn:
+Most applications should use `DefaultShellApplicationRunner`. Replace it only when you need to change the dispatch policy, such as:
 
-- Chọn một runner dựa trên cấu hình riêng của sản phẩm.
-- Chuyển đổi đối số khởi động thành một cấu trúc command đặc biệt.
-- Chặn hoặc ghi nhận một số kiểu khởi chạy trước khi giao cho runner chuẩn.
-- Tích hợp một `ShellRunner` tùy chỉnh với thứ tự ưu tiên riêng.
+- Selecting a runner based on product-specific configuration.
+- Transforming startup arguments into a special command structure.
+- Intercepting or logging certain launch patterns before handing off to standard runners.
+- Integrating a custom `ShellRunner` with bespoke priority rules.
 
-Ví dụ sau minh họa cách thay runner mặc định trong Spring Shell 3.3.x trở lên. `ShellApplicationRunner` là bean điều phối duy nhất; danh sách `ShellRunner` được Spring sắp xếp theo `@Order`:
+The following example shows how to replace the default runner in Spring Shell 3.3.x and later. `ShellApplicationRunner` is the single coordinator bean; the `ShellRunner` list is sorted by Spring according to `@Order`:
 
 ```java
 import java.util.List;
@@ -309,65 +309,65 @@ class CustomShellApplicationRunnerConfiguration {
 }
 ```
 
-Khi có bean tùy chỉnh kiểu `ShellApplicationRunner`, auto-configuration sẽ không tạo runner mặc định. Vì vậy, bean tùy chỉnh phải giữ đầy đủ trách nhiệm dispatch: dùng raw args, duyệt runner theo thứ tự và dừng sau khi một runner trả `true`. Đây là ví dụ cho API 3.3.x trở lên; với 3.0.x–3.2.x, hợp đồng `ShellRunner` vẫn dựa trên `ApplicationArguments`.
+When a custom `ShellApplicationRunner` bean is present, auto-configuration does not create the default runner. Therefore, the custom bean must preserve full dispatch responsibility: use raw args, iterate through runners in order, and stop once a runner returns `true`. This example targets the 3.3.x+ API; for 3.0.x–3.2.x, the `ShellRunner` contract still relies on `ApplicationArguments`.
 
-Không đăng ký một `ShellApplicationRunner` thứ hai chỉ để log hoặc đọc một option. Với những tác vụ phụ trợ, dùng `ApplicationRunner` riêng để không vô tình thay đổi vòng đời chạy shell.
+Do not register a second `ShellApplicationRunner` just to log or read an option. For auxiliary tasks, use a separate `ApplicationRunner` so you do not accidentally alter the shell execution lifecycle.
 
-## Kiểm thử cách chuyển đối số khởi động
+## Testing startup argument forwarding
 
-Nên kiểm thử riêng việc phân loại của Spring Boot, việc chọn runner và việc thực thi command:
+You should separately test Spring Boot argument parsing, runner selection, and command execution:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Không có đối số | Runner interactive được bật thì REPL khởi động; nếu không, ứng dụng không tự mở REPL |
-| `help` hoặc `version` | Non-interactive runner nhận command và thực thi một lần |
-| `deploy --environment=staging` | `getSourceArgs()` giữ cả command lẫn option để shell parser nhận đủ |
-| `@deploy.shell` | Script runner nhận file nếu được bật và có độ ưu tiên cao hơn runner khác |
-| Option Spring Boot như `--spring.profiles.active=prod` | Boot đọc được property; nếu raw args được chuyển tiếp, custom dispatcher lọc key Boot trước khi gọi runner |
-| Custom `ShellRunner` trả `false` | Runner kế tiếp vẫn được thử |
-| Custom `ShellRunner` trả `true` | Các runner sau không được gọi cho lần khởi chạy đó |
-| `interactionMode` không phù hợp | Command không được cung cấp trong chế độ shell hiện tại |
-| Chạy với token có khoảng trắng | Ranh giới token được giữ đúng; không nối mảng args làm mất quoting |
+| No arguments | If the interactive runner is enabled, the REPL starts; otherwise, the application does not open a REPL |
+| `help` or `version` | Non-interactive runner claims the command and executes once |
+| `deploy --environment=staging` | `getSourceArgs()` preserves both command and options so the shell parser receives everything |
+| `@deploy.shell` | Script runner claims the file if enabled and has higher priority than other runners |
+| Spring Boot option like `--spring.profiles.active=prod` | Boot reads the property; if raw args are forwarded, a custom dispatcher filters Boot keys before calling runners |
+| Custom `ShellRunner` returns `false` | The next runner is still attempted |
+| Custom `ShellRunner` returns `true` | Subsequent runners are not called for that launch |
+| Mismatched `interactionMode` | The command is not exposed in the current shell mode |
+| Running with tokens containing spaces | Token boundaries are preserved; joining args does not break quoting |
 
-Trong Spring Shell 3.x, `ShellTestClient` có thể tạo phiên interactive hoặc non-interactive để kiểm thử command. Với logic dispatch tùy chỉnh, nên unit test `ShellRunner` bằng các mảng `String[]` đầu vào và xác nhận giá trị boolean, sau đó thêm integration test xác nhận đúng runner được chọn.
+In Spring Shell 3.x, `ShellTestClient` can create interactive or non-interactive sessions to test commands. For custom dispatch logic, unit-test `ShellRunner` with `String[]` inputs to verify the boolean return value, then add integration tests confirming the right runner is selected.
 
-## Lỗi thường gặp
+## Common issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ứng dụng khởi động xong rồi thoát, không có prompt | Spring Shell 3.3.x trở lên chỉ bật non-interactive runner mặc định | Đặt `spring.shell.interactive.enabled=true` |
-| `@script` không chạy | Script runner chưa được bật hoặc file path sai | Bật `spring.shell.script.enabled=true`, kiểm tra đường dẫn và quyền đọc file |
-| Command không nhận được option truyền khi khởi động | Dùng `getNonOptionArgs()` để dựng command | Chuyển `getSourceArgs()` cho shell runner |
-| Giá trị option bị tách thành token khác | Dựng lại command line bằng cách nối chuỗi mà không xử lý quoting | Giữ raw args hoặc escape theo parser |
-| Custom runner không bao giờ được gọi | Runner khác có thứ tự cao hơn đã nhận xử lý | Kiểm tra `@Order` và giá trị boolean trả về |
-| Nhiều runner xử lý cùng một lần chạy | Custom runner trả `false` sau khi đã thực thi | Trả `true` ngay khi runner đã nhận trách nhiệm |
-| REPL và command một lần có hành vi lẫn nhau | Chưa cấu hình runner hoặc command interaction mode rõ ràng | Cấu hình runner và `InteractionMode` theo mục đích |
-| Lỗi biên dịch sau nâng lên 3.3.x | Custom runner vẫn chỉ triển khai API `ApplicationArguments` cũ | Chuyển sang `run(String[])` và trả boolean |
-| Có hai vòng chạy shell hoặc hành vi khởi động khó đoán | Đăng ký nhiều bean `ShellApplicationRunner` | Giữ một runner điều phối duy nhất; dùng `ApplicationRunner` cho tác vụ phụ |
+| Application starts and exits without a prompt | Spring Shell 3.3.x+ enables only the non-interactive runner by default | Set `spring.shell.interactive.enabled=true` |
+| `@script` does not run | Script runner is not enabled or file path is wrong | Enable `spring.shell.script.enabled=true`, check path and file read permissions |
+| Command does not receive options passed at startup | Used `getNonOptionArgs()` to build the command | Forward `getSourceArgs()` to the shell runner |
+| Option value gets split into separate tokens | Rebuilt command line by string concatenation without handling quoting | Keep raw args or escape according to the parser |
+| Custom runner is never invoked | Another runner with higher order claimed execution | Check `@Order` and boolean return values |
+| Multiple runners process the same run | Custom runner returned `false` after executing | Return `true` as soon as the runner claims responsibility |
+| REPL and one-shot commands interfere with each other | Runners or command interaction modes are not configured clearly | Configure runners and `InteractionMode` for the intended use |
+| Compilation error after upgrading to 3.3.x | Custom runner only implements the old `ApplicationArguments` API | Switch to `run(String[])` and return a boolean |
+| Two shell loops run or startup behavior is unpredictable | Multiple `ShellApplicationRunner` beans registered | Keep a single coordinator runner; use `ApplicationRunner` for side tasks |
 
-## Quy trình xử lý startup arguments
+## Startup argument handling workflow
 
-Khi cần nhận đối số lúc khởi động một ứng dụng Spring Shell 3.x, hãy thực hiện theo thứ tự:
+When accepting startup arguments in a Spring Shell 3.x application, follow these steps in order:
 
-1. Xác định phiên bản Spring Shell: 3.0.x–3.2.x hay 3.3.x–3.4.x.
-2. Đọc `ApplicationArguments` để phân biệt raw args với option và non-option do Spring Boot phân loại.
-3. Giữ `getSourceArgs()` nếu cần chuyển command line nguyên gốc cho shell.
-4. Để `DefaultShellApplicationRunner` dispatch tới các `ShellRunner` theo thứ tự, trừ khi có yêu cầu điều phối riêng.
-5. Bật runner interactive/script theo property nếu đang dùng 3.3.x trở lên.
-6. Dùng `InteractionMode` để giới hạn command theo chế độ chạy.
-7. Nếu viết custom `ShellRunner` trong 3.3.x trở lên, dùng `run(String[])` và trả `true` khi đã xử lý.
-8. Chỉ thay `ShellApplicationRunner` khi cần thay chính sách dispatch; bảo đảm chỉ có một bean điều phối.
-9. Kiểm thử cả command, option, script path và trường hợp runner không nhận xử lý.
+1. Identify the Spring Shell version: 3.0.x–3.2.x or 3.3.x–3.4.x.
+2. Inspect `ApplicationArguments` to distinguish raw args from options and non-options parsed by Spring Boot.
+3. Keep `getSourceArgs()` if forwarding the original command line to the shell.
+4. Let `DefaultShellApplicationRunner` dispatch to `ShellRunner` beans in order unless custom coordination is required.
+5. Enable interactive/script runners via properties if using 3.3.x or later.
+6. Use `InteractionMode` to restrict commands per execution mode.
+7. If writing a custom `ShellRunner` in 3.3.x+, implement `run(String[])` and return `true` once handled.
+8. Replace `ShellApplicationRunner` only when changing dispatch policy; ensure only one coordinator bean exists.
+9. Test commands, options, script paths, and cases where a runner declines handling.
 
-Khi giữ đúng raw arguments và phân biệt rõ runner điều phối với runner thực thi, ứng dụng có thể hỗ trợ REPL, command một lần và script mà không làm mất option hoặc khởi chạy sai chế độ.
+By preserving raw arguments and clearly separating the coordinator runner from execution runners, an application can support REPL, single commands, and scripts without dropping options or launching the wrong mode.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): `ShellApplicationRunner`, ba `ShellRunner`, property bật/tắt và thay đổi API từ 3.3.x.
-- [Spring Shell 3.3.0 API — DefaultShellApplicationRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/DefaultShellApplicationRunner.html): runner mặc định điều phối danh sách `ShellRunner`.
-- [Spring Shell 3.4.x API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html): chạy command từ raw arguments và tùy chỉnh `setCommandsFromArgs`.
-- [Spring Shell 3.4.x API — ScriptShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html): nhận đối số `@file` để chạy script.
-- [Spring Shell 3.4.x API — ShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ShellRunner.html): API `run(String[])` từ 3.3.x và các phương thức cũ nhận `ApplicationArguments` bị deprecated.
-- [Spring Shell 3.4.x API — NonInteractiveShellRunnerCustomizer](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/NonInteractiveShellRunnerCustomizer.html): extension point tùy chỉnh runner non-interactive.
-- [Spring Shell 3.4.x API — InteractionMode](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/context/InteractionMode.html): các chế độ ALL, INTERACTIVE và NONINTERACTIVE.
-- [Spring Boot 3.4 — Accessing Application Arguments](https://docs.spring.io/spring-boot/3.4/reference/features/spring-application.html): `ApplicationArguments`, source args, option names/values và non-option args.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): `ShellApplicationRunner`, the three `ShellRunner` implementations, enable/disable properties, and API changes since 3.3.x.
+- [Spring Shell 3.3.0 API — DefaultShellApplicationRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/DefaultShellApplicationRunner.html): default runner dispatching across the `ShellRunner` list.
+- [Spring Shell 3.4.x API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html): running commands from raw arguments and customizing `setCommandsFromArgs`.
+- [Spring Shell 3.4.x API — ScriptShellRunner](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html): accepting `@file` arguments to run scripts.
+- [Spring Shell 3.4.x API — ShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ShellRunner.html): the `run(String[])` API from 3.3.x and deprecated methods taking `ApplicationArguments`.
+- [Spring Shell 3.4.x API — NonInteractiveShellRunnerCustomizer](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/NonInteractiveShellRunnerCustomizer.html): extension point to customize the non-interactive runner.
+- [Spring Shell 3.4.x API — InteractionMode](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/context/InteractionMode.html): the ALL, INTERACTIVE, and NONINTERACTIVE modes.
+- [Spring Boot 3.4 — Accessing Application Arguments](https://docs.spring.io/spring-boot/3.4/reference/features/spring-application.html): `ApplicationArguments`, source args, option names/values, and non-option args.

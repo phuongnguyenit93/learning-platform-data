@@ -1,31 +1,31 @@
-# Khi nào tìm kiếm vector đơn thuần không đáp ứng yêu cầu
+# When Plain Vector Search Falls Short
 
-Tìm kiếm vector hiệu quả khi người dùng diễn đạt ý định bằng ngôn ngữ tự nhiên và tài liệu dùng từ ngữ khác. Tuy nhiên, “gần về ngữ nghĩa” không đồng nghĩa với “đúng tài liệu”, “chứa câu trả lời” hoặc “thỏa điều kiện nghiệp vụ”. Query có mã lỗi, số hợp đồng, phiên bản, mốc thời gian hay quan hệ giữa nhiều thực thể thường cần thêm phương pháp truy xuất khác.
+Vector search works well when users express their intent in natural language and documents use different wording. However, "semantically close" does not mean "the right document," "contains the answer," or "satisfies business rules." Queries with error codes, contract numbers, versions, timestamps, or relationships across multiple entities often require additional retrieval methods.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, `EmbeddingModel` chuyển văn bản thành vector và `VectorStore` cung cấp API lưu, tìm kiếm các `Document` tương đồng. Đây là nền tảng của semantic retrieval, nhưng chất lượng RAG còn phụ thuộc loại câu hỏi, cấu trúc dữ liệu, metadata, độ mới, quyền truy cập và cách xếp hạng kết quả.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, `EmbeddingModel` converts text into vectors, and `VectorStore` provides the API to store and search similar `Document` instances. This is the foundation of semantic retrieval, but RAG quality also depends on the question type, data structure, metadata, freshness, access permissions, and how results are ranked.
 
-Bài này giúp nhận biết lúc nào vector search đơn thuần không đủ, chọn phương pháp bổ sung phù hợp và tổ chức pipeline truy xuất nâng cao bằng Spring AI 2.1.0.
+This lesson helps you recognize when plain vector search is insufficient, choose appropriate complementary methods, and organize an advanced retrieval pipeline using Spring AI 2.1.0.
 
-## 1. Vector search thực sự trả lời điều gì?
+## 1. What does vector search actually answer?
 
-Dense vector search mã hóa query và document thành các vector trong một embedding space, sau đó tìm vector gần query nhất theo metric của index, ví dụ cosine similarity, inner product hoặc Euclidean distance.
+Dense vector search encodes queries and documents into vectors in an embedding space, then finds the vectors closest to the query according to the index metric, such as cosine similarity, inner product, or Euclidean distance.
 
-Ví dụ:
+For example:
 
-- Query: “Làm sao giảm thời gian chờ khi gọi dịch vụ?”
-- Document: “Cấu hình timeout và connection pool cho HTTP client.”
+- Query: "How do I reduce wait time when calling a service?"
+- Document: "Configure timeout and connection pool for the HTTP client."
 
-Hai câu không dùng chung nhiều từ nhưng có thể gần nhau về ý nghĩa. Đây là ưu điểm chính của semantic search.
+The two sentences do not share many words, yet they can be close in meaning. This is the main advantage of semantic search.
 
-Tuy nhiên, vector search thường trả lời câu hỏi: những đoạn nào có biểu diễn vector gần với câu hỏi nhất trong tập dữ liệu được tìm kiếm? Nó không tự bảo đảm:
+However, vector search usually answers the question: which passages have vector representations closest to the query in the searched dataset? It does not automatically guarantee that:
 
-- Đoạn đứng đầu chứa câu trả lời chính xác.
-- Mã định danh, số phiên bản hoặc con số trong câu hỏi được khớp tuyệt đối.
-- Kết quả mới nhất được xếp trước.
-- Các điều kiện nghiệp vụ đã được đáp ứng.
-- Quan hệ giữa nhiều thực thể hoặc nhiều bước suy luận đã được truy xuất đầy đủ.
-- Người dùng có quyền đọc mọi đoạn được trả về.
-- Nội dung được tìm thấy là đúng, còn hiệu lực hoặc không mâu thuẫn.
+- The top-ranked passage contains the exact answer.
+- Identifiers, version numbers, or figures in the query are matched exactly.
+- The newest results are ranked first.
+- Business conditions are satisfied.
+- Relationships across multiple entities or multi-step reasoning are fully retrieved.
+- The user has permission to read every returned passage.
+- The retrieved content is accurate, still valid, or free of contradictions.
 
 ~~~mermaid
 flowchart LR
@@ -38,103 +38,103 @@ flowchart LR
     G --> H[LLM answer]
 ~~~
 
-Vector search là bước tạo candidate. Hệ thống vẫn cần kiểm tra candidate có đáp ứng ý định truy vấn và quy tắc nghiệp vụ hay không.
+Vector search is a candidate-generation step. The system still needs to verify whether the candidates satisfy the query intent and business rules.
 
-## 2. Dấu hiệu vector search đơn thuần đang thất bại
+## 2. Signs that plain vector search is failing
 
-Không nên thêm kỹ thuật nâng cao chỉ vì hệ thống đã có sẵn nhiều module RAG. Trước hết, hãy nhận diện triệu chứng và xác định nguyên nhân.
+Do not add advanced techniques just because your system already has many RAG modules available. First, identify the symptoms and pinpoint the root causes.
 
-| Triệu chứng | Nguyên nhân có thể | Phương pháp cần xem xét |
+| Symptom | Possible Cause | Method to Consider |
 |---|---|---|
-| Tìm sai khi query có mã lỗi, SKU hoặc ID | Embedding không ưu tiên khớp chuỗi chính xác | Lexical/full-text search hoặc exact match |
-| Kết quả đúng chủ đề nhưng không chứa câu trả lời | Similarity khác answer relevance | Reranking và evidence filtering |
-| Bỏ sót tài liệu dùng từ đồng nghĩa hoặc cách diễn đạt khác | Query quá ngắn, mơ hồ hoặc embedding không phù hợp domain | Query rewrite hoặc multi-query |
-| Câu hỏi có nhiều vế nhưng chỉ trả lời được một vế | Một vector query gộp nhiều ý định | Query decomposition và multi-hop retrieval |
-| Câu hỏi cần số liệu mới nhất nhưng kết quả cũ đứng đầu | Semantic score không đại diện độ mới | Metadata/time filter hoặc truy vấn có cấu trúc |
-| Tìm thấy một chunk nhưng thiếu điều kiện ở đoạn bên cạnh | Chunk bị tách khỏi ngữ cảnh cha | Parent/neighbor expansion |
-| Kết quả có tài liệu của tenant hoặc người dùng khác | Thiếu scope và authorization filter | Mandatory server-side filter |
-| Tìm kiếm ảnh, bảng, âm thanh hoặc video không chính xác | Chỉ index text hoặc sai loại embedding | Multimodal retrieval và content reference |
-| Có nhiều tài liệu mâu thuẫn | Similarity không giải quyết tính thời điểm và độ tin cậy | Version/authority metadata |
-| Kết quả thay đổi mạnh khi đổi topK hoặc threshold | Ranking/score chưa được hiệu chỉnh theo tác vụ | Evaluation, reranking và threshold calibration |
+| Wrong results when query has error codes, SKUs, or IDs | Embeddings do not prioritize exact string matching | Lexical/full-text search or exact match |
+| Results are on-topic but do not contain the answer | Similarity differs from answer relevance | Reranking and evidence filtering |
+| Missing documents that use synonyms or different phrasing | Query is too short, ambiguous, or embedding does not fit the domain | Query rewrite or multi-query |
+| Multi-part question only gets one part answered | A single vector query merges multiple intents | Query decomposition and multi-hop retrieval |
+| Question asks for latest figures but old results rank first | Semantic score does not represent freshness | Metadata/time filter or structured query |
+| Found a chunk but missing conditions in adjacent passages | Chunk was split away from its parent context | Parent/neighbor expansion |
+| Results include documents from another tenant or user | Missing scope and authorization filter | Mandatory server-side filter |
+| Inaccurate search for images, tables, audio, or video | Only text is indexed or wrong embedding type | Multimodal retrieval and content reference |
+| Multiple conflicting documents appear | Similarity does not resolve recency and authority | Version/authority metadata |
+| Results swing wildly when changing topK or threshold | Ranking/scores are not calibrated for the task | Evaluation, reranking, and threshold calibration |
 
-Một chỉ báo quan trọng là **topic relevance cao nhưng answer-bearing thấp**. Ví dụ câu hỏi “Mức timeout tối đa của API thanh toán trong phiên bản 4.2 là bao nhiêu?” có thể nhận nhiều tài liệu về timeout, nhưng chỉ một bảng cấu hình phiên bản 4.2 chứa con số cần tìm.
+A key indicator is **high topic relevance but low answer-bearing value**. For example, the question "What is the maximum timeout for the payment API in version 4.2?" may return many documents about timeouts, but only a single configuration table for version 4.2 contains the exact number needed.
 
-## 3. Những loại câu hỏi không nên giao hoàn toàn cho dense search
+## 3. Question types you should not rely on dense search alone for
 
-### 3.1. Mã định danh và từ khóa chính xác
+### 3.1. Identifiers and exact keywords
 
-Các chuỗi như:
+Strings such as:
 
 - `ERR_CONN_RESET`
 - `SKU-AX91-RED`
 - `INV-2026-00184`
 - `spring-ai-starter-vector-store-milvus`
-- Tên class, method, exception hoặc tên trường database.
+- Class names, method names, exceptions, or database field names.
 
-Dense embedding có thể hiểu nội dung xung quanh nhưng không bảo đảm ưu tiên đúng token hiếm hoặc chuỗi gần giống nhau. Với truy vấn mã định danh, một ký tự khác biệt có thể làm thay đổi hoàn toàn kết quả.
+Dense embeddings may capture the surrounding context, but they do not guarantee prioritizing rare tokens or near-identical strings. For identifier queries, a single character difference can completely change the result.
 
-Nên dùng exact lookup, inverted index, full-text/BM25 hoặc kết hợp lexical và dense retrieval. Nếu mã là khóa duy nhất, tra cứu bằng database/index chính xác thường đơn giản và đáng tin cậy hơn nearest-neighbor search.
+Use exact lookup, inverted index, full-text/BM25, or a combination of lexical and dense retrieval. If the code is a unique key, looking it up via an exact database/index is usually simpler and more reliable than nearest-neighbor search.
 
-### 3.2. Số liệu, khoảng giá trị và điều kiện logic
+### 3.2. Numbers, ranges, and logical conditions
 
-Ví dụ:
+For example:
 
-- “Đơn hàng trên 10 triệu nhưng chưa thanh toán.”
-- “Các bản ghi tạo sau ngày 1/10/2026.”
-- “Model có dimension bằng 1536.”
-- “Timeout nhỏ hơn 2 giây và retry tối đa 3 lần.”
+- "Orders over 10 million that have not been paid."
+- "Records created after October 1, 2026."
+- "Models with dimension equal to 1536."
+- "Timeout under 2 seconds and max 3 retries."
 
-Các điều kiện này mang ý nghĩa logic rõ ràng. Không nên kỳ vọng embedding tự thực hiện phép so sánh số, lọc khoảng hoặc kết hợp AND/OR.
+These conditions carry explicit logical meaning. Do not expect embeddings to perform numeric comparisons, range filtering, or AND/OR combinations on their own.
 
-Hãy lưu trường có cấu trúc trong metadata hoặc database, rồi áp dụng filter. Với báo cáo, phép tính, aggregation và điều kiện liên quan nhiều bảng, hãy dùng SQL hoặc công cụ truy vấn dữ liệu có cấu trúc.
+Store structured fields in metadata or a database, then apply filters. For reports, calculations, aggregations, and multi-table conditions, use SQL or structured data query tools.
 
-### 3.3. Phủ định và giả định sai
+### 3.3. Negation and false assumptions
 
-Query “Tại sao cấu hình này không an toàn?” có thể retrieve tài liệu mô tả cấu hình đó và tài liệu phản bác nó. Similarity không tự xác định đâu là chứng cứ đúng hoặc liệu giả định trong câu hỏi có sai.
+The query "Why is this configuration unsafe?" may retrieve both documents describing that configuration and documents arguing against it. Similarity does not automatically determine which evidence is correct or whether the assumption in the question is false.
 
-Cần giữ cả bằng chứng ủng hộ lẫn bằng chứng mâu thuẫn, phân loại chúng và để bước trả lời nêu rõ xung đột. Không loại tài liệu chỉ vì nó trái với giả định ban đầu của người hỏi.
+Keep both supporting and contradicting evidence, classify them, and let the answer generation step highlight the conflict. Do not discard a document merely because it contradicts the user's initial assumption.
 
-### 3.4. Quan hệ giữa nhiều thực thể
+### 3.4. Relationships across multiple entities
 
-Ví dụ: “Những dịch vụ nào đang dùng model do nhóm X sở hữu và có sự cố sau lần triển khai gần nhất?”
+For example: "Which services are using a model owned by team X and experienced an incident after the most recent deployment?"
 
-Câu hỏi cần nối quan hệ giữa service, owner, model và deployment event. Một vector gần câu hỏi có thể chỉ nhắc đến một trong các thực thể. Dùng graph, relational query hoặc nhiều bước truy xuất sẽ phù hợp hơn.
+This question requires joining relationships among service, owner, model, and deployment event. A vector close to the question might mention only one of those entities. Using a graph, relational query, or multi-step retrieval is more appropriate.
 
-### 3.5. Dữ liệu thay đổi theo thời gian
+### 3.5. Time-varying data
 
-Câu hỏi “chính sách hiện hành là gì?” cần biết hiệu lực, phiên bản và thời điểm cập nhật. Vector score không tự ưu tiên tài liệu còn hiệu lực.
+The question "What is the current policy?" requires knowing validity, version, and update timestamps. Vector scores do not automatically prioritize currently active documents.
 
-Cần metadata như `valid_from`, `valid_to`, `published_at`, `version`, `status` và `source_authority`, rồi lọc hoặc xếp hạng theo chính sách thời gian.
+You need metadata such as `valid_from`, `valid_to`, `published_at`, `version`, `status`, and `source_authority`, then filter or rank according to temporal policies.
 
-## 4. Chọn đúng chiến lược theo dạng truy vấn
+## 4. Choosing the right strategy by query pattern
 
-Một hệ thống tốt không nhất thiết dùng một phương pháp cho mọi câu hỏi. Có thể định tuyến theo đặc điểm query:
+A good system does not have to use a single method for every question. You can route based on query characteristics:
 
-| Dạng truy vấn | Chiến lược chính | Vai trò của vector |
+| Query Pattern | Primary Strategy | Role of Vector |
 |---|---|---|
-| Câu hỏi ngôn ngữ tự nhiên, cần hiểu ý nghĩa | Dense vector search | Candidate retrieval chính |
-| Có mã lỗi, tên API, SKU, số hợp đồng | Exact/lexical search | Bổ sung tài liệu diễn giải |
-| Vừa có từ khóa chính xác vừa có ngữ nghĩa | Hybrid dense + sparse/BM25 | Một nhánh retrieval |
-| Có điều kiện tenant, trạng thái, thời gian | Metadata filter hoặc SQL | Tìm trong phạm vi đã lọc |
-| Có nhiều vế hoặc nhiều thực thể | Query decomposition, graph/SQL | Truy xuất từng nhánh |
-| Cần câu trả lời nằm trong đoạn cụ thể | Reranking và evidence check | Sinh candidate ban đầu |
-| Cần nội dung đầy đủ quanh một chunk | Parent/neighbor expansion | Tìm vị trí liên quan |
-| Cần tài liệu mới nhất hoặc còn hiệu lực | Temporal/structured retrieval | Tìm trong tập hợp hợp lệ |
+| Natural-language question needing semantic understanding | Dense vector search | Primary candidate retrieval |
+| Contains error codes, API names, SKUs, contract numbers | Exact/lexical search | Supplement with explanatory documents |
+| Contains both exact keywords and semantic intent | Hybrid dense + sparse/BM25 | One retrieval branch |
+| Has tenant, status, or time conditions | Metadata filter or SQL | Search within the filtered scope |
+| Has multiple parts or multiple entities | Query decomposition, graph/SQL | Retrieve each branch |
+| Needs the answer located in a specific passage | Reranking and evidence check | Generate initial candidates |
+| Needs full surrounding context around a chunk | Parent/neighbor expansion | Locate relevant position |
+| Needs the newest or currently active document | Temporal/structured retrieval | Search within the valid set |
 
-Có thể dùng router dựa trên quy tắc rõ ràng trước, sau đó mới dùng LLM classifier nếu cần. Query có pattern mã lỗi hoặc ID nên ưu tiên exact/lexical; query yêu cầu tổng hợp số liệu nên định tuyến sang SQL; câu hỏi diễn giải tự nhiên có thể dùng dense hoặc hybrid.
+You can use a rule-based router first, and only use an LLM classifier if needed. Queries with error-code or ID patterns should prioritize exact/lexical search; queries requesting numeric aggregations should route to SQL; natural-language explanatory questions can use dense or hybrid search.
 
-Router chỉ chọn đường truy xuất. Quyền truy cập và tenant scope vẫn phải được áp dụng trong từng nhánh.
+The router only selects the retrieval path. Access permissions and tenant scope must still be enforced in every branch.
 
-## 5. Hybrid search: kết hợp semantic và lexical retrieval
+## 5. Hybrid search: combining semantic and lexical retrieval
 
-Hybrid search kết hợp hai cách tìm kiếm:
+Hybrid search combines two search methods:
 
-- **Dense retrieval:** tìm nội dung có ý nghĩa gần với query.
-- **Sparse/lexical retrieval:** tìm tài liệu có từ khóa, token hoặc thuật ngữ trùng khớp.
+- **Dense retrieval:** finds content semantically close to the query.
+- **Sparse/lexical retrieval:** finds documents with matching keywords, tokens, or terms.
 
-Ví dụ query: “Lỗi `ERR_CONN_RESET` khi gọi Milvus qua gRPC”.
+Example query: "Error `ERR_CONN_RESET` when calling Milvus over gRPC".
 
-Dense search có thể tìm tài liệu về kết nối gRPC bị ngắt, reset connection và retry. BM25 hoặc full-text search có thể tìm đúng chuỗi mã lỗi. Kết hợp hai tập kết quả sẽ tăng khả năng tìm được cả tài liệu giải thích và tài liệu nhắc chính xác mã lỗi.
+Dense search can find documents about dropped gRPC connections, connection resets, and retries. BM25 or full-text search can find the exact error code string. Combining both result sets increases the chance of finding both explanatory docs and docs mentioning the exact error code.
 
 ~~~mermaid
 flowchart TD
@@ -149,44 +149,44 @@ flowchart TD
     H --> I[Final top-K]
 ~~~
 
-### 5.1. Hợp nhất kết quả bằng RRF
+### 5.1. Merging results with RRF
 
-Hai nhánh có thể trả về score theo thang đo khác nhau. Không nên cộng trực tiếp cosine similarity với BM25 score nếu chưa chuẩn hóa và hiệu chỉnh.
+The two branches may return scores on different scales. Do not add cosine similarity and BM25 scores directly without normalization and calibration.
 
-Reciprocal Rank Fusion (RRF) kết hợp theo vị trí xếp hạng:
+Reciprocal Rank Fusion (RRF) combines results by rank position:
 
 \[
 RRF(d)=\sum_{r \in R}\frac{1}{k+rank_r(d)}
 \]
 
-Trong đó:
+Where:
 
-- `d` là document.
-- `R` là các danh sách kết quả.
-- `rank_r(d)` là vị trí của document trong danh sách r.
-- `k` là hằng số làm giảm ảnh hưởng của các thứ hạng đầu.
+- `d` is a document.
+- `R` is the set of result lists.
+- `rank_r(d)` is the rank position of the document in list r.
+- `k` is a constant that dampens the influence of top ranks.
 
-RRF không cần so sánh trực tiếp score thô của các hệ thống. Weighted fusion phù hợp khi đã có dữ liệu đánh giá để xác định trọng số và chuẩn hóa score.
+RRF does not require comparing raw scores across systems directly. Weighted fusion is suitable when you already have evaluation data to determine weights and normalize scores.
 
-### 5.2. Hybrid search trong Spring AI
+### 5.2. Hybrid search in Spring AI
 
-`VectorStore` là abstraction chung cho vector retrieval; không phải mọi adapter đều hỗ trợ hybrid search theo cùng một API. Khả năng dense+sparse/BM25 phụ thuộc backend và implementation.
+`VectorStore` is a general abstraction for vector retrieval; not every adapter supports hybrid search through the same API. Dense+sparse/BM25 capabilities depend on the backend and implementation.
 
-Có ba cách tổ chức:
+There are three ways to organize it:
 
-1. Dùng native hybrid search nếu vector database hỗ trợ nhiều vector field, sparse search và ranker.
-2. Dùng một lexical search engine cùng `VectorStore`, sau đó hợp nhất kết quả ở tầng ứng dụng.
-3. Dùng một backend search có cả full-text và vector retrieval để giảm công việc đồng bộ dữ liệu.
+1. Use native hybrid search if the vector database supports multiple vector fields, sparse search, and rankers.
+2. Use a lexical search engine alongside `VectorStore`, then merge results at the application layer.
+3. Use a search backend that provides both full-text and vector retrieval to reduce data synchronization work.
 
-Milvus hỗ trợ dense+sparse hybrid search, BM25 function và các cách fusion như RRF hoặc WeightedRanker. Đây là tính năng của Milvus/backend; không nên giả định mọi `VectorStore` Spring AI đều tự động có cùng hành vi.
+Milvus supports dense+sparse hybrid search, BM25 functions, and fusion strategies like RRF or WeightedRanker. This is a Milvus/backend feature; do not assume every Spring AI `VectorStore` automatically has the same behavior.
 
-Khi tự kết hợp hai nguồn, cần chuẩn hóa ID tài liệu, deduplicate theo chunk/source ID, giữ metadata provenance và bảo đảm cả hai nhánh dùng cùng security filter.
+When combining two sources yourself, normalize document IDs, deduplicate by chunk/source ID, preserve provenance metadata, and ensure both branches apply the same security filter.
 
-## 6. Metadata filter và truy vấn có cấu trúc
+## 6. Metadata filters and structured queries
 
-Vector search trên toàn collection có thể trả về tài liệu sai tenant, sai trạng thái hoặc sai phạm vi thời gian. Metadata filter giúp giới hạn candidate trước bước semantic ranking.
+Vector search across an entire collection can return documents from the wrong tenant, wrong status, or wrong time range. Metadata filters help narrow candidates before semantic ranking.
 
-Ví dụ dữ liệu có metadata:
+Example data with metadata:
 
 ~~~java
 Map<String, Object> metadata = Map.of(
@@ -197,7 +197,7 @@ Map<String, Object> metadata = Map.of(
 );
 ~~~
 
-Dùng `SearchRequest` với filter:
+Using `SearchRequest` with a filter:
 
 ~~~java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -212,7 +212,7 @@ var filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("quy định lưu trữ dữ liệu khách hàng")
+    .query("customer data retention policy")
     .topK(20)
     .similarityThreshold(0.55)
     .filterExpression(filter)
@@ -221,24 +221,24 @@ SearchRequest request = SearchRequest.builder()
 var candidates = vectorStore.similaritySearch(request);
 ~~~
 
-`trustedTenantId` phải đến từ principal đã xác thực hoặc policy phía máy chủ. Không nhận giá trị này làm ranh giới bảo mật từ query parameter của người dùng.
+`trustedTenantId` must come from an authenticated principal or server-side policy. Never accept this value as a security boundary from a user's query parameter.
 
-Filter chỉ có tác dụng khi metadata được ghi đầy đủ và backend adapter hỗ trợ field/operator tương ứng. Với điều kiện số liệu, join nhiều bảng hoặc aggregation, truy vấn database có cấu trúc thường phù hợp hơn.
+Filters only work when metadata is populated completely and the backend adapter supports the corresponding fields/operators. For numeric conditions, multi-table joins, or aggregations, querying a structured database is usually more appropriate.
 
-## 7. Query transformation: sửa câu hỏi trước khi tìm
+## 7. Query transformation: refining the question before searching
 
-Người dùng thường đặt câu hỏi theo ngôn ngữ hội thoại, có đại từ, ngữ cảnh lịch sử, từ viết tắt hoặc nhiều thông tin không cần thiết. Embedding trực tiếp toàn bộ câu hỏi đôi khi làm giảm chất lượng retrieval.
+Users often ask questions in conversational language with pronouns, conversation history context, abbreviations, or unnecessary filler. Embedding the entire raw question directly can sometimes degrade retrieval quality.
 
-Spring AI 2.1.0 có các module query transformation trong Modular RAG.
+Spring AI 2.1.0 includes query transformation modules in Modular RAG.
 
-| Transformer | Chức năng | Khi nên dùng |
+| Transformer | Function | When to Use |
 |---|---|---|
-| `CompressionQueryTransformer` | Kết hợp lịch sử hội thoại và câu hỏi follow-up thành query độc lập | Câu hỏi có “nó”, “cái thứ hai”, “còn phần kia?” |
-| `RewriteQueryTransformer` | Viết lại query dài, mơ hồ hoặc có thông tin nhiễu | Query hội thoại dài hoặc thiếu thuật ngữ tìm kiếm |
-| `TranslationQueryTransformer` | Dịch query sang ngôn ngữ phù hợp embedding model | Query và corpus khác ngôn ngữ |
-| `MultiQueryExpander` | Sinh nhiều query có góc nhìn ngữ nghĩa khác nhau | Một cách diễn đạt có thể bỏ sót tài liệu |
+| `CompressionQueryTransformer` | Combines conversation history and follow-up question into a standalone query | Questions with "it", "the second one", "what about the other part?" |
+| `RewriteQueryTransformer` | Rewrites long, vague, or noisy queries | Long conversational queries or queries missing search terms |
+| `TranslationQueryTransformer` | Translates the query to a language suited to the embedding model | Query and corpus are in different languages |
+| `MultiQueryExpander` | Generates multiple queries with different semantic perspectives | A single phrasing might miss relevant documents |
 
-Ví dụ rewrite query:
+Example of query rewriting:
 
 ~~~java
 var rewrite = RewriteQueryTransformer.builder()
@@ -246,13 +246,13 @@ var rewrite = RewriteQueryTransformer.builder()
     .build();
 
 Query original = new Query(
-    "Tôi đang cấu hình ứng dụng Spring AI và thỉnh thoảng thấy request bị treo, cần xem phần nào?"
+    "I am configuring a Spring AI application and occasionally see requests hanging, what should I check?"
 );
 
 Query retrievalQuery = rewrite.transform(original);
 ~~~
 
-Ví dụ multi-query expansion:
+Example of multi-query expansion:
 
 ~~~java
 var expander = MultiQueryExpander.builder()
@@ -261,47 +261,47 @@ var expander = MultiQueryExpander.builder()
     .build();
 
 List<Query> expandedQueries = expander.expand(
-    new Query("Làm sao cải thiện chất lượng tìm kiếm tài liệu?")
+    new Query("How can I improve document search quality?")
 );
 ~~~
 
-`MultiQueryExpander` mặc định bao gồm query gốc trong danh sách. Nhiều query có thể tăng recall nhưng cũng làm tăng số lượt retrieval, tải backend và chi phí. Kết quả từ các nhánh cần được deduplicate và hợp nhất trước khi rerank.
+`MultiQueryExpander` includes the original query in the list by default. Multiple queries can increase recall, but they also increase retrieval round-trips, backend load, and cost. Results from all branches need to be deduplicated and merged before reranking.
 
-Query transformation không được phép thay đổi ý nghĩa nghiệp vụ, số liệu, ID hoặc điều kiện phủ định. Với query có mã chính xác hoặc điều kiện logic, hãy giữ các thành phần quan trọng và kiểm thử query sau transformation.
+Query transformation must not alter business meaning, numbers, IDs, or negation conditions. For queries containing exact codes or logical conditions, preserve critical components and test queries after transformation.
 
-## 8. Query decomposition và multi-hop retrieval
+## 8. Query decomposition and multi-hop retrieval
 
-Một câu hỏi có nhiều yêu cầu có thể cần được chia thành các truy vấn nhỏ. Ví dụ:
+A question with multiple requirements may need to be split into smaller queries. For example:
 
-“Dịch vụ A dùng embedding model nào, model đó được thay đổi ở phiên bản nào và thay đổi này ảnh hưởng đến dimension của collection ra sao?”
+"Which embedding model does Service A use, in which version was that model changed, and how did this change affect the collection dimension?"
 
-Có thể chia thành:
+This can be decomposed into:
 
-1. Tìm cấu hình embedding model của dịch vụ A.
-2. Tìm lịch sử phiên bản và lần thay đổi model.
-3. Tìm dimension của model cũ và mới.
-4. Kiểm tra schema collection và migration liên quan.
-5. Kết hợp các bằng chứng thành câu trả lời có trình tự.
+1. Find the embedding model configuration of Service A.
+2. Find the version history and when the model was changed.
+3. Find the dimensions of the old and new models.
+4. Check the collection schema and related migrations.
+5. Combine the evidence into a well-ordered answer.
 
-Mỗi sub-query có thể định tuyến tới nguồn dữ liệu phù hợp: vector store cho tài liệu diễn giải, SQL cho deployment history, config registry cho cấu hình và database catalog cho schema.
+Each sub-query can be routed to the appropriate data source: vector store for explanatory docs, SQL for deployment history, config registry for configuration, and database catalog for schema.
 
-Không nên ép tất cả thành một vector query rồi kỳ vọng một chunk trả lời được mọi vế. Hãy giữ liên kết giữa sub-query, nguồn dữ liệu, kết quả và bằng chứng để bước tổng hợp không nhầm lẫn.
+Do not force everything into a single vector query and expect one chunk to answer every part. Maintain links among sub-queries, data sources, results, and evidence so the synthesis step does not get confused.
 
-## 9. Reranking: phân biệt “cùng chủ đề” với “có thể trả lời”
+## 9. Reranking: distinguishing "same topic" from "can answer"
 
-Vector similarity hữu ích để tìm candidate, nhưng có thể xếp một đoạn văn nói nhiều về chủ đề lên trước đoạn thực sự chứa câu trả lời.
+Vector similarity is useful for finding candidates, but it can rank a passage that talks broadly about a topic ahead of the passage that actually contains the answer.
 
-Reranker đánh giá lại từng candidate dựa trên query và nội dung. Các phương pháp thường gặp:
+A reranker re-evaluates each candidate based on the query and its content. Common approaches:
 
-- Cross-encoder hoặc neural reranker chấm điểm cặp query-document.
-- LLM/decision model đánh giá đoạn có trả lời câu hỏi hay không.
-- Rule-based reranker ưu tiên nguồn chính thức, trạng thái ACTIVE, phiên bản mới hoặc loại tài liệu phù hợp.
+- Cross-encoder or neural reranker scoring query-document pairs.
+- LLM/decision model evaluating whether a passage can answer the question.
+- Rule-based reranker prioritizing official sources, ACTIVE status, newer versions, or appropriate document types.
 
-Một pipeline thường lấy top 20–50 candidate từ retrieval, sau đó rerank và giữ top 3–8. Các con số này chỉ là điểm bắt đầu; cần đo theo dữ liệu và latency thực tế.
+A typical pipeline fetches the top 20–50 candidates from retrieval, then reranks and keeps the top 3–8. These numbers are only starting points; measure against your actual data and latency.
 
 ### Spring AI DocumentPostProcessor
 
-Spring AI 2.1.0 cung cấp `DocumentPostProcessor` trong Modular RAG. `DecisionDocumentReranker` có thể hỏi decision model xem một passage có thể trả lời query không, sau đó sắp xếp lại và giữ topK.
+Spring AI 2.1.0 provides `DocumentPostProcessor` in Modular RAG. `DecisionDocumentReranker` can ask a decision model whether a passage can answer the query, then reorder and keep topK.
 
 ~~~java
 var reranker = DecisionDocumentReranker.builder(decisionModel)
@@ -309,7 +309,7 @@ var reranker = DecisionDocumentReranker.builder(decisionModel)
     .build();
 ~~~
 
-`DecisionDocumentFilter` có thể sàng lọc candidate trước reranking. Bộ lọc mặc định đánh giá các khía cạnh như prompt injection, mâu thuẫn với giả định trong query, relevance và bằng chứng trả lời.
+`DecisionDocumentFilter` can screen candidates before reranking. The default filter evaluates aspects such as prompt injection, contradiction with assumptions in the query, relevance, and answer evidence.
 
 ~~~java
 var filter = DecisionDocumentFilter.builder(decisionModel)
@@ -317,114 +317,114 @@ var filter = DecisionDocumentFilter.builder(decisionModel)
     .build();
 ~~~
 
-`failClosed(true)` loại các tài liệu không thể được sàng lọc khi model lỗi hoặc hết thời gian. Đây là lựa chọn chính sách có đánh đổi: giảm nguy cơ đưa nội dung chưa được kiểm tra vào prompt nhưng có thể làm context rỗng khi dịch vụ phân loại gặp sự cố. Cần xác định hành vi theo mức độ nhạy cảm của ứng dụng.
+`failClosed(true)` discards documents that cannot be screened when the model errors or times out. This is a policy trade-off: it reduces the risk of passing unverified content into the prompt, but it can leave the context empty when the classification service has an outage. Define this behavior based on your application's sensitivity level.
 
-Bộ lọc/reranker dùng model không thay thế authorization, kiểm tra nguồn hoặc xử lý prompt injection toàn diện. Nội dung truy xuất vẫn là dữ liệu không đáng tin; không thực thi chỉ thị nằm trong document.
+Model-based filters/rerankers do not replace authorization, source verification, or comprehensive prompt-injection handling. Retrieved content remains untrusted data; never execute instructions embedded inside documents.
 
-## 10. Parent-child retrieval và mở rộng ngữ cảnh
+## 10. Parent-child retrieval and context expansion
 
-Một chunk nhỏ thường giúp tìm kiếm chính xác, nhưng có thể thiếu điều kiện hoặc phần giải thích ở các đoạn bên cạnh.
+A small chunk often improves search precision, but it may lack conditions or explanations located in adjacent passages.
 
-Ví dụ:
+For example:
 
-- Chunk A: “Thời gian lưu log là 90 ngày.”
-- Chunk B: “Quy định này chỉ áp dụng cho môi trường production.”
-- Chunk C: “Dữ liệu thuộc nhóm tài chính phải được phê duyệt riêng.”
+- Chunk A: "The log retention period is 90 days."
+- Chunk B: "This rule applies only to the production environment."
+- Chunk C: "Financial-category data requires separate approval."
 
-Nếu chỉ lấy chunk A, câu trả lời có thể áp dụng sai phạm vi.
+If only Chunk A is retrieved, the answer may apply the wrong scope.
 
-Một cách thiết kế là index các chunk nhỏ để retrieval, nhưng giữ metadata `parent_id`, `source_id`, `chunk_index` và version. Khi tìm thấy chunk, ứng dụng có thể:
+One design pattern is to index small chunks for retrieval while storing `parent_id`, `source_id`, `chunk_index`, and version metadata. When a chunk is found, the application can:
 
-1. Lấy chunk lân cận trong cùng parent document.
-2. Truy xuất section hoặc parent document tương ứng.
-3. Kiểm tra version và access policy.
-4. Ghép ngữ cảnh có giới hạn token.
-5. Rerank hoặc lọc lại trước khi gửi vào LLM.
+1. Fetch neighboring chunks within the same parent document.
+2. Retrieve the corresponding section or parent document.
+3. Verify version and access policies.
+4. Assemble context within a token limit.
+5. Rerank or re-filter before sending to the LLM.
 
-Không mở rộng toàn bộ tài liệu một cách mặc định. Một parent document quá dài có thể vượt context window và đưa thêm thông tin không liên quan. Chỉ lấy section cần thiết, giữ citation/provenance và không trộn các version khác nhau.
+Do not expand the entire document by default. An overly long parent document can exceed the context window and introduce irrelevant information. Fetch only the necessary section, preserve citations/provenance, and never mix different versions.
 
-## 11. Temporal retrieval: khi thời gian là một phần của câu trả lời
+## 11. Temporal retrieval: when time is part of the answer
 
-Một vector store có thể trả về tài liệu cũ vì nội dung của nó vẫn rất giống câu hỏi. Với truy vấn “quy trình hiện tại”, “giá mới nhất”, “policy đang hiệu lực”, cần bổ sung logic thời gian.
+A vector store can return an outdated document because its content still closely matches the question. For queries like "current process," "latest pricing," or "active policy," you need temporal logic.
 
-Metadata gợi ý:
+Suggested metadata:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `published_at` | Thời điểm công bố |
-| `valid_from` | Ngày bắt đầu hiệu lực |
-| `valid_to` | Ngày hết hiệu lực |
-| `version` | Phiên bản |
+| `published_at` | Publication timestamp |
+| `valid_from` | Effective start date |
+| `valid_to` | Expiration date |
+| `version` | Version |
 | `status` | ACTIVE, SUPERSEDED, DRAFT |
-| `source_authority` | Mức thẩm quyền của nguồn |
+| `source_authority` | Authority level of the source |
 
-Có thể biểu diễn điều kiện logic như sau:
+Logical conditions can be expressed as:
 
 ~~~text
 status == "ACTIVE" AND valid_from <= currentDate
 AND (valid_to is null OR valid_to >= currentDate)
 ~~~
 
-Đây là biểu thức logic minh họa; cú pháp null, kiểu ngày và toán tử so sánh phụ thuộc adapter/backend. Với yêu cầu “mới nhất”, có thể truy vấn metadata có cấu trúc và sắp xếp theo thời gian ở database hoặc search engine hỗ trợ sort. Không suy ra độ mới chỉ từ similarity score.
+This is an illustrative logical expression; null syntax, date types, and comparison operators depend on the adapter/backend. For "latest" requests, you can query structured metadata and sort by time in a database or a search engine that supports sorting. Never infer freshness solely from similarity score.
 
-Nếu người dùng hỏi lịch sử, đừng loại tài liệu hết hiệu lực; thay vào đó, lọc theo khoảng thời gian mà câu hỏi yêu cầu.
+If a user asks about history, do not exclude expired documents; instead, filter by the time range requested in the question.
 
-## 12. Structured retrieval: khi dữ liệu có cấu trúc mới là nguồn chính
+## 12. Structured retrieval: when structured data is the primary source
 
-Vector search phù hợp với tài liệu diễn giải, hướng dẫn, FAQ và nội dung không có schema cố định. Các câu hỏi về số liệu, trạng thái giao dịch, tổng hợp hoặc quan hệ bảng nên dùng nguồn dữ liệu có cấu trúc.
+Vector search suits explanatory documents, guides, FAQs, and schema-less content. Questions about metrics, transaction statuses, aggregations, or table relationships should use structured data sources.
 
-Ví dụ:
+Examples:
 
-| Câu hỏi | Nguồn phù hợp |
+| Question | Appropriate Source |
 |---|---|
-| “Tổng số request lỗi hôm qua?” | SQL/metrics |
-| “Đơn hàng này đã thanh toán chưa?” | Order database |
-| “Model hiện tại của service X là gì?” | Config registry |
-| “Policy giải thích vì sao phải mã hóa?” | Vector retrieval |
-| “Các service dùng model A và triển khai sau ngày D?” | SQL/registry, có thể bổ sung vector để giải thích |
+| "Total failed requests yesterday?" | SQL/metrics |
+| "Has this order been paid?" | Order database |
+| "What is the current model for service X?" | Config registry |
+| "Policy explaining why encryption is required?" | Vector retrieval |
+| "Services using model A and deployed after date D?" | SQL/registry, optionally supplemented with vector for explanations |
 
-Không dùng embedding để tính tổng, so sánh số hoặc xác định trạng thái giao dịch. Có thể dùng LLM để diễn giải câu hỏi thành truy vấn có cấu trúc, nhưng cần validate schema, whitelist field, giới hạn câu lệnh và quyền truy cập trước khi thực thi.
+Do not use embeddings to compute sums, compare numbers, or check transaction states. You can use an LLM to translate a question into a structured query, but you must validate the schema, whitelist fields, restrict statements, and enforce access permissions before execution.
 
-## 13. Graph retrieval: khi câu trả lời phụ thuộc quan hệ
+## 13. Graph retrieval: when the answer depends on relationships
 
-Knowledge graph biểu diễn thực thể và quan hệ, ví dụ:
+A knowledge graph represents entities and relationships, for example:
 
 - Service A — uses — EmbeddingModel B.
 - Collection C — stores — Document D.
 - Model B — hasDimension — 1536.
 - Release R — changed — Model B.
 
-Vector retrieval tìm đoạn văn nói về các thực thể. Graph traversal hoặc relational join xác định quan hệ chính xác giữa chúng.
+Vector retrieval finds passages discussing entities. Graph traversal or relational joins determine the exact relationships among them.
 
-Có thể kết hợp:
+You can combine them as follows:
 
-1. Vector search để nhận diện thực thể hoặc tài liệu liên quan.
-2. Entity resolution để chuẩn hóa ID.
-3. Graph/SQL traversal để lấy quan hệ.
-4. Truy xuất tài liệu mô tả và nguồn chứng minh.
-5. Tổng hợp kết quả với provenance.
+1. Vector search to identify relevant entities or documents.
+2. Entity resolution to normalize IDs.
+3. Graph/SQL traversal to fetch relationships.
+4. Retrieve descriptive documents and supporting evidence.
+5. Synthesize results with provenance.
 
-Graph retrieval đặc biệt hữu ích cho câu hỏi nhiều bước, nhưng cần dữ liệu entity/relationship được trích xuất, chuẩn hóa và cập nhật. Nếu graph chưa có chất lượng tốt, một truy vấn SQL hoặc nhiều sub-query có thể đơn giản hơn.
+Graph retrieval is especially helpful for multi-step questions, but it requires entity/relationship data that is extracted, normalized, and kept up to date. If the graph is not yet high quality, a SQL query or multiple sub-queries may be simpler.
 
-## 14. Multimodal retrieval: nội dung không chỉ là văn bản
+## 14. Multimodal retrieval: content beyond plain text
 
-Một ứng dụng có thể chứa ảnh sơ đồ, screenshot, âm thanh, video, bảng hoặc file scan. Nếu chỉ index text OCR hoặc caption, truy vấn hình ảnh có thể bỏ sót chi tiết không được mô tả bằng chữ.
+An application may contain diagrams, screenshots, audio, video, tables, or scanned files. If you only index OCR text or captions, image queries can miss details that were not described in text.
 
-Các lựa chọn:
+Options include:
 
-- OCR và lưu text cùng vị trí trang/region.
-- Caption ảnh và index caption bằng text embedding.
-- Dùng multimodal embedding để tìm ảnh theo query text hoặc ảnh.
-- Lưu vector cùng content reference tới object storage.
-- Truy xuất frame/region liên quan rồi đưa nội dung phù hợp vào bước xử lý tiếp theo.
+- Run OCR and store text along with page/region coordinates.
+- Caption images and index captions using text embeddings.
+- Use multimodal embeddings to search images by text or image queries.
+- Store vectors alongside content references pointing to object storage.
+- Retrieve the relevant frame/region and pass the appropriate content into the next processing step.
 
-Spring AI hỗ trợ `Document` với metadata và content reference cho nội dung không phải text hoặc nội dung quá lớn. Vector store có thể lưu vector và tham chiếu; ứng dụng chịu trách nhiệm lấy nội dung gốc theo reference. Hãy kiểm soát quyền truy cập tới object storage giống như với vector record.
+Spring AI supports `Document` with metadata and content references for non-text or oversized content. The vector store can hold vectors and references; the application is responsible for fetching the original content via the reference. Enforce access controls on object storage just as strictly as on vector records.
 
-## 15. Dùng RetrievalAugmentationAdvisor để ghép các bước
+## 15. Using RetrievalAugmentationAdvisor to compose steps
 
-Spring AI 2.1.0 cung cấp Modular RAG thông qua `RetrievalAugmentationAdvisor`. Pipeline có thể ghép query transformation, query expansion, document retrieval, post-processing và query augmentation.
+Spring AI 2.1.0 provides Modular RAG through `RetrievalAugmentationAdvisor`. A pipeline can compose query transformation, query expansion, document retrieval, post-processing, and query augmentation.
 
-Ví dụ sau giả định ứng dụng đã cấu hình `ChatClient.Builder`, `VectorStore` và một `DecisionModel` phù hợp. Các import được lược bỏ để tập trung vào cấu hình builder; dùng dependency `spring-ai-rag` và import các class từ API 2.1.0 tương ứng.
+The following example assumes the application has already configured `ChatClient.Builder`, `VectorStore`, and an appropriate `DecisionModel`. Imports are omitted to focus on the builder configuration; use the `spring-ai-rag` dependency and import the corresponding classes from the 2.1.0 API.
 
 ~~~java
 var retrievalAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -462,7 +462,7 @@ var retrievalAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ~~~
 
-Dùng advisor:
+Using the advisor:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -472,146 +472,146 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Các module chạy theo giai đoạn:
+The modules run in stages:
 
-| Giai đoạn | Thành phần | Mục đích |
+| Stage | Component | Purpose |
 |---|---|---|
-| Pre-retrieval | `RewriteQueryTransformer` | Làm query rõ và phù hợp retrieval |
-| Pre-retrieval | `MultiQueryExpander` | Tạo các góc nhìn truy vấn bổ sung |
-| Retrieval | `VectorStoreDocumentRetriever` | Lấy candidate theo similarity, topK và filter |
-| Post-retrieval | `DecisionDocumentFilter` | Loại nội dung không phù hợp/chứa chỉ thị độc hại theo policy |
-| Post-retrieval | `DecisionDocumentReranker` | Xếp lại theo khả năng trả lời |
-| Generation | `ContextualQueryAugmenter` | Đưa context còn lại vào prompt |
+| Pre-retrieval | `RewriteQueryTransformer` | Make query clearer and better suited for retrieval |
+| Pre-retrieval | `MultiQueryExpander` | Generate additional query perspectives |
+| Retrieval | `VectorStoreDocumentRetriever` | Fetch candidates by similarity, topK, and filter |
+| Post-retrieval | `DecisionDocumentFilter` | Filter out irrelevant content or malicious instructions per policy |
+| Post-retrieval | `DecisionDocumentReranker` | Reorder candidates by ability to answer |
+| Generation | `ContextualQueryAugmenter` | Inject remaining context into the prompt |
 
-Các bước query expansion và decision processing tạo thêm model call, vì vậy chỉ bật khi bài toán cần.
+Query expansion and decision processing steps trigger additional model calls, so enable them only when the problem requires them.
 
-Nếu ứng dụng cần hybrid retrieval, structured query, graph hoặc parent expansion, có thể triển khai một `DocumentRetriever`/`DocumentJoiner` tùy chỉnh hoặc orchestration service riêng rồi ghép vào Modular RAG. Không giả định `VectorStoreDocumentRetriever` tự động thực hiện tất cả các chiến lược này.
+If the application needs hybrid retrieval, structured queries, graph traversal, or parent expansion, you can implement a custom `DocumentRetriever`/`DocumentJoiner` or a dedicated orchestration service and plug it into Modular RAG. Do not assume `VectorStoreDocumentRetriever` handles all of these strategies automatically.
 
-## 16. Fallback và xử lý khi không có bằng chứng
+## 16. Fallbacks and handling missing evidence
 
-Một pipeline nâng cao vẫn có thể không tìm thấy tài liệu phù hợp. Đừng ép LLM trả lời chỉ vì đã có một danh sách candidate.
+Even an advanced pipeline can fail to find matching documents. Do not force the LLM to answer simply because a candidate list exists.
 
-Nên xác định các trạng thái:
+Define explicit states:
 
-- Có tài liệu phù hợp và đủ bằng chứng: trả lời kèm nguồn.
-- Có tài liệu liên quan nhưng thiếu dữ kiện: nêu phần chưa xác định và hỏi thêm.
-- Không có candidate vượt tiêu chí: thông báo chưa tìm thấy bằng chứng.
-- Candidate mâu thuẫn: nêu rõ nguồn, version và điểm khác nhau.
-- Retrieval backend lỗi: trả lỗi hoặc fallback đã được định nghĩa; không chạy query không filter.
-- Nguồn dữ liệu có cấu trúc mới là nguồn chính: định tuyến sang công cụ phù hợp.
+- Matching documents with sufficient evidence: answer with citations.
+- Related documents but missing facts: state what is unknown and ask for clarification.
+- No candidates meet criteria: report that no supporting evidence was found.
+- Conflicting candidates: state the sources, versions, and differences clearly.
+- Retrieval backend failure: return an error or predefined fallback; never run an unfiltered query.
+- Structured data is the authoritative source: route to the appropriate tool.
 
-`ContextualQueryAugmenter` mặc định không cho phép context rỗng và có thể hướng model không trả lời khi không có tài liệu. Bật `allowEmptyContext(true)` chỉ khi có fallback khác được kiểm soát, chẳng hạn câu hỏi kiến thức chung hoặc gọi một nguồn dữ liệu khác. Không bật chỉ để model luôn tạo ra câu trả lời.
+`ContextualQueryAugmenter` disallows empty context by default and can instruct the model not to answer when no documents are found. Enable `allowEmptyContext(true)` only when another controlled fallback exists, such as general knowledge questions or calling a different data source. Do not enable it merely to force the model to always produce an answer.
 
-## 17. Đánh giá trước khi chọn kỹ thuật nâng cao
+## 17. Evaluating before choosing advanced techniques
 
-Một phương pháp mới chỉ hữu ích nếu cải thiện đúng mục tiêu. Hãy xây tập query đại diện, gồm câu hỏi tự nhiên, mã chính xác, số liệu, query nhiều vế, câu hỏi thời gian, câu hỏi đa ngôn ngữ và các trường hợp không có đáp án.
+A new technique is only useful if it improves the exact target metric. Build a representative query set covering natural-language questions, exact codes, numbers, multi-part queries, temporal questions, multilingual queries, and unanswerable cases.
 
-Các chỉ số thường dùng:
+Common metrics:
 
-| Metric | Đo lường |
+| Metric | Measures |
 |---|---|
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy trong topK |
-| Precision@K | Tỷ lệ candidate trong topK thực sự liên quan |
-| Hit Rate@K | Có ít nhất một tài liệu đúng trong topK hay không |
-| MRR | Vị trí của kết quả đúng đầu tiên |
-| nDCG@K | Chất lượng thứ tự xếp hạng với relevance nhiều mức |
-| Answer/evidence coverage | Mức độ context chứa bằng chứng để trả lời |
-| Groundedness | Mức độ câu trả lời được hỗ trợ bởi nguồn |
-| Latency p95/p99 | Độ trễ thực tế của pipeline |
-| Cost per query | Chi phí embedding, search, reranking và model calls |
+| Recall@K | Share of relevant documents found in topK |
+| Precision@K | Share of candidates in topK that are truly relevant |
+| Hit Rate@K | Whether at least one correct document appears in topK |
+| MRR | Position of the first correct result |
+| nDCG@K | Ranking quality with multi-level relevance |
+| Answer/evidence coverage | Degree to which context contains evidence to answer |
+| Groundedness | Degree to which the answer is supported by sources |
+| Latency p95/p99 | Actual end-to-end pipeline latency |
+| Cost per query | Cost of embedding, search, reranking, and model calls |
 
-Ví dụ ma trận so sánh:
+Example comparison matrix:
 
-| Cấu hình | Recall@10 | nDCG@5 | p95 latency | Cost/query |
+| Configuration | Recall@10 | nDCG@5 | p95 latency | Cost/query |
 |---|---:|---:|---:|---:|
-| Dense baseline | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Dense + BM25 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Dense + rewrite | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Dense + reranker | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Hybrid + reranker | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| Dense baseline | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Dense + BM25 | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Dense + rewrite | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Dense + reranker | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
+| Hybrid + reranker | Measure in practice | Measure in practice | Measure in practice | Measure in practice |
 
-Không điền số liệu giả định vào báo cáo. Đo trên corpus, query và backend thật. Chia tập kiểm thử theo nhóm truy vấn để biết phương pháp nào cải thiện nhóm nào.
+Never put fabricated numbers into reports. Measure on a real corpus, queries, and backend. Segment the test set by query category to see which method improves which category.
 
-### Quy trình tuning
+### Tuning workflow
 
-1. Chạy dense baseline với cùng corpus và query set.
-2. Ghi nhận các lỗi retrieval và phân nhóm nguyên nhân.
-3. Thêm đúng một kỹ thuật xử lý nguyên nhân nổi bật.
-4. Đo recall, precision, ranking, latency và cost.
-5. Kiểm tra trường hợp cải thiện và trường hợp suy giảm.
-6. Giữ cấu hình nếu cải thiện mục tiêu mà không vượt ngân sách.
-7. Theo dõi chất lượng sau khi corpus, model hoặc chunking thay đổi.
+1. Run a dense baseline with the same corpus and query set.
+2. Log retrieval errors and group them by root cause.
+3. Add exactly one technique targeting the most prominent root cause.
+4. Measure recall, precision, ranking, latency, and cost.
+5. Inspect both improved cases and regressed cases.
+6. Keep the configuration if it improves the target without exceeding budget.
+7. Monitor quality after corpus, model, or chunking changes.
 
-## 18. Lỗi thường gặp khi mở rộng retrieval
+## 18. Common pitfalls when scaling retrieval
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Tăng topK quá lớn | Nhiều nhiễu và tốn context | Retrieve đủ rộng rồi rerank và giới hạn context |
-| Hạ similarity threshold tùy tiện | Thêm candidate không liên quan | Đánh giá threshold trên query set |
-| Dùng multi-query cho mọi request | Tăng latency, token và tải search | Chỉ bật cho query mơ hồ/nhiều góc nhìn |
-| Cộng trực tiếp dense score và BM25 score | Ranking lệch do thang đo khác nhau | Dùng RRF hoặc chuẩn hóa có đánh giá |
-| Rerank quá nhiều candidate | Tốn model call và tăng latency | Lọc sơ bộ, giảm candidate trước rerank |
-| Rewrite làm mất mã hoặc phủ định | Tìm sai đối tượng | Bảo toàn entity, ID, số và điều kiện logic |
-| Dùng vector search cho phép tính | Kết quả không xác định hoặc sai | Định tuyến SQL/structured tools |
-| Lấy parent document quá lớn | Context dư thừa, vượt token budget | Lấy section và neighbor có giới hạn |
-| Chỉ dùng metadata score để quyết định mới nhất | Bỏ qua thời gian hiệu lực | Dùng temporal filter và sort có cấu trúc |
-| Dùng reranker thay authorization | Candidate trái quyền vẫn có thể vào model | Bắt buộc server-side access filter trước retrieval |
-| Cho phép context rỗng nhưng không có fallback | LLM tự suy diễn | Quy định no-answer hoặc nguồn thay thế |
-| Không đánh giá lại sau đổi embedding model | Chất lượng retrieval suy giảm âm thầm | Chạy lại benchmark và version retrieval profile |
+| Setting topK too large | More noise and wasted context | Retrieve broadly enough, then rerank and cap context |
+| Lowering similarity threshold arbitrarily | Adds irrelevant candidates | Calibrate threshold on a query set |
+| Running multi-query on every request | Increases latency, tokens, and search load | Enable only for ambiguous/multi-perspective queries |
+| Adding dense score and BM25 score directly | Skewed ranking due to incompatible scales | Use RRF or calibrated normalization |
+| Reranking too many candidates | Expensive model calls and higher latency | Pre-filter to reduce candidates before reranking |
+| Rewriting drops codes or negations | Searches for the wrong target | Preserve entities, IDs, numbers, and logical conditions |
+| Using vector search for calculations | Nondeterministic or wrong results | Route to SQL/structured tools |
+| Fetching overly large parent documents | Bloated context exceeding token budget | Fetch bounded sections and neighbors |
+| Using metadata score alone to determine newest | Ignores effective dates | Use temporal filters and structured sorting |
+| Using reranker instead of authorization | Unauthorized candidates can still reach the model | Enforce server-side access filters before retrieval |
+| Allowing empty context without fallback | LLM hallucinates answers | Define no-answer behavior or alternative sources |
+| Not re-evaluating after switching embedding models | Retrieval quality silently degrades | Re-run benchmarks and version retrieval profiles |
 
-## 19. Quy trình lựa chọn cho một câu hỏi thực tế
+## 19. Selection workflow for a real-world question
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-“Trong phiên bản Spring AI 2.1.0, khi dùng Milvus, cách nào kết hợp tìm kiếm theo ý nghĩa với mã lỗi cụ thể và chỉ lấy tài liệu đang hiệu lực?”
+"In Spring AI 2.1.0, when using Milvus, how do I combine semantic search with specific error codes and retrieve only currently active documents?"
 
-Có thể phân tích:
+We can break this down:
 
-1. `Spring AI 2.1.0` là phiên bản chính xác: lexical/exact match giúp tìm đúng tài liệu release.
-2. `Milvus` và mã lỗi cần lexical/BM25 để không bỏ sót token.
-3. “Theo ý nghĩa” cần dense retrieval để tìm giải thích và hướng dẫn liên quan.
-4. “Đang hiệu lực” cần metadata filter `status`, `valid_from`, `valid_to`.
-5. Hai danh sách candidate cần được hợp nhất bằng RRF hoặc ranker đã hiệu chỉnh.
-6. Reranker chọn passage có bằng chứng trả lời, sau đó kiểm tra source/version.
-7. Chỉ đưa tài liệu đúng tenant và còn hiệu lực vào context.
+1. `Spring AI 2.1.0` is an exact version: lexical/exact match helps locate the right release documentation.
+2. `Milvus` and error codes need lexical/BM25 so tokens are not missed.
+3. "Semantic" requires dense retrieval to find related explanations and guides.
+4. "Currently active" requires metadata filters `status`, `valid_from`, `valid_to`.
+5. Both candidate lists must be merged using RRF or a calibrated ranker.
+6. A reranker selects passages with answering evidence, followed by source/version checks.
+7. Only documents belonging to the right tenant and still in effect enter the context.
 
-Đây là hybrid retrieval có điều kiện metadata, ranking và temporal validation. Một vector query đơn lẻ không thể đảm bảo tất cả yêu cầu này.
+This is hybrid retrieval with metadata filtering, ranking, and temporal validation. A single vector query cannot guarantee all of these requirements.
 
-## 20. Checklist chọn chiến lược retrieval
+## 20. Retrieval strategy selection checklist
 
-- [ ] Xác định query cần ngữ nghĩa, exact match, số liệu hay quan hệ.
-- [ ] Kiểm tra liệu dense search có bỏ sót mã, tên, ID hoặc version.
-- [ ] Kiểm tra metadata đã đủ cho tenant, trạng thái, ngày hiệu lực và source chưa.
-- [ ] Dùng SQL/structured retrieval cho phép tính, join và điều kiện chính xác.
-- [ ] Dùng BM25/lexical khi cần token chính xác.
-- [ ] Dùng hybrid search khi query vừa cần ngữ nghĩa vừa cần exact terms.
-- [ ] Dùng query rewrite/translation khi query mơ hồ hoặc khác ngôn ngữ corpus.
-- [ ] Dùng multi-query/decomposition cho câu hỏi nhiều góc nhìn hoặc nhiều vế.
-- [ ] Dùng reranker khi candidate đúng chủ đề nhưng chưa chắc trả lời được.
-- [ ] Dùng parent/neighbor expansion khi chunk thiếu ngữ cảnh.
-- [ ] Dùng temporal filter khi độ mới/hiệu lực là yêu cầu.
-- [ ] Dùng graph/SQL khi câu hỏi phụ thuộc quan hệ nhiều thực thể.
-- [ ] Giữ authorization filter ở phía server trong mọi retrieval path.
-- [ ] Có fallback/no-answer khi không đủ bằng chứng.
-- [ ] Đo recall, ranking, latency và cost trước khi rollout.
+- [ ] Identify whether the query requires semantics, exact match, numbers, or relationships.
+- [ ] Check whether dense search misses codes, names, IDs, or versions.
+- [ ] Check whether metadata covers tenant, status, effective dates, and source.
+- [ ] Use SQL/structured retrieval for calculations, joins, and exact conditions.
+- [ ] Use BM25/lexical search when exact tokens matter.
+- [ ] Use hybrid search when a query needs both semantics and exact terms.
+- [ ] Use query rewrite/translation when the query is vague or in a different language from the corpus.
+- [ ] Use multi-query/decomposition for multi-perspective or multi-part questions.
+- [ ] Use a reranker when candidates are on-topic but not guaranteed to answer the question.
+- [ ] Use parent/neighbor expansion when chunks lack surrounding context.
+- [ ] Use temporal filters when freshness/validity is required.
+- [ ] Use graph/SQL when the question depends on multi-entity relationships.
+- [ ] Keep server-side authorization filters in every retrieval path.
+- [ ] Provide a fallback/no-answer behavior when evidence is insufficient.
+- [ ] Measure recall, ranking, latency, and cost before rollout.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-- Vector search tìm nội dung gần về ngữ nghĩa, không bảo đảm khớp chính xác hoặc chứa câu trả lời.
-- Mã định danh, SKU, error code, số liệu và điều kiện logic cần exact/lexical/structured retrieval.
-- Hybrid dense+sparse giúp cân bằng semantic matching và keyword matching.
-- RRF hợp nhất ranking mà không cần cộng trực tiếp score khác thang đo.
-- Query rewrite, translation, multi-query và decomposition xử lý các dạng query khó khác nhau.
-- Reranking đánh giá candidate theo khả năng trả lời; filter giúp loại nhiễu trước khi tạo context.
-- Parent/neighbor expansion phục hồi ngữ cảnh bị mất do chunking.
-- Temporal và structured retrieval xử lý trạng thái, ngày hiệu lực và số liệu chính xác.
-- Graph retrieval phù hợp với câu hỏi nhiều bước về quan hệ.
-- Mọi nhánh retrieval phải giữ authorization filter và provenance.
-- Chỉ chọn kỹ thuật nâng cao khi benchmark cho thấy nó cải thiện chất lượng trong ngân sách latency/cost.
+- Vector search finds semantically close content; it does not guarantee exact matches or answer-bearing passages.
+- Identifiers, SKUs, error codes, numbers, and logical conditions require exact/lexical/structured retrieval.
+- Hybrid dense+sparse balances semantic matching and keyword matching.
+- RRF merges rankings without directly adding scores from different scales.
+- Query rewrite, translation, multi-query, and decomposition address different hard query patterns.
+- Reranking evaluates candidates by answerability; filtering removes noise before context assembly.
+- Parent/neighbor expansion recovers context lost during chunking.
+- Temporal and structured retrieval handle status, effective dates, and exact figures.
+- Graph retrieval fits multi-step relationship questions.
+- Every retrieval branch must preserve authorization filters and provenance.
+- Choose advanced techniques only when benchmarks prove they improve quality within latency and cost budgets.
 
-Tìm kiếm vector là nền tảng tốt cho semantic retrieval. Khi câu hỏi cần độ chính xác về từ khóa, dữ liệu có cấu trúc, quan hệ, thời gian hoặc khả năng trả lời, hãy bổ sung đúng phương pháp và đánh giá toàn pipeline thay vì chỉ tăng topK hoặc thay đổi similarity threshold.
+Vector search is a strong foundation for semantic retrieval. When questions demand keyword precision, structured data, relationships, time validity, or answerability, add the right complementary methods and evaluate the full pipeline instead of merely increasing topK or tweaking the similarity threshold.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI 2.1.0 – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)

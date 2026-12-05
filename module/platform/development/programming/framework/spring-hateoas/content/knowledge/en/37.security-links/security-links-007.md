@@ -1,24 +1,24 @@
-# Không dùng link thay authorization
+# Do Not Use Links in Place of Authorization
 
-## Mục tiêu
+## Objectives
 
-Spring HATEOAS có thể chỉ công bố những links hoặc affordances mà người dùng hiện tại có thể sử dụng. Ví dụ, API chỉ thêm relation cancel khi người gọi có quyền hủy đơn hàng và đơn hàng đang ở trạng thái cho phép hủy. Cách biểu diễn này giúp client hiểu các khả năng hiện có, nhưng nó không bảo vệ endpoint đích.
+Spring HATEOAS can advertise only the links or affordances that the current user can use. For example, an API adds the cancel relation only when the caller has permission to cancel orders and the order is in a cancellable state. This representation helps clients understand available capabilities, yet it does not protect the target endpoint.
 
-Client có thể lưu một href từ response cũ, tự tạo URI, gọi endpoint trực tiếp hoặc gửi lại request sau khi quyền và trạng thái đã thay đổi. Vì vậy, server phải xác thực và phân quyền ở mỗi request, kể cả khi link tương ứng không xuất hiện trong representation.
+Clients can save an href from an old response, construct URIs themselves, call endpoints directly, or resend requests after permissions and states have changed. Therefore, the server must authenticate and authorize every request, even when the corresponding link does not appear in the representation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hypermedia discovery với authorization.
-- Ẩn hoặc công bố action links theo quyền và trạng thái nghiệp vụ.
-- Bảo vệ endpoint bằng Spring Security request authorization.
-- Dùng method security và kiểm tra quyền trên từng object.
-- Ngăn truy cập chéo tenant và lỗi IDOR.
-- Xử lý link cũ, thay đổi trạng thái và race condition.
-- Kiểm thử cả link visibility lẫn request gọi trực tiếp endpoint.
+- Distinguish hypermedia discovery from authorization.
+- Hide or advertise action links based on permissions and business state.
+- Protect endpoints with Spring Security request authorization.
+- Use method security and per-object permission checks.
+- Prevent cross-tenant access and IDOR vulnerabilities.
+- Handle stale links, state changes, and race conditions.
+- Test both link visibility and direct endpoint requests.
 
-## Link mô tả khả năng, không cấp quyền
+## Links describe capabilities, not permissions
 
-Giả sử representation của một đơn hàng có thể chứa:
+Suppose an order representation can contain:
 
 ~~~json
 {
@@ -35,34 +35,34 @@ Giả sử representation của một đơn hàng có thể chứa:
 }
 ~~~
 
-Relation cancel cho biết API đang công bố một khả năng liên quan đến đơn hàng. Nếu người dùng không có quyền hủy hoặc đơn hàng đã được giao, server có thể bỏ relation đó khỏi representation.
+The cancel relation indicates that the API is advertising a capability related to the order. If the user lacks cancellation permission or the order has already shipped, the server can omit that relation from the representation.
 
-Việc không có link chỉ giúp client khám phá API chính xác hơn. Nó không ngăn người dùng:
+The absence of a link only helps clients discover the API more accurately. It does not prevent a user from:
 
-- Gọi trực tiếp URI đã biết hoặc đoán được.
-- Dùng lại href đã lưu từ một response trước đó.
-- Gửi request từ script hoặc HTTP client khác.
-- Thay đổi ID trong URI để thử truy cập tài nguyên của người khác.
-- Gửi lại thao tác sau khi trạng thái nghiệp vụ đã thay đổi.
+- Calling a known or guessed URI directly.
+- Reusing an href saved from an earlier response.
+- Sending requests from a script or another HTTP client.
+- Changing an ID in the URI to try accessing someone else's resource.
+- Resubmitting an operation after business state has changed.
 
-Server phải coi mọi request là đầu vào cần kiểm tra. Quyền truy cập được quyết định tại thời điểm request đến, dựa trên principal, authority, tài nguyên cụ thể, tenant và trạng thái hiện tại.
+The server must treat every request as untrusted input requiring verification. Access rights are decided at the time the request arrives, based on the principal, authorities, specific resource, tenant, and current state.
 
-## Hai trách nhiệm riêng biệt
+## Two separate responsibilities
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Hypermedia links/affordances | Client hiện có thể khám phá khả năng nào? | Có công bố relation cancel hay không? |
-| Authentication | Request đến từ ai? | Token hoặc session xác định principal nào? |
-| Authorization | Principal này có được thực hiện request trên tài nguyên này không? | Có quyền orders:cancel và có quyền với order-42 không? |
-| Domain rule | Thao tác có hợp lệ ở trạng thái hiện tại không? | Đơn hàng PENDING mới có thể bị hủy. |
+| Hypermedia links/affordances | Which capabilities can the client currently discover? | Should the cancel relation be advertised? |
+| Authentication | Who did the request come from? | Which principal does the token or session identify? |
+| Authorization | Is this principal allowed to perform this request on this resource? | Does the caller have orders:cancel and access to order-42? |
+| Domain rule | Is the operation valid in the current state? | Only PENDING orders can be canceled. |
 
-Các lớp này bổ sung cho nhau. Hypermedia giúp client không phải tự suy đoán thao tác. Spring Security bảo vệ đường vào HTTP và method. Domain model bảo vệ các quy tắc chuyển trạng thái.
+These layers complement one another. Hypermedia keeps clients from having to guess operations. Spring Security guards HTTP entry points and methods. The domain model guards state transition rules.
 
-Một relation cancel cũng không tự mô tả đầy đủ HTTP method hoặc request body. Nếu API cần công bố chi tiết thao tác, có thể dùng affordances hoặc HAL-FORMS để mô tả phương thức và input. Dù representation mô tả action chi tiết đến đâu, endpoint vẫn phải thực hiện authorization.
+A cancel relation alone also does not fully describe the HTTP method or request body. If the API needs to advertise operation details, affordances or HAL-FORMS can describe the method and inputs. Regardless of how thoroughly a representation describes an action, the endpoint must still perform authorization.
 
-## Công bố action link theo quyền và trạng thái
+## Advertising action links by permission and state
 
-Assembler có thể tạo self link cho mọi người dùng được phép đọc đơn hàng, sau đó chỉ thêm cancel link nếu policy cho biết thao tác hiện khả dụng:
+The assembler can generate a self link for any user permitted to read the order, then add the cancel link only when policy indicates the operation is currently available:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -105,7 +105,7 @@ class OrderModelAssembler {
 }
 ~~~
 
-Policy tập trung quyết định link có nên xuất hiện hay không:
+A centralized policy decides whether the link should appear:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -147,9 +147,9 @@ class OrderLinkPolicy {
 }
 ~~~
 
-Ví dụ giả định TenantResolver lấy tenant ID từ principal đã xác thực hoặc một nguồn đáng tin cậy phía server. OrderLinkPolicy đọc Authentication từ SecurityContextHolder trong request MVC hiện tại. Không lấy tenant ID do client tự gửi làm căn cứ cấp quyền.
+The example assumes TenantResolver retrieves the tenant ID from the authenticated principal or a trusted server-side source. OrderLinkPolicy reads Authentication from SecurityContextHolder within the current MVC request. Never use a client-supplied tenant ID as the basis for granting access.
 
-Controller nhận Authentication từ Spring Security và truyền vào assembler:
+The controller receives Authentication from Spring Security and passes it into the assembler:
 
 ~~~java
 @GetMapping("/{id}")
@@ -162,7 +162,7 @@ EntityModel<OrderResponse> findById(@PathVariable UUID id) {
 }
 ~~~
 
-Controller cũng ánh xạ action link tới endpoint thật:
+The controller also maps the action link to the real endpoint:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -175,15 +175,15 @@ ResponseEntity<Void> cancel(@PathVariable UUID id) {
 }
 ~~~
 
-Ví dụ giả định controller được inject TenantResolver và OrderCommandService. Hai method này minh họa cách tạo link và endpoint tương ứng; chúng thuộc cùng controller quản lý order.
+The example assumes the controller injects TenantResolver and OrderCommandService. These two methods illustrate building the link and its corresponding endpoint; both belong to the same controller managing orders.
 
-Nếu không đủ điều kiện hủy, response vẫn có self link và dữ liệu người dùng được phép đọc, nhưng không có relation cancel. Client có thể ẩn nút hủy dựa trên links. Endpoint cancel vẫn phải kiểm tra lại quyền khi được gọi.
+If cancellation criteria are not met, the response still includes the self link and readable data, without the cancel relation. Clients can hide the cancel button based on links. The cancel endpoint must still re-check permissions when invoked.
 
-Trong ứng dụng lớn, nên dùng chung policy hoặc authorization service cho logic hiển thị link và logic bảo vệ thao tác để tránh hai nơi diễn giải quyền khác nhau. Tuy nhiên, việc dùng chung policy không có nghĩa request authorization có thể bị bỏ qua.
+In larger applications, share a common policy or authorization service between link-visibility logic and action-protection logic so two places never interpret permissions differently. However, sharing a policy does not mean request authorization can be skipped.
 
-## Bảo vệ endpoint ở tầng HTTP
+## Protecting endpoints at the HTTP layer
 
-Spring Security có thể giới hạn request dựa trên HTTP method và path:
+Spring Security can restrict requests by HTTP method and path:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -214,15 +214,15 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Khi request POST tới đường dẫn cancel, Spring Security kiểm tra authority orders:cancel trước khi request tới controller. Người dùng chỉ có orders:read sẽ không thể hủy đơn hàng bằng cách gọi URI trực tiếp.
+When a POST arrives at the cancel path, Spring Security verifies the orders:cancel authority before the request reaches the controller. A user holding only orders:read will be unable to cancel an order by calling the URI directly.
 
-Thứ tự các matcher rất quan trọng: Spring Security áp dụng matcher phù hợp đầu tiên. Hãy đặt các quy tắc cụ thể trước quy tắc tổng quát. Trong ứng dụng OAuth2 Resource Server, cấu hình thêm resource server JWT hoặc cơ chế authentication thực tế của hệ thống; đoạn trên chỉ minh họa phần authorization.
+Matcher order matters: Spring Security applies the first matching rule. Place specific rules before general rules. In an OAuth2 Resource Server application, also configure resource server JWT or your system's actual authentication mechanism; the snippet above illustrates only authorization.
 
-Nếu dùng session/cookie authentication, CSRF protection thường cần được giữ cho các request thay đổi trạng thái. Với API stateless dùng bearer token trong Authorization header, chính sách CSRF có thể khác; hãy cấu hình dựa trên cách credential được gửi, không tắt CSRF chỉ vì endpoint trả JSON.
+When using session/cookie authentication, CSRF protection generally needs to remain active for state-changing requests. For stateless APIs using bearer tokens in the Authorization header, CSRF policies can differ; configure CSRF based on how credentials are transmitted, not merely because endpoints return JSON.
 
-## Bảo vệ ở tầng method
+## Protecting at the method layer
 
-Request matcher bảo vệ đường vào HTTP. Method security bổ sung ranh giới tại service, nơi thao tác nghiệp vụ thực sự được thực hiện:
+Request matchers protect the HTTP entry point. Method security adds a boundary at the service where business operations actually execute:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -234,7 +234,7 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Ví dụ service yêu cầu authority hủy đơn:
+Example service requiring order cancellation authority:
 
 ~~~java
 import java.util.UUID;
@@ -258,17 +258,17 @@ class OrderCommandService {
 }
 ~~~
 
-Ví dụ rút gọn giả định repository và orderAuthorization được inject qua constructor. Policy tenant phải dùng tenant của principal đã xác thực. Domain method cancel() kiểm tra trạng thái hiện tại và từ chối chuyển trạng thái không hợp lệ.
+This condensed example assumes repository and orderAuthorization are constructor-injected. The tenant policy must use the authenticated principal's tenant. The domain method cancel() checks the current state and rejects invalid state transitions.
 
-@PreAuthorize kiểm tra authority trước khi chạy method. Kiểm tra tenant/object trong service đảm bảo người dùng có authority chung vẫn không thể thao tác lên đơn hàng của tenant khác. Domain model kiểm tra trạng thái chuyển đổi ngay trong thao tác nghiệp vụ.
+@PreAuthorize checks the authority before running the method. Tenant/object verification inside the service guarantees that a user with a broad authority still cannot act on another tenant's orders. The domain model verifies state transitions directly inside the business operation.
 
-Có thể đặt kiểm tra object-level trong biểu thức @PreAuthorize, ví dụ gọi một bean policy với authentication và orderId. Dù chọn cách nào, thao tác nhạy cảm vẫn nên kiểm tra các invariant có thể thay đổi trong transaction thực hiện lệnh. Đừng dựa vào kết quả policy đã tính trước đó khi trạng thái hoặc quyền sở hữu có thể thay đổi đồng thời.
+You can place object-level checks inside the @PreAuthorize expression, such as calling a policy bean with authentication and orderId. Either way, sensitive operations should still verify mutable invariants inside the transaction executing the command. Do not rely on a previously computed policy result when state or ownership can change concurrently.
 
-## Ngăn IDOR và truy cập chéo tenant
+## Preventing IDOR and cross-tenant access
 
-IDOR (Insecure Direct Object Reference) xảy ra khi server xác thực người dùng nhưng không kiểm tra họ có quyền với object được tham chiếu hay không. Ví dụ người dùng có quyền orders:read thay ID trong /api/orders/{id} để đọc đơn hàng của tenant khác.
+IDOR (Insecure Direct Object Reference) occurs when the server authenticates a user without verifying whether they have permission on the referenced object. For example, a user with orders:read swaps the ID in /api/orders/{id} to read another tenant's order.
 
-Không đủ nếu chỉ kiểm tra:
+Checking only this is insufficient:
 
 ~~~java
 @PreAuthorize("hasAuthority('orders:read')")
@@ -277,9 +277,9 @@ Order findById(UUID id) {
 }
 ~~~
 
-Authority orders:read chỉ nói rằng principal có quyền đọc một số đơn hàng. Nó chưa chứng minh principal được đọc mọi đơn hàng.
+The orders:read authority only states that the principal may read some orders. It does not prove the principal may read every order.
 
-Hãy ràng buộc truy vấn với phạm vi dữ liệu của principal:
+Scope the query to the principal's data boundary:
 
 ~~~java
 Order findReadableOrder(UUID orderId, UUID currentTenantId) {
@@ -288,43 +288,43 @@ Order findReadableOrder(UUID orderId, UUID currentTenantId) {
 }
 ~~~
 
-currentTenantId phải được lấy từ security context hoặc thành phần tin cậy phía server. Không nhận tenant ID từ query parameter hay request body rồi dùng nó làm phạm vi truy cập mà không xác minh.
+currentTenantId must be obtained from the security context or a trusted server-side component. Never accept a tenant ID from a query parameter or request body and use it as an access scope without verification.
 
-Có thể dùng authorization policy kiểm tra owner, tenant, vai trò và trạng thái. Với dữ liệu nhạy cảm, truy vấn có scope ngay từ repository thường dễ kiểm soát hơn việc tải mọi object rồi mới lọc ở controller.
+You can use an authorization policy checking owner, tenant, role, and state. For sensitive data, scoping queries directly at the repository is usually easier to audit than loading every object and filtering in the controller.
 
-## Link cũ và race condition
+## Stale links and race conditions
 
-Giả sử một response lúc 10:00 có relation cancel vì đơn hàng đang PENDING. Trước khi client gọi link, một tiến trình khác đã xác nhận đơn hàng. Link trong response cũ vẫn tồn tại trong bộ nhớ client, nhưng thao tác hủy hiện không còn hợp lệ.
+Suppose a response at 10:00 included the cancel relation because the order was PENDING. Before the client calls the link, another process confirms the order. The link in the old response still exists in the client's memory, yet cancellation is no longer valid.
 
-Server phải đánh giá lại ở thời điểm nhận request:
+The server must re-evaluate everything at request arrival time:
 
-1. Xác thực principal.
-2. Kiểm tra authority cần thiết.
-3. Tải object trong phạm vi tenant/owner được phép.
-4. Kiểm tra trạng thái hiện tại và điều kiện chuyển trạng thái.
-5. Thực hiện thay đổi trong transaction.
+1. Authenticate the principal.
+2. Check the required authority.
+3. Load the object within the permitted tenant/owner scope.
+4. Check the current state and transition conditions.
+5. Perform the update inside a transaction.
 
-Nếu cần bảo vệ trước cập nhật đồng thời, dùng optimistic locking với @Version hoặc một câu lệnh cập nhật có điều kiện theo trạng thái hiện tại. Việc chỉ kiểm tra trạng thái khi tạo link không bảo vệ được thao tác khỏi race condition.
+If protection against concurrent updates is needed, use optimistic locking with @Version or a conditional update predicated on the current state. Checking state only during link generation does not protect the operation against race conditions.
 
-Links có thể thay đổi theo quyền và trạng thái, vì vậy response cá nhân hóa cần chính sách cache phù hợp. Tránh đưa representation có links riêng của người dùng vào shared cache công khai. Tùy cơ chế xác thực, dùng Cache-Control: private hoặc no-store và Vary phù hợp; với dữ liệu nhạy cảm, no-store thường là lựa chọn rõ ràng.
+Links can vary by permission and state, so personalized responses require an appropriate caching policy. Avoid storing responses containing user-specific links in a public shared cache. Depending on the authentication mechanism, use Cache-Control: private or no-store and appropriate Vary headers; for sensitive data, no-store is usually the clearest option.
 
-## Phản hồi khi request không được phép
+## Responding to unauthorized requests
 
-Với API cấu hình authentication entry point trả status HTTP, Spring Security thường phân biệt:
+In APIs with an authentication entry point returning HTTP statuses, Spring Security typically distinguishes:
 
-| Tình huống | HTTP status thường dùng | Ý nghĩa |
+| Scenario | Common HTTP status | Meaning |
 |---|---:|---|
-| Chưa xác thực | 401 Unauthorized | Client cần xác thực hợp lệ. |
-| Đã xác thực nhưng thiếu authority | 403 Forbidden | Principal không được phép thực hiện thao tác. |
-| Tài nguyên không tồn tại | 404 Not Found | Không tìm thấy tài nguyên. |
+| Unauthenticated | 401 Unauthorized | Client needs valid authentication. |
+| Authenticated but missing authority | 403 Forbidden | Principal is not permitted to perform the operation. |
+| Resource does not exist | 404 Not Found | Resource could not be found. |
 
-Một số API cố ý trả 404 thay cho 403 khi cần che giấu sự tồn tại của object mà người gọi không được phép biết. Đây là chính sách chống rò rỉ thông tin ở cấp tài nguyên; phải áp dụng nhất quán và không nên dùng 404 một cách ngẫu nhiên.
+Some APIs intentionally return 404 instead of 403 when concealing the existence of objects the caller is not allowed to know about. This is an information-disclosure prevention policy at the resource level; apply it consistently and never use 404 arbitrarily.
 
-Không trả 200 chỉ vì controller đã bỏ action link. Nếu client gọi trực tiếp endpoint không được phép, server phải trả status lỗi thích hợp và không thực hiện thao tác.
+Never return 200 merely because the controller omitted the action link. If a client directly calls a disallowed endpoint, the server must return the appropriate error status and must not execute the operation.
 
-## Kiểm thử link visibility và authorization riêng biệt
+## Testing link visibility and authorization separately
 
-Kiểm thử representation có thể xác minh người đọc chỉ thấy links được phép:
+Representation tests can verify that a reader sees only permitted links:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -347,7 +347,7 @@ void readerDoesNotSeeCancelLink() throws Exception {
 }
 ~~~
 
-Test trên chỉ xác minh khả năng khám phá. Cần có test riêng chứng minh người đọc không thể gọi endpoint bằng cách tự tạo URI:
+The test above verifies only discoverability. A separate test is needed to prove that a reader cannot invoke the endpoint by constructing the URI themselves:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -366,47 +366,47 @@ void readerCannotCancelByCallingUriDirectly() throws Exception {
 }
 ~~~
 
-Ví dụ dùng CSRF token vì cấu hình mặc định của Spring Security bật CSRF cho request thay đổi trạng thái. Nếu API dùng bearer token stateless và cấu hình CSRF khác, test cần gửi credential theo đúng cơ chế của ứng dụng.
+The example uses a CSRF token because Spring Security's default configuration enables CSRF for state-changing requests. If your API uses stateless bearer tokens and a different CSRF configuration, tests should supply credentials matching the application's actual mechanism.
 
-Ngoài ra, cần kiểm thử:
+Additionally, test:
 
-- Người dùng có orders:cancel nhưng thuộc tenant khác không thể hủy object.
-- Người dùng cùng tenant nhưng đơn hàng đã ở trạng thái không thể hủy bị từ chối.
-- User không có authentication bị từ chối theo chính sách 401.
-- User có authority đúng và sở hữu tài nguyên có thể thực hiện thao tác.
-- Request được gửi lại bằng link cũ vẫn bị kiểm tra theo quyền và trạng thái hiện tại.
-- Service không thực hiện thay đổi dữ liệu khi authorization thất bại.
-- Links cá nhân hóa không bị cache và trả cho principal khác.
+- A user with orders:cancel belonging to a different tenant cannot cancel the object.
+- A user in the same tenant is rejected when the order is already in a non-cancellable state.
+- An unauthenticated user is rejected per the 401 policy.
+- A user with the right authority who owns the resource can perform the operation.
+- A request replayed using an old link is still checked against current permissions and state.
+- The service performs no data mutations when authorization fails.
+- Personalized links are not cached and served to another principal.
 
-Với OAuth2 Resource Server, dùng test post processor jwt() để tạo JWT giả lập với authorities tương ứng. Với session-based authentication, @WithMockUser hoặc user() phù hợp hơn. Dùng cơ chế test phản ánh đúng cách ứng dụng xác thực trong production.
+With OAuth2 Resource Server, use the jwt() test post-processor to construct mock JWTs with corresponding authorities. With session-based authentication, @WithMockUser or user() is more appropriate. Use test mechanisms reflecting how the application authenticates in production.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-- **Coi link ẩn là bảo mật:** người dùng vẫn có thể tự gửi request tới URI đích; bảo vệ endpoint bằng Spring Security.
-- **Chỉ kiểm tra role ở controller:** service có thể được gọi từ luồng khác; bảo vệ method nghiệp vụ và object cụ thể.
-- **Chỉ kiểm tra authority chung:** quyền orders:read không đồng nghĩa quyền đọc mọi đơn hàng; phải kiểm tra tenant hoặc owner.
-- **Tin tenant ID từ client:** lấy phạm vi dữ liệu từ principal đã xác thực hoặc nguồn tin cậy phía server.
-- **Chỉ kiểm tra trạng thái khi tạo link:** trạng thái có thể đổi trước khi request tới; kiểm tra lại trong transaction.
-- **Dùng link cũ như bằng chứng được phép:** href không phải capability token trừ khi hệ thống thiết kế một cơ chế token riêng; link HATEOAS thông thường không cấp quyền.
-- **Chỉ test link không xuất hiện:** test thêm request gọi trực tiếp endpoint và xác nhận 401/403 phù hợp.
-- **Dùng 404 không nhất quán:** chỉ che giấu sự tồn tại tài nguyên khi đó là chính sách bảo mật có chủ đích.
-- **Cache representation cá nhân hóa công khai:** thiết lập Cache-Control và Vary theo cơ chế authentication; dùng no-store cho dữ liệu nhạy cảm.
-- **Tắt CSRF chỉ vì API trả JSON:** lựa chọn CSRF theo cách credential được gửi và trạng thái của ứng dụng.
+- **Treating hidden links as security:** users can still send requests directly to the target URI; protect endpoints with Spring Security.
+- **Checking roles only in controllers:** services may be called from other paths; protect business methods and specific objects.
+- **Checking only broad authorities:** orders:read does not mean permission to read every order; check tenant or owner.
+- **Trusting client-supplied tenant IDs:** obtain data scope from the authenticated principal or a trusted server source.
+- **Checking state only when creating links:** state can change before the request arrives; re-check inside the transaction.
+- **Treating old links as proof of authorization:** an href is not a capability token unless the system designs a dedicated token mechanism; ordinary HATEOAS links do not grant permission.
+- **Testing only missing links:** also test direct endpoint invocations and assert appropriate 401/403 responses.
+- **Using 404 inconsistently:** conceal resource existence only when it is an intentional security policy.
+- **Caching personalized representations publicly:** configure Cache-Control and Vary according to your authentication mechanism; use no-store for sensitive data.
+- **Disabling CSRF just because an API returns JSON:** choose CSRF settings based on how credentials are transmitted and application statefulness.
 
-## Quy trình thiết kế security-aware links
+## Workflow for designing security-aware links
 
-1. Xác định relation/affordance nào có ích cho client trong trạng thái hiện tại.
-2. Dùng policy để quyết định có công bố action link hay không dựa trên principal, tenant, object và trạng thái.
-3. Bảo vệ HTTP endpoint bằng request authorization trong SecurityFilterChain.
-4. Bảo vệ service method bằng method security cho các thao tác nhạy cảm.
-5. Kiểm tra quyền trên object và tenant ở server; không dựa vào ID hoặc tenant do client tự khai báo.
-6. Kiểm tra lại trạng thái và invariant trong transaction thực hiện thao tác.
-7. Thiết lập status code, cache policy và CSRF phù hợp.
-8. Kiểm thử cả representation links lẫn request trực tiếp tới endpoint khi link bị ẩn hoặc đã cũ.
+1. Identify which relations/affordances are useful to the client in the current state.
+2. Use a policy to decide whether to advertise an action link based on principal, tenant, object, and state.
+3. Protect HTTP endpoints with request authorization in SecurityFilterChain.
+4. Protect service methods with method security for sensitive operations.
+5. Enforce object and tenant permissions on the server; do not rely on client-declared IDs or tenants.
+6. Re-verify state and invariants inside the transaction executing the operation.
+7. Configure appropriate status codes, cache policies, and CSRF protection.
+8. Test both representation links and direct endpoint requests when links are hidden or stale.
 
-Hypermedia giúp client biết thao tác nào đang được công bố trong ngữ cảnh hiện tại. Authorization quyết định request có được phép thực hiện hay không tại thời điểm server nhận nó. Khi giữ hai trách nhiệm này riêng biệt, API vừa dễ khám phá vừa bảo vệ được dữ liệu và nghiệp vụ trước request trực tiếp, link cũ, truy cập chéo tenant và thay đổi trạng thái đồng thời.
+Hypermedia tells the client which operations are advertised in the current context. Authorization decides whether a request is permitted when the server receives it. Keeping these two responsibilities distinct makes the API easy to discover while protecting data and business rules against direct requests, stale links, cross-tenant access, and concurrent state changes.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Security Reference Documentation, Authorize HTTP Requests: https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html
 - Spring Security Reference Documentation, Method Security: https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html

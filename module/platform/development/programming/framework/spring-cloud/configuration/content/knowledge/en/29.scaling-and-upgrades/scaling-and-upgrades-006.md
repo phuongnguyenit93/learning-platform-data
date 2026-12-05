@@ -1,29 +1,29 @@
-# Đánh giá thay đổi hành vi giữa các phiên bản Config Server và Client
+# Evaluating Behavioral Changes Across Config Server and Client Versions
 
-Nâng cấp Spring Cloud Config không chỉ là thay số phiên bản dependency. Config Server và Config Client cùng tham gia một giao thức: client tạo request theo application/profile/label, server đọc repository và trả `Environment`, client hợp nhất property source vào Spring `Environment`, sau đó binding và refresh ảnh hưởng tới bean đang chạy. Một thay đổi ở bất kỳ bước nào cũng có thể làm ứng dụng đọc nhầm cấu hình, khởi động thất bại hoặc không còn áp dụng refresh như trước.
+Upgrading Spring Cloud Config is not just changing dependency version numbers. Config Server and Config Client participate together in a protocol: the client issues requests by application/profile/label, the server reads its repository and returns an `Environment`, the client merges property sources into the Spring `Environment`, and then binding and refresh affect running beans. A change at any step can cause an application to read the wrong configuration, fail startup, or stop applying refreshes as before.
 
-Vì vậy, trước khi nâng cấp cần đánh giá đồng thời **tương thích Spring Boot–Spring Cloud, cách nạp cấu hình, request/response giữa client và server, thứ tự ưu tiên, retry/failover, refresh, backend và bảo mật**. Bài này đưa ra khung so sánh có ví dụ các thay đổi hành vi quan trọng qua các thế hệ Spring Cloud Config.
+Therefore, before upgrading, you need to evaluate **Spring Boot–Spring Cloud compatibility, configuration loading mechanism, client–server request/response, precedence order, retry/failover, refresh, backend, and security** together. This lesson provides a comparison framework with examples of key behavioral changes across Spring Cloud Config generations.
 
-## 1. Bắt đầu từ ma trận tương thích release train
+## 1. Starting from the Release Train Compatibility Matrix
 
-Spring Cloud được phát hành theo release train. Không nên tự ghép một phiên bản Spring Cloud Config mới với bất kỳ phiên bản Spring Boot nào chỉ vì Maven/Gradle resolve dependency thành công. Hãy chọn release train phù hợp với thế hệ Spring Boot trước, sau đó dùng BOM của train để quản lý các module Spring Cloud.
+Spring Cloud is released in release trains. Do not arbitrarily pair a new Spring Cloud Config version with any Spring Boot version just because Maven/Gradle resolves dependencies cleanly. Choose the release train matching your Spring Boot generation first, then use the train's BOM to manage Spring Cloud modules.
 
-Tại thời điểm biên soạn (27/11/2026), tài liệu Spring công bố các dòng chính sau:
+At the time of writing (November 27, 2026), Spring documentation lists the following main lines:
 
-| Spring Cloud release train | Spring Boot tương ứng | Spring Cloud Config trong train hiện hành |
+| Spring Cloud Release Train | Corresponding Spring Boot | Spring Cloud Config in Current Train |
 | --- | --- | --- |
 | 2026.0.x (Paddington) | 4.2.x | 5.1.x |
-| 2025.1.x (Oakwood) | 4.0.x; 4.1.x từ 2025.1.2 | 5.0.x |
+| 2025.1.x (Oakwood) | 4.0.x; 4.1.x from 2025.1.2 | 5.0.x |
 | 2025.0.x (Northfields) | 3.5.x | 4.3.x |
 | 2024.0.x (Moorgate) | 3.4.x | 4.2.x |
-| 2023.0.x (Leyton) | 3.2.x; 3.3.x từ 2023.0.2 | 4.1.x |
-| 2022.0.x (Kilburn) | 3.0.x; 3.1.x từ 2022.0.3 | 4.0.x |
+| 2023.0.x (Leyton) | 3.2.x; 3.3.x from 2023.0.2 | 4.1.x |
+| 2022.0.x (Kilburn) | 3.0.x; 3.1.x from 2022.0.3 | 4.0.x |
 
-Spring Cloud 2026.0.0 được phát hành GA ngày 20/11/2026, dựa trên Spring Boot 4.2.0 và mang Spring Cloud Config 5.1.0. Bảng trên là định hướng theo release train; trước khi nâng cấp cần kiểm tra bản service release, trạng thái hỗ trợ và yêu cầu của từng module trong tài liệu chính thức.
+Spring Cloud 2026.0.0 reached GA on November 20, 2026, built on Spring Boot 4.2.0 and carrying Spring Cloud Config 5.1.0. The table above provides release-train guidance; before upgrading, check service releases, support status, and per-module requirements in the official documentation.
 
-### Dùng BOM thay vì quản lý version từng module
+### Using the BOM Instead of Managing Individual Module Versions
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <properties>
@@ -51,7 +51,7 @@ Ví dụ Maven:
 </dependencyManagement>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 extra["springCloudVersion"] = "2026.0.0"
@@ -65,33 +65,33 @@ dependencies {
 }
 ```
 
-Các version minh họa phải được thay theo release train mục tiêu của dự án. Tránh override riêng `spring-cloud-config`, `spring-cloud-commons`, `spring-cloud-stream` hoặc Spring Framework nếu không có lý do tương thích đã được kiểm chứng.
+The illustrative versions must be replaced according to the project's target release train. Avoid overriding `spring-cloud-config`, `spring-cloud-commons`, `spring-cloud-stream`, or Spring Framework individually without a verified compatibility reason.
 
-## 2. Lập bản đồ hành vi trước khi so sánh version
+## 2. Mapping Current Behavior Before Comparing Versions
 
-Để so sánh hai phiên bản, trước hết ghi lại hành vi đang được sử dụng. Không phải ứng dụng nào cũng dùng hết các tính năng của Config Server/Client.
+To compare two versions, first record the behavior currently in use. Not every application uses every feature of Config Server/Client.
 
-| Khu vực | Câu hỏi cần ghi nhận |
+| Area | Questions to Record |
 | --- | --- |
-| Bootstrap/Config Data | Client dùng `bootstrap.yml` hay `spring.config.import`? Có bật legacy bootstrap không? |
-| Request contract | Application, profile, label, nhiều label và URL được tạo thế nào? |
-| Response contract | `Environment`, `propertySources`, `version`, `label` và tên source có được ứng dụng khác tiêu thụ không? |
-| Precedence | Remote property source thắng local hay ngược lại? Có dùng override flags không? |
-| Retry/failover | Bao nhiêu lần thử, backoff ra sao, khi nào chuyển Config Server URL khác? |
-| Backend | Git, Vault, JDBC, composite hoặc backend khác; có dùng SSH, search path, clone cache không? |
-| Refresh | Dùng `/actuator/refresh`, `busrefresh`, `@RefreshScope` hay rebind `@ConfigurationProperties`? |
-| Security | Basic Auth, OAuth2, mTLS, SSH host key, encryption endpoint và Actuator policy? |
-| Build/runtime | Có AOT/native image, profile activation, custom RestClient hoặc custom repository không? |
+| Bootstrap/Config Data | Does the client use `bootstrap.yml` or `spring.config.import`? Is legacy bootstrap enabled? |
+| Request contract | How are application, profile, label, multiple labels, and URLs constructed? |
+| Response contract | Are `Environment`, `propertySources`, `version`, `label`, and source names consumed by other applications? |
+| Precedence | Do remote property sources beat local ones or vice versa? Are override flags used? |
+| Retry/failover | How many attempts, what backoff, when does it switch to another Config Server URL? |
+| Backend | Git, Vault, JDBC, composite, or another backend; are SSH, search paths, or clone caches used? |
+| Refresh | Uses `/actuator/refresh`, `busrefresh`, `@RefreshScope`, or `@ConfigurationProperties` rebinding? |
+| Security | Basic Auth, OAuth2, mTLS, SSH host keys, encryption endpoints, and Actuator policies? |
+| Build/runtime | Are AOT/native image, profile activation, custom RestClient, or custom repositories used? |
 
-Ghi lại các giá trị thực tế theo application/profile/label đại diện. Đây là baseline để so sánh response và hành vi sau nâng cấp.
+Record actual values for representative application/profile/label combinations. This serves as the baseline for comparing responses and behavior after upgrading.
 
-## 3. Thay đổi lớn: Config Data API và legacy bootstrap
+## 3. Major Change: Config Data API and Legacy Bootstrap
 
-Một thay đổi quan trọng trong hệ sinh thái Spring Boot là Config Data API được giới thiệu từ Spring Boot 2.4. Đây là cách mặc định hiện đại để Config Client kết nối Config Server.
+A major shift in the Spring Boot ecosystem is the Config Data API introduced in Spring Boot 2.4. It is the modern default way for Config Client to connect to Config Server.
 
-### Config Data import
+### Config Data Import
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -101,7 +101,7 @@ spring:
     import: "configserver:https://config.internal:8888"
 ```
 
-Nếu dùng `optional:`, ứng dụng có thể tiếp tục khi Config Server không truy cập được:
+Using `optional:` allows the application to proceed when Config Server is unreachable:
 
 ```yaml
 spring:
@@ -109,39 +109,39 @@ spring:
     import: "optional:configserver:https://config.internal:8888"
 ```
 
-Bỏ `optional:` để Config Client fail khi không nạp được Config Server. URL ghi trực tiếp trong import location có ưu tiên hơn `spring.cloud.config.uri`.
+Omit `optional:` so Config Client fails when Config Server cannot be loaded. A URL specified directly in the import location takes precedence over `spring.cloud.config.uri`.
 
-Config Data giải quyết cấu hình theo hai giai đoạn:
+Config Data resolves configuration in two phases:
 
-1. Nạp cấu hình với profile `default` để thu thập giá trị có thể kích hoạt thêm profile.
-2. Sau khi xác định active profile, nạp cấu hình profile-specific.
+1. Loads configuration with the `default` profile to gather values that may activate additional profiles.
+2. After determining active profiles, loads profile-specific configuration.
 
-Vì vậy, client có thể gọi Config Server nhiều lần khi khởi động. Đây là hành vi bình thường của Config Data, khác với mô hình cũ thường chỉ có một request bootstrap. Nhiều request hơn không nhất thiết là lỗi; chúng cho phép cấu hình từ server kích hoạt profile rồi tải phần cấu hình tương ứng.
+Consequently, the client may call Config Server multiple times during startup. This is normal Config Data behavior, unlike the older model which usually made a single bootstrap request. More requests are not necessarily an error; they allow server-side configuration to activate profiles and then fetch the corresponding configuration.
 
-### Legacy bootstrap
+### Legacy Bootstrap
 
-Ứng dụng cũ có thể tiếp tục dùng bootstrap bằng cách thêm `spring-cloud-starter-bootstrap` hoặc đặt `spring.cloud.bootstrap.enabled=true` qua system property/environment variable. Khi bật, client dùng `bootstrap.yml` hoặc environment để khai báo `spring.cloud.config.uri` và tải remote property source trong bootstrap context.
+Older applications can continue using bootstrap by adding `spring-cloud-starter-bootstrap` or setting `spring.cloud.bootstrap.enabled=true` via system property/environment variable. When enabled, the client uses `bootstrap.yml` or environment properties to declare `spring.cloud.config.uri` and loads remote property sources in a bootstrap context.
 
-Hai cơ chế có lifecycle và thứ tự nạp khác nhau. Không bật legacy bootstrap đồng thời với Config Data import cho cùng một luồng Config Client nếu phiên bản không hỗ trợ kết hợp đó. Khi migration, chọn một cơ chế, chuyển URI/credential/profile/label và kiểm tra lại thứ tự property source.
+The two mechanisms have different lifecycles and loading orders. Do not enable legacy bootstrap simultaneously with Config Data import for the same Config Client flow if the version does not support that combination. During migration, pick one mechanism, move URI/credentials/profiles/labels, and re-verify property source ordering.
 
-| Hành vi | Legacy bootstrap | Config Data |
+| Behavior | Legacy Bootstrap | Config Data |
 | --- | --- | --- |
-| Kích hoạt | Starter/property bootstrap | `spring.config.import` |
-| File bootstrap bắt buộc | Có khi dùng bootstrap config file | Không cần chỉ để import Config Server |
-| Thời điểm nạp | Bootstrap context | Config Data phase |
-| Profile activation từ remote config | Khả năng và lifecycle theo bootstrap | Nạp `default`, sau đó nạp active profile |
-| Số request startup | Thường một lần trong luồng cơ bản | Có thể nhiều request theo profile resolution |
-| Optional/fail-fast | Dựa trên bootstrap/fail-fast config | Tiền tố `optional:` điều khiển tính bắt buộc |
+| Activation | Bootstrap starter/property | `spring.config.import` |
+| Bootstrap file required | Yes when using a bootstrap config file | Not required just to import Config Server |
+| Loading stage | Bootstrap context | Config Data phase |
+| Profile activation from remote config | Capabilities and lifecycle per bootstrap | Loads `default`, then loads active profiles |
+| Startup request count | Usually one in basic flows | Potentially multiple requests during profile resolution |
+| Optional/fail-fast | Based on bootstrap/fail-fast config | `optional:` prefix controls whether it is required |
 
-## 4. Thay đổi cách xử lý nhiều label từ Config Client 4.2.0
+## 4. Multi-Label Handling Change Since Config Client 4.2.0
 
-Một thay đổi cần kiểm tra khi nâng cấp client/server là cách gửi danh sách label.
+One change to check when upgrading client/server is how label lists are sent.
 
-Trước Spring Cloud Config 4.2.0, khi `spring.cloud.config.label` chứa danh sách phân tách bằng dấu phẩy, client thử từng label bằng các request riêng và dừng khi tìm được label phù hợp. Các label sau không nhất thiết được kết hợp trong một response.
+Prior to Spring Cloud Config 4.2.0, when `spring.cloud.config.label` contained a comma-separated list, the client tried each label in separate requests and stopped upon finding a matching label. Subsequent labels were not necessarily combined in a single response.
 
-Từ 4.2.0, nếu client đặt `spring.cloud.config.send-all-labels=true`, client gửi danh sách label trong một request. Để server trả về property source của tất cả label, Config Server cũng phải từ 4.2.0 trở lên. Thuộc tính `send-all-labels` mặc định là `false` để giữ hành vi tương thích cũ.
+Since 4.2.0, if the client sets `spring.cloud.config.send-all-labels=true`, the client sends the label list in a single request. For the server to return property sources for all labels, Config Server must also be 4.2.0 or newer. The `send-all-labels` property defaults to `false` to preserve backward-compatible behavior.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -151,19 +151,19 @@ spring:
       send-all-labels: true
 ```
 
-Nếu bật `send-all-labels=true` nhưng server cũ hơn 4.2.0, server có thể coi chuỗi `feature-billing,develop` là một label duy nhất thay vì tách thành nhiều label. Điều này có thể dẫn tới không tìm thấy cấu hình hoặc response khác dự kiến.
+If `send-all-labels=true` is enabled against a server older than 4.2.0, the server may treat the string `feature-billing,develop` as a single literal label instead of splitting it into multiple labels. This can lead to missing configuration or unexpected responses.
 
-Khi nâng cấp theo từng bước:
+When upgrading incrementally:
 
-1. Giữ `send-all-labels=false` nếu server/client chưa đồng bộ khả năng.
-2. Nâng server lên phiên bản hỗ trợ trước.
-3. Kiểm thử response với danh sách label ở endpoint thật.
-4. Nâng client và bật `send-all-labels` nếu cần một request kết hợp.
-5. So sánh thứ tự property source khi nhiều label cùng chứa một key.
+1. Keep `send-all-labels=false` while server/client capabilities are not yet aligned.
+2. Upgrade the server to a supporting version first.
+3. Test responses with a label list against a live endpoint.
+4. Upgrade clients and enable `send-all-labels` if a combined single request is desired.
+5. Compare property source ordering when multiple labels contain the same key.
 
-## 5. Thay đổi retry trong Config Client 5.1
+## 5. Retry Changes in Config Client 5.1
 
-Trong các phiên bản trước Spring Cloud Config 5.1, retry khi khởi động thường được kích hoạt bằng cách thêm Spring Retry vào classpath. Từ 5.1, Config Client dùng retry support của Spring Framework; Spring Retry không còn là cơ chế bắt buộc. Để giữ hành vi retry, cần bật rõ:
+In versions prior to Spring Cloud Config 5.1, startup retries were typically enabled by adding Spring Retry to the classpath. Starting in 5.1, Config Client uses Spring Framework's retry support; Spring Retry is no longer a required mechanism. To keep retry behavior, explicitly enable it:
 
 ```yaml
 spring:
@@ -178,19 +178,19 @@ spring:
         max-interval: 2s
 ```
 
-Giá trị mặc định hiện được tài liệu mô tả là 6 lần thử, gồm lần gọi ban đầu và tối đa 5 lần retry; backoff ban đầu 1000 ms, multiplier 1.1. Hãy cấu hình rõ theo SLO startup của ứng dụng, không phụ thuộc vào default khi nâng cấp.
+The defaults currently documented are 6 attempts, comprising the initial call and up to 5 retries; initial backoff 1000 ms, multiplier 1.1. Configure these explicitly according to your application's startup SLO rather than relying on defaults across upgrades.
 
-Nếu `spring.config.import` nằm trong file profile-specific như `application-prod.yml`, cấu hình retry có thể cần đặt dưới dạng query parameter trên import location để có mặt đúng thời điểm Config Data xử lý location:
+If `spring.config.import` resides in a profile-specific file such as `application-prod.yml`, retry settings may need to be placed as query parameters on the import location so they are present when Config Data processes the location:
 
 ```properties
 spring.config.import=configserver:https://config.internal:8888?fail-fast=true&max-attempts=10&max-interval=1500&multiplier=1.2&initial-interval=1100
 ```
 
-Tài liệu hiện hành cũng đánh dấu `spring.cloud.config.retry.useRandomPolicy` là deprecated. Khi nâng cấp, kiểm tra cảnh báo deprecation và không tiếp tục dựa vào thuộc tính sắp bị loại bỏ.
+Current documentation also marks `spring.cloud.config.retry.useRandomPolicy` as deprecated. When upgrading, check deprecation warnings and stop relying on properties slated for removal.
 
-## 6. Thay đổi failover khi khai báo nhiều Config Server URL
+## 6. Failover Changes When Declaring Multiple Config Server URLs
 
-Client có thể dùng nhiều Config Server URL để tăng khả năng sẵn sàng:
+Clients can specify multiple Config Server URLs to improve availability:
 
 ```yaml
 spring:
@@ -199,21 +199,21 @@ spring:
       uri: https://config-a.internal:8888,https://config-b.internal:8888
 ```
 
-Theo tài liệu hiện hành, `spring.cloud.config.multiple-uri-strategy` mặc định là `always`: client thử các URL theo thứ tự cho đến khi một lần lấy cấu hình thành công. Nếu đặt `connection-timeout-only`, client chỉ failover khi Config Server không chạy hoặc kết nối timeout; các lỗi như HTTP 500 hoặc 401 không nhất thiết chuyển sang URL tiếp theo vì có thể là lỗi ứng dụng hoặc credential.
+Per current documentation, `spring.cloud.config.multiple-uri-strategy` defaults to `always`: the client tries URLs in order until one configuration fetch succeeds. If set to `connection-timeout-only`, the client only fails over when Config Server is down or the connection times out; errors such as HTTP 500 or 401 will not necessarily move to the next URL because they may indicate application or credential errors.
 
-Điểm khác biệt quan trọng: khi khai báo nhiều URL bằng nhiều location trong `spring.config.import`, các location được xử lý theo thứ tự và location sau có ưu tiên cao hơn. `multiple-uri-strategy` không áp dụng cho trường hợp nhiều URL được khai báo dưới dạng các import location. Nếu `fail-fast=true`, client có thể dừng khi lần gọi đầu tiên thất bại; nếu `false`, client thử các location tiếp theo theo quy tắc Config Data.
+An important distinction: when declaring multiple URLs as separate locations in `spring.config.import`, locations are processed in order and later locations have higher precedence. `multiple-uri-strategy` does not apply when multiple URLs are declared as separate import locations. If `fail-fast=true`, the client may abort when the first call fails; if `false`, the client tries subsequent locations per Config Data rules.
 
-Không chỉ kiểm tra URL còn sống. Hãy kiểm tra mỗi server có cùng repository, label và revision. Failover sang server đang phục vụ revision cũ có thể làm ứng dụng nhận cấu hình khác nhau tùy URL được chọn.
+Do not check only whether a URL is alive. Verify that every server shares the same repository, label, and revision. Failing over to a server serving a stale revision can cause applications to receive different configuration depending on which URL is picked.
 
-## 7. Đánh giá property source precedence sau nâng cấp
+## 7. Evaluating Property Source Precedence After Upgrading
 
-Một ứng dụng có thể chạy thành công nhưng nhận giá trị khác sau nâng cấp vì thứ tự property source thay đổi hoặc do chuyển từ bootstrap sang Config Data.
+An application may start successfully yet receive different values after an upgrade because property source ordering changed or due to migrating from bootstrap to Config Data.
 
-Với Config Data, imported configuration có độ ưu tiên cao hơn tài liệu khai báo import. Khi có nhiều location trong `spring.config.import`, location khai báo sau có độ ưu tiên cao hơn location trước. Các nguồn có ưu tiên cao của Spring Boot như command-line arguments, system properties và environment variables vẫn có thể ghi đè giá trị import.
+With Config Data, imported configuration has higher precedence than the document declaring the import. When multiple locations appear in `spring.config.import`, locations declared later have higher precedence than earlier ones. High-priority Spring Boot sources such as command-line arguments, system properties, and environment variables can still override imported values.
 
-Với legacy bootstrap, remote property source thường có ưu tiên cao hơn local config và mặc định không cho local override. Các cờ `spring.cloud.config.allow-override`, `override-none` và `override-system-properties` điều khiển cách cho phép override. Những cờ này phải được đặt trong remote property source; đặt `allow-override` trong local config không cấp quyền override remote source.
+With legacy bootstrap, remote property sources typically have higher precedence than local config and disallow local overrides by default. The flags `spring.cloud.config.allow-override`, `override-none`, and `override-system-properties` govern how overrides are permitted. These flags must be placed in the remote property source; putting `allow-override` in local config does not grant permission to override remote sources.
 
-Ví dụ remote property source:
+Remote property source example:
 
 ```yaml
 spring:
@@ -224,40 +224,40 @@ spring:
       override-system-properties: false
 ```
 
-Không chuyển nguyên xi các cờ bootstrap sang Config Data mà không kiểm tra lại kết quả. Hãy viết test có cùng key trong remote config, `application.yml`, environment variable và command line; sau đó xác minh giá trị cuối cùng trong từng mô hình.
+Do not blindly port bootstrap flags to Config Data without re-verifying the outcome. Write tests placing the same key in remote config, `application.yml`, environment variables, and command line, then verify the final value under each model.
 
-## 8. Kiểm tra response contract của Config Server
+## 8. Checking the Config Server Response Contract
 
-Config Server cung cấp cấu hình qua endpoint có dạng:
+Config Server serves configuration via endpoints of the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl -sS \
   https://config.internal:8888/billing-api/prod/release-2026
 ```
 
-Khi nâng cấp, so sánh các trường response:
+When upgrading, compare response fields:
 
-- `name`: application được phân giải.
-- `profiles`: profile mà server xử lý.
-- `label`: label/revision được chọn.
-- `version`: revision backend nếu có.
-- `propertySources`: tên, thứ tự và nội dung các property source.
+- `name`: resolved application.
+- `profiles`: profiles processed by the server.
+- `label`: selected label/revision.
+- `version`: backend revision if present.
+- `propertySources`: names, ordering, and contents of property sources.
 
-Không chỉ so sánh giá trị cuối cùng. Tên và thứ tự property source cũng có thể ảnh hưởng chẩn đoán, audit hoặc custom client code. Nếu ứng dụng tự parse JSON response hoặc phụ thuộc vào tên source, hãy coi đó là contract cần test.
+Do not compare only the final merged values. Property source names and ordering can also affect diagnostics, auditing, or custom client code. If applications parse JSON responses directly or depend on source names, treat that as a contract requiring testing.
 
-Trong Config Client mới, Config Data có thể thực hiện request `default` rồi request profile-specific. Hãy xác minh server xử lý đúng cả hai request, nhất là khi remote config có `spring.profiles.active` hoặc `spring.profiles.include`.
+In newer Config Clients, Config Data may issue a `default` request followed by a profile-specific request. Verify the server handles both requests properly, especially when remote config sets `spring.profiles.active` or `spring.profiles.include`.
 
-## 9. Thay đổi bảo mật và OAuth2 trong các dòng mới
+## 9. Security and OAuth2 Changes in Newer Releases
 
-Spring Cloud Config 2026.0.0 bổ sung hỗ trợ OAuth2 ở Config Client để client có thể ủy quyền truy cập Config Server qua access token. Tính năng này cần cấu hình OAuth2 client registration và dependency Spring Security OAuth2 Client theo tài liệu của release train; không giả định chỉ đặt `issuer-uri` ở client là đủ.
+Spring Cloud Config 2026.0.0 adds OAuth2 support in Config Client so clients can authorize access to Config Server via access tokens. This feature requires configuring OAuth2 client registration and the Spring Security OAuth2 Client dependency according to the release train's documentation; do not assume setting `issuer-uri` alone on the client is enough.
 
-Ví dụ cấu hình khái quát:
+Conceptual configuration example:
 
 ```yaml
 spring:
@@ -280,21 +280,21 @@ spring:
             token-uri: https://identity.internal/oauth/token
 ```
 
-Client cần dependency `spring-boot-starter-oauth2-client` hoặc artifact tương ứng được tài liệu phiên bản yêu cầu. Credential phải được cấp từ secret manager; không ghi vào Git.
+The client requires `spring-boot-starter-oauth2-client` or the corresponding artifact specified in that version's documentation. Credentials must be supplied from a secret manager; never commit them to Git.
 
-### Các lỗ hổng bảo mật cần đưa vào upgrade assessment
+### Security Advisories to Include in the Upgrade Assessment
 
-Ngày 19/11/2026, Spring công bố các advisory cho Spring Cloud Config:
+On November 19, 2026, Spring published advisories for Spring Cloud Config:
 
-| CVE | Vấn đề | Hành động |
+| CVE | Issue | Action |
 | --- | --- | --- |
-| CVE-2026-59435 | Backend Git/SVN URI có userinfo chứa credential có thể làm lộ credential trong tên property source của response | Không nhúng credential trong URI; dùng SSH key hoặc username/password property riêng và nâng lên bản đã sửa |
-| CVE-2026-59436 | Một số cấu hình SSH property-based không kiểm tra host key đúng như mong đợi | Nâng lên bản đã sửa; rà soát `ignoreLocalSshSettings`, `hostKey`, `hostKeyAlgorithm` |
-| CVE-2026-59437 | Cấu hình Git SSH property-based thiếu host key tường minh có thể vô hiệu hóa strict host key checking | Khai báo/pin host key và nâng lên bản đã sửa |
+| CVE-2026-59435 | Git/SVN backend URIs containing userinfo credentials can leak credentials in response property source names | Do not embed credentials in URIs; use SSH keys or dedicated username/password properties and upgrade to patched versions |
+| CVE-2026-59436 | Certain property-based SSH configurations do not verify host keys as expected | Upgrade to patched versions; review `ignoreLocalSshSettings`, `hostKey`, `hostKeyAlgorithm` |
+| CVE-2026-59437 | Property-based Git SSH configurations lacking explicit host keys can disable strict host key checking | Declare/pin host keys and upgrade to patched versions |
 
-Spring liệt kê các dòng bị ảnh hưởng gồm Config 5.0.0–5.0.6, 4.3.0–4.3.5, 4.0.0–4.2.9 và 3.1.0–3.1.15. Các bản sửa tương ứng được công bố là 5.0.7, 4.3.6, 4.2.10 và 3.1.16; một số bản thuộc Enterprise Support. Hãy kiểm tra trang advisory để xác định đúng kênh phát hành và trạng thái hỗ trợ trước khi chọn bản vá.
+Spring lists affected lines including Config 5.0.0–5.0.6, 4.3.0–4.3.5, 4.0.0–4.2.9, and 3.1.0–3.1.15. Corresponding fixes are published in 5.0.7, 4.3.6, 4.2.10, and 3.1.16; some versions fall under Enterprise Support. Check the advisory page to confirm the exact distribution channel and support status before picking a patch.
 
-Ví dụ Git HTTPS nên tách credential khỏi URI:
+Git HTTPS example separating credentials from the URI:
 
 ```yaml
 spring:
@@ -307,36 +307,36 @@ spring:
           password: ${CONFIG_GIT_PASSWORD}
 ```
 
-Với SSH property-based, khi bật `ignoreLocalSshSettings=true`, cần khai báo host key/algorithm theo tài liệu và kiểm tra strict host key behavior. Không tắt xác minh host key để xử lý lỗi kết nối.
+For property-based SSH, when enabling `ignoreLocalSshSettings=true`, declare host key/algorithm per documentation and verify strict host key behavior. Never disable host key verification to work around connection errors.
 
-## 10. Những thay đổi đáng chú ý của Spring Cloud 2026.0.0
+## 10. Notable Changes in Spring Cloud 2026.0.0
 
-Tại thời điểm viết bài, 2026.0.0 (Paddington) là release train GA mới, dựa trên Spring Boot 4.2.0 và Spring Cloud Config 5.1.0. Một số điểm cần đánh giá:
+At the time of writing, 2026.0.0 (Paddington) is the new GA release train, based on Spring Boot 4.2.0 and Spring Cloud Config 5.1.0. Key items to evaluate:
 
-- Spring Cloud Bus không còn là project độc lập trong release train này mà được tích hợp vào Spring Cloud Stream. Các tọa độ artifact Bus hiện có vẫn được giữ để giảm ảnh hưởng cho dự án đang phụ thuộc.
-- Config Client bổ sung hỗ trợ OAuth2 để ủy quyền với Config Server.
-- Config Server có thêm HTTP property path notifier.
-- Git backend hỗ trợ Azure DevOps workload identity.
-- Google Cloud Storage được bổ sung làm backend Config Server.
-- Có thể lấy plain text và binary resource từ Config Server thông qua `ConfigResourceClient`.
-- AWS S3 environment repository có thể dùng `S3Client` bean từ application context.
-- `ConfigServerRestClientHolder` được public để ứng dụng/thư viện tái sử dụng RestClient dùng nạp cấu hình.
+- Spring Cloud Bus is no longer a standalone project in this release train and is integrated into Spring Cloud Stream. Existing Bus artifact coordinates are retained to minimize impact on dependent projects.
+- Config Client adds OAuth2 support for authorizing against Config Server.
+- Config Server adds an HTTP property path notifier.
+- Git backend supports Azure DevOps workload identity.
+- Google Cloud Storage is added as a Config Server backend.
+- Plain text and binary resources can be retrieved from Config Server via `ConfigResourceClient`.
+- AWS S3 environment repository can consume an `S3Client` bean from the application context.
+- `ConfigServerRestClientHolder` is made public so applications/libraries can reuse the `RestClient` used to load configuration.
 
-Không phải mọi thay đổi đều yêu cầu sửa code. Hãy phân loại thành API mới, behavior change, security fix, dependency change và chỉ cập nhật phần ứng dụng thực sự sử dụng. Đặc biệt, việc Bus được chuyển vị trí dự án không đồng nghĩa phải tự thay đổi mọi artifact hoặc topology; kiểm tra release notes và dependency tree trước khi sửa.
+Not every change requires code edits. Categorize items into new APIs, behavior changes, security fixes, and dependency changes, and update only the parts your application actually uses. Specifically, moving Bus's project location does not mean you must manually alter every artifact or topology; inspect the release notes and dependency tree before making changes.
 
-## 11. AOT và native image
+## 11. AOT and Native Image
 
-Spring Cloud Config Client hỗ trợ Spring AOT transformation và GraalVM native image từ dòng 4.0. Tuy nhiên, Config First Bootstrap/legacy processing không được hỗ trợ trong AOT/native theo tài liệu hiện hành.
+Spring Cloud Config Client supports Spring AOT transformations and GraalVM native images starting from the 4.0 line. However, Config First Bootstrap/legacy processing is not supported in AOT/native per current documentation.
 
-Các giới hạn cần kiểm tra:
+Limitations to check:
 
-- Dùng Config Data import thay cho legacy bootstrap khi chạy AOT/native.
-- `@RefreshScope` không được hỗ trợ trong native image; đặt `spring.cloud.refresh.enabled=false`.
-- Nguồn cấu hình mà client kết nối trong quá trình build AOT cần sẵn sàng theo yêu cầu của build.
-- Giá trị ảnh hưởng tới bean creation phải nhất quán giữa build time và runtime.
-- Startup native vẫn cần thời gian kết nối Config Server để nạp cấu hình; thời gian khởi động ứng dụng không chỉ là thời gian khởi tạo process.
+- Use Config Data import instead of legacy bootstrap when running AOT/native.
+- `@RefreshScope` is not supported in native images; set `spring.cloud.refresh.enabled=false`.
+- Configuration sources the client connects to during the AOT build must be available as required by the build.
+- Values affecting bean creation must be consistent between build time and runtime.
+- Native startup still requires time to connect to Config Server to fetch configuration; application startup time is not solely process initialization time.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -347,50 +347,50 @@ spring:
       enabled: false
 ```
 
-Nếu đang dùng native image, không lấy việc refresh thành công trên JVM làm bằng chứng native runtime có cùng khả năng.
+When using native images, do not treat successful refresh on the JVM as proof that the native runtime shares the same capability.
 
-## 12. Server và Client không nhất thiết nâng cấp cùng một thời điểm
+## 12. Server and Client Do Not Need to Upgrade Simultaneously
 
-Trong môi trường lớn, có thể triển khai nâng cấp theo nhiều giai đoạn. Nhưng trước khi tách thời điểm deploy, cần xác định tính tương thích giao thức giữa phiên bản client và server.
+In large environments, upgrades can be rolled out in stages. Before decoupling deploy schedules, determine protocol compatibility between client and server versions.
 
-Một số tính năng yêu cầu cả hai phía hỗ trợ, ví dụ multi-label request từ Config Client 4.2.0 cần Config Server 4.2.0 trở lên để trả property source của nhiều label. Một client mới có thể gọi được server cũ ở chế độ tương thích mặc định, nhưng khi bật tính năng giao thức mới thì server cũ có thể không hiểu request.
+Certain features require support on both sides—for example, multi-label requests from Config Client 4.2.0 require Config Server 4.2.0 or newer to return property sources for multiple labels. A newer client can talk to an older server in default compatibility mode, but enabling new protocol features may cause the older server to misunderstand the request.
 
-Chiến lược nâng cấp an toàn:
+Safe upgrade strategy:
 
-1. Chọn cặp release train/Spring Boot hợp lệ và xác định phiên bản server/client mục tiêu.
-2. Đọc release notes của cả Config Server, Config Client và Spring Cloud Commons/Stream liên quan.
-3. Tắt hoặc giữ mặc định các tính năng giao thức mới cho tới khi toàn bộ server pool hỗ trợ.
-4. Nâng server theo rolling deployment, kiểm tra response contract và backend.
-5. Nâng một nhóm client canary, kiểm tra startup, precedence, retry và refresh.
-6. Mở rộng client theo nhóm sau khi xác nhận không có behavior drift.
-7. Bật tính năng mới có yêu cầu server/client đồng bộ sau cùng.
+1. Select a valid release train/Spring Boot pair and identify target server/client versions.
+2. Read release notes for Config Server, Config Client, and relevant Spring Cloud Commons/Stream modules.
+3. Keep new protocol features disabled or at defaults until the entire server pool supports them.
+4. Upgrade servers via rolling deployment, verifying response contracts and backends.
+5. Upgrade a canary group of clients, verifying startup, precedence, retries, and refresh.
+6. Expand client rollouts in waves after confirming no behavioral drift.
+7. Enable new features requiring server/client alignment last.
 
-Thứ tự cụ thể có thể khác nếu migration yêu cầu server và client thay đổi đồng thời. Không áp dụng một quy tắc “luôn nâng server trước” cho mọi phiên bản; dựa vào compatibility note của tính năng đang bật.
+The exact sequence may differ if a migration requires simultaneous server and client changes. Do not apply a blanket "always upgrade server first" rule to every release; rely on the compatibility notes of the features being enabled.
 
-## 13. Ma trận kiểm thử trước và sau nâng cấp
+## 13. Pre- and Post-Upgrade Test Matrix
 
-Tạo một bộ contract test chạy trên cả phiên bản hiện tại và phiên bản mục tiêu:
+Build a contract test suite that runs against both the current version and target version:
 
-| Nhóm | Test case | Kết quả cần so sánh |
+| Group | Test Case | Outcomes to Compare |
 | --- | --- | --- |
-| Startup | Config Data import, optional/mandatory | Startup success/failure đúng chính sách |
-| Profile | Default profile, active profile, profile được remote kích hoạt | Request sequence và property source đúng |
-| Label | Branch, tag, commit, danh sách label | Label/version và property source order |
-| Precedence | Remote/local/env/system/command-line cùng key | Giá trị cuối cùng không đổi ngoài chủ đích |
-| Retry | Config Server timeout, 401, 500, server unavailable | Số lần thử, backoff, failover và thời gian startup |
-| Multi URL | Một server down, một server trả lỗi | URL được chọn theo multiple-uri-strategy |
-| Backend | Git branch không tồn tại, remote offline, SSH key sai | Status, fallback, log và revision |
-| Security | Basic, OAuth2, TLS, Git SSH host key | Authentication/authorization và không lộ credential |
-| Encryption | `{cipher}` giải mã thành công/thất bại | Plaintext không xuất hiện trong log hoặc response sai |
-| Refresh | `/actuator/refresh`, Bus event, `@RefreshScope` | Environment và bean lifecycle đúng |
-| Native/AOT | Build và startup native nếu dùng | Hỗ trợ, thời gian nạp và cấu hình startup |
-| Health | Config Client health indicator | Status, cache TTL và backend outage behavior |
+| Startup | Config Data import, optional/mandatory | Startup success/failure matches policy |
+| Profile | Default profile, active profiles, remotely activated profiles | Request sequence and property sources match |
+| Label | Branch, tag, commit, label list | Label/version and property source order |
+| Precedence | Remote/local/env/system/command-line sharing keys | Final value does not change unexpectedly |
+| Retry | Config Server timeout, 401, 500, server unavailable | Attempt count, backoff, failover, and startup duration |
+| Multi URL | One server down, one server returning error | URL selected according to `multiple-uri-strategy` |
+| Backend | Non-existent Git branch, remote offline, wrong SSH key | Status, fallback, logs, and revision |
+| Security | Basic, OAuth2, TLS, Git SSH host key | Authentication/authorization and no leaked credentials |
+| Encryption | `{cipher}` decryption success/failure | Plaintext does not appear in logs or malformed responses |
+| Refresh | `/actuator/refresh`, Bus events, `@RefreshScope` | Environment and bean lifecycle remain intact |
+| Native/AOT | Native build and startup if used | Support, loading time, and startup configuration |
+| Health | Config Client health indicator | Status, cache TTL, and backend outage behavior |
 
-Nên lưu response mẫu đã loại bỏ secret, metadata revision, log đã mask, metric latency và kết quả bean binding. So sánh có cấu trúc thay vì chỉ nhìn log khởi động.
+Save sanitized sample responses with secrets stripped, revision metadata, masked logs, latency metrics, and bean binding results. Compare structurally rather than just glancing at startup logs.
 
-## 14. Ví dụ contract test cho Config Server response
+## 14. Contract Test Example for Config Server Responses
 
-Một test HTTP có thể gọi endpoint đại diện trước và sau nâng cấp rồi so sánh các trường quan trọng. Pseudocode:
+An HTTP test can query representative endpoints before and after an upgrade and compare critical fields. Pseudocode:
 
 ```java
 record ConfigSnapshot(
@@ -411,91 +411,91 @@ void assertConfigContract(ConfigSnapshot actual,
 }
 ```
 
-Đây là pseudocode minh họa; response JSON thật có cấu trúc `propertySources` và `version` tùy backend. Không so sánh ciphertext hoặc secret plaintext trong test report. Với Git backend, có thể cố định commit SHA để tránh branch di chuyển làm kết quả test khác nhau.
+This is illustrative pseudocode; actual JSON responses contain `propertySources` and backend-dependent `version` structures. Do not store ciphertext or plaintext secrets in test reports. With a Git backend, pin a commit SHA to keep moving branches from altering test outputs.
 
-Ngoài response test, khởi động một Config Client mẫu với đúng phiên bản Boot/Cloud mục tiêu và xác minh bean `@ConfigurationProperties`. Điều này phát hiện lỗi mà chỉ gọi HTTP endpoint không thấy được, chẳng hạn thay đổi conversion, validation hoặc precedence.
+In addition to response tests, boot a sample Config Client using the exact target Boot/Cloud versions and verify `@ConfigurationProperties` beans. This catches bugs invisible to HTTP-only checks, such as conversion, validation, or precedence changes.
 
-## 15. Quy trình nâng cấp theo từng giai đoạn
+## 15. Phased Upgrade Process
 
-### Giai đoạn A — Inventory và baseline
+### Phase A — Inventory and Baseline
 
-- Ghi phiên bản Spring Boot, Spring Cloud train, Config Server, Config Client và binder.
-- Ghi cách dùng bootstrap/Config Data, URI, name, profile, label, retry, security và refresh.
-- Chụp baseline response cho các application/profile/label quan trọng.
-- Kiểm kê custom `EnvironmentRepository`, custom client interceptor, `RestTemplate`/`RestClient` và code parse response.
+- Record Spring Boot, Spring Cloud train, Config Server, Config Client, and binder versions.
+- Record usage of bootstrap/Config Data, URIs, names, profiles, labels, retries, security, and refresh.
+- Capture baseline responses for critical application/profile/label combinations.
+- Inventory custom `EnvironmentRepository` implementations, custom client interceptors, `RestTemplate`/`RestClient`, and response parsing code.
 
-### Giai đoạn B — Đọc release notes và phân loại thay đổi
+### Phase B — Read Release Notes and Classify Changes
 
-Phân loại mỗi thay đổi:
+Classify each change:
 
-- **Breaking:** yêu cầu sửa cấu hình hoặc code.
-- **Behavior change:** API vẫn chạy nhưng kết quả/thứ tự/timing thay đổi.
-- **Deprecation:** còn hoạt động nhưng cần kế hoạch thay thế.
-- **Security fix:** cần nâng cấp khẩn hoặc mitigation.
-- **New feature:** chỉ bật sau khi server/client và quy trình vận hành hỗ trợ.
+- **Breaking:** requires configuration or code edits.
+- **Behavior change:** API still runs, but output/order/timing shifts.
+- **Deprecation:** still works, but needs a replacement plan.
+- **Security fix:** requires urgent upgrade or mitigation.
+- **New feature:** enable only after server/client and operational workflows support it.
 
-### Giai đoạn C — Compatibility test
+### Phase C — Compatibility Testing
 
-- Chạy contract test với server mới/client cũ và server mới/client mới nếu rollout cần hỗ trợ chéo.
-- Kiểm tra label, property source precedence, retry, failover và authentication.
-- Test Git backend khi remote offline, SSH host key mismatch và repository chưa clone.
-- Kiểm tra Bus và refresh event ở nhiều instance.
+- Run contract tests with new server/old client and new server/new client if rollouts require cross-version support.
+- Check labels, property source precedence, retries, failover, and authentication.
+- Test Git backends when remote is offline, SSH host key mismatches, and repository is not yet cloned.
+- Verify Bus and refresh events across multiple instances.
 
-### Giai đoạn D — Canary và rollout
+### Phase D — Canary and Rollout
 
-- Nâng Config Server theo nhóm nhỏ, quan sát latency, error rate và revision.
-- Nâng client canary với một application/profile/label đại diện.
-- So sánh giá trị cấu hình cuối cùng và bean binding.
-- Mở rộng theo nhóm; giữ khả năng rollback về artifact và config revision đã biết.
+- Upgrade Config Server in small batches, observing latency, error rates, and revisions.
+- Upgrade a canary client with a representative application/profile/label.
+- Compare final configuration values and bean bindings.
+- Expand in waves; maintain rollback capability to known artifacts and config revisions.
 
-### Giai đoạn E — Bật tính năng mới và dọn migration
+### Phase E — Enable New Features and Clean Up Migration
 
-- Bật multi-label request, OAuth2 client hoặc behavior mới sau khi đủ server/client.
-- Xóa legacy bootstrap hoặc Spring Retry dependency nếu không còn dùng.
-- Xóa property deprecated và custom compatibility code không còn cần.
-- Cập nhật runbook, dependency catalog và ma trận version được hỗ trợ.
+- Enable multi-label requests, OAuth2 client, or new behaviors once sufficient servers/clients are ready.
+- Remove legacy bootstrap or Spring Retry dependencies if no longer used.
+- Remove deprecated properties and unnecessary compatibility shims.
+- Update runbooks, dependency catalogs, and supported version matrices.
 
-## 16. Rollback và tương thích cấu hình
+## 16. Rollback and Configuration Compatibility
 
-Rollback binary không tự động rollback cấu hình. Nếu phiên bản mới đã đọc cấu hình có schema khác hoặc đã ghi giá trị mới vào backend, phiên bản cũ có thể không hiểu cấu hình đó.
+Rolling back binaries does not automatically roll back configuration. If a new version already read configuration with a different schema or wrote new values to the backend, the older version may fail to understand that configuration.
 
-Một quy trình rollback cần:
+A rollback procedure needs to:
 
-1. Ghi lại artifact version và Config Server label/revision trước rollout.
-2. Duy trì cấu hình tương thích ngược trong giai đoạn chuyển tiếp.
-3. Không xóa key cũ cho tới khi mọi client cũ đã được thay thế.
-4. Khi rollback, khôi phục cả binary và config label nếu cần.
-5. Xác minh startup, property precedence, bean binding và refresh trên phiên bản quay lại.
+1. Record artifact versions and Config Server labels/revisions prior to rollout.
+2. Maintain backward-compatible configuration during transition windows.
+3. Avoid deleting legacy keys until every old client has been replaced.
+4. When rolling back, restore both binary and config label if necessary.
+5. Verify startup, property precedence, bean binding, and refresh on the rolled-back version.
 
-Với thay đổi schema cấu hình, có thể áp dụng mô hình expand–migrate–contract: thêm key mới mà vẫn giữ key cũ, triển khai code đọc được cả hai, chuyển nguồn ghi, sau đó mới xóa key cũ ở một release sau.
+For configuration schema changes, apply the expand–migrate–contract pattern: add new keys while keeping old keys, deploy code able to read both, switch writers, and only delete old keys in a later release.
 
-## 17. Checklist đánh giá nâng cấp
+## 17. Upgrade Evaluation Checklist
 
-- [ ] Spring Boot và Spring Cloud release train nằm trong ma trận tương thích.
-- [ ] Dùng BOM nhất quán, không override module ngẫu nhiên.
-- [ ] Đã đọc release notes của Config Server, Config Client và train.
-- [ ] Đã xác định Config Data hay legacy bootstrap.
-- [ ] Đã kiểm tra số request startup và profile activation.
-- [ ] Đã kiểm tra property source precedence và override flags.
-- [ ] Đã kiểm tra label đơn/nhiều label và `send-all-labels`.
-- [ ] Đã kiểm tra retry, backoff, fail-fast và multiple-uri-strategy.
-- [ ] Đã kiểm tra response `Environment`, property source name/order, version và label.
-- [ ] Đã kiểm tra Git/Vault/backend, cache, SSH host key và credential.
-- [ ] Đã xử lý advisory bảo mật và nâng lên bản vá tương ứng.
-- [ ] Đã kiểm tra OAuth2, Basic Auth, TLS và quyền theo application.
-- [ ] Đã kiểm tra Actuator, refresh, Bus và lifecycle của bean.
-- [ ] Đã kiểm tra AOT/native nếu có triển khai.
-- [ ] Có contract test, canary, rollback binary và rollback config revision.
-- [ ] Đã cập nhật runbook và ma trận version nội bộ.
+- [ ] Spring Boot and Spring Cloud release train fall within the compatibility matrix.
+- [ ] BOM is used consistently without arbitrary module overrides.
+- [ ] Release notes for Config Server, Config Client, and the release train have been read.
+- [ ] Config Data vs. legacy bootstrap mode is clearly identified.
+- [ ] Startup request count and profile activation have been verified.
+- [ ] Property source precedence and override flags have been verified.
+- [ ] Single/multi-label handling and `send-all-labels` have been verified.
+- [ ] Retry, backoff, fail-fast, and `multiple-uri-strategy` have been verified.
+- [ ] `Environment` responses, property source names/order, version, and label have been verified.
+- [ ] Git/Vault/backends, caches, SSH host keys, and credentials have been verified.
+- [ ] Security advisories have been addressed and patched versions adopted.
+- [ ] OAuth2, Basic Auth, TLS, and per-application authorization have been verified.
+- [ ] Actuator, refresh, Bus, and bean lifecycles have been verified.
+- [ ] AOT/native has been verified if deployed.
+- [ ] Contract tests, canary, binary rollback, and config revision rollback are in place.
+- [ ] Runbooks and internal version matrices have been updated.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Spring Cloud — Version compatibility](https://spring.io/projects/spring-cloud/): ma trận release train và Spring Boot.
-- [Spring Cloud 2026.0.0 release announcement](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/): Spring Boot 4.2.0, Config 5.1.0, OAuth2 client và các thay đổi train.
-- [Spring Cloud Config Client reference](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data, bootstrap, retry, labels, multiple URLs, security và AOT.
-- [Spring Cloud Context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): bootstrap property source và remote override behavior.
-- [Spring Cloud Config security advisory CVE-2026-59435](https://spring.io/security/cve-2026-59435/): lộ credential Git/SVN trong property source name.
-- [Spring Cloud Config security advisory CVE-2026-59436](https://spring.io/security/cve-2026-59436/): xác minh SSH host key.
-- [Spring Cloud Config security advisory CVE-2026-59437](https://spring.io/security/cve-2026-59437/): nguy cơ MITM khi dùng Git SSH.
+- [Spring Cloud — Version compatibility](https://spring.io/projects/spring-cloud/): release train and Spring Boot compatibility matrix.
+- [Spring Cloud 2026.0.0 release announcement](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/): Spring Boot 4.2.0, Config 5.1.0, OAuth2 client, and release train changes.
+- [Spring Cloud Config Client reference](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data, bootstrap, retry, labels, multiple URLs, security, and AOT.
+- [Spring Cloud Context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): bootstrap property sources and remote override behavior.
+- [Spring Cloud Config security advisory CVE-2026-59435](https://spring.io/security/cve-2026-59435/): Git/SVN credential exposure in property source names.
+- [Spring Cloud Config security advisory CVE-2026-59436](https://spring.io/security/cve-2026-59436/): SSH host key verification.
+- [Spring Cloud Config security advisory CVE-2026-59437](https://spring.io/security/cve-2026-59437/): MITM risk when using Git SSH.
 
-Đánh giá nâng cấp Config Server và Config Client cần dựa trên hành vi quan sát được của cả hai phía. Ma trận tương thích giúp chọn bộ version hợp lệ; contract test xác nhận request, response, precedence và retry; kiểm thử backend, security và refresh phát hiện thay đổi ngoài giao thức. Nâng cấp theo giai đoạn, giữ cấu hình tương thích ngược và chuẩn bị rollback cả binary lẫn revision cấu hình sẽ giảm rủi ro khi thay đổi release train.
+Evaluating Config Server and Config Client upgrades must rely on observed behavior from both sides. The compatibility matrix narrows down valid version pairs; contract tests validate requests, responses, precedence, and retries; backend, security, and refresh checks uncover changes outside the wire protocol. Upgrading in phases, maintaining backward-compatible configuration, and preparing rollbacks for both binaries and config revisions will reduce risk when changing release trains.

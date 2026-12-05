@@ -1,14 +1,14 @@
-# Lạm dụng broker
+# Broker Overuse
 
-## Broker không phải lựa chọn mặc định cho mọi giao tiếp
+## A broker is not the default choice for every communication
 
-Message broker như Kafka hoặc RabbitMQ giải quyết những vấn đề quan trọng: giao tiếp bất đồng bộ giữa các tiến trình, đệm tải, phân phối message, tách vòng đời producer và consumer, lưu giữ message theo policy, retry và fan-out. Nhưng broker cũng đưa thêm một hệ thống phân tán vào kiến trúc: network, authentication, topology, schema, vận hành cluster, quan sát, xử lý duplicate, ordering, replay và khôi phục sự cố.
+Message brokers like Kafka or RabbitMQ solve important problems: asynchronous inter-process communication, load buffering, message distribution, decoupling producer and consumer lifecycles, policy-based message retention, retries, and fan-out. Yet a broker also introduces another distributed system into the architecture: networking, authentication, topology, schemas, cluster operations, observability, duplicate handling, ordering, replay, and incident recovery.
 
-Lạm dụng broker xảy ra khi ứng dụng đưa message qua hạ tầng phân tán dù bài toán không cần các đặc tính đó, hoặc dùng broker để thay thế một cơ chế phù hợp hơn như lời gọi module API, application event nội bộ, transaction database hay một workflow rõ ràng.
+Broker overuse occurs when an application routes messages through distributed infrastructure even when the problem does not need those properties, or uses a broker to replace a more suitable mechanism such as a module API call, an internal application event, a database transaction, or an explicit workflow.
 
-Trong Spring Modulith, các module thường cùng chạy trong một ứng dụng. Nếu Orders cần gọi một capability của Inventory trong cùng tiến trình, việc gửi message qua Kafka chỉ để hai module trao đổi có thể biến một lời gọi nội bộ thành một quy trình phân tán. Một application event nội bộ hoặc module API có thể giải quyết vấn đề với ít điểm lỗi và dễ kiểm thử hơn.
+In Spring Modulith, modules commonly run inside a single application. If Orders needs to invoke an Inventory capability in the same process, sending a message through Kafka solely for two modules to talk turns an internal call into a distributed flow. An internal application event or module API can solve the problem with fewer failure points and simpler testing.
 
-Nguyên tắc thiết kế là chọn cơ chế giao tiếp theo ranh giới và yêu cầu thực tế. Dùng broker khi cần giao tiếp qua tiến trình hoặc tổ chức, xử lý bất đồng bộ bền vững, đệm tải hoặc phân phối độc lập. Không đưa broker vào chỉ vì hệ thống đang theo kiến trúc event-driven.
+The design principle is to choose the communication mechanism based on actual boundaries and requirements. Use a broker when crossing process or organizational boundaries, or when you need durable asynchronous delivery, load buffering, or independent fan-out. Do not introduce a broker merely because the system follows an event-driven architecture.
 
 ~~~mermaid
 flowchart TD
@@ -21,29 +21,29 @@ flowchart TD
     F -->|Yes| H[Use a broker with explicit contract and operations]
 ~~~
 
-## Nhận diện các dấu hiệu lạm dụng broker
+## Recognizing signs of broker overuse
 
-Một số dấu hiệu thường gặp:
+Several common signs:
 
-- Mọi lời gọi giữa hai module đều phải đi qua broker, kể cả khi chúng nằm trong cùng ApplicationContext.
-- Một consumer gửi message và chờ response chỉ để mô phỏng lời gọi hàm đồng bộ.
-- Mỗi method hoặc mỗi thay đổi nhỏ tạo một topic/queue riêng mà không có yêu cầu routing hay lifecycle riêng.
-- Broker được dùng làm database chính, nơi ứng dụng truy vấn trạng thái hiện tại của entity.
-- Producer phát toàn bộ entity hoặc object graph để consumer tự chọn dữ liệu.
-- Thiết kế giả định message chỉ được giao đúng một lần và không có idempotency.
-- Ứng dụng phụ thuộc vào thứ tự toàn cục giữa các partition, queue hoặc consumer.
-- Retry vô hạn khiến poison message liên tục quay lại queue.
-- Một thay đổi database và một lần publish broker được thực hiện độc lập mà không có cơ chế bảo vệ dual-write.
-- Đội phát triển phải vận hành nhiều broker hoặc nhiều cluster chỉ để đáp ứng các luồng nội bộ đơn giản.
-- Không ai sở hữu schema, retention, ACL, DLQ, replay và quy trình xử lý sự cố.
+- Every call between two modules must go through a broker, even when they live in the same `ApplicationContext`.
+- A consumer sends a message and waits for a response just to mimic a synchronous function call.
+- Every method or minor change spawns its own topic/queue with no distinct routing or lifecycle requirements.
+- The broker is used as the primary database where the application queries the current state of an entity.
+- Producers publish entire entities or object graphs so consumers can pick out data themselves.
+- The design assumes messages are delivered exactly once and omits idempotency.
+- The application relies on global ordering across partitions, queues, or consumers.
+- Unbounded retries send poison messages cycling back into the queue endlessly.
+- A database change and a broker publish happen independently without dual-write protection.
+- The team has to operate multiple brokers or clusters just to serve simple internal flows.
+- Nobody owns schemas, retention, ACLs, DLQs, replay, or incident procedures.
 
-Một dấu hiệu riêng lẻ chưa đủ kết luận kiến trúc sai. Ví dụ, cùng một ứng dụng có thể cần broker để gửi event sang hệ thống thanh toán độc lập. Cần xem mục tiêu, ranh giới, tải và yêu cầu phục hồi của từng luồng.
+A single sign alone does not prove the architecture is wrong. For example, the same application might legitimately need a broker to send events to an independent payment system. Evaluate the goal, boundaries, load, and recovery requirements of each flow.
 
-## Dùng broker cho giao tiếp nội bộ cùng tiến trình
+## Using a broker for in-process internal communication
 
-Đây là trường hợp phổ biến trong modular monolith. Orders, Inventory, Billing và Shipping là các module khác nhau nhưng cùng chạy trong một ứng dụng Spring Modulith. Chúng có thể giao tiếp qua public API hoặc application event mà không cần đưa message qua network.
+This is a frequent mistake in modular monoliths. Orders, Inventory, Billing, and Shipping are distinct modules running inside the same Spring Modulith application. They can communicate through public APIs or application events without pushing messages over the network.
 
-Ví dụ, Orders xác nhận đơn hàng và công bố OrderConfirmed:
+For example, Orders confirms an order and publishes `OrderConfirmed`:
 
 ~~~java
 public record OrderConfirmed(
@@ -60,7 +60,7 @@ class OrderConfirmationService {
 
     @Transactional
     public void confirm(UUID orderId) {
-        // Kiểm tra và cập nhật trạng thái đơn hàng.
+        // Validate and update order state.
         events.publishEvent(new OrderConfirmed(
             UUID.randomUUID(),
             orderId,
@@ -70,7 +70,7 @@ class OrderConfirmationService {
 }
 ~~~
 
-Một listener nội bộ có thể xử lý event theo ranh giới module:
+An internal listener can handle the event across the module boundary:
 
 ~~~java
 @Component
@@ -78,154 +78,154 @@ class OrderSummaryListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Cập nhật read model thuộc module sở hữu listener.
+        // Update the read model owned by the listener's module.
     }
 }
 ~~~
 
-Ví dụ minh họa cách tổ chức event nội bộ. Hãy dùng Clock được inject thay vì Instant.now() trực tiếp nếu cần kiểm thử thời gian xác định. Cấu hình listener và transaction cần tuân theo phiên bản Spring Modulith của dự án.
+This example illustrates structuring internal events. Inject a `Clock` instead of calling `Instant.now()` directly if deterministic time testing is needed. Listener and transaction configuration must follow your project's Spring Modulith version.
 
-Application event nội bộ phù hợp khi các module cùng tiến trình và cần giảm phụ thuộc trực tiếp. Module phát event không cần biết listener cụ thể nào sẽ xử lý. Spring Modulith có thể kiểm tra ranh giới module và theo dõi publication cho các listener được quản lý.
+Internal application events fit well when modules run in the same process and need reduced direct coupling. The publishing module does not need to know which specific listeners will react. Spring Modulith can verify module boundaries and track publications for managed listeners.
 
-Nếu một module cần kết quả ngay để tiếp tục quyết định nghiệp vụ, public API thường rõ ràng hơn event bất đồng bộ. Không biến một truy vấn hoặc command đồng bộ thành message rồi chờ phản hồi nếu không có yêu cầu phân tán thực sự.
+If a module needs an immediate result to continue a business decision, a public API is usually clearer than an asynchronous event. Do not turn a synchronous query or command into a message and wait for a reply unless genuine distributed requirements exist.
 
-## Phân biệt module API, application event và broker
+## Distinguishing module APIs, application events, and brokers
 
-Ba cơ chế có vai trò khác nhau:
+These three mechanisms play different roles:
 
-| Cơ chế | Dùng khi | Đặc tính |
+| Mechanism | When to use | Characteristics |
 |---|---|---|
-| Module public API | Module gọi capability hoặc cần kết quả ngay | Lời gọi trong cùng tiến trình, dễ theo dõi luồng điều khiển |
-| Application event nội bộ | Một module công bố sự kiện để listener trong ứng dụng phản ứng độc lập | Giảm phụ thuộc trực tiếp, không nhất thiết đi qua network |
-| Message broker | Producer và consumer ở các tiến trình/hệ thống khác nhau hoặc cần buffering/durable asynchronous delivery | Có network, topology, delivery semantics và chi phí vận hành riêng |
+| Module public API | Module invokes a capability or needs an immediate result | In-process call, easy-to-follow control flow |
+| Internal application event | One module announces an event for in-app listeners to react independently | Reduces direct dependencies, does not necessarily traverse the network |
+| Message broker | Producer and consumer live in separate processes/systems, or buffering/durable async delivery is required | Carries networking, topology, delivery semantics, and dedicated operational cost |
 
-Không dùng event để che giấu một dependency đồng bộ. Nếu Orders không thể xác nhận đơn hàng khi Inventory chưa giữ được hàng, một lời gọi module API hoặc một workflow có trạng thái có thể diễn đạt dependency tốt hơn việc phát event rồi giả định Inventory đã xử lý xong.
+Do not use events to hide a synchronous dependency. If Orders cannot confirm an order unless Inventory has reserved stock, a module API call or a stateful workflow expresses that dependency better than emitting an event and assuming Inventory finished.
 
-Ngược lại, nếu Notification chỉ cần phản ứng sau khi đơn hàng đã xác nhận, event nội bộ là phù hợp. Nếu Notification chạy ở một service độc lập hoặc cần broker giữ message khi service tạm ngừng, externalization qua broker có thể đáng giá.
+Conversely, if Notification merely needs to react after an order is confirmed, an internal event fits well. If Notification runs as an independent service or needs a broker to hold messages during service downtime, externalizing through a broker may be worthwhile.
 
-## Anti-pattern: biến broker thành RPC
+## Anti-pattern: turning the broker into RPC
 
-Một luồng RPC qua broker thường có dạng:
+An RPC-over-broker flow typically looks like:
 
-1. Service A gửi command message lên queue.
-2. Service B nhận command và xử lý.
-3. Service B gửi response vào reply queue.
-4. Service A chờ correlation ID tương ứng.
-5. Timeout dẫn đến retry hoặc gửi lại command.
+1. Service A sends a command message to a queue.
+2. Service B receives the command and processes it.
+3. Service B sends a response to a reply queue.
+4. Service A waits on the matching correlation ID.
+5. Timeouts trigger retries or resending the command.
 
-Cách này tạo nhiều vấn đề nếu mục tiêu chỉ là gọi một API:
+This creates multiple problems when the goal is simply calling an API:
 
-- Caller vẫn bị chặn chờ kết quả nhưng phải quản lý timeout, correlation và reply queue.
-- Khó xác định request đã được xử lý hay response bị mất.
-- Retry có thể thực hiện command nhiều lần.
-- Trace và exception propagation phức tạp hơn lời gọi trực tiếp.
-- Broker trở thành dependency bắt buộc cho thao tác cần phản hồi ngay.
+- The caller still blocks waiting for a result while having to manage timeouts, correlation, and reply queues.
+- Hard to determine whether the request was processed or the reply was lost.
+- Retries can execute the command multiple times.
+- Tracing and exception propagation are more complex than direct calls.
+- The broker becomes a hard dependency for operations requiring immediate responses.
 
-Dùng request/reply qua broker khi có lý do rõ ràng như kết nối qua network không đồng bộ, client không thể giữ kết nối trực tiếp hoặc cần giao thức message đã chuẩn hóa. Nếu không, dùng HTTP/gRPC giữa tiến trình hoặc module API trong cùng ứng dụng.
+Use request/reply over a broker only when there is a clear reason, such as traversing asynchronous networks, clients unable to hold direct connections, or standardized messaging protocols. Otherwise, use HTTP/gRPC between processes or module APIs within the same application.
 
-Nếu business workflow thực sự bất đồng bộ, hãy mô hình hóa trạng thái như ACCEPTED, PROCESSING, COMPLETED và FAILED. Trả về operation ID cho caller thay vì giả vờ có lời gọi đồng bộ.
+If the business workflow is genuinely asynchronous, model explicit states such as `ACCEPTED`, `PROCESSING`, `COMPLETED`, and `FAILED`. Return an operation ID to the caller instead of pretending it is a synchronous call.
 
-## Anti-pattern: phát event cho mọi thao tác nhỏ
+## Anti-pattern: publishing events for every tiny operation
 
-Không phải mọi thay đổi nội bộ đều cần trở thành event công khai. Các event quá chi tiết có thể làm lộ cấu trúc triển khai và khiến consumer phụ thuộc vào bước nội bộ.
+Not every internal change needs to become a public event. Overly granular events expose implementation structure and couple consumers to internal steps.
 
-Ví dụ, một service phát UserNameTrimmed, AddressFieldNormalized và TemporaryFlagRemoved như các event độc lập chỉ vì đó là các bước trong một method. Consumer không cần biết những bước kỹ thuật đó; chúng không đại diện cho sự kiện nghiệp vụ ổn định.
+For instance, a service publishes `UserNameTrimmed`, `AddressFieldNormalized`, and `TemporaryFlagRemoved` as standalone events solely because they are steps inside a method. Consumers do not need to know those technical steps; they do not represent stable business events.
 
-Nên công bố event có ý nghĩa nghiệp vụ như CustomerRegistered hoặc OrderConfirmed khi trạng thái nghiệp vụ đã thay đổi và consumer có lý do phản ứng.
+Publish business-meaningful events such as `CustomerRegistered` or `OrderConfirmed` when business state has changed and consumers have a reason to react.
 
-Event contract nên mô tả điều đã xảy ra, không mô tả từng dòng code hoặc từng bước triển khai. Nếu consumer cần một capability, cung cấp API. Nếu cần biết kết quả nghiệp vụ, phát domain/application event ở thời điểm phù hợp.
+Event contracts should describe what happened, not individual lines of code or implementation steps. If consumers need a capability, expose an API. If they need business outcomes, emit domain/application events at the right moment.
 
-## Anti-pattern: topic và queue cho từng module hoặc từng event nhỏ
+## Anti-pattern: a topic and queue for every module or tiny event
 
-Tạo một topic hoặc queue riêng cho mọi event type có thể làm topology phình to. Mỗi destination cần ACL, retention, monitoring, alert, capacity, naming, cleanup và owner. Nhiều destination nhỏ cũng khiến việc quản lý schema, consumer group và replay khó hơn.
+Creating a dedicated topic or queue for every event type causes topology bloat. Every destination needs ACLs, retention, monitoring, alerts, capacity planning, naming, cleanup, and an owner. Lots of small destinations also complicate schema management, consumer groups, and replays.
 
-Không có một quy tắc duy nhất rằng mỗi event type phải có một topic hoặc mọi event phải chung một topic. Thiết kế destination dựa trên:
+There is no single rule that every event type must have its own topic or that every event must share one topic. Design destinations around:
 
-- Nhu cầu retention và replay.
-- Số lượng consumer và cách subscription.
-- Security boundary và quyền truy cập.
-- Throughput, partitioning và ordering.
-- Lifecycle và ownership.
-- Chính sách retry, DLQ và data classification.
+- Retention and replay needs.
+- Number of consumers and subscription patterns.
+- Security boundaries and access permissions.
+- Throughput, partitioning, and ordering.
+- Lifecycle and ownership.
+- Retry, DLQ, and data classification policies.
 
-Kafka thường dùng topic cho một luồng record có retention và partitioning; consumer group tạo các subscription độc lập. RabbitMQ thường định tuyến qua exchange tới queue theo binding; queue biểu diễn nơi message chờ một nhóm consumer. Hai mô hình không nên bị ép vào cùng một sơ đồ topology.
+Kafka typically uses topics for retained, partitioned record streams; consumer groups create independent subscriptions. RabbitMQ typically routes via exchanges to queues using bindings; queues represent places where messages wait for a group of consumers. Do not force both models into the same topology pattern.
 
-Nhóm nhiều event vào cùng destination có thể hợp lý nếu chúng có cùng security, retention, throughput và ownership. Tách destination khi cần cách ly tải, quyền truy cập hoặc lifecycle. Tránh cả hai cực đoan: một destination cho mọi thứ và một destination cho từng chi tiết nhỏ.
+Grouping multiple events onto one destination can make sense if they share security, retention, throughput, and ownership. Split destinations when load isolation, access control, or lifecycles diverge. Avoid both extremes: one destination for everything and one destination per tiny detail.
 
-## Anti-pattern: dùng broker làm database hoặc source of truth
+## Anti-pattern: using the broker as a database or source of truth
 
-Broker phục vụ giao nhận message theo semantics của nó. Nó không tự thay thế database nghiệp vụ hoặc API truy vấn trạng thái hiện tại.
+A broker exists to deliver messages under its semantics. It does not replace a business database or an API for querying current state.
 
-Kafka có thể giữ log trong thời gian dài và hỗ trợ replay trong retention, nhưng compaction, retention policy, partitioning và consumer offset có mục đích riêng. RabbitMQ queue chủ yếu giữ message đang chờ xử lý và thường loại message sau acknowledgement. Không nên thiết kế ứng dụng dựa trên giả định mọi message sẽ luôn có thể truy vấn như một bản ghi nghiệp vụ.
+Kafka can retain logs for long periods and support replay within retention, yet compaction, retention policies, partitioning, and consumer offsets serve specific purposes. RabbitMQ queues primarily hold messages awaiting processing and typically remove them after acknowledgement. Do not design an application assuming every message will always be queryable like a business record.
 
-Không dùng queue để trả lời câu hỏi “đơn hàng hiện đang ở trạng thái nào?” hoặc “số dư hiện tại là bao nhiêu?”. Hãy truy vấn module sở hữu dữ liệu hoặc read model phù hợp.
+Do not use a queue to answer "what state is this order in right now?" or "what is the current balance?". Query the data-owning module or an appropriate read model.
 
-Nếu cần lịch sử event lâu dài, audit hoặc event sourcing, thiết kế event store với schema, transaction, retention, query và governance phù hợp. Không coi broker retention là cam kết lưu trữ lịch sử vô hạn.
+If long-term event history, auditing, or event sourcing is required, design an event store with proper schemas, transactions, retention, queries, and governance. Do not treat broker retention as an infinite historical storage guarantee.
 
-## Anti-pattern: gửi toàn bộ entity hoặc object graph
+## Anti-pattern: sending full entities or object graphs
 
-Đưa toàn bộ JPA entity, aggregate hoặc dữ liệu liên quan vào message làm tăng coupling và payload size. Consumer có thể bắt đầu phụ thuộc vào field nội bộ không nằm trong contract ổn định. Payload lớn còn tăng serialization, network, broker storage, retry cost và nguy cơ lộ dữ liệu.
+Putting entire JPA entities, aggregates, or related data graphs into messages increases coupling and payload size. Consumers can start depending on internal fields outside any stable contract. Large payloads also inflate serialization, network traffic, broker storage, retry costs, and data exposure risks.
 
-Event nên chứa snapshot hoặc dữ liệu tối thiểu cần cho ý nghĩa sự kiện và consumer đã được xác định. Có thể gửi aggregate ID và các thuộc tính cần thiết, nhưng nếu consumer phải gọi producer để lấy dữ liệu thì cần cân nhắc consistency và availability.
+Events should contain a snapshot or the minimal data needed for the event's meaning and identified consumers. You can send an aggregate ID and essential attributes, though if consumers must call back to the producer for data, evaluate consistency and availability.
 
-Không gửi một object graph chứa lazy proxy, quan hệ vòng hoặc dữ liệu nhạy cảm không cần thiết. Dùng event DTO riêng, versioned schema và field definitions rõ ràng.
+Do not send an object graph containing lazy proxies, cyclic references, or unnecessary sensitive data. Use dedicated event DTOs, versioned schemas, and explicit field definitions.
 
-Nếu payload lớn thực sự cần thiết, xem xét lưu blob ở object storage và truyền reference có quyền truy cập, checksum, content type và retention rõ ràng. Cần bảo đảm consumer có thể lấy blob trong thời gian xử lý và quyền truy cập được giới hạn.
+If a large payload is genuinely needed, consider storing the blob in object storage and passing a reference with clear access controls, checksum, content type, and retention. Ensure consumers can retrieve the blob within the processing window and keep access restricted.
 
-## Anti-pattern: giả định exactly-once và bỏ qua idempotency
+## Anti-pattern: assuming exactly-once and skipping idempotency
 
-Broker có thể cung cấp các semantics giao nhận khác nhau, nhưng end-to-end exactly-once giữa broker, database và API bên ngoài là một yêu cầu khó. Consumer có thể commit database thành công rồi mất acknowledgement; broker sẽ giao lại message. Producer có thể gửi thành công nhưng không nhận confirm; retry có thể tạo duplicate.
+Brokers can offer various delivery semantics, yet end-to-end exactly-once across a broker, database, and external APIs is demanding to achieve. A consumer may commit to the database successfully and then lose its acknowledgement; the broker will redeliver the message. A producer may send successfully without receiving confirmation; retries can introduce duplicates.
 
-Vì vậy, consumer cần idempotency:
+Therefore, consumers need idempotency:
 
-- Event ID ổn định qua retry và replay.
-- Unique constraint theo consumer và event ID.
-- Ghi nhận processed event cùng transaction với side effect database.
-- Business key chống tạo trùng thực thể.
-- Idempotency key cho API bên ngoài.
-- Outbox cho event tiếp theo cần publish.
+- Stable event IDs across retries and replays.
+- Unique constraints keyed by consumer and event ID.
+- Recording processed events in the same transaction as database side effects.
+- Business keys preventing duplicate entity creation.
+- Idempotency keys for external APIs.
+- An outbox for subsequent events to publish.
 
-Không dựa vào cờ redelivered, offset hoặc broker message ID làm định danh nghiệp vụ nếu contract cần một event ID xuyên suốt nhiều lần publish và transport.
+Do not rely on redelivered flags, offsets, or broker message IDs as business identifiers when contracts need a single event ID spanning multiple publishes and transports.
 
-Một message được giao một lần ở một tầng broker không có nghĩa toàn bộ nghiệp vụ chỉ xảy ra một lần. Hãy thiết kế consumer an toàn với duplicate.
+A message delivered once at one broker layer does not mean the overall business effect happens once. Design consumers to be duplicate-safe.
 
-## Anti-pattern: dựa vào thứ tự toàn cục
+## Anti-pattern: relying on global ordering
 
-Nhiều hệ thống cần giữ thứ tự event theo aggregate, nhưng broker thường chỉ bảo đảm ordering trong phạm vi hẹp.
+Many systems need per-aggregate event ordering, yet brokers typically guarantee ordering only within narrow scopes.
 
-Kafka bảo đảm thứ tự record trong một partition; không có thứ tự toàn cục giữa các partition. RabbitMQ queue có thể giao message cho nhiều consumer và hoàn tất không theo thứ tự enqueue khi xử lý song song hoặc redelivery.
+Kafka guarantees record order within a single partition; there is no global order across partitions. A RabbitMQ queue can deliver messages to multiple consumers and finish out of enqueue order during parallel processing or redeliveries.
 
-Nếu mọi consumer đều cần thấy một thứ tự toàn cục, thiết kế có thể bị nghẽn bởi một partition hoặc một consumer duy nhất.
+If every consumer had to see a single global order, the design could bottleneck on one partition or a single consumer.
 
-Thay vào đó:
-- Xác định ordering cần ở mức aggregate, tenant hay toàn hệ thống.
-- Dùng aggregate ID làm Kafka key khi cần giữ event của cùng aggregate trên một partition.
-- Dùng aggregate version/sequence để phát hiện event cũ hoặc gap.
-- Tuần tự hóa theo key khi nghiệp vụ yêu cầu.
-- Không dựa vào timestamp đơn thuần để suy ra thứ tự nhân quả.
+Instead:
+- Determine whether ordering is needed per aggregate, per tenant, or system-wide.
+- Use aggregate ID as the Kafka key when events for the same aggregate must land on one partition.
+- Use aggregate version/sequence to detect stale events or gaps.
+- Serialize processing by key when business rules demand it.
+- Do not rely on timestamps alone to infer causal order.
 
-Nếu event độc lập, cho phép xử lý song song và không tạo ordering giả tạo.
+When events are independent, allow parallel processing and avoid imposing artificial ordering.
 
-## Anti-pattern: retry vô hạn và không có quarantine
+## Anti-pattern: infinite retries and no quarantine
 
-Retry không sửa được payload sai, schema không hỗ trợ, authorization thất bại hoặc business invariant đã thay đổi. Retry vô hạn có thể chiếm worker, tạo log/alert liên tục, làm queue tăng và trì hoãn message hợp lệ.
+Retries cannot fix malformed payloads, unsupported schemas, authorization failures, or changed business invariants. Infinite retries tie up workers, flood logs/alerts, grow queues, and delay valid messages.
 
-Phân loại lỗi:
+Classify errors:
 
-| Loại lỗi | Xử lý phù hợp |
+| Error type | Appropriate handling |
 |---|---|
-| Lỗi network/database tạm thời | Retry có backoff, jitter và giới hạn |
-| Downstream rate limit | Tuân theo retry-after và throttle |
-| Schema không tương thích | Quarantine, cập nhật consumer hoặc upcast |
-| Payload không hợp lệ | Reject/DLQ và điều tra producer |
-| Authorization thất bại | Reject và audit |
-| Business rule không còn đúng | Đối soát hoặc correction workflow |
+| Transient network/database errors | Retry with backoff, jitter, and limits |
+| Downstream rate limits | Honor retry-after and throttle |
+| Incompatible schema | Quarantine, upgrade consumer, or upcast |
+| Invalid payload | Reject/DLQ and investigate producer |
+| Authorization failure | Reject and audit |
+| Business rule no longer valid | Reconcile or run a correction workflow |
 
-DLQ cần owner, alert, retention và quy trình redrive. Redrive phải giữ event ID, có idempotency và kiểm tra trạng thái nghiệp vụ. Không tự động replay toàn bộ DLQ sau khi deploy một bản sửa nếu trong đó có nhiều nhóm lỗi khác nhau.
+DLQs need an owner, alerts, retention, and a redrive procedure. Redrives must preserve event IDs, maintain idempotency, and check business state. Do not blindly replay an entire DLQ after deploying a fix if it holds multiple unrelated error categories.
 
-## Anti-pattern: dual-write database và broker không có bảo vệ
+## Anti-pattern: unprotected dual-writes to database and broker
 
-Một luồng thường gặp:
+A common pattern:
 
 ~~~java
 @Transactional
@@ -239,95 +239,95 @@ public void confirmOrder(UUID orderId) {
 }
 ~~~
 
-Database và broker không tự tham gia cùng một local transaction. Nếu database commit nhưng publish thất bại, consumer không nhận event. Nếu broker nhận message nhưng database rollback hoặc acknowledgement không rõ ràng, consumer có thể xử lý event không tương ứng với trạng thái đã commit.
+The database and broker do not automatically participate in the same local transaction. If the database commits while publishing fails, consumers never receive the event. If the broker receives the message while the database rolls back or acknowledgement is ambiguous, consumers can process an event that does not match committed state.
 
-Không giải quyết bằng cách chỉ đặt hai lời gọi trong cùng method có @Transactional. Transaction manager của database không tự bảo đảm atomicity với broker trừ khi có cấu hình distributed transaction thực sự và trade-off phù hợp.
+Do not solve this merely by putting both calls inside one `@Transactional` method. A database transaction manager does not guarantee atomicity with a broker unless a true distributed transaction is configured with its accompanying trade-offs.
 
-Với yêu cầu không mất event, cân nhắc transactional outbox: ghi thay đổi nghiệp vụ và outbox record trong cùng database transaction; relay publish record sau commit và đánh dấu trạng thái theo kết quả gửi. Consumer vẫn cần idempotency vì relay có thể gửi lại.
+When event loss is unacceptable, consider a transactional outbox: persist business changes and an outbox record in the same database transaction; a relay publishes records after commit and updates status based on send results. Consumers still need idempotency because the relay may resend.
 
-Trong Spring Modulith, Event Publication Registry hỗ trợ theo dõi publication cho listener được quản lý. Cơ chế persistence và externalization cần được cấu hình theo yêu cầu; không giả định registry tự động thay thế mọi outbox hoặc bảo đảm end-to-end exactly-once.
+In Spring Modulith, the Event Publication Registry tracks publications for managed listeners. Persistence and externalization mechanisms must be configured according to requirements; do not assume the registry automatically replaces every outbox or guarantees end-to-end exactly-once.
 
-## Anti-pattern: dùng broker để né thiết kế module
+## Anti-pattern: using a broker to bypass module design
 
-Nếu module A không được phép truy cập repository của module B, thêm broker giữa hai module không tự động sửa được dependency sai. Nó chỉ chuyển dependency thành schema, topic, routing, credential và consumer lifecycle.
+If module A is not permitted to access module B's repository, putting a broker between them does not automatically fix the bad dependency. It merely shifts the dependency into schemas, topics, routing, credentials, and consumer lifecycles.
 
-Trong modular monolith, hãy công bố public API hoặc application event tại ranh giới module. Dùng công cụ kiểm tra cấu trúc của Spring Modulith để phát hiện dependency không hợp lệ.
+In a modular monolith, publish a public API or application event at the module boundary. Use Spring Modulith's architectural verification tools to catch invalid dependencies.
 
-Nếu hai module cần chia sẻ dữ liệu, xác định module sở hữu dữ liệu và hợp đồng truy cập. Không để cả hai cùng ghi một database table rồi dùng event để thông báo sau đó. Nếu một module cần snapshot, phát event với dữ liệu được công bố rõ hoặc gọi API đọc có kiểm soát.
+If two modules must share data, establish which module owns the data and define the access contract. Do not let both write to the same database table and use events to notify afterward. If a module needs a snapshot, publish an event with clearly published data or expose a controlled read API.
 
-Broker không thay thế thiết kế bounded context, ownership hoặc transaction boundary.
+A broker is no substitute for designing bounded contexts, ownership, or transaction boundaries.
 
-## Anti-pattern: chọn công nghệ theo trào lưu
+## Anti-pattern: hype-driven technology selection
 
-Kafka và RabbitMQ có mô hình vận hành khác nhau. Chọn công nghệ dựa trên yêu cầu:
+Kafka and RabbitMQ have different operational models. Choose technology based on requirements:
 
-| Nhu cầu | Cân nhắc |
+| Need | Consideration |
 |---|---|
-| Log record có retention, replay theo offset, nhiều consumer group | Kafka hoặc nền tảng log tương đương |
-| Work queue, routing exchange/binding, acknowledgement và DLQ | RabbitMQ hoặc broker queue tương đương |
-| Giao tiếp nội bộ trong cùng ApplicationContext | Spring application event |
-| Gọi capability đồng bộ giữa module | Module public API |
-| Gọi service độc lập cần phản hồi ngay | HTTP/gRPC |
-| Lưu trạng thái nghiệp vụ và truy vấn hiện tại | Database/read model |
-| Chuyển thay đổi database sang hệ thống khác | CDC hoặc outbox tùy yêu cầu |
+| Retained record log, offset-based replay, multiple consumer groups | Kafka or an equivalent log platform |
+| Work queues, exchange/binding routing, acknowledgements, and DLQs | RabbitMQ or an equivalent queue broker |
+| Internal communication within the same `ApplicationContext` | Spring application events |
+| Synchronous capability calls between modules | Module public API |
+| Calling independent services needing an immediate response | HTTP/gRPC |
+| Storing business state and querying current data | Database/read model |
+| Streaming database changes to external systems | CDC or outbox depending on requirements |
 
-Không chọn Kafka chỉ vì cần gửi một task nhỏ tới một worker nếu queue semantics đơn giản hơn. Không chọn RabbitMQ làm event log dài hạn nếu yêu cầu replay/retention/partition semantics phù hợp hơn với nền tảng log.
+Do not pick Kafka just to dispatch a small task to a worker when queue semantics are simpler. Do not pick RabbitMQ as a long-term event log when replay/retention/partition semantics better suit a log platform.
 
-Cũng tránh vận hành nhiều broker cùng lúc nếu lợi ích không đủ bù chi phí về chuyên môn, bảo mật, monitoring, backup, upgrade và incident response.
+Also avoid running multiple brokers simultaneously unless the benefits outweigh the cost of expertise, security, monitoring, backups, upgrades, and incident response.
 
-## Khi nào broker thực sự đáng dùng?
+## When is a broker truly worth using?
 
-Broker thường đáng giá khi một hoặc nhiều điều kiện sau là yêu cầu thật:
+A broker is usually worthwhile when one or more of the following are genuine requirements:
 
-- Producer và consumer chạy ở tiến trình hoặc tổ chức khác nhau.
-- Consumer có thể ngừng hoạt động tạm thời nhưng message cần được giữ lại.
-- Producer cần tiếp tục mà không chờ consumer hoàn tất.
-- Một event cần được phân phối tới nhiều consumer độc lập.
-- Cần đệm tải để tách tốc độ producer và consumer.
-- Cần retention/replay theo policy để phục hồi hoặc rebuild.
-- Hệ thống cần scale consumer độc lập.
-- Cần giao thức tích hợp được quản trị, có schema, ACL và observability.
+- Producers and consumers run in separate processes or organizations.
+- Consumers may go offline temporarily while messages must be retained.
+- Producers must proceed without waiting for consumers to finish.
+- One event must be distributed to multiple independent consumers.
+- Load buffering is required to decouple producer and consumer rates.
+- Policy-governed retention/replay is needed for recovery or rebuilds.
+- The system needs to scale consumers independently.
+- A governed integration protocol with schemas, ACLs, and observability is required.
 
-Ngay cả khi broker cần thiết, chỉ externalize những event có mục đích tích hợp rõ. Không nhất thiết mọi application event nội bộ đều phải đi qua broker.
+Even when a broker is needed, externalize only events with clear integration purposes. Not every internal application event needs to pass through a broker.
 
-## Ma trận quyết định chọn cơ chế giao tiếp
+## Decision matrix for choosing communication mechanisms
 
-Có thể dùng các câu hỏi sau để quyết định:
+Use these questions to guide decisions:
 
-| Câu hỏi | Nếu có | Hướng phù hợp |
+| Question | If yes | Appropriate direction |
 |---|---|---|
-| Caller cần kết quả ngay để tiếp tục? | Có | Public API hoặc HTTP/gRPC |
-| Hai thành phần cùng ApplicationContext? | Có | Public API hoặc application event nội bộ |
-| Consumer có thể offline nhưng cần nhận lại message? | Có | Broker với durability và retry policy |
-| Nhiều hệ thống độc lập cần nhận cùng event? | Có | Broker với subscription/queue riêng |
-| Cần lưu lịch sử nghiệp vụ để query và replay dài hạn? | Có | Event store/archive được thiết kế riêng |
-| Chỉ cần chuyển DB change sang downstream? | Có | Outbox hoặc CDC theo semantics |
-| Chỉ là tác vụ nền đơn giản trong một ứng dụng? | Có | Executor/job queue nội bộ nếu đủ yêu cầu |
+| Does the caller need an immediate result to continue? | Yes | Public API or HTTP/gRPC |
+| Are both components in the same `ApplicationContext`? | Yes | Public API or internal application event |
+| Can the consumer be offline yet still needs missed messages? | Yes | Broker with durability and retry policies |
+| Do multiple independent systems need the same event? | Yes | Broker with separate subscriptions/queues |
+| Is long-term business history needed for querying and replay? | Yes | Purpose-built event store/archive |
+| Simply forwarding DB changes downstream? | Yes | Outbox or CDC matching semantics |
+| Just a simple background task within one application? | Yes | Internal executor/job queue if sufficient |
 
-Không dùng bảng như luật tuyệt đối. Cần xem security, latency, throughput, availability, ordering, consistency và năng lực vận hành của tổ chức.
+Do not treat the table as an absolute law. Factor in security, latency, throughput, availability, ordering, consistency, and organizational operational capacity.
 
-## Thiết kế broker boundary khi đã có lý do sử dụng
+## Designing broker boundaries when justified
 
-Khi quyết định dùng broker, cần định nghĩa rõ contract và ownership:
+Once you decide to use a broker, define contracts and ownership explicitly:
 
-- Producer sở hữu event type và schema.
-- Consumer sở hữu cách xử lý và idempotency.
-- Destination có owner, retention và security policy.
-- Event ID ổn định qua retry và replay.
-- Schema có version và compatibility policy.
-- Retry có giới hạn, backoff và quarantine.
-- Ordering được xác định theo partition/key hoặc queue semantics.
-- Consumer có capacity, backpressure và graceful shutdown.
-- Có dashboard backlog, lag, publish failure và processing failure.
-- Có runbook replay, DLQ redrive và incident response.
+- Producers own event types and schemas.
+- Consumers own processing logic and idempotency.
+- Destinations have owners, retention, and security policies.
+- Event IDs remain stable across retries and replays.
+- Schemas have versioning and compatibility policies.
+- Retries have bounds, backoff, and quarantine.
+- Ordering is defined by partition/key or queue semantics.
+- Consumers enforce capacity, backpressure, and graceful shutdown.
+- Dashboards track backlogs, lag, publish failures, and processing failures.
+- Runbooks cover replay, DLQ redrive, and incident response.
 
-Không để broker topology trở thành API ẩn mà không có tài liệu. Topic, exchange, queue, routing key, consumer group, header và schema đều là một phần của integration contract.
+Do not let broker topology become an undocumented hidden API. Topics, exchanges, queues, routing keys, consumer groups, headers, and schemas are all part of the integration contract.
 
-## Tích hợp broker có chọn lọc với Spring Modulith
+## Selective broker integration with Spring Modulith
 
-Spring Modulith giúp tổ chức module và application event bên trong ứng dụng. Có thể dùng event nội bộ để tách producer khỏi listener, sau đó externalize một số event được chọn tới hệ thống ngoài.
+Spring Modulith helps organize modules and application events inside an application. You can use internal events to decouple producers from listeners, then externalize only selected events to external systems.
 
-Một luồng hợp lý:
+A sensible flow:
 
 ~~~mermaid
 flowchart TD
@@ -339,93 +339,93 @@ flowchart TD
     F --> G[External consumer]
 ~~~
 
-Các điểm cần lưu ý:
+Key points to keep in mind:
 
-- Public API dùng khi cần kết quả đồng bộ.
-- Application event nội bộ dùng khi module khác phản ứng với thay đổi đã xảy ra.
-- Externalization chỉ áp dụng cho event có consumer ngoài ứng dụng.
-- Event Publication Registry theo dõi publication theo listener; nó không phải event store tổng quát.
-- Outbox/relay và broker delivery cần idempotency, retry và observability.
-- Không để consumer bên ngoài phụ thuộc vào class nội bộ của module producer; công bố wire contract ổn định.
+- Use public APIs when synchronous results are required.
+- Use internal application events when other modules react to occurred changes.
+- Apply externalization only to events with consumers outside the application.
+- The Event Publication Registry tracks publications per listener; it is not a general-purpose event store.
+- Outbox/relays and broker delivery require idempotency, retries, and observability.
+- Do not let external consumers depend on internal classes of the producer module; publish stable wire contracts.
 
-Nếu ứng dụng chưa cần tách tiến trình, có thể giữ event nội bộ. Khi một consumer cần scale hoặc deploy độc lập, externalize đúng event đó và kiểm tra lại transaction, schema, security và operational readiness.
+If the application does not yet need process separation, keep events internal. When a consumer needs independent scaling or deployment, externalize that specific event and re-verify transactions, schemas, security, and operational readiness.
 
-## Lộ trình loại bỏ broker không cần thiết
+## Roadmap for removing unnecessary brokers
 
-Nếu hệ thống đã có broker giữa các module cùng tiến trình, không nên xóa ngay khi chưa hiểu consumer và side effect.
+If a system already routes through a broker between in-process modules, do not tear it out before understanding consumers and side effects.
 
-Một lộ trình có kiểm soát:
+A controlled migration roadmap:
 
-1. Liệt kê producer, consumer, destination, routing và side effect của luồng.
-2. Xác định consumer nào nằm cùng ứng dụng và consumer nào ở ngoài.
-3. Phân loại luồng cần phản hồi đồng bộ, event nội bộ hay delivery bền vững qua broker.
-4. Công bố module API hoặc application event nội bộ tương ứng.
-5. Chuyển một consumer tại một thời điểm, giữ hành vi tương đương.
-6. Đối chiếu kết quả giữa đường cũ và đường mới trong môi trường kiểm thử/canary.
-7. Dừng publish broker sau khi xác nhận không còn consumer phụ thuộc.
-8. Chờ hết backlog, retention/replay window và hoàn tất migration consumer.
-9. Thu hồi ACL, xóa destination không còn dùng và cập nhật runbook.
-10. Theo dõi latency, lỗi và side effect sau khi loại bỏ broker.
+1. Inventory producers, consumers, destinations, routing, and side effects of the flow.
+2. Identify which consumers run inside the same application and which are external.
+3. Classify flows into synchronous responses, internal events, or durable broker delivery.
+4. Expose the corresponding module API or internal application event.
+5. Migrate one consumer at a time, preserving equivalent behavior.
+6. Compare results between the old and new paths in testing/canary environments.
+7. Stop publishing to the broker after confirming no dependent consumers remain.
+8. Wait out backlogs and retention/replay windows while finishing consumer migration.
+9. Revoke ACLs, remove unused destinations, and update runbooks.
+10. Monitor latency, errors, and side effects after removing the broker.
 
-Nếu phải chạy song song hai đường trong thời gian chuyển tiếp, tránh để cả hai cùng tạo side effect. Có thể dùng shadow processing không ghi dữ liệu hoặc idempotency/business key chung để kiểm soát duplicate.
+If both paths must run in parallel during transition, avoid letting both produce side effects. Use non-writing shadow processing or shared idempotency/business keys to guard against duplicates.
 
-Không xóa topic/queue trước khi xác minh không còn consumer, message tồn đọng hoặc yêu cầu audit.
+Do not delete topics/queues before verifying zero active consumers, zero pending messages, and no remaining audit requirements.
 
-## Kiểm thử để phát hiện lạm dụng và rủi ro broker
+## Testing to uncover broker overuse and risks
 
-Kiểm thử không chỉ xác nhận message gửi được. Cần chứng minh cơ chế được chọn đáp ứng yêu cầu và không tạo coupling ngoài ý muốn.
+Tests must do more than verify a message can be sent. They should prove the chosen mechanism meets requirements without introducing unintended coupling.
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 |---|---|
-| Module test | Module có thể hoạt động qua public API mà không cần broker không? |
-| Application event test | Listener nội bộ nhận đúng event và xử lý sau commit không? |
-| Architecture test | Dependency giữa module có tuân thủ ranh giới không? |
-| Contract test | Producer và consumer có thống nhất schema/version không? |
-| Broker integration test | Routing, acknowledgement, retry và DLQ hoạt động đúng không? |
-| Failure test | Broker outage có làm hỏng luồng không cần broker không? |
-| Duplicate test | Consumer có idempotent khi redelivery/replay không? |
-| Load test | Broker và consumer có xử lý được throughput/backpressure không? |
-| Security test | Producer/consumer chỉ truy cập destination được cấp không? |
-| Recovery test | Có thể replay và đối soát mà không tạo side effect trùng không? |
+| Module test | Can modules work through public APIs without needing a broker? |
+| Application event test | Do internal listeners receive the right events and process post-commit? |
+| Architecture test | Do inter-module dependencies respect boundaries? |
+| Contract test | Do producers and consumers agree on schemas/versions? |
+| Broker integration test | Do routing, acknowledgements, retries, and DLQs behave properly? |
+| Failure test | Does a broker outage break flows that do not need a broker? |
+| Duplicate test | Are consumers idempotent under redelivery/replay? |
+| Load test | Can the broker and consumers sustain target throughput/backpressure? |
+| Security test | Do producers/consumers access only granted destinations? |
+| Recovery test | Can replays and reconciliation run without duplicating side effects? |
 
-Nếu một unit test nội bộ cần khởi động Kafka chỉ để gọi một service, đó là dấu hiệu cần xem lại test boundary và dependency injection. Ngược lại, nếu test mục tiêu là externalization thì broker thật hoặc container tương đương là cần thiết.
+If an internal unit test has to spin up Kafka just to invoke a service, that is a sign to revisit test boundaries and dependency injection. Conversely, if the test targets externalization, a real broker or equivalent container is warranted.
 
-## Các chỉ số vận hành cần theo dõi
+## Operational metrics to monitor
 
-Khi broker được dùng đúng chỗ, vẫn phải quản lý chi phí và độ tin cậy:
+Even when a broker is used in the right places, cost and reliability must be managed:
 
-- Publish latency và publish failure rate.
-- Consumer lag hoặc queue depth.
-- Message age và oldest pending age.
-- Retry count, redelivery và DLQ volume.
-- Duplicate skipped và idempotency conflict.
-- Serialization/schema error.
-- Broker availability, disk, memory, network và replication health.
-- Consumer throughput, processing latency và downstream error.
-- Số destination, consumer group và policy chưa có owner.
+- Publish latency and publish failure rate.
+- Consumer lag or queue depth.
+- Message age and oldest pending age.
+- Retry counts, redeliveries, and DLQ volume.
+- Skipped duplicates and idempotency conflicts.
+- Serialization/schema errors.
+- Broker availability, disk, memory, network, and replication health.
+- Consumer throughput, processing latency, and downstream errors.
+- Number of destinations, consumer groups, and policies lacking an owner.
 
-Không dùng event ID hoặc aggregate ID làm metric label vì cardinality lớn. Dùng chúng trong structured logs và traces để điều tra một event cụ thể.
+Do not use event IDs or aggregate IDs as metric labels due to high cardinality. Keep them in structured logs and traces to investigate specific events.
 
-Nếu broker chỉ phục vụ giao tiếp nội bộ đơn giản nhưng chi phí vận hành, độ trễ và số lỗi tăng đáng kể, hãy đánh giá lại lợi ích kiến trúc so với module API hoặc application event nội bộ.
+If a broker serves only simple internal communication while noticeably raising operational cost, latency, and error counts, re-evaluate architectural benefits against module APIs or internal application events.
 
-## Checklist trước khi đưa broker vào một luồng mới
+## Checklist before introducing a broker to a new flow
 
-1. Producer và consumer có thực sự nằm ở các tiến trình hoặc miền vận hành độc lập không?
-2. Có yêu cầu bất đồng bộ, buffering, durability, fan-out hoặc replay rõ ràng không?
-3. Vì sao module API hoặc application event nội bộ chưa đủ?
-4. Ai sở hữu event contract, schema và destination?
-5. Consumer có idempotent và chịu được duplicate không?
-6. Ordering cần ở phạm vi nào?
-7. Retry, DLQ, retention và replay có policy không?
-8. Dual-write được bảo vệ bằng outbox hoặc cơ chế tương đương chưa?
-9. Security, ACL, secret và dữ liệu nhạy cảm đã được thiết kế chưa?
-10. Monitoring, alert, runbook và năng lực vận hành đã sẵn sàng chưa?
-11. Chi phí broker có tương xứng với lợi ích của luồng không?
-12. Có cách kiểm thử và diễn tập broker outage/recovery không?
+1. Do the producer and consumer truly run in independent processes or operational domains?
+2. Is there a clear requirement for asynchrony, buffering, durability, fan-out, or replay?
+3. Why are a module API or internal application event insufficient?
+4. Who owns the event contract, schema, and destination?
+5. Are consumers idempotent and duplicate-tolerant?
+6. At what scope is ordering required?
+7. Are retry, DLQ, retention, and replay policies defined?
+8. Are dual-writes protected by an outbox or equivalent mechanism?
+9. Have security, ACLs, secrets, and sensitive data been designed?
+10. Are monitoring, alerts, runbooks, and operational capacity ready?
+11. Is the broker cost proportional to the flow's benefits?
+12. Is there a way to test and rehearse broker outages and recovery?
 
-Lạm dụng broker làm một lời gọi đơn giản trở thành một quy trình phân tán với nhiều điểm lỗi, nhiều trạng thái và chi phí vận hành. Trong Spring Modulith, hãy bắt đầu từ module public API và application event nội bộ; chỉ externalize qua broker khi cần ranh giới tiến trình, delivery bền vững, buffering, fan-out hoặc replay. Khi mỗi luồng có mục tiêu, contract, ownership và policy vận hành rõ ràng, broker trở thành hạ tầng hỗ trợ đúng nhu cầu thay vì một lớp phức tạp không cần thiết.
+Broker overuse turns a simple call into a distributed workflow with extra failure points, states, and operational overhead. In Spring Modulith, start with module public APIs and internal application events; externalize through a broker only when process boundaries, durable delivery, buffering, fan-out, or replay are needed. When each flow has clear goals, contracts, ownership, and operational policies, a broker becomes purposeful supporting infrastructure instead of unnecessary complexity.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Modulith Reference — Application Module Structure: https://docs.spring.io/spring-modulith/reference/fundamentals.html

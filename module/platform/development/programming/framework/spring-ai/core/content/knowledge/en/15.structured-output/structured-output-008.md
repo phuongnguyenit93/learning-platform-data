@@ -1,30 +1,30 @@
-# BeanOutputConverter, ListOutputConverter và MapOutputConverter
+# BeanOutputConverter, ListOutputConverter, and MapOutputConverter
 
-Ứng dụng Spring AI thường cần kết quả có cấu trúc để tiếp tục xử lý bằng Java: một đối tượng chứa thông tin sản phẩm, một danh sách nhãn hoặc một tập thuộc tính dạng key/value. Nếu chỉ yêu cầu model trả lời bằng văn bản tự do, ứng dụng phải tự phân tích chuỗi và đối mặt với nhiều biến thể về dấu câu, định dạng hoặc cách diễn đạt.
+Spring AI applications often need structured results for further processing in Java: an object containing product information, a list of labels, or a set of key/value attributes. If the model is only asked to reply in free text, the application must parse strings itself and deal with wide variations in punctuation, formatting, or phrasing.
 
-Spring AI cung cấp các output converter để chuyển văn bản model sinh ra thành kiểu dữ liệu Java. `BeanOutputConverter` phù hợp với một bean hoặc record có cấu trúc xác định; `ListOutputConverter` phù hợp với danh sách giá trị đơn giản; `MapOutputConverter` phù hợp với dữ liệu dạng map có các khóa linh hoạt. Các converter có thể cung cấp hướng dẫn định dạng để đưa vào prompt, sau đó chuyển đổi nội dung response thành đối tượng Java.
+Spring AI provides output converters to turn model-generated text into Java data types. `BeanOutputConverter` fits a bean or record with a well-defined structure; `ListOutputConverter` fits a list of simple values; `MapOutputConverter` fits map-like data with flexible keys. Converters can generate format instructions to embed in prompts and then convert response content into Java objects.
 
-Các converter hỗ trợ quá trình chuyển đổi, nhưng không bảo đảm model luôn trả dữ liệu hợp lệ hoặc đúng nghiệp vụ. Ứng dụng vẫn cần xác thực cấu trúc, giá trị và quyền sử dụng kết quả trước khi lưu hoặc thực hiện hành động.
+Converters facilitate the conversion process, but do not guarantee the model always returns valid or business-accurate data. Applications must still validate structure, values, and permissions before storing data or taking action.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của structured output và output converter trong Spring AI.
-- Chọn `BeanOutputConverter`, `ListOutputConverter` hoặc `MapOutputConverter` theo hình dạng dữ liệu.
-- Dùng `getFormat()` để thêm hướng dẫn định dạng vào prompt.
-- Chuyển nội dung từ `ChatResponse` thành Java object, `List` hoặc `Map`.
-- Dùng `ChatClient` với `.entity(...)` khi cần ánh xạ trực tiếp sang kiểu bean.
-- Xử lý lỗi parse, thiếu trường, sai kiểu và giá trị ngoài hợp đồng.
-- Kết hợp converter với validation, bảo mật và kiểm thử đầu ra không tất định.
+- Explain the role of structured output and output converters in Spring AI.
+- Choose `BeanOutputConverter`, `ListOutputConverter`, or `MapOutputConverter` according to data shape.
+- Use `getFormat()` to add format instructions to a prompt.
+- Convert `ChatResponse` content into Java objects, `List`, or `Map`.
+- Use `ChatClient` with `.entity(...)` when direct mapping to a bean type is needed.
+- Handle parse errors, missing fields, wrong types, and out-of-contract values.
+- Combine converters with validation, security checks, and testing for non-deterministic output.
 
-## 1. Structured output và output converter
+## 1. Structured Output and Output Converters
 
-### Vì sao cần đầu ra có cấu trúc?
+### Why Is Structured Output Needed?
 
-Giả sử một tính năng cần phân loại yêu cầu hỗ trợ thành nhãn, trích xuất thông tin đơn hàng hoặc tạo bản tóm tắt có các trường cố định. Nếu model trả lời bằng đoạn văn tự do, code phải đoán phần nào là nhãn, ngày tháng, số tiền hoặc danh sách.
+Suppose a feature needs to classify support requests into labels, extract order details, or produce a summary with fixed fields. If the model answers in a free-form paragraph, code must guess which parts are labels, dates, amounts, or lists.
 
-Đầu ra có cấu trúc giúp xác định rõ hình dạng dữ liệu mong muốn, ví dụ:
+Structured output defines the exact desired data shape, for example:
 
 ```json
 {
@@ -34,54 +34,54 @@ Giả sử một tính năng cần phân loại yêu cầu hỗ trợ thành nh�
 }
 ```
 
-Ứng dụng có thể ánh xạ dữ liệu này sang Java record hoặc object để tiếp tục xác thực và xử lý. Cấu trúc rõ ràng giúp giảm công việc phân tích chuỗi thủ công và làm hợp đồng giữa model với ứng dụng dễ kiểm thử hơn.
+The application can map this data to a Java record or object for further validation and processing. An explicit structure reduces manual string parsing and makes the contract between the model and the application easier to test.
 
-### Output converter làm gì?
+### What Does an Output Converter Do?
 
-Các converter của Spring AI thường thực hiện hai nhiệm vụ:
+Spring AI converters typically perform two tasks:
 
-1. Cung cấp chỉ dẫn định dạng để ứng dụng đưa vào prompt, thường thông qua `getFormat()`.
-2. Chuyển văn bản model sinh ra thành kiểu Java đích thông qua `convert(...)`.
+1. Provide format instructions for the application to include in the prompt, usually via `getFormat()`.
+2. Convert model-generated text into the target Java type via `convert(...)`.
 
-Một luồng tổng quát:
+A general flow:
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa kiểu dữ liệu Java] --> B[Output converter]
-    B --> C[getFormat: hướng dẫn định dạng]
+    A[Define Java data type] --> B[Output converter]
+    B --> C[getFormat: format instructions]
     C --> D[Prompt]
     D --> E[ChatModel / ChatClient]
     E --> F[ChatResponse]
-    F --> G[Văn bản model sinh]
+    F --> G[Model-generated text]
     G --> H[convert]
     H --> I[Java object / List / Map]
-    I --> J[Validation nghiệp vụ]
+    I --> J[Business validation]
 ```
 
-Converter không phải cơ chế huấn luyện model và cũng không phải một bảo đảm tuyệt đối về JSON schema. Model vẫn có thể trả dữ liệu thiếu, sai kiểu, thêm lời giải thích hoặc từ chối yêu cầu. Phần chuyển đổi có thể thất bại nếu nội dung không phù hợp định dạng mà converter mong đợi.
+A converter is neither a model training mechanism nor an absolute JSON schema guarantee. The model can still return incomplete data, wrong types, extra commentary, or a refusal. Conversion can fail if the content does not match the format the converter expects.
 
-## 2. Chọn converter phù hợp
+## 2. Choosing the Right Converter
 
-| Converter | Kiểu kết quả | Khi nên dùng | Hạn chế chính |
+| Converter | Result Type | When to Use | Key Limitations |
 |---|---|---|---|
-| `BeanOutputConverter<T>` | Java bean/record có schema xác định | Đầu ra gồm các trường có tên và kiểu rõ ràng | Cần định nghĩa kiểu dữ liệu; vẫn phải validate giá trị |
-| `ListOutputConverter` | `List<String>` hoặc danh sách giá trị đơn giản theo format của converter | Danh sách tên, nhãn hoặc mục văn bản ngắn | Không phù hợp cho danh sách object lồng nhau hoặc phần tử có delimiter phức tạp |
-| `MapOutputConverter` | `Map<String, Object>` | Các cặp key/value linh hoạt, cấu trúc không cố định hoàn toàn | Ít ràng buộc kiểu hơn bean; code phải kiểm tra key và kiểu value |
+| `BeanOutputConverter<T>` | Java bean/record with a defined schema | Output consists of fields with explicit names and types | Requires defining the data type; values still require validation |
+| `ListOutputConverter` | `List<String>` or list of simple values in converter's format | Lists of names, labels, or short text items | Unsuitable for lists of nested objects or elements containing complex delimiters |
+| `MapOutputConverter` | `Map<String, Object>` | Flexible key/value pairs where structure is not completely fixed | Less type-safe than beans; code must check keys and value types |
 
-Hãy chọn theo hợp đồng của ứng dụng:
+Choose according to your application's contract:
 
-- Nếu biết trước tên trường và kiểu dữ liệu, ưu tiên bean/record.
-- Nếu chỉ cần một danh sách chuỗi đơn giản, dùng list converter.
-- Nếu các khóa thay đổi theo dữ liệu nhưng vẫn cần object key/value, cân nhắc map converter.
-- Nếu cần danh sách các object có schema, tạo một bean bao ngoài chứa `List<Item>` rồi dùng `BeanOutputConverter`.
+- When field names and types are known upfront, prefer a bean/record.
+- When only a simple list of strings is needed, use the list converter.
+- When keys vary by input yet key/value structure is still needed, consider the map converter.
+- When a list of schema-backed objects is needed, create an outer wrapper bean containing `List<Item>` and use `BeanOutputConverter`.
 
-Không chọn `MapOutputConverter` chỉ vì nó linh hoạt nếu ứng dụng thực tế cần các trường cố định. Kiểu dữ liệu rõ ràng giúp compiler, validation và người bảo trì hiểu hợp đồng tốt hơn.
+Do not pick `MapOutputConverter` merely for flexibility when the application actually needs fixed fields. Explicit data types help the compiler, validation, and maintainers understand the contract better.
 
-## 3. `BeanOutputConverter`: chuyển thành bean hoặc record
+## 3. `BeanOutputConverter`: Converting to a Bean or Record
 
-### Định nghĩa kiểu dữ liệu đích
+### Defining the Target Data Type
 
-`BeanOutputConverter<T>` dùng kiểu Java đích để tạo hướng dẫn định dạng và chuyển JSON-like output thành object. Một record phù hợp cho response bất biến:
+`BeanOutputConverter<T>` uses the target Java type to generate format instructions and convert JSON-like output into an object. A record is a natural fit for an immutable response:
 
 ```java
 public record ProductSummary(
@@ -92,9 +92,9 @@ public record ProductSummary(
 ) {}
 ```
 
-Kiểu đích nên có tên trường rõ nghĩa và kiểu dữ liệu phù hợp. Dùng `BigDecimal` cho giá tiền thay vì `double` nếu ứng dụng cần xử lý số tiền chính xác. Nếu một trường có thể không xuất hiện, hãy xác định rõ nó là nullable hay có giá trị mặc định theo hợp đồng.
+The target type should have clear field names and appropriate data types. Use `BigDecimal` for prices instead of `double` when exact monetary arithmetic is needed. If a field may be absent, clearly specify whether it is nullable or has a default value per contract.
 
-### Tạo converter và lấy format instruction
+### Creating the Converter and Getting Format Instructions
 
 ```java
 BeanOutputConverter<ProductSummary> converter =
@@ -103,16 +103,16 @@ BeanOutputConverter<ProductSummary> converter =
 String formatInstructions = converter.getFormat();
 ```
 
-`getFormat()` trả về phần hướng dẫn định dạng dựa trên kiểu Java. Ứng dụng đưa nội dung này vào prompt để model biết cần trả dữ liệu theo cấu trúc nào.
+`getFormat()` returns format instructions derived from the Java type. The application includes this text in the prompt so the model knows what structure to produce.
 
-### Gọi `ChatModel` và convert response
+### Calling `ChatModel` and Converting the Response
 
 ```java
 String template = """
-    Trích xuất thông tin sản phẩm từ mô tả sau.
-    Không tự tạo giá hoặc thuộc tính không có trong mô tả.
+    Extract product information from the following description.
+    Do not invent prices or attributes not present in the description.
 
-    Mô tả:
+    Description:
     {description}
 
     {format}
@@ -128,26 +128,26 @@ String modelText = response.getResult().getOutput().getText();
 ProductSummary summary = converter.convert(modelText);
 ```
 
-Ví dụ minh họa cách kết hợp `PromptTemplate`, `ChatModel` và `BeanOutputConverter`. `validatedDescription` phải được kiểm tra quyền sử dụng và giới hạn kích thước trước khi tạo prompt. Trong code production, cũng cần kiểm tra response, result và output không null trước khi lấy text.
+This example demonstrates combining `PromptTemplate`, `ChatModel`, and `BeanOutputConverter`. `validatedDescription` must be checked for access permissions and size limits before constructing the prompt. In production code, also verify that `response`, `result`, and `output` are non-null before reading text.
 
-### Dùng `ChatClient` để ánh xạ trực tiếp
+### Using `ChatClient` for Direct Mapping
 
-Với `ChatClient`, có thể yêu cầu kết quả dưới dạng bean bằng `.entity(ProductSummary.class)`:
+With `ChatClient`, you can request the result directly as a bean using `.entity(ProductSummary.class)`:
 
 ```java
 ProductSummary summary = chatClient.prompt()
-    .system("Trích xuất dữ liệu sản phẩm chính xác từ mô tả được cung cấp.")
-    .user(user -> user.text("Mô tả sản phẩm: {description}")
+    .system("Extract accurate product data from the provided description.")
+    .user(user -> user.text("Product description: {description}")
         .param("description", validatedDescription))
     .call()
     .entity(ProductSummary.class);
 ```
 
-Đây là cách ngắn gọn khi kiểu đích đã biết. `ChatClient` sử dụng cơ chế structured output phù hợp để chuyển response sang kiểu yêu cầu. Nếu cần kiểm soát tường minh converter hoặc format instructions, có thể tạo `BeanOutputConverter` như ví dụ trước, chèn `getFormat()` vào prompt rồi gọi `convert(...)` trên nội dung response.
+This is the concise approach when the target type is known. `ChatClient` uses an appropriate structured output mechanism to convert the response to the requested type. If you need explicit control over the converter or format instructions, instantiate `BeanOutputConverter` as in the earlier example, inject `getFormat()` into the prompt, and call `convert(...)` on the response content.
 
-### Bean có lồng nhau và danh sách object
+### Nested Beans and Lists of Objects
 
-`BeanOutputConverter` hữu ích khi object chứa các kiểu lồng nhau hoặc danh sách. Ví dụ:
+`BeanOutputConverter` is useful when an object contains nested types or lists. Example:
 
 ```java
 public record OrderExtraction(
@@ -168,13 +168,13 @@ public record DeliveryInfo(
 ) {}
 ```
 
-Kiểu phức tạp cần được hỗ trợ bởi cơ chế JSON/Jackson và converter của phiên bản đang dùng. Với `LocalDate`, enum hoặc kiểu tùy chỉnh, hãy kiểm tra cấu hình Jackson/format phù hợp và viết test chuyển đổi. Không giả định model luôn tạo ngày hoặc enum đúng chỉ vì schema có mô tả.
+Complex types must be supported by the JSON/Jackson setup and converter in your version. For `LocalDate`, enums, or custom types, verify Jackson/format configuration and write conversion tests. Never assume the model always formats dates or enums correctly just because the schema mentions them.
 
-## 4. `ListOutputConverter`: chuyển thành danh sách giá trị đơn giản
+## 4. `ListOutputConverter`: Converting to a List of Simple Values
 
-`ListOutputConverter` phù hợp khi ứng dụng cần danh sách phần tử đơn giản, thường là chuỗi. Converter nhận `ConversionService` để hỗ trợ chuyển đổi giá trị theo cơ chế Spring.
+`ListOutputConverter` fits when the application needs a list of simple elements, typically strings. The converter accepts a `ConversionService` to assist value conversion via Spring's conversion mechanism.
 
-### Tạo converter
+### Creating the Converter
 
 ```java
 ListOutputConverter converter =
@@ -183,16 +183,16 @@ ListOutputConverter converter =
 String formatInstructions = converter.getFormat();
 ```
 
-Format instructions mô tả cách model nên biểu diễn danh sách theo format mà converter mong đợi. Với converter này, hãy xem nội dung `getFormat()` của phiên bản Spring AI đang dùng thay vì tự viết một format khác rồi giả định parser sẽ hiểu giống nhau.
+Format instructions describe how the model should format the list as expected by the converter. With this converter, inspect the actual output of `getFormat()` in your Spring AI version rather than writing a custom format and assuming the parser interprets it identically.
 
-### Ví dụ trích xuất danh sách
+### Example: Extracting a List
 
 ```java
 String template = """
-    Liệt kê các thành phần công nghệ được nhắc tới trong đoạn văn.
-    Chỉ đưa các tên thành phần, không giải thích.
+    List the technology components mentioned in the paragraph.
+    Return only the component names, without explanations.
 
-    Đoạn văn:
+    Paragraph:
     {text}
 
     {format}
@@ -208,47 +208,47 @@ String modelText = response.getResult().getOutput().getText();
 List<String> technologies = converter.convert(modelText);
 ```
 
-Kết quả có thể là danh sách như `Spring Boot`, `Spring AI`, `PostgreSQL`. Converter thực hiện việc chuyển văn bản sang `List<String>` theo format của nó.
+The result might be a list such as `Spring Boot`, `Spring AI`, `PostgreSQL`. The converter transforms the text into `List<String>` according to its format rules.
 
-### Khi nào không nên dùng ListOutputConverter?
+### When Should ListOutputConverter Not Be Used?
 
-Không nên dùng converter danh sách đơn giản cho các trường hợp:
+Do not use the simple list converter when:
 
-- Mỗi phần tử gồm nhiều trường như `name`, `quantity`, `price`.
-- Giá trị phần tử có thể chứa dấu phân cách mà format sử dụng.
-- Danh sách cần nested object hoặc schema riêng cho từng phần tử.
-- Ứng dụng cần phân biệt rõ `null`, chuỗi rỗng và phần tử bị thiếu.
+- Each item has multiple fields such as `name`, `quantity`, and `price`.
+- Item values may contain the delimiter character used by the format.
+- The list requires nested objects or per-element schemas.
+- The application must clearly distinguish `null`, empty strings, and missing items.
 
-Với danh sách object, tạo record bao ngoài:
+For a list of objects, create an outer wrapper record:
 
 ```java
 public record OrderItemList(List<OrderItem> items) {}
 ```
 
-Sau đó dùng `BeanOutputConverter<OrderItemList>` để yêu cầu JSON có trường `items`. Cách này biểu diễn danh sách và từng phần tử bằng schema rõ ràng hơn.
+Then use `BeanOutputConverter<OrderItemList>` to request JSON with an `items` field. This expresses the list and each element via a clearer schema.
 
-## 5. `MapOutputConverter`: chuyển thành Map
+## 5. `MapOutputConverter`: Converting to a Map
 
-`MapOutputConverter` phù hợp khi cần dữ liệu key/value linh hoạt và không muốn định nghĩa một bean riêng cho mọi biến thể. Kết quả thường được xử lý dưới dạng `Map<String, Object>`.
+`MapOutputConverter` fits when flexible key/value data is needed and you do not want to define a separate bean for every variant. Results are typically handled as `Map<String, Object>`.
 
-### Tạo converter và lấy format
+### Creating the Converter and Getting Format Instructions
 
 ```java
 MapOutputConverter converter = new MapOutputConverter();
 String formatInstructions = converter.getFormat();
 ```
 
-### Ví dụ trích xuất thuộc tính linh hoạt
+### Example: Extracting Flexible Attributes
 
 ```java
 String template = """
-    Trích xuất các thuộc tính được nêu rõ trong mô tả.
-    Không tự suy đoán trường không có dữ liệu.
+    Extract the attributes explicitly stated in the description.
+    Do not guess fields that have no data.
 
-Mô tả:
+    Description:
     {description}
 
-{format}
+    {format}
     """;
 
 Prompt prompt = new PromptTemplate(template, Map.of(
@@ -261,11 +261,11 @@ String modelText = response.getResult().getOutput().getText();
 Map<String, Object> attributes = converter.convert(modelText);
 ```
 
-Ứng dụng có thể nhận các cặp như `color -> "black"`, `capacity -> 512` hoặc `features -> [...]`, tùy dữ liệu model trả về. Kiểu runtime của value có thể là string, number, boolean, map hoặc list theo nội dung JSON và cấu hình Jackson.
+The application may receive pairs like `color -> "black"`, `capacity -> 512`, or `features -> [...]`, depending on what the model returns. Runtime value types may be string, number, boolean, map, or list depending on JSON content and Jackson configuration.
 
-### Kiểm tra map trước khi sử dụng
+### Validating the Map Before Use
 
-Không nên ép kiểu trực tiếp mà không kiểm tra:
+Never cast values directly without checking:
 
 ```java
 Object capacityValue = attributes.get("capacity");
@@ -279,38 +279,38 @@ if (capacityValueInUnits <= 0) {
 }
 ```
 
-Tên khóa và kiểu dữ liệu phải được kiểm tra theo hợp đồng ứng dụng. Nếu tập khóa thực tế đã ổn định, hãy cân nhắc chuyển map sang record/bean để tăng độ an toàn kiểu và khả năng bảo trì.
+Key names and data types must be verified against the application contract. Once the actual key set stabilizes, consider migrating the map to a record/bean to improve type safety and maintainability.
 
-## 6. Đưa format instructions vào prompt đúng cách
+## 6. Placing Format Instructions Properly in Prompts
 
-Các converter cung cấp `getFormat()` để ứng dụng chèn hướng dẫn định dạng vào prompt. Nên đặt phần này gần yêu cầu đầu ra và giữ chỉ dẫn nghiệp vụ rõ ràng.
+Converters provide `getFormat()` so applications can insert format instructions into prompts. Place this section near the output requirement and keep business instructions clear.
 
-Một cấu trúc prompt tổng quát:
+A general prompt structure:
 
 ```text
-Vai trò và nguyên tắc:
+Role and rules:
 {systemPolicy}
 
-Nhiệm vụ:
+Task:
 {task}
 
-Dữ liệu đầu vào:
+Input data:
 {input}
 
-Yêu cầu định dạng đầu ra:
+Output format requirement:
 {format}
 ```
 
-Trong Spring AI, có thể render bằng `PromptTemplate` hoặc dùng callback của `ChatClient`:
+In Spring AI, you can render via `PromptTemplate` or use `ChatClient` callbacks:
 
 ```java
 BeanOutputConverter<ProductSummary> converter =
     new BeanOutputConverter<>(ProductSummary.class);
 
 String modelText = chatClient.prompt()
-    .system("Chỉ sử dụng dữ kiện được cung cấp; không tự tạo giá trị.")
+    .system("Use only provided facts; do not invent values.")
     .user(user -> user.text("""
-        Trích xuất sản phẩm từ mô tả sau:
+        Extract the product from the following description:
         {description}
 
         {format}
@@ -323,51 +323,51 @@ String modelText = chatClient.prompt()
 ProductSummary result = converter.convert(modelText);
 ```
 
-Ví dụ này minh họa cách tự quản lý converter: chèn `getFormat()` vào prompt, lấy nội dung thô bằng `.content()` rồi gọi `convert(...)`. Cách ngắn hơn là bỏ phần format thủ công và dùng `.call().entity(ProductSummary.class)`; API này tự chọn cơ chế chuyển đổi theo kiểu đích. Không cần áp dụng cả hai cách trong cùng một request.
+This example shows manual converter management: insert `getFormat()` into the prompt, retrieve raw text with `.content()`, and call `convert(...)`. A shorter alternative is dropping manual formatting and calling `.call().entity(ProductSummary.class)`, which picks the conversion mechanism automatically for the target type. Do not apply both approaches in the same request.
 
-## 7. So sánh cách sử dụng ba converter
+## 7. Comparing Usage Across the Three Converters
 
-| Tiêu chí | BeanOutputConverter | ListOutputConverter | MapOutputConverter |
+| Criterion | BeanOutputConverter | ListOutputConverter | MapOutputConverter |
 |---|---|---|---|
-| Hình dạng dữ liệu | Object có trường cố định | Danh sách giá trị đơn giản | Object key/value linh hoạt |
-| Kiểu Java | Record/bean `T` | `List<String>` | `Map<String, Object>` |
-| Mô tả schema | Dựa trên kiểu đích | Hướng dẫn format danh sách | Hướng dẫn format map |
-| Validation | Theo từng field của bean | Theo từng phần tử | Theo key và kiểu value |
-| Phù hợp với nested data | Có thể, nếu kiểu được hỗ trợ | Không phù hợp | Có thể có nested value nhưng cần kiểm tra runtime type |
-| Hợp đồng lâu dài | Rõ và ổn định | Tốt cho danh sách phẳng | Linh hoạt nhưng ít an toàn kiểu |
+| Data shape | Object with fixed fields | List of simple values | Flexible key/value object |
+| Java type | Record/bean `T` | `List<String>` | `Map<String, Object>` |
+| Schema description | Derived from target type | List format instructions | Map format instructions |
+| Validation | Per bean field | Per element | By key and value type |
+| Nested data fit | Yes, when types are supported | No | Possible nested values, but requires runtime type checks |
+| Long-term contract | Clear and stable | Good for flat lists | Flexible but weaker type safety |
 
-Quy tắc chọn nhanh:
+Quick selection rules:
 
-- Dùng bean khi ứng dụng biết trước các trường cần nhận.
-- Dùng list cho một danh sách phẳng các giá trị đơn giản.
-- Dùng map khi cấu trúc key/value thực sự thay đổi theo loại dữ liệu.
-- Dùng bean bao ngoài chứa list khi cần danh sách object.
+- Use a bean when the application knows the required fields ahead of time.
+- Use a list for a flat list of simple values.
+- Use a map when key/value structure genuinely varies by input type.
+- Use an outer wrapper bean containing a list when a list of objects is needed.
 
-## 8. Xử lý lỗi chuyển đổi
+## 8. Handling Conversion Errors
 
-Structured output vẫn là nội dung do model sinh ra. Một response có thể không parse được hoặc parse được nhưng không hợp lệ về nghiệp vụ.
+Structured output is still model-generated content. A response may fail to parse or parse successfully while remaining business-invalid.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Model trả lời bằng văn xuôi thay vì JSON hoặc format được yêu cầu.
-- JSON bị thiếu dấu ngoặc, dấu phẩy hoặc dấu nháy.
-- Bean thiếu trường bắt buộc hoặc có kiểu không đúng.
-- List có phần tử rỗng, trùng lặp hoặc không nằm trong danh sách cho phép.
-- Map thiếu khóa cần thiết hoặc value có kiểu không mong đợi.
-- Model thêm nội dung giải thích ngoài phần dữ liệu.
-- Response bị cắt do output token limit hoặc lỗi giữa stream.
-- Model từ chối yêu cầu hoặc không có dữ liệu phù hợp.
+- The model responds in prose instead of JSON or the requested format.
+- JSON has missing braces, commas, or quotes.
+- A bean is missing required fields or has wrong types.
+- A list contains blank, duplicate, or disallowed elements.
+- A map lacks required keys or has unexpected value types.
+- The model appends explanatory text outside the data payload.
+- The response is truncated due to output token limits or a mid-stream failure.
+- The model refuses the request or lacks matching data.
 
-Nên phân biệt hai giai đoạn:
+Distinguish two phases:
 
-1. **Parse/conversion**: văn bản có chuyển thành kiểu Java được không?
-2. **Validation**: dữ liệu đã chuyển đổi có thỏa hợp đồng và quy tắc nghiệp vụ không?
+1. **Parse/conversion:** can the text be converted into the Java type?
+2. **Validation:** does the converted data satisfy the contract and business rules?
 
-Parse thành công không đồng nghĩa dữ liệu đúng. Ví dụ, `daysLate = -5` có thể là số nguyên hợp lệ về cú pháp nhưng không hợp lệ với quy tắc ứng dụng.
+Successful parsing does not imply accurate data. For instance, `daysLate = -5` may be a syntactically valid integer yet invalid under application rules.
 
-### Chuẩn hóa lỗi
+### Standardizing Errors
 
-Có thể bắt lỗi conversion ở adapter/service và chuyển thành exception của ứng dụng:
+Catch conversion errors at the adapter/service layer and translate them into an application exception:
 
 ```java
 try {
@@ -378,15 +378,15 @@ try {
 }
 ```
 
-Tên `InvalidModelOutputException` là exception minh họa do ứng dụng định nghĩa. Không nên catch rồi trả object rỗng hoặc giá trị mặc định mà không thông báo; điều đó có thể khiến dữ liệu sai được lưu như kết quả hợp lệ.
+`InvalidModelOutputException` is an illustrative application-defined exception. Do not catch and silently return an empty object or default values; that could cause wrong data to be stored as a valid result.
 
-### Có nên yêu cầu model sinh lại?
+### Should You Ask the Model to Regenerate?
 
-Có thể thử lại với chỉ dẫn sửa lỗi khi conversion thất bại, nhưng cần giới hạn số lần và chi phí. Chỉ gửi phần lỗi cần thiết, không đưa secret hoặc dữ liệu nhạy cảm vào thông báo sửa. Không retry lỗi xác thực, model không tồn tại hoặc request vượt context window mà không thay đổi cấu hình/request.
+You can retry with error-correction instructions when conversion fails, but cap attempts and cost. Send only the necessary error details, and never leak secrets or sensitive data into repair messages. Do not retry authentication errors, nonexistent models, or context-window overflows without changing configuration/requests.
 
-## 9. Validation sau khi convert
+## 9. Post-Conversion Validation
 
-Với bean/record, có thể dùng Jakarta Bean Validation hoặc kiểm tra thủ công theo hợp đồng domain. Ví dụ:
+For beans/records, use Jakarta Bean Validation or manual domain checks against the contract. Example:
 
 ```java
 public record ProductSummary(
@@ -397,86 +397,86 @@ public record ProductSummary(
 ) {}
 ```
 
-Sau khi converter tạo object, ứng dụng cần gọi validator hoặc dùng một service xác thực tương đương. Các annotation chỉ có tác dụng khi validation được thực thi và dependency phù hợp đã được cấu hình.
+After the converter creates the object, invoke a validator or an equivalent validation service. Annotations only take effect when validation is executed and the required dependencies are configured.
 
-Với list, kiểm tra số lượng phần tử, phần tử rỗng, trùng lặp và tập giá trị được phép. Với map, kiểm tra tập khóa, kiểu value, miền số và kích thước nested collection. Với mọi kiểu, kiểm tra quan hệ giữa các trường nếu có, ví dụ ngày kết thúc không trước ngày bắt đầu.
+For lists, verify element count, blank items, duplicates, and allowed value sets. For maps, verify key sets, value types, numeric ranges, and nested collection sizes. For all types, check cross-field relationships where applicable—for instance, end date must not precede start date.
 
-Không dùng model output trực tiếp làm:
+Never pass model output directly as:
 
-- SQL, tên bảng hoặc biểu thức truy vấn chưa được kiểm soát.
-- URL hoặc địa chỉ đích để backend tự gọi.
-- Quyết định cấp quyền, hoàn tiền hoặc thay đổi trạng thái nhạy cảm.
-- Tool arguments có tác động bên ngoài mà chưa kiểm tra.
+- Unchecked SQL, table names, or query expressions.
+- URLs or target addresses for the backend to call automatically.
+- Authorization, refund, or sensitive state-transition decisions.
+- Unvalidated tool arguments with external side effects.
 
-Backend phải xác minh quyền, dữ liệu và hành động bằng logic của ứng dụng.
+The backend must verify permissions, data, and actions using application logic.
 
-## 10. Bảo mật khi dùng structured output
+## 10. Security When Using Structured Output
 
-Đầu ra có cấu trúc không loại bỏ prompt injection hoặc dữ liệu giả mạo. Model có thể điền trường bằng nội dung bị tài liệu đầu vào điều khiển. Một JSON parse thành công vẫn có thể chứa dữ liệu không an toàn.
+Structured output does not eliminate prompt injection or spoofed data. A model can populate fields with content controlled by an input document. Successfully parsed JSON can still carry unsafe payloads.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Chỉ đưa dữ liệu mà người dùng được phép truy cập vào prompt.
-- Không đưa API key, token hoặc bí mật vào prompt hay schema.
-- Coi nội dung tài liệu và user input là dữ liệu không đáng tin cậy.
-- Xác thực enum, số tiền, ID, URL và các trường có tác động nghiệp vụ.
-- Giới hạn độ dài chuỗi, số phần tử và kích thước map sau khi convert.
-- Không thực thi tool hoặc hành động chỉ vì model tạo ra một object hợp lệ về cú pháp.
-- Không log toàn bộ response nếu có dữ liệu cá nhân hoặc bí mật.
+- Only place data the user is authorized to access into the prompt.
+- Never include API keys, tokens, or secrets in prompts or schemas.
+- Treat document content and user input as untrusted data.
+- Validate enums, monetary amounts, IDs, URLs, and business-critical fields.
+- Cap string lengths, element counts, and map sizes after conversion.
+- Never execute tools or actions simply because the model generated a syntactically valid object.
+- Never log full responses if they contain personal data or secrets.
 
-## 11. Kiểm thử output converter
+## 11. Testing Output Converters
 
-### Unit test converter
+### Converter Unit Tests
 
-Với `BeanOutputConverter`, kiểm tra JSON hợp lệ chuyển thành đúng record, trường thiếu hoặc sai kiểu được xử lý như dự kiến, và giá trị không hợp lệ bị validation từ chối.
+For `BeanOutputConverter`, verify that valid JSON maps to the expected record, missing or mistyped fields are handled as expected, and invalid values are rejected by validation.
 
-Với `ListOutputConverter`, kiểm tra danh sách rỗng, một phần tử, nhiều phần tử, khoảng trắng, phần tử trùng và dữ liệu chứa dấu phân cách. Hãy dùng format mà converter cung cấp và xác nhận các trường hợp đặc biệt không làm tách sai phần tử.
+For `ListOutputConverter`, test empty lists, single-element lists, multi-element lists, whitespace, duplicates, and values containing delimiters. Use the format provided by the converter and verify edge cases do not split elements incorrectly.
 
-Với `MapOutputConverter`, kiểm tra map có nhiều kiểu value, nested map/list nếu được hỗ trợ, khóa thiếu và kiểu value không đúng hợp đồng.
+For `MapOutputConverter`, test maps with mixed value types, nested maps/lists if supported, missing keys, and out-of-contract value types.
 
-### Kiểm thử prompt format
+### Prompt Format Tests
 
-Kiểm tra `getFormat()` đã được chèn vào prompt đúng vị trí, dữ liệu đầu vào không ghi đè format instructions và system policy vẫn tách biệt với nội dung người dùng.
+Verify `getFormat()` is inserted into the prompt at the right spot, input data does not override format instructions, and system policies remain separate from user content.
 
-### Integration test với model
+### Model Integration Tests
 
-Dùng provider test có giới hạn chi phí và dữ liệu tổng hợp. Xác nhận model có thể trả đầu ra convert được cho các tình huống đại diện. Không nên so sánh toàn bộ văn bản raw với một chuỗi cố định vì output LLM không tất định; hãy kiểm tra schema, trường bắt buộc và điều kiện nghiệp vụ.
+Use a test provider with cost caps and synthetic data. Confirm the model can produce convertible output for representative scenarios. Do not compare raw text against a fixed string since LLM outputs are non-deterministic; assert schema, required fields, and business invariants.
 
-### Kiểm thử lỗi
+### Failure Tests
 
-Kiểm tra response rỗng, output bị cắt, JSON lỗi, từ chối yêu cầu, provider timeout và usage metadata thiếu. Xác nhận ứng dụng trả lỗi có ý nghĩa, không lưu object dở dang và không lộ nội dung nhạy cảm.
+Test empty responses, truncated outputs, malformed JSON, refusals, provider timeouts, and missing usage metadata. Verify the application returns meaningful errors, persists no partial objects, and leaks no sensitive content.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng converter nhưng không đưa format vào prompt | Model không biết cấu trúc mong muốn | Chèn `getFormat()` hoặc dùng API entity tự động |
-| Nghĩ converter ép model luôn trả đúng schema | Response vẫn có thể sai hoặc không parse được | Xử lý lỗi và validate sau convert |
-| Dùng ListOutputConverter cho danh sách object | Mất cấu trúc trường của từng phần tử | Dùng bean chứa `List<Item>` |
-| Dùng Map cho schema đã ổn định | Mất an toàn kiểu và dễ sai tên key | Dùng record/bean rõ ràng |
-| Không kiểm tra kiểu value trong map | ClassCastException hoặc logic sai | Kiểm tra `instanceof` và miền giá trị |
-| Coi parse thành công là hợp lệ nghiệp vụ | Có thể lưu dữ liệu sai | Chạy validation/domain checks |
-| Retry vô hạn khi JSON lỗi | Tăng chi phí và độ trễ | Giới hạn retry, ghi nhận loại lỗi |
-| Log toàn bộ model output | Có thể lộ dữ liệu nhạy cảm | Log trạng thái, loại lỗi và metadata đã lọc |
+| Using a converter without putting format in the prompt | Model does not know the expected structure | Insert `getFormat()` or use the automatic entity API |
+| Assuming converters force the model to obey the schema | Responses can still be wrong or unparseable | Handle errors and validate after conversion |
+| Using ListOutputConverter for a list of objects | Loses per-element field structure | Use a bean containing `List<Item>` |
+| Using Map for a stable schema | Loses type safety and risks key typos | Use an explicit record/bean |
+| Not checking map value types | `ClassCastException` or buggy logic | Check `instanceof` and value ranges |
+| Treating successful parse as business-valid | Risk of persisting invalid data | Run validation/domain checks |
+| Infinite retries on malformed JSON | Increases cost and latency | Cap retries and track error categories |
+| Logging full model output | Risk of leaking sensitive data | Log status, error type, and redacted metadata |
 
-## 13. Quy trình chọn và triển khai converter
+## 13. Selection and Implementation Workflow
 
-Khi thiết kế một endpoint cần structured output, có thể làm theo thứ tự:
+When designing an endpoint requiring structured output, follow this sequence:
 
-1. Xác định kiểu dữ liệu ứng dụng cần nhận và hợp đồng đầu ra.
-2. Chọn bean, list hay map theo hình dạng dữ liệu.
-3. Định nghĩa Java type rõ ràng nếu dùng `BeanOutputConverter`.
-4. Tạo converter và lấy format instructions bằng `getFormat()`.
-5. Chèn format vào prompt hoặc dùng `.entity(...)` của `ChatClient` khi phù hợp.
-6. Gọi model và lấy response content.
-7. Convert nội dung sang kiểu Java.
-8. Validate cấu trúc, giá trị và quy tắc domain.
-9. Chuẩn hóa lỗi conversion và giới hạn số lần thử lại.
-10. Kiểm thử với dữ liệu hợp lệ, dữ liệu biên và response sai định dạng.
-11. Theo dõi tỷ lệ conversion thành công, lỗi validation, model và prompt version.
+1. Define the target data type and output contract the application needs.
+2. Choose bean, list, or map based on data shape.
+3. Define an explicit Java type if using `BeanOutputConverter`.
+4. Create the converter and obtain format instructions via `getFormat()`.
+5. Insert the format into the prompt or use `ChatClient`'s `.entity(...)` when appropriate.
+6. Call the model and retrieve response content.
+7. Convert the content into the Java type.
+8. Validate structure, values, and domain rules.
+9. Standardize conversion errors and cap retry attempts.
+10. Test with valid inputs, boundary inputs, and malformed responses.
+11. Monitor conversion success rate, validation errors, model ID, and prompt version.
 
-## Kết luận
+## Conclusion
 
-`BeanOutputConverter`, `ListOutputConverter` và `MapOutputConverter` giúp chuyển nội dung model sinh ra thành các kiểu dữ liệu Java phù hợp với ứng dụng Spring AI. Bean converter dành cho object có cấu trúc xác định; list converter dành cho danh sách giá trị đơn giản; map converter dành cho dữ liệu key/value linh hoạt.
+`BeanOutputConverter`, `ListOutputConverter`, and `MapOutputConverter` help turn model-generated text into Java data types suited for Spring AI applications. Bean converters target objects with defined structures; list converters target lists of simple values; map converters target flexible key/value data.
 
-Hãy dùng `getFormat()` để đưa chỉ dẫn định dạng vào prompt hoặc tận dụng `.entity(...)` của `ChatClient` khi cần ánh xạ sang bean. Sau khi convert, luôn xác thực kiểu, trường, miền giá trị và quy tắc nghiệp vụ. Structured output làm hợp đồng dữ liệu rõ ràng hơn, còn độ tin cậy cuối cùng vẫn phụ thuộc vào kiểm tra của ứng dụng.
+Use `getFormat()` to embed format instructions in prompts or leverage `ChatClient`'s `.entity(...)` when mapping directly to a bean. After conversion, always validate types, fields, value domains, and business rules. Structured output clarifies the data contract, while final reliability still depends on application-level verification.

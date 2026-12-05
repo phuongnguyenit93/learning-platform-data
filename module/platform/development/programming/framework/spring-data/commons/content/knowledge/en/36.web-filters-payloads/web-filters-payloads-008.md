@@ -1,37 +1,37 @@
-# Xác thực payload và tách đối tượng đầu vào khỏi entity lưu trữ
+# Validating Payloads and Separating Input Objects from Persistence Entities
 
-## 1. Payload là hợp đồng thao tác, entity là trạng thái lưu trữ
+## 1. A Payload Is an Operation Contract; an Entity Is Persistence State
 
-Trong chương **Bộ lọc và payload web** của module **SPRING_DATA_COMMONS**, đối tượng nhận từ HTTP cần mô tả điều client được phép yêu cầu. Entity mô tả dữ liệu và metadata mà hệ thống quản lý để lưu trữ.
+In the **Web Filters and Payloads** chapter of the **SPRING_DATA_COMMONS** module, objects received over HTTP must describe what the client is permitted to request. Entities describe the data and metadata the system manages for storage.
 
-Hai đối tượng có thể chứa một số field giống nhau, nhưng không có cùng trách nhiệm.
+Both objects may contain some of the same fields, yet they do not share the same responsibilities.
 
-Ví dụ tạo sản phẩm:
+Product creation example:
 
-- Client được gửi SKU, tên, giá và tồn kho ban đầu theo quyền nghiệp vụ.
-- Server xác định tenant từ ngữ cảnh đã xác thực.
-- Store hoặc ứng dụng cấp ID theo chiến lược đã chọn.
-- Version và auditing metadata được quản lý theo vòng đời lưu trữ.
-- Một trạng thái như đã duyệt không được tự nhận từ request tạo thông thường.
+- The client is allowed to submit SKU, name, price, and initial stock according to business permissions.
+- The server determines the tenant from the authenticated context.
+- The store or application assigns the ID per the chosen strategy.
+- Version and auditing metadata are managed according to the persistence lifecycle.
+- A status such as approved is not accepted directly from a regular creation request.
 
-Luồng có chủ đích:
+Intentional flow:
 
 ~~~text
-JSON hoặc form
+JSON or form
     → input DTO
-    → kiểm tra cấu trúc và giá trị đầu vào
-    → command nghiệp vụ
-    → kiểm tra quyền và quy tắc theo trạng thái
-    → tạo/cập nhật aggregate trong phạm vi được phép
-    → repository và ràng buộc của store
+    → validate structure and input values
+    → business command
+    → check permissions and state-based rules
+    → create/update aggregate within permitted scope
+    → repository and store constraints
     → response DTO
 ~~~
 
-Spring Data cung cấp abstraction repository, query và metadata chung. Nó không tự quyết định field nào người dùng được sửa hoặc tự biến mọi payload hợp lệ về cú pháp thành một lệnh nghiệp vụ hợp lệ.
+Spring Data provides common repository, query, and metadata abstractions. It does not decide which fields a user may modify or automatically turn every syntactically valid payload into a valid business command.
 
-## 2. Vì sao không nhận entity rồi save trực tiếp?
+## 2. Why Not Accept the Entity and Save Directly?
 
-Cách viết ngắn sau che nhiều quyết định:
+The short snippet below hides many decisions:
 
 ~~~java
 @PostMapping("/products")
@@ -40,38 +40,38 @@ public Product create(@RequestBody Product product) {
 }
 ~~~
 
-Nếu Product có thêm tenantId, approved, version hoặc metadata nội bộ, chữ ký này dễ khiến hợp đồng đầu vào mở rộng theo sự phát triển của entity.
+If Product later gains tenantId, approved, version, or internal metadata, this signature causes the input contract to expand alongside entity evolution.
 
-Các rủi ro cần xét:
+Risks to consider:
 
-| Vấn đề | Tình huống |
+| Issue | Scenario |
 | --- | --- |
-| Gán field ngoài quyền | Request cố thay tenantId hoặc trạng thái phê duyệt |
-| Sai vòng đời create/update | Request tạo mang ID của một bản ghi đã có |
-| Ghi đè dữ liệu không được gửi | Payload thiếu field nhưng entity mới có null hoặc giá trị mặc định |
-| Mất metadata | Mapping thay thế làm mất version, createdAt hoặc chủ sở hữu |
-| Ràng buộc bị dùng sai | Constraint phục vụ lưu trữ không phù hợp với từng thao tác web |
-| API phụ thuộc schema | Một thay đổi entity vô tình đổi field nhận hoặc field trả về |
+| Assigning unauthorized fields | Request attempts to alter tenantId or approval status |
+| Wrong create/update lifecycle | Creation request carries the ID of an existing record |
+| Overwriting omitted data | Payload omits fields, leaving null or defaults on the new entity |
+| Loss of metadata | Replacement mapping wipes out version, createdAt, or owner |
+| Misused constraints | Storage-oriented constraints do not fit every web operation |
+| Schema-coupled API | An entity change inadvertently alters accepted input or response fields |
 
-Mức tác động thực tế còn phụ thuộc mapper, accessor và cấu hình. Không nên dựa vào giả định rằng các field nhạy cảm “chắc sẽ bị bỏ qua”.
+The actual impact also depends on mappers, accessors, and configuration. Never rely on assuming sensitive fields "will probably be ignored".
 
-Một DTO chỉ có field được phép nhận làm giới hạn đầu vào dễ thấy hơn. Tuy nhiên, vẫn phải ánh xạ có chủ đích và kiểm tra quyền ở tầng nghiệp vụ.
+A DTO containing only permitted fields makes input boundaries more visible. Even so, you must still map deliberately and enforce permissions at the business layer.
 
-## 3. Phân biệt các lớp kiểm tra
+## 3. Distinguishing Validation Layers
 
-| Lớp | Ví dụ | Vị trí thích hợp |
+| Layer | Example | Appropriate location |
 | --- | --- | --- |
-| Đọc và chuyển đổi | JSON sai cú pháp, chuỗi không chuyển được thành số | HTTP message converter |
-| Constraint đầu vào | Tên không trống, giá dương, danh sách không quá dài | DTO và Bean Validation |
-| Quyền truy cập | Người gọi được tạo sản phẩm cho tenant nào? | Security và service |
-| Quy tắc nghiệp vụ | Sản phẩm đã khóa có được đổi giá không? | Domain/service |
-| Tính toàn vẹn đồng thời | Hai request tạo cùng SKU | Unique constraint, version hoặc cơ chế store phù hợp |
+| Reading and conversion | Malformed JSON, string cannot convert to number | HTTP message converter |
+| Input constraints | Non-blank name, positive price, list not too long | DTO and Bean Validation |
+| Access permissions | Which tenant is the caller allowed to create products for? | Security and service |
+| Business rules | Can a locked product have its price changed? | Domain / service |
+| Concurrency integrity | Two requests creating the same SKU | Unique constraint, version, or appropriate store mechanism |
 
-Validation không thay thế authorization. Transaction không tự cấp quyền. Unique constraint cũng không tự tạo một thông báo lỗi phù hợp cho API.
+Validation does not replace authorization. Transactions do not grant permissions. Unique constraints also do not automatically produce an API-friendly error message.
 
-Ví dụ dùng Java 17, Spring MVC trong hệ Spring Boot 3.5 và jakarta.validation. Ứng dụng phải có Bean Validation provider cùng cấu hình tương ứng; chỉ thêm annotation vào source không tự kích hoạt việc kiểm tra ở mọi đường gọi. [Bean Validation trong Spring](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)
+The examples use Java 17, Spring MVC on Spring Boot 3.5, and jakarta.validation. The application must have a compatible Bean Validation provider and configuration; merely adding annotations to source code does not enable validation on every call path. [Bean Validation in Spring](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)
 
-## 4. DTO riêng cho thao tác tạo
+## 4. A Dedicated DTO for Creation
 
 ~~~java
 package com.example.catalog;
@@ -106,36 +106,36 @@ public record CreateProductRequest(
 }
 ~~~
 
-Hợp đồng của ví dụ:
+The example contract:
 
-- SKU có từ 3 đến 32 ký tự, bắt đầu bằng chữ hoa hoặc chữ số; các ký tự còn lại có thể thêm dấu gạch dưới hoặc gạch ngang.
-- Tên phải có nội dung và không quá 120 ký tự theo constraint đã chọn.
-- Giá tối thiểu 0.01, có tối đa 10 chữ số phần nguyên và 2 chữ số phần thập phân.
-- Tồn kho ban đầu bắt buộc có mặt dưới dạng một giá trị không âm.
+- SKU is 3 to 32 characters, starting with an uppercase letter or digit; remaining characters may include underscores or hyphens.
+- Name must have non-whitespace content and at most 120 characters per the chosen constraint.
+- Price is at least 0.01, with at most 10 integer digits and 2 fractional digits.
+- Initial stock is required as a non-negative integer.
 
-Không có id, tenantId, approved hoặc createdBy trong DTO này.
+There is no id, tenantId, approved, or createdBy in this DTO.
 
-### 4.1. Constraint null cần được hiểu riêng
+### 4.1. Null Constraints Must Be Understood Separately
 
-Nhiều constraint về kích thước, định dạng hoặc khoảng giá trị chấp nhận null để có thể kết hợp với NotNull khi cần. NotBlank tự bao gồm yêu cầu về chuỗi không null và có nội dung.
+Many size, format, or range constraints accept null so they can be paired with NotNull when needed. NotBlank inherently includes the requirement that the string be non-null and contain non-whitespace characters.
 
-Vì vậy, chỉ đặt Min(0) trên Integer không đủ biểu đạt “bắt buộc phải gửi”. Wrapper Integer kết hợp NotNull giúp phân biệt null với số 0 trong trường hợp tạo này. Primitive int thường không thể giữ thông tin null sau bước deserialize.
+Therefore, placing only Min(0) on Integer does not express "must be supplied". Using wrapper Integer combined with NotNull distinguishes null from 0 in this creation case. Primitive int typically cannot retain null state after deserialization.
 
-Bean Validation cũng hỗ trợ constraint trên phần tử container và cascade validation. [Đặc tả Jakarta Bean Validation](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html)
+Bean Validation also supports container element constraints and cascade validation. [Jakarta Bean Validation Specification](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html)
 
-DTO trên không phân biệt missing và explicit null sau khi cả hai đã được deserialize thành null. Đối với create, cả hai đều bị từ chối ở field bắt buộc; với PATCH, cần hợp đồng khác.
+The DTO above does not distinguish missing from explicit null once both deserialize to null. For create, both are rejected on required fields; for PATCH, a different contract is needed.
 
-### 4.2. Chuẩn hóa phải có chính sách rõ ràng
+### 4.2. Normalization Requires an Explicit Policy
 
-Ví dụ chọn từ chối SKU viết thường hoặc có khoảng trắng bằng constraint định dạng. Không tự chuyển mọi SKU thành chữ hoa mà chưa xem xét ý nghĩa nghiệp vụ.
+The example chooses to reject lowercase or whitespace-containing SKUs via the format constraint. Do not silently uppercase every SKU without considering business semantics.
 
-Tên sản phẩm có thể được bỏ khoảng trắng ở hai đầu trước khi tạo aggregate. Phải xác định constraint áp lên chuỗi trước hay sau chuẩn hóa, và bảo vệ cùng ý nghĩa ở các đường gọi khác.
+Product name can be trimmed of leading/trailing whitespace before constructing the aggregate. Decide whether constraints apply before or after normalization, and preserve the same semantics across other call paths.
 
-Tránh đổi dữ liệu không hợp lệ thành một giá trị mặc định chỉ để lưu được. Giá âm không nên tự trở thành 0 nếu nghiệp vụ không quy định như vậy.
+Avoid turning invalid data into a default value just to make persistence succeed. Negative prices should not silently become 0 unless business rules explicitly dictate that.
 
-## 5. Controller kích hoạt validation và ánh xạ sang command
+## 5. Controller Triggers Validation and Maps to a Command
 
-Command mô tả lệnh nghiệp vụ, không chứa annotation của cơ chế JSON:
+The command describes the business operation and carries no JSON-mechanism annotations:
 
 ~~~java
 package com.example.catalog;
@@ -150,7 +150,7 @@ public record CreateProductCommand(
 }
 ~~~
 
-Controller ánh xạ tường minh:
+Controller maps explicitly:
 
 ~~~java
 package com.example.catalog;
@@ -191,15 +191,15 @@ public class ProductController {
 }
 ~~~
 
-RequestBody đi qua HTTP message converter; Valid yêu cầu validation thích hợp trước khi xử lý đối tượng đầu vào. Với chữ ký đơn giản này, lỗi constraint của body thường đi theo MethodArgumentNotValidException và được xử lý thành HTTP 400. [RequestBody và validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html)
+RequestBody goes through an HTTP message converter; Valid triggers validation before processing the input object. With this simple signature, body constraint violations typically raise MethodArgumentNotValidException and are handled as HTTP 400. [RequestBody and validation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html)
 
-Việc ánh xạ bốn field là một danh sách field được phép dùng cho lệnh tạo. Không dùng một phép copy mọi property từ payload sang entity rồi trông chờ rằng schema sau này sẽ không thêm field nhạy cảm.
+Explicitly mapping four fields forms an allowlist of fields for the create command. Never copy all matching properties from payload to entity and hope future schema changes will not introduce sensitive fields.
 
-Command vẫn cần được kiểm tra ở domain/service vì có thể đến từ một đường gọi ngoài HTTP. Valid trên controller không bảo vệ mọi caller.
+The command must still be validated in the domain/service because it can arrive from non-HTTP call paths. Valid on the controller does not protect every caller.
 
-## 6. Aggregate và repository: minh họa bằng Spring Data JDBC
+## 6. Aggregate and Repository: Illustrated with Spring Data JDBC
 
-Phần lưu trữ dưới đây chọn Spring Data JDBC để minh họa. Annotation Table thuộc relational mapping, còn Id và Version thuộc Spring Data. Đây không phải cấu hình entity JPA.
+The persistence layer below uses Spring Data JDBC for illustration. The Table annotation belongs to relational mapping, while Id and Version belong to Spring Data. This is not a JPA entity configuration.
 
 ~~~java
 package com.example.catalog;
@@ -231,13 +231,13 @@ public record Product(
         if (command.sku() == null
                 || !command.sku().matches(
                         "[A-Z0-9][A-Z0-9_-]{2,31}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
 
         if (command.name() == null
                 || command.name().isBlank()
                 || command.name().length() > 120) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
 
         BigDecimal price = command.price();
@@ -245,11 +245,11 @@ public record Product(
                 || price.compareTo(new BigDecimal("0.01")) < 0
                 || price.scale() > 2
                 || (long) price.precision() - price.scale() > 10) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
 
         if (command.initialStock() < 0) {
-            throw new IllegalArgumentException("Tồn kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid stock");
         }
 
         return new Product(
@@ -264,11 +264,11 @@ public record Product(
 }
 ~~~
 
-Factory bảo vệ lệnh tạo ngay cả khi caller không đi qua MVC. Ví dụ giữ các kiểm tra thuần, không gọi repository từ một constraint chỉ để kiểm tra hình thức của field.
+The factory guards creation even when callers bypass MVC. Keep checks pure; do not call repositories from a simple constraint meant only to validate field format.
 
-Các constraint ở DTO và invariant của domain có phần giao nhau nhưng phục vụ các biên khác nhau. Có thể dùng hằng số/quy tắc chung khi phù hợp để tránh hai nơi thay đổi lệch nhau; không nên buộc domain phụ thuộc trực tiếp vào mọi chi tiết web.
+DTO constraints and domain invariants overlap somewhat, yet serve different boundaries. Shared constants or rules can be reused where appropriate to prevent drift between the two layers; do not force the domain to depend directly on every web detail.
 
-Schema test và mapping phải phù hợp: ID được sinh theo chiến lược của backend, kiểu UUID được hỗ trợ và version được cấu hình đúng. Với JPA, MongoDB hoặc store khác, dùng mapping và cơ chế metadata tương ứng.
+Test schemas and mappings must match: IDs are generated per backend strategy, UUID types are supported, and version is properly configured. For JPA, MongoDB, or other stores, use their corresponding mapping and metadata mechanisms.
 
 Repository:
 
@@ -289,11 +289,11 @@ public interface ProductRepository
 }
 ~~~
 
-Derived query có tenant trong tên method để thể hiện phạm vi cần kiểm soát. Nó không tự cung cấp tenant đáng tin cậy: service phải lấy đúng giá trị từ ngữ cảnh server.
+Derived queries include tenant in the method name to express the scope that must be enforced. They do not supply a trusted tenant themselves: the service must obtain the right value from server context.
 
-## 7. Service xác định tenant và quản lý lệnh tạo
+## 7. Service Resolves Tenant and Coordinates Creation
 
-Một abstraction lấy tenant hiện tại:
+An abstraction retrieving the current tenant:
 
 ~~~java
 package com.example.catalog;
@@ -306,9 +306,9 @@ public interface CurrentTenant {
 }
 ~~~
 
-Implementation phải xác nhận người gọi và tenant đang hoạt động theo cơ chế xác thực của ứng dụng. Không triển khai requireId bằng cách tin trực tiếp query parameter hoặc header do client tùy ý gửi.
+Implementations must verify the caller and active tenant using the application's authentication mechanism. Never implement requireId by trusting an arbitrary query parameter or header sent by the client.
 
-Response DTO có thể độc lập với entity:
+Response DTO can be independent of the entity:
 
 ~~~java
 package com.example.catalog;
@@ -325,7 +325,7 @@ public record ProductView(
 }
 ~~~
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 package com.example.catalog;
@@ -361,7 +361,7 @@ public class ProductService {
                 tenantId, product.sku())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "SKU đã được sử dụng");
+                    "SKU is already in use");
         }
 
         Product saved = repository.save(product);
@@ -377,15 +377,15 @@ public class ProductService {
 }
 ~~~
 
-Ví dụ giả định method security đã được bật, transaction infrastructure đã được cấu hình và lời gọi đi qua bean/proxy thích hợp. Hệ thống thực tế có thể dùng một kiểu lỗi nghiệp vụ riêng thay ResponseStatusException để tách sâu hơn khỏi HTTP.
+The example assumes method security is enabled, transaction infrastructure is configured, and calls pass through appropriate beans/proxies. Real systems may use a domain-specific business exception instead of ResponseStatusException to decouple further from HTTP.
 
-Không lấy tenantId, ID hoặc version ban đầu từ DTO tạo. Với aggregate bất biến, sử dụng instance trả về từ save để đọc ID và metadata sau lưu. CrudRepository nêu rõ thao tác save có thể trả instance khác với instance đầu vào. [Hợp đồng CrudRepository.save](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
+Never take tenantId, ID, or initial version from the creation DTO. For immutable aggregates, use the instance returned by save to read the persisted ID and metadata. CrudRepository explicitly states that save may return a different instance from the input instance. [CrudRepository.save contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
 
-### 7.1. exists rồi save vẫn có race condition
+### 7.1. exists Followed by save Still Has a Race Condition
 
-Hai transaction có thể cùng thấy SKU chưa tồn tại, sau đó cùng tạo.
+Two transactions can both observe that an SKU does not yet exist, then both proceed to insert it.
 
-Nếu nghiệp vụ yêu cầu SKU duy nhất trong mỗi tenant, schema còn cần unique constraint trên cặp tenant và SKU. Ví dụ logic SQL khi mapping dùng các column tương ứng:
+If business rules require unique SKUs per tenant, the schema also needs a unique constraint on the tenant and SKU pair. Logical SQL example when mapping uses the corresponding columns:
 
 ~~~sql
 ALTER TABLE catalog_product
@@ -393,17 +393,17 @@ ADD CONSTRAINT uq_product_tenant_sku
 UNIQUE (tenant_id, sku);
 ~~~
 
-Cú pháp và migration phải phù hợp database thực tế. Với document store hoặc loại kho khác, dùng cơ chế uniqueness tương ứng.
+Syntax and migrations must fit the actual database. For document stores or other store types, use their corresponding uniqueness mechanisms.
 
-Kiểm tra exists giúp phản hồi sớm, nhưng không thay thế ràng buộc đồng thời. Lỗi unique cuối cùng có thể xuất hiện lúc thực thi ghi hoặc hoàn tất transaction. Việc chuyển nó thành 409 cần nhận diện đúng ràng buộc đã biết ở biên xử lý thích hợp.
+An exists check enables early feedback, but does not replace concurrency constraints. The final uniqueness violation may surface during write execution or transaction commit. Mapping it to 409 requires recognizing the specific known constraint at an appropriate boundary.
 
-Không đổi mọi DataIntegrityViolationException thành “SKU trùng”: lỗi đó có thể do ràng buộc khác, schema sai hoặc một nguyên nhân cần được xử lý riêng.
+Do not turn every DataIntegrityViolationException into "Duplicate SKU": that exception can stem from another constraint, schema mismatch, or a separate root cause requiring its own handling.
 
-## 8. Chuẩn hóa lỗi payload mà không lộ dữ liệu đầu vào
+## 8. Standardizing Payload Errors Without Leaking Input Data
 
-API nên phân biệt lỗi không đọc được body với lỗi constraint trên một object đã đọc được.
+The API should distinguish errors from an unreadable body from constraint violations on an already parsed object.
 
-Một controller advice cho chữ ký body đơn giản của ví dụ:
+A controller advice for the example's simple body signature:
 
 ~~~java
 package com.example.catalog;
@@ -426,9 +426,9 @@ public class PayloadErrors {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Payload không thỏa điều kiện đầu vào");
+                "Payload does not satisfy input requirements");
 
-        problem.setTitle("Dữ liệu đầu vào không hợp lệ");
+        problem.setTitle("Invalid input data");
         problem.setProperty("code", "INVALID_PAYLOAD");
 
         var errors = exception.getBindingResult()
@@ -451,7 +451,7 @@ public class PayloadErrors {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Không đọc được payload theo định dạng yêu cầu");
+                "Unable to read payload in requested format");
 
         problem.setProperty("code", "UNREADABLE_PAYLOAD");
         return ResponseEntity.badRequest().body(problem);
@@ -462,15 +462,15 @@ public class PayloadErrors {
 }
 ~~~
 
-Ví dụ không đưa rejected value, toàn bộ request body hoặc thông điệp parser nội bộ vào response. Client có thể sửa field dựa trên path và message; hệ thống vẫn có thể dùng mã lỗi ổn định cùng cơ chế localization đã chọn.
+The example omits rejected values, the full request body, and internal parser messages from the response. Clients can fix fields based on path and message, while the system can still use stable error codes and its chosen localization mechanism.
 
-Advice trên chưa bao phủ mọi loại validation của mọi chữ ký controller. Khi đặt constraint trực tiếp lên tham số method, Spring MVC có thể sử dụng HandlerMethodValidationException. Method validation qua proxy cũng có đường lỗi riêng. Cần ánh xạ đúng những trường hợp ứng dụng thực sự sử dụng. [Các cấp validation trong Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html)
+The advice above does not cover every validation type across all controller signatures. When placing constraints directly on method parameters, Spring MVC may throw HandlerMethodValidationException. Proxied method validation also has its own error path. Map all cases that your application actually uses. [Validation levels in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html)
 
-Nếu controller tự nhận BindingResult để xử lý lỗi, phải kiểm tra lỗi trước khi gọi service. Không vừa thấy lỗi rồi vẫn save như một luồng bình thường.
+If a controller accepts BindingResult directly to handle errors, check for errors before calling the service. Never observe errors and still proceed to save as normal.
 
-## 9. Field không khai báo trong DTO cần một chính sách
+## 9. Undeclared Fields in the DTO Need an Explicit Policy
 
-Request có thể cố gửi thêm:
+A request might attempt to send extra fields:
 
 ~~~json
 {
@@ -478,20 +478,20 @@ Request có thể cố gửi thêm:
   "name": "Spring Data",
   "price": 100.00,
   "initialStock": 5,
-  "tenantId": "tenant-khac",
+  "tenantId": "tenant-other",
   "approved": true,
   "version": 999
 }
 ~~~
 
-CreateProductRequest không có các field tenantId, approved và version. Tuy vậy, phản ứng HTTP còn phụ thuộc cấu hình deserializer:
+CreateProductRequest has no tenantId, approved, or version fields. Even so, the HTTP response still depends on deserializer configuration:
 
-- Chính sách nghiêm ngặt: từ chối property không biết.
-- Chính sách cho phép mở rộng: bỏ qua property không biết, nhưng không ánh xạ chúng vào state nội bộ.
+- Strict policy: reject unknown properties.
+- Extensible policy: ignore unknown properties without mapping them into internal state.
 
-Cả hai đều cần kiểm thử; không suy rằng thiếu field trong DTO đồng nghĩa request luôn bị trả 400.
+Both must be tested; do not assume a field being absent from the DTO always guarantees HTTP 400.
 
-Với Spring Boot 3.5 và Jackson 2 của ví dụ, một lựa chọn cấu hình nghiêm ngặt là:
+With Spring Boot 3.5 and Jackson 2 as used in the examples, a strict configuration option is:
 
 ~~~yaml
 spring:
@@ -500,19 +500,19 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Đây là ví dụ cấu hình của ứng dụng sử dụng bài học. Hiệu lực phải được xác nhận với mapper/converter thực tế, đặc biệt khi có tùy biến mapper hoặc nhiều media type. [Tích hợp Jackson của Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/json.html)
+This is an example configuration for an application using this lesson. Its effect must be confirmed against the actual mapper/converter, especially when customizing mappers or supporting multiple media types. [Boot 3.5 Jackson integration](https://docs.spring.io/spring-boot/3.5/reference/features/json.html)
 
-Chấp nhận một kiểu Java không nhất thiết đồng nghĩa JSON đã có đúng kiểu ký tự ban đầu: mapper có thể có quy tắc coercion. Nếu API bắt buộc giá là JSON number thay vì một string chuyển đổi được, hãy cấu hình và kiểm thử chính quy tắc đó.
+Accepting a Java type does not necessarily mean the JSON originally used the matching literal type: mappers may have coercion rules. If the API requires price to be a JSON number rather than a convertible string, configure and test that exact rule.
 
-### 9.1. JSON body và form binding không dùng mọi cơ chế giống nhau
+### 9.1. JSON Body and Form Binding Do Not Share Every Mechanism
 
-WebDataBinder có thể cấu hình các field được phép bind cho đường property binding phù hợp. Điều này hữu ích với model attribute/form object. Tuy nhiên, không mặc định setAllowedFields sẽ tự lọc mọi property trong JSON RequestBody do Jackson deserialize.
+WebDataBinder can configure allowed fields for compatible property-binding paths. This is useful for model attributes/form objects. However, do not assume setAllowedFields automatically filters properties in JSON RequestBody deserialized by Jackson.
 
-Input DTO và mapping tường minh vẫn giúp thể hiện hợp đồng ở từng đường nhận dữ liệu. [WebDataBinder và InitBinder](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-initbinder.html)
+Input DTOs and explicit mapping still help express the contract on every data ingestion path. [WebDataBinder and InitBinder](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-initbinder.html)
 
-## 10. Payload lồng nhau, collection và constraint liên field
+## 10. Nested Payloads, Collections, and Cross-Field Constraints
 
-Một API tạo nhiều sản phẩm có thể dùng DTO bọc:
+An API creating multiple products can use a wrapper DTO:
 
 ~~~java
 package com.example.catalog;
@@ -531,99 +531,99 @@ public record BatchCreateProductRequest(
 }
 ~~~
 
-Cần kiểm tra cả container và phần tử:
+Both the container and its elements must be validated:
 
-- NotEmpty yêu cầu danh sách không null và có phần tử.
-- Size giới hạn số phần tử theo hợp đồng.
-- NotNull ở type argument từ chối phần tử null.
-- Valid kích hoạt kiểm tra lồng vào từng request con.
+- NotEmpty requires the list to be non-null and contain at least one element.
+- Size caps the element count per contract.
+- NotNull on the type argument rejects null elements.
+- Valid triggers nested validation on each child request.
 
-Valid không tự có nghĩa là mọi object con phải khác null. Nếu object con bắt buộc tồn tại, cần constraint null tương ứng.
+Valid alone does not mean every child object must be non-null. If child objects are required, add the corresponding null constraint.
 
-Với quy tắc như startDate không sau endDate, constraint riêng từng field là chưa đủ. Có thể dùng constraint ở cấp object hoặc kiểm tra nghiệp vụ phù hợp, đồng thời trả lỗi có đường dẫn/quy ước rõ ràng.
+For rules like startDate not after endDate, per-field constraints are insufficient. Use class-level constraints or appropriate business checks, and return errors with clear paths/conventions.
 
-Không thực hiện một query đắt tiền cho từng phần tử chỉ để validation hình thức. Với thao tác batch, quyết định rõ toàn bộ cùng thành công hay cho phép kết quả riêng từng phần tử; transaction và lỗi phải phản ánh quyết định đó.
+Do not run an expensive query per element solely for basic format validation. For batch operations, decide clearly whether all items succeed together or individual item results are allowed; transactions and errors must reflect that decision.
 
-Giới hạn Size của collection được kiểm tra sau khi body đã được đọc thành object. Giới hạn request size, độ phức tạp parser hoặc số phần tử trước bước tạo object là những cơ chế riêng khi hạ tầng yêu cầu.
+Collection Size limits are checked after the body has been deserialized into an object. Request size limits, parser complexity limits, or element limits prior to object instantiation are separate mechanisms when infrastructure requires them.
 
-## 11. Create, replace và PATCH cần các hợp đồng khác nhau
+## 11. Create, Replace, and PATCH Require Distinct Contracts
 
-Dùng cùng một DTO lớn cho mọi thao tác thường dẫn đến nhiều field “tùy lúc bắt buộc”. Có thể dùng validation groups khi thật sự phù hợp, nhưng DTO theo từng thao tác thường làm quyền sửa và ý nghĩa field rõ hơn.
+Using the same large DTO for every operation often leads to many "conditionally required" fields. Validation groups can be used where genuinely appropriate, but per-operation DTOs usually clarify edit permissions and field semantics better.
 
-| Thao tác | Câu hỏi cần chốt |
+| Operation | Questions to settle |
 | --- | --- |
-| Create | Field nào bắt buộc, field nào do server cấp? |
-| Replace | Request có biểu diễn toàn bộ phần state mà client được thay thế không? |
-| PATCH | Field vắng khác field gửi null như thế nào? |
-| Đổi trạng thái | Người nào được chuyển từ trạng thái nào sang trạng thái nào? |
+| Create | Which fields are required, and which are server-assigned? |
+| Replace | Does the request represent the full slice of state the client may replace? |
+| PATCH | How does an omitted field differ from an explicit null? |
+| State transition | Who is allowed to transition from which state to which state? |
 
-### 11.1. Không dùng null làm hai nghĩa cùng lúc
+### 11.1. Do Not Overload null with Two Meanings at Once
 
-Ví dụ cập nhật tên:
+Example of updating a name:
 
-| Payload | Một chính sách PATCH có thể chọn |
+| Payload | A PATCH policy might choose |
 | --- | --- |
-| Không có name | Giữ nguyên tên |
-| name có string hợp lệ | Đổi tên |
-| name là null | Từ chối vì tên không được null |
-| name là chuỗi trắng | Từ chối theo invariant |
+| Name omitted | Keep current name |
+| Name has valid string | Rename |
+| Name is null | Reject because name cannot be null |
+| Name is blank string | Reject per invariant |
 
-Một record chỉ có String name không tự giữ được sự khác biệt giữa field vắng và explicit null nếu cả hai deserialize thành null.
+A record with only String name cannot preserve the difference between an omitted field and an explicit null if both deserialize to null.
 
-Cần một cơ chế ghi nhận sự hiện diện của field hoặc một định dạng patch đã được thiết kế và kiểm tra. Không coi Optional là giải pháp tự động cho mọi semantics missing/null.
+You need a mechanism that records field presence or a designed and tested patch format. Do not treat Optional as an automatic solution for all missing/null semantics.
 
-### 11.2. Cập nhật aggregate đã được phép đọc
+### 11.2. Updating an Aggregate Already Authorized for Reading
 
-Đường cập nhật nên:
+An update path should:
 
-1. Nhận ID từ vị trí API đã quy định và DTO chỉ chứa thay đổi được phép.
-2. Lấy tenant/actor từ ngữ cảnh server.
-3. Tải aggregate theo cả ID và phạm vi được phép.
-4. Kiểm tra trạng thái và token/version mong đợi nếu hợp đồng yêu cầu.
-5. Áp dụng thay đổi có chủ đích, giữ metadata cần bảo toàn.
-6. Lưu trong ranh giới transaction phù hợp và xử lý xung đột đồng thời.
+1. Accept the ID from the API-specified location and a DTO containing only allowed changes.
+2. Obtain tenant/actor from server context.
+3. Load the aggregate by both ID and permitted scope.
+4. Check status and expected token/version if required by the contract.
+5. Apply changes deliberately while preserving protected metadata.
+6. Save within an appropriate transaction boundary and handle concurrency conflicts.
 
-Không tạo một Product mới từ request cập nhật rồi tùy tiện gán ID cũ và version null. Cách đó có thể làm sai nhận diện entity mới, vòng đời update hoặc optimistic locking theo module.
+Do not construct a new Product from an update request and arbitrarily assign the old ID and a null version. That can break new-entity detection, update lifecycles, or module optimistic locking.
 
-Nếu API nhận expectedVersion hoặc dùng If-Match, giá trị đó là điều kiện đồng thời cần kiểm tra. Nó không phải quyền cho client tự ghi metadata version bất kỳ vào bản ghi.
+If the API accepts expectedVersion or uses If-Match, that value is a concurrency precondition to verify. It does not grant the client permission to write arbitrary version metadata onto the record.
 
-Kiểm tra version do client biết và kiểm tra version tại thời điểm ghi có thể bảo vệ các khoảng thời gian khác nhau. Thiết kế phải giữ ý nghĩa của cả hai khi nghiệp vụ cần.
+Checking client-known version and checking version at write time can guard different intervals. Designs must preserve both meanings when business rules require them.
 
-## 12. Metadata và auditing do server quản lý
+## 12. Server-Managed Metadata and Auditing
 
-Một chính sách sở hữu field nên được viết rõ:
+A field ownership policy should be written down clearly:
 
-| Field | Nguồn quản lý trong ví dụ |
+| Field | Management source in the example |
 | --- | --- |
-| SKU, tên, giá, tồn kho ban đầu | Payload đã kiểm tra và người có quyền thao tác |
-| Tenant | Ngữ cảnh tenant đã xác thực |
-| ID | Chiến lược cấp ID của ứng dụng/store |
-| Version | Cơ chế đồng thời của module lưu trữ |
-| CreatedBy, LastModifiedBy | Actor từ hạ tầng auditing đáng tin cậy |
-| CreatedDate, LastModifiedDate | Nguồn thời gian của hạ tầng auditing |
-| Trạng thái phê duyệt | Use case có quyền và quy tắc chuyển trạng thái |
+| SKU, name, price, initial stock | Validated payload and authorized actor |
+| Tenant | Authenticated tenant context |
+| ID | Application/store ID assignment strategy |
+| Version | Storage module concurrency mechanism |
+| CreatedBy, LastModifiedBy | Actor from trusted auditing infrastructure |
+| CreatedDate, LastModifiedDate | Time source from auditing infrastructure |
+| Approval status | Authorized use case and state transition rules |
 
-Spring Data có abstraction auditing cho người tạo/sửa và thời điểm tạo/sửa, nhưng cần cấu hình theo store. Việc thêm field vào entity hoặc bỏ field khỏi DTO không tự bật auditing. [Auditing trong Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/auditing.html)
+Spring Data provides auditing abstractions for creator/modifier and timestamps, but they must be configured per store. Adding fields to an entity or omitting them from a DTO does not automatically enable auditing. [Auditing in Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/auditing.html)
 
-Ví dụ Product JDBC phía trên chỉ minh họa ID và version, chưa cấu hình đầy đủ auditing. Không suy rằng metadata người tạo/thời gian đã tự được lưu trong ví dụ đó.
+The Product JDBC example above only illustrates ID and version, without full auditing configured. Do not assume creator/timestamp metadata is automatically persisted in that example.
 
-Auditing cũng không thay thế phân quyền. Có createdBy trong dữ liệu không đồng nghĩa mọi query đã tự giới hạn theo người hiện tại.
+Auditing also does not replace authorization. Having createdBy in stored data does not mean every query is automatically scoped to the current user.
 
-Response DTO có thể công bố version phục vụ điều kiện cập nhật nếu hợp đồng cần. Không vì vậy mà đưa toàn bộ entity, tenant hoặc metadata nội bộ vào mọi response.
+Response DTOs can expose version to support conditional updates when the contract requires it. Never expose the entire entity, tenant, or internal metadata in every response simply for that reason.
 
-## 13. Payload projection và DTO lọc cũng cần ranh giới riêng
+## 13. Payload Projections and Filter DTOs Also Need Separate Boundaries
 
-Spring Data có hỗ trợ đọc payload qua projection trong một số tích hợp web, chẳng hạn ProjectedPayload với các biểu thức đọc dữ liệu. Khả năng trích một giá trị không tự chứng minh giá trị đó đã được validation, được phép sử dụng hoặc có semantics cập nhật phù hợp.
+Spring Data supports reading payloads via projections in certain web integrations, such as ProjectedPayload with data-extraction expressions. The ability to extract a value does not prove that value is validated, authorized for use, or suitable for update semantics.
 
-Nếu dùng interface projection cho input, cần kiểm chứng việc áp dụng constraint trên getter, object lồng nhau và lỗi thiếu field với đúng hạ tầng đang dùng. Không giả định nó có cùng hành vi với record DTO trong mọi cấu hình. [Web databinding và payload projection](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+If using interface projections for input, verify how constraints on getters, nested objects, and missing-field errors behave under your actual infrastructure. Do not assume identical behavior to record DTOs across all configurations. [Web databinding and payload projection](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-Đối với bộ lọc tìm kiếm, nên có DTO riêng thay vì tái sử dụng CreateProductRequest hoặc bind trực tiếp entity làm mọi tiêu chí. Giá trị mặc định của entity, field metadata hoặc tenant do client gửi có thể làm lệch ý nghĩa tìm kiếm.
+For search filters, use a dedicated DTO instead of reusing CreateProductRequest or binding directly to the entity as criteria. Entity defaults, metadata fields, or client-supplied tenants can skew search semantics.
 
-Derived query hoặc Query by Example giúp diễn đạt truy vấn; quyền truy cập vẫn phải được đưa vào phạm vi query hoặc policy thích hợp. Payload hợp lệ không được tự mở rộng phạm vi dữ liệu.
+Derived queries or Query by Example help express queries; access permissions must still be enforced in the query scope or appropriate policy. A valid payload must never widen data scope on its own.
 
-## 14. Kiểm thử body không hợp lệ trước khi service được gọi
+## 14. Testing Invalid Bodies Before the Service Is Called
 
-Ví dụ kiểm thử MVC theo baseline Boot 3.5, có Spring Security Test và Mockito. Test chọn chính sách từ chối unknown property:
+MVC test example based on Boot 3.5, with Spring Security Test and Mockito. The test adopts the policy rejecting unknown properties:
 
 ~~~java
 package com.example.catalog;
@@ -692,7 +692,7 @@ class ProductPayloadTest {
                                   "name": "Spring Data",
                                   "price": 100.00,
                                   "initialStock": 5,
-                                  "tenantId": "tenant-khac"
+                                  "tenantId": "tenant-other"
                                 }
                                 """))
                 .andExpect(status().isBadRequest());
@@ -702,56 +702,56 @@ class ProductPayloadTest {
 }
 ~~~
 
-WithMockUser và csrf phục vụ môi trường test có bảo mật tương ứng; khi dùng cơ chế xác thực riêng, cần thiết lập ngữ cảnh test phù hợp. Không tắt các filter rồi mặc định test đã phản ánh đầy đủ API được bảo vệ.
+WithMockUser and csrf serve test environments with matching security setup; when using custom authentication mechanisms, configure the appropriate test context. Do not disable security filters and assume tests reflect the fully protected API.
 
-MockitoBean thay bean service trong context bằng mock. Vì vậy, test này kiểm tra biên MVC, chưa chứng minh quyền, tenant, domain factory hoặc transaction của service thật đã hoạt động. [Bean override bằng MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html)
+MockitoBean replaces the service bean in the context with a mock. Therefore, this test verifies the MVC boundary, not whether the real service's permissions, tenant scoping, domain factory, or transactions work. [Bean overriding with MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html)
 
-Các đoạn code là tài liệu minh họa thiết kế kiểm thử, không phải báo cáo một môi trường cụ thể đã chạy thành công.
+These code snippets illustrate test design, not a report of a specific environment having been executed successfully.
 
-### 14.1. Những bằng chứng còn cần ở các lớp khác
+### 14.1. Evidence Still Required at Other Layers
 
-| Trường hợp | Bằng chứng cần có |
+| Case | Required evidence |
 | --- | --- |
-| Payload hợp lệ | Command chỉ mang field được phép và response theo hợp đồng |
-| Giá quá nhiều chữ số | Constraint từ chối đúng field |
-| Batch có phần tử null hoặc không hợp lệ | Cascade và container constraint hoạt động |
-| Caller ngoài HTTP gửi command sai | Domain/service từ chối trước khi ghi |
-| Tạo sản phẩm | Tenant lấy từ context đáng tin cậy |
-| Hai tenant có cùng SKU | Hành vi đúng phạm vi uniqueness đã chọn |
-| Hai request cùng tenant tạo cùng SKU | Ràng buộc store bảo vệ tính duy nhất |
-| Cập nhật đối tượng tenant khác | Không ghi được tài nguyên ngoài quyền |
-| PATCH thiếu field và gửi null | Có kết quả khác nhau theo hợp đồng |
-| Update cạnh tranh | Version/điều kiện đồng thời được tôn trọng |
-| Auditing | Field không bị payload ghi đè, nguồn actor/thời gian đúng |
-| Response | Không xuất hiện field nội bộ ngoài hợp đồng |
+| Valid payload | Command carries only allowed fields and response matches contract |
+| Price with too many digits | Constraint rejects the exact field |
+| Batch with null or invalid element | Cascade and container constraints operate |
+| Non-HTTP caller sends invalid command | Domain/service rejects before writing |
+| Product creation | Tenant is taken from trusted context |
+| Two tenants use the same SKU | Behavior matches chosen uniqueness scope |
+| Two requests in same tenant create same SKU | Store constraint protects uniqueness |
+| Updating another tenant's object | Cannot modify resources outside permission |
+| PATCH omitted field vs. explicit null | Distinct outcomes per contract |
+| Concurrent update | Version / concurrency preconditions are respected |
+| Auditing | Fields cannot be overwritten by payload; actor/time sources are accurate |
+| Response | No internal out-of-contract fields appear |
 
-Mock repository không chứng minh database có unique constraint. Một test repository không tự chứng minh validation của controller. Mỗi lớp kiểm thử phải gắn với điều nó thực sự quan sát được.
+A mocked repository does not prove the database has a unique constraint. A repository test does not prove controller validation works. Every test layer must match what it actually observes.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Cách làm | Điều cần sửa |
+| Practice | What to fix |
 | --- | --- |
-| RequestBody là entity rồi save ngay | Dùng input DTO và mapping theo thao tác |
-| Chỉ dựa vào Valid trên controller | Bảo vệ cả đường gọi nghiệp vụ ngoài HTTP |
-| Tin tenantId hoặc createdBy từ JSON | Lấy giá trị từ ngữ cảnh server đã xác thực |
-| Bỏ qua null và missing trong PATCH | Lưu thông tin hiện diện và định nghĩa semantics |
-| Copy mọi property sang entity | Liệt kê field được phép hoặc cấu hình mapper rõ ràng |
-| Dùng exists làm bằng chứng duy nhất của uniqueness | Có ràng buộc đồng thời tại store |
-| Tự đặt lại version khi cập nhật | Giữ đúng vòng đời và điều kiện optimistic locking |
-| Dùng cùng DTO cho create, approve và search | Phân tách theo quyền và ý nghĩa của từng thao tác |
-| Đổi mọi lỗi database thành lỗi người dùng | Chỉ ánh xạ nguyên nhân đã xác định |
-| Trả toàn bộ exception hoặc rejected value | Dùng mã lỗi/path an toàn theo hợp đồng |
+| RequestBody is the entity and saved immediately | Use an input DTO and operation-specific mapping |
+| Relying solely on Valid on the controller | Protect non-HTTP business call paths as well |
+| Trusting tenantId or createdBy from JSON | Obtain values from authenticated server context |
+| Ignoring null vs. missing in PATCH | Track presence information and define semantics |
+| Copying all properties onto the entity | Allowlist fields or configure mappers explicitly |
+| Using exists as the sole proof of uniqueness | Enforce concurrency constraints at the store |
+| Resetting version on update | Preserve proper lifecycle and optimistic locking conditions |
+| Reusing the same DTO for create, approve, and search | Separate by permissions and semantics of each operation |
+| Turning all database errors into user errors | Map only clearly identified causes |
+| Returning full exceptions or rejected values | Use safe error codes/paths per contract |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao một entity có constraint vẫn không nên mặc nhiên làm request DTO?
-2. NotNull và Min(0) bảo vệ hai điều khác nhau như thế nào?
-3. Valid ở controller có bảo vệ lời gọi service từ một tác vụ nền không?
-4. Vì sao tenant, ID và auditing metadata không nên được copy từ JSON tạo?
-5. Hai request đều qua existsByTenantIdAndSku có thể vẫn tạo xung đột như thế nào?
-6. Một DTO chỉ có String name thiếu thông tin gì để xử lý PATCH?
-7. Expected version của client khác quyền sửa metadata version ở điểm nào?
-8. Vì sao test MVC dùng mock service chưa chứng minh database hoặc phân quyền đúng?
-9. Khi dùng payload projection, cần xác minh thêm những hành vi nào?
+1. Why should an entity that already has constraints still not automatically serve as a request DTO?
+2. How do NotNull and Min(0) protect two different things?
+3. Does Valid on a controller protect a service call coming from a background job?
+4. Why should tenant, ID, and auditing metadata never be copied from creation JSON?
+5. How can two requests that both pass existsByTenantIdAndSku still cause a conflict?
+6. What information is missing in a DTO containing only String name when handling PATCH?
+7. How does client-supplied expected version differ from permission to overwrite version metadata?
+8. Why does an MVC test using a mocked service not prove database constraints or authorization work?
+9. When using payload projections, what additional behaviors must be verified?
 
-Một biên đầu vào rõ ràng mô tả được dữ liệu client được gửi, cách dữ liệu ấy được kiểm tra và quyền mà thao tác cần có. DTO riêng, mapping tường minh, invariant nghiệp vụ và ràng buộc store phối hợp giúp repository cùng metadata Spring Data được sử dụng đúng theo khả năng của từng loại kho dữ liệu.
+A clear input boundary defines what data clients may send, how that data is validated, and what permissions the operation requires. Dedicated DTOs, explicit mapping, business invariants, and store constraints work together so Spring Data repositories and metadata are used accurately within the capabilities of each store type.

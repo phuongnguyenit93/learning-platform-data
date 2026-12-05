@@ -1,52 +1,52 @@
-# Media type tùy biến
+# Custom media types
 
-Media type cho biết định dạng và ngữ nghĩa của dữ liệu được gửi trong HTTP request hoặc response. Trong REST API, ngoài các media type phổ biến như `application/json`, `application/hal+json` và `application/prs.hal-forms+json`, một tổ chức có thể công bố media type riêng để mô tả hợp đồng dữ liệu của mình. Ví dụ `application/vnd.acme.order+json` là một vendor-specific media type cho representation đơn hàng của Acme.
+Media types specify the format and semantics of data sent in an HTTP request or response. In REST APIs, beyond common media types like `application/json`, `application/hal+json`, and `application/prs.hal-forms+json`, an organization can publish its own media type to describe its data contract. For example, `application/vnd.acme.order+json` is a vendor-specific media type for Acme's order representation.
 
-Với Spring HATEOAS, việc dùng một media type tùy biến cần được thiết kế ở cả hai lớp: khai báo content negotiation trong Spring MVC/WebFlux và cung cấp cơ chế serialize/deserialize phù hợp. Chỉ đổi chuỗi `produces` thành một media type mới không tự biến JSON thông thường thành hypermedia. Nếu representation chứa `EntityModel`, `CollectionModel`, link và affordance, converter cùng `ObjectMapper` phải hiểu cấu trúc Spring HATEOAS cần serialize.
+With Spring HATEOAS, using a custom media type must be designed at two layers: declaring content negotiation in Spring MVC/WebFlux and providing an appropriate serialization/deserialization mechanism. Simply changing the `produces` string to a new media type does not automatically turn plain JSON into hypermedia. If the representation contains `EntityModel`, `CollectionModel`, links, and affordances, the converter and `ObjectMapper` must understand the Spring HATEOAS structure to serialize.
 
-## 1. Media type là gì?
+## 1. What is a media type?
 
-Media type (trước đây thường gọi là MIME type) xác định định dạng và loại nội dung của một HTTP message. Cấu trúc cơ bản là:
+A media type (formerly often called a MIME type) identifies the format and content type of an HTTP message. The basic structure is:
 
 ```text
 type/subtype; parameter=value
 ```
 
-Ví dụ:
+Examples:
 
-| Media type | Ý nghĩa |
+| Media type | Meaning |
 | --- | --- |
-| `application/json` | Dữ liệu JSON thông thường |
-| `application/hal+json` | Representation hypermedia theo HAL, dùng JSON làm cú pháp |
-| `application/prs.hal-forms+json` | Representation HAL-FORMS, có thể mô tả template thao tác |
-| `application/vnd.acme.order+json` | Vendor-specific JSON representation do Acme định nghĩa |
-| `application/vnd.acme.order.v2+json` | Một biến thể/version riêng của representation đơn hàng |
+| `application/json` | Plain JSON data |
+| `application/hal+json` | Hypermedia representation per HAL, using JSON as syntax |
+| `application/prs.hal-forms+json` | HAL-FORMS representation, capable of describing operation templates |
+| `application/vnd.acme.order+json` | Vendor-specific JSON representation defined by Acme |
+| `application/vnd.acme.order.v2+json` | A dedicated variant/version of the order representation |
 
-`type` thường là `application` đối với API. `subtype` xác định định dạng cụ thể. Phần hậu tố `+json` là structured syntax suffix cho biết nội dung dùng cú pháp JSON; nó không tự định nghĩa cấu trúc dữ liệu hoặc quy tắc hypermedia.
+`type` is typically `application` for APIs. `subtype` specifies the concrete format. The `+json` suffix is a structured syntax suffix indicating the content uses JSON syntax; it does not by itself define data structure or hypermedia rules.
 
-Do đó, `application/vnd.acme.order+json` và `application/hal+json` đều có thể chứa JSON, nhưng không có cùng ngữ nghĩa. Client chỉ có thể hiểu `_links`, `_embedded` hoặc template nếu hợp đồng media type quy định cấu trúc đó và client hỗ trợ nó.
+Therefore, `application/vnd.acme.order+json` and `application/hal+json` can both contain JSON, yet do not share the same semantics. A client can only understand `_links`, `_embedded`, or templates if the media type contract defines that structure and the client supports it.
 
-## 2. Khi nào cần media type tùy biến?
+## 2. When are custom media types needed?
 
-Media type riêng có ích khi API cần công bố một representation có ngữ nghĩa hoặc quy tắc xử lý riêng:
+A dedicated media type is useful when an API needs to publish a representation with distinct semantics or processing rules:
 
-- Một vendor muốn định danh định dạng dữ liệu do mình quản lý.
-- Một API cần phân biệt representation nghiệp vụ với JSON tổng quát.
-- Một hợp đồng cần phiên bản hoặc profile có ngữ nghĩa rõ ràng.
-- Một định dạng hypermedia nội bộ mở rộng từ cấu trúc đã biết và có serializer/client tương ứng.
-- Một nhóm API muốn content negotiation theo khả năng biểu diễn thay vì chỉ theo đường dẫn URL.
+- A vendor wants to identify a data format it manages.
+- An API needs to distinguish a business representation from generic JSON.
+- A contract requires an explicit semantic version or profile.
+- An internal hypermedia format extends a known structure and has corresponding serializers/clients.
+- A group of APIs wants content negotiation based on representation capability rather than URL paths alone.
 
-Không nên tạo media type mới chỉ để đổi tên `application/json`. Nếu representation không có ngữ nghĩa bổ sung, dùng media type chuẩn thường giúp client và công cụ tích hợp dễ tương thích hơn. Media type tùy biến tạo thêm trách nhiệm duy trì tài liệu, converter, client và kiểm thử tương thích.
+Do not create a new media type merely to rename `application/json`. If the representation carries no extra semantics, using a standard media type generally makes integration easier for clients and tools. Custom media types add maintenance responsibilities for documentation, converters, clients, and compatibility testing.
 
-## 3. Cú pháp vendor-specific media type
+## 3. Vendor-specific media type syntax
 
-Một media type vendor-specific thường dùng cây đăng ký `vnd.` trong subtype:
+A vendor-specific media type typically uses the `vnd.` registration tree in the subtype:
 
 ```text
 application/vnd.<vendor>.<format>+json
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 application/vnd.acme.order+json
@@ -54,9 +54,9 @@ application/vnd.acme.order.v2+json
 application/vnd.acme.inventory+json
 ```
 
-Tên vendor và format cần ổn định, dễ hiểu và không phụ thuộc tên class Java. Không nên đặt tên theo package nội bộ hoặc tên implementation có thể thay đổi.
+Vendor and format names should be stable, clear, and independent of Java class names. Do not name them after internal packages or implementation names that could change.
 
-Có thể khai báo media type trong Java bằng `MediaType`:
+Media types can be declared in Java using `MediaType`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -74,16 +74,16 @@ public final class ApiMediaTypes {
 }
 ```
 
-Đặt các hằng số ở một vị trí dùng chung giúp tránh gõ sai subtype giữa controller, cấu hình converter và test. Media type là một phần hợp đồng công khai nên thay đổi tên hoặc ý nghĩa cần được quản lý như một thay đổi API.
+Placing constants in a shared location avoids subtype typos across controllers, converter configurations, and tests. Since a media type is part of the public contract, changing its name or meaning must be managed as an API change.
 
-## 4. Content negotiation: Accept và Content-Type
+## 4. Content negotiation: Accept and Content-Type
 
-HTTP dùng hai header quan trọng để thương lượng định dạng:
+HTTP uses two key headers to negotiate formats:
 
-- `Accept` cho biết client muốn nhận response ở media type nào.
-- `Content-Type` cho biết định dạng của request body mà client đang gửi.
+- `Accept` indicates which media type the client wants to receive in the response.
+- `Content-Type` indicates the format of the request body the client is sending.
 
-Ví dụ client yêu cầu vendor media type:
+Example of a client requesting a vendor media type:
 
 ```http
 GET /orders/ORD-101 HTTP/1.1
@@ -91,7 +91,7 @@ Host: api.example.test
 Accept: application/vnd.acme.order+json
 ```
 
-Khi gửi request body theo media type tùy biến:
+When sending a request body in a custom media type:
 
 ```http
 PUT /orders/ORD-101 HTTP/1.1
@@ -100,17 +100,17 @@ Content-Type: application/vnd.acme.order+json
 Accept: application/vnd.acme.order+json
 
 {
-  "note": "Giao hàng sau 17 giờ"
+  "note": "Deliver after 17:00"
 }
 ```
 
-Server dùng `Accept` để chọn representation response và dùng `Content-Type` để chọn converter đọc request body. Hai header phục vụ hai chiều khác nhau; không nên dùng thay thế cho nhau.
+The server uses `Accept` to choose the response representation and `Content-Type` to choose the converter that reads the request body. The two headers serve different directions; they should not be used interchangeably.
 
-Nếu server không thể tạo bất kỳ representation nào phù hợp với `Accept`, nó có thể trả `406 Not Acceptable`. Nếu không có converter đọc được request body theo `Content-Type`, server thường trả `415 Unsupported Media Type`.
+If the server cannot produce any representation matching `Accept`, it may return `406 Not Acceptable`. If no converter can read the request body per `Content-Type`, the server typically returns `415 Unsupported Media Type`.
 
-## 5. Khai báo media type trong mapping controller
+## 5. Declaring media types in controller mappings
 
-Spring MVC cho phép giới hạn media type được chấp nhận hoặc trả về bằng `consumes` và `produces`:
+Spring MVC allows restricting accepted or returned media types with `consumes` and `produces`:
 
 ```java
 import java.util.UUID;
@@ -156,19 +156,19 @@ class OrderController {
 }
 ```
 
-`produces` và `consumes` tham gia chọn handler theo content negotiation. Chúng không tự đăng ký một `HttpMessageConverter` mới. Nếu converter hiện có không hỗ trợ media type được yêu cầu hoặc không biết cách serialize `EntityModel`, request vẫn có thể thất bại dù mapping đã khai báo `produces`.
+`produces` and `consumes` participate in selecting handlers via content negotiation. They do not automatically register a new `HttpMessageConverter`. If existing converters do not support the requested media type or do not know how to serialize `EntityModel`, the request can still fail even if the mapping declares `produces`.
 
-Ví dụ controller trên giả định `OrderService` và `OrderModelAssembler` được inject qua constructor. `UpdateOrderRequest` là request DTO rút gọn để minh họa kiểu dữ liệu được đọc từ body.
+The controller example above assumes `OrderService` and `OrderModelAssembler` are injected via constructor. `UpdateOrderRequest` is a simplified request DTO illustrating the data type read from the body.
 
-Trong ví dụ, endpoint GET trả `EntityModel` theo vendor media type, nên ứng dụng phải có converter và mapper biết cách serialize representation HATEOAS dưới media type đó. Endpoint PUT đọc request body theo vendor media type, nên cần converter hỗ trợ đọc kiểu `UpdateOrderRequest` với `Content-Type` tương ứng. Nếu API không có lý do để dùng vendor media type cho request body, có thể giữ request `application/json` và chỉ dùng media type riêng cho response.
+In the example, the GET endpoint returns an `EntityModel` in the vendor media type, so the application must have a converter and mapper that know how to serialize HATEOAS representations under that media type. The PUT endpoint reads a request body in the vendor media type, so it needs a converter supporting reading `UpdateOrderRequest` with the corresponding `Content-Type`. If the API has no reason to use a vendor media type for the request body, it can keep requests as `application/json` and use the custom media type only for responses.
 
-## 6. Media type tùy biến và Spring HATEOAS
+## 6. Custom media types and Spring HATEOAS
 
-Spring HATEOAS cung cấp `HypermediaMappingInformation` để đăng ký thông tin mapping cho một hypermedia media type. Đây là extension point để framework biết media type nào được hỗ trợ và `ObjectMapper` nào dùng để serialize representation hypermedia.
+Spring HATEOAS provides `HypermediaMappingInformation` to register mapping information for a hypermedia media type. This is the extension point letting the framework know which media types are supported and which `ObjectMapper` to use to serialize hypermedia representations.
 
-Hãy phân biệt hai trường hợp. Nếu media type tùy biến chỉ mang một DTO JSON thông thường, một Jackson converter hỗ trợ media type đó có thể là đủ. Nếu response chứa `EntityModel`, `CollectionModel` hoặc affordance và muốn công bố chúng theo một định dạng hypermedia, cần serializer/mapper hiểu các kiểu Spring HATEOAS và hợp đồng của media type. `HypermediaMappingInformation` phục vụ trường hợp thứ hai.
+Distinguish two cases. If the custom media type only carries a plain JSON DTO, a Jackson converter supporting that media type may suffice. If the response contains `EntityModel`, `CollectionModel`, or affordances and needs to expose them in a hypermedia format, a serializer/mapper that understands Spring HATEOAS types and the media type's contract is required. `HypermediaMappingInformation` serves the second case.
 
-Một cấu hình cơ bản có thể khai báo media type riêng:
+A basic configuration can declare a custom media type:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -197,29 +197,29 @@ class AcmeOrderHypermediaConfiguration implements HypermediaMappingInformation {
 }
 ```
 
-Đoạn code thể hiện extension point và cách công bố media type. `ObjectMapper` trả về phải được cấu hình phù hợp với định dạng hypermedia mà API cam kết. Việc inject một mapper JSON bất kỳ không tự thêm quy tắc serialize link, embedded resource hoặc affordance. Với một định dạng dựa trên HAL, cần cấu hình các module, mixin và serializer Spring HATEOAS cần thiết; với định dạng hoàn toàn riêng, cần triển khai serializer/deserializer theo schema của định dạng đó.
+This code demonstrates the extension point and how to declare the media type. The returned `ObjectMapper` must be properly configured for the hypermedia format the API commits to. Injecting an arbitrary JSON mapper does not automatically add rules for serializing links, embedded resources, or affordances. For a HAL-based format, configure the necessary Spring HATEOAS modules, mixins, and serializers; for an entirely custom format, implement serializers/deserializers according to that format's schema.
 
-Đảm bảo cấu hình hypermedia được kích hoạt và implementation `HypermediaMappingInformation` được Spring phát hiện trong application context. Spring Boot với starter HATEOAS thường tự cấu hình phần nền; với cấu hình Spring thuần, cần bật hypermedia support và đăng ký mapping/converter theo stack MVC hoặc WebFlux.
+Ensure hypermedia configuration is enabled and the `HypermediaMappingInformation` implementation is discovered by Spring in the application context. Spring Boot with the HATEOAS starter usually auto-configures the baseline; with plain Spring configuration, enable hypermedia support and register mappings/converters for the MVC or WebFlux stack.
 
-Các phương thức và cách đăng ký của SPI có thể thay đổi theo phiên bản Spring HATEOAS. Hãy đối chiếu chữ ký API với phiên bản dependency mà ứng dụng đang dùng và xác nhận converter được đăng ký trong MVC/WebFlux message conversion. Không sao chép cấu hình mapper HAL của phiên bản khác mà chưa kiểm tra tính tương thích.
+SPI methods and registration mechanisms can change across Spring HATEOAS versions. Cross-check API signatures against the dependency version your application uses and confirm the converter is registered in MVC/WebFlux message conversion. Do not copy HAL mapper configuration from another version without verifying compatibility.
 
-## 7. Media type tùy biến không tự tạo một định dạng hypermedia mới
+## 7. Custom media types do not automatically create a new hypermedia format
 
-Đặt tên subtype là `application/vnd.acme.order+json` chỉ định danh media type. Nó không tự tạo ra các quy tắc như:
+Naming a subtype `application/vnd.acme.order+json` only identifies the media type. It does not automatically create rules such as:
 
-- Link được đặt ở thuộc tính `_links`.
-- Tài nguyên liên quan được đặt trong `_embedded`.
-- Tên relation được xác định như thế nào.
-- URI template hoặc affordance được biểu diễn ra sao.
-- Client phải gửi request tiếp theo như thế nào.
+- Links being placed under the `_links` property.
+- Related resources being placed inside `_embedded`.
+- How relation names are determined.
+- How URI templates or affordances are represented.
+- How clients must send follow-up requests.
 
-Nếu định dạng tùy biến muốn giữ cấu trúc HAL, hãy mô tả rõ nó là biến thể tương thích HAL, chỉ rõ các quy tắc nào được giữ nguyên và cung cấp serializer/client tương ứng. Nếu muốn dùng HAL chuẩn, nên trả `application/hal+json` thay vì tạo alias riêng không có khác biệt ngữ nghĩa.
+If a custom format intends to keep the HAL structure, clearly document it as a HAL-compatible variant, specify which rules are preserved, and provide the corresponding serializers/clients. If you want standard HAL, return `application/hal+json` rather than creating a custom alias with no semantic difference.
 
-Tương tự, nếu cần biểu diễn form và affordance theo chuẩn HAL-FORMS, hãy dùng `application/prs.hal-forms+json` và cấu hình client hỗ trợ media type đó. Không nên đổi tên HAL-FORMS sang vendor type nếu chưa xác định rõ khả năng tương thích và quy tắc chuyển đổi.
+Similarly, if you need to represent forms and affordances per standard HAL-FORMS, use `application/prs.hal-forms+json` and configure clients to support that media type. Do not rename HAL-FORMS to a vendor type without clearly defining compatibility and transformation rules.
 
-## 8. Kết hợp EntityModel và custom media type
+## 8. Combining EntityModel and custom media types
 
-Representation HATEOAS có thể được tạo độc lập với media type:
+A HATEOAS representation can be built independently of the media type:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -237,36 +237,36 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-Assembler xây dựng nội dung và link. Converter/mapper quyết định cách representation đó được serialize cho media type được thương lượng. Tách hai trách nhiệm giúp cùng một model có thể được biểu diễn theo các media type khác nhau nếu ứng dụng đã cấu hình serializer tương ứng.
+The assembler builds the content and links. The converter/mapper decides how that representation is serialized for the negotiated media type. Separating these two responsibilities lets the same model be represented in different media types if the application has configured the corresponding serializers.
 
-Đoạn code là phần thân của assembler và giả định `Order`, `OrderRepresentation`, `OrderController` cùng `CustomerController` đã được khai báo trong ứng dụng.
+The code snippet is the body of an assembler and assumes `Order`, `OrderRepresentation`, `OrderController`, and `CustomerController` are already declared in the application.
 
-Ví dụ, một client có thể yêu cầu HAL chuẩn, client khác yêu cầu vendor-specific representation. Dù cùng lấy dữ liệu từ assembler, cấu trúc response chỉ tương thích khi converter của từng media type thực hiện đúng hợp đồng đã công bố.
+For example, one client may request standard HAL while another requests a vendor-specific representation. Although both draw data from the assembler, response structures remain compatible only when each media type's converter fulfills the advertised contract.
 
-## 9. Versioning bằng media type
+## 9. Versioning via media types
 
-Một API có thể dùng media type để phân biệt phiên bản representation:
+An API can use media types to distinguish representation versions:
 
 ```text
 application/vnd.acme.order.v1+json
 application/vnd.acme.order.v2+json
 ```
 
-Hoặc dùng media type parameter nếu hợp đồng chọn cách đó:
+Or use a media type parameter if the contract chooses that approach:
 
 ```text
 application/vnd.acme.order+json;version=2
 ```
 
-Versioning qua media type cho phép cùng một URI trả về representation khác nhau theo `Accept`. Điều này có thể hữu ích khi URI định danh resource ổn định nhưng schema representation thay đổi.
+Versioning via media types allows the same URI to return different representations based on `Accept`. This can be useful when the resource-identifying URI stays stable while the representation schema changes.
 
-Tuy nhiên, versioning bằng media type đòi hỏi server duy trì các converter, mapping hoặc logic chọn representation tương ứng. Client cũng phải gửi đúng `Accept`. Nếu thay đổi chỉ mang tính bổ sung tương thích ngược, không nhất thiết phải tạo version mới. Chỉ tăng version khi ngữ nghĩa hoặc cấu trúc thay đổi đến mức client cũ không thể xử lý an toàn.
+However, media type versioning requires the server to maintain corresponding converters, mappings, or representation selection logic. Clients must also send the exact `Accept` header. If changes are backward-compatible additions, creating a new version is not strictly necessary. Only bump the version when semantics or structure change enough that older clients cannot process them safely.
 
-Không nên đồng thời version bằng path, query và media type nếu không có quy tắc ưu tiên rõ ràng. Chọn một chiến lược chính, tài liệu hóa cách chọn phiên bản và giữ hành vi nhất quán.
+Do not simultaneously version via path, query, and media type without clear precedence rules. Pick one primary strategy, document how versions are selected, and keep behavior consistent.
 
-## 10. Caching và Vary: Accept
+## 10. Caching and Vary: Accept
 
-Nếu cùng một URI trả response khác nhau tùy `Accept`, cache cần biết representation được chọn phụ thuộc header này. Response nên có `Vary: Accept` để cache phân biệt các biến thể:
+If the same URI returns different responses depending on `Accept`, caches need to know that the selected representation depends on this header. Responses should include `Vary: Accept` so caches distinguish variants:
 
 ```http
 HTTP/1.1 200 OK
@@ -274,11 +274,11 @@ Content-Type: application/vnd.acme.order+json
 Vary: Accept
 ```
 
-Nếu thiếu `Vary: Accept`, một shared cache có thể trả representation HAL cho client yêu cầu vendor type hoặc ngược lại. Cách cấu hình header phụ thuộc hạ tầng cache và framework; hãy kiểm tra response thực tế khi triển khai content negotiation.
+Without `Vary: Accept`, a shared cache could return a HAL representation to a client requesting the vendor type or vice versa. How headers are configured depends on your caching infrastructure and framework; inspect actual responses when implementing content negotiation.
 
-## 11. Kiểm thử content negotiation
+## 11. Testing content negotiation
 
-Với Spring MVC, `MockMvc` có thể kiểm tra media type được chọn theo `Accept`:
+With Spring MVC, `MockMvc` can verify the media type selected based on `Accept`:
 
 ```java
 import java.util.UUID;
@@ -314,46 +314,46 @@ class OrderMediaTypeTest {
 }
 ```
 
-Test cần chuẩn bị một order có ID tương ứng trước khi gọi endpoint. Test này chỉ pass khi mapping chấp nhận media type và converter phù hợp thực sự serialize response. Nếu mapping có `produces` nhưng converter không hỗ trợ media type, test có thể thất bại với lỗi content negotiation hoặc không tìm thấy converter.
+The test must prepare an order with the corresponding ID before calling the endpoint. This test only passes when the mapping accepts the media type and a matching converter actually serializes the response. If the mapping has `produces` while no converter supports the media type, the test may fail with a content negotiation error or a missing converter.
 
-Nên kiểm tra thêm:
+Additional checks to include:
 
-- `Accept: application/hal+json` trả đúng HAL nếu endpoint hỗ trợ.
-- `Accept` chứa media type không hỗ trợ dẫn đến `406 Not Acceptable` theo cấu hình.
-- Request body có `Content-Type` được hỗ trợ được đọc đúng.
-- Request body có `Content-Type` không được hỗ trợ dẫn đến `415 Unsupported Media Type`.
-- Response `Content-Type` đúng với media type đã thương lượng.
-- `EntityModel` được serialize đúng cấu trúc link theo định dạng công bố.
-- `Vary: Accept` có mặt nếu cùng URI trả nhiều biến thể representation.
+- `Accept: application/hal+json` returns proper HAL if supported by the endpoint.
+- `Accept` containing an unsupported media type leads to `406 Not Acceptable` per configuration.
+- Request bodies with a supported `Content-Type` are read properly.
+- Request bodies with an unsupported `Content-Type` lead to `415 Unsupported Media Type`.
+- Response `Content-Type` matches the negotiated media type.
+- `EntityModel` is serialized with the expected link structure per the advertised format.
+- `Vary: Accept` is present if the same URI returns multiple representation variants.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-**Chỉ khai báo `produces` rồi nghĩ converter tự xuất hiện:** mapping chỉ tham gia chọn handler. Cần converter và mapper hỗ trợ media type thực tế.
+**Declaring only `produces` and assuming a converter appears automatically:** the mapping only participates in handler selection. Converters and mappers supporting the actual media type are required.
 
-**Nhầm `+json` với HAL:** hậu tố `+json` chỉ nói về cú pháp JSON, không tự thêm `_links`, `_embedded` hoặc quy tắc relation.
+**Confusing `+json` with HAL:** the `+json` suffix only indicates JSON syntax; it does not automatically add `_links`, `_embedded`, or relation rules.
 
-**Dùng mapper JSON thông thường để serialize EntityModel:** mapper có thể không có module/mixin cần thiết của Spring HATEOAS. Hãy cấu hình mapper đúng với định dạng hypermedia.
+**Using a plain JSON mapper to serialize EntityModel:** the mapper may lack the necessary Spring HATEOAS modules/mixins. Configure the mapper appropriately for the hypermedia format.
 
-**Dùng vendor media type không có tài liệu:** client không biết cấu trúc hoặc ngữ nghĩa của representation. Hãy công bố schema, ví dụ, link relation và quy tắc tương thích.
+**Using undocumented vendor media types:** clients do not know the structure or semantics of the representation. Publish schemas, examples, link relations, and compatibility rules.
 
-**Nhầm Accept với Content-Type:** `Accept` chọn response; `Content-Type` mô tả request body.
+**Confusing Accept with Content-Type:** `Accept` chooses the response; `Content-Type` describes the request body.
 
-**Thêm version nhưng không duy trì tương thích:** client gửi media type v1 có thể nhận representation không đúng kỳ vọng nếu server thay đổi serializer. Cần kiểm thử từng phiên bản được hỗ trợ.
+**Adding versions without maintaining compatibility:** clients sending the v1 media type may receive unexpected representations if the server changes serializers. Test every supported version.
 
-**Bỏ qua Vary khi response phụ thuộc Accept:** cache có thể trả nhầm biến thể representation. Kiểm tra header và cấu hình cache.
+**Omitting Vary when responses depend on Accept:** caches may return the wrong representation variant. Check headers and cache configuration.
 
-## 13. Checklist thiết kế media type tùy biến
+## 13. Custom media type design checklist
 
-- Chỉ tạo media type riêng khi có ngữ nghĩa hoặc nhu cầu tương thích rõ ràng.
-- Chọn subtype ổn định, dễ hiểu và dùng hậu tố `+json` khi payload tuân theo cú pháp JSON.
-- Khai báo media type bằng `MediaType` dùng chung.
-- Dùng `Accept` để thương lượng response và `Content-Type` để mô tả request body.
-- Khai báo `produces`/`consumes` đúng với hợp đồng endpoint.
-- Đăng ký `HypermediaMappingInformation` hoặc converter phù hợp cho định dạng hypermedia tùy biến.
-- Cấu hình `ObjectMapper` với module/mixin/serializer cần thiết cho representation.
-- Không giả định `+json` tự tạo ngữ nghĩa HAL hoặc HAL-FORMS.
-- Tài liệu hóa schema, relation, link, affordance và chiến lược versioning.
-- Kiểm thử status code 406/415, Content-Type, cấu trúc representation và Vary.
-- Giữ các phiên bản media type hoạt động nhất quán trong thời gian hỗ trợ.
+- Create a custom media type only when there are clear semantic or compatibility needs.
+- Choose a stable, clear subtype and use the `+json` suffix when the payload follows JSON syntax.
+- Declare media types via shared `MediaType` constants.
+- Use `Accept` to negotiate responses and `Content-Type` to describe request bodies.
+- Declare `produces`/`consumes` matching the endpoint contract.
+- Register `HypermediaMappingInformation` or an appropriate converter for custom hypermedia formats.
+- Configure `ObjectMapper` with the modules/mixins/serializers required for the representation.
+- Do not assume `+json` automatically provides HAL or HAL-FORMS semantics.
+- Document schemas, relations, links, affordances, and versioning strategy.
+- Test 406/415 status codes, Content-Type, representation structure, and Vary.
+- Keep media type versions behaving consistently throughout their support window.
 
-Media type tùy biến cho phép API công bố một hợp đồng representation có tên và ngữ nghĩa riêng. Trong Spring HATEOAS, để client thực sự tiêu thụ được representation đó, media type phải được kết nối với content negotiation và converter/mapper hiểu cấu trúc hypermedia. Khi hợp đồng được tài liệu hóa và kiểm thử đầy đủ, API có thể phát triển representation mà vẫn giữ khả năng tương thích rõ ràng cho từng nhóm client.
+Custom media types allow an API to advertise a representation contract with its own name and semantics. In Spring HATEOAS, for clients to actually consume that representation, the media type must be wired into content negotiation and converters/mappers that understand hypermedia structure. When the contract is thoroughly documented and tested, the API can evolve representations while maintaining clear compatibility for each client group.

@@ -1,23 +1,23 @@
-# Phân biệt LDAP port với Global Catalog trong Active Directory
+# Distinguishing LDAP Ports from Global Catalog in Active Directory
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Spring Data LDAP** cho phép ứng dụng Java truy cập dịch vụ thư mục bằng repository và ánh xạ entry phân cấp thành đối tượng Java; **LdapTemplate** hỗ trợ tìm kiếm và CRUD ở mức thuộc tính. Khi directory đích là **Microsoft Active Directory Domain Services (AD DS)**, một quyết định quan trọng là **kết nối LDAP thông thường đến domain controller hay kết nối Global Catalog (GC)**. Hai kiểu endpoint đều có thể trả lời truy vấn LDAP, nhưng khác nhau về **phạm vi dữ liệu**, **thuộc tính được sao chép** và **vai trò trong thao tác ghi**.
+**Spring Data LDAP** allows Java applications to access directory services using repositories and map hierarchical entries to Java objects; **LdapTemplate** supports searches and attribute-level CRUD operations. When the target directory is **Microsoft Active Directory Domain Services (AD DS)**, a critical decision is **whether to connect to standard LDAP on a domain controller or to the Global Catalog (GC)**. Both endpoints can answer LDAP queries, but they differ in **data scope**, **replicated attributes**, and **their role in write operations**.
 
-Trong chương **Khác biệt máy chủ**, bài này giúp người học:
+In the **Server Differences** chapter, this lesson helps you:
 
-- Nhận biết các cổng **389, 636, 3268, 3269** và hiểu TLS được sử dụng như thế nào.
-- Giải thích **domain controller**, **forest**, **domain naming context** và **Global Catalog**.
-- Phân biệt việc tìm trong **một domain** với tra cứu trên **nhiều domain thuộc cùng một forest**.
-- Hiểu **Partial Attribute Set (PAS)** và vì sao không thể mặc định mọi thuộc tính đều có trên GC.
-- Thiết kế kết nối **Spring LDAP/Spring Data LDAP** riêng cho đọc qua GC và ghi qua domain controller khi cần.
-- Kiểm tra vấn đề DN, filter, referrals, TLS, phân quyền, độ trễ replication và kết quả tìm kiếm giữa các máy chủ.
+- Identify ports **389, 636, 3268, and 3269** and understand how TLS is used.
+- Explain **domain controller**, **forest**, **domain naming context**, and **Global Catalog**.
+- Distinguish searching within **a single domain** from looking up across **multiple domains in the same forest**.
+- Understand the **Partial Attribute Set (PAS)** and why you cannot assume every attribute is present in the GC.
+- Design separate **Spring LDAP/Spring Data LDAP** connections for reading via GC and writing via a domain controller when needed.
+- Verify DN, filter, referral, TLS, permission, replication lag, and search result differences across servers.
 
-## 1. LDAP là giao thức; Global Catalog là vai trò dịch vụ của AD DS
+## 1. LDAP Is the Protocol; Global Catalog Is an AD DS Service Role
 
-**LDAP (Lightweight Directory Access Protocol)** là giao thức để tìm, đọc và thay đổi dữ liệu directory. Ứng dụng thực thi các yêu cầu như **bind**, **search**, **compare**, **add**, **modify**, **modify DN**, **delete** thông qua LDAP server.
+**LDAP (Lightweight Directory Access Protocol)** is the protocol for searching, reading, and modifying directory data. Applications execute operations such as **bind**, **search**, **compare**, **add**, **modify**, **modify DN**, and **delete** through an LDAP server.
 
-Trong AD DS, **domain controller (DC)** chứa bản sao dữ liệu của domain mà nó phục vụ, cùng những naming context hệ thống cần thiết. Một AD forest có thể chứa nhiều domain. Ví dụ:
+In AD DS, a **domain controller (DC)** holds a copy of the data for the domain it serves, along with required system naming contexts. An AD forest can contain multiple domains. For example:
 
 ~~~text
 Forest: corp.example.com
@@ -33,33 +33,33 @@ Forest: corp.example.com
         +-- OU=Groups
 ~~~
 
-Một DC ở **corp.example.com** thường có bản sao đầy đủ của domain **corp.example.com**, còn DC ở **branch.corp.example.com** có bản sao đầy đủ của domain **branch.corp.example.com**. Nếu tìm người dùng trên DC domain gốc bằng truy vấn LDAP thông thường, bạn không được mặc định truy vấn sẽ trực tiếp trả về mọi người dùng thuộc domain con.
+A DC in **corp.example.com** typically holds a full replica of the **corp.example.com** domain, while a DC in **branch.corp.example.com** holds a full replica of the **branch.corp.example.com** domain. If you search for users on the root domain DC using a standard LDAP query, you must not assume the query will directly return all users from child domains.
 
-**Global Catalog** là một vai trò/dịch vụ được bật trên một số domain controller trong forest AD DS. Một GC nắm:
+**Global Catalog** is a role/service enabled on certain domain controllers in an AD DS forest. A GC holds:
 
-1. **Bản sao đầy đủ** của các đối tượng thuộc domain của chính GC server.
-2. **Bản sao một phần** của các đối tượng thuộc những domain còn lại trong **cùng forest**. Bản sao một phần này chỉ chứa tập thuộc tính được chọn, gọi là **Partial Attribute Set (PAS)**.
+1. A **full replica** of objects belonging to the GC server's own domain.
+2. A **partial replica** of objects belonging to all other domains in the **same forest**. This partial replica contains only a selected subset of attributes, called the **Partial Attribute Set (PAS)**.
 
-Nhờ đó, GC hữu ích cho các trường hợp như tra cứu người dùng theo **userPrincipalName**, email hoặc các thuộc tính có mặt trong PAS khi không biết người dùng thuộc domain nào.
+As a result, the GC is useful for cases such as looking up a user by **userPrincipalName**, email, or other attributes present in the PAS when you do not know which domain the user belongs to.
 
-> **Điểm cốt lõi:** Global Catalog sử dụng giao thức LDAP và các LDAP search filter quen thuộc; tên gọi GC không phải một phiên bản LDAP khác. Khác biệt nằm ở dịch vụ AD DS, dữ liệu mà endpoint cung cấp và cổng mà ứng dụng kết nối.
+> **Key takeaway:** Global Catalog uses the LDAP protocol and familiar LDAP search filters; the name GC does not mean a different version of LDAP. The difference lies in the AD DS service role, the data exposed by the endpoint, and the port the application connects to.
 
-## 2. Bảng cổng LDAP và Global Catalog
+## 2. LDAP and Global Catalog Port Table
 
-| TCP port | Tên thường dùng | TLS | Phạm vi sử dụng điển hình |
+| TCP Port | Common Name | TLS | Typical Usage Scope |
 | --- | --- | --- | --- |
-| **389** | LDAP thông thường trên domain controller | Kết nối LDAP ban đầu; có thể nâng cấp bằng StartTLS nếu hỗ trợ và được cấu hình | Đọc/ghi và tra cứu trong phạm vi domain/naming context server phục vụ |
-| **636** | **LDAPS** trên domain controller | TLS ngay từ đầu kết nối | Đọc/ghi directory qua kênh TLS, nhất là khi dùng bind có mật khẩu |
-| **3268** | LDAP tới **Global Catalog** | Kết nối LDAP GC thông thường; không mặc nhiên được mã hóa | Tìm kiếm trong forest theo dữ liệu mà GC có thể cung cấp |
-| **3269** | **GC over TLS / LDAPS GC** | TLS ngay từ đầu kết nối | Tìm kiếm forest qua GC với kết nối TLS |
+| **389** | Standard LDAP on a domain controller | Plain LDAP initially; can be upgraded with StartTLS if supported and configured | Read/write and lookup within the domain/naming contexts served by the server |
+| **636** | **LDAPS** on a domain controller | TLS from the start of the connection | Directory read/write over TLS, especially when using password-based binds |
+| **3268** | LDAP to **Global Catalog** | Plain GC LDAP connection; not encrypted by default | Forest-wide searches over data the GC can provide |
+| **3269** | **GC over TLS / LDAPS GC** | TLS from the start of the connection | Forest-wide GC searches over a TLS connection |
 
-Đây là **các cổng TCP thông dụng** của AD DS. Cổng **UDP 389** còn liên quan đến cơ chế **CLDAP** dùng trong định vị domain controller; đừng nhầm với việc ứng dụng Spring LDAP thực hiện các thao tác CRUD thông thường qua TCP.
+These are the **standard TCP ports** for AD DS. **UDP port 389** is also involved in **CLDAP** used during domain controller discovery; do not confuse it with Spring LDAP applications performing normal CRUD operations over TCP.
 
-Khi sử dụng tài khoản bind có mật khẩu, **ưu tiên 636 cho domain LDAP và 3269 cho GC**. Nếu muốn dùng StartTLS trên một endpoint LDAP không mã hóa, phải xác minh khả năng hỗ trợ và thực sự hoàn tất TLS **trước khi gửi mật khẩu**; chỉ dùng URL **ldap://** không tự động bật StartTLS.
+When using a bind account with a password, **prefer 636 for domain LDAP and 3269 for GC**. If you want to use StartTLS on a plain LDAP endpoint, you must verify server support and actually complete the TLS upgrade **before sending credentials**; simply using an **ldap://** URL does not automatically enable StartTLS.
 
-Các cổng 3268/3269 chỉ có ý nghĩa với một DC thực sự là **Global Catalog server và đã sẵn sàng**. Không phải mọi DC trong forest đều được cấu hình GC. Một cổng đang mở cũng không bảo đảm dữ liệu GC đã replication xong hoặc đáp ứng truy vấn của ứng dụng.
+Ports 3268/3269 are only meaningful on a DC that actually holds the **Global Catalog role and is ready**. Not every DC in a forest is configured as a GC. An open port also does not guarantee that GC replication has completed or can satisfy the application's query.
 
-### 2.1. Bốn URL nhìn giống nhau nhưng không tương đương
+### 2.1. Four Similar-Looking URLs That Are Not Equivalent
 
 ~~~text
 ldap://dc01.corp.example.com:389
@@ -68,37 +68,37 @@ ldap://gc01.corp.example.com:3268
 ldaps://gc01.corp.example.com:3269
 ~~~
 
-Khác biệt ở cả **dịch vụ**, **cổng** và **đặc điểm bảo mật**. Hai URL đầu hướng đến LDAP trên DC; hai URL sau hướng tới GC trên DC được bật vai trò GC. Scheme **ldaps://** chỉ định kết nối TLS ngay từ đầu, không làm thay đổi tính chất **domain LDAP hay GC**.
+They differ in **service**, **port**, and **security characteristics**. The first two URLs target standard LDAP on a DC; the latter two target the GC on a GC-enabled DC. The **ldaps://** scheme specifies TLS from the beginning of the connection and does not change whether the endpoint is **domain LDAP or GC**.
 
-Nếu cần một bản ghi ở **DC=branch,DC=corp,DC=example,DC=com** với toàn bộ thuộc tính được phép đọc, hãy chọn DC của **branch** trên cổng **636**. Nếu cần tra cứu tài khoản nằm ở domain chưa biết trong cùng forest bằng thuộc tính được GC sao chép, GC trên cổng **3269** thường thích hợp.
+If you need an entry in **DC=branch,DC=corp,DC=example,DC=com** with all readable attributes, target a **branch** DC on port **636**. If you need to locate an account in an unknown domain within the same forest using GC-replicated attributes, GC on port **3269** is usually appropriate.
 
-## 3. Phạm vi tìm kiếm: domain so với forest
+## 3. Search Scope: Domain vs. Forest
 
-### 3.1. LDAP domain endpoint thường trả lời trong naming context tương ứng
+### 3.1. Domain LDAP Endpoints Typically Answer Within Their Own Naming Context
 
-Truy vấn tới **ldaps://dc01.corp.example.com:636** với search base:
+A query to **ldaps://dc01.corp.example.com:636** with search base:
 
 ~~~text
 OU=People,DC=corp,DC=example,DC=com
 ~~~
 
-sẽ tìm trong nhánh **OU=People** của domain gốc. Với entry thuộc child domain:
+searches inside the **OU=People** branch of the root domain. For an entry in a child domain:
 
 ~~~text
 CN=An Nguyen,OU=People,DC=branch,DC=corp,DC=example,DC=com
 ~~~
 
-muốn đọc/ghi toàn bộ dữ liệu, thông thường cần endpoint DC của **branch**, chẳng hạn:
+to read or write its full data, you normally need a DC endpoint for **branch**, such as:
 
 ~~~text
 ldaps://branch-dc01.branch.corp.example.com:636
 ~~~
 
-Một số thao tác LDAP giữa naming context có thể trả **referral**. Không nên mặc định rằng một LDAP search tại DC gốc luôn tự theo referral, kết hợp mọi kết quả từ tất cả domain, và giữ nguyên danh tính/kênh TLS khi chuyển server. Chính sách referral phải được thiết kế riêng.
+Some LDAP operations across naming contexts can return **referrals**. Do not assume an LDAP search against the root DC will always automatically follow referrals, merge results from every domain, and preserve the same bind identity/TLS channel across servers. Referral handling must be explicitly designed.
 
-### 3.2. GC hỗ trợ tra cứu nhiều domain
+### 3.2. GC Supports Multi-Domain Lookups
 
-Giả sử ứng dụng cần tìm tài khoản có **userPrincipalName=an@branch.corp.example.com** nhưng không biết domain đích. Khi truy vấn **GC**:
+Suppose an application needs to find an account with **userPrincipalName=an@branch.corp.example.com** without knowing its target domain. Querying the **GC**:
 
 ~~~text
 Endpoint: ldaps://gc01.corp.example.com:3269
@@ -106,15 +106,15 @@ Base DN:  DC=corp,DC=example,DC=com
 Filter:   (&(objectCategory=person)(objectClass=user)(userPrincipalName=an@branch.corp.example.com))
 ~~~
 
-GC có thể sử dụng bản sao thuộc tính của những domain khác để trả về DN tương ứng, nếu đối tượng nằm trong phạm vi search base và các thuộc tính trong filter đã có trên GC.
+The GC can use its replicated attributes from other domains to return the matching DN, provided the object falls within the search base and the filter attributes are present in the GC.
 
-**Lưu ý về nhiều domain tree:** một forest có thể chứa **nhiều cây domain với DN không cùng hậu tố**. Ví dụ forest gốc có domain **corp.example.com**, nhưng có thêm tree **example.net**. Khi tìm với base **DC=corp,DC=example,DC=com**, đừng mặc định mọi naming context có DN ngoài nhánh đó cũng được bao phủ. Cần xác định các domain naming context cần tìm và chiến lược tra cứu qua GC phù hợp, chẳng hạn tìm riêng từng domain base hoặc sử dụng cơ chế định vị/tra cứu đã được kiểm thử.
+**Note on multiple domain trees:** a forest can contain **multiple domain trees whose DNs do not share a common suffix**. For example, the forest root might be **corp.example.com**, while another tree is **example.net**. When searching with base **DC=corp,DC=example,DC=com**, do not assume naming contexts outside that DN subtree are covered. You must identify the target domain naming contexts and adopt an appropriate GC lookup strategy, such as searching each domain base separately or using a tested discovery/lookup mechanism.
 
-GC **không tự tìm qua forest khác chỉ vì có trust**. AD forest trust và GC forest scope là hai khái niệm riêng.
+The GC **does not automatically search across another forest just because a trust exists**. AD forest trusts and GC forest scope are separate concepts.
 
-### 3.3. DN có đầy đủ cấu trúc domain
+### 3.3. DNs Reflect the Full Domain Structure
 
-Ví dụ kết quả GC cho An:
+Example GC result for An:
 
 ~~~ldif
 dn: CN=An Nguyen,OU=People,DC=branch,DC=corp,DC=example,DC=com
@@ -126,15 +126,15 @@ userPrincipalName: an@branch.corp.example.com
 displayName: An Nguyen
 ~~~
 
-**DN trả về phản ánh vị trí thật của đối tượng trong directory**. Khi cập nhật người dùng đó, ứng dụng cần định tuyến theo **domain của DN** tới một DC có thể xử lý thao tác ghi, thay vì cho rằng DN đó thuộc domain của GC server.
+**The returned DN reflects the object's actual location in the directory.** When updating that user, the application must route according to the **DN's domain** to a DC capable of handling the write, rather than assuming the DN belongs to the GC server's domain.
 
-Trong Spring LDAP, phân biệt **DN đầy đủ của entry** với **DN tương đối theo base DN** của từng **ContextSource**. Nếu ContextSource có base **DC=branch,DC=corp,DC=example,DC=com**, DN tương đối của An có thể là **CN=An Nguyen,OU=People**. Không nối thêm base DN hai lần.
+In Spring LDAP, distinguish an **entry's full DN** from a **DN relative to the base DN** of a specific **ContextSource**. If a ContextSource has base **DC=branch,DC=corp,DC=example,DC=com**, An's relative DN may be **CN=An Nguyen,OU=People**. Do not append the base DN twice.
 
-## 4. Partial Attribute Set (PAS): giới hạn quan trọng của GC
+## 4. Partial Attribute Set (PAS): A Key Limitation of the GC
 
-GC giữ bản sao một phần của các đối tượng thuộc domain khác. **PAS** là tập thuộc tính được cấu hình để replication vào GC. Mục tiêu là cung cấp tra cứu nhanh trong forest mà không sao chép mọi thuộc tính của mọi domain vào mọi GC.
+The GC holds partial replicas of objects from other domains. The **PAS** is the set of attributes configured to replicate into the GC. Its goal is to provide fast forest-wide lookups without replicating every attribute of every domain to every GC.
 
-Ví dụ giả định một đối tượng ở **branch.corp.example.com** có:
+Suppose an object in **branch.corp.example.com** has:
 
 ~~~text
 distinguishedName
@@ -146,33 +146,33 @@ telephoneNumber
 someCustomAttribute
 ~~~
 
-Khi hỏi **domain DC của branch** qua cổng 636, client có thể lấy những thuộc tính mà tài khoản được phép đọc và server có lưu. Khi hỏi **GC đặt ở domain khác**, một số thuộc tính có thể không được trả nếu **không nằm trong PAS**; những thuộc tính được phép đọc và có trong bản sao GC mới sẵn sàng cho truy vấn.
+When querying a **branch domain DC** on port 636, the client can retrieve the attributes the account is permitted to read and that the server stores. When querying a **GC hosted in another domain**, certain attributes may not be returned if they are **not in the PAS**; only readable attributes present in the GC replica are available to the query.
 
-| Tình huống | Với domain LDAP | Với GC |
+| Situation | With Domain LDAP | With GC |
 | --- | --- | --- |
-| Đọc người ở chính domain của server | Có thể đọc các thuộc tính server lưu, tùy ACL | GC có bản sao đầy đủ của domain mình, nhưng vẫn cần kiểm tra hành vi thực tế |
-| Đọc người ở domain khác trong forest | Cần chọn đúng DC, xử lý referral hoặc gọi domain đích | GC có bản sao một phần, phục vụ tra cứu theo PAS |
-| Tìm theo thuộc tính không nằm trong PAS | Tìm trên DC của domain chứa thuộc tính | Có thể không tìm ra entry thuộc domain khác |
-| Đọc thuộc tính custom không có trên GC | Có thể đọc tại DC của domain đích | Có thể thiếu hoặc không có giá trị |
-| Thay đổi thuộc tính hồ sơ/người dùng | Thực hiện trên DC phù hợp và có quyền | Thiết kế ứng dụng **không ghi qua endpoint GC**; dùng DC của domain đối tượng |
+| Reading a user in the server's own domain | Can read stored attributes, subject to ACLs | GC has a full replica of its own domain, though actual behavior should still be verified |
+| Reading a user in another domain in the forest | Must pick the right DC, handle referrals, or call the target domain | GC holds a partial replica for PAS-based lookups |
+| Searching by an attribute not in the PAS | Search on a DC of the domain holding that attribute | May fail to find entries belonging to other domains |
+| Reading a custom attribute absent from the GC | Can be read from a DC in the target domain | May be missing or have no value |
+| Modifying profile/user attributes | Perform on an appropriate DC with write permissions | Design the application **not to write through the GC endpoint**; use a DC of the object's domain |
 
-**Không có danh sách PAS cố định áp dụng cho mọi forest và mọi phiên bản AD**. Nhiều thuộc tính thường dùng để tra cứu, chẳng hạn **userPrincipalName**, **mail**, **displayName**, có thể có trên GC, nhưng quản trị viên và schema của forest có thể thay đổi danh sách. Cần **kiểm tra schema/PAS của forest thực tế** và các thuộc tính nghiệp vụ đang cần.
+**There is no fixed PAS list that applies to every forest and every AD version.** Many commonly searched attributes—such as **userPrincipalName**, **mail**, and **displayName**—may be in the GC, but administrators and forest schemas can alter the list. You must **inspect the actual forest schema/PAS** and verify the business attributes you need.
 
-Một thuộc tính thiếu trên kết quả GC không luôn có nghĩa entry thiếu thuộc tính đó tại nguồn. Các nguyên nhân có thể là:
+An attribute missing from a GC result does not always mean the entry lacks that attribute at the source. Possible causes include:
 
-- Thuộc tính không được đưa vào PAS cho bản sao của domain khác.
-- ACL không cho tài khoản bind đọc thuộc tính.
-- Thuộc tính thực sự không có giá trị.
-- Replication tới GC chưa hoàn tất hoặc một DC đang có dữ liệu khác.
-- Truy vấn đang chọn nhầm base, scope hoặc filter.
+- The attribute is not included in the PAS for cross-domain replicas.
+- ACLs do not permit the bind account to read the attribute.
+- The attribute genuinely has no value.
+- Replication to the GC has not yet completed, or another DC holds newer data.
+- The query used the wrong base, scope, or filter.
 
-Vì vậy, **không đồng nhất giá trị null của GC với null ở domain DC** khi logic nghiệp vụ cần độ chính xác cao.
+Therefore, **do not equate a null value from the GC with null on a domain DC** when business logic requires high accuracy.
 
-### 4.1. Kiểm tra thuộc tính có trong PAS không
+### 4.1. Checking Whether an Attribute Is in the PAS
 
-Trong AD schema, định nghĩa **attributeSchema** có cờ **isMemberOfPartialAttributeSet** cho biết một thuộc tính được chọn vào Global Catalog PAS. Việc đọc schema cần quyền và search base phù hợp.
+In the AD schema, an **attributeSchema** definition has an **isMemberOfPartialAttributeSet** flag indicating whether the attribute is included in the Global Catalog PAS. Reading the schema requires appropriate permissions and search base.
 
-Ví dụ về ý tưởng truy vấn:
+Conceptual query example:
 
 ~~~text
 Search base: CN=Schema,CN=Configuration,DC=corp,DC=example,DC=com
@@ -180,53 +180,53 @@ Filter:      (&(objectClass=attributeSchema)(lDAPDisplayName=department))
 Attributes:  lDAPDisplayName, isMemberOfPartialAttributeSet
 ~~~
 
-Đường dẫn schema naming context thật phải được lấy từ **RootDSE.schemaNamingContext**; không hardcode **CN=Schema,CN=Configuration,...** trong chương trình khi chưa xác nhận tên miền/cấu trúc forest. Thay đổi PAS ảnh hưởng replication toàn forest, nên là công việc quản trị directory, không phải một bước cấu hình tự động của ứng dụng Spring LDAP.
+The actual schema naming context path should be obtained from **RootDSE.schemaNamingContext**; do not hardcode **CN=Schema,CN=Configuration,...** in code without confirming the forest domain/structure. Changing the PAS impacts forest-wide replication and is a directory administration task, not an automatic Spring LDAP application configuration step.
 
-## 5. Lựa chọn endpoint theo yêu cầu nghiệp vụ
+## 5. Choosing an Endpoint Based on Business Requirements
 
-| Nhu cầu | Endpoint khuyến nghị | Vì sao |
+| Requirement | Recommended Endpoint | Why |
 | --- | --- | --- |
-| Tìm người dùng theo UPN/mail trên nhiều domain cùng forest | **GC 3269** | Giúp tìm đối tượng bằng những thuộc tính được sao chép vào PAS |
-| Đọc nhiều trường hồ sơ custom của người dùng trong một domain | **DC của domain đó, LDAPS 636** | Truy cập bản sao đầy đủ của domain, phụ thuộc ACL |
-| Tạo user, đổi mật khẩu, đổi DN hoặc cập nhật thuộc tính | **Domain DC 636** | Thao tác ghi thuộc domain đích và có kiểm tra schema/ACL |
-| Tra cứu nhóm trực tiếp trong một domain | **DC 636** | Đọc đầy đủ thông tin membership trong phạm vi domain |
-| Tìm người dùng toàn forest rồi đọc thêm thông tin | **GC 3269 → DC domain đích 636** | GC dùng để tìm, DC dùng để đọc chi tiết hoặc thay đổi |
-| Tra cứu quyền hiệu lực phức tạp | Cơ chế kiểm tra quyền/nhóm phù hợp AD, không chỉ một search GC | Membership lồng nhau và domain-local group có quy tắc riêng |
+| Finding users by UPN/mail across multiple domains in the same forest | **GC 3269** | Locates objects using attributes replicated into the PAS |
+| Reading many custom profile fields for users in a single domain | **That domain's DC, LDAPS 636** | Accesses the domain's full replica, subject to ACLs |
+| Creating users, changing passwords, renaming DNs, or updating attributes | **Domain DC 636** | Write operations belong to the target domain with schema/ACL checks |
+| Looking up direct group membership in one domain | **DC 636** | Reads complete membership data within domain scope |
+| Finding users forest-wide then reading full details | **GC 3269 → Target domain DC 636** | GC is used to locate, DC is used to read full details or write |
+| Evaluating complex effective permissions | AD-appropriate permission/group resolution mechanism, not a single GC search | Nested memberships and domain-local groups have specific rules |
 
-**Mẫu hai giai đoạn** thường dễ kiểm soát:
+A **two-stage pattern** is usually easier to reason about and control:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần tìm một người dùng trong forest"] --> B["Tìm qua GC:3269 theo UPN / thuộc tính trong PAS"]
-    B --> C{"Tìm được DN?"}
-    C -->|Không| D["Thông báo không tìm thấy; kiểm tra base, PAS, replication"]
-    C -->|Có| E["Xác định domain từ DN"]
-    E --> F["Chọn domain DC được phép từ cấu hình"]
-    F --> G["Đọc thuộc tính chi tiết hoặc ghi qua LDAPS:636"]
-    G --> H["Kiểm tra ACL, schema và kết quả cuối"]
+    A["Application needs to find a user in the forest"] --> B["Search via GC:3269 by UPN / PAS attribute"]
+    B --> C{"DN found?"}
+    C -->|No| D["Report not found; check base, PAS, replication"]
+    C -->|Yes| E["Determine domain from DN"]
+    E --> F["Select an allowed domain DC from configuration"]
+    F --> G["Read detailed attributes or write via LDAPS:636"]
+    G --> H["Verify ACL, schema, and final result"]
 ~~~
 
-Không lấy hostname của DC từ dữ liệu LDAP không tin cậy rồi kết nối tùy ý. Ứng dụng nên có danh sách domain/endpoint được quản trị, cơ chế DNS/AD discovery đáng tin và quy tắc phân quyền trước khi ghi.
+Never take a DC hostname from untrusted LDAP data and connect to it blindly. Applications should maintain a managed allowlist of domains/endpoints, reliable DNS/AD discovery, and authorization checks before writing.
 
-## 6. Khám phá AD DC và GC server
+## 6. Discovering AD DC and GC Servers
 
-### 6.1. Dùng DNS SRV record
+### 6.1. Using DNS SRV Records
 
-Trong môi trường AD DS, các bản ghi DNS SRV hỗ trợ client xác định domain controller và Global Catalog. Ví dụ ở forest có DNS root **corp.example.com**:
+In an AD DS environment, DNS SRV records help clients locate domain controllers and Global Catalogs. Example for a forest with DNS root **corp.example.com**:
 
 ~~~bash
-# Tìm DC cho domain (ví dụ phổ biến; bản ghi thực tế tùy DNS/AD site).
+# Find DCs for the domain (common example; actual records depend on DNS/AD site).
 nslookup -type=SRV _ldap._tcp.dc._msdcs.corp.example.com
 
-# Tìm Global Catalog trong forest.
+# Find Global Catalog servers in the forest.
 nslookup -type=SRV _gc._tcp.corp.example.com
 ~~~
 
-DNS SRV giúp định vị server, nhưng ứng dụng còn phải xem xét **site**, tính sẵn sàng, độ trễ mạng và lựa chọn endpoint an toàn. Certificate trên LDAPS endpoint phải có **DNS SAN khớp hostname thực tế client sử dụng**. Một tên alias hoặc load-balancer DNS cần được bao phủ bởi SAN nếu đó là tên trong URL.
+DNS SRV helps locate servers, but applications must also consider **site** locality, availability, network latency, and secure endpoint selection. The certificate on an LDAPS endpoint must include a **DNS SAN matching the actual hostname the client connects to**. Any alias or load-balancer DNS name must be covered by the SAN if it appears in the URL.
 
-### 6.2. Đọc RootDSE để xác nhận naming context
+### 6.2. Reading RootDSE to Confirm Naming Contexts
 
-**RootDSE** là entry đặc biệt ở base DN rỗng, cung cấp thông tin server. Có thể đọc nó trên LDAP/GC endpoint được bảo vệ:
+**RootDSE** is the special entry at the empty base DN providing server metadata. It can be read over a secured LDAP/GC endpoint:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -238,20 +238,20 @@ ldapsearch -LLL -x \
   namingContexts isGlobalCatalogReady
 ~~~
 
-Những thuộc tính RootDSE có thể giúp xác định **domain mặc định của server**, **forest root domain**, **configuration/schema naming context** và **GC readiness**, tùy loại server/phiên bản và quyền đọc. Không suy luận chỉ từ **defaultNamingContext** rằng server đang phục vụ GC toàn forest: thuộc tính này thường phản ánh domain của máy chủ, trong khi GC có thể chứa bản sao một phần của nhiều domain khác.
+RootDSE attributes can help identify the **server's default domain**, **forest root domain**, **configuration/schema naming contexts**, and **GC readiness**, depending on server version and read permissions. Do not infer solely from **defaultNamingContext** that the server serves GC for the whole forest: that attribute typically reflects the server's own domain, whereas the GC can hold partial replicas of many other domains.
 
-Một cách kiểm tra tốt là **truy vấn một DN đã biết thuộc domain khác** qua cổng 3269, rồi đối chiếu với truy vấn cùng DN trên DC của domain đó.
+A good verification step is to **query a known DN from another domain** on port 3269, then compare it against querying the same DN on a DC of that domain.
 
-## 7. Kiểm tra thực tế bằng ldapsearch
+## 7. Practical Verification with ldapsearch
 
-Để so sánh, giả sử có:
+For comparison, assume:
 
 - Root-domain DC: **dc01.corp.example.com**.
 - Child-domain DC: **branch-dc01.branch.corp.example.com**.
 - Global Catalog: **gc01.corp.example.com**.
-- Người dùng **an@branch.corp.example.com** thuộc child domain.
+- User **an@branch.corp.example.com** belongs to the child domain.
 
-### 7.1. Tra cứu bằng GC qua TLS
+### 7.1. Querying via GC over TLS
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -262,9 +262,9 @@ ldapsearch -LLL -x \
   distinguishedName userPrincipalName displayName mail
 ~~~
 
-Truy vấn này minh họa một forest có **child domain nằm dưới cùng cây DN của root domain**. Nếu forest có domain tree khác hậu tố, cần truy vấn với naming context thích hợp. Kết quả phụ thuộc PAS, replication, filter và ACL.
+This query illustrates a forest where the **child domain sits under the root domain's DN tree**. If the forest contains a domain tree with a different suffix, query using the appropriate naming context. Results depend on PAS, replication, filter, and ACLs.
 
-### 7.2. Tra cứu trực tiếp domain DC của người dùng
+### 7.2. Querying the User's Domain DC Directly
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -275,13 +275,13 @@ ldapsearch -LLL -x \
   distinguishedName userPrincipalName displayName mail department
 ~~~
 
-Ở đây, **department** là một thuộc tính thêm để minh họa kiểm tra dữ liệu trên DC nguồn. Nếu GC trả không có một thuộc tính mà domain DC trả có, cần kiểm tra PAS/ACL/replication thay vì coi kết quả GC là nguồn đầy đủ tuyệt đối.
+Here, **department** is an extra attribute included to illustrate checking data on the source DC. If the GC omits an attribute that the domain DC returns, inspect PAS/ACL/replication rather than treating the GC result as the complete source of truth.
 
-Các ví dụ sử dụng **-W** để nhập bind password tương tác. Công cụ ldapsearch/OpenLDAP và JVM dùng hệ thống cấu hình CA khác nhau; phải cấu hình trust đúng, xác minh server certificate và **không vô hiệu hóa hostname verification** để chạy được lệnh.
+The examples use **-W** to prompt for the bind password interactively. OpenLDAP CLI tools (`ldapsearch`) and the JVM use different CA trust configuration systems; configure trust properly, verify server certificates, and **do not disable hostname verification** just to make a command work.
 
-## 8. Cấu hình Spring Boot dùng GC cho truy vấn
+## 8. Configuring Spring Boot to Query via GC
 
-Nếu ứng dụng chỉ cần tìm kiếm directory, có thể cấu hình một **LdapTemplate** qua GC:
+If an application only needs directory search, you can configure an **LdapTemplate** pointing to the GC:
 
 ~~~yaml
 spring:
@@ -292,9 +292,9 @@ spring:
     password: ${GC_BIND_PASSWORD}
 ~~~
 
-Ứng dụng phải có CA phù hợp trong truststore JVM, đúng hostname SAN và một tài khoản được phép đọc các thuộc tính cần truy vấn. **base** cần tương ứng phạm vi tìm kiếm; nếu forest có nhiều domain tree, thiết kế truy vấn theo từng naming context thay vì tin rằng một base duy nhất bao trùm mọi domain.
+The application must have the proper CA in the JVM truststore, a matching hostname SAN, and an account permitted to read the queried attributes. **base** must match the search scope; if the forest has multiple domain trees, design queries per naming context instead of assuming a single base covers every domain.
 
-Ví dụ service sử dụng **LdapTemplate**:
+Example service using **LdapTemplate**:
 
 ~~~java
 package org.example.directory;
@@ -322,7 +322,7 @@ public class ForestDirectoryLookup {
 
     public List<DirectoryUser> findByUpn(String upn) {
         if (upn == null || upn.isBlank() || upn.length() > 256) {
-            throw new IllegalArgumentException("UPN không hợp lệ");
+            throw new IllegalArgumentException("Invalid UPN");
         }
 
         return ldapTemplate.search(
@@ -346,17 +346,17 @@ public class ForestDirectoryLookup {
 }
 ~~~
 
-Vì cấu hình **spring.ldap.base** đã là **DC=corp,DC=example,DC=com**, **query().base("")** có ý nghĩa tìm từ base của ContextSource. Bộ lọc dùng **LdapQueryBuilder** để escape giá trị UPN; không ghép filter thủ công với chuỗi từ request. Kết quả trả DTO với **hai thuộc tính được yêu cầu**, phù hợp ý tưởng GC lookup.
+Because **spring.ldap.base** is already **DC=corp,DC=example,DC=com**, **query().base("")** searches from the ContextSource's base. The filter uses **LdapQueryBuilder** to escape the UPN value; never concatenate filters manually from request strings. The result returns a DTO with the **two requested attributes**, matching the GC lookup model.
 
-**Giới hạn của mẫu code:** đây là ví dụ tìm kiếm ngắn, chưa bổ sung size limit, timeout, phân trang, kiểm tra tính duy nhất của UPN hay xử lý nhiều naming context. **Không tự động suy ra một người dùng duy nhất** từ một danh sách kết quả. Với các thuộc tính nhạy cảm hoặc không có trong PAS, hãy đọc tiếp từ DC của domain đích sau khi đã định vị DN.
+**Code sample limitations:** this is a minimal search example without size limits, timeouts, pagination, UPN uniqueness checks, or multi-naming-context handling. **Do not automatically assume a single user** from a result list. For sensitive attributes or attributes absent from the PAS, follow up on a DC of the target domain after locating the DN.
 
-Spring Data LDAP repository cũng có thể đọc qua một ContextSource trỏ đến GC, nhưng các **@Entry**, **@Attribute** và phương thức repository không khiến thuộc tính ngoài PAS xuất hiện trên GC. Annotation ánh xạ Java không thay đổi phạm vi dữ liệu của directory server.
+A Spring Data LDAP repository can also read through a ContextSource pointing to the GC, but **@Entry**, **@Attribute**, and repository methods will not make non-PAS attributes appear on the GC. Java mapping annotations do not change the directory server's data scope.
 
-## 9. Tách GC đọc và domain LDAP ghi trong ứng dụng Spring
+## 9. Separating GC Reads and Domain LDAP Writes in a Spring Application
 
-Ứng dụng vừa tìm kiếm toàn forest vừa cập nhật thông tin người dùng nên khai báo **hai đường kết nối rõ ràng**: GC để đọc tra cứu, domain DC để đọc chi tiết/ghi.
+An application that both searches across the forest and updates user data should declare **two explicit connection paths**: GC for lookup reads, and a domain DC for detailed reads/writes.
 
-Ví dụ cấu hình cho một domain đích đã được biết trước:
+Example configuration for a known target domain:
 
 ~~~yaml
 app:
@@ -373,7 +373,7 @@ app:
       password: ${DOMAIN_BIND_PASSWORD}
 ~~~
 
-Java configuration minh họa Spring LDAP:
+Illustrative Spring LDAP Java configuration:
 
 ~~~java
 package org.example.directory;
@@ -414,7 +414,7 @@ public class DirectoryConnections {
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
-        return source; // Spring sẽ khởi tạo bean và gọi lifecycle.
+        return source; // Spring will initialize the bean and invoke lifecycle callbacks.
     }
 
     @Bean("gcTemplate")
@@ -431,7 +431,7 @@ public class DirectoryConnections {
 }
 ~~~
 
-Trong service:
+In a service:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -450,124 +450,124 @@ public class DirectoryService {
         this.domainTemplate = domainTemplate;
     }
 
-    // Truy vấn forest dùng gcTemplate;
-    // đọc chi tiết hoặc ghi trong domain đã cấu hình dùng domainTemplate.
+    // Use gcTemplate for forest-wide queries;
+    // use domainTemplate for detailed reads or writes within the configured domain.
 }
 ~~~
 
-Khi có nhiều **LdapTemplate/ContextSource**, luôn dùng **@Qualifier** hoặc định danh tương đương để tránh tiêm nhầm bean. Repository được cấu hình qua Spring Data LDAP cũng phải được gán **đúng ContextSource**; không giả định mọi repository tự chọn GC hay domain dựa trên DN được truyền.
+When multiple **LdapTemplate/ContextSource** beans exist, always use **@Qualifier** or an equivalent qualifier to avoid injecting the wrong bean. Repositories configured via Spring Data LDAP must also be bound to the **correct ContextSource**; do not assume repositories automatically choose GC or a domain DC based on the DN passed.
 
-**Cấu hình minh họa chỉ phục vụ domain gốc.** Nếu cần ghi người dùng ở **branch.corp.example.com**, ứng dụng phải có domain ContextSource trỏ tới DC của **branch**, với base tương ứng, hoặc cơ chế định tuyến có allowlist đã được kiểm soát. Không lấy DN thuộc branch rồi gửi thẳng vào **domainTemplate** đang cấu hình cho root domain và kỳ vọng chắc chắn thành công.
+**The illustrative configuration only serves the root domain.** If you need to write users in **branch.corp.example.com**, the application must have a domain ContextSource pointing to a DC of **branch** with the corresponding base, or a controlled allowlisted routing mechanism. Do not take a DN belonging to branch, pass it directly to **domainTemplate** configured for the root domain, and expect it to succeed reliably.
 
-## 10. Những giới hạn không thể giải quyết chỉ bằng đổi cổng
+## 10. Limitations That Cannot Be Solved Simply by Switching Ports
 
-### 10.1. Replication và tính mới của dữ liệu
+### 10.1. Replication and Data Freshness
 
-GC nhận bản sao một phần từ các domain qua replication. Nếu vừa tạo hoặc cập nhật người dùng ở một DC, GC khác có thể **chưa phản ánh ngay** thay đổi. Kết quả tìm kiếm phụ thuộc vị trí DC/GC, trạng thái replication và thời điểm truy vấn.
+The GC receives partial replicas from domains via replication. If a user was just created or updated on a DC, another GC may **not immediately reflect** the change. Search results depend on DC/GC placement, replication state, and query timing.
 
-Nếu nghiệp vụ cần **đọc ngay sau khi ghi (read-your-writes)**, ưu tiên xác minh trên DC có liên quan đến thao tác vừa thực hiện. Không coi kết quả GC cũ là bằng chứng rằng giao dịch ghi thất bại.
+If business logic requires **read-your-writes**, prefer verifying against the DC involved in the write operation. Do not treat stale GC results as proof that the write transaction failed.
 
-### 10.2. Thành viên nhóm và quyền truy cập
+### 10.2. Group Membership and Access Permissions
 
-Group membership của AD có những quy tắc theo **domain local**, **global**, **universal**, mức lồng nhau và phạm vi áp dụng. GC được dùng cho một số nhu cầu tra cứu thành viên trên nhiều domain, đặc biệt liên quan đến **universal groups**, nhưng **không thể lấy một search member/memberOf duy nhất trên GC làm lời giải đầy đủ cho mọi quyền hiệu lực**.
+AD group membership follows rules for **domain local**, **global**, and **universal** scopes, nesting levels, and applicability boundaries. The GC is used for certain cross-domain membership lookups—especially involving **universal groups**—but **a single member/memberOf search on the GC cannot serve as a complete answer for all effective permissions**.
 
-Khi cần quyết định cấp quyền, sử dụng nguồn/thuật toán phù hợp với chính sách AD, token và nhóm được áp dụng tại tài nguyên đích. Đối chiếu với DC/domain liên quan nếu dữ liệu membership không thuộc phạm vi GC hoặc có độ trễ sao chép.
+When making authorization decisions, use a source/algorithm aligned with AD policies, tokens, and groups enforced at the target resource. Cross-check against the relevant domain/DC if membership data falls outside GC scope or is subject to replication lag.
 
-### 10.3. Một cổng GC không tương đương quyền ghi toàn forest
+### 10.3. A GC Port Does Not Equal Forest-Wide Write Access
 
-Việc GC có thể **đọc một phần dữ liệu của nhiều domain** không có nghĩa tài khoản ứng dụng được tạo/sửa/xóa entry của mọi domain hoặc có thể ghi qua GC port. **Định tuyến ghi tới DC của domain sở hữu entry** và để server áp dụng ACL, schema, quyền thao tác, mật khẩu và quy tắc DN.
+Being able to **read partial data from multiple domains** via GC does not mean the application account can create/modify/delete entries across all domains or write through the GC port. **Route writes to a DC of the domain owning the entry** and let the server enforce ACLs, schema, operation privileges, password policies, and DN rules.
 
-Đừng sử dụng cùng một tài khoản quản trị rộng quyền cho cả tra cứu GC và thao tác cập nhật nếu nghiệp vụ có thể tách thành tài khoản **GC read-only** và tài khoản **domain writer** với quyền tối thiểu.
+Do not share a single over-privileged admin account for both GC lookups and write updates when the workload can be separated into a **GC read-only** account and a least-privilege **domain writer** account.
 
-### 10.4. Không phải mọi directory có Global Catalog
+### 10.4. Not Every Directory Has a Global Catalog
 
-**Global Catalog là đặc điểm của AD DS forest**; nó không phải một dịch vụ mặc định của OpenLDAP hoặc mọi LDAP directory khác. AD LDS, Microsoft Entra ID và những LDAP server khác không nên mặc định có cùng hành vi cổng 3268/3269. Nếu ứng dụng Spring LDAP cần hỗ trợ nhiều loại directory, hãy để chiến lược chọn endpoint/phạm vi tìm kiếm tùy nhà cung cấp và có integration test.
+**Global Catalog is specific to AD DS forests**; it is not a default service in OpenLDAP or other LDAP directories. AD LDS, Microsoft Entra ID, and other LDAP servers should not be assumed to share port 3268/3269 behavior. If a Spring LDAP application must support multiple directory types, keep endpoint selection and search-scope strategies provider-specific and backed by integration tests.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| **Connection refused** trên 3269 | Endpoint không phải GC, GC chưa sẵn sàng, cổng không mở hoặc firewall chặn | Kiểm tra DNS SRV, GC readiness, listener, firewall |
-| **PKIX path building failed** trên 3269/636 | JVM chưa trust CA/certificate chain của endpoint | Kiểm tra truststore JVM, intermediate CA và chứng chỉ server |
-| **Hostname mismatch** | Tên trong LDAPS URL không khớp SAN certificate | Cấp lại certificate/đổi URL đúng tên đã được phê duyệt |
-| Tìm thấy người trên 3269 nhưng không có **department** | Thuộc tính không có trong PAS ở bản sao domain khác, hoặc bị ACL/replication hạn chế | Kiểm tra PAS và truy vấn cùng DN ở domain DC |
-| Tìm thấy ở domain DC nhưng không thấy ở GC | Sai base/scope/filter, thiếu PAS hoặc replication chưa xong | So sánh search base, RootDSE, PAS và trạng thái replication |
-| Tìm tại root domain không thấy user ở tree domain khác | DN không nằm dưới base dùng cho truy vấn | Xác định naming context của domain tree thứ hai |
-| **Invalid credentials / LDAP result 49** | Bind DN, password hoặc chính sách tài khoản sai | Kiểm tra xác thực sau khi TLS đã thành công |
-| **No such object / LDAP result 32** | DN hoặc base sai, hoặc chọn nhầm domain DC | Kiểm tra naming context và DN tương đối/đầy đủ |
-| **Insufficient access rights / result 50** | Tài khoản không có quyền đọc/ghi thuộc tính | Kiểm tra ACL và quyền cụ thể |
-| Cập nhật LDAP xong nhưng GC vẫn thấy dữ liệu cũ | Replication lag | Đọc lại tại domain DC và theo dõi replication |
-| Query trả quá nhiều kết quả hoặc bị giới hạn | Search scope rộng, size/time limits hoặc cơ chế phân trang | Thêm filter, giới hạn kết quả, dùng paging theo hỗ trợ server |
+| **Connection refused** on 3269 | Endpoint is not a GC, GC is not ready, port closed, or firewall blocking | Check DNS SRV, GC readiness, listener, and firewall |
+| **PKIX path building failed** on 3269/636 | JVM does not trust the endpoint's CA/certificate chain | Check JVM truststore, intermediate CA, and server certificate |
+| **Hostname mismatch** | Hostname in LDAPS URL does not match certificate SAN | Reissue certificate or use the approved hostname |
+| User found on 3269 without **department** | Attribute is not in the PAS for cross-domain replicas, or restricted by ACL/replication | Check PAS and query the same DN on a domain DC |
+| Found on domain DC but not on GC | Wrong base/scope/filter, missing from PAS, or replication not finished | Compare search base, RootDSE, PAS, and replication status |
+| Searching root domain misses users in another domain tree | DN does not sit under the query's base | Identify the naming context of the second domain tree |
+| **Invalid credentials / LDAP result 49** | Wrong bind DN, password, or account policy violation | Verify authentication after TLS succeeds |
+| **No such object / LDAP result 32** | Wrong DN or base, or wrong domain DC selected | Check naming context and relative vs. full DN |
+| **Insufficient access rights / result 50** | Account lacks read/write permission for the attribute | Inspect ACLs and specific permissions |
+| LDAP update succeeded but GC still returns stale data | Replication lag | Re-read from the domain DC and monitor replication |
+| Query returns too many results or hits limits | Broad search scope, size/time limits, or paging needed | Narrow filter, limit results, use server-supported paging |
 
-**Lưu ý về giới hạn kích thước kết quả:** AD có các giới hạn tìm kiếm và cơ chế range retrieval cho một số thuộc tính đa giá trị lớn như **member**. Chuyển sang GC không tự loại bỏ giới hạn về kích thước/paging và cũng không biến một danh sách thành viên lớn thành dữ liệu đầy đủ tức thì.
+**Note on result size limits:** AD enforces search limits and range retrieval mechanisms for large multi-valued attributes such as **member**. Switching to the GC does not eliminate size/paging limits, nor does it turn a large membership list into complete immediate data.
 
-## 12. Kiểm thử tích hợp với AD DS
+## 12. Integration Testing with AD DS
 
-Để kiểm thử đúng khác biệt, nên dùng **forest thử nghiệm** có ít nhất domain gốc và child domain, một DC không bật GC (nếu có thể) và một DC bật GC. Chuẩn bị tài khoản đọc có quyền tối thiểu, dữ liệu mẫu ở cả hai domain và chứng chỉ TLS tin cậy.
+To test these differences properly, use a **test forest** containing at least a root domain and a child domain, a non-GC DC (if possible), and a GC-enabled DC. Prepare a least-privilege read account, sample data in both domains, and trusted TLS certificates.
 
-| Ca kiểm thử | Thực hiện | Kết quả cần chứng minh |
+| Test Case | Action | Result to Demonstrate |
 | --- | --- | --- |
-| Domain LDAP 636 | Tìm người dùng trong domain của DC | Trả về dữ liệu được phép đọc của domain đó |
-| GC 3269 | Tìm người dùng thuộc domain con qua GC | Trả về đối tượng nếu base/filter và PAS phù hợp |
-| PAS | So sánh một thuộc tính có trong PAS và một thuộc tính không có trong PAS tại domain khác | GC có thể thiếu trường không được sao chép; domain DC trả dữ liệu nếu được phép |
-| Base DN giới hạn | Dùng base chỉ nằm trong domain gốc | Kết quả tuân theo phạm vi DN, không mặc định toàn forest |
-| Multi-tree forest | Query domain tree có suffix khác | Phải chọn đúng naming context để bao phủ tree đó |
-| Ghi thuộc domain con | Dùng domain DC của child trên 636 | Thao tác chịu schema/ACL của child domain |
-| Replication lag | Ghi rồi kiểm tra ngay trên DC và GC | Có thể quan sát chênh tạm thời; không kết luận lỗi ghi chỉ từ GC |
-| Đọc membership | So sánh truy vấn GC và domain DC | Hiểu giới hạn group scope/lồng nhau và quyền hiệu lực |
-| TLS | Dùng certificate CA không trust hoặc SAN sai | Kết nối 636/3269 thất bại an toàn |
-| Wrong GC endpoint | Gọi 3269 trên server không có GC | Lỗi kết nối/cấu hình được ghi nhận và xử lý |
-| Referral | Query ngoài naming context trên domain LDAP | Ứng dụng xử lý referral theo chính sách, không kết nối endpoint không được phép |
-| Password/ACL | Sử dụng tài khoản sai mật khẩu hoặc quyền | Phân biệt lỗi bind và lỗi authorization |
+| Domain LDAP 636 | Search for users in the DC's domain | Returns readable data for that domain |
+| GC 3269 | Search for a child-domain user via GC | Returns the object if base/filter and PAS match |
+| PAS | Compare an attribute in the PAS vs. one outside the PAS in another domain | GC may omit non-replicated fields; domain DC returns them if permitted |
+| Restricted Base DN | Use a base only within the root domain | Results follow DN scope, not automatically forest-wide |
+| Multi-tree forest | Query a domain tree with a different suffix | Must select the matching naming context to cover that tree |
+| Writing to child domain | Use a child domain DC on 636 | Operations are governed by the child domain's schema/ACLs |
+| Replication lag | Write then immediately inspect on DC and GC | Temporary divergence may be observed; do not assume write failure solely from GC |
+| Reading membership | Compare GC vs. domain DC queries | Understand group scope/nesting limits and effective permissions |
+| TLS | Use an untrusted CA certificate or wrong SAN | Connections on 636/3269 fail securely |
+| Wrong GC endpoint | Call 3269 on a server without GC | Connection/configuration error is logged and handled |
+| Referral | Query outside the naming context on domain LDAP | Application handles referrals per policy without connecting to unauthorized endpoints |
+| Password/ACL | Use an account with wrong password or missing permissions | Distinguish bind errors from authorization errors |
 
-Trong Java test, dùng **Spring LDAP ContextSource thật** và **LdapTemplate** để phát sinh request. Mock repository đơn thuần không thể kiểm chứng PAS, replication, GC port, hostname verification hay LDAP referral. Kết quả test cần kèm **endpoint đã dùng, DN base, filter, thuộc tính yêu cầu, thời điểm và domain**; không ghi password hoặc dữ liệu nhạy cảm.
+In Java tests, use a **real Spring LDAP ContextSource** and **LdapTemplate** to issue requests. Plain mock repositories cannot verify PAS, replication, GC ports, hostname verification, or LDAP referrals. Test logs should record **endpoint used, base DN, filter, requested attributes, timestamp, and domain**; never log passwords or sensitive data.
 
-### 12.1. Quy trình kiểm thử nhỏ có thể lặp lại
+### 12.1. Small Repeatable Test Procedure
 
-1. Xác nhận DNS/SRV và RootDSE của GC, domain DC.
-2. Tạo hoặc seed một người dùng ở root domain và một người ở child domain; ghi lại DN đầy đủ.
-3. Truy vấn hai người qua **GC 3269** với thuộc tính nằm trong PAS.
-4. Truy vấn người ở child domain qua **child DC 636** để lấy thuộc tính bổ sung.
-5. So sánh kết quả, đặc biệt với thuộc tính custom và thời điểm vừa cập nhật.
-6. Thử sai SAN/CA ở môi trường test để chắc chắn client không bỏ qua TLS validation.
-7. Kiểm tra mã ứng dụng không ghi qua GC, không tùy ý follow referral, và có timeout/giới hạn kết quả.
+1. Verify DNS/SRV and RootDSE of both the GC and domain DC.
+2. Create or seed one user in the root domain and one in the child domain; record their full DNs.
+3. Query both users through **GC 3269** requesting attributes in the PAS.
+4. Query the child-domain user through **child DC 636** to retrieve additional attributes.
+5. Compare results, especially for custom attributes and immediately after updates.
+6. Test an invalid SAN/CA in the test environment to confirm the client does not bypass TLS validation.
+7. Verify application code never writes through the GC, never blindly follows referrals, and enforces timeouts and result limits.
 
-Chỉ dùng directory thử nghiệm được cấp phép; những thay đổi trên schema/PAS và quyền AD có thể tác động rộng tới forest, nên không thực hiện trong bài tập trên production.
+Only use authorized test directories; changes to schema/PAS and AD permissions can impact the entire forest, so never run exercises against production.
 
-## 13. Các hiểu nhầm phổ biến
+## 13. Common Misconceptions
 
-**“Port 3269 là LDAP version mới hơn 636.”** Sai. Cả hai dùng LDAP qua TLS; **3269** hướng đến **Global Catalog**, còn **636** hướng đến LDAP thông thường trên domain controller.
+**"Port 3269 is a newer LDAP version than 636."** False. Both use LDAP over TLS; **3269** targets the **Global Catalog**, while **636** targets standard LDAP on a domain controller.
 
-**“GC chứa đầy đủ mọi thuộc tính của mọi domain.”** Sai. GC chứa bản sao đầy đủ của domain mình và bản sao một phần của các domain khác theo **PAS**.
+**"The GC contains every attribute from every domain."** False. The GC contains a full replica of its own domain and partial replicas of other domains according to the **PAS**.
 
-**“Chọn GC luôn tìm được mọi người dùng toàn forest chỉ với một base.”** Sai. Base DN, domain tree, filter, PAS và replication vẫn quyết định kết quả.
+**"Selecting the GC always finds every user across the forest with a single base."** False. Base DN, domain tree, filter, PAS, and replication still determine results.
 
-**“Đọc được người dùng ở domain khác qua GC thì cũng có thể ghi bằng GC.”** Sai về cách thiết kế ứng dụng. Thao tác ghi phải nhắm tới domain DC có quyền và dữ liệu đầy đủ.
+**"If you can read a user in another domain via GC, you can also write via GC."** False as an application design. Write operations must target a domain DC with appropriate permissions and full data.
 
-**“Port 3268 luôn bảo mật vì thuộc Active Directory.”** Sai. Cổng 3268 là GC LDAP thông thường; nếu kết nối cần TLS, hãy dùng cơ chế TLS phù hợp, thường là **3269**, và xác minh chứng chỉ/hostname.
+**"Port 3268 is always secure because it belongs to Active Directory."** False. Port 3268 is unencrypted GC LDAP; if the connection requires TLS, use an appropriate TLS mechanism—typically **3269**—and verify the certificate/hostname.
 
-**“@Entry hay repository của Spring Data LDAP tự phát hiện cần đổi sang GC.”** Sai. Repository sử dụng **ContextSource** mà ứng dụng cấu hình; kiểu truy vấn và dữ liệu trả về phụ thuộc endpoint đó.
+**"@Entry or a Spring Data LDAP repository automatically detects when to switch to the GC."** False. Repositories use whichever **ContextSource** the application configures; query behavior and returned data depend on that endpoint.
 
-**“Không có thuộc tính trong kết quả GC nghĩa là thuộc tính đã bị xóa.”** Không thể kết luận như vậy nếu chưa kiểm tra PAS, ACL, replication và DC gốc.
+**"An attribute missing from a GC result means the attribute was deleted."** You cannot draw that conclusion without checking PAS, ACLs, replication, and the source DC.
 
-## 14. Tổng kết và bài tập tự luyện
+## 14. Summary and Self-Practice Exercises
 
-Chọn **LDAP 389/636** hay **Global Catalog 3268/3269** dựa trên **mục tiêu truy cập và phạm vi dữ liệu**, không chỉ dựa trên số cổng. Trong môi trường thực tế, **636** phù hợp để đọc/ghi vào domain DC qua TLS, còn **3269** phù hợp cho nhiều nhu cầu tra cứu forest-wide qua TLS. GC lưu bản sao một phần từ những domain khác nên không bảo đảm mọi thuộc tính hoặc mọi quan hệ quyền đều sẵn có. Spring Data LDAP và LdapTemplate sử dụng dữ liệu mà endpoint cung cấp, vì vậy ứng dụng cần cấu hình **ContextSource, base DN, filter, PAS, TLS, ACL** chính xác.
+Choose between **LDAP 389/636** and **Global Catalog 3268/3269** based on **access purpose and data scope**, not port numbers alone. In practice, **636** is suited for reading/writing to a domain DC over TLS, while **3269** is suited for many forest-wide lookup needs over TLS. Because the GC stores partial replicas from other domains, it does not guarantee every attribute or authorization relationship is available. Spring Data LDAP and LdapTemplate consume whatever the endpoint provides, so applications must configure **ContextSource, base DN, filters, PAS, TLS, and ACLs** accurately.
 
-**Bài tập:**
+**Exercises:**
 
-1. Vẽ sơ đồ một forest có root domain và hai child domain. Đánh dấu DC có GC và DC không có GC; điền các cổng **389, 636, 3268, 3269**.
-2. Một người dùng thuộc child domain không xuất hiện khi truy vấn DC của root domain. Hãy nêu các bước xác minh và cách GC có thể giúp tìm người đó.
-3. Dùng RootDSE lấy **schemaNamingContext**, kiểm tra cờ **isMemberOfPartialAttributeSet** của một thuộc tính custom. Giải thích tác động khi thuộc tính không có trong PAS.
-4. Xây dựng một service Spring LDAP dùng **gcTemplate** để tìm UPN rồi **domainTemplate** để đọc đầy đủ hồ sơ. Bảo đảm định tuyến theo domain và không lấy server URL từ input người dùng.
-5. Sau khi đổi **displayName** trên domain DC, GC trả giá trị cũ. Trình bày cách kiểm chứng replication và cách đáp ứng yêu cầu read-your-writes.
-6. Vì sao chỉ đọc **memberOf** trên GC có thể chưa đủ cho quyết định ủy quyền? Cần xác minh thêm những nguồn/nhóm nào?
-7. Giải thích sự khác nhau giữa **GC 3268**, **GC 3269** và **LDAP 636**, đặc biệt trong tình huống bind có mật khẩu.
+1. Diagram a forest with a root domain and two child domains. Mark DCs with GC and DCs without GC; label ports **389, 636, 3268, and 3269**.
+2. A user in a child domain does not appear when querying the root domain's DC. List the verification steps and explain how the GC can help locate that user.
+3. Use RootDSE to obtain **schemaNamingContext** and inspect the **isMemberOfPartialAttributeSet** flag on a custom attribute. Explain the impact when the attribute is not in the PAS.
+4. Build a Spring LDAP service using **gcTemplate** to find a UPN and then **domainTemplate** to read the full profile. Ensure domain-based routing and never take server URLs from user input.
+5. After updating **displayName** on a domain DC, the GC still returns the old value. Explain how to verify replication and satisfy read-your-writes requirements.
+6. Why can reading only **memberOf** from the GC be insufficient for authorization decisions? What additional sources/groups must be checked?
+7. Explain the differences between **GC 3268**, **GC 3269**, and **LDAP 636**, particularly when using password-based binds.
 
-### Tài liệu tham khảo
+### References
 
-- [Microsoft Learn — Global Catalog](https://learn.microsoft.com/en-us/windows/win32/ad/global-catalog) — mục đích và dữ liệu của Global Catalog trong AD DS.
-- [Microsoft Learn — Searching in the Global Catalog](https://learn.microsoft.com/en-us/windows/win32/ad/searching-in-the-global-catalog) — tìm kiếm trên GC.
-- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — tài liệu nền tảng về tổ chức và dịch vụ AD DS.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, LdapTemplate, truy vấn LDAP và kết nối TLS.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và ánh xạ LDAP entry sang Java.
+- [Microsoft Learn — Global Catalog](https://learn.microsoft.com/en-us/windows/win32/ad/global-catalog) — purpose and contents of the Global Catalog in AD DS.
+- [Microsoft Learn — Searching in the Global Catalog](https://learn.microsoft.com/en-us/windows/win32/ad/searching-in-the-global-catalog) — searching against the GC.
+- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — foundational documentation on AD DS organization and services.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, LdapTemplate, LDAP queries, and TLS connections.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and mapping LDAP entries to Java.

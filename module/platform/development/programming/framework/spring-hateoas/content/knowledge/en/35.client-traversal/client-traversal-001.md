@@ -1,43 +1,43 @@
-# Traverson là gì
+# What is Traverson
 
-## Mục tiêu
+## Objectives
 
-Một client HATEOAS bắt đầu từ URI bootstrap, đọc representation rồi tìm link theo relation để đi tới tài nguyên tiếp theo. Nếu client tự ghép URL từ tên resource hoặc cấu trúc path, nó vẫn phụ thuộc vào cách server triển khai. Spring HATEOAS cung cấp Traverson để thực hiện quá trình khám phá và điều hướng này ở phía client.
+A HATEOAS client starts from a bootstrap URI, reads the representation, and then finds a link by relation to navigate to the next resource. If a client constructs URLs manually from resource names or path structures, it still depends on how the server is implemented. Spring HATEOAS provides Traverson to perform this discovery and navigation process on the client side.
 
-Traverson là API client-side giúp theo các link relation trong hypermedia representation. Client cung cấp URI ban đầu và media type cần nhận, sau đó khai báo chuỗi relation cần đi theo. Traverson gửi request, phát hiện link trong từng response, theo href mà server trả về và chuyển representation cuối thành kiểu Java hoặc trích xuất dữ liệu bằng JSONPath.
+Traverson is a client-side API that helps follow link relations in a hypermedia representation. The client provides an initial URI and the media type to accept, then declares the chain of relations to follow. Traverson sends requests, discovers links in each response, follows the href returned by the server, and converts the final representation into a Java type or extracts data using JSONPath.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Traverson trong một HATEOAS client.
-- Khởi tạo Traverson với URI bootstrap và HAL JSON.
-- Điều hướng qua một hoặc nhiều link relation.
-- Chuyển representation cuối thành object có kiểu hoặc đọc bằng JSONPath.
-- Mở rộng URI template bằng tham số tìm kiếm.
-- Tùy chỉnh header cho toàn traversal hoặc từng hop.
-- Cấu hình RestOperations và LinkDiscoverer khi cần.
-- Kiểm thử quá trình client khám phá API.
+- Explain the role of Traverson in a HATEOAS client.
+- Initialize Traverson with a bootstrap URI and HAL JSON.
+- Navigate through one or more link relations.
+- Convert the final representation into a typed object or read it using JSONPath.
+- Expand URI templates with search parameters.
+- Customize headers for the entire traversal or per hop.
+- Configure `RestOperations` and `LinkDiscoverer` when needed.
+- Test the client API discovery process.
 
-## Traverson giải quyết vấn đề gì?
+## What Problem Does Traverson Solve?
 
-Giả sử API có root representation tại /api. Root chứa relation orders trỏ tới collection đơn hàng. Collection chứa embedded items, mỗi item có self link. Client muốn tải đơn hàng đầu tiên.
+Suppose an API has a root representation at `/api`. The root contains an `orders` relation pointing to the orders collection. The collection contains embedded items, each with a `self` link. The client wants to load the first order.
 
-Nếu client tự ghép URL, nó có thể viết cứng /api/orders rồi ghép ID vào path. Cách làm này phụ thuộc vào cấu trúc URI và quy ước đặt tên của server.
+If the client builds URLs manually, it might hardcode `/api/orders` and append the ID to the path. This approach depends on the server's URI structure and naming conventions.
 
-Với Traverson, client mô tả đường đi theo hypermedia:
+With Traverson, the client describes the path via hypermedia:
 
-1. Bắt đầu từ URI root đã được cấu hình.
-2. Tìm relation orders trong root representation.
-3. Gọi href của link orders.
-4. Từ collection response, tìm self link của item cần lấy.
-5. Gọi link đó và chuyển response thành kiểu dữ liệu mong muốn.
+1. Start from the configured root URI.
+2. Find the `orders` relation in the root representation.
+3. Follow the href of the `orders` link.
+4. From the collection response, find the `self` link of the target item.
+5. Follow that link and convert the response into the desired data type.
 
-Server có thể đổi đường dẫn collection hoặc item mà không cần client tự tính lại URL, miễn là server giữ các relation và semantics cần thiết trong representation.
+The server can change the collection or item path without requiring the client to recalculate URLs, as long as the server preserves the necessary relations and semantics in the representation.
 
-Traverson thuộc package org.springframework.hateoas.client. Đây là công cụ phía client, không phải link builder phía server. Nó không tạo relation, không thay thế controller hoặc assembler, và không quyết định nghiệp vụ nào người dùng được phép thực hiện.
+Traverson belongs to the `org.springframework.hateoas.client` package. It is a client-side tool, not a server-side link builder. It does not create relations, does not replace controllers or assemblers, and does not decide which business operations a user is permitted to perform.
 
-## Khởi tạo Traverson
+## Initializing Traverson
 
-Constructor nhận URI bootstrap và một hoặc nhiều media type mà client muốn sử dụng. Với HAL JSON:
+The constructor accepts a bootstrap URI and one or more media types that the client wants to use. For HAL JSON:
 
 ~~~java
 import java.net.URI;
@@ -50,15 +50,15 @@ Traverson traverson = new Traverson(
         MediaTypes.HAL_JSON);
 ~~~
 
-Media type được truyền vào constructor được dùng để cấu hình header Accept khi Traverson gọi server. Server cần hỗ trợ media type đó và trả representation có cấu trúc link mà client có thể phát hiện.
+The media type passed to the constructor is used to configure the `Accept` header when Traverson calls the server. The server needs to support that media type and return a representation with a link structure that the client can discover.
 
-URI truyền vào là điểm bắt đầu của traversal. Client vẫn cần biết URI bootstrap này từ cấu hình môi trường, tài liệu tích hợp hoặc một cơ chế discovery ban đầu. Sau bước đó, client nên theo relation và href được công bố thay vì tự ghép các URI con.
+The URI passed in is the starting point of the traversal. The client still needs to know this bootstrap URI from environment configuration, integration documentation, or an initial discovery mechanism. After that step, the client should follow published relations and hrefs instead of manually constructing child URIs.
 
-Traverson mặc định dùng HAL link discoverer và RestTemplate với các message converters tương ứng media type được cấu hình. Với HAL JSON, LinkDiscoverer đọc cấu trúc _links để tìm href theo relation.
+By default, Traverson uses a HAL link discoverer and a `RestTemplate` with message converters corresponding to the configured media type. With HAL JSON, `LinkDiscoverer` reads the `_links` structure to find the href by relation.
 
-## Theo một relation
+## Following a Relation
 
-Phương thức follow(...) bắt đầu một traversal. Kết quả là TraversalBuilder; gọi toObject(...) để thực hiện traversal và chuyển representation cuối thành object:
+The `follow(...)` method starts a traversal. The result is a `TraversalBuilder`; call `toObject(...)` to execute the traversal and convert the final representation into an object:
 
 ~~~java
 import java.net.URI;
@@ -81,9 +81,9 @@ EntityModel<OrderSummary> order = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderSummary>>() {});
 ~~~
 
-Ví dụ dùng JSONPath ở hop thứ hai để chọn self link của item đầu tiên trong embedded collection. Biểu thức JSONPath bắt đầu bằng ký tự $; Traverson hiểu chuỗi đó là đường dẫn trong representation thay vì tên relation thông thường.
+The example uses JSONPath in the second hop to select the `self` link of the first item in the embedded collection. A JSONPath expression starts with the `$` character; Traverson interprets that string as a path within the representation rather than a regular relation name.
 
-Khi relation orders trỏ tới collection, client có thể deserialize toàn bộ collection:
+When the `orders` relation points to a collection, the client can deserialize the entire collection:
 
 ~~~java
 import org.springframework.core.ParameterizedTypeReference;
@@ -98,11 +98,11 @@ CollectionModel<EntityModel<OrderSummary>> orders = traverson
         .toObject(orderCollectionType);
 ~~~
 
-ParameterizedTypeReference giữ generic type ở runtime. Nếu chỉ truyền CollectionModel.class, thông tin kiểu phần tử EntityModel<OrderSummary> sẽ bị mất do Java type erasure.
+`ParameterizedTypeReference` preserves the generic type at runtime. If you only pass `CollectionModel.class`, the element type information `EntityModel<OrderSummary>` will be lost due to Java type erasure.
 
-## Theo nhiều relation liên tiếp
+## Following Multiple Consecutive Relations
 
-Có thể truyền nhiều relation vào một lần follow:
+Multiple relations can be passed into a single `follow` call:
 
 ~~~java
 String actorName = traverson
@@ -110,9 +110,9 @@ String actorName = traverson
         .toObject("$.name");
 ~~~
 
-Traverson đi theo các relation lần lượt. Mỗi bước cần đọc representation hiện tại để tìm href cho bước tiếp theo; vì vậy một chuỗi relation dài tạo ra nhiều request GET tuần tự, phụ thuộc vào response trước đó.
+Traverson follows the relations sequentially. Each step needs to read the current representation to find the href for the next step; therefore, a long chain of relations produces multiple sequential GET requests, each depending on the previous response.
 
-Có thể viết thành nhiều lời gọi follow để dễ đọc hoặc cấu hình riêng từng bước:
+It can be written as multiple `follow` calls for readability or to configure each step individually:
 
 ~~~java
 EntityModel<OrderSummary> order = traverson
@@ -121,13 +121,13 @@ EntityModel<OrderSummary> order = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderSummary>>() {});
 ~~~
 
-Thứ tự relation là thứ tự điều hướng, không phải danh sách endpoint để gọi độc lập. Nếu relation không tồn tại trong representation hiện tại, traversal không thể tiếp tục và client nhận lỗi từ quá trình tìm link hoặc request tương ứng.
+The order of relations is the navigation order, not a list of endpoints to call independently. If a relation does not exist in the current representation, the traversal cannot continue and the client receives an error from the link lookup or the corresponding request.
 
-## Dùng JSONPath để chọn link trong representation
+## Using JSONPath to Select a Link in a Representation
 
-Ngoài relation name, Traverson cho phép dùng JSONPath expression làm một hop. Cách này hữu ích khi link cần chọn nằm trong embedded resource hoặc một phần tử của mảng.
+In addition to relation names, Traverson allows using a JSONPath expression as a hop. This is useful when the target link resides inside an embedded resource or an array element.
 
-Ví dụ HAL collection:
+HAL collection example:
 
 ~~~json
 {
@@ -147,7 +147,7 @@ Ví dụ HAL collection:
 }
 ~~~
 
-Client có thể đi tới self link của phần tử đầu tiên bằng:
+The client can navigate to the `self` link of the first element using:
 
 ~~~java
 EntityModel<OrderSummary> firstOrder = traverson
@@ -156,20 +156,20 @@ EntityModel<OrderSummary> firstOrder = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderSummary>>() {});
 ~~~
 
-JSONPath giúp chọn link trong một representation cụ thể. Tuy nhiên, nếu API có relation ổn định cho hành động hoặc tài nguyên mà client cần, nên ưu tiên relation đó. JSONPath gắn client chặt hơn với cấu trúc JSON như tên embedded key, vị trí mảng và cấu trúc _links.
+JSONPath helps select a link in a specific representation. However, if the API has a stable relation for the action or resource the client needs, that relation should be preferred. JSONPath couples the client more tightly to the JSON structure such as embedded key names, array positions, and the `_links` structure.
 
-## Đọc kết quả bằng toObject và toEntity
+## Reading Results with toObject and toEntity
 
-TraversalBuilder cung cấp nhiều cách đọc representation cuối:
+`TraversalBuilder` provides several ways to read the final representation:
 
-| Phương thức | Kết quả | Khi dùng |
+| Method | Result | When to use |
 |---|---|---|
-| toObject(Class<T>) | Object của kiểu được chỉ định. | DTO hoặc kiểu đơn giản không cần generic lồng nhau. |
-| toObject(ParameterizedTypeReference<T>) | Object giữ được generic type. | EntityModel<T>, CollectionModel<EntityModel<T>> hoặc kiểu generic khác. |
-| toObject(String jsonPath) | Giá trị được trích xuất từ representation bằng JSONPath. | Chỉ cần một thuộc tính, chẳng hạn tên hoặc trạng thái. |
-| toEntity(Class<T>) | ResponseEntity<T> chứa response cuối. | Cần đọc status và headers cùng body. |
+| toObject(Class<T>) | Object of the specified type. | DTOs or simple types that do not require nested generics. |
+| toObject(ParameterizedTypeReference<T>) | Object that preserves generic types. | EntityModel<T>, CollectionModel<EntityModel<T>>, or other generic types. |
+| toObject(String jsonPath) | Value extracted from the representation using JSONPath. | Only a single property is needed, such as name or status. |
+| toEntity(Class<T>) | ResponseEntity<T> containing the final response. | Need to read status and headers along with the body. |
 
-Ví dụ chỉ lấy trạng thái:
+Example of retrieving only the status:
 
 ~~~java
 String status = traverson
@@ -178,7 +178,7 @@ String status = traverson
         .toObject("$.status");
 ~~~
 
-Ví dụ lấy ResponseEntity:
+Example of retrieving a `ResponseEntity`:
 
 ~~~java
 import org.springframework.http.HttpStatusCode;
@@ -193,13 +193,13 @@ HttpStatusCode statusCode = response.getStatusCode();
 OrderSummary body = response.getBody();
 ~~~
 
-toEntity(Class<T>) trả response entity của request cuối trong traversal. Các request trung gian vẫn được thực hiện để phát hiện relation và đi tiếp.
+`toEntity(Class<T>)` returns the response entity of the final request in the traversal. Intermediate requests are still executed to discover relations and continue navigating.
 
-Nếu chỉ muốn lấy link cuối mà không tải representation của tài nguyên đích, dùng asLink() hoặc asTemplatedLink() trên TraversalBuilder. asLink() trả link đã được mở rộng bằng các template parameters đã cung cấp; asTemplatedLink() giữ URI template.
+If you only want to retrieve the final link without loading the representation of the target resource, use `asLink()` or `asTemplatedLink()` on `TraversalBuilder`. `asLink()` returns the link expanded with the provided template parameters; `asTemplatedLink()` preserves the URI template.
 
-## Mở rộng URI template
+## Expanding URI Templates
 
-HAL link có thể chứa URI template để công bố các query parameters được hỗ trợ. Ví dụ root representation có search link:
+A HAL link can contain a URI template to advertise supported query parameters. For example, a root representation has a `search` link:
 
 ~~~json
 {
@@ -212,7 +212,7 @@ HAL link có thể chứa URI template để công bố các query parameters đ
 }
 ~~~
 
-Client không cần tự ghép query string. Nó truyền giá trị template cho TraversalBuilder:
+The client does not need to build the query string manually. It passes the template values to `TraversalBuilder`:
 
 ~~~java
 import java.util.Map;
@@ -229,9 +229,9 @@ CollectionModel<EntityModel<OrderSummary>> paidOrders = traverson
         .toObject(orderCollectionType);
 ~~~
 
-Traverson dùng các tham số này để mở rộng những link dạng template được phát hiện trong traversal. Khi truyền map vào TraversalBuilder, cùng map tham số được áp dụng cho các templated links gặp trong các hop của traversal.
+Traverson uses these parameters to expand templated links discovered during the traversal. When passing a map to `TraversalBuilder`, the same parameter map is applied to templated links encountered across the hops of the traversal.
 
-Nếu chỉ một hop cần tham số riêng, dùng Hop:
+If only one hop needs specific parameters, use `Hop`:
 
 ~~~java
 import static org.springframework.hateoas.client.Hop.rel;
@@ -242,13 +242,13 @@ EntityModel<OrderSummary> order = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderSummary>>() {});
 ~~~
 
-withParameter(...) trả về một Hop mới có thể nối tiếp thêm tham số. Có thể dùng withParameters(Map) khi đã có sẵn một map. Cách này hữu ích khi các URI template ở các bước khác nhau dùng những biến khác nhau.
+`withParameter(...)` returns a new `Hop` that can have additional parameters chained onto it. `withParameters(Map)` can be used when a map is already available. This approach is useful when URI templates at different steps use different variables.
 
-Không truyền tham số ngoài những biến mà link công bố. Server vẫn phải validate giá trị, giới hạn page size, allowlist sort và áp dụng quyền khi xử lý request.
+Do not pass parameters outside the variables published by the link. The server must still validate values, limit page size, allowlist sort fields, and enforce permissions when processing the request.
 
-## Gửi header cho traversal
+## Sending Headers for Traversal
 
-API có thể yêu cầu header xác thực hoặc header ngữ cảnh. withHeaders(...) trên TraversalBuilder áp dụng HttpHeaders cho các request của traversal:
+An API may require authentication or context headers. `withHeaders(...)` on `TraversalBuilder` applies `HttpHeaders` to the requests of the traversal:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -262,7 +262,7 @@ CollectionModel<EntityModel<OrderSummary>> orders = traverson
         .toObject(orderCollectionType);
 ~~~
 
-Nếu chỉ một hop cần header riêng, Hop hỗ trợ withHeaders(...) và header(name, value):
+If only a single hop needs specific headers, `Hop` supports `withHeaders(...)` and `header(name, value)`:
 
 ~~~java
 EntityModel<OrderSummary> order = traverson
@@ -272,11 +272,11 @@ EntityModel<OrderSummary> order = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderSummary>>() {});
 ~~~
 
-Không ghi token vào log hoặc đưa token vào URI template. Dùng HTTPS cho request mang thông tin xác thực và để credential được quản lý bởi cấu hình an toàn của ứng dụng.
+Do not log tokens or place tokens into URI templates. Use HTTPS for requests carrying authentication credentials and let credentials be managed by the application's secure configuration.
 
-## Tùy chỉnh RestOperations
+## Customizing RestOperations
 
-Traverson có thể dùng RestOperations do ứng dụng cung cấp. Điều này hữu ích khi cần timeout, connection pool, proxy, interceptor, tracing hoặc cơ chế xác thực riêng:
+Traverson can use a `RestOperations` provided by the application. This is useful when custom timeouts, connection pools, proxies, interceptors, tracing, or authentication mechanisms are needed:
 
 ~~~java
 import java.net.URI;
@@ -308,96 +308,96 @@ RestTemplate hypermediaRestTemplate(
 
 ~~~
 
-Khi tự tạo RestTemplate, cần đăng ký hypermedia message converters để mapper hiểu HAL links và embedded resources. HypermediaRestTemplateConfigurer của Spring HATEOAS thực hiện việc đó. Nếu dùng RestTemplate tự cấu hình mà thiếu converter, response có thể không deserialize được thành representation model hoặc Traverson không đọc được links.
+When creating a `RestTemplate` manually, you need to register hypermedia message converters so the mapper understands HAL links and embedded resources. Spring HATEOAS's `HypermediaRestTemplateConfigurer` handles that. If you use a self-configured `RestTemplate` without the converters, responses may fail to deserialize into representation models or Traverson may not be able to read links.
 
-Trong Spring Boot, có thể đăng ký RestTemplateCustomizer để áp dụng HypermediaRestTemplateConfigurer cho RestTemplate được tạo từ RestTemplateBuilder. Traverson mặc định dùng RestTemplate nếu không được cung cấp RestOperations khác.
+In Spring Boot, you can register a `RestTemplateCustomizer` to apply `HypermediaRestTemplateConfigurer` to `RestTemplate` instances created from `RestTemplateBuilder`. Traverson uses `RestTemplate` by default if no other `RestOperations` is provided.
 
-## Tùy chỉnh LinkDiscoverer
+## Customizing LinkDiscoverer
 
-LinkDiscoverer chịu trách nhiệm tìm link theo relation trong representation. Traverson mặc định đăng ký HalLinkDiscoverer. Nếu dùng media type khác, cần LinkDiscoverer tương ứng để client có thể tìm link trong định dạng đó.
+`LinkDiscoverer` is responsible for finding links by relation in a representation. Traverson registers `HalLinkDiscoverer` by default. If using a different media type, a corresponding `LinkDiscoverer` is needed so the client can locate links in that format.
 
-Có thể thay danh sách discoverer bằng setLinkDiscoverers(...). Khi truyền null, Traverson áp dụng lại discoverer mặc định. Với media type tùy chỉnh, cần đăng ký cả message converter/mapper và LinkDiscoverer hiểu cấu trúc relation của media type đó.
+You can replace the list of discoverers using `setLinkDiscoverers(...)`. When passing `null`, Traverson reapplies the default discoverers. For a custom media type, you need to register both a message converter/mapper and a `LinkDiscoverer` that understands the relation structure of that media type.
 
-Nếu client chỉ giao tiếp với HAL JSON, thường không cần cấu hình LinkDiscoverer thủ công.
+If the client only communicates using HAL JSON, manual `LinkDiscoverer` configuration is usually not needed.
 
-## Traverson và chi phí request
+## Traverson and Request Overhead
 
-Traverson làm cho client ít phụ thuộc vào URI cụ thể, nhưng mỗi hop cần đọc một representation để tìm link tiếp theo. Một traversal dài có thể tạo nhiều request mạng tuần tự:
+Traverson makes the client less dependent on concrete URIs, but each hop must read a representation to find the next link. A long traversal can generate multiple sequential network requests:
 
 ~~~text
 GET /api
   └── rel orders
       GET /api/orders
-        └── chọn self link của item
+        └── select item self link
             GET /api/orders/order-42
 ~~~
 
-Vì mỗi bước phụ thuộc response trước, các hop không thể được gửi song song một cách tùy ý. Hãy giữ traversal ở mức cần thiết và ưu tiên representation có relation phù hợp với mục tiêu client.
+Because each step depends on the previous response, hops cannot be sent arbitrarily in parallel. Keep traversals only as deep as necessary and prefer representations that have relations aligned with the client's goal.
 
-Nếu chỉ cần URI của link cuối, dùng asLink() để tránh gọi thêm request tới tài nguyên đích. Nếu cần dữ liệu, dùng toObject() hoặc toEntity(). Không dùng JSONPath để duyệt cấu trúc sâu nếu server có thể công bố relation rõ nghĩa cho tài nguyên đó.
+If you only need the URI of the final link, use `asLink()` to avoid making an extra request to the target resource. If you need the data, use `toObject()` or `toEntity()`. Avoid using JSONPath to traverse deep structures if the server can publish a clear semantic relation for that resource.
 
-Traverson thực hiện HTTP client call đồng bộ qua RestOperations. Trong ứng dụng reactive cần tránh chặn event-loop; có thể dùng WebClient được cấu hình hypermedia thay vì gọi Traverson trực tiếp trên luồng reactive.
+Traverson executes synchronous HTTP client calls via `RestOperations`. In reactive applications, avoid blocking the event-loop; consider using a hypermedia-configured `WebClient` instead of calling Traverson directly on a reactive thread.
 
-## Xử lý lỗi và bảo mật
+## Error Handling and Security
 
-Traversal có thể thất bại khi:
+A traversal can fail when:
 
-- URI bootstrap không truy cập được hoặc trả status lỗi.
-- Representation không có relation được yêu cầu.
-- Link chứa URI template nhưng client thiếu tham số bắt buộc.
-- Href trỏ tới URI sai hoặc tài nguyên đã bị xóa.
-- Media type response không tương thích với converter/discoverer.
-- Request bị từ chối do authentication hoặc authorization.
+- The bootstrap URI is unreachable or returns an error status.
+- The representation lacks the requested relation.
+- A link contains a URI template but the client is missing required parameters.
+- The href points to an invalid URI or a deleted resource.
+- The response media type is incompatible with the converter/discoverer.
+- The request is rejected due to authentication or authorization.
 
-Hãy xử lý lỗi HTTP từ RestOperations, lỗi không tìm thấy relation và lỗi deserialize như các tình huống khác nhau. Log relation và URI đã chuẩn hóa khi cần chẩn đoán, nhưng không log Authorization header hoặc dữ liệu nhạy cảm trong query parameters.
+Handle HTTP errors from `RestOperations`, missing relation errors, and deserialization errors as distinct scenarios. Log relations and sanitized URIs when diagnostics are needed, but never log `Authorization` headers or sensitive data in query parameters.
 
-Traverson không thay thế authorization. Việc client nhìn thấy link không đảm bảo request tiếp theo sẽ được phép; server phải kiểm tra quyền trên mỗi request. Client cũng không nên tin URI do response cung cấp nếu API có thể trả link tới host ngoài dự kiến. Với hệ thống có ranh giới tin cậy, áp dụng chính sách outbound destination phù hợp để tránh gọi URI ngoài miền được phép.
+Traverson does not replace authorization. The fact that a client sees a link does not guarantee that the subsequent request will be permitted; the server must enforce permission checks on every request. The client should also not blindly trust URIs returned in responses if the API could return links to unexpected external hosts. For systems with trust boundaries, apply an appropriate outbound destination policy to avoid calling URIs outside allowed domains.
 
-## Kiểm thử client traversal
+## Testing Client Traversal
 
-Kiểm thử nên xác minh client bắt đầu từ root, tìm relation và gọi href được server cung cấp. Với client dùng RestTemplate, có thể cấu hình hypermedia converter rồi dùng mock HTTP server để mô phỏng từng response.
+Tests should verify that the client starts from the root, finds the relation, and calls the href provided by the server. For clients using `RestTemplate`, you can configure the hypermedia converter and use a mock HTTP server to simulate each response.
 
-Các điểm cần kiểm tra:
+Key things to verify:
 
-- Request đầu tiên đi tới đúng URI bootstrap.
-- Header Accept chứa media type mà Traverson được cấu hình.
-- Request tiếp theo dùng href tìm được từ relation, không phải URL client tự ghép.
-- Mỗi hop nhận đúng response và relation kế tiếp được phát hiện.
-- URI template được mở rộng với giá trị đã truyền.
-- Header xác thực được gửi theo chính sách của từng hop.
-- Generic response được deserialize đúng kiểu.
-- JSONPath expression chọn đúng link hoặc property.
-- Thiếu relation, status lỗi và media type không hỗ trợ được xử lý rõ ràng.
+- The first request goes to the exact bootstrap URI.
+- The `Accept` header contains the media type Traverson was configured with.
+- Subsequent requests use the href discovered from the relation, not a URL constructed by the client.
+- Each hop receives the expected response and the next relation is discovered.
+- URI templates are expanded with the passed values.
+- Authentication headers are sent according to each hop's policy.
+- Generic responses are deserialized into the expected types.
+- JSONPath expressions select the right link or property.
+- Missing relations, error statuses, and unsupported media types are handled clearly.
 
-Nên có một integration test bắt đầu từ API root và đi tới một item resource. Test như vậy bảo vệ cả hợp đồng links của server và cách client sử dụng relation. Nếu server đổi path collection nhưng vẫn giữ relation orders, test traversal vẫn có thể thành công mà không cần thay URI trong client.
+There should be an integration test that starts from the API root and navigates to an item resource. Such a test protects both the server's link contract and how the client consumes relations. If the server changes the collection path while keeping the `orders` relation, the traversal test can still succeed without changing URIs in the client.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Dùng Traverson như link builder:** Traverson là client-side traversal API; server dùng WebMvcLinkBuilder hoặc WebFluxLinkBuilder để tạo links.
-- **Truyền URI của collection thay vì bootstrap URI:** truyền entry point ổn định rồi theo relation từ response.
-- **Dùng tên path thay cho relation:** follow("orders") tìm relation orders trong representation hiện tại, không tự tạo path /orders.
-- **Quên media type:** constructor cần media type để gửi Accept và chọn converter/discoverer phù hợp.
-- **Dùng Class cho generic collection:** dùng ParameterizedTypeReference hoặc TypeReferences để giữ kiểu phần tử.
-- **Dùng JSONPath cho mọi hop:** ưu tiên relation ngữ nghĩa; JSONPath gắn client với cấu trúc JSON cụ thể.
-- **Truyền template parameters sai hop:** withTemplateParameters áp dụng map cho các templated links trong traversal; dùng Hop khi từng bước cần tham số riêng.
-- **Tự tạo RestTemplate nhưng thiếu hypermedia converter:** đăng ký HypermediaRestTemplateConfigurer trước khi truyền RestOperations cho Traverson.
-- **Tưởng một chuỗi relation chỉ tạo một request:** mỗi hop cần request để khám phá representation tiếp theo.
-- **Coi link là quyền truy cập:** server vẫn phải kiểm tra authorization trên endpoint đích.
-- **Dùng Traverson trên reactive event-loop:** Traverson đồng bộ; dùng WebClient cho luồng reactive.
+- **Using Traverson as a link builder:** Traverson is a client-side traversal API; the server uses `WebMvcLinkBuilder` or `WebFluxLinkBuilder` to build links.
+- **Passing a collection URI instead of the bootstrap URI:** Pass a stable entry point and then follow relations from the response.
+- **Using path names instead of relations:** `follow("orders")` looks up the `orders` relation in the current representation, rather than constructing the `/orders` path.
+- **Forgetting the media type:** The constructor requires media types to send the `Accept` header and choose the appropriate converter/discoverer.
+- **Using Class for generic collections:** Use `ParameterizedTypeReference` or `TypeReferences` to preserve element types.
+- **Using JSONPath for every hop:** Prefer semantic relations; JSONPath couples the client to a specific JSON structure.
+- **Passing template parameters to the wrong hop:** `withTemplateParameters` applies the map to templated links in the traversal; use `Hop` when individual steps need separate parameters.
+- **Creating a RestTemplate manually without hypermedia converters:** Register `HypermediaRestTemplateConfigurer` before passing `RestOperations` to Traverson.
+- **Assuming a relation chain makes only one request:** Each hop requires a request to discover the next representation.
+- **Treating a link as access permission:** The server must still check authorization on the target endpoint.
+- **Using Traverson on a reactive event-loop:** Traverson is synchronous; use `WebClient` for reactive flows.
 
-## Quy trình sử dụng Traverson
+## Workflow for Using Traverson
 
-1. Lấy URI bootstrap từ cấu hình client hoặc kênh discovery đáng tin cậy.
-2. Khởi tạo Traverson với URI và media type mà server hỗ trợ.
-3. Xác định relation hoặc JSONPath cần đi theo từ representation hiện tại.
-4. Dùng follow(...) để mô tả các hop và Hop khi cần tham số/header riêng.
-5. Mở rộng URI template bằng withTemplateParameters(...) hoặc tham số theo Hop.
-6. Chọn toObject(), toEntity(), asLink() hoặc asTemplatedLink() tùy dữ liệu cần lấy.
-7. Kiểm thử request, relation, href, headers, kiểu deserialize và các trường hợp lỗi.
+1. Obtain the bootstrap URI from client configuration or a trusted discovery channel.
+2. Initialize Traverson with the URI and media types supported by the server.
+3. Identify the relations or JSONPath expressions to follow from the current representation.
+4. Use `follow(...)` to describe the hops and `Hop` when per-hop parameters/headers are needed.
+5. Expand URI templates with `withTemplateParameters(...)` or parameters on `Hop`.
+6. Choose `toObject()`, `toEntity()`, `asLink()`, or `asTemplatedLink()` depending on the data needed.
+7. Test requests, relations, hrefs, headers, deserialization types, and error cases.
 
-Traverson giúp client sử dụng hypermedia như một bản đồ điều hướng do server công bố. Client chỉ cần biết entry point, relation cần tìm và kiểu dữ liệu muốn nhận; server giữ quyền quyết định URI thực tế. Khi kết hợp đúng media type, link discoverer, template parameters và HTTP configuration, client có thể đi theo API mà ít phụ thuộc vào cấu trúc URL nội bộ.
+Traverson helps clients use hypermedia as a navigation map published by the server. The client only needs to know the entry point, the relations to look for, and the data types it wants to receive; the server retains control over actual URIs. When combined with the right media type, link discoverer, template parameters, and HTTP configuration, clients can navigate an API with minimal coupling to internal URL structures.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Client-side Support – Traverson: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson
 - Spring HATEOAS API, Traverson: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html

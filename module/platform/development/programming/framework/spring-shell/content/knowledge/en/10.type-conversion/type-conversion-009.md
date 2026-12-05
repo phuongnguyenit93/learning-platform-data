@@ -1,74 +1,74 @@
-# Phân biệt lỗi cú pháp, lỗi chuyển kiểu và lỗi miền giá trị
+# Distinguishing Syntax Errors, Type Conversion Errors, and Domain Validation Errors
 
-## 1. Ba lớp lỗi khác nhau
+## 1. Three Distinct Error Classes
 
-Khi người dùng nhập dữ liệu cho một command, chuỗi đầu vào phải đi qua nhiều bước trước khi nghiệp vụ được thực thi. Một lỗi có thể xuất hiện vì câu lệnh không đúng cú pháp, vì chuỗi không chuyển được sang kiểu Java hoặc vì giá trị đã chuyển đổi không thỏa mãn quy tắc nghiệp vụ.
+When a user enters input for a command, the input string must pass through multiple stages before business logic executes. An error can occur because the command syntax is invalid, because a string cannot be converted to the Java type, or because the converted value violates business rules.
 
-Ba loại lỗi này cần được phân biệt:
+These three error classes should be kept distinct:
 
-| Loại lỗi | Điều gì xảy ra? | Ví dụ |
+| Error Type | What Happens? | Example |
 |---|---|---|
-| **Lỗi cú pháp** (syntax error) | Parser không thể hiểu cấu trúc câu lệnh hoặc không tìm thấy thành phần được gọi. | Gõ `product shwo`, thiếu giá trị cho option bắt buộc hoặc đặt dấu nháy không cân bằng. |
-| **Lỗi chuyển đổi kiểu** (type conversion error) | Câu lệnh được phân tích, nhưng một token không thể chuyển sang kiểu tham số Java. | `--limit=abc` trong khi tham số là `int`; `--date=2026-02-30` trong khi tham số là `LocalDate`. |
-| **Lỗi miền giá trị** (domain validation error) | Dữ liệu đã có kiểu đúng, nhưng giá trị không được nghiệp vụ chấp nhận. | `--limit=0` khi giới hạn phải từ 1 đến 1000; ngày kết thúc nằm trước ngày bắt đầu. |
+| **Syntax error** | The parser cannot understand the command structure or cannot find the invoked target. | Typing `product shwo`, omitting the value for a required-value option, or unbalanced quotes. |
+| **Type conversion error** | The command parses, yet a token cannot be converted to the Java parameter type. | `--limit=abc` when the parameter is `int`; `--date=2026-02-30` when the parameter is `LocalDate`. |
+| **Domain validation error** | The data has the right type, yet the value is rejected by domain rules. | `--limit=0` when the limit must be 1 to 1000; an end date earlier than the start date. |
 
-Ví dụ, với command `report run --limit=100`:
+For example, with the command `report run --limit=100`:
 
-- Nếu viết `report rn --limit=100`, shell không tìm thấy command `report rn`: lỗi cú pháp hoặc tra cứu command.
-- Nếu viết `report run --limit=abc`, parser nhận được option `limit`, nhưng chuỗi `abc` không thể chuyển thành số nguyên: lỗi chuyển đổi.
-- Nếu viết `report run --limit=0`, chuyển đổi sang `int` thành công, nhưng giá trị 0 không nằm trong miền cho phép: lỗi validation.
+- If you type `report rn --limit=100`, the shell cannot find command `report rn`: syntax or command-lookup error.
+- If you type `report run --limit=abc`, the parser recognizes option `limit`, yet the string `abc` cannot convert to an integer: conversion error.
+- If you type `report run --limit=0`, conversion to `int` succeeds, yet `0` falls outside the allowed range: validation error.
 
-Phân loại đúng giúp chọn đúng nơi xử lý và tạo thông báo có ích. Không nên dùng một thông báo chung “dữ liệu không hợp lệ” cho cả ba trường hợp.
+Accurate classification helps choose the right handling layer and produce useful messages. Avoid a generic "invalid input" message for all three cases.
 
-## 2. Luồng xử lý từ token đến nghiệp vụ
+## 2. Processing Flow from Tokens to Business Logic
 
-Trong Spring Shell 4.x, dòng lệnh được parser phân tích thành command, option và argument. Khi command được tìm thấy, framework ánh xạ các giá trị đầu vào vào tham số phương thức. Quá trình ánh xạ có thể cần chuyển chuỗi thành kiểu Java; các ràng buộc Bean Validation sau đó được kiểm tra trước khi thân phương thức command chạy.
+In Spring Shell 4.x, the parser breaks the command line into command, options, and arguments. Once the command is found, the framework maps input values to method parameters. Mapping may require converting strings to Java types; Bean Validation constraints are then checked before the command method body executes.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng nhập dòng lệnh] --> B[Parser đọc cú pháp]
-    B --> C{Cấu trúc hợp lệ?}
-    C -->|Không| S[Lỗi cú pháp / trợ giúp]
-    C -->|Có| D[Tra cứu command và option]
-    D --> E[Chuyển String sang kiểu Java]
-    E --> F{Chuyển đổi thành công?}
-    F -->|Không| T[Lỗi chuyển đổi kiểu]
-    F -->|Có| G[Bean Validation]
-    G --> H{Ràng buộc hợp lệ?}
-    H -->|Không| V[Lỗi miền giá trị / validation]
-    H -->|Có| I[Thực thi phương thức command]
-    I --> J[Service kiểm tra quy tắc nghiệp vụ]
-    J --> K[Kết quả và trạng thái thực thi]
+    A[User enters command line] --> B[Parser reads syntax]
+    B --> C{Valid structure?}
+    C -->|No| S[Syntax error / help]
+    C -->|Yes| D[Look up command and options]
+    D --> E[Convert String to Java type]
+    E --> F{Conversion succeeded?}
+    F -->|No| T[Type conversion error]
+    F -->|Yes| G[Bean Validation]
+    G --> H{Constraints valid?}
+    H -->|No| V[Domain / validation error]
+    H -->|Yes| I[Execute command method]
+    I --> J[Service checks business rules]
+    J --> K[Result and execution status]
 ~~~
 
-Thứ tự trên là mô hình khái niệm. Một số kiểm tra có thể được thực hiện ở parser, adapter hoặc trong code nghiệp vụ tùy cách khai báo command. Điều quan trọng là hiểu một token có thể thất bại ở các giai đoạn khác nhau.
+This ordering is a conceptual model. Some checks may run in the parser, the adapter, or business code depending on how the command is declared. The key insight is that a token can fail at different stages.
 
-## 3. Lỗi cú pháp: parser không hiểu câu lệnh
+## 3. Syntax Errors: The Parser Cannot Understand the Command
 
-Lỗi cú pháp xuất hiện trước khi giá trị được chuyển sang kiểu tham số. Một số trường hợp thường gặp:
+Syntax errors occur before values are converted into parameter types. Common cases include:
 
-- Tên command hoặc subcommand không tồn tại.
-- Tên option không được khai báo.
-- Thiếu giá trị cho option cần giá trị.
-- Thiếu argument bắt buộc hoặc truyền token không đúng vị trí.
-- Dấu nháy không cân bằng hoặc cách viết token không đúng cú pháp.
+- Non-existent command or subcommand name.
+- Undeclared option name.
+- Missing value for an option that expects a value.
+- Missing required argument or token passed in the wrong position.
+- Unbalanced quotes or syntactically malformed tokens.
 
-Ví dụ command:
+Example command:
 
 ~~~java
 @Component
 class ReportCommands {
 
-    @Command(name = "report run", description = "Chạy báo cáo")
+    @Command(name = "report run", description = "Run report")
     public String run(
             @Option(longName = "format", required = true) String format,
             @Option(longName = "limit", defaultValue = "100") int limit) {
-        return "Tạo báo cáo";
+        return "Generating report";
     }
 }
 ~~~
 
-Các lệnh sau có vấn đề ở cú pháp hoặc cấu trúc đầu vào:
+The following commands have syntax or input-structure problems:
 
 ~~~text
 report rn --format=csv
@@ -76,13 +76,13 @@ report run --format
 report run --unknown=value --format=csv
 ~~~
 
-Lệnh đầu gọi sai tên command. Lệnh thứ hai có tên option nhưng không có giá trị. Lệnh thứ ba sử dụng option không được khai báo. Thông báo thực tế phụ thuộc parser và result handler của phiên bản Spring Shell đang dùng; nên kiểm tra nội dung `help report run` để xác nhận cú pháp được công bố.
+The first command uses the wrong command name. The second includes the option name without a value. The third uses an undeclared option. Exact error messages depend on the parser and result handler of the Spring Shell version in use; check `help report run` to verify the published syntax.
 
-Trong Spring Shell 4.x, `@Option` khai báo option có tên; `@Argument` khai báo dữ liệu theo vị trí. Tên command và option nên được mô tả rõ trong `@Command`, `@Option` và `@Argument` để trợ giúp có thể chỉ dẫn người dùng sửa lệnh.
+In Spring Shell 4.x, `@Option` declares named options; `@Argument` declares positional data. Command and option names should be clearly documented in `@Command`, `@Option`, and `@Argument` so help text can guide users in fixing commands.
 
-## 4. Lỗi chuyển đổi kiểu: token đúng cấu trúc nhưng sai định dạng
+## 4. Type Conversion Errors: Structurally Valid Token, Invalid Format
 
-Sau khi parser nhận diện một option hoặc argument, Spring Shell phải chuyển giá trị văn bản sang kiểu Java mà phương thức yêu cầu. Ví dụ:
+After the parser recognizes an option or argument, Spring Shell must convert the text value into the Java type requested by the method. Example:
 
 ~~~java
 @Command(name = "report run")
@@ -94,19 +94,19 @@ public String run(
 }
 ~~~
 
-Đầu vào sau có cấu trúc hợp lệ, nhưng giá trị không chuyển được:
+The following input has valid structure, yet its values cannot be converted:
 
 ~~~text
 report run --limit=one-hundred --date=2026-02-30 --format=csvv
 ~~~
 
-Nguyên nhân:
+Reasons:
 
-- `one-hundred` không biểu diễn một giá trị `int`.
-- `2026-02-30` không phải ngày lịch hợp lệ nên không tạo được `LocalDate`.
-- `csvv` không khớp hằng số nào của enum `OutputFormat`.
+- `one-hundred` does not represent an `int` value.
+- `2026-02-30` is not a valid calendar date and cannot produce a `LocalDate`.
+- `csvv` does not match any constant of the `OutputFormat` enum.
 
-Ví dụ enum:
+Enum example:
 
 ~~~java
 public enum OutputFormat {
@@ -115,33 +115,33 @@ public enum OutputFormat {
 }
 ~~~
 
-Với enum, giá trị nhập phải khớp quy tắc chuyển đổi được cấu hình. Không nên giả định rằng mọi tên đều được tự động chuyển sang chữ hoa hoặc chấp nhận bí danh. Nếu muốn hỗ trợ `csv`, `CSV` và `comma-separated`, hãy định nghĩa converter có quy tắc rõ ràng.
+With enums, the entered value must match the configured conversion rules. Do not assume all names are automatically uppercased or that aliases are accepted. If you want to support `csv`, `CSV`, and `comma-separated`, define a converter with explicit rules.
 
-### Các kiểu dữ liệu phổ biến
+### Common Data Types
 
-Spring Framework cung cấp hệ thống chuyển đổi cho các kiểu dữ liệu thông dụng. Spring Shell sử dụng `ConversionService` để chuyển dữ liệu command sang kiểu tham số.
+Spring Framework provides a conversion system for standard data types. Spring Shell uses `ConversionService` to convert command inputs into parameter types.
 
-| Kiểu Java | Ví dụ đầu vào | Lưu ý |
+| Java Type | Input Example | Notes |
 |---|---|---|
-| `String` | `--name=Lan` | Nhận văn bản; validation vẫn có thể cần kiểm tra rỗng hoặc độ dài. |
-| `int`, `long` | `--limit=50` | Phải là số nguyên nằm trong miền biểu diễn của kiểu. |
-| `BigDecimal` | `--price=125000.50` | Dùng cho số thập phân cần độ chính xác; cần quy định dấu thập phân và đơn vị. |
-| `boolean` | `--enabled=true` | Chuyển thành `true` hoặc `false`; cú pháp flag cũng được hỗ trợ theo parser của phiên bản. |
-| `LocalDate` | `--date=2026-11-26` | Khi shell `ConversionService` có converter tương ứng, thường dùng dạng ISO `yyyy-MM-dd`; ngày không tồn tại gây lỗi chuyển đổi. |
-| Enum | `--format=JSON` | Chỉ chấp nhận giá trị có thể ánh xạ tới hằng số enum. |
-| Mảng hoặc collection | `--tag=java --tag=spring` hoặc argument nhiều giá trị | Cần khai báo đúng kiểu phần tử và arity theo cú pháp command. |
+| `String` | `--name=Lan` | Receives text; validation may still need to check emptiness or length. |
+| `int`, `long` | `--limit=50` | Must be an integer within the type's representable range. |
+| `BigDecimal` | `--price=125000.50` | Used for decimals requiring precision; define decimal separator and units explicitly. |
+| `boolean` | `--enabled=true` | Converts to `true` or `false`; flag syntax is also supported depending on the version's parser. |
+| `LocalDate` | `--date=2026-11-26` | When the shell `ConversionService` has a matching converter, typically ISO `yyyy-MM-dd`; non-existent dates cause conversion errors. |
+| Enum | `--format=JSON` | Accepts only values mappable to enum constants. |
+| Array or collection | `--tag=java --tag=spring` or multi-value arguments | Must declare the right element type and arity per command syntax. |
 
-Không phải mọi kiểu đều có thể chuyển đổi theo cách mong muốn chỉ nhờ khai báo kiểu tham số. Với kiểu miền riêng, định dạng đặc biệt hoặc quy tắc nhập liệu riêng, hãy bổ sung converter.
+Not every type can be converted in the desired way simply by declaring the parameter type. For custom domain types, special formats, or custom input rules, add a converter.
 
-Với các kiểu ngày giờ, hãy xác nhận định dạng và converter thực sự được đăng ký trong shell `ConversionService` của ứng dụng. Không suy ra rằng mọi ứng dụng Spring đều có cùng tập formatter chỉ vì chúng cùng dùng Spring Framework.
+For date-time types, confirm that the format and converter are actually registered in the application's shell `ConversionService`. Do not infer that every Spring application shares the exact same formatters just because they both use Spring Framework.
 
-## 5. Lỗi miền giá trị: chuyển đổi thành công nhưng dữ liệu không hợp lệ
+## 5. Domain Validation Errors: Conversion Succeeded, Value Is Invalid
 
-Một giá trị có thể chuyển đổi hoàn toàn hợp lệ về mặt kỹ thuật nhưng vẫn vi phạm quy tắc nghiệp vụ. Ví dụ `0` là một số nguyên hợp lệ, `2027-01-01` là ngày hợp lệ và `JSON` là hằng số enum hợp lệ. Tuy nhiên, mỗi command có thể đặt thêm giới hạn.
+A value can convert cleanly in technical terms yet still violate business rules. For example, `0` is a valid integer, `2027-01-01` is a valid date, and `JSON` is a valid enum constant. However, each command may enforce additional bounds.
 
-Spring Shell tích hợp Bean Validation để kiểm tra các annotation trên tham số trước khi gọi phương thức command. Ví dụ:
+Spring Shell integrates Bean Validation to check parameter annotations before calling the command method. Example:
 
-Để dùng các constraint Jakarta như `@Min`, `@Max`, `@NotBlank` và `@Positive`, ứng dụng Spring Boot cần có implementation Bean Validation trên classpath. Thông thường có thể thêm dependency `spring-boot-starter-validation`.
+To use Jakarta constraints such as `@Min`, `@Max`, `@NotBlank`, and `@Positive`, a Spring Boot application needs a Bean Validation implementation on the classpath. Typically, you add the `spring-boot-starter-validation` dependency.
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -155,7 +155,7 @@ import org.springframework.stereotype.Component;
 @Component
 class ReportCommands {
 
-    @Command(name = "report run", description = "Chạy báo cáo")
+    @Command(name = "report run", description = "Run report")
     public String run(
             @Option(longName = "name", required = true)
             @NotBlank String name,
@@ -164,19 +164,19 @@ class ReportCommands {
             @Option(longName = "workers", defaultValue = "1")
             @Positive int workers) {
 
-        return "Báo cáo " + name + ": limit=" + limit
+        return "Report " + name + ": limit=" + limit
                 + ", workers=" + workers;
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@NotBlank` yêu cầu tên báo cáo có ít nhất một ký tự không phải khoảng trắng.
-- `@Min(1)` và `@Max(1000)` giới hạn `limit` trong khoảng từ 1 đến 1000.
-- `@Positive` yêu cầu `workers` lớn hơn 0.
+- `@NotBlank` requires the report name to contain at least one non-whitespace character.
+- `@Min(1)` and `@Max(1000)` restrict `limit` to the range 1 through 1000.
+- `@Positive` requires `workers` to be greater than 0.
 
-Các lệnh dưới đây đều có thể được phân tích và chuyển kiểu, nhưng một số lệnh vi phạm validation:
+All of the commands below can be parsed and type-converted, yet several violate validation:
 
 ~~~text
 report run --name="   " --limit=10 --workers=1
@@ -185,7 +185,7 @@ report run --name=daily --limit=5000 --workers=1
 report run --name=daily --limit=10 --workers=0
 ~~~
 
-Thông báo validation mặc định của Spring Shell có thể chỉ ra tham số và constraint không được thỏa mãn, ví dụ:
+Spring Shell's default validation output can identify the parameter and violated constraint, for example:
 
 ~~~text
 The following constraints were not met:
@@ -193,20 +193,20 @@ The following constraints were not met:
 Error while executing command report run: USAGE_ERROR
 ~~~
 
-Câu chữ cụ thể phụ thuộc constraint, phiên bản và cách hiển thị kết quả. Nên giữ thông tin lỗi gắn với tham số để người dùng biết phải sửa option nào.
+Exact wording depends on the constraint, version, and result rendering. Keep error messages tied to the parameter so users know which option to fix.
 
-### Quy tắc nghiệp vụ cần service kiểm tra
+### Business Rules Checked by Services
 
-Không phải mọi quy tắc đều phù hợp với Bean Validation trên tham số. Những điều kiện phụ thuộc dữ liệu hiện có hoặc nhiều trường đầu vào thường thuộc service nghiệp vụ.
+Not every rule fits parameter-level Bean Validation. Conditions depending on existing data or multiple input fields generally belong in a business service.
 
-Ví dụ:
+Examples:
 
-- Mã sản phẩm đúng định dạng nhưng không tồn tại trong kho.
-- Ngày kết thúc lớn hơn ngày bắt đầu, nhưng cần so sánh hai tham số với nhau.
-- Số lượng hợp lệ về mặt số học nhưng vượt số lượng còn có thể đặt.
-- Người dùng hiện tại không có quyền thực hiện thao tác trên tài nguyên.
+- Product code matches the format yet does not exist in inventory.
+- End date must be later than start date, requiring comparison across two parameters.
+- Quantity is arithmetically valid yet exceeds available stock.
+- Current user lacks permission to act on the resource.
 
-Command có thể gọi service và nhận lỗi nghiệp vụ có kiểu riêng:
+The command can invoke the service and let typed domain errors surface:
 
 ~~~java
 @Command(name = "booking create")
@@ -216,30 +216,30 @@ public String create(
 
     if (end.isBefore(start)) {
         throw new InvalidBookingPeriodException(
-                "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu");
+                "End date must be on or after start date");
     }
 
     bookingService.create(start, end);
-    return "Đã tạo đặt chỗ";
+    return "Booking created";
 }
 ~~~
 
-Trong ứng dụng lớn, nên đưa kiểm tra khoảng ngày vào service hoặc đối tượng miền để các giao diện khác cũng dùng chung quy tắc. Ví dụ trên chỉ minh họa việc một lỗi miền có thể xuất hiện sau khi cả hai giá trị đã chuyển thành `LocalDate`.
+In larger applications, move date-range validation into the service or domain object so other interfaces share the same rule. The example above simply illustrates how a domain error can arise after both values have already converted to `LocalDate`.
 
-## 6. Khi nào cần viết custom Converter?
+## 6. When Should You Write a Custom Converter?
 
-Nếu kiểu dữ liệu đích là kiểu chuẩn như `int`, `BigDecimal`, `LocalDate` hoặc enum thông thường, hãy tận dụng converter mặc định. Tạo converter riêng khi:
+If the target type is a standard type like `int`, `BigDecimal`, `LocalDate`, or a normal enum, rely on default converters. Create a dedicated converter when:
 
-- Tham số command là value object hoặc kiểu miền riêng.
-- Định dạng đầu vào khác quy tắc chuyển đổi mặc định.
-- Cần chuẩn hóa giá trị trước khi tạo đối tượng, ví dụ bỏ khoảng trắng hoặc chuẩn hóa chữ hoa.
-- Cần chuyển một chuỗi có cấu trúc thành một kiểu dữ liệu cụ thể.
+- The command parameter is a value object or custom domain type.
+- The input format differs from default conversion rules.
+- Input needs normalization before object creation, such as trimming whitespace or uppercasing.
+- A structured string must be turned into a specific data type.
 
-Spring Framework định nghĩa `Converter<S, T>` để chuyển từ kiểu nguồn `S` sang kiểu đích `T`. Converter nhận nguồn khác null và nên ném `IllegalArgumentException` khi giá trị nguồn không hợp lệ. Converter được dùng chung trong ứng dụng nên cần an toàn luồng và không lưu trạng thái thay đổi theo từng lần gọi.
+Spring Framework defines `Converter<S, T>` to convert from source type `S` to target type `T`. Converters receive a non-null source and should throw `IllegalArgumentException` when the source value is invalid. Because converters are shared across the application, they must be thread-safe and hold no per-call mutable state.
 
-### Ví dụ chuyển chuỗi thành ProductCode
+### Example: Converting a String to ProductCode
 
-Giả sử mã sản phẩm có dạng `PRD-` theo sau bởi sáu ký tự chữ hoa hoặc chữ số. Tạo value object:
+Suppose product codes start with `PRD-` followed by six uppercase letters or digits. Create the value object:
 
 ~~~java
 package com.example.inventory;
@@ -249,13 +249,13 @@ public record ProductCode(String value) {
     public ProductCode {
         if (value == null || !value.matches("PRD-[A-Z0-9]{6}")) {
             throw new IllegalArgumentException(
-                    "Mã sản phẩm phải có dạng PRD-XXXXXX");
+                    "Product code must be in the format PRD-XXXXXX");
         }
     }
 }
 ~~~
 
-Tạo converter:
+Create the converter:
 
 ~~~java
 package com.example.inventory;
@@ -276,7 +276,7 @@ public class ProductCodeConverter implements Converter<String, ProductCode> {
 }
 ~~~
 
-Sau đó sử dụng kiểu `ProductCode` trực tiếp trong command:
+Then use `ProductCode` directly in the command:
 
 ~~~java
 package com.example.inventory;
@@ -294,7 +294,7 @@ public class ProductCommands {
         this.productService = productService;
     }
 
-    @Command(name = "product show", description = "Hiển thị sản phẩm")
+    @Command(name = "product show", description = "Show product")
     public String show(
             @Option(longName = "code", required = true) ProductCode code) {
 
@@ -306,102 +306,102 @@ public class ProductCommands {
 }
 ~~~
 
-Khi người dùng gọi `product show --code=prd-a1b2c3`, converter chuẩn hóa chuỗi thành `PRD-A1B2C3`, sau đó tạo `ProductCode`. Nếu chuỗi không đúng mẫu, constructor từ chối và quá trình chuyển đổi thất bại. Nếu mã đúng mẫu nhưng không có sản phẩm tương ứng, service ném `ProductNotFoundException`: đây là lỗi nghiệp vụ, không phải lỗi chuyển đổi.
+When a user runs `product show --code=prd-a1b2c3`, the converter normalizes the string to `PRD-A1B2C3` and constructs `ProductCode`. If the string fails the pattern, the constructor rejects it and conversion fails. If the code matches the pattern yet no product exists, the service throws `ProductNotFoundException`: that is a business error, not a conversion error.
 
-`Product`, `ProductService` và `ProductNotFoundException` là các kiểu miền của ứng dụng ví dụ; cần định nghĩa chúng trong project thực tế.
+`Product`, `ProductService`, and `ProductNotFoundException` are example application domain types; define them in your real project.
 
-Trong Spring Shell 4.x, shell dùng `ConversionService` riêng để chuyển dữ liệu command. `ShellConversionServiceSupplier` là extension point cung cấp conversion service cho shell; với ứng dụng Spring Boot, auto-configuration cung cấp supplier mặc định. Các custom converter dùng với command annotation được hỗ trợ từ Spring Shell 4.0.3; lỗi khiến converter bean không được áp dụng cho `@Command` đã được sửa ở phiên bản này. Nên dùng bản 4.0.3 trở lên, ưu tiên bản ổn định mới nhất phù hợp với Spring Boot của dự án.
+In Spring Shell 4.x, the shell uses its own `ConversionService` to convert command data. `ShellConversionServiceSupplier` is the extension point supplying the conversion service to the shell; in Spring Boot applications, auto-configuration supplies a default supplier. Custom converters with command annotations are supported starting in Spring Shell 4.0.3; the bug preventing converter beans from applying to `@Command` was fixed in that release. Use 4.0.3 or later, preferring the latest stable patch compatible with your project's Spring Boot version.
 
-### Converter, ConverterFactory và GenericConverter
+### Converter, ConverterFactory, and GenericConverter
 
-Spring Framework có ba SPI chính:
+Spring Framework provides three main SPIs:
 
-| SPI | Khi phù hợp |
+| SPI | When Appropriate |
 |---|---|
-| `Converter<S, T>` | Một kiểu nguồn và một kiểu đích cụ thể, ví dụ `String` sang `ProductCode`. |
-| `ConverterFactory<S, R>` | Một kiểu nguồn chuyển sang nhiều kiểu đích thuộc cùng một hệ phân cấp, ví dụ factory tạo converter cho các kiểu enum. |
-| `GenericConverter` | Cần hỗ trợ nhiều cặp kiểu hoặc cần xem `TypeDescriptor` của nguồn và đích để quyết định cách chuyển. |
+| `Converter<S, T>` | One specific source type and target type, e.g., `String` to `ProductCode`. |
+| `ConverterFactory<S, R>` | One source type converting to multiple target types in the same hierarchy, e.g., a factory creating converters for enum types. |
+| `GenericConverter` | Need to support multiple type pairs or inspect source and target `TypeDescriptor` metadata to decide how to convert. |
 
-Ưu tiên `Converter` cho trường hợp đơn giản. Chỉ dùng `ConverterFactory` hoặc `GenericConverter` khi có nhu cầu thực tế về hệ phân cấp kiểu hoặc nhiều cặp chuyển đổi.
+Prefer `Converter` for simple cases. Only use `ConverterFactory` or `GenericConverter` when there is a real need for a type hierarchy or multiple conversion pairs.
 
-## 7. Không trộn chuyển đổi kiểu với tra cứu nghiệp vụ
+## 7. Do Not Mix Type Conversion with Business Lookups
 
-Converter nên tập trung vào việc biến đổi biểu diễn đầu vào thành một đối tượng có kiểu. Không nên dùng converter như nơi thực hiện toàn bộ nghiệp vụ.
+Converters should focus on transforming an input representation into a typed object. Do not turn a converter into the place where business logic executes.
 
-Ví dụ, chuyển `PRD-A1B2C3` thành `ProductCode` là chuyển đổi kiểu. Tìm sản phẩm trong database để xác nhận mã có tồn tại là kiểm tra nghiệp vụ. Nếu đặt truy vấn database trong converter, việc chuyển đổi có thể phát sinh I/O bất ngờ, khó kiểm thử và khó phân biệt lỗi định dạng với lỗi không tìm thấy dữ liệu.
+For example, turning `PRD-A1B2C3` into `ProductCode` is type conversion. Querying the database to verify that the code exists is a business check. Putting a database query inside a converter causes unexpected I/O during conversion, makes testing harder, and blurs format errors with missing-record errors.
 
-Một luồng dễ bảo trì:
+A maintainable flow:
 
-1. Parser kiểm tra cấu trúc câu lệnh.
-2. Converter tạo kiểu Java từ chuỗi.
-3. Bean Validation kiểm tra constraint cục bộ trên giá trị.
-4. Service xác nhận quy tắc cần dữ liệu hệ thống hoặc nhiều đối tượng.
-5. Command trình bày kết quả và ánh xạ lỗi phù hợp.
+1. The parser checks command structure.
+2. The converter creates a Java type from the string.
+3. Bean Validation checks local constraints on the value.
+4. The service validates rules requiring system state or multiple objects.
+5. The command presents results and maps errors appropriately.
 
-## 8. Xử lý và trình bày lỗi nhất quán
+## 8. Consistent Error Handling and Presentation
 
-Thông báo lỗi nên cho biết đầu vào nào gây lỗi, lý do và cách sửa. Có thể tổ chức theo mẫu:
+Error messages should state which input failed, why, and how to fix it. They can follow a pattern like:
 
 ~~~text
-Lỗi: --limit phải là số nguyên.
-Cách sửa: report run --limit=100
-Trợ giúp: help report run
+Error: --limit must be an integer.
+Fix: report run --limit=100
+Help: help report run
 ~~~
 
-Một số gợi ý theo loại lỗi:
+Suggestions by error class:
 
-| Loại lỗi | Nội dung nên hiển thị |
+| Error Type | What to Display |
 |---|---|
-| Cú pháp | Tên command/option/argument không đúng và cú pháp hợp lệ. |
-| Chuyển đổi | Tên tham số, kiểu mong đợi và định dạng ví dụ. |
-| Validation | Tên tham số và constraint bị vi phạm, ví dụ giới hạn min/max. |
-| Nghiệp vụ | Đối tượng hoặc quy tắc không thỏa mãn, kèm hành động tiếp theo nếu có. |
+| Syntax | Invalid command/option/argument name and valid syntax. |
+| Conversion | Parameter name, expected type, and example format. |
+| Validation | Parameter name and violated constraint, e.g., min/max bounds. |
+| Business | Unsatisfied entity or rule, plus next action if applicable. |
 
-Với lỗi validation, Spring Shell có thể hiển thị tên option và constraint chưa được đáp ứng. Với lỗi trong lúc thực thi, có thể dùng `ExitStatusExceptionMapper` để ánh xạ exception sang `ExitStatus` phù hợp. Tuy nhiên, mapper chỉ xử lý ngoại lệ đi qua giai đoạn thực thi command; lỗi parser hoặc lỗi chuyển đổi có thể phát sinh trước khi thân phương thức chạy. Vì vậy, không nên giả định một mapper ở command sẽ bắt được mọi lỗi cú pháp và conversion.
+For validation errors, Spring Shell can display the option name and unsatisfied constraints. For errors during execution, `ExitStatusExceptionMapper` can map exceptions to an appropriate `ExitStatus`. However, the mapper only handles exceptions passing through the command execution stage; parser or conversion errors can occur before the method body runs. Therefore, do not assume a command mapper catches all syntax and conversion errors.
 
-Không đưa stack trace, mật khẩu, token, thông tin kết nối hoặc dữ liệu nhạy cảm vào thông báo dành cho người dùng. Ghi chi tiết kỹ thuật vào log với mức độ phù hợp.
+Never expose stack traces, passwords, tokens, connection details, or sensitive data in user-facing messages. Log technical details at an appropriate log level.
 
-## 9. Kiểm thử ba loại lỗi
+## 9. Testing the Three Error Classes
 
-Kiểm thử cần xác nhận cả thông báo và việc command có được thực thi hay không. Với `@ShellTest`, `ShellTestClient` và `ShellAssertions`, có thể gửi câu lệnh và kiểm tra nội dung terminal. Nên tổ chức bộ kiểm thử theo từng lớp lỗi:
+Tests should verify both the error message and whether the command was executed. With `@ShellTest`, `ShellTestClient`, and `ShellAssertions`, you can send commands and assert terminal output. Organize tests by error class:
 
-| Ca kiểm thử | Đầu vào | Kỳ vọng |
+| Test Case | Input | Expectation |
 |---|---|---|
-| Cú pháp | Gọi sai tên command | Không gọi phương thức nghiệp vụ; hiển thị lỗi tra cứu/help. |
-| Cú pháp | Bỏ option bắt buộc hoặc thiếu giá trị | Hiển thị option cần cung cấp. |
-| Chuyển đổi | `--limit=abc` với tham số `int` | Không gọi command; hiển thị lỗi chuyển kiểu. |
-| Chuyển đổi | Ngày không tồn tại như `2026-02-30` | Không gọi command; hiển thị định dạng ngày không hợp lệ. |
-| Chuyển đổi | Enum không có giá trị tương ứng | Báo giá trị không được hỗ trợ. |
-| Validation | `--limit=0` với `@Min(1)` | Chuyển đổi thành công nhưng validation từ chối. |
-| Validation | `--limit=1001` với `@Max(1000)` | Validation từ chối giá trị ngoài giới hạn. |
-| Nghiệp vụ | Mã sản phẩm đúng định dạng nhưng không tồn tại | Converter thành công; service trả lỗi không tìm thấy sản phẩm. |
+| Syntax | Mistyped command name | Business method not invoked; lookup/help error shown. |
+| Syntax | Omitted required option or missing value | Prompts for the missing option. |
+| Conversion | `--limit=abc` for an `int` parameter | Command not invoked; type conversion error shown. |
+| Conversion | Non-existent date like `2026-02-30` | Command not invoked; invalid date format shown. |
+| Conversion | Enum with no matching value | Reports unsupported value. |
+| Validation | `--limit=0` with `@Min(1)` | Conversion succeeds, yet validation rejects. |
+| Validation | `--limit=1001` with `@Max(1000)` | Validation rejects out-of-range value. |
+| Business | Well-formed product code that does not exist | Converter succeeds; service returns product-not-found error. |
 
-Với custom converter, cần kiểm thử riêng:
+For custom converters, test specifically:
 
-- Chuỗi hợp lệ được chuyển thành đúng value object.
-- Chuỗi có khoảng trắng hoặc chữ thường được chuẩn hóa theo quy ước.
-- Chuỗi sai định dạng ném exception phù hợp.
-- Converter bean thực sự được sử dụng bởi command annotation trong phiên bản Spring Shell đang chạy.
-- Lỗi không tìm thấy tài nguyên được phát hiện ở service, không bị nhầm thành lỗi chuyển đổi.
+- Valid strings convert into the expected value object.
+- Strings with whitespace or lowercase letters normalize per convention.
+- Malformed strings throw the expected exception.
+- The converter bean is actually used by annotation commands in the running Spring Shell version.
+- Missing-resource errors are caught in the service, not mistaken for conversion errors.
 
-## 10. Quy trình chẩn đoán khi command báo lỗi
+## 10. Diagnostic Workflow When a Command Fails
 
-Khi một command không chạy như mong đợi, hãy kiểm tra theo thứ tự:
+When a command does not behave as expected, check in this order:
 
-1. **Xác nhận cú pháp:** tên command, option, argument, dấu nháy và giá trị bắt buộc có đúng không?
-2. **Kiểm tra kiểu tham số:** kiểu Java có khớp định dạng dữ liệu người dùng nhập không?
-3. **Kiểm tra converter:** với kiểu riêng, converter có được đăng ký trong shell `ConversionService` và có xử lý đúng định dạng không?
-4. **Kiểm tra validation:** giá trị đã chuyển đổi có thỏa `@Min`, `@Max`, `@NotBlank`, `@Pattern` hoặc constraint khác không?
-5. **Kiểm tra nghiệp vụ:** dữ liệu có tồn tại, có trạng thái phù hợp và người gọi có quyền thực hiện không?
-6. **Kiểm tra trạng thái lỗi:** exception phát sinh ở giai đoạn nào và đã được ánh xạ thành thông báo/mã thoát phù hợp chưa?
+1. **Verify syntax:** are command name, options, arguments, quotes, and required values correct?
+2. **Check parameter types:** do the Java types match the input format users provide?
+3. **Check converters:** for custom types, is the converter registered in the shell `ConversionService` and handling the format properly?
+4. **Check validation:** does the converted value satisfy `@Min`, `@Max`, `@NotBlank`, `@Pattern`, or other constraints?
+5. **Check business logic:** does the entity exist, is its state valid, and is the caller authorized?
+6. **Check error status:** at which stage did the exception occur, and was it mapped to an appropriate message and exit code?
 
-Trình tự này giúp khoanh vùng lỗi nhanh hơn. Ví dụ, nếu command method chưa được gọi, hãy kiểm tra parser, conversion và validation trước khi xem logic trong service.
+This sequence narrows down failures faster. For example, if the command method was never called, inspect parsing, conversion, and validation before debugging service logic.
 
-## Kết luận
+## Conclusion
 
-Lỗi cú pháp, lỗi chuyển đổi kiểu và lỗi miền giá trị xuất hiện ở các giai đoạn khác nhau của quá trình thực thi command. Parser xử lý cấu trúc câu lệnh; `ConversionService` chuyển token thành kiểu Java; Bean Validation và service kiểm tra các quy tắc giá trị. Với kiểu miền riêng, custom `Converter<String, T>` giúp chuẩn hóa và tạo đối tượng có kiểu. Hãy đặt mỗi quy tắc ở đúng tầng, đưa ra thông báo gắn với tham số gây lỗi và kiểm thử riêng từng loại lỗi để command Spring Shell dễ chẩn đoán và đáng tin cậy.
+Syntax errors, type conversion errors, and domain validation errors happen at different stages of command execution. The parser handles command structure; `ConversionService` converts tokens into Java types; Bean Validation and services enforce value rules. For custom domain types, a custom `Converter<String, T>` normalizes input and builds typed objects. Keep each rule in its proper layer, tie error messages to the offending parameter, and test each error class separately so Spring Shell commands remain easy to diagnose and reliable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html)
 - [Spring Shell 4.0.4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

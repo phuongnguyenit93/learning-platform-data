@@ -1,17 +1,17 @@
-# Acknowledgement của AMQP
+# AMQP Acknowledgements
 
-Acknowledgement (ack) là cơ chế xác nhận trạng thái xử lý message giữa consumer và RabbitMQ. Với AMQP 0-9-1, broker giữ message trong trạng thái chưa xác nhận sau khi giao cho consumer. Consumer gửi ack khi đã xử lý thành công; nếu xử lý thất bại, consumer có thể reject hoặc nack để yêu cầu broker xử lý message theo chính sách requeue hoặc dead-letter.
+Acknowledgement (ack) is the mechanism for confirming message processing status between a consumer and RabbitMQ. Under AMQP 0-9-1, the broker keeps a message in an unacknowledged state after delivering it to a consumer. The consumer sends an ack when it has processed it successfully; if processing fails, the consumer can reject or nack to instruct the broker to handle the message according to a requeue or dead-letter policy.
 
-Ack quyết định message có được loại khỏi hàng đợi hay được giao lại. Chọn sai thời điểm xác nhận có thể làm mất message hoặc tạo xử lý trùng. Trong ứng dụng Spring Modulith, cần hiểu riêng publication ở phía producer và acknowledgement ở phía consumer: producer registry theo dõi việc externalize event tới broker; consumer ack xác nhận việc ứng dụng nhận đã xử lý message theo quy tắc của nó.
+Ack determines whether a message is removed from the queue or redelivered. Choosing the wrong timing for acknowledgement can cause message loss or duplicate processing. In a Spring Modulith application, distinguish between producer-side publication and consumer-side acknowledgement: the producer registry tracks event externalization to the broker; consumer ack confirms that the receiving application processed the message according to its rules.
 
-Bài này tập trung vào RabbitMQ sử dụng AMQP 0-9-1 và Spring AMQP. AMQP 1.0 có mô hình settlement và disposition khác, vì vậy không áp dụng nguyên xi các phương thức basic.ack, basic.nack hoặc basic.reject của 0-9-1 cho giao thức đó.
+This lesson focuses on RabbitMQ using AMQP 0-9-1 and Spring AMQP. AMQP 1.0 has a different settlement and disposition model, so 0-9-1 methods like basic.ack, basic.nack, or basic.reject do not apply verbatim to that protocol.
 
-## 1. Hai chiều xác nhận trong luồng message
+## 1. Two confirmation directions in a message flow
 
-Một luồng event qua RabbitMQ có hai ranh giới xác nhận riêng:
+An event flow through RabbitMQ has two separate confirmation boundaries:
 
-1. **Publisher confirm:** broker phản hồi cho producer biết message publish đã được broker xử lý theo mức xác nhận được cấu hình.
-2. **Consumer acknowledgement:** consumer phản hồi broker rằng một delivery đã được xử lý hoặc yêu cầu xử lý theo cách khác.
+1. **Publisher confirm:** the broker responds to the producer indicating that the published message has been handled by the broker according to the configured confirmation level.
+2. **Consumer acknowledgement:** the consumer responds to the broker that a delivery has been processed or requests alternative handling.
 
 ~~~mermaid
 sequenceDiagram
@@ -21,45 +21,45 @@ sequenceDiagram
     P->>B: Publish message
     B-->>P: Publisher confirm
     B->>C: Deliver message
-    C->>C: Xử lý nghiệp vụ
+    C->>C: Process business logic
     C-->>B: basic.ack
-    B->>B: Loại message khỏi queue
+    B->>B: Remove message from queue
 ~~~
 
-Publisher confirm không chứng minh consumer đã xử lý message. Consumer ack cũng không chứng minh producer đã nhận publisher confirm. Mỗi xác nhận thuộc một chặng khác nhau.
+A publisher confirm does not prove a consumer has processed the message. Likewise, a consumer ack does not prove the producer received a publisher confirm. Each confirmation belongs to a different leg.
 
-| Xác nhận | Chiều truyền | Ý nghĩa |
+| Confirmation | Direction | Meaning |
 |---|---|---|
-| Publisher confirm | Broker → Producer | Broker xác nhận việc publish theo cấu hình |
-| Consumer ack | Consumer → Broker | Consumer xác nhận delivery đã được xử lý |
-| Reject/Nack | Consumer → Broker | Consumer từ chối delivery và chọn requeue hoặc dead-letter/discard |
+| Publisher confirm | Broker → Producer | Broker confirms the publish per configuration |
+| Consumer ack | Consumer → Broker | Consumer confirms the delivery has been processed |
+| Reject/Nack | Consumer → Broker | Consumer rejects the delivery and chooses requeue or dead-letter/discard |
 
-Nếu producer mất kết nối sau khi broker đã nhận message nhưng trước khi nhận confirm, producer có thể retry và tạo duplicate. Nếu consumer đã commit nghiệp vụ nhưng ack không đến được broker, broker có thể giao lại message. Cả hai tình huống đều yêu cầu xử lý trùng an toàn.
+If the producer loses connection after the broker receives the message but before receiving the confirm, the producer may retry and create a duplicate. If the consumer commits business changes but the ack never reaches the broker, the broker may redeliver the message. Both scenarios require safe duplicate handling.
 
-## 2. Trạng thái message khi được giao
+## 2. Message states upon delivery
 
-Trong chế độ manual acknowledgement, message được broker giao cho consumer sẽ trở thành một delivery chưa xác nhận (unacknowledged). Message vẫn được broker quản lý và chưa được xóa khỏi queue.
+In manual acknowledgement mode, a message delivered by the broker to a consumer becomes an unacknowledged delivery. The message remains managed by the broker and is not yet deleted from the queue.
 
-Khi consumer gửi ack hợp lệ trên channel đã nhận delivery, broker có thể loại message khỏi queue. Khi consumer gửi reject hoặc nack, broker áp dụng lựa chọn requeue và cấu hình dead-letter tương ứng. Nếu channel hoặc connection đóng trước khi delivery được xác nhận, các message chưa ack thường được requeue để consumer khác hoặc consumer khởi động lại nhận lại.
+When the consumer sends a valid ack on the channel that received the delivery, the broker can remove the message from the queue. When the consumer sends reject or nack, the broker applies the requeue option and corresponding dead-letter configuration. If the channel or connection closes before the delivery is acknowledged, unacked messages are typically requeued for another consumer or a restarted consumer to receive again.
 
-Các trạng thái khái quát:
+General states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Ready | Message đang chờ consumer |
-| Unacknowledged | Broker đã giao message nhưng chưa nhận ack/reject/nack |
-| Acknowledged | Broker nhận ack và có thể loại message khỏi queue |
-| Requeued | Message được đưa trở lại luồng giao nhận |
-| Dead-lettered | Message được chuyển tới dead-letter exchange nếu cấu hình |
-| Discarded | Message bị loại bỏ, ví dụ reject không requeue và không có DLX |
+| Ready | Message waiting for a consumer |
+| Unacknowledged | Broker delivered the message but has not received ack/reject/nack |
+| Acknowledged | Broker received ack and can remove the message from the queue |
+| Requeued | Message is returned to the delivery flow |
+| Dead-lettered | Message is forwarded to the dead-letter exchange if configured |
+| Discarded | Message is dropped, e.g., rejected without requeue and without a DLX |
 
-Trạng thái Ready và Unacknowledged thường được hiển thị trong RabbitMQ Management UI. Theo dõi cả hai giúp phân biệt backlog chưa được giao với message đã giao nhưng consumer xử lý chậm hoặc không xác nhận.
+Ready and Unacknowledged states are typically displayed in the RabbitMQ Management UI. Monitoring both helps distinguish undelivered backlog from messages already delivered where consumers are processing slowly or failing to acknowledge.
 
-## 3. basic.ack: xác nhận xử lý thành công
+## 3. basic.ack: confirming successful processing
 
-Trong AMQP 0-9-1, basic.ack xác nhận một hoặc nhiều delivery đã được xử lý. Mỗi delivery có một delivery tag do broker cấp trong phạm vi channel.
+In AMQP 0-9-1, basic.ack confirms that one or more deliveries have been processed. Each delivery has a broker-assigned delivery tag scoped to the channel.
 
-Ví dụ lệnh giao thức:
+Protocol command example:
 
 ~~~text
 basic.ack(
@@ -68,20 +68,20 @@ basic.ack(
 )
 ~~~
 
-Khi multiple=false, chỉ delivery có tag 42 được xác nhận. Khi multiple=true, broker xác nhận tất cả delivery chưa ack trên cùng channel có tag nhỏ hơn hoặc bằng 42.
+When multiple=false, only the delivery with tag 42 is acknowledged. When multiple=true, the broker acknowledges all unacked deliveries on the same channel with tags less than or equal to 42.
 
-Chỉ dùng multiple=true khi ứng dụng chắc chắn mọi delivery trước tag đó đã xử lý xong. Nếu consumer xử lý song song và message có tag 41 vẫn đang chạy nhưng tag 42 đã hoàn tất, ack tag 42 với multiple=true có thể xác nhận nhầm cả tag 41. Khi xử lý đồng thời, cách an toàn thường là ack từng delivery với multiple=false hoặc duy trì cơ chế hoàn tất theo thứ tự.
+Only use multiple=true when the application is certain every delivery prior to that tag has finished processing. If a consumer processes in parallel and the message with tag 41 is still running while tag 42 finishes, acking tag 42 with multiple=true can erroneously confirm tag 41 as well. Under concurrent processing, the safe approach is typically acking each delivery individually with multiple=false or maintaining ordered completion tracking.
 
-Delivery tag có phạm vi theo channel, không phải định danh message toàn cục. Ack một tag trên channel khác với channel đã nhận delivery là lỗi giao thức và có thể khiến broker đóng channel. Không lưu delivery tag để sử dụng sau khi channel đã được thay thế; khi message được giao lại, broker cấp delivery tag mới.
+A delivery tag is scoped to a channel, not a global message identifier. Acking a tag on a different channel than the one that received the delivery is a protocol error and can cause the broker to close the channel. Never store a delivery tag for use after a channel has been replaced; when a message is redelivered, the broker assigns a new delivery tag.
 
-## 4. basic.reject và basic.nack
+## 4. basic.reject and basic.nack
 
-Khi consumer không thể xử lý message, nó có thể từ chối delivery:
+When a consumer cannot process a message, it can reject the delivery:
 
-- **basic.reject:** từ chối một delivery.
-- **basic.nack:** từ chối một hoặc nhiều delivery, có tùy chọn xác nhận theo lô thông qua cờ multiple.
+- **basic.reject:** rejects a single delivery.
+- **basic.nack:** rejects one or more deliveries, with an optional batch option via the multiple flag.
 
-Cả hai có cờ requeue:
+Both have a requeue flag:
 
 ~~~text
 basic.reject(
@@ -96,68 +96,68 @@ basic.nack(
 )
 ~~~
 
-| Thao tác | Kết quả |
+| Operation | Result |
 |---|---|
-| basic.ack | Xác nhận xử lý và loại message khỏi queue |
-| basic.reject, requeue=true | Từ chối một delivery và yêu cầu giao lại |
-| basic.reject, requeue=false | Từ chối một delivery; chuyển qua DLX nếu có, nếu không thì loại bỏ |
-| basic.nack, requeue=true | Từ chối một hoặc nhiều delivery và yêu cầu giao lại |
-| basic.nack, requeue=false | Từ chối một hoặc nhiều delivery; chuyển qua DLX nếu có, nếu không thì loại bỏ |
+| basic.ack | Confirms processing and removes the message from the queue |
+| basic.reject, requeue=true | Rejects one delivery and requests redelivery |
+| basic.reject, requeue=false | Rejects one delivery; routes to DLX if configured, otherwise discards |
+| basic.nack, requeue=true | Rejects one or more deliveries and requests redelivery |
+| basic.nack, requeue=false | Rejects one or more deliveries; routes to DLX if configured, otherwise discards |
 
-Không dùng requeue=false mà không hiểu chính sách dead-letter. Nếu queue không cấu hình dead-letter exchange, message có thể bị loại bỏ. Nếu cần giữ message lỗi để điều tra, hãy cấu hình DLX và queue đích trước khi áp dụng chính sách này.
+Do not use requeue=false without understanding the dead-letter policy. If the queue has no dead-letter exchange configured, the message may be discarded. If failed messages must be retained for investigation, configure a DLX and target queue before applying this policy.
 
-## 5. Thời điểm gửi acknowledgement
+## 5. When to send acknowledgement
 
-Ack chỉ nên được gửi sau khi consumer đã hoàn tất công việc cần bảo đảm. Với consumer cập nhật database, thứ tự phổ biến là:
+Ack should only be sent after the consumer completes the work that needs to be guaranteed. For a consumer updating a database, the common sequence is:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận delivery"] --> B["Validate payload"]
-    B --> C["Thực hiện nghiệp vụ trong transaction"]
-    C --> D{"Commit thành công?"}
-    D -->|Có| E["Gửi basic.ack"]
-    D -->|Không| F["Reject/Nack theo retry policy"]
-    E --> G["Broker loại message khỏi queue"]
-    F --> H["Requeue hoặc dead-letter"]
+    A["Receive delivery"] --> B["Validate payload"]
+    B --> C["Execute business logic in transaction"]
+    C --> D{"Commit succeeded?"}
+    D -->|Yes| E["Send basic.ack"]
+    D -->|No| F["Reject/Nack per retry policy"]
+    E --> G["Broker removes message from queue"]
+    F --> H["Requeue or dead-letter"]
 ~~~
 
-Nếu ack trước khi commit database, tiến trình có thể dừng sau ack nhưng trước commit. Broker đã loại message, còn thay đổi nghiệp vụ chưa được lưu; message có thể bị mất khỏi luồng xử lý.
+If acking before database commit, the process might crash after acking but before committing. The broker removes the message while business changes were never saved; the message can be lost from the workflow.
 
-Nếu commit database trước rồi tiến trình dừng trước khi broker nhận ack, broker có thể giao lại message. Đây là duplicate, nhưng dữ liệu nghiệp vụ đã commit. Consumer phải dùng idempotency để lần giao lại không tạo hóa đơn, thanh toán hoặc side effect thứ hai.
+If committing the database first and then the process crashes before the broker receives the ack, the broker can redeliver the message. This is a duplicate, though the business data is already committed. Consumers must use idempotency so redelivery does not create a second invoice, payment, or side effect.
 
-Không có thứ tự đơn giản nào biến database transaction và RabbitMQ acknowledgement thành một giao dịch nguyên tử. Nếu cần phối hợp hai hệ thống, hãy thiết kế idempotency, outbox/inbox hoặc quy trình đối soát phù hợp.
+No simple ordering turns a database transaction and a RabbitMQ acknowledgement into a single atomic transaction. When coordinating both systems, design appropriate idempotency, outbox/inbox patterns, or reconciliation workflows.
 
-## 6. Ack mode trong Spring AMQP
+## 6. Ack modes in Spring AMQP
 
-Spring AMQP cung cấp ba chế độ xác nhận chính qua AcknowledgeMode. Cần phân biệt tên chế độ của Spring với cách gọi auto-ack trong giao thức RabbitMQ.
+Spring AMQP provides three primary confirmation modes via AcknowledgeMode. Distinguish Spring's mode names from the term auto-ack in the RabbitMQ protocol.
 
-| Spring AcknowledgeMode | Hành vi |
+| Spring AcknowledgeMode | Behavior |
 |---|---|
-| NONE | Broker dùng auto-ack: message được coi là đã giao thành công khi gửi tới consumer; ứng dụng không gửi consumer ack |
-| AUTO | Listener container gửi ack khi listener hoàn tất bình thường; exception được container xử lý theo chính sách reject/requeue |
-| MANUAL | Listener hoặc code ứng dụng chủ động gửi ack, nack hoặc reject |
+| NONE | Broker uses auto-ack: messages are considered successfully delivered as soon as sent to the consumer; the application sends no consumer ack |
+| AUTO | Listener container sends ack when the listener completes normally; exceptions are handled by the container per reject/requeue policy |
+| MANUAL | Listener or application code explicitly sends ack, nack, or reject |
 
-Trong nhiều ứng dụng Spring AMQP, AUTO là lựa chọn mặc định của listener container. Tuy nhiên, hãy kiểm tra cấu hình thực tế, vì Spring Boot properties, container factory và cấu hình riêng có thể thay đổi hành vi.
+In many Spring AMQP applications, AUTO is the listener container's default choice. However, verify actual configuration, as Spring Boot properties, container factories, and custom settings can alter behavior.
 
 ### NONE: broker auto-ack
 
-NONE tương ứng với việc consumer đăng ký nhận message mà không yêu cầu broker chờ ack. Broker coi message đã được giao thành công khi chuyển nó tới consumer. Nếu tiến trình dừng ngay sau khi nhận message nhưng trước khi xử lý xong, message có thể không được giao lại.
+NONE corresponds to a consumer subscribing to receive messages without requiring the broker to wait for an ack. The broker considers the message successfully delivered as soon as it dispatches it to the consumer. If the process stops right after receiving the message before finishing processing, the message may not be redelivered.
 
-Chế độ này phù hợp với một số luồng dữ liệu có thể chấp nhận mất message hoặc có cơ chế tái tạo dữ liệu khác. Không dùng nó cho công việc nghiệp vụ cần bảo đảm xử lý.
+This mode fits certain data streams where message loss is acceptable or another data regeneration mechanism exists. Do not use it for business work requiring guaranteed processing.
 
-### AUTO: container xác nhận sau listener
+### AUTO: container confirms after listener
 
-Với AUTO, listener method chỉ cần hoàn tất bình thường; container quản lý việc gửi ack. Nếu listener ném exception, container xử lý message theo cấu hình requeue/reject và loại exception.
+With AUTO, the listener method simply needs to complete normally; the container manages sending the ack. If the listener throws an exception, the container handles the message per requeue/reject configuration and exception type.
 
-Đây thường là lựa chọn thuận tiện vì code nghiệp vụ không phải thao tác delivery tag. Nhưng listener phải để exception truyền tới container khi xử lý thất bại. Nếu bắt exception rồi nuốt lỗi, container có thể coi listener hoàn tất thành công và ack message dù nghiệp vụ chưa hoàn tất.
+This is often a convenient choice because business code does not need to manipulate delivery tags. However, the listener must allow exceptions to propagate to the container when processing fails. If an exception is caught and swallowed, the container may treat the listener as having succeeded and ack the message even though business logic did not complete.
 
-Các cấu hình như defaultRequeueRejected và các exception điều khiển requeue cần được thiết lập theo chính sách retry của ứng dụng. Không nên dựa vào giá trị mặc định mà không kiểm tra cấu hình đang chạy.
+Settings such as defaultRequeueRejected and exceptions controlling requeue must be configured according to the application's retry policy. Do not rely on defaults without checking the running configuration.
 
-### MANUAL: ứng dụng tự xác nhận
+### MANUAL: application confirms explicitly
 
-Với MANUAL, listener phải tự gửi ack hoặc reject/nack. Cách này hữu ích khi ứng dụng cần quyết định chính xác thời điểm xác nhận, ví dụ sau khi một giao dịch hoặc bước xử lý bất đồng bộ hoàn tất.
+With MANUAL, the listener must explicitly send ack or reject/nack. This is useful when the application needs to decide the exact confirmation moment, such as after a transaction or asynchronous processing step completes.
 
-Ví dụ Spring AMQP:
+Spring AMQP example:
 
 ~~~java
 @RabbitListener(queues = "orders.order-paid")
@@ -181,180 +181,179 @@ public void handle(
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, không nên requeue ngay mọi TemporaryProcessingException nếu điều đó có thể tạo vòng lặp nhanh. Hãy chuyển lỗi tạm thời qua retry queue có backoff hoặc chính sách retry có giới hạn. Khi dùng MANUAL, mỗi nhánh xử lý cần xác định rõ message được ack, nack hay reject; không để delivery bị treo vô hạn.
+This is an illustrative example. In production systems, avoid immediately requeuing every TemporaryProcessingException if doing so can cause a fast loop. Route transient errors through a retry queue with backoff or a bounded retry policy. When using MANUAL, every execution branch must clearly determine whether the message is acked, nacked, or rejected; never leave a delivery hanging indefinitely.
 
-## 7. Requeue, retry queue và dead-letter exchange
+## 7. Requeue, retry queues, and dead-letter exchanges
 
-Requeue=true yêu cầu broker đưa message trở lại hàng đợi để giao lại. Điều này hữu ích khi consumer gặp sự cố ngắn hạn, nhưng có thể tạo vòng lặp nóng nếu lỗi luôn tái diễn.
+Requeue=true asks the broker to place the message back into the queue for redelivery. This is useful when a consumer hits a brief outage, but can create a hot loop if the error keeps recurring.
 
-Ví dụ: consumer nhận message, gọi dịch vụ thanh toán đang ngừng, nack với requeue=true; broker lập tức giao lại message cho consumer; consumer tiếp tục thất bại và lặp lại. Vòng lặp này tiêu tốn CPU, network và log, đồng thời làm các message khác khó được xử lý.
+For example: a consumer receives a message, calls a payment service that is down, nacks with requeue=true; the broker immediately redelivers the message to the consumer; the consumer fails again and repeats. This loop consumes CPU, network, and logs while starving other messages.
 
-Một thiết kế retry có kiểm soát thường dùng:
+A commonly used controlled retry design:
 
-1. Queue xử lý chính nhận message.
-2. Consumer thất bại và reject/nack không requeue.
-3. Dead-letter exchange định tuyến message sang retry queue.
-4. Retry queue giữ message trong khoảng TTL đã cấu hình.
-5. Hết TTL, retry queue dead-letter message trở lại queue chính.
-6. Sau số lần thử tối đa, message được chuyển sang parking/dead-letter queue để điều tra.
+1. The primary processing queue receives the message.
+2. The consumer fails and rejects/nacks without requeue.
+3. The dead-letter exchange routes the message to a retry queue.
+4. The retry queue holds the message for a configured TTL.
+5. Upon TTL expiration, the retry queue dead-letters the message back to the primary queue.
+6. After a maximum attempt limit, the message is moved to a parking/dead-letter queue for investigation.
 
 ~~~mermaid
 flowchart TD
-    A["orders.order-paid"] --> B["Consumer xử lý"]
-    B -->|Thành công| C["ACK"]
-    B -->|Lỗi tạm thời| D["NACK không requeue"]
+    A["orders.order-paid"] --> B["Consumer processes"]
+    B -->|Success| C["ACK"]
+    B -->|Transient error| D["NACK without requeue"]
     D --> E["Retry DLX"]
-    E --> F["Retry queue có TTL"]
-    F -->|Hết TTL| A
-    B -->|Hết lượt thử / lỗi không thể phục hồi| G["Parking queue"]
+    E --> F["Retry queue with TTL"]
+    F -->|TTL expires| A
+    B -->|Attempts exhausted / unrecoverable error| G["Parking queue"]
 ~~~
 
-RabbitMQ có thể cấu hình dead-letter exchange bằng queue arguments hoặc policy. Với môi trường vận hành, policy thường dễ thay đổi hơn khi cần điều chỉnh cấu hình queue. Hãy kiểm tra dead-letter routing key, exchange, queue đích, TTL và giới hạn số lần thử.
+RabbitMQ can configure dead-letter exchanges using queue arguments or policies. For operational environments, policies are often easier to change when adjusting queue settings. Verify dead-letter routing keys, exchanges, target queues, TTLs, and max attempt limits.
 
-Dead-letter không tự động đồng nghĩa với retry. DLX chỉ định tuyến message bị dead-letter theo điều kiện cấu hình. Ứng dụng cần thiết kế topology và metadata retry nếu muốn thực hiện retry có giới hạn. Nếu message bị dead-letter nhiều lần, cần tránh vòng định tuyến vô hạn giữa các queue.
+Dead-lettering does not automatically mean retrying. A DLX merely routes dead-lettered messages per configured rules. Applications must design the topology and retry metadata if bounded retries are desired. If a message is dead-lettered multiple times, avoid infinite routing loops between queues.
 
-## 8. Prefetch và số message chưa xác nhận
+## 8. Prefetch and unacknowledged message counts
 
-Prefetch giới hạn số message broker có thể giao nhưng chưa được consumer xác nhận trong phạm vi cấu hình QoS. Nó là cơ chế backpressure, giúp consumer không bị ngập bởi quá nhiều delivery đang chờ xử lý.
+Prefetch limits the number of messages the broker can deliver that remain unacknowledged by the consumer within a QoS configuration scope. It serves as a backpressure mechanism, keeping consumers from being overwhelmed by too many pending deliveries.
 
-Ví dụ, prefetch 10 có nghĩa broker chỉ giao tối đa số message chưa ack theo giới hạn QoS đã cấu hình; khi consumer ack một message, broker có thể giao thêm message khác.
+For example, prefetch 10 means the broker delivers at most the configured QoS limit of unacked messages; once the consumer acks a message, the broker can deliver another.
 
-| Prefetch | Tác động thường thấy |
+| Prefetch | Typical impact |
 |---|---|
-| Quá thấp | Consumer có thể chờ network round-trip và không tận dụng hết năng lực |
-| Vừa phải | Giữ số message đang xử lý ở mức phù hợp với concurrency và tài nguyên |
-| Quá cao | Tăng số message unacknowledged, bộ nhớ và thời gian chờ; có thể làm một consumer giữ quá nhiều việc |
+| Too low | Consumers may stall waiting on network round-trips and underutilize capacity |
+| Moderate | Keeps in-flight messages aligned with concurrency and resources |
+| Too high | Increases unacknowledged counts, memory usage, and wait times; can let one consumer hoard too much work |
 
-Trong Spring AMQP, prefetch được cấu hình trên listener container hoặc container factory. Giá trị phù hợp phụ thuộc thời gian xử lý, kích thước message, concurrency, số consumer và khả năng của broker.
+In Spring AMQP, prefetch is configured on the listener container or container factory. An appropriate value depends on processing duration, message size, concurrency, consumer count, and broker capacity.
 
-Prefetch không thay thế ack. Message vẫn phải được xác nhận theo ack mode đã chọn. Prefetch lớn không làm xử lý nhanh hơn nếu database hoặc dịch vụ downstream đã là nút thắt. Cũng cần xem xét giới hạn số message đang được giữ trong bộ nhớ và thời gian tối đa một delivery có thể ở trạng thái unacknowledged.
+Prefetch does not replace acks. Messages must still be confirmed per the chosen ack mode. A high prefetch will not speed up processing if the database or downstream service is already the bottleneck. Also consider limits on messages held in memory and the maximum time a delivery can remain unacknowledged.
 
-## 9. Redelivery, duplicate và idempotency
+## 9. Redelivery, duplicates, and idempotency
 
-Khi message được giao lại, RabbitMQ có thể đánh dấu cờ redelivered trong metadata. Cờ này cho biết message có thể đã được giao trước đó; nó không phải khóa chống trùng và cũng không chứng minh consumer trước đã chạy tới bước nghiệp vụ nào.
+When a message is redelivered, RabbitMQ may set the redelivered flag in metadata. This flag indicates the message may have been delivered previously; it is neither a deduplication key nor proof of how far a prior consumer progressed in business logic.
 
-Consumer cần dùng event ID hoặc message ID ổn định để chống xử lý trùng. Ví dụ, lưu event ID đã xử lý trong cùng transaction với thay đổi nghiệp vụ:
+Consumers must use a stable event ID or message ID to prevent duplicate processing. For example, record the processed event ID in the same transaction as business changes:
 
 ~~~text
 BEGIN TRANSACTION
 
-Nếu eventId đã có trong inbox:
-    không thực hiện side effect lần nữa
-Ngược lại:
-    áp dụng thay đổi nghiệp vụ
-    lưu eventId vào inbox
+If eventId is already in inbox:
+    do not perform side effects again
+Else:
+    apply business changes
+    insert eventId into inbox
 
 COMMIT
-Gửi ACK
+Send ACK
 ~~~
 
-Inbox cần unique constraint trên event ID hoặc khóa chống trùng được chọn. Nếu xử lý thất bại và transaction rollback, dấu mốc inbox cũng phải rollback để lần giao lại có thể thử lại.
+The inbox needs a unique constraint on the event ID or chosen deduplication key. If processing fails and the transaction rolls back, the inbox marker must also roll back so a redelivery can retry.
 
-Nếu consumer gọi dịch vụ bên ngoài, database transaction không thể rollback side effect từ xa. Hãy truyền event ID làm idempotency key cho dịch vụ đích nếu hỗ trợ hoặc dùng quy trình đối soát. Không chỉ dựa vào cờ redelivered để quyết định bỏ qua message.
+If the consumer calls external services, a database transaction cannot roll back remote side effects. Pass the event ID as an idempotency key to the target service if supported, or use a reconciliation process. Never rely solely on the redelivered flag to decide whether to skip a message.
 
-## 10. Ack theo lô và xử lý song song
+## 10. Batch acks and parallel processing
 
-Ack theo lô có thể giảm số frame giao thức khi consumer xử lý tuần tự. Với basic.ack multiple=true, broker xác nhận tất cả delivery chưa ack đến delivery tag được chỉ định trên channel.
+Batch acks can reduce protocol frames when a consumer processes sequentially. With basic.ack multiple=true, the broker confirms all unacked deliveries up to the specified delivery tag on the channel.
 
-Cần thận trọng khi xử lý song song. Giả sử consumer nhận delivery tag 10, 11 và 12. Nếu tác vụ 12 hoàn thành trước nhưng 10 và 11 chưa xong, ack tag 12 với multiple=true có thể xác nhận cả 10 và 11. Khi đó, nếu tiến trình dừng, hai công việc chưa hoàn tất có thể bị mất khỏi queue.
+Be cautious when processing in parallel. Suppose a consumer receives delivery tags 10, 11, and 12. If task 12 finishes first while 10 and 11 are still in progress, acking tag 12 with multiple=true can confirm 10 and 11 as well. If the process then stops, those two unfinished tasks can be lost from the queue.
 
-Các lựa chọn:
+Options:
 
-- Dùng multiple=false để ack từng delivery độc lập.
-- Chỉ ack theo lô khi biết tất cả delivery trước đó trên channel đã hoàn tất.
-- Dùng consumer concurrency và channel riêng theo cách container quản lý.
-- Giới hạn prefetch để tránh quá nhiều delivery cùng tồn tại.
-- Kiểm thử tình huống hoàn tất không theo thứ tự và channel đóng giữa chừng.
+- Use multiple=false to ack each delivery independently.
+- Only batch ack when certain all preceding deliveries on the channel have completed.
+- Use consumer concurrency and separate channels as managed by the container.
+- Limit prefetch to avoid holding too many concurrent deliveries.
+- Test out-of-order completion and mid-flight channel closures.
 
-Không chia sẻ một Channel tùy ý giữa các thread. Channel là đối tượng giao thức có phạm vi và vòng đời riêng; hãy tuân theo cách Spring AMQP container quản lý channel và listener.
+Do not share a Channel arbitrarily across threads. A Channel is a protocol object with its own scope and lifecycle; follow how the Spring AMQP container manages channels and listeners.
 
-## 11. Publisher confirms và Spring Modulith publication registry
+## 11. Publisher confirms and the Spring Modulith publication registry
 
-Trong ứng dụng Spring Modulith, Event Publication Registry theo dõi publication của application event và hỗ trợ phục hồi publication chưa hoàn tất. Khi event được externalize qua RabbitMQ adapter, producer-side publication chỉ nên được đánh dấu hoàn tất sau khi adapter đạt mức gửi thành công đã quy định.
+In a Spring Modulith application, the Event Publication Registry tracks application event publications and supports recovering incomplete publications. When an event is externalized via a RabbitMQ adapter, the producer-side publication should only be marked complete after the adapter reaches the defined send-success threshold.
 
-Publisher confirms là phản hồi từ RabbitMQ tới producer. Consumer acknowledgements là phản hồi từ consumer tới broker. Hai cơ chế không thay thế nhau.
+Publisher confirms are feedback from RabbitMQ to the producer. Consumer acknowledgements are feedback from the consumer to the broker. The two mechanisms do not replace one another.
 
-Một luồng hoàn chỉnh có thể được hiểu như sau:
+A complete flow can be understood as:
 
-- Module nghiệp vụ commit và application event được ghi nhận.
-- Externalization adapter publish message.
-- Producer nhận publisher confirm theo cấu hình.
-- Adapter hoàn tất publication mà registry theo dõi.
-- RabbitMQ giao message cho consumer.
-- Consumer xử lý nghiệp vụ và gửi consumer ack.
-- Broker loại message khỏi queue.
+- The business module commits and the application event is recorded.
+- The externalization adapter publishes the message.
+- The producer receives the publisher confirm per configuration.
+- The adapter completes the publication tracked by the registry.
+- RabbitMQ delivers the message to the consumer.
+- The consumer executes business logic and sends consumer ack.
+- The broker removes the message from the queue.
 
-Publication registry của producer không theo dõi việc consumer đã commit nghiệp vụ hay chưa. Nếu cần biết trạng thái xử lý cuối cùng, consumer cần phát event phản hồi, cập nhật trạng thái xử lý hoặc cung cấp metric/audit riêng.
+The producer's publication registry does not track whether the consumer committed business changes. If you need to know the final processing status, the consumer must emit a response event, update processing state, or provide dedicated metrics/audits.
 
-Publisher confirm cũng cần được cấu hình rõ trong RabbitMQ client. Nếu adapter chỉ nhận được kết quả gửi vào buffer nội bộ mà không chờ confirm, registry có thể đánh dấu publication hoàn tất quá sớm. Hãy xác minh behavior của adapter cụ thể thay vì suy ra từ việc gọi RabbitTemplate.convertAndSend.
+Publisher confirms must also be configured explicitly in the RabbitMQ client. If the adapter only receives confirmation that data was placed in an internal buffer without waiting for the confirm, the registry may mark the publication complete too early. Verify the behavior of the specific adapter rather than assuming it from calling RabbitTemplate.convertAndSend.
 
-## 12. Transaction và giới hạn bảo đảm
+## 12. Transactions and guarantee boundaries
 
-Consumer ack và transaction database thường không nằm trong cùng một giao dịch nguyên tử. Một số cấu hình Spring AMQP có thể phối hợp transaction channel và transaction manager, nhưng không nên giả định chúng tạo exactly-once end-to-end giữa RabbitMQ, database và dịch vụ ngoài.
+Consumer acks and database transactions typically do not belong to the same atomic transaction. Some Spring AMQP configurations can coordinate channel transactions and transaction managers, but you should not assume they create end-to-end exactly-once semantics across RabbitMQ, databases, and external services.
 
-Với xử lý nghiệp vụ dựa trên database, thứ tự phổ biến là commit dữ liệu rồi ack. Nếu ack thất bại sau commit, message được giao lại và idempotency ngăn side effect trùng. Nếu ack trước commit, có nguy cơ mất message khi transaction rollback hoặc tiến trình dừng.
+For database-backed business processing, the common order is commit data then ack. If ack fails after commit, the message is redelivered and idempotency prevents duplicate side effects. If acking before commit, there is a risk of message loss if the transaction rolls back or the process stops.
 
-Với thao tác không thể lặp như gửi tiền, gửi email hoặc tạo vận đơn ở hệ thống ngoài, hãy dùng idempotency key, inbox/outbox hoặc trạng thái workflow có thể đối soát. Ack chỉ phản ánh consumer đã chấp nhận hoàn tất delivery theo logic của nó; nó không tự đảm bảo mọi side effect phân tán đã hoàn tất đúng một lần.
+For non-repeatable actions like transferring funds, sending emails, or creating shipments in external systems, use idempotency keys, inbox/outbox patterns, or reconcilable workflow state. An ack only reflects that the consumer accepted completion of the delivery according to its logic; it does not automatically guarantee all distributed side effects occurred exactly once.
 
-## 13. Quan sát acknowledgement
+## 13. Observing acknowledgements
 
-Theo dõi acknowledgement giúp phát hiện consumer chậm, lỗi lặp và message bị giữ quá lâu.
+Monitoring acknowledgements helps detect slow consumers, recurring failures, and messages held too long.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số message Ready và Unacknowledged trên từng queue.
-- Consumer count và prefetch hiện tại.
-- Tốc độ delivery, ack, nack và reject.
-- Số redelivery và số message dead-letter.
-- Thời gian từ delivery đến ack.
-- Số channel đóng do protocol error hoặc ack sai delivery tag.
-- Tuổi message lâu nhất và tỷ lệ retry thành công.
+- Ready and Unacknowledged message counts per queue.
+- Consumer count and current prefetch.
+- Delivery, ack, nack, and reject rates.
+- Redelivery counts and dead-lettered message counts.
+- Time from delivery to ack.
+- Channel closures caused by protocol errors or acking invalid delivery tags.
+- Oldest message age and retry success rate.
 
-Log nên chứa event ID, message ID, queue, delivery tag trong phạm vi xử lý, redelivered flag, thời gian bắt đầu/kết thúc, kết quả nghiệp vụ và nguyên nhân reject/nack. Không dùng delivery tag làm định danh lâu dài vì nó chỉ có ý nghĩa trong channel.
+Logs should include event ID, message ID, queue, delivery tag within processing scope, redelivered flag, start/end timestamps, business outcome, and reject/nack reason. Do not use delivery tags as long-term identifiers since they are only meaningful within a channel.
 
-Cảnh báo khi số Unacknowledged tăng liên tục, consumer không ack trong thời gian dự kiến, queue backlog vượt ngưỡng hoặc dead-letter tăng đột biến. Khi điều tra, cần phân biệt consumer xử lý chậm với message bị giao lại do connection/channel mất.
+Alert when Unacknowledged counts grow continuously, consumers fail to ack within expected windows, queue backlog exceeds thresholds, or dead-lettering spikes. When investigating, distinguish slow consumer processing from messages redelivered due to lost connections/channels.
 
-## 14. Kiểm thử acknowledgement
+## 14. Testing acknowledgements
 
-Kiểm thử cần xác nhận cả hành vi broker và kết quả nghiệp vụ. Unit test của listener có thể kiểm tra nhánh xử lý, nhưng integration test với RabbitMQ hoặc môi trường tương thích mới xác minh được ack mode, requeue, DLX và redelivery.
+Tests must verify both broker behavior and business outcomes. Listener unit tests can verify handling branches, but integration tests with RabbitMQ or a compatible environment are required to verify ack modes, requeue, DLX, and redelivery.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-- Listener thành công thì message được ack và biến mất khỏi queue.
-- Listener thất bại trong AUTO mode thì container áp dụng đúng reject/requeue policy.
-- MANUAL mode gửi ack đúng delivery tag và channel.
-- Reject/nack với requeue=false chuyển message tới DLQ khi topology được cấu hình.
-- Requeue=true tạo redelivery và không gây vòng lặp retry vô hạn.
-- Consumer dừng trước ack khiến message chưa xác nhận được giao lại.
-- Consumer commit database rồi mất ack không tạo side effect trùng khi redelivery.
-- Prefetch giới hạn số delivery unacknowledged theo cấu hình.
-- Ack multiple không xác nhận nhầm delivery chưa hoàn tất.
-- Publisher confirm và consumer ack được kiểm tra như hai ranh giới riêng.
-- Channel đóng hoặc delivery tag không hợp lệ được phát hiện và quan sát.
+- Successful listener causes message to be acked and removed from the queue.
+- Failing listener in AUTO mode causes the container to apply the proper reject/requeue policy.
+- MANUAL mode sends ack with the right delivery tag and channel.
+- Reject/nack with requeue=false routes messages to the DLQ when topology is configured.
+- Requeue=true triggers redelivery without causing an infinite retry loop.
+- Consumer stopping before ack causes unconfirmed messages to be redelivered.
+- Consumer committing to database then losing ack produces no duplicate side effects upon redelivery.
+- Prefetch limits unacknowledged deliveries per configuration.
+- Multiple ack does not mistakenly confirm incomplete deliveries.
+- Publisher confirms and consumer acks are tested as two separate boundaries.
+- Closed channels or invalid delivery tags are detected and observed.
 
-Hãy dùng message ID/event ID cố định trong test để kiểm tra idempotency. Với retry queue dùng TTL, kiểm tra cả thời gian chờ, số lần thử và tuyến chuyển cuối cùng sang parking queue.
+Use fixed message IDs/event IDs in tests to verify idempotency. For retry queues using TTL, verify wait duration, attempt count, and final routing to the parking queue.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-**Dùng NONE cho công việc nghiệp vụ cần bảo đảm.** Broker auto-ack khi giao message nên tiến trình dừng giữa lúc xử lý có thể làm mất message. Hãy chọn AUTO hoặc MANUAL theo nhu cầu.
+**Using NONE for business work requiring guarantees.** The broker auto-acks on dispatch so crashing mid-processing can lose messages. Choose AUTO or MANUAL as needed.
 
-**Ack trước khi commit nghiệp vụ.** Message có thể bị loại khỏi queue dù thay đổi database chưa được lưu. Hãy xác nhận sau khi xử lý thành công.
+**Acking before committing business logic.** The message may be removed from the queue even though database changes were not saved. Confirm after successful processing.
 
-**Bắt exception rồi trả về bình thường trong AUTO mode.** Container có thể coi listener thành công và ack message. Hãy để exception truyền tới container hoặc áp dụng chính sách xử lý thay thế có kết quả rõ ràng.
+**Catching exceptions and returning normally in AUTO mode.** The container may treat the listener as successful and ack the message. Let exceptions propagate to the container or apply an alternative handling policy with explicit outcomes.
 
-**Requeue ngay mọi lỗi.** Lỗi kéo dài tạo vòng lặp nóng. Hãy dùng retry queue có backoff, giới hạn lượt thử và dead-letter.
+**Immediately requeuing all errors.** Persistent errors cause a hot loop. Use retry queues with backoff, attempt limits, and dead-lettering.
 
-**Reject không requeue mà không có DLX.** Message có thể bị loại bỏ. Hãy cấu hình và kiểm tra dead-letter routing trước khi triển khai.
+**Rejecting without requeue and without a DLX.** Messages may be dropped. Configure and verify dead-letter routing before deploying.
 
-**Ack delivery tag trên channel khác.** Delivery tag thuộc channel nhận message. Hãy xác nhận trên đúng channel và không lưu tag qua vòng đời channel.
+**Acking a delivery tag on a different channel.** Delivery tags belong to the channel that received the message. Confirm on the right channel and do not persist tags across channel lifecycles.
 
-**Dùng multiple=true khi xử lý song song.** Có thể ack nhầm các delivery chưa hoàn tất. Hãy ack riêng hoặc quản lý thứ tự hoàn tất.
+**Using multiple=true during parallel processing.** Unfinished deliveries may be acked by mistake. Ack individually or manage completion order.
 
-**Coi publisher confirm là consumer ack.** Producer confirm chỉ xác nhận chặng publish; consumer ack xác nhận chặng xử lý. Hãy theo dõi cả hai nếu cần quan sát end-to-end.
+**Treating publisher confirms as consumer acks.** Producer confirms only verify the publish leg; consumer acks verify the processing leg. Monitor both if end-to-end observability is required.
 
-## Kết luận
+## Conclusion
 
-Acknowledgement của AMQP 0-9-1 quyết định broker làm gì với message sau khi giao cho consumer. basic.ack xác nhận xử lý thành công; basic.reject và basic.nack từ chối delivery với lựa chọn requeue hoặc dead-letter. Trong Spring AMQP, NONE, AUTO và MANUAL xác định ai chịu trách nhiệm gửi acknowledgement.
+AMQP 0-9-1 acknowledgements determine what the broker does with a message after delivering it to a consumer. basic.ack confirms successful processing; basic.reject and basic.nack reject deliveries with options to requeue or dead-letter. In Spring AMQP, NONE, AUTO, and MANUAL define who is responsible for sending acknowledgements.
 
-Để tránh mất message và xử lý trùng, hãy ack sau khi nghiệp vụ hoàn tất, dùng idempotency, giới hạn prefetch, thiết kế retry/DLX có kiểm soát và theo dõi delivery chưa xác nhận. Đồng thời, giữ publisher confirms và consumer acknowledgements thành hai ranh giới riêng trong thiết kế Spring Modulith externalization.
-
+To avoid message loss and duplicate processing, ack after business logic completes, enforce idempotency, bound prefetch, design controlled retry/DLX flows, and monitor unacknowledged deliveries. At the same time, keep publisher confirms and consumer acknowledgements as two distinct boundaries in your Spring Modulith externalization design.

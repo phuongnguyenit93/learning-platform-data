@@ -1,12 +1,12 @@
-# SASI và phạm vi hỗ trợ theo phiên bản sử dụng
+# SASI and Version-Specific Support Scope
 
-> **Chương:** Chỉ mục và mở rộng  
-> **Công nghệ:** Apache Cassandra, CQL, Spring Data Cassandra, `CassandraRepository`, `CassandraTemplate` và Java driver.  
-> **Trọng tâm:** hiểu **SASI** là gì, những khả năng truy vấn mà nó từng cung cấp, **giới hạn hỗ trợ và cờ cấu hình theo phiên bản Cassandra**, cách phân biệt SASI với 2i/SAI và cách chọn phương án thay thế an toàn cho hệ thống thực tế.
+> **Chapter:** Indexes and Extensions  
+> **Technologies:** Apache Cassandra, CQL, Spring Data Cassandra, `CassandraRepository`, `CassandraTemplate`, and the Java driver.  
+> **Focus:** understanding what **SASI** is, the query capabilities it used to provide, **support limits and configuration flags across Cassandra versions**, how to distinguish SASI from 2i/SAI, and how to choose safe alternatives for real systems.
 
-## 1. Vấn đề thực tế: cần tìm cảnh báo theo nội dung
+## 1. Real-World Problem: Searching Alerts by Content
 
-Một hệ thống IoT có bảng sự kiện được phân vùng theo tenant, thiết bị và bucket ngày UTC. API timeline hiện tại hoạt động tốt vì người dùng biết đầy đủ partition key:
+An IoT system has an events table partitioned by tenant, device, and UTC day bucket. The existing timeline API works well because callers know the full partition key:
 
 ~~~sql
 SELECT event_time, event_id, event_type, message
@@ -17,185 +17,185 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Product muốn có thêm ô tìm kiếm:
+Product wants to add a search bar:
 
-- Tìm những event có `message` bắt đầu bằng `"Battery"`.
-- Tìm những event có `message` chứa chuỗi `"voltage"`.
-- Lọc event của mọi thiết bị có `event_type = 'BATTERY_LOW'`.
-- Xem 50 kết quả mới nhất trong một site, có phân trang.
+- Find events whose `message` starts with `"Battery"`.
+- Find events whose `message` contains the substring `"voltage"`.
+- Filter events across all devices with `event_type = 'BATTERY_LOW'`.
+- View the 50 newest results within a site, with pagination.
 
-Khi đọc tài liệu Cassandra cũ, developer có thể gặp **SASI** với khả năng tìm tiền tố/chuỗi con bằng `LIKE` và cho rằng chỉ cần `CREATE INDEX` là giải quyết tất cả.
+When reading older Cassandra documentation, developers may encounter **SASI** with its prefix/substring search via `LIKE` and think a single `CREATE INDEX` solves everything.
 
-Đây là điểm phải kiểm tra cẩn thận: **SASI là một triển khai chỉ mục cũ, experimental, không được khuyến nghị cho production và có trạng thái khác nhau giữa các bản Cassandra**. Các hệ thống Cassandra mới hơn có thể hỗ trợ **SAI**, nhưng SAI không được phép coi là bản thay thế từng tính năng, nhất là truy vấn `LIKE '%text%'`.
+Here is what must be checked carefully: **SASI is an older, experimental index implementation, not recommended for production, with differing status across Cassandra versions**. Newer Cassandra systems may support **SAI**, yet SAI must not be treated as a feature-for-feature drop-in replacement, especially for `LIKE '%text%'` queries.
 
-Mục tiêu bài học không phải khuyến khích mở SASI trên cluster thật, mà giúp bạn **đọc hiểu legacy schema, đánh giá sự hỗ trợ và lựa chọn chiến lược truy vấn đúng**.
+The goal of this lesson is not to encourage enabling SASI on real clusters, but to help you **read and understand legacy schemas, evaluate supportability, and choose the right query strategy**.
 
-## 2. Kết quả học tập
+## 2. Learning Outcomes
 
-Sau bài này, bạn cần trả lời được:
+After this lesson, you should be able to answer:
 
-1. SASI viết tắt của gì và nó lưu chỉ mục liên quan đến SSTable ra sao?
-2. SASI khác secondary index cũ (2i) và Storage-Attached Indexing (SAI) ở đâu?
-3. Cassandra 3.11, 4.0, 4.1 và 5.0 khác nhau thế nào về **tên cờ cấu hình và giá trị mặc định**?
-4. Vì sao một tài liệu có ví dụ `CREATE CUSTOM INDEX` vẫn không chứng minh tính năng được bật hoặc được hỗ trợ trên cluster của bạn?
-5. Cú pháp `PREFIX`, `CONTAINS`, `SPARSE` và những truy vấn `LIKE` minh họa cho SASI có ý nghĩa gì?
-6. Khi nào chỉ mục không giải quyết được `ORDER BY` toàn cục, JOIN, phân trang toàn site hay tổng hợp rộng?
-7. Làm sao dùng `@Query`/`CqlTemplate` để kiểm tra CQL trên bản server tương ứng mà không vô tình mở một đường đọc nguy hiểm?
-8. Làm sao kiểm tra index đang tồn tại, xây lại chỉ mục, thử nghiệm đúng/sai và di chuyển sang read model/SAI/search engine trước khi nâng cấp?
+1. What does SASI stand for, and how does it store indexes relative to SSTables?
+2. How does SASI differ from traditional secondary indexes (2i) and Storage-Attached Indexing (SAI)?
+3. How do Cassandra 3.11, 4.0, 4.1, and 5.0 differ in **configuration flag names and default values**?
+4. Why does a doc showing `CREATE CUSTOM INDEX` still not prove the feature is enabled or supported on your cluster?
+5. What do `PREFIX`, `CONTAINS`, `SPARSE`, and illustrative SASI `LIKE` queries mean?
+6. When can an index not solve global `ORDER BY`, JOINs, site-wide pagination, or broad aggregations?
+7. How do you use `@Query`/`CqlTemplate` to test CQL on the corresponding server version without accidentally opening a dangerous read path?
+8. How do you inspect existing indexes, rebuild indexes, test correctness, and migrate to read models/SAI/search engines before upgrading?
 
-**Nguyên tắc:** quyết định index phải dựa trên **phiên bản server, bản phân phối, tính năng bật thật, access pattern, tải và kiểm chứng dữ liệu**, không chỉ dựa trên tên API Java.
+**Principle:** index decisions must rest on **server version, distribution, actually enabled features, access patterns, load, and data verification**, not merely Java API names.
 
-## 3. SASI là gì?
+## 3. What Is SASI?
 
-SASI là **SSTable-Attached Secondary Index** (còn được gọi là SASIIndex), một triển khai của giao diện `Index` trong Cassandra. SASI xây dựng các cấu trúc chỉ mục gắn với SSTable, thay vì dựa hoàn toàn vào bảng ẩn của cơ chế secondary index truyền thống.
+SASI stands for **SSTable-Attached Secondary Index** (also known as `SASIIndex`), an implementation of Cassandra's `Index` interface. SASI builds index structures attached to SSTables rather than relying solely on the hidden table of the traditional secondary index mechanism.
 
-Ý tưởng kiến trúc:
+Architectural concept:
 
 ~~~text
 Cassandra table
   ├── Memtable
-  │    └── chỉ mục in-memory tương ứng
+  │    └── corresponding in-memory index
   ├── SSTable A
-  │    └── SASI index file của cột được index
+  │    └── SASI index file for the indexed column
   ├── SSTable B
-  │    └── SASI index file của cột được index
+  │    └── SASI index file for the indexed column
   └── SSTable C
-       └── SASI index file của cột được index
+       └── SASI index file for the indexed column
 ~~~
 
-Khi flush/compaction tạo SSTable, việc xây hoặc duy trì cấu trúc chỉ mục có thể phát sinh công việc CPU, bộ nhớ và I/O. Khi đọc, server sử dụng các index entries tìm ứng viên rồi truy cập dữ liệu tương ứng theo cơ chế của phiên bản đang chạy.
+When flush/compaction creates SSTables, building or maintaining index structures can incur CPU, memory, and I/O work. On reads, the server uses index entries to locate candidates and then accesses the corresponding data according to the running version's mechanism.
 
-SASI từng được tạo để cải thiện một số trường hợp **lọc dữ liệu và tìm kiếm chuỗi**, đặc biệt các truy vấn `LIKE` theo tiền tố hoặc chuỗi con. Nhưng nó **không phải full-text search engine hoàn chỉnh**, không phải relational query planner và không tạo một bảng được sắp xếp toàn cục theo bất kỳ trường nào.
+SASI was originally created to improve certain **data filtering and string search** cases, particularly prefix or substring `LIKE` queries. However, it is **not a complete full-text search engine**, not a relational query planner, and does not create a globally sorted table on arbitrary fields.
 
-Đừng nhầm tên viết tắt:
+Do not confuse the acronyms:
 
-- **SASI:** *SSTable-Attached Secondary Index* — chỉ mục legacy, experimental.
-- **SAI:** *Storage-Attached Indexing* — cơ chế chỉ mục mới hơn, được tích hợp vào Apache Cassandra 5.0.
-- **2i:** secondary indexing truyền thống của Cassandra, có hành vi/chi phí riêng.
+- **SASI:** *SSTable-Attached Secondary Index* — a legacy, experimental index.
+- **SAI:** *Storage-Attached Indexing* — a newer indexing mechanism integrated into Apache Cassandra 5.0.
+- **2i:** Cassandra's traditional secondary indexing, with its own behavior and costs.
 
-SASI và SAI đều liên quan đến lưu trữ, nhưng **không tương đương về API, operator, độ tin cậy, hỗ trợ hay chiến lược nâng cấp**.
+SASI and SAI both attach structures to storage, yet they are **not equivalent in API, operators, reliability, support, or upgrade strategy**.
 
-## 4. Vì sao không nên xem SASI là tính năng production mặc định?
+## 4. Why Should SASI Not Be Treated as a Default Production Feature?
 
-Tài liệu cấu hình Apache Cassandra xếp SASI vào nhóm **experimental features**, đồng thời nêu rõ không khuyến nghị dùng trong production. Tài liệu hệ sinh thái về Cassandra 5.0 cũng đánh dấu SASI **deprecated**, và nêu những rủi ro chất lượng kết quả của triển khai legacy.
+Apache Cassandra configuration documentation classifies SASI under **experimental features** and explicitly notes it is not recommended for production use. Cassandra 5.0 ecosystem documentation also marks SASI **deprecated** and highlights result-quality risks in the legacy implementation.
 
-Hệ quả kỹ thuật:
+Technical consequences:
 
-- Một câu `CREATE CUSTOM INDEX` từng chạy được ở cluster cũ không chứng minh nó an toàn trên cluster mới.
-- Chỉ mục có thể bị **vô hiệu hóa mặc định** và cần quyền/cấu hình server mới cho phép tạo.
-- Nâng cấp phiên bản có thể làm thay đổi tên cờ cấu hình hoặc chiến lược chỉ mục được khuyến nghị.
-- Chi phí xây index/compaction có thể tăng theo dữ liệu và tần suất write.
-- Một chỉ mục có thể tồn tại trong schema nhưng chưa ở trạng thái sẵn sàng phục vụ truy vấn trên mọi node.
-- Với cơ chế experimental/deprecated, **không nên xây dependency nghiệp vụ mới** nếu có phương án được hỗ trợ tốt hơn.
+- A `CREATE CUSTOM INDEX` statement that once ran on an old cluster does not prove it is safe on a newer cluster.
+- The index may be **disabled by default** and require server privileges/configuration changes to allow creation.
+- Version upgrades can change configuration flag names or recommended indexing strategies.
+- Index build/compaction overhead can grow with data volume and write rates.
+- An index can exist in the schema yet not be ready to serve queries on every node.
+- With an experimental/deprecated mechanism, **avoid building new business dependencies** when better-supported alternatives exist.
 
-Việc SASI xuất hiện trong phần tài liệu CQL của một phiên bản **không đồng nghĩa** đội vận hành nên bật nó lên. Cần phân biệt **có mã nguồn/tài liệu**, **được bật**, **được hỗ trợ vận hành** và **được khuyến nghị**.
+Seeing SASI documented in a version's CQL reference **does not mean** operations teams should enable it. Distinguish **present in source/docs**, **enabled**, **operationally supported**, and **recommended**.
 
-## 5. Ma trận phiên bản: Cassandra 3.11, 4.0, 4.1 và 5.0
+## 5. Version Matrix: Cassandra 3.11, 4.0, 4.1, and 5.0
 
-Đây là bảng đối chiếu từ các trang cấu hình theo phiên bản của Apache Cassandra. Giá trị là **mặc định được tài liệu cấu hình nêu**, không phải trạng thái cluster cụ thể của bạn.
+This comparison table comes from Apache Cassandra version-specific configuration pages. Values are the **defaults stated in configuration documentation**, not the state of your specific cluster.
 
-| Apache Cassandra | Cờ liên quan SASI trong `cassandra.yaml` | Giá trị mặc định theo tài liệu | Đánh giá |
+| Apache Cassandra | SASI-Related Flag in `cassandra.yaml` | Documented Default | Assessment |
 | --- | --- | --- | --- |
-| **3.11** | `enable_sasi_indexes` | `true` | Experimental, không khuyến nghị production |
-| **4.0** | `enable_sasi_indexes` | `false` | Experimental, vô hiệu hóa mặc định |
-| **4.1** | `sasi_indexes_enabled` | `false` | Experimental, vô hiệu hóa mặc định |
-| **5.0** | `sasi_indexes_enabled` | `false` | Experimental/deprecated, không dùng cho phát triển mới |
+| **3.11** | `enable_sasi_indexes` | `true` | Experimental, not recommended for production |
+| **4.0** | `enable_sasi_indexes` | `false` | Experimental, disabled by default |
+| **4.1** | `sasi_indexes_enabled` | `false` | Experimental, disabled by default |
+| **5.0** | `sasi_indexes_enabled` | `false` | Experimental/deprecated, do not use for new development |
 
-**Điểm dễ gây sự cố:** tên `enable_sasi_indexes` ở 3.11/4.0 **khác** `sasi_indexes_enabled` ở 4.1/5.0. Đừng copy một đoạn `cassandra.yaml` từ blog cũ sang version mới mà không đối chiếu schema cấu hình của đúng server.
+**Common pitfall:** the flag name `enable_sasi_indexes` in 3.11/4.0 **differs from** `sasi_indexes_enabled` in 4.1/5.0. Do not copy a `cassandra.yaml` snippet from an old blog post to a new version without checking the exact server's configuration schema.
 
-Tài liệu về hướng phát triển SAI (CEP-7) đề xuất **deprecate SASI ở 5.0 và loại bỏ ở thế hệ sau**. Đây là kế hoạch/định hướng kiến trúc; với phiên bản ngoài bảng trên, phải kiểm tra release notes và tính năng thực tế, **không khẳng định đã bị xóa chỉ dựa trên lộ trình**.
+SAI design documentation (CEP-7) proposed **deprecating SASI in 5.0 and removing it in a later generation**. That is an architectural plan/direction; for versions outside the table above, check release notes and actual runtime capabilities rather than **assuming removal solely from a roadmap**.
 
-Tài liệu Apache Cassandra 5.0 có trang SASI mô tả cú pháp và ví dụ, đồng thời cấu hình 5.0 vẫn xếp SASI là experimental và mặc định tắt. Hai thông tin này **không mâu thuẫn**: tài liệu kỹ thuật legacy có thể còn tồn tại khi tính năng không còn là lựa chọn được khuyến nghị.
+Apache Cassandra 5.0 documentation includes a SASI page describing syntax and examples, while 5.0 configuration docs still classify SASI as experimental and off by default. These two facts **do not contradict each other**: legacy technical documentation can remain published even when a feature is no longer recommended.
 
-### Tham chiếu cấu hình theo phiên bản
+### Version-Specific Configuration References
 
 - Cassandra 3.11: [`enable_sasi_indexes`](https://cassandra.apache.org/doc/3.11/cassandra/configuration/cass_yaml_file.html).
 - Cassandra 4.0: [`enable_sasi_indexes`](https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html).
 - Cassandra 4.1: [`sasi_indexes_enabled`](https://cassandra.apache.org/doc/4.1/cassandra/configuration/cass_yaml_file.html).
 - Cassandra 5.0: [`sasi_indexes_enabled`](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html).
 
-**Lưu ý về tên “stable”:** các liên kết `stable` có thể trỏ sang bản khác trong tương lai. Khi kiểm tra dự án, ưu tiên URL tài liệu gắn số version chính xác nếu có. Không dựa vào tên nhánh tài liệu để suy phiên bản binary hiện đang chạy.
+**Note on "stable" URLs:** `stable` links can point to a different release in the future. When auditing a project, prefer version-pinned documentation URLs when available. Never infer your running binary version from a documentation branch name.
 
-## 6. Phân biệt phiên bản server, driver và Spring Boot
+## 6. Distinguishing Server, Driver, and Spring Boot Versions
 
-Một ứng dụng có thể sử dụng Spring Boot 3.x và Java driver 4.x để kết nối đến một server Cassandra 4.1 hoặc 5.0. Ba thứ đó có **vòng đời phiên bản khác nhau**:
+An application might use Spring Boot 3.x and Java driver 4.x to connect to a Cassandra 4.1 or 5.0 server. Those three layers have **separate version lifecycles**:
 
-| Thành phần | Quyết định điều gì? | Có tự bật SASI không? |
+| Component | What It Controls | Does It Enable SASI Automatically? |
 | --- | --- | --- |
-| **Apache Cassandra server** | Engine, CQL, index implementation và feature flags | **Có quyền quyết định tính năng thực tế** |
-| **Bản phân phối/managed provider** | Loại index được nhà cung cấp cho phép và hỗ trợ | Có thể hạn chế, không suy từ Apache version |
-| **Java driver** | Kết nối, bind parameter, thực thi statement, metadata | Không |
-| **Spring Data Cassandra** | Entity mapping, repository, `@Query`, template | Không |
-| **Spring Boot** | Dependency management, auto-configuration của Cassandra client | Không |
+| **Apache Cassandra server** | Engine, CQL, index implementations, and feature flags | **Controls actual server feature availability** |
+| **Distribution / managed provider** | Index types permitted and supported by the provider | May restrict features; do not infer from Apache version |
+| **Java driver** | Connections, bind parameters, statement execution, metadata | No |
+| **Spring Data Cassandra** | Entity mapping, repositories, `@Query`, templates | No |
+| **Spring Boot** | Dependency management, auto-configuration of Cassandra client | No |
 
-Vì vậy, việc nâng dependency `spring-boot-starter-data-cassandra` **không** làm Cassandra server có thêm SASI hoặc SAI. Ngược lại, nếu server bị tắt SASI, không có annotation Java nào tự mở cờ cho node.
+Therefore, upgrading the `spring-boot-starter-data-cassandra` dependency **does not** add SASI or SAI to a Cassandra server. Conversely, if SASI is disabled on the server, no Java annotation will flip the flag on a node.
 
-Đối với **Amazon Keyspaces, Astra DB, ScyllaDB, hoặc các bản Cassandra được nhà cung cấp tùy biến**, không suy ra khả năng SASI từ “compatible with CQL” hoặc chuỗi version giống Cassandra. Cần kiểm tra tài liệu của đúng nhà cung cấp, quyền DDL, feature matrix và thử truy vấn trong môi trường họ cung cấp.
+For **Amazon Keyspaces, Astra DB, ScyllaDB, or provider-customized Cassandra distributions**, do not infer SASI support from "compatible with CQL" or a Cassandra-like version string. Check your specific provider's documentation, DDL permissions, feature matrix, and test queries in the environment they provide.
 
-## 7. Kiểm tra server trước khi làm bất kỳ thử nghiệm SASI nào
+## 7. Inspecting the Server Before Any SASI Experiment
 
-Trên môi trường có quyền truy cập CQL, có thể bắt đầu bằng:
+In an environment with CQL access, you can start with:
 
 ~~~sql
 SELECT release_version, cluster_name, data_center
 FROM system.local;
 ~~~
 
-Các trường trong `system.local` giúp xác định một số đặc điểm node mà session kết nối tới. Với cluster nhiều node hoặc managed service, phải đối chiếu thêm **version đang chạy trên từng node** và tài liệu hạ tầng; không suy rằng một row `system.local` chứng minh cả cluster đồng nhất.
+Fields in `system.local` help identify some properties of the node the session connected to. In multi-node clusters or managed services, cross-check **the version running on each node** and infrastructure documentation; do not assume one `system.local` row proves the entire cluster is uniform.
 
-Có thể dùng công cụ quản trị khi được phép:
+Administrative tools can be used when permitted:
 
 ~~~bash
 nodetool version
 nodetool status
 ~~~
 
-`cqlsh` có thể giúp xem schema:
+`cqlsh` can help inspect the schema:
 
 ~~~text
 DESCRIBE TABLE telemetry.device_events;
 DESCRIBE INDEX telemetry.device_message_sasi_idx;
 ~~~
 
-`DESCRIBE` là **lệnh riêng của cqlsh**, không phải câu CQL thông thường gửi qua `CqlSession.execute(...)`.
+`DESCRIBE` is a **cqlsh-specific command**, not a standard CQL query sent via `CqlSession.execute(...)`.
 
-Checklist trước khi tạo index:
+Pre-index creation checklist:
 
-1. Xác nhận server là Apache Cassandra hay bản phân phối khác.
-2. Ghi rõ major/minor/patch version **trên các node liên quan**.
-3. Đối chiếu tên và giá trị cờ SASI theo `cassandra.yaml` của đúng version.
-4. Kiểm tra có đủ quyền `CREATE INDEX` và thay đổi cấu hình không.
-5. Đọc trạng thái experimental/deprecated và chính sách vận hành của tổ chức.
-6. Thử trên môi trường cô lập có dữ liệu tổng hợp; **không bật SASI trên production chỉ để chạy ví dụ**.
-7. Quyết định từ đầu có chuyển sang bảng đọc/SAI/search engine không.
+1. Confirm whether the server is Apache Cassandra or another distribution.
+2. Record exact major/minor/patch versions **across the relevant nodes**.
+3. Check the SASI flag name and value in `cassandra.yaml` for that exact version.
+4. Verify `CREATE INDEX` and configuration-change permissions.
+5. Review experimental/deprecated status and organizational operational policies.
+6. Test in an isolated environment with synthetic data; **never enable SASI in production just to run an example**.
+7. Decide up front whether to move to read tables, SAI, or a search engine.
 
-Ở managed service, người dùng có thể không đọc được `cassandra.yaml`. Không cố “đoán” cờ bằng driver; cần bằng chứng từ tài liệu và cấu hình do provider công bố.
+On managed services, users may not be able to read `cassandra.yaml`. Do not try to "guess" flags from the driver; rely on evidence from provider-published docs and configuration.
 
-## 8. Cấu hình SASI: chỉ minh họa cho sandbox legacy
+## 8. SASI Configuration: Illustrative Only for Legacy Sandboxes
 
-Để nghiên cứu một ứng dụng cũ, người học có thể gặp hai dạng:
+To study a legacy application, you may encounter two forms:
 
 ~~~yaml
-# Chỉ dành cho môi trường thử nghiệm Cassandra 3.11/4.0,
-# tùy đúng version và điều kiện hạ tầng:
+# Only for Cassandra 3.11/4.0 test environments,
+# depending on exact version and infrastructure conditions:
 enable_sasi_indexes: true
 ~~~
 
 ~~~yaml
-# Chỉ dành cho môi trường thử nghiệm Cassandra 4.1/5.0,
-# khi hạ tầng cho phép nghiên cứu SASI legacy:
+# Only for Cassandra 4.1/5.0 test environments,
+# when infrastructure permits researching legacy SASI:
 sasi_indexes_enabled: true
 ~~~
 
-**Không coi những đoạn cấu hình trên là hướng dẫn bật SASI trong production.** Nếu có yêu cầu hỗ trợ legacy, đội vận hành phải đánh giá rủi ro, backup, tính tương thích khi nâng cấp, quy trình tắt/loại bỏ và ảnh hưởng đến các node.
+**Do not treat the snippets above as instructions to enable SASI in production.** If legacy support is required, operations must evaluate risk, backups, upgrade compatibility, removal/disabling procedures, and node impact.
 
-SASI thường cần tính năng được cho phép ở các node liên quan trước khi tạo index. Với cluster nhiều node, tình trạng cấu hình không đồng nhất có thể khiến migration thất bại hoặc truy vấn bất thường. Mọi thay đổi cấu hình server phải theo quy trình quản trị, không phải thay đổi `application.yml` của Spring Boot.
+SASI typically requires the feature to be permitted on the relevant nodes before creating indexes. In multi-node clusters, inconsistent configuration across nodes can break migrations or cause erratic queries. Any server configuration change must go through administrative change control, not Spring Boot's `application.yml`.
 
-Không có thuộc tính `spring.cassandra.sasi.enabled` mặc định nào giúp bật cơ chế chỉ mục SASI trên Cassandra server. Spring Boot chỉ cấu hình **client** kết nối.
+There is no default `spring.cassandra.sasi.enabled` property that turns on SASI indexing on the Cassandra server. Spring Boot only configures the **client** connection.
 
-## 9. Ví dụ schema phục vụ việc đọc hiểu legacy SASI
+## 9. Example Schema for Reading Legacy SASI
 
-Tạo bảng sự kiện có khóa theo tenant, thiết bị và ngày để minh họa khác biệt giữa query-driven read và tìm trên regular column:
+Create an events table keyed by tenant, device, and day to illustrate the difference between query-driven reads and regular-column searches:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.device_events (
@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS telemetry.device_events (
 );
 ~~~
 
-Đọc một partition bình thường **không cần SASI**:
+Reading a normal partition **does not require SASI**:
 
 ~~~sql
 SELECT event_time, event_id, event_type, message
@@ -226,82 +226,82 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Trong bảng này:
+In this table:
 
-- `tenant_id, device_id, event_day` là **composite partition key**.
-- `event_time` và `event_id` là clustering columns.
-- `event_type` và `message` chỉ là **regular columns**.
-- Truy vấn `WHERE message LIKE ...` hay `WHERE event_type = ...` **không phải** access pattern tối ưu nhờ primary key.
+- `tenant_id, device_id, event_day` form the **composite partition key**.
+- `event_time` and `event_id` are clustering columns.
+- `event_type` and `message` are merely **regular columns**.
+- Queries `WHERE message LIKE ...` or `WHERE event_type = ...` are **not** access patterns optimized by the primary key.
 
-Các ví dụ SASI tiếp theo chỉ để hiểu và kiểm thử hệ thống legacy, không phải giải pháp production khuyến nghị.
+The SASI examples that follow are strictly for understanding and testing legacy systems, not recommended production solutions.
 
-## 10. Cú pháp CREATE CUSTOM INDEX của SASI
+## 10. SASI CREATE CUSTOM INDEX Syntax
 
-Với Cassandra legacy cho phép SASI, dạng khai báo tham khảo:
+On legacy Cassandra clusters where SASI is enabled, the reference declaration looks like:
 
 ~~~sql
--- Chỉ chạy trên sandbox đã xác minh hỗ trợ SASI.
+-- Run only on a sandbox verified to support SASI.
 CREATE CUSTOM INDEX IF NOT EXISTS device_message_sasi_idx
 ON telemetry.device_events (message)
 USING 'org.apache.cassandra.index.sasi.SASIIndex'
 WITH OPTIONS = {'mode': 'CONTAINS'};
 ~~~
 
-Index class `org.apache.cassandra.index.sasi.SASIIndex` là dấu hiệu nhận diện SASI. Nó **khác** cách tạo SAI của Cassandra 5.0, vốn thường dùng `USING 'sai'`.
+The index class `org.apache.cassandra.index.sasi.SASIIndex` identifies SASI. It **differs from** creating SAI in Cassandra 5.0, which typically uses `USING 'sai'`.
 
-Có thể minh họa chỉ mục tiền tố trên cột khác:
+A prefix index on another column can be illustrated as:
 
 ~~~sql
--- Ví dụ legacy, không tạo trên production.
+-- Legacy example, do not create in production.
 CREATE CUSTOM INDEX IF NOT EXISTS device_type_sasi_idx
 ON telemetry.device_events (event_type)
 USING 'org.apache.cassandra.index.sasi.SASIIndex'
 WITH OPTIONS = {'mode': 'PREFIX'};
 ~~~
 
-Không cần index cho những query vốn đã dùng đầy đủ partition key và clustering columns. Thêm index không tự làm query theo khóa nhanh hơn; nó tạo **chi phí bổ sung cho write, flush, compaction, streaming và storage**.
+No index is needed for queries that already use the full partition key and clustering columns. Adding an index never makes key-based queries faster; it adds **extra costs for writes, flushes, compaction, streaming, and storage**.
 
-Sau khi tạo index, Cassandra có thể cần thời gian xây chỉ mục trên dữ liệu đã có. Chỉ xem statement DDL trả thành công là chưa đủ để kết luận index đã sẵn sàng hoặc kết quả tìm kiếm đầy đủ trên mọi replica.
+After creating an index, Cassandra may take time to build the index over existing data. Seeing the DDL statement return success is not enough to conclude the index is ready or search results are complete across all replicas.
 
-**Nhắc lại:** nếu SASI bị tắt, DDL này có thể bị từ chối. Không cố vượt feature flag trên hạ tầng thật.
+**Reminder:** if SASI is disabled, this DDL may be rejected. Never try to bypass feature flags on real infrastructure.
 
-## 11. Các mode của SASI: PREFIX, CONTAINS và SPARSE
+## 11. SASI Modes: PREFIX, CONTAINS, and SPARSE
 
-Tài liệu SASI mô tả ba mode chính:
+SASI documentation describes three main modes:
 
-| Mode | Mục đích ban đầu | Ví dụ cần kiểm chứng |
+| Mode | Original Purpose | Example to Verify |
 | --- | --- | --- |
-| `PREFIX` | Tối ưu tìm theo tiền tố trên các term được lập chỉ mục | `LIKE 'Battery%'` |
-| `CONTAINS` | Cho phép tìm chuỗi con/hậu tố với dữ liệu dạng text | `LIKE '%voltage%'` |
-| `SPARSE` | Nhắm đến một số trường hợp range query với dữ liệu số/thời gian dày đặc | Range trên timestamp/numeric với workload phù hợp |
+| `PREFIX` | Optimizes prefix matching on indexed terms | `LIKE 'Battery%'` |
+| `CONTAINS` | Enables substring/suffix matching on text data | `LIKE '%voltage%'` |
+| `SPARSE` | Targets certain range-query cases on dense numeric/timestamp data | Ranges on timestamp/numeric under matching workloads |
 
-Trong tài liệu legacy, `PREFIX` là mode mặc định khi không đặt tùy chọn khác. `CONTAINS` cần bổ sung các term phục vụ tìm suffix/substring, vì vậy có thể làm tăng **kích thước index, công việc ghi và compaction** so với tiền tố đơn giản.
+In legacy docs, `PREFIX` is the default mode when no option is specified. `CONTAINS` adds extra structures for suffix/substring lookups, which can increase **index size, write work, and compaction** compared to simple prefix indexing.
 
-`SPARSE` không phải cấu hình “cứ bật là index nhỏ/rẻ”. Nó hướng đến một nhóm dữ liệu/range query đặc biệt và phải thử nghiệm với phân bố giá trị, mật độ, query selectivity và server version thật.
+`SPARSE` is not a "turn on to make indexes small/cheap" setting. It targets specific data distributions and range queries and must be tested against real value distributions, density, query selectivity, and server versions.
 
-Ngoài mode còn có tùy chọn **analyzer** và normalization. Cùng một `LIKE` nhưng kết quả có thể khác tùy việc index giữ nguyên chữ hoa/thường, phân tách token hay stemming. Đừng trộn “chỉ mục text” với “đảm bảo tìm full-text theo mọi ngôn ngữ”.
+Beyond modes, there are also **analyzer** and normalization options. The same `LIKE` query can return different results depending on whether the index preserves case, tokenizes text, or stems words. Do not confuse "a text index" with "guaranteed full-text search across every language."
 
-## 12. LIKE trên SASI: prefix và contains
+## 12. LIKE on SASI: Prefix and Contains
 
-Nếu sandbox legacy có SASI `CONTAINS` cho `message`, các câu CQL minh họa có thể là:
+If a legacy sandbox has SASI `CONTAINS` on `message`, illustrative CQL queries include:
 
 ~~~sql
--- Tìm message bắt đầu bằng từ Battery:
+-- Find messages starting with the word Battery:
 SELECT tenant_id, device_id, event_day, event_time, event_id
 FROM telemetry.device_events
 WHERE message LIKE 'Battery%';
 ~~~
 
 ~~~sql
--- Tìm message có chuỗi voltage ở bất kỳ vị trí thích hợp:
+-- Find messages containing the string voltage at an appropriate position:
 SELECT tenant_id, device_id, event_day, event_time, event_id
 FROM telemetry.device_events
 WHERE message LIKE '%voltage%';
 ~~~
 
-**Chỉ chạy được khi phiên bản server, index mode, analyzer và quyền truy vấn thực sự hỗ trợ pattern đó.** Nếu không có SASI phù hợp, các câu này có thể bị từ chối. Một số dạng `LIKE` có giới hạn ngôn ngữ/cú pháp riêng; không suy ra hỗ trợ đầy đủ SQL LIKE hoặc Unicode full-text search.
+**These only run when the server version, index mode, analyzer, and query permissions actually support that pattern.** Without a matching SASI index, these statements may be rejected. Certain `LIKE` forms have specific language/syntax constraints; do not assume full SQL `LIKE` or Unicode full-text search support.
 
-Ví dụ data thử:
+Example test data:
 
 ~~~sql
 INSERT INTO telemetry.device_events (
@@ -318,20 +318,20 @@ INSERT INTO telemetry.device_events (
 );
 ~~~
 
-Đối chiếu kết quả `LIKE 'Battery%'` và `LIKE '%voltage%'` với row đã seed. Tạo thêm nhiều chuỗi gần giống, chữ hoa/chữ thường, ký tự tiếng Việt, ký hiệu và dấu khoảng trắng để kiểm thử normalization và tokenizer.
+Compare the results of `LIKE 'Battery%'` and `LIKE '%voltage%'` against the seeded row. Seed additional strings with near matches, mixed case, Vietnamese characters, symbols, and whitespace to test normalization and tokenization.
 
-### Không tự suy ra hỗ trợ LIKE của SAI
+### Do Not Assume SAI Supports LIKE
 
-SAI trên Apache Cassandra 5.0 được tài liệu riêng mô tả là index/filtering engine với các toán tử hỗ trợ theo kiểu dữ liệu. Các trang reference/FAQ nêu `LIKE` **không phải toán tử SAI được hỗ trợ theo cách SASI từng làm**. Vì vậy thay `USING 'org.apache.cassandra.index.sasi.SASIIndex'` bằng `USING 'sai'` có thể khiến câu `LIKE '%voltage%'` không còn hợp lệ.
+SAI in Apache Cassandra 5.0 is documented separately as an indexing/filtering engine with data-type-specific supported operators. Reference/FAQ pages explicitly note that `LIKE` is **not a supported SAI operator in the way SASI used to handle it**. Therefore, replacing `USING 'org.apache.cassandra.index.sasi.SASIIndex'` with `USING 'sai'` can cause `LIKE '%voltage%'` to stop being valid.
 
-Nếu cần **substring, stemming, ranking hoặc full-text**, nên đánh giá search engine phù hợp thay vì hứa SAI thay SASI 1:1. Hãy kiểm chứng với server thực tế và tài liệu operator của đúng phiên bản, vì khả năng và tài liệu có thể thay đổi.
+If you need **substrings, stemming, ranking, or full-text search**, evaluate an appropriate search engine rather than assuming SAI replaces SASI 1:1. Always verify against the actual server and operator docs for your exact version, as capabilities and documentation can evolve.
 
-## 13. Analyzer và ý nghĩa của phép tìm kiếm
+## 13. Analyzers and Search Semantics
 
-SASI có các analyzer/tùy chọn xử lý text trong hệ legacy. Ví dụ mẫu thể hiện ý tưởng **không phân tách token và không phân biệt hoa/thường**:
+SASI provides analyzers/text-processing options in legacy systems. An example demonstrating **non-tokenizing, case-insensitive matching**:
 
 ~~~sql
--- Ví dụ sandbox SASI; kiểm tra options/version trước khi dùng.
+-- SASI sandbox example; verify options/version before using.
 CREATE CUSTOM INDEX IF NOT EXISTS device_type_ci_sasi_idx
 ON telemetry.device_events (event_type)
 USING 'org.apache.cassandra.index.sasi.SASIIndex'
@@ -343,23 +343,23 @@ WITH OPTIONS = {
 };
 ~~~
 
-Đây là ví dụ về cấu hình **legacy**, không phải API độc lập có thể chạy trên mọi Cassandra-compatible service. Đặc biệt, trước khi copy từ tài liệu:
+This is a **legacy** configuration example, not a portable API that runs on every Cassandra-compatible service. Specifically, before copying from docs:
 
-- Xác định tên class analyzer còn có trong version server.
-- Kiểm tra `analyzed`, `case_sensitive`, normalization và mode có tương thích không.
-- Kiểm thử dữ liệu có chữ hoa/thường, ký tự có dấu và ký tự đa byte.
-- Phân biệt **prefix search trên string nguyên khối** với **token search**; hai thứ khác về kết quả.
-- Không coi stemming/normalization trong ví dụ tiếng Anh là phù hợp mặc định với nội dung tiếng Việt.
-- Không dựa vào “LIKE khớp trên 3 row mẫu” để kết luận search phù hợp production.
+- Verify whether the analyzer class name still exists in your server version.
+- Check whether `analyzed`, `case_sensitive`, normalization, and mode are compatible.
+- Test strings with mixed case, diacritics, and multi-byte characters.
+- Distinguish **prefix search on whole strings** from **token search**; the two yield different results.
+- Do not assume stemming/normalization from English examples is appropriate by default for Vietnamese text.
+- Do not rely on "`LIKE` matched on 3 sample rows" to conclude search is production-ready.
 
-Nếu sản phẩm cần full-text search nghiêm túc, phải định nghĩa rõ từ khóa, tokenizer, ngôn ngữ, accent handling, substring/prefix/ranking và độ mới index, rồi chọn công nghệ đáp ứng yêu cầu.
+If the product needs serious full-text search, explicitly specify keywords, tokenizers, languages, accent handling, substring/prefix/ranking rules, and index freshness, then pick a technology built to satisfy those requirements.
 
-## 14. Truy vấn nhiều điều kiện và ALLOW FILTERING
+## 14. Multi-Predicate Queries and ALLOW FILTERING
 
-Trong tài liệu SASI legacy có các câu gồm nhiều predicate trên những cột được lập chỉ mục, ví dụ:
+Legacy SASI documentation contains queries combining multiple predicates on indexed columns, for example:
 
 ~~~sql
--- Chỉ dành cho sandbox legacy có index phù hợp.
+-- Strictly for legacy sandboxes with matching indexes.
 SELECT *
 FROM telemetry.device_events
 WHERE message LIKE 'Battery%'
@@ -367,35 +367,35 @@ WHERE message LIKE 'Battery%'
 ALLOW FILTERING;
 ~~~
 
-Một số phiên bản CQL/SASI yêu cầu `ALLOW FILTERING` về mặt cú pháp để cho phép kết hợp điều kiện, ngay cả khi các predicate có thể được SASI xử lý qua index. Điều đó **không** có nghĩa query luôn rẻ hoặc luôn đúng ở mọi phiên bản.
+Some CQL/SASI versions syntactically require `ALLOW FILTERING` to permit combining conditions, even when SASI can process predicates via indexes. That **does not** mean the query is always cheap or always valid across versions.
 
-Phân biệt hai điều quan trọng:
+Distinguish two crucial points:
 
-1. `ALLOW FILTERING` có thể cho phép một truy vấn mà Cassandra vốn từ chối vì không định tuyến theo primary key.
-2. Việc query có index phù hợp, số row/partition xét, cách tổ hợp predicate và chi phí thực tế **phải được đo**.
+1. `ALLOW FILTERING` may permit a query that Cassandra would otherwise reject because it does not route by primary key.
+2. Whether the query uses appropriate indexes, how many rows/partitions are inspected, how predicates combine, and the actual cost **must be measured**.
 
-Không lấy một câu ví dụ trong tài liệu SASI để suy rằng mọi tổ hợp `AND`, `OR`, prefix/contains và range đều được tối ưu trên mọi cluster. Có trường hợp một cột không có index hoặc index không tương thích với operator khiến Cassandra phải lọc dữ liệu đáng kể.
+Never take a single example from SASI docs and assume every combination of `AND`, `OR`, prefix/contains, and range is optimized on every cluster. There are cases where an unindexed column or incompatible operator forces Cassandra to filter substantial amounts of data.
 
-**LIMIT không chữa fan-out:** `LIMIT 50` chỉ giới hạn row trả về; không bảo đảm index lookup chỉ xử lý 50 candidate rows, cũng không tạo thứ tự thời gian toàn cục.
+**LIMIT does not cure fan-out:** `LIMIT 50` only caps returned rows; it does not guarantee an index lookup processes only 50 candidate rows, nor does it create a global chronological order.
 
-## 15. SASI không cung cấp JOIN, ORDER BY toàn cục hay OLAP
+## 15. SASI Does Not Provide JOINs, Global ORDER BY, or OLAP
 
-SASI chỉ là một **cơ chế chỉ mục**. Nó không thay đổi các ràng buộc cơ bản của Cassandra:
+SASI is solely an **indexing mechanism**. It does not alter Cassandra's fundamental constraints:
 
-| Mong muốn | SASI có tự cung cấp không? | Cách tiếp cận |
+| Desired Capability | Does SASI Provide It? | Recommended Approach |
 | --- | --- | --- |
-| JOIN giữa event, device và site | **Không** | Denormalization hoặc bounded lookup |
-| 50 event mới nhất toàn site, sắp global theo timestamp | **Không bảo đảm** | Bảng cảnh báo theo site/time bucket |
-| Tìm theo `device_id + day` đã biết | Không cần SASI | Primary key + clustering |
-| COUNT/GROUP BY toàn cluster theo loại event | Không biến thành aggregate rẻ | Rollup, stream/batch hoặc OLAP |
-| Substring search theo `LIKE` | SASI legacy có ví dụ hỗ trợ trong điều kiện cụ thể | Xác minh mode/version; cân nhắc search engine |
-| Phân trang bằng offset SQL | Không | Driver paging state; query phù hợp partition |
-| Điều kiện ad hoc trên mọi regular column | Không bảo đảm | SAI/index được hỗ trợ hoặc read models |
+| JOIN across events, devices, and sites | **No** | Denormalization or bounded lookups |
+| 50 newest events site-wide, globally sorted by timestamp | **Not guaranteed** | Alerts table keyed by site/time bucket |
+| Lookup by known `device_id + day` | SASI not needed | Primary key + clustering |
+| Cluster-wide COUNT/GROUP BY by event type | Does not make aggregations cheap | Rollups, stream/batch processing, or OLAP |
+| Substring search via `LIKE` | Legacy SASI has illustrative examples under specific conditions | Verify mode/version; consider a search engine |
+| SQL offset pagination | No | Driver paging state; partition-aligned queries |
+| Ad-hoc filters on any regular column | Not guaranteed | Supported SAI/indexes or read models |
 
-Ví dụ sai kỳ vọng:
+Example of a mismatched expectation:
 
 ~~~sql
--- Không có ORDER BY toàn cục nhờ SASI:
+-- No global ORDER BY thanks to SASI:
 SELECT *
 FROM telemetry.device_events
 WHERE message LIKE '%voltage%'
@@ -403,37 +403,37 @@ ORDER BY event_time DESC
 LIMIT 50;
 ~~~
 
-Cassandra không biến những row nằm ở hàng nghìn partition khác nhau thành một timeline toàn cục chỉ nhờ index. Nếu product yêu cầu sort/top-N có SLO nghiêm ngặt, thiết kế **một bảng đọc theo access pattern** hoặc hệ search/analytics có khả năng sort phù hợp.
+Cassandra will not turn rows scattered across thousands of partitions into a global timeline merely because an index exists. If the product needs strict-SLA sorting/top-N, design **a read table aligned with the access pattern** or use a search/analytics system capable of the required sorting.
 
-## 16. So sánh SASI, 2i, SAI và bảng theo truy vấn
+## 16. Comparing SASI, 2i, SAI, and Query-Driven Tables
 
-| Tiêu chí | SASI | 2i truyền thống | SAI trên Cassandra 5.0 | Bảng read model |
+| Criterion | SASI | Traditional 2i | SAI on Cassandra 5.0 | Read Model Table |
 | --- | --- | --- | --- | --- |
-| Trạng thái | Experimental/deprecated, tránh phát triển mới | Legacy secondary index, có giới hạn | Index được khuyến nghị cho nhiều use case Cassandra 5.0 | Cách mô hình hóa chủ động theo truy vấn |
-| Tổ chức dữ liệu | Gắn index theo SSTable | Local index theo cơ chế 2i | Storage-attached index mới hơn | Rows/partitions riêng theo query |
-| Truy vấn text substring LIKE | Có ở một số mode SASI legacy | Không nên suy là hỗ trợ | Không thay thế `LIKE` của SASI 1:1 | Cần tự thiết kế; full-text thường dùng search |
-| Điều kiện equality/range | Có điều kiện theo type/mode | Có giới hạn/index design riêng | Có operator được tài liệu hỗ trợ | Tốt nếu keys/clustering được thiết kế đúng |
-| Global ORDER BY/JOIN | Không | Không | Không | Không tự JOIN; query mới có thể định tuyến hiệu quả |
-| Chi phí write/storage | Thêm index và bảo trì | Thêm index | Thêm index, có tối ưu riêng | Thêm dữ liệu/đồng bộ giữa bảng |
-| Tính di động version | Rủi ro cao | Tùy server/provider | Apache Cassandra 5.0 theo tài liệu | CQL tables phù hợp với nhiều phiên bản hơn |
-| Chi phí thay đổi | Cấu hình, rebuild/migration và kiểm thử nghiêm ngặt | Quản lý index | Tạo SAI/đo tải và chuyển query | Backfill, dual-write, reconciliation |
+| Status | Experimental/deprecated, avoid new development | Legacy secondary index, with limits | Recommended index for many Cassandra 5.0 use cases | Proactive query-driven modeling |
+| Data organization | Index attached per SSTable | Local index per 2i mechanism | Newer storage-attached index | Dedicated rows/partitions per query |
+| Substring `LIKE` text search | Present in some legacy SASI modes | Should not be assumed supported | Does not replace SASI `LIKE` 1:1 | Must design manually; full-text usually uses search |
+| Equality/range predicates | Conditional on type/mode | Specific limits/index design | Supported operators per documentation | Strong when keys/clustering are well designed |
+| Global ORDER BY/JOIN | No | No | No | No auto-JOIN; new queries can route efficiently |
+| Write/storage cost | Extra index and maintenance | Extra index | Extra index with its own optimizations | Extra data and cross-table sync |
+| Version portability | High risk | Server/provider dependent | Apache Cassandra 5.0 per documentation | CQL tables are more portable across versions |
+| Change cost | Config, rebuild/migration, strict testing | Index management | Creating SAI/load testing and migrating queries | Backfill, dual-write, reconciliation |
 
-**Không có một lựa chọn duy nhất cho mọi workload.** Bảng đọc theo truy vấn thường phù hợp khi API biết rõ partition key và yêu cầu sort/paging ổn định. SAI có thể giúp một số bộ lọc nhiều chiều trong Cassandra 5.0; search engine phù hợp hơn với full-text/substring/ranking phức tạp.
+**There is no single best choice for every workload.** Query-driven read tables generally fit best when APIs know the partition key and need stable sorting/paging. SAI can help with certain multi-dimensional filters in Cassandra 5.0; search engines are a better fit for complex full-text, substring, and ranking requirements.
 
-## 17. SAI từ Cassandra 5.0: đừng chuyển đổi máy móc
+## 17. SAI Starting in Cassandra 5.0: Do Not Convert Mechanically
 
-SAI (Storage-Attached Indexing) xuất hiện trong Apache Cassandra **5.0** và có tài liệu chính thức riêng về index creation, query operators, performance và vận hành.
+SAI (Storage-Attached Indexing) appears in Apache Cassandra **5.0** and has dedicated official documentation covering index creation, query operators, performance, and operations.
 
-Ví dụ **SAI**, không phải SASI:
+An **SAI** example, not SASI:
 
 ~~~sql
--- Chỉ tạo khi server thực sự hỗ trợ SAI.
+-- Create only when the server actually supports SAI.
 CREATE INDEX IF NOT EXISTS device_type_sai_idx
 ON telemetry.device_events (event_type)
 USING 'sai';
 ~~~
 
-Câu truy vấn đẳng thức:
+Equality query:
 
 ~~~sql
 SELECT tenant_id, device_id, event_day, event_time, event_id
@@ -442,31 +442,31 @@ WHERE event_type = 'BATTERY_LOW'
 LIMIT 50;
 ~~~
 
-Việc SAI hỗ trợ một predicate không đồng nghĩa **toàn query** có chi phí thấp cho mọi cardinality/QPS, hoặc tạo order mới nhất toàn cluster. Vẫn phải đo selectivity, số candidate rows, latency, fan-out và tải index trên dữ liệu thật.
+That SAI supports a predicate does not mean the **overall query** is cheap at every cardinality/QPS, or that it creates cluster-wide newest-first ordering. You must still measure selectivity, candidate rows, latency, fan-out, and index load on real data.
 
-### Không có tính tương đương 1:1 về cú pháp
+### No 1:1 Syntax Equivalence
 
-SASI legacy:
+Legacy SASI:
 
 ~~~sql
--- Chỉ minh họa SASI CONTAINS:
+-- Illustrates SASI CONTAINS only:
 WHERE message LIKE '%voltage%'
 ~~~
 
 SAI:
 
 ~~~sql
--- Không giả định SAI hỗ trợ LIKE như SASI.
--- Cần viết lại use case và đối chiếu bảng operator SAI.
+-- Do not assume SAI supports LIKE the way SASI did.
+-- Rewrite the use case and check the SAI operator matrix.
 ~~~
 
-Bảng SAI official reference/FAQ của Cassandra 5.0 nêu toán tử `LIKE` không thuộc tập hỗ trợ theo mô hình được mô tả. Một số tính năng `CONTAINS` của SAI liên quan **collection values/keys**, không có nghĩa “tìm substring tùy ý trong một cột text”.
+Cassandra 5.0's official SAI reference/FAQ states that the `LIKE` operator is not part of the supported operator set described for that model. Certain `CONTAINS` features in SAI apply to **collection values/keys**, which does not mean "arbitrary substring search inside a text column."
 
-Nếu có yêu cầu giữ nguyên truy vấn legacy `LIKE '%...%'` khi nâng từ 4.x lên 5.0, phải lập phương án riêng: search service, thay UI contract, hoặc cách index phù hợp được nhà cung cấp hỗ trợ. Không chỉ thay class index và kỳ vọng ứng dụng không cần sửa.
+If you must preserve legacy `LIKE '%...%'` queries when upgrading from 4.x to 5.0, prepare an explicit plan: a search service, a revised UI contract, or a provider-supported indexing approach. Never just swap the index class and expect the application to need zero changes.
 
-## 18. Kiểm tra index thật trên schema
+## 18. Inspecting Actual Indexes in the Schema
 
-Có thể xem metadata qua CQL:
+You can view metadata via CQL:
 
 ~~~sql
 SELECT keyspace_name, table_name, index_name, kind, options
@@ -475,56 +475,56 @@ WHERE keyspace_name = 'telemetry'
   AND table_name = 'device_events';
 ~~~
 
-Với một SASI legacy, trường `kind`/`options` có thể giúp nhận diện custom index class và tùy chọn mode. Cần diễn giải schema theo **phiên bản Cassandra thực tế**, không parse `SELECT *` dựa vào thứ tự cột giả định.
+For a legacy SASI index, `kind`/`options` fields help identify the custom index class and mode options. Interpret schemas according to the **actual Cassandra version** rather than parsing `SELECT *` by assumed column positions.
 
-Trong `cqlsh` có thể dùng:
+In `cqlsh`, you can run:
 
 ~~~text
 DESCRIBE TABLE telemetry.device_events;
 DESCRIBE INDEX telemetry.device_message_sasi_idx;
 ~~~
 
-Đối chiếu:
+Compare:
 
-- Tên index và tên bảng/column được index.
-- Class `org.apache.cassandra.index.sasi.SASIIndex` hay `USING 'sai'`.
-- Mode/analyzer và các options cần thiết.
-- Điều kiện/version để index được tạo thành công.
-- Trạng thái build/rebuild và cảnh báo trong server logs/metrics.
-- Schema agreement giữa các node sau DDL.
+- Index name and indexed table/column names.
+- Class `org.apache.cassandra.index.sasi.SASIIndex` vs. `USING 'sai'`.
+- Mode/analyzer and required options.
+- Version/configuration prerequisites for index creation to succeed.
+- Build/rebuild status and warnings in server logs/metrics.
+- Schema agreement across nodes after DDL.
 
-**Không xem “index có trong catalog” là bằng chứng index trả kết quả đúng.** Với legacy SASI, phải có integration test so khớp kết quả với nguồn dữ liệu và kiểm tra khi flush/compaction/restart.
+**Do not treat "the index appears in the catalog" as proof that it returns complete/accurate results.** With legacy SASI, maintain integration tests comparing query results against the source of truth and verifying behavior across flushes, compactions, and restarts.
 
-## 19. Vận hành: tạo, xây lại và xóa index
+## 19. Operations: Creating, Rebuilding, and Dropping Indexes
 
-Dưới Cassandra, tạo secondary index có thể kích hoạt **index build** cho dữ liệu đã tồn tại. Khi index đang được xây, cluster có thể chịu chi phí CPU, bộ nhớ và I/O bổ sung. Mọi thao tác DDL phải đi qua migration/change management, không chạy tự phát từ nhiều instance Spring Boot lúc startup.
+In Cassandra, creating a secondary index can trigger an **index build** over existing data. While an index builds, the cluster can incur extra CPU, memory, and I/O load. All DDL changes must flow through migrations/change management, never triggered ad hoc by multiple Spring Boot instances at startup.
 
-Khi vận hành index legacy, nhóm SRE/DBA có thể phải sử dụng các công cụ như:
+When operating legacy indexes, SRE/DBA teams may use tools such as:
 
 ~~~bash
-# Lệnh quản trị tham khảo, không chạy trong production khi chưa duyệt.
+# Reference admin commands; do not run in production without approval.
 nodetool status
 nodetool describecluster
 nodetool rebuild_index telemetry device_events device_message_sasi_idx
 ~~~
 
-Cú pháp/khả năng `rebuild_index` phụ thuộc phiên bản, bản phân phối và tên index thực. Cần kiểm tra hướng dẫn của đúng server. Rebuild index có thể tiêu tốn tài nguyên lớn; không thực hiện như cách chữa mọi query timeout.
+Syntax and availability of `rebuild_index` depend on the exact version, distribution, and index name. Check documentation for your specific server. Rebuilding an index can be resource-intensive; do not run it as a catch-all fix for query timeouts.
 
-Xóa index (sau khi đã chuyển đường đọc và xác nhận không còn dependency):
+Dropping an index (after shifting read paths and confirming zero remaining consumers):
 
 ~~~sql
 DROP INDEX IF EXISTS telemetry.device_message_sasi_idx;
 ~~~
 
-**DROP INDEX không tự xóa table data** nhưng có thể làm các truy vấn từng dựa vào index bị từ chối hoặc đắt hơn. Vì vậy phải kiểm tra repository methods, CQL viết tay và dashboard trước khi drop.
+**`DROP INDEX` does not delete table data**, but it can cause queries that relied on the index to be rejected or become far more expensive. Always audit repository methods, handwritten CQL, and dashboards before dropping.
 
-Khi tạo/xóa/rebuild, đợi cluster đạt **schema agreement** và xác minh trạng thái index sau thao tác. Schema agreement không chứng minh kết quả tìm kiếm đầy đủ; cần thêm kiểm tra dữ liệu.
+When creating, dropping, or rebuilding, wait for the cluster to reach **schema agreement** and verify index status afterward. Schema agreement alone does not prove search results are complete; perform data verification as well.
 
-## 20. SASI trong ứng dụng Spring Data Cassandra
+## 20. SASI in Spring Data Cassandra Applications
 
-Spring Data Cassandra là **client abstraction**. Nó không “biết” phải tự tạo SASI chỉ vì một field có `@Column` hoặc một repository có `@Query`.
+Spring Data Cassandra is a **client abstraction**. It does not "know" to create SASI automatically just because a field has `@Column` or a repository has `@Query`.
 
-Entity ví dụ:
+Example entity:
 
 ~~~java
 import java.time.Instant;
@@ -559,9 +559,9 @@ public class DeviceEvent {
 }
 ~~~
 
-`DeviceEventKey` ở đây là composite key ánh xạ `tenant_id, device_id, event_day, event_time, event_id` tương ứng với DDL ở mục 9; cần định nghĩa `@PrimaryKeyClass` và `@PrimaryKeyColumn` chính xác như schema thực tế.
+`DeviceEventKey` here is the composite key mapping `tenant_id, device_id, event_day, event_time, event_id` matching the DDL in Section 9; define `@PrimaryKeyClass` and `@PrimaryKeyColumn` to match the real schema precisely.
 
-Một repository có query CQL legacy:
+A repository with a legacy CQL query:
 
 ~~~java
 import java.util.List;
@@ -571,20 +571,20 @@ import org.springframework.data.cassandra.repository.Query;
 public interface DeviceEventRepository
         extends CassandraRepository<DeviceEvent, DeviceEventKey> {
 
-    // Chỉ ví dụ về query legacy khi SASI đã được phép và tạo index.
-    // Không khuyến nghị public API trên bảng rất lớn.
+    // Legacy query example only when SASI is permitted and index exists.
+    // Not recommended as a public API on very large tables.
     @Query("SELECT * FROM device_events WHERE message LIKE ?0 LIMIT 50")
     List<DeviceEvent> legacySearchMessage(String pattern);
 }
 ~~~
 
-Khi gọi `legacySearchMessage("%voltage%")`, Java method không tạo index hay bật flag. Cassandra quyết định statement có hợp lệ hay không. Nếu backend chỉ có SAI, SASI đã bị tắt hoặc index chưa sẵn sàng, query có thể lỗi.
+When calling `legacySearchMessage("%voltage%")`, the Java method neither creates an index nor enables any flag. Cassandra decides whether the statement is valid. If the backend only supports SAI, SASI is disabled, or the index is not ready, the query may fail.
 
-Trong ứng dụng đa tenant, query trên **mỗi pattern** mà thiếu partition key có thể là một đường đọc rộng và gây khó kiểm soát ranh giới dữ liệu. Không triển khai như endpoint nhận text tự do từ mọi user mà chưa thiết kế authorization, giới hạn tải và phạm vi tenant.
+In multi-tenant applications, querying **solely by pattern** without a partition key can create a wide read path and make data-boundary enforcement difficult. Never expose it as an endpoint accepting arbitrary text from users without designing authorization, rate limits, and tenant scoping.
 
-## 21. CqlTemplate và CqlSession cũng không thể sửa giới hạn server
+## 21. CqlTemplate and CqlSession Cannot Bypass Server Limits Either
 
-Có thể dùng `CqlTemplate` cho CQL viết tay:
+You can use `CqlTemplate` for handwritten CQL:
 
 ~~~java
 import java.util.List;
@@ -618,42 +618,42 @@ public class LegacySasiSearchDao {
 }
 ~~~
 
-Mã này minh họa cách truyền pattern bằng bind marker, không nối input vào CQL. **Nó không chứng minh SASI được hỗ trợ hoặc an toàn**. Chỉ chạy trong sandbox legacy có index phù hợp; nếu không, hãy để test ghi nhận lỗi và chuyển sang phương án khác.
+This code illustrates passing a pattern via a bind marker instead of concatenating user input into CQL. **It does not prove SASI is supported or safe.** Run it only in a legacy sandbox with a matching index; otherwise, let tests record the failure and move to an alternative approach.
 
-Tương tự, `CqlSession.prepare(...)` và `BoundStatement` chỉ kiểm soát cách gửi truy vấn, consistency, timeout và paging. Chúng không làm `LIKE` có khả năng mới ngoài những gì server hỗ trợ.
+Similarly, `CqlSession.prepare(...)` and `BoundStatement` only control how queries are sent, consistency, timeouts, and paging. They do not grant `LIKE` new capabilities beyond what the server supports.
 
-Nếu cần tìm lịch sử một device/day, hãy ưu tiên repository/`CassandraTemplate` sử dụng **đủ partition key**. Không đưa SASI vào đường đọc đã tốt.
+If you need history for a specific device and day, prefer repositories/`CassandraTemplate` using the **full partition key**. Never introduce SASI into a read path that already works well.
 
-## 22. Kiểm thử tính năng theo version bằng ma trận, không đoán
+## 22. Testing Features by Version Matrix, Not Guesswork
 
-Một test suite đánh giá SASI legacy cần chỉ rõ **server version và trạng thái feature flag**. Ma trận đề xuất:
+A test suite evaluating legacy SASI must specify **server version and feature flag state**. Recommended matrix:
 
-| Môi trường | SASI config | Kết quả kiểm tra mong đợi |
+| Environment | SASI Config | Expected Test Outcome |
 | --- | --- | --- |
-| Cassandra 3.11 sandbox | Theo config version, có thể bật mặc định | Nếu được phép, DDL và LIKE phải kiểm chứng |
-| Cassandra 4.0 sandbox mặc định | `enable_sasi_indexes=false` | DDL SASI có thể bị chặn; xác minh thông báo |
-| Cassandra 4.1 sandbox mặc định | `sasi_indexes_enabled=false` | DDL SASI có thể bị chặn; không bypass trên production |
-| Cassandra 5.0 sandbox mặc định | `sasi_indexes_enabled=false` | Không xây thiết kế mới phụ thuộc SASI |
-| Cassandra 5.0 với SAI | SAI được hỗ trợ | Test equality/range theo SAI; **không** mặc định LIKE substring |
-| Managed Cassandra | Theo hợp đồng provider | Kiểm tra availability từ provider, không đoán |
+| Cassandra 3.11 sandbox | Version-dependent config, may be on by default | When allowed, DDL and LIKE must be verified |
+| Cassandra 4.0 default sandbox | `enable_sasi_indexes=false` | SASI DDL may be blocked; verify error message |
+| Cassandra 4.1 default sandbox | `sasi_indexes_enabled=false` | SASI DDL may be blocked; never bypass in production |
+| Cassandra 5.0 default sandbox | `sasi_indexes_enabled=false` | Do not build new designs depending on SASI |
+| Cassandra 5.0 with SAI | SAI supported | Test SAI equality/ranges; do **not** assume LIKE substring |
+| Managed Cassandra | Per provider contract | Check provider availability docs, do not guess |
 
-Không cần bật SASI ở tất cả môi trường chỉ để có một test green. Nếu mục tiêu test là **chứng minh ứng dụng không còn phụ thuộc SASI**, một test từ chối/không hỗ trợ index là tín hiệu hữu ích.
+Do not enable SASI across every environment just to turn a test green. If a test's goal is to **prove the application no longer depends on SASI**, a test verifying index rejection/non-support is a useful signal.
 
-Khi có cluster legacy thực sự phải duy trì, kiểm thử nên so:
+When maintaining a real legacy cluster, tests should compare:
 
-1. Truy vấn trực tiếp theo full primary key để tạo tập sự kiện nguồn chính xác.
-2. Truy vấn SASI `LIKE` hoặc equality tương ứng.
-3. Tập ID kết quả kỳ vọng, gồm lowercase/uppercase, dấu tiếng Việt, chuỗi rỗng, text dài, dấu cách và special characters.
-4. Hành vi khi dữ liệu được update/delete/TTL.
-5. Kết quả sau flush, compaction và restart trong sandbox.
-6. Khả năng rebuild index và thời gian ổn định sau build.
-7. p95/p99 và lượng I/O/CPU trên dữ liệu đủ lớn.
+1. Direct full-primary-key queries to establish the exact source event set.
+2. Corresponding SASI `LIKE` or equality queries.
+3. Expected result ID sets, covering lowercase/uppercase, Vietnamese diacritics, empty strings, long text, spaces, and special characters.
+4. Behavior when data is updated, deleted, or expired via TTL.
+5. Results after flush, compaction, and restart in a sandbox.
+6. Index rebuild capability and post-build stabilization time.
+7. p95/p99 and I/O/CPU usage on sufficiently large data.
 
-Nếu kết quả index có dấu hiệu sai hoặc thiếu, không chấp nhận vì “đã có index”. Một hệ tìm kiếm không đáng tin có thể gây tác động nghiệp vụ ngay cả khi latency thấp.
+If index results show signs of missing or extra rows, never accept it just because "there is an index." An unreliable search path causes business defects even if latency is low.
 
-## 23. Mẫu integration test ở tầng Java
+## 23. Java-Layer Integration Test Pattern
 
-Giả sử test cluster legacy đã được cấu hình cho phép SASI và schema/index sẵn sàng. Có thể viết test phác thảo qua `CqlSession`:
+Suppose a legacy test cluster is configured to permit SASI and the schema/index are ready. You can sketch a test using `CqlSession`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -705,41 +705,41 @@ class LegacySasiQueryIT {
 }
 ~~~
 
-Ví dụ chỉ minh họa truy vấn và một assertion cơ bản; trong project thật phải khởi tạo `CqlSession` qua framework test hoặc Testcontainers, tạo schema/index qua migration thử nghiệm, chờ index build hoàn tất và dọn dữ liệu cô lập. Việc dùng một constructor như trên không tự tạo JUnit dependency injection; cần chỉnh thành cách tích hợp phù hợp môi trường kiểm thử.
+This example illustrates only the query and a basic assertion; in a real project, initialize `CqlSession` via your test framework or Testcontainers, apply schemas/indexes via test migrations, wait for index build completion, and clean up isolated test data. Having a constructor like the above does not automatically enable JUnit dependency injection; adapt it to your test harness.
 
-Quan trọng hơn, **test 1 row không chứng minh chất lượng index trên hàng triệu row**. Cần test dữ liệu âm, nhiều partition, cập nhật/xóa, đồng thời và phiên bản server. Không mở SASI trên production để chạy thử.
+More importantly, **a 1-row test does not prove index quality over millions of rows**. Test negative cases, multiple partitions, updates/deletes, concurrency, and server versions. Never enable SASI in production just to run tests.
 
-## 24. Đo chi phí index: cả đọc lẫn ghi
+## 24. Measuring Index Cost: Both Reads and Writes
 
-Đánh giá SASI hoặc phương án thay thế trên workload đại diện:
+Evaluate SASI or alternatives on a representative workload:
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Category | Metric | Question |
 | --- | --- | --- |
-| Query | p50/p95/p99, timeout, QPS | Index cải thiện latency hay tạo spike? |
-| Query | Số partition/candidate rows, bytes returned | Có fan-out lớn dù trả ít kết quả? |
-| Selectivity | Tỷ lệ row khớp mỗi pattern | Pattern phổ biến/hiếm có hành vi khác nhau? |
-| Storage | Index bytes, SSTable/partition size | Dung lượng index tăng thế nào theo CONTAINS? |
-| Write | Write latency, flush time, CPU, I/O | Duy trì index làm chậm ingest bao nhiêu? |
-| Compaction | Queue/backlog, CPU/I/O, thời gian | Index build/merge có làm chậm compaction? |
-| Availability | Node restart/streaming, error rate | Bootstrap/rebuild có làm index thiếu sẵn sàng? |
-| Data integrity | So khớp tập event ID với nguồn | Index có trả thiếu/thừa row sau update/delete? |
-| Operational | Time-to-build, rebuild duration | Migration/rollback có cửa sổ đủ an toàn? |
+| Query | p50/p95/p99, timeouts, QPS | Does the index improve latency or create spikes? |
+| Query | Partitions/candidate rows, bytes returned | Is there high fan-out despite returning few results? |
+| Selectivity | Row match ratio per pattern | Do common and rare patterns behave differently? |
+| Storage | Index bytes, SSTable/partition size | How fast does index storage grow under CONTAINS? |
+| Write | Write latency, flush time, CPU, I/O | How much does index maintenance slow ingestion? |
+| Compaction | Queue/backlog, CPU/I/O, duration | Does index build/merge slow down compaction? |
+| Availability | Node restart/streaming, error rate | Does bootstrap/rebuild leave the index unavailable? |
+| Data integrity | Reconcile event ID sets against source | Does the index miss or return stale rows after updates/deletes? |
+| Operational | Time-to-build, rebuild duration | Are migration/rollback windows safe? |
 
-Thử với:
+Test with:
 
-- Nhiều tenant, nhiều thiết bị, phân bố event type lệch mạnh.
-- Message từ vài byte đến nhiều kilobyte, ký tự UTF-8 có dấu.
-- Pattern tiền tố ngắn, tiền tố dài, substring phổ biến và hiếm.
-- Ghi/cập nhật/xóa nhiều, TTL và tombstone.
-- Node có dữ liệu lớn hơn trung bình, burst traffic và compaction đang chạy.
+- Multiple tenants, devices, and heavily skewed event type distributions.
+- Messages ranging from a few bytes to multiple kilobytes, including accented UTF-8 characters.
+- Short prefix patterns, long prefixes, common substrings, and rare substrings.
+- Heavy writes/updates/deletes, TTLs, and tombstones.
+- Nodes holding larger-than-average data, traffic bursts, and active compaction.
 
-Không tự công bố “SASI nhanh hơn SAI” hoặc “SASI luôn rẻ hơn 2i” dựa trên tài liệu quảng bá cũ. Cần số đo cùng dataset, cùng query semantics và cùng điều kiện hạ tầng.
+Do not claim "SASI is faster than SAI" or "SASI is always cheaper than 2i" based on old promotional articles. You need measurements on the same dataset, query semantics, and infrastructure conditions.
 
-## 25. Phương án thay thế 1: bảng đọc theo site/type/day
+## 25. Alternative 1: Read Table by Site/Type/Day
 
-Nếu product thật sự muốn “50 sự kiện `BATTERY_LOW` mới nhất của một site” thì đây là access pattern ổn định, không nhất thiết cần text index.
+If product genuinely wants "the 50 newest `BATTERY_LOW` events for a site", that is a stable access pattern and does not necessarily require a text index.
 
-Thiết kế read model:
+Read model design:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_type_day (
@@ -772,173 +772,173 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Bảng này có đầy đủ partition key cho query, clustering theo thời gian và tie-breaker ổn định. Không cần `LIKE` hay `ALLOW FILTERING`. Trong một partition, Cassandra có thể trả event mới nhất trước.
+This table provides the full partition key for the query, chronological clustering, and deterministic tie-breakers. No `LIKE` or `ALLOW FILTERING` is needed. Within a single partition, Cassandra can return the newest events first.
 
-Đổi lại phải xây pipeline tạo/duy trì bảng projection:
+In exchange, you must build a pipeline to populate and maintain the projection table:
 
 ~~~mermaid
 flowchart LR
-    A["Event ingest"] --> B["Nguồn event bền vững"]
+    A["Event ingest"] --> B["Durable event source"]
     B --> C["events_by_device_day"]
     B --> D["alerts_by_site_type_day"]
-    D --> E["API cảnh báo theo site"]
-    C --> F["Timeline theo device"]
+    D --> E["Site alerts API"]
+    C --> F["Device timeline"]
 ~~~
 
-Các ghi vào hai bảng/partition không tự là transaction ACID đa bảng. Cần event ID ổn định, retry idempotent, backfill, reconciliation và theo dõi độ trễ projection. Nếu bucket ngày có nhiều cảnh báo, phải đo partition size và cân nhắc bucket giờ/sharding.
+Writes to two tables/partitions are not automatically a multi-table ACID transaction. You need stable event IDs, idempotent retries, backfills, reconciliation, and projection lag monitoring. If a daily bucket accumulates too many alerts, measure partition size and consider hourly buckets or sharding.
 
-## 26. Phương án thay thế 2: search engine cho substring/full-text
+## 26. Alternative 2: Search Engine for Substring/Full-Text
 
-Nếu người dùng cần **tìm mọi message chứa từ khóa tùy ý**, có nhiều ngôn ngữ, fuzzy matching, ranking, highlight hay phân tích văn bản, hãy đánh giá search engine phù hợp với nghiệp vụ.
+If users need to **search all messages containing arbitrary keywords**, across multiple languages, with fuzzy matching, ranking, highlighting, or text analysis, evaluate a search engine aligned with business requirements.
 
-Một kiến trúc tổng quát:
+A general architecture:
 
 ~~~mermaid
 flowchart LR
     A["Event stream"] --> B["Cassandra event tables"]
     A --> C["Search index pipeline"]
     C --> D["Search engine"]
-    D --> E["Query kết quả: event IDs"]
-    E --> F["Đọc chi tiết từ Cassandra khi cần"]
+    D --> E["Query results: event IDs"]
+    E --> F["Fetch details from Cassandra when needed"]
 ~~~
 
-Các vấn đề phải thiết kế:
+Aspects to design:
 
-- Quyền tenant/site khi lập chỉ mục và truy vấn.
-- Đồng bộ dữ liệu tạo/sửa/xóa, event đến muộn và TTL/retention.
-- Event ID ổn định, index replay và chống trùng.
-- Độ trễ index giữa Cassandra và search engine.
-- Thời gian rebuild và khả năng rollback.
-- Mapping từ kết quả search trở lại **full Cassandra primary key**.
-- Ranh giới dữ liệu riêng tư và chính sách bảo mật của công cụ search.
-- Paging/cursor và kết quả thay đổi khi dữ liệu tiếp tục được ingest.
+- Tenant/site authorization during both indexing and querying.
+- Syncing creates/updates/deletes, late-arriving events, and TTL/retention.
+- Stable event IDs, index replay, and deduplication.
+- Indexing lag between Cassandra and the search engine.
+- Rebuild time and rollback capabilities.
+- Mapping search results back to the **full Cassandra primary key**.
+- Data privacy boundaries and security policies of the search engine.
+- Paging/cursors and shifting results while new data continues ingesting.
 
-Không đánh đổi chính xác/độ mới dữ liệu chỉ vì có `LIKE` tiện lợi. Nếu search engine trả event ID không tồn tại nữa ở Cassandra, cần xử lý kết quả rỗng theo contract, không coi là lỗi “JOIN” của Cassandra.
+Do not trade away correctness or freshness merely for the convenience of `LIKE`. If the search engine returns an event ID that no longer exists in Cassandra, handle the empty lookup gracefully per contract rather than treating it as a Cassandra "JOIN" error.
 
-## 27. Kế hoạch di chuyển SASI legacy trước khi nâng cấp
+## 27. Legacy SASI Migration Plan Before Upgrading
 
-Giả sử một ứng dụng cũ chạy Cassandra 3.11/4.0 và có nhiều SASI index. Khi nâng lên Cassandra 5.0 hoặc một nền tảng không hỗ trợ SASI, không nên “đổi version rồi xem chuyện gì xảy ra”.
+Suppose a legacy application runs Cassandra 3.11/4.0 with multiple SASI indexes. When upgrading to Cassandra 5.0 or a platform without SASI support, never "bump the version and see what happens."
 
-Quy trình đề xuất:
+Recommended process:
 
-1. **Kiểm kê:** lấy DDL từ `DESCRIBE KEYSPACE` hoặc `system_schema.indexes`; nhận diện mọi index class SASI và options.
-2. **Tìm consumer:** rà soát repository `@Query`, `CqlTemplate`, câu CQL viết tay và các job dựa vào `LIKE`/range.
-3. **Phân loại access pattern:** equality/range đơn giản, cảnh báo theo site/time, substring/full-text hay báo cáo tổng hợp.
-4. **Chọn thay thế:** query-driven table, SAI được hỗ trợ, hoặc search/analytics engine.
-5. **Viết schema mới:** tạo index/table mới bằng migration có phiên bản và review trên staging.
-6. **Triển khai luồng đồng bộ:** dual-write hoặc projector idempotent từ nguồn sự kiện có thể replay.
-7. **Backfill:** chuyển dữ liệu lịch sử có checkpoint, giới hạn concurrency và áp lực lên cluster.
-8. **Đối soát:** so event IDs, row counts theo bucket, dữ liệu update/delete và trường hợp Unicode.
-9. **Canary:** chạy một phần query qua đường mới, đo p95/p99, tính đầy đủ và projection lag.
-10. **Chuyển traffic:** vô hiệu hóa đường query SASI trên ứng dụng, không tạo SASI mới.
-11. **Xóa index SASI:** chỉ sau khi chắc chắn không còn consumer và đã có đường rollback phù hợp.
-12. **Nâng cấp server:** theo tài liệu nâng cấp version cụ thể, kiểm tra schema và tính năng của bản mới.
+1. **Inventory:** extract DDL from `DESCRIBE KEYSPACE` or `system_schema.indexes`; identify every SASI index class and its options.
+2. **Find consumers:** audit repository `@Query` methods, `CqlTemplate` calls, handwritten CQL, and jobs relying on `LIKE`/ranges.
+3. **Classify access patterns:** simple equality/ranges, alerts by site/time, substring/full-text, or aggregate reports.
+4. **Choose replacements:** query-driven tables, supported SAI, or search/analytics engines.
+5. **Author new schemas:** create new indexes/tables via versioned migrations and review in staging.
+6. **Deploy sync flows:** dual-writes or an idempotent projector from a replayable event source.
+7. **Backfill:** migrate historical data with checkpoints, bounded concurrency, and controlled cluster pressure.
+8. **Reconcile:** compare event IDs, row counts per bucket, updated/deleted records, and Unicode edge cases.
+9. **Canary:** route a slice of queries through the new path, measuring p95/p99, completeness, and projection lag.
+10. **Switch traffic:** disable SASI query paths in the application and block creating new SASI indexes.
+11. **Drop SASI indexes:** only after confirming zero consumers remain and a proper rollback path exists.
+12. **Upgrade servers:** follow version-specific upgrade docs, verifying schemas and features on the new release.
 
-**Không tự kết luận việc drop SASI “không ảnh hưởng dữ liệu” đồng nghĩa không ảnh hưởng ứng dụng.** Table data vẫn tồn tại, nhưng các CQL trước đó cần SASI có thể không chạy được. Rollback code cũng không tự phục hồi dữ liệu projection nếu pipeline đã ghi thiếu.
+**Never conclude that because dropping SASI "does not touch table data" it will not affect the application.** Table data remains intact, yet CQL queries that previously depended on SASI may fail. Code rollback also cannot restore missing projection data if the sync pipeline dropped writes.
 
-Trong giai đoạn nâng cấp rolling với mixed-version nodes, phải tuân theo quy định compatibility của Cassandra; không thử index mới hoặc đổi flags tùy tiện trong khi cluster đang chuyển version.
+During rolling upgrades with mixed-version nodes, follow Cassandra's compatibility rules; do not test new indexes or toggle flags arbitrarily while the cluster is mid-upgrade.
 
-## 28. Troubleshooting khi SASI không hoạt động
+## 28. Troubleshooting When SASI Does Not Work
 
-| Hiện tượng | Khả năng nguyên nhân | Bước kiểm tra |
+| Symptom | Likely Cause | Inspection Steps |
 | --- | --- | --- |
-| `CREATE CUSTOM INDEX` bị từ chối | SASI disabled, thiếu quyền, class không được hỗ trợ | Server version, provider docs, `cassandra.yaml`, log |
-| Config cũ không có tác dụng sau nâng cấp | Tên flag đã đổi | `enable_sasi_indexes` vs `sasi_indexes_enabled` theo bảng version |
-| `LIKE` báo query không hợp lệ | SASI không có/disabled, mode không tương thích, chỉ có SAI | Index class, mode, supported operators |
-| `LIKE 'Bat%'` có kết quả nhưng `LIKE '%vol%'` lỗi | Prefix index không tương đương contains | Kiểm tra mode `PREFIX`/`CONTAINS` |
-| Kết quả tìm kiếm khác nhau sau update/delete | Index chưa sẵn sàng, replication/legacy correctness issue | So nguồn full-key, logs, rebuild/repair policy |
-| p99 tăng sau thêm SASI | Index build, write amplification, compaction hoặc fan-out | Đo CPU/I/O, index size, query selectivity |
-| Một node trả lỗi, node khác trả dữ liệu | Cấu hình/version hoặc index state không đồng nhất | Kiểm tra node versions, schema agreement, index status |
-| Thêm `LIMIT 50` vẫn chậm | Candidate scan/fan-out vẫn lớn | Thiết kế lại access pattern |
-| Đổi SASI → SAI nhưng LIKE ngừng hoạt động | Operator không tương đương | Tách use case substring sang search |
-| Cassandra 5.0 có trang docs SASI nhưng không tạo được | Docs legacy còn tồn tại, feature mặc định tắt/deprecated | Đối chiếu config 5.0 và hướng thay thế |
+| `CREATE CUSTOM INDEX` rejected | SASI disabled, missing privileges, unsupported class | Server version, provider docs, `cassandra.yaml`, logs |
+| Old config has no effect after upgrade | Flag name changed | `enable_sasi_indexes` vs `sasi_indexes_enabled` per version table |
+| `LIKE` reports invalid query | SASI absent/disabled, incompatible mode, only SAI present | Index class, mode, supported operators |
+| `LIKE 'Bat%'` returns results, yet `LIKE '%vol%'` fails | Prefix index is not equivalent to contains | Check `PREFIX`/`CONTAINS` mode |
+| Search results differ after updates/deletes | Index not ready, replication/legacy correctness issue | Compare against full-key source, logs, rebuild/repair policy |
+| p99 spikes after adding SASI | Index build, write amplification, compaction, or fan-out | Measure CPU/I/O, index size, query selectivity |
+| One node errors while another returns data | Inconsistent config/version or index state | Check node versions, schema agreement, index status |
+| Adding `LIMIT 50` is still slow | Candidate scan/fan-out remains large | Redesign access pattern |
+| Switched SASI -> SAI and `LIKE` stopped working | Operators are not equivalent | Move substring use cases to search |
+| Cassandra 5.0 has SASI docs yet index creation fails | Legacy docs remain, feature is off/deprecated by default | Check 5.0 config and replacement path |
 
-Khi debug, tránh tăng timeout và retry vô hạn. Một query rất rộng gây timeout rồi bị retry có thể làm cluster nặng hơn. Giới hạn tần suất, concurrency, đọc/ghi thử ở môi trường cô lập trước khi thay đổi cấu hình.
+When debugging, avoid cranking up timeouts and adding unbounded retries. A wide query that times out and gets retried can overload the cluster further. Limit query rate and concurrency, and test reads/writes in an isolated environment before changing configuration.
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài A — Đọc ma trận phiên bản
+### Exercise A — Reading the Version Matrix
 
-Một nhóm chuyển từ Cassandra 3.11 sang 4.1. Họ giữ cấu hình `enable_sasi_indexes: true`. Hãy chỉ ra vì sao không nên giả định index vẫn có thể tạo mới, tên cờ cần kiểm tra và trạng thái experimental của SASI trên 4.1.
+A team upgrades from Cassandra 3.11 to 4.1 while keeping `enable_sasi_indexes: true`. Explain why they must not assume indexes can still be newly created, which flag name to check, and SASI's experimental status in 4.1.
 
-**Gợi ý:** 3.11/4.0 dùng `enable_sasi_indexes`, 4.1 dùng `sasi_indexes_enabled`, mặc định false theo tài liệu. Không bật production chỉ để vượt lỗi.
+**Hint:** 3.11/4.0 use `enable_sasi_indexes`, whereas 4.1 uses `sasi_indexes_enabled`, defaulting to false per docs. Do not enable in production just to bypass errors.
 
-### Bài B — Phân biệt SASI và SAI
+### Exercise B — Distinguishing SASI and SAI
 
-Một PR thay `USING 'org.apache.cassandra.index.sasi.SASIIndex'` bằng `USING 'sai'` và giữ nguyên `WHERE message LIKE '%voltage%'`. Vì sao PR chưa thể được coi là tương thích?
+A PR replaces `USING 'org.apache.cassandra.index.sasi.SASIIndex'` with `USING 'sai'` while keeping `WHERE message LIKE '%voltage%'`. Why can this PR not yet be considered compatible?
 
-**Gợi ý:** SAI Cassandra 5.0 có tập operator riêng và không phải thay thế trực tiếp phép LIKE substring legacy.
+**Hint:** Cassandra 5.0 SAI has its own operator set and is not a direct drop-in replacement for legacy SASI substring `LIKE`.
 
-### Bài C — Đọc index từ catalog
+### Exercise C — Reading Indexes from the Catalog
 
-Viết CQL đọc `system_schema.indexes` cho bảng `telemetry.device_events`; xác định thông tin cần ghi vào báo cáo migration: tên, kind, class, cột, options và mode. Vì sao chỉ thấy tên index chưa chứng minh đã build đầy đủ?
+Write CQL to read `system_schema.indexes` for `telemetry.device_events`; identify the fields to record in a migration report: name, kind, class, column, options, and mode. Why does merely seeing the index name not prove it is fully built?
 
-### Bài D — Đánh giá chi phí
+### Exercise D — Cost Evaluation
 
-Một index `CONTAINS` phải xử lý 50 triệu message, nhiều message dài và cập nhật liên tục. Nêu ít nhất tám metrics bạn sẽ đo và điều kiện nào khiến nhóm dừng thử nghiệm.
+A `CONTAINS` index must handle 50 million messages, many long and continuously updated. List at least eight metrics you would measure and conditions that would make the team halt the experiment.
 
-**Gợi ý:** p95/p99, QPS, CPU, disk I/O, index size, flush/compaction, candidate rows, timeout, correctness sau delete/TTL.
+**Hint:** p95/p99, QPS, CPU, disk I/O, index size, flush/compaction, candidate rows, timeouts, correctness after deletes/TTLs.
 
-### Bài E — Thiết kế read model
+### Exercise E — Designing a Read Model
 
-Product muốn 50 `BATTERY_LOW` mới nhất theo tenant/site/day. Tạo bảng `alerts_by_site_type_day` với composite partition key và clustering time DESC; giải thích vì sao không cần SASI cho query này.
+Product wants the 50 newest `BATTERY_LOW` events by tenant/site/day. Design `alerts_by_site_type_day` with a composite partition key and descending timestamp clustering; explain why SASI is unnecessary for this query.
 
-### Bài F — Substring search
+### Exercise F — Substring Search
 
-Product muốn tìm message chứa từ khóa tiếng Việt không phân biệt dấu, có xếp hạng theo mức liên quan. Giải thích vì sao SASI legacy hoặc SAI equality không mặc nhiên đáp ứng yêu cầu; phác thảo kiến trúc search engine + Cassandra full-key lookup.
+Product wants to search messages containing accent-insensitive Vietnamese keywords, ranked by relevance. Explain why legacy SASI or SAI equality does not naturally meet this requirement; sketch a search engine + Cassandra full-key lookup architecture.
 
-### Bài G — Hành vi @Query
+### Exercise G — @Query Behavior
 
-Một repository có:
+A repository has:
 
 ~~~java
 @Query("SELECT * FROM device_events WHERE message LIKE ?0 LIMIT 50")
 List<DeviceEvent> legacySearchMessage(String pattern);
 ~~~
 
-Nếu server tắt SASI và không có index phù hợp, Java method sẽ có thể phản hồi thế nào? Vì sao thay bằng `CqlTemplate` không chữa lỗi?
+If the server disables SASI and has no matching index, how might the Java method respond? Why does switching to `CqlTemplate` not fix the error?
 
-**Gợi ý:** client gửi CQL, server quyết định hỗ trợ; có thể ném exception. Template không thay index implementation.
+**Hint:** the client sends CQL and the server decides support; it may throw an exception. Switching templates does not change server index implementations.
 
-### Bài H — Upgrade và rollback
+### Exercise H — Upgrade and Rollback
 
-Dự án có ba index SASI. Lập kế hoạch kiểm kê consumers, chọn thay thế, backfill, dual-write, canary, drop index và nâng Cassandra. Nêu ít nhất ba failure mode phải theo dõi khi chuyển đổi.
+A project has three SASI indexes. Plan how to inventory consumers, pick replacements, backfill, dual-write, canary, drop indexes, and upgrade Cassandra. Name at least three failure modes to monitor during the cutover.
 
-### Bài I — Kiểm tra dữ liệu thiếu do index
+### Exercise I — Investigating Missing Rows from an Index
 
-Một câu query SASI trả 95 event, nhưng kiểm tra nguồn theo full keys có 100 event khớp điều kiện. Trình bày cách thu bằng chứng, phân biệt thiếu do analyzer/index/build và dữ liệu bị xóa/TTL, và vì sao không nên chấp nhận kết quả thiếu chỉ vì latency tốt.
+A SASI query returns 95 events, whereas checking the source by full keys finds 100 matching events. Describe how to gather evidence, distinguish misses caused by analyzers/indexes/builds vs. deleted/TTL-expired data, and explain why missing results must never be accepted just because latency is good.
 
-**Tiêu chí đạt:** người học nhận diện đúng SASI là experimental/deprecated, đối chiếu flags theo version, phân biệt SASI/SAI, hiểu mode và LIKE, không dùng index để che mô hình query sai, xây được kế hoạch kiểm thử/migration có tính đến kết quả đúng và hiệu năng.
+**Passing criteria:** learners accurately identify SASI as experimental/deprecated, match flags by version, distinguish SASI from SAI, understand modes and `LIKE`, avoid masking flawed query models with indexes, and build test/migration plans covering both correctness and performance.
 
-## 30. Checklist trước khi sử dụng hoặc loại bỏ SASI
+## 30. Checklist Before Using or Removing SASI
 
-- [ ] Đã xác nhận bản Cassandra **thật** và bản phân phối/managed provider?
-- [ ] Đã kiểm tra SASI được bật, được hỗ trợ và được khuyến nghị hay chỉ có tài liệu legacy?
-- [ ] Đã đối chiếu `enable_sasi_indexes`/`sasi_indexes_enabled` theo đúng version?
-- [ ] Đã kiểm tra schema/index class, options, mode và analyzer thực tế?
-- [ ] Query có cần full-text/substring hay chỉ cần equality/range?
-- [ ] Có thể giải quyết bằng partition key, clustering và read model thay vì index không?
-- [ ] Đã phân biệt operator SASI `LIKE` với operator SAI thực sự hỗ trợ?
-- [ ] Không nhầm `LIMIT` và paging với bảo đảm ít partition/row được đọc?
-- [ ] Đã đo write amplification, index build, compaction, CPU/I/O và p99?
-- [ ] Đã đối chiếu kết quả với nguồn full-key sau insert/update/delete/TTL?
-- [ ] Có integration test theo version và test không có SASI?
-- [ ] Có kế hoạch migration sang SAI/read model/search khi nâng cấp?
-- [ ] Đã xử lý backfill, replay, idempotency, consistency và reconciliation?
-- [ ] Không bật experimental index hoặc rebuild trên production khi chưa có quy trình kiểm soát?
-- [ ] Có log, metrics, owner, ngưỡng cảnh báo và rollback khi đường truy vấn mới lỗi?
+- [ ] Verified the **actual** Cassandra version and distribution/managed provider?
+- [ ] Checked whether SASI is enabled, supported, and recommended, or merely documented as legacy?
+- [ ] Checked `enable_sasi_indexes`/`sasi_indexes_enabled` for the exact version?
+- [ ] Inspected the actual schema/index class, options, mode, and analyzer?
+- [ ] Does the query need full-text/substring search, or just equality/range?
+- [ ] Can this be solved with partition keys, clustering, and read models instead of an index?
+- [ ] Distinguished SASI `LIKE` operators from operators SAI actually supports?
+- [ ] Avoided confusing `LIMIT` and paging with a guarantee that few partitions/rows are scanned?
+- [ ] Measured write amplification, index builds, compaction, CPU/I/O, and p99?
+- [ ] Reconciled results against full-key sources after inserts, updates, deletes, and TTLs?
+- [ ] Written version-specific integration tests as well as tests without SASI?
+- [ ] Prepared a migration plan to SAI, read models, or search when upgrading?
+- [ ] Handled backfill, replay, idempotency, consistency, and reconciliation?
+- [ ] Avoided enabling experimental indexes or running rebuilds in production without controlled procedures?
+- [ ] Set up logs, metrics, owners, alert thresholds, and rollback when a new query path fails?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — SASI Index, tài liệu legacy](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/SASI.html): cách tạo custom index, `PREFIX`, `CONTAINS`, `SPARSE` và ví dụ `LIKE`.
-- [Apache Cassandra 3.11 — cassandra.yaml](https://cassandra.apache.org/doc/3.11/cassandra/configuration/cass_yaml_file.html): cờ `enable_sasi_indexes` và default.
-- [Apache Cassandra 4.0 — cassandra.yaml](https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html): cờ `enable_sasi_indexes` và default.
-- [Apache Cassandra 4.1 — cassandra.yaml](https://cassandra.apache.org/doc/4.1/cassandra/configuration/cass_yaml_file.html): cờ `sasi_indexes_enabled` và default.
-- [Apache Cassandra 5.0 — cassandra.yaml](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): trạng thái SASI experimental và mặc định tắt.
-- [Apache Cassandra — SAI Overview](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-overview.html): khái niệm SAI.
-- [Apache Cassandra — SAI FAQ](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-faq.html): phạm vi support và các toán tử, gồm giới hạn `LIKE`.
-- [Apache Cassandra — Indexing concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html): so sánh primary indexing, 2i và SAI.
-- [Apache Cassandra — CEP-7 Storage Attached Index](https://cwiki.apache.org/confluence/spaces/CASSANDRA/pages/158873324/CEP-7%2BStorage%2BAttached%2BIndex): định hướng phát triển SAI và vòng đời SASI.
-- [Spring Data Cassandra — Cassandra Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query` và bind CQL.
-- [Spring Data Cassandra — CqlTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): thực thi CQL và ánh xạ row.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): mapping entity và composite primary key.
+- [Apache Cassandra — SASI Index, legacy documentation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/SASI.html): custom index creation, `PREFIX`, `CONTAINS`, `SPARSE`, and `LIKE` examples.
+- [Apache Cassandra 3.11 — cassandra.yaml](https://cassandra.apache.org/doc/3.11/cassandra/configuration/cass_yaml_file.html): `enable_sasi_indexes` flag and default.
+- [Apache Cassandra 4.0 — cassandra.yaml](https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html): `enable_sasi_indexes` flag and default.
+- [Apache Cassandra 4.1 — cassandra.yaml](https://cassandra.apache.org/doc/4.1/cassandra/configuration/cass_yaml_file.html): `sasi_indexes_enabled` flag and default.
+- [Apache Cassandra 5.0 — cassandra.yaml](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): SASI experimental status and disabled-by-default setting.
+- [Apache Cassandra — SAI Overview](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-overview.html): SAI concepts.
+- [Apache Cassandra — SAI FAQ](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-faq.html): support scope and operators, including `LIKE` limits.
+- [Apache Cassandra — Indexing concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html): comparing primary indexing, 2i, and SAI.
+- [Apache Cassandra — CEP-7 Storage Attached Index](https://cwiki.apache.org/confluence/spaces/CASSANDRA/pages/158873324/CEP-7%2BStorage%2BAttached%2BIndex): SAI roadmap and SASI lifecycle.
+- [Spring Data Cassandra — Cassandra Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query` and CQL binding.
+- [Spring Data Cassandra — CqlTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): CQL execution and row mapping.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): entity and composite primary key mapping.

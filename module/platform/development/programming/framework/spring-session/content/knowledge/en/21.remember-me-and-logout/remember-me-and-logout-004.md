@@ -1,24 +1,24 @@
-# Khoảng không hoạt động, gia hạn phiên và tuổi thọ tuyệt đối của đăng nhập
+# Inactive interval, session renewal, and absolute login lifetime
 
-Spring Session quản lý thời hạn của session dựa trên khoảng không hoạt động: khi người dùng tiếp tục gửi request sử dụng phiên, thời điểm truy cập được cập nhật và cửa sổ hết hạn có thể trượt về phía trước. Cách này thuận tiện cho trải nghiệm người dùng, nhưng một phiên có hoạt động liên tục có thể tồn tại rất lâu. Với ứng dụng nhạy cảm, cần phân biệt **idle timeout** (hết hạn do không hoạt động) với **absolute login lifetime** (giới hạn tổng thời gian kể từ lần xác thực gần nhất).
+Spring Session manages session expiration based on an inactive interval: as the user continues sending requests that use the session, the last accessed time is updated and the expiration window can slide forward. This is convenient for user experience, but a continuously active session can remain alive for a very long time. For sensitive applications, you must distinguish **idle timeout** (expiration due to inactivity) from **absolute login lifetime** (capping the total time since the last authentication).
 
-Ba đồng hồ thường bị nhầm lẫn là timeout của session phía server, tuổi thọ cookie ở trình duyệt và thời hạn của Remember-Me credential. Chúng có thể được cấu hình độc lập. Session hết hạn không có nghĩa Remember-Me cookie đã hết hạn; cookie còn tồn tại cũng không có nghĩa session trong Redis/JDBC vẫn còn. Thiết kế an toàn phải xác định rõ chính sách cho từng loại thời hạn và cách chúng tương tác khi người dùng hoạt động, đăng xuất hoặc được xác thực lại.
+Three clocks are commonly confused: server-side session timeout, browser cookie lifetime, and Remember-Me credential validity. They can be configured independently. An expired session does not mean the Remember-Me cookie has expired; a cookie still existing does not mean the session in Redis/JDBC still exists. A secure design must explicitly define the policy for each lifetime and how they interact when the user is active, logs out, or re-authenticates.
 
-## 1. Ba khái niệm thời hạn
+## 1. Three lifetime concepts
 
-| Khái niệm | Bắt đầu tính từ | Được gia hạn khi nào? | Nơi kiểm soát |
+| Concept | Measured from | Renewed when? | Where controlled |
 |---|---|---|---|
-| Idle timeout | Lần truy cập session gần nhất | Khi request tiếp tục sử dụng session | Spring Session repository / cấu hình session |
-| Absolute login lifetime | Thời điểm xác thực thành công gần nhất | Không gia hạn bởi hoạt động thông thường; chỉ reset sau xác thực lại theo chính sách | Logic bảo mật của ứng dụng hoặc token có thời hạn |
-| Cookie/Remember-Me lifetime | Thời điểm cookie được phát hành hoặc cập nhật | Tùy thuộc cách phát hành cookie và loại Remember-Me | Cookie resolver và Spring Security Remember-Me |
+| Idle timeout | Most recent session access | When a subsequent request uses the session | Spring Session repository / session configuration |
+| Absolute login lifetime | Most recent successful authentication time | Not renewed by regular activity; only reset after re-authentication per policy | Application security logic or time-bounded tokens |
+| Cookie/Remember-Me lifetime | When the cookie is issued or updated | Depends on cookie issuance and Remember-Me type | Cookie resolver and Spring Security Remember-Me |
 
-Idle timeout trả lời câu hỏi: “Người dùng đã không sử dụng phiên trong bao lâu?” Absolute lifetime trả lời: “Đã bao lâu kể từ khi danh tính được xác thực gần nhất?” Cookie lifetime trả lời: “Trình duyệt còn giữ và gửi credential này trong bao lâu?” Ba câu hỏi khác nhau nên không thể dùng một thuộc tính timeout duy nhất để giải quyết cả ba.
+Idle timeout answers: "How long has the user been inactive on this session?" Absolute lifetime answers: "How long has it been since identity was last authenticated?" Cookie lifetime answers: "How long does the browser continue storing and sending this credential?" Because these are three different questions, a single timeout property cannot solve all three.
 
-## 2. Idle timeout trong Spring Session
+## 2. Idle timeout in Spring Session
 
-Idle timeout là khoảng thời gian tối đa một session được phép không hoạt động. Trong Servlet API, `HttpSession.setMaxInactiveInterval(int seconds)` đặt thời gian tính bằng giây. Với Spring Session, session abstraction lưu khoảng không hoạt động và repository sử dụng thông tin truy cập để xác định lúc phiên hết hạn.
+Idle timeout is the maximum duration a session is allowed to remain inactive. In the Servlet API, `HttpSession.setMaxInactiveInterval(int seconds)` sets this duration in seconds. With Spring Session, the session abstraction stores the inactive interval and the repository uses access metadata to determine when the session expires.
 
-Ví dụ đặt timeout 30 phút cho session hiện tại:
+Example setting a 30-minute timeout for the current session:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -31,16 +31,16 @@ class SessionPreferenceController {
     @PostMapping("/session/timeout")
     String configureTimeout(HttpSession session) {
         session.setMaxInactiveInterval(30 * 60);
-        return "Idle timeout đã được đặt thành 30 phút";
+        return "Idle timeout has been set to 30 minutes";
     }
 }
 ```
 
-Với Spring Session API, có thể thao tác qua `Session` và `Duration` tùy implementation/version. Nếu chỉ cần timeout chung cho ứng dụng, nên cấu hình ở cấp ứng dụng thay vì đặt lại trong từng controller.
+With the Spring Session API, you can also work via `Session` and `Duration` depending on implementation/version. If you only need a global timeout for the application, configure it at the application level instead of resetting it in individual controllers.
 
-### Cấu hình timeout chung
+### Global timeout configuration
 
-Với Spring Boot và Spring Session, có thể cấu hình thời hạn session bằng thuộc tính `spring.session.timeout`:
+With Spring Boot and Spring Session, you can configure session lifetime using the `spring.session.timeout` property:
 
 ```yaml
 spring:
@@ -48,7 +48,7 @@ spring:
     timeout: 30m
 ```
 
-Trong cấu hình Java Servlet truyền thống, Redis hoặc JDBC annotation cũng có thuộc tính timeout, ví dụ:
+In traditional Servlet Java configuration, Redis or JDBC annotations also provide a timeout attribute, for example:
 
 ```java
 @Configuration
@@ -57,7 +57,7 @@ class RedisSessionConfiguration {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Configuration
@@ -66,71 +66,71 @@ class JdbcSessionConfiguration {
 }
 ```
 
-Tên thuộc tính và cách auto-configuration áp dụng timeout phụ thuộc phiên bản Spring Boot/Spring Session. Kiểm tra metadata cấu hình của đúng phiên bản dự án trước khi triển khai.
+Property names and how auto-configuration applies timeouts depend on the Spring Boot/Spring Session version. Check the configuration metadata for your exact project version before deploying.
 
-## 3. Cửa sổ idle trượt theo hoạt động
+## 3. Sliding idle window with activity
 
-Giả sử idle timeout là 30 phút. Nếu người dùng truy cập session lúc 09:00, phiên có thể hết hạn sau khi không có lần truy cập phù hợp trong khoảng 30 phút. Nếu người dùng tiếp tục gửi request sử dụng session lúc 09:20, thời điểm truy cập được cập nhật và cửa sổ idle mới được tính từ lần truy cập đó.
+Suppose the idle timeout is 30 minutes. If a user accesses the session at 09:00, the session can expire if no eligible access occurs within 30 minutes. If the user sends another request using the session at 09:20, the last accessed time is updated and a new idle window begins from that access.
 
 ```mermaid
 flowchart LR
-    A[09:00: request dùng session] --> B[Idle window 30 phút]
-    B --> C[09:20: request tiếp theo]
-    C --> D[Last access được cập nhật]
-    D --> E[Idle window mới đến khoảng 09:50]
+    A[09:00: request uses session] --> B[30-minute idle window]
+    B --> C[09:20: subsequent request]
+    C --> D[Last access updated]
+    D --> E[New idle window until ~09:50]
 ```
 
-Đây là **sliding expiration**. Người dùng hoạt động đều đặn có thể duy trì session lâu hơn nhiều so với timeout ban đầu. Điều đó phù hợp với giỏ hàng hoặc biểu mẫu dài, nhưng không đủ để thực thi giới hạn đăng nhập tối đa của một hệ thống tài chính hoặc quản trị.
+This is **sliding expiration**. Users who remain steadily active can keep a session alive much longer than the initial timeout. That suits shopping carts or long forms, but is insufficient to enforce a maximum login cap in a financial or administrative system.
 
-Việc cập nhật last access phụ thuộc request có sử dụng session và cách repository tích hợp với request lifecycle. Một request tĩnh không truy cập session không nhất thiết có cùng tác động như request sử dụng `HttpSession`. Khi đo timeout, hãy kiểm thử qua đúng filter và repository của ứng dụng.
+Whether last access is updated depends on whether the request uses the session and how the repository integrates with the request lifecycle. A static request that never touches the session does not necessarily have the same effect as a request using `HttpSession`. When measuring timeouts, test through your application's actual filters and repository.
 
-## 4. Redis và JDBC thực thi idle expiration ra sao?
+## 4. How Redis and JDBC enforce idle expiration
 
-Spring Session cung cấp cùng ý nghĩa timeout ở API, nhưng kho lưu trữ thực thi và dọn dữ liệu theo cách khác nhau.
+Spring Session exposes the same timeout semantics at the API level, but data stores enforce and clean up data differently.
 
-| Kho lưu trữ | Cách thể hiện timeout | Cách dọn dữ liệu |
+| Data store | How timeout is represented | How data is cleaned up |
 |---|---|---|
-| Redis | Repository cập nhật expiration/TTL cho dữ liệu session và các cấu trúc liên quan | Redis expiration cùng cơ chế cleanup/index của Spring Session |
-| JDBC | Lưu `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, `EXPIRY_TIME` trong bảng session | Repository và job cleanup xóa các hàng hết hạn theo cơ chế được cấu hình |
+| Redis | Repository updates expiration/TTL for session data and related structures | Redis expiration combined with Spring Session cleanup/index mechanisms |
+| JDBC | Stores `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, `EXPIRY_TIME` in session tables | Repository and cleanup job delete expired rows per configured schedule |
 
-Redis TTL có thể loại bỏ key sau khi hết hạn; thời điểm key thực sự bị xóa và notification có thể trễ so với lúc TTL về 0. Với JDBC, dữ liệu hết hạn có thể còn trong bảng cho đến khi tác vụ cleanup chạy, nhưng repository vẫn phải coi session hết hạn là không hợp lệ khi tìm theo ID.
+Redis TTL can evict keys upon expiration; actual deletion timing and notifications may lag behind the moment TTL hits 0. With JDBC, expired rows may remain in the table until the cleanup job runs, though the repository must still treat expired sessions as invalid when looked up by ID.
 
-Không nên coi việc hàng dữ liệu còn tồn tại trong database là bằng chứng session vẫn được phép sử dụng. Quyết định hợp lệ phải dựa trên timeout và logic repository, không chỉ nhìn thấy một key hoặc row trong công cụ quản trị.
+Do not treat the physical presence of a row in the database as proof that a session is still permitted for use. Validity decisions must rely on timeout and repository logic, not merely seeing a key or row in an admin tool.
 
-## 5. Vì sao idle timeout chưa đủ?
+## 5. Why idle timeout alone is not enough
 
-Một người dùng có thể giữ tab mở và gửi request định kỳ. Nếu mỗi request làm mới last access, idle timeout liên tục được gia hạn. Ví dụ timeout 30 phút không bảo đảm người dùng phải xác thực lại sau 30 phút; nó chỉ hết hạn khi session không được sử dụng trong 30 phút.
+A user can leave a tab open and send periodic requests. If every request refreshes last access, the idle timeout is continuously extended. For example, a 30-minute timeout does not guarantee the user must re-authenticate after 30 minutes; it only expires when the session goes unused for 30 minutes.
 
-Với các chức năng nhạy cảm, thường cần thêm giới hạn tuyệt đối:
+For sensitive capabilities, an absolute limit is usually also required:
 
-- Bắt buộc xác thực lại sau một khoảng thời gian kể từ lần đăng nhập, dù người dùng vẫn hoạt động.
-- Giới hạn thời gian một phiên quản trị có thể tồn tại.
-- Yêu cầu xác thực mạnh lại trước thao tác chuyển tiền, đổi mật khẩu hoặc thay đổi thông tin bảo mật.
-- Giới hạn thời gian hiệu lực của một Remember-Me credential.
+- Force re-authentication after a fixed duration from login, even if the user remains active.
+- Cap how long an administrative session can exist.
+- Require strong re-authentication before money transfers, password changes, or security setting updates.
+- Bound the validity period of a Remember-Me credential.
 
-Idle timeout và absolute lifetime nên cùng được áp dụng. Thời điểm hết hạn hiệu lực có thể mô hình hóa như sau:
+Idle timeout and absolute lifetime should be enforced together. The effective expiration time can be modeled as:
 
 \[
 T_{expire} = \min(T_{lastAccess} + T_{idle},\ T_{authenticatedAt} + T_{absolute})
 \]
 
-Trong đó `T_idle` là khoảng không hoạt động tối đa và `T_absolute` là tuổi thọ đăng nhập tối đa. Request hoạt động có thể cập nhật `T_lastAccess`, nhưng không được tự động cập nhật `T_authenticatedAt`.
+Where `T_idle` is the maximum inactive interval and `T_absolute` is the maximum login lifetime. Active requests may update `T_lastAccess`, but must not automatically update `T_authenticatedAt`.
 
-## 6. Absolute login lifetime không tự có từ idle timeout
+## 6. Absolute login lifetime does not come automatically from idle timeout
 
-Spring Session cung cấp timeout không hoạt động thông qua `maxInactiveInterval`. Thuộc tính này không phải bộ đếm tuổi thọ tuyệt đối của lần xác thực. Muốn giới hạn tổng thời gian đăng nhập, ứng dụng cần lưu mốc xác thực ban đầu và kiểm tra nó trên các request cần bảo vệ, hoặc sử dụng credential có thời hạn tuyệt đối do hệ thống xác thực quản lý.
+Spring Session provides inactivity timeout via `maxInactiveInterval`. This property is not an absolute lifetime counter for authentication. To limit total login duration, the application must store the initial authentication timestamp and check it on protected requests, or use credentials with an absolute lifetime managed by the authentication system.
 
-Một thuộc tính session thường dùng để minh họa là `AUTHENTICATED_AT`:
+An illustrative session attribute commonly used is `AUTHENTICATED_AT`:
 
 ```java
 private static final String AUTHENTICATED_AT = "security.authenticatedAt";
 ```
 
-Giá trị này phải được đặt sau khi xác thực thành công và giữ nguyên trong suốt phiên. Không cập nhật nó mỗi khi người dùng gửi request, vì như vậy absolute lifetime sẽ biến thành một idle timeout thứ hai.
+This value must be set after successful authentication and remain unchanged throughout the session. Do not update it on every request, as that would turn absolute lifetime into a second idle timeout.
 
-### Ghi mốc xác thực khi đăng nhập
+### Recording the authentication timestamp at login
 
-Ví dụ helper được gọi từ authentication success handler sau khi Spring Security hoàn tất session authentication strategy:
+Example helper called from an authentication success handler after Spring Security completes its session authentication strategy:
 
 ```java
 import java.time.Clock;
@@ -153,13 +153,13 @@ class AuthenticationTimeRecorder {
 }
 ```
 
-Trong ứng dụng thực tế, gọi helper này từ success handler hoặc thành phần tương đương sau khi xác thực thành công. Nếu ứng dụng có nhiều cơ chế đăng nhập, tất cả phải ghi mốc theo cùng chính sách. Với session được tạo trước đăng nhập, cần bảo đảm mốc được ghi sau khi session fixation protection đã chạy để timestamp gắn với session đã xác thực.
+In a real application, call this helper from a success handler or equivalent component after authentication succeeds. If the application supports multiple login mechanisms, all of them must record the timestamp under the same policy. For pre-login sessions, ensure the timestamp is recorded after session fixation protection runs so it is bound to the authenticated session.
 
-## 7. Kiểm tra absolute lifetime trên mỗi request
+## 7. Checking absolute lifetime on every request
 
-Một filter có thể kiểm tra timestamp trước khi Spring Security tải `SecurityContext` từ session. Filter phải chạy sau `springSessionRepositoryFilter` để request đã được bọc bởi Spring Session, nhưng trước thành phần tải SecurityContext. Trong `SecurityFilterChain`, có thể đặt custom filter trước `SecurityContextHolderFilter`.
+A filter can check the timestamp before Spring Security loads `SecurityContext` from the session. The filter must run after `springSessionRepositoryFilter` so the request is already wrapped by Spring Session, yet before the component that loads `SecurityContext`. In `SecurityFilterChain`, you can place a custom filter before `SecurityContextHolderFilter`.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```java
 import java.io.IOException;
@@ -208,27 +208,27 @@ class AbsoluteLoginLifetimeFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây là khung minh họa, cần hoàn thiện theo chính sách của ứng dụng. Ví dụ chỉ invalidate khi tìm thấy timestamp kiểu `Instant`; hệ thống production phải quyết định rõ cách xử lý session đã xác thực nhưng thiếu timestamp. Với chính sách nghiêm ngặt, có thể từ chối phiên thiếu mốc hoặc buộc xác thực lại thay vì coi phiên đó là vô hạn. Không tự gán `authenticatedAt = now` ở mỗi request.
+This is an illustrative skeleton and must be completed according to your application's policy. For instance, it only invalidates when finding a timestamp of type `Instant`; a production system must explicitly decide how to handle an authenticated session missing the timestamp. Under a strict policy, reject sessions missing the timestamp or force re-authentication rather than treating them as unbounded. Never auto-assign `authenticatedAt = now` on every request.
 
-Khi session bị invalidate trước khi `SecurityContextHolderFilter` chạy, SecurityContext không được khôi phục từ session cũ. Ứng dụng cũng cần bảo đảm response hết hạn cookie theo resolver đang dùng và request tiếp theo được yêu cầu xác thực lại. Với nhiều filter chain, kiểm tra filter được áp dụng cho tất cả chain stateful có liên quan.
+When a session is invalidated before `SecurityContextHolderFilter` runs, `SecurityContext` is not restored from the old session. The application must also ensure the response expires the cookie per the active resolver and the next request requires re-authentication. With multiple filter chains, verify the filter applies to all relevant stateful chains.
 
-## 8. Re-authentication và gia hạn tuyệt đối
+## 8. Re-authentication and absolute renewal
 
-Absolute lifetime thường được reset khi người dùng thực hiện xác thực lại đầy đủ theo chính sách, không phải khi chỉ gửi request bình thường. Ví dụ:
+Absolute lifetime is typically reset when the user performs full re-authentication per policy, not on ordinary requests. Examples:
 
-- Đăng nhập lại bằng mật khẩu và MFA.
-- Thực hiện step-up authentication cho thao tác có rủi ro cao.
-- Được xác thực lại qua nhà cung cấp danh tính với yêu cầu freshness phù hợp.
+- Logging in again with password and MFA.
+- Completing step-up authentication for high-risk actions.
+- Being re-authenticated by an identity provider with appropriate freshness requirements.
 
-Không phải mọi lần xác thực thành công đều nên reset cùng một đồng hồ. Một ứng dụng có thể có hai mốc: thời điểm đăng nhập phiên và thời điểm xác thực mạnh gần nhất. Thao tác nhạy cảm có thể yêu cầu `recentAuthenticationAt` trong vòng 5 phút, trong khi absolute login lifetime có thể là 8 giờ.
+Not every successful authentication should reset the same clock. An application may maintain two timestamps: session login time and most recent strong authentication time. Sensitive operations may require `recentAuthenticationAt` within 5 minutes, while absolute login lifetime may be 8 hours.
 
-Nếu ứng dụng hỗ trợ impersonation hoặc chuyển vai trò, cần xác định đó có phải lần xác thực mới hay chỉ thay đổi ngữ cảnh. Không reset absolute lifetime chỉ vì người dùng chuyển màn hình hoặc đổi tenant.
+If the application supports impersonation or role switching, determine whether that counts as a new authentication or merely a context switch. Do not reset absolute lifetime simply because the user navigates screens or switches tenants.
 
-## 9. Remember-Me cookie có thời hạn riêng
+## 9. Remember-Me cookies have their own expiration
 
-Spring Security Remember-Me cho phép người dùng được xác thực lại từ cookie sau khi session hiện tại đã mất hoặc hết hạn. Vì vậy, session timeout 30 phút không có nghĩa người dùng chắc chắn phải nhập mật khẩu sau 30 phút: nếu Remember-Me cookie vẫn hợp lệ, Spring Security có thể xác thực người dùng và tạo session mới.
+Spring Security Remember-Me allows users to be re-authenticated from a cookie after the current session is lost or expired. Therefore, a 30-minute session timeout does not guarantee the user must re-enter their password after 30 minutes: if the Remember-Me cookie is still valid, Spring Security can authenticate the user and create a new session.
 
-Remember-Me có thời hạn riêng, thường được cấu hình bằng `tokenValiditySeconds` trong `rememberMe(...)`. Ví dụ:
+Remember-Me has its own expiration, typically configured via `tokenValiditySeconds` in `rememberMe(...)`. Example:
 
 ```java
 http.rememberMe(remember -> remember
@@ -236,46 +236,46 @@ http.rememberMe(remember -> remember
         .tokenValiditySeconds(14 * 24 * 60 * 60));
 ```
 
-Đây là ví dụ cấu hình thời hạn 14 ngày; key phải được quản lý như secret, không hardcode giá trị dùng thật trong mã nguồn. Cơ chế token-based và persistent-token có chi tiết khác nhau, nhưng cookie Remember-Me không phải session cookie và thời hạn của nó không tự đồng bộ với `maxInactiveInterval`.
+This example configures a 14-day lifetime; the key must be managed as a secret and never hard-coded in source code. Token-based and persistent-token mechanisms differ in details, but the Remember-Me cookie is not the session cookie and its lifetime does not automatically synchronize with `maxInactiveInterval`.
 
-Nếu yêu cầu là “người dùng phải nhập lại thông tin xác thực sau tối đa 8 giờ”, chỉ đặt idle timeout 30 phút và Remember-Me 14 ngày là chưa đủ. Remember-Me có thể tái xác thực và tạo session mới. Cần giới hạn tuổi thọ của Remember-Me credential hoặc lưu mốc xác thực gốc được kiểm tra xuyên suốt các lần khôi phục session.
+If the requirement is "the user must re-enter credentials after at most 8 hours," setting a 30-minute idle timeout and 14-day Remember-Me is insufficient. Remember-Me can re-authenticate and create a new session. You must cap the lifetime of the Remember-Me credential or retain the original authentication timestamp checked across session restorations.
 
-## 10. Tránh Remember-Me làm vòng đời đăng nhập kéo dài vô hạn
+## 10. Preventing Remember-Me from extending login lifetime indefinitely
 
-Nếu mỗi lần Remember-Me cookie tự động xác thực lại đều tạo session mới và ứng dụng ghi `authenticatedAt = now`, người dùng có thể kéo dài trạng thái đăng nhập vô hạn bằng cách quay lại trước khi cookie hết hạn. Để giới hạn tổng tuổi thọ, cần chọn một trong các chính sách:
+If every automatic re-authentication via the Remember-Me cookie creates a new session and the application sets `authenticatedAt = now`, users could extend their logged-in state indefinitely by returning before the cookie expires. To bound total lifetime, choose one of these policies:
 
-- Remember-Me cookie có thời hạn tuyệt đối ngắn hơn hoặc bằng giới hạn đăng nhập mong muốn.
-- Duy trì thời điểm xác thực gốc trong persistent token hoặc kho dữ liệu phía server và không reset khi auto-login.
-- Yêu cầu mật khẩu/MFA lại sau một khoảng thời gian tuyệt đối.
-- Vô hiệu hóa Remember-Me cho khu vực có yêu cầu xác thực mới thường xuyên.
+- Set the Remember-Me cookie's absolute expiration shorter than or equal to the desired login limit.
+- Preserve the original authentication timestamp in the persistent token or server-side store and do not reset it on auto-login.
+- Require password/MFA again after an absolute duration.
+- Disable Remember-Me for areas requiring frequent fresh authentication.
 
-Với persistent remember-me token, token rotation và phát hiện reuse có thể giúp giảm nguy cơ đánh cắp token, nhưng vẫn cần giới hạn thời hạn tổng. Cần xem xét chính sách khi token được xoay: thời gian hết hạn tuyệt đối có thể giữ nguyên theo lần cấp ban đầu, trong khi thời gian idle của token có thể được cập nhật theo hoạt động.
+With persistent remember-me tokens, token rotation and reuse detection help reduce token theft risk, but total lifetime must still be bounded. Consider policy when tokens rotate: absolute expiration can remain anchored to initial issuance, while token idle time can update with activity.
 
-## 11. Cookie session và thời hạn phía server
+## 11. Session cookies and server-side expiration
 
-Cookie session thường chứa session ID. Cookie có thể là cookie theo phiên trình duyệt hoặc cookie có `Max-Age`/`Expires`. Đây là thời hạn lưu ở client; nó không quyết định session còn hợp lệ trong repository hay không.
+The session cookie usually carries the session ID. It can be a browser-session cookie or a cookie with `Max-Age`/`Expires`. That is a client-side storage lifetime; it does not determine whether the session remains valid in the repository.
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 |---|---|
-| Cookie còn hạn nhưng Redis session hết TTL | Client gửi ID cũ; repository không tìm thấy phiên hợp lệ |
-| Session còn trong Redis nhưng cookie đã bị xóa | Trình duyệt không gửi ID; session có thể không được truy cập đến khi cleanup |
-| Cookie session bị xóa khi đóng trình duyệt | Không bảo đảm session server bị xóa ngay |
-| Remember-Me cookie còn hạn sau khi session hết hạn | Spring Security có thể tự xác thực lại và tạo session mới |
-| Absolute lifetime đã hết nhưng cookie còn hạn | Filter/chính sách server phải từ chối session hoặc credential cũ |
+| Cookie still valid while Redis session TTL expired | Client sends old ID; repository finds no valid session |
+| Session still in Redis while cookie was deleted | Browser does not send ID; session may go unaccessed until cleanup |
+| Session cookie cleared on browser close | Does not guarantee the server session is deleted immediately |
+| Remember-Me cookie still valid after session expires | Spring Security can auto-reauthenticate and create a new session |
+| Absolute lifetime expired while cookie remains valid | Server filter/policy must reject the old session or credential |
 
-Với Spring Session, cookie được phát hành bởi `HttpSessionIdResolver` hoặc resolver WebFlux tương ứng. Cookie cần `Secure`, `HttpOnly`, `SameSite`, `Path` và `Domain` phù hợp. Không đặt cookie `Max-Age` dài hơn chính sách mà không hiểu rằng server vẫn có thể từ chối session trước thời điểm cookie hết hạn.
+With Spring Session, cookies are issued by `HttpSessionIdResolver` or the corresponding WebFlux resolver. Cookies need appropriate `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain`. Do not set cookie `Max-Age` longer than policy without understanding that the server may still reject the session before the cookie expires.
 
-## 12. Logout phải kết thúc cả session và Remember-Me credential
+## 12. Logout must terminate both the session and Remember-Me credentials
 
-Logout trong ứng dụng Spring Security stateful thường cần:
+Logout in a stateful Spring Security application typically needs to:
 
-1. Invalidate `HttpSession`/Spring Session repository.
-2. Xóa `SecurityContext` khỏi request hiện tại.
-3. Hết hạn cookie session ở client.
-4. Xóa Remember-Me cookie và, với persistent-token service, vô hiệu hóa token phía server theo cơ chế hỗ trợ.
-5. Xử lý CSRF token và redirect/response theo chính sách ứng dụng.
+1. Invalidate `HttpSession`/Spring Session repository entry.
+2. Clear `SecurityContext` from the current request.
+3. Expire the session cookie on the client.
+4. Delete the Remember-Me cookie and, for persistent-token services, invalidate the server-side token per supported mechanism.
+5. Handle the CSRF token and redirect/response according to application policy.
 
-Khi dùng Spring Security logout DSL và đã cấu hình Remember-Me, hạ tầng logout có thể đăng ký handler để xóa Remember-Me token. Có thể chỉ định cookie bổ sung cần xóa:
+When using Spring Security's logout DSL with Remember-Me configured, the logout infrastructure can register handlers to clear Remember-Me tokens. You can specify additional cookies to delete:
 
 ```java
 http.logout(logout -> logout
@@ -285,64 +285,64 @@ http.logout(logout -> logout
         .deleteCookies("APPSESSION", "remember-me"));
 ```
 
-Tên cookie session phải khớp với resolver thực tế. Với Spring Session, session cookie có thể không mang tên mặc định của container. Nếu tự xây dựng logout endpoint, phải gọi đúng `WebSession.invalidate()` trong WebFlux hoặc invalidate session Servlet, đồng thời xóa Remember-Me credential bằng service tương ứng.
+The session cookie name must match the actual resolver. With Spring Session, the session cookie may not carry the container's default name. If building a custom logout endpoint, invoke `WebSession.invalidate()` in WebFlux or invalidate the Servlet session, and clear Remember-Me credentials via the appropriate service.
 
-Không chỉ xóa cookie phía trình duyệt mà bỏ token phía server nếu đang dùng persistent remember-me tokens. Ngược lại, xóa token phía server mà để cookie cũ tồn tại cũng có thể tạo request thất bại lặp lại cho đến khi cookie bị xóa; nên xử lý cả hai phía.
+Do not delete only the browser cookie while leaving the server-side token intact when using persistent remember-me tokens. Conversely, deleting the server-side token while leaving the old cookie around can trigger repeated failed requests until the cookie is cleared; handle both sides.
 
-## 13. Chọn timeout theo mức độ nhạy cảm
+## 13. Choosing timeouts based on sensitivity
 
-Không có một con số timeout phù hợp cho mọi hệ thống. Cần cân bằng trải nghiệm người dùng, nguy cơ thiết bị bị bỏ quên, loại dữ liệu và khả năng xác thực lại.
+No single timeout number fits every system. Balance user experience, unattended device risk, data sensitivity, and re-authentication feasibility.
 
-| Khu vực | Idle timeout tham khảo | Absolute lifetime tham khảo | Ghi chú |
+| Area | Reference idle timeout | Reference absolute lifetime | Notes |
 |---|---:|---:|---|
-| Cổng nội dung ít nhạy cảm | 30–60 phút | Theo chính sách sản phẩm | Có thể ưu tiên trải nghiệm |
-| Ứng dụng nghiệp vụ nội bộ | 15–30 phút | Một ca làm việc hoặc giới hạn tổ chức | Cần logout khi rời máy |
-| Trang quản trị | 5–15 phút | 1–4 giờ | Nên yêu cầu MFA/reauth cho thao tác nhạy cảm |
-| Thao tác tài chính quan trọng | Theo luồng ngắn | Re-auth freshness vài phút | Xác thực lại ngay trước giao dịch |
+| Low-sensitivity content portal | 30–60 minutes | Per product policy | Can prioritize convenience |
+| Internal business application | 15–30 minutes | One shift or org limit | Requires logout when stepping away |
+| Admin console | 5–15 minutes | 1–4 hours | Should require MFA/re-auth for sensitive actions |
+| Critical financial operations | Short per flow | Re-auth freshness of a few minutes | Re-authenticate immediately before transaction |
 
-Các con số chỉ là ví dụ để bắt đầu phân tích, không phải chuẩn bắt buộc. Chính sách cuối cùng cần dựa trên phân loại dữ liệu, yêu cầu pháp lý, threat model và hướng dẫn bảo mật của tổ chức.
+These numbers are starting examples for analysis, not mandatory standards. Final policies should be based on data classification, regulatory requirements, threat models, and organizational security guidelines.
 
-## 14. Kiểm thử idle timeout và absolute lifetime
+## 14. Testing idle timeout and absolute lifetime
 
-Kiểm thử cần chứng minh hai đồng hồ hoạt động độc lập:
+Tests must prove that the two clocks operate independently:
 
-1. Tạo session với idle timeout ngắn trong môi trường test.
-2. Gửi request sử dụng session trước khi idle timeout hết và xác nhận phiên tiếp tục hợp lệ.
-3. Không gửi request trong thời gian vượt idle timeout; xác nhận session không còn được repository chấp nhận.
-4. Tạo session mới, ghi `authenticatedAt` và gửi request định kỳ để làm mới idle timeout.
-5. Tiếp tục hoạt động vượt absolute lifetime; xác nhận filter vẫn invalidate hoặc yêu cầu xác thực lại.
-6. Kiểm tra request sau khi absolute lifetime hết không thể khôi phục SecurityContext từ session cũ.
-7. Kiểm tra Remember-Me cookie còn hạn có tạo session mới hay không và chính sách absolute có ngăn kéo dài vô hạn không.
-8. Logout và xác nhận session bị xóa, session cookie cùng Remember-Me cookie được hết hạn, token persistent bị thu hồi nếu dùng.
-9. Kiểm tra nhiều instance dùng cùng repository có cùng quyết định timeout.
-10. Kiểm tra session cũ thiếu `authenticatedAt` khi triển khai phiên bản có absolute lifetime.
+1. Create a session with a short idle timeout in the test environment.
+2. Send a request using the session before the idle timeout elapses and verify the session remains valid.
+3. Send no requests for longer than the idle timeout; verify the repository no longer accepts the session.
+4. Create a new session, record `authenticatedAt`, and send periodic requests to refresh the idle timeout.
+5. Continue activity past the absolute lifetime; verify the filter still invalidates or forces re-authentication.
+6. Verify a request after absolute lifetime expires cannot restore `SecurityContext` from the old session.
+7. Test whether a still-valid Remember-Me cookie creates a new session and whether the absolute policy prevents infinite extension.
+8. Log out and verify the session is deleted, both session and Remember-Me cookies are expired, and persistent tokens are revoked if used.
+9. Verify multiple instances sharing the repository make identical timeout decisions.
+10. Test legacy sessions missing `authenticatedAt` when deploying a version enforcing absolute lifetime.
 
-Nên dùng `Clock` có thể thay thế trong test để kiểm soát thời gian thay vì chờ thật nhiều phút. Với repository integration, dùng Redis/JDBC test riêng. Kiểm tra cả response cookie và trạng thái repository; chỉ kiểm tra một trong hai sẽ bỏ sót sự khác biệt giữa client và server.
+Use an injectable `Clock` in tests to control time rather than waiting many real minutes. For repository integration, use dedicated Redis/JDBC tests. Verify both response cookies and repository state; checking only one misses client/server discrepancies.
 
-## 15. Các lỗi thường gặp
+## 15. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Người dùng hoạt động cả ngày không bị đăng xuất | Chỉ có idle timeout dạng sliding | Bổ sung absolute login lifetime |
-| Session hết hạn nhưng người dùng vẫn tự đăng nhập lại | Remember-Me cookie vẫn hợp lệ | Đặt thời hạn Remember-Me và giới hạn xác thực gốc |
-| Cookie còn nhưng session không tồn tại | Server TTL ngắn hơn cookie lifetime | Xử lý ID cũ như session hết hạn; đồng bộ trải nghiệm |
-| Session trong JDBC còn row sau timeout | Cleanup chạy định kỳ, chưa xóa vật lý | Xác nhận repository từ chối phiên hết hạn; theo dõi cleanup |
-| Một số session không bị absolute timeout | Thiếu timestamp hoặc filter không chạy trên mọi chain | Quy định xử lý session thiếu mốc và kiểm tra filter chain |
-| Absolute lifetime bị reset mỗi request | Timestamp được ghi lại trong filter hoặc interceptor | Chỉ ghi khi xác thực mới thành công |
-| Logout vẫn có thể auto-login | Remember-Me cookie/token chưa bị xóa hoặc thu hồi | Kết hợp logout handler cho session và Remember-Me |
-| Một instance logout nhưng instance khác vẫn chấp nhận phiên | Không dùng chung repository hoặc dữ liệu bị cache cục bộ | Dùng store chung và kiểm thử nhiều instance |
+| User stays active all day without being logged out | Only sliding idle timeout is configured | Add absolute login lifetime |
+| Session expires but user still auto-logs back in | Remember-Me cookie remains valid | Cap Remember-Me lifetime and original authentication limit |
+| Cookie remains but session does not exist | Server TTL is shorter than cookie lifetime | Treat old ID as expired session; align experience |
+| Session row remains in JDBC after timeout | Cleanup runs periodically, not physically deleted yet | Verify repository rejects expired sessions; monitor cleanup |
+| Some sessions bypass absolute timeout | Missing timestamp or filter not active on all chains | Define handling for missing timestamps and verify filter chains |
+| Absolute lifetime resets on every request | Timestamp is written in a filter or interceptor | Write only upon fresh successful authentication |
+| Logout still allows auto-login | Remember-Me cookie/token not deleted or revoked | Combine logout handlers for session and Remember-Me |
+| One instance logs out while another still accepts the session | Repository not shared or data cached locally | Use a shared store and test multiple instances |
 
-## 16. Nguyên tắc thiết kế
+## 16. Design principles
 
-- Dùng idle timeout để giới hạn thời gian không hoạt động, không coi nó là tuổi thọ tối đa của đăng nhập.
-- Đặt `maxInactiveInterval` phù hợp với mức độ nhạy cảm và trải nghiệm của ứng dụng.
-- Dùng `authenticatedAt` bất biến trong một lần đăng nhập để thực thi absolute lifetime.
-- Chỉ reset absolute lifetime sau xác thực lại theo chính sách; không reset bởi request thông thường.
-- Phân biệt thời hạn session server, session cookie và Remember-Me credential.
-- Nếu Remember-Me có thể tạo session mới, phải ngăn nó vượt qua giới hạn absolute login lifetime.
-- Đặt filter kiểm tra absolute lifetime ở vị trí chạy sau Spring Session filter và trước khi SecurityContext được tải.
-- Quy định rõ cách xử lý session cũ thiếu timestamp khi triển khai chính sách mới.
-- Logout phải invalidate session, xóa cookie và thu hồi Remember-Me token nếu có.
-- Kiểm thử bằng Clock điều khiển được, repository thật trong test và nhiều instance.
+- Use idle timeout to bound inactivity, not as the maximum login lifetime.
+- Set `maxInactiveInterval` according to application sensitivity and user experience.
+- Use an immutable `authenticatedAt` per login to enforce absolute lifetime.
+- Reset absolute lifetime only after policy-compliant re-authentication; never reset on ordinary requests.
+- Distinguish server session lifetime, session cookie lifetime, and Remember-Me credential lifetime.
+- If Remember-Me can create new sessions, prevent it from bypassing the absolute login lifetime cap.
+- Place the absolute lifetime check filter after the Spring Session filter and before `SecurityContext` is loaded.
+- Explicitly specify how to handle older sessions missing timestamps when rolling out the new policy.
+- Logout must invalidate the session, delete cookies, and revoke any Remember-Me tokens.
+- Test with a controllable `Clock`, real repositories in integration tests, and multiple instances.
 
-Spring Session cung cấp cơ chế idle expiration, thường được gia hạn theo hoạt động sử dụng session. Giới hạn này không tự đặt trần cho tổng thời gian đăng nhập. Ứng dụng cần thêm absolute login lifetime dựa trên mốc xác thực không trượt, đồng thời quản lý riêng session cookie và Remember-Me credential. Khi các thời hạn được thiết kế cùng nhau, người dùng có trải nghiệm hợp lý mà phiên đăng nhập vẫn kết thúc đúng giới hạn bảo mật.
+Spring Session provides idle expiration, typically renewed by session activity. This limit does not automatically cap total login duration. Applications need to add an absolute login lifetime based on a non-sliding authentication timestamp while managing session cookies and Remember-Me credentials separately. When these lifetimes are designed together, users get a smooth experience while login sessions still terminate within security boundaries.

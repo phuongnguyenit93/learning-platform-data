@@ -1,38 +1,38 @@
-# Thứ tự chạy structural test và behavioral test
+# Execution Order of Structural Tests and Behavioral Tests
 
-> **Chương:** Verification trong build  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc, đồng thời thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và thiết lập quality gate trong CI.
+> **Chapter:** Build Verification  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying Spring Modulith architectural boundaries with `ApplicationModules` and dependency rules, while practicing `@ApplicationModuleTest`, event, database, and integration testing, and setting up CI quality gates.
 
-## 1. Vì sao thứ tự kiểm thử quan trọng?
+## 1. Why Does Execution Order Matter?
 
-Hãy tưởng tượng một pull request thay đổi `orders.OrderService`. Developer vô tình gọi trực tiếp `inventory.internal.StockJpaRepository`. Ứng dụng vẫn biên dịch, nhưng đã vi phạm ranh giới module. Cùng pull request đó còn có nhiều unit test, bài kiểm thử module cần khởi tạo Spring context và một số integration test dùng database.
+Imagine a pull request modifying `orders.OrderService`. A developer accidentally invokes `inventory.internal.StockJpaRepository` directly. The application still compiles, yet it has violated module boundaries. That same pull request also includes many unit tests, module tests requiring Spring context startup, and several integration tests using a database.
 
-Nếu CI chạy tất cả bài test tích hợp nặng trước, nhóm có thể mất nhiều tài nguyên mới biết một lỗi **kiến trúc tĩnh** vốn có thể phát hiện sớm. Ngược lại, nếu chỉ chạy architectural test, build có thể xanh dù xử lý nghiệp vụ, transaction hoặc event bị hồi quy.
+If CI runs all heavy integration tests first, the team may spend substantial resources before learning about a **static architecture** violation that could have been caught early. Conversely, if only the architectural test runs, the build could be green even when business logic, transactions, or events have regressed.
 
-Vấn đề không chỉ là “test nào nhanh hơn”, mà còn là **test nào cần những điều kiện gì** và **một lỗi ở tầng này có cho phép kết luận về tầng khác hay không**.
+The issue is not just “which test is faster”, but **what prerequisites each test needs** and **whether an outcome at one layer lets you draw conclusions about another layer**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt structural test và behavioral test trong ứng dụng Spring Modulith.
-2. Đề xuất thứ tự chạy từ compile, architectural verification, unit test đến module/event/database/integration test.
-3. Giải thích vì sao quy trình CI nên phát hiện vi phạm cấu trúc sớm nhưng vẫn bắt buộc các kiểm thử hành vi cần thiết.
-4. Tổ chức Maven hoặc Gradle để thực thi các nhóm test đúng thời điểm, tránh lạm dụng thứ tự của từng phương thức `@Test`.
-5. Lựa chọn giữa pipeline tuần tự và song song dựa trên chi phí, độ trễ và chính sách chất lượng.
-6. Thiết kế thí nghiệm chứng minh structural gate và behavioral gate đều hoạt động.
+1. Distinguish structural tests from behavioral tests in a Spring Modulith application.
+2. Propose an execution order from compile, architectural verification, and unit tests to module/event/database/integration tests.
+3. Explain why a CI pipeline should catch structural violations early while still mandating required behavioral tests.
+4. Configure Maven or Gradle to run test groups at the right stage, avoiding misuse of per-method `@Test` ordering.
+5. Choose between sequential and parallel pipelines based on cost, latency, and quality policy.
+6. Design an experiment proving both the structural gate and behavioral gate work.
 
-## 2. Structural test và behavioral test trả lời hai câu hỏi khác nhau
+## 2. Structural Tests and Behavioral Tests Answer Two Different Questions
 
-### 2.1. Structural test: ứng dụng được nối với nhau có đúng quy tắc?
+### 2.1. Structural Test: Is the Application Wired According to Rules?
 
-Trong Spring Modulith, `ApplicationModules` mô hình hóa các application module của ứng dụng. Phương thức `verify()` kiểm tra các bất biến kiến trúc như:
+In Spring Modulith, `ApplicationModules` models the application's application modules. The `verify()` method checks architectural invariants such as:
 
-- Có chu trình phụ thuộc giữa các module hay không.
-- Module này có truy cập kiểu nằm ngoài API được công bố của module khác hay không.
-- Một module có phụ thuộc vào module ngoài danh sách `allowedDependencies` đã khai báo hay không.
+- Whether there are dependency cycles between modules.
+- Whether one module accesses types outside another module's published API.
+- Whether a module depends on a module outside its declared `allowedDependencies` list.
 
-Ví dụ, `orders` gọi `inventory.StockQuery` (API công bố) thường hợp lệ; `orders` dùng `inventory.internal.StockJpaRepository` có thể bị xem là vi phạm dù kiểu repository đó là `public` trong Java.
+For example, `orders` calling `inventory.StockQuery` (published API) is typically valid; `orders` using `inventory.internal.StockJpaRepository` can be flagged as a violation even if that repository type is `public` in Java.
 
-Structural test có thể chạy với JUnit thông thường:
+A structural test can run with regular JUnit:
 
 ```java
 package com.example.shop;
@@ -51,21 +51,21 @@ class ModuleArchitectureTest {
 }
 ```
 
-Lời gọi trên **không cần khởi động Spring ApplicationContext**, mở database hoặc chờ event listener. JUnit ghi FAIL nếu `verify()` báo vi phạm. Tuy nhiên, phạm vi của `ShopApplication.class` phải bao phủ các module cần kiểm chứng và bài test phải thật sự được build tool thực thi.
+The call above **does not need to start a Spring ApplicationContext**, open a database, or wait for event listeners. JUnit marks FAIL if `verify()` reports a violation. However, `ShopApplication.class`'s scope must cover the modules to verify, and the test must actually be executed by the build tool.
 
-### 2.2. Behavioral test: module có làm đúng việc không?
+### 2.2. Behavioral Test: Does the Module Do the Right Thing?
 
-Behavioral test kiểm tra hành vi quan sát được của một thành phần hoặc luồng nghiệp vụ. Ví dụ:
+Behavioral tests verify observable behavior of a component or business flow. Examples:
 
-- Khi tồn kho không đủ, `orders` phải từ chối đặt hàng.
-- Sau khi đặt hàng thành công, hệ thống phát sự kiện `OrderPlaced` với đúng thông tin.
-- Một listener phản ứng đúng với event và không làm ghi dữ liệu trùng khi xử lý lại.
-- Repository bảo đảm transaction và constraint dữ liệu.
-- API trả trạng thái và nội dung đáp ứng quy tắc nghiệp vụ.
+- When inventory is insufficient, `orders` must reject the order.
+- After an order succeeds, the system publishes an `OrderPlaced` event with the right payload.
+- A listener reacts properly to the event and avoids duplicate writes on retry.
+- Repositories preserve transactions and data constraints.
+- APIs return statuses and payloads matching business rules.
 
-Trong Spring Modulith, `@ApplicationModuleTest` giúp viết các bài test khởi tạo ngữ cảnh Spring tập trung vào một module, với chế độ bootstrap và các phần phụ thuộc được cấu hình cho tình huống kiểm thử. Đây là phép thử **runtime**, khác với phép kiểm phụ thuộc tĩnh.
+In Spring Modulith, `@ApplicationModuleTest` helps write tests that initialize a Spring context focused on a single module, with bootstrap mode and collaborators configured for the test scenario. This is a **runtime** check, distinct from static dependency verification.
 
-Ví dụ lớp module test chỉ minh họa phần bootstrap:
+Example module test class illustrating only the bootstrap aspect:
 
 ```java
 package com.example.shop.orders;
@@ -78,60 +78,60 @@ class OrderModuleBootstrapTest {
 
     @Test
     void bootstrapsOrderModule() {
-        // Test thành công khi ngữ cảnh module khởi tạo được.
-        // Các bài test nghiệp vụ cần thêm assertion và dữ liệu phù hợp.
+        // The test succeeds when the module context initializes.
+        // Business tests need to add appropriate assertions and data.
     }
 }
 ```
 
-Bài test này chứng minh khả năng bootstrap của một module trong phạm vi cấu hình, **chưa chứng minh** quy trình đặt hàng chạy đúng. Một behavioral test tốt cần dữ liệu và assertion cụ thể cho hành vi cần bảo vệ.
+This test proves a module's ability to bootstrap within its configured scope; it **does not yet prove** that the ordering flow works correctly. A good behavioral test needs concrete data and assertions for the behavior being guarded.
 
-### 2.3. Cả hai đều quan trọng
+### 2.3. Both Are Essential
 
-| Câu hỏi | Structural test với `verify()` | Behavioral test |
+| Question | Structural Test with `verify()` | Behavioral Test |
 | --- | --- | --- |
-| `orders` import `inventory.internal` có đúng kiến trúc? | Có thể phát hiện | Có thể vẫn PASS nếu hành vi chưa bị ảnh hưởng |
-| Có chu trình module hay vi phạm `allowedDependencies`? | Có thể phát hiện | Không phải mục tiêu chính |
-| Khi hết tồn kho, hệ thống có từ chối đơn hàng? | Không đánh giá | Unit/module test |
-| Spring beans của module có khởi tạo phù hợp? | Không cần khởi tạo context | `@ApplicationModuleTest` |
-| Event phát đúng payload và listener xử lý đúng? | Không chứng minh | Event/module/integration test |
-| Repository, transaction và migration hoạt động? | Không chứng minh | Database integration test |
-| API và hệ thống ngoài phối hợp đúng? | Không chứng minh | Integration/end-to-end test |
+| Is `orders` importing `inventory.internal` architecturally valid? | Can detect | May still PASS if behavior is unaffected |
+| Are there module cycles or `allowedDependencies` violations? | Can detect | Not the primary focus |
+| When out of stock, does the system reject the order? | Does not evaluate | Unit/module test |
+| Do the module's Spring beans initialize properly? | Does not need context startup | `@ApplicationModuleTest` |
+| Does an event publish the right payload and does the listener handle it? | Does not prove | Event/module/integration test |
+| Do repositories, transactions, and migrations work? | Does not prove | Database integration test |
+| Do APIs and external systems collaborate properly? | Does not prove | Integration/end-to-end test |
 
-**Kết luận ở mức phạm vi:** structural test PASS có nghĩa các quy tắc kiến trúc được kiểm tra đã đạt. Behavioral test PASS có nghĩa các kịch bản được chạy đã đạt. Hai kết quả không suy ra thay cho nhau.
+**Scope conclusion:** structural test PASS means the checked architectural rules passed. Behavioral test PASS means the executed scenarios passed. Neither result implies the other.
 
-## 3. Thứ tự khuyến nghị: từ điều kiện nền tảng đến kiểm thử tốn kém
+## 3. Recommended Order: From Foundational Prerequisites to Costly Tests
 
-Trong đa số dự án, một cách tổ chức hiệu quả là:
+In most projects, an effective organization is:
 
 ```mermaid
 flowchart TD
-    C["1. Compile mã nguồn và mã test"] --> S["2. Structural tests: ApplicationModules.verify()"]
-    S --> U["3. Unit tests: quy tắc nghiệp vụ thuần"]
+    C["1. Compile source and test code"] --> S["2. Structural tests: ApplicationModules.verify()"]
+    S --> U["3. Unit tests: pure business rules"]
     U --> M["4. Module tests: @ApplicationModuleTest"]
     M --> E["5. Event + database integration tests"]
     E --> I["6. API / cross-module / external integration tests"]
-    I --> Q["7. Các required quality gates đều đạt"]
+    I --> Q["7. All required quality gates pass"]
 ```
 
-Thứ tự này là **chiến lược điều phối ở mức nhóm test/pipeline**, không phải yêu cầu rằng JUnit phải chạy phương thức `@Test` theo đúng thứ tự 1, 2, 3.
+This order is an **orchestration strategy at the test-group/pipeline level**, not a requirement that JUnit execute `@Test` methods strictly in order 1, 2, 3.
 
-| Bước | Mục tiêu | Phụ thuộc chạy | Chi phí tương đối |
+| Step | Goal | Execution Prerequisite | Relative Cost |
 | --- | --- | --- | --- |
-| Compile mã chính và mã test | Xác nhận cú pháp, kiểu, classpath | JDK, dependencies, generated sources nếu có | Thấp đến trung bình |
-| Structural test | Bắt sai ranh giới module ngay khi code đã biên dịch | Test runtime, mô hình Spring Modulith | Thường thấp |
-| Unit test | Kiểm tra thuật toán, điều kiện biên, business rules | Object và fixture đơn giản | Thường thấp |
-| Module test | Kiểm tra cộng tác của Spring beans trong phạm vi module | Spring test context, cấu hình module | Trung bình |
-| Event/DB integration test | Kiểm tra sự kiện, persistence, transaction | Context, dữ liệu, có thể cần DB/broker | Trung bình đến cao |
-| API/external integration test | Kiểm tra luồng kết nối nhiều thành phần | Nhiều tài nguyên, hệ thống hoặc container | Thường cao |
+| Compile main and test code | Verify syntax, types, classpath | JDK, dependencies, generated sources if any | Low to medium |
+| Structural test | Catch module boundary errors as soon as code compiles | Test runtime, Spring Modulith model | Typically low |
+| Unit test | Check algorithms, boundary conditions, business rules | Simple objects and fixtures | Typically low |
+| Module test | Check Spring bean collaboration within module scope | Spring test context, module configuration | Medium |
+| Event/DB integration test | Check events, persistence, transactions | Context, data, possibly DB/broker | Medium to high |
+| API/external integration test | Check flows connecting multiple components | Multiple resources, systems, or containers | Typically high |
 
-**Compile luôn là điều kiện đi trước:** test kiến trúc cần mã đã biên dịch và bản thân test phải biên dịch được. Nếu compile FAIL, pipeline chưa có kết quả architectural verification có ý nghĩa. Việc xếp unit test trước structural test cũng có thể hợp lý ở dự án có unit tests cực nhanh và kiến trúc quét lâu; quy tắc quan trọng hơn thứ tự tuyệt đối là **mọi gate bắt buộc đều phải chạy và phản ánh lỗi**.
+**Compilation is always a prerequisite:** architectural tests need compiled code, and the test itself must compile. If compilation FAILS, the pipeline has no meaningful architectural verification outcome. Placing unit tests before structural tests can also make sense in projects with ultra-fast unit tests and slower architecture scans; a rule more important than strict order is that **every mandatory gate must run and surface failures**.
 
-## 4. Vì sao structural test nên được ưu tiên chạy sớm?
+## 4. Why Should Structural Tests Be Prioritized Early?
 
-### 4.1. Phản hồi lỗi thiết kế ngay tại pull request
+### 4.1. Immediate Design Feedback on Pull Requests
 
-Giả sử developer sửa một class:
+Suppose a developer edits a class:
 
 ```java
 package com.example.shop.orders;
@@ -147,9 +147,9 @@ class OrderService {
 }
 ```
 
-Nếu `StockJpaRepository` là kiểu `public`, compiler có thể PASS. Nhưng `orders` đã phụ thuộc trực tiếp vào chi tiết lưu trữ của `inventory`, trái với quy tắc API module mặc định. Architectural test có thể báo FAIL trước khi khởi tạo database hoặc chạy các bài test API.
+If `StockJpaRepository` is `public`, the compiler may PASS. Yet `orders` now depends directly on `inventory`'s persistence detail, contrary to default module API rules. The architectural test can report FAIL before spinning up a database or running API tests.
 
-Sửa đúng thiết kế bằng một hợp đồng tại package công bố của module đích:
+Fix the design properly with a contract in the target module's published package:
 
 ```java
 package com.example.shop.inventory;
@@ -159,29 +159,29 @@ public interface StockQuery {
 }
 ```
 
-`inventory.internal` triển khai `StockQuery`; module `orders` phụ thuộc vào `StockQuery` thay cho repository. Sau sửa, phải chạy lại cả architectural test và behavioral tests để xác nhận logic tồn kho vẫn đúng.
+`inventory.internal` implements `StockQuery`; the `orders` module depends on `StockQuery` instead of the repository. After fixing, re-run both the architectural test and behavioral tests to confirm inventory logic remains accurate.
 
-### 4.2. Giảm chi phí lãng phí khi structural gate thất bại
+### 4.2. Reducing Wasted Cost When the Structural Gate Fails
 
-Nếu suite integration test cần tạo database, tải schema và khởi tạo nhiều context, chạy chúng trước khi phát hiện một phụ thuộc sai có thể tốn tài nguyên. Trong một pipeline tuần tự, cho architectural test chạy trước giúp **fail fast** khi có lỗi cấu trúc.
+If an integration test suite needs to provision databases, load schemas, and initialize multiple contexts, running it before catching an invalid dependency wastes resources. In a sequential pipeline, running the architectural test first helps **fail fast** on structural errors.
 
-Tuy nhiên, không nên suy rằng structural test càng sớm thì luôn tiết kiệm thời gian thực tế: với CI chạy job song song, critical path khác nhau. Quyết định nên xét thời gian của từng loại test, độ ổn định của môi trường và tốc độ phản hồi mong muốn.
+However, do not assume earlier structural tests always save wall-clock time: with parallel CI jobs, the critical path differs. Decisions should weigh each test category's duration, environment stability, and desired feedback speed.
 
-### 4.3. Giảm nhầm lẫn khi chẩn đoán
+### 4.3. Reducing Confusion During Diagnosis
 
-Nếu structural test FAIL, người sửa có một tín hiệu tập trung: module nguồn, module đích và vi phạm policy. Nếu behavioral test FAIL, cần xem assertion, dữ liệu, Spring context, event hay database. Chia nhóm test và hiển thị job riêng giúp tránh trộn lẫn hai nguyên nhân.
+If a structural test FAILS, the author gets a focused signal: source module, target module, and policy violation. If a behavioral test FAILS, they must inspect assertions, data, Spring context, events, or the database. Separating test groups and displaying distinct jobs avoids mixing the two causes.
 
-## 5. Vì sao behavioral test vẫn bắt buộc chạy sau khi structural test PASS?
+## 5. Why Behavioral Tests Must Still Run After Structural Tests PASS
 
-Ví dụ `orders` chỉ gọi API `inventory.StockQuery`, nên phụ thuộc hợp lệ. Nhưng đoạn logic sau vẫn sai:
+Suppose `orders` only calls the `inventory.StockQuery` API, so the dependency is valid. Yet the following logic is still wrong:
 
 ```java
 boolean canPlaceOrder(boolean stockAvailable) {
-    return !stockAvailable; // Sai: cho đặt hàng khi không còn hàng.
+    return !stockAvailable; // Bug: allows placing an order when out of stock.
 }
 ```
 
-`ApplicationModules.verify()` không thể kết luận thuật toán đó đúng hay sai. Một unit test có thể phát hiện ngay:
+`ApplicationModules.verify()` cannot determine whether that algorithm is right or wrong. A unit test catches it immediately:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -198,32 +198,32 @@ class OrderPolicyTest {
 }
 ```
 
-Ví dụ giả định `OrderPolicy` là lớp nghiệp vụ có phương thức `canPlaceOrder(boolean)` như đoạn logic đã cho. Test cố ý mô tả **hành vi mong muốn**, vì vậy sẽ FAIL với triển khai `return !stockAvailable`.
+This example assumes `OrderPolicy` is a business class with `canPlaceOrder(boolean)` implementing the logic shown. The test intentionally describes the **expected behavior**, so it will FAIL against `return !stockAvailable`.
 
-Ngoài lỗi thuật toán, các vấn đề sau chỉ thể hiện rõ trong test runtime:
+Beyond algorithmic bugs, the following issues only surface in runtime tests:
 
-- `@ApplicationModuleTest` phát hiện bean thiếu dependency hoặc cấu hình module không hợp lệ ở thời điểm khởi tạo.
-- Event test xác minh publisher phát `OrderPlaced` đúng payload và listener phản ứng theo hợp đồng.
-- Database integration test kiểm tra transaction boundary, unique constraint, rollback và migration.
-- Cross-module/API test kiểm tra request thật, serialization, authentication hoặc giao tiếp với dịch vụ khác.
+- `@ApplicationModuleTest` detects missing bean dependencies or invalid module configurations at startup time.
+- Event tests verify that publishers emit `OrderPlaced` with the proper payload and listeners react per contract.
+- Database integration tests verify transaction boundaries, unique constraints, rollbacks, and migrations.
+- Cross-module/API tests verify real requests, serialization, authentication, or communication with other services.
 
-Ngay cả khi structural test PASS và unit test PASS, một listener ghi dữ liệu sai transaction vẫn có thể làm integration test FAIL. Vì thế, **cổng cấu trúc là bước sớm của quy trình, không phải điểm kết thúc của chất lượng**.
+Even when structural tests PASS and unit tests PASS, a listener writing data in the wrong transaction can still make an integration test FAIL. Thus, **the structural gate is an early stage in the process, not the finish line for quality**.
 
-## 6. Không dùng `@Order` để ép mọi JUnit test chạy theo thứ tự
+## 6. Do Not Use `@Order` to Force All JUnit Tests into Sequential Order
 
-JUnit Jupiter có các cơ chế chọn thứ tự thực thi test method và test class. Tuy nhiên, dùng `@TestMethodOrder` hoặc `@Order` để “structural test chạy trước toàn bộ behavioral test của repository” thường không giải quyết đúng bài toán:
+JUnit Jupiter provides mechanisms to control execution order of test methods and test classes. However, using `@TestMethodOrder` or `@Order` to make “the structural test run before every behavioral test in the repository” usually solves the wrong problem:
 
-- `@TestMethodOrder` chủ yếu điều khiển thứ tự **các phương thức trong một lớp test**, không tạo quan hệ phụ thuộc toàn bộ suite giữa Maven/Gradle projects hoặc CI jobs.
-- Test suite có thể chạy song song, được filter theo tag, chia giữa Surefire/Failsafe hoặc task khác nhau; thứ tự method không thể đại diện cho điều phối pipeline.
-- Một test chất lượng tốt nên độc lập về trạng thái và có thể chạy riêng; nếu test B chỉ PASS khi test A đã chạy trước để tạo dữ liệu, cần sửa thiết kế fixture.
+- `@TestMethodOrder` primarily controls the order of **methods within one test class**, not suite-wide dependencies across Maven/Gradle projects or CI jobs.
+- Test suites may run in parallel, be filtered by tags, or be split across Surefire/Failsafe or separate tasks; method ordering cannot represent pipeline orchestration.
+- A good test should be state-independent and runnable in isolation; if test B only PASSES when test A ran first to create data, fix the fixture design.
 
-Hãy dùng **task dependencies, build lifecycle, test filters và CI job dependencies** khi cần thứ tự ở mức giai đoạn. Trong từng nhóm, các bài test nên độc lập và có assertion/fixture riêng.
+Use **task dependencies, build lifecycles, test filters, and CI job dependencies** when stage-level ordering is required. Within each group, individual tests should stay independent with their own assertions and fixtures.
 
-## 7. Maven: structural gate trước behavioral suite
+## 7. Maven: Structural Gate Before the Behavioral Suite
 
-### 7.1. Chuẩn bị test và build
+### 7.1. Preparing Tests and Build
 
-Trong dự án Spring Boot sử dụng Maven và đã quản lý phiên bản Spring Modulith tương thích, test dependencies thường gồm:
+In a Spring Boot project using Maven with a compatible Spring Modulith version managed, test dependencies typically include:
 
 ```xml
 <dependency>
@@ -238,55 +238,55 @@ Trong dự án Spring Boot sử dụng Maven và đã quản lý phiên bản Sp
 </dependency>
 ```
 
-`ModuleArchitectureTest` thuộc `src/test/java`, tên kết thúc `Test` để Maven Surefire thông thường phát hiện. Dự án cần JUnit Jupiter engine và bản Surefire hỗ trợ JUnit Platform. Nếu dependency versions chưa được quản lý bằng BOM hoặc parent tương thích, phải thêm dependency management theo phiên bản Spring Boot thực tế.
+`ModuleArchitectureTest` resides in `src/test/java`, ending in `Test` so standard Maven Surefire discovers it. The project needs the JUnit Jupiter engine and a Surefire version supporting JUnit Platform. If dependency versions are not managed by a compatible BOM or parent, add dependency management matching your actual Spring Boot version.
 
-### 7.2. Cách đơn giản: hai lệnh CI liên tiếp
+### 7.2. Simple Approach: Two Consecutive CI Commands
 
-**Bước 1:** chỉ chạy structural test để phát hiện vi phạm nhanh:
+**Step 1:** run only the structural test to catch violations quickly:
 
 ```bash
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 ```
 
-**Bước 2:** khi bước 1 PASS, chạy toàn bộ các bài test và phase tiếp theo:
+**Step 2:** once step 1 PASSES, run all tests and subsequent phases:
 
 ```bash
 ./mvnw -B verify
 ```
 
-Trong GitHub Actions, đặt hai lệnh ở **hai step liên tiếp** của cùng job. Step sau mặc định chỉ chạy khi step trước thành công. Đây là cách dễ hiểu và có thể áp dụng khi chưa muốn tạo nhiều Maven profiles.
+In GitHub Actions, place the two commands in **two consecutive steps** of the same job. By default, the later step runs only if the previous step succeeded. This is straightforward and practical when you do not yet want multiple Maven profiles.
 
-Lưu ý quan trọng:
+Important notes:
 
-- Bước 2 sẽ **chạy lại** `ModuleArchitectureTest` nếu nó nằm trong tập test mặc định. Sự lặp lại có chi phí nhưng tránh vô tình bỏ sót architectural test ở lần chạy suite đầy đủ.
-- `mvn verify` gồm phase `test`, nhưng **không tự chạy integration test** nếu dự án chưa cấu hình Maven Failsafe hoặc cơ chế integration test tương đương.
-- Nếu project có nhiều Maven submodule, phải bảo đảm lệnh được chạy trong reactor/phạm vi có chứa `ModuleArchitectureTest`; lệnh chọn một submodule khác có thể không chạy gate.
-- Trên Windows dùng `mvnw.cmd` thay cho `./mvnw`.
+- Step 2 will **re-run** `ModuleArchitectureTest` if it is part of the default test set. The repetition has a small cost but prevents accidentally omitting the architectural test during the full suite run.
+- `mvn verify` includes the `test` phase, yet **does not automatically run integration tests** if the project has not configured Maven Failsafe or an equivalent integration test mechanism.
+- If the project has multiple Maven submodules, ensure the commands run in a reactor/scope containing `ModuleArchitectureTest`; targeting a different submodule might skip the gate.
+- On Windows use `mvnw.cmd` instead of `./mvnw`.
 
-### 7.3. Vị trí của kiểm thử tích hợp
+### 7.3. Placement of Integration Tests
 
-Một dự án Maven có thể phân nhóm:
+A Maven project can group tests as follows:
 
 ```text
 test phase
 └── Maven Surefire
     ├── ModuleArchitectureTest
     ├── OrderPolicyTest
-    └── OrderModuleTest (nếu được cấu hình chạy như *Test)
+    └── OrderModuleTest (if configured to run as *Test)
 
-integration-test + verify phases (nếu đã cấu hình)
+integration-test + verify phases (if configured)
 └── Maven Failsafe
     ├── OrderDatabaseIT
     └── OrderApiIT
 ```
 
-Các tên `*IT` thông thường dành cho Failsafe khi plugin được cấu hình đúng; chỉ đổi tên lớp sang `IT` không tự động kích hoạt Failsafe. Và ngay trong cùng một phase Surefire `test`, **không nên giả định** `ModuleArchitectureTest` luôn được chạy trước `OrderPolicyTest`: cần bước structural riêng như mục 7.2 nếu thứ tự là yêu cầu bắt buộc.
+`*IT` names are typically intended for Failsafe when the plugin is properly configured; merely renaming a class to `IT` does not activate Failsafe automatically. And even within the same Surefire `test` phase, **do not assume** `ModuleArchitectureTest` always runs before `OrderPolicyTest`: use a dedicated structural step as in section 7.2 if ordering is mandatory.
 
-## 8. Gradle: một task structural riêng và quan hệ phụ thuộc rõ ràng
+## 8. Gradle: A Dedicated Structural Task and Explicit Dependencies
 
-### 8.1. Kết nối JUnit Platform
+### 8.1. Wiring JUnit Platform
 
-Ví dụ dự án dùng Java plugin, Spring Boot và dependency management phù hợp, file `build.gradle` (Groovy DSL):
+Example project using the Java plugin, Spring Boot, and compatible dependency management, `build.gradle` (Groovy DSL):
 
 ```groovy
 dependencies {
@@ -299,11 +299,11 @@ tasks.named('test', Test) {
 }
 ```
 
-Với cấu hình này, task `test` có thể chạy cả structural và behavioral tests. Nếu muốn **chạy structural trước bằng task riêng**, cần bổ sung bước tổ chức test.
+With this configuration, the `test` task can run both structural and behavioral tests. If you want to **run structural tests first via a separate task**, add test grouping configuration.
 
-### 8.2. Tạo task `architectureTest`
+### 8.2. Creating the `architectureTest` Task
 
-Đặt annotation `@Tag("architecture")` trên lớp `ModuleArchitectureTest` như mục 2.1, rồi khai báo:
+Add `@Tag("architecture")` to `ModuleArchitectureTest` as in section 2.1, then declare:
 
 ```groovy
 tasks.register('architectureTest', Test) {
@@ -319,11 +319,11 @@ tasks.register('architectureTest', Test) {
 }
 ```
 
-Task này dùng cùng các test class đã biên dịch nhưng chỉ chạy các bài JUnit có tag `architecture`. Kiểm tra report và số test được chạy để tránh tag thiếu dẫn tới không có bài kiểm chứng nào được thực thi.
+This task uses the same compiled test classes but runs only JUnit tests tagged `architecture`. Check reports and executed test counts to avoid missing tags leading to zero executed checks.
 
-### 8.3. Cho `test` chờ `architectureTest`
+### 8.3. Making `test` Wait for `architectureTest`
 
-Nếu muốn giữ hai nhóm test riêng, cấu hình thêm:
+If you want to keep the two test groups separate, add:
 
 ```groovy
 tasks.named('test', Test) {
@@ -335,30 +335,30 @@ tasks.named('test', Test) {
 }
 ```
 
-Với cấu hình trên, `./gradlew check` (trong Java plugin thông thường) gọi `test`; `test` phụ thuộc `architectureTest`, nên structural task cần hoàn thành trước. Nếu architectural test FAIL, Gradle thông thường sẽ không thực thi task `test` phụ thuộc vào nó; toàn bộ build báo FAIL.
+With this configuration, `./gradlew check` (in the standard Java plugin) calls `test`; `test` depends on `architectureTest`, so the structural task must finish first. If the architectural test FAILS, Gradle normally will not execute the dependent `test` task; the whole build fails.
 
 ```mermaid
 flowchart LR
     T["Gradle check"] --> B["test: behavioral tests"]
     B -->|"dependsOn"| A["architectureTest: @Tag architecture"]
-    A --> C["compileTestJava và classpath"]
+    A --> C["compileTestJava and classpath"]
 ```
 
-Các mũi tên `dependsOn` diễn tả quan hệ phụ thuộc task, **không phải thứ tự chạy của từng `@Test`**. Trong cấu hình này, `architectureTest` chỉ được gắn vào `check` gián tiếp qua `test`. Khi cần chạy riêng structural test, dùng `./gradlew architectureTest`; để chạy toàn bộ suite theo cấu hình phân nhóm, dùng `./gradlew check`.
+The `dependsOn` arrows express task dependency relationships, **not the execution order of individual `@Test` methods**. In this setup, `architectureTest` is attached to `check` indirectly through `test`. When you need to run only the structural test, use `./gradlew architectureTest`; to run the full suite under this grouped setup, use `./gradlew check`.
 
-**Lưu ý khi chọn thiết kế này:**
+**Notes when choosing this design:**
 
-- Các bài `@Tag("architecture")` sẽ **bị loại khỏi task `test`** và chỉ chạy qua `architectureTest`. Nếu ai đó chạy `./gradlew test`, dependency task vẫn bảo đảm hai nhóm được chạy.
-- Nếu có nhiều task test hoặc custom test suite, phải tự nối chúng vào luồng phù hợp; chỉ cấu hình một task `test` không tự sắp xếp toàn bộ dự án nhiều subproject.
-- Không dùng `ignoreFailures = true` cho structural task trong quality gate.
-- Ở chế độ `--continue`, Gradle có thể tiếp tục chạy **các task độc lập** khi task khác thất bại; build cuối cùng vẫn phải FAIL. Đừng dựa vào việc mọi task đều lập tức dừng để đánh giá gate.
-- Nếu muốn tối giản cấu hình, chỉ giữ task `test` mặc định chạy cả structural và behavioral tests cũng hoàn toàn phù hợp, miễn CI thực thi tất cả test bắt buộc. Điều đó không bảo đảm thứ tự structural trước unit tests.
+- Tests tagged `@Tag("architecture")` are **excluded from the `test` task** and run only via `architectureTest`. If someone runs `./gradlew test`, the task dependency still ensures both groups run.
+- If there are multiple test tasks or custom test suites, you must wire them into the flow manually; configuring a single `test` task does not automatically arrange an entire multi-subproject build.
+- Do not set `ignoreFailures = true` on the structural task in a quality gate.
+- In `--continue` mode, Gradle may keep running **independent tasks** when another task fails; the overall build must still FAIL. Do not rely on every task halting immediately to evaluate the gate.
+- If you want minimal configuration, simply keeping the default `test` task running both structural and behavioral tests is completely valid, as long as CI runs all required tests. That approach does not guarantee structural tests run before unit tests.
 
-## 9. CI: tuần tự hay song song?
+## 9. CI: Sequential or Parallel?
 
-Thứ tự logic không nhất thiết đồng nghĩa với việc mọi job phải chạy tuần tự. Có hai mô hình phổ biến:
+Logical order does not necessarily mean every job must run sequentially. There are two common models:
 
-### 9.1. Mô hình tuần tự: ưu tiên fail fast
+### 9.1. Sequential Model: Prioritizing Fail Fast
 
 ```mermaid
 flowchart TD
@@ -371,9 +371,9 @@ flowchart TD
     C -->|"FAIL"| F
 ```
 
-Phù hợp khi architectural test nhanh, integration tests đắt đỏ và team muốn tiết kiệm tài nguyên mỗi lần lỗi ranh giới module.
+Appropriate when architectural tests are fast, integration tests are expensive, and the team wants to save resources whenever module boundaries break.
 
-GitHub Actions ví dụ dành cho Maven Wrapper:
+Example GitHub Actions workflow for Maven Wrapper:
 
 ```yaml
 name: Verify module structure and behavior
@@ -398,56 +398,56 @@ jobs:
         run: ./mvnw -B verify
 ```
 
-Trong GitHub Actions, một step thất bại sẽ khiến các step sau có điều kiện mặc định `success()` bị bỏ qua, đồng thời job thất bại. Cấu hình ví dụ cần được điều chỉnh cho JDK và dự án thực tế; test integration chỉ được chạy nếu build đã cấu hình nó.
+In GitHub Actions, a failed step causes subsequent steps with the default `success()` condition to be skipped and fails the job. Adapt the example configuration to your JDK and project; integration tests only run if the build configures them.
 
-### 9.2. Mô hình song song: ưu tiên thời gian phản hồi tổng thể
+### 9.2. Parallel Model: Prioritizing Overall Feedback Time
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> S["Job A: structural tests"]
     PR --> U["Job B: unit/module tests"]
     PR --> I["Job C: integration tests"]
-    S --> G["Yêu cầu tất cả check bắt buộc PASS"]
+    S --> G["Require all mandatory checks to PASS"]
     U --> G
     I --> G
 ```
 
-Trong mô hình này, kiến trúc sai có thể được báo sớm nhưng các job khác vẫn tiêu thụ tài nguyên. Đổi lại, tổng thời gian cho PR hợp lệ có thể ngắn hơn đáng kể. Nếu ba job đều quan trọng, cả ba cần thành công; không được chỉ xem trạng thái của job kiến trúc rồi cho phép merge.
+In this model, structural errors can be reported early while other jobs still consume resources. In return, total wall-clock time for a valid PR can be substantially shorter. If all three jobs matter, all three must succeed; never look only at the architecture job status and allow merging.
 
-### 9.3. Mô hình kết hợp
+### 9.3. Hybrid Model
 
-Một lựa chọn trung gian là cho compile + structural gate chạy đầu tiên, rồi mới kích hoạt đồng thời các job unit/module và DB/integration thông qua quan hệ `needs`. Cách này cân bằng việc giảm chi phí khi phát hiện lỗi ranh giới với tốc độ kiểm thử khi PR hợp lệ.
+An intermediate option runs compile + structural gate first, then triggers unit/module and DB/integration jobs concurrently via `needs`. This balances saving resources on boundary failures with fast execution when a PR is valid.
 
-| Tiêu chí chọn mô hình | Tuần tự | Song song | Kết hợp |
+| Model Selection Criterion | Sequential | Parallel | Hybrid |
 | --- | --- | --- | --- |
-| Phản hồi lỗi kiến trúc | Sớm | Sớm nếu job nhỏ | Sớm |
-| Chi phí khi structural test FAIL | Thường thấp | Có thể cao do job khác vẫn chạy | Thường thấp |
-| Thời gian tổng thể cho PR PASS | Có thể dài | Thường ngắn hơn | Tùy đồ thị |
-| Mức độ phức tạp orchestration | Thấp | Trung bình | Trung bình |
-| Điều kiện merge | Tất cả gate cần thiết PASS | Tất cả required jobs PASS | Tất cả required jobs PASS |
+| Architectural error feedback | Early | Early if job is small | Early |
+| Cost when structural test FAILS | Typically low | Can be high as other jobs still run | Typically low |
+| Total time for a PASSING PR | Can be longer | Typically shorter | Depends on graph |
+| Orchestration complexity | Low | Medium | Medium |
+| Merge condition | All required gates PASS | All required jobs PASS | All required jobs PASS |
 
-Thời gian ở bảng chỉ là xu hướng; cần đo trên pipeline thật trước khi kết luận mô hình nào nhanh nhất.
+Timings in the table represent general tendencies; measure on your actual pipeline before concluding which model is fastest.
 
-## 10. Những lỗi tổ chức thứ tự kiểm thử hay gặp
+## 10. Common Mistakes in Organizing Test Order
 
-| Sai sót | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Chạy integration trước, structural test đặt rất muộn | Phát hiện sai dependency sau khi đã tiêu nhiều tài nguyên | Đưa structural gate vào bước sớm hoặc job riêng |
-| Chỉ chạy `verify()`, bỏ toàn bộ behavioral tests | Có thể bỏ sót hồi quy nghiệp vụ, event, DB | Bắt buộc các nhóm test hành vi liên quan |
-| Giả định Surefire chạy test class theo tên | Thứ tự dễ thay đổi, không tạo gate đúng nghĩa | Chạy structural test bằng bước riêng hoặc tách task |
-| Dùng `@TestMethodOrder` để điều phối CI | Không quản lý được Maven/Gradle/CI jobs | Dùng task/job dependencies |
-| Gradle `includeTags 'architecture'` trực tiếp trên task `test` mà không có task behavioral thay thế | Các unit/module tests khác bị loại bỏ | Tách task hoặc để task `test` chạy toàn bộ suite |
-| Maven `-Dtest=ModuleArchitectureTest` là bước duy nhất của CI | Những test không được chọn bị bỏ qua | Chạy thêm full suite khi structural gate PASS |
-| Maven `-DskipTests` hoặc Gradle `-x test` | Không có bằng chứng gate đã được thực thi | Bỏ cờ skip, kiểm tra test reports |
-| Thất bại bị nuốt bằng `continue-on-error`, `ignoreFailures` hoặc shell xử lý sai | CI xanh giả dù test thất bại | Truyền exit code thất bại đến job và required check |
-| Class `ModuleArchitectureTest` không được phát hiện | Test 0 trường hợp nhưng build vẫn có thể PASS | Kiểm tra tên lớp, source set, JUnit engine và report |
-| `ApplicationModules.of(...)` quét thiếu package | Structural test xanh khi module vi phạm nằm ngoài phạm vi | Kiểm tra cấu trúc package và thử một vi phạm có chủ đích |
+| Running integration tests first, structural test very late | Invalid dependencies caught only after spending significant resources | Put the structural gate in an early step or separate job |
+| Running only `verify()`, skipping all behavioral tests | Regressions in business logic, events, and DB may slip through | Mandate related behavioral test groups |
+| Assuming Surefire runs test classes alphabetically | Order easily changes, does not form a reliable gate | Run the structural test in a separate step or split tasks |
+| Using `@TestMethodOrder` to orchestrate CI | Cannot govern Maven/Gradle/CI jobs | Use task/job dependencies |
+| Gradle `includeTags 'architecture'` directly on `test` without a replacement behavioral task | Other unit/module tests get excluded | Split tasks or keep `test` running the full suite |
+| Maven `-Dtest=ModuleArchitectureTest` as the only CI step | Unselected tests are skipped | Also run the full suite once the structural gate PASSES |
+| Maven `-DskipTests` or Gradle `-x test` | No proof the gate ever executed | Remove skip flags and inspect test reports |
+| Failures swallowed by `continue-on-error`, `ignoreFailures`, or broken shell logic | False green CI despite failing tests | Propagate non-zero exit codes to the job and required checks |
+| `ModuleArchitectureTest` class is not discovered | 0 tests run yet build may still PASS | Check class name, source set, JUnit engine, and reports |
+| `ApplicationModules.of(...)` scans too few packages | Structural test stays green while violating module sits outside scope | Check package structure and test an intentional violation |
 
-**Nguyên tắc khi đọc báo cáo:** phải xác nhận `ModuleArchitectureTest` được chạy thật; không suy ra kiến trúc hợp lệ từ việc build chỉ có dòng `BUILD SUCCESS`.
+**Principle when reading reports:** confirm `ModuleArchitectureTest` actually ran; do not infer architectural compliance merely from seeing `BUILD SUCCESS`.
 
-## 11. Thực hành: chứng minh cả hai gate độc lập
+## 11. Practice: Proving Both Gates Independently
 
-Giả sử một dự án Spring Boot có:
+Suppose a Spring Boot project has:
 
 ```text
 com.example.shop
@@ -460,57 +460,57 @@ com.example.shop
         └── StockJpaRepository
 ```
 
-**Nhiệm vụ A — Thiết lập baseline**
+**Task A — Establish Baseline**
 
-1. Thêm `ModuleArchitectureTest` gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Viết `OrderPolicyTest` để kiểm tra đơn hàng bị từ chối khi hết tồn kho.
-3. Có ít nhất một `@ApplicationModuleTest` xác nhận module có thể khởi tạo trong ngữ cảnh dự kiến; bổ sung event/DB integration tests tương ứng nếu nghiệp vụ dùng chúng.
-4. Chạy bộ test đầy đủ, xác nhận số lượng test và báo cáo của từng nhóm.
+1. Add `ModuleArchitectureTest` calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Write `OrderPolicyTest` verifying that orders are rejected when out of stock.
+3. Include at least one `@ApplicationModuleTest` confirming the module initializes in its expected context; add corresponding event/DB integration tests if the business flow uses them.
+4. Run the full test suite and verify test counts and reports for each group.
 
-**Nhiệm vụ B — Structural FAIL, behavioral có thể PASS**
+**Task B — Structural FAIL, Behavioral May PASS**
 
-1. Tạo kiểu `public` trong `inventory.internal` và cho `orders` tham chiếu trực tiếp.
-2. Xác nhận Java compile PASS.
-3. Chạy structural test: kỳ vọng FAIL vì vượt ranh giới.
-4. Chạy riêng một behavioral unit test không liên quan: nó có thể PASS, nhưng không làm vi phạm kiến trúc biến mất.
-5. Sửa phụ thuộc thông qua `StockQuery`, sau đó xác nhận structural test PASS.
+1. Create a `public` type in `inventory.internal` and have `orders` reference it directly.
+2. Confirm Java compilation PASSES.
+3. Run the structural test: expect FAIL due to boundary violation.
+4. Run an unrelated behavioral unit test individually: it may PASS, yet that does not erase the architectural violation.
+5. Fix the dependency through `StockQuery`, then confirm the structural test PASSES.
 
-**Nhiệm vụ C — Structural PASS, behavioral FAIL**
+**Task C — Structural PASS, Behavioral FAIL**
 
-1. Giữ mọi phụ thuộc module hợp lệ.
-2. Cố ý đảo điều kiện kiểm tra tồn kho: trả về `true` khi hàng không còn.
-3. Xác nhận structural test vẫn PASS vì cấu trúc không thay đổi.
-4. Xác nhận `OrderPolicyTest` FAIL vì kết quả nghiệp vụ sai.
-5. Sửa điều kiện và chạy lại các test: cả structural và behavioral PASS.
+1. Keep all module dependencies valid.
+2. Intentionally invert the stock-check condition: return `true` when stock is unavailable.
+3. Confirm the structural test still PASSES because structure did not change.
+4. Confirm `OrderPolicyTest` FAILS because business behavior is wrong.
+5. Fix the condition and re-run tests: both structural and behavioral PASS.
 
-**Nhiệm vụ D — Kiểm chứng thứ tự ở CI**
+**Task D — Verify Ordering in CI**
 
-1. Thiết lập một chuỗi `structural → behavioral/integration` bằng hai Maven steps hoặc các Gradle task có dependency rõ ràng.
-2. Trong một nhánh thử, tạo vi phạm cấu trúc rồi quan sát: architectural step FAIL và các bước phụ thuộc bị bỏ qua (trong mô hình tuần tự).
-3. Trong nhánh thử khác, chỉ tạo lỗi nghiệp vụ: structural step PASS nhưng behavioral step FAIL.
-4. Kiểm tra job CI trả trạng thái FAIL cho cả hai nhánh, và các required checks bảo vệ nhánh chính.
-5. Sửa cả hai lỗi, chạy lại full suite và ghi nhận PASS.
+1. Set up a `structural → behavioral/integration` chain using two Maven steps or Gradle tasks with explicit dependencies.
+2. On a test branch, introduce a structural violation and observe: the architectural step FAILS and dependent steps are skipped (in the sequential model).
+3. On another test branch, introduce only a business logic bug: the structural step PASSES yet the behavioral step FAILS.
+4. Verify the CI job returns FAIL for both branches and required checks protect the main branch.
+5. Fix both issues, re-run the full suite, and record PASS.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Architectural test chạy thật trong JUnit và tìm thấy trong report.
-- [ ] Pipeline compile mã trước khi chạy test kiến trúc.
-- [ ] Có ví dụ **compile PASS, structural FAIL** và có cách sửa bằng API module.
-- [ ] Có ví dụ **structural PASS, behavioral FAIL** và test hành vi xác định được lỗi.
-- [ ] CI thể hiện thứ tự giữa các nhóm test ở mức build task/job, không dựa vào thứ tự `@Test`.
-- [ ] Khi kiểm tra cấu trúc PASS, các behavioral/module/event/DB/integration tests cần thiết vẫn được chạy.
-- [ ] Job CI thực sự FAIL khi một trong các gate bắt buộc thất bại.
-- [ ] Test reports và log đủ giúp xác định lỗi thuộc tầng nào.
+- [ ] Architectural test actually runs in JUnit and appears in reports.
+- [ ] Pipeline compiles code before running architectural tests.
+- [ ] Have an example of **compile PASS, structural FAIL** and a fix via module API.
+- [ ] Have an example of **structural PASS, behavioral FAIL** where behavioral tests catch the bug.
+- [ ] CI expresses ordering between test groups at the build task/job level, not via `@Test` ordering.
+- [ ] When structural checks PASS, required behavioral/module/event/DB/integration tests still execute.
+- [ ] CI job genuinely FAILS when any mandatory gate fails.
+- [ ] Test reports and logs clearly identify which layer failed.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. Vì sao Spring Modulith `ApplicationModules.verify()` nên được chạy sau compile nhưng trước các integration tests nặng trong một pipeline ưu tiên fail fast?
-2. Một lớp JUnit có `@TestMethodOrder` có điều khiển được thứ tự chạy giữa Maven Surefire, Failsafe và các Gradle tasks không?
-3. `verify()` PASS có thể chứng minh listener xử lý `OrderPlaced` đúng transaction hay không?
-4. Trong Gradle, tại sao tạo `architectureTest` nhưng không nối nó vào `check` hoặc CI vẫn có nguy cơ bị bỏ qua?
-5. Với Maven, tại sao chạy hai lệnh `-Dtest=ModuleArchitectureTest test` và `verify` có thể khiến architectural test chạy hai lần?
-6. Khi muốn tối ưu thời gian CI, điểm đánh đổi lớn nhất giữa mô hình tuần tự và song song là gì?
-7. Một PR có structural gate PASS nhưng behavioral gate FAIL có được coi là đạt chất lượng tổng thể hay không?
-8. Bạn sẽ thiết kế thí nghiệm nào để chứng minh một job CI không “xanh giả” khi lỗi kiến trúc xuất hiện?
+1. Why should Spring Modulith `ApplicationModules.verify()` run after compilation yet before heavy integration tests in a fail-fast pipeline?
+2. Can a JUnit class with `@TestMethodOrder` control execution order across Maven Surefire, Failsafe, and Gradle tasks?
+3. Does a passing `verify()` prove that an `OrderPlaced` listener handles transactions properly?
+4. In Gradle, why does creating `architectureTest` without wiring it into `check` or CI still risk being skipped?
+5. In Maven, why can running `-Dtest=ModuleArchitectureTest test` followed by `verify` cause the architectural test to execute twice?
+6. When optimizing CI duration, what is the biggest trade-off between the sequential and parallel models?
+7. Is a PR with a passing structural gate but a failing behavioral gate considered to meet overall quality standards?
+8. What experiment would you design to prove a CI job is not “falsely green” when an architectural violation appears?
 
-**Ghi nhớ:** Thứ tự hợp lý thường là **compile → structural verification → unit test → module test → event/DB/integration test → CI quality gates**. Structural test giúp bắt sai thiết kế sớm; behavioral tests bảo vệ kết quả runtime. Thứ tự này được điều phối bằng Maven/Gradle tasks và CI jobs, trong khi mọi bài test vẫn cần độc lập và mọi gate bắt buộc đều phải phản ánh thất bại.
+**Takeaway:** A sensible order is usually **compile → structural verification → unit tests → module tests → event/DB/integration tests → CI quality gates**. Structural tests catch design errors early; behavioral tests safeguard runtime outcomes. This order is orchestrated using Maven/Gradle tasks and CI jobs, while individual tests remain independent and every mandatory gate must surface failures.

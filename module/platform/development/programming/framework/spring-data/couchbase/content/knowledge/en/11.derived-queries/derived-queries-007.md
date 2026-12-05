@@ -1,26 +1,26 @@
-# Sắp xếp bằng OrderBy và tham số Sort
+# Sorting with OrderBy and the Sort Parameter
 
-Trong **SPRING_DATA_COUCHBASE**, repository không chỉ tìm document thỏa điều kiện mà còn cần trả kết quả theo thứ tự có ý nghĩa: khách hàng mới đăng ký trước, đơn hàng lâu nhất trước, tên tăng dần hoặc nhiều tiêu chí kết hợp. Spring Data cho phép khai báo **thứ tự cố định ngay trong tên phương thức** bằng `OrderBy`, hoặc **truyền thứ tự động** qua đối tượng `Sort` và `Pageable`.
+In **SPRING_DATA_COUCHBASE**, repositories do not just locate documents matching conditions—they also need to return results in a meaningful order: newest registered customers first, oldest orders first, ascending names, or multiple combined criteria. Spring Data lets you declare **fixed ordering directly in the method name** using `OrderBy`, or **pass dynamic ordering** via `Sort` and `Pageable` objects.
 
-Bài thuộc chương **Truy vấn dẫn xuất**, tập trung vào hai cách sắp xếp này và cách lựa chọn chúng trong ứng dụng. Spring Data Couchbase phân tích tên method dựa trên **property Java**, sử dụng metadata **document mapping** để sinh câu truy vấn **SQL++** trên bucket/scope/collection. Hiệu quả sắp xếp phụ thuộc vào index, số document được lọc, kiểu dữ liệu, thứ tự xử lý `NULL`/`MISSING` và chiến lược phân trang. Các yêu cầu về TTL, CAS, giao dịch và API reactive cũng cần được cân nhắc khi dữ liệu có thể thay đổi giữa các lần truy vấn.
+This lesson belongs to the **Derived Queries** chapter and focuses on these two sorting mechanisms and how to choose between them in an application. Spring Data Couchbase parses method names using **Java properties** and uses **document mapping** metadata to generate **SQL++** queries against a bucket/scope/collection. Sorting effectiveness depends on indexes, the number of filtered documents, data types, how `NULL`/`MISSING` are ordered, and the pagination strategy. Requirements around TTL, CAS, transactions, and reactive APIs must also be considered when data can change between queries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết `findByStatusOrderByJoinedAtDesc` và giải thích vị trí của `OrderBy`, `Asc`, `Desc`.
-2. Khai báo sắp xếp nhiều trường với hướng tăng/giảm khác nhau trong cùng một tên method.
-3. Truyền `Sort` vào repository để sắp xếp theo lựa chọn của giao diện mà không tạo nhiều phương thức.
-4. Kết hợp `Pageable`, `PageRequest` và `Sort`; phân biệt sắp xếp với phân trang và đếm tổng.
-5. Dùng property Java đúng tên kể cả khi JSON được đổi tên bằng `@Field`.
-6. Hiểu vì sao phải có **khóa sắp xếp phụ ổn định**, đặc biệt khi phân trang.
-7. Thiết kế index hỗ trợ `WHERE` và `ORDER BY`, sử dụng `EXPLAIN` để đánh giá kế hoạch.
-8. Xử lý đầu vào sort, `NULL`/`MISSING`, chuỗi Unicode và dữ liệu thay đổi giữa các trang.
-9. Quyết định khi nào cần SQL++ tường minh hoặc phân trang dựa trên khóa tiếp nối.
+1. Write `findByStatusOrderByJoinedAtDesc` and explain the placement of `OrderBy`, `Asc`, and `Desc`.
+2. Declare multi-field sorting with different ascending/descending directions in a single method name.
+3. Pass `Sort` into a repository to sort based on UI selection without proliferating methods.
+4. Combine `Pageable`, `PageRequest`, and `Sort`; distinguish sorting from pagination and total counting.
+5. Use exact Java property names even when JSON fields are renamed with `@Field`.
+6. Understand why a **deterministic secondary sort key** is necessary, especially during pagination.
+7. Design indexes supporting both `WHERE` and `ORDER BY`, using `EXPLAIN` to evaluate execution plans.
+8. Handle client sort inputs, `NULL`/`MISSING`, Unicode strings, and data changing across pages.
+9. Decide when to use explicit SQL++ or keyset-based pagination.
 
-## 2. Tình huống xuyên suốt: danh sách khách hàng
+## 2. Running Scenario: Customer List
 
-Giả sử CRM lưu document trong bucket `app`, scope `crm`, collection `customers`:
+Suppose a CRM stores documents in bucket `app`, scope `crm`, collection `customers`:
 
 ```json
 {
@@ -33,9 +33,9 @@ Giả sử CRM lưu document trong bucket `app`, scope `crm`, collection `custom
 }
 ```
 
-Document có ID riêng, chẳng hạn `customer::C001`. Trong bài này, `customer_code` là trường JSON nghiệp vụ được quản lý để có giá trị duy nhất; nó được sử dụng làm **khóa sắp xếp phụ** khi nhiều document có cùng `joined_at`.
+The document has its own ID, such as `customer::C001`. In this lesson, `customer_code` is a business JSON field maintained to be unique; it is used as the **secondary sort key** when multiple documents share the same `joined_at`.
 
-Entity Java ví dụ:
+Example Java entity:
 
 ```java
 package example.crm;
@@ -74,20 +74,20 @@ public class Customer {
     private Integer loyaltyPoints;
 
     protected Customer() {
-        // Dành cho document mapper.
+        // For the document mapper.
     }
 
-    // Constructors nghiệp vụ và getters/setters được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 ```
 
-Cần bảo đảm ứng dụng đã cấu hình kết nối đến bucket `app` và entity được mapping đúng collection. Ví dụ dùng `Instant` để nhấn mạnh thời gian UTC; cách Spring Data thực sự serialize/convert `Instant` thành JSON phải được kiểm tra trong ứng dụng. Không nên mặc định mọi converter đều lưu thời gian thành chuỗi ISO 8601 như document mẫu.
+Ensure the application has configured the connection to bucket `app` and the entity maps to the right collection. The example uses `Instant` to emphasize UTC timestamps; verify how Spring Data actually serializes/converts `Instant` to JSON in your application. Do not assume every converter stores timestamps as ISO 8601 strings like the sample document.
 
-## 3. `OrderBy`: sắp xếp cố định từ tên phương thức
+## 3. `OrderBy`: Fixed Sorting from the Method Name
 
-### 3.1. Một tiêu chí
+### 3.1. Single Criterion
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 import java.util.List;
@@ -102,29 +102,29 @@ public interface CustomerRepository
 }
 ```
 
-Cách đọc `findByStatusOrderByJoinedAtDesc("ACTIVE")`:
+How to read `findByStatusOrderByJoinedAtDesc("ACTIVE")`:
 
-- `findBy`: truy vấn các entity thỏa điều kiện.
-- `Status`: property `status` của `Customer` bằng tham số `"ACTIVE"`.
-- `OrderBy`: bắt đầu phần mô tả thứ tự cố định.
-- `JoinedAt`: property Java `joinedAt` là khóa sắp xếp.
-- `Desc`: sắp xếp giảm dần, nghĩa là thời điểm mới hơn trước nếu dữ liệu được lưu và so sánh nhất quán.
+- `findBy`: query entities matching the condition.
+- `Status`: `Customer` property `status` equals the `"ACTIVE"` argument.
+- `OrderBy`: begins the fixed-order specification.
+- `JoinedAt`: Java property `joinedAt` is the sort key.
+- `Desc`: sort descending, meaning newer timestamps appear first if data is stored and compared consistently.
 
-Câu SQL++ diễn đạt ý định:
+SQL++ query expressing the intent:
 
 ```sql
--- Minh họa logic, không phải SQL++ nguyên văn do Spring Data sinh ra.
+-- Illustrates logic, not verbatim SQL++ generated by Spring Data.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = "ACTIVE"
 ORDER BY c.`joined_at` DESC;
 ```
 
-`Asc` nghĩa là tăng dần; `Desc` nghĩa là giảm dần. Khi không viết rõ `OrderBy` hoặc truyền `Sort`/`Pageable` có sort, kết quả SQL++ **không có cam kết về thứ tự**, ngay cả khi truy vấn đôi khi tình cờ trả theo ID hoặc thứ tự của index.
+`Asc` means ascending; `Desc` means descending. Without an explicit `OrderBy` or a `Sort`/`Pageable` containing sort criteria, SQL++ results **carry no ordering guarantee**, even if queries sometimes happen to return documents in ID or index order.
 
-### 3.2. Sắp xếp nhiều tiêu chí
+### 3.2. Multi-Criteria Sorting
 
-Để ưu tiên ngày tham gia mới nhất, và khi ngày trùng nhau thì mã khách hàng tăng dần, có thể đặt tên:
+To prioritize the newest join date, and break ties by ascending customer code, you can name the method:
 
 ```java
 List<Customer> findByStatusOrderByJoinedAtDescCustomerCodeAsc(
@@ -132,24 +132,24 @@ List<Customer> findByStatusOrderByJoinedAtDescCustomerCodeAsc(
 );
 ```
 
-Logic tương ứng:
+Corresponding logic:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
 ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 ```
 
-SQL++ so sánh các khóa theo thứ tự trong `ORDER BY`: dùng `joined_at` trước; nếu bằng nhau thì dùng `customer_code`. Đây là **thứ tự từ trái sang phải của tiêu chí**, không phải hai phép sắp xếp độc lập.
+SQL++ compares keys in `ORDER BY` order: `joined_at` first; if tied, `customer_code`. This is a **left-to-right ordering of criteria**, not two independent sorts.
 
-Ví dụ dùng property `customerCode` làm khóa phụ vì ứng dụng quản lý tính duy nhất của nó. Nếu property này có thể trùng hoặc `MISSING`, kết quả vẫn có thể không được xác định hoàn toàn; cần bổ sung một khóa khác đủ phân biệt document.
+The example uses `customerCode` as the secondary key because the application enforces its uniqueness. If that property can have duplicates or be `MISSING`, ordering may still be non-deterministic; add another key capable of distinguishing documents uniquely.
 
-### 3.3. Khi nào dùng `OrderBy`?
+### 3.3. When to Use `OrderBy`?
 
-`OrderBy` thuận tiện khi một thao tác luôn có cùng thứ tự nghiệp vụ, chẳng hạn “5 khách hàng mới nhất” hoặc “mã chứng từ tăng dần”. Nhưng khi UI cho người dùng thay đổi nhiều cách sắp xếp, việc tạo hàng loạt tên method như `...OrderByJoinedAtDesc`, `...OrderByDisplayNameAsc`, `...OrderByLoyaltyPointsDesc` dễ làm repository phình to. Khi đó nên dùng tham số `Sort`.
+`OrderBy` is convenient when an operation always uses the same business order, such as "5 newest customers" or "ascending document number." However, when the UI lets users pick from several sort options, creating methods like `...OrderByJoinedAtDesc`, `...OrderByDisplayNameAsc`, and `...OrderByLoyaltyPointsDesc` quickly bloats the repository. In those cases, use a `Sort` parameter instead.
 
-## 4. `Sort`: sắp xếp động khi gọi repository
+## 4. `Sort`: Dynamic Sorting at Call Time
 
-`Sort` là đối tượng của Spring Data Commons diễn đạt danh sách tiêu chí và hướng sắp xếp. Repository có thể nhận nó như một **tham số đặc biệt**:
+`Sort` is a Spring Data Commons object representing a list of sort criteria and directions. A repository can accept it as a **special parameter**:
 
 ```java
 import java.util.List;
@@ -163,7 +163,7 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ gọi:
+Call examples:
 
 ```java
 List<Customer> newest = repository.findByStatus(
@@ -177,9 +177,9 @@ List<Customer> byName = repository.findByStatus(
 );
 ```
 
-Đây vẫn là **cùng một** tên phương thức lọc theo `status`. Thứ tự được chọn tại thời điểm gọi bằng `Sort`.
+This is still **the exact same** method name filtering on `status`. Ordering is chosen at call time via `Sort`.
 
-### 4.1. Nhiều tiêu chí trong `Sort`
+### 4.1. Multiple Criteria in `Sort`
 
 ```java
 Sort newestThenCode = Sort.by(
@@ -193,20 +193,20 @@ List<Customer> ordered = repository.findByStatus(
 );
 ```
 
-Tương đương ý định với:
+Equivalent in intent to:
 
 ```sql
 ORDER BY c.`joined_at` DESC,
          c.`customer_code` ASC
 ```
 
-Các chuỗi `"joinedAt"` và `"customerCode"` là **tên property Java**. Chúng không phải `"joined_at"`, `"customer_code"`, là tên field JSON vật lý. Spring Data Couchbase cần mapping đúng `@Field` để tạo biểu thức SQL++ tương ứng.
+The strings `"joinedAt"` and `"customerCode"` are **Java property names**. They are not `"joined_at"` or `"customer_code"`, which are physical JSON field names. Spring Data Couchbase requires proper `@Field` mapping to generate the matching SQL++ expressions.
 
-### 4.2. Các cách dựng `Sort`
+### 4.2. Ways to Build `Sort`
 
 ```java
 Sort ascending = Sort.by("displayName");
-// Mặc định của Sort.by("...") là ASC.
+// Default for Sort.by("...") is ASC.
 
 Sort descending = Sort.by(
     Sort.Direction.DESC, "loyaltyPoints"
@@ -221,24 +221,24 @@ Sort combined = Sort.by(
 Sort none = Sort.unsorted();
 ```
 
-`Sort.unsorted()` nghĩa là không yêu cầu sắp xếp. Đây không phải “thứ tự mặc định ổn định”, nên không phù hợp nếu giao diện cần duy trì cùng thứ tự qua nhiều lần gọi hoặc các trang dữ liệu.
+`Sort.unsorted()` means no sorting is requested. It is not a "stable default order," so it is unsuitable when the UI needs consistent ordering across repeated calls or paginated views.
 
-### 4.3. `OrderBy` cố định và `Sort` động khác nhau ra sao?
+### 4.3. How Fixed `OrderBy` and Dynamic `Sort` Differ
 
-| Đặc điểm | `OrderBy` trong method | Tham số `Sort` |
+| Aspect | `OrderBy` in method | `Sort` parameter |
 | --- | --- | --- |
-| Định nghĩa thứ tự | Khi khai báo tên phương thức | Khi gọi repository |
-| Linh hoạt theo input | Thấp | Cao |
-| Đọc nhanh ý định nghiệp vụ | Rõ với một vài tiêu chí cố định | Rõ khi giao diện có nhiều lựa chọn |
-| Sắp xếp nhiều cột | Có thể nối nhiều property và `Asc`/`Desc` | Dùng nhiều `Sort.Order` |
-| Chọn property | Parser method name | Chuỗi property trong `Sort` |
-| Kết hợp phân trang | Cần nhận `Pageable` nếu muốn paging | `Pageable` có thể chứa `Sort` |
+| Where order is defined | When declaring the method name | When calling the repository |
+| Flexibility with input | Low | High |
+| Readability of business intent | Clear for a few fixed criteria | Clear when UI offers multiple choices |
+| Multi-column sorting | Can chain multiple properties and `Asc`/`Desc` | Uses multiple `Sort.Order` entries |
+| Property resolution | Method-name parser | Property strings inside `Sort` |
+| Combining with pagination | Needs `Pageable` parameter for paging | `Pageable` can carry `Sort` |
 
-**Không nên mặc định cơ chế hợp nhất thứ tự cố định và thứ tự động có cùng hành vi ở mọi data module/phiên bản.** Nếu khai báo một phương thức vừa có `OrderBy...` trong tên vừa nhận `Sort` hoặc `Pageable` có sắp xếp, phải kiểm thử SQL++ được sinh ra và xác định tiêu chí nào được ưu tiên/ghép nối. Khi thứ tự cần hoàn toàn động, chọn phương thức chỉ có điều kiện lọc và truyền `Sort` từ bên gọi để tránh mơ hồ.
+**Do not assume combining fixed and dynamic ordering behaves identically across all data modules and versions.** If you declare a method that has both `OrderBy...` in its name and accepts a `Sort` or sorted `Pageable`, test the generated SQL++ to see which criteria take precedence or how they merge. When ordering must be fully dynamic, use a filter-only method name and pass `Sort` from the caller to avoid ambiguity.
 
-## 5. Ví dụ dữ liệu và thứ tự kết quả
+## 5. Sample Data and Result Ordering
 
-Giả sử collection có các document:
+Suppose the collection contains these documents:
 
 | ID | `status` | `customer_code` | `city` | `joined_at` |
 | --- | --- | --- | --- | --- |
@@ -249,16 +249,16 @@ Giả sử collection có các document:
 | `c05` | ACTIVE | C005 | HCM | 2026-11-23T12:00:00Z |
 | `c06` | ACTIVE | C006 | DANANG | 2026-11-25T09:00:00Z |
 
-Bảng thời gian giả định cùng một chuẩn lưu trữ có thể so sánh được. Kết quả kỳ vọng:
+The table assumes timestamps share a comparable storage format. Expected results:
 
-| Cách gọi | Thứ tự ID |
+| Call | ID order |
 | --- | --- |
-| `findByStatusOrderByJoinedAtDesc("ACTIVE")` | Ba ID `c01`, `c02`, `c06` đứng trước `c03` rồi `c05`; thứ tự **trong nhóm ba ID đầu không xác định**. |
+| `findByStatusOrderByJoinedAtDesc("ACTIVE")` | The three IDs `c01`, `c02`, `c06` appear before `c03`, then `c05`; order **among the first three IDs is unspecified**. |
 | `findByStatusOrderByJoinedAtDescCustomerCodeAsc("ACTIVE")` | `c01 → c02 → c06 → c03 → c05` |
 | `findByStatus("ACTIVE", Sort.by("customerCode"))` | `c01 → c02 → c03 → c05 → c06` |
 | `findByStatus("ACTIVE", Sort.by(asc("city"), asc("customerCode")))` | `c06 → c01 → c03 → c02 → c05` |
 
-Ở dòng cuối, `asc("city")` là ký hiệu rút gọn để diễn đạt `Sort.Order.asc("city")`; khi viết mã thật, dùng API Spring Data đầy đủ như sau:
+In the last row, `asc("city")` is shorthand for `Sort.Order.asc("city")`; in actual code, use the full Spring Data API as shown below:
 
 ```java
 Sort byCityThenCode = Sort.by(
@@ -270,11 +270,11 @@ List<Customer> result =
     repository.findByStatus("ACTIVE", byCityThenCode);
 ```
 
-Thứ tự `c06` trước là do `DANANG` đứng trước `HANOI` và `HCM` trong ví dụ giá trị chữ in hoa không dấu. Với chuỗi có dấu hoặc nhiều ngôn ngữ, thứ tự đối chiếu có thể khác kỳ vọng của người dùng; phải xem quy tắc so sánh chuỗi của SQL++/cấu hình thực tế.
+`c06` comes first because `DANANG` precedes `HANOI` and `HCM` in this example of unaccented uppercase strings. With accented strings or multiple languages, collation order may differ from user expectations; inspect SQL++ string comparison rules and your actual configuration.
 
-## 6. Phân trang bằng `Pageable` và thứ tự ổn định
+## 6. Pagination with `Pageable` and Stable Ordering
 
-`Pageable` gom **chỉ số trang**, **kích thước trang** và **`Sort`** vào một tham số. Repository có thể khai báo:
+`Pageable` bundles **page index**, **page size**, and **`Sort`** into one parameter. A repository can declare:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -283,7 +283,7 @@ import org.springframework.data.domain.Pageable;
 Page<Customer> findByStatus(String status, Pageable pageable);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -293,8 +293,8 @@ import org.springframework.data.domain.Sort;
 Page<Customer> page = repository.findByStatus(
     "ACTIVE",
     PageRequest.of(
-        0,      // Trang đầu tiên, bắt đầu từ 0.
-        20,     // Tối đa 20 document trong một trang.
+        0,      // First page, 0-based.
+        20,     // At most 20 documents per page.
         Sort.by(
             Sort.Order.desc("joinedAt"),
             Sort.Order.asc("customerCode")
@@ -306,30 +306,30 @@ List<Customer> rows = page.getContent();
 long total = page.getTotalElements();
 ```
 
-`Page` có thể cần thêm truy vấn đếm để biết tổng số phần tử. Vì vậy chi phí thực tế không chỉ là truy vấn lấy 20 document. Cần kiểm tra với collection lớn, đặc biệt khi query có điều kiện phức tạp.
+`Page` may trigger an extra count query to calculate the total number of elements. Thus the actual cost is not limited to fetching 20 documents. Test against large collections, especially when queries have complex conditions.
 
-### 6.1. Tại sao phải có khóa sắp xếp phụ?
+### 6.1. Why Is a Secondary Sort Key Necessary?
 
-Nếu ba document `c01`, `c02`, `c06` có cùng `joined_at`, chỉ sắp xếp giảm dần theo thời điểm không cho biết thứ tự giữa ba document này. Khi `LIMIT`/`OFFSET` cắt ngang nhóm đó, cùng một request có thể nhận những document khác nhau ở ranh giới trang do kế hoạch thực thi hoặc dữ liệu thay đổi.
+If three documents `c01`, `c02`, and `c06` share the same `joined_at`, sorting descending by timestamp alone does not determine the order among them. When `LIMIT`/`OFFSET` slices across that group, repeated requests can return different documents at page boundaries due to execution plan or data changes.
 
-Một thứ tự xác định hơn:
+A more deterministic order:
 
 ```sql
 ORDER BY c.`joined_at` DESC,
          c.`customer_code` ASC
 ```
 
-Khi `customer_code` **duy nhất**, có mặt và dùng kiểu dữ liệu nhất quán, tổ hợp này cho phép xác định vị trí document rõ ràng. Nếu không có một field JSON nghiệp vụ duy nhất, có thể cân nhắc sử dụng document ID qua biểu thức SQL++/API tương thích, nhưng không được tự giả định `Sort.by("id")` luôn được dịch đúng sang `META(c).id` trong mọi phiên bản Spring Data Couchbase.
+When `customer_code` is **unique**, present, and consistently typed, this combination establishes an unambiguous document position. If there is no unique business JSON field, you may consider using the document ID via a compatible SQL++/API expression, but never assume `Sort.by("id")` always translates to `META(c).id` in every Spring Data Couchbase version.
 
-**Quan trọng:** Thứ tự xác định tại thời điểm truy vấn không bảo đảm kết quả các trang giữ nguyên khi document bị chèn, xóa hoặc cập nhật giữa các lần gọi. Để đọc ảnh chụp nhất quán qua nhiều trang khi dữ liệu đang đổi, cần chiến lược nghiệp vụ và API phù hợp, không chỉ thêm khóa sort.
+**Important:** Deterministic ordering at query time does not guarantee pages stay frozen when documents are inserted, deleted, or updated between requests. Reading a consistent snapshot across multiple pages while data changes requires an appropriate business and API strategy, not just adding a sort key.
 
-### 6.2. Phân trang không có `ORDER BY`
+### 6.2. Pagination Without `ORDER BY`
 
-`PageRequest.of(0, 20)` chỉ nêu kích thước và vị trí trang, không bảo đảm lựa chọn 20 document nào theo một thứ tự ổn định. Nếu giao diện gọi trang 0 rồi trang 1 mà không có `Sort`, có thể xuất hiện trùng/thiếu document. Luôn định nghĩa thứ tự rõ ràng cho trường hợp phân trang cần tính liên tục.
+`PageRequest.of(0, 20)` only specifies page size and position; it does not guarantee selecting those 20 documents in a stable order. If the UI requests page 0 and then page 1 without `Sort`, duplicate or missing documents can occur. Always specify an explicit order when pagination needs continuity.
 
-### 6.3. Hạn chế của offset lớn
+### 6.3. Limitations of Large Offsets
 
-Với SQL++ minh họa:
+With illustrative SQL++:
 
 ```sql
 SELECT c.*
@@ -339,17 +339,17 @@ ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 LIMIT 20 OFFSET 100000;
 ```
 
-Offset cao có thể khiến Query Service xử lý nhiều khóa trước khi trả về 20 document cuối. Index tốt cải thiện hiệu năng nhưng không xóa hoàn toàn chi phí offset. Nếu cần cuộn liên tục qua tập dữ liệu rất lớn, cân nhắc phân trang bằng điều kiện tiếp nối (keyset) thay vì offset tăng không giới hạn.
+High offsets can force the Query Service to process many keys before returning the final 20 documents. Good indexes improve performance but do not eliminate offset cost completely. If continuous scrolling across a very large dataset is required, consider continuation-key (keyset) pagination instead of unbounded offsets.
 
-## 7. Phân trang bằng khóa tiếp nối khi dữ liệu lớn
+## 7. Keyset Pagination for Large Datasets
 
-Giả sử thứ tự cần giữ là:
+Suppose the required order is:
 
 ```sql
 ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 ```
 
-Trang trước kết thúc tại cặp `($lastJoinedAt, $lastCode)`. Muốn lấy các document **đứng sau** cặp này theo đúng thứ tự, có thể dùng điều kiện:
+The previous page ended at the pair `($lastJoinedAt, $lastCode)`. To retrieve documents **coming after** this pair in exact order, use the condition:
 
 ```sql
 SELECT c.*
@@ -366,17 +366,17 @@ ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 LIMIT $pageSize;
 ```
 
-Điều kiện gồm hai nhánh vì hướng sort trái ngược nhau: thời gian `DESC` nên document “sau” có thời gian **nhỏ hơn**; nếu thời gian bằng nhau, mã `ASC` nên document “sau” có mã **lớn hơn**.
+The condition has two branches because the sort directions are opposite: timestamp is `DESC`, so "later" documents have a **smaller** timestamp; when timestamps match, code is `ASC`, so "later" documents have a **larger** code.
 
-Đây là **SQL++ minh họa**, không phải chú thích `@Query` hoàn chỉnh có thể dán vào mọi phiên bản Spring Data Couchbase. Cần chuẩn hóa kiểu và encoding của `joined_at`, binding tham số, điều kiện type discriminator và projection để mapper tạo entity đúng.
+This is **illustrative SQL++**, not a complete `@Query` annotation you can paste into every Spring Data Couchbase version. Normalize the type and encoding of `joined_at`, parameter bindings, entity-type discriminator conditions, and projections so the mapper constructs entities properly.
 
-Keyset dựa trên cặp khóa không null, nhất quán và có tính thứ tự tổng. Nếu dữ liệu có giá trị `NULL`/`MISSING`, field sort có thể thay đổi hoặc business cần “nhảy tới trang 500”, phải thiết kế API và xử lý riêng. Đối với bộ lọc/sắp xếp nhiều nhánh khó diễn đạt trong tên method, `@Query` hoặc `CouchbaseTemplate` là phương án thích hợp hơn.
+Keyset pagination relies on a non-null, consistent, totally ordered key pair. If data can have `NULL`/`MISSING` values, mutable sort fields, or business requirements to "jump to page 500," design the API and handling accordingly. For multi-branch filters/sorts that are awkward to express in method names, `@Query` or `CouchbaseTemplate` is a better choice.
 
-## 8. Index cho truy vấn có sắp xếp
+## 8. Indexes for Sorted Queries
 
-Sắp xếp lớn tại Query Service có thể tốn CPU và bộ nhớ. Một index phù hợp với `WHERE` và `ORDER BY` có thể giúp giảm lượng dữ liệu phải xử lý và hạn chế bước sort bổ sung, tùy kế hoạch thực tế.
+Large sorts in the Query Service can consume significant CPU and memory. An index aligned with both `WHERE` and `ORDER BY` can reduce the data volume processed and avoid an extra sort stage, depending on the actual plan.
 
-Giả sử SQL++ do Spring Data sinh ra có điều kiện phân biệt loại entity qua trường `_class`, và các trường JSON được lưu giống ví dụ. Index minh họa:
+Assuming Spring Data generates SQL++ with a `_class` discriminator condition and JSON fields match the example, an illustrative index is:
 
 ```sql
 CREATE INDEX ix_customers_type_status_joined_code
@@ -388,7 +388,7 @@ ON `app`.`crm`.`customers` (
 );
 ```
 
-Một truy vấn có thể sử dụng index này:
+A query that can use this index:
 
 ```sql
 SELECT c.*
@@ -399,19 +399,19 @@ ORDER BY c.`joined_at` DESC,
          c.`customer_code` ASC;
 ```
 
-**Các câu trên chỉ là ví dụ định hướng.** Ứng dụng có thể tùy chỉnh type discriminator hoặc không có điều kiện `_class` giống ví dụ; Spring Data cũng có thể chọn projection/metadata khác. Không chép nguyên DDL trước khi đối chiếu SQL++ và JSON thật của ứng dụng.
+**These statements are directional examples only.** Applications may customize the type discriminator or omit `_class`; Spring Data may also select different projections or metadata. Never copy DDL blindly before inspecting your application's actual SQL++ and JSON.
 
-### 8.1. Vì sao thứ tự trường index quan trọng?
+### 8.1. Why Does Index Field Order Matter?
 
-Với truy vấn lọc `status = ?` và sắp theo `joined_at DESC, customer_code ASC`, các key equality đứng trước các key sort là điểm xuất phát hợp lý khi thiết kế composite index. Tuy nhiên:
+For a query filtering `status = ?` and sorting by `joined_at DESC, customer_code ASC`, placing equality keys before sort keys is a sound starting point when designing a composite index. However:
 
-- Một index `(status, joined_at, customer_code)` không chắc tối ưu khi **chỉ** tìm theo `joined_at` mà không lọc `status`.
-- Nếu `ORDER BY` có thứ tự `ASC`/`DESC` khác với thứ tự key index, khả năng tận dụng index để tránh sort có thể thay đổi.
-- Sắp xếp theo trường khác, ví dụ `display_name`, có thể cần đường index khác nếu đây là chức năng thường xuyên và tập kết quả lớn.
-- Query có thể phải fetch document dù index đã hỗ trợ sort; xem query plan để biết các bước thực tế.
-- Index bổ sung tăng chi phí cập nhật dữ liệu, dung lượng lưu trữ và vận hành, nên tránh tạo index cho mọi menu sắp xếp ít dùng.
+- An index `(status, joined_at, customer_code)` is not necessarily optimal when searching **only** by `joined_at` without filtering `status`.
+- If `ORDER BY` uses `ASC`/`DESC` directions that differ from the index key directions, the planner's ability to avoid a sort stage can change.
+- Sorting by another field, such as `display_name`, may need a separate index path if it is a frequent operation over a large result set.
+- A query may still need to fetch documents even when an index supports the sort; inspect the query plan to see the actual stages.
+- Additional indexes increase write overhead, storage footprint, and operational cost, so avoid creating indexes for rarely used sort options.
 
-### 8.2. Dùng `EXPLAIN` để đánh giá
+### 8.2. Evaluating with `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -423,20 +423,20 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 20;
 ```
 
-Hãy bổ sung điều kiện do Spring Data sinh ra khi kiểm tra môi trường thật. Đối chiếu các trường trong index, index scan, số document fetch, bước sort, `LIMIT`/`OFFSET` và độ trễ thực tế.
+Include Spring Data's generated predicates when testing in a real environment. Check index fields, index scans, fetched document counts, sort stages, `LIMIT`/`OFFSET`, and actual latency.
 
-Trong Couchbase, secondary index có thể không bao gồm mọi document thiếu trường key theo cấu hình và phiên bản. Nếu `joined_at` có thể `MISSING`, phải đánh giá cả tính đúng đắn của tập kết quả chứ không chỉ tối ưu tốc độ. Một index được planner chọn chưa chắc đủ đáp ứng nghiệp vụ nếu ứng dụng cần hiển thị cả document thiếu dữ liệu sort.
+In Couchbase, secondary indexes may exclude documents missing the leading key depending on configuration and server version. If `joined_at` can be `MISSING`, verify result-set correctness—not just execution speed. An index chosen by the planner may still fail business expectations if the application needs to display documents missing the sort field.
 
-## 9. `NULL`, `MISSING` và kiểu dữ liệu làm thay đổi thứ tự
+## 9. `NULL`, `MISSING`, and Data Types Alter Ordering
 
-Couchbase lưu JSON nên field `joined_at` hoặc `display_name` có thể:
+Because Couchbase stores JSON, fields like `joined_at` or `display_name` can be:
 
-1. Có giá trị hợp lệ.
-2. Tồn tại với JSON `null`.
-3. Hoàn toàn không tồn tại (`MISSING`).
-4. Tồn tại nhưng có kiểu không đồng nhất, ví dụ chuỗi ở document này và số ở document khác.
+1. Present with a valid value.
+2. Present with JSON `null`.
+3. Completely absent (`MISSING`).
+4. Present with inconsistent types, such as a string in one document and a number in another.
 
-Ví dụ:
+Example:
 
 ```json
 {"customer_code":"C010","joined_at":"2026-11-25T09:00:00Z"}
@@ -450,27 +450,27 @@ Ví dụ:
 {"customer_code":"C012"}
 ```
 
-**Không tự giả định** `NULL` và `MISSING` sẽ được SQL++/Spring Data xử lý giống nhau khi `ORDER BY`. Nếu giao diện cần “không có ngày tham gia thì hiển thị cuối cùng”, phải kiểm tra thứ tự mặc định và cân nhắc biểu thức sắp xếp tường minh trong SQL++ hoặc trường chuẩn hóa dành cho sort.
+**Do not assume** `NULL` and `MISSING` are handled identically by SQL++/Spring Data in `ORDER BY`. If the UI requires "documents without a join date appear last," test the default order and consider an explicit sort expression in SQL++ or a normalized sort field.
 
-Các tùy chọn như `Sort.NullHandling.NULLS_LAST` của Spring Data Commons là **gợi ý ở cấp API**, không bảo đảm mọi Spring Data store, trong đó có mọi phiên bản Couchbase, đều hỗ trợ chính xác. Nên xác minh SQL++ sinh ra và dữ liệu thử nghiệm.
+Spring Data Commons options such as `Sort.NullHandling.NULLS_LAST` are **API-level hints** and are not guaranteed to be honored across every Spring Data store, including every Couchbase version. Verify both the generated SQL++ and test data.
 
-### 9.1. Thời gian phải có định dạng thống nhất
+### 9.1. Timestamps Must Have a Consistent Format
 
-Nếu ứng dụng lưu ngày giờ dưới dạng chuỗi ISO 8601, cần chuẩn hóa múi giờ về UTC và định dạng nhất quán nếu muốn thứ tự chuỗi phản ánh thứ tự thời gian. Ví dụ `2026-11-25T09:00:00Z` và cùng thời điểm với offset khác có thể sắp theo chuỗi không như mong muốn dù biểu diễn một thời điểm.
+If an application stores timestamps as ISO 8601 strings, normalize them to UTC and a uniform format if string order is expected to reflect chronological order. For instance, `2026-11-25T09:00:00Z` and the same instant formatted with a different offset can sort unexpectedly as strings even though they represent the same moment.
 
-Nếu ứng dụng dùng converter khác lưu `Instant` thành số hoặc cấu trúc khác, index và truy vấn phải dựa trên **giá trị JSON thực tế**, không dựa trên kiểu Java. Không trộn kiểu số và kiểu chuỗi cho cùng một property sort trong tập dữ liệu.
+If an application uses a custom converter that stores `Instant` as a number or another structure, indexes and queries must rely on **actual JSON values**, not Java types. Never mix numbers and strings for the same sort property in a dataset.
 
-### 9.2. Chuỗi và tiếng Việt
+### 9.2. Strings and Vietnamese Text
 
-`Sort.by("displayName")` không có nghĩa tên sẽ tự sắp xếp theo quy tắc từ điển tiếng Việt. SQL++ sử dụng quy tắc so sánh và kiểu dữ liệu thực tế, có thể khác kỳ vọng sắp xếp tiếng Việt có dấu, ký tự `Đ/đ` hoặc chữ hoa/thường. Nếu sản phẩm cần thứ tự ngôn ngữ tự nhiên, xem xét một trường khóa sắp xếp đã chuẩn hóa theo quy tắc nghiệp vụ, phương án collation được backend hỗ trợ hoặc xử lý chuyên biệt trên tập có giới hạn.
+`Sort.by("displayName")` does not mean names will automatically sort according to Vietnamese dictionary rules. SQL++ uses its actual comparison rules and data types, which can differ from expectations for accented Vietnamese characters, `Đ/đ`, or letter casing. If the product requires natural-language ordering, consider a normalized sort-key field following business rules, backend-supported collation options, or specialized sorting over a bounded set.
 
-Tránh sắp xếp tập hàng triệu document trong Java chỉ để thực hiện thứ tự tiếng Việt nếu ứng dụng cần phân trang server-side; phải thiết kế khóa sort và index trước.
+Avoid sorting millions of documents in Java just to achieve Vietnamese collation if the application requires server-side pagination; design the sort key and index upfront.
 
-## 10. Nhận đầu vào sort từ client một cách có kiểm soát
+## 10. Accepting Client Sort Input Safely
 
-Cho phép client gửi tùy ý `sort=someProperty` rồi chuyển thẳng thành `Sort.by(...)` có thể gây lỗi nếu property không tồn tại, truy vấn kém hiệu quả hoặc làm lộ một đường truy cập không intended. Cách rõ ràng là đưa ra **danh sách lựa chọn sort đã hỗ trợ** và ánh xạ chúng sang property Java.
+Allowing clients to pass arbitrary `sort=someProperty` and feeding it directly into `Sort.by(...)` can fail on nonexistent properties, trigger inefficient queries, or expose unintended access paths. The clean approach is exposing an **allowlist of supported sort choices** and mapping them to Java properties.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -499,7 +499,7 @@ public final class CustomerSorts {
                 Sort.Order.asc("customerCode")
             );
             default -> throw new IllegalArgumentException(
-                "Cách sắp xếp không được hỗ trợ"
+                "Unsupported sort option"
             );
         };
     }
@@ -513,9 +513,9 @@ public final class CustomerSorts {
 }
 ```
 
-Nhờ đó client chỉ có thể yêu cầu các khóa được ứng dụng xác định trước. Khi thêm một lựa chọn mới, cần kiểm tra đường index tương ứng và thứ tự với giá trị null/missing.
+This restricts clients to keys predefined by the application. Whenever adding a new option, check its corresponding index path and ordering behavior with null/missing values.
 
-### 10.1. Giới hạn chỉ số và kích thước trang
+### 10.1. Bounding Page Index and Size
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -526,11 +526,11 @@ public static PageRequest pageRequest(
     String sortChoice
 ) {
     if (page < 0) {
-        throw new IllegalArgumentException("Trang phải >= 0");
+        throw new IllegalArgumentException("Page must be >= 0");
     }
     if (size < 1 || size > 100) {
         throw new IllegalArgumentException(
-            "Kích thước trang phải từ 1 đến 100"
+            "Page size must be between 1 and 100"
         );
     }
 
@@ -542,23 +542,23 @@ public static PageRequest pageRequest(
 }
 ```
 
-`100` chỉ là giới hạn ví dụ. Tùy lưu lượng và kích thước document, ứng dụng có thể đặt giới hạn thấp hơn. Cần đánh giá rủi ro offset rất cao khi client có thể cung cấp chỉ số trang bất kỳ.
+`100` is only an example limit. Depending on traffic and document size, an application may set a tighter cap. Also evaluate the risk of very high offsets when clients can request arbitrary page numbers.
 
-## 11. Khi nào không nên suy diễn thứ tự bằng tên method?
+## 11. When Should You Not Infer Ordering from Method Names?
 
-Derived query thích hợp cho lọc đơn giản với thứ tự cố định hoặc một tham số `Sort`. Chuyển sang SQL++ tường minh qua `@Query` hay `CouchbaseTemplate` khi cần:
+Derived queries work well for simple filtering with fixed ordering or a single `Sort` parameter. Switch to explicit SQL++ via `@Query` or `CouchbaseTemplate` when you need:
 
-- Sắp xếp theo **biểu thức**, ví dụ `LOWER(display_name)`, `COALESCE` hoặc `CASE` để xử lý null/missing.
-- Quy tắc ưu tiên nghiệp vụ như “ACTIVE trước, PENDING sau, SUSPENDED cuối” không trùng thứ tự chữ cái.
-- Keyset pagination có nhiều khóa và điều kiện tiếp nối phức tạp.
-- `JOIN`, `UNNEST`, tổng hợp hay projection đặc thù.
-- Kết hợp nhiều bộ lọc tùy chọn và sắp xếp động theo lựa chọn của người dùng.
-- Cần kiểm soát rõ index, hints hoặc query options.
+- Sorting by **expressions**, such as `LOWER(display_name)`, `COALESCE`, or `CASE` to handle null/missing.
+- Business priority rules like "ACTIVE first, PENDING next, SUSPENDED last" that do not follow alphabetical order.
+- Keyset pagination with multiple keys and complex continuation predicates.
+- `JOIN`, `UNNEST`, aggregations, or custom projections.
+- Combining multiple optional filters with dynamic user-chosen sorting.
+- Explicit control over indexes, hints, or query options.
 
-Một ví dụ sắp xếp trạng thái theo ưu tiên nghiệp vụ:
+An example sorting status by business priority:
 
 ```sql
--- Minh họa thứ tự theo yêu cầu sản phẩm.
+-- Illustrates ordering by product requirement.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 ORDER BY CASE c.`status`
@@ -570,11 +570,11 @@ ORDER BY CASE c.`status`
          c.`customer_code` ASC;
 ```
 
-Đây không phải thứ tự đơn giản theo property để diễn đạt bằng `Sort.by("status")`. Truy vấn dùng biểu thức có thể đòi hỏi chiến lược index khác; xem `EXPLAIN` và dữ liệu thực. Khi đưa vào `@Query`, cần dùng cú pháp binding và projection phù hợp Spring Data Couchbase, không sao chép JPQL của Spring Data JPA.
+This is not a simple property order expressible with `Sort.by("status")`. Expression-based queries may require a different indexing strategy; check `EXPLAIN` and real data. When moving to `@Query`, use Spring Data Couchbase binding and projection syntax—do not copy Spring Data JPA JPQL.
 
-## 12. Sắp xếp trong repository reactive
+## 12. Sorting in Reactive Repositories
 
-Repository reactive có thể dùng ý tưởng tương tự:
+Reactive repositories can use the same concept:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -586,45 +586,45 @@ public interface ReactiveCustomerRepository
 
     Flux<Customer> findByStatusOrderByJoinedAtDesc(String status);
 
-    // Kiểm tra trên phiên bản Spring Data Couchbase đang dùng
-    // khả năng xử lý tham số Sort trong query reactive.
+    // Verify on your Spring Data Couchbase version
+    // how Sort parameters are handled in reactive queries.
     Flux<Customer> findByStatus(String status, Sort sort);
 }
 ```
 
-`Flux<Customer>` cho phép tiêu thụ nhiều kết quả theo mô hình reactive, nhưng **thứ tự vẫn phải được xác lập ở phía truy vấn**. Không nên lấy một `Flux` không sắp xếp rồi kỳ vọng thứ tự phát ra luôn trùng thứ tự mong muốn.
+`Flux<Customer>` allows consuming multiple results reactively, yet **ordering must still be established at the query level**. Do not pull an unsorted `Flux` and expect emitted items to always match the desired order.
 
-Reactive không làm thay đổi quy tắc SQL++ `ORDER BY`, index hay chi phí sort; không tự giải quyết hiện tượng document thay đổi giữa các lần phân trang. Tránh gọi `block()` trong đường xử lý web reactive nếu không có thiết kế xử lý blocking phù hợp.
+Reactive APIs do not alter SQL++ `ORDER BY` rules, index requirements, or sort costs; nor do they prevent documents from changing between pages. Avoid calling `block()` inside a reactive web pipeline unless you have an explicit blocking-isolation design.
 
-## 13. Consistency, TTL, CAS và giao dịch ảnh hưởng thứ tự ra sao?
+## 13. How Consistency, TTL, CAS, and Transactions Affect Ordering
 
-### 13.1. Index chưa phản ánh document mới
+### 13.1. Index Has Not Reflected a New Document Yet
 
 ```text
-save(customer)                         -> key-value write thành công
-findById(customer.id)                  -> có thể đọc document theo ID
-findByStatusOrderByJoinedAtDesc(...)   -> SQL++ qua index
+save(customer)                         -> key-value write succeeds
+findById(customer.id)                  -> can read document by ID
+findByStatusOrderByJoinedAtDesc(...)   -> SQL++ via index
 ```
 
-Truy vấn có `ORDER BY` vẫn dựa trên Query Service và index; ở mức consistency thông thường, document mới có thể chưa xuất hiện ngay dù `save` đã thành công. Khi nghiệp vụ cần read-your-own-write, xem xét query scan consistency thích hợp (chẳng hạn mức tương đương `REQUEST_PLUS` khi API/phiên bản hỗ trợ) hoặc đọc lại document theo ID. Consistency mạnh hơn có thể tăng độ trễ và không thay thế nhu cầu có khóa sắp xếp phụ.
+Queries with `ORDER BY` still rely on the Query Service and indexes; under standard consistency levels, a newly saved document may not appear immediately even after `save` succeeds. When business logic requires read-your-own-write, choose an appropriate query scan consistency level (such as `REQUEST_PLUS` equivalent when supported by the API/version) or read back by ID. Stronger consistency can add latency and does not remove the need for a secondary sort key.
 
 ### 13.2. TTL
 
-Document có TTL có thể hết hạn giữa lúc người dùng mở trang 1 và trang 2. Điều này làm số lượng và ranh giới trang thay đổi ngay cả khi cùng một `Sort`. Nếu cần kết quả lịch sử bất biến, phải có chiến lược snapshot hoặc lưu dữ liệu thích hợp; không thể đạt được chỉ bằng `ORDER BY`.
+Documents with TTL may expire between the time a user opens page 1 and page 2. That shifts counts and page boundaries even with the exact same `Sort`. If immutable historical snapshots are required, design a proper snapshot or archival strategy; `ORDER BY` alone cannot guarantee it.
 
-### 13.3. CAS và giao dịch
+### 13.3. CAS and Transactions
 
-Nếu hai tác vụ đồng thời cập nhật `joinedAt`, `customerCode` hoặc các trường ảnh hưởng thứ tự, cần bảo đảm thao tác ghi đúng thông qua CAS/optimistic locking khi phù hợp. Một lần `findByStatus(...)` không tự khóa document. Nhiều request phân trang cũng không mặc nhiên nằm trong cùng giao dịch nguyên tử; giao dịch (khi được hỗ trợ) xử lý một phạm vi khác với việc cố định snapshot qua hàng loạt request web.
+If two concurrent tasks update `joinedAt`, `customerCode`, or other sort-affecting fields, protect writes with CAS/optimistic locking where appropriate. A `findByStatus(...)` call does not lock documents. Multiple paginated requests also do not automatically run inside a single atomic transaction; transactions (where supported) address a different scope from pinning a snapshot across a series of web requests.
 
-### 13.4. Bucket, scope và collection
+### 13.4. Bucket, Scope, and Collection
 
-Tên method quyết định điều kiện và thứ tự, nhưng collection đích đến từ mapping/cấu hình. Nếu repository đọc nhầm scope hoặc collection, kết quả có thể rỗng hoặc không đúng cấu trúc index. Hãy xác minh entity mapping và index cùng trỏ tới đúng namespace.
+Method names specify conditions and ordering, while the target collection comes from mapping and configuration. If a repository queries the wrong scope or collection, results can be empty or fail to match index structures. Verify that entity mappings and indexes point to the exact same namespace.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Dùng bảng `c01`–`c06` ở mục 5 và các property của `Customer`.
+Use the `c01`–`c06` table from Section 5 and the `Customer` properties.
 
-**Bài A — Sắp xếp cố định.** Khách hàng ACTIVE theo ngày tham gia mới nhất, rồi mã tăng dần.
+**Exercise A — Fixed sorting.** ACTIVE customers by newest join date, then ascending customer code.
 
 ```java
 List<Customer> findByStatusOrderByJoinedAtDescCustomerCodeAsc(
@@ -632,9 +632,9 @@ List<Customer> findByStatusOrderByJoinedAtDescCustomerCodeAsc(
 );
 ```
 
-Gọi với `"ACTIVE"` → `c01 → c02 → c06 → c03 → c05`. Vì `c04` không ACTIVE nên bị loại dù có ngày tham gia mới hơn.
+Called with `"ACTIVE"` → `c01 → c02 → c06 → c03 → c05`. Because `c04` is not ACTIVE, it is excluded despite having a newer join date.
 
-**Bài B — Sắp xếp động.** Khách hàng ACTIVE theo số điểm giảm dần, mã tăng dần. Chọn đúng `Sort`:
+**Exercise B — Dynamic sorting.** ACTIVE customers by descending points, ascending code. Choose the right `Sort`:
 
 ```java
 Sort.by(
@@ -643,33 +643,33 @@ Sort.by(
 );
 ```
 
-Để biết thứ tự ID chính xác, thêm giá trị `loyalty_points` vào bộ dữ liệu thử nghiệm; không suy luận thứ tự chỉ từ tên khách hàng hoặc ngày tham gia.
+To determine the exact ID order, add `loyalty_points` values to the test dataset; do not infer order from customer names or join dates alone.
 
-**Bài C — Thứ tự ổn định.** Vì sao `findByStatusOrderByJoinedAtDesc` chưa đủ cho phân trang? — Vì nhiều document có cùng `joinedAt` và thứ tự trong nhóm đó chưa được xác định. Bổ sung `customerCode` làm khóa phụ có tính duy nhất.
+**Exercise C — Stable order.** Why is `findByStatusOrderByJoinedAtDesc` insufficient for pagination? — Because multiple documents share the same `joinedAt` and order within that tied group is unspecified. Add `customerCode` as a unique secondary sort key.
 
-**Bài D — Property Java và JSON.** Với `@Field("joined_at") private Instant joinedAt;`, client nên ánh xạ lựa chọn sort tới `"joinedAt"` hay `"joined_at"`? — Trong `Sort` và tên derived query dùng **`joinedAt`**; SQL++/index dùng **`joined_at`**.
+**Exercise D — Java properties and JSON.** Given `@Field("joined_at") private Instant joinedAt;`, should the client map the sort choice to `"joinedAt"` or `"joined_at"`? — `Sort` and derived query names use **`joinedAt`**; SQL++ and indexes use **`joined_at`**.
 
-**Bài E — Offset so với keyset.** Với `ORDER BY joined_at DESC, customer_code ASC`, cặp cuối trang trước là `("2026-11-25T09:00:00Z", "C002")`. Trang tiếp theo lấy `joined_at` nhỏ hơn cận hoặc cùng thời gian nhưng `customer_code` lớn hơn `"C002"`. Trên bảng mẫu, cặp tiếp theo là `c06` (cùng thời gian, mã C006) trước khi chuyển sang `c03` rồi `c05`.
+**Exercise E — Offset vs. keyset.** Given `ORDER BY joined_at DESC, customer_code ASC`, the last pair on the previous page is `("2026-11-25T09:00:00Z", "C002")`. The next page selects rows with `joined_at` smaller than the bound, or the same timestamp with `customer_code` greater than `"C002"`. In the sample table, the next record is `c06` (same timestamp, code C006) before moving to `c03` and then `c05`.
 
-**Bài F — Dữ liệu thiếu.** Thêm `c07` ACTIVE nhưng không có `joined_at` và `c08` ACTIVE có `joined_at = null`. Yêu cầu sắp “document chưa có ngày tham gia ở cuối” có được `Sort.by(desc("joinedAt"))` bảo đảm không? — Không được kết luận khi chưa kiểm tra thứ tự SQL++ và query creator; cần quy tắc SQL++ tường minh hoặc field sort chuẩn hóa nếu nghiệp vụ đòi hỏi.
+**Exercise F — Missing data.** Add `c07` as ACTIVE without `joined_at` and `c08` as ACTIVE with `joined_at = null`. Does `Sort.by(desc("joinedAt"))` guarantee "documents with no join date appear last"? — Never assume without testing SQL++ ordering and the query creator; use explicit SQL++ rules or a normalized sort field if business rules require it.
 
-### Checklist trước khi đưa chức năng sort vào sản phẩm
+### Pre-Production Sorting Checklist
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 | --- | --- |
-| Property | Tên trong `OrderBy`/`Sort` có đúng property Java, bao gồm alias `@Field`? |
-| Hướng sort | `Asc`/`Desc` đúng quy tắc thời gian và nghiệp vụ chưa? |
-| Khóa phụ | Có thứ tự xác định khi nhiều document cùng giá trị chính? |
-| Dữ liệu | Field sort có `NULL`/`MISSING` hoặc trộn kiểu JSON không? |
-| Time zone | Dữ liệu ngày giờ có cùng chuẩn và converter không? |
-| Tính ổn định | Có yêu cầu snapshot hay chấp nhận dữ liệu đổi giữa các trang? |
-| Client | Sort có được ánh xạ từ whitelist, size và page được giới hạn? |
-| Index | `EXPLAIN` có dùng index thích hợp, tránh sort/scan quá đắt không? |
-| Mở rộng | Offset lớn có cần chuyển sang phân trang theo khóa tiếp nối? |
-| Nhất quán | Query scan consistency đáp ứng nhu cầu đọc dữ liệu vừa ghi? |
+| Property | Do names in `OrderBy`/`Sort` match Java properties, including `@Field` aliases? |
+| Direction | Do `Asc`/`Desc` follow chronological and business rules? |
+| Secondary key | Is ordering deterministic when multiple documents share the primary key value? |
+| Data | Does the sort field have `NULL`/`MISSING` or mixed JSON types? |
+| Time zone | Do timestamps use a consistent standard and converter? |
+| Stability | Is a snapshot required, or is data changing between pages acceptable? |
+| Client | Are sort inputs mapped from an allowlist, with page size and index bounded? |
+| Indexes | Does `EXPLAIN` use an appropriate index, avoiding expensive sorts/scans? |
+| Scaling | Do large offsets require switching to keyset pagination? |
+| Consistency | Does query scan consistency meet read-after-write needs? |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**`OrderBy` trong tên phương thức** phù hợp khi thứ tự cố định theo nghiệp vụ; **`Sort` và `Pageable`** phù hợp khi người gọi cần lựa chọn thứ tự hoặc phân trang. Cả hai đều sử dụng **property Java** để Spring Data Couchbase ánh xạ tới **field JSON** trong `ORDER BY` SQL++. Không có sort thì không có cam kết thứ tự; sort theo một field có giá trị trùng cũng chưa tạo thứ tự ổn định.
+**`OrderBy` in method names** fits fixed business ordering; **`Sort` and `Pageable`** fit caller-selected ordering and pagination. Both use **Java properties** so Spring Data Couchbase maps them to **JSON fields** in SQL++ `ORDER BY`. Without sorting, there is no ordering guarantee; sorting by a field with duplicate values still does not provide stable order.
 
-Một chức năng sắp xếp đáng tin cậy cần **khóa phụ đủ phân biệt**, **kiểu dữ liệu thống nhất**, **xử lý `NULL`/`MISSING` rõ ràng**, **index hỗ trợ `WHERE` và `ORDER BY`**, cùng giới hạn tải và chiến lược phân trang phù hợp. Với sort theo biểu thức, ưu tiên nghiệp vụ hoặc keyset phức tạp, sử dụng `@Query`/`CouchbaseTemplate` để định nghĩa SQL++ minh bạch, kiểm chứng bằng `EXPLAIN` và kiểm thử trên dữ liệu thực tế.
+Reliable sorting requires a **sufficiently distinguishing secondary key**, **consistent data types**, **explicit `NULL`/`MISSING` handling**, **indexes supporting both `WHERE` and `ORDER BY`**, plus appropriate payload limits and pagination strategies. For expression-based sorting, business priority rankings, or complex keyset pagination, use `@Query`/`CouchbaseTemplate` to define transparent SQL++, verify with `EXPLAIN`, and test against realistic data.

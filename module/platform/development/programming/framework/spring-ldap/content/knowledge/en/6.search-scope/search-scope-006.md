@@ -1,173 +1,173 @@
-# Giới hạn số kết quả và thời gian tìm kiếm
+# Limiting result count and search time
 
-Khi tìm kiếm trên LDAP, câu hỏi không chỉ là **“entry nào khớp filter?”** mà còn là **“cho phép trả về bao nhiêu entry và truy vấn được chạy trong bao lâu?”**. Một filter đúng vẫn có thể gây tốn tài nguyên nếu search base quá rộng, scope không phù hợp hoặc điều kiện không tận dụng được chỉ mục của LDAP server.
+When searching LDAP, the question is not only **"which entries match the filter?"** but also **"how many entries may be returned and how long may the query run?"** A valid filter can still consume heavy resources if the search base is too broad, the scope is inappropriate, or the condition cannot leverage an LDAP server index.
 
-Trong chương **Search scope** của mô-đun **SPRING_LDAP**, bài này tập trung vào hai giới hạn của phép tìm kiếm: **size limit** (giới hạn số entry kết quả) và **time limit** (giới hạn thời gian xử lý tìm kiếm). Kiến thức này được ứng dụng trực tiếp khi dùng `LdapTemplate`, `LdapClient`, cấu hình `ContextSource`, xử lý ngoại lệ và kiểm thử truy cập LDAP an toàn.
+Within the **Search scope** chapter of the **SPRING_LDAP** module, this lesson focuses on two search limits: **size limit** (limit on result entry count) and **time limit** (limit on search processing time). This knowledge applies directly when using `LdapTemplate`, `LdapClient`, configuring `ContextSource`, handling exceptions, and testing LDAP access safely.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt `sizeLimit`, `timeLimit`, giới hạn do server áp đặt và timeout kết nối/mạng.
-- Hiểu chính xác ý nghĩa giá trị `0` trong LDAP SearchRequest và `SearchControls` của Java.
-- Đặt giới hạn bằng `ldapsearch` và Spring LDAP, đồng thời đọc kết quả khi vượt giới hạn.
-- Quyết định khi nào cần thu hẹp base/scope/filter, phân trang hoặc đổi thiết kế truy vấn.
-- Kiểm thử đường đi bình thường, vượt hạn mức, hết thời gian và quyền truy cập bị giới hạn.
+- Distinguish `sizeLimit`, `timeLimit`, server-enforced limits, and connection/network timeouts.
+- Understand the exact meaning of `0` in an LDAP SearchRequest and Java's `SearchControls`.
+- Set limits using `ldapsearch` and Spring LDAP, and interpret results when limits are exceeded.
+- Decide when to narrow base/scope/filter, paginate, or redesign a query.
+- Test normal paths, quota exceeded, timeouts, and restricted access permissions.
 
-## 1. Bối cảnh: một truy vấn LDAP gồm những gì?
+## 1. Context: what does an LDAP query consist of?
 
-Giả sử LDAP server quản lý 300.000 nhân viên dưới nhánh `ou=People,dc=example,dc=org`, gồm nhiều OU con theo địa điểm và đơn vị. Ứng dụng cần tìm người đang làm việc tại một đơn vị cụ thể.
+Suppose an LDAP server manages 300,000 employees under `ou=People,dc=example,dc=org`, organized into multiple child OUs by location and department. The application needs to find people currently working in a specific unit.
 
-Một LDAP SearchRequest có các thành phần quan trọng:
+An LDAP SearchRequest has key components:
 
-| Thành phần | Ví dụ | Tác dụng |
+| Component | Example | Effect |
 | --- | --- | --- |
-| Search base | `ou=People,dc=example,dc=org` | Xác định entry gốc của vùng tìm kiếm |
-| Search scope | `SUBTREE` | Bao gồm base và mọi entry hậu duệ |
-| Filter | `(&(objectClass=inetOrgPerson)(departmentNumber=ENG))` | Chọn các entry thỏa điều kiện |
-| Attributes | `uid`, `cn`, `mail` | Chọn trường cần trả về |
-| Size limit | `50` | Client yêu cầu tối đa 50 entry kết quả |
-| Time limit | `5` giây | Client yêu cầu giới hạn thời gian tìm kiếm tại LDAP server |
-| Deref aliases | Tùy cấu hình | Quyết định cách xử lý alias trong truy vấn |
+| Search base | `ou=People,dc=example,dc=org` | Specifies the root entry of the search region |
+| Search scope | `SUBTREE` | Includes the base and all descendant entries |
+| Filter | `(&(objectClass=inetOrgPerson)(departmentNumber=ENG))` | Selects entries satisfying the criteria |
+| Attributes | `uid`, `cn`, `mail` | Selects fields to return |
+| Size limit | `50` | Client requests at most 50 result entries |
+| Time limit | `5` seconds | Client requests a search time limit on the LDAP server |
+| Deref aliases | Depends on config | Determines how aliases are handled during the query |
 
-Lưu ý: **search base/scope/filter xác định các entry cần xét và entry có thể khớp; size/time limit giới hạn nguồn lực và lượng kết quả của phép tìm kiếm**. Những thành phần này bổ sung cho nhau, không thay thế nhau.
+Note: **search base/scope/filter determine which entries are evaluated and which can match; size/time limits cap resources and result volume of the search**. These components complement each other rather than replacing one another.
 
-Ví dụ, nếu filter khớp 10.000 entry nhưng size limit là 50, ứng dụng không được xem 50 entry nhận được là **toàn bộ** kết quả. Nếu phép tìm kiếm mất quá lâu, server có thể kết thúc với lỗi giới hạn thời gian ngay cả khi client đã nhận được một phần entry.
+For example, if the filter matches 10,000 entries but the size limit is 50, the application must not treat the 50 received entries as **the complete** result set. If the search takes too long, the server may terminate with a time limit error even after the client has already received a subset of entries.
 
-## 2. Size limit: giới hạn số entry được trả về
+## 2. Size limit: limiting the number of returned entries
 
-Theo mô hình SearchRequest trong **RFC 4511**, `sizeLimit` là số entry kết quả tối đa mà client yêu cầu server trả về cho một phép tìm kiếm.
+According to the SearchRequest model in **RFC 4511**, `sizeLimit` is the maximum number of result entries the client asks the server to return for a search operation.
 
 ```text
-Ứng dụng tìm các nhân viên phòng ENG
+Application searches for ENG department employees
           |
           v
       LDAP search
           |
           v
-  2.400 entry khớp filter
+  2,400 entries match filter
           |
           | sizeLimit = 50
           v
-    Tối đa 50 entry
-    và trạng thái kết thúc từ server
+    Up to 50 entries
+    and completion status from server
 ```
 
-### 2.1. Size limit đếm entry, không đếm attribute
+### 2.1. Size limit counts entries, not attributes
 
-Một entry có:
+An entry with:
 
-- `cn`: một giá trị;
-- `mail`: hai giá trị;
-- `memberOf`: hàng chục giá trị (nếu server hỗ trợ);
+- `cn`: one value;
+- `mail`: two values;
+- `memberOf`: dozens of values (if supported by the server);
 
-vẫn là **một entry kết quả**, không phải hàng chục kết quả vì có nhiều attribute/giá trị.
+still counts as **one result entry**, not dozens of results simply because it has many attributes/values.
 
-Nếu một nhóm chứa 5.000 giá trị `member` và truy vấn trả về đúng **một entry nhóm**, `sizeLimit = 1` chưa chắc làm phản hồi nhỏ: dữ liệu của một entry có thể rất lớn. Vì vậy, cần giới hạn cả **số entry** và **danh sách thuộc tính cần đọc**.
+If a group holds 5,000 `member` values and the query returns just **one group entry**, `sizeLimit = 1` will not necessarily make the response small: a single entry's payload can be huge. Therefore, limit both **the entry count** and **the list of attributes to read**.
 
-### 2.2. Giá trị `0` có nghĩa gì?
+### 2.2. What does the value `0` mean?
 
-Trong LDAP SearchRequest:
+In an LDAP SearchRequest:
 
-- `sizeLimit = 0`: **client không yêu cầu một giới hạn số entry cụ thể**.
-- `sizeLimit = N` với `N > 0`: client yêu cầu tối đa `N` entry.
+- `sizeLimit = 0`: **the client does not request a specific entry count limit**.
+- `sizeLimit = N` where `N > 0`: the client requests at most `N` entries.
 
-**`0` không có nghĩa server bắt buộc trả về tất cả entry.** Server vẫn có thể có giới hạn mặc định hoặc giới hạn quản trị theo tài khoản, loại tìm kiếm, chi phí truy vấn hay cấu hình triển khai.
+**`0` does not mean the server is forced to return every entry.** The server may still enforce a default or administrative limit per account, search type, query cost, or deployment configuration.
 
-Ví dụ:
+For example:
 
-| Client yêu cầu | Server cho phép tối đa | Điều có thể xảy ra |
+| Client requests | Server max allowed | What can happen |
 | --- | --- | --- |
-| `sizeLimit = 20` | 1.000 | Truy vấn dừng theo yêu cầu 20 nếu còn nhiều entry |
-| `sizeLimit = 0` | 500 | Server vẫn có thể dừng khi chạm 500 |
-| `sizeLimit = 2.000` | 500 | Giới hạn server có thể được áp dụng trước |
-| `sizeLimit = 20` | 500 | Nếu chỉ có 12 entry khớp, có thể trả đủ 12 và thành công |
+| `sizeLimit = 20` | 1,000 | Query stops per the 20 request if more entries exist |
+| `sizeLimit = 0` | 500 | Server can still stop upon reaching 500 |
+| `sizeLimit = 2,000` | 500 | Server limit can take precedence first |
+| `sizeLimit = 20` | 500 | If only 12 entries match, returns all 12 and succeeds |
 
-Không nên giả định kết quả là tập “20 entry đầu tiên” ổn định giữa các lần chạy. Nếu không có cơ chế sắp xếp phù hợp do server hỗ trợ, **thứ tự trả về không phải thứ tự nghiệp vụ được bảo đảm**.
+Do not assume the result is a stable "first 20 entries" across runs. Without a server-supported sorting mechanism, **return order is not a guaranteed business order**.
 
-### 2.3. Size limit khác phân trang
+### 2.3. Size limit differs from pagination
 
-`sizeLimit = 50` không có nghĩa “trang thứ nhất của 50 kết quả” theo giao thức LDAP thông thường. Nó là **một giới hạn cho phép tìm kiếm**.
+`sizeLimit = 50` does not mean "page 1 of 50 results" in standard LDAP protocol semantics. It is **a single-search cap**.
 
-Muốn duyệt nhiều trang, client cần cơ chế như **Simple Paged Results** (RFC 2696), nếu server hỗ trợ, cùng cách quản lý cookie phân trang. **Page size = 50** và **size limit = 50** là hai ý niệm khác nhau:
+To browse across multiple pages, the client needs a mechanism such as **Simple Paged Results** (RFC 2696), if supported by the server, along with paging cookie management. **Page size = 50** and **size limit = 50** are two distinct concepts:
 
-| Tiêu chí | Size limit | Page size |
+| Criterion | Size limit | Page size |
 | --- | --- | --- |
-| Mục đích | Hạn chế số entry trong một phép tìm kiếm | Chia luồng kết quả thành các đợt |
-| Khi cần hơn 50 entry | Truy vấn có thể bị giới hạn | Có thể yêu cầu trang tiếp theo nếu server hỗ trợ |
-| Cần cookie phân trang? | Không | Thường có |
-| Có bỏ qua giới hạn server? | Không | Không |
+| Purpose | Cap the entry count in one search | Split the result stream into batches |
+| When more than 50 entries are needed | The query may be capped/errored | Can request the next page if the server supports it |
+| Needs a paging cookie? | No | Usually yes |
+| Bypasses server limits? | No | No |
 
-## 3. Time limit: giới hạn thời gian tìm kiếm
+## 3. Time limit: limiting search duration
 
-Trong **RFC 4511**, `timeLimit` của SearchRequest tính theo **giây**. Giá trị `0` có nghĩa client không chỉ định giới hạn thời gian xử lý tìm kiếm. Server vẫn có thể áp đặt giới hạn của riêng mình.
+In **RFC 4511**, SearchRequest `timeLimit` is measured in **seconds**. A value of `0` means the client specifies no search processing time limit. The server can still enforce its own limit.
 
 ```text
-Client gửi search request (timeLimit = 5 giây)
+Client sends search request (timeLimit = 5 seconds)
                    |
                    v
-         Server bắt đầu tìm kiếm
+         Server starts search
                    |
-             quét / dùng index
+            scan / use index
                    |
        +-----------+------------+
        |                        |
-  Hoàn thành trước hạn      Vượt giới hạn
+  Finishes in time        Exceeds limit
        |                        |
-  Trả entry + success       Có thể trả entry
-                           rồi báo lỗi timeLimitExceeded
+  Returns entries + success  May return entries
+                            then report timeLimitExceeded error
 ```
 
-### 3.1. Đơn vị thời gian dễ nhầm
+### 3.1. Easily confused time units
 
-| API/công cụ | Tham số | Đơn vị |
+| API/tool | Parameter | Unit |
 | --- | --- | --- |
-| LDAP SearchRequest (RFC 4511) | `timeLimit` | **Giây** |
-| OpenLDAP `ldapsearch` | `-l 5` | **Giây** |
-| JNDI `SearchControls` | `setTimeLimit(5000)` | **Mili giây** |
-| Spring LDAP query API | `timeLimit(5000)` | Thường truyền qua JNDI SearchControls, theo **mili giây** |
+| LDAP SearchRequest (RFC 4511) | `timeLimit` | **Seconds** |
+| OpenLDAP `ldapsearch` | `-l 5` | **Seconds** |
+| JNDI `SearchControls` | `setTimeLimit(5000)` | **Milliseconds** |
+| Spring LDAP query API | `timeLimit(5000)` | Usually passed via JNDI SearchControls, in **milliseconds** |
 
-Trong Java, `SearchControls.setTimeLimit(5000)` biểu diễn **5.000 ms**, tương ứng 5 giây. Đừng truyền `5` nếu ý định là 5 giây trong API đó.
+In Java, `SearchControls.setTimeLimit(5000)` represents **5,000 ms**, i.e., 5 seconds. Do not pass `5` if your intent is 5 seconds in that API.
 
-Khi ánh xạ giữa API mili giây của Java và giới hạn giây của LDAP protocol, độ chính xác/việc làm tròn có thể phụ thuộc provider và server. Thêm nữa, thời gian trả kết quả mà ứng dụng quan sát còn gồm độ trễ mạng và các bước xử lý phía client. **Đừng dùng LDAP time limit như đồng hồ chính xác tuyệt đối cho toàn bộ HTTP request.**
+When mapping between Java's millisecond API and the LDAP protocol's second-based limit, precision and rounding may depend on the provider and server. Moreover, the end-to-end response time observed by the application includes network latency and client-side processing. **Do not treat the LDAP time limit as a strict wall-clock timer for an entire HTTP request.**
 
-### 3.2. Time limit không phải network timeout
+### 3.2. Time limit is not a network timeout
 
-Một ứng dụng Spring có thể chịu nhiều giới hạn thời gian khác nhau:
+A Spring application can be subject to several different timeouts:
 
-| Cơ chế | Áp dụng ở đâu | Ví dụ tình huống |
+| Mechanism | Where it applies | Example scenario |
 | --- | --- | --- |
-| LDAP `timeLimit` | Thời gian server được phép xử lý search request | Filter quá rộng, index không phù hợp |
-| Connect timeout | Thời gian client chờ kết nối đến LDAP server | Máy chủ không phản hồi bắt tay TCP |
-| Read timeout | Thời gian client chờ dữ liệu phản hồi từ kết nối | Mạng chậm, server ngừng gửi |
-| Timeout của API/HTTP request | Deadline toàn bộ request ứng dụng | Ứng dụng phải trả lời trong giới hạn SLA |
-| Deadline nghiệp vụ hoặc job | Giới hạn của cả công việc gồm nhiều lần tìm kiếm | Đồng bộ định kỳ quá thời gian cho phép |
+| LDAP `timeLimit` | Time the server is allowed to process the search request | Filter too broad, unsuitable index |
+| Connect timeout | Time the client waits to connect to the LDAP server | Server unresponsive during TCP handshake |
+| Read timeout | Time the client waits for response bytes on the connection | Slow network, server stops sending |
+| API/HTTP request timeout | Deadline for the overall application request | Application must reply within SLA |
+| Business or job deadline | Limit for an entire job spanning multiple searches | Periodic sync exceeds allowed window |
 
-Ví dụ, đặt `timeLimit = 3` giây cho LDAP search **không bảo đảm** lời gọi ứng dụng luôn kết thúc trong 3 giây: việc tạo kết nối, bắt tay TLS, xác thực, gửi dữ liệu hoặc xử lý nhiều thao tác có thể làm tổng thời gian dài hơn.
+For instance, setting `timeLimit = 3` seconds on an LDAP search **does not guarantee** the application call always finishes within 3 seconds: connection creation, TLS handshake, authentication, data transfer, or running multiple operations can make total time longer.
 
-Với JNDI LDAP provider, các cấu hình như `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` thường được dùng để kiểm soát kết nối và đọc, nhưng chúng **khác mục đích** với `SearchControls.setTimeLimit(...)`. Cách cấu hình cuối cùng phải tương thích phiên bản Java, LDAP driver và `ContextSource` đang dùng.
+With the JNDI LDAP provider, properties like `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` are commonly used to control connect and read timeouts, which serve a **different purpose** from `SearchControls.setTimeLimit(...)`. Final configuration must be compatible with your Java version, LDAP driver, and `ContextSource`.
 
-## 4. Giới hạn client và giới hạn server tương tác thế nào?
+## 4. How do client limits and server limits interact?
 
-**Client-requested limit** là mức ứng dụng mong muốn. **Server-enforced limit** là mức giới hạn thực tế do LDAP server áp dụng theo cấu hình, chính sách hoặc tài khoản truy cập.
+A **client-requested limit** is what the application asks for. A **server-enforced limit** is the actual ceiling applied by the LDAP server based on configuration, policy, or the accessing account.
 
-Ví dụ hệ thống yêu cầu:
+Example system requirements:
 
-- Người dùng bình thường: tìm tối đa 500 entry trong một lần search.
-- Tài khoản đồng bộ: có thể được cấp hạn mức cao hơn.
-- Truy vấn client đặt `sizeLimit = 100` và `timeLimit = 5` giây.
+- Regular users: search up to 500 entries in one search.
+- Sync account: may be granted a higher quota.
+- Client query sets `sizeLimit = 100` and `timeLimit = 5` seconds.
 
-Về mặt hành vi, server có thể kết thúc khi chạm giới hạn **chặt hơn** trong các giới hạn liên quan. Tuy nhiên, cách thông báo và cơ chế chính xác tùy LDAP server, loại giới hạn và giao thức/điều khiển hỗ trợ.
+Behaviorally, the server may stop upon hitting the **stricter** of the relevant limits. However, exact reporting and mechanics depend on the LDAP server, limit type, and supported protocol/controls.
 
-Một số nguyên nhân phổ biến:
+Common sources of limits:
 
-1. **Giới hạn theo server:** số entry tối đa, thời gian truy vấn, chi phí hoặc số bản ghi được kiểm tra.
-2. **Giới hạn theo người dùng/tài khoản:** bind user khác nhau có quyền và quota khác nhau.
-3. **Giới hạn từ client:** giá trị `sizeLimit` / `timeLimit` trong request.
-4. **Cấu hình giới hạn ứng dụng:** ví dụ API chỉ cho trả tối đa 50 bản ghi bất kể LDAP có thể trả nhiều hơn.
-5. **Giới hạn tài nguyên:** mạng, bộ nhớ, số kết nối, số truy vấn đồng thời.
+1. **Server-wide limits:** max entry count, query time, cost, or number of examined records.
+2. **User/account limits:** different bind users have different privileges and quotas.
+3. **Client-side limits:** `sizeLimit` / `timeLimit` values in the request.
+4. **Application-level limits:** e.g., an API returns at most 50 records even if LDAP could return more.
+5. **Resource limits:** network, memory, connection count, concurrent query count.
 
-### 4.1. Giá trị `0` không phải “vô hạn” trong mọi lớp
+### 4.1. `0` does not mean "unlimited" at every layer
 
-Ví dụ:
+Example:
 
 ```text
 Client: sizeLimit = 0, timeLimit = 0
@@ -175,29 +175,29 @@ Server: max 500 entries, 10 seconds/search
 Application API: max 50 items/response
 ```
 
-Trong tình huống này, client **không yêu cầu giới hạn LDAP cụ thể**, nhưng server vẫn có thể áp đặt 500 entry và 10 giây; còn ứng dụng chỉ trả tối đa 50 item cho người dùng cuối. Ba tầng giới hạn phục vụ ba mục tiêu khác nhau.
+In this scenario, the client **requests no specific LDAP limit**, yet the server can still enforce 500 entries and 10 seconds, while the application returns at most 50 items to the end user. The three limit layers serve three different goals.
 
-### 4.2. Thu hẹp truy vấn hiệu quả hơn chỉ tăng limit
+### 4.2. Narrowing the query beats merely raising limits
 
-Khi có quá nhiều entry, các cải tiến thường hữu ích là:
+When too many entries match, helpful improvements typically include:
 
-- Dùng base DN sát vùng dữ liệu: `ou=Engineering,ou=People,...` thay vì bắt đầu ở suffix lớn nếu nghiệp vụ chỉ liên quan Engineering.
-- Chọn scope `BASE` hoặc `ONELEVEL` khi không cần toàn bộ `SUBTREE`.
-- Dùng filter đủ cụ thể và các thuộc tính có matching rule phù hợp.
-- Tránh yêu cầu toàn bộ attribute không cần thiết; chỉ lấy `uid`, `cn` cho màn hình danh sách.
-- Đối với tập dữ liệu lớn, xét phân trang nếu server hỗ trợ.
-- Trao đổi với quản trị viên về index và kế hoạch truy vấn, thay vì chỉ nâng giới hạn toàn hệ thống.
+- Using a base DN close to the target data: `ou=Engineering,ou=People,...` instead of starting at a high suffix if the operation only concerns Engineering.
+- Choosing `BASE` or `ONELEVEL` scope when full `SUBTREE` is unnecessary.
+- Using a sufficiently specific filter and attributes with appropriate matching rules.
+- Avoiding requesting unnecessary attributes; fetch only `uid`, `cn` for list screens.
+- For large datasets, considering pagination if supported by the server.
+- Discussing indexes and query plans with directory administrators instead of merely raising system-wide limits.
 
-**Lưu ý:** tăng limit có thể tăng tài nguyên cần dùng và làm nặng hệ thống. Các thuộc tính không được lập index hoặc phép so khớp tốn kém có thể khiến search chậm ngay cả khi chỉ cần vài entry kết quả.
+**Note:** raising limits can increase resource consumption and strain the system. Unindexed attributes or expensive matching filters can make searches slow even when only a few result entries are needed.
 
-## 5. Thử nghiệm với `ldapsearch`
+## 5. Experimenting with `ldapsearch`
 
-OpenLDAP `ldapsearch` có hai tùy chọn thường dùng:
+OpenLDAP `ldapsearch` has two commonly used options:
 
-- `-z <số>`: size limit, tính theo **số entry**.
-- `-l <số>`: time limit, tính theo **giây**.
+- `-z <number>`: size limit, counted in **entries**.
+- `-l <number>`: time limit, counted in **seconds**.
 
-Ví dụ tìm tối đa 50 entry trong vòng 5 giây xử lý LDAP search:
+Example searching for at most 50 entries within 5 seconds of LDAP search processing:
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
@@ -208,22 +208,22 @@ ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   uid cn mail
 ```
 
-Giải thích:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `-H ldaps://...` | Kết nối LDAP qua TLS từ đầu phiên |
-| `-D ... -W` | Bind bằng DN tài khoản đọc, nhập mật khẩu qua prompt |
+| `-H ldaps://...` | Connect to LDAP over TLS from the start of the session |
+| `-D ... -W` | Bind as the reader account DN, prompting for password interactively |
 | `-b ...` | Base DN |
-| `-s sub` | Search scope toàn cây con |
-| `-z 50` | Yêu cầu giới hạn 50 entry |
-| `-l 5` | Yêu cầu giới hạn tìm kiếm 5 giây |
-| Filter | Chọn người dùng thuộc phòng ENG |
-| `uid cn mail` | Chỉ yêu cầu các thuộc tính cần hiển thị |
+| `-s sub` | Whole-subtree search scope |
+| `-z 50` | Request a limit of 50 entries |
+| `-l 5` | Request a 5-second search limit |
+| Filter | Select users belonging to the ENG department |
+| `uid cn mail` | Request only the attributes needed for display |
 
-Dùng `-W` để tránh ghi mật khẩu trên command line. Với môi trường thực tế, luôn cấu hình xác thực chứng chỉ TLS đúng cách và tài khoản bind có quyền đọc tối thiểu cần thiết.
+Use `-W` to avoid putting passwords on the command line. In real environments, always configure proper TLS certificate verification and a bind account with the minimum read privileges required.
 
-### 5.1. Nếu không muốn client đặt limit?
+### 5.1. What if the client wants to request no limit?
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
@@ -232,41 +232,41 @@ ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   "(objectClass=inetOrgPerson)" uid cn
 ```
 
-`-z 0` và `-l 0` yêu cầu **không đặt giới hạn do client chỉ định**. Đừng hiểu rằng server chắc chắn trả về tất cả nhân viên; cấu hình server và quyền truy cập vẫn chi phối kết quả.
+`-z 0` and `-l 0` request **no client-specified limits**. Do not assume the server is guaranteed to return every employee; server configuration and access permissions still govern the outcome.
 
-Lệnh ví dụ không có `-D` nên có thể thực hiện truy vấn ẩn danh nếu server cho phép; nhiều hệ thống production sẽ yêu cầu bind.
+The example command omits `-D`, so it may run an anonymous query if the server allows it; many production systems require binding.
 
-### 5.2. Quan sát kết quả bị giới hạn
+### 5.2. Observing truncated results
 
-Giả sử filter khớp 1.200 nhân viên nhưng client yêu cầu `-z 50`. Server có thể trả tối đa 50 entry rồi kết thúc bằng mã `sizeLimitExceeded`. Tùy công cụ, thông điệp cuối có thể tương tự:
+Suppose the filter matches 1,200 employees, while the client requests `-z 50`. The server may return up to 50 entries and terminate with `sizeLimitExceeded`. Depending on the tool, the final message may look like:
 
 ```text
 Size limit exceeded (4)
 ```
 
-Nếu quá thời gian tìm kiếm, thông điệp có thể tương tự:
+If search time runs out, the message may look like:
 
 ```text
 Time limit exceeded (3)
 ```
 
-**Các entry đã nhận được trước lỗi không chứng minh truy vấn thành công toàn phần.** Khi kiểm thử hoặc viết ứng dụng, cần kiểm tra **trạng thái kết thúc LDAP search**, không chỉ đếm số entry đã thấy trên màn hình.
+**Entries received before the error do not prove the query succeeded completely.** When testing or writing applications, check the **LDAP search completion status**, not just the number of entries printed on screen.
 
-Nếu có đúng 50 kết quả và trạng thái thành công, không thể dựa vào con số 50 để biết còn entry thứ 51 hay không nếu không có chỉ dấu bổ sung; muốn biết đầy đủ phải sử dụng cách truy vấn/đếm thích hợp với server và nghiệp vụ.
+If there are exactly 50 results with a success status, you still cannot rely on the number 50 alone to know whether a 51st entry exists unless an additional indicator is present; to know for sure, use querying/counting approaches supported by the server and business logic.
 
-## 6. Giới hạn tìm kiếm bằng Spring LDAP
+## 6. Limiting searches in Spring LDAP
 
-Spring LDAP cho phép gọi `LdapTemplate` với **SearchControls** của JNDI hoặc dùng đối tượng truy vấn từ `LdapQueryBuilder`. Ví dụ dưới đây giả định `ContextSource` đã cấu hình:
+Spring LDAP allows calling `LdapTemplate` with JNDI's **SearchControls** or using a query object from `LdapQueryBuilder`. The examples below assume `ContextSource` is configured with:
 
 ```java
 contextSource.setBase("dc=example,dc=org");
 ```
 
-Vì vậy, search base truyền vào `LdapTemplate` là `ou=People`, **tương đối với** `dc=example,dc=org`.
+Accordingly, the search base passed to `LdapTemplate` is `ou=People`, **relative to** `dc=example,dc=org`.
 
-### 6.1. Dùng `SearchControls` với `LdapTemplate`
+### 6.1. Using `SearchControls` with `LdapTemplate`
 
-Đây là cách minh họa rõ nhất các tham số giới hạn trong Java:
+This most clearly illustrates the limit parameters in Java:
 
 ```java
 import java.util.List;
@@ -284,16 +284,16 @@ public final class PeopleDirectory {
     public List<String> findPeople() {
         SearchControls controls = new SearchControls();
 
-        // Phạm vi toàn bộ cây con dưới ou=People.
+        // Scope covering the entire subtree under ou=People.
         controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 
-        // Giới hạn số ENTRY trong một lần tìm kiếm.
+        // Limit the number of ENTRIES in a single search.
         controls.setCountLimit(50L);
 
-        // 3.000 mili giây = 3 giây (API JNDI).
+        // 3,000 milliseconds = 3 seconds (JNDI API).
         controls.setTimeLimit(3000);
 
-        // Chỉ lấy các trường cần dùng.
+        // Fetch only the required fields.
         controls.setReturningAttributes(new String[] {"uid", "cn"});
 
         return ldapTemplate.search(
@@ -307,19 +307,19 @@ public final class PeopleDirectory {
 }
 ```
 
-Khi đọc code:
+When reading the code:
 
-- `setCountLimit(50L)` đặt giới hạn 50 **entry**; giá trị `0L` có nghĩa không yêu cầu giới hạn số entry từ phía JNDI.
-- `setTimeLimit(3000)` đặt giới hạn 3.000 **mili giây**; `0` có nghĩa không yêu cầu giới hạn thời gian qua SearchControls.
-- `setReturningAttributes(...)` hạn chế lượng dữ liệu trên mỗi entry.
-- Filter trong ví dụ là **hằng chuỗi**, không chứa đầu vào người dùng nên an toàn về mặt xây dựng cú pháp.
-- `AttributesMapper` ánh xạ entry sang dữ liệu Java; trong ứng dụng thật cần xử lý trường hợp attribute không có hoặc bị ACL che.
+- `setCountLimit(50L)` sets a limit of 50 **entries**; `0L` means no entry count limit requested from JNDI.
+- `setTimeLimit(3000)` sets a limit of 3,000 **milliseconds**; `0` means no time limit requested via SearchControls.
+- `setReturningAttributes(...)` restricts the amount of data per entry.
+- The filter in the example is a **string constant**, containing no user input, so it is syntactically safe.
+- `AttributesMapper` maps entries to Java data; in a real application, handle cases where an attribute is missing or hidden by ACLs.
 
-**Quan trọng:** Khi phép tìm kiếm bị chấm dứt do giới hạn, `ldapTemplate.search(...)` có thể phát sinh ngoại lệ. Đừng viết code giả định phương thức luôn trả về một `List` ngắn, kể cả khi server đã gửi một số entry trước lỗi.
+**Important:** When a search terminates due to a limit, `ldapTemplate.search(...)` can throw an exception. Do not write code assuming the method always returns a short `List`, even if the server sent some entries before the error.
 
-### 6.2. Dùng `LdapQueryBuilder`
+### 6.2. Using `LdapQueryBuilder`
 
-Query builder giúp trình bày base/scope/filter và giới hạn trong một khai báo, đồng thời dựng filter từ giá trị một cách an toàn:
+The query builder expresses base/scope/filter and limits in one declaration while safely building filters from values:
 
 ```java
 import java.util.List;
@@ -351,42 +351,42 @@ public List<String> findEngEmployees(
 }
 ```
 
-`departmentCode` là **giá trị được đưa vào filter**; query builder xử lý việc escape các ký tự đặc biệt đúng ngữ cảnh LDAP filter. Không nối chuỗi như `"(departmentNumber=" + departmentCode + ")"`.
+`departmentCode` is **a value placed into the filter**; the query builder handles escaping special characters in the LDAP filter context. Do not concatenate strings like `"(departmentNumber=" + departmentCode + ")"`.
 
-Với API Spring LDAP được xây trên JNDI, `timeLimit(3000)` tương ứng thiết lập giới hạn **mili giây** của `SearchControls`. Luôn xác nhận API của phiên bản Spring LDAP mà dự án đang sử dụng khi nâng cấp thư viện.
+With Spring LDAP APIs built on JNDI, `timeLimit(3000)` corresponds to setting `SearchControls`'s **millisecond** limit. Always confirm the exact API of the Spring LDAP version your project uses when upgrading libraries.
 
-### 6.3. Timeout mạng và `ContextSource`
+### 6.3. Network timeouts and `ContextSource`
 
-Trong ứng dụng, timeout thường được cấu hình thêm ở mức JNDI environment. Chẳng hạn, với JNDI LDAP provider có thể dùng các property:
+In applications, timeouts are commonly configured additionally at the JNDI environment level. For instance, with the JNDI LDAP provider you can use properties:
 
 ```properties
 com.sun.jndi.ldap.connect.timeout=5000
 com.sun.jndi.ldap.read.timeout=10000
 ```
 
-Hai giá trị này tính bằng **mili giây** đối với provider tương ứng. Chúng điều khiển các hành vi liên quan kết nối/đọc, không thay thế `SearchControls.setTimeLimit(...)`.
+Both values are in **milliseconds** for the respective provider. They control connection/read behavior and do not replace `SearchControls.setTimeLimit(...)`.
 
-Khi dùng pooling, TLS, hoặc provider LDAP khác, hãy kiểm tra cơ chế timeout được hỗ trợ và thời điểm cấu hình được áp dụng. Một kết nối lấy lại từ pool có thể có hành vi khác với lần tạo kết nối mới. Giới hạn của HTTP endpoint nên xét toàn bộ thời gian lấy kết nối, bind, search, xử lý dữ liệu và phản hồi.
+When using pooling, TLS, or another LDAP provider, verify which timeout mechanisms are supported and when settings take effect. A connection borrowed from a pool may behave differently from opening a fresh connection. An HTTP endpoint's deadline should account for total time spent acquiring a connection, binding, searching, mapping data, and responding.
 
-## 7. Kết quả bị cắt và cách xử lý lỗi
+## 7. Truncated results and error handling
 
-LDAP có **mã kết quả** (result code) cho các tình huống giới hạn:
+LDAP defines **result codes** for limit scenarios:
 
-| LDAP result code | Mã số | Ý nghĩa phổ biến |
+| LDAP result code | Numeric code | Common meaning |
 | --- | --- | --- |
-| `success` | `0` | Search kết thúc thành công theo trạng thái server |
-| `timeLimitExceeded` | `3` | Giới hạn thời gian tìm kiếm bị vượt |
-| `sizeLimitExceeded` | `4` | Giới hạn số entry bị vượt |
-| `adminLimitExceeded` | `11` | Vượt một giới hạn quản trị do server áp dụng |
-| `unwillingToPerform` | `53` | Server không sẵn sàng thực hiện thao tác trong một số điều kiện |
+| `success` | `0` | Search completed successfully per server state |
+| `timeLimitExceeded` | `3` | Search time limit was exceeded |
+| `sizeLimitExceeded` | `4` | Entry count limit was exceeded |
+| `adminLimitExceeded` | `11` | An administrative limit enforced by the server was exceeded |
+| `unwillingToPerform` | `53` | Server is unwilling to perform the operation under certain conditions |
 
-`adminLimitExceeded` có thể phản ánh những giới hạn không biểu diễn trực tiếp qua `sizeLimit`/`timeLimit` của client, tùy chính sách server. Không gộp tất cả thành lỗi `sizeLimitExceeded`.
+`adminLimitExceeded` may reflect limits not directly expressed through client `sizeLimit`/`timeLimit`, depending on server policy. Do not lump everything together as `sizeLimitExceeded`.
 
-### 7.1. Không coi dữ liệu từng phần là kết quả đầy đủ
+### 7.1. Never treat partial data as a complete result
 
-Một LDAP search có thể phát ra nhiều **SearchResultEntry** rồi mới phát **SearchResultDone**. Nếu trạng thái cuối là lỗi vượt giới hạn, danh sách đã thấy chỉ là **kết quả từng phần**.
+An LDAP search can emit multiple **SearchResultEntry** messages before sending **SearchResultDone**. If the final status is a limit-exceeded error, the entries already observed are only **partial results**.
 
-Tình huống thực tế:
+Practical scenario:
 
 ```text
 GET /directory/people?department=ENG
@@ -394,64 +394,64 @@ GET /directory/people?department=ENG
        v
 LDAP search
        |
-       ├── 50 entry đã đọc
+       ├── 50 entries read
        └── SearchResultDone: sizeLimitExceeded
        |
        v
-Ứng dụng phải xác định đây là dữ liệu chưa đầy đủ
+Application must treat this as incomplete data
 ```
 
-Nếu use case là “hiển thị 50 mục đầu tiên và báo còn dữ liệu”, ứng dụng phải có thiết kế phân trang hoặc chỉ báo đầy đủ dựa trên giao thức/sản phẩm. Nếu use case là “đồng bộ toàn bộ nhân viên”, việc im lặng coi 50 entry này là toàn bộ dữ liệu có thể gây hậu quả nghiêm trọng, ví dụ đánh dấu nhầm các nhân viên còn lại là đã bị xóa.
+If the use case is "show the first 50 items and indicate more data exists," the application must design pagination or a clear indicator based on protocol/product capabilities. If the use case is "synchronize all employees," silently treating those 50 entries as the full dataset can cause severe consequences, such as mistakenly marking the remaining employees as deleted.
 
-Không đồng nhất trạng thái **`PartialResultException`** của JNDI/Spring LDAP (thường liên quan cách xử lý referral trong một số trường hợp) với kết quả **bị cắt bởi size/time limit**. Xác định nguyên nhân từ ngoại lệ và LDAP result code thực tế.
+Do not equate JNDI/Spring LDAP's **`PartialResultException`** (commonly related to referral handling in certain situations) with results **truncated by size/time limits**. Determine the cause from the actual exception and LDAP result code.
 
-### 7.2. Chiến lược xử lý theo mục đích
+### 7.2. Handling strategies by purpose
 
-| Use case | Khi vượt giới hạn nên làm gì? |
+| Use case | What to do when limits are exceeded? |
 | --- | --- |
-| Autocomplete tìm người | Thu hẹp filter và scope; trả trạng thái yêu cầu người dùng nhập thêm ký tự nếu cần |
-| Danh sách người dùng lớn | Dùng phân trang nếu server hỗ trợ; giới hạn thuộc tính, kích thước trang và deadline |
-| Tìm đúng một user theo `uid` | Dùng base và filter chọn lọc; size limit nhỏ phù hợp, xử lý không có/không duy nhất |
-| Đồng bộ toàn bộ directory | Không coi kết quả từng phần là snapshot hoàn chỉnh; có quy trình resume/checkpoint phù hợp |
-| Báo cáo đầy đủ | Sử dụng truy vấn tối ưu, phân trang/streaming thích hợp và ghi nhận trạng thái hoàn tất |
-| Truy vấn chậm bất thường | Kiểm tra index, filter, scope, quyền và giới hạn server; đo thời gian từng lớp |
+| People search autocomplete | Narrow filter and scope; return a status asking the user to type more characters if needed |
+| Large user lists | Use pagination if supported by the server; cap attributes, page size, and deadline |
+| Finding one exact user by `uid` | Use a selective base and filter; small appropriate size limit, handle missing/non-unique cases |
+| Full directory sync | Do not treat partial results as a complete snapshot; use a proper resume/checkpoint workflow |
+| Full reporting | Use optimized queries, appropriate pagination/streaming, and record completion status |
+| Abnormally slow query | Inspect indexes, filter, scope, permissions, and server limits; measure latency per layer |
 
-Khi cần báo lỗi cho API bên ngoài, nên phân biệt trạng thái “quá nhiều kết quả”, “hết thời gian”, “không có kết quả” và “không được phép”. Không để lộ cấu trúc nội bộ LDAP hoặc thông tin nhạy cảm trong thông báo công khai.
+When reporting errors to external APIs, distinguish "too many results," "timed out," "no results," and "unauthorized." Do not leak internal LDAP structure or sensitive details in public messages.
 
-### 7.3. Retry có giúp không?
+### 7.3. Does retrying help?
 
-Nếu tìm kiếm luôn vượt `sizeLimit` vì filter khớp quá nhiều entry, **retry y nguyên sẽ không giúp truy vấn trả đủ kết quả**. Cần chia nhỏ truy vấn hoặc phân trang.
+If a search consistently exceeds `sizeLimit` because the filter matches too many entries, **retrying identically will not make the query return all results**. You must split the query or paginate.
 
-Nếu bị `timeLimitExceeded` do tải tạm thời, retry có thể phù hợp với **backoff** và số lần hữu hạn. Nhưng phải xử lý được trường hợp tài nguyên server vẫn quá tải. Tạo retry liên tục, đồng thời trên nhiều request có thể làm vấn đề nặng hơn.
+If `timeLimitExceeded` happens due to transient load, retrying may be appropriate with **backoff** and a bounded retry count. However, you must still handle the case where server resources remain overloaded. Continuous, concurrent retries across many requests can make the problem worse.
 
-## 8. Phân trang khi cần nhiều kết quả
+## 8. Pagination when many results are needed
 
-**Simple Paged Results Control** theo **RFC 2696** cho phép client yêu cầu kết quả thành từng đợt và dùng **cookie** để lấy đợt tiếp theo, nếu server hỗ trợ.
+The **Simple Paged Results Control** defined in **RFC 2696** lets the client request results in batches and use a **cookie** to fetch the next batch, if supported by the server.
 
-Một luồng logic:
+Logical flow:
 
 ```mermaid
 flowchart TD
-    A[Chuẩn bị base, scope, filter và page size] --> B[Gửi search với Paged Results Control]
-    B --> C{Nhận kết quả thành công?}
-    C -->|Không| E[Đánh dấu chưa hoàn tất và xử lý lỗi]
-    C -->|Có| D[Đọc entry và cookie server trả về]
-    D --> F{Cookie còn dữ liệu?}
-    F -->|Có| B
-    F -->|Không| G[Hoàn tất duyệt kết quả]
+    A[Prepare base, scope, filter, and page size] --> B[Send search with Paged Results Control]
+    B --> C{Received result successfully?}
+    C -->|No| E[Mark incomplete and handle error]
+    C -->|Yes| D[Read entries and server-returned cookie]
+    D --> F{Cookie has more data?}
+    F -->|Yes| B
+    F -->|No| G[Finish browsing results]
 ```
 
-Những điểm cần nhớ:
+Points to remember:
 
-- **Page size** là kích thước trang được yêu cầu; server có thể áp dụng chính sách riêng.
-- Cookie là dữ liệu opaque: **không tự giải mã hoặc chỉnh sửa cookie**; gửi lại theo giao thức.
-- Mỗi trang vẫn có thể thất bại vì ACL, thời gian, giới hạn quản trị hoặc thay đổi trạng thái server.
-- Không giả định phân trang luôn cho một **snapshot nhất quán** khi dữ liệu thay đổi giữa các trang; nếu cần đồng bộ nhất quán, cân nhắc cơ chế đồng bộ/thay đổi riêng của server.
-- Không dùng size limit nhỏ như một cách “ép trang đầu”. Phân trang và tổng giới hạn truy vấn cần được thiết kế phối hợp theo khả năng của server và API client.
+- **Page size** is the requested batch size; the server may apply its own policy.
+- The cookie is opaque data: **do not decode or modify the cookie yourself**; send it back as specified by the protocol.
+- Each page can still fail due to ACLs, time limits, administrative limits, or server state changes.
+- Do not assume pagination always yields a **consistent snapshot** if data mutates between pages; if consistent synchronization is required, consider dedicated server sync/changelog mechanisms.
+- Do not use a small size limit as a way to "force a first page." Pagination and overall query limits should be designed together according to server and client API capabilities.
 
-### 8.1. Ví dụ `ldapsearch` có phân trang
+### 8.1. Paginated `ldapsearch` example
 
-Trên phiên bản OpenLDAP client hỗ trợ extension, có thể dùng:
+On OpenLDAP client versions supporting the extension, you can run:
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
@@ -461,85 +461,85 @@ ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   "(objectClass=inetOrgPerson)" uid cn
 ```
 
-`-E pr=100/noprompt` yêu cầu Simple Paged Results với kích thước trang 100 và không dừng hỏi giữa các trang (cú pháp cụ thể cần kiểm tra theo phiên bản `ldapsearch`).
+`-E pr=100/noprompt` requests Simple Paged Results with a page size of 100 without pausing to prompt between pages (verify exact syntax for your `ldapsearch` version).
 
-**Không mặc định hỗ trợ phân trang:** xác nhận LDAP server công bố Simple Paged Results Control OID `1.2.840.113556.1.4.319` hoặc kiểm thử thực tế với quyền thích hợp. Server cũng có thể áp dụng hạn mức dù control được hỗ trợ.
+**Do not assume pagination is supported:** verify that the LDAP server advertises Simple Paged Results Control OID `1.2.840.113556.1.4.319` or test directly with appropriate permissions. The server can also enforce quotas even when the control is supported.
 
-### 8.2. Chọn page size bao nhiêu?
+### 8.2. How large a page size should you choose?
 
-Không có kích thước trang tối ưu cho mọi hệ thống:
+There is no single optimal page size for every system:
 
-- Trang nhỏ: ít dữ liệu mỗi lần, nhưng tăng số round-trip.
-- Trang lớn: giảm số round-trip, nhưng có thể tăng chi phí bộ nhớ, phản hồi và thời gian.
-- Entry chứa nhiều attribute hoặc nhiều giá trị: ngay cả trang nhỏ vẫn có thể có payload lớn.
+- Small pages: less data per trip, but more round-trips.
+- Large pages: fewer round-trips, but higher memory, response payload, and per-call latency.
+- Entries with many attributes or multi-valued attributes: even a small page can carry a large payload.
 
-Hãy thử trên dữ liệu đại diện, đo độ trễ và mức tài nguyên, rồi đặt một giới hạn trang phù hợp với SLA và chính sách server. Với ứng dụng có màn hình danh sách, thường nên **chỉ yêu cầu các trường cần hiển thị ở trang hiện tại**.
+Test on representative data, measure latency and resource usage, and set a page size aligned with SLAs and server policies. For applications with list screens, it is usually best to **request only the fields displayed on the current page**.
 
-## 9. Hiệu năng và an toàn trong môi trường thực tế
+## 9. Performance and safety in real environments
 
-### 9.1. Không dựa vào limit để chữa filter kém chọn lọc
+### 9.1. Do not rely on limits to fix an unselective filter
 
-Xét hai yêu cầu:
+Compare two requests:
 
 ```text
 A) base=dc=example,dc=org, scope=SUBTREE
-   filter=(cn=*an*)               # có thể duyệt diện rộng
+   filter=(cn=*an*)               # may scan broadly
 
 B) base=ou=Engineering,ou=People,dc=example,dc=org
    scope=SUBTREE
    filter=(&(objectClass=inetOrgPerson)(uid=an))
 ```
 
-B thường dễ tối ưu hơn nếu cấu trúc DIT và chỉ mục phù hợp. A có thể khớp nhiều entry, tạo áp lực dù `sizeLimit` được đặt rất nhỏ.
+B is typically easier to optimize given an appropriate DIT structure and indexes. A can match many entries and create pressure even if `sizeLimit` is set very small.
 
-Giới hạn số kết quả chủ yếu khống chế **dữ liệu trả về**, trong khi server có thể vẫn phải đọc/đánh giá nhiều entry trước khi tìm đủ kết quả. Time limit bảo vệ thời gian ở một mức độ nhất định nhưng không thay thế thiết kế filter và index tốt.
+Entry count limits primarily cap **returned data**, whereas the server may still have to read/evaluate many entries before gathering enough matches. Time limits protect duration to a degree, but do not replace good filter and index design.
 
-### 9.2. Quyền truy cập và ranh giới bảo mật
+### 9.2. Access permissions and security boundaries
 
-Tài khoản dùng để search chỉ thấy dữ liệu theo ACL của server. Kết quả ít hơn mong đợi có thể do quyền truy cập, không nhất thiết do `sizeLimit` hoặc filter.
+The account used for searching sees only data allowed by server ACLs. Fewer results than expected may be caused by permissions, not necessarily `sizeLimit` or filters.
 
-- Dùng **TLS** (LDAPS hoặc StartTLS) và kiểm tra chứng chỉ.
-- Dùng tài khoản bind với **quyền tối thiểu**.
-- Không ghi mật khẩu hoặc toàn bộ dữ liệu nhân sự vào log.
-- Escape filter bằng builder/API; không ghép chuỗi điều kiện chứa input chưa được xử lý.
-- Giới hạn số request đồng thời và áp dụng quota ở tầng ứng dụng nếu cần bảo vệ LDAP server.
+- Use **TLS** (LDAPS or StartTLS) and verify certificates.
+- Use a bind account with **least privilege**.
+- Never write passwords or full personnel records into logs.
+- Escape filters via a builder/API; never concatenate condition strings with raw input.
+- Limit concurrent requests and apply application-layer quotas if needed to protect the LDAP server.
 
-### 9.3. Đo đạc đúng chỉ số
+### 9.3. Measuring the right metrics
 
-Khi theo dõi truy vấn LDAP, hữu ích để ghi nhận:
+When monitoring LDAP queries, it is useful to record:
 
-| Chỉ số | Công dụng |
+| Metric | Purpose |
 | --- | --- |
-| Search base, scope, loại filter | Xác định vùng dữ liệu/kiểu truy vấn (ẩn dữ liệu nhạy cảm khi log) |
-| Client size/time limit | Giải thích ngưỡng mong muốn của ứng dụng |
-| Số entry nhận được | Ước lượng kết quả quan sát được |
-| LDAP result code | Phân biệt thành công với kết quả từng phần |
-| Thời gian connect, bind, search, mapping | Biết độ trễ nằm ở lớp nào |
-| Số trang/cookie kết thúc | Kiểm tra tiến độ phân trang |
-| Tỷ lệ timeout và retry | Phát hiện truy vấn kém hiệu quả hoặc server quá tải |
+| Search base, scope, filter type | Identify data region/query pattern (mask sensitive data when logging) |
+| Client size/time limit | Explain the application's requested thresholds |
+| Number of entries received | Estimate observed output volume |
+| LDAP result code | Distinguish success from partial results |
+| Connect, bind, search, mapping times | Identify which layer introduces latency |
+| Page count / final cookie | Track pagination progress |
+| Timeout and retry rates | Detect inefficient queries or an overloaded server |
 
-Đừng chỉ đo “đã nhận 50 kết quả trong 120 ms” rồi kết luận truy vấn thành công. Cần kiểm tra trạng thái kết thúc, số trang, filter và nhu cầu dữ liệu đầy đủ của use case.
+Do not just measure "received 50 results in 120 ms" and conclude the query succeeded. Verify the completion status, page count, filter, and the use case's completeness requirements.
 
-## 10. Kiểm thử các giới hạn tìm kiếm
+## 10. Testing search limits
 
-Một vài trường hợp kiểm thử hữu ích với dữ liệu thử nghiệm có kiểm soát:
+Several useful test cases on a controlled test dataset:
 
-| Tình huống | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Kết quả dưới size limit | 8 entry khớp, limit 20 | Trả đủ 8, kết thúc thành công nếu không có lỗi khác |
-| Kết quả vượt size limit | 100 entry khớp, limit 10 | Không coi 10 entry là toàn bộ; kiểm tra result code/hành vi ngoại lệ |
-| Server áp giới hạn riêng | Client limit `0`, server max nhỏ | Không được suy ra `0` bỏ qua quota server |
-| Query quá chậm | Search rộng/filter không phù hợp, hạn thời gian ngắn | Xác nhận đường xử lý `timeLimitExceeded` hoặc timeout tương ứng |
-| Read timeout mạng | Mô phỏng server không gửi dữ liệu | Phân biệt timeout socket với LDAP time limit |
-| Không có quyền đọc | Bind bằng tài khoản bị giới hạn ACL | Không suy diễn thiếu dữ liệu thành lỗi limit |
-| Phân trang nhiều trang | Có nhiều entry hơn page size | Duyệt cookie đến khi kết thúc; không lặp/thiếu theo kỳ vọng và giới hạn của môi trường |
-| Dữ liệu thay đổi khi phân trang | Thêm/sửa/xóa trong lúc duyệt | Quan sát hành vi nhất quán thực tế; không mặc định snapshot bất biến |
+| Results below size limit | 8 matching entries, limit 20 | Returns all 8, finishes successfully if no other errors occur |
+| Results exceed size limit | 100 matching entries, limit 10 | Do not treat 10 entries as complete; verify result code/exception behavior |
+| Server enforces its own limit | Client limit `0`, small server max | Must not assume `0` bypasses server quota |
+| Query too slow | Broad search/unindexed filter, short time limit | Verify `timeLimitExceeded` handling path or corresponding timeout |
+| Network read timeout | Simulate server withholding response bytes | Distinguish socket timeout from LDAP time limit |
+| Missing read permission | Bind as an ACL-restricted account | Do not misinterpret missing data as a limit error |
+| Multi-page pagination | More entries than page size | Iterate cookies until completion; no duplicates/omissions within environment limits |
+| Data changes during pagination | Add/edit/delete while paging | Observe actual consistency behavior; do not assume an immutable snapshot |
 
-**Lưu ý kiểm thử:** LDAP embedded server dành cho test có thể không áp cùng size/time limit, timeout hoặc Paged Results Control như server production. Unit test kiểm tra việc thiết lập `SearchControls`; integration test trên server gần production giúp xác nhận result code, ACL, giới hạn mặc định và cách phân trang thật.
+**Testing note:** An embedded test LDAP server may not enforce the same size/time limits, timeouts, or Paged Results Control behavior as a production server. Unit tests check `SearchControls` setup; integration tests against a production-like server confirm real result codes, ACLs, default limits, and pagination behavior.
 
-### 10.1. Kiểm tra cấu hình giới hạn trong unit test
+### 10.1. Checking limit settings in unit tests
 
-Nếu code tạo SearchControls qua một phương thức riêng, có thể kiểm tra trực tiếp các giá trị này:
+If your code builds `SearchControls` via a dedicated method, you can assert its values directly:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -554,7 +554,7 @@ public SearchControls peopleSearchControls() {
 }
 ```
 
-Ví dụ assertion với JUnit:
+Example JUnit assertions:
 
 ```java
 SearchControls c = peopleSearchControls();
@@ -564,46 +564,46 @@ assertEquals(3000, c.getTimeLimit());
 assertArrayEquals(new String[] {"uid", "cn"}, c.getReturningAttributes());
 ```
 
-Các assertion này chỉ xác nhận **ứng dụng đặt đúng cấu hình client**, chưa chứng minh server production sẽ thực thi giống hệt.
+These assertions only confirm **the application configures client settings correctly**; they do not prove the production server will enforce the exact same behavior.
 
-## 11. Tình huống vận dụng
+## 11. Applied scenarios
 
-Giả sử tổ chức lưu 20.000 entry người dùng dưới `ou=People,dc=example,dc=org`. Một màn hình tìm kiếm cho phép nhập mã phòng ban và trả 50 người mỗi trang.
+Suppose an organization stores 20,000 user entries under `ou=People,dc=example,dc=org`. A search screen lets users enter a department code and returns 50 people per page.
 
-**Câu 1.** Nếu client đặt `sizeLimit = 50` và truy vấn thực tế khớp 800 nhân viên, có thể khẳng định 50 entry trả về là đủ không? Vì sao?
+**Question 1.** If the client sets `sizeLimit = 50` and the query actually matches 800 employees, can you claim the 50 returned entries are all of them? Why?
 
-**Câu 2.** Muốn giới hạn LDAP search khoảng 4 giây, khi dùng `SearchControls.setTimeLimit(...)` nên truyền bao nhiêu?
+**Question 2.** To limit an LDAP search to roughly 4 seconds, what value should be passed to `SearchControls.setTimeLimit(...)`?
 
-**Câu 3.** Client đặt `sizeLimit = 0` và `timeLimit = 0`. Server có bắt buộc xử lý không giới hạn không?
+**Question 3.** The client sets `sizeLimit = 0` and `timeLimit = 0`. Is the server required to process the query without limits?
 
-**Câu 4.** Một nhóm chỉ là một entry nhưng có 3.000 giá trị `member`. `sizeLimit = 1` có đảm bảo phản hồi nhỏ không?
+**Question 4.** A group is just one entry yet contains 3,000 `member` values. Does `sizeLimit = 1` guarantee a small response?
 
-**Câu 5.** Vì sao chỉ tăng `timeLimit` từ 5 lên 60 giây không phải cách giải quyết tốt nhất khi tìm kiếm luôn chậm vì `(cn=*an*)` trên toàn bộ thư mục?
+**Question 5.** Why isn't simply increasing `timeLimit` from 5 to 60 seconds the best fix when a search is always slow due to `(cn=*an*)` across the entire directory?
 
-**Câu 6.** Bạn dùng phân trang 100 entry/trang. Trang thứ ba có `timeLimitExceeded`. Có thể coi hai trang đầu là bản sao đầy đủ của directory tại thời điểm hiện tại không?
+**Question 6.** You paginate at 100 entries/page. The third page gets `timeLimitExceeded`. Can the first two pages be treated as a complete snapshot of the directory at that point in time?
 
-**Câu 7.** Trong Spring LDAP, `ContextSource.base` đã đặt `dc=example,dc=org`. Muốn tìm người trong `ou=People`, search base phải truyền cho `LdapTemplate` là gì?
+**Question 7.** In Spring LDAP, `ContextSource.base` is set to `dc=example,dc=org`. To search people in `ou=People`, what search base should be passed to `LdapTemplate`?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **Không.** Size limit giới hạn số entry của một lần search, không chứng minh tập kết quả đầy đủ. Cần phân trang/cơ chế thích hợp và kiểm tra trạng thái hoàn tất.
-2. **4.000**, vì `SearchControls.setTimeLimit` dùng mili giây.
-3. **Không.** `0` là không yêu cầu giới hạn từ phía client; server/ứng dụng vẫn có thể áp hạn mức.
-4. **Không.** Size limit đếm entry; một entry có thể chứa rất nhiều giá trị attribute.
-5. Search base/filter/index có thể chưa tối ưu. Kéo dài time limit có thể làm tăng tải và thời gian phản hồi mà không giải quyết nguyên nhân.
-6. **Không.** Tác vụ chưa hoàn tất; phân trang không mặc nhiên đảm bảo snapshot nhất quán khi dữ liệu thay đổi.
-7. Truyền `ou=People`, DN **tương đối** với base đã cấu hình.
+1. **No.** Size limit caps the entry count of a single search, without proving the result set is complete. Appropriate pagination/mechanisms and completion status checks are required.
+2. **4,000**, because `SearchControls.setTimeLimit` uses milliseconds.
+3. **No.** `0` means no limit requested from the client side; the server or application can still impose quotas.
+4. **No.** Size limit counts entries; a single entry can hold a huge number of attribute values.
+5. Search base/filter/indexes may be suboptimal. Extending the time limit can increase load and latency without addressing the root cause.
+6. **No.** The operation did not finish; pagination also does not inherently guarantee a consistent snapshot when data changes.
+7. Pass `ou=People`, a DN **relative** to the configured base.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**`sizeLimit` giới hạn số entry, `timeLimit` giới hạn thời gian xử lý search, và cả hai không bảo đảm bỏ qua quota của server.** Trong RFC 4511, `timeLimit` tính bằng **giây**; trong JNDI `SearchControls.setTimeLimit` và Spring LDAP query API tương ứng, đơn vị thường là **mili giây**.
+**`sizeLimit` limits the entry count, `timeLimit` limits search processing time, and neither guarantees bypassing server quotas.** In RFC 4511, `timeLimit` is in **seconds**; in JNDI `SearchControls.setTimeLimit` and the corresponding Spring LDAP query API, the unit is normally **milliseconds**.
 
-Hãy bắt đầu bằng **base/scope/filter đủ chọn lọc**, chỉ lấy thuộc tính cần thiết, đặt giới hạn phù hợp, kiểm tra **LDAP result code** khi trả dữ liệu và dùng **phân trang** khi thực sự cần duyệt nhiều entry. Kết quả nhận được trước lỗi không đồng nghĩa một lần tìm kiếm đã hoàn thành.
+Start with a **sufficiently selective base/scope/filter**, fetch only needed attributes, set appropriate limits, inspect the **LDAP result code** when returning data, and use **pagination** when you truly need to browse many entries. Receiving partial results before an error does not mean a search completed.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): `SearchRequest`, `sizeLimit`, `timeLimit`, kết quả tìm kiếm và result code.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html): phân trang bằng control và cookie.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): cú pháp và escaping của search filter.
-- [Java SE — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): `setCountLimit` và `setTimeLimit` của JNDI.
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder`, `ContextSource` và truy vấn LDAP.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): `SearchRequest`, `sizeLimit`, `timeLimit`, search results, and result codes.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html): pagination using controls and cookies.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): syntax and escaping of search filters.
+- [Java SE — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): JNDI `setCountLimit` and `setTimeLimit`.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder`, `ContextSource`, and LDAP queries.

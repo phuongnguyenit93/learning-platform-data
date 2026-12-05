@@ -1,23 +1,23 @@
-# CollectionModel generic là gì?
+# What Is Generic CollectionModel?
 
-`CollectionModel<T>` là kiểu biểu diễn trong Spring HATEOAS dùng để đóng gói một tập hợp các phần tử kiểu `T` cùng những liên kết ở cấp collection. Tham số generic `T` mô tả **kiểu của mỗi phần tử trong collection**, không phải kiểu của cả danh sách. Ví dụ, `CollectionModel<OrderResponse>` chứa các DTO đơn hàng; `CollectionModel<EntityModel<OrderResponse>>` chứa các model đơn hàng mà mỗi item có thể mang link riêng.
+`CollectionModel<T>` is a representation type in Spring HATEOAS used to wrap a collection of elements of type `T` along with collection-level links. The generic parameter `T` describes **the type of each element in the collection**, not the type of the entire list. For example, `CollectionModel<OrderResponse>` contains order DTOs; `CollectionModel<EntityModel<OrderResponse>>` contains order models where each item can carry its own links.
 
-CollectionModel giúp API thể hiện một collection như một tài nguyên hypermedia. Response có thể công bố link `self` cho collection, các link điều hướng phân trang, và các item bên trong có thể có link `self` hoặc link nghiệp vụ riêng. Nhờ đó client vừa duyệt được danh sách vừa khám phá được tài nguyên của từng phần tử.
+CollectionModel helps an API expose a collection as a hypermedia resource. The response can advertise a `self` link for the collection, pagination navigation links, and the items inside can have `self` or domain-specific links. As a result, clients can both browse the list and discover each element's individual resource.
 
-Trong Spring HATEOAS, việc chọn đúng kiểu generic quyết định cấu trúc dữ liệu mà controller trả về và những liên kết mà mỗi phần tử có thể mang. Bài học này tập trung vào generic type của `CollectionModel`, cách tạo collection từ DTO hoặc `EntityModel`, tích hợp với assembler và controller, serialize HAL JSON, xử lý collection rỗng và kiểm thử hợp đồng.
+In Spring HATEOAS, choosing the right generic type determines the data structure returned by a controller and the links each element can carry. This lesson focuses on the generic type of `CollectionModel`, creating collections from DTOs or `EntityModel`, integrating with assemblers and controllers, HAL JSON serialization, handling empty collections, and contract testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa tham số `T` trong `CollectionModel<T>`.
-- Phân biệt `CollectionModel<OrderResponse>` với `CollectionModel<EntityModel<OrderResponse>>`.
-- Tạo collection bằng factory method và gắn link ở cấp collection.
-- Kết hợp link ở cấp collection với link riêng của từng item.
-- Dùng `RepresentationModelAssembler` để chuyển đổi một tập hợp tài nguyên.
-- Hiểu cách collection được biểu diễn trong HAL và cách kiểm thử response.
+- Explain the meaning of the parameter `T` in `CollectionModel<T>`.
+- Distinguish `CollectionModel<OrderResponse>` from `CollectionModel<EntityModel<OrderResponse>>`.
+- Create a collection using factory methods and attach collection-level links.
+- Combine collection-level links with per-item links.
+- Use `RepresentationModelAssembler` to convert a collection of resources.
+- Understand how a collection is represented in HAL and how to test the response.
 
-## CollectionModel giải quyết vấn đề gì?
+## What Problem Does CollectionModel Solve?
 
-Một endpoint danh sách đơn hàng có thể trả trực tiếp `List<OrderResponse>`:
+An orders list endpoint can return `List<OrderResponse>` directly:
 
 ```java
 @GetMapping
@@ -26,9 +26,9 @@ List<OrderResponse> all() {
 }
 ```
 
-Response này có dữ liệu các đơn hàng, nhưng không có chỗ chuẩn hóa để đặt link điều hướng của collection. Client có thể phải tự biết URL trang kế tiếp, URL chi tiết của từng đơn hàng hoặc cách tìm tài nguyên liên quan.
+This response contains the order data, but has no standardized place to put collection navigation links. Clients may have to know the next page's URL, each order's detail URL, or how to find related resources on their own.
 
-Spring HATEOAS cung cấp `CollectionModel` để bọc tập hợp và thêm link:
+Spring HATEOAS provides `CollectionModel` to wrap the collection and add links:
 
 ```java
 CollectionModel<OrderResponse> model = CollectionModel.of(
@@ -36,11 +36,11 @@ CollectionModel<OrderResponse> model = CollectionModel.of(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Trong trường hợp này, `T` là `OrderResponse`. Collection có link `self`; từng phần tử vẫn chỉ là DTO và chưa có link riêng. Nếu muốn từng đơn hàng có link `self`, hãy chọn `CollectionModel<EntityModel<OrderResponse>>`.
+In this case, `T` is `OrderResponse`. The collection has a `self` link; each element remains just a DTO and does not yet have its own links. If you want each order to have a `self` link, choose `CollectionModel<EntityModel<OrderResponse>>`.
 
-## Cấu trúc và ý nghĩa generic của CollectionModel
+## Structure and Generic Meaning of CollectionModel
 
-`CollectionModel<T>` kế thừa khả năng chứa link từ `RepresentationModel` và đại diện cho một tập hợp phần tử kiểu `T`. Có thể hình dung cấu trúc như sau:
+`CollectionModel<T>` inherits link-holding capabilities from `RepresentationModel` and represents a collection of elements of type `T`. You can visualize the structure as follows:
 
 ```text
 CollectionModel<T>
@@ -54,51 +54,51 @@ CollectionModel<T>
     └── related
 ```
 
-`content` chứa các phần tử; `links` ở cấp ngoài mô tả collection. Nếu `T` cũng là một representation model, mỗi phần tử có thể có thêm links của riêng nó.
+`content` holds the elements; the outer `links` describe the collection. If `T` is also a representation model, each element can have additional links of its own.
 
-### T là kiểu DTO
+### T as a DTO Type
 
 ```java
 CollectionModel<OrderResponse>
 ```
 
-Collection chứa các đối tượng `OrderResponse`. Kiểu này phù hợp khi API cần cung cấp dữ liệu danh sách và link điều hướng chung cho collection, còn client không cần link riêng cho từng item hoặc link item được cung cấp theo cách khác.
+The collection contains `OrderResponse` objects. This type is suitable when the API needs to provide list data and general navigation links for the collection, while clients do not need per-item links or item links are provided another way.
 
-### T là EntityModel
+### T as EntityModel
 
 ```java
 CollectionModel<EntityModel<OrderResponse>>
 ```
 
-Mỗi phần tử là một `EntityModel<OrderResponse>`, do đó từng đơn hàng có thể có link `self`, link đến khách hàng hoặc affordance theo trạng thái. Collection ngoài cùng vẫn có thể có link `self`, `next`, `prev` và các link khác.
+Each element is an `EntityModel<OrderResponse>`, so each order can have a `self` link, a link to the customer, or state-based affordances. The outermost collection can still have `self`, `next`, `prev`, and other links.
 
-Đây là cấu trúc thường dùng khi xây REST API hypermedia: collection có điều hướng ở cấp danh sách và từng item có điều hướng ở cấp tài nguyên.
+This is the commonly used structure when building hypermedia REST APIs: the collection has list-level navigation and each item has resource-level navigation.
 
-### T là một model tùy chỉnh
+### T as a Custom Model
 
 ```java
 CollectionModel<OrderSummaryModel>
 ```
 
-Nếu `OrderSummaryModel` kế thừa `RepresentationModel<OrderSummaryModel>`, mỗi phần tử có thể mang dữ liệu tổng hợp và links riêng. Cách này hữu ích khi representation item cần cấu trúc khác với một DTO được bọc bằng `EntityModel`.
+If `OrderSummaryModel` extends `RepresentationModel<OrderSummaryModel>`, each element can carry summary data and its own links. This approach is useful when an item representation needs a structure different from a DTO wrapped in `EntityModel`.
 
-## Phân biệt List, EntityModel và CollectionModel
+## Distinguishing List, EntityModel, and CollectionModel
 
-Các kiểu này có mục đích khác nhau:
+These types serve different purposes:
 
-| Kiểu | Ý nghĩa | Link ở cấp ngoài | Link riêng cho item |
+| Type | Meaning | Outer Links | Per-Item Links |
 | --- | --- | --- | --- |
-| `List<OrderResponse>` | Danh sách Java thông thường | Không có cơ chế link từ Spring HATEOAS | Không có |
-| `EntityModel<OrderResponse>` | Một item cùng links | Có, cho item đó | Áp dụng cho chính item |
-| `CollectionModel<OrderResponse>` | Collection các DTO | Có | Không có nếu DTO không mang links |
-| `CollectionModel<EntityModel<OrderResponse>>` | Collection các item model | Có | Có, từng item |
-| `PagedModel<EntityModel<OrderResponse>>` | Collection có metadata phân trang | Có | Có, từng item |
+| `List<OrderResponse>` | Standard Java list | No link mechanism from Spring HATEOAS | None |
+| `EntityModel<OrderResponse>` | One item with links | Yes, for that item | Applies to the item itself |
+| `CollectionModel<OrderResponse>` | Collection of DTOs | Yes | None unless the DTO carries links |
+| `CollectionModel<EntityModel<OrderResponse>>` | Collection of item models | Yes | Yes, per item |
+| `PagedModel<EntityModel<OrderResponse>>` | Collection with pagination metadata | Yes | Yes, per item |
 
-Không nên dùng `EntityModel<List<OrderResponse>>` chỉ để thêm link cho danh sách. Kiểu đó bọc cả danh sách như một content object duy nhất, không thể hiện rõ semantics của collection và không tạo model riêng cho từng item. Hãy dùng `CollectionModel<T>` cho tập hợp.
+Do not use `EntityModel<List<OrderResponse>>` just to add links to a list. That type wraps the entire list as a single content object, fails to express collection semantics clearly, and does not create separate models for each item. Use `CollectionModel<T>` for collections.
 
-## Tạo CollectionModel bằng factory method
+## Creating CollectionModel with Factory Methods
 
-Spring HATEOAS cung cấp static factory `CollectionModel.of(...)`. Có thể truyền một `Iterable<T>` và các link ở cấp collection:
+Spring HATEOAS provides the static factory `CollectionModel.of(...)`. You can pass an `Iterable<T>` and collection-level links:
 
 ```java
 List<OrderResponse> orders = orderService.findAll();
@@ -108,46 +108,46 @@ CollectionModel<OrderResponse> model = CollectionModel.of(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Factory method suy luận `T` từ kiểu phần tử. Trong ví dụ, `orders` là `List<OrderResponse>`, do đó kết quả là `CollectionModel<OrderResponse>`.
+The factory method infers `T` from the element type. In this example, `orders` is a `List<OrderResponse>`, so the result is `CollectionModel<OrderResponse>`.
 
-Có thể tạo collection mà chưa có link rồi bổ sung sau:
+You can create a collection without links first and add them later:
 
 ```java
 CollectionModel<OrderResponse> model = CollectionModel.of(orders);
 model.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Hoặc tạo collection rỗng:
+Or create an empty collection:
 
 ```java
 CollectionModel<OrderResponse> empty = CollectionModel.empty();
 ```
 
-Khi không có biến đích để Java suy luận kiểu generic, có thể ghi rõ type witness:
+When there is no target variable for Java to infer the generic type, you can specify a type witness:
 
 ```java
 CollectionModel<EntityModel<OrderResponse>> empty =
     CollectionModel.<EntityModel<OrderResponse>>empty();
 ```
 
-Có thể truyền link ngay cả khi collection rỗng:
+You can pass links even when the collection is empty:
 
 ```java
 CollectionModel<OrderResponse> empty = CollectionModel.empty(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Collection rỗng vẫn là một kết quả hợp lệ. API nên trả collection rỗng cùng link điều hướng phù hợp thay vì xem việc không có phần tử là lỗi server.
+An empty collection is still a valid result. The API should return an empty collection with appropriate navigation links rather than treating the absence of elements as a server error.
 
-## Hiểu generic type qua ví dụ
+## Understanding Generic Types Through Examples
 
-Giả sử DTO đơn hàng:
+Suppose we have an order DTO:
 
 ```java
 public record OrderResponse(Long id, String description, String status) {}
 ```
 
-Và service trả về danh sách DTO:
+And a service returning a list of DTOs:
 
 ```java
 public interface OrderService {
@@ -155,7 +155,7 @@ public interface OrderService {
 }
 ```
 
-Nếu cần collection chỉ chứa DTO:
+If you need a collection containing only DTOs:
 
 ```java
 List<OrderResponse> orders = orderService.findAll();
@@ -165,7 +165,7 @@ CollectionModel<OrderResponse> result = CollectionModel.of(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Nếu mỗi item cần link riêng, chuyển từng DTO thành `EntityModel` trước khi tạo collection:
+If each item needs its own link, wrap each DTO into an `EntityModel` before building the collection:
 
 ```java
 List<EntityModel<OrderResponse>> items = orders.stream()
@@ -178,25 +178,25 @@ CollectionModel<EntityModel<OrderResponse>> result = CollectionModel.of(
     linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Ở đây có hai tầng link:
+There are two levels of links here:
 
-- Link `self` của collection trỏ đến endpoint danh sách.
-- Link `self` của mỗi `EntityModel` trỏ đến endpoint chi tiết của item tương ứng.
+- The collection's `self` link points to the list endpoint.
+- Each `EntityModel`'s `self` link points to the corresponding item's detail endpoint.
 
-Kiểu generic thể hiện chính xác hai tầng đó. Nếu khai báo sai kiểu, compiler sẽ báo lỗi khi gán hoặc trả về giá trị không tương thích.
+The generic type accurately expresses those two layers. If the type is declared incorrectly, the compiler will report an error when assigning or returning an incompatible value.
 
-## Generic invariance và kiểu phần tử
+## Generic Invariance and Element Types
 
-Java generic là invariant. Điều đó có nghĩa `CollectionModel<EntityModel<OrderResponse>>` không phải subtype của `CollectionModel<RepresentationModel<?>>` chỉ vì `EntityModel<OrderResponse>` có quan hệ kế thừa với `RepresentationModel`.
+Java generics are invariant. This means `CollectionModel<EntityModel<OrderResponse>>` is not a subtype of `CollectionModel<RepresentationModel<?>>` simply because `EntityModel<OrderResponse>` inherits from `RepresentationModel`.
 
-Ví dụ, phép gán sau không hợp lệ:
+For example, the following assignment is invalid:
 
 ```java
 CollectionModel<EntityModel<OrderResponse>> entityModels = ...;
-CollectionModel<RepresentationModel<?>> representations = entityModels; // Không biên dịch
+CollectionModel<RepresentationModel<?>> representations = entityModels; // Does not compile
 ```
 
-Nếu một phương thức chỉ cần đọc các phần tử có kiểu con của một kiểu model, có thể cân nhắc wildcard ở vị trí tham số:
+If a method only needs to read elements that are subtypes of a model type, you can consider a wildcard in the parameter position:
 
 ```java
 void inspect(CollectionModel<? extends RepresentationModel<?>> models) {
@@ -204,15 +204,15 @@ void inspect(CollectionModel<? extends RepresentationModel<?>> models) {
 }
 ```
 
-Wildcard `? extends` hữu ích khi tiêu thụ collection. Do generic invariance, nó không làm thay đổi kiểu trả về thực tế của collection và không cho phép thêm tùy ý một representation khác vào collection đầu vào.
+The `? extends` wildcard is useful when consuming a collection. Because of generic invariance, it does not change the actual return type of a collection and does not allow adding an arbitrary different representation into the input collection.
 
-Trong controller, nên khai báo kiểu cụ thể và rõ ràng, ví dụ `CollectionModel<EntityModel<OrderResponse>>`. Tránh raw type như `CollectionModel` vì nó làm mất kiểm tra kiểu tại compile time và dễ khiến lỗi chỉ xuất hiện khi serialize hoặc chạy chương trình.
+In controllers, declare concrete and explicit types, such as `CollectionModel<EntityModel<OrderResponse>>`. Avoid raw types like `CollectionModel` because they discard compile-time type checking and easily cause errors to surface only during serialization or at runtime.
 
-## Link ở cấp collection và link ở cấp item
+## Collection-Level Links and Item-Level Links
 
-Một response collection có thể cần cả hai loại link. Link ngoài cùng mô tả cách điều hướng collection; link bên trong mô tả từng tài nguyên.
+A collection response may need both kinds of links. The outermost links describe how to navigate the collection; the inner links describe individual resources.
 
-Ví dụ cấu trúc logic:
+Example logical structure:
 
 ```text
 CollectionModel<EntityModel<OrderResponse>>
@@ -226,11 +226,11 @@ CollectionModel<EntityModel<OrderResponse>>
         └── self -> /orders/43
 ```
 
-Không nên nhầm link `next` của collection với link `self` của một item. Client theo `next` để lấy trang tiếp theo; client theo `self` của item để truy cập chi tiết tài nguyên đó.
+Do not confuse a collection's `next` link with an item's `self` link. Clients follow `next` to retrieve the next page; clients follow an item's `self` to access that resource's details.
 
-### Link phân trang
+### Pagination Links
 
-Với collection lớn, server thường trả một trang dữ liệu và các link phân trang:
+For large collections, the server usually returns a page of data and pagination links:
 
 ```java
 CollectionModel<EntityModel<OrderResponse>> page =
@@ -241,13 +241,13 @@ CollectionModel<EntityModel<OrderResponse>> page =
             .withRel("next"));
 ```
 
-Đây là ví dụ minh họa, giả định controller có method `search(status, page, size)`. Trong ứng dụng thực tế, chỉ công bố `next` khi còn trang kế tiếp và `prev` khi có trang trước. Server nên tính link dựa trên metadata phân trang thực tế, tránh tự tạo `next` cho trang cuối.
+This is an illustrative example, assuming the controller has a `search(status, page, size)` method. In a real application, only advertise `next` when a subsequent page exists and `prev` when a previous page exists. The server should compute links from actual pagination metadata, avoiding generating `next` on the last page.
 
-Khi cần metadata như số trang, kích thước trang, tổng phần tử hoặc tổng trang, `PagedModel<T>` là kiểu chuyên biệt hơn vì nó kế thừa `CollectionModel<T>` và bổ sung thông tin trang.
+When you need metadata such as page number, page size, total elements, or total pages, `PagedModel<T>` is a more specialized type because it extends `CollectionModel<T>` and adds page information.
 
-## Tích hợp CollectionModel vào controller
+## Integrating CollectionModel into a Controller
 
-Controller có thể trả `CollectionModel<T>` trực tiếp. Ví dụ sau chuyển từng DTO thành `EntityModel` để mỗi item có link `self`, đồng thời gắn link `self` cho collection:
+A controller can return `CollectionModel<T>` directly. The following example converts each DTO into an `EntityModel` so every item has a `self` link, while attaching a `self` link for the collection:
 
 ```java
 import java.util.List;
@@ -303,13 +303,13 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định `OrderResponse` có phương thức `id()`, `OrderService.findById` trả về `Optional<OrderResponse>` và `findAll` trả về danh sách. `methodOn` cung cấp thông tin mapping để xây link; nó không gửi request thật đến controller.
+The example assumes `OrderResponse` has an `id()` method, `OrderService.findById` returns `Optional<OrderResponse>`, and `findAll` returns a list. `methodOn` provides mapping information to build links; it does not send an actual request to the controller.
 
-Chữ ký `CollectionModel<EntityModel<OrderResponse>>` cho client và compiler biết rằng mỗi phần tử là một model có link. Nếu endpoint chỉ cần trả DTO và link collection, có thể rút gọn thành `CollectionModel<OrderResponse>`.
+The signature `CollectionModel<EntityModel<OrderResponse>>` tells both clients and the compiler that each element is a model with links. If the endpoint only needs to return DTOs and collection links, it can be simplified to `CollectionModel<OrderResponse>`.
 
-## Dùng RepresentationModelAssembler với CollectionModel
+## Using RepresentationModelAssembler with CollectionModel
 
-Khi có nhiều endpoint cùng chuyển đổi `OrderResponse` thành representation, nên tập trung quy tắc trong assembler:
+When multiple endpoints convert `OrderResponse` into representations, centralize the rules in an assembler:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -331,7 +331,7 @@ class OrderModelAssembler
 }
 ```
 
-`RepresentationModelAssembler` cung cấp phương thức mặc định `toCollectionModel(...)`, có thể chuyển một `Iterable` đối tượng nguồn thành `CollectionModel` của các model đã tạo:
+`RepresentationModelAssembler` provides the default `toCollectionModel(...)` method, which can convert an `Iterable` of source objects into a `CollectionModel` of the created models:
 
 ```java
 CollectionModel<EntityModel<OrderResponse>> collection =
@@ -339,15 +339,15 @@ CollectionModel<EntityModel<OrderResponse>> collection =
         .add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Kết quả có link riêng cho từng item được tạo bởi `toModel`, đồng thời có link ở cấp collection được thêm sau đó. Controller có thể trả collection này trực tiếp.
+The result has per-item links created by `toModel`, along with the collection-level link added afterward. The controller can return this collection directly.
 
-Assembler có thể thêm các link nghiệp vụ theo trạng thái của từng item. Ví dụ, chỉ đơn hàng `PENDING_PAYMENT` mới có link `payment`. Việc tạo representation phản ánh trạng thái giúp client hiểu hành động nào được công bố cho từng tài nguyên. Server vẫn phải xác thực và kiểm tra điều kiện nghiệp vụ khi xử lý request.
+An assembler can add domain links based on each item's state. For example, only a `PENDING_PAYMENT` order gets a `payment` link. Building representations that reflect state helps clients understand which actions are advertised for each resource. The server must still authenticate and validate business conditions when processing requests.
 
-## CollectionModel và HAL JSON
+## CollectionModel and HAL JSON
 
-Khi được serialize theo HAL, các link ở cấp collection được đặt trong `_links`, còn các phần tử được nhúng dưới `_embedded` theo relation của collection.
+When serialized in HAL, collection-level links are placed in `_links`, while elements are embedded under `_embedded` under the collection's relation.
 
-Ví dụ khái quát cho `CollectionModel<EntityModel<OrderResponse>>`:
+General example for `CollectionModel<EntityModel<OrderResponse>>`:
 
 ```json
 {
@@ -355,7 +355,7 @@ Ví dụ khái quát cho `CollectionModel<EntityModel<OrderResponse>>`:
     "orders": [
       {
         "id": 42,
-        "description": "Bàn phím cơ",
+        "description": "Mechanical keyboard",
         "status": "PENDING_PAYMENT",
         "_links": {
           "self": { "href": "https://api.example.com/orders/42" }
@@ -363,7 +363,7 @@ Ví dụ khái quát cho `CollectionModel<EntityModel<OrderResponse>>`:
       },
       {
         "id": 43,
-        "description": "Chuột không dây",
+        "description": "Wireless mouse",
         "status": "PAID",
         "_links": {
           "self": { "href": "https://api.example.com/orders/43" }
@@ -377,20 +377,20 @@ Ví dụ khái quát cho `CollectionModel<EntityModel<OrderResponse>>`:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `_embedded.orders` chứa các phần tử trong collection.
-- Mỗi phần tử là một `EntityModel` nên có `_links.self` riêng.
-- `_links.self` ở cấp ngoài trỏ đến collection.
-- Relation `orders` là tên relation dùng để biểu diễn phần tử được nhúng; tên cụ thể phụ thuộc cấu hình relation provider và loại tài nguyên.
+- `_embedded.orders` contains the elements in the collection.
+- Each element is an `EntityModel`, so it has its own `_links.self`.
+- The outer `_links.self` points to the collection.
+- The `orders` relation is the relation name used to represent the embedded elements; the exact name depends on the relation provider configuration and resource type.
 
-Nếu dùng `CollectionModel<OrderResponse>`, các item nhúng chỉ chứa thuộc tính DTO, không có link riêng trừ khi chính kiểu content có khả năng biểu diễn link. HAL JSON thường được trả với media type `application/hal+json`; client nên gửi `Accept` phù hợp và kiểm tra content type response.
+If using `CollectionModel<OrderResponse>`, embedded items contain only DTO properties and no individual links unless the content type itself can represent links. HAL JSON is typically returned with the `application/hal+json` media type; clients should send an appropriate `Accept` header and verify the response content type.
 
-## Collection rỗng và generic type
+## Empty Collections and Generic Types
 
-Collection không có phần tử vẫn là một collection hợp lệ. Service có thể trả danh sách rỗng khi không có đơn hàng phù hợp điều kiện lọc. Controller có thể trả `CollectionModel.empty()` và vẫn cung cấp link `self` hoặc link quay lại collection gốc.
+A collection with no elements is still a valid collection. A service may return an empty list when no orders match a filter condition. A controller can return `CollectionModel.empty()` and still provide a `self` link or a link back to the root collection.
 
-Khi tạo collection rỗng, kiểu generic có thể cần được chỉ rõ để tránh Java suy luận thành `Object`, nhất là khi dùng `var` hoặc truyền qua nhiều phương thức:
+When creating an empty collection, the generic type may need to be specified explicitly to avoid Java inferring `Object`, especially when using `var` or passing across multiple methods:
 
 ```java
 CollectionModel<EntityModel<OrderResponse>> empty =
@@ -398,7 +398,7 @@ CollectionModel<EntityModel<OrderResponse>> empty =
         linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Khi cần relation của phần tử nhúng trong HAL mà collection rỗng, serializer không thể suy luận loại item từ một phần tử thực tế. Spring HATEOAS có hỗ trợ fallback type cho collection model trong những tình huống cần thông tin kiểu để xác định relation. Với collection chứa DTO, có thể khai báo kiểu dự phòng như sau:
+When an embedded element relation is needed in HAL while the collection is empty, the serializer cannot infer the item type from an actual element. Spring HATEOAS supports a fallback type on the collection model in situations where type information is needed to resolve the relation. For a collection containing DTOs, you can declare a fallback type as follows:
 
 ```java
 Link selfLink = linkTo(methodOn(OrderController.class).all()).withSelfRel();
@@ -407,28 +407,28 @@ CollectionModel<OrderResponse> empty = CollectionModel.<OrderResponse>empty(self
     .withFallbackType(OrderResponse.class);
 ```
 
-Hãy khai báo fallback type khi ứng dụng cần ổn định tên relation của `_embedded` ở cả response có phần tử và response rỗng, đồng thời kiểm thử serialization trên phiên bản Spring HATEOAS đang dùng.
+Declare a fallback type when the application needs a stable `_embedded` relation name across both populated and empty responses, and test serialization on the Spring HATEOAS version in use.
 
-Không nên trả `null` thay cho collection rỗng. `null` làm client khó phân biệt “không có phần tử” với “không có representation”, trong khi collection rỗng có cấu trúc rõ ràng và vẫn có thể mang links.
+Do not return `null` instead of an empty collection. `null` makes it hard for clients to distinguish "no elements" from "no representation", whereas an empty collection has a clear structure and can still carry links.
 
-## CollectionModel và PagedModel
+## CollectionModel and PagedModel
 
-`CollectionModel<T>` biểu diễn một tập hợp cùng links. Nó không bắt buộc phải có metadata phân trang. `PagedModel<T>` là kiểu chuyên biệt cho kết quả phân trang, bổ sung metadata như số phần tử trong trang, số trang và kích thước trang.
+`CollectionModel<T>` represents a collection with links. It does not require pagination metadata. `PagedModel<T>` is the specialized type for paginated results, adding metadata such as elements in the page, page number, and page size.
 
-| Nhu cầu | Kiểu phù hợp |
+| Need | Appropriate Type |
 | --- | --- |
-| Danh sách nhỏ, không phân trang | `CollectionModel<T>` |
-| Danh sách có link điều hướng nhưng không cần metadata page | `CollectionModel<T>` |
-| Danh sách có page number, page size, total elements và total pages | `PagedModel<T>` |
-| Trang kết quả có item links | `PagedModel<EntityModel<T>>` |
+| Small list, unpaginated | `CollectionModel<T>` |
+| List with navigation links but without needing page metadata | `CollectionModel<T>` |
+| List with page number, page size, total elements, and total pages | `PagedModel<T>` |
+| Page of results with item links | `PagedModel<EntityModel<T>>` |
 
-Đừng tự thêm các trường `page`, `size`, `total` vào DTO item chỉ để mô tả phân trang. Metadata đó thuộc collection hoặc page representation, không thuộc từng tài nguyên đơn lẻ.
+Do not add `page`, `size`, and `total` fields directly to an item DTO just to describe pagination. That metadata belongs to the collection or page representation, not to individual resources.
 
-## Kiểm thử CollectionModel
+## Testing CollectionModel
 
-Kiểm thử collection cần xác minh cấu trúc và link ở cả hai cấp. Một response có thể có đúng số item nhưng thiếu link `self`, hoặc item có dữ liệu đúng nhưng mất link `self`.
+Testing a collection needs to verify structure and links at both levels. A response could have the right number of items but miss the collection's `self` link, or items could have the right data but lose their `self` links.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -462,9 +462,9 @@ class OrderCollectionControllerTest {
 }
 ```
 
-Test giả định collection có ít nhất một đơn hàng và relation nhúng được đặt tên `orders` trong cấu hình HAL của ứng dụng. Nếu tên relation được tùy biến, JSONPath cần theo tên thực tế.
+The test assumes the collection has at least one order and the embedded relation is named `orders` in the application's HAL configuration. If the relation name is customized, the JSONPath must follow the actual name.
 
-Nên có thêm test cho collection rỗng:
+Add a test for an empty collection as well:
 
 ```java
 @Test
@@ -476,36 +476,36 @@ void emptyCollectionStillHasSelfLink() throws Exception {
 }
 ```
 
-Các kiểm tra khác nên bao gồm:
+Other checks should include:
 
-1. Mỗi item có đúng kiểu content và các trường được phép công bố.
-2. Link collection trỏ đến collection phù hợp.
-3. Link `self` của từng item trỏ đến đúng tài nguyên.
-4. Link phân trang chỉ xuất hiện khi có trang tương ứng.
-5. Collection rỗng vẫn trả representation hợp lệ và giữ các link cần thiết.
-6. Relation của `_embedded` ổn định giữa collection có phần tử và collection rỗng.
-7. Media type và content negotiation hoạt động theo hợp đồng API.
+1. Each item has the expected content type and only the allowed fields.
+2. Collection links point to the appropriate collection.
+3. Each item's `self` link points to the correct resource.
+4. Pagination links only appear when the corresponding page exists.
+5. An empty collection still returns a valid representation and preserves required links.
+6. The `_embedded` relation is stable between populated collections and empty collections.
+7. Media types and content negotiation work according to the API contract.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Nghĩ T là kiểu của toàn bộ collection.** Trong `CollectionModel<T>`, `T` là kiểu của từng phần tử. Toàn bộ phần tử được chứa trong content collection.
+**Thinking T is the type of the entire collection.** In `CollectionModel<T>`, `T` is the type of each element. All elements are held inside the content collection.
 
-**Dùng `CollectionModel<OrderResponse>` nhưng mong từng item có link riêng.** DTO thường không chứa link. Nếu cần link cho mỗi item, dùng `CollectionModel<EntityModel<OrderResponse>>` hoặc một model tùy chỉnh kế thừa `RepresentationModel`.
+**Using `CollectionModel<OrderResponse>` while expecting each item to have its own links.** DTOs usually do not hold links. If each item needs links, use `CollectionModel<EntityModel<OrderResponse>>` or a custom model extending `RepresentationModel`.
 
-**Dùng `EntityModel<List<T>>` cho danh sách.** Kiểu này bọc một danh sách như một content object. `CollectionModel<T>` diễn đạt collection rõ ràng hơn và hỗ trợ link ở cấp collection.
+**Using `EntityModel<List<T>>` for a list.** This type wraps a list as a single content object. `CollectionModel<T>` expresses collections more clearly and supports collection-level links.
 
-**Chỉ thêm link cho collection mà quên link cho item.** Client có thể đi đến trang danh sách nhưng không có link chuẩn để mở từng tài nguyên. Xác định rõ nhu cầu điều hướng ở cả hai cấp.
+**Adding links only to the collection and forgetting links for items.** Clients can reach the list page but lack standard links to open individual resources. Clearly define navigation needs at both levels.
 
-**Dùng raw type hoặc generic quá rộng.** Raw type làm mất kiểm tra kiểu; khai báo kiểu cụ thể như `CollectionModel<EntityModel<OrderResponse>>` giúp hợp đồng rõ ràng và giảm lỗi runtime.
+**Using raw types or overly broad generics.** Raw types lose type checking; declaring concrete types like `CollectionModel<EntityModel<OrderResponse>>` keeps the contract clear and reduces runtime errors.
 
-**Cho rằng collection rỗng là lỗi.** Không có phần tử là một kết quả bình thường. Trả collection rỗng cùng link phù hợp thay vì `null` hoặc lỗi server.
+**Treating an empty collection as an error.** Having no elements is a normal outcome. Return an empty collection with appropriate links instead of `null` or a server error.
 
-**Nhầm CollectionModel với PagedModel.** CollectionModel không tự cung cấp metadata phân trang. Khi cần thông tin trang, dùng PagedModel.
+**Confusing CollectionModel with PagedModel.** CollectionModel does not automatically provide pagination metadata. When page information is needed, use PagedModel.
 
-**Kiểm thử chỉ số lượng item.** Hợp đồng hypermedia còn có link collection, link item, relation nhúng và media type. Test cần xác minh những phần client dựa vào.
+**Testing only item counts.** The hypermedia contract also includes collection links, item links, embedded relations, and media types. Tests must verify the parts clients rely on.
 
-## Kết luận
+## Conclusion
 
-`CollectionModel<T>` là representation cho một tập hợp, trong đó `T` là kiểu của từng phần tử. Chọn `CollectionModel<DTO>` khi item chỉ chứa dữ liệu; chọn `CollectionModel<EntityModel<DTO>>` khi từng item cần links riêng. Links ở cấp collection phục vụ điều hướng danh sách, còn links của item phục vụ truy cập từng tài nguyên.
+`CollectionModel<T>` is the representation for a collection, where `T` is the type of each element. Choose `CollectionModel<DTO>` when items contain only data; choose `CollectionModel<EntityModel<DTO>>` when each item needs its own links. Collection-level links serve list navigation, while item links serve individual resource access.
 
-Trong Spring HATEOAS, hãy dùng `CollectionModel.of(...)` hoặc `CollectionModel.empty(...)`, tạo item model bằng `EntityModel` hoặc assembler khi cần, rồi trả collection từ controller. Khi kiểm thử HAL, xác minh `_embedded`, link ở cấp ngoài, link của từng item, collection rỗng và media type. Khai báo generic rõ ràng giúp code an toàn kiểu và làm hợp đồng API dễ hiểu hơn.
+In Spring HATEOAS, use `CollectionModel.of(...)` or `CollectionModel.empty(...)`, create item models with `EntityModel` or an assembler when needed, and return the collection from the controller. When testing HAL, verify `_embedded`, outer links, per-item links, empty collections, and media types. Explicit generic declarations keep code type-safe and make the API contract easier to understand.

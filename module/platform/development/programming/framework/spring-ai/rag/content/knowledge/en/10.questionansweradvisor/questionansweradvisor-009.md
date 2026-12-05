@@ -1,48 +1,48 @@
-# Giới hạn của pipeline cơ bản và thời điểm chuyển sang RAG mô đun
+# Limits of the Basic Pipeline and When to Move to Modular RAG
 
-QuestionAnswerAdvisor trong Spring AI là cách nhanh để bổ sung bước truy xuất tài liệu vào một cuộc gọi ChatClient. Advisor nhận câu hỏi, tìm các Document liên quan trong VectorStore rồi đưa nội dung tìm được vào prompt để mô hình ngôn ngữ tạo câu trả lời. Với một kho tài liệu nhỏ, một nguồn dữ liệu và truy vấn đơn giản, cách này giúp xây dựng RAG hoạt động được với ít mã cấu hình.
+`QuestionAnswerAdvisor` in Spring AI provides a quick way to add document retrieval to a `ChatClient` call. The advisor receives the question, searches for relevant `Document` items in `VectorStore`, and inserts the retrieved content into the prompt for the language model to generate an answer. With a small corpus, a single data source, and simple queries, this yields a working RAG setup with minimal configuration code.
 
-Khi ứng dụng cần xử lý câu hỏi hội thoại phức tạp, tìm kiếm nhiều nguồn, phân quyền chi tiết, hybrid retrieval, reranking, kiểm tra citation hoặc điều phối nhiều bước, một advisor cơ bản có thể không còn đủ linh hoạt để biểu diễn toàn bộ quy trình. Khi đó nên chuyển dần sang kiến trúc RAG mô đun: tách xử lý câu hỏi, truy xuất, hợp nhất và xếp hạng tài liệu, tạo context, sinh câu trả lời và kiểm tra đầu ra thành các thành phần có thể cấu hình, quan sát và đánh giá riêng.
+When an application needs to handle complex conversational questions, search across multiple sources, enforce fine-grained authorization, perform hybrid retrieval, rerank candidates, validate citations, or orchestrate multiple steps, a basic advisor may no longer offer enough flexibility to express the full workflow. At that point, you should gradually transition to a modular RAG architecture: separating question processing, retrieval, document fusion and ranking, context assembly, answer generation, and output validation into components that can be configured, observed, and evaluated independently.
 
-Bài học này giúp xác định ranh giới phù hợp của QuestionAnswerAdvisor, nhận biết dấu hiệu cần nâng cấp và lập lộ trình chuyển đổi cho SPRING_AI_RAG mà vẫn giữ được khả năng kiểm chứng chất lượng, nguồn dẫn, quyền truy cập và chi phí.
+This lesson helps define the appropriate boundary for `QuestionAnswerAdvisor`, recognize signs that an upgrade is warranted, and plan a migration path for SPRING_AI_RAG while preserving quality verification, citations, access control, and cost tracking.
 
-## 1. QuestionAnswerAdvisor giải quyết phần nào của RAG?
+## 1. Which Part of RAG Does QuestionAnswerAdvisor Solve?
 
-Trong một pipeline RAG cơ bản, ứng dụng có hai việc chính:
+In a basic RAG pipeline, an application handles two main tasks:
 
-1. Tìm các đoạn tài liệu có liên quan đến câu hỏi.
-2. Đưa những đoạn đó vào prompt để LLM trả lời dựa trên ngữ cảnh.
+1. Finding document passages relevant to the question.
+2. Placing those passages into the prompt so the LLM answers based on context.
 
-QuestionAnswerAdvisor đóng vai trò kết nối hai việc này với ChatClient. Thay vì tự viết mã gọi VectorStore, nối nội dung vào prompt và quản lý advisor, ứng dụng có thể cấu hình advisor để thực hiện bước truy xuất và bổ sung context trong quá trình chat.
+`QuestionAnswerAdvisor` connects these two tasks to `ChatClient`. Rather than manually writing code to query `VectorStore`, concatenate text into prompts, and manage advisors, the application configures the advisor to execute retrieval and context augmentation during the chat call.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi người dùng"] --> B["ChatClient"]
+    A["User question"] --> B["ChatClient"]
     B --> C["QuestionAnswerAdvisor"]
     C --> D["VectorStore similarity search"]
-    D --> E["Các Document liên quan"]
-    E --> F["Tạo context cho prompt"]
+    D --> E["Relevant Documents"]
+    E --> F["Build prompt context"]
     F --> G["LLM"]
-    G --> H["Câu trả lời"]
+    G --> H["Answer"]
 ~~~
 
-Advisor không tự tạo tri thức mới trong VectorStore. Dữ liệu phải được nạp, chia chunk và embedding từ trước. Khi truy vấn, VectorStore tìm các Document gần với embedding của câu hỏi theo metric và cấu hình được sử dụng.
+The advisor does not create new knowledge in `VectorStore` on its own. Data must be ingested, chunked, and embedded beforehand. At query time, `VectorStore` finds `Document` items close to the question's embedding according to the configured metric and settings.
 
-QuestionAnswerAdvisor phù hợp để:
+`QuestionAnswerAdvisor` is well suited for:
 
-- Tạo một RAG proof of concept nhanh.
-- Hỏi đáp trên một kho tài liệu đã được chuẩn bị.
-- Kiểm tra kết nối giữa ChatClient, VectorStore và embedding model.
-- Thử nghiệm top-k, similarity threshold và metadata filter.
-- Xây dựng ứng dụng nội bộ có luồng truy xuất tương đối thẳng.
+- Building a quick RAG proof of concept.
+- Q&A over a pre-prepared document collection.
+- Verifying connectivity across `ChatClient`, `VectorStore`, and the embedding model.
+- Experimenting with top-k, similarity thresholds, and metadata filters.
+- Building internal applications with relatively straightforward retrieval flows.
 
-Điều quan trọng là hiểu advisor giải quyết một đoạn của pipeline. Nó không tự động đảm bảo parser tốt, chunk phù hợp, dữ liệu mới nhất, quyền truy cập đúng, citation hợp lệ hay câu trả lời được bằng chứng hỗ trợ.
+It is important to understand that the advisor solves only one segment of the pipeline. It does not automatically guarantee good parsers, appropriate chunks, up-to-date data, correct access permissions, valid citations, or evidence-supported answers.
 
-## 2. Cấu hình pipeline cơ bản
+## 2. Basic Pipeline Configuration
 
-Giả sử ứng dụng đã có VectorStore được cấu hình và đã nạp các Document. Có thể tạo advisor và gắn vào ChatClient như sau:
+Assume the application already has a configured `VectorStore` populated with `Document` items. You can create the advisor and attach it to `ChatClient` as follows:
 
 ~~~java
 SearchRequest searchRequest = SearchRequest.builder()
@@ -60,127 +60,127 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = chatClient.prompt()
-    .user("Chính sách hoàn tiền cho khách hàng quy định thế nào?")
+    .user("What does the customer refund policy specify?")
     .call()
     .content();
 ~~~
 
-Ví dụ minh họa cách cấu hình ở cấp ứng dụng. Dependency, bean và các tùy chọn builder cụ thể cần theo phiên bản Spring AI đang dùng. Ngưỡng 0.72 chỉ là giá trị minh họa; cần hiệu chỉnh trên bộ câu hỏi kiểm chứng và theo metric/adapter của vector store.
+This example illustrates application-level configuration. Specific dependencies, beans, and builder options must match the Spring AI version in use. The threshold `0.72` is purely illustrative; calibrate it against a validation question set and the vector store's metric/adapter.
 
-Khi nhận yêu cầu, advisor sử dụng nội dung câu hỏi làm truy vấn retrieval, lấy tối đa số kết quả được cấu hình và đưa nội dung các Document vào context theo prompt template của advisor. ChatClient tiếp tục gửi prompt đã được bổ sung đến ChatModel.
+Upon receiving a request, the advisor uses the question text as the retrieval query, fetches up to the configured number of results, and places `Document` contents into context using its prompt template. `ChatClient` then sends the augmented prompt to `ChatModel`.
 
-Có thể thay đổi SearchRequest để điều chỉnh:
+`SearchRequest` can be adjusted to tune:
 
-- topK: số lượng kết quả tối đa muốn lấy.
-- similarityThreshold: ngưỡng lọc kết quả theo quy ước similarity mà adapter hỗ trợ.
-- filterExpression: điều kiện metadata nếu backend và implementation hỗ trợ.
+- `topK`: maximum number of results to retrieve.
+- `similarityThreshold`: result filtering cutoff following the similarity convention supported by the adapter.
+- `filterExpression`: metadata conditions if supported by the backend and implementation.
 
-Ví dụ cấu hình filter cần được viết theo cú pháp filter expression được hỗ trợ bởi Spring AI và vector store cụ thể. Với dữ liệu đa tenant, giá trị tenant phải lấy từ danh tính đã xác thực ở phía máy chủ, không nhận trực tiếp từ nội dung người dùng gửi lên.
+Filter configurations must be written using the filter expression syntax supported by Spring AI and your specific vector store. For multi-tenant data, tenant values must originate from server-authenticated identity, never directly from user-submitted content.
 
-### Quan sát phần context được bổ sung
+### Observing the Augmented Context
 
-Trong giai đoạn phát triển, hãy kiểm tra các Document mà advisor truy xuất được. Câu trả lời sai có thể bắt nguồn từ retrieval không tìm đúng đoạn, context quá dài, tài liệu không đủ bằng chứng hoặc model diễn giải sai.
+During development, inspect the `Document` items retrieved by the advisor. Incorrect answers can stem from retrieval missing the right passage, overly long context, documents lacking evidence, or model misinterpretation.
 
-Một lần chạy thử nên ghi nhận ít nhất:
+A test run should record at least:
 
-- Câu hỏi đầu vào.
-- ID và nguồn của các Document được truy xuất.
-- Điểm số và thứ hạng nếu backend cung cấp.
-- Context cuối cùng được đưa vào prompt.
-- Câu trả lời của model.
-- Thời gian retrieval, thời gian generation và token usage.
+- Input question.
+- IDs and sources of retrieved `Document` items.
+- Scores and ranks if provided by the backend.
+- Final context injected into the prompt.
+- Model answer.
+- Retrieval latency, generation latency, and token usage.
 
-Không ghi toàn bộ tài liệu nhạy cảm vào log chỉ để debug. Có thể dùng ID, số lượng chunk, hash và bản ghi đã che dữ liệu để tái hiện luồng xử lý.
+Do not write full sensitive documents to logs just for debugging. Use IDs, chunk counts, hashes, and redacted records to reproduce processing flows.
 
-## 3. Những giới hạn thực tế của pipeline cơ bản
+## 3. Practical Limitations of the Basic Pipeline
 
-QuestionAnswerAdvisor có thể cấu hình truy vấn cơ bản; do đó không nên hiểu rằng advisor không hỗ trợ mọi filter hoặc không thể điều chỉnh retrieval. Giới hạn xuất hiện khi yêu cầu nghiệp vụ đòi hỏi nhiều bước phối hợp hơn một lần truy xuất trực tiếp và một lần bổ sung context.
+`QuestionAnswerAdvisor` supports basic query configuration, so it should not be assumed that the advisor lacks all filtering or retrieval tuning. Limits emerge when business requirements demand more coordination than a single direct retrieval and a single context injection.
 
-### Truy vấn trực tiếp có thể thiếu ngữ cảnh hội thoại
+### Direct Queries May Lack Conversational Context
 
-Câu hỏi “Còn điều kiện của nó thì sao?” phụ thuộc vào lượt trao đổi trước. Nếu chỉ gửi câu hiện tại đến retrieval, hệ thống có thể không biết “nó” nói đến chính sách hoàn tiền, thiết bị hay gói dịch vụ nào.
+A question like "What about its conditions?" depends on the preceding turn. Sending only the current sentence to retrieval leaves the system unable to tell whether "its" refers to a refund policy, a hardware device, or a service plan.
 
-Có thể giải quyết một phần bằng cách viết lại câu hỏi trước khi gọi advisor. Nhưng khi cần kết hợp lịch sử hội thoại, phân loại ý định, xác định thực thể và quyết định có cần truy xuất hay không, nên có một bước query transformation rõ ràng.
+This can be partially addressed by rewriting the question before calling the advisor. However, when combining conversation history, intent classification, entity resolution, and deciding whether retrieval is even needed, an explicit query transformation stage is preferable.
 
-### Một lần tìm kiếm có thể không đủ
+### A Single Search May Not Suffice
 
-Một câu hỏi có thể chứa nhiều khía cạnh hoặc cần bằng chứng từ nhiều tài liệu. Ví dụ: “So sánh thời hạn bảo hành và điều kiện hoàn tiền của hai dòng sản phẩm”. Một truy vấn vector đơn có thể ưu tiên một chủ đề và bỏ sót chủ đề còn lại.
+One question may span multiple facets or require evidence across multiple documents. For example: "Compare the warranty period and refund conditions of the two product lines." A single vector query may favor one topic while missing the other.
 
-Các chiến lược như query expansion, multi-query retrieval, tìm kiếm theo từng thực thể hoặc tách câu hỏi thành các sub-query cần orchestration riêng.
+Strategies such as query expansion, multi-query retrieval, per-entity search, or decomposing questions into sub-queries require dedicated orchestration.
 
-### Truy xuất vector đơn thuần không phù hợp với mọi truy vấn
+### Pure Vector Retrieval Does Not Fit Every Query
 
-Vector search hữu ích với câu hỏi ngữ nghĩa, nhưng có thể yếu với mã chính xác, số điều khoản, mã lỗi, tên API hoặc chuỗi định danh. Một số bài toán cần kết hợp vector search với full-text/keyword search, sau đó hợp nhất thứ hạng.
+Vector search excels at semantic questions, yet can struggle with exact codes, clause numbers, error codes, API names, or identifier strings. Some workloads need to combine vector search with full-text/keyword search and merge rankings.
 
-QuestionAnswerAdvisor với một VectorStore và một SearchRequest cơ bản không tự thiết kế toàn bộ chiến lược hybrid retrieval, fusion và reranking cho bài toán.
+`QuestionAnswerAdvisor` backed by one `VectorStore` and one basic `SearchRequest` does not design an entire hybrid retrieval, fusion, and reranking strategy for the domain.
 
-### Chưa có bước reranking chuyên biệt
+### No Dedicated Reranking Step
 
-Vector search thường lấy một tập ứng viên theo embedding similarity. Độ tương đồng ngữ nghĩa không luôn tương đương với mức độ trả lời câu hỏi. Một đoạn nói về cùng chủ đề nhưng thiếu điều kiện hoặc số liệu vẫn có thể đứng cao.
+Vector search retrieves a candidate pool based on embedding similarity. Semantic similarity does not always equal how well a passage answers the question. A passage on the same topic that omits specific conditions or numbers can still rank high.
 
-Reranker có thể đánh giá lại cặp câu hỏi–đoạn tài liệu và sắp xếp các ứng viên chính xác hơn. Khi cần kiểm soát rõ số lượng ứng viên trước/sau reranking, nên tách retriever và reranker thành hai bước.
+A reranker re-scores question-passage pairs and orders candidates more accurately. When you need explicit control over candidate counts before and after reranking, separate retriever and reranker into two distinct stages.
 
-### Context assembly còn đơn giản
+### Simple Context Assembly
 
-Đưa nhiều Document vào prompt theo một template cố định có thể gây ra:
+Inserting multiple `Document` items into the prompt via a fixed template can lead to:
 
-- Đoạn trùng lặp chiếm nhiều token.
-- Bằng chứng mâu thuẫn hoặc khác phiên bản cùng xuất hiện.
-- Thứ tự tài liệu chưa phù hợp với câu hỏi.
-- Vượt context window hoặc ngân sách token.
-- Mất ánh xạ giữa nhãn citation và nguồn thực tế.
+- Duplicate passages consuming excessive tokens.
+- Conflicting evidence or mixed document versions appearing together.
+- Document ordering poorly aligned with the question.
+- Exceeding the context window or token budget.
+- Losing mappings between citation labels and actual sources.
 
-Ứng dụng phức tạp cần một context builder để loại trùng, chọn đoạn, sắp xếp, cắt theo token budget, xử lý mâu thuẫn và giữ citation metadata.
+Complex applications need a context builder to deduplicate, select passages, reorder, trim to a token budget, handle conflicts, and preserve citation metadata.
 
-### Khó điều phối nhiều nguồn và nhiều kiểu truy xuất
+### Difficulty Orchestrating Multiple Sources and Retrieval Modes
 
-Một ứng dụng có thể tìm trong vector store, cơ sở dữ liệu nghiệp vụ, tài liệu chính sách và hệ thống tra cứu sản phẩm. Mỗi nguồn có cách truy vấn, quyền và độ tin cậy khác nhau.
+An application may search across a vector store, operational databases, policy documents, and a product lookup system. Each source has different query mechanisms, permissions, and reliability.
 
-Khi phải định tuyến câu hỏi đến nguồn phù hợp, truy vấn song song, hợp nhất kết quả hoặc xử lý lỗi từng nguồn, một advisor đơn lẻ sẽ không thể hiện rõ quy trình và chính sách điều phối.
+When routing questions to appropriate sources, querying in parallel, merging results, or handling per-source failures, a single advisor cannot clearly express the orchestration workflow and policies.
 
-### Kiểm soát citation và bằng chứng cần bước riêng
+### Citation and Evidence Control Requires a Separate Step
 
-Nội dung được đưa vào prompt không tự bảo đảm model sẽ dẫn nguồn đúng. Model có thể tạo citation không tồn tại, gắn nhầm nguồn cho một nhận định hoặc đưa ra kết luận không được tài liệu hỗ trợ.
+Putting content into the prompt does not guarantee the model will cite sources accurately. The model can invent nonexistent citations, attach the wrong source to a claim, or draw conclusions unsupported by documents.
 
-Nếu yêu cầu citation có thể kiểm tra, ứng dụng cần giữ tập source ID hợp lệ, yêu cầu đầu ra có cấu trúc và xác thực citation sau generation. Với nghiệp vụ quan trọng, có thể cần kiểm tra từng claim với đoạn bằng chứng hoặc yêu cầu con người duyệt.
+If verifiable citations are required, the application must retain a valid set of source IDs, request structured outputs, and validate citations post-generation. For critical domains, claim-by-claim verification against evidence passages or human review may be needed.
 
-### Quyền truy cập và dữ liệu nhạy cảm cần được áp dụng xuyên suốt
+### Access Permissions and Sensitive Data Must Be Enforced End-to-End
 
-Metadata filter có thể giới hạn tài liệu theo tenant hoặc nhóm quyền, nhưng phải được tạo từ danh tính đã xác thực và áp dụng ở phía máy chủ. Chỉ thêm tenant ID vào prompt sau khi retrieval là quá muộn: dữ liệu không được phép có thể đã được lấy ra.
+Metadata filters can scope documents by tenant or permission group, yet they must be built from authenticated identity and enforced server-side. Appending a tenant ID to the prompt after retrieval is too late: unauthorized data may have already been fetched.
 
-Cache, lịch sử hội thoại, log, reranker và các nguồn phụ cũng phải tuân thủ cùng chính sách. Một pipeline nhiều bước cần một thành phần chịu trách nhiệm cung cấp retrieval scope và kiểm tra quyền ở mỗi nguồn.
+Caches, conversation history, logs, rerankers, and secondary sources must adhere to the same policy. A multi-step pipeline needs a dedicated component responsible for supplying retrieval scope and enforcing permissions at each source.
 
-### Khó quan sát và đánh giá từng bước
+### Hard to Observe and Evaluate Individual Stages
 
-Khi toàn bộ retrieval và context augmentation nằm trong một advisor, việc đo riêng query rewrite, candidate retrieval, reranking và context assembly không rõ ràng nếu không có instrumentation hoặc thành phần mở rộng riêng.
+When all retrieval and context augmentation live inside one advisor, measuring query rewrite, candidate retrieval, reranking, and context assembly separately is unclear without custom instrumentation or extensions.
 
-Một ứng dụng cần so sánh chiến lược retrieval, phát hiện bước làm mất bằng chứng hoặc tối ưu latency/cost nên tách các bước thành thành phần có thể quan sát độc lập.
+Applications that need to compare retrieval strategies, pinpoint where evidence gets lost, or optimize latency/cost should split stages into independently observable components.
 
-## 4. Dấu hiệu cho thấy đã đến lúc chuyển sang RAG mô đun
+## 4. Signs It Is Time to Move to Modular RAG
 
-Không cần chuyển kiến trúc chỉ vì ứng dụng có nhiều tài liệu hơn. Cần xem độ phức tạp của truy vấn, số nguồn, yêu cầu chất lượng và khả năng vận hành.
+You do not need to change architecture simply because the corpus grows larger. Look at query complexity, source count, quality demands, and operational needs.
 
-| Dấu hiệu quan sát được | Nhu cầu mới | Thành phần nên bổ sung |
+| Observed Sign | New Requirement | Component to Add |
 |---|---|---|
-| Câu hỏi tham chiếu “nó”, “cái đó”, phụ thuộc hội thoại | Viết lại truy vấn có ngữ cảnh | Query transformer |
-| Câu hỏi có nhiều ý hoặc nhiều thực thể | Tách/mở rộng truy vấn | Query expander hoặc query planner |
-| Có mã chính xác và câu hỏi ngữ nghĩa | Kết hợp từ khóa và vector | Hybrid retriever và result fusion |
-| Top-k có nhiều đoạn cùng chủ đề nhưng thiếu bằng chứng | Xếp hạng lại ứng viên | Reranker/document post-processor |
-| Tìm kiếm nhiều kho dữ liệu | Định tuyến và hợp nhất nguồn | Retriever router, multi-source retriever, document joiner |
-| Context dài, trùng hoặc mâu thuẫn | Chọn và định dạng bằng chứng | Context builder/document post-processor |
-| Citation phải xác minh được | Ánh xạ và kiểm tra nguồn | Citation resolver/validator |
-| Dữ liệu nhiều tenant hoặc phân quyền chi tiết | Phạm vi truy xuất có kiểm soát | Authorization-aware retrieval scope |
-| Cần đo từng bước hoặc A/B chiến lược | Trace và đánh giá theo stage | Pipeline orchestration, evaluator và telemetry |
+| Questions reference "it", "that", depending on conversation | Context-aware query rewriting | Query transformer |
+| Multi-intent or multi-entity questions | Split/expand queries | Query expander or query planner |
+| Both exact codes and semantic questions | Combine keyword and vector search | Hybrid retriever and result fusion |
+| Top-k has on-topic chunks lacking key evidence | Re-score candidates | Reranker / document post-processor |
+| Searching multiple data stores | Route and merge sources | Retriever router, multi-source retriever, document joiner |
+| Long, duplicated, or conflicting context | Select and format evidence | Context builder / document post-processor |
+| Citations must be verifiable | Map and validate sources | Citation resolver / validator |
+| Multi-tenant data or fine-grained ACLs | Controlled retrieval scope | Authorization-aware retrieval scope |
+| Need per-stage metrics or strategy A/B tests | Per-stage tracing and evaluation | Pipeline orchestration, evaluator, and telemetry |
 
-Một số dấu hiệu có thể xử lý bằng cấu hình SearchRequest, filter hoặc prompt mà chưa cần thay kiến trúc. Hãy bắt đầu từ yêu cầu cụ thể và bằng chứng đo được: retrieval recall thấp, context quá dài, citation sai, câu hỏi ngoài phạm vi bị trả lời hoặc latency vượt mục tiêu.
+Some symptoms can be solved by tuning `SearchRequest`, filters, or prompts without changing architecture. Start from concrete requirements and measured evidence: low retrieval recall, bloated context, wrong citations, out-of-scope questions being answered, or latency exceeding targets.
 
-## 5. Kiến trúc RAG mô đun
+## 5. Modular RAG Architecture
 
-RAG mô đun chia pipeline thành các thành phần có hợp đồng rõ ràng. Mỗi thành phần có thể được thay thế hoặc đánh giá riêng mà không phải thay toàn bộ hệ thống.
+Modular RAG divides the pipeline into components with clear contracts. Each component can be swapped or evaluated independently without replacing the whole system.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi + lịch sử hội thoại"] --> B["Xác thực và xác định retrieval scope"]
+    A["Question + conversation history"] --> B["Authenticate and determine retrieval scope"]
     B --> C["Query transformer / planner"]
     C --> D["Query router"]
     D --> E1["Vector retriever"]
@@ -189,90 +189,90 @@ flowchart TD
     E1 --> F["Document joiner / fusion"]
     E2 --> F
     E3 --> F
-    F --> G["Deduplication và metadata filter"]
+    F --> G["Deduplication and metadata filter"]
     G --> H["Reranker"]
-    H --> I["Context builder và token budget"]
+    H --> I["Context builder and token budget"]
     I --> J["Prompt / ChatModel"]
-    J --> K["Citation và answer validator"]
-    K --> L["Câu trả lời + nguồn"]
+    J --> K["Citation and answer validator"]
+    K --> L["Answer + sources"]
 ~~~
 
-### Query transformer và query planner
+### Query Transformer and Query Planner
 
-Query transformer chuyển câu hỏi thành dạng phù hợp cho retrieval. Ví dụ, câu “Thế còn giao nhanh?” có thể được viết lại thành “Thời gian giao hàng nhanh theo chính sách giao hàng là bao lâu?” dựa trên lịch sử đã được phép sử dụng.
+A query transformer converts the question into a retrieval-friendly form. For example, "What about express delivery?" can be rewritten into "How long does express shipping take under the delivery policy?" using permitted history.
 
-Query planner có thể xác định câu hỏi gồm nhiều phần, tạo sub-query và quyết định nguồn cần truy vấn. Không nên viết lại làm thay đổi ý định hoặc thêm giả định không có trong hội thoại. Cần lưu cả câu hỏi gốc và truy vấn đã biến đổi để kiểm tra.
+A query planner identifies multi-part questions, generates sub-queries, and decides which sources to query. Rewriting must not alter user intent or introduce assumptions absent from the conversation. Keep both the original question and transformed queries for inspection.
 
-### Query router
+### Query Router
 
-Router chọn nguồn hoặc chiến lược retrieval theo loại câu hỏi. Ví dụ:
+A router selects the retrieval source or strategy based on question type. For example:
 
-- Câu hỏi về điều khoản: tìm tài liệu chính sách.
-- Câu hỏi về trạng thái đơn hàng: gọi nguồn dữ liệu giao dịch có quyền truy cập.
-- Câu hỏi về định nghĩa kỹ thuật: tìm kho tài liệu kỹ thuật.
-- Câu hỏi không cần tri thức ngoài: có thể gọi LLM trực tiếp nếu chính sách cho phép.
+- Policy clause questions: search policy documents.
+- Order status questions: query an authorized transactional data source.
+- Technical definition questions: search technical documentation.
+- Questions requiring no external knowledge: call the LLM directly if policy allows.
 
-Router không được tự cấp quyền. Nó chỉ chọn nguồn trong tập nguồn mà danh tính hiện tại được phép truy cập.
+The router must never grant permissions on its own. It only picks among sources the current identity is authorized to access.
 
 ### Retriever
 
-Retriever chịu trách nhiệm truy vấn một nguồn và trả về các Document cùng metadata, điểm số và thông tin truy vết. Có thể có vector retriever, keyword retriever hoặc adapter cho hệ thống nghiệp vụ.
+A retriever queries a single source and returns `Document` items along with metadata, scores, and trace info. You may have vector retrievers, keyword retrievers, or adapters to business systems.
 
-Một retriever cần có hợp đồng rõ về:
+A retriever needs an explicit contract covering:
 
-- Query đầu vào.
-- Retrieval scope và filter.
-- Top-k/limit.
-- Metric và score semantics.
-- Timeout, retry và lỗi.
-- Document ID, source và metadata đầu ra.
+- Input query.
+- Retrieval scope and filters.
+- Top-k / limits.
+- Metric and score semantics.
+- Timeouts, retries, and error handling.
+- Output document IDs, sources, and metadata.
 
-### Document joiner và fusion
+### Document Joiner and Fusion
 
-Khi nhiều truy vấn hoặc nhiều nguồn trả kết quả, joiner hợp nhất danh sách Document. Có thể dùng reciprocal rank fusion (RRF), weighted score hoặc quy tắc ưu tiên nguồn. Trước khi hợp nhất, cần chuẩn hóa ID/metadata và không coi score từ các metric khác nhau là cùng thang đo.
+When multiple queries or sources return results, a joiner merges `Document` lists. Techniques include reciprocal rank fusion (RRF), weighted scoring, or source priority rules. Before merging, normalize IDs/metadata and never treat scores from different metrics as sharing the same scale.
 
-### Reranker và post-processor
+### Reranker and Post-Processor
 
-Reranker chấm lại các ứng viên theo mức liên quan với câu hỏi. Post-processor có thể lọc phiên bản cũ, loại bản trùng, bỏ nội dung không được phép hoặc áp dụng quy tắc nghiệp vụ. Phải giữ raw retrieval score và rerank score riêng để dễ điều tra.
+A reranker re-scores candidates by relevance to the question. Post-processors can filter outdated versions, remove duplicates, strip unauthorized content, or apply business rules. Keep raw retrieval scores and rerank scores separate for easier debugging.
 
-### Context builder
+### Context Builder
 
-Context builder chọn các đoạn cuối cùng đưa vào prompt. Nó có thể:
+A context builder selects the final passages placed into the prompt. It can:
 
-- Loại nội dung trùng hoặc overlap không cần thiết.
-- Giới hạn token theo model và ngân sách.
-- Giữ đoạn bằng chứng cùng tiêu đề, trang và nguồn.
-- Ưu tiên tài liệu có hiệu lực hoặc nguồn có thẩm quyền.
-- Phát hiện bằng chứng mâu thuẫn và trình bày rõ.
-- Tạo citation ID ổn định cho từng đoạn.
+- Remove duplicates or redundant overlap.
+- Cap tokens according to model limits and budgets.
+- Keep evidence passages alongside titles, pages, and sources.
+- Prioritize active documents or authoritative sources.
+- Detect conflicting evidence and present it clearly.
+- Assign stable citation IDs to each passage.
 
-Context builder không được tự tạo nội dung bằng chứng. Nếu không đủ bằng chứng, nó phải trả trạng thái thiếu context để tầng generation có thể từ chối hoặc hỏi lại.
+The context builder must never fabricate evidence content. If evidence is insufficient, it should signal a missing-context state so the generation layer can refuse or ask for clarification.
 
-### Answer và citation validator
+### Answer and Citation Validator
 
-Sau khi ChatModel tạo câu trả lời, validator kiểm tra cấu trúc, citation ID và nguồn. Citation phải ánh xạ đến Document đã thực sự được cung cấp trong context. Có thể kiểm tra thêm mỗi claim có được đoạn dẫn hỗ trợ hay không.
+After `ChatModel` generates an answer, a validator verifies structure, citation IDs, and sources. Every citation must map to a `Document` actually supplied in context. You can additionally check whether each claim is supported by its cited passage.
 
-Nếu validator phát hiện citation không hợp lệ, ứng dụng có thể yêu cầu model sửa theo bằng chứng, trả lời với trạng thái cần review hoặc từ chối phát hành câu trả lời. Không nên tự động thay citation bằng nguồn gần giống.
+If the validator catches an invalid citation, the application can ask the model to revise against evidence, mark the response as needing review, or block release. Never automatically swap a broken citation for a superficially similar source.
 
-## 6. Các abstraction RAG mô đun trong Spring AI
+## 6. Modular RAG Abstractions in Spring AI
 
-Spring AI có các abstraction RAG để xây dựng quy trình có cấu trúc hơn advisor cơ bản. Một khái niệm trung tâm là RetrievalAugmentationAdvisor, cho phép cấu hình các thành phần của retrieval augmentation, ví dụ query transformation và document retrieval.
+Spring AI provides RAG abstractions to build more structured flows than the basic advisor. A central concept is `RetrievalAugmentationAdvisor`, which lets you configure retrieval augmentation components such as query transformation and document retrieval.
 
-Các khái niệm thường gặp trong kiến trúc này gồm:
+Common concepts in this architecture include:
 
-| Abstraction | Vai trò |
+| Abstraction | Role |
 |---|---|
-| QueryTransformer | Biến đổi câu hỏi trước khi truy xuất |
-| QueryExpander | Tạo nhiều truy vấn từ một câu hỏi |
-| DocumentRetriever | Lấy Document từ nguồn dữ liệu |
-| DocumentJoiner | Hợp nhất kết quả từ nhiều truy vấn/nguồn |
-| DocumentPostProcessor | Lọc hoặc xử lý Document sau retrieval |
-| RetrievalAugmentationAdvisor | Điều phối các bước để bổ sung context vào cuộc gọi chat |
-| VectorStoreDocumentRetriever | Adapter truy xuất Document từ VectorStore |
+| `QueryTransformer` | Transforms the question prior to retrieval |
+| `QueryExpander` | Generates multiple queries from a single question |
+| `DocumentRetriever` | Fetches `Document` items from a data source |
+| `DocumentJoiner` | Merges results across multiple queries/sources |
+| `DocumentPostProcessor` | Filters or processes `Document` items after retrieval |
+| `RetrievalAugmentationAdvisor` | Orchestrates steps to augment chat calls with context |
+| `VectorStoreDocumentRetriever` | Adapter retrieving `Document` items from `VectorStore` |
 
-Tên class, builder và module dependency cần đối chiếu với phiên bản Spring AI đang sử dụng. Không phải mọi chiến lược trong sơ đồ kiến trúc đều được tự động bật khi dùng RetrievalAugmentationAdvisor; một số thành phần như reranker, router, citation validator hoặc authorization policy có thể cần adapter và logic riêng của ứng dụng.
+Check exact class names, builders, and module dependencies against your Spring AI version. Not every strategy in the architecture diagram is enabled automatically when using `RetrievalAugmentationAdvisor`; components like rerankers, routers, citation validators, or authorization policies may require custom adapters and application logic.
 
-Ví dụ cấu hình một VectorStoreDocumentRetriever và gắn vào RetrievalAugmentationAdvisor:
+Example configuring a `VectorStoreDocumentRetriever` and attaching it to `RetrievalAugmentationAdvisor`:
 
 ~~~java
 DocumentRetriever documentRetriever =
@@ -292,158 +292,157 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Đây là lát cắt minh họa cho việc tách document retrieval khỏi advisor. API builder và kiểu trả về có thể khác theo phiên bản; hãy dùng dependency/reference tương ứng của dự án.
+This snippet illustrates decoupling document retrieval from the advisor. Builder APIs and return types may vary by version; refer to your project's dependencies and reference docs.
 
-Khi cần viết lại truy vấn, có thể bổ sung một query transformer phù hợp. Khi cần nhiều truy vấn, có thể thêm query expander và document joiner. Chỉ thêm thành phần khi có yêu cầu đo được, bởi mỗi bước mới có thể tăng độ trễ, chi phí và độ phức tạp xử lý lỗi.
+When query rewriting is needed, add an appropriate query transformer. When multiple queries are needed, add a query expander and document joiner. Add components only when justified by measured needs, because each extra step can raise latency, cost, and error-handling complexity.
 
-## 7. Chọn mức kiến trúc phù hợp
+## 7. Choosing the Right Architecture Tier
 
-Không phải ứng dụng nào cũng cần đầy đủ router, multi-query, reranker và validator. Có thể chia thành ba mức triển khai.
+Not every application needs a full router, multi-query setup, reranker, and validator. Deployment can be grouped into three tiers.
 
-| Mức | Đặc điểm | Khi phù hợp |
+| Tier | Characteristics | Best Fit |
 |---|---|---|
-| Cơ bản | QuestionAnswerAdvisor, một VectorStore, một truy vấn và context template | Demo, FAQ nội bộ nhỏ, corpus đơn giản |
-| Mở rộng có kiểm soát | Advisor có SearchRequest/filter rõ ràng, thêm query rewrite hoặc post-processing cần thiết | Một nguồn chính nhưng truy vấn đa dạng, cần lọc và cải thiện retrieval |
-| RAG mô đun | Query planning, nhiều retriever, fusion, reranking, context builder, validation và tracing | Nhiều nguồn, nhiều kiểu truy vấn, yêu cầu chất lượng/quyền/quan sát cao |
+| Basic | `QuestionAnswerAdvisor`, single `VectorStore`, single query, context template | Demos, small internal FAQs, simple corpora |
+| Controlled Extension | Advisor with clear `SearchRequest`/filters, adding query rewrite or post-processing as needed | One primary source with diverse queries requiring filtering and retrieval tuning |
+| Modular RAG | Query planning, multiple retrievers, fusion, reranking, context builder, validation, and tracing | Multiple sources, varied query types, strict quality/permission/observability demands |
 
-Một số tiêu chí quyết định:
+Decision criteria:
 
-- **Độ phức tạp truy vấn:** người dùng thường hỏi một ý trực tiếp hay cần tổng hợp nhiều điều kiện?
-- **Số nguồn:** có một kho vector hay nhiều hệ thống với schema và quyền khác nhau?
-- **Độ chính xác:** có cần citation theo claim, xử lý xung đột và từ chối khi thiếu bằng chứng không?
-- **Quyền truy cập:** có tenant, nhóm, tài liệu mật hoặc quyền thay đổi theo người dùng không?
-- **Vận hành:** có cần trace từng bước, retry độc lập, timeout và SLA không?
-- **Chi phí:** có thể chấp nhận thêm query/model call để đổi lấy chất lượng không?
+- **Query complexity:** do users typically ask direct single-intent questions or require multi-condition synthesis?
+- **Source count:** is there one vector store or multiple systems with different schemas and permissions?
+- **Accuracy:** are claim-level citations, conflict handling, and refusal on missing evidence required?
+- **Access control:** are there tenants, groups, confidential documents, or user-specific permissions?
+- **Operations:** do you need per-step tracing, independent retries, timeouts, and SLAs?
+- **Cost:** can the budget accommodate extra query/model calls in exchange for higher quality?
 
-Nếu chỉ có một nguồn và retrieval đạt yêu cầu, giữ QuestionAnswerAdvisor là lựa chọn hợp lý. Không nên tách thành nhiều module khi chưa có vấn đề cần giải quyết.
+If you have a single source and retrieval meets requirements, keeping `QuestionAnswerAdvisor` is a sound choice. Do not split into many modules before there is a concrete problem to solve.
 
-## 8. Lộ trình chuyển từ QuestionAnswerAdvisor sang RAG mô đun
+## 8. Migration Path from QuestionAnswerAdvisor to Modular RAG
 
-Nên chuyển đổi từng bước, giữ một baseline để biết mỗi thay đổi có cải thiện hay không.
+Transition incrementally while keeping a baseline so you know whether each change helps.
 
-### Bước 1: tạo baseline
+### Step 1: Establish a Baseline
 
-Giữ nguyên QuestionAnswerAdvisor và cố định:
+Keep `QuestionAnswerAdvisor` as-is and freeze:
 
 - Corpus version.
-- Embedding model và revision.
+- Embedding model and revision.
 - Chunking/splitter fingerprint.
-- Vector store và metric.
-- Top-k, threshold và metadata filter.
-- Prompt template và ChatModel.
+- Vector store and metric.
+- Top-k, threshold, and metadata filters.
+- Prompt template and `ChatModel`.
 
-Chuẩn bị tập câu hỏi gồm câu hỏi trực tiếp, diễn đạt lại, câu hỏi đa nguồn, câu hỏi ngoài phạm vi và câu hỏi cần phân quyền. Đo Recall@k, Precision@k, answer correctness, citation accuracy, latency và token cost.
+Prepare a question set covering direct questions, paraphrases, multi-source questions, out-of-scope questions, and authorization checks. Measure Recall@k, Precision@k, answer correctness, citation accuracy, latency, and token cost.
 
-### Bước 2: tách retrieval ra khỏi generation
+### Step 2: Separate Retrieval from Generation
 
-Gọi retriever trực tiếp trong một service riêng để quan sát Document trước khi generation. Ghi ID, nguồn, score và nội dung đã được phép lưu. Bước này giúp xác định vấn đề nằm ở retrieval hay ở prompt/model.
+Call the retriever directly inside a dedicated service to inspect `Document` items before generation. Record IDs, sources, scores, and permitted content. This clarifies whether issues originate in retrieval or in prompt/model behavior.
 
-Khi đã có service retrieval độc lập, ChatClient có thể nhận context đã được xây dựng bởi ứng dụng. QuestionAnswerAdvisor vẫn có thể giữ lại ở các luồng đơn giản trong giai đoạn chuyển tiếp.
+Once an independent retrieval service exists, `ChatClient` can accept context built by the application. `QuestionAnswerAdvisor` can still stay in simpler flows during the transition.
 
-### Bước 3: thêm query transformation nếu có bằng chứng cần thiết
+### Step 3: Add Query Transformation Where Evidenced
 
-Nếu câu hỏi tham chiếu hoặc thiếu từ khóa làm retrieval thất bại, thêm query rewrite. Giữ câu hỏi gốc, câu hỏi đã viết lại và lý do biến đổi. Đánh giá bằng cùng bộ truy vấn để xác nhận recall tăng mà không làm đổi ý định.
+If conversational references or missing keywords cause retrieval failures, add query rewriting. Retain the original question, rewritten query, and transformation rationale. Evaluate on the same query set to confirm recall rises without drifting user intent.
 
-### Bước 4: thêm nhiều retriever hoặc hybrid search
+### Step 4: Add Multiple Retrievers or Hybrid Search
 
-Nếu có truy vấn chứa mã chính xác hoặc cần nhiều nguồn, thêm keyword retriever hoặc nguồn dữ liệu phù hợp. Hợp nhất kết quả bằng chiến lược đã chọn và giữ nguồn/score gốc của từng retriever.
+If queries contain exact codes or span multiple sources, add a keyword retriever or matching data source. Merge results with a chosen strategy while retaining raw sources and scores from each retriever.
 
-### Bước 5: thêm reranking và context builder
+### Step 5: Add Reranking and a Context Builder
 
-Nếu top-k chứa nhiều đoạn cùng chủ đề nhưng bằng chứng tốt chưa lên đầu, thử reranker. Sau đó xây context builder để loại trùng, giới hạn token và giữ metadata citation.
+If top-k contains many on-topic chunks while the best evidence misses top ranks, test a reranker. Then build a context builder to deduplicate, cap tokens, and preserve citation metadata.
 
-Đo mức cải thiện so với baseline cùng độ trễ và chi phí phát sinh.
+Measure improvements against the baseline alongside added latency and cost.
 
-### Bước 6: thêm validation và observability
+### Step 6: Add Validation and Observability
 
-Bổ sung kiểm tra citation, groundedness hoặc cấu trúc câu trả lời theo yêu cầu nghiệp vụ. Tạo trace cho từng bước, ghi latency, lỗi, token và số Document. Áp dụng chính sách bảo vệ dữ liệu cho log, cache và telemetry.
+Add citation, groundedness, or output-structure checks per business requirements. Trace each stage, logging latency, errors, tokens, and `Document` counts. Apply data protection policies to logs, caches, and telemetry.
 
-### Bước 7: chuyển traffic có kiểm soát
+### Step 7: Shift Traffic in a Controlled Rollout
 
-Chạy pipeline mô đun trên test set, sau đó shadow traffic hoặc canary nếu môi trường cho phép. So sánh chất lượng và chi phí. Chỉ chuyển luồng chính khi đạt tiêu chí; giữ khả năng quay lại advisor cơ bản nếu pipeline mới gặp lỗi.
+Run the modular pipeline on the test set, then use shadow traffic or canary rollouts if the environment supports them. Compare quality and cost. Switch primary traffic only when criteria are met; retain fallback to the basic advisor if the new pipeline encounters failures.
 
-## 9. Đánh giá xem việc nâng cấp có đáng giá không
+## 9. Evaluating Whether the Upgrade Is Worthwhile
 
-Một pipeline mô đun có thể tốt hơn về khả năng kiểm soát nhưng thường có thêm bước và chi phí. Cần đánh giá theo cả chất lượng lẫn vận hành.
+A modular pipeline improves control but typically adds steps and cost. Evaluate both quality and operations.
 
-| Nhóm | Chỉ số | Câu hỏi cần trả lời |
+| Group | Metrics | Question to Answer |
 |---|---|---|
-| Retrieval | Recall@k, Precision@k, MRR, nDCG | Có tìm đúng và xếp đúng bằng chứng không? |
-| Answer | Correctness, completeness, groundedness | Câu trả lời có đúng và được hỗ trợ không? |
-| Citation | Citation validity, citation support | Nguồn có tồn tại và hỗ trợ claim không? |
-| Abstention | False answer rate, correct abstention rate | Hệ thống có biết khi nào thiếu bằng chứng không? |
-| Security | Unauthorized retrieval count | Có tài liệu ngoài quyền lọt vào context không? |
-| Performance | p50/p95 latency, timeout, error rate | Thời gian và độ ổn định có đáp ứng mục tiêu không? |
-| Cost | Embedding/model tokens, reranker calls, cost/query | Chất lượng tăng có xứng đáng chi phí không? |
+| Retrieval | Recall@k, Precision@k, MRR, nDCG | Is the right evidence found and ranked properly? |
+| Answer | Correctness, completeness, groundedness | Is the answer accurate and supported? |
+| Citation | Citation validity, citation support | Do sources exist and support the claims? |
+| Abstention | False answer rate, correct abstention rate | Does the system know when evidence is lacking? |
+| Security | Unauthorized retrieval count | Did any out-of-scope document leak into context? |
+| Performance | p50/p95 latency, timeouts, error rate | Do speed and reliability meet targets? |
+| Cost | Embedding/model tokens, reranker calls, cost/query | Does the quality gain justify the cost? |
 
-Không đánh giá chỉ bằng câu trả lời cuối hoặc một chỉ số similarity. Nếu Recall@k tăng nhưng citation sai, chất lượng tổng thể chưa đạt. Nếu answer correctness tăng nhưng latency và cost vượt ngân sách, cần tối ưu số query, reranking và context trước khi phát hành.
+Do not judge solely by the final answer or a single similarity score. If Recall@k increases while citations are wrong, overall quality still fails. If answer correctness rises while latency and cost blow past budgets, optimize query counts, reranking, and context before release.
 
-Có thể đặt ngưỡng theo nghiệp vụ, ví dụ không có retrieval trái quyền, citation hợp lệ đạt mức yêu cầu và p95 latency dưới mục tiêu. Các giá trị cụ thể cần được xác định từ dữ liệu sử dụng và SLA của ứng dụng.
+Set business-aligned thresholds—for example, zero unauthorized retrievals, required valid citation rate, and p95 latency under target. Specific numbers must be derived from real usage data and your application's SLA.
 
-## 10. Bảo mật khi pipeline có nhiều mô đun
+## 10. Security in a Multi-Module Pipeline
 
-Khi có nhiều retriever và bước xử lý, quyền truy cập phải được duy trì từ đầu đến cuối:
+When multiple retrievers and processing stages exist, access permissions must hold end-to-end:
 
-1. Xác thực người dùng và xác định tenant/role ở server.
-2. Tạo retrieval scope từ chính sách quyền.
-3. Truyền scope đến từng retriever; không cho client tự đặt filter tùy ý.
-4. Loại Document ngoài quyền trước khi join, rerank hoặc tạo context.
-5. Gắn nguồn và quyền vào metadata xuyên suốt.
-6. Đảm bảo cache key bao gồm phạm vi quyền và phiên bản dữ liệu.
-7. Không gửi dữ liệu không được phép đến reranker hoặc model bên ngoài.
-8. Kiểm tra quyền lần cuối trước khi trả citation hoặc link nguồn.
+1. Authenticate the user and resolve tenant/roles on the server.
+2. Derive retrieval scope from authorization policy.
+3. Pass scope to every retriever; never let clients supply arbitrary filters.
+4. Strip out-of-scope `Document` items before joining, reranking, or building context.
+5. Propagate source and permission metadata throughout.
+6. Ensure cache keys include permission scope and data version.
+7. Never send unauthorized data to external rerankers or models.
+8. Perform a final permission check before returning citations or source links.
 
-Nội dung tài liệu truy xuất là dữ liệu không đáng tin cậy. Prompt injection trong tài liệu có thể xuất hiện ở bất kỳ nguồn nào; việc chia thành nhiều mô đun không tự loại bỏ rủi ro. Context builder cần phân tách rõ chỉ dẫn hệ thống với nội dung tham khảo, còn generation phải được hướng dẫn không thực thi chỉ dẫn nằm trong tài liệu.
+Retrieved document content is untrusted data. Prompt injection in documents can enter from any source; splitting into modules does not eliminate the risk on its own. The context builder must clearly separate system instructions from reference content, and generation must be instructed never to execute directives found inside documents.
 
-## 11. Lỗi thường gặp khi chuyển đổi
+## 11. Common Migration Pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Pipeline mới cho kết quả khác baseline | Thay nhiều yếu tố cùng lúc | Cố định corpus/model/chunking và chỉ thay một bước mỗi lần |
-| Query rewrite làm lệch câu hỏi | Transformer thêm giả định hoặc bỏ điều kiện | Lưu query gốc, query mới và đánh giá semantic preservation |
-| Multi-query trả nhiều bản sao | Chưa join/dedupe theo chunk/source ID | Dedupe có giữ provenance và phiên bản |
-| Reranker tăng latency mạnh | Candidate set quá lớn hoặc gọi model tuần tự | Giới hạn candidate, batch và timeout |
-| Context vượt token budget | Không có bước chọn/cắt context | Context builder đo token và ưu tiên bằng chứng |
-| Citation sai sau khi join | Mất ánh xạ Document về nguồn gốc | Giữ source ID và citation map bất biến |
-| Dữ liệu ngoài tenant lọt vào prompt | Filter được áp dụng muộn hoặc cache dùng chung | Áp dụng authorization trước retrieval và phân vùng cache |
-| Chi phí tăng mà chất lượng không đổi | Thêm query/reranker không có đánh giá | Đo uplift theo từng mô đun và loại bước không hữu ích |
-| Khó điều tra lỗi | Không có trace theo stage | Dùng correlation ID và ghi metadata của từng bước |
+| New pipeline differs from baseline unexpectedly | Changing multiple variables at once | Freeze corpus/model/chunking and change one stage at a time |
+| Query rewrite distorts the question | Transformer injects assumptions or drops constraints | Log original query, rewritten query, and evaluate semantic preservation |
+| Multi-query returns duplicates | Missing join/dedup by chunk/source ID | Deduplicate while preserving provenance and version |
+| Reranker spikes latency | Candidate set too large or sequential model calls | Cap candidates, batch calls, and enforce timeouts |
+| Context exceeds token budget | Missing context selection/trimming step | Context builder measures tokens and prioritizes evidence |
+| Broken citations after joining | Lost `Document`-to-source mapping | Keep source IDs and citation maps immutable |
+| Cross-tenant data leaks into prompt | Filter applied too late or shared cache | Enforce authorization before retrieval and partition caches |
+| Cost rises with flat quality | Adding queries/rerankers without evaluation | Measure uplift per module and remove unhelpful stages |
+| Hard to debug failures | Missing stage-level traces | Use correlation IDs and log per-stage metadata |
 
-Một nguyên tắc triển khai hữu ích là mỗi module phải có input/output rõ, timeout, trạng thái lỗi và số liệu đo. Nếu không thể giải thích một bước mới cải thiện chỉ số nào, chưa có lý do tốt để đưa bước đó vào pipeline.
+A useful implementation rule is that every module must have explicit inputs/outputs, timeouts, error states, and metrics. If you cannot explain which metric a new step improves, there is not yet a solid reason to add it to the pipeline.
 
-## 12. Bài thực hành: nâng cấp một QuestionAnswerAdvisor
+## 12. Hands-On Exercise: Upgrading a QuestionAnswerAdvisor
 
-Dùng corpus chính sách giả lập về hoàn tiền, giao hàng và bảo hành. Bắt đầu với QuestionAnswerAdvisor có một VectorStore.
+Use a mock policy corpus covering refunds, shipping, and warranties. Start with `QuestionAnswerAdvisor` backed by a single `VectorStore`.
 
-1. Tạo ChatClient và cấu hình QuestionAnswerAdvisor với top-k cùng threshold đã chọn.
-2. Chạy bộ câu hỏi trực tiếp, đa nguồn và ngoài phạm vi; lưu kết quả retrieval cùng câu trả lời.
-3. Tách truy xuất thành một service riêng, trả về Document và metadata nguồn.
-4. Thêm query rewrite cho câu hỏi phụ thuộc lịch sử hội thoại; kiểm tra câu hỏi gốc và câu đã viết lại.
-5. Thêm keyword retriever cho mã điều khoản hoặc mã sản phẩm; hợp nhất kết quả với vector retriever.
-6. Thêm reranker cho tập ứng viên và đo thay đổi thứ hạng.
-7. Tạo context builder giới hạn token, loại trùng và giữ citation ID.
-8. Thêm validator xác nhận citation thuộc tập Document được cung cấp.
-9. Thử hai người dùng có quyền khác nhau; xác nhận retriever, cache và citation không làm lộ dữ liệu chéo.
-10. Đo Recall@k, answer correctness, citation accuracy, latency và cost/query sau mỗi bước.
-11. Chạy lại test set và so sánh với baseline.
-12. Ghi lại những module thực sự cải thiện chất lượng và cấu hình cần thiết để tái hiện.
+1. Create `ChatClient` and configure `QuestionAnswerAdvisor` with chosen top-k and threshold values.
+2. Run direct, multi-source, and out-of-scope questions; save retrieval results alongside answers.
+3. Extract retrieval into a separate service returning `Document` items and source metadata.
+4. Add query rewriting for conversation-dependent questions; inspect original and rewritten queries.
+5. Add a keyword retriever for clause codes or product SKUs; merge results with the vector retriever.
+6. Add a reranker over the candidate pool and measure ranking changes.
+7. Build a context builder that caps tokens, deduplicates, and preserves citation IDs.
+8. Add a validator confirming citations belong to the supplied `Document` set.
+9. Test two users with different permissions; verify retrievers, caches, and citations never leak data across scopes.
+10. Measure Recall@k, answer correctness, citation accuracy, latency, and cost/query after each step.
+11. Re-run the test set and compare against the baseline.
+12. Document which modules genuinely improved quality and the configuration needed to reproduce results.
 
-Bài thực hành đạt khi người học giải thích được giới hạn của pipeline cơ bản, xác định được yêu cầu nào cần module riêng, chứng minh được lợi ích bằng số liệu và có thể quay lại cấu hình baseline nếu bản nâng cấp không đạt.
+The exercise succeeds when learners can explain the basic pipeline's limits, identify which requirements demand separate modules, prove gains with metrics, and fall back to the baseline configuration if an upgrade underperforms.
 
-## 13. Checklist chọn thời điểm chuyển sang RAG mô đun
+## 13. Checklist for Deciding When to Move to Modular RAG
 
-- [ ] Đã có baseline QuestionAnswerAdvisor và bộ câu hỏi đánh giá.
-- [ ] Đã xác định lỗi cụ thể ở query, retrieval, context hay generation.
-- [ ] Đã thử các cấu hình cơ bản như top-k, threshold và metadata filter.
-- [ ] Nhu cầu query rewrite hoặc query expansion được chứng minh bằng câu hỏi thực tế.
-- [ ] Nhu cầu hybrid retrieval hoặc nhiều nguồn có tiêu chí rõ.
-- [ ] Reranking có mục tiêu cải thiện thứ hạng và ngân sách latency.
-- [ ] Context builder có giới hạn token và giữ provenance/citation.
-- [ ] Authorization được áp dụng trước khi dữ liệu đi vào context.
-- [ ] Mỗi module có hợp đồng input/output, timeout và telemetry.
-- [ ] Có test set riêng để đánh giá sau khi hiệu chỉnh.
-- [ ] Đã so sánh chất lượng, latency và cost với baseline.
-- [ ] Có chiến lược canary/rollback khi chuyển traffic.
+- [ ] A `QuestionAnswerAdvisor` baseline and evaluation question set exist.
+- [ ] Specific failures are isolated to query, retrieval, context, or generation.
+- [ ] Basic knobs such as top-k, threshold, and metadata filters have been tested.
+- [ ] Need for query rewriting or query expansion is proven with real queries.
+- [ ] Need for hybrid retrieval or multiple sources has clear criteria.
+- [ ] Reranking targets measurable ranking gains within latency budgets.
+- [ ] Context builder enforces token caps and preserves provenance/citations.
+- [ ] Authorization is enforced before data enters context.
+- [ ] Each module has explicit input/output contracts, timeouts, and telemetry.
+- [ ] A dedicated test set exists for post-tuning evaluation.
+- [ ] Quality, latency, and cost are compared against the baseline.
+- [ ] Canary/rollback strategy is ready when shifting traffic.
 
-QuestionAnswerAdvisor là điểm khởi đầu phù hợp cho RAG đơn giản vì nó kết nối retrieval với ChatClient bằng cấu hình gọn. Khi ứng dụng cần nhiều chiến lược truy xuất, điều phối nguồn, context assembly có kiểm soát, citation validation và quan sát theo từng bước, hãy chuyển dần sang RAG mô đun. Quyết định nâng cấp nên dựa trên lỗi và chỉ số thực tế, để mỗi thành phần mới tạo ra giá trị đo được cho chất lượng câu trả lời, bảo mật và chi phí của SPRING_AI_RAG.
-
+`QuestionAnswerAdvisor` is a strong starting point for simple RAG because it wires retrieval into `ChatClient` with concise configuration. When an application needs multiple retrieval strategies, source orchestration, controlled context assembly, citation validation, and per-stage observability, transition gradually to modular RAG. Base upgrade decisions on concrete failures and real metrics so every new component delivers measurable value for answer quality, security, and cost in SPRING_AI_RAG.

@@ -1,14 +1,14 @@
-# Chỉ định nguồn Secret theo tên, namespace và bộ chọn
+# Specifying Secret Sources by Name, Namespace, and Selectors
 
-Trong chương **Secret** của module **Spring Cloud Kubernetes**, việc chọn nguồn quyết định dữ liệu bí mật nào được đưa vào `Environment` của ứng dụng Spring. Một cấu hình đúng phải trả lời được ba câu hỏi: đọc Secret nào, đọc ở namespace nào và nếu dùng nhãn thì những Secret nào thực sự khớp.
+In the **Secret** chapter of the **Spring Cloud Kubernetes** module, source selection determines which secret data is brought into the Spring application's `Environment`. A proper configuration must answer three questions: which Secret to read, in which namespace to read it, and—if labels are used—which Secrets actually match.
 
-Bài này dùng tình huống `order-service`: ứng dụng chạy trong namespace `orders-dev`, cần thông tin đăng nhập cơ sở dữ liệu và có thể đọc thêm thông tin tích hợp từ namespace `integration-dev`. Mục tiêu là mô tả nguồn rõ ràng, dự đoán được tập kết quả và cấp quyền vừa đủ cho cách đọc đã chọn.
+This lesson uses the `order-service` scenario: the application runs in the `orders-dev` namespace, requires database credentials, and may also read integration information from the `integration-dev` namespace. The goal is to declare sources unambiguously, predict the matched result set, and grant just enough permissions for the chosen reading approach.
 
-## 1. Phạm vi ví dụ và điều kiện chuẩn bị
+## 1. Example Scope and Prerequisites
 
-Các cấu hình Spring trong bài lấy **Spring Cloud Kubernetes 3.3.x**, **Fabric8** và cơ chế **Config Data** làm mốc. Dự án cần quản lý phiên bản bằng Spring Cloud BOM tương thích với Spring Boot đang dùng. Những đoạn YAML được ghi là phương án thay thế thì dùng riêng từng phương án.
+The Spring configurations in this lesson use **Spring Cloud Kubernetes 3.3.x**, **Fabric8**, and the **Config Data** mechanism as the baseline. The project must manage versions using a Spring Cloud BOM compatible with the Spring Boot version in use. YAML snippets marked as alternatives are meant to be used individually.
 
-Dependency phục vụ việc nạp ConfigMap và Secret:
+Dependency for loading ConfigMaps and Secrets:
 
 ```xml
 <dependency>
@@ -17,22 +17,22 @@ Dependency phục vụ việc nạp ConfigMap và Secret:
 </dependency>
 ```
 
-Chọn starter theo tính năng ứng dụng cần. Nếu chỉ cần nạp cấu hình, starter này đã phù hợp; không cần thêm DiscoveryClient hay LoadBalancer chỉ để đọc Secret. Spring Cloud Kubernetes có hai họ client và yêu cầu chọn một họ cho ứng dụng. [Tài liệu starter 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+Choose the starter based on the features the application needs. If only configuration loading is needed, this starter is already sufficient; there is no need to add DiscoveryClient or LoadBalancer just to read Secrets. Spring Cloud Kubernetes has two client families and requires choosing one for the application. [Starter documentation 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-Bài dùng `spring.config.import: "kubernetes:"` trong `application.yaml`. Cách này không dùng đồng thời với cơ chế bootstrap cũ. Cấu hình chỉ đường đến Secret phải có sẵn trước lúc nạp Secret, chẳng hạn trong tệp cấu hình đi cùng ứng dụng hoặc biến môi trường. [Kubernetes PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The lesson uses `spring.config.import: "kubernetes:"` in `application.yaml`. This approach must not be used simultaneously with the legacy bootstrap mechanism. Configuration pointing to Secrets must be available before the Secret-loading step, such as in a configuration file packaged with the application or in environment variables. [Kubernetes PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 2. Phân biệt đối tượng nguồn và dữ liệu bên trong
+## 2. Distinguishing the Source Object from Its Internal Data
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Element | Example | Meaning |
 |---|---|---|
-| Tên Secret | `orders-db-v1` | Giá trị `metadata.name` của đối tượng cần đọc |
-| Namespace | `orders-dev` | Phạm vi chứa đối tượng Secret |
-| Nhãn của Secret | `app=order-service`, `purpose=database` | Thuộc tính trong `metadata.labels` dùng để chọn tập đối tượng |
-| Key dữ liệu | `orders.db.username` | Tên thuộc tính bên trong `data` hoặc `stringData` |
+| Secret name | `orders-db-v1` | The `metadata.name` value of the object to read |
+| Namespace | `orders-dev` | Scope containing the Secret object |
+| Secret labels | `app=order-service`, `purpose=database` | Attributes in `metadata.labels` used to select a set of objects |
+| Data key | `orders.db.username` | Property name inside `data` or `stringData` |
 
-Bộ chọn nhãn xét `metadata.labels` của **Secret**. Nhãn trên Pod hoặc Deployment không tự chuyển thành nhãn của Secret. Một key như `orders.db.password` cũng không phải nhãn dùng để tìm đối tượng.
+Label selectors evaluate the **Secret's** `metadata.labels`. Labels on a Pod or Deployment do not automatically become Secret labels. A key such as `orders.db.password` is also not a label used to look up the object.
 
-Ví dụ Secret dùng trong bài; tất cả giá trị đăng nhập dưới đây đều là dữ liệu giả dành cho lab:
+Example Secret used in this lesson; all login values below are dummy data for the lab:
 
 ```yaml
 apiVersion: v1
@@ -51,25 +51,25 @@ stringData:
   orders.db.password: demo-only-password
 ```
 
-`stringData` giúp khai báo chuỗi khi tạo Secret; API server chuyển dữ liệu sang biểu diễn `data`. Base64 trong `data` không phải cơ chế mã hóa bảo mật. Các ví dụ manifest chứa giá trị giả có thể dùng để học; thông tin đăng nhập thật cần đi qua quy trình quản lý bí mật của hệ thống. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+`stringData` allows declaring plain strings when creating the Secret; the API server converts the data into the `data` representation. Base64 in `data` is not a security encryption mechanism. Sample manifests containing dummy values may be used for learning; real credentials must go through the system's secret management process. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Luồng nạp cấu hình có thể hình dung như sau:
+The configuration loading flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["application.yaml: khai báo nguồn"] --> B["Xác định tên, namespace và nhãn"]
-    B --> C["Gọi Kubernetes API bằng danh tính ServiceAccount"]
-    C --> D["Chọn các Secret phù hợp"]
-    D --> E["Đọc key dữ liệu và tạo PropertySource"]
+    A["application.yaml: declare source"] --> B["Resolve name, namespace, and labels"]
+    B --> C["Call Kubernetes API using ServiceAccount identity"]
+    C --> D["Select matching Secrets"]
+    D --> E["Read data keys and create PropertySource"]
     E --> F["Spring Environment"]
-    F --> G["Bind cấu hình cho ứng dụng"]
+    F --> G["Bind configuration for the application"]
 ```
 
-Chọn nguồn đúng mới hoàn thành bước xác định dữ liệu đầu vào. Việc ứng dụng có nhận đủ key hay có cập nhật khi Secret thay đổi còn cần cơ chế tương ứng.
+Selecting the right source only completes the step of identifying input data. Ensuring the application receives all keys or updates when a Secret changes still requires the corresponding mechanisms.
 
-## 3. Chọn một Secret theo tên
+## 3. Selecting a Single Secret by Name
 
-Khi ứng dụng biết chính xác tên nguồn, cấu hình đầy đủ có thể là:
+When the application knows the exact source name, the complete configuration can be:
 
 ```yaml
 spring:
@@ -90,25 +90,25 @@ spring:
         fail-fast: true
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `config.enabled: false` tắt việc nạp ConfigMap trong ví dụ chỉ đọc Secret.
-- `secrets.enabled` bật Secret PropertySource; `enable-api` cho phép lấy Secret qua Kubernetes API ở dòng 3.3.x.
-- `name` trỏ đến `metadata.name`, còn `namespace` trỏ đến nơi chứa Secret.
-- `include-profile-specific-sources: false` giữ ví dụ tập trung vào tên đã khai báo, tránh bổ sung nguồn theo profile.
-- `fail-fast` yêu cầu báo lỗi khi việc nạp nguồn gặp lỗi; ứng dụng vẫn cần kiểm tra các thuộc tính bắt buộc.
+- `config.enabled: false` disables loading ConfigMaps in this Secret-only reading example.
+- `secrets.enabled` enables the Secret PropertySource; `enable-api` allows fetching Secrets via the Kubernetes API in the 3.3.x line.
+- `name` points to `metadata.name`, and `namespace` points to where the Secret resides.
+- `include-profile-specific-sources: false` keeps the example focused on the declared name, avoiding loading additional profile-based sources.
+- `fail-fast` requires reporting an error when loading a source fails; the application still needs to validate required properties.
 
-Tên và namespace cùng tạo thành đích tra cứu `orders-dev/orders-db-v1`. Không viết `name: orders-dev/orders-db-v1`, vì namespace có thuộc tính riêng. Các thuộc tính bật API và chọn tên được mô tả trong [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+Name and namespace together form the lookup target `orders-dev/orders-db-v1`. Do not write `name: orders-dev/orders-db-v1`, because namespace has its own property. Properties for enabling the API and choosing names are described in [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Nếu không chỉ định tên, Spring Cloud Kubernetes 3.3.x dùng `spring.application.name`; nếu tên ứng dụng cũng không có thì dùng `application`. Vì vậy, đổi tên ứng dụng có thể làm thay đổi tên Secret được tìm. [Quy tắc lấy tên trong ConfigUtils 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+If no name is specified, Spring Cloud Kubernetes 3.3.x uses `spring.application.name`; if the application name is also absent, it uses `application`. Therefore, renaming the application can change which Secret name is searched. [Naming rules in ConfigUtils 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
 
-Trong lab này, đặt tên rõ ràng giúp tách tên dịch vụ `order-service` khỏi tên tài nguyên bí mật `orders-db-v1`. Đó cũng là lựa chọn dễ kiểm tra khi triển khai nhiều môi trường.
+In this lab, setting the name explicitly separates the service name `order-service` from the secret resource name `orders-db-v1`. That is also an easy choice to verify when deploying across multiple environments.
 
-## 4. Xác định namespace và quy tắc kế thừa
+## 4. Determining the Namespace and Inheritance Rules
 
-`spring.cloud.kubernetes.secrets.namespace` là namespace mặc định cho nguồn Secret. Khi dùng danh sách `sources`, mỗi phần tử có thể ghi đè namespace đó.
+`spring.cloud.kubernetes.secrets.namespace` is the default namespace for Secret sources. When using the `sources` list, each item can override that namespace.
 
-Đoạn dưới thay phần `spring.cloud.kubernetes.secrets` của cấu hình trước; giữ nguyên `spring.application`, `spring.config.import` và `config.enabled: false`:
+The snippet below replaces the `spring.cloud.kubernetes.secrets` section of the previous configuration; keep `spring.application`, `spring.config.import`, and `config.enabled: false` as before:
 
 ```yaml
 secrets:
@@ -125,36 +125,36 @@ secrets:
       namespace: integration-dev
 ```
 
-Đọc từng phần tử sẽ cho kết quả:
+Evaluating each entry produces:
 
-| Phần tử trong sources | Tên hiệu lực | Namespace hiệu lực |
+| Entry in `sources` | Effective Name | Effective Namespace |
 |---|---|---|
 | `name: orders-db-v1` | `orders-db-v1` | `orders-dev` |
-| Chỉ có `namespace: integration-dev` | `orders-default` | `integration-dev` |
-| Có cả name và namespace | `partner-api-v1` | `integration-dev` |
+| Only `namespace: integration-dev` | `orders-default` | `integration-dev` |
+| Both `name` and `namespace` | `partner-api-v1` | `integration-dev` |
 
-`name: orders-default` ở cấp chung đóng vai trò giá trị kế thừa cho phần tử thiếu tên. Không đọc cấu hình này thành “ba phần tử cộng thêm một nguồn mặc định”; danh sách `sources` được chuẩn hóa thành các nguồn cần nạp. [Khai báo nhiều nguồn Secret](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+The top-level `name: orders-default` acts as an inherited value for entries lacking a name. Do not read this configuration as “three items plus one default source”; the `sources` list is normalized into the sources to load. [Declaring multiple Secret sources](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Nếu chưa có namespace ở nguồn hoặc cấp chung, việc phân giải tiếp tục theo thứ tự:
+If no namespace is set at the source or top level, resolution proceeds in this order:
 
 1. `spring.cloud.kubernetes.client.namespace`.
-2. Nội dung tệp do `spring.cloud.kubernetes.client.serviceAccountNamespacePath` chỉ ra.
-3. Tệp namespace ServiceAccount chuẩn trong Pod: `/var/run/secrets/kubernetes.io/serviceaccount/namespace`.
-4. Namespace mà Kubernetes client cung cấp.
+2. Contents of the file pointed to by `spring.cloud.kubernetes.client.serviceAccountNamespacePath`.
+3. Standard ServiceAccount namespace file inside a Pod: `/var/run/secrets/kubernetes.io/serviceaccount/namespace`.
+4. The namespace provided by the Kubernetes client.
 
-Không xác định được namespace sẽ gây lỗi. Do đó, khi chạy ngoài cluster, không mặc định rằng namespace đang chọn trong terminal chắc chắn cũng là namespace ứng dụng sẽ dùng. [Namespace resolution 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
+Failing to resolve a namespace causes an error. Therefore, when running outside a cluster, do not assume the namespace currently selected in your terminal is necessarily the namespace the application will use. [Namespace resolution 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
 
-Việc khai báo `integration-dev` cũng không tạo namespace và không cấp quyền truy cập. Namespace đích, Secret đích và quyền của ứng dụng phải được chuẩn bị riêng.
+Declaring `integration-dev` also does not create the namespace and does not grant access permissions. The target namespace, target Secret, and application permissions must be prepared separately.
 
-## 5. Chọn nguồn bằng nhãn
+## 5. Selecting Sources by Labels
 
-### 5.1. Khi nào nên dùng bộ chọn
+### 5.1. When to Use Selectors
 
-Chọn theo tên phù hợp khi hợp đồng triển khai giữ tên Secret ổn định. Chọn theo nhãn phù hợp khi hệ thống quản lý bí mật tạo tài nguyên theo tên có phiên bản, còn ứng dụng nhận diện nguồn bằng vai trò.
+Selecting by name fits when the deployment contract keeps Secret names stable. Selecting by labels fits when a secret management system creates versioned resource names while the application identifies sources by role.
 
-Ví dụ, `orders-db-v1` và `orders-db-v2` có thể cùng tồn tại trong quá trình xoay vòng. Nếu chỉ một đối tượng có `slot=active`, ứng dụng có thể dùng nhãn để nhận diện đối tượng đang được công bố.
+For example, `orders-db-v1` and `orders-db-v2` may coexist during rotation. If only one object has `slot=active`, the application can use labels to identify the currently published object.
 
-Thay phần `secrets` bằng:
+Replace the `secrets` section with:
 
 ```yaml
 secrets:
@@ -171,43 +171,43 @@ secrets:
         slot: active
 ```
 
-Phần lựa chọn theo nhãn yêu cầu Secret thỏa **tất cả** bốn cặp key/value. Kubernetes cho phép nhiều đối tượng có cùng nhãn; nhãn không đảm bảo tính duy nhất. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Label selection requires the Secret to match **all** four key/value pairs. Kubernetes allows multiple objects to share the same labels; labels do not guarantee uniqueness. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Với tập dữ liệu giả sau:
+With the following dummy dataset:
 
-| Secret | app | environment | purpose | slot | Khớp nhãn? |
+| Secret | app | environment | purpose | slot | Matches labels? |
 |---|---|---|---|---|---|
-| `orders-db-v1` | order-service | dev | database | active | Có |
-| `orders-db-v2` | order-service | dev | database | candidate | Không |
-| `orders-partner-v1` | order-service | dev | partner | active | Không |
-| `billing-db-v1` | billing-service | dev | database | active | Không |
+| `orders-db-v1` | order-service | dev | database | active | Yes |
+| `orders-db-v2` | order-service | dev | database | candidate | No |
+| `orders-partner-v1` | order-service | dev | partner | active | No |
+| `billing-db-v1` | billing-service | dev | database | active | No |
 
-Nếu đổi `orders-db-v2` thành `slot=active` trước khi bỏ nhãn active ở v1, cả hai cùng khớp. Đây là thay đổi tập nguồn thực tế, dù cấu hình ứng dụng không đổi.
+If you change `orders-db-v2` to `slot=active` before removing the active label from v1, both match. This changes the effective source set even though the application configuration did not change.
 
-### 5.2. Map labels và các loại selector khác
+### 5.2. Labels Map and Other Selector Types
 
-Trong cấu hình này, `labels` là map cặp key/value khớp bằng. Không đặt biểu thức `in`, `notin`, danh sách giá trị hoặc cấu trúc `matchExpressions` của Deployment vào map đó.
+In this configuration, `labels` is a map of equality-matched key/value pairs. Do not put `in`, `notin` expressions, lists of values, or Deployment-style `matchExpressions` structures into that map.
 
-Ví dụ sai về ý nghĩa:
+Semantically incorrect example:
 
 ```yaml
 labels:
   environment: "dev,staging"
 ```
 
-Giá trị trên không diễn tả “dev hoặc staging”. Khi cần một hợp đồng lựa chọn chung cho hai môi trường, có thể thiết kế nhãn khác với giá trị đơn, hoặc tách các nguồn và namespace rõ ràng. Phạm vi map nhãn và cách chuẩn hóa nguồn có thể xem trong [SecretsConfigProperties 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
+The value above does not express “dev or staging”. When a shared selection contract across two environments is needed, design another label with a single value, or separate sources and namespaces explicitly. The scope of the labels map and how sources are normalized can be viewed in [SecretsConfigProperties 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
 
-### 5.3. Không giả định name và labels tạo phép giao
+### 5.3. Do Not Assume `name` and `labels` Form an Intersection
 
-Ở mốc 3.3.0, một khai báo nguồn có nhãn vẫn được chuẩn hóa thành nguồn theo tên, rồi bổ sung nguồn theo nhãn. Khi thiếu tên cụ thể, quy tắc tên mặc định vẫn có thể tham gia.
+At the 3.3.0 milestone, a source declaration with labels is still normalized into a name-based source plus a label-based source. When an explicit name is omitted, default naming rules can still take effect.
 
-Vì vậy, `name: orders-db-v1` đi cùng `labels: ...` không có nghĩa chắc chắn là “chỉ đọc orders-db-v1 nếu nó có những nhãn này”. Cũng cần lưu ý Secret tên `order-service` có thể được tìm theo tên mặc định trong ví dụ chỉ khai báo nhãn. [Mã chuẩn hóa nguồn Secret 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
+Therefore, `name: orders-db-v1` together with `labels: ...` does not strictly mean “read `orders-db-v1` only if it has these labels.” Also note that a Secret named `order-service` may be looked up by default name in an example that only declares labels. [Secret source normalization code 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SecretsConfigProperties.java).
 
-Với lab nhãn, hãy chủ động kiểm tra có Secret `order-service` trong namespace hay không và nó có đóng góp cấu hình ngoài dự kiến không. Nếu yêu cầu triển khai là chỉ đọc một tên được phê duyệt, cấu hình theo tên và kiểm tra quyền truy cập thường dễ kiểm soát hơn.
+In a labels lab, actively check whether a Secret named `order-service` exists in the namespace and whether it contributes unexpected configuration. If a deployment requirement is to read only a single approved name, configuring by name and verifying access permissions is usually easier to control.
 
-## 6. Nhiều nguồn và key trùng
+## 6. Multiple Sources and Colliding Keys
 
-Ứng dụng có thể cần thông tin đăng nhập database và đối tác từ hai nguồn khác nhau. Một phương án rõ ràng là khai báo hai nguồn theo tên, gắn prefix cố định:
+An application may need database credentials and partner credentials from two different sources. A clear approach is declaring two named sources with fixed prefixes:
 
 ```yaml
 secrets:
@@ -224,17 +224,17 @@ secrets:
       explicit-prefix: partner
 ```
 
-Nếu dữ liệu trong `orders-db-v1` có key `orders.db.username`, cấu hình trên đưa nó vào tên thuộc tính `database.orders.db.username`. Nếu `partner-api-v1` có key `token`, thuộc tính tương ứng là `partner.token`.
+If data in `orders-db-v1` has key `orders.db.username`, the configuration above maps it to property name `database.orders.db.username`. If `partner-api-v1` has key `token`, the corresponding property is `partner.token`.
 
-Các prefix là một phần của hợp đồng với mã Java. Thêm prefix đòi hỏi cập nhật nơi bind hoặc đọc thuộc tính; prefix không làm đổi tên Secret và không bổ sung quyền bảo mật. `explicit-prefix` được khai báo ở cấp phần tử nguồn, có ưu tiên cao hơn `use-name-as-prefix`. [Cấu hình prefix cho Secret](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Prefixes are part of the contract with Java code. Adding a prefix requires updating where properties are bound or read; a prefix does not rename the Secret and does not add security permissions. `explicit-prefix` is declared at the source-entry level and takes precedence over `use-name-as-prefix`. [Configuring prefixes for Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Nếu bộ chọn trả về nhiều Secret chứa cùng key, không thiết kế ứng dụng dựa trên giả định API sẽ trả Secret mới nhất ở cuối. Prefix cố định của một nguồn nhãn cũng không tự phân biệt hai đối tượng trong cùng tập kết quả.
+If a selector returns multiple Secrets containing the same key, do not design the application assuming the API returns the newest Secret last. A fixed prefix on a label-based source also does not distinguish two objects within the same result set.
 
-Với thông tin đăng nhập cần đúng một bộ username/password, nên thiết kế nhãn để chỉ một Secret khớp. Khi cần nhiều nguồn độc lập, dùng key khác nhau hoặc prefix theo nguồn và quy định rõ cách ứng dụng sử dụng chúng.
+For credentials requiring exactly one username/password pair, design labels so only one Secret matches. When multiple independent sources are needed, use distinct keys or per-source prefixes and specify clearly how the application consumes them.
 
-## 7. RBAC phải khớp với namespace và cách đọc
+## 7. RBAC Must Match the Namespace and Reading Approach
 
-Ví dụ sau tạo ServiceAccount ở `orders-dev` và cấp quyền đọc Secret trong chính namespace đó:
+The following example creates a ServiceAccount in `orders-dev` and grants read access to Secrets within that same namespace:
 
 ```yaml
 apiVersion: v1
@@ -268,16 +268,16 @@ roleRef:
   name: orders-secret-reader
 ```
 
-Pod của ứng dụng phải dùng ServiceAccount đó. Đây là đoạn trích đặt dưới `spec.template` của Deployment:
+The application's Pod must use that ServiceAccount. This snippet goes under `spec.template` of the Deployment:
 
 ```yaml
 spec:
   serviceAccountName: order-service
 ```
 
-Role ở trên cho phép đọc Secret trong cả namespace `orders-dev`. Bộ chọn `app=order-service` chỉ giới hạn dữ liệu ứng dụng muốn chọn; nó không biến quyền `list` thành quyền chỉ đọc Secret có nhãn đó. Chỉ cấp quyền trên tài nguyên cần dùng và giới hạn namespace chứa dữ liệu. [Phân quyền cho ứng dụng Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
+The Role above allows reading Secrets across the entire `orders-dev` namespace. The `app=order-service` selector only filters the data the application wants to select; it does not turn `list` permission into permission to read only Secrets with that label. Grant permissions only on needed resources and limit them to the namespaces holding the data. [Authorization for Spring Cloud Kubernetes applications](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
 
-Để đọc `partner-api-v1` ở `integration-dev`, cần thêm Role và RoleBinding trong **namespace đích**, nhưng subject vẫn là ServiceAccount ở namespace chạy ứng dụng:
+To read `partner-api-v1` in `integration-dev`, you must add a Role and RoleBinding in the **target namespace**, while the subject remains the ServiceAccount in the namespace where the application runs:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -305,17 +305,17 @@ roleRef:
   name: integration-secret-reader
 ```
 
-Đây là quyền đọc cấp namespace để minh họa việc nạp cấu hình bằng client; không phải phương án hạn chế đến một Secret duy nhất. Một triển khai cần giới hạn theo tên phải xem thư viện thực sự gọi `get` hay `list`: với RBAC có `resourceNames`, yêu cầu `list/watch` còn phải có field selector `metadata.name` phù hợp. [Quy tắc resourceNames của Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+These are namespace-level read permissions to illustrate client-based configuration loading; they are not an approach restricted to a single Secret. A deployment requiring name-based restriction must check whether the library actually calls `get` or `list`: with RBAC using `resourceNames`, `list/watch` requests must also include a matching `metadata.name` field selector. [Kubernetes RBAC resourceNames rules](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Ở dòng 5.x, Spring Cloud Kubernetes bổ sung lựa chọn đọc `BATCH/SINGLE`; `BATCH` lấy tài nguyên theo namespace rồi lọc. Khi chuyển phiên bản, cần xem lại chế độ đọc và quyền tương ứng thay vì sao chép nguyên cấu hình 3.3.x. [Chế độ đọc cấu hình](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+In the 5.x line, Spring Cloud Kubernetes adds `BATCH/SINGLE` reading choices; `BATCH` fetches namespace resources and then filters. When upgrading versions, review the reading mode and corresponding permissions rather than copying 3.3.x configuration verbatim. [Configuration read modes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Các manifest trên phục vụ đọc cấu hình; chưa bật theo dõi thay đổi. Quyền `watch` chỉ bổ sung khi cơ chế đang triển khai thực sự cần.
+The manifests above serve configuration reading; change watching is not enabled yet. `watch` permission should only be added when the implemented mechanism actually requires it.
 
-## 8. Kiểm tra cấu hình bằng sự hiện diện, không bằng giá trị bí mật
+## 8. Verifying Configuration by Presence, Not Secret Values
 
-### 8.1. Xác nhận tên, namespace và số đối tượng khớp
+### 8.1. Confirming Names, Namespaces, and Matched Object Counts
 
-Các lệnh dưới chỉ hiển thị tên hoặc metadata của Secret:
+The commands below display only Secret names or metadata:
 
 ```shell
 kubectl get secret orders-db-v1 -n orders-dev -o name
@@ -327,11 +327,11 @@ kubectl get secrets -n orders-dev --selector="app=order-service,environment=dev,
 kubectl get secret order-service -n orders-dev -o name
 ```
 
-Lệnh cuối kiểm tra nguồn có thể được tìm theo tên ứng dụng khi thử cấu hình nhãn. `NotFound` ở bước kiểm tra này là thông tin cần đối chiếu với tập nguồn dự kiến, không phải lý do tự tạo một Secret có nội dung tùy ý.
+The last command checks the source that might be looked up by application name when testing a label configuration. `NotFound` at this verification step is information to cross-check against the expected source set, not a reason to create an arbitrary Secret.
 
-Với ví dụ database, kỳ vọng bộ chọn nhãn trả đúng một tên. Không có kết quả thì kiểm tra namespace và từng cặp nhãn; có nhiều kết quả thì xem lại quy trình gắn `slot=active`.
+For the database example, the label selector is expected to return exactly one name. If there are no results, check the namespace and each label pair; if there are multiple results, review the procedure for assigning `slot=active`.
 
-### 8.2. Xác nhận quyền bằng đúng danh tính ứng dụng
+### 8.2. Confirming Permissions with the Exact Application Identity
 
 ```shell
 kubectl auth can-i get secrets/orders-db-v1 -n orders-dev --as=system:serviceaccount:orders-dev:order-service
@@ -341,11 +341,11 @@ kubectl auth can-i list secrets -n orders-dev --as=system:serviceaccount:orders-
 kubectl auth can-i list secrets -n integration-dev --as=system:serviceaccount:orders-dev:order-service
 ```
 
-Các lệnh dùng `--as` cần người thực hiện có quyền impersonation tương ứng. Nếu bị từ chối impersonation, chưa thể kết luận ServiceAccount thiếu quyền đọc Secret. Đồng thời kiểm tra `serviceAccountName` của Pod đang chạy để chắc rằng ứng dụng dùng đúng danh tính.
+Commands using `--as` require the caller to have impersonation permissions. If impersonation is denied, you cannot yet conclude the ServiceAccount lacks Secret read permission. At the same time, check the running Pod's `serviceAccountName` to ensure the application uses the right identity.
 
-### 8.3. Kiểm tra thuộc tính bắt buộc khi ứng dụng khởi động
+### 8.3. Checking Required Properties at Application Startup
 
-Cho phương án đọc database **không có prefix**, có thể đăng ký một lớp cấu hình và từ chối khởi động khi thiếu key. Ví dụ cần `spring-boot-starter-validation`; đặt lớp dưới trong phạm vi component scan:
+For the database-reading approach **without a prefix**, you can register a configuration class and reject startup when keys are missing. The example requires `spring-boot-starter-validation`; place the class below within component scan scope:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -383,39 +383,38 @@ public class OrdersDatabaseProperties {
 }
 ```
 
-Không thêm `toString()` chứa password và không log đối tượng cấu hình này. Nếu dùng phương án `explicit-prefix: database`, đổi prefix bind thành `database.orders.db`.
+Do not add a `toString()` containing the password and do not log this configuration object. If using `explicit-prefix: database`, change the bind prefix to `database.orders.db`.
 
-Lớp trên kiểm tra hợp đồng thuộc tính mà ứng dụng nhận được. Nó không chứng minh dữ liệu chắc chắn đến từ Secret đã chọn: biến môi trường hay một nguồn cấu hình khác cũng có thể cung cấp cùng key. Vì vậy, cần đối chiếu cả metadata nguồn và cấu hình triển khai, đồng thời tránh giá trị mặc định giả khiến thiếu Secret vẫn khởi động bình thường.
+The class above validates the property contract the application receives. It does not prove the data definitely came from the selected Secret: environment variables or another configuration source could also provide the same keys. Therefore, cross-check both source metadata and deployment configuration, and avoid dummy default values that allow startup to succeed normally even when a Secret is missing.
 
-`fail-fast` không thay thế việc kiểm tra đủ key. Trong xử lý nguồn theo tên ở mốc 3.3.0, tên không tìm thấy có thể chỉ sinh cảnh báo; lớp validation giúp ứng dụng không tiếp tục với username/password rỗng. [Xử lý dữ liệu theo tên trong ConfigUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+`fail-fast` does not replace checking for all keys. In name-based source handling at the 3.3.0 milestone, a missing name may only produce a warning; the validation layer prevents the application from proceeding with empty username/password values. [Name-based data handling in ConfigUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
 
-## 9. Chẩn đoán theo triệu chứng
+## 9. Diagnosing by Symptom
 
-| Hiện tượng | Điểm cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Remediation |
 |---|---|---|
-| API trả 403 Forbidden | ServiceAccount, namespace của RoleBinding, verb bị từ chối | Sửa quyền cho đúng danh tính và namespace đích |
-| Không có Secret khớp | Namespace, chữ hoa/thường, giá trị nhãn, nhãn đặt nhầm trên Pod | Đối chiếu metadata Secret bằng truy vấn chỉ đọc |
-| Không thấy gọi API nạp Secret | Starter, `spring.config.import`, `enabled`, `enable-api` ở 3.3.x | Đảm bảo đường nạp cấu hình đã được bật |
-| Thấy tìm Secret tên order-service | Quy tắc tên mặc định khi chuẩn hóa nguồn | Đối chiếu tập nguồn thực tế với khai báo nhãn |
-| Đọc nguồn được nhưng bind thiếu thuộc tính | Key dữ liệu, prefix nguồn và prefix Java | Căn chỉnh hợp đồng key và thêm validation |
-| Database dùng thông tin đăng nhập ngoài dự kiến | Nhiều Secret khớp, key trùng, biến môi trường | Thu hẹp tập nguồn và loại bỏ ghi đè ngoài chủ đích |
-| Chạy được ở máy cá nhân nhưng lỗi trong Pod | Danh tính kubeconfig khác ServiceAccount, namespace khác | Kiểm tra bằng danh tính và namespace khi triển khai |
-| Đổi nhãn active nhưng ứng dụng chưa đổi cấu hình | Thời điểm nạp và cơ chế cập nhật | Thực hiện quy trình refresh hoặc rollout đã thiết kế |
+| API returns 403 Forbidden | ServiceAccount, RoleBinding namespace, denied verb | Fix permissions for the right identity and target namespace |
+| No matching Secret | Namespace, case sensitivity, label values, labels mistakenly put on Pod | Verify Secret metadata with read-only queries |
+| No API call observed to load Secret | Starter, `spring.config.import`, `enabled`, `enable-api` in 3.3.x | Ensure the configuration loading path is enabled |
+| Looking up a Secret named `order-service` | Default naming rules during source normalization | Cross-check actual source set against label declarations |
+| Source read succeeds but bound properties are missing | Data keys, source prefix, and Java prefix | Align key contract and add validation |
+| Database uses unexpected credentials | Multiple matching Secrets, duplicate keys, environment variables | Narrow the source set and remove unintended overrides |
+| Works locally but fails inside Pod | kubeconfig identity differs from ServiceAccount, different namespace | Verify with deployment identity and namespace |
+| Active label changed but application config unchanged | Load timing and update mechanism | Follow the designed refresh or rollout procedure |
 
-Bài tập trung vào chọn và nạp nguồn. Thay đổi dữ liệu hay nhãn không tự bảo đảm bean đang chạy được bind lại. Nếu hệ thống cần cập nhật động, phải cấu hình riêng cơ chế theo dõi và cập nhật, chẳng hạn Configuration Watcher phù hợp với cách triển khai; đồng thời kiểm tra việc tái tạo các thành phần sử dụng thông tin đăng nhập.
+This lesson focuses on selecting and loading sources. Changing data or labels does not automatically guarantee running beans are rebound. If the system needs dynamic updates, configure a separate watch and update mechanism, such as Configuration Watcher suited to the deployment; also verify recreation of components that use credentials.
 
-## 10. Thực hành quyết định nguồn cho order-service
+## 10. Practice: Deciding Sources for `order-service`
 
-Trong một cluster lab, chuẩn bị hai namespace `orders-dev` và `integration-dev`, rồi thực hiện lần lượt:
+In a lab cluster, prepare the two namespaces `orders-dev` and `integration-dev`, then proceed step by step:
 
-1. Tạo `orders-db-v1` bằng manifest dữ liệu giả ở đầu bài. Dùng cấu hình theo tên và xác nhận ứng dụng nhận đủ hai thuộc tính `orders.db.*`.
-2. Chuyển sang cấu hình nhãn. Kiểm tra bộ chọn trả đúng một tên và kiểm tra riêng sự tồn tại của Secret tên `order-service`.
-3. Tạo `orders-db-v2` với `slot=candidate`. Xác nhận bộ chọn vẫn chỉ khớp v1.
-4. Trong lab, thử tình huống cả v1 và v2 cùng active. Quan sát danh sách tên khớp để nhận ra sự mơ hồ trước khi cho ứng dụng nạp lại.
-5. Khôi phục đúng một Secret active. Chọn một quy trình chuyển đổi có kiểm soát để ứng dụng nhận bộ thông tin đăng nhập mới.
-6. Thử nguồn `partner-api-v1` ở `integration-dev`. Kiểm tra RoleBinding ở namespace đích và prefix khi đưa dữ liệu vào ứng dụng.
+1. Create `orders-db-v1` using the dummy-data manifest from the beginning of the lesson. Use name-based configuration and verify the application receives both `orders.db.*` properties.
+2. Switch to label-based configuration. Verify the selector returns exactly one name and separately check whether a Secret named `order-service` exists.
+3. Create `orders-db-v2` with `slot=candidate`. Confirm the selector still matches only v1.
+4. In the lab, test having both v1 and v2 active. Observe the list of matching names to see the ambiguity before letting the application reload.
+5. Restore having exactly one active Secret. Choose a controlled transition process so the application receives the new credential set.
+6. Test the `partner-api-v1` source in `integration-dev`. Verify the RoleBinding in the target namespace and the prefix when bringing data into the application.
 
-Kết quả cần ghi nhận là tên nguồn, namespace, nhãn dùng để chọn, số đối tượng khớp, danh tính ServiceAccount và tên thuộc tính sau prefix. Không đưa giá trị bí mật vào biên bản thực hành.
+Record the source name, namespace, labels used for selection, matched object count, ServiceAccount identity, and property names after prefixing. Do not include secret values in the lab notes.
 
-Một cấu hình nguồn có thể giải thích được phải chỉ ra rõ tập Secret dự kiến, quyền đọc cần thiết và hợp đồng key với ứng dụng. Khi các yếu tố này rõ ràng, việc tách môi trường và xoay vòng thông tin đăng nhập mới có cơ sở để triển khai ổn định.
-
+An explainable source configuration must clearly specify the expected set of Secrets, required read permissions, and the key contract with the application. When these elements are clear, environment separation and credential rotation have a solid foundation for stable deployment.

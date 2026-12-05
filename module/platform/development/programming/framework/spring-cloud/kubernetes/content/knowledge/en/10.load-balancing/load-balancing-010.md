@@ -1,69 +1,69 @@
-# Quan sát bản sao nhận yêu cầu để kiểm chứng phân phối
+# Observing Which Replicas Receive Requests to Verify Distribution
 
-## Mục tiêu của phép quan sát
+## Goal of the observation
 
-Trong chương **Cân bằng tải** của module **SPRING_CLOUD_KUBERNETES**, điều cần chứng minh là yêu cầu thực sự tới những bản sao nào của ứng dụng Spring đang chạy trên Kubernetes. Ba Pod ở trạng thái Running và nhiều phản hồi HTTP 200 chưa đủ để kết luận cả ba Pod đều nhận tải.
+In the **Load Balancing** chapter of the **SPRING_CLOUD_KUBERNETES** module, what needs to be proved is which replicas of a Spring application running on Kubernetes actually receive requests. Three Running Pods and multiple HTTP 200 responses are not enough to conclude all three Pods are receiving traffic.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Gắn định danh của Pod xử lý vào phản hồi và log ứng dụng.
-- Gửi một tập yêu cầu có mã tương quan qua đúng client dùng Spring Cloud LoadBalancer.
-- Đếm số phản hồi theo từng Pod, đồng thời ghi nhận lỗi và thiếu dữ liệu.
-- Giải thích kết quả dựa trên đường đi của yêu cầu, trạng thái Ready, retry và thời điểm thay đổi tập bản sao.
+- Attach the handling Pod's identity to application responses and logs.
+- Send a batch of requests with correlation IDs through the exact client using Spring Cloud LoadBalancer.
+- Tally responses per Pod while also recording errors and missing data.
+- Explain results based on the request path, Ready state, retries, and timing of replica set changes.
 
-Bài thực hành sử dụng DiscoveryClient và Spring Cloud LoadBalancer. ConfigMap, Secret và Configuration Watcher không phải điều kiện để quan sát bản sao; chỉ bật những tính năng Kubernetes mà ứng dụng thực sự cần. RBAC liên quan ở đây là quyền đọc thông tin phục vụ discovery của ứng dụng gọi.
+This lab uses DiscoveryClient and Spring Cloud LoadBalancer. ConfigMap, Secret, and Configuration Watcher are not prerequisites for observing replicas; enable only the Kubernetes features the application truly needs. The relevant RBAC here is read permission for discovery metadata on the calling application.
 
-## 1. Xác định tầng đang phân phối yêu cầu
+## 1. Identify which layer distributes requests
 
-Có hai đường đi cần phân biệt:
+Two paths must be distinguished:
 
-| Đường đi | Thành phần quyết định đích tiếp theo | Điều có thể kết luận từ phản hồi |
+| Path | Component deciding next target | What can be concluded from responses |
 | --- | --- | --- |
-| Client có `@LoadBalanced`, chế độ `POD` | Spring Cloud LoadBalancer chọn một instance do DiscoveryClient cung cấp | Pod nào thực sự trả lời sau lựa chọn ở phía ứng dụng gọi |
-| Client đi qua Kubernetes Service, gồm chế độ `SERVICE` | Kubernetes Service và cơ chế mạng phía sau định tuyến đến endpoint | Pod nào thực sự trả lời trên đường qua Service |
+| `@LoadBalanced` client, `POD` mode | Spring Cloud LoadBalancer selects an instance supplied by DiscoveryClient | Which Pod actually answered after caller-side selection |
+| Client routing via Kubernetes Service, including `SERVICE` mode | Kubernetes Service and downstream networking route to endpoints | Which Pod actually answered along the Service path |
 
-Ở chế độ `POD`, Spring Cloud Kubernetes tra cứu instance theo service ID. Ở chế độ `SERVICE`, đích gọi được dựng theo Service và namespace. Hãy khai báo chế độ rõ ràng khi làm thí nghiệm. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+In `POD` mode, Spring Cloud Kubernetes looks up instances by service ID. In `SERVICE` mode, the call target is built from Service and namespace. Declare the mode explicitly when running experiments. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Sơ đồ cho lượt thử chính của bài:
+Diagram for the main test run in this lesson:
 
-~~~mermaid
+```mermaid
 flowchart LR
-    T[Trình gửi yêu cầu] --> C[probe-client: /probe]
-    C --> L[WebClient có LoadBalancer - POD]
-    D[DiscoveryClient] -. danh sách instance .-> L
-    K[Kubernetes API] -. thông tin discovery .-> D
+    T[Request sender] --> C[probe-client: /probe]
+    C --> L[LoadBalancer WebClient - POD]
+    D[DiscoveryClient] -. instance list .-> L
+    K[Kubernetes API] -. discovery data .-> D
     L --> A[replica-echo - Pod A]
     L --> B[replica-echo - Pod B]
     L --> E[replica-echo - Pod C]
-~~~
+```
 
-Mũi tên discovery biểu diễn luồng thông tin, không phải đường chuyển tiếp nội dung HTTP của từng yêu cầu.
+Discovery arrows represent metadata flow, not HTTP payload forwarding for each request.
 
-Nếu gọi trực tiếp `http://replica-echo:8080/whoami` bằng một HTTP client thông thường trong cluster, bạn đang kiểm tra đường Service/DNS. Nếu gọi địa chỉ đó bằng WebClient đã gắn LoadBalancer ở chế độ `POD`, tên `replica-echo` được dùng làm service ID để chọn instance. Cùng một chuỗi URL có thể đi qua các cơ chế khác nhau tùy cấu hình client.
+If you call `http://replica-echo:8080/whoami` directly with a regular HTTP client inside the cluster, you are testing the Service/DNS path. If you call that address with a LoadBalancer-attached WebClient in `POD` mode, the name `replica-echo` serves as the service ID for instance selection. The same URL string can traverse different mechanisms depending on client configuration.
 
-## 2. Chuẩn bị một lượt thử có thể giải thích
+## 2. Preparing an explainable test run
 
-Giả sử có namespace thực hành `lb-lab`, ứng dụng đích `replica-echo` và ứng dụng gọi `probe-client`.
+Assume a lab namespace `lb-lab`, target application `replica-echo`, and caller application `probe-client`.
 
-| Thành phần | Điều kiện của lượt thử ban đầu |
+| Component | Initial test run condition |
 | --- | --- |
-| Backend | Ba Pod cùng phiên bản ứng dụng, đều Ready, nhãn `app=replica-echo` |
-| Caller | Một Pod `probe-client`, dùng một WebClient có LoadBalancer được tái sử dụng |
-| Service | Tên `replica-echo`, cổng 8080, selector đúng các Pod backend |
-| Discovery | Nhìn thấy đúng namespace và tập instance của backend |
-| Lưu lượng | Gửi tuần tự, không có tải nền vào cùng endpoint |
-| Retry | Tắt retry trong phép đo ban đầu |
-| Hạ tầng | Không có rollout hoặc thay đổi replica trong cửa sổ đo; ghi nhận nếu có proxy hoặc service mesh |
+| Backend | Three Pods running the same app version, all Ready, label `app=replica-echo` |
+| Caller | One `probe-client` Pod using one reused LoadBalancer-enabled WebClient |
+| Service | Name `replica-echo`, port 8080, selector matching backend Pods |
+| Discovery | Sees the proper namespace and backend instance set |
+| Traffic | Sent sequentially, with no background load hitting the same endpoint |
+| Retry | Retries disabled during the baseline measurement |
+| Infrastructure | No rollouts or replica changes during the measurement window; note any proxies or service meshes |
 
-Các đoạn Java dưới đây giả định dự án Spring Boot dùng Java 17 trở lên và một Spring Cloud release train tương thích với Spring Boot của dự án. Đây là các thành phần thêm vào hai ứng dụng Spring Boot đã có lớp khởi động; không cần đổi phiên bản thư viện chỉ để thực hiện phép quan sát.
+The Java snippets below assume a Spring Boot project on Java 17+ and a compatible Spring Cloud release train. These are components added to two existing Spring Boot applications that already have entry classes; there is no need to change library versions just to run this observation.
 
-Các lệnh trong bài dành cho môi trường thực hành đã triển khai ứng dụng. Image phải chứa đúng mã minh họa trước khi chạy phép đo. Thay tên namespace, Deployment hoặc nhãn nếu môi trường của bạn dùng tên khác.
+Commands in this lesson target a lab environment where the applications are deployed. Container images must include the illustrative code before running measurements. Adjust namespace, Deployment, or label names if your environment uses different names.
 
-## 3. Để backend tự khai báo Pod đã xử lý
+## 3. Having the backend self-report the handling Pod
 
-### 3.1. Cấp định danh từ Downward API
+### 3.1. Injecting identity from the Downward API
 
-Trong container của Deployment backend, thêm các biến môi trường sau:
+In the backend Deployment's container, add the following environment variables:
 
 ~~~yaml
 spec:
@@ -75,7 +75,7 @@ spec:
     spec:
       containers:
         - name: app
-          # Giữ image ứng dụng đã được build và phát hành cho môi trường lab.
+          # Keep the application image already built and published for the lab environment.
           ports:
             - name: http
               containerPort: 8080
@@ -94,15 +94,15 @@ spec:
                   fieldPath: metadata.namespace
 ~~~
 
-Đây là phần cấu hình cần ghép vào Deployment hiện có, không phải manifest Deployment đầy đủ. Phải giữ các trường bắt buộc như image và selector của workload.
+This is a configuration snippet to merge into an existing Deployment, not a complete Deployment manifest. Preserve required fields such as image and workload selector.
 
-Downward API có thể đưa tên, UID và namespace của chính Pod vào container mà backend không phải gọi Kubernetes API để đọc các giá trị này. Xem [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+The Downward API injects the Pod's own name, UID, and namespace into the container without requiring the backend to call the Kubernetes API for those values. See [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Pod name dễ đọc trong bảng kết quả. Pod UID phân biệt chính xác đối tượng Pod, kể cả khi một tên được tái sử dụng sau khi Pod cũ bị thay thế. Container khởi động lại trong cùng Pod vẫn giữ Pod UID; muốn phân biệt từng lần khởi động tiến trình thì cần thêm một định danh khởi động riêng.
+Pod name is easy to read in summary tables. Pod UID uniquely identifies the Pod object, even if a name is reused after an old Pod is replaced. Container restarts within the same Pod retain the same Pod UID; to distinguish individual process restarts, add a separate startup identifier.
 
-### 3.2. Trả định danh trong JSON, header và log
+### 3.2. Returning identity in JSON, headers, and logs
 
-Trong ứng dụng backend có Web starter hoặc WebFlux starter, đặt controller sau trong package được Spring Boot quét:
+In a backend app with the Web or WebFlux starter, place the following controller in a package scanned by Spring Boot:
 
 ~~~java
 package example.echo;
@@ -155,7 +155,7 @@ public class WhoAmIController {
 }
 ~~~
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ~~~json
 {
@@ -166,15 +166,15 @@ Một phản hồi minh họa:
 }
 ~~~
 
-Các giá trị tên và UID trên chỉ minh họa. Trong cluster, nếu nhận `local`, hãy kiểm tra việc truyền biến môi trường và image đang chạy trước khi thống kê.
+The name and UID values above are illustrative only. In the cluster, if you receive `local`, inspect environment variable injection and the running image before collecting statistics.
 
-Request ID gắn một lần gọi từ trình gửi với phản hồi và log backend. Nó không phải định danh Pod. Bài thực hành tự sinh ID an toàn, không trùng trong một lượt; khi đưa cơ chế này vào ứng dụng thực tế, cần kiểm tra định dạng ID đầu vào và tránh ghi dữ liệu nhạy cảm vào log.
+Request ID links a single call from the sender to the backend response and logs. It is not a Pod identifier. The lab generates safe, unique IDs per run; when adapting this pattern into real applications, validate incoming ID formats and avoid logging sensitive data.
 
-Endpoint quan sát không nên dùng làm readiness probe vì sẽ làm lẫn lưu lượng kiểm tra sức khỏe vào phép đếm log. Giữ endpoint sức khỏe riêng của ứng dụng.
+Do not use the observation endpoint as a readiness probe, because health checks will pollute log counts. Keep the application's health endpoint separate.
 
-### 3.3. Service chọn đúng backend
+### 3.3. Service targeting the right backends
 
-Service tương ứng trong namespace thực hành:
+Corresponding Service in the lab namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -192,13 +192,13 @@ spec:
       targetPort: http
 ~~~
 
-`sessionAffinity: None` phù hợp cho phép thử đường qua Service không cố ý ghim theo IP client. Thiết lập này không điều khiển việc chọn Pod trực tiếp của Spring Cloud LoadBalancer ở chế độ `POD`.
+`sessionAffinity: None` is appropriate so Service-path tests do not intentionally pin by client IP. This setting does not govern direct Pod selection by Spring Cloud LoadBalancer in `POD` mode.
 
-## 4. Gửi qua đúng WebClient có LoadBalancer
+## 4. Sending through the proper LoadBalancer-enabled WebClient
 
-### 4.1. Dependency và cấu hình phía caller
+### 4.1. Caller-side dependencies and configuration
 
-Trong dự án caller, sử dụng các dependency sau với BOM Spring Cloud tương thích của dự án. Ví dụ chọn Kubernetes Java Client; không thêm song song Fabric8 để làm cùng nhiệm vụ.
+In the caller project, include the following dependencies with a compatible project Spring Cloud BOM. This example chooses the Kubernetes Java Client; do not add Fabric8 alongside it for the same role.
 
 ~~~xml
 <dependency>
@@ -215,9 +215,9 @@ Trong dự án caller, sử dụng các dependency sau với BOM Spring Cloud t�
 </dependency>
 ~~~
 
-Starter Kubernetes Client phục vụ discovery; starter LoadBalancer tích hợp việc chọn đích với Spring Cloud LoadBalancer. Các lựa chọn client được mô tả tại [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The Kubernetes Client starter provides discovery; the LoadBalancer starter integrates target selection with Spring Cloud LoadBalancer. Client choices are described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Cấu hình cho caller chạy trong cluster:
+Configuration for the caller running in-cluster:
 
 ~~~properties
 spring.application.name=probe-client
@@ -227,9 +227,9 @@ spring.cloud.kubernetes.loadbalancer.mode=POD
 spring.cloud.loadbalancer.retry.enabled=false
 ~~~
 
-Không thêm retry ở WebClient, gateway hoặc service mesh trong lượt thử ban đầu. Nếu có các tầng retry đang hoạt động, phải ghi nhận chúng khi đọc kết quả.
+Do not add retries in WebClient, gateway, or service mesh during the baseline run. If retry layers are active, account for them when interpreting results.
 
-Khai báo builder trong ứng dụng caller:
+Declare the builder in the caller application:
 
 ~~~java
 package example.probe;
@@ -251,7 +251,7 @@ public class ClientConfiguration {
 }
 ~~~
 
-Endpoint caller nhận yêu cầu, chuyển request ID và trả kết quả backend:
+Caller endpoint accepting requests, forwarding the request ID, and returning backend responses:
 
 ~~~java
 package example.probe;
@@ -285,15 +285,15 @@ public class ProbeController {
 }
 ~~~
 
-Mỗi lần gọi `/probe` tạo một lần gọi HTTP xuống backend trong điều kiện không có retry. Builder có qualifier `@LoadBalanced`; một WebClient được tạo riêng bằng `WebClient.create()` sẽ không tự nhận cấu hình LoadBalancer của bean trên.
+Each call to `/probe` issues one HTTP call to the backend when retries are off. The builder carries `@LoadBalanced`; a standalone WebClient created via `WebClient.create()` will not automatically receive that bean's LoadBalancer configuration.
 
-Spring Cloud LoadBalancer hỗ trợ chọn instance và mặc định dùng `RoundRobinLoadBalancer` khi không có cấu hình thay thế. Retry và cache cũng là các yếu tố phải ghi nhận khi đọc kết quả. Xem [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Spring Cloud LoadBalancer handles instance selection and defaults to `RoundRobinLoadBalancer` unless configured otherwise. Retries and caching are also factors to record when reading results. See [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-### 4.2. Kiểm tra quyền và đường mạng
+### 4.2. Checking permissions and network paths
 
-Caller phải sử dụng ServiceAccount có Role/RoleBinding trong namespace discovery. Quyền cụ thể phụ thuộc implementation và cấu hình discovery; thường cần đọc Service, Pod và tài nguyên endpoint mà client thực sự sử dụng. Nếu dùng EndpointSlice, quyền nằm ở API group `discovery.k8s.io`.
+The caller must use a ServiceAccount with a Role/RoleBinding in the discovery namespace. Exact permissions depend on the implementation and discovery configuration; typically read access is needed for Services, Pods, and the endpoint resource the client uses. When using EndpointSlice, permissions reside in the `discovery.k8s.io` API group.
 
-Ví dụ kiểm tra quyền bằng tài khoản vận hành có quyền impersonation:
+Example permission checks run from an operator account with impersonation privileges:
 
 ~~~powershell
 kubectl auth can-i list services -n lb-lab --as=system:serviceaccount:lb-lab:probe-client
@@ -301,13 +301,13 @@ kubectl auth can-i watch endpoints -n lb-lab --as=system:serviceaccount:lb-lab:p
 kubectl auth can-i list endpointslices.discovery.k8s.io -n lb-lab --as=system:serviceaccount:lb-lab:probe-client
 ~~~
 
-Các lệnh này chỉ minh họa kiểm tra từng quyền; một kết quả `yes` không chứng minh toàn bộ quyền cần thiết đã đủ. Nếu chính lệnh bị từ chối impersonation, đó chưa phải kết luận về quyền của caller. Đối chiếu tài nguyên và động từ bị báo `Forbidden` trong log ứng dụng rồi cấp quyền đúng phạm vi. Không cần cấp quyền đọc Secret hoặc quyền quản trị cluster để trả định danh bản sao.
+These commands only illustrate checking individual permissions; a single `yes` does not prove all required permissions are present. If the command itself is denied impersonation, that is not a conclusion about the caller's permissions. Cross-check resources and verbs reported as `Forbidden` in application logs and grant precisely scoped permissions. Secret read permissions or cluster-admin rights are unnecessary for returning replica identity.
 
-Ở chế độ `POD`, NetworkPolicy phải cho phép caller đến cổng backend tại IP Pod. Chỉ phân giải được tên Service chưa chứng minh đường gọi trực tiếp tới Pod đã thông.
+In `POD` mode, NetworkPolicy must permit the caller to reach the backend port at Pod IPs. Resolving a Service name alone does not prove direct Pod reachability is open.
 
-## 5. Chốt tập Pod trước khi đo
+## 5. Lock down the Pod set before measuring
 
-Thực hiện trong terminal dành cho lab:
+Run in the lab terminal:
 
 ~~~powershell
 kubectl -n lb-lab rollout status deployment/replica-echo
@@ -318,35 +318,35 @@ kubectl -n lb-lab get service replica-echo -o yaml
 kubectl -n lb-lab get endpointslices -l kubernetes.io/service-name=replica-echo -o yaml
 ~~~
 
-Ghi lại ba Pod name và UID, thời điểm bắt đầu, chế độ LoadBalancer, số caller và phiên bản ứng dụng. Kiểm tra Service selector, địa chỉ endpoint và trạng thái Ready của endpoint. Tập Pod của Deployment, tập endpoint của Service và tập instance caller nhìn thấy cần được đối chiếu, không chỉ đếm giá trị `replicas` mong muốn. Cách kiểm tra selector và endpoint nằm trong hướng dẫn [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+Record the three Pod names and UIDs, start time, LoadBalancer mode, caller count, and application versions. Verify the Service selector, endpoint addresses, and endpoint Ready status. Reconcile the Deployment's Pod set, the Service's endpoint set, and the instance set seen by the caller rather than merely counting desired `replicas`. Steps for inspecting selectors and endpoints are in [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-Nếu caller dùng cơ chế endpoint khác, đối chiếu thêm tài nguyên tương ứng mà phiên bản client đó theo dõi. Việc có EndpointSlice đúng trong Kubernetes chưa tự chứng minh cache discovery của caller đã cập nhật.
+If the caller uses a different endpoint mechanism, inspect the corresponding resource watched by that client version as well. Seeing a valid EndpointSlice in Kubernetes does not prove the caller's discovery cache is updated.
 
-Để gửi từ máy cá nhân, mở một terminal riêng:
+To send from a local workstation, open a separate terminal:
 
 ~~~powershell
 kubectl -n lb-lab port-forward deployment/probe-client 18080:8080
 ~~~
 
-Port-forward này cố định điểm vào là caller để quan sát các lựa chọn backend của caller. **Không port-forward vào Deployment hoặc Service backend rồi dùng kết quả đó để kết luận backend được phân phối qua LoadBalancer.** Port-forward tới Service cuối cùng cũng chọn một Pod để chuyển tiếp, không phải phép thử đường Service ClusterIP thông thường.
+This port-forward fixes the entry point at the caller so you observe the caller's backend selections. **Do not port-forward into the backend Deployment or Service and use those results to claim LoadBalancer distributes traffic across backends.** Port-forwarding to a Service still picks one Pod to forward to, not a standard ClusterIP Service test.
 
-## 6. Gửi 300 yêu cầu và giữ cả bản ghi lỗi
+## 6. Sending 300 requests and preserving error records
 
-Chạy PowerShell sau trong terminal thứ hai. Đổi `$probeRun` ở mỗi lượt thử. Đoạn mã chỉ giữ kết quả trong bộ nhớ; không cần tạo file thống kê.
+Run the following PowerShell in a second terminal. Change `$probeRun` for each test run. The script keeps results in memory only; no statistics file is needed.
 
 ~~~powershell
 $probeRun = 'lb-run01'
 $probeTotal = 300
 $probeUrl = 'http://localhost:18080/probe'
 
-# Làm nóng riêng, không gộp vào mẫu đo.
+# Warm up separately; do not include in the measurement sample.
 1..6 | ForEach-Object {
     $warmId = '{0}-warm-{1:D3}' -f $probeRun, $_
     try {
         $null = Invoke-RestMethod -Method Get -Uri $probeUrl `
             -Headers @{ 'X-Request-Id' = $warmId } -TimeoutSec 5
     } catch {
-        Write-Warning ('Warm-up chưa thành công: {0}' -f $warmId)
+        Write-Warning ('Warm-up did not succeed: {0}' -f $warmId)
     }
 }
 
@@ -358,15 +358,15 @@ $probeRows = @(foreach ($index in 1..$probeTotal) {
             -Headers @{ 'X-Request-Id' = $requestId } -TimeoutSec 5
 
         if ($reply.requestId -ne $requestId) {
-            throw 'Request ID trong phản hồi không khớp.'
+            throw 'Request ID in response does not match.'
         }
         if ([string]::IsNullOrWhiteSpace([string]$reply.podName) -or
             [string]::IsNullOrWhiteSpace([string]$reply.podUid) -or
             $reply.podName -eq 'local' -or $reply.podUid -eq 'local') {
-            throw 'Phản hồi thiếu định danh Pod hợp lệ cho cluster.'
+            throw 'Response lacks valid cluster Pod identity.'
         }
         if ($reply.namespace -ne 'lb-lab') {
-            throw 'Phản hồi thuộc namespace ngoài phép thử.'
+            throw 'Response belongs to a namespace outside the test.'
         }
 
         $watch.Stop()
@@ -420,106 +420,106 @@ $probeDistribution | Format-Table -AutoSize
 $probeBad | Select-Object -First 10 | Format-Table -AutoSize
 ~~~
 
-`Invoke-RestMethod` đưa lỗi HTTP hoặc lỗi gọi vào nhánh `catch`. Các phản hồi thiếu định danh hoặc không khớp request ID cũng bị ghi nhận là mẫu lỗi, không bị bỏ qua. Lượt warm-up có ID riêng nên không lẫn vào 300 yêu cầu chính.
+`Invoke-RestMethod` routes HTTP or invocation errors into the `catch` branch. Responses lacking identity or with mismatched request IDs are also recorded as error samples rather than silently skipped. The warm-up batch uses distinct IDs so it does not mix into the 300 main requests.
 
-Nếu toàn bộ yêu cầu thất bại, bảng phân phối rỗng; không có phép chia cho không vì không có nhóm thành công nào để tính. Hãy xử lý lỗi trước khi bàn về cân bằng tải.
+If every request fails, the distribution table is empty; there is no division by zero because there are no success groups to compute over. Fix the errors before analyzing load balancing.
 
-Mẫu đo trên đếm **phản hồi hợp lệ mà trình gửi nhận được**. Nó không đếm đầy đủ mọi lần backend đã thực thi: một backend có thể xử lý xong nhưng phản hồi bị mất hoặc caller bị timeout. Bởi vậy vẫn cần log để đối chiếu khi có lỗi.
+This sample counts **valid responses received by the sender**. It does not capture every execution on the backend: a backend might finish processing while the response is lost or the caller times out. Logs remain necessary for cross-checking errors.
 
-## 7. Đọc kết quả theo giả thiết của lượt thử
+## 7. Reading results under the test assumptions
 
-Ví dụ minh họa một lượt ổn định:
+Illustrative example of a steady run:
 
-| Pod | Phản hồi hợp lệ | Tỷ lệ trên 300 phản hồi |
+| Pod | Valid responses | Share of 300 responses |
 | --- | ---: | ---: |
-| replica-echo-…-q2m8v | 100 | 33,33% |
-| replica-echo-…-r6n4b | 100 | 33,33% |
-| replica-echo-…-t9k7p | 100 | 33,33% |
+| replica-echo-…-q2m8v | 100 | 33.33% |
+| replica-echo-…-r6n4b | 100 | 33.33% |
+| replica-echo-…-t9k7p | 100 | 33.33% |
 
-Đây là số liệu minh họa, không phải kết quả đo sẵn của cluster. Luôn so sánh các UID quan sát được với ảnh chụp tập Pod trước và sau phép đo; chỉ thấy ba tên bất kỳ chưa đủ để xác nhận đó là đúng ba bản sao dự kiến.
+These are illustrative numbers, not pre-measured cluster output. Always compare observed UIDs against pre- and post-test Pod snapshots; seeing any three names is not enough to confirm they are the three expected replicas.
 
-Gọi `N_ok` là số phản hồi hợp lệ và `n_i` là số phản hồi của Pod thứ i:
+Let `N_ok` be the number of valid responses and `n_i` be the response count for Pod i:
 
 ~~~text
-Tỷ lệ phản hồi của Pod i = n_i / N_ok × 100%
-Tổng phản hồi hợp lệ + tổng mẫu lỗi = số yêu cầu đã gửi
+Response share of Pod i = n_i / N_ok × 100%
+Total valid responses + total error samples = total requests sent
 ~~~
 
-Nếu ba instance cố định, một caller, không có tải nền, retry, lọc instance hoặc tùy biến thuật toán, kết quả round-robin phải thể hiện việc luân phiên lựa chọn; với đúng 300 lựa chọn thành công, bạn kỳ vọng khoảng 100 cho mỗi instance. Không cần giả định Pod nào được chọn đầu tiên.
+With three fixed instances, one caller, and no background load, retries, instance filters, or custom algorithms, round-robin output should show alternating selection; across 300 successful selections, you expect roughly 100 per instance. Do not assume which Pod is selected first.
 
-Không lấy bảng minh họa làm cam kết chung cho mọi đường gọi. Thuật toán ngẫu nhiên có sai lệch thống kê; nhiều caller có trạng thái lựa chọn độc lập; proxy, chính sách định tuyến, lỗi và thay đổi membership có thể làm số phản hồi khác số lần được chọn. Nếu đang dùng round-robin trong điều kiện kiểm soát mà lệch lớn, cần tìm nguyên nhân thay vì tự coi đó là ngẫu nhiên.
+Do not treat the illustrative table as a universal guarantee for every call path. Random algorithms exhibit statistical variance; multiple callers keep independent selection state; proxies, routing policies, errors, and membership changes can make response counts diverge from selection counts. If controlled round-robin skews heavily, investigate the cause rather than dismissing it as randomness.
 
-Ba mức kết luận cần tách rõ:
+Separate three conclusion tiers:
 
-1. **Có phân phối:** nhiều UID thuộc tập backend dự kiến đã trả lời.
-2. **Đủ độ bao phủ:** mọi UID dự kiến trong cửa sổ ổn định đều có phản hồi; Pod không xuất hiện phải tính là 0 khi đối chiếu.
-3. **Phù hợp chính sách:** tỷ lệ, chuỗi lựa chọn và lỗi phù hợp với thuật toán cùng điều kiện thực tế đã ghi nhận.
+1. **Distribution occurred:** multiple UIDs from the expected backend set answered.
+2. **Full coverage:** every expected UID during the steady window answered; an absent Pod must be counted as 0 when reconciling.
+3. **Policy match:** ratios, selection sequence, and errors match the algorithm and recorded test conditions.
 
-Ba Pod nhận số yêu cầu bằng nhau chưa chứng minh CPU, thời gian xử lý hay số tác vụ đang chạy bằng nhau. Muốn đánh giá tải tài nguyên, cần đo thêm thời gian phản hồi, số yêu cầu đang xử lý và tài nguyên từng Pod.
+Three Pods receiving equal request counts does not prove equal CPU, processing time, or active task count. To assess resource load, also measure response times, concurrency, and per-Pod resource usage.
 
-## 8. Đối chiếu request ID với log backend
+## 8. Cross-checking request IDs with backend logs
 
-Sau lượt đo, đọc log của tất cả Pod backend:
+After the run, inspect logs across all backend Pods:
 
 ~~~powershell
 kubectl -n lb-lab logs -l app=replica-echo --all-containers=true --prefix=true --tail=-1 --max-log-requests=10 --since=15m
 ~~~
 
-Chọn một request ID cụ thể để kiểm tra đường đi:
+Pick a specific request ID to verify the path:
 
 ~~~powershell
 kubectl -n lb-lab logs -l app=replica-echo --all-containers=true --prefix=true --tail=-1 --max-log-requests=10 --since=15m |
     Select-String -SimpleMatch 'requestId=lb-run01-001 '
 ~~~
 
-Một dòng log minh họa:
+An illustrative log line:
 
 ~~~text
 replica_probe requestId=lb-run01-001 pod=replica-echo-7b96c76c5c-q2m8v uid=80484e89-1bc5-4e5b-b602-31a66ab9eb74
 ~~~
 
-Dòng log đặt trước khi trả phản hồi chứng minh handler đã được gọi tới điểm ghi log; nó không chứng minh trình gửi nhận thành công. Đối chiếu cùng request ID, Pod UID và kết quả phía trình gửi.
+A log line emitted before returning the response proves the handler reached the log statement; it does not prove the sender received the response. Cross-check the same request ID, Pod UID, and sender-side outcome.
 
-Nếu cùng ID xuất hiện nhiều lần, xem xét retry hoặc client gửi lại trước khi kết luận một yêu cầu được nhân bản. Khi thống kê log, lọc đúng các ID thuộc lượt đo và loại ID `warm`; endpoint health, tải nền và lượt thử khác không nằm trong mẫu 300 yêu cầu này.
+If the same ID appears multiple times, check retries or client resubmissions before concluding a request was duplicated. When aggregating logs, filter strictly to IDs from the run and exclude `warm` IDs; health endpoints, background load, and other runs do not belong in this 300-request sample.
 
-`--since` chỉ bao phủ cửa sổ đã chọn. Pod bị xóa hoặc container khởi động lại có thể khiến log hiện tại thiếu dữ liệu; với điều tra dài hơn, cần hệ thống tập trung log và metadata Pod. Không suy ra backend chưa xử lý chỉ vì một lệnh đọc log không tìm thấy ID.
+`--since` covers only the specified window. Deleted Pods or restarted containers can leave current logs incomplete; longer investigations require centralized logging and Pod metadata. Do not infer the backend never processed a request just because one log query missed the ID.
 
-## 9. Khi chỉ thấy một bản sao trả lời
+## 9. When only one replica responds
 
-| Hiện tượng | Kiểm tra tiếp theo | Hướng giải thích |
+| Symptom | Check next | Direction of explanation |
 | --- | --- | --- |
-| Chỉ một UID, nhưng đã port-forward tới backend | Xem đích của lệnh port-forward | Lượt đo bị cố định vào một backend |
-| Ba Pod Running nhưng chỉ một endpoint Ready | Readiness, selector, EndpointSlice | Số Pod tồn tại khác số đích đủ điều kiện nhận tải |
-| Ba endpoint đúng nhưng caller báo không có instance | Namespace, filter discovery, RBAC, log đồng bộ | Caller chưa có cùng góc nhìn với API Kubernetes |
-| HTTP thành công nhưng luôn trả `local` | Biến môi trường và image backend | Thiếu dữ liệu định danh để đo |
-| Dùng WebClient tạo thủ công và thấy lệch | Bean được inject, qualifier, chế độ đang chạy | Chưa chứng minh lời gọi đi qua Spring Cloud LoadBalancer |
-| Lệch khi đi qua Service | Session affinity, kết nối được tái sử dụng, proxy hoặc mesh | Hành vi thuộc đường mạng Service và chuỗi proxy |
-| Một UID biến mất giữa lượt | Rollout, scale, readiness, lỗi mạng, cache discovery | Cửa sổ đo không còn tập backend cố định |
-| Log có nhiều dòng cùng ID | Retry từng tầng, thao tác gửi lại | Số lần thực thi có thể lớn hơn số yêu cầu logic |
+| Only one UID, yet port-forwarded to backend | Check target of the port-forward command | Test run was pinned to one backend |
+| Three Running Pods yet only one Ready endpoint | Readiness, selector, EndpointSlice | Existing Pod count differs from eligible target count |
+| Three valid endpoints yet caller reports no instances | Namespace, discovery filters, RBAC, sync logs | Caller lacks the same view as the Kubernetes API |
+| HTTP succeeds yet always returns `local` | Environment variables and backend image | Missing identity data for measurement |
+| Using manually constructed WebClient and seeing skew | Injected bean, qualifier, active mode | Call is not proven to traverse Spring Cloud LoadBalancer |
+| Skew when going through Service | Session affinity, reused connections, proxy or mesh | Behavior belongs to Service network path and proxy chain |
+| One UID disappears mid-run | Rollout, scale, readiness, network error, discovery cache | Measurement window no longer had a fixed backend set |
+| Logs show multiple lines for same ID | Per-layer retries, resubmissions | Executions may exceed logical request count |
 
-Kubernetes Service có thể duy trì session affinity theo IP client khi cấu hình `ClientIP`. Ngoài ra, trên đường Service, nhiều yêu cầu HTTP có thể dùng lại một kết nối đã được ánh xạ tới một endpoint. Vì vậy, không thể đòi hỏi mỗi yêu cầu HTTP trong cùng kết nối đều được chọn lại Pod. Chi tiết phụ thuộc cơ chế mạng và proxy đang dùng. Xem [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/).
+A Kubernetes Service can maintain client-IP session affinity when `ClientIP` is configured. In addition, on the Service path, multiple HTTP requests can reuse one connection already mapped to an endpoint. Thus you cannot demand every HTTP request over the same connection pick a new Pod. Details depend on the active networking and proxy mechanisms. See [Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/).
 
-Trong chế độ `POD`, LoadBalancer phía ứng dụng chọn instance cho lời gọi trước khi kết nối đến địa chỉ đích. Connection pool không tự biến ba địa chỉ Pod đã được chọn thành một địa chỉ Pod duy nhất. Hãy kiểm tra tập instance thực tế và bean client trước khi quy mọi sự lệch cho keep-alive.
+In `POD` mode, application-side LoadBalancer selects an instance for the call before connecting to the target address. Connection pools do not collapse three selected Pod addresses into a single Pod address. Check the actual instance list and client bean before blaming every skew on keep-alive.
 
-## 10. Mở rộng có kiểm soát sau lượt thử ổn định
+## 10. Controlled expansion after a steady baseline run
 
-Chỉ thay một yếu tố mỗi lượt và dùng request ID với tiền tố mới:
+Change only one factor per run and use a new request ID prefix:
 
-- **Tăng backend từ ba lên bốn bản sao:** đợi Pod mới Ready, đối chiếu endpoint và để discovery đồng bộ, rồi chạy một cửa sổ đo mới. UID mới cần xuất hiện trong mẫu mới; không gộp cửa sổ trước và sau scale để đòi tỷ lệ 25% cho toàn bộ dữ liệu.
-- **Thử chế độ `SERVICE`:** triển khai lại caller với cấu hình tương ứng rồi đo lại, ghi nhận chính sách Service và kết nối. Không dùng tính luân phiên của lượt `POD` làm chuẩn bắt buộc cho lượt này.
-- **Tăng caller lên nhiều bản sao:** bỏ giả định một caller cố định và bổ sung định danh caller vào log hoặc dữ liệu quan sát. Một phiên port-forward vẫn chỉ vào một Pod caller được chọn, nên không tự tạo phép thử nhiều caller.
-- **Quan sát backend rời tập Ready:** chỉ thực hiện trong lab có kiểm soát; theo dõi thời điểm endpoint, discovery và phản hồi thay đổi. Các lỗi trong giai đoạn chuyển tiếp phải được giữ lại để đánh giá, không bị xóa khỏi kết quả.
+- **Scale backend from three to four replicas:** wait for the new Pod to become Ready, verify endpoints and let discovery sync, then run a fresh measurement window. The new UID should appear in the new sample; do not merge pre- and post-scale windows to demand a 25% share across combined data.
+- **Test `SERVICE` mode:** redeploy the caller with the corresponding config and re-measure, noting Service policies and connections. Do not treat `POD` mode's strict alternation as a mandatory standard for this run.
+- **Scale callers to multiple replicas:** drop the single-caller assumption and include caller identity in logs or observation data. A single port-forward session still targets one selected caller Pod, so it does not exercise multi-caller load on its own.
+- **Observe a backend leaving Ready:** run only in a controlled lab; track when endpoints, discovery, and responses change. Retain transition-window errors for evaluation rather than stripping them from results.
 
-ConfigMap hoặc Configuration Watcher có thể phục vụ các bài cập nhật cấu hình khác trong module. Với phép đo hiện tại, phải biết cấu hình nào thực sự đang có hiệu lực tại caller; sửa nguồn cấu hình chưa đồng nghĩa giá trị chế độ LoadBalancer đã đổi trong tiến trình đang chạy.
+ConfigMap or Configuration Watcher can serve other configuration-update lessons in this module. For this measurement, know which config is actually effective at the caller; editing a config source does not mean the LoadBalancer mode changed inside a running process.
 
-## 11. Tiêu chí hoàn tất thực hành
+## 11. Completion criteria for the lab
 
-Một bản ghi kết quả đủ để người khác kiểm chứng cần có:
+A verification record sufficient for someone else to audit should contain:
 
-- Namespace, service ID, mode `POD` hoặc `SERVICE`, thuật toán nếu có tùy biến, số caller và thời gian đo.
-- Tập Pod name/UID dự kiến cùng trạng thái Ready ở đầu và cuối cửa sổ đo.
-- Tổng yêu cầu gửi, tổng phản hồi hợp lệ, tổng lỗi và số phản hồi theo từng UID, bao gồm UID dự kiến có số đếm bằng 0.
-- Ít nhất một request ID được đối chiếu giữa dữ liệu trình gửi và log đúng backend.
-- Giải thích mức kết luận: có phân phối, đủ độ bao phủ và có phù hợp chính sách trong điều kiện đã thử hay không.
+- Namespace, service ID, `POD` or `SERVICE` mode, any custom algorithm, caller count, and measurement timestamp.
+- Expected Pod name/UID set with Ready states at the start and end of the measurement window.
+- Total requests sent, total valid responses, total errors, and response counts per UID, including expected UIDs with a count of 0.
+- At least one request ID correlated between sender data and the matching backend's logs.
+- Conclusion level explained: whether distribution occurred, full coverage was achieved, and behavior matched policy under recorded conditions.
 
-Kết quả quan sát có giá trị khi bạn chỉ ra được **yêu cầu nào đã tới Pod nào, qua cơ chế chọn đích nào và trong cửa sổ điều kiện nào**. Đó là cơ sở để quyết định Spring Cloud LoadBalancer có cần thiết cho đường gọi của ứng dụng hay cơ chế Service của Kubernetes đã đáp ứng yêu cầu triển khai.
+Observation data is valuable when you can point to **which request reached which Pod, via which target-selection mechanism, and within what condition window**. That provides the basis to decide whether Spring Cloud LoadBalancer is necessary for the application's call path or whether Kubernetes Service mechanics already satisfy deployment requirements.

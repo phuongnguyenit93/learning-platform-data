@@ -1,70 +1,70 @@
-# Dùng mô hình Transformers qua ONNX và chuẩn bị tài nguyên suy luận
+# Using Transformers Models via ONNX and Preparing Inference Resources
 
-Spring AI có thể tạo embedding ngay trong ứng dụng Java bằng `TransformersEmbeddingModel`. Implementation này chạy một mô hình sentence transformer đã được xuất sang định dạng ONNX thông qua ONNX Runtime và các thư viện của Deep Java Library (DJL). Nhờ đó, ứng dụng có thể tạo vector cục bộ mà không cần gửi từng đoạn văn bản đến một dịch vụ embedding từ xa.
+Spring AI can generate embeddings directly inside a Java application using `TransformersEmbeddingModel`. This implementation runs a sentence transformer model exported to ONNX format via ONNX Runtime and Deep Java Library (DJL) dependencies. As a result, the application can generate vectors locally without sending every passage to a remote embedding service.
 
-Để triển khai, bạn cần chuẩn bị hai tài nguyên tương thích với nhau: mô hình `model.onnx` và tokenizer `tokenizer.json`. Công cụ Python như `optimum-cli` được dùng ở bước xuất mô hình; khi ứng dụng chạy, Spring AI sử dụng các artifact đã xuất trong môi trường Java. Sau khi chuẩn bị model, cần cấu hình nguồn tài nguyên, cache, tokenizer, thiết bị CPU/GPU và dung lượng phù hợp cho quá trình suy luận.
+To deploy it, you need two mutually compatible artifacts: the `model.onnx` model file and the `tokenizer.json` tokenizer file. A Python tool such as `optimum-cli` is used during the model export step; at runtime, Spring AI loads the exported artifacts inside the Java environment. After preparing the model, you must configure resource URIs, caching, tokenizer options, CPU/GPU devices, and sufficient compute capacity for inference.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, lựa chọn Transformers qua ONNX phù hợp khi muốn kiểm soát nơi chạy embedding, giảm phụ thuộc vào API bên ngoài hoặc triển khai trong môi trường có yêu cầu dữ liệu ở lại hạ tầng của tổ chức. Chất lượng truy xuất vẫn phụ thuộc vào model, cách chunking, dữ liệu và metric; chạy cục bộ không tự động làm embedding tốt hơn.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, using Transformers via ONNX fits scenarios where you want control over where embeddings run, reduced reliance on external APIs, or compliance with requirements keeping data inside organizational infrastructure. Retrieval quality still depends on the model, chunking strategy, data, and metrics; running locally does not automatically improve embeddings.
 
-## 1. Kiến trúc suy luận ONNX trong Spring AI
+## 1. ONNX Inference Architecture in Spring AI
 
-ONNX (*Open Neural Network Exchange*) là định dạng biểu diễn mô hình học máy để các runtime tương thích có thể thực thi mô hình. ONNX không phải là một model embedding cụ thể và cũng không tự quyết định cách ứng dụng chia văn bản hay lưu vector.
+ONNX (*Open Neural Network Exchange*) is a machine learning model representation format that compatible runtimes can execute. ONNX is not a specific embedding model, nor does it decide how your application splits text or stores vectors.
 
-Với Transformers embedding, luồng xử lý có thể mô tả như sau:
+For Transformers embeddings, the processing flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Văn bản đầu vào"] --> B["Tokenizer: tokenizer.json"]
+    A["Input text"] --> B["Tokenizer: tokenizer.json"]
     B --> C["Token IDs, attention mask"]
-    C --> D["ONNX Runtime thực thi model.onnx"]
-    D --> E["Tensor đầu ra của model"]
-    E --> F["TransformersEmbeddingModel xử lý kết quả"]
-    F --> G["Vector embedding"]
-    G --> H["VectorStore hoặc ứng dụng"]
+    C --> D["ONNX Runtime executes model.onnx"]
+    D --> E["Model output tensor"]
+    E --> F["TransformersEmbeddingModel processes result"]
+    F --> G["Embedding vector"]
+    G --> H["VectorStore or application"]
 ```
 
-Spring AI cung cấp `TransformersEmbeddingModel`, một implementation của `EmbeddingModel`. Theo tài liệu Spring AI, implementation này sử dụng các mô hình sentence transformer được xuất sang ONNX; DJL và Microsoft ONNX Java Runtime tham gia tải tokenizer, thực thi mô hình và tính embedding.
+Spring AI provides `TransformersEmbeddingModel`, an implementation of `EmbeddingModel`. According to Spring AI documentation, this implementation uses sentence transformer models exported to ONNX; DJL and the Microsoft ONNX Java Runtime participate in loading the tokenizer, executing the model, and computing embeddings.
 
-Các thành phần chính:
+Core components:
 
-| Thành phần | Vai trò | Tài nguyên cần chuẩn bị |
+| Component | Role | Artifacts / resources required |
 |---|---|---|
-| Sentence Transformer | Mô hình đã được huấn luyện để tạo biểu diễn câu hoặc đoạn văn. | Model gốc và thông tin model card, revision, license. |
-| Tokenizer | Chuyển văn bản thành token IDs và các tensor đầu vào cần thiết. | `tokenizer.json` cùng cấu hình tokenization phù hợp. |
-| ONNX model | Biểu diễn đồ thị tính toán để runtime thực thi. | `model.onnx`, đôi khi kèm external data. |
-| ONNX Runtime | Thực thi đồ thị ONNX trên CPU hoặc execution provider phù hợp. | Runtime native tương thích với hệ điều hành, kiến trúc và thiết bị. |
-| TransformersEmbeddingModel | Kết nối tài nguyên ONNX với Spring AI `EmbeddingModel`. | Starter hoặc thư viện Transformers của Spring AI và cấu hình. |
-| Resource cache | Lưu tài nguyên tải từ URI từ xa trên máy chạy ứng dụng. | Thư mục cache có đủ dung lượng và quyền đọc/ghi. |
+| Sentence Transformer | Pre-trained model that generates sentence or passage representations. | Base model plus model card, revision, and license details. |
+| Tokenizer | Converts text into token IDs and required input tensors. | `tokenizer.json` and matching tokenization settings. |
+| ONNX model | Computation graph representation for runtime execution. | `model.onnx`, occasionally accompanied by external data files. |
+| ONNX Runtime | Executes the ONNX graph on CPU or a supported execution provider. | Native runtime compatible with OS, architecture, and device. |
+| TransformersEmbeddingModel | Bridges ONNX resources with Spring AI's `EmbeddingModel`. | Spring AI Transformers starter or library and configuration. |
+| Resource cache | Stores resources downloaded from remote URIs on the host machine. | Cache directory with adequate disk space and read/write permissions. |
 
-Quá trình này khác với gọi API embedding từ xa: sau khi model và tokenizer đã sẵn sàng trên máy, văn bản được xử lý trong tiến trình ứng dụng và không cần gửi đến endpoint embedding bên ngoài. Nếu model được tải từ Hugging Face hoặc một máy chủ artifact lúc khởi động, quá trình tải tài nguyên ban đầu vẫn cần mạng; có thể đóng gói artifact nội bộ hoặc dùng URI `file:`/`classpath:` để kiểm soát việc phân phối.
+This differs from calling a remote embedding API: once the model and tokenizer are present on the machine, text is processed inside the application process without sending data to an external embedding endpoint. If the model is downloaded from Hugging Face or an artifact server at startup, initial resource loading still requires network access; you can bundle artifacts internally or use `file:`/`classpath:` URIs to control distribution.
 
-## 2. Chọn mô hình Transformers phù hợp
+## 2. Selecting a Suitable Transformers Model
 
-Không phải mọi mô hình Transformer đều phù hợp để tạo sentence embedding. Hãy chọn mô hình được thiết kế hoặc đánh giá cho embedding văn bản, chẳng hạn các mô hình trong họ Sentence Transformers. Một mô hình ngôn ngữ chỉ sinh hidden states không mặc nhiên tạo ra vector câu có chất lượng truy xuất tốt.
+Not every Transformer model is suitable for generating sentence embeddings. Choose a model designed or evaluated for text embeddings, such as models in the Sentence Transformers family. A language model that merely outputs hidden states does not automatically produce sentence vectors with good retrieval quality.
 
-Trước khi xuất model, cần xác minh:
+Before exporting a model, verify:
 
-- **Nhiệm vụ:** model có được huấn luyện cho semantic similarity, retrieval hoặc sentence embedding không?
-- **Ngôn ngữ:** model có hỗ trợ ngôn ngữ của tài liệu và câu hỏi, bao gồm tiếng Việt và thuật ngữ chuyên ngành nếu cần không?
-- **Số chiều:** vector đầu ra có số chiều phù hợp với dung lượng lưu trữ và schema vector của hệ thống không?
-- **Giới hạn đầu vào:** model hỗ trợ tối đa bao nhiêu token; văn bản dài sẽ bị truncate hay cần chunk trước?
-- **Tokenizer:** tokenizer có đúng revision với model và có cung cấp cấu hình đặc biệt mà model yêu cầu không?
-- **Định dạng đầu ra:** tên output tensor và hình dạng tensor có tương thích với cấu hình `TransformersEmbeddingModel` không?
-- **License và nguồn gốc:** model có giấy phép phù hợp với mục đích triển khai, và có thể xác minh artifact đã tải không?
+- **Task:** Was the model trained for semantic similarity, retrieval, or sentence embeddings?
+- **Language:** Does the model support the language of your documents and queries, including Vietnamese and domain terminology if needed?
+- **Dimensions:** Does the output vector dimensionality fit your storage capacity and vector schema?
+- **Input limit:** How many tokens does the model accept at most; will long texts be truncated or should they be chunked first?
+- **Tokenizer:** Does the tokenizer match the exact model revision and include any special config required by the model?
+- **Output format:** Do the output tensor name and shape match `TransformersEmbeddingModel` settings?
+- **License and provenance:** Does the model license permit your deployment use case, and can you verify the downloaded artifacts?
 
-Một số mô hình như E5 yêu cầu tiền tố theo nhiệm vụ, ví dụ `query:` cho truy vấn và `passage:` cho nội dung được lập chỉ mục. Những quy ước như vậy là đặc tính của model. Ứng dụng cần áp dụng đúng hướng dẫn từ model card ở cả hai luồng; không giả định `TransformersEmbeddingModel` tự động thêm tiền tố.
+Some models such as E5 require task prefixes—for example, `query:` for search queries and `passage:` for indexed content. Such conventions are properties of the model. The application must apply the model card's instructions consistently across both flows; do not assume `TransformersEmbeddingModel` automatically prepends prefixes.
 
-Khi thay model, revision hoặc cách tiền xử lý, vector mới có thể thuộc một không gian embedding khác. Không trộn vector từ model cũ và mới trong cùng một index rồi kỳ vọng khoảng cách còn mang cùng ý nghĩa. Hãy có kế hoạch tạo lại embedding và cập nhật index khi thay đổi cấu hình này.
+When changing models, revisions, or preprocessing, the new vectors may belong to a different embedding space. Do not mix vectors from old and new models in the same index and expect distances to remain meaningful. Plan to regenerate embeddings and update the index whenever changing these settings.
 
-## 3. Xuất model và tokenizer sang ONNX
+## 3. Exporting the Model and Tokenizer to ONNX
 
-Tài liệu Spring AI hướng dẫn dùng `optimum-cli` để xuất một model Hugging Face. Ví dụ sau dùng `sentence-transformers/all-MiniLM-L6-v2` để minh họa; hãy chọn model dựa trên dữ liệu và yêu cầu của hệ thống.
+Spring AI documentation guides using `optimum-cli` to export a Hugging Face model. The example below uses `sentence-transformers/all-MiniLM-L6-v2` for illustration; select a model suited to your system's data and requirements.
 
-### 3.1. Chuẩn bị môi trường xuất model
+### 3.1. Preparing the Export Environment
 
-Quá trình export sử dụng Python như một công cụ chuẩn bị artifact. Tạo môi trường riêng để các gói export không ảnh hưởng đến môi trường chạy Java.
+The export process uses Python as an artifact-preparation tool. Create an isolated environment so export packages do not affect your Java runtime environment.
 
-Ví dụ trên Windows PowerShell:
+Example on Windows PowerShell:
 
 ```powershell
 py -m venv .venv
@@ -73,7 +73,7 @@ python -m pip install --upgrade pip
 python -m pip install optimum onnx onnxruntime sentence-transformers
 ```
 
-Trên Linux hoặc macOS, có thể tạo và kích hoạt môi trường bằng:
+On Linux or macOS, create and activate the environment with:
 
 ```bash
 python3 -m venv .venv
@@ -82,11 +82,11 @@ python -m pip install --upgrade pip
 python -m pip install optimum onnx onnxruntime sentence-transformers
 ```
 
-Nếu PowerShell chặn kích hoạt script, hãy làm theo chính sách thực thi Python/PowerShell của môi trường phát triển; không cần thay đổi chính sách bảo mật toàn máy chỉ để chạy ví dụ.
+If PowerShell blocks script activation, follow the Python/PowerShell execution policy for your development environment; do not weaken machine-wide security policies solely to run the example.
 
-### 3.2. Xuất model
+### 3.2. Exporting the Model
 
-Chạy lệnh:
+Run the command:
 
 ```bash
 optimum-cli export onnx \
@@ -94,13 +94,13 @@ optimum-cli export onnx \
   onnx-output
 ```
 
-Trên PowerShell, có thể viết lệnh trên một dòng:
+On PowerShell, you can write the command on a single line:
 
 ```powershell
 optimum-cli export onnx --model sentence-transformers/all-MiniLM-L6-v2 onnx-output
 ```
 
-Thư mục đầu ra của ví dụ chứa các tài nguyên chính như:
+The output directory in this example contains primary artifacts such as:
 
 ```text
 onnx-output/
@@ -108,24 +108,24 @@ onnx-output/
 └── tokenizer.json
 ```
 
-Một số model hoặc cách export có thể sinh thêm tệp cấu hình, vocabulary hoặc external data. Giữ đầy đủ các tệp mà model yêu cầu; không chỉ copy `model.onnx` nếu graph còn tham chiếu tài nguyên bên ngoài.
+Some models or export options generate additional configuration files, vocabularies, or external data files. Keep all files required by the model; do not copy only `model.onnx` if the graph references external assets.
 
-### 3.3. Kiểm tra artifact trước khi đưa vào ứng dụng
+### 3.3. Verifying Artifacts Before Integrating into the Application
 
-Trước khi cấu hình Spring Boot, hãy xác nhận:
+Before configuring Spring Boot, verify:
 
-1. Lệnh export hoàn tất và không báo lỗi.
-2. `model.onnx` tồn tại, có kích thước hợp lý và có thể được mở bằng công cụ kiểm tra ONNX.
-3. `tokenizer.json` được lấy từ cùng model và revision với model ONNX.
-4. Tên output node của model khớp với cấu hình Spring AI.
-5. Model tạo được vector với số chiều mong đợi trên một vài câu thử nghiệm.
-6. Các câu cùng ý nghĩa có xu hướng gần nhau hơn các câu không liên quan trên tập kiểm tra nhỏ phù hợp với ngôn ngữ và miền dữ liệu.
+1. The export command completed without errors.
+2. `model.onnx` exists, has a reasonable file size, and opens cleanly in an ONNX inspection tool.
+3. `tokenizer.json` comes from the exact same model and revision as the ONNX model.
+4. The model's output node name matches your Spring AI configuration.
+5. The model produces vectors with the expected dimensions on a few sample sentences.
+6. Semantically similar sentences tend to be closer than unrelated sentences on a small test set suited to your language and domain.
 
-Việc export thành công chỉ xác nhận tạo được artifact ONNX. Nó chưa chứng minh embedding có chất lượng tốt cho tập tài liệu của ứng dụng. Cần đánh giá riêng retrieval trên bộ truy vấn có nhãn.
+A successful export only confirms that ONNX artifacts were created. It does not prove embedding quality is adequate for your application's corpus. Retrieval quality must be evaluated separately using a labeled query set.
 
-## 4. Thêm dependency Transformers vào Spring Boot
+## 4. Adding the Transformers Dependency to Spring Boot
 
-Với Spring Boot, cách thuận tiện là dùng starter:
+With Spring Boot, the convenient approach is using the starter:
 
 **Maven**
 
@@ -144,21 +144,21 @@ dependencies {
 }
 ```
 
-Sử dụng Spring AI BOM để quản lý phiên bản các artifact đồng nhất với phiên bản Spring AI mà ứng dụng chọn. Không nên tự đặt một phiên bản khác nhau cho starter và thư viện Spring AI nền tảng.
+Use the Spring AI BOM to manage artifact versions consistently with the Spring AI release your application adopts. Avoid specifying mismatched versions between the starter and core Spring AI libraries.
 
-Trong cấu hình hiện hành, model embedding được chọn bằng thuộc tính cấp cao `spring.ai.model.embedding`. Đặt giá trị `transformers` để bật auto-configuration này:
+In the current configuration, the embedding model is selected via the top-level property `spring.ai.model.embedding`. Set its value to `transformers` to enable this auto-configuration:
 
 ```properties
 spring.ai.model.embedding=transformers
 ```
 
-Tài liệu Spring AI hiện hành ghi nhận `spring.ai.embedding.transformer.enabled` đã bị loại bỏ; không dùng thuộc tính cũ này để bật/tắt implementation. Tên starter và thuộc tính có thể thay đổi giữa các dòng Spring AI, vì vậy hãy đối chiếu tài liệu đúng BOM đang dùng trước khi nâng cấp.
+Current Spring AI documentation notes that `spring.ai.embedding.transformer.enabled` has been removed; do not use that legacy property to toggle the implementation. Starter and property names can change across Spring AI lines, so verify against the documentation for your exact BOM before upgrading.
 
-## 5. Cấu hình model và tokenizer
+## 5. Configuring the Model and Tokenizer
 
-Spring AI hỗ trợ cấu hình URI của ONNX model và tokenizer bằng các thuộc tính `spring.ai.embedding.transformer.*`. Có thể tham chiếu tài nguyên từ `classpath:`, `file:` hoặc `https:`.
+Spring AI supports configuring URIs for the ONNX model and tokenizer via `spring.ai.embedding.transformer.*` properties. Resources can be referenced via `classpath:`, `file:`, or `https:`.
 
-Ví dụ đóng gói hai tệp trong resources của ứng dụng:
+Example packaging both files inside application resources:
 
 ```text
 src/main/resources/
@@ -168,7 +168,7 @@ src/main/resources/
         └── tokenizer.json
 ```
 
-Cấu hình `application.properties`:
+`application.properties` configuration:
 
 ```properties
 spring.ai.model.embedding=transformers
@@ -181,72 +181,72 @@ spring.ai.embedding.transformer.cache.directory=${SPRING_AI_MODEL_CACHE:${java.i
 spring.ai.embedding.transformer.metadata-mode=NONE
 ```
 
-Khi model và tokenizer được đóng gói trong ứng dụng, URI `classpath:` giúp phát hành chúng cùng artifact ứng dụng. Nếu dùng URL HTTPS, resource cache có thể tải và lưu bản sao cục bộ để các lần gọi sau không phải tải lại liên tục. Đặt thư mục cache ổn định và có quyền ghi phù hợp, đặc biệt trong container hoặc môi trường có nhiều replica.
+When the model and tokenizer are packaged inside the application, `classpath:` URIs ship them alongside the application artifact. When using HTTPS URLs, the resource cache downloads and stores a local copy so subsequent runs avoid repeated downloads. Configure a stable, writable cache directory, especially in containers or multi-replica deployments.
 
-Nếu muốn tải model trực tiếp từ Hugging Face, tài liệu Spring AI minh họa cấu hình model E5 như sau:
+If downloading the model directly from Hugging Face, Spring AI documentation illustrates configuring an E5 model as follows:
 
 ```properties
 spring.ai.embedding.transformer.onnx.model-uri=https://huggingface.co/intfloat/e5-small-v2/resolve/main/model.onnx
 spring.ai.embedding.transformer.tokenizer.uri=https://huggingface.co/intfloat/e5-small-v2/raw/main/tokenizer.json
 ```
 
-Đối với môi trường production, nên quản lý revision và checksum của artifact thay vì phụ thuộc một nhánh có thể thay đổi như `main`. Có thể tải model trong pipeline build/deploy, xác minh nguồn gốc rồi phân phối qua kho artifact nội bộ.
+For production environments, pin artifact revisions and verify checksums rather than depending on a mutable branch like `main`. You can fetch models in a build/deploy pipeline, verify provenance, and distribute them through an internal artifact repository.
 
-### 5.1. Các thuộc tính cấu hình đáng chú ý
+### 5.1. Notable Configuration Properties
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Property | Meaning | Notes |
 |---|---|---|
-| `spring.ai.model.embedding` | Chọn embedding model auto-configuration; dùng `transformers` cho implementation này. | Đây là thuộc tính chọn model cấp cao trong cấu hình hiện hành. |
-| `spring.ai.embedding.transformer.onnx.model-uri` | URI của tệp ONNX model. | Phải trỏ đến model đã export và tương thích tokenizer. |
-| `spring.ai.embedding.transformer.tokenizer.uri` | URI của `tokenizer.json`. | Dùng tokenizer cùng model và revision. |
-| `spring.ai.embedding.transformer.onnx.model-output-name` | Tên output node dùng để tính embedding. | Mặc định là `last_hidden_state`; thay nếu model có output name khác. |
-| `spring.ai.embedding.transformer.tokenizer.options` | Tùy chọn tokenizer như padding, truncation, max length, stride. | Chọn theo model và cách xử lý chunk. |
-| `spring.ai.embedding.transformer.cache.enabled` | Bật/tắt cache resource từ xa. | Mặc định được bật trong cấu hình hiện hành. |
-| `spring.ai.embedding.transformer.cache.directory` | Thư mục lưu tài nguyên được cache. | Mặc định nằm dưới `${java.io.tmpdir}/spring-ai-onnx-model`. |
-| `spring.ai.embedding.transformer.onnx.gpu-device-id` | ID thiết bị GPU dùng để thực thi ONNX. | Chỉ áp dụng khi giá trị không âm và runtime GPU đã được cài đặt tương thích. |
-| `spring.ai.embedding.transformer.metadata-mode` | Quy định nội dung/metadata của Document được đưa vào embedding. | Mặc định `NONE`; xác nhận cách implementation xử lý metadata. |
+| `spring.ai.model.embedding` | Selects the embedding model auto-configuration; use `transformers` for this implementation. | Top-level model selector property in current configuration. |
+| `spring.ai.embedding.transformer.onnx.model-uri` | URI of the ONNX model file. | Must point to an exported model compatible with the tokenizer. |
+| `spring.ai.embedding.transformer.tokenizer.uri` | URI of `tokenizer.json`. | Use the tokenizer matching the same model and revision. |
+| `spring.ai.embedding.transformer.onnx.model-output-name` | Name of the output node used to compute embeddings. | Defaults to `last_hidden_state`; change if the model uses a different output name. |
+| `spring.ai.embedding.transformer.tokenizer.options` | Tokenizer options such as padding, truncation, max length, and stride. | Choose based on the model and chunking strategy. |
+| `spring.ai.embedding.transformer.cache.enabled` | Enables/disables caching of remote resources. | Enabled by default in current configuration. |
+| `spring.ai.embedding.transformer.cache.directory` | Directory where cached resources are stored. | Defaults to `${java.io.tmpdir}/spring-ai-onnx-model`. |
+| `spring.ai.embedding.transformer.onnx.gpu-device-id` | GPU device ID used for ONNX execution. | Applies only when non-negative and a compatible GPU runtime is installed. |
+| `spring.ai.embedding.transformer.metadata-mode` | Controls how Document content/metadata is included in the embedding. | Defaults to `NONE`; confirm how the implementation handles metadata. |
 
-## 6. Chuẩn bị tài nguyên suy luận
+## 6. Preparing Inference Resources
 
-Chạy model cục bộ giúp kiểm soát dữ liệu và hạ tầng, nhưng ứng dụng phải tự cung cấp tài nguyên để tải model, tạo tensor và thực thi suy luận. Cần tính đến cả dung lượng lưu trữ, bộ nhớ, CPU/GPU, số luồng và concurrency.
+Running models locally gives you control over data and infrastructure, yet the application must provision its own resources to load the model, construct tensors, and run inference. Account for disk storage, memory, CPU/GPU, thread counts, and concurrency.
 
-### 6.1. Dung lượng đĩa và cache
+### 6.1. Disk Space and Cache
 
-Các tệp ONNX có thể lớn hơn nhiều so với JAR của ứng dụng. Hãy tính dung lượng cho:
+ONNX files can be much larger than your application JAR. Provision disk space for:
 
-- `model.onnx` và các tệp external data đi kèm nếu có.
-- `tokenizer.json` cùng các tệp cấu hình cần thiết.
-- Bản cache tải từ URI từ xa.
-- Các phiên bản model đang triển khai song song trong quá trình nâng cấp hoặc rollback.
-- Dung lượng log, file tạm và các thành phần khác của ứng dụng.
+- `model.onnx` and any accompanying external data files.
+- `tokenizer.json` and required configuration files.
+- Cached downloads fetched from remote URIs.
+- Model versions deployed concurrently during upgrades or rollbacks.
+- Logs, temporary files, and other application components.
 
-Không nên để cache quan trọng trong thư mục tạm bị xóa theo vòng đời container nếu ứng dụng phải tải lại model ở mỗi lần khởi động. Chọn một đường dẫn cố định, bảo đảm tiến trình Java có quyền đọc/ghi và theo dõi dung lượng còn trống.
+Do not place important caches inside ephemeral temporary directories wiped on container restart if that forces the application to re-download the model at every startup. Pick a persistent path, ensure the Java process has read/write permissions, and monitor available disk space.
 
-Khi thay model hoặc tokenizer, hãy cập nhật chúng như một bộ artifact có phiên bản. Cache cũ có thể khiến ứng dụng tiếp tục sử dụng tài nguyên không như mong muốn nếu đường dẫn hoặc chính sách cache không được quản lý rõ ràng. Có thể dùng thư mục cache theo phiên bản model và xác minh dimension sau khi khởi động.
+When upgrading a model or tokenizer, version them together as an artifact bundle. Stale cache entries can cause the application to keep loading unintended artifacts if paths or cache policies are not managed cleanly. Consider versioned cache directories per model and verify dimensions after startup.
 
-### 6.2. CPU và bộ nhớ
+### 6.2. CPU and Memory
 
-CPU là lựa chọn mặc định phù hợp để bắt đầu thử nghiệm. Tốc độ phụ thuộc vào kiến trúc CPU, số lõi, vector dimension, độ dài chuỗi, batch size và số request đồng thời. Không có một cấu hình RAM hoặc số lõi cố định phù hợp cho mọi model.
+CPU is a practical default for initial testing. Speed depends on CPU architecture, core count, vector dimensions, sequence length, batch size, and concurrent requests. No single RAM or core configuration fits every model.
 
-Khi lập ngân sách tài nguyên, cần đo:
+When budgeting resources, measure:
 
-- Bộ nhớ cần để tải model và tạo ONNX session.
-- Bộ nhớ cho tokenizer, token IDs, attention masks và tensor trung gian.
-- Bộ nhớ tăng theo batch size và độ dài chuỗi.
-- Mức sử dụng CPU và độ trễ khi có nhiều request đồng thời.
-- Bộ nhớ native của ONNX Runtime ngoài heap Java.
+- Memory required to load the model and initialize the ONNX session.
+- Memory for the tokenizer, token IDs, attention masks, and intermediate tensors.
+- Memory growth as batch size and sequence length increase.
+- CPU utilization and latency under concurrent requests.
+- Native memory allocated by ONNX Runtime outside the Java heap.
 
-Không chỉ nhìn `-Xmx` của JVM để kết luận tiến trình còn đủ bộ nhớ. Hãy theo dõi cả heap, native memory và RSS của tiến trình trong lúc khởi động, warm-up và tải đỉnh.
+Do not rely solely on JVM `-Xmx` to conclude the process has enough memory. Monitor heap, native memory, and process RSS during startup, warm-up, and peak load.
 
-### 6.3. GPU và ONNX Runtime GPU
+### 6.3. GPU and ONNX Runtime GPU
 
-Spring AI hỗ trợ chỉ định GPU device ID qua thuộc tính:
+Spring AI allows specifying a GPU device ID via property:
 
 ```properties
 spring.ai.embedding.transformer.onnx.gpu-device-id=0
 ```
 
-Để sử dụng GPU, cần thêm dependency ONNX Runtime GPU tương thích với phiên bản CUDA và driver của môi trường:
+To use a GPU, add the ONNX Runtime GPU dependency matching your environment's CUDA and driver versions:
 
 ```xml
 <dependency>
@@ -255,64 +255,64 @@ spring.ai.embedding.transformer.onnx.gpu-device-id=0
 </dependency>
 ```
 
-Quản lý phiên bản runtime GPU theo hướng dẫn ONNX Runtime và CUDA đang cài. Chỉ đặt `gpu-device-id` không tự cài driver, CUDA hoặc native provider còn thiếu. Nếu môi trường không đáp ứng, có thể bỏ thuộc tính hoặc dùng giá trị mặc định `-1` để thực thi theo cấu hình CPU.
+Manage the GPU runtime version according to the ONNX Runtime and CUDA installation guidelines. Setting `gpu-device-id` alone does not install missing drivers, CUDA libraries, or native providers. If the environment does not support GPU execution, omit the property or leave the default `-1` to run on CPU.
 
-GPU hữu ích khi model và tải suy luận đủ lớn để bù chi phí chuyển dữ liệu và khởi tạo execution provider. Với model nhỏ hoặc batch thấp, CPU có thể đáp ứng tốt hơn về độ đơn giản và tổng chi phí. Hãy đo throughput và p95 trên cùng tập dữ liệu thay vì mặc định GPU luôn nhanh hơn.
+GPUs pay off when the model and inference load are large enough to amortize data-transfer overhead and execution provider initialization. For small models or low batch sizes, CPU may be preferable for simplicity and total cost. Measure throughput and p95 on the same dataset instead of assuming GPU is always faster.
 
-### 6.4. Batch size, concurrency và độ dài đầu vào
+### 6.4. Batch Size, Concurrency, and Input Length
 
-Batch lớn có thể cải thiện hiệu suất xử lý nhiều đoạn, nhưng cũng làm tăng lượng tensor và bộ nhớ cần thiết. Với batch có các chuỗi dài ngắn khác nhau, tokenizer có thể cần padding để tạo tensor cùng kích thước.
+Larger batches can improve throughput across multiple passages, but they also increase tensor allocation and memory consumption. When a batch contains sequences of varying lengths, the tokenizer may need padding to produce uniformly shaped tensors.
 
-Hãy kiểm soát:
+Control the following:
 
-- Số văn bản trong mỗi batch.
-- Số token tối đa sau tokenization.
-- Số batch chạy đồng thời.
-- Giới hạn concurrency của endpoint hoặc worker ingestion.
-- Timeout, hàng đợi và cơ chế backpressure khi tải tăng.
+- Number of texts per batch.
+- Maximum token count after tokenization.
+- Number of concurrent batches.
+- Concurrency limits on endpoints or ingestion workers.
+- Timeouts, queuing, and backpressure under rising load.
 
-Tăng batch size hoặc concurrency từng bước, ghi nhận throughput, latency p50/p95 và RSS. Khi vượt ngưỡng tài nguyên, giảm concurrency hoặc chia batch nhỏ hơn; tránh để nhiều request lớn đồng thời làm tiến trình bị OOM.
+Increase batch size or concurrency incrementally while tracking throughput, p50/p95 latency, and RSS. When approaching resource limits, reduce concurrency or shrink batch sizes; avoid letting simultaneous large requests trigger OOM failures.
 
-## 7. Tokenization, padding và truncation
+## 7. Tokenization, Padding, and Truncation
 
-Tokenizer phải tương thích với model. Nó chuyển văn bản thành các tensor như token IDs và attention mask theo định dạng mà graph ONNX yêu cầu. Cấu hình sai có thể gây lỗi hình dạng tensor hoặc làm giảm chất lượng embedding.
+The tokenizer must match the model. It transforms text into tensors such as token IDs and attention masks in the shape expected by the ONNX graph. Misconfiguration can trigger tensor shape errors or degrade embedding quality.
 
-Các tùy chọn thường gặp gồm:
+Common options include:
 
-| Tùy chọn | Vai trò | Tác động |
+| Option | Role | Impact |
 |---|---|---|
-| `addSpecialTokens` | Thêm các token đặc biệt theo quy tắc model. | Có thể cần thiết để model diễn giải đầu vào đúng. |
-| `modelMaxLength` | Khai báo giới hạn độ dài theo model. | Giúp kiểm soát giới hạn token. |
-| `truncation` | Cắt phần token vượt giới hạn. | Tránh đầu vào quá dài nhưng có thể làm mất nội dung quan trọng. |
-| `padding` | Đệm các chuỗi ngắn để các tensor trong batch có cùng chiều dài. | Cần thiết với một số batch có độ dài không đồng nhất. |
-| `maxLength` | Đặt độ dài tối đa cho đầu vào sau tokenization. | Phải phù hợp giới hạn của model và chiến lược chunking. |
-| `stride` | Phần token chồng lấp khi áp dụng chiến lược chia/cắt cửa sổ. | Có thể giữ ngữ cảnh nhưng tăng lượng token xử lý. |
+| `addSpecialTokens` | Adds special tokens according to model rules. | Often required for the model to interpret inputs properly. |
+| `modelMaxLength` | Declares the model's maximum length limit. | Helps enforce token bounds. |
+| `truncation` | Cuts off tokens exceeding the limit. | Prevents oversized inputs, though important content may be lost. |
+| `padding` | Pads shorter sequences so batch tensors share equal length. | Required for batches containing variable-length texts. |
+| `maxLength` | Sets maximum length for inputs after tokenization. | Must align with model limits and chunking strategy. |
+| `stride` | Overlapping tokens when applying sliding-window splitting/truncation. | Preserves context at the cost of processing more tokens. |
 
-Ví dụ bật padding:
+Example enabling padding:
 
 ```properties
 spring.ai.embedding.transformer.tokenizer.options.padding=true
 ```
 
-Nếu nhận lỗi `Supplied array is ragged`, hãy kiểm tra cấu hình padding cho batch có chuỗi độ dài khác nhau. Truncation không nên được bật một cách máy móc: nếu văn bản dài bị cắt mất phần chứa câu trả lời, vector tạo ra có thể không đại diện cho toàn bộ nội dung. Hãy chunk tài liệu theo cấu trúc trước, sau đó đặt giới hạn token cho từng chunk.
+If you encounter the error `Supplied array is ragged`, check padding configuration for batches with varying sequence lengths. Do not enable truncation blindly: if long text is cut off past the section containing the answer, the resulting vector may fail to represent the full meaning. Chunk documents structurally first, then set token limits per chunk.
 
-## 8. Output node và tính tương thích của model ONNX
+## 8. Output Nodes and ONNX Model Compatibility
 
-Spring AI hiện đặt mặc định tên output node là `last_hidden_state`. Một số model xuất ONNX có thể dùng tên khác, ví dụ `token_embeddings`. Nếu model không có output node mà Spring AI đang tìm, ứng dụng có thể báo lỗi khi khởi tạo model.
+Spring AI currently defaults the output node name to `last_hidden_state`. Some ONNX-exported models use a different name, such as `token_embeddings`. If the model lacks the output node Spring AI looks for, the application may throw an error during model initialization.
 
-Có thể cấu hình tên output theo model:
+You can configure the output name per model:
 
 ```properties
 spring.ai.embedding.transformer.onnx.model-output-name=token_embeddings
 ```
 
-Không chọn tên output chỉ dựa trên việc nó có trong danh sách. Cần kiểm tra tài liệu model, cấu trúc ONNX và cách `TransformersEmbeddingModel` sử dụng tensor đầu ra. Nếu chọn nhầm tensor, ứng dụng có thể khởi động nhưng vector không có hình dạng hoặc ngữ nghĩa mong đợi.
+Do not pick an output name simply because it appears in a list. Inspect the model documentation, ONNX graph structure, and how `TransformersEmbeddingModel` consumes the output tensor. Selecting the wrong tensor can allow startup to succeed while producing vectors with unexpected shapes or semantics.
 
-Một số model lớn hơn 2 GB được xuất thành hai phần, ví dụ `model.onnx` và `model.onnx_data` (external data). Tệp external data phải được đặt đúng vị trí mà ONNX Runtime có thể tìm thấy cùng model. Tài liệu Spring AI hiện ghi nhận trường hợp này có giới hạn khi tải resource; với cấu hình được nêu trong tài liệu, cần đặt tệp `model.onnx_data` trong thư mục ứng dụng Spring Boot đang chạy. Hãy kiểm tra hướng dẫn đúng phiên bản Spring AI và ONNX Runtime trước khi triển khai model lớn dạng này.
+Some models larger than 2 GB are exported in two parts, such as `model.onnx` and `model.onnx_data` (external data). The external data file must reside where ONNX Runtime can locate it alongside the model. Current Spring AI documentation notes resource-loading limitations for this case; under the documented setup, `model.onnx_data` must be placed in the working directory of the running Spring Boot application. Verify guidance for your exact Spring AI and ONNX Runtime versions before deploying large models of this kind.
 
-## 9. Sử dụng EmbeddingModel trong ứng dụng
+## 9. Using EmbeddingModel in the Application
 
-Khi auto-configuration đã tạo bean, service chỉ cần inject `EmbeddingModel` và gọi API chuẩn. Ví dụ:
+Once auto-configuration registers the bean, services simply inject `EmbeddingModel` and call the standard API. For example:
 
 ```java
 import java.util.List;
@@ -342,57 +342,57 @@ public class LocalEmbeddingService {
 }
 ```
 
-Phần nghiệp vụ không cần biết ONNX Runtime đang thực thi ở CPU hay GPU. Tuy nhiên, các thuộc tính triển khai như cache, model URI, tokenizer, output name và device ID vẫn cần được quản lý ở cấu hình môi trường.
+Business logic does not need to know whether ONNX Runtime executes on CPU or GPU. However, deployment settings such as cache paths, model URIs, tokenizer options, output names, and device IDs still need environment-specific configuration management.
 
-Nếu dùng `VectorStore`, bạn thường có thể để vector store gọi `EmbeddingModel` đã được cấu hình khi nạp `Document` hoặc tìm kiếm. Tránh tự embed trước rồi gọi `VectorStore.add` nếu vector store cũng đang thực hiện bước đó, vì có thể tạo hai lần suy luận cho cùng dữ liệu.
+When using `VectorStore`, you can typically let the vector store invoke the configured `EmbeddingModel` during `Document` ingestion and search. Avoid pre-embedding manually and then passing documents to `VectorStore.add` if the vector store also performs embedding, as that can run inference twice on the same data.
 
-## 10. Kiểm thử trước khi đưa vào vận hành
+## 10. Pre-Production Testing
 
-Một model ONNX khởi tạo được chưa đủ để kết luận ứng dụng sẵn sàng. Hãy kiểm tra theo các lớp sau:
+An ONNX model that initializes successfully is not enough to declare the application production-ready. Validate across these layers:
 
-| Lớp kiểm tra | Nội dung | Kết quả mong đợi |
+| Test layer | Scope | Expected outcome |
 |---|---|---|
-| Tài nguyên | Model và tokenizer có tồn tại, tải được và đúng phiên bản. | Không lỗi URI, cache hoặc thiếu tệp. |
-| Khởi tạo runtime | ONNX session được tạo trên thiết bị dự kiến. | Ứng dụng khởi động và runtime không báo thiếu native provider. |
-| Đầu vào | Văn bản rỗng, văn bản thường, tiếng Việt, chuỗi dài và batch nhiều độ dài. | Tokenizer xử lý theo giới hạn đã cấu hình. |
-| Đầu ra | Số chiều, số vector và giá trị số. | Dimension nhất quán, không có NaN hoặc Infinity. |
-| Chất lượng | Các truy vấn có nhãn và đoạn liên quan đã biết. | Recall/precision đạt mục tiêu của ứng dụng. |
-| Hiệu năng | Warm-up, tải đơn, batch và tải đồng thời. | Latency, throughput và RSS nằm trong ngân sách. |
-| Khởi động lại | Dừng và khởi động ứng dụng với cache đã có. | Model được nạp lại đúng và không tải lại không cần thiết. |
+| Resources | Model and tokenizer exist, load cleanly, and match the expected version. | No URI errors, cache failures, or missing files. |
+| Runtime init | ONNX session initializes on the target device. | App starts and runtime reports no missing native providers. |
+| Inputs | Empty text, normal text, Vietnamese text, long strings, and variable-length batches. | Tokenizer enforces configured limits cleanly. |
+| Outputs | Dimensions, vector count, and numeric values. | Consistent dimensions, no NaN or Infinity values. |
+| Quality | Labeled queries with known relevant passages. | Recall/precision meet application targets. |
+| Performance | Warm-up, single requests, batches, and concurrent load. | Latency, throughput, and RSS stay within budget. |
+| Restart | Stop and restart the application with an existing cache. | Model reloads properly without unnecessary re-downloads. |
 
-Nên có bước warm-up với một vài văn bản đại diện trước khi nhận traffic thật. Lần suy luận đầu tiên có thể chậm hơn do tải tài nguyên, khởi tạo ONNX session và chuẩn bị runtime. Đo hiệu năng sau warm-up riêng với thời gian khởi động nguội.
+Include a warm-up step with a few representative texts before serving live traffic. The first inference call can be slower due to resource loading, ONNX session creation, and runtime initialization. Measure steady-state post-warm-up performance separately from cold-start time.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Troubleshooting steps |
 |---|---|---|
-| `Supplied array is ragged` | Batch có tensor đầu vào khác chiều dài nhưng tokenizer chưa padding. | Bật `spring.ai.embedding.transformer.tokenizer.options.padding=true`; kiểm tra cấu hình tokenizer. |
-| Không tìm thấy output `last_hidden_state` | Model ONNX dùng tên output khác. | Kiểm tra output node và đặt `spring.ai.embedding.transformer.onnx.model-output-name` đúng tên tương ứng. |
-| `Failed to find CUDA shared provider` | Cấu hình GPU nhưng thiếu `onnxruntime_gpu` hoặc runtime không khớp CUDA. | Kiểm tra dependency, phiên bản CUDA, driver và device ID; thử CPU để cô lập vấn đề. |
-| Không tải được model hoặc tokenizer | URI sai, mạng/TLS/proxy chặn, cache không ghi được hoặc artifact không tồn tại. | Kiểm tra URI từ môi trường chạy, quyền thư mục cache và khả năng truy cập nguồn artifact. |
-| Lỗi `model.onnx_data` | Model lớn hơn 2 GB dùng external data nhưng runtime không tìm thấy tệp đi kèm. | Kiểm tra vị trí external data và hướng dẫn tương thích của Spring AI/ONNX Runtime. |
-| Vector dimension không đúng schema | Model hoặc revision đã thay đổi, schema vector cũ chưa được cập nhật. | Kiểm tra dimension lúc khởi động và kế hoạch re-embed/migration. |
-| Kết quả retrieval kém | Model không phù hợp ngôn ngữ/nhiệm vụ, tiền tố sai, chunking hoặc tokenizer options không phù hợp. | Kiểm tra model card, tiền xử lý và benchmark trên bộ truy vấn có nhãn. |
-| Lần gọi đầu tiên quá chậm | Tải model, tạo session và warm-up diễn ra lần đầu. | Đưa warm-up vào giai đoạn khởi động và dùng cache bền vững. |
-| Ứng dụng thiếu bộ nhớ khi tải cao | Batch, độ dài chuỗi hoặc concurrency quá lớn; native runtime dùng thêm bộ nhớ. | Giảm batch/concurrency, đo RSS và phân bổ tài nguyên theo workload. |
+| `Supplied array is ragged` | Batch contains input tensors of differing lengths without tokenizer padding. | Enable `spring.ai.embedding.transformer.tokenizer.options.padding=true`; review tokenizer options. |
+| Output `last_hidden_state` not found | ONNX model uses a different output node name. | Inspect the ONNX output nodes and set `spring.ai.embedding.transformer.onnx.model-output-name` accordingly. |
+| `Failed to find CUDA shared provider` | GPU configured without `onnxruntime_gpu` or runtime mismatches CUDA. | Check dependency, CUDA version, GPU driver, and device ID; test CPU mode to isolate. |
+| Unable to load model or tokenizer | Wrong URI, network/TLS/proxy block, non-writable cache, or missing artifact. | Verify URI from runtime environment, cache directory permissions, and artifact reachability. |
+| `model.onnx_data` error | Model over 2 GB uses external data that runtime cannot locate. | Check external data placement and Spring AI / ONNX Runtime compatibility guidance. |
+| Vector dimension mismatches schema | Model or revision changed while old vector schema was not updated. | Check output dimensions at startup and follow re-embedding/migration plan. |
+| Poor retrieval results | Model unsuited to language/task, wrong prefixes, or poor chunking/tokenizer options. | Check model card, preprocessing, and benchmark against labeled queries. |
+| First call is too slow | Model loading, session creation, and warm-up occur on first invocation. | Trigger warm-up during startup and use a persistent cache. |
+| App runs out of memory under load | Batch size, sequence length, or concurrency too high; native runtime allocates extra memory. | Reduce batch/concurrency, monitor RSS, and size resources for workload. |
 
-## 12. Checklist triển khai
+## 12. Deployment Checklist
 
-- [ ] Chọn model sentence embedding phù hợp với ngôn ngữ và loại truy vấn.
-- [ ] Xác nhận model card, license, revision và checksum của artifact.
-- [ ] Xuất model thành ONNX và giữ `tokenizer.json` tương ứng.
-- [ ] Kiểm tra tên output node và số chiều vector.
-- [ ] Thêm `spring-ai-starter-model-transformers` và quản lý phiên bản bằng Spring AI BOM.
-- [ ] Cấu hình `spring.ai.model.embedding=transformers`.
-- [ ] Đặt URI model, tokenizer và thư mục cache phù hợp môi trường.
-- [ ] Chọn CPU hoặc cài runtime GPU tương thích CUDA trước khi cấu hình device ID.
-- [ ] Cấu hình padding, truncation và max length theo model và chiến lược chunking.
-- [ ] Kiểm tra bộ nhớ native, RSS, dung lượng đĩa, batch size và concurrency.
-- [ ] Warm-up và đo latency sau khi model đã được nạp.
-- [ ] Đánh giá retrieval bằng bộ truy vấn có nhãn trước khi phát hành.
-- [ ] Có quy trình thay model, re-embed dữ liệu và cập nhật schema vector.
+- [ ] Select a sentence embedding model suited to your language and query types.
+- [ ] Verify model card, license, revision, and artifact checksums.
+- [ ] Export the model to ONNX and keep the matching `tokenizer.json`.
+- [ ] Verify the output node name and vector dimensions.
+- [ ] Add `spring-ai-starter-model-transformers` and align versions with the Spring AI BOM.
+- [ ] Set `spring.ai.model.embedding=transformers`.
+- [ ] Configure model URI, tokenizer URI, and cache directory for the environment.
+- [ ] Choose CPU or install a CUDA-compatible GPU runtime before setting a GPU device ID.
+- [ ] Configure padding, truncation, and max length to match the model and chunking strategy.
+- [ ] Validate native memory, RSS, disk usage, batch size, and concurrency.
+- [ ] Warm up the model and measure latency after loading completes.
+- [ ] Evaluate retrieval against a labeled query set prior to release.
+- [ ] Establish a procedure for model swaps, data re-embedding, and vector schema updates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Transformers (ONNX) Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/onnx.html)
 - [Spring AI Reference: Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

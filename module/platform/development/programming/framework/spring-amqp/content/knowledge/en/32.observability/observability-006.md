@@ -1,18 +1,18 @@
-# Phân biệt độ trễ chờ trong queue với thời gian xử lý
+# Distinguishing Queue Wait Time from Processing Time
 
-Một hệ thống **Spring AMQP** có thể bị người dùng phản ánh rằng “đơn hàng mất 12 giây mới được cập nhật”, trong khi log của `@RabbitListener` cho thấy đoạn xử lý chỉ mất 80 ms. Hai con số không nhất thiết mâu thuẫn: sự kiện có thể đã **chờ trong RabbitMQ**, nằm trong **buffer/prefetch ở client**, hoặc bị **retry** trước khi được xử lý thành công.
+Users of a **Spring AMQP** system may report that "an order took 12 seconds to update", while `@RabbitListener` logs show processing took only 80 ms. Those two numbers do not necessarily contradict each other: the event may have **waited in RabbitMQ**, sat in a **client prefetch buffer**, or undergone **retries** before succeeding.
 
-Để quan sát hệ thống bất đồng bộ đáng tin cậy, cần phân biệt ít nhất ba đại lượng:
+For reliable observability of asynchronous systems, distinguish at least three quantities:
 
-- **Độ trễ chờ trong queue** (*queue waiting time*, *queue residence time*): khoảng từ khi message đã vào **queue cụ thể** đến khi broker gửi delivery tới consumer.
-- **Thời gian xử lý** (*processing/handler duration*): thời gian đoạn mã ứng dụng thực sự thực thi khi listener nhận quyền xử lý; có thể gồm gọi database, HTTP, chuyển đổi nghiệp vụ và transaction.
-- **Độ trễ đầu cuối** (*end-to-end/event latency*): khoảng từ một mốc nghiệp vụ hoặc publish đã định nghĩa đến khi kết quả nghiệp vụ được hoàn tất ở consumer. Nó có thể lớn hơn rất nhiều so với hai khoảng trên.
+- **Queue waiting time** (*queue residence time*): the interval from when a message enters a **specific queue** until the broker delivers it to a consumer.
+- **Processing time** (*handler duration*): the time application code actually executes once the listener runs; this can include database calls, HTTP requests, business transformations, and transactions.
+- **End-to-end latency** (*event latency*): the interval from a defined business or publish milestone until business results finish committing on the consumer. It can be far larger than either interval above.
 
-Bài thuộc chương **Quan sát hệ thống** của module **SPRING_AMQP**: kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, ACK/NACK, retry, dead-letter, metrics và distributed tracing để định vị thời gian chậm ở đúng tầng. Trọng tâm là **đo đúng đại lượng trước khi tối ưu**, thay vì chỉ nhìn một biểu đồ “latency” rồi suy đoán nguyên nhân.
+This lesson belongs to the **Observability** chapter of the **SPRING_AMQP** module: combining `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK, retries, dead-lettering, metrics, and distributed tracing to pinpoint where delays occur across layers. The emphasis is on **measuring the right quantity before optimizing**, rather than staring at a single "latency" chart and guessing the cause.
 
-## 1. Timeline của một message: chờ ở đâu, xử lý ở đâu?
+## 1. Timeline of a Message: Where Does It Wait, Where Is It Processed?
 
-Giả sử service Orders ghi đơn hàng, phát sự kiện `OrderCreated`, RabbitMQ định tuyến tới `billing.order-created` và Billing listener cập nhật database:
+Suppose the Orders service saves an order, emits `OrderCreated`, RabbitMQ routes it to `billing.order-created`, and the Billing listener updates its database:
 
 ```text
 Orders service         RabbitMQ broker                 Billing consumer
@@ -21,41 +21,41 @@ t0   |  DB commit           |                                |
      |                      |                                |
 t1   |-- publish ---------->|                                |
      |                      |                                |
-t2   |                 enqueue vào queue                      |
+t2   |                 enqueued into queue                   |
      |                      |                                |
-     |                [WAITING: ready]                        |
+     |                [WAITING: ready]                       |
      |                      |                                |
 t3   |                      |------ delivery --------------->|
      |                      |                                |
      |                      |                  [client prefetch / dispatch]
-t4   |                      |                         @RabbitListener bắt đầu
+t4   |                      |                         @RabbitListener starts
      |                      |                                |
      |                      |                         [BUSINESS PROCESSING]
      |                      |                                |
-t5   |                      |                         commit DB thành công
+t5   |                      |                         DB commit succeeded
      |                      |                                |
      |                      |<--------- ACK -----------------|
-t6   |                  broker ghi nhận ACK                  |
+t6   |                  broker records ACK                   |
      |                      |                                |
 ```
 
-Đặt các mốc:
+Define the milestones:
 
-| Mốc | Ý nghĩa | Ai có thể quan sát? |
+| Milestone | Meaning | Who can observe it? |
 |---|---|---|
-| `t0` | Giao dịch nghiệp vụ nguồn commit | Orders service hoặc nguồn outbox |
-| `t1` | Publisher bắt đầu gửi message | `RabbitTemplate` / producer instrumentation |
-| `t2` | Message được enqueue vào **queue đích** | Chủ yếu broker; không có timestamp per-message enqueue chuẩn qua RabbitTemplate |
-| `t3` | Broker giao message tới connection/consumer | Broker và client ở những mức quan sát khác nhau |
-| `t4` | Method `@RabbitListener` bắt đầu xử lý | Application listener |
-| `t5` | Tác dụng phụ nghiệp vụ/DB commit thành công | Business service/DB |
-| `t6` | Broker chấp nhận ACK của delivery | Broker; không trùng chính xác thời điểm method return |
+| `t0` | Source business transaction commits | Orders service or outbox source |
+| `t1` | Publisher begins sending the message | `RabbitTemplate` / producer instrumentation |
+| `t2` | Message is enqueued into the **target queue** | Primarily the broker; no standard per-message enqueue timestamp via `RabbitTemplate` |
+| `t3` | Broker delivers message to connection/consumer | Broker and client at different observability layers |
+| `t4` | `@RabbitListener` method begins handling | Application listener |
+| `t5` | Business side effect / DB commit succeeds | Business service / DB |
+| `t6` | Broker accepts the delivery ACK | Broker; does not coincide exactly with method return |
 
-Từ đó có các khoảng khác nhau:
+From this we get distinct intervals:
 
 ```text
 Producer/outbox delay       = t1 - t0
-Publish/routing overhead    = t2 - t1        (xấp xỉ, phụ thuộc broker)
+Publish/routing overhead    = t2 - t1        (approximate, broker-dependent)
 TRUE queue waiting          = t3 - t2
 Consumer dispatch/prefetch  = t4 - t3
 Business processing         = t5 - t4
@@ -64,21 +64,21 @@ End-to-end business latency = t5 - t0
 Publish-to-handler latency  = t4 - t1
 ```
 
-**Phân biệt quan trọng:** Với instrumentation chỉ ở publisher và listener, ta thường đo được `t4 - t1`, **không đo trực tiếp** `t3 - t2`. Khoảng publish-to-handler bao gồm đi mạng, định tuyến, chờ ready trong queue, consumer prefetch, dispatch và clock skew nếu dùng hai host.
+**Key distinction:** With instrumentation only on publisher and listener, we normally measure `t4 - t1`, **not directly** `t3 - t2`. The publish-to-handler span includes network transit, routing, waiting ready in the queue, consumer prefetch, dispatch, and clock skew if two hosts are involved.
 
-Nếu cùng một exchange định tuyến message đến **nhiều queue**, mỗi queue có `t2`, `t3` và thời gian chờ riêng; không có “queue waiting time” duy nhất của message ở mọi subscriber.
+If one exchange routes a message to **multiple queues**, each queue has its own `t2`, `t3`, and waiting time; there is no single universal "queue waiting time" across all subscribers.
 
-## 2. Độ trễ chờ trong queue khác thời gian xử lý như thế nào?
+## 2. How Does Queue Waiting Time Differ from Processing Time?
 
-### 2.1. Queue waiting time
+### 2.1. Queue Waiting Time
 
-**Định nghĩa:** Message đã nằm trong queue nhưng chưa được broker giao cho consumer. Độ trễ thường tăng khi tốc độ publish cao hơn tốc độ consumer rút message, consumer thiếu tài nguyên hoặc broker chịu áp lực.
+**Definition:** The message sits in the queue before the broker delivers it to a consumer. Wait time usually rises when publish rate exceeds consumer drain rate, consumers lack resources, or the broker is under pressure.
 
-Ví dụ: RabbitMQ queue có 20.000 message `ready`, consumer xử lý ổn định 200 message/giây. Một message mới có thể phải chờ lâu dù xử lý từng message rất nhanh. Nhưng **không thể lấy 20.000/200 = 100 giây làm số đo chính xác cho từng message**: đó chỉ là ước lượng trong điều kiện đơn giản, ổn định và không có thay đổi tốc độ, ưu tiên, requeue hoặc nhiều đường routing.
+Example: a RabbitMQ queue has 20.000 `ready` messages, and consumers drain steadily at 200 messages/second. A newly arriving message may wait a long time even though each message processes quickly. However, **you cannot treat 20.000/200 = 100 seconds as an exact per-message measurement**: that is only an estimate under simple, steady conditions with no rate changes, priorities, requeues, or multiple routing paths.
 
-### 2.2. Processing time
+### 2.2. Processing Time
 
-**Định nghĩa:** Thời gian thực thi logic của listener/business handler; ví dụ:
+**Definition:** Execution time of the listener/business handler logic; for example:
 
 ```java
 @RabbitListener(queues = "billing.order-created")
@@ -87,53 +87,53 @@ public void process(String orderId) {
 }
 ```
 
-Nếu có instrumentation quanh lời gọi `billingService.createInvoice`, duration đo được phần code này. Nếu chỉ đặt timer đầu-cuối của method listener, nó bao gồm logic trong method nhưng **không** bao gồm message đang đợi trong broker, thời gian broker gửi delivery tới client, hoặc đoạn ACK sau khi listener trả về dưới `AcknowledgeMode.AUTO`.
+If instrumentation wraps `billingService.createInvoice`, the measured duration covers that code. If a timer wraps the listener method end-to-end, it includes method logic but **excludes** time waiting inside the broker, broker-to-client delivery transit, and the ACK round-trip after the listener returns under `AcknowledgeMode.AUTO`.
 
-Một thời gian handler cao có thể do database lock, truy vấn chậm, HTTP timeout, CPU, GC, thread contention hoặc retry đồng bộ bên trong method. Không nên quy nó ngay cho RabbitMQ.
+High handler duration can stem from database locks, slow queries, HTTP timeouts, CPU, GC, thread contention, or synchronous retries inside the method. Do not immediately blame RabbitMQ.
 
-### 2.3. Publish-to-consume age là một proxy, không phải queue waiting thuần
+### 2.3. Publish-to-Consume Age Is a Proxy, Not Pure Queue Waiting
 
-Publisher có thể thêm `publishedAtEpochMs` vào header và listener lấy `now - publishedAtEpochMs` lúc bắt đầu xử lý. Đây là **độ tuổi message tại điểm nhận vào listener**, hữu ích để báo động backlog; tuy nhiên nó gồm các phần không nằm trong broker queue:
+The publisher can attach `publishedAtEpochMs` in a header and the listener computes `now - publishedAtEpochMs` on entry. This is **message age upon listener entry**, useful for backlog alerts; however, it includes parts outside the broker queue:
 
-- Lúc publisher encode/send và mạng đi tới broker.
-- Thời gian broker route/persist, nhất là khi có durability/cluster replication.
-- Thời gian message `ready` chờ consumer.
-- Khoảng message đã được deliver nhưng chờ trong buffer/prefetch client.
-- Sai lệch đồng hồ giữa producer và consumer.
-- Nếu message được retry/requeue: tuổi từ publish gốc có thể gồm thời gian ở retry queue, TTL, dead-letter và các lần xử lý trước.
+- Publisher encoding/sending and network transit to the broker.
+- Broker routing/persistence time, especially with durability or cluster replication.
+- Time spent `ready` waiting for a consumer.
+- Time after delivery while buffered in client prefetch.
+- Clock skew between producer and consumer.
+- On retry/requeue: age from the original publish may include time in retry queues, TTLs, dead-lettering, and earlier attempts.
 
-Vì vậy đặt tên `app.rabbit.receive.age` hoặc `publish_to_listener_latency` sẽ đúng bản chất hơn đặt tên `queue_wait_ms` cho phép tính này.
+Thus naming this `app.rabbit.receive.age` or `publish_to_listener_latency` reflects reality much better than calling it `queue_wait_ms`.
 
-## 3. Đọc đúng các queue metrics của RabbitMQ
+## 3. Reading RabbitMQ Queue Metrics Properly
 
-RabbitMQ Management API/Prometheus plugin cung cấp các tín hiệu về **số lượng và tốc độ**, không trực tiếp trả về một histogram thời gian chờ per-message chuẩn cho mọi queue.
+The RabbitMQ Management API/Prometheus plugin provides signals about **counts and rates**, rather than directly returning a standard per-message wait-time histogram for every queue.
 
-| Chỉ số / trường phổ biến | Diễn giải đúng | Điều **không** suy ra được trực tiếp |
+| Common metric / field | Correct interpretation | What **cannot** be inferred directly |
 |---|---|---|
-| `messages_ready` | Message ở queue đang sẵn sàng giao cho consumer | Không phải số ms chờ |
-| `messages_unacknowledged` / `messages_unacked` | Delivery đã giao nhưng chưa được ACK | Không có nghĩa tất cả đang thực thi trong listener |
-| `messages` | Tổng ready + unacked | Không tách được chờ broker với chờ client |
-| Publish rate | Tốc độ message đến broker/queue | Không phải tốc độ nghiệp vụ đã xử lý thành công |
-| Deliver/get rate | Tốc độ broker giao message/ứng dụng lấy message | Không phải throughput DB commit |
-| Ack rate | Tốc độ acknowledgment của consumer | Không nhất thiết bằng số tác dụng phụ nghiệp vụ thành công |
-| Redelivery rate | Tần suất message được giao lại | Không cho biết chính xác tuổi message hoặc số lần retry của từng ID |
-| DLQ depth | Số message đang tồn ở dead-letter queue | Không cho biết nguyên nhân hay latency hoàn tất |
-| Consumers / channel count | Số consumer và tài nguyên | Không tự chứng minh consumer đang hiệu quả |
+| `messages_ready` | Messages in the queue ready to be delivered to consumers | Not wait milliseconds |
+| `messages_unacknowledged` / `messages_unacked` | Delivered messages not yet ACKed | Does not mean all are actively executing inside a listener |
+| `messages` | Total ready + unacked | Cannot separate broker wait from client wait |
+| Publish rate | Rate of messages arriving at broker/exchange/queue | Not successful business processing throughput |
+| Deliver/get rate | Rate of broker deliveries or app `basic.get` | Not DB commit throughput |
+| Ack rate | Rate of consumer acknowledgments | Does not necessarily equal successful business side effects |
+| Redelivery rate | Frequency of messages delivered again | Does not tell exact message age or per-ID retry count |
+| DLQ depth | Messages currently sitting in the dead-letter queue | Does not reveal root cause or completion latency |
+| Consumers / channel count | Consumer count and resources | Does not by itself prove consumers are healthy/effective |
 
-**`ready` so với `unacked` là sự khác biệt mang tính chẩn đoán:**
+**`ready` vs. `unacked` is diagnostic:**
 
-- `ready` tăng cao, `unacked` ổn định ở mức thấp: có thể thiếu consumer, không đủ sức rút message, routing vào queue chưa có người nhận.
-- `unacked` tăng cao: broker đã giao message nhưng ACK chậm; nguyên nhân có thể là handler chậm, transaction chưa xong, **prefetch quá lớn**, consumer treo hoặc connection mất khả năng tiến triển.
-- Cả hai cao: tải đến vượt khả năng xử lý, consumer vừa tồn đọng trong queue vừa giữ nhiều delivery chưa ACK.
-- Cả hai thấp nhưng khách hàng vẫn thấy chậm: có thể delay trước publish (outbox), retry trên queue khác, consumer in-memory backlog, network hoặc độ trễ hệ thống downstream.
+- `ready` rising while `unacked` stays low: missing consumers, insufficient drain capacity, or routing to a queue with no active receiver.
+- `unacked` rising high: broker delivered messages, yet ACKs are slow; causes include slow handlers, unfinished transactions, **oversized prefetch**, hung consumers, or stalled connections.
+- Both high: incoming load exceeds processing capacity—consumers have both a queue backlog and many unacked deliveries in flight.
+- Both low yet users still see slowness: delay before publish (outbox), retries on another queue, consumer in-memory backlog, network latency, or downstream system delays.
 
-**Nhớ:** `unacked` không đồng nghĩa `currently executing`. Khi `prefetchCount=50` và một consumer chỉ xử lý một callback mỗi lần, broker có thể đã giao hàng chục message chưa ACK, trong khi một message duy nhất đang chạy business code.
+**Remember:** `unacked` is not synonymous with `currently executing`. With `prefetchCount=50` on a sequential consumer, the broker may hold dozens of unacked deliveries for that client while only a single message runs business code.
 
-## 4. Vai trò của prefetch, concurrency và ACK
+## 4. Role of Prefetch, Concurrency, and ACK
 
-### 4.1. Prefetch chuyển phần chờ từ broker sang client
+### 4.1. Prefetch Shifts Waiting from Broker to Client
 
-Ví dụ một consumer tuần tự có `prefetch=20`:
+Suppose a sequential consumer has `prefetch=20`:
 
 ```text
 RabbitMQ queue                       Consumer process
@@ -141,22 +141,22 @@ RabbitMQ queue                       Consumer process
    |                                    |
    +---- broker delivers 20 ----------->| buffered/unacked: 20
                                         |
-                                        +--> handler M1 đang chạy
-                                        |    M2..M20 chờ callback
+                                        +--> handler M1 running
+                                        |    M2..M20 awaiting callback
                                         |
- broker ready: 80                        |
- broker unacked: 20                      |
+ broker ready: 80                       |
+ broker unacked: 20                     |
 ```
 
-Đối với M20, thời gian chờ tại broker kết thúc khi broker giao nó đi (`t3`), **nhưng nó vẫn chưa bắt đầu handler (`t4`)**. Nếu ta chỉ xem `messages_ready`, có thể tưởng backlog giảm; nếu chỉ xem handler timer, cũng không thấy được thời gian M20 nằm trong prefetch buffer.
+For M20, broker wait ended when the broker delivered it (`t3`), **yet its handler has not started (`t4`)**. Looking only at `messages_ready` makes the backlog look smaller; looking only at the handler timer hides the time M20 spent inside the prefetch buffer.
 
-Khi đổi `prefetch` từ 20 lên 200, số message ready có thể giảm nhanh hơn mà độ trễ đến khi xử lý **không giảm tương ứng**; thậm chí có thể tăng nếu một consumer giữ quá nhiều delivery chưa ACK.
+Raising `prefetch` from 20 to 200 may drop `ready` faster while latency to actual processing **does not improve proportionally**; it can even worsen if one consumer hoards too many unacked deliveries.
 
-### 4.2. Concurrency và trần throughput
+### 4.2. Concurrency and Throughput Ceiling
 
-Giả sử handler có p95 = 120 ms và 4 consumer chạy độc lập, số message xử lý/giây tối đa phụ thuộc cả phân phối latency, CPU, DB, thread, batch và redelivery. Không nên tính chính xác `4 / 0.12` chỉ từ p95, vì **p95 không phải giá trị trung bình**.
+Suppose a handler has p95 = 120 ms across 4 independent consumers; maximum messages/second depends on the full latency distribution, CPU, DB, threads, batching, and redeliveries. Never compute an exact `4 / 0.12` from p95 alone, because **p95 is not the mean**.
 
-Các tham số thường kiểm soát:
+Commonly tuned parameters:
 
 ```java
 @Bean("billingListenerFactory")
@@ -176,56 +176,56 @@ SimpleRabbitListenerContainerFactory billingListenerFactory(
 }
 ```
 
-Các class thuộc `org.springframework.amqp.rabbit.config`, `org.springframework.amqp.rabbit.connection`, `org.springframework.amqp.core`, `org.springframework.context.annotation`. Đặt `defaultRequeueRejected(false)` trong ví dụ chỉ phù hợp khi queue có DLX hợp lệ và có chính sách retry/backoff riêng; không copy vào production nếu muốn requeue mặc định.
+Classes come from `org.springframework.amqp.rabbit.config`, `org.springframework.amqp.rabbit.connection`, `org.springframework.amqp.core`, and `org.springframework.context.annotation`. Setting `defaultRequeueRejected(false)` here is suitable only when the queue has a valid DLX and dedicated retry/backoff policy; do not copy to production if default requeue behavior is intended.
 
-**Cần đo trước khi tăng concurrency:** nhiều consumer có thể làm database lock contention, rate limit HTTP downstream và processing p99 tệ hơn. Nếu một workload cần thứ tự theo aggregate, tăng concurrency còn làm tăng nguy cơ xử lý sai thứ tự.
+**Measure before raising concurrency:** more consumers can worsen DB lock contention, downstream HTTP rate limits, and processing p99. If a workload requires per-aggregate ordering, higher concurrency also increases out-of-order risk.
 
-### 4.3. ACK không trùng thời điểm xử lý xong
+### 4.3. ACK Does Not Coincide with Business Completion
 
-Trong `AcknowledgeMode.AUTO`, framework thường ACK khi listener hoàn thành bình thường; nếu listener ném exception, container áp dụng reject/requeue tùy chính sách. Nhưng **đo duration đến dòng return không bao gồm chắc chắn độ trễ ACK được broker xử lý**.
+In `AcknowledgeMode.AUTO`, the framework normally ACKs when the listener returns normally; if the listener throws, the container rejects/requeues per policy. However, **measuring duration up to the `return` line does not necessarily include broker ACK round-trip latency**.
 
-Nếu DB commit xong rồi connection lỗi trước ACK, message có thể được redeliver. Một handler ngắn **không bảo đảm** hoàn tất đầu-cuối đúng một lần; cần idempotency và theo dõi tỷ lệ redelivery.
+If the DB commits and the connection drops before ACK, the message can be redelivered. A fast handler **does not guarantee** end-to-end exactly-once completion; idempotency and redelivery-rate tracking remain essential.
 
-## 5. Thiết kế bộ số liệu: tách ít nhất ba timer
+## 5. Designing the Metric Set: Separate at Least Three Timers
 
-Nên thiết kế metrics có **tên nêu rõ ranh giới**, đơn vị và source của timestamp:
+Design metrics whose **names explicitly state boundaries**, units, and timestamp sources:
 
-| Metric ứng dụng đề xuất | Điểm bắt đầu → kết thúc | Diễn giải |
+| Suggested application metric | Start → end boundary | Interpretation |
 |---|---|---|
-| `app.rabbit.producer.send.duration` | Vào hàm gửi → hàm gửi trả về | Thời gian thực thi thao tác publisher; chưa chắc đã có confirm |
-| `app.rabbit.publisher.confirm.duration` | Publish → broker confirm được nhận | Round-trip/cam kết broker theo confirms, không phải business processing |
-| `app.rabbit.receive.age` | `publishedAtEpochMs` → lúc callback listener bắt đầu | Publish-to-listener latency (**proxy cho chờ**, không phải queue residence thuần) |
-| `app.rabbit.handler.duration` | Listener bắt đầu → logic nghiệp vụ kết thúc/throw | Thời gian xử lý ở ứng dụng |
-| `app.rabbit.business.commit.duration` | Bắt đầu DB transaction → commit | Thành phần DB của xử lý, có thể khác handler duration |
-| `app.rabbit.business.end_to_end.duration` | Thời điểm domain event nguồn commit → DB consumer commit | Độ trễ nghiệp vụ đầu-cuối, có thể gồm outbox và nhiều queue |
-| `app.rabbit.retry.age` | Publish gốc → lần xử lý lại hiện tại | Tuổi sự kiện khi retry; cần phân biệt queue hopping |
-| `app.rabbit.dlq.oldest.age` | Mốc gốc đã chọn → thời điểm đo ở DLQ | Theo dõi sự kiện lỗi chưa được giải quyết |
+| `app.rabbit.producer.send.duration` | Enter send method → send method returns | Execution time of publisher call; confirm may not have arrived |
+| `app.rabbit.publisher.confirm.duration` | Publish → broker confirm received | Broker confirm round-trip/commitment, not business processing |
+| `app.rabbit.receive.age` | `publishedAtEpochMs` → listener callback entry | Publish-to-listener latency (**wait proxy**, not pure queue residence) |
+| `app.rabbit.handler.duration` | Listener entry → business logic returns/throws | Application-side processing duration |
+| `app.rabbit.business.commit.duration` | DB transaction start → commit | DB portion of handling; may differ from handler duration |
+| `app.rabbit.business.end_to_end.duration` | Source domain event commit → consumer DB commit | End-to-end business latency; may span outbox and multiple queues |
+| `app.rabbit.retry.age` | Original publish → current retry attempt | Event age during retries; distinguish queue hopping |
+| `app.rabbit.dlq.oldest.age` | Chosen origin milestone → measurement time in DLQ | Tracks unresolved failed events |
 
-Không phải hệ thống nào cũng đo được mọi timer. Một ứng dụng chỉ có publisher và listener **không thể tự biết chính xác t2 enqueue và t3 delivery** nếu broker không cấp tín hiệu phù hợp. Khi cần queue residence chính xác, cần broker-level tracing/instrumentation hoặc cơ chế thêm timestamp ở broker được hỗ trợ và kiểm chứng; các field do producer tự gắn chỉ cho phép **xấp xỉ**.
+Not every system can measure every timer. An application with only publisher and listener **cannot know exact `t2` enqueue and `t3` delivery** without broker-provided signals. When exact queue residence is required, you need broker-level tracing/instrumentation or a supported, verified broker timestamping extension; producer-attached fields provide only an **approximation**.
 
-### 5.1. Cùng tên “latency” nhưng chênh hàng trăm lần
+### 5.1. Same Label "Latency", Hundreds of Times Apart
 
-Ví dụ một message:
+Example for one message:
 
-| Khoảng | Giá trị minh họa |
+| Interval | Illustrative value |
 |---|---:|
 | Domain commit → outbox relay publish | 900 ms |
 | Publish → broker enqueue | 20 ms |
-| Chờ ready trong queue | 6.000 ms |
-| Đã deliver → listener bắt đầu (prefetch/dispatch) | 1.500 ms |
-| Handler/DB | 80 ms |
-| ACK broker ghi nhận | 5 ms |
-| **Đến khi DB consumer commit** | **8.500 ms** |
+| Waiting ready in queue | 6.000 ms |
+| Delivered → listener starts (prefetch/dispatch) | 1.500 ms |
+| Handler / DB | 80 ms |
+| Broker records ACK | 5 ms |
+| **Total until consumer DB commit** | **8.500 ms** |
 
-Một dashboard chỉ hiển thị `handler p95=80ms` có thể làm nhóm phát triển tưởng ứng dụng nhanh, nhưng business event thật mất 8,5 giây để có tác dụng. Ngược lại, nếu chỉ nhìn tuổi message 7.520 ms mà gọi “DB slow”, đội kỹ thuật có thể tối ưu sai nơi.
+A dashboard showing only `handler p95=80ms` can fool the team into thinking the app is fast while business events actually take 8,5 seconds to take effect. Conversely, seeing a 7.520 ms message age and shouting "DB is slow" leads engineering to optimize the wrong layer.
 
-## 6. Đo publish-to-listener age và handler duration với Micrometer
+## 6. Measuring Publish-to-Listener Age and Handler Duration with Micrometer
 
-Phần này dùng **Spring Boot 3.x, Spring AMQP 3.x, Micrometer**, Java 17+. Đây là ví dụ instrumentation **ứng dụng**; không đo chính xác broker enqueue/dequeue. Trong dự án thật nên có Actuator/Micrometer registry phù hợp Prometheus/OpenTelemetry.
+This section uses **Spring Boot 3.x, Spring AMQP 3.x, Micrometer**, Java 17+. These are **application-side** instrumentation examples; they do not directly measure broker enqueue/dequeue. Real projects should include Actuator and an appropriate Prometheus/OpenTelemetry Micrometer registry.
 
-### 6.1. Gắn mốc thời gian khi gửi bằng RabbitTemplate
+### 6.1. Attaching a Timestamp When Sending with RabbitTemplate
 
-Producer thêm timestamp ở bước publish, **không dùng timestamp mặc định của RabbitMQ như đồng hồ enqueue**, vì RabbitMQ 0-9-1 không tự cung cấp cho ứng dụng một timestamp enqueue chuẩn trên mỗi message qua `RabbitTemplate`.
+The producer attaches a timestamp at publish time; **do not treat RabbitMQ's default timestamp property as an enqueue clock**, because RabbitMQ AMQP 0-9-1 does not automatically supply a standard per-message enqueue timestamp through `RabbitTemplate`.
 
 ```java
 @Service
@@ -255,13 +255,13 @@ public class OrderEventPublisher {
 }
 ```
 
-Import cần thiết: `org.springframework.amqp.rabbit.core.RabbitTemplate`, `org.springframework.amqp.core.MessageProperties`, `org.springframework.amqp.core.MessageDeliveryMode`, `org.springframework.stereotype.Service`.
+Required imports: `org.springframework.amqp.rabbit.core.RabbitTemplate`, `org.springframework.amqp.core.MessageProperties`, `org.springframework.amqp.core.MessageDeliveryMode`, `org.springframework.stereotype.Service`.
 
-`publishedAtEpochMs` do producer tạo. Nó cho phép ước lượng độ tuổi message tại consumer nếu đồng hồ tương đối đồng bộ; **không phải mốc broker đã enqueue**. Khi message được requeue/dead-letter, timestamp có thể vẫn là mốc publish gốc, nên tuổi nhận được bao gồm cả các lần chờ và retry.
+`publishedAtEpochMs` is generated by the producer. It estimates message age at the consumer when clocks are reasonably synchronized; **it is not the broker enqueue timestamp**. When a message is requeued or dead-lettered, the original publish timestamp may remain, so observed age includes prior waits and retries.
 
-Nếu dùng **transactional outbox**, cần phân biệt thêm `occurredAt` (domain event) với `publishedAtEpochMs` (lần relay publish). Một event có thể đã nằm trong outbox lâu trước khi broker nhìn thấy nó. Nếu muốn đo *từ khi có ý định gửi*, lưu thêm thời điểm commit/created của outbox bằng database clock, rồi đo riêng **outbox lag**.
+When using a **transactional outbox**, also separate `occurredAt` (domain event time) from `publishedAtEpochMs` (relay publish time). An event can sit in the outbox long before the broker ever sees it. To measure *from intent to send*, record the outbox commit/creation time using the database clock and track **outbox lag** separately.
 
-### 6.2. Consumer đo hai đại lượng khác nhau
+### 6.2. Consumer Measures Two Separate Quantities
 
 ```java
 @Component
@@ -303,7 +303,7 @@ public class BillingListener {
 
     @RabbitListener(queues = "billing.order-created")
     public void onMessage(Message message) {
-        // Lấy mốc ngay lúc callback bắt đầu, trước business code.
+        // Capture timestamp immediately when callback starts, before business code.
         long entryEpochMs = System.currentTimeMillis();
         long startNanos = System.nanoTime();
         boolean success = false;
@@ -331,7 +331,7 @@ public class BillingListener {
 
         long ageMs = entryEpochMs - number.longValue();
 
-        // Ngưỡng minh họa 7 ngày; loại trừ clock skew/giá trị sai.
+        // Illustrative 7-day threshold; exclude clock skew/invalid values.
         if (ageMs < 0 || ageMs > Duration.ofDays(7).toMillis()) {
             invalidTimestampCounter.increment();
             return;
@@ -342,7 +342,7 @@ public class BillingListener {
 }
 ```
 
-Import tiêu biểu:
+Typical imports:
 
 ```java
 import java.time.Duration;
@@ -355,45 +355,45 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 ```
 
-Ví dụ ghi:
+What the example records:
 
-- `app.rabbit.receive.age` **một lần khi handler bắt đầu**, trước khi xử lý; nhận giá trị `now - publishedAtEpochMs`.
-- `app.rabbit.handler.duration` bằng **monotonic clock** `System.nanoTime()` trong **cùng process** để tránh lỗi khi đồng hồ hệ thống được chỉnh.
-- `result=success/failure` dựa trên việc business method return hay throw. Nếu method nuốt exception rồi trả về bình thường thì instrumentation cũng ghi success; code nghiệp vụ phải báo lỗi đúng cách.
-- Với `BillingService.handle` có DB transaction, đo quanh lời gọi sẽ gồm cả giai đoạn transaction proxy hoàn tất nếu gọi qua một Spring bean khác.
+- `app.rabbit.receive.age` **once on handler entry**, before processing; records `now - publishedAtEpochMs`.
+- `app.rabbit.handler.duration` using the **monotonic clock** `System.nanoTime()` within the **same process** to avoid anomalies from wall-clock adjustments.
+- `result=success/failure` based on whether the business method returns or throws. If the method swallows exceptions and returns normally, instrumentation records success too; business code must propagate errors properly.
+- When `BillingService.handle` wraps a DB transaction, measuring around the call includes transaction proxy completion when invoked through another Spring bean.
 
-**Giới hạn:** Timer trên đo đoạn listener method, **không đo ACK/NACK hoàn tất ở broker** và không bao gồm thời gian chờ callback được dispatch từ prefetch buffer. Cần bộ đo broker và trace để tìm các đoạn còn lại.
+**Limitation:** This Timer measures the listener method body, **not broker ACK/NACK completion**, and excludes wait time from prefetch dispatch to callback entry. Broker metrics and traces are still needed for the remaining segments.
 
-### 6.3. Phân biệt time source và clock skew
+### 6.3. Distinguishing Time Sources and Clock Skew
 
-Có hai phương pháp đo khác nhau:
+Two distinct measurement approaches exist:
 
-| Cách đo | Đồng hồ | Tính chất |
+| Measurement approach | Clock | Properties |
 |---|---|---|
-| `System.nanoTime()` từ đầu đến cuối một đoạn code trong cùng JVM | Monotonic elapsed clock | Phù hợp cho handler duration, không so sánh trực tiếp giữa hai máy |
-| Epoch timestamp ở producer và listener | Wall clock giữa hai máy | Phù hợp cho event age **nếu NTP/chrony đồng bộ**, vẫn có sai số |
-| Timestamp do broker ghi khi enqueue/deliver | Broker/observability extension | Có thể gần queue wait thật hơn, nhưng cần hỗ trợ cụ thể |
-| Timestamp trong JSON `occurredAt` | Domain clock/DB time | Đo age từ lúc nghiệp vụ, không đồng nghĩa publish/queue wait |
+| `System.nanoTime()` around code inside the same JVM | Monotonic elapsed clock | Ideal for handler duration; never compare directly across two machines |
+| Epoch timestamps at producer and listener | Cross-machine wall clock | Useful for event age **when NTP/chrony is synchronized**, still has drift |
+| Broker-recorded enqueue/deliver timestamps | Broker/observability extension | Closer to true queue wait, but requires specific support |
+| JSON `occurredAt` timestamp | Domain clock / DB time | Measures age since business occurrence, not publish/queue wait |
 
-Một message sinh ở máy producer có clock nhanh hơn consumer 5 giây có thể tạo **age âm**. Đừng âm thầm ép về 0 rồi để histogram sai; đếm `invalid_timestamp`, kiểm tra đồng bộ thời gian và cách parse.
+A message produced on a host whose clock runs 5 seconds ahead of the consumer can yield a **negative age**. Do not silently clamp negative ages to 0 and distort the histogram; increment `invalid_timestamp` and check clock sync and parsing.
 
-**Không so sánh `System.nanoTime()` giữa hai JVM/process**, vì giá trị chỉ có ý nghĩa đo chênh lệch thời gian trong cùng miền đồng hồ monotonic.
+**Never compare `System.nanoTime()` across two JVMs/processes**, because values are only meaningful as differences within the same monotonic clock domain.
 
-## 7. Micrometer Observation, tracing và timing tích hợp của Spring AMQP
+## 7. Micrometer Observation, Tracing, and Built-In Spring AMQP Timing
 
-Spring AMQP tích hợp Micrometer theo hai cách khác nhau.
+Spring AMQP integrates with Micrometer in two ways.
 
-### 7.1. Listener timer truyền thống
+### 7.1. Legacy Listener Timer
 
-Từ các phiên bản Spring AMQP có hỗ trợ Micrometer (2.2+), listener container có thể ghi timer tự động khi có `MeterRegistry` phù hợp. Tên thông dụng là `spring.rabbitmq.listener` với các nhãn như `listenerId`, `queue`, `result` và `exception`.
+In Spring AMQP versions with Micrometer support (2.2+), listener containers can record an automatic timer when a suitable `MeterRegistry` is present. The typical name is `spring.rabbitmq.listener` with tags such as `listenerId`, `queue`, `result`, and `exception`.
 
-Timer này đo **hoạt động listener ở phía ứng dụng**, không tự trở thành histogram queue-wait per-message. Khi có nhiều consumer hoặc prefetch, thời gian nằm trong buffer/broker vẫn không được suy ra chỉ từ timer.
+This timer measures **application-side listener execution** and does not become a per-message queue-wait histogram. With multiple consumers or prefetch, time spent in client buffers or the broker cannot be deduced from this timer alone.
 
-### 7.2. Observation/tracing (Spring AMQP 3.0+)
+### 7.2. Observation/Tracing (Spring AMQP 3.0+)
 
-Từ Spring AMQP 3.0, `RabbitTemplate` và listener containers có hỗ trợ **Micrometer Observation**. Khi bật `observationEnabled`, mô hình Observation quản lý timers/traces và **thay thế các Micrometer listener timers cơ bản của cùng container**, tránh coi chúng là hai nguồn đo độc lập.
+Since Spring AMQP 3.0, `RabbitTemplate` and listener containers support **Micrometer Observation**. When `observationEnabled` is enabled, Observation manages timers/traces and **replaces the basic legacy Micrometer listener timers on that container**; do not treat them as two independent measurements.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 @Configuration
@@ -418,38 +418,38 @@ public class RabbitObservationConfiguration {
 }
 ```
 
-Nếu listener `@RabbitListener` dùng factory trên, chỉ định `containerFactory="observedListenerFactory"`. Với Spring Boot tự cấu hình một template/container mặc định, có thể dùng cấu hình/customizer tương ứng; không tạo thêm bean chỉ để instrumentation rồi vô tình bỏ qua cấu hình cũ như converter, concurrency, retry hoặc `RabbitAdmin`.
+If `@RabbitListener` uses the factory above, specify `containerFactory="observedListenerFactory"`. With Spring Boot auto-configuring a default template/container, use the corresponding properties/customizers; do not create extra beans solely for instrumentation and accidentally drop earlier settings such as converters, concurrency, retries, or `RabbitAdmin`.
 
-Tài liệu Spring AMQP 3.x công bố các Observation metrics như `spring.rabbit.listener`, `spring.rabbit.template` và long-task timer liên quan. Tên/labels thực tế phụ thuộc phiên bản và backend; **không đánh đồng `spring.rabbitmq.listener` (timer cũ) với `spring.rabbit.listener` (Observation)**.
+Spring AMQP 3.x documentation lists Observation metrics such as `spring.rabbit.listener`, `spring.rabbit.template`, and related long-task timers. Exact names/labels depend on version and backend; **do not equate `spring.rabbitmq.listener` (legacy timer) with `spring.rabbit.listener` (Observation)**.
 
-Khi có Micrometer Tracing/OpenTelemetry/Zipkin hoặc backend tracing tương ứng và propagation được cấu hình đúng, một trace có thể nối các span publish/receive, giúp kiểm tra đường đi của message qua service. **Span lifetime chỉ biểu diễn khoảng đã instrument**, không tự bổ sung một span cho thời gian message nằm im trong broker nếu không có broker-side instrumentation. Tracing còn có sampling nên không thể dùng từng trace mẫu làm phân phối latency của toàn bộ traffic.
+With Micrometer Tracing/OpenTelemetry/Zipkin or another tracing backend and proper propagation, a trace links publish and receive spans, letting you inspect a message's path across services. **Span lifetime covers only instrumented execution**, not idle time sitting inside the broker unless broker-side instrumentation exists. Tracing is also sampled, so individual sample traces cannot replace full-traffic latency distributions.
 
-### 7.3. Không gắn eventId vào metric labels
+### 7.3. Never Put `eventId` in Metric Labels
 
-Nhãn hợp lý: `service`, `queue`, `listener`, `result`, `exception.category`, `environment` trong một tập giá trị được giới hạn. Không gắn `eventId`, `orderId`, timestamp hoặc correlation ID làm tag metric: cardinality tăng không giới hạn, gây áp lực lên Prometheus/metrics backend.
+Sensible tags: `service`, `queue`, `listener`, `result`, `exception.category`, `environment` from a bounded set. Never use `eventId`, `orderId`, timestamps, or correlation IDs as metric tags: unbounded cardinality strains Prometheus and the metrics backend.
 
-Đặt message ID/correlation ID vào **structured logs/traces**, có phân quyền và không ghi payload chứa dữ liệu nhạy cảm. Dashboard dùng các metrics tổng hợp; khi điều tra một message cụ thể mới drill down qua trace/log.
+Put message IDs/correlation IDs in **structured logs/traces** with proper access controls and without sensitive payload content. Dashboards rely on aggregated metrics; drill down into traces/logs when investigating a specific message.
 
-## 8. Dashboard: đặt các biểu đồ cạnh nhau
+## 8. Dashboards: Placing Charts Side by Side
 
-Một dashboard hữu ích cho mỗi queue quan trọng nên có:
+A useful dashboard for every critical queue should include:
 
-| Nhóm biểu đồ | Cần hiện gì? | Câu hỏi chẩn đoán |
+| Chart group | What to show | Diagnostic question |
 |---|---|---|
-| Queue depth | Ready, unacked, tổng messages | Message bị kẹt ở broker hay đã deliver? |
-| Throughput | Publish, deliver, ACK, redelivery theo giây | Tốc độ vào có vượt tốc độ tiêu thụ không? |
-| Latency histogram | Receive age p50/p95/p99; handler duration p50/p95/p99 | Chậm do backlog hay do từng lần xử lý? |
-| Downstream | DB query/transaction time, HTTP dependency time | Handler chậm vì resource nào? |
-| Errors | Listener failures, retries, NACK/reject, DLQ count | Có retry loop/poison messages? |
-| Capacity | Consumer count, prefetch, thread pool, CPU/GC, DB pool | Có thiếu parallelism hay quá tải downstream? |
-| End-to-end | Domain event commit → consumer DB commit | SLA nghiệp vụ thực tế đạt không? |
+| Queue depth | Ready, unacked, total messages | Are messages stuck in the broker or already delivered? |
+| Throughput | Publish, deliver, ACK, redelivery per second | Does ingress exceed drain rate? |
+| Latency histograms | Receive age p50/p95/p99; handler duration p50/p95/p99 | Is slowness due to backlog or per-message execution? |
+| Downstream | DB query/transaction time, HTTP dependency time | Which resource is slowing down the handler? |
+| Errors | Listener failures, retries, NACK/reject, DLQ count | Are there retry loops or poison messages? |
+| Capacity | Consumer count, prefetch, thread pools, CPU/GC, DB pool | Is parallelism missing or downstream overloaded? |
+| End-to-end | Domain event commit → consumer DB commit | Are actual business SLAs being met? |
 
-RabbitMQ Prometheus plugin có metric chi tiết như `rabbitmq_detailed_queue_messages_ready` và `rabbitmq_detailed_queue_messages_unacked` khi bật/scrape **metric families và endpoint chi tiết phù hợp**. Không giả định mọi cài đặt đều xuất các series này trên `/metrics` mặc định. Tên metric, labels, endpoint và data availability phải được kiểm chứng trong môi trường triển khai.
+The RabbitMQ Prometheus plugin exposes detailed metrics such as `rabbitmq_detailed_queue_messages_ready` and `rabbitmq_detailed_queue_messages_unacked` when scraping **the right detailed endpoint and metric families**. Never assume every installation exposes those series on default `/metrics`. Metric names, labels, endpoints, and data availability must be verified in your deployed environment.
 
-Ví dụ PromQL **minh họa** khi các histogram đã được Micrometer/Prometheus xuất đúng tên:
+**Illustrative** PromQL queries when histograms are exported by Micrometer/Prometheus under these names:
 
 ```promql
-# p95 publish-to-listener age, đơn vị giây
+# p95 publish-to-listener age, in seconds
 histogram_quantile(
   0.95,
   sum by (le, queue) (
@@ -457,7 +457,7 @@ histogram_quantile(
   )
 )
 
-# p95 handler duration, đơn vị giây
+# p95 handler duration, in seconds
 histogram_quantile(
   0.95,
   sum by (le, queue) (
@@ -466,224 +466,223 @@ histogram_quantile(
 )
 ```
 
-Các series `*_bucket` chỉ xuất hiện nếu timer được cấu hình publish histogram và registry/backend có hỗ trợ. Vì `Timer` thường xuất theo **giây** trên Prometheus, đừng so sánh một đồ thị đơn vị giây với SLO cấu hình mili-giây mà không quy đổi.
+`*_bucket` series appear only when timers are configured to publish histograms and the registry/backend supports them. Because Prometheus `Timer` exports typically use **seconds**, never compare a seconds chart directly against a millisecond SLO without unit conversion.
 
-**Không cộng p95 queue age với p95 handler duration rồi gọi là p95 end-to-end.** Percentile không có tính chất cộng tuyến tính: hai message tạo ra p95 của hai đại lượng có thể khác nhau. Muốn end-to-end p95, cần đo trực tiếp độ trễ end-to-end trên từng event.
+**Never add p95 queue age to p95 handler duration and call it p95 end-to-end.** Percentiles are not linearly additive: the two messages defining each p95 can be completely different messages. To get end-to-end p95, measure end-to-end latency directly per event.
 
-## 9. Mẫu triệu chứng và cách phân tích nguyên nhân
+## 9. Symptom Patterns and Root-Cause Analysis
 
-| Hiện tượng | Giả thuyết ưu tiên kiểm tra | Hành động kiểm chứng |
+| Symptom | First hypothesis to test | Verification action |
 |---|---|---|
-| `ready` tăng; receive age tăng; handler p95 ổn định thấp | Consumer throughput không theo kịp lượng publish | Đối chiếu rates, consumer count, CPU, thiếu listener |
-| `unacked` tăng; handler duration cao | Business processing/DB/HTTP chậm | So sánh trace/span DB, pool và downstream latency |
-| `ready` giảm; `unacked` cao; handler vẫn ngắn | Prefetch quá lớn, delivery nằm trong client buffer, ACK bị kẹt hoặc timing không đầy đủ | Thử giảm prefetch, xem consumer utilization, connection/ACK |
-| `ready` thấp; receive age cao | Outbox chậm, network/routing, prefetch buffer, clock skew, retry queue | Đo producer/outbox lag, NTP, đường retry và timestamps |
-| Handler p99 cao, CPU thấp | DB locks, I/O, HTTP timeout hoặc thread pool wait | Xem dependency metrics, trace và thread dumps |
-| Redelivery tăng, DLQ tăng | NACK/requeue loop, message poison, downstream không ổn định | Phân loại exception, retry delay và giới hạn |
-| Publish confirm latency cao nhưng consumer processing bình thường | Broker/network/durability hoặc publisher path chậm | Publisher confirm timer, disk alarms, cluster health |
-| Chỉ một loại event có receive age cao | Routing queue/partition riêng, payload lớn hoặc handler đặc thù | Phân nhóm queue, event type có giá trị hữu hạn |
-| p50 tốt, p99 rất xấu | Long-tail dependency, retry, GC, lock contention | Histogram, trace các ca chậm, không chỉ average |
+| `ready` rising; receive age rising; handler p95 steady and low | Consumer throughput cannot keep up with publish rate | Check rates, consumer count, CPU, missing listeners |
+| `unacked` rising; handler duration high | Slow business processing / DB / HTTP | Compare DB traces/spans, pool usage, downstream latency |
+| `ready` dropping; `unacked` high; handler still fast | Prefetch too large, deliveries buffered on client, stuck ACKs, or incomplete timing | Try lowering prefetch; check consumer utilization, connections/ACKs |
+| `ready` low; receive age high | Slow outbox, network/routing, prefetch buffer, clock skew, retry queue | Measure producer/outbox lag, NTP, retry path, and timestamps |
+| Handler p99 high, CPU low | DB locks, I/O, HTTP timeouts, or thread pool waits | Inspect dependency metrics, traces, and thread dumps |
+| Redeliveries rising, DLQ rising | NACK/requeue loop, poison messages, unstable downstream | Classify exceptions, retry delays, and limits |
+| Publish confirm latency high while consumer processing normal | Broker/network/durability or publisher path slow | Check publisher confirm timer, disk alarms, cluster health |
+| Only one event type has high receive age | Dedicated queue/partition routing, oversized payloads, or specialized handler | Group by bounded queue/event type |
+| p50 healthy, p99 terrible | Long-tail dependencies, retries, GC, lock contention | Inspect histograms and slow traces, not just averages |
 
-Bảng chỉ đưa ra **giả thuyết**, không phải suy luận chắc chắn từ một metric. Mỗi quyết định nên dựa trên **ít nhất một tín hiệu về độ sâu queue, một về latency và một về tốc độ/xử lý**.
+This table lists **hypotheses**, not certain conclusions from a single metric. Every operational decision should rest on **at least one queue-depth signal, one latency signal, and one rate/processing signal**.
 
-### 9.1. Ví dụ 1: lỗi tưởng là xử lý chậm
+### 9.1. Example 1: Mistaking Capacity Backlog for Slow Processing
 
-- Publisher rate: 500 message/giây.
-- ACK rate ổn định: 300 message/giây.
-- `messages_ready` tăng đều.
-- Handler p95: 35 ms, gần như không đổi.
-- `receive.age` p95: từ 0,5 giây tăng lên 45 giây.
+- Publisher rate: 500 messages/second.
+- Steady ACK rate: 300 messages/second.
+- `messages_ready` climbing steadily.
+- Handler p95: 35 ms, virtually unchanged.
+- `receive.age` p95: climbs from 0,5 seconds to 45 seconds.
 
-**Diễn giải:** Từng handler không chậm đi, nhưng tổng năng lực xử lý thấp hơn lượng vào nên backlog tăng. Ưu tiên kiểm tra số consumer, downstream capacity, concurrency/partitioning và burst management; chỉ tối ưu SQL từng message có thể không giải quyết nhu cầu throughput nếu không định lượng.
+**Interpretation:** Individual handlers have not slowed down, yet total processing capacity is below ingress, so backlog accumulates. Prioritize checking consumer count, downstream capacity, concurrency/partitioning, and burst handling; micro-optimizing per-message SQL alone may not meet throughput demand without sizing it first.
 
-### 9.2. Ví dụ 2: lỗi ở database
+### 9.2. Example 2: Database Bottleneck
 
-- `messages_unacknowledged` tăng.
-- Handler p95 từ 80 ms lên 2.800 ms.
-- DB connection pool chạm trần; query lock wait tăng.
-- `messages_ready` có thể tăng sau đó vì các consumer xử lý lâu hơn.
+- `messages_unacknowledged` climbs.
+- Handler p95 jumps from 80 ms to 2.800 ms.
+- DB connection pool hits max; query lock wait climbs.
+- `messages_ready` may climb shortly afterward because consumers take longer.
 
-**Diễn giải:** Bottleneck nằm ở tài nguyên xử lý. Tăng số consumer vô hạn có thể làm DB tranh chấp nhiều hơn. Cần tối ưu transaction/query, kiểm soát concurrency, backpressure hoặc tách workload.
+**Interpretation:** The bottleneck sits in processing resources. Scaling consumers indefinitely will worsen DB contention. Optimize transactions/queries, control concurrency, apply backpressure, or split workloads.
 
-### 9.3. Ví dụ 3: prefetch che backlog
+### 9.3. Example 3: Prefetch Hiding the Backlog
 
-- `prefetchCount` tăng từ 10 lên 200.
-- `messages_ready` giảm nhanh, `messages_unacknowledged` tăng.
-- Handler duration không đổi.
-- `receive.age` vẫn cao do message đã nhận nhưng chưa được dispatch.
+- `prefetchCount` raised from 10 to 200.
+- `messages_ready` drops quickly, `messages_unacknowledged` rises.
+- Handler duration stays unchanged.
+- `receive.age` stays high because received messages sit waiting before dispatch.
 
-**Diễn giải:** Queue broker có vẻ “nhẹ” hơn, nhưng thời gian chờ đã dịch sang consumer buffer. Kết hợp ready/unacked/receive age để tránh tối ưu sai.
+**Interpretation:** The broker queue looks "lighter", yet waiting merely moved into the consumer buffer. Combine ready/unacked/receive age to avoid misleading optimizations.
 
-## 10. Công thức ước lượng chờ và giới hạn
+## 10. Wait Estimation Formula and Its Limits
 
-Trong điều kiện hệ thống **tương đối ổn định**, định luật Little đưa ra:
+Under **fairly steady-state** conditions, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số message trung bình trong **một phạm vi đo đã xác định**, `λ` là throughput ổn định, `W` là thời gian trung bình message nằm trong phạm vi đó.
+Where `L` is the average number of messages inside a **defined measurement boundary**, `λ` is steady throughput, and `W` is the average time a message spends inside that boundary.
 
-Có thể lấy ví dụ lý tưởng:
+An idealized example:
 
-- Trung bình `messages_ready = 1.000`.
-- Rate rút message ổn định khoảng `100 message/giây`.
-- Không có priority, bursts, retry/requeue đáng kể và tốc độ vào/ra cân bằng lâu dài.
+- Average `messages_ready = 1.000`.
+- Steady drain rate around `100 messages/second`.
+- No priorities, bursts, significant retries/requeues, and long-term arrival/departure balance.
 
-Khi các giả định thỏa mãn, `W_ready ≈ 1.000 / 100 = 10 giây` là **ước lượng trung bình thời gian ở trạng thái ready**, không phải p95/p99. Với queue đang **tăng liên tục**, điều kiện stationary/steady-state bị phá vỡ, nên dùng phép chia này để báo cáo “queue wait thực tế” là sai.
+When these assumptions hold, `W_ready ≈ 1.000 / 100 = 10 seconds` estimates **average time in the ready state**, not p95/p99. On a **continuously growing** queue, stationarity/steady-state breaks down, so using this division to report "actual queue wait" is invalid.
 
-Cũng cần phân biệt **số message ready trung bình** và **snapshot ready**: một thời điểm bất thường không đại diện cho `L` trung bình. Nếu ACK rate khác delivery rate do batch, retry hoặc redelivery, nên cẩn thận chọn rate phù hợp với ranh giới đo.
+Also distinguish **time-averaged ready count** from a **point-in-time ready snapshot**: one anomalous instant does not represent average `L`. If ACK rate differs from delivery rate due to batching, retries, or redeliveries, carefully match the rate to the measurement boundary.
 
-**Kết luận:** Queue depth/rate rất hữu ích để **dự báo và xác nhận xu hướng**, nhưng không thay thế việc instrument timestamp/latency ở đúng ranh giới.
+**Conclusion:** Queue depth and rates are valuable for **forecasting and confirming trends**, but never replace timestamp/latency instrumentation at exact boundaries.
 
-## 11. Retry, dead-letter và khái niệm “tuổi message”
+## 11. Retries, Dead-Lettering, and the Meaning of "Message Age"
 
-Một message có thể đi qua nhiều queue:
+A message can traverse multiple queues:
 
 ```text
 orders.events -> orders.work
                      |
-                     | thất bại
+                     | failure
                      v
                  orders.retry (TTL 30s)
                      |
-                     | dead-letter lại
+                     | dead-lettered back
                      v
                  orders.work
                      |
-                     | hết lần thử
+                     | retries exhausted
                      v
                  orders.dead
 ```
 
-Khi message được gửi lại:
+When a message is routed back:
 
-- **Tuổi event** từ `occurredAt` có thể tiếp tục tăng; hữu ích cho SLO nghiệp vụ và cảnh báo event quá cũ.
-- **Tuổi tính từ publish ban đầu** cũng tiếp tục tăng nếu header `publishedAtEpochMs` được bảo tồn, gồm cả 30 giây ở retry queue.
-- **Thời gian ở queue hiện tại** bắt đầu khi message được enqueue vào queue đó; khác tuổi event qua nhiều queue.
-- Một application republish có thể tạo timestamp mới; lúc này `publishedAtEpochMs` chỉ đo tuổi **lần publish mới**, nếu không giữ thêm `originalPublishedAt`.
-- Header `x-death` do RabbitMQ gắn khi dead-letter có thể hỗ trợ nhận diện lịch sử dead-letter, **không phải một đồng hồ latency phổ quát**; message có thể requeue/redeliver mà không có cùng dấu vết `x-death`.
+- **Event age** from `occurredAt` keeps climbing; useful for business SLOs and stale-event alerts.
+- **Age since initial publish** also keeps climbing if `publishedAtEpochMs` is preserved, including the 30 seconds in the retry queue.
+- **Time in the current queue** starts when the message enters that queue; distinct from multi-queue event age.
+- An application republish may stamp a new timestamp; then `publishedAtEpochMs` measures age since the **new publish**, unless `originalPublishedAt` is also preserved.
+- RabbitMQ's `x-death` header on dead-lettered messages helps trace dead-letter history, **not as a universal latency clock**; messages can be requeued/redelivered without carrying identical `x-death` traces.
 
-Nếu dashboard trộn message mới xử lý lần đầu với message retry 10 phút trước, p99 của `receive.age` có thể tăng mạnh dù thời gian chờ **ở queue làm việc hiện tại** vẫn thấp. Nên phân nhóm hợp lý theo **lần giao, đường retry hoặc event age**, đồng thời giữ một metric end-to-end bao quát nghiệp vụ.
+If a dashboard mixes fresh first-attempt messages with messages retried 10 minutes ago, `receive.age` p99 can spike even while wait time **in the current work queue** remains low. Segment appropriately by **delivery attempt, retry path, or event age**, while keeping an overall end-to-end business metric.
 
-**Không phải “message đã vào DLQ” nghĩa là xử lý hoàn tất.** Nó chỉ được cách ly để điều tra/replay. SLO đến khi nghiệp vụ được hoàn tất phải có quy tắc riêng cho sự kiện lỗi vĩnh viễn.
+**"Message entered the DLQ" does not mean processing is complete.** It was only quarantined for investigation/replay. Business completion SLOs must define explicit rules for permanently failed events.
 
-## 12. SLO và alert: theo dõi đúng trải nghiệm nghiệp vụ
+## 12. SLOs and Alerting: Tracking Actual Business Experience
 
-Một SLO hữu ích cần rõ **đối tượng**, **điểm bắt đầu**, **điểm hoàn tất** và **mức percentile**:
+A useful SLO clearly specifies **subject**, **start boundary**, **completion boundary**, and **percentile target**:
 
-| SLO ví dụ | Ranh giới đo | Cảnh báo/phân tích |
+| Example SLO | Measurement boundary | Alerting / analysis note |
 |---|---|---|
-| 95% `OrderCreated` đến listener trong 2 giây | Producer publish → listener callback | Chú ý proxy và clock skew |
-| 99% handler xử lý trong 500 ms | Vào handler → transaction hoàn tất/throw | Đánh giá DB/HTTP latency |
-| 99% hóa đơn được tạo trong 10 giây sau DB order commit | Domain commit → billing DB commit | Bao gồm outbox, broker, retry và processing |
-| Outbox không có event pending lâu quá 1 phút | Outbox created/committed → relay publish confirmed | Phát hiện trễ **trước** broker queue |
-| DLQ event quan trọng được giải quyết trong 30 phút | Event vào DLQ → xử lý điều tra/replay hoàn tất | Cần trạng thái vận hành độc lập |
+| 95% of `OrderCreated` reach listener within 2 seconds | Producer publish → listener callback | Watch for proxies and clock skew |
+| 99% of handlers finish within 500 ms | Handler entry → transaction commit/throw | Evaluates DB/HTTP latency |
+| 99% of invoices created within 10 seconds of order DB commit | Domain commit → billing DB commit | Includes outbox, broker, retries, and processing |
+| No outbox event pending longer than 1 minute | Outbox created/committed → relay publish confirmed | Catches delays **before** the broker queue |
+| Critical DLQ events resolved within 30 minutes | Event enters DLQ → triage/replay completes | Requires separate operational state tracking |
 
-Đây là **ngưỡng minh họa**, không phải tiêu chuẩn cố định của RabbitMQ. Chọn ngưỡng dựa trên SLA thực, phân phối traffic, giờ cao điểm và recovery requirements.
+These are **illustrative thresholds**, not fixed RabbitMQ standards. Set thresholds from real SLAs, traffic distributions, peak hours, and recovery requirements.
 
-Gợi ý alert phân tầng:
+Suggested layered alerting:
 
-1. **Độ trễ đầu-cuối** vượt SLO: ảnh hưởng người dùng, cần cảnh báo nghiệp vụ.
-2. **Receive age và queue ready** đồng thời tăng: điều tra năng lực xử lý và backlog.
-3. **Handler duration và unacked** đồng thời tăng: điều tra downstream/DB/prefetch/ACK.
-4. **Redelivery, retry hoặc DLQ** tăng bất thường: điều tra poison message và chính sách retry.
-5. **Timestamp invalid** tăng: sai clock hoặc mapping/serialization; tạm không tin các biểu đồ receive-age.
-6. **Queue không consumer** hoặc listener stopped: alert độc lập, không chờ p95 xuất hiện vì không có message được xử lý để ghi latency.
+1. **End-to-end latency** breaches SLO: impacts users; trigger business-level alert.
+2. **Receive age and queue ready** climb together: investigate processing capacity and backlog.
+3. **Handler duration and unacked** climb together: investigate downstream/DB/prefetch/ACK.
+4. **Redeliveries, retries, or DLQ** climb abnormally: investigate poison messages and retry policies.
+5. **Invalid timestamp counter** rises: clock drift or mapping/serialization bug; temporarily distrust receive-age charts.
+6. **Queue has zero consumers** or listener stopped: alert independently—never wait for p95 latency alerts when zero messages are being processed to record latency.
 
-**Survivorship bias:** Khi queue tắc nặng, các message chưa tới listener **không có mặt trong histogram receive age**. Có thể thấy latency của message đã xử lý vẫn đẹp trong khi hàng nghìn message chưa được quan sát. Vì vậy histogram ứng dụng luôn phải đi cùng `messages_ready`, tuổi backlog (nếu có nguồn đo phù hợp) và trạng thái consumer.
+**Survivorship bias:** When a queue backs up severely, messages that have not reached the listener **do not appear in the receive-age histogram**. Processed-message latency can look pristine while thousands of unseen messages pile up. Always pair application histograms with `messages_ready`, backlog age (where measurable), and consumer health.
 
-## 13. Bài thực hành: mô phỏng và tìm đúng nguyên nhân
+## 13. Hands-On Lab: Simulating and Isolating Root Causes
 
-Chuẩn bị một RabbitMQ có `orders.events`, queue durable `billing.order-created`, binding phù hợp, producer dùng `RabbitTemplate` và consumer dùng `@RabbitListener`. Bật RabbitMQ Management hoặc Prometheus plugin, Micrometer/Actuator, và instrumentation ở mục 6.
+Prepare RabbitMQ with `orders.events`, durable queue `billing.order-created`, proper binding, a `RabbitTemplate` producer, and a `@RabbitListener` consumer. Enable RabbitMQ Management or the Prometheus plugin, Micrometer/Actuator, and the instrumentation from Section 6.
 
-### Thí nghiệm 1 — Baseline khi hệ thống ổn định
+### Experiment 1 — Steady-State Baseline
 
-Publish 100 event/giây với 2 consumer, mỗi event xử lý trong khoảng 10–20 ms (giả lập bằng test handler). Ghi ready/unacked, publish/ACK rate, handler p50/p95/p99 và receive age p50/p95/p99. Xác nhận chênh lệch theo thời gian, không chỉ một snapshot.
+Publish 100 events/second with 2 consumers, each handling messages in ~10–20 ms (simulated in a test handler). Record ready/unacked, publish/ACK rates, handler p50/p95/p99, and receive-age p50/p95/p99. Verify differences over time, not from a single snapshot.
 
-### Thí nghiệm 2 — Làm chậm handler
+### Experiment 2 — Slowing Down the Handler
 
-Thêm database call chậm hoặc sleep minh họa 300 ms trong handler **chỉ ở môi trường test**. Đối chiếu handler timer tăng trước, sau đó unacked/ready tăng nếu lượng vào vượt năng lực. Dùng trace để nhìn đúng đoạn DB/HTTP chậm.
+Add a slow database call or an illustrative 300 ms sleep inside the handler **in a test environment only**. Observe the handler timer rising first, followed by unacked/ready climbing if ingress exceeds capacity. Use traces to identify the exact slow DB/HTTP segment.
 
-### Thí nghiệm 3 — Tăng lượng publish
+### Experiment 3 — Increasing Publish Rate
 
-Giữ handler latency gần như không đổi, tăng tốc publish lên vượt khả năng xử lý. Quan sát ready tăng và receive-age tăng dù handler duration không thay đổi nhiều. Giải thích theo throughput/bottleneck.
+Keep handler latency nearly constant while raising publish rate beyond processing capacity. Observe `ready` and `receive.age` climb even though handler duration barely changes. Explain via throughput/bottlenecks.
 
-### Thí nghiệm 4 — Thay đổi prefetch
+### Experiment 4 — Changing Prefetch
 
-Với handler tuần tự, thử `prefetch=1`, `prefetch=10` rồi `prefetch=100`. Theo dõi ready giảm/chuyển sang unacked ra sao, receive age có cải thiện không, và liệu có chênh lệch công bằng giữa consumers.
+With a sequential handler, test `prefetch=1`, `prefetch=10`, then `prefetch=100`. Watch how `ready` shifts into `unacked`, whether `receive.age` improves, and whether fairness across consumers skews.
 
-### Thí nghiệm 5 — Mất consumer
+### Experiment 5 — Losing All Consumers
 
-Dừng tất cả consumers nhưng tiếp tục publish. Ready tăng, **histogram handler không có sample mới**. Khi khởi động consumer trở lại, receive-age cao cho các message tồn đọng. Đây là ví dụ vì sao không thể đánh giá sức khỏe hệ thống chỉ từ timer của listener.
+Stop all consumers while continuing to publish. `Ready` climbs, and **the handler histogram produces no new samples**. When consumers restart, `receive.age` spikes for the backlogged messages. This demonstrates why system health cannot be judged from listener timers alone.
 
-### Thí nghiệm 6 — Retry queue
+### Experiment 6 — Retry Queue
 
-Đặt một loại event luôn ném exception để đi qua retry queue TTL rồi quay lại work queue. So sánh `event age` tính từ publish gốc với độ chờ ở queue hiện tại. Quan sát redelivery/DLQ và không nhầm một lần retry 30 giây với handler 30 giây.
+Have a specific event type always throw an exception so it cycles through a TTL retry queue and back to the work queue. Compare `event age` from original publish against wait time in the current queue. Observe redelivery/DLQ and never mistake a 30-second retry delay for a 30-second handler.
 
-### Thí nghiệm 7 — Outbox chậm
+### Experiment 7 — Slow Outbox
 
-Nếu producer có transactional outbox, cho relay tạm dừng sau khi DB đã commit. RabbitMQ queue có thể không có backlog, nhưng độ trễ từ `occurredAt` đến consumer vẫn tăng. Đo riêng outbox pending age và producer publish-to-listener age.
+If the producer uses a transactional outbox, pause the relay after DB commit. RabbitMQ queues may show zero backlog, yet latency from `occurredAt` to consumer still grows. Measure outbox pending age separately from producer publish-to-listener age.
 
-### Thí nghiệm 8 — Clock skew
+### Experiment 8 — Clock Skew
 
-Trong môi trường test, mô phỏng producer timestamp nhanh hơn consumer 5 giây (có thể chỉnh **giá trị header** thay vì thay clock máy). Xác nhận metric `invalid_timestamp` tăng, không ghi một age âm thành 0. Sửa timestamp/đồng bộ clock rồi kiểm tra lại.
+In test, simulate a producer timestamp 5 seconds ahead of the consumer (edit **the header value** rather than changing the host clock). Verify `invalid_timestamp` increments instead of clamping negative age to 0. Fix timestamp/clock sync and re-verify.
 
-### Thí nghiệm 9 — Consumer crash trước ACK
+### Experiment 9 — Consumer Crash Before ACK
 
-Cho business DB commit nhưng khiến channel/consumer mất kết nối trước ACK (test fault injection). Message có thể redeliver. Theo dõi tỷ lệ duplicate/redelivery và chứng minh idempotent handler không tạo hóa đơn hai lần; đừng xem một handler success timer là bảo đảm ACK đã đến broker.
+Let the business DB commit, then drop the channel/consumer connection before ACK (fault injection test). The message may redeliver. Track duplicate/redelivery rates and prove the idempotent handler does not create two invoices; never treat a handler success timer as proof the ACK reached the broker.
 
-### Thí nghiệm 10 — SLO và cảnh báo đa tín hiệu
+### Experiment 10 — SLOs and Multi-Signal Alerting
 
-Đặt SLO publish-to-listener p95 và handler p95 phù hợp lab. Tạo ba kịch bản: queue backlog, handler chậm, prefetch quá lớn. Xác nhận alert có thể phân biệt nguyên nhân bằng ready/unacked/latency thay vì cùng phát một thông báo “RabbitMQ slow”.
+Set lab-appropriate SLOs for publish-to-listener p95 and handler p95. Trigger three scenarios: queue backlog, slow handler, and oversized prefetch. Confirm alerts distinguish the cause via ready/unacked/latency instead of emitting one generic "RabbitMQ slow" alert.
 
-**Tiêu chí đạt:** Học viên phân biệt queue residence thật với publish-to-listener proxy; đọc đúng ready/unacked, đo handler bằng monotonic clock, nhận ra tác động prefetch/retry/outbox, và thiết kế dashboard/SLO không bị sai vì thiếu sample hoặc clock skew.
+**Pass criteria:** Learners distinguish true queue residence from the publish-to-listener proxy; interpret ready/unacked properly; measure handlers with a monotonic clock; recognize prefetch/retry/outbox effects; and design dashboards/SLOs immune to missing samples or clock skew.
 
-## 14. Những ngộ nhận phổ biến
+## 14. Common Misconceptions
 
-| Nhận định sai | Điều đúng cần nhớ |
+| Misconception | Accurate fact to remember |
 |---|---|
-| “`@RabbitListener` chạy 50 ms nên end-to-end latency là 50 ms.” | Message có thể đã chờ nhiều giây trong broker, client buffer hoặc outbox. |
-| “`messages_ready=0` nghĩa là hệ thống không backlog.” | Message có thể đang unacked/prefetched hoặc chờ ở retry/outbox. |
-| “`messages_unacked` đều đang thực thi trong Java code.” | Một phần có thể nằm trong consumer buffer do prefetch. |
-| “Header timestamp của producer là thời điểm broker enqueue.” | Đó là thời điểm producer tự gắn; network/routing chưa diễn ra. |
-| “`now - publishedAt` là queue waiting time chính xác.” | Đây là publish-to-listener age với clock skew và nhiều thành phần khác. |
-| “Giảm ready bằng tăng prefetch chắc chắn giảm latency.” | Có thể chỉ chuyển chờ sang client, unacked tăng. |
-| “Micrometer listener timer đo thời gian message nằm trong queue.” | Timer thường đo thời gian listener thực thi, không phải queue residence. |
-| “Lấy p95 queue + p95 handler = p95 end-to-end.” | Percentile không cộng đơn giản; đo end-to-end trực tiếp. |
-| “Nếu histogram age đẹp thì không backlog.” | Các message chưa tới listener không tạo sample; phải xem queue depth. |
-| “Retry message có age cao nghĩa là queue work đang chậm.” | Age có thể bao gồm thời gian ở retry queue và các lần xử lý trước. |
-| “System.currentTimeMillis là đủ để đo chính xác giữa mọi máy.” | Đồng hồ có skew; cần đồng bộ và sanity checks. |
-| “Tăng consumer luôn giảm thời gian xử lý.” | Có thể tăng DB contention, mất ordering và làm p99 xấu hơn. |
+| "`@RabbitListener` ran in 50 ms, so end-to-end latency is 50 ms." | Messages may have waited seconds in the broker, client buffer, or outbox. |
+| "`messages_ready=0` means the system has no backlog." | Messages may be unacked/prefetched or waiting in retry/outbox. |
+| "`messages_unacked` are all actively executing in Java code." | Many may be sitting in the consumer prefetch buffer. |
+| "The producer timestamp header is when the broker enqueued the message." | It is when the producer stamped it; network transit and routing came later. |
+| "`now - publishedAt` is exact queue waiting time." | It is publish-to-listener age, subject to clock skew and extra hops. |
+| "Lowering `ready` by raising prefetch definitely cuts latency." | It may just move wait time to the client while raising unacked. |
+| "Micrometer listener timer measures how long a message sat in the queue." | The timer measures listener execution, not queue residence. |
+| "p95 queue + p95 handler = p95 end-to-end." | Percentiles do not add simply; measure end-to-end directly. |
+| "If the age histogram looks good, there is no backlog." | Unconsumed messages emit no samples; always check queue depth. |
+| "High age on a retried message means the work queue is slow." | Age may include time spent in retry queues and prior attempts. |
+| "`System.currentTimeMillis` is accurate enough across any host." | Clocks drift; use NTP sync and sanity checks. |
+| "Adding consumers always reduces processing time." | It can raise DB contention, break ordering, and worsen p99. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Phân biệt `t3 - t2` với `t5 - t4` trong timeline là gì?
-2. Nếu `messages_ready` tăng nhưng handler p95 không đổi, giả thuyết nào hợp lý hơn: từng handler chậm đi hay tổng throughput không theo kịp?
-3. Vì sao một message đã chuyển từ `ready` sang `unacked` vẫn có thể chưa vào handler?
-4. Vì sao `nowConsumer - timestampProducer` không phải thời gian chờ trong queue chính xác?
-5. Khi `defaultRequeueRejected=true` và message bị requeue nhiều lần, timestamp gốc có thể ảnh hưởng biểu đồ age thế nào?
-6. Một queue có 0 ready nhưng listener stopped, chỉ dựa vào handler timer có báo được sự cố không?
-7. Lý do gì khiến `System.nanoTime()` phù hợp hơn `currentTimeMillis()` để đo duration **trong một JVM**?
-8. Có thể cộng hai giá trị p95 để ra p95 của tổng độ trễ không?
-9. Nếu DB commit thành công nhưng mất ACK broker, metric handler success chứng minh điều gì và không chứng minh điều gì?
-10. Vì sao phải xem `messages_ready`/`unacked` cùng histogram latency thay vì chỉ xem histogram?
+1. What is the difference between `t3 - t2` and `t5 - t4` on the timeline?
+2. If `messages_ready` rises while handler p95 stays flat, which hypothesis fits better: slower individual handlers or insufficient overall throughput?
+3. Why can a message that moved from `ready` to `unacked` still not have entered the handler?
+4. Why is `nowConsumer - timestampProducer` not exact queue waiting time?
+5. With `defaultRequeueRejected=true` and repeated requeues, how does the original timestamp affect the age chart?
+6. A queue has 0 ready messages and its listener is stopped; can handler timers alone alert you to the outage?
+7. Why is `System.nanoTime()` better than `currentTimeMillis()` for measuring duration **inside a single JVM**?
+8. Can you sum two p95 values to get the p95 of total latency?
+9. If the DB commits successfully but the broker ACK is lost, what does the handler success metric prove and what does it fail to prove?
+10. Why must `messages_ready`/`unacked` be viewed alongside latency histograms instead of histograms alone?
 
-**Đáp án gợi ý:** (1) queue waiting và business processing; (2) thiếu throughput/capacity; (3) prefetch/consumer buffer/dispatch; (4) gồm publish, network, routing, broker wait, client wait, clock skew; (5) age tăng qua nhiều lần thử; (6) không, cần health/consumer count; (7) monotonic elapsed time; (8) không; (9) handler hoàn tất nhưng ACK có thể chưa được broker ghi nhận; (10) tránh survivorship bias và tách chờ với xử lý.
+**Answer hints:** (1) queue waiting vs. business processing; (2) insufficient throughput/capacity; (3) prefetch/consumer buffer/dispatch; (4) includes publish, network, routing, broker wait, client wait, and clock skew; (5) age climbs across attempts; (6) no, need health/consumer count; (7) monotonic elapsed time; (8) no; (9) handler finished, yet ACK may not have reached the broker; (10) avoids survivorship bias and separates waiting from processing.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Độ trễ chờ trong queue** là thời gian message nằm ở broker queue trước delivery; **thời gian xử lý** là thời gian code nghiệp vụ chạy; còn **độ trễ đầu-cuối** có thể bao gồm outbox, publish, routing, queue waiting, prefetch, xử lý và ACK. Không được gọi phép đo `publishedAt → @RabbitListener` là queue residence thuần: đó là **publish-to-listener age**, một proxy hữu ích nhưng chứa nhiều phần và phụ thuộc đồng hồ.
+**Queue waiting time** is time spent in a broker queue before delivery; **processing time** is business code execution time; **end-to-end latency** can span outbox, publish, routing, queue waiting, prefetch, processing, and ACK. Never call `publishedAt → @RabbitListener` pure queue residence: it is **publish-to-listener age**, a helpful proxy that blends multiple segments and depends on clocks.
 
-Với Spring AMQP, hãy đo handler duration bằng Micrometer/Observation, gắn timestamp có nguồn rõ ràng cho message age, theo dõi `messages_ready` và `messages_unacknowledged` trên RabbitMQ, cùng publish/ACK rates, redelivery, retry và DLQ. Chỉ khi **metrics về số lượng, tốc độ và độ trễ** được đặt cạnh nhau, đội ngũ mới phân biệt được queue backlog, consumer buffer, slow business processing và sự cố downstream — từ đó tối ưu hệ thống bất đồng bộ đúng nơi.
+With Spring AMQP, measure handler duration using Micrometer/Observation, stamp timestamps with clear provenance for message age, watch `messages_ready` and `messages_unacknowledged` on RabbitMQ alongside publish/ACK rates, redeliveries, retries, and DLQs. Only when **count, rate, and latency metrics** are placed side by side can a team separate queue backlog, client buffering, slow business logic, and downstream failures—and optimize the right part of an asynchronous system.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics `messages_ready`, `messages_unacknowledged`, publish/deliver rates.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): Prometheus metrics và detailed queue metrics.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): message unacknowledged và tác động prefetch.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, redelivery và publisher confirm.
-- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/micrometer.html): listener timers và tags.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/micrometer-observation.html): observation cho RabbitTemplate/listener containers.
-- [Spring AMQP — Observability Metrics](https://docs.spring.io/spring-amqp/reference/3.2/appendix/micrometer.html): tên observation metric và conventions.
-
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics `messages_ready`, `messages_unacknowledged`, and publish/deliver rates.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): Prometheus metrics and detailed queue metrics.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): unacknowledged messages and prefetch impact.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, redelivery, and publisher confirms.
+- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/micrometer.html): listener timers and tags.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/3.2/amqp/receiving-messages/micrometer-observation.html): observation for `RabbitTemplate`/listener containers.
+- [Spring AMQP — Observability Metrics](https://docs.spring.io/spring-amqp/reference/3.2/appendix/micrometer.html): observation metric names and conventions.

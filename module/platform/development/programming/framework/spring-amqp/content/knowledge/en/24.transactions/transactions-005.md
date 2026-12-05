@@ -1,31 +1,31 @@
-# Giới hạn tính nguyên tử khi commit hai hệ thống khác nhau
+# Atomicity Limits When Committing Two Different Systems
 
-## 1. Một transaction cục bộ không biến hai hệ thống thành một
+## 1. One Local Transaction Does Not Turn Two Systems Into One
 
-Trong ứng dụng dùng **Spring AMQP** và **RabbitMQ**, nhu cầu phổ biến là vừa thay đổi dữ liệu trong database, vừa gửi hoặc xác nhận message:
+In applications using **Spring AMQP** and **RabbitMQ**, a common requirement is updating data in a database while also sending or acknowledging a message:
 
-- Lưu đơn hàng vào PostgreSQL rồi phát sự kiện `OrderCreated` qua `RabbitTemplate`.
-- Nhận `PaymentSucceeded` bằng `@RabbitListener`, cập nhật trạng thái thanh toán rồi ACK message.
-- Ghi một bản ghi nghiệp vụ và publish yêu cầu cho dịch vụ vận chuyển.
+- Save an order in PostgreSQL and then emit an `OrderCreated` event through `RabbitTemplate`.
+- Receive `PaymentSucceeded` via `@RabbitListener`, update the payment status, and then ACK the message.
+- Write a business record and publish a request for a shipping service.
 
-Ta muốn hai thao tác cùng thành công hoặc cùng thất bại. Tuy nhiên, **database** và **RabbitMQ** là hai hệ thống quản lý transaction riêng. Mỗi bên có commit riêng, network riêng và khả năng lỗi riêng. `@Transactional` của Spring không tự tạo một commit nguyên tử xuyên suốt hai hệ thống.
+We want both operations to succeed together or fail together. However, the **database** and **RabbitMQ** are two separate transaction-managing systems. Each has its own commit, its own network path, and its own failure modes. Spring's `@Transactional` does not automatically create an atomic commit spanning both systems.
 
-Bài thuộc chương **Giao dịch** trong module `SPRING_AMQP` này giải thích chính xác giới hạn của local transaction, cách `channelTransacted` phối hợp với transaction Spring theo mô hình **Best Efforts 1 Phase Commit**, những khoảng lỗi có thể gây mất hoặc xử lý trùng message, và cách xây dựng **transactional outbox + idempotent consumer** cho các luồng bất đồng bộ đáng tin cậy.
+This lesson in the **Transactions** chapter of module `SPRING_AMQP` explains the exact limits of local transactions, how `channelTransacted` coordinates with Spring transactions under the **Best Efforts 1 Phase Commit** model, which failure windows can lose or duplicate messages, and how to build a **transactional outbox + idempotent consumer** for reliable asynchronous flows.
 
-Sau bài này, cần phân biệt được ba loại xác nhận:
+After this lesson, you should be able to distinguish the following confirmations:
 
-| Cơ chế | Ai xác nhận điều gì? | Không bảo đảm điều gì? |
+| Mechanism | Who Confirms What? | What Is Not Guaranteed? |
 | --- | --- | --- |
-| Database `COMMIT` | Database đã chấp nhận các thay đổi của transaction | RabbitMQ đã nhận hoặc lưu message |
-| RabbitMQ `tx.commit` | Broker commit các thao tác AMQP thuộc transaction **trên channel đó** | Database cũng đã commit hoặc có thể rollback cùng broker |
-| Publisher confirm (`basic.ack` cho publish) | Broker xác nhận đã xử lý publish theo semantics của queue | Consumer đã hoàn tất nghiệp vụ hoặc database bên gửi đã commit |
-| Consumer ACK | Consumer thông báo delivery có thể được xóa khỏi queue | Side effect trong database chắc chắn đã commit nếu ứng dụng ACK sai thời điểm |
+| Database `COMMIT` | The database accepted the transaction's changes | That RabbitMQ received or stored the message |
+| RabbitMQ `tx.commit` | The broker commits the AMQP operations belonging to the transaction **on that channel** | That the database also committed or can roll back with the broker |
+| Publisher confirm (`basic.ack` for publish) | The broker confirms it processed the publish per queue semantics | That the consumer completed business processing or the sender's database committed |
+| Consumer ACK | The consumer signals the delivery may be removed from the queue | That database side effects truly committed if the application ACKed at the wrong time |
 
-**Tính nguyên tử** ở đây có nghĩa: *không có trạng thái trung gian nhìn thấy được mà chỉ một trong hai hệ thống đã commit*. Đó là bảo đảm mạnh hơn việc hai lời gọi Java cùng nằm trong một phương thức có `@Transactional`.
+**Atomicity** here means: *no observable intermediate state where only one of the two systems has committed*. That is a stronger guarantee than placing two Java calls inside one `@Transactional` method.
 
-## 2. Vì sao `@Transactional` chưa đủ?
+## 2. Why Is `@Transactional` Not Enough?
 
-Xem mã đơn giản dưới đây:
+Consider the simple code below:
 
 ```java
 @Service
@@ -40,16 +40,16 @@ public class OrderService {
 
     @Transactional
     public void createOrder(Order order) {
-        orders.save(order); // Tham gia transaction database.
+        orders.save(order); // Participates in the database transaction.
         rabbitTemplate.convertAndSend(
                 "orders.events.x", "orders.created", order.getId());
-    } // Transaction database thường commit khi method kết thúc.
+    } // Database transaction normally commits when the method finishes.
 }
 ```
 
-Đây là **ví dụ chỉ ra rủi ro**, chưa phải phương án publish tin cậy.
+This is an **example demonstrating risk**, not a reliable publishing approach.
 
-Nếu `RabbitTemplate` không dùng channel transacted hoặc cơ chế trì hoãn phù hợp, lệnh publish có thể đã được broker chấp nhận trong khi database **chưa commit**. Database sau đó có thể rollback vì lỗi constraint, mất kết nối hoặc exception trong giai đoạn commit. Khi đó:
+If `RabbitTemplate` does not use a transacted channel or a suitable deferral mechanism, the publish command may already be accepted by the broker while the database **has not yet committed**. The database can subsequently roll back due to a constraint error, connection drop, or exception during the commit phase. In that case:
 
 ```mermaid
 sequenceDiagram
@@ -58,26 +58,26 @@ sequenceDiagram
     participant R as RabbitMQ
     A->>D: BEGIN / INSERT order
     A->>R: Publish OrderCreated
-    R-->>A: Publish được broker chấp nhận
+    R-->>A: Publish accepted by broker
     A->>D: COMMIT
-    D-->>A: Commit thất bại / ROLLBACK
-    Note over R,D: Event tồn tại nhưng order không tồn tại
+    D-->>A: Commit fails / ROLLBACK
+    Note over R,D: Event exists while order does not
 ```
 
-Đảo thứ tự thành **commit database trước rồi publish** cũng chưa đủ. Nếu process chết sau DB commit nhưng trước publish, đơn hàng tồn tại mà event không được gửi.
+Reversing the order to **commit the database first and then publish** is still not enough. If the process crashes after the DB commit but before publishing, the order exists yet the event is never sent.
 
-| Thứ tự hai thao tác | Điểm lỗi | Hậu quả |
+| Order of Two Operations | Failure Point | Consequence |
 | --- | --- | --- |
-| Publish trước, DB commit sau | DB commit thất bại | **Phantom event**: consumer thấy sự kiện không tương ứng với bản ghi đã commit |
-| DB commit trước, publish sau | Process chết hoặc broker không nhận publish | **Missing event**: DB đã thay đổi nhưng không có thông báo |
-| Publish thành công nhưng chưa nhận confirm | Mất kết nối khi chờ phản hồi | Kết quả publish **không chắc chắn**; gửi lại có thể tạo duplicate |
-| DB commit thành công nhưng consumer ACK chưa đến broker | Consumer bị kill/mất mạng | Message được giao lại; side effect có thể chạy **hai lần** |
+| Publish first, DB commit later | DB commit fails | **Phantom event**: consumer sees an event without a corresponding committed record |
+| DB commit first, publish later | Process crashes or broker does not receive publish | **Missing event**: DB changed without any notification |
+| Publish succeeds, confirm not yet received | Connection drops while waiting for reply | Publish outcome is **uncertain**; resending may create a duplicate |
+| DB commit succeeds, consumer ACK never reaches broker | Consumer killed / network lost | Message is redelivered; side effects may execute **twice** |
 
-Điều này không phải lỗi đặc biệt của Spring AMQP. Đây là hệ quả của việc hai tài nguyên có transaction độc lập mà không có một giao thức commit phân tán thực sự điều phối cả hai.
+This is not a special quirk of Spring AMQP. It is the consequence of having two independently transactional resources without a true distributed commit protocol coordinating both.
 
-## 3. RabbitMQ transaction bảo đảm được gì?
+## 3. What Can a RabbitMQ Transaction Guarantee?
 
-AMQP 0-9-1 hỗ trợ một channel ở chế độ transaction (`tx.select`, `tx.commit`, `tx.rollback`). Trong Spring AMQP, `RabbitTemplate` và listener container có cấu hình `channelTransacted=true`.
+AMQP 0-9-1 supports placing a channel in transaction mode (`tx.select`, `tx.commit`, `tx.rollback`). In Spring AMQP, `RabbitTemplate` and listener containers expose `channelTransacted=true`.
 
 ```java
 RabbitTemplate template = new RabbitTemplate(connectionFactory);
@@ -87,28 +87,28 @@ template.convertAndSend(
         "orders.events.x", "orders.created", "ORD-42");
 ```
 
-Khi hoạt động ngoài một Spring transaction có sẵn, `RabbitTemplate` có thể tạo transaction AMQP, gửi và kết thúc bằng commit trên RabbitMQ channel. Nếu thao tác thất bại, transaction AMQP có thể rollback. Khi một Spring transaction đang hoạt động trên cùng thread, Spring AMQP có thể **defer commit/rollback của Rabbit transaction cho đến khi Spring transaction hoàn tất**.
+When running outside an existing Spring transaction, `RabbitTemplate` can start an AMQP transaction, send, and finish with a commit on the RabbitMQ channel. If the operation fails, the AMQP transaction can roll back. When a Spring transaction is active on the same thread, Spring AMQP can **defer committing/rolling back the Rabbit transaction until the Spring transaction finishes**.
 
-Các giới hạn cần nhớ:
+Limits to keep in mind:
 
-1. RabbitMQ transaction chỉ bao trùm các thao tác AMQP của **channel liên quan**; nó không điều khiển transaction JDBC.
-2. `tx.commit` và `COMMIT` của database là hai lần commit riêng biệt.
-3. Khi đã commit ở một bên, rollback bên còn lại **không thể thu hồi** side effect đã commit ở bên trước.
-4. RabbitMQ transaction và publisher-confirm mode **không thể dùng đồng thời trên cùng một channel**. Chúng là hai cách xác nhận publish khác nhau.
-5. Transaction RabbitMQ có chi phí lớn hơn cách publish với confirms, vì vậy không nên bật tràn lan mà chưa đo tải.
+1. A RabbitMQ transaction covers only the AMQP operations of **the channel involved**; it does not control JDBC transactions.
+2. `tx.commit` and the database's `COMMIT` are two separate commits.
+3. Once one side has committed, rolling back the other **cannot retract** side effects already committed on the first side.
+4. RabbitMQ transactions and publisher-confirm mode **cannot be used simultaneously on the same channel**. They are two distinct publish-confirmation mechanisms.
+5. RabbitMQ transactions carry higher overhead than confirm-based publishing, so do not enable them everywhere without measuring load.
 
-`RabbitTransactionManager` của Spring quản lý tài nguyên RabbitMQ trên một connection factory. Nó **không phải** một XA/JTA transaction manager và **không** biến RabbitMQ + PostgreSQL thành một transaction phân tán nguyên tử.
+Spring's `RabbitTransactionManager` manages RabbitMQ resources on a connection factory. It **is not** an XA/JTA transaction manager and **does not** turn RabbitMQ + PostgreSQL into an atomic distributed transaction.
 
-## 4. Best Efforts 1 Phase Commit trong Spring AMQP
+## 4. Best Efforts 1 Phase Commit in Spring AMQP
 
-Spring AMQP có thể phối hợp Rabbit transaction với một Spring `PlatformTransactionManager` của database. Khi listener container được cấu hình:
+Spring AMQP can coordinate a Rabbit transaction with a database Spring `PlatformTransactionManager`. When a listener container is configured with:
 
 ```java
 factory.setTransactionManager(databaseTransactionManager);
 factory.setChannelTransacted(true);
 ```
 
-framework đưa các thao tác AMQP và xử lý database vào vòng đời transaction, thường theo hướng **database commit trước; RabbitMQ commit sau**. Nếu lỗi xảy ra *trước* bước commit database, cả hai có cơ hội rollback. Nhưng nếu database đã commit xong rồi Rabbit transaction commit thất bại, **không còn cách rollback database**. Bởi vậy mô hình được gọi là **Best Efforts 1 Phase Commit**, không phải distributed atomic commit.
+the framework integrates AMQP operations and database processing into the transaction lifecycle, typically **committing the database first and committing RabbitMQ afterward**. If an error happens *before* the database commit step, both have a chance to roll back. But if the database has already committed and the Rabbit transaction commit fails, **there is no way to roll back the database**. Hence the pattern is called **Best Efforts 1 Phase Commit**, not a distributed atomic commit.
 
 ```mermaid
 sequenceDiagram
@@ -118,23 +118,23 @@ sequenceDiagram
     R->>C: Delivery OrderPaid
     C->>D: BEGIN / UPDATE orders
     C->>R: Publish ShipmentRequested (tx channel)
-    C-->>C: Method kết thúc
+    C-->>C: Method finishes
     C->>D: COMMIT database
-    D-->>C: COMMIT thành công
+    D-->>C: COMMIT succeeds
     C->>R: tx.commit RabbitMQ (publish + ack)
-    alt Rabbit commit thành công
-        R-->>C: Thành công
-    else Rabbit commit thất bại hoặc mất kết nối
-        R--xC: Lỗi hoặc kết quả không chắc chắn
-        Note over D,R: DB đã commit, Rabbit chưa chắc commit
+    alt Rabbit commit succeeds
+        R-->>C: Success
+    else Rabbit commit fails or connection drops
+        R--xC: Error or uncertain outcome
+        Note over D,R: DB committed, Rabbit commit uncertain
     end
 ```
 
-Trong một số failure mode, Spring transaction synchronization chỉ **log lỗi Rabbit commit sau khi DB đã commit**, không tự ném exception lên phương thức nghiệp vụ. Spring AMQP hỗ trợ cơ chế `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` và `ConnectionFactoryUtils.checkAfterCompletion()` để phát hiện lỗi sau completion trên cùng thread, nhưng **phát hiện không đồng nghĩa với rollback được database**. Cần theo dõi phiên bản và gọi đúng thời điểm nếu chọn dùng API này.
+In certain failure modes, Spring transaction synchronization only **logs the Rabbit commit error after the DB has already committed**, rather than throwing an exception back to the business method. Spring AMQP supports `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` and `ConnectionFactoryUtils.checkAfterCompletion()` to detect post-completion errors on the same thread, though **detection is not synonymous with being able to roll back the database**. Check your version and call timing if you choose to use this API.
 
-### 4.1. Mẫu cấu hình listener container
+### 4.1. Sample Listener Container Configuration
 
-Ví dụ sau giả định đã có `ConnectionFactory`, một `PlatformTransactionManager` của database (được đặt tên `transactionManager`), và queue `payments.received.q` tồn tại với binding hợp lệ.
+The following example assumes a `ConnectionFactory`, a database `PlatformTransactionManager` (named `transactionManager`), and a queue `payments.received.q` with valid bindings already exist.
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -173,9 +173,9 @@ public class PaymentTransactionConfig {
 }
 ```
 
-Trong cấu hình này, **transaction manager được truyền là manager của database**, không phải `RabbitTransactionManager`. Spring AMQP phối hợp Rabbit channel transacted thông qua synchronization. Mẫu này nhằm giải thích cơ chế và vẫn cần kiểm tra thực tế trên version đang dùng.
+In this configuration, **the transaction manager passed in is the database manager**, not `RabbitTransactionManager`. Spring AMQP coordinates the transacted Rabbit channel via synchronization. This pattern illustrates the mechanism and should still be verified against the exact version in use.
 
-Listener minh họa:
+Illustrative listener:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -209,42 +209,42 @@ public class PaymentListener {
                 "shipping.request",
                 orderId);
 
-        // Không cần ACK thủ công:
-        // AUTO + container transacted xử lý acknowledge/commit.
+        // No manual ACK needed:
+        // AUTO + transacted container handles acknowledge/commit.
     }
 }
 ```
 
-Với ví dụ này, `jdbc.update` chạy trong DB transaction do container mở, và RabbitTemplate được cấu hình transactional để phối hợp thao tác AMQP. Khi listener ném exception, Spring AMQP có thể rollback database transaction, rollback Rabbit transaction và từ chối/requeue delivery theo chính sách. Nhưng **không có bảo đảm nguyên tử nếu bước commit sau thất bại**.
+With this example, `jdbc.update` runs inside the DB transaction opened by the container, and `RabbitTemplate` is configured as transactional to coordinate AMQP operations. When the listener throws an exception, Spring AMQP can roll back the database transaction, roll back the Rabbit transaction, and reject/requeue the delivery per policy. Still, **there is no atomic guarantee if the subsequent commit step fails**.
 
-### 4.2. Rollback và requeue là hai quyết định khác nhau
+### 4.2. Rollback and Requeue Are Two Different Decisions
 
-AMQP transaction và quyết định **message có được giao lại hay không** không hoàn toàn là một thao tác:
+The AMQP transaction and the decision of **whether the message is redelivered** are not a single operation:
 
-- Trong `AUTO`, listener thành công thì container ACK theo chính sách; listener thất bại thì container thực hiện rollback/reject/nack tương ứng.
-- `defaultRequeueRejected=true` thường khiến một delivery thất bại được requeue sau rollback; `AmqpRejectAndDontRequeueException` có thể yêu cầu không requeue, cho phép DLX chuyển đến DLQ nếu queue đã cấu hình.
-- `defaultRequeueRejected=false` có thể áp dụng cho những lỗi không nên thử lại tức thì; cần kết hợp retry trì hoãn và giới hạn số lần thử.
-- Khi transaction database commit **đã thành công** nhưng Rabbit commit thất bại, broker có thể giao lại message. Consumer phải phát hiện công việc đã xử lý để tránh thực thi side effect thêm lần nữa.
+- In `AUTO` mode, if the listener succeeds, the container ACKs per policy; if the listener fails, the container performs rollback/reject/nack accordingly.
+- `defaultRequeueRejected=true` normally causes a failed delivery to be requeued after rollback; `AmqpRejectAndDontRequeueException` can request no requeue, allowing a DLX to route it to a DLQ if the queue is configured for one.
+- `defaultRequeueRejected=false` can be applied to errors that should not be retried immediately; pair it with delayed retries and an attempt limit.
+- When the database transaction commit **has succeeded** but the Rabbit commit fails, the broker can redeliver the message. The consumer must detect already-processed work to avoid executing side effects a second time.
 
-**Cẩn trọng với retry nóng:** rollback liên tục và requeue ngay trên RabbitMQ có thể gây loop nhanh. Nên phân loại lỗi tạm thời/vĩnh viễn, dùng retry có backoff và DLQ khi vượt giới hạn.
+**Beware of tight retry loops:** continuous rollbacks and immediate requeues on RabbitMQ can spin rapidly. Classify transient vs. permanent errors, and use backoff retries and DLQs when limits are exceeded.
 
-## 5. Lập bảng theo các cửa sổ lỗi
+## 5. Mapping Out the Failure Windows
 
-Giả sử một consumer đang xử lý `PaymentSucceeded`, cập nhật đơn hàng rồi ACK delivery. Bảng dưới tập trung vào thứ tự **DB commit → AMQP commit/ACK**:
+Suppose a consumer processes `PaymentSucceeded`, updates an order, and then ACKs the delivery. The table below focuses on the order **DB commit → AMQP commit/ACK**:
 
-| Cửa sổ lỗi | Trạng thái database | Trạng thái broker | Khi chạy lại |
+| Failure Window | Database State | Broker State | On Replay |
 | --- | --- | --- | --- |
-| Lỗi trước DB commit | Chưa commit/rollback | Delivery có thể requeue | Xử lý lại từ đầu |
-| DB commit thất bại | Rollback | Rabbit transaction chưa commit; delivery được trả về theo chính sách | Xử lý lại |
-| DB đã commit, chưa gửi/hoàn tất AMQP commit | Đã thay đổi bền vững | Message có thể vẫn `unacked` hoặc kết quả chưa rõ | Có thể nhận lại; phải idempotent |
-| Rabbit commit cũng đã thành công | Đã commit | ACK/publish trong tx được broker commit | Luồng thành công |
-| Rabbit commit thành công nhưng response về client thất lạc | Đã commit | Broker có thể đã xóa delivery / nhận message mới | Không thể suy luận thất bại chỉ từ timeout; cần đối soát |
+| Error before DB commit | Uncommitted / rolled back | Delivery may be requeued | Reprocessed from scratch |
+| DB commit fails | Rolled back | Rabbit transaction uncommitted; delivery returned per policy | Reprocessed |
+| DB committed, AMQP commit not yet sent/completed | Changes persisted durably | Message may remain `unacked` or outcome unknown | May be redelivered; must be idempotent |
+| Rabbit commit also succeeds | Committed | ACK/publish inside tx committed by broker | Flow succeeded |
+| Rabbit commit succeeds, but reply to client is lost | Committed | Broker may have removed delivery / accepted new message | Cannot infer failure solely from timeout; reconcile |
 
-Nếu chiều xử lý là **HTTP → lưu DB → phát event**, transaction synchronization giảm một số cửa sổ lỗi nhưng vẫn còn tình huống DB đã commit mà event chưa xuất hiện. **Một commit sau không thể làm mất hiệu lực commit trước** chỉ bằng Java exception.
+If the processing chain is **HTTP → save DB → emit event**, transaction synchronization narrows some failure windows, yet the case where DB commits without the event appearing still exists. **A later commit failure cannot invalidate an earlier commit** merely through a Java exception.
 
-## 6. Publisher confirms không thay thế distributed transaction
+## 6. Publisher Confirms Do Not Replace Distributed Transactions
 
-Publisher confirms thường phù hợp hơn RabbitMQ transaction cho throughput xuất bản. Với Spring Boot, cấu hình phổ biến:
+Publisher confirms are generally better suited than RabbitMQ transactions for publish throughput. In Spring Boot, a common configuration is:
 
 ```yaml
 spring:
@@ -255,7 +255,7 @@ spring:
       mandatory: true
 ```
 
-Khi publish:
+When publishing:
 
 ```java
 import java.util.UUID;
@@ -272,30 +272,30 @@ if (!confirm.isAck() || cd.getReturned() != null) {
 }
 ```
 
-**Phân biệt:**
+**Distinctions:**
 
-- Publisher confirm ACK cho biết broker xác nhận publish; nó **không chứng minh consumer đã xử lý**.
-- Một message không route được vẫn có thể nhận publisher confirm ACK; vì vậy khi cần bảo đảm routing phải bật `mandatory=true` và xử lý **returned message**, đồng thời đảm bảo exchange, queue, binding đúng.
-- Confirm thất lạc có thể làm client **không biết** broker đã nhận message hay chưa. Retry có thể tạo duplicate.
-- Confirm không tham gia vào `COMMIT` của PostgreSQL. Dù đã đợi confirm thành công, transaction database sau đó vẫn có thể rollback.
-- **Không dùng `tx.select` và publisher confirms trên cùng Rabbit channel**; thiết kế outbox thường dùng channel publishing với confirms thay vì Rabbit transaction.
+- A publisher confirm ACK means the broker confirmed the publish; it **does not prove a consumer processed it**.
+- An unroutable message can still receive a publisher confirm ACK; therefore, when routing guarantees matter, enable `mandatory=true` and handle **returned messages**, while ensuring exchanges, queues, and bindings are accurate.
+- A lost confirm can leave the client **unsure** whether the broker received the message. Retrying can create duplicates.
+- Confirms do not participate in PostgreSQL's `COMMIT`. Even after waiting for a successful confirm, the database transaction can still roll back afterward.
+- **Do not use `tx.select` and publisher confirms on the same Rabbit channel**; outbox designs typically use confirm-enabled publishing channels instead of Rabbit transactions.
 
-Publisher confirms giải quyết phần **publish đến broker**, còn transaction outbox giải quyết phần **ghi dữ liệu nghiệp vụ cùng ý định gửi event**.
+Publisher confirms solve **publishing to the broker**, while a transactional outbox solves **recording business data alongside the intent to send an event**.
 
-## 7. Transactional outbox: commit dữ liệu và ý định gửi trong một database
+## 7. Transactional Outbox: Committing Data and Send Intent in One Database
 
-Nếu yêu cầu là **mỗi đơn hàng đã tạo phải có event `OrderCreated` có thể phát lại sau crash**, có thể dùng **transactional outbox**.
+If the requirement is that **every created order must have an `OrderCreated` event that can be re-emitted after a crash**, use a **transactional outbox**.
 
-Thay vì cố commit PostgreSQL và RabbitMQ cùng lúc, ứng dụng commit **hai bản ghi trong cùng PostgreSQL transaction**:
+Instead of trying to commit PostgreSQL and RabbitMQ simultaneously, the application commits **two records in the same PostgreSQL transaction**:
 
-1. Bản ghi `orders`.
-2. Bản ghi `outbox_events` mang ID event, payload và trạng thái `PENDING`.
+1. The `orders` record.
+2. The `outbox_events` record carrying the event ID, payload, and `PENDING` status.
 
-Một **relay** độc lập đọc outbox đã commit, publish sang RabbitMQ với publisher confirms, rồi đánh dấu `PUBLISHED`. Nếu relay chết giữa bước publish và đánh dấu, event vẫn còn và sẽ được publish lại.
+An independent **relay** reads committed outbox rows, publishes them to RabbitMQ with publisher confirms, and then marks them `PUBLISHED`. If the relay crashes between publishing and marking, the event remains and will be republished.
 
 ```mermaid
 flowchart LR
-    API["API tạo đơn"] --> TX["DB transaction"]
+    API["Create Order API"] --> TX["DB transaction"]
     TX --> ORD["orders"]
     TX --> OUT["outbox_events: PENDING"]
     OUT --> RELAY["Outbox relay"]
@@ -307,9 +307,9 @@ flowchart LR
     C --> SHIP["shipments"]
 ```
 
-Ở đây không có distributed atomic commit. Ta **thu hẹp thao tác nguyên tử** vào một hệ thống (PostgreSQL) và dùng retry + idempotency cho đoạn giao tiếp với RabbitMQ.
+There is no distributed atomic commit here. We **narrow the atomic operation** to a single system (PostgreSQL) and use retries + idempotency across the boundary to RabbitMQ.
 
-### 7.1. Mô hình bảng minh họa (PostgreSQL)
+### 7.1. Illustrative Table Model (PostgreSQL)
 
 ```sql
 CREATE TABLE orders (
@@ -330,7 +330,7 @@ CREATE TABLE outbox_events (
 CREATE INDEX idx_outbox_pending
     ON outbox_events (state, created_at);
 
--- Ở dịch vụ nhận, tạo inbox để chặn cùng event thực thi hai lần.
+-- On the receiving service, create an inbox to prevent executing the same event twice.
 CREATE TABLE inbox_events (
     event_id UUID PRIMARY KEY,
     received_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -342,9 +342,9 @@ CREATE TABLE shipments (
 );
 ```
 
-Trong triển khai thật, outbox cần thêm `attempt_count`, `next_attempt_at`, `claimed_by`, `lease_until`, `last_error` và chính sách dọn các event đã `PUBLISHED`. Những cột này cho phép relay chạy song song và tự khôi phục sau crash, nhưng không làm thay đổi nguyên tắc nguyên tử của transaction database.
+In production deployments, the outbox needs `attempt_count`, `next_attempt_at`, `claimed_by`, `lease_until`, `last_error`, and a cleanup policy for `PUBLISHED` events. These columns let relays run concurrently and recover after crashes, without altering the atomic boundary of the database transaction.
 
-### 7.2. Ghi order và outbox trong cùng `@Transactional`
+### 7.2. Writing the Order and Outbox in the Same `@Transactional`
 
 ```java
 import java.util.UUID;
@@ -380,13 +380,13 @@ public class PlaceOrderService {
 }
 ```
 
-Ở phương thức này **không có `RabbitTemplate.convertAndSend(...)`**. Nếu INSERT order hoặc INSERT outbox thất bại, PostgreSQL rollback cả hai. Nếu transaction commit, ít nhất ứng dụng đã lưu được **ý định publish** để một relay phục hồi sau restart.
+In this method there is **no `RabbitTemplate.convertAndSend(...)`**. If inserting the order or inserting the outbox row fails, PostgreSQL rolls back both. If the transaction commits, the application has at least durably saved the **intent to publish** so a relay can recover after a restart.
 
-**Không ghi outbox bằng một transaction riêng** sau khi lưu order, vì khi đó lại xuất hiện khoảng lỗi giữa hai commit database. Cũng không xóa outbox trước khi broker xác nhận đã nhận publish.
+**Do not write to the outbox in a separate transaction** after saving the order, as that reintroduces a failure gap between two database commits. Nor should you delete an outbox row before the broker confirms it received the publish.
 
-### 7.3. Relay publish với confirms và retry
+### 7.3. Relay Publishing with Confirms and Retries
 
-Ví dụ dưới đây cho thấy contract của relay; `OutboxStore` đại diện cho repository/DAO cần triển khai **claim atomically, có lease/lock** để tránh nhiều relay giữ cùng một event vô hạn. Ví dụ cố ý tập trung vào giới hạn commit và không bao gồm SQL claim cạnh tranh.
+The example below shows the relay contract; `OutboxStore` represents a repository/DAO that must implement **atomic claiming with a lease/lock** so multiple relays do not hold the same event indefinitely. The snippet intentionally focuses on commit boundaries and omits concurrent claim SQL.
 
 ```java
 import java.util.List;
@@ -395,7 +395,7 @@ import java.util.UUID;
 record OutboxRecord(UUID eventId, String payload) {}
 
 interface OutboxStore {
-    // Claim batch đã commit; dùng lease/lock để nhiều relay không tranh nhau.
+    // Claim committed batch; use lease/lock so multiple relays do not contend.
     List<OutboxRecord> claimBatch(int max);
     void markPublished(UUID eventId);
     void releaseForRetry(UUID eventId, String reason);
@@ -448,8 +448,8 @@ public class OutboxPublisher {
                             "Event not confirmed or not routed");
                 }
 
-                // DB commit đánh dấu PUBLISHED là một thao tác khác.
-                // Nếu crash trước đây, có thể publish lại cùng eventId.
+                // DB commit marking PUBLISHED is a separate operation.
+                // If a crash happens before this, the same eventId may be republished.
                 outbox.markPublished(event.eventId());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -464,25 +464,25 @@ public class OutboxPublisher {
 }
 ```
 
-Để chạy đoạn relay, cần bật scheduling bằng `@EnableScheduling`, dùng `RabbitTemplate` **không ở Rabbit transaction mode**, bật publisher confirms/returns như mục 6, và bảo đảm exchange/binding tồn tại. `OutboxStore` cần được hiện thực bằng transaction database ngắn cho từng lần claim và cập nhật trạng thái. Không giữ một DB transaction mở bao quanh network publish rồi ngộ nhận là đã có distributed commit.
+To run this relay, enable scheduling with `@EnableScheduling`, use a `RabbitTemplate` **not in Rabbit transaction mode**, enable publisher confirms/returns as in section 6, and ensure the exchange/binding exist. `OutboxStore` must be implemented with short database transactions for each claim and state update. Never hold a DB transaction open across a network publish under the mistaken belief that you achieved a distributed commit.
 
-**Điểm lỗi không tránh được:**
+**Unavoidable failure point:**
 
 ```text
-1. Relay publish event_id=E1.
-2. RabbitMQ lưu event và trả publisher confirm ACK.
-3. Relay chết TRƯỚC khi markPublished(E1) commit trong PostgreSQL.
-4. Relay khác thấy E1 vẫn cần publish và gửi lại.
-5. Consumer nhận E1 hai lần → phải xử lý idempotent.
+1. Relay publishes event_id=E1.
+2. RabbitMQ stores the event and returns publisher confirm ACK.
+3. Relay crashes BEFORE markPublished(E1) commits in PostgreSQL.
+4. Another relay sees E1 still needs publishing and resends it.
+5. Consumer receives E1 twice → must handle idempotently.
 ```
 
-Đây là thiết kế **at-least-once publication** có thể phục hồi, không phải *exactly-once delivery*.
+This is a recoverable **at-least-once publication** design, not *exactly-once delivery*.
 
-## 8. Idempotent consumer và inbox: xử lý duplicate ở đầu nhận
+## 8. Idempotent Consumer and Inbox: Handling Duplicates on the Receiving Side
 
-Khi nhận `OrderCreated`, dịch vụ vận chuyển cần tạo đúng một shipment cho `orderId`. Bên phát có thể gửi duplicate do confirm thất lạc; bên nhận cũng có thể bị giao lại nếu đã commit database nhưng chưa ACK message.
+Upon receiving `OrderCreated`, the shipping service must create exactly one shipment for `orderId`. The sender may emit duplicates due to a lost confirm; the receiver may also get redeliveries if it committed to the database before ACKing the message.
 
-Một cách chống trùng là lưu `event_id` vào **inbox** trong cùng database transaction với thao tác tạo shipment. Ví dụ này dùng PostgreSQL `ON CONFLICT DO NOTHING` để INSERT event ID **nguyên tử**, thay vì `existsById()` rồi INSERT (có race khi hai consumer chạy đồng thời).
+One deduplication approach is saving `event_id` into an **inbox** in the same database transaction as creating the shipment. This example uses PostgreSQL `ON CONFLICT DO NOTHING` to insert the event ID **atomically**, rather than calling `existsById()` followed by INSERT (which has a race condition when two consumers run concurrently).
 
 ```java
 import java.util.UUID;
@@ -506,7 +506,7 @@ public class ShipmentCommandService {
                 eventId);
 
         if (inserted == 0) {
-            return; // Đã commit event này ở một lần xử lý trước.
+            return; // Already committed this event in a previous run.
         }
 
         jdbc.update(
@@ -514,7 +514,7 @@ public class ShipmentCommandService {
                 "ON CONFLICT (order_id) DO NOTHING",
                 orderId, "PENDING");
 
-        // Nếu DB rollback, cả inbox lẫn shipments đều rollback.
+        // If the DB rolls back, both inbox and shipments roll back.
     }
 }
 ```
@@ -547,76 +547,76 @@ public class ShipmentEventListener {
                 message.getBody(), StandardCharsets.UTF_8);
 
         shipmentService.createShipmentOnce(eventId, orderId);
-        // Ở AUTO acknowledge, listener trả về sau khi service transaction
-        // commit; container ACK. Nếu ACK thất lạc, lần giao lại được dedup.
+        // With AUTO acknowledge, the listener returns after the service transaction
+        // commits; container ACKs. If ACK is lost, redelivery is deduplicated.
     }
 }
 ```
 
-Đây là mẫu hướng dẫn: cần khai báo/bind `shipping.order-created.q`, cấu hình message converter phù hợp cho payload thực và đặt chính sách xử lý lỗi khi event thiếu ID hoặc schema không hợp lệ. Lỗi dữ liệu vĩnh viễn nên đưa vào DLQ theo chính sách, tránh requeue nóng. Những API ngoài database cũng cần khóa idempotency hoặc cơ chế bù trừ, vì inbox DB không tự rollback một HTTP request đã thành công.
+This is a reference pattern: declare/bind `shipping.order-created.q`, configure an appropriate message converter for real payloads, and define an error handling policy when an event lacks an ID or fails schema validation. Permanent data errors should route to a DLQ per policy to avoid tight requeues. APIs outside the database also need idempotency keys or compensating mechanisms, because a DB inbox will not roll back an HTTP request that already succeeded.
 
-**Vì sao có cả `eventId` và `orderId`?** `eventId` định danh *lần phát sinh sự kiện* để dedup delivery, còn `orderId` định danh *đối tượng nghiệp vụ*. Một order có thể có nhiều sự kiện khác nhau; không được gộp tất cả thành một event chỉ vì cùng `orderId`.
+**Why have both `eventId` and `orderId`?** `eventId` identifies *the event emission* for delivery deduplication, whereas `orderId` identifies *the business entity*. One order can have several distinct events; never collapse all of them into a single event merely because they share `orderId`.
 
-## 9. Chọn chiến lược theo yêu cầu độ tin cậy
+## 9. Choosing a Strategy by Reliability Requirements
 
-| Cách thiết kế | Điểm mạnh | Giới hạn cần chấp nhận |
+| Design Approach | Strengths | Limits to Accept |
 | --- | --- | --- |
-| `@Transactional` database + publish trực tiếp | Ít thành phần, độ trễ thấp | Không nguyên tử xuyên DB/Rabbit; có thể phantom/missing event |
-| `channelTransacted=true` + DB transaction manager | Phối hợp rollback/commit theo Best Efforts 1 Phase Commit; phù hợp một số listener giao dịch | Vẫn có khoảng lỗi sau DB commit trước Rabbit commit; Rabbit tx tốn chi phí |
-| Rabbit publisher confirms, không có outbox | Biết broker đã xác nhận publish (hoặc nhận returned message) | Không nối nguyên tử với DB commit; kết quả có thể mơ hồ khi mất mạng |
-| Transactional outbox + confirms | DB và ý định phát event commit cùng nhau; relay retry được sau crash | Publish có thể trùng; cần relay, monitoring, dedup |
-| Transactional inbox + idempotent handler | Chống side effect DB trùng khi duplicate/redelivery | Không loại bỏ mọi tác động bên ngoài DB; cần idempotency riêng cho các hệ thống khác |
-| CDC từ outbox | Relay đọc transaction log, giảm polling liên tục | Thêm hạ tầng và vận hành; vẫn cần xử lý duplicate/idempotency |
+| Database `@Transactional` + direct publish | Few components, low latency | Not atomic across DB/Rabbit; risks phantom/missing events |
+| `channelTransacted=true` + DB transaction manager | Coordinates rollback/commit via Best Efforts 1 Phase Commit; suits some transactional listeners | Failure window still exists after DB commit before Rabbit commit; Rabbit tx adds overhead |
+| Rabbit publisher confirms, without outbox | Knows the broker confirmed publish (or returned message) | Not atomically tied to DB commit; outcome can be ambiguous on network drops |
+| Transactional outbox + confirms | DB and event-emit intent commit together; relay retries after crashes | Publishes can duplicate; requires relay, monitoring, and deduplication |
+| Transactional inbox + idempotent handler | Prevents duplicate DB side effects on duplicate/redelivery | Does not cover side effects outside the DB; external systems need their own idempotency |
+| CDC from outbox | Relay reads transaction log, reducing constant polling | Adds infrastructure and operations; still needs duplicate/idempotency handling |
 
-Không có một lựa chọn duy nhất cho mọi bài toán. Với event nghiệp vụ quan trọng phải phản ánh chính xác thay đổi dữ liệu sau khi commit, **outbox thường là lựa chọn nền tảng rõ ràng**. Với công việc nội bộ có thể xử lý lại bằng khóa nghiệp vụ, một listener có giao dịch cục bộ, ACK đúng thời điểm và idempotency có thể đã đủ.
+There is no single best choice for every problem. For critical business events that must accurately reflect committed data changes, an **outbox is usually the clear foundational choice**. For internal tasks that can be reprocessed using business keys, a listener with local transactions, timely ACKs, and idempotency may already suffice.
 
-### Vấn đề thứ tự sự kiện
+### Event Ordering Considerations
 
-Outbox đảm bảo đã lưu ý định publish, nhưng nếu có nhiều relay hoặc nhiều queue, **thứ tự event theo cùng aggregate** cần được thiết kế riêng. Ví dụ một order phát `OrderCreated` rồi `OrderCancelled`; nếu hai event đến ngược thứ tự, consumer phải dùng `version`/sequence cho aggregate và kiểm tra thứ tự hợp lệ. Không suy ra ordering toàn cục từ `created_at` hoặc một queue có nhiều consumer.
+An outbox guarantees the publish intent is stored, but if there are multiple relays or queues, **per-aggregate event ordering** must be designed separately. For example, an order emits `OrderCreated` then `OrderCancelled`; if the two events arrive out of order, the consumer must use an aggregate `version`/sequence and enforce valid ordering. Do not assume global ordering from `created_at` or a queue with multiple consumers.
 
-## 10. Kiểm thử các khoảng lỗi, không chỉ luồng thành công
+## 10. Testing Failure Windows, Not Just the Happy Path
 
-Để đánh giá một thiết kế, hãy xây một bài thực hành với `orders`, `outbox_events`, một RabbitMQ broker, relay và `shipping.order-created.q`. Mỗi lần thực hành dùng một `orderId` và `eventId` riêng, ghi log đủ các mốc DB commit, publish, confirm, ACK và consumer transaction commit.
+To evaluate a design, set up a lab with `orders`, `outbox_events`, a RabbitMQ broker, a relay, and `shipping.order-created.q`. For each run, use a distinct `orderId` and `eventId`, logging timestamps for DB commit, publish, confirm, ACK, and consumer transaction commit.
 
-| Thử nghiệm | Điểm cố ý gây lỗi | Điều kỳ vọng |
+| Test | Intentional Fault Point | Expected Outcome |
 | --- | --- | --- |
-| A. DB rollback | Ném exception sau khi INSERT order + outbox nhưng trước commit | Không có order, không có outbox đã commit, relay không gửi event |
-| B. Broker offline | Tạo order thành công rồi tắt RabbitMQ trước khi relay publish | Order và outbox `PENDING` vẫn tồn tại; relay retry khi broker khôi phục |
-| C. Relay chết sau confirm | Tắt relay sau broker confirm, trước `markPublished` | Event có thể publish lại; cùng `eventId`; inbox chặn tạo shipment trùng |
-| D. Consumer chết sau DB commit | Tắt consumer trước ACK | Broker có thể redeliver; DB đã có inbox/shipment; handler bỏ qua tác động trùng |
-| E. Unroutable publish | Bỏ binding hoặc dùng routing key sai | `mandatory`/returned message phát hiện; outbox chưa `PUBLISHED` |
-| F. DB commit thành công, Rabbit tx commit lỗi | Gây lỗi kết nối tại giai đoạn commit AMQP của Best Efforts | DB không tự rollback; phải đối soát, cho phép redelivery và xử lý idempotent |
-| G. Duplicate đồng thời | Hai consumer cùng nhận lại một `eventId` | Unique key `inbox_events.event_id` và DB transaction ngăn tạo side effect DB hai lần |
+| A. DB rollback | Throw exception after INSERT order + outbox, before commit | No order, no committed outbox row, relay sends no event |
+| B. Broker offline | Create order successfully, then stop RabbitMQ before relay publishes | Order and `PENDING` outbox row remain; relay retries when broker recovers |
+| C. Relay dies after confirm | Kill relay after broker confirm, before `markPublished` | Event may republish; same `eventId`; inbox blocks duplicate shipment creation |
+| D. Consumer dies after DB commit | Kill consumer before ACK | Broker may redeliver; DB already has inbox/shipment; handler skips duplicate effect |
+| E. Unroutable publish | Remove binding or use wrong routing key | `mandatory`/returned message detects it; outbox is not `PUBLISHED` |
+| F. DB commit succeeds, Rabbit tx commit fails | Inject connection error during Best Efforts AMQP commit | DB does not auto-rollback; must reconcile, allow redelivery, and handle idempotently |
+| G. Concurrent duplicates | Two consumers receive the same `eventId` simultaneously | `inbox_events.event_id` unique key and DB transaction prevent double DB side effects |
 
-**Quan sát hữu ích:** số outbox `PENDING`/`SENDING` quá hạn, độ trễ từ `created_at` đến confirm, tỷ lệ publisher nack/return, số lần relay retry, số lần consumer redelivery, số bản ghi inbox bị dedup và số event cần đối soát. Đặt cảnh báo khi outbox tích tụ bất thường; chỉ có DLQ chưa đủ để bảo đảm toàn bộ chuỗi giao hàng.
+**Useful observability signals:** overdue `PENDING`/`SENDING` outbox counts, latency from `created_at` to confirm, publisher nack/return rate, relay retry count, consumer redelivery count, deduplicated inbox records, and events needing reconciliation. Alert when the outbox accumulates abnormally; having a DLQ alone is not enough to safeguard the entire delivery pipeline.
 
-## 11. Những hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-1. **“`@Transactional` bao cả `RabbitTemplate` nên hai bên atomic.”** Không đúng. Transaction manager có phạm vi tài nguyên; không tự là 2PC.
-2. **“`RabbitTransactionManager` là XA.”** Không đúng. Nó quản lý transaction RabbitMQ và không cung cấp XA giữa database với broker.
-3. **“`channelTransacted=true` giải quyết hoàn toàn mất event.”** Không đúng. Commit có thể thất bại ở phía Rabbit sau khi database đã commit.
-4. **“Publisher confirm ACK nghĩa là nghiệp vụ tiêu thụ xong.”** Không đúng. Confirm thuộc publish, consumer ACK thuộc xử lý delivery.
-5. **“Nếu confirm timeout thì broker chắc chắn chưa nhận event.”** Không đúng. Kết quả có thể chưa xác định; publish lại cần ID ổn định và consumer idempotent.
-6. **“Đánh dấu outbox PUBLISHED trước khi publish sẽ nhanh hơn.”** Có thể làm mất event vĩnh viễn nếu process chết ở giữa.
-7. **“Sau khi nhận event chỉ cần kiểm tra `exists(eventId)` rồi INSERT.”** Hai consumer có thể cùng thấy chưa có; cần unique constraint và INSERT nguyên tử trong transaction.
-8. **“Exactly-once là bật một tùy chọn của RabbitMQ.”** Không đúng đối với side effect tùy ý trên database, HTTP API và broker; cần thiết kế hiệu ứng đúng một lần bằng business key, idempotency hoặc cơ chế phối hợp thích hợp.
+1. **"`@Transactional` wraps `RabbitTemplate`, so both sides are atomic."** Incorrect. Transaction managers have resource scopes; they do not automatically provide 2PC.
+2. **"`RabbitTransactionManager` is XA."** Incorrect. It manages RabbitMQ transactions and does not provide XA between a database and the broker.
+3. **"`channelTransacted=true` completely eliminates lost events."** Incorrect. Commit can still fail on the Rabbit side after the database has committed.
+4. **"Publisher confirm ACK means consumer processing finished."** Incorrect. Confirms belong to publishing; consumer ACKs belong to delivery processing.
+5. **"If a confirm times out, the broker definitely did not receive the event."** Incorrect. The outcome can be indeterminate; resending requires a stable ID and an idempotent consumer.
+6. **"Marking the outbox PUBLISHED before publishing is faster."** It can permanently lose events if the process crashes in between.
+7. **"Upon receiving an event, just check `exists(eventId)` and then INSERT."** Two consumers can both see it missing; use a unique constraint and atomic INSERT inside the transaction.
+8. **"Exactly-once is just enabling a RabbitMQ option."** Incorrect for arbitrary side effects across databases, HTTP APIs, and brokers; achieve effective once-only behavior through business keys, idempotency, or suitable coordination mechanisms.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Nếu `RabbitTemplate.convertAndSend(...)` trả về thành công bên trong `@Transactional`, vì sao PostgreSQL vẫn có thể rollback mà event đã có ở broker?
-2. Trong Best Efforts 1 Phase Commit, điểm lỗi nào làm database đã commit nhưng Rabbit transaction chưa chắc commit? Vì sao không thể rollback database sau đó?
-3. `RabbitTransactionManager` khác `DataSourceTransactionManager` ở phạm vi tài nguyên nào? Có manager nào trong hai loại này tự tạo XA giữa RabbitMQ và database không?
-4. Vì sao publisher confirm ACK phải được kiểm tra cùng `mandatory`/returns khi cần chắc message đã tới queue?
-5. Outbox giữ nguyên được điều gì sau khi broker offline? Tại sao relay vẫn có thể gửi cùng event hai lần?
-6. Trong consumer, vì sao INSERT `eventId` vào bảng inbox phải nằm cùng transaction với thao tác thay đổi nghiệp vụ?
-7. Khi consumer nhận lại một message sau khi database đã commit nhưng broker chưa ACK, nên dựa vào thông tin nào để quyết định ACK mà không làm lại side effect?
-8. Hãy thiết kế thêm `lease_until` và `attempt_count` cho outbox relay chạy trên ba instance. Cần tránh các race condition nào?
-9. Nếu consumer gọi API thanh toán bên thứ ba mà API đó không hỗ trợ idempotency key, tại sao inbox transaction **chưa đủ** để đảm bảo không trừ tiền hai lần?
+1. If `RabbitTemplate.convertAndSend(...)` returns normally inside `@Transactional`, why can PostgreSQL still roll back while the event already exists on the broker?
+2. In Best Efforts 1 Phase Commit, which failure point leaves the database committed while the Rabbit transaction's commit is uncertain? Why can't the database be rolled back afterward?
+3. How does `RabbitTransactionManager` differ from `DataSourceTransactionManager` in resource scope? Does either manager create XA between RabbitMQ and a database?
+4. Why must publisher confirm ACKs be checked alongside `mandatory`/returns when you need assurance a message reached a queue?
+5. What does an outbox preserve while the broker is offline? Why can a relay still send the same event twice?
+6. In a consumer, why must inserting `eventId` into the inbox table sit in the same transaction as the business update?
+7. When a consumer receives a redelivered message after the database already committed before the broker received ACK, what information should it rely on to decide to ACK without repeating side effects?
+8. Design `lease_until` and `attempt_count` for an outbox relay running across three instances. Which race conditions must be avoided?
+9. If a consumer calls a third-party payment API that lacks idempotency keys, why is a DB inbox transaction **not enough** to guarantee no double charge?
 
-**Ghi nhớ:** **Commit trong một hệ thống không thể tự động rollback commit đã hoàn thành ở hệ thống khác.** Spring AMQP có transaction RabbitMQ và hỗ trợ Best Efforts 1 Phase Commit với database, nhưng vẫn tồn tại cửa sổ lỗi giữa hai commit. Với sự kiện quan trọng, hãy commit **dữ liệu và outbox trong cùng database transaction**, relay bằng publisher confirms, theo dõi retry và dùng idempotent consumer để xử lý duplicate.
+**Takeaway:** **A commit in one system cannot automatically roll back a completed commit in another system.** Spring AMQP supports RabbitMQ transactions and Best Efforts 1 Phase Commit with a database, yet a failure window remains between the two commits. For critical events, commit **data and outbox in the same database transaction**, relay using publisher confirms, monitor retries, and use idempotent consumers to handle duplicates.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, external transaction manager, Best Efforts 1 Phase Commit, rollback và failure capture.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, external transaction managers, Best Efforts 1 Phase Commit, rollback, and failure capture.
 - [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, publisher confirms, returned messages.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): sự khác nhau giữa ACK, publisher confirm và AMQP transaction.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between ACK, publisher confirms, and AMQP transactions.

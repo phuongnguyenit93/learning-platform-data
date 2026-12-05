@@ -1,73 +1,73 @@
-# Tách thu thập dữ liệu, xác nhận và thực thi nghiệp vụ
+# Separating Data Collection, Confirmation, and Business Execution
 
-Một command có thể cần hỏi người dùng nhiều thông tin trước khi thực hiện một thao tác quan trọng. Nếu vừa đọc input, vừa kiểm tra quy tắc nghiệp vụ, vừa ghi dữ liệu ngay trong từng callback nhập liệu, command sẽ khó kiểm thử và dễ tạo ra tác dụng phụ khi người dùng chưa hoàn tất.
+A command may need to ask the user for several pieces of information before performing an important operation. If you read input, validate business rules, and write data directly inside each input callback, the command becomes hard to test and prone to producing side effects before the user has finished.
 
-**ComponentFlow** của Spring Shell 3.x gom nhiều component nhập liệu thành một luồng tương tác. Command có thể thu thập các giá trị, lấy chúng từ kết quả flow, kiểm tra dữ liệu, trình bày bản xem trước, hỏi xác nhận rồi mới gọi service nghiệp vụ.
+Spring Shell 3.x's **ComponentFlow** groups multiple input components into an interactive flow. The command can collect values, extract them from the flow result, validate the data, present a preview, ask for confirmation, and only then call the business service.
 
-ComponentFlow chịu trách nhiệm điều phối giao diện và giữ kết quả của các bước. Service nghiệp vụ vẫn chịu trách nhiệm kiểm tra quyền, xác thực quy tắc, quản lý transaction và thực hiện thao tác. Tách hai phần này giúp người dùng có cơ hội xem lại và hủy yêu cầu trước khi dữ liệu bị thay đổi.
+ComponentFlow is responsible for orchestrating the UI and holding step results. The business service remains responsible for authorization checks, rule validation, transaction management, and executing the operation. Separating these two concerns gives the user an opportunity to review and cancel the request before any data is changed.
 
-## 1. Chia command thành các giai đoạn
+## 1. Dividing a command into stages
 
-Một command tương tác có thể được tổ chức thành bốn giai đoạn:
+An interactive command can be organized into four stages:
 
-1. **Thu thập:** hỏi các giá trị cần thiết như phiên bản, môi trường, đường dẫn hoặc lựa chọn.
-2. **Kiểm tra:** chuyển dữ liệu sang request object và kiểm tra định dạng, tính đầy đủ, quy tắc nghiệp vụ có thể kiểm tra trước.
-3. **Xác nhận:** trình bày nội dung sẽ thực hiện và hỏi người dùng có tiếp tục hay không.
-4. **Thực thi:** chỉ gọi service khi người dùng xác nhận; service thực hiện kiểm tra cuối cùng và thao tác nghiệp vụ.
+1. **Collection:** ask for needed values such as version, environment, path, or selections.
+2. **Validation:** convert data into a request object and check format, completeness, and pre-checkable business rules.
+3. **Confirmation:** present what will be executed and ask whether the user wants to continue.
+4. **Execution:** call the service only when the user confirms; the service performs final checks and the business operation.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gọi command"] --> B["ComponentFlow thu thập dữ liệu"]
-    B --> C["ComponentContext chứa kết quả"]
-    C --> D["Tạo request object"]
-    D --> E{"Dữ liệu hợp lệ?"}
-    E -->|Không| F["Trả thông báo lỗi"]
-    E -->|Có| G["Hiển thị bản xem trước"]
-    G --> H["ComponentFlow hỏi xác nhận"]
-    H --> I{"Người dùng đồng ý?"}
-    I -->|Không| J["Kết thúc, không gọi service"]
-    I -->|Có| K["Gọi application service"]
-    K --> L["Service kiểm tra cuối và thực thi"]
-    L --> M["Trả kết quả command"]
+    A["User invokes command"] --> B["ComponentFlow collects data"]
+    B --> C["ComponentContext holds results"]
+    C --> D["Create request object"]
+    D --> E{"Data valid?"}
+    E -->|No| F["Return error message"]
+    E -->|Yes| G["Display preview"]
+    G --> H["ComponentFlow asks confirmation"]
+    H --> I{"User agrees?"}
+    I -->|No| J["Exit without calling service"]
+    I -->|Yes| K["Call application service"]
+    K --> L["Service performs final checks and executes"]
+    L --> M["Return command result"]
 ~~~
 
-Điểm quan trọng là không gọi service ghi dữ liệu trong lúc người dùng còn đang nhập. Nếu người dùng đổi ý ở bước xác nhận, command kết thúc mà không tạo thao tác nghiệp vụ.
+The key point is not calling a write service while the user is still entering data. If the user changes their mind at the confirmation step, the command exits without triggering any business operation.
 
-## 2. ComponentFlow cung cấp những thành phần nào?
+## 2. What components does ComponentFlow provide?
 
-Trong Spring Shell 3.x, **ComponentFlow** có thể kết hợp các component nhập liệu phổ biến:
+In Spring Shell 3.x, **ComponentFlow** can combine common input components:
 
-| Builder method | Component | Dữ liệu kết quả thường dùng |
+| Builder method | Component | Commonly used result data |
 |---|---|---|
-| **withStringInput(id)** | Nhập một chuỗi | String |
-| **withPathInput(id)** | Nhập đường dẫn | String chứa đường dẫn |
-| **withConfirmationInput(id)** | Câu hỏi có/không | Boolean |
-| **withSingleItemSelector(id)** | Chọn một mục | Giá trị String của mục được chọn |
-| **withMultiItemSelector(id)** | Chọn nhiều mục | Danh sách String |
+| **withStringInput(id)** | Enter a string | String |
+| **withPathInput(id)** | Enter a path | String containing the path |
+| **withConfirmationInput(id)** | Yes/no question | Boolean |
+| **withSingleItemSelector(id)** | Select one item | String value of the selected item |
+| **withMultiItemSelector(id)** | Select multiple items | List of Strings |
 
-Mỗi component được định danh bằng một **id**. ID này được dùng để lấy kết quả từ context chung sau khi flow chạy.
+Each component is identified by an **id**. This ID is used to retrieve results from the shared context after the flow runs.
 
-Một component có thể đặt tên hiển thị, giá trị mặc định, danh sách lựa chọn, renderer và các handler. Ví dụ:
+A component can configure display name, default value, selection items, renderer, and handlers. Example:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("projectName")
-            .name("Tên dự án")
+            .name("Project name")
             .defaultValue("demo")
             .and()
         .withConfirmationInput("continue")
-            .name("Tiếp tục?")
+            .name("Continue?")
             .defaultValue(false)
             .and()
         .build();
 ~~~
 
-**name()** là nhãn hiển thị cho người dùng; chuỗi truyền vào **withStringInput()** hoặc **withConfirmationInput()** là ID để lấy kết quả. Hai giá trị này có vai trò khác nhau và không nên dùng nhầm.
+**name()** is the display label shown to the user; the string passed into **withStringInput()** or **withConfirmationInput()** is the ID used to retrieve the result. These two values serve different roles and should not be confused.
 
-## 3. Tạo flow bằng builder
+## 3. Creating a flow with the builder
 
-Spring Shell Boot auto-configure một bean **ComponentFlow.Builder**. Có thể inject builder vào command component qua constructor. Builder được cấu hình theo phạm vi prototype; khi tạo flow, tài liệu khuyến nghị gọi **clone().reset()** để bắt đầu một cấu hình mới.
+Spring Shell Boot auto-configures a **ComponentFlow.Builder** bean. You can inject the builder into a command component via constructor. The builder is configured with prototype scope; when creating a flow, the documentation recommends calling **clone().reset()** to start a fresh configuration.
 
 ~~~java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -83,16 +83,16 @@ public class SetupCommands {
         this.componentFlowBuilder = componentFlowBuilder;
     }
 
-    @ShellMethod(key = "setup wizard", value = "Thu thập thông tin cấu hình.")
+    @ShellMethod(key = "setup wizard", value = "Collect configuration details.")
     public String setup() {
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput("projectName")
-                    .name("Tên dự án")
+                    .name("Project name")
                     .defaultValue("demo")
                     .and()
                 .withConfirmationInput("confirm")
-                    .name("Xác nhận cấu hình?")
+                    .name("Confirm configuration?")
                     .defaultValue(false)
                     .and()
                 .build();
@@ -104,23 +104,23 @@ public class SetupCommands {
                 result.getContext().get("confirm", Boolean.class);
 
         if (!Boolean.TRUE.equals(confirmed)) {
-            return "Đã hủy cấu hình.";
+            return "Configuration cancelled.";
         }
 
-        return "Đã xác nhận dự án " + projectName;
+        return "Confirmed project " + projectName;
     }
 }
 ~~~
 
-Các bước được thực hiện theo thứ tự thêm vào builder. **build()** tạo flow; **run()** bắt đầu hiển thị component và chờ input. Kết quả trả về là **ComponentFlowResult**, có thể lấy **ComponentContext** bằng **getContext()**.
+Steps execute in the order added to the builder. **build()** creates the flow; **run()** begins rendering components and waiting for input. The returned result is a **ComponentFlowResult**, from which **ComponentContext** can be obtained via **getContext()**.
 
-Ví dụ trên chỉ minh họa cách tạo flow và đọc kết quả. Trong ứng dụng thật, nên kiểm tra dữ liệu trước khi xác nhận và chỉ gọi service sau khi nhận được giá trị Boolean **true**.
+The example above only illustrates creating a flow and reading results. In a real application, validate data before confirmation and call the service only after receiving a Boolean **true**.
 
-## 4. Thu thập dữ liệu rồi chuyển thành request object
+## 4. Collecting data and converting it into a request object
 
-Không nên để application service phụ thuộc trực tiếp vào **ComponentContext**. Context là cấu trúc dữ liệu phục vụ giao diện; request object là hợp đồng đầu vào của nghiệp vụ.
+Do not make the application service depend directly on **ComponentContext**. Context is a UI-facing data structure; a request object is the input contract of the business layer.
 
-Ví dụ một lệnh triển khai cần phiên bản, môi trường và ghi chú:
+Example: a deployment command requires version, environment, and notes:
 
 ~~~java
 public record DeploymentRequest(
@@ -130,7 +130,7 @@ public record DeploymentRequest(
 }
 ~~~
 
-Flow thu thập các trường:
+Flow collecting the fields:
 
 ~~~java
 import java.util.List;
@@ -147,14 +147,14 @@ List<SelectItem> environments = List.of(
 ComponentFlow collectionFlow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("version")
-            .name("Phiên bản")
+            .name("Version")
             .and()
         .withSingleItemSelector("environment")
-            .name("Môi trường")
+            .name("Environment")
             .selectItems(environments)
             .and()
         .withStringInput("changeNote")
-            .name("Ghi chú thay đổi")
+            .name("Change note")
             .and()
         .build();
 
@@ -165,13 +165,13 @@ String environment = values.get("environment", String.class);
 String changeNote = values.get("changeNote", String.class);
 ~~~
 
-**SelectItem.of(name, item)** tách nhãn hiển thị khỏi giá trị ứng dụng nhận được. Người dùng thấy **Production**, còn request nhận giá trị ổn định **production**. Không nên dùng nhãn dịch hoặc nội dung hiển thị làm mã định danh nghiệp vụ.
+**SelectItem.of(name, item)** separates the display label from the value the application receives. The user sees **Production**, while the request receives the stable value **production**. Do not use translated labels or display text as business identifiers.
 
-Sau khi lấy giá trị, command tạo request:
+After retrieving values, the command builds the request:
 
 ~~~java
 if (version == null || version.isBlank() || environment == null) {
-    return "Thiếu phiên bản hoặc môi trường triển khai.";
+    return "Missing version or deployment environment.";
 }
 
 DeploymentRequest request = new DeploymentRequest(
@@ -181,47 +181,47 @@ DeploymentRequest request = new DeploymentRequest(
 );
 ~~~
 
-**StringInputSpec** của Spring Shell 3.3 không cung cấp một phương thức **required()** trên builder. Vì vậy, không nên giả định trường nhập chuỗi đã được bắt buộc chỉ vì đã khai báo trong flow. Hãy kiểm tra giá trị sau khi thu thập và trả lỗi rõ ràng nếu dữ liệu thiếu.
+Spring Shell 3.3's **StringInputSpec** does not provide a **required()** method on the builder. Therefore, do not assume a string input field is automatically mandatory merely because it is declared in the flow. Validate values after collection and return a clear error if data is missing.
 
-## 5. Kiểm tra dữ liệu trước khi hỏi xác nhận
+## 5. Validating data before asking for confirmation
 
-Kiểm tra đầu vào có thể chia thành hai lớp:
+Input validation can be split into two layers:
 
-- **Kiểm tra dữ liệu nhập:** chuỗi rỗng, định dạng phiên bản, đường dẫn không tồn tại, lựa chọn không được hỗ trợ.
-- **Kiểm tra quy tắc nghiệp vụ trước:** môi trường có được phép triển khai không, phiên bản có hợp lệ không, người dùng có quyền yêu cầu thao tác không.
+- **Input data checks:** empty strings, version format, non-existent paths, unsupported selections.
+- **Pre-checkable business rules:** whether deployment to the environment is allowed, whether the version is valid, whether the user is permitted to request the operation.
 
-Ví dụ command gọi một policy validator trước khi mở bước xác nhận:
+For example, the command invokes a policy validator before opening the confirmation step:
 
 ~~~java
 List<String> problems = deploymentPolicy.validate(request);
 if (!problems.isEmpty()) {
-    return "Không thể tiếp tục: " + String.join("; ", problems);
+    return "Cannot proceed: " + String.join("; ", problems);
 }
 ~~~
 
-Validator này không thực hiện triển khai. Nó chỉ trả về các vấn đề cần giải quyết để command có thể dừng trước khi hỏi xác nhận.
+This validator does not perform the deployment. It simply returns issues that must be resolved so the command can stop before asking for confirmation.
 
-Không coi việc kiểm tra trước xác nhận là bảo đảm cuối cùng. Trạng thái hệ thống có thể thay đổi giữa lúc người dùng xem bản xem trước và lúc service thực thi. Service vẫn phải kiểm tra quyền, điều kiện hiện tại và quy tắc nghiệp vụ trong transaction hoặc tại thời điểm thực hiện.
+Do not treat pre-confirmation checks as a final guarantee. System state can change between the moment the user views the preview and the moment the service executes. The service must still verify permissions, current conditions, and business rules inside the transaction or at execution time.
 
-## 6. Hiển thị bản xem trước và hỏi xác nhận riêng
+## 6. Displaying a preview and asking confirmation separately
 
-Sau khi thu thập và kiểm tra, command có thể hiển thị nội dung sẽ thực hiện. Với command dựa trên **AbstractShellComponent**, có thể dùng terminal hiện tại của shell:
+After collecting and validating, the command can display what will be executed. For commands extending **AbstractShellComponent**, you can use the shell's current terminal:
 
 ~~~java
-getTerminal().writer().println("Yêu cầu triển khai:");
-getTerminal().writer().println("  Phiên bản: " + request.version());
-getTerminal().writer().println("  Môi trường: " + request.environment());
-getTerminal().writer().println("  Ghi chú: " + request.changeNote());
+getTerminal().writer().println("Deployment request:");
+getTerminal().writer().println("  Version: " + request.version());
+getTerminal().writer().println("  Environment: " + request.environment());
+getTerminal().writer().println("  Note: " + request.changeNote());
 getTerminal().writer().flush();
 ~~~
 
-Sau đó tạo flow xác nhận riêng:
+Then create a separate confirmation flow:
 
 ~~~java
 ComponentFlow confirmationFlow = componentFlowBuilder.clone()
         .reset()
         .withConfirmationInput("confirmed")
-            .name("Bạn có muốn bắt đầu triển khai?")
+            .name("Do you want to start the deployment?")
             .defaultValue(false)
             .and()
         .build();
@@ -231,40 +231,40 @@ ComponentContext<?> confirmation =
 Boolean confirmed = confirmation.get("confirmed", Boolean.class);
 
 if (!Boolean.TRUE.equals(confirmed)) {
-    return "Đã hủy yêu cầu triển khai.";
+    return "Deployment request cancelled.";
 }
 ~~~
 
-Đặt **defaultValue(false)** để Enter không vô tình chấp thuận một thao tác có tác động. Chỉ tiếp tục khi giá trị xác nhận là **Boolean.TRUE**; kiểm tra bằng **Boolean.TRUE.equals()** cũng xử lý an toàn trường hợp giá trị null.
+Set **defaultValue(false)** so pressing Enter does not accidentally approve an impactful operation. Proceed only when the confirmation value is **Boolean.TRUE**; checking with **Boolean.TRUE.equals()** also safely handles null values.
 
-Flow xác nhận không gọi service. Nó chỉ thu thập quyết định của người dùng và trả kết quả cho command.
+The confirmation flow does not invoke the service. It only captures the user's decision and returns the result to the command.
 
-## 7. Thực thi nghiệp vụ sau khi xác nhận
+## 7. Executing business logic after confirmation
 
-Sau khi người dùng đồng ý, command mới gọi application service:
+Only after the user agrees does the command invoke the application service:
 
 ~~~java
 deploymentService.deploy(request);
-return "Đã gửi yêu cầu triển khai.";
+return "Deployment request submitted.";
 ~~~
 
-Service nhận **DeploymentRequest**, không nhận **ComponentFlow**, **ComponentContext** hoặc builder. Nhờ vậy, service có thể được tái sử dụng từ REST API, job nền, message consumer hoặc một giao diện khác.
+The service receives **DeploymentRequest**, not **ComponentFlow**, **ComponentContext**, or the builder. As a result, the service can be reused from a REST API, background job, message consumer, or another interface.
 
-Service cần chịu trách nhiệm:
+The service should be responsible for:
 
-- Kiểm tra quyền thực hiện thao tác.
-- Xác minh trạng thái tài nguyên tại thời điểm thực thi.
-- Áp dụng quy tắc nghiệp vụ và transaction.
-- Xử lý lỗi, retry và idempotency nếu thao tác có thể được gửi lại.
-- Trả kết quả nghiệp vụ để command trình bày cho người dùng.
+- Checking permission to perform the operation.
+- Verifying resource state at execution time.
+- Enforcing business rules and transactions.
+- Handling errors, retries, and idempotency if the operation may be resubmitted.
+- Returning business results for the command to present to the user.
 
-Confirmation chỉ là xác nhận ý định tại thời điểm tương tác. Nó không thay thế authorization, transaction hoặc kiểm tra trạng thái trong service.
+Confirmation is only confirmation of intent at interaction time. It does not replace authorization, transactions, or state verification inside the service.
 
-## 8. Ví dụ hoàn chỉnh: thu thập, xác nhận, triển khai
+## 8. Complete example: collect, confirm, deploy
 
-Ví dụ dưới đây kết hợp các giai đoạn thành một command. Các lớp **DeploymentPolicy** và **DeploymentService** là thành phần do ứng dụng định nghĩa.
+The example below combines these stages into one command. **DeploymentPolicy** and **DeploymentService** are application-defined components.
 
-Hợp đồng nghiệp vụ có thể được khai báo như sau:
+The business contracts can be declared as follows:
 
 ~~~java
 import java.util.List;
@@ -312,7 +312,7 @@ public class DeploymentCommands extends AbstractShellComponent {
 
     @ShellMethod(
             key = "deploy wizard",
-            value = "Thu thập và xác nhận yêu cầu triển khai."
+            value = "Collect and confirm a deployment request."
     )
     public String deployWizard() {
         List<SelectItem> environments = List.of(
@@ -323,14 +323,14 @@ public class DeploymentCommands extends AbstractShellComponent {
         ComponentFlow collectionFlow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput("version")
-                    .name("Phiên bản")
+                    .name("Version")
                     .and()
                 .withSingleItemSelector("environment")
-                    .name("Môi trường")
+                    .name("Environment")
                     .selectItems(environments)
                     .and()
                 .withStringInput("changeNote")
-                    .name("Ghi chú thay đổi")
+                    .name("Change note")
                     .and()
                 .build();
 
@@ -340,7 +340,7 @@ public class DeploymentCommands extends AbstractShellComponent {
         String changeNote = values.get("changeNote", String.class);
 
         if (version == null || version.isBlank() || environment == null) {
-            return "Thiếu phiên bản hoặc môi trường triển khai.";
+            return "Missing version or deployment environment.";
         }
 
         DeploymentRequest request = new DeploymentRequest(
@@ -351,19 +351,19 @@ public class DeploymentCommands extends AbstractShellComponent {
 
         List<String> problems = deploymentPolicy.validate(request);
         if (!problems.isEmpty()) {
-            return "Không thể tiếp tục: " + String.join("; ", problems);
+            return "Cannot proceed: " + String.join("; ", problems);
         }
 
-        getTerminal().writer().println("Yêu cầu triển khai:");
-        getTerminal().writer().println("  Phiên bản: " + request.version());
-        getTerminal().writer().println("  Môi trường: " + request.environment());
-        getTerminal().writer().println("  Ghi chú: " + request.changeNote());
+        getTerminal().writer().println("Deployment request:");
+        getTerminal().writer().println("  Version: " + request.version());
+        getTerminal().writer().println("  Environment: " + request.environment());
+        getTerminal().writer().println("  Note: " + request.changeNote());
         getTerminal().writer().flush();
 
         ComponentFlow confirmationFlow = componentFlowBuilder.clone()
                 .reset()
                 .withConfirmationInput("confirmed")
-                    .name("Bạn có muốn bắt đầu triển khai?")
+                    .name("Do you want to start the deployment?")
                     .defaultValue(false)
                     .and()
                 .build();
@@ -373,22 +373,22 @@ public class DeploymentCommands extends AbstractShellComponent {
         Boolean confirmed = confirmation.get("confirmed", Boolean.class);
 
         if (!Boolean.TRUE.equals(confirmed)) {
-            return "Đã hủy yêu cầu triển khai.";
+            return "Deployment request cancelled.";
         }
 
         deploymentService.deploy(request);
-        return "Đã gửi yêu cầu triển khai.";
+        return "Deployment request submitted.";
     }
 }
 ~~~
 
-Luồng này có một ranh giới rõ: flow đầu chỉ thu thập dữ liệu; policy kiểm tra request; command trình bày bản xem trước; flow thứ hai lấy xác nhận; service chỉ chạy sau khi người dùng đồng ý.
+This flow has a clear boundary: the first flow only collects data; the policy validates the request; the command presents a preview; the second flow captures confirmation; the service runs only after the user agrees.
 
-Nếu người dùng chọn Production nhưng hủy ở bước cuối, **deploymentService.deploy()** không được gọi. Đây là hành vi quan trọng cần kiểm tra bằng test.
+If the user selects Production but cancels at the final step, **deploymentService.deploy()** is not called. This is an important behavior to verify with tests.
 
-## 9. Lưu kết quả vào ComponentContext
+## 9. Storing results in ComponentContext
 
-Mỗi builder method nhận một ID. Mặc định, component lưu kết quả vào **ComponentContext** bằng ID đó. Ví dụ:
+Each builder method takes an ID. By default, the component saves its result into **ComponentContext** under that ID. Example:
 
 ~~~java
 ComponentContext<?> context = flow.run().getContext();
@@ -397,25 +397,25 @@ String projectName = context.get("projectName", String.class);
 Boolean confirmed = context.get("confirm", Boolean.class);
 ~~~
 
-Các phương thức liên quan:
+Related methods:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| **ComponentFlow.run()** | Chạy flow và trả về kết quả |
-| **ComponentFlowResult.getContext()** | Lấy context chung sau khi chạy |
-| **ComponentContext.get(id, type)** | Lấy giá trị theo ID và ép kiểu |
-| **ComponentContext.containsKey(id)** | Kiểm tra một component đã lưu kết quả hay chưa |
-| **storeResult(false)** | Không tự động đưa kết quả component vào context chung |
+| **ComponentFlow.run()** | Run the flow and return the result |
+| **ComponentFlowResult.getContext()** | Get the shared context after execution |
+| **ComponentContext.get(id, type)** | Retrieve value by ID and cast to type |
+| **ComponentContext.containsKey(id)** | Check whether a component has stored a result |
+| **storeResult(false)** | Do not automatically put component result into shared context |
 
-**storeResult()** mặc định là **true**. Nếu đặt **storeResult(false)**, không thể giả định rằng kết quả vẫn có trong context chung. Khi đó, cần dùng handler hoặc cách lấy context riêng phù hợp.
+**storeResult()** defaults to **true**. If **storeResult(false)** is set, you cannot assume the result is still present in the shared context. In that case, use a handler or retrieve the component's own context as appropriate.
 
-Nếu flow có nhánh, một số component có thể không chạy. Khi đọc kết quả, hãy kiểm tra **containsKey()** hoặc xử lý null thay vì giả định mọi ID đều có giá trị.
+If a flow has branches, some components may not execute. When reading results, check **containsKey()** or handle null rather than assuming every ID has a value.
 
-## 10. Thực thi tuần tự và rẽ nhánh bằng next()
+## 10. Sequential execution and branching with next()
 
-Theo mặc định, các component chạy theo thứ tự thêm vào builder. Khi cần bỏ qua hoặc chuyển sang bước khác, dùng **next()** để trả về ID của component kế tiếp.
+By default, components run in the order added to the builder. When you need to skip or jump to another step, use **next()** to return the ID of the next component.
 
-Ví dụ người dùng chọn dùng cấu hình mặc định hoặc nhập cấu hình tùy chỉnh:
+Example where the user chooses to use the default configuration or enter a custom configuration:
 
 ~~~java
 import java.util.List;
@@ -423,165 +423,165 @@ import java.util.List;
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("source")
-            .name("Nguồn cấu hình")
+            .name("Configuration source")
             .selectItems(List.of(
-                    SelectItem.of("Dùng mặc định", "review"),
-                    SelectItem.of("Tự nhập", "customValue")
+                    SelectItem.of("Use default", "review"),
+                    SelectItem.of("Enter custom", "customValue")
             ))
             .next(context -> context.getResultItem()
                     .map(item -> item.getItem())
                     .orElse(null))
             .and()
         .withStringInput("customValue")
-            .name("Giá trị tùy chỉnh")
+            .name("Custom value")
             .next(context -> "review")
             .and()
         .withConfirmationInput("review")
-            .name("Xác nhận cấu hình?")
+            .name("Confirm configuration?")
             .defaultValue(false)
             .and()
         .build();
 ~~~
 
-Nếu người dùng chọn **Dùng mặc định**, selector trả về ID **review** và bỏ qua bước nhập tùy chỉnh. Nếu chọn **Tự nhập**, flow chuyển đến **customValue**, rồi từ đó chuyển sang **review**.
+If the user chooses **Use default**, the selector returns ID **review** and skips the custom input step. If they choose **Enter custom**, the flow moves to **customValue**, and from there transitions to **review**.
 
-Hàm **next()** trả về null hoặc một ID không tồn tại sẽ kết thúc flow tại bước hiện tại. Nó chỉ điều khiển luồng component; không nên gọi service ghi dữ liệu bên trong hàm next.
+A **next()** function returning null or a non-existent ID ends the flow at the current step. It only controls component navigation; do not call write services inside `next`.
 
-## 11. Dùng preHandler, postHandler và renderer đúng mục đích
+## 11. Using preHandler, postHandler, and renderer for their intended purpose
 
-Các spec hỗ trợ handler và renderer để tùy chỉnh một component:
+Specs support handlers and renderers to customize a component:
 
-- **preHandler()** đăng ký xử lý trước khi component chạy.
-- **postHandler()** đăng ký xử lý sau khi component hoàn tất.
-- **renderer()** cung cấp cách hiển thị trạng thái của component.
-- **template()** chọn template hiển thị.
+- **preHandler()** registers logic before the component runs.
+- **postHandler()** registers logic after the component finishes.
+- **renderer()** provides custom rendering of the component's state.
+- **template()** selects a display template.
 
-Những hook này phù hợp để chuẩn bị trạng thái component, xử lý dữ liệu riêng của bước nhập hoặc thay đổi giao diện. Chúng không nên trở thành nơi gọi nghiệp vụ chính.
+These hooks are suitable for preparing component state, processing data specific to the input step, or customizing the UI. They should not become the place where core business operations are invoked.
 
-Ví dụ, không nên gọi **deploymentService.deploy()** trong postHandler của bước chọn môi trường. Flow có thể còn nhiều bước sau đó; người dùng vẫn có thể hủy ở bước xác nhận. Hãy để command kiểm soát thời điểm gọi service sau khi toàn bộ flow đã trả kết quả.
+For instance, do not call **deploymentService.deploy()** inside the postHandler of the environment selection step. The flow may still have subsequent steps, and the user might cancel at the confirmation step. Let the command control when to call the service after the entire flow has returned its result.
 
-Với trường nhạy cảm, renderer cần sử dụng giá trị đã che do context cung cấp. Không tự render giá trị thô chỉ vì muốn tùy chỉnh prompt.
+For sensitive fields, the renderer must use the masked value provided by the context. Do not render raw values yourself just to customize the prompt.
 
-## 12. resultValue và ResultMode
+## 12. resultValue and ResultMode
 
-Các spec có thể nhận **resultValue()** và **resultMode()** để định nghĩa cách xử lý một giá trị đã biết trước.
+Specs can accept **resultValue()** and **resultMode()** to define how a pre-known value is handled.
 
-| ResultMode | Hành vi |
+| ResultMode | Behavior |
 |---|---|
-| **ACCEPT** | Tự chấp nhận resultValue, bỏ qua bước nhập và lưu giá trị làm kết quả |
-| **VERIFY** | Hiển thị component để người dùng kiểm tra resultValue; thường dùng giá trị này làm mặc định |
+| **ACCEPT** | Automatically accepts resultValue, skips the input step, and stores the value as the result |
+| **VERIFY** | Displays the component for the user to verify resultValue; typically uses this value as the default |
 
-Ví dụ có thể dùng VERIFY khi ứng dụng đề xuất sẵn một môi trường dựa trên cấu hình hiện tại nhưng vẫn muốn người dùng xem lại. ACCEPT phù hợp khi giá trị đã được xác định và không cần hỏi người dùng.
+For example, VERIFY can be used when the application pre-suggests an environment based on the current configuration while still wanting the user to review it. ACCEPT fits when the value is already determined and there is no need to ask the user.
 
-Không dùng **ACCEPT** cho bước xác nhận một thao tác có tác động như xóa, triển khai hoặc ghi đè dữ liệu. Nếu cần sự đồng ý của người vận hành, hãy để component xác nhận thực sự chạy và đặt mặc định an toàn như **false**.
+Do not use **ACCEPT** for confirming an impactful operation such as deleting, deploying, or overwriting data. When operator approval is needed, let the confirmation component actually run with a safe default like **false**.
 
-## 13. Không trộn ComponentFlow với nghiệp vụ và transaction
+## 13. Do not mix ComponentFlow with business logic and transactions
 
-ComponentFlow không phải workflow engine hoặc transaction manager. Nó không bảo đảm các bước nhập liệu và bước nghiệp vụ nằm trong cùng một transaction.
+ComponentFlow is not a workflow engine or transaction manager. It does not guarantee that input steps and business steps run inside the same transaction.
 
-Một thiết kế nên giữ các ranh giới:
+A clean design maintains these boundaries:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **ShellMethod** | Điều phối flow, đọc kết quả, trình bày bản xem trước và quyết định có gọi service hay không |
-| **ComponentFlow** | Thu thập input, lựa chọn, xác nhận và lưu kết quả theo ID |
-| **Request object** | Mang dữ liệu đã thu thập sang tầng nghiệp vụ |
-| **Validator/Policy** | Kiểm tra dữ liệu và điều kiện có thể kiểm tra trước |
-| **Application service** | Kiểm tra quyền và trạng thái cuối cùng, quản lý transaction, thực thi nghiệp vụ |
+| **ShellMethod** | Orchestrate the flow, read results, display preview, and decide whether to call the service |
+| **ComponentFlow** | Collect inputs, selections, confirmations, and store results by ID |
+| **Request object** | Carry collected data to the business layer |
+| **Validator/Policy** | Check data and pre-checkable conditions |
+| **Application service** | Check final permissions and state, manage transactions, execute business logic |
 
-Không mở transaction database trong khi người dùng đang đọc prompt hoặc suy nghĩ. Thời gian tương tác có thể kéo dài; giữ transaction mở trong lúc đó sẽ giữ connection và lock không cần thiết.
+Do not open a database transaction while the user is reading prompts or thinking. Interaction time can be long; keeping a transaction open during that time holds connections and locks unnecessarily.
 
-Nếu thao tác có thể được gửi lặp lại, service cần idempotency key hoặc cơ chế chống thực thi trùng. Việc người dùng nhấn Enter hai lần hoặc chạy lại command không được tạo ra hai tác động ngoài ý muốn.
+If the operation can be resubmitted, the service needs an idempotency key or duplicate-execution guard. A user pressing Enter twice or re-running the command must not produce two unintended side effects.
 
-## 14. ComponentFlow chỉ dành cho luồng tương tác
+## 14. ComponentFlow is only for interactive flows
 
-ComponentFlow yêu cầu người dùng trả lời các prompt. Nó phù hợp với REPL hoặc terminal có input tương tác.
+ComponentFlow requires the user to answer prompts. It suits a REPL or a terminal with interactive input.
 
-| Cách chạy | Cách xử lý |
+| Execution mode | How to handle |
 |---|---|
-| Người vận hành mở REPL | Dùng ComponentFlow để thu thập và xác nhận |
-| CI hoặc script không có TTY | Truyền dữ liệu qua option/argument hoặc file cấu hình đã kiểm tra |
-| Job chạy nền | Gọi application service trực tiếp bằng request đã được tạo từ nguồn dữ liệu tự động |
-| Test tự động | Dùng terminal test client và input giả lập |
+| Operator opens REPL | Use ComponentFlow to collect and confirm |
+| CI or script without a TTY | Pass data via options/arguments or a validated config file |
+| Background job | Call the application service directly with a request built from automated data sources |
+| Automated test | Use a terminal test client with simulated input |
 
-Không gọi flow trong command chạy non-interactive rồi giả định luôn có người nhập. Tác vụ tự động cần một hợp đồng đầu vào rõ ràng và phải có quy tắc xử lý khi thiếu dữ liệu.
+Do not invoke a flow inside a non-interactive command assuming someone is always there to type. Automated tasks need an explicit input contract and rules for handling missing data.
 
-## 15. Kiểm thử từng giai đoạn
+## 15. Testing each stage
 
-Kiểm thử nên xác minh cả luồng hiển thị và thời điểm thực thi nghiệp vụ.
+Testing should verify both the UI flow and the timing of business execution.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| Thu thập đủ dữ liệu | Context có đúng giá trị theo từng ID |
-| Nhập chuỗi rỗng | Validation từ chối request và service không được gọi |
-| Chọn môi trường hợp lệ | Request nhận đúng item value, không lấy nhãn hiển thị |
-| Policy từ chối | Command dừng trước bước xác nhận hoặc thực thi |
-| Người dùng chọn No | Service không được gọi |
-| Người dùng chọn Yes | Service được gọi đúng một lần với request đã kiểm tra |
-| Nhánh mặc định | Bước nhập tùy chỉnh bị bỏ qua |
-| Nhánh tùy chỉnh | Bước nhập tùy chỉnh chạy rồi chuyển đến bước tiếp theo |
-| storeResult(false) | Command không giả định giá trị có trong context |
-| Input bị hủy hoặc thiếu | Command kết thúc an toàn và không có side effect |
-| Chạy trong CI không có TTY | Command không bị treo vì prompt |
+| Complete data collected | Context has the right values under each ID |
+| Empty string entered | Validation rejects the request and service is not called |
+| Valid environment selected | Request receives the item value, not the display label |
+| Policy rejects | Command stops before confirmation or execution |
+| User selects No | Service is not called |
+| User selects Yes | Service is called exactly once with the validated request |
+| Default branch | Custom input step is skipped |
+| Custom branch | Custom input step runs then transitions to the next step |
+| storeResult(false) | Command does not assume value exists in context |
+| Input cancelled or missing | Command exits safely with no side effects |
+| Running in CI without TTY | Command does not hang waiting on prompts |
 
-Spring Shell cung cấp **@ShellTest** và **ShellTestClient** để mô phỏng phiên shell, gửi input và kiểm tra màn hình. Nên mock application service rồi xác minh:
+Spring Shell provides **@ShellTest** and **ShellTestClient** to simulate shell sessions, send input, and inspect screen output. Mock the application service and verify:
 
-- Khi từ chối xác nhận, số lần gọi service bằng 0.
-- Khi chấp nhận, service được gọi đúng một lần.
-- Request truyền vào service có đúng dữ liệu đã thu thập.
-- Lỗi validation dừng luồng trước khi thực thi.
+- When confirmation is declined, service invocation count is 0.
+- When accepted, the service is called exactly once.
+- The request passed to the service matches the collected data.
+- Validation errors stop the flow before execution.
 
-Ngoài kiểm thử ComponentFlow, hãy kiểm thử validator và service độc lập. Unit test cho service cần xác minh quyền, transaction và quy tắc nghiệp vụ mà giao diện không thể bảo đảm.
+In addition to testing ComponentFlow, test validators and services independently. Service unit tests should verify permissions, transactions, and business rules that the UI cannot guarantee.
 
-## 16. Lỗi thường gặp
+## 16. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không lấy được kết quả từ context | Dùng sai ID hoặc component không lưu kết quả | Kiểm tra ID và storeResult |
-| Giá trị selector không đúng mong đợi | Nhầm name với item trong SelectItem | Dùng item làm mã nghiệp vụ |
-| Component chạy sai thứ tự | Hiểu nhầm thứ tự builder hoặc dùng order/next không đúng | Kiểm tra thứ tự và ID đích |
-| Bước tùy chọn vẫn xuất hiện | Chưa cấu hình next để bỏ qua | Trả về ID component cần đi tới |
-| Flow dừng quá sớm | next trả null hoặc ID không tồn tại | Kiểm tra tất cả ID trong nhánh |
-| Service chạy dù người dùng hủy | Gọi service trong handler hoặc trước confirmation | Chỉ gọi service sau khi kiểm tra Boolean.TRUE |
-| Nhấn Enter vô tình xác nhận | Đặt mặc định confirmation là true | Đặt defaultValue(false) cho thao tác quan trọng |
-| Dữ liệu không hợp lệ vẫn đi tiếp | Giả định StringInput tự bắt buộc hoặc kiểm tra ở service quá muộn | Kiểm tra request trước confirmation |
-| Transaction bị giữ trong lúc prompt | Mở transaction trước khi flow chạy | Chỉ mở transaction trong application service |
-| Flow bị treo trong script | Dùng prompt tương tác trong môi trường không có TTY | Dùng option/argument hoặc nguồn dữ liệu tự động |
-| Builder giữ cấu hình cũ | Tái sử dụng builder đã sửa mà không reset | Dùng clone().reset() khi tạo flow mới |
+| Cannot retrieve result from context | Wrong ID used or component did not store result | Check ID and storeResult |
+| Unexpected selector value | Confused name with item in SelectItem | Use item as the business code |
+| Components run in wrong order | Misunderstood builder order or misused order/next | Check order and target IDs |
+| Optional step still appears | Missing next configuration to skip it | Return the target component ID |
+| Flow stops too early | next returns null or a non-existent ID | Check all IDs in branches |
+| Service runs even though user cancelled | Service called in handler or before confirmation | Call service only after checking Boolean.TRUE |
+| Pressing Enter accidentally confirms | Default confirmation set to true | Set defaultValue(false) for critical operations |
+| Invalid data still proceeds | Assumed StringInput is required automatically or validated too late in service | Validate request before confirmation |
+| Transaction held during prompts | Transaction opened before flow runs | Open transactions only in the application service |
+| Flow hangs in scripts | Using interactive prompts in a non-TTY environment | Use options/arguments or automated data sources |
+| Builder retains old configuration | Reusing modified builder without resetting | Use clone().reset() when building a new flow |
 
-## 17. Checklist thiết kế ComponentFlow
+## 17. ComponentFlow design checklist
 
-- [ ] Mỗi component có ID duy nhất, dễ hiểu và ổn định.
-- [ ] Tên hiển thị được tách khỏi giá trị dùng trong nghiệp vụ.
-- [ ] Builder được tạo bằng clone().reset().
-- [ ] Thứ tự component và nhánh next được kiểm tra.
-- [ ] Kết quả được lấy từ ComponentContext bằng đúng kiểu.
-- [ ] Xử lý trường hợp ID chưa có kết quả hoặc giá trị null.
-- [ ] Dữ liệu được chuyển thành request object trước khi gọi service.
-- [ ] Validation hoàn tất trước khi hỏi xác nhận.
-- [ ] Người dùng nhìn thấy bản xem trước đủ để hiểu tác động.
-- [ ] Confirmation mặc định là false với thao tác quan trọng.
-- [ ] Service chỉ được gọi sau khi nhận Boolean.TRUE.
-- [ ] Service vẫn kiểm tra quyền và trạng thái tại thời điểm thực thi.
-- [ ] Không giữ transaction mở trong lúc chờ input.
-- [ ] Không gọi nghiệp vụ ghi dữ liệu trong preHandler, postHandler hoặc next.
-- [ ] Có kiểm thử nhánh Yes/No, validation, hủy và input thiếu.
-- [ ] Có đường chạy riêng cho CI, script và môi trường không có TTY.
+- [ ] Every component has a unique, clear, and stable ID.
+- [ ] Display names are separated from values used in business logic.
+- [ ] Builder is created with clone().reset().
+- [ ] Component order and next branches are verified.
+- [ ] Results are read from ComponentContext with the right types.
+- [ ] Missing result IDs or null values are handled.
+- [ ] Data is converted into a request object before calling the service.
+- [ ] Validation completes before asking for confirmation.
+- [ ] The user sees enough of a preview to understand the impact.
+- [ ] Confirmation defaults to false for critical operations.
+- [ ] Service is called only after receiving Boolean.TRUE.
+- [ ] Service still checks permissions and state at execution time.
+- [ ] Transactions are not held open while waiting for input.
+- [ ] Write business logic is not called inside preHandler, postHandler, or next.
+- [ ] Tests cover Yes/No branches, validation, cancellation, and missing input.
+- [ ] A separate path exists for CI, scripts, and non-TTY environments.
 
-ComponentFlow giúp command tổ chức trải nghiệm nhập liệu thành một quy trình rõ ràng. Khi command chỉ thu thập và xác nhận, còn application service chịu trách nhiệm thực thi, người dùng có thể xem lại và hủy thao tác mà không tạo side effect ngoài ý muốn; logic nghiệp vụ cũng dễ tái sử dụng và kiểm thử độc lập.
+ComponentFlow helps commands organize input experiences into a clear workflow. When the command only collects and confirms while the application service handles execution, users can review and cancel operations without unintended side effects, and business logic remains easy to reuse and test independently.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html) — xây dựng flow từ nhiều component, thứ tự thực thi và điều hướng bằng next.
-- [Spring Shell 3.3.4 — Flow Components](https://docs.spring.io/spring-shell/reference/3.3/components/ui/index.html) — mô hình component nhập liệu và cách component hoạt động.
-- [Spring Shell 3.3.0 API — ComponentFlow](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.html) — build và run flow.
-- [Spring Shell 3.3.0 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html) — clone, reset, các with...Input và build.
-- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html) — default value, mask, handler, next và storeResult.
-- [Spring Shell 3.3.0 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html) — defaultValue, resultMode, next và storeResult.
-- [Spring Shell 3.3.0 API — SingleItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html) — selectItems, defaultSelect và nhánh tiếp theo.
-- [Spring Shell 3.3.0 API — MultiItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/MultiItemSelectorSpec.html) — chọn nhiều mục và lưu kết quả.
-- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/ComponentContext.html) — truy cập kết quả theo ID và kiểu.
-- [Spring Shell 3.3.0 API — ResultMode](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ResultMode.html) — hành vi ACCEPT và VERIFY.
-- [Spring Shell 3.3.0 API — ComponentFlowAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/ComponentFlowAutoConfiguration.html) — auto-configure ComponentFlow.Builder.
-- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — mô phỏng phiên shell và input người dùng trong kiểm thử.
-- [Spring Shell 3.3.0 API — AbstractShellComponent](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html) — truy cập terminal, resource loader và template executor.
+- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html) — building flows from multiple components, execution order, and navigation with next.
+- [Spring Shell 3.3.4 — Flow Components](https://docs.spring.io/spring-shell/reference/3.3/components/ui/index.html) — input component model and how components work.
+- [Spring Shell 3.3.0 API — ComponentFlow](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.html) — building and running flows.
+- [Spring Shell 3.3.0 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html) — clone, reset, with...Input methods, and build.
+- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html) — default value, mask, handlers, next, and storeResult.
+- [Spring Shell 3.3.0 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html) — defaultValue, resultMode, next, and storeResult.
+- [Spring Shell 3.3.0 API — SingleItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html) — selectItems, defaultSelect, and next branch.
+- [Spring Shell 3.3.0 API — MultiItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/MultiItemSelectorSpec.html) — multi-item selection and storing results.
+- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/ComponentContext.html) — accessing results by ID and type.
+- [Spring Shell 3.3.0 API — ResultMode](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ResultMode.html) — ACCEPT and VERIFY behavior.
+- [Spring Shell 3.3.0 API — ComponentFlowAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/ComponentFlowAutoConfiguration.html) — auto-configuring ComponentFlow.Builder.
+- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — simulating shell sessions and user input in tests.
+- [Spring Shell 3.3.0 API — AbstractShellComponent](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html) — accessing terminal, resource loader, and template executor.

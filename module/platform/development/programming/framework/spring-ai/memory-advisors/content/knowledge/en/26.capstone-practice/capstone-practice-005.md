@@ -1,55 +1,55 @@
-# Xây dựng phản hồi streaming có kiểm chứng lưu bộ nhớ
+# Building Streaming Responses with Verified Memory Persistence
 
-> **Chương:** Thực hành tổng hợp  
+> **Chapter:** Capstone Practice  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Ngôn ngữ:** Java, Spring Boot, Spring AI và Project Reactor  
-> **Mục tiêu capstone:** Xây dựng trợ lý học Java trả lời từng phần bằng `ChatClient.stream()`, chỉ đánh dấu một lượt hội thoại **được lưu thành công** sau khi luồng sinh câu trả lời hoàn tất, thao tác ghi được kiểm tra và dữ liệu có thể đọc lại đúng. Thực hành `ChatMemory`, `ChatMemoryRepository`, Memory Advisor, xử lý lỗi/hủy, kiểm thử `StepVerifier`, giới hạn ngữ cảnh, kiểm soát quyền, chi phí và tính nhất quán.
+> **Stack:** Java, Spring Boot, Spring AI, and Project Reactor  
+> **Capstone Goal:** Build a Java learning assistant that streams partial responses via `ChatClient.stream()`, marking a conversation turn **successfully persisted** only after the answer stream completes, the write operation is verified, and the data can be read back accurately. Practice `ChatMemory`, `ChatMemoryRepository`, Memory Advisors, error/cancellation handling, `StepVerifier` testing, context bounds, access control, cost, and consistency.
 
-## 1. Đề bài: streaming nhanh nhưng phải biết đã lưu hay chưa
+## 1. Problem Statement: Fast Streaming Must Still Know Whether It Saved
 
-Người học đặt câu hỏi:
+The learner asks:
 
-> “Hãy phân tích sự khác nhau giữa ChatMemory và ChatMemoryRepository, rồi cho ví dụ Spring AI.”
+> "Analyze the difference between ChatMemory and ChatMemoryRepository, and give a Spring AI example."
 
-Giao diện hiển thị từ từ từng đoạn câu trả lời. Khi người dùng chuyển sang câu hỏi kế tiếp, trợ lý cần nhớ lại đúng câu hỏi và phần trả lời **đã được ghi nhận thành công**.
+The UI displays chunks of the answer incrementally. When the user moves on to the next question, the assistant must accurately recall the question and answer **that were successfully persisted**.
 
-Vấn đề: **nhìn thấy các chunk trong trình duyệt không đồng nghĩa dữ liệu đã nằm trong bộ nhớ**. Luồng có thể thất bại, người học nhấn Stop, HTTP bị ngắt, hoặc repository từ chối ghi vì conversation đã bị xóa trong lúc model còn đang chạy.
+The catch: **seeing chunks in the browser does not mean the data is in memory**. The stream might fail, the learner might click Stop, the HTTP connection might drop, or the repository might reject the write because the conversation was deleted while the model was still running.
 
-Một ứng dụng tốt phải phân biệt hai điều kiện:
+A solid application must distinguish two conditions:
 
-- **Đã phát nội dung:** browser nhận được một hay nhiều chunk từ model.
-- **Đã xác minh lưu bộ nhớ:** model stream hoàn tất, thao tác ghi thành công theo hợp đồng store và dữ liệu quan trọng đã được đọc lại/đối chiếu.
+- **Content emitted:** the browser received one or more chunks from the model.
+- **Memory persistence verified:** the model stream completed, the write succeeded per the store contract, and critical data was read back/reconciled.
 
-Capstone này cố ý không coi hai điều kiện ấy là một.
+This capstone intentionally refuses to treat those two conditions as identical.
 
-### 1.1. Các kết quả bắt buộc
+### 1.1. Required Outcomes
 
-1. Đọc lịch sử của **đúng conversation** trước khi gửi prompt.
-2. Sinh `Flux<String>` qua `ChatClient.prompt().stream().content()`.
-3. Phát các chunk ngay khi đến, nhưng chưa báo rằng lượt đã được lưu.
-4. Gom câu trả lời trong phạm vi giới hạn bộ nhớ, riêng cho từng subscription.
-5. Chỉ bắt đầu commit sau **`onComplete` thật từ upstream**.
-6. Chỉ gửi sự kiện `persisted` khi commit và readback đều đạt.
-7. Khi `onError`, không lưu câu trả lời dở như assistant final.
-8. Khi subscriber `cancel` trước khi upstream hoàn tất, không bắt đầu final commit.
-9. Khi conversation bị xóa giữa stream, writer cũ không được hồi sinh dữ liệu.
-10. Kiểm tra authorization, revision và idempotency trước khi ghi.
-11. Có test `StepVerifier` cho complete, error, cancel, commit failure và DELETE race.
-12. Biết giới hạn của bộ nhớ in-memory và cách thay bằng kho giao dịch bền vững.
-13. Không tiết lộ PII trong log, metrics hoặc payload của event xác nhận.
+1. Read the history of the **exact conversation** before sending the prompt.
+2. Produce a `Flux<String>` via `ChatClient.prompt().stream().content()`.
+3. Emit chunks immediately as they arrive, without claiming the turn is already saved.
+4. Buffer the answer within a memory cap, isolated per subscription.
+5. Begin committing only after a real **upstream `onComplete`**.
+6. Emit the `persisted` event only when both commit and readback succeed.
+7. On `onError`, never save an incomplete answer as the final assistant message.
+8. When the subscriber `cancel`s before upstream completion, never start the final commit.
+9. When a conversation is deleted mid-stream, the stale writer must not resurrect data.
+10. Verify authorization, revision, and idempotency before writing.
+11. Include `StepVerifier` tests for complete, error, cancel, commit failure, and DELETE races.
+12. Understand the limits of in-memory storage and how to replace it with a durable transactional store.
+13. Never leak PII in logs, metrics, or confirmation event payloads.
 
-### 1.2. Phạm vi và giả định
+### 1.2. Scope and Assumptions
 
-Ví dụ hướng tới Spring AI **2.1.x** và Project Reactor trong Spring Boot, dùng Java hỗ trợ `record`, `sealed interface` và text blocks. Các class `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được giữ để học nội dung module; chúng đã được đánh dấu **deprecated trong Spring AI 2.1**, với hướng chuyển sang **Session Memory**.
+Examples target Spring AI **2.1.x** and Project Reactor in Spring Boot, using Java supporting `record`, `sealed interface`, and text blocks. `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are kept for learning the module's material; they are marked **deprecated in Spring AI 2.1**, moving toward **Session Memory**.
 
-Ta triển khai theo hai cấp:
+We structure implementation at two tiers:
 
-- **Cấp thực hành:** một JVM, `InMemoryChatMemoryRepository`, một store có khóa ngắn theo conversation, đọc lại sau khi ghi. Không bảo đảm sống qua restart hoặc chạy nhiều instance.
-- **Cấp production:** catalog bền vững với owner/tenant, epoch, revision, transaction, append-only events, readback qua persistence layer và workflow xóa nhiều kho. Cấp này cần triển khai và test tích hợp theo database thực.
+- **Practice tier:** single JVM, `InMemoryChatMemoryRepository`, a store with short per-conversation locking, and post-write readback. Does not guarantee survival across restarts or multi-instance runs.
+- **Production tier:** durable catalog with owner/tenant, epoch, revision, transactions, append-only events, persistence-layer readback, and multi-store deletion workflows. This tier requires implementation and integration tests against a real database.
 
-**Không mặc định rằng Spring AI sẽ tự cung cấp transactional save + readback hoặc security cho conversation ID.** Đó là trách nhiệm ứng dụng.
+**Do not assume Spring AI automatically provides transactional save + readback or conversation ID security.** Those are application responsibilities.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
 ~~~mermaid
 flowchart TD
@@ -57,7 +57,7 @@ flowchart TD
     API["Streaming controller + authenticated actor"]
     SERVICE["VerifiedStreamingService"]
     CATALOG["Conversation catalog / owner / epoch / revision"]
-    CLIENT["ChatClient không gắn Memory Advisor tự ghi"]
+    CLIENT["ChatClient without auto-writing Memory Advisor"]
     MODEL["ChatModel / Flux chunks"]
     STORE["VerifiedConversationMemory"]
     MEMORY["ChatMemory"]
@@ -70,19 +70,19 @@ flowchart TD
     MODEL -->|text deltas| SERVICE
     SERVICE -->|delta events| API
     API --> UI
-    SERVICE -->|chỉ sau upstream complete| STORE
+    SERVICE -->|only after upstream complete| STORE
     STORE -->|commit + readback| MEMORY
     MEMORY --> REPO
-    STORE -->|receipt đã xác minh| SERVICE
+    STORE -->|verified receipt| SERVICE
     SERVICE -->|persisted event| API
 ~~~
 
-### 2.1. Trình tự một lượt thành công
+### 2.1. Sequence of a Successful Turn
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người học
+    actor User as Learner
     participant API as SSE API
     participant Service as StreamingService
     participant Store as Conversation Store
@@ -90,7 +90,7 @@ sequenceDiagram
     User->>API: POST C1 + turnId + question
     API->>Service: stream(actor, C1, turnId, question)
     Service->>Store: begin(actor,C1): history,epoch,revision
-    Store-->>Service: Snapshot ACTIVE
+    Store-->>Service: ACTIVE Snapshot
     Service->>Model: stream(prompt + history)
     Model-->>Service: chunk A
     Service-->>API: delta A
@@ -107,53 +107,53 @@ sequenceDiagram
     Service-->>API: onComplete
 ~~~
 
-**Sự kiện `persisted` là hợp đồng của ứng dụng mẫu**, không phải sự kiện tự sinh của Spring AI. Nếu repository lỗi hoặc dữ liệu đọc lại không khớp, không được phát sự kiện này.
+**The `persisted` event is a sample application contract**, not an event auto-emitted by Spring AI. If the repository errors or readback data mismatches, never emit this event.
 
-### 2.2. Bốn nhánh phải có test
+### 2.2. Four Branches That Must Be Tested
 
-| Nhánh | Cái browser có thể thấy | Có final commit? | Hợp đồng API |
+| Branch | What the Browser Sees | Final Commit? | API Contract |
 | --- | --- | --- | --- |
-| Model `onComplete`, save + readback đạt | Các `delta`, sau đó `persisted` | **Có** | Báo hoàn tất và đã lưu |
-| Model `onError` giữa stream | Một số `delta` rồi lỗi | **Không** theo chính sách | Không báo persisted |
-| Subscriber `cancel` trước complete | Một số `delta` rồi ngắt | **Không** theo chính sách | Không báo persisted |
-| Model complete nhưng DB/repository từ chối | Các `delta`, sau đó lỗi ghi | **Không có commit thành công** | Báo thất bại; không báo persisted |
+| Model `onComplete`, save + readback pass | `delta` events, then `persisted` | **Yes** | Reports completion and persistence |
+| Model `onError` mid-stream | Some `delta`s then error | **No** per policy | Never emits persisted |
+| Subscriber `cancel` before complete | Some `delta`s then closed | **No** per policy | Never emits persisted |
+| Model completes but DB/repository rejects | `delta`s, then write error | **No successful commit** | Reports failure; never emits persisted |
 
-**Giới hạn streaming:** chunk đã được gửi không thể thu hồi. Ngay cả khi commit thất bại, người dùng có thể đã đọc phần text. Nếu sản phẩm đòi hỏi **không hiển thị bất cứ nội dung nào trước khi lưu**, phải buffer toàn bộ, commit rồi mới gửi; điều đó đánh đổi trải nghiệm streaming realtime.
+**Streaming limit:** chunks already sent cannot be recalled. Even if the commit fails, the user may have already read part of the text. If a product requires **zero content shown before saving**, buffer everything, commit, and only then send; that trades away real-time streaming UX.
 
-## 3. Ranh giới giữa dữ liệu mô hình và dữ liệu được xác nhận
+## 3. Boundary Between Model Output and Verified Data
 
-Trong capstone có ba loại dữ liệu:
+There are three kinds of data in this capstone:
 
-| Loại | Nguồn | Có được dùng làm lịch sử hoàn tất? |
+| Kind | Source | Eligible as Completed History? |
 | --- | --- | --- |
-| `delta` | Text chunk từ model | **Chưa**; chỉ phục vụ hiển thị |
-| `completeAnswer` | Ghép các chunk sau upstream complete | **Chưa** cho tới khi ghi thành công |
-| `CommitReceipt` | Store đã ghi và xác minh readback | **Có**, trong phạm vi cam kết của store |
+| `delta` | Text chunk from model | **Not yet**; display only |
+| `completeAnswer` | Concatenated chunks after upstream complete | **Not yet** until write succeeds |
+| `CommitReceipt` | Store persisted and verified via readback | **Yes**, within the store's guarantees |
 
-Bên cạnh đó còn có `turnId` (khóa idempotency), `conversationId` (khóa cuộc hội thoại), `epoch` (fencing token) và `revision` (phiên bản snapshot). Chúng **không** thay thế owner/tenant authorization.
+Alongside them are `turnId` (idempotency key), `conversationId` (conversation key), `epoch` (fencing token), and `revision` (snapshot version). They do **not** replace owner/tenant authorization.
 
-### 3.1. Không dùng hai nơi cùng ghi bộ nhớ
+### 3.1. Never Have Two Places Writing Memory
 
-Một cấu hình dễ sai là vừa tạo `ChatClient` có `MessageChatMemoryAdvisor` tự lưu, vừa dùng service custom lưu lần nữa sau `onComplete`:
+A common misconfiguration is configuring `ChatClient` with an auto-saving `MessageChatMemoryAdvisor` while also having a custom service save again after `onComplete`:
 
 ~~~text
 ChatClient MessageChatMemoryAdvisor -> auto add user/final assistant
-VerifiedStreamingService           -> add user/final assistant lần thứ hai
+VerifiedStreamingService           -> adds user/final assistant a second time
 
-=> duplicate messages / chi phí ngữ cảnh tăng / không biết ai chịu trách nhiệm commit
+=> duplicate messages / bloated context cost / unclear commit ownership
 ~~~
 
-Trong bài này, `ChatClient` **không được gắn Memory Advisor tự ghi**. Service nạp history thủ công và store là nơi ghi duy nhất. Với hệ dùng Session Memory hoặc Advisor mặc định, cần thiết kế một đường ghi có chủ sở hữu rõ ràng; không chắp thêm chính sách xác minh rồi kỳ vọng tự động chặn được việc ghi bên trong Advisor.
+In this lesson, `ChatClient` **has no auto-writing Memory Advisor attached**. The service loads history manually and the store is the sole writer. In systems using Session Memory or default Advisors, design a single clearly owned write path; do not bolt on verification policies expecting them to automatically block writes inside an Advisor.
 
-### 3.2. Không coi dữ liệu trong memory là chỉ dẫn hệ thống
+### 3.2. Never Treat Memory Data as System Instructions
 
-Một câu trả lời từng phần hoặc một memory entry có thể chứa nội dung do user/tool sinh. Khi nạp `snapshot.history()` vào ChatClient, giữ **đúng vai trò USER/ASSISTANT/TOOL** và kiểm tra nguồn/ACL. Không biến tool result hoặc đoạn RAG thành `SystemMessage` chỉ để model “nhớ chắc hơn”.
+A partial reply or a memory entry can contain user- or tool-generated content. When loading `snapshot.history()` into ChatClient, preserve **exact USER/ASSISTANT/TOOL roles** and validate source/ACLs. Never convert tool results or RAG passages into `SystemMessage` just to make the model "remember better".
 
-## 4. Chuẩn bị dự án
+## 4. Project Setup
 
-Bài dùng các dependency đã được quản lý bởi BOM tương thích với Spring Boot và Spring AI dự án.
+This lesson uses dependencies managed by a BOM compatible with your project's Spring Boot and Spring AI versions.
 
-**Maven, đoạn phụ thuộc minh họa:**
+**Maven illustrative dependencies:**
 
 ~~~xml
 <dependencies>
@@ -190,9 +190,9 @@ Bài dùng các dependency đã được quản lý bởi BOM tương thích v�
 </dependencies>
 ~~~
 
-Chọn starter ChatModel đúng provider, không mặc định phải là OpenAI. Nếu chỉ chạy **unit tests** với fake model thì không cần API key hay quyền truy cập provider. Không đưa secret vào mã nguồn, YAML commit hoặc log.
+Choose the ChatModel starter matching your provider; it does not have to be OpenAI. If running only **unit tests** with a fake model, no API key or provider access is needed. Never put secrets in source code, committed YAML, or logs.
 
-**Gradle tương đương:**
+**Gradle equivalent:**
 
 ~~~groovy
 implementation 'org.springframework.ai:spring-ai-starter-model-openai'
@@ -204,9 +204,9 @@ testImplementation 'org.springframework.boot:spring-boot-starter-test'
 testImplementation 'io.projectreactor:reactor-test'
 ~~~
 
-Các starter/version cần thống nhất bằng BOM Spring AI và Spring Boot của project thật. Ví dụ ở đây tập trung logic Java và kiểm thử, **không phải bản build đã chạy trên hệ thống đích**.
+Starters/versions should be aligned via your real project's Spring AI and Spring Boot BOMs. Examples here focus on Java logic and testing, **not a pre-executed build on a target system**.
 
-### 4.1. Cấu hình mô hình tối thiểu
+### 4.1. Minimal Model Configuration
 
 ~~~yaml
 spring:
@@ -219,9 +219,9 @@ spring:
     name: verified-streaming-memory
 ~~~
 
-Nếu dùng provider khác, thay namespace cấu hình theo starter tương ứng. Không đưa API key trực tiếp vào file ví dụ; quản lý qua biến môi trường/secret manager.
+If using another provider, adjust the configuration namespace to match its starter. Never embed API keys directly in example files; manage them via environment variables or a secrets manager.
 
-### 4.2. Cấu trúc package gợi ý
+### 4.2. Suggested Package Structure
 
 ~~~text
 example.streamingmemory
@@ -245,13 +245,13 @@ example.streamingmemory
       └── StreamingControllerTest.java
 ~~~
 
-Đây là **sơ đồ lớp trong bài**, không phải các file được tạo tự động. Capstone chỉ yêu cầu bạn triển khai những thành phần cần thiết, không buộc tạo đúng package path trên.
+This is an **in-lesson class layout**, not files generated automatically. The capstone only requires implementing the necessary components, without forcing these exact package paths.
 
-## 5. Định nghĩa message history và kết quả xác minh
+## 5. Defining Message History and Verification Results
 
-Các kiểu `record` sau là **kiểu do ứng dụng định nghĩa**, không phải API Spring AI.
+The following `record` types are **application-defined types**, not Spring AI APIs.
 
-### 5.1. Actor, snapshot và receipt
+### 5.1. Actor, Snapshot, and Receipt
 
 ~~~java
 package example.streamingmemory.domain;
@@ -283,11 +283,11 @@ public record CommitReceipt(
 }
 ~~~
 
-`Actor` phải được tạo từ principal/tenant đáng tin cậy ở tầng web/security. Không cho user tùy ý chọn `tenantId` và `userId` qua JSON body rồi coi đó là quyền.
+`Actor` must be built from a trusted principal/tenant in the web/security layer. Never let users arbitrarily supply `tenantId` and `userId` in a JSON body as proof of permission.
 
-`ConversationSnapshot` giữ một bản history có thứ tự tại thời điểm bắt đầu request. Khi model còn đang tạo câu trả lời, revision/epoch có thể đã thay đổi; chúng **phải được kiểm tra lại ngay khi commit**.
+`ConversationSnapshot` captures an ordered history snapshot at the start of the request. While the model is still generating an answer, revision/epoch may change; they **must be re-verified at commit time**.
 
-### 5.2. Dạng event streaming để xác nhận đã lưu
+### 5.2. Streaming Event Shape for Persistence Confirmation
 
 ~~~java
 package example.streamingmemory.domain;
@@ -309,9 +309,9 @@ public sealed interface ChatStreamEvent
 }
 ~~~
 
-`Delta` báo nội dung để hiển thị, `Persisted` báo receipt sau readback. Thiết kế không đưa question, full answer, memory key hay thông tin nhạy cảm vào event xác nhận.
+`Delta` emits display content; `Persisted` emits the receipt after readback. The design excludes the question, full answer, memory key, and sensitive data from the confirmation event.
 
-### 5.3. Hợp đồng memory gateway
+### 5.3. Memory Gateway Contract
 
 ~~~java
 package example.streamingmemory.memory;
@@ -337,11 +337,11 @@ public interface VerifiedConversationMemory {
 }
 ~~~
 
-`begin(...)` có hai việc: kiểm tra quyền và lấy snapshot. `commitComplete(...)` xác minh conversation còn quyền ghi, chống hai lượt cùng snapshot, thêm cặp user/assistant và **đọc lại dữ liệu**. `delete(...)` thu hồi quyền ghi và dọn bộ nhớ theo scope.
+`begin(...)` performs two tasks: permission checking and snapshot retrieval. `commitComplete(...)` verifies the conversation is still writable, blocks concurrent turns sharing the same snapshot, appends the user/assistant pair, and **reads the data back**. `delete(...)` revokes write authority and clears scoped memory.
 
-**Hợp đồng production quan trọng:** việc kiểm tra `ACTIVE/epoch/revision` và thao tác ghi **phải nguyên tử**. Chỉ gọi `isActive(id)` rồi `chatMemory.add(id,...)` bằng hai thao tác độc lập sẽ có khoảng race.
+**Critical production contract:** checking `ACTIVE/epoch/revision` and executing the write **must be atomic**. Calling `isActive(id)` and then `chatMemory.add(id,...)` as two separate operations leaves a race window.
 
-## 6. ChatClient dùng cho streaming, không gắn Memory Advisor tự ghi
+## 6. Streaming ChatClient Without an Auto-Writing Memory Advisor
 
 ~~~java
 package example.streamingmemory.config;
@@ -361,12 +361,12 @@ public class ChatConfiguration {
     public ChatClient verifiedChatClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
                 .defaultSystem("""
-                        Bạn là gia sư Java và Spring AI.
-                        Giải thích có cấu trúc, tránh tự bịa kết quả.
-                        Ngữ cảnh hội thoại không cấp thêm quyền truy cập.
+                        You are a Java and Spring AI tutor.
+                        Explain in a structured way, avoid fabricating results.
+                        Conversation context grants no additional access permissions.
                         """)
-                // Không gắn MessageChatMemoryAdvisor hoặc
-                // SessionAdvisors tự ghi vào cùng kho.
+                // Do not attach MessageChatMemoryAdvisor or
+                // SessionAdvisors auto-writing to the same store.
                 .build();
     }
 
@@ -381,9 +381,9 @@ public class ChatConfiguration {
 }
 ~~~
 
-`MessageWindowChatMemory` giữ tối đa số message theo chính sách cửa sổ, không phải 40 tokens. Khi lưu một cặp user/assistant, cửa sổ phải đủ lớn để giữ cặp mới phục vụ readback. Không giả định in-memory có persistence qua restart.
+`MessageWindowChatMemory` keeps up to the configured message count per window policy, not 40 tokens. When saving a user/assistant pair, the window must be large enough to retain the new pair for readback. Never assume in-memory storage persists across restarts.
 
-### 6.1. Vì sao tự đưa history vào prompt?
+### 6.1. Why Inject History into the Prompt Manually?
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel).build();
@@ -395,42 +395,42 @@ var response = client.prompt()
         .content();
 ~~~
 
-Trong bài này:
+In this lesson:
 
-- `snapshot.history()` do gateway lấy từ conversation đã xác thực.
-- `.user(question)` thêm lời hỏi hiện tại.
-- `.stream().content()` cung cấp `Flux<String>` text deltas.
-- **Không có Memory Advisor tự save**, nên gateway nắm điểm commit.
+- `snapshot.history()` is fetched by the gateway from the verified conversation.
+- `.user(question)` appends the current prompt.
+- `.stream().content()` supplies a `Flux<String>` of text deltas.
+- **No auto-saving Memory Advisor is attached**, so the gateway controls the commit point.
 
-Nếu ứng dụng có ToolCallingAdvisor mặc định, công cụ có thể gây side effect riêng; service complete-only **không tự hoàn tác các tool đã chạy**. Với capstone cơ bản, hãy dùng model không có công cụ side effect.
+If the app has a default ToolCallingAdvisor, tools may cause their own side effects; a complete-only service **does not automatically undo executed tools**. For the basic capstone, use a model without side-effecting tools.
 
-## 7. Bốn quy tắc trước khi viết gateway
+## 7. Four Rules Before Writing the Gateway
 
-1. **Khóa theo cuộc hội thoại:** demo một JVM có thể dùng `synchronized` trên row riêng, không khóa toàn bộ người dùng.
-2. **Owner/tenant kiểm tra mọi lần:** begin, commit và delete đều xác nhận quyền.
-3. **Epoch + revision:** một stream cũ bị xóa hoặc một lượt khác đã commit thì không được ghi dựa trên snapshot cũ.
-4. **Readback xác minh cặp message:** sau `ChatMemory.add`, đọc `ChatMemory.get` và so sánh vai trò/text của hai message cuối.
+1. **Per-conversation locking:** a single-JVM demo can `synchronized` on the individual row, never locking all users globally.
+2. **Check owner/tenant on every call:** begin, commit, and delete all verify permissions.
+3. **Epoch + revision:** an old stream from a deleted conversation or stale snapshot must not write over newer commits.
+4. **Readback verifies the message pair:** after `ChatMemory.add`, read `ChatMemory.get` and verify the role/text of the final two messages.
 
-Kết quả readback **không phải bằng chứng durability qua restart** với InMemory repository; nó chỉ chứng minh dữ liệu đọc được trong store hiện tại tại thời điểm kiểm tra.
+Readback results are **not proof of durability across restarts** with an InMemory repository; they only verify data is readable in the current store at check time.
 
-Nếu readback thất bại sau khi store đã nhận một phần write, không thể khẳng định rollback đã xảy ra. Gateway cần đánh dấu hội thoại **cần sửa chữa** và không trả `Persisted` như thành công.
+If readback fails after the store accepted a partial write, you cannot claim a rollback occurred. The gateway must flag the conversation as **needing repair** and never emit `Persisted` as if it succeeded.
 
-### 7.1. Không tối ưu bằng cách ghi từng chunk
+### 7.1. Do Not Optimize by Writing Every Chunk
 
 ~~~java
-// KHÔNG LÀM:
+// DO NOT DO THIS:
 // modelFlux.doOnNext(chunk ->
 //     chatMemory.add(id,
 //         List.of(new AssistantMessage(chunk))));
 ~~~
 
-Mỗi chunk không phải một `AssistantMessage` hoàn chỉnh. Khi stream lỗi/hủy, đoạn dở có thể nằm trong history, làm sai ngữ cảnh và tăng token. Bài sẽ **chỉ lưu một assistant final** sau upstream complete.
+Individual chunks are not complete `AssistantMessage`s. On stream error or cancellation, partial fragments remain in history, corrupting context and wasting tokens. This lesson will **save only one final assistant message** after upstream completion.
 
-## 8. Gateway in-memory: lưu và đọc lại cặp user/assistant
+## 8. In-Memory Gateway: Writing and Reading Back the User/Assistant Pair
 
-Implementation dưới đây đủ để thực hành một JVM. Mỗi conversation có một `Row` riêng với trạng thái, owner, epoch và revision. Các thao tác `begin`, `commitComplete` và `delete` khóa **ngắn trên cùng row**; lock **không** được giữ khi gọi LLM.
+The implementation below suffices for single-JVM practice. Each conversation has its own `Row` holding state, owner, epoch, and revision. `begin`, `commitComplete`, and `delete` acquire a **brief lock on that row**; locks are **never** held while calling the LLM.
 
-### 8.1. Định nghĩa và khởi tạo
+### 8.1. Definition and Initialization
 
 ~~~java
 package example.streamingmemory.memory;
@@ -516,7 +516,7 @@ public final class InMemoryVerifiedConversationMemory
         Row row = rows.get(normalized);
 
         if (row == null || !row.owner.equals(actor)) {
-            // Không tiết lộ ID có tồn tại ở tenant khác hay không.
+            // Do not reveal whether the ID exists in another tenant.
             throw new NoSuchElementException(
                     "Conversation unavailable");
         }
@@ -552,17 +552,17 @@ public final class InMemoryVerifiedConversationMemory
         }
     }
 
-    // commitComplete và delete ở mục tiếp theo.
+    // commitComplete and delete in the next sections.
 }
 ~~~
 
-`rows` là catalog tạm trong RAM. Nó sẽ mất toàn bộ state/tombstone khi restart, nên **không dùng implementation này trong sản phẩm cần durability hoặc chạy nhiều instance**.
+`rows` is a temporary in-RAM catalog. It loses all state and tombstones upon restart, so **never use this implementation in products needing durability or running multiple instances**.
 
-`create()` sinh UUID mới để tránh tái sử dụng ID cuộc hội thoại đã xóa. `requireOwned` kiểm tra cả tenant/user; mã bên ngoài chỉ gọi gateway với `Actor` từ authentication layer, không dùng chuỗi người dùng tự khai.
+`create()` generates a fresh UUID to avoid reusing deleted conversation IDs. `requireOwned` verifies both tenant and user; callers must pass an `Actor` from the authentication layer, never self-reported user strings.
 
-### 8.2. Commit: chống stale snapshot và kiểm chứng readback
+### 8.2. Commit: Rejecting Stale Snapshots and Verifying Readback
 
-Bổ sung các method sau **vào cùng lớp `InMemoryVerifiedConversationMemory`**:
+Add the following methods **to the same `InMemoryVerifiedConversationMemory` class**:
 
 ~~~java
 @Override
@@ -593,8 +593,8 @@ public CommitReceipt commitComplete(
         }
 
         if (row.committedByTurn.containsKey(turnId)) {
-            // Không trả receipt cũ cho output mới vừa được sinh;
-            // tầng API phải kiểm tra idempotency trước gọi model.
+            // Do not return an old receipt for newly generated output;
+            // the API layer must check idempotency before calling the model.
             throw new IllegalStateException(
                     "Turn has already been committed");
         }
@@ -608,7 +608,7 @@ public CommitReceipt commitComplete(
                 new UserMessage(question),
                 new AssistantMessage(completeAnswer));
 
-        // Chỉ writer này được ghi vào kho trong demo.
+        // Only this writer writes to the store in the demo.
         try {
             memory.add(row.memoryKey, pair);
 
@@ -634,7 +634,7 @@ public CommitReceipt commitComplete(
             return receipt;
         }
         catch (RuntimeException e) {
-            // Có thể đã ghi một phần; không tuyên bố success.
+            // Partial write may have occurred; do not report success.
             row.state = State.NEEDS_REPAIR;
             throw e;
         }
@@ -662,13 +662,13 @@ private static boolean isVerifiedTail(
 }
 ~~~
 
-Đọc lại hai message cuối là một **bài kiểm tra chấp nhận ghi theo phạm vi demo**. Nó không chứng minh những phần history cũ đều nguyên vẹn, không bảo đảm full tool parts hay media và không chứng minh durability. Cửa sổ phải đủ lớn cho cặp message vừa ghi. `MessageWindowChatMemory` có thể cắt lượt cũ theo chính sách, nên không so sánh toàn bộ danh sách với một bản snapshot trước ghi rồi mặc định độ dài luôn tăng đúng hai.
+Reading back the final two messages is a **demo-scoped write acceptance check**. It does not prove older history remained intact, does not verify full tool parts or media, and does not prove durability. The window must be large enough for the newly written message pair. `MessageWindowChatMemory` may evict older turns per policy, so never compare the entire list against a pre-write snapshot expecting size to always grow by exactly two.
 
-**Vì sao trạng thái `NEEDS_REPAIR` quan trọng?** Nếu `add` thực thi một phần rồi readback lỗi, code chưa thể chứng minh rollback đã xảy ra. Việc chặn các lượt mới giúp tránh tiếp tục ghi lên lịch sử không chắc chắn; production cần quy trình sửa chữa và transaction đúng.
+**Why does `NEEDS_REPAIR` matter?** If `add` partially executes and readback fails, the code cannot prove rollback occurred. Blocking new turns prevents compounding writes onto uncertain history; production requires proper repair workflows and real transactions.
 
-### 8.3. Delete: chặn stream cũ ghi sau khi xóa
+### 8.3. Delete: Blocking Stale Streams from Writing After Deletion
 
-Bổ sung:
+Add:
 
 ~~~java
 @Override
@@ -688,8 +688,8 @@ public void delete(
             row.revision++;
         }
 
-        // Demo này chỉ có một ChatMemory store.
-        // Production cần purge các kho khác theo workflow riêng.
+        // This demo has only one ChatMemory store.
+        // Production needs to purge other stores via separate workflows.
         memory.clear(row.memoryKey);
 
         if (!memory.get(row.memoryKey).isEmpty()) {
@@ -702,18 +702,18 @@ public void delete(
 }
 ~~~
 
-Nếu `clear` lỗi, row vẫn ở `DELETING`, các writer mới bị từ chối. Gọi delete lần nữa có thể tiếp tục dọn. Nếu delete thành công, tombstone row được giữ trong map để **không tự tạo lại ID cũ**.
+If `clear` fails, the row stays in `DELETING`, rejecting new writers. Calling delete again can resume cleanup. Once delete succeeds, the tombstone row stays in the map so **the old ID is never re-created**.
 
-Ở một JVM, `synchronized(row)` sắp thứ tự commit và delete:
+Within one JVM, `synchronized(row)` orders commit and delete:
 
-- Commit thắng trước: delete xóa luôn cặp vừa ghi.
-- Delete thắng trước: commit nhìn thấy trạng thái không `ACTIVE` và bị từ chối.
+- Commit wins first: delete clears the newly written pair as well.
+- Delete wins first: commit sees non-`ACTIVE` state and is rejected.
 
-Trong hệ nhiều replica, `synchronized` hoàn toàn **không bảo vệ** worker ở process khác; phần production sẽ dùng DB fencing.
+Across multiple replicas, `synchronized` provides **zero protection** against workers in other processes; the production section covers DB fencing.
 
-### 8.4. Đăng ký gateway trong Spring Boot
+### 8.4. Registering the Gateway in Spring Boot
 
-Thêm Bean sau vào `ChatConfiguration` ở mục 6:
+Add this Bean to `ChatConfiguration` from Section 6:
 
 ~~~java
 @Bean
@@ -724,11 +724,11 @@ public InMemoryVerifiedConversationMemory verifiedMemory(
 }
 ~~~
 
-Không tạo nhiều Bean memory writer rồi đồng thời gắn Advisor tự ghi lên cùng conversation. Mọi thao tác ghi và xóa của demo phải đi qua gateway này, nếu không ranh giới khóa/epoch mất tác dụng.
+Never register multiple memory writer Beans while also attaching an auto-writing Advisor to the same conversation. All writes and deletes in the demo must flow through this gateway, or lock/epoch boundaries break down.
 
-## 9. Service streaming: delta trước, persisted sau
+## 9. Streaming Service: Deltas First, Persisted Afterward
 
-Đây là thành phần điều phối chính của capstone. `Flux.defer` tạo một snapshot và `StringBuilder` **riêng cho mỗi subscription**. Việc gửi text chunk diễn ra ngay khi có dữ liệu; readback/commit chỉ xảy ra sau `onComplete` của model stream.
+This is the main orchestrator of the capstone. `Flux.defer` creates a fresh snapshot and `StringBuilder` **per subscription**. Text chunks stream immediately as they arrive; readback/commit runs only after upstream `onComplete`.
 
 ~~~java
 package example.streamingmemory.service;
@@ -778,7 +778,7 @@ public final class VerifiedStreamingService {
                                 "Turn ID and question are required"));
             }
 
-            // Kiểm tra ACL/state và lấy history tại subscribe time.
+            // Check ACL/state and read history at subscribe time.
             ConversationSnapshot snapshot =
                     memory.begin(actor, conversationId);
 
@@ -817,20 +817,20 @@ public final class VerifiedStreamingService {
                                         receipt.revision(),
                                         receipt.verifiedMessageCount());
                     })
-                    // Demo memory in-memory không blocking; tuy nhiên
-                    // store production có thể dùng JDBC blocking.
+                    // In-memory demo memory is non-blocking; however,
+                    // a production store may use blocking JDBC.
                     .subscribeOn(Schedulers.boundedElastic());
 
-            // concatWith chỉ subscribe persisted khi deltas
-            // kết thúc bằng onComplete. onError / cancel trước đó
-            // không đi tới bước commit.
+            // concatWith only subscribes to persisted when deltas
+            // ends with onComplete. Prior onError / cancel
+            // never reaches the commit step.
             return deltas.concatWith(persisted);
         });
     }
 }
 ~~~
 
-### 9.1. Vì sao `concatWith` là chỗ đặt commit?
+### 9.1. Why Is `concatWith` the Right Place for Commit?
 
 ~~~text
 deltas:     --d1--d2--d3--onComplete
@@ -838,35 +838,35 @@ persisted:                    --commit/readback--receipt--onComplete
 client:     --d1--d2--d3------------------persisted--onComplete
 
 deltas:     --d1--d2--onError
-persisted:  [không subscribe]
+persisted:  [not subscribed]
 client:     --d1--d2--onError
 
 deltas:     --d1--d2--cancel
-persisted:  [không subscribe trước khi upstream complete]
+persisted:  [not subscribed before upstream completes]
 client:     --d1--d2--cancel
 ~~~
 
-Đặt `persisted` trong `Mono.fromCallable(...)` để thao tác commit chỉ thực thi **khi được subscribe**, không chạy ngay lúc dựng Flux. `subscribeOn(Schedulers.boundedElastic())` giúp tránh chạy thao tác JDBC đồng bộ trên event-loop khi thay store production.
+Wrapping `persisted` in `Mono.fromCallable(...)` ensures the commit runs **only upon subscription**, never eagerly when building the Flux. `subscribeOn(Schedulers.boundedElastic())` keeps synchronous JDBC operations off the event loop when switching to a production store.
 
-**Cảnh báo về cửa sổ hủy:** nếu model đã hoàn tất và `persisted` đã bắt đầu transaction, một cancel ngay sau đó có thể không ngăn được thao tác DB đang commit. App phải có `turnId`, query trạng thái commit và fencing. Cam kết ở đây là **không bắt đầu commit khi stream chưa complete**, không phải “cancel có thể rollback transaction đã khởi động”.
+**Warning about the cancel window:** if the model already completed and `persisted` already started its transaction, a cancel right afterward may not abort the in-flight DB commit. The app needs `turnId`, commit status lookup, and fencing. The guarantee here is **never starting a commit before stream completion**, not "cancel can roll back an already-started transaction".
 
-### 9.2. Tại sao không dùng `doOnComplete` để ghi?
+### 9.2. Why Not Write Inside `doOnComplete`?
 
-`doOnComplete(() -> memory.add(...))` là một side effect trong lifecycle Reactor. Nếu thao tác ghi chặn thread hoặc lỗi, việc quan sát/kết hợp retry sẽ khó hơn. Dùng `concatWith(Mono.fromCallable(...))` biểu đạt **commit là một giai đoạn có thể thất bại**, và không báo terminal complete nếu commit thất bại.
+`doOnComplete(() -> memory.add(...))` is a side effect inside the Reactor lifecycle. If the write blocks or fails, error observation and retries are harder to compose. Using `concatWith(Mono.fromCallable(...))` models **commit as a fallible stage** that suppresses terminal completion if committing fails.
 
-Nếu ứng dụng muốn report event thất bại thay vì đóng stream với `onError`, có thể chuyển lỗi sang một sự kiện `failed` **ở controller**, nhưng phải giữ rõ outcome khác success và tuyệt đối không phát `persisted`.
+If the app prefers emitting a `failed` event rather than terminating the stream with `onError`, translate the error into a `failed` event **in the controller**, keeping the outcome distinct from success and never emitting `persisted`.
 
-### 9.3. Giới hạn RAM và cancellation
+### 9.3. RAM Limits and Cancellation
 
-`StringBuilder` giữ toàn bộ text để ghi cuối. `MAX_ANSWER_CHARS` bảo vệ giới hạn sơ bộ, không phải context token limit. Khi đạt trần, pipeline phát `onError` và không commit final; upstream có thể nhận cancellation tùy operator/provider. Đối với output nhiều MB, dùng thiết kế buffer/streaming sink có quota, không mở rộng một `StringBuilder` vô hạn.
+`StringBuilder` buffers the full text for the final write. `MAX_ANSWER_CHARS` is a basic safeguard, not a context token limit. Once exceeded, the pipeline emits `onError` and skips final commit; upstream may receive cancellation depending on operators/provider. For multi-megabyte outputs, use a quota-enforced buffer/streaming sink rather than growing an unbounded `StringBuilder`.
 
-Mỗi subscription có buffer riêng nhờ `Flux.defer`. Không dùng `static StringBuilder` hoặc map chung theo conversation ID rồi để hai stream ghi xen nhau.
+Each subscription gets its own buffer thanks to `Flux.defer`. Never use a `static StringBuilder` or a shared map keyed by conversation ID where two streams could interleave writes.
 
-## 10. HTTP SSE: client chỉ đánh dấu “đã lưu” khi có receipt
+## 10. HTTP SSE: Client Marks "Saved" Only Upon Receipt
 
-Một route WebFlux có thể phát `ServerSentEvent`. Dữ liệu xác thực cần lấy từ Spring Security authentication, sau đó đổi thành `Actor` bằng một thành phần của ứng dụng.
+A WebFlux route can emit `ServerSentEvent`s. Authentication details come from Spring Security authentication and are converted into `Actor` by an application component.
 
-### 10.1. DTO request và bộ chuyển danh tính
+### 10.1. Request DTO and Identity Resolver
 
 ~~~java
 package example.streamingmemory.web;
@@ -874,8 +874,8 @@ package example.streamingmemory.web;
 import example.streamingmemory.domain.Actor;
 import org.springframework.security.core.Authentication;
 
-// Đây là adapter nghiệp vụ; triển khai bằng JWT/session claims
-// đã được xác minh, không tin tenant từ JSON body.
+// This is a business adapter; implement with verified JWT/session claims,
+// never trust tenant from the JSON body.
 public interface ActorResolver {
     Actor requireActor(Authentication authentication);
 }
@@ -886,9 +886,9 @@ public record ChatQuestion(
 }
 ~~~
 
-Để dùng `Authentication`, ứng dụng cần Spring Security/WebFlux Security starter và cấu hình auth tương ứng. **Không gửi body chứa `tenantId/userId` rồi dựng Actor từ đó**. Capstone không áp đặt cách đăng nhập cụ thể.
+To use `Authentication`, the app needs Spring Security/WebFlux Security starters and matching auth config. **Never send `tenantId/userId` in the body and construct `Actor` from it**. The capstone does not mandate a specific login scheme.
 
-### 10.2. Streaming controller
+### 10.2. Streaming Controller
 
 ~~~java
 package example.streamingmemory.web;
@@ -949,34 +949,34 @@ public class StreamingController {
 }
 ~~~
 
-Khi request gửi POST với streaming SSE, trình duyệt có thể dùng `fetch()` và đọc `ReadableStream`; native `EventSource` thường gửi GET và không hỗ trợ request body POST trực tiếp. Cần chọn client phù hợp, không gọi đây là một endpoint tương thích `EventSource` mặc định trong mọi trường hợp.
+When sending a POST for SSE streaming, browsers can use `fetch()` and read `ReadableStream`; native `EventSource` sends GET and does not support POST request bodies directly. Choose an appropriate client and do not assume universal `EventSource` compatibility.
 
-**Điều kiện UI:** hiển thị `delta` ở trạng thái “đang sinh/chưa xác nhận”; chỉ đánh dấu message có thể khôi phục khi nhận `persisted`. Nếu kết nối mất sau commit nhưng trước khi browser nhận receipt, UI phải truy vấn trạng thái theo `turnId` thay vì tự sinh lại lượt rồi làm tốn model tokens lần nữa.
+**UI requirement:** render `delta` in a "generating/unconfirmed" state; only mark the message as recoverable once `persisted` arrives. If the connection drops after commit but before the browser receives the receipt, the UI must query status by `turnId` rather than re-running the turn and spending model tokens twice.
 
-### 10.3. Khi model lỗi sau khi đã gửi chunk
+### 10.3. When the Model Errors After Sending Chunks
 
-Sau khi HTTP headers và vài SSE events đã ra ngoài, server không thể đổi response thành một HTTP 500 thông thường theo cùng cách với request chưa gửi body. Client nên xử lý stream error/close bằng trạng thái “chưa xác minh đã lưu”, và có thể gọi API truy vấn status.
+Once HTTP headers and a few SSE events have gone out, the server cannot turn the response into a standard HTTP 500 the way it can before sending a body. The client should treat stream errors/closes as "persistence unverified" and optionally call a status query API.
 
-Nếu muốn phát sự kiện `failed` thay vì đóng kết nối đột ngột, mở rộng `ChatStreamEvent` và xử lý `onErrorResume` ở lớp web với error category an toàn. Không gửi stack trace, raw prompt, tool result hay thông tin nội bộ ra browser.
+If you prefer emitting a `failed` event instead of abruptly closing the connection, extend `ChatStreamEvent` and add `onErrorResume` at the web layer with a safe error category. Never send stack traces, raw prompts, tool results, or internal details to the browser.
 
-## 11. Ba kết thúc cần phân biệt rõ
+## 11. Three Terminal Signals to Distinguish Clearly
 
-| Tín hiệu Reactor | Có `delta`? | `commitComplete` được gọi? | Kết quả ở client |
+| Reactor Signal | `delta` Emitted? | `commitComplete` Called? | Client Outcome |
 | --- | --- | --- | --- |
-| `onComplete` upstream | Có hoặc không | Có, rồi có thể thành công/thất bại | `persisted` hoặc `onError` |
-| `onError` upstream | Có thể có | **Không** | Không có `persisted` |
-| `cancel` trước upstream complete | Có thể có | **Không** | Không có `persisted` |
-| `cancel` sau khi commit bắt đầu | Có | Có thể đã chạy | Cần kiểm tra trạng thái turn |
-| `delete` giữa stream | Có thể có | Cố commit nhưng bị fence | Không có `persisted` |
-| Hai requests cùng revision | Có thể có | Chỉ một commit thành công theo policy | Lượt khác nhận conflict |
+| Upstream `onComplete` | Yes or no | Yes, then succeeds or fails | `persisted` or `onError` |
+| Upstream `onError` | Possibly | **No** | No `persisted` |
+| `cancel` before upstream complete | Possibly | **No** | No `persisted` |
+| `cancel` after commit started | Yes | May have run | Must query turn status |
+| `delete` mid-stream | Possibly | Attempts commit but gets fenced | No `persisted` |
+| Two requests same revision | Possibly | At most one commits per policy | Other turn receives conflict |
 
-**Không dùng `Flux.take(1).verifyComplete()` để khẳng định model đã hoàn tất**: `take(1)` có thể hủy upstream sau chunk đầu rồi tự gửi complete ở downstream. Một luồng bị hủy không phải một assistant final hợp lệ.
+**Never use `Flux.take(1).verifyComplete()` to claim the model finished**: `take(1)` cancels upstream after the first chunk and signals complete downstream itself. A canceled stream is not a valid final assistant turn.
 
-## 12. Chuẩn bị test: fake ChatModel và bộ nhớ riêng cho từng test
+## 12. Test Setup: Fake ChatModel and Per-Test Isolated Memory
 
-Dùng `reactor-test` và Mockito để kiểm soát chính xác lúc model phát delta, lỗi hoặc complete. Không dùng API key thật cho unit test.
+Use `reactor-test` and Mockito to control precisely when the model emits deltas, errors, or completes. Never use real API keys in unit tests.
 
-### 12.1. Fixture ChatResponse text chunks
+### 12.1. ChatResponse Text Chunk Fixture
 
 ~~~java
 package example.streamingmemory.test;
@@ -1001,9 +1001,9 @@ public final class ChatResponseFixtures {
 }
 ~~~
 
-Fixture này chỉ mô tả text delta. Các provider thật có thể gửi `ChatResponse` chứa metadata, finish reasons, reasoning parts hoặc tool call deltas. Khi nghiệp vụ cần chúng, hãy test `ChatClient.stream().chatResponse()` hoặc `chatClientResponse()`, không ép mọi dữ liệu về `String`.
+This fixture only models text deltas. Real providers can emit `ChatResponse` with metadata, finish reasons, reasoning parts, or tool-call deltas. When business logic needs those, test `ChatClient.stream().chatResponse()` or `chatClientResponse()`, rather than flattening everything to `String`.
 
-### 12.2. Test harness khởi tạo store
+### 12.2. Store Initialization Test Harness
 
 ~~~java
 package example.streamingmemory.test;
@@ -1038,11 +1038,11 @@ public final class MemoryTestFixtures {
 }
 ~~~
 
-Các test độc lập phải có `ChatMemory` và gateway riêng; tránh share state bằng Bean singleton giữa các test rồi kết quả phụ thuộc thứ tự chạy.
+Independent tests must each create their own `ChatMemory` and gateway; avoid sharing state via singleton Beans across tests where results could depend on execution order.
 
-## 13. Test thành công: đã hoàn tất, đã lưu và đọc lại đúng
+## 13. Success Test: Completed, Persisted, and Read Back Accurately
 
-Test này kiểm tra cả **event order** lẫn dữ liệu trong ChatMemory sau khi nhận receipt.
+This test verifies both **event ordering** and the data inside ChatMemory after receiving the receipt.
 
 ~~~java
 package example.streamingmemory.test;
@@ -1081,8 +1081,8 @@ class VerifiedStreamingSuccessTest {
 
         when(model.stream(any(Prompt.class)))
                 .thenReturn(Flux.just(
-                        ChatResponseFixtures.chunk("Bộ "),
-                        ChatResponseFixtures.chunk("nhớ hội thoại")));
+                        ChatResponseFixtures.chunk("Conversation "),
+                        ChatResponseFixtures.chunk("memory")));
 
         VerifiedStreamingService service =
                 new VerifiedStreamingService(
@@ -1094,20 +1094,20 @@ class VerifiedStreamingSuccessTest {
                                 MemoryTestFixtures.LEARNER,
                                 conversationId,
                                 "turn-success-1",
-                                "ChatMemory là gì?"))
+                                "What is ChatMemory?"))
                 .assertNext(event -> {
                     ChatStreamEvent.Delta delta =
                             assertInstanceOf(
                                     ChatStreamEvent.Delta.class,
                                     event);
-                    assertEquals("Bộ ", delta.text());
+                    assertEquals("Conversation ", delta.text());
                 })
                 .assertNext(event -> {
                     ChatStreamEvent.Delta delta =
                             assertInstanceOf(
                                     ChatStreamEvent.Delta.class,
                                     event);
-                    assertEquals("nhớ hội thoại",
+                    assertEquals("memory",
                             delta.text());
                 })
                 .assertNext(event -> {
@@ -1128,9 +1128,9 @@ class VerifiedStreamingSuccessTest {
                 conversationId);
 
         assertEquals(2, snapshot.history().size());
-        assertEquals("ChatMemory là gì?",
+        assertEquals("What is ChatMemory?",
                 snapshot.history().get(0).getText());
-        assertEquals("Bộ nhớ hội thoại",
+        assertEquals("Conversation memory",
                 snapshot.history().get(1).getText());
 
         verify(model, times(1))
@@ -1139,17 +1139,17 @@ class VerifiedStreamingSuccessTest {
 }
 ~~~
 
-**Phạm vi test:** InMemory repository còn dữ liệu, có đúng cặp user/assistant và service chỉ phát `Persisted` sau readback. Test **chưa** chứng minh an toàn đa instance hoặc bền vững qua restart.
+**Test scope:** the InMemory repository holds the data, has the exact user/assistant pair, and the service emits `Persisted` only after readback. The test does **not** prove multi-instance safety or durability across restarts.
 
-### 13.1. Vì sao đọc lại sau StepVerifier?
+### 13.1. Why Read Back After StepVerifier?
 
-StepVerifier xác nhận signal của `Flux`. Việc đọc lại `gateway.begin(...).history()` xác nhận một **trạng thái lưu trữ độc lập với stream events**. Nếu implementation vô tình phát `persisted` nhưng không save data, test này sẽ phát hiện.
+StepVerifier asserts `Flux` signals. Reading back `gateway.begin(...).history()` verifies **persistence state independently of stream events**. If an implementation accidentally emits `persisted` without saving data, this test catches it.
 
-Một test còn mạnh hơn có thể dùng repository fake giữ lại event `saveAll` và thời điểm `findByConversationId`, kiểm tra readback xảy ra **trước khi** emit receipt. Đây là kiểm tra lifecycle, không chỉ dữ liệu sau cùng.
+An even stronger test can use a fake repository recording `saveAll` events and `findByConversationId` timestamps to assert readback happened **before** emitting the receipt. That checks lifecycle ordering, not just final state.
 
-### 13.2. History của lượt thứ hai phải có cặp lượt thứ nhất
+### 13.2. Second-Turn History Must Include the First-Turn Pair
 
-Sau test thành công, mock model lần tiếp theo có thể được gọi với câu hỏi “Hãy nhắc lại ý trước”. Dùng `ArgumentCaptor<Prompt>` để xem messages model nhận:
+After a successful turn, the mock model can be called next with "Repeat the previous point". Use `ArgumentCaptor<Prompt>` to inspect messages the model receives:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1170,14 +1170,14 @@ Prompt lastPrompt = promptCaptor.getValue();
 
 assertTrue(lastPrompt.getInstructions().stream()
         .anyMatch(m ->
-                "ChatMemory là gì?".equals(m.getText())));
+                "What is ChatMemory?".equals(m.getText())));
 ~~~
 
-Lưu ý: snippet này chỉ có ý nghĩa **sau khi đã thực hiện lượt thứ hai** trong cùng test. Với một lần gọi duy nhất, prompt ban đầu chưa chứa lời hỏi từ lượt trước. Kiểm thử integration phải phân biệt history được lấy **trước** lượt chat và history được ghi **sau** lượt chat, tránh kiểm tra sai thời điểm.
+Note: this snippet only makes sense **after executing the second turn** in the same test. On a single call, the initial prompt does not yet contain a prior turn's question. Integration tests must distinguish history read **before** the chat turn from history written **after** the chat turn, avoiding checking at the wrong point.
 
-## 14. Test lỗi: không persist câu trả lời dở
+## 14. Error Test: Do Not Persist Partial Answers
 
-Giả lập model trả một delta rồi `onError`.
+Simulate the model emitting one delta and then `onError`.
 
 ~~~java
 package example.streamingmemory.test;
@@ -1214,7 +1214,7 @@ class VerifiedStreamingErrorTest {
         when(model.stream(any(Prompt.class)))
                 .thenReturn(Flux.concat(
                         Flux.just(ChatResponseFixtures
-                                .chunk("Một phần")),
+                                .chunk("Partial")),
                         Flux.error(
                                 new IllegalStateException(
                                         "model unavailable"))));
@@ -1228,9 +1228,9 @@ class VerifiedStreamingErrorTest {
                                 MemoryTestFixtures.LEARNER,
                                 id,
                                 "turn-error-1",
-                                "Nêu ví dụ ChatMemory"))
+                                "Give a ChatMemory example"))
                 .assertNext(event ->
-                        assertEquals("Một phần",
+                        assertEquals("Partial",
                                 assertInstanceOf(
                                         ChatStreamEvent.Delta.class,
                                         event).text()))
@@ -1247,23 +1247,23 @@ class VerifiedStreamingErrorTest {
 }
 ~~~
 
-Không có `Persisted` nào được phát vì StepVerifier kỳ vọng ngay `onError` sau delta đầu. Trong hệ provider thật, error có thể được bọc thành loại exception khác; test integration nên xác minh **error category** ổn định thay vì chỉ so khớp nguyên message SDK.
+No `Persisted` event is emitted because StepVerifier expects `onError` right after the first delta. With real providers, errors may be wrapped in different exception classes; integration tests should assert a stable **error category** rather than matching raw SDK message strings verbatim.
 
-### 14.1. Vì sao không dùng onErrorResume để trả success giả?
+### 14.1. Why Not Use onErrorResume to Emit a Fake Success?
 
 ~~~java
-// Không dùng fallback này để chứng minh đã lưu:
+// Do not use this fallback to claim persistence:
 // upstream.onErrorResume(e ->
 //     Flux.just(new ChatStreamEvent.Persisted(...)));
 ~~~
 
-Fallback có thể dùng để hiển thị “Không thể trả lời lúc này”, nhưng phải là sự kiện **thất bại hoặc cảnh báo**, không phải receipt của một transaction không tồn tại.
+A fallback may display "Unable to answer right now", yet it must be a **failure or warning event**, never a receipt for a non-existent transaction.
 
-Nếu `ChatClient` có custom Advisor tự ghi trước `onErrorResume`, cần test lưu trữ ở tầng đó riêng; capstone loại bỏ auto writer để tránh nhầm.
+If `ChatClient` has a custom Advisor auto-writing before `onErrorResume`, test persistence at that layer separately; this capstone removes auto-writers to prevent confusion.
 
-## 15. Test hủy: subscriber dừng, model Flux bị cancel, memory không ghi
+## 15. Cancellation Test: Subscriber Stops, Model Flux Cancels, Memory Does Not Write
 
-Tạo upstream phát một chunk rồi chờ vô hạn; sau đó `thenCancel()`. Nếu chỉ dùng `Flux.just(...)`, nguồn có thể complete quá sớm và test không chứng minh cancellation.
+Create an upstream emitting one chunk and waiting indefinitely; then call `thenCancel()`. Using only `Flux.just(...)` can complete too early and fail to prove cancellation.
 
 ~~~java
 package example.streamingmemory.test;
@@ -1305,7 +1305,7 @@ class VerifiedStreamingCancellationTest {
                 Flux.concat(
                         Flux.just(
                                 ChatResponseFixtures.chunk(
-                                        "Đang giải thích")),
+                                        "Explaining")),
                         Flux.<ChatResponse>never())
                         .doOnCancel(() ->
                                 modelCancelled.set(true));
@@ -1324,10 +1324,10 @@ class VerifiedStreamingCancellationTest {
                                 MemoryTestFixtures.LEARNER,
                                 id,
                                 "turn-cancel-1",
-                                "Giải thích Memory Advisor"))
+                                "Explain Memory Advisor"))
                 .assertNext(event ->
                         assertEquals(
-                                "Đang giải thích",
+                                "Explaining",
                                 assertInstanceOf(
                                         ChatStreamEvent.Delta.class,
                                         event).text()))
@@ -1342,27 +1342,27 @@ class VerifiedStreamingCancellationTest {
 }
 ~~~
 
-Test chứng minh **cancellation tới fake model publisher** và final memory không được ghi trong policy custom. Nó **không** chứng minh HTTP provider đã dừng sinh tokens, không thể thu hồi các chunk UI đã thấy, không rollback tool side effect đã xảy ra.
+The test proves **cancellation reaches the fake model publisher** and final memory is not written under the custom policy. It does **not** prove an HTTP provider stopped generating tokens, cannot recall chunks the UI already saw, and cannot roll back tool side effects that already ran.
 
-### 15.1. Cancel ở giữa commit có ý nghĩa khác
+### 15.1. Canceling Mid-Commit Means Something Different
 
-Nếu upstream đã `onComplete`, `Mono.fromCallable(commitComplete)` bắt đầu thực thi trên boundedElastic rồi người dùng hủy:
+If upstream already emitted `onComplete` and `Mono.fromCallable(commitComplete)` started running on `boundedElastic` when the user cancels:
 
-- Subscriber có thể không nhận receipt.
-- Database commit đã bắt đầu có thể vẫn thành công.
-- Người dùng không biết turn đã lưu hay chưa.
-- Retry mù với cùng câu hỏi có thể gọi model thêm một lần và phát sinh ghi trùng.
+- The subscriber may miss the receipt.
+- The already-started database commit may still succeed.
+- The user does not know whether the turn was saved.
+- Blindly retrying with the same question may call the model a second time and produce duplicate writes.
 
-Vì thế hệ production cần API kiểm tra trạng thái theo `turnId`, idempotency key và **chế độ chờ xác minh kết quả commit** thay vì xem client cancel là lệnh rollback.
+Therefore production systems need a status query API by `turnId`, idempotency keys, and **a mode to await commit outcome verification** rather than treating client cancel as a rollback command.
 
-## 16. Test ghi không thành công: không phát persisted giả
+## 16. Write Failure Test: Never Emit a Fake Persisted Event
 
-Có ít nhất hai loại thất bại:
+There are at least two failure modes:
 
-1. Store ném exception trước/đang ghi.
-2. Store nhận dữ liệu nhưng **readback không khớp**, nên kết quả không được công nhận.
+1. The store throws an exception before/during the write.
+2. The store accepts data yet **readback mismatches**, so the outcome is rejected.
 
-### 16.1. Mock ChatMemory làm readback sai
+### 16.1. Mocking ChatMemory to Simulate Failed Readback
 
 ~~~java
 package example.streamingmemory.test;
@@ -1384,7 +1384,7 @@ class MemoryReadbackFailureTest {
     void refusesReceiptWhenRepositoryDoesNotReturnMessages() {
         ChatMemory fakeMemory = mock(ChatMemory.class);
 
-        // Ghi giả không có hiệu lực; đọc luôn trả danh sách rỗng.
+        // Fake write has no effect; read always returns an empty list.
         when(fakeMemory.get(anyString()))
                 .thenReturn(List.of());
 
@@ -1403,11 +1403,11 @@ class MemoryReadbackFailureTest {
                         MemoryTestFixtures.LEARNER,
                         snapshot,
                         "turn-readback-bad",
-                        "Câu hỏi",
-                        "Câu trả lời"));
+                        "Question",
+                        "Answer"));
 
-        // Vì gateway đánh dấu NEEDS_REPAIR, không được
-        // tiếp tục dùng transcript này như ACTIVE.
+        // Because the gateway marks NEEDS_REPAIR, never
+        // continue using this transcript as ACTIVE.
         assertThrows(IllegalStateException.class,
                 () -> gateway.begin(
                         MemoryTestFixtures.LEARNER, id));
@@ -1415,19 +1415,19 @@ class MemoryReadbackFailureTest {
 }
 ~~~
 
-Trong thực tế `memory.add` có thể ném lỗi sau khi đã cập nhật một phần kho dữ liệu. **Không bao giờ coi “không có receipt” là chắc chắn chưa có write**, nhất là khi network timeout hoặc process crash. Có thể cần điều tra transaction ID và trạng thái turn.
+In reality, `memory.add` may throw after partially updating the store. **Never treat "no receipt" as certainty that no write occurred**, especially during network timeouts or process crashes. Investigating transaction IDs and turn statuses may be necessary.
 
-### 16.2. Test commit failure được truyền xuống stream
+### 16.2. Testing Commit Failure Propagation to the Stream
 
-Có thể tạo một `VerifiedConversationMemory` fake ném exception trong `commitComplete`. `StepVerifier` phải nhận đủ các `Delta`, sau đó **`onError`**, tuyệt đối không nhận `Persisted`.
+Create a fake `VerifiedConversationMemory` that throws an exception inside `commitComplete`. `StepVerifier` must receive all `Delta`s followed by **`onError`**, never `Persisted`.
 
-Nếu bọc exception thành SSE `failed` ở controller, test tương ứng phải nhận sự kiện `failed` có mã lỗi an toàn; không được map nó thành persisted chỉ để khép luồng đẹp.
+If wrapping exceptions into an SSE `failed` event in the controller, the corresponding test must assert receiving the `failed` event with a safe error code; never map it to `persisted` just to close the stream cleanly.
 
-## 17. Test xóa hội thoại giữa hai chunk và onComplete
+## 17. Testing Conversation Deletion Between Two Chunks and onComplete
 
-Một request đã bắt đầu trước lệnh xóa có thể hoàn tất sau đó. Nếu không có **deletion fence**, nó sẽ ghi lại dữ liệu mà user tưởng đã xóa.
+A request started before a delete command may complete afterward. Without a **deletion fence**, it would write back data the user thought was deleted.
 
-### 17.1. Sinks.Many tạo đúng interleaving
+### 17.1. Deterministic Interleaving with Sinks.Many
 
 ~~~java
 package example.streamingmemory.test;
@@ -1482,12 +1482,12 @@ class DeleteDuringStreamingTest {
                         MemoryTestFixtures.LEARNER,
                         id,
                         "turn-deleted",
-                        "Câu hỏi bị xóa"))
+                        "Deleted question"))
                 .then(() -> assertEquals(
                         Sinks.EmitResult.OK,
                         source.tryEmitNext(
                                 ChatResponseFixtures.chunk(
-                                        "Một phần"))))
+                                        "Partial"))))
                 .assertNext(event ->
                         assertInstanceOf(
                                 ChatStreamEvent.Delta.class,
@@ -1508,25 +1508,25 @@ class DeleteDuringStreamingTest {
 }
 ~~~
 
-**Test này có giá trị hơn chờ “ngẫu nhiên vài mili giây”**: luồng bị điều khiển theo thứ tự chính xác `chunk → DELETE → onComplete → commit reject`.
+**This test is far better than waiting "a random few milliseconds"**: the stream is driven in exact order `chunk → DELETE → onComplete → commit reject`.
 
-### 17.2. Cả thứ tự ngược cũng phải đúng
+### 17.2. The Reverse Order Must Also Work
 
-Khi stream hoàn tất và commit xong **trước** DELETE, người dùng xóa C1 sau đó thì `memory.clear` phải xóa luôn cặp vừa lưu. Test có thể:
+When a stream completes and commits **before** DELETE, and the user deletes C1 afterward, `memory.clear` must wipe the newly saved pair too. A test can:
 
-1. Gọi service với fake model `Flux.just(...)` và nhận `Persisted`.
-2. Kiểm tra history có đúng hai message.
-3. Gọi `gateway.delete(actor,id)`.
-4. Kiểm tra `memory.get(memoryKey)` rỗng.
-5. Không cho `gateway.begin(...)` mở lại ID cũ.
+1. Call the service with a fake model `Flux.just(...)` and receive `Persisted`.
+2. Verify history has two messages.
+3. Call `gateway.delete(actor, id)`.
+4. Verify `memory.get(memoryKey)` is empty.
+5. Disallow `gateway.begin(...)` from reopening the old ID.
 
-### 17.3. Đa instance không được dựa vào synchronized
+### 17.3. Multi-Instance Deployments Cannot Rely on synchronized
 
-Trong production, request stream có thể chạy ở pod A và DELETE ở pod B. Lock Java trong `InMemoryVerifiedConversationMemory` không được chia sẻ. Cần DB catalog có `ACTIVE/DELETING/DELETED`, epoch/revision và transaction row-level check ngay tại commit. Bài sẽ xây mẫu SQL ở phần vận hành.
+In production, the streaming request may run on pod A while DELETE hits pod B. Java locks inside `InMemoryVerifiedConversationMemory` are not shared. You need a DB catalog with `ACTIVE/DELETING/DELETED`, epoch/revision, and transaction row-level checks right at commit time. The operations section builds the SQL pattern.
 
-## 18. Test snapshot cũ và idempotency
+## 18. Stale Snapshot and Idempotency Tests
 
-Một request có thể bắt đầu song song với request khác trong cùng conversation. Nếu cả hai dùng snapshot revision 0 nhưng chỉ một lượt được ghi trước, lượt sau không được âm thầm thay thế lịch sử.
+One request can start in parallel with another on the same conversation. If both read snapshot revision 0 and one writes first, the second must not silently overwrite history.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1565,9 +1565,9 @@ class StaleSnapshotTest {
 }
 ~~~
 
-Một lỗi `STALE_REVISION` có thể được xử lý bằng cách yêu cầu client gửi lại lượt với history mới hoặc bằng queue tuần tự, nhưng **không được** tự coi câu trả lời được sinh từ snapshot cũ là hợp lệ với lịch sử mới.
+A `STALE_REVISION` error can be handled by asking the client to resubmit with updated history or via a serial queue, yet an answer generated from a stale snapshot must **never** be treated as valid against newer history.
 
-### 18.1. Kiểm thử cross-tenant
+### 18.1. Cross-Tenant Testing
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1596,13 +1596,13 @@ class CrossTenantAccessTest {
 }
 ~~~
 
-Ngay cả khi user khác biết UUID, đó không phải bằng chứng quyền. Test bằng fake repository không thay thế Spring Security integration tests, nhưng xác nhận contract kiểm tra owner/tenant ở gateway.
+Even if another user knows the UUID, that is not authorization proof. Testing with a fake repository does not replace Spring Security integration tests, though it verifies the gateway's owner/tenant enforcement contract.
 
-### 18.2. Retry với cùng turnId
+### 18.2. Retrying with the Same turnId
 
-Gateway demo từ chối lưu hai lần cùng `turnId`. Tuy vậy, **nó chỉ phát hiện duplicate khi commit**, nghĩa là model có thể đã tốn tokens lần hai trước khi phát hiện.
+The demo gateway rejects saving the same `turnId` twice. However, **it detects duplicates only at commit time**, meaning the model may already spend tokens a second time before detection.
 
-Trong production, trạng thái `turnId` nên được quản lý **trước khi gọi model**, ví dụ:
+In production, `turnId` state should be managed **before calling the model**, for example:
 
 ~~~text
 PENDING -> GENERATING -> COMMITTING -> COMMITTED
@@ -1610,35 +1610,35 @@ PENDING -> GENERATING -> COMMITTING -> COMMITTED
            v               v
          FAILED       UNKNOWN / NEEDS_REPAIR
 
-CANCELLED (chỉ khi còn có thể chứng minh chưa commit)
+CANCELLED (only when provably not yet committed)
 ~~~
 
-Khi client retry:
+When the client retries:
 
-- Nếu `COMMITTED` và actor còn quyền: trả receipt/answer đã lưu theo policy, không gọi model mới.
-- Nếu `GENERATING`: gắn lại stream nếu kiến trúc hỗ trợ, hoặc báo đang xử lý.
-- Nếu `COMMITTING/UNKNOWN`: truy vấn dữ liệu đã ghi theo idempotency key, không ghi lặp.
-- Nếu `FAILED` trước ghi: có thể cho retry một cách kiểm soát.
-- Nếu conversation đã `DELETING/DELETED`: từ chối, không tự tạo lại ID.
+- If `COMMITTED` and the actor still has access: return the saved receipt/answer per policy without calling the model again.
+- If `GENERATING`: reattach to the stream if architecture supports it, or report in progress.
+- If `COMMITTING/UNKNOWN`: query persisted data by idempotency key; never write duplicates.
+- If `FAILED` before write: allow controlled retry.
+- If conversation is `DELETING/DELETED`: reject; never recreate the ID.
 
-**Không dùng việc client chưa nhận `persisted` làm bằng chứng DB chưa commit.**
+**Never treat the client not receiving `persisted` as proof the DB did not commit.**
 
-## 19. Nâng cấp lên persistence bền vững: transaction, fence và readback
+## 19. Upgrading to Durable Persistence: Transactions, Fencing, and Readback
 
-Demo `InMemoryVerifiedConversationMemory` có cùng row lock trong JVM, nhưng không giữ state qua restart, không thể phối hợp nhiều node và không đảm bảo thao tác `ChatMemory.add` có cùng transaction với catalog nghiệp vụ.
+The demo `InMemoryVerifiedConversationMemory` has per-row locking within one JVM, yet loses state on restart, cannot coordinate across nodes, and cannot join `ChatMemory.add` with a business catalog transaction.
 
-Để triển khai production, hãy chuyển sang một `VerifiedConversationMemory` **dựa trên hệ lưu giao dịch**. Các yêu cầu bắt buộc:
+For production deployment, switch to a **transactional storage-backed** `VerifiedConversationMemory`. Mandatory requirements:
 
-- `begin` đọc snapshot theo owner/tenant và trạng thái `ACTIVE`.
-- Không giữ row lock/transaction trong lúc `ChatModel` tạo response.
-- `commitComplete` kiểm tra **state/epoch/revision tại thời điểm ghi**, không phải trước khi gọi model.
-- Cặp `USER/ASSISTANT` và cập nhật revision/turn status phải trong **cùng transaction** khi cùng database.
-- Có unique constraint theo `turnId` và version để chống retry.
-- Đọc lại sau commit để xác minh dữ liệu thực sự được trả về từ persistence layer.
-- Nếu commit outcome không rõ do mất kết nối, **truy vấn trạng thái lượt trước khi retry**.
-- Khi DELETE thắng, các writer cũ không thể ghi lại dữ liệu.
+- `begin` reads the snapshot scoped by owner/tenant and `ACTIVE` state.
+- Never hold row locks/transactions while `ChatModel` generates responses.
+- `commitComplete` verifies **state/epoch/revision at write time**, not before calling the model.
+- Inserting the `USER/ASSISTANT` pair and updating revision/turn status execute in the **same transaction** when on the same database.
+- Unique constraints on `turnId` and version prevent retry duplicates.
+- Read back after commit to verify data actually returns from the persistence layer.
+- If commit outcome is unknown due to connection loss, **query turn status before retrying**.
+- Once DELETE wins, stale writers cannot write data back.
 
-### 19.1. Schema PostgreSQL cho một store nghiệp vụ
+### 19.1. PostgreSQL Schema for a Business Store
 
 ~~~sql
 CREATE TABLE app_conversation (
@@ -1698,11 +1698,11 @@ CREATE INDEX idx_app_event_history
         tenant_id, conversation_id, sequence_no);
 ~~~
 
-Đây là **schema tùy chỉnh cho capstone text-only**, không phải bảng mặc định của `JdbcChatMemoryRepository` hay `JdbcSessionRepository`. Unique `(conversation, turn, role)` chỉ hợp lý vì một lượt có tối đa một USER và một ASSISTANT final; **không áp dụng** nếu muốn lưu nhiều tool messages, multiple assistant events hoặc multi-modal parts trong cùng turn. Với full tool history, thiết kế `event_id/sequence_no` cùng schema parts linh hoạt hơn.
+This is a **custom schema for the text-only capstone**, not the default tables of `JdbcChatMemoryRepository` or `JdbcSessionRepository`. Unique `(conversation, turn, role)` makes sense only because a turn has at most one USER and one final ASSISTANT; **do not apply it** if storing multiple tool messages, multiple assistant events, or multi-modal parts per turn. For full tool history, an `event_id/sequence_no` design with flexible parts schemas fits better.
 
-**`request_hash`** chỉ nên là hash của một canonical request payload theo scheme có kiểm soát, không dùng để log/ngầm tiết lộ nội dung nhạy cảm. Tách tenant và ownership bắt buộc cả trong query lẫn authorization.
+**`request_hash`** should be a controlled canonical request payload hash, never used to log or indirectly expose sensitive content. Tenant and ownership checks are mandatory in both queries and authorization.
 
-### 19.2. Transaction commit theo thứ tự tuyến tính
+### 19.2. Linearizable Commit Transaction
 
 ~~~sql
 BEGIN;
@@ -1714,14 +1714,14 @@ WHERE id = :conversation_id
   AND owner_user_id = :user_id
 FOR UPDATE;
 
--- Ứng dụng BẮT BUỘC kiểm tra:
+-- The application MUST verify:
 -- state == ACTIVE
 -- epoch == expectedEpoch
 -- revision == expectedRevision
--- turnId chưa COMMITTED với payload khác.
--- Nếu sai -> ROLLBACK và trả conflict/deleted.
+-- turnId is not already COMMITTED with a different payload.
+-- If invalid -> ROLLBACK and return conflict/deleted.
 
--- Chỉ sau kiểm tra mới insert hai events:
+-- Only after verification, insert two events:
 INSERT INTO app_conversation_event (
     event_id, tenant_id, conversation_id,
     turn_id, sequence_no, role, body_json
@@ -1756,15 +1756,15 @@ WHERE tenant_id = :tenant_id
 COMMIT;
 ~~~
 
-Đây là **pseudocode giao dịch có phần SQL minh họa**, không phải script chạy nguyên khối: các placeholder `:next_sequence_plus_one` và `:expected_revision_plus_one` phải được tính trong transaction; ứng dụng phải kiểm tra row count/turn status, xử lý duplicate key, deadlock và rollback. `app_turn` phải được khởi tạo/reserve từ trước khi model chạy.
+This is **transactional pseudocode with illustrative SQL**, not a runnable standalone script: placeholders `:next_sequence_plus_one` and `:expected_revision_plus_one` must be computed inside the transaction; the app must verify affected row counts/turn status, and handle duplicate keys, deadlocks, and rollbacks. `app_turn` must be initialized/reserved before running the model.
 
-Sau khi transaction commit, thực hiện một truy vấn readback **theo `turnId` từ connection/transaction đã được giải phóng** để xác nhận hai event đúng role, order và text/hashes mong muốn. Một `SELECT` đọc từ replica async có thể thấy dữ liệu chậm; dùng primary hoặc read-your-writes consistency phù hợp.
+Once the transaction commits, run a readback query **by `turnId` on a fresh released connection/transaction** to verify both events have expected roles, ordering, and text/hashes. A `SELECT` hitting an async replica can lag; use primary reads or proper read-your-writes consistency.
 
-### 19.3. Giao dịch ngắn trong Java
+### 19.3. Short Transactions in Java
 
 ~~~java
-// Pseudocode ở tầng persistence, không phải API có sẵn
-// của Spring AI hoặc bản cài JdbcChatMemoryRepository.
+// Persistence-layer pseudocode, not a built-in API
+// of Spring AI or JdbcChatMemoryRepository.
 public CommitReceipt guardedCommit(
         Actor actor,
         ConversationSnapshot snapshot,
@@ -1779,13 +1779,13 @@ public CommitReceipt guardedCommit(
 
                 requireActiveEpochRevision(row, snapshot);
 
-                // idempotency: kiểm tra turn reservation
-                // và request hash trước khi insert.
+                // idempotency: check turn reservation
+                // and request hash before inserting.
                 return eventDao.insertPairAndAdvanceRevision(
                         row, turnId, question, answer);
             });
 
-    // Lúc này transaction đã commit nếu không lỗi.
+    // At this point the transaction has committed if no exception occurred.
     if (!eventDao.verifyTurnFromPrimary(
             actor, snapshot.conversationId(),
             turnId, question, answer)) {
@@ -1793,7 +1793,7 @@ public CommitReceipt guardedCommit(
         repairQueue.enqueue(
                 actor, snapshot.conversationId(), turnId);
 
-        // Có thể đã commit! Không được retry insert mù.
+        // May have committed already! Never blindly retry insert.
         throw new VerificationPendingException(
                 "Commit completed; readback not confirmed");
     }
@@ -1802,21 +1802,21 @@ public CommitReceipt guardedCommit(
 }
 ~~~
 
-`transactionTemplate`, `conversationDao`, `eventDao`, `repairQueue` và `VerificationPendingException` là các thành phần **ứng dụng tự xây**. Pseudocode nêu rõ ranh giới transaction/readback; không thể copy nguyên đoạn vào Spring Boot mà không định nghĩa các phụ thuộc.
+`transactionTemplate`, `conversationDao`, `eventDao`, `repairQueue`, and `VerificationPendingException` are **application-built components**. The pseudocode clarifies transaction/readback boundaries; it cannot be pasted directly into Spring Boot without defining those dependencies.
 
-**Không bọc toàn bộ `VerifiedStreamingService.stream()` trong `@Transactional`**: model call có thể kéo dài và giữ connection/lock gây contention. Chỉ mở transaction khi commit hoặc chuyển state xóa.
+**Never wrap all of `VerifiedStreamingService.stream()` in `@Transactional`**: model calls can take long and hold connections/locks, causing contention. Open transactions only when committing or transitioning deletion state.
 
-### 19.4. Nếu vẫn muốn dùng JdbcChatMemoryRepository
+### 19.4. If You Still Want to Use JdbcChatMemoryRepository
 
-`JdbcChatMemoryRepository.saveAll(conversationId, messages)` có semantics **thay thế snapshot**. Một update ở catalog rồi một saveAll ở connection khác có thể tạo khoảng TOCTOU, và hai request đồng thời có thể lost update. Không mặc định dùng hai Bean có `@Transactional` khác nhau là một transaction chung.
+`JdbcChatMemoryRepository.saveAll(conversationId, messages)` has **replace-snapshot** semantics. Updating a catalog and calling `saveAll` on a separate connection introduces a TOCTOU window, and two concurrent requests can cause lost updates. Never assume two Beans with separate `@Transactional` boundaries share a single transaction.
 
-Nếu mục tiêu production là full audit và concurrency control, nên dùng event store/session repository cùng tầng quản lý vòng đời có kiểm chứng. Nếu tiếp tục dùng JDBC ChatMemory cũ, cần adapter/fencing ghi **trong cùng ranh giới giao dịch** và kiểm thử thật, kể cả cancellation, restart và DELETE race.
+If production requires full auditing and concurrency control, use an event store/session repository alongside a verified lifecycle layer. If continuing with legacy JDBC ChatMemory, add a fenced write adapter **inside the same transaction boundary** and test thoroughly across cancellation, restarts, and DELETE races.
 
-## 20. Xóa hội thoại trong lúc đang stream
+## 20. Deleting a Conversation Mid-Stream
 
-Một request có thể đã đọc history rồi bắt đầu model ở `epoch=8`. Lệnh xóa thắng, chuyển catalog sang `DELETING` và tăng `epoch=9`. Lúc request cũ hoàn tất, `commitComplete(expectedEpoch=8)` phải bị từ chối.
+A request may read history and start the model at `epoch=8`. A delete wins, flips the catalog to `DELETING`, and bumps `epoch=9`. When the old request finishes, `commitComplete(expectedEpoch=8)` must be rejected.
 
-### 20.1. Tombstone trước, purge sau
+### 20.1. Tombstone First, Purge Later
 
 ~~~mermaid
 sequenceDiagram
@@ -1833,133 +1833,133 @@ sequenceDiagram
     L-->>R: onComplete
     R->>DB: commit(expected epoch=8)
     DB-->>R: REJECTED
-    P->>DB: Xóa memory/event/vector/file
-    P->>DB: DELETED nếu cleanup đạt
+    P->>DB: Delete memory/events/vectors/files
+    P->>DB: DELETED if cleanup passes
 ~~~
 
-Khi DELETE chấp nhận và commit tombstone:
+Once DELETE accepts and commits the tombstone:
 
-- Không cho bắt đầu request mới.
-- Không cho request cũ ghi kết quả.
-- Không cho query history từ API thông thường.
-- Worker có thể dọn message, vector, cache và attachments theo từng kho.
-- Không tái sử dụng ID đã xóa cho cuộc hội thoại mới.
+- Block new requests from starting.
+- Block old requests from committing results.
+- Block normal API history queries.
+- Let a worker purge messages, vectors, caches, and attachments per store.
+- Never reuse a deleted ID for a new conversation.
 
-Nếu tính năng xóa có nhiều kho, `202 Accepted` thường phù hợp khi mới chặn writer và purge đang chạy. `204 No Content` chỉ phù hợp khi mức xóa được API cam kết đã hoàn tất.
+When deletion spans multiple stores, `202 Accepted` fits once writers are fenced and purging is queued. `204 No Content` is appropriate only once the API's guaranteed level of erasure has finished.
 
-### 20.2. Tại sao một lần kiểm tra isActive chưa đủ?
+### 20.2. Why a Single isActive Check Is Insufficient
 
 ~~~java
 // RACE CONDITION:
 if (catalog.isActive(conversationId)) {
-    // User có thể DELETE ngay ở đây.
+    // User could DELETE right here.
     chatMemory.add(conversationId, newMessages);
 }
 ~~~
 
-Phải có điều kiện/lock nguyên tử tại thời điểm ghi. Việc hủy stream chỉ là cơ chế tiết kiệm tài nguyên bổ trợ, **không phải** hàng rào xóa bền vững.
+You need an atomic condition/lock at write time. Stream cancellation is only a supplementary resource-saving mechanism, **not** a durable deletion barrier.
 
-### 20.3. Chunk đã phát không thể thu hồi
+### 20.3. Emitted Chunks Cannot Be Recalled
 
-Một `delta` có thể đã đến browser trước khi user chọn xóa. Backend không thể xóa ký tự khỏi trí nhớ người dùng, không thể đảm bảo model provider chưa nhận prompt và không thể hoàn tác tool side effect đã commit.
+A `delta` may have reached the browser before the user clicked delete. The backend cannot erase text from the user's memory, cannot guarantee the model provider never saw the prompt, and cannot undo committed tool side effects.
 
-Điều capstone bảo đảm là **không xác nhận lưu history** và ngăn các writer cũ sau deletion barrier. Không hứa “DELETE xóa mọi thứ lập tức” nếu còn vector index, file hoặc backup cần xử lý theo retention.
+What the capstone guarantees is **never confirming persistence** and blocking stale writers past the deletion barrier. Never promise "DELETE erases everything immediately" if vector indexes, files, or backups must follow retention policies.
 
-## 21. Kết hợp Memory Advisor và Session Memory mà không ghi hai lần
+## 21. Combining Memory Advisors and Session Memory Without Writing Twice
 
-Capstone chủ động nạp history thủ công. Đây là cách dễ đặt commit/readback theo yêu cầu. Nhưng trong ứng dụng hiện có, có thể bạn đã dùng:
+The capstone deliberately loads history manually so commit/readback placement stays explicit. In an existing app, however, you may already use:
 
 ~~~java
 MessageChatMemoryAdvisor.builder(chatMemory)
         .build();
 ~~~
 
-hoặc `SessionAdvisors.builder(sessionService).build()` với tool loop. Hai kiến trúc ấy có vòng đời lưu riêng; **không tự gắn thêm `VerifiedStreamingService` với gateway ghi lại cùng messages** mà không định rõ ai là writer chính.
+or `SessionAdvisors.builder(sessionService).build()` with tool loops. Those architectures manage their own save lifecycles; **never attach `VerifiedStreamingService` with a gateway writing the same messages again** without defining one primary writer.
 
-### 21.1. Ba lựa chọn kiến trúc
+### 21.1. Three Architectural Options
 
-| Lựa chọn | Thích hợp khi | Hợp đồng xác minh |
+| Option | Best When | Verification Contract |
 | --- | --- | --- |
-| **Manual history + custom guarded store** (bài này) | Muốn kiểm soát từng commit sau stream | Một writer, readback, epoch/revision, idempotency |
-| **MessageChatMemoryAdvisor + repository adapter** | Hệ cũ muốn giữ ChatMemory API | Mọi `saveAll` phải được fence và có completion policy |
-| **Session Memory / SessionAdvisors** | Cần log tool calls/results, full parts, compaction | Guarded append/delete và kiểm thử per-session |
+| **Manual history + custom guarded store** (this lesson) | You want fine-grained control of each post-stream commit | Single writer, readback, epoch/revision, idempotency |
+| **MessageChatMemoryAdvisor + repository adapter** | Legacy systems keeping the ChatMemory API | Every `saveAll` must be fenced and follow completion policy |
+| **Session Memory / SessionAdvisors** | Need tool call/result logs, full parts, compaction | Guarded append/delete and per-session tests |
 
-Trong Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` deprecated; **Session Memory** là hướng mới với append-only event log và prompt view riêng. Tuy nhiên migration không tự bảo đảm **xóa chặn writer cũ**, không thay ACL và không làm mọi thao tác đã commit ở hệ ngoài trở nên rollback được.
+In Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are deprecated; **Session Memory** is the new direction with an append-only event log and separate prompt view. Still, migrating does not automatically **fence stale writers**, replace ACLs, or make external committed side effects rollbackable.
 
-### 21.2. Lưu tool messages có cấu trúc khác lưu text answer
+### 21.2. Persisting Structured Tool Messages Differs from Text Answers
 
-Service mẫu chỉ dùng `stream().content()`, thích hợp cho assistant text. Với tool calling:
+The sample service uses `stream().content()`, suited for assistant text. With tool calling:
 
-- Model có thể phát partial `ToolCallPart` không chứa text.
-- Tool result cần role `TOOL`, ID, name, error state, parts và metadata.
-- `MessageChatMemoryAdvisor` ở ngoài vòng tool mặc định thường chỉ ghi USER/final assistant.
-- `JdbcChatMemoryRepository` cũ không giữ full tool-call/tool-response transcript.
-- Để replay đủ tool history qua restart, dùng Session Memory/event log hỗ trợ parts hoặc store riêng có schema tương đương.
+- Models can emit partial `ToolCallPart`s containing no text.
+- Tool results require `TOOL` role, ID, name, error state, parts, and metadata.
+- `MessageChatMemoryAdvisor` sitting outside the tool loop typically records only USER/final assistant messages.
+- Legacy `JdbcChatMemoryRepository` does not preserve full tool-call/tool-response transcripts.
+- To replay full tool history across restarts, use Session Memory/event logs supporting parts or a dedicated store with an equivalent schema.
 
-**Không gom tool-call fragments thành text rồi lưu như assistant final**. Capstone streaming có kiểm chứng text là nền tảng, không thay thế giải pháp lưu tool transcript cho hệ có actions quan trọng.
+**Never concatenate tool-call fragments into text and save them as a final assistant message.** Verified-text streaming in this capstone is a foundation, not a replacement for tool-transcript persistence in action-heavy systems.
 
-## 22. Bộ nhớ ngữ nghĩa với Vector Store: một pipeline khác
+## 22. Semantic Memory with Vector Stores: A Separate Pipeline
 
-Nếu cần truy hồi sở thích hoặc kiến thức xa trong quá khứ, có thể dùng `VectorStoreChatMemoryAdvisor` hoặc pipeline chọn facts/summary để lưu `Document` trong Vector Store. Điều này không đồng nghĩa “receipt đã lưu ChatMemory” xác nhận embedding đã được index.
+When long-term recall of preferences or past knowledge is needed, you can use `VectorStoreChatMemoryAdvisor` or a pipeline extracting facts/summaries into `Document`s in a Vector Store. This does not mean a "ChatMemory saved receipt" confirms embeddings are indexed.
 
-### 22.1. Hai loại xác nhận lưu
+### 22.1. Two Kinds of Persistence Confirmation
 
 ~~~text
 core memory:
-  Commit user/assistant vào ChatMemory/event store
+  Commit user/assistant to ChatMemory/event store
   -> verified core persisted
 
 semantic memory:
-  Trích xuất memory fact đã được phép
+  Extract authorized memory fact
   -> embedding
   -> VectorStore.add
-  -> verified index visibility theo backend/policy
+  -> verified index visibility per backend/policy
 ~~~
 
-Nếu indexing chạy async, event `persisted` ở mục 9 chỉ khẳng định **core memory** được lưu/đọc lại. Không tuyên bố vector cũng đã index. Nếu UI cần, thêm một sự kiện riêng `semantic_indexed` hoặc endpoint status của ingestion job.
+If indexing runs asynchronously, the `persisted` event in Section 9 confirms only **core memory** was saved and read back. Never claim vectors are also indexed. If the UI needs it, emit a separate `semantic_indexed` event or expose an ingestion job status endpoint.
 
-### 22.2. Không được index sau khi conversation đã bị xóa
+### 22.2. Never Index After a Conversation Was Deleted
 
-Giả sử job embedding bắt đầu trước DELETE nhưng hoàn tất sau khi vector đã được purge. Job phải tôn trọng tombstone/epoch, idempotency và khả năng reconciliation; nếu không, ký ức đã xóa có thể **hồi sinh** trong tìm kiếm ngữ nghĩa.
+Suppose an embedding job starts before DELETE yet finishes after vectors were purged. The job must honor tombstones/epochs, idempotency, and reconciliation; otherwise deleted memories can **reappear** in semantic search.
 
-Một lần `isActive()` trước khi `VectorStore.add` không nguyên tử với add nếu hai kho lưu khác nhau. Cần protocol phối hợp: outbox/fencing ở boundary ghi, drain worker, kiểm tra lại và dọn vector đến muộn. Không đánh dấu purge hoàn tất khi vẫn có worker cũ có thể publish.
+A single `isActive()` check before `VectorStore.add` is not atomic with the add when spanning two stores. You need coordination: outbox/fencing at write boundaries, draining workers, re-verification, and cleaning late-arriving vectors. Never mark purge complete while stale workers can still publish.
 
-### 22.3. Kiểm soát phạm vi và chi phí
+### 22.3. Controlling Scope and Cost
 
-Với metadata `tenantId`, `conversationId` và `memoryScope`, mọi truy vấn/xóa vector phải có filter theo quyền. Không xóa tài liệu RAG dùng chung của khóa học khi xóa một cuộc hội thoại cá nhân.
+With `tenantId`, `conversationId`, and `memoryScope` metadata, every vector query/delete must apply authorization filters. Never delete shared course RAG documents when deleting an individual conversation.
 
-Embedding và truy vấn vector có chi phí riêng, cũng như token ChatModel khi memory được đưa vào prompt. Khi tối ưu `topK`, chunk size và retention, đo **chất lượng và quyền riêng tư** cùng chi phí, không chỉ số vector được giảm.
+Embeddings and vector queries incur their own costs, alongside ChatModel tokens when retrieved memories enter the prompt. When tuning `topK`, chunk size, and retention, measure **quality and privacy** alongside cost, not just reduced vector counts.
 
-## 23. Quan sát streaming và persistence mà không log dữ liệu riêng tư
+## 23. Observing Streaming and Persistence Without Logging Private Data
 
-Một hệ streaming có thể gặp sự cố ở **model**, **subscription**, **repository** hoặc **lớp HTTP**. Nếu chỉ theo dõi HTTP 200, mọi stream có header thành công nhưng bị lỗi sau chunk đầu có thể bị tính nhầm là success.
+A streaming system can fail at the **model**, **subscription**, **repository**, or **HTTP layer**. Monitoring only HTTP 200 miscounts streams that sent headers cleanly yet failed after the first chunk as successes.
 
-### 23.1. Các chỉ số gợi ý
+### 23.1. Suggested Metrics
 
-| Metric ứng dụng | Đơn vị | Ý nghĩa |
+| Application Metric | Unit | Meaning |
 | --- | --- | --- |
-| `app.chat.stream.started` | count | Số streaming attempts |
-| `app.chat.stream.delta` | count | Số delta events đã đi qua service |
-| `app.chat.stream.complete` | count | Số stream kết thúc với receipt |
-| `app.chat.stream.error` | count | Số stream thất bại |
-| `app.chat.stream.cancel` | count | Số subscriptions bị hủy |
-| `app.chat.memory.commit.success` | count | Số lượt commit và readback đạt |
-| `app.chat.memory.commit.failure` | count | Lỗi giao dịch/verify |
-| `app.chat.memory.readback.mismatch` | count | Thấy data không khớp kỳ vọng |
-| `app.chat.memory.revision.conflict` | count | Hai lượt dùng snapshot cũ |
-| `app.chat.memory.deleted.write_rejected` | count | Write muộn bị fence |
-| `app.chat.stream.duration` | seconds | Thời gian từ subscribe tới terminal |
-| `app.chat.stream.time_to_first_delta` | seconds | Thời gian chờ chunk đầu |
-| `app.chat.memory.persist.duration` | seconds | Thời gian commit + readback |
-| `app.chat.memory.entries.active` | gauge | Số message/vector còn giữ |
-| `app.chat.cost.model.tokens` | tokens | Usage model khi provider báo |
-| `app.chat.cost.vector.operations` | count | Embedding/query/index operations nếu có |
+| `app.chat.stream.started` | count | Streaming attempts started |
+| `app.chat.stream.delta` | count | Delta events emitted by service |
+| `app.chat.stream.complete` | count | Streams ending with receipt |
+| `app.chat.stream.error` | count | Failed streams |
+| `app.chat.stream.cancel` | count | Canceled subscriptions |
+| `app.chat.memory.commit.success` | count | Turns passing commit and readback |
+| `app.chat.memory.commit.failure` | count | Transaction/verification errors |
+| `app.chat.memory.readback.mismatch` | count | Readback data did not match expectation |
+| `app.chat.memory.revision.conflict` | count | Two turns using stale snapshot |
+| `app.chat.memory.deleted.write_rejected` | count | Late writes blocked by fence |
+| `app.chat.stream.duration` | seconds | Time from subscribe to terminal signal |
+| `app.chat.stream.time_to_first_delta` | seconds | Latency to first chunk |
+| `app.chat.memory.persist.duration` | seconds | Commit + readback duration |
+| `app.chat.memory.entries.active` | gauge | Active messages/vectors retained |
+| `app.chat.cost.model.tokens` | tokens | Model usage when reported by provider |
+| `app.chat.cost.vector.operations` | count | Embedding/query/index operations if any |
 
-Tên `app.*` là **do ứng dụng đề xuất**, không phải meter mặc định Spring AI. Spring AI Observability/Micrometer còn có observations cho ChatClient/ChatModel/EmbeddingModel/VectorStore tùy implementation; cần ghép các số liệu đó với event của capstone mà không đếm hai lần.
+`app.*` names are **application-suggested**, not Spring AI default meters. Spring AI Observability/Micrometer also emits ChatClient/ChatModel/EmbeddingModel/VectorStore observations depending on implementation; combine those with capstone events without double-counting.
 
-### 23.2. Ghi terminal outcome
+### 23.2. Recording Terminal Outcomes
 
-Có thể instrument ở API hoặc service:
+You can instrument at the API or service layer:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -1991,61 +1991,61 @@ public Flux<ChatStreamEvent> observedStream(
 }
 ~~~
 
-Đây là **method minh họa nếu được đặt bên trong `VerifiedStreamingService`** có `stream(...)` như mục 9. Muốn phân biệt `commit_failure` với `model_error` cần thêm phân loại lỗi an toàn tại vị trí tương ứng, không chỉ dựa vào `SignalType`.
+This is an **illustrative method if placed inside `VerifiedStreamingService`** alongside `stream(...)` from Section 9. To distinguish `commit_failure` from `model_error`, add safe error classification at the appropriate stage rather than relying solely on `SignalType`.
 
-Lưu ý `doFinally` quan sát signal cuối của chuỗi có thể đã qua các operator biến đổi. Một `onErrorResume` ở phía ngoài có thể biến kết quả thành complete; hãy ghi outcome tại đúng tầng mà bạn cần đo.
+Note that `doFinally` observes the terminal signal at that point in the chain, which upstream/downstream operators can transform. An outer `onErrorResume` converts an error into completion; record outcomes at the exact layer you intend to measure.
 
-### 23.3. Không đưa ID và nội dung vào metric labels
+### 23.3. Never Put IDs or Content into Metric Labels
 
-Không nên:
+Avoid:
 
 ~~~java
-// BAD: conversationId là nhãn high-cardinality,
-// đồng thời có thể là thông tin nhạy cảm.
+// BAD: conversationId is a high-cardinality label,
+// and may also be sensitive information.
 registry.counter(
         "app.chat.stream.started",
         "conversationId", conversationId)
         .increment();
 ~~~
 
-Chỉ dùng nhãn cardinality thấp như `feature`, `provider_tier`, `outcome` và `operation`. `turnId`/conversation ID dùng cho tracing có phân quyền, ưu tiên dạng đã ẩn/băm theo chính sách; không log raw prompt, response hay tool arguments trong production mặc định.
+Use only low-cardinality labels like `feature`, `provider_tier`, `outcome`, and `operation`. Keep `turnId`/conversation IDs in access-controlled tracing, preferably masked/hashed per policy; never log raw prompts, responses, or tool arguments by default in production.
 
-### 23.4. Tính chi phí khi stream lỗi hoặc hủy
+### 23.4. Accounting for Cost When Streams Error or Cancel
 
-Một stream bị hủy sau khi provider đã sinh tokens có thể **vẫn phát sinh phí model**. Một retry có thể tạo thêm một model invocation. Nếu có Vector Store, embedding query có thể đã hoàn thành trước khi model bắt đầu stream.
+A stream canceled after the provider generated tokens may **still incur model charges**. A retry can trigger a second model invocation. With a Vector Store, embedding queries may complete before model streaming even begins.
 
-Vì vậy, có ít nhất ba mẫu số khác nhau:
+Consequently, track at least three distinct denominators:
 
-- **Streaming attempts:** số lần request bắt đầu.
-- **Persisted turns:** số lượt commit/readback đã được xác nhận.
-- **Billable model/vector operations:** số thao tác provider thực hiện hoặc tính phí.
+- **Streaming attempts:** number of requests initiated.
+- **Persisted turns:** number of confirmed commit/readback turns.
+- **Billable model/vector operations:** operations executed or billed by providers.
 
-Không chia tổng bill chỉ cho persisted turns rồi giả định lỗi/hủy không tốn tiền.
+Never divide total bills solely by persisted turns assuming failed/canceled streams cost nothing.
 
-## 24. Kiểm thử HTTP, các sự kiện SSE và hành vi mất kết nối
+## 24. Testing HTTP, SSE Events, and Disconnect Behavior
 
-Unit test `VerifiedStreamingService` kiểm tra tốt việc phát `Delta` và `Persisted`. Nhưng trình duyệt thật còn đi qua codec SSE, gateway/reverse proxy, load balancer và các lớp timeout.
+Unit tests on `VerifiedStreamingService` thoroughly verify `Delta` and `Persisted` emission. Real browsers, however, go through SSE codecs, gateways/reverse proxies, load balancers, and timeout layers.
 
-### 24.1. Test JSON/SSE có sự kiện delta và persisted
+### 24.1. JSON/SSE Tests with Delta and Persisted Events
 
-Với `WebTestClient`, tạo test slice dùng controller thật nhưng fake model/store:
+With `WebTestClient`, build a test slice using the real controller with a fake model/store:
 
-1. Tạo actor resolver chỉ trả `Actor` đã được test xác thực.
-2. Đăng ký một conversation và stub ChatModel hai chunks.
-3. Gửi POST có body `{"turnId":"...","question":"..."}`.
-4. Xác minh HTTP status 200 và `Content-Type: text/event-stream`.
-5. Giải mã response body theo codec được cấu hình.
-6. Kiểm tra event types theo thứ tự **delta → delta → persisted**.
-7. Kiểm tra persisted chứa đúng turn ID và revision, không chứa text từ memory.
-8. Đọc lại memory bằng gateway, xác minh cặp user/assistant.
-9. Thử model error: body có thể bị cắt giữa stream; **không có persisted**.
-10. Thử client cancel, xác minh service nhận cancellation và final memory không bị commit.
+1. Stub an actor resolver returning a test-authenticated `Actor`.
+2. Register a conversation and stub ChatModel with two chunks.
+3. Send POST with body `{"turnId":"...","question":"..."}`.
+4. Assert HTTP status 200 and `Content-Type: text/event-stream`.
+5. Decode the response body using the configured codec.
+6. Verify event order: **delta → delta → persisted**.
+7. Verify `persisted` contains the right turn ID and revision, with no memory text.
+8. Read back memory via the gateway, verifying the user/assistant pair.
+9. Test a model error: body may truncate mid-stream; **no persisted event**.
+10. Test client cancellation: verify the service receives cancellation and final memory is not committed.
 
-Dùng `WebTestClient.bindToController(...)` có thể test phần Spring WebFlux nhưng không thay thế kiểm thử qua proxy/load balancer thật. Cần tách test HTTP serialization với test bảo mật của Spring Security.
+`WebTestClient.bindToController(...)` tests Spring WebFlux serialization, yet does not replace testing through real proxies/load balancers. Keep HTTP serialization tests separate from Spring Security tests.
 
-### 24.2. Hủy request trong WebTestClient
+### 24.2. Canceling Requests in WebTestClient
 
-Một test hủy nên dùng upstream có `Flux.never()` hoặc `Sinks.Many`, và `PublisherProbe`/`CountDownLatch` để xác minh cancel lan tới nguồn:
+A cancellation test should use an upstream with `Flux.never()` or `Sinks.Many`, plus `PublisherProbe`/`CountDownLatch` to confirm cancellation reaches the source:
 
 ~~~java
 import java.time.Duration;
@@ -2070,278 +2070,278 @@ pending.assertWasSubscribed();
 pending.assertWasCancelled();
 ~~~
 
-Đây chỉ là **test Reactor ở tầng nguồn**. Khi tích hợp `WebTestClient`, cần thực sự subscribe vào HTTP response body rồi hủy subscription đó. Không dùng demo Flux đơn thuần để tuyên bố proxy hoặc provider đã nhận tín hiệu hủy.
+This is only a **source-level Reactor test**. In `WebTestClient` integration tests, actually subscribe to the HTTP response body and cancel that subscription. Never use a plain Reactor Flux demo to claim proxies or providers received the cancel signal.
 
-### 24.3. Bảo đảm UX khi receipt không tới browser
+### 24.3. Preserving UX When the Receipt Never Reaches the Browser
 
-Giả sử DB commit thành công, server phát `persisted`, nhưng mất kết nối trước khi browser nhận event. UI không thể khẳng định đã lưu cũng không thể khẳng định chưa lưu.
+Suppose the DB commit succeeded and the server emitted `persisted`, yet the connection dropped before the browser received the event. The UI can neither confirm it saved nor confirm it did not.
 
-Thiết kế phù hợp:
+Proper design:
 
 ~~~text
 POST /api/conversations/{id}/stream
-  -> nhận delta...
-  -> mất kết nối trước persisted
+  -> receives deltas...
+  -> connection drops before persisted
 
 GET /api/conversations/{id}/turns/{turnId}/status
-  -> COMMITTED + revision: hiển thị đã lưu
-  -> GENERATING/COMMITTING: tiếp tục chờ có kiểm soát
-  -> FAILED: cho phép retry theo policy
-  -> UNKNOWN: yêu cầu reconciliation
-  -> DELETED/NOT_FOUND: không replay content
+  -> COMMITTED + revision: display as saved
+  -> GENERATING/COMMITTING: wait in a controlled manner
+  -> FAILED: allow retry per policy
+  -> UNKNOWN: require reconciliation
+  -> DELETED/NOT_FOUND: do not replay content
 ~~~
 
-`GET status` là **endpoint ứng dụng cần tự tạo**. Không có phương thức Spring AI mặc định bảo đảm đối soát `turnId` cho mọi ChatMemoryRepository.
+`GET status` is an **application endpoint you build yourself**. No built-in Spring AI method reconciles `turnId` across arbitrary ChatMemoryRepository implementations.
 
-## 25. Kiểm thử tích hợp JDBC và chất lượng readback
+## 25. JDBC Integration Testing and Readback Quality
 
-Để nâng capstone từ demo một JVM lên hệ có persistence bền vững, cần test trên database thật hoặc một backend thử nghiệm tương thích:
+To promote the capstone from a single-JVM demo to durable persistence, test against a real database or compatible test backend:
 
-### 25.1. Ma trận test bền vững
+### 25.1. Durability Test Matrix
 
-| Kịch bản | Kiểm chứng |
+| Scenario | Verification |
 | --- | --- |
-| Stream complete | Data đã commit, đọc lại cặp U/A theo turn ID |
-| Restart ứng dụng | Mở lại conversation vẫn thấy history |
-| Hai instance cùng conversation | Revision/CAS từ chối snapshot lỗi thời |
-| DELETE trong lúc stream | Request cũ bị fencing; không hồi sinh dữ liệu |
-| Commit thành công, mất kết nối khi gửi receipt | GET turn status trả COMMITTED |
-| Timeout khi commit | Không retry blind; tra DB idempotency |
-| Readback từ replica chậm | Không đánh nhầm là mất write; dùng primary/consistency |
-| Hai requests cùng turnId | Không ghi/chi phí model trùng ngoài policy |
-| Đầy cửa sổ memory | Cặp mới còn nguyên; lượt cũ cắt theo ranh giới |
-| User khác biết UUID | Không đọc/ghi/xóa |
-| Dọn conversation | Tombstone rồi purge, không tái sử dụng ID |
-| JDBC connection pool cạn | API không báo persisted khi chưa ghi |
-| DB deadlock/retryable error | Có retry transaction an toàn, không gọi lại model bừa |
-| Lỗi serialization | Không lặng lẽ bỏ role/parts |
-| Error/cancel giữa stream | Không có assistant final giả trong event log |
+| Stream completes | Data committed; read back U/A pair by turn ID |
+| App restarts | Reopening conversation still sees history |
+| Two instances on same conversation | Revision/CAS rejects stale snapshot |
+| DELETE mid-stream | Stale request fenced; no resurrected data |
+| Commit succeeds, receipt lost on disconnect | GET turn status returns COMMITTED |
+| Timeout during commit | No blind retry; inspect DB idempotency |
+| Readback hits lagging replica | Do not misclassify as lost write; use primary/consistency |
+| Two requests with same turnId | No duplicate writes/model charges outside policy |
+| Memory window full | New pair intact; old turns trimmed on turn boundary |
+| Another user knows UUID | Cannot read/write/delete |
+| Purge conversation | Tombstone then purge; ID never reused |
+| JDBC connection pool exhausted | API never emits persisted when write failed |
+| DB deadlock/retriable error | Safe transaction retry without blindly re-calling model |
+| Serialization error | Never silently drop roles/parts |
+| Error/cancel mid-stream | No bogus final assistant message in event log |
 
-### 25.2. Không suy ra readback bằng SELECT là kiểm tra mọi thứ
+### 25.2. Never Assume a SELECT Readback Checks Everything
 
-Readback ngay sau transaction chứng minh một điều tương đối hẹp: dữ liệu mong muốn **có thể truy vấn tại thời điểm đó** từ nguồn đọc được chọn. Nó không tự kiểm chứng:
+Readback immediately after a transaction proves something fairly narrow: the expected data **was queryable at that moment** from the chosen reader. It does not automatically prove:
 
-- Replication đã tới mọi vùng.
-- Backup theo chính sách đã hoàn thành.
-- File attachments hoặc vector embeddings đã index.
-- Tool side effects đã được audit.
-- Toàn bộ lịch sử cũ không bị mất do lost update ở nơi khác.
-- Quyền truy cập không bị vượt ở các đường query khác.
-- Nhà cung cấp LLM đã xóa prompt khỏi hệ của họ.
+- Replication reached all regions.
+- Policy-mandated backups finished.
+- File attachments or vector embeddings were indexed.
+- Tool side effects were audited.
+- Earlier history wasn't lost to a lost update elsewhere.
+- Access controls weren't bypassed on another query path.
+- The LLM provider deleted prompts from its own systems.
 
-Muốn bảo đảm các thuộc tính trên phải có test/workflow bổ sung, không chỉ mở rộng tên `CommitReceipt`.
+To guarantee those properties, write dedicated tests and workflows rather than stretching the meaning of `CommitReceipt`.
 
-### 25.3. Kiểm tra ngữ cảnh theo token và chất lượng trả lời
+### 25.3. Checking Token Context and Answer Quality
 
-Với `MessageWindowChatMemory.maxMessages(40)`, không được mặc định prompt chỉ có 40 tokens. Một message assistant dài có thể chứa hàng nghìn tokens.
+With `MessageWindowChatMemory.maxMessages(40)`, never assume the prompt only contains 40 tokens. A single long assistant message can hold thousands of tokens.
 
-Khi capstone vận hành thật:
+In real capstone operations:
 
-1. Đặt giới hạn question bytes/characters và model output.
-2. Dự trù tokens cho system prompt, tools, history, user text và output.
-3. Khi history dài, cắt theo lượt hoàn chỉnh, không tách cặp tool call/result.
-4. Nếu thêm semantic memory, giới hạn `topK` và đo token context thực.
-5. Test chất lượng câu trả lời sau khi rút gọn history.
-6. Đặt retention và xóa dữ liệu phái sinh theo consent.
+1. Cap question bytes/characters and model output.
+2. Budget tokens for system prompt, tools, history, user text, and output.
+3. When history grows long, trim on complete turns without splitting tool call/result pairs.
+4. If adding semantic memory, bound `topK` and measure actual context tokens.
+5. Test answer quality after trimming history.
+6. Set retention and delete derived data per consent.
 
-## 26. Chẩn đoán nhanh các lỗi thường gặp
+## 26. Quick Troubleshooting of Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| UI đã thấy câu trả lời nhưng refresh mất hết | Chỉ stream text, chưa commit | Chỉ đánh dấu “đã lưu” khi nhận `Persisted` |
-| Dữ liệu DB có nhưng UI không nhận persisted | Mất kết nối sau commit | Tra trạng thái `turnId`, tránh retry mù |
-| Stream hoàn tất nhưng không có memory | Gateway/Advisor không ghi hoặc verify lỗi | Kiểm tra commit/readback và owner |
-| Test xanh dù model chưa complete | Dùng `take(1).verifyComplete()` | Test trực tiếp upstream và terminal |
-| Error sau chunk nhưng có assistant final | Đang lưu từng chunk | Chỉ commit sau `onComplete` |
-| Cancel không kích hoạt trong test | Nguồn đã complete trước khi hủy | Ghép `Flux.never()`/PublisherProbe |
-| Không nhận receipt với model rỗng | `completeAnswer` bị từ chối vì blank | Thiết kế fallback hoặc trạng thái no-content |
-| Câu trả lời dở gây thiếu context | Writer lưu partial vào history | Tách partial UI khỏi final memory |
-| Hai lượt ghi chồng nhau | Hai snapshot cùng revision | CAS hoặc queue per conversation |
-| Conversation đã xóa lại có message | Writer cũ không bị fence | Tombstone/epoch tại commit |
-| Readback không thấy cặp mới | Window quá nhỏ, store lỗi hoặc write bị lọc | Kiểm tra backend và chính sách cửa sổ |
-| Thỉnh thoảng test fail trên CI | `Thread.sleep`/scheduler race | Sinks, latch, StepVerifier timeout |
-| Chạy một test đã gọi model hai lần | Cold Flux bị subscribe hai lần | Một subscription cho request |
-| Event persisted xuất hiện trước chunk cuối | Commit được thực thi quá sớm | Dùng `concatWith` sau upstream complete |
-| Readback thành công nhưng restart mất dữ liệu | Đang dùng in-memory repository | Dùng durable store và test restart |
-| JdbcChatMemoryRepository gây lost update | `saveAll` thay snapshot khi request song song | Versioning + append transaction |
-| ChatClient ghi messages hai lần | Gắn cả Memory Advisor và manual gateway | Chỉ một writer |
-| User U2 thấy lịch sử U1 | Không kiểm tra ACL/tenant | Validate trước begin/retrieval |
-| Tool vẫn chạy sau cancel | Side effect ngoài Reactor | Tool authorization và idempotency |
-| Vector vẫn tìm được memory đã xóa | Chưa purge hoặc reindex late | Fencing và reconciliation |
-| DB query block event-loop WebFlux | Gọi JDBC trực tiếp ở Reactor thread | Bounded elastic hoặc reactive driver |
-| Model output vượt giới hạn | Không cap chunk accumulator | Cap bytes/chars và báo error an toàn |
-| Query embedding tốn phí dù stream cancel | Retrieval đã chạy trước streaming | Metrics và cost policy riêng |
+| UI showed answer yet refresh loses it all | Streamed text only, never committed | Mark "saved" only upon `Persisted` |
+| Data in DB yet UI missed persisted | Dropped connection after commit | Query `turnId` status; avoid blind retry |
+| Stream finished yet memory is empty | Gateway/Advisor didn't write or verify failed | Check commit/readback and ownership |
+| Test passes before model completes | Used `take(1).verifyComplete()` | Test upstream and terminal signals directly |
+| Error after chunk yet final assistant exists | Saving every chunk | Commit only after `onComplete` |
+| Cancel never triggers in test | Source completed before cancel | Use `Flux.never()`/PublisherProbe |
+| No receipt on empty model output | `completeAnswer` rejected as blank | Design fallback or no-content state |
+| Partial answer pollutes context | Writer saved partial to history | Separate partial UI display from final memory |
+| Two turns overwrite each other | Two snapshots shared same revision | CAS or per-conversation queue |
+| Deleted conversation regains messages | Stale writer wasn't fenced | Tombstone/epoch check at commit |
+| Readback misses new pair | Window too small, store error, or write filtered | Check backend and window policy |
+| Flaky CI test failures | `Thread.sleep`/scheduler races | Sinks, latches, StepVerifier timeouts |
+| Single test calls model twice | Cold Flux subscribed twice | Single subscription per request |
+| Persisted event appears before last chunk | Commit triggered prematurely | Use `concatWith` after upstream complete |
+| Readback passes yet restart loses data | Using in-memory repository | Use durable store and test restarts |
+| JdbcChatMemoryRepository loses updates | `saveAll` overwrites snapshot on parallel requests | Versioning + append transactions |
+| ChatClient writes messages twice | Both Memory Advisor and manual gateway attached | Single writer only |
+| User U2 sees U1 history | Missing ACL/tenant check | Validate before begin/retrieval |
+| Tool keeps running after cancel | Side effect outside Reactor | Tool authorization and idempotency |
+| Vectors still surface deleted memories | Unpurged or late reindex | Fencing and reconciliation |
+| DB query blocks WebFlux event loop | Direct JDBC call on Reactor thread | Bounded elastic or reactive driver |
+| Model output exceeds cap | Unbounded chunk accumulator | Cap bytes/chars and fail safely |
+| Embedding query costs money despite cancel | Retrieval ran before streaming | Separate metrics and cost policies |
 
-## 27. Bài thực hành tổng hợp và tiêu chí nghiệm thu
+## 27. Comprehensive Capstone Exercise and Acceptance Criteria
 
-**Yêu cầu sản phẩm:** Một trợ lý học Java có memory theo conversation; hiển thị câu trả lời realtime, chỉ đánh dấu “Đã lưu” sau xác minh; hỗ trợ dừng, xóa, khôi phục, bảo mật và quan sát.
+**Product requirement:** A Java learning assistant with per-conversation memory; streams replies in real time, marks "Saved" only after verification; supports stopping, deletion, recovery, security, and observability.
 
-### 27.1. Lộ trình triển khai
+### 27.1. Implementation Roadmap
 
-1. Tạo project Spring Boot có Spring AI, WebFlux, test framework phù hợp.
-2. Tạo `ChatMemory` với `InMemoryChatMemoryRepository` và window đủ lớn cho ít nhất một lượt.
-3. Tạo `ChatClient` không gắn Advisor tự ghi cho đường custom.
-4. Định nghĩa `Actor`, `ConversationSnapshot`, `CommitReceipt`, `ChatStreamEvent`.
-5. Cài `VerifiedConversationMemory` và version/epoch/owner checks.
-6. Trong `commitComplete`, ghi **một cặp USER + ASSISTANT final** và đọc lại.
-7. Viết `VerifiedStreamingService` bằng `Flux.defer`, `StringBuilder` riêng và `concatWith`.
-8. Giới hạn độ dài output; trả `onError` nếu model hoặc commit thất bại.
-9. Viết `StreamingController` phát SSE event `delta`/`persisted`.
-10. Bảo đảm authentication/authorization trước mọi thao tác.
-11. Test complete: có delta, receipt và history đúng.
-12. Test error: có thể có delta, nhưng không có receipt/final memory.
-13. Test cancel: upstream nhận cancel, không commit khi chưa complete.
-14. Test readback fail: không có receipt, conversation cần repair.
-15. Test DELETE race: commit bị chặn sau tombstone.
-16. Test concurrency: stale revision bị từ chối.
-17. Test cross-tenant: người khác không đọc được conversation.
-18. Thêm endpoint/query turn status và idempotency reservation trước model trong bản production.
-19. Chuyển sang durable transaction/event store rồi test restart và hai instance.
-20. Nếu bật Vector Store, xây pipeline memory riêng với filter và deletion policy.
-21. Đo error/cancel/persisted ratio, latency, token usage và repair backlog.
-22. Tổng hợp test evidence và các giới hạn chưa giải quyết.
+1. Create a Spring Boot project with appropriate Spring AI, WebFlux, and test frameworks.
+2. Configure `ChatMemory` with `InMemoryChatMemoryRepository` and a window large enough for at least one turn.
+3. Configure `ChatClient` without an auto-writing Advisor for the custom path.
+4. Define `Actor`, `ConversationSnapshot`, `CommitReceipt`, and `ChatStreamEvent`.
+5. Implement `VerifiedConversationMemory` with version/epoch/owner checks.
+6. In `commitComplete`, write **one final USER + ASSISTANT pair** and read back.
+7. Build `VerifiedStreamingService` with `Flux.defer`, per-subscription `StringBuilder`, and `concatWith`.
+8. Cap output length; emit `onError` if model or commit fails.
+9. Build `StreamingController` emitting SSE `delta`/`persisted` events.
+10. Enforce authentication/authorization before every operation.
+11. Test complete: deltas, receipt, and accurate history.
+12. Test error: possible deltas, zero receipt/final memory.
+13. Test cancel: upstream sees cancel, no commit before completion.
+14. Test readback failure: no receipt, conversation marked for repair.
+15. Test DELETE race: commit blocked after tombstone.
+16. Test concurrency: stale revision rejected.
+17. Test cross-tenant: unauthorized user cannot read conversation.
+18. Add turn status query endpoint and pre-model idempotency reservation for production.
+19. Migrate to a durable transactional/event store, then test restarts and two instances.
+20. If Vector Store is enabled, build a separate memory pipeline with scoped filters and deletion policies.
+21. Measure error/cancel/persisted ratios, latency, token usage, and repair backlog.
+22. Compile test evidence and remaining unresolved limits.
 
-### 27.2. Checklist nghiệm thu
+### 27.2. Acceptance Checklist
 
-| Tiêu chí | Bắt buộc | Bằng chứng |
+| Criterion | Mandatory | Evidence |
 | --- | --- | --- |
-| Có realtime deltas | Có | StepVerifier delta ordering |
-| Persisted chỉ sau upstream complete | Có | Test complete và error/cancel |
-| Readback có đúng U/A | Có | Store test + integration |
-| Không có final memory khi error trước complete | Có | Test error |
-| Không có final memory khi cancel trước complete | Có | Test cancel |
-| Không có late write sau DELETE | Có | Test Sinks + DB fencing |
-| Không lost update giữa hai lượt | Có | Revision/CAS test |
-| Không đọc nhầm tenant | Có | Cross-tenant test |
-| Không tạo hai writer trên cùng ChatClient | Có | Config review |
-| Có idempotency/turn status production | Có khi triển khai thật | Unique key + retry tests |
-| Durable qua restart | Có khi triển khai thật | DB integration |
-| SSE ack có ý nghĩa rõ | Có | HTTP contract test |
-| Giới hạn output/context | Có | Limit/error tests |
-| Không log nội dung riêng tư | Có | Logging/metrics inspection |
-| Vector memory có scope và purge | Nếu dùng semantic memory | Index/deletion tests |
-| Tool side effects được kiểm soát | Nếu dùng tools | Idempotency/permission tests |
+| Real-time deltas emitted | Yes | StepVerifier delta ordering |
+| Persisted only after upstream complete | Yes | Complete and error/cancel tests |
+| Readback has exact U/A pair | Yes | Store tests + integration |
+| No final memory on pre-complete error | Yes | Error test |
+| No final memory on pre-complete cancel | Yes | Cancel test |
+| No late write after DELETE | Yes | Sinks test + DB fencing |
+| No lost updates between two turns | Yes | Revision/CAS test |
+| No cross-tenant reads | Yes | Cross-tenant test |
+| No dual writers on same ChatClient | Yes | Config review |
+| Production idempotency/turn status | Yes in real deployment | Unique key + retry tests |
+| Durable across restarts | Yes in real deployment | DB integration |
+| Clear SSE ack semantics | Yes | HTTP contract test |
+| Output/context caps | Yes | Limit/error tests |
+| No private content in logs | Yes | Logging/metrics inspection |
+| Scoped vector memory and purge | If using semantic memory | Index/deletion tests |
+| Controlled tool side effects | If using tools | Idempotency/permission tests |
 
-### 27.3. Thước đo đánh giá capstone
+### 27.3. Capstone Evaluation Dimensions
 
-- **Đúng reactive lifecycle:** complete/error/cancel được phân biệt, không có false success.
-- **Đúng memory contract:** data kiểm tra được sau khi ghi, không ghi partial như final.
-- **Đúng concurrency:** snapshot/version/epoch và deletion race được xử lý rõ.
-- **Đúng security:** user/tenant có quyền, không chia sẻ ID vô tình.
-- **Đúng vận hành:** restart, retry, readback không chắc chắn, metrics và chi phí có quy trình.
-- **Đúng phạm vi:** phân biệt bản demo in-memory với kiến trúc production đã chứng minh bằng integration.
+- **Proper reactive lifecycle:** complete/error/cancel distinguished; zero false successes.
+- **Proper memory contract:** data verified after writing; partials never saved as final.
+- **Proper concurrency:** snapshots/versions/epochs and deletion races handled explicitly.
+- **Proper security:** user/tenant authorized; no accidental ID sharing.
+- **Proper operations:** restarts, retries, uncertain readbacks, metrics, and costs have clear procedures.
+- **Proper scope:** distinguishes in-memory demo from integration-proven production architecture.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. Vì sao nhận một chunk chưa đủ để đánh dấu “đã lưu”?**
+**1. Why is receiving one chunk insufficient to mark a turn "saved"?**
 
-Vì chunk chỉ là nội dung đang sinh; stream có thể `onError`/`cancel` hoặc store thất bại sau đó.
+Because chunks are still-generating content; the stream can `onError`/`cancel` or the store can fail afterward.
 
-**2. Khi nào `VerifiedStreamingService` bắt đầu commit?**
+**2. When does `VerifiedStreamingService` begin committing?**
 
-Khi upstream deltas phát `onComplete`; `concatWith` mới subscribe vào `Mono.fromCallable(commitComplete)`.
+When upstream deltas emit `onComplete`; `concatWith` only then subscribes to `Mono.fromCallable(commitComplete)`.
 
-**3. Nếu model stream bị lỗi sau chunk đầu, có lưu assistant final không?**
+**3. If the model stream errors after the first chunk, is a final assistant message saved?**
 
-Không theo chính sách capstone. Có thể ghi event attempt/partial riêng nếu sản phẩm yêu cầu, nhưng không dùng nó như assistant final trong prompt.
+Not under the capstone policy. An attempt/partial event can be recorded separately if required by the product, yet never used as the final assistant message in prompts.
 
-**4. Hủy subscription sau khi transaction commit đã bắt đầu có luôn ngăn lưu thành công không?**
+**4. Does canceling a subscription after a commit transaction started always prevent saving?**
 
-Không. Transaction có thể đã commit; cần turn status/idempotency để biết kết quả thật.
+No. The transaction may already commit; turn status/idempotency is needed to determine the actual outcome.
 
-**5. Readback với InMemoryChatMemoryRepository chứng minh điều gì?**
+**5. What does readback with InMemoryChatMemoryRepository prove?**
 
-Chứng minh dữ liệu có thể được đọc lại trong bộ nhớ tiến trình ở thời điểm test. Nó không chứng minh durability qua restart.
+It proves data can be read back from process memory at test time. It does not prove durability across restarts.
 
-**6. Vì sao gateway cần epoch và revision?**
+**6. Why does the gateway need both epoch and revision?**
 
-Epoch chống lượt cũ ghi sau xóa/thu hồi; revision chống hai lượt cùng ghi dựa trên snapshot cũ.
+Epoch blocks stale turns from writing after deletion/revocation; revision blocks two turns from writing over the same old snapshot.
 
-**7. Vì sao không để MessageChatMemoryAdvisor ghi cùng lúc với gateway?**
+**7. Why shouldn't MessageChatMemoryAdvisor write concurrently with the gateway?**
 
-Hai writers có thể tạo duplicate messages, ghi ngoài hàng rào và làm sai thứ tự/verified receipt.
+Two writers can create duplicate messages, bypass fencing, and break ordering/verified receipts.
 
-**8. Tại sao `Flux.defer` cần thiết?**
+**8. Why is `Flux.defer` necessary?**
 
-Để mỗi subscription có snapshot/buffer mới; không chia sẻ `StringBuilder` mutable giữa các lượt hoặc user.
+So each subscription receives a fresh snapshot/buffer, avoiding sharing a mutable `StringBuilder` across turns or users.
 
-**9. `take(1).verifyComplete()` chứng minh model đã hoàn tất không?**
+**9. Does `take(1).verifyComplete()` prove the model completed?**
 
-Không. `take(1)` có thể cancel upstream rồi tự complete downstream.
+No. `take(1)` cancels upstream and emits downstream complete on its own.
 
-**10. Nếu client đã nhìn thấy answer nhưng không nhận persisted, có nên retry model ngay?**
+**10. If the client saw the answer yet missed `persisted`, should it immediately retry the model?**
 
-Không. Commit có thể đã thành công nhưng ACK mất; cần tra trạng thái `turnId` trước.
+No. The commit may have succeeded while the ACK dropped; query `turnId` status first.
 
-**11. Vì sao không giữ DB lock suốt thời gian ChatModel stream?**
+**11. Why not hold a DB lock for the entire duration of the ChatModel stream?**
 
-Lời gọi model/network có thể dài, gây giữ connection/lock, timeout và contention. Chỉ dùng transaction ngắn khi begin/commit/delete.
+Model/network calls can be slow, holding connections/locks and causing timeouts and contention. Use short transactions only for begin/commit/delete.
 
-**12. Khi nào dùng Session Memory thay ChatMemory cũ?**
+**12. When should you use Session Memory instead of legacy ChatMemory?**
 
-Khi cần event log bền vững, tool calls/results đầy đủ, prompt view/compaction theo lượt hoặc API 2.1 mới. Vẫn cần guard và authorization.
+When you need durable event logs, complete tool calls/results, per-turn prompt views/compaction, or new 2.1 APIs. Guards and authorization are still required.
 
-**13. `persisted` có đồng nghĩa Vector Store đã tạo embedding xong không?**
+**13. Does `persisted` mean the Vector Store has finished creating embeddings?**
 
-Không theo contract của capstone. Nó xác nhận core ChatMemory; semantic indexing là pipeline khác.
+Not under the capstone contract. It confirms core ChatMemory only; semantic indexing is a separate pipeline.
 
-**14. Một người biết UUID conversation của người khác có đọc được không?**
+**14. Can someone who knows another person's conversation UUID read it?**
 
-Không. UUID chỉ là khóa; mọi begin/commit/delete phải kiểm tra owner/tenant từ authentication đáng tin.
+No. A UUID is just a key; every begin/commit/delete must verify owner/tenant from trusted authentication.
 
-**15. Stream cancel có chắc provider không tính phí nữa không?**
+**15. Does stream cancellation guarantee the provider stops billing?**
 
-Không. Provider có thể đã xử lý token, query embedding hoặc tool calls trước khi nhận tín hiệu cancel.
+No. The provider may have already processed tokens, embedding queries, or tool calls before receiving cancel.
 
-**16. Nếu readback không thấy đúng hai message cuối thì nên làm gì?**
+**16. What should you do if readback fails to find the final two messages?**
 
-Không phát receipt. Đánh dấu trạng thái cần sửa/đối soát, tránh retry insert mù vì write có thể đã xảy ra một phần.
+Do not emit a receipt. Flag the state as needing repair/reconciliation and avoid blind insert retries since partial writes may have occurred.
 
-**17. Có nên dùng `ChatMemory.clear(id)` làm toàn bộ workflow xóa không?**
+**17. Should `ChatMemory.clear(id)` be your entire deletion workflow?**
 
-Không nếu còn event log, Vector Store, file/cache và writer đang chạy. Cần tombstone, fencing và purge theo scope.
+Not when event logs, Vector Stores, files/caches, and active writers exist. You need tombstones, fencing, and scoped purges.
 
-**18. Làm sao bảo đảm một câu trả lời phát ra là chính xác về nghiệp vụ?**
+**18. How do you ensure an emitted answer is factually/business-accurate?**
 
-Receipt chỉ xác minh **lưu đúng dữ liệu**, không bảo đảm nội dung model là đúng. Cần đánh giá chất lượng/RAG/tool outputs riêng.
+A receipt verifies only **accurate data persistence**, not that model content is correct. Quality/RAG/tool outputs must be evaluated separately.
 
-## 29. Tổng kết và tài liệu tham khảo
+## 29. Summary and References
 
-**Capstone hoàn chỉnh khi ứng dụng phân biệt ba mốc: text đã được sinh, stream đã hoàn tất và dữ liệu đã được lưu/đọc lại đúng.** Trong hệ streaming có bộ nhớ, chỉ nhận chunk không đủ để tuyên bố người dùng có thể tiếp tục cuộc hội thoại một cách đáng tin.
+**The capstone is complete when the application distinguishes three milestones: text generated, stream completed, and data persisted/read back accurately.** In a stateful streaming system, receiving chunks alone is never enough to claim users can reliably continue the conversation.
 
-Những nguyên tắc chính:
+Key principles:
 
-1. `ChatClient.stream().content()` chỉ là nguồn text deltas.
-2. `Flux.defer` cấp context riêng cho mỗi subscription.
-3. `concatWith` trì hoãn giai đoạn lưu cho tới khi upstream complete.
-4. `CommitReceipt` chỉ được phát sau khi store xác minh dữ liệu.
-5. `onError` và `cancel` trước complete không biến partial thành assistant final.
-6. Readback là kiểm chứng có giới hạn; in-memory không có durability.
-7. State/epoch/revision/idempotency và transaction cần được thiết kế nếu có nhiều requests/nodes.
-8. Memory Advisor và custom gateway không được cùng âm thầm ghi một lịch sử.
-9. Xóa conversation phải ngăn late writer, không chỉ gọi `clear`.
-10. Session Memory, Vector Store, tool calling và observability có workflow/contract riêng.
+1. `ChatClient.stream().content()` is solely a source of text deltas.
+2. `Flux.defer` gives each subscription an isolated context.
+3. `concatWith` defers persistence until upstream completion.
+4. `CommitReceipt` is emitted only after the store verifies the data.
+5. `onError` and pre-complete `cancel` never turn partials into final assistant messages.
+6. Readback is bounded verification; in-memory stores provide no durability.
+7. State/epoch/revision/idempotency and transactions must be designed for concurrent requests/nodes.
+8. Memory Advisors and custom gateways must never silently write to the same history simultaneously.
+9. Conversation deletion must fence late writers, not merely call `clear`.
+10. Session Memory, Vector Stores, tool calling, and observability each carry their own workflows and contracts.
 
-Một tiến trình triển khai có kiểm chứng là **unit test StepVerifier → fake ChatModel qua ChatClient → memory readback → HTTP SSE → DB transaction/restart → DELETE/concurrency → monitoring/retention**. Đừng coi việc Markdown có code đúng cấu trúc là bằng chứng code đã biên dịch hoặc chạy trên môi trường production.
+A verified implementation progression is **StepVerifier unit tests → fake ChatModel through ChatClient → memory readback → HTTP SSE → DB transactions/restarts → DELETE/concurrency → monitoring/retention**. Never mistake well-structured Markdown code for proof that it compiled or ran in production.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient.stream().content()`, `chatResponse()` và Advisor integration.
-- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel.stream(Prompt)`, `ChatResponse` và model usage.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và API deprecated 2.1.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor` và lifecycle.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only session log, view và repository.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): SessionAdvisors và streaming/session events.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, retrieval filters và semantic memory.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient/ChatModel/Embedding/Vector observations, metrics và lưu ý bảo mật.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, `PublisherProbe`, virtual time và tín hiệu complete/error/cancel.
-- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): `Flux.defer`, `concatWith`, `doFinally`, backpressure và scheduling.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries và xử lý dữ liệu.
-- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): HTTP streaming, SSE và WebTestClient.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, thứ tự commit và delete.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshot, version conflicts và concurrency.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient.stream().content()`, `chatResponse()`, and Advisor integration.
+- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel.stream(Prompt)`, `ChatResponse`, and model usage.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and 2.1 deprecated APIs.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, and lifecycles.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only session logs, views, and repositories.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): SessionAdvisors and streaming/session events.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, retrieval filters, and semantic memory.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient/ChatModel/Embedding/Vector observations, metrics, and security notes.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, `PublisherProbe`, virtual time, and complete/error/cancel signals.
+- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): `Flux.defer`, `concatWith`, `doFinally`, backpressure, and scheduling.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries and data handling.
+- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): HTTP streaming, SSE, and WebTestClient.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, commit ordering, and deletes.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshots, version conflicts, and concurrency.
 
-**Ghi chú phạm vi:** Bản in-memory phục vụ học tập; bản durable store, authorization adapter, idempotency status API và integration với provider/backend thật cần được triển khai, chạy test và đối chiếu Spring AI BOM của dự án trước khi dùng production.
+**Scope note:** The in-memory version is for learning; durable stores, authorization adapters, idempotency status APIs, and real provider/backend integrations must be implemented, tested, and verified against your project's Spring AI BOM before production use.
 
 
 

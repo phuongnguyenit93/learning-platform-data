@@ -1,31 +1,31 @@
-# Kiểu tiền tệ, enum đặc thù và lựa chọn biểu diễn cho truy vấn
+# Monetary Types, Specialized Enums, and Choosing Representations for Querying
 
-Khi lưu dữ liệu tiền tệ hoặc enum vào Neo4j, cần chọn cách biểu diễn dựa trên cả hai yêu cầu: giữ đúng ý nghĩa của giá trị trong Java và hỗ trợ các truy vấn Cypher mà ứng dụng cần. Một kiểu Java giàu ngữ nghĩa như `BigDecimal`, `Currency` hoặc enum tùy chỉnh không phải lúc nào cũng tương ứng trực tiếp với một kiểu property native trong Neo4j.
+When storing monetary or enum data into Neo4j, you should choose a representation based on both requirements: preserving the exact meaning of the value in Java and supporting the Cypher queries the application needs. A semantically rich Java type such as `BigDecimal`, `Currency`, or a custom enum does not always map directly to a native property type in Neo4j.
 
-Trong module `SPRING_DATA_NEO4J`, Spring Data Neo4j cung cấp nhiều conversion mặc định và cho phép bổ sung converter. Ví dụ, `BigDecimal` được ánh xạ thành property kiểu String, enum mặc định được lưu bằng tên hằng enum, còn kiểu `Currency` cần được chuyển đổi tường minh. Với dữ liệu cần lọc hoặc sắp xếp số học, nên lưu số tiền ở dạng số nguyên theo đơn vị nhỏ nhất cùng mã tiền tệ và scale; không nên dựa vào chuỗi thập phân hoặc số floating point làm nguồn dữ liệu tài chính chuẩn.
+In the `SPRING_DATA_NEO4J` module, Spring Data Neo4j provides many default conversions and allows adding custom converters. For example, `BigDecimal` is mapped to a String property, enums are stored by enum constant name by default, and `Currency` requires explicit conversion. For data that needs numeric filtering or sorting, store monetary amounts as integers in the minor unit along with the currency code and scale; do not rely on decimal strings or floating-point numbers as the authoritative source of financial data.
 
-## 1. Tách kiểu domain khỏi kiểu property của Neo4j
+## 1. Separating Domain Types from Neo4j Property Types
 
-Java có nhiều kiểu biểu diễn dữ liệu phong phú. Neo4j lưu property bằng các kiểu như Boolean, Integer, Float, String, Date, LocalTime, LocalDateTime, DateTime, Duration và Point. Neo4j không có property type `DECIMAL` với độ chính xác thập phân tùy ý.
+Java offers many rich data types. Neo4j stores properties using types such as Boolean, Integer, Float, String, Date, LocalTime, LocalDateTime, DateTime, Duration, and Point. Neo4j does not have a `DECIMAL` property type with arbitrary decimal precision.
 
-Spring Data Neo4j đóng vai trò chuyển đổi giữa kiểu domain và kiểu mà Neo4j Driver hỗ trợ. Ví dụ theo conversion mặc định của Spring Data Neo4j 8.2:
+Spring Data Neo4j acts as the translator between domain types and types supported by the Neo4j Driver. For example, according to default conversions in Spring Data Neo4j 8.2:
 
-| Kiểu Java | Kiểu property Cypher | Ý nghĩa cần chú ý |
+| Java Type | Cypher Property Type | Key Consideration |
 |---|---|---|
-| `BigDecimal` | `STRING` | Giữ biểu diễn thập phân nhưng không còn là số để so sánh số học trực tiếp |
-| `BigInteger` | `STRING` | Không thể dùng trực tiếp toán tử số học của Cypher như với INTEGER |
-| `Enum` | `STRING` | Lưu tên hằng enum thông qua `name()` |
-| `String` | `STRING` | Phù hợp với mã, trạng thái, ký hiệu và văn bản |
-| `Long` | `INTEGER` | Phù hợp với số nguyên 64-bit như số tiền theo đơn vị nhỏ nhất |
-| `Double` | `FLOAT` | Số thực nhị phân 64-bit, có sai số biểu diễn |
+| `BigDecimal` | `STRING` | Preserves decimal representation, but is no longer numeric for direct arithmetic comparison |
+| `BigInteger` | `STRING` | Cannot directly use Cypher arithmetic operators as with INTEGER |
+| `Enum` | `STRING` | Stores the enum constant name via `name()` |
+| `String` | `STRING` | Suitable for codes, statuses, symbols, and text |
+| `Long` | `INTEGER` | Suitable for 64-bit integers such as amounts in the minor unit |
+| `Double` | `FLOAT` | 64-bit binary floating-point number, subject to representation error |
 
-Vì vậy, lựa chọn kiểu lưu trữ phải xét đến cách truy vấn. Một giá trị `BigDecimal` có thể round-trip qua converter mặc định, nhưng nếu được lưu dưới dạng String thì `WHERE amount > $minimum` thực hiện so sánh chuỗi, không phải so sánh tiền tệ theo giá trị số.
+Therefore, choosing a storage type must consider how the data will be queried. A `BigDecimal` value can round-trip through the default converter, but if it is stored as a String then `WHERE amount > $minimum` performs string comparison, not numeric monetary comparison.
 
-## 2. BigDecimal mặc định được lưu thành String
+## 2. BigDecimal Is Stored as String by Default
 
-Spring Data Neo4j có conversion mặc định cho `java.math.BigDecimal` sang property String và chuyển ngược lại khi đọc entity. Điều này hữu ích khi cần giữ biểu diễn thập phân trong domain mà không muốn tự viết converter.
+Spring Data Neo4j has a default conversion for `java.math.BigDecimal` to a String property and converts it back when reading the entity. This is useful when you want to preserve decimal representation in the domain without writing a custom converter.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.math.BigDecimal;
@@ -55,11 +55,11 @@ public class Invoice {
 }
 ```
 
-Khi entity được lưu, property `amount` được biểu diễn thành chuỗi. Ví dụ các giá trị `9.50`, `12.00` và `100.00` vẫn là String trong Neo4j.
+When the entity is saved, the `amount` property is represented as a string. For example, the values `9.50`, `12.00`, and `100.00` remain Strings in Neo4j.
 
-### Vì sao không dùng chuỗi để so sánh tiền?
+### Why Shouldn't Strings Be Used to Compare Money?
 
-So sánh chuỗi theo thứ tự từ điển không tương đương so sánh số. Chẳng hạn, chuỗi `"100.00"` có thể đứng trước `"20.00"` theo thứ tự từ điển vì ký tự đầu tiên `1` nhỏ hơn `2`, trong khi 100 lớn hơn 20 về mặt số học.
+Lexicographical string comparison is not equivalent to numeric comparison. For instance, the string `"100.00"` sorts before `"20.00"` lexicographically because the first character `1` is less than `2`, even though 100 is numerically greater than 20.
 
 ```cypher
 MATCH (i:Invoice)
@@ -68,23 +68,23 @@ RETURN i.amount
 ORDER BY i.amount;
 ```
 
-Truy vấn trên lọc và sắp xếp String. Kết quả không có ngữ nghĩa so sánh tiền tệ mong muốn. Không dùng trực tiếp toán tử `>`, `<`, `ORDER BY` trên property BigDecimal đã được lưu thành chuỗi để thực hiện nghiệp vụ tài chính.
+The query above filters and sorts Strings. The result does not have the intended monetary comparison semantics. Do not directly apply `>`, `<`, or `ORDER BY` on a BigDecimal property stored as a string for financial operations.
 
-Cypher có thể chuyển String thành FLOAT bằng `toFloat()`, nhưng FLOAT là số thực nhị phân 64-bit. Phép chuyển đổi này hữu ích cho phân tích gần đúng hoặc dữ liệu đo lường, không phải cách lưu trữ chuẩn cho số tiền cần tính toán chính xác. Hãy chọn một biểu diễn số nguyên hoặc mô hình thập phân có scale rõ ràng.
+Cypher can convert a String to FLOAT using `toFloat()`, but FLOAT is a 64-bit binary floating-point number. This conversion is useful for approximate analytics or measurement data, not as a canonical storage format for amounts requiring exact arithmetic. Choose an integer representation or a decimal model with an explicit scale.
 
-## 3. Mô hình tiền tệ bằng amountMinor, currency và scale
+## 3. Modeling Money with amountMinor, currency, and scale
 
-Một cách biểu diễn dễ truy vấn là lưu số tiền dưới dạng số nguyên theo đơn vị nhỏ nhất của currency. Ví dụ:
+A query-friendly representation is to store monetary amounts as integers in the currency's minor unit. For example:
 
-| Tiền tệ | Giá trị hiển thị | Đơn vị nhỏ nhất | Giá trị lưu |
+| Currency | Display Value | Minor Unit | Stored Value |
 |---|---:|---|---:|
-| USD | 12.34 | cent (2 chữ số thập phân) | 1234 |
-| JPY | 1200 | yen (0 chữ số thập phân) | 1200 |
-| BHD | 12.345 | fils (3 chữ số thập phân) | 12345 |
+| USD | 12.34 | cent (2 decimal digits) | 1234 |
+| JPY | 1200 | yen (0 decimal digits) | 1200 |
+| BHD | 12.345 | fils (3 decimal digits) | 12345 |
 
-Khi dùng cách này, cần lưu mã tiền tệ và scale đi cùng số nguyên. Scale xác định cách khôi phục giá trị thập phân; mã tiền tệ xác định đơn vị và ngăn việc so sánh các đồng tiền khác nhau như thể chúng có cùng giá trị.
+When using this approach, store the currency code and scale alongside the integer. The scale defines how to reconstruct the decimal value; the currency code defines the unit and prevents comparing different currencies as if they had the same unit value.
 
-Value object trong Java:
+Value object in Java:
 
 ```java
 import java.math.BigDecimal;
@@ -128,13 +128,13 @@ public record Money(long minorUnits, Currency currency, int scale) {
 }
 ```
 
-`RoundingMode.UNNECESSARY` làm cho dữ liệu có nhiều chữ số thập phân hơn currency cho phép bị từ chối thay vì âm thầm làm tròn. `longValueExact()` cũng từ chối giá trị vượt phạm vi `long`. Nếu nghiệp vụ cho phép làm tròn, hãy chọn và ghi rõ quy tắc như `HALF_EVEN` hoặc `HALF_UP` ở tầng domain trước khi lưu.
+`RoundingMode.UNNECESSARY` ensures that data with more decimal places than the currency allows is rejected rather than silently rounded. `longValueExact()` also rejects values exceeding the `long` range. If business logic permits rounding, explicitly choose and document a rule such as `HALF_EVEN` or `HALF_UP` in the domain layer before saving.
 
-`Currency.getDefaultFractionDigits()` trả số chữ số thập phân mặc định của currency ISO mà JDK nhận diện. Với currency không có số chữ số mặc định (`-1`), tài sản số hoặc đơn vị tùy chỉnh, cần truyền scale theo chính sách domain thay vì tự suy đoán.
+`Currency.getDefaultFractionDigits()` returns the default number of decimal places for an ISO currency recognized by the JDK. For currencies without a default number of decimal places (`-1`), digital assets, or custom units, pass the scale according to domain policy instead of guessing.
 
-### Entity lưu các thành phần riêng biệt
+### Entity Storing Separate Components
 
-Trong entity Neo4j, lưu từng thành phần thành property riêng:
+In the Neo4j entity, store each component as a separate property:
 
 ```java
 import java.util.Currency;
@@ -176,17 +176,17 @@ public class Invoice {
 }
 ```
 
-Trong ví dụ này, `Money` là value object của domain; các field thực sự được Spring Data Neo4j ánh xạ là `amountMinor`, `amountScale` và `currency`. Cách này giúp Cypher truy cập trực tiếp từng property, đồng thời domain vẫn làm việc với `BigDecimal` và `Currency` ở API của nó.
+In this example, `Money` is the domain value object; the fields actually mapped by Spring Data Neo4j are `amountMinor`, `amountScale`, and `currency`. This lets Cypher directly access each property while the domain continues working with `BigDecimal` and `Currency` in its API.
 
-## 4. Chuyển đổi Currency thành mã ISO
+## 4. Converting Currency to an ISO Code
 
-`java.util.Currency` không phải property type native của Neo4j và không nằm trong danh sách conversion mặc định của Spring Data Neo4j 8.2. Một cách phù hợp là chuyển `Currency` thành mã ISO 4217 dạng String, ví dụ `USD`, `VND`, `JPY`.
+`java.util.Currency` is not a native Neo4j property type and is not in the default conversion list of Spring Data Neo4j 8.2. A suitable approach is to convert `Currency` into an ISO 4217 code as a String, such as `USD`, `VND`, `JPY`.
 
-Không lưu ký hiệu hiển thị như `$` hoặc `đ` làm định danh currency. Ký hiệu có thể trùng giữa nhiều currency hoặc thay đổi theo locale. Mã ISO ổn định hơn và có thể được dùng trực tiếp trong điều kiện Cypher.
+Do not store display symbols like `$` or `đ` as currency identifiers. Symbols can collide across currencies or change by locale. ISO codes are stable and can be used directly in Cypher predicates.
 
-### Viết GenericConverter
+### Writing a GenericConverter
 
-Khi cần sử dụng `Currency` ở nhiều entity, có thể đăng ký converter toàn cục thông qua `Neo4jConversions`:
+When `Currency` needs to be used across multiple entities, you can register a global converter through `Neo4jConversions`:
 
 ```java
 import java.util.Currency;
@@ -234,9 +234,9 @@ public class CurrencyValueConverter implements GenericConverter {
 }
 ```
 
-Converter ghi currency thành Neo4j Driver `Value` chứa mã ISO và khôi phục lại bằng `Currency.getInstance(...)`. Nếu dữ liệu chứa mã currency không hợp lệ, việc đọc sẽ báo lỗi thay vì tạo một đối tượng currency không xác định.
+The converter writes the currency as a Neo4j Driver `Value` containing the ISO code and restores it using `Currency.getInstance(...)`. If the data contains an invalid currency code, reading raises an error instead of creating an undefined currency object.
 
-### Đăng ký trong Neo4jConversions
+### Registering in Neo4jConversions
 
 ```java
 import java.util.Set;
@@ -255,11 +255,11 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-Bean `Neo4jConversions` bổ sung converter tùy chỉnh vào tập conversion của Spring Data Neo4j. Sau khi đăng ký, field `Currency currency` trong entity được lưu thành property String chứa currency code. Với một kiểu chỉ dùng ở một field, có thể cân nhắc converter riêng cho property thay vì đăng ký toàn cục.
+The `Neo4jConversions` bean adds the custom converter to Spring Data Neo4j's conversion set. Once registered, the `Currency currency` field in the entity is stored as a String property containing the currency code. For a type used on only a single field, consider a per-property converter instead of global registration.
 
-## 5. Enum mặc định và nguy cơ đổi tên hằng
+## 5. Default Enums and the Risk of Renaming Constants
 
-Spring Data Neo4j mặc định chuyển enum thành String bằng `Enum.name()` và đọc lại bằng `Enum.valueOf()`. Ví dụ:
+By default, Spring Data Neo4j converts enums to String using `Enum.name()` and reads them back using `Enum.valueOf()`. For example:
 
 ```java
 public enum PaymentStatus {
@@ -269,13 +269,13 @@ public enum PaymentStatus {
 }
 ```
 
-Node có thể lưu:
+The node may store:
 
 ```cypher
 (:Invoice {status: 'PENDING'})
 ```
 
-Cách này đơn giản, dễ đọc và truy vấn được bằng Cypher:
+This is simple, readable, and queryable with Cypher:
 
 ```cypher
 MATCH (i:Invoice)
@@ -283,13 +283,13 @@ WHERE i.status = 'PENDING'
 RETURN i;
 ```
 
-Tuy nhiên, tên enum trở thành dữ liệu persistence. Nếu đổi `PENDING` thành `WAITING_FOR_PAYMENT`, dữ liệu cũ vẫn chứa `PENDING`; `Enum.valueOf("PENDING")` sẽ không tìm thấy hằng tương ứng nếu hằng cũ đã bị xóa. Đổi tên enum có thể cần migration dữ liệu.
+However, the enum name becomes persisted data. If `PENDING` is renamed to `WAITING_FOR_PAYMENT`, existing data still contains `PENDING`; `Enum.valueOf("PENDING")` will fail to find a matching constant if the old constant was removed. Renaming an enum may require a data migration.
 
-Nếu enum là một phần hợp đồng dữ liệu lâu dài, nên dùng mã ổn định độc lập với tên hằng trong Java.
+If an enum is part of a long-lived data contract, use a stable code independent of the Java constant name.
 
-## 6. Enum có mã lưu trữ ổn định
+## 6. Enums with Stable Storage Codes
 
-Khai báo enum có code riêng:
+Declare an enum with its own code:
 
 ```java
 import java.util.Arrays;
@@ -320,11 +320,11 @@ public enum PaymentStatus {
 }
 ```
 
-Ở đây, tên hằng có thể được đổi trong Java mà giá trị persistence vẫn là `pending`, `settled` hoặc `refunded`, miễn là code không thay đổi. Code nên được xem như một phần schema dữ liệu: không tái sử dụng code cũ cho ý nghĩa mới.
+Here, the constant names can be renamed in Java while the persisted values remain `pending`, `settled`, or `refunded`, as long as the codes do not change. Codes should be treated as part of the data schema: do not reuse an old code for a new meaning.
 
-### Viết Neo4jPersistentPropertyConverter
+### Writing a Neo4jPersistentPropertyConverter
 
-`@ConvertWith` cho phép gắn converter vào đúng property cần chuyển đổi:
+`@ConvertWith` allows attaching a converter to the exact property requiring conversion:
 
 ```java
 import org.neo4j.driver.Value;
@@ -346,24 +346,24 @@ public class PaymentStatusConverter
 }
 ```
 
-Trên entity:
+On the entity:
 
 ```java
 @ConvertWith(converter = PaymentStatusConverter.class)
 private PaymentStatus status;
 ```
 
-Converter chỉ áp dụng cho property `status`, không làm thay đổi cách lưu các enum khác trong ứng dụng. `write()` trả `Values.NULL` khi giá trị Java là `null`; `read()` nhận Neo4j `Value` và khôi phục enum từ code.
+The converter applies only to the `status` property and does not alter how other enums in the application are stored. `write()` returns `Values.NULL` when the Java value is `null`; `read()` receives a Neo4j `Value` and restores the enum from its code.
 
-Nếu code trong graph không còn được enum nhận diện, converter báo lỗi để phát hiện dữ liệu cũ hoặc dữ liệu không hợp lệ. Khi đổi code, hãy viết migration chuyển giá trị cũ sang giá trị mới trước khi triển khai enum mới.
+If a code in the graph is no longer recognized by the enum, the converter throws an error to expose legacy or invalid data. When changing a code, write a migration to convert old values to new values before deploying the updated enum.
 
-## 7. Converter ảnh hưởng thế nào đến truy vấn?
+## 7. How Do Converters Affect Queries?
 
-Conversion của property và conversion của tham số query có liên quan nhưng không phải mọi loại query đều tự chuyển đổi giống nhau.
+Property conversion and query parameter conversion are related, but not every query type converts parameters the same way.
 
-Với `@ConvertWith`, Spring Data Neo4j áp dụng conversion cho property và các tham số repository gắn với property đó trong derived query và Query by Example. Conversion này không tự động được áp dụng cho query dạng chuỗi khai báo bằng `@Query`.
+With `@ConvertWith`, Spring Data Neo4j applies conversion to the property and to repository parameters bound to that property in derived queries and Query by Example. This conversion is not automatically applied to string-based queries declared with `@Query`.
 
-Vì vậy, với Cypher tùy chỉnh, hãy truyền code đã chuẩn hóa rõ ràng:
+Therefore, in custom Cypher queries, pass the normalized code explicitly:
 
 ```java
 import java.util.List;
@@ -383,7 +383,7 @@ public interface InvoiceRepository extends Neo4jRepository<Invoice, Long> {
 }
 ```
 
-Gọi repository bằng code:
+Call the repository with the code:
 
 ```java
 List<Invoice> pending = invoiceRepository.findByStatusCode(
@@ -391,9 +391,9 @@ List<Invoice> pending = invoiceRepository.findByStatusCode(
 );
 ```
 
-Ở đây, tham số có kiểu `String` vì Cypher đang so khớp property đã lưu dưới dạng code. Không truyền `PaymentStatus.PENDING.name()` nếu dữ liệu được lưu bằng code riêng.
+Here, the parameter has type `String` because Cypher matches the property stored as a code. Do not pass `PaymentStatus.PENDING.name()` if the data is stored using custom codes.
 
-Tương tự với `Neo4jClient`, bind giá trị đã chuẩn hóa:
+Similarly with `Neo4jClient`, bind the normalized value:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -410,11 +410,11 @@ neo4jClient.query("""
     .orElse(0L);
 ```
 
-Điều này làm rõ hợp đồng giữa domain và Cypher: Java enum được chuyển thành code ở ranh giới truy vấn, còn Neo4j chỉ làm việc với String.
+This clarifies the contract between the domain and Cypher: the Java enum is converted into a code at the query boundary, while Neo4j only works with Strings.
 
-## 8. Truy vấn tiền tệ theo amountMinor và currency
+## 8. Querying Monetary Values by amountMinor and currency
 
-Khi entity dùng `amountMinor`, `amountScale` và `currency`, Cypher có thể lọc theo currency, scale và khoảng số nguyên:
+When an entity uses `amountMinor`, `amountScale`, and `currency`, Cypher can filter by currency, scale, and integer range:
 
 ```cypher
 MATCH (i:Invoice)
@@ -425,7 +425,7 @@ RETURN i
 ORDER BY i.amountMinor;
 ```
 
-Ví dụ, để tìm hóa đơn từ 12.34 USD trở lên:
+For example, to find invoices of 12.34 USD or more:
 
 ```java
 String currencyCode = "USD";
@@ -433,16 +433,16 @@ int scale = 2;
 long minimumMinor = 1234L;
 ```
 
-Điều kiện currency và scale bảo đảm chỉ so sánh những số nguyên có cùng đơn vị. Không so sánh `amountMinor` của USD với `amountMinor` của JPY hoặc BHD mà không chuẩn hóa về cùng currency và cùng quy tắc quy đổi.
+The currency and scale conditions ensure that only integers with the same unit are compared. Never compare `amountMinor` of USD with `amountMinor` of JPY or BHD without normalizing to the same currency and using a defined conversion rule.
 
-Repository có thể khai báo query như sau:
+A repository can declare the query as follows:
 
 ```java
 import java.util.List;
 import org.springframework.data.neo4j.repository.query.Query;
 import org.springframework.data.repository.query.Param;
 
-// Phương thức nằm trong InvoiceRepository.
+// Method inside InvoiceRepository.
 @Query("""
     MATCH (i:Invoice)
     WHERE i.currency = $currencyCode
@@ -458,11 +458,11 @@ List<Invoice> findInvoicesAtLeast(
 );
 ```
 
-Nếu dùng một chính sách currency ISO cố định, scale có thể lấy từ `Currency.getDefaultFractionDigits()` ở tầng domain. Việc lưu scale riêng vẫn giúp dữ liệu tự mô tả và giữ nguyên cách diễn giải nếu quy tắc currency hoặc loại tài sản thay đổi.
+If using a fixed ISO currency policy, the scale can be retrieved from `Currency.getDefaultFractionDigits()` at the domain layer. Still, storing `scale` separately keeps the data self-describing and preserves interpretation if currency rules or asset types change.
 
-### Index cho điều kiện tìm kiếm
+### Index for Search Predicates
 
-Nếu truy vấn thường xuyên lọc theo currency và scale rồi tìm khoảng amount, có thể tạo composite range index:
+If queries frequently filter by currency and scale and then search an amount range, you can create a composite range index:
 
 ```cypher
 CREATE RANGE INDEX invoice_currency_scale_amount_idx IF NOT EXISTS
@@ -470,64 +470,64 @@ FOR (i:Invoice)
 ON (i.currency, i.amountScale, i.amountMinor);
 ```
 
-Thứ tự property trong composite index có ý nghĩa. Hai điều kiện đầu là equality, property cuối là range. Hãy đo bằng `PROFILE` trên dữ liệu đại diện và xác nhận index đã ở trạng thái `ONLINE`; không tạo index cho mọi tổ hợp filter nếu workload thực tế không cần.
+Property order in a composite index matters. The first two predicates are equality, and the last property is range. Measure with `PROFILE` on representative data and confirm the index is in the `ONLINE` state; do not create indexes for every filter combination if actual workloads do not need them.
 
-## 9. Chọn cách biểu diễn theo nhu cầu
+## 9. Choosing a Representation Based on Requirements
 
-| Cách lưu | Ưu điểm | Giới hạn | Nên dùng khi |
+| Storage Approach | Advantages | Limitations | When to Use |
 |---|---|---|---|
-| `BigDecimal` mặc định thành String | Giữ domain type quen thuộc; conversion có sẵn | So sánh và sắp xếp trong Cypher là theo chuỗi | Lưu giá trị để đọc/hiển thị hoặc truy vấn bằng equality chuỗi có kiểm soát |
-| `Double` / FLOAT | Có toán tử số học và range query trực tiếp | Sai số số thực nhị phân | Dữ liệu phân tích gần đúng, không dùng làm sổ cái tài chính |
-| `amountMinor` INTEGER + currency code + scale | So sánh số nguyên chính xác trong phạm vi kiểu; index range được | Phải chuẩn hóa scale và không so sánh khác currency trực tiếp | Giá, hóa đơn, thanh toán, số dư và các truy vấn số học |
-| Một chuỗi Money ghép như `USD:12.34` | Đóng gói được nhiều thành phần vào một property | Khó lọc, sắp xếp và index riêng từng thành phần | Chỉ lưu snapshot để hiển thị hoặc trao đổi, không cần truy vấn từng thành phần |
-| Node hoặc relationship properties riêng | Có thể gắn currency/amount vào một quan hệ hoặc lịch sử giá | Mô hình phức tạp hơn | Giá thay đổi theo thời gian, theo sản phẩm, khu vực hoặc theo giao dịch |
+| Default `BigDecimal` as String | Keeps familiar domain type; built-in conversion | Comparison and sorting in Cypher are string-based | Storing values for reading/display or controlled string equality queries |
+| `Double` / FLOAT | Direct arithmetic operators and range queries | Binary floating-point precision error | Approximate analytical data, not for financial ledgers |
+| `amountMinor` INTEGER + currency code + scale | Exact integer comparison within type bounds; range-indexable | Must normalize scale and cannot compare different currencies directly | Prices, invoices, payments, balances, and arithmetic queries |
+| Single combined Money string like `USD:12.34` | Packs multiple components into one property | Hard to filter, sort, and index individual components | Storing snapshots solely for display or exchange without component queries |
+| Separate node or relationship properties | Can attach currency/amount to a relation or price history | More complex model | Prices varying over time, by product, region, or transaction |
 
-Nếu một sản phẩm có nhiều mức giá theo cửa hàng hoặc theo khoảng thời gian, có thể mô hình giá thành node `Price` hoặc `@RelationshipProperties` trên quan hệ thích hợp. Mỗi giá cần lưu amount, currency, scale, hiệu lực từ thời điểm nào và ngữ cảnh áp dụng. Khi đó, không nhồi nhiều mức giá vào một String hoặc một Map khó truy vấn.
+If a product has multiple price points by store or time interval, you can model price as a `Price` node or `@RelationshipProperties` on the appropriate relationship. Each price should store amount, currency, scale, effective start time, and applicable context. In that case, do not cram multiple prices into a single String or an awkward-to-query Map.
 
-## 10. Migration khi đổi kiểu hoặc mã lưu trữ
+## 10. Migrating When Changing Storage Types or Codes
 
-Thay đổi cách biểu diễn là thay đổi hợp đồng dữ liệu giữa ứng dụng và graph. Ví dụ, chuyển từ `BigDecimal` String sang `amountMinor` INTEGER cần migration có kiểm soát:
+Changing a representation changes the data contract between the application and the graph. For example, migrating from a `BigDecimal` String to an `amountMinor` INTEGER requires a controlled migration:
 
-1. Xác định định dạng String hiện tại và currency áp dụng cho từng node.
-2. Chọn quy tắc scale và rounding thống nhất.
-3. Chuyển từng giá trị sang `amountMinor`, `amountScale` và `currency`.
-4. Kiểm tra số node chuyển đổi thành công, giá trị âm, giá trị vượt phạm vi `long` và dữ liệu không hợp lệ.
-5. Chạy đối chiếu tổng số tiền theo từng currency trước và sau migration.
-6. Chỉ chuyển query và ứng dụng sang field mới khi dữ liệu đã được xác minh.
-7. Xóa field cũ sau khi không còn phiên bản ứng dụng nào đọc nó.
+1. Identify existing String formats and applicable currencies for each node.
+2. Choose uniform scale and rounding rules.
+3. Convert each value into `amountMinor`, `amountScale`, and `currency`.
+4. Verify the count of successfully converted nodes, negative values, values overflowing `long`, and invalid data.
+5. Reconcile total amounts per currency before and after migration.
+6. Switch queries and the application to the new fields only after the data has been verified.
+7. Remove old fields once no application version reads them anymore.
 
-Với enum, nếu trước đây lưu `PENDING` và chuyển sang `pending`, hãy cập nhật dữ liệu trước hoặc hỗ trợ cả code cũ lẫn mới trong giai đoạn chuyển tiếp. Không đổi đồng thời tên enum, code persistence và ý nghĩa nghiệp vụ mà không có migration.
+For enums, if previously stored as `PENDING` and switching to `pending`, update existing data first or support both old and new codes during the transition period. Never change the enum name, persistence code, and business meaning simultaneously without a migration.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| `BigDecimal` query range cho kết quả sai | Property đã được lưu dưới dạng String | Dùng amountMinor INTEGER hoặc mô hình số có scale rõ ràng |
-| `ORDER BY amount` sắp xếp bất thường | Đang sắp xếp String thập phân | Sắp xếp `amountMinor` trong cùng currency và scale |
-| So sánh hai số tiền khác currency | Bỏ điều kiện currency | Luôn lọc cùng currency hoặc quy đổi bằng tỷ giá có thời điểm và nguồn xác định |
-| Giá trị tiền bị làm tròn âm thầm | Converter hoặc service áp dụng rounding không được quy định | Chọn `RoundingMode` rõ ràng và validate trước khi lưu |
-| `longValueExact()` báo lỗi | Giá trị vượt phạm vi `long` | Giới hạn miền giá trị hoặc chọn mô hình số khác có kiểm soát |
-| Không đọc được enum sau khi đổi tên hằng | Neo4j vẫn chứa tên enum cũ | Giữ tên ổn định hoặc migration sang code độc lập |
-| Enum code không được khôi phục | `fromCode()` không nhận diện giá trị trong graph | Kiểm tra dữ liệu, hỗ trợ alias chuyển tiếp hoặc chạy migration |
-| `@Query` không tự chuyển enum thành code tùy chỉnh | Custom property converter không áp dụng cho string-based query | Truyền `status.code()` hoặc mã String tường minh |
-| `Currency.getInstance()` báo lỗi | Currency code không phải mã ISO hợp lệ | Validate code đầu vào và chuẩn hóa chữ hoa |
-| Index không được dùng | Query thiếu property theo thứ tự composite index hoặc index chưa ONLINE | Kiểm tra predicate, `SHOW INDEXES` và `PROFILE` |
+| `BigDecimal` range query returns wrong results | Property was stored as a String | Use `amountMinor` INTEGER or a numeric model with explicit scale |
+| `ORDER BY amount` sorts unexpectedly | Sorting decimal Strings | Sort `amountMinor` within the same currency and scale |
+| Comparing two amounts of different currencies | Omitted currency condition | Always filter by the same currency or convert using an exchange rate with a defined timestamp and source |
+| Monetary values silently rounded | Converter or service applies unspecified rounding | Choose an explicit `RoundingMode` and validate before saving |
+| `longValueExact()` throws an error | Value exceeds the `long` range | Constrain the value domain or choose a controlled alternative numeric model |
+| Cannot read enum after renaming constant | Neo4j still holds the old enum name | Keep names stable or migrate to independent codes |
+| Enum code cannot be restored | `fromCode()` does not recognize the value in the graph | Inspect the data, support transition aliases, or run a migration |
+| `@Query` does not automatically convert enum to custom code | Custom property converter does not apply to string-based queries | Pass `status.code()` or an explicit String code |
+| `Currency.getInstance()` throws an error | Currency code is not a valid ISO code | Validate input codes and normalize to uppercase |
+| Index is not used | Query omits properties in composite index order or index is not ONLINE | Check predicates, `SHOW INDEXES`, and `PROFILE` |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Spring Data Neo4j 8.2 lưu `BigDecimal` mặc định thành kiểu Cypher nào?
-2. Vì sao property String chứa `"100.00"` không thể dùng để so sánh tiền theo số học?
-3. Vì sao nên lưu mã currency thay vì ký hiệu hiển thị như `$`?
-4. `amountMinor` cần đi cùng những thông tin nào để khôi phục số tiền?
-5. Vì sao phải từ chối hoặc quy định rõ rounding khi số chữ số thập phân vượt scale của currency?
-6. Enum mặc định được lưu bằng tên nào và rủi ro gì xảy ra khi đổi tên hằng?
-7. `@ConvertWith` khác converter đăng ký toàn cục trong `Neo4jConversions` ở phạm vi áp dụng như thế nào?
-8. Vì sao custom converter không tự áp dụng cho tham số của string-based `@Query`?
-9. Khi nào nên tạo composite range index trên currency, scale và amountMinor?
+1. Which Cypher type does Spring Data Neo4j 8.2 store `BigDecimal` as by default?
+2. Why cannot a String property containing `"100.00"` be used for numeric monetary comparison?
+3. Why should you store currency codes instead of display symbols like `$`?
+4. What accompanying information does `amountMinor` need to reconstruct the monetary amount?
+5. Why must decimal places exceeding the currency's scale be rejected or explicitly rounded?
+6. Which name is used by default to store enums, and what risk arises when renaming constants?
+7. How does `@ConvertWith` differ in scope from a global converter registered in `Neo4jConversions`?
+8. Why does a custom converter not automatically apply to parameters of string-based `@Query` methods?
+9. When should you create a composite range index on currency, scale, and amountMinor?
 
-Hãy chọn biểu diễn theo cách dữ liệu sẽ được truy vấn. `BigDecimal` mặc định của Spring Data Neo4j phù hợp khi cần lưu và khôi phục giá trị dưới dạng String; enum mặc định lưu tên hằng, còn enum có code ổn định cần converter phù hợp. Với tiền tệ cần lọc và sắp xếp số học, hãy lưu số nguyên theo đơn vị nhỏ nhất cùng currency và scale, bind code tường minh trong Cypher tùy chỉnh, và kiểm tra index bằng kế hoạch thực thi.
+Choose representations according to how the data will be queried. Spring Data Neo4j's default `BigDecimal` mapping works well when storing and restoring values as Strings; default enums store constant names, while enums with stable codes require an appropriate converter. For monetary values needing numeric filtering and sorting, store integers in the minor unit alongside currency and scale, bind codes explicitly in custom Cypher, and verify index usage via execution plans.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 — Conversions and custom converters](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Spring Data Neo4j — `Neo4jPersistentPropertyConverter` API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/convert/Neo4jPersistentPropertyConverter.html)

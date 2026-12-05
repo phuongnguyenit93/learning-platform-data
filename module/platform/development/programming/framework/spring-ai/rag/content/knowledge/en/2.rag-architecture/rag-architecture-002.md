@@ -1,60 +1,60 @@
-# Tách thu thập, biến đổi, lập chỉ mục và truy xuất
+# Separating Ingestion, Transformation, Indexing, and Retrieval
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) thường có hai luồng chạy riêng. Luồng nạp dữ liệu đưa tài liệu từ các nguồn vào kho vector; luồng hỏi đáp dùng câu hỏi để tìm những đoạn tài liệu phù hợp rồi đưa chúng vào ngữ cảnh cho mô hình ngôn ngữ. Chia hệ thống thành các công đoạn thu thập, biến đổi, lập chỉ mục và truy xuất giúp mỗi công đoạn có đầu vào, đầu ra, trách nhiệm và cách đo lường rõ ràng.
+A Retrieval-Augmented Generation (RAG) application typically has two separate execution flows. The data ingestion flow brings documents from sources into a vector store; the question-answering flow uses a question to find relevant document chunks and puts them into the context of a language model. Splitting the system into ingestion, transformation, indexing, and retrieval stages gives each stage clear inputs, outputs, responsibilities, and measurement criteria.
 
-Trong Spring AI, `Document` là cấu trúc trao đổi quan trọng giữa các công đoạn. `DocumentReader` đọc dữ liệu thành danh sách `Document`; `DocumentTransformer` biến đổi danh sách đó; `TokenTextSplitter` là một transformer dùng để chia văn bản; `VectorStore` cung cấp giao diện ghi và tìm kiếm tài liệu trong kho vector. Các abstraction này giúp ứng dụng thay đổi nguồn dữ liệu hoặc nhà cung cấp vector store mà không phải viết lại toàn bộ luồng RAG.
+In Spring AI, `Document` is the key exchange structure between stages. `DocumentReader` reads data into a list of `Document` objects; `DocumentTransformer` transforms that list; `TokenTextSplitter` is a transformer used to split text; `VectorStore` provides the interface for writing and searching documents in a vector store. These abstractions allow the application to swap data sources or vector store providers without rewriting the entire RAG flow.
 
-## 1. Bức tranh kiến trúc
+## 1. Architectural Overview
 
 ```mermaid
 flowchart LR
-    subgraph Ingestion[Luồng nạp dữ liệu]
-        A[Nguồn dữ liệu] --> B[Thu thập và trích xuất]
-        B --> C[Chuẩn hóa và làm sạch]
-        C --> D[Chia đoạn và gắn metadata]
-        D --> E[Tạo embedding và lập chỉ mục]
+    subgraph Ingestion[Data ingestion flow]
+        A[Data sources] --> B[Ingestion and extraction]
+        B --> C[Normalization and cleaning]
+        C --> D[Chunking and metadata attachment]
+        D --> E[Embedding generation and indexing]
         E --> F[(Vector store)]
     end
 
-    subgraph Query[Luồng truy vấn]
-        Q[Câu hỏi] --> R[Chuẩn hóa hoặc viết lại truy vấn]
-        R --> S[Embedding truy vấn và tìm kiếm]
+    subgraph Query[Query flow]
+        Q[Question] --> R[Query normalization or rewriting]
+        R --> S[Query embedding and search]
         F --> S
-        S --> T[Lọc, xếp hạng và chọn ngữ cảnh]
-        T --> U[Prompt có ngữ cảnh]
-        U --> V[Mô hình ngôn ngữ]
-        V --> W[Câu trả lời và nguồn tham chiếu]
+        S --> T[Filtering, ranking, and context selection]
+        T --> U[Contextual prompt]
+        U --> V[Language model]
+        V --> W[Answer and source citations]
     end
 ```
 
-Luồng nạp dữ liệu thường chạy khi có tài liệu mới, tài liệu thay đổi hoặc một đợt đồng bộ theo lịch. Nó có thể chạy bất đồng bộ và xử lý theo lô. Luồng truy vấn chạy khi người dùng đặt câu hỏi và thường phải đáp ứng độ trễ thấp. Hai luồng dùng chung hợp đồng dữ liệu và kho chỉ mục, nhưng có nhịp chạy và yêu cầu vận hành khác nhau.
+The data ingestion flow usually runs when new documents arrive, documents change, or a scheduled sync runs. It can execute asynchronously and process in batches. The query flow runs when a user asks a question and typically must meet low latency requirements. Both flows share the data contract and index store, yet have different cadences and operational requirements.
 
-| Công đoạn | Đầu vào | Đầu ra | Trách nhiệm chính |
+| Stage | Input | Output | Primary responsibility |
 |---|---|---|---|
-| Thu thập | Tệp, trang web, cơ sở dữ liệu, hệ thống nghiệp vụ | Nội dung thô cùng thông tin nguồn | Đọc đủ dữ liệu, xác định nguồn và phiên bản |
-| Biến đổi | Nội dung thô | Các `Document` đã chuẩn hóa và chia đoạn | Làm sạch, bảo toàn cấu trúc, gắn metadata |
-| Lập chỉ mục | Các đoạn tài liệu | Vector và metadata có thể tìm kiếm | Tạo embedding, ghi, cập nhật và xóa chỉ mục |
-| Truy xuất | Câu hỏi và ngữ cảnh quyền truy cập | Các đoạn liên quan có nguồn gốc | Tìm kiếm, lọc quyền, xếp hạng và chọn ngữ cảnh |
+| Ingestion | Files, web pages, databases, business systems | Raw content with source information | Read complete data, identify source and version |
+| Transformation | Raw content | Normalized and chunked `Document` instances | Clean, preserve structure, attach metadata |
+| Indexing | Document chunks | Searchable vectors and metadata | Generate embeddings, write, update, and delete index entries |
+| Retrieval | Question and access control context | Relevant chunks with provenance | Search, permission filtering, ranking, and context selection |
 
-Ranh giới giữa các bước nên được thể hiện bằng dữ liệu có cấu trúc. Nếu một bước chỉ trả về chuỗi văn bản mà làm mất định danh tài liệu, phiên bản hoặc quyền truy cập, những bước sau sẽ khó dẫn nguồn, cập nhật và bảo vệ dữ liệu chính xác.
+Boundaries between steps should be represented by structured data. If a step returns only plain text strings while losing document ID, version, or access permissions, downstream steps will struggle to cite sources, update records, and protect data accurately.
 
-## 2. Thu thập: lấy dữ liệu và giữ lại nguồn gốc
+## 2. Ingestion: Fetching Data and Preserving Provenance
 
-Thu thập chịu trách nhiệm kết nối đến nguồn, đọc nội dung và ghi nhận tài liệu đến từ đâu. Nguồn có thể là PDF, Word, HTML, trang web, bảng dữ liệu, cơ sở dữ liệu hoặc API của một hệ thống nội bộ. Bộ đọc phù hợp sẽ phụ thuộc định dạng và cách xác thực của nguồn.
+Ingestion is responsible for connecting to sources, reading content, and recording where each document came from. Sources can be PDFs, Word files, HTML, web pages, data tables, databases, or APIs of an internal system. The appropriate reader depends on the source format and authentication mechanism.
 
-Với Spring AI, một `DocumentReader` trả về danh sách `Document`. Mỗi `Document` chứa phần nội dung và metadata đi kèm. Metadata là nơi lưu thông tin cần thiết để truy nguyên hoặc lọc dữ liệu về sau, chẳng hạn:
+With Spring AI, a `DocumentReader` returns a list of `Document` objects. Each `Document` holds the content and accompanying metadata. Metadata is where information needed for later traceability or filtering is stored, for example:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `source_id` | Định danh ổn định của tài liệu ở hệ thống nguồn |
-| `source_uri` | Đường dẫn hoặc địa chỉ có thể mở lại nguồn |
-| `source_version` | Phiên bản, số lần sửa đổi hoặc mã checksum của nguồn |
-| `tenant_id` | Phạm vi tổ chức sở hữu dữ liệu trong hệ thống nhiều tenant |
-| `access_groups` | Nhóm hoặc phạm vi được phép đọc tài liệu |
-| `created_at`, `updated_at` | Thời điểm tạo và cập nhật ở nguồn |
-| `content_type` | Định dạng hoặc loại nội dung đã trích xuất |
+| `source_id` | Stable identifier of the document in the source system |
+| `source_uri` | Path or address that can reopen the source |
+| `source_version` | Version, revision number, or checksum of the source |
+| `tenant_id` | Organizational scope owning the data in a multi-tenant system |
+| `access_groups` | Groups or scopes permitted to read the document |
+| `created_at`, `updated_at` | Creation and update timestamps at the source |
+| `content_type` | Format or type of the extracted content |
 
-Ví dụ, khi đọc một tài liệu quy trình từ kho tệp, nội dung và metadata có thể được biểu diễn như sau:
+For example, when reading a policy document from a file store, its content and metadata can be represented as follows:
 
 ```java
 Document document = new Document(
@@ -70,38 +70,38 @@ Document document = new Document(
 );
 ```
 
-Đoạn mã minh họa việc tạo `Document` sau khi bộ đọc đã trích xuất văn bản; `extractedText` và metadata nguồn được cung cấp bởi ứng dụng. Khi triển khai thực tế, không nên dùng đường dẫn tệp làm định danh duy nhất nếu nguồn có thể đổi tên hoặc di chuyển. Hãy dùng một `source_id` ổn định và lưu phiên bản riêng.
+This snippet illustrates creating a `Document` after a reader has extracted text; `extractedText` and source metadata are supplied by the application. In production implementations, do not rely on a file path as the sole identifier if the source can be renamed or moved. Use a stable `source_id` and store the version separately.
 
-Thu thập cũng cần phát hiện những trường hợp không thể lập chỉ mục: tệp rỗng, tệp hỏng, định dạng không hỗ trợ, nội dung chỉ có ảnh nhưng chưa OCR, lỗi xác thực hoặc nguồn tạm thời không truy cập được. Ghi nhận lỗi theo từng tài liệu giúp một tài liệu hỏng không làm dừng cả lô. Với nguồn có thể thay đổi, cần lấy được dấu thời gian hoặc phiên bản để xác định khi nào phải nạp lại.
+Ingestion also needs to detect cases that cannot be indexed: empty files, corrupted files, unsupported formats, image-only content without OCR, authentication errors, or temporarily unreachable sources. Recording errors per document prevents one broken file from halting the entire batch. For mutable sources, capture timestamps or versions to determine when re-ingestion is required.
 
-Không phải dữ liệu đọc được đều nên đưa vào vector store. Trước khi chuyển sang bước biến đổi, ứng dụng cần áp dụng chính sách nguồn được phép, loại bỏ dữ liệu ngoài phạm vi và xác định cách xử lý thông tin bí mật hoặc dữ liệu cá nhân. Việc che dữ liệu trong prompt ở bước cuối không thay thế được kiểm soát dữ liệu ngay từ lúc thu thập.
+Not all readable data should enter the vector store. Before handing off to the transformation step, the application should enforce allowed-source policies, exclude out-of-scope data, and define how secrets or personal data are handled. Redacting data in the final prompt is no substitute for controlling data right at ingestion.
 
-## 3. Biến đổi: chuẩn hóa nội dung và chia thành đoạn
+## 3. Transformation: Normalizing Content and Chunking
 
-Văn bản trích xuất từ nhiều nguồn thường không đồng nhất. PDF có thể chứa ngắt dòng giữa câu, HTML có thể lẫn menu và chân trang, tài liệu có thể lặp tiêu đề ở mỗi trang. Bước biến đổi làm cho nội dung nhất quán hơn trước khi embedding.
+Text extracted from diverse sources is often inconsistent. PDFs may contain mid-sentence line breaks, HTML may include menus and footers, and documents may repeat headers on every page. The transformation step makes content more consistent prior to embedding.
 
-Các thao tác phổ biến gồm:
+Common operations include:
 
-- Chuẩn hóa Unicode, khoảng trắng và ký tự xuống dòng; loại bỏ phần điều hướng, chân trang hoặc nội dung lặp không có giá trị.
-- Giữ lại tiêu đề, cấu trúc mục, bảng và quan hệ giữa các phần khi chúng có ý nghĩa đối với câu hỏi.
-- Chuẩn hóa metadata và bổ sung thông tin vị trí như số trang, tiêu đề mục hoặc đoạn nguồn.
-- Phát hiện nội dung trùng lặp và xử lý tài liệu đã bị thu hồi hoặc thay thế.
-- Che hoặc loại bỏ trường nhạy cảm theo chính sách dữ liệu trước khi lưu nội dung và tạo embedding.
+- Normalizing Unicode, whitespace, and line breaks; removing navigation bars, footers, or repetitive boilerplate with no value.
+- Preserving headings, section hierarchy, tables, and relationships between parts when they are meaningful to questions.
+- Standardizing metadata and adding location details such as page number, section title, or source paragraph.
+- Detecting duplicate content and handling documents that have been revoked or superseded.
+- Masking or removing sensitive fields per data policy before storing content and generating embeddings.
 
-Sau khi chuẩn hóa, văn bản dài cần được chia thành các đoạn nhỏ (*chunk*). Mô hình embedding và mô hình sinh đều có giới hạn token; một đoạn quá dài có thể làm mất trọng tâm khi embedding, còn một đoạn quá ngắn có thể thiếu ngữ cảnh để hiểu. Kích thước đoạn vì vậy là tham số thiết kế cần đo lường trên bộ câu hỏi thực tế.
+After normalization, long text must be split into smaller segments (*chunks*). Both embedding models and generative models have token limits; a chunk that is too long can lose focus when embedded, while a chunk that is too short can lack context to be understood. Chunk size is therefore a design parameter to be measured against real question sets.
 
-Một số chiến lược chia đoạn thường gặp:
+Common chunking strategies:
 
-| Chiến lược | Cách hoạt động | Phù hợp khi |
+| Strategy | How it works | Best suited when |
 |---|---|---|
-| Theo kích thước token | Chia văn bản theo số token mục tiêu, có thể thêm phần chồng lấn | Nội dung tương đối đồng nhất, cần giới hạn kích thước |
-| Theo cấu trúc | Ưu tiên ranh giới tiêu đề, mục, đoạn, trang hoặc bản ghi | Tài liệu có cấu trúc rõ như hướng dẫn, hợp đồng, tài liệu kỹ thuật |
-| Theo ngữ nghĩa | Tách tại điểm chủ đề hoặc ngữ nghĩa thay đổi | Đoạn văn dài có nhiều chủ đề và ranh giới không theo định dạng |
-| Cha-con | Lập chỉ mục đoạn nhỏ để tìm kiếm, sau đó lấy thêm phần cha rộng hơn | Cần độ chính xác tìm kiếm nhưng vẫn muốn đưa đủ ngữ cảnh vào prompt |
+| By token size | Splits text by target token count, optionally with overlap | Content is relatively uniform and size limits are needed |
+| By structure | Prioritizes boundaries of headings, sections, paragraphs, pages, or records | Documents have clear structure such as guides, contracts, or technical docs |
+| Semantic | Splits where topic or meaning shifts | Long prose spanning multiple topics without formatting boundaries |
+| Parent-child | Indexes small chunks for search, then fetches a broader parent section | High search precision is needed while still supplying rich context in prompts |
 
-Chồng lấn (*overlap*) giúp giữ mối liên hệ giữa hai đoạn nằm hai bên ranh giới cắt. Tuy nhiên, overlap quá lớn tạo nhiều nội dung trùng lặp, tăng chi phí embedding và khiến kết quả truy xuất lặp lại. Nếu tài liệu có cấu trúc, nên ưu tiên chia theo cấu trúc trước rồi mới giới hạn kích thước từng đoạn.
+Overlap helps preserve continuity between two chunks on either side of a split boundary. However, excessive overlap creates duplicated content, raises embedding cost, and causes repetitive retrieval results. If documents have structure, prefer splitting by structure first and only then bounding individual chunk sizes.
 
-Spring AI cung cấp `TokenTextSplitter` để chia `Document` theo token. Ví dụ sau minh họa một cấu hình chia đoạn; các giá trị cần được điều chỉnh theo ngôn ngữ, loại tài liệu, embedding model và giới hạn context của mô hình đang dùng.
+Spring AI provides `TokenTextSplitter` to split `Document` instances by tokens. The following example illustrates a chunking configuration; values should be tuned for language, document type, embedding model, and the context limits of the model in use.
 
 ```java
 TokenTextSplitter splitter = TokenTextSplitter.builder()
@@ -115,36 +115,36 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(normalizedDocuments);
 ```
 
-`normalizedDocuments` là danh sách `Document` đã được ứng dụng chuẩn hóa. `apply` tạo ra các đoạn tài liệu để lập chỉ mục. Nếu cần xử lý bảng, mã nguồn, tiêu đề hoặc ranh giới trang đặc biệt, hãy dùng transformer chuyên biệt hoặc tự xây dựng bước chia đoạn phù hợp; chia theo token đơn thuần không hiểu đầy đủ cấu trúc nghiệp vụ.
+`normalizedDocuments` is the list of `Document` instances normalized by the application. `apply` produces document chunks for indexing. If you need to handle tables, source code, headings, or special page boundaries, use a specialized transformer or build an appropriate splitting step; pure token-based splitting does not fully understand domain structure.
 
-Mỗi chunk cần giữ metadata truy nguyên về tài liệu gốc. Ngoài metadata được kế thừa, ứng dụng có thể bổ sung `chunk_id`, `chunk_index`, `page_number`, `section_title` hoặc `parent_id`. `chunk_id` nên ổn định theo tài liệu, phiên bản và vị trí logic để hỗ trợ cập nhật, xóa và gỡ lỗi. Không nên chỉ dựa vào số thứ tự nếu việc chèn một đoạn ở đầu tài liệu có thể làm thay đổi toàn bộ số thứ tự phía sau.
+Each chunk must retain metadata tracing back to the source document. In addition to inherited metadata, the application can add `chunk_id`, `chunk_index`, `page_number`, `section_title`, or `parent_id`. `chunk_id` should be stable across document, version, and logical position to support updates, deletions, and debugging. Do not rely solely on sequential index numbers if inserting a paragraph at the start of a document shifts every subsequent index.
 
-## 4. Lập chỉ mục: tạo embedding và ghi vào vector store
+## 4. Indexing: Generating Embeddings and Writing to the Vector Store
 
-Lập chỉ mục chuyển các chunk thành dữ liệu có thể tìm kiếm. Embedding model ánh xạ nội dung văn bản thành vector số; các vector có quan hệ ngữ nghĩa gần nhau sẽ có xu hướng nằm gần nhau theo phép đo mà vector store hỗ trợ. Vector store lưu vector cùng nội dung hoặc tham chiếu nội dung và metadata, rồi cung cấp API tìm kiếm tương đồng.
+Indexing converts chunks into searchable data. An embedding model maps text content into numerical vectors; vectors with close semantic relationships tend to lie near one another under the distance metric supported by the vector store. The vector store persists vectors alongside content or content references and metadata, and exposes a similarity search API.
 
-Với abstraction `VectorStore` của Spring AI, ứng dụng thường ghi danh sách `Document` bằng `add`. Vector store được cấu hình với embedding model phù hợp sẽ thực hiện việc tạo embedding trong quá trình ghi:
+With Spring AI's `VectorStore` abstraction, the application typically writes a list of `Document` objects using `add`. A vector store configured with a compatible embedding model handles generating embeddings during the write:
 
 ```java
-// chunks là danh sách Document đã chuẩn hóa và chia đoạn.
+// chunks is the list of normalized and split Document items.
 vectorStore.add(chunks);
 ```
 
-Chi tiết lưu trữ, batching và cách cập nhật bản ghi phụ thuộc implementation của vector store. Vì vậy, cần kiểm tra hành vi của hệ quản trị được chọn đối với ID trùng, upsert, xóa, metadata filter và tính nhất quán sau khi ghi. Không nên giả định mọi nhà cung cấp có cùng ngữ nghĩa cho `add`.
+Storage internals, batching, and record update behavior depend on the vector store implementation. Therefore, verify how the chosen store handles duplicate IDs, upserts, deletions, metadata filters, and post-write consistency. Do not assume every provider shares the exact same semantics for `add`.
 
-Các quyết định quan trọng ở bước này gồm:
+Key decisions in this step include:
 
-1. **Embedding model và kích thước vector:** mọi vector trong cùng một không gian chỉ mục phải tương thích với model và số chiều đã cấu hình. Đổi embedding model thường đòi hỏi tạo lại embedding cho dữ liệu cũ hoặc xây dựng chỉ mục mới rồi chuyển đổi có kiểm soát.
-2. **Định danh và cập nhật:** dùng ID ổn định để nhận biết chunk. Khi nguồn thay đổi, xác định chunk nào cần thêm, cập nhật hoặc xóa; tránh để cả phiên bản cũ và mới cùng xuất hiện như hai nguồn sự thật.
-3. **Metadata có thể lọc:** lưu các trường cần thiết cho tenant, quyền truy cập, loại tài liệu, phiên bản và phạm vi thời gian. Tên trường và kiểu dữ liệu phải nhất quán giữa lúc ghi và lúc truy vấn.
-4. **Batch và retry:** ghi theo lô phù hợp với giới hạn của embedding provider và vector store. Retry lỗi tạm thời có giới hạn, có backoff và có khả năng chạy lại an toàn.
-5. **Xóa và thu hồi:** khi tài liệu nguồn bị xóa hoặc mất quyền sử dụng, phải xóa hoặc vô hiệu hóa các chunk liên quan. Chỉ xóa bản ghi nguồn mà để vector cũ tồn tại có thể khiến RAG tiếp tục tiết lộ nội dung đã thu hồi.
+1. **Embedding model and vector dimensions:** all vectors in the same index space must be compatible with the configured model and dimensionality. Switching embedding models generally requires re-embedding existing data or building a new index and cutting over in a controlled manner.
+2. **Identifiers and updates:** use stable IDs to identify chunks. When a source changes, determine which chunks to add, update, or delete; avoid letting both old and new versions appear together as two competing sources of truth.
+3. **Filterable metadata:** store fields needed for tenant, access permissions, document type, version, and time ranges. Field names and data types must remain consistent between write time and query time.
+4. **Batching and retries:** write in batches matched to the limits of the embedding provider and vector store. Retry transient failures with bounds, backoff, and safe re-execution.
+5. **Deletion and revocation:** when a source document is deleted or loses access rights, related chunks must be deleted or invalidated. Deleting only the source record while leaving stale vectors behind can cause RAG to keep exposing revoked content.
 
-Một quy trình nạp có thể chạy lại nên có tính lặp an toàn (*idempotent*): chạy lại cùng một phiên bản tài liệu không tạo vô hạn bản ghi trùng. Một cách làm phổ biến là tính checksum nội dung, so sánh phiên bản đã lập chỉ mục và chỉ xử lý phần thay đổi. Với thay đổi lớn, có thể lập chỉ mục vào namespace hoặc collection mới, kiểm tra xong rồi chuyển luồng truy vấn sang phiên bản mới.
+A repeatable ingestion workflow should be *idempotent*: re-running the same document version must not create unbounded duplicate records. A common approach is computing a content checksum, comparing against the indexed version, and processing only changed items. For large changes, you can index into a new namespace or collection, verify it, and then switch the query path to the new version.
 
-## 5. Truy xuất: tìm đoạn phù hợp với câu hỏi
+## 5. Retrieval: Finding Chunks Relevant to the Question
 
-Khi người dùng đặt câu hỏi, ứng dụng chuyển câu hỏi thành truy vấn tìm kiếm. Với tìm kiếm vector, embedding model tạo vector truy vấn; vector store so sánh vector đó với các vector đã lập chỉ mục và trả về những `Document` gần nhất. Spring AI biểu diễn tham số tìm kiếm bằng `SearchRequest`.
+When a user asks a question, the application converts the question into a search query. With vector search, the embedding model produces a query vector; the vector store compares that vector against indexed vectors and returns the nearest `Document` items. Spring AI represents search parameters using `SearchRequest`.
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -157,22 +157,22 @@ SearchRequest request = SearchRequest.builder()
 List<Document> retrievedDocuments = vectorStore.similaritySearch(request);
 ```
 
-Đây là ví dụ minh họa: `topK`, ngưỡng tương đồng và cú pháp filter phải được điều chỉnh theo vector store, embedding model và dữ liệu thực tế. Giá trị similarity không nhất thiết có cùng ý nghĩa hoặc thang đo giữa các implementation. Không nên coi một ngưỡng mẫu là quy tắc đúng cho mọi hệ thống.
+This is an illustrative example: `topK`, similarity threshold, and filter syntax must be adjusted for the actual vector store, embedding model, and data. Similarity scores do not necessarily share the same meaning or scale across implementations. Do not treat a sample threshold as a universal rule for every system.
 
-Truy xuất tốt cần giải quyết đồng thời độ liên quan và quyền truy cập:
+Good retrieval must address relevance and access control simultaneously:
 
-- **Lọc theo quyền trước khi dùng kết quả:** tenant và nhóm quyền phải được lấy từ danh tính đã xác thực ở phía máy chủ. Không tin giá trị tenant hoặc nhóm quyền do client tự gửi. Dùng metadata filter để giới hạn tập tài liệu ngay trong truy vấn nếu vector store hỗ trợ; sau đó vẫn kiểm tra quyền theo chính sách của ứng dụng khi cần.
-- **Chọn số lượng kết quả:** `topK` quá thấp có thể bỏ sót bằng chứng; quá cao làm prompt dài, tăng chi phí và đưa thêm nội dung nhiễu. Chọn giá trị dựa trên đánh giá truy xuất và ngân sách context.
-- **Dùng ngưỡng phù hợp:** threshold có thể loại kết quả không liên quan, nhưng ngưỡng quá cao cũng làm mất tài liệu hữu ích. Hãy đo precision và recall trên tập câu hỏi có đáp án chuẩn.
-- **Khử trùng lặp và đa dạng hóa:** nhiều chunk kề nhau từ cùng một tài liệu có thể chiếm hết kết quả. Có thể gộp chunk gần nhau, giới hạn số đoạn mỗi nguồn hoặc tăng độ đa dạng nguồn.
-- **Kết hợp tìm kiếm từ khóa:** tên sản phẩm, mã lỗi, số hiệu điều khoản và định danh chính xác thường phù hợp với tìm kiếm từ khóa. Hybrid search kết hợp tín hiệu từ khóa và vector có thể cải thiện các trường hợp này.
-- **Xếp hạng lại:** khi cần, lấy một tập ứng viên rộng hơn rồi dùng reranker để sắp xếp theo mức liên quan với câu hỏi. Bước này tăng độ trễ và chi phí, nên cần đo lợi ích trước khi bật mặc định.
+- **Filter by permissions before using results:** tenant and permission groups must come from a server-verified identity. Never trust tenant or group values sent directly by the client. Use metadata filters to restrict the document set within the query if the vector store supports it; then still verify permissions according to application policy when needed.
+- **Choose result count:** `topK` too low can miss evidence; too high bloats the prompt, raises cost, and introduces noisy content. Pick a value based on retrieval evaluation and context budget.
+- **Use an appropriate threshold:** thresholds can filter out irrelevant hits, yet overly high thresholds drop useful documents. Measure precision and recall on a question set with known answers.
+- **Deduplicate and diversify:** multiple adjacent chunks from the same document can dominate results. Merge nearby chunks, cap chunks per source, or increase source diversity.
+- **Combine with keyword search:** product names, error codes, clause numbers, and exact identifiers often suit keyword matching. Hybrid search combining keyword and vector signals can improve these cases.
+- **Reranking:** when needed, fetch a broader candidate set and use a reranker to sort by relevance to the question. This step adds latency and cost, so measure its benefit before enabling it by default.
 
-Trước khi gửi tài liệu đến mô hình, ứng dụng cần dựng ngữ cảnh có giới hạn. Mỗi đoạn nên đi kèm thông tin nguồn đủ để giải thích câu trả lời, ví dụ tên tài liệu, tiêu đề mục, số trang và liên kết nguồn. Nếu cần dẫn nguồn cho người dùng, hãy giữ quan hệ giữa đoạn được truy xuất và vị trí thực trong tài liệu gốc; không yêu cầu mô hình tự đoán URL hoặc số trang.
+Before sending documents to the model, the application must construct a bounded context. Each chunk should include sufficient source information to explain the answer, such as document title, section heading, page number, and source link. If citations must be shown to users, preserve the link between each retrieved chunk and its real position in the original document; do not ask the model to guess URLs or page numbers.
 
-## 6. Ghép các bước thành pipeline Spring AI
+## 6. Assembling the Steps into a Spring AI Pipeline
 
-Một luồng nạp đơn giản có thể diễn đạt bằng các abstraction của Spring AI như sau. Các hàm `normalize` và `attachChunkMetadata` là logic do ứng dụng định nghĩa, vì quy tắc làm sạch và metadata phụ thuộc từng miền dữ liệu.
+A simple ingestion flow can be expressed with Spring AI abstractions as follows. The `normalize` and `attachChunkMetadata` functions are application-defined logic, since cleaning rules and metadata depend on each data domain.
 
 ```java
 List<Document> sourceDocuments = documentReader.get();
@@ -185,7 +185,7 @@ chunks = attachChunkMetadata(chunks);
 vectorStore.add(chunks);
 ```
 
-Luồng truy vấn bắt đầu từ câu hỏi và trả về những đoạn đã truy xuất:
+The query flow starts from the question and returns retrieved chunks:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -198,51 +198,51 @@ List<Document> evidence = vectorStore.similaritySearch(request);
 String context = assembleContextWithSources(evidence);
 ```
 
-`authorizedMetadataFilter` phải được tạo từ quyền đã xác minh ở phía máy chủ. `assembleContextWithSources` là logic của ứng dụng để giới hạn độ dài, loại nội dung trùng và giữ thông tin nguồn. Sau đó ứng dụng đưa `context` cùng câu hỏi vào prompt hoặc cơ chế RAG advisor phù hợp. Việc dùng `VectorStore` không tự động đảm bảo câu trả lời có căn cứ; chất lượng còn phụ thuộc truy xuất, cách dựng prompt và cách kiểm tra đầu ra.
+`authorizedMetadataFilter` must be constructed from server-verified permissions. `assembleContextWithSources` is application logic to bound length, remove duplicate content, and preserve source info. The application then passes `context` alongside the question into a prompt or an appropriate RAG advisor mechanism. Using `VectorStore` does not automatically guarantee a grounded answer; quality still depends on retrieval, prompt construction, and output verification.
 
-Trong ứng dụng lớn, nên tách các công đoạn thành service hoặc job có hợp đồng rõ ràng. Ví dụ, `IngestionService` điều phối đọc và biến đổi; `IndexingService` quản lý embedding và ghi vector; `RetrievalService` áp dụng quyền, tìm kiếm và xếp hạng; `AnswerService` dựng prompt và gọi mô hình. Có thể bắt đầu bằng một service đơn giản, rồi tách khi cần chạy bất đồng bộ, mở rộng độc lập hoặc thay đổi nhà cung cấp.
+In larger applications, split stages into services or jobs with explicit contracts. For instance, `IngestionService` orchestrates reading and transformation; `IndexingService` manages embeddings and vector writes; `RetrievalService` enforces permissions, search, and ranking; `AnswerService` builds prompts and calls the model. You can start with a single simple service, then split when you need asynchronous execution, independent scaling, or provider swapping.
 
-## 7. Đồng bộ dữ liệu và xử lý thay đổi
+## 7. Data Synchronization and Handling Changes
 
-Chỉ mục vector là bản biểu diễn phục vụ tìm kiếm của dữ liệu nguồn. Nó có thể chậm hơn nguồn trong một khoảng thời gian, vì vậy hệ thống cần một chính sách đồng bộ có thể giải thích được.
+The vector index is a search-optimized representation of the source data. It can lag behind the source for a period, so the system needs an explainable synchronization policy.
 
-Một luồng cập nhật thường gồm các bước: nhận biết tài liệu thay đổi; đọc phiên bản mới; chuẩn hóa và chia đoạn; tạo hoặc cập nhật các chunk; xác nhận ghi thành công; cuối cùng xóa chunk của phiên bản cũ. Nếu xóa bản cũ trước khi ghi bản mới, một lỗi giữa chừng có thể làm tài liệu biến mất khỏi tìm kiếm. Với yêu cầu sẵn sàng cao, hãy ghi phiên bản mới trước, kiểm tra rồi chuyển alias hoặc trạng thái phiên bản đang hoạt động.
+An update flow typically consists of: detecting a changed document; reading the new version; normalizing and chunking; creating or updating chunks; confirming successful writes; and finally deleting chunks of the old version. If old chunks are deleted before new ones are written, a mid-flight failure can make the document vanish from search. For high availability requirements, write the new version first, verify it, and then switch the active alias or version status.
 
-Các nguồn phát sinh sự kiện có thể gửi thông báo tạo, sửa hoặc xóa tài liệu. Với nguồn không hỗ trợ sự kiện, có thể quét theo lịch và so sánh checksum hoặc `updated_at`. Dù dùng cách nào, cần lưu trạng thái xử lý theo tài liệu để có thể tiếp tục sau lỗi, tránh bỏ sót và phát hiện bản ghi bị kẹt.
+Event-emitting sources can publish notifications for document creation, modification, or deletion. For sources without event support, run scheduled scans comparing checksums or `updated_at`. Either way, persist processing state per document so work can resume after failures, avoid omissions, and detect stuck records.
 
-Một số trạng thái xử lý hữu ích là `DISCOVERED`, `EXTRACTED`, `TRANSFORMED`, `INDEXED`, `FAILED` và `DELETED`. Lưu trạng thái, thời điểm, phiên bản và nguyên nhân lỗi giúp vận hành biết tài liệu đang dừng ở đâu. Không nên chỉ dựa vào log văn bản để suy ra trạng thái của hàng triệu tài liệu.
+Useful processing states include `DISCOVERED`, `EXTRACTED`, `TRANSFORMED`, `INDEXED`, `FAILED`, and `DELETED`. Storing status, timestamp, version, and failure reason helps operations know where a document stopped. Do not rely solely on text logs to infer the state of millions of documents.
 
-## 8. Đo lường chất lượng và vận hành
+## 8. Measuring Quality and Operations
 
-Mỗi công đoạn cần có chỉ số riêng để tìm đúng nơi gây lỗi:
+Each stage needs its own metrics to pinpoint where failures occur:
 
-| Khu vực | Chỉ số nên theo dõi | Câu hỏi cần trả lời |
+| Area | Metrics to track | Question to answer |
 |---|---|---|
-| Thu thập | Số nguồn đọc thành công, tỷ lệ lỗi trích xuất, độ trễ đồng bộ, tuổi dữ liệu | Tài liệu có được lấy đầy đủ và kịp thời không? |
-| Biến đổi | Số tài liệu và chunk, phân bố độ dài chunk, tỷ lệ chunk rỗng hoặc trùng | Nội dung sau xử lý có còn nguyên nghĩa và đủ ngữ cảnh không? |
-| Embedding và lập chỉ mục | Thời gian embedding, số vector ghi, lỗi ghi, độ trễ cập nhật và xóa | Chỉ mục có phản ánh phiên bản nguồn hiện tại không? |
-| Truy xuất | Recall@k, precision@k, MRR hoặc nDCG, độ trễ tìm kiếm, tỷ lệ không có kết quả | Bằng chứng phù hợp có xuất hiện trong tập kết quả không? |
-| Sinh câu trả lời | Độ đúng dẫn nguồn, mức bám sát bằng chứng, tỷ lệ từ chối phù hợp, token và chi phí | Câu trả lời có được hỗ trợ bởi tài liệu và nằm trong ngân sách không? |
+| Ingestion | Successfully read sources, extraction error rate, sync lag, data age | Are documents fetched completely and on time? |
+| Transformation | Document and chunk counts, chunk length distribution, empty or duplicate chunk rate | Does post-processed content retain its meaning and enough context? |
+| Embedding and indexing | Embedding time, vectors written, write errors, update and deletion lag | Does the index reflect the current source version? |
+| Retrieval | Recall@k, precision@k, MRR or nDCG, search latency, no-result rate | Does the right evidence appear in the retrieved set? |
+| Answer generation | Citation accuracy, faithfulness to evidence, appropriate abstention rate, tokens and cost | Is the answer supported by documents and within budget? |
 
-Nên xây dựng một tập câu hỏi đánh giá có tài liệu liên quan đã biết. Khi thay đổi chunk size, overlap, embedding model, `topK`, threshold hoặc reranker, chạy lại cùng tập đánh giá để so sánh. Chỉ đo câu trả lời cuối cùng có thể khiến nhóm khó phân biệt lỗi do truy xuất thiếu bằng chứng với lỗi do mô hình diễn giải sai bằng chứng.
+Build an evaluation question set with known relevant documents. Whenever changing chunk size, overlap, embedding model, `topK`, threshold, or reranker, rerun the same evaluation suite to compare. Measuring only the final answer makes it hard for teams to distinguish failures caused by missing retrieved evidence from failures caused by the model misinterpreting evidence.
 
-Chi phí có thể được kiểm soát bằng cách chỉ lập chỉ mục phần thay đổi, loại trùng trước embedding, xử lý theo batch và chọn kích thước chunk hợp lý. Ở luồng truy vấn, giới hạn số chunk và tổng token ngữ cảnh, cân nhắc cache cho truy vấn lặp và chỉ dùng reranker khi cải thiện chất lượng đủ bù độ trễ. Cache kết quả phải bao gồm phạm vi quyền và phiên bản chỉ mục trong khóa; nếu không, người dùng có thể nhận kết quả được tạo cho một phạm vi truy cập khác.
+Cost can be controlled by indexing only changed items, deduplicating before embedding, batching, and choosing sensible chunk sizes. On the query path, limit chunk count and total context tokens, consider caching repeated queries, and enable reranking only when quality gains justify the latency. Result caches must include permission scope and index version in the cache key; otherwise, users could receive results generated for a different access scope.
 
-Log và trace nên liên kết được một câu hỏi với truy vấn tìm kiếm, các chunk đã chọn, phiên bản chỉ mục và lần gọi mô hình. Khi ghi log, tránh lưu toàn bộ nội dung nhạy cảm nếu không cần thiết; có thể ghi ID tài liệu, điểm tìm kiếm, độ dài, mã phiên bản và thông tin chẩn đoán đã được lọc.
+Logs and traces should correlate a question with the search query, selected chunks, index version, and model call. When logging, avoid storing full sensitive content unnecessarily; log document IDs, search scores, lengths, version identifiers, and sanitized diagnostic details instead.
 
-## 9. Các lỗi kiến trúc thường gặp
+## 9. Common Architectural Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Câu trả lời thiếu thông tin có trong tài liệu | Trích xuất lỗi, chunk cắt mất ngữ cảnh hoặc truy xuất không tìm thấy đoạn | Kiểm tra văn bản sau extraction, ranh giới chunk và Recall@k |
-| Kết quả chứa tài liệu cũ | Không đồng bộ phiên bản hoặc không xóa chunk cũ | Dùng source version, checksum và quy trình thay thế có kiểm soát |
-| Kết quả lặp lại cùng một nội dung | Overlap quá lớn hoặc nhiều chunk liền kề cùng được chọn | Khử trùng lặp, giới hạn chunk mỗi nguồn và điều chỉnh overlap |
-| Người dùng thấy tài liệu ngoài quyền | Thiếu metadata quyền hoặc filter được tạo từ dữ liệu client | Tạo filter từ danh tính phía máy chủ và kiểm tra quyền trước khi dựng context |
-| Lỗi embedding sau khi đổi model | Vector cũ và mới không cùng không gian hoặc số chiều | Tạo chỉ mục tương thích mới và chuyển đổi phiên bản có kiểm soát |
-| Chi phí tăng nhanh | Nạp lại toàn bộ dữ liệu, chunk quá nhỏ hoặc context quá dài | Lập chỉ mục tăng dần, khử trùng lặp và giới hạn token |
+| Answer lacks information present in documents | Extraction error, chunking cuts off context, or retrieval misses the chunk | Inspect post-extraction text, chunk boundaries, and Recall@k |
+| Results contain outdated documents | Versions out of sync or old chunks not deleted | Use source version, checksum, and controlled replacement workflows |
+| Results repeat the same content | Overlap too large or multiple adjacent chunks selected together | Deduplicate, cap chunks per source, and tune overlap |
+| Users see out-of-scope documents | Missing permission metadata or filter built from client data | Build filters from server-side identity and check permissions before assembling context |
+| Embedding errors after switching models | Old and new vectors differ in space or dimensions | Build a new compatible index and perform a controlled version cutover |
+| Rapid cost growth | Re-ingesting all data, chunks too small, or context too long | Index incrementally, deduplicate, and enforce token limits |
 
-## 10. Quy trình thiết kế và kiểm tra
+## 10. Design and Testing Workflow
 
-Khi xây dựng một pipeline RAG mới, hãy xác định rõ nguồn dữ liệu và chính sách quyền trước. Tiếp theo, chọn cách trích xuất và metadata cần bảo toàn; thử một vài chiến lược chia đoạn trên mẫu tài liệu đại diện; rồi mới chọn embedding model và vector store. Sau khi có chỉ mục đầu tiên, đánh giá truy xuất bằng câu hỏi thực tế, tinh chỉnh `topK`, threshold và cách dựng context. Cuối cùng, kiểm tra luồng cập nhật, xóa, retry và khôi phục sau lỗi để bảo đảm chỉ mục không bị lệch khỏi nguồn.
+When building a new RAG pipeline, define data sources and permission policies first. Next, choose the extraction approach and metadata to preserve; test a few chunking strategies on a representative document sample; then select the embedding model and vector store. Once the initial index is ready, evaluate retrieval with real questions and tune `topK`, threshold, and context assembly. Finally, test update, deletion, retry, and failure recovery flows to ensure the index never drifts from the source.
 
-Một pipeline được thiết kế tốt cho phép trả lời được bốn câu hỏi ở mọi thời điểm: nội dung này đến từ nguồn nào; nó đã qua những biến đổi nào; nó thuộc phiên bản và phạm vi quyền nào; và vì sao nó được chọn cho câu hỏi hiện tại. Khi các thông tin đó được giữ xuyên suốt từ `Document` đến vector store và kết quả truy xuất, ứng dụng Spring AI RAG sẽ dễ kiểm tra, cập nhật, bảo vệ dữ liệu và tối ưu chất lượng hơn.
+A well-designed pipeline can answer four questions at any point in time: where did this content originate; what transformations did it undergo; which version and permission scope does it belong to; and why was it selected for the current question. When those details are preserved end-to-end from `Document` to the vector store and retrieval results, a Spring AI RAG application becomes far easier to audit, update, secure, and optimize for quality.

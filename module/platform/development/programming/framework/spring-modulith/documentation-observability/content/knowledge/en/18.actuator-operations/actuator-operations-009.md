@@ -1,12 +1,12 @@
-# Định tuyến qua gateway và reverse proxy
+# Routing Through Gateways and Reverse Proxies
 
-## 1. Vì sao cần định tuyến riêng cho Actuator?
+## 1. Why Does Actuator Need Dedicated Routing?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, Actuator cung cấp các endpoint để kiểm tra sức khỏe, xem metrics và đọc thông tin về application module. Ví dụ, nhóm vận hành có thể cần `/actuator/health`, `/actuator/prometheus` hoặc endpoint `modulith` để xác minh module model của bản ứng dụng đang chạy.
+In a Spring Boot application using **Spring Modulith**, Actuator provides endpoints to check health, view metrics, and inspect application module metadata. For instance, operations teams may need `/actuator/health`, `/actuator/prometheus`, or the `modulith` endpoint to verify the module model of the running application build.
 
-Khi ứng dụng được triển khai sau API gateway, ingress controller hoặc reverse proxy, client không truy cập trực tiếp địa chỉ và port nội bộ của ứng dụng. Gateway nhận URL công khai, áp dụng chính sách xác thực/định tuyến, rồi chuyển request tới upstream. Vì vậy, đường dẫn bên ngoài có thể khác đường dẫn Actuator mà Spring Boot thực sự phục vụ.
+When an application is deployed behind an API gateway, ingress controller, or reverse proxy, clients do not call the application's internal address and port directly. The gateway receives a public URL, applies authentication/routing policies, and forwards the request upstream. Consequently, the external path can differ from the Actuator path Spring Boot actually serves.
 
-Ví dụ:
+Example:
 
 ```text
 Client / monitoring
@@ -24,37 +24,37 @@ Client / monitoring
         Spring Boot Actuator
 ```
 
-Mục tiêu của bài này là cấu hình định tuyến qua **Spring Cloud Gateway** và **reverse proxy**, hiểu cách xử lý prefix/forwarded headers, giới hạn endpoint được công khai và kiểm tra đúng đường đi từ bên ngoài tới management server.
+This lesson aims to configure routing through **Spring Cloud Gateway** and **reverse proxies**, understand prefix and forwarded-header handling, restrict which endpoints are exposed publicly, and test the path end-to-end from external callers to the management server.
 
-Trong `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, Actuator là một phần của bức tranh vận hành gồm module graph, event metrics, tracing và context propagation. Định tuyến đúng giúp monitoring đọc được dữ liệu cần thiết mà không vô tình mở các endpoint quản trị cho mạng công cộng.
+Within `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, Actuator is part of an operational picture covering module graphs, event metrics, tracing, and context propagation. Proper routing lets monitoring read required telemetry without accidentally opening management endpoints to public networks.
 
-## 2. Phân biệt URL bên ngoài và URL nội bộ
+## 2. Distinguishing External URLs from Internal URLs
 
-Một request đi qua proxy có thể có nhiều dạng path:
+A request traversing a proxy can take several path forms:
 
-| Lớp | Ví dụ | Ai xử lý? |
+| Layer | Example | Who Handles It? |
 | --- | --- | --- |
 | Public URL | `/ops/shop/actuator/health` | Client, DNS, TLS termination |
 | Gateway route path | `/ops/shop/actuator/health` | Route predicate/filter |
 | Upstream path | `/actuator/health` | Spring Boot Actuator |
-| Management base path | `/actuator` hoặc `/manage` | Cấu hình Actuator |
-| Context path | `/shop` nếu được cấu hình | Servlet/WebFlux application |
+| Management base path | `/actuator` or `/manage` | Actuator configuration |
+| Context path | `/shop` if configured | Servlet/WebFlux application |
 
-Đừng mặc định path công khai phải giống path nội bộ. Một gateway có thể bỏ prefix `/ops/shop`; reverse proxy cũng có thể rewrite `/monitoring/shop` thành `/actuator`. Cần ghi rõ **đường dẫn nào được match, bao nhiêu segment bị bỏ, upstream path cuối cùng là gì**.
+Never assume the public path matches the internal path. A gateway may strip the `/ops/shop` prefix; a reverse proxy may rewrite `/monitoring/shop` to `/actuator`. Explicitly document **which path is matched, how many segments are stripped, and what the final upstream path is**.
 
-Ví dụ, nếu public path là `/ops/shop/actuator/health` và filter bỏ hai segment đầu (`ops`, `shop`), upstream nhận `/actuator/health`. Nếu bỏ ba segment, upstream chỉ còn `/health` và Actuator trả `404` trừ khi base path được cấu hình tương ứng.
+For example, if the public path is `/ops/shop/actuator/health` and a filter strips the first two segments (`ops`, `shop`), upstream receives `/actuator/health`. Stripping three segments leaves `/health`, causing Actuator to return `404` unless the base path is configured to match.
 
-## 3. Actuator endpoint và base path
+## 3. Actuator Endpoints and Base Paths
 
-Spring Boot mặc định ánh xạ web endpoint theo dạng:
+By default, Spring Boot maps web endpoints as:
 
 ```text
 /actuator/{endpoint-id}
 ```
 
-Ví dụ `/actuator/health`. Mặc định chỉ endpoint `health` được expose qua HTTP; các endpoint khác cần được bật rõ ràng. `prometheus` yêu cầu Micrometer Prometheus registry, còn `modulith` cần tích hợp Spring Modulith Insight/Actuator tương ứng.
+For example, `/actuator/health`. By default, only the `health` endpoint is exposed over HTTP; other endpoints must be enabled explicitly. `prometheus` requires the Micrometer Prometheus registry, while `modulith` requires Spring Modulith Insight/Actuator integration.
 
-Có thể thay đổi prefix bằng `management.endpoints.web.base-path`:
+You can change the prefix via `management.endpoints.web.base-path`:
 
 ```yaml
 management:
@@ -65,13 +65,13 @@ management:
         include: health,info,metrics,prometheus,modulith
 ```
 
-Sau cấu hình này, endpoint health nằm ở `/manage/health`, không còn ở `/actuator/health`. Danh sách `include` ở đây là ví dụ cho **mạng quản trị nội bộ**; không nên expose tất cả endpoint ra internet chỉ vì gateway đã có route.
+With this configuration, the health endpoint lives at `/manage/health` instead of `/actuator/health`. The `include` list here illustrates an **internal management network** setup; never expose all endpoints to the Internet just because a gateway route exists.
 
-Khi ứng dụng dùng cùng port cho traffic nghiệp vụ và management, base path liên quan tới `server.servlet.context-path` (Servlet) hoặc `spring.webflux.base-path` (WebFlux). Nếu cấu hình `management.server.port` riêng, `management.endpoints.web.base-path` được tính tương đối với `management.server.base-path`. Hãy xác định đầy đủ cả context path lẫn management base path trước khi viết route.
+When the application uses the same port for business and management traffic, the base path is relative to `server.servlet.context-path` (Servlet) or `spring.webflux.base-path` (WebFlux). When a separate `management.server.port` is configured, `management.endpoints.web.base-path` is relative to `management.server.base-path`. Confirm both context path and management base path before writing routes.
 
-### 3.1. Chỉ expose endpoint thật sự cần thiết
+### 3.1. Expose Only Genuinely Needed Endpoints
 
-Ví dụ cho một ứng dụng cần health, metrics, Prometheus và module metadata:
+Example for an application needing health, metrics, Prometheus, and module metadata:
 
 ```yaml
 management:
@@ -81,13 +81,13 @@ management:
         include: health,metrics,prometheus,modulith
 ```
 
-Không dùng `include: "*"` trong môi trường production trừ khi có một thiết kế bảo vệ và lý do vận hành rõ ràng. Các endpoint như `env`, `configprops`, `beans`, `heapdump`, `loggers` hoặc `shutdown` có thể tiết lộ thông tin nhạy cảm hoặc cho phép thao tác có tác động lớn.
+Do not use `include: "*"` in production unless backed by a clear protection design and operational justification. Endpoints like `env`, `configprops`, `beans`, `heapdump`, `loggers`, or `shutdown` can leak sensitive data or permit high-impact operations.
 
-Endpoint **được expose** và endpoint **được phép truy cập** là hai việc khác nhau. Gateway route chỉ quyết định request được chuyển tới đâu; ứng dụng vẫn cần network policy và authorization phù hợp.
+An endpoint being **exposed** and being **permitted for access** are two separate concerns. Gateway routes only decide where requests are forwarded; the application still needs appropriate network policies and authorization.
 
-## 4. Tách management port khỏi cổng ứng dụng
+## 4. Separating the Management Port from the Application Port
 
-Một cách triển khai là phục vụ traffic nghiệp vụ và management trên hai port khác nhau:
+One deployment pattern serves business and management traffic on two separate ports:
 
 ```yaml
 server:
@@ -103,20 +103,20 @@ management:
         include: health,metrics,prometheus,modulith
 ```
 
-Khi đó:
+Then:
 
-| Loại traffic | Địa chỉ nội bộ |
+| Traffic Type | Internal Address |
 | --- | --- |
-| API nghiệp vụ | `http://shop-app:8080/...` |
+| Business APIs | `http://shop-app:8080/...` |
 | Actuator | `http://shop-app:8081/actuator/...` |
 
-Tách port giúp định tuyến và firewall dễ kiểm soát hơn. Tuy nhiên, nó **không tự bảo vệ endpoint**: nếu port 8081 vẫn được publish ra mạng không tin cậy, client vẫn có thể gọi trực tiếp.
+Separating ports simplifies routing and firewall control. However, it **does not secure endpoints by itself**: if port 8081 remains reachable from untrusted networks, clients can still call it directly.
 
-Trong môi trường container, gateway ở container khác không thể gọi `127.0.0.1:8081` của container ứng dụng. Nếu bind management chỉ vào loopback, chỉ process trong cùng network namespace mới truy cập được. Hãy dùng địa chỉ/interface nội bộ phù hợp với network topology và giới hạn truy cập bằng firewall, Kubernetes NetworkPolicy hoặc security group. Không bind management ra mọi interface công khai nếu không cần.
+In containerized environments, a gateway in another container cannot reach `127.0.0.1:8081` inside the application container. Binding management strictly to loopback restricts access to processes in the same network namespace. Bind to an internal address/interface fitting your network topology and restrict access using firewalls, Kubernetes NetworkPolicy, or security groups. Avoid binding management to all public interfaces unnecessarily.
 
-## 5. Định tuyến Actuator qua Spring Cloud Gateway
+## 5. Routing Actuator Through Spring Cloud Gateway
 
-Ví dụ sau dùng **Spring Cloud Gateway Server WebFlux 4.3.x**. Gateway nhận public path `/ops/shop/actuator/health`, bỏ hai segment đầu và gửi tới management port của `shop-app`:
+The following example uses **Spring Cloud Gateway Server WebFlux 4.3.x**. The gateway receives the public path `/ops/shop/actuator/health`, strips the first two segments, and forwards to `shop-app`'s management port:
 
 ```yaml
 spring:
@@ -131,24 +131,24 @@ spring:
             - StripPrefix=2
 ```
 
-Kết quả:
+Result:
 
 ```text
-Request vào gateway:
+Request entering gateway:
   /ops/shop/actuator/health
 
-Sau StripPrefix=2:
+After StripPrefix=2:
   /actuator/health
 
 Upstream:
   http://shop-app:8081/actuator/health
 ```
 
-`StripPrefix=2` bỏ hai path segment đầu tiên. Nếu public path là `/ops/shop/actuator/health/readiness`, route cần match thêm path con; `Path=/ops/shop/actuator/health/**` không nhất thiết match endpoint gốc `/health`, vì vậy có thể khai báo cả hai pattern hoặc một pattern bao phủ rõ ràng theo nhu cầu.
+`StripPrefix=2` removes the first two path segments. If the public path is `/ops/shop/actuator/health/readiness`, the route must also match subpaths; `Path=/ops/shop/actuator/health/**` does not necessarily match the root `/health` endpoint in every setup, so declare both patterns or an explicit pattern covering your needs.
 
-### 5.1. Định tuyến một nhóm endpoint cho mạng quản trị
+### 5.1. Routing an Endpoint Group for the Management Network
 
-Nếu Prometheus server và công cụ vận hành cần nhiều endpoint, có thể tạo route riêng cho từng endpoint hoặc một route nhóm được bảo vệ:
+If Prometheus servers and operations tools need multiple endpoints, create dedicated routes per endpoint or a protected group route:
 
 ```yaml
 spring:
@@ -163,11 +163,11 @@ spring:
             - StripPrefix=2
 ```
 
-Route nhóm này chuyển mọi path còn lại dưới `/ops/shop/actuator/` tới Actuator. **Chỉ dùng khi gateway có authentication/authorization và network access control tương ứng**, đồng thời ứng dụng chỉ expose các endpoint đã duyệt. Với public ingress, thường nên chỉ route health check cần thiết; metrics và module metadata nên đi qua mạng monitoring/ops riêng.
+This group route forwards all remaining paths under `/ops/shop/actuator/` to Actuator. **Use this only when the gateway enforces matching authentication/authorization and network access controls**, and the application exposes only approved endpoints. On public ingress, usually route only required health checks; keep metrics and module metadata on a separate monitoring/ops network.
 
-### 5.2. RewritePath khi cần ánh xạ prefix phức tạp
+### 5.2. `RewritePath` for Complex Prefix Mappings
 
-`RewritePath` dùng regular expression để biến đổi path. Ví dụ public path `/monitoring/shop/health` cần chuyển thành `/actuator/health`:
+`RewritePath` uses a regular expression to transform paths. For example, mapping public `/monitoring/shop/health` to `/actuator/health`:
 
 ```yaml
 spring:
@@ -182,13 +182,13 @@ spring:
             - RewritePath=/monitoring/shop/?(?<segment>.*), /actuator/$\{segment}
 ```
 
-Với YAML, ký hiệu `$` trong replacement cần escape theo cú pháp filter/documentation của phiên bản Gateway; ví dụ chính thức dùng dạng `/$\{segment}`. Hãy kiểm tra log route và request thực tế để xác nhận kết quả rewrite. Với prefix đơn giản, `StripPrefix` thường dễ đọc và ít gây lỗi hơn regex.
+In YAML, the `$` symbol in the replacement must be escaped according to the Gateway version's filter syntax/documentation; the official example uses `/$\{segment}`. Inspect route logs and live requests to verify rewrite output. For simple prefixes, `StripPrefix` is usually clearer and less error-prone than regex.
 
-Tên property cấu hình Gateway thay đổi giữa các dòng phiên bản và biến thể WebFlux/Web MVC. Ví dụ trên là cấu hình Gateway Server WebFlux 4.3; không sao chép nguyên xi sang Gateway 5.x hoặc Server MVC nếu chưa đối chiếu tài liệu đúng artifact.
+Gateway property names vary across versions and WebFlux/Web MVC variants. The examples above target Gateway Server WebFlux 4.3; do not copy verbatim to Gateway 5.x or Server MVC without checking documentation for the exact artifact.
 
-## 6. Định tuyến qua Nginx reverse proxy
+## 6. Routing Through an Nginx Reverse Proxy
 
-Nginx có thể nhận request HTTPS công khai rồi proxy tới management port nội bộ. Ví dụ dưới đây chỉ cho phép một số đường dẫn health và readiness:
+Nginx can terminate public HTTPS requests and proxy them to the internal management port. The example below permits only specific health and readiness paths:
 
 ```nginx
 upstream shop_management {
@@ -199,7 +199,7 @@ server {
     listen 443 ssl;
     server_name ops.example.com;
 
-    # Health tổng quát.
+    # General health.
     location = /ops/shop/actuator/health {
         proxy_pass http://shop_management/actuator/health;
         proxy_set_header Host $host;
@@ -219,20 +219,20 @@ server {
         proxy_set_header X-Forwarded-Prefix /ops/shop;
     }
 
-    # Mặc định không route các Actuator khác từ virtual host này.
+    # By default, do not route other Actuator endpoints from this virtual host.
     location ^~ /ops/shop/actuator/ {
         return 404;
     }
 }
 ```
 
-Đây là cấu hình minh họa; production cần thêm TLS certificate, access control, giới hạn mạng, rate limiting và logging theo chuẩn của tổ chức. Nếu cần Prometheus scrape, hãy tạo virtual host hoặc location riêng chỉ truy cập được từ mạng monitoring, rồi route `/actuator/prometheus` sau khi xác thực/allowlist phù hợp.
+This is an illustrative configuration; production requires TLS certificates, access controls, network limits, rate limiting, and logging per organizational standards. If Prometheus scraping is needed, create a separate virtual host or location reachable only from the monitoring network, and route `/actuator/prometheus` behind appropriate authentication/allowlists.
 
-Nginx `proxy_pass` có URI `/actuator/...` thay thế phần prefix khớp trong `location`. Hãy kiểm tra kỹ dấu `/` cuối của `location` và `proxy_pass`: thay đổi dấu slash có thể làm path upstream khác dự kiến. Kiểm thử bằng `curl` trên cả public URL và upstream nội bộ.
+An Nginx `proxy_pass` with a URI `/actuator/...` replaces the prefix matched in `location`. Check trailing slashes on both `location` and `proxy_pass` carefully: a mismatched trailing slash can alter the upstream path unexpectedly. Test with `curl` against both the public URL and internal upstream.
 
-## 7. Forwarded headers và prefix bên ngoài
+## 7. Forwarded Headers and External Prefixes
 
-Khi proxy kết thúc TLS hoặc bỏ một prefix, ứng dụng phía sau có thể chỉ nhìn thấy:
+When a proxy terminates TLS or strips a prefix, the backend application may see only:
 
 ```text
 scheme = http
@@ -240,7 +240,7 @@ host = shop-app:8081
 path = /actuator/health
 ```
 
-Trong khi client thực tế gọi:
+While the client actually called:
 
 ```text
 scheme = https
@@ -248,45 +248,45 @@ host = ops.example.com
 path = /ops/shop/actuator/health
 ```
 
-Proxy có thể truyền thông tin gốc qua `Forwarded` theo RFC 7239 hoặc các header phổ biến `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-For` và `X-Forwarded-Prefix`.
+Proxies can pass original request details via RFC 7239 `Forwarded` or common `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-For`, and `X-Forwarded-Prefix` headers.
 
-Với Spring Boot 3.5, cấu hình forwarded header strategy có thể dùng:
+With Spring Boot 3.5, forwarded-header handling can be configured using:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `NONE` | Không xử lý forwarded headers |
-| `NATIVE` | Dùng hỗ trợ native của embedded web server |
-| `FRAMEWORK` | Dùng hỗ trợ forwarded headers của Spring Framework (`ForwardedHeaderFilter` hoặc transformer tương ứng) |
+| `NONE` | Do not process forwarded headers |
+| `NATIVE` | Use the embedded web server's native support |
+| `FRAMEWORK` | Use Spring Framework's forwarded header support (`ForwardedHeaderFilter` or equivalent transformer) |
 
-`X-Forwarded-Prefix` được hỗ trợ khác nhau tùy web server và phiên bản Spring Boot. Nếu ứng dụng cần tạo URL/redirect có prefix công khai, hãy kiểm tra support của phiên bản; Spring Framework strategy có thể phù hợp khi native server không xử lý prefix theo yêu cầu. Spring Boot phiên bản mới có thêm cấu hình forwarded prefix riêng cho native support.
+`X-Forwarded-Prefix` support varies by web server and Spring Boot version. If the application generates URLs or redirects that need the public prefix, verify support for your version; the `framework` strategy may fit when native servers do not handle prefixes as needed. Newer Spring Boot versions add dedicated forwarded-prefix settings for native support.
 
-Forwarded headers chỉ đáng tin khi request thực sự đến từ proxy được tin cậy. Proxy biên phải **loại bỏ hoặc ghi đè** các forwarded headers do client gửi tùy ý trước khi thêm giá trị chuẩn. Nếu ứng dụng trực tiếp tin `X-Forwarded-Host` từ internet, kẻ tấn công có thể làm sai host/scheme được ứng dụng sử dụng khi tạo redirect hoặc URL.
+Forwarded headers are trustworthy only when requests actually arrive from a trusted proxy. Edge proxies must **strip or overwrite** arbitrary forwarded headers sent by clients before attaching canonical values. If an application blindly trusts `X-Forwarded-Host` from the Internet, attackers can spoof hosts or schemes used in redirects and generated URLs.
 
-## 8. Bảo vệ forwarded headers và management network
+## 8. Protecting Forwarded Headers and the Management Network
 
-Một cấu hình an toàn cần xác định rõ:
+A secure configuration must answer clearly:
 
-1. **Proxy nào được tin cậy?** Chỉ gateway/load balancer thuộc hạ tầng được quản lý mới được phép gửi forwarded headers có hiệu lực.
-2. **Client có thể kết nối trực tiếp management port không?** Nếu không, firewall/network policy phải chặn đường truy cập trực tiếp.
-3. **Endpoint nào cần được route?** Chỉ expose những ID cần thiết; tránh wildcard.
-4. **Ai được phép truy cập?** Dùng authentication/authorization ở gateway và ứng dụng, không dựa riêng vào path khó đoán.
-5. **Có cần TLS nội bộ không?** Nếu traffic đi qua network không hoàn toàn tin cậy, dùng TLS/mTLS giữa proxy và upstream.
-6. **Có ghi log request quản trị không?** Ghi đủ để audit nhưng tránh log credentials hoặc dữ liệu nhạy cảm.
+1. **Which proxies are trusted?** Only gateways/load balancers inside managed infrastructure may send effective forwarded headers.
+2. **Can clients connect directly to the management port?** If not, firewalls/network policies must block direct paths.
+3. **Which endpoints should be routed?** Expose only required IDs; avoid wildcards.
+4. **Who is authorized to access them?** Enforce authentication/authorization at both gateway and application—never rely solely on obscure paths.
+5. **Is internal TLS required?** If traffic traverses an untrusted network, enforce TLS/mTLS between proxy and upstream.
+6. **Are management requests logged?** Log enough for auditing while avoiding credentials or sensitive payloads.
 
-Không nên xem `X-Forwarded-For` là danh tính đã xác thực. Địa chỉ IP từ header chỉ có ý nghĩa khi chuỗi proxy được tin cậy và được cấu hình xử lý đúng. Authorization nên dựa trên credential/identity được xác thực, không chỉ trên header do client cung cấp.
+Never treat `X-Forwarded-For` as an authenticated identity. Header IP addresses are meaningful only when the proxy chain is trusted and properly configured. Authorization must rest on verified credentials/identities, not client-supplied headers alone.
 
-## 9. Bảo vệ Actuator bằng Spring Security
+## 9. Protecting Actuator with Spring Security
 
-Nếu Spring Security có mặt và ứng dụng không định nghĩa `SecurityFilterChain` riêng, Spring Boot có thể tự cấu hình bảo vệ Actuator. Khi tự định nghĩa security chain, auto-configuration lùi lại; ứng dụng phải tự viết đầy đủ quy tắc truy cập.
+When Spring Security is present and the application defines no custom `SecurityFilterChain`, Spring Boot can auto-configure Actuator protection. Once you define a custom security chain, auto-configuration backs off; the application must define complete access rules itself.
 
-Ví dụ dưới đây cho phép health endpoint phục vụ probe và yêu cầu role `OPS` cho các Actuator endpoint khác:
+The example below permits the health endpoint for probes while requiring role `OPS` for all other Actuator endpoints:
 
 ```java
 package com.example.shop.security;
@@ -316,13 +316,13 @@ class ActuatorSecurityConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình authentication provider/user hoặc tích hợp identity provider phù hợp. `EndpointRequest` giúp match endpoint Actuator theo endpoint ID và subpath, không cần hardcode `/actuator/**`; điều này hữu ích khi base path thay đổi.
+This example assumes the application already has an authentication provider/users or identity provider integration. `EndpointRequest` matches Actuator endpoints by endpoint ID and subpaths without hard-coding `/actuator/**`, which helps when the base path changes.
 
-Nếu ứng dụng có management port riêng hoặc nhiều `SecurityFilterChain`, hãy kiểm tra thứ tự và matcher thực tế. Nếu health details cần được bảo vệ, có thể yêu cầu role phù hợp thay vì `permitAll()`. Health endpoint chỉ nên tiết lộ thông tin tối thiểu cho probe.
+If the application uses a separate management port or multiple `SecurityFilterChain` beans, verify chain order and actual matchers. If health details must be protected, require an appropriate role instead of `permitAll()`. Health endpoints should expose only minimal information needed for probes.
 
-## 10. Health endpoint và readiness qua gateway
+## 10. Health Endpoints and Readiness Through a Gateway
 
-Spring Boot Actuator Health hỗ trợ các nhóm kiểm tra như `liveness` và `readiness` khi được bật theo cấu hình phù hợp. Ví dụ:
+Spring Boot Actuator Health supports check groups such as `liveness` and `readiness` when configured properly. Example:
 
 ```yaml
 management:
@@ -335,7 +335,7 @@ management:
           include: readinessState,db
 ```
 
-Các endpoint thường dùng:
+Commonly used endpoints:
 
 ```text
 /actuator/health
@@ -343,15 +343,15 @@ Các endpoint thường dùng:
 /actuator/health/readiness
 ```
 
-Liveness cho biết process có còn sống để tiếp tục chạy hay không; readiness cho biết instance có nên nhận traffic nghiệp vụ hay chưa. Không đưa mọi dependency ngoài ứng dụng vào liveness check nếu việc đó có thể khiến orchestrator restart hàng loạt instance khi một hệ thống downstream tạm thời gặp sự cố.
+Liveness reports whether the process is healthy enough to continue running; readiness reports whether the instance should receive business traffic. Do not put every external dependency into liveness checks if doing so could cause orchestrators to restart all instances simultaneously during a brief downstream outage.
 
-Gateway route health endpoint phục vụ mục đích probe phải được thiết kế riêng. Nếu health endpoint chỉ dành cho Kubernetes kubelet trong cùng cluster, thường không cần đưa nó ra public internet. Có thể probe trực tiếp management port qua network nội bộ thay vì đi vòng qua public gateway.
+Gateway routes for probe health endpoints must be designed deliberately. If a health endpoint is intended solely for Kubernetes kubelet inside the cluster, it usually does not belong on the public Internet. Kubelet can probe the management port directly over the internal network instead of routing through a public gateway.
 
-## 11. Route Prometheus và module metadata như thế nào?
+## 11. How Should Prometheus and Module Metadata Be Routed?
 
-`/actuator/prometheus` thường được Prometheus server scrape định kỳ. Nên để scraper truy cập qua private network hoặc service discovery nội bộ, thay vì công khai endpoint trên gateway dành cho người dùng.
+`/actuator/prometheus` is typically scraped periodically by a Prometheus server. Let the scraper reach it over a private network or internal service discovery rather than exposing the endpoint on a user-facing gateway.
 
-Ví dụ route chỉ dành cho mạng monitoring:
+Example route dedicated to the monitoring network:
 
 ```yaml
 spring:
@@ -366,13 +366,13 @@ spring:
             - StripPrefix=2
 ```
 
-Sau `StripPrefix=2`, upstream nhận `/actuator/prometheus`. Route cần được bảo vệ bằng network policy/allowlist và có thể thêm authentication nếu hạ tầng scrape hỗ trợ. Prometheus registry dependency phải có mặt; nếu không, endpoint `prometheus` không khả dụng.
+After `StripPrefix=2`, upstream receives `/actuator/prometheus`. The route must be guarded by network policy/allowlists and optionally authentication if scraping infrastructure supports it. The Prometheus registry dependency must be present; otherwise the `prometheus` endpoint is unavailable.
 
-Spring Modulith Insight có thể cung cấp endpoint `modulith` tại **`/actuator/modulith`** (nếu base path mặc định được giữ nguyên) để đọc metadata module của bản chạy. Chỉ route endpoint này cho nhóm vận hành/kiểm toán kiến trúc có quyền phù hợp. Nó có thể tiết lộ package, tên module và quan hệ dependency; không nên công khai mặc định.
+Spring Modulith Insight can provide the `modulith` endpoint at **`/actuator/modulith`** (assuming the default base path) to read module metadata of the running build. Route this endpoint only to operations/architecture audit teams with proper permissions. It can reveal packages, module names, and dependency relationships; it should not be public by default.
 
-## 12. Discovery page và các vấn đề path mapping
+## 12. Discovery Page and Path Mapping Issues
 
-Actuator có discovery page liệt kê link endpoint dưới management base path. Khi proxy bỏ prefix, link trong discovery page có thể cần forwarded prefix được xử lý đúng để trỏ về public URL. Nếu không cần discovery page, có thể tắt:
+Actuator includes a discovery page listing endpoint links under the management base path. When a proxy strips a prefix, links on the discovery page may require properly handled forwarded prefixes to point back to public URLs. If the discovery page is unneeded, disable it:
 
 ```yaml
 management:
@@ -382,105 +382,105 @@ management:
         enabled: false
 ```
 
-Một số ứng dụng chọn expose riêng endpoint cần thiết và tắt discovery page để giảm thông tin công khai. Việc này không thay thế authentication hoặc network restriction.
+Some applications expose only required endpoints and disable the discovery page to reduce public metadata. This does not replace authentication or network restrictions.
 
-Nếu dùng `management.endpoints.web.path-mapping`, ví dụ map health sang `/healthcheck`, route proxy phải chuyển đúng path nội bộ. Public `/ops/shop/health` có thể cần rewrite thành `/healthcheck`, không phải `/actuator/health`. Luôn lấy **path cuối cùng sau filter** làm chuẩn kiểm thử.
+If using `management.endpoints.web.path-mapping`, e.g., mapping `health` to `/healthcheck`, proxy routes must forward to the exact internal path. Public `/ops/shop/health` may need to rewrite to `/healthcheck` rather than `/actuator/health`. Always test against the **final path after filters**.
 
-## 13. Kiểm thử định tuyến qua từng lớp
+## 13. Testing Routing Layer by Layer
 
-Không chỉ kiểm tra public URL; cần xác nhận cả upstream và chính sách truy cập:
+Do not test only the public URL; verify upstream behavior and access policies as well:
 
-| Lớp | Kiểm tra | Kết quả mong đợi |
+| Layer | Check | Expected Result |
 | --- | --- | --- |
-| Ứng dụng nội bộ | `curl http://shop-app:8081/actuator/health` | `200` và health status phù hợp |
-| Management port | Thử từ network không được phép | Không kết nối được |
-| Gateway route | Gọi `/ops/shop/actuator/health` | Được chuyển tới đúng upstream path |
-| Path rewrite | Bật access log tại upstream | Request path là `/actuator/health` |
-| Authentication | Gọi endpoint ops không có credential | `401` hoặc `403` theo policy |
-| Endpoint exposure | Gọi endpoint không được expose | `404` hoặc không được route |
-| Forwarded headers | Kiểm tra host/scheme/prefix trong redirect/link nếu có | Phản ánh URL công khai đã được proxy xác thực |
-| Monitoring route | Scrape Prometheus từ mạng monitoring | Chỉ scraper được phép truy cập |
+| Internal application | `curl http://shop-app:8081/actuator/health` | `200` and appropriate health status |
+| Management port | Attempt from an unauthorized network | Connection blocked/unreachable |
+| Gateway route | Call `/ops/shop/actuator/health` | Forwarded to exact upstream path |
+| Path rewrite | Check upstream access logs | Request path is `/actuator/health` |
+| Authentication | Call ops endpoint without credentials | `401` or `403` per policy |
+| Endpoint exposure | Call an unexposed endpoint | `404` or not routed |
+| Forwarded headers | Check host/scheme/prefix in redirects/links if any | Reflects trusted proxy's public URL |
+| Monitoring route | Scrape Prometheus from monitoring network | Only authorized scrapers succeed |
 
-Ví dụ kiểm tra public URL:
+Example testing the public URL:
 
 ```bash
 curl -i https://ops.example.com/ops/shop/actuator/health
 ```
 
-Kiểm tra upstream trong network nội bộ:
+Testing upstream inside the internal network:
 
 ```bash
 curl -i http://shop-app:8081/actuator/health
 ```
 
-Nếu endpoint yêu cầu Basic authentication trong môi trường thử nghiệm:
+If the endpoint requires Basic authentication in a test environment:
 
 ```bash
 curl -i -u ops-user:REDACTED \
   https://ops.example.com/ops/shop/actuator/metrics
 ```
 
-Không ghi mật khẩu thật vào shell history hoặc log CI. Dùng secret manager và cơ chế credential phù hợp khi kiểm thử tự động.
+Never record real passwords in shell history or CI logs. Use a secret manager and appropriate credential injection for automated testing.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Common Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | Check / Fix |
 | --- | --- | --- |
-| `404` ở public URL nhưng upstream trả `200` | Gateway predicate không match hoặc StripPrefix/RewritePath sai | Kiểm tra route match và path sau filter |
-| `404` ở cả upstream và gateway | Sai base path, context path, management base path hoặc endpoint chưa expose | Đọc cấu hình Actuator và thử endpoint nội bộ |
-| `401` | Thiếu/sai credentials | Kiểm tra authentication tại gateway và app |
-| `403` | Identity hợp lệ nhưng không đủ quyền hoặc IP không được allowlist | Kiểm tra role/authorization/network policy |
-| `502` hoặc `503` | Gateway không kết nối được upstream hoặc management port chưa listen | Kiểm tra DNS, port, bind address và health của app |
-| Redirect dùng `http` thay vì `https` | Forwarded proto không được xử lý hoặc proxy không ghi header | Cấu hình forwarded header strategy và proxy header |
-| Discovery link mất `/ops/shop` | `X-Forwarded-Prefix` bị thiếu/không được hỗ trợ | Kiểm tra forwarded prefix theo phiên bản Boot/web server |
-| Health public nhưng metrics cũng public | Route wildcard hoặc exposure quá rộng | Giới hạn endpoint route và exposure; thêm auth/network policy |
-| Gateway route tới `localhost:8081` nhưng lỗi | `localhost` là gateway container, không phải app container | Dùng service DNS/IP upstream đúng |
-| Prometheus không scrape được | Endpoint chưa expose, thiếu registry hoặc route/network sai | Kiểm tra dependency, `/actuator/prometheus` nội bộ và scraper network |
-| `modulith` trả `404` | Chưa có Insight/Actuator integration hoặc chưa expose endpoint | Kiểm tra dependency và endpoint ID đúng phiên bản |
+| `404` on public URL while upstream returns `200` | Gateway predicate mismatch or wrong `StripPrefix`/`RewritePath` | Check route matching and path after filters |
+| `404` on both upstream and gateway | Wrong base path, context path, management base path, or endpoint not exposed | Read Actuator config and test endpoint internally |
+| `401` | Missing/invalid credentials | Check authentication at gateway and app |
+| `403` | Valid identity lacks permission or IP not allowlisted | Check roles/authorization/network policies |
+| `502` or `503` | Gateway cannot reach upstream or management port not listening | Check DNS, port, bind address, and app health |
+| Redirect uses `http` instead of `https` | Forwarded proto ignored or proxy omits header | Configure forwarded header strategy and proxy headers |
+| Discovery links drop `/ops/shop` | `X-Forwarded-Prefix` missing or unsupported | Check forwarded prefix support per Boot/web server version |
+| Health is public, yet metrics are public too | Wildcard route or overly broad exposure | Narrow endpoint routes and exposure; add auth/network policy |
+| Gateway routes to `localhost:8081` and fails | `localhost` refers to the gateway container, not the app container | Use the right upstream service DNS/IP |
+| Prometheus fails to scrape | Endpoint unexposed, missing registry, or wrong route/network | Check dependencies, internal `/actuator/prometheus`, and scraper network |
+| `modulith` returns `404` | Missing Insight/Actuator integration or endpoint unexposed | Check dependencies and endpoint ID for your version |
 
-Hãy phân biệt lỗi **route**, **upstream**, **exposure** và **authorization**. Tăng wildcard exposure để chữa một lỗi `404` có thể biến vấn đề định tuyến thành lỗ hổng bảo mật.
+Distinguish **route**, **upstream**, **exposure**, and **authorization** failures. Widening exposure with wildcards to fix a `404` can turn a routing mistake into a security vulnerability.
 
-## 15. Bài thực hành: đưa Actuator qua gateway nội bộ
+## 15. Practice Exercise: Exposing Actuator Through an Internal Gateway
 
-**Bối cảnh:** `shop-app` chạy API ở port `8080`, management ở port `8081`. Gateway cung cấp public health URL cho load balancer và route Prometheus chỉ dành cho mạng monitoring.
+**Scenario:** `shop-app` serves APIs on port `8080` and management on port `8081`. A gateway provides a public health URL for the load balancer and a Prometheus route restricted to the monitoring network.
 
-| Bước | Thực hiện | Tiêu chí hoàn thành |
+| Step | Action | Completion Criteria |
 | --- | --- | --- |
-| 1 | Cấu hình management port riêng | Actuator phục vụ ở `shop-app:8081` |
-| 2 | Chỉ expose `health`, `prometheus`, `modulith` theo nhu cầu | Không bật wildcard |
-| 3 | Kiểm tra health trực tiếp từ network nội bộ | Upstream trả kết quả hợp lệ |
-| 4 | Tạo Gateway route public health bằng `StripPrefix=2` | Public path được map đúng `/actuator/health` |
-| 5 | Tạo route Prometheus trong private network | Chỉ monitoring scraper truy cập được |
-| 6 | Thêm Spring Security cho Actuator | Endpoint ops yêu cầu role phù hợp |
-| 7 | Cấu hình forwarded headers nếu ứng dụng cần tạo URL công khai | Host/scheme/prefix chính xác |
-| 8 | Thử path sai và endpoint chưa expose | Không vô tình mở endpoint khác |
-| 9 | Thử truy cập trực tiếp management port từ mạng ngoài | Bị network policy chặn |
-| 10 | Đối chiếu endpoint `modulith` với module graph | Metadata phản ánh đúng bản ứng dụng đang chạy |
+| 1 | Configure a separate management port | Actuator serves at `shop-app:8081` |
+| 2 | Expose only `health`, `prometheus`, `modulith` as needed | No wildcard enabled |
+| 3 | Test health directly from the internal network | Upstream returns valid output |
+| 4 | Create a public Gateway health route with `StripPrefix=2` | Public path maps accurately to `/actuator/health` |
+| 5 | Create the Prometheus route on the private network | Only monitoring scrapers can reach it |
+| 6 | Add Spring Security for Actuator | Ops endpoints require appropriate roles |
+| 7 | Configure forwarded headers if app generates public URLs | Host/scheme/prefix are accurate |
+| 8 | Test invalid paths and unexposed endpoints | Other endpoints are not leaked |
+| 9 | Attempt direct access to the management port from external networks | Blocked by network policy |
+| 10 | Cross-check the `modulith` endpoint with the module graph | Metadata accurately reflects the running app build |
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-Check Questions
 
-1. **Actuator mặc định expose endpoint nào qua HTTP?** Thông thường chỉ `health`; endpoint khác cần cấu hình exposure.
-2. **Public path `/ops/shop/actuator/health` dùng `StripPrefix=2` sẽ thành path nào?** `/actuator/health`.
-3. **Tại sao tách management port không đủ để bảo vệ Actuator?** Vì port vẫn có thể bị truy cập trực tiếp nếu network không được giới hạn và endpoint không có authorization.
-4. **`X-Forwarded-Prefix` dùng để làm gì?** Thể hiện prefix bên ngoài đã bị proxy bỏ trước khi chuyển request tới upstream, hữu ích khi ứng dụng tạo URL/redirect.
-5. **Tại sao chỉ tin forwarded headers từ proxy được tin cậy?** Client có thể giả mạo header để làm sai host, scheme hoặc địa chỉ nguồn mà ứng dụng nhìn thấy.
-6. **Có nên route `/actuator/**` công khai không?** Không theo mặc định; chỉ route endpoint cần thiết qua mạng và chính sách bảo vệ phù hợp.
-7. **Khi Gateway trả `404`, cần kiểm tra gì trước?** Predicate, filter rewrite/strip, upstream path, base path và endpoint exposure.
-8. **Endpoint `modulith` giúp gì cho vận hành?** Đọc module metadata của bản đang chạy để đối chiếu module graph và thiết kế kiến trúc.
+1. **Which endpoint does Actuator expose over HTTP by default?** Usually only `health`; other endpoints require exposure configuration.
+2. **What does public path `/ops/shop/actuator/health` become after `StripPrefix=2`?** `/actuator/health`.
+3. **Why is separating the management port insufficient to secure Actuator?** Because the port can still be reached directly if the network is unrestricted and endpoints lack authorization.
+4. **What is `X-Forwarded-Prefix` used for?** Indicates the external prefix stripped by a proxy before forwarding upstream, useful when the app builds URLs or redirects.
+5. **Why trust forwarded headers only from trusted proxies?** Clients can forge headers to spoof the host, scheme, or source address seen by the application.
+6. **Should `/actuator/**` be routed publicly?** Not by default; route only needed endpoints behind appropriate networks and security policies.
+7. **When a Gateway returns `404`, what should you check first?** Predicates, rewrite/strip filters, upstream paths, base paths, and endpoint exposure.
+8. **How does the `modulith` endpoint help operations?** It exposes module metadata of the running build to cross-check against the module graph and architectural design.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Định tuyến Actuator qua gateway/reverse proxy cần phân biệt **public path**, **path sau rewrite**, **upstream path**, **management base path** và **context path**. Spring Boot mặc định dùng `/actuator/{id}` và chỉ expose health qua HTTP; `management.endpoints.web.base-path`, `management.server.port` và `management.server.base-path` có thể thay đổi đường dẫn thực tế.
+Routing Actuator behind gateways or reverse proxies requires distinguishing **public path**, **rewritten path**, **upstream path**, **management base path**, and **context path**. By default, Spring Boot uses `/actuator/{id}` and exposes only `health` over HTTP; `management.endpoints.web.base-path`, `management.server.port`, and `management.server.base-path` can alter the actual paths.
 
-Spring Cloud Gateway có `StripPrefix` và `RewritePath` để map public URL tới endpoint nội bộ. Nginx có thể proxy các location được allowlist tới management port. Nếu proxy kết thúc TLS hoặc bỏ prefix, forwarded headers như `X-Forwarded-Proto`, `X-Forwarded-Host` và `X-Forwarded-Prefix` cần được ghi đúng và chỉ tin từ proxy đã xác thực.
+Spring Cloud Gateway provides `StripPrefix` and `RewritePath` to map public URLs to internal endpoints. Nginx can proxy allowlisted locations to the management port. When a proxy terminates TLS or strips prefixes, headers like `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Prefix` must be forwarded cleanly and trusted only from verified proxies.
 
-Chỉ expose và route endpoint cần thiết; dùng authentication/authorization ở ứng dụng, giới hạn management network và kiểm thử cả public URL lẫn upstream. Đặc biệt, giữ `/actuator/prometheus` và module metadata trong mạng monitoring/ops phù hợp. Cách làm này giúp vận hành Spring Modulith qua Actuator mà vẫn kiểm soát được bề mặt quản trị của ứng dụng.
+Expose and route only needed endpoints; enforce authentication/authorization at the application, restrict the management network, and test both public URLs and upstreams. In particular, keep `/actuator/prometheus` and module metadata inside appropriate monitoring/ops networks. This lets you operate Spring Modulith via Actuator while keeping the application's management surface controlled.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html): base path, management port, address và exposure.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint access, security và exposure.
-- [Spring Boot 3.5 — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): forwarded headers và `server.forward-headers-strategy`.
-- [Spring Cloud Gateway 4.3 — `StripPrefix` Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/stripprefix-factory.html): bỏ path segments trước khi proxy.
-- [Spring Cloud Gateway 4.3 — `RewritePath` Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/rewritepath-factory.html): rewrite path bằng regular expression.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability và Actuator integration.
+- [Spring Boot — Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html): base path, management port, address, and exposure.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint access, security, and exposure.
+- [Spring Boot 3.5 — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): forwarded headers and `server.forward-headers-strategy`.
+- [Spring Cloud Gateway 4.3 — `StripPrefix` Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/stripprefix-factory.html): stripping path segments before proxying.
+- [Spring Cloud Gateway 4.3 — `RewritePath` Filter](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/gatewayfilter-factories/rewritepath-factory.html): rewriting paths using regular expressions.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability and Actuator integration.

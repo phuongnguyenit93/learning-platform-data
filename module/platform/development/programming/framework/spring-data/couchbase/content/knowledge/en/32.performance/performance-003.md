@@ -1,8 +1,8 @@
-# Tối ưu chỉ mục theo điều kiện lọc và sắp xếp
+# Optimizing Indexes for Filtering and Sorting Conditions
 
-## 1. Chỉ mục tốt phải phục vụ câu truy vấn thật
+## 1. A Good Index Must Serve Real Queries
 
-Trong một dịch vụ đơn hàng sử dụng **Spring Data Couchbase**, màn hình lịch sử giao dịch cần lấy **20 đơn mới nhất của khách hàng có trạng thái PAID**. Collection `orders` có hàng triệu document, nhưng query chỉ trả 20 row:
+In an order service built with **Spring Data Couchbase**, a transaction history screen needs to retrieve the **20 most recent orders for a customer with status PAID**. The `orders` collection contains millions of documents, yet the query returns only 20 rows:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.createdAtEpochMs, o.total
@@ -14,61 +14,61 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Nếu index không phù hợp, Query service có thể phải đọc quá nhiều index entries, fetch nhiều document hoặc sắp xếp một tập trung gian lớn trước khi lấy 20 kết quả. Thêm index một cách tùy ý đôi khi chỉ khiến mutation chậm hơn vì mỗi lần ghi phải duy trì thêm cấu trúc chỉ mục.
+If the index is poorly suited, the Query service may have to scan too many index entries, fetch many documents, or sort a large intermediate dataset before returning 20 results. Adding indexes arbitrarily can also slow down mutations because every write must maintain additional index structures.
 
-Bài **“Tối ưu chỉ mục theo điều kiện lọc và sắp xếp”** thuộc chương **Hiệu năng**, module **SPRING_DATA_COUCHBASE**. Phạm vi module là xây dựng tầng truy cập bằng document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+The lesson **"Optimizing Indexes for Filtering and Sorting Conditions"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module scope covers building a data access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; as well as designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and choosing reactive APIs to ensure performance, consistency, and operability.
 
-**Mục tiêu sau bài học:**
+**Lesson objectives:**
 
-1. Đọc một query SQL++ để nhận diện field lọc bằng, field phạm vi và trường sắp xếp.
-2. Thiết kế secondary index và thứ tự key phù hợp với các access pattern.
-3. Hiểu index prefix, selectivity, range scan, `ORDER BY`, `LIMIT` và các điều kiện để giảm sorting/fetch.
-4. Chọn giữa composite, covering, partial, expression và array index dựa trên nhu cầu.
-5. Kiểm tra `EXPLAIN` và metrics thay vì khẳng định optimizer “chắc chắn” chọn index.
-6. Hiểu ảnh hưởng của mapper Spring Data, derived query, projection và scan consistency.
-7. Đánh giá chi phí ghi, kích thước index, build/rollout và vận hành trong production.
-8. Xây benchmark trước/sau với cùng query semantics và độ đúng dữ liệu.
+1. Read a SQL++ query to identify equality filter fields, range fields, and sorting fields.
+2. Design secondary indexes and key ordering matched to access patterns.
+3. Understand index prefixes, selectivity, range scans, `ORDER BY`, `LIMIT`, and conditions that reduce sorting/fetching.
+4. Choose among composite, covering, partial, expression, and array indexes based on requirements.
+5. Inspect `EXPLAIN` and metrics instead of assuming the optimizer will "definitely" pick an index.
+6. Understand the effects of the Spring Data mapper, derived queries, projections, and scan consistency.
+7. Evaluate write cost, index footprint, build/rollout, and production operations.
+8. Build before/after benchmarks with identical query semantics and data correctness.
 
-Ví dụ dùng SQL++ trên Couchbase Server có bucket/scope/collection, Java 17, Spring Boot 3.x và Spring Data Couchbase 5.x, SDK Java 3.x tương thích. Một số tính năng, cú pháp, tên operator của `EXPLAIN` và thuật toán optimizer **phụ thuộc phiên bản server**. Mọi khuyến nghị cuối cùng phải được xác minh trên query plan, index definition và dữ liệu của hệ thống đang chạy.
+Examples use SQL++ on Couchbase Server with buckets/scopes/collections, Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, and compatible Java SDK 3.x. Certain features, syntax, `EXPLAIN` operator names, and optimizer algorithms **depend on the server version**. Every final recommendation must be verified against the query plan, index definitions, and data of the running system.
 
-## 2. Phân biệt KV lookup và SQL++ index scan
+## 2. Distinguishing KV Lookups from SQL++ Index Scans
 
-Nếu ứng dụng đã biết **document ID chính xác** trong đúng collection, `CouchbaseRepository.findById(id)` hoặc SDK `Collection.get(id)` thường đi theo **Key-Value (KV)**. Không cần tạo GSI chỉ để GET một key.
+If the application already knows the **exact document ID** in the right collection, `CouchbaseRepository.findById(id)` or SDK `Collection.get(id)` normally goes via **Key-Value (KV)**. Do not create a GSI just to GET a single key.
 
-Khi ứng dụng hỏi “những đơn hàng nào thuộc customer A, trạng thái PAID, sắp xếp mới nhất?”, nó **chưa có danh sách document IDs**. SQL++ và secondary indexes mới là công cụ tìm tập tài liệu phù hợp.
+When the application asks "which orders belong to customer A, with status PAID, sorted newest first?", it **does not yet have the list of document IDs**. SQL++ and secondary indexes are the tools for finding the matching document set.
 
 ~~~mermaid
 flowchart TD
-    A["Request từ Spring service"] --> B{"Biết đầy đủ document key?"}
-    B -- "Có" --> C["KV GET / lookupIn / replace"]
-    B -- "Không, cần WHERE/ORDER BY" --> D["SQL++ Query service"]
-    D --> E["Chọn index và xác định spans"]
+    A["Request from Spring service"] --> B{"Full document key known?"}
+    B -- "Yes" --> C["KV GET / lookupIn / replace"]
+    B -- "No, needs WHERE/ORDER BY" --> D["SQL++ Query service"]
+    D --> E["Select index and determine spans"]
     E --> F["Index scan"]
-    F --> G["Fetch nếu cần"]
+    F --> G["Fetch if needed"]
     G --> H["Filter / Order / Limit / projection"]
-    C --> I["Kết quả theo key"]
+    C --> I["Key-based result"]
     H --> I
 ~~~
 
-Sơ đồ mang tính khái niệm: không phải query plan nào cũng có tất cả các bước. Nếu index bao phủ những dữ liệu cần dùng, Query service có thể **không cần fetch document đầy đủ**. Nếu order/limit được tận dụng tốt từ index, một số bước sắp xếp có thể được giảm hoặc loại bỏ.
+This diagram is conceptual: not every query plan includes all steps. If an index covers all required data, the Query service may **avoid fetching full documents**. If ordering/limiting is effectively pushed down to the index, some sorting steps can be reduced or eliminated.
 
-### 2.1. Index là tối ưu đường tìm, không thay đổi contract dữ liệu
+### 2.1. An Index Optimizes the Search Path Without Changing the Data Contract
 
-Một query nhanh nhưng trả sai do thiếu điều kiện tenant, đọc dữ liệu chưa đạt consistency, hoặc lọc nhầm loại document không phải tối ưu hợp lệ.
+A fast query that returns wrong results due to missing tenant filters, insufficient data consistency, or filtering the wrong document type is not a valid optimization.
 
-Luôn chốt trước:
+Always lock down first:
 
-- Predicate nghiệp vụ và quyền truy cập.
-- Thứ tự kết quả ổn định.
-- Số row cần trả, phân trang.
-- Yêu cầu read-after-write và scan consistency.
-- Các field projection thật sự cần thiết.
+- Business predicates and access control.
+- Deterministic result ordering.
+- Row count and pagination semantics.
+- Read-after-write and scan consistency requirements.
+- Actually required projection fields.
 
-Sau đó mới chọn chỉ mục.
+Only then should you choose the index.
 
-## 3. Mô hình dữ liệu xuyên suốt
+## 3. Running Data Model
 
-Giả sử collection:
+Assume the collection:
 
 ~~~text
 Bucket: commerce
@@ -92,24 +92,24 @@ Document JSON:
 }
 ~~~
 
-Trong ví dụ, `createdAtEpochMs` là số epoch milliseconds, giúp so sánh/sắp xếp theo thời gian. Tên field chỉ là schema minh họa; production phải có quy tắc timestamp, timezone và migration nhất quán.
+In this example, `createdAtEpochMs` is epoch milliseconds, making time comparisons and sorting straightforward. Field names are illustrative schema only; production requires consistent timestamp rules, timezones, and migrations.
 
-Một số use case:
+Several use cases:
 
-| Tên | WHERE | ORDER BY | LIMIT |
+| Name | WHERE | ORDER BY | LIMIT |
 | --- | --- | --- | --- |
-| A. Lịch sử khách hàng | `customerId = ? AND status = ?` | `createdAtEpochMs DESC` | 20 |
-| B. Đơn theo khách hàng | `customerId = ?` | `createdAtEpochMs DESC` | 20 |
-| C. Báo cáo đơn PAID | `status = ?` | `createdAtEpochMs DESC` | 100 |
-| D. Khoảng thời gian | `customerId = ? AND createdAtEpochMs >= ?` | `createdAtEpochMs DESC` | 50 |
-| E. Tìm một order | `META().id = ?` | Không | 1 |
-| F. Tổng hợp theo trạng thái | `status = ?` | Không | Aggregation |
+| A. Customer history | `customerId = ? AND status = ?` | `createdAtEpochMs DESC` | 20 |
+| B. Orders by customer | `customerId = ?` | `createdAtEpochMs DESC` | 20 |
+| C. PAID orders report | `status = ?` | `createdAtEpochMs DESC` | 100 |
+| D. Time range | `customerId = ? AND createdAtEpochMs >= ?` | `createdAtEpochMs DESC` | 50 |
+| E. Find one order | `META().id = ?` | None | 1 |
+| F. Aggregation by status | `status = ?` | None | Aggregation |
 
-**Không có một index luôn tối ưu cho tất cả các hàng trên.** Bài toán là lựa chọn một số index có giá trị cao nhất theo tần suất, selectivity, chi phí và SLO.
+**No single index is optimal for every row above.** The task is to select a small set of high-value indexes guided by frequency, selectivity, cost, and SLOs.
 
-## 4. Secondary index được định nghĩa theo collection
+## 4. Secondary Indexes Are Defined Per Collection
 
-Ví dụ chỉ mục tổng hợp cho use case A:
+Example composite index for use case A:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_status_created
@@ -121,9 +121,9 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Chỉ mục có thứ tự key: `customerId`, sau đó `status`, rồi `createdAtEpochMs DESC`.
+The index has key order: `customerId`, then `status`, then `createdAtEpochMs DESC`.
 
-Đường query:
+Query path:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.createdAtEpochMs
@@ -134,19 +134,19 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Đây là **ứng viên mạnh** cho truy vấn có hai điều kiện equality và sắp xếp theo thời gian. Query service có thể xác định vùng giá trị index theo `customerId` và `status`, rồi đọc các entries theo `createdAtEpochMs`.
+This is a **strong candidate** for a query with two equality predicates and a timestamp sort. The Query service can narrow the index span by `customerId` and `status`, then read entries ordered by `createdAtEpochMs`.
 
-Nhưng chưa có gì bảo đảm tuyệt đối optimizer sẽ dùng index này hoặc tránh mọi sort: còn phụ thuộc query form, index statistics, ordering/null/missing semantics, kế hoạch thực thi và server version. **Dùng `EXPLAIN` để xác minh.**
+However, there is no absolute guarantee the optimizer will pick this index or eliminate every sort: it still depends on query shape, index statistics, ordering/null/missing semantics, execution plans, and server version. **Use `EXPLAIN` to verify.**
 
-### 4.1. Namespace phải khớp
+### 4.1. Namespace Must Match
 
-Index ở `commerce.sales.orders` không giúp query đang vô tình đọc `commerce.checkout.orders`. Spring Data `@Scope`/`@Collection` cũng phải trỏ đúng namespace.
+An index on `commerce.sales.orders` does not help a query that accidentally reads `commerce.checkout.orders`. Spring Data `@Scope`/`@Collection` annotations must also point to the exact namespace.
 
-Tên index có thể giống nhau ở những keyspace khác; hãy lưu đầy đủ bucket/scope/collection khi theo dõi và benchmark.
+Index names can repeat across different keyspaces; always record the full bucket/scope/collection when tracking and benchmarking.
 
-## 5. Quy tắc thực dụng: equality trước, sort sau
+## 5. Practical Heuristic: Equality First, Sort After
 
-Với access pattern A:
+For access pattern A:
 
 ~~~sql
 WHERE customerId = $customerId
@@ -155,25 +155,25 @@ ORDER BY createdAtEpochMs DESC
 LIMIT 20
 ~~~
 
-Một index hợp lý:
+A sensible index:
 
 ~~~text
 (customerId, status, createdAtEpochMs DESC)
-   equality equality        sort
+   equality  equality        sort
 ~~~
 
-**Lý do:** khi hai key đầu được cố định bằng giá trị equality, entries của nhóm đó có thể được duyệt theo key kế tiếp, gần với thứ tự `ORDER BY` cần trả.
+**Reason:** when the first two keys are pinned by equality values, entries in that group can be scanned in order of the next key, closely matching the required `ORDER BY`.
 
-Tuy nhiên “đặt mọi equality trước sort” chỉ là **heuristic**:
+However, "put all equality keys before sort keys" is only a **heuristic**:
 
-- Nếu query thường bỏ điều kiện `status`, index bắt đầu `customerId, status, createdAtEpochMs` có thể không duy trì thứ tự thời gian toàn cục mong muốn cho tất cả status.
-- Nếu `status IN (...)` gồm nhiều giá trị, mỗi status có thể tạo một nhóm entries riêng; cần xem kế hoạch merge/sort.
-- Nếu một predicate range xuất hiện trước sort key khác, khả năng tận dụng order có thể đổi.
-- Index cardinality, selectivity, query frequency và mutation cost cũng quan trọng.
+- If queries frequently omit `status`, an index starting with `customerId, status, createdAtEpochMs` may not maintain a global time ordering across all statuses.
+- If `status IN (...)` contains multiple values, each status may form a separate group of entries, requiring a merge/sort plan check.
+- If a range predicate appears before another sort key, sort pushdown behavior can change.
+- Index cardinality, selectivity, query frequency, and mutation cost matter as well.
 
-Vì vậy thiết kế index **theo workload thực**, không theo một công thức phổ quát.
+Therefore, design indexes **for the real workload**, not from a universal formula.
 
-## 6. Composite index và quy tắc key tiền tố
+## 6. Composite Indexes and the Prefix Key Rule
 
 Index:
 
@@ -181,22 +181,22 @@ Index:
 (customerId, status, createdAtEpochMs DESC)
 ~~~
 
-Các tình huống:
+Scenarios:
 
-| Predicate | Độ phù hợp với index trên | Cần kiểm chứng |
+| Predicate | Fit with Above Index | What to Verify |
 | --- | --- | --- |
-| `customerId = ?` | Có leading key | Thứ tự thời gian trên mọi status có cần sort không |
-| `customerId = ? AND status = ?` | Phù hợp equality prefix | Sort pushdown / span |
-| `status = ?` | Không có equality trên key đầu | Optimizer có chọn index khác/scan rộng không |
-| `createdAtEpochMs >= ?` | Chỉ lọc key thứ ba | Khả năng index được dùng hiệu quả thấp nếu thiếu prefix |
-| `customerId = ? AND status IN (...)` | Nhiều ranges/group | Có bước merge/sort và bao nhiêu entries bị scan |
-| `customerId = ? AND status = ? AND createdAtEpochMs >= ?` | Có prefix và range | Scan range, order, limit |
+| `customerId = ?` | Has leading key | Does global time ordering across statuses need a sort? |
+| `customerId = ? AND status = ?` | Matches equality prefix | Sort pushdown / spans |
+| `status = ?` | Missing equality on leading key | Does optimizer pick another index or scan broadly? |
+| `createdAtEpochMs >= ?` | Filters only the third key | Low chance of efficient use without prefix |
+| `customerId = ? AND status IN (...)` | Multiple ranges/groups | Whether merge/sort occurs and how many entries are scanned |
+| `customerId = ? AND status = ? AND createdAtEpochMs >= ?` | Has prefix and range | Range scan, ordering, limit |
 
-Nói đơn giản: **key đầu quyết định index thích hợp với những predicate nào**. Bỏ qua leading key thường làm vùng scan lớn hoặc khiến optimizer chọn chỉ mục khác. Một số optimizer có tối ưu đặc biệt, nhưng không nên mặc định có skip-scan hay khả năng tìm hiệu quả với mọi key thiếu tiền tố.
+Simply put: **the leading key dictates which predicates an index serves well**. Omitting the leading key typically widens the scan or causes the optimizer to choose a different index. Some optimizers have specialized optimizations, but you should never assume skip-scan or efficient lookups when prefixes are missing.
 
-### 6.1. Một index duy nhất không tự bao phủ mọi query
+### 6.1. One Index Does Not Automatically Cover Every Query
 
-Nếu endpoint phổ biến thứ hai chỉ lọc `customerId` và order thời gian, có thể cần:
+If the second most common endpoint filters only on `customerId` and orders by time, you may need:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
@@ -207,11 +207,11 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Chỉ mục này phục vụ use case B rõ hơn, nhưng cũng tạo **write amplification**. Trước khi tạo, đo tần suất B và xác nhận index A không đáp ứng SLO; không lập thêm index chỉ vì lý thuyết cho rằng mỗi query phải có index riêng.
+This index serves use case B more cleanly, but also adds **write amplification**. Before creating it, measure how often B runs and confirm whether index A fails the SLO; do not create extra indexes merely out of a theoretical belief that every query needs its own index.
 
-## 7. Thứ tự key: equality, range và sorting
+## 7. Key Ordering: Equality, Range, and Sorting
 
-Xét use case D:
+Consider use case D:
 
 ~~~sql
 SELECT META(o).id AS id, o.createdAtEpochMs, o.total
@@ -222,7 +222,7 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 50;
 ~~~
 
-Một index phù hợp:
+A suitable index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created_total
@@ -234,15 +234,15 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Ở đây:
+Here:
 
-- `customerId` là equality prefix.
-- `createdAtEpochMs` vừa có range predicate vừa là sort key.
-- `total` được thêm để cân nhắc covering projection.
+- `customerId` is the equality prefix.
+- `createdAtEpochMs` serves both the range predicate and the sort key.
+- `total` is appended to support a covering projection.
 
-Không tự đưa `total` lên trước `createdAtEpochMs` chỉ vì nó xuất hiện trong SELECT; như vậy có thể phá cấu trúc sort hữu ích.
+Do not move `total` ahead of `createdAtEpochMs` simply because it appears in the SELECT list; doing so can break the useful sort order.
 
-### 7.1. Range predicate trước trường sort khác
+### 7.1. Range Predicate Before Another Sort Field
 
 Query:
 
@@ -253,29 +253,29 @@ ORDER BY createdAtEpochMs DESC
 LIMIT 20
 ~~~
 
-Hai ứng viên:
+Two candidates:
 
 ~~~text
 (customerId, total, createdAtEpochMs DESC)
 (customerId, createdAtEpochMs DESC, total)
 ~~~
 
-Ứng viên đầu có thể thu hẹp bằng range `total`, nhưng không nhất thiết cung cấp các kết quả theo `createdAtEpochMs` toàn cục mà không sort. Ứng viên sau có thể duyệt theo thời gian rồi filter `total`, hiệu quả nếu tìm đủ 20 row sớm; nhưng nếu `total >= ?` cực hiếm, có thể scan nhiều.
+The first candidate narrows by the `total` range, but does not necessarily yield results globally sorted by `createdAtEpochMs` without an explicit sort. The second candidate scans in timestamp order and filters `total`, which is fast if 20 matches are found early—but if `total >= ?` is extremely selective/rare, it may scan many entries.
 
-**Không chọn theo khẩu hiệu.** Dùng cardinality thật, `EXPLAIN` và latency/scan metrics cho những giá trị `$minTotal` phổ biến và hiếm gặp.
+**Do not choose by slogan.** Use real cardinality, `EXPLAIN`, and latency/scan metrics for both common and rare `$minTotal` values.
 
-## 8. ORDER BY có nhiều trường và tie-breaker
+## 8. Multi-Field ORDER BY and Tie-Breakers
 
-Nếu nhiều order có cùng `createdAtEpochMs`, câu:
+If multiple orders share the same `createdAtEpochMs`, this query:
 
 ~~~sql
 ORDER BY o.createdAtEpochMs DESC
 LIMIT 20
 ~~~
 
-có thể không tạo thứ tự ổn định giữa các row bằng timestamp. Điều này gây lặp hoặc thiếu dữ liệu khi phân trang.
+may produce unstable ordering across rows with identical timestamps, causing duplicates or skipped items during pagination.
 
-Có thể thêm `orderSequence` duy nhất trong ngữ cảnh:
+You can add a `orderSequence` that is unique within the context:
 
 ~~~sql
 ORDER BY o.createdAtEpochMs DESC,
@@ -283,7 +283,7 @@ ORDER BY o.createdAtEpochMs DESC,
 LIMIT 20;
 ~~~
 
-Một index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created_seq
@@ -295,24 +295,24 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Điều kiện “orderSequence duy nhất” phải được đảm bảo bằng thiết kế dữ liệu ở phạm vi cần phân trang. Nếu không, hãy có tie-breaker thực sự duy nhất.
+The uniqueness of `orderSequence` must be guaranteed by the data model within the pagination scope. Otherwise, choose a truly unique tie-breaker.
 
-### 8.1. Chiều ASC/DESC và NULL/MISSING
+### 8.1. ASC/DESC Direction and NULL/MISSING
 
-Chiều index keys ảnh hưởng khả năng phục vụ `ORDER BY`, đặc biệt khi có nhiều trường trộn ASC/DESC. Với dữ liệu không đủ field hoặc field có `NULL`, thứ tự và predicate có thể khác kỳ vọng.
+Index key directions affect `ORDER BY` eligibility, especially when mixing ASC and DESC across multiple fields. When fields are missing or `NULL`, ordering and predicate matching can behave unexpectedly.
 
-Nên:
+Recommendations:
 
-- Chuẩn hóa schema để các trường sort quan trọng luôn có mặt.
-- Dùng kiểu dữ liệu nhất quán, ví dụ epoch milliseconds dạng số.
-- Xem `EXPLAIN` để biết có operator `Order` hay không.
-- Test trường hợp thiếu/null khi API có thể trả row dạng đó.
+- Standardize the schema so key sorting fields are always present.
+- Use consistent data types, such as numeric epoch milliseconds.
+- Inspect `EXPLAIN` to check whether an `Order` operator still appears.
+- Test missing/null cases if the API could encounter such documents.
 
-Không coi một index `DESC` là cam kết mọi câu ORDER BY sẽ được push down.
+Never treat a `DESC` index as a guarantee that every `ORDER BY` will be pushed down.
 
-## 9. `LIMIT` giúp giảm chi phí khi kế hoạch tận dụng index
+## 9. `LIMIT` Reduces Cost Only When the Plan Leverages the Index
 
-Query top-N:
+Top-N query:
 
 ~~~sql
 SELECT META(o).id AS id, o.createdAtEpochMs
@@ -322,21 +322,21 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Nếu index duyệt đúng thứ tự và điều kiện, Query engine có thể lấy đủ N entries mà không cần xử lý toàn bộ tập match. Nhưng nếu query yêu cầu sort ngoài index hoặc còn filter residual không sớm loại được, `LIMIT 20` **không có nghĩa chỉ 20 entries được scan**.
+If the index scans in the exact order and satisfies the predicates, the Query engine can stop after collecting N entries without processing the entire match set. However, if the query requires an out-of-index sort or a residual filter that cannot be pushed down early, `LIMIT 20` **does not mean only 20 entries are scanned**.
 
-Cần nhìn:
+Check:
 
-- Có operator `Order` hay không và có sort trung gian?
-- Có `Limit` pushdown xuống scan không?
-- Index scan thực sự đi qua bao nhiêu entries?
-- Có `Fetch` bao nhiêu document?
-- Có filter sau fetch không?
+- Is there an `Order` operator or intermediate sort?
+- Is `Limit` pushed down to the scan?
+- How many entries does the index scan actually traverse?
+- How many documents are `Fetch`ed?
+- Is there post-fetch filtering?
 
-**LIMIT là một phần tối ưu plan, không phải phép màu cắt mọi công việc xuống N rows.**
+**LIMIT is part of plan optimization, not magic that caps all work to N rows.**
 
-## 10. Phân trang OFFSET có thể đắt ở trang sâu
+## 10. OFFSET Pagination Can Be Expensive at Deep Pages
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT META(o).id AS id, o.createdAtEpochMs
@@ -346,9 +346,9 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20 OFFSET 20000;
 ~~~
 
-Ngay cả với index hỗ trợ sort, để bỏ qua 20.000 entries đầu, hệ thống vẫn có thể phải duyệt nhiều hơn 20 row. Trang càng sâu, tổng công việc thường tăng.
+Even with an index supporting the sort, skipping the first 20,000 entries can still require traversing far more than 20 rows. The deeper the page, the higher the total work.
 
-Nếu use case phù hợp, xem **keyset/cursor pagination**:
+If the use case allows, consider **keyset/cursor pagination**:
 
 ~~~sql
 SELECT META(o).id AS id,
@@ -368,7 +368,7 @@ ORDER BY o.createdAtEpochMs DESC,
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_cursor
@@ -380,17 +380,17 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Đừng tự cho rằng predicate có `OR` luôn được push down tối ưu. Kiểm tra `EXPLAIN` và thử trên các cursor sâu. Cursor phải gắn với cùng filter/sort và được ký/bảo vệ nếu client có thể sửa bất hợp pháp. Keyset pagination cũng không tự tạo snapshot bất biến khi dữ liệu thay đổi giữa các trang; cần xác định consistency yêu cầu.
+Do not assume a predicate containing `OR` is always pushed down optimally. Verify with `EXPLAIN` and test deep cursors. Cursors must be bound to the same filter/sort and signed/protected if clients could tamper with them. Keyset pagination also does not automatically provide an immutable snapshot when data mutates between pages; define required consistency clearly.
 
-## 11. Covering index là gì?
+## 11. What Is a Covering Index?
 
-Một **covering index** có đủ thông tin cần thiết để thực thi query mà không phải fetch toàn bộ document từ Data service. Ví dụ màn hình danh sách chỉ cần:
+A **covering index** contains all the information required to execute a query without fetching full documents from the Data service. For example, a list screen only needs:
 
 ~~~text
 id, status, createdAtEpochMs, total
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_list_cover
@@ -417,9 +417,9 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Với index/keyspace/server phù hợp, `META().id` và các field được chọn có thể lấy từ index entries. `EXPLAIN` sẽ cho thấy query có được cover hay còn operator fetch.
+With the right index, keyspace, and server version, `META().id` and the projected fields can be served directly from index entries. `EXPLAIN` will indicate whether the query is covered or still has a fetch operator.
 
-### 11.1. Vì sao `SELECT o.*` thường không cover?
+### 11.1. Why Does `SELECT o.*` Usually Not Cover?
 
 ~~~sql
 SELECT o.*
@@ -430,21 +430,21 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Nếu document chứa rất nhiều fields ngoài index, Query service thường cần fetch content đầy đủ để trả `o.*`. Một index chỉ chứa vài field không thể mặc định đáp ứng mọi projection.
+If a document contains many fields beyond those in the index, the Query service generally needs to fetch full document content to return `o.*`. An index containing only a few fields cannot satisfy arbitrary full-document projections.
 
-**Không mở rộng index với toàn bộ field JSON chỉ để “cover tất cả”.** Index rộng hơn có thể chiếm thêm disk/memory, tăng write amplification và làm scan kém hiệu quả.
+**Do not bloat an index with every JSON field just to "cover everything."** Wider indexes consume more disk and memory, increase write amplification, and make scans less efficient.
 
-### 11.2. Projection theo DTO khác đọc full entity
+### 11.2. DTO Projection vs. Reading Full Entities
 
-Một repository finder trả `OrderDocument` đầy đủ có thể cần các field/type metadata của mapper. Một query DTO projection chỉ chọn `status`, `total` có thể giảm response bytes và cơ hội dùng covering index.
+A repository finder returning a full `OrderDocument` may require mapper fields and type metadata. A DTO projection query selecting only `status` and `total` can shrink response bytes and enable a covering index.
 
-Cần kiểm tra Spring Data projection thật đã tạo SQL++ nào, có thêm điều kiện type filter/field mapping không, rồi mới thiết kế index.
+Inspect the actual SQL++ generated by Spring Data projections—including any added type filters or field mappings—before designing the index.
 
-## 12. Partial index: chỉ lưu các document liên quan
+## 12. Partial Indexes: Index Only Relevant Documents
 
-Nếu collection chứa nhiều loại document hoặc chỉ một tập nhỏ có trạng thái cần query, **partial index** có thể giảm kích thước index và chi phí duy trì so với index mọi document.
+If a collection holds multiple document types or only a small subset of states needs querying, a **partial index** can shrink index size and maintenance cost compared to indexing every document.
 
-Ví dụ các order có `docType="order"`:
+Example for orders with `docType="order"`:
 
 ~~~sql
 CREATE INDEX ix_orders_paid_like
@@ -457,7 +457,7 @@ ON `commerce`.`sales`.`orders`
 WHERE docType = "order";
 ~~~
 
-Ở đây index chỉ chứa các document thỏa điều kiện partial predicate theo semantics server. Để optimizer cân nhắc index một cách an toàn, **query cần có predicate được chứng minh là phù hợp/bao hàm điều kiện WHERE của index**:
+Here the index stores only documents matching the partial predicate per server semantics. For the optimizer to safely consider the index, **the query must include a predicate provably matching/subsuming the index WHERE clause**:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.createdAtEpochMs
@@ -469,11 +469,11 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Không viết partial index rồi bỏ `docType` khỏi query và kỳ vọng optimizer luôn tự biết dữ liệu đều là order.
+Do not create a partial index, omit `docType` from the query, and expect the optimizer to somehow know every document is an order.
 
-### 12.1. Partial index theo trạng thái
+### 12.1. Partial Index by Status
 
-Nếu workload chủ yếu đọc đơn PAID, có thể xem:
+If the workload predominantly reads PAID orders, consider:
 
 ~~~sql
 CREATE INDEX ix_orders_paid_recent
@@ -487,7 +487,7 @@ WHERE status = "PAID"
   AND docType = "order";
 ~~~
 
-Query ứng viên:
+Candidate query:
 
 ~~~sql
 SELECT META(o).id AS id,
@@ -501,33 +501,33 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-**Cẩn thận với parameterized status:** một query `status = $status` có thể mang nhiều giá trị; việc optimizer chứng minh query phù hợp partial index cố định `status="PAID"` phụ thuộc cách bind/preparation và plan. Không tối ưu bằng cách nhét trực tiếp input người dùng vào SQL string. Nếu cần hai access patterns cố định/động, đánh giá plan và thiết kế query/index rõ ràng.
+**Be careful with parameterized status:** a query with `status = $status` can take arbitrary values; whether the optimizer proves it matches a fixed `status="PAID"` partial index depends on parameter binding/preparation and plan caching. Never optimize by interpolating raw user input directly into SQL strings. If you have both fixed and dynamic access patterns, inspect the plans and design explicit queries/indexes.
 
-## 13. Index không tự chứa document có field thiếu
+## 13. Indexes Do Not Automatically Include Documents with Missing Fields
 
-Trong nhiều trường hợp, secondary index có semantics về field **MISSING** và các entries được lập chỉ mục. Nếu predicate truy vấn những document thiếu field dẫn đầu, chỉ mục hiện tại có thể không phục vụ theo cách bạn tưởng.
+In many cases, secondary indexes follow specific **MISSING** field semantics for indexed entries. If a query targets documents missing the leading index key, the existing index may not serve them as expected.
 
-Nên xác định:
+Determine:
 
-- Field lọc/sort có bắt buộc trong mọi document không?
-- Entity cũ có schema khác hoặc thiếu field không?
-- Có thể dùng normalized field/giá trị mặc định một cách đúng nghiệp vụ không?
-- Index expression có dùng `IFMISSING`, `IFNULL` hoặc cơ chế tương đương không, và query có dùng đúng expression tương ứng không?
+- Are filter/sort fields mandatory across all documents?
+- Do legacy entities have older schemas or missing fields?
+- Can a normalized field or default value be used validly under business rules?
+- Does the index expression use `IFMISSING`, `IFNULL`, or an equivalent, and does the query use the matching expression?
 
-Đừng tự thêm default `0` hoặc chuỗi rỗng nếu làm sai thứ tự business. Hãy xử lý schema migration và query semantics có chủ đích.
+Do not blindly default missing numbers to `0` or strings to `""` if that distorts business ordering. Handle schema migrations and query semantics deliberately.
 
-## 14. Function trên field có thể phá khả năng dùng index thường
+## 14. Functions on Fields Can Prevent Normal Index Usage
 
-Giả sử tìm email không phân biệt hoa/thường:
+Suppose you perform case-insensitive email lookup:
 
 ~~~sql
 WHERE LOWER(o.email) = LOWER($email)
 ~~~
 
-Một index chỉ trên `email` không nhất thiết có thể dùng hiệu quả cho expression `LOWER(email)`. Hai hướng:
+A plain index on `email` cannot necessarily be used efficiently for `LOWER(email)`. Two options:
 
-1. Lưu trường đã chuẩn hóa, ví dụ `emailNormalized`, index trực tiếp.
-2. Tạo **expression index** phù hợp với biểu thức trong query, nếu version hỗ trợ.
+1. Store a normalized field, e.g., `emailNormalized`, and index it directly.
+2. Create an **expression index** matching the query expression, if supported by your server version.
 
 ~~~sql
 CREATE INDEX ix_customers_email_lower
@@ -545,33 +545,33 @@ FROM `commerce`.`crm`.`customers` AS c
 WHERE LOWER(c.email) = LOWER($email);
 ~~~
 
-**Phải kiểm tra** expression matching, collation và query plan. Chọn normalized persisted field nếu muốn giảm chi phí gọi function trong write/query hoặc cần kiểm soát Unicode/case-folding theo nghiệp vụ. Việc chuẩn hóa email có nhiều quy tắc; không tự coi `LOWER` là giải pháp chuẩn tuyệt đối cho mọi định danh.
+**Always verify** expression matching, collation, and the query plan. Choose a persisted normalized field if you want to avoid runtime function evaluation during writes/queries or need business-specific Unicode case-folding rules. Email normalization has subtleties; do not treat `LOWER` as a universal canonicalizer for every identifier.
 
-### 14.1. Date parsing trên hot predicate
+### 14.1. Date Parsing on Hot Predicates
 
-Nếu mọi query phải parse timestamp string thành number khi lọc, index/key schema có thể không khớp. Một field `createdAtEpochMs` dạng số nhất quán giúp query range/order đơn giản hơn.
+If every query must parse a timestamp string into a number while filtering, index/key schemas may not align. A consistent numeric `createdAtEpochMs` field simplifies range queries and sorting.
 
-Tuy nhiên migration cần xác minh toàn bộ document đã có đủ giá trị; không chuyển kiểu trên một phần data rồi so sai kết quả.
+However, migrations must verify that every document is backfilled; never convert types on only a subset of data and compare skewed results.
 
-## 15. LIKE và prefix search
+## 15. LIKE and Prefix Searches
 
-Một truy vấn tiền tố có thể có cơ hội dùng index tốt hơn truy vấn chứa chuỗi tùy vị trí, tùy collation/optimizer:
+A prefix query generally has a better chance of utilizing an index than an arbitrary substring search, depending on collation and optimizer behavior:
 
 ~~~sql
 WHERE o.referenceCode LIKE "ORD-2026%"
 ~~~
 
-So với:
+Versus:
 
 ~~~sql
 WHERE o.referenceCode LIKE "%2026%"
 ~~~
 
-Leading wildcard thường khiến một range scan theo prefix B-tree khó hiệu quả hơn. Nếu cần contains/full-text search, nên cân nhắc Search service hay thiết kế search index riêng, thay vì cố ép một secondary index thường giải quyết tất cả.
+A leading wildcard typically makes B-tree prefix range scans ineffective. If you need contains or full-text search, consider the Search service or a dedicated search index instead of forcing a standard secondary index to handle everything.
 
-Không khẳng định mọi dạng LIKE sẽ push down: hãy dùng `EXPLAIN` và kiểm thử parameterization.
+Never assume every `LIKE` pattern pushes down: check `EXPLAIN` and test with parameterized inputs.
 
-## 16. `IN`, `OR` và nhiều spans
+## 16. `IN`, `OR`, and Multiple Spans
 
 Query:
 
@@ -582,29 +582,29 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20
 ~~~
 
-Nếu index là:
+If the index is:
 
 ~~~text
 (customerId, status, createdAtEpochMs DESC)
 ~~~
 
-mỗi trạng thái có thể tương ứng một nhóm/range, và kết quả toàn cục cần merge/sort theo `createdAtEpochMs`. Không được giả định Query sẽ đọc đúng 20 index entries.
+each status may correspond to a separate group/range, requiring the global results to be merged/sorted by `createdAtEpochMs`. Never assume the Query engine reads only 20 index entries.
 
-Khi use case “mọi trạng thái, mới nhất trước”, index:
+For an "any status, newest first" use case, an index like:
 
 ~~~text
 (customerId, createdAtEpochMs DESC, status)
 ~~~
 
-có thể giúp duy trì thứ tự thời gian tốt hơn, nhưng status là residual filter có thể làm scan nhiều entries. Đo theo tỷ lệ từng status, số rows scanned và p95/p99.
+can preserve chronological order better, though `status` becomes a residual filter that might scan more entries. Measure across real status ratios, scanned row counts, and p95/p99.
 
-### 16.1. Không dàn nhiều OR thành SQL bằng string nối thiếu an toàn
+### 16.1. Do Not Unroll OR Clauses via Unsafe String Concatenation
 
-Hãy dùng parameterized SQL++ hoặc repository query binding thay vì ghép giá trị người dùng trực tiếp vào statement. Query injection là rủi ro correctness/bảo mật, không phải tối ưu.
+Use parameterized SQL++ or repository query bindings instead of concatenating user values into query strings. Query injection is a correctness and security risk, never an optimization.
 
-## 17. Array index cho predicate trên phần tử mảng
+## 17. Array Indexes for Array Element Predicates
 
-Một order có thể có:
+An order may contain:
 
 ~~~json
 {
@@ -615,7 +615,7 @@ Một order có thể có:
 }
 ~~~
 
-Tìm các order có tag:
+Finding orders with a specific tag:
 
 ~~~sql
 SELECT META(o).id AS id
@@ -623,7 +623,7 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE ANY tag IN o.tags SATISFIES tag = "express" END;
 ~~~
 
-Với workload thường xuyên như vậy, **array index** có thể phù hợp:
+For frequent workloads like this, an **array index** can be suitable:
 
 ~~~sql
 CREATE INDEX ix_orders_tags
@@ -633,13 +633,13 @@ ON `commerce`.`sales`.`orders`
 );
 ~~~
 
-Cú pháp ARRAY index và matcher/optimizer có những giới hạn theo version. Mọi order có nhiều tags có thể tạo nhiều index entries, tăng footprint và write cost. Nếu query còn lọc customer/sort theo time, cần đánh giá compound array index và plan thực tế; không tự nối thêm field tùy ý rồi cho rằng order pushdown sẽ hoạt động.
+Array index syntax and matcher/optimizer support have version-specific constraints. Orders with many tags generate multiple index entries, increasing index footprint and write cost. If the query also filters by customer or sorts by time, evaluate compound array indexes and inspect the actual plan; do not tack on arbitrary fields assuming sort pushdown will automatically work.
 
-## 18. Primary index không phải câu trả lời cho mọi query production
+## 18. A Primary Index Is Not the Answer for Production Queries
 
-Primary index có thể hỗ trợ truy vấn ad hoc hoặc trường hợp không có secondary index phù hợp, nhưng không biến một predicate chọn lọc trên triệu document thành query tối ưu.
+A primary index can assist ad-hoc queries or situations lacking a matching secondary index, but it does not turn a selective predicate over millions of documents into an efficient query.
 
-Một câu:
+A statement like:
 
 ~~~sql
 SELECT o.*
@@ -647,13 +647,13 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = "u-42";
 ~~~
 
-nếu chạy nhờ primary scan lớn, có thể gây tải không cần thiết.
+if backed by a large primary scan, can place unnecessary load on the cluster.
 
-Đối với workload sản xuất đã biết, ưu tiên **secondary index đúng predicate và projection**, xem `EXPLAIN` thay vì phụ thuộc primary index như một phương án mặc định. Đừng xóa primary index đang dùng bởi công cụ khác mà không kiểm kê phụ thuộc; đây là thay đổi vận hành riêng.
+For known production workloads, prefer **secondary indexes tailored to predicates and projections**, inspecting `EXPLAIN` instead of relying on a primary index by default. Do not drop a primary index used by other tooling without auditing dependencies; that is a separate operational change.
 
-## 19. Dùng EXPLAIN để kiểm chứng thiết kế index
+## 19. Using EXPLAIN to Verify Index Design
 
-Chạy cùng query và predicate thực tế:
+Run with the actual query shape and predicates:
 
 ~~~sql
 EXPLAIN
@@ -668,21 +668,21 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Trong plan, tìm thông tin tương đương (tên có thể khác theo phiên bản):
+In the plan, inspect the relevant operators (exact names vary by version):
 
-- **IndexScan/IndexScan3:** index nào được chọn, có spans chọn lọc không?
-- **Covers/index projection:** các field trả về có nằm trong index không?
-- **Fetch:** có fetch document đầy đủ sau index scan không?
-- **Filter:** còn predicate nào chỉ được áp sau scan/fetch?
-- **Order:** Query có phải sort lại không?
-- **Limit/Offset:** có thể giảm scan sớm không?
-- **Estimated cost/cardinality:** optimizer ước lượng bao nhiêu rows?
+- **IndexScan / IndexScan3:** which index is chosen, and are spans selective?
+- **Covers / index projection:** are all returned fields present in the index?
+- **Fetch:** is a full document fetch performed after the index scan?
+- **Filter:** are any predicates applied only after scan/fetch?
+- **Order:** must the Query engine re-sort results?
+- **Limit / Offset:** can the scan stop early?
+- **Estimated cost / cardinality:** how many rows does the optimizer estimate?
 
-Đừng chỉ nhìn tên index đã xuất hiện rồi kết luận tối ưu thành công. Một index được dùng nhưng scan hàng triệu entries vẫn có thể không đáp ứng mục tiêu.
+Do not see the right index name appear and immediately declare victory. An index that is selected yet scans millions of entries may still fail your target SLO.
 
-### 19.1. Phân biệt IndexScan với Fetch
+### 19.1. Distinguishing IndexScan from Fetch
 
-Ví dụ suy luận khái niệm:
+Conceptual execution flow:
 
 ~~~text
 IndexScan(ix_orders_customer_status_created)
@@ -691,44 +691,44 @@ IndexScan(ix_orders_customer_status_created)
   -> Limit(20)
 ~~~
 
-Đây là **sơ đồ minh họa**, không phải EXPLAIN JSON thật. Hãy xem liệu fetch/order có thể được giảm bằng index covering, query projection và thứ tự keys; đồng thời kiểm tra chi phí maintain index rộng hơn.
+This is an **illustrative sketch**, not actual `EXPLAIN` JSON output. Evaluate whether `Fetch` and `Order` can be reduced via covering indexes, query projections, and key ordering, while checking the maintenance cost of wider indexes.
 
-### 19.2. PLAN có thể đổi theo version và statistics
+### 19.2. Plans Can Change Across Versions and Statistics
 
-Optimizer có thể chọn plan khác khi dữ liệu, statistics, index state hoặc server version thay đổi. Không pin một plan trong tài liệu như cam kết vĩnh viễn. Nếu plan không như mong đợi, kiểm tra query form, index definition và khả năng cập nhật thống kê trong version tương ứng.
+The optimizer can choose a different plan when data volume, statistics, index state, or server version changes. Do not treat a plan snapshot in documentation as a permanent guarantee. If a plan regresses, inspect query structure, index definitions, and statistics updates supported in your version.
 
-## 20. Từ EXPLAIN đến profile/metrics chạy thật
+## 20. From EXPLAIN to Runtime Profiles and Metrics
 
-EXPLAIN mô tả kế hoạch dự kiến; latency thật còn phụ thuộc key distribution, CPU, I/O và queue. Khi cần sâu hơn, dùng profiling/query metrics được server hoặc SDK hỗ trợ ở phiên bản hiện tại.
+`EXPLAIN` describes the intended plan; actual runtime latency also depends on key distribution, CPU, I/O, and queueing. When deeper insight is needed, use query profiling/metrics supported by your current server or SDK version.
 
-Nên đo:
+Measure:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Query p50/p95/p99 | Trải nghiệm dưới tải và tail |
-| Index scan entries | Query phải xét bao nhiêu index entries |
-| Returned rows | Số row thực trả |
-| Fetch count/bytes | Chi phí lấy document từ Data service |
-| Query CPU/service time | Nút thắt ở Query |
-| Index CPU/scan latency | Nút thắt ở Index |
-| Data service read ops | Tải do fetch/KV |
-| Network response bytes | Projection tiết kiệm được bao nhiêu |
-| Timeout/error rate | Index mới có ổn định dưới tải không |
-| Write latency | Chi phí của index bổ sung trên mutation |
+| Query p50/p95/p99 | Latency experience under load and tail behavior |
+| Index scan entries | How many index entries the query evaluates |
+| Returned rows | Actual rows returned |
+| Fetch count/bytes | Cost of retrieving documents from the Data service |
+| Query CPU/service time | Bottlenecks in the Query service |
+| Index CPU/scan latency | Bottlenecks in the Index service |
+| Data service read ops | Load induced by fetches/KV |
+| Network response bytes | Bandwidth saved by projections |
+| Timeout/error rate | Stability of the new index under load |
+| Write latency | Cost of extra indexes on mutations |
 
-**Scanned entries / returned rows** là một tín hiệu hữu ích về scan amplification, nhưng số cụ thể có thể được báo theo operator/version khác nhau; không tự suy mọi index API đều có cùng metric name.
+**Scanned entries / returned rows** is a useful signal for scan amplification, though exact metric reporting varies by operator and version; do not assume every index API exposes identical metric names.
 
-## 21. Đo đường cơ sở trước khi tạo thêm index
+## 21. Measure a Baseline Before Adding More Indexes
 
-Không tối ưu chỉ vì thấy query mất 150 ms ở một lần chạy. Một baseline có giá trị ghi:
+Do not optimize simply because a query took 150 ms in a single manual run. A meaningful baseline records:
 
 ~~~text
-Use case: 20 order PAID mới nhất của customer
-Query: parameterized SQL++ theo customerId/status
-Dataset: 5 triệu orders, size distribution đã biết
-Index hiện tại: tên và DDL
-Load: 100, 300, 600 request/s
-Consistency: NOT_BOUNDED hoặc REQUEST_PLUS theo yêu cầu
+Use case: 20 most recent PAID orders for a customer
+Query: parameterized SQL++ by customerId/status
+Dataset: 5 million orders, known size distribution
+Current indexes: names and DDL
+Load: 100, 300, 600 requests/s
+Consistency: NOT_BOUNDED or REQUEST_PLUS per contract
 Result count: <=20
 Measurement: warm-up + steady state
 Metrics: p50/p95/p99, goodput, errors,
@@ -736,17 +736,17 @@ Metrics: p50/p95/p99, goodput, errors,
 Run ID: baseline-orders-recent
 ~~~
 
-Đây là **mẫu**, không phải số liệu đã đo. Sau tối ưu, giữ cùng dataset, key distribution, server topology, query semantics, consistency và load.
+This is a **template**, not measured data. After optimizing, hold dataset, key distribution, server topology, query semantics, consistency, and load constant.
 
-### 21.1. Đừng so query khác chức năng
+### 21.1. Do Not Compare Queries with Different Functionality
 
-Query A trả 20 row gồm 4 fields; query B trả 20 entity `SELECT *`. Nếu B chậm hơn, nguyên nhân có thể là data size/mapping, không chỉ index choice.
+Query A returns 20 rows with 4 fields; query B returns 20 full `SELECT *` entities. If B is slower, the difference may stem from payload size and mapping, not merely index selection.
 
-Một cải tiến hợp lệ cần giữ business fields cần thiết và auth/tenant conditions, hoặc giải thích rõ contract thay đổi.
+A valid improvement preserves required business fields and auth/tenant filters, or explicitly documents any contract change.
 
-## 22. Chọn index theo tần suất và selectivity
+## 22. Choose Indexes by Frequency and Selectivity
 
-Xem ba query:
+Consider three queries:
 
 ~~~text
 Q1  70% traffic: customerId + status, recent 20
@@ -754,7 +754,7 @@ Q2  20% traffic: customerId, recent 20
 Q3  10% traffic: status, recent 100
 ~~~
 
-Ứng viên:
+Candidates:
 
 ~~~text
 I1 (customerId, status, createdAtEpochMs DESC)
@@ -762,20 +762,20 @@ I2 (customerId, createdAtEpochMs DESC)
 I3 (status, createdAtEpochMs DESC)
 ~~~
 
-Không nhất thiết lập cả ba. Hãy hỏi:
+You do not necessarily need to build all three. Ask:
 
-1. SLO riêng từng query là gì?
-2. Q2 có đủ nhanh trên I1 với dữ liệu thực không?
-3. Q3 có tần suất/độ chọn lọc đáng đầu tư I3 không?
-4. Mỗi index làm tăng mutation latency, storage, memory ra sao?
-5. Index có trùng lặp gần như hoàn toàn với index khác không?
-6. Có thể sửa query hoặc dùng KV theo ID thay vì SQL++ không?
+1. What is the SLO for each query?
+2. Is Q2 fast enough on I1 with real data?
+3. Does Q3 have enough frequency/selectivity to justify I3?
+4. How does each index affect mutation latency, storage, and memory?
+5. Is an index nearly redundant with another index?
+6. Can the query be rewritten or served by KV ID lookup instead of SQL++?
 
-**Portfolio index** là một bài toán tối ưu toàn hệ thống, không phải một index cho mỗi câu query theo thói quen.
+An **index portfolio** is a system-wide optimization problem, not habitually creating one index per query.
 
-## 23. Spring Data derived query ảnh hưởng SQL++ thật
+## 23. How Spring Data Derived Queries Affect Actual SQL++
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -825,7 +825,7 @@ public interface OrderRepository
 }
 ~~~
 
-Gọi với sort/paging:
+Calling with sort/paging:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -841,39 +841,39 @@ var orders = repository.findByCustomerIdAndStatus(
 );
 ~~~
 
-Cú pháp derived query, sort và return type cần kiểm tra theo Spring Data release. Điểm mấu chốt là **index phải phù hợp với SQL++ thật sự phát sinh**, gồm field names do mapping quy đổi, type filters, pagination và sorting.
+Derived query syntax, sorting, and return types should be checked against your Spring Data release. The key point is that **the index must match the actual SQL++ generated**, including mapped field names, type filters, pagination, and sorting.
 
-### 23.1. Đừng đoán SQL++ từ tên method
+### 23.1. Do Not Guess SQL++ from the Method Name
 
-Khi tối ưu:
+When optimizing:
 
-- Bật log/observability của query ở môi trường test theo khả năng phiên bản.
-- Xác nhận statement thực và parameter binding.
-- Kiểm tra `EXPLAIN` trên statement đó.
-- So khớp field mapping (Java property vs JSON field).
-- Kiểm tra các điều kiện type discriminator được mapper thêm.
-- Xem `Page`/count query có khiến hệ thống phát thêm query ngoài SELECT chính không.
+- Enable query logging/observability in a test environment as supported by your version.
+- Confirm the exact statement and parameter bindings.
+- Run `EXPLAIN` on that generated statement.
+- Reconcile field mappings (Java property vs. JSON field).
+- Check any type discriminator predicates added by the mapper.
+- Check whether `Page`/count queries issue extra queries beyond the main `SELECT`.
 
-Một index chỉ tối ưu SELECT nhưng count query trong pagination vẫn phải scan rộng có thể khiến endpoint chậm. Nếu chỉ cần “có thêm trang hay không”, cân nhắc Slice hoặc cursor pagination theo API/version thích hợp.
+An index that optimizes the `SELECT` while a pagination count query still scans broadly can keep the endpoint slow. If you only need "is there a next page?", consider `Slice` or cursor pagination as supported by your API/version.
 
-## 24. Mapping type filter và partial index
+## 24. Mapping Type Filters and Partial Indexes
 
-Spring Data Couchbase thường có type information/discriminator để phân biệt entity; ở một số đường query, framework có thể thêm predicate lọc theo type. Nếu index partial chỉ dựa trên `docType="order"` do ứng dụng tự thêm, còn generated SQL++ chỉ lọc theo metadata type khác, optimizer không thể tự đoán hai loại bằng nhau.
+Spring Data Couchbase typically uses type metadata/discriminators to distinguish entities; in some query paths, the framework adds a type-filter predicate automatically. If a partial index filters only on an application-added `docType="order"` while generated SQL++ filters on a different type metadata field, the optimizer cannot deduce that the two conditions are equivalent.
 
-Lựa chọn:
+Options:
 
-1. Thiết kế index theo predicate thật mà Spring Data phát ra.
-2. Sử dụng field `docType` nhất quán trong entity/query nếu nghiệp vụ cần.
-3. Kiểm tra cụ thể `@Query`, derived methods và type discriminator theo version.
-4. Không sửa/xóa type metadata để làm query “nhanh” nếu phá entity mapping.
+1. Design indexes matching the real predicates emitted by Spring Data.
+2. Consistently use `docType` in both entities and queries where business logic needs it.
+3. Verify `@Query`, derived methods, and type discriminators for your specific version.
+4. Never strip or alter type metadata just to make a query "faster" if it breaks entity mapping.
 
-Đây là ví dụ vì sao nên xem **SQL++ thực tế**, không chỉ nhìn Java method.
+This illustrates why you should inspect the **actual SQL++**, not just the Java method signature.
 
-## 25. `@Query` và projection có chủ đích
+## 25. `@Query` and Intentional Projections
 
-Khi derived query khó kiểm soát statement hoặc cần projection chuyên biệt, Spring Data Couchbase hỗ trợ `@Query` trong các phiên bản phù hợp.
+When derived queries are difficult to control or require custom projections, Spring Data Couchbase supports `@Query` in compatible versions.
 
-Một mẫu có thể dùng các biến SpEL do Spring Data cung cấp:
+A pattern may use Spring Data SpEL variables:
 
 ~~~java
 import java.util.List;
@@ -893,13 +893,13 @@ public interface OrderQueryRepository
 }
 ~~~
 
-Đoạn này **minh họa** cơ chế tạo entity SELECT và type filter, không phải khẳng định đoạn query luôn phủ index hay không có FETCH. `selectEntity` thường cần entity fields đầy đủ. Cần kiểm tra SpEL placeholders, kết quả generated query và version đang sử dụng.
+This snippet **illustrates** entity SELECT generation and type filtering; it does not claim the query is automatically covered or fetch-free. `selectEntity` usually requires full entity fields. Always verify SpEL placeholders, generated query output, and your exact library version.
 
-Với projection ít field, có thể dùng SQL++ trực tiếp qua SDK `Cluster.query`, DTO mapping theo contract và named parameters. Không lấy chuỗi input người dùng ghép vào câu SQL++.
+For narrow projections, you can execute SQL++ directly via SDK `Cluster.query`, map to a contract DTO, and use named parameters. Never concatenate user input strings into SQL++.
 
-## 26. SDK SQL++ với parameter binding
+## 26. SDK SQL++ with Parameter Binding
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -946,210 +946,210 @@ public final class RecentOrderQuery {
 }
 ~~~
 
-**Lưu ý:** `REQUEST_PLUS` là ví dụ cho use case yêu cầu query đợi index cập nhật theo contract. Nó có thể làm tăng latency và không cần thiết cho mọi màn hình lịch sử. Trong benchmark phải so đúng consistency requirement; dùng mặc định/`NOT_BOUNDED` khi business cho phép và đánh giá chi phí tương ứng.
+**Note:** `REQUEST_PLUS` is shown for use cases whose contract requires waiting for index updates. It can add latency and is unnecessary for every history screen. Benchmarks must compare matching consistency requirements; use default/`NOT_BOUNDED` when business rules allow and measure its cost accordingly.
 
-### 26.1. SQL string và scope
+### 26.1. SQL Strings and Scope
 
-Câu ví dụ định danh đủ bucket/scope/collection. Với query context và namespace khác, SQL++ có thể tham chiếu ngắn hơn; luôn kiểm tra đường thực tế và RBAC.
+The example qualifies bucket/scope/collection explicitly. With different query contexts and namespaces, SQL++ references can be shorter; always verify the actual resolution path and RBAC permissions.
 
-## 27. Query scan consistency và độ trễ index
+## 27. Query Scan Consistency and Index Lag
 
-SQL++ Query service dùng Index service; các mutation KV có thể được index bất đồng bộ. Những khái niệm thường gặp:
+The SQL++ Query service relies on the Index service; KV mutations are indexed asynchronously. Common consistency modes:
 
-- `NOT_BOUNDED`: không đòi index scan đợi tới mức mutation mới nhất theo request.
-- `REQUEST_PLUS`: yêu cầu độ mới index phù hợp contract tại lúc query bắt đầu, có thể cần chờ.
-- Token-based consistency: ràng buộc index nhìn thấy một số mutation xác định, khi SDK/API hỗ trợ.
+- `NOT_BOUNDED`: does not wait for index scans to catch up to the latest mutations at request time.
+- `REQUEST_PLUS`: requires index freshness per contract at query start, which may wait for indexing.
+- Token-based consistency: constrains the index scan to reflect specific known mutations, where supported by the SDK/API.
 
-**Không loại bỏ consistency chỉ để giảm p99** nếu endpoint cần read-after-write. Cũng không đặt `REQUEST_PLUS` trên mọi query vì tưởng nó làm index “nhanh hơn”; đây là lựa chọn về **độ mới dữ liệu**, không phải tối ưu index geometry.
+**Do not drop required consistency just to lower p99** if an endpoint requires read-after-write. Conversely, do not apply `REQUEST_PLUS` to every query thinking it makes indexes "faster"; it is a **data freshness** setting, not an index-geometry optimization.
 
-Với document key đã biết, dùng KV GET khi phù hợp, tránh phụ thuộc index visibility không cần thiết.
+When the document key is known, use KV GET where appropriate to avoid unnecessary index visibility dependencies.
 
-## 28. Indexes làm tăng chi phí ghi
+## 28. Indexes Increase Write Costs
 
-Mỗi index thêm vào collection có thể tạo công việc khi document được insert/update/delete/expire, tùy field và engine. Một index cover nhiều field có thể chiếm thêm disk, memory và tài nguyên Index service.
+Every index added to a collection can generate extra work when documents are inserted, updated, deleted, or expired, depending on indexed fields and engine behavior. A wide covering index consumes additional disk, memory, and Index service resources.
 
-Bảng đánh đổi:
+Trade-off table:
 
-| Tối ưu đọc | Chi phí tiềm ẩn |
+| Read Optimization | Potential Cost |
 | --- | --- |
-| Composite index hẹp | Duy trì thêm entries khi ghi |
-| Covering index rộng | Index size lớn hơn, tốn tài nguyên |
-| Partial index | Chỉ mục nhỏ hơn nhưng query phải match predicate |
-| Expression index | Tính/duy trì expression và storage |
-| Array index | Nhiều entries cho nhiều phần tử |
-| Nhiều index tương tự | Write amplification và overhead vận hành |
-| Index replicas/partitioning | Tài nguyên, topology và behavior theo version |
+| Narrow composite index | Extra entry maintenance on writes |
+| Wide covering index | Larger index size, higher resource usage |
+| Partial index | Smaller index, but queries must match predicate |
+| Expression index | Expression computation/maintenance and storage |
+| Array index | Multiple index entries per array elements |
+| Multiple overlapping indexes | Write amplification and operational overhead |
+| Index replicas/partitioning | Resource, topology, and version-specific behavior |
 
-Vì vậy đánh giá cả **write p95/p99, mutation throughput, index memory/disk và backlog**, không chỉ query p50.
+Therefore, evaluate **write p95/p99, mutation throughput, index memory/disk, and mutation backlog**, not just query p50.
 
-### 28.1. Đo tốc độ ghi sau khi thêm index
+### 28.1. Measure Write Speed After Adding Indexes
 
-Nếu service có 80% GET, 20% UPSERT, một index có thể giảm query latency nhưng tăng độ trễ của một nhóm writes. Chạy một workload mixed đủ đại diện, không chỉ SELECT query đơn lẻ.
+If a service has 80% GETs and 20% UPSERTs, a new index might improve query latency while slowing down a subset of writes. Run a representative mixed workload, not an isolated SELECT-only benchmark.
 
-## 29. Index build và rollout trong production
+## 29. Index Build and Rollout in Production
 
-Một thay đổi index có vòng đời riêng:
+An index change has its own lifecycle:
 
 ~~~mermaid
 flowchart TD
-    A["Chốt query và baseline"] --> B["Soạn DDL / quyền"]
-    B --> C["Build trên staging gần production"]
-    C --> D["EXPLAIN + correctness test"]
-    D --> E["Load test read và write"]
-    E --> F{"Đạt SLO, resource budget?"}
-    F -- "Không" --> G["Điều chỉnh index/SQL"]
-    F -- "Có" --> H["Rollout production có quan sát"]
-    H --> I["Xác minh index online và plan"]
-    I --> J["Đánh giá loại bỏ index cũ nếu an toàn"]
+    A["Lock query and baseline"] --> B["Author DDL / permissions"]
+    B --> C["Build on production-like staging"]
+    C --> D["EXPLAIN + correctness tests"]
+    D --> E["Load test reads and writes"]
+    E --> F{"Meets SLO and resource budget?"}
+    F -- "No" --> G["Adjust index/SQL"]
+    F -- "Yes" --> H["Observed production rollout"]
+    H --> I["Verify index online and plan"]
+    I --> J["Evaluate dropping old index if safe"]
 ~~~
 
-Khi build index trên dataset lớn, có thể phát sinh CPU/I/O và tăng tải Index service. Cần:
+Building indexes on large datasets can consume significant CPU/I/O and raise Index service load. You should:
 
-1. Thông báo/điều phối với vận hành.
-2. Đánh giá capacity và thời gian xây dựng.
-3. Chọn tính năng defer build/batch build nếu phù hợp phiên bản và quy trình.
-4. Theo dõi trạng thái index cho đến khi online.
-5. Triển khai application change chỉ khi index đã sẵn sàng nếu query phụ thuộc nó.
-6. Quan sát p95/p99, errors và Index/Data resource sau rollout.
-7. Không xóa index cũ ngay trước khi chứng minh không còn query cần nó.
+1. Coordinate and communicate with operations.
+2. Estimate capacity and build duration.
+3. Use deferred build / batch build features when supported by your version and workflow.
+4. Monitor index build progress until online.
+5. Deploy dependent application changes only after the index is ready.
+6. Monitor p95/p99, errors, and Index/Data resource usage post-rollout.
+7. Never drop an old index until proving no queries still depend on it.
 
-**Không chạy `DROP INDEX` hoặc tạo hàng chục index trực tiếp trên production chỉ để thử.**
+**Never run `DROP INDEX` or create dozens of experimental indexes directly in production.**
 
-## 30. Index hints chỉ nên dùng sau khi hiểu optimizer
+## 30. Use Index Hints Only After Understanding the Optimizer
 
-Một số phiên bản SQL++ có cú pháp hint như `USE INDEX` để hướng optimizer cân nhắc chỉ mục cụ thể.
+Some SQL++ versions support hints like `USE INDEX` to guide the optimizer toward a specific index.
 
-Có thể hữu ích khi:
+Hints can be useful when:
 
-- Optimizer chọn index không như mong đợi dù statistics/DDL đúng.
-- Cần workaround tạm thời cho một query quan trọng.
-- Có bằng chứng benchmark và đã thử tối ưu predicate/index.
+- The optimizer selects an unexpected index despite accurate statistics and DDL.
+- A temporary workaround is needed for a critical query.
+- Benchmark evidence exists and predicate/index tuning has already been explored.
 
-Nhưng hint có rủi ro: khi dữ liệu, schema, index hoặc server version đổi, forced plan có thể trở nên kém. Không dùng hint như “cách sửa đầu tiên” thay vì `EXPLAIN`, query rewrite và statistics/index health.
+However, hints carry risk: as data, schemas, indexes, or server versions evolve, a forced plan can become suboptimal. Do not use hints as a "first fix" ahead of `EXPLAIN`, query rewrites, and statistics/index health checks.
 
-### 30.1. Cập nhật statistics không phải phương thuốc vạn năng
+### 30.1. Updating Statistics Is Not a Cure-All
 
-Một số bản Couchbase có cơ chế optimizer statistics và lệnh quản trị tương ứng. Chúng có thể giúp estimation, nhưng không sửa một index thiếu leading key hay truy vấn không có sargable predicate.
+Some Couchbase versions provide optimizer statistics and corresponding management commands. They can improve cardinality estimates, but cannot fix an index missing a leading key or a query lacking sargable predicates.
 
-Đối chiếu syntax/version và đo lại trước khi kết luận. Không chạy thống kê trên cluster tải cao mà không hiểu chi phí vận hành.
+Verify syntax for your version and re-measure before drawing conclusions. Do not run statistics collection on a heavily loaded cluster without understanding the operational cost.
 
-## 31. Kiểm thử kết quả trước khi đo tốc độ
+## 31. Verify Result Correctness Before Measuring Speed
 
-Tối ưu index phải **không thay đổi tập kết quả và thứ tự nghiệp vụ**.
+Index optimization must **preserve the exact result set and business ordering**.
 
-Các test nên bao phủ:
+Tests should cover:
 
-1. Customer không có order: kết quả rỗng.
-2. Khách hàng có nhiều status: filter đúng.
-3. Hai order cùng createdAt: tie-breaker ổn định.
-4. Trường sort NULL/MISSING (nếu schema cho phép).
-5. Status IN nhiều giá trị: sort toàn cục đúng.
-6. Customer thuộc tenant khác: không bị lộ.
-7. Document mới ghi và query ngay: consistency theo contract.
-8. Phân trang sâu: không bỏ/lặp item ngoài quy tắc khi dữ liệu ổn định.
-9. Entity Spring Data type filter: không lọc thiếu tài liệu đúng.
-10. Index chưa online: có hành vi error/fallback đã thiết kế.
+1. Customer with no orders: empty result.
+2. Customer with multiple statuses: accurate filtering.
+3. Two orders sharing `createdAt`: deterministic tie-breaker.
+4. NULL/MISSING sort fields (if permitted by schema).
+5. `status IN` multiple values: accurate global sort.
+6. Customer in another tenant: never leaked.
+7. Newly written document queried immediately: matches consistency contract.
+8. Deep pagination: no unexpected gaps or duplicates when data is stable.
+9. Spring Data entity type filter: does not omit valid documents.
+10. Index offline: follows designed error/fallback behavior.
 
-Nên tạo **test data nhỏ có expected order rõ ràng** rồi chạy các biến thể query. Không dùng performance test làm cách duy nhất xác minh correctness.
+Create a **small test dataset with deterministic expected ordering** and run query variants against it. Never rely solely on performance tests to verify correctness.
 
-## 32. Integration test cho index và SQL++
+## 32. Integration Testing Indexes and SQL++
 
-Một test trong môi trường riêng có thể:
+An isolated integration test can follow:
 
 ~~~text
 Arrange
-  - Tạo đúng bucket/scope/collection test.
-  - Provision index cần thiết.
-  - Chờ index online.
-  - Ghi dataset đã biết: customer, status, timestamp, total.
+  - Provision test bucket/scope/collection.
+  - Provision required index.
+  - Wait for index to come online.
+  - Write known dataset: customer, status, timestamp, total.
 
 Act
-  - Query bằng parameters.
-  - Dùng scan consistency phù hợp test vừa ghi.
+  - Execute parameterized query.
+  - Use scan consistency appropriate for testing newly written data.
 
 Assert
-  - Đúng row IDs, fields và ORDER BY.
-  - LIMIT đúng.
-  - Không lọt row tenant/status khác.
-  - EXPLAIN kiểm tra plan nếu cần.
+  - Exact row IDs, fields, and ORDER BY.
+  - Correct LIMIT.
+  - No leakage from other tenants/statuses.
+  - Inspect EXPLAIN plan if needed.
 
 Cleanup
-  - Xóa document test và resource riêng an toàn.
+  - Delete test documents and isolated test resources safely.
 ~~~
 
-Khi test `EXPLAIN`, tránh assert toàn bộ JSON plan byte-for-byte: plan có thể đổi theo version/optimizer. Nếu muốn regression guard, kiểm tra các đặc điểm quan trọng như index name, tránh primary scan, operator fetch/order không mong đợi, rồi review khi nâng version.
+When testing `EXPLAIN`, avoid byte-for-byte assertions on the full JSON plan: plans can shift across versions/optimizers. For regression guards, assert key properties—such as index name, absence of primary scan, and absence of unexpected fetch/order operators—and review during version upgrades.
 
-## 33. Benchmark trước/sau: ba trục hiệu năng
+## 33. Before/After Benchmarking: Three Performance Axes
 
-Bài trước đã nhấn mạnh baseline **độ trễ, thông lượng và dữ liệu truyền**; khi đánh giá index, cần bổ sung scan/fetch và write amplification.
+The previous lesson emphasized baselining **latency, throughput, and data transferred**; when evaluating indexes, also track scan/fetch counts and write amplification.
 
 | Metric | Baseline | Candidate |
 | --- | --- | --- |
-| Query p50/p95/p99 | Đo dưới tải tương đương | Đo lại |
-| Goodput query req/s | Số query hữu ích | Số query hữu ích |
-| Unexpected errors/timeouts | Phân loại rõ | Phân loại rõ |
-| Index entries scanned | Theo profile/metric | So với baseline |
-| Document fetch count | Theo plan/metric | Xem có giảm |
-| Response bytes | Projection giữ nguyên | So sánh cùng contract |
-| Query/Index CPU/memory | Trước index | Sau index |
-| Index disk/footprint | Trước | Sau |
-| KV write p95/p99 | Trước | Sau |
-| Write throughput | Trước | Sau |
+| Query p50/p95/p99 | Measured under equivalent load | Re-measured |
+| Goodput query req/s | Useful queries/s | Useful queries/s |
+| Unexpected errors/timeouts | Clearly classified | Clearly classified |
+| Index entries scanned | From profile/metrics | Compare vs. baseline |
+| Document fetch count | From plan/metrics | Check for reduction |
+| Response bytes | Same projection | Compare under same contract |
+| Query/Index CPU/memory | Before index | After index |
+| Index disk/footprint | Before | After |
+| KV write p95/p99 | Before | After |
+| Write throughput | Before | After |
 
-Ví dụ số liệu **giả định**, không phải benchmark thực tế:
+**Hypothetical** example numbers, not an actual benchmark:
 
-| Metric | Chưa tối ưu | Sau index cover |
+| Metric | Unoptimized | After Covering Index |
 | --- | ---: | ---: |
 | Query p95 | 170 ms | 38 ms |
 | Query p99 | 350 ms | 85 ms |
-| Scan entries/query | 25.000 | 70 |
-| Fetch docs/query | 2.000 | 0 |
-| Index footprint thêm | 0 | 1,2 GiB |
+| Scan entries/query | 25,000 | 70 |
+| Fetch docs/query | 2,000 | 0 |
+| Additional index footprint | 0 | 1.2 GiB |
 | Write p95 | 18 ms | 21 ms |
 
-Nếu đây là kết quả thực, cần xét lợi ích đọc so với chi phí index/write và tài nguyên. Chỉ báo p95 giảm mà bỏ write regression là chưa đầy đủ.
+If these were real results, you would weigh the read gains against index/write costs and resource footprint. Reporting only that p95 dropped while ignoring a write regression is incomplete.
 
-## 34. Chẩn đoán những tình huống thường gặp
+## 34. Diagnosing Common Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Query lọc customer rất chậm | Không có index leading `customerId` | `EXPLAIN`, spans |
-| Index đúng tên nhưng vẫn sort | Thứ tự key không phục vụ ORDER BY; nhiều ranges | Operator Order, query predicates |
-| LIMIT 20 vẫn scan nhiều entries | Residual filter hoặc sorting | Scan/fetch/limit pushdown |
-| Query `SELECT *` fetch nhiều | Index không cover entity fields | Projection/cover, đo index width |
-| Index partial không được chọn | Query không bao hàm WHERE của index | Kiểm tra predicate thực |
-| Query dùng `LOWER(email)` chậm | Index trên raw email không match expression | Expression/normalized index |
-| `status IN` top 20 chậm | Nhiều spans, merge/sort | Đổi index strategy theo workload |
-| Trang sâu OFFSET chậm | Bỏ qua nhiều rows | Keyset pagination |
-| Derived query khác SQL viết tay | Mapping, type filter, sort/page khác | Ghi query phát sinh |
-| Query trả thiếu dữ liệu vừa ghi | Index consistency chưa đủ | `REQUEST_PLUS`/token semantics |
-| Index tạo xong nhưng query lỗi | Build chưa online, quyền/schema | Trạng thái index, Query plan |
-| Write p99 tăng sau thêm index | Write amplification, Index service load | Mixed benchmark |
-| Index size tăng quá nhanh | Cover nhiều fields, array entries, trùng index | Review definitions/footprint |
-| Optimizer chọn index khác dự kiến | Statistics, selectivity, version | EXPLAIN/profile, cập nhật thống kê phù hợp |
-| Không cải thiện dù query index tốt | Bottleneck ở app/network/DTO | Trace end-to-end |
-| GET theo ID đang dùng SQL++ | Chọn sai đường truy cập | Dùng KV repository.findById/SDK get |
+| Customer filter query is very slow | No index leading with `customerId` | `EXPLAIN`, spans |
+| Right index used, yet still sorts | Key order doesn't match ORDER BY; multiple ranges | `Order` operator, query predicates |
+| LIMIT 20 still scans many entries | Residual filter or sorting | Scan/fetch/limit pushdown |
+| `SELECT *` query fetches heavily | Index does not cover entity fields | Projection/covering, index width |
+| Partial index not selected | Query does not subsume index WHERE | Inspect actual predicates |
+| `LOWER(email)` query is slow | Plain email index doesn't match expression | Expression/normalized index |
+| `status IN` top 20 is slow | Multiple spans, merge/sort | Adjust index strategy to workload |
+| Deep OFFSET page is slow | Skipping many rows | Keyset pagination |
+| Derived query differs from hand-written SQL | Mapping, type filter, sort/page differences | Log generated query |
+| Query misses newly written data | Insufficient index consistency | `REQUEST_PLUS` / token semantics |
+| Query fails after index creation | Index not yet online, permissions/schema | Index status, Query plan |
+| Write p99 rises after adding index | Write amplification, Index service load | Mixed workload benchmark |
+| Index size grows too rapidly | Wide covering fields, array entries, duplicates | Review definitions/footprint |
+| Optimizer picks unexpected index | Statistics, selectivity, version | EXPLAIN/profile, update stats appropriately |
+| No improvement despite good index | Bottleneck in app/network/DTO | End-to-end trace |
+| GET by ID is using SQL++ | Wrong access path | Use KV `repository.findById` / SDK `get` |
 
-### 34.1. Cây quyết định
+### 34.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["SQL++ WHERE/ORDER BY chậm"] --> B{"Đã biết exact document ID?"}
-    B -- "Có" --> C["Ưu tiên KV get/findById"]
-    B -- "Không" --> D["Chạy EXPLAIN"]
-    D --> E{"Index có leading predicate phù hợp?"}
-    E -- "Không" --> F["Thiết kế composite/partial index"]
-    E -- "Có" --> G{"Có Sort/Fetch/scan rộng?"}
-    G -- "Có" --> H["Xem order, cover, range và projection"]
-    G -- "Không" --> I["Kiểm tra Query/Index resource + app mapping"]
-    F --> J["Benchmark read + write + consistency"]
+    A["SQL++ WHERE/ORDER BY is slow"] --> B{"Exact document ID known?"}
+    B -- "Yes" --> C["Prefer KV get/findById"]
+    B -- "No" --> D["Run EXPLAIN"]
+    D --> E{"Index has matching leading predicate?"}
+    E -- "No" --> F["Design composite/partial index"]
+    E -- "Yes" --> G{"Extra Sort/Fetch/broad scan?"}
+    G -- "Yes" --> H["Review order, covering, range, and projection"]
+    G -- "No" --> I["Check Query/Index resources + app mapping"]
+    F --> J["Benchmark reads + writes + consistency"]
     H --> J
     I --> J
 ~~~
 
-## 35. Bài tập thực hành: hệ thống đơn hàng
+## 35. Practice Exercise: Order System
 
-Ứng dụng có:
+The application has:
 
 ~~~text
 commerce.sales.orders
@@ -1157,72 +1157,71 @@ commerce.sales.invoices
 commerce.checkout.carts
 ~~~
 
-Truy vấn:
+Queries:
 
-- Q1: 20 đơn PAID mới nhất của customer.
-- Q2: 20 đơn mới nhất của customer, bất kể status.
-- Q3: 100 đơn PAID mới nhất toàn hệ thống.
-- Q4: Top 20 order với `total >= threshold`, sắp xếp theo ngày tạo.
-- Q5: Filter theo `LOWER(email)`.
-- Q6: Find order theo document ID.
-- Q7: Phân trang history theo cursor.
-- Q8: Lọc order có tag `express`.
+- Q1: 20 most recent PAID orders for a customer.
+- Q2: 20 most recent orders for a customer, regardless of status.
+- Q3: 100 most recent PAID orders system-wide.
+- Q4: Top 20 orders with `total >= threshold`, sorted by creation date.
+- Q5: Filter by `LOWER(email)`.
+- Q6: Find order by document ID.
+- Q7: Cursor-based history pagination.
+- Q8: Filter orders containing tag `express`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao Q6 nên dùng KV thay vì tạo GSI cho `META().id`?
-2. Đề xuất composite index cho Q1; phân tích leading equality và sort key.
-3. Vì sao Q2 không chắc được tối ưu tốt bởi index của Q1?
-4. Vì sao `status IN [...]` có thể làm mất ưu thế sort của index bắt đầu bằng status?
-5. So sánh hai index `(customerId,total,createdAt)` và `(customerId,createdAt,total)` cho Q4.
-6. Khi nào nên thêm `total` vào covering index? Khi nào không nên?
-7. Vì sao partial index cần predicate tương ứng trong query?
-8. Q5 nên dùng expression index hay normalized field, và trade-off gì?
-9. Q7 cần tie-breaker nào để paging không nhập nhằng?
-10. Với Q8, array index có thể tạo chi phí ghi gì?
-11. Tại sao `LIMIT 20` không đồng nghĩa chỉ scan 20 entries?
-12. Hãy dùng `EXPLAIN` để kiểm tra index name, spans, Fetch, Order và Limit.
-13. Thiết kế baseline p95/p99 + scan/fetch + write p95 trước/sau thêm index.
-14. Nếu index mới khiến query nhanh nhưng update order chậm hơn 30%, cần điều tra gì?
-15. Nếu query qua repository trả entity đủ fields, tại sao index cover vài fields có thể chưa loại được Fetch?
+1. Why should Q6 use KV instead of creating a GSI on `META().id`?
+2. Propose a composite index for Q1; analyze leading equality keys and sort key.
+3. Why might Q2 not be optimally served by Q1's index?
+4. Why can `status IN [...]` defeat the sort advantage of an index starting with `status`?
+5. Compare `(customerId, total, createdAt)` vs. `(customerId, createdAt, total)` for Q4.
+6. When should `total` be added to a covering index? When should it not?
+7. Why does a partial index require the corresponding predicate in the query?
+8. Should Q5 use an expression index or a normalized field, and what are the trade-offs?
+9. What tie-breaker does Q7 need to avoid ambiguous pagination?
+10. For Q8, what write costs can an array index introduce?
+11. Why does `LIMIT 20` not automatically mean scanning only 20 entries?
+12. How would you use `EXPLAIN` to verify index name, spans, Fetch, Order, and Limit?
+13. Design a before/after baseline measuring p95/p99 + scan/fetch + write p95 when adding an index.
+14. If a new index speeds up queries yet slows order updates by 30%, what should you investigate?
+15. If a repository query returns full entities, why might an index covering a few fields still not eliminate Fetch?
 
-**Định hướng:** mỗi query cần được hiểu theo predicate, sort, projection và độ chọn lọc. Đầu tư index theo workload/SLO, kiểm tra plan và đo đủ read/write/consistency; không tạo index chỉ vì field xuất hiện trong SELECT.
+**Guidance:** understand each query by its predicates, sort, projection, and selectivity. Invest in indexes based on workload and SLOs, inspect plans, and measure reads, writes, and consistency together—never index a field just because it appears in `SELECT`.
 
-## 36. Checklist production
+## 36. Production Checklist
 
-- [ ] Biết rõ từng use case có document ID hay cần query predicate.
-- [ ] Đã đọc SQL++ thật của repository/template/SDK, không chỉ tên method.
-- [ ] Đã xác định bucket/scope/collection và type filters.
-- [ ] Đã phân loại equality, range, IN/OR và order fields.
-- [ ] Composite index có leading keys phục vụ các query thường gặp.
-- [ ] ORDER BY nhiều trường có tie-breaker ổn định khi cần paging.
-- [ ] Đã kiểm tra DESC/ASC, null/missing và kiểu dữ liệu sort.
-- [ ] LIMIT/OFFSET được đánh giá theo mức scan thực.
-- [ ] Có xem xét cursor pagination cho trang sâu.
-- [ ] Covering index chỉ thêm fields có lợi ích đáng chi phí.
-- [ ] Partial index có query predicate tương ứng.
-- [ ] Expression/array index được dùng đúng nhu cầu và version.
-- [ ] Không xem primary index như phương án mặc định production.
-- [ ] EXPLAIN cho thấy index, spans, Fetch, Order và Limit phù hợp.
-- [ ] Có profile/metrics thật, không chỉ EXPLAIN.
-- [ ] Kiểm tra query cardinality/selectivity trên dữ liệu đại diện.
-- [ ] Consistency được giữ theo business contract khi benchmark.
-- [ ] Không gỡ CAS/TTL/security filter chỉ để tăng tốc.
-- [ ] Đo read p50/p95/p99, throughput, errors, bytes.
-- [ ] Đo write p95/p99, index footprint và Index service load.
-- [ ] Kiểm tra duplicate/unneeded indexes.
-- [ ] Có kế hoạch build index staging, rollout, trạng thái online và rollback.
-- [ ] Không DROP index đang được dùng khi chưa kiểm kê.
-- [ ] Query parameters được bind an toàn, không nối input vào SQL string.
-- [ ] Đã kiểm thử correctness, sort order, pagination và tenant isolation.
-- [ ] Có regression test cho generated query/mapping khi nâng Spring Data/Server.
-- [ ] Lưu baseline/run ID/config và so candidate cùng workload.
+- [ ] Clearly distinguish which use cases have a document ID vs. require query predicates.
+- [ ] Inspect actual SQL++ from repository/template/SDK, not just method names.
+- [ ] Verify bucket/scope/collection and type filters.
+- [ ] Classify equality, range, IN/OR, and sort fields.
+- [ ] Composite indexes lead with keys serving frequent queries.
+- [ ] Multi-field ORDER BY includes a stable tie-breaker when paginating.
+- [ ] Verify DESC/ASC direction, null/missing handling, and sort data types.
+- [ ] Evaluate LIMIT/OFFSET against actual scan volume.
+- [ ] Consider cursor pagination for deep pages.
+- [ ] Covering indexes only include fields whose read benefit justifies the cost.
+- [ ] Partial indexes have matching query predicates.
+- [ ] Expression/array indexes used strictly where needed and supported by version.
+- [ ] Primary indexes are not treated as the default production strategy.
+- [ ] EXPLAIN confirms appropriate index, spans, Fetch, Order, and Limit.
+- [ ] Runtime profiles/metrics collected, not just EXPLAIN.
+- [ ] Cardinality/selectivity verified on representative data.
+- [ ] Consistency matches business contract during benchmarks.
+- [ ] CAS/TTL/security filters never removed just for speed.
+- [ ] Measure read p50/p95/p99, throughput, errors, and bytes.
+- [ ] Measure write p95/p99, index footprint, and Index service load.
+- [ ] Audit for duplicate or unneeded indexes.
+- [ ] Staging index build, rollout plan, online verification, and rollback ready.
+- [ ] Never DROP an index in use without dependency checks.
+- [ ] Query parameters safely bound, never concatenated into SQL strings.
+- [ ] Correctness, sort order, pagination, and tenant isolation tested.
+- [ ] Regression tests for generated queries/mappings across Spring Data/Server upgrades.
+- [ ] Baseline, run ID, and config archived, and candidates compared on the same workload.
 
-## 37. Tổng kết
+## 37. Summary
 
-Tối ưu chỉ mục SQL++ trong **Spring Data Couchbase** bắt đầu từ **điều kiện lọc và thứ tự sắp xếp thực tế**, không phải từ việc thêm index cho mọi field. Một composite index phù hợp thường kết hợp equality prefix với sort/range keys; covering index có thể tránh fetch, partial index thu hẹp tập document và expression/array index xử lý các predicate đặc biệt.
+Optimizing SQL++ indexes in **Spring Data Couchbase** starts with **real filtering predicates and sorting orders**, not adding indexes for every field. A well-designed composite index typically pairs equality prefixes with sort/range keys; covering indexes can eliminate fetches, partial indexes narrow the indexed subset, and expression/array indexes handle specialized predicates.
 
-Nhưng thứ tự index chỉ là giả thuyết cho query plan: `IN`, range, `ORDER BY` nhiều trường, `LIMIT/OFFSET`, projection, field thiếu và generated SQL++ từ Spring Data đều có thể thay đổi kết quả. Vì vậy cần **EXPLAIN + số đo thực tế** để xác nhận index scan, sort, fetch, latency và throughput.
+Yet key ordering is only a hypothesis for the query plan: `IN`, ranges, multi-field `ORDER BY`, `LIMIT/OFFSET`, projections, missing fields, and Spring Data generated SQL++ can all shift execution. Therefore, use **EXPLAIN + real runtime measurements** to verify index scans, sorts, fetches, latency, and throughput.
 
-Cuối cùng, một index tốt phải cân bằng **đọc nhanh**, **chi phí ghi chấp nhận được**, **độ mới dữ liệu đúng yêu cầu**, **kích thước index** và **khả năng vận hành**. Bằng cách thiết kế theo access pattern, benchmark trước/sau và rollout có kiểm soát, bạn có thể đạt hiệu năng SQL++ ổn định mà vẫn giữ đúng metadata, CAS, TTL và tính nhất quán của ứng dụng.
-
+Ultimately, a good index balances **fast reads**, **acceptable write overhead**, **required data freshness**, **index footprint**, and **operability**. By designing around access patterns, running before/after benchmarks, and rolling out changes carefully, you can achieve stable SQL++ performance while preserving metadata, CAS, TTL, and application consistency.

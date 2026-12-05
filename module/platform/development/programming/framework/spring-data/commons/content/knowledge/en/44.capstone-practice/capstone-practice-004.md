@@ -1,41 +1,41 @@
-# Xây query method cùng bộ lọc QBE hoặc Querydsl
+# Building Query Methods with QBE or Querydsl Filters
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của **SPRING_DATA_COMMONS**. Bạn sẽ xây chức năng tìm kiếm sản phẩm bằng các abstraction dùng chung của Spring Data: repository, derived query, Query by Example (QBE), `Pageable`, `Sort` và Querydsl predicate. Phần cuối nối kết kết quả phân trang với DTO và chỉ ra cách tránh để các thuộc tính kỹ thuật, chẳng hạn thời gian auditing, vô tình trở thành điều kiện tìm kiếm.
+This practice belongs to the **Capstone Practice** chapter of **SPRING_DATA_COMMONS**. You will build a product search feature using Spring Data's shared abstractions: repositories, derived queries, Query by Example (QBE), `Pageable`, `Sort`, and Querydsl predicates. The final section maps paginated results to DTOs and shows how to prevent technical properties, such as auditing timestamps, from accidentally becoming search criteria.
 
-Mục tiêu là chọn được cách biểu diễn điều kiện phù hợp, giữ nguyên ý nghĩa bộ lọc khi phân trang và giải thích được vì sao kết quả đúng trên một bộ dữ liệu xác định.
+The goal is to choose an appropriate predicate representation, preserve filter semantics during pagination, and explain why the results are correct on a defined dataset.
 
-## 1. Đề bài và phạm vi triển khai
+## 1. Problem Statement and Implementation Scope
 
-Xây chức năng tra cứu danh mục sản phẩm của một tenant, tức một đơn vị có tập dữ liệu riêng trong cùng ứng dụng. Trong thiết kế bài tập, `tenantId` đến từ ngữ cảnh đã được ứng dụng xác định; nó không nằm trong DTO bộ lọc do người dùng tùy ý gửi lên.
+Build a product catalog lookup feature for a tenant—that is, an organizational unit with its own dataset inside the same application. In this exercise's design, `tenantId` comes from the context already resolved by the application; it is not part of the filter DTO arbitrarily submitted by the user.
 
-Các yêu cầu cơ bản:
+Core requirements:
 
-- Có query method tìm sản phẩm theo tenant và trạng thái.
-- Có bộ lọc động theo một phần tên, danh mục và trạng thái; mỗi trường có thể bỏ trống.
-- Luôn giới hạn kết quả theo tenant, kể cả khi mọi trường tùy chọn đều trống.
-- Phân trang tại tầng lưu trữ, có thứ tự phụ theo ID để phân biệt sản phẩm trùng giá.
-- Bản mở rộng hỗ trợ khoảng giá và nhóm điều kiện OR bằng Querydsl.
+- Provide a query method to find products by tenant and status.
+- Provide a dynamic filter by partial name, category, and status; each field may be left blank.
+- Always restrict results by tenant, even when all optional fields are blank.
+- Paginate at the storage layer, with a secondary sort by ID to break ties between products with identical prices.
+- An extended variant supports price ranges and `OR` condition groups using Querydsl.
 
-Chọn **QBE làm phương án chính**. Triển khai Querydsl khi yêu cầu thực sự cần khoảng giá hoặc nhóm biểu thức. Hai phương án cùng giải quyết bài toán tìm kiếm, không phải hai tầng lọc bắt buộc chạy nối tiếp nhau.
+Choose **QBE as the primary approach**. Implement Querydsl when requirements genuinely need price ranges or grouped expressions. Both approaches solve the search problem; they are not two mandatory filtering layers run sequentially.
 
-Các ví dụ dùng cú pháp Java 17 và chọn **Spring Data JPA với Jakarta Persistence** làm adapter lưu trữ cụ thể. Cần có cấu hình repository, entity scanning và nguồn dữ liệu của ứng dụng trước khi thực thi. `Example`, `ExampleMatcher`, các executor, `Pageable` và `Sort` là các hợp đồng Spring Data; annotation entity và quá trình tạo truy vấn JPA thuộc adapter. Không suy ra rằng mọi module lưu trữ đều hỗ trợ tất cả tính năng tương tự. Xem [QBE trong Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/query-by-example.html).
+The examples use Java 17 syntax and select **Spring Data JPA with Jakarta Persistence** as the concrete storage adapter. Repository configuration, entity scanning, and an application datasource must be set up before execution. `Example`, `ExampleMatcher`, executors, `Pageable`, and `Sort` are Spring Data contracts; entity annotations and JPA query generation belong to the adapter. Do not assume every storage module supports all equivalent features. See [QBE in Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/query-by-example.html).
 
 ```mermaid
 flowchart TD
-    A["Bộ lọc + tenant từ ngữ cảnh ứng dụng"] --> B["Chuẩn hóa và kiểm tra đầu vào"]
-    B --> C{"Hình dạng điều kiện"}
-    C -->|"Cố định, ngắn"| D["Derived query method"]
-    C -->|"Các thuộc tính tùy chọn kết hợp AND"| E["Probe + ExampleMatcher"]
-    C -->|"Khoảng giá hoặc nhóm AND / OR"| F["Querydsl Predicate"]
+    A["Filter + tenant from application context"] --> B["Normalize and validate input"]
+    B --> C{"Predicate shape"}
+    C -->|"Fixed, concise"| D["Derived query method"]
+    C -->|"Optional properties combined with AND"| E["Probe + ExampleMatcher"]
+    C -->|"Price range or AND / OR groups"| F["Querydsl Predicate"]
     D --> G["Repository + Pageable"]
     E --> G
     F --> G
-    G --> H["Page kết quả, có thể ánh xạ DTO"]
+    G --> H["Result Page, optionally mapped to DTO"]
 ```
 
-## 2. Mô hình và dữ liệu thực hành
+## 2. Practice Model and Dataset
 
-Trạng thái sản phẩm:
+Product status:
 
 ```java
 public enum ProductStatus {
@@ -44,7 +44,7 @@ public enum ProductStatus {
 }
 ```
 
-Entity tối giản dưới đây dùng ID do bộ dữ liệu thực hành cấp sẵn để dễ đối chiếu kết quả. Trong ứng dụng thực tế, chọn chiến lược ID theo thiết kế lưu trữ của dự án.
+The minimal entity below uses pre-assigned IDs from the practice dataset to make result verification straightforward. In a real application, choose an ID strategy suited to the project's storage design.
 
 ```java
 import java.math.BigDecimal;
@@ -110,9 +110,9 @@ public class Product {
 }
 ```
 
-Các kiểu trong bài được giả định thuộc cùng package. Vì vậy, lớp dựng probe có thể gọi constructor không tham số `protected` của entity.
+Types in this lesson are assumed to belong to the same package. Therefore, the probe builder class can invoke the entity's `protected` no-arg constructor.
 
-Dùng bộ dữ liệu sau trong cơ sở dữ liệu kiểm thử riêng. Gán `createdAt` khác `null` cho tất cả bản ghi; các ví dụ kết quả bên dưới sắp xếp theo giá nên không phụ thuộc thời điểm đó.
+Use the following dataset in a dedicated test database. Assign a non-`null` `createdAt` to all records; the example results below sort by price and therefore do not depend on that timestamp.
 
 | id | tenantId | name | category | status | price |
 | --- | --- | --- | --- | --- | --- |
@@ -123,11 +123,11 @@ Dùng bộ dữ liệu sau trong cơ sở dữ liệu kiểm thử riêng. Gán 
 | 105 | tenant-a | Coffee Filter | accessories | ACTIVE | 90000 |
 | 201 | tenant-b | Coffee Cup | accessories | ACTIVE | 90000 |
 
-Bản ghi `201` cố ý giống nhiều tiêu chí của `102`. Nó giúp phát hiện truy vấn vô tình bỏ điều kiện tenant. Hai bản ghi `102` và `105` có cùng giá để kiểm tra thứ tự phụ và ranh giới trang.
+Record `201` intentionally matches several criteria of `102`. It helps detect queries that accidentally omit the tenant predicate. Records `102` and `105` share the same price to test secondary ordering and page boundaries.
 
-## 3. Query method cho hình dạng truy vấn cố định
+## 3. Query Methods for Fixed Query Shapes
 
-Khai báo repository cho phương án QBE:
+Repository declaration for the QBE approach:
 
 ```java
 import java.util.Optional;
@@ -150,17 +150,17 @@ public interface ProductRepository
 }
 ```
 
-`findByTenantIdAndStatus` biểu diễn điều kiện cố định `tenantId = ? AND status = ?`. Trường `tenantId`, `status` và `id` trong tên method là thuộc tính domain, không phải tên cột SQL. Cơ chế phân tích query method và các toán tử phụ thuộc hỗ trợ của store; xem [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+`findByTenantIdAndStatus` expresses the fixed predicate `tenantId = ? AND status = ?`. The `tenantId`, `status`, and `id` tokens in method names refer to domain properties, not SQL column names. Query method parsing mechanics and operators depend on store support; see [Defining Query Methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-Với dữ liệu trên, gọi method trạng thái cho `tenant-a`, `ACTIVE`, sắp xếp `price ASC, id ASC` phải trả ID theo thứ tự **102, 105, 104, 101**.
+With the dataset above, calling the status method for `tenant-a`, `ACTIVE`, sorted `price ASC, id ASC`, must return IDs in the order **102, 105, 104, 101**.
 
-Nếu thêm ba trường tùy chọn, không nên tạo một method cho từng tổ hợp có hoặc không có trường. Tên method dài chỉ giải quyết một hình dạng điều kiện cụ thể. DTO bộ lọc và QBE hoặc predicate builder giúp tập trung quy tắc xử lý đầu vào.
+When adding three optional fields, do not create one method for every combination of present or absent fields. Long method names only address one fixed predicate shape. A filter DTO with QBE or a predicate builder centralizes input-handling rules.
 
-Một điểm cần phân biệt: **derived query method không tự ghép điều kiện của nó vào các method executor khác**. Gọi `findAll(example, pageable)` là một cách truy vấn riêng. Điều kiện tenant phải có ngay trong `Example` được truyền vào, không được kỳ vọng nó tự kế thừa từ tên `findByTenantIdAndStatus`.
+One distinction to keep clear: **a derived query method does not automatically compose its predicates into other executor methods**. Calling `findAll(example, pageable)` is a separate query path. The tenant condition must be present in the passed `Example`, not expected to be inherited from `findByTenantIdAndStatus`.
 
-## 4. Định nghĩa bộ lọc và ngữ nghĩa giá trị rỗng
+## 4. Defining the Filter and Blank-Value Semantics
 
-DTO cho bản QBE:
+DTO for the QBE version:
 
 ```java
 public record ProductFilter(
@@ -170,20 +170,20 @@ public record ProductFilter(
 ) {}
 ```
 
-Hợp đồng của bài tập:
+Exercise contract:
 
-| Trường | Khi có giá trị | Khi bỏ trống |
+| Field | When a value is provided | When left blank |
 | --- | --- | --- |
-| `name` | Chứa chuỗi sau khi bỏ khoảng trắng ở hai đầu, không phân biệt hoa thường theo cấu hình matcher | Không thêm điều kiện tên |
-| `category` | So khớp chính xác theo mã danh mục | Không thêm điều kiện danh mục |
-| `status` | So khớp enum | Không thêm điều kiện trạng thái |
-| `tenantId` | Luôn so khớp tenant đã xác định | Từ chối truy vấn khi thiếu |
+| `name` | Contains substring after trimming leading/trailing whitespace, case-insensitive per matcher config | Do not add name condition |
+| `category` | Exact match on category code | Do not add category condition |
+| `status` | Enum match | Do not add status condition |
+| `tenantId` | Always match the resolved tenant | Reject query when missing |
 
-Ở đây, “bỏ trống” với chuỗi gồm cả `null`, `""` và chuỗi chỉ có khoảng trắng. Chuẩn hóa về `null` trước khi dựng probe để tránh việc chuỗi rỗng bị hiểu là một giá trị cần tìm.
+Here, "left blank" for strings includes `null`, `""`, and whitespace-only strings. Normalize them to `null` before building the probe so empty strings are not treated as literal search values.
 
-Không bind trực tiếp request vào entity rồi dùng toàn bộ entity làm probe. DTO ở trên chủ động giới hạn những thuộc tính người dùng được tìm kiếm và tách chúng khỏi ID, giá, thời điểm tạo hoặc các field nội bộ khác.
+Do not bind requests directly onto an entity and use the whole entity as a probe. The DTO above deliberately limits which properties users can filter by and separates them from ID, price, creation timestamp, or other internal fields.
 
-## 5. Dựng probe và ExampleMatcher
+## 5. Building the Probe and ExampleMatcher
 
 ```java
 import java.util.Objects;
@@ -224,37 +224,37 @@ final class ProductExamples {
 
     static String requireTenant(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenantId");
+            throw new IllegalArgumentException("Missing tenantId");
         }
         return tenantId;
     }
 }
 ```
 
-QBE gồm đối tượng mẫu, matcher và `Example` kết hợp chúng. Các field `null` thường được bỏ qua; field primitive vẫn có giá trị mặc định nên cần chú ý khi đưa vào probe. Khả năng so khớp chuỗi phụ thuộc store. Xem [khái niệm Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
+QBE consists of a probe object, a matcher, and an `Example` combining them. `null` fields are typically ignored; primitive fields still carry default values, so handle them carefully when included in a probe. String-matching capabilities depend on the store. See [Query by Example concepts](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
 
-Trong thiết kế này:
+In this design:
 
-- `matchingAll()` kết hợp các tiêu chí được đưa vào bằng AND.
-- `name` có quy tắc chứa chuỗi và bỏ qua hoa thường riêng; tenant và danh mục không bị áp dụng quy tắc chứa chuỗi toàn cục.
-- `id`, `price`, `createdAt` bị loại khỏi tập thuộc tính của bộ lọc QBE này.
-- Matcher dùng chung, còn probe được tạo mới cho mỗi lần tìm kiếm.
+- `matchingAll()` combines all participating criteria with `AND`.
+- `name` has its own contains and ignore-case rules; tenant and category are not affected by a global substring rule.
+- `id`, `price`, and `createdAt` are excluded from this QBE filter's property set.
+- The matcher is shared, while a fresh probe is created for each search.
 
-`ExampleMatcher` là bất biến; các method `with...` trả lại cấu hình mới. Vì vậy, nối các lời gọi hoặc giữ giá trị trả về khi thay cấu hình. Xem [Javadoc ExampleMatcher](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ExampleMatcher.html).
+`ExampleMatcher` is immutable; `with...` methods return a new configuration. Therefore, chain calls or retain the return value when modifying configuration. See [ExampleMatcher Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ExampleMatcher.html).
 
-Không tái sử dụng probe rồi sửa field của nó giữa các request. Một probe riêng giúp tránh giữ sót điều kiện từ lần tìm trước và tránh chia sẻ đối tượng có thể thay đổi giữa các luồng.
+Do not reuse a probe and mutate its fields across requests. A fresh probe avoids leaking leftover criteria from a previous search and avoids sharing mutable objects across threads.
 
-### Ba lỗi probe thường gặp
+### Three Common Probe Pitfalls
 
-**Primitive không diễn đạt được “không lọc”.** Nếu entity có `boolean available`, một probe mới có sẵn `false`. Không có bước loại thuộc tính đó thì `false` có thể trở thành điều kiện tìm kiếm. Dùng wrapper khi mô hình phù hợp hoặc thêm đường dẫn vào `withIgnorePaths` khi thuộc tính không tham gia bộ lọc.
+**Primitives cannot express "unfiltered".** If an entity has `boolean available`, a new probe already holds `false`. Without excluding that property, `false` can become a search predicate. Use wrappers where appropriate in the model, or add the path to `withIgnorePaths` when the property does not participate in the filter.
 
-**Khởi tạo mặc định làm phát sinh điều kiện ngoài ý muốn.** Nếu constructor tự gán `createdAt = Instant.now()` hoặc `status = ACTIVE`, probe không còn trống ở những thuộc tính ấy. Phải kiểm soát lại field mặc định khi mở rộng entity. Một thời điểm do auditing quản lý thường không thuộc bộ lọc dạng form này.
+**Default initialization generates unintended predicates.** If a constructor assigns `createdAt = Instant.now()` or `status = ACTIVE`, the probe is no longer empty for those properties. Audit default fields when extending an entity. An auditing-managed timestamp generally does not belong in a form filter like this.
 
-**Include-null khác với bỏ qua trường.** Bật `withIncludeNullValues()` có nghĩa là đưa giá trị `null` vào cách dựng điều kiện; nó không có nghĩa là “tùy chọn”. Với form hiện tại, giữ chính sách bỏ qua `null`.
+**Include-null is different from ignoring a field.** Enabling `withIncludeNullValues()` means including `null` values in predicate construction (`IS NULL`); it does not mean "optional". For this form, keep the ignore-null policy.
 
-## 6. Dùng chung quy tắc phân trang và sắp xếp
+## 6. Sharing Pagination and Sorting Rules
 
-Tạo `Pageable` từ đầu vào đã được kiểm tra:
+Construct `Pageable` from validated inputs:
 
 ```java
 import java.util.Objects;
@@ -268,10 +268,10 @@ final class ProductPages {
     static Pageable of(int page, int size, String sortKey,
                        Sort.Direction direction) {
         if (page < 0) {
-            throw new IllegalArgumentException("page phải >= 0");
+            throw new IllegalArgumentException("page must be >= 0");
         }
         if (size < 1 || size > 100) {
-            throw new IllegalArgumentException("size phải trong khoảng 1..100");
+            throw new IllegalArgumentException("size must be in range 1..100");
         }
         Objects.requireNonNull(direction, "direction");
         Objects.requireNonNull(sortKey, "sortKey");
@@ -281,7 +281,7 @@ final class ProductPages {
             case "name" -> "name";
             case "createdAt" -> "createdAt";
             default -> throw new IllegalArgumentException(
-                "Khóa sắp xếp không được hỗ trợ: " + sortKey
+                "Unsupported sort key: " + sortKey
             );
         };
 
@@ -292,13 +292,13 @@ final class ProductPages {
 }
 ```
 
-Giới hạn `size` và danh sách khóa là quyết định của API bài tập. Không chuyển một tên thuộc tính bất kỳ từ client thành đường dẫn sắp xếp nội bộ.
+The `size` limit and allowlisted keys are API decisions of this exercise. Do not pass an arbitrary property name from the client directly as an internal sort path.
 
-ID là khóa duy nhất trong bộ dữ liệu nên `id ASC` xác định thứ tự giữa sản phẩm trùng giá. Điều này giúp đối chiếu các trang trên tập dữ liệu cố định. Nó không tạo snapshot cho nhiều request nếu có bản ghi được thêm, xóa hoặc đổi giá giữa các lần đọc.
+`id` is a unique key in the dataset, so `id ASC` determines the order among products with equal prices. This makes comparing pages reproducible on a static dataset. It does not create a multi-request snapshot if records are added, deleted, or repriced between reads.
 
-Không lấy toàn bộ dữ liệu về rồi lọc trong Java sau khi đã phân trang. Nếu lọc sau, trang có thể thiếu phần tử và `totalElements` phản ánh tập dữ liệu trước lọc. Điều kiện phải được truyền vào truy vấn trước khi áp dụng giới hạn trang.
+Do not fetch all data and filter in Java after pagination. Filtering afterward can yield underfilled pages while `totalElements` reflects the pre-filter dataset. Criteria must be passed into the query before applying page limits.
 
-## 7. Hoàn thiện luồng tìm kiếm QBE
+## 7. Completing the QBE Search Flow
 
 ```java
 import org.springframework.data.domain.Page;
@@ -328,7 +328,7 @@ public class ProductSearchService {
 }
 ```
 
-Lời gọi minh họa trong một nơi đã được inject service:
+Illustrative call from a component with the service injected:
 
 ```java
 Page<Product> result = service.search(
@@ -341,55 +341,55 @@ Page<Product> result = service.search(
 );
 ```
 
-Các điều kiện tương đương về ý nghĩa là:
+The semantically equivalent conditions are:
 
 ```text
  tenantId = tenant-a
- AND name chứa coffee, không phân biệt hoa thường theo matcher
+ AND name contains coffee, case-insensitive per matcher
  AND category = accessories
  AND status = ACTIVE
  ORDER BY price ASC, id ASC
 ```
 
-Với dữ liệu đã cho, trang `0` có ID `[102]`, trang `1` có ID `[105]`, tổng số kết quả là `2`. Bản ghi `201` không thuộc tập kết quả dù trùng tên, danh mục, trạng thái và giá.
+With the given dataset, page `0` contains ID `[102]`, page `1` contains ID `[105]`, and total results is `2`. Record `201` does not belong to the result set despite matching name, category, status, and price.
 
-`QueryByExampleExecutor` cung cấp overload nhận `Example` và `Pageable`, cùng các thao tác `exists`, `count`, `findOne`. `findOne` không thích hợp cho form có thể trả nhiều sản phẩm: nó có thể ném lỗi khi nhiều kết quả phù hợp. Xem [Javadoc QueryByExampleExecutor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryByExampleExecutor.html).
+`QueryByExampleExecutor` provides an overload accepting `Example` and `Pageable`, along with `exists`, `count`, and `findOne`. `findOne` is unsuitable for forms that may match multiple products: it can throw an error when more than one result matches. See [QueryByExampleExecutor Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryByExampleExecutor.html).
 
-## 8. Nhận biết giới hạn của QBE trước khi mở rộng
+## 8. Recognizing QBE Limits Before Extending
 
-Giả sử yêu cầu mới là:
+Suppose a new requirement is:
 
 ```text
- tenantId = tenant hiện tại
+ tenantId = current tenant
  AND status = ACTIVE
- AND (name chứa text OR category chứa text)
+ AND (name contains text OR category contains text)
  AND price >= minPrice
  AND price <= maxPrice
 ```
 
-Đây là hình dạng phù hợp để chuyển sang Querydsl trong bài tập. QBE thông thường không biểu diễn nhóm AND/OR tùy ý và không biến giá trị số trên probe thành toán tử khoảng.
+This shape is well suited for moving to Querydsl in this exercise. Standard QBE does not express arbitrary `AND`/`OR` groupings and does not turn numeric values on a probe into range operators.
 
-Không giải quyết bằng cách đặt `price = minPrice` trên probe: đó là một giá trị để so khớp, không phải điều kiện `>=`. Cũng không thay `matchingAll()` bằng `matchingAny()` để tạo riêng nhóm OR cho tên và danh mục. `matchingAny()` áp dụng cho toàn bộ các tiêu chí tham gia, bao gồm tenant nếu tenant vẫn nằm trong probe.
+Do not work around this by setting `price = minPrice` on the probe: that matches an exact value, not a `>=` condition. Nor should you switch `matchingAll()` to `matchingAny()` just to create an `OR` group for name and category. `matchingAny()` applies to all participating criteria, including `tenantId` if tenant remains in the probe.
 
-Với ví dụ nhiều tenant, biểu thức sau có ý nghĩa sai:
+In the multi-tenant example, the following expression has the wrong meaning:
 
 ```text
- tenantId = tenant-a OR name chứa coffee OR category = accessories
+ tenantId = tenant-a OR name contains coffee OR category = accessories
 ```
 
-Một sản phẩm của `tenant-b` chỉ cần có danh mục phù hợp là đã thỏa biểu thức này. Điều cần giữ là tenant ở ngoài nhóm OR và kết hợp bằng AND.
+A product belonging to `tenant-b` only needs a matching category to satisfy this expression. What must be preserved is keeping the tenant outside the `OR` group and combining it with `AND`.
 
-Giới hạn nhóm biểu thức không có nghĩa rằng mọi đường dẫn thuộc tính lồng nhau đều bị cấm. Một đường dẫn như `address.city`, nếu được store hỗ trợ, khác với một nhóm logic có dấu ngoặc.
+Expression grouping limits do not mean all nested property paths are disallowed. A path like `address.city`, if supported by the store, is different from a parenthesized logical group.
 
-## 9. Phương án Querydsl cho điều kiện nâng cao
+## 9. The Querydsl Approach for Advanced Criteria
 
-### 9.1. Điều kiện chuẩn bị
+### 9.1. Prerequisites
 
-Repository implementation phải hỗ trợ Querydsl. Dự án cần thư viện Querydsl, phần tích hợp JPA phù hợp Jakarta Persistence và annotation processor để sinh metamodel `QProduct` từ entity.
+The repository implementation must support Querydsl. The project needs Querydsl libraries, Jakarta Persistence-compatible JPA integration, and an annotation processor to generate the `QProduct` metamodel from the entity.
 
-Chọn các artifact và phiên bản phù hợp bộ dependency của ứng dụng. Không viết tay lớp `QProduct` chỉ để hết lỗi IDE, vì lớp sinh phải phản ánh đúng tên và kiểu thuộc tính entity. Nếu chưa có metamodel, hoàn thành cấu hình code generation trước khi áp dụng đoạn mã này. Phần hỗ trợ qua executor được mô tả trong [Querydsl Extension của Spring Data](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.extensions.querydsl).
+Select artifacts and versions compatible with the application's dependency stack. Do not hand-write the `QProduct` class just to silence IDE errors, as the generated class must accurately reflect entity property names and types. If the metamodel is missing, finish configuring code generation before applying this snippet. Executor support is described in [Spring Data Querydsl Extension](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.extensions.querydsl).
 
-Repository lựa chọn cho phương án nâng cao:
+Repository choice for the advanced approach:
 
 ```java
 import org.springframework.data.querydsl.QuerydslPredicateExecutor;
@@ -401,9 +401,9 @@ public interface ProductQuerydslRepository
 }
 ```
 
-Có thể dùng interface này cho luồng Querydsl riêng trong bài thực hành, hoặc ghép executor vào repository hiện có nếu đó là cấu trúc dự án đã chọn. Không cần chuyển mọi query method cố định sang Querydsl.
+You can use this interface for a dedicated Querydsl flow in the practice exercise, or mix the executor into the existing repository if that is your project's chosen structure. There is no need to rewrite every fixed query method in Querydsl.
 
-### 9.2. DTO bộ lọc và predicate builder
+### 9.2. Filter DTO and Predicate Builder
 
 ```java
 import java.math.BigDecimal;
@@ -416,7 +416,7 @@ public record ProductAdvancedFilter(
 ) {}
 ```
 
-Builder giữ tenant bắt buộc ngay từ đầu, rồi bổ sung điều kiện tùy chọn:
+The builder locks in the mandatory tenant right at the start, then appends optional conditions:
 
 ```java
 import java.util.Objects;
@@ -460,26 +460,26 @@ final class ProductPredicates {
 
     private static void validatePriceRange(ProductAdvancedFilter filter) {
         if (filter.minPrice() != null && filter.minPrice().signum() < 0) {
-            throw new IllegalArgumentException("minPrice phải >= 0");
+            throw new IllegalArgumentException("minPrice must be >= 0");
         }
         if (filter.maxPrice() != null && filter.maxPrice().signum() < 0) {
-            throw new IllegalArgumentException("maxPrice phải >= 0");
+            throw new IllegalArgumentException("maxPrice must be >= 0");
         }
         if (filter.minPrice() != null && filter.maxPrice() != null
                 && filter.minPrice().compareTo(filter.maxPrice()) > 0) {
-            throw new IllegalArgumentException("minPrice phải <= maxPrice");
+            throw new IllegalArgumentException("minPrice must be <= maxPrice");
         }
     }
 }
 ```
 
-`Predicate` ở đây là **`com.querydsl.core.types.Predicate`**, khác với `java.util.function.Predicate`. Không phải một hàm chạy trên từng entity đã được tải vào bộ nhớ.
+`Predicate` here is **`com.querydsl.core.types.Predicate`**, distinct from `java.util.function.Predicate`. It is not a function executed in memory over each loaded entity.
 
-Đoạn `.and(nameCondition.or(categoryCondition))` cố ý xây nhóm OR trước rồi ghép vào các điều kiện bắt buộc. Builder mới được tạo cho mỗi lần gọi; không giữ nó làm biến dùng chung có thể bị sửa bởi request khác.
+The expression `.and(nameCondition.or(categoryCondition))` intentionally constructs the `OR` group first before combining it with mandatory conditions. A new builder is instantiated per call; never retain it as a shared field mutable across requests.
 
-### 9.3. Thực thi với Pageable
+### 9.3. Executing with Pageable
 
-Trong application service đã được inject `ProductQuerydslRepository querydslRepository`:
+In an application service with `ProductQuerydslRepository querydslRepository` injected:
 
 ```java
 var filter = new ProductAdvancedFilter(
@@ -495,30 +495,30 @@ var pageable = ProductPages.of(0, 20, "price", Sort.Direction.ASC);
 Page<Product> result = querydslRepository.findAll(predicate, pageable);
 ```
 
-`QuerydslPredicateExecutor` có overload `findAll(Predicate, Pageable)` để trả `Page`. Không cần tải tập kết quả bằng `findAll(predicate)` rồi tự chia trang. Xem [Javadoc QuerydslPredicateExecutor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/QuerydslPredicateExecutor.html).
+`QuerydslPredicateExecutor` provides a `findAll(Predicate, Pageable)` overload returning `Page`. You do not need to load the full result set via `findAll(predicate)` and slice pages manually. See [QuerydslPredicateExecutor Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/QuerydslPredicateExecutor.html).
 
-Với dữ liệu thực hành, kết quả ID là **[102, 105]**. Tên sản phẩm không chứa `accessories`, nhưng danh mục có chứa nên nhóm OR thỏa. Bản ghi `103` không thỏa trạng thái và khoảng giá; bản ghi `201` không thỏa tenant.
+With the practice dataset, the resulting IDs are **[102, 105]**. The product names do not contain `accessories`, but the category does, so the `OR` group matches. Record `103` fails status and price range; record `201` fails the tenant filter.
 
-Các khoảng giá của ví dụ có biên đóng: `goe` bao gồm giá bằng cận dưới, `loe` bao gồm giá bằng cận trên. Đầu vào `minPrice > maxPrice` bị từ chối, thay vì âm thầm trả một trang rỗng và làm người dùng khó nhận ra lỗi nhập liệu.
+Price bounds in this example are closed: `goe` includes prices equal to the lower bound, and `loe` includes prices equal to the upper bound. Inputs with `minPrice > maxPrice` are rejected rather than silently returning an empty page and masking user input errors.
 
-## 10. Derived query, QBE và Querydsl phối hợp như thế nào?
+## 10. How Derived Queries, QBE, and Querydsl Work Together
 
-Trong thiết kế của bài, chúng là ba lối vào repository phù hợp ba nhu cầu:
+In this lesson's design, they are three repository entry points suited to three distinct needs:
 
-| Nhu cầu | Lựa chọn | Lý do trong bài tập |
+| Need | Choice | Reason in the exercise |
 | --- | --- | --- |
-| Tìm một sản phẩm theo tenant và ID | Query method | Điều kiện cố định, tên method ngắn |
-| Danh sách sản phẩm đang hoạt động của tenant | Query method | Hình dạng truy vấn rõ ràng và ổn định |
-| Form tìm kiếm tên, danh mục, trạng thái tùy chọn | QBE | Dựng probe theo các giá trị được nhập |
-| Khoảng giá hoặc nhóm tên OR danh mục | Querydsl | Cần biểu diễn toán tử và nhóm logic rõ ràng |
+| Find one product by tenant and ID | Query method | Fixed predicate, concise method name |
+| List active products of a tenant | Query method | Clear and stable query shape |
+| Search form with optional name, category, status | QBE | Builds a probe from entered values |
+| Price range or `name OR category` group | Querydsl | Needs explicit operators and logical grouping |
 
-Không thể “gọi query method trước rồi thêm Example vào Page” để thu được truy vấn có đủ điều kiện và metadata phân trang đúng. Nếu một endpoint dùng QBE hoặc Querydsl, hãy đưa tất cả ràng buộc bắt buộc của endpoint vào biểu thức truy vấn đó.
+You cannot "call a query method first and then apply an Example to the Page" to get a query with all predicates and accurate pagination metadata. If an endpoint uses QBE or Querydsl, put all mandatory constraints of that endpoint into that query expression.
 
-Khi hai cách cùng biểu diễn được một yêu cầu, có thể dùng chúng để đối chiếu trên cùng dữ liệu. Chẳng hạn, QBE với chỉ tenant và `ACTIVE` phải trả cùng tập ID với `findByTenantIdAndStatus` khi dùng cùng `Pageable`. Không so hai bộ lọc vốn có ngữ nghĩa khác nhau rồi kết luận một API bị lỗi.
+When two mechanisms can express the same requirement, you can cross-check them on the same data. For instance, QBE with only tenant and `ACTIVE` must return the same ID set as `findByTenantIdAndStatus` when using the same `Pageable`. Do not compare two filters with fundamentally different semantics and conclude one API is broken.
 
-## 11. Ánh xạ kết quả sang DTO và liên hệ auditing
+## 11. Mapping Results to DTOs and Auditing Considerations
 
-Một DTO đầu ra đơn giản:
+A simple output DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -526,7 +526,7 @@ import java.math.BigDecimal;
 public record ProductRow(Long id, String name, BigDecimal price) {}
 ```
 
-Trong application service:
+In the application service:
 
 ```java
 Page<ProductRow> rows = result.map(product -> new ProductRow(
@@ -536,29 +536,29 @@ Page<ProductRow> rows = result.map(product -> new ProductRow(
 ));
 ```
 
-Đây là ánh xạ entity đã đọc thành DTO, vẫn giữ thông tin phân trang. Nó không tự giới hạn danh sách cột mà truy vấn lấy từ cơ sở dữ liệu. Nếu cần projection ở tầng truy vấn, kiểm tra khả năng của API fluent hoặc repository implementation đang dùng.
+This maps already-fetched entities into DTOs while preserving pagination metadata. It does not automatically restrict the columns fetched from the database. If query-level projection is needed, check the capabilities of the fluent API or repository implementation in use.
 
-Ở ví dụ này, `createdAt` được cấp giá trị khi tạo dữ liệu thực hành; bài không mặc định đã bật auditing. Nếu sau đó chuyển field này sang cơ chế auditing, tiếp tục giữ nó ngoài probe khi form không có tiêu chí thời gian. Muốn tìm theo một khoảng thời gian tạo thì thiết kế DTO và toán tử khoảng riêng, thay vì vô tình so bằng một timestamp mặc định.
+In this example, `createdAt` is populated when seeding practice data; the lesson does not assume auditing is already enabled. If you later switch this field to auditing, continue keeping it out of probes when the form has no time criteria. If searching by a creation time range is required, design a dedicated DTO and range operators instead of accidentally matching on a default timestamp.
 
-## 12. Các tình huống kiểm chứng để hoàn thành bài thực hành
+## 12. Verification Scenarios to Complete the Practice
 
-Các tình huống sau là tiêu chí kiểm chứng dành cho dự án triển khai, không phải kết quả chạy kiểm thử của tài liệu này. Nạp bộ dữ liệu đã mô tả vào database kiểm thử riêng trước khi đối chiếu.
+The following scenarios are verification criteria for an implementation project, not test run outputs from this document. Load the described dataset into an isolated test database before verifying.
 
-| Tình huống | Đầu vào chính | Kỳ vọng |
+| Scenario | Key inputs | Expectation |
 | --- | --- | --- |
-| Derived query trạng thái | tenant-a, ACTIVE, giá tăng | ID 102, 105, 104, 101 |
-| QBE đầy đủ | tên COFFEE, danh mục accessories, ACTIVE | ID 102, 105 |
-| Chuẩn hóa khoảng trắng | tên có khoảng trắng ở hai đầu | Cùng kết quả tên đã chuẩn hóa |
-| Không có trường tùy chọn | ProductFilter(null, null, null), tenant-a | Chỉ năm bản ghi tenant-a |
-| Không có kết quả | tên không tồn tại | Trang có content rỗng, tổng bằng 0 |
-| Chia trang có giá bằng nhau | QBE đầy đủ, size 1 | Trang 0 là 102; trang 1 là 105 |
-| Tenant khác có dữ liệu giống | Bộ lọc đầy đủ của tenant-a | Không có ID 201 |
-| Querydsl nhóm OR và biên giá | text accessories, ACTIVE, 90000..90000 | ID 102, 105 |
-| Khoảng giá ngược | minPrice lớn hơn maxPrice | Báo lỗi trước khi gọi repository |
-| Thiếu tenant | null hoặc chuỗi trắng | Từ chối truy vấn |
-| Phân trang hoặc sort sai | page âm, size vượt 100, khóa lạ | Từ chối đầu vào |
+| Derived status query | `tenant-a`, `ACTIVE`, ascending price | IDs `102, 105, 104, 101` |
+| Full QBE | name `COFFEE`, category `accessories`, `ACTIVE` | IDs `102, 105` |
+| Whitespace normalization | name with leading/trailing spaces | Same results as normalized name |
+| No optional fields | `ProductFilter(null, null, null)`, `tenant-a` | Only the five `tenant-a` records |
+| No matches | non-existent name | Page with empty content, total `0` |
+| Paging across equal prices | full QBE, size `1` | Page `0` is `102`; page `1` is `105` |
+| Other tenant with matching data | full filter for `tenant-a` | ID `201` excluded |
+| Querydsl `OR` group and price bounds | text `accessories`, `ACTIVE`, `90000..90000` | IDs `102, 105` |
+| Inverted price range | `minPrice` greater than `maxPrice` | Error thrown before calling repository |
+| Missing tenant | `null` or blank string | Query rejected |
+| Invalid paging or sort | negative page, size over `100`, unknown key | Input rejected |
 
-Ví dụ method JUnit đặt trong một integration test đã inject `ProductRepository repository` và nạp dữ liệu fixture:
+Example JUnit method in an integration test with `ProductRepository repository` injected and fixture data loaded:
 
 ```java
 import java.util.List;
@@ -587,25 +587,25 @@ void qbeKeepsTenantAndStablePages() {
 }
 ```
 
-Test này kiểm tra nội dung và metadata trên truy vấn thật. Một mock luôn trả Page mong đợi chỉ kiểm tra được luồng gọi; nó không xác minh cách adapter dịch matcher hoặc predicate sang truy vấn.
+This test verifies content and metadata on a real query. A mock returning an expected `Page` only tests invocation wiring; it does not verify how the adapter translates the matcher or predicate into a store query.
 
-Cần thêm dữ liệu có khác biệt hoa thường, giá ở đúng hai biên và giá nằm ngoài biên khi những quy tắc đó ảnh hưởng hợp đồng. Với hệ quản trị sản xuất khác database kiểm thử nhẹ, đối chiếu thêm collation, cách so khớp chuỗi và kiểu số trên hệ quản trị đích.
+Add data with casing differences, boundary prices, and out-of-range prices whenever those rules affect the contract. When production uses a different database engine than a lightweight test database, also verify collations, string matching behavior, and numeric types on the target engine.
 
-## 13. Đọc lỗi từ kết quả và đánh giá hiệu năng
+## 13. Diagnosing Errors from Results and Evaluating Performance
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Kết quả QBE luôn rỗng | Probe giữ ID, timestamp, chuỗi rỗng hoặc giá trị mặc định không mong muốn |
-| Bộ lọc tên khớp quá rộng ở các field khác | Cấu hình chứa chuỗi hoặc ignore-case áp dụng toàn cục |
-| Xuất hiện sản phẩm tenant khác | Thiếu tenant trong một đường truy vấn hoặc dùng OR sai nhóm |
-| Chỉ tìm được giá đúng bằng cận dưới | Đặt giá lên probe thay vì dùng toán tử khoảng |
-| Không tìm thấy `QProduct` | Annotation processor chưa chạy, output chưa được nhận diện hoặc bộ dependency không tương thích |
-| Trang thiếu phần tử nhưng tổng vẫn lớn | Có bước lọc Java sau khi repository đã phân trang |
-| Sản phẩm cùng giá thay đổi thứ tự | Thiếu thứ tự phụ duy nhất hoặc dữ liệu thay đổi giữa các request |
-| Truy vấn có khoảng và OR trở nên khó đọc | Cần tách builder thành các biểu thức nhỏ với tên theo ý nghĩa nghiệp vụ |
+| QBE always returns empty | Probe retains ID, timestamp, empty string, or unintended default values |
+| Name filter matches too broadly across other fields | Substring or ignore-case configuration applied globally |
+| Products from another tenant appear | Tenant missing in one query path or `OR` grouped incorrectly |
+| Only matches prices equal to lower bound | Price placed on probe instead of using range operators |
+| `QProduct` not found | Annotation processor did not run, output not recognized, or incompatible dependencies |
+| Page has fewer items while total remains large | Java-side filtering applied after repository pagination |
+| Equally priced products change order | Missing unique secondary sort or data changed between requests |
+| Queries with ranges and `OR` become unreadable | Split builder into small helper expressions named by business intent |
 
-Sau khi hành vi đúng, quan sát truy vấn và kế hoạch thực thi trên lượng dữ liệu đại diện. Tìm kiếm chứa chuỗi có thể khó tận dụng index thông thường; chuyển từ QBE sang Querydsl không tự thay đổi đặc tính đó. Chỉ số phù hợp phụ thuộc phân bố tenant, độ chọn lọc của trạng thái, điều kiện tìm kiếm và thứ tự trả về.
+Once behavior is correct, inspect generated queries and execution plans on representative data volumes. Substring containment searches often cannot leverage standard indexes; switching from QBE to Querydsl does not automatically change that characteristic. Appropriate indexes depend on tenant distribution, status selectivity, search predicates, and return ordering.
 
-`Page` có nhu cầu cung cấp tổng kết quả nên có thể cần thêm count query. Khi tổng số không phục vụ trải nghiệm, đánh giá API trả `Slice` hoặc hình thức duyệt phù hợp mà phiên bản và store hỗ trợ; không tự giả định có overload executor trả `Slice` chỉ vì đã có `Page`.
+`Page` needs to provide total counts and may incur an additional count query. When totals do not serve the UX, evaluate APIs returning `Slice` or another traversal form supported by your version and store; do not assume an executor overload returning `Slice` exists simply because `Page` does.
 
-Bài thực hành đạt yêu cầu khi mỗi đường truy vấn giữ đúng tenant, trường tùy chọn có ngữ nghĩa nhất quán, thứ tự và ranh giới trang được giải thích bằng dữ liệu, và lựa chọn giữa query method, QBE hoặc Querydsl xuất phát từ hình dạng điều kiện thực tế.
+The practice is complete when every query path enforces the right tenant, optional fields have consistent semantics, ordering and page boundaries are explained by data, and the choice between query methods, QBE, or Querydsl stems directly from actual predicate shape.

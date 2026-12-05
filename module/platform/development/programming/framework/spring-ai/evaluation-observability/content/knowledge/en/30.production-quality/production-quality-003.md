@@ -1,294 +1,294 @@
-# Chất lượng khi vận hành: Phát hiện thay đổi phân bố câu hỏi và chất lượng theo thời gian
+# Production Quality: Detecting Query Distribution and Quality Drift Over Time
 
-## 1. Vì sao cần theo dõi sự thay đổi theo thời gian?
+## 1. Why Monitor Changes Over Time?
 
-Một ứng dụng Spring AI có thể vượt qua benchmark ở thời điểm phát hành nhưng chất lượng vẫn giảm dần sau khi đưa vào production. Người dùng bắt đầu hỏi những chủ đề mới, ngôn ngữ hoặc cách diễn đạt thay đổi, corpus RAG được cập nhật, tool phía sau thay đổi contract, model provider chuyển revision hoặc traffic chuyển sang một nhóm tác vụ khác.
+A Spring AI application can pass benchmarks at release time and still degrade gradually after entering production. Users start asking about new topics, language or phrasing changes, the RAG corpus is updated, downstream tools change contracts, the model provider switches revisions, or traffic shifts toward a different mix of tasks.
 
-Nếu chỉ theo dõi HTTP status và latency, hệ thống có thể vẫn hoạt động bình thường trong khi câu trả lời ngày càng ít liên quan hoặc thiếu căn cứ. Ngược lại, điểm evaluator giảm chưa chắc do model kém đi: phân bố câu hỏi có thể khó hơn, nhóm người dùng thay đổi hoặc retrieval index mới đưa ra context khác.
+If you monitor only HTTP status and latency, the system may appear completely healthy while responses become less relevant or ungrounded. Conversely, a drop in evaluator scores does not necessarily mean the model worsened: the query distribution may have grown harder, the user cohort may have shifted, or a new retrieval index may be returning different context.
 
-**Drift monitoring** theo dõi những thay đổi này theo thời gian, xác định tầng nào thay đổi và kiểm tra liệu thay đổi đó có đi kèm suy giảm chất lượng hay không.
+**Drift monitoring** tracks these shifts over time, identifies which layer changed, and checks whether the change coincides with a drop in quality.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI applications using datasets, relevance criteria, fact checking, and RAG/tool calling tests; it also measures metrics, traces, cost, and latency to isolate root causes of regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt data drift, concept drift, prediction drift, retrieval drift và quality drift.
-- Xây dựng baseline theo thời gian, cohort và phiên bản pipeline.
-- Theo dõi thay đổi về intent, ngôn ngữ, độ dài câu hỏi, embedding và retrieval context.
-- Chọn kiểm định thống kê phù hợp với dữ liệu số, phân loại và vector.
-- Phân biệt thay đổi có ý nghĩa thống kê với thay đổi có ý nghĩa sản phẩm.
-- Theo dõi quality labels trễ từ evaluator, human review và user feedback.
-- Dùng confidence interval, EWMA, CUSUM và change-point analysis để phát hiện xu hướng.
-- Kết nối drift signals với Spring AI observations, metrics, traces và evaluation datasets.
-- Thiết kế cảnh báo, triage, canary và rollback dựa trên bằng chứng.
+- Distinguish data drift, concept drift, prediction drift, retrieval drift, and quality drift.
+- Build baselines by time window, cohort, and pipeline version.
+- Track changes in intent, language, query length, embeddings, and retrieval context.
+- Select statistical tests suited to numerical, categorical, and vector data.
+- Distinguish statistically significant changes from product-meaningful changes.
+- Track delayed quality labels from evaluators, human review, and user feedback.
+- Use confidence intervals, EWMA, CUSUM, and change-point analysis to spot trends.
+- Connect drift signals with Spring AI observations, metrics, traces, and evaluation datasets.
+- Design alerts, triage workflows, canaries, and evidence-backed rollbacks.
 
-## 2. Drift là gì? Không phải mọi thay đổi đều là lỗi
+## 2. What Is Drift? Not Every Change Is a Bug
 
-Drift là sự thay đổi của phân bố dữ liệu, quan hệ giữa input và kết quả, hoặc hành vi đầu ra theo thời gian. Cần xác định **đại lượng nào đang thay đổi** trước khi chọn detector.
+Drift is a change over time in data distributions, the relationship between inputs and expected outcomes, or output behavior. You must identify **which quantity is changing** before choosing a detector.
 
-### 2.1. Data drift — phân bố input thay đổi
+### 2.1. Data Drift — Input Distribution Changes
 
-Data drift xảy ra khi phân bố câu hỏi hoặc các đặc trưng đầu vào thay đổi:
+Data drift occurs when the distribution of queries or input features shifts:
 
-- Tỷ lệ câu hỏi về billing tăng, còn câu hỏi về onboarding giảm.
-- Người dùng chuyển từ tiếng Anh sang tiếng Việt.
-- Câu hỏi dài hơn, nhiều điều kiện hoặc nhiều thực thể hơn.
-- Tỷ lệ câu hỏi có file đính kèm, bảng hoặc code tăng.
-- Từ vựng và chủ đề mới xuất hiện.
-- Một kênh traffic mới mang tới nhóm người dùng khác.
+- The share of billing questions rises while onboarding questions drop.
+- Users shift from English to Vietnamese.
+- Queries become longer, with more conditions or more entities.
+- The proportion of questions with attachments, tables, or code increases.
+- New vocabulary and topics emerge.
+- A new traffic channel brings in a different user cohort.
 
-Data drift không tự chứng minh chất lượng giảm. Model có thể xử lý tốt phân bố mới; cũng có thể gặp những tác vụ chưa có trong benchmark.
+Data drift alone does not prove quality has dropped. The model might handle the new distribution well, or it might encounter tasks absent from your benchmarks.
 
-### 2.2. Concept drift — quan hệ giữa input và kết quả mong muốn thay đổi
+### 2.2. Concept Drift — Relationship Between Input and Expected Outcome Changes
 
-Concept drift xảy ra khi quan hệ giữa đặc trưng đầu vào X và nhãn/kết quả mong muốn Y thay đổi:
+Concept drift occurs when the relationship between input features `X` and desired labels/outcomes `Y` changes:
 
 \[
 P_t(Y \mid X) \ne P_{t+1}(Y \mid X)
 \]
 
-Ví dụ: chính sách hoàn tiền thay đổi nên câu trả lời đúng cho cùng một câu hỏi phụ thuộc phiên bản policy. Một workflow trước đây yêu cầu tool A, nhưng quy trình mới yêu cầu xác minh thêm bằng tool B.
+For example: a refund policy changes, so the correct answer to the same question now depends on the policy version. A workflow that previously required tool A now requires additional verification via tool B.
 
-Concept drift thường cần ground truth hoặc nhãn được adjudicate để xác nhận. Chỉ nhìn input distribution không đủ kết luận.
+Concept drift usually requires ground truth or adjudicated labels to confirm. Looking solely at input distributions is not enough to conclude concept drift.
 
-### 2.3. Prediction drift — phân bố đầu ra thay đổi
+### 2.3. Prediction Drift — Output Distribution Changes
 
-Prediction drift là thay đổi trong phân bố câu trả lời hoặc hành vi model:
+Prediction drift is a shift in the distribution of responses or model behavior:
 
-- Tỷ lệ refusal tăng.
-- Tỷ lệ tool call tăng hoặc giảm bất thường.
-- Response length thay đổi mạnh.
-- Tỷ lệ finish reason bị truncation tăng.
-- Tỷ lệ output rỗng hoặc format invalid tăng.
-- Confidence hoặc score do evaluator phát ra thay đổi.
+- Refusal rate increases.
+- Tool-call rate rises or drops abnormally.
+- Response length shifts sharply.
+- Truncated finish-reason rate increases.
+- Empty or schema-invalid output rate rises.
+- Evaluator-assigned confidence or scores shift.
 
-Prediction drift có thể là phản ứng hợp lý với input mới, cũng có thể do model/prompt/provider thay đổi.
+Prediction drift can be a reasonable response to new inputs, or it can stem from a model, prompt, or provider change.
 
-### 2.4. Retrieval drift — evidence RAG thay đổi
+### 2.4. Retrieval Drift — RAG Evidence Changes
 
-Trong RAG, cùng câu hỏi có thể nhận context khác theo thời gian vì:
+In RAG, the same query can receive different context over time because:
 
-- Corpus thêm, sửa hoặc xóa tài liệu.
-- Index được rebuild với embedding model hoặc chunking khác.
-- Retriever, topK, filter hoặc reranker được cập nhật.
-- Tài liệu mới có score cao hơn tài liệu cũ.
-- Quyền truy cập/tenant filter thay đổi.
+- Documents are added, edited, or deleted in the corpus.
+- The index is rebuilt with a different embedding model or chunking strategy.
+- The retriever, `topK`, filters, or reranker are updated.
+- Newer documents score higher than older documents.
+- Access permissions or tenant filters change.
 
-Retrieval drift có thể làm relevance hoặc fact-check giảm dù model và prompt không đổi.
+Retrieval drift can lower relevance or fact-check scores even when the model and prompt stay unchanged.
 
-### 2.5. Quality drift — chất lượng quan sát được thay đổi
+### 2.5. Quality Drift — Observed Quality Changes
 
-Quality drift là thay đổi của các outcome có ý nghĩa sản phẩm:
+Quality drift is a change in product-meaningful outcomes:
 
-- Relevance pass rate giảm.
-- Fact-check pass rate giảm.
-- Human-reviewed defect rate tăng.
-- Tool task completion giảm.
-- User feedback negative tăng.
-- Citation coverage hoặc retrieval evidence sufficiency giảm.
+- Relevance pass rate declines.
+- Fact-check pass rate declines.
+- Human-reviewed defect rate rises.
+- Tool task completion drops.
+- Negative user feedback increases.
+- Citation coverage or retrieval evidence sufficiency drops.
 
-Đây là tín hiệu gần nhất với mục tiêu sản phẩm, nhưng labels thường đến trễ, không đầy đủ hoặc có selection bias.
+This is the signal closest to product goals, yet labels often arrive late, are incomplete, or carry selection bias.
 
-### 2.6. Pipeline/configuration drift
+### 2.6. Pipeline/Configuration Drift
 
-Một thay đổi có chủ đích ở prompt, model, policy, retriever hoặc tool schema cũng làm phân bố và metrics thay đổi. Đây không nhất thiết là drift tự nhiên; đó là **configuration change** cần được ghi nhận để tách ảnh hưởng.
+An intentional change to a prompt, model, policy, retriever, or tool schema also changes distributions and metrics. This is not necessarily natural drift; it is a **configuration change** that must be recorded so its effects can be isolated.
 
-### 2.7. Label shift và covariate shift
+### 2.7. Label Shift and Covariate Shift
 
-Hai thuật ngữ thống kê thường gặp giúp mô tả data drift chính xác hơn:
+Two common statistical terms describe data drift more precisely:
 
-- **Covariate shift:** phân bố input thay đổi, \(P(X)\) thay đổi, trong khi quan hệ mục tiêu \(P(Y\mid X)\) được giả định ổn định.
-- **Label shift:** phân bố nhãn thay đổi, \(P(Y)\) thay đổi, trong khi phân bố input theo nhãn \(P(X\mid Y)\) được giả định ổn định.
+- **Covariate shift:** the input distribution \(P(X)\) changes while the target relationship \(P(Y\mid X)\) is assumed stable.
+- **Label shift:** the label distribution \(P(Y)\) changes while the conditional input distribution \(P(X\mid Y)\) is assumed stable.
 
-Trong ứng dụng AI, tỷ lệ intent hoặc task family thay đổi có thể giống label shift nếu taxonomy đó là nhãn được gán cho input. Cần nói rõ biến nào là input feature và biến nào là label; không dùng hai thuật ngữ thay thế cho mọi loại drift.
+In AI applications, a shift in intent or task family proportions can resemble label shift when that taxonomy acts as the label assigned to inputs. Clearly specify which variable is the input feature and which is the label; do not use these two terms interchangeably for every kind of drift.
 
-| Loại thay đổi | Đại lượng theo dõi | Câu hỏi chẩn đoán |
+| Change Type | Tracked Quantity | Diagnostic Question |
 | --- | --- | --- |
-| Data drift | Phân bố câu hỏi/input features | Người dùng đang hỏi khác trước ở điểm nào? |
-| Concept drift | Quan hệ input với ground truth | Tiêu chí đúng/sai hoặc quy trình nghiệp vụ đã đổi chưa? |
-| Prediction drift | Phân bố output/model behavior | Model đang trả lời hoặc gọi tool khác trước ra sao? |
-| Retrieval drift | Context, sources, ranks, scores | Evidence được đưa vào prompt có thay đổi không? |
-| Quality drift | Relevance, factuality, task success | Chất lượng thực tế có suy giảm không? |
-| Configuration drift | Prompt/model/index/tool versions | Có thay đổi triển khai nào trùng thời điểm không? |
+| Data drift | Distribution of queries/input features | How are user questions differing from before? |
+| Concept drift | Relationship between input and ground truth | Have correctness criteria or business rules changed? |
+| Prediction drift | Distribution of outputs/model behavior | How is the model answering or calling tools differently? |
+| Retrieval drift | Context, sources, ranks, scores | Has the evidence injected into prompts changed? |
+| Quality drift | Relevance, factuality, task success | Is actual quality degrading? |
+| Configuration drift | Prompt/model/index/tool versions | Did a deployment change coincide with this shift? |
 
-Không gộp tất cả vào một metric tên drift. Mỗi detector phải chỉ rõ feature, reference window, current window, cohort và policy version.
+Do not collapse everything into a single metric named `drift`. Every detector must specify the feature, reference window, current window, cohort, and policy version.
 
-## 3. Phân biệt thay đổi traffic với suy giảm chất lượng
+## 3. Distinguishing Traffic Mix Shifts from Quality Degradation
 
-Giả sử tháng trước traffic gồm 80% câu hỏi đơn giản và 20% câu hỏi cần RAG. Tháng này tỷ lệ chuyển thành 40% và 60%. Nếu nhóm RAG có điểm relevance thấp hơn, overall score có thể giảm dù chất lượng trong từng nhóm không đổi.
+Suppose last month's traffic consisted of 80% simple questions and 20% questions requiring RAG. This month the split shifted to 40% and 60%. If the RAG group has a lower relevance score, the overall score may drop even though quality inside each group did not change.
 
-Đây là vấn đề **thay đổi task mix** và có thể dẫn đến Simpson's paradox.
+This is the **task mix shift** problem and can produce Simpson's paradox.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Cohort | Tháng trước: tỷ lệ traffic | Tháng trước: pass rate | Tháng này: tỷ lệ traffic | Tháng này: pass rate |
+| Cohort | Last Month: Traffic Share | Last Month: Pass Rate | This Month: Traffic Share | This Month: Pass Rate |
 | --- | ---: | ---: | ---: | ---: |
 | Direct chat | 80% | 95% | 40% | 95% |
 | RAG | 20% | 80% | 60% | 80% |
 | Overall | 100% | 92% | 100% | 86% |
 
-Overall pass rate giảm từ 92% xuống 86%, nhưng từng cohort giữ nguyên chất lượng. Thay đổi đến từ tỷ trọng cohort.
+The overall pass rate fell from 92% to 86%, yet each cohort maintained identical quality. The change came purely from cohort weights.
 
-Vì vậy dashboard cần hiển thị cả:
+Therefore, dashboards must show all three:
 
-1. Phân bố traffic theo cohort.
-2. Quality score bên trong từng cohort.
-3. Overall score có điều chỉnh theo population mix khi cần.
+1. Traffic distribution across cohorts.
+2. Quality score within each cohort.
+3. Overall score adjusted for population mix when needed.
 
-Một cách so sánh là giữ cố định trọng số cohort theo baseline:
+One comparison method holds cohort weights fixed to the baseline:
 
 \[
 Q_t^{standardized} = \sum_{g=1}^{G} w_g^{baseline} Q_{g,t}
 \]
 
-Trong đó \(Q_{g,t}\) là quality của cohort g tại thời điểm t và \(w_g^{baseline}\) là tỷ trọng cohort trong reference period. Đây là score chuẩn hóa theo task mix, giúp phân biệt thay đổi traffic với thay đổi trong từng nhóm.
+Where \(Q_{g,t}\) is the quality of cohort `g` at time `t` and \(w_g^{baseline}\) is the cohort share during the reference period. This is the task-mix-standardized score, separating traffic mix shifts from within-group changes.
 
-Không chỉ xem standardized score. Hãy trình bày cả raw overall score và cohort scores để không che mất việc traffic thực tế đang chuyển sang nhóm khó hơn.
+Never look solely at the standardized score. Present both raw overall scores and per-cohort scores so you do not hide the fact that live traffic is shifting toward harder task groups.
 
-## 4. Thiết kế baseline và cửa sổ thời gian
+## 4. Designing Baselines and Time Windows
 
-Drift detector chỉ có ý nghĩa khi biết đang so sánh current data với reference nào.
+A drift detector is only meaningful when you know which reference current data is being compared against.
 
-### 4.1. Fixed baseline
+### 4.1. Fixed Baseline
 
-Fixed baseline là phân bố của một giai đoạn chuẩn, ví dụ 14 ngày sau khi release được xác nhận ổn định.
+A fixed baseline is the distribution from a reference period, such as 14 days after a release was verified as stable.
 
-Ưu điểm:
+Advantages:
 
-- Dễ so sánh dài hạn.
-- Phát hiện thay đổi tích lũy.
-- Giữ chuẩn đánh giá ổn định qua nhiều tháng.
+- Easy long-term comparison.
+- Detects cumulative drift.
+- Keeps the evaluation benchmark consistent over months.
 
-Giới hạn:
+Limitations:
 
-- Có thể trở nên lỗi thời khi sản phẩm và người dùng thay đổi hợp lệ.
-- Mùa vụ hoặc campaign có thể tạo drift lặp lại.
+- Can become stale as the product and users evolve legitimately.
+- Seasonality or campaigns can trigger recurring drift alerts.
 
-### 4.2. Rolling baseline
+### 4.2. Rolling Baseline
 
-Rolling baseline là cửa sổ gần nhất, ví dụ 7 hoặc 28 ngày trước current window.
+A rolling baseline is the most recent prior window, such as 7 or 28 days immediately preceding the current window.
 
-Ưu điểm:
+Advantages:
 
-- Theo sát traffic gần đây.
-- Nhận ra thay đổi ngắn hạn.
+- Closely tracks recent traffic.
+- Spots short-term shifts.
 
-Giới hạn:
+Limitations:
 
-- Có thể hấp thụ drift từ từ và coi trạng thái đã suy giảm là bình thường.
-- Một đợt incident kéo dài có thể làm baseline bị nhiễm.
+- Can gradually absorb slow drift and treat a degraded state as normal.
+- A prolonged incident can contaminate the baseline.
 
-### 4.3. Dual baseline
+### 4.3. Dual Baseline
 
-Trong production, có thể dùng đồng thời:
+In production, you can use both simultaneously:
 
-- Fixed release baseline để giữ chuẩn dài hạn.
-- Rolling baseline để phát hiện biến động gần đây.
-- Optional seasonal baseline để so cùng thứ trong tuần hoặc cùng mùa.
+- A fixed release baseline to preserve a long-term anchor.
+- A rolling baseline to spot recent fluctuations.
+- An optional seasonal baseline to compare matching days of the week or seasons.
 
-Nếu current khác rolling nhưng gần fixed, có thể là dao động gần đây. Nếu current dần khác cả hai, cần điều tra thay đổi dài hạn.
+If current differs from rolling yet stays close to fixed, it may be a recent fluctuation. If current steadily diverges from both, investigate a long-term shift.
 
-### 4.4. Chọn cửa sổ theo traffic và chu kỳ
+### 4.4. Choosing Windows by Traffic and Seasonality
 
-Không chọn window chỉ vì thuận tiện. Cân nhắc:
+Do not pick a window solely for convenience. Consider:
 
-- Volume tối thiểu để thống kê ổn định.
-- Chu kỳ theo giờ, ngày trong tuần, cuối tháng hoặc mùa vụ.
-- Thời gian labels xuất hiện.
-- Tốc độ thay đổi của sản phẩm.
-- Độ trễ ingest và late-arriving events.
+- Minimum volume required for statistical stability.
+- Hourly, day-of-week, month-end, or seasonal cycles.
+- How long labels take to arrive.
+- Product pace of change.
+- Ingestion latency and late-arriving events.
 
-Ví dụ: một sản phẩm B2B có traffic thấp vào cuối tuần không nên so ngày thứ Hai với Chủ nhật. Có thể so cùng weekday hoặc dùng rolling window dài hơn.
+For example, a B2B product with low weekend traffic should not compare Monday against Sunday. Compare matching weekdays or use a longer rolling window.
 
-### 4.5. Ghi rõ thời gian và version
+### 4.5. Record Time Windows and Versions Explicitly
 
-Mỗi drift result nên lưu:
+Each drift result should record:
 
 - Reference window start/end.
 - Current window start/end.
-- Timezone và event-time definition.
-- Ingestion watermark hoặc completeness status.
+- Timezone and event-time definition.
+- Ingestion watermark or completeness status.
 - Prompt/model/retriever/index/tool versions.
-- Detector name, parameters và version.
+- Detector name, parameters, and version.
 - Cohort dimensions.
-- Sample count và missing-data rate.
+- Sample count and missing-data rate.
 
-Nếu pipeline có event đến trễ, đừng so một current window chưa đầy đủ với baseline đã hoàn chỉnh. Hiển thị trạng thái provisional hoặc chờ watermark trước khi kết luận.
+If the pipeline has late-arriving events, do not compare an incomplete current window against a complete baseline. Mark the result provisional or wait for the watermark before drawing conclusions.
 
-## 5. Chọn feature nào để theo dõi?
+## 5. Which Features Should You Monitor?
 
-Không cần lưu raw prompt để đo mọi thay đổi. Có thể tạo feature summary tại thời điểm xử lý, với schema có version và privacy review.
+You do not need to store raw prompts to measure every shift. You can emit feature summaries at processing time using a versioned, privacy-reviewed schema.
 
-### 5.1. Input/query features
+### 5.1. Input/Query Features
 
-Các feature hữu ích:
+Useful features:
 
-| Feature | Ví dụ cách biểu diễn | Phát hiện |
+| Feature | Example Representation | What It Detects |
 | --- | --- | --- |
-| Language | language code | Thay đổi ngôn ngữ |
-| Intent/task family | enum hữu hạn | Thay đổi nhu cầu |
-| Input length | token count hoặc character bucket | Câu hỏi dài/ngắn bất thường |
-| Message count | số lượt trong context | Hội thoại phức tạp hơn |
-| Entity count | số thực thể được nhận diện | Câu hỏi nhiều đối tượng |
-| Attachment type | enum: PDF, image, CSV, none | Thay đổi modality |
-| Code/table presence | boolean hoặc bounded category | Nhiều code hoặc bảng hơn |
-| Query embedding | vector hoặc secure reference | Chủ đề/semantic distribution thay đổi |
-| OOD score | score từ detector có version | Input xa phân bố đã biết |
+| Language | language code | Language mix shift |
+| Intent/task family | bounded enum | Demand shift |
+| Input length | token count or character bucket | Unusually long or short queries |
+| Message count | turns in context | More complex conversations |
+| Entity count | number of recognized entities | Multi-entity questions |
+| Attachment type | enum: PDF, image, CSV, none | Modality shift |
+| Code/table presence | boolean or bounded category | More code or tabular content |
+| Query embedding | vector or secure reference | Topic/semantic distribution shift |
+| OOD score | score from versioned detector | Inputs far from known distribution |
 
-Không dùng raw prompt, tên người, email hoặc mã khách hàng làm feature label hay metric dimension.
+Never use raw prompts, person names, emails, or customer IDs as feature labels or metric dimensions.
 
-### 5.2. RAG features
+### 5.2. RAG Features
 
-Theo dõi:
+Monitor:
 
 - Retrieval result count.
-- TopK thực tế và số chunk sau filter.
-- Top-1 score, score distribution và score gap.
-- Tỷ lệ empty retrieval.
-- Document source/type và freshness bucket.
-- Rank distribution của evidence.
-- Reranker score và version.
+- Effective `topK` and chunk count after filtering.
+- Top-1 score, score distribution, and score gap.
+- Empty retrieval rate.
+- Document source/type and freshness buckets.
+- Evidence rank distribution.
+- Reranker score and version.
 - Context token count.
-- Tỷ lệ answer claims có citation/evidence.
-- Tỷ lệ source không còn tồn tại hoặc version mismatch.
+- Proportion of answer claims with citations/evidence.
+- Rate of missing sources or version mismatches.
 
-Điểm similarity không phải xác suất relevance. Không so trực tiếp score giữa hai embedding model hoặc index version khác nhau nếu chưa hiệu chỉnh.
+Similarity scores are not relevance probabilities. Do not compare raw scores across two different embedding models or index versions without calibration.
 
-### 5.3. Output/runtime features
+### 5.3. Output/Runtime Features
 
-Có thể theo dõi:
+You can track:
 
-- Response token count và character length.
+- Response token count and character length.
 - Refusal/filtered rate.
 - Finish reason category.
-- JSON/schema validation result.
-- Tool-call rate và tool error rate.
+- JSON/schema validation outcomes.
+- Tool-call rate and tool error rate.
 - Retry count.
-- Latency, TTFT và stream duration.
-- Input/output usage cùng usage coverage status.
-- Estimated cost theo role.
+- Latency, TTFT, and stream duration.
+- Input/output usage together with usage coverage status.
+- Estimated cost by role.
 
-Các feature này giúp phát hiện behavior shift, nhưng không thay thế đánh giá nội dung.
+These features detect behavioral shifts, though they do not replace content evaluation.
 
-### 5.4. Quality labels
+### 5.4. Quality Labels
 
-Tạo các outcome riêng:
+Create separate outcome fields:
 
-- Relevance pass/fail hoặc score.
+- Relevance pass/fail or score.
 - Fact-check pass/fail/inconclusive.
 - Groundedness/citation coverage.
 - Tool task completion.
 - Human reviewer verdict.
 - User feedback reason.
-- Business outcome nếu có.
+- Business outcome, if available.
 
-Lưu evaluator model, rubric version, human review status và label timestamp. Không gộp evaluator output và user feedback thành một nhãn duy nhất.
+Store the evaluator model, rubric version, human review status, and label timestamp. Never merge evaluator outputs and user feedback into a single label.
 
-## 6. Đo drift của feature phân loại
+## 6. Measuring Drift in Categorical Features
 
-Với feature dạng category như language, task family, attachment type hoặc finish reason, trước hết so sánh tỷ lệ từng category.
+For categorical features like language, task family, attachment type, or finish reason, begin by comparing category proportions.
 
-Ví dụ:
+Example:
 
 | Intent | Reference | Current | Delta |
 | --- | ---: | ---: | ---: |
@@ -297,42 +297,42 @@ Ví dụ:
 | TECHNICAL | 25% | 18% | -7 pp |
 | OTHER | 10% | 8% | -2 pp |
 
-Đây là mô tả shift, chưa nói shift có xấu hay không.
+This describes the shift; it does not yet say whether the shift is harmful.
 
-### 6.1. Chi-square test
+### 6.1. Chi-Square Test
 
-Chi-square test of independence/homogeneity có thể kiểm tra liệu phân bố category giữa hai cửa sổ có khác nhau đáng kể hay không.
+The chi-square test of independence/homogeneity checks whether category distributions across two windows differ significantly.
 
 \[
 \chi^2 = \sum_i \frac{(O_i-E_i)^2}{E_i}
 \]
 
-Trong đó \(O_i\) là observed counts và \(E_i\) là expected counts theo giả thuyết phân bố không đổi; với phép so sánh hai cửa sổ, chỉ số i chạy qua các ô của bảng chéo window × category.
+Where \(O_i\) are observed counts and \(E_i\) are expected counts under the null hypothesis of an unchanged distribution; for comparing two windows, index `i` ranges over cells of the window × category contingency table.
 
-Lưu ý:
+Notes:
 
-- Dùng counts, không chỉ dùng tỷ lệ đã làm tròn.
-- Kiểm tra expected cell counts; category rất hiếm có thể cần gộp có lý do hoặc dùng exact/Monte Carlo method.
-- Nếu nhiều request đến từ cùng một user hoặc session, quan sát có thể không độc lập.
-- Với volume rất lớn, khác biệt rất nhỏ cũng có thể có p-value thấp.
+- Use counts, not rounded percentages.
+- Check expected cell counts; very rare categories may need justified grouping or exact/Monte Carlo methods.
+- If many requests come from the same user or session, observations may not be independent.
+- At very high volume, even tiny differences can yield low p-values.
 
 ### 6.2. Population Stability Index (PSI)
 
-PSI đo thay đổi tỷ trọng giữa các bins/categories:
+PSI measures proportion shifts across bins or categories:
 
 \[
 PSI = \sum_i (P_i-Q_i)\ln\left(\frac{P_i}{Q_i}\right)
 \]
 
-Trong đó P là reference proportion và Q là current proportion.
+Where `P` is the reference proportion and `Q` is the current proportion.
 
-PSI thường được dùng với bins của feature số hoặc categories. Một số đội dùng mốc tham khảo 0,1 và 0,25 để phân loại thay đổi nhỏ/lớn, nhưng đây **không phải ngưỡng phổ quát**. Cần hiệu chỉnh theo feature, volume, baseline và tác động thực tế.
+PSI is commonly used with binned numerical features or categories. Some teams use 0.1 and 0.25 as reference marks for minor/major shifts, but these are **not universal thresholds**. Calibrate against each feature, volume, baseline, and real-world impact.
 
-Nếu một bin có tỷ lệ 0, log ratio có thể không xác định. Dùng smoothing/pseudocount có định nghĩa rõ và ghi vào detector config; không âm thầm thay zero bằng một số tùy ý.
+If a bin has proportion 0, the log ratio becomes undefined. Use a clearly defined smoothing/pseudocount and record it in the detector configuration; never silently replace zero with an arbitrary number.
 
-### 6.3. Jensen-Shannon divergence
+### 6.3. Jensen-Shannon Divergence
 
-Jensen-Shannon divergence so sánh hai phân bố xác suất, đối xứng và có giá trị hữu hạn khi dùng log base phù hợp:
+Jensen-Shannon divergence compares two probability distributions, is symmetric, and produces bounded values when using an appropriate log base:
 
 \[
 JSD(P,Q) =
@@ -340,165 +340,165 @@ JSD(P,Q) =
 \frac{1}{2}D_{KL}(Q\|M)
 \]
 
-với \(M=(P+Q)/2\).
+with \(M=(P+Q)/2\).
 
-JSD hữu ích để so sánh category distribution. Phải dùng cùng taxonomy và cách xử lý category mới/unknown giữa reference và current.
+JSD is useful for comparing categorical distributions. Use the exact same taxonomy and handling for new/unknown categories between reference and current.
 
-### 6.4. Không chỉ báo p-value hoặc một drift score
+### 6.4. Do Not Report Only a p-Value or a Single Drift Score
 
-Báo cáo cần có:
+Reports should include:
 
-- Reference và current proportions.
+- Reference and current proportions.
 - Absolute percentage-point delta.
 - Relative change.
 - Sample count.
-- Drift score và test version.
-- Confidence interval hoặc uncertainty nếu phù hợp.
-- Business impact/cohort liên quan.
+- Drift score and test version.
+- Confidence interval or uncertainty where appropriate.
+- Associated business impact/cohort.
 
-Một category tăng từ 0,01% lên 0,02% là tăng 100% tương đối nhưng chỉ tăng 0,01 điểm phần trăm. Chỉ nhìn relative change có thể gây alarm không cần thiết.
+A category rising from 0.01% to 0.02% is a 100% relative increase but only a 0.01 percentage-point shift. Looking only at relative change triggers unnecessary alarms.
 
-## 7. Đo drift của feature số
+## 7. Measuring Drift in Numerical Features
 
-Với input length, context tokens, latency, retrieval score hoặc response length, có thể dùng nhiều phương pháp.
+For input length, context tokens, latency, retrieval score, or response length, several methods apply.
 
-### 7.1. Kolmogorov-Smirnov test
+### 7.1. Kolmogorov-Smirnov Test
 
-KS test so sánh empirical cumulative distribution functions của hai mẫu liên tục:
+The KS test compares the empirical cumulative distribution functions of two continuous samples:
 
 \[
 D = \sup_x |F_{reference}(x)-F_{current}(x)|
 \]
 
-D càng lớn, hai empirical distributions càng khác. KS test phù hợp với feature liên tục và phân bố có đủ độ phân giải; cần thận trọng với dữ liệu rời rạc nhiều ties, dữ liệu phụ thuộc và sample size lớn.
+The larger `D`, the more the two empirical distributions differ. The KS test works well for continuous features with sufficient resolution; exercise caution with discrete data containing many ties, dependent observations, and very large sample sizes.
 
-### 7.2. Wasserstein distance
+### 7.2. Wasserstein Distance
 
-Wasserstein distance đo chi phí biến đổi một phân bố thành phân bố khác. Với one-dimensional distributions, nó phản ánh khoảng cách dịch chuyển theo đơn vị feature.
+Wasserstein distance measures the cost of transforming one distribution into another. For one-dimensional distributions, it reflects the shift distance in the feature's native units.
 
-Ưu điểm: có thể diễn giải theo đơn vị gốc. Ví dụ Wasserstein distance của query length có đơn vị token. Nhưng phải chuẩn hóa hoặc đặt ngưỡng theo feature; không so trực tiếp khoảng cách của milliseconds với token counts.
+Advantage: interpretable in original units. For example, Wasserstein distance on query length is expressed in tokens. However, you must normalize or set thresholds per feature; do not compare distances in milliseconds directly with token counts.
 
-### 7.3. Quantile shift
+### 7.3. Quantile Shift
 
-So sánh median, P75, P90 và P99 có thể dễ hiểu cho vận hành:
+Comparing the median, P75, P90, and P99 is often intuitive for operations:
 
-- Input query P90 tăng từ 60 lên 110 tokens.
-- Retrieval context P95 tăng từ 2.000 lên 3.500 tokens.
-- Latency P95 tăng từ 1,8s lên 3,1s.
-- Response length P50 giảm từ 220 xuống 90 tokens.
+- Input query P90 increased from 60 to 110 tokens.
+- Retrieval context P95 increased from 2,000 to 3,500 tokens.
+- Latency P95 increased from 1.8s to 3.1s.
+- Response length P50 dropped from 220 to 90 tokens.
 
-Quantile shift giúp nhận ra tail behavior mà mean có thể che khuất.
+Quantile shifts expose tail behavior that averages can hide.
 
-### 7.4. Tỷ lệ zero, missing và outlier
+### 7.4. Zero, Missing, and Outlier Rates
 
-Theo dõi riêng:
+Track separately:
 
 - Null/missing rate.
 - Zero rate.
 - Clipped/capped values.
 - Invalid numeric values.
-- Outlier rate theo rule đã version hóa.
+- Outlier rate per versioned rules.
 
-Missingness tự nó có thể là drift. Ví dụ provider mới không còn trả token usage; token counter giảm có thể là thay đổi metadata coverage chứ không phải model dùng ít token.
+Missingness itself can be drift. For instance, a new provider stops returning token usage; a drop in token counters may reflect a metadata coverage change rather than the model consuming fewer tokens.
 
-## 8. Theo dõi semantic drift bằng embeddings
+## 8. Tracking Semantic Drift with Embeddings
 
-Intent taxonomy có thể không bắt kịp chủ đề mới. Embeddings giúp biểu diễn câu hỏi theo ngữ nghĩa để so sánh các nhóm câu hỏi.
+Intent taxonomies may lag behind emerging topics. Embeddings represent queries semantically so query groups can be compared.
 
-Một số cách:
+Several approaches:
 
-1. **Centroid shift:** so khoảng cách giữa vector trung bình của reference và current.
-2. **Cluster share:** cố định clustering model/centroids, đo tỷ lệ traffic rơi vào từng cluster.
-3. **Nearest-neighbor distance:** theo dõi khoảng cách tới tập reference hoặc prototype đã biết.
-4. **MMD:** so sánh hai phân bố vector thông qua kernel-based maximum mean discrepancy.
-5. **Human topic review:** lấy mẫu các cluster hoặc outlier để đặt tên chủ đề mới.
+1. **Centroid shift:** measure the distance between the mean reference vector and mean current vector.
+2. **Cluster share:** hold clustering models/centroids fixed and measure the share of traffic falling into each cluster.
+3. **Nearest-neighbor distance:** monitor distances to a reference set or known prototypes.
+4. **MMD:** compare two vector distributions via kernel-based maximum mean discrepancy.
+5. **Human topic review:** sample clusters or outliers to name emerging topics.
 
-### 8.1. Giữ embedding space ổn định
+### 8.1. Keep the Embedding Space Stable
 
-Không so embeddings được tạo bởi hai embedding models khác nhau như thể chúng cùng một hệ tọa độ. Khi đổi embedding model, dimensions, normalization hoặc preprocessing, drift score có thể thay đổi chỉ vì representation thay đổi.
+Never compare embeddings generated by two different embedding models as if they lived in the same coordinate space. Changing the embedding model, dimensions, normalization, or preprocessing can change drift scores solely due to representation changes.
 
-Để so sánh theo thời gian:
+To compare over time:
 
-- Giữ cùng embedding model/version trong một reference series.
-- Lưu model version và preprocessing version.
-- Nếu nâng model, chạy shadow embedding cho một khoảng traffic hoặc re-embed baseline có kiểm soát.
-- Tạo baseline mới sau khi xác nhận model representation mới.
-- Không trộn vectors từ hai không gian embedding khác nhau vào một detector.
+- Keep the same embedding model/version across a reference series.
+- Record the model version and preprocessing version.
+- When upgrading models, run shadow embeddings on a traffic slice or perform controlled baseline re-embedding.
+- Establish a new baseline after verifying the new model representation.
+- Never mix vectors from two different embedding spaces inside one detector.
 
-### 8.2. Semantic drift không đồng nghĩa model quality drift
+### 8.2. Semantic Drift Does Not Equal Model Quality Drift
 
-Một cluster mới có thể chỉ phản ánh một chủ đề mới đang thịnh hành. Cần xem các câu hỏi mẫu đã redaction, xác định task family và đánh giá quality trên cohort đó. Nếu semantic cluster mới có relevance/fact-check thấp, đó mới là bằng chứng cần ưu tiên điều tra.
+A new cluster may simply reflect a newly trending topic. Inspect redacted sample queries, identify the task family, and evaluate quality on that cohort. Only when the new semantic cluster shows low relevance or fact-check scores do you have evidence warranting priority investigation.
 
-## 9. Retrieval drift trong pipeline RAG
+## 9. Retrieval Drift in RAG Pipelines
 
-Retrieval có thể thay đổi dù input distribution giữ nguyên. Vì vậy nên kiểm tra cùng một tập query đại diện qua từng index/retriever version.
+Retrieval can change even while input distributions hold steady. You should therefore test a representative fixed query set across each index/retriever version.
 
-Các chỉ số gợi ý:
+Suggested metrics:
 
-| Chỉ số | Điều phát hiện |
+| Metric | What It Detects |
 | --- | --- |
-| Retrieval count | Số chunk trả về có giảm không? |
-| Empty retrieval rate | Bao nhiêu query không có context? |
-| Top-1 score distribution | Mức độ tương đồng có thay đổi không? |
-| Score gap top1-top2 | Kết quả đầu có tách biệt hay không? |
-| Source distribution | Tỷ lệ tài liệu từ nguồn nào tăng/giảm? |
-| Document freshness | Context có cũ hoặc hết hiệu lực không? |
-| Recall@K trên labeled set | Evidence đúng có nằm trong top K không? |
-| Citation coverage | Claims có nguồn hỗ trợ không? |
-| Context length | Prompt nhận quá ít hoặc quá nhiều context không? |
+| Retrieval count | Is the number of returned chunks dropping? |
+| Empty retrieval rate | How many queries receive no context? |
+| Top-1 score distribution | Is similarity shifting? |
+| Top1-top2 score gap | Are top results well-separated? |
+| Source distribution | Which document sources are rising/falling? |
+| Document freshness | Is context stale or expired? |
+| Recall@K on labeled set | Does the right evidence appear in top K? |
+| Citation coverage | Are claims backed by sources? |
+| Context length | Is the prompt receiving too little or too much context? |
 
-### 9.1. Tách corpus change khỏi retriever change
+### 9.1. Separate Corpus Changes from Retriever Changes
 
-Khi retrieval score giảm, kiểm tra lần lượt:
+When retrieval scores drop, check sequentially:
 
-1. Corpus có thêm, sửa hoặc xóa tài liệu không?
-2. Index có được rebuild không?
-3. Embedding model hoặc chunking có thay đổi không?
-4. Query rewrite có đổi không?
-5. Filter, tenant scope, topK hoặc reranker có đổi không?
-6. Tool hoặc metadata source có bị lỗi không?
+1. Were documents added, edited, or deleted in the corpus?
+2. Was the index rebuilt?
+3. Did the embedding model or chunking change?
+4. Did query rewriting change?
+5. Did filters, tenant scope, `topK`, or the reranker change?
+6. Did a tool or metadata source fail?
 
-Lưu corpus snapshot/version, index version, embedding model, retriever config và reranker version. Nếu chỉ lưu tên retriever, rất khó tái hiện kết quả cũ.
+Record the corpus snapshot/version, index version, embedding model, retriever config, and reranker version. Recording only the retriever name makes reproducing old results very hard.
 
-### 9.2. Replay cùng queries
+### 9.2. Replaying Fixed Queries
 
-Một cách cô lập retrieval drift là chạy một bộ query cố định qua reference index và current index. So sánh:
+One way to isolate retrieval drift is running a fixed query set against both the reference index and the current index. Compare:
 
 - Document/chunk IDs.
-- Rank và score.
-- Recall@K trên ground-truth evidence.
-- Context token count.
-- Tỷ lệ empty retrieval.
+- Ranks and scores.
+- Recall@K against ground-truth evidence.
+- Context token counts.
+- Empty retrieval rate.
 - Latency.
 
-Đây là replay evaluation có kiểm soát; kết quả cần được tách khỏi traffic mix production.
+This is a controlled replay evaluation; its results must be kept separate from production traffic mix metrics.
 
-## 10. Đo quality drift khi labels đến trễ
+## 10. Measuring Quality Drift When Labels Arrive Late
 
-Input drift thường có thể tính ngay khi nhận request. Quality labels thường đến muộn:
+Input drift can usually be computed as requests arrive. Quality labels arrive later:
 
-- LLM judge chạy sau response.
-- Human reviewer kiểm tra sau vài giờ hoặc vài ngày.
-- User feedback chỉ có ở một phần traffic.
-- Business outcome chỉ được xác nhận sau khi workflow kết thúc.
+- LLM judges run after the response.
+- Human reviewers inspect hours or days later.
+- User feedback exists only on a subset of traffic.
+- Business outcomes are confirmed only after the workflow concludes.
 
-Vì vậy, current window cần có **label completeness**. So sánh một tuần đã đủ nhãn với một ngày mới chỉ có 20% nhãn sẽ tạo kết luận sai.
+Therefore, the current window requires **label completeness**. Comparing a fully labeled week against a recent day that has only 20% of its labels yields misleading conclusions.
 
-### 10.1. Theo dõi label maturity
+### 10.1. Tracking Label Maturity
 
-Lưu các timestamp riêng:
+Store separate timestamps:
 
-- interaction completed time.
-- evaluator completed time.
-- human review time.
-- user feedback received time.
-- business outcome time.
+- Interaction completed time.
+- Evaluator completed time.
+- Human review time.
+- User feedback received time.
+- Business outcome time.
 
-Tính tỷ lệ interactions đã có label theo age cohort, ví dụ sau 1 giờ, 24 giờ và 7 ngày. Chỉ so quality rates ở cùng maturity horizon hoặc hiệu chỉnh cho censoring/delayed labels.
+Compute the percentage of interactions labeled by age cohort, such as after 1 hour, 24 hours, and 7 days. Compare quality rates only at matching maturity horizons or adjust for censoring/delayed labels.
 
-### 10.2. Wilson confidence interval cho tỷ lệ pass
+### 10.2. Wilson Confidence Interval for Pass Rates
 
-Nếu có n cases đã được đánh giá và x cases pass, tỷ lệ quan sát là \(\hat p=x/n\). Wilson interval cho confidence level z:
+Given `n` evaluated cases with `x` passing, the observed rate is \(\hat p=x/n\). The Wilson interval for confidence level `z` is:
 
 \[
 CI =
@@ -511,79 +511,79 @@ z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}
 }
 \]
 
-Khoảng tin cậy giúp tránh diễn giải quá mức khi sample nhỏ. Nếu dùng stratified/risk sample với inclusion probability khác nhau, cần dùng phương pháp variance phù hợp thiết kế mẫu; không áp dụng Wilson interval như thể đó là simple random sample.
+Confidence intervals prevent over-interpreting small samples. If you use stratified/risk samples with varying inclusion probabilities, use variance methods appropriate for the sampling design; do not apply the Wilson interval as if it were a simple random sample.
 
-### 10.3. Giữ evaluator và human labels riêng
+### 10.3. Keep Evaluator and Human Labels Separate
 
-LLM judge có thể thay đổi theo model hoặc rubric version. Khi evaluator được nâng cấp, điểm quality có thể dịch chuyển do chính judge, dù answer model không đổi.
+An LLM judge can shift across model or rubric versions. When an evaluator is upgraded, quality scores may shift because of the judge itself even if the answer model did not change.
 
-Lưu evaluator model, prompt/rubric version và calibration status. Nếu cần so sánh dài hạn, giữ một fixed calibration set được human review để phát hiện evaluator drift.
+Record the evaluator model, prompt/rubric version, and calibration status. For long-term comparisons, maintain a fixed human-reviewed calibration set to detect evaluator drift.
 
-User feedback cũng có selection bias. Tỷ lệ negative trên những người đã gửi feedback không phải defect rate trên toàn traffic. Hãy báo feedback coverage, sample design và human adjudication.
+User feedback also carries selection bias. The negative rate among users who submitted feedback is not the defect rate across all traffic. Report feedback coverage, sampling design, and human adjudication.
 
-## 11. Theo dõi xu hướng và phát hiện change point
+## 11. Trend Monitoring and Change-Point Detection
 
-Một snapshot so reference/current dễ phát hiện shift lớn, nhưng có thể bỏ lỡ thay đổi chậm. Time-series detectors giúp theo dõi xu hướng.
+A single snapshot comparing reference vs. current catches large shifts easily, yet can miss slow trends. Time-series detectors track gradual movement.
 
 ### 11.1. EWMA
 
-Exponentially Weighted Moving Average làm mượt biến động:
+Exponentially Weighted Moving Average smooths fluctuations:
 
 \[
 Z_t = \lambda X_t + (1-\lambda)Z_{t-1}
 \]
 
-Trong đó X_t là giá trị hiện tại, Z_t là EWMA và λ nằm trong khoảng (0,1]. λ nhỏ làm đường xu hướng mượt hơn nhưng phản ứng chậm hơn.
+Where `X_t` is the current value, `Z_t` is the EWMA, and `λ` lies in `(0, 1]`. Smaller `λ` yields a smoother trend line at the cost of slower reaction.
 
-Dùng EWMA cho tỷ lệ pass, latency hoặc empty retrieval rate khi baseline tương đối ổn định. Chọn λ và control limits bằng dữ liệu lịch sử, không dùng một giá trị mặc định cho mọi metric.
+Use EWMA for pass rates, latency, or empty retrieval rates when the baseline is relatively stable. Choose `λ` and control limits using historical data rather than applying one default across all metrics.
 
 ### 11.2. CUSUM
 
-CUSUM tích lũy độ lệch khỏi target để phát hiện thay đổi nhỏ kéo dài:
+CUSUM accumulates deviations from a target to detect small, persistent shifts:
 
 \[
 S_t = \max(0, S_{t-1} + X_t - \mu_0 - k)
 \]
 
-Trong đó μ0 là baseline và k là allowance/slack. Cảnh báo khi S_t vượt ngưỡng h đã hiệu chỉnh.
+Where `μ0` is the baseline and `k` is the allowance/slack. Alert when `S_t` exceeds a calibrated threshold `h`.
 
-Nếu metric là defect rate hoặc pass rate, có thể dùng biến đổi phù hợp với Bernoulli/binomial process thay vì áp công thức số liên tục một cách máy móc.
+If the metric is a defect rate or pass rate, use a variant suited to Bernoulli/binomial processes rather than mechanically applying a continuous-variable formula.
 
-### 11.3. ADWIN — adaptive windowing
+### 11.3. ADWIN — Adaptive Windowing
 
-ADWIN duy trì một cửa sổ dữ liệu có kích thước thay đổi. Detector chia cửa sổ thành các phần con, so sánh thống kê của chúng và loại phần cũ khi có bằng chứng về thay đổi. Cách này phù hợp với stream có tốc độ drift không biết trước và không cần cố định một window length cho mọi giai đoạn.
+ADWIN maintains a variable-sized window of observations. The detector splits the window into sub-windows, compares their statistics, and drops the older sub-window once evidence of change emerges. This fits streams with unknown drift speeds without requiring a fixed window length for every regime.
 
-ADWIN chỉ phát hiện thay đổi của tín hiệu mà bạn đưa vào detector, thường là một giá trị số hoặc outcome đã tổng hợp. Nếu đưa relevance pass/fail vào, cần chú ý label delay và sample design; nếu đưa query length vào, detector báo thay đổi độ dài chứ không tự kết luận quality giảm. Tham số confidence và giới hạn bộ nhớ cần được hiệu chỉnh bằng traffic lịch sử.
+ADWIN detects shifts only in the signal fed into it, usually a numeric value or aggregated outcome. If feeding relevance pass/fail, account for label delay and sample design; if feeding query length, the detector signals length shifts without concluding quality dropped. Confidence parameters and memory bounds must be calibrated on historical traffic.
 
-### 11.4. Change-point detection
+### 11.4. Change-Point Detection
 
-Change-point detector tìm thời điểm phân bố hoặc tham số chuỗi thay đổi. Có thể dùng để xác định một đợt shift bắt đầu sau:
+Change-point detectors locate the timestamp where a series' distribution or parameters changed. They help pinpoint shifts triggered after:
 
-- Model/provider rollout.
-- Prompt release.
-- Index rebuild.
-- Policy update.
-- Traffic campaign.
-- Một sự kiện nghiệp vụ.
+- A model/provider rollout.
+- A prompt release.
+- An index rebuild.
+- A policy update.
+- A traffic campaign.
+- A business event.
 
-Change point cho biết thời điểm thay đổi, không tự giải thích nguyên nhân. Cần đối chiếu deployment timeline và cohort metrics.
+A change point identifies *when* a shift occurred, not *why*. Cross-check against the deployment timeline and cohort metrics.
 
-### 11.5. Nhiều detector tạo nhiều false alarms
+### 11.5. Many Detectors Produce Many False Alarms
 
-Nếu theo dõi hàng trăm features mỗi giờ, một số detector sẽ báo drift chỉ do ngẫu nhiên. Cần:
+If you monitor hundreds of features every hour, some detectors will trigger purely by chance. You must:
 
-- Giới hạn feature có ý nghĩa sản phẩm.
-- Dùng correction hoặc kiểm soát false discovery khi chạy nhiều kiểm định.
-- Kết hợp statistical significance với effect size và sample count.
-- Dùng persistence windows hoặc hysteresis để tránh alert bật/tắt liên tục.
-- Đặt severity theo impact và confidence.
-- Kiểm tra một alert bằng metric liên quan trước khi tạo incident.
+- Restrict tracking to product-meaningful features.
+- Apply multiple-testing corrections or false discovery control.
+- Combine statistical significance with effect size and sample count.
+- Use persistence windows or hysteresis to avoid flapping alerts.
+- Set severity by business impact and confidence.
+- Corroborate an alert with related metrics before filing an incident.
 
-## 12. Nối drift monitoring với Spring AI
+## 12. Connecting Drift Monitoring to Spring AI
 
-Spring AI Observability cung cấp observations cho ChatClient, Advisor, ChatModel, EmbeddingModel và VectorStore. Những observations có thể giúp liên kết thời gian, provider/model metadata và execution path. Tuy nhiên, Spring AI không tự cung cấp một hệ thống drift detector hoàn chỉnh.
+Spring AI Observability provides observations for `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. These observations tie together timing, provider/model metadata, and execution paths. However, Spring AI does not ship a complete drift detection system out of the box.
 
-Một pipeline thực tế có thể gồm:
+A practical pipeline can include:
 
 ~~~mermaid
 flowchart TD
@@ -600,9 +600,9 @@ flowchart TD
     REPLAY --> DECISION["Canary, rollback or accept"]
 ~~~
 
-### 12.1. Metadata nên gắn với mỗi interaction
+### 12.1. Metadata to Attach to Each Interaction
 
-Tạo feature envelope ở tầng application, ví dụ:
+Create a feature envelope at the application layer, for example:
 
 ~~~java
 public record InteractionFeatures(
@@ -625,13 +625,13 @@ public record InteractionFeatures(
 }
 ~~~
 
-Ví dụ này chỉ là schema minh họa. Các giá trị như taskFamily và language nên được chuẩn hóa thành taxonomy hữu hạn; interactionId chỉ dùng để nối event store, không dùng làm metric label.
+This example is an illustrative schema only. Values like `taskFamily` and `language` should be normalized to a bounded taxonomy; `interactionId` is solely for joining in the event store, never for metric labels.
 
-Không bắt buộc lưu raw prompt để theo dõi query length, language hoặc task family. Feature extraction cần version hóa và đánh giá lỗi phân loại; nếu classifier đổi, feature distribution có thể drift vì extractor thay đổi.
+Storing raw prompts is not required to track query length, language, or task family. Feature extraction must be versioned and evaluated for classification error; if the classifier changes, feature distributions can drift purely because the extractor changed.
 
-### 12.2. Ghi metrics với tags có cardinality thấp
+### 12.2. Recording Metrics with Low-Cardinality Tags
 
-Có thể dùng Micrometer để ghi feature distributions hoặc outcome counters:
+You can use Micrometer to record feature distributions or outcome counters:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -672,39 +672,39 @@ public final class InteractionMetrics {
 }
 ~~~
 
-Đây là ví dụ Micrometer; trong production cần bảo đảm taxonomy labels được kiểm soát và meter được tái sử dụng hiệu quả. Không thêm prompt, user ID, interactionId, document ID hoặc arbitrary model alias vào tags.
+This is a Micrometer example; in production ensure label taxonomies are controlled and meters are reused efficiently. Never add prompts, user IDs, `interactionId`, document IDs, or arbitrary model aliases to tags.
 
-DistributionSummary/Timer histogram cần cấu hình buckets phù hợp nếu muốn tính quantiles hoặc histogram-based drift. Không suy ra P95 chính xác từ một summary chỉ có count và sum.
+`DistributionSummary`/`Timer` histograms must configure appropriate buckets if you want to calculate quantiles or histogram-based drift. Do not infer exact P95 from a summary that records only count and sum.
 
-### 12.3. Gắn version vào telemetry
+### 12.3. Tagging Telemetry with Versions
 
-Các chiều hữu ích:
+Useful dimensions:
 
-- provider và model family.
-- prompt family/version ở mức hữu hạn.
-- retriever/index version.
-- task family và language.
-- pipeline release hoặc deployment cohort.
-- outcome status.
+- Provider and model family.
+- Prompt family/version at a bounded granularity.
+- Retriever/index version.
+- Task family and language.
+- Pipeline release or deployment cohort.
+- Outcome status.
 
-Nếu version thay đổi quá thường xuyên hoặc có nhiều giá trị, không đưa tất cả thành metric labels. Có thể lưu version chi tiết trong event store và dùng dashboard filter/tracing link để drill down.
+If versions change too frequently or take many values, do not place all of them in metric labels. Store granular versions in the event store and use dashboard filters or trace links to drill down.
 
-## 13. Tính drift score ngoài request path
+## 13. Computing Drift Scores Off the Request Path
 
-Không nên chạy các kiểm định phân bố nặng trong luồng trả lời người dùng. Thu feature event nhẹ trong request, sau đó tính drift trong stream processor hoặc scheduled batch.
+Do not run heavy distribution tests inline while serving user responses. Emit lightweight feature events during the request, then compute drift in a stream processor or scheduled batch job.
 
-Một detector job có thể thực hiện:
+A detector job can execute:
 
-1. Đọc reference/current windows đã đủ dữ liệu.
-2. Chọn cùng feature schema và cùng cohort definition.
-3. Kiểm tra sample count, missing rate và event-time completeness.
-4. Tính effect size và statistical test.
-5. Tính quality metrics trên labels đã mature.
-6. So sánh với deployment/configuration timeline.
-7. Lưu drift result với detector version.
-8. Gửi alert hoặc tạo review case theo severity.
+1. Read complete reference/current windows.
+2. Select the same feature schema and cohort definition.
+3. Verify sample counts, missing rates, and event-time completeness.
+4. Compute effect sizes and statistical tests.
+5. Compute quality metrics on mature labels.
+6. Correlate against the deployment/configuration timeline.
+7. Store the drift result with the detector version.
+8. Trigger alerts or create review cases based on severity.
 
-### 13.1. Drift result schema
+### 13.1. Drift Result Schema
 
 ~~~json
 {
@@ -730,35 +730,35 @@ Một detector job có thể thực hiện:
 }
 ~~~
 
-Số liệu chỉ minh họa. Không đặt một threshold toàn cục cho mọi feature. Drift result cần chứa enough metadata để reviewer tái hiện phép so sánh và biết score đến từ detector nào.
+Numbers are illustrative only. Do not impose one global threshold across all features. Drift results should capture enough metadata for reviewers to reproduce the comparison and know which detector produced the score.
 
-### 13.2. Không để drift detector tự sửa model
+### 13.2. Never Let a Drift Detector Auto-Modify Models
 
-Detector chỉ tạo tín hiệu. Không tự động thay prompt, retriever, model hoặc threshold chỉ vì drift score vượt ngưỡng. Thay đổi production cần qua quy trình đánh giá, canary và rollback policy phù hợp.
+A detector only produces signals. Never automatically swap prompts, retrievers, models, or thresholds just because a drift score crossed a limit. Production changes must pass proper evaluation, canarying, and rollback policies.
 
-## 14. Prometheus metrics và alert examples
+## 14. Prometheus Metrics and Alert Examples
 
-Các metric dưới đây là ví dụ do ứng dụng hoặc drift pipeline tự định nghĩa, không phải tên metric mặc định của Spring AI:
+The metrics below are application-defined or drift-pipeline-defined examples, not default Spring AI metric names:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_drift_feature_psi | PSI theo feature/cohort/window |
+| ai_drift_feature_psi | PSI per feature/cohort/window |
 | ai_drift_feature_jsd | Jensen-Shannon divergence |
-| ai_drift_feature_ks_statistic | KS statistic cho feature số |
-| ai_drift_feature_missing_ratio | Tỷ lệ feature thiếu |
+| ai_drift_feature_ks_statistic | KS statistic for numerical features |
+| ai_drift_feature_missing_ratio | Missing feature ratio |
 | ai_quality_relevance_pass_ratio | Relevance pass ratio |
 | ai_quality_factcheck_pass_ratio | Fact-check pass ratio |
-| ai_quality_relevance_pass_total | Counter số evaluation pass relevance |
-| ai_quality_evaluated_total | Counter số evaluation cases có kết quả relevance |
-| ai_quality_inconclusive_ratio | Tỷ lệ evaluator không đủ evidence |
-| ai_quality_label_coverage | Tỷ lệ interaction đã có quality label |
-| ai_retrieval_empty_ratio | Tỷ lệ retrieval không có context |
-| ai_output_refusal_ratio | Tỷ lệ refusal |
-| ai_tool_failure_ratio | Tỷ lệ tool failure |
+| ai_quality_relevance_pass_total | Counter of relevance-passing evaluations |
+| ai_quality_evaluated_total | Counter of evaluation cases with relevance results |
+| ai_quality_inconclusive_ratio | Ratio of evaluations lacking sufficient evidence |
+| ai_quality_label_coverage | Ratio of interactions with quality labels |
+| ai_retrieval_empty_ratio | Ratio of retrievals returning empty context |
+| ai_output_refusal_ratio | Refusal ratio |
+| ai_tool_failure_ratio | Tool failure ratio |
 
-Chỉ dùng labels có cardinality hữu hạn như feature name, task family, provider, model family, pipeline cohort và detector version đã kiểm soát. Không dùng raw values hoặc unique IDs.
+Use only bounded-cardinality labels such as controlled feature name, task family, provider, model family, pipeline cohort, and detector version. Never use raw values or unique IDs.
 
-### 14.1. Theo dõi PSI theo feature
+### 14.1. Tracking PSI per Feature
 
 ~~~promql
 max by (feature, task_family) (
@@ -766,9 +766,9 @@ max by (feature, task_family) (
 )
 ~~~
 
-Đây là drift score đã được tính và export bởi detector. Prometheus không tự tính PSI từ raw prompt hoặc distributions.
+This is a precomputed drift score exported by the detector. Prometheus does not compute PSI directly from raw prompts or distributions.
 
-### 14.2. Theo dõi quality pass ratio
+### 14.2. Tracking Quality Pass Ratio
 
 ~~~promql
 sum by (task_family, model_family) (
@@ -780,11 +780,11 @@ sum by (task_family, model_family) (
 )
 ~~~
 
-Chỉ so sánh khi labels có cùng evaluator/rubric version và label maturity. Nếu evaluation sample có inclusion probability khác nhau, cần weighted estimator trong analytics pipeline thay vì dùng raw counter ratio như population estimate.
+Compare only when labels share the same evaluator/rubric version and label maturity. If evaluation samples have unequal inclusion probabilities, compute weighted estimators in the analytics pipeline rather than treating raw counter ratios as population estimates.
 
-### 14.3. Alert cần kết hợp drift và quality
+### 14.3. Alerts Should Combine Drift and Quality
 
-Ví dụ rule khái niệm:
+Conceptual rule example:
 
 ~~~yaml
 groups:
@@ -809,25 +809,25 @@ groups:
           description: "Check mature labels, cohort mix and recent releases."
 ~~~
 
-Các ngưỡng trên chỉ để minh họa cú pháp. Cần hiệu chỉnh theo baseline, minimum sample count, cohort và business impact. Một input shift không nên tự động trở thành critical incident nếu quality vẫn ổn định.
+These thresholds only illustrate syntax. Calibrate them against baselines, minimum sample counts, cohorts, and business impact. An input shift should not automatically become a critical incident if quality remains stable.
 
-## 15. Phân loại alert theo mức độ ảnh hưởng
+## 15. Classifying Alerts by Impact
 
-Một ma trận phản ứng giúp tránh xử lý mọi drift alert như nhau:
+A response matrix prevents treating every drift alert identically:
 
-| Input drift | Quality drift | Diễn giải | Hành động |
+| Input Drift | Quality Drift | Interpretation | Action |
 | --- | --- | --- | --- |
-| Không | Không | Phân bố và chất lượng ổn định | Tiếp tục theo dõi |
-| Có | Không | Traffic thay đổi nhưng quality chưa giảm | Review chủ đề mới, cập nhật dataset nếu cần |
-| Không | Có | Chất lượng giảm dù input mix ổn định | Điều tra model, prompt, retrieval, tools hoặc evaluator |
-| Có | Có | Input thay đổi và quality giảm | Ưu tiên cohort mới/shifted, chạy targeted evaluation |
-| Retrieval drift | Fact-check giảm | Evidence thay đổi hoặc thiếu | Replay retrieval, kiểm tra corpus/index |
-| Prediction drift | Quality ổn định | Behavior đổi nhưng chưa có tác động xấu rõ | Kiểm tra output policy, cost và user experience |
-| Missingness drift | Token usage/quality thiếu dữ liệu | Telemetry contract hoặc pipeline thay đổi | Kiểm tra adapter, exporter, ingestion |
+| No | No | Distributions and quality are stable | Continue monitoring |
+| Yes | No | Traffic shifted without quality drop | Review emerging topics; update dataset if needed |
+| No | Yes | Quality dropped despite stable input mix | Investigate model, prompt, retrieval, tools, or evaluator |
+| Yes | Yes | Inputs shifted and quality dropped | Prioritize new/shifted cohorts; run targeted evaluation |
+| Retrieval drift | Fact-check dropped | Evidence changed or is missing | Replay retrieval; inspect corpus/index |
+| Prediction drift | Quality stable | Behavior shifted without clear negative impact | Check output policy, cost, and user experience |
+| Missingness drift | Token usage/quality missing data | Telemetry contract or pipeline changed | Inspect adapter, exporter, ingestion |
 
-Cần xem thêm deployment timeline. Nếu quality giảm đúng sau khi đổi prompt, model hoặc index, đây là giả thuyết điều tra mạnh nhưng vẫn cần xác minh bằng replay hoặc canary.
+Also consult the deployment timeline. If quality dropped right after changing a prompt, model, or index, that forms a strong investigative hypothesis, which still must be verified via replay or canary.
 
-## 16. Quy trình triage khi phát hiện drift
+## 16. Triage Workflow When Drift Is Detected
 
 ~~~mermaid
 flowchart TD
@@ -844,136 +844,136 @@ flowchart TD
     MITIGATE --> VERIFY["Verify recovery on same cohorts"]
 ~~~
 
-Các bước thực tế:
+Practical steps:
 
-1. **Kiểm tra dữ liệu:** event volume, late arrivals, missingness, feature schema và timezone.
-2. **Xác định cohort:** ngôn ngữ, task family, pipeline, provider, model và channel.
-3. **Đo mức ảnh hưởng:** absolute delta, effect size, sample count và confidence interval.
-4. **Kiểm tra quality labels:** cùng evaluator/rubric version, cùng maturity horizon và đúng sampling weights.
-5. **Đối chiếu thay đổi:** prompt, model, retriever, index, corpus, tool schema, policy và deployment.
-6. **Mở trace/evidence:** kiểm tra retrieval ranks, tool errors, finish reason, latency và usage.
-7. **Replay case:** chạy lại representative cases trên baseline và candidate versions.
-8. **Mitigate:** rollback, tắt feature, đổi route hoặc cập nhật pipeline sau khi có bằng chứng.
-9. **Xác minh:** theo dõi cùng cohort và cùng metrics sau mitigation.
-10. **Cập nhật dataset:** thêm confirmed failure cases vào evaluation suite có provenance.
+1. **Inspect data:** event volume, late arrivals, missingness, feature schema, and timezone.
+2. **Identify cohorts:** language, task family, pipeline, provider, model, and channel.
+3. **Measure impact:** absolute delta, effect size, sample count, and confidence interval.
+4. **Check quality labels:** matching evaluator/rubric version, matching maturity horizon, and proper sampling weights.
+5. **Correlate changes:** prompt, model, retriever, index, corpus, tool schema, policy, and deployment.
+6. **Open traces/evidence:** inspect retrieval ranks, tool errors, finish reasons, latency, and usage.
+7. **Replay cases:** run representative cases on baseline and candidate versions.
+8. **Mitigate:** roll back, disable feature, reroute, or update the pipeline once backed by evidence.
+9. **Verify:** monitor the same cohorts and same metrics after mitigation.
+10. **Update dataset:** add confirmed failure cases to the evaluation suite with provenance.
 
-## 17. Canary và release guardrails
+## 17. Canaries and Release Guardrails
 
-Khi thay prompt/model/index, có thể triển khai canary trên một phần traffic. Canary giúp so sánh candidate và control trong cùng khoảng thời gian.
+When changing prompts, models, or indices, you can deploy a canary to a fraction of traffic. Canaries let you compare candidate and control over the exact same time period.
 
-Thiết kế:
+Design considerations:
 
-- Chia traffic theo user/session hoặc interaction unit ổn định.
-- Giữ cohort assignment nhất quán trong conversation.
-- Dùng cùng evaluator/rubric và label maturity.
-- So sánh theo task family, language và pipeline.
-- Theo dõi relevance, fact-check, latency, cost, refusal, tool success và retrieval coverage.
-- Đặt minimum sample count và guardrail trước khi tăng traffic.
-- Có rollback trigger và owner rõ ràng.
+- Split traffic by stable user/session or interaction unit.
+- Keep cohort assignment consistent within a conversation.
+- Use the same evaluator/rubric and label maturity.
+- Compare within task family, language, and pipeline.
+- Track relevance, fact-check, latency, cost, refusals, tool success, and retrieval coverage.
+- Enforce minimum sample counts and guardrails before ramping traffic.
+- Define clear rollback triggers and owners.
 
-Không để canary candidate nhận toàn bộ nhóm tác vụ khó còn control nhận tác vụ dễ. Nếu assignment không ngẫu nhiên, cần điều chỉnh hoặc giới hạn kết luận.
+Do not let the canary candidate receive all hard tasks while the control receives easy tasks. If assignment is non-random, adjust accordingly or restrict conclusions.
 
-### 17.1. Shadow evaluation
+### 17.1. Shadow Evaluation
 
-Shadow mode chạy candidate model/prompt trên một bản sao input hoặc selected traffic mà không trả candidate response cho người dùng. Có thể so candidate output với production output qua evaluator hoặc human review.
+Shadow mode runs the candidate model/prompt on a copy of inputs or selected traffic without returning the candidate response to users. Candidate outputs can be compared against production outputs via evaluators or human review.
 
-Shadow mode cần tính thêm chi phí và kiểm soát dữ liệu. Không thực thi tool side effects lần thứ hai chỉ để shadow; tool calls cần mock, replay an toàn hoặc chỉ quan sát plan.
+Shadow mode incurs extra cost and requires data controls. Never execute side-effecting tools a second time just for shadowing; mock tool calls, replay safely, or observe only the plan.
 
-### 17.2. Rollback không xóa bằng chứng
+### 17.2. Rollbacks Must Not Erase Evidence
 
-Khi rollback, giữ drift result, deployment version, sample references và reviewer notes. Chúng giúp xác định regression và ngăn lỗi lặp lại trong release sau.
+When rolling back, preserve drift results, deployment versions, sample references, and reviewer notes. They help isolate the regression and prevent repeating the defect in future releases.
 
-## 18. Bảo vệ dữ liệu khi theo dõi distribution
+## 18. Protecting Data When Monitoring Distributions
 
-Drift monitoring không cần trở thành kho raw prompts.
+Drift monitoring does not need to become a warehouse of raw prompts.
 
-- Ưu tiên feature summary, bounded categories, aggregate counts và embeddings đã được kiểm soát.
-- Không dùng raw prompt, completion, user ID, email, document text hoặc tool arguments làm metric labels.
-- Nếu cần semantic review, lấy mẫu có giới hạn và lưu evidence trong kho riêng có mã hóa, access control, audit và TTL.
-- Redact PII và secrets trước khi đưa evidence vào review tools.
-- Giữ tenant isolation khi tạo cohort và aggregate.
-- Đặt retention cho raw evidence, feature events và aggregate riêng biệt.
-- Version hóa feature extractor; thay đổi extractor có thể tạo artificial drift.
-- Không truyền dữ liệu nhạy cảm qua trace baggage.
-- Kiểm tra quyền sử dụng dữ liệu cho mục đích evaluation, analytics và model improvement.
+- Prefer feature summaries, bounded categories, aggregate counts, and controlled embeddings.
+- Never use raw prompts, completions, user IDs, emails, document text, or tool arguments as metric labels.
+- When semantic review is needed, sample sparingly and store evidence in a separate encrypted store with access control, auditing, and TTLs.
+- Redact PII and secrets before surfacing evidence in review tools.
+- Enforce tenant isolation when building cohorts and aggregates.
+- Set separate retention policies for raw evidence, feature events, and aggregates.
+- Version feature extractors; changing an extractor can create artificial drift.
+- Never propagate sensitive data in trace baggage.
+- Verify permission to use data for evaluation, analytics, and model improvement.
 
-Nếu embeddings có thể tiết lộ nội dung hoặc nhận diện dữ liệu cá nhân trong bối cảnh sản phẩm, áp dụng cùng mức bảo vệ phù hợp với dữ liệu nguồn. Embedding không tự động là dữ liệu ẩn danh.
+If embeddings could leak content or identify personal data in your product context, apply the same protections required for the source data. Embeddings are not automatically anonymized data.
 
-## 19. Các lỗi diễn giải thường gặp
+## 19. Common Misinterpretations
 
-| Triệu chứng | Kết luận vội vàng | Kiểm tra đúng |
+| Symptom | Hasty Conclusion | Proper Check |
 | --- | --- | --- |
-| PSI cao ở task family | Model quality giảm | Kiểm tra task mix và quality trong từng cohort |
-| P-value rất nhỏ | Drift có impact lớn | Xem effect size và sample count |
-| Relevance overall giảm | Model mới kém | Chuẩn hóa task mix và so cohort |
-| Token usage giảm | Prompt ngắn hơn | Kiểm tra usage coverage, adapter và missingness |
-| Embedding centroid dịch chuyển | Chủ đề mới xuất hiện | Kiểm tra embedding model/preprocessing version |
-| Retrieval score giảm | Corpus kém | Kiểm tra embedding/index/query rewrite/reranker |
-| User negative rate tăng | Accuracy giảm cùng mức | Kiểm tra feedback coverage và self-selection bias |
-| Judge score giảm | Generation quality giảm | Kiểm tra evaluator model/rubric calibration |
-| Không có defect trong sample | Không có lỗi | Xem sample size, inclusion probability và confidence interval |
-| Alert liên tục bật/tắt | Nhiều incident | Kiểm tra seasonality, hysteresis và minimum volume |
-| Quality labels chưa đủ | Chất lượng giảm | Chờ label maturity hoặc báo provisional |
-| Input drift nhưng quality ổn | Cần rollback | Review chủ đề mới và tiếp tục theo dõi |
+| High PSI on task family | Model quality dropped | Check task mix and quality within each cohort |
+| Very small p-value | Drift has huge impact | Check effect size and sample count |
+| Overall relevance dropped | New model is worse | Standardize task mix and compare cohorts |
+| Token usage dropped | Prompts became shorter | Check usage coverage, adapters, and missingness |
+| Embedding centroid shifted | New topics emerged | Check embedding model/preprocessing version |
+| Retrieval score dropped | Corpus is poor | Check embedding/index/query rewrite/reranker |
+| Negative user feedback rate rose | Accuracy fell by the same amount | Check feedback coverage and self-selection bias |
+| Judge score dropped | Generation quality declined | Check evaluator model/rubric calibration |
+| Zero defects in sample | No bugs exist | Check sample size, inclusion probability, and confidence interval |
+| Alert repeatedly flaps | Multiple incidents | Check seasonality, hysteresis, and minimum volume |
+| Insufficient quality labels | Quality dropped | Wait for label maturity or mark provisional |
+| Input drift with stable quality | Must roll back | Review new topics and continue monitoring |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1. Theo dõi task mix
+### Exercise 1. Monitoring Task Mix
 
-Tạo feature envelope với language và task family. So sánh phân bố theo ngày và theo weekday. Tính PSI hoặc JSD và giải thích thay đổi nào có ý nghĩa sản phẩm.
+Create a feature envelope with language and task family. Compare distributions by day and by weekday. Compute PSI or JSD and explain which shifts are product-meaningful.
 
-### Bài 2. Tách data drift và quality drift
+### Exercise 2. Separating Data Drift from Quality Drift
 
-Tạo hai cohort direct chat và RAG. Theo dõi input distribution và relevance pass rate riêng. Tạo tình huống task mix thay đổi nhưng pass rate trong từng cohort không đổi; giải thích vì sao overall score giảm.
+Create two cohorts: direct chat and RAG. Track input distributions and relevance pass rates separately. Simulate a task mix shift while keeping within-cohort pass rates constant; explain why the overall score drops.
 
-### Bài 3. Retrieval drift
+### Exercise 3. Retrieval Drift
 
-Chạy cùng bộ query cố định qua hai index versions. So document IDs, rank, score, Recall@K, empty retrieval rate và context token count. Xác định thay đổi đến từ corpus hay retriever config.
+Run the same fixed query set against two index versions. Compare document IDs, ranks, scores, Recall@K, empty retrieval rate, and context token counts. Determine whether the change stems from the corpus or retriever config.
 
-### Bài 4. Semantic drift
+### Exercise 4. Semantic Drift
 
-Tạo embeddings bằng cùng một embedding model version cho reference và current windows. So cluster share và nearest-neighbor distance. Lấy mẫu các query thuộc cluster mới để reviewer đặt tên chủ đề.
+Generate embeddings using the exact same embedding model version for reference and current windows. Compare cluster shares and nearest-neighbor distances. Sample queries from a new cluster for reviewers to label the topic.
 
-### Bài 5. Quality labels trễ
+### Exercise 5. Delayed Quality Labels
 
-Tạo dashboard thể hiện label coverage sau 1 giờ, 24 giờ và 7 ngày. So sánh pass rate trên cùng maturity horizon. Không coi case chưa có label là fail hoặc pass.
+Build a dashboard showing label coverage after 1 hour, 24 hours, and 7 days. Compare pass rates at identical maturity horizons. Never treat unlabeled cases as fail or pass.
 
-### Bài 6. EWMA/CUSUM
+### Exercise 6. EWMA/CUSUM
 
-Tạo chuỗi relevance pass ratio giả lập, thêm một thay đổi nhỏ kéo dài. So sánh raw threshold với EWMA hoặc CUSUM; đo thời gian phát hiện và false alarms.
+Simulate a relevance pass ratio series and inject a small persistent shift. Compare a raw threshold against EWMA or CUSUM; measure detection time and false alarms.
 
-### Bài 7. Canary model/prompt
+### Exercise 7. Model/Prompt Canary
 
-Chia traffic ổn định giữa control và candidate. So relevance, fact-check, latency, token usage, tool success theo cùng cohort. Đặt minimum sample count và rollback guardrail.
+Split traffic stably between control and candidate. Compare relevance, fact-check, latency, token usage, and tool success within the same cohort. Define minimum sample counts and rollback guardrails.
 
-### Bài 8. Drift triage
+### Exercise 8. Drift Triage
 
-Tạo một alert input PSI cao nhưng quality ổn định, và một alert quality giảm trong khi input mix ổn định. Viết triage notes, kiểm tra trace/evidence và đề xuất hành động khác nhau cho hai trường hợp.
+Create one alert with high input PSI but stable quality, and another with declining quality while the input mix stays constant. Write triage notes, inspect traces/evidence, and propose different actions for the two cases.
 
-## 21. Tổng kết
+## 21. Summary
 
-Phát hiện thay đổi phân bố câu hỏi và chất lượng theo thời gian cần theo dõi nhiều tầng:
+Detecting changes in query distributions and quality over time requires multi-layer monitoring:
 
-- Data drift cho biết input và task mix thay đổi.
-- Concept drift cho biết quan hệ giữa input và kết quả mong muốn thay đổi.
-- Prediction drift cho biết model behavior/output distribution thay đổi.
-- Retrieval drift cho biết evidence RAG thay đổi.
-- Quality drift cho biết outcome như relevance, fact checking hoặc task success suy giảm.
-- Fixed, rolling và seasonal baselines giúp phân biệt thay đổi ngắn hạn, dài hạn và mùa vụ.
-- Chi-square, PSI, JSD, KS, Wasserstein và embedding-based methods phù hợp với các loại feature khác nhau; luôn xem effect size và sample count.
-- Cohort analysis và standardized quality score giúp tránh kết luận sai do task mix thay đổi.
-- Labels trễ cần maturity tracking; evaluator và human labels phải có version/provenance.
-- EWMA, CUSUM, ADWIN và change-point detection giúp nhận ra xu hướng nhưng cần kiểm soát false alarms.
-- Spring AI cung cấp observations/metrics/traces; drift detection và feature pipeline cần được ứng dụng xây dựng riêng.
-- Alert phải dẫn tới triage, replay, canary hoặc rollback có kiểm chứng.
+- Data drift indicates shifts in inputs and task mix.
+- Concept drift indicates changes in the relationship between inputs and expected outcomes.
+- Prediction drift indicates shifts in model behavior or output distributions.
+- Retrieval drift indicates changes in RAG evidence.
+- Quality drift indicates degradation in outcomes such as relevance, fact checking, or task success.
+- Fixed, rolling, and seasonal baselines distinguish short-term, long-term, and cyclical shifts.
+- Chi-square, PSI, JSD, KS, Wasserstein, and embedding-based methods fit different feature types; always inspect effect sizes and sample counts.
+- Cohort analysis and task-mix-standardized quality scores prevent misinterpreting traffic mix shifts.
+- Delayed labels require maturity tracking; evaluator and human labels must carry versions and provenance.
+- EWMA, CUSUM, ADWIN, and change-point detection reveal trends, though false alarms must be controlled.
+- Spring AI supplies observations/metrics/traces; drift detection and feature pipelines must be built by the application.
+- Alerts should lead to evidence-based triage, replay, canarying, or rollback.
 
-Mục tiêu của drift monitoring là phát hiện sớm điều kiện production đã khác baseline, tìm cohort bị ảnh hưởng và xác minh chất lượng bằng evidence. Khi kết hợp feature distributions, RAG traces, evaluator results và deployment versions, nhóm phát triển có thể phân biệt traffic shift hợp lệ với regression thực sự.
+The objective of drift monitoring is to detect early when production conditions diverge from baseline, pinpoint affected cohorts, and verify quality with evidence. Combining feature distributions, RAG traces, evaluator outcomes, and deployment versions lets the team separate legitimate traffic shifts from real regressions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient, ChatModel, EmbeddingModel, VectorStore observations, metrics và traces.
-- [Evidently AI — Data Drift](https://docs.evidentlyai.com/metrics/explainer_drift): cách đo data drift bằng feature distributions và lựa chọn phương pháp thống kê.
-- [Evidently AI — Data Drift Presets](https://docs.evidentlyai.com/metrics/preset_data_drift): drift reports, feature-level metrics và threshold configuration.
-- [River — ADWIN](https://riverml.xyz/latest/api/drift/ADWIN/): adaptive windowing để phát hiện thay đổi trong data streams.
-- [SciPy — Kolmogorov-Smirnov two-sample test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html): kiểm định hai empirical distributions.
-- [OpenTelemetry — Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): khái niệm metrics, aggregation và time series.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`, `ChatModel`, `EmbeddingModel`, `VectorStore` observations, metrics, and traces.
+- [Evidently AI — Data Drift](https://docs.evidentlyai.com/metrics/explainer_drift): measuring data drift via feature distributions and selecting statistical methods.
+- [Evidently AI — Data Drift Presets](https://docs.evidentlyai.com/metrics/preset_data_drift): drift reports, feature-level metrics, and threshold configuration.
+- [River — ADWIN](https://riverml.xyz/latest/api/drift/ADWIN/): adaptive windowing for change detection in data streams.
+- [SciPy — Kolmogorov-Smirnov two-sample test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html): testing two empirical distributions.
+- [OpenTelemetry — Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): metrics, aggregation, and time-series concepts.

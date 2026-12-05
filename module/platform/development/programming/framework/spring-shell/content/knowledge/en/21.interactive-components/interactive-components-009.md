@@ -1,68 +1,68 @@
-# Ẩn đầu vào nhạy cảm bằng khả năng thành phần được hỗ trợ
+# Masking Sensitive Input Using Supported Component Capabilities
 
-Khi command cần nhận mật khẩu, API token hoặc một bí mật khác, việc yêu cầu người dùng gõ trực tiếp giá trị trên dòng lệnh có thể làm lộ dữ liệu. Giá trị nhập sau tên command hoặc option có thể xuất hiện trong lịch sử shell, log của script, danh sách tiến trình hoặc bản ghi CI. Với một thao tác tương tác, Spring Shell 3.x cung cấp **StringInput** để hỏi dữ liệu ngay trong terminal và che ký tự người dùng đang nhập.
+When a command needs to receive a password, API token, or another secret, asking the user to type the value directly on the command line can expose sensitive data. A value entered after the command name or an option can end up in shell history, script logs, process listings, or CI records. For interactive operations, Spring Shell 3.x provides **StringInput** to prompt for data directly in the terminal and mask the characters the user types.
 
-Thành phần này cho phép đặt ký tự che bằng **setMaskCharacter()**. Khi mask được bật, phần nhập và phần kết quả hiển thị của component dùng ký tự thay thế, trong khi chương trình vẫn nhận được giá trị gốc để xử lý. **ComponentFlow** cũng hỗ trợ cấu hình tương tự qua **StringInputSpec.maskCharacter()**.
+This component allows setting a mask character via **setMaskCharacter()**. When masking is enabled, both the active input and the displayed result of the component use the replacement character, while the program still receives the raw value for processing. **ComponentFlow** also supports a similar configuration via **StringInputSpec.maskCharacter()**.
 
-Điểm cần nhớ là che ký tự chỉ bảo vệ nội dung hiển thị trên terminal. Giá trị gốc vẫn tồn tại trong bộ nhớ ứng dụng và có thể bị lộ nếu command ghi log, trả nó ra output hoặc dùng renderer tự in giá trị thô. Bài này trình bày cách dùng component đúng mục đích và cách giữ bí mật trong suốt phần xử lý tiếp theo.
+The key thing to remember is that character masking only protects what is shown on the terminal. The original value still exists in application memory and can leak if the command logs it, returns it as output, or uses a renderer that prints the raw value. This article explains how to use the component properly and how to keep secrets protected throughout downstream handling.
 
-## 1. Vì sao không nên nhập bí mật như một option thông thường?
+## 1. Why shouldn't secrets be passed as a normal option?
 
-Ví dụ sau đưa token trực tiếp vào dòng lệnh:
+The following example passes a token directly on the command line:
 
 ~~~text
 account connect --token=my-secret-token
 ~~~
 
-Đây là cách nhập tiện lợi nhưng có thể để lại giá trị trong:
+This is convenient to type, but it can leave the value in:
 
-- Lịch sử command của terminal.
-- Log chạy script hoặc CI.
-- Danh sách đối số tiến trình tùy hệ điều hành và cách khởi chạy.
-- Công cụ ghi lại lệnh, telemetry hoặc bản ghi hỗ trợ.
-- Lịch sử thao tác được chia sẻ trong tài liệu hoặc ảnh chụp màn hình.
+- Terminal command history.
+- Script or CI execution logs.
+- Process argument lists depending on the OS and launch method.
+- Command recording tools, telemetry, or support transcripts.
+- Command histories shared in documentation or screenshots.
 
-Với command cần hỏi bí mật từ người vận hành, nên mở một prompt riêng sau khi command bắt đầu:
+For commands that need to ask an operator for a secret, open a separate prompt after the command starts:
 
 ~~~text
 account connect
 API token: ***************
-Đã kết nối tài khoản.
+Account connected.
 ~~~
 
-Người dùng nhập token tại prompt. Terminal chỉ hiển thị ký tự che, còn command dùng giá trị thật để xác thực. Không đưa token vào tên command, option, argument hoặc ví dụ tài liệu.
+The user enters the token at the prompt. The terminal only displays mask characters, while the command uses the real value for authentication. Do not put tokens into command names, options, arguments, or documentation examples.
 
-## 2. StringInput và ký tự che
+## 2. StringInput and the mask character
 
-**StringInput** là component nhập một chuỗi đơn giản. Component nhận terminal, tên trường và giá trị mặc định; sau đó chạy vòng lặp nhập và trả về **StringInputContext**.
+**StringInput** is a simple single-string input component. It takes the terminal, field name, and default value; it then runs the input loop and returns a **StringInputContext**.
 
-Để che nội dung, gọi:
+To mask content, call:
 
 ~~~java
 component.setMaskCharacter('*');
 ~~~
 
-Phương thức này đặt ký tự che cho cả phần input đang nhập và phần kết quả component hiển thị. Ví dụ, nếu người dùng nhập chuỗi **s3cr3t**, terminal hiển thị các dấu sao thay cho nội dung thật.
+This method sets the mask character for both the input being typed and the result displayed by the component. For example, if the user types **s3cr3t**, the terminal displays asterisks instead of the real characters.
 
-Các API quan trọng của component:
+Important component APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| **StringInput** | Component yêu cầu người dùng nhập một chuỗi |
-| **setMaskCharacter(Character)** | Chọn ký tự hiển thị thay cho ký tự thật |
-| **run(StringInputContext)** | Chạy component và nhận context kết quả |
-| **getResultValue()** | Lấy giá trị gốc để xử lý |
-| **getMaskedInput()** | Lấy phần đang nhập ở dạng đã che |
-| **getMaskedResultValue()** | Lấy kết quả ở dạng đã che |
-| **hasMaskCharacter()** | Kiểm tra component có đặt ký tự che hay không |
+| **StringInput** | Component that prompts the user to enter a string |
+| **setMaskCharacter(Character)** | Chooses the character displayed in place of real characters |
+| **run(StringInputContext)** | Runs the component and receives the result context |
+| **getResultValue()** | Gets the original value for processing |
+| **getMaskedInput()** | Gets the active input in masked form |
+| **getMaskedResultValue()** | Gets the result in masked form |
+| **hasMaskCharacter()** | Checks whether the component has a mask character configured |
 
-Các lớp trên thuộc package **org.springframework.shell.component** trong Spring Shell 3.x. **StringInputContext** là interface lồng bên trong **StringInput**.
+These classes belong to the **org.springframework.shell.component** package in Spring Shell 3.x. **StringInputContext** is an interface nested inside **StringInput**.
 
-## 3. Dùng StringInput để hỏi token
+## 3. Using StringInput to prompt for a token
 
-Trong mô hình command annotation của Spring Shell 3.x, có thể kế thừa **AbstractShellComponent** để lấy terminal, resource loader và template executor do shell quản lý.
+In Spring Shell 3.x's command annotation model, you can extend **AbstractShellComponent** to access the shell-managed terminal, resource loader, and template executor.
 
-Ví dụ command sau yêu cầu người dùng nhập API token:
+The following example command prompts the user to enter an API token:
 
 ~~~java
 import org.springframework.shell.component.StringInput;
@@ -82,7 +82,7 @@ public class AccountCommands extends AbstractShellComponent {
 
     @ShellMethod(
             key = "account connect",
-            value = "Kết nối tài khoản bằng API token."
+            value = "Connect an account using an API token."
     )
     public String connect() {
         StringInput input = new StringInput(
@@ -99,34 +99,34 @@ public class AccountCommands extends AbstractShellComponent {
         String token = context.getResultValue();
 
         if (token == null || token.isBlank()) {
-            return "Chưa nhập API token.";
+            return "No API token entered.";
         }
 
         accountService.connect(token);
-        return "Đã kết nối tài khoản.";
+        return "Account connected.";
     }
 }
 ~~~
 
-Command tạo component với tên trường **API token**, gắn resource loader và template executor của shell, rồi bật mask bằng dấu sao. Sau khi người dùng hoàn tất, **getResultValue()** trả về token gốc để service xác thực.
+The command creates the component with field name **API token**, attaches the shell's resource loader and template executor, and enables masking with an asterisk. After the user finishes, **getResultValue()** returns the original token for the service to authenticate.
 
-Kết quả command chỉ thông báo thao tác thành công. Không nối token vào chuỗi trả về và không ghi token vào log. Component chịu trách nhiệm hiển thị prompt; service chỉ nhận dữ liệu cần thiết để thực hiện nghiệp vụ.
+The command result only reports that the operation succeeded. Do not concatenate the token into the return string and do not log the token. The component is responsible for displaying the prompt; the service only receives the data needed to perform the business logic.
 
-Nếu ứng dụng đã có một lớp command kế thừa **AbstractShellComponent**, có thể dùng lại các helper của lớp đó. Không tự tạo một terminal mới cho mỗi lần nhập vì component cần sử dụng terminal hiện tại của Spring Shell.
+If the application already has a command class extending **AbstractShellComponent**, you can reuse its helpers. Do not create a new terminal on every prompt because the component needs to use Spring Shell's current terminal.
 
-## 4. Giá trị gốc và giá trị đã che trong StringInputContext
+## 4. Raw value and masked value in StringInputContext
 
-**StringInputContext** cung cấp cả giá trị gốc lẫn giá trị đã che. Hai loại giá trị có mục đích khác nhau:
+**StringInputContext** provides both the original value and the masked value. The two serve different purposes:
 
-| Phương thức | Dùng cho |
+| Method | Used For |
 |---|---|
-| **getResultValue()** | Chuyển giá trị thật vào service hoặc bước xác thực |
-| **getMaskedResultValue()** | Hiển thị kết quả mà không lộ nội dung |
-| **getInput()** | Đọc phần input thô trong lúc component chạy |
-| **getMaskedInput()** | Hiển thị phần input đã che |
-| **getMaskCharacter()** | Xem ký tự che hiện được cấu hình |
+| **getResultValue()** | Passing the real value to a service or validation step |
+| **getMaskedResultValue()** | Displaying the result without exposing content |
+| **getInput()** | Reading the raw input while the component is running |
+| **getMaskedInput()** | Displaying the masked input |
+| **getMaskCharacter()** | Inspecting the currently configured mask character |
 
-Ví dụ, khi cần xác nhận người dùng đã nhập token mà không hiển thị token:
+For example, when you need to confirm that the user entered a token without displaying the token itself:
 
 ~~~java
 StringInputContext context = input.run(StringInputContext.empty());
@@ -135,22 +135,22 @@ String token = context.getResultValue();
 String safePreview = context.getMaskedResultValue();
 
 if (token == null || token.isBlank()) {
-    return "Token không được để trống.";
+    return "Token must not be blank.";
 }
 
 accountService.connect(token);
-return "Đã nhận thông tin: " + safePreview;
+return "Received details: " + safePreview;
 ~~~
 
-Trong command thực tế, thường không cần hiển thị lại token ngay cả ở dạng che. Ví dụ trên chỉ minh họa sự khác nhau giữa hai accessor. Nếu cần thông báo sau khi xác thực, hãy dùng một thông báo trung tính như **Đã kết nối tài khoản**.
+In real commands, it is usually unnecessary to display the token again even in masked form. The example above merely illustrates the difference between the two accessors. If you need a confirmation message after authentication, use a neutral message such as **Account connected**.
 
-Không nhầm **getMaskedResultValue()** với giá trị dùng cho nghiệp vụ. Giá trị này đã bị thay thế bằng ký tự che và không thể dùng để xác thực.
+Do not confuse **getMaskedResultValue()** with the value used for business logic. That value has already been replaced with mask characters and cannot be used for authentication.
 
-## 5. Dùng mask trong ComponentFlow
+## 5. Using masking in ComponentFlow
 
-Khi command cần hỏi nhiều thông tin theo một quy trình, **ComponentFlow** ghép các component thành một flow. Với chuỗi nhạy cảm, **StringInputSpec.maskCharacter()** đặt ký tự che ngay trong cấu hình builder.
+When a command needs to ask for several pieces of information in a workflow, **ComponentFlow** composes components into a flow. For sensitive strings, **StringInputSpec.maskCharacter()** sets the mask character directly in the builder configuration.
 
-Ví dụ flow nhận token:
+Example flow receiving a token:
 
 ~~~java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -172,7 +172,7 @@ public class AccountFlowCommands {
 
     @ShellMethod(
             key = "account connect-wizard",
-            value = "Kết nối tài khoản qua các bước tương tác."
+            value = "Connect an account through interactive steps."
     )
     public String connectWizard() {
         ComponentFlow flow = componentFlowBuilder.clone()
@@ -187,33 +187,33 @@ public class AccountFlowCommands {
         String token = result.getContext().get("apiToken", String.class);
 
         if (token == null || token.isBlank()) {
-            return "Chưa nhập API token.";
+            return "No API token entered.";
         }
 
         accountService.connect(token);
-        return "Đã kết nối tài khoản.";
+        return "Account connected.";
     }
 }
 ~~~
 
-Trong flow, **withStringInput("apiToken")** tạo trường nhập có mã định danh **apiToken**. **name()** đặt nhãn hiển thị; **maskCharacter('*')** bật che; **and()** quay lại builder cha để có thể thêm component khác. Sau khi flow chạy xong, **getContext()** lấy context chung và **get("apiToken", String.class)** lấy giá trị được lưu theo ID.
+In the flow, **withStringInput("apiToken")** creates an input field with identifier **apiToken**. **name()** sets the display label; **maskCharacter('*')** enables masking; **and()** returns to the parent builder so more components can be added. Once the flow finishes, **getContext()** retrieves the shared context and **get("apiToken", String.class)** fetches the value stored under the ID.
 
-Mặc định, **StringInputSpec** tự lưu kết quả vào **ComponentContext** theo ID của component. Nếu thay đổi cấu hình lưu kết quả bằng **storeResult(false)**, không thể giả định rằng giá trị vẫn có trong context chung; cần thiết kế cách nhận kết quả phù hợp với flow đó.
+By default, **StringInputSpec** automatically saves its result to **ComponentContext** under the component ID. If you change result storage with **storeResult(false)**, you cannot assume the value remains in the shared context; you must design how results are retrieved accordingly for that flow.
 
-Dùng **ComponentFlow** khi có nhiều bước như chọn môi trường, nhập tên tài khoản, nhập token và xác nhận. Với một prompt bí mật đơn lẻ, **StringInput** thường ngắn gọn hơn.
+Use **ComponentFlow** when there are multiple steps such as choosing an environment, entering an account name, entering a token, and confirming. For a single secret prompt, **StringInput** is usually more concise.
 
-## 6. Không để custom renderer làm lộ giá trị
+## 6. Do not let a custom renderer expose values
 
-Spring Shell cho phép thay renderer mặc định bằng một hàm hoặc template. Điều này hữu ích khi cần tùy chỉnh giao diện, nhưng renderer có thể làm mất tác dụng của mask nếu đọc nhầm biến.
+Spring Shell allows replacing the default renderer with a function or template. This is useful when customizing the UI, but a renderer can defeat masking if it reads the wrong variables.
 
-Trong **StringInputContext**, các cặp accessor có ý nghĩa khác nhau:
+In **StringInputContext**, the accessor pairs have distinct meanings:
 
-- **getInput()** và **getResultValue()** trả về dữ liệu thô.
-- **getMaskedInput()** và **getMaskedResultValue()** trả về dữ liệu đã che.
+- **getInput()** and **getResultValue()** return raw data.
+- **getMaskedInput()** and **getMaskedResultValue()** return masked data.
 
-Với trường nhạy cảm, custom renderer chỉ nên dùng accessor đã che. Không render trực tiếp **getInput()**, **getResultValue()** hoặc template variable **input**, **resultValue**.
+For sensitive fields, a custom renderer must only use the masked accessors. Do not render **getInput()**, **getResultValue()**, or template variables **input** and **resultValue** directly.
 
-Ví dụ sau minh họa cách chọn nội dung an toàn cho renderer:
+The following example illustrates safely choosing display content for a renderer:
 
 ~~~java
 String visibleValue;
@@ -226,78 +226,78 @@ else {
 }
 ~~~
 
-Nếu cần template riêng, dùng các biến **maskedInput** và **maskedResultValue** được cung cấp trong context của StringInput. Không đưa giá trị thô vào thuộc tính debug, message hoặc nội dung lỗi của component.
+If a custom template is needed, use the **maskedInput** and **maskedResultValue** variables provided in StringInput's context. Do not put raw values into debug properties, messages, or component error text.
 
-Một renderer tùy chỉnh cũng không nên hiển thị giá trị mặc định nếu default value có chứa thông tin nhạy cảm. Tốt nhất, không cấu hình secret làm default value ngay từ đầu.
+A custom renderer should also avoid displaying a default value if that default value contains sensitive information. Best practice is not to configure a secret as a default value in the first place.
 
-## 7. Mask không phải mã hóa hoặc xóa bí mật khỏi bộ nhớ
+## 7. Masking does not encrypt or wipe secrets from memory
 
-Ký tự che chỉ thay đổi cách component vẽ dữ liệu trên terminal. Nó không mã hóa giá trị và không loại bỏ giá trị gốc khỏi bộ nhớ của JVM.
+The mask character only alters how the component draws data in the terminal. It does not encrypt the value and does not remove the original value from JVM memory.
 
-Sau khi component hoàn tất:
+After the component finishes:
 
-- **getResultValue()** vẫn trả về chuỗi gốc.
-- Service nhận chuỗi gốc để xác thực hoặc gọi API.
-- Java String là immutable; ứng dụng không thể ghi đè an toàn nội dung của String sau khi sử dụng.
-- Một debugger, heap dump hoặc log vô tình ghi giá trị vẫn có thể làm lộ bí mật.
-- Số lượng ký tự che thường cho biết gần đúng độ dài dữ liệu đã nhập.
+- **getResultValue()** still returns the original string.
+- The service receives the original string to authenticate or call APIs.
+- Java Strings are immutable; the application cannot safely overwrite the contents of a String after use.
+- A debugger, heap dump, or log that accidentally prints the value can still expose the secret.
+- The number of mask characters typically reveals the approximate length of the entered data.
 
-Do đó, hãy giữ thời gian sống của token ngắn nhất có thể. Không lưu token vào field của command singleton, cache, session không cần thiết hoặc đối tượng flow được giữ lâu. Không gọi **toString()** trên context rồi ghi log.
+Therefore, keep the token's lifetime as short as possible. Do not store the token in a singleton command field, cache, unnecessary session state, or a long-lived flow object. Do not call **toString()** on the context and log it.
 
-Nếu yêu cầu bảo mật bắt buộc phải chủ động ghi đè vùng nhớ chứa secret, **StringInput** không cung cấp bảo đảm đó vì kết quả là **String**. Khi ấy cần một cơ chế nhập chuyên biệt trả về vùng nhớ có thể quản lý và xóa theo yêu cầu của hệ thống.
+If security requirements strictly mandate actively zeroing out memory holding a secret, **StringInput** does not provide that guarantee because the result is a **String**. In that case, use a specialized input mechanism returning mutable memory that can be managed and wiped as required by the system.
 
-## 8. Không đưa secret vào output, log hoặc thông báo lỗi
+## 8. Never include secrets in output, logs, or error messages
 
-Các ví dụ sau làm lộ bí mật dù component đã che khi nhập:
+The following examples leak secrets even though the component masked input during entry:
 
 ~~~java
-// Không trả secret ra màn hình
-return "Token đã nhập: " + context.getResultValue();
+// Do not return secret to the screen
+return "Entered token: " + context.getResultValue();
 
-// Không ghi secret vào log
+// Do not write secret to logs
 logger.info("Connecting with token {}", context.getResultValue());
 
-// Không đưa secret vào thông báo lỗi
+// Do not include secret in error messages
 throw new IllegalStateException(
-        "Token không hợp lệ: " + context.getResultValue()
+        "Invalid token: " + context.getResultValue()
 );
 ~~~
 
-Hãy trả về thông báo không chứa giá trị:
+Return messages without including the value:
 
 ~~~java
 try {
     accountService.connect(context.getResultValue());
-    return "Đã kết nối tài khoản.";
+    return "Account connected.";
 }
 catch (InvalidCredentialException ex) {
-    logger.warn("Xác thực tài khoản thất bại.");
-    return "Không thể xác thực. Hãy kiểm tra token và thử lại.";
+    logger.warn("Account authentication failed.");
+    return "Unable to authenticate. Please check the token and try again.";
 }
 ~~~
 
-Nếu cần liên kết log với một lần thao tác, dùng request ID hoặc account ID không nhạy cảm. Không dùng token, một phần token hoặc hash tự tạo từ token làm mã tương quan nếu chưa có chính sách bảo mật phù hợp.
+If you need to correlate logs with an operation, use a request ID or non-sensitive account ID. Do not use the token, part of the token, or a self-made hash of the token as a correlation key without an appropriate security policy.
 
-## 9. Chỉ dùng component tương tác khi có terminal tương tác
+## 9. Only use interactive components when an interactive terminal is available
 
-**StringInput** và **ComponentFlow** là thành phần hỏi người dùng trong terminal. Chúng cần một phiên input tương tác để nhận phím. Không nên gọi chúng trong một tác vụ batch hoặc script không có người trả lời.
+**StringInput** and **ComponentFlow** are components that prompt a user in a terminal. They require an interactive input session to read keystrokes. Do not call them in batch jobs or scripts where no user is present to answer.
 
-| Môi trường | Cách xử lý phù hợp |
+| Environment | Appropriate Handling |
 |---|---|
-| Người vận hành chạy REPL trong terminal | Dùng StringInput hoặc ComponentFlow với mask |
-| Command được gọi từ CI không có TTY | Lấy secret từ secret store của CI hoặc cơ chế cấp credential của môi trường |
-| Script chạy tự động | Truyền tham chiếu secret an toàn hoặc inject credential từ môi trường, không mở prompt chờ |
-| Test tự động | Dùng terminal test client hoặc test component context; không ghi secret thật vào test log |
+| Operator running REPL in a terminal | Use StringInput or ComponentFlow with masking |
+| Command invoked from CI without a TTY | Obtain secret from CI secret store or environment credential provider |
+| Automated script | Pass a secure secret reference or inject credentials from the environment; do not open a blocking prompt |
+| Automated tests | Use a terminal test client or test component context; do not write real secrets to test logs |
 
-Không đặt secret trong file script được commit vào repository. Không truyền token trong đối số command chỉ để tránh prompt nếu cách chạy đó làm token xuất hiện trong process list hoặc lịch sử command.
+Do not commit secrets in script files stored in the repository. Do not pass tokens in command arguments merely to skip prompts if doing so exposes the token in process lists or command history.
 
-Nếu command chỉ có ý nghĩa khi người dùng tương tác, có thể khai báo chế độ interactive phù hợp trong command model. Nếu command cần hỗ trợ cả automation, tách luồng tương tác khỏi luồng tự động và định nghĩa rõ nguồn credential của từng chế độ.
+If a command only makes sense interactively, declare the appropriate interactive mode in the command model. If the command also needs to support automation, separate the interactive flow from the automated flow and clearly define the credential source for each mode.
 
-## 10. Kiểm thử khả năng che
+## 10. Testing masking behavior
 
-Kiểm thử nên xác nhận cả hai điều: component cung cấp giá trị gốc cho nghiệp vụ và phần hiển thị không chứa giá trị gốc.
+Tests should verify both aspects: the component supplies the original value for business logic, and the rendered display does not contain the original value.
 
-Có thể kiểm tra các accessor của context:
+You can test the context accessors:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -320,57 +320,57 @@ class StringInputMaskTests {
 }
 ~~~
 
-Đây là unit test cho quy tắc context, không thay thế kiểm thử component chạy trong terminal. Cần thêm kiểm thử tích hợp để xác nhận:
+This is a unit test for context behavior and does not replace testing the component running inside a terminal. Add integration tests to verify:
 
-1. Component thực sự gọi **setMaskCharacter()** với ký tự dự kiến.
-2. Khi người dùng gõ, màn hình không hiển thị token gốc.
-3. Sau khi hoàn tất, phần kết quả component vẫn hiển thị dạng đã che.
-4. Command truyền giá trị gốc vào service nhưng không trả giá trị đó ra output.
-5. Log và exception message không chứa secret.
-6. Khi component bị hủy hoặc input rỗng, command xử lý đúng trạng thái.
-7. Khi chạy non-interactive, command không bị treo vì chờ prompt.
-8. Custom renderer chỉ sử dụng **getMaskedInput()** và **getMaskedResultValue()**.
+1. The component actually calls **setMaskCharacter()** with the expected character.
+2. While the user types, the screen does not display the original token.
+3. After completion, the component's result display remains masked.
+4. The command passes the original value to the service without returning that value in output.
+5. Logs and exception messages contain no secret.
+6. When the component is cancelled or input is empty, the command handles the state properly.
+7. In non-interactive runs, the command does not hang waiting for a prompt.
+8. Custom renderers only use **getMaskedInput()** and **getMaskedResultValue()**.
 
-Spring Shell 3.3 có **ShellTestClient** và **ShellTest** để kiểm thử phiên shell. Có thể chạy phiên interactive trong test, gửi chuỗi input giả lập và kiểm tra màn hình sau khi component hoàn tất. Dùng secret giả lập như **test-token-123**, không dùng credential thật trong fixture hoặc log.
+Spring Shell 3.3 includes **ShellTestClient** and **ShellTest** for testing shell sessions. You can run an interactive session in a test, send simulated input strings, and inspect the screen after the component finishes. Use dummy secrets like **test-token-123**; never use real credentials in test fixtures or logs.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Người dùng vẫn nhìn thấy token khi gõ | Chưa gọi **setMaskCharacter()** hoặc **maskCharacter()** | Bật mask trên đúng StringInput |
-| Token bị lộ sau khi nhấn Enter | Renderer hiển thị giá trị thô | Dùng **getMaskedResultValue()** |
-| Token bị lộ trong prompt tùy chỉnh | Renderer đọc **getInput()** | Dùng **getMaskedInput()** |
-| Command trả token ra terminal | Nối **getResultValue()** vào chuỗi kết quả | Chỉ trả thông báo trung tính |
-| Log chứa token | Ghi context hoặc giá trị gốc | Che dữ liệu log và chỉ ghi mã tương quan |
-| Không lấy được giá trị trong flow | Sai ID hoặc tắt **storeResult** | Dùng đúng ID và kiểm tra cấu hình lưu kết quả |
-| Component chờ mãi khi chạy CI | Command gọi prompt trong môi trường không có TTY | Dùng nguồn credential dành cho automation |
-| Bí mật có sẵn trước khi người dùng nhập | Đặt secret làm default value | Không dùng default value cho trường nhạy cảm |
-| Nghĩ rằng mask xóa secret khỏi JVM | Nhầm bảo vệ hiển thị với mã hóa bộ nhớ | Giữ scope ngắn và áp dụng cơ chế quản lý secret phù hợp |
+| User still sees token while typing | Did not call **setMaskCharacter()** or **maskCharacter()** | Enable masking on the right StringInput |
+| Token exposed after pressing Enter | Renderer displays raw value | Use **getMaskedResultValue()** |
+| Token exposed in custom prompt | Renderer reads **getInput()** | Use **getMaskedInput()** |
+| Command prints token back to terminal | Concatenated **getResultValue()** into return string | Return only neutral messages |
+| Logs contain token | Logged context or raw value | Scrub log data and log only correlation IDs |
+| Cannot retrieve value in flow | Wrong ID or **storeResult** disabled | Use the exact ID and check result storage settings |
+| Component hangs forever in CI | Command opens prompt in a non-TTY environment | Use credential sources designed for automation |
+| Secret already populated before user types | Set a secret as the default value | Never use default values for sensitive fields |
+| Assuming masking wipes secret from JVM | Confusing display protection with memory encryption | Keep scope short and apply proper secret management |
 
-## 12. Checklist sử dụng StringInput cho dữ liệu nhạy cảm
+## 12. Checklist for using StringInput with sensitive data
 
-- [ ] Dùng **StringInput** hoặc **ComponentFlow** thay cho option chứa trực tiếp secret.
-- [ ] Đặt **setMaskCharacter()** hoặc **maskCharacter()** trước khi chạy component.
-- [ ] Không đặt secret làm default value.
-- [ ] Dùng **getResultValue()** chỉ để chuyển dữ liệu vào service cần thiết.
-- [ ] Dùng **getMaskedInput()** và **getMaskedResultValue()** khi cần hiển thị.
-- [ ] Không dùng raw **getInput()** hoặc **getResultValue()** trong custom renderer.
-- [ ] Không ghi secret vào log, exception, output, metric hoặc audit event.
-- [ ] Không giữ context hoặc secret trong field sống lâu.
-- [ ] Xử lý riêng trường hợp hủy input, chuỗi rỗng và terminal không tương tác.
-- [ ] Dùng secret giả lập trong kiểm thử và xác nhận màn hình không chứa giá trị gốc.
-- [ ] Ghi nhớ rằng mask không mã hóa và không bảo đảm xóa dữ liệu khỏi bộ nhớ.
+- [ ] Use **StringInput** or **ComponentFlow** instead of an option directly holding a secret.
+- [ ] Set **setMaskCharacter()** or **maskCharacter()** before running the component.
+- [ ] Do not set a secret as the default value.
+- [ ] Use **getResultValue()** only to pass data to the necessary service.
+- [ ] Use **getMaskedInput()** and **getMaskedResultValue()** when displaying output.
+- [ ] Never use raw **getInput()** or **getResultValue()** in custom renderers.
+- [ ] Never write secrets into logs, exceptions, output, metrics, or audit events.
+- [ ] Do not hold the context or secret in long-lived fields.
+- [ ] Handle cancelled input, empty strings, and non-interactive terminals separately.
+- [ ] Use dummy secrets in tests and assert the screen never contains the raw value.
+- [ ] Remember that masking does not encrypt data or guarantee memory erasure.
 
-Khả năng mask của Spring Shell giúp người vận hành nhập dữ liệu nhạy cảm mà không hiển thị nội dung trên terminal. Bảo vệ chỉ hoàn chỉnh khi command tiếp tục giữ kín giá trị gốc trong renderer, log, output, exception và vòng đời xử lý.
+Spring Shell's masking capability helps operators enter sensitive data without displaying its contents in the terminal. Protection is only complete when the command continues safeguarding the original value across renderers, logs, outputs, exceptions, and the processing lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — String Input](https://docs.spring.io/spring-shell/reference/3.3/components/ui/stringinput.html) — component nhập chuỗi và tùy chọn che dữ liệu nhạy cảm.
-- [Spring Shell 3.3.4 — Component Render](https://docs.spring.io/spring-shell/reference/3.3/components/ui/render.html) — renderer tùy chỉnh và context của component.
-- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html) — ghép nhiều component thành một flow.
-- [Spring Shell 3.3.0 API — StringInput](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/StringInput.html) — constructor, run và setMaskCharacter.
-- [Spring Shell 3.3.0 API — StringInputContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/StringInput.StringInputContext.html) — giá trị gốc, masked input và masked result.
-- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html) — maskCharacter trong ComponentFlow builder.
-- [Spring Shell 3.3.0 API — ComponentFlow.ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html) — context kết quả của flow.
-- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/ComponentContext.html) — truy xuất giá trị theo ID và kiểu dữ liệu.
-- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — kiểm thử phiên shell tương tác và non-interactive.
+- [Spring Shell 3.3.4 — String Input](https://docs.spring.io/spring-shell/reference/3.3/components/ui/stringinput.html) — string input component and sensitive data masking options.
+- [Spring Shell 3.3.4 — Component Render](https://docs.spring.io/spring-shell/reference/3.3/components/ui/render.html) — custom renderers and component contexts.
+- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html) — combining multiple components into a flow.
+- [Spring Shell 3.3.0 API — StringInput](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/StringInput.html) — constructors, run, and setMaskCharacter.
+- [Spring Shell 3.3.0 API — StringInputContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/StringInput.StringInputContext.html) — raw value, masked input, and masked result.
+- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html) — maskCharacter in the ComponentFlow builder.
+- [Spring Shell 3.3.0 API — ComponentFlow.ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html) — flow result context.
+- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/ComponentContext.html) — retrieving values by ID and data type.
+- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) — testing interactive and non-interactive shell sessions.

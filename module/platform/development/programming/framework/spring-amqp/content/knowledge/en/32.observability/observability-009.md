@@ -1,117 +1,117 @@
-# Listener idle events và sự kiện consumer thất bại
+# Listener Idle Events and Consumer Failure Events
 
-## 1. Vì sao cần quan sát vòng đời consumer, không chỉ số message?
+## 1. Why Observe Consumer Lifecycle, Not Just Message Counts?
 
-Trong chương **Quan sát hệ thống** của module **SPRING_AMQP**, chúng ta sử dụng RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để xây luồng xử lý bất đồng bộ. Một hệ thống có publisher confirms, consumer acknowledgments, retry và dead-letter vẫn cần biết **consumer đang thực sự làm việc hay đã ngừng nhận message**.
+In the **Observability** chapter of the **SPRING_AMQP** module, we use RabbitMQ through `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to build asynchronous processing flows. Even with publisher confirms, consumer acknowledgments, retries, and dead-lettering, a system still needs to know **whether consumers are actively working or have stopped receiving messages**.
 
-Giả sử một ứng dụng xử lý thanh toán nhận event từ queue `payments.events.q`. Khi dashboard cho thấy **không có message được xử lý trong 5 phút**, ít nhất bốn tình huống có thể đang xảy ra:
+Suppose a payment-processing application consumes events from queue `payments.events.q`. When a dashboard shows **zero messages processed for 5 minutes**, at least four distinct situations can be happening:
 
-1. **Bình thường:** không có event thanh toán mới, queue rỗng, consumer khỏe.
-2. **Consumer nhàn rỗi bất thường:** publisher vẫn gửi và queue đang có backlog nhưng listener không nhận delivery.
-3. **Consumer gặp sự cố:** kết nối RabbitMQ bị đóng, queue thiếu, quyền truy cập sai hoặc quá trình đăng ký consumer thất bại.
-4. **Ứng dụng kẹt trong xử lý:** listener nhận message trước đó nhưng bị treo ở database/API; số message chưa ack tăng, tốc độ hoàn tất giảm.
+1. **Normal:** no new payment events arrived, the queue is empty, and consumers are healthy.
+2. **Abnormal consumer idleness:** publishers are still sending and the queue has a backlog, yet the listener receives no deliveries.
+3. **Consumer failure:** the RabbitMQ connection closed, the queue is missing, permissions failed, or consumer registration failed.
+4. **Application stuck in processing:** the listener received earlier messages and hung on a database/API call; unacked count rises while completion rate drops.
 
-Chỉ đếm số message/giây không cho biết được nguyên nhân. Spring AMQP có các **application events** được phát từ listener container để quan sát **thời gian không có delivery** và **lỗi của consumer hoặc vòng đời container**. Hai event cốt lõi của bài:
+Counting messages/second alone cannot distinguish those causes. Spring AMQP emits **application events** from listener containers to observe **periods without deliveries** and **consumer or container lifecycle failures**. Two core events in this lesson:
 
-- `ListenerContainerIdleEvent`: container đã **không nhận delivery mới** trong khoảng thời gian cấu hình.
-- `ListenerContainerConsumerFailedEvent`: một consumer của listener container gặp sự cố, kèm lý do, exception và mức độ `fatal`.
+- `ListenerContainerIdleEvent`: the container has **received no new deliveries** for the configured interval.
+- `ListenerContainerConsumerFailedEvent`: a consumer in the listener container encountered a failure, carrying a reason, exception, and `fatal` flag.
 
-> **Điểm quan trọng nhất:** *Idle* không tự động có nghĩa “queue không còn message”, và *consumer failed* không đồng nghĩa “một message nghiệp vụ bị lỗi”. Phải kết hợp event với trạng thái RabbitMQ, số message ready/unacked, throughput, độ trễ và lịch sử khôi phục mới đưa ra cảnh báo chính xác.
+> **Most important point:** *Idle* does not automatically mean "the queue has no messages", and *consumer failed* does not mean "a business message threw an error". You must combine these events with RabbitMQ state, ready/unacked counts, throughput, latency, and recovery history before firing accurate alerts.
 
-Bài này trình bày cách bật và nhận hai loại event, ví dụ Java với `@EventListener`, cách đo metrics, thiết kế cảnh báo, xử lý an toàn khi container dừng/khởi động lại và kịch bản kiểm thử thực tế.
+This lesson covers how to enable and handle both event types, Java examples with `@EventListener`, metric instrumentation, low-noise alerting, safe container stop/restart handling, and realistic test scenarios.
 
-## 2. Phân biệt ba lớp lỗi
+## 2. Distinguishing Three Failure Layers
 
-Trong pipeline Spring AMQP, lỗi có thể nằm ở ba ranh giới khác nhau:
+In a Spring AMQP pipeline, failures happen across three distinct boundaries:
 
-| Tầng | Ví dụ | Cách quan sát và phản ứng |
+| Layer | Examples | How to observe and respond |
 | --- | --- | --- |
-| **Message processing** | JSON không hợp lệ, business validation lỗi, DB timeout trong `@RabbitListener` | `ErrorHandler`/retry interceptor, ack/nack/requeue, DLQ, listener metrics và log nghiệp vụ |
-| **Consumer lifecycle** | Mất connection, không subscribe được queue, consumer bị cancel, lỗi khởi tạo/khôi phục consumer | `ListenerContainerConsumerFailedEvent`, các event started/restarted/stopped, broker connections/consumers |
-| **Lưu lượng/hoạt động** | Không có message mới, producer ngừng gửi, listener không nhận delivery một thời gian | `ListenerContainerIdleEvent`, tốc độ publish/deliver, queue ready/unacked, time since last business success |
+| **Message processing** | Invalid JSON, business validation error, DB timeout inside `@RabbitListener` | `ErrorHandler`/retry interceptor, ack/nack/requeue, DLQ, listener metrics, and business logs |
+| **Consumer lifecycle** | Connection loss, unable to subscribe to queue, consumer canceled, startup/recovery error | `ListenerContainerConsumerFailedEvent`, started/restarted/stopped events, broker connections/consumers |
+| **Traffic / activity** | No new messages, producer stopped sending, listener idle for a period | `ListenerContainerIdleEvent`, publish/deliver rates, queue ready/unacked, time since last business success |
 
-Một message bị listener ném exception **không bắt buộc** làm consumer chết. Container có thể xử lý lỗi bằng retry, reject hoặc dead-letter rồi tiếp tục nhận message khác. Vì vậy, không xây alert “mọi lỗi nghiệp vụ” chỉ dựa trên `ListenerContainerConsumerFailedEvent`.
+A listener throwing an exception on a message **does not necessarily** kill the consumer. The container can handle it via retry, reject, or dead-lettering and keep consuming subsequent messages. Never build a "catch all business errors" alert solely on `ListenerContainerConsumerFailedEvent`.
 
-Ngược lại, consumer có thể không nhận được message nào vì queue thiếu hoặc connection lỗi mà **không có method `@RabbitListener` nào được gọi**. Lúc này chỉ gắn monitoring vào code nghiệp vụ là không đủ.
+Conversely, a consumer can receive zero messages because the queue is missing or the connection failed while **zero `@RabbitListener` methods are ever invoked**. Monitoring only inside business code misses that completely.
 
-### Sơ đồ quan hệ
+### Relationship Diagram
 
 ```mermaid
 flowchart TD
     P["RabbitTemplate<br/>publish"] --> X["RabbitMQ<br/>exchange -> queue"]
     X --> C["Listener container<br/>consumer lifecycle"]
-    C -->|Có delivery| L["@RabbitListener<br/>business processing"]
-    C -->|Không có delivery<br/>qua idleEventInterval| I["ListenerContainerIdleEvent"]
-    C -->|Consumer không hoạt động/<br/>startup hoặc recovery lỗi| F["ListenerContainerConsumerFailedEvent"]
-    L -->|Thành công| A["ACK và business metrics"]
-    L -->|Lỗi| E["ErrorHandler / retry / NACK / DLQ"]
+    C -->|Delivery received| L["@RabbitListener<br/>business processing"]
+    C -->|No deliveries<br/>past idleEventInterval| I["ListenerContainerIdleEvent"]
+    C -->|Consumer down /<br/>startup or recovery error| F["ListenerContainerConsumerFailedEvent"]
+    L -->|Success| A["ACK and business metrics"]
+    L -->|Error| E["ErrorHandler / retry / NACK / DLQ"]
     I --> O["Event observer<br/>metrics + logs"]
     F --> O
     E --> O
-    O --> D["Dashboard + alert<br/>kết hợp RabbitMQ metrics"]
+    O --> D["Dashboard + alerts<br/>combined with RabbitMQ metrics"]
 ```
 
-## 3. ListenerContainerIdleEvent: container “idle” nghĩa là gì?
+## 3. `ListenerContainerIdleEvent`: What Does Container "Idle" Mean?
 
-Spring AMQP hỗ trợ `ListenerContainerIdleEvent` từ phiên bản **1.6**. Khi cấu hình `idleEventInterval` (đơn vị **mili giây**), listener container có thể phát event sau khi một khoảng thời gian trôi qua **không có message delivery**. Trong thời gian tiếp tục idle, event lại được phát **theo chu kỳ cấu hình**.
+Spring AMQP has supported `ListenerContainerIdleEvent` since version **1.6**. When `idleEventInterval` (in **milliseconds**) is configured, the listener container publishes an event after that duration passes **without a message delivery**. While remaining idle, the event fires repeatedly **at the configured interval**.
 
-Ví dụ `idleEventInterval=60000`:
+Example with `idleEventInterval=60000`:
 
 ```text
-00:00  Consumer nhận message cuối cùng
-01:00  Không có delivery mới -> ListenerContainerIdleEvent
-02:00  Vẫn không có delivery -> ListenerContainerIdleEvent tiếp
-03:00  Consumer nhận message mới -> khoảng idle được cập nhật
-04:00  Nếu tiếp tục không nhận mới -> có thể phát event tiếp theo
+00:00  Consumer receives the last message
+01:00  No new delivery -> ListenerContainerIdleEvent
+02:00  Still no delivery -> another ListenerContainerIdleEvent
+03:00  Consumer receives a new message -> idle interval resets
+04:00  If still no new message -> next event can fire
 ```
 
-Mốc thời gian trên chỉ minh họa; thực tế chịu ảnh hưởng của cách container lấy message, scheduler, timeout, thread scheduling và tải hệ thống. Đây **không phải** đồng hồ chính xác tới từng mili giây.
+These timestamps are illustrative; real timing depends on how the container pulls messages, schedulers, timeouts, thread scheduling, and system load. It is **not** a millisecond-exact stopwatch.
 
-### 3.1. Những gì idle event nói được — và không nói được
+### 3.1. What Idle Events Tell You—and What They Don't
 
-**Idle event cho biết:**
+**An idle event tells you:**
 
-- Listener container đang được theo dõi đã không nhận message mới theo tiêu chí idle của nó trong khoảng thời gian đã báo.
-- Có thể xác định listener/container cụ thể qua `listenerId` và các queue được theo dõi.
-- Có thể tạo sự kiện cho dashboard và kịch bản cảnh báo hoạt động bất thường.
+- The monitored listener container received no new messages per its idle criteria over the reported interval.
+- You can identify the specific listener/container via `listenerId` and its watched queues.
+- It provides a signal for dashboards and anomaly-detection workflows.
 
-**Idle event không chứng minh rằng:**
+**An idle event does NOT prove:**
 
-- Queue thực sự **rỗng**. Broker có thể còn backlog nhưng consumer tạm thời không nhận được.
-- Mọi message trước đó đã được **ACK** hoặc commit nghiệp vụ.
-- Producer còn đang hoạt động; producer ngừng gửi cũng làm consumer idle.
-- Consumer **khỏe** chỉ vì vừa phát idle event. Phải đối chiếu các event lỗi/lifecycle và trạng thái container.
-- Trong trường hợp container đã **dừng hoàn toàn**, một idle event nhất định sẽ tiếp tục được phát. Không có event không phải bằng chứng khỏe mạnh.
+- That the queue is actually **empty**. The broker may hold a backlog while the consumer is temporarily unable to receive.
+- That all prior messages were **ACKed** or business-committed.
+- That producers are healthy; a stopped producer also makes consumers idle.
+- That the consumer is **healthy** merely because an idle event fired. Cross-check failure/lifecycle events and container status.
+- That if the container has **completely stopped**, an idle event will keep firing. Absence of events is not proof of health.
 
-**Ví dụ hai tình huống rất khác nhau:** sau 60 giây idle, nếu `messages_ready=0`, `messages_unacknowledged=0` và hệ thống không mong đợi tải, nhiều khả năng đây là trạng thái bình thường. Nếu `messages_ready=10_000`, publisher đang gửi nhưng không có delivery mới, cần điều tra consumer, quyền vhost, connection, prefetch và trạng thái queue.
+**Two very different situations:** after 60 seconds idle, if `messages_ready=0`, `messages_unacknowledged=0`, and no traffic is expected, that is likely normal. If `messages_ready=10_000` and publishers are sending yet no deliveries arrive, investigate consumers, vhost permissions, connections, prefetch, and queue status.
 
-### 3.2. Các trường có trong event
+### 3.2. Fields Available on the Event
 
-| Thuộc tính / method | Ý nghĩa | Lưu ý |
+| Property / method | Meaning | Note |
 | --- | --- | --- |
-| `getSource()` | Instance listener container phát event | Hữu ích để lọc đúng container |
-| `getListenerId()` | ID của `@RabbitListener` hoặc tên container bean | Có thể là `null` nếu chưa đặt ID thích hợp |
-| `getIdleTime()` | Thời gian idle đã tính, **mili giây** | Không phải tổng thời gian message nằm trong queue |
-| `getQueueNames()` | Danh sách queue đang được container theo dõi | Có thể có nhiều queue; không suy ra từng queue đều rỗng |
-| `getTimestamp()` | Timestamp của Spring application event | Là thời điểm event được tạo; không phải thời điểm broker nhận message cuối |
+| `getSource()` | The listener container instance that emitted the event | Useful to filter for the exact container |
+| `getListenerId()` | `@RabbitListener` ID or container bean name | Can be `null` if no ID was assigned |
+| `getIdleTime()` | Calculated idle duration, **milliseconds** | Not total time messages waited in the queue |
+| `getQueueNames()` | Queues watched by the container | May list multiple queues; do not infer every queue is empty |
+| `getTimestamp()` | Spring application event timestamp | When the event object was created; not when the broker got the last message |
 
-Các method trên thuộc `org.springframework.amqp.rabbit.listener.ListenerContainerIdleEvent`.
+These methods belong to `org.springframework.amqp.rabbit.listener.ListenerContainerIdleEvent`.
 
-### 3.3. Bật idle event ở đâu?
+### 3.3. Where to Enable Idle Events?
 
-Event này **không mặc định bật với một khoảng thời gian bạn tự đặt**. Cần cấu hình `idleEventInterval` trên listener container/factory. Có ba con đường thường thấy:
+This event is **not enabled by default with a custom interval**. Configure `idleEventInterval` on the listener container or factory. Three common paths:
 
-- `SimpleMessageListenerContainer.setIdleEventInterval(60000L)` nếu tự tạo container.
-- `SimpleRabbitListenerContainerFactory.setIdleEventInterval(60000L)` nếu dùng `@RabbitListener` với factory riêng.
-- Cấu hình XML `idle-event-interval="60000"` cho listener container phù hợp.
+- `SimpleMessageListenerContainer.setIdleEventInterval(60000L)` when constructing a container manually.
+- `SimpleRabbitListenerContainerFactory.setIdleEventInterval(60000L)` when using `@RabbitListener` with a dedicated factory.
+- XML config `idle-event-interval="60000"` on the matching listener container.
 
-Khi có nhiều factory, mỗi container có thể có một `idleEventInterval` khác nhau. Đừng chỉ bật ở một factory không được endpoint thực tế sử dụng.
+With multiple factories, each container can use its own `idleEventInterval`. Avoid enabling it only on a factory that your endpoint never uses.
 
-## 4. Ví dụ hoàn chỉnh: topology, listener factory và @RabbitListener
+## 4. Complete Example: Topology, Listener Factory, and `@RabbitListener`
 
-Các đoạn mã sau dùng **Spring AMQP 3.2.x với Spring Boot 3.x / Java 17+** làm điểm tham chiếu, và các API cốt lõi cũng có ở nhiều phiên bản Spring AMQP khác. Cần dependency `spring-boot-starter-amqp`. Để xuất metric Micrometer, thêm `spring-boot-starter-actuator` và Prometheus registry nếu triển khai Prometheus.
+These snippets use **Spring AMQP 3.2.x with Spring Boot 3.x / Java 17+** as a reference, and the core APIs exist across many Spring AMQP versions. You need `spring-boot-starter-amqp`. To export Micrometer metrics, add `spring-boot-starter-actuator` and a Prometheus registry when deploying with Prometheus.
 
-### 4.1. Tạo exchange, queue và binding
+### 4.1. Creating the Exchange, Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -145,9 +145,9 @@ class PaymentQueueTopology {
 }
 ```
 
-Queue durable chỉ giúp tài nguyên queue có tính bền vững nhất định; không tự bảo đảm message persistent hay quorum replication. Bài tập quan sát event **không thay thế** thiết kế publisher confirms, retry, DLQ và idempotency cần có trong ứng dụng thực.
+A durable queue only gives the queue definition durability; it does not guarantee persistent messages or quorum replication by itself. Event observation **does not replace** publisher confirms, retries, DLQs, and idempotency required in real applications.
 
-### 4.2. Định nghĩa listener factory với idle interval
+### 4.2. Defining a Listener Factory with an Idle Interval
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -166,31 +166,31 @@ class PaymentListenerConfig {
         var factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Chỉ để một ngưỡng quan sát; không phải business timeout.
+        // Purely an observation threshold; not a business timeout.
         factory.setIdleEventInterval(30_000L);
 
         factory.setConcurrentConsumers(2);
         factory.setMaxConcurrentConsumers(2);
         factory.setPrefetchCount(10);
 
-        // AUTO của Spring: listener thành công -> container ACK.
+        // Spring AUTO: listener succeeds -> container ACKs.
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
         return factory;
     }
 }
 ```
 
-**Các ý cần hiểu:**
+**Key points to understand:**
 
-- `setIdleEventInterval(30_000L)`: container có thể phát idle event khi không có message delivery trong khoảng 30 giây; tiếp tục phát nếu vẫn idle.
-- `setConcurrentConsumers(2)`: hai consumer trên một instance ở `SimpleMessageListenerContainer`; không phải hai cluster.
-- `setPrefetchCount(10)`: mỗi consumer có thể giữ một số delivery chưa ack, không phải idle timeout.
-- `AcknowledgeMode.AUTO` là chế độ Spring container chủ động ack/nack, khác RabbitMQ auto-ack (`NONE`).
-- **Không đổi interval quá thấp** (ví dụ 1 ms) chỉ để có nhiều event: sự kiện nhiều và log lặp sẽ tạo chi phí giám sát không cần thiết.
+- `setIdleEventInterval(30_000L)`: container can emit an idle event after ~30 seconds without a delivery, and keep emitting while idle.
+- `setConcurrentConsumers(2)`: two consumers per instance on `SimpleMessageListenerContainer`; not two cluster nodes.
+- `setPrefetchCount(10)`: each consumer can hold several unacked deliveries; not an idle timeout.
+- `AcknowledgeMode.AUTO` means the Spring container actively ACKs/NACKs, unlike RabbitMQ auto-ack (`NONE`).
+- **Never set the interval absurdly low** (e.g., 1 ms) just to get more events: frequent events and repeated logs create needless monitoring overhead.
 
-Khi dùng Spring Boot factory mặc định, có thể cấu hình theo khả năng và tên properties của **phiên bản Boot**; ví dụ trên cố ý dùng Java factory để tránh nhầm thuộc tính `spring.rabbitmq.listener.simple.*` giữa các phiên bản.
+When using Spring Boot's default factory, configure via the properties matching your **Boot version**; the example above uses a Java factory intentionally to avoid confusion over `spring.rabbitmq.listener.simple.*` properties across versions.
 
-### 4.3. Listener có ID ổn định
+### 4.3. Listener with a Stable ID
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -209,21 +209,21 @@ class PaymentEventsConsumer {
             queues = "payments.events.q",
             containerFactory = "observedPaymentListenerFactory")
     public void handle(String paymentId) {
-        // Đây là lời gọi đồng bộ: commit DB trước khi return.
+        // Synchronous call: commit DB before returning.
         auditService.recordOnce(paymentId);
     }
 }
 ```
 
-`PaymentAuditService.recordOnce` là service nghiệp vụ do dự án cài đặt, nên có transaction và idempotency key theo `paymentId`. Nếu lỗi nghiệp vụ, phải để exception được xử lý đúng bởi container/retry thay vì nuốt lỗi rồi return thành công.
+`PaymentAuditService.recordOnce` is a project-implemented business service that should use a transaction and an idempotency key on `paymentId`. On business errors, let exceptions propagate to container/retry handling instead of swallowing them and returning normally.
 
-**Vì sao đặt `id="paymentsWorker"`?** Khi có nhiều listener, một ID ổn định giúp lọc event và gắn nhãn metric chính xác. Không dùng ID tự sinh hoặc chứa UUID ngẫu nhiên của từng message làm metric label.
+**Why set `id="paymentsWorker"`?** With multiple listeners, a stable ID lets you filter events and tag metrics cleanly. Never use auto-generated IDs or per-message random UUIDs as metric labels.
 
-## 5. Nhận ListenerContainerIdleEvent bằng @EventListener
+## 5. Receiving `ListenerContainerIdleEvent` with `@EventListener`
 
-Spring phát event qua hệ thống **Spring ApplicationEvent**, không phải RabbitMQ exchange/queue. Đây là **sự kiện nội bộ ApplicationContext**; không có gì được publish thêm vào broker chỉ vì ta gắn `@EventListener`.
+Spring publishes these through **Spring `ApplicationEvent`**, not a RabbitMQ exchange or queue. It is an **in-process `ApplicationContext` event**; nothing extra is published to the broker just because you attach `@EventListener`.
 
-### 5.1. Chỉ theo dõi đúng listener cần quan sát
+### 5.1. Filtering for Only the Target Listener
 
 ```java
 import java.util.Arrays;
@@ -248,11 +248,11 @@ class PaymentIdleLogger {
 }
 ```
 
-Điều kiện `event.listenerId == 'paymentsWorker'` dùng **Spring Expression Language** để chỉ chạy handler với listener ID mục tiêu. Không có điều kiện, handler sẽ nhận idle events từ **mọi listener container** trong cùng ApplicationContext.
+The `event.listenerId == 'paymentsWorker'` condition uses **Spring Expression Language** to run only for the target listener ID. Without the condition, the handler receives idle events from **every listener container** in the same `ApplicationContext`.
 
-Nếu ứng dụng chỉ có một listener, một `@EventListener` không filter vẫn hợp lệ, nhưng khi mở rộng thành 10 queue dễ tạo log lẫn lộn. Với nhiều queue, không nên đo riêng “queue A idle” chỉ từ event cấp container đang listen đồng thời A, B: phải xác minh semantics theo container và metrics từng queue.
+In a single-listener app, an unfiltered `@EventListener` still works, but once you expand to 10 queues it mixes logs together. With multiple queues on one container, do not report "queue A is idle" solely from a container-level event watching A and B together: verify container semantics and per-queue metrics.
 
-### 5.2. Đo count mà không bùng nổ metric cardinality
+### 5.2. Counting Events Without Exploding Metric Cardinality
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -279,13 +279,13 @@ class PaymentIdleMetrics {
 }
 ```
 
-Chỉ số `app.rabbit.listener.idle.events` trong ví dụ là **metric ứng dụng tự đặt**, **không phải metric mặc định Spring AMQP tự tạo**. Vì event được phát lại theo interval khi vẫn idle, counter này đo **số thông báo**, không phải số **lần chuyển trạng thái hoạt động → idle** và cũng không phải thời lượng queue rỗng.
+The `app.rabbit.listener.idle.events` counter here is an **application-defined metric**, **not a default metric created by Spring AMQP**. Because the event repeats at every interval while idle, this counter tracks **notification count**, not **active → idle state transitions** and not how long the queue stayed empty.
 
-Nếu muốn “idle transitions” hoặc “thời điểm nhận message gần nhất”, cần **state** riêng và thuật toán xác định lúc nào trở lại active, chứ không chỉ tăng counter ở mỗi event.
+If you want "idle transitions" or "time since last message received", track **separate state** and detect when activity resumes rather than simply incrementing a counter on every event.
 
-### 5.3. Có thể nhận event bằng ApplicationListener
+### 5.3. Receiving Events via `ApplicationListener`
 
-Một lựa chọn thay cho annotation là:
+An alternative to annotations:
 
 ```java
 import org.springframework.amqp.rabbit.listener.ListenerContainerIdleEvent;
@@ -301,37 +301,37 @@ class IdleApplicationListener
         if (!"paymentsWorker".equals(event.getListenerId())) {
             return;
         }
-        // Xử lý ngắn: log, counter hoặc enqueue sự kiện cho monitor.
+        // Short handling: log, increment counter, or enqueue event for a monitor.
     }
 }
 ```
 
-**Đây là ví dụ thay thế**, không bắt buộc đăng ký đồng thời `PaymentIdleLogger`, `PaymentIdleMetrics` và `IdleApplicationListener`. Nếu đăng ký nhiều observer cố ý, mỗi observer sẽ nhận cùng event và không được đếm lặp khi tính một metric tổng.
+**This is an alternative example**; you do not need to register `PaymentIdleLogger`, `PaymentIdleMetrics`, and `IdleApplicationListener` all at once. If multiple observers are registered intentionally, each receives the same event—do not double-count them into one total metric.
 
-## 6. ListenerContainerConsumerFailedEvent: consumer thất bại thế nào?
+## 6. `ListenerContainerConsumerFailedEvent`: How Consumers Fail
 
-Spring AMQP hỗ trợ `ListenerContainerConsumerFailedEvent` từ **1.5**. Container phát event này khi một **consumer** gặp sự cố. Đây là dữ liệu rất hữu ích để xác định nguyên nhân không nhận được message, ví dụ không thể subscribe queue, kết nối RabbitMQ hỏng hoặc vấn đề quyền/khai báo queue.
+Spring AMQP has supported `ListenerContainerConsumerFailedEvent` since **1.5**. The container publishes it when a **consumer** fails. This is invaluable for pinpointing why messages stopped arriving—such as failing to subscribe to a queue, broken RabbitMQ connections, or permission/queue-declaration issues.
 
-Event thuộc package `org.springframework.amqp.rabbit.listener`, có các thông tin:
+The event is in `org.springframework.amqp.rabbit.listener` and provides:
 
-| API | Giá trị | Cách sử dụng |
+| API | Value | How to use |
 | --- | --- | --- |
-| `getSource()` | Listener container phát sự kiện | Đối chiếu container/ID qua registry |
-| `getReason()` | Chuỗi mô tả lý do consumer lỗi | Ghi log đã sanitization; không dùng nguyên văn làm metric label |
-| `isFatal()` | `true` khi lỗi được coi là fatal; `false` với lỗi có thể phục hồi | Chia mức độ cảnh báo, không xem là guarantee tuyệt đối về toàn hệ thống |
-| `getThrowable()` | Exception/Throwable gắn với lỗi, có thể null tùy trường hợp | Phục vụ log nguyên nhân, phân loại exception |
-| `getTimestamp()` | Thời điểm event được tạo | Hữu ích khi xâu chuỗi sự kiện trong timeline |
+| `getSource()` | Listener container emitting the event | Match against container/ID via registry |
+| `getReason()` | Description of why the consumer failed | Log after sanitization; never use verbatim as a metric label |
+| `isFatal()` | `true` when the error is considered fatal; `false` when recoverable | Tier alert severity; do not treat as an absolute system guarantee |
+| `getThrowable()` | Associated Exception/Throwable; may be null | Log root cause and classify exception |
+| `getTimestamp()` | Time the event was created | Useful for building an incident timeline |
 
-**Ý nghĩa cờ fatal:**
+**Meaning of the `fatal` flag:**
 
-- `fatal=true`: lỗi bị container coi là nghiêm trọng ở bối cảnh đó, thường **không retry startup** theo cùng cơ chế. Cần xem trạng thái container và cấu hình cụ thể.
-- `fatal=false`: container có thể thử khôi phục. Với `SimpleMessageListenerContainer`, nhịp thử theo `recoveryInterval` hoặc `recoveryBackoff`; với `DirectMessageListenerContainer`, kiểm tra/recovery gắn với `monitorInterval`.
+- `fatal=true`: the container considers the failure severe in that context and normally **does not retry startup** under the same recovery loop. Inspect container state and exact configuration.
+- `fatal=false`: the container may attempt recovery. In `SimpleMessageListenerContainer`, retries follow `recoveryInterval` or `recoveryBackoff`; in `DirectMessageListenerContainer`, checks/recovery tie to `monitorInterval`.
 
-Đây **không phải** taxonomy của lỗi JSON/DB trong một message. `fatal=false` không đồng nghĩa không có tác động người dùng, và `fatal=true` cũng không tự mô tả mọi nguyên nhân gốc.
+This is **not** a taxonomy for per-message JSON/DB errors. `fatal=false` does not mean zero user impact, and `fatal=true` does not by itself explain every root cause.
 
-### 6.1. Nhận failure event an toàn
+### 6.1. Safely Handling Failure Events
 
-`ListenerContainerConsumerFailedEvent` không có `getListenerId()` như idle event. Thay vì giả định có method đó, có thể **so sánh nguồn event** với container trong `RabbitListenerEndpointRegistry`:
+`ListenerContainerConsumerFailedEvent` does not have `getListenerId()` like idle events do. Rather than assuming it exists, **compare the event source** against the container in `RabbitListenerEndpointRegistry`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -391,96 +391,96 @@ class PaymentConsumerFailureObserver {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `RabbitListenerEndpointRegistry.getListenerContainer("paymentsWorker")` trả về container thuộc endpoint `@RabbitListener` theo ID đã đặt. Container do registry quản lý có thể **không phải một Spring bean thông thường** để autowire theo tên.
-- `event.getSource()` là instance container phát event. So sánh object identity giúp lọc event đến từ endpoint đã chọn mà không tự đoán tên qua `toString()`.
-- Metric chỉ có nhãn `listener` và `fatal` với **tập giá trị nhỏ và ổn định**. Không dùng `reason`, tên exception chứa giá trị động, queue được đặt theo requestId hoặc `messageId` làm label.
-- Trong production, cần xem xét log exception và nguyên văn `reason` có thể chứa endpoint, tên người dùng hay thông tin hạ tầng; không ghi secret hoặc thông tin nhạy cảm.
-- Nếu một consumer lỗi do sự cố chung của broker và ứng dụng có nhiều consumer, **có thể phát nhiều failure events**. Counter là số event, **không phải số sự cố độc lập**.
+- `RabbitListenerEndpointRegistry.getListenerContainer("paymentsWorker")` returns the container backing the `@RabbitListener` with that ID. Registry-managed containers may **not be standalone named Spring beans** you can autowire by name.
+- `event.getSource()` is the container instance emitting the event. Object-identity comparison cleanly filters events from the chosen endpoint without guessing names via `toString()`.
+- Metrics use only `listener` and `fatal` tags with **small, stable value sets**. Never put `reason`, dynamic exception names, request-scoped queue names, or `messageId` into labels.
+- In production, review exception logs and verbatim `reason` strings because they can contain endpoints, usernames, or infra details; never log secrets or sensitive data.
+- When a shared broker outage hits an app with multiple consumers, **multiple failure events can fire**. The counter counts events, **not independent incidents**.
 
-Khi muốn nhận event cho mọi container, có thể triển khai `ApplicationListener<ListenerContainerConsumerFailedEvent>` và phân loại qua `getSource()`/registry thay vì chỉ theo dõi một listener.
+To observe all containers globally, implement `ApplicationListener<ListenerContainerConsumerFailedEvent>` and classify via `getSource()`/the registry instead of watching only one listener.
 
-### 6.2. Một sự cố broker có thể làm nhiều consumer cùng báo lỗi
+### 6.2. One Broker Incident Can Make Multiple Consumers Report Failures
 
-Giả sử `concurrentConsumers=4`:
+Suppose `concurrentConsumers=4`:
 
 ```text
-10:00:00 RabbitMQ connection mất
+10:00:00 RabbitMQ connection lost
 10:00:01 Consumer #1 failed (non-fatal)
 10:00:01 Consumer #2 failed (non-fatal)
 10:00:02 Consumer #3 failed (non-fatal)
 10:00:02 Consumer #4 failed (non-fatal)
-10:00:10 Consumer restarted / subscriptions recovered
+10:00:10 Consumers restarted / subscriptions recovered
 ```
 
-Một failure vật lý có thể tạo bốn event — và trong cluster nhiều replica còn nhiều hơn. Không phát **bốn alert khẩn cấp** riêng biệt rồi kết luận có bốn root causes. Hãy nhóm theo service, cluster, khoảng thời gian, exception class và trạng thái kết nối; đối chiếu RabbitMQ node health.
+One physical outage can generate four events—and even more across multi-replica clusters. Never fire **four separate urgent pages** and conclude four root causes. Group by service, cluster, time window, exception class, and connection state; cross-check RabbitMQ node health.
 
-### 6.3. Fatal, non-fatal và lỗi cấu hình
+### 6.3. Fatal, Non-Fatal, and Configuration Errors
 
-Một số tình huống cần quan sát:
+Scenarios to watch:
 
-| Hiện tượng | Điểm kiểm tra đầu tiên | Event/metric có thể liên quan |
+| Symptom | First check | Related events / metrics |
 | --- | --- | --- |
-| Broker bị restart hoặc mất mạng | TCP/TLS, heartbeat, broker log, reconnect | Non-fatal consumer failure, recovery/restarted, RabbitMQ connection count |
-| Queue bị xóa | Tên queue, quyền vhost, `missingQueuesFatal` | `MissingQueueEvent`, failure event, container không active |
-| Consumer exclusive tranh chấp | Có consumer khác đang giữ exclusive queue/consumer? | Failure event, debug log trong Spring AMQP 3.1+ |
-| Sai user/password hoặc vhost | Auth log, secret rotation, `possibleAuthenticationFailureFatal` | Failure có thể fatal hoặc đi vào recovery tùy container/cấu hình |
-| Thiếu tài nguyên broker | Memory/disk alarms, blocked connection, queue leader/quorum | Failure hoặc throughput stall, ready/unacked tăng |
-| Xử lý DB bị treo | HikariCP pending, thread dump, HTTP timeout, unacked cao | Có thể **không có consumer failed event** |
-| JSON parse lỗi liên tục | Converter/error handler, DLQ, retry policy | Message-level failures, không nhất thiết có consumer failure |
+| Broker restarted or network dropped | TCP/TLS, heartbeat, broker logs, reconnects | Non-fatal consumer failures, recovery/restarted, RabbitMQ connection count |
+| Queue deleted | Queue name, vhost permissions, `missingQueuesFatal` | `MissingQueueEvent`, failure events, container inactive |
+| Exclusive consumer conflict | Is another consumer holding an exclusive queue/consumer? | Failure event, debug logs in Spring AMQP 3.1+ |
+| Wrong username/password or vhost | Auth logs, secret rotation, `possibleAuthenticationFailureFatal` | Failure may be fatal or enter recovery depending on container/config |
+| Broker resource exhaustion | Memory/disk alarms, blocked connections, queue leader/quorum | Failures or throughput stalls; ready/unacked climbing |
+| DB processing hung | HikariCP pending, thread dumps, HTTP timeouts, high unacked | May produce **zero consumer failed events** |
+| Repeated JSON parse errors | Converter/error handler, DLQ, retry policy | Message-level failures, not necessarily consumer failures |
 
-Không kết luận fatal/non-fatal chỉ từ “loại exception” mà không xem cấu hình `missingQueuesFatal`, `possibleAuthenticationFailureFatal`, container type và thời điểm lỗi (startup so với runtime).
+Do not judge fatal vs. non-fatal solely from the "exception class" without inspecting `missingQueuesFatal`, `possibleAuthenticationFailureFatal`, container type, and timing (startup vs. runtime).
 
-## 7. Các lifecycle events khác giúp hoàn chỉnh timeline
+## 7. Other Lifecycle Events Completing the Timeline
 
-Spring AMQP còn phát các event vòng đời:
+Spring AMQP also emits these lifecycle events:
 
-| Event | Khi nào hữu ích? | Ghi chú |
+| Event | When is it useful? | Notes |
 | --- | --- | --- |
-| `AsyncConsumerStartedEvent` | Consumer mới bắt đầu | Có thể dùng xác nhận tín hiệu bắt đầu |
-| `AsyncConsumerRestartedEvent` | Consumer được restart sau lỗi | Áp dụng với `SimpleMessageListenerContainer` |
-| `AsyncConsumerStoppedEvent` | Consumer dừng | Áp dụng với `SimpleMessageListenerContainer` |
-| `AsyncConsumerTerminatedEvent` | Consumer kết thúc bình thường | Phân biệt dừng dự kiến với thất bại |
-| `ConsumeOkEvent` | Broker xác nhận `basic.consume` | Chứa queue name và consumer tag |
-| `MissingQueueEvent` | Container phát hiện thiếu queue | Phục vụ điều tra topology |
-| `ListenerContainerIdleEvent` | Không có message delivery qua interval | Không tương đương consumer failure |
-| `ListenerContainerConsumerFailedEvent` | Consumer gặp sự cố | Có reason, throwable, fatal |
+| `AsyncConsumerStartedEvent` | A new consumer started | Confirms startup signal |
+| `AsyncConsumerRestartedEvent` | Consumer restarted after an error | Applies to `SimpleMessageListenerContainer` |
+| `AsyncConsumerStoppedEvent` | Consumer stopped | Applies to `SimpleMessageListenerContainer` |
+| `AsyncConsumerTerminatedEvent` | Consumer exited normally | Separates planned stop from failure |
+| `ConsumeOkEvent` | Broker confirmed `basic.consume` | Carries queue name and consumer tag |
+| `MissingQueueEvent` | Container detected a missing queue | Aids topology investigation |
+| `ListenerContainerIdleEvent` | No message deliveries over interval | Not equivalent to consumer failure |
+| `ListenerContainerConsumerFailedEvent` | Consumer encountered an error | Carries reason, throwable, fatal |
 
-**Lưu ý container type:** `SimpleMessageListenerContainer` (SMLC) và `DirectMessageListenerContainer` (DMLC) có cách quản lý consumer/threads khác nhau. Không suy ra mọi lifecycle event đều được cả hai loại phát giống hệt nhau. `AsyncConsumerRestartedEvent` và `AsyncConsumerStoppedEvent` được tài liệu nêu riêng cho SMLC.
+**Container type note:** `SimpleMessageListenerContainer` (SMLC) and `DirectMessageListenerContainer` (DMLC) manage consumers and threads differently. Do not assume both emit identical lifecycle events. `AsyncConsumerRestartedEvent` and `AsyncConsumerStoppedEvent` are specifically documented for SMLC.
 
-### Timeline một lần phục hồi
+### Recovery Timeline
 
 ```mermaid
 sequenceDiagram
     participant B as RabbitMQ
     participant C as Spring Listener Container
     participant O as Event Observer
-    B--xC: Connection mất
+    B--xC: Connection lost
     C->>O: ListenerContainerConsumerFailedEvent(fatal=false)
-    Note over C: Recovery/backoff hoặc monitorInterval
-    C->>B: Kết nối lại, basic.consume
+    Note over C: Recovery/backoff or monitorInterval
+    C->>B: Reconnect, basic.consume
     B-->>C: consume-ok
-    C->>O: ConsumeOkEvent / restarted event tùy container
-    Note over C: Không có message mới trong idleEventInterval
+    C->>O: ConsumeOkEvent / restarted event depending on container
+    Note over C: No new messages within idleEventInterval
     C->>O: ListenerContainerIdleEvent
 ```
 
-**Đừng coi chỉ cần có restarted event là toàn pipeline đã phục hồi hoàn toàn.** Kiểm chứng tiếp việc nhận và ack được một message thực, publisher confirms, trạng thái queue leader/quorum và sức khỏe downstream.
+**Never treat a restarted event alone as proof the whole pipeline recovered.** Verify an actual message is received and ACKed, check publisher confirms, queue leader/quorum state, and downstream health.
 
-## 8. Recovery settings tác động gì đến failure events?
+## 8. How Recovery Settings Affect Failure Events
 
-Sự khác biệt chính giữa hai loại container:
+Key differences between the two container types:
 
-| Thuộc tính | `SimpleMessageListenerContainer` | `DirectMessageListenerContainer` |
+| Attribute | `SimpleMessageListenerContainer` | `DirectMessageListenerContainer` |
 | --- | --- | --- |
-| Mô hình nhận | Consumer qua một đường nhận nội bộ và worker thread của container | Gần callback client hơn, chia sẻ client threads |
-| Tăng/giảm đồng thời | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
-| Khôi phục non-fatal | `recoveryInterval` hoặc `recoveryBackoff` | `monitorInterval` kiểm tra consumer lỗi |
-| Kiểm tra idle | `idleEventInterval` của container | `idleEventInterval` kết hợp monitor/scheduler của DMLC |
-| Theo dõi restart | Có `AsyncConsumerRestartedEvent` | Không nên phụ thuộc vào event dành riêng SMLC |
+| Receive model | Consumer via internal queue and container worker threads | Closer to client callbacks, sharing client threads |
+| Scaling concurrency | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
+| Non-fatal recovery | `recoveryInterval` or `recoveryBackoff` | `monitorInterval` checks failed consumers |
+| Idle checks | Container's `idleEventInterval` | `idleEventInterval` paired with DMLC's monitor/scheduler |
+| Restart tracking | Has `AsyncConsumerRestartedEvent` | Do not rely on SMLC-specific events |
 
-Ví dụ tạo riêng một SMLC không dùng annotation (chỉ để minh họa property):
+Example creating a standalone SMLC without annotations (to illustrate properties):
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -496,7 +496,7 @@ SimpleMessageListenerContainer directSmlcExample(
     var container = new SimpleMessageListenerContainer(connectionFactory);
     container.setQueueNames("payments.events.q");
     container.setMessageListener((MessageListener) message -> {
-        // Thay bằng business service, xử lý đồng bộ.
+        // Replace with business service, processed synchronously.
         String payload = new String(message.getBody(),
                 java.nio.charset.StandardCharsets.UTF_8);
         System.out.println(payload);
@@ -507,114 +507,114 @@ SimpleMessageListenerContainer directSmlcExample(
 }
 ```
 
-**Không bật đồng thời bean `directSmlcExample` và `@RabbitListener` phần 4 trên cùng queue** khi chỉ muốn đo một consumer: đó sẽ là hai nhóm cạnh tranh lấy message.
+**Do not enable `directSmlcExample` and Section 4's `@RabbitListener` at the same time on the same queue** if you intend to observe a single consumer: they will compete for messages.
 
-Trong bài thực hành chính, dùng factory của phần 4, nên đoạn SMLC chỉ minh họa cách đặt `setRecoveryInterval` khi quản lý container thủ công. Đối với DMLC có thể cấu hình `monitorInterval`/`TaskScheduler` qua `DirectRabbitListenerContainerFactory` phù hợp, nhưng đừng sao chép `setRecoveryInterval` của SMLC sang DMLC.
+In the main lab, we use Section 4's factory, so the SMLC snippet only demonstrates setting `setRecoveryInterval` on a manually managed container. For DMLC, configure `monitorInterval`/`TaskScheduler` via `DirectRabbitListenerContainerFactory`, and never copy SMLC's `setRecoveryInterval` onto DMLC.
 
-### 8.1. Fatal không đồng nghĩa “retry mọi lúc”
+### 8.1. Fatal Does Not Mean "Never Retrying", Non-Fatal Does Not Mean "Working"
 
-Một số lỗi khởi tạo có thể được coi là fatal và dừng application context hoặc container, tùy `missingQueuesFatal` hay `possibleAuthenticationFailureFatal`. Ngược lại, khi cấu hình cho phép recover, container có thể thử mãi với khoảng backoff, khiến ứng dụng **còn chạy** nhưng **không tiêu thụ được message**.
+Some startup errors can be treated as fatal and halt the application context or container depending on `missingQueuesFatal` or `possibleAuthenticationFailureFatal`. Conversely, when recovery is allowed, a container may retry forever with backoff, leaving the app **running** yet **consuming zero messages**.
 
-Đây là lý do phải kiểm tra **liveness, readiness và trạng thái active consumers** riêng. Một container có thể không hoạt động nhưng process JVM vẫn khỏe. Một consumer lỗi non-fatal có thể phục hồi nhanh, nhưng nếu cứ lặp failure-recovery liên tục thì vẫn vi phạm SLO.
+That is why you must check **liveness, readiness, and active consumer status** separately. A container can be inactive while the JVM stays up. A non-fatal consumer may recover quickly, yet if it cycles through failure-recovery nonstop it still violates SLOs.
 
-## 9. Tránh những thao tác nguy hiểm trong @EventListener
+## 9. Avoiding Dangerous Operations Inside `@EventListener`
 
-### 9.1. Không gọi container.stop() trực tiếp khi nhận idle event
+### 9.1. Do Not Call `container.stop()` Directly Inside an Idle Event
 
-Theo tài liệu Spring AMQP, nếu dùng idle event để dừng container, **không gọi `container.stop()` ngay trên thread đang phát sự kiện từ listener**. Cách này có thể gây delay hoặc log không cần thiết, thậm chí làm tình huống khó chẩn đoán.
+Per Spring AMQP documentation, if you use idle events to stop a container, **do not call `container.stop()` directly on the thread publishing the event from the listener**. Doing so can introduce delays, noisy logs, or hard-to-diagnose deadlocks.
 
-Thay vì dừng đồng bộ, chuyển quyết định sang **một luồng điều phối riêng**. Ví dụ ý tưởng:
+Instead of stopping synchronously, hand the decision off to a **separate orchestration thread**. Conceptual flow:
 
 ```text
 ListenerContainerIdleEvent
-    -> EventListener ghi metric, phát tín hiệu cho control executor
-    -> Control executor đánh giá chính sách / trạng thái queue
+    -> EventListener records metric, signals control executor
+    -> Control executor evaluates policy / queue state
     -> RabbitListenerEndpointRegistry.getListenerContainer("paymentsWorker")
-    -> stop() hoặc start() theo quyết định đã được bảo vệ
+    -> stop() or start() under a guarded decision
 ```
 
-**Không tự động stop consumer chỉ vì một event idle**: trong hệ thống có lưu lượng thấp, idle là bình thường. Nếu đã stop consumer, nó có thể **không còn phát idle event** để tự “đánh thức” lần sau; cần scheduler/controller riêng hoặc thao tác operator đảm bảo khởi động lại đúng thời điểm.
+**Never auto-stop a consumer just because one idle event fired**: in low-traffic systems, idleness is normal. Once stopped, a container may **stop emitting idle events** to wake itself back up; you need a separate scheduler/controller or operator action to restart it at the right time.
 
-### 9.2. Event listener cần nhanh và không ném exception vô cớ
+### 9.2. Event Listeners Must Be Fast and Never Throw Unhandled Exceptions
 
-Trong cấu hình Spring mặc định, nhiều application events được phân phối **đồng bộ** trong thread gọi publish. Một `@EventListener` chậm (ví dụ gọi HTTP monitoring API chờ 10 giây) có thể làm chậm chính luồng consumer/container.
+In default Spring configuration, many application events are dispatched **synchronously** on the publishing thread. A slow `@EventListener` (such as a blocking 10-second HTTP call to a monitoring API) can stall the consumer/container thread itself.
 
-Nên:
+Best practices:
 
-- Ghi counter/gauge/timestamp và log mức phù hợp **ngay lập tức**.
-- Nếu cần báo động ra hệ thống ngoài, đưa vào một executor **có giới hạn queue và có chính sách khi đầy**; hoặc để Prometheus/alert manager đọc metrics.
-- Không chạy `stop()`, kiểm tra database nặng, quét toàn bộ queue hoặc gọi blocking HTTP từ event handler.
-- Khi event handler lỗi, phải bắt/log phù hợp để tránh ảnh hưởng container; không nên tạo vòng lặp event lỗi.
-- Nếu dùng `@Async`, lưu ý exception trong async event handler không được trả về thread gốc; cần `AsyncUncaughtExceptionHandler` hoặc metrics lỗi riêng.
+- Record counters/gauges/timestamps and log at an appropriate level **immediately**.
+- If external notifications are needed, hand them to a **bounded-queue executor with a saturation policy**, or let Prometheus/Alertmanager scrape metrics.
+- Never run `stop()`, heavy DB checks, full queue scans, or blocking HTTP calls inside the event handler.
+- Catch/log exceptions inside event handlers so they do not disrupt the container or trigger error loops.
+- If using `@Async`, remember exceptions in async event handlers do not return to the caller thread; add an `AsyncUncaughtExceptionHandler` or dedicated error metrics.
 
-### 9.3. Không xem event là event bus phân tán
+### 9.3. Do Not Treat ApplicationEvents as a Distributed Event Bus
 
-Spring `ApplicationEvent` chỉ tồn tại trong **ApplicationContext/JVM** đang chạy. Nếu deployment có 8 replica, mỗi replica tự phát idle/failure events của container cục bộ; một replica không tự biết chính xác event của replica còn lại.
+Spring `ApplicationEvent` exists only inside the running **`ApplicationContext`/JVM**. With 8 deployment replicas, each replica emits idle/failure events for its local containers; no replica sees another replica's events automatically.
 
-Muốn quan sát toàn cluster:
+For cluster-wide observability:
 
-- Đưa metrics đến Prometheus/OpenTelemetry và dùng `service`, `instance`, `listener`, `cluster` làm nhãn có cardinality kiểm soát.
-- Thu thập RabbitMQ broker metrics về connections, consumers và queue depth.
-- Gắn cùng trace/log context khi debug message nghiệp vụ; không dùng messageId làm label metric.
-- Thiết kế alert theo cả replica/service/queue, tránh nhiều cảnh báo trùng từ một lỗi broker chung.
+- Export metrics to Prometheus/OpenTelemetry with bounded `service`, `instance`, `listener`, and `cluster` labels.
+- Collect RabbitMQ broker metrics on connections, consumers, and queue depth.
+- Attach trace/log context when debugging business messages; never use `messageId` as a metric label.
+- Design alerts across replica/service/queue scopes to avoid duplicate pages from one shared broker outage.
 
-## 10. Quan sát tổng hợp bằng metrics, logs và trạng thái broker
+## 10. Holistic Observability Using Metrics, Logs, and Broker State
 
-### 10.1. Bộ metric hữu ích
+### 10.1. Useful Metric Set
 
-| Nguồn | Metric / thông tin | Mục đích |
+| Source | Metric / information | Purpose |
 | --- | --- | --- |
-| Application custom | `app.rabbit.listener.idle.events` | Số lần container thông báo idle |
-| Application custom | `app.rabbit.consumer.failures{fatal}` | Số lần consumer failure event theo mức độ |
-| Application custom | Thời điểm thành công nghiệp vụ gần nhất | Tính khoảng im lặng của **business completion**, không đồng nhất với idle |
-| Spring AMQP / Micrometer | Timer thành công/thất bại của listener | P95/P99 xử lý và số lần listener bị lỗi |
-| RabbitMQ | `messages_ready` | Số message chờ nhận |
-| RabbitMQ | `messages_unacknowledged` | Số delivery chưa ack |
-| RabbitMQ | Số consumer/connection/channel | Container đã có subscription hay đang mất kết nối? |
-| RabbitMQ | Publish/deliver/ack/redeliver rate | Có message đi vào, đến consumer và hoàn tất không? |
-| RabbitMQ | DLQ depth / dead-letter rate | Lỗi message có đang tích tụ không? |
-| App + downstream | DB pool pending, API 429/503, thread pool, GC | Consumer có thể bị kẹt dù chưa phát failure event |
+| Application custom | `app.rabbit.listener.idle.events` | Count of container idle notifications |
+| Application custom | `app.rabbit.consumer.failures{fatal}` | Count of consumer failure events by severity |
+| Application custom | Timestamp of last business success | Computes silence duration of **business completion**, distinct from idle |
+| Spring AMQP / Micrometer | Listener success/failure timers | Processing p95/p99 and listener error counts |
+| RabbitMQ | `messages_ready` | Messages awaiting delivery |
+| RabbitMQ | `messages_unacknowledged` | Unacked deliveries |
+| RabbitMQ | Consumer/connection/channel counts | Is the container subscribed or disconnected? |
+| RabbitMQ | Publish/deliver/ack/redeliver rates | Are messages arriving, reaching consumers, and settling? |
+| RabbitMQ | DLQ depth / dead-letter rate | Are failed messages piling up? |
+| App + downstream | DB pool pending, HTTP 429/503, thread pools, GC | Consumers can stall without emitting failure events |
 
-Trong Spring AMQP có thể bật Micrometer/Observation theo bản đang dùng; listener container có timer thành công/thất bại khi điều kiện Micrometer được đáp ứng. **Tên metrics do thư viện cung cấp khác tên metric tự định nghĩa** ở phần 5/6; xác minh đúng tên xuất ra từ Actuator/Prometheus trước khi tạo rule.
+In Spring AMQP you can enable Micrometer/Observation per your version; listener containers emit success/failure timers when Micrometer requirements are met. **Library-provided metric names differ from the custom metrics** in Sections 5 and 6; verify exact exported names via Actuator/Prometheus before writing rules.
 
-### 10.2. Ba tình huống cần phân biệt qua dashboard
+### 10.2. Distinguishing Scenarios on Dashboards
 
-| Tình huống | Idle events | Consumer failed events | Broker queue/consumer metrics | Kết luận sơ bộ |
+| Scenario | Idle events | Consumer failed events | Broker queue / consumer metrics | Initial conclusion |
 | --- | --- | --- | --- | --- |
-| Không có tải, hệ thống khỏe | Có thể lặp lại | Không | ready ≈ 0, unacked ≈ 0, consumer count đúng | Nhàn rỗi bình thường |
-| Broker hoặc consumer mất kết nối | Có thể ngưng xuất hiện | Có thể tăng | consumer count giảm, connection/recovery errors | Điều tra kết nối, quyền hoặc topology |
-| Listener treo DB/API | Có thể không đáng tin để xác định “không xử lý” | Có thể không có | unacked cao, completion rate giảm, DB/API chậm | Điều tra thread dump, timeout, pool |
-| Producer ngừng phát | Tăng theo interval | Không nhất thiết có | publish rate ≈ 0, ready ≈ 0 | Điều tra upstream nếu tải phải liên tục |
-| Consumer chậm, queue ùn | Có thể không có vì vẫn nhận đều | Không | ready tăng, ack rate thấp | Tắc downstream, concurrency/throughput |
+| No traffic, healthy system | May repeat | None | `ready ≈ 0`, `unacked ≈ 0`, expected consumer count | Normal idleness |
+| Broker or consumer disconnected | May stop appearing | May spike | Consumer count drops, connection/recovery errors | Investigate connectivity, auth, or topology |
+| Listener hung on DB/API | Unreliable indicator of "idle" | Possibly none | `unacked` high, completion rate drops, DB/API slow | Check thread dumps, timeouts, pools |
+| Producer stopped sending | Rises per interval | Not necessarily any | Publish rate ≈ 0, `ready ≈ 0` | Investigate upstream if continuous traffic expected |
+| Slow consumer, queue backing up | Probably none (still receiving) | None | `ready` climbing, `ack` rate low | Downstream bottleneck, concurrency/throughput |
 
-**Ghi nhớ:** *không có event* không tương đương healthy. Nếu listener bị dừng, process bị kill hoặc event publisher chưa được thiết lập, chính cơ chế event có thể không phát được thông báo.
+**Remember:** *no events* does not equal healthy. If the listener was stopped, the process was killed, or event publishing was miswired, the event mechanism itself produces nothing.
 
-## 11. Thiết kế cảnh báo ít nhiễu
+## 11. Designing Low-Noise Alerts
 
-### 11.1. Nguyên tắc alert
+### 11.1. Alerting Principles
 
-1. **Idle chỉ là tín hiệu, không phải incident:** alert khi idle **bất thường so với kỳ vọng tải** và có bằng chứng khác (producer vẫn publish, broker có backlog, consumer không nhận).
-2. **Fatal failure cần ưu tiên cao:** kiểm tra ngay vì có thể liên quan cấu hình/vhost/queue khiến listener không thể phục hồi; nhưng vẫn xem trạng thái hiện tại để tránh cảnh báo stale.
-3. **Non-fatal failure cần theo tần suất và recovery:** một lần mất connection rồi phục hồi nhanh có thể là sự kiện vận hành bình thường; lặp lại thường xuyên hoặc không phục hồi sau ngưỡng mới cần cảnh báo.
-4. **Thiếu consumer là cảnh báo độc lập:** số consumer hoạt động thấp hơn mong đợi hoặc queue age tăng mới đo được nhu cầu can thiệp dù không có event.
-5. **Tách message errors khỏi consumer failures:** retry/DLQ và listener errors đo bằng metric riêng.
+1. **Idle is a signal, not an incident:** alert only when idleness is **abnormal relative to expected load** and backed by other evidence (producers still publishing, broker backlog growing, consumers not receiving).
+2. **Fatal failures need high priority:** inspect promptly because misconfig/vhost/queue errors can prevent automatic recovery; still check current status to avoid stale alerts.
+3. **Non-fatal failures need rate and recovery checks:** a single brief disconnect followed by fast recovery can be normal operations; alert when repeated frequently or recovery fails past a threshold.
+4. **Missing consumers need an independent alert:** active consumer count below expected or rising queue age detects outages even when zero events fire.
+5. **Separate message errors from consumer failures:** track retries/DLQs and listener errors with their own metrics.
 
-### 11.2. Ví dụ điều kiện cảnh báo (không phải ngưỡng khuyến nghị chung)
+### 11.2. Example Alert Conditions (Not Universal Thresholds)
 
-| Điều kiện giả định | Hành động |
+| Hypothetical condition | Action |
 | --- | --- |
-| `paymentsWorker` idle 3 interval **và** broker ready > 0 liên tục, publish rate > 0 | Cảnh báo consumer không nhận; kiểm tra connection/prefetch/locks |
-| `consumer.failures{fatal=true}` tăng | Cảnh báo sớm; đối chiếu container running và startup logs |
-| Non-fatal failures lặp nhiều lần trong 10 phút, restart/recovery không thành công | Báo sự cố kết nối hoặc cấu hình |
-| Số consumer của queue bằng 0 trong hơn 2 phút khi service phải sẵn sàng | Cảnh báo availability |
-| `messages_unacknowledged` tăng và successful processing rate = 0 | Cảnh báo stuck handler/downstream, không phụ thuộc idle event |
-| `DLQ depth` liên tục tăng | Điều tra message format/business lỗi, không coi là consumer chết |
+| `paymentsWorker` idle for 3 intervals **and** broker `ready > 0` sustained, publish rate > 0 | Alert consumer stalled/not receiving; check connections/prefetch/locks |
+| `consumer.failures{fatal=true}` increments | Early alert; check container running state and startup logs |
+| Repeated non-fatal failures over 10 minutes with unsuccessful restart/recovery | Report connectivity or configuration outage |
+| Queue consumer count == 0 for > 2 minutes when service should be up | Alert availability issue |
+| `messages_unacknowledged` rising and successful processing rate == 0 | Alert hung handler/downstream, independent of idle events |
+| `DLQ depth` rising steadily | Investigate payload format/business errors, not a dead consumer |
 
-Các giá trị 3 interval, 2 phút, 10 phút ở trên chỉ là **ví dụ thiết kế**, phải chọn từ SLO/traffic thực tế. Với batch job chạy một lần mỗi giờ, idle 5 phút là bình thường. Với hệ thống thanh toán hoạt động liên tục, idle + backlog > 0 kéo dài là đáng chú ý.
+Values like 3 intervals, 2 minutes, and 10 minutes are **design examples**; derive yours from real SLOs and traffic patterns. For an hourly batch job, 5 minutes idle is normal. For a continuous payment pipeline, sustained idle with backlog > 0 warrants attention.
 
-### 11.3. PromQL giả định
+### 11.3. Hypothetical PromQL
 
-Nếu metric custom được exporter chuyển thành `app_rabbit_consumer_failures_total` và có nhãn `listener="paymentsWorker"`:
+If the custom metric is exported as `app_rabbit_consumer_failures_total` with label `listener="paymentsWorker"`:
 
 ```promql
 sum(
@@ -627,22 +627,22 @@ sum(
 ) > 0
 ```
 
-Đây là **ví dụ theo quy ước đổi dấu chấm thành dấu gạch dưới của Prometheus**, không bảo đảm đúng tên trên từng registry/phiên bản. Phải kiểm tra endpoint `/actuator/prometheus`, nhãn và metric tên thực tế. Với replica, điều kiện trên tổng nhóm có thể chạm ngưỡng nhiều lần khi broker gặp một lỗi chung; nên kết hợp dedup/rule severity.
+This is an **example following Prometheus's dot-to-underscore naming convention**, not a guarantee of the exact name across every registry/version. Verify `/actuator/prometheus`, labels, and actual metric names. Across replicas, a grouped sum can trigger across multiple pods during one shared broker outage; pair with deduplication and severity rules.
 
-## 12. Kiểm thử: sự kiện nào xuất hiện trong mỗi kịch bản?
+## 12. Testing: Which Events Appear in Each Scenario?
 
-Bài tập nên chạy với RabbitMQ trong môi trường cô lập, Spring Boot, Actuator và listener ID ổn định `paymentsWorker`.
+Run exercises against an isolated RabbitMQ instance with Spring Boot, Actuator, and stable listener ID `paymentsWorker`.
 
-### 12.1. Thử idle event
+### 12.1. Testing Idle Events
 
-1. Khởi động RabbitMQ, tạo exchange/queue/binding như phần 4.
-2. Bật `idleEventInterval=3000` **chỉ trong môi trường kiểm thử**, để rút ngắn chu kỳ quan sát.
-3. Bảo đảm không publish gì, đợi hơn vài chu kỳ; kiểm tra `PaymentIdleLogger` hoặc counter.
-4. Publish một `paymentId` bằng `RabbitTemplate`, kiểm tra `@RabbitListener` xử lý thành công và timeline idle thay đổi.
-5. Ngừng publish, kiểm tra idle event xuất hiện trở lại.
-6. Đối chiếu `getQueueNames()` và `getListenerId()`; tạo một listener khác để chứng minh filter đúng.
+1. Start RabbitMQ and create the exchange/queue/binding from Section 4.
+2. Set `idleEventInterval=3000` **in test environments only** to shorten the observation cycle.
+3. Publish nothing and wait several intervals; check `PaymentIdleLogger` or the counter.
+4. Publish one `paymentId` via `RabbitTemplate`, verify `@RabbitListener` succeeds, and confirm the idle timeline resets.
+5. Stop publishing and verify idle events resume.
+6. Check `getQueueNames()` and `getListenerId()`; add a second listener to verify the filter works cleanly.
 
-Đoạn publisher dùng để tạo tải kiểm thử:
+Publisher snippet to generate test traffic:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -663,95 +663,95 @@ class PaymentTestPublisher {
 }
 ```
 
-### 12.2. Thử consumer failure event
+### 12.2. Testing Consumer Failure Events
 
-1. Chạy app và broker, xác nhận listener đã subscribe.
-2. Trong môi trường thử nghiệm, dừng broker hoặc cắt connection giữa app và broker.
-3. Quan sát `ListenerContainerConsumerFailedEvent`, `getReason()`, `isFatal()`, exception và log recovery. Không mặc định mọi tình huống đều sinh cùng một chuỗi event.
-4. Khôi phục broker, đợi container reconnect; kiểm tra số consumer trở lại và gửi một message xác nhận xử lý tiếp tục.
-5. Thử queue bị thiếu trong một môi trường riêng; lưu ý `missingQueuesFatal` có thể làm startup thất bại, nên cấu hình recovery thích hợp trước khi mô phỏng.
-6. Nếu muốn kiểm thử lỗi **business handler**, chủ động ném exception trong `PaymentAuditService` và xác minh đó đi vào error handler/retry/DLQ; **không** giả định luôn có `ListenerContainerConsumerFailedEvent`.
+1. Start the app and broker; confirm the listener subscribed.
+2. In the test environment, stop the broker or sever the connection between app and broker.
+3. Observe `ListenerContainerConsumerFailedEvent`, `getReason()`, `isFatal()`, exceptions, and recovery logs. Do not assume every failure emits the exact same event sequence.
+4. Restore the broker and wait for container reconnect; verify consumer count recovers and send a message to confirm processing resumes.
+5. Test a missing queue in a separate environment; note `missingQueuesFatal` may fail startup, so configure recovery intentionally before simulating.
+6. To test **business handler** errors, intentionally throw an exception in `PaymentAuditService` and verify it enters error handling/retry/DLQ; do **not** expect `ListenerContainerConsumerFailedEvent`.
 
-**Cảnh báo:** không xóa queue/đổi vhost production để thử. Dùng cluster test hoặc Testcontainers, đặt timeout và cleanup rõ ràng.
+**Warning:** never delete queues or alter production vhosts to test. Use a test cluster or Testcontainers with clear timeouts and cleanup.
 
-### 12.3. Kết quả cần lưu sau phép thử
+### 12.3. Expected Observations to Record
 
-| Kịch bản | Đầu ra kỳ vọng | Quan sát bổ sung |
+| Scenario | Expected output | Additional observation |
 | --- | --- | --- |
-| Queue rỗng, consumer khỏe | Idle events theo chu kỳ; không có consumer failure do riêng việc rỗng queue | Broker ready=0, consumer count ổn định |
-| Publish sau giai đoạn idle | Listener nhận message, idle clock không tiếp tục như trước nếu có delivery | ACK và business success tăng |
-| Broker mất kết nối | Có thể xuất hiện consumer failure/recovery events | Connections/consumers giảm; app log có reconnect |
-| Broker phục hồi | Consumer subscribe lại, xử lý được message mới | `ConsumeOkEvent`/restart events tùy container |
-| Queue thiếu | `MissingQueueEvent` hoặc failure/startup lỗi theo cấu hình | Trạng thái startup, `missingQueuesFatal` |
-| Business exception | Error handler/retry/DLQ hoạt động | Listener failure timer, không mặc định consumer failed event |
-| Listener kẹt trong DB | Completion rate giảm, unacked tăng | Thread dump và DB pool; idle không đủ chẩn đoán |
-| App bị kill | Không còn event mới trong app | Uptime/scrape failure + broker consumers giảm |
+| Queue empty, consumer healthy | Periodic idle events; zero consumer failures from empty queue | Broker `ready=0`, stable consumer count |
+| Publish after idle period | Listener receives message, idle timer resets upon delivery | ACK and business success rise |
+| Broker disconnected | Consumer failure/recovery events may fire | Connections/consumers drop; app logs reconnect attempts |
+| Broker recovered | Consumers re-subscribe and process new messages | `ConsumeOkEvent`/restart events per container |
+| Missing queue | `MissingQueueEvent` or failure/startup error per config | Startup status, `missingQueuesFatal` |
+| Business exception | Error handler/retry/DLQ activates | Listener failure timer; not consumer failed event by default |
+| Listener hung in DB | Completion rate drops, `unacked` rises | Thread dumps and DB pool; idle alone cannot diagnose |
+| App killed | No new app events emitted | Uptime/scrape failure + broker consumer count drops |
 
-## 13. Chẩn đoán khi không thấy event
+## 13. Troubleshooting Missing Events
 
-Nếu đã bật `idleEventInterval` mà không có log:
+If `idleEventInterval` is set yet no logs appear:
 
-- **Đúng factory chưa?** `@RabbitListener(containerFactory="observedPaymentListenerFactory")` phải dùng factory được đặt interval.
-- **Container có thực sự chạy?** Kiểm tra `RabbitListenerEndpointRegistry`, số consumer broker và queue name.
-- **Listener ID khớp?** `@EventListener(condition="event.listenerId == 'paymentsWorker'")` sẽ bỏ qua tất cả event khác.
-- **Có message đến liên tục?** Một consumer đang nhận đều thường không phát idle event.
-- **Mức log đủ thấy chưa?** Metric có thể tăng nhưng `INFO` log bị chặn ở cấu hình logger.
-- **Tài nguyên và thời gian?** `idleEventInterval` tính theo mili giây và sự kiện theo scheduler/receive timeout; hãy chờ đủ lâu trong test.
-- **App có ApplicationContext hợp lệ không?** Nếu tự tạo container bên ngoài Spring và không gắn `ApplicationEventPublisher`, application events có thể không được phát.
-- **Container đã dừng chưa?** Dừng rồi không có idle event để dựa vào; phải đọc registry/broker state.
+- **Right factory?** `@RabbitListener(containerFactory="observedPaymentListenerFactory")` must reference the factory with the interval set.
+- **Container running?** Check `RabbitListenerEndpointRegistry`, broker consumer count, and queue name.
+- **Listener ID matches?** `@EventListener(condition="event.listenerId == 'paymentsWorker'")` ignores all other IDs.
+- **Messages arriving continuously?** A busy consumer receiving steady deliveries rarely fires idle events.
+- **Log level visible?** The metric may increment while `INFO` logs are suppressed by logger config.
+- **Timing and resources?** `idleEventInterval` is in milliseconds and depends on scheduler/receive timeouts; wait long enough in tests.
+- **Valid `ApplicationContext`?** Containers built manually outside Spring without an `ApplicationEventPublisher` may not emit application events.
+- **Container stopped?** Once stopped, there are no idle events to rely on; inspect the registry/broker state.
 
-Nếu **có rất nhiều consumer failed events**:
+If **too many consumer failed events** appear:
 
-- Đối chiếu liệu một broker connection failure đã phát event trên **mỗi consumer** hay có các nguyên nhân khác nhau.
-- Kiểm tra xác thực vhost/credentials, network/TLS, queue existence, broker alarms và thời gian backoff.
-- Kiểm tra trạng thái current consumer count, không chỉ số event trong quá khứ.
-- Tránh gọi retry/restart liên tục **từ chính event handler**, vì có thể tạo vòng lặp mất ổn định.
+- Check whether one broker connection outage emitted events for **every consumer** or whether distinct causes occurred.
+- Check vhost/credential auth, network/TLS, queue existence, broker alarms, and backoff intervals.
+- Check current consumer count, not only historical failure counts.
+- Never trigger tight retry/restart loops **from inside the event handler**, which can create instability loops.
 
-## 14. Các sai lầm phổ biến
+## 14. Common Mistakes
 
-**Diễn giải idle thành queue empty.** Listener không nhận delivery có thể do broker, consumer, prefetch hoặc network chứ không chỉ vì không có message.
+**Equating idle with empty queue.** A listener not receiving deliveries can be caused by broker, consumer, prefetch, or network issues—not only an empty queue.
 
-**Diễn giải consumer failed thành từng message failed.** Lỗi JSON, DB hoặc validation có thể được xử lý mà consumer vẫn chạy; cần listener error metrics riêng.
+**Equating consumer failed with per-message errors.** JSON, DB, or validation exceptions can be handled while the consumer stays alive; use dedicated listener error metrics.
 
-**Dùng mọi failure event như sự cố riêng.** Một lỗi connection chung có thể tạo event ở nhiều consumer/replica; cần nhóm, đối chiếu broker health và tránh page storm.
+**Treating every failure event as a separate outage.** One shared connection loss fires across many consumers/replicas; group signals, check broker health, and avoid page storms.
 
-**Gọi `stop()` đồng bộ ngay trong idle event.** Có thể cản trở thread phát event, gây delay; hãy dùng control executor/scheduler và một chính sách rõ.
+**Calling `stop()` synchronously inside an idle event.** Can block the publishing thread and cause delays; use a control executor/scheduler with a clear policy.
 
-**Dùng reason hoặc message ID làm label metric.** Tạo cardinality cao, tăng chi phí Prometheus và có nguy cơ lộ thông tin; dùng nhãn mức thấp, hữu hạn.
+**Using `reason` or message IDs as metric labels.** Causes high cardinality, inflates Prometheus costs, and risks leaking data; keep labels small and bounded.
 
-**Đưa blocking HTTP vào @EventListener.** Event dispatch thường đồng bộ; handler chậm có thể ảnh hưởng vòng đời consumer. Dùng monitoring pipeline hoặc executor có giới hạn.
+**Putting blocking HTTP inside `@EventListener`.** Event dispatch is typically synchronous; slow handlers impact container lifecycle. Use a monitoring pipeline or bounded executor.
 
-**Đặt idleEventInterval quá ngắn.** Idle event lặp liên tục khi không có tải, dễ tạo log/alert noise. Chọn interval theo kỳ vọng traffic và khả năng giám sát.
+**Setting `idleEventInterval` too short.** Idle events spam logs continuously during quiet periods and create noise. Tune the interval to traffic patterns.
 
-**Bỏ qua trạng thái container khi fatal.** Fatal/non-fatal chỉ là phân loại của event. Cần xác minh container thật sự chạy hoặc đã phục hồi.
+**Ignoring container state after `fatal`.** Fatal/non-fatal is only the event's classification. Verify whether the container is actually running or recovered.
 
-**Cho rằng có event là đã gửi thông báo ra broker.** Spring ApplicationEvent cục bộ không tự durable, không tự phát tới cluster khác và có thể mất khi process chết.
+**Assuming an `ApplicationEvent` notifies the broker.** Local Spring `ApplicationEvent`s are neither durable nor cross-cluster and vanish on process exit.
 
-**Không kiểm tra queue age và unacked.** Có những tình huống listener vẫn nhận nhưng xử lý không xong; idle event không thể thay thế business latency, backlog và DLQ metrics.
+**Ignoring queue age and `unacked`.** Consumers can stay busy receiving yet fail to finish work; idle events never replace business latency, backlog, and DLQ metrics.
 
-## 15. Checklist đưa vào production
+## 15. Production Readiness Checklist
 
-1. **Đặt ID ổn định** cho mỗi `@RabbitListener`; biết listener dùng SMLC hay DMLC.
-2. Bật `idleEventInterval` trên đúng container/factory, với giá trị theo đặc điểm traffic.
-3. Đăng ký `@EventListener`/`ApplicationListener` nhận `ListenerContainerIdleEvent` và filter đúng listener ID.
-4. Nhận `ListenerContainerConsumerFailedEvent`, lưu `reason`/`fatal`/exception đã sanitization và xác định nguồn bằng `getSource()`.
-5. Bổ sung các event started/restarted/stopped, `MissingQueueEvent`, `ConsumeOkEvent` nếu cần để dựng timeline.
-6. Chia metric **idle count, consumer failure count và message processing failures** thành các nhóm riêng.
-7. Duy trì metrics broker **ready, unacked, consumers, publish/deliver/ack** và metrics downstream DB/API.
-8. Thiết kế alert ghép **idle bất thường + queue backlog / publish rate / consumer status**; fatal được ưu tiên nhưng vẫn xác minh trạng thái.
-9. Không gọi `container.stop()`, restart, HTTP blocking hoặc quét queue từ event handler trực tiếp.
-10. Kiểm thử cả idle bình thường, mất broker, queue thiếu, business exception và listener bị treo.
-11. Giữ retry, dead-letter, transaction, publisher confirms và idempotency độc lập với hệ thống quan sát.
-12. Sau khi nâng phiên bản Spring AMQP, kiểm tra lại container type, nhịp recovery, event logging và tên metric thực tế.
+1. Assign a **stable ID** to every `@RabbitListener`; know whether each uses SMLC or DMLC.
+2. Set `idleEventInterval` on the right container/factory with a traffic-appropriate interval.
+3. Register `@EventListener`/`ApplicationListener` for `ListenerContainerIdleEvent` and filter by exact listener ID.
+4. Handle `ListenerContainerConsumerFailedEvent`, log sanitized `reason`/`fatal`/exceptions, and identify sources via `getSource()`.
+5. Add started/restarted/stopped events, `MissingQueueEvent`, and `ConsumeOkEvent` if needed to build timelines.
+6. Keep **idle counts, consumer failure counts, and message processing failures** in separate metric groups.
+7. Maintain broker metrics for **ready, unacked, consumers, publish/deliver/ack** alongside downstream DB/API metrics.
+8. Alert on **abnormal idle + queue backlog / publish rate / consumer state**; prioritize fatal failures while verifying current state.
+9. Never call `container.stop()`, restarts, blocking HTTP, or queue scans directly from an event handler.
+10. Test normal idleness, broker loss, missing queues, business exceptions, and hung listeners.
+11. Keep retries, dead-lettering, transactions, publisher confirms, and idempotency independent of observability code.
+12. After upgrading Spring AMQP, re-verify container type, recovery intervals, event logging, and actual metric names.
 
-**Kết luận:** `ListenerContainerIdleEvent` trả lời *“container đã không nhận message trong bao lâu?”*, còn `ListenerContainerConsumerFailedEvent` trả lời *“consumer gặp lỗi gì và khả năng phục hồi được container đánh giá thế nào?”*. Kết hợp hai loại application event với RabbitMQ broker metrics, listener timers, trạng thái connection/consumer, queue backlog và kết quả nghiệp vụ mới có thể nhận diện chính xác lúc hệ thống bất đồng bộ **thực sự gặp sự cố**, thay vì nhầm trạng thái nhàn rỗi bình thường thành lỗi.
+**Conclusion:** `ListenerContainerIdleEvent` answers *"how long has the container gone without receiving a message?"*, while `ListenerContainerConsumerFailedEvent` answers *"how did a consumer fail and how recoverable did the container judge it?"*. Combining both application events with RabbitMQ broker metrics, listener timers, connection/consumer status, queue backlogs, and business outcomes lets you spot when an asynchronous system is **genuinely broken**, instead of mistaking normal quiet periods for outages.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Detecting Idle Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/idle-containers.html): `idleEventInterval`, `ListenerContainerIdleEvent`, `@EventListener` filtering và lưu ý không dừng container trong event thread.
-- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): `ListenerContainerConsumerFailedEvent`, `fatal`, recovery, các lifecycle event khác và logging.
+- [Spring AMQP — Detecting Idle Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/idle-containers.html): `idleEventInterval`, `ListenerContainerIdleEvent`, `@EventListener` filtering, and avoiding stopping containers on the event thread.
+- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): `ListenerContainerConsumerFailedEvent`, `fatal`, recovery, other lifecycle events, and logging.
 - [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `recoveryInterval`, `recoveryBackoff`, `monitorInterval`, `missingQueuesFatal`, `possibleAuthenticationFailureFatal`.
 - [Spring AMQP 3.2 — ListenerContainerIdleEvent API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/ListenerContainerIdleEvent.html): `getListenerId()`, `getIdleTime()`, `getQueueNames()`.
 - [Spring AMQP 3.2 — ListenerContainerConsumerFailedEvent API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/ListenerContainerConsumerFailedEvent.html): `getReason()`, `getThrowable()`, `isFatal()`.
-- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): application event multicaster và event handler đồng bộ/bất đồng bộ.
-- [RabbitMQ — Consumer Acknowledgments and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/requeue/redelivery và sự khác biệt giữa broker state với app event.
+- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): application event multicaster and synchronous/asynchronous event handlers.
+- [RabbitMQ — Consumer Acknowledgments and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/requeue/redelivery and differences between broker state and app events.

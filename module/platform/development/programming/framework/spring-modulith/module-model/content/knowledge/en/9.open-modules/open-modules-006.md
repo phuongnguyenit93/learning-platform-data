@@ -1,12 +1,12 @@
-# Open module khác module đóng gói tốt ra sao?
+# How do open modules differ from well-encapsulated modules?
 
-Một application module được thiết kế tốt cần cho các module khác biết chúng được phép sử dụng phần nào. Với Spring Modulith, mô hình mặc định là **closed module**: module công bố API qua package gốc và các Named Interface được chọn; những package con còn lại là phần triển khai nội bộ. **Open module** nới lỏng ranh giới đó để các module khác có thể truy cập cả những type nằm trong package con.
+A well-designed application module needs to let other modules know which parts they are permitted to use. With Spring Modulith, the default model is the **closed module**: the module exposes its API via its base package and selected Named Interfaces; the remaining sub-packages are internal implementation details. An **open module** relaxes that boundary so other modules can also access types residing in sub-packages.
 
-Open module hữu ích khi đưa một hệ thống cũ vào Spring Modulith theo từng bước. Một codebase đã có nhiều module phụ thuộc chéo vào package con có thể chưa sẵn sàng đóng gói ngay. Tuy nhiên, khi một ứng dụng đã được tổ chức mô-đun rõ ràng, việc để module ở trạng thái open thường cho thấy API và ownership chưa được phân định tốt.
+Open modules are useful when bringing a legacy system into Spring Modulith step by step. A codebase that already has many modules cross-depending on sub-packages may not be ready for immediate encapsulation. However, when an application is already clearly modularized, leaving a module in the open state often indicates that APIs and ownership have not been well defined.
 
-## 1. Closed module bảo vệ phần triển khai nội bộ
+## 1. Closed modules protect internal implementation
 
-Theo cách phát hiện mặc định, Spring Modulith xem mỗi package con trực tiếp của package ứng dụng là một application module. Giả sử lớp Spring Boot nằm trong `com.acme.shop`:
+Under default detection, Spring Modulith treats each direct sub-package of the application package as an application module. Suppose the Spring Boot application class is in `com.acme.shop`:
 
 ```text
 com.acme.shop
@@ -20,14 +20,14 @@ com.acme.shop
     └── OrderService.java
 ```
 
-Trong ví dụ này, `inventory` là root package của module `inventory`. Với module đóng mặc định:
+In this example, `inventory` is the root package of the `inventory` module. With the default closed module:
 
-- Các type công khai trong `com.acme.shop.inventory` tạo thành API mặc định.
-- `com.acme.shop.inventory.internal` là package nội bộ.
-- Module `order` có thể tham chiếu `InventoryManagement`.
-- Module `order` không được tham chiếu trực tiếp `InventoryService` hoặc `StockRepository` trong package nội bộ.
+- Public types in `com.acme.shop.inventory` form the default API.
+- `com.acme.shop.inventory.internal` is an internal package.
+- The `order` module can reference `InventoryManagement`.
+- The `order` module must not directly reference `InventoryService` or `StockRepository` in the internal package.
 
-Ví dụ API được công bố:
+Example exposed API:
 
 ```java
 package com.acme.shop.inventory;
@@ -38,7 +38,7 @@ public interface InventoryManagement {
 }
 ```
 
-Module `order` sử dụng hợp đồng đó:
+The `order` module uses that contract:
 
 ```java
 package com.acme.shop.order;
@@ -55,15 +55,15 @@ class OrderService {
 }
 ```
 
-Nếu `order` import `com.acme.shop.inventory.internal.StockRepository`, Java có thể vẫn biên dịch khi lớp đó là `public`. Tuy nhiên, `ApplicationModules.verify()` phát hiện module đang truy cập package nội bộ của module đóng và báo vi phạm kiến trúc.
+If `order` imports `com.acme.shop.inventory.internal.StockRepository`, Java might still compile when that class is `public`. However, `ApplicationModules.verify()` detects that the module is accessing an internal package of a closed module and reports an architectural violation.
 
-Đóng gói giúp `inventory` thay đổi repository, cách tính tồn kho hoặc cấu trúc triển khai mà không buộc `order` phải biết những chi tiết đó. API trở thành hợp đồng ổn định giữa hai module.
+Encapsulation allows `inventory` to change its repository, stock calculation logic, or implementation structure without forcing `order` to know those details. The API becomes a stable contract between the two modules.
 
-## 2. Open module cho phép truy cập cả package con
+## 2. Open modules allow access to sub-packages as well
 
-Khi một module được đánh dấu `OPEN`, Spring Modulith nới lỏng việc kiểm tra truy cập vào các type nội bộ. Các type trong package con cũng được xem là có thể truy cập từ module khác. Nếu type chưa được gán rõ ràng vào Named Interface, nó được đưa vào unnamed interface của module.
+When a module is marked `OPEN`, Spring Modulith relaxes verification of access to internal types. Types in sub-packages are also treated as accessible from other modules. If a type has not been explicitly assigned to a Named Interface, it is placed into the module's unnamed interface.
 
-Để mở module `inventory`, tạo hoặc sửa `package-info.java` ở root package `com.acme.shop.inventory`:
+To open the `inventory` module, create or edit `package-info.java` in the root package `com.acme.shop.inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -72,28 +72,28 @@ Khi một module được đánh dấu `OPEN`, Spring Modulith nới lỏng vi�
 package com.acme.shop.inventory;
 ```
 
-Sau khai báo này, module khác có thể tham chiếu type trong `inventory.internal` mà không bị quy tắc đóng gói của Spring Modulith từ chối. Ví dụ, một module cũ có thể đang gọi thẳng `StockRepository` hoặc `InventoryService`; trạng thái open giúp đưa cấu trúc hiện tại vào mô hình Modulith trước khi nhóm có thời gian thiết kế lại API.
+After this declaration, other modules can reference types in `inventory.internal` without being rejected by Spring Modulith's encapsulation rules. For example, a legacy module may currently call `StockRepository` or `InventoryService` directly; the open state helps bring the existing structure into the Modulith model before the team has time to redesign the API.
 
-Open module không làm các lớp `private` hoặc package-private trở thành `public` theo quy tắc Java. Nó thay đổi cách Spring Modulith xem xét boundary ở cấp kiến trúc. Một lớp vẫn phải có mức truy cập Java phù hợp để code ở package khác tham chiếu được nó.
+Open modules do not turn `private` or package-private classes into `public` under Java rules. They change how Spring Modulith evaluates boundaries at the architectural level. A class must still have appropriate Java visibility for code in another package to reference it.
 
-## 3. So sánh Closed và Open
+## 3. Comparing Closed and Open
 
-| Khía cạnh | Closed module | Open module |
+| Aspect | Closed module | Open module |
 | --- | --- | --- |
-| Phạm vi API | Package gốc và Named Interface được công bố | Các type trong package gốc và package con đều được xem là có thể truy cập; type được gán Named Interface vẫn giữ tên interface đó |
-| Truy cập package nội bộ | Bị từ chối khi module khác tham chiếu | Được cho phép trong kiểm tra kiến trúc |
-| Encapsulation | Có thể giữ chi tiết triển khai bên trong | Không tạo ranh giới nội bộ đáng tin cậy giữa các package của module |
-| Thay đổi implementation | Có thể thay đổi nội bộ mà ít ảnh hưởng consumer | Consumer có thể phụ thuộc vào chi tiết triển khai, làm thay đổi lan rộng |
-| Kiểm tra dependency cycle | Tham gia kiểm tra chu trình module | Bị loại khỏi thuật toán phát hiện chu trình |
-| Trường hợp thường gặp | Module đã có API và ownership rõ | Module cũ đang chuyển đổi dần sang cấu trúc mô-đun |
+| API scope | Base package and exposed Named Interfaces | Types in the base package and sub-packages are treated as accessible; types assigned to Named Interfaces retain that interface name |
+| Accessing internal packages | Rejected when referenced by other modules | Allowed during architecture verification |
+| Encapsulation | Keeps implementation details inside | Does not establish reliable internal boundaries between the module's packages |
+| Implementation changes | Internals can change with minimal impact on consumers | Consumers can depend on implementation details, causing changes to ripple outward |
+| Dependency cycle check | Participates in module cycle detection | Excluded from the cycle detection algorithm |
+| Typical use case | Modules with clear APIs and ownership | Legacy modules gradually transitioning to a modular structure |
 
-Điểm khác biệt quan trọng nhất nằm ở hợp đồng mà module công bố. Closed module yêu cầu consumer sử dụng các điểm vào đã chọn. Open module cho phép consumer nhìn sâu vào cấu trúc bên trong, nên các package con dễ trở thành hợp đồng ngầm.
+The most important difference lies in the contract the module exposes. Closed modules require consumers to use selected entry points. Open modules let consumers look deep into internal structure, making sub-packages prone to becoming implicit contracts.
 
-## 4. Open module được biểu diễn trong mô hình API như thế nào?
+## 4. How are open modules represented in the API model?
 
-Spring Modulith xây dựng mô hình module từ package và metadata. Với module open, các type trong package con được thêm vào unnamed interface, trừ những type/package đã được gán rõ ràng vào Named Interface.
+Spring Modulith builds the module model from packages and metadata. For an open module, types in sub-packages are added to the unnamed interface, except for types/packages explicitly assigned to a Named Interface.
 
-Có thể hình dung cấu trúc như sau:
+You can visualize the structure as follows:
 
 ```text
 inventory (OPEN)
@@ -106,27 +106,27 @@ inventory (OPEN)
     └── StockReserved.java         -> Named Interface: events
 ```
 
-`InventoryManagement`, `InventoryService` và `StockRepository` đều thuộc unnamed interface trong ví dụ này. Package `events` được gán tên rõ ràng nên vẫn được nhận diện là Named Interface `events`.
+`InventoryManagement`, `InventoryService`, and `StockRepository` all belong to the unnamed interface in this example. The `events` package is explicitly named and therefore still recognized as the `events` Named Interface.
 
-Điều đó có nghĩa open module không bắt buộc phải xóa Named Interface. Tuy nhiên, nếu hầu hết package con đã có thể được truy cập, lợi ích của việc phân chia các hợp đồng công khai và nội bộ bị giảm đi đáng kể.
+This means open modules do not force you to delete Named Interfaces. However, if most sub-packages are already accessible, the benefit of separating public contracts from internals is significantly diminished.
 
-## 5. Open không có nghĩa là bỏ mọi quy tắc kiến trúc
+## 5. Open does not mean abandoning all architectural rules
 
-`OPEN` tập trung vào việc module có che giấu các package nội bộ hay không. Nó không biến ứng dụng thành một tập hợp không có ranh giới và không thay đổi quyền truy cập của Java.
+`OPEN` focuses on whether the module hides internal packages. It does not turn the application into a boundary-free collection and does not change Java access permissions.
 
-Một số điều cần phân biệt:
+Several points to distinguish:
 
-- **Module detection vẫn tồn tại:** module vẫn được nhận diện theo package và cấu hình Spring Modulith.
-- **Java visibility vẫn có hiệu lực:** lớp package-private không thể được tham chiếu từ package khác chỉ vì module được mở.
-- **Dependency vẫn cần được thiết kế:** module tiêu thụ vẫn có thể khai báo `allowedDependencies` để giới hạn module mà nó được phép sử dụng.
-- **Kiểm tra chu trình bị suy giảm:** open module bị loại khỏi thuật toán phát hiện dependency cycle. Vì vậy, không nên dựa vào kết quả cycle verification để đánh giá đầy đủ các quan hệ đi qua module open.
-- **Không phải cơ chế bảo mật runtime:** `OPEN` không phải thiết lập truy cập mạng, reflection hay quyền truy cập tiến trình; nó là metadata phục vụ mô hình và kiểm tra kiến trúc.
+- **Module detection still exists:** modules are still recognized by packages and Spring Modulith configuration.
+- **Java visibility still applies:** package-private classes cannot be referenced from another package just because the module is open.
+- **Dependencies still need design:** consuming modules can still declare `allowedDependencies` to restrict which modules they are permitted to use.
+- **Cycle checking is reduced:** open modules are excluded from the dependency cycle detection algorithm. Therefore, you should not rely on cycle verification results to fully assess relationships passing through an open module.
+- **Not a runtime security mechanism:** `OPEN` is not a network access, reflection, or process permission setting; it is metadata for architectural modeling and verification.
 
-Đặc biệt, việc module open bị loại khỏi thuật toán phát hiện chu trình là một lý do nữa để dùng trạng thái này có chủ đích. Nếu module open nằm giữa nhiều quan hệ phụ thuộc, các vòng phụ thuộc đi qua nó có thể không được phát hiện như với những module đóng.
+In particular, the exclusion of open modules from the cycle detection algorithm is another reason to use this state intentionally. If an open module sits between multiple dependency relationships, dependency cycles passing through it may go undetected compared to closed modules.
 
-## 6. Vì sao Open module thường phù hợp với hệ thống cũ?
+## 6. Why are Open modules often suited to legacy systems?
 
-Một hệ thống phát triển lâu năm có thể đã tích lũy nhiều kiểu truy cập trực tiếp giữa các package:
+A long-standing system may have accumulated many direct accesses between packages:
 
 ```text
 order ------> inventory.internal.StockRepository
@@ -134,30 +134,30 @@ shipping ---> inventory.internal.InventoryService
 reporting --> inventory.internal.StockRepository
 ```
 
-Các consumer có thể đã phụ thuộc vào nhiều chi tiết bên trong `inventory`. Nếu ngay lập tức chuyển `inventory` thành closed module, kiểm tra kiến trúc sẽ phát hiện nhiều vi phạm cùng lúc. Nhóm có thể cần một giai đoạn chuyển đổi để xác định consumer, gom các hợp đồng cần thiết và thay các tham chiếu trực tiếp.
+Consumers may already depend on many internal details inside `inventory`. If you immediately switch `inventory` to a closed module, architecture verification will detect many violations at once. The team may need a transitional period to identify consumers, gather required contracts, and replace direct references.
 
-Đánh dấu module open là một bước đệm cho phép bắt đầu áp dụng Spring Modulith mà chưa phải tái cấu trúc toàn bộ consumer ngay lập tức. Sau đó, nhóm có thể đóng gói từng phần:
+Marking a module open serves as a stepping stone to begin adopting Spring Modulith without having to refactor every consumer immediately. Afterwards, the team can encapsulate piece by piece:
 
-1. Liệt kê các module đang truy cập package con của module open.
-2. Phân loại tham chiếu nào là nhu cầu nghiệp vụ thực sự và tham chiếu nào chỉ là tiện lợi kỹ thuật.
-3. Đưa các hợp đồng cần thiết vào package gốc hoặc Named Interface.
-4. Thay consumer để gọi API hoặc lắng nghe event đã công bố.
-5. Đóng module và chạy lại `ApplicationModules.verify()`.
+1. List the modules accessing sub-packages of the open module.
+2. Classify which references reflect genuine business needs and which are merely technical shortcuts.
+3. Move the required contracts into the base package or a Named Interface.
+4. Update consumers to call the exposed API or listen to published events.
+5. Close the module and re-run `ApplicationModules.verify()`.
 
-Đây là cách chuyển đổi từng bước: có thể bắt đầu với module đang mở, sau đó thu hẹp API khi từng consumer được sửa.
+This is a step-by-step migration approach: you can start with an open module, then narrow the API as each consumer is updated.
 
-## 7. Named Interface thường là lựa chọn tốt hơn khi chỉ cần mở một phần
+## 7. Named Interfaces are often a better choice when only partial exposure is needed
 
-Nếu chỉ một package con cần được module khác sử dụng, không nhất thiết phải mở toàn bộ module. Hãy công bố đúng package đó bằng `@NamedInterface`.
+If only one sub-package needs to be used by other modules, there is no need to open the entire module. Expose that exact package with `@NamedInterface`.
 
-Ví dụ, module `inventory` muốn công bố các event trong package `inventory.events`:
+For example, if the `inventory` module wants to expose events in `inventory.events`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.inventory.events;
 ```
 
-Module `shipping` có thể phụ thuộc vào đúng hợp đồng event:
+The `shipping` module can depend specifically on the events contract:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -166,13 +166,13 @@ Module `shipping` có thể phụ thuộc vào đúng hợp đồng event:
 package com.acme.shop.shipping;
 ```
 
-Khi `inventory` là closed module, `shipping` được phép tham chiếu type trong `inventory.events` vì package đã được công bố, nhưng vẫn không được truy cập `inventory.internal`. Phạm vi công khai rõ ràng giúp nhóm biết package nào là hợp đồng và package nào có thể thay đổi tự do.
+When `inventory` is a closed module, `shipping` is allowed to reference types in `inventory.events` because the package is exposed, yet still cannot access `inventory.internal`. A clear exposure scope helps the team know which packages are contracts and which packages can change freely.
 
-Nếu cần mở nhiều package con, hãy cân nhắc liệu chúng có thực sự là các hợp đồng công khai hay nên được gom vào một API nhỏ hơn. Việc tạo Named Interface cho mọi package cũng có thể làm API quá rộng; mỗi interface nên có mục đích và consumer cụ thể.
+If you need to expose multiple sub-packages, consider whether they are genuinely public contracts or should be consolidated into a smaller API. Creating a Named Interface for every package can also make the API overly broad; each interface should have a specific purpose and consumers.
 
-## 8. Kiểm chứng module sau khi đóng gói
+## 8. Verifying modules after encapsulation
 
-Spring Modulith cung cấp `ApplicationModules.verify()` để kiểm tra cấu trúc module:
+Spring Modulith provides `ApplicationModules.verify()` to check module structure:
 
 ```java
 package com.acme.shop;
@@ -189,40 +189,40 @@ class ModularityTests {
 }
 ```
 
-Khi `inventory` là closed module, test sẽ phát hiện module khác tham chiếu type nội bộ trong `inventory.internal`. Sau khi chuyển tham chiếu sang `InventoryManagement` hoặc Named Interface phù hợp, kiểm tra có thể thành công nếu không còn vi phạm khác.
+When `inventory` is a closed module, the test detects other modules referencing internal types in `inventory.internal`. After migrating references to `InventoryManagement` or an appropriate Named Interface, verification can succeed if no other violations remain.
 
-Nếu `inventory` được đánh dấu open, việc truy cập nội bộ của nó được cho phép trong kiểm tra boundary. Tuy nhiên, nhóm cần nhớ module open không tham gia thuật toán cycle detection. Hãy xem việc chuyển về closed là một phần của mục tiêu hoàn thiện kiến trúc, không chỉ là thay đổi annotation.
+If `inventory` is marked open, access to its internals is allowed during boundary checks. However, the team must remember that open modules do not participate in the cycle detection algorithm. Treat transitioning back to closed as part of the architectural completion goal, not merely an annotation change.
 
-## 9. Khi nào nên dùng Open module?
+## 9. When should you use an Open module?
 
-| Tình huống | Lựa chọn nên cân nhắc |
+| Situation | Option to consider |
 | --- | --- |
-| Module mới có API rõ và triển khai nội bộ riêng | Closed module, dùng package gốc và Named Interface |
-| Module cũ có nhiều consumer đang truy cập package con | Tạm thời dùng Open trong quá trình chuyển đổi |
-| Chỉ cần công bố một package event hoặc SPI | Closed module và Named Interface |
-| Một module đã được modularize đầy đủ nhưng vẫn cần Open | Xem lại package structure, ownership và các dependency đang tồn tại |
-| Muốn phát hiện đầy đủ dependency cycle liên quan đến module | Ưu tiên Closed để module tham gia cycle detection |
+| New module with a clear API and separate internal implementation | Closed module, using base package and Named Interfaces |
+| Legacy module with many consumers accessing sub-packages | Temporarily use Open during migration |
+| Only need to expose an events or SPI package | Closed module and Named Interface |
+| An already modularized module that still needs Open | Review package structure, ownership, and existing dependencies |
+| Want full dependency cycle detection involving the module | Prefer Closed so the module participates in cycle detection |
 
-Trước khi mở module, hãy xác định lý do cụ thể: số lượng package con đang bị truy cập, số consumer bị ảnh hưởng và kế hoạch thu hẹp API. Nếu không có kế hoạch đóng lại, trạng thái open có thể trở thành lựa chọn lâu dài chỉ vì việc tái cấu trúc bị trì hoãn.
+Before opening a module, identify the concrete reasons: how many sub-packages are being accessed, how many consumers are affected, and the plan to narrow the API. Without a plan to close it again, the open state can become a long-term choice simply because refactoring keeps getting postponed.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| Open module có nghĩa là mọi lớp Java tự động thành `public`. | `OPEN` thay đổi kiểm tra boundary của Spring Modulith; Java visibility vẫn có hiệu lực. |
-| Open module có API rõ hơn closed module. | Open module cho phép truy cập rộng vào package con, nên API và implementation khó phân biệt hơn. |
-| Chỉ cần mở module là không còn dependency violation. | Quy tắc truy cập internals được nới lỏng, nhưng các dependency khác và allowlist vẫn cần được thiết kế. |
-| Open module vẫn được kiểm tra cycle giống closed module. | Open module bị loại khỏi thuật toán phát hiện dependency cycle. |
-| Named Interface không cần thiết khi module open. | Named Interface vẫn có thể phân loại hợp đồng cụ thể, dù module open làm nhiều type khác cũng có thể truy cập. |
-| Open module là cách tổ chức tốt nhất cho modular monolith. | Tài liệu Spring Modulith khuyến nghị xem Open chủ yếu như cầu nối cho codebase hiện hữu đang chuyển đổi. |
+| An open module means every Java class automatically becomes `public`. | `OPEN` changes Spring Modulith's boundary checks; Java visibility still applies. |
+| An open module has a clearer API than a closed module. | Open modules allow broad access to sub-packages, making API and implementation harder to distinguish. |
+| Just opening a module eliminates all dependency violations. | Internal access rules are relaxed, but other dependencies and allowlists still need proper design. |
+| Open modules are still checked for cycles like closed modules. | Open modules are excluded from the dependency cycle detection algorithm. |
+| Named Interfaces are unnecessary when a module is open. | Named Interfaces can still categorize specific contracts, even though an open module makes other types accessible too. |
+| Open modules are the best way to organize a modular monolith. | Spring Modulith documentation recommends treating Open primarily as a bridge for existing codebases undergoing migration. |
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Closed module bảo vệ implementation bằng cách chỉ công bố package gốc và các Named Interface đã chọn. Open module cho phép module khác truy cập các type trong package con; các type chưa được gán Named Interface được đưa vào unnamed interface. Vì vậy, Open giúp tích hợp dần một codebase cũ nhưng làm giảm mức đóng gói và khiến dependency đến chi tiết nội bộ trở nên dễ xảy ra.
+Closed modules protect implementations by exposing only the base package and selected Named Interfaces. Open modules allow other modules to access types in sub-packages; types not assigned to a Named Interface are placed in the unnamed interface. Thus, Open helps integrate a legacy codebase gradually, yet reduces encapsulation and makes dependencies on internal details more likely.
 
-`@ApplicationModule(type = Type.OPEN)` nên được dùng như một lựa chọn chuyển tiếp có lý do và có kế hoạch thu hẹp. Với module đã được tổ chức rõ, hãy ưu tiên closed module, công bố hợp đồng qua package gốc hoặc Named Interface và kiểm tra bằng `ApplicationModules.verify()`. Cách đó giữ API dễ hiểu, implementation dễ thay đổi và dependency graph có thể được kiểm soát tốt hơn.
+`@ApplicationModule(type = Type.OPEN)` should be used as a transitional choice with clear justification and a plan to narrow down. For clearly organized modules, prefer closed modules, expose contracts via the base package or Named Interfaces, and verify with `ApplicationModules.verify()`. That keeps the API understandable, implementations easy to change, and the dependency graph better controlled.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,34 +1,34 @@
-# Nạp dữ liệu mẫu và tách cấu hình theo môi trường
+# Loading Sample Data and Separating Configuration by Environment
 
-Một ứng dụng Spring Data Neo4j thường cần dữ liệu mẫu để phát triển, kiểm thử và trình diễn. Đồng thời, ứng dụng có thể chạy ở nhiều môi trường như máy cá nhân, kiểm thử tích hợp, staging và production. Mỗi môi trường có địa chỉ Neo4j, database, thông tin xác thực và chính sách dữ liệu riêng.
+A Spring Data Neo4j application often needs sample data for development, testing, and demonstrations. At the same time, the application may run in multiple environments such as local workstations, integration testing, staging, and production. Each environment has its own Neo4j address, database, credentials, and data policies.
 
-Bài học này trình bày cách nạp dữ liệu mẫu có thể chạy lặp lại an toàn, sau đó tổ chức cấu hình bằng Spring Boot profiles và biến môi trường. Mục tiêu là giúp tầng dữ liệu đồ thị khởi động nhất quán, giữ bí mật kết nối và tránh để dữ liệu minh họa đi vào hệ thống thật.
+This lesson explains how to load sample data in a safely repeatable way, and how to organize configuration using Spring Boot profiles and environment variables. The goal is to start the graph data layer consistently, protect connection secrets, and prevent demo data from entering real systems.
 
-## 1. Phân biệt dữ liệu mẫu, dữ liệu kiểm thử và dữ liệu production
+## 1. Distinguishing Sample Data, Test Data, and Production Data
 
-Trước khi viết mã khởi tạo, cần xác định dữ liệu nào được nạp và ở môi trường nào:
+Before writing initialization code, clarify what data is loaded and in which environment:
 
-| Loại dữ liệu | Mục đích | Nơi sử dụng | Cách quản lý |
+| Data Type | Purpose | Where Used | How to Manage |
 |---|---|---|---|
-| Dữ liệu mẫu (seed data) | Tạo một đồ thị nhỏ, dễ hiểu để phát triển hoặc demo | Chủ yếu môi trường `dev` | Script Cypher hoặc initializer có kiểm soát |
-| Dữ liệu fixture kiểm thử | Chuẩn bị trạng thái xác định cho từng test | Unit/integration test | Test setup, transaction hoặc database dùng riêng |
-| Dữ liệu production | Dữ liệu nghiệp vụ thực tế | `prod` | Luồng nghiệp vụ và quy trình nhập dữ liệu được phê duyệt |
+| Sample data (seed data) | Create a small, easy-to-understand graph for development or demos | Primarily `dev` environment | Controlled Cypher script or initializer |
+| Test fixture data | Prepare deterministic state for each test | Unit/integration tests | Test setup, transactions, or dedicated database |
+| Production data | Real business data | `prod` | Approved business workflows and data ingestion processes |
 
-Không nên dùng cùng một cách khởi tạo cho cả ba loại. Dữ liệu mẫu thường có thể tạo lại; fixture cần cô lập để test có kết quả lặp lại; dữ liệu production cần quy trình nhập, kiểm tra và kiểm toán phù hợp.
+Do not use the same initialization approach for all three categories. Sample data can usually be recreated; test fixtures must be isolated so tests produce repeatable results; production data requires proper ingestion, validation, and auditing workflows.
 
-Với module Spring Data Neo4j, ví dụ xuyên suốt sẽ dùng hai loại node `Person` và `Movie`, nối với nhau bằng relationship `ACTED_IN`:
+Across the Spring Data Neo4j module, the running example uses two node types `Person` and `Movie`, connected by the `ACTED_IN` relationship:
 
 ```text
 (Person {personId, name})-[:ACTED_IN]->(Movie {movieId, title})
 ```
 
-Các thuộc tính `personId` và `movieId` là khóa nghiệp vụ ổn định dùng để nhận diện dữ liệu mẫu. Chúng giúp initializer tìm lại đúng node khi ứng dụng khởi động lần sau.
+The `personId` and `movieId` properties are stable business keys used to identify sample records. They allow the initializer to find the exact same nodes on subsequent application startups.
 
-## 2. Chuẩn bị ràng buộc trước khi nạp dữ liệu
+## 2. Preparing Constraints Before Loading Data
 
-Seed data nên có khóa nhận diện rõ ràng. Nếu chỉ dùng `CREATE`, mỗi lần khởi động ứng dụng có thể tạo thêm node giống nhau. Dùng `MERGE` theo khóa ổn định giúp câu lệnh có thể chạy lặp lại mà không tạo bản sao mới.
+Seed data should have explicit identifying keys. If you only use `CREATE`, each application startup could create duplicate nodes. Using `MERGE` on a stable key makes the statement repeatable without creating duplicates.
 
-Để bảo vệ khóa nghiệp vụ khi có nhiều tiến trình cùng khởi tạo, tạo uniqueness constraint trong Neo4j:
+To protect business keys when multiple processes initialize concurrently, create uniqueness constraints in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT person_person_id_unique IF NOT EXISTS
@@ -40,13 +40,13 @@ FOR (m:Movie)
 REQUIRE m.movieId IS UNIQUE;
 ```
 
-Các constraint này bảo đảm mỗi `personId` chỉ thuộc về một node `Person` và mỗi `movieId` chỉ thuộc về một node `Movie`. Tên constraint nên có quy ước nhất quán để dễ quản lý khi schema phát triển.
+These constraints ensure each `personId` belongs to only one `Person` node and each `movieId` belongs to only one `Movie` node. Constraint names should follow a consistent naming convention so they remain easy to manage as the schema evolves.
 
-Trong hệ thống thực tế, schema constraint nên được quản lý bằng migration hoặc quy trình triển khai schema có phiên bản. Có thể chạy các lệnh trên bằng Neo4j Browser trong môi trường học tập, nhưng không nên để mọi instance ứng dụng production tự ý thay đổi schema khi khởi động.
+In real systems, schema constraints should be managed through migrations or a versioned schema deployment process. You can run the statements above in Neo4j Browser during learning, but production application instances should not arbitrarily alter schema on startup.
 
-## 3. Nạp dữ liệu bằng Cypher với MERGE
+## 3. Loading Data via Cypher with MERGE
 
-Một câu lệnh Cypher có thể tạo hoặc tìm lại node theo khóa, cập nhật các thuộc tính mẫu và tạo relationship:
+A single Cypher statement can create or match nodes by key, update sample properties, and create the relationship:
 
 ```cypher
 MERGE (p:Person {personId: $personId})
@@ -56,15 +56,15 @@ SET m.title = $movieTitle
 MERGE (p)-[:ACTED_IN]->(m)
 ```
 
-`MERGE` tìm pattern đã tồn tại; nếu chưa có thì tạo pattern đó. `SET` cập nhật thuộc tính theo dữ liệu truyền vào. Vì các node được nhận diện bằng khóa ổn định, chạy lại câu lệnh sẽ tìm đúng node cũ. Relationship cũng được `MERGE` theo cặp node và kiểu `ACTED_IN`, tránh tạo relationship trùng cho cùng cặp node theo pattern này.
+`MERGE` matches an existing pattern; if none exists, it creates the pattern. `SET` updates properties with the supplied values. Because the nodes are identified by stable keys, re-running the statement matches the exact existing nodes. The relationship is also merged by node pair and `ACTED_IN` type, avoiding duplicate relationships for the same node pair in this pattern.
 
-Tham số `$personId`, `$personName`, `$movieId` và `$movieTitle` được truyền riêng. Không nối dữ liệu vào chuỗi Cypher bằng phép cộng chuỗi; tham số giúp truy vấn an toàn và dễ tái sử dụng.
+Parameters `$personId`, `$personName`, `$movieId`, and `$movieTitle` are passed separately. Never concatenate data into Cypher strings using string concatenation; parameters keep queries safe and reusable.
 
-Lưu ý: `SET` ở ví dụ trên ghi đè `name` và `title` bằng giá trị seed mỗi lần chạy. Đây là hành vi phù hợp cho dữ liệu demo có giá trị cố định. Với dữ liệu có thể được người dùng chỉnh sửa, hãy cân nhắc `ON CREATE SET` để chỉ đặt giá trị ban đầu, hoặc chỉ chạy seed trên database dành riêng cho phát triển.
+Note: `SET` in the example above overwrites `name` and `title` with the seed values on every run. This behavior suits demo data with fixed values. For data that users might edit, consider `ON CREATE SET` to assign initial values only, or run seeding strictly against a dedicated development database.
 
-## 4. Tự động nạp dữ liệu khi ứng dụng khởi động
+## 4. Automatically Loading Data on Application Startup
 
-Spring Boot cung cấp `CommandLineRunner` và `ApplicationRunner` để thực hiện công việc sau khi context được khởi tạo. Có thể kết hợp `CommandLineRunner` với `Neo4jClient` để chạy câu lệnh Cypher khi profile phát triển đang hoạt động.
+Spring Boot provides `CommandLineRunner` and `ApplicationRunner` to run work after the application context is initialized. You can combine `CommandLineRunner` with `Neo4jClient` to execute Cypher statements when the development profile is active.
 
 ```java
 import org.springframework.boot.CommandLineRunner;
@@ -94,35 +94,35 @@ public class DevelopmentDataInitializer implements CommandLineRunner {
             .bind("person-001").to("personId")
             .bind("An").to("personName")
             .bind("movie-001").to("movieId")
-            .bind("Mùa hè").to("movieTitle")
+            .bind("Summer").to("movieTitle")
             .run();
     }
 }
 ```
 
-`Neo4jClient` là API của Spring Data Neo4j để chạy Cypher và xử lý kết quả. Các lời gọi `bind(value).to("parameterName")` liên kết giá trị Java với tham số có tên trong truy vấn. `@Profile("dev")` khiến component này chỉ được đăng ký khi profile `dev` hoạt động.
+`Neo4jClient` is Spring Data Neo4j's API for executing Cypher and handling results. The `bind(value).to("parameterName")` calls bind Java values to named parameters in the query. `@Profile("dev")` ensures this component is registered only when the `dev` profile is active.
 
-Vì vậy, khi chạy ứng dụng với profile `dev`, dữ liệu mẫu được nạp tự động. Khi chạy với profile `prod`, initializer không được tạo và không ghi dữ liệu demo vào database production.
+Therefore, when running the application with the `dev` profile, sample data is loaded automatically. When running with the `prod` profile, the initializer is not created and demo data is not written to the production database.
 
-Nếu cần nạp nhiều node và relationship, có thể gom chúng vào một hoặc một số câu lệnh Cypher có tham số. Với tập dữ liệu lớn, không nên nhồi hàng trăm nghìn thao tác vào một `CommandLineRunner`; hãy dùng công cụ import, batch có kiểm soát hoặc pipeline dữ liệu riêng.
+If you need to load many nodes and relationships, you can group them into one or a few parameterized Cypher statements. For large datasets, do not stuff hundreds of thousands of operations into a `CommandLineRunner`; use import tools, controlled batching, or a dedicated data pipeline instead.
 
-### MERGE, CREATE và tính lặp an toàn
+### MERGE, CREATE, and Safe Repeatability
 
-| Câu lệnh | Hành vi | Khi phù hợp |
+| Statement | Behavior | When Appropriate |
 |---|---|---|
-| `CREATE` | Luôn tạo node hoặc relationship mới | Khi mỗi lần chạy phải tạo một thực thể mới theo chủ đích |
-| `MERGE` | Tìm pattern; chỉ tạo nếu pattern chưa tồn tại | Seed data có khóa ổn định và có thể chạy lại |
-| `SET` | Gán hoặc cập nhật property | Đồng bộ thuộc tính theo giá trị seed |
-| `ON CREATE SET` | Chỉ gán property khi `MERGE` tạo pattern mới | Khởi tạo giá trị mặc định mà không ghi đè thay đổi về sau |
-| `ON MATCH SET` | Chỉ cập nhật property khi pattern đã tồn tại | Điều chỉnh dữ liệu cũ khi seed được chạy lại có chủ đích |
+| `CREATE` | Always creates a new node or relationship | When every execution must intentionally create a new entity |
+| `MERGE` | Matches a pattern; creates only if the pattern does not exist | Repeatable seed data with stable keys |
+| `SET` | Assigns or updates properties | Synchronizing properties to seed values |
+| `ON CREATE SET` | Assigns properties only when `MERGE` creates a new pattern | Initializing default values without overwriting later edits |
+| `ON MATCH SET` | Updates properties only when the pattern already exists | Adjusting existing records when re-running seed intentionally |
 
-`MERGE` không thay thế uniqueness constraint. Khi có nhiều tiến trình chạy đồng thời, constraint giúp bảo vệ tính duy nhất ở database. Ngoài ra, pattern trong `MERGE` cần được thiết kế cẩn thận: nếu đưa quá nhiều property biến đổi vào pattern, Neo4j có thể coi đó là pattern khác và tạo thêm node. Hãy dùng khóa ổn định trong phần pattern, rồi cập nhật thuộc tính còn lại bằng `SET`.
+`MERGE` does not replace a uniqueness constraint. When multiple processes run concurrently, constraints protect uniqueness in the database. In addition, the pattern in `MERGE` must be designed carefully: if you include mutable properties inside the pattern, Neo4j may treat it as a different pattern and create extra nodes. Use only stable keys in the pattern, then update remaining properties with `SET`.
 
-## 5. Tách cấu hình chung và cấu hình theo profile
+## 5. Separating Common Configuration and Profile Configuration
 
-Spring Boot hỗ trợ file cấu hình chung `application.yml` và file riêng theo profile như `application-dev.yml`, `application-test.yml` hoặc `application-prod.yml`. Cấu hình profile được nạp khi profile tương ứng được kích hoạt và có thể ghi đè giá trị chung.
+Spring Boot supports a shared configuration file `application.yml` and profile-specific files such as `application-dev.yml`, `application-test.yml`, or `application-prod.yml`. Profile configuration is loaded when the corresponding profile is activated and can override shared values.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 src/main/resources/
@@ -132,7 +132,7 @@ src/main/resources/
   application-prod.yml
 ```
 
-`application.yml` giữ cấu hình chung của ứng dụng:
+`application.yml` holds common application configuration:
 
 ```yaml
 spring:
@@ -145,11 +145,11 @@ spring:
     database: ${NEO4J_DATABASE:neo4j}
 ```
 
-Thông tin URI có thể được đặt theo từng profile để tránh dùng nhầm địa chỉ database giữa môi trường.
+The URI can be placed per profile to avoid pointing to the wrong environment's database address.
 
-### Profile dev
+### The dev Profile
 
-`application-dev.yml` dành cho máy phát triển:
+`application-dev.yml` is for development machines:
 
 ```yaml
 spring:
@@ -157,11 +157,11 @@ spring:
     uri: ${NEO4J_URI:bolt://localhost:7687}
 ```
 
-Giá trị mặc định trỏ đến Neo4j cục bộ. Username có mặc định phục vụ môi trường học tập, còn password vẫn phải được cung cấp qua biến môi trường `NEO4J_PASSWORD`.
+The default points to local Neo4j. Username has a default for learning environments, while the password still must be provided via the `NEO4J_PASSWORD` environment variable.
 
-### Profile test
+### The test Profile
 
-`application-test.yml` có thể trỏ đến một Neo4j riêng cho kiểm thử:
+`application-test.yml` can point to a separate Neo4j instance for testing:
 
 ```yaml
 spring:
@@ -169,11 +169,11 @@ spring:
     uri: ${NEO4J_URI:bolt://localhost:7688}
 ```
 
-Trong CI hoặc integration test, nên cấp phát database tạm bằng Testcontainers hoặc môi trường kiểm thử cô lập. Không dùng database production làm nơi chạy test vì fixture có thể tạo, sửa hoặc xóa dữ liệu.
+In CI or integration tests, provision a temporary database via Testcontainers or an isolated test environment. Never run tests against a production database because fixtures may create, modify, or delete data.
 
-### Profile prod
+### The prod Profile
 
-`application-prod.yml` yêu cầu URI được cấp từ môi trường triển khai:
+`application-prod.yml` requires the URI to be provided by the deployment environment:
 
 ```yaml
 spring:
@@ -181,13 +181,13 @@ spring:
     uri: ${NEO4J_URI}
 ```
 
-Trong production, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` và database cần được cung cấp qua cấu hình triển khai hoặc secret manager. Với dịch vụ Neo4j hỗ trợ kết nối TLS, dùng URI bảo mật phù hợp như `neo4j+s://...` theo hướng dẫn của nhà cung cấp. Không commit mật khẩu, token hoặc URI có chứa thông tin xác thực vào Git.
+In production, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, and the database name should be supplied through deployment configuration or a secret manager. For Neo4j services supporting TLS connections, use the appropriate secure URI such as `neo4j+s://...` per provider guidance. Never commit passwords, tokens, or URIs containing credentials to Git.
 
-## 6. Kích hoạt profile và cung cấp biến môi trường
+## 6. Activating Profiles and Providing Environment Variables
 
-Profile có thể được kích hoạt bằng biến môi trường `SPRING_PROFILES_ACTIVE` hoặc tham số dòng lệnh.
+A profile can be activated via the `SPRING_PROFILES_ACTIVE` environment variable or a command-line argument.
 
-Ví dụ trên PowerShell khi phát triển cục bộ:
+Example in PowerShell during local development:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
@@ -198,7 +198,7 @@ $env:NEO4J_DATABASE = "neo4j"
 ./mvnw spring-boot:run
 ```
 
-Ví dụ trên Bash:
+Example in Bash:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=dev
@@ -209,29 +209,29 @@ export NEO4J_DATABASE=neo4j
 ./mvnw spring-boot:run
 ```
 
-Hoặc truyền profile khi chạy ứng dụng:
+Or pass the profile when running the application:
 
 ```bash
 java -jar app.jar --spring.profiles.active=dev
 ```
 
-Không nên đặt `spring.profiles.active: dev` cố định trong `application.yml` dùng chung. Nếu cấu hình đó được đóng gói vào artifact triển khai, ứng dụng có thể vô tình bật initializer dữ liệu mẫu ở môi trường khác. Hãy để pipeline triển khai chọn profile rõ ràng.
+Do not hardcode `spring.profiles.active: dev` in the shared `application.yml`. If that configuration is packaged into a deployment artifact, the application could accidentally enable the sample data initializer in another environment. Let the deployment pipeline specify the profile explicitly.
 
-Các biến môi trường cũng giúp cùng một artifact có thể chạy ở nhiều môi trường mà không cần sửa file cấu hình trong JAR. Cần lưu ý quy tắc ưu tiên cấu hình của Spring Boot: tham số dòng lệnh và biến môi trường có thể ghi đè giá trị trong file cấu hình. Khi debug, hãy kiểm tra profile thực sự đang hoạt động và nguồn cấu hình đã cung cấp giá trị kết nối.
+Environment variables also allow the same artifact to run across multiple environments without modifying config files inside the JAR. Keep Spring Boot's property precedence rules in mind: command-line arguments and environment variables can override values in configuration files. When debugging, verify which profile is actually active and which configuration source provided the connection values.
 
-## 7. Giữ bí mật và tránh cấu hình sai môi trường
+## 7. Protecting Secrets and Avoiding Environment Misconfiguration
 
-Một số nguyên tắc quan trọng khi quản lý cấu hình Neo4j:
+Important principles when managing Neo4j configuration:
 
-- Không lưu password thật trong `application.yml`, `application-dev.yml` hoặc file được commit vào Git.
-- Dùng biến môi trường, secret manager hoặc cơ chế quản lý secret của nền tảng triển khai để cấp credential.
-- Tách tài khoản và database giữa dev, test, staging và production khi có thể.
-- Cấp quyền tối thiểu cần thiết cho từng ứng dụng; không dùng tài khoản quản trị để chạy ứng dụng thường ngày.
-- Không bật initializer dữ liệu mẫu trong production. Dùng `@Profile("dev")` và có thể bổ sung `@ConditionalOnProperty` nếu cần công tắc bật/tắt rõ ràng.
-- Không ghi password hoặc chuỗi kết nối chứa credential vào log khi ứng dụng khởi động hay khi báo lỗi.
-- Khi thay đổi URI hoặc credential, cập nhật secret ở đúng môi trường và kiểm tra kết nối trước khi đưa phiên bản mới vào phục vụ.
+- Never store real passwords in `application.yml`, `application-dev.yml`, or any file committed to Git.
+- Use environment variables, a secret manager, or your deployment platform's secret injection mechanism to supply credentials.
+- Separate accounts and databases across dev, test, staging, and production whenever possible.
+- Grant the minimum required privileges to each application; do not use an administrator account for routine application workloads.
+- Never enable the sample data initializer in production. Use `@Profile("dev")` and optionally add `@ConditionalOnProperty` if an explicit on/off toggle is needed.
+- Never log passwords or connection strings containing credentials during startup or error reporting.
+- When changing a URI or credentials, update secrets in the right environment and verify connectivity before routing traffic to the new release.
 
-Nếu cần thêm công tắc cho phép seed data, có thể kết hợp profile với property:
+If you need an extra toggle to control seed data, you can combine a profile with a property:
 
 ```java
 @Component
@@ -241,11 +241,11 @@ Nếu cần thêm công tắc cho phép seed data, có thể kết hợp profile
     havingValue = "true"
 )
 public class DevelopmentDataInitializer implements CommandLineRunner {
-    // Phần thực thi seed data như ví dụ phía trên.
+    // Seed data execution logic as in the example above.
 }
 ```
 
-Và cấu hình trong `application-dev.yml`:
+And configure it in `application-dev.yml`:
 
 ```yaml
 app:
@@ -254,11 +254,11 @@ app:
       enabled: true
 ```
 
-Khi đó, initializer chỉ chạy khi profile `dev` đang hoạt động và property được bật. Trong môi trường cần kiểm soát chặt, có thể đặt mặc định `false` rồi bật rõ ràng trong file cấu hình local hoặc lệnh chạy.
+With this setup, the initializer runs only when the `dev` profile is active and the property is enabled. In tightly controlled environments, you can default it to `false` and enable it explicitly in local configuration files or launch commands.
 
-## 8. Kiểm tra dữ liệu và cấu hình sau khi khởi động
+## 8. Verifying Data and Configuration After Startup
 
-Sau khi ứng dụng khởi động với profile `dev`, có thể dùng Neo4j Browser để xác minh dữ liệu:
+After starting the application with the `dev` profile, you can use Neo4j Browser to verify the data:
 
 ```cypher
 MATCH (p:Person {personId: 'person-001'})
@@ -266,7 +266,7 @@ OPTIONAL MATCH (p)-[r:ACTED_IN]->(m:Movie)
 RETURN p, r, m
 ```
 
-Kiểm tra số lượng node theo khóa:
+Check node counts by key:
 
 ```cypher
 MATCH (p:Person)
@@ -276,43 +276,43 @@ MATCH (m:Movie)
 RETURN count(m) AS movies;
 ```
 
-Khởi động ứng dụng lần thứ hai rồi chạy lại các truy vấn. Nếu seed được thiết kế idempotent, node có cùng `personId` và `movieId` không tăng lên theo mỗi lần chạy; relationship `ACTED_IN` cũng không bị nhân bản cho cùng pattern.
+Start the application a second time and re-run the queries. If the seed is designed to be idempotent, nodes with the same `personId` and `movieId` will not increase across runs, and `ACTED_IN` relationships will not be duplicated for the same pattern.
 
-Khi kiểm tra cấu hình, cần xác nhận:
+When checking configuration, confirm that:
 
-1. Profile mong muốn đã được kích hoạt, ví dụ `dev` hoặc `test`.
-2. URI trỏ đúng máy chủ và cổng Neo4j của môi trường hiện tại.
-3. Username, password và database được cấp đúng, không phải giá trị còn sót từ môi trường khác.
-4. Ứng dụng kết nối được và có quyền thực hiện truy vấn cần thiết.
-5. Component seed chỉ được tạo trong profile cho phép và không xuất hiện trong production.
+1. The intended profile is active, such as `dev` or `test`.
+2. The URI points to the correct Neo4j server and port for the current environment.
+3. Username, password, and database are properly set, not leftover values from another environment.
+4. The application can connect and has permissions to execute the required queries.
+5. The seed component is created only in allowed profiles and does not appear in production.
 
-Không nên chỉ dựa vào việc ứng dụng khởi động thành công để kết luận dữ liệu đã đúng. Hãy xác minh node, relationship và số lượng bản ghi bằng truy vấn cụ thể.
+Do not assume data is correct solely because the application starts cleanly. Verify nodes, relationships, and record counts with concrete queries.
 
-## 9. Một số lỗi thường gặp
+## 9. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Không kết nối được Neo4j | URI sai, server chưa chạy, cổng không mở hoặc credential không đúng | Kiểm tra URI, trạng thái server, username/password và quyền truy cập. |
-| Password không được nạp | Biến `NEO4J_PASSWORD` chưa được khai báo hoặc tên biến sai | Kiểm tra môi trường chạy ứng dụng và nguồn secret. |
-| Seed tạo node trùng | Dùng `CREATE`, `MERGE` theo thuộc tính không ổn định hoặc thiếu constraint | Dùng khóa nghiệp vụ ổn định trong `MERGE` và tạo uniqueness constraint. |
-| Seed ghi đè dữ liệu đã chỉnh sửa | Dùng `SET` mỗi lần khởi động | Dùng `ON CREATE SET`, hoặc chỉ seed database demo riêng. |
-| Seed chạy ở production | Profile dev được kích hoạt nhầm hoặc component không giới hạn profile | Kiểm tra `SPRING_PROFILES_ACTIVE`, dùng `@Profile("dev")` và công tắc cấu hình. |
-| Không tìm thấy dữ liệu sau khởi động | Initializer chưa được đăng ký, profile không đúng hoặc lệnh seed thất bại | Kiểm tra log khởi động, profile và chạy truy vấn xác minh. |
-| Test làm bẩn database dùng chung | Fixture chạy trên database không cô lập | Dùng Neo4j riêng cho test, Testcontainers hoặc dọn dữ liệu trong quy trình test. |
+| Cannot connect to Neo4j | Wrong URI, server not running, port closed, or invalid credentials | Check URI, server status, username/password, and access permissions. |
+| Password not loaded | `NEO4J_PASSWORD` variable not set or misspelled variable name | Check the application runtime environment and secret source. |
+| Seed creates duplicate nodes | Used `CREATE`, merged on mutable properties, or missing constraints | Use stable business keys in `MERGE` and create uniqueness constraints. |
+| Seed overwrites edited data | Used `SET` on every startup | Use `ON CREATE SET`, or seed only a dedicated demo database. |
+| Seed runs in production | Dev profile activated by mistake or component not profile-restricted | Check `SPRING_PROFILES_ACTIVE`, use `@Profile("dev")`, and add a config toggle. |
+| No data found after startup | Initializer not registered, wrong profile, or seed statement failed | Check startup logs, active profile, and run verification queries. |
+| Tests pollute shared database | Fixtures run against a non-isolated database | Use a dedicated Neo4j for tests, Testcontainers, or clean up data in the test lifecycle. |
 
-## 10. Quy trình đề xuất cho dự án
+## 10. Recommended Project Workflow
 
-1. Khai báo dependency `spring-boot-starter-data-neo4j` và cấu hình kết nối cơ bản.
-2. Tạo các profile `dev`, `test` và `prod` với URI cùng thông số riêng.
-3. Đưa credential ra biến môi trường hoặc secret manager.
-4. Xác định khóa nghiệp vụ cho dữ liệu mẫu và tạo uniqueness constraint tương ứng.
-5. Viết seed Cypher dùng `MERGE` và tham số có tên để có thể chạy lặp lại.
-6. Đóng gói initializer trong `@Profile("dev")`; tách fixture test khỏi dữ liệu demo.
-7. Khởi động theo profile, xác minh node và relationship bằng Cypher, sau đó thử khởi động lần nữa để kiểm tra tính idempotent.
-8. Trong production, để pipeline triển khai cấp profile, URI và secret; không kích hoạt seed demo.
+1. Declare the `spring-boot-starter-data-neo4j` dependency and basic connection settings.
+2. Create `dev`, `test`, and `prod` profiles with separate URIs and parameters.
+3. Move credentials out to environment variables or a secret manager.
+4. Define business keys for sample data and create corresponding uniqueness constraints.
+5. Write seed Cypher using `MERGE` and named parameters so it can run repeatedly.
+6. Guard the initializer with `@Profile("dev")`; keep test fixtures separate from demo data.
+7. Start with the profile active, verify nodes and relationships via Cypher, then restart once more to verify idempotency.
+8. In production, let the deployment pipeline supply the profile, URI, and secrets; never enable demo seeding.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Nạp dữ liệu mẫu tốt cần có khóa nhận diện ổn định, dùng `MERGE` thay cho `CREATE` khi muốn chạy lặp, và bảo vệ khóa bằng uniqueness constraint. Với Spring Data Neo4j, có thể dùng `Neo4jClient` trong `CommandLineRunner` để nạp seed data khi ứng dụng khởi động; giới hạn component bằng `@Profile("dev")` để tránh tác động đến môi trường thật.
+Good sample data loading relies on stable identifying keys, using `MERGE` instead of `CREATE` when repeatable execution is desired, and protecting keys with uniqueness constraints. With Spring Data Neo4j, you can use `Neo4jClient` inside a `CommandLineRunner` to load seed data on startup while restricting the component with `@Profile("dev")` to avoid affecting real environments.
 
-Spring Boot profiles giúp tách cấu hình theo môi trường, còn biến môi trường và secret manager giữ thông tin kết nối bên ngoài mã nguồn. Khi kết hợp hai cơ chế này với bước xác minh bằng Cypher, ứng dụng có thể khởi tạo dữ liệu phát triển nhất quán và kết nối đúng Neo4j ở từng môi trường triển khai.
+Spring Boot profiles separate configuration by environment, while environment variables and secret managers keep connection details outside source code. Combining these two mechanisms with Cypher verification ensures your application initializes development data consistently and connects to the right Neo4j database in every deployment environment.

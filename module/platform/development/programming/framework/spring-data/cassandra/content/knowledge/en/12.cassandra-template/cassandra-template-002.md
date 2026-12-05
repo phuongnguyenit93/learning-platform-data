@@ -1,39 +1,39 @@
-# insert, update, delete và select theo entity
+# insert, update, delete, and select by Entity
 
-**`CassandraTemplate`** là API thao tác dữ liệu đồng bộ của **Spring Data Cassandra**. Thay vì tự viết mọi câu lệnh CQL, ứng dụng có thể đưa entity Java cho template để thực hiện **`insert`**, **`update`**, **`delete`** và **`select`**. Spring Data sử dụng metadata như `@Table`, `@PrimaryKey`, `@Column` và cơ chế chuyển đổi kiểu để xây dựng truy vấn và ánh xạ kết quả.
+**`CassandraTemplate`** is the synchronous data manipulation API of **Spring Data Cassandra**. Instead of writing every CQL statement manually, the application can pass Java entities to the template to perform **`insert`**, **`update`**, **`delete`**, and **`select`**. Spring Data uses metadata such as `@Table`, `@PrimaryKey`, `@Column`, and type conversion mechanisms to build queries and map results.
 
-Điểm quan trọng là **Cassandra không có cùng ngữ nghĩa CRUD như một cơ sở dữ liệu quan hệ**. Lệnh `INSERT` và `UPDATE` thường đều mang tính *upsert*; khóa chính quyết định hàng nào được ghi; `DELETE` tạo tombstone; và truy vấn `SELECT` phải phù hợp partition key, clustering key. Bài thuộc chương **CassandraTemplate** của module **SPRING_DATA_CASSANDRA**: ta sẽ thực hành bốn thao tác theo entity, rồi xem các đánh đổi về tính nhất quán, paging và hiệu năng.
+The key point is that **Cassandra does not share the same CRUD semantics as a relational database**. `INSERT` and `UPDATE` statements are both generally *upserts*; the primary key determines which row is written; `DELETE` creates tombstones; and `SELECT` queries must match partition and clustering keys. This lesson belongs to the **CassandraTemplate** chapter of the **SPRING_DATA_CASSANDRA** module: we will practice the four entity-based operations, then examine trade-offs in consistency, paging, and performance.
 
-## 1. CassandraTemplate nằm ở đâu trong kiến trúc?
+## 1. Where Does CassandraTemplate Sit in the Architecture?
 
 ~~~text
-Service của ứng dụng
+Application service
        |
        v
-CassandraTemplate (đồng bộ)
+CassandraTemplate (synchronous)
        |
-       +--> Metadata của entity: @Table, @PrimaryKey, @Column
+       +--> Entity metadata: @Table, @PrimaryKey, @Column
        +--> Mapping / custom conversion
-       +--> Sinh hoặc thực thi truy vấn CQL theo API đã gọi
+       +--> Generates or executes CQL queries based on the invoked API
        |
        v
-Java Driver (CqlSession) --> Coordinator --> Replica của partition
+Java Driver (CqlSession) --> Coordinator --> Partition replicas
 ~~~
 
-| Thành phần | Dùng khi nào? | Lưu ý |
+| Component | When to Use? | Notes |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD phổ biến, query method theo interface | Không loại bỏ giới hạn CQL; thường dựa trên `CassandraTemplate` |
-| **`CassandraTemplate`** | Muốn chủ động thao tác theo entity và xây `Query`/`Update` | Cân bằng giữa object mapping và quyền kiểm soát truy vấn |
-| `CqlSession` / CQL trực tiếp | Cần statement/feature CQL cụ thể, kiểm soát bind và execution options | Tự xử lý binding, codec và đôi khi mapping kết quả |
-| `ReactiveCassandraTemplate` | Ứng dụng dùng luồng phản ứng `Mono`/`Flux` | API khác, cùng quy tắc dữ liệu Cassandra |
+| `CassandraRepository` | Common CRUD, interface-based query methods | Does not remove CQL constraints; often backed by `CassandraTemplate` |
+| **`CassandraTemplate`** | When you want direct entity operations and to build `Query`/`Update` | Balances object mapping with query control |
+| `CqlSession` / direct CQL | When specific CQL statements/features, bind control, and execution options are needed | You manage binding, codecs, and sometimes result mapping manually |
+| `ReactiveCassandraTemplate` | Applications using reactive `Mono`/`Flux` streams | Different API, same Cassandra data rules |
 
-Các ví dụ chính sử dụng **Spring Boot 3.x và Spring Data Cassandra tương thích**. Chữ ký method có thể khác theo phiên bản; khi áp dụng trong dự án, kiểm tra API reference của version thực tế. Template đồng bộ có thể chặn thread gọi trong lúc I/O.
+The main examples use **Spring Boot 3.x and a compatible Spring Data Cassandra version**. Method signatures may differ across versions; when applying them in a project, verify the API reference for your actual version. The synchronous template can block the calling thread during I/O.
 
-## 2. Chuẩn bị bảng CQL theo truy vấn
+## 2. Preparing a Query-Driven CQL Table
 
-Giả sử tính năng cần: **lưu một đơn hàng**, **đổi trạng thái**, **xóa một đơn**, **đọc theo khóa đầy đủ** và **liệt kê các đơn gần nhất của một khách hàng trong một ngày**.
+Suppose a feature needs to: **store an order**, **change its status**, **delete an order**, **read by full key**, and **list a customer's most recent orders on a given day**.
 
-Chọn bảng phục vụ các truy vấn đó:
+Choose a table tailored to those queries:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS commerce_ks
@@ -54,28 +54,28 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-Tên `dc1` và replication factor 3 chỉ là ví dụ; cluster phải có datacenter/topology phù hợp. Trong môi trường sản xuất, tạo và thay đổi schema qua quy trình quản lý lược đồ, không cho mỗi lần ứng dụng khởi động tự sửa bảng.
+The name `dc1` and replication factor 3 are only examples; the cluster must have a matching datacenter/topology. In production, create and evolve schemas through a schema management process rather than letting the application alter tables on every startup.
 
-Đọc khóa:
+Reading the key:
 
 ~~~text
 PRIMARY KEY (
     (customer_id, order_day),   -- composite partition key
-    placed_at,                  -- clustering column thứ nhất
-    order_id                    -- clustering column thứ hai
+    placed_at,                  -- first clustering column
+    order_id                    -- second clustering column
 )
 ~~~
 
-- Cặp `(customer_id, order_day)` quyết định **partition** và token dùng để định tuyến tới replica.
-- `placed_at` và `order_id` phân biệt và sắp xếp các hàng bên trong partition.
-- Cả bốn giá trị tạo thành **primary key đầy đủ của một đơn hàng** trong bảng.
-- Truy vấn liệt kê đơn của một khách/ngày cung cấp đủ partition key; thứ tự mặc định của bảng ưu tiên đơn mới theo `placed_at DESC`.
+- The pair `(customer_id, order_day)` determines the **partition** and token used to route to replicas.
+- `placed_at` and `order_id` distinguish and order rows within the partition.
+- All four values form the **full primary key of an order** in this table.
+- A query listing a customer's orders for a day supplies the complete partition key; the table's default ordering favors newer orders via `placed_at DESC`.
 
-Không dùng `PRIMARY KEY (customer_id, order_day, placed_at, order_id)` nếu mục tiêu là chia theo khách **và ngày**: cú pháp đó chỉ có partition key `customer_id`, còn `order_day` trở thành clustering column.
+Do not use `PRIMARY KEY (customer_id, order_day, placed_at, order_id)` if the goal is partitioning by customer **and day**: that syntax only has `customer_id` as the partition key, making `order_day` a clustering column.
 
-## 3. Entity mapping với primary key tổng hợp
+## 3. Entity Mapping with a Composite Primary Key
 
-Spring Data Cassandra có thể biểu diễn khóa nhiều cột bằng `@PrimaryKeyClass` và `@PrimaryKeyColumn`. Ví dụ Java (lược bỏ một số import/boilerplate, và giả sử các class được tách vào file phù hợp):
+Spring Data Cassandra can represent multi-column keys using `@PrimaryKeyClass` and `@PrimaryKeyColumn`. Java example (some imports/boilerplate omitted, assuming classes are placed in appropriate files):
 
 ~~~java
 @PrimaryKeyClass
@@ -103,7 +103,7 @@ public class OrderKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Constructor, getter/setter, equals và hashCode.
+    // Constructor, getters/setters, equals, and hashCode.
 }
 
 @Table("orders_by_customer_day")
@@ -121,17 +121,17 @@ public class OrderRow {
     @Column("note")
     private String note;
 
-    // Constructor, getter/setter.
+    // Constructor, getters/setters.
 }
 ~~~
 
-Các kiểu Java chính gồm `UUID`, `LocalDate`, `Instant` và `BigDecimal`, tương ứng với `uuid`, `date`, `timestamp` và `decimal` trong CQL. Entity và khóa cần có constructor/accessor phù hợp với cách Spring Data materialize object; value object khóa nên triển khai `equals/hashCode` đúng ngữ nghĩa.
+The main Java types are `UUID`, `LocalDate`, `Instant`, and `BigDecimal`, mapping to `uuid`, `date`, `timestamp`, and `decimal` in CQL. The entity and key need constructors/accessors compatible with how Spring Data materializes objects; the key value object should properly implement `equals/hashCode`.
 
-**Không dùng `@GeneratedValue` theo thói quen JPA.** Cassandra không tự phát sinh khóa như một cột identity của cơ sở dữ liệu quan hệ. Ứng dụng phải cung cấp đầy đủ primary key hợp lệ trước khi ghi, chẳng hạn tạo `UUID` cho `order_id` ở tầng nghiệp vụ.
+**Do not use `@GeneratedValue` out of JPA habit.** Cassandra does not auto-generate keys like an identity column in a relational database. The application must supply a complete, valid primary key before writing, such as generating a `UUID` for `order_id` in the business layer.
 
-## 4. Cấu hình và inject CassandraTemplate
+## 4. Configuring and Injecting CassandraTemplate
 
-Với Spring Boot 3.x, dependency đồng bộ thường là:
+With Spring Boot 3.x, the synchronous dependency is typically:
 
 ~~~xml
 <dependency>
@@ -140,7 +140,7 @@ Với Spring Boot 3.x, dependency đồng bộ thường là:
 </dependency>
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -152,9 +152,9 @@ spring:
     schema-action: none
 ~~~
 
-`schema-action: none` nghĩa là không dựa vào Spring Data để tự tạo lại schema khi ứng dụng khởi động; keyspace và bảng phải tồn tại trước. Nếu ứng dụng chạy trong container, `127.0.0.1` là máy/container của chính ứng dụng, không phải mặc nhiên là host Cassandra khác.
+`schema-action: none` means not relying on Spring Data to recreate the schema on startup; the keyspace and tables must already exist. If the application runs in a container, `127.0.0.1` refers to the application's own machine/container, not automatically another Cassandra host.
 
-Khi auto-configuration được kích hoạt đúng, có thể inject template:
+When auto-configuration is properly enabled, the template can be injected:
 
 ~~~java
 @Service
@@ -166,15 +166,15 @@ public class OrderStorage {
         this.template = template;
     }
 
-    // Các thao tác theo entity nằm ở các phần tiếp theo.
+    // Entity operations are shown in the following sections.
 }
 ~~~
 
-Không tạo một `CqlSession` hoặc `CassandraTemplate` mới ở từng HTTP request. Ưu tiên dùng bean do Spring quản lý, cùng cấu hình driver, keyspace, xác thực và TLS của môi trường.
+Do not create a new `CqlSession` or `CassandraTemplate` on every HTTP request. Prefer Spring-managed beans with the environment's driver, keyspace, authentication, and TLS settings.
 
-## 5. insert: tạo hoặc ghi đè các giá trị theo primary key
+## 5. insert: Creating or Overwriting Values by Primary Key
 
-Sử dụng entity có khóa đầy đủ:
+Using an entity with a complete key:
 
 ~~~java
 OrderKey key = new OrderKey(
@@ -188,13 +188,13 @@ OrderRow order = new OrderRow(
         key,
         "NEW",
         new BigDecimal("250000.00"),
-        "Giao trong giờ hành chính"
+        "Deliver during business hours"
 );
 
 template.insert(order);
 ~~~
 
-Ví dụ giả định `OrderKey` và `OrderRow` có constructor như trên, và `template` là bean đã inject. Template sử dụng mapping để tạo câu lệnh tương ứng với dữ liệu entity. Về mặt khái niệm, câu CQL có dạng:
+This example assumes `OrderKey` and `OrderRow` have matching constructors, and `template` is an injected bean. The template uses mapping metadata to build a statement corresponding to the entity data. Conceptually, the CQL takes the form:
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day
@@ -203,18 +203,18 @@ INSERT INTO commerce_ks.orders_by_customer_day
 VALUES (?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-Các dấu `?` đại diện tham số được bind từ entity; đừng ghép chuỗi từ dữ liệu người dùng vào CQL. Metadata có thể ảnh hưởng những cột nào thực sự xuất hiện trong statement, ví dụ property `@Transient` hoặc `@ReadOnlyProperty`.
+The `?` placeholders represent parameters bound from the entity; never concatenate user input into CQL strings. Metadata can affect which columns actually appear in the statement, such as `@Transient` or `@ReadOnlyProperty` properties.
 
-### Chữ “insert” không bảo đảm hàng trước đó chưa tồn tại
+### The Word "insert" Does Not Guarantee the Row Did Not Previously Exist
 
-Cassandra thông thường có **ngữ nghĩa upsert**:
+Cassandra normally uses **upsert semantics**:
 
-- Nếu primary key **chưa có**, ghi tạo hàng tương ứng.
-- Nếu primary key **đã có**, các giá trị được ghi vào những cột tương ứng của hàng đó theo ngữ nghĩa timestamp/last-write-wins.
-- Ghi lại cùng primary key không tạo một bản ghi logic thứ hai với cùng khóa.
-- Ghi thành công không tự bảo đảm “đây là lần tạo đầu tiên”.
+- If the primary key **does not exist**, the write creates the corresponding row.
+- If the primary key **already exists**, the values are written to the corresponding columns of that row under timestamp/last-write-wins semantics.
+- Writing the same primary key again does not create a second logical record with the same key.
+- A successful write does not guarantee "this is the first time it was created."
 
-Nếu nghiệp vụ cần điều kiện “chỉ tạo nếu chưa tồn tại”, CQL có **lightweight transaction (LWT)** như:
+If business logic requires "create only if it does not already exist," CQL provides **lightweight transactions (LWT)** such as:
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day (
@@ -224,32 +224,32 @@ INSERT INTO commerce_ks.orders_by_customer_day (
 IF NOT EXISTS;
 ~~~
 
-Đây là một **conditional write** có chi phí và ngữ nghĩa khác ghi thông thường. Không coi `template.insert(entity)` mặc định tương đương `INSERT ... IF NOT EXISTS`; nếu cần LWT, dùng API có hỗ trợ điều kiện/statement rõ ràng và kiểm tra **applied result**. Việc chọn LWT phải dựa trên nhu cầu nghiệp vụ và hiệu năng thực tế.
+This is a **conditional write** with different cost and semantics than a standard write. Do not assume `template.insert(entity)` is equivalent to `INSERT ... IF NOT EXISTS` by default; if LWT is needed, use an API that supports explicit conditions/statements and inspect the **applied result**. Choosing LWT should be based on actual business needs and performance measurements.
 
-### Retry và idempotency
+### Retries and Idempotency
 
-Tạo `UUID.randomUUID()` mỗi lần retry của **cùng một đơn hàng** có thể tạo nhiều hàng vì primary key mới khác. Nên tạo mã đơn **một lần** khi tiếp nhận yêu cầu nghiệp vụ, lưu mã đó và dùng lại trong các lần retry. Dù câu ghi thông thường là upsert, tính idempotent của một workflow còn phụ thuộc các side effect bên ngoài và timestamp của các lần ghi đồng thời.
+Generating `UUID.randomUUID()` on every retry of the **same order** can create multiple rows because each gets a new primary key. Generate the order ID **once** when accepting the business request, persist/retain it, and reuse it across retries. Even though normal writes are upserts, the idempotency of a workflow also depends on external side effects and timestamps of concurrent writes.
 
-## 6. update: ghi lại entity theo khóa
+## 6. update: Writing an Entity Back by Key
 
-Ví dụ đã đọc entity và muốn đổi trạng thái:
+Suppose an entity has been read and you want to change its status:
 
 ~~~java
 OrderRow stored = template.selectOneById(key, OrderRow.class);
 
 if (stored == null) {
-    throw new IllegalArgumentException("Không tìm thấy đơn hàng");
+    throw new IllegalArgumentException("Order not found");
 }
 
 stored.setStatus("PAID");
 template.update(stored);
 ~~~
 
-`template.update(stored)` dùng metadata của entity để xây thao tác ghi. **Cần hiểu rõ các cột mà phiên bản Spring Data cụ thể đưa vào statement**: ghi theo entity không mặc nhiên có nghĩa “chỉ cập nhật thuộc tính vừa thay đổi” như một *dirty checking* session của JPA. Các giá trị khác trong entity cũng có thể được đưa vào CQL, khiến ghi lên dữ liệu cũ hoặc ghi null gây hậu quả ngoài ý muốn tùy cơ chế mapping và statement.
+`template.update(stored)` uses entity metadata to build the write operation. **You must understand which columns your specific Spring Data version includes in the statement**: entity-based writes do not automatically mean "update only the property that just changed" like a JPA *dirty checking* session. Other values on the entity may also be included in the CQL, overwriting prior data or writing nulls with unintended consequences depending on mapping and statement behavior.
 
-### UPDATE trong Cassandra cũng thường là upsert
+### UPDATE in Cassandra Is Also Usually an Upsert
 
-Một câu CQL đơn giản:
+A plain CQL statement:
 
 ~~~sql
 UPDATE commerce_ks.orders_by_customer_day
@@ -260,15 +260,15 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-thường không buộc Cassandra phải xác minh hàng đã tồn tại trước khi cập nhật. Nếu khóa đầy đủ hợp lệ mà hàng chưa có, Cassandra vẫn có thể tạo dữ liệu mới tương ứng với giá trị được ghi. Vì vậy:
+typically does not require Cassandra to verify the row already existed before updating. If the full key is valid and the row is absent, Cassandra can still create new data for the written values. Therefore:
 
-- **`update(entity)` không nên được hiểu là SQL UPDATE có bảo đảm ảnh hưởng đúng một hàng đang tồn tại.**
-- Thao tác `selectOneById` rồi `update` không tạo transaction nguyên tử: giữa hai lần gọi, writer khác có thể cập nhật hoặc xóa hàng.
-- Khi cần điều kiện dựa trên trạng thái hiện tại, xem xét LWT như `IF status = 'NEW'` và đánh giá chi phí.
+- **`update(entity)` should not be interpreted as a SQL UPDATE guaranteed to affect exactly one existing row.**
+- Calling `selectOneById` followed by `update` does not form an atomic transaction: between the two calls, another writer may update or delete the row.
+- When conditions based on current state are required, consider LWT such as `IF status = 'NEW'` and evaluate the cost.
 
-### Khi chỉ muốn thay một cột
+### When You Only Want to Change One Column
 
-Đọc entity đầy đủ rồi `update(entity)` có thể tạo ghi không cần thiết và làm tăng khả năng xung đột khi nhiều service cùng quản lý các cột khác nhau. Với yêu cầu “chỉ đổi `status`”, ưu tiên **partial update** có điều kiện khóa rõ ràng:
+Reading the full entity and calling `update(entity)` can generate unnecessary writes and increase conflicts when multiple services manage different columns. For a requirement like "change only `status`," prefer a **partial update** with explicit key conditions:
 
 ~~~sql
 UPDATE commerce_ks.orders_by_customer_day
@@ -279,13 +279,13 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Có thể thực hiện bằng API update/query thích hợp của `CassandraTemplate` hoặc prepared statement của `CqlSession`. Chọn đúng method của phiên bản thư viện, và kiểm tra CQL thực tế thay vì giả định mọi thao tác `update(entity)` đều chỉ ghi một property.
+This can be done using the appropriate update/query API on `CassandraTemplate` or a prepared statement on `CqlSession`. Choose the right method for your library version, and inspect the actual CQL rather than assuming every `update(entity)` writes only a single property.
 
-Trong Cassandra, cột được gán `null`, xóa cột hoặc ghi TTL có thể dẫn tới tombstone. Cách Spring Data xử lý null khi sinh statement phụ thuộc API/option/version; nếu cần phân biệt **“bỏ qua cột”** với **“xóa cột”**, hãy chỉ rõ ý định trong thao tác ghi và thử nghiệm bằng CQL thực tế.
+In Cassandra, assigning `null` to a column, deleting a column, or writing with TTL can produce tombstones. How Spring Data handles nulls when generating statements depends on the API/options/version; when you need to distinguish **"skip column"** from **"delete column,"** express that intent explicitly in the write operation and verify against actual CQL.
 
-## 7. delete: xóa một hàng theo khóa của entity
+## 7. delete: Removing a Row by the Entity's Key
 
-Muốn xóa đúng một đơn hàng, ứng dụng cần biết **toàn bộ primary key**. Với entity chứa khóa đầy đủ:
+To delete an exact order, the application must know the **entire primary key**. With an entity holding the full key:
 
 ~~~java
 OrderRow stored = template.selectOneById(key, OrderRow.class);
@@ -294,7 +294,7 @@ if (stored != null) {
 }
 ~~~
 
-Ý nghĩa CQL tương ứng là xóa hàng theo khóa:
+The corresponding CQL semantics delete the row by key:
 
 ~~~sql
 DELETE FROM commerce_ks.orders_by_customer_day
@@ -304,34 +304,34 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Không dùng một entity có khóa thiếu `placed_at` hoặc `order_id` rồi kỳ vọng xóa “đúng đơn gần nhất” theo logic ứng dụng. Partition key và clustering key phải khớp hàng cần xóa.
+Do not pass an entity missing `placed_at` or `order_id` and expect it to delete "just the latest order" according to application logic. Partition and clustering keys must match the target row.
 
-### DELETE tạo tombstone chứ không nhất thiết thu hồi đĩa ngay
+### DELETE Creates Tombstones Rather Than Freeing Disk Space Immediately
 
-Cassandra dùng **tombstone** để thể hiện việc xóa trong hệ thống phân tán. Việc dữ liệu hết xuất hiện ở truy vấn logic và việc không gian đĩa được thu hồi qua compaction là **hai thời điểm khác nhau**.
+Cassandra uses **tombstones** to represent deletions in a distributed system. When data disappears from logical queries and when disk space is reclaimed via compaction are **two different points in time**.
 
-Ngoài ra:
+In addition:
 
-- Câu `DELETE` thông thường không tự là phép kiểm tra “hàng có tồn tại hay không” trước khi xóa.
-- Giá trị trả về hoặc việc không có exception từ template **không nên được diễn giải là bằng chứng hàng đã tồn tại trước đó**.
-- Đọc trước khi xóa rồi mới xóa không phải thao tác nguyên tử; nếu nghiệp vụ yêu cầu điều kiện đồng thời, cần cơ chế điều kiện phù hợp.
-- Xóa hàng loạt hoặc xóa một partition rộng có thể sinh nhiều tombstone và ảnh hưởng read latency; đừng thiết kế đường dữ liệu thường xuyên ghi/xóa khối lượng lớn mà không đo.
+- A normal `DELETE` statement is not a check for "whether the row exists" prior to deleting.
+- A return value or absence of an exception from the template **should not be interpreted as proof that the row previously existed**.
+- Reading before deleting is not atomic; if business logic requires concurrency conditions, use an appropriate conditional mechanism.
+- Bulk deletes or deleting a wide partition can generate many tombstones and hurt read latency; do not design pipelines with frequent high-volume write/delete cycles without benchmarking.
 
-Nếu nghiệp vụ cần lưu dấu lịch sử, có thể phù hợp hơn với mô hình **soft delete** hoặc bảng sự kiện bất biến, thay vì xóa vật lý mọi thay đổi. Quyết định này phụ thuộc yêu cầu truy vấn, retention và tuân thủ dữ liệu.
+If business rules require audit history, a **soft delete** model or immutable event table may be more suitable than physically deleting every change. This decision depends on query requirements, retention, and data compliance.
 
-## 8. select: đọc đúng một hàng theo primary key đầy đủ
+## 8. select: Reading Exactly One Row by Full Primary Key
 
-`CassandraTemplate` hỗ trợ đọc một entity theo ID:
+`CassandraTemplate` supports reading a single entity by ID:
 
 ~~~java
 OrderRow order = template.selectOneById(key, OrderRow.class);
 
 if (order == null) {
-    // Không tồn tại hàng tương ứng trong kết quả đọc hiện tại.
+    // No matching row exists in the current read result.
 }
 ~~~
 
-Ở ví dụ này, `key` là object `OrderKey` chứa đầy đủ `customerId`, `orderDay`, `placedAt` và `orderId`. Lệnh CQL về mặt logic:
+In this example, `key` is an `OrderKey` object containing all of `customerId`, `orderDay`, `placedAt`, and `orderId`. Logically, the CQL is:
 
 ~~~sql
 SELECT customer_id, order_day, placed_at, order_id,
@@ -343,22 +343,22 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Đối với bảng sử dụng **composite key**, việc chỉ có `orderId` không đủ để định tuyến đọc nếu khóa CQL còn gồm các cột khác. Nếu màn hình cần “tìm đơn theo `order_id` ở bất kỳ ngày nào”, cần một **đường truy cập riêng**, ví dụ bảng `order_by_id` được thiết kế cho truy vấn đó, thay vì lạm dụng `ALLOW FILTERING`.
+For tables using a **composite key**, having only `orderId` is not enough to route a read if the CQL key includes other columns. If a screen needs to "find an order by `order_id` on any day," you need a **dedicated access path**, such as an `order_by_id` table designed for that query, rather than abusing `ALLOW FILTERING`.
 
-### selectOneById khác repository.findById?
+### How Does selectOneById Differ from repository.findById?
 
-| API | Kiểu kết quả thường dùng | Cách hiểu khi không có hàng |
+| API | Typical Return Type | How Missing Rows Are Interpreted |
 | --- | --- | --- |
-| `template.selectOneById(key, OrderRow.class)` | `OrderRow` hoặc `null` | Kiểm tra `null` |
-| `repository.findById(key)` | `Optional<OrderRow>` | Kiểm tra `Optional.empty()` |
+| `template.selectOneById(key, OrderRow.class)` | `OrderRow` or `null` | Check for `null` |
+| `repository.findById(key)` | `Optional<OrderRow>` | Check `Optional.empty()` |
 
-Cả hai vẫn cần đúng primary key và tuân theo consistency level đang áp dụng. Việc đọc không tìm thấy hàng **không mặc định chứng minh dữ liệu chưa từng tồn tại**: có thể do xóa, TTL, sai khóa/bucket, hoặc các điều kiện nhất quán/đồng bộ của Cassandra.
+Both still require the full primary key and follow the active consistency level. Not finding a row on a read **does not by default prove the data never existed**: it could be due to deletion, TTL, a wrong key/bucket, or Cassandra's consistency/synchronization conditions.
 
-## 9. select: đọc nhiều entity bằng Query
+## 9. select: Reading Multiple Entities with Query
 
-Một màn hình hiển thị các đơn gần nhất của **một khách hàng trong một ngày** không cần biết sẵn `placed_at` và `order_id` của từng hàng, nhưng phải xác định **đủ partition key**.
+A screen displaying the most recent orders for **one customer on one day** does not need to know `placed_at` and `order_id` for each row beforehand, but it must specify the **complete partition key**.
 
-Ví dụ sử dụng query DSL của Spring Data Cassandra:
+Example using Spring Data Cassandra's query DSL:
 
 ~~~java
 Query query = Query.query(
@@ -370,7 +370,7 @@ Query query = Query.query(
 List<OrderRow> orders = template.select(query, OrderRow.class);
 ~~~
 
-Ý nghĩa CQL:
+CQL meaning:
 
 ~~~sql
 SELECT customer_id, order_day, placed_at, order_id,
@@ -381,9 +381,9 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Ở schema ví dụ, các hàng trong partition được sắp theo `placed_at DESC, order_id DESC`. Kết quả có thể lấy những đơn gần nhất mà không cần `ORDER BY` bổ sung. Lưu ý chỉ có **thứ tự trong một partition**, không có thứ tự toàn cục giữa nhiều khách/ngày.
+In the example schema, rows within a partition are ordered by `placed_at DESC, order_id DESC`. Results retrieve the most recent orders without an extra `ORDER BY`. Note that ordering exists **only within a single partition**, not globally across multiple customers or days.
 
-Ví dụ lọc trong một khoảng thời gian:
+Example filtering within a time range:
 
 ~~~sql
 SELECT order_id, placed_at, status
@@ -395,47 +395,47 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Khoảng thời gian nên thống nhất theo UTC và cách tính `order_day`. Một truy vấn vượt ranh giới ngày cần đi qua **nhiều partition ngày**, không tự được giải quyết bằng một `WHERE placed_at BETWEEN ...` bỏ qua partition key.
+Time ranges should be standardized on UTC and match how `order_day` is computed. A query crossing a day boundary must touch **multiple daily partitions** and cannot be solved automatically by a `WHERE placed_at BETWEEN ...` clause that omits the partition key.
 
-### Lưu ý về query DSL và tên cột
+### Notes on the Query DSL and Column Names
 
-Các class như `Query` và `Criteria` nằm trong API query của Spring Data Cassandra. Khi dùng property Java đặt tên camelCase nhưng schema CQL đặt tên snake_case, cần bảo đảm query builder và mapping của phiên bản dự án hiểu đúng tên cột; có thể dựa trên mapping metadata hoặc viết CQL tường minh khi phù hợp. Kiểm tra câu CQL thực tế được tạo để tránh lỗi “unknown column” hoặc điều kiện sai khóa.
+Classes like `Query` and `Criteria` are part of Spring Data Cassandra's query API. When Java properties use camelCase while the CQL schema uses snake_case, ensure the query builder and mapping for your project version resolve column names properly; rely on mapping metadata or write explicit CQL when appropriate. Inspect the generated CQL to avoid "unknown column" errors or wrong-key conditions.
 
-## 10. INSERT, UPDATE và DELETE khác nhau về bảo đảm thế nào?
+## 10. How Do INSERT, UPDATE, and DELETE Differ in Guarantees?
 
-| Thao tác | Khi khóa chưa tồn tại | Khi khóa đã tồn tại | Có tự xác minh tồn tại? |
+| Operation | When Key Does Not Exist | When Key Already Exists | Auto-Verifies Existence? |
 | --- | --- | --- | --- |
-| `template.insert(entity)` | Thường tạo dữ liệu hàng mới | Upsert những giá trị được ghi | **Không** mặc định |
-| `template.update(entity)` | Thường có thể tạo dữ liệu cho khóa được ghi | Upsert/cập nhật các giá trị được ghi | **Không** mặc định |
-| `template.delete(entity)` | Ghi thao tác xóa theo CQL; không phải “không làm gì” bảo đảm không tombstone | Xóa hàng/giá trị được chỉ định | **Không** mặc định |
-| `template.selectOneById(...)` | Có thể trả `null` | Đọc một entity theo key | Là thao tác đọc, không khóa chặt các ghi tiếp theo |
+| `template.insert(entity)` | Usually creates a new row | Upserts the written values | **No** by default |
+| `template.update(entity)` | Can usually create data for the written key | Upserts/updates the written values | **No** by default |
+| `template.delete(entity)` | Writes a CQL deletion; not a "no-op" guaranteed free of tombstones | Deletes the specified row/values | **No** by default |
+| `template.selectOneById(...)` | May return `null` | Reads one entity by key | A read operation; does not lock subsequent writes |
 
-Trong Cassandra, **upsert** là ngữ nghĩa quan trọng hơn cách đặt tên method ở tầng Java. Không mặc định có:
+In Cassandra, **upsert** is a more fundamental semantic than Java method naming. By default, there is no:
 
-- Auto-increment/identity primary key như một số RDBMS.
-- Foreign key, join hay transaction nhiều bảng theo cách SQL truyền thống.
-- Dirty checking tự động chỉ ghi những field Java vừa đổi.
-- Transaction nguyên tử bao trùm `select → update → delete`.
-- `DELETE` có thể trả lời chắc chắn “trước khi xóa đã tồn tại một hàng”.
+- Auto-increment/identity primary key like in some RDBMSs.
+- Foreign keys, joins, or multi-table transactions in the traditional SQL sense.
+- Automatic dirty checking that writes only changed Java fields.
+- Atomic transaction spanning `select → update → delete`.
+- `DELETE` that reliably answers "a row existed before deletion."
 
-Nếu nghiệp vụ yêu cầu bảo đảm điều kiện, hãy xem xét **LWT** đúng chỗ. Nếu cần tính đúng đắn qua nhiều service, thiết kế idempotency, đồng bộ sự kiện và điều kiện cạnh tranh tại tầng nghiệp vụ; template không tự cung cấp các bảo đảm này.
+If business logic requires conditional guarantees, consider **LWT** where appropriate. If correctness is needed across multiple services, design idempotency, event synchronization, and concurrency control at the business layer; the template does not provide these guarantees automatically.
 
-## 11. Ngữ nghĩa null, TTL và mapping ảnh hưởng tới CRUD
+## 11. Null Semantics, TTL, and Mapping Effects on CRUD
 
-### Null và thuộc tính không tham gia persistence
+### Nulls and Non-Persistent Properties
 
-Một object Java có thể chứa field `null` vì chưa được load, vì ứng dụng không set, hoặc vì muốn xóa giá trị. Ba ý định này **không luôn tương đương**. Tùy API và cấu hình statement, null có thể được bỏ qua hoặc ghi theo cách tạo tombstone. Vì vậy với partial updates, nên dùng thao tác ghi rõ cột/ý nghĩa, tránh gửi toàn entity “thiếu dữ liệu” rồi vô tình ảnh hưởng cột khác.
+A Java object may have a `null` field because it was not loaded, because the application did not set it, or because the intention is to clear the value. These three intents **are not always equivalent**. Depending on the API and statement settings, null may be ignored or written in a way that creates tombstones. For partial updates, use operations with explicit columns/semantics rather than sending an "incomplete" entity that might unintentionally affect other columns.
 
-Annotation:
+Annotations:
 
-- `@Transient`: property không được mapper xem là dữ liệu lưu trữ; không đọc/ghi tương ứng với một cột.
-- `@ReadOnlyProperty`: property có thể được mapping khi đọc nhưng không được đưa vào mapped insert/update theo entity.
+- `@Transient`: the property is not treated by the mapper as persistent data; it is neither read from nor written to a column.
+- `@ReadOnlyProperty`: the property can be mapped on reads but is excluded from entity-mapped inserts/updates.
 
-Hai annotation không tự thay đổi schema hay ngăn CQL viết tay truy cập cột.
+Neither annotation modifies the database schema or prevents hand-written CQL from accessing the column.
 
-### TTL và thời điểm dữ liệu hết hạn
+### TTL and Data Expiration
 
-Cassandra hỗ trợ TTL ở các thao tác ghi. Ví dụ CQL:
+Cassandra supports TTL on write operations. CQL example:
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day (
@@ -444,104 +444,104 @@ INSERT INTO commerce_ks.orders_by_customer_day (
 USING TTL 86400;
 ~~~
 
-`86400` là **số giây** (một ngày); dữ liệu viết với TTL có thể hết hạn về mặt logic sau khoảng đó. Không suy ra rằng tất cả dữ liệu vật lý sẽ được thu hồi tức thì hoặc rằng những cột khác trong hàng đều có cùng TTL nếu được ghi riêng. Tùy nhu cầu, các API template có options cho thao tác ghi; cần xem signature của đúng Spring Data Cassandra version khi dùng options thay vì hard-code ví dụ này.
+`86400` is in **seconds** (one day); data written with a TTL logically expires after that duration. Do not infer that all physical data is reclaimed immediately or that other columns in the row share the same TTL if written separately. Depending on requirements, template APIs provide write options; check the exact Spring Data Cassandra version signatures when using options instead of hard-coding this example.
 
-Các bản cập nhật cùng cell có thể thay đổi timestamp/TTL của giá trị; thiết kế retention cần được kiểm tra cẩn thận khi có nhiều writer.
+Updates to the same cell can change the value's timestamp/TTL; retention design must be carefully tested when multiple writers exist.
 
-## 12. Consistency, retry và khả năng chịu lỗi
+## 12. Consistency, Retries, and Fault Tolerance
 
-Template gửi truy vấn thông qua Java Driver, còn Cassandra phân phối đọc/ghi đến các replica theo replication strategy và **consistency level (CL)**. Với keyspace RF = 3 trong một datacenter:
+The template sends queries through the Java Driver, and Cassandra distributes reads/writes to replicas according to the replication strategy and **consistency level (CL)**. For a keyspace with RF = 3 in one datacenter:
 
-| CL ví dụ | Yêu cầu phản hồi theo datacenter cục bộ | Đánh đổi |
+| Example CL | Local Datacenter Response Requirement | Trade-off |
 | --- | --- | --- |
-| `ONE` | Một replica | Ít replica cần chờ, có thể đọc dữ liệu cũ trong một số tình huống |
-| `LOCAL_QUORUM` | Hai trong ba replica cục bộ | Tăng yêu cầu phản hồi, cần đủ replica khả dụng |
-| `ALL` | Tất cả replica phù hợp | Ít chịu được replica không sẵn sàng |
+| `ONE` | One replica | Fewer replicas to wait for; may read stale data in some scenarios |
+| `LOCAL_QUORUM` | Two out of three local replicas | Higher response requirement; needs enough available replicas |
+| `ALL` | All matching replicas | Less tolerant of unavailable replicas |
 
-Đây là ví dụ đơn datacenter; chi tiết còn phụ thuộc topology và CL được dùng. Consistency level có thể được cấu hình ở driver hoặc theo statement bằng API phù hợp. Nó **không được quyết định** bởi `@Table` hay tên method `insert/update`.
+This is a single-datacenter illustration; details also depend on topology and the CL in use. Consistency level can be configured at the driver level or per statement via the appropriate API. It is **not determined** by `@Table` or the `insert`/`update` method name.
 
-Khi có timeout:
+On timeout:
 
-- Không mặc định “timeout = chắc chắn chưa ghi”. Yêu cầu có thể đã tới một số replica.
-- Retry với khóa và giá trị ổn định thường dễ kiểm soát hơn retry với ID mới.
-- Ghi có điều kiện (LWT), counter, list mutation và các side effect bên ngoài đòi đánh giá riêng về idempotency.
-- Đừng tăng timeout hoặc retry vô hạn để che giấu partition nóng, tombstone hay cluster quá tải.
+- Do not assume "timeout = definitely not written." The request may have reached some replicas.
+- Retrying with a stable key and values is generally easier to control than retrying with a newly generated ID.
+- Conditional writes (LWT), counters, list mutations, and external side effects require separate idempotency analysis.
+- Do not blindly raise timeouts or retry infinitely to mask hot partitions, tombstones, or an overloaded cluster.
 
-Ứng dụng nên có xử lý lỗi rõ ràng cho kết nối, xác thực, timeout, thiếu schema, mapping và dữ liệu đầu vào. Truyền nguyên stack trace hoặc CQL chứa dữ liệu nhạy cảm ra HTTP response là không phù hợp.
+Applications should explicitly handle errors for connectivity, authentication, timeouts, missing schemas, mapping, and invalid input. Returning raw stack traces or CQL containing sensitive data in HTTP responses is inappropriate.
 
-## 13. Paging khi select nhiều hàng
+## 13. Paging When Selecting Many Rows
 
-`LIMIT 20` giới hạn lượng dữ liệu của một truy vấn minh họa, nhưng **khác** với paging driver. Cassandra thường dùng **paging state** để đọc các phần của cùng một query nhiều lần.
+`LIMIT 20` caps the data returned by an illustrative query, which is **different** from driver paging. Cassandra typically uses **paging state** to read portions of the same query across multiple fetches.
 
-Các điều cần nhớ:
+Things to keep in mind:
 
-1. **Page/fetch size** kiểm soát số hàng yêu cầu nhận theo mỗi lượt fetch, không phải cơ chế nhảy ngẫu nhiên tới offset rất lớn.
-2. **Paging state** thuộc về query và tập tham số tương ứng; không dùng lại một cách tùy ý cho keyspace, điều kiện, thời điểm lọc khác.
-3. Paging trong một partition theo clustering key không tạo snapshot bất biến khi các hàng vẫn tiếp tục được ghi/xóa.
-4. Đọc nhiều ngày hoặc nhiều shard thường phải **quản lý nhiều partition và hợp nhất thứ tự**, không tự động được giải quyết bởi một request `select(query)`.
-5. `List<OrderRow>` từ một lệnh `template.select(...)` có thể materialize nhiều hàng vào bộ nhớ; cần giới hạn kết quả/tiêu thụ theo trang khi dữ liệu lớn.
+1. **Page/fetch size** controls how many rows are requested per fetch round-trip, not a mechanism for jumping arbitrarily to a huge offset.
+2. **Paging state** belongs to the specific query and parameter set; do not reuse it arbitrarily across different keyspaces, conditions, or filter timestamps.
+3. Paging through a partition by clustering key does not produce an immutable snapshot while rows continue to be written or deleted.
+4. Reading across multiple days or shards usually requires **managing multiple partitions and merging order**, which is not solved automatically by a single `select(query)` call.
+5. `List<OrderRow>` from `template.select(...)` can materialize many rows into memory; bound results or consume page-by-page when data is large.
 
-Với các API paging nâng cao, dùng cơ chế mà **Spring Data Cassandra và Java Driver đúng phiên bản** cung cấp. Không coi `PageRequest.of(100, 20)` như phép truy cập tức thì tới hàng thứ 2.001 trong Cassandra.
+For advanced paging APIs, use the mechanism provided by your **exact Spring Data Cassandra and Java Driver versions**. Do not treat `PageRequest.of(100, 20)` as instant random access to row 2,001 in Cassandra.
 
-## 14. Khi nào nên dùng template thay cho repository?
+## 14. When Should You Use Template Instead of Repository?
 
-| Nhu cầu | Lựa chọn khả thi | Giải thích |
+| Need | Viable Choice | Explanation |
 | --- | --- | --- |
-| CRUD đơn giản theo full primary key | Repository hoặc `CassandraTemplate` | Cả hai khai thác entity mapping |
-| Cần nhiều query có điều kiện và giới hạn khác nhau | `CassandraTemplate` với `Query` | Chủ động xây truy vấn theo mô hình partition/clustering |
-| Cần partial update một vài cột | Template update API hoặc CQL statement có bind | Tránh cập nhật nguyên entity ngoài ý muốn |
-| Cần conditional write, custom timestamp/TTL, lệnh CQL đặc thù | API hỗ trợ statement/options hoặc `CqlSession` | Kiểm soát rõ ngữ nghĩa ghi và kết quả |
-| Ứng dụng đã dùng WebFlux nonblocking | `ReactiveCassandraTemplate` | Dùng pipeline `Mono`/`Flux`, không chặn event-loop bằng template đồng bộ |
-| Cần báo cáo quét nhiều tenant/toàn hệ thống | Thiết kế bảng đọc khác hoặc hệ thống phân tích | Template không sửa được data model không phù hợp |
+| Simple CRUD by full primary key | Repository or `CassandraTemplate` | Both leverage entity mapping |
+| Multiple queries with varying conditions and limits | `CassandraTemplate` with `Query` | Explicit query construction aligned with partition/clustering model |
+| Partial update of a few columns | Template update API or bound CQL statement | Avoids unintended whole-entity overwrites |
+| Conditional writes, custom timestamp/TTL, specialized CQL | APIs supporting statement/options or `CqlSession` | Explicit control over write semantics and results |
+| Application already uses non-blocking WebFlux | `ReactiveCassandraTemplate` | Uses `Mono`/`Flux` pipelines without blocking the event loop with synchronous template calls |
+| Reports scanning across tenants/entire system | Different read table or analytics system | Template cannot fix an unsuitable data model |
 
-Không nên chuyển toàn bộ sang CQL viết tay chỉ vì template cho phép linh hoạt hơn repository; đồng thời đừng ép mọi thao tác vào entity CRUD nếu cần một câu update theo đúng cột hoặc điều kiện LWT.
+Do not switch everything to hand-written CQL just because the template offers more flexibility than a repository; at the same time, do not force every operation into full-entity CRUD when you need a targeted column update or LWT condition.
 
-## 15. Checklist thực hành và những lỗi phổ biến
+## 15. Practice Checklist and Common Pitfalls
 
-Trước khi đưa một thao tác CRUD vào production:
+Before shipping a CRUD operation to production:
 
-- [ ] Entity khớp với schema: tên bảng, tên cột, kiểu Java–CQL và primary key.
-- [ ] Mọi thao tác theo một hàng có **đầy đủ primary key**, không nhầm partition key với clustering key.
-- [ ] Đã xác định idempotency và hành vi khi retry/timeout.
-- [ ] Đã biết `insert`/`update` là upsert thông thường, không mặc định xác minh tồn tại.
-- [ ] Đã kiểm tra cột nào được đưa vào mapped update, cách xử lý null và read-only property.
-- [ ] `delete` có chính sách rõ ràng cho tombstone, retention và yêu cầu xóa.
-- [ ] Truy vấn danh sách cung cấp đủ partition key; có `LIMIT` và paging phù hợp.
-- [ ] CL/timeout được chọn từ yêu cầu nghiệp vụ và điều kiện replica, không chỉ từ tên method.
-- [ ] Có kiểm thử trên schema, phiên bản Spring Data và driver thực tế.
+- [ ] Entity matches schema: table name, column names, Java–CQL types, and primary key.
+- [ ] Every single-row operation supplies the **complete primary key**, without confusing partition keys and clustering keys.
+- [ ] Idempotency and retry/timeout behavior are defined.
+- [ ] Team understands `insert`/`update` are normally upserts and do not verify existence by default.
+- [ ] Checked which columns are included in mapped updates, along with null handling and read-only properties.
+- [ ] `delete` has a clear policy for tombstones, retention, and deletion requirements.
+- [ ] List queries provide complete partition keys and appropriate `LIMIT` and paging.
+- [ ] CL/timeouts are chosen based on business requirements and replica conditions, not just method names.
+- [ ] Tested against actual schema, Spring Data version, and driver.
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Insert lần hai làm thay đổi dữ liệu cũ | Cùng primary key → upsert | Kiểm tra ID, dùng conditional insert nếu nghiệp vụ yêu cầu |
-| Update “thành công” dù chưa có hàng | Cassandra UPDATE có thể upsert | Không suy luận từ thành công ghi là hàng tồn tại |
-| Save/update ghi đè cột khác | Mapped write có thể bao gồm nhiều property | Dùng partial update/CQL rõ ràng, kiểm tra statement |
-| Select theo order_id không có kết quả | Bảng cần nhiều cột khóa khác | Truy vấn full key hoặc tạo bảng theo order_id |
-| Query chậm dù dùng template | Partition quá lớn, tombstone, thiếu partition key | Thiết kế lại access pattern, theo dõi metrics |
-| Delete xong disk chưa giảm | Tombstone và compaction | Không kỳ vọng thu hồi dung lượng tức thì |
-| Không thấy dữ liệu vừa ghi | Key/bucket sai, CL, TTL, ghi/xóa đồng thời | Kiểm tra giá trị CQL, schema, CL và timestamp |
+| Second insert modifies old data | Same primary key → upsert | Check ID generation; use conditional insert if required by business logic |
+| Update "succeeds" even though row did not exist | Cassandra UPDATE can upsert | Do not infer row existence from write success |
+| Save/update overwrites other columns | Mapped write may include multiple properties | Use explicit partial update/CQL and inspect generated statements |
+| Select by `order_id` returns no results | Table requires additional key columns | Query with full key or create a lookup table by `order_id` |
+| Query is slow despite using template | Oversized partition, tombstones, missing partition key | Redesign access pattern and monitor metrics |
+| Disk space not freed after delete | Tombstones and compaction | Do not expect immediate disk reclamation |
+| Recently written data not visible | Wrong key/bucket, CL, TTL, concurrent write/delete | Verify CQL values, schema, CL, and timestamps |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-**Câu 1.** `template.insert(order)` được gọi hai lần với cùng primary key. Có chắc Cassandra có hai hàng đơn hàng khác nhau không?
+**Question 1.** `template.insert(order)` is called twice with the same primary key. Is Cassandra guaranteed to contain two distinct order rows?
 
-**Đáp án:** Không. Cassandra định danh hàng bằng primary key; ghi bình thường có ngữ nghĩa upsert. Muốn chắc chắn chỉ tạo một lần theo điều kiện, cần chiến lược khóa ổn định và có thể cần conditional write.
+**Answer:** No. Cassandra identifies rows by primary key; normal writes have upsert semantics. To guarantee creating only once under a condition, you need a stable key strategy and possibly a conditional write.
 
-**Câu 2.** Vì sao dùng `template.update(order)` không nên mặc định xem là “chỉ cập nhật status vừa thay đổi”?
+**Question 2.** Why shouldn't `template.update(order)` be assumed to mean "update only the status field that just changed"?
 
-**Đáp án:** Spring Data không cung cấp dirty checking như persistence context JPA cho mọi field. Mapped update có thể ghi nhiều thuộc tính theo statement được sinh; cần kiểm tra phiên bản/API và dùng partial update nếu muốn thay đúng một cột.
+**Answer:** Spring Data does not provide JPA-style persistence context dirty checking for every field. A mapped update can write multiple properties depending on the generated statement; check your version/API and use a partial update if you want to change only a single column.
 
-**Câu 3.** `template.selectOneById(key, OrderRow.class)` cần những giá trị nào?
+**Question 3.** What values does `template.selectOneById(key, OrderRow.class)` require?
 
-**Đáp án:** Toàn bộ `customer_id`, `order_day`, `placed_at` và `order_id`, vì đó là primary key của hàng.
+**Answer:** All of `customer_id`, `order_day`, `placed_at`, and `order_id`, because together they form the row's primary key.
 
-**Câu 4.** Gọi `template.delete(order)` trả kết quả thành công. Có thể kết luận chắc chắn hàng tồn tại trước đó không?
+**Question 4.** Calling `template.delete(order)` completes successfully. Can you conclude with certainty that the row existed beforehand?
 
-**Đáp án:** Không. Lệnh DELETE thông thường không phải điều kiện kiểm tra tồn tại và Cassandra sử dụng tombstone; cần mô hình nghiệp vụ hoặc điều kiện rõ ràng nếu phải chứng minh tồn tại trước khi xóa.
+**Answer:** No. A standard DELETE statement is not an existence check and Cassandra uses tombstones; use a business model or explicit condition if existence prior to deletion must be proven.
 
-**Câu 5.** Để liệt kê 20 đơn gần nhất của một khách trong ngày, phải cung cấp điều kiện gì?
+**Question 5.** To list a customer's 20 most recent orders on a given day, what conditions must be provided?
 
-**Đáp án:** Đủ composite partition key `customer_id` và `order_day`; dữ liệu trong partition đã có thứ tự clustering `placed_at DESC, order_id DESC`. Dùng query có `LIMIT 20`, đồng thời cân nhắc paging nếu kết quả lớn hơn.
+**Answer:** The complete composite partition key `customer_id` and `order_day`; rows inside the partition are already ordered by clustering `placed_at DESC, order_id DESC`. Use a query with `LIMIT 20`, and consider paging if results exceed a single page.
 
 ---
 
-**Ghi nhớ:** `CassandraTemplate` giúp thao tác **insert, update, delete, select theo entity** thuận tiện, nhưng **không thay đổi ngữ nghĩa Cassandra**: insert/update thường là upsert, delete tạo tombstone, đọc một hàng cần đúng primary key, đọc danh sách cần thiết kế theo partition/clustering, và tính nhất quán phụ thuộc replica/CL. Dùng entity mapping khi thích hợp, partial CQL khi cần kiểm soát một cột hoặc điều kiện, và luôn kiểm thử với schema/driver thực tế trước khi triển khai.
+**Key Takeaway:** `CassandraTemplate` makes **entity-based insert, update, delete, and select** convenient, but **does not alter Cassandra semantics**: insert/update are normally upserts, delete creates tombstones, reading one row requires the exact primary key, reading lists requires partition/clustering-aligned design, and consistency depends on replicas/CL. Use entity mapping where appropriate, partial CQL when single-column or conditional control is needed, and always test against real schemas and drivers before deployment.

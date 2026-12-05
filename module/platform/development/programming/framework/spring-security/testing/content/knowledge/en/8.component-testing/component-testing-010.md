@@ -1,42 +1,42 @@
-# Bộ xử lý đăng xuất và dữ liệu cần dọn
+# Logout Handlers and Data to Clean Up
 
-## 1. Đăng xuất không chỉ là chuyển về trang login
+## 1. Logout Is More Than Redirecting to the Login Page
 
-Khi người dùng bấm nút đăng xuất, ứng dụng cần kết thúc trạng thái xác thực hiện tại và dọn các dữ liệu liên quan đến phiên. Tùy kiến trúc, các dữ liệu cần xử lý có thể gồm HTTP session, `SecurityContext`, CSRF token, cookie remember-me, cookie phiên và token/phiên do ứng dụng tự quản lý. Sau khi dọn xong, ứng dụng mới trả phản hồi thành công như redirect hoặc HTTP 204.
+When a user clicks logout, the application must terminate the current authentication state and clean up session-related data. Depending on the architecture, the data to handle may include the HTTP session, `SecurityContext`, CSRF token, remember-me cookie, session cookie, and application-managed tokens or sessions. Only after cleanup finishes should the application return a success response such as a redirect or HTTP 204.
 
-Trong Spring Security Servlet, `LogoutFilter` điều phối quy trình này. Nó gọi một hoặc nhiều `LogoutHandler` để dọn trạng thái, sau đó gọi `LogoutSuccessHandler` để tạo response. Hai nhóm thành phần có trách nhiệm khác nhau: handler đăng xuất thực hiện cleanup; success handler định dạng kết quả gửi cho client.
+In Servlet Spring Security, `LogoutFilter` orchestrates this workflow. It calls one or more `LogoutHandler` instances to clear state, and then invokes `LogoutSuccessHandler` to build the response. The two groups have distinct responsibilities: logout handlers perform cleanup; the success handler formats the result returned to the client.
 
-Bài học thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng tới kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào quy trình logout và cách xác minh trạng thái cũ không còn được sử dụng sau khi đăng xuất.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module targets real verification of authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC. This lesson focuses on the logout flow and how to verify old state can no longer be reused after logging out.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `LogoutHandler` với `LogoutSuccessHandler`.
-- Giải thích các bước mặc định của logout trong Servlet và vai trò của `LogoutFilter`.
-- Kiểm thử việc vô hiệu hóa session, xóa `SecurityContext`, CSRF token và cookie.
-- Dùng `MockMvc` để kiểm tra POST `/logout`, CSRF và response sau logout.
-- Nhận diện giới hạn của logout trong ứng dụng stateless dùng JWT.
-- Kiểm thử logout Reactive bằng `ServerLogoutHandler`, `ServerLogoutSuccessHandler` và `WebTestClient`.
+- Distinguish `LogoutHandler` from `LogoutSuccessHandler`.
+- Explain the default Servlet logout steps and the role of `LogoutFilter`.
+- Test session invalidation, `SecurityContext` clearing, CSRF tokens, and cookies.
+- Use `MockMvc` to test POST `/logout`, CSRF, and post-logout responses.
+- Recognize the limits of logout in stateless applications using JWT.
+- Test Reactive logout using `ServerLogoutHandler`, `ServerLogoutSuccessHandler`, and `WebTestClient`.
 
-## 2. Luồng logout trong Spring Security Servlet
+## 2. Logout Flow in Spring Security Servlet
 
-Trong Servlet, `LogoutFilter` kiểm tra request có khớp logout request matcher hay không. Khi khớp, filter lấy `Authentication` hiện tại, gọi các logout handler theo thứ tự đã cấu hình, rồi gọi success handler.
+In Servlet apps, `LogoutFilter` checks whether an incoming request matches its logout request matcher. When it matches, the filter retrieves the current `Authentication`, calls the configured logout handlers in order, and then invokes the success handler.
 
 ~~~mermaid
 flowchart TD
-    A["POST /logout"] --> B["LogoutFilter kiểm tra request matcher"]
-    B --> C{"Có phải logout request?"}
-    C -- "Không" --> D["Tiếp tục filter chain"]
-    C -- "Có" --> E["Lấy Authentication hiện tại"]
-    E --> F["Gọi các LogoutHandler"]
-    F --> G["Vô hiệu hóa session / xóa SecurityContext"]
-    G --> H["Xóa remember-me / CSRF / cookie theo cấu hình"]
+    A["POST /logout"] --> B["LogoutFilter checks request matcher"]
+    B --> C{"Is it a logout request?"}
+    C -- "No" --> D["Continue filter chain"]
+    C -- "Yes" --> E["Obtain current Authentication"]
+    E --> F["Invoke LogoutHandler instances"]
+    F --> G["Invalidate session / clear SecurityContext"]
+    G --> H["Clear remember-me / CSRF / cookies as configured"]
     H --> I["LogoutSuccessHandler"]
-    I --> J["Redirect hoặc response 204 / JSON"]
+    I --> J["Redirect or 204 / JSON response"]
 ~~~
 
-Với cấu hình CSRF mặc định đang bật, logout thường được thực hiện bằng POST để tránh một trang web bên ngoài có thể ép trình duyệt đăng xuất người dùng chỉ bằng cách tải một URL. Request POST phải có CSRF token hợp lệ. URL mặc định thường là `/logout`; ứng dụng có thể đổi URL và matcher.
+With default CSRF protection enabled, logout is normally performed via POST so an external website cannot force a browser to log a user out simply by loading a URL. The POST request must include a valid CSRF token. The default URL is typically `/logout`; applications can customize the URL and matcher.
 
-Các interface chính:
+Core interfaces:
 
 ~~~java
 public interface LogoutHandler {
@@ -55,41 +55,41 @@ public interface LogoutSuccessHandler {
 }
 ~~~
 
-`LogoutHandler` thường không ném checked exception và nên thực hiện cleanup an toàn, có thể gọi lặp lại. `LogoutSuccessHandler` chạy sau các handler; nó chịu trách nhiệm response cuối cùng như redirect đến `/login?logout`, trả 204 hoặc JSON. Nếu cleanup thất bại do lỗi hệ thống, cần có chính sách ghi nhận và xử lý phù hợp; không nên báo logout thành công trong khi trạng thái nhạy cảm vẫn còn hiệu lực.
+`LogoutHandler` normally does not throw checked exceptions and should perform idempotent, safe cleanup. `LogoutSuccessHandler` runs after the handlers; it is responsible for the final response such as redirecting to `/login?logout`, returning 204, or returning JSON. If cleanup fails due to a system error, define an appropriate logging and error-handling policy; never report logout success while sensitive state remains active.
 
-## 3. Những dữ liệu thường cần dọn
+## 3. Data That Typically Needs Cleanup
 
-| Thành phần | Dữ liệu cần xử lý | Cách kiểm thử |
+| Component | Data to Handle | How to Test |
 | --- | --- | --- |
-| `SecurityContextLogoutHandler` | Xóa `Authentication` khỏi context, xóa context hiện tại và mặc định vô hiệu hóa HTTP session | Xác minh session bị invalid và context không còn principal trong luồng logout |
-| `CsrfLogoutHandler` | Xóa CSRF token khỏi repository/context theo cấu hình | Gửi logout có token hợp lệ rồi kiểm tra token cũ không còn được chấp nhận |
-| Remember-me services | Xóa cookie remember-me và trạng thái token phía server nếu triển khai hỗ trợ | Kiểm tra cookie hết hạn và token cũ không đăng nhập lại được |
-| `CookieClearingLogoutHandler` | Hết hạn cookie được chỉ định | Kiểm tra `Set-Cookie` có `Max-Age=0` hoặc `Expires` trong quá khứ |
-| Session ứng dụng | Dữ liệu gắn với phiên như giỏ hàng tạm, trạng thái wizard hoặc dữ liệu nhạy cảm | Xác minh dữ liệu phiên không còn truy cập được sau logout |
-| Token tùy chỉnh/refresh token | Thu hồi hoặc đánh dấu không còn hiệu lực ở nơi quản lý token | Thử sử dụng token cũ sau logout và xác minh bị từ chối |
+| `SecurityContextLogoutHandler` | Removes `Authentication` from context, clears current context, and invalidates HTTP session by default | Verify the session is invalidated and context no longer holds a principal during logout |
+| `CsrfLogoutHandler` | Removes CSRF token from repository/context as configured | Submit logout with valid token then verify the old token is no longer accepted |
+| Remember-me services | Deletes remember-me cookie and server-side token state if supported | Verify cookie expiration and that the old token cannot log back in |
+| `CookieClearingLogoutHandler` | Expires specified cookies | Inspect `Set-Cookie` for `Max-Age=0` or an `Expires` date in the past |
+| Application session | Session-bound data such as temporary cart, wizard state, or sensitive values | Verify session data is no longer accessible after logout |
+| Custom tokens / refresh tokens | Revokes or marks tokens invalid in the token store | Attempt to reuse the old token after logout and verify rejection |
 
-Không phải mọi ứng dụng đều cần mọi handler. Ví dụ, API stateless không dùng HTTP session có thể không cần vô hiệu hóa session; ứng dụng không bật remember-me không có cookie remember-me để xóa. Hãy kiểm thử những cơ chế thực sự được cấu hình.
+Not every application needs every handler. For example, a stateless API without HTTP sessions may not need session invalidation; an application without remember-me enabled has no remember-me cookie to clear. Test the mechanisms actually configured.
 
 ### SecurityContextLogoutHandler
 
-Đây là handler mặc định quan trọng cho logout Servlet. Nó có thể:
+This is a key default handler for Servlet logout. It can:
 
-- Vô hiệu hóa HTTP session nếu được cấu hình (mặc định thường bật).
-- Xóa `Authentication` khỏi `SecurityContext`.
-- Xóa `SecurityContextHolder` để thread hiện tại không giữ principal cũ.
-- Lưu context rỗng vào repository theo cơ chế được cấu hình.
+- Invalidate the HTTP session if configured (usually enabled by default).
+- Clear `Authentication` from `SecurityContext`.
+- Clear `SecurityContextHolder` so the current thread does not retain the old principal.
+- Save an empty context to the repository per the configured mechanism.
 
-Việc xóa context giúp request tiếp theo không dùng lại danh tính của request vừa đăng xuất. Session invalidation ngăn session ID cũ tiếp tục đại diện cho phiên đăng nhập.
+Clearing the context ensures subsequent handling does not reuse the identity of the user who just logged out. Session invalidation prevents the old session ID from continuing to represent an authenticated session.
 
 ### CookieClearingLogoutHandler
 
-Cookie phía trình duyệt là dữ liệu client giữ lại. `CookieClearingLogoutHandler` có thể yêu cầu browser hết hạn các cookie được chỉ định. Để xóa cookie thành công, thuộc tính path/domain cần tương thích với cookie đã tạo; nếu cookie ban đầu có path hoặc domain riêng, chỉ gửi cùng tên cookie với thuộc tính khác có thể không xóa đúng cookie cũ.
+Browser cookies are client-held data. `CookieClearingLogoutHandler` instructs the browser to expire specified cookies. For cookie deletion to succeed, path/domain attributes must match how the cookie was originally created; if the original cookie had a specific path or domain, sending the same cookie name with mismatched attributes may fail to delete the old cookie.
 
-Cookie hết hạn không tự thu hồi token tương ứng ở server. Với remember-me hoặc refresh token, cần dọn cả trạng thái phía server nếu cơ chế đó có lưu token.
+Expiring a cookie does not automatically revoke the corresponding token on the server. For remember-me or refresh tokens, also clean up server-side state if that mechanism stores tokens.
 
-## 4. Kiểm thử SecurityContextLogoutHandler trực tiếp
+## 4. Testing SecurityContextLogoutHandler Directly
 
-Có thể kiểm tra handler độc lập với filter chain bằng `MockHttpServletRequest`, `MockHttpServletResponse` và `MockHttpSession`.
+You can test the handler independently of the filter chain using `MockHttpServletRequest`, `MockHttpServletResponse`, and `MockHttpSession`.
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -134,13 +134,13 @@ class SecurityContextLogoutHandlerTest {
 }
 ~~~
 
-Test này xác minh hai hiệu ứng quan trọng: session không còn hợp lệ và thread context không còn authentication. `@AfterEach` dọn context của test để trạng thái không rò sang test khác. Không nên chỉ assert `SecurityContextHolder.getContext()` khác null vì holder có thể tạo context rỗng theo chiến lược hiện tại; cần kiểm tra `getAuthentication()` đã null.
+This test verifies two critical effects: the session is no longer valid and the thread context no longer holds an authentication. `@AfterEach` cleans up the test context so state does not leak across tests. Never assert only that `SecurityContextHolder.getContext()` is non-null, because the holder can lazily create an empty context under the active strategy; assert that `getAuthentication()` is null.
 
-Nếu ứng dụng chủ động giữ session khi logout hoặc dùng stateless repository, cấu hình handler và assertion phải phản ánh chính sách đó. Đừng mặc định mọi ứng dụng phải invalidation một HTTP session không tồn tại.
+If an application intentionally preserves the session on logout or uses a stateless repository, handler configuration and assertions must reflect that policy. Never assume every application must invalidate an HTTP session that does not exist.
 
-## 5. Kiểm thử CookieClearingLogoutHandler
+## 5. Testing CookieClearingLogoutHandler
 
-Ví dụ tạo handler để xóa cookie phiên tùy chỉnh và cookie remember-me:
+Example creating a handler to clear a custom session cookie and a remember-me cookie:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -174,11 +174,11 @@ class CookieClearingLogoutHandlerTest {
 }
 ~~~
 
-Tên cookie trong ví dụ là tên minh họa. Kiểm tra header `Set-Cookie` thay vì chỉ kiểm tra cookie request đầu vào: logout cần gửi chỉ thị hết hạn về browser. Trong ứng dụng thực, hãy xác nhận path/domain được tạo ra phù hợp với cookie ban đầu và không xóa nhầm cookie của chức năng khác.
+Cookie names in the example are illustrative. Inspect the `Set-Cookie` header rather than only checking input request cookies: logout must send expiration directives back to the browser. In real applications, verify that the generated path/domain matches the original cookie and does not accidentally delete cookies belonging to another feature.
 
-## 6. Cấu hình logout với handler tùy chỉnh
+## 6. Configuring Logout with Custom Handlers
 
-Spring Security DSL cho phép thêm logout handler và cấu hình success handler:
+The Spring Security DSL lets you register additional logout handlers and configure the success handler:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -216,15 +216,15 @@ class ApplicationLogoutConfiguration {
 }
 ~~~
 
-`LogoutConfigurer` đã đăng ký các handler mặc định cần thiết cho cơ chế Spring Security được bật, chẳng hạn xử lý `SecurityContext`, remember-me và CSRF. `addLogoutHandler(...)` bổ sung cleanup tùy chỉnh. Không tự thay thế các handler mặc định nếu chưa hiểu tác động đến session/context của ứng dụng.
+`LogoutConfigurer` already registers the default handlers needed for enabled Spring Security mechanisms, such as `SecurityContext`, remember-me, and CSRF cleanup. `addLogoutHandler(...)` appends custom cleanup. Do not replace the default handlers unless you fully understand the impact on application session/context handling.
 
-Success handler ví dụ trả `204 No Content`; không có response body. Nếu API cần JSON, hãy viết success handler tùy chỉnh và chỉ trả các trường công khai. Nếu ứng dụng dùng form login cho browser, redirect mặc định `/login?logout` có thể phù hợp hơn.
+The example success handler returns `204 No Content` with no response body. If an API requires JSON, write a custom success handler returning only public fields. If the application uses form login for browsers, the default redirect `/login?logout` may be more appropriate.
 
-## 7. Kiểm thử logout qua MockMvc
+## 7. Testing Logout with MockMvc
 
-`spring-security-test` cung cấp request postprocessor `csrf()` và `user(...)`, còn `MockMvc` gửi request qua filter chain. Với CSRF đang bật, dùng POST và cung cấp token hợp lệ.
+`spring-security-test` provides the `csrf()` and `user(...)` request post-processors, while `MockMvc` sends requests through the filter chain. With CSRF enabled, use POST and supply a valid token.
 
-Giả sử test context có `ApplicationLogoutConfiguration`, một endpoint `/api/profile` được bảo vệ và logout success handler trả 204:
+Assuming the test context has `ApplicationLogoutConfiguration`, a protected `/api/profile` endpoint, and the logout success handler returning 204:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -275,82 +275,82 @@ class LogoutHttpTest {
 }
 ~~~
 
-Các test giả định cấu hình session-based mặc định của Servlet và endpoint logout đúng URL. `user("lan")` dựng `Authentication` để cô lập hành vi logout; nó không chứng minh người dùng đã đăng nhập bằng mật khẩu thật. Nếu cần xác minh toàn bộ luồng đăng nhập rồi đăng xuất, hãy thực hiện login trước, giữ session trả về, rồi gửi POST logout bằng chính session đó.
+These tests assume Servlet's default session-based setup and the matching logout URL. `user("lan")` constructs an `Authentication` to isolate logout behavior; it does not prove the user logged in with a real password. To verify the complete login-then-logout flow, perform login first, keep the returned session, and then submit POST logout using that same session.
 
-### Kiểm tra trạng thái sau logout
+### Verifying State After Logout
 
-Một bài test quan trọng là xác minh session cũ không thể dùng để truy cập tài nguyên yêu cầu đăng nhập. Có thể tổ chức test theo chuỗi:
+An important test is proving that the old session can no longer access resources requiring login. Structure the test sequentially:
 
-1. Gửi request đã xác thực đến endpoint được bảo vệ và giữ session.
-2. Gửi POST `/logout` với cùng session và CSRF token hợp lệ.
-3. Xác minh session đã invalid.
-4. Gửi request mới bằng session ID cũ và xác minh nó không khôi phục danh tính cũ.
+1. Send an authenticated request to a protected endpoint and retain the session.
+2. Send POST `/logout` with the same session and a valid CSRF token.
+3. Verify the session is invalidated.
+4. Send a new request with the old session ID and verify it does not restore the previous identity.
 
-Trong `MockMvc`, việc dùng lại trực tiếp một `MockHttpSession` đã invalid có thể làm test harness ném lỗi khi truy cập session. Khi đó, kiểm tra `session.isInvalid()` ở bước 3 là assertion trực tiếp; nếu cần chứng minh request tiếp theo, dùng client/session cookie qua server test phù hợp và gửi lại session ID cũ.
+In `MockMvc`, directly reusing an already invalidated `MockHttpSession` can cause the test harness to throw an error when accessing the session. In that case, asserting `session.isInvalid()` in step 3 is the direct assertion; if you need to test the follow-up request end to end, use a suitable server test client/session cookie and replay the old session ID.
 
-## 8. CSRF token, remember-me và cookie
+## 8. CSRF Tokens, Remember-Me, and Cookies
 
-### CSRF token
+### CSRF Tokens
 
-Khi CSRF đang bật, Spring Security có `CsrfLogoutHandler` để xóa token hiện tại khỏi `CsrfTokenRepository` khi logout. Nếu ứng dụng dùng `HttpSessionCsrfTokenRepository`, session invalidation cũng làm dữ liệu session cũ không còn được dùng. Nếu dùng `CookieCsrfTokenRepository`, cần xác minh cookie CSRF được làm mới/xóa theo cấu hình cụ thể.
+When CSRF is enabled, Spring Security includes `CsrfLogoutHandler` to clear the current token from `CsrfTokenRepository` on logout. If the app uses `HttpSessionCsrfTokenRepository`, session invalidation also ensures old session data can no longer be used. If using `CookieCsrfTokenRepository`, verify that the CSRF cookie is cleared or rotated according to your specific configuration.
 
-Để kiểm tra bảo vệ logout:
+To test logout protection:
 
-- POST `/logout` có CSRF token hợp lệ phải đi qua logout filter.
-- POST `/logout` thiếu token thường bị từ chối với `403` trước khi logout handler chạy.
-- Sau logout, token/cookie cũ không nên được xem là trạng thái CSRF mới hợp lệ nếu chính sách yêu cầu làm mới.
+- POST `/logout` with a valid CSRF token must pass through the logout filter.
+- POST `/logout` missing a token is typically rejected with `403` before logout handlers run.
+- After logout, the old token/cookie should not be treated as valid fresh CSRF state if policy requires rotation.
 
-Không diễn giải `403` từ request logout thiếu CSRF là logout handler đã từ chối; request có thể chưa đến `LogoutFilter`.
+Do not interpret a `403` on a CSRF-less logout request as a rejection from the logout handler; the request may never have reached `LogoutFilter`.
 
-### Remember-me
+### Remember-Me
 
-Nếu bật remember-me, logout cần xóa cookie remember-me và thu hồi token phía server khi cơ chế lưu token có hỗ trợ. Kiểm tra cả hai mặt:
+If remember-me is enabled, logout must clear the remember-me cookie and revoke server-side tokens when a persistent token store is used. Test both sides:
 
-1. Response logout gửi cookie hết hạn.
-2. Token/cookie cũ không thể tự động xác thực lại ở request tiếp theo.
+1. The logout response sends an expired cookie.
+2. The old token/cookie cannot automatically re-authenticate a subsequent request.
 
-Chỉ kiểm tra `Set-Cookie` là chưa đủ nếu remember-me dùng persistent token repository. Ngược lại, chỉ kiểm tra token server đã bị xóa cũng chưa bảo đảm browser đã nhận chỉ thị xóa cookie.
+Checking `Set-Cookie` alone is insufficient when remember-me uses a persistent token repository. Conversely, checking only that the server token was removed does not guarantee the browser received a cookie deletion directive.
 
 ### Clear-Site-Data
 
-Ứng dụng có thể gửi header `Clear-Site-Data` khi logout để yêu cầu browser xóa một số loại dữ liệu như cache, cookies hoặc storage trong phạm vi origin. Đây là hành vi phụ thuộc browser và cấu hình header; không thay thế việc server invalidation session hoặc thu hồi token. Nếu sử dụng, hãy kiểm tra header được gửi đúng directive đã chọn và cân nhắc tác động đến dữ liệu khác cùng origin.
+Applications can send a `Clear-Site-Data` header on logout to instruct the browser to clear specific types of data such as cache, cookies, or storage within the origin. This behavior depends on the browser and header configuration; it does not replace server-side session invalidation or token revocation. If used, verify the header sends the chosen directives and consider side effects on other data sharing the same origin.
 
-## 9. Logout trong ứng dụng stateless dùng JWT
+## 9. Logout in Stateless Applications Using JWT
 
-Với API resource server stateless, access token JWT thường là token tự chứa. Xóa `SecurityContext` trong request hiện tại không làm chữ ký JWT hết hiệu lực. Nếu token chưa hết hạn và không có cơ chế thu hồi bổ sung, client có thể gửi lại cùng JWT ở request sau và vẫn được xác thực.
+In a stateless resource server API, a JWT access token is typically self-contained. Clearing `SecurityContext` in the current request does not invalidate the JWT's signature. If the token has not expired and no additional revocation mechanism exists, a client can resend the same JWT on a later request and still authenticate.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish the following cases:
 
-| Cơ chế | Logout có thể làm gì? | Giới hạn |
+| Mechanism | What Can Logout Do? | Limitations |
 | --- | --- | --- |
-| Session-based authentication | Invalidate session, xóa context và cookie liên quan | Cần bảo vệ session ID cũ và dọn dữ liệu phía server |
-| JWT access token ngắn hạn | Xóa token ở client và kết thúc trạng thái UI | JWT đã phát hành có thể vẫn hợp lệ đến khi hết hạn |
-| Refresh token có lưu trạng thái | Thu hồi refresh token/token family ở server | Cần kiểm tra token cũ không thể cấp access token mới |
-| JWT denylist/revocation registry | Đánh dấu `jti` hoặc token ID bị thu hồi | Resource server phải kiểm tra registry; có chi phí lưu trữ/độ trễ |
-| OAuth2/OIDC session | Kết thúc local session; có thể khởi tạo logout với Identity Provider | Local logout và logout tại provider là hai thao tác riêng |
+| Session-based authentication | Invalidate session, clear context and related cookies | Must protect old session IDs and clean up server-side data |
+| Short-lived JWT access token | Remove token on client and end UI state | Issued JWTs may remain valid until expiration |
+| Stateful refresh token | Revoke refresh token / token family on server | Must verify old tokens cannot issue new access tokens |
+| JWT denylist / revocation registry | Mark `jti` or token ID as revoked | Resource server must check the registry; incurs storage/latency cost |
+| OAuth2/OIDC session | End local session; optionally initiate logout with Identity Provider | Local logout and provider logout are two separate operations |
 
-Trong hệ thống JWT, logout thường bao gồm xóa token khỏi nơi client lưu, thu hồi refresh token nếu có, và áp dụng denylist hoặc thời hạn access token ngắn theo yêu cầu bảo mật. Không khẳng định `POST /logout` đã vô hiệu hóa JWT nếu server không có cơ chế thu hồi.
+In JWT systems, logout commonly involves deleting the token from client storage, revoking refresh tokens if present, and using a denylist or short access-token lifetimes according to security requirements. Never claim `POST /logout` has invalidated a JWT unless the server has a real revocation mechanism.
 
-Với OAuth2/OIDC, logout ứng dụng có thể chỉ kết thúc session cục bộ. Nếu cần đăng xuất khỏi Identity Provider, ứng dụng phải triển khai cơ chế logout phù hợp của nhà cung cấp/OIDC (ví dụ RP-Initiated Logout khi hỗ trợ) và kiểm thử redirect, callback, state và kết quả local session riêng.
+For OAuth2/OIDC, application logout may only terminate the local session. If logging out of the Identity Provider is also required, the application must implement the provider/OIDC logout mechanism (e.g., RP-Initiated Logout when supported) and separately test redirects, callbacks, state, and local session cleanup.
 
-## 10. Logout trong Spring WebFlux
+## 10. Logout in Spring WebFlux
 
-Reactive stack dùng các hợp đồng riêng:
+The Reactive stack uses dedicated contracts:
 
-- `ServerLogoutHandler` nhận `WebFilterExchange` và `Authentication`, trả `Mono<Void>`.
-- `ServerLogoutSuccessHandler` nhận `WebFilterExchange` và `Authentication`, trả `Mono<Void>`.
+- `ServerLogoutHandler` receives `WebFilterExchange` and `Authentication`, returning `Mono<Void>`.
+- `ServerLogoutSuccessHandler` receives `WebFilterExchange` and `Authentication`, returning `Mono<Void>`.
 
-Các triển khai thường dùng:
+Common implementations:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `SecurityContextServerLogoutHandler` | Xóa `SecurityContext` Reactive |
-| `WebSessionServerLogoutHandler` | Invalidate `WebSession` |
-| `DelegatingServerLogoutHandler` | Gọi nhiều logout handler theo thứ tự |
-| `RedirectServerLogoutSuccessHandler` | Redirect sau khi cleanup |
-| Success handler tùy chỉnh | Trả status hoặc JSON qua `ServerHttpResponse` |
+| `SecurityContextServerLogoutHandler` | Clears Reactive `SecurityContext` |
+| `WebSessionServerLogoutHandler` | Invalidates `WebSession` |
+| `DelegatingServerLogoutHandler` | Invokes multiple logout handlers in order |
+| `RedirectServerLogoutSuccessHandler` | Redirects after cleanup |
+| Custom success handler | Returns a status or JSON via `ServerHttpResponse` |
 
-Ví dụ cấu hình Reactive dùng handler xóa context và invalidate web session:
+Example Reactive configuration using handlers that clear the context and invalidate the web session:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -387,11 +387,11 @@ class ReactiveLogoutConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa cho WebFlux. Tùy phiên bản Spring Security, tên API hoặc cách cấu hình logout có thể khác; hãy dùng `ServerHttpSecurity` và các handler Reactive cùng phiên bản. Không trộn `LogoutHandler` Servlet với `ServerLogoutHandler`.
+This is an illustrative configuration for WebFlux. Depending on your Spring Security version, API names or logout setup may vary; use `ServerHttpSecurity` and Reactive handlers from the same version. Never mix Servlet `LogoutHandler` with `ServerLogoutHandler`.
 
-### Kiểm thử Reactive bằng WebTestClient
+### Testing Reactive Logout with WebTestClient
 
-Giả sử ứng dụng WebFlux có logout handler trên và logout success handler trả 204:
+Assuming a WebFlux application with the logout handlers above and a logout success handler returning 204:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -424,38 +424,38 @@ class ReactiveLogoutHttpTest {
 }
 ~~~
 
-Test giả lập `Authentication` để kiểm tra logout filter và handler; nó không chứng minh người dùng đã đăng nhập bằng mật khẩu hoặc token thật. Nếu cần xác minh `WebSession` bị invalid, có thể giữ session cookie từ response trước logout và gửi request sau logout để chứng minh session cũ không còn xác thực.
+This test simulates `Authentication` to verify the logout filter and handlers; it does not prove the user logged in with a real password or token. To verify `WebSession` invalidation, retain the session cookie from a pre-logout response and send a post-logout request proving the old session no longer authenticates.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-**Chỉ redirect về login mà không dọn trạng thái.** Response chuyển hướng không chứng minh session, context hoặc token đã bị vô hiệu hóa. Kiểm tra cleanup riêng.
+**Only redirecting to login without cleaning up state.** A redirect response does not prove the session, context, or token was invalidated. Assert cleanup explicitly.
 
-**Nhầm LogoutHandler với LogoutSuccessHandler.** Handler thứ nhất dọn trạng thái; handler thứ hai tạo response sau cleanup. Không đặt logic thu hồi token chỉ trong success handler nếu response có thể lỗi hoặc bị thay đổi.
+**Confusing LogoutHandler with LogoutSuccessHandler.** The first cleans up state; the second produces the response after cleanup. Never place token-revocation logic only inside the success handler where response errors or overrides could skip it.
 
-**Quên CSRF token khi gửi POST logout.** Request có thể bị chặn trước `LogoutFilter` và nhận 403. Dùng `csrf()` trong test hợp lệ; có một test riêng để xác minh request thiếu token bị từ chối.
+**Forgetting the CSRF token on POST logout.** The request can be blocked before `LogoutFilter` and return 403. Supply `csrf()` in valid tests and write a separate test verifying requests without a token are rejected.
 
-**Giả định mọi cookie đều tự hết hạn khi session invalid.** Session invalidation và xóa cookie phía browser là hai việc khác nhau. Kiểm tra `Set-Cookie` nếu cần xóa cookie rõ ràng.
+**Assuming every cookie expires automatically when a session invalidates.** Session invalidation and client-side cookie deletion are two separate things. Inspect `Set-Cookie` when explicit cookie removal is needed.
 
-**Xóa cookie sai path/domain.** Browser phân biệt cookie theo thuộc tính phạm vi. Dùng cùng path/domain phù hợp với cookie ban đầu.
+**Clearing cookies with the wrong path/domain.** Browsers key cookies by scope attributes. Match the path/domain of the original cookie.
 
-**Bỏ qua remember-me.** Session đã bị invalidate nhưng cookie remember-me vẫn có thể khởi tạo xác thực mới. Nếu bật remember-me, kiểm tra cả cookie lẫn persistent token.
+**Overlooking remember-me.** Even after the session is invalidated, a remember-me cookie can re-establish authentication. If remember-me is enabled, test both the cookie and persistent tokens.
 
-**Cho rằng xóa SecurityContext làm JWT hết hiệu lực.** JWT tự chứa có thể vẫn hợp lệ đến khi hết hạn. Cần revoke refresh token, denylist hoặc chiến lược token ngắn hạn phù hợp.
+**Assuming clearing SecurityContext invalidates a JWT.** A self-contained JWT remains valid until expiration. Revoke refresh tokens, maintain a denylist, or use short token lifetimes as appropriate.
 
-**Dùng @WithMockUser để chứng minh login thật.** Annotation tạo sẵn `Authentication`. Nó hữu ích để kiểm tra logout/authorization trong một request đã xác thực, nhưng không kiểm tra provider hay password encoder.
+**Using @WithMockUser to prove real login.** The annotation pre-populates `Authentication`. It is helpful for testing logout/authorization on an authenticated request, but does not test providers or password encoders.
 
-**Dùng handler Servlet trong Reactive.** WebFlux có `ServerLogoutHandler` và `ServerLogoutSuccessHandler`, trả `Mono<Void>`.
+**Using Servlet handlers in Reactive apps.** WebFlux uses `ServerLogoutHandler` and `ServerLogoutSuccessHandler`, returning `Mono<Void>`.
 
-**Dọn dữ liệu quá rộng.** Logout nên xóa trạng thái phiên và token thuộc phiên đăng nhập. Không xóa dữ liệu nghiệp vụ bền vững của người dùng như đơn hàng hoặc hồ sơ.
+**Clearing too much data.** Logout should delete session state and login-scoped tokens. Never delete durable user business data such as orders or profiles.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-1. Viết test trực tiếp cho `SecurityContextLogoutHandler`: xác minh session invalid và `Authentication` bị xóa khỏi `SecurityContextHolder`.
-2. Dùng `CookieClearingLogoutHandler` để hết hạn hai cookie. Kiểm tra `Set-Cookie`, `Max-Age` và phạm vi path/domain.
-3. Cấu hình logout success handler trả 204. Dùng `MockMvc` gửi POST `/logout` có CSRF token và xác minh session cũ không còn hợp lệ.
-4. Bỏ CSRF token khỏi request logout. Xác minh request bị từ chối trước khi cleanup chạy.
-5. Bật remember-me và kiểm tra logout xóa cookie cùng token phía server; thử lại cookie cũ để xác nhận không thể đăng nhập.
-6. Với resource server JWT, mô tả và kiểm thử chính sách logout: xóa token client, thu hồi refresh token hoặc kiểm tra denylist. Chứng minh một JWT chưa hết hạn không tự mất hiệu lực chỉ vì context của request trước đã bị xóa.
-7. Viết `ServerLogoutHandler`/`ServerLogoutSuccessHandler` hoặc dùng các triển khai Reactive có sẵn. Dùng `WebTestClient` xác minh logout và trạng thái `WebSession` sau đó.
+1. Write a direct test for `SecurityContextLogoutHandler`: verify session invalidation and that `Authentication` is cleared from `SecurityContextHolder`.
+2. Use `CookieClearingLogoutHandler` to expire two cookies. Inspect `Set-Cookie`, `Max-Age`, and path/domain scope.
+3. Configure a logout success handler returning 204. Use `MockMvc` to send POST `/logout` with a CSRF token and verify the old session is no longer valid.
+4. Omit the CSRF token from the logout request. Verify the request is rejected before cleanup runs.
+5. Enable remember-me and verify logout clears both the cookie and server-side token; replay the old cookie to confirm it can no longer log in.
+6. For a JWT resource server, specify and test the logout policy: deleting client tokens, revoking refresh tokens, or checking a denylist. Prove an unexpired JWT does not automatically become invalid just because the previous request's context was cleared.
+7. Write `ServerLogoutHandler`/`ServerLogoutSuccessHandler` or use built-in Reactive implementations. Use `WebTestClient` to verify logout and subsequent `WebSession` state.
 
-Một bộ kiểm thử logout có giá trị phải xác minh **các trạng thái cũ đã bị dọn, credentials/token cũ không thể tiếp tục khôi phục phiên trái với chính sách, và response thành công chỉ xuất hiện sau quy trình cleanup**. Kiểm tra cả handler trực tiếp lẫn request HTTP giúp bảo đảm logout hoạt động đúng trên Servlet và Reactive.
+A valuable logout test suite proves **stale state has been cleaned up, old credentials/tokens can no longer restore a session contrary to policy, and the success response appears only after cleanup completes**. Testing both handlers directly and HTTP requests ensures logout works properly across both Servlet and Reactive applications.

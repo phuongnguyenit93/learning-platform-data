@@ -1,28 +1,28 @@
-# Thiết kế entity bất biến và phương thức wither
+# Designing Immutable Entities and Wither Methods
 
-Trong Spring Data Neo4j (SDN), entity là mô hình Java đại diện cho node và các relationship trong đồ thị. Theo cách thông thường, một entity có constructor rỗng cùng setter để framework gán dữ liệu sau khi tạo đối tượng. Tuy nhiên, thiết kế này cho phép nhiều nơi thay đổi trạng thái entity và đôi khi làm đối tượng rơi vào trạng thái chưa hoàn chỉnh.
+In Spring Data Neo4j (SDN), entities are Java models representing nodes and relationships in the graph. Conventionally, an entity has a no-arg constructor along with setters so the framework can populate data after creating the object. However, this design allows entity state to be modified from many places and can sometimes leave objects in an incomplete state.
 
-Một lựa chọn khác là thiết kế **entity bất biến** (*immutable entity*): các trường được khai báo **final**, đối tượng được khởi tạo đầy đủ qua constructor và không cung cấp setter. Khi cần thay đổi một thuộc tính, ứng dụng tạo một instance mới. Spring Data hỗ trợ kiểu thiết kế này bằng cơ chế **constructor materialization** và **wither method**. Với SDN, wither đặc biệt hữu ích khi Neo4j sinh ID hoặc cập nhật một thuộc tính sau khi entity ban đầu đã được tạo.
+An alternative is designing **immutable entities**: fields are declared **final**, objects are fully initialized via constructor, and no setters are exposed. When an attribute needs to change, the application creates a new instance. Spring Data supports this design through **constructor materialization** and **wither methods**. In SDN, withers are especially useful when Neo4j generates an ID or updates a property after the entity was initially created.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Spring Data tạo entity bất biến từ dữ liệu đọc được.
-- Chọn constructor phù hợp và sử dụng **@PersistenceCreator**.
-- Viết wither theo quy ước **with<Property>** để cập nhật thuộc tính mà không sửa instance hiện tại.
-- Ánh xạ ID do Neo4j sinh và nhận biết vì sao cần dùng entity được repository trả về.
-- Thiết kế collection và relationship sao cho không làm mất tính bất biến của object graph.
+- Explain how Spring Data creates immutable entities from retrieved data.
+- Select appropriate constructors and use **@PersistenceCreator**.
+- Write withers following the **with<Property>** convention to update properties without mutating the current instance.
+- Map Neo4j-generated IDs and recognize why you must use the entity returned by the repository.
+- Design collections and relationships without breaking the immutability of the object graph.
 
-## 1. Entity bất biến là gì?
+## 1. What Is an Immutable Entity?
 
-Một đối tượng bất biến có trạng thái không đổi sau khi constructor hoàn tất. Trong Java, cách triển khai phổ biến là:
+An immutable object has state that does not change after the constructor completes. In Java, the common implementation approach is:
 
-- Khai báo lớp **final** nếu không cần kế thừa.
-- Khai báo các trường trạng thái là **private final**.
-- Khởi tạo mọi trường trong constructor.
-- Không cung cấp setter có thể thay đổi trạng thái.
-- Khi cần một trạng thái mới, trả về một đối tượng mới chứa các giá trị đã cập nhật.
+- Declare the class **final** if inheritance is not needed.
+- Declare state fields as **private final**.
+- Initialize all fields in the constructor.
+- Do not provide setters that can mutate state.
+- When a new state is needed, return a new object containing the updated values.
 
-Ví dụ, một **Person** bất biến có thể có ID và tên:
+For example, an immutable **Person** can have an ID and a name:
 
 ~~~java
 public final class Person {
@@ -45,23 +45,23 @@ public final class Person {
 }
 ~~~
 
-Sau khi tạo **Person**, mã bên ngoài chỉ đọc được ID và tên. Không thể gọi **setName()** để thay đổi trực tiếp instance đó. Điều này làm cho trạng thái đối tượng dễ dự đoán hơn, đặc biệt khi cùng một instance được truyền qua nhiều tầng của ứng dụng.
+Once **Person** is created, external code can only read the ID and name. It cannot call **setName()** to mutate that instance directly. This makes object state more predictable, especially when the same instance is passed across multiple layers of the application.
 
-Tính bất biến cũng giúp phân biệt rõ hai trạng thái: đối tượng ban đầu và đối tượng mới sau một thay đổi. Đổi lại, ứng dụng phải sử dụng instance mới sau mỗi lần cập nhật. Nếu một trường chứa collection, chỉ khai báo trường là **final** là chưa đủ; cần sao chép collection và không để lộ một tham chiếu có thể sửa đổi.
+Immutability also clearly separates two states: the original object and the new object after a change. In return, the application must use the new instance after each update. If a field holds a collection, merely declaring the field **final** is not enough; you need to copy the collection and avoid exposing a modifiable reference.
 
-## 2. Spring Data tạo entity bất biến như thế nào?
+## 2. How Does Spring Data Create Immutable Entities?
 
-Khi SDN đọc một node từ Neo4j, Spring Data cần chuyển dữ liệu thuộc tính và relationship thành một object graph Java. Với entity bất biến, framework không thể tạo đối tượng rỗng rồi gọi setter. Thay vào đó, nó chọn một **persistence constructor** và truyền các giá trị đã ánh xạ vào constructor đó.
+When SDN reads a node from Neo4j, Spring Data must convert property and relationship data into a Java object graph. For immutable entities, the framework cannot instantiate an empty object and call setters. Instead, it selects a **persistence constructor** and passes the mapped values into that constructor.
 
-Quá trình này thường gồm các bước:
+This process typically involves the following steps:
 
-1. Đọc metadata của entity, bao gồm label, property, ID và relationship.
-2. Chọn constructor dùng để materialize đối tượng.
-3. Ghép giá trị trong kết quả Neo4j với các tham số constructor tương ứng.
-4. Tạo instance mới bằng constructor.
-5. Nếu còn thuộc tính cần được điền sau khi tạo, Spring Data tìm cách cập nhật qua wither hoặc cơ chế truy cập thuộc tính phù hợp.
+1. Read the entity's metadata, including labels, properties, ID, and relationships.
+2. Select the constructor used to materialize the object.
+3. Match values from the Neo4j result to the corresponding constructor parameters.
+4. Create a new instance using the constructor.
+5. If remaining properties need to be populated after creation, Spring Data attempts to update them via withers or an appropriate property access mechanism.
 
-Với một lớp chỉ có duy nhất một constructor, Spring Data thường có thể chọn constructor đó. Nếu lớp có nhiều constructor, hãy đánh dấu constructor dùng để đọc dữ liệu bằng **@PersistenceCreator**:
+For a class with only a single constructor, Spring Data can usually select that constructor. If the class has multiple constructors, mark the constructor used for reading data with **@PersistenceCreator**:
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -83,13 +83,13 @@ public final class Person {
 }
 ~~~
 
-Trong ví dụ, constructor một tham số thuận tiện cho mã nghiệp vụ tạo người mới; constructor có **@PersistenceCreator** được Spring Data dùng để materialize dữ liệu, bao gồm cả ID. Các tham số constructor phải tương ứng với tên property và kiểu dữ liệu mà framework ánh xạ. Hãy giữ tên tham số trùng với tên thuộc tính và bật tùy chọn biên dịch lưu metadata tên tham số (**-parameters**) khi cần để Spring Data khám phá chính xác tên đó.
+In the example, the one-argument constructor is convenient for business code creating a new person; the constructor annotated with **@PersistenceCreator** is used by Spring Data to materialize stored data, including the ID. Constructor parameters must match the property names and data types mapped by the framework. Keep parameter names identical to property names and enable the compiler option that preserves parameter name metadata (**-parameters**) when needed so Spring Data can discover those names accurately.
 
-**@PersistenceCreator** không thay thế việc thiết kế constructor đúng. Nếu constructor thiếu một thuộc tính bắt buộc mà lớp cũng không có setter, wither hoặc cơ chế truy cập thích hợp để điền thuộc tính đó, việc ánh xạ có thể thất bại hoặc tạo ra trạng thái không đầy đủ.
+**@PersistenceCreator** does not substitute for proper constructor design. If the constructor omits a required property and the class also lacks a setter, wither, or suitable access mechanism to populate it, mapping may fail or produce an incomplete state.
 
-## 3. Wither method: thay đổi bằng cách tạo instance mới
+## 3. Wither Methods: Changing State by Creating a New Instance
 
-**Wither** là phương thức có tên theo quy ước **with<Property>**, nhận giá trị mới và trả về một instance mới của cùng kiểu. Phương thức không thay đổi instance hiện tại. Ví dụ:
+A **wither** is a method named according to the **with<Property>** convention that accepts a new value and returns a new instance of the same type. The method does not mutate the current instance. Example:
 
 ~~~java
 public Person withName(String newName) {
@@ -97,18 +97,18 @@ public Person withName(String newName) {
 }
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 Person original = new Person(10L, "An");
 Person renamed = original.withName("Bình");
 ~~~
 
-**original** vẫn có tên **An**; **renamed** là instance mới có tên **Bình**. Hai đối tượng có thể chia sẻ các giá trị bất biến, nhưng không có thao tác nào sửa trạng thái của **original**.
+**original** still has the name **An**; **renamed** is a new instance with the name **Bình**. The two objects can share immutable values, yet no operation modifies the state of **original**.
 
-Quy ước tên rất quan trọng. Với property **id**, Spring Data có thể nhận diện phương thức **withId(Long id)** là wither cho property đó. Với property **version**, phương thức tương ứng sẽ là **withVersion(...)**. Kiểu tham số phải phù hợp với kiểu property và phương thức cần trả về một đối tượng mới có cùng kiểu entity.
+The naming convention is crucial. For an **id** property, Spring Data can recognize **withId(Long id)** as the wither for that property. For a **version** property, the corresponding method would be **withVersion(...)**. The parameter type must match the property type, and the method must return a new object of the same entity type.
 
-Một wither điển hình:
+A typical wither:
 
 ~~~java
 public Person withId(Long newId) {
@@ -116,11 +116,11 @@ public Person withId(Long newId) {
 }
 ~~~
 
-Trong trường hợp property được tạo sau khi đối tượng ban đầu đã tồn tại, Spring Data gọi wither và tiếp tục làm việc với instance mà phương thức trả về. Vì vậy, wither phải bảo toàn mọi trường khác; nếu bỏ sót một property, dữ liệu đó có thể bị mất trong instance mới.
+When a property is generated after the original object already exists, Spring Data invokes the wither and continues working with the instance returned by that method. Therefore, a wither must preserve all other fields; if a property is omitted, that data will be lost in the new instance.
 
-## 4. ID do Neo4j sinh và wither withId
+## 4. Neo4j-Generated IDs and the withId Wither
 
-Một tình huống phổ biến trong SDN là node mới chưa có ID trước khi lưu. Khi khai báo **@Id** cùng **@GeneratedValue**, SDN yêu cầu Neo4j cung cấp định danh cho node. Với entity bất biến, framework không thể gán ID bằng setter. Hãy cung cấp wither **withId** để nhận ID được sinh:
+A common scenario in SDN is a new node having no ID before being saved. When declaring **@Id** together with **@GeneratedValue**, SDN asks Neo4j to supply the node's identifier. For an immutable entity, the framework cannot assign the ID via a setter. Provide a **withId** wither to receive the generated ID:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -161,7 +161,7 @@ public final class Person {
 }
 ~~~
 
-Khi tạo node mới, ứng dụng có thể khởi tạo entity với **id == null**. Sau khi lưu, SDN nhận ID được Neo4j sinh và dùng **withId** để tạo instance mang ID đó. Do đó, hãy giữ lại giá trị trả về từ **save()**:
+When creating a new node, the application can initialize the entity with **id == null**. After saving, SDN receives the ID generated by Neo4j and uses **withId** to create an instance carrying that ID. Consequently, always keep the return value from **save()**:
 
 ~~~java
 Person candidate = new Person(null, "An");
@@ -170,15 +170,15 @@ Person saved = personRepository.save(candidate);
 Long generatedId = saved.getId();
 ~~~
 
-**candidate** vẫn là instance ban đầu với ID **null**; **saved** là instance đại diện cho trạng thái đã được lưu và có ID. Nếu bỏ qua giá trị trả về, mã gọi có thể tiếp tục dùng instance chưa có định danh và đưa ra quyết định sai trong các thao tác tiếp theo.
+**candidate** remains the original instance with a **null** ID; **saved** is the instance representing the persisted state with an ID. If the return value is ignored, calling code may continue using the instance without an identifier and make wrong decisions in subsequent operations.
 
-**@GeneratedValue** trong ví dụ dùng cơ chế sinh ID mặc định của SDN. Nếu hệ thống cần mã nghiệp vụ ổn định để trao đổi với dịch vụ khác, hãy lưu mã đó thành một property riêng và đặt uniqueness constraint phù hợp. Không nên xem ID nội bộ do cơ sở dữ liệu sinh là mã nghiệp vụ công khai.
+**@GeneratedValue** in the example uses SDN's default ID generation mechanism. If the system needs a stable business key for exchanging data with other services, store that key as a separate property and add an appropriate uniqueness constraint. Do not treat database-generated internal IDs as public business keys.
 
-## 5. Entity bất biến có relationship
+## 5. Immutable Entities with Relationships
 
-Entity trong SDN thường chứa các trường relationship để biểu diễn object graph. Các trường này cũng có thể là **final**. Hãy nhận collection qua constructor, sao chép nó thành collection không thể sửa đổi và dùng wither hoặc phương thức miền để tạo graph mới khi cần.
+Entities in SDN often contain relationship fields to represent the object graph. These fields can also be **final**. Accept the collection via constructor, copy it into an unmodifiable collection, and use withers or domain methods to build a new graph when needed.
 
-Ví dụ, một người có thể tham gia nhiều bộ phim:
+For example, a person may act in multiple movies:
 
 ~~~java
 import java.util.ArrayList;
@@ -239,9 +239,9 @@ public final class Person {
 }
 ~~~
 
-**List.copyOf** tạo bản sao không thể sửa đổi của collection đầu vào. Phương thức **withMovie** tạo một danh sách mới, thêm phim rồi trả về một **Person** mới. Không có thay đổi nào tác động đến danh sách hoặc entity ban đầu.
+**List.copyOf** creates an unmodifiable copy of the input collection. The **withMovie** method creates a new list, appends the movie, and returns a new **Person**. No changes affect the original list or original entity.
 
-Node đích cũng cần được mô hình hóa thành entity SDN:
+The target node also needs to be modeled as an SDN entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -278,48 +278,48 @@ public final class Movie {
 }
 ~~~
 
-Khi SDN materialize **Person**, constructor nhận danh sách **actedIn** đã được ánh xạ. Khi lưu graph, ID của node mới có thể được sinh trong quá trình ghi; mỗi entity bất biến có ID được sinh cần có cách tạo instance mới tương ứng, như **withId**. Đối với relationship có property riêng, hãy áp dụng cùng nguyên tắc: constructor nhận các property cần thiết và wither xử lý định danh relationship nếu mapping cần framework gán định danh đó.
+When SDN materializes **Person**, the constructor receives the mapped **actedIn** list. When saving the graph, new node IDs may be generated during the write; each immutable entity with a generated ID needs a way to create a corresponding new instance, such as **withId**. For relationships with their own properties, apply the same principle: the constructor accepts the necessary properties and a wither handles the relationship identifier if mapping requires the framework to assign that identifier.
 
-## 6. Phối hợp constructor và wither
+## 6. Combining Constructors and Withers
 
-Constructor và wither giải quyết hai thời điểm khác nhau trong vòng đời object:
+Constructors and withers address two different points in an object's lifecycle:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Constructor được chọn để persistence | Tạo entity từ các property và relationship đã đọc |
-| **@PersistenceCreator** | Chỉ rõ constructor dùng để materialize khi có nhiều constructor |
-| **withId(...)** | Tạo instance mới sau khi Neo4j sinh ID |
-| **withVersion(...)** | Tạo instance mới khi framework cập nhật property phiên bản, nếu entity dùng optimistic locking |
-| **withName(...)** hoặc wither miền khác | Tạo trạng thái mới theo yêu cầu nghiệp vụ |
+| Constructor chosen for persistence | Instantiates the entity from read properties and relationships |
+| **@PersistenceCreator** | Explicitly indicates the constructor used to materialize when multiple constructors exist |
+| **withId(...)** | Creates a new instance after Neo4j generates an ID |
+| **withVersion(...)** | Creates a new instance when the framework updates the version property, if the entity uses optimistic locking |
+| **withName(...)** or other domain withers | Creates a new state according to business requirements |
 
-Hãy đưa các property đã biết vào constructor persistence. Chỉ dựa vào wither cho những property cần được điền hoặc cập nhật sau khi constructor đã chạy. Cách này làm rõ nguồn dữ liệu của từng trường và giảm số lần tạo object không cần thiết.
+Include known properties in the persistence constructor. Rely on withers only for properties that must be populated or updated after the constructor has run. This clarifies the data source for each field and reduces unnecessary object allocations.
 
-Nếu entity có **@Version**, property version cũng phải được ánh xạ theo kiểu dữ liệu phù hợp với SDN. Với entity bất biến, cung cấp một wither tương ứng nếu phiên bản được framework cập nhật sau khi tạo instance. Không tự tăng version trong mã nghiệp vụ; version được dùng để kiểm soát optimistic locking và phát hiện cập nhật cạnh tranh.
+If an entity has **@Version**, the version property must also be mapped with a data type compatible with SDN. For immutable entities, provide a corresponding wither if the version is updated by the framework after instantiation. Do not increment the version manually in business code; version is used to control optimistic locking and detect concurrent updates.
 
-Một lưu ý quan trọng là wither không phải setter. Phương thức **withId** phải trả về instance mới; nếu nó sửa field bằng reflection hoặc trả về **this** trong khi giá trị cần đổi, thiết kế bất biến không còn đúng và framework không nhận được object mới như mong đợi.
+An important note is that a wither is not a setter. The **withId** method must return a new instance; if it mutates fields via reflection or returns **this** when the value should change, the immutable design breaks down and the framework does not receive the new object as expected.
 
-## 7. Những lỗi thường gặp
+## 7. Common Pitfalls
 
-**Thiếu constructor phù hợp.** Spring Data không tìm được constructor có thể nhận các property cần ánh xạ. Hãy kiểm tra tên tham số, kiểu dữ liệu và **@PersistenceCreator** khi có nhiều constructor.
+**Missing a suitable constructor.** Spring Data cannot find a constructor capable of receiving the mapped properties. Check parameter names, data types, and **@PersistenceCreator** when multiple constructors exist.
 
-**Không có wither cho ID được sinh.** Entity có **@Id @GeneratedValue** nhưng chỉ có trường **final** và không có **withId**. SDN không thể cập nhật định danh vào một instance bất biến. Hãy bổ sung wither đúng quy ước.
+**No wither for a generated ID.** The entity has **@Id @GeneratedValue** but only **final** fields and no **withId**. SDN cannot update the identifier on an immutable instance. Add a wither following the convention.
 
-**Wither làm mất thuộc tính khác.** **withId** chỉ truyền ID mới và bỏ quên **name** hoặc relationship. Mỗi wither phải dựng lại đối tượng với toàn bộ trạng thái cần giữ.
+**Wither drops other properties.** **withId** only passes the new ID and forgets **name** or relationships. Every wither must reconstruct the object with all state that needs to be preserved.
 
-**Tiếp tục dùng instance trước khi lưu.** Mã gọi bỏ qua đối tượng được **repository.save()** trả về. Với entity bất biến, hãy gán kết quả trả về vào biến mới hoặc thay thế tham chiếu đang quản lý.
+**Continuing to use the pre-save instance.** Calling code ignores the object returned by **repository.save()**. With immutable entities, assign the returned result to a new variable or replace the managed reference.
 
-**Collection vẫn có thể bị sửa đổi.** Trường **final List<Movie>** chỉ ngăn thay thế tham chiếu; nó không ngăn thêm hoặc xóa phần tử. Hãy dùng bản sao không thể sửa đổi như **List.copyOf** và không trả về collection mutable.
+**Collections remain modifiable.** A **final List<Movie>** field only prevents reassigning the reference; it does not prevent adding or removing elements. Use an unmodifiable copy such as **List.copyOf** and never return a mutable collection.
 
-**Dùng wither như một setter.** Không đặt logic sửa trạng thái tại chỗ trong wither. Hãy tạo instance mới và giữ nguyên đối tượng ban đầu.
+**Using a wither like a setter.** Do not place in-place state-mutation logic inside a wither. Create a new instance and leave the original object untouched.
 
-**Không lưu lại entity mới sau khi cập nhật.** Các phương thức miền như **withMovie** trả về object mới. Nếu không nhận kết quả, thay đổi không xuất hiện trong graph được gửi tới repository.
+**Forgetting to save the new entity after updating.** Domain methods like **withMovie** return a new object. If you do not capture the result, the changes will not appear in the graph sent to the repository.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Vì sao constructor materialization phù hợp với entity có các trường **final**?
-2. Khi nào cần đánh dấu constructor bằng **@PersistenceCreator**?
-3. Vì sao entity có **@Id @GeneratedValue** nên cung cấp **withId** nếu ID là trường bất biến?
-4. Sau khi gọi **repository.save(candidate)**, vì sao cần dùng instance được trả về?
-5. Vì sao khai báo collection là **final** chưa đủ để bảo đảm tính bất biến?
+1. Why does constructor materialization fit entities with **final** fields?
+2. When should a constructor be annotated with **@PersistenceCreator**?
+3. Why should an entity with **@Id @GeneratedValue** provide **withId** if the ID is an immutable field?
+4. After calling **repository.save(candidate)**, why do you need to use the returned instance?
+5. Why is declaring a collection as **final** insufficient to guarantee immutability?
 
-**Bài tập thực hành:** Thiết kế entity bất biến **Author** có ID được Neo4j sinh, tên tác giả và danh sách **Book** mà tác giả viết. Tạo constructor persistence nhận đủ các thuộc tính, thêm **withId** để nhận ID sinh ra và **withBook** để trả về một **Author** mới có danh sách sách đã cập nhật. Viết repository lưu tác giả mới, sau đó dùng instance trả về để đọc ID. Kiểm tra rằng entity ban đầu vẫn giữ ID **null** và danh sách sách cũ không thay đổi.
+**Practice Exercise:** Design an immutable **Author** entity with a Neo4j-generated ID, the author's name, and a list of **Book** entities written by the author. Create a persistence constructor accepting all properties, add **withId** to receive the generated ID, and add **withBook** to return a new **Author** with the updated book list. Write a repository to save a new author, then use the returned instance to read the ID. Verify that the original entity still has a **null** ID and its old book list remains unchanged.

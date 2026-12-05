@@ -1,42 +1,42 @@
-# MERGE, uniqueness constraint và yêu cầu ghi đồng thời
+# MERGE, Uniqueness Constraints, and Concurrent Write Requirements
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng dùng Spring Data Neo4j (SDN), nhiều request có thể cùng tạo hoặc cập nhật một node. Ví dụ, hai request đăng ký cùng một tài khoản, hai worker nhập cùng một khách hàng từ nguồn dữ liệu ngoài, hoặc nhiều giao dịch cùng cập nhật số lượng tồn kho. Nếu chỉ kiểm tra dữ liệu trước khi ghi, các transaction chạy đồng thời có thể cùng nhìn thấy trạng thái chưa tồn tại rồi tạo dữ liệu trùng.
+In an application using Spring Data Neo4j (SDN), multiple requests can concurrently create or update a node. For example, two requests register the same account, two workers import the same customer from an external data source, or multiple transactions update inventory counts concurrently. If you only check data before writing, concurrent transactions can both observe the non-existent state and create duplicate data.
 
-Cypher cung cấp `MERGE` để tìm một pattern hoặc tạo pattern nếu chưa có. Tuy nhiên, `MERGE` không tự thay thế các ràng buộc dữ liệu và cơ chế kiểm soát đồng thời. Muốn bảo đảm một định danh chỉ xuất hiện một lần, cần kết hợp pattern `MERGE` đúng với uniqueness constraint. Với thao tác cập nhật cùng một node, cần hiểu thêm lock, lost update, optimistic locking và deadlock.
+Cypher provides `MERGE` to match a pattern or create it if it does not exist. However, `MERGE` does not replace data constraints and concurrency control mechanisms. To guarantee an identifier appears only once, combine the right `MERGE` pattern with a uniqueness constraint. For operations updating the same node, you also need to understand locks, lost updates, optimistic locking, and deadlocks.
 
-Bài học này trình bày cách thiết kế khóa định danh, tạo constraint, viết `MERGE` an toàn, xử lý nhiều transaction đồng thời và kiểm thử các tình huống tranh chấp trong ứng dụng SDN.
+This lesson covers how to design identity keys, create constraints, write safe `MERGE` queries, handle concurrent transactions, and test contention scenarios in an SDN application.
 
-## 1. Vì sao MERGE cần uniqueness constraint?
+## 1. Why Does MERGE Need a Uniqueness Constraint?
 
-`MERGE` kết hợp hành vi của `MATCH` và `CREATE`:
+`MERGE` combines the behavior of `MATCH` and `CREATE`:
 
-- Nếu pattern chính xác đã tồn tại, `MERGE` khớp pattern đó và gán vào biến.
-- Nếu pattern không tồn tại, `MERGE` tạo pattern rồi gán vào biến.
-- `ON CREATE` và `ON MATCH` cho phép thực hiện các cập nhật khác nhau tùy kết quả khớp hay tạo mới.
+- If the exact pattern already exists, `MERGE` matches that pattern and binds it to the variable.
+- If the pattern does not exist, `MERGE` creates the pattern and binds it to the variable.
+- `ON CREATE` and `ON MATCH` allow different updates depending on whether the pattern matched or was newly created.
 
-Ví dụ, tìm hoặc tạo khách hàng theo email:
+For example, finding or creating a customer by email:
 
 ```cypher
 MERGE (c:Customer {email: $email})
 RETURN c
 ```
 
-Khi chạy tuần tự, lần đầu có thể tạo node; lần tiếp theo với cùng email sẽ tìm thấy node đã có. Nhưng trong tải đồng thời, hai transaction có thể cùng kiểm tra khi node chưa tồn tại. Nếu không có uniqueness constraint, cả hai có thể tạo hai node cùng email.
+When run sequentially, the first call may create the node; the next call with the same email finds the existing node. However, under concurrent load, two transactions can check while the node does not exist yet. Without a uniqueness constraint, both can create two nodes with the same email.
 
-Vì vậy, cần phân biệt hai yêu cầu:
+Therefore, distinguish the two requirements:
 
-- `MERGE` mô tả cách tìm hoặc tạo pattern.
-- Uniqueness constraint buộc database không chấp nhận dữ liệu vi phạm quy tắc duy nhất, kể cả khi nhiều transaction ghi cùng lúc.
+- `MERGE` describes how to match or create a pattern.
+- A uniqueness constraint forces the database to reject data violating uniqueness rules, even when multiple transactions write at the same time.
 
-Neo4j khuyến nghị tạo constraint trên các property định danh trước khi dùng `MERGE` cho dữ liệu cần duy nhất. Constraint vừa bảo vệ tính toàn vẹn, vừa được hỗ trợ bởi index để tăng hiệu quả tìm kiếm khi merge.
+Neo4j recommends creating constraints on identifying properties before using `MERGE` for data that must be unique. Constraints both protect integrity and are backed by indexes to speed up lookups during merges.
 
-## 2. Xác định property định danh ổn định
+## 2. Identifying Stable Identity Properties
 
-Không nên đưa mọi property của entity vào pattern `MERGE`. Pattern nên chứa các property xác định danh tính của node theo nghiệp vụ và không thay đổi trong vòng đời của nó.
+Do not place every property of an entity into the `MERGE` pattern. The pattern should contain the properties that define the node's business identity and do not change during its lifecycle.
 
-Ví dụ, khách hàng được nhận diện bởi email trong phạm vi tenant:
+For example, a customer is identified by email within a tenant scope:
 
 ```cypher
 MERGE (c:Customer {
@@ -49,14 +49,14 @@ SET c.name = $name,
 RETURN c
 ```
 
-Trong ví dụ:
+In this example:
 
-- `tenantId` và `email` xác định danh tính khách hàng.
-- `name` là dữ liệu có thể thay đổi nên được cập nhật bằng `SET`.
-- `createdAt` chỉ được đặt khi node được tạo.
-- `updatedAt` được cập nhật khi query chạy.
+- `tenantId` and `email` define the customer's identity.
+- `name` is mutable data, so it is updated via `SET`.
+- `createdAt` is set only when the node is created.
+- `updatedAt` is updated whenever the query runs.
 
-Nếu đưa `name` vào pattern:
+If `name` is placed in the pattern:
 
 ```cypher
 MERGE (c:Customer {
@@ -67,23 +67,23 @@ MERGE (c:Customer {
 RETURN c
 ```
 
-khi tên thay đổi, pattern không còn khớp node cũ. Neo4j có thể tạo node khác thay vì cập nhật khách hàng hiện có. Đây là lỗi mô hình hóa identity thường gặp.
+when the name changes, the pattern no longer matches the old node. Neo4j can create another node instead of updating the existing customer. This is a common identity modeling mistake.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Chọn property hoặc tổ hợp property đại diện cho định danh nghiệp vụ.
-2. Bảo đảm các giá trị định danh được cung cấp và không null.
-3. Tạo uniqueness constraint tương ứng.
-4. Chỉ đưa các property định danh vào pattern `MERGE`.
-5. Đưa property có thể thay đổi vào `ON CREATE`, `ON MATCH` hoặc `SET`.
+1. Choose the property or combination of properties representing business identity.
+2. Ensure identifying values are provided and non-null.
+3. Create the corresponding uniqueness constraint.
+4. Put only the identifying properties in the `MERGE` pattern.
+5. Put mutable properties in `ON CREATE`, `ON MATCH`, or `SET`.
 
-Trong entity SDN, `@Id` xác định identity mà mapping sử dụng, nhưng không nên giả định annotation này tự tạo uniqueness constraint trong Neo4j. Constraint là quy tắc schema của database; hãy triển khai nó bằng migration hoặc lệnh Cypher quản lý schema. Nếu dùng ID do ứng dụng cấp làm khóa merge, hãy tạo constraint cho property ID đó.
+In an SDN entity, `@Id` defines the identity used by mapping, but you should not assume this annotation automatically creates a uniqueness constraint in Neo4j. Constraints are database schema rules; deploy them via migrations or schema management Cypher commands. If using an application-assigned ID as the merge key, create a constraint for that ID property.
 
-`MERGE` không chấp nhận giá trị property `null` trong pattern. Nếu `email` hoặc `tenantId` có thể thiếu, hãy xác thực đầu vào trước khi chạy query và xác định rõ chính sách định danh cho trường hợp đó.
+`MERGE` does not allow `null` property values in a pattern. If `email` or `tenantId` may be missing, validate inputs before running the query and define a clear identity policy for that case.
 
-## 3. Tạo uniqueness constraint cho node
+## 3. Creating Uniqueness Constraints for Nodes
 
-Với email duy nhất trên toàn bộ label `Customer`, tạo constraint:
+For an email unique across the entire `Customer` label, create a constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_email_unique IF NOT EXISTS
@@ -91,7 +91,7 @@ FOR (c:Customer)
 REQUIRE c.email IS UNIQUE;
 ```
 
-Với hệ thống multi-tenant, email có thể trùng giữa hai tenant nhưng không được trùng trong cùng tenant. Khi đó dùng composite uniqueness constraint:
+In a multi-tenant system, an email may appear in two different tenants but must not duplicate within the same tenant. In that case, use a composite uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_tenant_email_unique IF NOT EXISTS
@@ -99,23 +99,23 @@ FOR (c:Customer)
 REQUIRE (c.tenantId, c.email) IS UNIQUE;
 ```
 
-Constraint composite bảo đảm tổ hợp `tenantId + email` là duy nhất trong các node mang label `Customer`. Cùng một email ở hai tenant khác nhau vẫn có thể tồn tại.
+A composite constraint ensures the combination `tenantId + email` is unique among nodes with label `Customer`. The same email in two different tenants can still exist.
 
-Có thể kiểm tra constraint đã được tạo:
+You can inspect created constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Các lệnh tạo constraint thường được quản lý qua migration hoặc quy trình triển khai schema. Không nên để mỗi request nghiệp vụ tự tạo constraint trong lúc chạy.
+Constraint creation statements are typically managed through migrations or schema deployment pipelines. Do not let each business request create constraints at runtime.
 
-### Uniqueness constraint không tự bắt buộc property phải tồn tại
+### Uniqueness Constraints Do Not Automatically Enforce Property Existence
 
-Property uniqueness constraint bảo đảm giá trị không trùng khi property có mặt, nhưng không yêu cầu mọi node mang label phải có property đó. Node thiếu một property trong tập constraint có thể nằm ngoài phạm vi bảo đảm duy nhất.
+A property uniqueness constraint guarantees no duplicate values when the property is present, but it does not require every node with that label to have the property. A node missing a property in the constraint set may fall outside the uniqueness guarantee.
 
-Nếu cần vừa bắt buộc property tồn tại vừa duy nhất, hãy xem xét key constraint khi edition và phiên bản Neo4j hỗ trợ. Key constraint là tính năng Enterprise; property existence constraint cũng phụ thuộc edition. Nếu không có loại constraint phù hợp, cần xác thực bắt buộc ở tầng ứng dụng và kiểm tra dữ liệu trong quy trình nhập.
+If you need both property existence and uniqueness, consider a key constraint when your Neo4j edition and version support it. Key constraints are an Enterprise feature; property existence constraints also depend on edition. If the appropriate constraint type is unavailable, enforce required fields via application validation and check data in import pipelines.
 
-Ví dụ key constraint trên node:
+Example node key constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_external_id_key IF NOT EXISTS
@@ -123,11 +123,11 @@ FOR (c:Customer)
 REQUIRE c.externalId IS NODE KEY;
 ```
 
-Trước khi dùng cú pháp này, xác nhận Neo4j edition có hỗ trợ node key constraint. Với nhiều hệ thống, property uniqueness constraint kết hợp validation đầu vào đã đáp ứng yêu cầu.
+Before using this syntax, verify that your Neo4j edition supports node key constraints. For many systems, a property uniqueness constraint combined with input validation already meets requirements.
 
-### Xử lý dữ liệu trùng trước khi tạo constraint
+### Handling Duplicate Data Before Creating Constraints
 
-Nếu graph đã có dữ liệu trùng, việc tạo uniqueness constraint sẽ thất bại. Hãy phát hiện các nhóm trùng trước:
+If the graph already contains duplicate data, creating a uniqueness constraint will fail. Detect duplicate groups first:
 
 ```cypher
 MATCH (c:Customer)
@@ -141,13 +141,13 @@ RETURN tenantId, email, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Sau khi phát hiện, cần quyết định node nào được giữ, node nào cần hợp nhất relationship và dữ liệu nào cần di chuyển. Không xóa node trùng một cách máy móc vì các node đó có thể đang có những relationship khác nhau.
+After detection, decide which node to keep, which relationships to merge, and which data to migrate. Do not mechanically delete duplicate nodes because those nodes may hold different relationships.
 
-Tạo constraint là thao tác schema có thể phải quét dữ liệu hiện có và mất thời gian. Hãy chạy migration trong cửa sổ triển khai phù hợp và xác minh kết quả sau khi tạo.
+Creating a constraint is a schema operation that may scan existing data and take time. Run migrations during an appropriate deployment window and verify the result afterward.
 
-## 4. MERGE cùng uniqueness constraint khi có request đồng thời
+## 4. MERGE with Uniqueness Constraints Under Concurrent Requests
 
-Giả sử hai request cùng đăng ký khách hàng có `tenantId = T-01` và `email = an@example.com`.
+Suppose two requests concurrently register a customer with `tenantId = T-01` and `email = an@example.com`.
 
 ```mermaid
 sequenceDiagram
@@ -161,15 +161,15 @@ sequenceDiagram
     DB-->>B: Match same Customer or report conflict
 ```
 
-Khi composite uniqueness constraint tồn tại, Neo4j bảo vệ tổ hợp định danh khỏi việc tạo hai node trùng. Database phối hợp các thao tác cạnh tranh dựa trên constraint/index; transaction có thể phải chờ hoặc nhận lỗi xung đột tùy tình huống và trạng thái commit.
+When a composite uniqueness constraint exists, Neo4j protects the identity combination against creating two duplicate nodes. The database coordinates competing operations using the constraint/index; a transaction may have to wait or receive a conflict error depending on the situation and commit state.
 
-Điểm quan trọng là ứng dụng không được tự giả định hai request luôn nhận cùng một kết quả ngay lập tức. Cần xử lý kết quả hoặc lỗi theo hợp đồng nghiệp vụ: đọc lại node theo khóa duy nhất nếu cần, hoặc retry transaction khi lỗi được xác định là transient và có thể retry an toàn.
+The key point is that the application must not assume both requests always receive the exact same result immediately. Handle the outcome or error per your business contract: re-read the node by its unique key if needed, or retry the transaction when the error is confirmed transient and safe to retry.
 
-Nếu không có constraint, `MERGE` một mình không đủ để bảo đảm node duy nhất dưới tải ghi đồng thời. Đây là lý do cần bảo vệ định danh ngay ở database thay vì chỉ kiểm tra ở service.
+Without a constraint, `MERGE` alone is not enough to guarantee node uniqueness under concurrent writes. That is why identity must be protected directly at the database level rather than only checking in the service.
 
-## 5. Viết MERGE với ON CREATE và ON MATCH
+## 5. Writing MERGE with ON CREATE and ON MATCH
 
-Một mẫu upsert thường dùng:
+A common upsert pattern:
 
 ```cypher
 MERGE (c:Customer {
@@ -187,21 +187,21 @@ SET
 RETURN c
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `ON CREATE SET` chỉ chạy khi node mới được tạo.
-- `ON MATCH SET` chỉ chạy khi pattern đã khớp.
-- `SET` sau hai nhánh chạy cho cả node mới và node đã có.
+- `ON CREATE SET` runs only when a new node is created.
+- `ON MATCH SET` runs only when the pattern already matched.
+- `SET` after both branches runs for both new and existing nodes.
 
-Không nên đặt property mutable vào pattern định danh. Nếu cần cập nhật chúng, dùng `SET` sau `MERGE` hoặc nhánh `ON MATCH`.
+Do not place mutable properties in the identity pattern. If they need updating, use `SET` after `MERGE` or the `ON MATCH` branch.
 
-Cũng cần phân biệt idempotency của việc tạo node với idempotency của toàn bộ nghiệp vụ. `MERGE` cùng constraint giúp tránh tạo node trùng, nhưng `ON MATCH SET c.lastSeenAt = datetime()` vẫn thay đổi dữ liệu ở mỗi lần retry. Nếu nghiệp vụ cần một thao tác có thể chạy lại mà không tạo side effect lặp, hãy thiết kế các cập nhật và event đi kèm theo khóa idempotency riêng.
+Also distinguish the idempotency of node creation from the idempotency of the overall business operation. `MERGE` with a constraint avoids creating duplicate nodes, yet `ON MATCH SET c.lastSeenAt = datetime()` still mutates data on every retry. If business logic requires an operation that can rerun without repeated side effects, design updates and accompanying events with a dedicated idempotency key.
 
-## 6. MERGE trên full pattern và nguy cơ tạo node ngoài ý muốn
+## 6. MERGE on a Full Pattern and the Risk of Unintended Nodes
 
-Khi dùng `MERGE` trên một pattern gồm nhiều node và relationship, Neo4j tìm hoặc tạo toàn bộ pattern. Nó không tự ghép một phần pattern đã có với phần còn thiếu theo cách người viết có thể mong đợi.
+When using `MERGE` on a pattern containing multiple nodes and relationships, Neo4j matches or creates the entire pattern. It does not automatically combine an existing partial pattern with the missing parts in the way a writer might expect.
 
-Ví dụ:
+Example:
 
 ```cypher
 MERGE (c:Customer {email: $email})
@@ -210,7 +210,7 @@ MERGE (c:Customer {email: $email})
 RETURN c, o
 ```
 
-Nếu node Customer đã tồn tại nhưng Order chưa tồn tại, toàn bộ pattern không khớp nên `MERGE` có thể cố tạo cả pattern mới. Khi đã có uniqueness constraint trên email, phần Customer mới xung đột với node cũ và query có thể thất bại thay vì tự ghép node cũ vào pattern. Để kiểm soát rõ từng thực thể, tách thành các bước:
+If the Customer node already exists but Order does not exist yet, the entire pattern fails to match, so `MERGE` may attempt to create a whole new pattern. When a uniqueness constraint already exists on email, the new Customer part conflicts with the existing node and the query can fail instead of attaching the existing node to the pattern. To control each entity explicitly, split into separate steps:
 
 ```cypher
 MERGE (c:Customer {email: $email})
@@ -219,17 +219,17 @@ MERGE (c)-[:PLACED]->(o)
 RETURN c, o
 ```
 
-Mỗi node có khóa định danh riêng và cần uniqueness constraint tương ứng. Relationship được merge sau khi hai endpoint đã được bind.
+Each node has its own identity key and requires a corresponding uniqueness constraint. The relationship is merged after both endpoints have been bound.
 
-Cách tách này giúp query rõ ràng hơn và tránh dùng thuộc tính của node khác làm một phần của pattern identity. Nếu nhiều transaction cùng thao tác với nhiều node, hãy thống nhất thứ tự xử lý để giảm khả năng deadlock.
+Splitting this way makes the query clearer and avoids using another node's properties as part of pattern identity. If multiple transactions touch multiple nodes concurrently, standardize processing order to reduce deadlock likelihood.
 
-## 7. MERGE relationship giữa hai node đã được MATCH
+## 7. MERGE a Relationship Between Two Already MATCHed Nodes
 
-Có một điểm quan trọng cần phân biệt giữa merge node và merge relationship.
+There is an important distinction between merging nodes and merging relationships.
 
-Với node, hãy dùng uniqueness constraint trên property định danh để bảo vệ trước concurrent creation.
+For nodes, use a uniqueness constraint on identifying properties to protect against concurrent creation.
 
-Với relationship giữa hai endpoint đã được tìm và bind trước, Neo4j có cơ chế locking riêng cho `MERGE`. Ví dụ:
+For a relationship between two previously matched and bound endpoints, Neo4j has a dedicated locking mechanism for `MERGE`. Example:
 
 ```cypher
 MATCH (c:Customer {externalId: $customerId})
@@ -239,11 +239,11 @@ ON CREATE SET r.createdAt = datetime()
 RETURN r
 ```
 
-Trong trường hợp này, hai endpoint `c` và `g` đã được MATCH trước khi merge relationship. Khi chưa có relationship, Neo4j lấy exclusive lock trên hai node đầu cuối rồi kiểm tra lại pattern để xử lý race condition. Cơ chế đó tuần tự hóa các thao tác merge relationship đồng thời trên cùng hai endpoint.
+In this case, both endpoints `c` and `g` are MATCHed before merging the relationship. When the relationship does not exist yet, Neo4j acquires exclusive locks on both endpoint nodes and re-checks the pattern to handle race conditions. That mechanism serializes concurrent relationship merges between the same two endpoints.
 
-Đây là hành vi riêng của mẫu relationship MERGE với hai endpoint đã bind. Không suy rộng rằng mọi pattern MERGE phức tạp đều tự bảo đảm uniqueness của tất cả node bên trong.
+This is specific behavior for the relationship `MERGE` pattern with two bound endpoints. Do not generalize that every complex `MERGE` pattern automatically guarantees uniqueness of all inner nodes.
 
-Cypher không có constraint tổng quát chỉ giới hạn một relationship theo cặp endpoint và type. Nếu domain cần định danh riêng cho từng relationship, có thể gán một property ID cho relationship và tạo uniqueness constraint trên property đó nếu phiên bản Neo4j hỗ trợ relationship uniqueness constraints:
+Cypher does not have a general constraint limiting a single relationship per endpoint pair and type. If the domain needs an individual identifier per relationship, you can assign an ID property to the relationship and create a uniqueness constraint on that property if your Neo4j version supports relationship uniqueness constraints:
 
 ```cypher
 CREATE CONSTRAINT membership_link_id_unique IF NOT EXISTS
@@ -251,17 +251,17 @@ FOR ()-[r:MEMBER_OF]-()
 REQUIRE r.linkId IS UNIQUE;
 ```
 
-Constraint này bảo đảm `linkId` duy nhất trong các relationship type `MEMBER_OF`; nó không tự diễn đạt quy tắc duy nhất theo cặp node nguồn/đích nếu không có một ID đại diện cho cặp đó. Nếu cùng hai node được phép có nhiều relationship `MEMBER_OF` mang ý nghĩa khác nhau, hãy mô hình hóa rõ từng loại quan hệ và định danh của chúng.
+This constraint guarantees `linkId` is unique among `MEMBER_OF` relationships; it does not by itself express uniqueness per source/target node pair unless an ID represents that pair. If the same two nodes are allowed to have multiple `MEMBER_OF` relationships with distinct meanings, explicitly model each relationship type and its identity.
 
-Nếu graph đã có relationship trùng, `MERGE` không tự xóa hoặc hợp nhất các cạnh trùng đó. Cần kiểm tra và làm sạch dữ liệu hiện tại riêng.
+If the graph already has duplicate relationships, `MERGE` does not automatically delete or consolidate those duplicates. Existing data must be inspected and cleaned separately.
 
-## 8. Uniqueness constraint không thay thế kiểm soát lost update
+## 8. Uniqueness Constraints Do Not Replace Lost Update Control
 
-Constraint ngăn dữ liệu vi phạm quy tắc duy nhất. Nó không giải quyết mọi xung đột khi nhiều transaction cùng cập nhật property trên một node đã tồn tại.
+Constraints prevent data from violating uniqueness rules. They do not resolve all conflicts when multiple transactions concurrently update properties on an existing node.
 
-Ví dụ, tồn kho hiện là 10. Hai request cùng đọc giá trị 10, mỗi request giảm 3, rồi ghi lại 7. Nếu cả hai ghi dựa trên giá trị đã đọc trước đó, kết quả cuối có thể là 7 thay vì 4. Đây là lost update.
+For example, current stock is 10. Two requests both read 10, each subtracts 3, and both write back 7. If both write based on the previously read value, the final result can be 7 instead of 4. This is a lost update.
 
-Với một phép cập nhật số học trực tiếp trên cùng property, Cypher có thể lấy write lock trước khi đọc giá trị bên phải của phép gán:
+For a direct arithmetic update on the same property, Cypher can acquire a write lock before reading the right-hand side value of the assignment:
 
 ```cypher
 MATCH (i:Inventory {sku: $sku})
@@ -269,15 +269,15 @@ SET i.reserved = i.reserved + $quantity
 RETURN i.reserved AS reserved
 ```
 
-Biểu thức `i.reserved + $quantity` có phụ thuộc trực tiếp vào property đang cập nhật, cho phép Neo4j áp dụng locking để tránh lost update cho kiểu cập nhật này.
+The expression `i.reserved + $quantity` directly depends on the property being updated, allowing Neo4j to apply locking to avoid lost updates for this kind of update.
 
-Ngược lại, nếu query đọc property ở một mệnh đề trước rồi đưa giá trị đó vào biến, sau đó mới ghi, lock tự động có thể không được lấy trước khi đọc. Khi đó, cần thiết kế lại thao tác hoặc dùng cơ chế khóa/optimistic locking phù hợp.
+Conversely, if the query reads the property in an earlier clause into a variable and writes later, automatic locking may not be acquired before the read. In that case, redesign the operation or use an appropriate locking/optimistic locking mechanism.
 
-Đừng thay thế một phép cập nhật nguyên tử bằng quy trình “đọc entity vào Java, tính giá trị mới, rồi save” khi nhiều request có thể cập nhật cùng một bản ghi. Hãy xác định rõ invariant cần giữ và chọn cách cập nhật phù hợp.
+Do not replace an atomic update with a "read entity into Java, compute new value, then save" flow when multiple requests can update the same record. Clearly define the invariant to preserve and choose an appropriate update method.
 
-## 9. Optimistic locking với @Version trong SDN
+## 9. Optimistic Locking with @Version in SDN
 
-Spring Data Neo4j hỗ trợ optimistic locking qua `@Version`. Cách này hữu ích khi ứng dụng đọc entity, xử lý trong Java rồi lưu lại, đồng thời muốn phát hiện một transaction khác đã cập nhật entity trong lúc đó.
+Spring Data Neo4j supports optimistic locking via `@Version`. This is useful when the application reads an entity, processes in Java, and saves back, while wanting to detect if another transaction updated the entity in the meantime.
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -295,27 +295,27 @@ public class Inventory {
 
     private long available;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-SDN quản lý version khi lưu entity. Nếu hai transaction đọc cùng một version, transaction lưu trước cập nhật version. Khi transaction còn lại cố lưu một bản entity cũ, SDN phát hiện version không còn khớp và báo lỗi optimistic locking, thường được biểu diễn bằng `OptimisticLockingFailureException`.
+SDN manages the version when saving the entity. If two transactions read the same version, the transaction that saves first updates the version. When the other transaction tries to save a stale entity copy, SDN detects that the version no longer matches and reports an optimistic locking error, typically represented by `OptimisticLockingFailureException`.
 
-Ứng dụng có thể xử lý bằng cách đọc lại entity mới nhất, tính lại thay đổi và thử lại nếu nghiệp vụ cho phép. Không nên tự động ghi đè bản mới bằng dữ liệu cũ vì như vậy sẽ loại bỏ mục đích của optimistic locking.
+The application can handle this by re-reading the latest entity, recomputing the change, and retrying if business rules permit. Do not automatically overwrite the newer version with stale data, as that defeats the purpose of optimistic locking.
 
-Phân biệt:
+Distinguish:
 
-| Cơ chế | Bảo vệ điều gì? |
+| Mechanism | What Does It Protect? |
 |---|---|
-| Uniqueness constraint | Không cho phép hai node/relationship có cùng property định danh trong phạm vi constraint |
-| `MERGE` | Tìm hoặc tạo pattern; kết hợp constraint để bảo vệ node identity khi ghi đồng thời |
-| `@Version` | Phát hiện entity đã bị thay đổi kể từ lúc được đọc trước khi SDN lưu |
-| Transaction | Gom thao tác thành đơn vị commit/rollback |
-| Lock | Điều phối các thao tác ghi cạnh tranh trên cùng dữ liệu |
+| Uniqueness constraint | Disallows two nodes/relationships with the same identifying property within constraint scope |
+| `MERGE` | Matches or creates a pattern; combined with constraints to protect node identity under concurrent writes |
+| `@Version` | Detects that an entity changed since it was read before SDN saves |
+| Transaction | Groups operations into a commit/rollback unit |
+| Lock | Coordinates competing write operations on the same data |
 
-`@Version` áp dụng cho luồng persistence entity được SDN quản lý. Custom Cypher tự ghi entity không tự động được bảo vệ theo cùng cách; nếu query custom cần optimistic locking, phải tự đưa version mong đợi vào điều kiện và tăng version trong cùng câu lệnh.
+`@Version` applies to the SDN-managed entity persistence flow. Custom Cypher writing directly to entities is not automatically protected the same way; if a custom query needs optimistic locking, include the expected version in the condition and increment the version in the same statement.
 
-Ví dụ ý tưởng cho custom Cypher:
+Illustrative example for custom Cypher:
 
 ```cypher
 MATCH (i:Inventory {sku: $sku})
@@ -325,11 +325,11 @@ SET i.available = $available,
 RETURN i
 ```
 
-Nếu không có record trả về, service cần phân biệt entity không tồn tại với version đã thay đổi, thường bằng một bước đọc kiểm tra hoặc một quy tắc lỗi thống nhất.
+If no record is returned, the service needs to distinguish between a missing entity and a changed version, typically via a verification read or a consistent error rule.
 
-## 10. Transaction trong ứng dụng SDN
+## 10. Transactions in an SDN Application
 
-`@Transactional` ở service giúp các thao tác repository hoặc `Neo4jClient` tham gia cùng transaction Neo4j khi dùng đúng transaction manager.
+`@Transactional` on a service lets repository or `Neo4jClient` operations participate in the same Neo4j transaction when using the right transaction manager.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -356,7 +356,7 @@ public class CustomerRegistrationService {
 }
 ```
 
-Repository có custom query:
+Repository with custom query:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -377,79 +377,79 @@ public interface CustomerRepository
 }
 ```
 
-Đảm bảo uniqueness constraint composite trên `Customer(tenantId, email)` đã được triển khai. Nếu không, transaction annotation không tự ngăn hai request tạo node trùng.
+Ensure the composite uniqueness constraint on `Customer(tenantId, email)` is deployed. Otherwise, the transaction annotation alone does not prevent two requests from creating duplicate nodes.
 
-Neo4j mặc định dùng read-committed isolation. Một transaction đọc node không tự động ngăn transaction khác ghi node đó trước khi transaction đầu kết thúc. Do đó:
+Neo4j uses read-committed isolation by default. A transaction reading a node does not automatically prevent another transaction from writing to that node before the first transaction completes. Therefore:
 
-- Transaction bảo đảm nhóm thao tác commit/rollback theo ranh giới đã chọn.
-- Constraint bảo vệ quy tắc dữ liệu như uniqueness.
-- Lock và optimistic locking giải quyết các dạng tranh chấp cập nhật cụ thể.
-- Không nên giả định chỉ cần thêm `@Transactional` là mọi thao tác đồng thời đã được tuần tự hóa.
+- Transactions guarantee a group of operations commits/rolls back along chosen boundaries.
+- Constraints enforce data rules such as uniqueness.
+- Locks and optimistic locking resolve specific forms of update contention.
+- Do not assume merely adding `@Transactional` serializes all concurrent operations.
 
-Khi ứng dụng có nhiều transaction manager, cần bảo đảm service dùng manager quản lý Neo4j. Cũng cần nhớ lời gọi nội bộ trong cùng bean có thể bỏ qua proxy transaction ở proxy mode; hãy đặt ranh giới transaction tại method được gọi qua Spring proxy hoặc dùng API transaction tường minh.
+When an application has multiple transaction managers, ensure the service uses the manager governing Neo4j. Also remember that internal self-calls within the same bean can bypass the transaction proxy in proxy mode; place transaction boundaries on methods called through the Spring proxy or use explicit transaction APIs.
 
-## 11. Deadlock, lock contention và retry
+## 11. Deadlocks, Lock Contention, and Retries
 
-Khi nhiều transaction cập nhật cùng node hoặc relationship, một transaction có thể phải chờ lock do transaction khác giữ. Nếu các transaction giữ lock theo thứ tự khác nhau và chờ lẫn nhau, deadlock có thể xảy ra.
+When multiple transactions update the same node or relationship, one transaction may have to wait for a lock held by another. If transactions hold locks in different orders and wait for each other, a deadlock can occur.
 
-Ví dụ:
+Example:
 
-- Transaction A khóa node Customer rồi chờ node Account.
-- Transaction B khóa node Account rồi chờ node Customer.
-- Không transaction nào có thể tiếp tục cho đến khi Neo4j phát hiện deadlock và hủy một transaction.
+- Transaction A locks the Customer node and then waits for the Account node.
+- Transaction B locks the Account node and then waits for the Customer node.
+- Neither transaction can proceed until Neo4j detects the deadlock and aborts one transaction.
 
-Để giảm deadlock:
+To reduce deadlocks:
 
-1. Giữ transaction ngắn, không thực hiện gọi mạng hoặc xử lý lâu khi đang giữ lock.
-2. Cập nhật nhiều node theo cùng một thứ tự ổn định.
-3. Tránh để nhiều request cùng ghi một node nóng nếu có thể phân vùng hoặc tuần tự hóa nghiệp vụ.
-4. Chỉ dùng `MERGE` ở nơi cần ngữ nghĩa tìm-hoặc-tạo; tránh dùng nó tràn lan cho các thao tác luôn tạo mới và đã có quy tắc định danh khác.
-5. Theo dõi lock wait, deadlock và các transaction bị hủy.
+1. Keep transactions short; avoid network calls or long processing while holding locks.
+2. Update multiple nodes in the same stable order.
+3. Avoid having many requests write to a hot node if partitioning or business serialization is possible.
+4. Use `MERGE` only where find-or-create semantics are needed; avoid overusing it for operations that always create new records with another identity rule.
+5. Monitor lock waits, deadlocks, and aborted transactions.
 
-Neo4j phát hiện deadlock và hủy một transaction với lỗi transient. Ứng dụng có thể retry công việc đã bị hủy, nhưng nên:
+Neo4j detects deadlocks and aborts one transaction with a transient error. The application can retry the aborted work, but should:
 
-- Giới hạn số lần retry.
-- Chờ một khoảng thời gian ngắn có backoff giữa các lần thử.
-- Retry toàn bộ transaction từ đầu, không tiếp tục dùng transaction đã bị rollback.
-- Chỉ retry khi thao tác có thể chạy lại an toàn.
-- Không retry vô hạn một lỗi dữ liệu cố định như vi phạm uniqueness do đầu vào sai.
+- Limit the number of retries.
+- Wait a short period with backoff between attempts.
+- Retry the entire transaction from the start; do not keep using a rolled-back transaction.
+- Retry only when the operation can safely run again.
+- Never infinitely retry deterministic data errors such as uniqueness violations caused by invalid input.
 
-Với lỗi uniqueness khi hai request cạnh tranh tạo cùng định danh, hãy đọc lại node theo khóa duy nhất hoặc trả kết quả phù hợp với nghiệp vụ. Đừng xử lý mọi constraint violation như deadlock transient.
+For uniqueness errors when two requests race to create the same identifier, re-read the node by its unique key or return a result matching business rules. Do not treat every constraint violation as a transient deadlock.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Nghĩ `MERGE` tự bảo đảm node duy nhất trong mọi concurrent write | Có thể tạo node trùng khi thiếu constraint | Tạo uniqueness constraint trên property định danh |
-| Chỉ kiểm tra bằng `MATCH` rồi mới `CREATE` | Hai transaction có thể cùng thấy chưa có node | Dùng `MERGE` cùng constraint |
-| Đưa tên hoặc trạng thái vào pattern định danh | Thay đổi thuộc tính có thể tạo node mới | Chỉ dùng khóa identity bất biến trong pattern |
-| Không xử lý null trong khóa `MERGE` | Query có thể thất bại | Validate khóa trước khi gọi Cypher |
-| Dùng uniqueness constraint nhưng không kiểm tra dữ liệu cũ | Migration constraint thất bại do dữ liệu trùng | Phát hiện và hợp nhất dữ liệu trước |
-| Cho rằng constraint bắt buộc mọi node có property | Node thiếu property có thể nằm ngoài uniqueness constraint | Dùng key/existence constraint nếu được hỗ trợ hoặc validation |
-| Merge full pattern khi các node cần identity độc lập | Có thể tạo pattern mới ngoài ý muốn | Tách các node thành từng `MERGE` rồi merge relationship |
-| Merge relationship với endpoint chưa được bind rõ | Khó dự đoán phạm vi match và locking | MATCH endpoint trước, rồi MERGE relationship |
-| Dùng `@Transactional` để ngăn mọi lost update | Transaction không tự bảo đảm serializable isolation | Dùng atomic Cypher update, @Version hoặc locking |
-| Retry toàn bộ request không có idempotency | Tạo side effect lặp | Dùng idempotency key và thao tác có thể chạy lại |
-| Retry lỗi constraint như lỗi transient | Lặp lại lỗi dữ liệu cố định | Phân loại exception trước khi retry |
-| Cập nhật nhiều node theo thứ tự ngẫu nhiên | Tăng nguy cơ deadlock | Chuẩn hóa thứ tự lock/update |
+| Thinking `MERGE` alone guarantees unique nodes across all concurrent writes | Can create duplicate nodes when constraints are missing | Create a uniqueness constraint on identifying properties |
+| Checking with `MATCH` first and then calling `CREATE` | Two transactions can both see no node exists | Use `MERGE` together with a constraint |
+| Putting name or status in the identity pattern | Changing attributes can create a new node | Use only immutable identity keys in the pattern |
+| Not handling nulls in `MERGE` keys | Queries can fail | Validate keys before invoking Cypher |
+| Adding uniqueness constraints without checking legacy data | Constraint migration fails due to duplicates | Detect and merge duplicates beforehand |
+| Assuming constraints require every node to have the property | Nodes missing the property may fall outside the uniqueness constraint | Use key/existence constraints if supported, or validation |
+| Merging a full pattern when nodes need independent identities | Can create unintended new patterns | Split nodes into separate `MERGE` clauses then merge relationships |
+| Merging relationships with unbound endpoints | Hard to predict match scope and locking | MATCH endpoints first, then MERGE the relationship |
+| Using `@Transactional` to prevent all lost updates | Transactions do not automatically provide serializable isolation | Use atomic Cypher updates, `@Version`, or locking |
+| Retrying the entire request without idempotency | Causes repeated side effects | Use an idempotency key and repeatable operations |
+| Retrying constraint errors as transient errors | Repeats deterministic data errors | Classify exceptions before retrying |
+| Updating multiple nodes in random order | Increases deadlock risk | Standardize lock/update ordering |
 
-## 13. Kiểm thử concurrent write
+## 13. Testing Concurrent Writes
 
-Một test repository thông thường chỉ chạy một transaction tại một thời điểm sẽ không phát hiện được mọi race condition. Cần có integration test dùng hai hoặc nhiều transaction độc lập thực thi gần như đồng thời trên cùng khóa định danh.
+A regular repository test running one transaction at a time will not catch all race conditions. You need integration tests running two or more independent transactions nearly simultaneously against the same identity key.
 
-### Kiểm thử node identity
+### Testing Node Identity
 
-Tạo uniqueness constraint trước, sau đó:
+Create the uniqueness constraint first, then:
 
-1. Chuẩn bị một email và tenant chưa tồn tại.
-2. Khởi chạy hai worker với hai transaction độc lập.
-3. Cả hai cùng gọi upsert với cùng `tenantId` và `email`.
-4. Chờ cả hai transaction hoàn tất.
-5. Đếm node Customer theo tổ hợp định danh.
-6. Xác nhận chỉ có một node.
-7. Xác nhận kết quả hoặc lỗi của mỗi request được xử lý theo hợp đồng service.
+1. Prepare an email and tenant that do not exist yet.
+2. Launch two workers with two independent transactions.
+3. Both call upsert with the same `tenantId` and `email`.
+4. Wait for both transactions to complete.
+5. Count Customer nodes matching the identity combination.
+6. Verify there is only one node.
+7. Verify each request's result or error is handled per the service contract.
 
-Query kiểm tra:
+Verification query:
 
 ```cypher
 MATCH (c:Customer {
@@ -459,11 +459,11 @@ MATCH (c:Customer {
 RETURN count(c) AS customerCount
 ```
 
-Kỳ vọng `customerCount = 1`.
+Expect `customerCount = 1`.
 
-### Kiểm thử relationship merge
+### Testing Relationship Merges
 
-Tạo trước hai endpoint node, sau đó cho hai transaction cùng chạy:
+Create two endpoint nodes beforehand, then run two transactions concurrently:
 
 ```cypher
 MATCH (c:Customer {externalId: $customerId})
@@ -471,57 +471,57 @@ MATCH (g:Group {externalId: $groupId})
 MERGE (c)-[:MEMBER_OF]->(g)
 ```
 
-Sau khi hoàn tất, kiểm tra số relationship `MEMBER_OF` giữa hai endpoint. Test cần dùng endpoint đã tồn tại và bind trước để kiểm tra đúng cơ chế locking merge của Neo4j.
+After completion, check the number of `MEMBER_OF` relationships between the two endpoints. The test must use pre-existing, pre-bound endpoints to properly exercise Neo4j's merge locking mechanism.
 
-### Kiểm thử optimistic locking và lost update
+### Testing Optimistic Locking and Lost Updates
 
-1. Đọc cùng một entity Inventory ở hai transaction.
-2. Thay đổi cả hai bản entity độc lập.
-3. Lưu bản thứ nhất.
-4. Thử lưu bản thứ hai với version cũ.
-5. Xác nhận SDN phát hiện optimistic locking conflict.
-6. Đọc lại entity mới nhất và kiểm tra version cùng giá trị.
+1. Read the same Inventory entity in two transactions.
+2. Modify both entity copies independently.
+3. Save the first copy.
+4. Attempt to save the second copy with the stale version.
+5. Verify SDN detects the optimistic locking conflict.
+6. Re-read the latest entity and check both its version and value.
 
-Nếu test cập nhật counter bằng custom Cypher, chạy nhiều transaction tăng giá trị và xác nhận tổng cuối đúng với số lần tăng. So sánh cách cập nhật trực tiếp `SET n.value = n.value + $delta` với cách đọc giá trị ra ứng dụng rồi ghi lại.
+If testing counter updates with custom Cypher, run multiple transactions incrementing the value and verify the final total matches the number of increments. Compare direct updates `SET n.value = n.value + $delta` against reading the value into the application and writing it back.
 
-Không nên dùng một transaction test bao ngoài toàn bộ test method nếu mục tiêu là kiểm tra hai transaction độc lập. Cần bảo đảm các worker thực sự dùng connection/transaction riêng và dữ liệu test được dọn dẹp sau khi kiểm thử.
+Do not wrap the entire test method in a single test transaction if the goal is to test two independent transactions. Ensure workers genuinely use separate connections/transactions and clean up test data afterward.
 
-## 14. Quy trình triển khai an toàn
+## 14. Safe Deployment Workflow
 
-Khi thêm một luồng ghi đồng thời vào hệ thống:
+When adding a concurrent write flow to the system:
 
-1. Xác định identity của node hoặc relationship.
-2. Kiểm tra identity có thể null hay thay đổi không.
-3. Dọn dữ liệu trùng hiện có.
-4. Tạo uniqueness constraint hoặc key constraint phù hợp với edition.
-5. Viết `MERGE` chỉ dựa trên khóa identity.
-6. Đưa thuộc tính mutable vào các nhánh cập nhật.
-7. Chọn transaction boundary cho toàn bộ nghiệp vụ.
-8. Chọn cơ chế xử lý lost update: atomic Cypher update, `@Version` hoặc locking.
-9. Thiết kế retry giới hạn cho lỗi transient và deadlock.
-10. Kiểm thử nhiều transaction độc lập cùng ghi một định danh.
-11. Theo dõi constraint violation, deadlock và lock wait trong môi trường chạy thật.
+1. Define the identity of the node or relationship.
+2. Check whether the identity can be null or mutable.
+3. Clean up existing duplicate data.
+4. Create a uniqueness constraint or key constraint suited to your edition.
+5. Write `MERGE` using only identity keys.
+6. Place mutable attributes in update branches.
+7. Choose transaction boundaries for the full business operation.
+8. Choose a lost-update strategy: atomic Cypher updates, `@Version`, or locking.
+9. Design bounded retries for transient errors and deadlocks.
+10. Test multiple independent transactions writing the same identifier concurrently.
+11. Monitor constraint violations, deadlocks, and lock waits in production.
 
-Hãy ghi rõ quy tắc sở hữu dữ liệu. Ví dụ, service đăng ký khách hàng có thể sở hữu node Customer và email identity, còn service nhóm sở hữu relationship MEMBER_OF. Việc xác định nơi ghi chính thức giúp tránh nhiều luồng cùng cập nhật một property theo các quy tắc khác nhau.
+Document data ownership rules explicitly. For example, a customer registration service may own Customer nodes and email identity, while a group service owns `MEMBER_OF` relationships. Defining the authoritative writer prevents multiple flows from updating the same property under conflicting rules.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao `MERGE` không tự bảo đảm uniqueness của node trong mọi concurrent write?
-2. Uniqueness constraint bảo vệ điều gì khi hai transaction cùng tạo một node?
-3. Vì sao property mutable như `name` không nên nằm trong pattern identity của `MERGE`?
-4. Composite uniqueness constraint phù hợp với mô hình multi-tenant như thế nào?
-5. Property uniqueness constraint có bắt buộc mọi node phải có property không?
-6. Vì sao cần tách từng node thành các `MERGE` riêng khi full pattern có thể khớp một phần?
-7. Cơ chế locking nào được áp dụng khi MERGE relationship giữa hai endpoint đã MATCH?
-8. `@Version` khác uniqueness constraint ở mục tiêu bảo vệ như thế nào?
-9. Vì sao `@Transactional` không tự giải quyết mọi lost update?
-10. Làm thế nào để retry deadlock mà không lặp side effect?
-11. Vì sao test concurrency cần nhiều transaction độc lập?
-12. Khi nào nên dùng atomic Cypher update thay vì đọc entity rồi save?
+1. Why doesn't `MERGE` automatically guarantee node uniqueness across all concurrent writes?
+2. What does a uniqueness constraint protect when two transactions concurrently create a node?
+3. Why should mutable properties such as `name` not appear in a `MERGE` identity pattern?
+4. How does a composite uniqueness constraint fit a multi-tenant model?
+5. Does a property uniqueness constraint require every node to have the property?
+6. Why should you split each node into separate `MERGE` clauses when a full pattern might partially match?
+7. What locking mechanism applies when merging a relationship between two already MATCHed endpoints?
+8. How does `@Version` differ from a uniqueness constraint in its protection goal?
+9. Why doesn't `@Transactional` automatically solve all lost updates?
+10. How can you retry deadlocks without duplicating side effects?
+11. Why do concurrency tests require multiple independent transactions?
+12. When should you use an atomic Cypher update instead of reading an entity and saving it?
 
-Hãy xây dựng `Customer` với định danh composite `tenantId + email`. Tạo uniqueness constraint, viết repository upsert bằng `MERGE` và cập nhật `name` ngoài pattern identity. Chạy hai transaction độc lập cùng đăng ký một khách hàng và xác nhận graph chỉ có một node. Tiếp theo, tạo hai node endpoint rồi merge cùng relationship `MEMBER_OF` đồng thời. Cuối cùng, thêm `@Version` vào entity Inventory và kiểm thử hai transaction cùng cập nhật một bản entity để quan sát optimistic locking.
+Build a `Customer` with composite identity `tenantId + email`. Create a uniqueness constraint, write a repository upsert with `MERGE`, and update `name` outside the identity pattern. Run two independent transactions concurrently registering the same customer and verify the graph contains only one node. Next, create two endpoint nodes and merge the same `MEMBER_OF` relationship concurrently. Finally, add `@Version` to the Inventory entity and test two transactions updating the same entity concurrently to observe optimistic locking.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — MERGE](https://neo4j.com/docs/cypher-manual/current/clauses/merge/)
 - [Neo4j Cypher Manual — Constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/)

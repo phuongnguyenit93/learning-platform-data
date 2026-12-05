@@ -1,59 +1,59 @@
-# Profile staging để kiểm thử backend thật
+# Staging Profile for Testing Real Backends
 
-## 1. Vai trò của profile staging
+## 1. Role of the Staging Profile
 
-Trong một ứng dụng Spring Boot được tổ chức thành **application module** bằng Spring Modulith, kiểm thử trên máy cá nhân mới chứng minh được một phần hành vi. Ứng dụng có thể khởi động và các unit test đều xanh, nhưng khi chạy với PostgreSQL, dịch vụ HTTP, OpenTelemetry Collector và trace backend thật, lỗi cấu hình, transaction hoặc context propagation mới xuất hiện.
+In a Spring Boot application organized into **application modules** with Spring Modulith, local testing only proves part of the behavior. An application can start up and pass all unit tests, yet configuration, transaction, or context propagation errors only surface when running against real PostgreSQL, HTTP services, an OpenTelemetry Collector, and a trace backend.
 
-Bài này thuộc module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** và chương **Cấu hình môi trường**. Mục tiêu là dùng **Spring profile `staging`** để kiểm thử ứng dụng trên hạ tầng dành riêng cho staging, đồng thời đối chiếu **module graph, Spring Boot Actuator, event metrics, tracing và context propagation** với hoạt động thực tế của các module.
+This lesson belongs to the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module and the **Environment Configuration** chapter. Its goal is to use a **Spring `staging` profile** to test the application on dedicated staging infrastructure while correlating the **module graph, Spring Boot Actuator, event metrics, tracing, and context propagation** against actual module runtime behavior.
 
-Cụm từ **backend thật** gồm hai nhóm tài nguyên:
+The phrase **real backends** covers two groups of resources:
 
-- **Backend nghiệp vụ:** cơ sở dữ liệu, API, message broker hoặc dịch vụ tích hợp được triển khai thật trong môi trường staging. Chúng thực thi giao thức và lưu trạng thái, khác với mock/stub chỉ trả dữ liệu cố định.
-- **Backend quan sát:** bộ thu thập OTLP, hệ thống lưu trace (như Jaeger hoặc Tempo), Prometheus và nơi tập trung log; phải thực sự nhận dữ liệu để chứng minh pipeline telemetry hoạt động.
+- **Business backends:** databases, APIs, message brokers, or integration services genuinely deployed in the staging environment. They execute real protocols and persist state, unlike mocks/stubs returning fixed responses.
+- **Observability backends:** the OTLP collector, trace store (such as Jaeger or Tempo), Prometheus, and centralized logging; they must genuinely receive telemetry to prove the pipeline works.
 
-Các backend này chỉ sử dụng dữ liệu thử nghiệm và thông tin xác thực staging, độc lập với production.
+These backends use only test data and staging credentials, isolated from production.
 
-Sau bài này, người học sẽ biết cách:
+After this lesson, learners will know how to:
 
-1. Phân chia cấu hình chung và cấu hình theo profile staging.
-2. Inject URL, credential, sampling và cấu hình Actuator mà không đưa secret vào source.
-3. Deploy cùng một artifact với backend staging thật và kiểm tra giá trị cấu hình có hiệu lực.
-4. Xác minh luồng request → event publication → listener bất đồng bộ → side effect.
-5. Theo dõi request, event và module interaction bằng trace, log, metrics và registry.
-6. Thiết lập smoke test, kiểm thử failure/retry và điều kiện chấp nhận trước phát hành.
+1. Split shared configuration and `staging`-profile configuration.
+2. Inject URLs, credentials, sampling rates, and Actuator settings without putting secrets in source code.
+3. Deploy the exact same artifact against real staging backends and verify effective configuration values.
+4. Verify the flow: request → event publication → async listener → side effect.
+5. Track requests, events, and module interactions using traces, logs, metrics, and the registry.
+6. Design smoke tests, failure/retry tests, and pre-release acceptance criteria.
 
-> Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Modulith với BOM tương thích và Micrometer Tracing. Tên dependency, property và span tự động có thể khác giữa các phiên bản; cần xác nhận trên bản đang sử dụng. Mọi hostname trong bài là ví dụ minh họa.
+> Examples use Java 17+, Spring Boot 3.x, Spring Modulith with a compatible BOM, and Micrometer Tracing. Dependency names, properties, and automatic spans can vary across versions; verify against the version you use. All hostnames in this guide are illustrative.
 
-## 2. Staging phải giống production ở những điểm nào?
+## 2. Where Must Staging Resemble Production?
 
-Spring profile chọn cấu hình và bean phù hợp; **profile không tự tạo hạ tầng**. Một bài staging thực chất phải có database, network, secret, migration, executor và telemetry pipeline thật.
+A Spring profile selects configuration and beans; **a profile does not provision infrastructure**. Meaningful staging requires real databases, networking, secrets, migrations, executors, and telemetry pipelines.
 
-| Khía cạnh | Local / development | Staging | Production |
+| Aspect | Local / Development | Staging | Production |
 | --- | --- | --- | --- |
-| Mục tiêu | Phát triển nhanh | Xác nhận tích hợp và vận hành | Phục vụ người dùng |
-| Database | Có thể dùng Testcontainers | PostgreSQL staging + migration thật | Database production |
-| External API | Có thể mock | API staging qua network/TLS | API production |
-| Event publication | Có thể thử in-memory | Registry lưu bền khi yêu cầu | Registry lưu bền, monitoring |
-| Trace | Có thể dùng collector local | Collector và backend trace staging | Pipeline trace production |
-| Metrics | Kiểm tra local | Actuator + Prometheus/Grafana staging | Giám sát theo SLO |
-| Dữ liệu | Fixture cục bộ | Dữ liệu tổng hợp, có cleanup | Dữ liệu thực |
-| Sampling | Có thể cao | Cao cho lab, điều chỉnh theo tải | Chính sách tiết kiệm tài nguyên |
+| Purpose | Fast development | Integration and operational verification | Serving end users |
+| Database | May use Testcontainers | Staging PostgreSQL + real migrations | Production database |
+| External API | May mock | Staging API over network/TLS | Production API |
+| Event publication | May test in-memory | Persistent registry when required | Persistent registry, monitoring |
+| Traces | May use local collector | Staging collector and trace backend | Production trace pipeline |
+| Metrics | Local inspection | Actuator + staging Prometheus/Grafana | SLO-driven monitoring |
+| Data | Local fixtures | Synthetic data with cleanup | Real user data |
+| Sampling | Can be high | High for labs, tuned to load | Cost-conscious policy |
 
-Một staging hữu ích tương đồng ở những tính chất quyết định: loại datastore, ranh giới transaction, cấu hình bảo mật, cơ chế chạy async, giao thức downstream và exporter. Quy mô máy không nhất thiết giống production nếu mục tiêu chưa phải load test.
+Useful staging matches production in decisive properties: datastore type, transaction boundaries, security setup, async execution mechanics, downstream protocols, and exporters. Machine sizing does not have to match production if the goal is not load testing.
 
-**Ba tình huống staging cần phát hiện:** request trả 200 nhưng listener chưa xong; event được phát nhưng transaction nguồn rollback; trace exporter có cấu hình nhưng collector/backend không nhận span.
+**Three staging issues to catch:** a request returns 200 before the listener finishes; an event is published even though the source transaction rolls back; a trace exporter is configured yet the collector/backend receives no spans.
 
-## 3. Mô hình ứng dụng Spring Modulith trên staging
+## 3. Spring Modulith Application Model in Staging
 
-Giả sử ứng dụng đặt hàng có hai module trong cùng một JVM:
+Suppose an ordering application has two modules in the same JVM:
 
-- **orders:** tạo đơn và phát `OrderPlaced`.
-- **fulfillment:** nhận sự kiện rồi ghi yêu cầu hoàn tất đơn và có thể gọi một external API của staging.
+- **orders:** creates orders and publishes `OrderPlaced`.
+- **fulfillment:** receives the event, records fulfillment work, and may call a staging external API.
 
 ~~~mermaid
 flowchart LR
     T[Client / CI smoke test] --> A[Spring Boot staging]
-    subgraph M[Spring Modulith trong cùng JVM]
+    subgraph M[Spring Modulith in the same JVM]
         O[orders] -->|OrderPlaced| F[fulfillment]
     end
     A --> M
@@ -66,18 +66,18 @@ flowchart LR
     M --> L[Structured logs staging]
 ~~~
 
-Hình trên có bốn ranh giới cần hiểu:
+The diagram highlights four boundaries to understand:
 
-1. **Module boundary:** orders và fulfillment là các application module độc lập về thiết kế, nhưng vẫn chạy cùng JVM. Spring application event không tự biến thành message qua network.
-2. **Transaction boundary:** ghi orders, commit và listener xử lý sau commit có các mốc thời gian khác nhau.
-3. **Thread boundary:** listener bất đồng bộ chạy trên executor; tracing context không nhất thiết được truyền tự động.
-4. **Infrastructure boundary:** PostgreSQL, external HTTP service và Collector nằm ngoài tiến trình; phải xác minh network, credentials và dữ liệu thực sự tới đích.
+1. **Module boundary:** `orders` and `fulfillment` are logically independent application modules by design, yet still run in the same JVM. Spring application events do not automatically become network messages.
+2. **Transaction boundary:** persisting the order, committing, and post-commit listener processing occur at distinct points in time.
+3. **Thread boundary:** async listeners run on an executor; tracing context is not automatically propagated.
+4. **Infrastructure boundary:** PostgreSQL, the external HTTP service, and the Collector live outside the process; networking, credentials, and end-to-end delivery must be verified.
 
-Khi kiểm thử, cần chứng minh từng ranh giới thay vì chỉ gọi một API và nhìn HTTP 200.
+During testing, verify each boundary rather than merely calling an API and checking for HTTP 200.
 
-## 4. Cấu trúc các tệp cấu hình
+## 4. Configuration File Structure
 
-Tổ chức tài nguyên cấu hình theo quy ước Spring Boot:
+Organize configuration resources following Spring Boot conventions:
 
 ~~~text
 src/main/resources/
@@ -87,9 +87,9 @@ src/main/resources/
   application-prod.yml
 ~~~
 
-`application.yml` chứa mặc định chung, còn `application-staging.yml` ghi đè các giá trị dành cho staging. Phương pháp này thuận tiện hơn nhân bản các class cấu hình theo môi trường nếu logic vẫn giống nhau.
+`application.yml` holds shared defaults, while `application-staging.yml` overrides values for staging. This approach is cleaner than duplicating `@Configuration` classes per environment when logic stays identical.
 
-### 4.1. application.yml — cấu hình chung
+### 4.1. application.yml — Shared Configuration
 
 ~~~yaml
 spring:
@@ -111,9 +111,9 @@ logging:
     root: INFO
 ~~~
 
-Cấu hình chung mặc định chỉ công khai lượng thông tin Actuator tối thiểu. Staging có thể bổ sung metric endpoints nhưng cần bảo vệ truy cập.
+The shared defaults expose only minimal Actuator information. Staging can add metric endpoints while protecting access.
 
-### 4.2. application-staging.yml — backend thật
+### 4.2. application-staging.yml — Real Backends
 
 ~~~yaml
 spring:
@@ -149,17 +149,17 @@ logging:
     level: "%5p [${spring.application.name:},traceId=%X{traceId:-},spanId=%X{spanId:-}]"
 ~~~
 
-**Giải thích chính xác từng nhóm:**
+**Exact explanation of each group:**
 
-- **spring.datasource:** kết nối database staging bằng credential được inject lúc chạy.
-- **management.tracing.sampling.probability:** tỷ lệ chọn mẫu trace; giá trị 1.0 có ích trong lab nhỏ, nhưng gây tăng chi phí ở tải lớn.
-- **management.otlp.tracing.endpoint:** endpoint **OTLP HTTP** nhận traces, ví dụ đường `/v1/traces`; collector vẫn cần được cấu hình để gửi tiếp đến backend.
-- **management.endpoints.web.exposure:** cho phép truy cập thêm metrics/Prometheus; còn cần đúng registry và access policy.
-- **management.metrics.tags.environment:** tag hữu hạn để phân biệt số liệu staging.
-- **integration.fulfillment.base-url:** thuộc tính **tự định nghĩa**; phải có configuration properties hoặc client adapter đọc nó. Spring Boot không tự gọi external API nhờ có key này.
-- **logging.pattern.level:** chèn `traceId` và `spanId` từ MDC khi tracing bridge/context logging đang hoạt động; trường có thể rỗng khi không có active trace.
+- **spring.datasource:** connects to the staging database using runtime-injected credentials.
+- **management.tracing.sampling.probability:** trace sampling rate; `1.0` helps in small labs but increases overhead under high load.
+- **management.otlp.tracing.endpoint:** the **OTLP HTTP** endpoint receiving traces, such as `/v1/traces`; the collector must still be configured to forward to the backend.
+- **management.endpoints.web.exposure:** exposes metrics/Prometheus endpoints; still requires the appropriate registry and access policy.
+- **management.metrics.tags.environment:** bounded-cardinality tag distinguishing staging metrics.
+- **integration.fulfillment.base-url:** a **custom property**; a `@ConfigurationProperties` class or client adapter must read it. Spring Boot will not call an external API merely because this key exists.
+- **logging.pattern.level:** inserts `traceId` and `spanId` from MDC when the tracing bridge/context logging is active; fields can be empty when there is no active trace.
 
-Một bộ biến môi trường mẫu:
+A sample set of environment variables:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=staging
@@ -171,29 +171,29 @@ STAGING_FULFILLMENT_BASE_URL=https://fulfillment.staging.example.test
 STAGING_TRACING_SAMPLE_PROBABILITY=1.0
 ~~~
 
-Danh sách trên là minh họa, không phải tệp chứa secret dùng chung. Hệ thống triển khai nên dùng Kubernetes Secret, secret manager hoặc chức năng tương đương; không commit mật khẩu, token và private key.
+The list above is illustrative, not a shared secrets file. Deployments should use Kubernetes Secrets, a secret manager, or equivalent mechanisms; never commit passwords, tokens, or private keys.
 
-### 4.3. Quy tắc kích hoạt profile
+### 4.3. Profile Activation Rules
 
-Có thể kích hoạt bằng command line:
+Activate via command line:
 
 ~~~bash
 java -jar shop-modulith.jar --spring.profiles.active=staging
 ~~~
 
-Hoặc inject biến môi trường `SPRING_PROFILES_ACTIVE=staging` khi chạy container.
+Or inject the environment variable `SPRING_PROFILES_ACTIVE=staging` when running containers.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **Không đặt `spring.profiles.active` trong `application-staging.yml`** để tự kích hoạt chính profile đó; dùng giá trị ngoài tài liệu cấu hình theo profile.
-- `spring.config.activate.on-profile` dùng cho một tài liệu YAML có điều kiện khi thực sự cần nhiều tài liệu trong cùng một file.
-- Environment variable/command line có thể ghi đè giá trị trong YAML theo thứ tự ưu tiên của Spring Boot.
-- Tránh trộn profile `staging` và `prod` trong cùng một deploy, vì ghi đè sai có thể đưa tài nguyên production vào staging.
-- Sử dụng **cùng artifact/image digest** trên staging và production; chỉ cấu hình và secret được thay đổi khi deploy.
+- **Never put `spring.profiles.active` inside `application-staging.yml`** to activate that same profile; supply it externally outside profile-specific files.
+- `spring.config.activate.on-profile` is for conditional YAML documents when multiple documents must live in one file.
+- Environment variables / command-line flags override YAML values according to Spring Boot's property precedence.
+- Avoid mixing `staging` and `prod` profiles in the same deployment, as unintended overrides can point staging at production resources.
+- Use the **exact same artifact/image digest** across staging and production; only configuration and secrets change at deploy time.
 
-## 5. Dependency của observability và event registry
+## 5. Observability and Event Registry Dependencies
 
-Ví dụ Gradle khi các BOM Spring Boot/Spring Modulith đã quản lý version tương thích:
+Gradle example where compatible Spring Boot / Spring Modulith BOMs already manage versions:
 
 ~~~groovy
 dependencies {
@@ -207,23 +207,23 @@ dependencies {
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
     runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
 
-    // Cần nếu muốn dùng /actuator/prometheus:
+    // Needed if you want to use /actuator/prometheus:
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Chọn khi dùng registry publication lưu bền bằng JDBC:
+    // Select when using a persistent JDBC event publication registry:
     implementation("org.springframework.modulith:spring-modulith-starter-jdbc")
 }
 ~~~
 
-Dự án thực tế có thể cần thêm Spring Web, Spring Data, Flyway/Liquibase, HTTP client và security. Tùy phiên bản, tên artifact hay cơ chế tự cấu hình có thể thay đổi; cần đồng bộ BOM trước khi chốt thiết kế.
+Real projects may also need Spring Web, Spring Data, Flyway/Liquibase, HTTP clients, and security. Depending on the version, artifact names or auto-configuration mechanics can vary; align your BOM before finalizing the design.
 
-**Không giả định thêm JDBC starter đã tự tạo đủ bảng.** Persistent event publication registry cần schema/database tương thích với implementation đang dùng và migration hoặc initializer theo tài liệu của chính phiên bản đó. Migration nên chạy trong pipeline trước smoke test.
+**Do not assume adding the JDBC starter automatically creates all tables.** A persistent event publication registry requires a schema/database compatible with the implementation in use and migrations or initializers matching that exact version's documentation. Migrations should run in the pipeline before smoke tests.
 
-Nếu dự án đã cài một implementation event registry khác, hãy tránh đăng ký nhiều implementation cùng lúc.
+If the project already includes another event registry implementation, avoid registering multiple implementations simultaneously.
 
-## 6. Client tích hợp thật phải nhận cấu hình staging
+## 6. Real Integration Clients Must Read Staging Configuration
 
-Một service có thể khởi động đúng profile nhưng vẫn gọi mock server qua URL hardcoded trong Java. Cần có một adapter duy nhất đọc endpoint từ cấu hình:
+A service can boot under the right profile yet still call a mock server via a hardcoded URL in Java. Maintain a single adapter reading the endpoint from configuration:
 
 ~~~java
 import java.net.URI;
@@ -235,18 +235,18 @@ public record FulfillmentClientProperties(URI baseUrl) {
 }
 ~~~
 
-Đăng ký record bằng `@ConfigurationPropertiesScan` trên Spring Boot application hoặc `@EnableConfigurationProperties(FulfillmentClientProperties.class)` trong cấu hình. Client inject `FulfillmentClientProperties` và sử dụng `baseUrl()` để khởi tạo HTTP client thật.
+Register the record with `@ConfigurationPropertiesScan` on the Spring Boot application or `@EnableConfigurationProperties(FulfillmentClientProperties.class)` in configuration. The client injects `FulfillmentClientProperties` and uses `baseUrl()` to configure the real HTTP client.
 
-Lưu ý phân biệt:
+Distinguish clearly:
 
-- **fulfillment module** là thành phần trong cùng JVM, tuân theo module graph.
-- **fulfillment API** là backend ngoài tiến trình mà module có thể gọi qua HTTP.
+- **fulfillment module:** an in-JVM component following the module graph.
+- **fulfillment API:** an out-of-process backend that the module may call over HTTP.
 
-Đối với outbound HTTP, cấu hình thêm connect/read timeout, auth, TLS trust, retry có giới hạn và propagation tracing headers. Không tắt TLS verification chỉ để smoke test vượt qua lỗi chứng chỉ.
+For outbound HTTP, also configure connect/read timeouts, auth, TLS trust, bounded retries, and tracing header propagation. Do not disable TLS verification just to make smoke tests pass certificate errors.
 
-## 7. Quan sát event publication và async listener trên staging
+## 7. Observing Event Publication and Async Listeners in Staging
 
-Luồng ví dụ:
+Example flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -258,24 +258,24 @@ sequenceDiagram
     participant F as fulfillment listener
     participant B as External API staging
     H->>O: POST /orders
-    O->>DB: Lưu Order
-    O->>R: Ghi nhận publication theo transaction
+    O->>DB: Save Order
+    O->>R: Record publication in transaction
     O->>O: publishEvent(OrderPlaced)
     O->>DB: Commit transaction
     O-->>H: HTTP response
-    O-->>F: Dispatch sau commit, async
-    F->>B: Gọi API thật
-    B-->>F: Phản hồi
+    O-->>F: Post-commit async dispatch
+    F->>B: Call real API
+    B-->>F: Response
     F->>DB: Commit side effect
-    F->>R: Completion khi listener thành công
+    F->>R: Completion when listener succeeds
 ~~~
 
-Đây là sơ đồ **khái niệm** cho trường hợp dùng transactional application module listener và persistent publication registry. Thứ tự thao tác nội bộ giữa event infrastructure/registry còn phụ thuộc implementation và transaction phase; không nên dùng hình làm cam kết tuyệt đối về SQL hay lịch thread.
+This is a **conceptual** diagram for a transactional application module listener with a persistent publication registry. Internal operation ordering between the event infrastructure and registry depends on implementation and transaction phases; do not treat the diagram as an exact SQL or thread-scheduling guarantee.
 
-### Mẫu sự kiện và listener
+### Sample Event and Listener
 
 ~~~java
-// Public API trong module orders
+// Public API in module orders
 package com.example.shop.orders;
 
 import java.util.UUID;
@@ -309,39 +309,39 @@ public class OrderPlacedListener {
 }
 ~~~
 
-`FulfillmentService` là service nghiệp vụ của ứng dụng cần được triển khai. Với các phiên bản Spring Modulith phù hợp, `@ApplicationModuleListener` mang semantics xử lý bất đồng bộ, sau commit và transaction riêng. Vì vậy request HTTP có thể trả về trước khi listener hoàn tất.
+`FulfillmentService` is the application business service to implement. In compatible Spring Modulith versions, `@ApplicationModuleListener` carries asynchronous, post-commit, separate-transaction semantics. Consequently, the HTTP request can return before the listener completes.
 
-Để trace được một event qua các lần retry, event cần có **eventId** ổn định; khi phát lại cùng publication, giữ ID gốc. `eventId` có thể đưa vào structured log hoặc span attribute được kiểm soát, nhưng **không đưa vào metric tags** vì cardinality quá lớn.
+To trace an event across retries, give the event a stable **eventId**; keep the original ID when replaying the same publication. `eventId` can be placed in structured logs or controlled span attributes, but **never in metric tags** due to high cardinality.
 
-### Event publication registry chứng minh điều gì?
+### What Does the Event Publication Registry Prove?
 
-Khi dùng persistent registry, hệ thống có thể ghi nhận publication hướng đến listener và đánh dấu hoàn tất theo kết quả xử lý. Các bản ghi chưa hoàn tất phục vụ chẩn đoán và quy trình khôi phục phù hợp với phiên bản/cấu hình.
+With a persistent registry, the system records publications targeted at listeners and marks them completed upon processing outcome. Incomplete records aid diagnostics and recovery workflows appropriate to the version/configuration.
 
-| Bằng chứng | Kết luận có thể rút ra | Chưa đủ để kết luận |
+| Evidence | Valid Conclusion | Insufficient to Conclude |
 | --- | --- | --- |
-| HTTP 200/201 | Controller đã phản hồi thành công | Listener đã hoàn thành |
-| Log `published` | Đã gọi publishEvent | Transaction đã commit |
-| Record order tồn tại | Trạng thái order đã được lưu bền | Tác dụng phụ ở fulfillment thành công |
-| Log listener-start | Listener bắt đầu lần thử xử lý | Transaction fulfillment đã commit |
-| Span consume kết thúc | Đoạn mã được instrument đã hoàn tất | Publication registry đã ghi completed |
-| Publication completed | Registry xác nhận theo semantics của nó | Không từng có duplicate side effect |
-| Fulfillment record duy nhất | Side effect đạt hậu điều kiện | Mọi trace/log đều được xuất đầy đủ |
+| HTTP 200/201 | Controller responded successfully | Listener has finished |
+| `published` log | `publishEvent` was invoked | Transaction committed |
+| Order record exists | Order state was durably saved | Fulfillment side effect succeeded |
+| Listener-start log | Listener began a processing attempt | Fulfillment transaction committed |
+| Consume span ended | Instrumented block finished | Publication registry marked completed |
+| Publication completed | Registry confirms per its semantics | No duplicate side effect ever occurred |
+| Single fulfillment record | Side effect satisfies postcondition | All traces/logs were exported |
 
-Nếu tiến trình chết sau khi side effect đã commit nhưng trước khi registry ghi completion, retry có thể xử lý lại cùng event. Cần **idempotency** theo eventId/orderId và unique constraint, không mặc định có exactly-once.
+If the process crashes after the side effect commits but before the registry records completion, a retry can reprocess the same event. Design **idempotency** around `eventId`/`orderId` and unique constraints rather than assuming exactly-once delivery.
 
-## 8. Tracing thật: từ ứng dụng tới Jaeger hoặc Tempo
+## 8. Real Tracing: From Application to Jaeger or Tempo
 
-Cấu hình exporter chỉ là bước đầu. Một trace phải đi qua:
+Configuring an exporter is only the first step. A trace must traverse:
 
-1. Spring Boot hoặc custom Observation tạo span.
-2. Micrometer Tracing bridge chuyển dữ liệu sang OpenTelemetry.
-3. OTLP exporter gửi tới Collector staging.
-4. Collector chuyển tiếp theo pipeline đã cấu hình.
-5. Backend trace thực sự nhận và truy vấn được span.
+1. Spring Boot or custom Observations create spans.
+2. Micrometer Tracing bridge translates data to OpenTelemetry.
+3. OTLP exporter sends spans to the staging Collector.
+4. Collector forwards along its configured pipeline.
+5. Trace backend receives and serves queryable spans.
 
-Nếu chỉ có log “application started” hoặc endpoint `/actuator/health` báo UP, **chưa chứng minh** bước 3–5 thành công.
+Seeing only an "application started" log or `/actuator/health` reporting `UP` **does not prove** steps 3–5 succeed.
 
-### Bổ sung Observation có chủ đích
+### Adding Intentional Observations
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -370,11 +370,11 @@ public class EventObservationSupport {
 }
 ~~~
 
-Gọi `observePublish(() -> publisher.publishEvent(event))` trong orders và `observeConsume(() -> service.handle(...))` trong listener theo luồng thực tế. Observation publication đo thời gian của lời gọi publish, **không đo toàn bộ thời gian tới khi listener xong**. Tên custom span có thể trùng phạm vi instrumentation tự động; kiểm tra trace để tránh tạo span dư thừa.
+Invoke `observePublish(() -> publisher.publishEvent(event))` in `orders` and `observeConsume(() -> service.handle(...))` in the listener in real flows. The publish observation measures the duration of the publish call, **not the total time until the listener finishes**. Custom span names may overlap with automatic instrumentation; inspect traces to avoid redundant spans.
 
-### Context propagation qua executor
+### Context Propagation Across Executors
 
-Async listener chạy trên thread khác, nên trace parent và MDC có thể không còn trong thread worker. Với Spring Framework hỗ trợ `ContextPropagatingTaskDecorator` (dòng 6.1 trở lên), có thể cấu hình:
+Async listeners run on another thread, so the parent trace and MDC may not carry over to worker threads. With Spring Framework supporting `ContextPropagatingTaskDecorator` (6.1+), configure:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -401,28 +401,28 @@ public class AsyncEventConfiguration {
 }
 ~~~
 
-Nếu ứng dụng có nhiều executor, cần xác minh `@ApplicationModuleListener` thật sự chạy trên executor đã gắn decorator. Decorator **chỉ chụp active context khi task được submit**; nếu publication span đã kết thúc và không có parent context phù hợp sau commit, listener vẫn có thể bắt đầu trace mới. Liên kết eventId xuyên trace vẫn cần thiết.
+If the application defines multiple executors, verify that `@ApplicationModuleListener` actually runs on the decorated executor. The decorator **only captures active context when the task is submitted**; if the publish span has already ended and no suitable parent context exists post-commit, the listener may still start a new trace. Linking across traces via `eventId` remains essential.
 
-Không lan truyền transaction thread-local hoặc quyền bảo mật từ request thread sang listener một cách tùy tiện. Listener có transaction riêng và phải xác thực/ủy quyền theo yêu cầu nghiệp vụ.
+Do not blindly propagate thread-local transactions or security principals from the request thread into listeners. Listeners run in their own transactions and must authenticate/authorize per business requirements.
 
-## 9. Metrics và Actuator trên staging
+## 9. Metrics and Actuator in Staging
 
-Bật Actuator không có nghĩa tất cả metric cần thiết tự xuất hiện. Cần xác nhận meter được đăng ký, có traffic và registry exporter thực sự nhận dữ liệu.
+Enabling Actuator does not mean every required metric appears automatically. Verify meters are registered, traffic flows, and the registry/exporter genuinely receives data.
 
-| Loại metric | Giá trị sử dụng |
+| Metric Category | Operational Value |
 | --- | --- |
-| HTTP request count/duration | Đánh giá API latency và lỗi |
-| Event publish attempts | Tần suất ứng dụng gọi publish |
-| Listener attempts, success/failure | Đo tỷ lệ thất bại và số lần retry |
-| Listener duration | Tìm xử lý chậm trong module |
-| Outstanding event publications | Phát hiện backlog registry |
-| Executor active threads, queue depth | Chẩn đoán listener trễ |
-| Hikari connection pool | Phát hiện thiếu connection |
-| Outbound HTTP latency/error | Chẩn đoán backend staging chậm |
+| HTTP request count/duration | Assess API latency and errors |
+| Event publish attempts | Frequency of publish calls |
+| Listener attempts, success/failure | Measure failure rate and retries |
+| Listener duration | Spot slow processing inside modules |
+| Outstanding event publications | Detect registry backlog |
+| Executor active threads, queue depth | Diagnose listener delays |
+| Hikari connection pool | Detect connection exhaustion |
+| Outbound HTTP latency/error | Diagnose slow staging backends |
 
-Nếu chưa có metric tự động cho listener, có thể thêm counter/timer qua Micrometer. Dùng các tag số lượng hữu hạn như `module`, `event.type`, `outcome`; không dùng `eventId`, `orderId`, `traceId` làm label.
+If automatic listener metrics are absent, add counters/timers via Micrometer. Use bounded-cardinality tags such as `module`, `event.type`, and `outcome`; avoid using `eventId`, `orderId`, or `traceId` as labels.
 
-Lệnh kiểm tra mẫu (thay URL thật của hệ thống):
+Sample verification commands (substitute your system's real URL):
 
 ~~~bash
 curl -i "https://shop.staging.example.test/actuator/health"
@@ -431,13 +431,13 @@ curl -i "https://shop.staging.example.test/actuator/metrics"
 curl -i "https://shop.staging.example.test/actuator/prometheus"
 ~~~
 
-Các endpoint chỉ trả dữ liệu nếu được expose, có dependency tương ứng và client có quyền truy cập. Endpoint readiness chỉ có nếu probe/health group được bật. `/actuator/prometheus` cần Prometheus registry; metric mới có thể chỉ được tạo sau request đầu tiên.
+Endpoints return data only if exposed, backed by the right dependencies, and permitted for the client. The readiness endpoint exists only if probes/health groups are enabled. `/actuator/prometheus` requires the Prometheus registry; new metrics may appear only after the first request.
 
-Health `UP` không tự khẳng định collector và external API hoạt động nếu chưa có indicator riêng. Đừng phụ thuộc readiness vào mọi dịch vụ không thiết yếu một cách máy móc; theo policy của hệ thống.
+A health status of `UP` does not prove the collector and external API work unless dedicated indicators exist. Do not mechanically tie readiness to every non-essential service; follow system policy.
 
-## 10. Module graph và trace runtime kiểm tra hai thứ khác nhau
+## 10. Module Graph and Runtime Traces Check Two Different Things
 
-Sinh module graph và kiểm tra các phụ thuộc giữa application module trong CI:
+Generate the module graph and verify inter-module dependencies in CI:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -459,29 +459,29 @@ class ModulithArchitectureTests {
 }
 ~~~
 
-`ShopApplication` là entrypoint giả định; cần đổi theo dự án và khai báo dependency docs/test phù hợp. Chạy những kiểm thử này trên **cùng source commit** với artifact deploy staging.
+`ShopApplication` is an assumed entrypoint; adapt it to your project and declare suitable docs/test dependencies. Run these checks on the **exact same source commit** as the artifact deployed to staging.
 
-- **Module graph** mô tả quan hệ và các interface được công bố ở mức cấu trúc.
-- **Trace** phản ánh một execution path thật, có timestamp và thời lượng.
-- **Log/eventId** liên kết nhiều lần xử lý và nhiều trace.
-- **Registry/database** cho biết hậu điều kiện đã được lưu và publication nào chưa hoàn tất.
-- **Metrics** mô tả xu hướng của cả môi trường.
+- **Module graph** describes structural relationships and published interfaces.
+- **Traces** reflect one real execution path, with timestamps and durations.
+- **Logs/`eventId`** correlate multiple attempts and multiple traces.
+- **Registry/database** confirms saved postconditions and incomplete publications.
+- **Metrics** describe environment-wide trends.
 
-Không dùng trace thay kiểm thử kiến trúc vì không có request nào bao phủ toàn bộ dependency. Không dùng graph để khẳng định listener vừa chạy thành công vì graph không có trạng thái runtime.
+Do not substitute traces for architecture tests because no single request covers every dependency. Do not use the graph to claim a listener just ran successfully because the graph holds no runtime state.
 
-## 11. Smoke test end-to-end với backend staging
+## 11. End-to-End Smoke Test Against Staging Backends
 
-Một smoke test staging phải gọi **bản deploy thật** qua mạng và xem bằng chứng bên ngoài tiến trình. Các API bên dưới là minh họa; cần thay bằng route và request schema của ứng dụng.
+A staging smoke test must call the **real deployed instance** over the network and inspect out-of-process evidence. The APIs below are illustrative; replace them with your application's routes and schemas.
 
-### 11.1. Kiểm tra trước khi ghi dữ liệu
+### 11.1. Pre-Write Checks
 
-1. Xác nhận URL API trỏ staging, không có hostname production.
-2. Kiểm tra active profile/biến môi trường không chứa secret (log hoặc cơ chế deployment được kiểm soát).
-3. Xác nhận migration và schema database đã sẵn sàng.
-4. Xác nhận quyền kết nối backend staging, OTLP Collector và nơi nhận metric.
-5. Chạy health/readiness và kiểm tra không có lỗi khởi động đáng chú ý.
+1. Confirm API URLs point to staging, with no production hostnames.
+2. Verify active profiles / environment variables expose no secrets in logs or uncontrolled deployment outputs.
+3. Verify database migrations and schema readiness.
+4. Confirm network reachability to staging backends, the OTLP Collector, and metrics sinks.
+5. Check health/readiness and confirm no notable startup errors.
 
-### 11.2. Gửi một request tạo dữ liệu thử nghiệm
+### 11.2. Send a Test Data Creation Request
 
 ~~~bash
 curl -i -X POST "https://shop.staging.example.test/api/orders" \
@@ -490,117 +490,117 @@ curl -i -X POST "https://shop.staging.example.test/api/orders" \
   --data '{"clientReference":"STG-SMOKE-001","items":[{"sku":"TEST-1","quantity":1}]}'
 ~~~
 
-Sau request, kiểm tra theo thứ tự:
+After the request, verify in order:
 
-1. Response đúng hợp đồng và có mã order/correlation.
-2. Database staging có đơn được commit.
-3. Log/module orders có `OrderPlaced`, cùng orderId/eventId.
-4. Listener fulfillment thực sự chạy và tạo một side effect đã commit.
-5. Publication được đánh dấu completed nếu đang dùng registry.
-6. Backend tracing thấy request/span orders và có thể tìm span listener bằng cùng traceId hoặc eventId.
-7. Dashboard Prometheus/Actuator phản ánh request và event attempts.
+1. The response satisfies the contract and returns an order/correlation identifier.
+2. The staging database has the committed order.
+3. Logs/module `orders` show `OrderPlaced` with `orderId`/`eventId`.
+4. The `fulfillment` listener actually ran and committed a side effect.
+5. The publication is marked completed if using a registry.
+6. The trace backend shows the `orders` request/span and allows finding the listener span via the same `traceId` or `eventId`.
+7. Prometheus/Actuator reflects the request and event attempts.
 
-**Không chỉ xét HTTP 200:** listener sau commit chạy độc lập; test phải poll hậu điều kiện với timeout hữu hạn và báo lỗi nếu quá hạn.
+**Do not stop at HTTP 200:** post-commit listeners run independently; tests must poll postconditions with a bounded timeout and fail if exceeded.
 
-### 11.3. Ca thất bại có kiểm soát
+### 11.3. Controlled Failure Case
 
-Dùng test fixture kích hoạt lỗi ở backend fulfillment **staging** (ví dụ một SKU được dành riêng cho việc giả lập downstream failure):
+Use a test fixture that triggers an error in the **staging** fulfillment backend (for example, a dedicated SKU reserved for simulating downstream failures):
 
-1. Gửi request hợp lệ để orders commit và phát event.
-2. Xác nhận listener bắt đầu và báo lỗi đúng phạm vi.
-3. Kiểm tra log/trace/metric failure và publication outstanding.
-4. Sửa điều kiện lỗi, thực hiện retry/resubmit theo đúng cơ chế đã cấu hình.
-5. Kiểm tra side effect cuối cùng chỉ có một bản ghi hợp lệ nhờ idempotency.
-6. Xác nhận registry đánh dấu completed theo implementation đang dùng.
+1. Send a valid request so `orders` commits and publishes the event.
+2. Confirm the listener starts and reports the scoped error.
+3. Inspect failure logs/traces/metrics and the outstanding publication.
+4. Clear the error condition and execute retry/resubmit according to the configured mechanism.
+5. Verify the final side effect has only a single valid record thanks to idempotency.
+6. Confirm the registry marks completion according to your implementation.
 
-Không kích hoạt failure injection vào production. Khi chưa có cơ chế idempotency, không retry nhiều lần vì có thể nhân đôi tác dụng phụ.
+Never trigger failure injection in production. Without idempotency, never retry repeatedly because side effects can be duplicated.
 
-### 11.4. Ma trận test tối thiểu
+### 11.4. Minimum Test Matrix
 
-| Test | Cách xác minh | Kỳ vọng |
+| Test | How to Verify | Expected |
 | --- | --- | --- |
-| Active profile | Kiểm tra deployment và log khởi động | Đúng `staging` |
-| Database | Tạo/đọc order thử nghiệm | PostgreSQL staging thực sự ghi dữ liệu |
-| External API | Theo dõi request tại backend đích | Gọi đúng dịch vụ staging |
-| OTLP traces | Tìm trace ở Jaeger/Tempo staging | Span có service và timestamp đúng |
-| Metrics | Tạo traffic rồi query meter | Có giá trị/series hợp lệ |
-| Async listener | Chờ hậu điều kiện đã commit | Side effect thành công |
-| Failure | Cho listener ném lỗi | Có dấu vết thất bại, không báo completed giả |
-| Recovery | Retry có kiểm soát | Không tạo duplicate |
-| Module boundary | Chạy `ApplicationModules.verify()` | Không có phụ thuộc vi phạm |
-| Access control | Gọi Actuator từ nơi không được phép | Bị từ chối theo policy |
+| Active profile | Check deployment and startup logs | Exactly `staging` |
+| Database | Create/read a test order | Staging PostgreSQL actually persists data |
+| External API | Inspect request on target backend | Calls the staging service |
+| OTLP traces | Query trace in staging Jaeger/Tempo | Spans carry correct service and timestamps |
+| Metrics | Generate traffic then query meters | Valid values/series appear |
+| Async listener | Await committed postcondition | Side effect succeeds |
+| Failure | Force listener to throw | Failure recorded, no false completion |
+| Recovery | Controlled retry | No duplicate records created |
+| Module boundary | Run `ApplicationModules.verify()` | Zero dependency violations |
+| Access control | Call Actuator from unauthorized source | Rejected per policy |
 
-## 12. Gợi ý pipeline CI/CD
+## 12. Suggested CI/CD Pipeline
 
 ~~~mermaid
 flowchart TD
     A[Commit] --> B[Build + unit tests]
     B --> C[ApplicationModules.verify + docs]
     C --> D[Integration tests/Testcontainers]
-    D --> E[Đóng gói image với digest]
-    E --> F[Deploy lên staging]
+    D --> E[Package image with digest]
+    E --> F[Deploy to staging]
     F --> G[Inject profile + secrets]
     G --> H[Readiness + migration]
     H --> I[Smoke test API/events]
-    I --> J[Đối chiếu traces/metrics/registry]
-    J --> K{Đạt tiêu chí?}
-    K -- Có --> L[Cho phép bước phát hành tiếp]
-    K -- Không --> M[Chặn phát hành và điều tra]
+    I --> J[Correlate traces/metrics/registry]
+    J --> K{Criteria met?}
+    K -- Yes --> L[Allow next release step]
+    K -- No --> M[Block release and investigate]
 ~~~
 
-Không dùng staging profile cho toàn bộ unit test: nếu unit test vô tình kết nối database dùng chung hoặc external HTTP service, nó sẽ trở nên chậm, không tái lập và có thể tạo dữ liệu rác. Unit/integration tests sử dụng mock có chọn lọc hoặc Testcontainers; **smoke test sau deploy** dùng backend staging thật.
+Do not use the `staging` profile for all unit tests: if unit tests accidentally touch a shared database or external HTTP service, they become slow, non-reproducible, and pollute data. Unit/integration tests use selective mocks or Testcontainers; **post-deploy smoke tests** target real staging backends.
 
-Lưu bằng chứng cho mỗi lần kiểm thử: commit/image digest, thời điểm, phiên bản database schema, test run ID, eventId, traceId (nếu có), hậu điều kiện và trạng thái publication. Các thông tin này giúp đối chiếu khi cùng artifact được chuyển sang môi trường khác.
+Archive evidence for every test run: commit/image digest, timestamp, database schema version, test run ID, `eventId`, `traceId` (if available), postconditions, and publication status. These records help cross-check when the same artifact moves to another environment.
 
-## 13. Chẩn đoán các lỗi staging thường gặp
+## 13. Diagnosing Common Staging Issues
 
-| Triệu chứng | Khả năng xảy ra | Bước điều tra |
+| Symptom | Likely Cause | Investigation Step |
 | --- | --- | --- |
-| Startup thành công nhưng gọi mock | Sai profile/URL hoặc mock bean còn hoạt động | Xem active profiles, cấu hình hiệu lực và log outbound |
-| Health UP nhưng không có traces | Thiếu bridge/exporter, sampling, endpoint sai, collector pipeline lỗi | Xem exporter log, collector receive/export và backend |
-| Có trace publisher, không có listener | Listener chưa chạy, mất context, không có instrumentation hoặc sampling | Tìm eventId trong log/registry trước |
-| Listener có log xong nhưng DB chưa cập nhật | Transaction rollback hoặc ghi DB khác | Kiểm tra datasource và commit |
-| Publication còn outstanding | Lỗi listener, restart giữa chừng, migration/serialization lỗi | Registry, exception và quy trình resubmit |
-| Listener chạy lặp | Retry hoặc resubmission | Idempotency/unique constraint và số attempts |
-| /actuator/prometheus trả 404 | Thiếu Prometheus registry hoặc chưa expose | Dependency, endpoint discovery và security |
-| Collector có span nhưng Jaeger không thấy | Pipeline/exporter backend, quyền truy cập hoặc filter/sampling | Collector logs và query theo thời gian/service |
-| Metrics quá nhiều series | Tag orderId/eventId/traceId | Thiết kế lại tag cardinality thấp |
-| Staging đụng tài nguyên prod | Secret/hostname/namespace lẫn môi trường | Network isolation, service account và secret mapping |
+| Startup succeeds but calls mock | Wrong profile/URL or mock bean still active | Check active profiles, effective config, and outbound logs |
+| Health UP but no traces | Missing bridge/exporter, sampling, wrong endpoint, collector pipeline issue | Check exporter logs, collector receive/export, and backend |
+| Publisher trace exists, listener missing | Listener hasn't run, lost context, uninstrumented, or sampled out | Search for `eventId` in logs/registry first |
+| Listener logs finish but DB un-updated | Transaction rolled back or writing to wrong DB | Check datasource and commit |
+| Publication stays outstanding | Listener error, mid-flight restart, migration/serialization issue | Check registry, exceptions, and resubmit procedure |
+| Listener runs repeatedly | Retry or resubmission | Check idempotency/unique constraints and attempt counts |
+| `/actuator/prometheus` returns 404 | Missing Prometheus registry or unexposed endpoint | Check dependencies, endpoint discovery, and security |
+| Collector has spans but Jaeger doesn't | Pipeline/backend exporter, permissions, or filtering/sampling | Check collector logs and query by time/service |
+| Metrics explode in series count | `orderId`/`eventId`/`traceId` used as tags | Redesign tags with low cardinality |
+| Staging touches prod resources | Cross-wired secret/hostname/namespace | Check network isolation, service accounts, and secret mapping |
 
-### Quy trình điều tra một đơn hàng chưa được fulfillment
+### Procedure for Investigating an Unfulfilled Order
 
-Đầu tiên lấy `orderId` và `eventId` từ log orders. Xác nhận transaction tạo order đã commit, kiểm tra publication ở registry, tìm mọi lượt listener theo eventId, mở trace tương ứng, rồi xác minh database fulfillment và request tại external API staging. Nếu trace bị tách giữa hai thread, tiếp tục nối bằng eventId; khác traceId không tự chứng minh event thất lạc. Chỉ resubmit sau khi đã xác định side effect có thể đang tồn tại.
+First extract `orderId` and `eventId` from `orders` logs. Confirm the order-creation transaction committed, inspect the publication in the registry, find all listener attempts by `eventId`, open the corresponding traces, and check the fulfillment database plus requests on the staging external API. If traces split across two threads, continue linking via `eventId`; a different `traceId` alone does not prove an event was lost. Only resubmit after verifying whether the side effect may already exist.
 
-## 14. Vận hành và bảo mật staging
+## 14. Staging Operations and Security
 
-- **Tách biệt tài nguyên:** staging dùng database, credential, network policy, OTLP tenant và log retention riêng. Không dùng dữ liệu khách hàng thật trừ khi đã có quy trình ẩn danh và cho phép cụ thể.
-- **Không đưa secrets vào source:** password, API key và certificate private key lấy từ secret manager; tránh log cấu hình nhạy cảm khi debug.
-- **Bảo vệ Actuator:** health có thể được mở theo policy; metrics/Prometheus/module endpoint cần private network hoặc auth phù hợp.
-- **Kiểm soát trace costs:** 100% sampling thích hợp cho bài lab nhỏ; production và staging tải lớn cần sampling/retention hợp lý.
-- **Đặt timeout và backpressure:** giới hạn executor queue, connection pool, retry và HTTP timeouts; kiểm tra dấu hiệu nghẽn khi listener tăng.
-- **Chấp nhận at-least-once:** persistent publication và retry không thay thế idempotency; theo dõi outstanding backlog theo thời gian.
-- **Đối soát cấu hình:** cùng artifact nhưng môi trường khác giá trị; liệt kê các khác biệt có chủ đích, không để URL production lọt vào staging.
-- **Dọn dữ liệu test:** mỗi lần chạy tạo test ID riêng; chỉ dọn sau khi listener và các bên tích hợp đã xử lý xong.
+- **Resource isolation:** staging uses dedicated databases, credentials, network policies, OTLP tenants, and log retention. Never use real customer data unless formally anonymized and explicitly authorized.
+- **No secrets in source:** passwords, API keys, and certificate private keys come from a secret manager; avoid logging sensitive config during debugging.
+- **Protect Actuator:** health can be opened per policy; metrics/Prometheus/module endpoints require private networks or appropriate auth.
+- **Control trace costs:** 100% sampling suits small labs; production and high-load staging need appropriate sampling/retention.
+- **Set timeouts and backpressure:** bound executor queues, connection pools, retries, and HTTP timeouts; watch for bottlenecks as listener volume grows.
+- **Embrace at-least-once:** persistent publication and retries do not replace idempotency; monitor outstanding backlogs over time.
+- **Reconcile configuration:** same artifact, different environment values; list intentional differences and keep production URLs out of staging.
+- **Clean up test data:** generate unique test IDs per run; clean up only after listeners and downstream integrations finish processing.
 
-## 15. Bài tập và tiêu chí hoàn thành
+## 15. Exercises and Completion Criteria
 
-**Bài tập A — kết nối backend thật.** Cấu hình application-staging.yml với PostgreSQL, OTLP Collector và external API staging. Deploy artifact đã build và dùng một smoke test đọc phản hồi lẫn kết quả database. Tắt một thành phần có kiểm soát để xem health, log và error phản ánh ra sao.
+**Exercise A — Connect real backends.** Configure `application-staging.yml` with staging PostgreSQL, OTLP Collector, and external API. Deploy the built artifact and run a smoke test checking both the response and database state. Intentionally shut down one component in a controlled test to see how health, logs, and errors reflect it.
 
-**Bài tập B — trace module interaction.** Dùng Spring Modulith tạo hai module orders/fulfillment và event OrderPlaced. Lấy eventId từ log, tìm trace của request và listener; xác minh trạng thái registry và hậu điều kiện. Thử thay đổi cấu hình executor để hiểu context propagation.
+**Exercise B — Trace module interaction.** Use Spring Modulith to build `orders`/`fulfillment` modules and the `OrderPlaced` event. Extract `eventId` from logs, locate traces for the request and listener, and verify registry state and postconditions. Experiment with executor settings to understand context propagation.
 
-**Bài tập C — failure và retry.** Gây lỗi listener một lần, quan sát outstanding publication và điều tra bằng trace/metric. Sau đó cho xử lý lại rồi xác minh unique constraint/idempotency ngăn side effect trùng.
+**Exercise C — Failure and retry.** Cause the listener to fail once, observe the outstanding publication, and investigate via traces/metrics. Then allow reprocessing and verify unique constraints/idempotency prevent duplicate side effects.
 
-**Bài tập D — tài liệu kiến trúc.** Chạy ApplicationModules.verify() và sinh module graph từ đúng source commit đang deploy; so sánh graph với các span tương tác module thực tế. Giải thích vì sao cả hai nguồn chứng cứ đều cần thiết.
+**Exercise D — Architectural documentation.** Run `ApplicationModules.verify()` and generate the module graph from the exact commit deployed; compare the graph with observed runtime module interaction spans. Explain why both forms of evidence are necessary.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Staging chạy đúng profile, không có URL hoặc secret production.
-- [ ] Database, external API và telemetry backend thuộc staging và được xác minh qua thao tác thật.
-- [ ] Có trace, metric và log của một request thử nghiệm; hiểu giới hạn của async context propagation.
-- [ ] Event có ID đối chiếu; phân biệt mốc publish, commit, listener start và completion.
-- [ ] Side effect sau listener được xác minh đã commit; registry phản ánh completion/outstanding phù hợp.
-- [ ] Failure/retry không làm nhân đôi tác dụng phụ nghiệp vụ.
-- [ ] Module graph/verification khớp commit của artifact deployed.
-- [ ] Actuator và telemetry được bảo vệ; dữ liệu thử có thể cleanup và báo cáo có traceId/eventId để điều tra.
+- [ ] Staging runs under the right profile with no production URLs or secrets.
+- [ ] Database, external API, and telemetry backends belong to staging and are verified through real operations.
+- [ ] A test request yields traces, metrics, and logs; async context propagation limits are understood.
+- [ ] Events carry correlation IDs; publish, commit, listener start, and completion milestones are distinguished.
+- [ ] Post-listener side effects are confirmed committed; the registry reflects completed/outstanding status accurately.
+- [ ] Failure/retry does not duplicate business side effects.
+- [ ] Module graph/verification matches the deployed artifact's commit.
+- [ ] Actuator and telemetry are secured; test data can be cleaned up and reports retain `traceId`/`eventId` for investigation.
 
-**Kết quả mong đợi:** profile staging trở thành một phép thử tích hợp và quan sát đáng tin cậy của Spring Modulith trên backend thật, giúp phát hiện sai lệch cấu hình, mất dấu sự kiện, lỗi dữ liệu và vi phạm ranh giới module trước khi phát hành production.
+**Expected outcome:** the staging profile becomes a reliable integration and observability testbench for Spring Modulith on real backends, surfacing misconfigurations, lost events, data errors, and module boundary violations before production release.

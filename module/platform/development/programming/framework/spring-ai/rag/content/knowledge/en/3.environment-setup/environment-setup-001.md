@@ -1,65 +1,65 @@
-# Chọn tổ hợp Java, Spring Boot và Spring AI tương thích
+# Choosing a Compatible Java, Spring Boot, and Spring AI Combination
 
-Để bắt đầu xây dựng ứng dụng **SPRING_AI_RAG**, cần chọn một bộ công cụ có phiên bản tương thích trước khi thêm model, document reader và vector store. Spring AI cung cấp API cho chat model, embedding, truy xuất và RAG; Spring Boot quản lý vòng đời ứng dụng và tự cấu hình các tích hợp; JDK cung cấp môi trường biên dịch và chạy. Nếu ba thành phần này lệch release train, dự án có thể gặp lỗi phân giải dependency, lỗi biên dịch hoặc lỗi khởi động dù mã nguồn có vẻ đúng.
+To start building a **SPRING_AI_RAG** application, you must choose a compatible set of tool versions before adding models, document readers, and vector stores. Spring AI provides the APIs for chat models, embeddings, retrieval, and RAG; Spring Boot manages the application lifecycle and auto-configures integrations; the JDK provides the compilation and runtime environment. If these three components are on misaligned release trains, the project can suffer dependency resolution errors, compilation errors, or startup failures even when the source code looks correct.
 
-Tại ngày 28/11/2026, lựa chọn ổn định cho một dự án mới là **JDK 21, Spring Boot 4.2.x và Spring AI 2.1.x**. Spring AI 2.1.0 là bản stable hiện hành trong nhánh này; tài liệu yêu cầu Java 17 trở lên và Spring Boot 4.2.x. Java 17 là mức tối thiểu, còn Java 21 là lựa chọn thực tế cho nhóm phát triển muốn dùng một bản LTS phổ biến. Nếu tổ chức đã chuẩn hóa JDK 25 và kiểm thử đầy đủ các thư viện liên quan, có thể dùng JDK 25 vì Spring Boot 4.2.0 hỗ trợ các phiên bản Java từ 17 đến 27.
+As of November 28, 2026, a stable choice for a new project is **JDK 21, Spring Boot 4.2.x, and Spring AI 2.1.x**. Spring AI 2.1.0 is the current stable release on this branch; the documentation requires Java 17 or higher and Spring Boot 4.2.x. Java 17 is the minimum requirement, while Java 21 is a practical choice for teams wanting a widely used LTS release. If your organization has standardized on JDK 25 and thoroughly tested all related libraries, you can use JDK 25 since Spring Boot 4.2.0 supports Java versions 17 through 27.
 
-## 1. Hiểu vai trò của từng phiên bản
+## 1. Understanding the Role of Each Version
 
-Ba số phiên bản cần quản lý có ý nghĩa khác nhau:
+The three version numbers you need to manage serve different purposes:
 
-- **Java/JDK** quyết định phiên bản ngôn ngữ, bytecode và runtime mà ứng dụng sử dụng. Hãy cài JDK đầy đủ thay vì chỉ có JRE, vì quá trình build cần `javac` và các công cụ phát triển.
-- **Spring Boot** quyết định nền tảng Spring, auto-configuration, starter, plugin build và các dependency nền tảng. Boot cũng đặt ra phiên bản Java tối thiểu và phiên bản build tool được hỗ trợ.
-- **Spring AI** cung cấp các module tích hợp model, embedding, vector store, document reader và RAG. Phiên bản Spring AI cần đi cùng nhánh Spring Boot mà dự án hỗ trợ.
+- **Java/JDK** determines the language version, bytecode, and runtime used by the application. Install a full JDK rather than just a JRE, because the build process needs `javac` and development tools.
+- **Spring Boot** determines the Spring foundation, auto-configuration, starters, build plugins, and foundational dependencies. Boot also sets the minimum Java version and supported build tool versions.
+- **Spring AI** provides the integration modules for models, embeddings, vector stores, document readers, and RAG. The Spring AI version must match the Spring Boot branch that the project supports.
 
-Không thể suy ra hai framework tương thích chỉ vì số major của chúng giống nhau. Hãy tra bảng tương thích của Spring AI trước khi chọn Spring Boot, sau đó kiểm tra yêu cầu JDK và build tool của Spring Boot tương ứng.
+You cannot infer that two frameworks are compatible just because their major version numbers match. Always check Spring AI's compatibility table before selecting Spring Boot, and then verify the JDK and build tool requirements of that corresponding Spring Boot release.
 
-## 2. Ma trận tương thích cần biết
+## 2. Compatibility Matrix You Need to Know
 
-Bảng dưới đây tóm tắt các release train được công bố trong tài liệu Spring AI tại thời điểm biên soạn:
+The table below summarizes the release trains published in the Spring AI documentation at the time of writing:
 
-| Spring AI | Spring Boot tương thích | Java tối thiểu | Khi nên chọn |
+| Spring AI | Compatible Spring Boot | Minimum Java | When to Choose |
 | --- | --- | --- | --- |
-| 2.1.x | 4.2.x | 17 | Dự án mới dùng release train hiện hành |
-| 2.0.x | 4.0.x hoặc 4.1.x | 17 | Dự án đang ở Spring Boot 4.0 hoặc 4.1 |
-| 1.1.x | 3.5.x | 17 | Dự án hiện hữu cần tiếp tục trên Spring Boot 3.5 |
+| 2.1.x | 4.2.x | 17 | New projects using the current release train |
+| 2.0.x | 4.0.x or 4.1.x | 17 | Projects currently on Spring Boot 4.0 or 4.1 |
+| 1.1.x | 3.5.x | 17 | Existing projects that need to stay on Spring Boot 3.5 |
 
-Với một dự án mới tại thời điểm bài học, có thể chọn bộ sau:
+For a new project at the time of this lesson, you can choose the following stack:
 
-| Thành phần | Phiên bản gợi ý | Lý do |
+| Component | Recommended Version | Reason |
 | --- | --- | --- |
-| JDK | 21 LTS | Cao hơn mức tối thiểu, phù hợp để biên dịch và chạy ứng dụng |
-| Spring Boot | 4.2.0 hoặc bản vá 4.2.x stable mới nhất | Cùng release train với Spring AI 2.1.x |
-| Spring AI | 2.1.0 hoặc bản vá 2.1.x stable mới nhất | Có BOM và starter đồng bộ trong cùng nhánh |
-| Maven | 3.6.3 trở lên | Đáp ứng mức hỗ trợ của Spring Boot 4.2 |
-| Gradle | 8.14 trở lên trong nhánh 8.x, hoặc 9.x | Đáp ứng mức hỗ trợ của Spring Boot 4.2 |
+| JDK | 21 LTS | Above the minimum requirement, well suited for compiling and running the application |
+| Spring Boot | 4.2.0 or latest stable 4.2.x patch | On the same release train as Spring AI 2.1.x |
+| Spring AI | 2.1.0 or latest stable 2.1.x patch | Provides aligned BOM and starters within the same branch |
+| Maven | 3.6.3 or higher | Meets Spring Boot 4.2 support requirements |
+| Gradle | 8.14 or higher in the 8.x branch, or 9.x | Meets Spring Boot 4.2 support requirements |
 
-Các số phiên bản cụ thể thay đổi theo thời gian. Khi bắt đầu dự án mới, hãy kiểm tra lại trang Project Setup của Spring AI và System Requirements của Spring Boot để chọn bản vá stable mới nhất trong đúng nhánh. Không lấy bản `SNAPSHOT`, `M` (milestone) hoặc `RC` làm mặc định cho môi trường production; đó là các bản phát triển hoặc tiền phát hành.
+Specific version numbers change over time. When starting a new project, check the Spring AI Project Setup page and Spring Boot System Requirements again to pick the latest stable patch on the right branch. Do not default to `SNAPSHOT`, `M` (milestone), or `RC` releases for production environments; those are development or pre-release builds.
 
-### Vì sao cần giữ đúng release train?
+### Why Stay on the Right Release Train?
 
-Spring AI 2.1.x được xây dựng cho Spring Boot 4.2.x. Nếu thêm Spring AI 2.1.x vào dự án vẫn chạy Spring Boot 3.5.x, Maven có thể phân giải được một số artifact nhưng các API hoặc dependency nền tảng không còn đồng bộ. Kết quả có thể là `NoSuchMethodError`, `ClassNotFoundException`, lỗi auto-configuration hoặc lỗi biên dịch.
+Spring AI 2.1.x is built for Spring Boot 4.2.x. If you add Spring AI 2.1.x to a project still running Spring Boot 3.5.x, Maven might resolve some artifacts, but the underlying APIs or core dependencies will no longer align. The result can be `NoSuchMethodError`, `ClassNotFoundException`, auto-configuration failures, or compilation errors.
 
-Khi duy trì một hệ thống cũ, không nên nâng riêng Spring AI lên nhánh mới nhất. Hãy chọn một trong hai hướng có kiểm soát: giữ Spring Boot hiện tại và dùng nhánh Spring AI tương thích, hoặc lập kế hoạch nâng đồng thời Spring Boot, JDK, plugin build và các thư viện tích hợp. Việc nâng cấp cần chạy lại test và kiểm tra các thay đổi API của ứng dụng.
+When maintaining a legacy system, you should not upgrade Spring AI alone to the latest branch. Choose one of two controlled approaches: keep the current Spring Boot version and use the compatible Spring AI branch, or plan a coordinated upgrade of Spring Boot, JDK, build plugins, and integration libraries together. Upgrading requires re-running tests and checking for API changes in the application.
 
-Spring Boot quản lý phiên bản Spring Framework và nhiều thư viện nền tảng thông qua dependency management. Tránh ghi đè tùy tiện phiên bản Spring Framework, Jackson, Reactor hoặc các thư viện nền tảng khác để chữa một lỗi dependency; trước tiên hãy xác định module nào kéo phiên bản không tương thích.
+Spring Boot manages Spring Framework and many foundational library versions via dependency management. Avoid arbitrarily overriding Spring Framework, Jackson, Reactor, or other core library versions to fix a dependency issue; first identify which module is pulling in an incompatible version.
 
-## 3. Chuẩn bị JDK và build tool
+## 3. Preparing the JDK and Build Tool
 
-### Cài JDK
+### Installing the JDK
 
-Cài một bản JDK 21 từ nhà cung cấp phù hợp với chính sách của nhóm, chẳng hạn Eclipse Temurin, Amazon Corretto, Azul Zulu hoặc Oracle JDK. Điều quan trọng là bản phân phối phải phù hợp hệ điều hành, kiến trúc CPU và chính sách cập nhật bảo mật của tổ chức.
+Install a JDK 21 distribution from a vendor matching your team's policy, such as Eclipse Temurin, Amazon Corretto, Azul Zulu, or Oracle JDK. The key requirement is that the distribution matches your operating system, CPU architecture, and organization's security update policy.
 
-Sau khi cài đặt, kiểm tra cả Java runtime lẫn compiler:
+After installation, check both the Java runtime and compiler:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh cần hiển thị cùng major version mà dự án dự định sử dụng. Nếu `java` chạy một phiên bản nhưng `javac` lại thuộc phiên bản khác, hãy kiểm tra `PATH` và `JAVA_HOME`.
+Both commands must display the same major version that the project intends to use. If `java` runs one version while `javac` belongs to another, check `PATH` and `JAVA_HOME`.
 
-Trên Windows PowerShell, có thể xem đường dẫn executable và giá trị `JAVA_HOME`:
+On Windows PowerShell, you can inspect the executable paths and `JAVA_HOME` value:
 
 ```powershell
 Get-Command java
@@ -67,7 +67,7 @@ Get-Command javac
 $env:JAVA_HOME
 ```
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
 which java
@@ -75,56 +75,56 @@ which javac
 echo "$JAVA_HOME"
 ```
 
-`JAVA_HOME` nên trỏ đến thư mục gốc của JDK, không phải thư mục `bin`. IDE, Maven hoặc Gradle, terminal và pipeline CI cần sử dụng cùng một JDK major để tránh tình trạng máy cá nhân build được nhưng CI thất bại.
+`JAVA_HOME` should point to the JDK root directory, not the `bin` directory. Your IDE, Maven or Gradle, terminal, and CI pipeline must use the same JDK major version to avoid situations where a project builds locally on a personal machine but fails in CI.
 
-### Chọn Maven hoặc Gradle
+### Choosing Maven or Gradle
 
-Spring Boot hỗ trợ cả Maven và Gradle. Chọn công cụ mà nhóm đã quen vận hành; với bài học và ví dụ Maven, có thể bắt đầu bằng Maven Wrapper do Spring Initializr tạo ra. Wrapper lưu phiên bản Maven của dự án, giúp các thành viên và CI dùng cùng một build tool mà không phụ thuộc phiên bản cài toàn hệ thống.
+Spring Boot supports both Maven and Gradle. Choose the tool your team is accustomed to operating; for lessons and Maven examples, you can start with the Maven Wrapper generated by Spring Initializr. The wrapper locks the Maven version for the project, ensuring all team members and CI use the same build tool regardless of system-wide installations.
 
-| Công cụ | Mức hỗ trợ của Spring Boot 4.2 | Lệnh kiểm tra |
+| Tool | Spring Boot 4.2 Support Level | Verification Command |
 | --- | --- | --- |
-| Maven | 3.6.3 trở lên | `./mvnw -version` hoặc `mvnw.cmd -version` |
-| Gradle | 8.14 trở lên trong nhánh 8.x, hoặc 9.x | `./gradlew --version` hoặc `gradlew.bat --version` |
+| Maven | 3.6.3 or higher | `./mvnw -version` or `mvnw.cmd -version` |
+| Gradle | 8.14 or higher in the 8.x branch, or 9.x | `./gradlew --version` or `gradlew.bat --version` |
 
-Luôn ưu tiên `mvnw`/`mvnw.cmd` hoặc `gradlew`/`gradlew.bat` có trong repository. Không tự nâng phiên bản wrapper trên máy cá nhân mà không cập nhật và review thay đổi trong repository.
+Always prefer `mvnw`/`mvnw.cmd` or `gradlew`/`gradlew.bat` included in the repository. Do not manually upgrade the wrapper version on your personal machine without updating and reviewing the change in the repository.
 
-### Cấu hình IDE
+### Configuring the IDE
 
-Trong IntelliJ IDEA, Eclipse hoặc VS Code, đặt project SDK/JDK về cùng major version với build. Kiểm tra thêm Maven runner JRE hoặc Gradle JVM; một số IDE dùng JDK riêng cho quá trình import và build. Nếu dự án đặt Java toolchain, hãy để IDE nhận cấu hình đó thay vì chọn một JDK khác thủ công.
+In IntelliJ IDEA, Eclipse, or VS Code, set the project SDK/JDK to the same major version used by the build. Also check the Maven runner JRE or Gradle JVM; some IDEs use a separate JDK for importing and building. If the project defines a Java toolchain, let the IDE pick up that configuration instead of manually selecting a different JDK.
 
-## 4. Tạo dự án bằng Spring Initializr
+## 4. Creating a Project with Spring Initializr
 
-Spring Initializr tại [start.spring.io](https://start.spring.io/) tạo skeleton dự án với các phiên bản và dependency được chọn. Với bộ công cụ khuyến nghị, chọn:
+Spring Initializr at [start.spring.io](https://start.spring.io/) generates a project skeleton with the selected versions and dependencies. With the recommended stack, select:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
-| Project | Maven hoặc Gradle theo chuẩn nhóm |
+| Project | Maven or Gradle per team standard |
 | Language | Java |
 | Spring Boot | 4.2.x stable |
-| Group | Ví dụ `com.example` |
-| Artifact | Ví dụ `rag-service` |
+| Group | e.g., `com.example` |
+| Artifact | e.g., `rag-service` |
 | Packaging | Jar |
 | Java | 21 |
-| Dependencies | Spring Web và starter model của nhà cung cấp dự kiến dùng |
+| Dependencies | Spring Web and the model starter for your intended provider |
 
-Với RAG, có thể thêm vector store tương ứng khi đã quyết định dùng PostgreSQL/PGVector, Redis, Qdrant, Elasticsearch hoặc một hệ thống khác. Chỉ thêm document reader khi đã xác định định dạng nguồn dữ liệu, ví dụ PDF, HTML hoặc Markdown. Việc thêm mọi starter ngay từ đầu làm classpath lớn hơn và có thể tạo các cấu hình tự động không cần thiết.
+For RAG, you can add the corresponding vector store once you have decided on PostgreSQL/PGVector, Redis, Qdrant, Elasticsearch, or another system. Only add document readers once you have identified the data source formats, such as PDF, HTML, or Markdown. Adding every starter upfront bloats the classpath and can trigger unnecessary auto-configurations.
 
-Sau khi tải project, giải nén vào thư mục làm việc, mở đúng thư mục gốc trong IDE và kiểm tra `pom.xml` hoặc `build.gradle`. Đừng chỉ nhìn lựa chọn trên trang Initializr; build file mới là cấu hình thực tế được Maven hoặc Gradle sử dụng.
+After downloading the project, extract it into your working directory, open the root folder in your IDE, and inspect `pom.xml` or `build.gradle`. Do not rely solely on what you picked on the Initializr page; the build file is the actual configuration used by Maven or Gradle.
 
-## 5. Quản lý dependency bằng Spring AI BOM
+## 5. Managing Dependencies with the Spring AI BOM
 
-Spring AI phát hành Bill of Materials (BOM) tên `spring-ai-bom`. BOM quản lý phiên bản đồng bộ cho các module và starter của Spring AI. Spring AI BOM không quản lý phiên bản Spring Boot; phần đó do Spring Boot parent POM hoặc `spring-boot-dependencies` BOM đảm nhiệm.
+Spring AI publishes a Bill of Materials (BOM) named `spring-ai-bom`. The BOM manages synchronized versions for Spring AI modules and starters. The Spring AI BOM does not manage Spring Boot versions; that is handled by the Spring Boot parent POM or the `spring-boot-dependencies` BOM.
 
-Quy tắc quan trọng:
+Important rules:
 
-1. Dùng Spring Boot parent/BOM để quản lý các dependency của Spring Boot.
-2. Import Spring AI BOM đúng nhánh tương thích với Spring Boot.
-3. Khai báo starter cần dùng mà không ghi phiên bản riêng nếu BOM đã quản lý.
-4. Không trộn module Spring AI từ nhiều nhánh hoặc thêm dependency cũ chỉ vì một bài hướng dẫn trước đây sử dụng tên artifact khác.
+1. Use the Spring Boot parent/BOM to manage Spring Boot dependencies.
+2. Import the Spring AI BOM from the branch compatible with Spring Boot.
+3. Declare the starters you need without specifying individual versions if the BOM already manages them.
+4. Do not mix Spring AI modules from different branches or add outdated dependencies just because an older tutorial used different artifact names.
 
-### Ví dụ Maven
+### Maven Example
 
-Ví dụ dưới đây dùng Spring Boot 4.2.0, Spring AI 2.1.0 và JDK 21. Ứng dụng dùng Spring MVC và OpenAI làm model provider. Khi đã chọn vector store, thêm starter tương ứng vào cùng danh sách dependency.
+The example below uses Spring Boot 4.2.0, Spring AI 2.1.0, and JDK 21. The application uses Spring MVC and OpenAI as the model provider. Once a vector store is chosen, add the corresponding starter to the same dependency list.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -188,9 +188,9 @@ Ví dụ dưới đây dùng Spring Boot 4.2.0, Spring AI 2.1.0 và JDK 21. Ứn
 </project>
 ```
 
-`spring-boot-starter-webmvc` là starter Spring MVC được khuyến nghị cho ứng dụng web servlet mới trên Spring Boot 4. Starter `spring-boot-starter-web` cũ vẫn có thể xuất hiện trong các dự án nâng cấp nhưng đã được đánh dấu deprecated để chuyển sang `spring-boot-starter-webmvc`.
+`spring-boot-starter-webmvc` is the recommended Spring MVC starter for new servlet web applications on Spring Boot 4. The legacy `spring-boot-starter-web` starter may still appear in upgraded projects, but it has been marked deprecated in favor of migrating to `spring-boot-starter-webmvc`.
 
-Nếu chọn PGVector, thêm dependency sau và cấu hình PostgreSQL/DataSource theo tài liệu tích hợp PGVector:
+If you choose PGVector, add the following dependency and configure PostgreSQL/DataSource according to the PGVector integration documentation:
 
 ```xml
 <dependency>
@@ -199,11 +199,11 @@ Nếu chọn PGVector, thêm dependency sau và cấu hình PostgreSQL/DataSourc
 </dependency>
 ```
 
-Nếu chọn Ollama làm model provider chạy cục bộ, thay starter OpenAI bằng `spring-ai-starter-model-ollama` và cấu hình tên model đã tải trên máy. Chỉ khai báo một starter chat model mặc định nếu ứng dụng cần một `ChatModel` tự cấu hình; khi dùng nhiều model, cần cấu hình bean và lựa chọn model rõ ràng.
+If you choose Ollama as a locally running model provider, replace the OpenAI starter with `spring-ai-starter-model-ollama` and configure the model name pulled onto your machine. Only declare a single default chat model starter if the application needs one auto-configured `ChatModel`; when using multiple models, configure beans and model selection explicitly.
 
-### Ví dụ Gradle Groovy DSL
+### Gradle Groovy DSL Example
 
-Với Gradle, có thể import cả Spring Boot BOM và Spring AI BOM bằng `platform`:
+With Gradle, you can import both the Spring Boot BOM and Spring AI BOM using `platform`:
 
 ```groovy
 plugins {
@@ -235,32 +235,32 @@ dependencies {
 }
 ```
 
-Không cần khai báo version cho từng starter đã được BOM quản lý. Nếu dùng Kotlin DSL (`build.gradle.kts`), cú pháp tương đương dùng `implementation(platform("group:artifact:version"))`.
+You do not need to declare versions for individual starters already managed by the BOM. If using Kotlin DSL (`build.gradle.kts`), the equivalent syntax uses `implementation(platform("group:artifact:version"))`.
 
-## 6. Chọn model provider và vector store phù hợp
+## 6. Choosing the Right Model Provider and Vector Store
 
-Phiên bản framework chỉ là một phần của môi trường. Một ứng dụng RAG còn cần model để sinh câu trả lời, model để tạo embedding và nơi lưu vector cùng metadata. Một nhà cung cấp có thể hỗ trợ cả chat và embedding; cũng có thể dùng hai nhà cung cấp riêng nếu có lý do về chất lượng, chi phí hoặc yêu cầu dữ liệu.
+Framework versions are only one part of the environment. A RAG application also needs a model to generate answers, a model to create embeddings, and a place to store vectors along with metadata. One provider can support both chat and embeddings; you can also use two separate providers if warranted by quality, cost, or data requirements.
 
-| Lựa chọn | Phù hợp khi | Điều cần xác nhận trước |
+| Choice | Suitable When | What to Confirm First |
 | --- | --- | --- |
-| Model API trên cloud | Muốn bắt đầu nhanh, không tự vận hành GPU | API key, quota, vùng dữ liệu, giá token, giới hạn tốc độ và model embedding |
-| Ollama hoặc model local | Cần thử nghiệm cục bộ hoặc kiểm soát dữ liệu tại môi trường riêng | RAM/VRAM, model đã tải, tốc độ suy luận, endpoint và khả năng embedding |
-| PostgreSQL + PGVector | Đã dùng PostgreSQL và muốn lưu dữ liệu nghiệp vụ cùng vector | Extension, phiên bản PostgreSQL, dimension của embedding, index và backup |
-| Redis, Qdrant, Elasticsearch hoặc vector store khác | Đã có nền tảng phù hợp hoặc cần đặc tính tìm kiếm riêng | Starter, metadata filter, hybrid search, khả năng mở rộng và vận hành |
+| Cloud Model APIs | You want to get started quickly without operating GPUs yourself | API keys, quotas, data regions, token pricing, rate limits, and embedding models |
+| Ollama or Local Models | You need local experimentation or data control in a private environment | RAM/VRAM, pulled models, inference speed, endpoints, and embedding capability |
+| PostgreSQL + PGVector | You already use PostgreSQL and want to store business data alongside vectors | Extension, PostgreSQL version, embedding dimension, indexes, and backups |
+| Redis, Qdrant, Elasticsearch, or Other Vector Stores | You already have a suitable platform or need specific search characteristics | Starter, metadata filtering, hybrid search, scalability, and operations |
 
-Đối với RAG, cần kiểm tra ít nhất ba điểm tương thích dữ liệu:
+For RAG, check at least three data compatibility points:
 
-- **Embedding model** phải được hỗ trợ bởi Spring AI starter/module tương ứng và phải có endpoint hoạt động trong môi trường chạy ứng dụng.
-- **Vector dimension** của index phải khớp với số chiều vector do embedding model tạo ra. Khi đổi embedding model hoặc dimension, có thể cần tạo lại index và embedding cho tài liệu cũ.
-- **Embedding lúc ingest và query** phải dùng cùng model hoặc các model được thiết kế tương thích. Thay model mà vẫn truy vấn index cũ có thể làm giảm chất lượng tìm kiếm.
+- **Embedding model** must be supported by the corresponding Spring AI starter/module and have an active endpoint in the application runtime environment.
+- **Vector dimension** of the index must match the vector dimensions produced by the embedding model. When changing embedding models or dimensions, you may need to recreate the index and re-embed existing documents.
+- **Ingest and query embeddings** must use the same model or models designed to be compatible. Switching models while still querying an old index can degrade search quality.
 
-Hãy quyết định vector store theo khả năng lọc metadata và quyền truy cập, backup/restore, latency, quy mô dữ liệu, chi phí vận hành và kỹ năng của nhóm. Đừng chọn chỉ vì một starter dễ thêm vào `pom.xml`; RAG thường cần truy xuất có filter theo tenant, phiên bản và trạng thái tài liệu.
+Choose a vector store based on metadata filtering and access control capabilities, backup/restore, latency, data scale, operational cost, and team skills. Do not choose one simply because its starter is easy to add to `pom.xml`; RAG typically requires retrieval filtered by tenant, version, and document status.
 
-## 7. Cấu hình thông tin kết nối an toàn
+## 7. Configuring Connection Credentials Safely
 
-Không ghi API key trực tiếp vào source code, `application.yaml` đã commit hoặc file build. Hãy lấy bí mật từ biến môi trường, secret manager hoặc cơ chế cấp phát bí mật của nền tảng triển khai.
+Do not hardcode API keys directly into source code, committed `application.yaml` files, or build files. Retrieve secrets from environment variables, a secret manager, or your deployment platform's secret injection mechanism.
 
-Ví dụ `src/main/resources/application.yaml` cho OpenAI:
+Example `src/main/resources/application.yaml` for OpenAI:
 
 ```yaml
 spring:
@@ -271,21 +271,21 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Trên Windows PowerShell, đặt biến cho terminal hiện tại rồi chạy ứng dụng:
+On Windows PowerShell, set the variable for the current terminal session and run the application:
 
 ```powershell
-$env:OPENAI_API_KEY = "<api-key-cua-ban>"
+$env:OPENAI_API_KEY = "<your-api-key>"
 .\mvnw.cmd spring-boot:run
 ```
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
-export OPENAI_API_KEY="<api-key-cua-ban>"
+export OPENAI_API_KEY="<your-api-key>"
 ./mvnw spring-boot:run
 ```
 
-Tên biến và property phụ thuộc model provider. Với Ollama, ví dụ cấu hình model chat có thể là:
+Variable names and properties depend on the model provider. With Ollama, an example chat model configuration might be:
 
 ```yaml
 spring:
@@ -295,13 +295,13 @@ spring:
         model: llama3.2
 ```
 
-Tên `llama3.2` chỉ là ví dụ; cần tải model tương ứng và kiểm tra endpoint Ollama đang chạy. Các model embedding có cấu hình riêng theo provider và phải được khai báo khi xây dựng pipeline lập chỉ mục/truy vấn.
+The name `llama3.2` is only an example; you must pull the corresponding model and verify that the Ollama endpoint is running. Embedding models have their own provider-specific configurations and must be declared when building the indexing/querying pipeline.
 
-Đối với môi trường production, ưu tiên secret manager hoặc cơ chế secrets của nền tảng container/CI. Giới hạn quyền của API key, luân chuyển key định kỳ và không in giá trị bí mật vào log. Nếu key chưa được cấp, vẫn có thể biên dịch dự án và chạy các test không gọi model; kiểm thử tích hợp với provider cần credential hợp lệ và kết nối mạng.
+For production environments, prefer a secret manager or container/CI platform secrets mechanisms. Restrict API key permissions, rotate keys periodically, and never print secret values to logs. If a key has not been provisioned yet, you can still compile the project and run tests that do not call the model; integration tests against a provider require valid credentials and network connectivity.
 
-## 8. Kiểm tra môi trường sau khi tạo dự án
+## 8. Verifying the Environment After Creating the Project
 
-Sau khi cấu hình build file, chạy kiểm tra theo thứ tự:
+After configuring the build file, run checks in order:
 
 ```bash
 java -version
@@ -310,32 +310,32 @@ javac -version
 ./mvnw clean test
 ```
 
-Trên Windows dùng `mvnw.cmd` thay cho `./mvnw`. Nếu dùng Gradle:
+On Windows, use `mvnw.cmd` instead of `./mvnw`. If using Gradle:
 
 ```bash
 ./gradlew --version
 ./gradlew test
 ```
 
-Kiểm tra build đã resolve đúng dependency:
+Verify that the build resolves dependencies properly:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.boot,org.springframework.ai
 ```
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kết quả cần cho thấy các module Spring AI thuộc cùng nhánh đã chọn và các dependency Spring Boot thuộc đúng release train. Nếu thấy cùng một thư viện xuất hiện với nhiều version, xem dependency tree để xác định dependency trực tiếp hoặc dependency bắc cầu đang kéo phiên bản ngoài dự kiến.
+The output should show Spring AI modules belonging to the selected branch and Spring Boot dependencies on the correct release train. If the same library appears with multiple versions, inspect the dependency tree to identify which direct or transitive dependency is pulling in an unexpected version.
 
-Khi có API key và model provider đã sẵn sàng, chạy ứng dụng bằng `./mvnw spring-boot:run` hoặc `./gradlew bootRun`, rồi thực hiện một yêu cầu chat thử nghiệm. Với RAG, bước smoke test tiếp theo cần xác nhận embedding model hoạt động, tài liệu được ghi vào vector store và truy vấn trả về được `Document` có metadata nguồn. Chỉ kiểm tra endpoint chat thành công là chưa đủ để kết luận pipeline RAG đã hoạt động.
+Once your API key and model provider are ready, run the application with `./mvnw spring-boot:run` or `./gradlew bootRun`, and send a test chat request. For RAG, the next smoke test step must confirm that the embedding model works, documents are written to the vector store, and queries return a `Document` with source metadata. Simply checking that a chat endpoint succeeds is not enough to conclude that the RAG pipeline is working.
 
-## 9. Ví dụ smoke test cho ChatClient
+## 9. ChatClient Smoke Test Example
 
-Starter model tự cấu hình `ChatClient.Builder` khi các dependency và property hợp lệ. Một endpoint cục bộ đơn giản có thể xác nhận ứng dụng gọi được model:
+The model starter auto-configures `ChatClient.Builder` when dependencies and properties are valid. A simple local endpoint can verify that the application is able to call the model:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -353,7 +353,7 @@ class AiSmokeController {
     }
 
     @GetMapping("/internal/ai-smoke")
-    String ask(@RequestParam(defaultValue = "RAG là gì?") String question) {
+    String ask(@RequestParam(defaultValue = "What is RAG?") String question) {
         return this.chatClient.prompt()
                 .user(question)
                 .call()
@@ -362,45 +362,45 @@ class AiSmokeController {
 }
 ```
 
-Chạy ứng dụng trong môi trường local rồi gọi:
+Run the application locally and call:
 
 ```bash
 curl "http://localhost:8080/internal/ai-smoke"
 ```
 
-Endpoint này chỉ dùng để kiểm tra cục bộ. Trước khi triển khai, cần giới hạn truy cập, kiểm soát quota và tránh để endpoint thử nghiệm công khai. Với bài toán RAG, hãy bổ sung test cho embedding, vector store, filter quyền truy cập, truy xuất tài liệu và ánh xạ trích dẫn.
+This endpoint is for local testing only. Before deploying, restrict access, enforce quotas, and avoid exposing test endpoints publicly. For RAG applications, add tests for embeddings, vector store, access-control filters, document retrieval, and citation mapping.
 
-## 10. Lỗi môi trường thường gặp
+## 10. Common Environment Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `invalid target release` hoặc `release version ... not supported` | JDK Maven/Gradle đang dùng thấp hơn Java target | Kiểm tra `java -version`, `javac -version`, `mvnw -version` và IDE build JDK |
-| `UnsupportedClassVersionError` | Runtime Java thấp hơn phiên bản bytecode đã biên dịch | Đồng bộ JDK runtime với Java target của dự án |
-| Không resolve được Spring AI artifact | Thiếu Maven Central, sai artifactId hoặc dùng version không tồn tại | Kiểm tra BOM, tên starter và repository theo tài liệu đúng release |
-| `NoSuchMethodError` hoặc `ClassNotFoundException` khi khởi động | Các nhánh Spring AI, Spring Boot hoặc thư viện nền tảng bị trộn | Kiểm tra dependency tree; dùng đúng release train và loại bỏ override không cần thiết |
-| Không có `ChatModel` hoặc có nhiều bean model | Chưa thêm starter, cấu hình provider sai hoặc nhiều provider cùng auto-configure | Kiểm tra dependency, API key, property và lựa chọn bean mặc định |
-| Lỗi xác thực khi gọi model | API key sai, hết hạn, thiếu quota hoặc biến môi trường chưa được truyền vào process | Kiểm tra tên biến, quyền key và trạng thái tài khoản; không in key ra log |
-| Chat hoạt động nhưng RAG không tìm được tài liệu | Embedding chưa cấu hình, vector store chưa sẵn sàng hoặc filter sai | Kiểm tra embedding model, dimension, index, metadata và truy vấn trực tiếp |
-| Máy cá nhân chạy nhưng CI thất bại | JDK, wrapper, biến môi trường hoặc profile khác nhau | Chuẩn hóa JDK/toolchain, commit wrapper và cấu hình secrets trong CI |
+| `invalid target release` or `release version ... not supported` | The JDK used by Maven/Gradle is lower than the Java target | Check `java -version`, `javac -version`, `mvnw -version`, and the IDE build JDK |
+| `UnsupportedClassVersionError` | The Java runtime is lower than the compiled bytecode version | Align the runtime JDK with the project's Java target |
+| Cannot resolve Spring AI artifacts | Missing Maven Central, wrong artifactId, or non-existent version | Verify the BOM, starter names, and repositories against documentation for the exact release |
+| `NoSuchMethodError` or `ClassNotFoundException` at startup | Mixed Spring AI, Spring Boot, or foundational library branches | Inspect the dependency tree; use the matching release train and remove unnecessary overrides |
+| Missing `ChatModel` or multiple model beans | Starter not added, misconfigured provider, or multiple providers auto-configuring simultaneously | Check dependencies, API key, properties, and default bean selection |
+| Authentication error when calling model | Invalid or expired API key, insufficient quota, or environment variable not passed to the process | Check variable name, key permissions, and account status; never log keys |
+| Chat works but RAG finds no documents | Embeddings not configured, vector store not ready, or incorrect filters | Check embedding model, dimension, index, metadata, and query directly |
+| Works locally on personal machine but fails in CI | Different JDK, wrapper, environment variables, or profiles | Standardize JDK/toolchain, commit the wrapper, and configure secrets in CI |
 
-## 11. Checklist trước khi bắt đầu phát triển RAG
+## 11. Checklist Before Starting RAG Development
 
-- [ ] Đã chọn đúng JDK major và `JAVA_HOME` trỏ đến JDK.
-- [ ] IDE, Maven/Gradle và CI dùng cùng Java toolchain.
-- [ ] Spring Boot và Spring AI thuộc cặp release train được tài liệu hỗ trợ.
-- [ ] Đã dùng Maven/Gradle Wrapper với phiên bản build tool được Spring Boot hỗ trợ.
-- [ ] Đã import Spring AI BOM và không gán version rời rạc cho từng starter.
-- [ ] Đã chọn model provider có chat model và embedding model phù hợp.
-- [ ] Đã chọn vector store và xác nhận metadata filter, dimension, backup và cách vận hành.
-- [ ] API key được cấp qua biến môi trường hoặc secret manager, không commit vào Git.
-- [ ] `clean test` chạy thành công và dependency tree không có version ngoài dự kiến.
-- [ ] Đã kiểm tra chat, embedding và truy xuất vector bằng smoke test tương ứng.
+- [ ] Selected the right JDK major version and pointed `JAVA_HOME` to the JDK.
+- [ ] IDE, Maven/Gradle, and CI use the same Java toolchain.
+- [ ] Spring Boot and Spring AI belong to a documented, supported release train pair.
+- [ ] Using Maven/Gradle Wrapper with a build tool version supported by Spring Boot.
+- [ ] Imported the Spring AI BOM and avoided assigning standalone versions to individual starters.
+- [ ] Selected a model provider with appropriate chat and embedding models.
+- [ ] Selected a vector store and confirmed metadata filtering, dimensions, backups, and operations.
+- [ ] API keys are supplied via environment variables or a secret manager, never committed to Git.
+- [ ] `clean test` succeeds and the dependency tree shows no unexpected versions.
+- [ ] Verified chat, embeddings, and vector retrieval with corresponding smoke tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html): yêu cầu Java, Spring Boot, BOM và cách thêm dependency cho Maven/Gradle.
-- [Spring AI — Quickstart](https://docs.spring.io/spring-ai/reference/get-started/quickstart.html): tạo project, thêm OpenAI starter, cấu hình API key và gọi `ChatClient`.
-- [Spring AI — Modules and Starters](https://docs.spring.io/spring-ai/reference/reference/modules.html): danh sách model starter, vector store starter và các module tích hợp.
-- [Spring AI — GitHub README](https://github.com/spring-projects/spring-ai): bảng tương thích các nhánh Spring AI và Spring Boot.
-- [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): Java tối thiểu và các phiên bản Maven/Gradle được hỗ trợ.
-- [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): starter và cấu hình build.
+- [Spring AI — Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html): Java and Spring Boot requirements, BOM, and adding dependencies for Maven/Gradle.
+- [Spring AI — Quickstart](https://docs.spring.io/spring-ai/reference/get-started/quickstart.html): creating a project, adding the OpenAI starter, configuring an API key, and calling `ChatClient`.
+- [Spring AI — Modules and Starters](https://docs.spring.io/spring-ai/reference/reference/modules.html): list of model starters, vector store starters, and integration modules.
+- [Spring AI — GitHub README](https://github.com/spring-projects/spring-ai): compatibility matrix of Spring AI and Spring Boot branches.
+- [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): minimum Java and supported Maven/Gradle versions.
+- [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html): starters and build configuration.

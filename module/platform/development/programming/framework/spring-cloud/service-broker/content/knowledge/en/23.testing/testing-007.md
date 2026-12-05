@@ -1,24 +1,24 @@
-# Kiểm thử chuỗi bất đồng bộ từ HTTP 202 đến trạng thái cuối
+# Testing the Asynchronous Chain from HTTP 202 to Final State
 
-## 1. Mục tiêu của kiểm thử asynchronous operation
+## 1. Purpose of Asynchronous Operation Testing
 
-Một thao tác trong service broker có thể mất nhiều thời gian hơn thời gian xử lý một HTTP request. Ví dụ, tạo managed database, cấu hình cache cluster, cấp quyền trên hệ thống nhắn tin hoặc thu hồi tài nguyên cloud có thể cần nhiều bước và phải chờ provider hoàn tất. Open Service Broker API (OSB API) cho phép broker tiếp nhận thao tác bất đồng bộ, trả `202 Accepted`, rồi để nền tảng truy vấn trạng thái cho đến khi operation kết thúc.
+An operation in a service broker can take longer than an HTTP request timeout. For example, provisioning a managed database, configuring a cache cluster, granting permissions on a messaging system, or revoking cloud resources may involve multiple steps and waiting for a provider to complete. The Open Service Broker API (OSB API) allows a broker to accept an operation asynchronously, return `202 Accepted`, and let the platform poll status until the operation finishes.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, kiểm thử không thể dừng ở việc xác minh endpoint trả `202`. Một chuỗi bất đồng bộ chỉ hoạt động đúng khi:
+With the `SPRING_CLOUD_SERVICE_BROKER` module, testing cannot stop at verifying that the endpoint returns `202`. An asynchronous chain works properly only when:
 
-1. Broker tiếp nhận request hợp lệ và xác nhận client chấp nhận xử lý bất đồng bộ.
-2. Broker lưu operation bền vững trước khi trả response.
-3. Worker thực hiện đúng tác vụ với provider.
-4. Trạng thái operation được cập nhật theo tiến độ thực tế.
-5. Endpoint `last_operation` trả đúng trạng thái cho nền tảng polling.
-6. Operation đi đến trạng thái cuối `succeeded` hoặc `failed`.
-7. Retry, timeout, restart và request polling lặp không tạo tài nguyên trùng hoặc làm sai trạng thái.
+1. The broker accepts a valid request and confirms the client accepts async processing.
+2. The broker persists the operation durably before returning the response.
+3. The worker executes the right work against the provider.
+4. Operation state is updated according to actual progress.
+5. The `last_operation` endpoint returns the accurate state to platform polling.
+6. The operation reaches a terminal state of `succeeded` or `failed`.
+7. Retries, timeouts, restarts, and repeated polling requests do not create duplicate resources or corrupt state.
 
-Do đó, bài kiểm thử cần đi xuyên qua HTTP controller, service layer, operation repository, worker, provider adapter và endpoint polling. Unit test cho một method riêng lẻ không thể chứng minh toàn bộ chuỗi này hoạt động.
+Therefore, tests must traverse the HTTP controller, service layer, operation repository, worker, provider adapter, and polling endpoint. Unit testing an isolated method cannot prove the entire chain works.
 
-## 2. Luồng chuẩn từ 202 Accepted đến trạng thái cuối
+## 2. Standard Flow from 202 Accepted to Final State
 
-Ví dụ nền tảng yêu cầu provision một database. Request gửi `accepts_incomplete=true` để broker có thể xử lý bất đồng bộ:
+Suppose the platform requests provisioning a database. The request sends `accepts_incomplete=true` so the broker can process asynchronously:
 
 ```http
 PUT /v2/service_instances/inst-1001?accepts_incomplete=true HTTP/1.1
@@ -38,7 +38,7 @@ Content-Type: application/json
 }
 ```
 
-Broker lưu instance và operation, sau đó trả:
+The broker saves the instance and operation, then returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -49,7 +49,7 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng gọi endpoint last operation:
+The platform calls the last operation endpoint:
 
 ```http
 GET /v2/service_instances/inst-1001/last_operation?service_id=postgresql&plan_id=isolated&operation=provision-inst-1001-01 HTTP/1.1
@@ -59,7 +59,7 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ```
 
-Trong lúc worker chạy, broker trả:
+While the worker is running, the broker returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -67,11 +67,11 @@ Content-Type: application/json
 
 {
   "state": "in progress",
-  "description": "Đang tạo managed database"
+  "description": "Creating managed database"
 }
 ```
 
-Khi provider xác nhận database đã sẵn sàng:
+When the provider confirms the database is ready:
 
 ```http
 HTTP/1.1 200 OK
@@ -79,20 +79,20 @@ Content-Type: application/json
 
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ```
 
-Nếu operation thất bại:
+If the operation fails:
 
 ```json
 {
   "state": "failed",
-  "description": "Provider không thể tạo database"
+  "description": "Provider could not create database"
 }
 ```
 
-`operation` là mã do broker tạo và trả về nếu muốn phân biệt chính xác từng lần chạy. Nền tảng phải gửi lại giá trị đó trong query parameter `operation`. Nếu broker không trả operation ID, OSB API giới hạn số operation bất đồng bộ đồng thời trên cùng service instance; vì vậy, thiết kế operation ID riêng thường giúp việc polling và kiểm thử rõ ràng hơn.
+`operation` is an identifier generated and returned by the broker to distinguish each run precisely. The platform must echo that value in the `operation` query parameter. If the broker omits an operation ID, the OSB API limits concurrent async operations on the same service instance; thus, issuing dedicated operation IDs usually makes polling and testing clearer.
 
 ```mermaid
 sequenceDiagram
@@ -122,36 +122,36 @@ sequenceDiagram
     H-->>P: 200 state=succeeded
 ```
 
-## 3. Những thành phần phải được kiểm thử
+## 3. Components That Must Be Tested
 
-| Thành phần | Điều cần xác minh |
+| Component | What to Verify |
 |---|---|
-| HTTP controller | Route, method, query parameter, header, authentication và HTTP status đúng OSB API. |
-| Service interface | Request được ánh xạ đúng sang `ServiceInstanceService` hoặc `ServiceInstanceBindingService`. |
-| Operation service | Tạo operation ID, kiểm tra trạng thái và bảo đảm idempotency. |
-| Operation repository | Lưu trạng thái bền vững và đọc được từ nhiều replica. |
-| Worker/queue | Nhận công việc đúng một cách an toàn, retry và cập nhật kết quả. |
-| Provider adapter | Phân biệt thành công, lỗi tạm thời, lỗi cuối cùng và kết quả không xác định. |
-| Last-operation endpoint | Trả `in progress`, `succeeded`, `failed` và response đặc thù của delete. |
-| State machine | Không chuyển trạng thái sai thứ tự hoặc bỏ qua bước cleanup. |
-| Audit/metrics | Ghi nhận tiến độ và lỗi mà không lộ secret. |
+| HTTP controller | Route, method, query parameters, headers, authentication, and HTTP status per OSB API. |
+| Service interface | Request maps accurately to `ServiceInstanceService` or `ServiceInstanceBindingService`. |
+| Operation service | Generates operation ID, checks state, and guarantees idempotency. |
+| Operation repository | Persists state durably and is readable across replicas. |
+| Worker/queue | Safely claims work, retries, and updates outcomes. |
+| Provider adapter | Distinguishes success, transient error, permanent error, and unknown outcome. |
+| Last-operation endpoint | Returns `in progress`, `succeeded`, `failed`, and delete-specific responses. |
+| State machine | Does not transition out of order or skip cleanup steps. |
+| Audit/metrics | Records progress and errors without leaking secrets. |
 
-Một bài test end-to-end nên sử dụng application context thật và provider giả lập có thể điều khiển. Không cần kết nối cloud provider production để kiểm tra HTTP contract và chuyển trạng thái operation.
+An end-to-end test should use the real application context and a controllable fake provider. Connecting to a production cloud provider is unnecessary for testing the HTTP contract and operation state transitions.
 
-## 4. Thiết kế test fixture và provider giả lập
+## 4. Designing Test Fixtures and Fake Providers
 
-Để kiểm thử ổn định, tạo một provider adapter giả lập có thể điều khiển thời điểm hoàn tất và kết quả. Có thể cung cấp các chế độ:
+For reliable testing, build a fake provider adapter whose completion timing and outcome can be controlled. Modes to provide include:
 
-- **Pending:** provider chưa trả kết quả, giúp kiểm tra trạng thái `in progress`.
-- **Success:** provider trả resource ID và endpoint hợp lệ.
-- **Retryable failure:** provider timeout, trả `429` hoặc lỗi `5xx`.
-- **Permanent failure:** provider từ chối do cấu hình hoặc quyền không hợp lệ.
-- **Unknown outcome:** request tới provider timeout sau khi provider có thể đã tạo resource.
-- **Partial failure:** một bước đã hoàn tất nhưng bước tiếp theo thất bại.
+- **Pending:** provider has not returned yet, enabling verification of the `in progress` state.
+- **Success:** provider returns a valid resource ID and endpoint.
+- **Retryable failure:** provider times out, returns `429`, or returns `5xx` errors.
+- **Permanent failure:** provider rejects due to invalid config or permissions.
+- **Unknown outcome:** request to provider times out after the provider may have created the resource.
+- **Partial failure:** one step succeeds while the next step fails.
 
-Fixture nên tạo instance ID và operation ID xác định để assertion không phụ thuộc dữ liệu ngẫu nhiên. Có thể dùng repository test thật với database nhúng hoặc Testcontainers; worker và provider adapter được thay bằng test implementation.
+Fixtures should produce deterministic instance IDs and operation IDs so assertions do not rely on random values. You can use real test repositories with an embedded database or Testcontainers, while substituting test implementations for workers and provider adapters.
 
-Ví dụ abstraction test:
+Example test abstraction:
 
 ```java
 interface TestProviderControl {
@@ -161,13 +161,13 @@ interface TestProviderControl {
 }
 ```
 
-Đây là API test nội bộ do ứng dụng định nghĩa. Mục tiêu là điều khiển kết quả provider mà không phải dùng `Thread.sleep()` để chờ một khoảng thời gian cố định.
+This is an internal test API defined by the application. The goal is to control provider outcomes without using `Thread.sleep()` to wait for a fixed duration.
 
-## 5. Kiểm thử HTTP 202 và operation ID
+## 5. Testing HTTP 202 and Operation ID
 
-Test đầu tiên xác minh request được tiếp nhận bất đồng bộ và operation đã được lưu trước khi response gửi về client.
+The first test verifies the request is accepted asynchronously and the operation is persisted before the response is sent to the client.
 
-Ví dụ với Spring Boot WebFlux và `WebTestClient`:
+Example with Spring Boot WebFlux and `WebTestClient`:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -206,21 +206,21 @@ class AsyncProvisioningHttpTest {
 }
 ```
 
-Đây là skeleton minh họa; tên repository, trạng thái và cách cấu hình security phụ thuộc ứng dụng. Nếu worker có thể chạy rất nhanh, trạng thái sau HTTP response có thể đã là `RUNNING` hoặc `SUCCEEDED`. Test không nên bắt buộc `PENDING` nếu hệ thống cho phép worker claim operation ngay sau khi enqueue.
+This is an illustrative skeleton; repository names, states, and security setup depend on the application. If the worker can execute very quickly, the state after the HTTP response might already be `RUNNING` or `SUCCEEDED`. Tests should not mandate `PENDING` if the system lets workers claim operations immediately upon enqueueing.
 
-Các assertion quan trọng:
+Key assertions:
 
-- HTTP status là `202 Accepted`.
-- Response body có operation ID nếu broker chọn trả trường này.
-- Operation ID trong response trùng ID được lưu trong repository.
-- Instance và operation được lưu bền vững trước khi request được coi là đã tiếp nhận.
-- Provider adapter được gọi đúng một lần cho operation ban đầu.
+- HTTP status is `202 Accepted`.
+- Response body contains the operation ID if the broker chooses to return it.
+- Operation ID in the response matches the ID stored in the repository.
+- Instance and operation are persisted durably before the request is considered accepted.
+- Provider adapter is called at most once for the initial operation.
 
-Không chỉ kiểm tra status `202`. Nếu response trả operation ID nhưng không có record tương ứng, nền tảng sẽ polling một operation mà broker không thể tìm thấy.
+Do not assert only status `202`. If the response returns an operation ID without a corresponding record, the platform will poll an operation the broker cannot find.
 
-## 6. Kiểm thử last_operation khi operation đang chạy
+## 6. Testing `last_operation` While the Operation Is Running
 
-Sau khi nhận `202`, test gọi endpoint last operation với đúng instance ID, service ID, plan ID và operation ID.
+After receiving `202`, the test calls the last operation endpoint with the exact instance ID, service ID, plan ID, and operation ID.
 
 ```java
 webTestClient.get()
@@ -238,33 +238,33 @@ webTestClient.get()
         .jsonPath("$.state").isEqualTo("in progress");
 ```
 
-Test cần xác minh:
+Tests must verify:
 
-- Route có `instance_id` đúng.
-- Query parameter `service_id`, `plan_id` và `operation` được đọc đúng.
-- Operation ID không bị bỏ qua khi có nhiều operation cũ của cùng instance.
-- Trạng thái nội bộ `PENDING` hoặc `RUNNING` được ánh xạ thành `in progress`.
-- Response không chứa credential, provider admin token hoặc thông tin nội bộ nhạy cảm.
-- Polling không khởi chạy lại provisioning và không tạo side effect.
+- The route uses the exact `instance_id`.
+- Query parameters `service_id`, `plan_id`, and `operation` are read accurately.
+- Operation ID is not ignored when an instance has multiple historical operations.
+- Internal states `PENDING` or `RUNNING` map to `in progress`.
+- Response contains no credentials, provider admin tokens, or sensitive internal details.
+- Polling does not restart provisioning or produce side effects.
 
-Nếu request gửi operation ID không tồn tại hoặc không thuộc instance đó, broker không được trả trạng thái của một operation khác. Hãy trả lỗi phù hợp theo hợp đồng và chính sách của broker.
+If the request passes a non-existent operation ID or one belonging to another instance, the broker must never return another operation's state. Return the appropriate error per contract and broker policy.
 
-## 7. Kiểm thử chuyển sang succeeded
+## 7. Testing Transition to `succeeded`
 
-Sau khi xác minh operation đang chạy, test điều khiển provider giả lập trả thành công. Worker phải lưu provider resource ID, cập nhật instance và operation sang trạng thái cuối.
+After verifying the operation is in progress, the test instructs the fake provider to succeed. The worker must persist the provider resource ID and update both instance and operation to terminal states.
 
-Trình tự assertion:
+Assertion sequence:
 
-1. Gọi provisioning và nhận `202` cùng operation ID.
-2. Poll last operation và xác nhận `in progress`.
-3. Điều khiển provider giả lập hoàn tất.
-4. Chờ worker xử lý và ghi `SUCCEEDED`.
-5. Poll lại đúng operation ID.
-6. Xác nhận response `state: succeeded`.
-7. Kiểm tra instance ở trạng thái `ACTIVE` và resource mapping tồn tại.
-8. Xác nhận provider chỉ tạo một resource.
+1. Trigger provisioning and receive `202` with an operation ID.
+2. Poll last operation and confirm `in progress`.
+3. Instruct the fake provider to complete.
+4. Wait for the worker to process and write `SUCCEEDED`.
+5. Poll again with the exact operation ID.
+6. Confirm response `state: succeeded`.
+7. Verify the instance is in `ACTIVE` state and the resource mapping exists.
+8. Confirm the provider created only one resource.
 
-Ví dụ kiểm tra cuối:
+Example terminal check:
 
 ```java
 testProviderControl.completeProvision(operationId, "db-provider-7821");
@@ -282,15 +282,15 @@ await().atMost(Duration.ofSeconds(10))
         });
 ```
 
-`await()` ở đây minh họa Awaitility. Dùng thời hạn chờ có giới hạn và polling interval phù hợp; không chờ vô hạn. `lastOperationUri()` là helper do test định nghĩa để tạo URI với query parameter đã encode.
+`await()` illustrates Awaitility here. Use a bounded timeout and appropriate polling interval; never wait indefinitely. `lastOperationUri()` is a test helper that builds a URI with encoded query parameters.
 
-Sau khi state thành `succeeded`, test nên kiểm tra các điều kiện hậu provisioning như resource ID, plan, parameters đã chuẩn hóa và metadata cần thiết. Không chỉ kiểm tra JSON response vì worker có thể trả trạng thái thành công nhưng chưa lưu mapping đủ để retrieve, bind hoặc deprovision sau này.
+Once the state becomes `succeeded`, tests should verify post-provisioning invariants such as resource ID, plan, normalized parameters, and required metadata. Do not check only the JSON response, because a worker might report success without persisting enough mapping data for subsequent retrieve, bind, or deprovision calls.
 
-## 8. Kiểm thử trạng thái failed
+## 8. Testing the `failed` State
 
-Một operation có thể thất bại do provider từ chối request, thiếu quota, credential provider không hợp lệ hoặc lỗi cấu hình. Broker cần lưu trạng thái cuối `FAILED` và cung cấp mô tả đã được làm sạch.
+An operation can fail due to provider rejection, quota exhaustion, invalid provider credentials, or misconfiguration. The broker must persist a terminal `FAILED` state and provide a sanitized description.
 
-Ví dụ:
+Example:
 
 ```java
 testProviderControl.failProvision(operationId, "QUOTA_EXCEEDED");
@@ -308,28 +308,28 @@ await().atMost(Duration.ofSeconds(10))
         });
 ```
 
-Các điều cần kiểm tra:
+Things to check:
 
-- Operation chuyển sang `FAILED`, không tiếp tục trả `in progress` vô thời hạn.
-- `description` không chứa password, token, SQL hoặc stack trace.
-- Lỗi được lưu với error code có thể truy vết trong log/audit nội bộ.
-- Instance không bị đánh dấu `ACTIVE` nếu tài nguyên chưa sẵn sàng.
-- Nếu đã tạo một phần tài nguyên, compensation hoặc cleanup state được ghi nhận.
-- Nền tảng polling nhận trạng thái cuối nhất quán sau nhiều lần gọi.
+- Operation transitions to `FAILED` instead of staying `in progress` indefinitely.
+- `description` contains no passwords, tokens, SQL, or stack traces.
+- Error is recorded with a traceable error code in internal logs/audits.
+- Instance is not marked `ACTIVE` when the resource is not ready.
+- If partial resources were created, compensation or cleanup state is recorded.
+- Platform polling receives a consistent terminal state across repeated calls.
 
-Với last-operation của provisioning hoặc update, response thường là HTTP `200 OK` cùng `state: failed`. Không biến lỗi nghiệp vụ thành HTTP `500` chỉ vì operation đã thất bại; HTTP `500` dành cho lỗi xử lý request polling hoặc lỗi server không thể trả trạng thái operation.
+For provisioning or update last-operation calls, the response is typically HTTP `200 OK` with `state: failed`. Do not turn business failure into HTTP `500` merely because the operation failed; HTTP `500` is reserved for errors handling the polling request itself or server failures preventing state retrieval.
 
-## 9. Kiểm thử accepts_incomplete và AsyncRequired
+## 9. Testing `accepts_incomplete` and `AsyncRequired`
 
-Nếu broker có thể xử lý đồng bộ, request không có `accepts_incomplete=true` có thể được hoàn tất trong request. Nếu thao tác chỉ có thể xử lý bất đồng bộ, broker phải yêu cầu client chấp nhận async.
+If the broker can process synchronously, requests without `accepts_incomplete=true` may complete inline. If the operation can only be handled asynchronously, the broker must require the client to accept async.
 
-| Request | Hành vi mong đợi |
+| Request | Expected Behavior |
 |---|---|
-| `accepts_incomplete=true`, operation cần thời gian | `202 Accepted`, operation ID nếu được trả. |
-| `accepts_incomplete=false` hoặc không gửi, broker có thể hoàn tất đồng bộ | Hoàn tất và trả response thành công đồng bộ theo hợp đồng endpoint. |
-| `accepts_incomplete=false` hoặc không gửi, broker bắt buộc async | `422 Unprocessable Entity`, `error: AsyncRequired`. |
+| `accepts_incomplete=true`, operation takes time | `202 Accepted`, operation ID if returned. |
+| `accepts_incomplete=false` or omitted, broker can complete synchronously | Completes and returns synchronous success response per endpoint contract. |
+| `accepts_incomplete=false` or omitted, broker requires async | `422 Unprocessable Entity`, `error: AsyncRequired`. |
 
-Ví dụ test:
+Example test:
 
 ```java
 webTestClient.put()
@@ -344,102 +344,102 @@ webTestClient.put()
         .jsonPath("$.error").isEqualTo("AsyncRequired");
 ```
 
-Test này cần xác minh broker không tạo một operation chạy nền rồi trả `202` trái với khả năng client đã khai báo. Nếu broker đã ghi một reservation trước khi phát hiện async không được chấp nhận, cần rollback reservation hoặc bảo đảm không có tài nguyên/operation mồ côi.
+This test must verify the broker does not spawn a background operation and return `202` contrary to the client's declared capability. If the broker wrote a reservation before noticing async is disallowed, roll back the reservation or ensure no orphaned resources/operations remain.
 
-## 10. Kiểm thử retry và idempotency
+## 10. Testing Retries and Idempotency
 
-HTTP client hoặc controller nền tảng có thể gửi lại request ban đầu khi response bị mất. Provider cũng có thể đã tạo resource nhưng broker chưa nhận được response. Test cần chứng minh retry không tạo hai tài nguyên cho cùng một instance.
+HTTP clients or platform controllers may re-send the initial request when a response is lost. The provider may also have created the resource before the broker lost the response. Tests must prove retries do not create two resources for the same instance.
 
-Kịch bản:
+Scenario:
 
-1. Gửi PUT provisioning với `instance_id` cố định.
-2. Giữ provider ở trạng thái pending hoặc giả lập timeout sau khi provider đã tạo resource.
-3. Gửi lại cùng request với service ID, plan ID và parameters giống hệt.
-4. Xác minh broker tìm thấy instance/operation hiện tại và không tạo operation/resource độc lập gây trùng.
-5. Hoàn tất provider và xác minh chỉ có một allocation được lưu.
+1. Send PUT provisioning with a fixed `instance_id`.
+2. Keep the provider pending or simulate a timeout after the provider has created the resource.
+3. Resend the exact same request with identical service ID, plan ID, and parameters.
+4. Verify the broker finds the existing instance/operation and does not create a duplicate operation/resource.
+5. Complete the provider and verify only one allocation is stored.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-- Cùng instance ID và cùng nội dung có ý nghĩa: xử lý idempotent, trả kết quả hoặc operation hiện tại theo OSB contract.
-- Cùng instance ID nhưng service/plan/parameters xung đột: trả conflict phù hợp, không sửa resource cũ âm thầm.
-- Retry với operation ID cũ: last operation vẫn trỏ đúng lần chạy cũ.
-- Hai request đồng thời: unique constraint hoặc locking ngăn hai worker cùng provision.
-- Provider timeout không xác định: tra cứu resource theo idempotency key/tag trước khi gọi create lại.
+- Same instance ID and identical meaningful payload: handle idempotently, returning current result or operation per OSB contract.
+- Same instance ID but conflicting service/plan/parameters: return appropriate conflict without silently altering the existing resource.
+- Retry with old operation ID: last operation still points to that exact run.
+- Two concurrent requests: unique constraints or locking prevent two workers from provisioning simultaneously.
+- Unknown provider timeout: look up the resource by idempotency key/tag before calling create again.
 
-Không chỉ mock repository để trả cùng một operation ID. Nên có integration test với unique constraint và transaction thật để chứng minh nhiều request cạnh tranh không tạo bản ghi trùng.
+Do not merely mock the repository to return the same operation ID. Include integration tests with real unique constraints and transactions to prove competing requests cannot insert duplicate records.
 
-## 11. Kiểm thử operation persistence và worker restart
+## 11. Testing Operation Persistence and Worker Restarts
 
-Operation không được chỉ lưu trong biến hoặc cache cục bộ của một process. Nếu broker trả `202` rồi restart, nền tảng vẫn có thể polling và worker phải có khả năng tiếp tục công việc.
+Operations must not live only in process-local variables or memory caches. If the broker returns `202` and restarts, the platform must still be able to poll and workers must be able to resume work.
 
-Test persistence có thể thực hiện:
+Persistence tests can execute as follows:
 
-1. Gửi provisioning và nhận operation ID.
-2. Xác nhận operation record được commit.
-3. Dừng hoặc tái tạo application context/worker.
-4. Khởi động lại worker với cùng database operation store.
-5. Poll last operation từ instance mới.
-6. Xác minh operation vẫn tồn tại và được tiếp tục hoặc được reconciliation.
+1. Submit provisioning and capture the operation ID.
+2. Confirm the operation record is committed.
+3. Stop or recreate the application context/worker.
+4. Restart the worker against the same database operation store.
+5. Poll last operation from the new instance.
+6. Verify the operation still exists and is resumed or reconciled.
 
-Nếu dùng queue, cần kiểm thử khoảng thời gian giữa commit operation và publish message. Transactional outbox là một cách giảm rủi ro lưu operation thành công nhưng message không được gửi. Test cần chứng minh outbox publisher có thể gửi lại event sau restart mà không tạo side effect trùng.
+If using queues, test the gap between committing the operation and publishing the message. Transactional outbox is one pattern to reduce the risk of committing an operation without sending the message. Tests must prove the outbox publisher can re-emit events after restart without duplicating side effects.
 
-Một operation bị `RUNNING` quá lâu cần được phát hiện. Reconciliation job có thể kiểm tra lease/heartbeat, tra provider state và tiếp tục bước còn thiếu. Không tự động chuyển mọi operation cũ thành `FAILED` nếu provider có thể đã hoàn thành tác vụ nhưng response bị mất.
+An operation stuck in `RUNNING` too long must be detected. Reconciliation jobs can inspect leases/heartbeats, query provider state, and resume missing steps. Do not automatically mark every stale operation `FAILED` if the provider may have finished the job while the response was lost.
 
-## 12. Kiểm thử provider timeout và kết quả không xác định
+## 12. Testing Provider Timeouts and Unknown Outcomes
 
-Timeout không chứng minh provider chưa thực hiện thao tác. Ví dụ request tạo database đã tới provider, provider tạo xong nhưng response bị mất trên mạng. Broker nhìn thấy timeout; nếu retry create mù quáng, có thể tạo thêm database.
+A timeout does not prove the provider never executed the operation. For example, a database creation request reached the provider, the provider finished creating it, and the response was dropped on the network. The broker sees a timeout; if it blindly retries create, it could create a second database.
 
-Test cần mô phỏng:
+Tests must simulate:
 
-- Provider trả timeout trước khi thực hiện thao tác.
-- Provider thực hiện xong nhưng response timeout.
-- Provider trả `429` hoặc `503` rồi thành công ở lần retry.
-- Provider trả lỗi cuối cùng như quota hoặc policy violation.
-- Provider trả resource ID nhưng bước lưu mapping trong broker thất bại.
+- Provider times out before executing the operation.
+- Provider completes execution, but the response times out.
+- Provider returns `429` or `503`, then succeeds on retry.
+- Provider returns a permanent error such as quota or policy violation.
+- Provider returns a resource ID, but saving the mapping in the broker fails.
 
-Hành vi đúng:
+Proper behavior:
 
-1. Lưu kết quả không xác định hoặc trạng thái retryable.
-2. Tra cứu provider bằng idempotency key, tag hoặc external request ID.
-3. Nếu resource đã tồn tại và thuộc instance, tiếp tục từ bước lưu mapping/configuration.
-4. Nếu chắc chắn chưa tạo, retry với backoff.
-5. Nếu không thể xác định, giữ operation ở trạng thái chờ reconciliation và phát cảnh báo.
+1. Persist unknown outcome or retryable state.
+2. Query the provider using an idempotency key, tag, or external request ID.
+3. If the resource already exists and belongs to the instance, resume from saving the mapping/configuration.
+4. If confirmed not yet created, retry with backoff.
+5. If indeterminable, leave the operation awaiting reconciliation and emit an alert.
 
-Test phải xác minh provider create count, số allocation và mapping cuối cùng. Chỉ xác minh HTTP `202` không phát hiện được lỗi tạo trùng ở provider.
+Tests must verify provider create counts, allocation counts, and final mappings. Checking HTTP `202` alone cannot detect duplicate creation bugs at the provider.
 
-## 13. Kiểm thử các loại operation khác nhau
+## 13. Testing Different Operation Types
 
-OSB API có nhiều luồng bất đồng bộ. Cấu trúc kiểm thử tương tự nhau nhưng route, response terminal và side effect khác nhau.
+The OSB API defines multiple asynchronous flows. Test structures are similar, though routes, terminal responses, and side effects differ.
 
-| Operation | Request khởi tạo | Endpoint polling | Điều cần xác minh ở trạng thái cuối |
+| Operation | Initiating Request | Polling Endpoint | What to Verify in Final State |
 |---|---|---|---|
-| Provision | `PUT /v2/service_instances/{id}` | `/v2/service_instances/{id}/last_operation` | `succeeded` chỉ khi instance sẵn sàng; `failed` nếu không thể provision. |
-| Update | `PATCH /v2/service_instances/{id}` | Cùng last-operation instance | `succeeded` sau khi cấu hình/plan đã cập nhật; không trả snapshot nửa cũ nửa mới. |
-| Deprovision | `DELETE /v2/service_instances/{id}` | Cùng last-operation instance | Khi deprovision async thành công, endpoint last operation dùng `410 Gone` theo OSB contract. |
-| Create binding | `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` | `/v2/service_instances/{id}/service_bindings/{binding_id}/last_operation` | `succeeded` khi credential và quyền đã sẵn sàng. |
-| Delete binding | `DELETE /v2/service_instances/{id}/service_bindings/{binding_id}` | Cùng last-operation binding | Khi unbind async thành công, endpoint last operation dùng `410 Gone` theo OSB contract. |
+| Provision | `PUT /v2/service_instances/{id}` | `/v2/service_instances/{id}/last_operation` | `succeeded` only when instance is ready; `failed` if provisioning fails. |
+| Update | `PATCH /v2/service_instances/{id}` | Same instance last-operation | `succeeded` after config/plan updates; never returns half-old/half-new snapshot. |
+| Deprovision | `DELETE /v2/service_instances/{id}` | Same instance last-operation | On async deprovision success, last operation returns `410 Gone` per OSB contract. |
+| Create binding | `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` | `/v2/service_instances/{id}/service_bindings/{binding_id}/last_operation` | `succeeded` when credentials and permissions are ready. |
+| Delete binding | `DELETE /v2/service_instances/{id}/service_bindings/{binding_id}` | Same binding last-operation | On async unbind success, last operation returns `410 Gone` per OSB contract. |
 
-Đặc biệt, không dùng một assertion HTTP terminal chung cho mọi loại operation. Với provisioning/update, trạng thái cuối thường được trả bằng HTTP `200 OK` và `state: succeeded`; với deprovision/unbind bất đồng bộ đã thành công, `410 Gone` biểu thị tài nguyên đã bị xóa theo hợp đồng OSB API.
+Specifically, do not share a single terminal HTTP assertion across all operation types. For provisioning/update, terminal state is typically returned as HTTP `200 OK` with `state: succeeded`; for completed async deprovision/unbind, `410 Gone` indicates the resource has been deleted per the OSB API contract.
 
-## 14. Kiểm thử polling, Retry-After và giới hạn thời gian
+## 14. Testing Polling, `Retry-After`, and Timeouts
 
-Nền tảng có thể polling nhiều lần trong lúc operation chạy. Broker cần trả trạng thái ổn định và không làm thay đổi operation mỗi khi nhận GET.
+Platforms may poll repeatedly while an operation runs. The broker must return stable state without mutating the operation on every GET.
 
-Kiểm thử nên xác minh:
+Tests should verify:
 
-- Poll liên tục khi worker pending luôn trả `in progress`.
-- Poll sau khi worker hoàn tất trả trạng thái cuối.
-- Poll lặp sau terminal state vẫn trả cùng kết quả trong thời gian lưu operation.
-- Poll với operation ID sai không làm lộ trạng thái của operation khác.
-- Poll đồng thời từ nhiều request không khóa worker hoặc làm hỏng state.
-- `Retry-After` nếu broker phát ra phải là giá trị hợp lệ theo chính sách và không làm test phụ thuộc vào timing chính xác.
-- Operation quá thời hạn được cảnh báo/reconcile; không bị giữ `in progress` vô hạn.
+- Continuous polling while the worker is pending always returns `in progress`.
+- Polling after worker completion returns the terminal state.
+- Repeated polling after a terminal state still returns the same result during operation retention.
+- Polling with an invalid operation ID does not leak another operation's state.
+- Concurrent polls from multiple requests do not lock workers or corrupt state.
+- `Retry-After`, if emitted by the broker, is a valid value per policy and does not couple tests to exact timing.
+- Operations exceeding time limits trigger alerts/reconciliation; they do not remain `in progress` forever.
 
-Không viết test dùng `Thread.sleep(5000)` với giả định worker chắc chắn đã xong. Dùng tín hiệu test, `StepVerifier`, Awaitility với deadline hoặc test scheduler phù hợp. Thời gian test phải có giới hạn để tránh treo CI.
+Never write tests using `Thread.sleep(5000)` assuming the worker has surely finished. Use test signals, `StepVerifier`, Awaitility with bounded deadlines, or appropriate test schedulers. Test durations must be bounded to avoid hanging CI.
 
-## 15. Kiểm thử state transition và invariant
+## 15. Testing State Transitions and Invariants
 
-Operation thường có state nội bộ chi tiết hơn OSB API. Ví dụ:
+Operations typically have finer-grained internal states than the OSB API. Example:
 
 ```mermaid
 stateDiagram-v2
@@ -455,115 +455,115 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Không cho phép các chuyển trạng thái tùy tiện như `SUCCEEDED -> RUNNING` hoặc `FAILED -> SUCCEEDED` mà không có operation/recovery policy rõ ràng. Nếu retry là một lần chạy mới, có thể tạo operation mới và giữ lịch sử operation trước đó.
+Disallow arbitrary transitions such as `SUCCEEDED -> RUNNING` or `FAILED -> SUCCEEDED` without an explicit recovery/re-run policy. If a retry constitutes a fresh run, create a new operation and preserve the prior operation's history.
 
-Các invariant nên được kiểm tra:
+Invariants to check:
 
-- Một operation ID chỉ đại diện cho một operation.
-- Một instance không có hai provisioning operation đang chạy xung đột.
-- `ACTIVE` chỉ được ghi sau khi provider resource sẵn sàng và mapping được lưu.
-- `SUCCEEDED` không xuất hiện trước khi các bước bắt buộc hoàn tất.
-- `FAILED` có error code và trạng thái cleanup rõ ràng.
-- Polling không tạo side effect hoặc thay đổi state.
-- Operation terminal vẫn có thể đọc được trong thời gian retention.
-- Worker chỉ cập nhật state nếu còn giữ lease/version hợp lệ.
+- One operation ID represents at most one operation.
+- An instance cannot have two conflicting concurrent provisioning operations.
+- `ACTIVE` is recorded only after the provider resource is ready and the mapping is persisted.
+- `SUCCEEDED` never appears before mandatory steps complete.
+- `FAILED` carries a clear error code and cleanup status.
+- Polling creates no side effects and mutates no state.
+- Terminal operations remain readable during the retention window.
+- Workers update state only while holding a valid lease/version.
 
-Test state machine có thể dùng property-based test hoặc parameterized test để thử nhiều chuỗi transition hợp lệ/không hợp lệ. Với concurrency, dùng nhiều thread hoặc request song song cùng một instance để xác minh optimistic locking/unique constraint.
+State machine tests can use property-based or parameterized testing to exercise many valid and invalid transition sequences. For concurrency, use multiple threads or parallel requests against the same instance to verify optimistic locking/unique constraints.
 
-## 16. Kiểm thử HTTP security và tính đúng đắn của response
+## 16. Testing HTTP Security and Response Correctness
 
-Các endpoint khởi tạo operation và last operation đều cần được bảo vệ. Test nên kiểm tra:
+Both operation-initiating endpoints and last-operation endpoints must be protected. Tests should verify:
 
-- Thiếu hoặc sai broker credential nhận `401 Unauthorized`.
-- Caller không có quyền trên platform/instance không đọc được operation của tenant khác.
-- `X-Broker-API-Version` được kiểm tra theo cấu hình broker.
-- `service_id` và `plan_id` không khớp không được trả operation của instance khác.
-- `operation` query parameter được URL decode và đối chiếu đúng.
-- Response `description` không chứa secret, provider token, stack trace hoặc nội dung nhạy cảm.
-- Response state chỉ dùng giá trị OSB API cho phép: `in progress`, `succeeded`, `failed`.
-- Response HTTP của deprovision/unbind terminal tuân thủ ngữ nghĩa `410 Gone`.
+- Missing or invalid broker credentials receive `401 Unauthorized`.
+- Callers lacking permission on a platform/instance cannot read another tenant's operations.
+- `X-Broker-API-Version` is validated per broker configuration.
+- Mismatched `service_id` and `plan_id` do not return operations of another instance.
+- The `operation` query parameter is URL-decoded and matched accurately.
+- Response `description` contains no secrets, provider tokens, stack traces, or sensitive content.
+- Response `state` uses only OSB API-permitted values: `in progress`, `succeeded`, `failed`.
+- HTTP responses for terminal deprovision/unbind follow `410 Gone` semantics.
 
-Nếu broker hỗ trợ multi-tenant, hãy tạo hai platform identity và hai instance trong test. Xác minh identity A không thể poll operation của instance B dù biết instance ID hoặc operation ID.
+If the broker supports multi-tenancy, create two platform identities and two instances in tests. Verify identity A cannot poll operations of instance B even when knowing the instance ID or operation ID.
 
-## 17. Kết hợp unit test, integration test và contract test
+## 17. Combining Unit Tests, Integration Tests, and Contract Tests
 
-Không có một loại test duy nhất bao phủ toàn bộ chuỗi bất đồng bộ.
+No single test type covers the entire asynchronous chain.
 
-| Loại test | Phạm vi | Công cụ gợi ý |
+| Test Type | Scope | Suggested Tools |
 |---|---|---|
-| Unit test | State mapping, plan resolver, idempotency decision, error mapping. | JUnit 5, Mockito, AssertJ. |
-| Reactive unit test | Publisher completion, error và thứ tự các bước reactive. | Reactor Test `StepVerifier`. |
-| HTTP integration test | PUT/PATCH/DELETE trả 202, GET last operation trả trạng thái đúng. | `@SpringBootTest`, `WebTestClient` hoặc `MockMvc` theo web stack. |
-| Persistence integration test | Operation commit, unique constraint, transaction và restart. | Testcontainers hoặc database test tương ứng. |
-| Worker integration test | Queue, retry, lease, outbox và reconciliation. | Test queue adapter hoặc container tương ứng. |
-| Provider adapter test | Success, not found, timeout, rate limit và lỗi cuối. | WireMock, MockWebServer hoặc provider sandbox. |
-| Contract test | Request/response tuân thủ OSB API version. | OSB API test suite và test HTTP của broker. |
+| Unit test | State mapping, plan resolver, idempotency decisions, error mapping. | JUnit 5, Mockito, AssertJ. |
+| Reactive unit test | Publisher completion, errors, and reactive step ordering. | Reactor Test `StepVerifier`. |
+| HTTP integration test | PUT/PATCH/DELETE return 202, GET last operation returns right state. | `@SpringBootTest`, `WebTestClient` or `MockMvc` per web stack. |
+| Persistence integration test | Operation commit, unique constraints, transactions, and restarts. | Testcontainers or corresponding test database. |
+| Worker integration test | Queues, retries, leases, outbox, and reconciliation. | Test queue adapter or corresponding container. |
+| Provider adapter test | Success, not found, timeouts, rate limits, and permanent failures. | WireMock, MockWebServer, or provider sandbox. |
+| Contract test | Requests/responses comply with OSB API version. | OSB API test suite and broker HTTP tests. |
 
-Test HTTP phải chạy qua controller và security filter chain thật. Unit test gọi trực tiếp `getLastOperation()` không chứng minh route, query parameter, HTTP status hoặc authentication đã được cấu hình đúng.
+HTTP tests must flow through real controllers and security filter chains. Unit tests calling `getLastOperation()` directly do not prove routes, query parameters, HTTP statuses, or authentication are configured properly.
 
-## 18. Ma trận kiểm thử end-to-end tối thiểu
+## 18. Minimum End-to-End Test Matrix
 
-| Kịch bản | HTTP khởi tạo | Polling | Kết quả cuối / invariant |
+| Scenario | Initial HTTP | Polling | Final Outcome / Invariant |
 |---|---|---|---|
-| Provision thành công | `202` | `in progress` rồi `succeeded` | Instance `ACTIVE`, một provider resource. |
-| Provision thất bại | `202` | `in progress` rồi `failed` | Không đánh dấu `ACTIVE`, lưu lỗi/cleanup. |
-| Async không được chấp nhận | `422 AsyncRequired` | Không có operation được chạy | Không có resource mồ côi. |
-| Duplicate request | `202` hoặc kết quả nhất quán theo operation hiện tại | Cùng operation ID | Không tạo resource trùng. |
-| Provider timeout không rõ kết quả | `202` nếu đã nhận async | `in progress`/retry state | Tra cứu provider trước khi create lại. |
-| Worker restart | Request ban đầu `202` | Poll tiếp sau restart | Operation persistence và recovery hoạt động. |
-| Update thành công | `202` | `in progress` rồi `succeeded` | Plan/config mới được áp dụng. |
-| Deprovision thành công | `202` | Poll last operation | `410 Gone` khi async deprovision hoàn tất. |
-| Create binding thành công | `202` | `in progress` rồi `succeeded` | Credential sẵn sàng, không lộ secret trong log. |
-| Unbind thành công | `202` | Poll last operation | `410 Gone` khi async unbind hoàn tất. |
-| Sai operation ID | GET lỗi phù hợp | Không trả operation khác | Không rò rỉ dữ liệu tenant. |
-| Operation quá hạn | Request đã được nhận | Poll vẫn pending quá deadline | Alert/reconciliation kích hoạt. |
+| Provision succeeds | `202` | `in progress` then `succeeded` | Instance `ACTIVE`, single provider resource. |
+| Provision fails | `202` | `in progress` then `failed` | Not marked `ACTIVE`, error/cleanup recorded. |
+| Async rejected | `422 AsyncRequired` | No operation executed | No orphaned resources. |
+| Duplicate request | `202` or consistent result for active operation | Same operation ID | No duplicate resources created. |
+| Provider timeout with unknown outcome | `202` if async accepted | `in progress`/retry state | Queries provider before re-creating. |
+| Worker restart | Initial request `202` | Polls continue after restart | Operation persistence and recovery work. |
+| Update succeeds | `202` | `in progress` then `succeeded` | New plan/config applied. |
+| Deprovision succeeds | `202` | Poll last operation | `410 Gone` when async deprovision finishes. |
+| Create binding succeeds | `202` | `in progress` then `succeeded` | Credentials ready, no secrets leaked in logs. |
+| Unbind succeeds | `202` | Poll last operation | `410 Gone` when async unbind finishes. |
+| Wrong operation ID | GET returns appropriate error | Does not return another operation | No tenant data leakage. |
+| Operation overdue | Request accepted | Poll stays pending past deadline | Alert/reconciliation triggered. |
 
-## 19. Lỗi kiểm thử thường gặp
+## 19. Common Testing Pitfalls
 
-- **Chỉ assert `202`:** không xác minh operation có được lưu và worker có chạy.
-- **Dùng sleep cố định:** làm test flaky khi CI chậm hoặc worker chạy nhanh.
-- **Mock last-operation response:** không kiểm tra operation store, state transition và worker thực tế.
-- **Không test retry:** có thể bỏ sót lỗi tạo tài nguyên trùng sau timeout.
-- **Không test restart:** operation chỉ nằm trong memory có thể mất sau khi process dừng.
-- **Không phân biệt operation type:** deprovision/unbind có terminal HTTP semantics khác provisioning/update.
-- **Không kiểm tra resource state:** operation báo `succeeded` nhưng provider resource hoặc mapping chưa tồn tại.
-- **Không kiểm tra secret:** error description hoặc log có thể làm lộ credential.
-- **Chờ vô hạn:** test suite bị treo khi worker chết hoặc queue không xử lý message.
-- **Chỉ test service method:** bỏ sót lỗi route, authentication, header và JSON response.
+- **Asserting only `202`:** fails to verify the operation was persisted and the worker ran.
+- **Using fixed sleeps:** makes tests flaky when CI is slow or workers finish quickly.
+- **Mocking last-operation responses:** skips testing the real operation store, state transitions, and worker.
+- **Not testing retries:** misses duplicate resource creation bugs after timeouts.
+- **Not testing restarts:** operations kept only in memory are lost if the process stops.
+- **Not distinguishing operation types:** deprovision/unbind have different terminal HTTP semantics than provisioning/update.
+- **Not checking resource state:** operation reports `succeeded` while provider resource or mapping is missing.
+- **Not checking secrets:** error descriptions or logs may leak credentials.
+- **Waiting indefinitely:** test suites hang when a worker crashes or a queue stalls.
+- **Testing only service methods:** misses routing, authentication, header, and JSON response bugs.
 
-## 20. Checklist hoàn thành kiểm thử chuỗi bất đồng bộ
+## 20. Completion Checklist for Asynchronous Chain Testing
 
-1. Test khởi tạo request có `accepts_incomplete=true` và nhận đúng `202`.
-2. Test operation ID được lưu bền vững trước khi trả response.
-3. Test polling trả `in progress` khi worker chưa hoàn tất.
-4. Test worker success dẫn đến `succeeded` và instance/resource state nhất quán.
-5. Test worker failure dẫn đến `failed`, có error code và cleanup state.
-6. Test `AsyncRequired` khi client không chấp nhận async.
-7. Test duplicate request và concurrent request không tạo operation/resource trùng.
-8. Test provider timeout, retry, outbox và worker restart.
-9. Test polling lặp, sai operation ID và operation retention.
-10. Test terminal semantics riêng cho provision/update, deprovision, create binding và unbind.
-11. Test security, tenant isolation và không lộ secret.
-12. Dùng deadline có giới hạn, test signal và fake provider điều khiển được.
-13. Chạy HTTP integration test qua controller thật và contract test theo OSB API version.
+1. Test initiating request with `accepts_incomplete=true` returning `202`.
+2. Test operation ID is persisted durably before returning the response.
+3. Test polling returns `in progress` while the worker is unfinished.
+4. Test worker success transitions to `succeeded` with consistent instance/resource state.
+5. Test worker failure transitions to `failed` with error code and cleanup state.
+6. Test `AsyncRequired` when client disallows async.
+7. Test duplicate and concurrent requests do not create duplicate operations/resources.
+8. Test provider timeouts, retries, outbox, and worker restarts.
+9. Test repeated polling, invalid operation IDs, and operation retention.
+10. Test terminal semantics separately for provision/update, deprovision, create binding, and unbind.
+11. Test security, tenant isolation, and zero secret exposure.
+12. Use bounded deadlines, test signals, and controllable fake providers.
+13. Run HTTP integration tests through real controllers and contract tests per OSB API version.
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Key Principles to Remember
 
-- `202 Accepted` chỉ xác nhận broker đã tiếp nhận công việc bất đồng bộ; chưa có nghĩa tài nguyên đã sẵn sàng.
-- Operation phải được lưu bền vững trước khi trả `202` và có thể đọc từ mọi replica.
-- Nền tảng polling last operation bằng instance/binding ID và operation ID tương ứng.
-- Trạng thái OSB API gồm `in progress`, `succeeded` và `failed`; trạng thái nội bộ phải được ánh xạ đúng.
-- Worker success/failure phải cập nhật cả operation và resource state một cách nhất quán.
-- Retry, timeout và restart cần được kiểm thử để chứng minh idempotency và khả năng phục hồi.
-- Provision/update và deprovision/unbind có response terminal khác nhau; không dùng chung một assertion status cho mọi operation.
-- Test HTTP end-to-end phải đi qua controller, security, persistence, worker, provider adapter và last-operation endpoint.
-- Dùng fake provider có thể điều khiển, deadline hữu hạn và không phụ thuộc `Thread.sleep()`.
+- `202 Accepted` only confirms the broker accepted asynchronous work; it does not mean the resource is ready.
+- Operations must be persisted durably before returning `202` and be readable from every replica.
+- Platforms poll last operation using the corresponding instance/binding ID and operation ID.
+- OSB API states are `in progress`, `succeeded`, and `failed`; internal states must map accurately.
+- Worker success/failure must update both operation and resource state consistently.
+- Retries, timeouts, and restarts must be tested to prove idempotency and recoverability.
+- Provision/update and deprovision/unbind have different terminal responses; never use one status assertion across all operations.
+- End-to-end HTTP tests must pass through controllers, security, persistence, workers, provider adapters, and the last-operation endpoint.
+- Use controllable fake providers, bounded deadlines, and never rely on `Thread.sleep()`.
 
-## Nguồn tham khảo
+## References
 
-- [Open Service Broker API v2.17 – Asynchronous Operations](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#asynchronous-operations): `accepts_incomplete`, response `202`, operation và polling last operation.
-- [Open Service Broker API v2.17 – Provisioning a Service Instance](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#provisioning-a-service-instance): hợp đồng provisioning và idempotency.
-- [Open Service Broker API v2.17 – Polling Last Operation](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#polling-last-operation): state response và polling semantics.
-- [Spring Cloud Open Service Broker 4.4.1 Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/): service interfaces, request/response model và asynchronous operation support.
-- [Spring Framework – WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): kiểm thử HTTP endpoint trên WebFlux hoặc MVC.
-- [Project Reactor – Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` và kiểm thử reactive publisher.
+- [Open Service Broker API v2.17 – Asynchronous Operations](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#asynchronous-operations): `accepts_incomplete`, `202` responses, operations, and polling last operation.
+- [Open Service Broker API v2.17 – Provisioning a Service Instance](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#provisioning-a-service-instance): provisioning contract and idempotency.
+- [Open Service Broker API v2.17 – Polling Last Operation](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md#polling-last-operation): state responses and polling semantics.
+- [Spring Cloud Open Service Broker 4.4.1 Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/): service interfaces, request/response models, and asynchronous operation support.
+- [Spring Framework – WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): testing HTTP endpoints on WebFlux or MVC.
+- [Project Reactor – Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` and testing reactive publishers.

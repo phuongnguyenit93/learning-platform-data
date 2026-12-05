@@ -1,49 +1,49 @@
-# Process manager là gì?
+# What Is a Process Manager?
 
-Trong một hệ thống hướng sự kiện, một nghiệp vụ có thể cần nhiều module cùng tham gia và hoàn thành qua nhiều bước. Ví dụ, khi khách hàng đặt hàng, hệ thống phải giữ hàng trong kho, xác nhận thanh toán, tạo yêu cầu giao hàng rồi mới đánh dấu đơn hàng hoàn tất. Mỗi bước có thể chạy ở một thời điểm khác nhau, có thể thất bại và có thể cần hoàn tác một phần công việc đã thực hiện.
+In an event-driven system, a business workflow may require multiple modules to participate and complete across several steps. For example, when a customer places an order, the system must reserve items in inventory, authorize payment, create a shipment request, and then mark the order as completed. Each step can run at a different time, can fail, and may require undoing part of the work already performed.
 
-**Process manager** là thành phần điều phối một quy trình nghiệp vụ kéo dài qua nhiều bước. Nó nhận các sự kiện mô tả kết quả đã xảy ra, lưu trạng thái hiện tại của quy trình, quyết định bước tiếp theo và gửi yêu cầu tới module chịu trách nhiệm thực hiện bước đó. Khi nhận kết quả, process manager cập nhật trạng thái và tiếp tục điều phối cho đến khi quy trình hoàn tất, bị hủy hoặc cần can thiệp.
+A **process manager** is a component that coordinates a multi-step business workflow over time. It receives events describing outcomes that have occurred, stores the current state of the workflow, decides the next step, and sends a request to the module responsible for executing that step. Upon receiving the result, the process manager updates its state and continues coordinating until the workflow completes, is cancelled, or requires intervention.
 
-Trong module Spring Modulith, application events giúp các module trao đổi những sự kiện như `OrderPlaced`, `InventoryReserved` hay `PaymentAuthorized`. Process manager sử dụng các sự kiện này để theo dõi tiến trình. Nó không thay thế trách nhiệm nghiệp vụ của từng module: module Kho vẫn quyết định cách giữ hàng, module Thanh toán vẫn quyết định cách xử lý thanh toán, còn process manager quản lý trình tự và trạng thái của quy trình tổng thể.
+In a Spring Modulith application, application events allow modules to exchange events such as `OrderPlaced`, `InventoryReserved`, or `PaymentAuthorized`. The process manager uses these events to track progress. It does not replace the business responsibilities of individual modules: the Inventory module still decides how to reserve stock, the Payment module still decides how to process payments, and the process manager manages the sequence and state of the overall workflow.
 
-## 1. Vì sao cần process manager?
+## 1. Why a Process Manager Is Needed
 
-Một quy trình đơn giản có thể hoàn thành trong một transaction và một lần gọi service. Nhưng khi quy trình đi qua nhiều module hoặc hệ thống, mỗi bước có transaction, độ trễ và khả năng lỗi riêng. Không thể giữ một transaction database mở trong suốt vài phút chờ kho, cổng thanh toán và đơn vị vận chuyển.
+A simple workflow can finish within a single transaction and a single service call. However, when a workflow spans multiple modules or systems, each step has its own transaction, latency, and failure modes. You cannot hold a database transaction open for several minutes while waiting on inventory, a payment gateway, and a shipping carrier.
 
-Ví dụ quy trình đặt hàng:
+For example, an order workflow:
 
-1. Đơn hàng được tạo.
-2. Kho giữ số lượng sản phẩm.
-3. Thanh toán được xác nhận.
-4. Đơn vị vận chuyển nhận yêu cầu giao hàng.
-5. Đơn hàng chuyển sang trạng thái hoàn tất.
+1. The order is created.
+2. Inventory reserves the product quantities.
+3. Payment is confirmed.
+4. The shipping carrier receives a shipment request.
+5. The order transitions to a completed state.
 
-Các bước có thể thất bại. Kho có thể hết hàng; cổng thanh toán có thể từ chối; hệ thống vận chuyển có thể tạm ngừng hoạt động. Nếu một bước sau thất bại, hệ thống phải biết những bước nào đã thành công và cần thực hiện hành động bù nào.
+Steps can fail. Inventory might be out of stock; the payment gateway might decline; the shipping system might be temporarily unavailable. If a later step fails, the system must know which steps succeeded and what compensation actions must be performed.
 
-Nếu mỗi listener tự phát sự kiện cho bước tiếp theo mà không có nơi lưu trạng thái chung, luồng điều phối dễ bị phân tán. Khi cần thêm bước, thay đổi thứ tự, xử lý timeout hoặc khôi phục sau restart, nhóm phát triển phải lần theo nhiều listener và các nhánh điều kiện. Process manager tập trung những quyết định này vào một mô hình quy trình có trạng thái.
+If each listener directly emits events for the next step without a shared place storing state, coordination logic easily becomes fragmented. When you need to add a step, change ordering, handle timeouts, or recover after a restart, the development team has to trace through many listeners and conditional branches. A process manager centralizes those decisions into a stateful workflow model.
 
-## 2. Định nghĩa và trách nhiệm chính
+## 2. Definition and Core Responsibilities
 
-Process manager là một bộ điều phối có trạng thái (*stateful coordinator*). Nó thường có các trách nhiệm sau:
+A process manager is a *stateful coordinator*. It typically has the following responsibilities:
 
-- Nhận sự kiện bắt đầu quy trình và tạo một process instance.
-- Gắn các sự kiện tiếp theo với đúng process instance.
-- Lưu trạng thái hiện tại, dữ liệu cần cho bước tiếp theo và phiên bản trạng thái.
-- Quyết định command hoặc hành động kế tiếp theo quy tắc nghiệp vụ.
-- Theo dõi kết quả thành công, thất bại và timeout.
-- Phát lệnh bù khi quy trình không thể tiếp tục.
-- Chống xử lý trùng và xử lý sự kiện đến sai thứ tự.
-- Kết thúc quy trình hoặc chuyển sang trạng thái cần con người can thiệp.
+- Receiving the initiating event and creating a process instance.
+- Correlating subsequent events with the right process instance.
+- Persisting the current state, data needed for the next step, and state version.
+- Deciding the next command or action based on business rules.
+- Tracking success, failure, and timeout outcomes.
+- Issuing compensation commands when the workflow cannot continue.
+- Preventing duplicate processing and handling out-of-order events.
+- Concluding the workflow or transitioning to a state requiring human intervention.
 
-Process manager không nên thực hiện thay công việc của participant. Nó không trực tiếp giữ hàng trong kho bằng cách sửa bảng của module Kho, cũng không tự ghi trạng thái thanh toán vào database của module Thanh toán. Nó gửi yêu cầu qua contract được công bố và chờ kết quả từ module sở hữu hành vi đó.
+A process manager should not perform a participant's work on its behalf. It does not directly reserve stock by modifying the Inventory module's tables, nor does it write payment status directly into the Payment module's database. It sends requests through published contracts and waits for outcomes from the module that owns that behavior.
 
-Một process manager tốt lưu đủ thông tin để trả lời: quy trình nào đang chạy, đang ở bước nào, đã nhận kết quả nào, đang chờ ai, lần thử tiếp theo là gì và vì sao quy trình bị dừng.
+A well-designed process manager stores enough information to answer: which workflow is running, which step it is on, which outcomes have been received, who it is waiting on, what the next retry is, and why the workflow stopped.
 
-## 3. Process manager trong mô hình Saga
+## 3. Process Managers in the Saga Pattern
 
-Saga là cách tổ chức một nghiệp vụ phân tán thành chuỗi các transaction cục bộ. Mỗi participant cập nhật dữ liệu thuộc quyền sở hữu của mình và phát sự kiện kết quả. Nếu một bước không thể hoàn thành, saga có thể chạy các hành động bù để đưa hệ thống về một trạng thái nghiệp vụ chấp nhận được.
+A saga is a way of structuring a distributed business operation into a sequence of local transactions. Each participant updates the data it owns and emits an outcome event. If a step cannot complete, the saga can run compensation actions to bring the system to an acceptable business state.
 
-Process manager thường là cơ chế điều phối một saga theo kiểu orchestration. Nó giữ trạng thái và quyết định participant nào được gọi tiếp theo. Không phải mọi process manager đều nhất thiết là saga: một process manager cũng có thể điều phối quy trình không cần compensation, chẳng hạn quy trình phê duyệt nhiều bước. Ngược lại, saga có thể được điều phối bằng choreography mà không có một process manager trung tâm.
+A process manager is commonly the mechanism for coordinating an orchestration-style saga. It holds state and decides which participant is called next. Not every process manager has to be a saga: a process manager can also coordinate workflows that do not require compensation, such as a multi-step approval process. Conversely, a saga can be coordinated via choreography without a central process manager.
 
 ```mermaid
 flowchart TD
@@ -63,49 +63,49 @@ flowchart TD
     B --> L[OrderFulfillmentCompleted]
 ```
 
-Process manager nhận các event đầu vào, cập nhật process state và phát command tiếp theo. Các module tham gia vẫn sở hữu dữ liệu và logic của mình. Điều này giúp ranh giới module rõ ràng trong một modular monolith và cũng tạo nền tảng cho việc tách participant thành dịch vụ riêng khi cần.
+The process manager receives incoming events, updates process state, and emits the next command. Participating modules retain ownership of their data and logic. This preserves clear module boundaries within a modular monolith and also provides a foundation for extracting participants into separate services when needed.
 
-## 4. Choreography và orchestration
+## 4. Choreography and Orchestration
 
-Hai cách phổ biến để phối hợp các bước trong saga là choreography và orchestration.
+Two common approaches for coordinating steps in a saga are choreography and orchestration.
 
-**Choreography** để các participant phản ứng với event của nhau. Ví dụ, module Đơn hàng phát `OrderPlaced`; module Kho nghe event và phát `InventoryReserved`; module Thanh toán nghe `InventoryReserved` rồi phát `PaymentAuthorized`; module Giao hàng nghe sự kiện thanh toán và bắt đầu giao hàng.
+**Choreography** lets participants react to each other's events. For example, the Orders module emits `OrderPlaced`; the Inventory module listens to the event and emits `InventoryReserved`; the Payment module listens to `InventoryReserved` and emits `PaymentAuthorized`; the Shipping module listens to the payment event and starts shipping.
 
-**Orchestration** dùng một process manager làm nơi quyết định bước tiếp theo. Participant nhận command, thực hiện nghiệp vụ và phát event kết quả về cho process manager.
+**Orchestration** uses a process manager as the place that decides the next step. Participants receive commands, execute business logic, and emit outcome events back to the process manager.
 
-| Tiêu chí | Choreography | Orchestration bằng process manager |
+| Criterion | Choreography | Orchestration with a process manager |
 |---|---|---|
-| Quyết định bước tiếp theo | Nằm trong các participant/listener | Tập trung trong process manager |
-| Trạng thái toàn quy trình | Có thể phân tán qua các participant | Được lưu trong process instance |
-| Luồng đơn giản | Ít thành phần điều phối | Có thêm coordinator và state |
-| Quy trình nhiều nhánh | Dễ khó theo dõi khi event nối tiếp nhiều tầng | Có thể biểu diễn rõ bằng state machine |
-| Thay đổi thứ tự bước | Có thể phải sửa nhiều listener | Thường tập trung hơn trong điều phối |
-| Điểm phụ thuộc | Các participant phụ thuộc event contract của nhau | Participant phụ thuộc command/event contract với process manager |
-| Quan sát tiến trình | Cần tổng hợp từ nhiều nơi | Có thể xem trạng thái tại process instance |
+| Next-step decision | Lives inside participants/listeners | Centralized in the process manager |
+| Overall workflow state | May be scattered across participants | Stored in the process instance |
+| Simple flows | Fewer coordination components | Adds a coordinator and state |
+| Heavily branched flows | Easily becomes hard to trace across chained events | Can be modeled clearly with a state machine |
+| Changing step order | May require editing many listeners | Typically more localized in coordination logic |
+| Coupling points | Participants depend on each other's event contracts | Participants depend on command/event contracts with the process manager |
+| Progress observability | Requires aggregating from multiple places | State can be inspected at the process instance |
 
-Choreography phù hợp với luồng ngắn, ít nhánh và các participant phản ứng độc lập. Process manager hữu ích khi quy trình có nhiều bước, điều kiện, timeout, compensation hoặc yêu cầu truy vấn trạng thái tổng thể.
+Choreography fits short flows with few branches where participants react independently. A process manager is valuable when a workflow has many steps, conditions, timeouts, compensations, or requirements to query overall progress.
 
-Không nên đưa mọi event vào một process manager duy nhất. Điều phối tập trung quá nhiều quy trình không liên quan sẽ tạo một thành phần lớn, khó triển khai và trở thành điểm nghẽn thay đổi. Hãy tạo process manager theo một quy trình nghiệp vụ có ranh giới và vòng đời rõ ràng.
+Do not funnel every event into a single process manager. Centralizing too many unrelated workflows into one coordinator creates a large component that is hard to deploy and becomes a bottleneck for change. Create process managers scoped to a business workflow with clear boundaries and a clear lifecycle.
 
-## 5. Process instance và state machine
+## 5. Process Instances and State Machines
 
-Mỗi lần một quy trình nghiệp vụ bắt đầu, process manager tạo một **process instance**. Instance có một ID riêng và liên kết với aggregate hoặc nghiệp vụ khởi tạo, ví dụ `orderId`.
+Each time a business workflow begins, the process manager creates a **process instance**. The instance has its own ID and links to the initiating aggregate or business entity, such as `orderId`.
 
-Một process instance thường lưu:
+A process instance typically stores:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `processId` | Định danh duy nhất của lần chạy quy trình |
-| `businessKey` | ID nghiệp vụ liên quan, ví dụ `orderId` |
-| `state` | Trạng thái hiện tại của quy trình |
-| `version` | Phiên bản để phát hiện cập nhật đồng thời |
-| `createdAt` | Thời điểm bắt đầu |
-| `updatedAt` | Thời điểm thay đổi gần nhất |
-| `deadlineAt` | Hạn chờ bước hiện tại nếu có |
-| `lastError` | Thông tin lỗi đã được chuẩn hóa để điều tra |
-| `completedAt` | Thời điểm kết thúc nếu đã hoàn tất |
+| `processId` | Unique identifier of the workflow execution |
+| `businessKey` | Related business ID, e.g., `orderId` |
+| `state` | Current state of the workflow |
+| `version` | Version for detecting concurrent updates |
+| `createdAt` | Start timestamp |
+| `updatedAt` | Most recent update timestamp |
+| `deadlineAt` | Wait deadline for the current step, if any |
+| `lastError` | Normalized error information for investigation |
+| `completedAt` | End timestamp if finished |
 
-Ví dụ state machine cho quy trình đặt hàng:
+Example state machine for an order workflow:
 
 ```mermaid
 stateDiagram-v2
@@ -121,28 +121,28 @@ stateDiagram-v2
     COMPENSATING_INVENTORY --> CANCELLED: InventoryReleased
 ```
 
-Mỗi event chỉ hợp lệ ở một số trạng thái. Ví dụ, `PaymentAuthorized` chỉ nên chuyển instance đang `WAITING_FOR_PAYMENT` sang `WAITING_FOR_SHIPMENT`. Nếu event tới khi instance đã `CANCELLED`, process manager phải áp dụng chính sách rõ ràng: bỏ qua như duplicate, ghi nhận event đến muộn hoặc khởi động quy trình xử lý bù. Không chuyển trạng thái chỉ vì một event có tên phù hợp.
+Each event is valid only in specific states. For example, `PaymentAuthorized` should only transition an instance in `WAITING_FOR_PAYMENT` to `WAITING_FOR_SHIPMENT`. If the event arrives when the instance is already `CANCELLED`, the process manager must apply an explicit policy: ignore as duplicate, record a late event, or trigger a compensation workflow. Never transition state merely because an event has a matching name.
 
-## 6. Phân biệt event và command
+## 6. Distinguishing Events and Commands
 
-Event mô tả điều đã xảy ra hoặc đã được xác nhận, ví dụ `InventoryReserved`. Command mô tả việc một participant được yêu cầu thực hiện, ví dụ `ReserveInventory`.
+An event describes something that has happened or been confirmed, such as `InventoryReserved`. A command describes an action a participant is being asked to perform, such as `ReserveInventory`.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Event | `OrderPlaced` | Đơn hàng đã được tạo |
-| Command | `ReserveInventory` | Yêu cầu module Kho giữ hàng |
-| Event | `InventoryReserved` | Kho đã giữ hàng thành công |
-| Command | `AuthorizePayment` | Yêu cầu module Thanh toán xác nhận thanh toán |
-| Event | `PaymentRejected` | Thanh toán bị từ chối |
-| Command bù | `ReleaseInventory` | Yêu cầu Kho giải phóng hàng đã giữ |
+| Event | `OrderPlaced` | The order has been created |
+| Command | `ReserveInventory` | Ask the Inventory module to reserve stock |
+| Event | `InventoryReserved` | Inventory succeeded in reserving stock |
+| Command | `AuthorizePayment` | Ask the Payment module to authorize payment |
+| Event | `PaymentRejected` | Payment was declined |
+| Compensation command | `ReleaseInventory` | Ask Inventory to release reserved stock |
 
-Event có thể có nhiều subscriber. Command thường có một owner chịu trách nhiệm thực hiện. Nếu dùng Spring application event để truyền command, cần giữ quy ước command type và bảo đảm chỉ participant sở hữu command đó xử lý. Với thao tác cần gọi một module API trực tiếp trong cùng ứng dụng, có thể dùng interface công khai của module thay vì broadcast một command như event.
+An event may have multiple subscribers. A command typically has one owner responsible for executing it. If Spring application events are used to carry commands, maintain command type conventions and ensure only the participant owning that command handles it. For operations that call a module API directly within the same application, you can use the module's public interface instead of broadcasting a command as an event.
 
-Không đặt tên command như thể kết quả đã xảy ra. `PaymentAuthorized` là event; `AuthorizePayment` là command. Phân biệt rõ giúp process manager biết khi nào đang yêu cầu hành động và khi nào participant đã xác nhận kết quả.
+Do not name commands as if the outcome had already occurred. `PaymentAuthorized` is an event; `AuthorizePayment` is a command. Keeping this distinction clear helps the process manager know when it is requesting an action and when a participant has confirmed an outcome.
 
-## 7. Ví dụ hợp đồng sự kiện và command
+## 7. Example Event and Command Contracts
 
-Các contract có thể là Java record bất biến, chỉ chứa dữ liệu cần thiết để participant thực hiện hoặc báo kết quả:
+Contracts can be immutable Java records containing only the data required for a participant to act or report an outcome:
 
 ```java
 public record OrderPlaced(
@@ -183,24 +183,24 @@ public record InventoryRejected(
 ) {}
 ```
 
-`processId` giúp liên kết event với đúng lần chạy quy trình. `orderId` là business key để tra cứu nghiệp vụ. `eventId` nhận diện một event cụ thể và cần ổn định qua retry. `reasonCode` nên là mã lỗi có ý nghĩa ổn định, tránh phụ thuộc vào câu thông báo tự do hoặc exception message.
+`processId` links the event to the exact workflow execution. `orderId` is the business key for domain lookups. `eventId` identifies a specific event and must remain stable across retries. `reasonCode` should be an error code with stable semantics, avoiding reliance on free-form messages or exception strings.
 
-Trong hệ thống lớn hơn, contract có thể cần `correlationId`, `causationId`, `schemaVersion` và trace metadata. Chỉ đưa vào những trường có semantics rõ ràng và được consumer sử dụng.
+In larger systems, contracts may also need `correlationId`, `causationId`, `schemaVersion`, and trace metadata. Include only fields with clear semantics that consumers actually use.
 
-## 8. Luồng xử lý trong Spring Modulith
+## 8. Processing Flow in Spring Modulith
 
-Trong modular monolith, process manager có thể là một module/application service lắng nghe các event công khai từ các module tham gia. Các participant nhận command qua module API hoặc event contract được định tuyến rõ ràng, sau đó phát event kết quả.
+In a modular monolith, a process manager can be a module or application service that listens to public events from participating modules. Participants receive commands via module APIs or clearly routed event contracts, then emit outcome events.
 
-Một cách tổ chức trách nhiệm:
+One way to organize responsibilities:
 
-1. Module Orders commit đơn hàng và phát `OrderPlaced`.
-2. Process manager nhận event, tạo process instance ở trạng thái `WAITING_FOR_INVENTORY`.
-3. Process manager phát `ReserveInventoryCommand` hoặc gọi port của module Inventory.
-4. Inventory thực hiện giữ hàng trong transaction riêng và phát `InventoryReserved` hoặc `InventoryRejected`.
-5. Process manager nhận kết quả, kiểm tra state và phát command kế tiếp.
-6. Quy trình tiếp tục đến trạng thái terminal như `COMPLETED`, `REJECTED` hoặc `CANCELLED`.
+1. The Orders module commits the order and publishes `OrderPlaced`.
+2. The process manager receives the event and creates a process instance in the `WAITING_FOR_INVENTORY` state.
+3. The process manager emits `ReserveInventoryCommand` or invokes a port on the Inventory module.
+4. Inventory executes stock reservation in its own transaction and emits `InventoryReserved` or `InventoryRejected`.
+5. The process manager receives the outcome, checks state, and emits the next command.
+6. The workflow continues to a terminal state such as `COMPLETED`, `REJECTED`, or `CANCELLED`.
 
-Sơ đồ module:
+Module diagram:
 
 ```mermaid
 flowchart LR
@@ -213,13 +213,13 @@ flowchart LR
     S -->|ShipmentCreated / ShipmentFailed| P
 ```
 
-Spring Modulith giúp giữ ranh giới module và hỗ trợ công bố application event. `@ApplicationModuleListener` có thể được dùng cho listener bất đồng bộ với transaction boundary phù hợp theo cấu hình và phiên bản. Event Publication Registry hỗ trợ theo dõi publication và phục hồi publication chưa hoàn tất theo persistence implementation.
+Spring Modulith helps enforce module boundaries and supports application event publication. `@ApplicationModuleListener` can be used for asynchronous listeners with appropriate transaction boundaries depending on configuration and version. The Event Publication Registry tracks publications and recovers incomplete publications according to the persistence implementation.
 
-Spring Modulith không tự cung cấp một engine saga/process manager tổng quát chỉ bằng cách thêm annotation. Ứng dụng vẫn phải định nghĩa process state, transition, correlation, timeout, compensation và persistence. Nếu quy trình cần workflow engine chuyên dụng, hãy đánh giá công cụ tương ứng thay vì cố nhồi mọi khả năng vào listener.
+Spring Modulith does not automatically provide a general-purpose saga/process manager engine simply by adding annotations. The application must still define process state, transitions, correlation, timeouts, compensation, and persistence. If a workflow requires a dedicated workflow engine, evaluate the appropriate tool rather than cramming every capability into listeners.
 
-## 9. Ví dụ process manager tối giản
+## 9. Minimal Process Manager Example
 
-Ví dụ sau minh họa cách nhận event bắt đầu, lưu process state và phát command. Các entity/repository/command contract là thành phần do ứng dụng định nghĩa; đây là skeleton kiến trúc, không phải API saga engine có sẵn của Spring Modulith.
+The following example illustrates receiving an initiating event, persisting process state, and publishing a command. The entity/repository/command contracts are application-defined components; this is an architectural skeleton, not a built-in Spring Modulith saga engine API.
 
 ```java
 @Component
@@ -274,13 +274,13 @@ class OrderProcessManager {
 }
 ```
 
-Ví dụ giả định `OrderPlaced` chứa hoặc cho phép truy xuất các dòng hàng cần giữ. Trong code thực tế, `existsByOrderId` cần có ràng buộc unique ở database để hai event bắt đầu đến đồng thời không tạo hai process instance. Việc phát command trong cùng transaction cần được bảo đảm bền vững bằng event publication persistence/outbox phù hợp; không gửi side effect ra ngoài trước khi trạng thái process được commit.
+This example assumes `OrderPlaced` contains or allows retrieving the order lines to reserve. In production code, `existsByOrderId` needs a database unique constraint so two concurrent initiating events do not create two process instances. Emitting the command in the same transaction must be durably guaranteed via appropriate event publication persistence/outbox; do not trigger external side effects before the process state is committed.
 
-Nếu command được biểu diễn bằng Spring application event, cần bảo đảm chỉ module Inventory đăng ký handler cho command type đó. Nếu command là lời gọi module API, hãy đặt interface tại module boundary và gọi qua port. Chọn cách giao tiếp dựa trên yêu cầu bất đồng bộ và mức độ coupling chấp nhận được.
+If commands are represented as Spring application events, ensure only the Inventory module registers a handler for that command type. If commands are module API calls, place the interface at the module boundary and invoke it through a port. Choose the communication style based on asynchronous requirements and acceptable coupling.
 
-## 10. Xử lý event kết quả và transition
+## 10. Handling Outcome Events and Transitions
 
-Khi participant phát `InventoryReserved`, process manager tìm instance theo `processId`, kiểm tra state hiện tại rồi chuyển sang chờ thanh toán:
+When a participant emits `InventoryReserved`, the process manager looks up the instance by `processId`, checks the current state, and transitions to waiting for payment:
 
 ```java
 @ApplicationModuleListener
@@ -308,15 +308,15 @@ public void inventoryReserved(InventoryReserved event) {
 }
 ```
 
-`recordReservation`, `moveTo` và `paymentAmount` là hành vi của entity process do ứng dụng thiết kế. Việc cập nhật state và tạo publication cho command cần được phối hợp trong cùng transaction hoặc thông qua outbox để tránh hai lỗi: state đã chuyển nhưng command bị mất, hoặc command được gửi dù state rollback.
+`recordReservation`, `moveTo`, and `paymentAmount` are behaviors on the application-designed process entity. Updating state and creating the publication for the command must be coordinated in the same transaction or through an outbox to avoid two failure modes: state transitioned while the command was lost, or the command was sent even though state rolled back.
 
-Mỗi transition nên là một quyết định nghiệp vụ có điều kiện. Không cập nhật state bằng cách gán tùy ý từ payload. Hãy kiểm tra event thuộc process nào, trạng thái nào được phép nhận event đó và event đã được xử lý chưa.
+Each transition should be a conditional business decision. Never update state by arbitrarily assigning values from a payload. Always verify which process the event belongs to, which states are permitted to accept that event, and whether the event has already been processed.
 
-## 11. Lưu trạng thái bền vững
+## 11. Durable State Persistence
 
-Process manager cần sống sót qua restart và deploy. Không chỉ giữ state trong biến instance, `Map` hoặc `ConcurrentHashMap` trong bộ nhớ. Hãy lưu process instance trong database hoặc một kho bền vững phù hợp.
+A process manager must survive restarts and deployments. Do not keep state only in instance fields, a `Map`, or an in-memory `ConcurrentHashMap`. Persist process instances in a database or an appropriate durable store.
 
-Một bảng đơn giản có thể có cấu trúc:
+A simple table might have this structure:
 
 ```sql
 CREATE TABLE order_process (
@@ -334,9 +334,9 @@ CREATE TABLE order_process (
 );
 ```
 
-Đây là schema minh họa; cần bổ sung các cột nghiệp vụ và index phù hợp. `order_id` unique bảo đảm một đơn hàng chỉ có một process instance theo quy tắc ví dụ. `version` hỗ trợ optimistic locking khi nhiều listener hoặc worker có thể cập nhật cùng instance.
+This is an illustrative schema; add domain columns and indexes as appropriate. The unique `order_id` ensures one order has only one process instance according to the example's rules. `version` supports optimistic locking when multiple listeners or workers may update the same instance.
 
-Có thể dùng JPA `@Version`:
+JPA `@Version` can be used:
 
 ```java
 @Entity
@@ -356,27 +356,27 @@ class OrderProcess {
 }
 ```
 
-Optimistic locking giúp phát hiện hai transaction cùng cập nhật một instance. Khi có conflict, ứng dụng cần retry thao tác đọc/transition theo chính sách và kiểm tra event có còn hợp lệ không. Không retry mù quáng một transition đã bị process khác hoàn tất.
+Optimistic locking detects when two transactions update the same instance concurrently. On conflict, the application must retry the read/transition according to policy and re-check whether the event is still valid. Never blindly retry a transition that another process execution already completed.
 
-## 12. Correlation và định danh quy trình
+## 12. Correlation and Workflow Identifiers
 
-Một event có thể thuộc nhiều luồng nghiệp vụ hoặc được phát nhiều lần. Process manager cần tìm đúng instance để xử lý. Thường dùng:
+An event may relate to multiple workflows or be emitted multiple times. The process manager needs to locate the right instance to handle. Common identifiers include:
 
-- `processId`: định danh lần chạy quy trình.
-- `businessKey`: định danh nghiệp vụ như `orderId`.
-- `eventId`: định danh duy nhất của event.
-- `correlationId`: liên kết các message thuộc cùng một luồng nghiệp vụ hoặc request chain.
-- `causationId`: chỉ ra event/command nào trực tiếp gây ra message hiện tại.
+- `processId`: identifies the workflow execution.
+- `businessKey`: business identifier such as `orderId`.
+- `eventId`: unique identifier of the event.
+- `correlationId`: links messages belonging to the same business flow or request chain.
+- `causationId`: indicates which event/command directly caused the current message.
 
-Không nhầm `correlationId` với `processId`. Một correlation có thể bao gồm nhiều process hoặc nhiều loại event; một process ID xác định một lần chạy quy trình cụ thể. Chọn khóa correlation rõ ràng trong contract và lưu lại trong process state hoặc event metadata cần thiết.
+Do not confuse `correlationId` with `processId`. One correlation may span multiple processes or event types; one process ID identifies a specific workflow run. Choose clear correlation keys in contracts and persist them in process state or event metadata where needed.
 
-Khi event không có `processId`, process manager có thể tra cứu bằng business key. Nếu business key không duy nhất theo thời gian hoặc một nghiệp vụ có thể khởi chạy nhiều quy trình, cần thêm loại quy trình hoặc sequence để tránh ghép nhầm event.
+When an event lacks `processId`, the process manager can look up by business key. If the business key is not unique over time or a single business entity can launch multiple workflows, include a workflow type or sequence to prevent miscorrelating events.
 
-## 13. Idempotency và event đến trùng
+## 13. Idempotency and Duplicate Events
 
-Application event có thể được xử lý lại khi listener lỗi, publication được phục hồi hoặc message được broker redeliver. Process manager phải idempotent để cùng một event không làm chuyển state hai lần hoặc phát command lặp ngoài ý muốn.
+Application events can be reprocessed when a listener fails, a publication is recovered, or a message is redelivered by a broker. The process manager must be idempotent so the same event does not apply a state transition twice or emit unintended duplicate commands.
 
-Một bảng Inbox có thể lưu event đã xử lý:
+An Inbox table can record processed events:
 
 ```sql
 CREATE TABLE process_inbox (
@@ -387,149 +387,149 @@ CREATE TABLE process_inbox (
 );
 ```
 
-Trong transaction xử lý, process manager ghi `event_id` vào Inbox cùng với state transition và publication của command tiếp theo. Nếu event ID đã tồn tại, bỏ qua tác động lặp. Việc ghi Inbox và cập nhật process state phải nguyên tử; nếu tách transaction, có thể đánh dấu event đã xử lý dù transition thất bại hoặc transition hai lần khi retry.
+Within the handling transaction, the process manager writes `event_id` into the Inbox alongside the state transition and the next command's publication. If the event ID already exists, ignore the duplicate side effect. Writing the Inbox record and updating process state must be atomic; if split across transactions, an event could be marked processed even though the transition failed, or the transition could run twice on retry.
 
-Ngoài Inbox, state machine cũng cần kiểm tra trạng thái. Ví dụ, nếu process đã ở `WAITING_FOR_PAYMENT`, một bản `InventoryReserved` lặp không được phát `AuthorizePaymentCommand` lần nữa. Hai lớp kiểm soát này bổ trợ nhau: Inbox phát hiện event ID trùng; state transition bảo vệ invariant nghiệp vụ.
+In addition to the Inbox, the state machine must also guard states. For example, if the process is already in `WAITING_FOR_PAYMENT`, a duplicate `InventoryReserved` must not emit `AuthorizePaymentCommand` again. These two layers reinforce each other: the Inbox detects duplicate event IDs; state transitions protect business invariants.
 
-Participant cũng cần idempotency cho command. Nếu process manager gửi `ReserveInventoryCommand` hai lần do confirm timeout, module Inventory nên nhận diện cùng `processId`/command ID và không giữ hàng hai lần.
+Participants also need idempotency for commands. If the process manager sends `ReserveInventoryCommand` twice due to a confirmation timeout, the Inventory module should recognize the same `processId`/command ID and avoid reserving stock twice.
 
-## 14. Xử lý event đến sai thứ tự và đến muộn
+## 14. Handling Out-of-Order and Late Events
 
-Hệ thống bất đồng bộ không bảo đảm mọi event đến đúng thứ tự tạo ra, đặc biệt khi có nhiều partition, retry hoặc nhiều listener. Process manager phải xác định event nào hợp lệ trong state hiện tại.
+Asynchronous systems do not guarantee that all events arrive in the order they were created, especially across multiple partitions, retries, or multiple listeners. The process manager must determine which events are valid in the current state.
 
-Ví dụ, `PaymentAuthorized` có thể tới sau khi process đã timeout và bắt đầu hủy đơn hàng. Khi đó, bỏ qua event có thể làm khoản thanh toán đã được xác nhận không được hoàn tiền. Process manager cần lưu trạng thái và áp dụng chính sách cho event đến muộn: phát lệnh refund, mở quy trình bù hoặc chuyển sang trạng thái cần can thiệp.
+For example, `PaymentAuthorized` might arrive after the process timed out and started cancelling the order. Ignoring the event in that case could leave an authorized payment unrefunded. The process manager must persist state and apply a late-event policy: issue a refund command, open a compensation flow, or transition to a state requiring intervention.
 
-Một số cách xử lý:
+Common handling strategies:
 
-- Kiểm tra transition hợp lệ trước khi cập nhật state.
-- Gắn sequence/version vào event nếu participant phát nhiều kết quả theo thứ tự.
-- Lưu event không thể xử lý ngay vào trạng thái pending khi thiếu sự kiện trước đó.
-- Phân biệt duplicate, stale event và event không mong đợi.
-- Ghi log/audit cho event bị từ chối hoặc đến muộn.
+- Validate legal transitions before updating state.
+- Attach a sequence/version to events if a participant emits multiple ordered outcomes.
+- Park events that cannot be handled immediately in a pending state when a preceding event is missing.
+- Distinguish duplicates, stale events, and unexpected events.
+- Record logs/audits for rejected or late events.
 
-Không tự động bỏ mọi event đến sai thứ tự. Với các event có tác động tài chính hoặc tài nguyên, cần có quy tắc bù để không bỏ sót nghĩa vụ đã phát sinh.
+Do not automatically discard every out-of-order event. For events with financial or resource impact, define compensation rules so incurred obligations are not missed.
 
-## 15. Timeout và lịch nhắc việc
+## 15. Timeouts and Scheduled Reminders
 
-Một participant có thể không trả lời: message bị mất, consumer dừng, hệ thống ngoài không phản hồi hoặc kết quả bị lỗi. Process manager cần deadline cho bước đang chờ.
+A participant may fail to reply: a message may be lost, a consumer may be down, an external system may be unresponsive, or an outcome may have errored. The process manager needs a deadline for the step it is awaiting.
 
-Ví dụ, sau khi gửi `AuthorizePaymentCommand`, process chuyển sang `WAITING_FOR_PAYMENT` và đặt `deadlineAt`. Một scheduler hoặc cơ chế timeout bền vững quét các process quá hạn và phát `PaymentAuthorizationTimedOut` hoặc trực tiếp yêu cầu bước bù.
+For example, after sending `AuthorizePaymentCommand`, the process moves to `WAITING_FOR_PAYMENT` and sets `deadlineAt`. A scheduler or durable timeout mechanism scans overdue processes and emits `PaymentAuthorizationTimedOut` or directly requests a compensation step.
 
-Timeout phải được lưu bền vững. Không dùng `Thread.sleep` hoặc một timer trong bộ nhớ làm cơ chế duy nhất, vì ứng dụng restart sẽ mất lịch. Với nhiều instance, scheduler cần claim công việc an toàn hoặc dùng cơ chế phân phối lock để tránh nhiều node cùng phát timeout.
+Timeouts must be persisted durably. Do not rely solely on `Thread.sleep` or an in-memory timer, as an application restart wipes the schedule. With multiple instances, the scheduler must claim work safely or use distributed coordination/locking to prevent multiple nodes from firing the same timeout.
 
-Timeout không chứng minh participant thất bại. Có thể response chỉ đến muộn. Trước khi bù, cần xác định cách xử lý kết quả đến sau deadline. Với thanh toán, chẳng hạn, timeout có thể khiến process bắt đầu hủy nhưng payment gateway vẫn có thể xác nhận thành công sau đó. Cần hỗ trợ inquiry/status check hoặc compensation khi kết quả cuối cùng xuất hiện.
+A timeout does not prove the participant failed. The response may simply be late. Before compensating, define how outcomes arriving after the deadline are handled. For payments, for instance, a timeout might cause the process to start cancellation while the payment gateway still confirms success later. Support inquiry/status checks or compensation when the final outcome appears.
 
-## 16. Compensation và hành động bù
+## 16. Compensation and Compensating Actions
 
-Trong saga, không thể rollback một transaction database duy nhất xuyên qua nhiều participant. Thay vào đó, process manager yêu cầu các participant thực hiện hành động bù để đạt trạng thái nghiệp vụ chấp nhận được.
+In a saga, a single database transaction cannot be rolled back across multiple participants. Instead, the process manager asks participants to execute compensating actions to reach an acceptable business state.
 
-Ví dụ:
+Examples:
 
-| Hành động đã thành công | Hành động bù có thể dùng |
+| Succeeded action | Possible compensating action |
 |---|---|
-| Giữ hàng | Giải phóng hàng đã giữ |
-| Thu tiền | Hoàn tiền hoặc tạo yêu cầu refund |
-| Tạo shipment | Hủy shipment nếu đơn vị vận chuyển còn cho phép |
-| Cấp quyền sử dụng | Thu hồi quyền hoặc ghi nhận điều chỉnh |
+| Reserve inventory | Release reserved inventory |
+| Collect payment | Refund payment or create a refund request |
+| Create shipment | Cancel shipment if carrier still permits |
+| Grant access | Revoke access or record an adjustment |
 
-Compensation không nhất thiết khôi phục chính xác trạng thái vật lý ban đầu. Ví dụ, một khoản hoàn tiền có thể là giao dịch mới và cần thời gian xử lý; một shipment đã rời kho có thể không thể hủy. Vì vậy, hành động bù là một nghiệp vụ độc lập, có thể thất bại và cũng cần retry/idempotency.
+Compensation does not necessarily restore the exact original physical state. For example, a refund may be a new transaction that takes time to settle; a shipment that has left the warehouse may no longer be cancellable. Therefore, a compensating action is an independent business operation that can fail and also needs retries/idempotency.
 
-Process manager nên lưu những bước đã hoàn thành và tiến trình bù tương ứng. Không phát lệnh bù dựa trên suy đoán; chỉ bù những hành động đã được xác nhận hoặc những hành động có kết quả không xác định đã được điều tra theo policy.
+The process manager should record completed steps and their corresponding compensation progress. Never issue compensation commands based on guesswork; only compensate actions that were confirmed or actions with uncertain outcomes investigated according to policy.
 
-## 17. Kết thúc và trạng thái terminal
+## 17. Completion and Terminal States
 
-Một process manager cần định nghĩa rõ trạng thái kết thúc. Ví dụ:
+A process manager needs clearly defined terminal states. Examples:
 
-- `COMPLETED`: mọi bước bắt buộc đã hoàn thành.
-- `REJECTED`: quy trình bị từ chối trước khi phát sinh hành động cần bù.
-- `CANCELLED`: các bước bù đã hoàn thành và quy trình được hủy.
-- `COMPENSATION_FAILED`: một hành động bù thất bại và cần retry hoặc can thiệp.
-- `MANUAL_INTERVENTION`: quy trình cần người vận hành quyết định.
+- `COMPLETED`: all mandatory steps have completed.
+- `REJECTED`: the workflow was declined before any action requiring compensation occurred.
+- `CANCELLED`: compensation steps completed and the workflow was cancelled.
+- `COMPENSATION_FAILED`: a compensating action failed and requires retry or intervention.
+- `MANUAL_INTERVENTION`: the workflow requires an operator decision.
 
-Trạng thái terminal nên không nhận thêm transition thông thường. Tuy nhiên, hệ thống vẫn cần xử lý message đến muộn hoặc duplicate một cách an toàn. Có thể lưu audit event ngay cả khi process đã terminal để điều tra và quyết định hành động tiếp theo.
+Terminal states should not accept further normal transitions. However, the system still needs to handle late or duplicate messages safely. Audit events can still be recorded even after the process is terminal to support investigation and deciding follow-up actions.
 
-Đừng gộp mọi trường hợp lỗi vào `FAILED`. Phân biệt thất bại nghiệp vụ, lỗi kỹ thuật tạm thời, timeout và compensation failure giúp dashboard và quy trình vận hành phản ánh đúng tình hình.
+Do not lump every error case into `FAILED`. Separating business rejections, transient technical errors, timeouts, and compensation failures helps dashboards and operational procedures reflect the true state.
 
-## 18. Transaction boundary và độ tin cậy của command/event
+## 18. Transaction Boundaries and Command/Event Reliability
 
-Một rủi ro quan trọng là process manager cập nhật state nhưng command kế tiếp không được gửi, hoặc command được gửi nhưng transaction cập nhật state rollback.
+A critical risk is that the process manager updates state without sending the next command, or sends the command while the state-update transaction rolls back.
 
-Ví dụ:
+Examples:
 
-- Process manager commit `WAITING_FOR_PAYMENT` nhưng ứng dụng dừng trước khi gửi `AuthorizePaymentCommand`: quy trình bị treo.
-- Command tới module Payment nhưng transaction lưu process state rollback: participant làm việc trong khi process manager vẫn nghĩ chưa gửi lệnh.
+- The process manager commits `WAITING_FOR_PAYMENT` but the application crashes before sending `AuthorizePaymentCommand`: the workflow stalls.
+- The command reaches the Payment module, yet the transaction saving process state rolls back: the participant performs work while the process manager still believes it never sent the command.
 
-Để giảm khoảng trống này, có thể phối hợp state update và publication persistence trong cùng database transaction, dùng Event Publication Registry hoặc outbox theo kiến trúc. Nếu gửi qua broker, publisher confirm và retry giúp biết tình trạng publish theo semantics của broker, nhưng timeout vẫn có thể tạo kết quả không xác định. Consumer/participant cần idempotency.
+To close this gap, coordinate state updates and publication persistence within the same database transaction, using the Event Publication Registry or an outbox depending on architecture. When sending via a broker, publisher confirms and retries indicate publish status per broker semantics, though timeouts can still leave uncertain outcomes. Consumers/participants need idempotency.
 
-Không giữ transaction database mở trong suốt thời gian chờ participant hoặc hệ thống ngoài. Mỗi bước process manager và mỗi participant nên có transaction cục bộ ngắn. Khi cần gửi command bền vững, lưu intent gửi trong transaction và để dispatcher thực hiện sau commit.
+Do not hold a database transaction open while waiting on a participant or external system. Each step of the process manager and each participant should run short local transactions. When durable command dispatch is required, persist the send intent inside the transaction and let a dispatcher execute it after commit.
 
-## 19. Quan sát và vận hành process manager
+## 19. Observing and Operating Process Managers
 
-Process manager giúp trạng thái quy trình có thể truy vấn. Nên theo dõi:
+A process manager makes workflow state queryable. You should monitor:
 
-- Số process instance đang hoạt động theo loại quy trình và state.
-- Tuổi của process lâu nhất ở từng trạng thái chờ.
-- Số process quá deadline và số timeout được xử lý.
-- Tỷ lệ hoàn tất, bị từ chối, bị hủy và cần can thiệp.
-- Số lần retry của command/participant và số compensation thất bại.
-- Số event duplicate, stale hoặc đến sai thứ tự.
-- Thời gian hoàn tất end-to-end và thời gian ở từng bước.
+- Active process instances by workflow type and state.
+- Age of the oldest process in each waiting state.
+- Processes past deadline and timeouts processed.
+- Completion, rejection, cancellation, and manual intervention rates.
+- Command/participant retry counts and failed compensations.
+- Duplicate, stale, or out-of-order event counts.
+- End-to-end completion time and duration per step.
 
-Log và trace nên có `processId`, business key, `eventId`, `correlationId`, state trước/sau, command type, participant và attempt. Không đưa payload nhạy cảm hoặc dữ liệu cá nhân không cần thiết vào log. Metric label cần cardinality giới hạn; ID từng process nên nằm trong log/tracing hoặc công cụ tra cứu riêng.
+Logs and traces should include `processId`, business key, `eventId`, `correlationId`, before/after state, command type, participant, and attempt. Do not include sensitive payloads or unnecessary personal data in logs. Metric labels must have bounded cardinality; individual process IDs belong in logs/traces or dedicated lookup tools.
 
-Dashboard nên giúp người vận hành tìm process bị treo, biết đang chờ participant nào, đã thử bao nhiêu lần và có hành động bù nào đang chạy. Với trạng thái `MANUAL_INTERVENTION`, cần có owner, hướng dẫn xử lý và audit cho quyết định của con người.
+Dashboards should help operators locate stuck processes, see which participant is awaited, how many attempts have been made, and whether any compensations are running. For `MANUAL_INTERVENTION`, establish an owner, runbooks, and auditing for human decisions.
 
-## 20. Kiểm thử process manager
+## 20. Testing Process Managers
 
-Kiểm thử cần tập trung vào state transition và các tình huống bất đồng bộ, không chỉ kiểm tra một listener được gọi.
+Testing should focus on state transitions and asynchronous scenarios rather than merely asserting that a listener was invoked.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Event bắt đầu hợp lệ | Tạo đúng một process instance và phát command đầu tiên |
-| Event bắt đầu trùng | Không tạo process hoặc command lặp |
-| Kết quả participant thành công | Chuyển state và phát đúng command kế tiếp |
-| Participant từ chối | Chuyển sang nhánh lỗi hoặc compensation đúng |
-| Event ID được giao lại | Inbox/state guard ngăn transition lặp |
-| Event đến sai thứ tự | Không vi phạm invariant; được giữ hoặc xử lý theo policy |
-| Event đến sau timeout | Kích hoạt quy tắc xử lý kết quả muộn |
-| Process quá deadline | Timeout được phát một lần theo cơ chế claim an toàn |
-| Compensation thành công | Quy trình đi tới trạng thái terminal phù hợp |
-| Compensation thất bại | Lưu trạng thái lỗi và retry/can thiệp đúng |
-| Hai worker cập nhật cùng instance | Optimistic locking hoặc claim ngăn lost update |
-| Restart giữa hai bước | Process được phục hồi và command chưa gửi được phát lại an toàn |
+| Valid initiating event | Creates exactly one process instance and emits the first command |
+| Duplicate initiating event | Does not create duplicate processes or commands |
+| Participant success outcome | Transitions state and emits the right next command |
+| Participant rejection | Transitions to the proper error or compensation branch |
+| Redelivered event ID | Inbox/state guard prevents duplicate transition |
+| Out-of-order event | Does not violate invariants; parked or handled per policy |
+| Event arriving after timeout | Triggers late-outcome handling rules |
+| Process past deadline | Timeout fires once via a safe claim mechanism |
+| Compensation succeeds | Workflow reaches the appropriate terminal state |
+| Compensation fails | Persists error state and retries/escalates properly |
+| Two workers update same instance | Optimistic locking or claim prevents lost updates |
+| Restart between two steps | Process recovers and unsent commands are safely re-dispatched |
 
-Ở unit test, có thể kiểm tra state machine bằng các event đầu vào và assert state/command đầu ra. Ở integration test, dùng database và event publication persistence phù hợp để xác nhận state cùng publication được commit đúng. Kiểm thử concurrency nên chạy hai transaction hoặc worker độc lập để xác minh process instance không bị tạo/cập nhật trùng.
+In unit tests, test the state machine with input events and assert output state/commands. In integration tests, use a real database and appropriate event publication persistence to confirm state and publications commit together. Concurrency tests should run two independent transactions or workers to verify process instances are not duplicated or overwritten.
 
-## 21. Khi nào nên dùng process manager?
+## 21. When to Use a Process Manager
 
-Process manager phù hợp khi:
+A process manager is appropriate when:
 
-- Quy trình đi qua nhiều module hoặc dịch vụ và kéo dài qua nhiều transaction.
-- Có nhiều nhánh điều kiện, timeout hoặc compensation.
-- Cần biết trạng thái tổng thể của từng lần chạy.
-- Cần retry, phục hồi sau restart và audit tiến trình.
-- Quy tắc điều phối cần thay đổi độc lập với logic của participant.
+- The workflow spans multiple modules or services and multiple transactions.
+- There are multiple conditional branches, timeouts, or compensations.
+- You need visibility into the overall state of each execution.
+- Retries, restart recovery, and progress auditing are needed.
+- Coordination rules need to evolve independently of participant logic.
 
-Choreography đơn giản có thể phù hợp hơn khi các bước ít, độc lập và không cần một trạng thái quy trình trung tâm. Một process manager không nên được tạo chỉ để chuyển tiếp một event duy nhất mà không có state hoặc quy tắc điều phối đáng kể.
+Simpler choreography may be better when steps are few, independent, and do not need centralized workflow state. Do not create a process manager just to forward a single event without meaningful state or coordination rules.
 
-Nếu quy trình có hàng trăm bước, timer phức tạp, tác vụ con, human task và yêu cầu quản lý workflow nâng cao, hãy cân nhắc workflow engine chuyên dụng. Spring Modulith cung cấp nền tảng module và event publication; state machine và process persistence vẫn là thiết kế của ứng dụng nếu không tích hợp engine riêng.
+If a workflow involves hundreds of steps, complex timers, subprocesses, human tasks, and advanced workflow management needs, consider a dedicated workflow engine. Spring Modulith provides module boundaries and event publication; the state machine and process persistence remain application responsibilities unless a dedicated engine is integrated.
 
-## 22. Checklist thiết kế
+## 22. Design Checklist
 
-- [ ] Quy trình có business purpose, owner và điểm bắt đầu/kết thúc rõ ràng.
-- [ ] Mỗi process instance có `processId` và business key phù hợp.
-- [ ] State machine định nghĩa transition hợp lệ và trạng thái terminal.
-- [ ] Event và command được phân biệt về ý nghĩa và quyền sở hữu.
-- [ ] Participant sở hữu dữ liệu và logic nghiệp vụ của chính nó.
-- [ ] Process state được lưu bền vững, không chỉ nằm trong memory.
-- [ ] Correlation, event ID và causation metadata đủ để ghép đúng message.
-- [ ] Event duplicate, stale và out-of-order có policy cụ thể.
-- [ ] Command/participant idempotent khi có retry hoặc gửi lại.
-- [ ] Timeout được lưu bền vững và an toàn khi chạy nhiều instance.
-- [ ] Compensation được định nghĩa, có thể thất bại và có retry riêng.
-- [ ] State update và command publication được phối hợp transaction/outbox phù hợp.
-- [ ] Có cơ chế phục hồi sau restart và xử lý process bị treo.
-- [ ] Có metric, log, trace và quy trình manual intervention.
-- [ ] Kiểm thử transition, duplicate, timeout, compensation và concurrency.
+- [ ] The workflow has a clear business purpose, owner, and start/end points.
+- [ ] Each process instance has a `processId` and an appropriate business key.
+- [ ] The state machine defines valid transitions and terminal states.
+- [ ] Events and commands are clearly separated in meaning and ownership.
+- [ ] Each participant owns its own data and business logic.
+- [ ] Process state is persisted durably, not kept only in memory.
+- [ ] Correlation, event ID, and causation metadata are sufficient to match messages.
+- [ ] Duplicate, stale, and out-of-order events have explicit policies.
+- [ ] Commands and participants are idempotent under retries or redelivery.
+- [ ] Timeouts are persisted durably and safe across multiple instances.
+- [ ] Compensations are defined, can fail, and have their own retries.
+- [ ] State updates and command publications are coordinated via transactions/outbox.
+- [ ] Recovery after restarts and handling of stuck processes are in place.
+- [ ] Metrics, logs, traces, and manual intervention procedures exist.
+- [ ] Transitions, duplicates, timeouts, compensations, and concurrency are tested.
 
-Process manager là bộ điều phối có trạng thái cho một quy trình nghiệp vụ kéo dài. Nó nhận event, cập nhật process instance, quyết định command kế tiếp và xử lý lỗi hoặc compensation theo state machine. Trong Spring Modulith, application events và Event Publication Registry hỗ trợ giao tiếp cùng phục hồi publication; ứng dụng vẫn phải thiết kế state, correlation, idempotency, timeout và quy tắc bù để quy trình có thể tiếp tục an toàn sau lỗi hoặc restart.
+A process manager is the stateful coordinator for a long-running business workflow. It receives events, updates the process instance, decides the next command, and handles failures or compensations according to a state machine. In Spring Modulith, application events and the Event Publication Registry support communication and publication recovery; the application must still design state, correlation, idempotency, timeouts, and compensation rules so workflows can resume safely after errors or restarts.

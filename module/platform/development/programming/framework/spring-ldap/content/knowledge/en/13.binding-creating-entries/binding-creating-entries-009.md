@@ -1,75 +1,75 @@
-# Idempotent create và xử lý retry trong Spring LDAP
+# Idempotent Creation and Retry Handling in Spring LDAP
 
-Khi một ứng dụng nhận yêu cầu tạo người dùng LDAP, cùng một yêu cầu có thể được gửi nhiều lần: phía gọi gặp timeout, hệ thống hàng đợi phát lại thông điệp, hoặc hai tiến trình cùng xử lý một sự kiện. Nếu mỗi lần đều tạo một entry mới với DN khác nhau, thư mục có thể chứa dữ liệu trùng lặp. Nếu coi mọi lỗi là thất bại rồi tạo lại tùy ý, ứng dụng còn có thể ghi đè hoặc làm sai dữ liệu đã tồn tại.
+When an application receives a request to create an LDAP user, the same request may be sent multiple times: the caller hits a timeout, a message queue redelivers the event, or two processes handle the same event concurrently. If each attempt creates a new entry with a different DN, the directory can accumulate duplicate data. If every error is treated as a failure and blindly re-created, the application can also overwrite or corrupt existing data.
 
-**Idempotent create** là cách thiết kế để việc thực hiện lại *cùng một yêu cầu hợp lệ* có kết quả cuối ổn định. Trong Spring LDAP, ta thường triển khai bằng **LdapTemplate.bind(...)** với **DN xác định trước**, sau đó kiểm tra entry hiện có nếu máy chủ báo đã tồn tại. Retry chỉ an toàn khi giữ nguyên danh tính và có khả năng phân biệt entry tương đương với entry xung đột.
+**Idempotent creation** is a design approach where repeating *the same valid request* yields a stable final outcome. In Spring LDAP, it is typically implemented using **LdapTemplate.bind(...)** with a **deterministic DN**, followed by reading and verifying the existing entry if the server reports it already exists. Retrying is safe only when identity is preserved and the code can distinguish an equivalent entry from a conflicting one.
 
-> Trong bài này, “bind để tạo entry” chỉ thao tác thêm entry vào directory qua Spring LDAP/JNDI. Nó khác với thao tác **LDAP bind để xác thực** tài khoản kết nối.
+> In this lesson, "binding to create an entry" refers to adding an entry to the directory via Spring LDAP/JNDI. It differs from an **LDAP bind to authenticate** a connection account.
 
-## 1. Xác định chính xác điều gì phải idempotent
+## 1. Define Exactly What Must Be Idempotent
 
-Giả sử Spring LDAP được cấu hình với base DN **dc=example,dc=org**, và người dùng được lưu dưới **ou=people**. Hệ thống tiếp nhận lệnh:
+Suppose Spring LDAP is configured with base DN **dc=example,dc=org**, and users are stored under **ou=people**. The system receives the command:
 
 ~~~text
 CreatePerson(uid="an", cn="An Nguyen", sn="Nguyen")
-DN tương đối: uid=an,ou=people
-DN đầy đủ:    uid=an,ou=people,dc=example,dc=org
+Relative DN: uid=an,ou=people
+Full DN:     uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Mỗi lần xử lý lệnh này phải dùng **cùng một DN** và cùng dữ liệu nghiệp vụ đã thống nhất. Tập kết quả mong muốn:
+Every execution of this command must use **the same DN** and the same agreed business data. Desired outcome set:
 
-| Tình huống | Hành vi đúng |
+| Scenario | Right behavior |
 | --- | --- |
-| Chưa có entry ở DN đích | Tạo entry; trả về **CREATED**. |
-| Entry đã có và khớp yêu cầu | Không ghi thêm; trả về **ALREADY_PRESENT** (thành công về mặt nghiệp vụ). |
-| Entry đã có nhưng dữ liệu không tương thích | Báo **CONFLICT**; không ghi đè. |
-| Timeout hoặc mất kết nối, chưa biết máy chủ có tạo thành công không | Ghi nhận trạng thái **UNKNOWN**; kiểm tra lại hoặc retry có kiểm soát với **chính DN đó**. |
-| DN cha chưa tồn tại, schema sai, hoặc thiếu quyền | Trả lỗi phù hợp; sửa cấu hình/dữ liệu trước khi thử lại. |
+| No entry exists at target DN | Create entry; return **CREATED**. |
+| Entry already exists and matches request | Do not write again; return **ALREADY_PRESENT** (business success). |
+| Entry already exists with incompatible data | Report **CONFLICT**; do not overwrite. |
+| Timeout or connection loss, unclear if server succeeded | Record **UNKNOWN** state; re-check or retry in a controlled way using **that exact DN**. |
+| Parent DN missing, invalid schema, or insufficient permissions | Return appropriate error; fix config/data before retrying. |
 
-Để đạt tính chất này, cần xác định **khóa định danh ổn định** từ nghiệp vụ, chẳng hạn mã nhân viên hoặc một ID bất biến. Không dùng timestamp, UUID sinh mới trên *mỗi lần thử*, hoặc giá trị ngẫu nhiên để tạo DN; nếu cần ID ngẫu nhiên, phải sinh **một lần** khi tiếp nhận yêu cầu và lưu lại để các lần retry tái sử dụng.
+To achieve this property, identify a **stable identifying key** from business rules, such as an employee ID or immutable identifier. Never use timestamps, a newly generated UUID on *every attempt*, or random values to construct the DN; if a random ID is needed, generate it **once** when accepting the request and persist it so retries reuse it.
 
-Tính duy nhất của DN được máy chủ LDAP bảo vệ tại chính vị trí đó. Tuy nhiên, LDAP **không mặc nhiên đảm bảo duy nhất cho thuộc tính** như **mail** hoặc **uid** trên toàn bộ cây thư mục. Nếu cùng một người có thể bị tạo ở hai OU khác nhau, cần quy tắc ánh xạ ID → DN nhất quán hoặc ràng buộc duy nhất do hệ thống/LDAP server hỗ trợ.
+DN uniqueness is enforced by the LDAP server at that exact location. However, LDAP **does not guarantee uniqueness by default for attributes** such as **mail** or **uid** across the entire directory tree. If the same person could be created under two different OUs, enforce a consistent ID → DN mapping rule or a uniqueness constraint supported by your system/LDAP server.
 
-## 2. Vì sao “tìm trước, rồi tạo” vẫn bị race condition?
+## 2. Why Does "Search First, Then Create" Still Have a Race Condition?
 
-Một cách làm dễ nghĩ đến là tìm DN, thấy chưa tồn tại thì gọi **bind**. Hai tiến trình có thể đồng thời quan sát trạng thái “chưa có”, sau đó cùng tạo:
+An intuitive approach is searching for the DN, and calling **bind** if not found. Yet two processes can concurrently observe "not found" and then both attempt to create:
 
-| Thời điểm | Worker A | Worker B |
+| Time | Worker A | Worker B |
 | --- | --- | --- |
-| T1 | Kiểm tra: chưa có | |
-| T2 | | Kiểm tra: chưa có |
-| T3 | LDAP Add: thành công | |
-| T4 | | LDAP Add: báo **entryAlreadyExists** |
+| T1 | Check: not found | |
+| T2 | | Check: not found |
+| T3 | LDAP Add: succeeded | |
+| T4 | | LDAP Add: reports **entryAlreadyExists** |
 
-Kiểm tra trước không giải quyết được cạnh tranh ghi. Cách phù hợp hơn là:
+Pre-checking does not eliminate write contention. A better approach is:
 
-1. Tạo **DN ổn định**, kiểm tra đầu vào và chuẩn bị attributes.
-2. Gọi **LdapTemplate.bind(...)** để tạo entry trực tiếp.
-3. Nếu tạo thành công, kết thúc với **CREATED**.
-4. Nếu gặp **NameAlreadyBoundException**, **đọc entry tại DN đó** và so sánh theo quy tắc nghiệp vụ: khớp → **ALREADY_PRESENT**; khác → **CONFLICT**.
-5. Nếu xảy ra lỗi kết nối/timeout, xem kết quả là **chưa xác định** rồi hòa giải hoặc retry giới hạn.
+1. Construct a **stable DN**, validate input, and prepare attributes.
+2. Call **LdapTemplate.bind(...)** to create the entry directly.
+3. If creation succeeds, finish with **CREATED**.
+4. If **NameAlreadyBoundException** occurs, **read the entry at that DN** and compare per business rules: matches → **ALREADY_PRESENT**; differs → **CONFLICT**.
+5. If a connection/timeout error occurs, treat the outcome as **unknown**, then reconcile or perform bounded retries.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận lệnh tạo entry] --> B[Tạo DN ổn định và kiểm tra đầu vào]
-    B --> C[LDAP Add qua LdapTemplate.bind]
-    C -->|Thành công| D[CREATED]
-    C -->|Entry đã tồn tại| E[Đọc lại DN và so sánh]
-    E --> F{Có tương đương với yêu cầu?}
-    F -->|Có| G[ALREADY_PRESENT]
-    F -->|Không| H[CONFLICT]
-    C -->|Timeout hoặc mất kết nối| I[Kết quả UNKNOWN]
-    I --> J{Còn lượt retry?}
-    J -->|Có| K[Backoff và dùng lại cùng DN]
+    A[Receive entry creation command] --> B[Build stable DN and validate input]
+    B --> C[LDAP Add via LdapTemplate.bind]
+    C -->|Succeeded| D[CREATED]
+    C -->|Entry already exists| E[Read back DN and compare]
+    E --> F{Equivalent to request?}
+    F -->|Yes| G[ALREADY_PRESENT]
+    F -->|No| H[CONFLICT]
+    C -->|Timeout or connection drop| I[Outcome UNKNOWN]
+    I --> J{Retries left?}
+    J -->|Yes| K[Backoff and reuse same DN]
     K --> C
-    J -->|Không| L[Đưa vào luồng đối soát]
+    J -->|No| L[Send to reconciliation flow]
 ~~~
 
-**LDAP Add** xử lý việc thêm *một entry* tại DN đích ở phía máy chủ; khi hai lệnh thêm cùng DN cạnh tranh, chỉ một lệnh có thể tạo thành công. Điều này **không** có nghĩa là chuỗi nhiều thao tác LDAP, ví dụ tạo người dùng rồi thêm vào nhiều nhóm, tự động có giao dịch nguyên tử.
+**LDAP Add** handles adding *one entry* at the target DN server-side; when two additions at the same DN race, only one can succeed. This does **not** mean a sequence of multiple LDAP operations—such as creating a user and adding them to several groups—automatically forms an atomic transaction.
 
-## 3. Ví dụ triển khai với LdapTemplate
+## 3. Implementation Example with LdapTemplate
 
-Ví dụ sau dùng Java 17+ và Spring LDAP, giả định ứng dụng đã cung cấp bean **LdapTemplate** kết nối đến directory có base DN **dc=example,dc=org**. Entry cha **ou=people** đã được tạo và tài khoản dịch vụ có quyền thêm/đọc entry tại đây. Mẫu **inetOrgPerson** yêu cầu các thuộc tính như **cn** và **sn**.
+The following example uses Java 17+ and Spring LDAP, assuming the application provides an **LdapTemplate** bean connected to a directory with base DN **dc=example,dc=org**. Parent entry **ou=people** already exists, and the service account has permission to add/read entries there. The **inetOrgPerson** template requires attributes such as **cn** and **sn**.
 
 ~~~java
 import java.util.Objects;
@@ -104,8 +104,8 @@ public class IdempotentPersonCreator {
     public Result create(PersonSpec request) {
         validate(request);
 
-        // DN tương đối với base DN trong ContextSource.
-        // uid đã được chuẩn hóa từ phía nghiệp vụ.
+        // DN relative to base DN in ContextSource.
+        // uid has already been normalized by business logic.
         Name dn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", request.uid())
@@ -126,7 +126,7 @@ public class IdempotentPersonCreator {
             ldapTemplate.bind(dn, null, attributes);
             return new Result(Outcome.CREATED, dn);
         } catch (NameAlreadyBoundException alreadyExists) {
-            // Chỉ xác nhận thành công sau khi đã đọc và kiểm chứng.
+            // Only confirm success after reading and verifying.
             PersonSpec actual = ldapTemplate.lookup(
                     dn,
                     (AttributesMapper<PersonSpec>) attrs ->
@@ -138,7 +138,7 @@ public class IdempotentPersonCreator {
 
             if (!request.equals(actual)) {
                 throw new EntryConflictException(
-                        "Entry đã tồn tại với thuộc tính khác tại " + dn);
+                        "Entry already exists with different attributes at " + dn);
             }
             return new Result(Outcome.ALREADY_PRESENT, dn);
         }
@@ -148,11 +148,11 @@ public class IdempotentPersonCreator {
         Objects.requireNonNull(request, "request");
         if (request.uid() == null
                 || !request.uid().matches("[a-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
         if (request.cn() == null || request.cn().isBlank()
                 || request.sn() == null || request.sn().isBlank()) {
-            throw new IllegalArgumentException("cn và sn không được rỗng");
+            throw new IllegalArgumentException("cn and sn must not be blank");
         }
     }
 
@@ -170,44 +170,44 @@ public class IdempotentPersonCreator {
 }
 ~~~
 
-Điểm cần đọc kỹ trong ví dụ:
+Points to examine carefully in the example:
 
-- **LdapNameBuilder** tạo DN từ các RDN có cấu trúc, tránh tự nối chuỗi DN bằng dữ liệu đầu vào. Biểu thức kiểm tra **uid** minh họa quy tắc ID dạng chữ thường của hệ thống này; ứng dụng thực tế cần quy tắc chuẩn hóa phù hợp.
-- **BasicAttributes(true)** dùng tra cứu tên thuộc tính không phân biệt hoa/thường; danh sách **objectClass** và các thuộc tính phải phù hợp schema LDAP mà server đang áp dụng.
-- **NameAlreadyBoundException** là trường hợp cần kiểm chứng, **không phải** bằng chứng rằng yêu cầu lặp đã thành công. Một entry cùng DN nhưng khác người hoặc khác dữ liệu bắt buộc phải tạo xung đột.
-- **PersonSpec.equals(...)** ở đây so sánh chính xác **uid**, **cn**, **sn**, phù hợp khi cả ba được coi là bất biến đối với lệnh create. Trong hệ thống thực tế, tên hiển thị có thể thay đổi, giá trị có thể được máy chủ chuẩn hóa, và một số thuộc tính có thể là nhiều giá trị. Hãy định nghĩa tiêu chí tương đương theo **schema và nghiệp vụ** (ví dụ ID bất biến, phiên bản yêu cầu, các thuộc tính bắt buộc), thay vì áp dụng so sánh chuỗi máy móc.
-- Nếu đọc lại cũng bị lỗi, hàm sẽ ném lỗi tiếp. Khi đó **chưa thể** kết luận entry khớp; tầng điều phối phải xử lý theo trạng thái chưa xác định.
+- **LdapNameBuilder** constructs the DN from structured RDNs, avoiding manual DN string concatenation with raw input. The **uid** regex illustrates this system's lowercase ID rule; real applications need appropriate normalization rules.
+- **BasicAttributes(true)** enables case-insensitive attribute name lookup; the **objectClass** list and attributes must match the LDAP schema enforced by the server.
+- **NameAlreadyBoundException** is a case that requires verification, **not** proof that the retried request succeeded. An entry at the same DN belonging to a different person or holding different required data must raise a conflict.
+- **PersonSpec.equals(...)** here compares **uid**, **cn**, and **sn** strictly, fitting cases where all three are immutable for the create command. In real systems, display names may change, values may be server-normalized, and some attributes may be multi-valued. Define equivalence criteria based on **schema and business rules** (such as an immutable ID, request version, or required attributes) rather than mechanical string equality.
+- If reading back also fails, the method rethrows the error. At that point, you **cannot** conclude the entry matches; the orchestration layer must treat the state as unknown.
 
-Mã trên tập trung vào **tính idempotent của một entry**, chưa triển khai bộ retry, logging, phân loại lỗi hay cơ chế đối soát. Các phần này nên được đặt ở tầng dịch vụ gọi hàm **create** để chính sách thử lại nhất quán.
+The code above focuses on **idempotency for a single entry** and does not yet implement retries, logging, error classification, or reconciliation. Those concerns should live in the service layer calling **create** so retry policies remain consistent.
 
-## 4. Retry khi kết quả tạo entry chưa chắc chắn
+## 4. Retrying When the Entry Creation Outcome Is Uncertain
 
-Một trường hợp đặc biệt quan trọng:
+A particularly critical scenario:
 
 ~~~text
 Client                     LDAP server
   | -- Add uid=an ----------> |
-  |                           | Tạo entry thành công
-  | <---- phản hồi bị mất ---- X
+  |                           | Entry created successfully
+  | <---- response lost ----- X
   | timeout                   |
-  | -- Add cùng DN ----------> |
-  | <--- entryAlreadyExists -- |
-  | -- Lookup cùng DN -------> |
-  | <--- entry khớp --------- |
-  | Kết luận ALREADY_PRESENT  |
+  | -- Add same DN ---------> |
+  | <--- entryAlreadyExists --|
+  | -- Lookup same DN ------> |
+  | <--- entry matches ------ |
+  | Conclude ALREADY_PRESENT  |
 ~~~
 
-Tại thời điểm timeout, ứng dụng **không biết** LDAP Add đã được commit hay chưa. Vì vậy không nên gắn nhãn “tạo thất bại” rồi sinh DN mới. Thử lại bằng **cùng một DN và cùng nội dung** cho phép cả hai khả năng được giải quyết: lần trước chưa tạo → lần này tạo; lần trước đã tạo → phát hiện entry có sẵn và xác minh.
+At the moment of timeout, the application **does not know** whether the LDAP Add was committed. Therefore, do not label it "creation failed" and generate a new DN. Retrying with **the exact same DN and content** resolves both possibilities cleanly: if it was not created before → created now; if it was already created → existing entry is detected and verified.
 
-Chính sách retry đề xuất:
+Recommended retry policy:
 
-1. **Phân loại lỗi trước khi retry.** Chỉ retry có giới hạn khi lỗi có thể tạm thời (mất kết nối, server tạm không sẵn sàng, timeout). Có thể dùng **Spring Retry** hoặc một cơ chế retry nhất quán ở tầng gọi; cấu hình chỉ retry đúng các ngoại lệ đã xác nhận phù hợp với server/provider đang dùng.
-2. **Giữ nguyên request.** Không tạo lại ID, DN, thuộc tính định danh hoặc dữ liệu nghiệp vụ qua mỗi lượt.
-3. **Giới hạn số lần và thời gian.** Chẳng hạn tối đa ba lần retry sau lượt đầu, với các khoảng chờ tăng dần khoảng 200 ms, 400 ms, 800 ms kèm jitter, tùy SLA thực tế. Dừng sớm khi server quá tải hoặc thời gian xử lý đã hết.
-4. **Giữ kết quả UNKNOWN nếu hết lượt.** Lưu mã lệnh, DN, trạng thái và thời điểm để đối soát; khi kết nối phục hồi, đọc lại entry. Không thông báo chắc chắn “chưa tạo” chỉ vì client không nhận được phản hồi.
-5. **Chú ý replica.** Nếu thao tác ghi đến một server nhưng kiểm tra tồn tại qua replica chưa đồng bộ, việc đọc có thể chưa thấy entry vừa tạo. Khi cần kết luận ngay, ưu tiên đọc lại trên cùng writable endpoint hoặc dùng cơ chế đảm bảo nhất quán của hệ thống. Không tự suy ra “chưa tồn tại” chỉ từ một kết quả đọc trễ.
+1. **Classify errors before retrying.** Retry in a bounded way only when errors may be transient (connection loss, server temporarily unavailable, timeout). You can use **Spring Retry** or a consistent retry mechanism in the caller layer; configure it to retry only exceptions confirmed suitable for your server/provider.
+2. **Keep the request unchanged.** Do not regenerate IDs, DNs, identifying attributes, or business data between attempts.
+3. **Bound attempt count and duration.** For example, at most three retries after the initial attempt, with increasing delays around 200 ms, 400 ms, 800 ms plus jitter, depending on actual SLAs. Stop early if the server is overloaded or the time budget expires.
+4. **Preserve UNKNOWN outcome when attempts are exhausted.** Store command ID, DN, status, and timestamp for reconciliation; once connectivity recovers, read back the entry. Never report definitively "not created" just because the client received no response.
+5. **Watch out for replicas.** If writes go to one server yet existence checks hit an out-of-sync replica, reads might miss the newly created entry. When immediate confirmation is needed, prefer reading back from the same writable endpoint or use your system's consistency guarantees. Never infer "does not exist" solely from a lagging read result.
 
-Ví dụ giả mã cho tầng điều phối:
+Pseudocode example for the orchestration layer:
 
 ~~~text
 function provision(requestWithStableId):
@@ -215,65 +215,65 @@ function provision(requestWithStableId):
         try:
             return idempotentPersonCreator.create(requestWithStableId)
         catch transientConnectionOrTimeout:
-            if còn lượt:
+            if attempts left:
                 backoffWithJitter()
                 continue
             record UNKNOWN and schedule reconciliation
             return UNKNOWN
 
-    // CREATED, ALREADY_PRESENT, CONFLICT và lỗi nghiệp vụ
-    // được xử lý riêng, không retry tất cả ngoại lệ.
+    // CREATED, ALREADY_PRESENT, CONFLICT, and business errors
+    // are handled separately; do not retry all exceptions.
 ~~~
 
-**Lưu ý:** Nếu timeout xảy ra khi **đọc xác minh entry trùng**, lần retry tiếp theo vẫn phải giữ nguyên DN. Lỗi tạm thời có thể xuất hiện ở cả bước thêm và bước đọc, nên tầng điều phối cần xử lý kết quả của *toàn bộ* thao tác tạo idempotent.
+**Note:** If a timeout happens while **looking up to verify a duplicate entry**, the next retry must still reuse the exact same DN. Transient failures can occur during both the add and lookup steps, so the orchestration layer must handle outcomes across the *entire* idempotent creation operation.
 
-## 5. Phân biệt lỗi có thể retry và lỗi cần can thiệp
+## 5. Distinguishing Retryable Errors from Errors Requiring Intervention
 
-| Kết quả LDAP / tình huống | Cách xử lý khuyến nghị |
+| LDAP result / scenario | Recommended handling |
 | --- | --- |
-| **entryAlreadyExists** (result code 68) | Spring LDAP thường chuyển thành **NameAlreadyBoundException**. Đọc đúng DN, so sánh; khớp → thành công, khác → xung đột. |
-| **noSuchObject** (32) khi tạo | Thường thiếu entry cha/OU hoặc sai base DN; kiểm tra cấu trúc và cấu hình. Không retry liên tục như lỗi mạng. |
-| **invalidDNSyntax** (34), **objectClassViolation** (65), **constraintViolation** (19) | Sửa dữ liệu/schema hoặc cách tạo attributes; cùng payload thường sẽ tiếp tục lỗi. |
-| **insufficientAccessRights** (50), **invalidCredentials** (49) | Kiểm tra ACL, cấu hình xác thực và quyền của tài khoản dịch vụ. |
-| **CommunicationException**, server unavailable, timeout | Có thể retry với backoff, ngân sách thời gian và DN ổn định. Nếu chưa xác minh được, ghi nhận **UNKNOWN**. |
-| **CONFLICT** do dữ liệu khác với entry có sẵn | Trả lỗi nghiệp vụ (chẳng hạn HTTP 409 ở API), chuyển sang quy trình xử lý xung đột; không tự ghi đè. |
+| **entryAlreadyExists** (result code 68) | Spring LDAP typically translates to **NameAlreadyBoundException**. Read that exact DN and compare; match → success, mismatch → conflict. |
+| **noSuchObject** (32) on create | Usually missing parent/OU entry or wrong base DN; inspect structure and configuration. Do not retry continuously like a network error. |
+| **invalidDNSyntax** (34), **objectClassViolation** (65), **constraintViolation** (19) | Fix data/schema or attribute construction; repeating the same payload will keep failing. |
+| **insufficientAccessRights** (50), **invalidCredentials** (49) | Inspect ACLs, auth config, and service account permissions. |
+| **CommunicationException**, server unavailable, timeout | Safe to retry with backoff, time budget, and a stable DN. If still unverified, record **UNKNOWN**. |
+| **CONFLICT** due to data differing from existing entry | Return business error (such as HTTP 409 in an API) and escalate to conflict handling; never auto-overwrite. |
 
-Mã LDAP và tên exception cụ thể phụ thuộc server, JNDI và phiên bản Spring LDAP. Quan sát lỗi thực tế của môi trường triển khai để điều chỉnh chính sách; **không** catch tất cả **Exception** rồi retry vô hạn.
+Exact LDAP codes and exception types depend on the server, JNDI provider, and Spring LDAP version. Observe real errors in your deployment environment to tune policies; **never** catch all **Exception**s and retry endlessly.
 
-## 6. Các ranh giới thường bị bỏ sót
+## 6. Boundaries Commonly Overlooked
 
-### Idempotency key tại API không thay thế khóa LDAP
+### An API Idempotency Key Does Not Replace LDAP Keys
 
-Nếu API nhận header **Idempotency-Key** hoặc event ID, có thể lưu ánh xạ **(nguồn gửi, khóa yêu cầu) → ID nghiệp vụ/DN/kết quả** trong một kho bền vững có ràng buộc duy nhất. Điều này giúp nhận ra yêu cầu trùng ngay cả khi nhiều instance của ứng dụng cùng xử lý. Nếu hai payload khác nhau dùng chung một key, trả xung đột thay vì âm thầm lấy kết quả cũ. Tuy nhiên, ánh xạ này vẫn phải dẫn đến một DN ổn định ở LDAP; không thể chỉ dựa vào cache hết hạn để đảm bảo duy nhất lâu dài.
+If an API accepts an **Idempotency-Key** header or event ID, you can store a mapping **(sender, request key) → business ID/DN/outcome** in a durable store with a uniqueness constraint. This detects duplicate requests even across multiple application instances. If two different payloads reuse the same key, return a conflict rather than silently returning the old result. Still, that mapping must lead to a stable DN in LDAP; you cannot rely solely on an expiring cache for long-term uniqueness.
 
-### Create không đồng nghĩa với upsert
+### Create Is Not Upsert
 
-Mục tiêu của idempotent create là **tạo nếu chưa có, xác nhận nếu đã có và tương đương**. Việc sửa **cn**, **sn**, đổi tên, di chuyển DN hoặc reset mật khẩu nên đi qua lệnh cập nhật riêng với quy tắc cạnh tranh phù hợp. Không dùng lỗi duplicate làm lý do gọi **modifyAttributes(...)** để ghi đè dữ liệu của người khác.
+The goal of idempotent create is **create if absent; confirm if already present and equivalent**. Editing **cn**, **sn**, renaming, moving DNs, or resetting passwords should go through dedicated update commands with appropriate concurrency rules. Never use duplicate errors as a reason to call **modifyAttributes(...)** and overwrite someone else's data.
 
-Với thuộc tính nhạy cảm như **userPassword**, ứng dụng thường không được phép đọc lại giá trị rõ ràng, và server có thể băm hoặc biến đổi giá trị đã ghi. Không lấy việc so sánh mật khẩu thô làm điều kiện idempotency; cần thiết kế luồng thiết lập/reset mật khẩu riêng.
+For sensitive attributes like **userPassword**, applications are typically not allowed to read back plaintext values, and the server may hash or transform written values. Never use raw password comparison as an idempotency condition; design a dedicated password-setup/reset flow.
 
-### Nhiều bước provisioning cần đối soát từng bước
+### Multi-Step Provisioning Needs Step-by-Step Reconciliation
 
-Ví dụ, quy trình “tạo người dùng → thêm vào nhóm → cập nhật hệ thống khác” có thể dừng sau bước đầu. Retry phần tạo user an toàn **không tự đảm bảo** các bước còn lại hoàn tất đúng một lần. Mỗi bước nên có điều kiện idempotent tương ứng, theo dõi tiến độ và cơ chế resume/reconcile. Không giả định nhiều LDAP operation có một giao dịch nguyên tử xuyên suốt.
+For example, a workflow "create user → add to group → update external system" can stop after the first step. Safely retrying user creation **does not automatically ensure** the remaining steps run exactly once. Each step needs its own idempotency condition, progress tracking, and resume/reconcile mechanism. Never assume multiple LDAP operations form one end-to-end atomic transaction.
 
-### Bảo mật và khả năng vận hành
+### Security and Operability
 
-Tài khoản kết nối qua **ContextSource** chỉ nên có quyền cần thiết tại nhánh LDAP được quản lý. Dùng **LDAPS hoặc StartTLS** phù hợp cấu hình an toàn của directory. Khi ghi log, nên lưu mã yêu cầu, DN đã kiểm soát, loại kết quả, số lần retry và mã lỗi; hạn chế đưa mật khẩu, token, hoặc toàn bộ attributes nhạy cảm vào log. Số liệu hữu ích gồm **created**, **already_present**, **conflict**, **unknown**, số lượt retry và tỷ lệ timeout.
+The account connecting via **ContextSource** should only hold the permissions required within the managed LDAP branch. Use **LDAPS or StartTLS** aligned with directory security policies. When logging, record the request ID, controlled DN, outcome type, retry count, and error code; avoid writing passwords, tokens, or sensitive attributes to logs. Useful metrics include **created**, **already_present**, **conflict**, **unknown**, retry counts, and timeout rates.
 
-## 7. Các kịch bản kiểm thử bắt buộc
+## 7. Required Test Scenarios
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Gọi create lần đầu với DN hợp lệ | Có đúng một entry; kết quả **CREATED**. |
-| Gọi lại cùng DN và cùng dữ liệu | Không tạo thêm; **ALREADY_PRESENT**. |
-| Gọi lại cùng DN nhưng thuộc tính bắt buộc khác | **CONFLICT**, dữ liệu cũ không bị thay đổi. |
-| Hai request cùng lúc cho cùng DN | Chỉ một LDAP Add thành công; request còn lại xác minh duplicate; cuối cùng một entry. |
-| Mô phỏng server đã tạo xong nhưng client không nhận phản hồi | Retry dùng cùng DN, tìm thấy dữ liệu khớp và trả kết quả thành công về nghiệp vụ. |
-| Đứt kết nối cả khi add và khi lookup, hết lượt retry | Kết quả **UNKNOWN**; có bản ghi để kiểm tra lại. |
-| DN cha không tồn tại hoặc thiếu quyền | Lỗi được phân loại, không retry vô hạn. |
+| Call create first time with valid DN | Exactly one entry exists; result **CREATED**. |
+| Call again with same DN and same data | No extra entry created; **ALREADY_PRESENT**. |
+| Call again with same DN but different required attributes | **CONFLICT**, existing data untouched. |
+| Two concurrent requests for the same DN | Only one LDAP Add succeeds; the other verifies duplicate; one entry total. |
+| Simulate server committed entry yet client lost response | Retry uses same DN, finds matching data, and returns business success. |
+| Connection fails on both add and lookup until retries exhaust | Result **UNKNOWN**; record persisted for later inspection. |
+| Missing parent DN or insufficient permissions | Error classified cleanly; no infinite retries. |
 
-Với kiểm thử tích hợp, dùng một LDAP test server có schema và hành vi đủ gần môi trường triển khai (chẳng hạn LDAP container phục vụ test). Kiểm tra **trạng thái directory sau mỗi trường hợp**, thay vì chỉ assert giá trị trả về của method. Trường hợp mất phản hồi sau commit cần mô phỏng có chủ đích: thực hiện add thành công rồi gây lỗi ở phía client; đây là ca thử giúp chứng minh retry không sinh duplicate.
+For integration testing, use a test LDAP server whose schema and behavior closely match the target environment (such as a test LDAP container). Verify **directory state after each case** rather than asserting only method return values. Lost-response-after-commit cases should be intentionally simulated: complete the add successfully and trigger a client-side failure; this proves retries do not produce duplicates.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khả năng tạo entry idempotent trong Spring LDAP dựa vào ba điều kiện phối hợp: **DN và payload ổn định**, **bind trước rồi xác minh khi trùng**, và **retry có giới hạn khi kết quả chưa rõ**. **ALREADY_PRESENT** chỉ được xem là thành công sau khi kiểm chứng entry thực tế tương đương yêu cầu. Với quá trình tạo nhiều entry hoặc cập nhật nhiều hệ thống, cần thêm cơ chế theo dõi tiến độ và đối soát vì một lần **LdapTemplate.bind(...)** chỉ bảo vệ riêng thao tác tạo entry tại DN của nó.
+Idempotent entry creation in Spring LDAP relies on three coordinated conditions: **a stable DN and payload**, **binding first and verifying on duplicate**, and **bounded retries when the outcome is uncertain**. **ALREADY_PRESENT** counts as success only after confirming the actual entry matches the request. For workflows creating multiple entries or updating multiple systems, add progress tracking and reconciliation because a single **LdapTemplate.bind(...)** protects only the entry creation at its own DN.

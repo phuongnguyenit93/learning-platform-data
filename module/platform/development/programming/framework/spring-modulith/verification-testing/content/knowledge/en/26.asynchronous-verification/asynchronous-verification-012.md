@@ -1,14 +1,14 @@
-# Phân biệt lỗi test flaky với lỗi production thật
+# Distinguishing Flaky Tests from Real Production Bugs
 
-> **Chương:** Async verification  
+> **Chapter:** Async verification  
 > **Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Bài toán trọng tâm:** Một integration test Spring Modulith có lúc xanh, lúc đỏ vì không thấy side effect của `@ApplicationModuleListener`. Làm thế nào xác định đó là **lỗi phép thử**, **sự cố hạ tầng**, hay **một race/vi phạm hợp đồng có thể xảy ra trong production** — bằng bằng chứng, không chỉ bằng cách chạy lại?
+> **Core Problem:** A Spring Modulith integration test sometimes passes and sometimes fails because it does not observe the side effect of `@ApplicationModuleListener`. How do you determine whether it is a **test flaw**, an **infrastructure incident**, or a **race / contract violation that can happen in production** — using evidence rather than just re-running?
 
-## 1. Định nghĩa lại “flaky”: triệu chứng không phải lời bào chữa cho sản phẩm
+## 1. Redefining “Flaky”: A Symptom, Not an Excuse for the Product
 
-Một test là *flaky* khi kết quả pass/fail không ổn định dù input và phiên bản code về cơ bản không đổi. Đặc tính này mô tả **test result**; nó **không tự xác định nguyên nhân**.
+A test is *flaky* when pass/fail outcomes vary despite essentially unchanged inputs and code. That label describes the **test result**; it **does not diagnose the root cause**.
 
-Trong Spring Modulith, nhiều lỗi nghiệp vụ thực có tính cạnh tranh và chỉ xuất hiện với một số lịch scheduling. Ví dụ module `orders` lưu order trong transaction T1 rồi publish `OrderPlaced`. Module `fulfillment` tạo projection/fulfillment task khi nhận sự kiện. Test thỉnh thoảng không thấy task trong hạn 3 giây:
+In Spring Modulith, many real business defects involve concurrency and surface only under specific scheduling orders. For example, the `orders` module persists an order in transaction T1 and publishes `OrderPlaced`. The `fulfillment` module creates a projection/fulfillment task upon receiving the event. Occasionally a test fails to see the task within 3 seconds:
 
 ~~~java
 UUID id = orders.place("CUS-21");
@@ -20,42 +20,42 @@ await()
                         .isEqualTo(PreparationState.READY));
 ~~~
 
-Có hai cách giải thích đối lập:
+There are two opposing explanations:
 
-- **Test/harness flaw:** Dữ liệu đã commit đúng, nhưng test đọc qua một transaction/snapshot cũ, dùng sai module slice, fixture bị teardown sớm hoặc thời hạn chờ không phù hợp với hợp đồng.
-- **Production defect:** Listener bị dispatch trước T1 commit, side effect bị duplicate, transaction T2 rollback, event không được recover hoặc hệ thống phá một bất biến nghiệp vụ trong một lịch chạy hợp lệ.
+- **Test/harness flaw:** Data committed properly, yet the test reads through a stale transaction/snapshot, uses the wrong module slice, tears down fixtures too early, or sets a wait deadline incompatible with the contract.
+- **Production defect:** The listener dispatched before T1 committed, side effects duplicated, transaction T2 rolled back, events were not recovered, or the system broke a business invariant under a valid execution schedule.
 
-Và còn nhóm thứ ba: **hạ tầng/môi trường không ổn định** (DB/container/external sandbox không sẵn sàng, worker bị thiếu tài nguyên). Một lỗi chỉ xảy ra trên CI **không tự động** thuộc nhóm này; load và concurrency cao ở CI cũng có thể giúp phơi bày race thật.
+And there is a third category: **unstable infrastructure/environment** (DB/container/external sandbox unavailable, worker starved of resources). A failure occurring only on CI **does not automatically** belong here; higher CI load and concurrency can also expose real races.
 
-### Phân loại theo bất biến, không theo màu test
+### Classify by Invariant, Not by Test Color
 
-| Tình huống quan sát | Nhãn tạm dùng | Cần chứng minh thêm |
+| Observed situation | Provisional label | Further proof required |
 | --- | --- | --- |
-| Chạy lại thành công | `NON_DETERMINISTIC_OUTCOME` | Chưa đủ dữ liệu để gán nguyên nhân |
-| Consumer commit READY rồi test vẫn thấy NOT_FOUND | `SUSPECT_TEST_OBSERVATION` | Kiểm tra query context/cache/replica |
-| Consumer chạy trước producer commit và đọc row chưa visible | `CONFIRMED_PRODUCT_RACE` khi violation đã tái hiện | Timeline/connection độc lập |
-| Test context thiếu listener do `@ApplicationModuleTest` sai phạm vi | `CONFIRMED_TEST_SETUP_DEFECT` | So sánh bootstrap và bean registration |
-| Hai event trùng tạo hai side effects | `CONFIRMED_BUSINESS_INVARIANT_BREACH` | Unique constraint, provider receipt, replay |
-| DB container ngừng khi worker còn ghi | `LIFECYCLE_FAILURE` | Ai đóng container/context và khi nào |
-| Chỉ biết Awaitility hết hạn | `UNCLASSIFIED_TIMEOUT` | Last state, event ID, listener outcome, registry |
+| Passes on rerun | `NON_DETERMINISTIC_OUTCOME` | Insufficient data to assign cause |
+| Consumer committed READY yet test sees NOT_FOUND | `SUSPECT_TEST_OBSERVATION` | Inspect query context/cache/replica |
+| Consumer runs before producer commits and reads invisible row | `CONFIRMED_PRODUCT_RACE` once violation reproduced | Timeline / independent connection |
+| Test context lacks listener due to wrong `@ApplicationModuleTest` scope | `CONFIRMED_TEST_SETUP_DEFECT` | Compare bootstrap and bean registration |
+| Two duplicate events create two side effects | `CONFIRMED_BUSINESS_INVARIANT_BREACH` | Unique constraints, provider receipts, replay |
+| DB container stops while worker still writing | `LIFECYCLE_FAILURE` | Who closed container/context and when |
+| Only know Awaitility expired | `UNCLASSIFIED_TIMEOUT` | Last state, event ID, listener outcome, registry |
 
-**Không nên hỏi “flaky hay production?” ngay từ đầu**. Hỏi: *đã vi phạm bất biến nào, tại ranh giới nào, và bằng chứng nào phản bác giải thích khác?*
+**Do not ask “flaky or production?” upfront.** Ask: *which invariant was violated, at which boundary, and what evidence rules out alternative explanations?*
 
-### Bất biến trong ví dụ
+### Invariants in the Example
 
-Với một event `OrderPlaced(id)` đã commit:
+For a committed `OrderPlaced(id)` event:
 
-1. Consumer không được dựa vào dữ liệu producer **chưa commit**.
-2. Nếu hệ thống hứa durable eventual processing, event không được mất khi listener fail/restart theo policy cụ thể.
-3. Fulfillment side effect phải đúng `orderId`, không bị nhân đôi khi replay.
-4. Trạng thái `READY` chỉ được báo sau khi side effect cần thiết đã commit; nếu là external workflow nhiều bước, phải xác định `READY` chỉ đại diện bước nào.
-5. Một test báo pass phải kiểm chứng **observable business state**, không chỉ listener method được gọi.
+1. The consumer must never rely on **uncommitted** producer data.
+2. If the system promises durable eventual processing, events must not be lost on listener failure/restart per the defined policy.
+3. Fulfillment side effects must match the exact `orderId` and never duplicate on replay.
+4. `READY` must only be reported after required side effects commit; for multi-step external workflows, define precisely which step `READY` represents.
+5. A passing test must verify **observable business state**, not merely that a listener method was called.
 
-Khi chưa biết contract SLA/retry, test không được tự bịa rằng “mọi order phải READY trong 300 ms”. Nếu sản phẩm có deadline chính thức, kiểm tra nó bằng một test SLA riêng và nguồn số liệu phù hợp.
+Without knowing SLA/retry contracts, tests must never invent rules like “every order must reach READY in 300 ms”. If the product has a formal latency deadline, verify it with a dedicated SLA test and appropriate telemetry.
 
-## 2. Lập bản đồ bằng chứng từ T1 tới T2 để định vị lỗi
+## 2. Mapping Evidence from T1 to T2 to Locate the Fault
 
-Dưới đây là timeline tiêu biểu của một luồng event-driven modular:
+Below is the typical timeline of a modular event-driven flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -67,7 +67,7 @@ sequenceDiagram
     participant DB as Database
 
     J->>O: place(customerId)
-    O->>DB: Save order (chưa commit)
+    O->>DB: Save order (uncommitted)
     O->>EV: publish OrderPlaced(orderId)
     O->>DB: COMMIT T1
     O-->>J: orderId
@@ -79,22 +79,22 @@ sequenceDiagram
     DB-->>J: READY
 ~~~
 
-**Bẫy then chốt:** Các mốc `PUBLISHED`, `LISTENER_ENTERED`, `LISTENER_RETURNED`, `T2_COMMITTED` không thể dùng thay nhau.
+**Key trap:** The milestones `PUBLISHED`, `LISTENER_ENTERED`, `LISTENER_RETURNED`, and `T2_COMMITTED` are not interchangeable.
 
-| Mốc | Cách thu bằng chứng | Điều **chưa** được chứng minh |
+| Milestone | How to gather evidence | What is **not** yet proven |
 | --- | --- | --- |
-| `PUBLISHED` | `PublishedEvents` trong producer module test | T1/T2 đã commit |
-| `T1_COMMITTED` | Lời gọi service qua transaction proxy đã hoàn tất khi không có outer transaction; read committed độc lập | Listener đã xử lý |
-| `LISTENER_ENTERED` | Event/correlation log hoặc test-only probe | Handler thành công |
-| `LISTENER_RETURNED` | Probe ở cuối method body | Transaction T2 đã commit |
-| `T2_COMMITTED` | Fresh public read `FulfillmentQueries.statusFor(id) == READY` | External step khác cũng đã DONE |
-| `PUBLICATION_PENDING` | Adapter registry nếu được cấu hình | Event chắc chắn mất |
-| `PUBLICATION_COMPLETED` | Registry đánh dấu hoàn tất theo target/adapter | Toàn bộ downstream workflow đã hoàn tất |
-| `RETRY_WAIT` | Persisted work item, `attempt`, `nextAttemptAt` | Đây là terminal failure |
+| `PUBLISHED` | `PublishedEvents` in producer module test | T1/T2 committed |
+| `T1_COMMITTED` | Service call through transaction proxy finished without outer tx; independent read-committed | Listener processed |
+| `LISTENER_ENTERED` | Event/correlation log or test-only probe | Handler succeeded |
+| `LISTENER_RETURNED` | Probe at end of method body | Transaction T2 committed |
+| `T2_COMMITTED` | Fresh public read `FulfillmentQueries.statusFor(id) == READY` | Downstream external steps also DONE |
+| `PUBLICATION_PENDING` | Registry adapter if configured | Event definitely lost |
+| `PUBLICATION_COMPLETED` | Registry marked complete per target/adapter | Entire downstream workflow completed |
+| `RETRY_WAIT` | Persisted work item, `attempt`, `nextAttemptAt` | This is a terminal failure |
 
-`@ApplicationModuleListener` ở các bản Spring Modulith tương thích thường áp dụng listener hậu commit, xử lý bất đồng bộ và transaction mới. Nhưng ghi log `LISTENER_RETURNED` **trong body** không chắc commit transaction T2 đã xong: SQL flush/constraint/commit có thể fail sau đó. Hãy hỏi DB state và registry riêng.
+`@ApplicationModuleListener` in compatible Spring Modulith versions typically applies an after-commit, asynchronous listener with a new transaction. Yet logging `LISTENER_RETURNED` **inside the body** does not guarantee transaction T2 committed: SQL flush/constraints/commit can fail afterward. Query DB state and the registry separately.
 
-### Evidence record tối thiểu khi test đỏ
+### Minimal Evidence Record When a Test Fails
 
 ~~~text
 testCase=OrderFulfillmentIT.should_create_task
@@ -113,70 +113,70 @@ readPath=PRIMARY|REPLICA|CACHE|UNKNOWN
 classification=UNCLASSIFIED_TIMEOUT
 ~~~
 
-Đây là **mẫu instrument của đội dự án**, không phải cấu trúc log Spring Modulith luôn tạo. Điền `UNKNOWN` khi thiếu dữ liệu. Đừng biến `listenerStage=NOT_OBSERVED` thành `listenerNeverRan=true`: có thể probe không được cấu hình, async queue còn đợi hoặc dữ liệu bị cleanup.
+This is a **project-instrumented template**, not a log format Spring Modulith emits automatically. Fill `UNKNOWN` when data is missing. Never turn `listenerStage=NOT_OBSERVED` into `listenerNeverRan=true`: the probe might be unconfigured, the async queue still backed up, or data cleaned up.
 
-## 3. Quy trình tái hiện có đối chứng: biến “đỏ ngẫu nhiên” thành giả thuyết có thể bác bỏ
+## 3. Controlled Reproduction Process: Turning “Random Failures” Into Falsifiable Hypotheses
 
-Tái chạy nhiều lần có ích để **thu mẫu**, không đủ để kết luận nguyên nhân. Dùng các thí nghiệm nhỏ, mỗi lần thay đổi **một điều kiện**.
+Re-running multiple times helps **collect samples**, not prove root causes. Use small experiments, changing **one variable** at a time.
 
-### Ma trận thí nghiệm
+### Experiment Matrix
 
-| Thí nghiệm | Giữ nguyên | Chỉ thay đổi | Kết quả giúp phân biệt |
+| Experiment | Hold constant | Change only | What the result distinguishes |
 | --- | --- | --- | --- |
-| Chạy một test độc lập | Same code, DB/schema, event ID policy | Không chạy tests khác | Shared fixture/context contamination? |
-| Chạy toàn suite | Same versions | Thêm concurrent tests | Data race, shared executor, parallel interference? |
-| Fresh context vs cached context | Same business commands | Context lifecycle | Singleton mutable state/`@DirtiesContext`? |
-| PostgreSQL Testcontainers vs H2 | Same scenario | Database engine | Isolation/locking/constraint behavior? |
-| Bỏ outer test `@Transactional` | Same producer/consumer | Commit boundary | `AFTER_COMMIT` có bị test transaction trì hoãn? |
-| Controlled gate vs natural scheduling | Same handler | Cố định thứ tự thread | Bug ordering trước commit hoặc cleanup race? |
-| Fake clock/controlled gateway vs remote real | Same policy | Loại network jitter | Logic retry hay provider/sandbox? |
-| Unique IDs vs fixed shared ID | Same assertions | Isolation dữ liệu | Cross-test leakage/duplicate fixture? |
-| Query primary DB vs read replica/cache | Same `orderId` | Read path | Stale read hay T2 chưa commit? |
-| Disable automatic replay trong test-controlled environment | Same event/handler | Recovery scheduling | Replay gây duplicate hoặc ảnh hưởng test sau? |
+| Run one test in isolation | Same code, DB/schema, event ID policy | No other tests running | Shared fixture / context contamination? |
+| Run full suite | Same versions | Add concurrent tests | Data race, shared executor, parallel interference? |
+| Fresh context vs. cached context | Same business commands | Context lifecycle | Mutable singleton state / `@DirtiesContext`? |
+| PostgreSQL Testcontainers vs. H2 | Same scenario | Database engine | Isolation / locking / constraint behavior? |
+| Remove outer test `@Transactional` | Same producer/consumer | Commit boundary | Was `AFTER_COMMIT` blocked by test transaction? |
+| Controlled gate vs. natural scheduling | Same handler | Deterministic thread order | Pre-commit ordering bug or cleanup race? |
+| Fake clock / controlled gateway vs. real remote | Same policy | Remove network jitter | Retry logic vs. provider/sandbox? |
+| Unique IDs vs. fixed shared ID | Same assertions | Data isolation | Cross-test leakage / duplicate fixtures? |
+| Query primary DB vs. read replica/cache | Same `orderId` | Read path | Stale read vs. uncommitted T2? |
+| Disable auto-replay in test-controlled env | Same event/handler | Recovery scheduling | Does replay cause duplicates or pollute later tests? |
 
-**Không kết luận** rằng “pass 20 lần liên tục = không có bug”. Với race hiếm, một kết quả âm không chứng minh an toàn. Ngược lại, một lỗi được tái hiện với invariant breach và causal timeline **đủ đáng để giữ CI đỏ** dù xác suất thấp.
+**Never conclude** that “20 consecutive passes = zero bugs”. For rare races, a negative run proves no safety. Conversely, a single reproduction showing an invariant breach and causal timeline **justifies keeping CI red**, even at low probability.
 
-### Quy trình triage ngắn
+### Short Triage Workflow
 
-1. **Giữ bằng chứng lần fail đầu.** Chụp seed/config/build, `orderId`, exception, start/commit timestamps, context ID, DB URL/schema, thread name, worker attempt.
-2. **Đặt invariant rõ.** Ví dụ “mỗi committed OrderPlaced phải có đúng một fulfillment task” khác với “listener phải chạy trong 100 ms”.
-3. **Kiểm tra control flow.** T1 commit chưa? Event publish chưa? Listener được scan chưa? T2 error gì? Query có fresh transaction không?
-4. **Tạo hai giả thuyết cạnh tranh.** Ví dụ stale read vs T2 rollback; tìm một thí nghiệm phân biệt chúng.
-5. **Thu bằng chứng phản chứng.** Nếu primary DB đã có task và test vẫn trả empty, kiểm tra reader/cache. Nếu primary DB cũng không có, tập trung listener/T2/registry.
-6. **Cố định scheduling khi cần.** Latch/test port, `TransactionTemplate`, controlled scheduler; không tăng `Thread.sleep`.
-7. **Sửa nguyên nhân, giữ regression test.** Nếu product race, test phải fail khi khôi phục code lỗi. Nếu test flaw, phép thử mới phải chờ đúng outcome và không che lỗi sản phẩm.
-8. **Xác định gate CI.** Không tự động thay đổi thành “retry test đến khi xanh”.
+1. **Preserve first-failure evidence.** Capture seed/config/build, `orderId`, exception, start/commit timestamps, context ID, DB URL/schema, thread name, worker attempt.
+2. **State the invariant clearly.** E.g., “every committed `OrderPlaced` must produce exactly one fulfillment task” differs from “listener must finish in 100 ms”.
+3. **Trace control flow.** Did T1 commit? Was the event published? Was the listener scanned? Any T2 error? Is the query using a fresh transaction?
+4. **Form two competing hypotheses.** E.g., stale read vs. T2 rollback; design one experiment separating them.
+5. **Gather falsifying evidence.** If the primary DB already has the task while the test sees empty, inspect reader/cache. If the primary DB lacks it too, focus on listener/T2/registry.
+6. **Pin scheduling when needed.** Latches/test ports, `TransactionTemplate`, controlled schedulers; never raise `Thread.sleep`.
+7. **Fix the root cause and keep a regression test.** For product races, the test must fail when restoring buggy code. For test flaws, the new test must await the true outcome without hiding product bugs.
+8. **Enforce CI gates.** Never convert failures into “retry test until green”.
 
-### Vì sao thống kê chạy lặp không thay causal proof?
+### Why Repeat-Run Statistics Cannot Replace Causal Proof
 
-Một test có thể fail 1/100 lần vì **business race thật**, hoặc 50/100 lần vì fixture sai. Tần suất chỉ cho biết symptom dưới một tập điều kiện; không chỉ ra root cause. Đặc biệt, tự động test rerun có thể **mất log và DB state của lần đầu**. Nếu pipeline cho phép rerun để chẩn đoán, lưu artifact lần fail gốc và báo cáo cả lượt 1 lẫn lượt rerun.
+A test can fail 1/100 runs due to a **real business race**, or 50/100 runs due to a broken fixture. Frequency reveals only symptom rates under one set of conditions, not root causes. Worse, automatic test reruns can **discard logs and DB state from the first failure**. If a pipeline permits reruns for diagnostics, preserve first-failure artifacts and report both attempt 1 and reruns.
 
-### Điều nên ổn định trong thí nghiệm
+### Variables to Stabilize During Experiments
 
-- Dùng `UUID`/`testRunId` riêng; không dùng một `customerId` cố định với side effect ngoài phạm vi.
-- Ghi JDK/Spring Boot/Spring Modulith versions và profile, nhưng không sửa versions đồng thời với test scheduling.
-- Tách container startup timeout, producer transaction timeout, Awaitility budget, HTTP timeout và CI job timeout.
-- Không dùng `@DirtiesContext` để “làm sạch” vô điều kiện: context teardown có thể gây chính race cần điều tra.
-- Không đặt query stale `Optional`/`boolean` ngoài predicate rồi poll biến đó mãi.
+- Use unique `UUID`/`testRunId` values; never share one fixed `customerId` across out-of-scope side effects.
+- Record JDK/Spring Boot/Spring Modulith versions and profiles, without changing versions simultaneously with test scheduling.
+- Separate container startup timeout, producer transaction timeout, Awaitility budget, HTTP timeout, and CI job timeout.
+- Never use `@DirtiesContext` as a blanket “cleanup”: context teardown can trigger the very race under investigation.
+- Never capture a stale `Optional`/`boolean` outside a predicate and poll that frozen variable.
 
-## 4. Ví dụ tự chứa: hai module và outcome có thể đọc lại
+## 4. Self-Contained Example: Two Modules and Readable Outcomes
 
-Tập trung vào **một bất biến**: một lệnh `orders.place(...)` đã commit phải khiến `fulfillment` tạo task cho đúng `orderId`. Phần code dưới dùng Java 17+, Spring Boot 3.x/JPA và Spring Modulith version tương thích. Nó minh họa các class cốt lõi; test cần datasource/schema và dependencies tương ứng.
+Focus on **one invariant**: a committed `orders.place(...)` call must cause `fulfillment` to create a task for that exact `orderId`. The code below uses Java 17+, Spring Boot 3.x/JPA, and a compatible Spring Modulith version. It illustrates core classes; tests require matching datasources/schemas and dependencies.
 
-### Cấu trúc module
+### Module Structure
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── orders/
-│   ├── OrderCommands.java              # API public
-│   ├── OrderPlaced.java                # Event public
+│   ├── OrderCommands.java              # Public API
+│   ├── OrderPlaced.java                # Public event
 │   └── internal/
 │       ├── OrderApplicationService.java
 │       ├── OrderEntity.java
 │       └── OrderRepository.java
 └── fulfillment/
-    ├── FulfillmentQueries.java         # API public
+    ├── FulfillmentQueries.java         # Public API
     ├── PreparationState.java
     └── internal/
         ├── OrderPlacedListener.java
@@ -204,7 +204,7 @@ public class ShopApplication {
 }
 ~~~
 
-**Public API của producer:**
+**Producer public API:**
 
 ~~~java
 // com/example/shop/orders/OrderCommands.java
@@ -226,7 +226,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-**Entity/repository nội bộ của producer:**
+**Producer internal entity/repository:**
 
 ~~~java
 // com/example/shop/orders/internal/OrderEntity.java
@@ -310,9 +310,9 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-Không gắn outer `@Transactional` lên integration test nếu test cần listener pha `AFTER_COMMIT` chạy: service có thể tham gia transaction của test và bị rollback trước khi commit.
+Never put an outer `@Transactional` on integration tests needing `AFTER_COMMIT` listeners to run: the service may join the test transaction and get rolled back before commit.
 
-**Public API của consumer:**
+**Consumer public API:**
 
 ~~~java
 // com/example/shop/fulfillment/PreparationState.java
@@ -335,7 +335,7 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-**Entity/repository và listener consumer:**
+**Consumer entity/repository and listener:**
 
 ~~~java
 // com/example/shop/fulfillment/internal/FulfillmentTask.java
@@ -426,17 +426,17 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-**Caveat phải giữ:** Handler trên minh họa happy path, **chưa chứng minh idempotency dưới duplicate delivery đồng thời**. `JpaRepository.save` với assigned ID không thay thế một chiến lược unique constraint/concurrency/replay toàn diện. Cần test riêng nếu event registry có thể redeliver. Sử dụng public `FulfillmentQueries` để quan sát outcome thay vì cho `orders` import `fulfillment.internal`.
+**Caveat to keep in mind:** The handler above illustrates the happy path and **does not prove idempotency under concurrent duplicate delivery**. `JpaRepository.save` with assigned IDs does not substitute for a comprehensive unique-constraint/concurrency/replay strategy. Add dedicated tests if an event registry can redeliver. Use public `FulfillmentQueries` to observe outcomes rather than letting `orders` import `fulfillment.internal`.
 
-### Phân biệt hai phép thử về cùng luồng
+### Distinguishing Two Tests of the Same Flow
 
-- `orders` module test có thể kiểm tra `OrderPlaced` được publish, không cần chờ listener.
-- Cross-module integration test kiểm tra task đã commit qua query của `fulfillment`, không dùng `PublishedEvents` làm oracle completion.
+- `orders` module tests can verify `OrderPlaced` is published without waiting for listeners.
+- Cross-module integration tests verify committed tasks via `fulfillment` queries without using `PublishedEvents` as a completion oracle.
 
-Khi hai test báo kết quả khác nhau, đó là **bằng chứng phân vùng lỗi**, không phải lý do để bỏ một test.
-## 5. Tách phép thử producer và consumer để xác định lỗi nằm ở đâu
+When those two tests report different results, that is **fault-isolation evidence**, not a reason to delete one test.
+## 5. Splitting Producer and Consumer Tests to Pinpoint Where Faults Live
 
-### Producer module test: event có được phát đúng không?
+### Producer Module Test: Was the Event Emitted Properly?
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -471,13 +471,13 @@ class OrderPublicationTest {
 }
 ~~~
 
-**Bằng chứng đúng:** Producer publish ít nhất một `OrderPlaced` mang ID vừa tạo. `anySatisfy` **không** chứng minh chỉ có đúng một event, T2 commit hoặc event bền qua restart.
+**Valid evidence:** The producer emitted at least one `OrderPlaced` carrying the generated ID. `anySatisfy` does **not** prove only one unique event was published, T2 committed, or the event survives restarts.
 
-**Giới hạn phạm vi:** `@ApplicationModuleTest` thường chỉ bootstrap module `orders` và các dependency phù hợp; `fulfillment` consumer có thể không có trong context. Một producer test xanh và consumer integration đỏ là **tín hiệu phân lớp**, không phải hai kết quả mâu thuẫn.
+**Scope limit:** `@ApplicationModuleTest` normally bootstraps only the `orders` module and suitable dependencies; the `fulfillment` consumer may not exist in that context. A passing producer test paired with a failing consumer integration test is a **layering signal**, not a contradiction.
 
-Nếu kết quả producer-only test lúc đỏ lúc xanh, kiểm tra shared fixture/DB/transaction của `orders` trước. Nếu producer test luôn xanh nhưng integration thỉnh thoảng đỏ, ưu tiên quan sát AFTER_COMMIT event dispatch, executor, consumer transaction, retry và read path. Vẫn không nên kết luận nguyên nhân chỉ từ sự tương quan.
+If the producer-only test itself flakes, inspect `orders`'s shared fixtures/DB/transactions first. If the producer test is rock-solid while integration occasionally fails, prioritize `AFTER_COMMIT` event dispatch, executors, consumer transactions, retries, and read paths. Still, never infer root causes from correlation alone.
 
-### Cross-module integration: chờ dữ liệu đã commit
+### Cross-Module Integration: Awaiting Committed Data
 
 **`src/test/java/com/example/shop/OrderFulfillmentIT.java`**
 
@@ -549,25 +549,25 @@ class OrderFulfillmentIT {
 }
 ~~~
 
-Ứng dụng test phải có datasource/JPA schema phù hợp. Ví dụ này **không cung cấp SQL migration**, nên cần cấu hình database test, schema/migration và dependency Spring Modulith/JUnit/Awaitility của dự án; với Oracle liên quan PostgreSQL locking/constraint, sử dụng Testcontainers ở mục 6 thay vì H2 giả định.
+The test application must provide a datasource and JPA schema. This example **does not include SQL migrations**, so configure the project's test database, schema/migrations, and Spring Modulith/JUnit/Awaitility dependencies; for oracles involving PostgreSQL locking/constraints, use Testcontainers from section 6 rather than assuming H2 equivalence.
 
-### Điểm chẩn đoán được mà một phép wait bình thường không có
+### Diagnostic Capabilities Missing From Plain Waits
 
-- `orderId` riêng cho mỗi test cho phép nối log producer/consumer.
-- `lastState` được cập nhật **bên trong polling predicate**; không giữ snapshot cũ ngoài vòng await.
-- `ConditionTimeoutException` được giữ làm `cause`, không mất stack trace.
-- `elapsedMs` tính bằng `System.nanoTime()`, không phụ thuộc wall clock của máy.
-- Không `Thread.sleep` một khoảng cố định và không bỏ qua exception từ repository chỉ để tránh fail.
-- Trong trường hợp `READY` chỉ là bước đầu của workflow, test cần dùng trạng thái cuối **đúng theo hợp đồng** thay vì đặt tên READY quá rộng.
+- Unique `orderId` per test links producer and consumer logs.
+- `lastState` updates **inside the polling predicate** rather than freezing a snapshot outside the await loop.
+- `ConditionTimeoutException` is preserved as `cause`, retaining its stack trace.
+- `elapsedMs` uses `System.nanoTime()`, immune to system clock shifts.
+- No fixed `Thread.sleep` and no suppressing repository exceptions just to dodge failures.
+- When `READY` is only an early step in a workflow, tests must use the **contract's true terminal state** rather than overloading `READY`.
 
-**Giới hạn quan trọng:** Nếu `lastState=NOT_OBSERVED` sau 8 giây, report **vẫn chưa biết nguyên nhân**. Có thể T1 chưa commit, listener chưa schedule, T2 rollback hoặc reader stale. Bước tiếp theo là thêm instrumentation đúng nhánh, không tăng timeout mù quáng.
+**Crucial limit:** If `lastState=NOT_OBSERVED` after 8 seconds, the report **still does not know the root cause**. T1 might be uncommitted, the listener unscheduled, T2 rolled back, or the reader stale. Next step is adding targeted instrumentation, not raising the timeout blindly.
 
-### Kiểm thử một trạng thái lỗi terminal
+### Testing a Terminal Failure State
 
-Nếu consumer có public `FAILED` terminal, đừng chờ đủ 8 giây khi đã thấy `FAILED`. Thiết kế contract giàu hơn:
+If the consumer exposes terminal `FAILED`, do not wait the full 8 seconds once `FAILED` appears. Design a richer contract:
 
 ~~~java
-// Pseudocode khi public enum có FAILED terminal:
+// Pseudocode when public enum includes terminal FAILED:
 await()
         .atMost(Duration.ofSeconds(8))
         .untilAsserted(() -> {
@@ -582,19 +582,19 @@ await()
         });
 ~~~
 
-`TerminalFulfillmentFailure` phải là exception **không được cấu hình ignored** trong Awaitility. `queries.snapshotFor` và các trạng thái ở đây là API cần thêm nếu ứng dụng có workflow terminal failure; không áp chúng lên `PreparationState` chỉ có `NOT_OBSERVED/READY` của ví dụ.
+`TerminalFulfillmentFailure` must be an exception **not configured as ignored** in Awaitility. `queries.snapshotFor` and these states are APIs to add when an application has terminal workflow failures; do not force them onto the example's two-value `PreparationState` (`NOT_OBSERVED/READY`).
 
-**Không dùng `Awaitility.ignoreExceptions()` vô điều kiện.** Nó có thể biến lỗi DB/handler cần fail-fast thành timeout chung chung.
+**Never use `Awaitility.ignoreExceptions()` unconditionally.** It turns fail-fast DB/handler errors into generic timeouts.
 
-## 6. Race sản phẩm thật: cố định cửa sổ trước commit bằng latch
+## 6. Real Product Race: Pinning the Pre-Commit Window With a Latch
 
-Một *production race* thường bị gán nhầm thành test flaky: `orders` gọi `publishEvent` trong T1; consumer sai dùng `@Async @EventListener`, thực thi sớm trước T1 commit rồi đọc source `orders` qua transaction khác. Có lúc T1 commit trước khi consumer đọc nên xanh; có lúc consumer đọc trước commit nên không thấy row.
+A *production race* is often mislabeled as a flaky test: `orders` calls `publishEvent` inside T1; a faulty consumer uses `@Async @EventListener`, runs early before T1 commits, and queries `orders` on another transaction. Sometimes T1 commits first and the test passes; sometimes the consumer reads before commit and sees no row.
 
-### Negative control: listener chạy quá sớm
+### Negative Control: Listener Running Too Early
 
 ~~~java
-// TEST-ONLY variant nhằm tái hiện một implementation sai.
-// Không chạy cùng một production listener trong suite bình thường.
+// TEST-ONLY variant reproducing a faulty implementation.
+// Never run alongside a production listener in normal suites.
 @Component
 class UnsafeEarlyOrderListener {
 
@@ -619,7 +619,7 @@ class UnsafeEarlyOrderListener {
 }
 ~~~
 
-Test-only witness tương ứng (đặt cùng package với negative-control listener và đăng ký bean trong test context):
+Corresponding test-only witness (placed in the same package as the negative-control listener and registered as a bean in the test context):
 
 ~~~java
 final class EarlyReadWitness {
@@ -636,13 +636,13 @@ final class EarlyReadWitness {
 }
 ~~~
 
-Cần imports `UUID`, `CountDownLatch`, `ConcurrentMap`, `ConcurrentHashMap`, `@Component`, `@Async`, `@EventListener` và các public event/query types tương ứng. Witness dùng một latch cho **một** kịch bản; nếu chạy nhiều event song song thì dùng barrier keyed by ID. Trong negative-control test, sau khi producer đã tới commit gate, đợi `observed.await(timeout)` **trước khi thả gate**, rồi assert `visibilityByOrder.get(id) == false`.
+Requires importing `UUID`, `CountDownLatch`, `ConcurrentMap`, `ConcurrentHashMap`, `@Component`, `@Async`, `@EventListener`, and matching public event/query types. The witness uses one latch for **one** scenario; for parallel events, key barriers by ID. In the negative-control test, after the producer reaches the commit gate, await `observed.await(timeout)` **before releasing the gate**, then assert `visibilityByOrder.get(id) == false`.
 
-Vì `@Async @EventListener` có thể schedule ngay khi producer publish, không gắn callback với commit T1, phép đọc độc lập ở PostgreSQL `READ_COMMITTED` có thể thấy `false`. **Việc thread chạy nhanh hơn producer không phải lỗi test**: nếu handler production cần committed data mà dispatch sớm, chính product contract sai.
+Because `@Async @EventListener` can schedule right on producer publish without binding to T1 commit, an independent read on PostgreSQL `READ_COMMITTED` can observe `false`. **A thread outrunning the producer is not a test bug**: if a production handler needs committed data yet dispatches early, the product contract itself is broken.
 
-### Thêm test seam chỉ để điều khiển lịch
+### Adding a Test Seam Strictly for Scheduling Control
 
-Trong `com.example.shop.orders.internal`:
+Inside `com.example.shop.orders.internal`:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -665,12 +665,12 @@ class NoOpCommitWindow implements CommitWindow {
 
     @Override
     public void afterPublication(UUID id) {
-        // Production: không block.
+        // Production: non-blocking.
     }
 }
 ~~~
 
-**Thay** implementation producer `OrderApplicationService` ở mục 4 bằng biến thể inject `CommitWindow`, và sửa phần transaction method:
+**Replace** the section 4 producer `OrderApplicationService` implementation with the variant injecting `CommitWindow`, updating the transactional method:
 
 ~~~java
 @Service
@@ -699,8 +699,8 @@ class OrderApplicationService implements OrderCommands {
 
         publisher.publishEvent(new OrderPlaced(id));
 
-        // Còn bên trong @Transactional method:
-        // T1 chưa commit, dù SQL đã được flush.
+        // Still inside @Transactional method:
+        // T1 has not committed yet, even though SQL flushed.
         commitWindow.afterPublication(id);
 
         return id;
@@ -708,11 +708,11 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-Đoạn trên thuộc cùng package `orders.internal` và cần imports Spring/JPA/API như mục 4. Đây là **biến thể thay thế**, không thêm một bean service trùng vào production. `saveAndFlush` chỉ đẩy SQL vào T1, **không làm transaction khác thấy row chưa commit**.
+This belongs in package `orders.internal` and requires Spring/JPA/API imports as in section 4. It is a **replacement variant**, not a duplicate production service bean. `saveAndFlush` only pushes SQL into T1; **it does not make uncommitted rows visible to other transactions**.
 
-### Public source query làm oracle độc lập
+### Public Source Query as an Independent Oracle
 
-Để chứng minh sự khác biệt trước/sau commit, thêm public API ở module `orders`:
+To demonstrate the difference before vs. after commit, add a public API in `orders`:
 
 ~~~java
 // com/example/shop/orders/OrderQueries.java
@@ -753,9 +753,9 @@ class OrderQueryService implements OrderQueries {
 }
 ~~~
 
-Test sẽ gọi `ordersQuery.exists(id)` trên **test thread**, không trên producer worker thread. Trong PostgreSQL `READ_COMMITTED` nó sẽ đọc transaction độc lập thay vì dirty state trong T1.
+The test calls `ordersQuery.exists(id)` on the **test thread**, not on the producer worker thread. On PostgreSQL `READ_COMMITTED`, it reads in an independent transaction rather than seeing T1's dirty state.
 
-### Test giữ producer trước commit rồi thả
+### Test Holding Producer Before Commit Then Releasing
 
 **`src/test/java/com/example/shop/orders/internal/CommitWindowIT.java`**
 
@@ -906,38 +906,38 @@ class CommitWindowIT {
 }
 ~~~
 
-**Phạm vi tiền điều kiện:** Spring Boot 3.1+ cho `@ServiceConnection`, Spring Modulith cùng JPA/transactions, Testcontainers Jupiter/PostgreSQL, PostgreSQL driver và container runtime; sử dụng schema test/migrations tương thích. `hibernate.ddl-auto=create-drop` chỉ là lựa chọn minh họa để bài tự chứa. Connection pool cần đủ connections cho T1 đang giữ kết nối và reader T2/test thread. Nếu dự án dùng Flyway/Liquibase, test nên kiểm chứng migrations thực.
+**Preconditions:** Spring Boot 3.1+ for `@ServiceConnection`, Spring Modulith with JPA/transactions, Testcontainers Jupiter/PostgreSQL, PostgreSQL driver, and container runtime; compatible test schema/migrations. `hibernate.ddl-auto=create-drop` is illustrative to keep the lesson self-contained. The connection pool needs enough connections for T1 holding a connection plus the T2/test reader thread. If the project uses Flyway/Liquibase, tests should verify real migrations.
 
-**Đừng chạy nhiều test dùng chung `PausingCommitWindow` một lần với singleton latch**: tạo gate per correlation ID hoặc context test riêng cho scenario, tránh test A release T1 của test B. Latch luôn được giải phóng trong `finally`; `ExecutorService` trong test do test sở hữu, **không shutdown Spring-managed event executor**.
+**Never run multiple concurrent tests sharing one `PausingCommitWindow` singleton latch**: build gates per correlation ID or isolated test contexts per scenario so Test A never releases Test B's T1. Always release latches in `finally`; the `ExecutorService` in the test is test-owned, **never shut down the Spring-managed event executor**.
 
-### Điều test này xác minh và chưa xác minh
+### What This Test Verifies and Leaves Unverified
 
-- **Có:** Producer đã publish/flush nhưng chưa commit tại gate; reader transaction độc lập không thấy row; sau release T1 commit và consumer outcome cuối được quan sát.
-- **Chưa:** Một listener sai `@Async @EventListener` chắc chắn đã chạy *trước release*. Snapshot `NOT_OBSERVED` không chứng minh absence mãi mãi.
-- **Muốn chứng minh lỗi sai:** Wire `UnsafeEarlyOrderListener` vào **một context negative-control riêng**, thêm `EarlyReadWitness` có latch `observed`, giữ T1 tại gate và **chờ witness đọc xong trước khi release**. Assert witness thấy `false` trong khi T1 chưa commit. Với listener hậu commit đúng, **không được chờ nó chạy trước release** — nếu làm vậy test tự deadlock.
+- **Yes:** Producer published/flushed yet did not commit at the gate; independent reader transaction misses the row; after release T1 commits and the final consumer outcome is observed.
+- **No:** That a faulty `@Async @EventListener` definitely ran *before release*. A `NOT_OBSERVED` snapshot does not prove permanent absence.
+- **To prove the bug:** Wire `UnsafeEarlyOrderListener` into a **separate negative-control context**, add `EarlyReadWitness` with an `observed` latch, hold T1 at the gate, and **wait for the witness read before releasing**. Assert the witness saw `false` while T1 was uncommitted. With a proper after-commit listener, **never wait for it to run before release** — doing so deadlocks the test itself.
 
-Khi lịch đọc sớm có thể được ép như trên, ta có một **causal reproduction của production race**, không còn chỉ là “CI thỉnh thoảng đỏ”.
+Once an early-read schedule can be forced deterministically like this, you have a **causal reproduction of a production race**, no longer just “CI fails occasionally”.
 
-## 7. Những lỗi tạo flakiness chỉ trong phép thử và cách bác bỏ
+## 7. Faults Creating Flakiness Only in Tests and How to Rule Them Out
 
-Một số phản mẫu khiến test đỏ dù logic product theo contract đang đúng. Không sửa bằng cách thêm `Thread.sleep` hoặc tăng timeout trước khi xác định nguyên nhân.
+Several anti-patterns make tests fail even when product logic matches its contract. Never “fix” them with `Thread.sleep` or larger timeouts before identifying the cause.
 
-| Lỗi harness | Symptom | Phép thử đối chứng | Sửa đúng |
+| Harness bug | Symptom | Falsifying experiment | Right fix |
 | --- | --- | --- | --- |
-| Outer `@Transactional` test rollback | Listener `AFTER_COMMIT` không chạy | Bỏ outer transaction/commit rõ; producer outcome có khác? | Cho T1 commit thật khi test after-commit |
-| Assertion đồng bộ ngay sau producer return | Task chưa xuất hiện mặc dù worker sẽ commit | Poll fresh state rồi thấy READY | Awaitility bounded theo business contract |
-| Cố định một boolean snapshot rồi poll | Test timeout bất kể DB đã đổi | Re-query trong predicate | Gọi public API mỗi poll |
-| Chạy producer `@ApplicationModuleTest` nhưng assert consumer | Listener không được bootstrap | Full context/slice có consumer | Tách test producer và integration |
-| `@DirtiesContext`/container stop khi callback còn chạy | Late connection-closed exception | Xem context/container lifecycle | Align context, worker, DB teardown |
-| `@AfterEach deleteAll()` khi worker còn retry | Dữ liệu biến mất/tái xuất hiện ở test sau | Tạm bỏ destructive cleanup, dùng ID riêng | Isolation và quiescence |
-| Static latch/fake counter dùng chung | Chỉ fail khi parallel | Chạy isolated, per-ID probe | Test-scoped state |
-| Test đọc replica/cache lag | Primary DB có row READY nhưng query absent | Query authoritative primary/read transaction mới | Chỉnh read consistency/hợp đồng eventual |
-| Test dùng H2 khác production engine | Lock/constraint test thất bại khác nhau | PostgreSQL Testcontainers | Kiểm thử đúng DB engine cho rủi ro tương ứng |
-| Chỉ dùng `Mockito.verify(..., timeout(...))` | Method được gọi nhưng T2 rollback | Query committed business effect | Invocation chỉ là evidence phụ |
-| `@MockBean`/bean override không đúng scope | Real listener/gateway khác mong đợi | Xem bean resolution/test context config | Fake đúng port và test profile |
-| Awaitility ignore-all exceptions | DB lỗi bị biến thành timeout | Tắt ignore-all, xem cause gốc | Chỉ ignore exception transient có chủ đích |
+| Outer `@Transactional` test rollback | `AFTER_COMMIT` listener never runs | Drop outer tx / commit explicitly; does producer outcome differ? | Let T1 commit for real in after-commit tests |
+| Synchronous assertion right after producer return | Task missing even though worker commits soon | Poll fresh state and see READY | Bounded Awaitility per business contract |
+| Capturing one boolean snapshot before polling | Test times out even after DB updates | Re-query inside predicate | Call public API on every poll |
+| Running producer `@ApplicationModuleTest` yet asserting consumer | Listener not bootstrapped | Full context / slice with consumer | Separate producer tests from integration |
+| `@DirtiesContext` / container stops while callback runs | Late connection-closed exception | Inspect context/container lifecycles | Align context, worker, and DB teardown |
+| `@AfterEach deleteAll()` while worker retries | Data vanishes / reappears in next test | Temporarily disable destructive cleanup; use unique IDs | Isolation and quiescence |
+| Shared static latch / fake counter | Fails only under parallel runs | Run isolated; per-ID probes | Test-scoped state |
+| Test reads lagging replica/cache | Primary DB has READY row yet query misses | Query primary / fresh read transaction | Fix read consistency / eventual contract |
+| Test uses H2 unlike production engine | Lock/constraint failures diverge | PostgreSQL Testcontainers | Test on DB engine matching the risk |
+| Using only `Mockito.verify(..., timeout(...))` | Method invoked yet T2 rolled back | Query committed business effect | Invocation is secondary evidence only |
+| Wrong-scoped `@MockBean` / bean override | Real listener/gateway behaves unexpectedly | Inspect bean resolution / test context config | Fake the right port and test profile |
+| Awaitility ignores all exceptions | DB errors turn into timeouts | Disable ignore-all; inspect original cause | Ignore only explicit transient exceptions |
 
-### Ví dụ outer transaction tự tạo false timeout
+### Example Outer Transaction Creating a False Timeout
 
 ~~~java
 @SpringBootTest
@@ -959,12 +959,12 @@ class WrongTransactionIT {
 }
 ~~~
 
-Nếu producer `OrderApplicationService.place` có propagation `REQUIRED`, nó có thể tham gia outer transaction do Spring Test mở; transaction test thường rollback lúc method kết thúc. `@ApplicationModuleListener` hậu commit không được dispatch như production. Đây là lỗi **test transaction boundary**, không phải bằng chứng sản phẩm mất event. Bỏ `@Transactional` outer và cho service commit qua proxy trước khi await; với test rollback riêng, dùng `TransactionTemplate`/Spring Test transaction controls phù hợp.
+If `OrderApplicationService.place` uses `REQUIRED` propagation, it joins the outer transaction opened by Spring Test; test transactions normally roll back at method end. The after-commit `@ApplicationModuleListener` does not dispatch as in production. This is a **test transaction boundary bug**, not evidence the product loses events. Remove outer `@Transactional` so the service commits through its proxy before awaiting; for rollback tests, use `TransactionTemplate`/Spring Test transaction controls explicitly.
 
-### Ví dụ snapshot stale làm test “flaky” hoặc luôn đỏ
+### Example Stale Snapshot Making Tests “Flaky” or Always Red
 
 ~~~java
-// Sai: giá trị chỉ được lấy một lần.
+// Wrong: value captured only once.
 PreparationState cached = fulfillment.statusFor(id);
 
 await()
@@ -973,64 +973,64 @@ await()
 ~~~
 
 ~~~java
-// Đúng: truy vấn mới mỗi lần poll.
+// Right: fresh query on every poll.
 await()
         .atMost(Duration.ofSeconds(5))
         .until(() ->
                 fulfillment.statusFor(id) == PreparationState.READY);
 ~~~
 
-Nếu transaction đọc đã tồn tại với snapshot isolation hoặc Hibernate session cache cũ, **chỉ gọi lại method** cũng có thể không đủ: cần đảm bảo mỗi lần poll dùng transaction đọc mới/consistent read path theo mục tiêu.
+If a read transaction stays open under snapshot isolation or a stale Hibernate session cache, **merely calling the method again** may still be insufficient: ensure every poll uses a fresh read transaction and consistent read path for your goal.
 
-### Lỗi product và lỗi harness có thể đồng thời tồn tại
+### Product Bugs and Harness Bugs Can Coexist
 
-Chẳng hạn test giữ snapshot cũ **đồng thời** consumer thiếu idempotency khi replay. Sửa reader khiến test xanh không loại bỏ race sản phẩm. Cần giữ một test **duplicate/replay** riêng với invariant đúng một business effect. Tránh kết luận “đã sửa flaky” khi chỉ thay thời hạn await và chưa chứng minh downstream state đúng.
-## 8. Khi nào phải xác nhận lỗi production: replay, transaction và business invariant
+For example, the test holds a stale snapshot **while** the consumer also lacks idempotency on replay. Fixing the reader turns the test green without eliminating the product race. Keep a dedicated **duplicate/replay** test asserting a single business effect. Avoid declaring a “flake fixed” merely by tweaking await durations without verifying downstream state.
+## 8. When You Must Confirm a Production Bug: Replay, Transactions, and Business Invariants
 
-Một test “có lúc đỏ” phải được coi là **điều tra sản phẩm** khi có bằng chứng một lịch thực thi hợp lệ có thể phá bất biến. Đặc biệt, event-driven systems không hứa listener được chạy đúng một lần trong mọi failure/recovery scenario.
+An “intermittently red” test must be treated as a **product investigation** whenever evidence shows a valid execution schedule can break an invariant. In particular, event-driven systems do not promise listeners execute only once across every failure/recovery scenario.
 
-### Ba loại vi phạm phải được kiểm chứng riêng
+### Three Violation Types to Verify Separately
 
-| Invariant | Lỗi thật có thể gặp | Bằng chứng đúng |
+| Invariant | Real bug encountered | Right evidence |
 | --- | --- | --- |
-| Consumer không đọc dữ liệu chưa commit | `@Async @EventListener` chạy trước T1 commit | Latch giữ T1 + độc lập READ_COMMITTED reader |
-| Sau T1 commit, event được xử lý theo reliability contract | Listener T2 fail và publication bị bỏ quên | Registry pending/recovery, committed business state |
-| Cùng event ID không nhân đôi business effect | Duplicate/replay hoặc timeout mơ hồ tạo hai tác động ngoài | Idempotency key, provider effect ledger, DB constraint |
+| Consumer never reads uncommitted data | `@Async @EventListener` runs before T1 commits | Latch holding T1 + independent `READ_COMMITTED` reader |
+| After T1 commits, event processed per reliability contract | T2 listener fails and publication is forgotten | Pending/recovery registry, committed business state |
+| Same event ID never multiplies business effects | Duplicate/replay or ambiguous timeout creates two external actions | Idempotency key, provider effect ledger, DB constraints |
 
-Nhóm thứ hai và thứ ba **có thể bị che bởi một test chỉ assert task READY**. Task có thể đã được tạo trong attempt A, nhưng attempt B đang retry và cuối cùng tạo thêm external shipment. Cần phân biệt **đã có outcome** với **không có duplicate**.
+The second and third classes **can be hidden by a test asserting only `READY`**. A task may be created in attempt A while attempt B retries and eventually issues a second external shipment. Distinguish **an outcome exists** from **no duplicates exist**.
 
-### Event Publication Registry: đọc đúng semantics
+### Event Publication Registry: Reading the Right Semantics
 
-Spring Modulith có Event Publication Registry và những persistence adapters tương thích. Khi listener thất bại, một publication có thể còn ở trạng thái chưa hoàn tất, và có thể được resubmit qua API/policy của adapter/version.
+Spring Modulith includes an Event Publication Registry and compatible persistence adapters. When a listener fails, a publication can remain incomplete and be resubmitted via the adapter/version's API/policy.
 
 ~~~text
 T1_COMMITTED OrderPlaced(id)
-    -> publication cho fulfillment listener được theo dõi
-    -> invocation #1: T2 fail
-    -> publication có thể PENDING
+    -> publication for fulfillment listener tracked
+    -> invocation #1: T2 fails
+    -> publication may stay PENDING
     -> retry/resubmit invocation #2
-    -> T2 success + committed task
-    -> registry completed theo contract
+    -> T2 succeeds + task committed
+    -> registry completed per contract
 ~~~
 
-Không mặc định có retry vô hạn, exactly-once hay một bảng lưu attempt count giống nhau ở mọi adapter. Với Spring Modulith, **một event fan-out tới nhiều listeners** có thể có publication records riêng cho từng target. Khi chẩn đoán, nối **event ID + listener target + publication ID**, không chỉ đếm một row theo order ID.
+Never assume infinite retries, exactly-once delivery, or an identical attempt-count column across every adapter. With Spring Modulith, **one event fanning out to multiple listeners** can have separate publication records per target. When diagnosing, join **event ID + listener target + publication ID**, not merely counting one row per order ID.
 
-| Evidence | Kết luận được | Chưa kết luận |
+| Evidence | Valid conclusion | Invalid conclusion |
 | --- | --- | --- |
-| `PublishedEvents` có OrderPlaced | Producer đã publish | T1 commit và consumer xong |
-| Probe listener `ENTERED` | Handler bắt đầu | T2 commit |
-| Probe listener `RETURNED` | Handler body chạy hết | Flush/commit T2 thành công |
-| Public `READY` | Business effect visible | Replay không còn pending |
-| Registry `COMPLETED` | Handler xử lý theo registry semantics | External job nhiều bước đã DONE |
-| Registry `PENDING` | Chưa marked completed theo adapter | Event chắc chắn bị mất |
-| Provider thấy hai request | Hai lần gọi ra ngoài | Hai business effects nếu có idempotency |
-| Provider thấy hai shipment IDs | Có dấu hiệu duplicate effect | Cần đối chiếu với idempotency/compensation |
+| `PublishedEvents` has `OrderPlaced` | Producer published | T1 committed and consumer finished |
+| Listener probe `ENTERED` | Handler started | T2 committed |
+| Listener probe `RETURNED` | Handler body finished | T2 flush/commit succeeded |
+| Public `READY` | Business effect visible | No replays remain pending |
+| Registry `COMPLETED` | Handler finished per registry semantics | Multi-step external job DONE |
+| Registry `PENDING` | Not marked completed per adapter | Event definitely lost |
+| Provider saw two requests | Two outbound calls occurred | Two business effects if idempotent |
+| Provider saw two shipment IDs | Sign of duplicate effect | Reconcile with idempotency/compensation |
 
-**Bằng chứng nên được giữ trước cleanup.** Không xóa pending publication và không `deleteAll()` dữ liệu test khi còn listener có thể retry; điều đó có thể biến một lỗi thật thành “không thể tái hiện”.
+**Preserve evidence before cleanup.** Never wipe pending publications or `deleteAll()` test data while listeners may still retry; that turns a real bug into “could not reproduce”.
 
-### Kiểm tra khác nhau giữa *request attempts* và *side effects*
+### Testing the Difference Between *Request Attempts* and *Side Effects*
 
-Một gateway fake có thể nhận nhiều lời gọi nhưng vẫn trả **cùng một** resource cho cùng idempotency key:
+A fake gateway can accept multiple calls yet return the **same** resource for the same idempotency key:
 
 ~~~java
 package com.example.shop.fulfillment.internal;
@@ -1050,8 +1050,8 @@ final class RecordingShippingProvider {
     String createShippingLabel(String idempotencyKey) {
         requests.incrementAndGet();
 
-        // Cùng key -> cùng kết quả; chỉ tạo effect mới
-        // khi key chưa có.
+        // Same key -> same result; create a new effect
+        // only when the key is unseen.
         return createdByKey.computeIfAbsent(
                 idempotencyKey,
                 key -> "LABEL-" + key);
@@ -1067,7 +1067,7 @@ final class RecordingShippingProvider {
 }
 ~~~
 
-Một unit test của fake chỉ chứng minh **fake có idempotency semantics**, không chứng minh consumer production sử dụng đúng key. Để kiểm tra business invariant, inject fake qua **port thật** của consumer trong integration test, cho duplicate/replay với cùng `orderId` và assert:
+A unit test of the fake only proves **the fake has idempotency semantics**, not that the production consumer supplies the right key. To test the business invariant, inject the fake behind the consumer's **real port** in an integration test, trigger duplicates/replays with the same `orderId`, and assert:
 
 ~~~java
 // Pseudocode integration assertions:
@@ -1082,45 +1082,45 @@ assertThat(provider.distinctEffects())
 assertThat(fulfillment.statusFor(id))
         .isEqualTo(PreparationState.READY);
 
-// Nếu dùng persistent registry, kiểm tra publication
-// target của đúng event đã đạt trạng thái theo policy.
+// If using a persistent registry, verify the target publication
+// for that event reached its policy-expected state.
 ~~~
 
-Lệnh assert `requestCount >= 2` **chỉ hợp lệ** sau khi test đã kích hoạt và **xác nhận** ít nhất hai invocations (bằng controlled gateway/barrier hoặc recovery receipt). Không được chỉ gửi duplicate event rồi đọc count ngay; async handler có thể chưa bắt đầu. Khi cần retry/concurrency, dùng latch, công cụ adapter hoặc wait criterion cho invocation count với deadline. Cần đặc biệt tránh việc mock cắt bỏ transaction/registry khi định tuyên bố integration reliability.
+Asserting `requestCount >= 2` is **valid only** after the test has triggered and **confirmed** at least two invocations (via controlled gateway/barrier or recovery receipt). Never send a duplicate event and read the count immediately; the async handler may not have started yet. For retries/concurrency, use latches, adapter hooks, or bounded wait conditions on invocation counts. Especially avoid mocks that bypass transactions/registries when claiming integration reliability.
 
-### Failure injection phân biệt sản phẩm với test artifact
+### Failure Injections Separating Product Defects from Test Artifacts
 
-1. **Producer rollback sau publish:** Dùng `TransactionTemplate` để rollback T1 sau khi phát event; listener hậu commit không được tạo business task từ event đó. Nếu callback sai pha vẫn gây effect, là defect.
-2. **Consumer T2 commit failure:** Cho database constraint/transaction failure sau handler body. Test phải quan sát committed state và pending publication nếu có; listener body “RETURNED” chưa đủ.
-3. **Duplicate delivery:** Publish cùng event ID lần nữa trong transaction hợp lệ, chờ handler/recovery evidence, đo số external **effects** và trạng thái DB, không chỉ số callbacks.
-4. **Provider timeout sau khi đã xử lý:** Fake trả timeout ở attempt 1 sau khi đã tạo label; attempt 2 phải dùng cùng idempotency key, không tạo label thứ hai.
-5. **Restart/resubmit:** Giữ registry storage và work item qua lifecycle restart; chỉ gọi recovery API mà adapter hỗ trợ, không bịa tên API hoặc ngủ tới production maintenance interval.
+1. **Producer rollback after publish:** Use `TransactionTemplate` to roll back T1 after publishing; after-commit listeners must not create business tasks from that event. If a misphased callback still causes effects, it is a defect.
+2. **Consumer T2 commit failure:** Trigger a DB constraint/transaction failure after the handler body. Tests must observe committed state and pending publications if any; handler body `RETURNED` is insufficient.
+3. **Duplicate delivery:** Publish the same event ID again in a valid transaction, await handler/recovery evidence, and measure external **effects** and DB state rather than callback counts alone.
+4. **Provider timeout after processing:** Have the fake time out on attempt 1 after creating the label; attempt 2 must reuse the same idempotency key and avoid creating a second label.
+5. **Restart / resubmit:** Preserve registry storage and work items across lifecycle restarts; invoke only recovery APIs supported by the adapter rather than inventing API names or sleeping through production maintenance intervals.
 
-**Nếu tái hiện được một lịch hợp lệ làm mất/nhân đôi business effect, đó là lỗi sản phẩm** ngay cả khi test run khác pass. Nếu thí nghiệm chỉ làm test instrumentation hỏng mà invariant production vẫn giữ, đó là test-harness defect — nhưng cần chứng minh bằng read/receipt độc lập.
+**If you can reproduce a valid schedule that drops or duplicates a business effect, it is a product defect** even if other runs pass. If an experiment breaks only test instrumentation while production invariants hold, it is a test-harness defect — though prove it via independent reads/receipts.
 
-## 9. CI triage: giữ fail gốc, phân tầng quality gate và quarantine có trách nhiệm
+## 9. CI Triage: Preserve First Failure, Layer Quality Gates, and Quarantine Responsibly
 
-### Quy trình ra quyết định
+### Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A["CI test đỏ không ổn định"] --> B["Lưu first-failure artifact"]
-    B --> C{"Có invariant breach được quan sát?"}
-    C -- "Có" --> P["Product defect / release risk"]
-    C -- "Chưa" --> D{"Test precondition/oracle có sai?"}
-    D -- "Có bằng chứng" --> T["Fix test harness + regression"]
-    D -- "Chưa" --> E{"External infra có failure cụ thể?"}
-    E -- "Có" --> I["Infrastructure incident"]
-    E -- "Không đủ" --> U["UNCLASSIFIED, điều tra tiếp"]
-    P --> G["Giữ gate phù hợp + fix causal bug"]
+    A["Unstable red CI test"] --> B["Save first-failure artifact"]
+    B --> C{"Invariant breach observed?"}
+    C -- "Yes" --> P["Product defect / release risk"]
+    C -- "Not yet" --> D{"Test precondition/oracle wrong?"}
+    D -- "Proven" --> T["Fix test harness + regression"]
+    D -- "Not yet" --> E{"Specific external infra failure?"}
+    E -- "Yes" --> I["Infrastructure incident"]
+    E -- "Insufficient" --> U["UNCLASSIFIED, keep investigating"]
+    P --> G["Keep appropriate gate + fix causal bug"]
     T --> G
     I --> G
     U --> G
 ~~~
 
-**“Rerun pass” không phải nhánh kết thúc của cây quyết định**. Nó chỉ cung cấp thêm một điểm dữ liệu và phải giữ artifact của lần fail đầu.
+**“Rerun passed” is not a terminal leaf of the decision tree.** It adds one more data point and must retain the first-failure artifact.
 
-### Bộ thông tin cho một ticket flake có thể hành động
+### Fields for an Actionable Flake Ticket
 
 ~~~text
 classification=UNCLASSIFIED_TIMEOUT
@@ -1143,31 +1143,31 @@ owner=...
 nextAction=...
 ~~~
 
-Đây là **mẫu ticket**, không phải telemetry có sẵn của mọi ứng dụng. Chỉ ghi `producerOutcome=COMMITTED` khi có evidence; không suy ra chỉ vì method return nếu một outer transaction còn mở.
+This is a **ticket template**, not built-in telemetry from every app. Record `producerOutcome=COMMITTED` only with evidence; never infer it from method return if an outer transaction stays open.
 
-### Quarantine không đồng nghĩa vô hiệu hóa lỗi thật
+### Quarantine Does Not Mean Disabling Real Defects
 
-Quarantine có thể hợp lý cho một test **đã xác nhận lỗi fixture/hạ tầng**, có owner, ticket, hạn xử lý, artifact và một gate khác vẫn bảo vệ business invariant. Ngược lại:
+Quarantining may be reasonable for a test **confirmed as a fixture/infrastructure defect**, with an owner, ticket, expiration date, artifact, and another gate protecting the business invariant. Conversely:
 
-- Nếu bằng chứng cho thấy mất event, duplicate shipment, dữ liệu sai hoặc transaction race, đừng tự đổi nhãn thành “test flaky” để bỏ gate release.
-- Nếu chưa phân loại được, `UNCLASSIFIED` không phải bằng chứng an toàn.
-- Nếu chỉ rerun để chẩn đoán, **không tự thay đổi thất bại lượt đầu thành xanh** ở quality gate.
-- Giữ một deterministic regression test sau sửa bug; không để lỗi chỉ được quan sát qua 100 lượt random chạy.
-- Với test phụ thuộc external sandbox bị rate-limited, phân biệt provider incident khỏi retry/idempotency contract; không xóa toàn bộ kiểm chứng.
+- If evidence shows lost events, duplicate shipments, bad data, or transaction races, never rebrand it “flaky test” to bypass release gates.
+- While unclassified, `UNCLASSIFIED` is not proof of safety.
+- When re-running purely for diagnostics, **never turn the initial run's failure into green** on the quality gate.
+- Keep a deterministic regression test after fixing the bug; never leave a bug verifiable only across 100 random runs.
+- For tests hitting rate-limited external sandboxes, separate provider incidents from retry/idempotency contracts without deleting all verification.
 
-### Phân tầng CI theo loại bằng chứng
+### Layering CI by Evidence Type
 
-| Gate | Rủi ro | Kiểm chứng |
+| Gate | Risk | Verification |
 | --- | --- | --- |
-| Unit logic | Quy tắc và state transitions | Mock/fake deterministic, không ngủ |
-| `ApplicationModules.verify()` | Cycle, sai module API/dependency | Architecture validation |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer không publish/cấu trúc event sai | Event contract |
-| Cross-module integration | T1 commit → listener T2 commit | Public business state, Awaitility bounded |
-| Commit race Testcontainers | Consumer đọc trước commit hoặc lock/isolation | Controlled gate, READ_COMMITTED |
-| Retry/replay reliability | Event pending/mất/duplicate | Persistent registry, idempotency, recovery |
-| Critical E2E | Entry point và terminal outcome | HTTP/API contract, một số paths trọng yếu |
+| Unit logic | Rules and state transitions | Deterministic mocks/fakes, no sleep |
+| `ApplicationModules.verify()` | Cycles, wrong module API/dependencies | Architecture validation |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer fails to publish / wrong event shape | Event contract |
+| Cross-module integration | T1 commit → listener T2 commit | Public business state, bounded Awaitility |
+| Commit race Testcontainers | Consumer reads pre-commit or lock/isolation | Controlled gate, `READ_COMMITTED` |
+| Retry/replay reliability | Pending/lost/duplicate events | Persistent registry, idempotency, recovery |
+| Critical E2E | Entry points and terminal outcomes | HTTP/API contracts, selected critical paths |
 
-### Architecture gate không thay behavior test
+### Architecture Gates Do Not Replace Behavior Tests
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -1186,103 +1186,103 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra các quy tắc Spring Modulith về vòng phụ thuộc, truy cập nội bộ không qua public API và allowed dependencies khi khai báo. Nó **không** đảm bảo listener dispatch sau commit hoặc side effect đã được ghi. Giữ cả architecture và async integration gates.
+`ApplicationModules.verify()` validates Spring Modulith rules on dependency cycles, internal access bypassing public APIs, and declared allowed dependencies. It does **not** ensure after-commit listener dispatch or persisted side effects. Keep both architecture and async integration gates.
 
-Ví dụ: `fulfillment` được import public `orders.OrderPlaced`, không import `orders.internal.OrderRepository`. Một test module boundary có thể đỏ dù integration tình cờ xanh; sửa dependency sai thay vì tắt `verify()`.
+For example, `fulfillment` may import public `orders.OrderPlaced`, not `orders.internal.OrderRepository`. A module-boundary test can fail even when integration happens to pass; fix the illegal dependency instead of turning off `verify()`.
 
-### Những negative controls làm gate có ý nghĩa
+### Negative Controls That Make Gates Meaningful
 
-- **Bỏ `publishEvent`:** Producer module test phải đỏ; consumer integration cũng không thấy task.
-- **Bỏ `@ApplicationModuleListener`:** Producer test có thể xanh; cross-module test phải đỏ.
-- **Thêm outer `@Transactional` sai vào integration test:** T1 chưa commit, nhận diện harness flaw thay vì tăng wait.
-- **Dùng `@Async @EventListener` để đọc source trước commit:** Controlled gate phải chứng minh early visibility bug.
-- **Bỏ unique/idempotency policy:** Duplicate/replay test phải phát hiện multiple effects hoặc registry error.
-- **Cho query giữ stale snapshot:** Integration test phải chỉ ra read path không còn đáp ứng oracle.
-- **Import `orders.internal` từ `fulfillment`:** Architecture test phải đỏ.
+- **Remove `publishEvent`:** Producer module test must fail; consumer integration also sees no task.
+- **Remove `@ApplicationModuleListener`:** Producer test may pass; cross-module test must fail.
+- **Add wrong outer `@Transactional` to integration test:** T1 stays uncommitted; identify harness flaw rather than raising wait times.
+- **Use `@Async @EventListener` reading source pre-commit:** Controlled gate must expose the early visibility bug.
+- **Drop unique/idempotency policy:** Duplicate/replay test must catch multiple effects or registry errors.
+- **Keep query on stale snapshot:** Integration test must show the read path fails the oracle.
+- **Import `orders.internal` from `fulfillment`:** Architecture test must fail.
 
-Các mutations trên chỉ dùng trong **nhánh thí nghiệm có chủ đích**, không để test cố tình đỏ trong pipeline chính.
+Use these mutations strictly in **deliberate experimental branches**; never leave intentionally failing tests in the main pipeline.
 
-## 10. Thực hành phân loại, câu hỏi kiểm tra và checklist
+## 10. Practice Classification Exercises, Self-Check Questions, and Checklist
 
-### Bài thực hành A — Test xanh sau rerun nhưng mất event thật
+### Practice Exercise A — Test Passes on Rerun Yet Loses Real Events
 
-Cho listener ném exception sau T1 commit, event registry adapter giữ pending publication. Chạy test một lần thấy `NOT_OBSERVED`; bật recovery rồi rerun pass. Phải phân biệt **lượt test ban đầu thiếu completion** với **recovery policy**; xác nhận có/không có việc publication vẫn pending, và deadline nghiệp vụ có được đáp ứng không. Không kết luận “không có lỗi vì rerun xanh”.
+Make the listener throw an exception after T1 commits while an event registry adapter holds the pending publication. Run the test once and observe `NOT_OBSERVED`; enable recovery and rerun to see a pass. Distinguish **the first run's lack of completion** from **recovery policy**; verify whether publications remained pending and whether business deadlines were met. Never conclude “no bug because rerun passed”.
 
-### Bài thực hành B — Lỗi test transaction
+### Practice Exercise B — Test Transaction Bug
 
-Đặt `@Transactional` ở integration test rồi chờ `AFTER_COMMIT`. Giải thích vì sao publisher service có thể tham gia outer transaction và callback không chạy. Sửa bằng cách cho producer commit thật rồi query consumer ở transaction riêng.
+Put `@Transactional` on an integration test and await `AFTER_COMMIT`. Explain why the publisher service can join the outer transaction and suppress callbacks. Fix it by letting the producer commit for real and querying the consumer in its own transaction.
 
-### Bài thực hành C — Race trước commit có causal proof
+### Practice Exercise C — Pre-Commit Race With Causal Proof
 
-Áp dụng `CommitWindowIT`: giữ T1 sau `saveAndFlush`/publish, đọc bằng public `OrderQueries` qua PostgreSQL READ_COMMITTED. Với listener sai `@Async @EventListener` trong test context khác, cho worker đọc khi T1 chưa commit và chụp `false`. Sửa listener phase; test sau commit chờ READY.
+Apply `CommitWindowIT`: pause T1 after `saveAndFlush`/publish and read via public `OrderQueries` over PostgreSQL `READ_COMMITTED`. With a faulty `@Async @EventListener` in another test context, let the worker read while T1 is uncommitted and capture `false`. Fix the listener phase; the post-commit test awaits `READY`.
 
-### Bài thực hành D — Test đọc stale state
+### Practice Exercise D — Stale-Read Test
 
-Tạo task đã commit, nhưng dùng transaction đọc dài hoặc cache cũ khiến `statusFor` trả absent. So sánh với fresh query primary DB. Chứng minh product business state đúng mà oracle test sai; không chỉ tăng Awaitility budget.
+Create a committed task while holding a long read transaction or stale cache so `statusFor` reports absent. Compare against a fresh primary DB read. Prove the product's business state is valid while the test oracle is flawed rather than merely raising Awaitility budgets.
 
-### Bài thực hành E — Duplicate/replay
+### Practice Exercise E — Duplicates / Replay
 
-Gửi lại `OrderPlaced(id)` có kiểm soát, giữ cùng idempotency key khi gọi provider. Assert một committed task và một **distinct external effect**, quan sát event registry target/retry state. Không gọi producer-only `PublishedEvents` là bằng chứng idempotency.
+Deliver `OrderPlaced(id)` again under control while reusing the same idempotency key toward the provider. Assert one committed task and one **distinct external effect**, inspecting event registry target/retry state. Never call producer-only `PublishedEvents` proof of idempotency.
 
-### Bài thực hành F — Testcontainers/context lifecycle
+### Practice Exercise F — Testcontainers / Context Lifecycle
 
-Chạy full suite với context cache và container class scope. Tìm trường hợp Spring context còn cache nhưng container đã stop, hoặc test teardown `@DirtiesContext` khi listener chưa xong. Sửa scope/lifecycle; so sánh với test cô lập để định danh harness/infrastructure issue.
+Run the full suite with context caching and class-scoped containers. Spot cases where a Spring context stays cached after its container stopped, or `@DirtiesContext` tears down while listeners still run. Fix scope/lifecycle; compare with isolated runs to pinpoint harness/infrastructure issues.
 
-### Bài thực hành G — CI first-failure artifact
+### Practice Exercise G — CI First-Failure Artifact
 
-Cố ý tạo failure ở listener T2, thu `orderId`, producer commit, stage FAILED, exception type, registry status và last state. Rerun một lượt phục vụ chẩn đoán nhưng **giữ nguyên bằng chứng failure ban đầu** trong báo cáo.
+Deliberately trigger a T2 listener failure and collect `orderId`, producer commit, `FAILED` stage, exception type, registry status, and last state. Run one diagnostic rerun while **preserving the initial failure evidence** in reports.
 
-### Bài thực hành H — Architecture cùng async
+### Practice Exercise H — Architecture Alongside Async
 
-Cho consumer import `orders.internal.OrderRepository` rồi chạy `ApplicationModules.verify()`; xác nhận đỏ dù integration có thể vẫn xanh. Sửa bằng public event/query API, đồng thời giữ test race riêng.
+Make the consumer import `orders.internal.OrderRepository` and run `ApplicationModules.verify()`; verify it fails even if integration still passes. Fix it with public event/query APIs while keeping dedicated race tests.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. “Rerun pass” có chứng minh lỗi chỉ nằm trong test không? Vì sao?
-2. `PublishedEvents`, `LISTENER_ENTERED`, `LISTENER_RETURNED` và `READY` đại diện các mốc nào?
-3. Vì sao `@ApplicationModuleTest` producer không tự đảm bảo consumer đã được bootstrap?
-4. Outer `@Transactional` trên JUnit method có thể gây timeout giả thế nào?
-5. Khi nào test đọc `NOT_OBSERVED` nhưng DB đã commit `READY`?
-6. Vì sao `Thread.sleep` có thể khiến product race trở nên khó tái hiện hơn?
-7. Điều kiện nào biến early read ở `@Async @EventListener` thành defect sản phẩm?
-8. Vì sao `shutdownNow()` trên executor Spring từ `@AfterEach` là cách “sửa flake” nguy hiểm?
-9. Vì sao listener body return không chắc transaction T2 commit?
-10. Một provider nhận hai requests có nhất thiết tạo hai side effects không?
-11. Khi registry pending mà `READY` đã visible, cần điều tra gì?
-12. Khi nào nên dùng PostgreSQL Testcontainers thay vì repository mock?
-13. `ApplicationModules.verify()` bắt nhóm lỗi nào mà Awaitility không phát hiện?
-14. Quarantine có thể chấp nhận trong điều kiện nào?
-15. Tại sao một test có xác suất fail thấp vẫn có thể bảo vệ critical production invariant?
+1. Does “rerun passed” prove the bug was only in the test? Why or why not?
+2. Which milestones do `PublishedEvents`, `LISTENER_ENTERED`, `LISTENER_RETURNED`, and `READY` represent?
+3. Why does a producer `@ApplicationModuleTest` not guarantee the consumer is bootstrapped?
+4. How can an outer `@Transactional` on a JUnit method cause a false timeout?
+5. When can a test read `NOT_OBSERVED` even though the DB already committed `READY`?
+6. Why can `Thread.sleep` make a product race harder to reproduce?
+7. What condition turns an early read in `@Async @EventListener` into a product defect?
+8. Why is calling `shutdownNow()` on Spring's executor from `@AfterEach` a dangerous way to “fix flakes”?
+9. Why does a listener body returning not guarantee transaction T2 committed?
+10. Does a provider receiving two requests necessarily create two side effects?
+11. When the registry shows pending while `READY` is already visible, what should you investigate?
+12. When should you use PostgreSQL Testcontainers instead of repository mocks?
+13. Which class of bugs does `ApplicationModules.verify()` catch that Awaitility misses?
+14. Under what conditions is quarantining acceptable?
+15. Why can a test with a low failure probability still guard a critical production invariant?
 
-### Checklist trước khi đóng ticket “flaky test”
+### Checklist Before Closing a “Flaky Test” Ticket
 
-- [ ] Đã lưu **first-failure artifact**, không chỉ kết quả rerun.
-- [ ] Test có business invariant rõ và correlation `orderId` riêng.
-- [ ] Đã phân biệt tình huống test oracle sai với product invariant bị phá.
-- [ ] Biết T1 thật sự commit/rollback hay vẫn `UNKNOWN`.
-- [ ] Producer event publication được kiểm tra độc lập với consumer.
-- [ ] Biết listener được bootstrap/entered/failed hay thiếu evidence.
-- [ ] Không coi listener returned là T2 committed.
-- [ ] Last observed state được đọc mới trong mỗi poll.
-- [ ] Không có snapshot/cache/replica làm oracle sai ngoài ý muốn.
-- [ ] Không dùng `Thread.sleep` cố định để thay completion criterion.
-- [ ] Không dùng `ignoreExceptions` vô điều kiện che transaction/DB error.
-- [ ] Không đánh đồng timeout với worker cancellation.
-- [ ] Test-owned executor/latch được cleanup theo deadline; không shutdown shared Spring executor.
-- [ ] Dữ liệu/fixture `UUID` được cô lập khi suite chạy parallel.
-- [ ] Spring TestContext cache và Testcontainers lifecycle không lệch.
-- [ ] Các thí nghiệm có đối chứng chỉ thay một biến tại một thời điểm.
-- [ ] Nếu nghi production race, có scheduling/transaction gate tái hiện causal order.
-- [ ] Duplicate/replay đã được kiểm tra bằng **business effect**, không chỉ callback count.
-- [ ] Registry status được đọc đúng adapter/version, không bịa retry semantics.
-- [ ] Không xóa pending publication hay dữ liệu trước khi thu chẩn đoán.
-- [ ] Phân loại `TEST_DEFECT`, `PRODUCT_DEFECT`, `INFRASTRUCTURE` hoặc `UNCLASSIFIED` theo bằng chứng.
-- [ ] CI gate không chuyển lỗi critical thành pass chỉ nhờ rerun.
-- [ ] Nếu quarantine, có owner, ticket, thời hạn và gate thay thế.
-- [ ] Sau sửa lỗi có deterministic regression test và negative control.
-- [ ] `ApplicationModules.verify()` và async integration vẫn nằm trong quality gate.
+- [ ] Saved **first-failure artifact**, not only rerun results.
+- [ ] Test states a clear business invariant and uses its own correlation `orderId`.
+- [ ] Distinguished wrong test oracle from broken product invariant.
+- [ ] Know whether T1 truly committed/rolled back or remains `UNKNOWN`.
+- [ ] Producer event publication verified independently of consumer.
+- [ ] Know whether listener bootstrapped/entered/failed or evidence is missing.
+- [ ] Never treated listener returned as T2 committed.
+- [ ] Last observed state is fetched fresh on every poll.
+- [ ] No stale snapshot/cache/replica skewing the oracle unintentionally.
+- [ ] No fixed `Thread.sleep` replacing completion criteria.
+- [ ] No unconditional `ignoreExceptions` hiding transaction/DB failures.
+- [ ] Never equated timeout with worker cancellation.
+- [ ] Test-owned executors/latches clean up within deadlines; shared Spring executors are never shut down.
+- [ ] `UUID` data/fixtures isolated when suites run in parallel.
+- [ ] Spring TestContext cache and Testcontainers lifecycles aligned.
+- [ ] Controlled experiments vary only one variable at a time.
+- [ ] Suspected production races have scheduling/transaction gates reproducing causal order.
+- [ ] Duplicates/replays verified by **business effects**, not merely callback counts.
+- [ ] Registry status read per actual adapter/version without inventing retry semantics.
+- [ ] Never deleted pending publications or data before capturing diagnostics.
+- [ ] Classified as `TEST_DEFECT`, `PRODUCT_DEFECT`, `INFRASTRUCTURE`, or `UNCLASSIFIED` by evidence.
+- [ ] CI gates never turn critical failures into passes via reruns alone.
+- [ ] If quarantined, has owner, ticket, expiry, and compensating gate.
+- [ ] Post-fix includes deterministic regression test and negative control.
+- [ ] `ApplicationModules.verify()` and async integration remain in quality gates.
 
-**Ghi nhớ:** *Flaky* mô tả kết quả test thiếu ổn định, không chứng minh lỗi “chỉ ở test”. Hãy phân biệt bằng **bất biến nghiệp vụ và bằng chứng nhân quả**: producer T1 commit, event publication, listener invocation, consumer T2 commit, public read model và registry/retry. Sửa phép thử khi oracle/fixture sai; sửa sản phẩm khi một lịch thực thi hợp lệ phá invariant. Giữ bằng chứng lần fail đầu, dùng deterministic scheduling để tái hiện, và để CI tiếp tục bảo vệ cả ranh giới Spring Modulith lẫn hành vi bất đồng bộ.
+**Key takeaway:** *Flaky* describes unstable test outcomes, not proof the bug is “only in tests”. Distinguish causes via **business invariants and causal evidence**: producer T1 commit, event publication, listener invocation, consumer T2 commit, public read models, and registry/retry state. Fix the test when the oracle/fixture is wrong; fix the product when a valid execution schedule violates an invariant. Preserve first-failure evidence, reproduce races with deterministic scheduling, and keep CI guarding both Spring Modulith boundaries and asynchronous behavior.
 
 
 

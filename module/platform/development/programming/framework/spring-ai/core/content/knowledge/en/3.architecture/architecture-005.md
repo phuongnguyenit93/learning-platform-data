@@ -1,47 +1,47 @@
-# Starter, tự động cấu hình và cơ chế quản lý bean
+# Starters, Auto-Configuration, and Bean Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích starter Spring AI cung cấp những thành phần nào cho ứng dụng Spring Boot.
-- Mô tả cách Spring Boot tự động cấu hình các bean của provider dựa trên classpath, thuộc tính và những bean đã tồn tại.
-- Cấu hình một provider bằng dependency và externalized configuration.
-- Inject, tùy chỉnh và thay thế `ChatModel`, `ChatClient.Builder` hoặc `ChatClient` thông qua Spring IoC.
-- Nhận biết các vấn đề thường gặp khi có nhiều provider, nhiều bean cùng kiểu hoặc cấu hình thiếu.
+- Explain what components a Spring AI starter provides to a Spring Boot application.
+- Describe how Spring Boot auto-configures provider beans based on the classpath, properties, and existing beans.
+- Configure a provider using dependencies and externalized configuration.
+- Inject, customize, and replace `ChatModel`, `ChatClient.Builder`, or `ChatClient` through Spring IoC.
+- Identify common issues when using multiple providers, multiple beans of the same type, or missing configuration.
 
-## 1. Nhìn tổng thể kiến trúc tích hợp
+## 1. Integration Architecture Overview
 
-Spring AI Core cung cấp các API chung để ứng dụng làm việc với mô hình AI. Để các API này kết nối được với một nhà cung cấp cụ thể, ứng dụng cần các thư viện tích hợp, cấu hình kết nối và những đối tượng Java được khởi tạo đúng cách. Spring Boot và Spring IoC đảm nhiệm phần lớn công việc lắp ghép đó.
+Spring AI Core provides shared APIs for applications to work with AI models. To connect these APIs to a specific provider, the application needs integration libraries, connection configuration, and properly initialized Java objects. Spring Boot and Spring IoC handle most of that wiring work.
 
-Có thể nhìn kiến trúc theo các lớp:
+You can view the architecture in layers:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| Ứng dụng Spring Boot | Chứa nghiệp vụ, controller, service và cấu hình riêng của ứng dụng. |
-| Spring AI Core | Cung cấp abstraction như `ChatModel`, `Prompt`, `ChatResponse` và API `ChatClient`. |
-| Provider integration | Chuyển yêu cầu Spring AI thành request của nhà cung cấp, gọi endpoint và chuyển response về abstraction chung. |
-| Spring Boot starter và auto-configuration | Đưa dependency cần thiết vào ứng dụng và tự đăng ký các bean khi điều kiện phù hợp. |
-| Nhà cung cấp / mô hình AI | Thực hiện suy luận và trả nội dung sinh cùng metadata khả dụng. |
+| Spring Boot application | Contains business logic, controllers, services, and application-specific configuration. |
+| Spring AI Core | Provides abstractions such as `ChatModel`, `Prompt`, `ChatResponse`, and the `ChatClient` API. |
+| Provider integration | Converts Spring AI requests into the provider's request format, calls the endpoint, and maps responses back to shared abstractions. |
+| Spring Boot starter and auto-configuration | Brings required dependencies into the application and automatically registers beans when conditions match. |
+| AI provider / model | Performs inference and returns generated content along with available metadata. |
 
-Starter giúp khai báo tích hợp thuận tiện; auto-configuration tạo cấu hình mặc định; Spring IoC quản lý vòng đời và đưa các bean đến nơi sử dụng. Ba cơ chế này phối hợp với nhau nhưng có vai trò riêng.
+Starters make declaring integrations convenient; auto-configuration creates default setups; Spring IoC manages lifecycles and delivers beans where they are used. These three mechanisms work together while each retains a distinct role.
 
-## 2. Starter Spring AI là gì?
+## 2. What Is a Spring AI Starter?
 
-Trong hệ sinh thái Spring Boot, **starter** là một dependency đóng gói tập hợp thư viện thường dùng cho một khả năng cụ thể. Thay vì tự chọn từng thư viện nền tảng, adapter và thư viện HTTP, ứng dụng khai báo starter tương ứng với provider cần sử dụng.
+In the Spring Boot ecosystem, a **starter** is a dependency packaging a set of commonly used libraries for a specific capability. Instead of manually picking every foundational library, adapter, and HTTP library, the application declares the starter corresponding to the provider it needs.
 
-Ví dụ, nếu ứng dụng muốn gọi mô hình qua OpenAI, có thể thêm starter model OpenAI. Một starter provider thường đưa vào:
+For example, if an application wants to call models via OpenAI, it can add the OpenAI model starter. A provider starter typically brings in:
 
-- Các lớp tích hợp provider với abstraction của Spring AI.
-- Các dependency cần thiết để tạo request, gọi dịch vụ và đọc response.
-- Các lớp auto-configuration cùng metadata để Spring Boot có thể phát hiện.
-- Những lớp cấu hình và thuộc tính dành riêng cho provider.
+- Classes integrating the provider with Spring AI abstractions.
+- Dependencies required to build requests, call the service, and parse responses.
+- Auto-configuration classes along with metadata so Spring Boot can discover them.
+- Provider-specific configuration and property classes.
 
-Starter không phải là bản thân mô hình AI và cũng không chứa API key của ứng dụng. Nó cung cấp mã tích hợp để ứng dụng có thể kết nối đến dịch vụ khi được cấu hình.
+A starter is not the AI model itself, nor does it contain the application's API key. It provides the integration code so the application can connect to the service once configured.
 
-### Khai báo dependency với Maven
+### Declaring Dependencies with Maven
 
-Ví dụ dưới đây dùng dependency management của Spring AI để các artifact Spring AI cùng phiên bản tương thích. Hãy thay `${spring-ai.version}` bằng phiên bản Spring AI phù hợp với phiên bản Spring Boot đang dùng trong dự án.
+The example below uses Spring AI dependency management so Spring AI artifacts align on compatible versions. Replace `${spring-ai.version}` with the Spring AI version compatible with the Spring Boot version in your project.
 
 ```xml
 <dependencyManagement>
@@ -64,15 +64,15 @@ Ví dụ dưới đây dùng dependency management của Spring AI để các ar
 </dependencies>
 ```
 
-Tên starter có thể khác giữa các dòng phiên bản Spring AI. Hãy đối chiếu tên artifact và ma trận tương thích trong tài liệu đúng với phiên bản dự án, đồng thời tránh trộn các artifact Spring AI từ nhiều phiên bản.
+Starter names may differ across Spring AI release lines. Check artifact names and compatibility matrices in the documentation matching your project's version, and avoid mixing Spring AI artifacts from different versions.
 
-Nếu muốn dùng provider khác, ứng dụng chọn starter tích hợp tương ứng, chẳng hạn Anthropic hoặc Ollama. Mỗi starter có tập thuộc tính và yêu cầu kết nối riêng. Chỉ thêm những provider thực sự cần để classpath dễ hiểu và tránh cấu hình dư thừa.
+If you want to use another provider, the application selects the corresponding integration starter, such as Anthropic or Ollama. Each starter has its own set of properties and connection requirements. Only include the providers genuinely needed so the classpath stays clean and avoids redundant configuration.
 
-## 3. Cấu hình provider qua application.yml
+## 3. Configuring a Provider via application.yml
 
-Sau khi thêm starter, ứng dụng cần cung cấp thông tin kết nối và lựa chọn mô hình. Spring Boot hỗ trợ externalized configuration, nghĩa là giá trị cấu hình có thể được nạp từ file cấu hình, biến môi trường hoặc hệ thống quản lý cấu hình của môi trường triển khai.
+After adding a starter, the application needs to supply connection details and model selection. Spring Boot supports externalized configuration, meaning configuration values can be loaded from configuration files, environment variables, or the deployment environment's configuration management system.
 
-Ví dụ cấu hình OpenAI trong `application.yml`:
+Example OpenAI configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -84,49 +84,49 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-`OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` là biến môi trường do môi trường chạy cung cấp. Tên mô hình cần là một model mà tài khoản và endpoint đã cấu hình có quyền sử dụng. Có thể đặt giá trị mặc định cho tên model nếu chính sách triển khai cho phép, nhưng không nên đặt API key thật trong mã nguồn hoặc commit vào repository.
+`OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` are environment variables supplied by the runtime environment. The model name must be a model that the configured account and endpoint are authorized to use. You can provide a default value for the model name if deployment policy permits, but never place real API keys in source code or commit them to a repository.
 
-Các thuộc tính cụ thể phụ thuộc provider và phiên bản starter. Ví dụ trên minh họa cấu trúc cấu hình cho OpenAI; không nên sao chép nguyên tên thuộc tính sang một provider khác. Hãy kiểm tra reference của provider đang dùng khi cấu hình endpoint, timeout, model options hoặc các thông tin xác thực bổ sung.
+Specific properties depend on the provider and starter version. The example above illustrates the configuration structure for OpenAI; do not copy property names verbatim to another provider. Check the reference documentation for the provider in use when configuring endpoints, timeouts, model options, or additional authentication details.
 
-Spring Boot ánh xạ các thuộc tính vào cấu hình auto-configuration. Khi giá trị bắt buộc bị thiếu hoặc sai định dạng, ứng dụng có thể không khởi động được hoặc lần gọi đầu tiên có thể thất bại, tùy thời điểm thành phần kiểm tra giá trị đó.
+Spring Boot binds properties into auto-configuration classes. When a required value is missing or malformed, the application may fail to start or fail on the first call, depending on when the component validates that value.
 
-## 4. Spring Boot auto-configuration hoạt động như thế nào?
+## 4. How Does Spring Boot Auto-Configuration Work?
 
-**Auto-configuration** là cơ chế Spring Boot tự đăng ký cấu hình và bean dựa trên những điều kiện đã biết. Ứng dụng thường bật cơ chế này thông qua `@SpringBootApplication`, annotation bao gồm `@EnableAutoConfiguration`.
+**Auto-configuration** is the mechanism by which Spring Boot automatically registers configurations and beans based on known conditions. Applications typically enable this mechanism via `@SpringBootApplication`, an annotation that includes `@EnableAutoConfiguration`.
 
-Auto-configuration của Spring AI thường xem xét các nhóm điều kiện sau:
+Spring AI auto-configuration generally evaluates the following condition groups:
 
-1. **Classpath:** dependency của provider có hiện diện hay không. Nếu không có lớp tích hợp cần thiết, cấu hình của provider đó thường không được áp dụng.
-2. **Thuộc tính cấu hình:** các giá trị như API key, endpoint hoặc tùy chọn model có được khai báo hay không và có đáp ứng điều kiện của cấu hình hay không.
-3. **Bean hiện có:** ứng dụng đã tự khai báo bean tương ứng chưa. Nhiều cấu hình mặc định sử dụng điều kiện kiểu `@ConditionalOnMissingBean` để nhường chỗ cho bean do ứng dụng cung cấp.
-4. **Điều kiện môi trường khác:** cấu hình có thể phụ thuộc vào kiểu ứng dụng, class có sẵn hoặc các điều kiện khác được khai báo trong auto-configuration.
+1. **Classpath:** whether the provider's dependencies are present. If the required integration classes are missing, that provider's configuration is typically not applied.
+2. **Configuration properties:** whether values such as API key, endpoint, or model options are declared and satisfy the configuration's conditions.
+3. **Existing beans:** whether the application has already declared the corresponding bean itself. Many default configurations use conditions like `@ConditionalOnMissingBean` to yield to application-supplied beans.
+4. **Other environment conditions:** configuration may depend on application type, available classes, or other conditions declared in auto-configuration.
 
-Khi điều kiện phù hợp, auto-configuration đăng ký các bean tích hợp provider. Tùy phiên bản và provider, các bean đó có thể gồm implementation của `ChatModel`, cấu hình model options, client kết nối và `ChatClient.Builder` dùng với model đã được cấu hình.
+When conditions match, auto-configuration registers provider integration beans. Depending on version and provider, those beans may include a `ChatModel` implementation, model options configuration, connection clients, and a `ChatClient.Builder` wired to the configured model.
 
-Sơ đồ dưới đây mô tả luồng khái quát:
+The diagram below illustrates the high-level flow:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Boot khởi động] --> B[Đọc classpath và cấu hình]
-    B --> C{Có starter provider?}
-    C -- Không --> D[Không áp dụng auto-config provider đó]
-    C -- Có --> E[Đánh giá điều kiện cấu hình]
-    E --> F{Có bean tùy chỉnh phù hợp?}
-    F -- Có --> G[Dùng bean của ứng dụng theo điều kiện tương ứng]
-    F -- Không --> H[Đăng ký bean mặc định của provider]
-    G --> I[Spring IoC hoàn tất ApplicationContext]
+    A[Spring Boot application starts] --> B[Read classpath and configuration]
+    B --> C{Provider starter present?}
+    C -- No --> D[Skip that provider's auto-config]
+    C -- Yes --> E[Evaluate configuration conditions]
+    E --> F{Matching custom bean exists?}
+    F -- Yes --> G[Use application bean per matching condition]
+    F -- No --> H[Register default provider bean]
+    G --> I[Spring IoC completes ApplicationContext]
     H --> I
-    I --> J[Inject bean vào service]
-    J --> K[Gọi mô hình khi xử lý nghiệp vụ]
+    I --> J[Inject beans into services]
+    J --> K[Invoke model during business processing]
 ```
 
-Auto-configuration giúp giảm mã cấu hình lặp lại, nhưng không làm mất quyền kiểm soát của ứng dụng. Khi cần tùy chỉnh, ứng dụng có thể khai báo bean riêng hoặc điều chỉnh thuộc tính được hỗ trợ.
+Auto-configuration reduces repetitive configuration boilerplate without taking away the application's control. When customization is needed, the application can declare its own beans or adjust supported properties.
 
-## 5. Bean và Spring IoC quản lý đối tượng ra sao?
+## 5. How Do Beans and Spring IoC Manage Objects?
 
-Trong Spring, **bean** là đối tượng được Spring IoC container tạo, cấu hình và quản lý vòng đời. Thay vì một service tự khởi tạo mọi dependency bằng `new`, service khai báo dependency qua constructor và container cung cấp đối tượng phù hợp.
+In Spring, a **bean** is an object created, configured, and lifecycle-managed by the Spring IoC container. Instead of a service manually instantiating every dependency with `new`, the service declares its dependencies via its constructor and the container supplies the matching objects.
 
-Ví dụ, một service cần `ChatClient`:
+For example, a service needing `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -143,32 +143,32 @@ public class ProductDescriptionService {
 
     public String describe(String productName) {
         return chatClient.prompt()
-                .system("Viết mô tả sản phẩm ngắn gọn, dựa trên thông tin được cung cấp.")
-                .user("Tên sản phẩm: " + productName)
+                .system("Write a concise product description based on the provided information.")
+                .user("Product name: " + productName)
                 .call()
                 .content();
     }
 }
 ```
 
-Trong ví dụ, `ProductDescriptionService` được đăng ký nhờ `@Service`. Spring tìm bean phù hợp với kiểu `ChatClient.Builder` trong ApplicationContext và truyền vào constructor khi tạo service. Builder thường được auto-configuration của Spring AI cung cấp khi đã có chat model tương ứng và điều kiện cấu hình phù hợp.
+In the example, `ProductDescriptionService` is registered via `@Service`. Spring locates a bean matching `ChatClient.Builder` in the ApplicationContext and passes it into the constructor when creating the service. The builder is typically provided by Spring AI auto-configuration when a corresponding chat model and matching configuration conditions exist.
 
-Constructor injection có một số lợi ích:
+Constructor injection offers several benefits:
 
-- Dependency được thể hiện rõ trong chữ ký constructor.
-- Trường `final` giúp dependency không bị thay thế ngoài ý muốn sau khi khởi tạo.
-- Có thể tạo service trong unit test bằng cách truyền một dependency giả hoặc mock.
-- Ứng dụng phát hiện sớm lỗi thiếu dependency hoặc có nhiều bean không thể phân giải.
+- Dependencies are explicitly visible in the constructor signature.
+- `final` fields prevent dependencies from being accidentally replaced after initialization.
+- Services can be instantiated in unit tests by passing a fake or mock dependency.
+- Applications catch missing dependencies or unresolvable multiple-bean ambiguities early.
 
-### Vòng đời và scope
+### Lifecycle and Scope
 
-Mặc định, bean Spring có scope `singleton`: một instance được quản lý trong một ApplicationContext. Khi nhiều service inject cùng một bean singleton, container thường cung cấp cùng instance đó. Spring còn có các scope khác như `prototype`, `request` hoặc `session` trong những môi trường phù hợp.
+By default, Spring beans have `singleton` scope: one instance managed per ApplicationContext. When multiple services inject the same singleton bean, the container typically supplies that same instance. Spring also has other scopes such as `prototype`, `request`, or `session` in applicable environments.
 
-Các thành phần client và service không giữ trạng thái riêng cho từng yêu cầu thường phù hợp với cách đăng ký singleton. Dữ liệu thay đổi theo từng lần gọi nên được truyền qua tham số của phương thức thay vì lưu vào field dùng chung. Cần xem tài liệu của từng implementation trước khi tự quản lý trạng thái hoặc chia sẻ đối tượng có hành vi không an toàn khi dùng đồng thời.
+Client and service components that do not hold per-request state are generally well-suited for singleton registration. Data that varies per invocation should be passed via method parameters rather than stored in shared fields. Check each implementation's documentation before managing state yourself or sharing objects that may not be thread-safe under concurrent use.
 
-## 6. Đăng ký ChatClient thành bean riêng
+## 6. Registering ChatClient as a Dedicated Bean
 
-Nếu nhiều service cần dùng cùng một cách thiết lập mặc định, ứng dụng có thể tạo `ChatClient` bean trong một lớp `@Configuration`. Khi đó, service nhận trực tiếp client đã cấu hình thay vì tự gọi `builder.build()`.
+If multiple services need the same default setup, the application can create a `ChatClient` bean in a `@Configuration` class. Services then receive the pre-configured client directly instead of calling `builder.build()` themselves.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -181,15 +181,15 @@ public class AiClientConfiguration {
     @Bean
     ChatClient productChatClient(ChatClient.Builder builder) {
         return builder
-                .defaultSystem("Bạn hỗ trợ nhóm thương mại điện tử viết nội dung sản phẩm.")
+                .defaultSystem("You help the e-commerce team write product content.")
                 .build();
     }
 }
 ```
 
-Service có thể inject `ChatClient` bean này qua constructor. Cách làm giúp tập trung cấu hình mặc định, đặt tên client theo mục đích nghiệp vụ và giữ service gọn hơn. Tùy phiên bản Spring AI, các phương thức builder có thể thay đổi; hãy dùng API của phiên bản đã khai báo trong dự án.
+Services can inject this `ChatClient` bean via constructor. This approach centralizes default configuration, names clients by business purpose, and keeps services cleaner. Depending on the Spring AI version, builder methods may vary; use the API of the version declared in your project.
 
-Khi ứng dụng chỉ có một bean `ChatClient` phù hợp, có thể inject theo kiểu. Khi có nhiều client, nên chỉ rõ bean cần dùng bằng `@Qualifier`:
+When the application has only one matching `ChatClient` bean, it can be injected by type. When multiple clients exist, explicitly indicate which bean to use with `@Qualifier`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -208,13 +208,13 @@ public class ProductCopyService {
 }
 ```
 
-Tên trong `@Qualifier` phải khớp với tên bean được đăng ký. Có thể dùng `@Primary` để chỉ định một bean mặc định khi có nhiều ứng viên cùng kiểu, nhưng `@Qualifier` thường diễn đạt ý định rõ hơn tại điểm inject.
+The name in `@Qualifier` must match the registered bean name. You can use `@Primary` to designate a default bean when multiple candidates of the same type exist, though `@Qualifier` usually expresses intent more clearly at the injection point.
 
-## 7. Tùy chỉnh hoặc thay thế bean mặc định
+## 7. Customizing or Replacing Default Beans
 
-Auto-configuration được thiết kế để cung cấp mặc định hợp lý. Khi ứng dụng cần cách tạo model hoặc client riêng, có thể khai báo bean trong `@Configuration`. Một số cấu hình Spring Boot dùng `@ConditionalOnMissingBean` nên sẽ không tạo bean mặc định cùng kiểu khi đã có bean do ứng dụng cung cấp.
+Auto-configuration is designed to provide sensible defaults. When an application needs custom model or client construction, it can declare beans in `@Configuration`. Some Spring Boot configurations use `@ConditionalOnMissingBean` and therefore will not create a default bean of the same type when an application-provided bean already exists.
 
-Ví dụ khái quát về việc tạo một client từ một `ChatModel` đã có trong context:
+General example of creating a client from an existing `ChatModel` in the context:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -232,24 +232,24 @@ public class CustomChatClientConfiguration {
 }
 ```
 
-Đoạn mã giả định ApplicationContext có đúng một bean `ChatModel` phù hợp để inject. Nếu có nhiều model, cần chỉ định model bằng `@Qualifier` hoặc một cấu hình có tên rõ ràng. Ngoài ra, việc khai báo bean tùy chỉnh có thể khiến một phần auto-configuration tương ứng lùi lại; cần kiểm tra điều kiện cụ thể của phiên bản Spring AI đang dùng.
+This snippet assumes the ApplicationContext has exactly one matching `ChatModel` bean to inject. If multiple models exist, specify the model with `@Qualifier` or a clearly named configuration. Additionally, declaring a custom bean may cause parts of corresponding auto-configuration to back off; check the exact conditions of the Spring AI version in use.
 
-Không nên khai báo bean thay thế chỉ để lặp lại cấu hình mặc định. Chỉ tùy chỉnh khi có yêu cầu cụ thể như dùng endpoint riêng, áp dụng chính sách retry hoặc timeout riêng, chọn model theo nghiệp vụ hay tích hợp một `ChatModel` tự triển khai.
+Do not declare replacement beans just to duplicate default configuration. Customize only when there is a specific requirement such as using a custom endpoint, applying custom retry or timeout policies, selecting models per business case, or integrating a custom `ChatModel` implementation.
 
-## 8. Khi ứng dụng dùng nhiều provider hoặc nhiều ChatModel
+## 8. When an Application Uses Multiple Providers or Multiple ChatModels
 
-Một ứng dụng có thể cần nhiều model cho các mục đích khác nhau, ví dụ một model xử lý hội thoại hỗ trợ khách hàng và một model khác tóm tắt tài liệu. Khi đó, mỗi model cần được quản lý với định danh rõ ràng.
+An application may need multiple models for different purposes, such as one model handling customer support conversations and another summarizing documents. In that case, each model must be managed with a clear identifier.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Chọn starter và cấu hình riêng cho từng provider cần sử dụng.
-- Đặt tên bean có ý nghĩa nghiệp vụ hoặc thể hiện provider/model.
-- Dùng `@Qualifier` tại constructor để chọn chính xác bean cần inject.
-- Nếu muốn một ứng viên được inject mặc định, cân nhắc `@Primary` và ghi rõ lý do.
-- Tạo `ChatClient` gắn với `ChatModel` mong muốn khi cần các client phục vụ những tác vụ khác nhau.
-- Không giả định rằng mọi provider hỗ trợ cùng tham số, model options hoặc giới hạn context window.
+- Choose separate starters and configurations for each provider to be used.
+- Give beans meaningful business names or names reflecting the provider/model.
+- Use `@Qualifier` on constructors to select the exact bean to inject.
+- If you want one candidate injected by default, consider `@Primary` and document the reason clearly.
+- Create `ChatClient` instances bound to the desired `ChatModel` when clients serving different tasks are needed.
+- Do not assume all providers support the same parameters, model options, or context window limits.
 
-Ví dụ, hai service có thể inject hai client bean khác nhau:
+For example, two services can inject two different client beans:
 
 ```java
 public SupportService(
@@ -263,53 +263,53 @@ public SummarizationService(
 }
 ```
 
-Đây là phần chữ ký constructor minh họa cách chọn bean. Các bean `supportChatClient` và `summaryChatClient` cần được khai báo trong cấu hình ứng dụng và gắn với model tương ứng. Khi thiết lập nhiều provider, hãy kiểm tra điều kiện auto-configuration để tránh vô tình làm một provider lùi lại vì một bean cùng kiểu đã được tạo.
+These are constructor signature excerpts illustrating bean selection. The `supportChatClient` and `summaryChatClient` beans must be declared in application configuration and bound to their respective models. When setting up multiple providers, check auto-configuration conditions to avoid accidentally causing one provider to back off because a bean of the same type was already created.
 
-## 9. Theo dõi và chẩn đoán auto-configuration
+## 9. Monitoring and Diagnosing Auto-Configuration
 
-Khi ứng dụng không tạo được bean mong muốn, hãy kiểm tra theo thứ tự:
+When the application fails to create the expected bean, inspect in order:
 
-1. **Dependency:** starter có nằm trong runtime classpath không? Phiên bản Spring AI có tương thích với Spring Boot và các dependency khác không?
-2. **Cấu hình:** tên property có đúng với provider không? Biến môi trường có được truyền vào tiến trình ứng dụng không?
-3. **Điều kiện auto-configuration:** cấu hình provider có được áp dụng không? Có điều kiện class hoặc property nào chưa thỏa mãn không?
-4. **Bean trong context:** ứng dụng đã khai báo bean cùng kiểu khiến auto-configuration lùi lại chưa? Có nhiều bean khiến constructor injection bị mơ hồ không?
-5. **Kết nối provider:** endpoint, thông tin xác thực, quyền truy cập model và giới hạn dịch vụ có hợp lệ không?
+1. **Dependencies:** is the starter on the runtime classpath? Is the Spring AI version compatible with Spring Boot and other dependencies?
+2. **Configuration:** are property names right for the provider? Are environment variables passed to the application process?
+3. **Auto-configuration conditions:** is the provider configuration applied? Is any class or property condition unsatisfied?
+4. **Beans in context:** has the application declared a bean of the same type causing auto-configuration to back off? Are there multiple beans making constructor injection ambiguous?
+5. **Provider connectivity:** are the endpoint, credentials, model access permissions, and service limits valid?
 
-Spring Boot có thể cung cấp báo cáo điều kiện auto-configuration khi bật chế độ debug lúc khởi động. Báo cáo này giúp xác định cấu hình nào được áp dụng hoặc bị loại và lý do. Log của ứng dụng cũng cần được kiểm tra để phân biệt lỗi khởi tạo context với lỗi phát sinh khi gửi request đến provider.
+Spring Boot can provide an auto-configuration conditions report when debug mode is enabled at startup. This report helps identify which configurations were applied or excluded and why. Application logs should also be checked to distinguish context startup errors from errors occurring when sending requests to the provider.
 
-Một số tình huống thường gặp:
+Some common scenarios:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Không inject được `ChatModel` | Thiếu starter, auto-configuration không thỏa điều kiện hoặc cấu hình provider chưa đúng. | Kiểm tra dependency, property và condition report. |
-| Không inject được `ChatClient.Builder` | Chưa có chat model phù hợp hoặc auto-configuration cung cấp builder không được kích hoạt. | Kiểm tra bean `ChatModel` và cấu hình Spring AI. |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng kiểu mà không có lựa chọn rõ ràng. | Dùng `@Qualifier` hoặc `@Primary` phù hợp. |
-| Ứng dụng không khởi động vì thiếu API key | Biến môi trường hoặc property bắt buộc chưa được cung cấp. | Kiểm tra cấu hình môi trường mà không in bí mật vào log. |
-| Context khởi động nhưng gọi model thất bại | Sai endpoint, credential, model, quyền truy cập hoặc lỗi mạng/dịch vụ. | Kiểm tra response lỗi, cấu hình kết nối và trạng thái provider. |
+| Unable to inject `ChatModel` | Missing starter, unsatisfied auto-configuration conditions, or incorrect provider config. | Check dependencies, properties, and the condition report. |
+| Unable to inject `ChatClient.Builder` | No matching chat model available or builder auto-configuration not activated. | Check the `ChatModel` bean and Spring AI configuration. |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type exist without a clear selection. | Apply `@Qualifier` or `@Primary` appropriately. |
+| Application fails to start due to missing API key | Required environment variable or property has not been provided. | Check environment configuration without printing secrets to logs. |
+| Context starts but model call fails | Wrong endpoint, credentials, model, access permissions, or network/service error. | Check error response, connection settings, and provider status. |
 
-Không nên bật log nhạy cảm hoặc ghi request/response chứa dữ liệu riêng tư chỉ để chẩn đoán. Nếu cần quan sát cấu hình, chỉ ghi tên provider, tên model và trạng thái cần thiết; che API key, token xác thực và dữ liệu người dùng.
+Do not enable sensitive logging or log requests/responses containing private data solely for diagnosis. If configuration needs to be observed, log only the provider name, model name, and necessary status; mask API keys, authentication tokens, and user data.
 
-## 10. Kiểm thử cấu hình và service
+## 10. Testing Configuration and Services
 
-Có thể kiểm thử service theo hai cấp độ:
+Services can be tested at two levels:
 
-- **Unit test:** tạo service với `ChatClient` giả hoặc mock để kiểm tra logic xử lý của ứng dụng mà không gọi provider thật.
-- **Context test:** khởi tạo ApplicationContext với cấu hình phù hợp để xác minh bean được đăng ký và inject đúng. Có thể dùng cấu hình test hoặc mock bean cho những dependency không cần kết nối mạng.
+- **Unit tests:** construct the service with a fake or mock `ChatClient` to test application processing logic without calling a real provider.
+- **Context tests:** start an ApplicationContext with matching configuration to verify beans are registered and injected properly. Test configurations or mock beans can be used for dependencies that do not need network access.
 
-Kiểm thử auto-configuration tích hợp thật với provider cần quản lý credential và chi phí. Trong pipeline thông thường, nên ưu tiên test không phụ thuộc mạng; các kiểm thử gọi provider thật nên chạy có chủ đích với credential được quản lý an toàn.
+Testing real provider auto-configuration integration requires managing credentials and costs. In standard pipelines, prefer network-independent tests; tests calling real providers should run intentionally with securely managed credentials.
 
-Khi kiểm tra nhiều provider, nên xác nhận service nhận đúng bean bằng qualifier. Một context khởi động thành công chưa chứng minh API key hợp lệ, model có quyền truy cập hoặc request thực tế luôn thành công; các điều kiện đó cần được kiểm tra ở tầng tích hợp phù hợp.
+When testing multiple providers, verify services receive the right bean via qualifiers. A successfully started context does not prove the API key is valid, the model is authorized, or real requests will always succeed; those conditions must be verified at the appropriate integration layer.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Starter đưa các dependency tích hợp provider vào ứng dụng. Auto-configuration của Spring Boot đánh giá classpath, thuộc tính và bean đã có để đăng ký cấu hình mặc định. Spring IoC tạo và quản lý bean, sau đó inject chúng vào service thông qua constructor hoặc cơ chế dependency injection khác.
+Starters bring provider integration dependencies into the application. Spring Boot auto-configuration evaluates the classpath, properties, and existing beans to register default configurations. Spring IoC creates and manages beans, then injects them into services via constructors or other dependency injection mechanisms.
 
-Với Spring AI, starter provider giúp ứng dụng có implementation của `ChatModel` và các thành phần hỗ trợ. `ChatClient.Builder` có thể được auto-configuration cung cấp để tạo client. Khi cần tùy chỉnh, ứng dụng khai báo bean riêng, dùng `@Qualifier` hoặc `@Primary` để phân giải nhiều ứng viên và kiểm tra điều kiện auto-configuration trước khi thay thế cấu hình mặc định.
+With Spring AI, provider starters supply the application with a `ChatModel` implementation and supporting components. `ChatClient.Builder` can be provided by auto-configuration to build clients. When customization is needed, the application declares its own beans, uses `@Qualifier` or `@Primary` to disambiguate multiple candidates, and checks auto-configuration conditions before replacing default setups.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Starter Spring AI giải quyết phần việc nào trong tích hợp với provider?
-2. Auto-configuration dựa trên những điều kiện chính nào để đăng ký bean?
-3. Vì sao khai báo một bean tùy chỉnh có thể khiến bean mặc định của auto-configuration không được tạo?
-4. Khi có hai bean `ChatClient`, làm thế nào để service chọn đúng bean?
-5. Vì sao việc ApplicationContext khởi động thành công chưa đủ chứng minh lời gọi provider sẽ thành công?
+1. Which part of provider integration does a Spring AI starter solve?
+2. What main conditions does auto-configuration rely on to register beans?
+3. Why can declaring a custom bean prevent the default auto-configuration bean from being created?
+4. When two `ChatClient` beans exist, how does a service select the right bean?
+5. Why is a successfully started ApplicationContext not enough to prove that provider calls will succeed?

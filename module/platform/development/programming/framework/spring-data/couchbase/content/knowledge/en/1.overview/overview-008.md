@@ -1,47 +1,47 @@
-# Ví dụ xuyên suốt: ứng dụng quản lý khách hàng và đơn hàng
+# End-to-End Example: Customer and Order Management Application
 
-## 1. Mục tiêu và câu chuyện nghiệp vụ
+## 1. Objectives and Business Story
 
-Bài học thuộc chương **Tổng quan** của module **Spring Data Couchbase (SPRING_DATA_COUCHBASE)**. Thay vì học riêng từng annotation hay API, chúng ta xây một mô hình nhỏ xuyên suốt: hệ thống bán hàng cần **quản lý khách hàng, tạo đơn hàng, xem lịch sử đơn và đổi trạng thái đơn**. Qua đó, ta kết nối các khái niệm document mapping, Repository, `CouchbaseTemplate`, truy vấn SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive.
+This lesson belongs to the **Overview** chapter of the **Spring Data Couchbase (SPRING_DATA_COUCHBASE)** module. Instead of studying each annotation or API in isolation, we build a cohesive mini-model end to end: a retail system that needs to **manage customers, create orders, view order history, and update order status**. Through it, we connect document mapping, Repositories, `CouchbaseTemplate`, SQL++ queries, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive programming.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế ranh giới giữa document khách hàng và document đơn hàng theo vòng đời nghiệp vụ.
-- Đặt document ID và phân chia bucket, scope, collection có chủ đích.
-- Ánh xạ Java class sang JSON document với Spring Data Couchbase; tạo Repository và service phù hợp.
-- Phân biệt `findById` theo KV với truy vấn lịch sử đơn hàng theo SQL++ và index.
-- Phát hiện lost update bằng `@Version`/CAS khi hai nhân viên cùng sửa một đơn.
-- Giải thích khi nào cần transaction đa document, lúc nào TTL phù hợp, và lý do có thể chọn API reactive.
-- Nhận biết các rủi ro production: tính duy nhất email, tính tiền, xác thực, consistency, phân trang và khả năng quan sát.
+- Design boundaries between customer documents and order documents according to business lifecycles.
+- Deliberately choose document IDs and organize buckets, scopes, and collections.
+- Map Java classes to JSON documents with Spring Data Couchbase, and create appropriate Repositories and services.
+- Distinguish KV-based `findById` from SQL++ and index-backed order-history queries.
+- Detect lost updates with `@Version`/CAS when two staff members edit the same order concurrently.
+- Explain when multi-document transactions are required, when TTL fits, and why reactive APIs might be chosen.
+- Spot production risks: email uniqueness, monetary calculations, authorization, consistency, pagination, and observability.
 
-**Phạm vi ví dụ:** Hệ thống chỉ quản lý khách hàng và đơn, không xây toàn bộ nghiệp vụ tồn kho, thanh toán hay vận chuyển. Các đoạn mã Java nhằm minh họa luồng thiết kế trong một dự án Spring Boot tương thích; cần hoàn thiện kiểm thử tích hợp, quản lý lỗi, phân quyền và cấu hình phiên bản trước khi dùng production.
+**Example scope:** The system only manages customers and orders; it does not implement full inventory, payment, or shipping workflows. The Java snippets illustrate design flow inside a compatible Spring Boot project; integration tests, error handling, authorization, and version-specific configuration must be completed before production use.
 
-## 2. Yêu cầu nghiệp vụ và đường truy cập cần tối ưu
+## 2. Business Requirements and Access Paths to Optimize
 
-Giả sử nhóm sản phẩm đưa ra các chức năng:
+Suppose the product team defines these capabilities:
 
-| Mã | Chức năng | Đầu vào | Đường truy cập mong muốn |
+| Code | Feature | Input | Desired Access Path |
 | --- | --- | --- | --- |
-| UC1 | Đăng ký khách hàng | Họ tên, email | Tạo document với ID mới |
-| UC2 | Xem hồ sơ | Customer ID | KV theo document key |
-| UC3 | Tìm khách theo email | Email | SQL++ theo field và secondary index |
-| UC4 | Tạo đơn hàng | Customer ID, danh sách SKU/số lượng | Đọc khách theo key, kiểm tra nghiệp vụ, tạo một document đơn |
-| UC5 | Xem chi tiết đơn | Order ID | KV theo document key |
-| UC6 | Xem lịch sử đơn | Customer ID, phân trang | SQL++ theo customer ID + ngày tạo |
-| UC7 | Xác nhận đơn | Order ID và trạng thái hiện tại | Đọc–đổi–ghi với CAS/optimistic locking |
-| UC8 | Quản lý session tạm | Session ID | KV + expiry/TTL |
+| UC1 | Register customer | Full name, email | Create document with new ID |
+| UC2 | View profile | Customer ID | KV by document key |
+| UC3 | Find customer by email | Email | SQL++ by field and secondary index |
+| UC4 | Place order | Customer ID, list of SKU/quantity | Read customer by key, validate rules, create one order document |
+| UC5 | View order details | Order ID | KV by document key |
+| UC6 | View order history | Customer ID, pagination | SQL++ by customer ID + creation timestamp |
+| UC7 | Confirm order | Order ID and current status | Read–modify–write with CAS/optimistic locking |
+| UC8 | Manage temporary session | Session ID | KV + expiry/TTL |
 
-Ba câu hỏi quan trọng từ đầu:
+Three critical questions upfront:
 
-1. **Có biết khóa chính xác không?** UC2 và UC5 nên đọc KV; không cần SQL++ chỉ để tìm một document đã có ID.
-2. **Có cần lọc/sắp xếp nhiều document không?** UC3 và UC6 cần SQL++, chỉ mục và chiến lược phân trang.
-3. **Có thể có hai request cùng ghi không?** UC7 cần CAS; nếu một thao tác tác động **nhiều document**, phải xác định thêm transaction hoặc workflow bù trừ.
+1. **Is the exact key known?** UC2 and UC5 should use KV reads; there is no need for SQL++ just to fetch a document whose ID is known.
+2. **Do we need to filter/sort multiple documents?** UC3 and UC6 require SQL++, indexes, and a pagination strategy.
+3. **Can two requests write concurrently?** UC7 needs CAS; if one operation touches **multiple documents**, also define transactions or compensating workflows.
 
-Đây là thiết kế hướng theo **access pattern**: mỗi API phải giải thích được vì sao dùng cơ chế truy cập đó.
+This is **access-pattern-driven design**: every API should be able to justify why it uses its chosen access mechanism.
 
-## 3. Chọn bucket, scope, collection và document ID
+## 3. Choosing Bucket, Scope, Collection, and Document IDs
 
-Giả sử cluster có bucket `shop`; trong đó:
+Suppose the cluster has bucket `shop`, organized as:
 
 ~~~mermaid
 flowchart TB
@@ -57,33 +57,33 @@ flowchart TB
     SES --> SD["ID: session::<opaque-id>"]
 ~~~
 
-Tên trên là **thiết kế minh họa**, không phải tài nguyên Spring Data tự tạo ra. Bucket/scope/collection cần được tạo và cấp quyền tại Couchbase phù hợp với môi trường. Một document được xác định bởi **bucket + scope + collection + ID**; hai collection có thể cùng chuỗi ID nhưng không đại diện cùng một document.
+The names above are an **illustrative design**, not resources Spring Data provisions automatically. Buckets, scopes, and collections must be created and granted permissions in Couchbase for each environment. A document is uniquely identified by **bucket + scope + collection + ID**; two collections can share an ID string without representing the same document.
 
-### 3.1. Chọn ID theo nhu cầu đọc
+### 3.1. Choosing IDs for Read Patterns
 
-| Entity | Document ID ví dụ | Quy ước |
+| Entity | Example Document ID | Convention |
 | --- | --- | --- |
-| Khách hàng | `customer::c-1001` | Định danh bất biến do hệ thống cấp |
-| Đơn hàng | `order::ord-5001` | ID duy nhất cho từng đơn |
-| Session | `session::opaque-random-value` | Định danh ngẫu nhiên, khó đoán |
+| Customer | `customer::c-1001` | System-issued immutable identifier |
+| Order | `order::ord-5001` | Unique ID per order |
+| Session | `session::opaque-random-value` | Unpredictable random identifier |
 
-Tiền tố `customer::` và `order::` là **quy ước ứng dụng** để phân biệt loại khóa, không phải cấu trúc bắt buộc của Couchbase. Không dùng email làm khóa khách hàng vì email có thể đổi; không đưa bí mật hay dữ liệu nhạy cảm vào ID. Trong thực tế có thể tạo ID bằng UUID/ULID hoặc dịch vụ cấp ID, miễn đáp ứng tính duy nhất và ổn định.
+Prefixes like `customer::` and `order::` are **application conventions** to distinguish key types, not mandatory Couchbase syntax. Never use email as a customer key because emails can change; never embed secrets or sensitive data in IDs. In practice, IDs can be generated via UUID/ULID or an ID generator service as long as they remain unique and stable.
 
-### 3.2. Vì sao tách khách hàng và đơn hàng?
+### 3.2. Why Separate Customers and Orders?
 
-Khách hàng có thể có hàng nghìn đơn hàng theo năm. Nếu embed tất cả đơn vào một JSON document khách hàng, document sẽ tăng liên tục, gây tốn chi phí đọc/ghi và tăng tranh chấp cập nhật. Vì thế:
+A customer may place thousands of orders over the years. Embedding every order inside a single customer JSON document would cause unbounded growth, high read/write overhead, and heavy update contention. Therefore:
 
-- **Customer document** chứa hồ sơ và các thuộc tính có vòng đời tương đối ổn định.
-- **Order document** tồn tại độc lập, chứa `customerId` để tìm các đơn của khách.
-- **Order lines** thường được **embed trong đơn hàng** như bản chụp SKU, số lượng và đơn giá tại thời điểm đặt. Khi tên hoặc giá hiện tại của sản phẩm thay đổi, đơn cũ vẫn thể hiện lịch sử đã chốt.
+- **Customer document** holds profile details and attributes with relatively stable lifecycles.
+- **Order document** exists independently and includes `customerId` to look up a customer's orders.
+- **Order lines** are typically **embedded inside the order** as a snapshot of SKU, quantity, and unit price at checkout time. When a product's current name or price changes later, historical orders preserve the finalized snapshot.
 
-Couchbase không tự áp đặt khóa ngoại giữa `Order.customerId` và metadata key của Customer. Service phải kiểm tra khách hàng và quyết định chính sách khi khách bị vô hiệu hóa/xóa. SQL++ có thể truy vấn liên quan nhiều document, nhưng không nên dùng JOIN thay cho quyết định ranh giới aggregate.
+Couchbase does not automatically enforce a foreign key between `Order.customerId` and Customer metadata keys. Services must verify the customer and define policies for deactivated/deleted customers. SQL++ can query across multiple documents, but JOINs should not substitute for proper aggregate boundaries.
 
-## 4. Hai JSON document và dữ liệu bất biến
+## 4. Two JSON Documents and Data Invariants
 
-### 4.1. Document khách hàng
+### 4.1. Customer Document
 
-Địa chỉ: `shop.crm.customers`; metadata ID: `customer::c-1001`.
+Location: `shop.crm.customers`; metadata ID: `customer::c-1001`.
 
 ~~~json
 {
@@ -98,11 +98,11 @@ Couchbase không tự áp đặt khóa ngoại giữa `Order.customerId` và met
 }
 ~~~
 
-Document ID là metadata, **không bắt buộc phải có field `id` bên trong JSON**. JSON thực tế do Spring Data Couchbase ghi có thể chứa metadata loại Java entity, chẳng hạn một trường phân biệt kiểu, tùy converter và cấu hình.
+The document ID is metadata, **so an `id` field does not have to appear inside the JSON**. Actual JSON written by Spring Data Couchbase may contain entity-type metadata, such as a type discriminator field, depending on converters and configuration.
 
-### 4.2. Document đơn hàng
+### 4.2. Order Document
 
-Địa chỉ: `shop.sales.orders`; metadata ID: `order::ord-5001`.
+Location: `shop.sales.orders`; metadata ID: `order::ord-5001`.
 
 ~~~json
 {
@@ -118,22 +118,22 @@ Document ID là metadata, **không bắt buộc phải có field `id` bên trong
 }
 ~~~
 
-**Chọn kiểu tiền:** Với VND không có phần thập phân trong ví dụ, dùng `long` chứa số đơn vị VND; không dùng `double` cho tiền. Trong hệ thống nhiều loại tiền, nên dùng đơn vị nhỏ nhất của từng loại hoặc kiểu decimal theo hợp đồng dữ liệu rõ ràng, cùng quy tắc làm tròn.
+**Choosing monetary types:** For VND with no fractional units in this example, use `long` holding integer VND units; never use `double` for money. In multi-currency systems, use each currency's minor units or a decimal type with an explicit data contract and rounding rules.
 
-**Dữ liệu nguồn có thẩm quyền:** Client chỉ nên gửi SKU và số lượng. `unitPriceVnd` phải được lấy từ nguồn giá do server tin cậy, vì chấp nhận đơn giá do trình duyệt tự gửi có thể tạo đơn sai tiền. Bài này giả định một bước định giá nội bộ đã được thực hiện trước khi lưu Order.
+**Authoritative source data:** Clients should only submit SKUs and quantities. `unitPriceVnd` must come from a trusted server-side pricing source, because accepting browser-submitted unit prices allows tampered order totals. This lesson assumes an internal pricing step runs before saving the Order.
 
 ~~~mermaid
 flowchart LR
     HTTP["HTTP: customerId, SKU, quantity"] --> VALID["Validation & authorization"]
     VALID --> PR["Server-side price lookup"]
-    PR --> CALC["Tính tổng và tạo snapshot lines"]
+    PR --> CALC["Compute total and create line snapshots"]
     CALC --> REP["OrderRepository.save"]
-    REP --> CB[("Order document trong Couchbase")]
+    REP --> CB[("Order document in Couchbase")]
 ~~~
 
-## 5. Cấu hình Spring Boot và mapping tới collection
+## 5. Spring Boot Configuration and Collection Mapping
 
-Ví dụ phụ thuộc cho Gradle:
+Example Gradle dependencies:
 
 ~~~groovy
 dependencies {
@@ -142,7 +142,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình kết nối minh họa:
+Illustrative connection configuration:
 
 ~~~yaml
 spring:
@@ -155,9 +155,9 @@ spring:
       bucket-name: shop
 ~~~
 
-Đây là placeholder; thông tin đăng nhập thực cần đến từ environment/secret. Mọi collection và index phải được chuẩn bị trên cluster, cùng quyền truy cập phù hợp. Spring Boot/Spring Data có khác biệt cấu hình theo phiên bản, nên cần kiểm tra tài liệu tương ứng.
+These are placeholders; real credentials must come from environment variables or a secret manager. All collections and indexes must be provisioned on the cluster with appropriate permissions. Spring Boot/Spring Data configuration properties vary across versions, so verify against your stack's documentation.
 
-Với các phiên bản Spring Data Couchbase hỗ trợ mapping theo scope và collection, có thể dùng annotation trên entity:
+With Spring Data Couchbase versions supporting scope and collection mapping, you can annotate the entity:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Document;
@@ -168,15 +168,15 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 @Scope("crm")
 @Collection("customers")
 public class CustomerDocument {
-    // Các field được trình bày ở phần sau.
+    // Fields are shown in the following section.
 }
 ~~~
 
-Tương tự, Order dùng `@Scope("sales")` và `@Collection("orders")`. Nếu phiên bản đang dùng có quy tắc mapping khác, phải điều chỉnh configuration/annotation tương ứng. **Chỉ đặt `bucket-name: shop` không tự chuyển mọi entity sang `crm.customers` hoặc `sales.orders`.**
+Similarly, Order uses `@Scope("sales")` and `@Collection("orders")`. If your version uses different mapping rules, adjust configuration/annotations accordingly. **Setting only `bucket-name: shop` does not automatically route entities to `crm.customers` or `sales.orders`.**
 
-## 6. Xây entity CustomerDocument
+## 6. Building the `CustomerDocument` Entity
 
-Ví dụ Java entity được ánh xạ sang collection khách hàng:
+Example Java entity mapped to the customers collection:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -240,16 +240,16 @@ public class CustomerDocument {
 }
 ~~~
 
-- `@Document` đánh dấu kiểu Java để Spring Data Couchbase mapping.
-- `@Id` là metadata document key; `@Field` ánh xạ field dữ liệu sang JSON.
-- `@Version` cho phép optimistic locking dựa trên **CAS** của Couchbase. Đây là metadata do server quản lý, không phải cột version JPA hoặc bộ đếm do code tự tăng.
-- `status` và `tier` là **giá trị nghiệp vụ**. Nên có quy ước hằng/enum rõ để tránh sai chính tả; ví dụ đơn giản dùng String nhằm tập trung vào truy cập dữ liệu.
+- `@Document` marks the Java class for Spring Data Couchbase mapping.
+- `@Id` represents document key metadata; `@Field` maps data fields to JSON.
+- `@Version` enables optimistic locking backed by Couchbase **CAS**. This is server-managed metadata, not a JPA version column or an application-incremented counter.
+- `status` and `tier` are **business values**. Define clear constants or enums in real projects to prevent typos; the simple example uses Strings to focus on data access.
 
-Có thể dùng class immutable, record hoặc custom converter tùy phiên bản Spring Data và chiến lược mapping. Ví dụ trên dùng constructor không tham số cùng getter/setter để diễn đạt dễ hiểu.
+You can use immutable classes, records, or custom converters depending on Spring Data version and mapping strategy. The example above uses a no-arg constructor and getters/setters for clarity.
 
-## 7. Xây entity OrderDocument và OrderLine
+## 7. Building `OrderDocument` and `OrderLine` Entities
 
-Order là aggregate riêng, chứa danh sách dòng hàng ngay trong một document.
+Order is a separate aggregate embedding its line items inside one document.
 
 ~~~java
 import java.util.List;
@@ -352,11 +352,11 @@ public class OrderLine {
 }
 ~~~
 
-Trong dự án Java, đặt `OrderLine` trong file riêng, hoặc dùng nested static class theo thiết kế codebase. Khi ghi Order, `lines` được serialize thành JSON array lồng nhau. `createdAt` trong ví dụ là chuỗi ISO 8601 theo UTC, chẳng hạn `2026-11-25T03:10:00Z`; dùng định dạng **cố định, chuẩn hóa** để truy vấn và sắp xếp theo thời gian. Nếu chọn kiểu `Instant`, phải xác nhận converter, format lưu trữ và index của stack.
+In a Java project, put `OrderLine` in its own file or make it a nested static class per codebase conventions. When saving an Order, `lines` serializes as a nested JSON array. `createdAt` in the example is a UTC ISO 8601 string such as `2026-11-25T03:10:00Z`; use a **fixed, normalized** format for chronological queries and sorting. If you use `Instant`, verify converters, stored representation, and indexes for your stack.
 
-**Phân biệt tính nguyên tử:** cập nhật các field trong một document Order là thao tác ở phạm vi một document. Việc cập nhật Order và trừ Stock ở một document khác cần kế hoạch consistency/transaction riêng, dù tất cả đều là Spring Data entities.
+**Atomicity distinction:** updating fields within a single Order document is a single-document operation. Updating an Order while deducting Stock in another document requires an explicit consistency/transaction plan, even though both are Spring Data entities.
 
-## 8. Định nghĩa Repository và tách KV khỏi SQL++
+## 8. Defining Repositories and Separating KV from SQL++
 
 ~~~java
 import java.util.List;
@@ -381,17 +381,17 @@ public interface OrderRepository
 }
 ~~~
 
-Spring Data hiện thực phần lớn các phương thức này từ interface:
+Spring Data implements most of these methods from the interfaces:
 
-- `customers.findById("customer::c-1001")` là **lookup theo document ID**, thường đi qua Data Service/KV và không cần secondary index.
-- `customers.findByEmail("an@example.com")` là **derived query theo thuộc tính JSON**, thường dùng SQL++ và index.
-- `orders.findByCustomerIdOrderByCreatedAtDesc("c-1001")` tìm nhiều đơn rồi sắp xếp theo ngày; cần SQL++ và index phù hợp.
+- `customers.findById("customer::c-1001")` is a **document ID lookup**, typically routed through Data Service/KV without a secondary index.
+- `customers.findByEmail("an@example.com")` is a **derived query on a JSON attribute**, typically using SQL++ and an index.
+- `orders.findByCustomerIdOrderByCreatedAtDesc("c-1001")` finds multiple orders and sorts by timestamp; it requires SQL++ and a matching index.
 
-Phương thức lịch sử đơn trả `List` để minh họa cú pháp. Với hệ thống thực, **không lấy toàn bộ lịch sử không giới hạn**; dùng phân trang/`Pageable` hoặc query có `LIMIT` cùng chính sách tiếp tục trang được kiểm thử. Với dữ liệu thay đổi liên tục, offset pagination có thể lặp/bỏ sót item, nên cân nhắc keyset/cursor theo thứ tự ổn định.
+The order-history method returns `List` to keep syntax concise. In production, **never load unbounded order history**; use pagination/`Pageable` or `LIMIT` queries with a tested continuation strategy. With continuously changing datasets, offset pagination can repeat or skip rows, so consider keyset/cursor pagination with a deterministic tie-breaker.
 
-## 9. Luồng UC1–UC3: tạo, đọc và tìm khách hàng
+## 9. Flows UC1–UC3: Creating, Reading, and Searching Customers
 
-### 9.1. Tạo khách với ID mới
+### 9.1. Creating a Customer with a New ID
 
 ~~~java
 import java.util.List;
@@ -436,11 +436,11 @@ public class CustomerService {
 }
 ~~~
 
-Ví dụ `register` đặt ID random để giảm nguy cơ tạo trùng. Cần thêm validation cho email/họ tên, chống input quá dài và xử lý exception/response ở Controller. `updateEmail` dùng `@Version` để phát hiện optimistic locking conflict khi có request khác sửa cùng document; không được retry bằng cách ghi đè tùy tiện.
+`register` assigns a random ID to reduce collision risk. Add input validation for email and full name, guard against oversized inputs, and map exceptions cleanly in the Controller. `updateEmail` uses `@Version` to detect optimistic locking conflicts if another request modifies the same document concurrently; never retry by overwriting blindly.
 
-**Quy tắc email duy nhất là yêu cầu nghiệp vụ riêng.** `findByEmail` và secondary index thông thường **không tự bảo đảm unique email**. Nếu email là định danh duy nhất bắt buộc, cần thiết kế tạo/cập nhật email an toàn trước cạnh tranh, chẳng hạn document ánh xạ email đã chuẩn hóa → customer ID với thao tác tạo có điều kiện và cơ chế xử lý nhiều document phù hợp. Đừng dùng mẫu “query chưa thấy email rồi save” để kết luận chắc chắn không trùng, vì hai request có thể cùng qua bước kiểm tra.
+**Email uniqueness is a separate business rule.** `findByEmail` and a regular secondary index **do not automatically guarantee unique emails**. If email must be unique, design race-safe email creation/updates—for example, a normalized email-to-customer-ID mapping document created conditionally alongside appropriate multi-document coordination. Never rely on "query finds no email, then save" to prevent duplicates, because two requests can both pass the query check concurrently.
 
-### 9.2. Một request GET theo key
+### 9.2. A Key-Based GET Request
 
 ~~~text
 GET /customers/c-1001
@@ -449,13 +449,13 @@ CustomerController
   -> CustomerService.findById("c-1001")
   -> CustomerRepository.findById("customer::c-1001")
   -> Spring Data mapping -> SDK KV get
-  -> Couchbase trả document JSON + metadata
+  -> Couchbase returns JSON document + metadata
   -> Java CustomerDocument -> HTTP response
 ~~~
 
-Nếu không có document, chuyển thành HTTP 404 theo hợp đồng API; không trả lỗi kết nối database như 404. Ngoài ra, ID khách hàng đến từ URL phải được xác thực và phân quyền trước khi trả hồ sơ.
+If no document exists, translate to HTTP 404 per API contract; never report database connectivity failures as 404. Also authenticate and authorize the caller for the requested customer ID before returning profile data.
 
-### 9.3. Tìm theo email khác hoàn toàn GET theo key
+### 9.3. Searching by Email Differs Fundamentally from Key-Based GET
 
 ~~~sql
 SELECT META(c).id AS documentId, c.fullName, c.email, c.status
@@ -463,18 +463,18 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.email = $email;
 ~~~
 
-Index minh họa:
+Illustrative index:
 
 ~~~sql
 CREATE INDEX ix_customers_email
 ON `shop`.`crm`.`customers`(email);
 ~~~
 
-Truy vấn SQL++ trên minh họa ý tưởng, **không phải nguyên văn query Spring Data Repository chắc chắn sinh**. Query của Spring Data có thể bổ sung điều kiện metadata type/discriminator để mapping. Xác nhận kế hoạch với `EXPLAIN`, kiểm tra độ chọn lọc và test trên dữ liệu đại diện. Truyền email dưới dạng **tham số**, không ghép SQL++ từ input.
+The SQL++ query above illustrates the concept and is **not guaranteed to match verbatim what Spring Data Repository generates**. Spring Data queries may add type/discriminator predicates for mapping. Verify the execution plan with `EXPLAIN`, check selectivity, and test against representative data. Pass email as a **query parameter**, never via string concatenation.
 
-## 10. Luồng UC4: tạo đơn hàng từ yêu cầu người dùng
+## 10. Flow UC4: Placing an Order from a User Request
 
-Đây là luồng liên kết Customer và Order nhưng chưa cập nhật tồn kho. Request minh họa:
+This flow links Customer and Order without yet updating inventory. Illustrative request:
 
 ~~~http
 POST /customers/c-1001/orders
@@ -488,7 +488,7 @@ Content-Type: application/json
 }
 ~~~
 
-Request không chứa `unitPriceVnd` hoặc `totalVnd` để client không có quyền tự định giá. Một service định giá nội bộ (không triển khai trong ví dụ này) tạo các `OrderLine` với đơn giá tin cậy. Luồng nghiệp vụ:
+The request omits `unitPriceVnd` and `totalVnd` so clients cannot dictate prices. An internal pricing service (omitted from this example) produces `OrderLine` entries with trusted unit prices. Business flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -502,19 +502,19 @@ sequenceDiagram
     S->>CR: findById(customerKey)
     CR->>DB: KV get customer
     DB-->>CR: CustomerDocument
-    S->>S: Kiểm tra tồn tại, ACTIVE, quyền
-    S->>PR: Báo giá SKU/số lượng phía server
-    PR-->>S: Các OrderLine đã định giá
-    S->>S: Tính tổng bằng số nguyên
+    S->>S: Check existence, ACTIVE status, permissions
+    S->>PR: Server-side SKU/quantity pricing
+    PR-->>S: Priced OrderLines
+    S->>S: Compute total using integer math
     S->>OR: save(new OrderDocument)
     OR->>DB: KV write order
-    DB-->>OR: Kết quả ghi
-    S-->>C: Order ID và trạng thái CREATED
+    DB-->>OR: Write result
+    S-->>C: Order ID and CREATED status
 ~~~
 
-### 10.1. Tính tổng bằng số nguyên và chống tràn
+### 10.1. Integer Math and Overflow Protection
 
-Một utility tính tổng:
+A utility for computing totals:
 
 ~~~java
 import java.util.List;
@@ -547,11 +547,11 @@ public final class OrderTotals {
 }
 ~~~
 
-`Math.multiplyExact` và `Math.addExact` phát hiện tràn `long` bằng exception thay vì âm thầm tạo tổng sai. Service định giá cần bảo đảm giá không âm, đồng tiền, chính sách giảm giá, thuế và phí được thống nhất. Với hệ thống có nhiều currency, phải tính tổng theo từng đơn vị thích hợp, không cộng nhầm các currency.
+`Math.multiplyExact` and `Math.addExact` catch `long` overflow with an exception rather than silently producing a corrupted total. The pricing service must guarantee non-negative prices, consistent currencies, discounts, taxes, and fees. In multi-currency systems, sum per currency using appropriate units without mixing currencies.
 
-### 10.2. Service tạo Order
+### 10.2. Order Creation Service
 
-Để giữ ví dụ ngắn và tập trung vào persistence, `placeOrder` dưới đây nhận **danh sách OrderLine đã được hệ thống định giá tin cậy**, không nhận trực tiếp nội dung chưa xác thực từ HTTP.
+To keep the example concise and focused on persistence, `placeOrder` below accepts a **trusted, pre-priced list of `OrderLine` items**, not unvalidated HTTP payloads directly.
 
 ~~~java
 import java.time.Instant;
@@ -605,36 +605,36 @@ public class OrderService {
 }
 ~~~
 
-**Hai giới hạn của ví dụ:**
+**Two limitations of this example:**
 
-1. Việc khách đang `ACTIVE` tại thời điểm đọc **không tự đảm bảo** trạng thái đó vẫn không đổi ở mọi thời điểm kế tiếp. Nếu quy tắc nghiệp vụ bắt buộc kiểm tra nguyên tử giữa nhiều document, phải thiết kế transaction/điều kiện phù hợp.
-2. Nếu client retry `POST` sau timeout, code tạo UUID mới và **có thể tạo hai đơn**. Production nên thiết kế **idempotency key** cho yêu cầu tạo đơn, lưu trạng thái xử lý và xử lý xung đột tạo cùng yêu cầu. Không dựa vào việc một lần gọi trả timeout để kết luận chưa ghi.
+1. Observing the customer as `ACTIVE` at read time **does not guarantee** that status remains unchanged at every subsequent moment. If business rules require atomic verification across multiple documents, design an appropriate transaction/conditional check.
+2. If a client retries `POST` after a timeout, the code generates a new UUID and **can create duplicate orders**. Production systems should use an **idempotency key** on order creation, store request status, and handle duplicate requests cleanly. Never assume a timed-out request did not write.
 
-Ngoài ra, đối tượng `trustedPricedLines` phải là kết quả snapshot được sao chép/đóng băng theo quy tắc nghiệp vụ để tránh thành phần khác sửa số lượng hoặc giá sau khi tính tổng.
+Also ensure `trustedPricedLines` is an immutable/defensively copied snapshot per business rules so another component cannot alter quantities or prices after total calculation.
 
-## 11. Luồng UC5–UC6: xem chi tiết và lịch sử đơn
+## 11. Flows UC5–UC6: Viewing Order Details and Order History
 
-### 11.1. Xem chi tiết đơn theo ID
+### 11.1. Viewing Order Details by ID
 
 ~~~text
 GET /orders/ord-5001
   -> OrderService.getOrder("ord-5001")
   -> OrderRepository.findById("order::ord-5001")
-  -> KV get trong shop.sales.orders
+  -> KV get in shop.sales.orders
   -> OrderDocument
 ~~~
 
-Với order ID đã biết, **không cần secondary index**. Tuy nhiên, tầng HTTP phải kiểm tra người dùng có quyền xem đơn; việc biết ID không tự cấp quyền.
+When the order ID is known, **no secondary index is required**. Still, the HTTP layer must verify the caller is authorized to view the order; knowing an ID does not grant permission.
 
-### 11.2. Lịch sử đơn theo khách hàng dùng SQL++
+### 11.2. Customer Order History Using SQL++
 
-Với yêu cầu:
+For a request such as:
 
 ~~~text
 GET /customers/c-1001/orders?limit=20
 ~~~
 
-Ta cần lọc `customerId` và sắp theo `createdAt`. SQL++ minh họa:
+We filter by `customerId` and sort by `createdAt`. Illustrative SQL++:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -646,39 +646,39 @@ ORDER BY o.createdAt DESC, META(o).id DESC
 LIMIT 20;
 ~~~
 
-Index khởi đầu minh họa:
+Illustrative starter index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Điều kiện `customerId` là **field body của Order**, khác với metadata ID. Đây là đường SQL++/Query Service; index, phân trang, projection và `ORDER BY` phải được kiểm tra trong `EXPLAIN`. Nếu muốn tối ưu cả sắp xếp theo ID làm tie-breaker, cần đối chiếu query plan và khả năng index cụ thể; index trên chỉ là điểm xuất phát.
+Here `customerId` is an **Order body field**, distinct from the metadata ID. This runs through SQL++/Query Service; indexes, pagination, projections, and `ORDER BY` must be verified with `EXPLAIN`. If you also want to optimize sorting with ID as a tie-breaker, inspect the query plan and index capabilities; the index above is only a starting point.
 
-Câu SQL++ trên chỉ lấy một số field nhằm trình bày danh sách; để ánh xạ đầy đủ thành `OrderDocument`, Spring Data có thể cần projection/metadata bổ sung. Không đưa query projection này vào `@Query` rồi mặc định mapper luôn tái tạo đủ `lines` và mọi field. Có thể trả DTO riêng cho danh sách, còn chi tiết đọc KV theo ID.
+The SQL++ query above projects a subset of fields for a list view; mapping a full `OrderDocument` in Spring Data may require additional fields or metadata. Do not drop a partial projection into `@Query` and assume the mapper always reconstructs `lines` and every field. Returning a dedicated list DTO while fetching details via KV by ID is a clean alternative.
 
-### 11.3. Quy tắc phân trang
+### 11.3. Pagination Rules
 
-- Giới hạn kích thước trang ngay ở truy vấn, không đọc toàn bộ lịch sử rồi `subList` trong Java.
-- Sắp xếp phải ổn định, nên có tiêu chí phụ khi nhiều đơn cùng thời gian tạo.
-- Phân trang kiểu `OFFSET` đơn giản nhưng có thể chậm ở vị trí sâu và lặp/bỏ sót dữ liệu khi có đơn mới chèn vào.
-- Với feed lớn, cân nhắc keyset pagination theo `createdAt` và ID, có cursor đủ thông tin và kiểm thử index tương ứng.
-- Không để client tùy ý yêu cầu số lượng không giới hạn.
+- Enforce page limits directly in the query; never load the full history into Java and call `subList`.
+- Sorting must be deterministic, using a secondary tie-breaker when multiple orders share the same timestamp.
+- `OFFSET`-based pagination is simple, but can degrade at deep offsets and duplicate/skip rows when new orders arrive.
+- For large feeds, consider keyset pagination on `createdAt` and ID with an explicit cursor and matching index tests.
+- Never allow clients to request unbounded page sizes.
 
-## 12. Luồng UC7: xác nhận đơn và xung đột CAS
+## 12. Flow UC7: Confirming an Order and CAS Conflicts
 
-Giả sử đơn ở trạng thái `CREATED`. Hai nhân viên đồng thời bấm “Xác nhận”. Nếu không có cơ chế version, request thứ hai có thể ghi dựa trên dữ liệu cũ.
+Suppose an order is in `CREATED` state. Two staff members click "Confirm" simultaneously. Without versioning, the second request can overwrite based on stale state.
 
 ~~~text
-T0: A đọc order::ord-5001 (CAS = V1; status = CREATED)
-T1: B đọc order::ord-5001 (CAS = V1; status = CREATED)
-T2: A đổi status = CONFIRMED, save -> thành công, CAS = V2
-T3: B đổi status = CONFIRMED, save với V1 -> xung đột CAS
+T0: A reads order::ord-5001 (CAS = V1; status = CREATED)
+T1: B reads order::ord-5001 (CAS = V1; status = CREATED)
+T2: A sets status = CONFIRMED, save -> succeeds, CAS = V2
+T3: B sets status = CONFIRMED, save with V1 -> CAS conflict
 ~~~
 
-Với `@Version`, Spring Data Couchbase có thể phát hiện thay đổi concurrent trên cùng document. Đây là **optimistic locking**. Bản thân CAS không ngăn hai request khác nhau tạo hai đơn mới nếu mỗi request tạo ID khác; vấn đề đó cần idempotency ở chức năng tạo đơn.
+With `@Version`, Spring Data Couchbase detects concurrent changes to the same document. This is **optimistic locking**. CAS itself does not prevent two separate requests from creating two brand-new orders with different IDs; that requires idempotency on order creation.
 
-Ví dụ service cập nhật:
+Update service method example:
 
 ~~~java
 public OrderDocument confirmOrder(String rawOrderId) {
@@ -697,59 +697,59 @@ public OrderDocument confirmOrder(String rawOrderId) {
 }
 ~~~
 
-Đặt method này trong `OrderService` đã có field `orders`. Khi một request gặp optimistic locking exception:
+Place this method in `OrderService`, which already holds `orders`. When a request hits an optimistic locking exception:
 
-1. Nếu API yêu cầu thao tác do người dùng chủ động xác nhận, thường trả **HTTP 409 Conflict** hoặc thông báo đơn đã bị thay đổi.
-2. Nếu nghiệp vụ cho phép retry, phải đọc lại document, đánh giá trạng thái mới rồi áp dụng lại thay đổi; **không retry vô hạn với entity cũ**.
-3. Tránh đặt lời gọi thanh toán/gửi email ở giữa đoạn có thể retry, vì retry có thể nhân đôi tác dụng phụ. Có thể tách bằng outbox/idempotent consumer nếu cần.
+1. If the action requires explicit user confirmation, typically return **HTTP 409 Conflict** or notify the user that the order was modified.
+2. If business rules allow retrying, re-read the document, re-evaluate the new state, and reapply the transition; **never retry endlessly with the stale entity**.
+3. Avoid placing payment calls or emails inside a retryable block, as retries could duplicate side effects. Decouple with outbox/idempotent consumers where needed.
 
-**Một document cập nhật nguyên tử không đồng nghĩa một workflow nhiều document đã nguyên tử.** Cần phân biệt CAS với transaction.
+**An atomic single-document update does not make a multi-document workflow atomic.** Keep CAS distinct from transactions.
 
-## 13. Khi nào cần transaction đa document?
+## 13. When Are Multi-Document Transactions Needed?
 
-Mô hình hiện tại tạo một Order document sau khi đọc Customer; nếu chỉ có đúng một ghi Order, đó là một mutation trên document đơn. Nhưng một hệ thống thực có thể cần:
+The current model creates one Order document after reading the Customer; if only one Order write occurs, that is a single-document mutation. Yet a real system might require:
 
 ~~~text
-Đặt hàng:
-  1. Kiểm tra khách hàng ACTIVE
-  2. Trừ số lượng tồn kho trong Inventory document
-  3. Tạo Order document
-  4. Ghi trạng thái thanh toán/giữ hàng
+Place order:
+  1. Verify customer is ACTIVE
+  2. Deduct stock quantity in Inventory document
+  3. Create Order document
+  4. Record payment/reservation status
 ~~~
 
-Nếu business invariant yêu cầu “tồn kho và đơn phải nhất quán hoặc cùng thất bại”, không thể chỉ gọi `inventoryRepository.save` rồi `orderRepository.save` như hai lệnh độc lập và mặc định có rollback toàn bộ.
+If a business invariant states "inventory and order must stay consistent or both fail," you cannot simply invoke `inventoryRepository.save` followed by `orderRepository.save` independently and assume automatic rollback.
 
-Couchbase có khả năng transaction đa document trong các phiên bản hỗ trợ, với API ở SDK và tích hợp Spring Data tùy bộ phiên bản/cấu hình. Trước khi áp dụng, cần làm rõ:
+Couchbase supports multi-document transactions in supported versions, with SDK APIs and Spring Data integrations depending on version and configuration. Before adopting them, clarify:
 
-- Các document tham gia transaction thuộc những collection nào?
-- Tất cả thao tác đọc/ghi liên quan có thực sự chạy trong **transaction context**?
-- Cần mức cô lập, durability, timeout và cơ chế retry nào?
-- Timeout sau commit có thể khiến client không biết trạng thái cuối; có idempotency key để tra cứu không?
-- External payment API có nằm ngoài transaction database không? Nếu có, cần xử lý nghiệp vụ xuyên hệ thống bằng idempotency/outbox/saga phù hợp.
+- Which collections do participating documents belong to?
+- Do all relevant reads/writes actually run inside the **transaction context**?
+- Which isolation, durability, timeout, and retry policies are required?
+- Post-commit timeouts can leave the client unsure of final status; is there an idempotency key to reconcile state?
+- Does an external payment API sit outside the database transaction? If so, handle cross-system consistency with idempotency/outbox/saga patterns.
 
-Không suy rằng annotation `@Transactional` ở một method Spring bất kỳ tự đảm bảo transaction Couchbase nếu transaction manager và các API chưa được cấu hình tương thích. Tương tự, một lệnh CAS không thay thế transaction nhiều document.
+Never assume `@Transactional` on any arbitrary Spring method guarantees a Couchbase transaction if the transaction manager and APIs are not compatibly configured. Likewise, a CAS check never replaces a multi-document transaction.
 
-### 13.1. Sơ đồ ranh giới workflow
+### 13.1. Workflow Boundary Diagram
 
 ~~~mermaid
 flowchart TD
     A["Place order request"] --> V["Validate customer and price"]
-    V --> T{"Cần atomicity nhiều document?"}
-    T -->|Không| O["Save Order document"]
-    T -->|Có| C["Couchbase transaction qua API hỗ trợ"]
+    V --> T{"Need multi-document atomicity?"}
+    T -->|No| O["Save Order document"]
+    T -->|Yes| C["Couchbase transaction via supported API"]
     C --> INV["Update inventory + create Order"]
-    O --> EV["Ghi kết quả/đáp ứng"]
+    O --> EV["Record result/response"]
     INV --> EV
-    EV --> OUT["External effects qua cơ chế đáng tin cậy, idempotent"]
+    EV --> OUT["External effects via reliable, idempotent mechanism"]
 ~~~
 
-Ví dụ là sơ đồ quyết định, không phải một transaction implementation hoàn chỉnh; phần giao dịch phải được viết và kiểm thử dựa trên phiên bản SDK/Spring Data đang sử dụng.
+This is a decision diagram, not a complete transaction implementation; transaction code must be written and tested against your exact SDK/Spring Data versions.
 
-## 14. TTL, session và dữ liệu nào không nên tự hết hạn
+## 14. TTL, Sessions, and Data That Must Not Auto-Expire
 
-**Không nên đặt TTL mặc định ngắn cho Customer hoặc Order** chỉ vì Couchbase hỗ trợ expiry. Đơn hàng thường cần giữ theo chính sách kế toán, chăm sóc khách hàng và yêu cầu lưu trữ. TTL hữu ích với **session đăng nhập, mã tạm, cache** hoặc giỏ hàng khách vãng lai có vòng đời rõ ràng.
+**Never set a short default TTL on Customer or Order documents** simply because Couchbase supports expiry. Orders normally need retention per accounting, customer support, and archival policies. TTL is valuable for **login sessions, temporary codes, caches**, or guest carts with explicit lifetimes.
 
-Ví dụ SDK KV đặt expiry cho session 30 phút trong collection `shop.auth.sessions` (minh họa API Couchbase Java SDK 3.x):
+Example SDK KV setting a 30-minute expiry on sessions in `shop.auth.sessions` (illustrating Couchbase Java SDK 3.x API):
 
 ~~~java
 import java.time.Duration;
@@ -781,18 +781,18 @@ public class SessionGateway {
 }
 ~~~
 
-- `opaqueSessionId` phải là giá trị ngẫu nhiên an toàn và được xử lý theo yêu cầu bảo mật của hệ thống; không in session token ra log.
-- `expiry` là metadata document, **khác với** một trường JSON `expiresAt` tự định nghĩa.
-- Việc cập nhật session qua API khác có thể giữ hoặc thay expiry theo option/phiên bản; cần có hợp đồng rõ ràng.
-- Expiry phục vụ vòng đời dữ liệu, không phải hệ thống lịch tác vụ được bảo đảm kích hoạt đúng từng mili giây.
+- `opaqueSessionId` must be cryptographically random and handled per security policies; never log session tokens.
+- `expiry` is document metadata, **distinct from** an application-defined `expiresAt` JSON field.
+- Updating a session via another API may preserve or reset expiry depending on options/version; define a clear contract.
+- Expiry manages data lifecycle, not a millisecond-accurate job scheduler.
 
-Một session còn tồn tại trong database cũng không đủ để cấp quyền; ứng dụng vẫn phải kiểm tra token, thiết bị, logout/revocation và chính sách xác thực.
+A session merely existing in the database is not enough to authorize access; the application must also validate tokens, device bindings, logout/revocation, and authentication rules.
 
-## 15. Reactive: chuyển luồng ví dụ khi dùng WebFlux
+## 15. Reactive: Adapting the Example Flow for WebFlux
 
-Nếu ứng dụng dùng Spring MVC và nhiều thành phần I/O đồng bộ, Repository đồng bộ như trên là lựa chọn dễ đọc. Nếu toàn bộ HTTP pipeline dùng WebFlux, có thể chọn `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` để giữ truy cập I/O không chặn.
+If the application uses Spring MVC and mostly synchronous I/O, synchronous Repositories as shown above are clear and maintainable. If the entire HTTP pipeline runs on WebFlux, choose `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` to preserve non-blocking I/O.
 
-Repository reactive:
+Reactive repository:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -805,7 +805,7 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-Service reactive cho hai đường đọc:
+Reactive service for both read paths:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -828,27 +828,27 @@ public class ReactiveOrderReadService {
 }
 ~~~
 
-Trong ví dụ trên, `getOrder` thường đọc theo KV, `listOrders` truy vấn theo field `customerId` và index. `Flux<OrderDocument>` là luồng kết quả nhiều document; cần giới hạn/phân trang trước khi cho UI đọc khối lượng lớn.
+In this example, `getOrder` typically reads via KV, while `listOrders` queries by `customerId` with an index. `Flux<OrderDocument>` streams multiple documents; add limits/pagination before exposing large datasets to a UI.
 
-Một pipeline reactive tạo đơn vẫn phải **định giá ở phía server, validate customer, tính tổng và gọi save**. Không dùng `Mono.just(syncRepository.findById(...))` để giả làm truy cập non-blocking; lệnh đồng bộ vẫn chạy trước khi Publisher được tạo. Không gọi `block()` trong WebFlux event loop, không tự `subscribe()` trong service rồi bỏ qua lỗi.
+A reactive order-creation pipeline still must **compute server-side pricing, validate the customer, calculate totals, and call `save`**. Never fake non-blocking access with `Mono.just(syncRepository.findById(...))`, as the synchronous call runs before the Publisher is created. Never call `block()` on a WebFlux event loop, and never call `subscribe()` inside a service while dropping errors.
 
-**Reactive không thay đổi business invariant**: CAS, TTL, transaction, quyền truy cập, chính sách index và idempotency vẫn bắt buộc. Nó giúp sử dụng thread hiệu quả khi có nhiều thao tác chờ I/O, không bảo đảm một query thiếu index chạy nhanh.
+**Reactive does not alter business invariants**: CAS, TTL, transactions, authorization, index policies, and idempotency remain mandatory. It improves thread efficiency under concurrent I/O waits, not query speed when indexes are missing.
 
-## 16. Dùng CouchbaseTemplate hoặc Java SDK ở đâu trong ứng dụng này?
+## 16. Where Do `CouchbaseTemplate` or Java SDK Fit in This Application?
 
-Repository đáp ứng CRUD và truy vấn đơn giản. Tuy nhiên, có thể bổ sung một lớp persistence bằng `CouchbaseTemplate` cho bộ lọc đơn hàng có nhiều điều kiện tùy chọn, hoặc dùng Java SDK để thực hiện thao tác KV chuyên biệt.
+Repositories cover CRUD and simple queries. Still, you can add a persistence class with `CouchbaseTemplate` for dynamic multi-criteria order filters, or use the Java SDK for specialized KV operations.
 
-| Nhu cầu | API có thể chọn | Điều cần nhớ |
+| Need | API Option | Things to Remember |
 | --- | --- | --- |
-| Lấy khách theo ID, tạo khách | `CouchbaseRepository` | Theo KV/document mapping |
-| Tìm khách theo email | Repository derived query | SQL++ + index, không tự bảo đảm email unique |
-| Lọc đơn với nhiều bộ lọc động | `CouchbaseTemplate` hoặc custom repository | Xây query rõ ràng, mapping/projection đúng |
-| Đọc document thô và metadata CAS | Couchbase Java SDK | Cần hiểu JSON/schema và handling exception |
-| Cập nhật một phần document | SDK sub-document API khi phù hợp | Không ghi đè field khác; xử lý CAS và expiry |
-| Tìm văn bản mô tả sản phẩm | SDK Search/FTS nếu có collection sản phẩm | Search index riêng, không thay index SQL++ |
-| Luồng I/O WebFlux | Reactive Repository/Template/SDK | Kiểm soát concurrency/backpressure |
+| Fetch customer by ID, register customer | `CouchbaseRepository` | KV/document mapping |
+| Find customer by email | Repository derived query | SQL++ + index; does not automatically guarantee unique email |
+| Filter orders with many dynamic filters | `CouchbaseTemplate` or custom repository | Build explicit queries with proper mapping/projections |
+| Read raw document and CAS metadata | Couchbase Java SDK | Must handle JSON schema and SDK exceptions |
+| Update part of a document | SDK sub-document API when appropriate | Avoid overwriting other fields; manage CAS and expiry |
+| Text search on product descriptions | SDK Search/FTS if product collection exists | Separate Search index; does not replace SQL++ indexes |
+| WebFlux I/O pipeline | Reactive Repository/Template/SDK | Control concurrency and backpressure |
 
-Ví dụ đọc trực tiếp Order JSON bằng SDK:
+Example reading Order JSON directly via the SDK:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -871,149 +871,149 @@ public class RawOrderGateway {
 }
 ~~~
 
-SDK trả về JSON body, **không tự áp dụng toàn bộ converter/annotation mapping của Spring Data**. Nếu một code path dùng SDK `upsert` chỉ với vài field, nó có thể vô tình xóa field khác và metadata type do Spring Data cần. Hai cách truy cập có thể kết hợp nhưng phải thống nhất keyspace, schema, CAS, TTL, durability, mapping và quyền truy cập.
+The SDK returns raw JSON bodies and **does not automatically run Spring Data converters or mapping annotations**. If one code path calls SDK `upsert` with only a few fields, it can accidentally wipe out remaining fields and type metadata required by Spring Data. The two approaches can coexist as long as keyspace, schema, CAS, TTL, durability, mapping, and permissions stay aligned.
 
-## 17. Tính nhất quán: vừa tạo đơn rồi truy vấn lịch sử không thấy
+## 17. Consistency: Placing an Order and Immediately Querying History
 
-Một trường hợp dễ gây nhầm lẫn:
+A common source of confusion:
 
 ~~~text
-T0: orders.save(newOrder) hoàn tất
-T1: orders.findById(orderId) -> đọc theo KV
+T0: orders.save(newOrder) completes
+T1: orders.findById(orderId) -> reads via KV
 T2: orders.findByCustomerIdOrderByCreatedAtDesc(customerId)
-    -> truy vấn theo SQL++/secondary index
+    -> queries via SQL++/secondary index
 ~~~
 
-Đường KV không cần secondary index để tìm document theo ID. Trong khi đó, SQL++ phụ thuộc index cho truy vấn field. Index có thể cập nhật bất đồng bộ so với mutation, vì vậy kết quả query với scan consistency mặc định **có thể tạm thời chưa chứa đơn vừa tạo**.
+The KV path needs no secondary index to locate a document by ID. Meanwhile, SQL++ relies on an index for field queries. Indexes can update asynchronously relative to mutations, so queries under default scan consistency **may temporarily omit the newly created order**.
 
-Nếu yêu cầu UX là “vừa đặt hàng xong phải thấy đơn ngay”, có các phương án:
+If the UX requires "orders appear immediately right after checkout," options include:
 
-1. Sau khi tạo đơn, dùng chính kết quả `save`/Order ID để hiển thị trang xác nhận; không phụ thuộc ngay vào query lịch sử.
-2. Nếu bắt buộc query danh sách ngay sau ghi, chọn mức scan consistency phù hợp như `request_plus` hoặc consistency theo mutation token khi API/phiên bản hỗ trợ, và chấp nhận độ trễ thêm.
-3. Nếu chấp nhận cập nhật sau một khoảng ngắn, thiết kế thông điệp hoặc cơ chế refresh rõ ràng, nhưng không được dùng kết quả search/index cũ để quyết định thanh toán hoặc trừ tồn kho.
+1. After creating the order, use the `save` result / Order ID directly to render the confirmation screen without immediately depending on the history query.
+2. If a list query right after writing is mandatory, choose an appropriate scan consistency such as `request_plus` or mutation-token consistency where supported by your API/version, accepting the added latency.
+3. If a brief delay is acceptable, design clear UI messaging or refresh behavior—but never use stale search/index results to make payment or inventory decisions.
 
-Transaction và CAS giải quyết những bài toán khác; chúng không tự làm mọi secondary/Search index cập nhật tức thì ở mọi đường truy cập.
+Transactions and CAS solve different problems; they do not automatically make every secondary/Search index update synchronously on all read paths.
 
-## 18. HTTP API contract và xử lý lỗi
+## 18. HTTP API Contract and Error Handling
 
-Có thể xây REST API như sau:
+A REST API might look like:
 
-| Method + path | Thành công | Lỗi nghiệp vụ tiêu biểu |
+| Method + Path | Success | Typical Business Errors |
 | --- | --- | --- |
-| `POST /customers` | 201 + customer ID | 400 input sai; 409 nếu quy tắc định danh/email bị xung đột |
-| `GET /customers/{id}` | 200 + customer | 404 không tìm thấy; 403 không có quyền |
-| `PATCH /customers/{id}/email` | 200 + customer mới | 404 không tìm thấy; 409 optimistic locking conflict |
-| `GET /customers?email=...` | 200 + danh sách phù hợp | 400 email input không hợp lệ |
-| `POST /customers/{id}/orders` | 201 + order ID | 400 items sai; 404/409 với customer; 409 idempotency conflict |
-| `GET /orders/{id}` | 200 + order | 404 hoặc 403 |
-| `GET /customers/{id}/orders` | 200 + trang lịch sử | 400 tham số phân trang sai |
-| `POST /orders/{id}/confirm` | 200 + trạng thái mới | 404; 409 trạng thái không hợp lệ/CAS conflict |
+| `POST /customers` | 201 + customer ID | 400 invalid input; 409 if identifier/email rules conflict |
+| `GET /customers/{id}` | 200 + customer | 404 not found; 403 forbidden |
+| `PATCH /customers/{id}/email` | 200 + updated customer | 404 not found; 409 optimistic locking conflict |
+| `GET /customers?email=...` | 200 + matching list | 400 invalid email input |
+| `POST /customers/{id}/orders` | 201 + order ID | 400 invalid items; 404/409 on customer; 409 idempotency conflict |
+| `GET /orders/{id}` | 200 + order | 404 or 403 |
+| `GET /customers/{id}/orders` | 200 + history page | 400 invalid pagination params |
+| `POST /orders/{id}/confirm` | 200 + new status | 404; 409 invalid state/CAS conflict |
 
-Phân biệt **404 do không có document** với **503/timeout do database không sẵn sàng**; không biến tất cả exception thành “không tìm thấy”. Tùy mô hình phân quyền, có thể chủ động trả 404 thay vì 403 để tránh lộ tồn tại tài nguyên; đó là quyết định bảo mật API.
+Distinguish **404 for missing documents** from **503/timeout when the database is unavailable**; never collapse every exception into "not found." Depending on your authorization model, you may intentionally return 404 instead of 403 to avoid leaking resource existence; that is an explicit API security decision.
 
-### 18.1. Lỗi kỹ thuật cần được ánh xạ rõ
+### 18.1. Technical Failures That Must Be Mapped Clearly
 
-| Vấn đề | Hậu quả nếu bỏ qua | Phản ứng phù hợp |
+| Issue | Consequence if Ignored | Proper Response |
 | --- | --- | --- |
-| CAS mismatch | Mất cập nhật hoặc trả lỗi khó hiểu | Chuyển thành 409 hoặc retry có kiểm soát |
-| Query thiếu index | Lịch sử đơn lỗi/chậm | Kiểm tra query plan, index và lỗi SQL++ |
-| Couchbase timeout | Không rõ ghi đã commit hay chưa | Tra idempotency/status trước khi retry |
-| Client gửi giá sản phẩm | Đơn sai tiền | Server-side pricing |
-| Khách bị vô hiệu hóa | Tạo đơn trái quy tắc | Kiểm tra trạng thái và transaction khi cần |
-| Truy cập đơn của người khác | Lộ thông tin | Authorization ở service/API |
-| Danh sách lịch sử quá lớn | Tăng bộ nhớ và độ trễ | Giới hạn/pagination tại query |
-| TTL sai | Session sống quá lâu hoặc hết hạn sớm | Quy chuẩn expiry theo loại document |
+| CAS mismatch | Lost updates or opaque 500 errors | Map to 409 or run a controlled retry |
+| Query missing index | Order history fails or stalls | Inspect query plan, indexes, and SQL++ errors |
+| Couchbase timeout | Unclear whether write committed | Check idempotency/status before retrying |
+| Client-supplied product prices | Tampered order totals | Enforce server-side pricing |
+| Deactivated customer | Orders placed against business rules | Validate status and use transactions where needed |
+| Accessing another user's order | Data exposure | Enforce authorization in service/API |
+| Unbounded history response | Memory spikes and high latency | Enforce limits/pagination at query level |
+| Wrong TTL | Sessions live too long or expire prematurely | Standardize expiry per document type |
 
-## 19. Kiểm thử tích hợp và kiểm chứng hiệu năng
+## 19. Integration Testing and Performance Verification
 
-Bài học không chạy thử Couchbase trực tiếp. Khi đưa ví dụ vào dự án, cần chuẩn bị cluster/test environment, đúng bucket/scope/collection, tài khoản và index. Có thể dùng Testcontainers nếu môi trường và phiên bản hỗ trợ; quan trọng là phép thử thực sự đi qua Couchbase, không chỉ mock Repository rồi kết luận mapping/query đúng.
+This lesson does not run a live Couchbase instance. When bringing these examples into a project, provision a cluster/test environment with the right bucket/scope/collection, credentials, and indexes. Testcontainers can be used if supported by your environment and versions; what matters is testing against real Couchbase behavior rather than mocking Repositories and assuming mappings/queries work.
 
-### 19.1. Bộ kiểm thử cần có
+### 19.1. Essential Test Suite
 
-1. **Mapping:** Lưu Customer, Order có nested lines; đọc lại JSON/entity, xác nhận key và converter.
-2. **CRUD/KV:** Tạo customer, đọc đúng key, đọc key không tồn tại, xóa có quyền và quy tắc nghiệp vụ.
-3. **SQL++:** Tìm customer theo email và list order theo customer ID; xác nhận index đúng scope/collection và projection.
-4. **CAS:** Hai bản đọc cùng document, một bản ghi trước, bản còn lại phải nhận optimistic locking conflict.
-5. **Idempotency:** Gửi lại request đặt hàng cùng khóa; chỉ có một đơn được coi là kết quả cuối cùng.
-6. **Consistency:** Ghi Order rồi thử query lịch sử ở các mức scan consistency đã chọn.
-7. **TTL:** Session hết hạn theo expiry thực tế; cập nhật session không vô tình thay đổi chính sách.
-8. **Transaction:** Khi có tồn kho đa document, mô phỏng lỗi giữa các mutation và xác nhận kết quả commit/rollback hoặc workflow bù trừ.
-9. **Bảo mật:** Một khách không được đọc Order của khách khác bằng ID.
-10. **Tải:** Đọc theo key, query lịch sử, xung đột CAS và thời gian chờ ở mức traffic đại diện.
+1. **Mapping:** Save Customer and Order with nested lines; read back JSON/entities and verify keys and converters.
+2. **CRUD/KV:** Create customer, read valid key, read missing key, delete under proper authorization and business rules.
+3. **SQL++:** Search customer by email and list orders by customer ID; verify indexes on the exact scope/collection and projections.
+4. **CAS:** Read the same document twice, write one first, and verify the second hits an optimistic locking conflict.
+5. **Idempotency:** Resubmit an order request with the same key; ensure only one order is treated as the final result.
+6. **Consistency:** Write an Order and test history queries across chosen scan consistency levels.
+7. **TTL:** Verify sessions expire per real expiry, and updates do not accidentally alter policy.
+8. **Transactions:** When multi-document inventory is added, simulate failure mid-flight and verify commit/rollback or compensation.
+9. **Security:** Ensure one customer cannot read another customer's Order by ID.
+10. **Load:** Exercise key reads, history queries, CAS conflicts, and timeouts under representative traffic.
 
-### 19.2. Những metric hữu ích
+### 19.2. Useful Metrics
 
-| Metric | Điều cần nhận biết |
+| Metric | What It Reveals |
 | --- | --- |
-| KV read/write latency p95/p99 | Độ trễ thao tác biết key |
-| Query latency, `EXPLAIN`, scan/fetch | Hiệu quả SQL++ và index |
-| CAS conflict rate | Document/aggregate bị tranh chấp |
-| Retry, timeout, ambiguous result | Tải khuếch đại và trạng thái ghi chưa rõ |
-| Query index freshness | Độ trễ nhìn thấy đơn mới trong danh sách |
-| Document size, số order mỗi customer | Ranh giới aggregate và phân trang có phù hợp không |
-| JVM heap/GC và connection usage | Nút thắt ở ứng dụng |
-| CPU/tài nguyên Data/Query/Index Service | Nút thắt ở Couchbase cluster |
+| KV read/write p95/p99 latency | Latency of key-based operations |
+| Query latency, `EXPLAIN`, scans/fetches | Efficiency of SQL++ and indexes |
+| CAS conflict rate | Contended documents/aggregates |
+| Retries, timeouts, ambiguous results | Load amplification and uncertain write outcomes |
+| Query index freshness | Delay before new orders appear in lists |
+| Document size, orders per customer | Whether aggregate boundaries and pagination hold up |
+| JVM heap/GC and connection usage | Application-side bottlenecks |
+| Data/Query/Index Service CPU/resources | Couchbase cluster bottlenecks |
 
-## 20. Bài tập thực hành và tự đánh giá
+## 20. Practice Exercises and Self-Evaluation
 
-### Bài tập A — Lịch sử đơn hàng
+### Exercise A — Order History
 
-Người dùng `c-1001` có 10.000 đơn. Màn hình chỉ cần 20 đơn mới nhất.
+User `c-1001` has 10,000 orders. The UI only needs the 20 newest orders.
 
-**Hỏi:** Có nên đọc toàn bộ document Order bằng `findByCustomerId` rồi `stream().limit(20)` trong Java?
+**Question:** Should you load every Order document with `findByCustomerId` and run `stream().limit(20)` in Java?
 
-**Gợi ý:** Không. Truy vấn có `WHERE customerId`, `ORDER BY createdAt DESC` và `LIMIT 20`; dùng index phù hợp, phân trang có thứ tự ổn định và giới hạn dữ liệu truyền.
+**Hint:** No. Query with `WHERE customerId`, `ORDER BY createdAt DESC`, and `LIMIT 20`; use a matching index, deterministic pagination, and bounded data transfer.
 
-### Bài tập B — Email đã tồn tại
+### Exercise B — Duplicate Email
 
-Hai request đồng thời đăng ký cùng email. Cả hai gọi `findByEmail` và đều thấy danh sách rỗng, rồi mỗi request `save` một Customer với UUID khác nhau.
+Two concurrent requests register the same email. Both call `findByEmail`, see an empty list, and each saves a Customer with a different UUID.
 
-**Hỏi:** Vì sao vẫn xuất hiện hai khách cùng email?
+**Question:** Why did two customers end up with the same email?
 
-**Gợi ý:** Lookup rồi insert không phải ràng buộc nguyên tử trên email; secondary index thường không tự áp đặt uniqueness. Cần chiến lược định danh/điều kiện tạo và xử lý ghi đồng thời.
+**Hint:** Lookup-then-insert is not an atomic constraint on email; ordinary secondary indexes do not enforce uniqueness. You need an identifier/conditional creation strategy and concurrent write handling.
 
-### Bài tập C — Xác nhận đơn bằng hai tab
+### Exercise C — Confirming an Order from Two Tabs
 
-Hai nhân viên cùng đọc đơn `CREATED` và cùng xác nhận. Một người lưu trước.
+Two staff members both load a `CREATED` order and click confirm. One saves first.
 
-**Hỏi:** `@Version` giúp gì và service cần làm gì khi nhận conflict?
+**Question:** What does `@Version` help with, and what should the service do on conflict?
 
-**Gợi ý:** CAS phát hiện thay đổi trên document. Trả 409 hoặc đọc lại và đánh giá trạng thái mới; tránh retry mù quáng.
+**Hint:** CAS detects concurrent modification on the document. Return 409 or re-read and evaluate the current state; avoid blind retries.
 
-### Bài tập D — Thêm tồn kho
+### Exercise D — Adding Inventory
 
-Hệ thống nay cần giảm `Inventory` khi lưu `Order`.
+The system now needs to decrement `Inventory` when saving an `Order`.
 
-**Hỏi:** Gọi lần lượt `inventory.save` rồi `order.save` đã đủ chưa?
+**Question:** Is calling `inventory.save` followed by `order.save` enough?
 
-**Gợi ý:** Chưa nếu cần cả hai cùng thành công. Xác định transaction đa document và idempotency; thanh toán ngoài database có thể cần outbox/saga.
+**Hint:** No, if both must succeed together. Define multi-document transactions and idempotency; external payments may require outbox/saga patterns.
 
-### Bài tập E — Reactive
+### Exercise E — Reactive
 
-Ứng dụng chuyển sang WebFlux và viết `Mono.just(orderRepository.findById(id))`.
+The application switches to WebFlux and writes `Mono.just(orderRepository.findById(id))`.
 
-**Hỏi:** Đoạn này có non-blocking không?
+**Question:** Is this snippet non-blocking?
 
-**Gợi ý:** Không. Lời gọi Repository đồng bộ chạy trước khi tạo Mono. Dùng Reactive Repository/Template hoặc cô lập blocking theo cơ chế chuyển tiếp có kiểm soát.
+**Hint:** No. The synchronous Repository call executes before the Mono is constructed. Use Reactive Repository/Template or isolate blocking calls in a controlled transitional wrapper.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Đã quyết định bucket, scope, collection cho Customer, Order, Session và tạo đúng tài nguyên.
-- [ ] Document ID ổn định, không chứa bí mật; ID ở metadata và field nghiệp vụ được phân biệt.
-- [ ] Customer và Order tách thành aggregate riêng; order lines là snapshot hợp lý.
-- [ ] Các Java entity được mapping đúng collection; converter và metadata type tương thích.
-- [ ] `findById` dùng KV; query theo email/customerId có secondary index và `EXPLAIN` đạt yêu cầu.
-- [ ] Giá và tổng tiền được xác thực/tính tại server với quy tắc số nguyên, chống tràn.
-- [ ] Có validation, authorization, idempotency key và response lỗi rõ cho thao tác đặt hàng.
-- [ ] Cập nhật trạng thái dùng CAS/`@Version`, xử lý conflict đúng nghiệp vụ.
-- [ ] Nếu ghi nhiều document bắt buộc atomic, đã xác minh transaction API và retry semantics.
-- [ ] TTL chỉ được áp dụng cho dữ liệu phù hợp; Customer/Order có chính sách lưu trữ riêng.
-- [ ] Mức query consistency đáp ứng UX “vừa tạo đơn đã thấy” ở những luồng bắt buộc.
-- [ ] API reactive (nếu dùng) giữ pipeline non-blocking và kiểm soát đồng thời.
-- [ ] Đã kiểm thử mapping, SQL++, conflict, TTL, error path và tải đại diện.
+- [ ] Decided bucket, scope, and collection for Customer, Order, and Session, and provisioned those resources.
+- [ ] Document IDs are stable and secret-free; metadata IDs and business fields are kept distinct.
+- [ ] Customer and Order are separated into distinct aggregates; order lines are proper snapshots.
+- [ ] Java entities map to the right collections; converters and type metadata are compatible.
+- [ ] `findById` uses KV; queries by email/customerId have secondary indexes verified with `EXPLAIN`.
+- [ ] Prices and totals are validated/computed server-side with overflow-safe integer math.
+- [ ] Order placement includes validation, authorization, idempotency keys, and clear error responses.
+- [ ] Status updates use CAS/`@Version` with domain-appropriate conflict handling.
+- [ ] If multi-document writes must be atomic, transaction APIs and retry semantics are verified.
+- [ ] TTL applies only to ephemeral data; Customer/Order follow proper retention policies.
+- [ ] Query consistency meets "see newly placed order immediately" requirements on mandatory flows.
+- [ ] Reactive APIs (if used) maintain non-blocking pipelines and bounded concurrency.
+- [ ] Tested mapping, SQL++, conflicts, TTL, error paths, and representative load.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Ví dụ quản lý **khách hàng và đơn hàng** cho thấy cách Spring Data Couchbase kết nối **document mapping**, **Repository**, **CouchbaseTemplate** và **Couchbase Java SDK** thành một tầng truy cập có chủ đích: biết document ID thì đọc/ghi KV, cần tìm nhiều bản ghi thì dùng SQL++ với index, sửa cùng một document thì bảo vệ bằng CAS, còn workflow ghi nhiều document phải xem xét transaction và idempotency.
+The **customer and order management** example demonstrates how Spring Data Couchbase brings together **document mapping**, **Repository**, **CouchbaseTemplate**, and the **Couchbase Java SDK** into an intentional data access layer: use KV when the document ID is known, SQL++ with indexes when searching multiple records, CAS to guard single-document updates, and transactions plus idempotency for multi-document write workflows.
 
-Thiết kế tốt bắt đầu từ **nghiệp vụ và access pattern**. Khi đặt đúng ranh giới Customer/Order, chọn bucket/scope/collection rõ ràng, snapshot giá tin cậy, kiểm soát concurrency, TTL và query consistency, ứng dụng có cơ sở để phát triển dễ dàng trong Spring đồng thời đáp ứng tính đúng đắn, hiệu năng và khả năng vận hành thực tế.
+Good design starts with **business rules and access patterns**. By drawing clean Customer/Order boundaries, choosing explicit buckets/scopes/collections, snapshotting trusted prices, and controlling concurrency, TTL, and query consistency, an application gains both Spring productivity and real-world correctness, performance, and operability.

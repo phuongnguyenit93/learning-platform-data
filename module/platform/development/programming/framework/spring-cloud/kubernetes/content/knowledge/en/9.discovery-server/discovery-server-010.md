@@ -1,149 +1,149 @@
-# Đánh giá tính sẵn sàng, khả năng mở rộng và chi phí vận hành
+# Evaluating Availability, Scalability, and Operational Cost
 
-## Mục tiêu và phạm vi
+## Scope and Goals
 
-Trong chương **Discovery Server** của module **SPRING_CLOUD_KUBERNETES**, việc đưa một server discovery vào hệ thống cần được đánh giá như một quyết định vận hành. Nó tập trung đường đọc Kubernetes API và cung cấp dữ liệu qua HTTP, đồng thời tạo thêm một thành phần mà ứng dụng có thể phụ thuộc.
+In the **Discovery Server** chapter of the **SPRING_CLOUD_KUBERNETES** module, introducing a discovery server into a system must be evaluated as an operational decision. It centralizes the Kubernetes API read path and serves data over HTTP, while introducing another component that applications may depend on.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Xác định thế nào là discovery hoạt động đúng, ngoài việc Pod đang Running.
-- Thiết kế và kiểm chứng khả năng chịu lỗi của nhiều replica.
-- Ước lượng tải HTTP, bộ nhớ, tải Kubernetes API và tài nguyên dự phòng.
-- Tính các nhóm chi phí để quyết định có cần Discovery Server hay không.
+- Define what healthy discovery means beyond Pods merely being Running.
+- Design and verify fault tolerance across multiple replicas.
+- Estimate HTTP load, memory usage, Kubernetes API load, and headroom resources.
+- Account for cost categories to decide whether Discovery Server is needed.
 
-Mọi số liệu dung lượng, độ trễ và tài nguyên trong bài đều là **giả định phục vụ tính toán**, không phải benchmark, mặc định sản phẩm hay cam kết hiệu năng. Ví dụ dùng Discovery Server sau Kubernetes Service `kubernetes-discovery` trong namespace `platform`, phục vụ các ứng dụng cần khám phá dịch vụ trong namespace `demo`.
+All capacity, latency, and resource numbers in this lesson are **illustrative assumptions for calculation**, not benchmarks, product defaults, or performance guarantees. The examples use Discovery Server behind the Kubernetes Service `kubernetes-discovery` in the `platform` namespace, serving applications discovering services in the `demo` namespace.
 
-## 1. Xác định đúng thành phần đang được đánh giá
+## 1. Identify Exactly Which Component Is Being Evaluated
 
-Discovery Server cung cấp các endpoint HTTP như `/apps` và `/apps/{name}`. Nó sử dụng Kubernetes API để lấy dữ liệu discovery và cần quyền đọc phù hợp. Ứng dụng dùng HTTP DiscoveryClient có thể lấy thông tin qua server này. [Tài liệu Spring Cloud Kubernetes Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html)
+Discovery Server exposes HTTP endpoints such as `/apps` and `/apps/{name}`. It uses the Kubernetes API to retrieve discovery data and requires appropriate read permissions. Applications using HTTP DiscoveryClient can fetch information through this server. [Spring Cloud Kubernetes Discovery Server documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html)
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng và HTTP DiscoveryClient] --> B[Kubernetes Service]
+    A[Application and HTTP DiscoveryClient] --> B[Kubernetes Service]
     B --> C[Discovery Server Pod A]
     B --> D[Discovery Server Pod B]
-    C --> E[Kubernetes API và dữ liệu endpoint]
+    C --> E[Kubernetes API and endpoint data]
     D --> E
-    A --> F[Instance nghiệp vụ được chọn]
+    A --> F[Selected business instance]
 ~~~
 
-Hai đường cần đánh giá riêng:
+Two paths must be evaluated separately:
 
 ~~~text
-Đường discovery:
-ứng dụng -> Service của Discovery Server -> dữ liệu discovery
+Discovery path:
+application -> Discovery Server Service -> discovery data
 
-Đường nghiệp vụ:
-ứng dụng -> instance hoặc Service nghiệp vụ
+Business path:
+application -> business instance or Service
 ~~~
 
-Discovery Server không mặc nhiên proxy các request nghiệp vụ. Việc server vẫn trả danh mục không chứng minh ứng dụng gọi được mọi địa chỉ trong đó. Ngược lại, một kết nối nghiệp vụ đang hoạt động có thể tiếp tục phục vụ một thời gian dù lần cập nhật discovery mới bị lỗi.
+Discovery Server does not automatically proxy business requests. The server still returning a catalog does not prove the application can call every address inside it. Conversely, an already active business connection can keep serving for some time even if a new discovery update fails.
 
-Vì vậy, cần đo cả chất lượng discovery và tác động của nó lên ứng dụng sử dụng, thay vì đồng nhất mọi lỗi nghiệp vụ với lỗi server discovery.
+Therefore, measure both discovery quality and its impact on consuming applications, rather than conflating every business error with a discovery server outage.
 
-## 2. Định nghĩa tính sẵn sàng theo dữ liệu dùng được
+## 2. Defining Availability Based on Usable Data
 
-Một Pod Running mới cho biết trạng thái tiến trình ở mức Kubernetes. Một HTTP 200 mới cho biết request có phản hồi thành công ở tầng HTTP. Với discovery, còn cần dữ liệu đúng cấu trúc, đúng phạm vi và đủ mới cho mục đích sử dụng.
+A Running Pod only indicates process state at the Kubernetes level. An HTTP 200 only indicates a successful response at the HTTP layer. For discovery, the data must also have the right structure, right scope, and sufficient freshness for its intended use.
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| Tỷ lệ request discovery thành công | Client có lấy được phản hồi hợp lệ không? |
-| Độ trễ p95/p99 | Phần đuôi phân phối có làm ứng dụng chờ quá lâu không? |
-| Độ trễ cập nhật endpoint | Thay đổi nguồn mất bao lâu để tới server và ứng dụng? |
-| Mức lệch dữ liệu giữa các replica | Hai Pod server có đưa ra tập đích khác nhau quá lâu không? |
-| Tuổi dữ liệu khi phục vụ dự phòng | Client đang dùng dữ liệu cũ trong giới hạn nào? |
-| Thời gian phục hồi | Sau sự cố, khi nào danh mục và ứng dụng trở lại hành vi chấp nhận được? |
+| Discovery request success rate | Do clients retrieve valid responses? |
+| p95/p99 latency | Does the tail of the distribution make applications wait too long? |
+| Endpoint propagation latency | How long does a source change take to reach the server and applications? |
+| Cross-replica data divergence | Do two server Pods expose different target sets for too long? |
+| Data age during fallback | Within what bounds are clients serving stale data? |
+| Recovery time | After an incident, how soon do the catalog and applications return to acceptable behavior? |
 
-Ví dụ một nhóm tự đặt mục tiêu thử nghiệm:
+Example of an experimental target set by a team:
 
 ~~~text
-Cửa sổ đánh giá:                    30 ngày
-Tỷ lệ request discovery đạt yêu cầu: >= 99,9%
-Ngưỡng độ trễ cho request đó:        <= 300 ms
-Ngưỡng hội tụ sau thay đổi endpoint: <= 60 giây
+Evaluation window:                            30 days
+Discovery request compliance rate:            >= 99.9%
+Latency threshold for those requests:         <= 300 ms
+Convergence threshold after endpoint change:  <= 60 seconds
 ~~~
 
-Các ngưỡng trên phải được chọn theo nhu cầu ứng dụng và dữ liệu đo. Nếu tính theo request, ngân sách lỗi là tối đa `0,1%` số request trong cửa sổ, không tự động tương đương một số phút gián đoạn cố định.
+These thresholds must be chosen based on application needs and measured data. If measured by requests, the error budget is at most `0.1%` of requests in the window, which does not automatically equal a fixed number of outage minutes.
 
-Nếu dùng thước đo theo thời gian, `99,9%` của một tháng đúng 30 ngày tương ứng khoảng `43,2 phút` không đạt yêu cầu. Đây là một cách đo khác; phải ghi rõ cách tính trước khi báo cáo.
+If measured by time, `99.9%` of an exact 30-day month corresponds to roughly `43.2 minutes` of non-compliance. That is a different measurement method; state the calculation method explicitly before reporting.
 
-Không coi danh sách rỗng luôn là lỗi. Một Service có thể hợp lệ nhưng chưa có backend, hoặc phạm vi discovery có thể thật sự không có dịch vụ. Với dịch vụ kiểm tra đã được biết trước là phải có instance, việc đột ngột không thấy instance mới là tín hiệu cần điều tra.
+Do not always treat an empty list as an error. A Service can be valid with no backends yet, or a discovery scope may genuinely contain no services. For a probe service known beforehand to require instances, suddenly seeing zero instances is a signal to investigate.
 
-### Độ mới không chỉ là thời gian nhận HTTP
+### Freshness Is Not Merely HTTP Receipt Time
 
-Client vừa nhận phản hồi không có nghĩa dữ liệu Kubernetes bên trong vừa được xác nhận là mới. Server có thể trả cache cũ khi đường đồng bộ nguồn gặp lỗi.
+A client having just received a response does not mean the Kubernetes data inside was just verified fresh. The server might return a stale cache when the source synchronization path fails.
 
-Cũng không nên báo dữ liệu cũ chỉ vì đã lâu không có sự kiện endpoint: hệ thống ổn định có thể không thay đổi trong nhiều giờ. Cần kết hợp trạng thái đồng bộ nguồn, lỗi kết nối/watch và phép đo hội tụ từ thay đổi có kiểm soát.
+Nor should data be flagged stale merely because no endpoint events occurred recently: a stable system may remain unchanged for hours. Combine source sync status, connection/watch errors, and convergence measurements from controlled changes.
 
-Các chỉ số về độ mới có thể cần bổ sung instrumentation hoặc phép kiểm tra bên ngoài; không mặc định image server đã xuất sẵn mọi metric trong bảng.
+Freshness metrics may require adding instrumentation or external checks; do not assume the server image already exports every metric in the table out of the box.
 
-## 3. Phân tích các miền lỗi trước khi tăng replica
+## 3. Analyzing Failure Domains Before Adding Replicas
 
-| Sự cố | Nhiều Pod có thể giúp gì? | Phần còn phải xử lý |
+| Failure | How can multiple Pods help? | What still must be handled |
 | --- | --- | --- |
-| Một tiến trình server chết | Pod khác có thể tiếp tục phục vụ | Phát hiện lỗi, rút endpoint và năng lực Pod còn lại |
-| Một node mất kết nối | Có ích nếu còn Pod ở node khác | Placement thực tế và tài nguyên trên node khác |
-| Một zone bị gián đoạn | Có ích nếu các replica và phụ thuộc được phân bố phù hợp | DNS, mạng, capacity và đường tới Kubernetes API |
-| Kubernetes API tạm không truy cập được | Dữ liệu đã có có thể giúp duy trì một phần hoạt động | Giới hạn độ cũ và việc đồng bộ trở lại |
-| RBAC hoặc bộ lọc cấu hình sai | Các replica có thể cùng sai | Sửa cấu hình/quyền và xác minh dữ liệu nguồn |
-| Tải HTTP tăng đột biến | Có thể chia tải | Quota, khởi động, phân phối kết nối và giới hạn chung |
-| Một phiên bản mới gây lỗi | Replica cũ có thể giúp nếu rollout còn giữ chúng | Phát hiện lỗi sớm và cách quay lại phiên bản trước |
+| One server process crashes | Another Pod can keep serving | Failure detection, endpoint removal, and remaining Pod capacity |
+| One node loses connectivity | Helps if Pods exist on other nodes | Actual placement and resources on other nodes |
+| One zone is disrupted | Helps if replicas and dependencies are spread properly | DNS, network, capacity, and path to Kubernetes API |
+| Kubernetes API temporarily unreachable | Existing data can help sustain partial operation | Staleness limits and re-synchronization |
+| Misconfigured RBAC or filters | All replicas can fail identically | Fix configuration/permissions and verify source data |
+| Sudden HTTP traffic spike | Can share load | Quotas, startup, connection distribution, and shared limits |
+| A buggy new version | Old replicas can help if rollout retains them | Early fault detection and rollback procedure |
 
-Hai Pod trên cùng node không bảo vệ được trước việc node đó mất. Hai Pod khác node nhưng cùng zone vẫn có miền lỗi chung ở cấp zone. [Tài liệu topology spread của Kubernetes](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
+Two Pods on the same node do not protect against losing that node. Two Pods on different nodes within the same zone still share a zone-level failure domain. [Kubernetes topology spread documentation](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
 
-Mọi replica cùng dùng một cấu hình sai hoặc cùng mất quyền đọc API có thể phục vụ kết quả sai giống nhau. Đây là lý do không thể tính tính sẵn sàng của toàn hệ thống chỉ bằng số Pod.
+All replicas sharing the same bad configuration or losing API read permissions can serve the same wrong results. This is why overall system availability cannot be computed from Pod count alone.
 
-Trong một mô hình toán học rất đơn giản, nếu mỗi replica có độ sẵn sàng `A` và lỗi độc lập hoàn toàn, một cụm hai replica còn ít nhất một replica hoạt động với xác suất:
+In a highly simplified mathematical model, if each replica has availability `A` and failures are completely independent, a two-replica group has at least one replica operating with probability:
 
 ~~~text
-A_hai_replica = 1 - (1 - A)^2
+A_two_replicas = 1 - (1 - A)^2
 ~~~
 
-Nếu `A = 0,99`, công thức cho `0,9999`. Kết quả chỉ minh họa lợi ích của dự phòng độc lập; nó bỏ qua mọi phụ thuộc chung, dữ liệu cũ và thiếu năng lực. Không dùng con số đó thay cho SLO đã đo từ phía client.
+If `A = 0.99`, the formula yields `0.9999`. The result only illustrates the benefit of independent redundancy; it ignores all shared dependencies, stale data, and insufficient capacity. Do not use that figure in place of an SLO measured from the client side.
 
-## 4. Thiết kế nhiều replica phải đi cùng hành vi khởi động và cập nhật
+## 4. Multi-Replica Design Must Account for Startup and Update Behavior
 
-### 4.1. Một Service ổn định trước nhiều Pod
+### 4.1. One Stable Service in Front of Multiple Pods
 
-Client nên có một địa chỉ bootstrap ổn định, chẳng hạn:
+Clients should have a stable bootstrap address, such as:
 
 ~~~text
 http://kubernetes-discovery.platform.svc.cluster.local:80
 ~~~
 
-Service chọn những Pod server đủ điều kiện làm backend. Không cấu hình client gắn cố định vào IP của một Pod server nếu mục tiêu là chịu được việc Pod được thay thế.
+The Service selects qualifying server Pods as backends. Do not configure clients pinned to a single server Pod IP if the goal is surviving Pod replacement.
 
-Các replica cần nhất quán về namespace, bộ lọc, chính sách readiness của endpoint và phiên bản tương thích với client. Tuy vậy, không mặc định cache của các replica luôn có cùng trạng thái ở mọi thời điểm.
+Replicas must be consistent in namespaces, filters, endpoint readiness policy, and client-compatible version. Even so, do not assume replica caches always hold the exact same state at every instant.
 
-Khi client có connection pool hoặc giữ kết nối lâu, các request có thể phân phối không đều giữa Pod. Đánh giá số request và độ trễ theo từng replica, không chỉ nhìn trung bình toàn Deployment.
+When clients hold connection pools or long-lived connections, requests can distribute unevenly across Pods. Evaluate request counts and latency per replica, not solely the Deployment-wide average.
 
-### 4.2. Probe cần phản ánh đúng trách nhiệm
+### 4.2. Probes Should Reflect Accurate Responsibilities
 
-Kubernetes phân biệt startup, readiness và liveness probe. Startup probe bảo vệ thời gian khởi động; readiness quyết định khả năng tham gia phục vụ; liveness có thể dẫn tới khởi động lại container khi lỗi kéo dài. [Tài liệu probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+Kubernetes distinguishes startup, readiness, and liveness probes. Startup probes protect startup duration; readiness determines eligibility to serve traffic; liveness can trigger container restarts when failures persist. [Kubernetes probes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 
-Đối với Discovery Server:
+For Discovery Server:
 
-- **Startup:** cho Java và quá trình khởi tạo đủ thời gian trước khi các probe khác can thiệp.
-- **Readiness:** không nhận traffic khi thành phần chưa đủ điều kiện phục vụ theo chính sách đã chọn.
-- **Liveness:** phát hiện tiến trình cần khởi động lại, tránh gắn trực tiếp mọi lỗi phụ thuộc tạm thời vào điều kiện này.
+- **Startup:** give Java and initialization enough time before other probes intervene.
+- **Readiness:** stop receiving traffic when the component does not meet serving conditions per chosen policy.
+- **Liveness:** detect processes needing restart, avoiding tying every transient dependency error directly to this condition.
 
-Không mặc định endpoint health readiness có sẵn đã chứng minh cache discovery đủ mới. Phải kiểm tra các health contributor thực tế của image và cấu hình đang dùng; nếu muốn readiness phụ thuộc đồng bộ dữ liệu, cần thiết kế và đo riêng điều kiện đó.
+Do not assume a built-in readiness health endpoint proves the discovery cache is fresh enough. Check the actual health contributors of the image and configuration in use; if readiness must depend on data sync, design and measure that condition explicitly.
 
-Nếu cứ mất Kubernetes API là liveness fail, toàn bộ replica có thể cùng bị restart, làm mất dữ liệu đã nạp và tạo thêm tải khởi tạo. Restart cũng không sửa được quyền RBAC sai.
+If every Kubernetes API disconnect fails liveness, all replicas may restart together, wiping loaded data and creating extra startup load. Restarting also cannot fix broken RBAC permissions.
 
-### 4.3. Rolling update và gián đoạn tự nguyện
+### 4.3. Rolling Updates and Voluntary Disruptions
 
-Deployment quản lý số Pod có thể unavailable và số Pod tăng thêm trong rolling update qua `maxUnavailable` và `maxSurge`. [Tài liệu Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment)
+Deployments govern how many Pods can be unavailable and how many extra Pods are added during a rolling update via `maxUnavailable` and `maxSurge`. [Deployment documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment)
 
-PodDisruptionBudget giúp giới hạn gián đoạn qua những thao tác tôn trọng Eviction API, như một số trường hợp drain node. Nó không chặn được node hỏng, không bảo vệ mọi thao tác xóa trực tiếp và không thay thế chiến lược rolling update của Deployment. [Tài liệu disruptions và PDB](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
+A PodDisruptionBudget helps limit disruptions during operations respecting the Eviction API, such as certain node drains. It cannot prevent node crashes, protect against all direct deletions, or replace the Deployment's rolling update strategy. [Disruptions and PDB documentation](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
 
-Giữ một Pod available chưa chắc đủ đáp ứng tải. Nếu một Pod chỉ phục vụ được một nửa tải yêu cầu, PDB cho phép còn một Pod vẫn có thể dẫn tới vi phạm SLO.
+Keeping one Pod available may still be insufficient for load. If one Pod can only serve half the required traffic, a PDB allowing one remaining Pod can still lead to an SLO breach.
 
-## 5. Ví dụ cấu hình để thảo luận khả năng chịu lỗi
+## 5. Configuration Example for Discussing Fault Tolerance
 
-Manifest dưới đây minh họa hai replica, probe, tài nguyên, Service và PDB. Nó **chưa phải cấu hình hoàn chỉnh để triển khai nguyên trạng**: image là giá trị thay thế; ServiceAccount cùng RBAC phải tồn tại, namespace phải được chuẩn bị và các endpoint health phải phù hợp với image được chọn.
+The manifest below illustrates two replicas, probes, resources, Service, and PDB. It is **not a complete configuration to deploy verbatim**: the image is a placeholder; the ServiceAccount and RBAC must exist, the namespace must be prepared, and health endpoints must match the chosen image.
 
-Các tài nguyên CPU, bộ nhớ và thời gian probe chỉ là điểm bắt đầu cho phép đo.
+CPU, memory, and probe timings are only starting points for measurement.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -241,126 +241,126 @@ spec:
       app: kubernetes-discovery
 ~~~
 
-Những điểm cần diễn giải đúng:
+Points to interpret accurately:
 
-- `replicas: 2` là ví dụ cơ chế, không phải kết luận hai Pod đủ cho mọi tải.
-- Topology spread phụ thuộc các node/domain đủ điều kiện. Cụm chỉ có một node không tự xuất hiện node thứ hai; phải xác minh placement thực tế.
-- Nếu yêu cầu bắt buộc mỗi Pod ở node khác nhau, cần xét thêm ràng buộc placement phù hợp và tác động tới scheduling/rollout.
-- `maxSurge: 1` cần chỗ cho Pod tăng thêm, kể cả CPU, bộ nhớ và thời gian nạp dữ liệu.
-- `terminationGracePeriodSeconds` không tự cấu hình graceful shutdown của ứng dụng. Cần kiểm tra hành vi shutdown, rút endpoint và kết nối đang phục vụ.
-- ServiceAccount ở `platform` phải được cấp quyền phù hợp để đọc dữ liệu `demo`. Namespace cấu hình không tự cấp quyền.
+- `replicas: 2` is an example of the mechanism, not a conclusion that two Pods suffice for every load.
+- Topology spread depends on eligible nodes/domains. A single-node cluster will not sprout a second node; verify actual placement.
+- If strictly requiring every Pod on a different node, evaluate appropriate placement constraints and their impact on scheduling/rollouts.
+- `maxSurge: 1` requires room for the extra Pod, including CPU, memory, and data-loading time.
+- `terminationGracePeriodSeconds` does not automatically configure application graceful shutdown. Verify shutdown behavior, endpoint removal, and in-flight connections.
+- The ServiceAccount in `platform` must be granted appropriate permissions to read `demo` data. Namespace configuration does not grant permissions by itself.
 
-Không chỉ kiểm tra YAML hợp lệ; mục tiêu là Pod còn lại thực sự phục vụ được trong khi một Pod khác khởi động, dừng hoặc mất kết nối.
+Do not check only for valid YAML; the goal is that the remaining Pod actually serves traffic while another Pod is starting, stopping, or losing connectivity.
 
-## 6. Mô hình hóa tải trước khi chọn số replica
+## 6. Modeling Load Before Choosing Replica Count
 
-### 6.1. Tải HTTP từ ứng dụng
+### 6.1. HTTP Load from Applications
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 Q_http = N / T + L
 
-N: số client lấy toàn danh mục định kỳ
-T: chu kỳ lấy danh mục, tính bằng giây
-L: số request tra từng dịch vụ mỗi giây phát sinh thêm
+N: number of clients fetching the full catalog periodically
+T: catalog fetch period, in seconds
+L: additional per-service lookup requests per second
 ~~~
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-N = 200 client
-T = 30 giây
-L = 40 request/giây
+N = 200 clients
+T = 30 seconds
+L = 40 requests/second
 
 Q_http = 200 / 30 + 40
-       ≈ 46,67 request/giây
+       ≈ 46.67 requests/second
 ~~~
 
-Công thức chưa tính retry, watcher, tải kiểm tra sức khỏe, khởi động đồng loạt hoặc các request khác. Nó cũng giả định chu kỳ được trải đều. Nếu 200 client cùng làm mới vào đầu mỗi chu kỳ, đỉnh tải có thể lớn hơn nhiều so với giá trị trung bình.
+The formula excludes retries, watchers, health checks, synchronized startups, or other requests. It also assumes intervals are spread evenly. If all 200 clients refresh simultaneously at the start of each period, peak load can be far higher than the average.
 
-Có thể giảm tải không cần thiết bằng cách chỉ truy vấn dịch vụ cần dùng, chọn cơ chế cache phù hợp và tránh làm mới đồng loạt. Không tự tăng chu kỳ nếu điều đó làm vượt giới hạn độ mới mà ứng dụng chấp nhận.
+Unnecessary load can be reduced by querying only needed services, choosing an appropriate caching mechanism, and avoiding synchronized refreshes. Do not lengthen intervals arbitrarily if doing so exceeds the staleness limit accepted by applications.
 
-### 6.2. Số request không phản ánh hết kích thước phản hồi
+### 6.2. Request Count Does Not Reflect Full Response Size
 
-Giả sử:
+Suppose:
 
 ~~~text
-Phản hồi /apps:               250 kB
-Phản hồi /apps/catalog-api:     5 kB
-Quy ước:                      1 kB = 1.000 byte
+/apps response:              250 kB
+/apps/catalog-api response:    5 kB
+Convention:                  1 kB = 1,000 bytes
 ~~~
 
-Với tải ở trên:
+With the load above:
 
 ~~~text
-Băng thông body trung bình
+Average body bandwidth
     ≈ (200 / 30) × 250 + 40 × 5
-    ≈ 1.866,67 kB/giây
-    ≈ 1,87 MB/giây
+    ≈ 1,866.67 kB/second
+    ≈ 1.87 MB/second
 ~~~
 
-Đây là lượng body chưa tính header, TLS, nén, retry và khác biệt thực tế giữa dịch vụ. Không đổi trực tiếp con số này thành phí egress: traffic trong node, qua node, qua zone hoặc ra ngoài cụm có cách hạch toán khác nhau.
+This is payload body volume excluding headers, TLS, compression, retries, and real-world variance across services. Do not convert this figure directly into egress billing: intra-node, cross-node, cross-zone, and out-of-cluster traffic are metered differently.
 
-Một vài request toàn danh mục lớn có thể tốn CPU serialize JSON, heap và mạng nhiều hơn rất nhiều request tra một dịch vụ nhỏ.
+A handful of large full-catalog requests can consume far more JSON serialization CPU, heap, and network than many small single-service lookups.
 
-### 6.3. Chọn năng lực còn lại khi có lỗi
+### 6.3. Sizing Remaining Capacity Under Failure
 
-Gọi `C_slo` là số request/giây một Pod có thể phục vụ mà vẫn đạt SLO, với đúng dạng dữ liệu và tài nguyên đã đo. Gọi `F` là số Pod dự kiến có thể mất đồng thời.
+Let `C_slo` be the requests/second one Pod can serve while still meeting SLO, with the measured data shape and resources. Let `F` be the expected number of Pods that may fail simultaneously.
 
-Điều kiện dung lượng sơ bộ:
+Preliminary capacity condition:
 
 ~~~text
 (R - F) × C_slo >= Q_peak
 ~~~
 
-Hay:
+Or:
 
 ~~~text
 R >= ceil(Q_peak / C_slo) + F
 ~~~
 
-Ví dụ một phép đo giả định cho `C_slo = 120 request/giây` và cần chịu `Q_peak = 300 request/giây` khi mất một Pod:
+For example, a hypothetical measurement gives `C_slo = 120 requests/second` and needs to sustain `Q_peak = 300 requests/second` when losing one Pod:
 
 ~~~text
 R >= ceil(300 / 120) + 1
 R >= 4
 ~~~
 
-Trong ví dụ này, hai replica của manifest trước không đủ để đạt yêu cầu ở đỉnh tải đã nêu. Phải điều chỉnh số replica nền, tài nguyên hoặc nhu cầu tải trước khi coi thiết kế đạt yêu cầu.
+In this example, the two replicas from the earlier manifest are insufficient to meet the requirement at the stated peak load. Adjust baseline replicas, resources, or load demand before considering the design adequate.
 
-Phép tính giả định tải được chia tương đối đều và không có nút thắt chung khác. Với kết nối lệch tải, payload khác nhau hoặc Kubernetes API gặp vấn đề, cần đo lại thay vì chỉ áp dụng công thức.
+The calculation assumes load is distributed fairly evenly with no other shared bottlenecks. With skewed connections, varying payloads, or Kubernetes API issues, re-measure rather than relying solely on the formula.
 
-## 7. Mở rộng ngang có giới hạn và có chi phí nhân bản dữ liệu
+## 7. Horizontal Scaling Has Limits and Data Replication Costs
 
-Thêm Pod có thể giúp chia tải HTTP, nhưng mỗi replica có thể cần giữ dữ liệu discovery của cùng phạm vi. Vì vậy, bộ nhớ toàn hệ thống thường không giảm theo cách chia đều số endpoint cho số replica.
+Adding Pods can distribute HTTP load, yet each replica may need to hold discovery data for the same scope. Therefore, total system memory usually does not drop by dividing endpoints evenly across replicas.
 
-Một mô hình dung lượng sơ bộ:
+A preliminary capacity model:
 
 ~~~text
-M_mỗi_Pod ≈ M_nền_JVM + M_danh_mục + M_xử_lý_request
+M_per_Pod ≈ M_jvm_base + M_catalog + M_request_handling
 
-M_toàn_bộ ≈ R × M_mỗi_Pod
+M_total ≈ R × M_per_Pod
 ~~~
 
-Đây là mô hình lập kế hoạch, không phải công thức nội bộ của Spring Cloud Kubernetes. Cần đo heap, bộ nhớ ngoài heap, connection buffer và hành vi GC theo image thực tế.
+This is a planning model, not an internal formula of Spring Cloud Kubernetes. Measure heap, off-heap memory, connection buffers, and GC behavior on the actual image.
 
-Các replica cũng có thể tạo thêm công việc đọc/đồng bộ Kubernetes API. Không mặc định cứ một request `/apps` là một request tới API, và cũng không mặc định tăng gấp đôi Pod không ảnh hưởng API server.
+Replicas can also generate additional Kubernetes API read/sync work. Do not assume one `/apps` request equals one API request, nor assume doubling Pods has zero effect on the API server.
 
-Những hướng tối ưu có tác động khác nhau:
+Optimization levers carry different trade-offs:
 
-| Điều chỉnh | Lợi ích có thể có | Điều phải đánh đổi |
+| Adjustment | Potential benefit | Trade-off |
 | --- | --- | --- |
-| Thu hẹp namespace hoặc tập Service | Giảm dữ liệu cần khám phá và phục vụ | Client chỉ thấy phạm vi được chọn |
-| Thêm replica | Chia tải HTTP, thêm dự phòng | Thêm JVM, cache, kết nối và công việc khởi tạo |
-| Tăng CPU/bộ nhớ mỗi Pod | Giảm nghẽn xử lý hoặc áp lực GC nếu đúng nguyên nhân | Tăng tài nguyên và thời gian cấp phát |
-| Cache phía client | Giảm request lặp lại | Dữ liệu có thể cũ lâu hơn |
-| Giới hạn retry và thêm khoảng chờ | Giảm khuếch đại tải khi lỗi | Một số thao tác có thể thất bại sớm hơn |
-| Giảm metadata không cần dùng | Có thể giảm payload | Phải giữ metadata mà client cần |
+| Narrow namespaces or Service set | Reduces data to discover and serve | Clients see only the selected scope |
+| Add replicas | Distributes HTTP load, adds redundancy | Extra JVMs, caches, connections, and startup work |
+| Increase CPU/memory per Pod | Reduces processing bottlenecks or GC pressure if that is the cause | Increases allocated resources and provisioning time |
+| Client-side caching | Reduces repeated requests | Data may remain stale longer |
+| Limit retries and add backoff | Reduces load amplification during errors | Some operations may fail faster |
+| Trim unnecessary metadata | Can reduce payload size | Must retain metadata clients rely on |
 
-Với HTTP discovery, phạm vi namespace và lọc dữ liệu cần cấu hình tại Discovery Server, nơi đọc Kubernetes API. [Cấu hình Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+With HTTP discovery, namespace scope and data filtering must be configured on Discovery Server, where the Kubernetes API is read. [Kubernetes DiscoveryClient configuration](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-### Ví dụ HPA
+### HPA Example
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -387,101 +387,101 @@ spec:
           averageUtilization: 60
 ~~~
 
-HPA dùng CPU utilization cần resource request phù hợp và hạ tầng metrics hoạt động. Mốc `60%` được tính tương ứng với CPU request, không phải mặc nhiên 60% của CPU limit hay cả node. [Tài liệu HPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+HPA using CPU utilization requires appropriate resource requests and a working metrics pipeline. The `60%` target is calculated against the CPU request, not implicitly 60% of the CPU limit or the entire node. [HPA documentation](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
 
-Ví dụ HPA vẫn dùng min hai Pod để minh họa. Nếu yêu cầu đã tính cần bốn Pod có sẵn ngay khi đỉnh tải đến, không thể giữ `minReplicas: 2` rồi coi HPA bảo đảm không vi phạm SLO. Phải tính cả thời gian phát hiện tải, scheduling, khởi động JVM và đồng bộ dữ liệu.
+The HPA example still uses a minimum of two Pods for illustration. If calculations already show four Pods are needed ready the moment peak load arrives, you cannot keep `minReplicas: 2` and assume HPA guarantees zero SLO breaches. Factor in load detection time, scheduling, JVM startup, and data synchronization.
 
-CPU cũng có thể không phải nút thắt: bộ nhớ chứa danh mục, độ trễ nguồn hoặc connection pool có thể chi phối trước. Chọn metric bổ sung chỉ khi có phép đo và hạ tầng metric tương ứng.
+CPU may also not be the bottleneck: catalog memory, source latency, or connection pools can dominate first. Choose additional metrics only when backed by measurements and matching metrics infrastructure.
 
-Khi HPA quản lý số replica, tránh để công cụ triển khai liên tục ghi đè `spec.replicas` về một con số cố định. Giới hạn `maxReplicas` phải phù hợp quota, node capacity và tải tăng thêm lên Kubernetes API.
+When HPA manages replica count, avoid letting deployment tools continuously overwrite `spec.replicas` back to a fixed number. The `maxReplicas` cap must align with quotas, node capacity, and added load on the Kubernetes API.
 
-## 8. Tính chi phí vận hành theo nhiều lớp
+## 8. Calculating Operational Cost Across Multiple Layers
 
-### 8.1. Chi phí tài nguyên dành cho server
+### 8.1. Resource Cost Dedicated to the Server
 
-Giả sử trung bình chạy ba replica trong 30 ngày, mỗi Pod request `0,25 vCPU` và `0,5 GiB`:
+Suppose an average of three replicas run for 30 days, each Pod requesting `0.25 vCPU` and `0.5 GiB`:
 
 ~~~text
-Số giờ trong kỳ = 30 × 24 = 720 giờ
+Hours in period      = 30 × 24 = 720 hours
 
-Pod-giờ         = 3 × 720        = 2.160
-vCPU-giờ request = 3 × 0,25 × 720 = 540
-GiB-giờ request  = 3 × 0,5 × 720  = 1.080
+Pod-hours            = 3 × 720        = 2,160
+Requested vCPU-hours = 3 × 0.25 × 720 = 540
+Requested GiB-hours  = 3 × 0.5 × 720  = 1,080
 ~~~
 
-Các đại lượng này giúp phân bổ hoặc so sánh tài nguyên. Chúng không tự bằng hóa đơn thực tế. Hệ thống có thể tính phí theo node, theo tài nguyên container hoặc theo cơ chế khác.
+These quantities help allocate or compare resources. They do not equal an actual invoice by themselves. Infrastructure may bill per node, per container resource, or via other models.
 
-Không cộng đồng thời toàn bộ phí node và toàn bộ chi phí CPU/RAM quy đổi như hai khoản độc lập nếu chúng đại diện cho cùng tài nguyên. Cũng không coi resource limit là lượng tài nguyên luôn được sử dụng hoặc luôn bị tính phí.
+Do not double-count full node charges and converted CPU/RAM charges as two independent expenses if they represent the same underlying resources. Nor treat resource limits as the amount always consumed or always billed.
 
-Cần dự trù thêm phần dư để chịu lỗi, Pod surge khi rollout và vùng tài nguyên chưa dùng đủ vì yêu cầu placement. Phần dư là chi phí của mục tiêu sẵn sàng.
+Budget extra headroom for fault tolerance, Pod surge during rollouts, and stranded capacity caused by placement constraints. Headroom is the cost of availability targets.
 
-### 8.2. Chi phí mạng và quan sát
+### 8.2. Network and Observability Costs
 
-Những khoản dễ bị bỏ sót:
+Items easily overlooked:
 
-- Traffic danh mục lớn và request lặp lại.
-- Traffic qua zone hoặc ra ngoài cụm nếu kiến trúc có các đường đó.
-- Lưu trữ log, metrics, trace và thời gian giữ dữ liệu.
-- Dữ liệu trùng khi retry hoặc khi nhiều client cùng làm mới.
-- Giới hạn và công việc quản lý truy cập Kubernetes API.
+- Large catalog traffic and repeated requests.
+- Cross-zone or out-of-cluster traffic if the architecture has those paths.
+- Storing logs, metrics, traces, and retention windows.
+- Duplicate traffic during retries or synchronized client refreshes.
+- Rate limits and management overhead on Kubernetes API access.
 
-Không log toàn bộ body danh mục cho mọi request chỉ để đo tải. Thông thường chỉ cần status, độ trễ, kích thước, số lượng đối tượng và thông tin chẩn đoán có chọn lọc; body lớn làm tăng chi phí quan sát và che khuất tín hiệu hữu ích.
+Do not log full catalog bodies on every request just to measure load. Usually only status, latency, size, object count, and selective diagnostics are needed; large bodies inflate observability costs and obscure useful signals.
 
-### 8.3. Chi phí con người và thay đổi
+### 8.3. Human and Change Costs
 
-| Công việc | Vì sao phát sinh |
+| Activity | Why it arises |
 | --- | --- |
-| Nâng cấp image và căn chỉnh client/server | Tránh lệch schema hoặc hành vi tính năng |
-| Quản lý namespace và RBAC | Phạm vi đọc dữ liệu thay đổi theo hệ thống |
-| Quản lý TLS/danh tính nếu có | Đường HTTP cần vận hành như một phụ thuộc mạng |
-| Điều chỉnh capacity | Số dịch vụ, endpoint, client và payload tăng |
-| Trực và xử lý cảnh báo | Phải phân biệt lỗi server, nguồn dữ liệu và client |
-| Thử phục hồi và rollout | Xác nhận dự phòng vẫn hiệu quả sau thay đổi |
+| Upgrading images and aligning client/server | Prevent schema or feature-behavior drift |
+| Managing namespaces and RBAC | Read scope evolves with the system |
+| Managing TLS/identities if enabled | HTTP path must be operated as a network dependency |
+| Adjusting capacity | Number of services, endpoints, clients, and payload sizes grow |
+| On-call and alert handling | Must distinguish server, data-source, and client failures |
+| Testing recovery and rollouts | Confirm redundancy still holds after changes |
 
-Một mô hình hạch toán tổng quát:
+A general accounting model:
 
 ~~~text
-C_tổng =
-    C_compute_đã_phân_bổ
-  + C_mạng
-  + C_quan_sát
-  + C_vận_hành_con_người
-  + C_phụ_thuộc_chưa_được_tính_ở_trên
+C_total =
+    C_allocated_compute
+  + C_network
+  + C_observability
+  + C_human_operations
+  + C_dependencies_not_counted_above
 ~~~
 
-Đơn giá phải lấy từ môi trường thực tế; bài không giả định giá nhà cung cấp. So sánh trên cùng phạm vi và cùng SLO để tránh phương án rẻ hơn chỉ vì đã bỏ bớt yêu cầu chịu lỗi.
+Unit prices must come from the actual environment; this lesson assumes no vendor pricing. Compare options on the same scope and same SLO to avoid making an option look cheaper solely by dropping fault-tolerance requirements.
 
-## 9. Kế hoạch đo để kết luận thay vì suy đoán
+## 9. A Measurement Plan to Conclude from Evidence Instead of Guesswork
 
-Thực hiện trong môi trường thử nghiệm có cấu hình gần với triển khai mục tiêu. Phép đo cần giữ lại dạng tải, phiên bản, phạm vi namespace và kích thước dữ liệu.
+Execute in a test environment configured close to the target deployment. Measurements should preserve load shape, versions, namespace scope, and dataset size.
 
-| Kịch bản | Quan sát | Dấu hiệu đạt yêu cầu |
+| Scenario | Observations | Passing indicators |
 | --- | --- | --- |
-| Tải nền và tải đỉnh | p95/p99, lỗi, CPU, bộ nhớ, GC, phân phối theo Pod | Đạt SLO và còn dự phòng phù hợp |
-| Mất một Pod server | Lỗi client, thời gian phục hồi, tải Pod còn lại | Không vượt ngân sách lỗi đã đặt |
-| Mất một node | Placement và capacity còn lại | Không mất toàn bộ backend discovery |
-| Rolling update | Số Pod phục vụ, cold start, dữ liệu từng phiên bản | Dữ liệu hợp lệ trong khi chuyển đổi |
-| Đường tới Kubernetes API bị gián đoạn | HTTP, tuổi dữ liệu, retry, log nguồn | Hành vi suy giảm đúng chính sách |
-| Endpoint nghiệp vụ thay đổi | Thời điểm thay đổi tới từng lớp | Hội tụ trong giới hạn đã chọn |
-| Client cùng làm mới/retry | Đỉnh tải và hàng đợi | Không tạo vòng quá tải kéo dài |
-| Quy mô danh mục tăng | Heap, payload, GC, thời gian nạp dữ liệu | Không chỉ đạt khi tập dữ liệu nhỏ |
+| Baseline and peak load | p95/p99, errors, CPU, memory, GC, per-Pod distribution | Meets SLO with adequate headroom remaining |
+| Loss of one server Pod | Client errors, recovery time, remaining Pod load | Stays within defined error budget |
+| Loss of one node | Remaining placement and capacity | Does not lose all discovery backends |
+| Rolling update | Serving Pods, cold starts, per-version data | Valid data throughout transition |
+| Kubernetes API path disrupted | HTTP responses, data age, retries, source logs | Degraded behavior matches policy |
+| Business endpoint changes | Timestamp change reaches each layer | Converges within chosen limit |
+| Clients refresh/retry together | Load spikes and queues | Does not cause sustained overload loops |
+| Catalog scale grows | Heap, payload, GC, data load time | Does not pass only on tiny datasets |
 
-Đối với độ trễ cập nhật, ghi các mốc:
+For update latency, record milestones:
 
 ~~~text
-t0: thay đổi được xác nhận trong dữ liệu Kubernetes cần quan sát
-t1: từng replica server phản ánh thay đổi
-t2: client nhận và sử dụng danh sách mới
+t0: change confirmed in observed Kubernetes data
+t1: each server replica reflects the change
+t2: client receives and uses the new list
 
-Độ trễ server = t1 - t0
-Độ trễ đầu cuối = t2 - t0
+Server latency     = t1 - t0
+End-to-end latency = t2 - t0
 ~~~
 
-Các mốc phải có cách xác định nhất quán và đồng hồ đủ đồng bộ. Không lấy thời điểm gửi lệnh thay đổi thay cho thời điểm trạng thái nguồn đã thực sự đổi mà không ghi rõ sai số.
+Milestones must be measured consistently with sufficiently synchronized clocks. Do not substitute the timestamp a change command was issued for the timestamp source state actually changed without noting the offset.
 
-Khi so sánh replica, chuẩn hóa dữ liệu theo namespace, serviceId, host và port; không coi khác thứ tự mảng là khác tập đích. Chỉ cảnh báo mức lệch vượt giới hạn đã định, tránh báo động cho mỗi khoảng chuyển tiếp ngắn hợp lệ.
+When comparing replicas, normalize data by namespace, serviceId, host, and port; do not treat different array ordering as a different target set. Alert only on divergence exceeding a defined threshold to avoid noise during brief legitimate transitions.
 
-Có thể kiểm tra tài nguyên trên cụm thử nghiệm bằng các lệnh đọc:
+You can inspect resources on a test cluster with read commands:
 
 ~~~sh
 kubectl -n platform get deployment kubernetes-discovery
@@ -492,37 +492,37 @@ kubectl -n platform get hpa kubernetes-discovery
 kubectl -n platform top pods -l app=kubernetes-discovery
 ~~~
 
-`kubectl top` cần nguồn resource metrics phù hợp. Các lệnh trên không thay thế phép đo từ client; một HPA hoặc Deployment có trạng thái tốt vẫn có thể đi kèm dữ liệu discovery không đáp ứng yêu cầu.
+`kubectl top` requires an appropriate resource metrics source. The commands above do not replace client-side measurements; a healthy HPA or Deployment can still coincide with discovery data failing requirements.
 
-## 10. So sánh Discovery Server với những lựa chọn đơn giản hơn
+## 10. Comparing Discovery Server Against Simpler Options
 
-| Phương án | Điều đáp ứng tốt | Phần vận hành cần đánh giá |
+| Option | What it handles well | Operational aspects to evaluate |
 | --- | --- | --- |
-| DNS Kubernetes và Service | Gọi một API qua tên Service khi không cần danh mục instance trong ứng dụng | DNS, Service, mạng và sức khỏe backend |
-| DiscoveryClient trực tiếp Kubernetes API | Ứng dụng cần endpoint/metadata và tự đọc nguồn discovery | Danh tính, RBAC, kết nối và tài nguyên ở từng ứng dụng |
-| HTTP DiscoveryClient qua Discovery Server | Tập trung đường đọc API, cung cấp discovery qua HTTP | Server dự phòng, độ mới, HTTP, capacity và phiên bản hai phía |
+| Kubernetes DNS and Service | Calling an API by Service name when the app needs no instance catalog | DNS, Service, networking, and backend health |
+| Direct Kubernetes API DiscoveryClient | Apps needing endpoints/metadata and reading discovery source directly | Identity, RBAC, connectivity, and resources on every app |
+| HTTP DiscoveryClient via Discovery Server | Centralizing API read path, serving discovery over HTTP | Server redundancy, freshness, HTTP, capacity, and two-sided versions |
 
-Tập trung việc đọc API có thể giảm số ứng dụng phải trực tiếp quản lý Kubernetes access, nhưng không mặc nhiên giảm mọi loại chi phí. Một server có phạm vi quá rộng và nhiều client lấy toàn danh mục vẫn có thể tốn tài nguyên hơn phương án đơn giản đáp ứng đúng nhu cầu.
+Centralizing API reads can reduce how many applications must directly manage Kubernetes access, but does not automatically reduce every cost category. A server with an overly broad scope and many clients fetching the full catalog can still consume more resources than a simpler option tailored to the actual need.
 
-Nếu chỉ cần gọi `catalog-api.demo.svc.cluster.local`, hãy xác định lý do cụ thể trước khi thêm server discovery. Nếu cần lựa chọn instance theo metadata, tích hợp với Spring Cloud LoadBalancer hoặc cung cấp discovery qua HTTP cho nhiều ứng dụng, giá trị của lớp trung gian có thể rõ hơn.
+If you only need to call `catalog-api.demo.svc.cluster.local`, establish a concrete reason before adding a discovery server. If you need metadata-based instance selection, integration with Spring Cloud LoadBalancer, or HTTP discovery for many applications, the value of the intermediate layer becomes clearer.
 
-Phân chia nhiều server theo nhóm namespace hoặc miền quản lý có thể giảm phạm vi ảnh hưởng và kích thước dữ liệu, nhưng tạo thêm deployment, cấu hình, giám sát và lựa chọn URL của client. Chỉ coi đó là tối ưu khi lợi ích đã được đo và chi phí vận hành bổ sung được chấp nhận.
+Splitting into multiple servers by namespace group or administrative domain can shrink blast radius and payload size, but adds deployments, configuration, monitoring, and client URL selection. Treat it as an optimization only when benefits are measured and added operational overhead is accepted.
 
-## 11. Ghi quyết định triển khai bằng các bằng chứng cụ thể
+## 11. Documenting Deployment Decisions with Concrete Evidence
 
-Một bản đánh giá ngắn nhưng đủ dùng nên ghi:
+A concise yet sufficient evaluation record should state:
 
-| Mục | Nội dung cần chốt |
+| Item | Details to finalize |
 | --- | --- |
-| Nhu cầu | Vì sao ứng dụng cần discovery qua HTTP |
-| Phạm vi dữ liệu | Namespace, Service và metadata cần thiết |
-| Mục tiêu | SLO request, độ trễ, độ mới và thời gian phục hồi |
-| Miền lỗi | Cần chịu mất Pod, node hay zone nào |
-| Năng lực | Tải nền/đỉnh, C_slo đã đo, replica nền và giới hạn mở rộng |
-| Chính sách suy giảm | Khi nguồn hoặc server lỗi, client chờ, thất bại hay dùng dữ liệu cũ đến đâu |
-| Chi phí | Compute, phần dư, mạng, quan sát và công vận hành |
-| Điều kiện đánh giá lại | Khi quy mô, SLO, phiên bản hoặc phạm vi namespace thay đổi |
+| Need | Why applications need discovery over HTTP |
+| Data scope | Required namespaces, Services, and metadata |
+| Targets | Request SLO, latency, freshness, and recovery time |
+| Failure domains | Which Pod, node, or zone losses must be tolerated |
+| Capacity | Baseline/peak load, measured `C_slo`, baseline replicas, and scaling limits |
+| Degradation policy | When source or server fails, how long clients wait, fail, or serve stale data |
+| Cost | Compute, headroom, network, observability, and operational effort |
+| Re-evaluation triggers | When scale, SLO, versions, or namespace scope change |
 
-Trong phạm vi Spring Cloud Kubernetes, ConfigMap, Secret và Configuration Watcher có thể tham gia cung cấp hoặc cập nhật cấu hình, nhưng không thay thế dự phòng server, đo capacity và kiểm tra độ mới của danh mục. Nếu một thay đổi cấu hình khiến mọi replica cùng sai, tăng số Pod không giải quyết được nguyên nhân đó.
+Within Spring Cloud Kubernetes, ConfigMap, Secret, and Configuration Watcher can help provide or notify configuration updates, but do not replace server redundancy, capacity measurement, and catalog freshness checks. If a configuration change breaks all replicas simultaneously, adding Pods will not fix that root cause.
 
-Một thiết kế được xem là có cơ sở khi chứng minh được ba điều cùng lúc: **client lấy được dữ liệu discovery đạt yêu cầu khi có sự cố dự kiến, hệ thống chịu được tải mục tiêu sau khi mất phần năng lực đã dự phòng, và tổng chi phí phù hợp với giá trị mà discovery qua HTTP mang lại**.
+A design is well-founded when it demonstrates three things at once: **clients obtain satisfactory discovery data under expected failures, the system sustains target load after losing provisioned redundancy capacity, and total cost matches the value delivered by HTTP discovery**.

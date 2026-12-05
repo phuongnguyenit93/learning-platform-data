@@ -1,54 +1,54 @@
-# Phi chuẩn hóa dữ liệu và lưu lặp có chủ đích
+# Data Denormalization and Intentional Duplication
 
-Trong cơ sở dữ liệu quan hệ, một thiết kế thường cố gắng lưu mỗi sự thật tại một nơi, rồi dùng `JOIN` để ghép dữ liệu cho nhiều màn hình. Với **Apache Cassandra**, cách tiếp cận thường hiệu quả hơn là **thiết kế bảng từ những truy vấn cụ thể** và lưu một phần dữ liệu lặp ở nhiều bảng để mỗi truy vấn tìm được đúng partition cần đọc. Đó là **phi chuẩn hóa dữ liệu (denormalization) có chủ đích**.
+In a relational database, a design typically tries to store each fact in one place and then uses `JOIN` to combine data across screens. With **Apache Cassandra**, a more effective approach is usually **designing tables from concrete queries** and storing a subset of data repeatedly across multiple tables so each query finds the exact partition it needs to read. That is **intentional data denormalization**.
 
-Spring Data Cassandra giúp ánh xạ entity, tổ chức repository và thực thi CQL qua `CassandraTemplate` hoặc Java Driver. Tuy nhiên, không API nào có thể tự biến một bảng thiết kế cho hướng đọc A thành bảng tối ưu cho hướng đọc B. Nhà phát triển vẫn phải quyết định **dữ liệu nào cần lặp, lặp ở đâu, cập nhật ra sao và chấp nhận độ trễ nhất quán đến mức nào**.
+Spring Data Cassandra helps map entities, organize repositories, and execute CQL via `CassandraTemplate` or the Java Driver. However, no API can automatically turn a table designed for read path A into a table optimized for read path B. Developers still must decide **which data to duplicate, where to duplicate it, how to update it, and what consistency lag is acceptable**.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Xuất phát từ danh sách màn hình/API để quyết định có cần nhiều bảng biểu diễn cùng một sự kiện nghiệp vụ hay không.
-- Phân biệt **lưu lặp theo mô hình truy vấn** với **replication giữa các node** của Cassandra.
-- Thiết kế partition key và clustering column cho từng hướng đọc, giải thích truy vấn CQL nào được hỗ trợ.
-- Chọn cách đồng bộ các bản sao, xử lý retry, thay đổi dữ liệu và kiểm soát chi phí lưu trữ/ghi.
-- Áp dụng Spring Data Cassandra mà không giả định repository hay batch tạo ra transaction quan hệ.
+- Start from a list of screens/APIs to decide whether multiple tables representing the same business event are needed.
+- Distinguish **query-model duplication** from Cassandra's **inter-node replication**.
+- Design partition keys and clustering columns for each read direction, and explain which CQL queries are supported.
+- Choose how to synchronize replicas, handle retries, handle data changes, and control storage/write costs.
+- Apply Spring Data Cassandra without assuming repositories or batches create relational transactions.
 
-## 1. Vì sao Cassandra khuyến khích thiết kế theo truy vấn?
+## 1. Why does Cassandra encourage query-driven design?
 
-Cassandra lưu dữ liệu phân tán theo **partition key**. Câu truy vấn xác định đầy đủ partition key thường có đường truy cập dễ dự đoán: hệ thống định tuyến đến các replica sở hữu partition đó, rồi đọc các dòng theo clustering column. Cassandra không cung cấp mô hình `JOIN` tổng quát giữa các bảng như một RDBMS.
+Cassandra distributes data according to the **partition key**. A query that specifies the full partition key usually has a predictable access path: the system routes to the replicas owning that partition, then reads rows along clustering columns. Cassandra does not provide a general cross-table `JOIN` model like an RDBMS.
 
-Giả sử hệ thống học trực tuyến cần hai API:
+Suppose an online learning system needs two APIs:
 
-1. `GET /tenants/{tenantId}/students/{studentId}/enrollments`: hiển thị các khóa học mà một học viên đã đăng ký, mới nhất trước.
-2. `GET /tenants/{tenantId}/courses/{courseId}/students`: hiển thị danh sách học viên của một khóa học, mới nhất trước.
+1. `GET /tenants/{tenantId}/students/{studentId}/enrollments`: displays the courses a student has enrolled in, newest first.
+2. `GET /tenants/{tenantId}/courses/{courseId}/students`: displays the list of students in a course, newest first.
 
-Hai API đều nói về cùng sự kiện **học viên đăng ký khóa học**, nhưng điểm bắt đầu của truy vấn khác nhau:
+Both APIs describe the same **student enrollment in a course** event, but the starting point of the query differs:
 
-| Góc nhìn | Điều kiện luôn biết khi truy vấn | Dữ liệu cần đọc | Thứ tự mong muốn |
+| Perspective | Always-known query condition | Data to read | Desired order |
 | --- | --- | --- | --- |
-| Khóa học của học viên | `tenant_id`, `student_id` | `course_id`, tên khóa học, trạng thái đăng ký | Thời điểm đăng ký giảm dần |
-| Học viên của khóa học | `tenant_id`, `course_id` | `student_id`, tên học viên, trạng thái đăng ký | Thời điểm đăng ký giảm dần |
+| Student's courses | `tenant_id`, `student_id` | `course_id`, course title, enrollment status | Enrollment timestamp descending |
+| Course's students | `tenant_id`, `course_id` | `student_id`, student name, enrollment status | Enrollment timestamp descending |
 
-Nếu chỉ có bảng với partition key `(tenant_id, student_id)`, truy vấn theo `course_id` đơn lẻ không biết partition cần đọc. Ngược lại, chỉ có bảng với partition key `(tenant_id, course_id)` thì API của học viên gặp vấn đề tương tự.
+If there is only a table partitioned by `(tenant_id, student_id)`, querying by `course_id` alone does not know which partition to read. Conversely, having only a table partitioned by `(tenant_id, course_id)` creates the same problem for the student API.
 
-Đây là lúc tạo **hai bảng phục vụ hai cách đọc**, chấp nhận lưu cùng một sự kiện đăng ký ở cả hai nơi.
+This is where creating **two tables for two read paths** comes in, accepting storage of the same enrollment event in both places.
 
-> **Phân biệt:** *Denormalization* là quyết định của mô hình dữ liệu ứng dụng: lưu cùng một thông tin trong nhiều bảng hoặc nhiều hàng phục vụ truy vấn. *Replication* là cơ chế Cassandra sao chép dữ liệu của **mỗi** partition tới nhiều node theo replication factor của keyspace. Có hai bảng phi chuẩn hóa không đồng nghĩa với replication factor bằng hai; các bản sao giữa node cũng không tự đồng bộ hai bảng ứng dụng với nhau.
+> **Distinction:** *Denormalization* is an application data-modeling decision: storing the same information across multiple tables or rows to serve queries. *Replication* is Cassandra's mechanism for copying each partition's data to multiple nodes according to the keyspace's replication factor. Having two denormalized tables does not mean a replication factor of two; nor does inter-node replication automatically synchronize two application tables with each other.
 
-## 2. Thiết kế hai bảng từ hai cách đọc
+## 2. Designing two tables from two read paths
 
-Giả sử keyspace `learning` đã tồn tại, một học viên không đăng ký trùng cùng một khóa học, và mỗi sự kiện đăng ký có `enrolled_at` ổn định. Mô hình minh họa:
+Assume the `learning` keyspace already exists, a student does not enroll twice in the same course, and each enrollment event has a stable `enrolled_at`. Illustrative model:
 
 ```mermaid
 flowchart LR
     E["Enrollment event<br/>tenant, student, course, enrolledAt, status"] --> A["enrollments_by_student<br/>partition: tenant + student"]
     E --> B["students_by_course<br/>partition: tenant + course"]
-    A --> Q1["API: các khóa học của học viên"]
-    B --> Q2["API: các học viên của khóa học"]
-    C["Course catalog<br/>title hiện tại"] -. "tên hiển thị được sao chép" .-> A
-    D["Student profile<br/>display name hiện tại"] -. "tên hiển thị được sao chép" .-> B
+    A --> Q1["API: student's courses"]
+    B --> Q2["API: course's students"]
+    C["Course catalog<br/>current title"] -. "copied display name" .-> A
+    D["Student profile<br/>current display name"] -. "copied display name" .-> B
 ```
 
-### Bảng 1: đăng ký theo học viên
+### Table 1: enrollments by student
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -62,12 +62,12 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, course_id ASC);
 ```
 
-- `(tenant_id, student_id)` là **partition key ghép**: mỗi cặp tenant/học viên xác định một logical partition.
-- `enrolled_at` và `course_id` là **clustering columns**: sắp xếp đăng ký theo thời gian giảm dần, đồng thời phân biệt các hàng nếu có cùng timestamp.
-- `course_title` là dữ liệu **sao chép để hiển thị** trên danh sách, tránh phải tra cứu tên khóa học cho từng hàng.
-- `enrollment_status` là thông tin về đăng ký; nếu trạng thái cũng xuất hiện ở bảng còn lại, nó cần được cập nhật ở cả hai.
+- `(tenant_id, student_id)` is a **composite partition key**: each tenant/student pair defines one logical partition.
+- `enrolled_at` and `course_id` are **clustering columns**: sorting enrollments in descending time order while distinguishing rows if timestamps collide.
+- `course_title` is data **copied for display** in the list, avoiding per-row course title lookups.
+- `enrollment_status` is enrollment metadata; if status also appears in the other table, it must be updated in both.
 
-Truy vấn phục vụ API thứ nhất:
+Query serving the first API:
 
 ```sql
 SELECT enrolled_at, course_id, course_title, enrollment_status
@@ -75,9 +75,9 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Ứng dụng có thể cấu hình **page size** trong Spring Data/Java Driver để đọc dần khi số lượng đăng ký lớn. Thứ tự mới nhất trước là thuộc tính clustering của bảng, không phải kết quả của một phép sort toàn cụm.
+The application can configure **page size** in Spring Data / Java Driver to read incrementally when enrollment counts are large. Newest-first ordering is a clustering property of the table, not the result of a cluster-wide sort operation.
 
-### Bảng 2: học viên theo khóa học
+### Table 2: students by course
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.students_by_course (
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS learning.students_by_course (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, student_id ASC);
 ```
 
-Truy vấn phục vụ API thứ hai:
+Query serving the second API:
 
 ```sql
 SELECT enrolled_at, student_id, student_display_name, enrollment_status
@@ -99,47 +99,47 @@ FROM learning.students_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Ở bảng này, partition key đổi thành `(tenant_id, course_id)`. Cassandra xác định các hàng thuộc khóa học đó mà không phải quét từng học viên. `student_display_name` là bản sao thông tin hồ sơ phục vụ màn hình danh sách.
+In this table, the partition key switches to `(tenant_id, course_id)`. Cassandra locates rows belonging to that course without scanning every student. `student_display_name` is a copy of profile information serving the list screen.
 
-Với cùng một lần đăng ký, hai bảng sẽ có hai hàng mang cùng `tenant_id`, `student_id`, `course_id`, `enrolled_at` và `enrollment_status`. **Mỗi bảng trả lời một truy vấn cụ thể**, không phải một bảng tổng hợp tùy ý mọi trường hợp.
+For the same enrollment, the two tables will hold two rows sharing the same `tenant_id`, `student_id`, `course_id`, `enrolled_at`, and `enrollment_status`. **Each table answers one concrete query**, rather than acting as a single generic table for arbitrary cases.
 
-### Các truy vấn vẫn không được giải quyết
+### Queries still left unsolved
 
-Hai bảng trên **không** tự hỗ trợ hiệu quả các câu hỏi như:
+The two tables above do **not** natively support questions such as:
 
-- “Tất cả đăng ký ở mọi tenant có `enrollment_status = 'ACTIVE'` là gì?”
-- “Liệt kê mọi học viên có tên chứa từ khóa X” nếu không có hạ tầng tìm kiếm hoặc chỉ mục phù hợp.
-- “Đếm chính xác số học viên đang hoạt động của mọi khóa học trên toàn hệ thống” bằng một thao tác quét rẻ.
+- "What are all enrollments across all tenants with `enrollment_status = 'ACTIVE'`?"
+- "List all students whose name contains keyword X" without suitable search infrastructure or indexing.
+- "Accurately count active students for every course system-wide" via a cheap scan operation.
 
-Đừng tự thêm `ALLOW FILTERING` để khiến những truy vấn không khớp partition key có vẻ chạy được. Hãy xác định lại nhu cầu nghiệp vụ, cân nhắc bảng biểu diễn riêng, bộ đếm/phép tổng hợp phù hợp hoặc công cụ tìm kiếm nếu thật sự cần.
+Do not blindly add `ALLOW FILTERING` to make partition-key-missing queries appear to work. Re-evaluate the business need and consider a dedicated projection table, appropriate counters/aggregations, or a search engine if truly required.
 
-## 3. Chọn trường nào để lưu lặp?
+## 3. Choosing which fields to duplicate
 
-Không phải dữ liệu nào cũng nên sao chép. Từ yêu cầu của màn hình, hãy phân loại:
+Not every piece of data should be copied. Based on screen requirements, classify them:
 
-| Trường dữ liệu | Quyết định gợi ý | Lý do |
+| Data field | Recommended decision | Reason |
 | --- | --- | --- |
-| `tenant_id`, `student_id`, `course_id` | Có trong các bảng cần định tuyến/trả về | Định danh, xác định partition và hàng |
-| `enrolled_at` | Lưu cùng một giá trị ổn định ở cả hai bảng | Giữ đúng thứ tự và địa chỉ hàng khi cập nhật |
-| `enrollment_status` | Lặp nếu cả hai màn hình hiển thị | Đọc một bảng là đủ, đổi lại phải đồng bộ |
-| `course_title` | Lặp ở danh sách khóa học của học viên nếu cần | Tiết kiệm lượt đọc tên khóa học, nhưng đổi tên tạo nhiều lần ghi |
-| `student_display_name` | Lặp ở danh sách học viên của khóa học nếu cần | Giảm thao tác ghép tại ứng dụng, nhưng đổi tên cần cập nhật |
-| Mô tả khóa học dài, thông tin hồ sơ nhạy cảm | Thường giữ ở dữ liệu nguồn và lấy theo nhu cầu | Hạn chế phình hàng, số bản sao và chi phí sửa/xóa |
+| `tenant_id`, `student_id`, `course_id` | Present in tables needing routing/return | Identifiers, locate partition and row |
+| `enrolled_at` | Store the same stable value in both tables | Preserves sort order and row address on updates |
+| `enrollment_status` | Duplicate if both screens display it | Reading one table suffices, in exchange for synchronization |
+| `course_title` | Duplicate in student's course list if needed | Saves reading course titles, though renaming causes many writes |
+| `student_display_name` | Duplicate in course's student list if needed | Reduces application-side joins, though renaming requires updates |
+| Long course descriptions, sensitive profile info | Usually kept at source data and fetched on demand | Limits row bloat, copy count, and edit/delete cost |
 
-Một quyết định quan trọng là **ý nghĩa của bản sao**:
+A critical decision is the **semantics of the copy**:
 
-- **Snapshot tại thời điểm sự kiện:** `course_title` thể hiện tên khóa học khi học viên đăng ký. Đổi tên khóa học **không** cập nhật đăng ký lịch sử. Điều này hợp lý nếu màn hình hoặc báo cáo cần giữ dữ liệu tại thời điểm phát sinh.
-- **Giá trị hiển thị hiện hành:** `course_title` phải phản ánh tên mới nhất. Khi tên đổi, cần cập nhật tất cả hàng có bản sao tên đó, hoặc thay đổi phương án đọc để lấy tên hiện tại từ nguồn chuẩn.
+- **Point-in-time snapshot:** `course_title` represents the course title at the time the student enrolled. Renaming the course **does not** update historical enrollments. This makes sense if screens or reports must preserve data as it existed when the event occurred.
+- **Current display value:** `course_title` must reflect the latest name. When the name changes, all rows holding a copy must be updated, or the read strategy must be changed to fetch the current name from the authoritative source.
 
-Hai ý nghĩa này khác nhau về sản phẩm. Đừng gọi bản sao là “luôn đồng bộ” khi nghiệp vụ thực ra muốn lưu snapshot lịch sử.
+These two meanings differ at the product level. Do not describe a copy as "always in sync" when the business actually intends a historical snapshot.
 
-**Quy tắc lựa chọn:** chỉ sao chép trường có lợi ích đọc đủ lớn và có kế hoạch rõ ràng khi nó thay đổi, hết hạn hoặc cần xóa. Với trường đổi thường xuyên và được chia sẻ bởi hàng triệu hàng, một lần đọc bổ sung hoặc cache có thể rẻ hơn cập nhật hàng triệu bản sao.
+**Selection rule:** only copy a field when the read benefit is large enough and there is a clear plan for when it changes, expires, or needs deletion. For a field that changes frequently and is shared across millions of rows, an extra lookup or cache may be cheaper than updating millions of copies.
 
-## 4. Đưa hai bảng vào Spring Data Cassandra
+## 4. Putting the two tables into Spring Data Cassandra
 
-Trong Spring Data Cassandra, mỗi bảng phục vụ truy vấn thường được ánh xạ thành một entity riêng. Hai entity có thể biểu diễn cùng sự kiện nghiệp vụ nhưng sở hữu **khóa chính khác nhau**.
+In Spring Data Cassandra, each query-serving table is typically mapped to its own entity. Two entities can represent the same business event while having **different primary keys**.
 
-Ví dụ rút gọn cho `enrollments_by_student`:
+Condensed example for `enrollments_by_student`:
 
 ```java
 import java.io.Serializable;
@@ -170,7 +170,7 @@ public class StudentEnrollmentKey implements Serializable {
                       type = PrimaryKeyType.CLUSTERED)
     private UUID courseId;
 
-    // Bổ sung constructor, getters/setters, equals và hashCode.
+    // Add constructor, getters/setters, equals, and hashCode.
 }
 
 @Table("enrollments_by_student")
@@ -184,13 +184,13 @@ public class EnrollmentByStudent {
     @Column("enrollment_status")
     private String enrollmentStatus;
 
-    // Bổ sung constructor, getters/setters và logic tạo từ sự kiện.
+    // Add constructor, getters/setters, and factory logic from event.
 }
 ```
 
-Ở dự án thực, nên đặt hai lớp public vào các file Java riêng; đoạn trên tập trung mô tả mapping. `@PrimaryKeyClass` và `@PrimaryKeyColumn` nêu rõ phần khóa phân vùng và phần khóa sắp xếp. Chiều `DESC` được định nghĩa trong CQL schema ví dụ; nếu Spring Data chịu trách nhiệm tạo schema thì khai báo mapping tương ứng và kiểm tra schema thực tế.
+In a real project, place the two public classes into separate Java files; the snippet above focuses on mapping. `@PrimaryKeyClass` and `@PrimaryKeyColumn` clearly declare the partitioned and clustered portions of the key. The `DESC` direction is defined in the example CQL schema; if Spring Data is responsible for schema generation, declare the corresponding ordering mapping and verify the resulting schema.
 
-Repository có thể diễn đạt truy vấn đọc đã thiết kế:
+A repository can express the designed read query:
 
 ```java
 import java.util.List;
@@ -207,9 +207,9 @@ public interface EnrollmentByStudentRepository
 }
 ```
 
-`LIMIT 50` ở đây là giới hạn **tổng số hàng trả về của truy vấn ví dụ**, không phải cơ chế lấy trang thứ hai. Khi API cần phân trang thực sự, dùng khả năng paging của Spring Data Cassandra/Java Driver và trạng thái tiếp diễn, không giả định có thể nhảy tới trang bất kỳ bằng `OFFSET` như một số hệ SQL.
+`LIMIT 50` here limits **the total rows returned by the example query**, not a mechanism for fetching page two. When an API needs true pagination, use Spring Data Cassandra / Java Driver paging capabilities and continuation state, without assuming you can jump to arbitrary pages via `OFFSET` like in some SQL systems.
 
-Nếu cần ghi cả hai biểu diễn, service có thể dùng `CassandraTemplate` với hai entity đã được mapping:
+To write both representations, a service can use `CassandraTemplate` with the two mapped entities:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -231,33 +231,33 @@ public class EnrollmentProjectionWriter {
         template.insert(byCourse);
     }
 
-    // mapToStudentView/mapToCourseView và các DTO được lược bỏ
-    // để tập trung vào cách lưu hai biểu diễn.
+    // mapToStudentView/mapToCourseView and DTOs omitted
+    // to focus on persisting both representations.
 }
 ```
 
-Đoạn ghi này minh họa **ý định ghi hai bảng**, chưa phải cơ chế bảo đảm đồng bộ khi lỗi. Nếu lệnh ghi đầu tiên thành công và lệnh thứ hai thất bại, hai màn hình có thể tạm thời khác nhau. `insert` trong Cassandra có ngữ nghĩa ghi/upsert thông thường, không mặc nhiên từ chối khi hàng đã tồn tại.
+This write snippet illustrates **the intent to write two tables**, not a failure-safe synchronization mechanism. If the first write succeeds and the second fails, the two screens can temporarily diverge. In Cassandra, `insert` has standard upsert/write semantics rather than rejecting existing rows by default.
 
-Điều cần nhớ: một entity mapping hoặc một tên method repository **không thể** bổ sung partition key đang thiếu. Luôn kiểm tra câu CQL và thiết kế bảng từ hướng đọc thực tế.
+Keep in mind: an entity mapping or repository method name **cannot** supply a missing partition key. Always verify the CQL query and design tables from the actual read direction.
 
-## 5. Vòng đời của một bản ghi phi chuẩn hóa
+## 5. Lifecycle of a denormalized record
 
-### 5.1. Tạo đăng ký
+### 5.1. Creating an enrollment
 
-Khi có sự kiện `StudentEnrolled`, ứng dụng cần giữ một bộ giá trị ổn định:
+When a `StudentEnrolled` event arrives, the application must keep a stable set of values:
 
 ```text
-eventId         = ID sự kiện duy nhất
-tenantId        = T
-studentId       = S
-courseId        = C
-enrolledAt      = thời điểm đăng ký do nghiệp vụ ghi nhận
+eventId          = unique event ID
+tenantId         = T
+studentId        = S
+courseId         = C
+enrolledAt       = business-recorded enrollment timestamp
 enrollmentStatus = ACTIVE
-courseTitle     = tên khóa học hiển thị
-studentName     = tên học viên hiển thị
+courseTitle      = display course title
+studentName      = display student name
 ```
 
-Hai phép ghi tương ứng có thể được biểu diễn bằng CQL:
+The two corresponding writes can be expressed in CQL:
 
 ```sql
 INSERT INTO learning.enrollments_by_student
@@ -271,11 +271,11 @@ INSERT INTO learning.students_by_course
 VALUES (?, ?, ?, ?, ?, ?);
 ```
 
-Cần dùng **cùng `enrolled_at` và các khóa định danh từ sự kiện**, kể cả khi retry. Nếu mỗi lần thử lại tự lấy `Instant.now()` để tạo clustering key mới, ứng dụng sẽ sinh thêm hàng thay vì ghi lại đúng bản ghi cũ.
+Always use **the exact same `enrolled_at` and identifier keys from the event**, even during retries. If each retry calls `Instant.now()` to generate a new clustering key, the application will insert extra rows instead of overwriting the original record.
 
-### 5.2. Đổi trạng thái
+### 5.2. Changing status
 
-Nếu học viên hủy đăng ký, cả hai màn hình cần phản ánh trạng thái mới. Hai phép cập nhật phải nhắm đúng **khóa chính đầy đủ**:
+If the student cancels the enrollment, both screens must reflect the new status. Both updates must target the **full primary key**:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -289,99 +289,99 @@ WHERE tenant_id = ? AND course_id = ?
   AND enrolled_at = ? AND student_id = ?;
 ```
 
-Nếu ứng dụng không lưu lại `enrolled_at` gốc, việc xác định đúng hàng để cập nhật trở nên khó khăn. Đây là lý do các giá trị trong primary key phải **ổn định**. Khi nghiệp vụ cần đổi khóa, thông thường phải tạo hàng mới và xóa hàng cũ có kiểm soát.
+If the application did not retain the original `enrolled_at`, locating the exact row to update becomes difficult. This is why values inside a primary key must be **stable**. When business logic requires changing a key value, you typically must insert a new row and perform a controlled delete of the old row.
 
-### 5.3. Sửa tên được sao chép
+### 5.3. Editing a copied name
 
-Đổi tên khóa học có thể yêu cầu cập nhật `course_title` của mọi học viên đã đăng ký khóa học đó. Nhưng trong `enrollments_by_student`, dữ liệu được chia partition **theo học viên**, không theo khóa học. Không có phép cập nhật CQL hiệu quả tự động trên toàn bộ partition dựa vào `course_id`.
+Renaming a course may require updating `course_title` for every student enrolled in that course. However, in `enrollments_by_student`, data is partitioned **by student**, not by course. There is no automatic, efficient CQL update across all partitions based on `course_id`.
 
-Có ba phương án tùy yêu cầu:
+There are three options depending on requirements:
 
-1. **Giữ snapshot:** không cập nhật lịch sử; ghi rõ ý nghĩa “tên tại thời điểm đăng ký”.
-2. **Đọc tên hiện tại từ nguồn chuẩn:** danh sách trả về `course_id`, tầng ứng dụng lấy/batch-get tên khóa học qua một mô hình đọc khác hoặc cache.
-3. **Cập nhật fan-out có chủ đích:** có danh sách khóa bị ảnh hưởng, phát sự kiện `CourseRenamed`, tìm các khóa ghi cần cập nhật bằng một mô hình truy cập phù hợp rồi ghi từng bản sao; theo dõi tiến độ và retry.
+1. **Keep a snapshot:** do not update history; explicitly document the meaning as "title at the time of enrollment."
+2. **Read current name from the authoritative source:** the list returns `course_id`, and the application layer fetches/batch-gets course titles via another read model or cache.
+3. **Intentional fan-out update:** given the list of affected enrollments, emit a `CourseRenamed` event, find the write keys to update using a suitable access model, and update each copy; track progress and retries.
 
-Không chọn cách 3 chỉ vì đã lỡ lưu lặp: với một khóa học có rất nhiều học viên, số lượt ghi khi đổi tên có thể rất lớn. Nếu cần cập nhật fan-out, phải thiết kế trước cách tìm đầy đủ các bản sao và cách xử lý cập nhật dang dở.
+Do not pick option 3 merely because the field was already duplicated: for a course with many students, the write volume on a rename can be massive. If fan-out updates are needed, design upfront how to locate all copies and handle partial updates.
 
-### 5.4. Xóa, hết hạn và yêu cầu riêng tư
+### 5.4. Deletion, expiration, and privacy requirements
 
-Xóa đăng ký hay xóa hồ sơ phải xác định **mọi biểu diễn đang chứa thông tin cần xóa**. Xóa một hàng ở bảng thứ nhất không tự xóa hàng tương ứng ở bảng thứ hai.
+Deleting an enrollment or a profile must identify **every representation holding the data to be removed**. Deleting a row from the first table does not automatically delete the corresponding row from the second table.
 
-Nếu dùng `TTL`, cần xét thời điểm ghi, thời hạn sống và quy tắc cập nhật ở từng bảng. Dữ liệu hết hạn hoặc bị xóa sinh **tombstone** và có chi phí đọc/compaction; nhiều bản sao và TTL ngắn có thể làm vấn đề lớn hơn. Đối với dữ liệu cá nhân, càng ít trường sao chép thì phạm vi cần truy vết khi xóa/cập nhật càng nhỏ.
+If using `TTL`, evaluate write time, expiration duration, and update rules across each table. Expired or deleted data creates **tombstones** and incurs read/compaction overhead; multiple copies with short TTLs can amplify this issue. For personal data, fewer duplicated fields mean a smaller footprint to trace during deletion/updates.
 
-## 6. Nhất quán giữa các bản sao: chọn một hợp đồng rõ ràng
+## 6. Consistency across copies: choosing a clear contract
 
-Lưu lặp giúp đọc nhanh, nhưng đặt ra câu hỏi: **một cập nhật đã được coi là hoàn tất khi nào?**
+Duplication speeds up reads, but raises the question: **when is an update considered complete?**
 
-| Phương án | Cách làm | Đổi lại |
+| Approach | How it works | Trade-off |
 | --- | --- | --- |
-| Ghi đồng bộ hai bảng ngay trong request | Service gửi lần lượt hai phép ghi, theo dõi lỗi và có cơ chế retry/đối soát | Có cửa sổ ghi một phần, tăng độ trễ request |
-| Ghi nguồn sự thật rồi cập nhật projection qua sự kiện | Ghi thay đổi ở nguồn có quản lý, phát sự kiện bền vững và consumer cập nhật hai bảng đọc | Có độ trễ lan truyền; cần vận hành consumer, replay và đối soát |
-| Không sao chép trường thay đổi thường xuyên | Chỉ lưu ID, khi đọc tra cứu giá trị hiện tại ở nguồn/cache | Tăng lượt đọc hoặc độ phức tạp hợp nhất kết quả |
+| Synchronous dual writes in request | Service sends two writes sequentially, tracks errors, and runs retries/reconciliation | Partial-write window exists, increases request latency |
+| Write source of truth, update projections via events | Record change in managed source, publish durable events, consumers update both read tables | Propagation lag exists; requires operating consumers, replay, and reconciliation |
+| Avoid duplicating frequently changing fields | Store IDs only; look up current value from source/cache on read | Increases read hops or result-merging complexity |
 
-Trong hệ thống lớn, có thể dùng một **nguồn sự thật** cho trạng thái đăng ký và coi các bảng `*_by_*` là **read projections**. Ví dụ:
+In larger systems, you can use a **source of truth** for enrollment state and treat `*_by_*` tables as **read projections**. For example:
 
 ```mermaid
 flowchart TD
-    A["API: ghi đăng ký"] --> B["Nguồn thay đổi đáng tin cậy"]
-    B --> C["Sự kiện đăng ký bền vững"]
-    C --> D["Consumer tạo/cập nhật projection"]
+    A["API: write enrollment"] --> B["Reliable source of changes"]
+    B --> C["Durable enrollment event"]
+    C --> D["Consumer creates/updates projections"]
     D --> E["enrollments_by_student"]
     D --> F["students_by_course"]
-    D --> G["Theo dõi lỗi, retry, đối soát"]
-    G -. "xử lý lại khi thiếu bản sao" .-> D
+    D --> G["Track errors, retries, reconciliation"]
+    G -. "reprocess missing copies" .-> D
 ```
 
-Đây là một **mô hình kiến trúc**, không phải khả năng tự có của Spring Data Cassandra. Nếu dùng outbox, CDC hoặc message broker, phải thiết kế cách ghi thay đổi và phát sự kiện sao cho không mất sự kiện giữa các bước. Chỉ gọi hai lệnh `template.insert(...)` trong cùng một method chưa đủ để đạt bảo đảm đó.
+This is an **architectural pattern**, not a built-in feature of Spring Data Cassandra. If using an outbox, CDC, or message broker, you must design change writes and event publishing so events are not lost between steps. Merely calling two `template.insert(...)` calls inside one method is not enough to provide that guarantee.
 
-### Vì sao `BATCH` và consistency level không tự giải quyết?
+### Why `BATCH` and consistency levels do not solve this automatically
 
-- **Logged batch** có cơ chế batch log để hỗ trợ hoàn tất các mutation của batch, nhưng không tạo isolation kiểu transaction quan hệ: các bảng/partition có thể được quan sát ở những thời điểm khác nhau. Batch trải nhiều partition còn tăng chi phí phối hợp; không nên dùng làm mẹo tăng tốc ghi hàng loạt.
-- **`LOCAL_QUORUM`, `LOCAL_ONE`** và các consistency level khác điều khiển mức xác nhận/đọc trên **replica của một thao tác dữ liệu**, không đảm bảo hai hàng trong hai bảng ứng dụng lập tức có cùng phiên bản. Điều chỉnh consistency không thay thế quy trình cập nhật projection.
-- **Lightweight transaction (LWT)** với điều kiện `IF` hữu ích khi cần compare-and-set trên dữ liệu cụ thể, nhưng có chi phí và ngữ nghĩa riêng. LWT không phải giải pháp mặc định để biến toàn bộ quá trình cập nhật nhiều bảng thành transaction ACID tổng quát.
-- **`@Transactional`** trong code Java không nên bị hiểu mặc nhiên là rollback ACID nhiều partition/bảng Cassandra như trong một RDBMS. Hãy kiểm tra giao dịch và tầng tài nguyên thực sự được cấu hình.
+- **Logged batch** uses a batch log to help ensure batch mutations complete, but does not provide relational-transaction isolation: tables/partitions may still be observed at different points in time. Batches spanning many partitions also add coordination overhead; do not use them as a trick to speed up bulk writes.
+- **`LOCAL_QUORUM`, `LOCAL_ONE`**, and other consistency levels govern acknowledgment/read quorum across **replicas of a single data operation**, not instant version parity between two rows in two application tables. Tuning consistency does not replace a projection update pipeline.
+- **Lightweight transactions (LWT)** with `IF` conditions are useful for compare-and-set on specific data, but carry their own latency cost and semantics. LWT is not a default solution to turn multi-table updates into general ACID transactions.
+- **`@Transactional`** in Java code must not be assumed to perform ACID rollbacks across multiple Cassandra partitions/tables like in an RDBMS. Check what transaction manager and resource layer are actually configured.
 
-Để tránh trạng thái “một API thấy `ACTIVE`, API khác thấy `CANCELLED`”, xác định rõ hợp đồng cho người dùng: có thể chấp nhận **eventual consistency** trong vài giây, cần hiện “đang xử lý”, hay cần đọc lại nguồn chuẩn trước một hành động quan trọng?
+To avoid "one API sees `ACTIVE`, another sees `CANCELLED`," define a clear user contract: is **eventual consistency** over a few seconds acceptable, should the UI show "processing," or must critical actions re-read the authoritative source?
 
-## 7. Retry, thứ tự sự kiện và khả năng tự phục hồi
+## 7. Retries, event ordering, and self-healing
 
-Hệ phân tán có thể gặp timeout dù lệnh ghi đã được áp dụng. Vì vậy, worker xử lý projection phải chịu được tình huống **xử lý lại cùng sự kiện**.
+Distributed systems can time out even when a write has actually been applied. Therefore, projection workers must tolerate **reprocessing the same event**.
 
-**Khóa ghi xác định trước.** Một sự kiện đăng ký luôn sinh cùng partition key và clustering values, không dùng timestamp mới hoặc UUID ngẫu nhiên mới khi retry. Ghi lại cùng dữ liệu vào cùng khóa thường thuận lợi hơn tạo hàng mới.
+**Deterministic write keys.** An enrollment event must always produce the exact same partition key and clustering values, never a new timestamp or new random UUID on retry. Re-writing the same data to the same key is generally far safer than creating duplicate rows.
 
-**Idempotency chưa đủ nếu sự kiện đến sai thứ tự.** Ví dụ:
+**Idempotency alone is insufficient if events arrive out of order.** For example:
 
 ```text
-E1: đăng ký ACTIVE, phiên bản 10
-E2: hủy CANCELLED, phiên bản 11
+E1: enroll ACTIVE, version 10
+E2: cancel CANCELLED, version 11
 
-Consumer xử lý E2 trước, sau đó retry E1 muộn
-=> một ghi cũ có thể ghi đè trạng thái mới nếu không kiểm soát thứ tự.
+Consumer processes E2 first, then retries delayed E1
+=> an older write can overwrite the newer state if ordering is uncontrolled.
 ```
 
-Cassandra xử lý xung đột cell theo timestamp ghi và quy tắc hòa giải của hệ thống; một trường `version` nằm trong row **không tự chặn** việc ghi phiên bản cũ. Các cách giải quyết cần được lựa chọn có chủ đích: xử lý tuần tự theo khóa nghiệp vụ, kiểm soát phiên bản bằng compare-and-set/LWT khi phù hợp, hoặc dùng cơ chế timestamp sự kiện đáng tin cậy cùng quy tắc xử lý xóa và trùng lặp. Không tự giả định thời điểm consumer nhận sự kiện chính là thứ tự nghiệp vụ.
+Cassandra resolves cell conflicts using write timestamps and its reconciliation rules; a `version` column inside a row **does not automatically block** writes of older versions. Solutions must be chosen deliberately: sequential processing by business key, version checks with compare-and-set/LWT where suitable, or reliable event-timestamp mechanisms alongside rules for deletes and duplicates. Do not assume the order a consumer receives events equals business order.
 
-**Đối soát.** Nên có cách tìm trường hợp thiếu projection, kiểm tra tiến độ theo sự kiện/partition, chạy replay và sửa sai lệch. Với luồng ghi bất đồng bộ, cần quan sát ít nhất số sự kiện tồn đọng, độ trễ projection, tỉ lệ retry và số lỗi xử lý cuối cùng.
+**Reconciliation.** Provide a way to detect missing projections, inspect progress per event/partition, run replays, and repair drift. For asynchronous write pipelines, monitor at minimum event backlog, projection lag, retry rate, and dead-letter/final processing failures.
 
-**Đọc khi projection chưa bắt kịp.** Nếu người dùng vừa đăng ký và ngay lập tức mở danh sách, cân nhắc trả kết quả từ thao tác vừa ghi, ghép trạng thái đang chờ hoặc đọc từ nguồn chuẩn cho ngữ cảnh cần “read-your-writes”. Chỉ mong chờ consistency level cao hơn trên bảng projection sẽ không giải quyết sự kiện chưa được áp dụng ở bảng đó.
+**Reading before projections catch up.** If a user just enrolled and immediately opens the list, consider returning the result from the just-completed write, merging pending state, or reading from the authoritative source in contexts requiring "read-your-writes." Expecting a higher consistency level on the projection table will not resolve an event that has not yet been applied to that table.
 
-## 8. Kiểm soát chi phí: thêm bảng không miễn phí
+## 8. Controlling costs: adding tables is not free
 
-Phi chuẩn hóa là trao đổi giữa **chi phí đọc** và **chi phí ghi/lưu trữ/vận hành**.
+Denormalization trades **read cost** for **write, storage, and operational cost**.
 
-| Hạng mục | Khi thêm một bảng projection | Điều cần đo |
+| Aspect | When adding a projection table | What to measure |
 | --- | --- | --- |
-| Đọc | Truy vấn theo đúng partition rẻ và dễ dự đoán hơn | Latency p95/p99, số partition truy cập, page size |
-| Ghi | Một sự kiện có thể dẫn đến nhiều mutation | Số ghi trên sự kiện, timeout, retry |
-| Lưu trữ | Sao chép khóa và cột hiển thị, cộng thêm replication của mỗi bảng | Dung lượng trên đĩa, write amplification, compaction |
-| Cập nhật | Đổi dữ liệu chung có thể tạo fan-out | Số hàng phải cập nhật, thời gian hội tụ |
-| Vận hành | Thêm consumer, quá trình replay/đối soát và schema | Projection lag, lỗi đồng bộ, khối lượng tombstone |
+| Reads | Queries hitting the right partition are cheaper and predictable | p95/p99 latency, partitions touched, page size |
+| Writes | One event can trigger multiple mutations | Writes per event, timeouts, retries |
+| Storage | Duplicated keys and display columns, plus replication per table | Disk usage, write amplification, compaction |
+| Updates | Changing shared data can cause fan-out | Rows to update, convergence time |
+| Operations | Additional consumers, replay/reconciliation jobs, and schemas | Projection lag, sync failures, tombstone volume |
 
-### Partition phải có giới hạn thực tế
+### Partitions must have realistic bounds
 
-`enrollments_by_student` dùng partition theo học viên nên có thể tương đối nhỏ nếu mỗi học viên chỉ có vài chục hoặc vài trăm đăng ký. `students_by_course` có thể thành **partition rất lớn** nếu một khóa học thu hút hàng trăm nghìn hoặc hàng triệu học viên.
+`enrollments_by_student` is partitioned by student, so partitions stay relatively small if each student has dozens or hundreds of enrollments. `students_by_course` can grow into a **very large partition** if a course attracts hundreds of thousands or millions of students.
 
-Trong trường hợp đó, cân nhắc **bucket** theo thời gian hoặc shard có kiểm soát, ví dụ:
+In that case, consider controlled time **bucketing** or sharding, for example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.students_by_course_month (
@@ -397,52 +397,52 @@ CREATE TABLE IF NOT EXISTS learning.students_by_course_month (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, student_id ASC);
 ```
 
-Lúc này, truy vấn **phải biết bucket** để định vị partition. Nếu muốn hiển thị dữ liệu nhiều tháng, ứng dụng phải đọc các bucket cần thiết và ghép kết quả đúng thứ tự. Bucketing giúp chia kích thước partition nhưng tăng trách nhiệm điều phối truy vấn; cần chọn độ rộng bucket dựa trên lưu lượng thật, retention và giới hạn chấp nhận được của mỗi partition.
+Here, the query **must know the bucket** to locate the partition. To display data spanning multiple months, the application must read the required buckets and merge results in the right order. Bucketing bounds partition size while increasing query orchestration responsibility; choose bucket width based on actual traffic, retention, and acceptable partition limits.
 
-### Phân trang đúng với Cassandra
+### Proper pagination with Cassandra
 
-Driver hỗ trợ paging theo **paging state** cho một truy vấn và bộ tham số cụ thể. Để tiếp tục lấy dữ liệu, giữ nguyên CQL, giá trị bind, cách sắp xếp và các điều kiện liên quan; không coi paging state là số trang dùng được cho mọi truy vấn. Phân trang không phải một snapshot bất biến nếu dữ liệu được sửa trong lúc duyệt.
+The driver supports paging via **paging state** for a specific query and parameter set. To continue fetching data, keep the same CQL, bound values, sort order, and conditions; do not treat paging state as a generic page number usable across different queries. Pagination is not an immutable snapshot if data is modified while browsing.
 
-Với API đọc danh sách, xác định page size và giới hạn trả về phù hợp. Nếu cần “trang tiếp theo”, ứng dụng nên truyền token tiếp diễn có kiểm soát hoặc dùng cơ chế paging do Spring Data/driver hỗ trợ. Không tải toàn bộ partition thành một `List` lớn rồi mới cắt trang trong bộ nhớ.
+For list-reading APIs, define an appropriate page size and return limit. When "next page" is needed, pass a controlled continuation token or use Spring Data / driver paging support. Do not load an entire partition into a huge `List` only to slice pages in memory.
 
-### TTL và tombstone
+### TTL and tombstones
 
-Nếu dữ liệu đăng ký tự hết hạn, TTL ở hai bảng cần có **ngữ nghĩa vòng đời tương thích**. Ghi sửa với TTL không đồng nhất có thể làm một bản sao tồn tại lâu hơn bản sao kia. Xóa nhiều hàng hay TTL ngắn tạo tombstone; đo đọc chậm, kích thước partition và áp lực compaction trước khi kết luận thêm bảng sẽ luôn nhanh.
+If enrollment data expires automatically, TTL across both tables must have **compatible lifecycle semantics**. Updating with inconsistent TTLs can cause one copy to outlive the other. Deleting many rows or using short TTLs creates tombstones; measure slow reads, partition sizes, and compaction pressure before assuming adding tables is always fast.
 
-## 9. Quy trình quyết định có nên phi chuẩn hóa
+## 9. Decision process for whether to denormalize
 
-Một quy trình thực dụng trước khi viết `@Table` hay repository:
+A practical workflow before writing `@Table` or repositories:
 
-1. **Liệt kê truy vấn thực tế.** Với mỗi API, ghi đủ input bắt buộc, tập dữ liệu trả về, thứ tự, cách phân trang, mức tải và yêu cầu nhất quán.
-2. **Thiết kế partition cho từng hướng đọc.** Nêu rõ `partition key`, `clustering columns` và CQL hợp lệ. Kiểm tra nguy cơ hot partition, partition tăng vô hạn và truy vấn thiếu khóa.
-3. **Tối thiểu hóa dữ liệu nhân bản.** Chỉ đặt ở projection những cột cần cho màn hình hoặc cần để thao tác theo khóa, tránh sao chép toàn bộ entity nguồn.
-4. **Quyết định nguồn sự thật và ý nghĩa bản sao.** Snapshot hay giá trị hiện hành? Ai cập nhật khi đổi tên, đổi trạng thái, xóa hoặc hết hạn?
-5. **Định nghĩa hợp đồng nhất quán.** Có thể chấp nhận trễ bao lâu, cách phát hiện/cải thiện dữ liệu thiếu, retry ra sao và hành động nào cần xác minh nguồn chuẩn?
-6. **Dự toán giá vận hành.** Đếm ghi và kích thước mỗi sự kiện, fan-out khi sửa, dung lượng sau replication, tải đọc, paging, tombstone, compaction.
-7. **Kiểm chứng bằng CQL và tải đại diện.** Chạy với kích thước partition gần thực tế; kiểm tra metrics cả Java Driver, Spring Data và cụm Cassandra.
+1. **List actual queries.** For each API, record required inputs, returned dataset, ordering, pagination method, load level, and consistency requirements.
+2. **Design partitions for each read path.** State `partition key`, `clustering columns`, and valid CQL. Check for hot partitions, unbounded partition growth, and missing-key queries.
+3. **Minimize duplicated data.** Place in a projection only the columns needed by the screen or for key operations; avoid copying the entire source entity.
+4. **Decide source of truth and copy semantics.** Snapshot or current value? Who updates on rename, status change, deletion, or expiration?
+5. **Define the consistency contract.** How much lag is tolerable, how missing data is detected/healed, how retries work, and which actions verify the authoritative source?
+6. **Estimate operational cost.** Count writes and size per event, update fan-out, post-replication storage, read load, paging, tombstones, and compaction.
+7. **Validate with CQL and representative load.** Run against near-realistic partition sizes; monitor Java Driver, Spring Data, and Cassandra cluster metrics.
 
-### Khi nào chưa nên thêm một bản sao?
+### When should you hold off on adding a copy?
 
-Không cần tạo bảng mới chỉ vì có một cách lọc hiếm gặp. Nếu dữ liệu nhỏ, ít đọc, có thể đáp ứng bằng tra cứu theo khóa và kết hợp ở tầng ứng dụng với chi phí chấp nhận được, cách đơn giản đó có thể tốt hơn. Một số truy vấn phù hợp với khả năng index chuyên dụng của phiên bản Cassandra đang dùng; cần đánh giá theo phân bố dữ liệu, mức tải và kế hoạch vận hành thực tế. Đừng mặc định mọi yêu cầu tìm kiếm đều phải biến thành một bảng `*_by_*`.
+Do not create a new table merely for a rarely used filter. If data is small, infrequently read, and can be served via key lookup plus application-layer filtering at acceptable cost, that simpler path may be better. Some queries fit specialized indexing features of the Cassandra version in use; evaluate against data distribution, load, and operational plans. Do not assume every search requirement must become a `*_by_*` table.
 
-Ngược lại, nếu một màn hình trọng yếu có tần suất đọc cao, truy vấn ổn định, đường truy cập rõ và việc cập nhật bản sao có thể kiểm soát, phi chuẩn hóa thường là lựa chọn đáng cân nhắc.
+Conversely, if a critical screen has high read frequency, stable queries, a clear access path, and controllable copy updates, denormalization is often worth considering.
 
-## 10. Bài tập thiết kế
+## 10. Design exercise
 
-Hệ thống có yêu cầu bổ sung: “Hiển thị 20 đăng ký mới nhất của một khóa học; cho phép đổi trạng thái `ACTIVE` → `COMPLETED`; tên học viên cần phản ánh thay đổi hồ sơ trong tối đa 5 phút”.
+The system receives an additional requirement: "Display the 20 most recent enrollments of a course; allow status transitions `ACTIVE` → `COMPLETED`; student names must reflect profile changes within at most 5 minutes."
 
-Hãy trả lời:
+Answer:
 
-1. Bảng nào trong hai bảng ban đầu phục vụ truy vấn này? Partition key và clustering columns là gì?
-2. Khi đổi trạng thái, cần cập nhật các hàng nào? Nếu lệnh thứ hai timeout, làm sao biết và sửa sai lệch?
-3. Tên học viên là snapshot hay giá trị hiện hành? Nếu có một triệu học viên trong một khóa học, chi phí đổi tên khác gì so với thay đổi `enrollment_status` của một học viên?
-4. Muốn hiển thị cả triệu học viên, tại sao `LIMIT 20` đơn thuần chưa đủ cho trải nghiệm phân trang dài hạn? Khi nào cần bucket?
-5. Thêm `@Query` lọc `enrollment_status` nhưng bỏ `course_id` có làm truy vấn hiệu quả hơn không?
+1. Which of the two initial tables serves this query? What are the partition key and clustering columns?
+2. When status changes, which rows must be updated? If the second command times out, how do you detect and fix the divergence?
+3. Is student name a snapshot or a current value? If a course has one million students, how does renaming cost differ from changing one student's `enrollment_status`?
+4. When displaying a course with a million students, why is `LIMIT 20` alone insufficient for long-term pagination UX? When is bucketing needed?
+5. Does adding `@Query` filtering `enrollment_status` while dropping `course_id` make the query any more efficient?
 
-**Hướng giải:** API dùng `students_by_course` với `(tenant_id, course_id)`; trạng thái cần được đồng bộ ở cả hai projection; tên hiện hành có thể được cập nhật qua sự kiện hoặc lấy từ nguồn chuẩn tùy khả năng đáp ứng giới hạn 5 phút. Cần tính tải và độ lớn partition trước khi chọn giữ nguyên hay bucket. Repository và `@Query` không thay thế được partition key, nên truy vấn bỏ `course_id` vẫn cần thiết kế lại đường truy cập.
+**Solution direction:** the API uses `students_by_course` with `(tenant_id, course_id)`; status must be synchronized in both projections; current names can be updated via events or fetched from an authoritative source depending on whether the 5-minute bound is met. Calculate load and partition size before choosing to keep the key as-is or bucket it. Repositories and `@Query` do not replace a partition key, so a query omitting `course_id` still requires redesigning the access path.
 
-## Ghi nhớ
+## Key takeaways
 
-Trong Cassandra, **phi chuẩn hóa là một quyết định thiết kế truy vấn**: cùng một sự kiện có thể tồn tại trong nhiều bảng, mỗi bảng phục vụ một hướng đọc rõ ràng. Spring Data Cassandra đơn giản hóa entity mapping, repository và thao tác ghi/đọc, nhưng không tự giải quyết đồng bộ giữa các bảng, thứ tự sự kiện, paging hay partition quá lớn.
+In Cassandra, **denormalization is a query-design decision**: the same event may exist in multiple tables, each serving one clear read path. Spring Data Cassandra simplifies entity mapping, repositories, and read/write operations, but does not automatically solve cross-table synchronization, event ordering, paging, or oversized partitions.
 
-Một thiết kế tốt luôn đi kèm ba câu trả lời: **truy vấn nào được tối ưu, dữ liệu lặp được cập nhật thế nào, và chi phí vận hành có còn chấp nhận được khi dữ liệu tăng lên hay không**.
+A good design always comes with three answers: **which query is optimized, how duplicated data is updated, and whether operational costs remain acceptable as data scales**.

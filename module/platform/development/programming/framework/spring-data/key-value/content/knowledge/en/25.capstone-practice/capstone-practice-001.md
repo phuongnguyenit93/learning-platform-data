@@ -1,37 +1,37 @@
-# Xây dựng kho danh mục sản phẩm trong bộ nhớ bằng Map repository
+# Building an In-Memory Product Catalog Using a Map Repository
 
-Bài thực hành tổng hợp này xây dựng một **Product Catalog** nhỏ bằng Spring Data KeyValue và Map repository. Ứng dụng quản lý sản phẩm theo ID, phân loại theo category, tìm sản phẩm đang kinh doanh, sắp xếp và phân trang danh sách, đồng thời cung cấp REST API để tạo, đọc, cập nhật và xóa sản phẩm.
+This capstone practice builds a small **Product Catalog** using Spring Data KeyValue and a Map repository. The application manages products by ID, categorizes them by category, searches for active products, sorts and paginates the list, and provides a REST API to create, read, update, and delete products.
 
-Capstone kết hợp các phần đã học trong module **SPRING_DATA_KEY_VALUE**: entity và keyspace, cấu hình `MapKeyValueAdapter`, `KeyValueTemplate`, repository, query method, sorting/pagination, validation, exception handling, kiểm thử và giới hạn của dữ liệu trong bộ nhớ. Mục tiêu là hoàn thành một ứng dụng chạy được, hiểu rõ luồng từ HTTP request đến Map adapter và biết những gì cần thay đổi nếu sau này chuyển sang backend bền vững.
+The capstone combines the parts learned in the **SPRING_DATA_KEY_VALUE** module: entities and keyspaces, `MapKeyValueAdapter` configuration, `KeyValueTemplate`, repositories, query methods, sorting/pagination, validation, exception handling, testing, and the limits of in-memory data. The goal is to complete a working application, clearly understand the flow from an HTTP request to the Map adapter, and know what needs to change if moving to a durable backend later.
 
-## 1. Bối cảnh và yêu cầu bài toán
+## 1. Context and Problem Requirements
 
-Một cửa hàng nhỏ cần một kho danh mục sản phẩm phục vụ demo nội bộ. Ứng dụng chỉ chạy một instance trong môi trường thực hành; dữ liệu có thể tạo lại sau khi khởi động lại. Mỗi sản phẩm có ID, tên, category, giá, số lượng tồn kho và trạng thái kinh doanh.
+A small store needs a product catalog for internal demos. The application runs as a single instance in the practice environment; data can be recreated after a restart. Each product has an ID, name, category, price, stock quantity, and active status.
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-| Mã | Chức năng | Kết quả mong đợi |
+| Code | Feature | Expected Result |
 |---|---|---|
-| F01 | Tạo sản phẩm | Sinh ID mới và lưu sản phẩm vào keyspace `products` |
-| F02 | Đọc theo ID | Trả sản phẩm nếu tồn tại; báo not found nếu không có |
-| F03 | Liệt kê sản phẩm | Hỗ trợ sort và pagination |
-| F04 | Tìm theo category và trạng thái | Chỉ trả sản phẩm thỏa cả hai điều kiện |
-| F05 | Cập nhật sản phẩm | Chỉ cập nhật sản phẩm đã tồn tại |
-| F06 | Xóa sản phẩm | Xóa theo ID và phản hồi rõ nếu ID không tồn tại |
-| F07 | Kiểm tra dữ liệu | Tên/category bắt buộc, giá và stock không âm |
-| F08 | Xử lý lỗi API | Chuyển lỗi nghiệp vụ thành HTTP status và payload thống nhất |
+| F01 | Create product | Generate a new ID and save the product to the `products` keyspace |
+| F02 | Read by ID | Return the product if it exists; report not found if absent |
+| F03 | List products | Support sorting and pagination |
+| F04 | Search by category and status | Return only products matching both conditions |
+| F05 | Update product | Update only an existing product |
+| F06 | Delete product | Delete by ID and respond clearly if the ID does not exist |
+| F07 | Validate data | Name/category required, price and stock non-negative |
+| F08 | API error handling | Convert business errors into consistent HTTP statuses and payloads |
 
-### Ràng buộc kỹ thuật
+### Technical Constraints
 
-- Sử dụng Spring Data KeyValue với Map repository.
-- Entity `Product` được lưu trong keyspace `products`.
-- ID là `String` được sinh bằng UUID.
-- Repository kế thừa `KeyValueRepository<Product, String>`.
-- Không sử dụng JPA, JDBC hoặc cơ sở dữ liệu ngoài cho phần lưu trữ chính.
-- Dùng repository integration test để kiểm tra query thực sự trên Map adapter.
-- Chấp nhận dữ liệu mất khi JVM kết thúc; đây là giới hạn được chủ động chọn cho capstone.
+- Use Spring Data KeyValue with a Map repository.
+- The `Product` entity is stored in the `products` keyspace.
+- The ID is a `String` generated using a UUID.
+- The repository extends `KeyValueRepository<Product, String>`.
+- Do not use JPA, JDBC, or an external database for primary storage.
+- Use repository integration tests to verify queries directly against the Map adapter.
+- Accept data loss when the JVM exits; this is a deliberate constraint chosen for the capstone.
 
-## 2. Kiến trúc ứng dụng
+## 2. Application Architecture
 
 ```mermaid
 flowchart TD
@@ -48,9 +48,9 @@ flowchart TD
     K --> A
 ```
 
-Controller nhận request và trả response. Service điều phối nghiệp vụ. Repository cung cấp CRUD và query method. Spring Data tạo proxy cho repository; các thao tác được chuyển qua KeyValue infrastructure đến Map adapter. Map adapter giữ các entry trong bộ nhớ của tiến trình.
+The controller receives requests and returns responses. The service orchestrates business logic. The repository provides CRUD and query methods. Spring Data creates a proxy for the repository; operations are routed through the KeyValue infrastructure to the Map adapter. The Map adapter holds entries in the process's memory.
 
-## 3. Cấu trúc package đề xuất
+## 3. Recommended Package Structure
 
 ```text
 src/main/java/com/example/catalog/
@@ -79,11 +79,11 @@ src/test/java/com/example/catalog/
     └── ProductServiceTests.java
 ```
 
-Có thể điều chỉnh package theo quy ước dự án, nhưng `basePackages` của `@EnableMapRepositories` phải trỏ đúng package chứa repository interface.
+You can adjust the packages according to project conventions, but `basePackages` of `@EnableMapRepositories` must point to the exact package containing the repository interface.
 
-## 4. Khởi tạo project và dependency
+## 4. Project Setup and Dependencies
 
-Tạo Spring Boot project có Java phù hợp với phiên bản Spring Boot đang dùng. Thêm Web, Validation, Spring Data KeyValue và Spring Data Map. Ví dụ Maven:
+Create a Spring Boot project with a Java version compatible with the Spring Boot version being used. Add Web, Validation, Spring Data KeyValue, and Spring Data Map. Maven example:
 
 ```xml
 <dependencies>
@@ -115,9 +115,9 @@ Tạo Spring Boot project có Java phù hợp với phiên bản Spring Boot đa
 </dependencies>
 ```
 
-Sử dụng Spring Boot dependency management hoặc Spring Data release train tương thích để quản lý version; không tự ghép các version Spring Data khác release train. Tên artifact và package import cần khớp với phiên bản đã chọn. Không thêm `spring-boot-starter-data-jpa` vì capstone này không dùng JPA.
+Use Spring Boot dependency management or a compatible Spring Data release train to manage versions; do not manually mix Spring Data versions from different release trains. Artifact names and package imports must match the chosen version. Do not add `spring-boot-starter-data-jpa` because this capstone does not use JPA.
 
-Lớp khởi động:
+Bootstrap class:
 
 ```java
 @SpringBootApplication
@@ -129,9 +129,9 @@ public class ProductCatalogApplication {
 }
 ```
 
-## 5. Cấu hình MapKeyValueAdapter và repository scanning
+## 5. Configuring MapKeyValueAdapter and Repository Scanning
 
-Tạo `KeyValueTemplate` dùng `MapKeyValueAdapter`, sau đó bật Map repositories cho package repository:
+Create a `KeyValueTemplate` using `MapKeyValueAdapter`, then enable Map repositories for the repository package:
 
 ```java
 @Configuration
@@ -148,7 +148,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-Các import thường dùng trong Spring Data Map/KeyValue gồm:
+Common imports in Spring Data Map/KeyValue include:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -158,11 +158,11 @@ import org.springframework.data.map.MapKeyValueAdapter;
 import org.springframework.data.map.repository.config.EnableMapRepositories;
 ```
 
-Nếu package của `MapKeyValueAdapter` khác trong release train dự án, dùng class tương ứng được cung cấp bởi dependency `spring-data-map`. `@EnableMapRepositories` phải trỏ đến bean template đúng tên. Không bật nhiều cấu hình repository cùng quét một package nếu chúng tạo các repository bean trùng nhau.
+If the package of `MapKeyValueAdapter` differs in your project's release train, use the corresponding class provided by the `spring-data-map` dependency. `@EnableMapRepositories` must point to the template bean with the exact matching name. Do not enable multiple repository configurations scanning the same package if they create duplicate repository beans.
 
-## 6. Xây dựng Product entity
+## 6. Building the Product Entity
 
-Entity dùng `@KeySpace` để xác định keyspace và `@Id` để đánh dấu khóa định danh:
+The entity uses `@KeySpace` to define the keyspace and `@Id` to mark the identifier key:
 
 ```java
 @KeySpace("products")
@@ -209,18 +209,18 @@ public class Product {
 }
 ```
 
-Import annotation:
+Annotation imports:
 
 ```java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.keyvalue.annotation.KeySpace;
 ```
 
-`BigDecimal` phù hợp với giá tiền hơn `double` vì tránh sai số nhị phân khi biểu diễn số thập phân. ID là `String` để có thể lưu UUID. Keyspace `products` tách các sản phẩm khỏi entity thuộc keyspace khác.
+`BigDecimal` is more suitable for monetary prices than `double` because it avoids binary floating-point rounding errors when representing decimal numbers. The ID is a `String` so it can store a UUID. The `products` keyspace separates products from entities belonging to other keyspaces.
 
-## 7. Khai báo ProductRepository
+## 7. Declaring ProductRepository
 
-Repository kế thừa `KeyValueRepository` để nhận các thao tác CRUD và sorting/pagination được cung cấp bởi Spring Data:
+The repository extends `KeyValueRepository` to inherit CRUD operations and sorting/pagination provided by Spring Data:
 
 ```java
 public interface ProductRepository
@@ -234,7 +234,7 @@ public interface ProductRepository
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -242,11 +242,11 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
 ```
 
-Spring Data phân tích tên `findByCategoryAndActive` thành điều kiện equality trên hai thuộc tính. Method trả về `Page` nhận `Pageable`, nhờ đó caller có thể yêu cầu trang và thứ tự. Khả năng query method, kiểu kết quả và toán tử cần được xác nhận bằng integration test trên đúng phiên bản Map adapter đã cấu hình.
+Spring Data parses the name `findByCategoryAndActive` into equality conditions on both properties. The method returning `Page` accepts a `Pageable`, allowing callers to request pages and ordering. Query method capabilities, return types, and operators should be verified with integration tests against the exact configured Map adapter version.
 
-## 8. Tạo DTO cho API
+## 8. Creating DTOs for the API
 
-Không nhận trực tiếp entity trong request. DTO giới hạn các field mà client được phép gửi và kích hoạt Bean Validation.
+Do not accept entities directly in requests. DTOs restrict which fields clients are allowed to send and trigger Bean Validation.
 
 `CreateProductRequest`:
 
@@ -298,26 +298,26 @@ public record ProductResponse(
 }
 ```
 
-Các import validation gồm `jakarta.validation.constraints.*`. Nếu dự án muốn phân biệt không truyền `stock` với `stock = 0`, dùng `Integer` cùng `@NotNull` thay vì `int`.
+Validation imports include `jakarta.validation.constraints.*`. If a project needs to distinguish an omitted `stock` from `stock = 0`, use `Integer` with `@NotNull` instead of `int`.
 
-## 9. Tạo exception nghiệp vụ
+## 9. Creating Business Exceptions
 
-Khi client yêu cầu một ID không tồn tại, service ném exception có ý nghĩa rõ ràng:
+When a client requests an ID that does not exist, the service throws a clear, meaningful exception:
 
 ```java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String id) {
-        super("Không tìm thấy sản phẩm: " + id);
+        super("Product not found: " + id);
     }
 }
 ```
 
-Không trả `null` rồi để controller tự đoán. Exception cho phép một handler tập trung ánh xạ lỗi sang HTTP response.
+Do not return `null` and leave the controller to guess. Exceptions allow a centralized handler to map errors to HTTP responses.
 
-## 10. Xây dựng ProductService
+## 10. Building ProductService
 
-Service điều phối thao tác và giữ các quy tắc nghiệp vụ cơ bản. ID được sinh mới khi tạo; cập nhật phải tìm entity trước khi lưu.
+The service orchestrates operations and enforces basic business rules. IDs are newly generated on creation; updates must look up the entity before saving.
 
 ```java
 @Service
@@ -383,13 +383,13 @@ public class ProductService {
 }
 ```
 
-Các import chính gồm `Page`, `Pageable`, `PageRequest`, `UUID` và `@Service`. `normalizePageable` giới hạn page size từ 1 đến 100 để tránh client yêu cầu một trang quá lớn. Trong ứng dụng thực tế, cần quyết định rõ cách xử lý tham số trang không hợp lệ thay vì âm thầm chuẩn hóa nếu API contract yêu cầu trả lỗi 400.
+Key imports include `Page`, `Pageable`, `PageRequest`, `UUID`, and `@Service`. `normalizePageable` caps the page size between 1 and 100 to prevent clients from requesting an excessively large page. In a real application, you should explicitly decide how to handle invalid page parameters rather than silently normalizing them if the API contract requires returning a 400 error.
 
-Lưu ý: `existsById` rồi `save` không phải thao tác tạo duy nhất nguyên tử khi có nhiều writer. Capstone sinh UUID để giảm nguy cơ trùng ID trong demo; đây không phải unique constraint hoặc transaction. Map adapter cũng không cung cấp phối hợp giữa nhiều JVM.
+Note: `existsById` followed by `save` is not an atomic unique-creation operation when multiple writers exist. The capstone generates a UUID to reduce the risk of ID collisions in the demo; this is neither a unique constraint nor a transaction. The Map adapter also does not provide coordination across multiple JVMs.
 
-## 11. Xây dựng ProductController
+## 11. Building ProductController
 
-Controller cung cấp các endpoint REST:
+The controller exposes the REST endpoints:
 
 ```java
 @RestController
@@ -445,20 +445,20 @@ public class ProductController {
 }
 ```
 
-Các import Spring Web thường dùng gồm `@RestController`, `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PathVariable`, `@RequestParam`, `@RequestBody`, `@Valid`, `@PageableDefault`, `ResponseEntity` và `HttpStatus`.
+Common Spring Web imports include `@RestController`, `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PathVariable`, `@RequestParam`, `@RequestBody`, `@Valid`, `@PageableDefault`, `ResponseEntity`, and `HttpStatus`.
 
-Spring Data Web có thể phân tích query parameter `page`, `size` và `sort` thành `Pageable` nếu dependency/configuration web phù hợp được bật. Ví dụ:
+Spring Data Web can parse `page`, `size`, and `sort` query parameters into a `Pageable` when the appropriate web dependency/configuration is enabled. Examples:
 
 ```text
 GET /api/products?page=0&size=10&sort=price,desc
 GET /api/products/search?category=books&active=true&page=0&size=5&sort=name,asc
 ```
 
-Đường dẫn `/search` cần được khai báo sao cho không bị route `/{id}` che khuất; trong Spring MVC, mapping tĩnh thường được ưu tiên, nhưng nên kiểm tra bằng MockMvc integration test.
+The `/search` path must be declared so it is not shadowed by the `/{id}` route; in Spring MVC, static mappings usually take precedence, but this should be verified with a MockMvc integration test.
 
-## 12. Xử lý lỗi tập trung
+## 12. Centralized Error Handling
 
-Tạo payload lỗi đơn giản:
+Create a simple error payload:
 
 ```java
 public record ApiError(String code, String message) {
@@ -485,16 +485,16 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest()
                 .body(new ApiError(
                         "INVALID_PRODUCT",
-                        "Dữ liệu sản phẩm không hợp lệ"));
+                        "Invalid product data"));
     }
 }
 ```
 
-Trong production, có thể trả danh sách lỗi theo field thay vì một thông báo tổng quát. Không trả stack trace hoặc chi tiết nội bộ của adapter cho client.
+In production, you can return a list of field-level errors instead of a single generic message. Do not expose stack traces or internal adapter details to clients.
 
-## 13. Nạp một ít dữ liệu mẫu (tùy chọn)
+## 13. Loading Sample Data (Optional)
 
-Để thử API nhanh, có thể tạo một seeder chỉ bật trong profile local:
+To test the API quickly, you can create a seeder enabled only under the local profile:
 
 ```java
 @Component
@@ -527,13 +527,13 @@ public class ProductDataInitializer implements ApplicationRunner {
 }
 ```
 
-Seeder dùng ID ổn định và chỉ tạo mục còn thiếu. Với Map adapter mới trong một JVM, dữ liệu thường được tạo lại sau restart vì Map cũ đã mất cùng tiến trình. Nếu thay bằng backend bền vững, cách create-if-missing giúp giữ các bản ghi đã tồn tại. Khi chạy nhiều instance trên backend dùng chung, `existsById` rồi `save` vẫn có race condition; cần thao tác insert-if-absent hoặc migration job được điều phối.
+The seeder uses stable IDs and creates only missing entries. With a fresh Map adapter in a single JVM, data is normally recreated after a restart because the old Map is lost with the process. If replaced with a durable backend, the create-if-missing approach preserves existing records. When running multiple instances against a shared backend, `existsById` followed by `save` still has a race condition; an insert-if-absent operation or a coordinated migration job is required.
 
-Để bật seeder, chạy profile `local`. Không bật dữ liệu demo trong môi trường có dữ liệu nghiệp vụ thật.
+To enable the seeder, run with the `local` profile. Do not enable demo data in environments holding real business data.
 
-## 14. Kiểm thử repository với Map adapter thật
+## 14. Testing the Repository Against the Real Map Adapter
 
-Repository integration test xác minh Spring Data phân tích và thực thi query method, thay vì chỉ xác minh service gọi đúng method.
+Repository integration tests verify that Spring Data parses and executes query methods, rather than only verifying that the service calls the right method.
 
 ```java
 @SpringBootTest
@@ -581,13 +581,13 @@ class ProductRepositoryTests {
 }
 ```
 
-Test cần các import JUnit, Spring Boot Test, `Page`, `Pageable`, `PageRequest`, `Sort`, `StreamSupport` và collection. Nếu `toList()` không có trong Java version dự án, dùng `collect(Collectors.toList())`.
+Tests need imports for JUnit, Spring Boot Test, `Page`, `Pageable`, `PageRequest`, `Sort`, `StreamSupport`, and collections. If `toList()` is not available in the project's Java version, use `collect(Collectors.toList())`.
 
-Mỗi test dọn keyspace trước khi seed fixture. Nếu adapter hoặc application context được chia sẻ giữa các test, việc cô lập dữ liệu rất quan trọng để kết quả không phụ thuộc thứ tự chạy. Nếu `findAll(Pageable)` hoặc query method có semantics khác trong version đang dùng, điều chỉnh test theo API thật và giữ nguyên tiêu chí kiểm tra kết quả.
+Each test clears the keyspace before seeding fixtures. If the adapter or application context is shared across tests, data isolation is critical so results do not depend on execution order. If `findAll(Pageable)` or query methods have different semantics in the version in use, adapt the test to the actual API while keeping the same verification criteria.
 
-## 15. Kiểm thử service và validation
+## 15. Testing the Service and Validation
 
-Service unit test có thể dùng Mockito để kiểm tra logic not-found và việc repository không được gọi khi dữ liệu đầu vào sai. Ví dụ:
+Service unit tests can use Mockito to verify not-found logic and ensure the repository is not called when input data is invalid. Example:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -609,29 +609,29 @@ class ProductServiceTests {
 }
 ```
 
-Validation DTO nên được kiểm tra qua MVC test hoặc `Validator` thực tế. Tối thiểu cần xác minh tên rỗng, category rỗng, giá âm và stock âm bị từ chối trước khi service lưu dữ liệu.
+DTO validation should be tested via MVC tests or an actual `Validator`. At a minimum, verify that blank names, blank categories, negative prices, and negative stock are rejected before the service saves data.
 
-## 16. Chạy và thử REST API
+## 16. Running and Testing the REST API
 
-Chạy test:
+Run tests:
 
 ```bash
 ./mvnw test
 ```
 
-Trên Windows có thể dùng:
+On Windows, you can use:
 
 ```powershell
 .\mvnw.cmd test
 ```
 
-Chạy ứng dụng:
+Run the application:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Tạo sản phẩm:
+Create a product:
 
 ```bash
 curl -X POST http://localhost:8080/api/products \
@@ -645,21 +645,21 @@ curl -X POST http://localhost:8080/api/products \
   }'
 ```
 
-Response thành công có HTTP `201 Created` và ID được sinh tự động.
+A successful response returns HTTP `201 Created` with an automatically generated ID.
 
-Liệt kê và sắp xếp:
+List and sort:
 
 ```bash
 curl "http://localhost:8080/api/products?page=0&size=10&sort=price,desc"
 ```
 
-Tìm theo category và trạng thái:
+Search by category and status:
 
 ```bash
 curl "http://localhost:8080/api/products/search?category=accessories&active=true&page=0&size=10&sort=name,asc"
 ```
 
-Đọc, cập nhật và xóa theo ID trả về từ thao tác tạo:
+Read, update, and delete using the ID returned from the create operation:
 
 ```bash
 curl http://localhost:8080/api/products/{id}
@@ -677,82 +677,82 @@ curl -X PUT http://localhost:8080/api/products/{id} \
 curl -X DELETE http://localhost:8080/api/products/{id}
 ```
 
-Thay `{id}` bằng ID thực, không gửi nguyên dấu ngoặc nhọn. Sau khi xóa, request GET cùng ID phải trả HTTP `404 Not Found`.
+Replace `{id}` with the actual ID without sending the curly braces. After deletion, a GET request for the same ID must return HTTP `404 Not Found`.
 
-## 17. Tiêu chí nghiệm thu
+## 17. Acceptance Criteria
 
-Capstone được xem là hoàn thành khi các tiêu chí sau đều đạt:
+The capstone is considered complete when all of the following criteria are met:
 
-| Nhóm | Tiêu chí |
+| Area | Criterion |
 |---|---|
-| Cấu hình | Application context khởi động; Map repository được scan đúng package |
-| Mapping | `Product` được lưu trong keyspace `products`, ID được mapping đúng |
-| CRUD | Tạo, đọc, cập nhật và xóa sản phẩm hoạt động |
-| Query | `findByCategoryAndActive` trả đúng tập sản phẩm |
-| Sorting | Danh sách có thứ tự theo thuộc tính được yêu cầu |
-| Pagination | Trang có đúng kích thước, metadata và trang tiếp theo phù hợp |
-| Validation | Tên/category rỗng, giá âm và stock âm bị từ chối |
-| Exception | ID không tồn tại trả HTTP 404; request không hợp lệ trả HTTP 400 |
-| Isolation | Repository test tự chuẩn bị và dọn dữ liệu, không phụ thuộc test khác |
-| Giới hạn | Có thể giải thích dữ liệu Map mất khi JVM dừng và không chia sẻ giữa instance |
+| Configuration | Application context starts; Map repository is scanned from the correct package |
+| Mapping | `Product` is stored in the `products` keyspace; ID is mapped properly |
+| CRUD | Creating, reading, updating, and deleting products work |
+| Query | `findByCategoryAndActive` returns the right set of products |
+| Sorting | List is ordered by the requested properties |
+| Pagination | Pages have the right size, metadata, and next-page indicator |
+| Validation | Blank name/category, negative price, and negative stock are rejected |
+| Exception | Missing ID returns HTTP 404; invalid request returns HTTP 400 |
+| Isolation | Repository tests prepare and clean up their own data, independent of other tests |
+| Limitations | Can explain that Map data is lost when the JVM stops and is not shared across instances |
 
-## 18. Các tình huống lỗi cần tự thử
+## 18. Error Scenarios to Try Yourself
 
-1. Gửi request tạo sản phẩm với `name` rỗng.
-2. Gửi giá âm hoặc stock âm.
-3. Đọc một ID không tồn tại.
-4. Cập nhật một ID không tồn tại.
-5. Xóa cùng một ID hai lần.
-6. Gửi `size=10000` và xác minh service giới hạn page size theo chính sách đã chọn.
-7. Tìm category không có sản phẩm.
-8. Tạo nhiều sản phẩm cùng giá và xác minh sort có tie-breaker ID nếu cần thứ tự ổn định.
-9. Khởi động lại JVM và quan sát dữ liệu Map được tạo lại hoặc mất đi tùy seeder có bật hay không.
+1. Send a create-product request with an empty `name`.
+2. Send a negative price or negative stock.
+3. Read a non-existent ID.
+4. Update a non-existent ID.
+5. Delete the same ID twice.
+6. Send `size=10000` and verify that the service caps the page size according to the chosen policy.
+7. Search for a category with no products.
+8. Create multiple products with the same price and verify sorting with an ID tie-breaker if deterministic ordering is needed.
+9. Restart the JVM and observe Map data being recreated or lost depending on whether the seeder is enabled.
 
-Ghi lại request, response status và kết quả repository để giải thích lỗi phát sinh ở controller validation, service, query infrastructure hay adapter.
+Record the request, response status, and repository outcome to explain whether the error occurred in controller validation, the service, query infrastructure, or the adapter.
 
-## 19. Những giới hạn cần hiểu sau capstone
+## 19. Limitations to Understand After the Capstone
 
-Map repository phù hợp với bài thực hành và dữ liệu tạm trong một tiến trình. Không nên coi capstone này là cấu hình production cho danh mục sản phẩm thật nếu dữ liệu cần bền vững hoặc nhiều instance cùng truy cập.
+A Map repository is suitable for practice exercises and temporary data within a single process. Do not treat this capstone as a production configuration for a real product catalog if data requires durability or access from multiple instances.
 
-- **Volatile:** dữ liệu trong heap mất khi tiến trình kết thúc, trừ khi ứng dụng có cơ chế lưu riêng.
-- **Local:** mỗi JVM có Map riêng; hai replica không tự chia sẻ dữ liệu.
-- **No automatic transaction:** nhiều lần gọi repository không tự trở thành một transaction rollback được.
-- **No implicit uniqueness:** lưu cùng keyspace và ID có thể ghi đè entry; Map không tự áp dụng unique constraint cho category/name.
-- **Query cost:** lọc theo field có thể quét keyspace; sort và page có thể cần collection tạm trong heap.
-- **Concurrency:** cấu trúc Map an toàn đồng thời không đồng nghĩa chuỗi read-check-write nguyên tử.
-- **No automatic TTL/backup:** cần tự thiết kế vòng đời dữ liệu hoặc chọn backend cung cấp các khả năng đó.
+- **Volatile:** heap data is lost when the process terminates, unless the application implements its own persistence mechanism.
+- **Local:** each JVM has its own Map; two replicas do not automatically share data.
+- **No automatic transaction:** multiple repository calls do not automatically form a rollbackable transaction.
+- **No implicit uniqueness:** saving with the same keyspace and ID can overwrite an entry; Map does not enforce unique constraints on category/name.
+- **Query cost:** filtering by field may scan the keyspace; sorting and pagination may require temporary collections in the heap.
+- **Concurrency:** a thread-safe Map structure does not mean read-check-write sequences are atomic.
+- **No automatic TTL/backup:** you must design the data lifecycle yourself or choose a backend that provides those capabilities.
 
-Nếu danh mục trở thành dữ liệu nghiệp vụ thật, hãy đánh giá relational/document/key-value store theo access pattern, yêu cầu index, transaction, durability, backup và khả năng vận hành. Có thể giữ application service ổn định bằng một application port và thay persistence adapter, nhưng vẫn phải kiểm thử lại mapping, query semantics và consistency.
+If the catalog becomes real business data, evaluate a relational/document/key-value store based on access patterns, indexing requirements, transactions, durability, backup, and operability. You can keep the application service stable behind an application port and swap the persistence adapter, though you must still re-test mapping, query semantics, and consistency.
 
-## 20. Bài mở rộng
+## 20. Extension Exercises
 
-Sau khi hoàn thành yêu cầu chính, có thể mở rộng theo các hướng:
+After completing the core requirements, you can extend the project in the following directions:
 
-1. Thêm query `findByPriceBetween` và kiểm thử giá trị đúng bằng hai biên.
-2. Thêm filter nhiều điều kiện như category, active và stock lớn hơn 0.
-3. Thêm `Sort` nhiều thuộc tính với ID làm tie-breaker.
-4. Tách `ProductStore` application port khỏi `ProductRepository` để dễ thay backend.
-5. Viết một adapter riêng cho một remote key-value service giả lập và contract test cho keyspace/ID.
-6. Bổ sung audit event khi sản phẩm được tạo, cập nhật hoặc xóa.
-7. Thiết kế thao tác cập nhật tồn kho có kiểm soát đồng thời; giải thích vì sao `findById` rồi `save` có thể lost update.
-8. Bổ sung security scope và tenant ownership nếu catalog được chia sẻ cho nhiều cửa hàng.
-9. Thay Map bằng backend bền vững và viết migration/backfill có thể chạy lại.
+1. Add a `findByPriceBetween` query and test values equal to both boundaries.
+2. Add multi-condition filters such as category, active, and stock greater than 0.
+3. Add multi-property `Sort` with ID as a tie-breaker.
+4. Separate a `ProductStore` application port from `ProductRepository` to make swapping backends easier.
+5. Write a custom adapter for a simulated remote key-value service and contract tests for keyspace/ID.
+6. Add audit events when a product is created, updated, or deleted.
+7. Design stock updates with concurrency control; explain why `findById` followed by `save` can suffer lost updates.
+8. Add security scopes and tenant ownership if the catalog is shared across multiple stores.
+9. Replace Map with a durable backend and write an idempotent/rerunnable migration/backfill.
 
-## 21. Checklist bàn giao
+## 21. Handover Checklist
 
-| Hạng mục | Hoàn tất |
+| Item | Completed |
 |---|---|
-| Cấu hình `MapKeyValueAdapter` và `KeyValueTemplate` | ☐ |
-| Bật `@EnableMapRepositories` đúng package | ☐ |
-| Entity `Product` có `@KeySpace` và `@Id` | ☐ |
-| Repository có CRUD và query method | ☐ |
-| Service xử lý create/read/update/delete | ☐ |
-| DTO có Bean Validation | ☐ |
-| Controller cung cấp REST endpoints | ☐ |
-| Exception handler ánh xạ lỗi | ☐ |
-| Repository integration tests chạy trên Map adapter | ☐ |
-| API test xác nhận validation và HTTP status | ☐ |
-| Đã thử sorting và pagination | ☐ |
-| Đã ghi nhận giới hạn durability/concurrency của Map | ☐ |
+| Configured `MapKeyValueAdapter` and `KeyValueTemplate` | ☐ |
+| Enabled `@EnableMapRepositories` on the right package | ☐ |
+| `Product` entity has `@KeySpace` and `@Id` | ☐ |
+| Repository has CRUD and query methods | ☐ |
+| Service handles create/read/update/delete | ☐ |
+| DTOs have Bean Validation | ☐ |
+| Controller exposes REST endpoints | ☐ |
+| Exception handler maps errors | ☐ |
+| Repository integration tests run against the Map adapter | ☐ |
+| API tests verify validation and HTTP statuses | ☐ |
+| Tested sorting and pagination | ☐ |
+| Documented Map durability/concurrency limitations | ☐ |
 
-Hoàn thành capstone khi Product Catalog có thể chạy từ Spring Boot, repository thực sự thao tác trên Map adapter và REST API thực hiện được các luồng CRUD, tìm kiếm, sort và pagination. Bộ kiểm thử phải xác minh query trên adapter thật, validation và lỗi API. Quan trọng hơn, người học cần giải thích được vì sao Map phù hợp với demo trong một JVM và những yêu cầu nào — durability, chia sẻ nhiều instance, transaction, index hoặc atomic update — sẽ buộc ứng dụng chuyển sang kho lưu trữ chuyên dụng.
+The capstone is complete when the Product Catalog runs from Spring Boot, the repository actually operates against the Map adapter, and the REST API performs CRUD, search, sorting, and pagination flows. The test suite must verify queries on the real adapter, validation, and API errors. More importantly, learners must be able to explain why Map is suitable for a single-JVM demo and which requirements — durability, multi-instance sharing, transactions, indexing, or atomic updates — will require moving the application to a dedicated data store.

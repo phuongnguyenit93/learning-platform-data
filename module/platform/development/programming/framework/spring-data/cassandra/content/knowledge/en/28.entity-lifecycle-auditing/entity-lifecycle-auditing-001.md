@@ -1,86 +1,86 @@
-# Các giai đoạn đọc, chuyển đổi entity và tạo statement
+# Reading, Entity Conversion, and Statement Construction Stages
 
-Trong **Spring Data Cassandra**, một lời gọi đơn giản như `repository.findById(key)` hoặc `repository.save(entity)` thường che giấu nhiều công đoạn: tìm metadata của entity, tạo CQL phù hợp với khóa và bảng, bind các giá trị Java thành kiểu Cassandra, gửi statement qua Java Driver, nhận `Row`, tái tạo đối tượng miền và có thể kích hoạt **entity callbacks** hoặc **auditing**.
+In **Spring Data Cassandra**, a simple call such as `repository.findById(key)` or `repository.save(entity)` often hides many steps: looking up entity metadata, generating CQL suited to the key and table, binding Java values into Cassandra types, sending the statement through the Java Driver, receiving a `Row`, reconstructing the domain object, and possibly triggering **entity callbacks** or **auditing**.
 
-Nếu chỉ nhìn vào lớp repository, developer dễ nhầm rằng Cassandra “lưu nguyên đối tượng Java”, rằng `save` luôn là một `INSERT` theo nghĩa quan hệ, hoặc rằng trường `@LastModifiedDate` chính là timestamp dùng để giải quyết xung đột giữa replicas. Cả ba suy luận đó đều không chính xác.
+Looking only at the repository layer, developers easily mistakenly assume that Cassandra "stores Java objects directly," that `save` is always an `INSERT` in the relational sense, or that the `@LastModifiedDate` field is the timestamp used to resolve conflicts between replicas. None of those three assumptions is accurate.
 
-Bài học này thuộc chương **Vòng đời và auditing** trong module **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và truy vấn CQL; đồng thời chú trọng thiết kế bảng theo truy vấn, partition key, tính nhất quán, paging và hiệu năng của mô hình dữ liệu phân tán. Trọng tâm của bài là **“Các giai đoạn đọc, chuyển đổi entity và tạo statement”** — từ API Java cho đến CQL, và ngược lại.
+This lesson belongs to the **Entity Lifecycle and Auditing** chapter in the **SPRING_DATA_CASSANDRA** module: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL queries, while focusing on query-driven table design, partition keys, consistency, paging, and distributed data model performance. The core focus of this lesson is **"Reading, Entity Conversion, and Statement Construction Stages"** — from the Java API down to CQL, and back.
 
-> **Nguyên tắc:** Mapping là quá trình chuyển đổi **Java object ↔ dữ liệu CQL**; statement construction là quá trình tạo **câu lệnh/tham số gửi Cassandra**; auditing là quá trình điền metadata nghiệp vụ như người tạo hoặc thời điểm sửa. Ba công việc có liên quan nhưng **không đồng nhất**.
+> **Principle:** Mapping is the process of converting **Java object ↔ CQL data**; statement construction is the process of building the **command/parameters sent to Cassandra**; auditing is the process of populating business metadata such as the creator or modification time. The three tasks are related, yet **not identical**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ hai pipeline **read** và **write** của Spring Data Cassandra, nêu vai trò của repository, `CassandraTemplate`, converter, statement và `CqlSession`.
-2. Phân biệt **metadata mapping** (`@Table`, `@PrimaryKey`, `@Column`) với dữ liệu entity cụ thể trong từng request.
-3. Giải thích cách Spring Data ánh xạ `Row` thành object và object thành các giá trị CQL khi thực thi mutation.
-4. Phân biệt **construction of a CQL statement** với **execution of that statement**.
-5. Biết thời điểm nào callback/auditing có thể thay đổi entity và vì sao không nên suy ra thứ tự chi tiết khi chưa xác minh phiên bản.
-6. Cấu hình `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` và `@LastModifiedBy` trong phạm vi auditing được hỗ trợ.
-7. Giải thích vì sao các auditing fields là **cột dữ liệu thông thường**, khác **write timestamp** nội bộ của Cassandra.
-8. Phân tích ảnh hưởng của `null`, converter, partial projection và primary key đến câu CQL thực sự được sinh ra.
-9. So sánh đường đi của `CassandraRepository`, `CassandraTemplate`, `CqlTemplate` và `CqlSession` trực tiếp.
-10. Hiểu sự khác nhau giữa callback trong sync và reactive access, tránh chạy blocking I/O trong callback.
-11. Viết integration test xác minh CQL/schema, mapping, auditing và dữ liệu được lưu trên Cassandra thật.
-12. Dùng checklist chẩn đoán khi entity được đọc sai, auditing không chạy hoặc statement có tác động ngoài ý muốn.
+1. Draw both the **read** and **write** pipelines of Spring Data Cassandra, stating the roles of the repository, `CassandraTemplate`, converter, statement, and `CqlSession`.
+2. Distinguish **metadata mapping** (`@Table`, `@PrimaryKey`, `@Column`) from the concrete entity data in each request.
+3. Explain how Spring Data maps a `Row` to an object and an object to CQL values when executing a mutation.
+4. Distinguish **construction of a CQL statement** from **execution of that statement**.
+5. Know when callbacks/auditing can mutate an entity and why you should not infer exact detailed ordering without verifying the version.
+6. Configure `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` within the supported auditing scope.
+7. Explain why auditing fields are **ordinary data columns**, distinct from Cassandra's internal **write timestamp**.
+8. Analyze the impact of `null`, converters, partial projections, and primary keys on the CQL statement actually generated.
+9. Compare the execution paths of `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, and direct `CqlSession`.
+10. Understand the difference between callbacks in synchronous and reactive access, avoiding blocking I/O inside callbacks.
+11. Write integration tests verifying CQL/schema, mapping, auditing, and stored data against a real Cassandra instance.
+12. Use a diagnostic checklist when an entity is read incorrectly, auditing does not run, or a statement causes unintended side effects.
 
-## 2. Bản đồ tổng quát: hai hướng dữ liệu
+## 2. Overview Map: Two Data Directions
 
-Một ứng dụng thường đi từ **API/service** xuống Cassandra khi ghi và ngược lại khi đọc.
+An application typically flows from the **API/service** down to Cassandra on writes and in the reverse direction on reads.
 
 ```mermaid
 flowchart TD
-    A["Service / Repository / CassandraTemplate"] --> B{"READ hay WRITE?"}
-    B -->|"READ"| R1["Định vị table, key, query metadata"]
-    R1 --> R2["Tạo SELECT statement + bind parameters"]
-    R2 --> R3["Java Driver thực thi CQL"]
-    R3 --> R4["Rows từ Cassandra"]
+    A["Service / Repository / CassandraTemplate"] --> B{"READ or WRITE?"}
+    B -->|"READ"| R1["Locate table, key, query metadata"]
+    R1 --> R2["Build SELECT statement + bind parameters"]
+    R2 --> R3["Java Driver executes CQL"]
+    R3 --> R4["Rows from Cassandra"]
     R4 --> R5["MappingCassandraConverter: Row → entity"]
-    R5 --> R6["Read callbacks/events nếu được hỗ trợ"]
-    R6 --> R7["Entity / DTO cho caller"]
-    B -->|"WRITE"| W1["Entity + metadata + kiểm tra đầu vào"]
+    R5 --> R6["Read callbacks/events if supported"]
+    R6 --> R7["Entity / DTO for caller"]
+    B -->|"WRITE"| W1["Entity + metadata + input validation"]
     W1 --> W2["Auditing / before-convert callbacks"]
     W2 --> W3["Mapping conversion: Java values → CQL values"]
-    W3 --> W4["Tạo INSERT/UPDATE/DELETE + bind parameters"]
-    W4 --> W5["Driver thực thi mutation"]
-    W5 --> W6["After-save callbacks/events nếu có"]
-    W6 --> W7["Trả kết quả cho caller"]
+    W3 --> W4["Build INSERT/UPDATE/DELETE + bind parameters"]
+    W4 --> W5["Driver executes mutation"]
+    W5 --> W6["After-save callbacks/events if applicable"]
+    W6 --> W7["Return result to caller"]
 ```
 
-Sơ đồ là **mô hình khái niệm**. Tùy Spring Data Cassandra version, thao tác template/repository, callbacks và statement API, việc đánh giá metadata, converter và tạo một phần statement có thể đan xen. **Không dùng sơ đồ này như cam kết thứ tự tuyệt đối của mọi internal method**.
+This diagram is a **conceptual model**. Depending on the Spring Data Cassandra version, template/repository operation, callbacks, and statement API, metadata evaluation, conversion, and partial statement construction may interleave. **Do not treat this diagram as an absolute ordering guarantee for every internal method**.
 
-### 2.1. Các thành phần chính
+### 2.1. Core Components
 
-| Thành phần | Vai trò cốt lõi | Không nên hiểu là |
+| Component | Core Role | Should Not Be Understood As |
 | --- | --- | --- |
-| `CassandraRepository` | API CRUD/query trên entity | Transaction manager ACID đa partition |
-| `CassandraTemplate` / `CassandraOperations` | Thực thi thao tác mapping-aware | Java Driver thuần túy không có metadata |
-| `CassandraMappingContext` | Metadata về entity, table, property và key | Kho dữ liệu thực của row |
-| `MappingCassandraConverter` / `CassandraConverter` | Chuyển đổi Row/entity và giá trị CQL | Engine tự đổi thiết kế partition |
-| `CassandraCustomConversions` | Đăng ký các phép đổi kiểu đọc/ghi | Tự sửa CQL schema sai |
-| Bộ tạo statement nội bộ | Tạo cấu trúc `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Cam kết tất cả query đều là prepared statement |
-| `CqlSession` / Java Driver | Bind, execute, paging, consistency, timeout | Entity auditor |
-| Entity callbacks/events | Can thiệp/quan sát các mốc lifecycle được hỗ trợ | Transaction rollback hoặc audit log bền vững |
-| Auditing | Điền `created_at`, `updated_at`, `created_by`... | Write timestamp dùng cho Cassandra LWW |
+| `CassandraRepository` | Entity CRUD/query API | Cross-partition ACID transaction manager |
+| `CassandraTemplate` / `CassandraOperations` | Executes mapping-aware operations | Plain Java Driver without metadata |
+| `CassandraMappingContext` | Metadata about entities, tables, properties, and keys | Actual storage of row data |
+| `MappingCassandraConverter` / `CassandraConverter` | Converts Row/entity and CQL values | Engine that automatically redesigns partitions |
+| `CassandraCustomConversions` | Registers custom read/write type conversions | Automatically fixing an incorrect CQL schema |
+| Internal statement builder | Builds `SELECT`, `INSERT`, `UPDATE`, `DELETE` structures | Guarantee that every query is a prepared statement |
+| `CqlSession` / Java Driver | Binding, execution, paging, consistency, timeout | Entity auditor |
+| Entity callbacks/events | Intercept/observe supported lifecycle milestones | Transaction rollback or durable audit log |
+| Auditing | Populates `created_at`, `updated_at`, `created_by`... | Write timestamp used for Cassandra LWW |
 
-### 2.2. Hai chữ “chuyển đổi”
+### 2.2. Two Meanings of "Conversion"
 
-Trong một đường đọc có ít nhất hai tầng chuyển đổi:
+In a read path, there are at least two layers of conversion:
 
-1. **CQL protocol → Driver value**: Java Driver giải mã bytes theo CQL type, ví dụ `uuid` thành `UUID`, `timestamp` thành `Instant`.
-2. **Driver Row → domain entity**: Spring Data dùng mapping metadata, constructors, property access và custom conversions để tạo `EnrollmentByStudent`.
+1. **CQL protocol → Driver value**: The Java Driver decodes bytes according to the CQL type, for example `uuid` to `UUID` and `timestamp` to `Instant`.
+2. **Driver Row → domain entity**: Spring Data uses mapping metadata, constructors, property access, and custom conversions to create `EnrollmentByStudent`.
 
-Không gộp hai tầng thành “Cassandra tự deserialize Java entity”. Cassandra lưu các cột/giá trị theo CQL schema; Java entity chỉ tồn tại ở phía ứng dụng.
+Do not merge these two layers into "Cassandra automatically deserializes Java entities." Cassandra stores columns/values according to the CQL schema; Java entities exist only on the application side.
 
-## 3. Ví dụ xuyên suốt: bảng đăng ký khóa học
+## 3. Running Example: Course Enrollment Table
 
-Giả sử nền tảng học tập có hai yêu cầu:
+Suppose a learning platform has two requirements:
 
-- Đọc các đăng ký gần đây của một học viên trong tenant.
-- Ghi một enrollment cùng metadata tạo/sửa cho audit ứng dụng.
+- Read recent enrollments of a student within a tenant.
+- Write an enrollment along with creation/modification metadata for application auditing.
 
-Bảng CQL:
+CQL table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -98,32 +98,32 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-| Cột | Loại | Vai trò |
+| Column | Type | Role |
 | --- | --- | --- |
 | `tenant_id` | `uuid` | Partition key 1 |
 | `student_id` | `uuid` | Partition key 2 |
-| `enrolled_at` | `timestamp` | Clustering 1, mới trước cũ |
-| `enrollment_id` | `uuid` | Clustering 2, phân biệt sự kiện |
+| `enrolled_at` | `timestamp` | Clustering 1, newest first |
+| `enrollment_id` | `uuid` | Clustering 2, tie-breaker for events |
 | `course_id` | `uuid` | Regular column |
-| `enrollment_status` | `text` | Trạng thái nghiệp vụ |
-| `created_at`, `updated_at` | `timestamp` | Thời điểm audit dưới dạng dữ liệu |
-| `created_by`, `updated_by` | `text` | Định danh actor nghiệp vụ |
+| `enrollment_status` | `text` | Business status |
+| `created_at`, `updated_at` | `timestamp` | Audit timestamps stored as regular data |
+| `created_by`, `updated_by` | `text` | Business actor identifiers |
 
-**Điểm quan trọng:** `created_at`/`updated_at` nằm trong CQL schema như các regular columns. Chúng **không phải** metadata hệ thống tự động suy ra từ thời điểm một replica ghi mutation.
+**Key point:** `created_at`/`updated_at` exist in the CQL schema as regular columns. They are **not** system metadata automatically inferred from the moment a replica writes a mutation.
 
-### 3.1. Thiết kế partition theo truy vấn
+### 3.1. Query-Driven Partition Design
 
 Primary key:
 
 ```text
 PRIMARY KEY (
-  (tenant_id, student_id),  -- hai thành phần partition key
+  (tenant_id, student_id),  -- two partition key components
   enrolled_at,              -- clustering 1
   enrollment_id             -- clustering 2
 )
 ```
 
-Đường đọc hợp lệ:
+Valid read path:
 
 ```sql
 SELECT enrollment_id, course_id, enrolled_at, enrollment_status,
@@ -134,11 +134,11 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Spring Data có thể tạo statement từ method repository, nhưng **không được giả định** framework tự sửa một query thiếu partition key. Khả năng định tuyến và hiệu năng chủ yếu đến từ **CQL schema, partition restrictions, clustering ranges và workload**.
+Spring Data can generate statements from repository methods, but **you must not assume** the framework automatically fixes a query missing a partition key. Routing capability and performance come primarily from the **CQL schema, partition restrictions, clustering ranges, and workload**.
 
-## 4. Mapping metadata: Spring Data nhìn entity thế nào?
+## 4. Mapping Metadata: How Does Spring Data View an Entity?
 
-Ta có một composite key:
+We have a composite key:
 
 ```java
 import java.io.Serializable;
@@ -179,14 +179,14 @@ public class EnrollmentKey implements Serializable {
     protected EnrollmentKey() {
     }
 
-    // Bổ sung constructor, getters/setters, equals và hashCode
-    // dựa trên TOÀN BỘ primary key trong source code thực.
+    // Add constructors, getters/setters, equals, and hashCode
+    // based on the ENTIRE primary key in actual source code.
 }
 ```
 
-Đây là lớp minh họa mapping; muốn biên dịch/chạy thật phải bổ sung constructors, accessors và `equals/hashCode`. Các thành phần key tham gia nhận diện một hàng; không tự thay đổi `enrolledAt` khi chỉ muốn đổi `enrollment_status`.
+This class illustrates mapping; to compile and run for real, you must add constructors, accessors, and `equals/hashCode`. The key components identify a row; do not change `enrolledAt` when you only intend to update `enrollment_status`.
 
-### 4.1. Entity chứa các trường auditing
+### 4.1. Entity Containing Auditing Fields
 
 ```java
 import java.time.Instant;
@@ -235,48 +235,48 @@ public class EnrollmentByStudent {
     protected EnrollmentByStudent() {
     }
 
-    // Constructor, getters/setters hoặc persistence constructor
-    // được hoàn thiện theo chính sách immutable/mutable của dự án.
+    // Constructors, getters/setters, or persistence constructor
+    // completed according to the project's immutability/mutability policy.
 }
 ```
 
-Mapping liên kết `EnrollmentByStudent` với bảng và tên các cột. `@Transient` cho biết `displayLabel` không tham gia lưu trữ như property mapped thông thường.
+Mapping links `EnrollmentByStudent` to the table and column names. `@Transient` indicates that `displayLabel` does not participate in persistence as a regular mapped property.
 
-**Không tự tạo cột `display_label` trong CQL** chỉ vì Java class có một field cùng ý nghĩa. Cột và property chỉ khớp khi mapping/schema được khai báo nhất quán.
+**Do not assume a `display_label` column exists in CQL** just because the Java class has a field with that meaning. Columns and properties match only when mapping and schema are declared consistently.
 
-### 4.2. Metadata được dùng ở những giai đoạn nào?
+### 4.2. At Which Stages Is Metadata Used?
 
-Metadata hỗ trợ xác định:
+Metadata helps determine:
 
-- Table/UDT tương ứng với class.
-- Cột được đánh dấu primary key, ordinal và loại partition/clustering.
-- Tên CQL column của từng property.
-- Constructor/property access khi đọc entity.
-- Giá trị nào cần chuyển đổi kiểu khi ghi hoặc đọc.
-- Property nào được bỏ qua.
-- Trường nào có annotation auditing.
-- Cách cấu trúc một query/statement khi thao tác theo entity.
+- The table/UDT corresponding to a class.
+- Columns marked as primary keys, their ordinal, and partition/clustering type.
+- The CQL column name for each property.
+- Constructor/property access when reading an entity.
+- Which values require type conversion on write or read.
+- Which properties are ignored.
+- Which fields carry auditing annotations.
+- How to structure a query/statement when operating on an entity.
 
-Metadata là **mô tả**. Nó không tự chạy query và không đại diện cho một snapshot dữ liệu của Cassandra.
+Metadata is a **description**. It does not execute queries on its own and does not represent a snapshot of Cassandra data.
 
-### 4.3. Sai lệch schema–entity
+### 4.3. Schema–Entity Mismatches
 
-Các lỗi thường gặp:
+Common errors:
 
-| Sai lệch | Triệu chứng |
+| Mismatch | Symptom |
 | --- | --- |
-| `course_id` thực tế là `text` nhưng Java dùng `UUID` | Lỗi codec/conversion hoặc dữ liệu không ánh xạ được |
-| Java mapping nhầm `tenant_id` thành clustering | Statement định tuyến sai hoặc CQL lỗi |
-| Thiếu constructor/accessor phù hợp | Không khởi tạo được entity khi đọc |
-| Field Java đặt tên khác nhưng thiếu `@Column` | Đọc `null` hoặc driver/server báo thiếu column |
-| Entity có auditing fields nhưng CQL table thiếu cột | Insert/update/read lỗi theo đường statement |
-| Khóa đầy đủ bị tạo lại khi cập nhật | Sinh hàng mới thay vì sửa hàng hiện tại |
+| `course_id` is actually `text` while Java uses `UUID` | Codec/conversion error or unmappable data |
+| Java mapping mistakenly marks `tenant_id` as clustering | Statement routes incorrectly or CQL error |
+| Missing suitable constructor/accessor | Cannot instantiate entity on read |
+| Java field named differently without `@Column` | Reads `null` or driver/server reports missing column |
+| Entity has auditing fields but CQL table lacks columns | Insert/update/read fails along the statement path |
+| Full key is regenerated on update | Creates a new row instead of updating the existing row |
 
-Đừng chữa sai schema bằng thêm `ALLOW FILTERING` hoặc đổi page size. Phải sửa mapping/migration/query đúng nguyên nhân.
+Do not fix schema mismatches by adding `ALLOW FILTERING` or changing page size. Fix the mapping, migration, or query at its root cause.
 
-## 5. Đường READ: từ lời gọi Java đến SELECT
+## 5. READ Path: From Java Call to SELECT
 
-Xét:
+Consider:
 
 ```java
 EnrollmentByStudent entity =
@@ -284,21 +284,21 @@ EnrollmentByStudent entity =
         key, EnrollmentByStudent.class);
 ```
 
-Ví dụ giả định đã inject `CassandraTemplate cassandraTemplate` và xây `EnrollmentKey key` đầy đủ.
+This example assumes an injected `CassandraTemplate cassandraTemplate` and a fully constructed `EnrollmentKey key`.
 
-Các công đoạn khái niệm:
+Conceptual stages:
 
-1. **Xác nhận entity class/id:** Spring Data biết `EnrollmentByStudent` có mapping metadata.
-2. **Xác định bảng và khóa:** Từ `@Table` và `@PrimaryKey`/`@PrimaryKeyClass`.
-3. **Tạo SELECT statement:** Các điều kiện theo toàn bộ primary key.
-4. **Chuyển/bind khóa:** Các `UUID` và `Instant` thành dữ liệu CQL tương ứng.
-5. **Gửi tới driver:** `CqlSession` thực thi theo consistency/profile đã cấu hình.
-6. **Nhận kết quả:** Driver trả `Row` hoặc tập `Rows`.
-7. **Chuyển Row thành entity:** Spring Data converter dùng mapping metadata.
-8. **Phát lifecycle signals nếu được hỗ trợ:** Callback/events trên đường đọc.
-9. **Trả entity:** Caller nhận đối tượng Java, hoặc `null`/empty result tùy API.
+1. **Confirm entity class/id:** Spring Data verifies that `EnrollmentByStudent` has mapping metadata.
+2. **Determine table and key:** From `@Table` and `@PrimaryKey`/`@PrimaryKeyClass`.
+3. **Build SELECT statement:** Conditions matching the full primary key.
+4. **Convert/bind key:** Convert `UUID` and `Instant` into corresponding CQL values.
+5. **Send to driver:** `CqlSession` executes with the configured consistency/profile.
+6. **Receive result:** The driver returns a `Row` or set of `Rows`.
+7. **Convert Row to entity:** The Spring Data converter uses mapping metadata.
+8. **Emit lifecycle signals if supported:** Callbacks/events on the read path.
+9. **Return entity:** The caller receives the Java object, or `null`/empty result depending on the API.
 
-### 5.1. Sơ đồ đường đọc
+### 5.1. Read Path Diagram
 
 ```mermaid
 sequenceDiagram
@@ -316,12 +316,12 @@ sequenceDiagram
     D-->>T: Row
     T->>M: Row → entity materialization
     M-->>T: EnrollmentByStudent
-    T-->>S: Entity (qua callbacks nếu áp dụng)
+    T-->>S: Entity (via callbacks if applicable)
 ```
 
-Sơ đồ nhấn mạnh **trách nhiệm**, không cố mô tả thứ tự chính xác từng lời gọi private/internal class. Ở bản Spring Data cụ thể, việc create statement và converter có thể chia sẻ metadata hoặc được gọi tại các bước khác nhau.
+The diagram emphasizes **responsibilities**, without trying to depict the exact call order of private/internal classes. In a specific Spring Data version, statement creation and the converter may share metadata or be invoked at different steps.
 
-### 5.2. Đọc qua repository
+### 5.2. Reading via Repository
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -331,16 +331,16 @@ public interface EnrollmentRepository
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 Optional<EnrollmentByStudent> result =
     repository.findById(key);
 ```
 
-Repository cung cấp abstraction cho query/mapping, nhưng **không làm mất bước Driver → Row → Converter** ở những truy vấn trả entity.
+A repository provides an abstraction for querying and mapping, but it **does not eliminate the Driver → Row → Converter steps** for queries returning entities.
 
-### 5.3. Đọc danh sách theo partition
+### 5.3. Reading a List by Partition
 
 ```java
 import java.util.List;
@@ -362,13 +362,13 @@ public interface EnrollmentRepository
 }
 ```
 
-Với phương thức này, statement được định nghĩa rõ trong `@Query`, không nhất thiết được sinh hoàn toàn từ tên method. Nhưng kết quả `Row` vẫn phải ánh xạ đúng entity properties.
+With this method, the statement is explicitly defined in `@Query` rather than derived solely from the method name. Still, the resulting `Row` objects must map cleanly to the entity properties.
 
-**`@Query` không tự chạy auditing khi chỉ đọc.** Các auditing fields chỉ là những cột đang được select và chuyển thành Java values.
+**`@Query` does not automatically run auditing on read-only operations.** Auditing fields are simply columns being selected and converted into Java values.
 
-## 6. Tạo SELECT statement khác với thực thi SELECT
+## 6. Building a SELECT Statement vs. Executing a SELECT
 
-Một CQL statement có thể được xây trước khi mở network request.
+A CQL statement can be constructed before opening any network request.
 
 ```text
 Statement construction:
@@ -380,35 +380,35 @@ Statement binding:
     student_id = S1
 
 Execution:
-    Driver gửi CQL đến coordinator
-    Cassandra xử lý consistency, replica reads và paging
+    Driver sends CQL to the coordinator
+    Cassandra handles consistency, replica reads, and paging
 
 Materialization:
     Driver Row → Spring Data entity
 ```
 
-Việc hiểu ranh giới này giúp trả lời:
+Understanding this boundary helps answer:
 
-- Câu CQL nào đang được gửi?
-- Giá trị khóa nào được bind?
-- Statement có `LIMIT` hoặc clustering range không?
-- Consistency là gì?
-- Converter bị lỗi **trước** hay **sau** khi query thành công?
-- Câu query nhanh nhưng mapping hàng triệu rows gây chậm ở JVM hay không?
+- Which CQL query is actually being sent?
+- Which key values are bound?
+- Does the statement include a `LIMIT` or clustering range?
+- What is the consistency level?
+- Did the converter fail **before** or **after** the query succeeded?
+- Is the query fast while mapping millions of rows causes JVM slowdown?
 
-### 6.1. CQL không phải JPQL/SQL join
+### 6.1. CQL Is Not a JPQL/SQL Join
 
-Spring Data Cassandra không tự sinh JOIN cho entity graph như ORM quan hệ. Một field Java kiểu object không làm Cassandra hiểu đó là foreign key relation.
+Spring Data Cassandra does not generate JOINs for entity graphs like a relational ORM. Having an object-typed Java field does not make Cassandra treat it as a foreign key relation.
 
-Nếu service cần đọc enrollment và course title, thường phải dùng các **query-driven tables** thích hợp, hoặc hai queries và kết hợp ở application. Statement creation sẽ tuân theo CQL/schema, không biến Cassandra thành RDBMS.
+If a service needs to read an enrollment along with a course title, it typically uses appropriate **query-driven tables**, or executes two queries and combines them in the application. Statement creation follows CQL and the schema, without turning Cassandra into an RDBMS.
 
-### 6.2. Statement có thể là SimpleStatement hoặc prepared/bound
+### 6.2. Statements Can Be SimpleStatement or Prepared/Bound
 
-Java Driver 4.x có những dạng như `SimpleStatement`, `PreparedStatement`, `BoundStatement`. Spring Data sử dụng cơ chế xây/thực thi statement của phiên bản đang dùng.
+Java Driver 4.x provides forms such as `SimpleStatement`, `PreparedStatement`, and `BoundStatement`. Spring Data uses the statement construction and execution mechanisms of the version in use.
 
-**Không khẳng định mọi repository call luôn tạo `PreparedStatement` hay mọi query đều được server prepare.** Nếu cần chứng minh, quan sát query metrics/trace hoặc inspect hành vi trên dependency versions thực tế.
+**Do not assert that every repository call always creates a `PreparedStatement` or that every query is server-prepared.** If proof is required, observe query metrics/traces or inspect behavior on the actual dependency versions.
 
-Ở tầng thấp có thể thấy rõ:
+At a lower level, this is explicit:
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -424,13 +424,13 @@ BoundStatement bound =
 ResultSet rows = session.execute(bound);
 ```
 
-Đây là code trong một class có `CqlSession session` và các imports thích hợp. Nó dùng Java Driver trực tiếp; **không tự gọi Spring Data entity converter**.
+This code belongs inside a class with `CqlSession session` and appropriate imports. It uses the Java Driver directly; **it does not invoke the Spring Data entity converter**.
 
-## 7. Row → entity: chuyển đổi khi đọc
+## 7. Row → Entity: Conversion on Read
 
-Khi Cassandra phản hồi, Java Driver có `Row` chứa các giá trị CQL theo projection của query.
+When Cassandra responds, the Java Driver holds a `Row` containing CQL values matching the query projection.
 
-Ví dụ một row:
+Example row:
 
 ```text
 tenant_id          uuid       T1
@@ -445,32 +445,32 @@ created_by         text       student-service
 updated_by         text       student-service
 ```
 
-Spring Data cần:
+Spring Data needs to:
 
-1. Chọn entity type đích.
-2. Xác định constructor/factory phù hợp.
-3. Lấy các cột có trong `Row`.
-4. Giải mã kiểu Java của giá trị (với sự hỗ trợ của driver).
-5. Áp dụng custom reading conversions nếu có.
-6. Điền property hoặc constructor parameters.
-7. Hoàn thành entity materialization; chạy callbacks/events đọc nếu đường đi hỗ trợ.
+1. Choose the target entity type.
+2. Identify the appropriate constructor/factory.
+3. Extract columns present in the `Row`.
+4. Decode the Java type of each value (with driver support).
+5. Apply custom reading conversions if registered.
+6. Populate properties or constructor parameters.
+7. Finish entity materialization; run read callbacks/events if the path supports them.
 
-### 7.1. Driver type không phải luôn domain type
+### 7.1. Driver Types Are Not Always Domain Types
 
-| CQL type | Java Driver type thường gặp | Domain có thể muốn |
+| CQL Type | Common Java Driver Type | What the Domain May Want |
 | --- | --- | --- |
-| `uuid` | `UUID` | `UUID` hoặc value object |
-| `text` | `String` | `String` hoặc enum/value object |
-| `timestamp` | `Instant` | `Instant` hoặc time wrapper |
+| `uuid` | `UUID` | `UUID` or value object |
+| `text` | `String` | `String` or enum/value object |
+| `timestamp` | `Instant` | `Instant` or time wrapper |
 | `date` | `LocalDate` | `LocalDate` |
-| `list<text>` | `List<String>` | Collection có quy tắc miền |
-| `frozen<udt>` | `UdtValue` | Nested domain type, nếu mapping hỗ trợ |
+| `list<text>` | `List<String>` | Collection with domain rules |
+| `frozen<udt>` | `UdtValue` | Nested domain type, if supported by mapping |
 
-Custom converters giúp giải quyết khoảng cách giữa **kiểu CQL** và **kiểu Java domain**. Chúng không thể sửa một query trả thiếu partition key hoặc server schema bị tạo sai.
+Custom converters bridge the gap between **CQL types** and **Java domain types**. They cannot fix a query missing a partition key or a miscreated server schema.
 
-### 7.2. Constructor binding và nullability
+### 7.2. Constructor Binding and Nullability
 
-Nếu entity bất biến có constructor:
+If an immutable entity has a constructor:
 
 ```java
 public record EnrollmentSummary(
@@ -480,19 +480,19 @@ public record EnrollmentSummary(
 }
 ```
 
-Một RowMapper/DTO projection cần cung cấp đúng các cột/types cho constructor. Nếu query chỉ chọn `enrollment_id` và `enrollment_status` nhưng constructor đòi `updatedAt` non-null, việc materialize có thể thất bại hoặc nhận giá trị thiếu, tùy mapping/version.
+A RowMapper/DTO projection must supply the exact columns/types required by the constructor. If a query selects only `enrollment_id` and `enrollment_status` while the constructor requires non-null `updatedAt`, materialization may fail or receive missing values depending on the mapping/version.
 
-Không dùng Java primitive `long`/`int` ở field có thể thiếu/NULL mà không có policy. `null` và “column not selected” không luôn đồng nghĩa ở mọi mapper.
+Do not use Java primitives `long`/`int` for fields that may be missing/NULL without a clear policy. `null` and "column not selected" are not always treated identically across mappers.
 
-### 7.3. After-convert không phải “after database transaction commit”
+### 7.3. After-Convert Is Not "After Database Transaction Commit"
 
-Các lifecycle signals ở giai đoạn read thường phản ánh rằng entity đã được materialize. Chúng **không** báo một transaction DB vừa commit.
+Lifecycle signals during the read phase typically indicate that an entity has been materialized. They do **not** signify that a DB transaction just committed.
 
-Không dùng `after-convert` để gửi event “enrollment được tạo mới”, vì chỉ đọc entity cũ cũng có thể kích hoạt đường read callback, dẫn đến sự kiện trùng lặp.
+Do not use `after-convert` to emit an "enrollment newly created" event, because simply reading an old entity can also trigger the read callback path, causing duplicate events.
 
-## 8. Đường WRITE: entity → Cassandra mutation
+## 8. WRITE Path: Entity → Cassandra Mutation
 
-Giả sử ứng dụng tạo một enrollment mới:
+Suppose the application creates a new enrollment:
 
 ```java
 EnrollmentByStudent entity = new EnrollmentByStudent(
@@ -501,19 +501,19 @@ EnrollmentByStudent entity = new EnrollmentByStudent(
 repository.save(entity);
 ```
 
-Đoạn minh họa cần constructor thực tế theo class đã định nghĩa. Một đường write mapping-aware có những công đoạn:
+This illustration requires an actual constructor matching the defined class. A mapping-aware write path goes through these stages:
 
-1. Nhận entity và xác định table/primary key metadata.
-2. Kiểm tra trạng thái entity/“newness” nếu API/auditing cần.
-3. Chạy những callbacks/auditing **trước chuyển đổi/ghi** được hỗ trợ.
-4. Chuyển các properties Java sang CQL-typed values.
-5. Tạo statement phù hợp (`INSERT`, `UPDATE` hoặc mutation tương ứng).
-6. Áp dụng options như TTL, consistency, timestamp theo API/version.
-7. Driver thực thi statement; Cassandra điều phối replicas.
-8. Chạy lifecycle callbacks/events sau lưu nếu đường API hỗ trợ.
-9. Trả kết quả hoặc entity đã được xử lý theo contract của API.
+1. Receive the entity and resolve table/primary key metadata.
+2. Check entity state/"newness" if required by the API/auditing.
+3. Run supported **before-convert/before-write** callbacks and auditing.
+4. Convert Java properties to CQL-typed values.
+5. Build the appropriate statement (`INSERT`, `UPDATE`, or equivalent mutation).
+6. Apply options such as TTL, consistency, and timestamp per API/version.
+7. Driver executes the statement; Cassandra coordinates replicas.
+8. Run post-save lifecycle callbacks/events if supported by the API path.
+9. Return the result or processed entity per the API contract.
 
-### 8.1. Sơ đồ đường ghi
+### 8.1. Write Path Diagram
 
 ```mermaid
 sequenceDiagram
@@ -525,42 +525,42 @@ sequenceDiagram
     participant C as Cassandra
 
     S->>T: save(entity)
-    T->>A: Before-convert / auditing (nếu áp dụng)
-    A-->>T: Entity đã chuẩn bị
+    T->>A: Before-convert / auditing (if applicable)
+    A-->>T: Prepared entity
     T->>M: Convert properties / resolve key
     M-->>T: CQL values
     T->>D: Mutation statement + bind values
     D->>C: Execute INSERT / UPDATE / DELETE
     C-->>D: Response / error
     D-->>T: Result
-    T->>A: After-save callbacks/events (nếu áp dụng)
+    T->>A: After-save callbacks/events (if applicable)
     T-->>S: Save result
 ```
 
-Sơ đồ không cam kết một thứ tự tuyệt đối của mọi callback trong từng Spring Data version. **Quan trọng là phân biệt tác dụng ở JVM trước khi gửi CQL với tác dụng đã được Cassandra áp dụng**.
+This diagram does not guarantee an absolute order for every callback across every Spring Data version. **What matters is distinguishing effects inside the JVM before sending CQL from effects already applied by Cassandra.**
 
-### 8.2. Cassandra UPDATE và INSERT không giống ORM quan hệ
+### 8.2. Cassandra UPDATE and INSERT Are Not Like Relational ORMs
 
-Trong Cassandra, `UPDATE` thường có ngữ nghĩa **upsert**: ghi vào primary key chưa có sẵn có thể tạo dữ liệu mới. `INSERT` cũng không nên được hiểu là lỗi nếu một hàng cùng khóa đã tồn tại, trừ khi dùng conditional statement như `IF NOT EXISTS` theo cú pháp hợp lệ.
+In Cassandra, `UPDATE` generally has **upsert** semantics: writing to a primary key that does not yet exist can create new data. Nor should `INSERT` be assumed to fail if a row with the same key already exists, unless using a conditional statement such as `IF NOT EXISTS` with valid syntax.
 
-Do đó:
+Therefore:
 
-- Entity có `id` không null không chứng minh row đã tồn tại trong Cassandra.
-- Một lời gọi `save` không tự đảm bảo “create-only”.
-- Auditing dựa vào **entity newness**, không phải một phép xác minh tồn tại chắc chắn trên tất cả replicas.
-- Nếu nghiệp vụ cần duy nhất một enrollment, phải thiết kế khóa, duplicate handling và LWT/conditional write khi phù hợp.
+- An entity with a non-null `id` does not prove the row already exists in Cassandra.
+- Calling `save` does not by itself guarantee "create-only."
+- Auditing relies on **entity newness**, not on an existence check verified across all replicas.
+- If the business requires a unique enrollment, you must design the key, duplicate handling, and LWT/conditional writes where appropriate.
 
-### 8.3. Primary key được chọn trước mutation
+### 8.3. Primary Keys Are Chosen Before Mutation
 
-Khóa `(tenant_id, student_id, enrolled_at, enrollment_id)` phải ổn định. Nếu cập nhật status mà đổi `enrolledAt` thành `Instant.now()`, Cassandra xem đó là **một primary key khác**, không phải cùng row với auditing timestamp mới.
+The key `(tenant_id, student_id, enrolled_at, enrollment_id)` must remain stable. If updating status changes `enrolledAt` to `Instant.now()`, Cassandra treats it as **a different primary key**, not the same row with a new auditing timestamp.
 
-**Thời gian nghiệp vụ dùng trong clustering key khác `updated_at` auditing field.** Không gán lại clustering key mỗi khi cập nhật một regular column.
+**Business timestamps used in a clustering key are distinct from the `updated_at` auditing field.** Do not reassign the clustering key whenever updating a regular column.
 
-## 9. Giai đoạn tạo statement: từ property sang CQL
+## 9. Statement Construction Stage: From Properties to CQL
 
-Spring Data cần chuyển property values thành các giá trị để gửi CQL.
+Spring Data must convert property values into values suitable for sending in CQL.
 
-Một entity:
+An entity:
 
 ```text
 key.tenantId       = T1
@@ -575,7 +575,7 @@ createdBy          = "student-service"
 updatedBy          = "student-service"
 ```
 
-có thể tương ứng với mutation CQL theo khóa đầy đủ:
+may correspond to a CQL mutation targeting the full key:
 
 ```sql
 INSERT INTO learning.enrollments_by_student (
@@ -585,25 +585,25 @@ INSERT INTO learning.enrollments_by_student (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 ```
 
-**Câu lệnh trên là minh họa ý nghĩa**, không khẳng định mọi `repository.save` nhất thiết phát đúng chuỗi này, với đúng thứ tự cột và kiểu statement đó. Đường `insert/update/save` và converter có thể khác theo Spring Data version và lựa chọn API.
+**The statement above illustrates intent**, not a claim that every `repository.save` necessarily emits this exact string, column order, or statement type. `insert/update/save` paths and converters may vary by Spring Data version and API choice.
 
-### 9.1. Statement construction trả lời câu hỏi nào?
+### 9.1. What Questions Does Statement Construction Answer?
 
-- Target table/keyspace là gì?
-- Mutation ảnh hưởng row/cell nào?
-- Các primary-key values được bind từ đâu?
-- Những cột nào thực sự nằm trong `SET` hoặc `VALUES`?
-- Giá trị `null` được ghi, bỏ qua hay chuyển thành UNSET?
-- TTL/write timestamp và consistency có được chỉ định không?
-- Statement có `IF NOT EXISTS` hoặc condition nào không?
-- Các thông số request timeout/page size/profile là gì?
-- Statement có phù hợp CQL schema và clustering restrictions không?
+- What is the target table/keyspace?
+- Which row/cells does the mutation affect?
+- Where are the primary-key values bound from?
+- Which columns are actually included in `SET` or `VALUES`?
+- Are `null` values written, omitted, or converted to UNSET?
+- Are TTL/write timestamp and consistency specified?
+- Does the statement include `IF NOT EXISTS` or any condition?
+- What are the request timeout/page size/profile settings?
+- Does the statement conform to the CQL schema and clustering restrictions?
 
-**Kiểm tra chính statement được thực thi** là cách hiệu quả để phân biệt lỗi mapping và lỗi Cassandra server.
+**Inspecting the actual executed statement** is an effective way to separate mapping issues from Cassandra server errors.
 
-### 9.2. Prepared statement là optimization/protocol choice
+### 9.2. Prepared Statements Are an Optimization/Protocol Choice
 
-Ví dụ Java Driver:
+Java Driver example:
 
 ```java
 PreparedStatement ps = session.prepare("""
@@ -627,40 +627,40 @@ BoundStatement update = ps.bind(
 session.execute(update);
 ```
 
-Prepared statement ràng buộc query template và các bind values. Nhưng đoạn này **không tự kích hoạt Spring Data auditing** vì nó gọi `CqlSession` trực tiếp; `updated_at` được đặt bằng code của caller, không nhờ `@LastModifiedDate`.
+A prepared statement binds the query template and parameter values. However, this snippet **does not automatically trigger Spring Data auditing** because it calls `CqlSession` directly; `updated_at` is set by caller code rather than `@LastModifiedDate`.
 
-### 9.3. Không lấy chuỗi CQL làm nguồn xác thực quyền
+### 9.3. Do Not Rely on CQL Strings as the Source of Authorization
 
-Dù statement được bind an toàn, một người dùng vẫn không được phép yêu cầu `tenant_id` tùy ý. Tenant authorization phải được kiểm tra **trước khi query/mutation** và cursor/paging state phải gắn với đúng tenant.
+Even when a statement is safely parameterized, a user must not be allowed to request an arbitrary `tenant_id`. Tenant authorization must be checked **before the query/mutation**, and cursors/paging state must be bound to the correct tenant.
 
-Callback không nên là nơi duy nhất kiểm soát quyền tenant, vì các đường `CqlSession`/`CqlTemplate` có thể bypass nó.
+Callbacks should not be the sole place enforcing tenant authorization, because `CqlSession`/`CqlTemplate` paths can bypass them.
 
-## 10. Entity callbacks và lifecycle events
+## 10. Entity Callbacks and Lifecycle Events
 
-Spring Data có các cơ chế **entity lifecycle** để cho phép ứng dụng can thiệp hoặc quan sát những mốc liên quan đến việc đọc/ghi. Tên interface, chữ ký, hỗ trợ reactive và thứ tự áp dụng cụ thể phải được kiểm tra theo phiên bản Spring Data Cassandra đang dùng.
+Spring Data provides **entity lifecycle** mechanisms allowing applications to intercept or observe milestones related to reads and writes. Exact interface names, signatures, reactive support, and invocation order must be verified against the Spring Data Cassandra version in use.
 
-Một số khái niệm thường được gặp trong tài liệu Spring Data:
+Common concepts found in Spring Data documentation:
 
-| Mốc khái niệm | Mục đích hợp lý | Điều nên tránh |
+| Conceptual Milestone | Appropriate Purpose | What to Avoid |
 | --- | --- | --- |
-| Trước convert/write | Chuẩn hóa thuộc tính, đặt audit fields | Query DB blocking hoặc thay khóa tùy tiện |
-| Trước save / trước execute | Quan sát hoặc điều chỉnh metadata/statement trong API hỗ trợ | Giả định mutation đã commit |
-| Sau save | Metrics/log hoặc xử lý local nhẹ | Coi là transaction event đa bảng |
-| Sau load/convert | Tinh chỉnh giá trị presentation/derived fields | Gửi event nghiệp vụ “vừa tạo mới” |
-| Trước/sau delete | Logging, tracing hoặc cleanup local | Cho rằng mọi replica đã compact tombstone |
+| Before convert/write | Normalize properties, populate audit fields | Blocking DB queries or arbitrarily changing keys |
+| Before save / before execute | Observe or adjust metadata/statement in supported APIs | Assuming the mutation has already committed |
+| After save | Metrics/logging or lightweight local handling | Treating it as a multi-table transaction event |
+| After load/convert | Refine presentation/derived fields | Publishing a "newly created" business event |
+| Before/after delete | Logging, tracing, or local cleanup | Assuming all replicas have compacted tombstones |
 
-Các tên thường được nhắc tới như `BeforeConvertCallback`, `BeforeSaveCallback`, `AfterSaveCallback` và `AfterConvertCallback` cần được đối chiếu **module Cassandra và version cụ thể**, vì không phải mọi store Spring Data đều cung cấp cùng interface/signature.
+Frequently cited names such as `BeforeConvertCallback`, `BeforeSaveCallback`, `AfterSaveCallback`, and `AfterConvertCallback` must be checked against the **specific Cassandra module and version**, because not all Spring Data stores expose identical interfaces or signatures.
 
-### 10.1. Entity callback khác application event
+### 10.1. Entity Callbacks vs. Application Events
 
-- **Entity callback:** cơ chế gắn vào vòng đời thực thi và có thể trả về entity đã chỉnh sửa ở những hook hỗ trợ.
-- **Application event/listener:** cơ chế phát sự kiện cho các listener, có thể chịu ảnh hưởng cách dispatch và asynchronous event multicaster.
+- **Entity callback:** a mechanism attached to the execution lifecycle that can return a modified entity on supported hooks.
+- **Application event/listener:** a mechanism that publishes events to listeners, subject to dispatch behavior and asynchronous event multicasters.
 
-Không nên giả định một event listener chạy bất đồng bộ có thể thay đổi entity và những thay đổi đó luôn được dùng để build statement. Nếu cần sửa dữ liệu **trước convert**, dùng callback được contract version xác nhận và kiểm thử kết quả.
+Do not assume an asynchronously running event listener can mutate an entity and have those changes used to build the statement. If you need to modify data **before conversion**, use a callback confirmed by your version's contract and test the outcome.
 
-### 10.2. Thay đổi trước convert khác thay đổi sau save
+### 10.2. Before-Convert Changes vs. After-Save Changes
 
-Giả sử muốn chuẩn hóa trạng thái:
+Suppose you want to normalize status:
 
 ```text
 Input entity:
@@ -673,40 +673,40 @@ Statement:
   enrollment_status = "ACTIVE"
 
 After-save:
-  Chỉ nhận thông tin kết quả theo contract.
+  Receives only result information per contract.
 ```
 
-Nếu làm chuẩn hóa trong after-save, statement **có thể đã gửi " active "**. Đó không phải nơi đảm bảo mutation vừa ghi đã được sửa.
+If normalization happens in after-save, the statement **may already have sent " active "**. That is not a place to guarantee that the just-written mutation was corrected.
 
-**Thời điểm mutation được tạo** mới quyết định giá trị nào đi vào Cassandra.
+**The moment the mutation is built** determines which values reach Cassandra.
 
-### 10.3. Callback đồng bộ phải nhanh và xác định
+### 10.3. Synchronous Callbacks Must Be Fast and Deterministic
 
-Một callback gọi API bên ngoài để tìm tên actor có thể làm mỗi lần `save` chậm khó đoán, tăng khả năng timeout, và làm behavior khác nhau giữa các request.
+A callback that calls an external API to look up an actor name can make every `save` unpredictably slow, increase timeout risk, and cause inconsistent behavior across requests.
 
-Khuyến nghị:
+Recommendations:
 
-- Chuẩn bị dữ liệu và context trước khi gọi repository.
-- Callback chỉ thực hiện thao tác ngắn, xác định, không phá partition key.
-- Không tạo random primary key mới mỗi lần retry.
-- Không gọi repository.save khác trong callback nếu không có chính sách vòng đời và recursion rõ ràng.
-- Không dùng callback làm một distributed transaction.
-- Đo độ trễ callbacks khi có nhiều rows.
+- Prepare data and context before calling the repository.
+- Callbacks should perform only short, deterministic work without breaking the partition key.
+- Do not generate a new random primary key on every retry.
+- Do not call another `repository.save` inside a callback without a clear lifecycle and recursion policy.
+- Do not use callbacks as a distributed transaction.
+- Measure callback latency when processing many rows.
 
-## 11. Auditing: điền metadata ứng dụng ở giai đoạn phù hợp
+## 11. Auditing: Populating Application Metadata at the Right Stage
 
-Spring Data auditing cho phép quản lý các trường:
+Spring Data auditing manages fields such as:
 
-- `@CreatedDate`: thời điểm entity được xem là mới theo cơ chế auditing.
-- `@LastModifiedDate`: thời điểm sửa theo auditing.
-- `@CreatedBy`: actor tạo.
-- `@LastModifiedBy`: actor sửa.
+- `@CreatedDate`: timestamp when the entity is considered new by the auditing mechanism.
+- `@LastModifiedDate`: timestamp of modification per auditing.
+- `@CreatedBy`: creating actor.
+- `@LastModifiedBy`: modifying actor.
 
-Các trường này cần có property Java **và cột CQL tương ứng**. Không phải mọi API CQL tự động áp dụng chúng.
+These fields require both Java properties **and corresponding CQL columns**. Not every CQL API applies them automatically.
 
-### 11.1. Cấu hình auditing đồng bộ
+### 11.1. Synchronous Auditing Configuration
 
-Ví dụ Spring configuration:
+Spring configuration example:
 
 ```java
 import java.util.Optional;
@@ -727,78 +727,78 @@ public class CassandraAuditConfig {
 }
 ```
 
-Trong ví dụ này `"system-import"` chỉ minh họa **một actor kỹ thuật đã biết**. Ở production, provider cần lấy actor đã xác thực đúng context request/batch, không trả cố định một giá trị cho mọi người dùng.
+In this example, `"system-import"` merely illustrates **a known technical actor**. In production, the provider must retrieve the authenticated actor matching the request/batch context rather than returning one hardcoded value for all users.
 
-**Chú ý:** API annotation, package và cách cấu hình auditing thay đổi theo Spring Data Cassandra/Boot release. Đối chiếu dependency BOM và tài liệu phiên bản đang chạy; ví dụ không thay việc kiểm tra cấu hình thực tế.
+**Note:** Annotation APIs, packages, and auditing configuration vary across Spring Data Cassandra/Boot releases. Check your dependency BOM and documentation for the running version; examples do not replace verifying the actual configuration.
 
-### 11.2. Reactive auditing dùng context khác
+### 11.2. Reactive Auditing Uses a Different Context
 
-Trong ứng dụng WebFlux, SecurityContext có thể nằm trong **Reactor Context**, không phải `ThreadLocal` cố định. Một `AuditorAware` đồng bộ đọc `ThreadLocal` của Web MVC có thể không lấy đúng actor trong flow reactive.
+In WebFlux applications, `SecurityContext` may reside in the **Reactor Context**, not a fixed `ThreadLocal`. A synchronous `AuditorAware` reading a Web MVC `ThreadLocal` may fail to retrieve the right actor in a reactive flow.
 
-Khi phiên bản Spring Data Cassandra hỗ trợ reactive auditing, dùng **reactive auditor provider/configuration** tương ứng, ví dụ khái niệm `ReactiveAuditorAware<T>` và annotation bật reactive auditing của module. Không khẳng định copy nguyên `AuditorAware` đồng bộ sang WebFlux là đủ.
+When your Spring Data Cassandra version supports reactive auditing, use the corresponding **reactive auditor provider/configuration**, such as the `ReactiveAuditorAware<T>` concept and the module's reactive auditing annotation. Do not assume copying a synchronous `AuditorAware` straight into WebFlux is sufficient.
 
-### 11.3. Auditing không tự tạo lịch sử thay đổi
+### 11.3. Auditing Does Not Automatically Create a Change History
 
-`@LastModifiedBy` lưu actor **gần nhất** theo các mutation làm thay đổi cột đó; nó không lưu danh sách mọi lần cập nhật.
+`@LastModifiedBy` stores only the **most recent** actor across mutations that update that column; it does not keep a list of every update.
 
-Nếu yêu cầu:
+If requirements ask for:
 
-- Ai đổi từ ACTIVE sang COMPLETED?
-- Trước/sau của mỗi lần thay đổi?
-- Thứ tự sự kiện?
-- IP/trace ID và lý do nghiệp vụ?
-- Lịch sử audit chống sửa/xóa?
+- Who changed status from ACTIVE to COMPLETED?
+- Before/after values for each change?
+- Event ordering?
+- IP/trace ID and business reason?
+- Tamper-resistant/append-only audit history?
 
-thì cần **event log/audit trail** độc lập với thiết kế retention và quyền truy cập phù hợp. Chỉ thêm bốn annotation không tạo một audit ledger.
+then you need an independent **event log/audit trail** with appropriate retention and access controls. Adding four annotations alone does not create an audit ledger.
 
-## 12. Vấn đề entity “mới” hay “đã có”
+## 12. The "New" vs. "Existing" Entity Problem
 
-Cassandra có ngữ nghĩa upsert và không có cơ chế “database identity generated” giống nhiều ứng dụng RDBMS. Khi khóa được gán trước:
+Cassandra has upsert semantics and lacks a "database-generated identity" mechanism common in many RDBMS applications. When keys are pre-assigned:
 
 ```java
 EnrollmentKey key = new EnrollmentKey(
     tenantId, studentId, enrolledAt, enrollmentId);
 ```
 
-(Đoạn trên giả định bạn đã viết constructor có tham số tương ứng.)
+(This snippet assumes you have written a constructor with matching parameters.)
 
-Khóa đã **khác null** trước `save` không có nghĩa Cassandra đã lưu row đó. Một số cơ chế xác định entity mới của Spring Data dựa trên ID/version hoặc `Persistable`, tùy store và version. Vì vậy việc auditing quyết định điền `created_at` hay chỉ `updated_at` có thể phụ thuộc **newness detection**.
+A **non-null** key before `save` does not mean Cassandra has already stored that row. Some Spring Data newness detection mechanisms rely on ID/version or `Persistable`, depending on store and version. Consequently, whether auditing populates `created_at` or only `updated_at` can depend on **newness detection**.
 
-### 12.1. Những kỳ vọng cần kiểm chứng
+### 12.1. Expectations to Verify
 
-| Tình huống | Không nên mặc định |
+| Scenario | Do Not Assume by Default |
 | --- | --- |
-| Entity mới nhưng ID đã được gán | `@CreatedDate` chắc chắn được điền giống ID null |
-| `save` lần thứ hai | Không bao giờ đổi `created_at` |
-| `insert` vào khóa đã tồn tại | Tự báo duplicate key |
-| `update` cho khóa chưa tồn tại | Tự trả not-found |
-| Custom `Persistable.isNew()` | Hoạt động đúng khi cờ new không được quản lý qua round-trip |
-| Entity được copy/deserialize | Trạng thái newness giữ nguyên |
+| New entity with pre-assigned ID | `@CreatedDate` is definitely populated just like with a null ID |
+| Second `save` | `created_at` is never altered |
+| `insert` on an existing key | Automatically raises a duplicate key error |
+| `update` on a non-existent key | Automatically returns not-found |
+| Custom `Persistable.isNew()` | Works properly when the new flag is unmanaged across round-trips |
+| Copied/deserialized entity | Newness state remains preserved |
 
-Nếu auditing của hệ thống cần bảo đảm mạnh “created_at không bao giờ bị sửa”, hãy có **tests và write policy rõ**; đừng dựa hoàn toàn vào annotation mà không kiểm tra generated mutations.
+If your system's auditing requires a strong guarantee that "`created_at` is never overwritten," back it up with **tests and an explicit write policy**; do not rely solely on annotations without checking the generated mutations.
 
-### 12.2. Không dùng auditing để quyết định uniqueness
+### 12.2. Do Not Use Auditing to Enforce Uniqueness
 
-Nếu enrollment ID phải duy nhất, CQL có thể dùng `INSERT ... IF NOT EXISTS` theo primary key thích hợp khi thực sự cần compare-and-set. Đây là yêu cầu khác với việc framework nhận diện entity mới.
+If an enrollment ID must be unique, CQL can use `INSERT ... IF NOT EXISTS` on an appropriate primary key when compare-and-set is genuinely needed. That requirement is separate from how the framework detects whether an entity is new.
 
-**Auditing = metadata; LWT = cơ chế điều kiện khi ghi.** Không thay một thứ bằng thứ kia.
+**Auditing = metadata; LWT = conditional write mechanism.** Do not substitute one for the other.
 
-## 13. Auditing field khác Cassandra write timestamp
+## 13. Auditing Fields vs. Cassandra Write Timestamp
 
-Đây là điểm dễ nhầm nhất.
+This is one of the most common points of confusion.
 
-| Thuộc tính | Auditing `updated_at` | Cassandra write timestamp |
+| Property | Auditing `updated_at` | Cassandra Write Timestamp |
 | --- | --- | --- |
-| Lưu ở đâu? | Regular column khai báo trong table | Metadata của từng cell/mutation |
-| Kiểu thường gặp | CQL `timestamp` | Số microsecond từ Unix epoch |
-| Ai chọn? | Auditing provider/service/application | CQL `USING TIMESTAMP`, driver generator hoặc coordinator |
-| Quan sát bằng gì? | `SELECT updated_at` | `WRITETIME(column)` trên cột được hỗ trợ |
-| Ý nghĩa | Lần sửa theo chính sách ứng dụng | Phiên bản dùng để hòa giải Last-Write-Wins |
-| Có thể khác nhau? | **Có** | **Có** |
-| Tự tạo transaction? | Không | Không |
-| Có phải event time? | Không mặc nhiên | Không mặc nhiên |
+| Where is it stored? | Regular column declared in the table | Metadata on each cell/mutation |
+| Typical type | CQL `timestamp` | Microseconds since Unix epoch |
+| Who chooses it? | Auditing provider/service/application | CQL `USING TIMESTAMP`, driver generator, or coordinator |
+| How is it observed? | `SELECT updated_at` | `WRITETIME(column)` on supported columns |
+| Meaning | Modification time per application policy | Version used for Last-Write-Wins reconciliation |
+| Can they differ? | **Yes** | **Yes** |
+| Creates a transaction? | No | No |
+| Is it event time? | Not by default | Not by default |
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT enrollment_status,
@@ -811,19 +811,19 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-`updated_at` có thể hiển thị `2026-11-25T09:45:00Z`, còn `status_write_ts` là một số **microsecond**. Chúng không nhất thiết biểu diễn cùng một instant nếu:
+`updated_at` might display `2026-11-25T09:45:00Z`, while `status_write_ts` is a number in **microseconds**. They do not necessarily represent the same instant if:
 
-- Nguồn đồng hồ auditing khác nguồn tạo mutation timestamp.
-- Driver/coordinator clock lệch nhau.
-- Ứng dụng override `USING TIMESTAMP`.
-- Một writer đi vòng qua auditing.
-- Batch/backfill dùng timestamp lịch sử.
+- The auditing clock source differs from the mutation timestamp source.
+- Driver/coordinator clocks drift relative to each other.
+- The application overrides `USING TIMESTAMP`.
+- A writer bypasses auditing.
+- A batch/backfill uses historical timestamps.
 
-**Không dùng `@LastModifiedDate` để giải quyết xung đột Cassandra giữa replicas**. Cassandra chọn cell winner theo write timestamp và quy tắc hòa giải, không tự đọc cột `updated_at` rồi so sánh.
+**Do not use `@LastModifiedDate` to resolve Cassandra conflicts between replicas.** Cassandra picks the winning cell using internal write timestamps and reconciliation rules, rather than reading the `updated_at` column to compare.
 
-### 13.1. @CreatedDate không phải row creation timestamp do DB sinh
+### 13.1. @CreatedDate Is Not a DB-Generated Row Creation Timestamp
 
-Cassandra không tự phát `created_at` cho Spring Data auditing trên mọi CQL write. Đường Driver trực tiếp như:
+Cassandra does not automatically emit `created_at` for Spring Data auditing on every CQL write. A direct driver path such as:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -834,17 +834,17 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-không tự điền `created_at`/`updated_at` chỉ vì Java có auditing annotations. Nếu muốn đồng nhất metadata across writers, phải thiết kế hợp đồng ghi chung hoặc set các trường tường minh ở mỗi đường CQL.
+does not automatically populate `created_at`/`updated_at` merely because the Java class has auditing annotations. To keep metadata consistent across writers, define a shared write contract or set those fields explicitly in every CQL path.
 
 ### 13.2. Precision
 
-CQL `timestamp` thường biểu diễn thời gian ở mức **millisecond**; write timestamp của Cassandra dùng **microsecond**. Khi test auditing `Instant`, không mặc định đọc lại giữ nguyên mọi nanosecond đã tạo bởi `Instant.now()`. Chuẩn hóa precision trong assertion hoặc dùng tolerance có chủ đích.
+CQL `timestamp` typically represents time at **millisecond** precision, whereas Cassandra's write timestamp uses **microseconds**. When testing auditing `Instant` values, do not assume a round-trip preserves every nanosecond produced by `Instant.now()`. Normalize precision in assertions or use an intentional tolerance.
 
-## 14. Null, UNSET và partial mutation
+## 14. Null, UNSET, and Partial Mutations
 
-Giai đoạn entity-to-CQL conversion phải quyết định **đường ghi thực sự tác động cột nào**.
+The entity-to-CQL conversion stage must determine **which columns a write path actually touches**.
 
-Giả sử API chỉ muốn đổi status:
+Suppose an API only wants to change status:
 
 ```json
 {
@@ -852,13 +852,13 @@ Giả sử API chỉ muốn đổi status:
 }
 ```
 
-Nếu service dựng một entity chỉ có key và status, các auditing fields và courseId có thể là `null`. Tùy đường save/options của Spring Data Cassandra, giá trị null có thể bị bỏ qua, được bind theo cách đặc thù, hoặc trở thành deletion/tombstone trong CQL update.
+If the service builds an entity containing only the key and status, auditing fields and `courseId` may be `null`. Depending on the Spring Data Cassandra save path and options, `null` values might be ignored, bound specifically, or turned into deletions/tombstones in a CQL update.
 
-**Không tự giả định `repository.save(partialEntity)` có semantics PATCH**.
+**Do not assume `repository.save(partialEntity)` has PATCH semantics.**
 
-### 14.1. CQL chỉ cập nhật cột cần sửa
+### 14.1. CQL Updating Only Intended Columns
 
-Một đường write dễ kiểm tra:
+An easily inspectable write path:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -871,11 +871,11 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-Câu này không sửa `course_id`, `created_at` và `created_by`; do đó tránh một nhóm tác động phụ không mong muốn.
+This statement does not touch `course_id`, `created_at`, or `created_by`, thereby avoiding a class of unintended side effects.
 
-### 14.2. NULL trong Cassandra có thể tạo tombstone
+### 14.2. NULL in Cassandra Can Create Tombstones
 
-Với regular column, mutation như:
+For regular columns, a mutation such as:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -886,30 +886,30 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-có ngữ nghĩa xóa cột, có thể tạo tombstone. Nó khác với “field không xuất hiện trong JSON PATCH”.
+has column deletion semantics and can create a tombstone. That is different from "the field was omitted in JSON PATCH."
 
-Một API cần phân biệt:
+An API must distinguish:
 
-| Đầu vào | Ý nghĩa mong muốn | Mutation |
+| Input | Intended Meaning | Mutation |
 | --- | --- | --- |
-| Không có field | Giữ nguyên dữ liệu | Không ghi cột tương ứng |
-| Field có giá trị | Cập nhật | `SET col = ?` |
-| Field null để xóa | Xóa theo contract | `SET col = null` hoặc `DELETE col` |
-| UNSET ở driver (khi hỗ trợ) | Bỏ qua bind value ở statement | Không đồng nghĩa CQL NULL |
+| Field omitted | Keep existing data | Do not write corresponding column |
+| Field has value | Update | `SET col = ?` |
+| Explicit null to clear | Delete per contract | `SET col = null` or `DELETE col` |
+| Driver UNSET (when supported) | Skip binding value in statement | Not equivalent to CQL NULL |
 
-Sự khác biệt này không thể giải quyết chỉ bằng annotation `@Column`. Cần test statement cuối và null-handling trong version thực tế.
+This distinction cannot be solved with `@Column` alone. You must test the final generated statement and null-handling behavior in your actual version.
 
-### 14.3. Không dùng save(entity) cho partial projection
+### 14.3. Do Not Call save(entity) on a Partial Projection
 
-Nếu query chỉ lấy `enrollment_status` và `updated_at` rồi materialize entity thiếu `course_id`, gọi `save` ngay trên đối tượng đó có thể khiến các properties vắng mặt bị diễn giải sai.
+If a query fetches only `enrollment_status` and `updated_at` and materializes an entity missing `course_id`, calling `save` directly on that object may cause absent properties to be interpreted incorrectly.
 
-Với partial queries, trả **DTO/read-only projection** và dùng CQL update chỉ cột cần sửa. Điều này rõ hơn về cả performance lẫn semantics.
+For partial queries, return a **DTO/read-only projection** and use a CQL update targeting only the columns to modify. This is clearer in both performance and semantics.
 
-## 15. Custom conversions nằm ở đâu?
+## 15. Where Do Custom Conversions Fit?
 
-Spring Data Cassandra cho phép đăng ký các phép chuyển đổi tùy biến khi domain type không trùng với CQL type.
+Spring Data Cassandra allows registering custom conversions when domain types do not match CQL types directly.
 
-Giả sử muốn dùng `CourseCode` là value object thay vì `String` trong Java:
+Suppose you want to use a `CourseCode` value object instead of `String` in Java:
 
 ```java
 public record CourseCode(String value) {
@@ -921,12 +921,12 @@ public record CourseCode(String value) {
 }
 ```
 
-CQL vẫn lưu `course_code text`. Ta cần:
+CQL still stores `course_code text`. You need:
 
 - **Writing conversion:** `CourseCode → String`.
 - **Reading conversion:** `String → CourseCode`.
 
-### 15.1. Converter cho write/read
+### 15.1. Converters for Write/Read
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -954,11 +954,11 @@ public class CourseCodeReadingConverter
 }
 ```
 
-Mỗi `public` class cần đặt trong file Java riêng khi triển khai. Converter là minh họa cho một property regular `text`, **không** có nghĩa có thể biến bất kỳ Java object phức tạp nào thành column type không được Cassandra schema chấp nhận.
+Each `public` class should be placed in its own Java file when implemented. The converter illustrates handling a regular `text` property; it does **not** mean any arbitrary complex Java object can be turned into a column type disallowed by the Cassandra schema.
 
-### 15.2. Đăng ký CassandraCustomConversions
+### 15.2. Registering CassandraCustomConversions
 
-Cấu hình khái niệm:
+Conceptual configuration:
 
 ```java
 import java.util.List;
@@ -979,47 +979,47 @@ public class CassandraConversionConfig {
 }
 ```
 
-Ở ứng dụng dùng Spring Boot auto-configuration hoặc custom `CassandraConverter` bean, phải kiểm tra cách merge/chọn converters theo phiên bản; đừng đăng ký bean làm mất những conversions mặc định của hệ thống.
+In applications using Spring Boot auto-configuration or a custom `CassandraConverter` bean, verify how converters are merged or selected for your version; avoid registering beans that wipe out default system conversions.
 
-### 15.3. Conversion order ảnh hưởng dữ liệu được ghi
+### 15.3. Conversion Order Affects Written Data
 
-Nếu một callback điền `CourseCode` hoặc chuẩn hóa `enrollmentStatus` trước khi converter chạy, statement có thể dùng giá trị đã biến đổi. Nếu converter ghi trả một chuỗi CQL không hợp lệ hoặc null, lỗi có thể xuất hiện ở giai đoạn bind/execute.
+If a callback populates `CourseCode` or normalizes `enrollmentStatus` before converters run, the statement may use the transformed value. If a writing converter returns an invalid CQL value or null, errors may surface during the bind/execute stage.
 
-**Converter chỉ nhận một giá trị và chuyển kiểu, không nên thực hiện remote I/O, query khác, tạo ID mới hoặc quyết định authorization.**
+**A converter should simply take a value and convert its type; it should not perform remote I/O, run other queries, generate new IDs, or make authorization decisions.**
 
-### 15.4. Test hai chiều
+### 15.4. Bidirectional Testing
 
-Một integration test cần chứng minh:
+An integration test should verify:
 
-1. Ghi domain `CourseCode("CASS-101")`.
-2. Cassandra lưu `"CASS-101"` ở cột `text`.
-3. Đọc lại Row và mapping thành `CourseCode`.
-4. Null/blank được xử lý đúng policy.
-5. Không ghi dữ liệu vào sai column hoặc sai CQL type.
+1. Writing domain `CourseCode("CASS-101")`.
+2. Cassandra stores `"CASS-101"` in the `text` column.
+3. Reading the Row back and mapping it to `CourseCode`.
+4. Null/blank values are handled according to policy.
+5. Data is not written to the wrong column or wrong CQL type.
 
-Một unit test chỉ test `Converter.convert` chưa chứng minh nó đã được Spring Data **đăng ký và gọi thực sự**.
+A unit test checking only `Converter.convert` does not prove Spring Data has **registered and actually invoked** it.
 
-## 16. Sự khác nhau giữa các đường API
+## 16. Differences Between API Paths
 
-Không phải mọi lời gọi đến Cassandra đều đi qua cùng lifecycle.
+Not all calls to Cassandra pass through the same lifecycle.
 
-| Đường truy cập | Mapping entity | Auditing/Callbacks tự động? | Ghi chú |
+| Access Path | Entity Mapping | Automatic Auditing/Callbacks? | Notes |
 | --- | --- | --- | --- |
-| `CassandraRepository.save(entity)` | Có | Theo hỗ trợ/cấu hình phiên bản | Xem newness, mutation và converter |
-| `CassandraRepository.findById(id)` | Có | Read callbacks/events nếu áp dụng | Có materialization entity |
-| `CassandraTemplate.insert/update/select` | Có | Theo loại operation và cấu hình | Kiểm soát thêm các options |
-| `ReactiveCassandraRepository` | Có | Theo reactive lifecycle được hỗ trợ | Không block callback |
-| `ReactiveCassandraTemplate` | Có | Theo reactive lifecycle được hỗ trợ | Có Reactor context |
-| `CqlTemplate` / `CqlOperations` | Không mặc nhiên mapping entity | **Không tự auditing entity** | Có thể map Row theo callback do caller cung cấp |
-| `CqlSession.execute(...)` | **Không** | **Không** | Trực tiếp Java Driver |
-| `@Query` SELECT trả entity | Có thể có | Tùy method/query path | Projection/entity materialization khác nhau |
-| `@Query` UPDATE CQL tường minh | Không tự xem là entity save | Không mặc nhiên có auditing | Phải tự set audit columns nếu cần |
+| `CassandraRepository.save(entity)` | Yes | Per version support/configuration | Check newness, mutation, and converters |
+| `CassandraRepository.findById(id)` | Yes | Read callbacks/events if applicable | Performs entity materialization |
+| `CassandraTemplate.insert/update/select` | Yes | Depends on operation and configuration | Greater control over options |
+| `ReactiveCassandraRepository` | Yes | Per supported reactive lifecycle | Do not block callbacks |
+| `ReactiveCassandraTemplate` | Yes | Per supported reactive lifecycle | Has Reactor context |
+| `CqlTemplate` / `CqlOperations` | No default entity mapping | **No automatic entity auditing** | Can map Rows via caller-supplied callback |
+| `CqlSession.execute(...)` | **No** | **No** | Direct Java Driver |
+| `@Query` SELECT returning entity | Possible | Depends on method/query path | Projection/entity materialization differs |
+| Explicit `@Query` UPDATE CQL | Not treated as entity save | No default auditing | Must set audit columns explicitly if needed |
 
-Bảng mô tả **hợp đồng điển hình**, không cam kết từng hook cụ thể trong mọi phiên bản. Khi dự án phụ thuộc chính xác vào callback, cần chứng minh bằng **integration test trên version đang dùng**.
+This table describes **typical contracts**, not a guarantee for every hook in every version. When a project relies on exact callback behavior, verify it with **integration tests on the version in use**.
 
-### 16.1. CqlTemplate thấp hơn mapping template
+### 16.1. CqlTemplate Is Lower-Level Than Mapping Templates
 
-`CqlTemplate` có thể thực thi CQL và dùng mapper:
+`CqlTemplate` can execute CQL and use a mapper:
 
 ```java
 List<String> statuses = cqlTemplate.query(
@@ -1034,78 +1034,78 @@ List<String> statuses = cqlTemplate.query(
 );
 ```
 
-Đoạn là ví dụ khái niệm theo callback mapper API: hãy đối chiếu overload/parameter binding của `CqlTemplate` trong phiên bản đang dùng, hoặc dùng `CqlSession`/prepared statement khi cần kiểm soát chặt. **Lỗi mapping của RowMapper tự viết không đi qua toàn bộ mapping converter**.
+This snippet is a conceptual example of the callback mapper API: check the `CqlTemplate` overloads and parameter binding in your version, or use `CqlSession`/prepared statements when tight control is needed. **Mapping errors in a custom RowMapper do not go through the full mapping converter**.
 
-### 16.2. Driver trực tiếp không tự “nhìn thấy” @CreatedDate
+### 16.2. Direct Driver Calls Do Not "See" @CreatedDate
 
-`CqlSession.execute(...)` chỉ biết statement và driver options. Nó không đọc annotation `@CreatedDate` trên một Java entity mà caller không truyền cho Spring Data mapper.
+`CqlSession.execute(...)` knows only about statements and driver options. It does not read `@CreatedDate` annotations on a Java entity that the caller never passes to the Spring Data mapper.
 
-Nếu hệ thống có cả repository và raw CQL writers, nên thống nhất audit contract ở service hoặc đảm bảo mọi write path điền trường tương ứng; không dựa vào hy vọng toàn hệ thống đi qua một hook duy nhất.
+If a system has both repositories and raw CQL writers, unify the audit contract at the service layer or ensure every write path populates the corresponding fields; do not rely on hoping the entire system passes through a single hook.
 
-## 17. Reactive pipeline và lifecycle
+## 17. Reactive Pipeline and Lifecycle
 
-Trong WebFlux/Reactor, mapping và callback có thể chạy trong chuỗi bất đồng bộ. Một publisher không nhất thiết được thực thi ngay lúc được tạo; execution thường bắt đầu khi subscribe.
+In WebFlux/Reactor, mapping and callbacks can run inside asynchronous chains. A publisher is not necessarily executed at creation time; execution typically begins upon subscription.
 
 ```mermaid
 flowchart LR
-    A["WebFlux handler tạo Mono/Flux"] --> B["Subscriber đăng ký"]
+    A["WebFlux handler creates Mono/Flux"] --> B["Subscriber subscribes"]
     B --> C["Reactive repository/template"]
     C --> D["Driver async execution"]
     D --> E["Rows / write response"]
-    E --> F["Converter + callbacks được hỗ trợ"]
-    F --> G["onNext / onComplete hoặc onError"]
+    E --> F["Converter + supported callbacks"]
+    F --> G["onNext / onComplete or onError"]
 ```
 
-### 17.1. Không gọi block() trong callback
+### 17.1. Do Not Call block() Inside Callbacks
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
-// Anti-pattern: blocking từ reactive lifecycle.
+// Anti-pattern: blocking from a reactive lifecycle.
 String actor = identityService.findActor()
     .block();
 ```
 
-Nếu thực hiện trong event-loop/driver callback, `block()` có thể gây nghẽn thread hoặc lỗi runtime. Khi cần reactive auditing, dùng provider/hook phù hợp với `Reactor Context` và nối async logic bằng `Mono`/`Flux` theo API được hỗ trợ.
+If executed on an event-loop or driver callback thread, `block()` can stall threads or cause runtime errors. For reactive auditing, use providers/hooks compatible with `Reactor Context` and compose async logic with `Mono`/`Flux` per supported APIs.
 
-### 17.2. Không tự subscribe để “chắc chắn ghi”
+### 17.2. Do Not Manually subscribe() to "Ensure the Write"
 
 ```java
-// Không nên trong HTTP handler:
+// Not recommended in an HTTP handler:
 repository.save(entity).subscribe();
 return Mono.empty();
 ```
 
-Cách này tạo subscription riêng, tách khỏi HTTP lifecycle và error handling. Thay vào đó:
+This creates a separate detached subscription isolated from the HTTP lifecycle and error handling. Instead:
 
 ```java
 return repository.save(entity)
     .map(this::toResponse);
 ```
 
-Đoạn là thân một method trả `Mono<...>` trong service/controller đã khai báo các hàm/biến phù hợp.
+This snippet represents the body of a method returning `Mono<...>` in a service or controller with appropriate helper methods/variables declared.
 
-### 17.3. Cancellation không rollback mutation
+### 17.3. Cancellation Does Not Roll Back a Mutation
 
-Nếu downstream cancel sau khi driver đã gửi `INSERT`, Cassandra vẫn có thể áp dụng mutation. Vì vậy:
+If downstream cancels after the driver has already dispatched an `INSERT`, Cassandra can still apply the mutation. Therefore:
 
-- Ghi với business ID ổn định.
-- Không tự retry mù các write không idempotent.
-- Xem timeout/cancel là **outcome có thể chưa chắc chắn**.
-- Có reconciliation khi phải ghi nhiều read models.
-- Không dùng `AfterSave`/`doFinally` như bằng chứng transaction đã commit trên mọi bảng.
+- Write using stable business IDs.
+- Do not blindly retry non-idempotent writes.
+- Treat timeout/cancellation as an **uncertain outcome**.
+- Implement reconciliation when writing across multiple read models.
+- Do not treat `AfterSave`/`doFinally` as proof that a transaction committed across all tables.
 
-### 17.4. Paging và conversion cost
+### 17.4. Paging and Conversion Cost
 
-Reactive publisher có thể phát rất nhiều entities trong nhiều page. Mỗi Row vẫn cần conversion/mapping, có chi phí CPU/heap. `Flux.collectList()` có thể gom mọi entity trong bộ nhớ; non-blocking không có nghĩa memory cost bằng 0.
+A reactive publisher can emit many entities across multiple pages. Each Row still incurs conversion/mapping CPU and heap cost. `Flux.collectList()` can accumulate every entity in memory; non-blocking does not mean zero memory cost.
 
-Truy vấn phải có partition key/clustering conditions, page size và demand thích hợp. Một entity callback expensive áp dụng cho hàng triệu Rows có thể tạo bottleneck lớn dù driver async.
+Queries must include partition keys/clustering conditions, appropriate page sizes, and bounded demand. An expensive entity callback applied across millions of Rows can create a severe bottleneck even with an async driver.
 
-## 18. Projection, DTO và các giai đoạn có thể thay đổi
+## 18. Projections, DTOs, and Stages That May Differ
 
-Không phải mọi query đều cần materialize toàn bộ entity.
+Not every query needs to materialize a full entity.
 
-Ví dụ chỉ cần:
+Suppose you only need:
 
 ```sql
 SELECT enrollment_id, course_id, enrollment_status
@@ -1114,7 +1114,7 @@ WHERE tenant_id = ? AND student_id = ?
 LIMIT 20;
 ```
 
-Một DTO:
+A DTO:
 
 ```java
 public record EnrollmentCard(
@@ -1124,54 +1124,54 @@ public record EnrollmentCard(
 }
 ```
 
-Có thể được map bằng RowMapper hoặc projection được Spring Data Cassandra phiên bản đó hỗ trợ.
+can be mapped using a RowMapper or a projection supported by that version of Spring Data Cassandra.
 
-### 18.1. Tại sao projection hữu ích?
+### 18.1. Why Are Projections Useful?
 
-- Chỉ yêu cầu những cột UI cần.
-- Giảm network bytes và vật liệu hóa object thừa.
-- Tránh cố tạo entity đầy đủ từ dữ liệu thiếu các regular columns.
-- Tách read model khỏi write entity.
-- Làm rõ dữ liệu nào không được dùng để gọi `save`.
+- Request only the columns the UI needs.
+- Reduce network bytes and unnecessary object materialization.
+- Avoid constructing a full entity from data missing regular columns.
+- Separate read models from write entities.
+- Make clear which data must not be passed to `save`.
 
-### 18.2. Không suy ra callback của entity luôn chạy với DTO
+### 18.2. Do Not Assume Entity Callbacks Always Run for DTOs
 
-Nếu query được map thẳng `Row → EnrollmentCard` bằng mapper tùy biến, framework có thể **không** materialize `EnrollmentByStudent` và không gọi những entity callbacks chỉ gắn với entity type đó.
+If a query maps `Row → EnrollmentCard` directly via a custom mapper, the framework may **not** materialize `EnrollmentByStudent` and may not invoke entity callbacks attached only to that entity type.
 
-Cần kiểm tra đường mapping và contract của projection. Không gắn logic bảo mật hoặc audit correctness vào một after-convert callback mà assume mọi projection/scalar query đều chạy nó.
+Verify the mapping path and projection contract. Do not attach security or audit-correctness logic to an after-convert callback while assuming every projection or scalar query triggers it.
 
-### 18.3. Scalar query
+### 18.3. Scalar Queries
 
-Một query `COUNT(*)`/`EXISTS` có thể trả `long`/`boolean` mà không materialize một domain entity. Đó vẫn là query từ repository nhưng không đi qua toàn bộ vòng đời Row → entity như `findById`.
+A `COUNT(*)`/`EXISTS` query may return `long`/`boolean` without materializing a domain entity. It is still a repository query, yet it does not pass through the full Row → entity lifecycle like `findById`.
 
-## 19. CQL statement, consistency và write timestamp
+## 19. CQL Statements, Consistency, and Write Timestamps
 
-Statement construction còn liên quan các execution options:
+Statement construction also involves execution options:
 
-- **Consistency level**: `LOCAL_ONE`, `LOCAL_QUORUM` và những mức khác theo RF/DC.
-- **TTL**: expiration policy của một số mutation/cột.
-- **Write timestamp**: nguồn driver/coordinator hoặc CQL `USING TIMESTAMP`.
-- **Page size**: số hàng mục tiêu mỗi lần fetch khi đọc.
+- **Consistency level**: `LOCAL_ONE`, `LOCAL_QUORUM`, and others according to RF/DC.
+- **TTL**: expiration policy for specific mutations/columns.
+- **Write timestamp**: driver/coordinator source or CQL `USING TIMESTAMP`.
+- **Page size**: target row count per fetch on reads.
 - **Request timeout/execution profile**.
-- **Conditional statements** nếu có LWT.
+- **Conditional statements** when using LWT.
 
-Các options này độc lập với auditing fields.
+These options are independent of auditing fields.
 
-### 19.1. Consistency không xác định auditing correctness
+### 19.1. Consistency Does Not Determine Auditing Correctness
 
-Một `save(entity)` thành công theo `LOCAL_QUORUM` không chứng minh:
+A `save(entity)` succeeding at `LOCAL_QUORUM` does not prove:
 
-- Hai bảng phi chuẩn hóa được cập nhật atomically.
-- Không có concurrent writer khác với timestamp cao hơn.
-- `created_at` đã được bảo vệ khỏi ghi đè.
-- Một reader ở datacenter khác đã thấy mutation mới.
-- Một lịch sử audit đầy đủ đã tồn tại.
+- Two denormalized tables were updated atomically.
+- No concurrent writer had a higher write timestamp.
+- `created_at` was protected against overwrite.
+- A reader in another datacenter already sees the new mutation.
+- A complete audit history exists.
 
-Consistency chỉ liên quan yêu cầu xác nhận replica theo kiến trúc Cassandra, **không tạo transaction ACID đa partition**.
+Consistency governs replica acknowledgment requirements per Cassandra architecture; it **does not create multi-partition ACID transactions**.
 
-### 19.2. Write timestamp và last-write-wins
+### 19.2. Write Timestamps and Last-Write-Wins
 
-Cassandra hòa giải giá trị cột bằng write timestamp nội bộ. Khi hai writers cùng cập nhật `enrollment_status`, “lần cập nhật mới nhất theo auditing `updated_at`” không nhất thiết là cell winner. Để chẩn đoán, dùng:
+Cassandra reconciles column values using internal write timestamps. When two writers update `enrollment_status` concurrently, "the latest update according to auditing `updated_at`" is not necessarily the winning cell. To diagnose, run:
 
 ```sql
 SELECT enrollment_status, updated_at,
@@ -1183,78 +1183,78 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-`WRITETIME` dùng đơn vị **microsecond** và không phải một lịch sử các mutations. Nó chỉ giúp kiểm tra timestamp của dữ liệu phù hợp đang quan sát được, không chứng minh callback auditing từng chạy hay chưa.
+`WRITETIME` uses **microseconds** and is not a history of mutations. It only lets you inspect the timestamp of the currently observed value, not prove whether auditing callbacks ran.
 
-### 19.3. BATCH không biến callbacks thành transaction
+### 19.3. BATCH Does Not Turn Callbacks into Transactions
 
-Nếu service gọi `save` cho hai tables, các callbacks/auditing của mỗi entity không tự gói chúng vào một transaction. Một logged batch nhiều partition cũng **không tạo isolation** xuyên các bảng; vẫn cần event ID, retry, projection reconciliation và policy về sự nhất quán theo nghiệp vụ.
+If a service calls `save` for two tables, each entity's callbacks/auditing do not automatically wrap them into a transaction. Even a multi-partition logged batch **does not provide cross-table isolation**; you still need event IDs, retries, projection reconciliation, and a business consistency policy.
 
-## 20. Quan sát từng giai đoạn khi debug
+## 20. Observing Each Stage When Debugging
 
-Một request chậm có thể do:
+A slow request can result from:
 
-1. Tạo query không đúng partition key.
-2. Driver chờ network/replica.
-3. Quét nhiều SSTables/tombstones.
-4. Materialize quá nhiều Rows.
-5. Custom converter có CPU work lớn.
-6. Entity callback làm blocking I/O.
-7. Auditing provider gọi API/DB ngoài.
-8. Batch/projection updates ngoài request chính.
-9. Serialization JSON hoặc HTTP client chậm.
+1. Building a query without the right partition key.
+2. Driver waiting on network/replicas.
+3. Scanning many SSTables/tombstones.
+4. Materializing too many Rows.
+5. Heavy CPU work in a custom converter.
+6. An entity callback performing blocking I/O.
+7. An auditing provider calling an external API/DB.
+8. Batch/projection updates inside the main request.
+9. Slow JSON serialization or HTTP clients.
 
-Không kết luận “Cassandra query chậm” chỉ từ tổng HTTP latency.
+Do not conclude "Cassandra query is slow" solely from total HTTP latency.
 
-### 20.1. Bảng observability
+### 20.1. Observability Table
 
-| Stage | Dữ liệu nên quan sát | Không nên log |
+| Stage | Data Worth Observing | What Not to Log |
 | --- | --- | --- |
-| Service/API | Query ID, latency, request outcome | Raw token, PII không cần |
-| Metadata/query construction | Entity/table, loại statement, query fingerprint | Full CQL có giá trị nhạy cảm đã nội suy |
-| Conversion | Số Rows, loại converter, lỗi ánh xạ | Toàn bộ entity chứa dữ liệu cá nhân |
-| Driver | Request latency, timeout, consistency, page size | Credentials và paging state thô |
-| Cassandra | Read/write latency, SSTables/tombstones, warnings | Query text đầy đủ tràn log |
+| Service/API | Query ID, latency, request outcome | Raw tokens, unnecessary PII |
+| Metadata/query construction | Entity/table, statement type, query fingerprint | Full CQL with sensitive interpolated values |
+| Conversion | Row count, converter type, mapping errors | Entire entities containing personal data |
+| Driver | Request latency, timeout, consistency, page size | Credentials and raw paging state |
+| Cassandra | Read/write latency, SSTables/tombstones, warnings | Full query text flooding logs |
 | Auditing | Actor availability, field completeness | Raw security context |
-| Reactive | Subscription start/cancel/error, in-flight | UUID riêng lẻ làm metrics labels vô hạn |
+| Reactive | Subscription start/cancel/error, in-flight count | Individual UUIDs as unbounded metric labels |
 
-### 20.2. Phân biệt lỗi theo thời điểm
+### 20.2. Isolating Errors by Stage
 
-| Triệu chứng | Nghi vấn stage |
+| Symptom | Suspected Stage |
 | --- | --- |
-| Không tạo được repository bean | Mapping/configuration/metadata |
-| CQL báo unknown column | Statement/schema mismatch |
-| CQL báo partition key chưa đủ | Query construction |
+| Cannot create repository bean | Mapping/configuration/metadata |
+| CQL reports unknown column | Statement/schema mismatch |
+| CQL reports incomplete partition key | Query construction |
 | `CodecNotFoundException` | Driver type/binding |
 | `ConverterNotFoundException` | Custom conversions/mapping |
-| Read Row có dữ liệu nhưng entity field null | Property naming/projection/converter |
-| `created_at` không được điền | Auditing config/newness/write path |
-| `created_at` thay đổi ngoài ý muốn | Newness detection/statement/null write |
-| `updated_at` đúng nhưng status đọc vẫn cũ | LWW/write timestamp/concurrent writers |
-| Handler responsive nhưng p99 cao | Cassandra read path hoặc converter/serialization |
-| Direct `CqlSession` write thiếu audit | Bypass entity lifecycle |
-| Callback chạy hai lần | Hai paths/subscriptions/retry/events hoặc wiring |
-| Reactive pipeline bị block | I/O trong callback hoặc `block()` |
+| Read Row has data but entity field is null | Property naming/projection/converter |
+| `created_at` is not populated | Auditing config/newness/write path |
+| `created_at` changes unexpectedly | Newness detection/statement/null write |
+| `updated_at` is current but read status is stale | LWW/write timestamp/concurrent writers |
+| Handler is responsive yet p99 is high | Cassandra read path or converter/serialization |
+| Direct `CqlSession` write lacks audit data | Bypassed entity lifecycle |
+| Callback runs twice | Two paths/subscriptions/retries/events or wiring |
+| Reactive pipeline blocks | I/O inside callback or `block()` |
 
-Chẩn đoán cần **query thực sự, dependency version và test**. Nhiều lỗi có cùng biểu hiện nhưng nguyên nhân khác nhau.
+Diagnosis requires **the actual query, dependency version, and tests**. Many errors share similar symptoms while having distinct root causes.
 
-## 21. Integration test: xác minh mapping, auditing và statement
+## 21. Integration Testing: Verifying Mapping, Auditing, and Statements
 
-Unit test cho getters/setters không đủ chứng minh Spring Data đã tạo đúng CQL và converter/auditor được gắn vào session thực. Hãy dùng **Testcontainers Cassandra** hoặc cluster test cô lập.
+Unit tests for getters/setters are insufficient to prove Spring Data generates valid CQL and wires converters/auditors into a real session. Use **Testcontainers Cassandra** or an isolated test cluster.
 
-### 21.1. Test preconditions
+### 21.1. Test Preconditions
 
-1. Dùng keyspace `learning` riêng.
-2. Tạo `enrollments_by_student` từ migration đúng schema.
-3. Chạy Spring context có auditing config.
-4. Tạo `EnrollmentKey` đầy đủ và không đổi trong vòng đời entity.
-5. Dùng UUID fixture riêng cho từng test.
-6. Giữ đồng hồ/auditor có thể kiểm soát để assertions ổn định khi cần.
-7. Đặt query theo đầy đủ partition key.
-8. Không dựa vào auto-schema ngầm tạo table nếu mục tiêu test migration.
+1. Use a dedicated `learning` keyspace.
+2. Create `enrollments_by_student` from migrations matching the real schema.
+3. Boot a Spring context with auditing configuration enabled.
+4. Construct a complete `EnrollmentKey` that stays constant over the entity lifecycle.
+5. Use isolated UUID fixtures per test.
+6. Keep clocks/auditors controllable for deterministic assertions when needed.
+7. Query with the full partition key.
+8. Do not rely on implicit auto-schema table creation if the test aims to validate migrations.
 
-### 21.2. Test round trip bằng CassandraTemplate
+### 21.2. Round-Trip Test with CassandraTemplate
 
-Đoạn mô tả logic:
+Logic illustration:
 
 ```java
 EnrollmentByStudent created =
@@ -1273,24 +1273,24 @@ assertThat(loaded.getKey()).isEqualTo(key);
 assertThat(loaded.getEnrollmentStatus()).isEqualTo("ACTIVE");
 ```
 
-Đây là **thân integration test minh họa**, yêu cầu entity constructors/getters và JUnit/AssertJ imports. Nó kiểm tra đường **entity → CQL → Row → entity**, không chỉ converter riêng lẻ.
+This is an **illustrative integration test body**, requiring entity constructors/getters and JUnit/AssertJ imports. It tests the **entity → CQL → Row → entity** path rather than an isolated converter alone.
 
-### 21.3. Test auditing
+### 21.3. Testing Auditing
 
-Với một auditing config hợp lệ và newness policy đã kiểm chứng, test cần xác nhận:
+With valid auditing configuration and a verified newness policy, tests should confirm:
 
-- Trường `created_at` được điền khi tạo theo contract.
-- Trường `updated_at` được điền/cập nhật theo contract.
-- `created_by` và `updated_by` khớp actor provider.
-- `created_at` không bị ghi đè ở những update mà policy yêu cầu giữ nguyên.
-- Đường raw `CqlSession` không tự điền audit fields.
-- Giá trị đọc lại có precision phù hợp CQL `timestamp`.
+- `created_at` is populated on creation per contract.
+- `updated_at` is populated/updated per contract.
+- `created_by` and `updated_by` match the auditor provider.
+- `created_at` is not overwritten on updates where policy requires preserving it.
+- Raw `CqlSession` paths do not auto-populate audit fields.
+- Read-back values match CQL `timestamp` precision.
 
-Không assert chính xác nanosecond của `Instant.now()`. Nếu dùng assigned composite keys, test đặc biệt phải xác minh **newness detection**, vì nó quyết định auditing có coi đối tượng là mới hay không.
+Do not assert exact nanoseconds from `Instant.now()`. When using assigned composite keys, tests must specifically verify **newness detection**, as it determines whether auditing considers the object new.
 
-### 21.4. Kiểm tra CQL trực tiếp
+### 21.4. Direct CQL Verification
 
-Sau khi lưu một entity, đọc bằng driver để tránh chỉ kiểm tra hai lần mapper cùng che một lỗi:
+After saving an entity, read directly via the driver to avoid having the mapper mask an error on both write and read:
 
 ```java
 Row row = session.execute(
@@ -1311,22 +1311,22 @@ assertThat(row.getString("enrollment_status"))
     .isEqualTo("ACTIVE");
 ```
 
-Bổ sung imports cho `Row`, `SimpleStatement` và fixture. Đoạn này kiểm chứng **dữ liệu đã tới Cassandra** độc lập với mapping read path.
+Add imports for `Row`, `SimpleStatement`, and fixtures. This verifies **the data reached Cassandra** independently of the read mapping path.
 
-### 21.5. Test partial updates
+### 21.5. Testing Partial Updates
 
-1. Tạo enrollment có `created_by` và `course_id` đầy đủ.
-2. Chạy update chỉ sửa `enrollment_status`, `updated_at` và `updated_by`.
-3. Đọc lại, xác minh các cột không nhắm tới **không đổi**.
-4. Chạy trường hợp field null được gửi có chủ đích; kiểm tra tombstone/semantics.
-5. Đảm bảo không update primary key.
-6. Đảm bảo caller không thể cập nhật tenant khác.
+1. Create an enrollment with `created_by` and `course_id` fully populated.
+2. Execute an update modifying only `enrollment_status`, `updated_at`, and `updated_by`.
+3. Read back and verify untargeted columns remain **unchanged**.
+4. Run a case where a null field is intentionally sent; verify tombstone/deletion semantics.
+5. Ensure primary keys are not updated.
+6. Ensure callers cannot update another tenant's data.
 
-Đây là cách tốt nhất để phát hiện một `save(partialEntity)` gây deletion ngoài ý muốn.
+This is the best way to catch a `save(partialEntity)` causing unintended column deletions.
 
-### 21.6. Test raw CQL bypass
+### 21.6. Testing Raw CQL Bypass
 
-Chạy:
+Execute:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -1337,88 +1337,88 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-Đọc `updated_at` và `updated_by` trước/sau. Nếu câu CQL chỉ sửa status, **auditing fields không tự cập nhật** vì raw CQL không qua entity auditing.
+Read `updated_at` and `updated_by` before and after. Since the CQL statement modifies only status, **auditing fields do not update automatically** because raw CQL bypasses entity auditing.
 
-Test này giúp chứng minh vì sao production có nhiều writers cần thống nhất audit contract.
+This test demonstrates why production systems with multiple writers need a unified audit contract.
 
-### 21.7. Test reactive
+### 21.7. Testing Reactive Paths
 
-Nếu dùng `ReactiveCassandraTemplate` hoặc reactive repository:
+When using `ReactiveCassandraTemplate` or reactive repositories:
 
-- Dùng `StepVerifier` xác minh publisher phát entity/result dự kiến.
-- Kiểm tra reactive auditor nhận được actor đúng từ Reactor Context.
-- Không gọi `block()` trong production callback; chỉ dùng waiting có timeout trong test nếu cần.
-- Dùng một test riêng kiểm tra lỗi converter/callback đi vào `onError`.
-- Không suy ra cancellation là mutation rollback.
+- Use `StepVerifier` to assert expected emitted entities/results.
+- Verify the reactive auditor receives the correct actor from the Reactor Context.
+- Do not call `block()` in production callbacks; only use bounded waiting in tests if needed.
+- Add a dedicated test verifying converter/callback errors propagate to `onError`.
+- Do not interpret cancellation as mutation rollback.
 
-### 21.8. Testcontainers một node có giới hạn
+### 21.8. Limitations of Single-Node Testcontainers
 
-Một node đủ để chứng minh mapping, CQL, converter, callbacks và auditing config. Nó **không tái hiện đầy đủ** replica consistency, clock skew, node downtime, LWW giữa writers, batchlog replay hay tail latency trên cluster production.
+A single node suffices to verify mapping, CQL, converters, callbacks, and auditing configuration. It **does not faithfully reproduce** replica consistency, clock skew, node downtime, LWW across concurrent writers, batchlog replay, or production cluster tail latency.
 
-Với các tính chất phân tán, cần môi trường topology tương ứng và fault injection có kiểm soát; không gây sự cố trên production chỉ để thử.
+For distributed properties, use an appropriate multi-node topology and controlled fault injection; never experiment by inducing incidents in production.
 
-## 22. Case study: auditing đúng ở repository nhưng sai ở job import
+## 22. Case Study: Auditing Works in Repository, Fails in Import Job
 
-Tình huống:
+Situation:
 
-- REST API gọi `EnrollmentRepository.save`, auditing fields có giá trị.
-- Job import lịch sử dùng `CqlSession.execute` để tăng throughput.
-- Sau migration, nhiều rows nhập từ job có `created_at = null`.
-- Dashboard sắp xếp theo `updated_at` xuất hiện các giá trị thiếu.
+- The REST API calls `EnrollmentRepository.save`, and auditing fields are populated.
+- A historical import job uses `CqlSession.execute` for higher throughput.
+- After migration, many rows imported by the job have `created_at = null`.
+- Dashboards sorting by `updated_at` show missing values.
 
-Phân tích:
+Analysis:
 
-1. REST API đi qua **entity mapping/auditing**.
-2. Job gọi **raw CQL**, không đi qua callback Spring Data.
-3. CQL job có thể chỉ ghi `tenant_id`, `student_id`, `enrolled_at`, `enrollment_id`, `course_id` và status.
-4. Cassandra không tự suy ra `created_at` vì Java entity có annotation.
-5. Lỗi không nằm ở consistency hoặc driver paging.
+1. The REST API passes through **entity mapping/auditing**.
+2. The job invokes **raw CQL**, bypassing Spring Data callbacks.
+3. The job's CQL likely writes only `tenant_id`, `student_id`, `enrolled_at`, `enrollment_id`, `course_id`, and status.
+4. Cassandra does not infer `created_at` from annotations on a Java entity.
+5. The bug is not in consistency levels or driver paging.
 
-### 22.1. Cách sửa
+### 22.1. Resolution
 
-- Xác định **actor policy** cho import: ví dụ `"system-import"`.
-- Xác định **created_at** là event time cũ hay thời điểm import, theo nghiệp vụ.
-- Thêm các regular audit columns vào CQL import, hoặc chuyển import qua một abstraction mapping-aware đã kiểm chứng.
-- Viết integration test dùng chính code path của batch job.
-- Đối soát rows đã nhập thiếu metadata theo chính sách migration.
-- Không dùng `WRITETIME` thay thế `created_at` nếu ý nghĩa nghiệp vụ khác.
-- Không tự đặt write timestamp quá xa tương lai để “sửa audit”.
+- Define an **actor policy** for imports, e.g., `"system-import"`.
+- Decide whether **`created_at`** reflects historical event time or import time per business rules.
+- Include the regular audit columns in the import CQL, or route imports through a verified mapping-aware abstraction.
+- Write integration tests exercising the batch job's exact code path.
+- Reconcile already-imported rows missing metadata per migration policy.
+- Do not use `WRITETIME` as a substitute for `created_at` if business semantics differ.
+- Do not set write timestamps far in the future to "fix audit data."
 
-### 22.2. Vì sao không chỉ thêm callback?
+### 22.2. Why Not Just Add a Callback?
 
-Một callback trên entity class **không tự chạy** khi job không materialize hoặc save entity qua Spring Data. Phải sửa **đường ghi thực tế**. Đây chính là lợi ích của việc hiểu ranh giới giữa entity conversion và raw statement execution.
+A callback on an entity class **does not run** when the job neither materializes nor saves entities via Spring Data. You must fix the **actual write path**. This is the practical value of understanding the boundary between entity conversion and raw statement execution.
 
-## 23. Case study: callback làm biến đổi khóa bất ngờ
+## 23. Case Study: Callback Unexpectedly Mutates the Key
 
-Giả sử enrollment key có `enrolled_at`. Một callback “chống timestamp cũ” tự cập nhật:
+Suppose the enrollment key includes `enrolled_at`. A callback meant to "prevent stale timestamps" sets:
 
 ```text
 key.enrolledAt = Instant.now()
 ```
 
-trước mỗi lần save.
+before every save.
 
-Hậu quả:
+Consequences:
 
-1. Lần tạo đầu ghi row K1.
-2. Lần cập nhật status sau đó sinh khóa K2 vì `enrolledAt` đã thay.
-3. Cassandra ghi dữ liệu ở row K2, còn row K1 vẫn tồn tại.
-4. UI đọc theo một ID có thể thấy duplicates hoặc “không cập nhật”.
+1. Initial creation writes row K1.
+2. A subsequent status update produces key K2 because `enrolledAt` changed.
+3. Cassandra writes data to row K2 while row K1 remains present.
+4. UI queries by ID may display duplicates or appear "not updated."
 
-**Đừng thay đổi primary key trong generic auditing callback.** Nếu cần mốc “last updated”, dùng regular `updated_at`, không tái sử dụng `enrolled_at` của clustering key.
+**Never mutate the primary key inside a generic auditing callback.** If you need a "last updated" timestamp, use the regular `updated_at` column rather than reusing `enrolled_at` from the clustering key.
 
-### 23.1. Test chống thay khóa
+### 23.1. Regression Test Against Key Mutation
 
-- Xây key một lần.
-- Lưu entity mới.
-- Cập nhật `enrollment_status`.
-- Đọc theo key cũ và xác minh row đó thay đổi.
-- Query trong partition xác minh **không sinh row thứ hai** do thay clustering key.
-- Nếu code dùng immutable entity, so sánh key trước/sau mapping.
+- Build the key once.
+- Save the new entity.
+- Update `enrollment_status`.
+- Read by the original key and verify that exact row changed.
+- Query the partition to confirm **no second row was created** due to a clustering key change.
+- If using immutable entities, assert key equality before and after mapping.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-Cho schema:
+Given the schema:
 
 ```sql
 CREATE TABLE learning.messages_by_conversation (
@@ -1436,90 +1436,90 @@ CREATE TABLE learning.messages_by_conversation (
 ) WITH CLUSTERING ORDER BY (sent_at DESC, message_id ASC);
 ```
 
-Ứng dụng WebFlux và một batch job cùng ghi tin nhắn. Một nhóm lập trình viên dùng `ReactiveCassandraRepository`; nhóm khác dùng `CqlSession` trực tiếp.
+A WebFlux application and a batch job both write messages. One group of developers uses `ReactiveCassandraRepository`; another uses `CqlSession` directly.
 
-Hãy trả lời:
+Answer the following:
 
-1. Partition key của bảng là gì?
-2. Hai clustering columns là gì, và tại sao không nên thay `sent_at` khi sửa nội dung?
-3. Từ `repository.findById` đến object Java có những giai đoạn nào?
-4. Vai trò của `CassandraMappingContext` khác `CqlSession` như thế nào?
-5. `MappingCassandraConverter` xử lý loại công việc gì?
-6. Khi query đã thành công nhưng entity field `messageText` bị null, những giai đoạn nào cần kiểm tra?
-7. Vì sao `@Column("message_text")` quan trọng nếu property Java tên khác?
-8. `@CreatedDate` có tự thêm cột vào table đã có không?
-9. `@LastModifiedDate` có bằng `WRITETIME(message_text)` không?
-10. Driver `Row` và entity `Message` khác nhau ở đâu?
-11. Khi dùng DTO chỉ có `messageId` và `messageText`, có nên `save` DTO như entity đầy đủ không?
-12. `CqlTemplate` có tự kích hoạt auditing của `@CreatedBy` không?
-13. Tại sao `CqlSession.execute` không biết một annotation trên entity Java?
-14. Callback trước convert và after-save có thể ảnh hưởng đến mutation khác nhau ra sao?
-15. Nếu listener chạy asynchronous, vì sao không dùng nó để sửa field trước khi statement được tạo?
-16. Tại sao một callback gọi external HTTP trong mọi row read có thể gây p99 xấu?
-17. Khi composite ID đã có giá trị trước insert, cần kiểm tra gì về newness detection?
-18. `save` trên Cassandra có luôn phân biệt create/update bằng cách đọc row trước không?
-19. Khi cần uniqueness message ID, nên kiểm tra cơ chế điều kiện nào?
-20. Vì sao một DELETE/UPDATE ghi NULL có thể sinh tombstone?
-21. Khi API PATCH không có `updated_by`, có nên gán null vào cột đó không?
-22. Reactive auditor phải lấy actor từ context nào nếu SecurityContext nằm trong WebFlux?
-23. Vì sao không nên dùng `ThreadLocal` chưa được chứng minh đúng cho mọi reactive execution?
-24. Nếu downstream cancel sau khi `INSERT` được gửi, có thể kết luận message chưa tồn tại không?
-25. Viết một SELECT có đầy đủ partition key và giới hạn 20 hàng.
-26. Tại sao `SELECT *` cho toàn partition lớn có thể tốn memory/CPU mapping?
-27. Tại sao `LIMIT 20` vẫn không bảo đảm chỉ quét 20 tombstones?
-28. Nếu converter đổi String ↔ value object, test hai chiều cần xác minh gì?
-29. Làm cách nào chứng minh batch job thiếu audit columns vì bypass lifecycle?
-30. Vì sao `@Transactional` không tự tạo transaction ACID nhiều partition trên Cassandra?
-31. Sau một lần ghi `LOCAL_QUORUM`, auditing fields có đảm bảo writer khác không ghi đè được không?
-32. Những metrics nào giúp tách Cassandra latency khỏi converter/callback latency?
-33. Testcontainers một node đủ xác minh những stage nào?
-34. Những tình huống nào cần test nhiều replica riêng?
-35. Khi cần audit trail chống sửa/xóa, vì sao bốn annotations auditing không đủ?
+1. What is the partition key of the table?
+2. What are the two clustering columns, and why should `sent_at` not be changed when editing message content?
+3. What stages occur between `repository.findById` and receiving a Java object?
+4. How does the role of `CassandraMappingContext` differ from `CqlSession`?
+5. What kind of work does `MappingCassandraConverter` handle?
+6. When a query succeeds yet the entity field `messageText` is null, which stages should you inspect?
+7. Why is `@Column("message_text")` important if the Java property has a different name?
+8. Does `@CreatedDate` automatically add a column to an existing table?
+9. Is `@LastModifiedDate` equal to `WRITETIME(message_text)`?
+10. How do a driver `Row` and a `Message` entity differ?
+11. When using a DTO containing only `messageId` and `messageText`, should you call `save` on it as if it were a full entity?
+12. Does `CqlTemplate` automatically trigger `@CreatedBy` auditing?
+13. Why is `CqlSession.execute` unaware of annotations on a Java entity?
+14. How do a before-convert callback and an after-save callback differ in how they affect mutations?
+15. If a listener runs asynchronously, why must it not be used to modify fields before statement creation?
+16. Why can a callback making an external HTTP call on every row read severely degrade p99 latency?
+17. When a composite ID already has values before insert, what must you check regarding newness detection?
+18. Does `save` on Cassandra always distinguish create vs. update by reading the row first?
+19. When message ID uniqueness is required, which conditional mechanism should you examine?
+20. Why can a DELETE or an UPDATE writing NULL generate a tombstone?
+21. When a PATCH API payload omits `updated_by`, should you assign null to that column?
+22. From which context must a reactive auditor obtain the actor if `SecurityContext` is stored in WebFlux?
+23. Why should you not rely on `ThreadLocal` without proving it holds across all reactive executions?
+24. If downstream cancels after an `INSERT` has been sent, can you conclude the message does not exist?
+25. Write a `SELECT` with the full partition key and a limit of 20 rows.
+26. Why can `SELECT *` across a large partition incur high mapping memory/CPU costs?
+27. Why does `LIMIT 20` still not guarantee scanning only 20 tombstones?
+28. If a converter translates `String ↔ value object`, what must a bidirectional test verify?
+29. How can you prove a batch job misses audit columns because it bypasses the entity lifecycle?
+30. Why does `@Transactional` not automatically create cross-partition ACID transactions on Cassandra?
+31. After a successful `LOCAL_QUORUM` write, do auditing fields prevent another writer from overwriting the row?
+32. Which metrics help separate Cassandra latency from converter/callback latency?
+33. Which stages is a single-node Testcontainers setup sufficient to verify?
+34. Which scenarios require separate multi-replica testing?
+35. When a tamper-resistant/append-only audit trail is needed, why are the four auditing annotations insufficient?
 
-**Hướng giải:** CQL query và entity materialization là hai stage khác nhau. Auditing điền các regular columns khi đường mapping-aware hỗ trợ; raw CQL bypass. `created_at`/`updated_at` không phải Cassandra write timestamps. Composite primary key phải ổn định, partial update chỉ chạm cột muốn sửa, converter cần được đăng ký đúng. Callback không thay transaction hay authorization; mọi behavior phụ thuộc API/version phải được integration test.
+**Solution guidance:** CQL queries and entity materialization are distinct stages. Auditing populates regular columns where supported by mapping-aware paths; raw CQL bypasses it. `created_at`/`updated_at` are not Cassandra write timestamps. Composite primary keys must remain stable, partial updates should touch only intended columns, and converters must be properly registered. Callbacks do not replace transactions or authorization; all API/version-dependent behavior must be verified via integration tests.
 
-## 25. Checklist code review và triển khai
+## 25. Code Review and Implementation Checklist
 
-- [ ] Đã phân biệt entity mapping, statement construction, execution và auditing.
-- [ ] CQL schema và Java `@Table`/`@Column` khớp nhau.
-- [ ] `@PrimaryKeyClass` chứa đúng partition/clustering keys và ordinal.
-- [ ] Primary key không thay đổi khi chỉ sửa regular columns.
-- [ ] Có đủ partition key trong các query nóng.
-- [ ] Không dựa vào `ALLOW FILTERING` để che sai mô hình dữ liệu.
-- [ ] Đã phân biệt sync repository, template, CqlTemplate và raw driver path.
-- [ ] Không suy ra mọi repository operation đều dùng prepared statement.
-- [ ] Đã xác định giai đoạn converter tham gia ở read/write.
-- [ ] Custom reading/writing converters được test hai chiều.
-- [ ] Auditing được bật bằng configuration phù hợp dependency version.
-- [ ] `created_at`/`updated_at` có cột CQL và mapping tương ứng.
-- [ ] Auditor provider xác định actor đúng tenant/user context.
-- [ ] Đã xác minh newness detection với assigned/composite primary key.
-- [ ] Không coi auditing timestamp là Cassandra LWW write timestamp.
-- [ ] Không dùng after-save event để suy ra multi-table transaction commit.
-- [ ] Không dùng callback để thay authorization hoặc nghiệp vụ idempotency.
-- [ ] Reactive callbacks không block event loop.
-- [ ] Không tự `subscribe()` trong HTTP service để gửi write không quản lý.
-- [ ] Partial PATCH không bị map thành xóa các cột vắng mặt.
-- [ ] Đã kiểm tra null/UNSET semantics trên đúng Spring Data version.
-- [ ] Không gọi `save` từ DTO/projection thiếu cột mà không xác định write policy.
-- [ ] Raw CQL writers điền audit fields theo cùng contract nếu cần.
-- [ ] Có policy consistency, TTL và write timestamp phù hợp.
-- [ ] Có logging/tracing bảo vệ PII và giới hạn cardinality.
-- [ ] Có integration test round trip entity ↔ Cassandra thật.
-- [ ] Test xác minh CQL trực tiếp độc lập với entity mapper.
-- [ ] Có test audit fields, null mutation, key stability và raw-path bypass.
-- [ ] Có test reactive context/cancellation khi sử dụng WebFlux.
-- [ ] Không coi hoàn thành STEP 4 là đã kiểm tra QA chuyên môn.
+- [ ] Distinguished entity mapping, statement construction, execution, and auditing.
+- [ ] CQL schema and Java `@Table`/`@Column` annotations match.
+- [ ] `@PrimaryKeyClass` defines accurate partition/clustering keys and ordinals.
+- [ ] Primary key does not change when modifying only regular columns.
+- [ ] Full partition key included in hot queries.
+- [ ] Not relying on `ALLOW FILTERING` to mask a flawed data model.
+- [ ] Distinguished sync repository, template, `CqlTemplate`, and raw driver paths.
+- [ ] Not assuming every repository operation uses a prepared statement.
+- [ ] Identified where converters participate in read/write stages.
+- [ ] Custom reading/writing converters tested bidirectionally.
+- [ ] Auditing enabled with configuration matching the dependency version.
+- [ ] `created_at`/`updated_at` have matching CQL columns and mappings.
+- [ ] Auditor provider resolves the actor from the proper tenant/user context.
+- [ ] Verified newness detection with assigned/composite primary keys.
+- [ ] Not treating auditing timestamps as Cassandra LWW write timestamps.
+- [ ] Not using after-save events to infer multi-table transaction commits.
+- [ ] Not using callbacks to replace authorization or business idempotency.
+- [ ] Reactive callbacks do not block the event loop.
+- [ ] Not calling standalone `subscribe()` in HTTP services to fire unmanaged writes.
+- [ ] Partial PATCH requests are not mapped into deletions of omitted columns.
+- [ ] Checked null/UNSET semantics on the exact Spring Data version.
+- [ ] Not calling `save` from column-incomplete DTOs/projections without an explicit write policy.
+- [ ] Raw CQL writers populate audit fields under the same contract if required.
+- [ ] Appropriate consistency, TTL, and write timestamp policies in place.
+- [ ] Logging/tracing protects PII and bounds metric cardinality.
+- [ ] Integration tests cover entity ↔ real Cassandra round-trips.
+- [ ] Tests verify raw CQL independently of the entity mapper.
+- [ ] Tests cover audit fields, null mutations, key stability, and raw-path bypass.
+- [ ] Tests cover reactive context/cancellation when using WebFlux.
+- [ ] Do not treat completing STEP 4 as having passed specialized QA review.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-**Đọc entity** là chuỗi từ query metadata → SELECT statement → Java Driver → Row → Spring Data converter → entity. **Ghi entity** là chuỗi từ entity → mapping/auditing/callbacks phù hợp → CQL values/statement → driver → Cassandra. Phân biệt đúng các giai đoạn giúp debug lỗi schema, codec, converter và callback mà không đổ hết cho database.
+**Reading an entity** follows the chain from query metadata → SELECT statement → Java Driver → Row → Spring Data converter → entity. **Writing an entity** follows the chain from entity → mapping/auditing/appropriate callbacks → CQL values/statement → driver → Cassandra. Clearly separating these stages helps debug schema, codec, converter, and callback issues without blaming the database for everything.
 
-**Auditing fields là dữ liệu ứng dụng.** Các annotation như `@CreatedDate` và `@LastModifiedDate` không tự biến thành Cassandra write timestamp, không tạo audit history và không chạy trên mọi raw CQL path. Với primary key đã được gán, phải kiểm thử newness detection để biết lúc nào Spring Data xem entity là mới.
+**Auditing fields are application data.** Annotations like `@CreatedDate` and `@LastModifiedDate` do not turn into Cassandra write timestamps, do not build an audit history, and do not run on raw CQL paths. With assigned primary keys, you must test newness detection to know when Spring Data treats an entity as new.
 
-**Entity callbacks không phải transaction manager.** Chúng không thay đổi quy tắc partition key, Last-Write-Wins, consistency, tombstone, paging hay failure recovery của Cassandra. Hãy thiết kế bảng theo truy vấn, giữ khóa ổn định, xác minh statement thực tế và kiểm thử trên Cassandra thật.
+**Entity callbacks are not a transaction manager.** They do not alter Cassandra's rules around partition keys, Last-Write-Wins, consistency, tombstones, paging, or failure recovery. Design tables around queries, keep keys stable, verify actual statements, and test against real Cassandra.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
 - [Spring Data Cassandra — Entity Callbacks](https://docs.spring.io/spring-data/cassandra/reference/cassandra/entity-callbacks.html)

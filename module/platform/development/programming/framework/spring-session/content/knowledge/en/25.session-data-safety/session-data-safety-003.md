@@ -1,57 +1,57 @@
-# Chống session fixation, đánh cắp phiên và sử dụng lại định danh đã thu hồi
+# Preventing Session Fixation, Session Hijacking, and Replay of Revoked Identifiers
 
-Spring Session lưu trạng thái phiên phía máy chủ trong Redis, JDBC hoặc một kho dữ liệu được hỗ trợ, để nhiều instance có thể khôi phục cùng phiên. Client thường chỉ giữ session ID trong cookie hoặc header. Ai chiếm được ID hợp lệ có thể thử sử dụng phiên dưới danh tính của người dùng cho đến khi phiên hết hạn hoặc bị thu hồi.
+Spring Session stores server-side session state in Redis, JDBC, or another supported data store so multiple instances can restore the same session. The client typically holds only the session ID in a cookie or header. Anyone who obtains a valid ID can attempt to use the session under the user's identity until the session expires or is revoked.
 
-Ba rủi ro cần phân biệt:
+Three risks must be distinguished:
 
-- **Session fixation:** kẻ tấn công khiến nạn nhân sử dụng một session ID mà kẻ tấn công đã biết; nạn nhân đăng nhập nhưng ID không được đổi, khiến kẻ tấn công có thể dùng lại ID đó.
-- **Session hijacking:** kẻ tấn công lấy được ID của một phiên đang hoạt động, ví dụ qua XSS, truyền tải không an toàn, log hoặc thiết bị bị xâm nhập.
-- **Replay định danh đã thu hồi:** client hoặc kẻ tấn công gửi lại cookie/session ID cũ sau logout, hết hạn, đổi ID hoặc thu hồi phiên.
+- **Session fixation:** an attacker tricks the victim into using a session ID known to the attacker; the victim logs in without the ID being changed, allowing the attacker to reuse that ID.
+- **Session hijacking:** an attacker steals the ID of an active session, for example via XSS, insecure transport, logs, or a compromised device.
+- **Replay of a revoked identifier:** a client or attacker resends an old cookie/session ID after logout, expiration, ID rotation, or session revocation.
 
-Biện pháp trọng tâm là đổi ID sau xác thực hoặc nâng quyền, bảo vệ ID khi truyền và lưu trữ, invalidate phiên ở phía server khi kết thúc, và kiểm thử rằng ID cũ không thể khôi phục phiên đã bị thu hồi. Spring Session quản lý lưu trữ và vòng đời session; Spring Security hỗ trợ bảo vệ session fixation trong luồng xác thực.
+The core defenses are rotating the ID after authentication or privilege elevation, protecting the ID in transit and at rest, invalidating the session server-side when it ends, and testing that old IDs cannot restore a revoked session. Spring Session manages session storage and lifecycle; Spring Security provides session fixation protection during authentication flows.
 
-## 1. Session ID là bearer credential
+## 1. Session ID Is a Bearer Credential
 
-Session ID là giá trị định danh để server tìm session tương ứng. Nếu client gửi ID hợp lệ, server có thể khôi phục session cùng các thuộc tính và SecurityContext đã lưu. Vì vậy, quyền sử dụng session gắn với việc sở hữu ID.
+The session ID is the identifier the server uses to locate the corresponding session. If the client sends a valid ID, the server can restore the session along with its stored attributes and SecurityContext. Consequently, the right to use a session is tied to possession of the ID.
 
-Không coi session ID là thông tin vô hại chỉ vì nó không phải mật khẩu. Người có ID có thể được server nhận diện như người dùng của phiên đó. Cần bảo vệ ID tương tự credential:
+Do not treat a session ID as harmless data just because it is not a password. Anyone possessing the ID can be recognized by the server as the user of that session. Protect the ID like a credential:
 
-- Chỉ truyền qua HTTPS.
-- Không đưa vào URL, query string hoặc fragment.
-- Không ghi vào application log, access log, trace, analytics hoặc error report.
-- Không gửi qua email, chat hoặc telemetry.
-- Không lưu ở nơi JavaScript dễ đọc nếu có thể dùng cookie HttpOnly.
-- Không tự tạo ID từ username, timestamp, số thứ tự hoặc dữ liệu đoán được.
+- Transmit only over HTTPS.
+- Never place it in URLs, query strings, or fragments.
+- Never write it into application logs, access logs, traces, analytics, or error reports.
+- Never send it over email, chat, or telemetry.
+- Avoid storing it where JavaScript can easily read it when an HttpOnly cookie can be used.
+- Never generate IDs from usernames, timestamps, sequence numbers, or predictable data.
 
-Spring Session và Servlet container chịu trách nhiệm tạo ID theo implementation được cấu hình. Không tự thay thế bằng ID có entropy thấp. Nếu tùy chỉnh ID generator, phải dùng nguồn ngẫu nhiên mật mã phù hợp, đủ entropy và kiểm thử khả năng va chạm cũng như tương thích giữa các instance.
+Spring Session and the Servlet container are responsible for generating IDs via the configured implementation. Do not replace it with low-entropy IDs. If customizing the ID generator, use an appropriate cryptographic randomness source with sufficient entropy, and test collision behavior as well as cross-instance compatibility.
 
-Session ID không phải bằng chứng độc lập rằng người dùng vẫn được phép truy cập. Server còn phải kiểm tra session còn tồn tại, chưa hết hạn, chưa bị thu hồi và SecurityContext/authorities vẫn hợp lệ theo chính sách hiện tại.
+A session ID is not standalone proof that the user is still permitted access. The server must also verify that the session still exists, has not expired, has not been revoked, and that the SecurityContext/authorities remain valid under current policy.
 
-## 2. Session fixation xảy ra như thế nào?
+## 2. How Session Fixation Happens
 
-Trong một cuộc tấn công fixation, kẻ tấn công tìm cách khiến browser của nạn nhân sử dụng một session ID mà kẻ tấn công đã biết. Nạn nhân đăng nhập trong session đó. Nếu ứng dụng giữ nguyên ID qua bước xác thực, kẻ tấn công có thể gửi lại ID đã biết và tiếp tục dùng phiên đã được xác thực.
+In a fixation attack, an attacker induces the victim's browser to use a session ID already known to the attacker. The victim logs in within that session. If the application keeps the same ID across authentication, the attacker can resend the known ID and continue using the authenticated session.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Attacker
     participant V as Victim browser
     participant S as Application
-    A->>V: Cài hoặc ép browser dùng session ID đã biết
-    V->>S: Request với session ID đó
-    S-->>V: Session chưa xác thực
-    V->>S: Đăng nhập bằng credential hợp lệ
-    Note over S: Nếu không đổi ID, session cũ trở thành session đã xác thực
-    A->>S: Gửi lại session ID đã biết
-    S-->>A: Có thể khôi phục phiên đã xác thực
+    A->>V: Plant or force browser to use a known session ID
+    V->>S: Request with that session ID
+    S-->>V: Unauthenticated session
+    V->>S: Log in with valid credentials
+    Note over S: If ID is not rotated, the old session becomes authenticated
+    A->>S: Resend the known session ID
+    S-->>A: May restore the authenticated session
 ~~~
 
-Điểm bảo vệ là thay đổi định danh ở ranh giới xác thực. Sau khi đăng nhập thành công, ID trước xác thực không được tiếp tục dùng để khôi phục phiên đã xác thực. Việc đổi ID phải được thực hiện phía server bằng session fixation protection của Spring Security hoặc API session tương ứng.
+The defense is rotating the identifier at the authentication boundary. After successful login, the pre-authentication ID must no longer work to restore the authenticated session. ID rotation must be performed server-side via Spring Security's session fixation protection or the corresponding session API.
 
-## 3. Bật session fixation protection trong Spring Security Servlet
+## 3. Enabling Session Fixation Protection in Spring Security Servlet
 
-Với ứng dụng Servlet, Spring Security cung cấp session fixation protection trong cấu hình session management. Trên Servlet 3.1 trở lên, chiến lược mặc định thường là đổi session ID bằng API của container khi xác thực thành công.
+For Servlet applications, Spring Security provides session fixation protection in session management configuration. On Servlet 3.1 and later, the default strategy is typically to change the session ID using the container API upon successful authentication.
 
-Có thể khai báo tường minh:
+You can declare it explicitly:
 
 ~~~java
 @Bean
@@ -67,39 +67,39 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Các chiến lược thường gặp:
+Common strategies:
 
-| Chiến lược | Hành vi | Khi cân nhắc |
+| Strategy | Behavior | When to Consider |
 |---|---|---|
-| changeSessionId | Đổi ID của session hiện tại, giữ session và attributes | Lựa chọn phổ biến trên Servlet container hỗ trợ Servlet 3.1+ |
-| migrateSession | Tạo session mới và chuyển attributes từ session cũ | Tương thích với một số môi trường/container cũ hoặc yêu cầu migration |
-| newSession | Tạo session mới, không chuyển attributes ứng dụng thông thường | Khi muốn bắt đầu một session sạch sau xác thực |
-| none | Không áp dụng session fixation protection | Tránh dùng trừ khi có lý do đặc biệt và biện pháp thay thế đã được chứng minh |
+| changeSessionId | Changes the ID of the current session, preserving session and attributes | Common choice on Servlet containers supporting Servlet 3.1+ |
+| migrateSession | Creates a new session and copies attributes from the old session | Compatible with certain legacy environments/containers or migration requirements |
+| newSession | Creates a new session without copying normal application attributes | When you want a clean session after authentication |
+| none | Applies no session fixation protection | Avoid unless there is a special reason and proven compensating controls |
 
-Với Spring Session, request được bọc để các thao tác session đi qua repository. Khi Spring Security gọi chiến lược đổi ID, Spring Session phải cập nhật định danh trong repository để ID cũ không còn trỏ đến session đã xác thực. Không tự viết logic chỉ đổi cookie ở client; nếu repository phía server vẫn ánh xạ ID cũ đến session, lỗ hổng vẫn còn.
+With Spring Session, the request is wrapped so session operations go through the repository. When Spring Security invokes the ID rotation strategy, Spring Session must update the identifier in the repository so the old ID no longer points to the authenticated session. Do not write custom logic that only swaps the client cookie; if the server-side repository still maps the old ID to the session, the vulnerability remains.
 
-Không tắt session fixation protection chỉ vì ứng dụng dùng Redis/JDBC thay cho session container mặc định. Spring Session vẫn cần phối hợp với Spring Security để thay đổi định danh trong kho dùng chung.
+Do not disable session fixation protection simply because the application uses Redis/JDBC instead of the default container session. Spring Session still needs to coordinate with Spring Security to rotate the identifier in the shared store.
 
-## 4. Đổi ID khi nâng quyền hoặc xác thực lại
+## 4. Rotating the ID on Privilege Elevation or Re-Authentication
 
-Đăng nhập không phải ranh giới duy nhất có thể làm thay đổi mức độ tin cậy. Ứng dụng có thể cần đổi session ID sau:
+Login is not the only boundary that changes trust level. An application may need to rotate the session ID after:
 
-- Xác thực đa yếu tố thành công.
-- Người dùng thực hiện step-up authentication trước thao tác nhạy cảm.
-- Chuyển từ tài khoản ẩn danh sang tài khoản đã đăng nhập.
-- Đổi tài khoản trong cùng browser.
-- Hoàn tất quy trình xác nhận danh tính hoặc khôi phục tài khoản.
-- Nâng quyền quản trị theo một luồng đã được xác thực bổ sung.
+- Successful multi-factor authentication.
+- The user completes step-up authentication before a sensitive operation.
+- Transitioning from an anonymous account to a signed-in account.
+- Switching accounts in the same browser.
+- Completing an identity verification or account recovery workflow.
+- Administrative privilege elevation via an additionally authenticated flow.
 
-Với Servlet API, session ID có thể được đổi bằng request API:
+With the Servlet API, the session ID can be rotated via the request API:
 
 ~~~java
 request.changeSessionId();
 ~~~
 
-Chỉ gọi trong luồng server-side đã xác thực và sau khi kiểm tra container/Spring Session đang quản lý request đó. Nếu Spring Security đã thực hiện fixation protection trong authentication flow, không cần gọi thêm một lần tùy tiện. Với custom authentication filter, phải phối hợp session authentication strategy, SecurityContextRepository và chính sách lưu context của phiên bản Spring Security đang dùng.
+Call this only in an authenticated server-side flow and after verifying that the container/Spring Session manages that request. If Spring Security has already run fixation protection in the authentication flow, there is no need to call it arbitrarily a second time. With a custom authentication filter, coordinate the session authentication strategy, SecurityContextRepository, and context-saving policy of your Spring Security version.
 
-Với WebFlux, WebSession có API reactive:
+With WebFlux, WebSession provides a reactive API:
 
 ~~~java
 return exchange.getSession()
@@ -107,27 +107,27 @@ return exchange.getSession()
         .thenReturn(ResponseEntity.noContent().build());
 ~~~
 
-Publisher đổi ID phải được nối vào reactive chain và hoàn tất trước khi response được gửi. Không gọi subscribe riêng rồi trả response ngay, vì client có thể nhận response trước khi repository cập nhật định danh.
+The ID-rotation publisher must be chained into the reactive pipeline and complete before the response is sent. Do not call subscribe separately and return a response immediately, as the client could receive the response before the repository updates the identifier.
 
-## 5. Session hijacking: những đường rò rỉ thường gặp
+## 5. Session Hijacking: Common Leak Vectors
 
-Kẻ tấn công có thể chiếm session ID qua nhiều đường:
+Attackers can capture a session ID through several vectors:
 
-| Nguồn rò rỉ | Rủi ro | Kiểm soát |
+| Leak Source | Risk | Control |
 |---|---|---|
-| HTTP không mã hóa | Người trên đường truyền đọc cookie/header | HTTPS toàn bộ, redirect HTTP sang HTTPS và HSTS |
-| XSS | JavaScript độc hại đọc dữ liệu hoặc thực hiện request trong browser | Output encoding, CSP, kiểm soát script, cookie HttpOnly |
-| Log hoặc tracing | ID bị sao chép vào hệ thống quan sát có nhiều người truy cập | Redact cookie/header và không log session ID |
-| URL/query string | ID lọt vào history, referrer, proxy log và analytics | Chỉ truyền qua cookie hoặc header chuyên dụng |
-| Thiết bị dùng chung | Cookie còn tồn tại sau khi người dùng rời thiết bị | Logout, xóa cookie, timeout và chính sách thiết bị |
-| Extension/malware | Phần mềm trên máy người dùng đọc hoặc sử dụng phiên | Bảo vệ endpoint, step-up authentication và thu hồi phiên |
-| Backup/export Redis hoặc database | Dữ liệu session bị lộ từ bản sao lưu | Mã hóa, giới hạn quyền, quản lý secret và retention |
+| Unencrypted HTTP | On-path eavesdroppers read cookies/headers | HTTPS everywhere, HTTP-to-HTTPS redirects, and HSTS |
+| XSS | Malicious JavaScript reads data or sends requests in the browser | Output encoding, CSP, script controls, HttpOnly cookies |
+| Logs or tracing | ID is copied into observability systems with broader access | Redact cookies/headers and never log session IDs |
+| URL/query string | ID leaks into history, referrer, proxy logs, and analytics | Transmit only via dedicated cookies or headers |
+| Shared devices | Cookies persist after the user leaves the device | Logout, cookie deletion, timeouts, and device policies |
+| Extensions/malware | Software on the user's machine reads or hijacks the session | Endpoint protection, step-up authentication, and session revocation |
+| Redis/database backups or exports | Session data exposed from backup snapshots | Encryption, access restriction, secret management, and retention |
 
-Cookie HttpOnly ngăn JavaScript đọc trực tiếp giá trị cookie qua API trình duyệt, nhưng không ngăn XSS thực hiện request thay mặt người dùng khi browser tự gửi cookie. Vì vậy, HttpOnly không thay thế chống XSS, CSRF hoặc kiểm tra quyền phía server.
+An HttpOnly cookie stops JavaScript from directly reading the cookie value via browser APIs, but does not prevent XSS from issuing requests on the user's behalf while the browser automatically attaches the cookie. Therefore, HttpOnly does not replace XSS defense, CSRF protection, or server-side authorization checks.
 
-## 6. Bảo vệ cookie chứa session ID
+## 6. Protecting Cookies Containing Session IDs
 
-Với browser client, cookie thường là cách phù hợp để mang session ID. Có thể cấu hình Spring Session thông qua CookieSerializer:
+For browser clients, cookies are typically the appropriate carrier for session IDs. Spring Session can be configured via CookieSerializer:
 
 ~~~java
 @Bean
@@ -142,34 +142,34 @@ CookieSerializer cookieSerializer() {
 }
 ~~~
 
-Tên cookie trong ví dụ phải khớp với cấu hình xóa cookie khi logout và với mọi instance trong cụm. Chọn SameSite theo luồng điều hướng thực tế. Nếu cần cookie cross-site, có thể phải dùng SameSite=None cùng Secure; khi đó cần đánh giá CSRF và CORS cẩn thận.
+The cookie name in the example must match the logout cookie-deletion configuration and every instance in the cluster. Choose SameSite based on real navigation flows. If cross-site cookies are required, SameSite=None along with Secure may be needed; in that case, evaluate CSRF and CORS carefully.
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| Secure | Browser chỉ gửi cookie qua kết nối HTTPS |
-| HttpOnly | JavaScript không đọc trực tiếp giá trị cookie |
-| SameSite | Hạn chế một số request cross-site tự động mang cookie |
-| Path | Giới hạn đường dẫn mà browser gửi cookie |
-| Domain | Quyết định host/subdomain nhận cookie |
-| Max-Age/Expires | Quy định thời gian cookie tồn tại ở client |
+| Secure | Browser sends the cookie only over HTTPS connections |
+| HttpOnly | JavaScript cannot directly read the cookie value |
+| SameSite | Restricts certain cross-site requests from automatically sending cookies |
+| Path | Limits the paths for which the browser sends the cookie |
+| Domain | Determines which hosts/subdomains receive the cookie |
+| Max-Age/Expires | Controls how long the cookie persists on the client |
 
-Không đặt Domain quá rộng cho toàn bộ subdomain nếu không cần. Cookie trùng tên nhưng khác Path/Domain có thể gây hành vi khó đoán khi xóa hoặc thay đổi session. Cookie lifetime cũng khác server-side session timeout: cookie còn ở browser không có nghĩa session trong repository vẫn tồn tại.
+Do not set Domain overly broad across all subdomains unless necessary. Cookies with the same name but different Path/Domain values can cause unpredictable behavior during deletion or session rotation. Cookie lifetime also differs from server-side session timeout: a cookie still present in the browser does not mean the session still exists in the repository.
 
-Khi ứng dụng chạy sau reverse proxy/load balancer, cấu hình forwarded headers và cách xác định request HTTPS phải chính xác. Nếu server hiểu nhầm request bên ngoài là HTTP, cookie Secure hoặc redirect có thể hoạt động sai. Không tin forwarded header từ mọi nguồn; chỉ chấp nhận header do proxy tin cậy ghi đè.
+When running behind a reverse proxy/load balancer, configure forwarded headers and HTTPS detection accurately. If the server mistakenly treats external requests as HTTP, Secure cookies or redirects may behave incorrectly. Do not trust forwarded headers from arbitrary sources; accept them only when overwritten by trusted proxies.
 
-## 7. Cookie hay header resolver?
+## 7. Cookie or Header Resolver?
 
-Spring Session dùng HttpSessionIdResolver để đọc và ghi session ID. Cookie resolver phù hợp với browser; header resolver thường được dùng cho client API có cơ chế quản lý credential riêng.
+Spring Session uses HttpSessionIdResolver to read and write the session ID. A cookie resolver fits browser applications; a header resolver is typically used for API clients that manage credentials explicitly.
 
-Không truyền session ID trong URL vì URL thường xuất hiện trong browser history, access log, referrer và hệ thống giám sát. Nếu dùng header, không lưu ID trong query string và phải bảo vệ storage phía client. Đặc biệt, lưu bearer session ID trong localStorage làm tăng khả năng bị lấy cắp khi có XSS.
+Never pass session IDs in URLs, as URLs routinely appear in browser history, access logs, referrers, and monitoring tools. If using headers, do not place the ID in query strings and protect client-side storage. In particular, storing a bearer session ID in localStorage increases theft risk when XSS occurs.
 
-Không cho phép cùng một request mang nhiều session ID mâu thuẫn mà không có quy tắc rõ ràng. Các proxy, gateway và middleware cần chuyển tiếp đúng cookie/header đã chọn, đồng thời redact giá trị khỏi log.
+Do not allow a single request to carry multiple conflicting session IDs without explicit rules. Proxies, gateways, and middleware must forward the chosen cookie/header intact while redacting the value from logs.
 
-## 8. Logout phải thu hồi phía server
+## 8. Logout Must Revoke Server-Side
 
-Xóa cookie ở browser chỉ làm client quên định danh. Nếu session vẫn tồn tại trong Redis/JDBC, một bản sao cookie bị đánh cắp vẫn có thể được gửi lại. Logout cần invalidate session phía server để repository không còn khôi phục được ID đó.
+Deleting the cookie in the browser only makes the client forget the identifier. If the session still exists in Redis/JDBC, a stolen copy of the cookie can still be replayed. Logout must invalidate the session server-side so the repository can no longer restore that ID.
 
-Ví dụ cấu hình logout Servlet:
+Servlet logout configuration example:
 
 ~~~java
 http.logout(logout -> logout
@@ -178,161 +178,161 @@ http.logout(logout -> logout
         .deleteCookies("SESSION"));
 ~~~
 
-Tên cookie SESSION phải khớp CookieSerializer đang dùng. Nếu cookie có Path hoặc Domain tùy chỉnh, thao tác xóa phải phát cookie hết hạn với thuộc tính tương ứng để browser loại đúng cookie. Spring Security logout handler thực hiện việc kết thúc session và xóa context; Spring Session phản ánh invalidate vào repository dùng chung.
+The cookie name SESSION must match the active CookieSerializer. If the cookie has a custom Path or Domain, deletion must issue an expired cookie with matching attributes so the browser removes the right cookie. Spring Security's logout handler terminates the session and clears the context; Spring Session propagates invalidation to the shared repository.
 
-Không chỉ gọi JavaScript xóa cookie rồi coi logout đã hoàn tất. Cũng không chỉ xóa SecurityContext trong bộ nhớ của request mà bỏ session repository. Sau logout, thử gửi lại chính session ID cũ bằng một HTTP client độc lập; server phải coi phiên đó là không tồn tại hoặc không hợp lệ.
+Do not merely delete the cookie via JavaScript and consider logout complete. Likewise, do not only clear the in-memory SecurityContext for the request while leaving the session repository untouched. After logout, replay the exact old session ID using an independent HTTP client; the server must treat that session as nonexistent or invalid.
 
-Với WebFlux, WebSession.invalidate() trả Mono<Void> và cần được nối vào chuỗi response. Với Spring Security WebFlux, ưu tiên logout handler được framework cấu hình và kiểm tra rằng WebSession bị invalidate ở phía repository.
+In WebFlux, WebSession.invalidate() returns Mono<Void> and must be chained into the response pipeline. With Spring Security WebFlux, prefer framework-configured logout handlers and verify that the WebSession is invalidated in the repository.
 
-## 9. Sử dụng lại định danh đã thu hồi
+## 9. Replay of Revoked Identifiers
 
-Một session ID đã bị invalidate, hết hạn hoặc thay bằng ID mới phải không còn khôi phục được phiên cũ. Việc client vẫn giữ cookie không làm ID sống lại.
+A session ID that has been invalidated, expired, or replaced by a new ID must no longer restore the old session. The client still holding the cookie must not revive the ID.
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-- Sau logout, gửi lại cookie cũ.
-- Sau session expiration, gửi lại cookie cũ.
-- Sau session fixation protection, gửi ID trước đăng nhập.
-- Sau đổi ID khi nâng quyền, gửi ID cũ.
-- Sau thu hồi tất cả phiên của một principal, gửi lại ID của từng phiên.
-- Sau khi đổi mật khẩu hoặc khóa tài khoản, gửi ID được tạo trước sự kiện đó.
+- After logout, resending the old cookie.
+- After session expiration, resending the old cookie.
+- After session fixation protection, sending the pre-login ID.
+- After ID rotation on privilege elevation, sending the old ID.
+- After revoking all sessions for a principal, resending each session's ID.
+- After changing a password or locking an account, sending IDs created before that event.
 
-Với Spring Session JDBC, repository kiểm tra thời điểm hết hạn khi tìm session và xóa phiên đã hết hạn theo luồng truy cập; cleanup job định kỳ dọn dữ liệu vật lý còn sót. Với Redis, key TTL và repository logic quyết định khả năng khôi phục. Không được nhầm dữ liệu còn tồn tại tạm thời trong bảng/index phụ với một session còn hiệu lực.
+With Spring Session JDBC, the repository checks the expiration timestamp when looking up sessions and deletes expired sessions on access; periodic cleanup jobs purge remaining physical rows. With Redis, key TTLs and repository logic govern recoverability. Do not mistake data temporarily lingering in secondary tables/indexes for an active, valid session.
 
-Khi triển khai nhiều instance, tất cả node phải dùng cùng repository/namespace và chính sách resolver. Nếu một node đọc từ cache hoặc replica có dữ liệu cũ sau khi thu hồi, có thể có khoảng thời gian node đó nhìn thấy session cũ. Với yêu cầu bảo mật cao, session lookup và kiểm tra thu hồi phải có consistency phù hợp; tránh đọc trạng thái xác thực từ replica eventual-consistent nếu điều đó cho phép dùng lại ID đã bị thu hồi.
+In multi-instance deployments, all nodes must use the same repository/namespace and resolver policy. If a node reads from a stale cache or replica after revocation, there may be a window where that node sees the old session. For strict security requirements, session lookup and revocation checks must have adequate consistency; avoid reading authentication state from eventually consistent replicas if that permits replaying revoked IDs.
 
-## 10. Xử lý request đồng thời khi logout hoặc đổi ID
+## 10. Handling Concurrent Requests During Logout or ID Rotation
 
-Một request có thể đã khôi phục session trước khi request khác thực hiện logout hoặc đổi ID. Request đầu tiên có thể vẫn đang chạy trong khi session bị invalidate. Không nên giả định thao tác thu hồi sẽ dừng ngay mọi request đã bắt đầu.
+One request may have already restored a session before another request performs logout or ID rotation. The first request may still be executing while the session is invalidated. Never assume revocation immediately aborts every in-flight request.
 
-Với thao tác nhạy cảm, kiểm tra trạng thái tài khoản, quyền hoặc session version ở service boundary trước khi commit giao dịch. Nếu cần thu hồi ngay trên toàn hệ thống, có thể dùng credential/session version hoặc revocation marker trong kho dữ liệu có consistency phù hợp. Mọi request phải so sánh version được xác thực với version hiện hành theo chính sách.
+For sensitive operations, check account status, permissions, or session version at the service boundary before committing a transaction. If immediate system-wide revocation is required, use a credential/session version or revocation marker in a data store with appropriate consistency. Every request must compare the authenticated version against the current version per policy.
 
-Không giữ một bản session object trong cache cục bộ lâu hơn request và không tự lưu lại session snapshot cũ sau khi logout. Kiểm thử race giữa request đang xử lý và request logout/rotate ID. Xác định rõ giao dịch nào đã được phép hoàn tất trước thời điểm thu hồi và giao dịch nào phải bị từ chối.
+Do not cache a session object locally longer than the request, and do not re-save an old session snapshot after logout. Test races between in-flight requests and logout/ID-rotation requests. Define clearly which transactions are allowed to finish prior to revocation and which must be rejected.
 
-## 11. Session fixation protection không thay thế bảo vệ chống hijacking
+## 11. Session Fixation Protection Does Not Replace Hijacking Protection
 
-Đổi ID sau đăng nhập ngăn kẻ tấn công dùng một ID đã biết trước xác thực để chiếm phiên sau đăng nhập. Nhưng nếu ID mới bị đánh cắp sau khi đăng nhập, kẻ tấn công vẫn có thể thử dùng nó. Do đó, cần kết hợp:
+Rotating the ID after login prevents an attacker from using a pre-known ID to hijack the post-login session. However, if the new ID is stolen after login, an attacker can still attempt to use it. Therefore, combine:
 
 - Session fixation protection.
-- HTTPS và cookie Secure.
-- HttpOnly và SameSite phù hợp.
-- Chống XSS và CSRF.
-- Timeout không hoạt động và thời hạn tuyệt đối nếu cần.
-- Logout/invalidate server-side.
-- Thu hồi session khi đổi mật khẩu, khóa tài khoản hoặc phát hiện rủi ro.
-- Step-up authentication cho thao tác nhạy cảm.
-- Giám sát đăng nhập bất thường và giới hạn truy cập.
+- HTTPS and Secure cookies.
+- Appropriate HttpOnly and SameSite flags.
+- XSS and CSRF defenses.
+- Inactivity timeouts and absolute lifetimes where needed.
+- Server-side logout/invalidation.
+- Session revocation on password change, account lock, or risk detection.
+- Step-up authentication for sensitive actions.
+- Anomaly monitoring on logins and access rate limiting.
 
-Không dựa vào việc đổi ID liên tục để thay thế kiểm soát XSS hoặc TLS. Rotation làm giảm giá trị của ID cũ nhưng không ngăn kẻ tấn công sử dụng ID mới nếu họ đã chiếm được nó.
+Do not rely on frequent ID rotation as a substitute for XSS or TLS controls. Rotation reduces the value of old IDs, but does not prevent an attacker from using a new ID once they have captured it.
 
-## 12. Thời hạn không hoạt động và thời hạn tuyệt đối
+## 12. Inactivity Timeout vs. Absolute Lifetime
 
-Session inactivity timeout giới hạn thời gian không có hoạt động được ghi nhận. Nó hữu ích để thu hồi phiên bỏ quên, nhưng không giới hạn tổng thời gian tồn tại nếu người dùng liên tục hoạt động.
+Session inactivity timeout limits the duration without recorded activity. It is useful for expiring abandoned sessions, but does not cap total lifetime if a user stays continuously active.
 
-Với hệ thống có yêu cầu bảo mật cao, có thể cần absolute session lifetime: sau một khoảng thời gian kể từ lúc xác thực, người dùng phải xác thực lại dù session vẫn có hoạt động. Cần lưu thời điểm xác thực ban đầu ở server-side session hoặc một kho đáng tin cậy và kiểm tra ở mỗi request theo chính sách.
+For high-security systems, an absolute session lifetime may be required: after a set duration since authentication, the user must re-authenticate even if the session remains active. Store the initial authentication timestamp in the server-side session or a trusted store and check it on each request according to policy.
 
-Không dùng timestamp do client gửi làm thời điểm xác thực. Nếu session được tạo lại hoặc ID được đổi, giữ hoặc cập nhật mốc absolute lifetime theo quy tắc rõ ràng; tránh vô tình reset thời hạn tuyệt đối chỉ vì một thao tác refresh.
+Do not trust a client-supplied timestamp as the authentication time. If a session is recreated or its ID is rotated, preserve or update the absolute lifetime anchor according to clear rules; avoid accidentally resetting the absolute limit merely because of a refresh operation.
 
-## 13. Thu hồi nhiều session khi tài khoản thay đổi trạng thái
+## 13. Revoking Multiple Sessions When Account State Changes
 
-Khi người dùng đổi mật khẩu, bị khóa, mất quyền hoặc yêu cầu logout mọi thiết bị, ứng dụng cần xác định các session của principal và invalidate chúng. Repository indexed hỗ trợ tra cứu theo principal khi được cấu hình và populate index đúng cách.
+When a user changes their password, gets locked out, loses privileges, or requests logging out all devices, the application needs to locate the principal's sessions and invalidate them. Indexed repositories support lookup by principal when properly configured and indexed.
 
-Quy trình có thể gồm:
+A workflow may include:
 
-1. Ghi thay đổi tài khoản hoặc credential version vào nguồn dữ liệu chuẩn.
-2. Tìm các session gắn với principal bằng repository index hoặc session registry.
-3. Invalidate/xóa từng session.
-4. Phát sự kiện thu hồi nếu các thành phần khác cần đóng WebSocket hoặc dọn trạng thái phụ.
-5. Kiểm tra request mới không thể khôi phục session cũ.
+1. Write the account change or credential version to the authoritative data source.
+2. Locate sessions bound to the principal via the repository index or session registry.
+3. Invalidate/delete each session.
+4. Emit a revocation event if other components need to close WebSockets or clean up secondary state.
+5. Verify new requests cannot restore old sessions.
 
-Nếu số lượng session lớn, thực hiện thu hồi theo batch và theo dõi tiến độ. Trong thời gian thu hồi chưa hoàn tất, credential/session version có thể được dùng như một hàng rào bổ sung ở mỗi request. Không chỉ dựa vào một job nền chạy sau vài phút nếu yêu cầu là khóa tài khoản ngay lập tức.
+If the number of sessions is large, revoke in batches and monitor progress. While batch revocation is still underway, a credential/session version can act as an extra guard on each request. Do not rely solely on a background job running minutes later when immediate account lockout is required.
 
-## 14. Bảo vệ kho session và dữ liệu backup
+## 14. Protecting the Session Store and Backup Data
 
-Redis/JDBC chứa session data và có thể chứa SecurityContext, principal, CSRF token hoặc dữ liệu cá nhân. Kẻ có quyền ghi vào kho session có thể cố tạo hoặc sửa trạng thái phiên. Bảo vệ backend:
+Redis/JDBC holds session data and may contain SecurityContext, principals, CSRF tokens, or personal data. Anyone with write access to the session store can attempt to forge or tamper with session state. Protect the backend:
 
-- Đặt Redis/database trong mạng riêng, không mở trực tiếp ra Internet.
-- Dùng TLS cho kết nối khi môi trường yêu cầu.
-- Cấp ACL/role tối thiểu cho tài khoản ứng dụng.
-- Tách quyền runtime và quyền quản trị/migration.
-- Quản lý secret qua secret manager, không commit password vào source.
-- Mã hóa backup và giới hạn người có quyền restore/export.
-- Giới hạn quyền truy cập console, shell và công cụ quản trị.
-- Theo dõi thay đổi bất thường ở keyspace/bảng session.
+- Place Redis/databases in a private network, never exposed directly to the Internet.
+- Use TLS for connections when required by the environment.
+- Grant least-privilege ACLs/roles to the application account.
+- Separate runtime permissions from administrative/migration permissions.
+- Manage secrets through a secret manager; never commit passwords to source control.
+- Encrypt backups and restrict who can restore/export them.
+- Restrict access to consoles, shells, and admin tools.
+- Monitor unusual activity in the session keyspace/tables.
 
-Không xem mã hóa cookie là giải pháp thay thế bảo vệ repository. Cookie chỉ mang định danh; dữ liệu session thực tế vẫn cần được bảo vệ tại backend.
+Do not treat cookie encryption as a substitute for protecting the repository. The cookie only carries the identifier; the actual session data still needs backend protection.
 
-## 15. Kiểm thử session fixation và replay
+## 15. Testing Session Fixation and Replay
 
-Kiểm thử cần dùng HTTP client có thể giữ và gửi lại cookie theo chủ đích. Browser test đơn thuần đôi khi tự thay cookie mới nên không chứng minh ID cũ đã bị thu hồi.
+Testing requires an HTTP client capable of retaining and intentionally resending cookies. Pure browser tests sometimes automatically swap in new cookies and thus fail to prove that old IDs were revoked.
 
-| Kịch bản | Cách thực hiện | Kết quả cần xác nhận |
+| Scenario | Execution | Expected Outcome |
 |---|---|---|
-| Fixation qua login | Tạo session trước login, ghi lại ID A, đăng nhập, lấy ID B | ID thay đổi theo chính sách; A không khôi phục được context đã xác thực |
-| Session attributes | Đặt dữ liệu tạm trước login rồi xác thực | Attributes được giữ hoặc loại bỏ theo chiến lược change/migrate/new đã chọn |
-| Logout replay | Đăng nhập, sao chép ID, logout, gửi lại ID cũ bằng client khác | Server từ chối hoặc coi session là không tồn tại |
-| Expiration replay | Tạo session timeout ngắn, đợi hết hạn, gửi lại ID | Session không được khôi phục |
-| ID rotation | Gọi step-up authentication hoặc đổi ID | ID cũ không còn truy cập phiên mới |
-| Nhiều instance | Tạo session ở A, logout/rotate ở B, replay ID cũ vào A | Tất cả node đều từ chối ID cũ |
-| Cookie flags | Kiểm tra Set-Cookie | Có Secure, HttpOnly, SameSite, Path và Domain phù hợp |
-| Cookie deletion | Logout với cookie Path/Domain tùy chỉnh | Browser nhận cookie hết hạn đúng thuộc tính |
-| Request đồng thời | Giữ một request đang chạy, logout từ request khác | Hành vi commit/rollback tuân thủ chính sách thu hồi |
-| Đổi mật khẩu | Thu hồi phiên hiện tại và các phiên khác | Không session cũ nào tiếp tục xác thực |
-| Header resolver | Gửi ID cũ qua header sau revoke | Resolver không khôi phục session đã xóa |
-| Replica/cache | Thu hồi ở primary rồi đọc qua node khác | Không có đường đọc stale cho phép replay theo yêu cầu bảo mật |
+| Login fixation | Create pre-login session, record ID A, log in, capture ID B | ID changes per policy; A cannot restore authenticated context |
+| Session attributes | Set temporary data before login, then authenticate | Attributes are kept or dropped per chosen change/migrate/new strategy |
+| Logout replay | Log in, copy ID, log out, resend old ID from another client | Server rejects or treats session as nonexistent |
+| Expiration replay | Create short-timeout session, wait for expiry, resend ID | Session is not restored |
+| ID rotation | Trigger step-up authentication or rotate ID | Old ID can no longer access the new session |
+| Multi-instance | Create session on A, logout/rotate on B, replay old ID to A | All nodes reject the old ID |
+| Cookie flags | Inspect Set-Cookie | Has appropriate Secure, HttpOnly, SameSite, Path, and Domain |
+| Cookie deletion | Log out with custom cookie Path/Domain | Browser receives expired cookie with matching attributes |
+| Concurrent requests | Keep one request running, log out from another request | Commit/rollback behavior complies with revocation policy |
+| Password change | Revoke current and other sessions | No old session continues authenticating |
+| Header resolver | Send old ID via header after revocation | Resolver does not restore deleted session |
+| Replica/cache | Revoke on primary, then read via another node | No stale read path permits replay under security policy |
 
-Ví dụ kiểm thử Servlet với MockMvc có thể xác minh response sau login và logout, nhưng để chứng minh replay ID cũ cần lấy đúng cookie trước và sau xác thực rồi gửi lại thủ công. Khi dùng Spring Session Redis/JDBC, integration test nên dùng backend cùng loại với production và ít nhất hai application instance hoặc context.
+Servlet tests with MockMvc can verify login and logout responses, but proving old-ID replay requires capturing exact cookies before and after authentication and resending them manually. When using Spring Session Redis/JDBC, integration tests should use the same backend type as production and at least two application instances or contexts.
 
-## 16. Ví dụ kiểm thử replay bằng HTTP client
+## 16. Example Replay Test Using an HTTP Client
 
-Một kịch bản test khái niệm:
+A conceptual test scenario:
 
 ~~~text
-1. Gửi GET /public để server tạo session trước đăng nhập.
-2. Lưu cookie session ban đầu A.
-3. Gửi POST /login với credential hợp lệ và cookie A.
-4. Đọc Set-Cookie mới, gọi là B.
-5. Xác nhận B khác A nếu session fixation protection được bật.
-6. Gửi request đã xác thực với B và xác nhận thành công.
-7. Gọi POST /logout với B.
-8. Gửi lại request bảo vệ bằng B trong một HTTP client mới.
-9. Xác nhận request không còn Authentication của phiên cũ.
-10. Gửi lại A và xác nhận A cũng không thể khôi phục phiên đã xác thực.
+1. Send GET /public so the server creates a pre-login session.
+2. Save the initial session cookie A.
+3. Send POST /login with valid credentials and cookie A.
+4. Read the new Set-Cookie, call it B.
+5. Verify B differs from A when session fixation protection is enabled.
+6. Send an authenticated request with B and verify success.
+7. Call POST /logout with B.
+8. Resend a protected request using B in a fresh HTTP client.
+9. Verify the request no longer carries the old session's Authentication.
+10. Resend A and verify A also cannot restore the authenticated session.
 ~~~
 
-Không chỉ so sánh chuỗi A và B. Điều quan trọng là kiểm tra server-side: ID A không được ánh xạ tới SecurityContext đã xác thực, và ID B sau logout không được khôi phục. Cookie có thể thay đổi do nhiều lý do; repository state mới là bằng chứng về việc thu hồi.
+Do not just compare strings A and B. What matters is checking server-side: ID A must not map to an authenticated SecurityContext, and ID B after logout must not be restored. Cookies can change for many reasons; the repository's updated state is the real proof of revocation.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Session ID không đổi sau login | Session fixation protection bị tắt hoặc custom auth flow bỏ qua strategy | Kiểm tra session management và authentication success flow |
-| ID cũ vẫn khôi phục phiên đã đăng nhập | Chỉ đổi cookie phía client, repository vẫn giữ ánh xạ cũ | Dùng API/strategy đổi ID của server và kiểm thử repository |
-| Logout xong ID cũ vẫn dùng được | Chỉ xóa cookie hoặc chỉ clear context trong request | Invalidate session server-side và xác minh bằng replay |
-| Cookie không bị xóa | Tên, Path hoặc Domain khi delete không khớp cookie ban đầu | Đồng bộ CookieSerializer và logout cookie clearing |
-| Cookie bị gửi qua HTTP | Thiếu Secure hoặc proxy nhận diện HTTPS sai | Bật HTTPS, Secure và cấu hình forwarded headers tin cậy |
-| JavaScript đọc được cookie session | Thiếu HttpOnly | Bật HttpOnly; đồng thời sửa XSS |
-| Cross-site request mang cookie ngoài ý muốn | SameSite/CSRF policy không phù hợp | Chọn SameSite và CSRF protection theo luồng thực tế |
-| Một node vẫn chấp nhận session đã revoke | Node dùng store/namespace khác hoặc đọc cache/replica stale | Đồng nhất repository và kiểm tra consistency của đường đọc |
-| Session sống quá lâu dù người dùng không hoạt động | Timeout quá dài hoặc heartbeat/request nền làm mới last access | Đánh giá inbound activity, inactivity timeout và absolute lifetime |
-| Session cũ sống sau đổi mật khẩu | Chưa thu hồi mọi phiên hoặc chưa kiểm tra credential version | Dùng indexed lookup/revocation và kiểm tra version |
+| Session ID does not change after login | Session fixation protection disabled or custom auth flow bypasses strategy | Check session management and authentication success flow |
+| Old ID still restores logged-in session | Only client cookie swapped; repository retains old mapping | Use server-side ID rotation API/strategy and test the repository |
+| Old ID still works after logout | Only cookie deleted or only request context cleared | Invalidate session server-side and verify via replay |
+| Cookie is not deleted | Name, Path, or Domain on deletion mismatches original cookie | Align CookieSerializer and logout cookie clearing |
+| Cookie sent over HTTP | Missing Secure flag or proxy HTTPS detection misconfigured | Enable HTTPS, Secure, and trusted forwarded header configuration |
+| JavaScript reads session cookie | Missing HttpOnly | Enable HttpOnly; also fix XSS |
+| Cross-site request unexpectedly includes cookie | Unsuitable SameSite/CSRF policy | Choose SameSite and CSRF protection matching real flows |
+| One node still accepts revoked session | Node uses different store/namespace or reads stale cache/replica | Align repositories and verify read-path consistency |
+| Session outlives inactivity period | Timeout too long or background heartbeat refreshes last access | Review inbound activity, inactivity timeout, and absolute lifetime |
+| Old sessions survive password change | Failed to revoke all sessions or not checking credential version | Use indexed lookup/revocation and check versions |
 
-## 18. Nguyên tắc triển khai
+## 18. Implementation Principles
 
-- Bật session fixation protection và đổi ID sau xác thực; không dùng chiến lược none nếu chưa có biện pháp thay thế được chứng minh.
-- Đổi ID ở các ranh giới nâng quyền hoặc step-up authentication khi chính sách yêu cầu.
-- Để Spring Security/Spring Session thực hiện rotation phía server, không chỉ sửa cookie phía client.
-- Bảo vệ session ID bằng HTTPS, Secure, HttpOnly, SameSite và không đưa ID vào URL/log.
-- Chống XSS và CSRF; cookie flags không thay thế các biện pháp này.
-- Logout phải invalidate session trong repository và xóa cookie đúng tên/Path/Domain.
-- Kiểm thử phát lại ID cũ sau login, rotation, logout, expiration và revoke.
-- Dùng cùng repository/namespace và đường đọc có consistency phù hợp trên mọi instance.
-- Thu hồi session khi đổi mật khẩu, khóa tài khoản hoặc thay đổi quyền quan trọng.
-- Xử lý request đang chạy đồng thời với logout/rotation theo chính sách rõ ràng.
-- Bảo vệ Redis/JDBC, backup, secret và quyền quản trị.
-- Không log session ID, cookie, token hoặc SecurityContext.
+- Enable session fixation protection and rotate IDs after authentication; do not use the none strategy without proven compensating controls.
+- Rotate IDs at privilege elevation or step-up authentication boundaries when policy requires.
+- Let Spring Security/Spring Session perform server-side rotation rather than merely modifying client cookies.
+- Protect session IDs with HTTPS, Secure, HttpOnly, SameSite, and never place IDs in URLs/logs.
+- Defend against XSS and CSRF; cookie flags do not replace these controls.
+- Logout must invalidate the session in the repository and delete the cookie with the exact name/Path/Domain.
+- Test replaying old IDs after login, rotation, logout, expiration, and revocation.
+- Use the same repository/namespace and an appropriately consistent read path across all instances.
+- Revoke sessions on password change, account lockout, or significant privilege changes.
+- Handle requests executing concurrently with logout/rotation according to clear policy.
+- Protect Redis/JDBC, backups, secrets, and administrative access.
+- Never log session IDs, cookies, tokens, or SecurityContext.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security – Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Session – HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
@@ -340,4 +340,4 @@ Không chỉ so sánh chuỗi A và B. Điều quan trọng là kiểm tra serve
 - [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [OWASP Session Fixation](https://owasp.org/www-community/attacks/Session_fixation)
 
-Spring Session cung cấp khả năng lưu và thu hồi session dùng chung; Spring Security cung cấp cơ chế bảo vệ session fixation và kiểm soát xác thực. Khi ID được đổi ở ranh giới xác thực, cookie được bảo vệ, logout invalidate ở phía server và mọi instance kiểm tra cùng trạng thái session có thẩm quyền, ID cũ không thể tiếp tục mở lại phiên đã bị thu hồi. Kiểm thử replay bằng chính ID cũ là cách xác nhận quan trọng nhất rằng các lớp bảo vệ đang hoạt động cùng nhau.
+Spring Session provides shared session storage and revocation; Spring Security provides session fixation protection and authentication controls. When IDs are rotated at authentication boundaries, cookies are protected, logout invalidates server-side state, and every instance checks the same authoritative session state, old IDs can no longer reopen a revoked session. Replay testing with the old ID itself is the most important verification that these defense layers work together.

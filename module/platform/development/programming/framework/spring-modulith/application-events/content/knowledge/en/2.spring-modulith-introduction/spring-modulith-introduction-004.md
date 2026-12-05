@@ -1,24 +1,24 @@
-# Tự động phát hiện module trong Spring Modulith
+# Automatic Module Detection in Spring Modulith
 
-## 1. Vì sao cần phát hiện module?
+## 1. Why Is Module Detection Needed?
 
-Trong một ứng dụng Spring Boot lớn, mỗi nhóm chức năng như đặt hàng, quản lý tồn kho, thanh toán hay gửi thông báo thường có quy tắc nghiệp vụ và dữ liệu riêng. Nếu mọi lớp đều có thể gọi trực tiếp mọi lớp khác, ứng dụng dễ xuất hiện phụ thuộc vòng, truy cập vượt ranh giới và khó kiểm thử từng chức năng độc lập.
+In a large Spring Boot application, each feature area such as ordering, inventory management, payments, or notifications usually has its own business rules and data. If every class can directly call every other class, the application easily develops dependency cycles, boundary violations, and becomes hard to test per feature independently.
 
-**Spring Modulith** giúp tổ chức ứng dụng Spring Boot thành các *application module* (module ứng dụng) theo ranh giới nghiệp vụ. Mỗi module có:
+**Spring Modulith** helps organize a Spring Boot application into *application modules* along business boundaries. Each module has:
 
-- **API công khai:** hợp đồng mà module khác được phép sử dụng, gồm các bean/service và các kiểu sự kiện cần công bố.
-- **Phần cài đặt nội bộ:** repository, adapter, helper và quy tắc nghiệp vụ không nên bị module khác phụ thuộc trực tiếp.
-- **Các phụ thuộc đầu vào:** lời gọi API hoặc sự kiện mà module cần nhận từ module khác.
+- **Public API:** the contract other modules are allowed to use, consisting of beans/services and event types to be exposed.
+- **Internal implementation:** repositories, adapters, helpers, and business rules that other modules should not depend on directly.
+- **Incoming dependencies:** API calls or events that the module needs to receive from other modules.
 
-Điểm đặc biệt là Spring Modulith có thể **tự suy ra mô hình module từ cấu trúc Java package**. Ta không phải tạo một Maven/Gradle subproject cho mỗi module, không cần một `@Configuration` riêng cho từng module và cũng không nhất thiết phải đánh dấu mọi package bằng annotation.
+A distinctive capability is that Spring Modulith can **infer the module model from the Java package structure**. You do not have to create a Maven/Gradle subproject for every module, you do not need a separate `@Configuration` per module, and you do not necessarily have to annotate every package.
 
-> Mục tiêu của việc phát hiện là tạo **mô hình kiến trúc logic có thể phân tích và kiểm chứng**. Các module vẫn thuộc cùng một ứng dụng Spring Boot và thường chạy chung một tiến trình. Phát hiện module không tự biến chúng thành microservice hay cô lập mọi phụ thuộc ở mức trình biên dịch Java.
+> The goal of detection is to create **an analyzable and verifiable logical architectural model**. Modules still belong to the same Spring Boot application and usually run in the same process. Module detection does not automatically turn them into microservices or isolate every dependency at the Java compiler level.
 
-Sau bài này, bạn có thể giải thích quy tắc phát hiện mặc định, thiết kế package đúng ranh giới nghiệp vụ, xem danh sách module qua `ApplicationModules`, xác minh những phụ thuộc không hợp lệ và biết khi nào cần cấu hình chiến lược phát hiện khác.
+After this lesson, you will be able to explain the default detection rule, design packages aligned with business boundaries, inspect the list of modules via `ApplicationModules`, verify invalid dependencies, and know when to configure a different detection strategy.
 
-## 2. Cơ chế phát hiện mặc định: một package con trực tiếp là một module
+## 2. Default Detection Mechanism: One Direct Subpackage Equals One Module
 
-Giả sử lớp khởi động ứng dụng nằm trong package `com.example.shop`:
+Suppose the application's main class resides in package `com.example.shop`:
 
 ```java
 package com.example.shop;
@@ -35,74 +35,74 @@ public class ShopApplication {
 }
 ```
 
-Với chiến lược mặc định `direct-sub-packages`, Spring Modulith xét **các package con cấp một** của `com.example.shop` để tìm module:
+With the default `direct-sub-packages` strategy, Spring Modulith inspects **first-level subpackages** of `com.example.shop` to discover modules:
 
 ```text
 src/main/java/
 └── com/example/shop/
     ├── ShopApplication.java
-    ├── order/                         ← module "order"
-    │   ├── OrderService.java         ← API ở package gốc module
-    │   ├── OrderPlaced.java          ← sự kiện công khai
-    │   ├── OrderEventsPublisher.java  ← publisher của module
+    ├── order/                         ← "order" module
+    │   ├── OrderService.java         ← API in module root package
+    │   ├── OrderPlaced.java          ← public event
+    │   ├── OrderEventsPublisher.java  ← module publisher
     │   └── internal/
-    │       └── OrderRepository.java  ← nội bộ của "order"
-    ├── inventory/                     ← module "inventory"
-    │   ├── InventoryManagement.java   ← API ở package gốc module
+    │       └── OrderRepository.java  ← internal to "order"
+    ├── inventory/                     ← "inventory" module
+    │   ├── InventoryManagement.java   ← API in module root package
     │   └── internal/
     │       └── InventoryJpaAdapter.java
-    └── notification/                  ← module "notification"
+    └── notification/                  ← "notification" module
         └── OrderNotificationListener.java
 ```
 
-Kết quả phát hiện:
+Detection results:
 
-| Package | Cách Spring Modulith hiểu | Ý nghĩa |
+| Package | How Spring Modulith Interprets It | Meaning |
 | --- | --- | --- |
-| `com.example.shop` | Package gốc của ứng dụng | Điểm bắt đầu quét mô hình module |
-| `com.example.shop.order` | Module `order` | Chức năng quản lý đơn hàng |
-| `com.example.shop.inventory` | Module `inventory` | Chức năng quản lý tồn kho |
-| `com.example.shop.notification` | Module `notification` | Chức năng thông báo |
-| `com.example.shop.order.internal` | Package nội bộ thuộc `order` | **Không** tự trở thành module thứ tư |
-| `com.example.shop.inventory.internal` | Package nội bộ thuộc `inventory` | **Không** tự trở thành module khác |
+| `com.example.shop` | Application root package | Starting point for scanning the module model |
+| `com.example.shop.order` | `order` module | Order management capability |
+| `com.example.shop.inventory` | `inventory` module | Inventory management capability |
+| `com.example.shop.notification` | `notification` module | Notification capability |
+| `com.example.shop.order.internal` | Internal package of `order` | Does **not** automatically become a fourth module |
+| `com.example.shop.inventory.internal` | Internal package of `inventory` | Does **not** automatically become another module |
 
-Các module được nhận diện từ package của **mã nguồn**, không phải từ tên thư mục tùy ý, tên bean hay tên bảng cơ sở dữ liệu. Ví dụ, file nằm trong thư mục `order` nhưng khai báo `package com.example.shop.inventory;` thì thuộc mô hình `inventory`. Thông thường đường dẫn thư mục và khai báo `package` phải nhất quán.
+Modules are identified from **source code** packages, not from arbitrary folder names, bean names, or database table names. For example, a file located in the `order` directory that declares `package com.example.shop.inventory;` belongs to the `inventory` model. Normally, directory paths and `package` declarations must match.
 
-### 2.1. Sơ đồ quy trình phát hiện
+### 2.1. Detection Process Diagram
 
 ```mermaid
 flowchart TD
-    A["ShopApplication.class"] --> B["Xác định package gốc<br/>com.example.shop"]
-    B --> C["Tìm package con trực tiếp"]
+    A["ShopApplication.class"] --> B["Determine root package<br/>com.example.shop"]
+    B --> C["Find direct subpackages"]
     C --> D["order"]
     C --> E["inventory"]
     C --> F["notification"]
-    D --> G["Phân loại API và internal của order"]
-    E --> H["Phân loại API và internal của inventory"]
-    F --> I["Phân loại API và internal của notification"]
-    G --> J["ApplicationModules: mô hình module"]
+    D --> G["Classify order API and internal"]
+    E --> H["Classify inventory API and internal"]
+    F --> I["Classify notification API and internal"]
+    G --> J["ApplicationModules: module model"]
     H --> J
     I --> J
-    J --> K["Quan sát, tài liệu hóa, kiểm tra phụ thuộc"]
+    J --> K["Inspect, document, verify dependencies"]
 ```
 
-Quy trình này nói về cách Spring Modulith phân tích **kiến trúc**, khác với component scan của Spring Framework:
+This process describes how Spring Modulith analyzes **architecture**, which differs from Spring Framework's component scan:
 
-| Tiêu chí | Spring Boot component scan | Spring Modulith module detection |
+| Criterion | Spring Boot component scan | Spring Modulith module detection |
 | --- | --- | --- |
-| Mục đích | Tìm bean để đăng ký với application context | Xác định module logic và ranh giới API/nội bộ |
-| Đơn vị chính | Lớp có annotation phù hợp, bean definition | Java package và các kiểu thuộc package |
-| Điều kiện mặc định | Quy tắc component scanning của Spring | Package con trực tiếp dưới package ứng dụng |
-| Kết quả | Tập bean được quản lý ở runtime | `ApplicationModules` và quan hệ phụ thuộc kiến trúc |
-| Tự ngăn gọi code nội bộ? | Không | Có thể **phát hiện vi phạm** bằng kiểm tra cấu trúc |
+| Purpose | Find beans to register with the application context | Identify logical modules and API/internal boundaries |
+| Primary unit | Annotated classes, bean definitions | Java packages and types within packages |
+| Default rule | Spring component scanning rules | Direct subpackages under the application package |
+| Result | Set of runtime-managed beans | `ApplicationModules` and architectural dependency relationships |
+| Prevents calling internal code automatically? | No | Can **detect violations** via structural verification |
 
-Vì vậy, `@Service`, `@Repository` hoặc `@Component` có thể giúp Spring tạo bean, nhưng **không phải annotation dùng để công bố một application module**.
+Therefore, `@Service`, `@Repository`, or `@Component` help Spring create beans, but they are **not annotations for declaring an application module**.
 
-## 3. API của module và những package được coi là nội bộ
+## 3. Module API and Packages Considered Internal
 
-Khi module có nhiều package con, Spring Modulith mặc định coi **các kiểu public đặt trực tiếp tại package gốc của module** là phần API có thể được module khác tham chiếu. Các package cấp sâu hơn là phần nội bộ.
+When a module contains multiple subpackages, Spring Modulith by default treats **public types placed directly in the module's root package** as the API that other modules may reference. Deeper packages are considered internal.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.shop.inventory
@@ -115,24 +115,24 @@ com.example.shop.inventory
     └── JpaStockEntity.java        ← internal
 ```
 
-Một lớp `public` ở `inventory.internal` vẫn được Java cho phép import từ package khác. Tuy nhiên, **mô hình kiến trúc Spring Modulith coi đường truy cập đó là vi phạm ranh giới**, trừ khi package được công bố có chủ đích theo cơ chế phù hợp (chẳng hạn `@NamedInterface` hoặc một kiểu module mở).
+A `public` class in `inventory.internal` is still allowed by Java to be imported from another package. However, **the Spring Modulith architectural model treats that access path as a boundary violation**, unless the package is intentionally exposed via a suitable mechanism (such as `@NamedInterface` or an open module type).
 
-Để giữ ranh giới rõ ràng, người thiết kế nên:
+To keep boundaries clear, designers should:
 
-1. Đặt API ổn định tại package gốc của module, ví dụ `inventory.InventoryManagement`.
-2. Đặt chi tiết triển khai tại các package con, ví dụ `inventory.internal` và `inventory.persistence`.
-3. Cho module khác sử dụng API công khai hoặc giao tiếp bằng application event, hạn chế phụ thuộc vào triển khai nội bộ.
-4. Chạy kiểm tra kiến trúc để phát hiện những import vượt ranh giới mà trình biên dịch Java vẫn cho phép.
+1. Place stable APIs in the module's root package, such as `inventory.InventoryManagement`.
+2. Place implementation details in subpackages, such as `inventory.internal` and `inventory.persistence`.
+3. Have other modules use the public API or communicate via application events, minimizing dependencies on internal implementations.
+4. Run architecture checks to catch cross-boundary imports that the Java compiler still permits.
 
-**Lưu ý:** `@NamedInterface` có nhiệm vụ **công bố thêm một tập kiểu như API của module hiện có**, không mặc nhiên tạo một module top-level mới. Ví dụ, khai báo `@NamedInterface("spi")` cho package `inventory.spi` để module khác được phép gọi giao diện mở rộng ở đó; `inventory.spi` vẫn thuộc module `inventory`.
+**Note:** `@NamedInterface` serves to **expose an additional set of types as part of an existing module's API**, not to create a new top-level module by default. For example, declaring `@NamedInterface("spi")` on package `inventory.spi` allows other modules to call the extension interfaces there; `inventory.spi` still belongs to the `inventory` module.
 
-## 4. Ví dụ hoàn chỉnh: xem các module mà ứng dụng tự phát hiện
+## 4. Complete Example: Inspecting Auto-Detected Modules
 
-Ta dựng một ứng dụng cửa hàng với ba nhóm nghiệp vụ `order`, `inventory` và `notification` như cây package ở phần 2. Bài học chỉ cần mô hình mã nguồn; không cần kết nối tới database để kiểm tra việc nhận diện module.
+Let's build a shop application with three business areas `order`, `inventory`, and `notification` following the package tree from section 2. This lesson only needs the source code model; no database connection is required to test module detection.
 
-### 4.1. Thêm phụ thuộc phù hợp
+### 4.1. Adding Appropriate Dependencies
 
-Ứng dụng cần có Spring Boot và Spring Modulith. Với Maven, một lựa chọn phổ biến để chạy bài kiểm tra mô hình module là thêm starter test của Spring Modulith:
+The application requires Spring Boot and Spring Modulith. With Maven, a common choice to run module model tests is adding the Spring Modulith test starter:
 
 ```xml
 <dependency>
@@ -142,7 +142,7 @@ Ta dựng một ứng dụng cửa hàng với ba nhóm nghiệp vụ `order`, `
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -150,9 +150,9 @@ dependencies {
 }
 ```
 
-Chọn phiên bản Spring Modulith tương thích với Spring Boot của dự án và quản lý phiên bản nhất quán (chẳng hạn qua BOM). Với mục đích phân tích module bằng API `ApplicationModules` ở mã sản phẩm, thư viện lõi là `org.springframework.modulith:spring-modulith-core`. Không cần thêm cơ chế event registry, database hoặc broker chỉ để phát hiện cấu trúc module.
+Choose a Spring Modulith version compatible with your project's Spring Boot version and manage versions consistently (such as via a BOM). To analyze modules with the `ApplicationModules` API in production code, the core library is `org.springframework.modulith:spring-modulith-core`. No event registry, database, or broker setup is needed merely to detect module structure.
 
-### 4.2. Xây dựng API và lớp nội bộ đơn giản
+### 4.2. Building a Simple API and Internal Class
 
 File `src/main/java/com/example/shop/inventory/InventoryManagement.java`:
 
@@ -178,7 +178,7 @@ class InventoryService implements InventoryManagement {
 
     @Override
     public boolean isAvailable(String productId, int quantity) {
-        // Logic minh họa: sản phẩm hợp lệ và số lượng dương.
+        // Illustrative logic: valid product and positive quantity.
         return productId != null && !productId.isBlank() && quantity > 0;
     }
 }
@@ -207,9 +207,9 @@ public class OrderService {
 }
 ```
 
-Ở đây, `order` dùng `InventoryManagement` thuộc API công khai của `inventory`. `InventoryService` là cài đặt nội bộ và không cần bị module `order` import trực tiếp. Spring vẫn có thể tiêm một bean cài đặt giao diện này thông qua dependency injection thông thường.
+Here, `order` uses `InventoryManagement` from `inventory`'s public API. `InventoryService` is an internal implementation and does not need to be directly imported by the `order` module. Spring can still inject a bean implementing this interface through standard dependency injection.
 
-Tạo một kiểu trong module `notification` để hoàn chỉnh cấu trúc package ví dụ. File `src/main/java/com/example/shop/notification/OrderNotificationListener.java`:
+Create a type in the `notification` module to complete the example package structure. File `src/main/java/com/example/shop/notification/OrderNotificationListener.java`:
 
 ```java
 package com.example.shop.notification;
@@ -228,11 +228,11 @@ class OrderNotificationListener {
 }
 ```
 
-Kiểu `OrderPlaced` được công bố trong package `order` ở phần 7. Listener này minh họa việc phụ thuộc vào **sự kiện công khai** của module khác mà không cần tham chiếu đến repository nội bộ.
+The `OrderPlaced` type is published in the `order` package in section 7. This listener illustrates depending on another module's **public event** without referencing internal repositories.
 
-### 4.3. In danh sách module
+### 4.3. Printing the Module List
 
-Tạo `src/test/java/com/example/shop/ModuleDiscoveryTests.java`:
+Create `src/test/java/com/example/shop/ModuleDiscoveryTests.java`:
 
 ```java
 package com.example.shop;
@@ -257,17 +257,17 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Lời gọi `ApplicationModules.of(ShopApplication.class)` sử dụng package chứa `ShopApplication` làm điểm bắt đầu. Đối tượng trả về lưu mô hình của các module, cùng thông tin về các kiểu, bean và mối liên hệ được phân tích. `modules.forEach(System.out::println)` cho phép quan sát tên logic, package nền và các thành phần của mỗi module.
+Calling `ApplicationModules.of(ShopApplication.class)` uses the package containing `ShopApplication` as the starting point. The returned object stores the module model along with analyzed information about types, beans, and relationships. `modules.forEach(System.out::println)` lets you observe the logical name, base package, and components of each module.
 
-Kết quả in ra phụ thuộc các lớp thực tế trong dự án; phần cần xác nhận ở ví dụ này là có ba module top-level `order`, `inventory` và `notification`. Cần tạo ít nhất một kiểu Java trong package `notification` để Spring Modulith có mã nguồn thực sự mà phân tích.
+The printed output depends on the actual classes in the project; what needs to be verified in this example is that three top-level modules exist: `order`, `inventory`, and `notification`. At least one Java type must exist in the `notification` package so Spring Modulith has actual source code to analyze.
 
-**Phân biệt:** `ApplicationModules.of(...)` đọc và phân tích code để lập mô hình. Không phải mỗi lần gọi đều khởi động một Spring Boot server, và việc in module không chứng minh các phụ thuộc giữa chúng đã hợp lệ. Việc xác minh kiến trúc là bước riêng ở phần 7.
+**Distinction:** `ApplicationModules.of(...)` reads and analyzes code to build a model. Not every call boots a Spring Boot server, and printing modules does not prove that dependencies between them are valid. Verifying the architecture is a separate step in section 7.
 
-## 5. Quy tắc package quyết định ranh giới module ra sao?
+## 5. How Do Package Rules Determine Module Boundaries?
 
-Hãy so sánh hai cách tổ chức cùng một hệ thống:
+Compare two ways of organizing the same system:
 
-**Cách A — chia theo tầng kỹ thuật:**
+**Approach A — split by technical layer:**
 
 ```text
 com.example.shop
@@ -282,9 +282,9 @@ com.example.shop
     └── InventoryRepository.java
 ```
 
-Theo quy tắc mặc định, Spring Modulith sẽ nhìn các package cấp một `controller`, `service`, `repository` như những module tiềm năng. Điều đó thường không khớp ranh giới nghiệp vụ mong muốn. Chỉ đổi tên lớp hoặc thêm `@Service` không giải quyết được vấn đề.
+Under the default rule, Spring Modulith sees the first-level packages `controller`, `service`, and `repository` as potential modules. That usually does not match the intended business boundaries. Merely renaming classes or adding `@Service` does not solve the issue.
 
-**Cách B — chia theo chức năng nghiệp vụ:**
+**Approach B — split by business capability:**
 
 ```text
 com.example.shop
@@ -302,59 +302,59 @@ com.example.shop
         └── InventoryRepository.java
 ```
 
-Lúc này, Spring Modulith phát hiện `order` và `inventory` đúng như mục tiêu. Các thành phần controller, service, repository nằm trong module nghiệp vụ tương ứng. Chúng có thể dùng các tầng kỹ thuật **bên trong** từng module mà không làm mất ranh giới chức năng.
+Now, Spring Modulith detects `order` and `inventory` as intended. Controller, service, and repository components live inside their corresponding business modules. They can use technical layers **inside** each module without losing functional boundaries.
 
-Quy tắc chọn tên package gốc có tác động thực tế:
+Package naming choices at the root have practical consequences:
 
-| Thao tác | Mô hình phát hiện thay đổi thế nào? |
+| Action | How Does the Detected Model Change? |
 | --- | --- |
-| Thêm `com.example.shop.payment` | Có thêm module top-level `payment` theo chiến lược mặc định |
-| Thêm `com.example.shop.order.internal` | Mở rộng phần nội bộ của `order`; không tạo module top-level |
-| Chuyển `order.service` thành `com.example.shop.service` | `service` có thể bị nhận thành module riêng, tách khỏi `order` |
-| Đặt `ShopApplication` trong `com.example` thay vì `com.example.shop` | Thay đổi package gốc phân tích, nên tập module có thể khác |
-| Thêm `@Component` vào một lớp nội bộ | Ảnh hưởng phát hiện bean, không tự thay đổi module top-level |
-| Đặt `@ApplicationModule` ở package con với cơ chế nested module được hỗ trợ | Có thể tạo nested application module có chủ đích; không còn đơn thuần là package nội bộ |
+| Add `com.example.shop.payment` | Adds a top-level `payment` module under the default strategy |
+| Add `com.example.shop.order.internal` | Expands the internal part of `order`; does not create a top-level module |
+| Move `order.service` to `com.example.shop.service` | `service` may be detected as a separate module, detached from `order` |
+| Place `ShopApplication` in `com.example` instead of `com.example.shop` | Changes the analyzed root package, so the detected module set may differ |
+| Add `@Component` to an internal class | Affects bean discovery, does not change top-level modules on its own |
+| Place `@ApplicationModule` on a subpackage with supported nested-module support | Can intentionally create a nested application module; no longer purely an internal package |
 
-Các package dùng chung như `common`, `shared`, `config` đặt trực tiếp dưới package gốc cũng được xem xét như module trong chế độ mặc định. Nếu một nhóm lớp chỉ là hạ tầng hỗ trợ, hãy chủ động quyết định nó thuộc module nào hoặc cần được cấu hình trong mô hình kiến trúc, thay vì mặc định mọi thư mục ở cấp một đều là “thư mục vô hại”.
+Shared packages such as `common`, `shared`, or `config` placed directly under the root package are also considered modules in default mode. If a group of classes is merely supporting infrastructure, explicitly decide which module it belongs to or how it should be configured in the architectural model, rather than assuming every first-level directory is "harmless."
 
-## 6. Tùy chỉnh cách Spring Modulith phát hiện module
+## 6. Customizing How Spring Modulith Detects Modules
 
-### 6.1. Chiến lược mặc định: `direct-sub-packages`
+### 6.1. Default Strategy: `direct-sub-packages`
 
-Đây là lựa chọn phù hợp khi dự án đã tổ chức package theo nghiệp vụ. Không cần `@ApplicationModule` trên từng module. Ta có thể biểu diễn rõ chiến lược mặc định bằng cấu hình:
+This is the right choice when the project already organizes packages by business domain. No `@ApplicationModule` is needed on every module. You can explicitly express the default strategy via configuration:
 
 ```properties
 spring.modulith.detection-strategy=direct-sub-packages
 ```
 
-Lợi ích là khi thêm một package nghiệp vụ cấp một, chẳng hạn `payment`, nó có thể được phát hiện tự động. Mặt trái là các package kỹ thuật cấp một ngoài ý muốn cũng được đưa vào phạm vi mô hình.
+The benefit is that adding a first-level business package, such as `payment`, allows it to be detected automatically. The downside is that unintended first-level technical packages are also brought into the model's scope.
 
-### 6.2. Chỉ phát hiện package đã được đánh dấu: `explicitly-annotated`
+### 6.2. Detecting Only Annotated Packages: `explicitly-annotated`
 
-Trong mã nguồn cũ, ta có thể chưa sắp xếp hết package theo nghiệp vụ. Khi đó, chế độ đánh dấu tường minh hữu ích:
+In legacy codebases, packages may not yet be fully organized by business domain. In that case, explicit marking mode is useful:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Tạo `src/main/java/com/example/shop/order/package-info.java`:
+Create `src/main/java/com/example/shop/order/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.example.shop.order;
 ```
 
-Tương tự, tạo `package-info.java` cho `inventory` và `notification` nếu cả hai đều được chọn làm module. Khi chiến lược `explicitly-annotated` có hiệu lực, một package cấp một không có annotation phù hợp sẽ không được tự nhận chỉ vì nằm dưới package ứng dụng. Ngoài `@ApplicationModule` của Spring Modulith, chiến lược này cũng có thể nhận annotation `@Module` của jMolecules khi được dùng đúng cách.
+Similarly, create `package-info.java` for `inventory` and `notification` if both are chosen as modules. When the `explicitly-annotated` strategy is active, a first-level package without a matching annotation will not be auto-detected just for sitting under the application package. Besides Spring Modulith's `@ApplicationModule`, this strategy can also recognize jMolecules' `@Module` annotation when used properly.
 
-Lưu ý ba điểm:
+Note three points:
 
-1. `@ApplicationModule` đặt ở `package-info.java` giúp mô tả chính package module. Nó **không thay thế** `@SpringBootApplication` ở lớp khởi động.
-2. Dù trong chiến lược nào, cần kiểm tra lại kết quả bằng `ApplicationModules`; thiếu một annotation trong `explicitly-annotated` có thể làm mất module khỏi mô hình phân tích.
-3. Cấu hình chiến lược phát hiện ảnh hưởng việc **dựng mô hình Spring Modulith**, không phải một công tắc bật/tắt component scanning của Spring Boot.
+1. `@ApplicationModule` placed in `package-info.java` describes the module package itself. It **does not replace** `@SpringBootApplication` on the main application class.
+2. Regardless of strategy, verify the result with `ApplicationModules`; missing an annotation under `explicitly-annotated` can drop a module from the analysis model.
+3. Configuring the detection strategy affects **building the Spring Modulith model**, not toggling Spring Boot component scanning on or off.
 
-### 6.3. Sử dụng `@ApplicationModule` để mô tả phụ thuộc được phép
+### 6.3. Using `@ApplicationModule` to Describe Allowed Dependencies
 
-Annotation này không chỉ dùng để nhận diện module. Nó cũng giúp định nghĩa giới hạn phụ thuộc. Ví dụ, `order` chỉ được dùng API của `inventory`:
+This annotation is not only for identifying modules. It also helps define dependency limits. For example, `order` may only use `inventory`'s API:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -363,22 +363,22 @@ Annotation này không chỉ dùng để nhận diện module. Nó cũng giúp �
 package com.example.shop.order;
 ```
 
-Khai báo trên nói tới **tên logic của module** `inventory`, không phải tên lớp `InventoryManagement`. Nếu mã `order` trực tiếp phụ thuộc vào một module khác ngoài danh sách được cho phép, `modules.verify()` có thể phát hiện và báo vi phạm. Không cần đưa phần này vào mọi dự án từ đầu; sử dụng khi nhóm muốn ranh giới phụ thuộc được kiểm soát rõ ràng.
+The declaration above refers to the **logical name of module** `inventory`, not the class name `InventoryManagement`. If `order` code directly depends on another module outside the allowed list, `modules.verify()` can detect and report the violation. You do not need to add this to every project from day one; use it when the team wants dependency boundaries explicitly enforced.
 
-Khi cần công bố thêm API trong package con, có thể sử dụng `@NamedInterface`:
+When needing to expose additional APIs in a subpackage, you can use `@NamedInterface`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Một module khác có thể khai báo phụ thuộc vào giao diện được đặt tên bằng cú pháp `"inventory :: spi"`. Giao diện được đặt tên là một **phần API của inventory**, không tạo module `spi` độc lập. Việc tổ chức sự kiện công khai ở package gốc hoặc named interface giúp tránh việc các listener phải import lớp nằm trong `internal` của module phát sự kiện.
+Another module can declare a dependency on the named interface using the syntax `"inventory :: spi"`. A named interface is **part of `inventory`'s API**, not a standalone `spi` module. Placing public events in the root package or a named interface avoids forcing listeners to import classes inside the publisher's `internal` package.
 
-### 6.4. Khi nào cần chiến lược tùy chỉnh?
+### 6.4. When Is a Custom Strategy Needed?
 
-Nếu quy tắc package cấp một và chiến lược annotation đều không khớp dự án, Spring Modulith cung cấp interface `ApplicationModuleDetectionStrategy`. Một chiến lược có thể chọn tập module base package theo quy ước riêng, chẳng hạn bỏ package cấp một `config` khỏi mô hình module.
+If neither the first-level package rule nor the annotation strategy fits the project, Spring Modulith provides the `ApplicationModuleDetectionStrategy` interface. A strategy can select module base packages using custom conventions, such as excluding the first-level `config` package from the module model.
 
-Ví dụ ý tưởng triển khai:
+Conceptual implementation example:
 
 ```java
 package com.example.shop;
@@ -399,19 +399,19 @@ public class BusinessModuleDetectionStrategy
 }
 ```
 
-Đăng ký lớp chiến lược thông qua tên đầy đủ:
+Register the strategy class using its fully qualified name:
 
 ```properties
 spring.modulith.detection-strategy=com.example.shop.BusinessModuleDetectionStrategy
 ```
 
-Đây là lựa chọn dành cho cấu trúc đặc biệt; nên ưu tiên đặt lại package theo nghiệp vụ nếu có thể. Chiến lược tùy chỉnh cần được dùng nhất quán ở môi trường phát triển, các bài test phân tích cấu trúc và các thành phần runtime của Spring Modulith có sử dụng mô hình module. Đừng dựa vào một test duy nhất để kết luận mọi môi trường đã tải cùng cấu hình.
+This option is meant for special structures; prefer reorganizing packages by business domain if possible. A custom strategy must be used consistently across the development environment, structural verification tests, and Spring Modulith runtime components that use the module model. Do not rely on a single test to conclude that every environment loads the same configuration.
 
-Nếu bài toán là thêm package **nằm ngoài package gốc ứng dụng**, `@Modulithic(additionalPackages = …)` trên lớp khởi động là một tùy chọn khác. Tùy chọn này bổ sung nơi tìm module; nó không có nghĩa gộp mọi package bên ngoài thành một module duy nhất.
+If the problem is adding packages **outside the application's root package**, `@Modulithic(additionalPackages = …)` on the main class is another option. This option adds places to look for modules; it does not merge all external packages into a single module.
 
-## 7. Kiểm chứng ranh giới sau khi phát hiện
+## 7. Verifying Boundaries After Detection
 
-Chỉ phát hiện đủ module chưa đảm bảo các module có quan hệ đúng. Thêm một bài test kiến trúc:
+Merely detecting all modules does not ensure they have valid relationships. Add an architecture test:
 
 ```java
 package com.example.shop;
@@ -428,30 +428,30 @@ class ModuleArchitectureTests {
 }
 ```
 
-Trong điều kiện mô hình mặc định (closed module), `verify()` kiểm tra những nhóm vấn đề quan trọng:
+Under the default model (closed modules), `verify()` checks critical issue categories:
 
-- **Phụ thuộc vòng:** ví dụ `order → inventory → order` là chu trình phụ thuộc tĩnh giữa các module.
-- **Truy cập vào API không được công bố:** ví dụ `order` import trực tiếp `inventory.internal.InventoryService`.
-- **Vi phạm `allowedDependencies`:** ví dụ `order` chỉ được phép phụ thuộc `inventory` nhưng lại gọi mã của `notification`.
-- **Các kiểm tra bổ sung do tích hợp phù hợp cung cấp**, chẳng hạn quy tắc của jMolecules nếu có mặt.
+- **Cyclic dependencies:** for example, `order → inventory → order` is a static dependency cycle between modules.
+- **Access to unexposed APIs:** for example, `order` directly imports `inventory.internal.InventoryService`.
+- **`allowedDependencies` violations:** for example, `order` is only allowed to depend on `inventory` yet calls code in `notification`.
+- **Additional checks provided by relevant integrations**, such as jMolecules rules if present.
 
-Để thấy sự khác biệt, xét hai cách dùng lớp tồn kho trong `order`:
+To see the difference, consider two ways of using inventory classes in `order`:
 
 ```java
-// HỢP LỆ theo ranh giới mặc định:
+// VALID under default boundaries:
 import com.example.shop.inventory.InventoryManagement;
 
-// VI PHẠM ranh giới mặc định nếu truy cập từ module khác:
+// VIOLATES default boundaries if accessed from another module:
 import com.example.shop.inventory.internal.InventoryService;
 ```
 
-Trong ví dụ phần 4, `InventoryService` có phạm vi package-private nên Java đã ngăn import từ bên ngoài. Nếu nó được khai báo `public`, Java vẫn có thể biên dịch lời gọi này, nhưng kiểm tra cấu trúc của Spring Modulith có thể phát hiện việc xâm nhập package nội bộ.
+In the section 4 example, `InventoryService` is package-private, so Java already prevents importing it from outside. If it were declared `public`, Java would still compile that call, whereas Spring Modulith's structural check can detect the intrusion into an internal package.
 
-**Điều cần nhớ:** `verify()` phân tích quan hệ phụ thuộc ở mức code. Nó không xác nhận giao dịch database đã commit, event đã được giao thành công, hay listener đã xử lý đúng. Những hành vi đó cần integration test và cơ chế đảm bảo giao sự kiện tương ứng.
+**Important to remember:** `verify()` analyzes dependency relationships at the code level. It does not confirm that database transactions committed, events were delivered successfully, or listeners handled them correctly. Those behaviors require integration tests and appropriate event delivery guarantees.
 
-### 7.1. Từ phát hiện module đến application events
+### 7.1. From Module Detection to Application Events
 
-Module `order` thường cần thông báo sự kiện “đơn hàng đã được tạo” cho `notification` hoặc `inventory` mà không gọi trực tiếp các implementation bên kia. Đặt sự kiện công khai trong package gốc `order`:
+The `order` module often needs to announce an "order created" event to `notification` or `inventory` without directly calling implementations on the other side. Place the public event in the `order` root package:
 
 ```java
 package com.example.shop.order;
@@ -461,7 +461,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Publisher của module `order` có thể phát sự kiện bằng `ApplicationEventPublisher`. Để không trùng với `OrderService` đã tạo ở phần 4, dùng bean `OrderEventsPublisher` riêng:
+A publisher in the `order` module can emit the event using `ApplicationEventPublisher`. To avoid colliding with `OrderService` created in section 4, use a separate `OrderEventsPublisher` bean:
 
 ```java
 package com.example.shop.order;
@@ -480,19 +480,19 @@ public class OrderEventsPublisher {
     }
 
     public void confirmOrder(UUID orderId) {
-        // Giả định thao tác nghiệp vụ xác nhận đơn hàng đã hoàn thành.
+        // Assumes the business operation of confirming the order has completed.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ```
 
-Module `notification` có thể đăng ký một listener nhận `OrderPlaced`. Module này chỉ cần biết **hợp đồng sự kiện công khai** của `order`. Nhờ Spring Modulith phát hiện được module nguồn và module nhận, ta có thể quan sát, kiểm thử và xác minh quan hệ giữa chúng.
+The `notification` module can register a listener to receive `OrderPlaced`. This module only needs to know `order`'s **public event contract**. Because Spring Modulith detects both the source module and the receiving module, we can observe, test, and verify the relationship between them.
 
-Ở đây `publishEvent(...)` chỉ minh họa cách phát sự kiện trong bộ nhớ. Nó **không tự đảm bảo** chạy sau commit, xử lý bất đồng bộ, retry hay lưu bền sự kiện. Để nhận sau commit có thể dùng `@TransactionalEventListener` hoặc `@ApplicationModuleListener` với cấu hình phù hợp; để chống mất sự kiện và hỗ trợ retry cần tìm hiểu thêm Event Publication Registry và hành vi giao dịch. Đây là các chủ đề tiếp theo của module học **SPRING_MODULITH_APPLICATION_EVENTS**.
+Here `publishEvent(...)` only illustrates in-memory event publishing. It **does not automatically guarantee** post-commit execution, asynchronous handling, retries, or durable event storage. To receive after commit, you can use `@TransactionalEventListener` or `@ApplicationModuleListener` with appropriate configuration; to prevent losing events and support retries, you need to learn the Event Publication Registry and transaction behavior. These are the next topics in the **SPRING_MODULITH_APPLICATION_EVENTS** learning module.
 
-### 7.2. Kiểm thử một module độc lập
+### 7.2. Testing a Module in Isolation
 
-Sau khi mô hình module được phát hiện, Spring Modulith hỗ trợ `@ApplicationModuleTest` để boot một phạm vi ứng dụng theo module:
+Once the module model is detected, Spring Modulith supports `@ApplicationModuleTest` to boot an application scope per module:
 
 ```java
 package com.example.shop.order;
@@ -505,51 +505,51 @@ class OrderModuleTests {
 
     @Test
     void bootsOrderModule() {
-        // Bổ sung assertion nghiệp vụ khi có service/repository thật.
+        // Add business assertions when real services/repositories are present.
     }
 }
 ```
 
-Mặc định, `@ApplicationModuleTest` sử dụng chế độ `STANDALONE`, nên các bean cần phụ thuộc vào module khác có thể phải được mock. Với ví dụ `OrderService` sử dụng `InventoryManagement`, bạn có thể mock giao diện này hoặc đổi chế độ bootstrap để đưa những module phụ thuộc cần thiết vào context. Điều này thể hiện một lợi ích khác của việc phát hiện module: có thể kiểm thử từng lát chức năng thay vì luôn khởi động toàn bộ ứng dụng.
+By default, `@ApplicationModuleTest` uses `STANDALONE` mode, so beans depending on other modules may need to be mocked. In the example where `OrderService` uses `InventoryManagement`, you can mock this interface or change the bootstrap mode to include the required dependent modules in the context. This demonstrates another benefit of module detection: you can test individual functional slices instead of always booting the entire application.
 
-## 8. Những lỗi thường gặp khi không thấy module như mong đợi
+## 8. Common Troubleshooting Cases When Modules Do Not Appear as Expected
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common Cause | How to Check/Fix |
 | --- | --- | --- |
-| Không thấy `order` trong danh sách | Package thực tế không nằm dưới package gốc được phân tích; hoặc chiến lược `explicitly-annotated` thiếu annotation | In `ApplicationModules`, kiểm tra `package` của `ShopApplication` và `package-info.java` |
-| Thấy `service`, `controller`, `repository` như module | Đặt package theo tầng kỹ thuật cấp một | Chuyển các tầng vào bên trong package nghiệp vụ `order`, `inventory`… |
-| Thấy module `common` không mong muốn | `common` là package con trực tiếp | Định nghĩa lại ranh giới shared code hoặc cấu hình chiến lược phù hợp |
-| `internal` bị module khác dùng được dù không hợp lệ | Lớp `public` vẫn được Java cho import | Chạy `ApplicationModules.of(...).verify()` và đổi hướng phụ thuộc sang API |
-| Test cấu trúc báo phụ thuộc vòng | Hai module import kiểu/bean của nhau trực tiếp hoặc gián tiếp | Tách hợp đồng API, xem lại ownership, cân nhắc sự kiện để giảm phụ thuộc |
-| `explicitly-annotated` làm biến mất module | Package cần nhận diện không có `@ApplicationModule` / annotation được hỗ trợ | Bổ sung annotation đúng package, kiểm tra cấu hình có được nạp |
-| Nhầm `order.internal` thành module độc lập | Đánh đồng mọi package con với module | Xem quy tắc direct subpackage; nested module là tính năng được công bố riêng |
-| Ứng dụng chạy được nhưng `verify()` thất bại | Runtime dependency injection không đồng nghĩa hợp lệ kiến trúc | Đọc chi tiết vi phạm, sửa import/hợp đồng phụ thuộc |
+| `order` missing from the list | Actual package is not under the analyzed root package; or `explicitly-annotated` strategy is missing the annotation | Print `ApplicationModules`, check the `package` of `ShopApplication` and `package-info.java` |
+| `service`, `controller`, `repository` appear as modules | Packages organized at the first level by technical layer | Move technical layers inside business packages like `order`, `inventory`, etc. |
+| Unwanted `common` module appears | `common` is a direct subpackage | Redefine shared code boundaries or configure an appropriate strategy |
+| `internal` is usable by other modules despite being invalid | `public` classes are still importable in Java | Run `ApplicationModules.of(...).verify()` and redirect dependencies to the API |
+| Architecture test reports cyclic dependencies | Two modules import each other's types/beans directly or indirectly | Split API contracts, review ownership, consider events to reduce coupling |
+| `explicitly-annotated` makes modules disappear | Package to be detected lacks `@ApplicationModule` / a supported annotation | Add the annotation to the proper package, verify the configuration is loaded |
+| Mistaking `order.internal` for an independent module | Equating every subpackage with a module | Review the direct-subpackage rule; nested modules are an explicitly declared feature |
+| Application runs, yet `verify()` fails | Runtime dependency injection does not mean architectural validity | Read violation details, fix imports/dependency contracts |
 
-Một chiến lược phát hiện tùy chỉnh hoặc việc loại một package ra khỏi mô hình cần được dùng có chủ đích: **một package bị bỏ khỏi mô hình không có nghĩa nó đã tuân thủ ranh giới module**. Những lớp còn nằm ngoài mô hình có thể không chịu cùng các quy tắc kiểm chứng liên module.
+A custom detection strategy or excluding a package from the model must be used intentionally: **a package excluded from the model does not mean it complies with module boundaries**. Classes remaining outside the model may not be subject to the same cross-module verification rules.
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Practice Exercise
 
-**Bối cảnh:** ứng dụng `com.example.booking` có các chức năng `reservation`, `payment` và `email`. Mỗi chức năng có API công khai và phần cài đặt nội bộ.
+**Context:** the `com.example.booking` application has `reservation`, `payment`, and `email` capabilities. Each capability has a public API and an internal implementation.
 
-1. **Dựng cây package:** Đặt `BookingApplication` trong `com.example.booking`; tạo ba package con cấp một `reservation`, `payment`, `email`; tạo `reservation.internal` để chứa repository. Hãy dự đoán tên module mà `ApplicationModules.of(BookingApplication.class)` phát hiện.
-2. **Quan sát mô hình:** Viết JUnit test in danh sách module và khẳng định ba tên dự đoán đều hiện diện. Thêm một lớp trong `payment.internal` rồi xem có thêm module thứ tư hay không.
-3. **Tạo lỗi kiến trúc có chủ đích:** Cho một lớp ở `reservation` import một lớp `public` thuộc `payment.internal`. Chạy `verify()` để quan sát vi phạm; sau đó chuyển lời gọi sang interface `payment.PaymentManagement` ở package gốc.
-4. **Đổi chiến lược:** Bật `explicitly-annotated`, chỉ khai báo `@ApplicationModule` cho `reservation` và `payment`. Quan sát module `email` còn xuất hiện không; sau đó bổ sung annotation cho nó và kiểm tra lại.
-5. **Liên hệ event:** Công bố kiểu `ReservationConfirmed` trong package gốc `reservation` và cho module `email` phụ thuộc vào kiểu sự kiện này. Giải thích tại sao listener không cần phụ thuộc trực tiếp vào repository nội bộ của `reservation`.
+1. **Build the package tree:** Place `BookingApplication` in `com.example.booking`; create three first-level subpackages `reservation`, `payment`, and `email`; create `reservation.internal` to hold repositories. Predict the module names detected by `ApplicationModules.of(BookingApplication.class)`.
+2. **Inspect the model:** Write a JUnit test printing the module list and asserting that all three predicted names are present. Add a class in `payment.internal` and check whether a fourth module appears.
+3. **Create an intentional architectural error:** Have a class in `reservation` import a `public` class from `payment.internal`. Run `verify()` to observe the violation; then switch the call to the `payment.PaymentManagement` interface in the root package.
+4. **Switch strategy:** Enable `explicitly-annotated`, declaring `@ApplicationModule` only on `reservation` and `payment`. Observe whether the `email` module still appears; then add the annotation to it and re-check.
+5. **Connect with events:** Expose a `ReservationConfirmed` type in the `reservation` root package and have the `email` module depend on this event type. Explain why the listener does not need to depend directly on `reservation`'s internal repository.
 
-Đáp án định hướng: bài 1 phát hiện ba module; bài 2 không tạo module mới cho `payment.internal`; bài 3 chỉ nên truy cập API hợp lệ; bài 4 chỉ chọn các package được đánh dấu khi cấu hình có hiệu lực; bài 5 đặt hợp đồng sự kiện tại API công khai giúp giao tiếp giữa module rõ ràng hơn.
+Guided answers: exercise 1 detects three modules; exercise 2 does not create a new module for `payment.internal`; exercise 3 should only access valid APIs; exercise 4 only selects annotated packages when the configuration takes effect; exercise 5 places the event contract in the public API, making inter-module communication clearer.
 
-## 10. Các nguyên tắc cần ghi nhớ
+## 10. Principles to Remember
 
-- Spring Modulith **tự phát hiện application module theo cấu trúc package**; mặc định mỗi package con trực tiếp của package chứa lớp ứng dụng Spring Boot là một module.
-- Các package con sâu hơn, như `order.internal`, thông thường là **nội bộ của module cha**. Có thể mở thêm named interface hoặc nested module khi thật sự cần.
-- Public API mặc định nằm ở **package gốc của module**. Kiểu `public` ở package nội bộ không vì thế trở thành API được phép dùng từ module khác.
-- `ApplicationModules.of(Application.class)` tạo mô hình để quan sát; `modules.verify()` phát hiện phụ thuộc vòng, truy cập nội bộ và các giới hạn phụ thuộc đã khai báo.
-- Có thể chuyển sang `explicitly-annotated` hoặc tự xây dựng `ApplicationModuleDetectionStrategy` nếu quy tắc mặc định không phù hợp.
-- Phát hiện module tạo nền tảng để **publisher, listener và application event** giao tiếp qua hợp đồng công khai, giúp giảm phụ thuộc trong một ứng dụng Spring Boot.
+- Spring Modulith **auto-detects application modules from package structure**; by default, each direct subpackage of the Spring Boot application class's package is a module.
+- Deeper subpackages, such as `order.internal`, are normally **internal to the parent module**. Named interfaces or nested modules can be opened when truly necessary.
+- The public API resides by default in **the module's root package**. A `public` type in an internal package does not thereby become an API permitted for use by other modules.
+- `ApplicationModules.of(Application.class)` builds the model for inspection; `modules.verify()` detects cyclic dependencies, internal access, and violations of declared dependency restrictions.
+- You can switch to `explicitly-annotated` or build a custom `ApplicationModuleDetectionStrategy` if the default rule does not fit.
+- Module detection lays the groundwork for **publishers, listeners, and application events** to communicate through public contracts, helping reduce coupling within a Spring Boot application.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): mô hình application module, chiến lược phát hiện, API/nội bộ và named interface.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): quy tắc kiểm tra phụ thuộc.
-- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): cách khởi động và kiểm thử một module.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module model, detection strategies, API/internals, and named interfaces.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): dependency verification rules.
+- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): how to boot and test a module.

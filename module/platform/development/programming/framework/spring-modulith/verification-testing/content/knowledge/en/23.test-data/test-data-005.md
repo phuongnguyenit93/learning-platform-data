@@ -1,75 +1,75 @@
-# Định danh ổn định cho event và entity
+# Stable Identifiers for Events and Entities
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và CI quality gate để tránh phụ thuộc sai, hồi quy.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verify Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; practice `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Vấn đề: cùng một đơn, nhiều ID — ID nào cần giữ ổn định?
+## 1. The Problem: One Order, Many IDs — Which Ones Must Stay Stable?
 
-Một đơn hàng `orders` có `orderId = A`. Khi đặt thành công, module phát `OrderPlaced` với `eventId = E1`. Broker gửi sự kiện cho `billing` hai lần vì lần giao đầu chưa được xác nhận. Nếu consumer dựa vào **eventId ổn định** của cùng sự kiện, nó có thể nhận diện lần giao thứ hai là bản lặp và không ghi hai khoản thanh toán.
+An order in `orders` has `orderId = A`. When placed successfully, the module emits `OrderPlaced` with `eventId = E1`. The broker delivers the event to `billing` twice because the first delivery was unacknowledged. If the consumer relies on a **stable `eventId`** for the same event, it can recognize the second delivery as a duplicate and avoid recording two payments.
 
-Nhưng nếu bên gửi tạo `UUID.randomUUID()` **mỗi lần gửi lại** cùng sự kiện, bản giao lại có thể mang `eventId = E2`. Consumer tưởng đó là một sự kiện khác và dễ tạo side effect trùng. Ngược lại, nếu toàn bộ sự kiện của một đơn đều dùng `eventId = orderId`, hệ thống có thể nhầm `OrderPlaced` với `OrderCancelled` — hai sự kiện nghiệp vụ khác nhau, cùng thuộc một entity.
+However, if the sender calls `UUID.randomUUID()` **every time it re-sends** the same event, the redelivery carries `eventId = E2`. The consumer treats it as a new event and easily creates duplicate side effects. Conversely, if every event for an order uses `eventId = orderId`, the system might confuse `OrderPlaced` with `OrderCancelled` — two distinct business events belonging to the same entity.
 
-Trong test cũng có sai lầm tương tự:
+Tests suffer from the exact same mistakes:
 
-- Mỗi lần gọi fixture lại sinh `UUID.randomUUID()`, khiến `expectedEventId` không khớp event thực sự và log khó tái hiện.
-- Cả suite chia sẻ một UUID cố định cho mọi bản ghi trong cùng database, gây xung đột khóa khi chạy song song.
-- Test so sánh hai instance entity bằng toàn bộ field rồi kết luận chúng có cùng identity, trong khi state đã thay đổi.
-- Consumer test gửi “duplicate event” nhưng lại tạo eventId mới nên không thực sự kiểm idempotency.
-- `@ApplicationModuleTest` chỉ assert “đã phát event”, không đối chiếu `eventId`, `orderId` và correlation giữa input với output.
+- Calling a fixture invokes `UUID.randomUUID()` every time, causing `expectedEventId` to mismatch the real event and making logs hard to reproduce.
+- An entire suite shares one hardcoded UUID for every row in the same database, causing key collisions when running in parallel.
+- A test compares two entity instances across every field to conclude they share the same identity, even after state changed.
+- A consumer test sends a "duplicate event" yet generates a brand-new `eventId`, failing to test idempotency at all.
+- An `@ApplicationModuleTest` only asserts "an event was published", without checking `eventId`, `orderId`, and correlation between input and output.
 
-**Mục tiêu học tập:** xác định rõ **định danh nào phải giống nhau và định danh nào phải khác nhau** giữa các entity, command, event, lần gửi lại và test scenarios.
+**Learning goal:** clearly distinguish **which identifiers must stay the same and which must differ** across entities, commands, events, redeliveries, and test scenarios.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `entity/aggregate ID`, `event ID`, `correlation ID`, `causation ID`, `idempotency key` và transport message ID.
-2. Tạo fixture có ID ổn định để assertions và báo cáo CI có thể tái hiện, nhưng không gây collision giữa các test DB.
-3. Viết Java/JUnit tests chứng minh ID của entity được giữ nguyên, event có identity riêng và payload của cùng logical event không đổi khi redelivery.
-4. Thử consumer chống duplicate delivery; hiểu vì sao dedup in-memory khác với unique constraint và transaction trong production.
-5. Dùng `@ApplicationModuleTest` và `PublishedEvents` kiểm event ID, entity ID và correlation đúng hợp đồng module.
-6. Đưa kiểm thử định danh vào unit, event, DB/integration và architectural quality gates mà không truy cập package `internal` của module khác.
+1. Distinguish `entity/aggregate ID`, `event ID`, `correlation ID`, `causation ID`, `idempotency key`, and transport message ID.
+2. Create fixtures with stable IDs so assertions and CI reports are reproducible, without causing DB test collisions.
+3. Write Java/JUnit tests proving entity IDs stay constant, events carry their own identities, and the payload of a logical event does not change on redelivery.
+4. Test consumer deduplication against duplicate delivery; understand why in-memory dedup differs from production unique constraints and transactions.
+5. Use `@ApplicationModuleTest` and `PublishedEvents` to verify event ID, entity ID, and correlation against the module contract.
+6. Integrate identity tests into unit, event, DB/integration, and architectural quality gates without touching another module's `internal` package.
 
-## 2. Bản đồ các loại định danh
+## 2. Map of Identifier Types
 
-Các loại ID thường xuất hiện đồng thời trong hệ thống event-driven:
+These ID types commonly appear side by side in event-driven systems:
 
-| Định danh | Đối tượng sở hữu | Khi nào giữ nguyên? | Khi nào cần ID mới? |
+| Identifier | Owner | When does it stay the same? | When is a new ID needed? |
 | --- | --- | --- | --- |
-| **Entity/aggregate ID** (`orderId`) | Aggregate `Order` của `orders` | Xuyên suốt vòng đời của **cùng một đơn** | Khi tạo một đơn hàng **khác** |
-| **Domain event ID** (`eventId`) | Một **logical event occurrence**, ví dụ `OrderPlaced` | Khi lưu, phát lại, giao lại **chính cùng sự kiện** | Khi phát sinh **sự kiện nghiệp vụ mới** |
-| **Correlation ID** (`correlationId`) | Một luồng/request/business workflow được theo dõi | Có thể giống nhau trong nhiều message của cùng luồng | Khi bắt đầu luồng mới theo quy ước trace |
-| **Causation ID** (`causationId`) | Liên kết sự kiện/hành động trực tiếp gây ra message hiện tại | Giữ dấu vết nguyên nhân của một event | Khi một event mới có nguyên nhân khác |
-| **Idempotency key** | Lệnh nghiệp vụ được caller yêu cầu thực hiện tối đa một lần về hiệu ứng | Khi **retry cùng một command** theo hợp đồng | Khi caller thật sự yêu cầu hành động mới |
-| **Transport message ID** | Broker hoặc tầng vận chuyển | Tùy broker; có thể không ổn định qua publish lại | Có thể khác với mỗi envelope/delivery |
-| **Publication/registry ID** | Hạ tầng theo dõi việc phát sự kiện, nếu có | Theo hợp đồng của registry | Không nên tự đồng nhất với `eventId` nghiệp vụ |
+| **Entity/aggregate ID** (`orderId`) | `Order` aggregate in `orders` | Across the entire lifecycle of the **same order** | When creating a **different** order |
+| **Domain event ID** (`eventId`) | One **logical event occurrence**, e.g., `OrderPlaced` | When storing, replaying, or redelivering **the exact same event** | When a **new business event** occurs |
+| **Correlation ID** (`correlationId`) | A tracked flow/request/business workflow | May stay the same across multiple messages in the same flow | When starting a new flow per tracing conventions |
+| **Causation ID** (`causationId`) | Links the event/action that directly caused the current message | Preserves the direct cause of an event | When a new event has a different direct cause |
+| **Idempotency key** | A business command requested by the caller to take effect at most once | When **retrying the same command** per contract | When the caller genuinely requests a new action |
+| **Transport message ID** | Broker or transport layer | Depends on broker; may not survive republishing | May differ per envelope/delivery |
+| **Publication/registry ID** | Infrastructure tracking event publication, if present | Per the registry's contract | Should not be conflated with business `eventId` |
 
-**Không coi các ID này tương đương chỉ vì cùng kiểu `UUID`.** Hai giá trị có thể tình cờ giống nhau trong một fixture nhưng mang ý nghĩa khác hẳn.
+**Never treat these IDs as equivalent simply because they share the `UUID` type.** Two values may happen to match in a contrived fixture while carrying entirely different semantics.
 
-### 2.1. Một timeline minh họa
+### 2.1. An Illustrative Timeline
 
 ```text
 Client command:
   orderId = O1, correlationId = C1, idempotencyKey = K1
 
-orders tạo đơn:
+orders creates order:
   Entity Order(id = O1)
 
-orders phát OrderPlaced:
+orders publishes OrderPlaced:
   eventId = E1, orderId = O1, correlationId = C1
 
-Broker giao OrderPlaced lần 1:
+Broker delivers OrderPlaced attempt #1:
   eventId = E1, orderId = O1
 
-Broker giao lại đúng event:
-  eventId = E1, orderId = O1       <- không tạo E2
+Broker redelivers the exact same event:
+  eventId = E1, orderId = O1       <- do NOT mint E2
 
-orders xử lý yêu cầu hủy trong một workflow:
+orders handles a cancellation request in another workflow:
   OrderCancelled(eventId = E2, orderId = O1, correlationId = C2)
 
-Một đơn mới:
-  Order(id = O2)                   <- khác O1
+A new order:
+  Order(id = O2)                   <- distinct from O1
 ```
 
-`E1` và `E2` khác nhau vì chúng đại diện **hai sự kiện**. `O1` được giữ nguyên vì cả hai sự kiện đều nói về **cùng một đơn**. `C1` và `C2` có thể giống hoặc khác nhau tùy cách định nghĩa workflow; không sử dụng correlation ID làm khóa duy nhất của event.
+`E1` and `E2` differ because they represent **two events**. `O1` stays constant because both events concern **the same order**. `C1` and `C2` may match or differ depending on workflow definitions; never use correlation ID as a unique event key.
 
 ```mermaid
 flowchart LR
@@ -82,14 +82,14 @@ flowchart LR
     AGG --> CXL["OrderCancelled\neventId E2 · orderId O1"]
 ```
 
-## 3. Ổn định trong test khác với duy nhất trong production
+## 3. Stability in Tests vs. Uniqueness in Production
 
-Cần phân biệt hai mục tiêu:
+Distinguish two goals:
 
-- **Determinism của test:** cùng scenario, cùng input, cùng generator giả lập → cùng ID dự kiến, để test dễ đọc và lỗi có thể tái hiện.
-- **Uniqueness của production:** hai entity/event mới không bị cấp trùng ID trong phạm vi nghiệp vụ, database hoặc messaging contract.
+- **Test determinism:** same scenario, same inputs, same fake generator → same expected IDs, keeping tests readable and failures reproducible.
+- **Production uniqueness:** two newly created entities/events never receive colliding IDs within business, database, or messaging scope.
 
-Một bộ UUID hằng trong **unit test độc lập** thường phù hợp:
+A set of constant UUIDs in **isolated unit tests** is usually ideal:
 
 ```java
 static final UUID ORDER_ID = UUID.fromString(
@@ -100,32 +100,32 @@ static final UUID CORRELATION_ID = UUID.fromString(
         "33333333-3333-3333-3333-333333333333");
 ```
 
-Nhưng không dùng `EVENT_ID` đó cho **mọi logical event** được ghi vào cùng bảng dedup/outbox; khi đó các sự kiện thật khác nhau sẽ bị coi là trùng.
+Never reuse that same `EVENT_ID` for **every distinct logical event** inserted into the same dedup/outbox table; otherwise genuinely different events would appear as duplicates.
 
-### 3.1. Chọn ID theo loại test
+### 3.1. Choosing IDs by Test Type
 
-| Loại test | Chiến lược ID nên cân nhắc | Lý do |
+| Test type | ID strategy to consider | Reason |
 | --- | --- | --- |
-| Unit test thuần | UUID hằng có tên ý nghĩa | Assertions rõ, không có xung đột DB |
-| Unit test nhiều sự kiện | Một UUID **riêng cho mỗi logical event** | Chứng minh phân biệt event occurrences |
-| `@ApplicationModuleTest` một event | Generator giả lập trả `EVENT_ID` cố định | Kiểm event do service thật phát có ID mong đợi |
-| Consumer duplicate test | **Cùng eventId và cùng payload** cho hai lần giao | Thực sự kiểm replay/dedup |
-| Consumer nhiều event hợp lệ | ID khác cho mỗi event, có thể cùng correlation | Không nhầm cùng workflow với cùng event |
-| DB integration test chạy song song | ID dành riêng từng test, hoặc schema/container tách biệt | Tránh va chạm khóa chính/cleanup |
-| Event publication registry/outbox test | ID và trạng thái publication theo contract thực | Kiểm transaction/retry, không tự áp đặt ID framework |
-| Property-based test | Generator/seed có thể tái hiện hoặc lưu input lỗi | Điều tra được một counterexample |
+| Pure unit test | Named constant UUIDs | Clear assertions, no DB collisions |
+| Multi-event unit test | A **distinct UUID per logical event** | Proves event occurrences are distinguished |
+| Single-event `@ApplicationModuleTest` | Fake generator returning fixed `EVENT_ID` | Checks event published by real service has expected ID |
+| Consumer duplicate test | **Same `eventId` and same payload** across two deliveries | Truly exercises replay/dedup |
+| Multi-valid-event consumer test | Distinct ID per event; may share correlation | Avoids conflating same workflow with same event |
+| Parallel DB integration test | Per-test IDs, or isolated schemas/containers | Prevents primary-key/cleanup collisions |
+| Event publication registry/outbox test | Publication IDs and states per real contract | Verifies transactions/retries without imposing custom IDs on framework |
+| Property-based test | Reproducible generator/seed or saved failing input | Enables investigating a counterexample |
 
-**Một ID cố định không sai.** Sai là dùng nó ở **phạm vi quá rộng** hoặc cho đối tượng mà nó không đại diện.
+**A fixed ID is not wrong.** What is wrong is using it at **too broad a scope** or for an object it does not represent.
 
-### 3.2. Định danh có nghĩa không đồng nghĩa business key
+### 3.2. Meaningful Identity Is Not the Same as a Business Key
 
-`orderId` là identity của entity; `sku` là mã sản phẩm, `customerId` là identity của khách hàng, `requestId` có thể là ID của một attempt. Dùng `sku` làm khóa dedup event là sai vì nhiều đơn có thể mua cùng SKU.
+`orderId` is the entity's identity; `sku` is a product code, `customerId` is a customer's identity, and `requestId` may identify a single attempt. Using `sku` as an event dedup key is wrong because multiple orders can purchase the same SKU.
 
-Đối với aggregate, hai lần đọc cùng đơn có thể trả object Java khác địa chỉ bộ nhớ hoặc khác một số field theo version. Chúng vẫn nói về cùng entity khi có cùng `orderId`. Ngược lại, hai đơn có cùng SKU và quantity không phải cùng một entity nếu `orderId` khác nhau.
+For an aggregate, reading the same order twice may return Java objects at different memory addresses or with different versioned fields. They still refer to the same entity when they share `orderId`. Conversely, two orders with identical SKU and quantity are not the same entity if their `orderId` differs.
 
-## 4. Thiết kế API/event mẫu với identity rõ ràng
+## 4. Designing Sample APIs/Events with Explicit Identities
 
-Giả sử Spring Boot app ở package `com.example.shop`, gồm:
+Suppose a Spring Boot app in package `com.example.shop` contains:
 
 ```text
 src/main/java/com/example/shop/
@@ -153,9 +153,9 @@ src/test/java/com/example/shop/
 └── billing/BillingOrderConsumerTest.java
 ```
 
-Theo quy ước thông thường của Spring Modulith, `orders`, `inventory` và `billing` là các application module từ các package con trực tiếp của ứng dụng. `inventory.StockQuery` và `orders.OrderPlaced` là API module được công bố nếu chính sách dependency cho phép; không đi qua `inventory.internal` chỉ để setup dữ liệu test.
+By typical Spring Modulith conventions, `orders`, `inventory`, and `billing` are application modules from direct subpackages of the application root. `inventory.StockQuery` and `orders.OrderPlaced` are published module APIs when dependency policy allows; never go through `inventory.internal` merely to set up test data.
 
-### 4.1. Command mang identity của đơn và correlation
+### 4.1. Command Carries Order Identity and Correlation
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -172,9 +172,9 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-`orderId` ở đây được caller gán theo hợp đồng minh họa; ở project khác, server có thể cấp ID sau khi nhận command. `correlationId` dùng để theo dõi một luồng, **chưa phải idempotency key**. Ví dụ record chưa tự validate để application service kiểm input trước mọi side effect.
+`orderId` here is caller-assigned per this illustrative contract; in another project, the server might mint the ID after receiving the command. `correlationId` tracks a flow and is **not yet an idempotency key**. The example record does not self-validate so the application service checks inputs before any side effects.
 
-### 4.2. Entity/aggregate giữ identity riêng
+### 4.2. Entity/Aggregate Keeps Its Own Identity
 
 `src/main/java/com/example/shop/orders/Order.java`:
 
@@ -198,9 +198,9 @@ public record Order(UUID id, String sku, int quantity) {
 }
 ```
 
-Để giữ ví dụ ngắn, `Order` ở đây là một **immutable domain snapshot**. Trong ứng dụng thật, aggregate có thể là class mutable, chứa state machine, aggregate version, repository/JPA mapping và business methods. Định danh nghiệp vụ vẫn là `id`; không nên suy rằng `record.equals(...)` (so toàn bộ components) chính là định nghĩa identity của một entity khi state thay đổi.
+To keep the example concise, `Order` here is an **immutable domain snapshot**. In a real application, an aggregate may be a mutable class containing a state machine, aggregate version, repository/JPA mapping, and business methods. Business identity remains `id`; never infer that `record.equals(...)` (comparing all components) defines entity identity once state mutates.
 
-### 4.3. Event có ID riêng và tham chiếu orderId
+### 4.3. Event Has Its Own ID and References `orderId`
 
 `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
@@ -231,16 +231,16 @@ public record OrderPlaced(
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `eventId` nhận diện **một lần phát sinh sự kiện nghiệp vụ**, không phải đơn hàng.
-- `orderId` xác định aggregate có trạng thái liên quan đến event.
-- `correlationId` giúp liên kết những hoạt động thuộc cùng workflow/tracing.
-- `occurredAt` biểu diễn thời điểm nghiệp vụ/hành động tạo sự kiện. Khi redelivery, **không tự thay timestamp** vì đó vẫn là cùng logical event.
+- `eventId` identifies **one business event occurrence**, not the order.
+- `orderId` identifies the aggregate whose state relates to the event.
+- `correlationId` links activities belonging to the same workflow/trace.
+- `occurredAt` captures the business/action timestamp when the event occurred. On redelivery, **never alter this timestamp** because it remains the same logical event.
 
-Đoạn event immutable giúp hạn chế thay payload sau khi publish, nhưng nó không tự xử lý transaction, retry hoặc schema evolution.
+Making the event immutable discourages payload mutation after publishing, though it does not by itself handle transactions, retries, or schema evolution.
 
-### 4.4. Giao thức module ngoài thông qua API
+### 4.4. Talking to External Modules Through APIs
 
 `src/main/java/com/example/shop/inventory/StockQuery.java`:
 
@@ -252,11 +252,11 @@ public interface StockQuery {
 }
 ```
 
-`orders` chỉ cần hỏi “còn hàng không?”; identity của bản ghi tồn kho, table/JPA implementation trong `inventory.internal` không cần xuất hiện ở command hoặc event `OrderPlaced`.
+`orders` only asks "is stock available?"; inventory record IDs and table/JPA implementations in `inventory.internal` never need to appear in commands or `OrderPlaced`.
 
-## 5. Tách trách nhiệm cấp event ID khỏi service
+## 5. Separating Event ID Generation from the Service
 
-Một lỗi thường gặp là tạo UUID trực tiếp ở nhiều nơi, khiến unit test phải dự đoán random value hoặc mock static call. Cách thiết kế dễ kiểm thử hơn là **inject generator**.
+A common mistake is calling `UUID.randomUUID()` inline in many places, forcing unit tests to guess random values or mock static methods. A more testable design **injects a generator**.
 
 `src/main/java/com/example/shop/orders/EventIdGenerator.java`:
 
@@ -271,7 +271,7 @@ interface EventIdGenerator {
 }
 ```
 
-Port lưu đơn do `orders` sở hữu:
+Order persistence port owned by `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -316,7 +316,7 @@ public class OrderPlacementService {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(command.correlationId(), "correlationId");
 
-        // Constructor kiểm orderId, sku và quantity trước external call.
+        // Constructor checks orderId, sku, and quantity before external calls.
         Order order = new Order(
                 command.orderId(), command.sku(), command.quantity());
 
@@ -340,11 +340,11 @@ public class OrderPlacementService {
 }
 ```
 
-Service này minh họa **identity và đường đi của event**, không phải một production implementation hoàn chỉnh. Việc lưu thành công nhưng publish thất bại có thể gây mất event; transaction/outbox/event publication registry cần được thiết kế nếu hệ thống yêu cầu đảm bảo giao sự kiện. Cũng **chưa có idempotency khi caller gửi cùng command hai lần**: nếu cần, phải xây cơ chế chống trùng command và giữ/reuse logical event đã tạo.
+This service illustrates **event identity and flow**, not a complete production implementation. Succeeding at `save` while failing to `publish` can drop events; transactions/outbox/event publication registry must be designed when delivery guarantees are required. It also **lacks command idempotency when a caller submits the same command twice**: if needed, build command deduplication and retain/reuse the original logical event.
 
-### 5.1. Production generator và clock
+### 5.1. Production Generator and Clock
 
-Ví dụ cấu hình ở module `orders`:
+Example configuration in `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -369,9 +369,9 @@ class OrdersRuntimeConfiguration {
 }
 ```
 
-Trong production, mỗi **logical event mới** gọi generator để nhận ID mới. Nhưng khi một event đã được tạo và lưu/publish, **retry phải dùng lại sự kiện cùng `eventId`**, không gọi generator để thay ID của nó. UUID random là một chiến lược thông dụng, không bảo đảm tuyệt đối về mặt toán học hay giải quyết idempotency nghiệp vụ; uniqueness cần ràng buộc ở nơi lưu trữ tương ứng.
+In production, each **new logical event** calls the generator to receive a new ID. Once an event is created and persisted/published, **retries must reuse the event with the same `eventId`**, rather than calling the generator to mint a new ID. Random UUIDs are a common strategy, not a mathematical guarantee or a substitute for business idempotency; enforce uniqueness at the storage layer.
 
-## 6. Test fixture: ID cố định có tên, không ghép sai semantics
+## 6. Test Fixtures: Named Fixed IDs Without Mixing Semantics
 
 `src/test/java/com/example/shop/orders/OrderIdentityFixtures.java`:
 
@@ -407,17 +407,17 @@ final class OrderIdentityFixtures {
 }
 ```
 
-Đặc điểm của fixture:
+Characteristics of this fixture:
 
-1. Tên constants làm rõ **loại ID**, không chỉ ghi `ID1`/`ID2`.
-2. `ORDER_ID`, `EVENT_ID`, `CORRELATION_ID` khác nhau để một assert sai field bị phát hiện.
-3. Fixture mang một payload event nhất quán với command và thời gian đã chọn.
-4. Mỗi lần gọi `placedEvent()` tạo object mới nhưng biểu diễn **cùng logical event** — điều này thích hợp cho test redelivery.
-5. Các constants này phù hợp với test thuần hoặc test một event. Không sử dụng `EVENT_ID` cho tất cả sự kiện riêng biệt trong cùng database.
+1. Constant names clarify the **ID role**, rather than generic `ID1`/`ID2`.
+2. `ORDER_ID`, `EVENT_ID`, and `CORRELATION_ID` differ so any assertion checking the wrong field is caught immediately.
+3. The fixture holds an event payload consistent with the command and chosen timestamp.
+4. Every call to `placedEvent()` creates a new object representing the **same logical event** — ideal for testing redelivery.
+5. These constants suit unit tests or single-event tests. Never reuse `EVENT_ID` for multiple distinct events in the same database.
 
-### 6.1. Có nên tạo UUID deterministic từ tên scenario?
+### 6.1. Should You Derive Deterministic UUIDs from Scenario Names?
 
-Khi có nhiều ca test nhưng vẫn muốn dữ liệu dễ tái hiện:
+When you have many test cases yet still want reproducible data:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -430,19 +430,19 @@ static UUID stableIdFor(String scenarioKey) {
 }
 ```
 
-Ví dụ `stableIdFor("ORD-PLACED-001:event")` khác `stableIdFor("ORD-PLACED-002:event")` nếu keys khác và không bị collision. Đây là cách tạo **fixture IDs deterministic**, không mặc định là chiến lược identity production. Team phải bảo đảm namespace/scenario keys là duy nhất trong phạm vi test; hàm này không xử lý việc một logical event thực sự được tạo lại khi retry.
+For example, `stableIdFor("ORD-PLACED-001:event")` differs from `stableIdFor("ORD-PLACED-002:event")` when keys are distinct and non-colliding. This is a technique for **deterministic fixture IDs**, not a default production identity strategy. Teams must keep scenario/namespace keys unique within test scope; this helper does not solve re-creating logical events on retry.
 
-Nếu test dùng random IDs, hãy lưu chúng trong biến và log khi lỗi:
+If a test uses random IDs, capture them in variables and log them on failure:
 
 ```java
 UUID orderId = UUID.randomUUID();
 UUID eventId = UUID.randomUUID();
-// Dùng cùng các biến này xuyên suốt Given, When, Then.
+// Reuse these exact variables across Given, When, and Then.
 ```
 
-Không gọi `UUID.randomUUID()` lần thứ hai trong phần `Then` để so sánh với ID đã tạo ở `When`.
+Never call `UUID.randomUUID()` a second time in `Then` to compare against an ID created in `When`.
 
-## 7. JUnit unit test: chứng minh ba loại ID không bị đánh tráo
+## 7. JUnit Unit Test: Proving Three ID Types Are Never Swapped
 
 `src/test/java/com/example/shop/orders/OrderIdentityTest.java`:
 
@@ -494,19 +494,19 @@ class OrderIdentityTest {
 }
 ```
 
-Test xác minh:
+What this test verifies:
 
-- `orderId` của entity được lưu bằng `orderId` từ command.
-- `OrderPlaced.orderId` tham chiếu entity đó, **không** bị dùng nhầm `eventId`.
-- `eventId` do generator cấp, khác orderId và correlationId.
-- `occurredAt` lấy từ `Clock.fixed`; không phụ thuộc tốc độ máy local/CI.
-- Object mà service trả về chính là event đã publish trong ví dụ đơn giản này.
+- The persisted entity's `orderId` equals `orderId` from the command.
+- `OrderPlaced.orderId` references that entity, **never** mistakenly using `eventId`.
+- `eventId` is supplied by the generator and differs from `orderId` and `correlationId`.
+- `occurredAt` comes from `Clock.fixed`, independent of local/CI machine speed.
+- The object returned by the service matches the published event in this simple example.
 
-**Không test điều ngẫu nhiên như `assertNotEquals(UUID.randomUUID(), event.eventId())`.** Nó không chứng minh generator tuân theo contract và khiến test khó giải thích.
+**Never write non-deterministic assertions like `assertNotEquals(UUID.randomUUID(), event.eventId())`.** That proves nothing about the generator contract and makes failures opaque.
 
-### 7.1. Kiểm việc tạo event mới cấp ID mới
+### 7.1. Verifying New Events Receive New IDs
 
-Một generator test có thể trả chuỗi ID dự kiến:
+A test generator can yield a sequence of predictable IDs:
 
 ```java
 UUID firstId = UUID.fromString(
@@ -518,11 +518,11 @@ var ids = new java.util.ArrayDeque<>(List.of(firstId, secondId));
 EventIdGenerator eventIds = ids::removeFirst;
 ```
 
-Khi có **hai hành động nghiệp vụ mới hợp lệ** và hai entity khác nhau, test có thể assert event thứ nhất nhận `firstId`, event thứ hai nhận `secondId`; cả hai có thể chia sẻ một correlationId nếu thuộc cùng workflow. Không dùng test này để suy rằng gọi lại cùng command phải phát event mới — **retry command** là một yêu cầu idempotency riêng.
+Given **two new valid business actions** and two distinct entities, a test can assert the first event receives `firstId` and the second receives `secondId`; both may share a `correlationId` if part of the same workflow. Never use this test to claim re-sending the exact same command should emit a new event — **command retry** is a separate idempotency requirement.
 
-### 7.2. Event ID không đổi trong redelivery
+### 7.2. Event ID Remains Unchanged Across Redelivery
 
-Một test đơn giản về semantics:
+A simple semantic check:
 
 ```java
 @Test
@@ -537,17 +537,17 @@ void replayOfTheSameLogicalEventKeepsItsIdentity() {
 }
 ```
 
-Đoạn trên là **một phương thức bổ sung trong `OrderIdentityTest`**, dùng cùng imports JUnit. Nó chỉ chứng minh fixture biểu diễn hai bản giao của cùng event. Nó **chưa chứng minh consumer chống side effect trùng** — cần test ở mục tiếp theo.
+This is **an additional method inside `OrderIdentityTest`**, sharing the same JUnit imports. It only proves the fixture models two deliveries of the same event. It **does not yet prove the consumer prevents duplicate side effects** — that requires the tests in the next section.
 
-## 8. Consumer dedup: ID ổn định phải đi cùng một hiệu ứng ổn định
+## 8. Consumer Deduplication: A Stable ID Must Yield a Stable Effect
 
-Giả sử `billing` phản ứng với `orders.OrderPlaced`. Vì `OrderPlaced` là kiểu công bố trong package gốc của `orders`, module `billing` có thể dùng qua hợp đồng nếu policy cho phép.
+Suppose `billing` reacts to `orders.OrderPlaced`. Because `OrderPlaced` is published in the root package of `orders`, `billing` can consume it through the contract when policy allows.
 
-**Yêu cầu:** cùng một event được giao lại có thể được xử lý nhiều lần về mặt nhận message, nhưng **side effect nghiệp vụ không được ghi lặp**.
+**Requirement:** redelivering the same event may invoke message reception multiple times, yet **business side effects must not be applied repeatedly**.
 
-### 8.1. Một port mô tả hiệu ứng idempotent
+### 8.1. A Port Describing Idempotent Effects
 
-Code production tối giản của `billing`:
+Minimal production code for `billing`:
 
 ```java
 package com.example.shop.billing;
@@ -572,9 +572,9 @@ final class BillingOrderConsumer {
 }
 ```
 
-`BillingEffects` là một **hợp đồng**: implementation production phải thực hiện dedup và side effect an toàn. Đoạn trên là consumer thuần Java, **chưa phải** listener Spring được đăng ký bằng `@ApplicationModuleListener` hay broker; phần wiring và transaction tùy thiết kế thực tế.
+`BillingEffects` is a **contract**: the production implementation must perform deduplication and safe side effects. This snippet is a plain Java consumer, **not yet** a Spring listener registered with `@ApplicationModuleListener` or a broker; wiring and transactions depend on real design.
 
-### 8.2. Fake in-memory đủ kiểm semantics trong unit test
+### 8.2. An In-Memory Fake Suffices for Unit-Testing Semantics
 
 `src/test/java/com/example/shop/billing/BillingOrderConsumerTest.java`:
 
@@ -660,19 +660,19 @@ class BillingOrderConsumerTest {
 }
 ```
 
-Test thứ nhất dùng **hai object mang cùng eventId và cùng payload**; đây mới là duplicate delivery. Test thứ hai phát hiện sự cố **cùng ID nhưng payload thay đổi**, một tình huống nguy hiểm nếu retry tự tạo event mới hoặc đường serialization/migration không giữ được hợp đồng.
+The first test uses **two objects carrying the same `eventId` and same payload** — genuine duplicate delivery. The second test catches **same ID with altered payload**, a dangerous failure mode if retries regenerate events or serialization/migration paths violate the contract.
 
-**Giới hạn quan trọng:** `RecordingEffects` chỉ dùng `HashMap` và `ArrayList`, không thread-safe, không chống race giữa nhiều instance và không giải quyết crash recovery. Nó chỉ minh họa **ý nghĩa identity trong test**. Không lấy fake này làm giải pháp exactly-once production.
+**Critical limitation:** `RecordingEffects` uses only `HashMap` and `ArrayList`; it is neither thread-safe nor safe across multiple instances, and handles no crash recovery. It purely illustrates **identity semantics in tests**. Never treat this fake as a production exactly-once solution.
 
-### 8.3. Đừng dùng orderId thay eventId để dedup mọi event
+### 8.3. Never Use `orderId` Instead of `eventId` to Dedup Every Event
 
-Một đơn có thể phát nhiều event hợp lệ: `OrderPlaced(E1, O1)`, `OrderCancelled(E2, O1)`. Dedup theo `orderId` sẽ có nguy cơ chặn nhầm `OrderCancelled`. Ngược lại, nếu có **hai `OrderPlaced` khác `eventId` nhưng cùng `orderId`**, consumer event-level dedup sẽ xem là **hai sự kiện khác nhau**. Quy tắc “mỗi đơn chỉ đặt một lần” phải được bảo vệ bằng **business/idempotency constraint**, không chỉ bằng event dedup.
+One order can legitimately emit multiple events: `OrderPlaced(E1, O1)` and `OrderCancelled(E2, O1)`. Deduping by `orderId` risks accidentally dropping `OrderCancelled`. Conversely, if **two `OrderPlaced` events arrive with different `eventId`s for the same `orderId`**, event-level dedup treats them as **two distinct events**. A rule like "each order is placed once" must be protected by **business/idempotency constraints**, not event dedup alone.
 
-## 9. Production dedup cần database và transaction
+## 9. Production Deduplication Needs a Database and Transactions
 
-Trong hệ thống có nhiều consumer instances hoặc broker giao lại message, một `Set<UUID>` trong bộ nhớ không đủ. Một phương án thường gặp là dùng bảng `processed_events` có unique key theo **consumer name + event ID**.
+In systems with multiple consumer instances or broker redeliveries, an in-memory `Set<UUID>` is insufficient. A common pattern uses a `processed_events` table keyed uniquely by **consumer name + event ID**.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -684,28 +684,28 @@ CREATE TABLE processed_events (
 );
 ```
 
-Nếu nhiều consumer khác nhau dùng cùng event, `consumer_name` giúp mỗi consumer có tập receipt riêng. `payload_digest` là một tùy chọn để kiểm tra retry với cùng eventId nhưng nội dung khác. Dự án cần định nghĩa thuật toán canonicalization/hash và contract versioning rõ ràng; không tự so hash của dữ liệu serialization không ổn định rồi coi là chuẩn.
+When different consumers subscribe to the same event, `consumer_name` gives each consumer its own receipt set. `payload_digest` is optional for detecting retries with the same `eventId` but altered content. Projects must define explicit canonicalization/hashing and contract versioning rather than comparing hashes of unstable serialized bytes.
 
-### 9.1. Atomic operation, không phải hai thao tác rời
+### 9.1. One Atomic Operation, Not Two Separate Steps
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```text
 BEGIN TRANSACTION
-  1. Thử ghi receipt (consumer, eventId) với unique constraint.
-  2. Nếu receipt mới:
-       thực hiện business side effect của event.
-     Nếu receipt đã tồn tại:
-       đối chiếu payload theo policy, không ghi side effect lần nữa.
+  1. Attempt to insert receipt (consumer, eventId) under unique constraint.
+  2. If receipt is new:
+       execute the event's business side effect.
+     If receipt already exists:
+       compare payload per policy; do not apply side effect again.
 COMMIT
 
-Nếu side effect thất bại:
-  ROLLBACK receipt cùng side effect trong một transaction.
+If side effect fails:
+  ROLLBACK both receipt and side effect in the same transaction.
 ```
 
-Đây là **pseudocode giao dịch**, không phải đoạn SQL thực thi trực tiếp. Cách xử lý unique conflict và trạng thái transaction phụ thuộc driver/database/ORM. Quan trọng là receipt và side effect **phải cùng ranh giới atomicity thích hợp**. Nếu đánh dấu đã xử lý rồi commit trước khi thực hiện side effect, một crash ở giữa có thể khiến message bị bỏ vĩnh viễn.
+This is **transactional pseudocode**, not directly executable SQL. Unique-conflict handling and transaction states depend on your driver/database/ORM. Crucially, the receipt and side effect **must share an appropriate atomicity boundary**. If you commit the receipt before executing the side effect, a crash in between permanently drops the message.
 
-Ví dụ thao tác insert có điều kiện trên PostgreSQL:
+Example conditional insert in PostgreSQL:
 
 ```sql
 INSERT INTO processed_events (
@@ -716,23 +716,23 @@ INSERT INTO processed_events (
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ```
 
-Ứng dụng phải kiểm số row được insert, xem trường hợp `0` là duplicate, và thực hiện side effect trong **cùng transaction**. Không gọi logic thanh toán hai lần chỉ vì có hai message envelopes. Với side effect bên ngoài DB (ví dụ gọi payment gateway), cần hợp đồng idempotency của hệ thống ngoài, outbox/inbox hoặc một workflow đáng tin; transaction DB đơn lẻ không làm một HTTP call trở nên atomic.
+The application must inspect the inserted row count, treat `0` as a duplicate, and execute side effects within the **same transaction**. Never charge payment twice simply because two message envelopes arrived. For side effects outside the DB (such as calling a payment gateway), rely on external idempotency contracts, outbox/inbox patterns, or durable workflows; a local DB transaction alone cannot make an external HTTP call atomic.
 
-### 9.2. Không đồng nhất “được giao ít nhất một lần” với “hiệu ứng đúng một lần”
+### 9.2. Do Not Equate "At-Least-Once Delivery" with "Exactly-Once Effect"
 
-Broker có thể giao một message nhiều lần trong mô hình at-least-once. Mục tiêu thực tế thường là **effectively-once business effect** bằng dedup/idempotency, không khẳng định network có exactly-once delivery. Test cần kiểm:
+Brokers can deliver a message multiple times under at-least-once semantics. The practical goal is **effectively-once business effects** via dedup/idempotency, not claiming the network provides exactly-once delivery. Tests should verify:
 
-1. Giao cùng event hai lần vẫn chỉ áp dụng một side effect.
-2. Một sự kiện khác có eventId khác vẫn được xử lý.
-3. Trường hợp xử lý lỗi được retry và không bị đánh dấu hoàn tất sai thời điểm.
-4. Hai consumer cạnh tranh cùng event không vượt unique/transaction boundary.
-5. Payload cùng eventId bị thay đổi được xử lý theo chính sách rõ, không bị nuốt im lặng.
+1. Delivering the same event twice applies only one side effect.
+2. A different event with a different `eventId` is still processed.
+3. Failed processing is retried and never prematurely marked complete.
+4. Two consumers racing on the same event cannot bypass the unique/transaction boundary.
+5. Altered payloads sharing an `eventId` follow explicit conflict policy rather than being silently swallowed.
 
-## 10. Idempotency của command là một bài toán khác
+## 10. Command Idempotency Is a Distinct Problem
 
-`correlationId` thường giúp trace nhiều hoạt động. Nó **không tự làm lệnh idempotent**. Nếu API cần chống client retry đặt hàng hai lần, hãy định nghĩa `idempotencyKey` tách biệt.
+`correlationId` commonly traces activities across a flow. It **does not make a command idempotent**. If an API must prevent client retries from placing an order twice, define a separate `idempotencyKey`.
 
-Ví dụ conceptual request:
+Conceptual request example:
 
 ```text
 POST /orders
@@ -740,33 +740,33 @@ Idempotency-Key: K1
 Correlation-ID: C1
 Body: { orderId: O1, sku: SKU-001, quantity: 2 }
 
-Retry cùng yêu cầu:
-Idempotency-Key: K1   <- giữ nguyên
+Retry of the same request:
+Idempotency-Key: K1   <- unchanged
 Body: { orderId: O1, sku: SKU-001, quantity: 2 }
 ```
 
-Điều cần bảo vệ:
+What must be protected:
 
-- Hai request **cùng key, cùng nội dung** được xử lý như cùng logical command theo policy; không tạo hai Order hoặc hai OrderPlaced mới.
-- Nếu **cùng key nhưng payload khác**, phải có chính sách từ chối xung đột hoặc xác nhận hợp lệ, không lặng lẽ coi như request cũ.
-- Nếu caller gửi yêu cầu nghiệp vụ **mới**, cần key mới, kể cả có chung correlation/workflow.
-- Sau crash/retry, phải có trạng thái bền vững để trả lại hoặc khôi phục kết quả cũ. Một local `HashMap` không đủ.
+- Two requests with the **same key and same body** are treated as one logical command per policy; never create two `Order`s or two new `OrderPlaced` events.
+- If the **same key carries a different payload**, apply an explicit conflict-rejection or validation policy instead of silently treating it as the earlier request.
+- If a caller sends a **new** business request, it needs a new key even when sharing correlation/workflow IDs.
+- After crashes/retries, durable state must return or recover the previous result. A local `HashMap` is not enough.
 
-Service `OrderPlacementService` ở mục 5 **không có lớp idempotency**: gọi `place(command)` hai lần không mặc định an toàn. Để test idempotency command, bổ sung một port/service/DB unique key và test double/repository thật theo business contract. Không nên sửa fixture để hai lần gọi tình cờ tạo cùng `eventId` rồi coi như đã giải quyết.
+`OrderPlacementService` in Section 5 **has no idempotency layer**: calling `place(command)` twice is not inherently safe. To test command idempotency, add a port/service/DB unique key and test against doubles/real repositories per business contract. Never tweak fixtures so two calls accidentally mint the same `eventId` and pretend idempotency is solved.
 
-| Tình huống lặp | Khóa phù hợp để nhận diện | Phép kiểm chính |
+| Repetition scenario | Key suited for recognition | Primary check |
 | --- | --- | --- |
-| Retry cùng HTTP command | `idempotencyKey` (và payload fingerprint theo policy) | Không tạo business effect hai lần |
-| Broker giao lại cùng logical event | `eventId` + consumer scope | Consumer side effect không nhân đôi |
-| Hai event khác cùng một đơn | **Hai event IDs riêng** cùng `orderId` | Không bị gộp sai thành một event |
-| Nhiều event trong cùng workflow | `correlationId` có thể chung | Theo dõi luồng, không dùng để dedup |
-| Đọc entity sau khi state đổi | `orderId` giữ nguyên | Cùng entity qua các version |
+| Retry of same HTTP command | `idempotencyKey` (plus payload fingerprint per policy) | Never apply business effect twice |
+| Broker redelivery of same logical event | `eventId` + consumer scope | Consumer side effect not duplicated |
+| Two distinct events on one order | **Two distinct event IDs** sharing `orderId` | Not erroneously merged into one event |
+| Multiple events in one workflow | Shared `correlationId` | Traces flow; never used for dedup |
+| Reading entity after state changes | `orderId` stays constant | Same entity across versions |
 
-## 11. `@ApplicationModuleTest`: assert ID trên event do service thật publish
+## 11. `@ApplicationModuleTest`: Asserting IDs on Events Published by the Real Service
 
-Unit test đã kiểm trực tiếp service. Với Spring Modulith, dùng `@ApplicationModuleTest` để xác minh Spring context, dependency wiring và event publication trong phạm vi module `orders`.
+Unit tests already exercised the service directly. With Spring Modulith, use `@ApplicationModuleTest` to verify Spring context, dependency wiring, and event publication within `orders` module scope.
 
-### 11.1. Test-only beans có generator và clock cố định
+### 11.1. Test-Only Beans with Fixed Generator and Clock
 
 `src/test/java/com/example/shop/orders/OrderEventIdentityTestConfig.java`:
 
@@ -812,9 +812,9 @@ class OrderEventIdentityTestConfig {
 }
 ```
 
-Các bean này chỉ dùng trong test scope. Khi dự án có sẵn nhiều beans, mock definitions hoặc cấu hình theo profile, cần chọn cách replace/`@Primary` phù hợp phiên bản Spring Boot và tránh ambiguity. Generator cố định này **chỉ hợp với scenario tạo một event**; test nhiều event cần generator tạo danh sách IDs khác nhau.
+These beans belong strictly to test scope. When a project already defines multiple beans, mock definitions, or profile-specific configs, choose bean-replacement/`@Primary` mechanics appropriate for your Spring Boot version to avoid ambiguity. This fixed generator **suits single-event scenarios only**; multi-event tests need a generator yielding distinct IDs.
 
-### 11.2. Module test sử dụng `PublishedEvents`
+### 11.2. Module Test Using `PublishedEvents`
 
 `src/test/java/com/example/shop/orders/OrderModuleEventIdentityTest.java`:
 
@@ -857,45 +857,45 @@ class OrderModuleEventIdentityTest {
 }
 ```
 
-`PublishedEvents` là công cụ test của Spring Modulith để quan sát event do application phát ra. `anySatisfy` ở đây chứng minh **tồn tại một event đúng identity/payload**, chưa chứng minh chỉ có duy nhất một event. Nếu business contract yêu cầu **đúng một** event, phải thêm assertion đếm events theo API phù hợp phiên bản thư viện.
+`PublishedEvents` is Spring Modulith's test utility for observing events emitted by the application. `anySatisfy` here proves **an event with matching identity/payload exists**, not that there is only a single event. When the business contract demands **exactly one** event, add a count assertion using the API compatible with your library version.
 
-**Quan trọng:** tạo `OrderIdentityFixtures.placedEvent()` rồi assert event đó có ID đúng **không chứng minh service đã phát sự kiện**. Test trên gọi `OrderPlacementService.place(...)` trước, sau đó kiểm events được framework thu thập.
+**Crucial point:** calling `OrderIdentityFixtures.placedEvent()` and asserting that fixture has the right ID **does not prove the service published the event**. The test above invokes `OrderPlacementService.place(...)` first, then inspects events captured by the framework.
 
-### 11.3. Khi listener dùng `@ApplicationModuleListener`
+### 11.3. When Listeners Use `@ApplicationModuleListener`
 
-Spring Modulith có `@ApplicationModuleListener` cho việc xử lý sự kiện theo module, thường gắn với xử lý bất đồng bộ và transaction event publication. Điều này làm phát sinh một số khác biệt:
+Spring Modulith provides `@ApplicationModuleListener` for module event handling, commonly paired with asynchronous execution and transactional event publication. This introduces key differences:
 
-- Test publisher chỉ chứng minh event đã được **phát**, không chứng minh listener đã **commit side effect**.
-- Nếu listener xử lý sau commit, test chạy trong transaction chưa commit có thể chưa kích hoạt thời điểm mong đợi.
-- Retry publication trong cơ chế tin cậy cần giữ identity nghiệp vụ của cùng logical event, nhưng ID nội bộ của publication registry không mặc nhiên là `eventId` trong payload.
-- Test delivery/consumer cần một điều kiện hoàn thành quan sát được với timeout, không dựa vào `Thread.sleep(...)` cố định.
+- Publisher tests only prove the event was **published**, not that listeners **committed side effects**.
+- Because listeners often trigger after commit, a test running inside an uncommitted transaction may never observe the expected execution timing.
+- Publication retries in reliability infrastructure preserve the logical event's business identity, while internal publication-registry IDs are not automatically the payload's `eventId`.
+- Delivery/consumer tests require an observable completion condition with a timeout rather than fixed `Thread.sleep(...)`.
 
-Với tích hợp có database, broker hoặc listener transactional, bổ sung integration tests theo semantics thực tế của Spring Modulith/DB dùng trong project.
+For integrations with databases, brokers, or transactional listeners, write integration tests reflecting the real Spring Modulith/DB semantics used in the project.
 
-## 12. DB identity: JPA-generated và application-assigned không như nhau
+## 12. DB Identity: JPA-Generated vs. Application-Assigned Are Not the Same
 
-Định danh entity có thể được cấp ở nhiều nơi:
+Entity identities can be assigned in several places:
 
-| Cách cấp ID | Điểm cần nhớ khi test |
+| ID assignment strategy | Testing consideration |
 | --- | --- |
-| Caller tạo `orderId` trước khi gửi command | Có thể assert đúng ID trước/sau persistence; backend phải enforce uniqueness |
-| Service tạo UUID khi tạo entity | Inject generator hoặc lấy ID từ kết quả rồi dùng lại trong assertions |
-| JPA `@GeneratedValue` từ DB | ID có thể chỉ có sau persist/flush; không giả định bằng UUID fixture đã chọn |
-| Business key như `orderNumber` | Có thể có constraint duy nhất nhưng không nhất thiết là primary/entity ID |
-| Composite key | Cần giữ ổn định toàn bộ thành phần identity và kiểm tenant/scope |
+| Caller supplies `orderId` in command | Can assert exact ID before/after persistence; backend must enforce uniqueness |
+| Service generates UUID when creating entity | Inject generator or capture the returned ID to reuse in assertions |
+| JPA `@GeneratedValue` from DB | ID may appear only after persist/flush; never assume a hardcoded fixture UUID |
+| Business key like `orderNumber` | May have a unique constraint without being the primary/entity ID |
+| Composite key | Keep all identity components stable and check tenant/scope boundaries |
 
-Nếu JPA cấp ID, test kiểu này thường sai về ý nghĩa:
+When JPA assigns IDs, tests like this are semantically broken:
 
 ```java
-// Không nên với ID do DB thực sự sinh ngẫu nhiên/sequence.
+// Wrong when the DB genuinely generates random/sequence IDs.
 assertEquals(FIXED_ORDER_ID, savedEntity.getId());
 ```
 
-Thay vào đó kiểm `getId()` đã được cấp và dùng **chính ID đó** đọc lại entity, hoặc mock/inject đúng generator nếu contract yêu cầu ID biết trước. Với JPA, chú ý trạng thái managed/detached, flush và transaction; hai instance cùng ID không đồng nghĩa `==` hoặc mọi field đều giống nhau.
+Instead, assert that `getId()` was assigned and use **that assigned ID** to read the entity back, or mock/inject a generator if the contract expects a predetermined ID. With JPA, watch out for managed/detached state, flushing, and transactions; two instances with the same ID do not imply `==` or identical mutable fields.
 
-### 12.1. Bảng thử unique event ID
+### 12.1. Table for Testing Unique Event IDs
 
-Ví dụ schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE orders (
@@ -913,81 +913,81 @@ CREATE TABLE order_outbox (
 );
 ```
 
-`orders.id` và `order_outbox.event_id` là **hai không gian định danh khác nhau**. Một đơn có thể có nhiều sự kiện/outbox rows; không đặt unique constraint đơn thuần trên `order_id` ở bảng outbox nếu nghiệp vụ cho phép nhiều loại event cho cùng order.
+`orders.id` and `order_outbox.event_id` are **two separate identity spaces**. One order can produce multiple events/outbox rows; never put a naive unique constraint on `order_id` in the outbox table if the domain allows multiple event types per order.
 
-Một DB test cần kiểm:
+A DB test should verify:
 
-1. Insert event mới `E1` cho order `O1` thành công.
-2. Insert lần thứ hai cùng `E1` bị từ chối bởi unique constraint hoặc được xử lý bằng logic upsert/idempotency đúng hợp đồng.
-3. Event hợp lệ khác `E2` cho cùng `O1` được chấp nhận nếu business rules cho phép.
-4. Đọc lại payload của `E1` thấy cùng `orderId`, event type và thời gian như lúc tạo.
-5. Các row của test khác không bị ảnh hưởng bởi cleanup.
+1. Inserting a new event `E1` for order `O1` succeeds.
+2. A second insert with the same `E1` is rejected by the unique constraint or handled via contract-compliant upsert/idempotency logic.
+3. Another valid event `E2` for the same `O1` succeeds when business rules allow.
+4. Reading back `E1`'s payload shows the exact `orderId`, event type, and timestamp as created.
+5. Rows belonging to other tests are untouched by cleanup.
 
-Đây là **schema ví dụ**: thiết kế thực tế có thể dùng event publication registry của Spring Modulith, một outbox riêng, event store hoặc broker, với database/migration khác. Không tạo bảng minh họa chỉ để “thay thế” hạ tầng tin cậy đã có trong project.
+This is an **example schema**: real designs may use Spring Modulith's event publication registry, a custom outbox, an event store, or a broker, with different databases/migrations. Never create an illustrative table to "replace" reliability infrastructure already present in the project.
 
-### 12.2. Test database duplicate với một key có chủ đích
+### 12.2. Testing Database Duplicates with an Intentional Key
 
-Đối với `processed_events`, dữ liệu tối thiểu để kiểm duplicate là **cùng consumer_name và cùng event_id** được insert hai lần. Để kiểm hai consumer độc lập, dùng **cùng event_id nhưng consumer_name khác nhau**; primary key kép trong ví dụ cho phép mỗi consumer nhận event một lần.
+For `processed_events`, minimal data to test duplicates is the **same `consumer_name` and same `event_id`** inserted twice. To test two independent consumers, use the **same `event_id` with different `consumer_name`s**; the composite primary key in the example allows each consumer to process the event once.
 
-Đừng dùng hai UUID random khác nhau trong negative duplicate test — điều đó không đi vào nhánh unique conflict. Ngược lại, khi test hai event khác nhau, không dùng cùng eventId vì sẽ kích hoạt lỗi ngoài mục tiêu.
+Never use two random UUIDs in a negative duplicate test — that never enters the unique-conflict branch. Conversely, when testing two distinct events, never reuse the same `eventId`, which triggers an unintended conflict.
 
-### 12.3. Cleanup và chạy song song
+### 12.3. Cleanup and Parallel Execution
 
-Nếu nhiều integration tests chia sẻ DB và đều dùng `EVENT_ID` hằng, chúng có thể FAIL do duplicate dù code production đúng. Giải pháp tùy phạm vi:
+If multiple integration tests share a DB and all reuse a constant `EVENT_ID`, they can FAIL with duplicates even when production code is right. Solutions by scope:
 
-- Mỗi test có ID riêng hoặc namespace riêng; lưu ID thật để assertions dùng nhất quán.
-- Dùng transaction rollback hoặc cleanup theo đúng các ID đã tạo.
-- Dùng schema/container riêng khi cần isolation mạnh.
-- Không cho test A phụ thuộc vào bản ghi event/receipt do test B tạo.
-- Đừng `DELETE FROM processed_events` toàn bảng khi có test khác đang chạy đồng thời.
+- Give each test its own ID or namespace; capture real IDs so assertions stay consistent.
+- Use transaction rollback or targeted cleanup by created IDs.
+- Use isolated schemas/containers when strong isolation is required.
+- Never let Test A depend on event/receipt rows inserted by Test B.
+- Never run whole-table `DELETE FROM processed_events` while other tests execute concurrently.
 
-Nếu việc test idempotency yêu cầu **cố ý lặp ID**, chỉ lặp trong **cùng scenario đã được cô lập**, không chia sẻ tùy tiện giữa các scenarios.
+When idempotency testing requires **intentional ID repetition**, repeat only within **the same isolated scenario**, never leaking across scenarios.
 
-## 13. Mối quan hệ giữa event ID, timestamp, version và ordering
+## 13. Relationship Between Event ID, Timestamp, Version, and Ordering
 
-Định danh và thứ tự là hai khái niệm khác nhau. UUID không mặc định cho biết event nào xảy ra trước:
+Identity and ordering are two distinct concepts. A UUID does not inherently tell you which event happened first:
 
-- `eventId` nhận diện sự kiện.
-- `occurredAt` ghi thời điểm được tạo theo đồng hồ nghiệp vụ; hai event có thể có cùng timestamp hoặc clock lệch.
-- `aggregateVersion` (nếu dự án dùng) có thể mô tả thứ tự cập nhật **trong phạm vi một aggregate**.
-- Sequence/offset của broker có thể mô tả thứ tự ở partition hoặc subscription cụ thể, không thay thế entity identity.
+- `eventId` identifies the event.
+- `occurredAt` records creation time on the business clock; two events can share a timestamp or experience clock skew.
+- `aggregateVersion` (if used) captures update ordering **within a single aggregate**.
+- Broker sequence/offset captures ordering within a specific partition or subscription, without replacing entity identity.
 
-Khi test ordering, hãy dùng dữ liệu có **thứ tự rõ** và assertion tương ứng, ví dụ cùng orderId `O1` nhưng version 3 và 4, không chỉ dựa vào UUID lớn/nhỏ hoặc thứ tự phần tử trong `HashMap`.
+When testing ordering, use data with **explicit ordering** and matching assertions — for example, same `orderId` `O1` with versions 3 and 4 — rather than relying on UUID sorting or `HashMap` iteration order.
 
-### 13.1. Test payload không được thay khi retry
+### 13.1. Testing That Payloads Stay Unchanged on Retry
 
-Nếu cùng `eventId` được gửi lại nhưng `occurredAt` mới hoặc quantity bị đổi, đó không còn là một bản sao nguyên vẹn của event ban đầu. Một consumer có thể cần phát hiện xung đột payload để điều tra thay vì âm thầm coi là duplicate hợp lệ.
+If the same `eventId` is redelivered with a new `occurredAt` or a changed quantity, it is no longer a faithful copy of the original event. A consumer may need to detect payload conflicts for investigation rather than silently treating it as a valid duplicate.
 
-Với sự kiện immutable/serialized, hãy phân biệt:
+For immutable/serialized events, distinguish:
 
-1. **Redelivery:** cùng logical event, giữ ID và dữ liệu nghiệp vụ.
-2. **Schema evolution:** một representation mới của cùng event có thể thêm field optional/version; policy so sánh cần có canonicalization/compatibility rõ.
-3. **Correction event:** một sự kiện nghiệp vụ mới sửa kết quả cũ, có **eventId mới** và quan hệ causation/correlation thích hợp.
+1. **Redelivery:** same logical event, preserving ID and business data.
+2. **Schema evolution:** a newer representation of the same event may add optional fields/versions; comparison policies need explicit canonicalization/compatibility rules.
+3. **Correction event:** a new business event correcting an earlier result, carrying a **new `eventId`** and proper causation/correlation links.
 
-Đừng phát lại một event bằng cách tạo `new OrderPlaced(UUID.randomUUID(), ..., Instant.now())` nếu mục tiêu là retry sự kiện cũ.
+Never replay an event by calling `new OrderPlaced(UUID.randomUUID(), ..., Instant.now())` when the intent is retrying an existing event.
 
-## 14. Những lỗi identity dễ gặp trong test data
+## 14. Common Identity Mistakes in Test Data
 
-| Triệu chứng | Sai ở đâu? | Cách sửa |
+| Symptom | What is wrong? | Fix |
 | --- | --- | --- |
-| Assert dùng `UUID.randomUUID()` mới trong phần Then | Expected ID khác ID đã tạo | Lưu ID vào fixture/biến và dùng lại |
-| Mọi OrderPlaced có `eventId = orderId` | Trộn event identity và entity identity | Cấp eventId riêng cho mỗi logical event |
-| Retry cùng event lại tạo eventId mới | Consumer không phát hiện duplicate | Lưu/reuse event object hoặc payload/ID gốc |
-| Consumer dedup bằng correlationId | Nhiều event cùng workflow bị bỏ nhầm | Dedup theo eventId + consumer scope |
-| Consumer dedup bằng orderId cho mọi loại event | Event sau của cùng order bị bỏ | Dùng eventId; business uniqueness quản lý riêng |
-| Hai logical events khác nhau dùng chung fixture EVENT_ID trong một DB test | Unique conflict ngoài mục tiêu | Cấp hai IDs riêng, deterministic theo scenario |
-| Test duplicate dùng hai IDs random | Không thật sự kiểm redelivery | Dùng cùng ID và cùng payload |
-| `assertSame` cho entity sau khi query từ DB | Hai Java instances có thể khác | So `orderId`/business state cần thiết |
-| So event timestamp với `Instant.now()` lần hai | Không deterministic | Inject `Clock.fixed` và lưu expected instant |
-| Test xử lý event trùng với một `HashSet` rồi gọi đó là exactly once production | Chưa kiểm concurrency/crash/DB | Unique receipt + transaction + integration tests |
-| Test JPA tự gán fixed ID khi DB dùng `@GeneratedValue` | Không theo contract persistence | Assert ID được cấp rồi dùng chính ID đó |
-| Không xét hai message cùng ID nhưng payload khác | Duplicate suppression che dữ liệu lỗi | Xác định collision/conflicting payload policy |
-| SQL cleanup xóa toàn bộ outbox/processed events | Gây ảnh hưởng test khác | Cleanup theo IDs của scenario/isolation |
-| Event fixture import entity JPA nội bộ module khác | Coupling và lộ implementation | Dùng hợp đồng event/DTO công bố |
+| Assertion calls `UUID.randomUUID()` again in `Then` | Expected ID differs from created ID | Store ID in fixture/variable and reuse it |
+| Every `OrderPlaced` sets `eventId = orderId` | Conflates event identity with entity identity | Assign distinct `eventId` per logical event |
+| Retrying the same event mints a new `eventId` | Consumer cannot detect duplicates | Persist/reuse original event object or payload/ID |
+| Consumer dedups by `correlationId` | Distinct events in the same workflow get dropped | Dedup by `eventId` + consumer scope |
+| Consumer dedups by `orderId` across all event types | Later events for the same order get dropped | Use `eventId`; enforce business uniqueness separately |
+| Two distinct logical events share fixture `EVENT_ID` in one DB test | Unintended unique conflict | Assign two distinct, scenario-deterministic IDs |
+| Duplicate test uses two random IDs | Never exercises redelivery | Reuse exact same ID and same payload |
+| `assertSame` on entity after DB query | Two Java instances can differ | Compare `orderId`/relevant business state |
+| Comparing event timestamp against a second `Instant.now()` | Non-deterministic | Inject `Clock.fixed` and keep expected instant |
+| Test dedups with a `HashSet` and calls it production exactly-once | Fails to test concurrency/crashes/DB | Unique receipts + transactions + integration tests |
+| JPA test asserts a hardcoded ID when DB uses `@GeneratedValue` | Breaks persistence contract | Assert an ID was generated and reuse that ID |
+| Ignores two messages with same ID but different payload | Duplicate suppression hides corrupt data | Define explicit collision/conflicting-payload policy |
+| SQL cleanup truncates entire outbox/processed events table | Breaks concurrent tests | Clean up by scenario IDs or isolate database |
+| Event fixture imports another module's internal JPA entity | Coupling and implementation leakage | Use published event contracts/DTOs |
 
-## 15. Tôn trọng kiến trúc Spring Modulith trong thiết kế identity
+## 15. Respecting Spring Modulith Architecture in Identity Design
 
-`orders` sở hữu `Order`, `OrderPlaced` và quy tắc gán `orderId`/`eventId` của mình. `billing` có thể nhận `OrderPlaced` qua public API của `orders`, nhưng **không cần** truy cập `orders.internal.OrderJpaRepository` để xác nhận một sự kiện đã được xử lý.
+`orders` owns `Order`, `OrderPlaced`, and its `orderId`/`eventId` assignment rules. `billing` can receive `OrderPlaced` through `orders`'s public API, without needing access to `orders.internal.OrderJpaRepository` to confirm an event was processed.
 
 Structural test:
 
@@ -1006,25 +1006,25 @@ class ModuleArchitectureTest {
 }
 ```
 
-Kiểm chứng này khác hoàn toàn với test ID:
+This verification is completely distinct from ID tests:
 
-- `ApplicationModules.verify()` kiểm **quan hệ dependency/module API** ở mức tĩnh, không cần seed `Order` hay event payload.
-- `OrderIdentityTest` kiểm **identity semantics** của service và test fixtures.
-- `@ApplicationModuleTest` kiểm Spring wiring và việc **publish event** qua module.
-- Consumer test kiểm **duplicate delivery → không duplicate side effect**.
-- Database/integration tests kiểm uniqueness, transaction, outbox/inbox và concurrency thực.
+- `ApplicationModules.verify()` checks static **dependencies/module APIs**, needing no seeded `Order` or event payloads.
+- `OrderIdentityTest` checks **identity semantics** of services and test fixtures.
+- `@ApplicationModuleTest` checks Spring wiring and **publishing events** within a module.
+- Consumer tests check **duplicate delivery → no duplicate side effects**.
+- Database/integration tests check real uniqueness, transactions, outbox/inbox, and concurrency.
 
-Không mở rộng `@NamedInterface` cho cả package JPA nội bộ hoặc thay `@ApplicationModule(allowedDependencies = ...)` chỉ để test truy cập repository dễ hơn. Nếu cần chung data fixtures giữa build subprojects, tổ chức chúng ở **test source set/test-scoped artifact**, không biến chúng thành API production.
+Never widen `@NamedInterface` over an entire internal JPA package or loosen `@ApplicationModule(allowedDependencies = ...)` solely to let tests reach repositories easily. If build subprojects must share data fixtures, place them in **test source sets/test-scoped artifacts**, never turning them into production APIs.
 
-### 15.1. Một negative architectural probe
+### 15.1. A Negative Architectural Probe
 
-Trên branch thử nghiệm, tạo kiểu `public` ở `orders.internal` và để production code của `billing` import trực tiếp. Với default module API policy, Java có thể compile nhưng `ApplicationModules.verify()` phải FAIL nếu các module đều được phát hiện đúng.
+On a test branch, create a `public` type in `orders.internal` and make `billing` production code import it directly. Under the default module API policy, Java may compile while `ApplicationModules.verify()` must FAIL if modules are properly detected.
 
-Sửa lại qua event contract `orders.OrderPlaced` hoặc một public API nhỏ đã được review. **Không merge mã vi phạm**. Phép thử này chứng minh architectural gate hoạt động, còn test duplicate delivery chứng minh identity/runtimes behavior hoạt động — hai mục tiêu khác nhau.
+Fix it to use the `orders.OrderPlaced` event contract or a small reviewed public API. **Never merge violating code**. This probe proves the architectural gate works, whereas duplicate-delivery tests prove identity/runtime behavior works — two distinct objectives.
 
-## 16. CI: identity tests là behavioral gate bên cạnh structural gate
+## 16. CI: Identity Tests Are a Behavioral Gate Alongside the Structural Gate
 
-Một pipeline đáng tin không chỉ chạy `verify()`, mà phải thực thi những test về ID và khả năng redelivery:
+A trustworthy pipeline runs not only `verify()`, but also tests covering IDs and redelivery handling:
 
 ```mermaid
 flowchart TD
@@ -1042,113 +1042,113 @@ flowchart TD
     DB -->|"FAIL"| F
 ```
 
-Với dự án **Maven Wrapper**:
+With **Maven Wrapper**:
 
 ```bash
-# Kiểm riêng architectural test.
+# Run architectural test separately.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy JUnit suite trong vòng đời dự án.
+# Run JUnit suite in project lifecycle.
 ./mvnw -B verify
 ```
 
-Với dự án **Gradle Wrapper** có `useJUnitPlatform()`:
+With **Gradle Wrapper** with `useJUnitPlatform()` enabled:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-`mvn verify` chỉ chạy integration tests `*IT` nếu Maven Failsafe/lifecycle tương ứng đã được cấu hình; Gradle `check` cần được nối với custom `integrationTest` task nếu có. Chọn đúng project chứa tests trong dự án nhiều Maven/Gradle build modules.
+`mvn verify` runs `*IT` integration tests only if Maven Failsafe/matching lifecycle plugins are configured; Gradle `check` needs custom `integrationTest` tasks wired in if present. Select the right subproject containing tests in multi-module Maven/Gradle builds.
 
-### 16.1. Khi test fail, báo cáo phải giúp tái hiện identity
+### 16.1. When Tests Fail, Reports Must Make Identities Reproducible
 
-Giữ JUnit XML/HTML reports và log có kiểm soát. Với mỗi failure nên ghi:
+Retain JUnit XML/HTML reports and controlled logs. For each failure, record:
 
-- Tên scenario, test class, commit/version và JDK/build tool.
-- `orderId`, `eventId`, `correlationId` **của fixture test**, khi không chứa thông tin nhạy cảm.
-- Sự kiện nào là **logical event mới** và message nào là **duplicate delivery**.
-- Expected vs actual payload/IDs, số side effects.
-- Database constraint, transaction hoặc retry policy liên quan.
-- Lệnh tái hiện và kết quả sau sửa.
+- Scenario name, test class, commit/version, and JDK/build tool.
+- Test fixture `orderId`, `eventId`, and `correlationId` when free of sensitive data.
+- Which event is a **new logical event** and which message is a **duplicate delivery**.
+- Expected vs. actual payloads/IDs and side-effect counts.
+- Relevant database constraints, transactions, or retry policies.
+- Reproduction command and post-fix result.
 
-Không cần log toàn bộ payload chứa thông tin khách hàng, secrets hoặc event cá nhân thật. Test IDs giả có tên ý nghĩa và report theo scenario giúp chẩn đoán mà không làm lộ dữ liệu nhạy cảm.
+Avoid logging full payloads containing customer info, secrets, or real personal events. Meaningfully named synthetic test IDs and scenario-focused reports enable diagnosis without exposing sensitive data.
 
-### 16.2. Kiểm hai loại “âm tính” không giống nhau
+### 16.2. Distinguish Two Very Different "Negative" Checks
 
-| Phép thử | Khi thiết kế đúng, JUnit ra sao? |
+| Test | When designed properly, what does JUnit report? |
 | --- | --- |
-| Giao cùng event hai lần, assert billing chỉ ghi một lần | **PASS** |
-| Cùng eventId nhưng payload khác, assert consumer từ chối | **PASS** |
-| Hai event khác ID, assert hai side effects hợp lệ | **PASS** nếu business contract yêu cầu |
-| Cố ý thêm dependency từ `billing` tới `orders.internal` | **`ModuleArchitectureTest` FAIL**, CI FAIL |
-| Consumer bỏ dedup và ghi billing hai lần | **`BillingOrderConsumerTest` FAIL**, CI FAIL |
+| Deliver same event twice; assert billing records once | **PASS** |
+| Same `eventId` with altered payload; assert consumer rejects | **PASS** |
+| Two events with distinct IDs; assert two valid side effects | **PASS** when required by business contract |
+| Intentionally add dependency from `billing` to `orders.internal` | **`ModuleArchitectureTest` FAILS**, CI FAILS |
+| Consumer drops dedup and bills twice | **`BillingOrderConsumerTest` FAILS**, CI FAILS |
 
-Đừng nhầm “negative input test PASS khi từ chối đúng” với “cố ý tạo architectural violation để xác nhận gate FAIL”.
+Do not confuse "negative input test PASSES when rejecting properly" with "introducing an intentional architectural violation to confirm the gate FAILS".
 
-## 17. Bài thực hành: thiết kế ID ổn định từ producer đến consumer
+## 17. Hands-On Exercise: Designing Stable IDs from Producer to Consumer
 
-**Bối cảnh:** `ShopApplication` có các module `orders`, `inventory`, `billing`; `orders` phát `OrderPlaced` như ví dụ. Dùng Maven hoặc Gradle theo project thật.
+**Context:** `ShopApplication` with modules `orders`, `inventory`, and `billing`; `orders` publishes `OrderPlaced` as in the examples. Use Maven or Gradle per your real project.
 
-### Phần A — Lập ma trận identity
+### Part A — Build an Identity Matrix
 
-1. Ghi rõ định nghĩa và chủ sở hữu của `orderId`, `eventId`, `correlationId`.
-2. Bổ sung `idempotencyKey` cho command nếu API nghiệp vụ yêu cầu chống retry; không dùng correlationId thay thế.
-3. Vẽ hai lần delivery của **cùng event**: ID/payload nào giữ nguyên?
-4. Vẽ event `OrderCancelled` cho **cùng order**: ID nào phải khác?
-5. Ghi một quy tắc rõ: identity của entity không được suy từ eventId, correlationId không dùng làm khóa dedup.
+1. Document definitions and owners for `orderId`, `eventId`, and `correlationId`.
+2. Add `idempotencyKey` to commands if the business API requires retry protection; never substitute `correlationId`.
+3. Diagram two deliveries of the **same event**: which IDs/payload fields remain identical?
+4. Diagram an `OrderCancelled` event for the **same order**: which ID must differ?
+5. Write down an explicit rule: entity identity must never be derived from `eventId`, and `correlationId` must never serve as a dedup key.
 
-### Phần B — Xây unit fixture deterministic
+### Part B — Build Deterministic Unit Fixtures
 
-1. Tạo constants `ORDER_ID`, `EVENT_ID`, `CORRELATION_ID` khác nhau.
-2. Tạo `PlaceOrderCommand` và `OrderPlaced` fixtures nhất quán.
-3. Inject `EventIdGenerator` trả ID cố định và `Clock.fixed` vào `OrderPlacementService`.
-4. Assert ID của Order được lưu trùng command ID; event ID khác order ID và correlation ID.
-5. Gọi fixture event hai lần; assert hai object là hai instances nhưng có cùng logical event identity và payload.
+1. Define distinct constants `ORDER_ID`, `EVENT_ID`, and `CORRELATION_ID`.
+2. Build consistent `PlaceOrderCommand` and `OrderPlaced` fixtures.
+3. Inject a fixed-ID `EventIdGenerator` and `Clock.fixed` into `OrderPlacementService`.
+4. Assert the saved `Order`'s ID matches the command ID, while `eventId` differs from both `orderId` and `correlationId`.
+5. Call the event fixture twice; assert the two objects are distinct Java instances representing the same logical event identity and payload.
 
-### Phần C — Test module/event và duplicate delivery
+### Part C — Module/Event and Duplicate-Delivery Testing
 
-1. Viết `@ApplicationModuleTest` trong package `orders`; import test-only config có `StockQuery` stub và generator/clock.
-2. Gọi service thật; dùng `PublishedEvents` kiểm `eventId`, `orderId`, `correlationId` và timestamp.
-3. Tạo consumer `billing` hoặc fake `BillingEffects`; gửi **cùng event** hai lần.
-4. Assert một side effect; tạo cùng eventId nhưng thay quantity và kiểm chính sách phát hiện conflict.
-5. Bổ sung một **event khác** có eventId khác; xác nhận không bị bỏ nhầm chỉ vì cùng correlation.
+1. Write an `@ApplicationModuleTest` in the `orders` package; import test-only config with `StockQuery` stub, generator, and clock.
+2. Invoke the real service; use `PublishedEvents` to verify `eventId`, `orderId`, `correlationId`, and timestamp.
+3. Build a `billing` consumer or fake `BillingEffects`; deliver the **same event** twice.
+4. Assert a single side effect; then send the same `eventId` with an altered quantity and test the conflict-detection policy.
+5. Add a **different event** with a different `eventId`; confirm it is not erroneously ignored just because it shares the same `correlationId`.
 
-### Phần D — Database/CI quality gates
+### Part D — Database/CI Quality Gates
 
-1. Tạo migration/test database phù hợp có unique key cho `processed_events(consumer_name, event_id)` hoặc cơ chế đang dùng.
-2. Test insert duplicate, hai consumer scopes, đồng thời và rollback side effect cùng receipt nếu công nghệ hỗ trợ.
-3. Dùng ID riêng hoặc transaction/schema isolation cho các integration tests độc lập.
-4. Chạy `ApplicationModules.verify()`; tạo một import trái phép vào package `internal` trên branch thử để xác nhận CI architectural gate FAIL.
-5. Khôi phục ranh giới, chạy unit/module/event/database suites; xác nhận CI required checks PASS.
+1. Create a matching migration/test database with a unique key on `processed_events(consumer_name, event_id)` or your active mechanism.
+2. Test duplicate inserts, two consumer scopes, concurrency, and rollback of side effects together with receipts if supported by your stack.
+3. Use distinct IDs or transaction/schema isolation for independent integration tests.
+4. Run `ApplicationModules.verify()`; introduce a temporary illegal import into `internal` on a test branch to confirm the CI architectural gate FAILS.
+5. Restore boundaries, run unit/module/event/database suites, and confirm CI required checks PASS.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Có bảng phân biệt `orderId`, `eventId`, `correlationId`, `idempotencyKey` và transport ID.
-- [ ] Một entity giữ nguyên ID qua những thay đổi trạng thái, nhưng những entity mới có ID khác.
-- [ ] Một logical event giữ cùng eventId khi redelivery; event mới nhận ID khác.
-- [ ] Test fixtures deterministic và không dùng ID hằng gây collision giữa integration tests.
-- [ ] Generator và Clock được inject, có unit tests xác nhận event/aggregate identity.
-- [ ] `@ApplicationModuleTest` quan sát event thực sự được publish, không chỉ tự tạo event fixture.
-- [ ] Consumer replay test chứng minh không ghi side effect trùng và phát hiện payload conflict.
-- [ ] Dedupe production được xem xét bằng unique constraints và transaction, không chỉ `HashSet` trong bộ nhớ.
-- [ ] Test database phân biệt ID sinh bởi application với ID sinh bởi JPA/DB.
-- [ ] Architectural test phát hiện dependency trái package API và CI required check phản ánh FAIL.
+- [ ] A table clearly distinguishes `orderId`, `eventId`, `correlationId`, `idempotencyKey`, and transport IDs.
+- [ ] An entity keeps the same ID across state changes, while new entities receive distinct IDs.
+- [ ] A logical event keeps the same `eventId` across redeliveries; new events receive new IDs.
+- [ ] Test fixtures are deterministic and avoid constant IDs that collide across integration tests.
+- [ ] Generator and `Clock` are injected, with unit tests verifying event/aggregate identities.
+- [ ] `@ApplicationModuleTest` observes really published events rather than merely inspecting manually constructed event fixtures.
+- [ ] Consumer replay tests prove duplicate deliveries produce no duplicate side effects and catch payload conflicts.
+- [ ] Production dedup is backed by unique constraints and transactions, not merely an in-memory `HashSet`.
+- [ ] Database tests distinguish application-assigned IDs from JPA/DB-generated IDs.
+- [ ] Architectural tests catch imports bypassing module APIs and CI required checks reflect FAIL.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Check Questions
 
-1. Tại sao `orderId` và `eventId` không nên bị đồng nhất trong các fixtures?
-2. Nếu broker giao cùng `OrderPlaced` hai lần, trường nào cần giữ nguyên để consumer nhận diện duplicate?
-3. Vì sao `correlationId` không phù hợp làm khóa duy nhất để dedup mọi event của một workflow?
-4. Test replay dùng hai lần `UUID.randomUUID()` có thực sự kiểm duplicate không?
-5. Khi hai Orders có cùng SKU và quantity, chúng có nhất thiết là cùng entity không?
-6. Khi event bị publish lại sau lỗi mạng, vì sao không nên thay `occurredAt` và `eventId` tùy ý?
-7. `@ApplicationModuleTest` với `PublishedEvents` xác minh được gì và không xác minh được gì về listener/DB commit?
-8. Vì sao consumer fake dùng `HashMap` không đủ chứng minh idempotency trong production có nhiều instances?
-9. Để DB bảo vệ hiệu ứng một lần, receipt dedup và side effect phải có quan hệ transaction thế nào?
-10. Khi JPA dùng `@GeneratedValue`, vì sao assert ID sau save khác với hardcode ID trước save?
-11. Nếu cùng `eventId` xuất hiện với payload khác, nên xem đó là duplicate bình thường hay một xung đột cần policy?
-12. Tại sao chỉ chạy `ApplicationModules.verify()` chưa chứng minh broker redelivery không ghi side effect hai lần?
-13. Nếu test chuyển `billing` sang import `orders.internal` và `verify()` vẫn PASS, bạn sẽ kiểm gì về test discovery/module detection và named interface?
+1. Why shouldn't `orderId` and `eventId` be set equal in fixtures?
+2. If a broker delivers the same `OrderPlaced` twice, which field must remain constant for the consumer to recognize the duplicate?
+3. Why is `correlationId` unsuitable as a unique key to dedup all events in a workflow?
+4. Does a replay test calling `UUID.randomUUID()` twice actually test duplicate handling?
+5. When two `Order`s share the same SKU and quantity, are they necessarily the same entity?
+6. When an event is republished after a network failure, why shouldn't `occurredAt` and `eventId` be changed arbitrarily?
+7. What does `@ApplicationModuleTest` with `PublishedEvents` verify, and what does it fail to verify regarding listeners/DB commits?
+8. Why is a fake consumer using a `HashMap` insufficient to prove idempotency across multiple production instances?
+9. For a DB to protect effectively-once processing, what transactional relationship must exist between the dedup receipt and the side effect?
+10. When JPA uses `@GeneratedValue`, why does asserting an ID after save differ from hardcoding an ID before save?
+11. If the same `eventId` appears with a different payload, should it be treated as a normal duplicate or a conflict requiring a policy?
+12. Why does running `ApplicationModules.verify()` alone not prove broker redelivery won't record side effects twice?
+13. If a test switches `billing` to import `orders.internal` and `verify()` still PASSES, what should you inspect regarding test discovery/module detection and named interfaces?
 
-**Ghi nhớ:** **Entity ID** theo một thực thể xuyên suốt vòng đời; **event ID** theo một sự kiện nghiệp vụ cụ thể và không đổi qua redelivery; **correlation ID** nối các hoạt động cùng luồng; **idempotency key** bảo vệ retry của command theo hợp đồng. Trong test, hãy dùng ID deterministic có phạm vi, clock cố định, cùng payload cho duplicate delivery và unique IDs cho các logical events khác nhau. Ghép `@ApplicationModuleTest`/event/DB tests với `ApplicationModules.verify()` và CI quality gate để bảo vệ cả tính đúng của identity lẫn ranh giới giữa các module.
+**Key Takeaway:** **Entity ID** follows one entity across its lifecycle; **event ID** identifies one specific business event occurrence and remains unchanged on redelivery; **correlation ID** links activities within a flow; **idempotency key** protects command retries per contract. In tests, use scoped deterministic IDs, fixed clocks, identical payloads for duplicate delivery, and distinct IDs for distinct logical events. Pair `@ApplicationModuleTest`/event/DB tests with `ApplicationModules.verify()` and CI quality gates to protect both identity correctness and module boundaries.

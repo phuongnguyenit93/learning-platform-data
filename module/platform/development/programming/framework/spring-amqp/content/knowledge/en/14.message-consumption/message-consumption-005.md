@@ -1,14 +1,14 @@
-# MessageListenerAdapter và ánh xạ thông điệp vào phương thức
+# MessageListenerAdapter and Mapping Messages to Methods
 
-Khi RabbitMQ chuyển một message đến consumer, ứng dụng không nhất thiết phải viết một lớp `MessageListener` phụ thuộc trực tiếp vào `org.springframework.amqp.core.Message`. Trong **Spring AMQP**, `MessageListenerAdapter` là lớp trung gian giúp một **POJO (Plain Old Java Object)** nhận nội dung message qua phương thức Java thông thường. Adapter thực hiện bước chuyển đổi dữ liệu và tìm phương thức cần gọi; **listener container** mới là thành phần kết nối tới queue, lấy delivery và điều phối acknowledgement.
+When RabbitMQ delivers a message to a consumer, an application does not necessarily have to write a `MessageListener` class coupled directly to `org.springframework.amqp.core.Message`. In **Spring AMQP**, `MessageListenerAdapter` acts as an intermediary that lets a **POJO (Plain Old Java Object)** receive message contents through plain Java methods. The adapter handles data conversion and locates the target method; the **listener container** is the component that connects to the queue, receives deliveries, and coordinates acknowledgements.
 
-Ví dụ, một ứng dụng quản lý đơn hàng có hai queue `orders.billing.adapter` và `orders.audit.adapter`. Cùng một delegate POJO có thể định nghĩa `processBilling(String)` và `writeAudit(String)`. Ta ánh xạ **tên queue → tên phương thức** trong `MessageListenerAdapter` mà không phải thêm điều kiện `if/else` trong từng phương thức xử lý.
+For example, an order management application has two queues, `orders.billing.adapter` and `orders.audit.adapter`. A single delegate POJO can define `processBilling(String)` and `writeAudit(String)`. We map **queue name → method name** in `MessageListenerAdapter` without adding `if/else` branches inside each handler method.
 
-Bài học thuộc chương **Nhận thông điệp** của module **SPRING_AMQP**. Ta sẽ thiết lập exchange, queue, binding, publish bằng `RabbitTemplate`, tiêu thụ qua `MessageListenerAdapter`, tìm hiểu `MessageConverter`, phương thức mặc định, ánh xạ queue/consumer tag, phản hồi RPC, cùng những lưu ý về ack, retry, dead-letter, transaction và quan sát hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Consumption** chapter of the **SPRING_AMQP** module. We will set up an exchange, queues, and bindings, publish via `RabbitTemplate`, consume via `MessageListenerAdapter`, explore `MessageConverter`, default methods, queue/consumer-tag mapping, RPC replies, as well as considerations for ack, retry, dead-lettering, transactions, and observability in reliable asynchronous systems.
 
-## 1. Adapter đứng ở đâu trong luồng tiêu thụ?
+## 1. Where Does the Adapter Sit in the Consumption Flow?
 
-Luồng dữ liệu từ producer đến phương thức xử lý:
+Data flow from producer to handler method:
 
 ```mermaid
 flowchart TD
@@ -22,55 +22,55 @@ flowchart TD
     V --> M{"Map consumerQueue → method"}
     M -->|"orders.billing.adapter"| B["delegate.processBilling(String)"]
     M -->|"orders.audit.adapter"| D["delegate.writeAudit(String)"]
-    M -->|"không khớp"| F["delegate.handleMessage(String)"]
+    M -->|"no match"| F["delegate.handleMessage(String)"]
 ```
 
-Có ba vai trò tách biệt:
+There are three distinct roles:
 
-| Thành phần | Trách nhiệm | Không chịu trách nhiệm |
+| Component | Responsibility | Not Responsible For |
 | --- | --- | --- |
-| **RabbitMQ broker** | Định tuyến message đến queue theo exchange và binding; phân phối delivery | Không chọn phương thức Java của POJO |
-| **Listener container** (`SimpleMessageListenerContainer`, `DirectMessageListenerContainer`) | Mở connection/channel, đăng ký consumer, chuyển delivery đến listener, điều phối ack, concurrency và recovery | Không tự biết phương thức nghiệp vụ nào phù hợp |
-| **`MessageListenerAdapter`** | Nhận delivery từ container, chuyển đổi payload và gọi method trên delegate theo tên hoặc mapping | Không tạo queue, không cấu hình exchange, không tự duy trì kết nối |
-| **Delegate POJO** | Validate payload, thực hiện nghiệp vụ, ném exception nếu thất bại | Không cần gọi API RabbitMQ nếu chỉ dùng AUTO acknowledgement |
+| **RabbitMQ broker** | Routes messages to queues via exchanges and bindings; dispatches deliveries | Does not select the POJO's Java method |
+| **Listener container** (`SimpleMessageListenerContainer`, `DirectMessageListenerContainer`) | Opens connections/channels, registers consumers, dispatches deliveries to listener, coordinates ack, concurrency, and recovery | Does not inherently know which business method fits |
+| **`MessageListenerAdapter`** | Receives deliveries from container, converts payload, and invokes a delegate method by name or mapping | Does not create queues, configure exchanges, or maintain connections itself |
+| **Delegate POJO** | Validates payload, executes business logic, throws exception on failure | Does not need RabbitMQ APIs when using AUTO acknowledgement |
 
-**Phân biệt hai “listener”:** `MessageListenerAdapter` triển khai listener interface để container có thể gọi; **delegate** lại là đối tượng nghiệp vụ mà adapter gọi thông qua reflection. Đừng đặt annotation `@RabbitListener` lên delegate của ví dụ này rồi cũng đăng ký adapter vào container cho **cùng queue**, vì khi đó có thể tạo **hai consumer cạnh tranh**.
+**Distinguish the two "listeners":** `MessageListenerAdapter` implements the listener interface so the container can invoke it; the **delegate** is the business object the adapter calls via reflection. Do not annotate this example's delegate with `@RabbitListener` while also registering the adapter in a container on the **same queue**, as that can create **two competing consumers**.
 
-## 2. Khác gì với MessageListener và @RabbitListener?
+## 2. How Does It Differ from MessageListener and @RabbitListener?
 
-Spring AMQP cung cấp nhiều cách tiêu thụ, không phải chỉ một:
+Spring AMQP offers multiple consumption styles, not just one:
 
-| Cách | Ví dụ | Ưu điểm | Khi dùng |
+| Approach | Example | Advantages | When to Use |
 | --- | --- | --- | --- |
-| `MessageListener` | `void onMessage(Message message)` | Kiểm soát raw message/headers rõ | Consumer mức thấp, công cụ chẩn đoán |
-| `ChannelAwareMessageListener` | `onMessage(Message, Channel)` | Có channel để tự ack/reject khi cần | Tích hợp đặc biệt, MANUAL ack |
-| **`MessageListenerAdapter`** | Delegate `processBilling(String)`, ánh xạ bằng code cấu hình | Giữ POJO độc lập với Rabbit API, chọn method theo queue | Hệ thống hiện có, đăng ký động hoặc muốn điều phối method thủ công |
-| **`@RabbitListener`** | `@RabbitListener(queues="...")` | Khai báo gọn, tích hợp type conversion, argument resolution và error handler | **Ưu tiên** cho phần lớn ứng dụng Spring Boot mới |
+| `MessageListener` | `void onMessage(Message message)` | Explicit control over raw message/headers | Low-level consumers, diagnostic tools |
+| `ChannelAwareMessageListener` | `onMessage(Message, Channel)` | Provides channel for manual ack/reject when needed | Specialized integrations, MANUAL ack |
+| **`MessageListenerAdapter`** | Delegate `processBilling(String)`, mapped via config code | Keeps POJO independent of Rabbit APIs, selects method by queue | Existing systems, dynamic registration, or manual method dispatch |
+| **`@RabbitListener`** | `@RabbitListener(queues="...")` | Concise declaration, built-in type conversion, argument resolution, and error handlers | **Preferred** for most new Spring Boot apps |
 
-`MessageListenerAdapter` không “mới hơn” hoặc “tốt hơn” `@RabbitListener`; nó là **một lựa chọn cấu hình khác**. Với nhiều phương thức nhận DTO có annotation, `@RabbitListener` thường dễ đọc và dễ bảo trì. Với delegate POJO không muốn thêm annotation hoặc một container tiêu thụ nhiều queue và điều phối thủ công, adapter có ích. Tham khảo [Spring AMQP – Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html).
+`MessageListenerAdapter` is neither "newer" nor "better" than `@RabbitListener`; it is **a different configuration option**. For multiple annotated methods receiving DTOs, `@RabbitListener` is usually easier to read and maintain. For delegate POJOs where you do not want annotations, or a single container consuming multiple queues with manual method dispatch, the adapter is useful. See [Spring AMQP – Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html).
 
-## 3. Mặc định handleMessage và phương thức tùy chỉnh
+## 3. Default handleMessage and Custom Methods
 
-Theo API Spring AMQP, khi xây:
+Per the Spring AMQP API, when constructing:
 
 ```java
 MessageListenerAdapter adapter = new MessageListenerAdapter(delegate);
 ```
 
-adapter mặc định tìm phương thức **`handleMessage`** trên `delegate`. Có thể đổi bằng:
+the adapter defaults to looking for a method named **`handleMessage`** on `delegate`. You can change it via:
 
 ```java
 adapter.setDefaultListenerMethod("processBilling");
 ```
 
-Hoặc truyền ngay khi tạo:
+Or pass it at construction time:
 
 ```java
 MessageListenerAdapter adapter =
         new MessageListenerAdapter(delegate, "processBilling");
 ```
 
-Ví dụ POJO đơn giản:
+Simple POJO example:
 
 ```java
 import org.slf4j.Logger;
@@ -83,27 +83,27 @@ public class BillingHandler {
             LoggerFactory.getLogger(BillingHandler.class);
 
     public void handleMessage(String payload) {
-        log.info("Billing nhận: {}", payload);
-        // Xử lý nghiệp vụ và lưu idempotency trong DB khi triển khai thật.
+        log.info("Billing received: {}", payload);
+        // Process business logic and persist idempotency in DB in real deployments.
     }
 }
 ```
 
-Với `SimpleMessageConverter` mặc định, một message có body dạng text và `contentType` phù hợp thường được chuyển thành **`String`** trước khi truyền vào delegate. Nếu content type/payload không tương thích, adapter có thể nhận `byte[]` hoặc kiểu khác và không tìm được phương thức tương ứng. Vì vậy, **tên method đúng nhưng parameter type không khớp vẫn có thể gây lỗi**.
+With the default `SimpleMessageConverter`, a message with a text body and matching `contentType` is typically converted to **`String`** before being passed to the delegate. If the content type/payload is incompatible, the adapter may receive `byte[]` or another type and fail to find a matching method. Thus, **a matching method name with a mismatched parameter type can still fail**.
 
-### Tên method được chọn như thế nào?
+### How is the method name selected?
 
-Khi có mapping riêng, quy tắc tra cứu mặc định của `MessageListenerAdapter` là:
+When custom mappings exist, `MessageListenerAdapter`'s default lookup order is:
 
-1. Lấy **consumer queue name** từ `MessageProperties.consumerQueue`, tìm entry trong map.
-2. Nếu không có, thử **consumer tag** từ `MessageProperties.consumerTag`.
-3. Nếu vẫn không có, dùng **default listener method**, mặc định là `handleMessage`.
+1. Take the **consumer queue name** from `MessageProperties.consumerQueue` and look up an entry in the map.
+2. If not found, try the **consumer tag** from `MessageProperties.consumerTag`.
+3. If still not found, fall back to the **default listener method**, which defaults to `handleMessage`.
 
-Đây là mapping ở **phía consumer**: queue được xác định sau khi broker định tuyến, không phải giá trị `routingKey` mà producer gửi. Không coi `eventType` header hay `type` property là tiêu chí mapping mặc định của adapter.
+This is **consumer-side** mapping: the queue is determined after broker routing, not by the `routingKey` sent by the producer. Do not treat an `eventType` header or `type` property as the adapter's default mapping key.
 
-## 4. Chuẩn bị project Spring Boot và RabbitMQ
+## 4. Preparing the Spring Boot Project and RabbitMQ
 
-Dependency Maven trong dự án Spring Boot dùng parent/BOM tương thích:
+Maven dependency in a Spring Boot project using a compatible parent/BOM:
 
 ```xml
 <dependency>
@@ -112,13 +112,13 @@ Dependency Maven trong dự án Spring Boot dùng parent/BOM tương thích:
 </dependency>
 ```
 
-Với Gradle:
+For Gradle:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-amqp'
 ```
 
-Ví dụ `application-local.yml` trên một RabbitMQ test được chuẩn bị sẵn:
+Example `application-local.yml` against a preconfigured test RabbitMQ broker:
 
 ```yaml
 spring:
@@ -130,9 +130,9 @@ spring:
     virtual-host: orders_local
 ```
 
-Đây là thông tin **minh họa local**, không phải tài khoản production. Broker phải có user/vhost đúng quyền; khi ứng dụng chạy trong container khác, `localhost` có thể trỏ vào container ứng dụng thay vì broker. Khi triển khai thật, cấp secrets bằng biến môi trường/secret manager và sử dụng TLS theo yêu cầu.
+These are **local illustrative credentials**, not production accounts. The broker must have the user/vhost with proper permissions; when running the app inside another container, `localhost` may resolve to the app container rather than the broker. In real deployments, supply secrets via environment variables/secret managers and enable TLS as required.
 
-### 4.1. Khai báo exchange, hai queue và bindings
+### 4.1. Declaring exchange, two queues, and bindings
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -183,13 +183,13 @@ public class AdapterDemoTopology {
 }
 ```
 
-Khai báo trên có **hai queue riêng** để thử hai method. Spring Boot thường auto-configure `RabbitAdmin` khi starter và điều kiện phù hợp; phải xác minh exchange, queue và binding được tạo **thực sự trên RabbitMQ** trước khi thử, không coi việc Spring khởi tạo bean là bằng chứng broker đã có topology.
+The declaration above defines **two separate queues** to test two methods. Spring Boot normally auto-configures `RabbitAdmin` when the starter and conditions allow; verify that the exchange, queues, and bindings are **actually created on RabbitMQ** before testing, rather than treating Spring bean creation as proof that the broker holds the topology.
 
-## 5. Ví dụ đầy đủ: một POJO, hai phương thức
+## 5. Complete Example: One POJO, Two Methods
 
-### 5.1. Delegate không phụ thuộc Spring AMQP API
+### 5.1. Delegate independent of Spring AMQP APIs
 
-Một POJO nhận `String` thuần, có thể dùng lại trong unit test độc lập:
+A POJO accepting plain `String`, reusable in standalone unit tests:
 
 ```java
 import org.slf4j.Logger;
@@ -203,25 +203,25 @@ public class OrderOperations {
 
     public void processBilling(String payload) {
         log.info("[billing] received={}", payload);
-        // Thực tế: validate, ghi dữ liệu hóa đơn, bảo vệ duplicate bằng eventId.
+        // In practice: validate, persist invoice data, guard duplicates with eventId.
     }
 
     public void writeAudit(String payload) {
         log.info("[audit] received={}", payload);
-        // Thực tế: lưu audit record, có quy tắc retention và bảo mật.
+        // In practice: persist audit record with retention and security rules.
     }
 
     public void handleMessage(String payload) {
         log.warn("[fallback] message={}", payload);
-        // Chỉ là fallback demo. Production nên quyết định rõ cách xử lý
-        // queue mới/chưa mapping thay vì âm thầm bỏ qua nghiệp vụ.
+        // Demo fallback only. Production should decide explicitly how to handle
+        // unmapped/new queues instead of silently ignoring business logic.
     }
 }
 ```
 
-Trong demo này, việc ghi `payload` vào log chỉ phù hợp với text không nhạy cảm ở **local/test**. Trong production, chỉ log `eventId`, loại message, queue và trạng thái; tránh để dữ liệu khách hàng hoặc token lọt vào log.
+In this demo, logging `payload` is only appropriate for non-sensitive text in **local/test** environments. In production, log only `eventId`, message type, queue, and status; avoid leaking customer data or tokens into logs.
 
-### 5.2. Khai báo MessageListenerAdapter và container
+### 5.2. Declaring MessageListenerAdapter and container
 
 ```java
 import java.util.Map;
@@ -247,8 +247,8 @@ public class AdapterConsumerConfiguration {
                 AdapterDemoTopology.AUDIT_QUEUE, "writeAudit"
         ));
 
-        // Tường minh với demo text; bản thân adapter cũng mặc định
-        // dùng SimpleMessageConverter khi chưa cấu hình converter khác.
+        // Explicit for text demo; the adapter itself also defaults
+        // to SimpleMessageConverter when no other converter is configured.
         adapter.setMessageConverter(new SimpleMessageConverter());
         return adapter;
     }
@@ -271,17 +271,17 @@ public class AdapterConsumerConfiguration {
 }
 ```
 
-**Đây là cấu hình tiêu thụ thực sự**, không chỉ tạo adapter rồi để đó:
+**This is an active consumption setup**, not just instantiating an adapter by itself:
 
-1. Spring Boot cấp `ConnectionFactory` với host, vhost, credentials và TLS đã cấu hình.
-2. `SimpleMessageListenerContainer` đăng ký consumer trên **hai queue**.
-3. Adapter biết delegate `OrderOperations`, phương thức mặc định `handleMessage` và map queue → method.
-4. Khi queue `orders.billing.adapter` nhận delivery, adapter gọi `processBilling(String)`.
-5. Khi queue `orders.audit.adapter` nhận delivery, adapter gọi `writeAudit(String)`.
+1. Spring Boot supplies `ConnectionFactory` with configured host, vhost, credentials, and TLS.
+2. `SimpleMessageListenerContainer` registers consumers on **both queues**.
+3. The adapter knows the delegate `OrderOperations`, default method `handleMessage`, and the queue → method map.
+4. When `orders.billing.adapter` receives a delivery, the adapter invokes `processBilling(String)`.
+5. When `orders.audit.adapter` receives a delivery, the adapter invokes `writeAudit(String)`.
 
-Không cần `@EnableRabbit` để **container được khai báo bằng Java bean thủ công** như ví dụ này: `@EnableRabbit` chủ yếu kích hoạt hạ tầng xử lý annotation `@RabbitListener`. Nếu ứng dụng đã dùng `@RabbitListener` ở nơi khác, vẫn có thể sử dụng cơ chế annotation và container thủ công song song, nhưng cần tránh chúng cùng consume một queue không chủ ý.
+`@EnableRabbit` is not needed for **containers declared manually as Java beans** like this example: `@EnableRabbit` primarily enables infrastructure for `@RabbitListener` annotations. If an app already uses `@RabbitListener` elsewhere, annotation-driven and manual containers can coexist, though you must avoid having them unintentionally consume from the same queue.
 
-### 5.3. Producer gửi text bằng RabbitTemplate
+### 5.3. Producer sending text via RabbitTemplate
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -311,9 +311,9 @@ public class AdapterDemoPublisher {
 }
 ```
 
-Với `SimpleMessageConverter`, `String` thường được chuyển thành message dạng text với metadata `contentType` thích hợp. Đừng gửi trực tiếp một record/DTO Java qua `convertAndSend` mà kỳ vọng converter mặc định tự tạo JSON: cần cấu hình JSON converter hoặc serialize trước theo hợp đồng đã thống nhất.
+With `SimpleMessageConverter`, a `String` is typically converted into a text message with appropriate `contentType` metadata. Do not pass a Java record/DTO directly to `convertAndSend` expecting the default converter to produce JSON automatically: configure a JSON converter or serialize beforehand per an agreed contract.
 
-### 5.4. Gửi thử khi profile local hoạt động
+### 5.4. Sending test messages when the local profile is active
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -335,18 +335,18 @@ public class AdapterDemoRunner {
 }
 ```
 
-Khởi chạy ứng dụng với profile `local` khi RabbitMQ sẵn sàng, sau đó quan sát:
+Start the app with profile `local` once RabbitMQ is ready, then observe:
 
 ```text
 [billing] received=bill:ORD-1001
 [audit] received=audit:ORD-1001
 ```
 
-Thứ tự hai log **không được bảo đảm** vì các consumer hoạt động bất đồng bộ. Runner minh họa publish mỗi lần ứng dụng local khởi động: production không nên tự gửi event nghiệp vụ mỗi khi process restart.
+The order of these two logs is **not guaranteed** because consumers operate asynchronously. The runner demonstrates publishing on local startup: production should not automatically emit business events on every process restart.
 
-## 6. Ánh xạ queue/consumer tag và fallback
+## 6. Queue/Consumer-Tag Mapping and Fallback
 
-Phương thức `setQueueOrTagToMethodName(Map<String,String>)` là cách mapping của `MessageListenerAdapter`. Mapping không dựa trên class name, không dựa vào header `eventType` và không thay đổi routing của exchange.
+`setQueueOrTagToMethodName(Map<String,String>)` is `MessageListenerAdapter`'s mapping API. This mapping is not based on class names, does not inspect an `eventType` header, and does not alter exchange routing.
 
 ```java
 adapter.setQueueOrTagToMethodName(Map.of(
@@ -356,28 +356,28 @@ adapter.setQueueOrTagToMethodName(Map.of(
 adapter.setDefaultListenerMethod("handleMessage");
 ```
 
-Khi nhiều queue được gắn vào cùng container, tên queue thường **ổn định hơn consumer tag** để mapping. Consumer tag có thể được broker/client gán lại khi container tái kết nối hoặc scale consumer, nên không dùng tag tự sinh làm định danh nghiệp vụ. Nếu dự án có tag tường minh và muốn mapping theo tag, phải kiểm soát tính duy nhất và vòng đời của tag.
+When multiple queues are attached to the same container, queue names are usually **more stable than consumer tags** for mapping. Consumer tags can be reassigned by the broker/client when containers reconnect or scale consumers, so never use auto-generated tags as business identifiers. If your project uses explicit tags and maps by tag, you must control tag uniqueness and lifecycle.
 
-### Fallback có thể trở thành lỗi thiết kế
+### Fallback can become a design bug
 
-Nếu queue `orders.refund.adapter` được thêm vào `container.setQueueNames(...)` nhưng bạn quên thêm mapping, adapter có thể gọi `handleMessage` mặc định. Nếu method đó chỉ log rồi trả về, listener container ở chế độ AUTO có thể **ack message**, khiến tác vụ refund **không bao giờ được xử lý đúng**.
+If queue `orders.refund.adapter` is added to `container.setQueueNames(...)` and you forget to add a mapping, the adapter may invoke the default `handleMessage`. If that method merely logs and returns, a listener container in AUTO mode may **ack the message**, causing refund tasks to **never be processed properly**.
 
-Trong hệ thống thật, nên:
+In real systems, you should:
 
-- Ghi nhận danh sách queue được đăng ký và danh sách method mapping như một cấu hình được kiểm thử.
-- Không dùng fallback kiểu “log và bỏ qua” cho nghiệp vụ quan trọng; có thể **ném exception** để đưa sang cơ chế lỗi rõ ràng, kết hợp retry/DLQ an toàn.
-- Trước khi thêm queue mới, bổ sung method và integration test cho mapping tương ứng.
-- Xem mức quyền của queue/vhost và các policy trước khi triển khai, vì sai queue có thể khiến adapter gọi method đúng cho **ngữ cảnh dữ liệu sai**.
+- Treat the list of subscribed queues and method mappings as tested configuration.
+- Avoid a "log and ignore" fallback for important business work; consider **throwing an exception** to trigger explicit error handling combined with safe retry/DLQ.
+- Before adding a new queue, add both the handler method and integration tests for its mapping.
+- Check queue/vhost permissions and policies before deploying, since the wrong queue can cause the adapter to invoke a method on the **wrong data context**.
 
-### Định tuyến dựa trên header thay vì tên queue?
+### Routing based on headers instead of queue name?
 
-Nếu nhiều loại event đi vào **cùng một queue** và bạn muốn chọn method theo `eventType` hoặc header riêng, `setQueueOrTagToMethodName` **không giải quyết** việc đó. Có thể:
+If multiple event types arrive in the **same queue** and you want to select a method by `eventType` or a custom header, `setQueueOrTagToMethodName` **does not solve that**. Options include:
 
-1. Dùng `@RabbitListener` với nhiều `@RabbitHandler` và quy tắc chuyển đổi/type dispatch phù hợp.
-2. Đặt một method `handleMessage` rồi phân loại event trong service theo schema/type được kiểm chứng.
-3. Kế thừa `MessageListenerAdapter` và override **`getListenerMethodName(Message originalMessage, Object extractedMessage)`**, sau đó kiểm thử ràng buộc phương thức và dữ liệu. Đây là cơ chế tùy biến nâng cao; không nên làm nếu chỉ cần mapping theo queue.
+1. Using `@RabbitListener` with multiple `@RabbitHandler` methods and appropriate conversion/type dispatch rules.
+2. Defining a single `handleMessage` method and dispatching events in a service using validated schema/type metadata.
+3. Subclassing `MessageListenerAdapter` and overriding **`getListenerMethodName(Message originalMessage, Object extractedMessage)`**, then testing method and data constraints. This is an advanced customization; avoid it if queue-based mapping suffices.
 
-Ví dụ chỉ minh họa cách xác định method (không phải class hoàn chỉnh):
+Example illustrating only how to resolve the method name (not a complete class):
 
 ```java
 @Override
@@ -393,43 +393,43 @@ protected String getListenerMethodName(
 }
 ```
 
-Nếu override như trên, delegate phải có `handleCancellation` với kiểu tham số phù hợp; không tin tưởng header bất kỳ để gọi tên method bằng reflection một cách không kiểm soát.
+With such an override, the delegate must expose `handleCancellation` with matching parameter types; never trust arbitrary headers to invoke method names via unchecked reflection.
 
-## 7. MessageConverter và việc chọn chữ ký phương thức
+## 7. MessageConverter and Method Signature Matching
 
-**Adapter mặc định dùng `SimpleMessageConverter`**, không phải JSON converter cho mọi DTO. Với incoming message, converter đọc body và properties rồi đưa một đối tượng Java vào method delegate.
+**By default, the adapter uses `SimpleMessageConverter`**, not a JSON converter for arbitrary DTOs. For an incoming message, the converter reads the body and properties and passes a Java object into the delegate method.
 
-| Message vào queue | Conversion phổ biến | Delegate phù hợp | Lưu ý |
+| Incoming Queue Message | Common Conversion | Suitable Delegate | Notes |
 | --- | --- | --- | --- |
-| Text `text/plain` | `String` | `processBilling(String)` | Charset cần thống nhất giữa producer và consumer |
-| Binary `application/octet-stream` | `byte[]` | `processBytes(byte[])` | POJO phải biết định dạng byte |
-| Java-serialized object | Deserialization theo cơ chế converter (nếu được phép) | Method nhận kiểu tương ứng | **Không khuyến nghị** với nguồn không tin cậy |
-| JSON `application/json` | Tùy converter đã cấu hình; Simple không tự tạo DTO tùy ý | `processBilling(OrderEvent)` **chỉ khi converter cho ra đúng kiểu** | Cần JSON converter, schema và type mapping phù hợp |
+| Text `text/plain` | `String` | `processBilling(String)` | Charset must match between producer and consumer |
+| Binary `application/octet-stream` | `byte[]` | `processBytes(byte[])` | POJO must know the byte layout |
+| Java-serialized object | Deserialized per converter rules (if permitted) | Method accepting matching type | **Not recommended** for untrusted sources |
+| JSON `application/json` | Depends on configured converter; Simple will not create arbitrary DTOs | `processBilling(OrderEvent)` **only when converter yields that type** | Requires JSON converter, schema, and proper type mapping |
 
-### 7.1. Gửi DTO JSON vào adapter
+### 7.1. Sending a JSON DTO to an adapter
 
-Ví dụ nghiệp vụ có record:
+Suppose a business record:
 
 ```java
 public record OrderEvent(String eventId, String orderId, String type) {}
 ```
 
-Nếu muốn delegate `processBilling(OrderEvent event)`, producer và adapter phải **cùng thống nhất serializer/converter**. Trong Spring AMQP 3.x có thể dùng `Jackson2JsonMessageConverter`; các dòng Spring AMQP mới hơn có thể có converter tương ứng với Jackson 3. Với adapter POJO thuần, cần đảm bảo **type mapping/header hoặc class mapper** đủ để deserialize về `OrderEvent`.
+To use delegate `processBilling(OrderEvent event)`, producer and adapter must **agree on serializer/converter**. In Spring AMQP 3.x, `Jackson2JsonMessageConverter` can be used; newer Spring AMQP lines may provide a converter for Jackson 3. With a plain POJO adapter, ensure **type mapping/headers or class mapper** settings can deserialize to `OrderEvent`.
 
-Ví dụ cấu hình adapter khi dự án đã có converter JSON thích hợp:
+Example configuring the adapter when the project already has a suitable JSON converter:
 
 ```java
-// Thay SimpleMessageConverter của adapter khi sử dụng JSON:
+// Replace the adapter's SimpleMessageConverter when using JSON:
 adapter.setMessageConverter(jsonMessageConverter);
 ```
 
-**Điểm dễ nhầm:** Bean `MessageConverter` được Spring Boot áp dụng cho `RabbitTemplate` hoặc `@RabbitListener` **không nhất thiết tự áp dụng** cho một `MessageListenerAdapter` mà bạn tự khởi tạo bằng `new`. Phải inject converter tương ứng vào adapter theo đúng cấu hình bạn đang dùng. Khác với method `@RabbitListener` có cơ chế suy luận kiểu tham số, adapter không nên được mặc định coi là suy ra DTO từ method signature trong mọi trường hợp.
+**Common pitfall:** a `MessageConverter` bean applied by Spring Boot to `RabbitTemplate` or `@RabbitListener` **does not automatically apply** to a `MessageListenerAdapter` you instantiate yourself with `new`. You must inject the matching converter into the adapter per your configuration. Unlike `@RabbitListener` methods that infer parameter types, do not assume the adapter infers DTO types from method signatures in all cases.
 
-Khi có nhiều microservice, **không phụ thuộc tuyệt đối vào tên class Java của producer** trong header JSON để phân loại dữ liệu. Nên dùng type ID/schema version ổn định, giới hạn class được phép deserialize và validate dữ liệu ở consumer. Với message không tin cậy, tránh native Java deserialization.
+With multiple microservices, **do not rely rigidly on the producer's Java class name** in JSON headers to classify data. Prefer stable type IDs/schema versions, restrict deserializable classes, and validate data on the consumer. Avoid native Java deserialization for untrusted messages.
 
-### 7.2. Nhận raw Message khi cần kiểm tra properties
+### 7.2. Receiving raw Message when inspecting properties
 
-Nếu muốn xử lý `org.springframework.amqp.core.Message` thô thay vì payload đã convert, `MessageListenerAdapter` cho phép **tắt converter**:
+If you want to handle raw `org.springframework.amqp.core.Message` instead of a converted payload, `MessageListenerAdapter` allows **disabling the converter**:
 
 ```java
 MessageListenerAdapter adapter = new MessageListenerAdapter(rawHandler);
@@ -441,15 +441,15 @@ Delegate:
 ```java
 public void handleMessage(org.springframework.amqp.core.Message message) {
     String id = message.getMessageProperties().getMessageId();
-    // Kiểm tra contentType, headers, bytes và schema có kiểm soát.
+    // Inspect contentType, headers, bytes, and schema in a controlled way.
 }
 ```
 
-Đừng dùng method nhận `String` nếu bạn đã tắt converter và adapter được cấu hình để truyền raw `Message`. Với các logic cần truy cập `Channel` để ack thủ công, dùng `ChannelAwareMessageListener` hoặc một adapter mở rộng `buildListenerArguments(...)` sau khi nắm rõ contract; không giả định POJO bình thường tự được inject `Channel`.
+Do not use a method taking `String` if you disabled the converter and configured the adapter to pass raw `Message`. For logic needing `Channel` access to ack manually, use `ChannelAwareMessageListener` or an adapter overriding `buildListenerArguments(...)` after verifying the contract; never assume a plain POJO automatically gets `Channel` injected.
 
-## 8. Phương thức trả về dữ liệu và phản hồi RPC
+## 8. Methods Returning Values and RPC Replies
 
-Nếu delegate trả `void`, adapter hoàn tất xử lý delivery mà không cần gửi phản hồi application-level. Nếu delegate trả **một giá trị khác null**, adapter có thể chuyển kết quả thành một message phản hồi, thường dùng khi request có **`replyTo`** hoặc adapter được cấu hình response destination.
+If a delegate returns `void`, the adapter finishes processing the delivery without sending an application-level reply. If the delegate returns **a non-null value**, the adapter can convert that result into a reply message, typically used when the request includes **`replyTo`** or the adapter has a configured response destination.
 
 ```java
 public String handleMessage(String request) {
@@ -457,42 +457,42 @@ public String handleMessage(String request) {
 }
 ```
 
-**Đây không phải consumer acknowledgement.** Chuỗi `"ACK:..."` là **payload của một reply message mới**. Consumer ACK/NACK là frame AMQP khác và được listener container xử lý theo chế độ acknowledgement.
+**This is not a consumer acknowledgement.** The string `"ACK:..."` is the **payload of a new reply message**. Consumer ACK/NACK is a separate AMQP frame handled by the listener container according to its acknowledgement mode.
 
-Những điều kiện cần ghi nhớ:
+Conditions to remember:
 
-- Đường tự động gửi reply yêu cầu adapter được gọi qua **`ChannelAwareMessageListener` entry point** (thường do Spring message listener container cung cấp).
-- Phải có địa chỉ phản hồi từ `replyTo` của request hoặc cấu hình response exchange/routing phù hợp; nếu không, không nên trông đợi hệ thống biết gửi trả về đâu.
-- `MessageConverter` được dùng cho việc chuyển kết quả sang message; content type và kiểu reply phải tương thích với caller.
-- RPC qua broker **không đồng nghĩa transaction xuyên producer–consumer**; caller cần timeout, correlation ID và xử lý reply đến muộn hoặc trùng.
+- Automatic reply sending requires invoking the adapter through its **`ChannelAwareMessageListener` entry point** (typically supplied by a Spring message listener container).
+- A reply target must exist via the request's `replyTo` property or configured response exchange/routing; otherwise do not expect the system to know where to reply.
+- `MessageConverter` is used to convert the return value into a message; content type and reply type must be compatible with the caller.
+- Broker-based RPC **is not a cross-producer–consumer transaction**; callers need timeouts, correlation IDs, and handling for late or duplicate replies.
 
-Đối với event/command **không cần reply**, ưu tiên method trả `void` để tránh phát sinh response ngoài ý muốn. Nếu nghiệp vụ cần giao thức request/reply, đánh giá `RabbitTemplate.convertSendAndReceive(...)` cùng thiết kế timeout/response rõ ràng, thay vì chỉ đổi delegate từ `void` sang `String`.
+For events/commands **not needing replies**, prefer `void` methods to avoid unintended responses. If a business flow needs request/reply semantics, evaluate `RabbitTemplate.convertSendAndReceive(...)` alongside explicit timeout/response design rather than merely changing a delegate return type from `void` to `String`.
 
-## 9. Ack, retry và dead-letter khi method thất bại
+## 9. Ack, Retry, and Dead-Lettering When a Method Fails
 
-Trong ví dụ mục 5, container được cấu hình:
+In the Section 5 example, the container is configured with:
 
 ```java
 container.setAcknowledgeMode(AcknowledgeMode.AUTO);
 ```
 
-**AUTO acknowledgement** của Spring AMQP không có nghĩa RabbitMQ auto-ack ngay khi giao message. Nó có nghĩa **container quyết định ack/reject** theo kết quả xử lý listener. Với method chạy thành công, container thường ack; khi method ném exception, container/error handler có thể reject, requeue hoặc đưa vào DLX tùy cấu hình.
+Spring AMQP's **AUTO acknowledgement** does not mean RabbitMQ auto-acks immediately upon delivery. It means **the container decides whether to ack/reject** based on the listener's execution result. When the method completes normally, the container generally acks; when it throws an exception, the container/error handler can reject, requeue, or route to a DLX depending on settings.
 
 ```mermaid
 flowchart TD
     Q[("Queue")] --> C["Container + Adapter"]
     C --> D["Delegate method"]
-    D -->|"Thành công"| A["Consumer ack"]
-    D -->|"Ném exception"| EH["Error handler / retry policy"]
+    D -->|"Success"| A["Consumer ack"]
+    D -->|"Throws exception"| EH["Error handler / retry policy"]
     EH -->|"Retry + backoff"| D
     EH -->|"Reject, requeue=true"| Q
-    EH -->|"Reject, requeue=false"| DL{{"DLX nếu được cấu hình"}}
+    EH -->|"Reject, requeue=false"| DL{{"DLX if configured"}}
     DL --> DQ[("Dead-letter queue")]
 ```
 
-### Ví dụ phân loại lỗi vĩnh viễn
+### Example: classifying permanent errors
 
-Nếu dữ liệu sai định dạng mà retry không thể sửa được, code delegate có thể ném exception theo quy ước của Spring AMQP:
+If malformed data cannot be fixed by retrying, delegate code can throw Spring AMQP's conventional exception:
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -502,123 +502,123 @@ public void processBilling(String payload) {
         throw new AmqpRejectAndDontRequeueException(
                 "Unsupported billing payload");
     }
-    // Xử lý nghiệp vụ thật.
+    // Actual business processing.
 }
 ```
 
-`AmqpRejectAndDontRequeueException` yêu cầu không trả message về queue khi exception được xử lý theo cơ chế thích hợp. Message chỉ vào DLQ khi **queue đã cấu hình DLX và có binding đích hợp lệ**; nếu không có, message có thể bị loại bỏ. Trường hợp callback thất bại do reflection/conversion có thể xảy ra **trước khi delegate chạy**, nên `try/catch` trong POJO không bao quát tất cả lỗi.
+`AmqpRejectAndDontRequeueException` instructs the container not to return the message to the queue when handled by the appropriate mechanism. The message only reaches a DLQ if the **queue has a configured DLX and valid destination binding**; otherwise, the message may be dropped. Reflection/conversion failures can occur **before the delegate executes**, so `try/catch` inside the POJO does not cover all failures.
 
-### Chọn retry theo phân loại
+### Choosing retry behavior by error category
 
-| Lỗi | Cách xử lý nên cân nhắc | Cần kiểm chứng |
+| Error | Handling to Consider | What to Verify |
 | --- | --- | --- |
-| Schema không hợp lệ | Reject không requeue; DLQ để điều tra | Converter/error handler thực sự reject |
-| HTTP timeout tạm thời | Retry có giới hạn, backoff, sau đó DLQ | Không requeue tức thời vô hạn |
-| Database unavailable | Điều chỉnh tải, retry có kiểm soát | Mức tải, transaction và thời gian phục hồi |
-| Method không tồn tại hoặc tham số không khớp | Sửa mapping/MessageConverter | Không biến lỗi cấu hình thành vòng lặp retry |
-| Consumer crash trước ack | Broker có thể redeliver | Handler idempotent theo `eventId` |
+| Invalid schema | Reject without requeue; DLQ for investigation | Converter/error handler actually rejects |
+| Temporary HTTP timeout | Bounded retries, backoff, then DLQ | No infinite immediate requeue |
+| Database unavailable | Throttle load, controlled retries | Load levels, transactions, and recovery time |
+| Missing method or parameter mismatch | Fix mapping/MessageConverter | Do not turn config bugs into retry loops |
+| Consumer crashes before ack | Broker may redeliver | Handler idempotency keyed by `eventId` |
 
-Các tham số `prefetch` và concurrency thuộc **listener container**, không thuộc `MessageListenerAdapter`. Với nhiều consumer trên **cùng queue**, một delivery được phân phối đến một consumer tại một thời điểm; đây là chia tải, không phải broadcast. Nếu nhiều nhóm xử lý đều cần nhận một sự kiện, hãy binding **nhiều queue khác nhau** vào exchange phù hợp.
+`prefetch` and concurrency settings belong to the **listener container**, not `MessageListenerAdapter`. With multiple consumers on the **same queue**, each delivery is dispatched to one consumer at a time; that is load sharing, not broadcast. If multiple processing groups must each receive an event, bind **separate queues** to the appropriate exchange.
 
 ### Transaction boundary
 
-Nếu method ghi DB xong nhưng process chết trước ack, message có thể được giao lại. **Không có bảo đảm exactly-once** chỉ nhờ adapter, AUTO ack hay quorum queue. Nên dùng `eventId`/business key và database uniqueness hoặc transaction phù hợp để thực hiện idempotency. Nếu delegate vừa ghi DB vừa phát một event RabbitMQ khác, đánh giá **transactional outbox** khi cần nhất quán; RabbitMQ transaction không tự gộp với DB transaction thành giao dịch phân tán.
+If the method writes to the DB and the process crashes before ack, the message may be redelivered. **There is no exactly-once guarantee** solely from the adapter, AUTO ack, or quorum queues. Use `eventId`/business keys with database uniqueness constraints or appropriate transactions to implement idempotency. If the delegate both writes to a DB and publishes another RabbitMQ event, evaluate a **transactional outbox** when consistency is required; RabbitMQ transactions do not automatically merge with DB transactions into a distributed transaction.
 
-## 10. Thực hành kiểm chứng phương thức được gọi
+## 10. Hands-On Verification of Invoked Methods
 
-### 10.1. Kiểm tra đúng mapping
+### 10.1. Verifying exact mapping
 
-Trên môi trường local/test:
+In local/test:
 
-1. Khởi chạy RabbitMQ, kiểm tra đúng user/vhost và các queue `orders.billing.adapter`, `orders.audit.adapter`.
-2. Xác nhận exchange `orders.adapter.events` có bindings với keys `orders.billing` và `orders.audit`.
-3. Chạy ứng dụng với profile `local` để `AdapterDemoRunner` gửi hai message.
-4. Theo dõi log của `OrderOperations`: message billing phải đi vào `processBilling`, message audit phải đi vào `writeAudit`.
-5. Đổi tạm mapping billing sang `writeAudit`, gửi lại trên test và quan sát **cùng queue nhưng method được gọi khác**. Khôi phục cấu hình đúng sau thử nghiệm.
-6. Thử sai tên method, ví dụ `doesNotExist`, và quan sát error handler/reflection error. Không dùng queue production để thử.
+1. Start RabbitMQ and verify user/vhost and queues `orders.billing.adapter`, `orders.audit.adapter`.
+2. Confirm exchange `orders.adapter.events` has bindings with keys `orders.billing` and `orders.audit`.
+3. Run the app with profile `local` so `AdapterDemoRunner` sends two messages.
+4. Watch `OrderOperations` logs: billing messages must enter `processBilling`, audit messages must enter `writeAudit`.
+5. Temporarily point the billing mapping to `writeAudit`, re-send in test, and observe **the same queue invoking a different method**. Restore the correct config afterward.
+6. Try a nonexistent method name like `doesNotExist` and observe the error handler/reflection error. Never test on production queues.
 
-**Lưu ý:** số message `Ready` có thể về 0 rất nhanh vì consumer đã nhận; chỉ nhìn queue trống không đủ kết luận message không được gửi. Đọc log, `Unacked`, deliver rate và kết quả xử lý nghiệp vụ.
+**Note:** the `Ready` message count may drop to 0 very quickly because the consumer received them; an empty queue alone does not prove messages were not sent. Inspect logs, `Unacked`, deliver rates, and business processing results.
 
-### 10.2. Kiểm chứng fallback
+### 10.2. Verifying fallback
 
-Trong môi trường thử nghiệm, thêm queue mới có binding vào exchange nhưng **chưa thêm mapping**; cho container tiêu thụ queue này và gửi một message. Quan sát `handleMessage` mặc định được gọi. Sau đó đổi fallback thành hành vi **ném lỗi có kiểm soát** để thấy vì sao bỏ qua message im lặng là nguy hiểm.
+In a test environment, add a new queue bound to the exchange **without adding a mapping**; let the container consume from it and send a message. Observe default `handleMessage` being invoked. Then change the fallback to **throw a controlled error** to see why silently ignoring messages is dangerous.
 
-Việc tạo thêm queue thay đổi topology và cần quyền trên broker; xóa queue thử nghiệm sau khi đã xác nhận không còn dữ liệu cần giữ.
+Creating extra queues modifies topology and requires broker permissions; delete test queues once you confirm no needed data remains.
 
-### 10.3. Kiểm chứng lỗi payload
+### 10.3. Verifying payload errors
 
-Gửi payload không khớp `bill:` vào `orders.billing.adapter` nếu bạn đã bật validation ở mục 9:
+Send a payload not matching `bill:` to `orders.billing.adapter` if you enabled the validation from Section 9:
 
 ```java
 publisher.sendBilling("INVALID_PAYLOAD");
 ```
 
-Xác nhận method ném exception và container xử lý theo chính sách hiện hành. Nếu cần quan sát DLQ, hãy cấu hình DLX + binding cho queue trước khi thử, bảo đảm retry không tạo vòng lặp redelivery không giới hạn.
+Confirm the method throws an exception and the container handles it per current policy. To observe a DLQ, configure a DLX + binding for the queue beforehand and ensure retries do not create an unbounded redelivery loop.
 
-### 10.4. Unit test delegate và integration test adapter
+### 10.4. Unit testing the delegate and integration testing the adapter
 
-Tách hai lớp kiểm thử:
+Separate two test layers:
 
-- **Unit test POJO:** gọi trực tiếp `processBilling("bill:ORD-1001")` và `writeAudit("audit:ORD-1001")`, kiểm tra validation, database service mocked và xử lý idempotency. Không cần broker.
-- **Integration test:** dùng RabbitMQ test (hoặc Testcontainers với endpoint cấp động), tạo topology, publish message, đợi tín hiệu xử lý và xác minh method được gọi. **Không dùng `Thread.sleep` cố định làm bằng chứng**; dùng `CountDownLatch`/Awaitility với timeout và assertion rõ.
-- **Negative test:** sai mapping, sai content type, thiếu queue, delegate throw exception; kiểm tra log, ack/reject, retry/DLQ và cách application xử lý lỗi.
+- **POJO unit tests:** call `processBilling("bill:ORD-1001")` and `writeAudit("audit:ORD-1001")` directly to test validation, mocked database services, and idempotency logic. No broker needed.
+- **Integration tests:** use a test RabbitMQ broker (or Testcontainers with dynamic endpoints), set up topology, publish messages, await processing signals, and assert the expected method was called. **Do not rely on fixed `Thread.sleep` as proof**; use `CountDownLatch`/Awaitility with explicit timeouts and assertions.
+- **Negative tests:** wrong mapping, wrong content type, missing queue, delegate throwing exceptions; verify logs, ack/reject, retry/DLQ, and application error handling.
 
-Với test chạy nhiều lần, tạo queue riêng cho suite hoặc reset dữ liệu hợp lý để kết quả không bị ảnh hưởng bởi message từ lần trước.
+For repeated test runs, use suite-specific queues or reset state properly so results are not affected by leftover messages from previous runs.
 
-## 11. Lỗi hay gặp và cách khoanh vùng
+## 11. Common Errors and How to Isolate Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| Adapter được tạo nhưng không nhận message | Chưa gắn vào listener container hoặc container chưa start | `container.setMessageListener(adapter)`, active consumers trên RabbitMQ UI |
-| `NoSuchMethodException` hoặc lỗi invoke | Mapping sai tên method hoặc parameter type không khớp payload đã convert | Kiểm tra delegate, chữ ký public, converter, content type |
-| Message vào queue sai phương thức | Map queue→method sai; nhiều queue cùng container nhưng cấu hình thiếu | Đọc consumerQueue, mapping và tên queue trên UI |
-| Method mặc định nhận message ngoài dự kiến | Queue mới chưa có entry trong map | Bổ sung mapping và test fail-fast |
-| Nhận `byte[]` thay vì `String` | Content type/encoding không tương thích với `SimpleMessageConverter` | Kiểm tra raw message và AMQP properties |
-| JSON không thành DTO | Adapter chưa cấu hình JSON converter hoặc type mapping | Inject converter/class mapper phù hợp, test producer-consumer |
-| Method trả chuỗi nhưng không thấy reply | Chưa cấu hình `replyTo`/response destination hoặc reply converter | Kiểm tra request properties và container entry point |
-| Message lỗi bị giao lại mãi | Error handler requeue, không có retry limit/backoff | Phân loại lỗi, cấu hình retry/reject/DLX |
-| Hai handler cùng đọc một queue nhưng chỉ một handler nhận mỗi message | Competing consumers, không phải fanout | Tách queue theo nhóm nếu muốn cùng nhận sự kiện |
-| Message được xử lý hai lần | Consumer restart/crash trước ack, redelivery hoặc producer retry | Dùng eventId và idempotency ở database |
-| Consumer hoạt động nhưng broker blocked hoặc backlog tăng | Thiếu tài nguyên, concurrency/prefetch quá lớn hoặc method chậm | Quan sát `Ready`, `Unacked`, broker disk/RAM, container logs |
+| Adapter created but receives no messages | Not attached to a listener container or container not started | Check `container.setMessageListener(adapter)` and active consumers in RabbitMQ UI |
+| `NoSuchMethodException` or invocation error | Wrong mapped method name or parameter type mismatches converted payload | Check delegate, public method signatures, converter, and content type |
+| Message goes to the wrong method | Wrong queue→method map; multiple queues on one container with missing config | Inspect `consumerQueue`, mapping, and queue names in UI |
+| Default method receives unexpected messages | New queue missing an entry in the map | Add mapping and fail-fast tests |
+| Receives `byte[]` instead of `String` | Content type/encoding incompatible with `SimpleMessageConverter` | Inspect raw message and AMQP properties |
+| JSON does not become a DTO | Adapter lacks JSON converter or type mapping | Inject matching converter/class mapper and test producer-consumer |
+| Method returns a string but no reply arrives | Missing `replyTo`/response destination or reply converter | Inspect request properties and container entry point |
+| Failed message redelivered endlessly | Error handler requeues without retry limit/backoff | Classify errors and configure retry/reject/DLX |
+| Two handlers read one queue, yet only one receives each message | Competing consumers, not fan-out | Separate queues per group if all must receive events |
+| Message processed twice | Consumer restart/crash before ack, redelivery, or producer retry | Use `eventId` and database idempotency |
+| Consumer active yet broker blocks or backlog grows | Insufficient resources, overly high concurrency/prefetch, or slow method | Monitor `Ready`, `Unacked`, broker disk/RAM, and container logs |
 
-### Quan sát production
+### Production observability
 
-Các metric/log nên theo dõi: consumer count, queue `Ready`/`Unacked`, tốc độ delivery và ack/reject, lỗi converter/reflection, retry, redelivery và DLQ. Ghi log **queueName, handlerName, eventId, correlationId, duration, outcome**, tránh ghi payload chứa thông tin nhạy cảm. Không dùng consumerTag tự sinh làm metric label có cardinality cao.
+Metrics/logs to track: consumer count, queue `Ready`/`Unacked`, delivery and ack/reject rates, converter/reflection errors, retries, redeliveries, and DLQs. Log **queueName, handlerName, eventId, correlationId, duration, outcome**, avoiding payloads with sensitive info. Do not use auto-generated `consumerTag` values as high-cardinality metric labels.
 
-Nếu `@RabbitListener` hoặc adapter liên tục không kết nối được, kiểm tra cả RabbitMQ user/vhost/permissions, network/TLS và quá trình khai báo queue. Sai topology có thể biểu hiện như lỗi consumer chứ không phải lỗi logic chọn method.
+If `@RabbitListener` or an adapter repeatedly fails to connect, check RabbitMQ user/vhost/permissions, network/TLS, and queue declarations. Topology errors can surface as consumer errors rather than method-resolution bugs.
 
-## 12. Checklist và câu hỏi tự kiểm tra
+## 12. Checklist and Self-Check Questions
 
-Trước khi coi cơ chế adapter hoạt động đáng tin cậy:
+Before considering your adapter setup reliable:
 
-- [ ] Phân biệt được listener container, adapter và delegate POJO; biết ai quản lý connection và acknowledgement.
-- [ ] Biết `handleMessage` là phương thức mặc định và cách thay bằng `setDefaultListenerMethod(...)`.
-- [ ] Có thể mapping **queue name hoặc consumer tag → method name** và hiểu thứ tự fallback.
-- [ ] Đã khai báo exchange, queue và binding đúng vhost; kiểm tra topology thật trước khi publish.
-- [ ] Delegate có các phương thức public với kiểu tham số phù hợp `MessageConverter` của adapter.
-- [ ] Hiểu khi nào cần raw `Message`, `String`, `byte[]` hoặc DTO JSON; không dùng native Java deserialization thiếu kiểm soát.
-- [ ] Không dùng return value của delegate như một consumer ack; cấu hình reply-to khi thật sự cần request/reply.
-- [ ] Có retry giới hạn, backoff, DLQ và idempotency cho message thất bại/giao lại.
-- [ ] Đã kiểm thử mapping, fallback và các ca lỗi trên broker local/test.
-- [ ] Có metrics/logging theo queue, handler và kết quả nghiệp vụ; không rò rỉ payload nhạy cảm.
+- [ ] Can distinguish listener container, adapter, and delegate POJO; know which owns connections and acknowledgements.
+- [ ] Know `handleMessage` is the default method and how to change it via `setDefaultListenerMethod(...)`.
+- [ ] Can map **queue name or consumer tag → method name** and understand the fallback order.
+- [ ] Declared exchange, queues, and bindings in the right vhost; verified live topology before publishing.
+- [ ] Delegate has public methods with parameter types matching the adapter's `MessageConverter`.
+- [ ] Understand when to use raw `Message`, `String`, `byte[]`, or JSON DTOs; avoid uncontrolled native Java deserialization.
+- [ ] Do not treat delegate return values as consumer acks; configure reply-to only when request/reply is genuinely needed.
+- [ ] Configured bounded retries, backoff, DLQ, and idempotency for failed/redelivered messages.
+- [ ] Tested mappings, fallbacks, and error cases against a local/test broker.
+- [ ] Added metrics/logging by queue, handler, and business outcome without leaking sensitive payloads.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao một delegate POJO không cần import `RabbitTemplate` hoặc `Channel` vẫn có thể nhận message?
-2. Nếu container consume cả `orders.billing.adapter` và `orders.audit.adapter`, adapter sẽ chọn method dựa trên routing key hay consumerQueue?
-3. Khi map không có queue hiện tại nhưng có consumerTag, adapter làm gì? Khi cả hai đều không có thì sao?
-4. Vì sao có bean `MessageListenerAdapter` nhưng không gắn `setMessageListener(...)` chưa đủ để nhận message?
-5. Khi producer gửi JSON và delegate muốn `OrderEvent`, vì sao cần kiểm tra converter/type mapping?
-6. Phương thức trả `String` ở adapter khác consumer ACK như thế nào?
-7. Nếu fallback chỉ log rồi trả về ở chế độ AUTO ack, rủi ro gì khi thêm queue mà quên mapping?
-8. Vì sao message có thể được giao lại sau khi DB đã xử lý xong? Adapter có bảo đảm exactly-once không?
+1. Why can a delegate POJO receive messages without importing `RabbitTemplate` or `Channel`?
+2. If a container consumes both `orders.billing.adapter` and `orders.audit.adapter`, does the adapter pick methods by routing key or by `consumerQueue`?
+3. When the map lacks the current queue but contains the `consumerTag`, what does the adapter do? What if neither matches?
+4. Why is having a `MessageListenerAdapter` bean without calling `setMessageListener(...)` insufficient to receive messages?
+5. When a producer sends JSON and the delegate expects `OrderEvent`, why must you check the converter/type mapping?
+6. How does returning a `String` from an adapter method differ from consumer ACK?
+7. If the fallback merely logs and returns under AUTO ack mode, what risk arises when adding a queue and forgetting its mapping?
+8. Why can a message be redelivered after the DB has already committed? Does the adapter guarantee exactly-once processing?
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [Spring AMQP – Asynchronous Consumer / MessageListenerAdapter](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): delegate POJO, phương thức mặc định, queue/tag mapping, container và custom method resolution.
+- [Spring AMQP – Asynchronous Consumer / MessageListenerAdapter](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): delegate POJOs, default methods, queue/tag mapping, containers, and custom method resolution.
 - [Spring AMQP API – MessageListenerAdapter 3.2.x](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/adapter/MessageListenerAdapter.html): constructors, `setDefaultListenerMethod`, `setQueueOrTagToMethodName`, `getListenerMethodName`.
-- [Spring AMQP – Message Conversion](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter` và JSON converter, type headers.
-- [Spring AMQP – Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/containerAttributes.html): ack, requeue, prefetch, concurrency và retry/error handling.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ý nghĩa của ack/nack và khác biệt publisher/consumer.
+- [Spring AMQP – Message Conversion](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, JSON converters, and type headers.
+- [Spring AMQP – Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/containerAttributes.html): ack, requeue, prefetch, concurrency, and retry/error handling.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): meaning of ack/nack and differences between publisher and consumer confirmations.
 
-**Ghi nhớ:** `MessageListenerAdapter` là cầu nối giữa delivery RabbitMQ và **phương thức POJO**. Tên phương thức được xác định theo **consumer queue → consumer tag → default `handleMessage`**, còn payload được chuyển đổi qua `MessageConverter`. Hãy gắn adapter vào **listener container**, kiểm tra đúng exchange/queue/binding và chữ ký method; đừng nhầm mapping với routing ở broker hoặc return value với consumer acknowledgement. Một consumer Spring AMQP tin cậy còn cần xử lý lỗi conversion, ack/retry/DLQ, idempotency và quan sát đầy đủ.
+**Key Takeaway:** `MessageListenerAdapter` bridges RabbitMQ deliveries and **POJO methods**. Method names are resolved by **consumer queue → consumer tag → default `handleMessage`**, while payloads are converted via `MessageConverter`. Attach the adapter to a **listener container**, verify the exchange/queue/binding and method signatures, and never confuse mapping with broker routing or return values with consumer acknowledgement. A reliable Spring AMQP consumer also requires conversion error handling, ack/retry/DLQ, idempotency, and thorough observability.

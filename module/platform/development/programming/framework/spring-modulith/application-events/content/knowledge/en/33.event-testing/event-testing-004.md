@@ -1,16 +1,16 @@
-# Kiểm thử nhiều listener
+# Testing Multiple Listeners
 
-## Vì sao phải kiểm thử nhiều listener cùng nhận một event?
+## Why test multiple listeners receiving the same event?
 
-Trong Spring Modulith, một application event có thể được nhiều listener đăng ký nhận. Ví dụ, khi Orders phát OrderConfirmed, các listener độc lập có thể cập nhật read model, tạo yêu cầu giao hàng, ghi nhận thông tin cho Billing và tạo thông báo cho khách hàng.
+In Spring Modulith, a single application event can have multiple listeners registered to receive it. For example, when Orders publishes OrderConfirmed, independent listeners may update a read model, create a shipment request, record information for Billing, and create a customer notification.
 
-Một lần gọi publishEvent chỉ chứng minh ứng dụng đã công bố event. Nó không chứng minh mọi listener đã được gọi, mọi side effect đã commit hoặc mọi publication đã hoàn tất. Điều này đặc biệt quan trọng khi listener chạy bất đồng bộ hoặc sau transaction commit.
+A single publishEvent call only proves that the application published the event. It does not prove that every listener was invoked, every side effect committed, or every publication completed. This is especially important when listeners run asynchronously or after transaction commit.
 
-Kiểm thử nhiều listener cần xác nhận ba lớp hành vi:
+Testing multiple listeners must verify three layers of behavior:
 
-1. Event được phát đúng một lần với dữ liệu và định danh mong đợi.
-2. Từng listener phù hợp nhận event và thực hiện đúng trách nhiệm của nó.
-3. Lỗi, retry, thứ tự và transaction của một listener không làm sai kết quả của listener khác theo semantics đã thiết kế.
+1. The event is published once with the expected data and identifier.
+2. Each appropriate listener receives the event and executes its own responsibility.
+3. Failures, retries, ordering, and transactions of one listener do not corrupt the outcome of other listeners according to the designed semantics.
 
 ~~~mermaid
 flowchart TD
@@ -29,66 +29,66 @@ flowchart TD
     D4 --> V
 ~~~
 
-Mỗi listener có thể có transaction, thời gian xử lý và chính sách lỗi riêng. Vì vậy, test nên quan sát kết quả của từng nhánh thay vì chỉ kiểm tra tổng số event đã phát.
+Each listener can have its own transaction, processing time, and error policy. Therefore, tests should observe the outcome of each branch instead of only checking the total number of emitted events.
 
-## Phân biệt publish, dispatch và listener completion
+## Distinguishing publish, dispatch, and listener completion
 
-Các mốc sau không đồng nghĩa:
+The following milestones are not equivalent:
 
-| Mốc | Điều đã được xác nhận |
+| Milestone | What has been verified |
 |---|---|
-| Event published | Publisher đã gửi event vào cơ chế application event |
-| Listener invoked | Một listener đã bắt đầu được gọi |
-| Listener completed | Logic listener đã kết thúc |
-| Listener transaction committed | Thay đổi dữ liệu của listener đã commit |
-| Publication completed | Registry ghi nhận publication của listener hoàn tất theo implementation |
-| Downstream action completed | Hệ thống bên ngoài đã thực hiện tác động tiếp theo nếu có |
+| Event published | The publisher submitted the event to the application event mechanism |
+| Listener invoked | A listener has started executing |
+| Listener completed | The listener logic has finished |
+| Listener transaction committed | The listener's data changes have committed |
+| Publication completed | The registry recorded the listener's publication as completed per its implementation |
+| Downstream action completed | An external system has performed the follow-up action, if any |
 
-Với listener đồng bộ, lời gọi publish thường diễn ra trong cùng luồng và có thể chờ listener kết thúc. Với listener bất đồng bộ, publish có thể trả về trước khi listener bắt đầu hoặc hoàn tất.
+With synchronous listeners, the publish call usually runs on the same thread and waits for the listener to finish. With asynchronous listeners, publish may return before the listener starts or finishes.
 
-Nếu listener dùng @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT), nó chỉ được xử lý sau khi transaction phát event commit thành công. Nếu transaction rollback, listener không được gọi theo phase đó.
+If a listener uses @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT), it is processed only after the transaction that published the event commits successfully. If the transaction rolls back, the listener is not called under that phase.
 
-@ApplicationModuleListener của Spring Modulith là lựa chọn tiện dụng cho listener chạy bất đồng bộ sau commit và trong transaction riêng theo semantics của framework. Khi dùng annotation này, test phải đợi side effect commit trước khi assert.
+Spring Modulith's @ApplicationModuleListener is a convenient choice for listeners running asynchronously after commit and in their own transaction according to the framework's semantics. When using this annotation, tests must wait for side effects to commit before asserting.
 
-Không dùng việc publishEvent trả về làm điều kiện duy nhất để kết luận tất cả listener đã hoàn tất.
+Do not use the return of publishEvent as the sole condition to conclude that all listeners have completed.
 
-## Hiểu cách nhiều listener được thực thi
+## Understanding how multiple listeners are executed
 
-Một event có thể được nhiều listener cùng nhận, nhưng cách thực thi phụ thuộc cấu hình:
+One event can be received by multiple listeners, yet execution depends on configuration:
 
-- Listener đồng bộ mặc định có thể chạy lần lượt trong luồng publish.
-- @Order có thể xác định thứ tự gọi của các listener đồng bộ được sắp xếp.
-- Listener bất đồng bộ được dispatch qua executor và có thể chạy đồng thời.
-- Với listener bất đồng bộ, thứ tự bắt đầu hoặc hoàn tất không nên được giả định nếu không có cơ chế tuần tự hóa riêng.
-- Listener transactional có thể commit hoặc rollback độc lập với transaction của publisher và listener khác.
+- Default synchronous listeners can run sequentially on the publishing thread.
+- @Order can specify invocation order for ordered synchronous listeners.
+- Asynchronous listeners are dispatched via an executor and may run concurrently.
+- For asynchronous listeners, start or completion order must not be assumed without a dedicated serialization mechanism.
+- Transactional listeners can commit or roll back independently of the publisher's transaction and other listeners' transactions.
 
-Nếu thứ tự giữa các listener là yêu cầu nghiệp vụ, hãy mô hình hóa phụ thuộc đó bằng một workflow hoặc event chain rõ ràng. Không dựa vào thứ tự tình cờ của thread scheduler.
+If ordering between listeners is a business requirement, model that dependency as an explicit workflow or event chain. Do not rely on accidental thread scheduler ordering.
 
-Ví dụ, nếu Notification chỉ được gửi sau khi Fulfillment tạo shipment thành công, có thể để Fulfillment phát ShipmentPrepared rồi Notification lắng nghe event mới. Cách này thể hiện quan hệ nhân quả rõ hơn việc mong hai listener cùng nhận OrderConfirmed rồi tự chạy đúng thứ tự.
+For example, if Notification should only be sent after Fulfillment successfully creates a shipment, have Fulfillment emit ShipmentPrepared and have Notification listen to that new event. This expresses causality more clearly than expecting two listeners receiving OrderConfirmed to run in a specific order on their own.
 
-## Chọn phạm vi kiểm thử
+## Choosing the test scope
 
-Không cần dùng một loại test để xác minh mọi hành vi. Chia theo trách nhiệm giúp test nhanh, ổn định và dễ xác định nguyên nhân lỗi.
+You do not need a single test type to verify every behavior. Splitting by responsibility keeps tests fast, stable, and easy to diagnose.
 
-| Cấp kiểm thử | Nội dung | Điều cần xác nhận |
+| Test level | Scope | What to verify |
 |---|---|---|
-| Unit test listener | Gọi trực tiếp từng listener với event mẫu | Mapping và quy tắc xử lý của listener |
-| Publisher test | Gọi use case phát event | Event type, payload và số lần publish |
-| Module integration test | Khởi tạo module cùng listener liên quan | Wiring, component scan và ranh giới module |
-| Application event scenario test | Phát event qua test support của Spring Modulith | Event được phát và event tiếp theo đến đúng listener |
-| Async integration test | Chạy listener bằng executor thật của test context | Side effect cuối cùng của từng listener |
-| Persistence test | Dùng database test phù hợp | Transaction, rollback, unique constraint và publication state |
-| Broker integration test | Dùng broker test khi externalization nằm trong phạm vi | Adapter, routing, serialization và acknowledgement |
+| Listener unit test | Call each listener directly with sample events | Mapping and listener processing rules |
+| Publisher test | Invoke the event-publishing use case | Event type, payload, and publish count |
+| Module integration test | Boot the module with relevant listeners | Wiring, component scan, and module boundaries |
+| Application event scenario test | Publish events through Spring Modulith test support | Event is published and follow-up events reach the right listeners |
+| Async integration test | Run listeners with the test context's real executor | Final side effects of each listener |
+| Persistence test | Use an appropriate test database | Transactions, rollbacks, unique constraints, and publication state |
+| Broker integration test | Use a test broker when externalization is in scope | Adapter, routing, serialization, and acknowledgements |
 
-Unit test có thể xác minh một listener xử lý đúng event, nhưng không chứng minh Spring đã đăng ký listener vào ApplicationContext. Ngược lại, một integration test có đầy đủ context có thể kiểm tra wiring nhưng thường chậm hơn.
+Unit tests can verify that a listener handles an event properly, yet they do not prove Spring registered the listener in the ApplicationContext. Conversely, a full-context integration test verifies wiring but is usually slower.
 
-Hãy giữ phần lớn quy tắc mapping trong unit test và dùng một số integration test tập trung để xác nhận fan-out, transaction và async behavior.
+Keep most mapping rules in unit tests and use a focused set of integration tests to verify fan-out, transactions, and async behavior.
 
-## Kiểm tra event được publish
+## Verifying the event is published
 
-Trước khi kiểm tra listener, xác nhận use case phát đúng event sau khi cập nhật nghiệp vụ.
+Before checking listeners, confirm that the use case emits the right event after the business update.
 
-Với Spring Test, có thể dùng @RecordApplicationEvents và ApplicationEvents để ghi nhận application event trong test:
+With Spring Test, you can use @RecordApplicationEvents and ApplicationEvents to capture application events in tests:
 
 ~~~java
 @SpringBootTest
@@ -113,27 +113,27 @@ class OrderConfirmationTests {
 }
 ~~~
 
-Đây là ví dụ minh họa; fixture và cách tạo dữ liệu cần phù hợp với test context của ứng dụng. Với event chạy sau commit, test phải bảo đảm transaction publisher thực sự commit trước khi kỳ vọng listener được gọi.
+This is an illustrative example; fixtures and data setup must match the application's test context. For after-commit events, tests must ensure the publisher transaction actually commits before expecting listeners to be invoked.
 
-Kiểm tra thêm các thuộc tính quan trọng:
+Check additional key attributes:
 
-- Event ID không rỗng và ổn định.
-- Aggregate ID đúng với entity được cập nhật.
-- Aggregate version phản ánh trạng thái sau thay đổi.
-- Event type và payload đúng hợp đồng.
-- Không phát event nếu nghiệp vụ bị từ chối hoặc transaction rollback.
+- Event ID is non-empty and stable.
+- Aggregate ID matches the updated entity.
+- Aggregate version reflects the post-change state.
+- Event type and payload conform to the contract.
+- No event is emitted if business validation rejects the action or the transaction rolls back.
 
-Chỉ kiểm tra số lượng event là chưa đủ nếu payload sai hoặc event được phát trước khi dữ liệu nghiệp vụ hợp lệ.
+Checking only the event count is insufficient if the payload is wrong or the event was emitted before business data became valid.
 
-## Kiểm tra từng listener bằng kết quả quan sát được
+## Verifying each listener via observable outcomes
 
-Giả sử OrderConfirmed có ba listener:
+Suppose OrderConfirmed has three listeners:
 
-- OrderSummaryProjection cập nhật bảng read model.
-- ShipmentRequestListener tạo yêu cầu giao hàng.
-- BillingListener tạo bản ghi cần lập hóa đơn.
+- OrderSummaryProjection updates the read model table.
+- ShipmentRequestListener creates a shipment request.
+- BillingListener creates a billing record.
 
-Trong integration test, gọi use case thật rồi đợi từng kết quả đạt điều kiện mong đợi:
+In an integration test, invoke the real use case and wait for each outcome to satisfy the expected condition:
 
 ~~~java
 @SpringBootTest
@@ -171,17 +171,17 @@ class OrderConfirmedFanOutTests {
 }
 ~~~
 
-await().untilAsserted(...) là cách minh họa bằng Awaitility để chờ các listener bất đồng bộ. Test cần cấu hình timeout hợp lý và kiểm tra dữ liệu cuối cùng đã commit.
+await().untilAsserted(...) illustrates using Awaitility to wait for asynchronous listeners. Tests must configure an appropriate timeout and assert final committed data.
 
-Các assertion độc lập cho biết listener nào chưa hoàn tất. Nếu chỉ đợi một listener bất kỳ hoặc chỉ kiểm tra một bảng, test có thể xanh dù các listener còn lại chưa chạy.
+Independent assertions reveal which listener has not completed. If you only wait for any single listener or only inspect one table, the test may pass while the remaining listeners have not run.
 
-Ưu tiên kiểm tra kết quả nghiệp vụ hoặc trạng thái persistence thay vì chỉ verify một mock được gọi. Mock interaction hữu ích trong unit test, nhưng integration test cần xác nhận wiring và transaction thực tế.
+Prefer asserting business outcomes or persistence state rather than only verifying a mock was called. Mock interactions are useful in unit tests, whereas integration tests need to confirm real wiring and transactions.
 
-## Dùng Scenario API của Spring Modulith
+## Using Spring Modulith's Scenario API
 
-Spring Modulith cung cấp test support để kiểm tra luồng application event theo cách hướng hành vi. Với @ApplicationModuleTest, có thể inject Scenario, phát một event và chờ event tiếp theo đến.
+Spring Modulith provides test support for testing application event flows in a behavior-driven way. With @ApplicationModuleTest, you can inject Scenario, publish an event, and wait for a subsequent event to arrive.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ApplicationModuleTest
@@ -207,203 +207,203 @@ class OrderEventScenarioTests {
 }
 ~~~
 
-Ví dụ này kiểm tra một event tiếp theo được phát trong luồng module. Nếu có nhiều listener độc lập, cần xác nhận kết quả của từng listener bằng các assertion bổ sung hoặc bằng cách chờ từng loại event/kết quả tương ứng.
+This example verifies that a follow-up event is published in the module flow. When multiple independent listeners exist, verify the outcome of each listener with additional assertions or by awaiting each corresponding event or outcome.
 
-Scenario API phù hợp để kiểm tra event chain và bất đồng bộ mà không phải tự quản lý sleep. Kiểm tra side effect trong database vẫn cần repository assertion hoặc state assertion tương ứng.
+The Scenario API is well suited for testing event chains and asynchronous flows without managing sleeps manually. Checking database side effects still requires corresponding repository or state assertions.
 
-Tên package, cấu hình module test và API cụ thể cần theo phiên bản Spring Modulith đang dùng.
+Package names, module test configuration, and exact APIs must match the Spring Modulith version in use.
 
-## Kiểm tra nhiều listener cùng nhận một event
+## Verifying multiple listeners receive the same event
 
-Một test fan-out tốt nên xác nhận đủ các nhánh. Có thể thiết kế fixture để mỗi listener tạo ra một kết quả có thể truy vấn bằng cùng aggregate ID hoặc event ID.
+A good fan-out test should verify all branches. You can design fixtures so each listener produces an outcome queryable by the same aggregate ID or event ID.
 
-Ví dụ bảng kết quả mong đợi:
+Example table of expected outcomes:
 
 | Listener | Side effect | Assertion |
 |---|---|---|
-| OrderSummaryProjection | Upsert order summary | Có đúng một summary với version mong đợi |
-| ShipmentRequestListener | Tạo shipment request | Có request cho order ID và trạng thái ban đầu đúng |
-| BillingListener | Tạo billing entry | Có entry đúng amount và currency |
-| NotificationListener | Ghi notification outbox | Có notification với recipient và template đúng |
+| OrderSummaryProjection | Upsert order summary | Exactly one summary exists with expected version |
+| ShipmentRequestListener | Create shipment request | Request exists for the order ID with right initial status |
+| BillingListener | Create billing entry | Entry exists with accurate amount and currency |
+| NotificationListener | Write notification outbox | Notification exists with right recipient and template |
 
-Đối với mỗi listener, kiểm tra cả dữ liệu quan trọng và số lượng bản ghi. Một listener có thể được gọi hai lần và tạo hai bản ghi khác nhau; chỉ kiểm tra exists sẽ không phát hiện duplicate.
+For each listener, verify both important data fields and record counts. A listener could be invoked twice and create two separate records; checking only exists would miss the duplicate.
 
-Nếu nhiều listener ghi vào cùng một database, có thể truy vấn các bảng trong cùng integration test. Nếu chúng ghi vào database hoặc hệ thống độc lập, dùng test fixture hoặc API quan sát phù hợp cho từng hệ thống. Không truy cập repository nội bộ của module khác chỉ để làm test thuận tiện.
+If multiple listeners write to the same database, you can query those tables within the same integration test. If they write to separate databases or independent systems, use test fixtures or observation APIs appropriate for each system. Do not access another module's internal repository just for test convenience.
 
-## Kiểm tra transaction và after-commit
+## Testing transactions and after-commit behavior
 
-Với event được phát trong transaction, cần có hai trường hợp cơ bản:
+For events published inside a transaction, cover two basic cases:
 
 **Transaction commit**
 
-- Dữ liệu write model được commit.
-- Listener after-commit đủ điều kiện chạy.
-- Side effect của listener được commit trong transaction riêng nếu listener được cấu hình transactional.
-- Publication tương ứng được ghi nhận hoàn tất khi listener kết thúc thành công theo registry implementation.
+- Write model data is committed.
+- After-commit listeners become eligible to run.
+- Listener side effects commit in their own transaction if the listener is configured as transactional.
+- Corresponding publications are marked complete when listeners succeed according to the registry implementation.
 
 **Transaction rollback**
 
-- Dữ liệu write model không được commit.
-- Listener after-commit không được xử lý event của transaction rollback.
-- Không có side effect read model hoặc downstream tương ứng với thay đổi chưa commit.
+- Write model data is not committed.
+- After-commit listeners do not process events from the rolled-back transaction.
+- No read model or downstream side effects appear for uncommitted changes.
 
-Ví dụ test rollback cần tạo transaction thật, phát event rồi chủ động rollback. Không nên chỉ mock repository ném exception, vì điều đó không chứng minh transaction event và listener phối hợp đúng.
+A rollback test needs to open a real transaction, publish the event, and actively roll back. Do not merely mock a repository to throw an exception, as that does not prove transactional events and listeners coordinate properly.
 
-Cần chú ý test class có @Transactional: Spring Test thường rollback transaction ở cuối test. Listener after-commit sẽ không chạy nếu transaction chưa commit. Có thể dùng test không bọc transaction hoặc chủ động commit bằng cơ chế transaction test phù hợp.
+Watch out for @Transactional on test classes: Spring Test normally rolls back the transaction at the end of the test. After-commit listeners will not run if the transaction never commits. Use non-transactional tests or commit explicitly using the appropriate test transaction mechanism.
 
-## Kiểm tra lỗi ở một listener
+## Testing failure in one listener
 
-Nhiều listener có thể xử lý cùng event, nhưng không có một transaction nguyên tử bao trùm mọi listener và mọi side effect. Khi một listener lỗi, kết quả của listener khác phụ thuộc vào cách dispatch, executor và transaction được cấu hình.
+Multiple listeners may handle the same event, yet there is no single atomic transaction spanning every listener and every side effect. When one listener fails, the outcome of other listeners depends on how dispatch, executors, and transactions are configured.
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Listener A thành công, B thất bại | A giữ kết quả đã commit; B còn trạng thái có thể phục hồi theo policy |
-| Listener A thất bại, B thành công | Không mặc định B bị rollback cùng A nếu chúng chạy độc lập |
-| Listener đồng bộ ném exception | Xác nhận exception propagation và việc các listener tiếp theo có được gọi theo multicaster config |
-| Listener bất đồng bộ ném exception | Lỗi được ghi nhận, không bị mất trong executor |
-| Listener transaction rollback | Side effect của listener đó không còn sau rollback |
-| Retry listener | Tác động của listener không bị nhân đôi |
+| Listener A succeeds, B fails | A retains committed results; B remains recoverable according to policy |
+| Listener A fails, B succeeds | Do not assume B rolls back with A if they run independently |
+| Synchronous listener throws exception | Verify exception propagation and whether subsequent listeners run per multicaster config |
+| Asynchronous listener throws exception | Error is recorded, not swallowed in the executor |
+| Listener transaction rolls back | That listener's side effects do not persist after rollback |
+| Listener retry | That listener's effects are not duplicated |
 
-Không giả định một listener lỗi sẽ luôn không ảnh hưởng đến listener khác. Với listener đồng bộ, exception có thể lan về publisher và ảnh hưởng quá trình dispatch tiếp theo. Với listener bất đồng bộ, một listener có thể chạy độc lập, nhưng executor và error handler vẫn quyết định cách lỗi được xử lý.
+Do not assume a failing listener will never affect other listeners. For synchronous listeners, an exception can propagate back to the publisher and affect subsequent dispatch. For asynchronous listeners, each listener can run independently, yet the executor and error handler still determine how errors are handled.
 
-Nếu cần bảo đảm mọi listener đều được thử thực thi độc lập, hãy cấu hình và kiểm thử semantics đó một cách tường minh.
+If you need to guarantee that every listener is attempted independently, configure and test those semantics explicitly.
 
-## Kiểm tra Event Publication Registry
+## Testing the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication cho các transactional listener được quản lý. Khi một event có nhiều listener thuộc phạm vi registry, mỗi listener có publication lifecycle riêng.
+The Spring Modulith Event Publication Registry tracks publications for managed transactional listeners. When an event has multiple listeners managed by the registry, each listener has its own publication lifecycle.
 
-Vì vậy, test nên xác nhận:
+Therefore, tests should verify:
 
-- Event tạo publication cho đúng các listener cần theo dõi.
-- Listener thành công được ghi nhận hoàn tất.
-- Listener lỗi không bị đánh dấu hoàn tất sai.
-- Publication chưa hoàn tất có thể được phục hồi theo persistence và resubmission configuration.
-- Việc hoàn tất một listener không làm mất trạng thái của listener khác.
+- The event creates publications for the right tracked listeners.
+- Succeeding listeners are recorded as completed.
+- Failing listeners are not mistakenly marked completed.
+- Incomplete publications can be recovered according to persistence and resubmission configuration.
+- Completing one listener does not erase the state of another listener.
 
-Không kiểm tra bằng cách hard-code tên bảng hoặc schema nội bộ của registry nếu không thuộc contract công khai của implementation. Ưu tiên API quản lý/quan sát được hỗ trợ ở phiên bản đang dùng hoặc kiểm tra hành vi qua listener và kết quả persistence.
+Do not assert by hard-coding internal registry table names or schemas if they are not part of the implementation's public contract. Prefer management/observation APIs supported by the version in use, or verify behavior through listeners and persistence outcomes.
 
-Registry không phải event store vô hạn. Publication đã hoàn tất có thể được dọn theo chính sách lưu trữ; test không nên giả định mọi publication lịch sử luôn tồn tại.
+The registry is not an infinite event store. Completed publications may be purged according to retention policy; tests should not assume every historical publication remains forever.
 
-## Kiểm tra retry và idempotency theo từng listener
+## Testing retries and idempotency per listener
 
-Khi listener lỗi, publication có thể được resubmit theo cấu hình. Một listener có thể nhận lại cùng event, nên idempotency phải được kiểm tra riêng cho từng consumer.
+When a listener fails, publications may be resubmitted according to configuration. Because a listener may receive the same event again, idempotency must be tested individually for each consumer.
 
-Ví dụ:
+Examples:
 
-- Projection listener dùng aggregate version để không ghi đè snapshot mới bằng event cũ.
-- Shipment listener dùng event ID hoặc order ID làm idempotency key để không tạo shipment request trùng.
-- Notification listener ghi outbox với unique key phù hợp để không gửi cùng thông báo hai lần.
+- Projection listeners use aggregate version to avoid overwriting a newer snapshot with an older event.
+- Shipment listeners use event ID or order ID as an idempotency key to avoid creating duplicate shipment requests.
+- Notification listeners write to an outbox with an appropriate unique key so the same notification is not sent twice.
 
-Test nên mô phỏng:
-1. Listener thất bại ở lần đầu.
-2. Publication còn trạng thái chưa hoàn tất.
-3. Listener được thử lại sau khi lỗi tạm thời được khắc phục.
-4. Side effect cuối cùng chỉ xuất hiện một lần.
-5. Listener khác đã thành công không bị chạy lại ngoài chính sách của nó.
+Tests should simulate:
+1. The listener fails on the first attempt.
+2. The publication remains in an incomplete state.
+3. The listener is retried after the transient error is resolved.
+4. The final side effect appears only once.
+5. Other listeners that already succeeded are not re-executed outside their policy.
 
-Nếu retry toàn event dẫn đến nhiều listener được gọi lại, các listener đã thành công cũng cần idempotent. Không dựa vào giả định registry sẽ chỉ retry đúng listener lỗi nếu implementation/configuration không bảo đảm điều đó.
+If retrying the whole event causes multiple listeners to be called again, already-succeeded listeners must also be idempotent. Do not rely on an assumption that the registry will only retry the failing listener unless the implementation and configuration guarantee it.
 
-## Kiểm tra thứ tự và concurrency
+## Testing ordering and concurrency
 
-Nhiều listener bất đồng bộ có thể hoàn tất theo thứ tự khác nhau. Test không nên assert thứ tự thời gian nếu nghiệp vụ không có hợp đồng ordering.
+Multiple asynchronous listeners may complete in different orders. Tests should not assert temporal ordering unless the business contract specifies ordering.
 
-Nếu listener cần chạy song song, kiểm tra:
-- Tất cả side effect cuối cùng đều xuất hiện.
-- Không có race condition khi cùng cập nhật một aggregate hoặc một bản ghi dùng chung.
-- Unique constraint và optimistic locking hoạt động.
-- Không tạo deadlock hoặc vượt giới hạn connection pool dưới concurrency dự kiến.
+If listeners are expected to run in parallel, verify:
+- All final side effects eventually appear.
+- No race conditions occur when updating the same aggregate or shared record.
+- Unique constraints and optimistic locking work properly.
+- No deadlocks or connection pool exhaustion occur under expected concurrency.
 
-Nếu listener cần thứ tự:
-- Thể hiện dependency bằng event chain hoặc workflow.
-- Dùng aggregate version/sequence để phát hiện event đến sai thứ tự.
-- Tuần tự hóa theo aggregate khi cần.
-- Không dựa riêng vào @Order khi listener được thực thi bất đồng bộ.
+If listeners require ordering:
+- Express dependencies through an event chain or workflow.
+- Use aggregate version/sequence to detect out-of-order events.
+- Serialize by aggregate when needed.
+- Do not rely solely on @Order when listeners execute asynchronously.
 
-Một test concurrency nên dùng barrier/latch hoặc công cụ đồng bộ có kiểm soát để tạo tình huống cạnh tranh. Tránh dùng sleep để hy vọng hai listener chạy đồng thời.
+A concurrency test should use barriers, latches, or controlled synchronization primitives to create contention. Avoid using sleep in hopes that two listeners will run concurrently.
 
-## Kiểm tra listener có được đăng ký đúng module
+## Verifying listeners are registered in the right module
 
-Một listener có thể không được gọi vì bean không nằm trong ApplicationContext, package scan sai hoặc module dependency không cho phép truy cập thành phần cần thiết.
+A listener might not be invoked because the bean is missing from the ApplicationContext, component scanning is misconfigured, or module dependencies disallow access to a needed component.
 
-Test module nên xác nhận:
-- Listener bean được phát hiện trong module dự kiến.
-- Event type đúng với method listener.
-- Module có dependency được khai báo đúng theo ranh giới.
-- Không có listener trùng do component scan hoặc cấu hình bị lặp.
-- Listener không phụ thuộc trực tiếp repository nội bộ của module khác.
+Module tests should verify:
+- The listener bean is discovered in the expected module.
+- The event type matches the listener method.
+- Module dependencies are declared properly within boundaries.
+- No duplicate listeners exist due to duplicated component scanning or configuration.
+- The listener does not depend directly on internal repositories of another module.
 
-Với Spring Modulith, @ApplicationModuleTest giúp kiểm tra module trong phạm vi phù hợp. Có thể bổ sung kiểm tra cấu trúc module bằng công cụ test của Spring Modulith để phát hiện dependency không hợp lệ.
+With Spring Modulith, @ApplicationModuleTest helps test modules within an appropriate scope. You can add module structure tests using Spring Modulith's testing tools to detect invalid dependencies.
 
-Không chỉ assert bean tồn tại; hãy phát event và xác nhận hành vi listener để chứng minh wiring hoạt động.
+Do not merely assert that the bean exists; publish the event and verify listener behavior to prove the wiring works.
 
-## Cô lập test và tránh flakiness
+## Isolating tests and avoiding flakiness
 
-Test nhiều listener dễ bị flaky nếu các listener bất đồng bộ còn chạy khi test kết thúc hoặc dữ liệu dùng chung giữa các test.
+Tests with multiple listeners easily become flaky if asynchronous listeners keep running after a test exits or if data is shared across tests.
 
-Nên:
-- Dùng database/schema riêng hoặc cleanup dữ liệu theo test.
-- Tạo aggregate ID và event ID riêng cho từng test.
-- Chờ điều kiện cuối cùng bằng Awaitility hoặc Scenario API với timeout hữu hạn.
-- Đặt timeout đủ rộng cho môi trường CI nhưng không quá dài để che giấu lỗi.
-- Không dùng Thread.sleep cố định.
-- Không dùng một static counter dùng chung giữa các test chạy song song.
-- Dọn executor và tài nguyên test đúng vòng đời context.
-- Tránh chạy nhiều test cùng ghi vào một aggregate ID cố định.
+Recommendations:
+- Use isolated databases/schemas or clean up data per test.
+- Generate distinct aggregate IDs and event IDs for each test.
+- Wait for final conditions using Awaitility or the Scenario API with a bounded timeout.
+- Set timeouts generous enough for CI environments yet short enough not to hide bugs.
+- Do not use fixed Thread.sleep calls.
+- Do not share a static counter across parallel tests.
+- Clean up executors and test resources aligned with context lifecycles.
+- Avoid running multiple tests that write to the same fixed aggregate ID.
 
-Nếu dùng @DirtiesContext, chỉ dùng khi cần thiết vì nó làm tăng thời gian test suite. Ưu tiên dữ liệu cô lập và cleanup có chủ đích.
+If using @DirtiesContext, use it only when necessary because it increases test suite execution time. Prefer isolated data and intentional cleanup.
 
-## Kiểm thử externalized event và broker
+## Testing externalized events and brokers
 
-Nếu một trong các listener là externalization adapter gửi event ra Kafka hoặc RabbitMQ, kiểm thử listener nội bộ chưa chứng minh message đã đến broker.
+If one of the listeners is an externalization adapter sending events to Kafka or RabbitMQ, testing internal listeners does not prove messages reach the broker.
 
-Tách test theo lớp:
+Split tests by layer:
 
-- Test publisher và event contract.
-- Test externalization mapping: target, routing key, payload và header.
-- Test producer acknowledgement với broker test.
-- Test consumer nhận message và thực hiện side effect.
-- Test duplicate, retry và dead-letter theo cấu hình broker.
+- Test the publisher and event contract.
+- Test externalization mapping: target, routing key, payload, and headers.
+- Test producer acknowledgements with a test broker.
+- Test consumers receiving messages and applying side effects.
+- Test duplicates, retries, and dead-letter handling per broker configuration.
 
-Một broker test có thể xác nhận một event được gửi đúng destination. Nếu nhiều consumer group độc lập phải nhận cùng event, test từng group hoặc subscription tương ứng; một queue cạnh tranh không chứng minh mọi consumer độc lập đều nhận được message.
+A broker test can verify that an event was sent to the right destination. If multiple independent consumer groups must receive the same event, test each group or corresponding subscription; a single competing queue does not prove every independent consumer receives the message.
 
-Không mock toàn bộ broker trong test duy nhất rồi kết luận fan-out end-to-end đã hoạt động.
+Do not mock the entire broker in a single test and conclude that end-to-end fan-out works.
 
-## Ma trận test đề xuất
+## Suggested test matrix
 
-Có thể dùng ma trận sau để tránh bỏ sót nhánh:
+You can use the following matrix to avoid missing branches:
 
-| Kịch bản | Listener A | Listener B | Listener C | Kết quả cần xác nhận |
+| Scenario | Listener A | Listener B | Listener C | Outcome to verify |
 |---|---|---|---|---|
-| Event hợp lệ | Thành công | Thành công | Thành công | Cả ba side effect đúng |
-| A lỗi tạm thời | Retry | Thành công | Thành công | B/C không bị mất; A phục hồi |
-| B lỗi dữ liệu | Thành công | Quarantine/failure | Thành công | B không bị đánh dấu thành công sai |
-| Publisher rollback | Không chạy | Không chạy | Không chạy | Không có side effect |
-| Event được giao trùng | Deduplicate | Deduplicate | Deduplicate | Không nhân đôi tác động |
-| Hai listener chạy song song | Thành công | Thành công | Không áp dụng | Không race hoặc deadlock |
-| Một listener chậm | Chậm | Thành công | Thành công | Test chờ đúng điều kiện, không phụ thuộc thứ tự |
+| Valid event | Succeeds | Succeeds | Succeeds | All three side effects are accurate |
+| A transient failure | Retries | Succeeds | Succeeds | B/C are not lost; A recovers |
+| B data error | Succeeds | Quarantine/failure | Succeeds | B is not falsely marked succeeded |
+| Publisher rollback | Does not run | Does not run | Does not run | No side effects |
+| Duplicate event delivery | Deduplicate | Deduplicate | Deduplicate | Effects are not duplicated |
+| Two listeners run concurrently | Succeeds | Succeeds | Not applicable | No races or deadlocks |
+| One listener is slow | Slow | Succeeds | Succeeds | Test waits on right conditions, independent of order |
 
-Ma trận cần được điều chỉnh theo số listener và semantics thực tế. Không phải mọi ứng dụng đều cần kiểm thử mọi tổ hợp lỗi; ưu tiên các listener có tác động nghiệp vụ quan trọng hoặc có persistence riêng.
+Adjust the matrix according to the actual number of listeners and semantics. Not every application needs to test every failure combination; prioritize listeners with critical business effects or separate persistence.
 
-## Quy trình viết test cho nhiều listener
+## Workflow for writing multi-listener tests
 
-Khi thêm listener mới cho một event, thực hiện theo thứ tự:
+When adding a new listener for an event, follow this sequence:
 
-1. Liệt kê tất cả listener dự kiến nhận event và module sở hữu từng listener.
-2. Ghi rõ listener đồng bộ, after-commit hay bất đồng bộ.
-3. Xác định side effect và transaction của từng listener.
-4. Viết unit test cho mapping và quy tắc nghiệp vụ của từng listener.
-5. Viết integration test xác nhận event được publish đúng payload.
-6. Chờ và kiểm tra side effect của từng listener bằng điều kiện độc lập.
-7. Kiểm thử publisher rollback và listener failure.
-8. Kiểm thử retry, duplicate và idempotency.
-9. Kiểm tra ordering/concurrency nếu nghiệp vụ yêu cầu.
-10. Nếu externalize, bổ sung broker integration test cho từng consumer group cần nhận event.
+1. List all listeners expected to receive the event and the module owning each listener.
+2. Specify whether each listener is synchronous, after-commit, or asynchronous.
+3. Identify each listener's side effects and transaction boundaries.
+4. Write unit tests for mapping and business rules of each listener.
+5. Write integration tests confirming the event is published with the right payload.
+6. Wait for and assert each listener's side effects using independent conditions.
+7. Test publisher rollback and listener failures.
+8. Test retries, duplicates, and idempotency.
+9. Test ordering/concurrency if required by business rules.
+10. If externalized, add broker integration tests for each consumer group that must receive the event.
 
-Một bộ test nhiều listener tốt chứng minh được event đã đi qua đúng ranh giới, từng listener thực hiện đúng trách nhiệm và lỗi được xử lý theo chính sách đã định. Khi test dựa trên side effect đã commit, chờ bất đồng bộ có giới hạn và không giả định thứ tự ngoài hợp đồng, bộ kiểm thử sẽ đáng tin cậy hơn khi số listener tăng lên.
+A solid multi-listener test suite proves that events cross the right boundaries, each listener fulfills its own responsibility, and failures are handled per defined policy. When tests rely on committed side effects, bounded asynchronous waits, and avoid uncontracted ordering assumptions, the suite stays reliable as the number of listeners grows.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Modulith Reference — Testing Application Modules: https://docs.spring.io/spring-modulith/reference/testing.html

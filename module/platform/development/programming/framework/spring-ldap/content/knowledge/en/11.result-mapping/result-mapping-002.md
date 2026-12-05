@@ -1,22 +1,22 @@
-# AttributesMapper và ánh xạ Attributes trong Spring LDAP
+# AttributesMapper and Mapping Attributes in Spring LDAP
 
-Khi gọi `LdapTemplate.search(...)`, LDAP server trả về các entry với nhiều thuộc tính như `uid`, `cn`, `mail` hoặc `displayName`. Tầng nghiệp vụ Java thường không muốn xử lý trực tiếp các kiểu JNDI như `Attributes`, `Attribute` hay `NamingEnumeration`; nó cần một đối tượng rõ nghĩa, ví dụ `DirectoryPerson`. **`AttributesMapper<T>`** của Spring LDAP là một cách đơn giản để chuyển các thuộc tính của **mỗi entry** thành đối tượng Java.
+When calling `LdapTemplate.search(...)`, the LDAP server returns entries with various attributes such as `uid`, `cn`, `mail`, or `displayName`. The Java business layer usually does not want to deal directly with JNDI types like `Attributes`, `Attribute`, or `NamingEnumeration`; it wants a well-defined object such as `DirectoryPerson`. Spring LDAP's **`AttributesMapper<T>`** is a straightforward way to convert the attributes of **each entry** into a Java object.
 
-Bài thuộc chương **Mapping kết quả** trong module **Spring LDAP**. Trọng tâm là ánh xạ `javax.naming.directory.Attributes` một cách đúng đắn: phân biệt thuộc tính đơn trị và nhiều giá trị, dữ liệu tùy chọn, kiểu chuỗi/nhị phân, tên thuộc tính theo schema và lỗi khi thuộc tính không được trả về. Ta cũng so sánh `AttributesMapper` với `ContextMapper` để biết lúc nào cần cả DN của entry.
+This lesson belongs to the **Result Mapping** chapter in the **Spring LDAP** module. The focus is on mapping `javax.naming.directory.Attributes` properly: distinguishing single-valued and multivalued attributes, optional data, string/binary types, schema-based attribute names, and errors when attributes are not returned. We also compare `AttributesMapper` with `ContextMapper` to know when the entry's DN is also needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu `Attributes`, `Attribute`, giá trị thuộc tính và vòng đời callback mapper.
-- Dùng `AttributesMapper<T>` với `LdapTemplate.search(...)` và `LdapTemplate.lookup(...)`.
-- Chuyển các attribute LDAP thành record/DTO trong Java với kiểm tra dữ liệu bắt buộc.
-- Đọc **tất cả** giá trị của một attribute nhiều giá trị mà không phụ thuộc thứ tự.
-- Phân biệt attribute vắng mặt, rỗng, không được yêu cầu và không đủ quyền đọc.
-- Không nhầm chuỗi dữ liệu với byte array hoặc coi `AttributesMapper` là API cung cấp DN.
-- Viết unit test cho mapper không cần server và integration test với directory thử nghiệm.
+- Understand `Attributes`, `Attribute`, attribute values, and the mapper callback lifecycle.
+- Use `AttributesMapper<T>` with `LdapTemplate.search(...)` and `LdapTemplate.lookup(...)`.
+- Convert LDAP attributes into Java records/DTOs with required-field validation.
+- Read **all** values of a multivalued attribute without relying on ordering.
+- Distinguish an absent attribute, an empty attribute, an unrequested attribute, and insufficient read permissions.
+- Avoid confusing string data with byte arrays or assuming `AttributesMapper` provides the DN.
+- Write server-free unit tests for mappers and integration tests against a test directory.
 
-## 1. Ví dụ dữ liệu LDAP cần ánh xạ
+## 1. Sample LDAP Data to Map
 
-Giả sử directory có base DN `dc=example,dc=org` và hai entry dưới `ou=people`:
+Suppose the directory has base DN `dc=example,dc=org` and two entries under `ou=people`:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -42,7 +42,7 @@ cn: Minh Tran
 sn: Tran
 ```
 
-Entry Lan có hai giá trị `cn` và hai giá trị `mail`. Entry Minh không có `displayName` và `mail` trong dữ liệu mẫu. Để phục vụ ứng dụng, ta muốn có record:
+Lan's entry has two `cn` values and two `mail` values. Minh's entry does not have `displayName` or `mail` in the sample data. To serve the application, we want a record:
 
 ```java
 import java.util.List;
@@ -55,34 +55,34 @@ public record DirectoryPerson(
 ) {}
 ```
 
-Trong ví dụ, ứng dụng đặt quy tắc **`uid` bắt buộc có đúng một giá trị**, `cn` và `mail` được ánh xạ thành danh sách và `displayName` có thể là `null`. Đây là **hợp đồng dữ liệu do ứng dụng chọn**, không phải tuyên bố rằng mọi LDAP schema trên mọi server đều áp cùng số lượng giá trị như vậy.
+In this example, the application defines the rule that **`uid` must have exactly one value**, `cn` and `mail` are mapped as lists, and `displayName` may be `null`. This is an **application-chosen data contract**, not a claim that every LDAP schema on every server enforces the same value cardinalities.
 
-| Thuộc tính LDAP | Dữ liệu của Lan | Dữ liệu của Minh | Trường Java |
+| LDAP Attribute | Lan's Data | Minh's Data | Java Field |
 | --- | --- | --- | --- |
-| `uid` | `lan` | `minh` | `String uid`, bắt buộc theo ứng dụng |
+| `uid` | `lan` | `minh` | `String uid`, required by application |
 | `cn` | `Lan Nguyen`, `Nguyen Lan` | `Minh Tran` | `List<String> commonNames` |
-| `displayName` | `Lan N.` | Không có | `String displayName`, nullable |
-| `mail` | Hai email | Không có | `List<String> emails`, có thể rỗng |
+| `displayName` | `Lan N.` | Absent | `String displayName`, nullable |
+| `mail` | Two emails | Absent | `List<String> emails`, may be empty |
 
-DN của entry là `uid=lan,ou=people,dc=example,dc=org`, nhưng **DN không phải một thuộc tính bình thường tự động nằm trong `Attributes`**. Nếu đối tượng đầu ra cần DN, ta sẽ chuyển sang `ContextMapper` ở phần sau.
+The entry's DN is `uid=lan,ou=people,dc=example,dc=org`, but **the DN is not an ordinary attribute automatically included in `Attributes`**. If the output object needs the DN, we will switch to `ContextMapper` later.
 
-## 2. JNDI Attributes và Attribute có cấu trúc như thế nào?
+## 2. How Are JNDI Attributes and Attribute Structured?
 
-Spring LDAP sử dụng các API directory của JNDI, trong đó:
+Spring LDAP uses JNDI directory APIs, in which:
 
-- **`javax.naming.directory.Attributes`** là một tập hợp các `Attribute` được tra theo tên thuộc tính. Ví dụ `attributes.get("mail")` trả một `Attribute`, hoặc `null` khi không có trong tập kết quả.
-- **`javax.naming.directory.Attribute`** biểu diễn một loại thuộc tính cùng các **giá trị** đang có trong tập kết quả, ví dụ attribute `mail` có hai địa chỉ.
-- **`Attribute.get()`** lấy một giá trị (không diễn đạt “giá trị chính” cho thuộc tính nhiều giá trị).
-- **`Attribute.size()`**, **`Attribute.get(int)`** hoặc **`Attribute.getAll()`** giúp duyệt các giá trị; phải xử lý `NamingException` khi các API có thể ném lỗi.
-- **`Attributes.getAll()`** cho phép duyệt các attribute đã được trả về, không phải duyệt mọi thuộc tính được phép trong schema.
+- **`javax.naming.directory.Attributes`** is a collection of `Attribute` objects looked up by attribute name. For example, `attributes.get("mail")` returns an `Attribute`, or `null` if it is not in the result set.
+- **`javax.naming.directory.Attribute`** represents an attribute type along with its **values** present in the result set, for example the `mail` attribute having two addresses.
+- **`Attribute.get()`** retrieves one value (it does not mean "primary value" for a multivalued attribute).
+- **`Attribute.size()`**, **`Attribute.get(int)`**, or **`Attribute.getAll()`** let you iterate through values; `NamingException` must be handled where those APIs can throw it.
+- **`Attributes.getAll()`** lets you iterate over the attributes that were returned, not every attribute allowed in the schema.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Một LDAP entry (uid=lan,ou=people,...)
+An LDAP entry (uid=lan,ou=people,...)
              │
              ▼
-   Attributes trong callback
+   Attributes in callback
        ├── uid          → Attribute ["lan"]
        ├── cn           → Attribute ["Lan Nguyen", "Nguyen Lan"]
        ├── displayName  → Attribute ["Lan N."]
@@ -96,15 +96,15 @@ Một LDAP entry (uid=lan,ou=people,...)
     DirectoryPerson Java record
 ```
 
-Trong LDAP, attribute type có tên và định danh schema. Một entry có thể chứa attribute nhiều giá trị nếu schema cho phép. **LDAP không cam kết thứ tự của các giá trị trong một attribute không có thứ tự**. Vì thế, `get(0)` hay `get()` không thể được coi là “email chính” hay “họ tên ưu tiên” nếu ứng dụng chưa có quy tắc rõ ràng.
+In LDAP, an attribute type has a name and a schema identifier. An entry can contain a multivalued attribute if the schema permits it. **LDAP does not guarantee the order of values within an unordered attribute**. Therefore, `get(0)` or `get()` cannot be treated as the "primary email" or "preferred name" unless the application has an explicit rule.
 
-### Thuộc tính trong kết quả không bằng toàn bộ schema
+### Returned Attributes Do Not Equal the Full Schema
 
-Nếu query chỉ yêu cầu `uid` và `cn`, `Attributes` chuyển vào mapper có thể chỉ chứa hai attribute này. Tập kết quả cũng có thể bị ảnh hưởng bởi ACL hoặc cách server cung cấp operational attribute. Một `null` từ `attributes.get("mail")` **không chứng minh** rằng bản ghi hoàn toàn không có email trong directory: có thể query không yêu cầu, server không trả hoặc tài khoản thiếu quyền.
+If a query only requests `uid` and `cn`, the `Attributes` passed to the mapper may contain only those two attributes. The result set can also be affected by ACLs or how the server provides operational attributes. Receiving `null` from `attributes.get("mail")` **does not prove** that the record has no email at all in the directory: the query may not have requested it, the server may not return it, or the account may lack permission.
 
-## 3. Hợp đồng của AttributesMapper<T>
+## 3. Contract of AttributesMapper<T>
 
-Interface quan trọng là `org.springframework.ldap.core.AttributesMapper<T>`. Ở dạng ý tưởng, nó giống:
+The key interface is `org.springframework.ldap.core.AttributesMapper<T>`. Conceptually, it looks like:
 
 ```java
 public interface AttributesMapper<T> {
@@ -114,22 +114,22 @@ public interface AttributesMapper<T> {
 }
 ```
 
-Đây là **chữ ký minh họa** để giải thích callback, không phải mã cần tự định nghĩa lại interface. Một implementation ánh xạ **một đối tượng `Attributes` thành một `T`**.
+This is an **illustrative signature** to explain the callback, not code you need to redefine yourself. An implementation maps **one `Attributes` object to one `T`**.
 
-Khi dùng `LdapTemplate.search(...)`:
+When using `LdapTemplate.search(...)`:
 
-1. Template lấy context từ `ContextSource`, thực hiện search theo base/scope/filter.
-2. Với mỗi entry khớp được server trả, callback `mapFromAttributes(...)` nhận các thuộc tính của entry đó.
-3. Callback tạo record/DTO Java.
-4. Template gom các kết quả mapping vào `List<T>` để trả cho ứng dụng; đồng thời quản lý việc lấy/đóng tài nguyên JNDI.
+1. The template obtains a context from `ContextSource` and runs the search according to base/scope/filter.
+2. For each matching entry returned by the server, the `mapFromAttributes(...)` callback receives that entry's attributes.
+3. The callback builds the Java record/DTO.
+4. The template collects the mapped results into a `List<T>` to return to the application, while also managing acquisition/closing of JNDI resources.
 
-Khi dùng `lookup(dn, mapper)`, callback nhận thuộc tính của **một entry có DN đã biết**, còn kết quả Java là `T` thay vì danh sách các match.
+When using `lookup(dn, mapper)`, the callback receives the attributes of **a single entry with a known DN**, and the Java result is `T` rather than a list of matches.
 
-**`AttributesMapper` không cung cấp trực tiếp DN hoặc `SearchResult` trong callback.** Nếu cần DN, object class cấp context hoặc thao tác giàu ngữ cảnh hơn, hãy xem `ContextMapper` và `DirContextOperations`.
+**`AttributesMapper` does not directly provide the DN or `SearchResult` in the callback.** If you need the DN, context-level object classes, or richer context operations, use `ContextMapper` and `DirContextOperations`.
 
-## 4. Ví dụ đầu tiên: ánh xạ một thuộc tính thành String
+## 4. First Example: Mapping a Single Attribute to String
 
-Giả sử chỉ cần `cn` của entry Lan theo DN đã biết, có thể dùng `lookup` với một `AttributesMapper<String>`:
+Suppose you only need the `cn` of Lan's entry by known DN; you can use `lookup` with an `AttributesMapper<String>`:
 
 ```java
 import javax.naming.directory.Attribute;
@@ -158,19 +158,19 @@ public final class CommonNameReader {
 }
 ```
 
-Ví dụ giả định `ContextSource.base = "dc=example,dc=org"`, nên DN tương đối `uid=lan,ou=people` trỏ đúng tới entry Lan. Nếu `ContextSource` có base khác, DN truyền cho `lookup` cũng cần thay đổi tương ứng.
+This example assumes `ContextSource.base = "dc=example,dc=org"`, so the relative DN `uid=lan,ou=people` points directly to Lan's entry. If `ContextSource` uses a different base, the DN passed to `lookup` must be adjusted accordingly.
 
-Ở đây `cn.get()` chỉ trả **một** giá trị được provider cung cấp. Với Lan có hai giá trị `cn`, đoạn code trên **không phải** giải pháp đọc mọi tên. Cách mapping sang `List<String>` ở phần tiếp theo phù hợp hơn khi muốn bảo toàn dữ liệu.
+Here `cn.get()` returns only **one** value provided by the provider. For Lan, who has two `cn` values, the snippet above is **not** a solution for reading all names. Mapping to `List<String>` in the next section is better when you want to preserve all data.
 
-Lưu ý trường hợp thiếu `cn`: trả `null` giúp minh họa một mapper nhẹ, nhưng nếu hợp đồng nghiệp vụ bắt buộc phải có tên, nên trả lỗi dữ liệu thay vì âm thầm coi hồ sơ đã đầy đủ.
+Note the missing `cn` case: returning `null` illustrates a lightweight mapper, but if the business contract requires a name, return a data error rather than silently treating the profile as complete.
 
-## 5. Viết mapper hoàn chỉnh: required, optional và multi-valued
+## 5. Writing a Complete Mapper: Required, Optional, and Multi-Valued
 
-Ví dụ Java 17+ dưới đây cài đặt `AttributesMapper<DirectoryPerson>` có thể tái sử dụng trong nhiều truy vấn. Nó xử lý riêng ba dạng dữ liệu:
+The Java 17+ example below implements a reusable `AttributesMapper<DirectoryPerson>` across multiple queries. It handles three data patterns separately:
 
-- **Required one value:** `uid` phải tồn tại và có đúng một chuỗi theo hợp đồng của ứng dụng.
-- **Optional one value:** `displayName` có thể thiếu; nếu có thì ứng dụng kỳ vọng một chuỗi.
-- **Zero or many values:** `cn` và `mail` trở thành danh sách, không bỏ sót giá trị.
+- **Required one value:** `uid` must exist and contain exactly one string per the application's contract.
+- **Optional one value:** `displayName` may be absent; if present, the application expects one string.
+- **Zero or many values:** `cn` and `mail` become lists without dropping any values.
 
 ```java
 import java.util.ArrayList;
@@ -242,20 +242,20 @@ public final class PersonAttributesMapper
 }
 ```
 
-**Giải thích kỹ thuật:**
+**Technical explanation:**
 
-1. `attrs.get(name)` có thể trả `null`. Mapper không gọi `get()` trên `null`.
-2. `attribute.size()` kiểm tra số giá trị **thực sự có trong kết quả**. Ứng dụng có thể đặt chính sách nghiêm ngặt cho `uid`/`displayName`.
-3. Vòng lặp `get(i)` lấy mọi giá trị của `cn` và `mail`; không gán ý nghĩa thứ tự cho danh sách.
-4. `requireString(...)` từ chối value không phải `String`, thay vì ép kiểu sai một `byte[]` thành chuỗi hoặc dùng `toString()` không kiểm soát.
-5. `List.copyOf(...)` tạo danh sách bất biến cho record Java. Nếu ứng dụng muốn mutable list, hãy quyết định rõ ở tầng DTO.
-6. Exception ném khi dữ liệu không đáp ứng hợp đồng cho biết có vấn đề mapping/cấu hình/ACL. **Không** nên biến mọi lỗi thành “không tìm thấy người dùng”.
+1. `attrs.get(name)` can return `null`. The mapper never calls `get()` on `null`.
+2. `attribute.size()` checks the number of values **actually present in the result**. The application can enforce strict policies for `uid`/`displayName`.
+3. The `get(i)` loop retrieves every value of `cn` and `mail`; it does not assign ordering semantics to the list.
+4. `requireString(...)` rejects non-`String` values instead of wrongly forcing a `byte[]` into a string or calling `toString()` unchecked.
+5. `List.copyOf(...)` creates immutable lists for the Java record. If the application wants mutable lists, decide that explicitly at the DTO layer.
+6. The exception thrown when data violates the contract signals a mapping/configuration/ACL issue. Do **not** turn every error into "user not found".
 
-**Quan trọng:** kiểu LDAP attribute trong schema quyết định giá trị nhận về. Cách kiểm tra `instanceof String` phù hợp với những attribute chuỗi của ví dụ. Mapper nhị phân, thời gian, generalized time, DN, số hoặc các attribute đặc thù sẽ cần logic riêng, không nhất thiết dùng `String`.
+**Important:** The LDAP attribute type in the schema determines the received value. The `instanceof String` check suits the string attributes in this example. Mappers for binary, timestamp, generalized time, DN, numeric, or specialized attributes will need dedicated logic rather than assuming `String`.
 
-## 6. Kết hợp mapper với LdapTemplate.search
+## 6. Combining the Mapper with LdapTemplate.search
 
-Giả sử ứng dụng Spring Boot có cấu hình:
+Suppose a Spring Boot application has the configuration:
 
 ```yaml
 spring:
@@ -266,9 +266,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Trên hệ thống thật, mật khẩu cần lấy từ secret store, CA/truststore phải tin cậy đúng máy chủ và kết nối LDAPS/StartTLS phải xác minh chứng chỉ. Tài khoản bind nên có quyền tối thiểu, phù hợp với dữ liệu ứng dụng cần đọc.
+In a real system, the password should come from a secret store, the CA/truststore must trust the exact server, and the LDAPS/StartTLS connection must verify certificates. The bind account should have least-privilege permissions matching the data the application needs to read.
 
-Tạo một repository/adapter chuyên làm việc với LDAP:
+Create a repository/adapter dedicated to working with LDAP:
 
 ```java
 import java.util.List;
@@ -301,25 +301,25 @@ public final class DirectoryPersonRepository {
 }
 ```
 
-Với `requestedUid = "lan"` và dữ liệu mẫu, ứng dụng nhận về một danh sách chứa `DirectoryPerson` với hai giá trị `cn` và hai địa chỉ email. Trong directory thật, nếu cùng `uid` có thể xuất hiện ở nhiều OU, search có thể trả **nhiều entry**; thuộc tính `uid` không tự bảo đảm tính duy nhất trên toàn subtree. Không âm thầm lấy phần tử đầu tiên nếu nghiệp vụ cần đúng một người.
+With `requestedUid = "lan"` and the sample data, the application receives a list containing one `DirectoryPerson` with two `cn` values and two email addresses. In a real directory, if the same `uid` can appear in multiple OUs, the search may return **multiple entries**; the `uid` attribute does not guarantee uniqueness across the entire subtree by itself. Do not silently pick the first element if the business logic requires exactly one person.
 
-Các quyết định cần chú ý:
+Key decisions to watch:
 
-| Thành phần | Ý nghĩa | Lỗi cần tránh |
+| Component | Meaning | Pitfall to Avoid |
 | --- | --- | --- |
-| `base("ou=people")` | Nhánh tìm kiếm tương đối với base context | Truyền DN đầy đủ và lặp hậu tố |
-| `where("objectClass").is(...)` | Giới hạn loại entry | Dùng tên object class không tồn tại trong schema |
-| `and("uid").is(requestedUid)` | Equality filter được builder escape giá trị | Nối thẳng input vào filter |
-| `attributes("uid","cn","displayName","mail")` | Projection: yêu cầu đúng thuộc tính mapper sử dụng | Quên `uid` rồi mapper báo thiếu dữ liệu |
-| `ldapTemplate.search(query, mapper)` | Mỗi entry khớp được map thành một object | Mong một `Attributes` chứa dữ liệu của tất cả entry |
+| `base("ou=people")` | Search branch relative to the base context | Passing the full DN and duplicating the suffix |
+| `where("objectClass").is(...)` | Restricts entry type | Using an object class name not defined in the schema |
+| `and("uid").is(requestedUid)` | Equality filter with value escaped by the builder | Directly concatenating input into the filter |
+| `attributes("uid","cn","displayName","mail")` | Projection: requests the exact attributes used by the mapper | Omitting `uid` and causing the mapper to report missing data |
+| `ldapTemplate.search(query, mapper)` | Each matching entry is mapped to one object | Expecting a single `Attributes` object to hold data from all entries |
 
-**Điểm tinh tế:** filter được phép dùng `objectClass` dù projection không yêu cầu trả attribute đó về. Server dùng filter để quyết định entry có khớp hay không; projection quyết định những attribute client yêu cầu cho mapping. Không nhầm hai công đoạn.
+**Subtle point:** A filter is allowed to reference `objectClass` even if the projection does not request returning that attribute. The server uses the filter to decide whether an entry matches; the projection decides which attributes the client requests for mapping. Do not confuse these two stages.
 
-Một số thuộc tính operational không được trả mặc định, tùy server phải yêu cầu tường minh. Nếu chưa thấy một attribute, hãy kiểm tra projection, quyền ACL và schema trước khi kết luận dữ liệu không tồn tại.
+Some operational attributes are not returned by default and, depending on the server, must be explicitly requested. If an attribute does not show up, check the projection, ACL permissions, and schema before concluding the data does not exist.
 
-## 7. Dùng cùng mapper trong lookup theo DN
+## 7. Using the Same Mapper in lookup by DN
 
-Khi đã **biết DN của entry**, dùng `lookup` thay vì search theo filter:
+When you already **know the entry's DN**, use `lookup` instead of a filter search:
 
 ```java
 public DirectoryPerson readLanByDn() {
@@ -330,27 +330,27 @@ public DirectoryPerson readLanByDn() {
 }
 ```
 
-Ví dụ là method trong class đã có field `ldapTemplate` và `ContextSource.base = "dc=example,dc=org"`. `lookup` đọc entry có DN tương đối `uid=lan,ou=people`; không tự duyệt các OU khác.
+This example is a method inside a class that already has an `ldapTemplate` field and `ContextSource.base = "dc=example,dc=org"`. `lookup` reads the entry with relative DN `uid=lan,ou=people`; it does not search across other OUs.
 
-**Không nhầm hai trường hợp:**
+**Do not confuse the two cases:**
 
-- Search theo `uid`: cần base, scope và filter; kết quả có thể là 0, 1 hoặc nhiều entry.
-- Lookup theo DN đã biết: nhắm tới đúng entry đó; lỗi khi không thể tra tên hoặc đọc entry.
+- Search by `uid`: requires base, scope, and filter; results can be 0, 1, or many entries.
+- Lookup by known DN: targets that exact entry; fails if the name cannot be resolved or the entry cannot be read.
 
-Nếu DN được tạo từ giá trị người dùng, dùng `LdapNameBuilder` hoặc `LdapName` để escape đúng ký tự trong RDN. Không ghép `"uid=" + userInput + ",ou=people"` hoặc dùng escaping của filter như escaping của DN: hai quy tắc này khác nhau.
+If the DN is constructed from a user-supplied value, use `LdapNameBuilder` or `LdapName` to escape characters in the RDN properly. Never concatenate `"uid=" + userInput + ",ou=people"` or use filter escaping for DN escaping: those two escaping rules are different.
 
-## 8. Multi-valued attribute và vấn đề thứ tự dữ liệu
+## 8. Multi-Valued Attributes and Data Ordering Issues
 
-LDAP cho phép một số attribute có nhiều giá trị. Ví dụ `mail` có hai địa chỉ, `cn` có thể chứa nhiều tên. Không dùng:
+LDAP allows certain attributes to have multiple values. For example, `mail` has two addresses, and `cn` can hold multiple names. Do not write:
 
 ```java
-// Không phải cách lấy đầy đủ mọi email.
+// Not the right way to retrieve all emails.
 String oneMail = (String) attrs.get("mail").get();
 ```
 
-Lệnh trên vừa có nguy cơ `NullPointerException` khi `mail` vắng, vừa chỉ lấy một giá trị khi có nhiều email. Thay vào đó, dùng phương thức `strings(attrs, "mail")` ở phần 5 hoặc duyệt `Attribute.getAll()`.
+That line both risks a `NullPointerException` when `mail` is absent and reads only a single value when multiple emails exist. Instead, use the `strings(attrs, "mail")` method from section 5 or iterate over `Attribute.getAll()`.
 
-Nếu chọn `getAll()`, hãy chú ý hợp đồng đóng tài nguyên `NamingEnumeration`:
+If you choose `getAll()`, pay attention to the `NamingEnumeration` resource-closing contract:
 
 ```java
 import java.util.ArrayList;
@@ -382,19 +382,19 @@ static List<String> readAllStrings(Attribute attribute)
 }
 ```
 
-Trong mapper chính, vòng lặp `get(i)` được sử dụng để tránh giữ thêm enumeration. Cả hai cách đều lấy nhiều giá trị nếu provider hỗ trợ; **không mặc định thứ tự giá trị là có ý nghĩa**. Với dữ liệu cần một giá trị chính thức, nên lưu quy tắc ở schema/nghiệp vụ hoặc dùng thuộc tính riêng (ví dụ `displayName`) thay vì đoán dựa trên thứ tự trả về.
+In the main mapper, the `get(i)` loop was used to avoid holding an extra enumeration. Both approaches retrieve multiple values if the provider supports them; **never assume the value order is meaningful**. When data requires an official single value, store the rule in the schema/business layer or use a dedicated attribute (such as `displayName`) instead of guessing based on return order.
 
-### Attribute name và schema
+### Attribute Names and Schema
 
-Các tên như `cn`, `sn`, `uid`, `mail` và `displayName` là descriptor của attribute type, có quy tắc schema tương ứng. LDAP attribute type có OID, có thể có alias được khai báo trong schema. Không tự đặt “alias” chỉ bằng cách thay key trong mapper Java.
+Names such as `cn`, `sn`, `uid`, `mail`, and `displayName` are attribute type descriptors with corresponding schema rules. An LDAP attribute type has an OID and may have aliases declared in the schema. Do not invent an "alias" merely by changing the key in the Java mapper.
 
-LDAP descriptor không phân biệt chữ hoa/chữ thường ở mức schema; tuy nhiên cách biểu diễn key trong tập JNDI `Attributes` có thể phụ thuộc provider và cách khởi tạo `Attributes` khi tự mock. Trong unit test dùng `new BasicAttributes(true)` để mô phỏng phép tra cứu key không phân biệt hoa/thường khi cần.
+LDAP descriptors are case-insensitive at the schema level; however, how keys are represented in a JNDI `Attributes` instance may depend on the provider and how `Attributes` is constructed when mocking. In unit tests, use `new BasicAttributes(true)` to simulate case-insensitive key lookups when needed.
 
-## 9. Binary attribute và chuyển đổi kiểu dữ liệu
+## 9. Binary Attributes and Data Type Conversion
 
-Không phải mọi giá trị từ LDAP đều là `String`. Một attribute như `jpegPhoto` có thể được provider trả về dưới dạng `byte[]`. Nếu mapper cố ép kiểu `String` hoặc log toàn bộ byte array, kết quả có thể lỗi hoặc rò rỉ dữ liệu nhạy cảm.
+Not every value from LDAP is a `String`. An attribute like `jpegPhoto` may be returned by the provider as `byte[]`. If a mapper attempts to cast to `String` or logs the entire byte array, the result can fail or leak sensitive data.
 
-Ví dụ đọc dữ liệu ảnh khi schema/server hỗ trợ:
+Example of reading image data when supported by the schema/server:
 
 ```java
 import javax.naming.NamingException;
@@ -411,22 +411,22 @@ static byte[] optionalPhoto(Attributes attrs) throws NamingException {
     if (!(value instanceof byte[] bytes)) {
         throw new IllegalStateException("jpegPhoto is not binary");
     }
-    return bytes.clone(); // Không phát tán reference mutable từ JNDI.
+    return bytes.clone(); // Do not expose mutable references from JNDI.
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. Các attribute nhị phân có thể rất lớn. Chỉ thêm `jpegPhoto` vào projection khi tính năng thực sự cần và được quyền đọc.
-2. Chương trình cần giới hạn kích thước payload, kiểm tra định dạng dữ liệu và xử lý quyền truy cập phù hợp. Mapper không tự kiểm chứng tính hợp lệ của ảnh.
-3. Nếu attribute có nhiều giá trị, code trên chọn **một giá trị**, không phải toàn bộ ảnh; quy tắc lựa chọn phải là một quyết định rõ ràng.
-4. Với record chứa `byte[]`, cần cân nhắc defensive copy cả khi lưu lẫn khi trả về để tránh thay đổi dữ liệu ngoài ý muốn.
+1. Binary attributes can be very large. Only add `jpegPhoto` to the projection when the feature genuinely needs it and is authorized to read it.
+2. The program should enforce payload size limits, validate data formats, and handle access permissions appropriately. The mapper does not validate image integrity on its own.
+3. If the attribute has multiple values, the code above selects **one value**, not all photos; the selection rule must be an explicit decision.
+4. For records containing `byte[]`, consider defensive copying both when storing and when returning to prevent unintended mutation.
 
-Không áp dụng máy móc `new String(bytes)` cho dữ liệu LDAP nhị phân; nội dung có thể không phải văn bản. Với attribute có syntax thời gian hoặc DN, hãy xác định cách parser và quy tắc chuẩn hóa phù hợp với schema/directory thật.
+Do not mechanically apply `new String(bytes)` to binary LDAP data; the content may not be text. For attributes with timestamp or DN syntaxes, determine the appropriate parser and normalization rules matching the real schema/directory.
 
-## 10. Khi nào chuyển sang ContextMapper?
+## 10. When to Switch to ContextMapper?
 
-`AttributesMapper` phù hợp khi chỉ cần **giá trị attribute**. Nếu kết quả nghiệp vụ cần cả DN của entry hoặc tiện ích của `DirContextOperations`, dùng `ContextMapper<T>`:
+`AttributesMapper` is suitable when you only need **attribute values**. If the business result also requires the entry's DN or the utilities of `DirContextOperations`, use `ContextMapper<T>`:
 
 ```java
 import javax.naming.Name;
@@ -444,41 +444,41 @@ ContextMapper<PersonIdentity> mapper = context -> {
 };
 ```
 
-Trong ví dụ, `entry.getDn()` lấy DN mà Spring LDAP context biểu diễn. **Hãy kiểm tra quan hệ của tên này với `ContextSource.base` trước khi lưu hoặc đưa vào API ngoài**; không tự giả định mọi kết quả đều là DN tuyệt đối của server. Một số bài toán còn cần tên đầy đủ trong namespace với cách lấy cụ thể theo provider.
+In this example, `entry.getDn()` retrieves the DN represented by the Spring LDAP context. **Check the relationship between this name and `ContextSource.base` before storing or exposing it to external APIs**; do not automatically assume every result is an absolute server DN. Some tasks also require the full name in the namespace using provider-specific retrieval methods.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Mapper nên cân nhắc | Lý do |
+| Need | Mapper to Consider | Reason |
 | --- | --- | --- |
-| Hiển thị `uid`, `cn`, `mail` | `AttributesMapper` | Nhẹ, tập trung vào các attribute |
-| Cần một `String` từ lookup | `AttributesMapper<String>` | Callback ngắn gọn |
-| Cần DN để rename/move hoặc liên kết entry | `ContextMapper` | Context có thông tin về tên entry |
-| Muốn dùng `DirContextOperations.getStringAttributes(...)` | `ContextMapper` | API tiện ích trên context |
-| Mapping nhiều object phức tạp theo annotation | Spring LDAP ODM, nếu phù hợp | Quy tắc ánh xạ khai báo tập trung |
+| Display `uid`, `cn`, `mail` | `AttributesMapper` | Lightweight, focused on attributes |
+| Need a single `String` from lookup | `AttributesMapper<String>` | Concise callback |
+| Need DN to rename/move or link entries | `ContextMapper` | Context holds entry name information |
+| Want to use `DirContextOperations.getStringAttributes(...)` | `ContextMapper` | Convenience API on the context |
+| Map many complex objects via annotations | Spring LDAP ODM, if suitable | Centralized declarative mapping rules |
 
-**Không coi `AttributesMapper` là ORM tự động.** Nó là callback Java do bạn triển khai: bạn chịu trách nhiệm tên thuộc tính, kiểu dữ liệu, null/multi-value và validation. ODM có mục đích khác và cần các annotation/schema phù hợp.
+**Do not treat `AttributesMapper` as an automatic ORM.** It is a Java callback you implement: you are responsible for attribute names, data types, null/multi-value handling, and validation. ODM serves a different purpose and requires appropriate annotations and schemas.
 
-## 11. Xử lý thiếu dữ liệu, lỗi server và quyền truy cập
+## 11. Handling Missing Data, Server Errors, and Access Permissions
 
-Một truy vấn có thể không trả được dữ liệu mong đợi vì nhiều lý do. Mapper cần phân biệt tình huống một entry được trả nhưng thiếu attribute, với trường hợp **không có entry nào khớp** và với trường hợp **truy vấn thất bại**.
+A query may fail to return expected data for several reasons. The mapper needs to distinguish an entry being returned with a missing attribute from **no entries matching** and from **a failed query**.
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `search(...)` trả `List.of()` | Không entry nào khớp trong base/scope/filter hoặc không nhìn thấy entry do ACL | Xác nhận kết quả tìm kiếm thành công và chính sách quyền |
-| Callback không được gọi | Không có entry trả về | Không phải lỗi mapper |
-| `attrs.get("mail") == null` | Entry thiếu mail, projection không yêu cầu, hoặc ACL che attribute | Đối chiếu projection, schema và quyền |
-| `uid` thiếu dù filter dùng `(uid=lan)` | Projection không trả `uid`, ACL hoặc dữ liệu/schema bất thường | Bảo đảm query yêu cầu trường mapper cần |
-| `(String) attribute.get()` gây `ClassCastException` | Attribute có kiểu không phải chuỗi | Kiểm tra syntax và kiểu dữ liệu JNDI trước khi ép |
-| Có nhiều `cn` nhưng giao diện chỉ hiện một | Mapper dùng `get()` hoặc `get(0)` | Map tất cả hoặc định nghĩa quy tắc chọn riêng |
-| DN sai, lookup thất bại | Base context và DN tương đối không khớp hoặc entry đã move | Kiểm tra DN thực tế và cấu hình |
-| Lỗi bind, TLS, ACL, timeout | Truy vấn không hoàn thành như dự kiến | Báo lỗi hạ tầng, không đổi thành danh sách rỗng |
+| `search(...)` returns `List.of()` | No entries match within base/scope/filter, or entries are invisible due to ACLs | Confirm search succeeded and verify permission policies |
+| Callback is never invoked | No entries returned | Not a mapper bug |
+| `attrs.get("mail") == null` | Entry lacks `mail`, projection didn't request it, or ACL hides the attribute | Cross-check projection, schema, and permissions |
+| `uid` missing despite `(uid=lan)` filter | Projection didn't return `uid`, ACL, or anomalous data/schema | Ensure the query requests the fields needed by the mapper |
+| `(String) attribute.get()` throws `ClassCastException` | Attribute has a non-string type | Check syntax and JNDI data type before casting |
+| Multiple `cn` values exist, UI shows only one | Mapper uses `get()` or `get(0)` | Map all values or define an explicit selection rule |
+| Wrong DN, lookup fails | Base context and relative DN mismatch or entry moved | Verify actual DN and configuration |
+| Bind, TLS, ACL, or timeout error | Query did not complete as expected | Report infrastructure error; do not turn into an empty list |
 
-Một mapper có thể cố ý ném `IllegalStateException` khi thiếu attribute bắt buộc theo hợp đồng. Spring LDAP chuyển đổi nhiều `NamingException` do JNDI phát sinh trong quá trình thao tác, nhưng exception do **code ứng dụng chủ động ném** không nhất thiết bị biến thành một lỗi directory cụ thể. Tầng nghiệp vụ nên biết mapper có chính sách **strict** hay **lenient**.
+A mapper can intentionally throw `IllegalStateException` when a contract-required attribute is missing. Spring LDAP translates many JNDI-thrown `NamingException` instances during operations, but exceptions **actively thrown by application code** are not necessarily translated into a specific directory error. The business layer should know whether the mapper enforces a **strict** or **lenient** policy.
 
-**Strict mapping** phù hợp khi thiếu `uid` có thể tạo danh tính sai. **Lenient mapping** phù hợp khi `displayName` hoặc `mail` là tùy chọn và đã có fallback. Dù chọn cách nào, tránh:
+**Strict mapping** is appropriate when a missing `uid` could produce a wrong identity. **Lenient mapping** is appropriate when `displayName` or `mail` is optional and has a fallback. Either way, avoid:
 
 ```java
-// Không nên: mất kết nối LDAP bị ngụy trang thành "không tìm thấy".
+// Bad practice: LDAP connection loss is disguised as "not found".
 try {
     return repository.findByUid(userUid);
 } catch (Exception ignored) {
@@ -486,13 +486,13 @@ try {
 }
 ```
 
-Cấu hình kết nối LDAPS/StartTLS với chứng chỉ đáng tin cậy, bảo vệ secret của bind account, và để LDAP server thực thi ACL. Mapping đúng không thay thế bảo mật hoặc kiểm soát quyền truy cập thư mục.
+Configure LDAPS/StartTLS connections with trusted certificates, protect bind account secrets, and let the LDAP server enforce ACLs. Accurate mapping does not replace directory security or access control.
 
-## 12. Unit test mapper với BasicAttributes, không cần LDAP server
+## 12. Unit Testing a Mapper with BasicAttributes Without an LDAP Server
 
-`AttributesMapper` là một callback thuần Java: có thể unit test ngay bằng `BasicAttributes` và `BasicAttribute` của JNDI. Không cần khởi động `LdapTemplate` hay LDAP server để xác minh logic required/optional/multi-valued.
+`AttributesMapper` is a pure Java callback: it can be unit-tested immediately using JNDI's `BasicAttributes` and `BasicAttribute`. You do not need to start `LdapTemplate` or an LDAP server to verify required/optional/multi-valued logic.
 
-Ví dụ JUnit 5 (giả định `DirectoryPerson` và `PersonAttributesMapper` là các class của phần trước):
+JUnit 5 example (assuming `DirectoryPerson` and `PersonAttributesMapper` from the previous sections):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -578,31 +578,31 @@ class PersonAttributesMapperTest {
 }
 ```
 
-Trong unit test, `BasicAttributes(true)` chỉ định **tra cứu ID attribute không phân biệt hoa/thường**. Hai attribute nhiều giá trị được so sánh bằng tập `Set` để tránh đặt giả định về thứ tự. Với dữ liệu có **giá trị trùng lặp hoặc thứ tự có ý nghĩa theo schema**, cần xây bài test tương ứng thay vì chuyển sang Set một cách máy móc.
+In the unit tests, `BasicAttributes(true)` specifies **case-insensitive attribute ID lookup**. The two multivalued attributes are compared using `Set` to avoid making assumptions about ordering. For data that has **duplicate values or schema-meaningful order**, design corresponding tests rather than mechanically converting to a `Set`.
 
-Unit test như trên xác minh logic mapper, **không chứng minh** LDAP server thật sẽ trả cùng loại object hoặc cho phép đọc cùng thuộc tính. Phải có integration test cho phần kết nối và schema.
+Unit tests like these verify mapper logic; they **do not prove** that a real LDAP server will return the same object types or allow reading the same attributes. Integration tests are required for connectivity and schema.
 
-## 13. Integration test và kiểm tra hoạt động thật
+## 13. Integration Testing and Real-World Verification
 
-Khi đã có một directory thử nghiệm với entry mẫu, nên kiểm tra tối thiểu:
+Once you have a test directory with sample entries, verify at minimum:
 
-1. **Cấu hình:** `ContextSource.base` cộng search base tương đối tạo đúng DN trên server; URL, bind DN và TLS hợp lệ.
-2. **Projection:** tìm theo `objectClass`/`uid` nhưng chỉ nhận `uid`, `cn`, `displayName` và `mail` như đã yêu cầu.
-3. **Single value policy:** `uid` trả một giá trị đúng theo dữ liệu ứng dụng kỳ vọng.
-4. **Multi-valued:** mọi `cn` và `mail` đều được ánh xạ, không dựa vào thứ tự.
-5. **Optional:** entry thiếu `displayName` hoặc `mail` không gây lỗi ngoài ý muốn.
-6. **Binary:** nếu có `jpegPhoto`, kiểm tra kiểu trả về và giới hạn payload.
-7. **Quyền:** tài khoản chỉ đọc thấy đúng các attribute được phép; khi thiếu quyền, lỗi/dữ liệu thiếu được xử lý theo chính sách rõ ràng.
-8. **Search vs lookup:** search theo filter có thể có nhiều entry; lookup theo DN đã biết nhắm đúng một entry.
-9. **Giới hạn:** size/time limit hoặc phân trang chưa hoàn tất không được diễn giải thành danh sách đầy đủ.
+1. **Configuration:** `ContextSource.base` plus the relative search base forms the right DN on the server; URL, bind DN, and TLS are valid.
+2. **Projection:** Searching by `objectClass`/`uid` returns only `uid`, `cn`, `displayName`, and `mail` as requested.
+3. **Single-value policy:** `uid` returns one value matching expected application data.
+4. **Multi-valued:** Every `cn` and `mail` is mapped without relying on ordering.
+5. **Optional:** An entry lacking `displayName` or `mail` does not cause unexpected errors.
+6. **Binary:** If `jpegPhoto` is present, verify the return type and payload limits.
+7. **Permissions:** The account only reads allowed attributes; when permissions are missing, errors or absent data are handled according to an explicit policy.
+8. **Search vs lookup:** Search by filter can return multiple entries; lookup by known DN targets a single entry.
+9. **Limits:** Size/time limits or incomplete pagination must not be interpreted as a complete list.
 
-Nếu kết quả lớn, `LdapTemplate.search(..., AttributesMapper<T>)` trả danh sách DTO và có thể tiêu tốn nhiều bộ nhớ. Trong hệ thống production, hãy giới hạn search base, scope, filter, attribute projection; dùng paging hoặc callback/cách duyệt phù hợp với phiên bản và directory server khi phải đọc số lượng lớn. **Projection giảm dữ liệu trả về, không tự giới hạn số entry.**
+When results are large, `LdapTemplate.search(..., AttributesMapper<T>)` returns a list of DTOs and can consume significant memory. In production systems, constrain the search base, scope, filter, and attribute projection; use paging or callbacks/iteration mechanisms suitable for your Spring LDAP version and directory server when reading large volumes. **Projection reduces returned data per entry; it does not limit the number of entries on its own.**
 
-Không log nguyên giá trị email, mã định danh hoặc ảnh nếu không cần; quan sát truy vấn bằng metric không chứa dữ liệu cá nhân. Khi so sánh với `ldapsearch`, nhớ rằng công cụ dòng lệnh thường dùng **DN đầy đủ** cho `-b`, còn `LdapTemplate` dùng DN tương đối nếu `ContextSource` đã có base.
+Avoid logging raw email values, identifiers, or photos unnecessarily; observe queries with metrics that do not contain personal data. When comparing with `ldapsearch`, remember that the CLI tool typically uses the **full DN** for `-b`, whereas `LdapTemplate` uses a relative DN if `ContextSource` already configures a base.
 
-## 14. Bài thực hành tự kiểm tra
+## 14. Self-Check Exercise
 
-Cho entry:
+Given the entry:
 
 ```ldif
 dn: uid=mai,ou=people,dc=example,dc=org
@@ -617,48 +617,48 @@ mail: mai@example.org
 mail: mai.team@example.org
 ```
 
-Giả sử `ContextSource.base = "dc=example,dc=org"` và server cho phép đọc những attribute được yêu cầu.
+Suppose `ContextSource.base = "dc=example,dc=org"` and the server allows reading the requested attributes.
 
-**Câu 1.** Nếu mapper gọi `attrs.get("displayName")` mà nhận `null`, có thể kết luận entry hoàn toàn không lưu attribute đó không?
+**Question 1.** If the mapper calls `attrs.get("displayName")` and receives `null`, can we conclude that the entry does not store that attribute at all?
 
-**Câu 2.** Với query chỉ yêu cầu `uid` và `cn`, mapper đọc `mail` có nhận đủ hai địa chỉ không?
+**Question 2.** With a query requesting only `uid` and `cn`, will a mapper reading `mail` receive both email addresses?
 
-**Câu 3.** Muốn bảo toàn cả hai địa chỉ `mail`, nên dùng `get()` hay duyệt `get(i)`/`getAll()`?
+**Question 3.** To preserve both `mail` addresses, should you use `get()` or iterate with `get(i)`/`getAll()`?
 
-**Câu 4.** Vì sao `attrs.get("mail").get()` có thể gây lỗi?
+**Question 4.** Why can `attrs.get("mail").get()` throw an error?
 
-**Câu 5.** Nếu muốn trả thêm DN của Mai để ứng dụng lưu tham chiếu, chọn `AttributesMapper` hay `ContextMapper`?
+**Question 5.** If you want to also return Mai's DN for the application to store as a reference, should you choose `AttributesMapper` or `ContextMapper`?
 
-**Câu 6.** Nếu dùng `lookup` với `ContextSource.base = "dc=example,dc=org"`, DN tương đối để đọc Mai là gì?
+**Question 6.** If using `lookup` with `ContextSource.base = "dc=example,dc=org"`, what is the relative DN to read Mai?
 
-**Câu 7.** Nếu `jpegPhoto` được trả về là `byte[]`, vì sao ép `(String)` là sai? Có cần yêu cầu nó trong mọi search không?
+**Question 7.** If `jpegPhoto` is returned as `byte[]`, why is casting to `(String)` wrong? Should it be requested in every search?
 
-**Câu 8.** Khi LDAP server mất kết nối, có được trả `List.of()` từ repository để giả làm kết quả “không có người dùng” không?
+**Question 8.** When the LDAP server loses connection, should the repository return `List.of()` to pretend the result is "no users found"?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. Không chắc. Attribute có thể không được yêu cầu trong projection, không được phép đọc hoặc thực sự không có. Cần kiểm tra cả ba tình huống.
-2. Không; projection chỉ yêu cầu `uid`/`cn` thì `mail` không nhất thiết được trả về. Phải thêm `mail` nếu mapper cần đọc.
-3. Duyệt `get(i)` hoặc `getAll()`; `get()` chỉ lấy một giá trị và không đảm bảo thứ tự.
-4. Vì `attrs.get("mail")` có thể là `null` nếu thuộc tính không được trả về. Cần kiểm tra trước khi lấy giá trị.
-5. Chọn `ContextMapper` nếu cần thông tin DN từ `DirContextOperations`, sau đó kiểm tra tên tương đối/đầy đủ theo bối cảnh.
-6. `uid=mai,ou=people`. Base `dc=example,dc=org` đã nằm trong `ContextSource`.
-7. `byte[]` không phải `String` và có thể chứa dữ liệu ảnh lớn; chỉ yêu cầu khi tính năng cần và người dùng được phép.
-8. Không. Mất kết nối là lỗi hạ tầng, không chứng minh search đã thành công với tập kết quả rỗng.
+1. Not necessarily. The attribute might not have been requested in the projection, might not be readable due to permissions, or might actually be absent. Check all three scenarios.
+2. No; if the projection only requests `uid`/`cn`, `mail` will not necessarily be returned. You must add `mail` if the mapper needs to read it.
+3. Iterate with `get(i)` or `getAll()`; `get()` retrieves only one value and does not guarantee order.
+4. Because `attrs.get("mail")` can be `null` if the attribute was not returned. Check for `null` before reading values.
+5. Choose `ContextMapper` if you need DN information from `DirContextOperations`, then verify relative/full naming based on context.
+6. `uid=mai,ou=people`. The base `dc=example,dc=org` is already configured on `ContextSource`.
+7. `byte[]` is not a `String` and may hold large image data; request it only when the feature needs it and the user is authorized.
+8. No. Connection loss is an infrastructure failure, not proof that the search succeeded with an empty result set.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-**`AttributesMapper<T>`** chuyển tập thuộc tính của **mỗi entry LDAP** thành một đối tượng Java. Kết hợp với `LdapTemplate.search(...)`, mapper tạo danh sách DTO; với `lookup(dn, mapper)`, nó chuyển dữ liệu của một entry có DN đã biết. Điểm quan trọng nhất là hiểu `Attributes` có thể **thiếu attribute**, `Attribute` có thể **nhiều giá trị**, và giá trị có thể là **chuỗi hoặc nhị phân** tùy schema/provider.
+**`AttributesMapper<T>`** converts the attribute set of **each LDAP entry** into a Java object. Combined with `LdapTemplate.search(...)`, the mapper produces a list of DTOs; with `lookup(dn, mapper)`, it maps the data of an entry with a known DN. The most important point is understanding that `Attributes` may **miss attributes**, `Attribute` can be **multivalued**, and values may be **strings or binary** depending on schema and provider.
 
-Khi thiết kế mapper, hãy phân biệt required và optional, không suy ra thứ tự của multi-valued attribute, không ép `byte[]` thành chuỗi, yêu cầu đúng projection và dùng `ContextMapper` khi cần DN. Spring LDAP giúp quản lý JNDI/context và thực thi truy vấn, nhưng **kiểm tra schema, ACL, TLS, giá trị dữ liệu và ngữ nghĩa nghiệp vụ vẫn là trách nhiệm của ứng dụng**.
+When designing a mapper, separate required from optional fields, never infer ordering for multivalued attributes, never cast `byte[]` to a string, request the proper projection, and use `ContextMapper` when you need the DN. Spring LDAP helps manage JNDI/contexts and execute queries, but **validating schemas, ACLs, TLS, data values, and business semantics remains the application's responsibility**.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): mapping results, `LdapTemplate`, `ContextSource` và tìm kiếm LDAP.
-- [Spring LDAP — AttributesMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html): callback `mapFromAttributes`.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): overload `search`/`lookup` với mapper.
-- [Spring LDAP — ContextMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextMapper.html): mapping qua context.
-- [Java JNDI — Attributes API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attributes.html): đọc thuộc tính của entry.
-- [Java JNDI — Attribute API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html): các giá trị, `get(int)`, `getAll()`, `size()`.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, attribute type và schema.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter và escaping.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): mapping results, `LdapTemplate`, `ContextSource`, and LDAP searching.
+- [Spring LDAP — AttributesMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html): the `mapFromAttributes` callback.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `search`/`lookup` overloads with mappers.
+- [Spring LDAP — ContextMapper API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextMapper.html): mapping via context.
+- [Java JNDI — Attributes API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attributes.html): reading entry attributes.
+- [Java JNDI — Attribute API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html): values, `get(int)`, `getAll()`, `size()`.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, attribute types, and schemas.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.

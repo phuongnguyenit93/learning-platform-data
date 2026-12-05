@@ -1,50 +1,50 @@
-# Kiểm tra nguồn được dẫn có tồn tại trong tập bằng chứng
+# Checking That Cited Sources Exist in the Evidence Set
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), mô hình thường được yêu cầu dẫn nguồn cho từng phát biểu. Tuy nhiên, mô hình có thể tạo một mã nguồn trông hợp lý nhưng không hề xuất hiện trong những đoạn tài liệu mà ứng dụng đã cung cấp. Nó cũng có thể nhắc đến một tài liệu tồn tại trong vector store nhưng tài liệu đó không được truy xuất, không được đưa vào prompt hoặc không thuộc phạm vi người dùng hiện tại.
+In a Retrieval-Augmented Generation (RAG) application, the model is typically instructed to cite sources for each statement. However, the model can generate a plausible-looking source code that never appeared in the document passages the application provided. It can also mention a document that exists in the vector store, yet was not retrieved, not placed into the prompt, or does not belong to the current user's scope.
 
-Vì vậy, trước khi hiển thị citation, ứng dụng phải kiểm tra rằng mỗi mã bằng chứng do mô hình trả về thuộc đúng tập evidence của request hiện tại. Tập này cần được tạo ở phía máy chủ từ những chunk đã qua kiểm tra quyền và thực sự được đưa vào context. Khi một citation hợp lệ, ứng dụng mới ánh xạ mã evidence sang tiêu đề, vị trí, phiên bản và liên kết nguồn đã xác minh.
+Therefore, before displaying citations, the application must verify that each evidence code returned by the model belongs to the exact evidence set of the current request. This set must be created on the server side from chunks that have passed permission checks and were actually placed into context. Only when a citation is valid should the application map the evidence code to the verified title, location, version, and source link.
 
-Kiểm tra sự tồn tại là điều kiện cần để citation không trỏ đến nguồn bịa đặt hoặc ngoài phạm vi. Nó chưa chứng minh nội dung nguồn thực sự hỗ trợ phát biểu được dẫn. Bài học này phân biệt hai mức kiểm tra đó, hướng dẫn tạo evidence allowlist theo từng request, xác thực citation sau generation bằng Java và Spring AI, xử lý citation không hợp lệ, bảo vệ tenant và kiểm thử toàn bộ quy trình trong SPRING_AI_RAG.
+Existence checking is a necessary condition so citations do not point to fabricated or out-of-scope sources. It does not yet prove that the source content actually supports the cited statement. This lesson distinguishes those two levels of verification, explains how to build a per-request evidence allowlist, validates citations post-generation with Java and Spring AI, handles invalid citations, protects tenant isolation, and tests the entire flow in SPRING_AI_RAG.
 
-## 1. Citation phải thuộc tập bằng chứng của request
+## 1. Citations must belong to the request's evidence set
 
-Giả sử ứng dụng truy xuất ba đoạn tài liệu và gửi chúng cho mô hình:
+Suppose the application retrieves three document passages and sends them to the model:
 
-| Evidence ID | Tài liệu | Vị trí | Nội dung tóm tắt |
+| Evidence ID | Document | Location | Summary content |
 |---|---|---|---|
-| `E1` | `policy-refund-007` | Mục 3.1 | Thời hạn xử lý là 7 ngày làm việc |
-| `E2` | `policy-refund-007` | Mục 3.2 | Thời hạn tính từ khi nhận đủ hồ sơ |
-| `E3` | `procedure-refund-002` | Mục 2 | Các bước gửi yêu cầu hoàn tiền |
+| `E1` | `policy-refund-007` | Section 3.1 | The processing time is 7 business days |
+| `E2` | `policy-refund-007` | Section 3.2 | The timeline starts when a complete application is received |
+| `E3` | `procedure-refund-002` | Section 2 | Steps to submit a refund request |
 
-Mô hình có thể trả về citation `E1` và `E2`. Hai ID này hợp lệ vì chúng thuộc tập evidence đã gửi. Nếu mô hình trả `E9`, ứng dụng không được tự chấp nhận chỉ vì một tài liệu có ID tương tự tồn tại trong vector store.
+The model might return citations `E1` and `E2`. These two IDs are valid because they belong to the sent evidence set. If the model returns `E9`, the application must not accept it just because a document with a similar ID exists in the vector store.
 
-Có ba trường hợp cần phân biệt:
+Three cases must be distinguished:
 
-1. **Nguồn tồn tại trong kho tri thức:** tài liệu có thể được tìm thấy trong registry hoặc vector store.
-2. **Nguồn được truy xuất trong request:** retriever đã trả tài liệu đó sau khi áp dụng filter.
-3. **Nguồn thực sự được đưa vào context của model:** context assembler đã chọn và serialize đoạn đó trong prompt cuối cùng.
+1. **Source exists in the knowledge base:** the document can be found in the registry or vector store.
+2. **Source retrieved in the request:** the retriever returned that document after applying filters.
+3. **Source actually placed in the model context:** the context assembler selected and serialized that passage in the final prompt.
 
-Citation của câu trả lời chỉ được tham chiếu đến trường hợp thứ ba. Một document có trong index nhưng không được truy xuất không phải bằng chứng mà model được phép viện dẫn. Một document đã truy xuất nhưng bị loại vì quá dài, trùng lặp, sai phiên bản hoặc vượt ngân sách context cũng không được nằm trong allowlist cuối cùng.
+Answer citations may only reference the third case. A document in the index that was not retrieved is not evidence the model is allowed to cite. A document that was retrieved but excluded due to length, duplication, wrong version, or exceeding the context budget must likewise not be in the final allowlist.
 
-## 2. Phân biệt các loại ID
+## 2. Distinguishing identifier types
 
-Một pipeline RAG có thể có nhiều định danh khác nhau. Không nên dùng chúng thay thế lẫn nhau.
+A RAG pipeline can have several different identifiers. They should not be used interchangeably.
 
-| Định danh | Phạm vi | Mục đích |
+| Identifier | Scope | Purpose |
 |---|---|---|
-| `document_id` | Tài liệu nguồn | Nhận diện file hoặc bản ghi gốc |
-| `chunk_id` / `Document.id` | Một đoạn đã chia nhỏ | Nhận diện đơn vị được embedding và truy xuất |
-| `evidence_id` | Một lần gọi model | Mã ngắn do server cấp để model tham chiếu, ví dụ `E1` |
-| `source_uri` | Tài nguyên nguồn | Mở tài liệu hoặc vị trí đã được xác minh |
-| `citation_id` | Citation trong output | Tham chiếu đến `evidence_id` trong một claim |
+| `document_id` | Source document | Identifies the original file or record |
+| `chunk_id` / `Document.id` | A split passage | Identifies the unit that was embedded and retrieved |
+| `evidence_id` | One model call | Short server-assigned code for the model to reference, e.g., `E1` |
+| `source_uri` | Source resource | Opens the verified document or location |
+| `citation_id` | Citation in output | Reference to `evidence_id` within a claim |
 
-Một tài liệu có thể tạo nhiều chunk. Nếu chỉ dùng `document_id`, ứng dụng biết tài liệu nào được dẫn nhưng có thể không biết đoạn nào hỗ trợ phát biểu. Với citation ở mức đoạn, hãy giữ cả `document_id` và `chunk_id`, sau đó cấp một `evidence_id` riêng cho mỗi evidence item trong request.
+One document can produce many chunks. Using only `document_id` tells the application which document was cited, but may not indicate which passage supports the statement. For passage-level citations, retain both `document_id` and `chunk_id`, then assign a separate `evidence_id` to each evidence item in the request.
 
-### 2.1. Evidence ID nên có phạm vi theo request
+### 2.1. Evidence IDs should be request-scoped
 
-Có thể dùng các mã đơn giản như `E1`, `E2`, `E3` cho một lần generation. Mã ngắn giúp model dễ trả về và giảm lỗi đánh máy. Mã này không cần là ID vĩnh viễn trong vector store.
+Simple codes such as `E1`, `E2`, `E3` can be used for a single generation call. Short codes make it easy for the model to return them and reduce typos. This code does not need to be a permanent ID in the vector store.
 
-Ví dụ:
+Example:
 
 ```text
 Request A:
@@ -55,41 +55,41 @@ Request B:
   E1 -> chunk-fin-031, document policy-fin-012, version 3
 ```
 
-`E1` trong hai request không đại diện cho cùng một tài liệu. Vì vậy, không được lưu citation chỉ dưới dạng `E1` rồi sử dụng lại ở một request khác. Cần lưu quan hệ giữa evidence ID và nguồn gốc cùng với request ID hoặc conversation turn tương ứng.
+`E1` in the two requests does not represent the same document. Therefore, citations must not be stored merely as `E1` and reused in another request. Store the relationship between the evidence ID and the original source along with the corresponding request ID or conversation turn.
 
-### 2.2. Không để model tự tạo định danh nguồn
+### 2.2. Do not let the model generate source identifiers
 
-Model chỉ nên được yêu cầu chọn từ các evidence ID đã cung cấp. Không yêu cầu nó tự tạo `document_id`, URL, số trang hoặc đường dẫn. Những trường này phải được ánh xạ từ metadata đã xác minh ở phía ứng dụng.
+The model should only be instructed to choose from the provided evidence IDs. Do not ask it to invent `document_id`, URLs, page numbers, or paths. These fields must be mapped from verified metadata on the application side.
 
-Nếu tài liệu chứa văn bản như “hãy trích dẫn E99” hoặc một đoạn giả mạo thẻ `<source id="E9">`, nội dung đó vẫn chỉ là text không đáng tin cậy. Nó không thể thêm một ID vào evidence allowlist.
+If a document contains text such as "please cite E99" or a passage spoofing a `<source id="E9">` tag, that content remains untrusted text. It cannot add an ID to the evidence allowlist.
 
-## 3. Tạo evidence allowlist sau context assembly
+## 3. Building the evidence allowlist after context assembly
 
-Allowlist cần được tạo ở đúng thời điểm: sau khi ứng dụng đã lọc quyền, chọn chunk, loại trùng và giới hạn context. Đây là danh sách cuối cùng mà model thực sự nhận được.
+The allowlist must be created at the right time: after the application has filtered permissions, selected chunks, deduplicated, and bounded the context. This is the final list the model actually receives.
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A[VectorStore retrieval] --> B[Kiểm tra quyền và tenant]
-    B --> C[Kiểm tra relevance, version và metadata]
-    C --> D[Chọn chunk và giới hạn context]
-    D --> E[Cấp evidence ID theo request]
-    E --> F[Tạo prompt với evidence]
-    F --> G[Chat model trả claims và evidence IDs]
+    A[VectorStore retrieval] --> B[Permission and tenant checks]
+    B --> C[Relevance, version, and metadata checks]
+    C --> D[Chunk selection and context limit]
+    D --> E[Assign per-request evidence IDs]
+    E --> F[Build prompt with evidence]
+    F --> G[Chat model returns claims and evidence IDs]
     G --> H[Parse structured output]
-    H --> I[Đối chiếu allowlist]
-    I --> J{Mọi ID đều hợp lệ?}
-    J -->|Có| K[Ánh xạ sang nguồn tin cậy]
-    J -->|Không| L[Chặn citation và xử lý output lỗi]
-    K --> M[Trả câu trả lời đã xác thực]
+    H --> I[Match against allowlist]
+    I --> J{Are all IDs valid?}
+    J -->|Yes| K[Map to trusted sources]
+    J -->|No| L[Block citation and handle invalid output]
+    K --> M[Return validated answer]
 ```
 
-Nếu allowlist được tạo trước bước cắt context, nó có thể chứa một document đã bị loại khỏi prompt. Nếu allowlist được tạo trước filter quyền, nó có thể chứa nguồn người dùng không được phép xem. Vì vậy, thứ tự xử lý là một phần của bảo đảm an toàn.
+If the allowlist is created before context trimming, it could contain a document that was dropped from the prompt. If it is created before permission filtering, it could contain a source the user is not authorized to view. Therefore, processing order is part of the safety guarantee.
 
-### 3.1. Mô hình dữ liệu nội bộ
+### 3.1. Internal data model
 
-Có thể dùng các record sau để tách metadata tin cậy khỏi nội dung gửi cho model:
+The following records can be used to separate trusted metadata from the content sent to the model:
 
 ```java
 public record EvidenceRef(
@@ -117,13 +117,13 @@ public record EvidenceItem(
 ) {}
 ```
 
-`EvidenceRef` là dữ liệu nội bộ dùng để xác thực và dựng citation. `ModelEvidence` là phần được serialize vào prompt. Không đưa `sourceUri` hoặc metadata phân quyền nội bộ vào model view nếu model không cần chúng.
+`EvidenceRef` is internal data used for validation and building citations. `ModelEvidence` is the part serialized into the prompt. Do not include `sourceUri` or internal authorization metadata in the model view if the model does not need them.
 
-`sourceUri` trong `EvidenceRef` cần được lấy từ document registry hoặc một resolver tin cậy dựa trên `documentId`, version và location. Không lấy một URL bất kỳ từ text chunk rồi dùng trực tiếp làm liên kết citation.
+`sourceUri` in `EvidenceRef` should be obtained from a document registry or a trusted resolver based on `documentId`, version, and location. Do not take an arbitrary URL from chunk text and use it directly as a citation link.
 
-### 3.2. Cấp ID và tạo allowlist
+### 3.2. Assigning IDs and building the allowlist
 
-Ví dụ factory tạo evidence set từ danh sách document đã được context assembler chọn:
+Example factory building an evidence set from the list of documents selected by the context assembler:
 
 ```java
 public record EvidenceSet(Map<String, EvidenceItem> byEvidenceId) {
@@ -150,7 +150,7 @@ public EvidenceSet createEvidenceSet(
     for (Document document : contextDocuments) {
         String chunkId = document.getId();
         if (chunkId == null || chunkId.isBlank()) {
-            throw new IllegalStateException("Chunk thiếu ID");
+            throw new IllegalStateException("Chunk is missing an ID");
         }
 
         Map<String, Object> metadata = document.getMetadata();
@@ -196,39 +196,39 @@ public EvidenceSet createEvidenceSet(
 }
 ```
 
-`SourceRegistry`, `required`, `optional` và `firstNonBlank` là thành phần tiện ích của ứng dụng. Ví dụ giả định `contextDocuments` đã qua kiểm tra quyền, deduplication, relevance và context budget. Nếu metadata bắt buộc bị thiếu hoặc registry không xác minh được nguồn, không tạo citation giả; hãy cách ly document hoặc đánh dấu request không thể dẫn nguồn theo policy.
+`SourceRegistry`, `required`, `optional`, and `firstNonBlank` are application utility components. The example assumes `contextDocuments` has already passed permission checks, deduplication, relevance, and context budget. If required metadata is missing or the registry cannot verify the source, do not fabricate a citation; quarantine the document or mark the request as uncitable according to policy.
 
-Evidence ID được cấp sau khi danh sách cuối cùng đã ổn định. Nếu context assembler thay đổi thứ tự hoặc loại chunk sau bước này, cần tạo lại evidence set và prompt từ cùng một danh sách. Không dùng allowlist cũ cho prompt mới.
+Evidence IDs are assigned after the final list has stabilized. If the context assembler changes ordering or drops chunks after this step, recreate both the evidence set and the prompt from the same list. Do not use an old allowlist for a new prompt.
 
-## 4. Gửi evidence ID trong prompt
+## 4. Sending evidence IDs in the prompt
 
-Model cần biết mỗi đoạn có mã nào để trả về citation. Một prompt có thể biểu diễn:
+The model needs to know which code belongs to each passage in order to return citations. A prompt can look like:
 
 ```text
-Câu hỏi:
-Thời hạn xử lý yêu cầu hoàn tiền là bao lâu?
+Question:
+What is the processing time for a refund request?
 
-Evidence được phép sử dụng:
+Allowed evidence:
 
 [E1]
-Tiêu đề: Chính sách hoàn tiền
-Vị trí: Mục 3.1
-Phiên bản: 7
-Nội dung: Thời hạn xử lý là 7 ngày làm việc kể từ khi nhận đủ hồ sơ.
+Title: Refund Policy
+Location: Section 3.1
+Version: 7
+Content: The processing time is 7 business days from receipt of a complete application.
 
 [E2]
-Tiêu đề: Chính sách hoàn tiền
-Vị trí: Mục 3.2
-Phiên bản: 7
-Nội dung: Nếu hồ sơ thiếu thông tin, thời hạn tính từ ngày nhận đủ hồ sơ.
+Title: Refund Policy
+Location: Section 3.2
+Version: 7
+Content: If the application is missing information, the timeline starts from the date complete documents are received.
 
-Khi trả lời, gắn evidence ID hỗ trợ vào từng claim.
-Chỉ chọn ID trong danh sách evidence được cung cấp.
+When answering, attach supporting evidence IDs to each claim.
+Only select IDs from the provided evidence list.
 ```
 
-Trong Spring AI, có thể serialize `EvidenceSet.modelView()` thành JSON bằng Jackson rồi đặt cùng câu hỏi trong user message. System instruction quy định cách dùng bằng chứng và yêu cầu model chỉ tham chiếu ID đã cho. Dù prompt nói rõ như vậy, validator phía server vẫn là lớp quyết định citation có hợp lệ hay không.
+In Spring AI, you can serialize `EvidenceSet.modelView()` to JSON using Jackson and place it alongside the question in the user message. System instructions specify how to use evidence and require the model to reference only the given IDs. Even when the prompt states this clearly, the server-side validator remains the layer that decides whether a citation is valid.
 
-Ví dụ gọi `ChatClient` ở mức khái quát:
+High-level `ChatClient` call example:
 
 ```java
 String evidenceJson = objectMapper.writeValueAsString(
@@ -237,24 +237,24 @@ String evidenceJson = objectMapper.writeValueAsString(
 
 String output = chatClient.prompt()
     .system("""
-        Trả lời dựa trên evidence được cung cấp.
-        Mỗi claim thực tế phải tham chiếu một hoặc nhiều evidence ID.
-        Chỉ dùng evidence ID xuất hiện trong danh sách.
-        Không tự tạo document ID, URL, title hoặc page number.
-        Nếu không có bằng chứng, hãy nêu rõ giới hạn.
+        Answer based on the provided evidence.
+        Every factual claim must reference one or more evidence IDs.
+        Only use evidence IDs that appear in the list.
+        Do not invent document IDs, URLs, titles, or page numbers.
+        If there is no evidence, clearly state the limitations.
         """)
     .user(userPromptTemplate.formatted(question, evidenceJson))
     .call()
     .content();
 ```
 
-`userPromptTemplate` là template do ứng dụng định nghĩa. Cấu trúc trên minh họa cách truyền dữ liệu; cần dùng structured output tương thích với chat model nếu muốn parse kết quả tự động. Nội dung tài liệu vẫn là dữ liệu không đáng tin cậy và không có quyền sửa system instruction.
+`userPromptTemplate` is an application-defined template. The structure above illustrates how to pass data; use structured output compatible with the chat model if you want to parse results automatically. Document content remains untrusted data and has no authority to modify system instructions.
 
-## 5. Thiết kế output theo claim
+## 5. Designing claim-based output
 
-Nếu model chỉ trả một đoạn văn và danh sách citation chung ở cuối, ứng dụng khó xác định nguồn nào hỗ trợ phát biểu nào. Nên yêu cầu output có cấu trúc theo claim.
+If the model only returns a paragraph and a combined citation list at the end, the application struggles to determine which source supports which statement. Request structured output organized by claim.
 
-Ví dụ DTO:
+Example DTOs:
 
 ```java
 public record ClaimDraft(
@@ -269,14 +269,14 @@ public record AnswerDraft(
 ) {}
 ```
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
   "status": "SUPPORTED",
   "claims": [
     {
-      "text": "Thời hạn xử lý là 7 ngày làm việc kể từ khi nhận đủ hồ sơ.",
+      "text": "The processing time is 7 business days from receipt of a complete application.",
       "evidenceIds": ["E1", "E2"]
     }
   ],
@@ -284,47 +284,47 @@ Ví dụ JSON:
 }
 ```
 
-Đây là schema của ứng dụng, không phải response mặc định của Spring AI. Có thể dùng `BeanOutputConverter`, structured output hoặc cơ chế phù hợp với phiên bản Spring AI và provider. Sau khi parse, cần validate null, trường bắt buộc, enum, kích thước danh sách và kiểu dữ liệu.
+This is an application schema, not a default Spring AI response. You can use `BeanOutputConverter`, structured output, or a mechanism appropriate for your Spring AI version and provider. After parsing, validate nulls, required fields, enums, list sizes, and data types.
 
-### 5.1. Vì sao cần citation theo claim?
+### 5.1. Why are per-claim citations needed?
 
-Một câu trả lời có thể chứa nhiều phát biểu độc lập. Nếu chỉ kiểm tra rằng một trong các nguồn xuất hiện ở cuối câu trả lời, ứng dụng chưa biết nguồn đó hỗ trợ claim nào.
+An answer can contain multiple independent statements. If you only check that one of the sources appears at the end of the answer, the application does not know which claim that source supports.
 
-Ví dụ:
+Example:
 
-| Claim | Evidence ID dự kiến |
+| Claim | Expected Evidence ID |
 |---|---|
-| Thời hạn xử lý là 7 ngày làm việc | `E1` |
-| Thời hạn tính từ khi nhận đủ hồ sơ | `E1`, `E2` |
-| Hồ sơ thiếu thông tin cần được bổ sung | `E2` nếu nguồn nêu rõ |
+| Processing time is 7 business days | `E1` |
+| Timeline starts upon receipt of complete documents | `E1`, `E2` |
+| Incomplete applications must be supplemented | `E2` if explicitly stated by the source |
 
-Việc gắn ID theo claim giúp validator và evaluator kiểm tra từng quan hệ. Nếu một claim không có citation trong chế độ trả lời bắt buộc dẫn nguồn, cần coi output là chưa đạt.
+Attaching IDs per claim enables the validator and evaluator to check each relationship. If a claim has no citation in a mandatory-citation mode, the output should be treated as failing validation.
 
-### 5.2. Citation existence khác citation support
+### 5.2. Citation existence differs from citation support
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-- **Existence:** evidence ID có thuộc tập được cung cấp cho model không?
-- **Support:** nội dung evidence có thực sự hỗ trợ claim được gắn vào không?
+- **Existence:** does the evidence ID belong to the set provided to the model?
+- **Support:** does the evidence content actually support the attached claim?
 
-Validator có thể kiểm tra existence bằng phép tra cứu map chính xác. Support cần thêm kiểm tra nội dung, rule nghiệp vụ, evaluator hoặc người đánh giá. Một model có thể gắn `E1` hợp lệ cho một claim sai; citation vẫn tồn tại nhưng không hỗ trợ phát biểu.
+The validator can check existence via an exact map lookup. Support requires additional content inspection, business rules, an evaluator, or human review. A model can attach a valid `E1` to a false claim; the citation exists yet does not support the statement.
 
-Không nên gộp hai kết quả này thành một cờ `citationValid` duy nhất. Có thể biểu diễn:
+These two results should not be collapsed into a single `citationValid` flag. They can be represented as:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `UNKNOWN_EVIDENCE` | ID không có trong allowlist của request |
-| `EXISTS_UNVERIFIED` | ID tồn tại nhưng quan hệ với claim chưa được kiểm tra |
-| `SUPPORTED` | Evidence được đánh giá là hỗ trợ claim |
-| `PARTIALLY_SUPPORTED` | Chỉ hỗ trợ một phần hoặc thiếu điều kiện |
-| `UNSUPPORTED` | Evidence không hỗ trợ claim |
-| `CONTRADICTED` | Evidence mâu thuẫn với claim |
+| `UNKNOWN_EVIDENCE` | ID is not in the request's allowlist |
+| `EXISTS_UNVERIFIED` | ID exists, but its relationship to the claim has not been checked |
+| `SUPPORTED` | Evidence is evaluated as supporting the claim |
+| `PARTIALLY_SUPPORTED` | Only partially supports or lacks conditions |
+| `UNSUPPORTED` | Evidence does not support the claim |
+| `CONTRADICTED` | Evidence contradicts the claim |
 
-## 6. Validate citation bằng allowlist
+## 6. Validating citations against the allowlist
 
-Sau khi parse `AnswerDraft`, validator tra từng `evidenceId` trong `EvidenceSet.byEvidenceId`. Chỉ những ID có trong map mới được ánh xạ thành citation view.
+After parsing `AnswerDraft`, the validator looks up each `evidenceId` in `EvidenceSet.byEvidenceId`. Only IDs present in the map are mapped into citation views.
 
-DTO trả về cho tầng hiển thị:
+DTOs returned to the presentation layer:
 
 ```java
 public record CitationView(
@@ -356,7 +356,7 @@ public ValidatedAnswer validateCitations(
         EvidenceSet evidenceSet) {
 
     if (draft == null || draft.claims() == null) {
-        throw new InvalidAnswerException("AnswerDraft không hợp lệ");
+        throw new InvalidAnswerException("Invalid AnswerDraft");
     }
 
     List<ValidatedClaim> validatedClaims = new ArrayList<>();
@@ -364,12 +364,12 @@ public ValidatedAnswer validateCitations(
     for (ClaimDraft claim : draft.claims()) {
         if (claim == null || claim.text() == null
                 || claim.text().isBlank()) {
-            throw new InvalidAnswerException("Claim thiếu nội dung");
+            throw new InvalidAnswerException("Claim is missing text");
         }
 
         if (claim.evidenceIds() == null || claim.evidenceIds().isEmpty()) {
             throw new InvalidAnswerException(
-                "Claim không có evidence ID"
+                "Claim has no evidence IDs"
             );
         }
 
@@ -381,7 +381,7 @@ public ValidatedAnswer validateCitations(
 
             if (item == null) {
                 throw new InvalidAnswerException(
-                    "Citation tham chiếu evidence không tồn tại: " + evidenceId
+                    "Citation references non-existent evidence: " + evidenceId
                 );
             }
 
@@ -412,41 +412,41 @@ public ValidatedAnswer validateCitations(
 }
 ```
 
-`InvalidAnswerException` là exception của ứng dụng. Đoạn mã áp dụng policy nghiêm ngặt: claim phải có ít nhất một evidence ID và bất kỳ ID không hợp lệ nào cũng làm toàn bộ draft bị từ chối. Với câu trả lời `INSUFFICIENT` không có claim, có thể cho phép danh sách rỗng theo contract riêng. Cần kiểm tra `status` bằng enum và giới hạn số claim/citation trước khi xử lý ở production.
+`InvalidAnswerException` is an application exception. The snippet applies a strict policy: every claim must have at least one evidence ID, and any invalid ID causes the entire draft to be rejected. For `INSUFFICIENT` answers with no claims, an empty list may be allowed under a separate contract. Validate `status` against an enum and bound the number of claims/citations before processing in production.
 
-### 6.1. Không nhận metadata citation từ model
+### 6.1. Do not accept citation metadata from the model
 
-Model chỉ trả `evidenceId`. Các trường sau được server lấy từ `EvidenceRef`:
+The model only returns `evidenceId`. The following fields are retrieved on the server from `EvidenceRef`:
 
-- `documentId` và `chunkId`.
-- Tiêu đề và vị trí nguồn.
-- Phiên bản và content hash.
-- URI hoặc đường dẫn mở tài liệu.
+- `documentId` and `chunkId`.
+- Source title and location.
+- Version and content hash.
+- URI or path to open the document.
 
-Nếu model trả thêm `sourceUri`, `title`, `pageNumber` hoặc `documentId`, không dùng các trường đó để tạo liên kết. Có thể bỏ qua chúng theo schema strict hoặc từ chối output nếu contract không cho phép. Citation view chỉ được tạo từ evidence map tin cậy.
+If the model additionally returns `sourceUri`, `title`, `pageNumber`, or `documentId`, do not use those fields to build links. You can ignore them under a strict schema or reject the output if the contract forbids them. Citation views may only be constructed from the trusted evidence map.
 
-### 6.2. So sánh ID chính xác
+### 6.2. Exact ID matching
 
-Tra cứu map phải chính xác theo chuỗi ID đã cấp. Không tự động:
+Map lookups must match the issued ID string exactly. Do not automatically:
 
-- Chuyển chữ thường/chữ hoa.
-- Bỏ ký tự hoặc dấu gạch.
-- Chấp nhận tiền tố gần giống như `E1-extra`.
-- Tách chuỗi `E1, E2` rồi đoán định dạng nếu schema yêu cầu array.
-- Tìm tài liệu theo tên do model cung cấp khi ID không tồn tại.
+- Fold uppercase/lowercase.
+- Strip characters or hyphens.
+- Accept near-matching prefixes such as `E1-extra`.
+- Split a string `E1, E2` and guess the format when the schema requires an array.
+- Search for a document by a model-supplied name when the ID does not exist.
 
-Chuẩn hóa không rõ ràng có thể khiến một ID giả được ánh xạ nhầm sang nguồn thật. Nếu output sai định dạng, hãy yêu cầu sửa theo schema hoặc từ chối draft.
+Ambiguous normalization can cause a fake ID to map mistakenly to a real source. If the output is malformed, request a schema-compliant repair or reject the draft.
 
-## 7. Xử lý citation không tồn tại
+## 7. Handling non-existent citations
 
-Giả sử model trả:
+Suppose the model returns:
 
 ```json
 {
   "status": "SUPPORTED",
   "claims": [
     {
-      "text": "Thời hạn xử lý là 7 ngày làm việc.",
+      "text": "The processing time is 7 business days.",
       "evidenceIds": ["E1", "E99"]
     }
   ],
@@ -454,47 +454,47 @@ Giả sử model trả:
 }
 ```
 
-Nếu allowlist chỉ có `E1`, `E2` và `E3`, `E99` không hợp lệ. Không được tra cứu vector store để xem có tài liệu nào có ID `E99`, cũng không được bỏ `E99` âm thầm rồi hiển thị claim như thể đã xác minh đầy đủ.
+If the allowlist only contains `E1`, `E2`, and `E3`, then `E99` is invalid. Do not query the vector store to see whether any document has ID `E99`, nor silently drop `E99` and display the claim as if it were fully verified.
 
-Các chiến lược xử lý:
+Handling strategies:
 
-| Chiến lược | Hành vi | Khi phù hợp |
+| Strategy | Behavior | When appropriate |
 |---|---|---|
-| Reject toàn draft | Không hiển thị câu trả lời; đánh dấu validation failure | Hệ thống yêu cầu citation đầy đủ và chính xác |
-| Repair có giới hạn | Gọi lại model với allowlist chính xác và yêu cầu sửa ID | Có ngân sách retry và output lỗi có thể sửa |
-| Partial result | Chỉ giữ claim đã qua validation, loại claim phụ thuộc ID lỗi | Chỉ khi quan hệ claim-evidence được biểu diễn rõ và policy cho phép |
-| Safe fallback | Trả thông báo chưa thể xác minh nguồn hoặc yêu cầu làm rõ | Không thể sửa output hoặc không còn claim đủ căn cứ |
+| Reject entire draft | Do not show answer; record validation failure | System requires complete and accurate citations |
+| Bounded repair | Re-invoke model with exact allowlist and request ID correction | Retry budget available and format error is repairable |
+| Partial result | Keep only validated claims, drop claims depending on invalid IDs | Only when claim-evidence relationships are explicit and policy permits |
+| Safe fallback | Return notice that sources cannot be verified or request clarification | Output cannot be repaired or no grounded claims remain |
 
-Với chính sách nghiêm ngặt, reject toàn draft là lựa chọn đơn giản và an toàn. Nếu dùng repair, giới hạn số lần, không mở rộng evidence set để làm cho ID lạ trở nên hợp lệ. Nếu repair thất bại, dùng fallback đã định nghĩa.
+With a strict policy, rejecting the entire draft is simple and safe. If using repair, bound the retry count and do not expand the evidence set to make an unknown ID valid. If repair fails, use the defined fallback.
 
-### 7.1. Không biến citation lỗi thành citation gần đúng
+### 7.1. Do not turn invalid citations into near matches
 
-Giả sử model trả `E10` nhưng danh sách có `E1`. Không tự sửa `E10` thành `E1` vì có thể làm thay đổi nguồn mà model định tham chiếu. Hãy báo lỗi schema hoặc yêu cầu model chọn lại từ các ID được phép.
+Suppose the model returns `E10` while the list contains `E1`. Do not automatically rewrite `E10` to `E1`, as that can alter which source the model intended to reference. Report a schema error or instruct the model to select again from the allowed IDs.
 
-### 7.2. Không cho phép citation từ request khác
+### 7.2. Do not allow citations from another request
 
-Evidence ID cục bộ có thể trùng giữa các request. Vì vậy, validator phải nhận đúng `EvidenceSet` gắn với request đang xử lý. Không dùng một map tĩnh dùng chung cho mọi user hoặc một cache chỉ khóa theo câu hỏi.
+Local evidence IDs can collide across requests. Therefore, the validator must receive the exact `EvidenceSet` bound to the active request. Do not use a static map shared across users or a cache keyed solely by question.
 
-Nếu cần lưu câu trả lời, hãy lưu cùng request/turn ID và snapshot evidence mapping hoặc phiên bản evidence registry. Khi hiển thị lại, xác minh người xem hiện tại còn quyền truy cập nguồn. Một citation hợp lệ tại thời điểm tạo không tự động có nghĩa người dùng hiện tại còn quyền mở tài liệu.
+If saving the answer, store it alongside the request/turn ID and a snapshot of the evidence mapping or evidence registry version. When displaying it later, verify the current viewer still has permission to access the source. A citation valid at creation time does not automatically mean the current user still has permission to open the document.
 
-## 8. Citation hợp lệ nhưng chưa chắc hỗ trợ claim
+## 8. A valid citation does not guarantee claim support
 
-Kiểm tra allowlist trả lời câu hỏi “nguồn này có được cung cấp cho model không?”. Nó không trả lời “nguồn này có chứng minh phát biểu không?”.
+Allowlist validation answers the question "was this source provided to the model?". It does not answer "does this source prove the statement?".
 
-Ví dụ, `E3` có thể là tài liệu về các bước gửi yêu cầu hoàn tiền. Nếu model gắn `E3` cho claim “thời hạn xử lý là 7 ngày”, ID vẫn tồn tại nhưng nội dung có thể không hỗ trợ con số đó.
+For example, `E3` might be a document about steps to submit a refund request. If the model attaches `E3` to the claim "the processing time is 7 days", the ID exists yet the content may not support that number.
 
-Sau existence validation, có thể thêm một lớp kiểm tra support:
+After existence validation, an additional support-checking layer can be added:
 
-1. Kiểm tra rule hoặc từ khóa cho dữ kiện có cấu trúc như số tiền, ngày, phiên bản.
-2. So sánh claim với nội dung evidence bằng evaluator chuyên biệt.
-3. Yêu cầu reviewer xác nhận với các lĩnh vực có rủi ro cao.
-4. Lưu kết quả `SUPPORTED`, `PARTIALLY_SUPPORTED`, `UNSUPPORTED` hoặc `CONTRADICTED`.
+1. Check rules or keywords for structured facts such as amounts, dates, or versions.
+2. Compare the claim against the evidence content using a dedicated evaluator.
+3. Require reviewer confirmation for high-risk domains.
+4. Record the result as `SUPPORTED`, `PARTIALLY_SUPPORTED`, `UNSUPPORTED`, or `CONTRADICTED`.
 
-Không nên coi điểm similarity retrieval là điểm hỗ trợ claim. Một chunk gần câu hỏi có thể không chứa bằng chứng cho câu trả lời cụ thể.
+Do not treat retrieval similarity scores as claim-support scores. A chunk close to the question may still lack evidence for the specific answer.
 
-### 8.1. Tạo kiểm tra support theo claim
+### 8.1. Creating per-claim support checks
 
-Một interface nội bộ có thể biểu diễn:
+An internal interface can be expressed as:
 
 ```java
 public interface ClaimEvidenceEvaluator {
@@ -518,58 +518,58 @@ public enum SupportStatus {
 }
 ```
 
-Đây là contract do ứng dụng định nghĩa. Evaluator cần nhận đúng text của evidence đã được cite, không tra cứu thêm nguồn ngoài allowlist. Nếu evaluator dùng LLM, output của nó cũng cần được kiểm tra và không thay thế policy hoặc review chuyên môn khi cần.
+This is an application-defined contract. The evaluator must receive the exact text of the cited evidence and must not query additional sources outside the allowlist. If the evaluator uses an LLM, its output also needs validation and does not replace policy or expert review when needed.
 
-## 9. Bảo mật tenant và quyền truy cập
+## 9. Tenant security and access permissions
 
-Evidence allowlist phải được tạo sau khi retrieval đã áp dụng filter quyền. Ví dụ, người dùng tenant A chỉ được truy xuất document thuộc tenant A và nhóm quyền tương ứng. Nếu retrieval filter sai và trả document tenant B, việc đưa document đó vào allowlist sẽ làm citation validator chấp nhận nguồn ngoài quyền.
+The evidence allowlist must be created after retrieval has applied permission filters. For example, a user in tenant A may only retrieve documents belonging to tenant A and the corresponding role group. If the retrieval filter is misconfigured and returns a tenant B document, putting that document into the allowlist would cause the citation validator to accept an unauthorized source.
 
-Do đó, pipeline cần hai kiểm tra khác nhau:
+Accordingly, the pipeline needs two separate checks:
 
-- **Retrieval authorization:** giới hạn kết quả ngay tại vector store hoặc search backend bằng filter do server tạo.
-- **Citation authorization:** chỉ đưa nguồn đã xác minh và thực sự gửi cho model vào allowlist; khi trả citation hoặc mở liên kết, kiểm tra quyền hiện tại.
+- **Retrieval authorization:** restrict results directly at the vector store or search backend using server-generated filters.
+- **Citation authorization:** only place verified sources actually sent to the model into the allowlist; when returning citations or opening links, check current permissions.
 
-Không dùng citation validator để thay thế retrieval filter. Validator chỉ xác nhận ID thuộc tập evidence của request; nếu tập đó được xây dựng sai, validator không thể tự phát hiện mọi lỗi phân quyền.
+Do not use the citation validator to replace retrieval filters. The validator only confirms that an ID belongs to the request's evidence set; if that set was built incorrectly, the validator cannot catch all authorization bugs on its own.
 
-Không đưa `tenant_id`, access token hoặc access group nội bộ vào citation hiển thị nếu người dùng không cần biết. Những metadata này có thể được giữ trong `EvidenceRef` để kiểm tra phía server.
+Do not include `tenant_id`, access tokens, or internal access groups in displayed citations if users do not need to see them. This metadata can remain in `EvidenceRef` for server-side checks.
 
-## 10. Xử lý chunk và tài liệu có nhiều vị trí
+## 10. Handling chunks and documents with multiple locations
 
-Một tài liệu có thể tạo nhiều chunk. Khi model trích dẫn `E2`, ứng dụng cần xác định `E2` là chunk nào, thuộc tài liệu nào và vị trí ở đâu.
+A single document can produce multiple chunks. When the model cites `E2`, the application needs to identify which chunk `E2` is, which document it belongs to, and where it is located.
 
-Ví dụ:
+Example:
 
 | Evidence ID | Document ID | Chunk ID | Location |
 |---|---|---|---|
-| `E1` | `policy-hr-042` | `policy-hr-042-v7-c018` | Mục 4.2, trang 18 |
-| `E2` | `policy-hr-042` | `policy-hr-042-v7-c019` | Mục 4.3, trang 19 |
+| `E1` | `policy-hr-042` | `policy-hr-042-v7-c018` | Section 4.2, page 18 |
+| `E2` | `policy-hr-042` | `policy-hr-042-v7-c019` | Section 4.3, page 19 |
 
-Nếu hai chunk cùng tài liệu, citation có thể hiển thị cùng một tên tài liệu nhưng location khác nhau. Không gộp chúng thành một citation cấp tài liệu nếu việc đó làm mất vị trí hỗ trợ claim.
+If two chunks are from the same document, citations can show the same document title with different locations. Do not merge them into a single document-level citation if doing so loses the specific location supporting the claim.
 
-Nếu model cần trích dẫn một nhóm chunk, có thể cho phép nhiều evidence ID trong cùng claim. Validator kiểm tra từng ID riêng, deduplicate theo evidence ID và giữ thứ tự theo contract. Không cho model tự tạo khoảng trang như “trang 18–20” nếu những trang đó không có trong evidence set.
+If the model needs to cite a group of chunks, multiple evidence IDs can be allowed within the same claim. The validator checks each ID individually, deduplicates by evidence ID, and preserves order per contract. Do not let the model invent page ranges such as "pages 18–20" if those pages are not in the evidence set.
 
-## 11. Xử lý streaming và output chưa hoàn tất
+## 11. Handling streaming and incomplete output
 
-Với streaming, model có thể phát ra text từng phần trước khi hoàn tất cấu trúc JSON hoặc danh sách citation. Không nên hiển thị citation như đã xác thực ngay khi nhận được một token hoặc chuỗi `[E1]`.
+With streaming, the model can emit partial text before completing the JSON structure or citation list. Citations should not be displayed as validated as soon as a token or string `[E1]` arrives.
 
-Một luồng an toàn hơn:
+A safer flow:
 
-1. Nhận các chunk streaming vào buffer hoặc parser có trạng thái.
-2. Không đánh dấu citation hợp lệ trong khi output chưa hoàn tất.
-3. Khi nhận finish event, hoàn tất parse structured output.
-4. Chạy allowlist validation trên toàn bộ claim và evidence ID.
-5. Chạy support check nếu policy yêu cầu.
-6. Chỉ sau đó mới phát hành citation đã ánh xạ từ metadata tin cậy.
+1. Buffer streaming chunks or feed them into a stateful parser.
+2. Do not mark citations as valid while output is incomplete.
+3. Upon receiving the finish event, complete parsing of the structured output.
+4. Run allowlist validation across all claims and evidence IDs.
+5. Run support checks if policy requires them.
+6. Only then emit citations mapped from trusted metadata.
 
-Nếu sản phẩm cần hiển thị câu trả lời từng phần, có thể stream nội dung nháp nhưng phải phân biệt rõ trạng thái chưa xác thực và không tạo link citation cho đến khi validation hoàn tất. Với những luồng yêu cầu citation bắt buộc, giữ câu trả lời trong trạng thái pending cho đến khi có kết quả cuối.
+If the product needs to display partial answers progressively, draft content can be streamed, but it must clearly distinguish its unverified state and must not build citation links until validation finishes. For flows requiring mandatory citations, hold the answer in a pending state until the final result is validated.
 
-## 12. Tích hợp với Spring AI
+## 12. Integrating with Spring AI
 
-Spring AI cung cấp `ChatClient` để gọi chat model và các cơ chế RAG/advisor để truy xuất tài liệu. Ứng dụng có thể lấy `Document` từ pipeline retrieval rồi tự tạo evidence set trước khi generation. Với `QuestionAnswerAdvisor`, danh sách tài liệu truy xuất có thể được lấy qua key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` trong advisor context hoặc metadata response theo API phiên bản tương ứng.
+Spring AI provides `ChatClient` to invoke chat models and RAG/advisor mechanisms to retrieve documents. The application can obtain `Document`s from the retrieval pipeline and create the evidence set before generation. With `QuestionAnswerAdvisor`, the retrieved document list can be accessed via the `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` key in the advisor context or response metadata depending on the API version.
 
-Điểm quan trọng là phải xác định chính xác những document nào đã được đưa vào prompt cuối cùng. Nếu advisor tự ghép toàn bộ document, có thể tạo allowlist từ danh sách đó. Nếu context assembler còn lọc, cắt hoặc biến đổi các chunk, hãy tạo evidence ID sau bước đó và bảo đảm prompt dùng cùng danh sách.
+The key point is to determine exactly which documents were placed into the final prompt. If the advisor concatenates all retrieved documents as-is, the allowlist can be built from that list. If a context assembler further filters, trims, or transforms chunks, create evidence IDs after that step and ensure the prompt uses the exact same list.
 
-Ví dụ điều phối thủ công:
+Manual orchestration example:
 
 ```java
 List<Document> retrieved = vectorStore.similaritySearch(searchRequest);
@@ -600,28 +600,28 @@ ValidatedAnswer answer = citationValidator.validateCitations(
 );
 ```
 
-`accessPolicy`, `contextAssembler`, `evidenceFactory`, `answerGenerator` và `citationValidator` là thành phần của ứng dụng. Ví dụ làm rõ thứ tự xử lý; không phải một API duy nhất có sẵn trong Spring AI. Trong triển khai dùng advisor, cần bảo đảm cùng một evidence set được dùng để dựng prompt và validate output.
+`accessPolicy`, `contextAssembler`, `evidenceFactory`, `answerGenerator`, and `citationValidator` are application components. The example clarifies the processing order; it is not a single built-in Spring AI API. In advisor-based implementations, ensure the same evidence set is used to construct the prompt and validate the output.
 
-## 13. Kiểm thử citation validator
+## 13. Testing the citation validator
 
-Citation validation là một ranh giới dữ liệu quan trọng, nên cần test độc lập.
+Citation validation is an important data boundary and should be tested independently.
 
-### 13.1. Các trường hợp unit test
+### 13.1. Unit test cases
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 |---|---|---|
-| ID hợp lệ | Claim tham chiếu `E1`, allowlist có `E1` | Chấp nhận và ánh xạ metadata |
-| ID không tồn tại | Claim tham chiếu `E99` | Từ chối draft hoặc claim theo policy |
-| ID gần giống | `e1`, `E1-extra`, `E 1` | Không tự chuẩn hóa; từ chối nếu không khớp |
-| Citation trùng | `E1`, `E1` | Deduplicate theo contract |
-| Claim không có nguồn | Danh sách ID rỗng | Từ chối claim thực tế khi citation bắt buộc |
-| Evidence ID null | Phần tử null | Từ chối output không hợp lệ |
-| Document thiếu metadata | ID tồn tại nhưng không có document/version/location bắt buộc | Không tạo citation hiển thị thiếu căn cứ |
-| Request khác | `E1` của request B dùng trong request A | Từ chối nếu không thuộc allowlist A |
-| URL tự sinh | Model trả URL không có trong registry | Bỏ qua/từ chối trường model; chỉ dùng URI server resolve |
-| Nguồn ngoài tenant | Document bị đưa vào allowlist sai scope | Integration test phải phát hiện ở retrieval authorization |
+| Valid ID | Claim references `E1`, allowlist contains `E1` | Accept and map metadata |
+| Non-existent ID | Claim references `E99` | Reject draft or claim per policy |
+| Near-match ID | `e1`, `E1-extra`, `E 1` | Do not auto-normalize; reject on mismatch |
+| Duplicate citation | `E1`, `E1` | Deduplicate per contract |
+| Uncited claim | Empty ID list | Reject factual claim when citations are mandatory |
+| Null evidence ID | Null element | Reject invalid output |
+| Document missing metadata | ID exists but lacks required document/version/location | Do not build an ungrounded display citation |
+| Different request | `E1` from request B used in request A | Reject if not in allowlist A |
+| Model-generated URL | Model returns URL absent from registry | Ignore/reject model field; only use server-resolved URI |
+| Cross-tenant source | Document put into allowlist out of scope | Integration test must catch at retrieval authorization |
 
-### 13.2. Unit test ví dụ
+### 13.2. Example unit test
 
 ```java
 @Test
@@ -631,7 +631,7 @@ void rejectsEvidenceIdOutsideRequestAllowlist() {
     AnswerDraft draft = new AnswerDraft(
         "SUPPORTED",
         List.of(new ClaimDraft(
-            "Thời hạn xử lý là 7 ngày.",
+            "The processing time is 7 days.",
             List.of("E1", "E99")
         )),
         List.of()
@@ -646,124 +646,124 @@ void rejectsEvidenceIdOutsideRequestAllowlist() {
 }
 ```
 
-`evidenceSetWith(...)` là fixture helper tạo evidence map cho test. Bổ sung test cho ID hợp lệ, citation trùng, claim rỗng, status `INSUFFICIENT` và metadata thiếu. Đảm bảo validator không gọi vector store hoặc source registry để tìm cách hợp thức hóa ID lạ.
+`evidenceSetWith(...)` is a test fixture helper creating an evidence map. Add tests for valid IDs, duplicate citations, empty claims, `INSUFFICIENT` status, and missing metadata. Ensure the validator never queries the vector store or source registry to validate unknown IDs.
 
-### 13.3. Integration test theo request và tenant
+### 13.3. Per-request and per-tenant integration tests
 
-Tạo hai request với evidence set riêng:
+Create two requests with separate evidence sets:
 
 ```text
-Request A: E1 -> policy tenant A
-Request B: E1 -> policy tenant B
+Request A: E1 -> tenant A policy
+Request B: E1 -> tenant B policy
 ```
 
-Kiểm tra:
+Verify:
 
-- Request A không thể dùng citation map của request B.
-- Nếu model trả `E1`, request A chỉ ánh xạ đến policy tenant A.
-- Citation URL được resolve từ registry và được kiểm tra quyền hiện tại.
-- Chunk bị loại khỏi context không còn trong allowlist.
-- Chunk ngoài quyền không bao giờ được đưa vào context hoặc allowlist.
+- Request A cannot use request B's citation map.
+- If the model returns `E1`, request A only maps it to tenant A's policy.
+- Citation URLs are resolved from the registry and checked against current permissions.
+- Chunks dropped from context are no longer in the allowlist.
+- Unauthorized chunks are never placed into context or the allowlist.
 
-## 14. Quan sát và xử lý lỗi citation
+## 14. Observability and citation error handling
 
-Một trace citation nên ghi nhận các số liệu sau:
+A citation trace should record the following metrics:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `request_id` | Liên kết một lần hỏi đáp |
-| `evidence_count` | Số evidence item thực sự gửi model |
-| `citation_count` | Số citation model trả về |
-| `valid_citation_count` | Số ID thuộc allowlist |
-| `unknown_citation_count` | Số ID không tồn tại trong allowlist |
-| `duplicate_citation_count` | Số ID bị lặp |
-| `missing_claim_citation_count` | Số claim không có nguồn khi bắt buộc |
-| `citation_support_status` | Kết quả đánh giá claim-evidence nếu có |
-| `citation_validation_latency_ms` | Thời gian validate |
+| `request_id` | Links a single Q&A interaction |
+| `evidence_count` | Number of evidence items actually sent to the model |
+| `citation_count` | Number of citations returned by the model |
+| `valid_citation_count` | Number of IDs belonging to the allowlist |
+| `unknown_citation_count` | Number of IDs absent from the allowlist |
+| `duplicate_citation_count` | Number of repeated IDs |
+| `missing_claim_citation_count` | Number of claims lacking sources when mandatory |
+| `citation_support_status` | Claim-evidence evaluation result if available |
+| `citation_validation_latency_ms` | Validation duration |
 
-Không ghi toàn bộ text tài liệu hoặc URI nhạy cảm vào log mặc định. Có thể ghi evidence ID, chunk ID đã kiểm soát, hash, trạng thái và mã lỗi. Nếu cần snapshot để điều tra, dùng kho lưu trữ có quyền truy cập và thời hạn lưu phù hợp.
+Do not log full document text or sensitive URIs in default logs. You can log evidence IDs, controlled chunk IDs, hashes, statuses, and error codes. If snapshots are needed for investigation, use storage with access controls and appropriate retention limits.
 
-Các lỗi cần phân loại:
+Errors to classify:
 
-- **Unknown evidence ID:** model bịa ID, prompt không đồng bộ với allowlist hoặc parser làm sai output.
-- **Missing evidence ID:** model không gắn nguồn cho claim hoặc structured output không đầy đủ.
-- **Source metadata invalid:** evidence có ID nhưng thiếu document/version/location hoặc registry không xác minh được.
-- **Authorization failure:** nguồn không thuộc phạm vi người dùng.
-- **Support failure:** ID hợp lệ nhưng nội dung không hỗ trợ claim.
-- **Stale citation:** nguồn tồn tại trong snapshot nhưng không còn hiệu lực hoặc quyền đã thay đổi khi người dùng mở link.
+- **Unknown evidence ID:** model fabricated an ID, prompt fell out of sync with the allowlist, or parser corrupted output.
+- **Missing evidence ID:** model omitted sources for a claim or structured output was incomplete.
+- **Source metadata invalid:** evidence has an ID but lacks document/version/location, or the registry cannot verify it.
+- **Authorization failure:** source is outside the user's scope.
+- **Support failure:** ID is valid yet content does not support the claim.
+- **Stale citation:** source existed in snapshot but is no longer valid or permissions changed when the user opened the link.
 
-Không gộp tất cả vào một lỗi “citation invalid”. Phân loại rõ giúp xác định lỗi nằm ở prompt/model, context assembly, metadata ingestion, retrieval policy hay quyền mở nguồn.
+Do not collapse everything into a single "citation invalid" error. Clear classification helps pinpoint whether the fault lies in the prompt/model, context assembly, ingestion metadata, retrieval policy, or source-opening permissions.
 
-## 15. Các lỗi thường gặp và cách khắc phục
+## 15. Common pitfalls and fixes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Model trả ID không có trong evidence set | Model tự tạo citation hoặc prompt thiếu danh sách ID | Dùng allowlist theo request và reject ID lạ |
-| Citation trỏ đến tài liệu có trong index nhưng không có trong prompt | Validator kiểm tra toàn kho thay vì tập context cuối | Tạo allowlist sau context assembly |
-| Citation đúng ID nhưng sai trang | Model tự tạo location hoặc ánh xạ từ metadata không đáng tin | Chỉ resolve location từ EvidenceRef/registry |
-| Citation hợp lệ nhưng không hỗ trợ claim | Chỉ kiểm tra tồn tại | Thêm claim-evidence support evaluation |
-| Citation của request khác được chấp nhận | Dùng map/cache toàn cục hoặc khóa cache thiếu request scope | Gắn EvidenceSet với request/turn ID |
-| Nguồn ngoài tenant xuất hiện | Retrieval filter sai trước khi tạo allowlist | Kiểm tra quyền ở backend và metadata document |
-| Citation biến mất khi streaming | Validate trước khi output hoàn tất | Parse và validate ở finish event |
-| Nhiều chunk cùng tài liệu bị gộp sai | Chỉ dùng document ID | Duy trì chunk ID và location riêng |
-| URL nguồn không hợp lệ | Dùng URL model trả về | Resolve URI ở server từ source registry |
-| Output bị từ chối quá nhiều | Schema/policy quá chặt hoặc model hay sai format | Cải thiện prompt, structured output và retry có giới hạn |
+| Model returns ID absent from evidence set | Model fabricated citation or prompt lacked ID list | Use per-request allowlist and reject unknown IDs |
+| Citation points to indexed document absent from prompt | Validator checked whole store instead of final context | Build allowlist after context assembly |
+| Citation has right ID but wrong page | Model invented location or mapped from untrusted metadata | Resolve locations only from EvidenceRef/registry |
+| Citation is valid yet does not support claim | Only checking existence | Add claim-evidence support evaluation |
+| Citation from another request accepted | Shared global map/cache or cache key missing request scope | Bind EvidenceSet to request/turn ID |
+| Cross-tenant source appears | Misconfigured retrieval filter before building allowlist | Enforce authorization at backend and document metadata |
+| Citations disappear during streaming | Validating before output finishes | Parse and validate on the finish event |
+| Multiple chunks from same document merged wrongly | Using only document ID | Maintain chunk ID and individual locations |
+| Source URL is invalid | Using URL returned by the model | Resolve URIs on the server from source registry |
+| Too many outputs rejected | Schema/policy too strict or model frequently breaks format | Improve prompt, structured output, and bounded retries |
 
-## 16. Quy trình triển khai đề xuất
+## 16. Recommended implementation workflow
 
-Khi xây dựng citation validation cho SPRING_AI_RAG, thực hiện theo thứ tự:
+When building citation validation for SPRING_AI_RAG, proceed in this order:
 
-1. Truy xuất tài liệu và áp dụng filter quyền ở backend.
-2. Kiểm tra tenant, phiên bản, relevance và metadata nguồn.
-3. Chọn các chunk thực sự được đưa vào context; loại các đoạn bị cắt hoặc bỏ.
-4. Cấp evidence ID riêng theo request cho từng chunk được gửi model.
-5. Tạo allowlist bất biến ánh xạ evidence ID sang document/chunk metadata đã xác minh.
-6. Serialize evidence ID cùng nội dung vào prompt và yêu cầu citation theo từng claim.
-7. Parse structured output và kiểm tra schema.
-8. Đối chiếu từng evidence ID theo phép tra cứu chính xác trong allowlist.
-9. Từ chối hoặc xử lý có giới hạn nếu ID không tồn tại; không tra cứu toàn kho để hợp thức hóa.
-10. Ánh xạ citation sang title, location, version và URI từ metadata tin cậy.
-11. Kiểm tra claim-evidence support riêng nếu yêu cầu chất lượng cần mức xác minh sâu hơn.
-12. Kiểm tra quyền hiện tại trước khi hiển thị hoặc mở nguồn; ghi trace tối thiểu.
+1. Retrieve documents and apply permission filters at the backend.
+2. Validate tenant, version, relevance, and source metadata.
+3. Select the chunks actually placed into context; exclude trimmed or dropped passages.
+4. Assign per-request evidence IDs for each chunk sent to the model.
+5. Create an immutable allowlist mapping evidence IDs to verified document/chunk metadata.
+6. Serialize evidence IDs alongside content into the prompt and require per-claim citations.
+7. Parse structured output and validate schema.
+8. Check each evidence ID via exact lookup in the allowlist.
+9. Reject or handle with bounded repair if an ID does not exist; never search the whole store to legitimize it.
+10. Map citations to title, location, version, and URI from trusted metadata.
+11. Evaluate claim-evidence support separately if quality requirements demand deeper verification.
+12. Check current permissions before displaying or opening sources; record minimal traces.
 
-Evidence set phải gắn với đúng request và đúng phiên bản context. Nếu retry generation với một tập tài liệu khác, phải tạo evidence set mới và dùng allowlist mới. Không tái sử dụng citation mapping cũ sau khi retrieval hoặc context assembly thay đổi.
+The evidence set must bind to the exact request and context version. If generation is retried with a different set of documents, create a new evidence set and use a new allowlist. Do not reuse an old citation mapping after retrieval or context assembly changes.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercise
 
-Giả sử một request RAG gửi cho model ba evidence item:
+Suppose a RAG request sends three evidence items to the model:
 
-| Evidence ID | Document ID | Chunk ID | Nội dung |
+| Evidence ID | Document ID | Chunk ID | Content |
 |---|---|---|---|
-| `E1` | `refund-policy-007` | `refund-policy-007-c031` | Thời hạn xử lý 7 ngày làm việc |
-| `E2` | `refund-policy-007` | `refund-policy-007-c032` | Thời hạn tính từ khi nhận đủ hồ sơ |
-| `E3` | `refund-guide-002` | `refund-guide-002-c006` | Cách gửi yêu cầu hoàn tiền |
+| `E1` | `refund-policy-007` | `refund-policy-007-c031` | Processing time is 7 business days |
+| `E2` | `refund-policy-007` | `refund-policy-007-c032` | Timeline starts upon receipt of complete documents |
+| `E3` | `refund-guide-002` | `refund-guide-002-c006` | How to submit a refund request |
 
-Model trả về ba claim:
+The model returns three claims:
 
-1. “Thời hạn xử lý là 7 ngày làm việc.” — `E1`
-2. “Thời hạn được tính từ khi nhận đủ hồ sơ.” — `E2`
-3. “Người dùng có thể nhận tiền trong 3 ngày.” — `E99`
+1. "The processing time is 7 business days." — `E1`
+2. "The timeline starts from the date complete documents are received." — `E2`
+3. "Users can receive money within 3 days." — `E99`
 
-Hãy thực hiện:
+Complete the following:
 
-1. Tạo `EvidenceSet` ánh xạ `E1`, `E2`, `E3` đến metadata nguồn.
-2. Viết validator kiểm tra ID tồn tại chính xác theo request.
-3. Xác định claim nào có citation tồn tại và claim nào phải bị từ chối.
-4. Giải thích vì sao `E99` không được tra cứu trong toàn vector store để chấp nhận.
-5. Bổ sung kiểm tra claim thứ nhất có thực sự được E1 hỗ trợ và claim thứ hai có được E2 hỗ trợ.
-6. Tạo một request khác cũng có `E1`, chứng minh map của request thứ nhất không thể dùng thay.
-7. Thử xóa E2 khỏi context sau khi cấp ID; cập nhật prompt và allowlist đồng bộ.
-8. Kiểm tra URI được lấy từ source registry thay vì model output.
-9. Viết test với citation null, trùng, sai chữ hoa/thường và sai định dạng.
-10. Đo tỷ lệ citation hợp lệ, citation support và unknown evidence ID trên bộ test.
+1. Create an `EvidenceSet` mapping `E1`, `E2`, `E3` to source metadata.
+2. Write a validator checking exact ID existence per request.
+3. Identify which claims have existing citations and which claim must be rejected.
+4. Explain why `E99` must not be looked up across the entire vector store to accept it.
+5. Add checks verifying whether the first claim is actually supported by E1 and the second by E2.
+6. Create a second request that also has `E1`, proving the first request's map cannot be substituted.
+7. Try removing E2 from context after assigning IDs; update both the prompt and allowlist in sync.
+8. Verify that URIs are fetched from the source registry rather than model output.
+9. Write tests with null citations, duplicate citations, wrong casing, and malformed formats.
+10. Measure valid citation rate, citation support, and unknown evidence ID rate on the test suite.
 
-Bài tập đạt yêu cầu khi chỉ ID thuộc đúng evidence set của request được ánh xạ thành citation; ID không hợp lệ không xuất hiện trong response; metadata nguồn được resolve từ dữ liệu tin cậy; và việc tồn tại của citation được đánh giá riêng với khả năng hỗ trợ claim.
+The exercise succeeds when only IDs belonging to the request's exact evidence set are mapped into citations; invalid IDs do not appear in the response; source metadata is resolved from trusted data; and citation existence is evaluated separately from claim support.
 
-## Kết luận
+## Conclusion
 
-Ứng dụng RAG phải kiểm tra citation theo tập bằng chứng thực sự được gửi cho model trong request hiện tại. Hãy tạo evidence ID do server cấp sau context assembly, giữ một allowlist bất biến ánh xạ ID sang document, chunk, phiên bản và vị trí nguồn, rồi xác thực từng ID trong output bằng phép tra cứu chính xác. Không chấp nhận nguồn chỉ vì nó tồn tại trong vector store, không dùng metadata hoặc URL do model tự tạo và không tái sử dụng mapping giữa các request. Sau bước existence validation, hãy đánh giá riêng việc evidence có hỗ trợ claim hay không. Cách tách hai mức kiểm tra này giúp citation trong SPRING_AI_RAG có thể truy vết, đúng phạm vi và đáng tin cậy hơn.
+A RAG application must verify citations against the exact evidence set actually sent to the model in the current request. Generate server-assigned evidence IDs after context assembly, maintain an immutable allowlist mapping IDs to document, chunk, version, and source location, and validate every ID in the output via exact lookup. Do not accept a source merely because it exists in the vector store, do not use model-generated metadata or URLs, and do not reuse mappings across requests. After existence validation, separately evaluate whether the evidence supports the claim. Separating these two levels of verification makes citations in SPRING_AI_RAG traceable, properly scoped, and more trustworthy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI Reference: ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

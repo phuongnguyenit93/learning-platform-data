@@ -1,59 +1,59 @@
-# Truyền mã hội thoại qua HTTP, phiên đăng nhập hoặc WebSocket trong Spring AI
+# Passing Conversation IDs over HTTP, Login Sessions, or WebSockets in Spring AI
 
-## 1. Bài toán: cùng một hội thoại có thể đi qua nhiều kết nối
+## 1. The Problem: One Conversation Can Span Multiple Connections
 
-Giả sử người học dùng một chatbot Spring AI để tìm hiểu `ChatMemoryRepository`. Ở lượt đầu họ hỏi qua API HTTP, vài phút sau trình duyệt khởi động lại, sau đó ứng dụng chuyển sang WebSocket để nhận phản hồi theo thời gian thực. Người học vẫn muốn trợ lý hiểu câu hỏi: “Vậy cách lưu đó có bền vững sau restart không?”.
+Suppose a learner uses a Spring AI chatbot to learn about `ChatMemoryRepository`. On the first turn they ask via an HTTP API; a few minutes later the browser reloads; then the application switches to WebSockets for real-time responses. The learner still expects the assistant to understand the question: "So is that storage approach persistent across restarts?"
 
-Mô hình không tự nhận biết hai request hay hai kết nối thuộc cùng cuộc hội thoại. Ứng dụng phải xác định **một mã hội thoại ổn định**, kiểm tra người gọi có quyền sử dụng mã đó và chuyển mã vào Memory Advisor mỗi khi gửi yêu cầu đến `ChatClient`.
+The model does not automatically know that two requests or two connections belong to the same conversation. The application must determine **a stable conversation ID**, verify that the caller is authorized to use it, and pass that ID into the Memory Advisor on every call to `ChatClient`.
 
-Bài thuộc chương **Định danh hội thoại** của module **SPRING_AI_MEMORY_ADVISORS**. Module học cách quản lý ngữ cảnh với `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`, giới hạn cửa sổ, mở rộng bộ nhớ ngữ nghĩa bằng Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán.
+This lesson belongs to the **Conversation Identities** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module teaches context management with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`, window limits, extending semantic memory with a Vector Store, and controlling privacy, cost, and consistency.
 
-**Đề bài:** truyền mã hội thoại qua **HTTP, phiên đăng nhập hoặc WebSocket**, nhưng vẫn bảo đảm đúng hội thoại và ranh giới phân quyền.
+**Task:** pass conversation IDs over **HTTP, login sessions, or WebSockets**, while preserving accurate conversation continuity and authorization boundaries.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `conversationId` với `userId`, `HttpSession.getId()`, WebSocket session ID và `requestId`.
-2. Truyền ID qua đường dẫn/body/header HTTP rồi gắn vào `ChatMemory.CONVERSATION_ID`.
-3. Biết khi nào có thể lưu ID trong `HttpSession` và những vấn đề khi mở nhiều tab, nhiều thiết bị hoặc đăng xuất.
-4. Gắn conversation ID vào **từng STOMP message** qua WebSocket, không dùng connection ID làm khóa mặc định.
-5. Kiểm tra quyền truy cập theo user/tenant ở server trước khi đọc/ghi `ChatMemory`.
-6. Kiểm thử reconnect, retry, nhiều replica và hai request cùng hội thoại.
+1. Distinguish `conversationId` from `userId`, `HttpSession.getId()`, WebSocket session ID, and `requestId`.
+2. Pass the ID via HTTP path/body/header and bind it to `ChatMemory.CONVERSATION_ID`.
+3. Know when storing the ID in `HttpSession` is viable and what problems arise across multiple tabs, multiple devices, or logout.
+4. Attach the conversation ID to **each STOMP message** over WebSockets rather than using the connection ID as the default key.
+5. Check user/tenant access rights on the server before reading or writing `ChatMemory`.
+6. Test reconnects, retries, multiple replicas, and concurrent requests in the same conversation.
 
-## 2. Định danh hội thoại là khóa nghiệp vụ, không phải khóa kết nối
+## 2. Conversation Identity Is a Business Key, Not a Connection Key
 
-Cần tách những ID trông giống nhau nhưng có vòng đời khác nhau:
+Separate identifiers that look similar yet have different lifecycles:
 
-| Định danh | Được tạo cho | Thay đổi khi nào? | Có nên dùng trực tiếp làm khóa ChatMemory? |
+| Identifier | Created For | When Does It Change? | Should It Be Used Directly as the `ChatMemory` Key? |
 | --- | --- | --- | --- |
-| `userId` | Người dùng đã xác thực | Thường ổn định qua nhiều phiên | Không nếu một người có nhiều cuộc trò chuyện |
-| `tenantId` | Tổ chức/khách hàng | Theo tổ chức | Không; trộn hội thoại của mọi người cùng tenant |
-| `conversationId`/`threadId` | Một luồng trao đổi cụ thể | Khi tạo/đổi cuộc trò chuyện | Có, sau khi đã xác thực quyền và ánh xạ đúng |
-| HTTP session ID | Một phiên web phía server | Có thể đổi khi đăng nhập, hết hạn, logout | Chỉ khi nghiệp vụ cố ý giới hạn một hội thoại cho một phiên; thường không nên |
-| WebSocket session ID | Một kết nối WebSocket | Mỗi lần reconnect thường tạo kết nối mới | Không nếu muốn tiếp tục hội thoại sau reconnect |
-| `requestId` | Một yêu cầu hoặc một lượt thử | Theo yêu cầu; retry có thể dùng cùng idempotency key | Không; mỗi lần đổi ID sẽ làm mất mạch hội thoại |
-| Device/tab ID | Thiết bị hoặc tab | Khi đổi thiết bị/tab | Chỉ khi nghiệp vụ thực sự muốn tách theo tab/thiết bị |
+| `userId` | Authenticated user | Usually stable across sessions | No, if one user has multiple conversations |
+| `tenantId` | Organization/customer | Per organization | No; mixes conversations of everyone in the same tenant |
+| `conversationId`/`threadId` | One specific conversation flow | When creating/switching conversations | Yes, after verifying permissions and mapping properly |
+| HTTP session ID | One server-side web session | May change on login, expiration, logout | Only if business logic intentionally limits one conversation per session; usually no |
+| WebSocket session ID | One WebSocket connection | Reconnecting usually creates a new connection | No, if you want to continue conversations across reconnects |
+| `requestId` | One request or attempt | Per request; retries may reuse the same idempotency key | No; changing the ID each turn breaks conversational continuity |
+| Device/tab ID | Device or tab | When switching devices/tabs | Only if business logic explicitly wants per-tab/per-device isolation |
 
-Một người dùng có thể có ba thread độc lập:
+A user can have three independent threads:
 
 ```text
 user-42
-  ├── conversation-A: học JDBC ChatMemoryRepository
-  ├── conversation-B: học Vector Store
-  └── conversation-C: hỏi về streaming
+  ├── conversation-A: learning JDBC ChatMemoryRepository
+  ├── conversation-B: learning Vector Store
+  └── conversation-C: asking about streaming
 
 HTTP request 1 -> conversation-A
 HTTP request 2 -> conversation-A
-WebSocket mới -> conversation-A
+New WebSocket  -> conversation-A
 HTTP request 3 -> conversation-B
 ```
 
-Nếu cả ba thread đều sử dụng `userId` làm khóa bộ nhớ, lịch sử sẽ trộn. Nếu mỗi request dùng `requestId` mới làm khóa, lịch sử không nối tiếp. Nếu dùng WebSocket session ID, khi mất mạng rồi reconnect, chatbot có thể “quên” câu trước.
+If all three threads use `userId` as the memory key, histories mix. If each request uses a new `requestId` as the key, history does not carry forward. If a WebSocket session ID is used, after a network drop and reconnect, the chatbot will "forget" prior turns.
 
-**Nguyên tắc:** `conversationId` là ID của **tài nguyên hội thoại**, còn HTTP session, WebSocket connection và request là các **phương tiện truy cập** tài nguyên ấy.
+**Principle:** `conversationId` is the ID of the **conversation resource**, whereas HTTP sessions, WebSocket connections, and requests are **channels for accessing** that resource.
 
-## 3. Tầng chung: đưa conversationId vào Spring AI ChatClient
+## 3. Shared Layer: Passing `conversationId` to Spring AI `ChatClient`
 
-Bất kể ID đến qua HTTP, session hay WebSocket, tầng gọi mô hình nên có một hàm thống nhất:
+Regardless of whether the ID arrives via HTTP, session, or WebSocket, the model-calling layer should expose one unified method:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -69,7 +69,7 @@ public class ChatConversationService {
         this.chatClient = chatClient;
     }
 
-    // Caller phải xác thực và kiểm tra quyền trước khi gọi method này.
+    // Caller must authenticate and verify permissions before calling this method.
     public String reply(String memoryConversationId, String question) {
         if (memoryConversationId == null || memoryConversationId.isBlank()) {
             throw new IllegalArgumentException("Missing conversation ID");
@@ -90,9 +90,9 @@ public class ChatConversationService {
 }
 ```
 
-`ChatMemory.CONVERSATION_ID` là **tên tham số Advisor**. `memoryConversationId` là **giá trị khóa** mà ứng dụng đã xác định. Tham số này không phải nội dung `UserMessage` và không tự thực hiện phân quyền.
+`ChatMemory.CONVERSATION_ID` is the **Advisor parameter name**. `memoryConversationId` is the **key value** determined by the application. This parameter is not `UserMessage` text and does not perform authorization on its own.
 
-Cấu hình `ChatClient` có thể dùng Memory Advisor:
+`ChatClient` configuration using Memory Advisor:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -117,7 +117,7 @@ class MemoryClientConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
-                .defaultSystem("Bạn là trợ lý học Spring AI. Trả lời tiếng Việt.")
+                .defaultSystem("You are a Spring AI learning assistant. Answer in English.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build()
                 )
@@ -126,13 +126,13 @@ class MemoryClientConfiguration {
 }
 ```
 
-Ví dụ theo nhóm API `ChatMemory`/`MessageChatMemoryAdvisor` thường dùng trong Spring AI 1.x; hãy đối chiếu API và dependency thực tế của phiên bản dự án. Giả định đã có bean `ChatMemoryRepository` phù hợp và một chat model.
+This example follows the `ChatMemory`/`MessageChatMemoryAdvisor` API group common in Spring AI 1.x; align with the exact APIs and dependencies of your project version. It assumes a suitable `ChatMemoryRepository` bean and chat model are configured.
 
-**Quan trọng:** `maxMessages(20)` là giới hạn message, không phải hai mươi lượt hoặc hai mươi token. Dù giữ đúng `conversationId`, thông tin cũ ngoài cửa sổ vẫn có thể không còn trong bộ nhớ.
+**Important:** `maxMessages(20)` is a message limit, not twenty turns or twenty tokens. Even when keeping the same `conversationId`, older information outside the window may no longer remain in memory.
 
-## 4. Tạo ID hội thoại ở backend trước khi truyền qua mạng
+## 4. Generating Conversation IDs on the Backend Before Sending Over the Network
 
-Một thiết kế hợp lý không để client tự tạo một chuỗi bất kỳ rồi coi đó là quyền truy cập. Thông thường ứng dụng có endpoint tạo hội thoại:
+A sound design never lets the client invent an arbitrary string and treat it as an access credential. Typically, an application provides a conversation creation endpoint:
 
 ```http
 POST /api/conversations
@@ -142,7 +142,7 @@ Content-Type: application/json
 {}
 ```
 
-Server xác thực user, tạo ID khó đoán (ví dụ UUID ngẫu nhiên), lưu thông tin sở hữu và trả:
+The server authenticates the user, generates an unguessable ID (such as a random UUID), stores ownership details, and returns:
 
 ```json
 {
@@ -150,48 +150,48 @@ Server xác thực user, tạo ID khó đoán (ví dụ UUID ngẫu nhiên), lư
 }
 ```
 
-Ví dụ lớp danh mục nghiệp vụ:
+Example business catalog class:
 
 ```java
 import java.util.UUID;
 
-// Pseudocode ứng dụng: persistence và phân quyền phải được hiện thực.
+// Application pseudocode: persistence and authorization must be implemented.
 class ConversationCatalog {
 
     String createFor(String authenticatedUserId) {
         String id = UUID.randomUUID().toString();
 
-        // Lưu tài nguyên hội thoại với owner đã xác thực, tenant, thời điểm...
+        // Persist conversation resource with verified owner, tenant, timestamp...
         saveConversation(id, authenticatedUserId);
         return id;
     }
 
     void assertCanWrite(String authenticatedUserId, String conversationId) {
-        // Tra cứu quyền từ DB/ACL của ứng dụng; từ chối khi không sở hữu.
+        // Look up permissions from the application's DB/ACL; reject if not owned.
         verifyMembership(authenticatedUserId, conversationId);
     }
 
     void saveConversation(String id, String userId) {
-        // Chưa có persistence: fail closed thay vì tạo ID giả.
+        // No persistence yet: fail closed instead of faking IDs.
         throw new UnsupportedOperationException("Implement conversation persistence");
     }
 
     void verifyMembership(String userId, String id) {
-        // Chưa có authorization: không cho phép truy cập mặc định.
+        // No authorization yet: do not allow default access.
         throw new UnsupportedOperationException("Implement conversation authorization");
     }
 }
 ```
 
-Đây là mã **minh họa ranh giới trách nhiệm**, không phải lớp Spring AI có sẵn và không phải một implementation phân quyền hoàn chỉnh. Các hàm chưa triển khai cố ý ném ngoại lệ để **fail closed**; trong production, `saveConversation` phải lưu tài nguyên thật và `verifyMembership` phải truy vấn thực tế, từ chối an toàn khi không có quyền. Không thay chúng bằng thân hàm rỗng.
+This code **illustrates responsibility boundaries**; it is neither a built-in Spring AI class nor a complete authorization implementation. The unimplemented methods intentionally throw exceptions to **fail closed**; in production, `saveConversation` must persist the real resource and `verifyMembership` must query actual records and safely reject unauthorized requests. Do not replace them with empty method bodies.
 
-ID UUID khó đoán giúp giảm khả năng dò đoán, nhưng **không thay thế authorization**. Cần kiểm tra quyền trên mọi đường đọc, ghi, liệt kê và xóa hội thoại. Không dùng email, access token hoặc secret làm conversation ID.
+Random UUIDs reduce guessing risk, yet **do not replace authorization**. Enforce permission checks on every path that reads, writes, lists, or deletes conversations. Never use emails, access tokens, or secrets as conversation IDs.
 
-## 5. Cách 1: truyền conversationId qua HTTP request
+## 5. Approach 1: Passing `conversationId` in an HTTP Request
 
-Với REST API, client thường biết conversation ID sau khi tạo thread hoặc lấy từ danh sách hội thoại được phép xem. Mỗi lượt gửi một HTTP request chứa ID đó.
+With a REST API, the client typically learns the conversation ID after creating a thread or fetching an authorized conversation list. Each turn sends an HTTP request containing that ID.
 
-### 5.1. Đặt ID trong URL path
+### 5.1. Placing the ID in the URL Path
 
 ```http
 POST /api/conversations/9f38cb03-7e09-4c7d-a2c0-82990d90970e/messages
@@ -199,11 +199,11 @@ Authorization: Bearer <token>
 Content-Type: application/json
 
 {
-  "question": "Nhắc lại điểm khác nhau giữa ChatMemory và Vector Store."
+  "question": "Remind me of the difference between ChatMemory and Vector Store."
 }
 ```
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 import java.security.Principal;
@@ -237,7 +237,7 @@ class ConversationRestController {
             @RequestBody ChatQuestion body,
             Principal principal) {
 
-        // Security filter phải xác thực principal trước endpoint này.
+        // Security filter must authenticate principal before this endpoint.
         if (principal == null) {
             return ResponseEntity.status(401).build();
         }
@@ -250,17 +250,17 @@ class ConversationRestController {
 }
 ```
 
-Điểm cần đọc kỹ:
+Points to read carefully:
 
-- `@PathVariable` chỉ **lấy chuỗi ID từ đường dẫn**.
-- `Principal`/Spring Security xác định danh tính được server tin cậy; không đọc `userId` từ body để thay thế.
-- `assertCanWrite(...)` phải chặn trước khi `ChatClient` truy xuất lịch sử.
-- `chat.reply(...)` gắn ID đó vào `ChatMemory.CONVERSATION_ID` ở **từng lần gọi**.
-- `conversationId` trong URL có thể hiện trong access log, monitoring hoặc lịch sử mạng. Vì vậy ID phải là opaque ID không chứa thông tin nhạy cảm và cần giới hạn log.
+- `@PathVariable` only **extracts the ID string from the URL path**.
+- `Principal`/Spring Security determines the server-trusted identity; never read `userId` from the request body as a substitute.
+- `assertCanWrite(...)` must block unauthorized access before `ChatClient` retrieves history.
+- `chat.reply(...)` binds that ID to `ChatMemory.CONVERSATION_ID` **on every invocation**.
+- A `conversationId` in a URL can appear in access logs, monitoring, or network history. Therefore, the ID must be an opaque ID free of sensitive information, and logging should be restricted.
 
-### 5.2. Đặt ID trong JSON body
+### 5.2. Placing the ID in the JSON Body
 
-Một API có thể chọn:
+An API may choose:
 
 ```http
 POST /api/chat/messages
@@ -269,13 +269,13 @@ Content-Type: application/json
 
 {
   "conversationId": "9f38cb03-7e09-4c7d-a2c0-82990d90970e",
-  "question": "Giải thích lại MessageWindowChatMemory."
+  "question": "Explain MessageWindowChatMemory again."
 }
 ```
 
-Cách này tiện cho ứng dụng có endpoint duy nhất phục vụ nhiều thread. Tuy nhiên, body vẫn là đầu vào **không đáng tin**; server phải kiểm tra ownership. Việc ID nằm trong body không tự tăng quyền hạn hay tự giải quyết log nhạy cảm.
+This is convenient for applications with a single endpoint serving multiple threads. However, the body remains **untrusted input**; the server must still verify ownership. Placing the ID in the body does not automatically elevate security or solve sensitive-logging concerns.
 
-### 5.3. Đặt ID trong header
+### 5.3. Placing the ID in a Header
 
 ```http
 POST /api/chat/messages
@@ -283,58 +283,58 @@ Authorization: Bearer <token>
 X-Conversation-Id: 9f38cb03-7e09-4c7d-a2c0-82990d90970e
 Content-Type: application/json
 
-{"question":"Vậy vấn đề retry thì sao?"}
+{"question":"What about retries?"}
 ```
 
-Header tiện khi muốn tách metadata điều khiển khỏi body. Trong ứng dụng browser cross-origin, header tự đặt có thể yêu cầu CORS preflight. Một số gateway có thể bỏ header lạ nếu cấu hình sai; phải kiểm tra đường truyền và không nhầm `X-Conversation-Id` là header chuẩn tự được Spring AI đọc. Controller/service vẫn cần lấy nó rồi gọi `.advisors(spec -> spec.param(...))`.
+Headers are convenient for separating control metadata from the body. In cross-origin browser apps, custom headers can trigger CORS preflight requests. Some gateways may strip unknown headers if misconfigured; verify the network path and do not mistake `X-Conversation-Id` for a standard header automatically read by Spring AI. Your controller/service must still extract it and pass `.advisors(spec -> spec.param(...))`.
 
-### 5.4. Query parameter và cookie
+### 5.4. Query Parameters and Cookies
 
-Có thể truyền ID qua query parameter, nhưng URL/query thường xuất hiện trong access log, analytics và đôi khi referrer; tránh đưa thông tin nhạy cảm vào đó. Cookie có thể dùng để giữ một “thread đang chọn”, nhưng cookie được tự động gửi kèm nhiều request và có rủi ro CSRF khi dùng xác thực dựa trên cookie. Cookie cũng không phù hợp nếu người dùng mở nhiều thread đồng thời trong nhiều tab mà mỗi tab cần một ID khác nhau.
+You can pass the ID via a query parameter, though URLs/queries commonly appear in access logs, analytics, and occasionally referrer headers; avoid putting sensitive data there. A cookie can hold a "currently selected thread," yet cookies are sent automatically on many requests and introduce CSRF risks with cookie-based auth. Cookies are also unsuitable when users open multiple concurrent threads across tabs where each tab needs a different ID.
 
-**Tóm lại:** path, body hoặc header chỉ là **định dạng vận chuyển**. Phân quyền vẫn bắt buộc và phải diễn ra trước khi chạm đến memory.
+**In short:** path, body, or header are merely **transport encodings**. Authorization remains mandatory and must execute before touching memory.
 
-## 6. HTTP là stateless: client phải biết ID ở lượt sau
+## 6. HTTP Is Stateless: The Client Must Know the ID on Later Turns
 
-HTTP request mới không tự mang trạng thái ứng dụng của request trước. Nếu ứng dụng muốn giữ cùng cuộc hội thoại, có một số cách:
+A new HTTP request does not automatically carry application state from the previous request. To keep the same conversation going, options include:
 
-1. Trả `conversationId` khi tạo hội thoại, client lưu trong trạng thái UI và gửi lại trong từng request.
-2. Trên refresh, client tải danh sách thread được phép xem rồi chọn ID thích hợp.
-3. Nếu cần đồng bộ nhiều thiết bị, server lưu danh mục conversation theo user/tenant trong database.
-4. Nếu sản phẩm chỉ cho một hội thoại trong một phiên, có thể dùng `HttpSession` để tìm ID mặc định; xem mục tiếp theo.
+1. Return `conversationId` when creating the conversation; the client holds it in UI state and resends it on each request.
+2. On page refresh, the client loads the authorized thread list and selects the appropriate ID.
+3. For multi-device sync, the server persists the user/tenant conversation catalog in a database.
+4. If the product allows only one conversation per session, `HttpSession` can store the default ID; see the next section.
 
-Không nên tạo UUID mới ở mọi endpoint `/messages` nếu yêu cầu là **tiếp tục** conversation; làm vậy tạo thread rỗng mỗi lần. Ngược lại, không dùng một ID chung `"default"` cho tất cả request.
+Do not generate a new UUID on every `/messages` call if the intent is to **continue** a conversation; doing so creates an empty thread every time. Conversely, never use a shared `"default"` ID for all requests.
 
-### Phân biệt conversation ID và request ID
+### Distinguishing Conversation ID from Request ID
 
 ```http
 POST /api/conversations/9f38cb03-7e09-4c7d-a2c0-82990d90970e/messages
 X-Request-Id: req-2026-001
 Content-Type: application/json
 
-{"question":"Nhắc lại thông điệp trước."}
+{"question":"Repeat the previous message."}
 ```
 
-`conversationId` giúp chọn **lịch sử**; `requestId` hoặc idempotency key giúp nhận diện **một lần gửi** và xử lý retry. Nếu client timeout rồi gửi lại cùng câu hỏi, chỉ giữ nguyên `conversationId` không tự ngăn ghi câu hỏi/response hai lần.
+`conversationId` selects **history**; `requestId` or an idempotency key identifies **one submission** and supports retry handling. If a client times out and resends the same question, keeping `conversationId` alone does not prevent recording the question/response twice.
 
-## 7. Cách 2: dùng phiên đăng nhập hoặc HttpSession
+## 7. Approach 2: Using a Login Session or `HttpSession`
 
-### 7.1. Khi nào HttpSession hữu ích?
+### 7.1. When Is `HttpSession` Useful?
 
-Một ứng dụng web truyền thống có thể duy trì `HttpSession` ở phía server, thường thông qua session cookie như `JSESSIONID`. `HttpSession` có thể lưu ID của một cuộc hội thoại đang hoạt động:
+A traditional web application can maintain an `HttpSession` on the server, typically via a session cookie such as `JSESSIONID`. `HttpSession` can store the ID of one active conversation:
 
 ```text
-Browser --> Cookie session
+Browser --> Session cookie
 Server HttpSession:
   ACTIVE_CONVERSATION_ID = "thread-123"
-  AUTHENTICATED_USER     = ... (do Spring Security quản lý)
+  AUTHENTICATED_USER     = ... (managed by Spring Security)
 
-ChatClient dùng "thread-123" làm conversationId
+ChatClient uses "thread-123" as conversationId
 ```
 
-Cách này phù hợp với chatbot nhỏ có **một thread đang hoạt động trên mỗi phiên**. Nó không phù hợp nếu cần nhiều thread đồng thời, nhiều tab, nhiều thiết bị hoặc chia sẻ link hội thoại một cách rõ ràng.
+This fits small chatbots with **one active thread per session**. It does not fit applications needing multiple concurrent threads, multiple tabs, multiple devices, or explicit shareable conversation links.
 
-### 7.2. Ví dụ lưu ID trong HttpSession
+### 7.2. Example Storing the ID in `HttpSession`
 
 ```java
 import java.security.Principal;
@@ -377,7 +377,7 @@ class SessionChatController {
             session.setAttribute(KEY, conversationId);
         }
 
-        // Không được bỏ bước này kể cả ID nằm trong session server-side.
+        // Never skip this step even when the ID lives in a server-side session.
         conversations.assertCanWrite(userId, conversationId);
         String answer = chat.reply(conversationId, body.question());
 
@@ -386,70 +386,70 @@ class SessionChatController {
 }
 ```
 
-Mã minh họa **đơn giản hóa** việc tạo thread trong session, giả định `ConversationCatalog` thực sự lưu ownership và chặn truy cập sai. Với hai request đầu tiên đến đồng thời khi session chưa có ID, cả hai có thể tạo hai thread khác nhau; trong production phải có quy trình tạo thread và đồng bộ phù hợp nếu yêu cầu một ID duy nhất.
+This illustrative code **simplifies** thread creation in a session, assuming `ConversationCatalog` genuinely persists ownership and blocks invalid access. If two initial requests arrive concurrently before the session has an ID, both might create two different threads; production code must coordinate thread creation and synchronization if a single unique ID is required.
 
-### 7.3. Đăng nhập, hết hạn session và logout
+### 7.3. Login, Session Expiration, and Logout
 
-`HttpSession` không đồng nghĩa với conversation:
+`HttpSession` is not synonymous with a conversation:
 
-- **Session hết hạn:** attribute `ACTIVE_CONVERSATION_ID` mất, nhưng transcript đã lưu trong repository bền vững có thể vẫn còn.
-- **Đăng nhập lại:** session ID có thể được đổi để chống session fixation; conversation ID nghiệp vụ có thể giữ nếu người dùng có quyền.
-- **Đăng xuất:** nên xóa/đặt lại thông tin session gắn với người dùng theo quy trình xác thực. Không tự xóa mọi lịch sử chỉ vì người dùng logout, trừ khi retention policy yêu cầu.
-- **Đổi tài khoản trong cùng trình duyệt:** nếu thread ID cũ còn trong session, phải không cho tài khoản mới tiếp cận thread đó. Phân quyền luôn cần được kiểm tra khi đọc/ghi.
+- **Session expiration:** the `ACTIVE_CONVERSATION_ID` attribute is lost, though transcripts saved in a persistent repository may still exist.
+- **Re-login:** the session ID may rotate to prevent session fixation; the business conversation ID can remain usable if the user is authorized.
+- **Logout:** clear/reset user-bound session attributes per the authentication lifecycle. Do not automatically wipe all history solely because the user logged out, unless retention policy dictates it.
+- **Switching accounts in the same browser:** if an old thread ID remains in the session, the new account must never gain access to that thread. Always check authorization on every read/write.
 
-Chỉ xem `HttpSession.getId()` như một ID hội thoại nếu bài toán **thực sự muốn một cuộc trò chuyện gắn cứng với đời phiên** và hiểu rõ mọi hệ quả; cách này thường khiến người dùng không thể tiếp tục cùng thread qua nhiều lần đăng nhập.
+Only treat `HttpSession.getId()` itself as a conversation ID if your problem **strictly requires one conversation bound to the lifetime of one web session** and you understand all consequences; doing so normally prevents users from continuing the same thread across logins.
 
-### 7.4. Nhiều tab có thể ghi đè “thread hiện tại”
+### 7.4. Multiple Tabs Can Overwrite the "Current Thread"
 
-Hai tab dùng chung cookie session:
+Two tabs sharing one session cookie:
 
 ```text
-Tab A: chọn conversation-A -> session.ACTIVE_CONVERSATION_ID = A
-Tab B: chọn conversation-B -> session.ACTIVE_CONVERSATION_ID = B
-Tab A: gửi câu mới -> server thấy B
+Tab A: selects conversation-A -> session.ACTIVE_CONVERSATION_ID = A
+Tab B: selects conversation-B -> session.ACTIVE_CONVERSATION_ID = B
+Tab A: sends new question    -> server sees B
 ```
 
-Đây là lỗi trộn hội thoại nguy hiểm, không phải lỗi `ChatMemory`. Khi UI hỗ trợ nhiều tab và nhiều thread, hãy truyền `conversationId` tường minh **theo từng request**, còn `HttpSession` chủ yếu giúp xác thực/duy trì phiên đăng nhập.
+This is a dangerous conversation-mixing bug, not a `ChatMemory` bug. When the UI supports multiple tabs and multiple threads, pass `conversationId` explicitly **with each request**, leaving `HttpSession` primarily for authentication/session state.
 
-### 7.5. Phân tán HttpSession trên nhiều replica
+### 7.5. Distributing `HttpSession` Across Multiple Replicas
 
-Nếu ứng dụng có nhiều instance mà dùng session in-memory mỗi JVM, request chuyển sang replica khác có thể mất attribute. Có thể cần Spring Session backed by shared storage hoặc thiết kế stateless authentication tùy hệ thống. Tuy nhiên, ngay cả khi HttpSession đã chia sẻ, `ChatMemoryRepository` cũng phải có mức độ chia sẻ/bền vững phù hợp nếu muốn conversation nối tiếp trên các instance.
+If an application runs multiple instances using per-JVM in-memory sessions, requests routed to another replica lose session attributes. You may need Spring Session backed by shared storage or a stateless authentication design depending on your architecture. Even when `HttpSession` is shared, `ChatMemoryRepository` must also be appropriately shared/persistent for conversations to continue across instances.
 
-**Hai trạng thái độc lập:** nơi lưu **session login** và nơi lưu **chat history** không phải một.
+**Two independent states:** where **login sessions** are stored and where **chat history** is stored are not the same thing.
 
-## 8. Cách 3: truyền conversationId qua WebSocket
+## 8. Approach 3: Passing `conversationId` over WebSockets
 
-WebSocket duy trì kết nối lâu dài để gửi/nhận nhiều message mà không phải mở HTTP request mới cho mỗi lượt. Điều này đặc biệt hữu ích với giao diện trò chuyện thời gian thực.
+WebSockets maintain a long-lived connection to send and receive multiple messages without opening a new HTTP request per turn. This is particularly useful for real-time chat interfaces.
 
-Nhưng **kết nối WebSocket không phải hội thoại**. Một WebSocket có thể mang nhiều conversation và một conversation có thể tiếp tục qua nhiều WebSocket connection.
+However, **a WebSocket connection is not a conversation**. One WebSocket can carry multiple conversations, and one conversation can span multiple WebSocket connections.
 
 ```text
 WebSocket connection WS-1
-  -> SEND conversation-A, "Xin chào"
-  -> SEND conversation-B, "Hãy giải thích Vector Store"
+  -> SEND conversation-A, "Hello"
+  -> SEND conversation-B, "Explain Vector Store"
 
-Mạng bị ngắt -> WS-1 đóng
+Network drops -> WS-1 closes
 
 WebSocket connection WS-2
-  -> SEND conversation-A, "Quay lại câu lúc nãy"
+  -> SEND conversation-A, "Back to the earlier question"
 ```
 
-Nếu memory dùng ID kết nối `WS-1`, lượt cuối sẽ không còn lịch sử. Cần sử dụng **conversation ID nghiệp vụ** đi kèm từng message, hoặc ánh xạ server-side rõ ràng của một kết nối tới một thread khi nghiệp vụ cho phép.
+If memory uses connection ID `WS-1`, the final turn loses history. Use the **business conversation ID** attached to each message, or an explicit server-side connection-to-thread mapping when business rules allow only one thread per connection.
 
-### WebSocket handshake và STOMP message khác nhau
+### WebSocket Handshake vs. STOMP Messages
 
-- **HTTP/WebSocket handshake:** thiết lập kết nối, xác thực phiên/token, kiểm tra origin và chính sách kết nối.
-- **STOMP SEND frame hoặc WebSocket message:** chứa câu hỏi hiện tại và `conversationId` cần xử lý.
-- **WebSocket session ID:** định danh kết nối hiện hành, có thể đổi sau reconnect.
-- **Principal:** danh tính mà server đã xác thực, dùng để kiểm tra quyền đối với mỗi conversation ID.
+- **HTTP/WebSocket handshake:** establishes the connection, authenticates session/token, and checks origin and connection policies.
+- **STOMP SEND frame or WebSocket message:** carries the current question and the target `conversationId`.
+- **WebSocket session ID:** identifies the active connection and typically changes upon reconnect.
+- **Principal:** the server-authenticated identity used to check permissions for each `conversationId`.
 
-Không dựa vào một trường `userId` do client tự gửi trong payload để xác thực danh tính.
+Never rely on a client-supplied `userId` field in the message payload for authentication.
 
-## 9. Ví dụ WebSocket với Spring STOMP và Memory Advisor
+## 9. WebSocket Example with Spring STOMP and Memory Advisor
 
-Ví dụ này dùng **Spring WebSocket + STOMP**. Đây là một trong các lựa chọn triển khai WebSocket, không phải API WebSocket bắt buộc cho mọi ứng dụng Spring AI.
+This example uses **Spring WebSocket + STOMP**. It is one WebSocket implementation option, not a mandatory WebSocket API for every Spring AI application.
 
-### 9.1. Cấu hình broker đơn giản cho bài lab
+### 9.1. Simple Broker Configuration for the Lab
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -477,11 +477,11 @@ class ChatWebSocketConfiguration implements WebSocketMessageBrokerConfigurer {
 }
 ```
 
-`https://app.example.com` là **tên miền minh họa**. Thay bằng origin thực tế được phép. Không đặt `*` cho tất cả origin chỉ để “sửa lỗi kết nối” trên production.
+`https://app.example.com` is an **illustrative domain**. Replace it with your actual allowed origins. Never set `*` for all origins in production merely to "fix connection errors."
 
-Simple broker trong ví dụ phù hợp cho lab/một ứng dụng đơn giản. Khi chạy nhiều replica, cần đánh giá broker relay, user destination routing và khả năng gửi message qua các instance; simple broker nội bộ mỗi tiến trình không tự biến thành hệ thống phân phối xuyên nhiều node.
+The simple broker in this example suits a lab or single-instance app. When running multiple replicas, evaluate a full broker relay, user destination routing, and cross-instance message delivery; an in-process simple broker does not automatically scale across nodes.
 
-### 9.2. Payload có conversationId và requestId
+### 9.2. Payload with `conversationId` and `requestId`
 
 ```java
 record ChatStompRequest(
@@ -497,9 +497,9 @@ record ChatStompReply(
 ) {}
 ```
 
-`conversationId` giúp nối memory; `requestId` giúp client ghép phản hồi và xử lý gửi lại khi kết nối chập chờn. Hai ID có ý nghĩa khác nhau.
+`conversationId` links memory; `requestId` lets the client correlate replies and handle resends on flaky connections. Both IDs serve distinct purposes.
 
-### 9.3. Handler xác thực quyền theo từng message
+### 9.3. Handler Checking Permissions Per Message
 
 ```java
 import java.security.Principal;
@@ -543,108 +543,108 @@ class ChatStompController {
 }
 ```
 
-Một STOMP client gửi đến `/app/chat.send` và nhận phản hồi từ user destination `/user/queue/chat.replies`.
+A STOMP client sends to `/app/chat.send` and receives replies on the user destination `/user/queue/chat.replies`.
 
-`@SendToUser(broadcast = false)` giúp giới hạn phản hồi của handler về **session đang gửi** thay vì mặc định phát đến tất cả session của cùng một người dùng theo cấu hình của Spring messaging. Đây là lựa chọn phù hợp khi mỗi tab có thể đang trò chuyện trong các thread khác nhau. Ngoài ra, payload phản hồi vẫn mang `conversationId` và `requestId` để UI ghép đúng câu hỏi.
+`@SendToUser(broadcast = false)` restricts the handler's reply to **the sending session** rather than broadcasting to all active sessions of the same user per Spring messaging defaults. That is the right choice when separate tabs may be chatting in different threads. Additionally, the reply payload includes `conversationId` and `requestId` so the UI matches the answer to the right question.
 
-Handler ở ví dụ gọi `chat.reply(...)` đồng bộ. Với lưu lượng WebSocket lớn hoặc model chạy lâu, không nên chặn inbound messaging thread không kiểm soát; cần thiết kế executor, timeout, backpressure/cancellation và phương án phản hồi bất đồng bộ phù hợp.
+The example handler invokes `chat.reply(...)` synchronously. Under high WebSocket traffic or slow models, avoid blocking inbound messaging threads indefinitely; design appropriate executors, timeouts, backpressure/cancellation, and asynchronous reply handling.
 
-### 9.4. Những giả định phải kiểm tra trước khi dùng ví dụ
+### 9.4. Assumptions to Verify Before Using This Example
 
-- Principal phải được thiết lập từ **xác thực ở handshake hoặc ở STOMP CONNECT** bằng cơ chế server tin cậy.
-- Cấu hình Spring Security cho WebSocket/STOMP phải hạn chế ai được `SEND` vào `/app/chat.send` và ai được `SUBSCRIBE` vào destination liên quan.
-- Kiểm tra origin/CORS và chống cross-site WebSocket hijacking phù hợp với cookie-based authentication; origin check không thay thế authentication.
-- Nếu xác thực bằng bearer token trong STOMP CONNECT, có thể cần một `ChannelInterceptor` và cấu hình message security; không tự tin rằng HTTP handshake đã xử lý trường hợp này.
-- Không nhận `Principal` giả từ payload; Spring phải tạo nó qua cơ chế xác thực.
-- Việc trả lỗi ra STOMP destination cần được thiết kế riêng, không phát stack trace hoặc dữ liệu nhạy cảm cho client.
+- `Principal` must be established via **authentication during handshake or STOMP CONNECT** using a server-trusted mechanism.
+- Spring Security configuration for WebSocket/STOMP must restrict who can `SEND` to `/app/chat.send` and who can `SUBSCRIBE` to relevant destinations.
+- Enforce origin/CORS checks and cross-site WebSocket hijacking protections appropriate for cookie-based authentication; origin checks never replace authentication.
+- If authenticating with a bearer token in STOMP `CONNECT`, you may need a `ChannelInterceptor` and message security rules; do not assume the HTTP handshake handled it automatically.
+- Never accept a fake `Principal` from the payload; Spring must construct it via authentication.
+- Design dedicated error handling over STOMP destinations without exposing stack traces or sensitive data to clients.
 
-## 10. Reconnect, đổi thiết bị và khôi phục cuộc trò chuyện
+## 10. Reconnects, Device Switching, and Conversation Recovery
 
-WebSocket thường bị ngắt vì Wi-Fi, mạng di động, sleep tab, deploy hoặc proxy timeout. Khi reconnect:
+WebSockets frequently disconnect due to Wi-Fi drops, cellular transitions, sleeping tabs, deployments, or proxy timeouts. Upon reconnect:
 
-1. Client thiết lập **kết nối mới** và xác thực lại theo chính sách.
-2. Client vẫn biết `conversationId` hiện tại từ state/UI hoặc tải lại danh sách thread được phép xem.
-3. Trước khi gửi câu mới, server kiểm tra quyền đối với conversation ID đó.
-4. Khi gọi ChatClient, server truyền lại cùng ID qua `ChatMemory.CONVERSATION_ID`.
-5. Repository bền vững, dùng chung giữa các instance có thể cung cấp history còn trong chính sách memory.
+1. The client establishes a **new connection** and re-authenticates per policy.
+2. The client still knows the current `conversationId` from UI state or reloads the authorized thread list.
+3. Before sending a new question, the server verifies permission for that `conversationId`.
+4. When calling `ChatClient`, the server passes the same ID again via `ChatMemory.CONVERSATION_ID`.
+5. A persistent repository shared across instances provides whatever history remains under the memory policy.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant UI as Trình duyệt
+    participant UI as Browser
     participant W as WebSocket Endpoint
     participant A as Chat Service
     participant M as ChatMemory
-    UI->>W: Kết nối WS-1 (đã xác thực)
+    UI->>W: Connect WS-1 (authenticated)
     UI->>W: SEND conversationId=A, requestId=1
     W->>A: verify ownership; reply(A, question)
     A->>M: get(A), add(A, ...)
     W-->>UI: response A, requestId=1
-    Note over UI,W: WS-1 đóng do mất mạng
-    UI->>W: Kết nối WS-2 và xác thực lại
+    Note over UI,W: WS-1 closes on network drop
+    UI->>W: Connect WS-2 and re-authenticate
     UI->>W: SEND conversationId=A, requestId=2
     W->>A: verify ownership; reply(A, nextQuestion)
-    A->>M: get(A) từ repository còn lưu
+    A->>M: get(A) from persisted repository
     W-->>UI: response A, requestId=2
 ```
 
-Đừng suy rằng reconnect luôn giữ nguyên trạng thái: nếu repository dùng RAM của một instance bị restart, lịch sử có thể mất dù `conversationId` vẫn đúng.
+Do not assume reconnects automatically preserve state: if a single instance's in-memory repository restarted, history will be gone even if `conversationId` stays the same.
 
-### Vấn đề gửi lại message sau mất mạng
+### Resending Messages After a Network Drop
 
-Nếu client gửi `requestId=1` nhưng mất kết nối trước khi nhận response, không rõ server đã gọi model hoặc lưu memory hay chưa. Gửi lại `requestId=1` có thể tạo **hai lượt trùng** nếu không có cơ chế idempotency phía server. Vì vậy:
+If a client sends `requestId=1` and loses connectivity before receiving the reply, it is uncertain whether the server already called the model or saved memory. Resending `requestId=1` can produce **two duplicate turns** unless server-side idempotency exists. Therefore:
 
-- Lưu trạng thái request theo `(user, conversationId, requestId)` khi nghiệp vụ cần.
-- Phân biệt `RECEIVED`, `PROCESSING`, `COMPLETED`, `FAILED` theo mô hình ứng dụng.
-- Nếu đã hoàn tất, gửi lại response đã được phép hiển thị thay vì gọi model lần nữa.
-- Không coi việc dùng cùng `conversationId` là đủ để chống duplicate.
+- Persist request status keyed by `(user, conversationId, requestId)` when required by business rules.
+- Distinguish `RECEIVED`, `PROCESSING`, `COMPLETED`, and `FAILED` in your application model.
+- If already completed, return the stored displayable response instead of calling the model a second time.
+- Do not assume keeping the same `conversationId` prevents duplicates.
 
-Đây là vấn đề ở tầng giao thức/ứng dụng, không được `ChatMemoryRepository` giải quyết tự động.
+This is a protocol/application-layer concern and is not solved automatically by `ChatMemoryRepository`.
 
-## 11. HTTP, HttpSession và WebSocket: bảng so sánh
+## 11. HTTP, `HttpSession`, and WebSockets: Comparison Table
 
-| Cơ chế | Nơi mang conversationId | Ưu điểm | Điểm cần chú ý |
+| Mechanism | Where `conversationId` Travels | Advantages | Points of Attention |
 | --- | --- | --- | --- |
-| HTTP path | `/conversations/{id}/messages` | REST rõ tài nguyên; dễ debug | ID có thể vào log URL, mọi request phải kiểm tra quyền |
-| HTTP JSON body | `{"conversationId":"..."}` | Linh hoạt với một endpoint chat | Body không đáng tin; cần validation/authorization |
-| HTTP header | `X-Conversation-Id` | Tách metadata khỏi câu hỏi | CORS preflight, proxy/header forwarding |
-| HttpSession | Attribute phía server | Thuận tiện một thread mỗi phiên | Nhiều tab, hết hạn session, session store phân tán |
-| Session cookie tự chứa thread ID | Cookie trên trình duyệt | Tự gửi ở request | CSRF, dùng chung giữa tab, cần policy cookie |
-| WebSocket/STOMP payload | `conversationId` trong từng `SEND` | Thời gian thực, nhiều thread trên một kết nối | Handshake auth, reconnect, destination security |
-| WebSocket connection attribute | Ánh xạ session → thread phía server | Đỡ lặp ID khi chỉ một thread/kết nối | Không nối qua reconnect nếu không khôi phục; khó nhiều thread |
+| HTTP path | `/conversations/{id}/messages` | Clean REST resource design; easy to debug | ID may appear in URL logs; every request must check permissions |
+| HTTP JSON body | `{"conversationId":"..."}` | Flexible with a single chat endpoint | Untrusted body; needs validation/authorization |
+| HTTP header | `X-Conversation-Id` | Separates metadata from question text | CORS preflight, proxy/header forwarding |
+| `HttpSession` | Server-side attribute | Convenient for one thread per session | Multi-tab conflicts, session expiry, distributed session store |
+| Session cookie holding thread ID | Browser cookie | Sent automatically with requests | CSRF, shared across tabs, requires cookie policy |
+| WebSocket/STOMP payload | `conversationId` in each `SEND` | Real-time, multiple threads over one connection | Handshake auth, reconnects, destination security |
+| WebSocket connection attribute | Server-side session → thread mapping | Avoids repeating ID for single-thread connections | Does not survive reconnect unless restored; awkward for multiple threads |
 
-**Khuyến nghị thực hành phổ biến:** quản lý cuộc hội thoại như một **tài nguyên độc lập**, trả ID khi tạo, rồi gửi ID trong mỗi HTTP request hoặc WebSocket message. Dùng phiên đăng nhập để xác thực danh tính, không để session ID quyết định tất cả thread.
+**Common practical recommendation:** manage each conversation as an **independent resource**, return its ID on creation, and send that ID in every HTTP request or WebSocket message. Use the login session to authenticate identity rather than letting the session ID dictate all threads.
 
-## 12. Mẫu kiến trúc thống nhất cho ba loại kết nối
+## 12. Unified Architecture Pattern for All Three Transports
 
 ```mermaid
 flowchart TD
     H[HTTP request path/body/header] --> I[Identity Resolver]
     S[HttpSession: selected thread] --> I
     W[WebSocket/STOMP message] --> I
-    I --> P[Authentication và Conversation Authorization]
-    P --> K[Ánh xạ sang memoryConversationId]
+    I --> P[Authentication and Conversation Authorization]
+    P --> K[Map to memoryConversationId]
     K --> C[ChatConversationService]
-    C --> CC[ChatClient với CONVERSATION_ID]
+    C --> CC[ChatClient with CONVERSATION_ID]
     CC --> A[MessageChatMemoryAdvisor]
     A --> M[ChatMemory]
     M --> R[(ChatMemoryRepository)]
     A --> L[ChatModel]
 ```
 
-Điểm thiết kế nằm ở **`Identity Resolver` và `Authorization`**:
+The architectural core sits in **`Identity Resolver` and `Authorization`**:
 
-- Resolver lấy ID từ nguồn hợp lệ tương ứng với transport.
-- Authorization kiểm tra user/tenant có quyền đọc hoặc ghi.
-- Memory key mapper tạo một khóa nội bộ duy nhất, tách các phạm vi nếu cần.
-- `ChatConversationService` không cần biết câu hỏi đến từ HTTP hay WebSocket.
-- Cùng cuộc trò chuyện dẫn đến **cùng memory key**, bất kể loại kết nối.
+- The resolver extracts the ID from the transport-appropriate source.
+- Authorization verifies that the user/tenant has read or write permissions.
+- The memory key mapper produces a unique internal key, isolating scopes if needed.
+- `ChatConversationService` does not need to know whether the question came over HTTP or WebSocket.
+- The same conversation resolves to **the same memory key**, regardless of connection type.
 
-### Namespace nhiều tenant
+### Multi-Tenant Namespacing
 
-Trong hệ thống nhiều tenant, hai tổ chức có thể cùng dùng mã thread bên ngoài như `"support-100"`. Không được dùng chuỗi trần đó làm khóa dùng chung trong repository nếu có nguy cơ trùng. Có thể tạo khóa nội bộ theo tổ hợp tenant/thread bằng mã hóa an toàn về cấu trúc hoặc ID toàn cục do backend phát hành.
+In a multi-tenant system, two organizations might both use an external thread code like `"support-100"`. Never use that raw string as a shared repository key if collisions are possible. Construct the internal key from the tenant/thread pair using structurally safe encoding or a backend-issued global ID.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 String authorizedMemoryId(
@@ -659,36 +659,36 @@ String authorizedMemoryId(
 }
 ```
 
-`conversationAccess` và `memoryKeyMapper` là thành phần **ứng dụng tự triển khai**, không phải API sẵn có của Spring AI. Việc đặt namespace không thay thế quyền kiểm tra chủ sở hữu hội thoại bên trong cùng tenant.
+`conversationAccess` and `memoryKeyMapper` are **application-implemented components**, not built-in Spring AI APIs. Namespacing does not replace checking conversation ownership within the same tenant.
 
-## 13. Bảo mật: conversationId không phải mật khẩu
+## 13. Security: `conversationId` Is Not a Password
 
-ID hội thoại thường đi qua client; kẻ tấn công có thể sửa giá trị request và thử ID của người khác. Đây là dạng rủi ro truy cập trực tiếp đối tượng không được phép (IDOR/BOLA).
+Conversation IDs frequently travel through clients; attackers can tamper with requests and probe someone else's ID. This is an Insecure Direct Object Reference / Broken Object Level Authorization (IDOR/BOLA) risk.
 
-Các kiểm soát tối thiểu:
+Minimum controls:
 
-1. **Xác thực tại server:** xác định danh tính qua cơ chế hợp lệ trước khi sử dụng message.
-2. **Phân quyền tại mỗi thao tác:** kiểm tra conversation ID thuộc người/tenant có quyền, cả đọc, ghi, xóa và export.
-3. **ID khó đoán và không chứa PII:** UUID/opaque ID tốt hơn chuỗi email/số điện thoại, nhưng không thay thế kiểm tra quyền.
-4. **Không tin userId trong payload:** không dùng `userId` do client gửi làm bằng chứng ownership.
-5. **Không tin cookie/session đơn thuần là quyền:** kiểm tra current principal và quyền hội thoại khi dùng session attribute.
-6. **Bảo vệ WebSocket:** xác thực handshake/CONNECT, quy tắc `SEND`/`SUBSCRIBE`, origin, CSRF phù hợp và cấu hình destination.
-7. **Kiểm soát log:** mask/hash ID khi cần, không ghi full prompt/response chứa dữ liệu nhạy cảm vào production logs.
-8. **Giới hạn kích thước câu hỏi và tốc độ gửi:** chống abuse, request flood và chi phí token bất thường.
-9. **Chính sách retention:** HTTP/session/WebSocket không thay đổi nghĩa vụ bảo vệ transcript đã lưu.
+1. **Server-side authentication:** establish identity through a valid mechanism before processing messages.
+2. **Per-operation authorization:** verify the conversation ID belongs to the authorized user/tenant across read, write, delete, and export.
+3. **Unguessable, PII-free IDs:** UUIDs/opaque IDs beat emails or phone numbers, yet never replace permission checks.
+4. **Distrust payload `userId`:** never treat a client-supplied `userId` as proof of ownership.
+5. **Do not treat cookies/sessions alone as conversation rights:** verify current principal and conversation permissions when reading session attributes.
+6. **Secure WebSockets:** authenticate handshake/`CONNECT`, enforce `SEND`/`SUBSCRIBE` rules, origin checks, appropriate CSRF protections, and destination security.
+7. **Log controls:** mask/hash IDs when needed; do not write full prompts/responses containing sensitive data to production logs.
+8. **Size and rate limits:** guard against abuse, request floods, and runaway token costs.
+9. **Retention policies:** HTTP, session, or WebSocket transport does not alter obligations to protect stored transcripts.
 
-### Đừng đưa conversationId vào UserMessage
+### Do Not Put `conversationId` Inside `UserMessage`
 
 ```java
-// Không phải cách thiết lập bộ nhớ:
+// NOT how memory is configured:
 chatClient.prompt()
         .user("conversationId=" + conversationId + "; " + question)
         .call();
 ```
 
-Đây chỉ là **văn bản gửi đến mô hình**. Memory Advisor không phải đọc ID từ đó, và việc lộ metadata nội bộ trong prompt thường không cần thiết.
+That is merely **text sent to the model**. Memory Advisor does not read the ID from prompt text, and exposing internal metadata in prompts is usually unnecessary.
 
-Cách đúng là:
+The right way:
 
 ```java
 chatClient.prompt()
@@ -700,154 +700,154 @@ chatClient.prompt()
         .call();
 ```
 
-## 14. Bộ nhớ trong nhiều replica và các kho khác
+## 14. Memory Across Multiple Replicas and Other Stores
 
-Giữ đúng ID không đủ nếu các instance không dùng chung trạng thái:
+Keeping the same ID is insufficient if instances do not share state:
 
 ```text
-Request 1 -> Instance A -> InMemoryChatMemoryRepository của A
-Request 2 -> Instance B -> InMemoryChatMemoryRepository của B
+Request 1 -> Instance A -> A's InMemoryChatMemoryRepository
+Request 2 -> Instance B -> B's InMemoryChatMemoryRepository
 ```
 
-B không có history do A lưu. Với dịch vụ mở rộng, chọn repository dùng chung có độ bền phù hợp (ví dụ implementation bền vững của `ChatMemoryRepository`), kiểm thử khả năng đọc/ghi từ nhiều instance và định nghĩa thứ tự đồng thời.
+B lacks history saved by A. For horizontally scaled services, choose a shared repository with appropriate durability (e.g., a persistent `ChatMemoryRepository` implementation), test reads/writes across instances, and define concurrency ordering.
 
-| Nơi lưu | Được dùng cho | Có tự được đồng bộ nhờ cùng conversationId? |
+| Store | Used For | Automatically Synchronized by Sharing `conversationId`? |
 | --- | --- | --- |
-| HttpSession store | Trạng thái phiên web, đôi khi thread đang chọn | Không nhất thiết |
-| ChatMemoryRepository | Message hiện được memory giữ theo conversation ID | Chỉ nếu thực sự cùng kho, đúng key và cập nhật thành công |
-| Transcript archive | Bản ghi hội thoại đầy đủ theo chính sách riêng | Không; cần đường ghi riêng |
-| Vector Store | Mẩu thông tin truy hồi theo ngữ nghĩa | Không; cần pipeline embedding/retrieval và lọc quyền |
-| Request/idempotency store | Trạng thái xử lý từng request | Không; cần cơ chế riêng |
+| `HttpSession` store | Web session state, occasionally active thread | Not necessarily |
+| `ChatMemoryRepository` | Messages currently kept by memory per conversation ID | Only if using the same store, matching key, and successful writes |
+| Transcript archive | Full conversation record under separate policy | No; requires its own write path |
+| Vector Store | Semantically retrieved snippets | No; requires embedding/retrieval pipeline and permission filters |
+| Request/idempotency store | Processing state per request | No; requires its own mechanism |
 
-`MessageWindowChatMemory` có thể cắt message cũ ngay khi repository bền vững; một `conversationId` đúng không thể khôi phục nội dung đã bị loại nếu không có archive hoặc bộ nhớ dài hạn khác.
+`MessageWindowChatMemory` can evict older messages even with a persistent repository; a valid `conversationId` cannot recover evicted content without a separate archive or long-term memory store.
 
-## 15. Hai request cùng conversationId: tính nhất quán và thứ tự
+## 15. Two Requests with the Same `conversationId`: Consistency and Ordering
 
-Trên HTTP hay WebSocket, có thể có hai câu hỏi đồng thời:
+Over HTTP or WebSockets, two questions can arrive concurrently:
 
 ```text
 A: get(thread-42) -> history H
 B: get(thread-42) -> history H
-A: gọi model -> answer A
-B: gọi model -> answer B
-B: lưu H + B
-A: lưu H + A
+A: call model     -> answer A
+B: call model     -> answer B
+B: save H + B
+A: save H + A
 ```
 
-Cả hai có thể trả lời dựa trên cùng history cũ; thứ tự hoặc trạng thái lưu có thể sai. `ChatMemory.CONVERSATION_ID` giúp xác định **cùng cuộc hội thoại**, nhưng không tự tạo lock, version hay transaction bao trùm cuộc gọi model.
+Both may answer against the same stale history; save order or final state can be corrupted. `ChatMemory.CONVERSATION_ID` identifies **the same conversation**, yet does not create locks, versions, or transactions spanning model calls.
 
-Khi nghiệp vụ cần thứ tự:
+When business rules require strict ordering:
 
-- Tuần tự hóa các lượt theo `conversationId` qua queue/actor/lock thích hợp.
-- Dùng version hoặc sequence để phát hiện lịch sử thay đổi trước khi ghi.
-- Dùng request ID riêng để nhận diện retry và deduplicate.
-- Không cho một tab gửi lượt mới khi lượt trước chưa hoàn tất, nếu UX chấp nhận cách đơn giản.
-- Với WebSocket streaming, xác định rõ khi nào một lượt hoàn thành hoặc bị cancel trước khi chấp nhận lượt tiếp theo.
-- Kiểm thử trường hợp client nhận response nhưng repository ghi lỗi, không giả định “đã hiển thị” đồng nghĩa “đã lưu”.
+- Serialize turns per `conversationId` using an appropriate queue, actor, or lock.
+- Use versions or sequence numbers to detect history changes before committing writes.
+- Use a dedicated request ID to recognize retries and deduplicate.
+- Prevent a tab from sending a new turn until the prior turn finishes, if UX allows that simpler rule.
+- For WebSocket streaming, clearly define when a turn finishes or cancels before accepting the next turn.
+- Test the case where the client receives a response while repository persistence fails—never assume "displayed" equals "persisted."
 
-## 16. HTTP streaming, SSE và WebSocket không phải một
+## 16. HTTP Streaming, SSE, and WebSockets Are Not Identical
 
-Trong giao diện chat có stream token, thường có ba cách:
+In token-streaming chat interfaces, three approaches are common:
 
-| Cách | Gửi câu hỏi | Nhận câu trả lời | ID hội thoại nên đi đâu? |
+| Approach | Sending Question | Receiving Answer | Where Should `conversationId` Go? |
 | --- | --- | --- | --- |
-| HTTP đồng bộ | HTTP request | HTTP response một lần | Trong từng request |
-| HTTP streaming/SSE | HTTP request | Stream trong HTTP response | Trong request mở stream; giữ ID ổn định cho lượt kế tiếp |
-| WebSocket/STOMP | STOMP `SEND` trên kết nối | STOMP message/user destination | Trong từng SEND message hoặc mapping server-side đã xác minh |
+| Synchronous HTTP | HTTP request | Single HTTP response | In each request |
+| HTTP streaming/SSE | HTTP request | Stream in HTTP response | In the stream-opening request; keep the ID stable for the next turn |
+| WebSocket/STOMP | STOMP `SEND` on connection | STOMP message/user destination | In each `SEND` message or a verified server-side mapping |
 
-SSE giữ luồng dữ liệu phản hồi qua HTTP; nó **không biến HTTP session ID thành conversation ID**. WebSocket giữ kết nối hai chiều; nó **không tự giữ một conversation xuyên reconnect**.
+SSE streams response data over HTTP; it **does not turn the HTTP session ID into a conversation ID**. WebSockets keep a bidirectional connection open; they **do not automatically keep one conversation alive across reconnects**.
 
-Khi client hủy SSE hoặc WebSocket giữa lúc mô hình trả stream, cần kiểm tra cách Advisor lưu partial hoặc complete response của phiên bản dùng. Không khẳng định mọi token đã gửi chắc chắn có `AssistantMessage` đầy đủ trong `ChatMemory`.
+When a client cancels SSE or WebSocket mid-stream, check how your Spring AI version's Advisor persists partial or complete responses. Never assume every streamed token automatically produces a complete `AssistantMessage` in `ChatMemory`.
 
-## 17. Kiểm thử ba cơ chế truyền ID
+## 17. Testing All Three ID Transport Mechanisms
 
-Có thể xây một ma trận kiểm thử cùng ID nhưng dùng những transport khác nhau.
+Build a test matrix using the same ID across different transports.
 
-### 17.1. HTTP — hai lượt cùng ID
+### 17.1. HTTP — Two Turns with the Same ID
 
-1. Tạo `conversation-A` cho user A.
-2. Gửi câu hỏi thứ nhất qua `POST /api/conversations/A/messages`.
-3. Gửi câu hỏi thứ hai qua cùng path.
-4. Kiểm tra `ChatMemory.get(A)` có các message tương ứng theo thứ tự và cửa sổ.
-5. Gửi ID `conversation-B` của user khác: backend phải từ chối trước khi truy xuất memory.
+1. Create `conversation-A` for user A.
+2. Send the first question via `POST /api/conversations/A/messages`.
+3. Send the second question to the same path.
+4. Inspect `ChatMemory.get(A)` to confirm messages appear in order within the window.
+5. Send `conversation-B` belonging to another user: the backend must reject it before accessing memory.
 
-### 17.2. HttpSession — đăng xuất và nhiều tab
+### 17.2. `HttpSession` — Logout and Multiple Tabs
 
-1. Tạo một session và một thread mặc định, gửi hai lượt liên tiếp.
-2. Xác nhận cùng conversation ID được tái sử dụng trong session.
-3. Đăng xuất, đăng nhập bằng user khác; đảm bảo không truy cập thread cũ.
-4. Mở hai tab cùng session, cố chọn hai thread khác nhau; xác minh vì sao chỉ có một `ACTIVE_CONVERSATION_ID` có thể gây race.
-5. Restart hoặc scale ứng dụng và kiểm tra session store khác với ChatMemoryRepository.
+1. Create a session and default thread; send two consecutive turns.
+2. Verify the same conversation ID is reused within the session.
+3. Log out, log in as another user, and ensure the old thread cannot be accessed.
+4. Open two tabs sharing the session and attempt to select two different threads; verify how a single `ACTIVE_CONVERSATION_ID` causes a race.
+5. Restart or scale the app and verify the session store is distinct from `ChatMemoryRepository`.
 
-### 17.3. WebSocket — reconnect và nhiều thread
+### 17.3. WebSockets — Reconnect and Multiple Threads
 
-1. Kết nối WebSocket, xác thực user A, gửi `conversation-A` và `requestId=1`.
-2. Nhận phản hồi có đúng `conversationId`/`requestId`.
-3. Đóng kết nối, reconnect, gửi tiếp `conversation-A`, `requestId=2`.
-4. Kiểm tra history vẫn là A dù WebSocket session ID thay đổi.
-5. Gửi `conversation-B` qua cùng kết nối sau khi user được phép chọn B; xác nhận A/B không trộn.
-6. Dùng một ID của user khác; xác nhận server từ chối.
-7. Thử gửi lại cùng requestId sau mất mạng; xác minh deduplication nếu đã triển khai.
+1. Connect WebSocket, authenticate user A, and send `conversation-A` with `requestId=1`.
+2. Receive a reply carrying matching `conversationId`/`requestId`.
+3. Close the connection, reconnect, and send `conversation-A` with `requestId=2`.
+4. Verify history remains A even though the WebSocket session ID changed.
+5. Send `conversation-B` over the same connection once authorized; confirm A and B do not mix.
+6. Supply another user's ID; confirm the server rejects it.
+7. Resend the same `requestId` after simulated disconnect; verify deduplication if implemented.
 
-### 17.4. Kiểm tra ranh giới model và memory
+### 17.4. Testing Model and Memory Boundaries
 
-Không chỉ dựa vào chất lượng câu trả lời ngôn ngữ tự nhiên. Dùng test model hoặc instrumentation an toàn để xác nhận:
+Do not rely solely on natural-language answer quality. Use a test model or safe instrumentation to assert:
 
-- `ChatMemory.CONVERSATION_ID` nhận đúng memory key.
-- Prompt chứa history của đúng conversation.
-- Không có message của tenant khác.
-- Câu hỏi hiện tại không bị chèn trùng.
-- Lượt sau nhìn thấy kết quả lượt trước khi thao tác ghi thành công.
-- Khi window cắt message, nội dung cũ không còn được giả định luôn sẵn có.
+- `ChatMemory.CONVERSATION_ID` receives the exact memory key.
+- The Prompt contains history from the right conversation.
+- No Messages from other tenants appear.
+- The current question is not inserted twice.
+- Subsequent turns see prior turn results once writes succeed.
+- When the window evicts messages, old facts are not assumed to remain forever.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng khắc phục |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| HTTP lượt nào cũng “mất trí nhớ” | Backend tạo UUID mới mỗi request | Tạo ID một lần cho thread, gửi lại mỗi lượt |
-| Một người mở hai tab bị lẫn ngữ cảnh | Dùng một `ACTIVE_CONVERSATION_ID` chung trong session | Truyền ID tường minh theo tab/request |
-| Reconnect WebSocket mất lịch sử | Dùng WebSocket session ID làm khóa memory | Dùng conversation ID ổn định và kho dùng chung |
-| Mỗi replica nhớ khác nhau | Repository in-memory cục bộ | Kho memory chia sẻ/bền vững |
-| Người dùng thấy lịch sử của người khác | Không kiểm tra ownership hoặc dùng key chung | Phân quyền server-side, namespace tenant |
-| WebSocket nhận response sang tab khác | Gửi rộng đến mọi session của user | User destination đúng session, ví dụ `broadcast=false` |
-| HTTP body chứa ID nhưng Advisor vẫn dùng sai | Không chuyển ID vào `ChatMemory.CONVERSATION_ID` | Lấy ID từ request, authorize rồi truyền `.advisors(...)` |
-| Lượt retry làm lịch sử trùng | Không có idempotency key | Quản lý trạng thái `requestId` và deduplicate |
-| Đăng xuất rồi vẫn dùng thread cũ | Attribute session không được dọn hoặc thiếu ownership check | Quản lý vòng đời session và phân quyền mỗi request |
-| WebSocket CONNECT thành công nhưng không an toàn | Chưa bảo vệ `SEND`/`SUBSCRIBE` hoặc kiểm tra origin | Cấu hình security của handshake, channel và destination |
-| Mất câu rất cũ dù đúng ID | Chính sách window/TTL hoặc lỗi lưu | Kiểm tra repository, retention và prompt |
-| Rò ID hoặc transcript trong log | Ghi toàn URL/body/full prompt không kiểm soát | Mask/minimize logging và quyền truy cập log |
+| Every HTTP turn "has amnesia" | Backend creates a new UUID on every request | Create the ID once per thread and resend it each turn |
+| One user's two tabs mix contexts | Using one shared `ACTIVE_CONVERSATION_ID` in session | Pass the ID explicitly per tab/request |
+| WebSocket reconnect loses history | Using WebSocket session ID as memory key | Use a stable conversation ID and a shared store |
+| Each replica remembers differently | Local in-memory repository | Shared/persistent memory repository |
+| Users see others' history | Missing ownership check or shared key | Server-side authorization and tenant namespacing |
+| WebSocket reply lands in the wrong tab | Broadcasting to all sessions of the user | Target the sending session, e.g., `broadcast=false` |
+| HTTP body has ID, yet Advisor uses wrong memory | Failing to forward ID to `ChatMemory.CONVERSATION_ID` | Extract ID, authorize, then pass via `.advisors(...)` |
+| Retries duplicate history | Missing idempotency key | Track `requestId` state and deduplicate |
+| Old thread still accessible after logout | Session attribute not cleared or missing ownership check | Manage session lifecycle and authorize every request |
+| WebSocket `CONNECT` succeeds but isn't secure | Missing `SEND`/`SUBSCRIBE` security or origin validation | Configure handshake, channel, and destination security |
+| Very old turns vanish despite right ID | Window/TTL policy or write failure | Check repository, retention, and prompt |
+| IDs or transcripts leak in logs | Unfiltered logging of full URLs/bodies/prompts | Mask/minimize logging and restrict log access |
 
-## 19. Bài tập thực hành tích hợp
+## 19. Integrated Hands-On Exercises
 
-**Bài tập 1 — Một thread qua hai transport:** tạo một hội thoại bằng HTTP, gửi hai lượt qua REST, sau đó gửi một lượt qua WebSocket với cùng ID. Quan sát tại repository rằng cả ba lượt cùng thuộc một memory key và các message giữ đúng role/thứ tự.
+**Exercise 1 — One Thread Across Two Transports:** create a conversation via HTTP, send two turns via REST, then send a third turn via WebSocket using the same ID. Inspect the repository to confirm all three turns share one memory key and maintain proper roles and order.
 
-**Bài tập 2 — Phân tách hai thread cùng user:** tạo hai ID cho user A, gửi câu hỏi ở cả hai và xác minh cùng một `ChatClient` có thể xử lý độc lập vì ID được truyền theo mỗi request.
+**Exercise 2 — Separating Two Threads for One User:** create two IDs for user A, send questions on both, and verify one `ChatClient` handles them independently because the ID is supplied per request.
 
-**Bài tập 3 — Session fixation và đổi người dùng:** tạo thread cho user A trong session, đăng xuất, đăng nhập user B và thử dùng lại ID A. Backend phải từ chối; kiểm tra rằng việc đổi session ID không bị nhầm với quyền sở hữu hội thoại.
+**Exercise 3 — Session Fixation and User Switching:** create a thread for user A in a session, log out, log in as user B, and attempt to reuse ID A. The backend must reject it; verify that rotating session IDs is not confused with conversation ownership.
 
-**Bài tập 4 — Mất mạng và retry:** gửi một STOMP message rồi ngắt WebSocket trước khi nhận response. Reconnect, gửi lại cùng `requestId`. Thiết kế cơ chế xác định request đã hoàn tất để tránh gọi model/lưu hai lần.
+**Exercise 4 — Disconnect and Retry:** send a STOMP message, disconnect the WebSocket before receiving the reply, reconnect, and resend with the same `requestId`. Design a completion check preventing duplicate model calls and memory writes.
 
-**Bài tập 5 — Multi-instance:** chạy hai instance ứng dụng và repository dùng chung, gửi HTTP vào instance 1 rồi STOMP vào instance 2. Kiểm tra hành vi khi một instance restart và khi hai lượt đến đồng thời cùng conversation ID.
+**Exercise 5 — Multi-Instance:** run two app instances backed by a shared repository; send HTTP to instance 1 and STOMP to instance 2. Test behavior when one instance restarts and when two turns arrive concurrently for the same conversation ID.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `HttpSession.getId()` không phải một lựa chọn tốt để định danh tất cả hội thoại lâu dài?
-2. Với một user có ba thread, có thể dùng `userId` duy nhất cho `ChatMemory.CONVERSATION_ID` không?
-3. REST path, header và JSON body khác nhau về vận chuyển ID, nhưng giống nhau ở yêu cầu bảo mật nào?
-4. Vì sao một ID UUID khó đoán vẫn cần authorization?
-5. Khi hai tab dùng chung session, một attribute `ACTIVE_CONVERSATION_ID` có thể gây lỗi gì?
-6. Khi WebSocket reconnect, nên giữ nguyên ID nào và chấp nhận ID nào thay đổi?
-7. `@SendToUser(broadcast = false)` hỗ trợ vấn đề gì khi một user mở nhiều session?
-8. Tại sao WebSocket handshake authentication chưa đủ nếu các message `SEND`/`SUBSCRIBE` không được kiểm soát?
-9. Khi HTTP request trả response nhưng client timeout, `conversationId` có giúp chống retry trùng không?
-10. Cần gì để nhiều replica cùng thấy lịch sử dù chung `conversationId`?
-11. Có thể coi việc stream response hoàn tất trên UI là bằng chứng mọi message đã lưu bền vững không?
-12. Nếu người dùng yêu cầu xóa thông tin đã lưu, chỉ xóa attribute của `HttpSession` có đủ không?
+1. Why is `HttpSession.getId()` a poor choice for identifying all long-lived conversations?
+2. When a user has three threads, can a single `userId` be used for `ChatMemory.CONVERSATION_ID`?
+3. REST paths, headers, and JSON bodies transport IDs differently, yet share what security requirement?
+4. Why does an unguessable UUID still require authorization?
+5. When two tabs share a session, what bug can a single `ACTIVE_CONVERSATION_ID` attribute cause?
+6. During a WebSocket reconnect, which ID should stay the same and which ID is expected to change?
+7. What problem does `@SendToUser(broadcast = false)` solve when a user has multiple open sessions?
+8. Why is WebSocket handshake authentication alone insufficient if `SEND`/`SUBSCRIBE` frames go unchecked?
+9. When an HTTP request returns a response but the client times out, does `conversationId` prevent duplicate retries?
+10. What is required for multiple replicas to see the same history even when sharing `conversationId`?
+11. Can a completed UI stream response be treated as proof that every message was durably saved?
+12. If a user requests deletion of stored data, is clearing an `HttpSession` attribute enough?
 
-## 20. Những nguyên tắc cần ghi nhớ
+## 20. Key Principles to Remember
 
-**Mã hội thoại là định danh nghiệp vụ ổn định qua các lần gửi; HTTP session và WebSocket connection chỉ là kênh giao tiếp.** Một người dùng có thể có nhiều thread, một thread có thể đi qua nhiều HTTP request, nhiều lần đăng nhập hoặc nhiều WebSocket kết nối. Vì vậy, không nên mặc định lấy `userId`, `sessionId` hoặc `requestId` làm `conversationId`.
+**A conversation ID is a stable business identifier across turns; HTTP sessions and WebSocket connections are merely transport channels.** One user can have many threads, and one thread can span many HTTP requests, logins, or WebSocket connections. Therefore, never default to using `userId`, `sessionId`, or `requestId` as `conversationId`.
 
-Trong Spring AI, cách kết nối các lượt là **xác định ID đúng → kiểm tra quyền ở server → truyền ID qua `ChatMemory.CONVERSATION_ID` → để Memory Advisor đọc/ghi `ChatMemory`**. Giữ cùng ID giúp tìm đúng kho lịch sử, nhưng không tự bảo đảm dữ liệu vẫn còn sau restart nếu repository không bền vững, không tự kéo dài cửa sổ memory và không tự bảo vệ khỏi truy cập trái phép.
+In Spring AI, the pattern connecting turns is **determine the right ID → verify permissions on the server → pass the ID via `ChatMemory.CONVERSATION_ID` → let Memory Advisor read/write `ChatMemory`**. Keeping the same ID locates the right history store, yet does not automatically persist data across restarts without a durable repository, extend the memory window, or guard against unauthorized access.
 
-Với ứng dụng production, cần thiết kế rõ **chủ sở hữu thread, ranh giới tenant, vòng đời session, reconnect, idempotency, thứ tự concurrent requests và nơi lưu history**. Khi các lớp đó thống nhất, chatbot có thể tiếp tục một cuộc hội thoại qua HTTP, phiên đăng nhập và WebSocket mà không đánh mất hoặc trộn lẫn ngữ cảnh.
+For production applications, explicitly design **thread ownership, tenant boundaries, session lifecycles, reconnects, idempotency, concurrent request ordering, and history storage**. When those layers align, a chatbot can continue one conversation seamlessly across HTTP, login sessions, and WebSockets without losing or mixing context.

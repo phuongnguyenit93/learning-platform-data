@@ -1,62 +1,62 @@
-# Khả năng đọc từ console khi chạy trong IDE, pipeline hoặc container
+# Console Readability When Running in an IDE, Pipeline, or Container
 
-Một ứng dụng Spring Shell có thể chạy tốt trên máy phát triển với prompt tương tác nhưng không đọc được input khi được khởi chạy từ IDE, CI pipeline hoặc container. Nguyên nhân thường nằm ở cách tiến trình Java được khởi chạy và cách môi trường cấp các luồng vào/ra.
+A Spring Shell application may run smoothly on a developer workstation with an interactive prompt yet fail to read input when launched from an IDE, CI pipeline, or container. The cause usually lies in how the Java process is launched and how the environment provides I/O streams.
 
-Để xử lý đúng, cần phân biệt ba khái niệm: Java Console API (`System.console()`), các luồng chuẩn (`System.in`, `System.out`, `System.err`) và execution mode của Spring Shell. Một IDE có thể hiển thị cửa sổ console nhưng không cung cấp terminal thật; một pipeline có thể truyền dữ liệu qua stdin nhưng không có bàn phím tương tác; một container có thể giữ stdin mở nhưng không cấp pseudo-terminal.
+To handle this properly, distinguish three concepts: the Java Console API (`System.console()`), the standard streams (`System.in`, `System.out`, `System.err`), and Spring Shell's execution mode. An IDE may show a console window without providing a real terminal; a pipeline may pass data over stdin without an interactive keyboard; a container may keep stdin open without allocating a pseudo-terminal.
 
-Bài học thuộc phạm vi SPRING_SHELL: xây dựng CLI bằng Spring Shell, nhận tham số, validation, trợ giúp và tự hoàn thành, đồng thời vận hành command trong môi trường phát triển, tự động hóa và triển khai. Trọng tâm là xác định ứng dụng có thể chờ người dùng nhập trực tiếp hay cần nhận dữ liệu qua command argument, file hoặc standard input.
+This lesson belongs to the SPRING_SHELL scope: building CLIs with Spring Shell, accepting parameters, validation, help and autocompletion, as well as operating commands across development, automation, and deployment environments. The focus is determining whether the application can wait for direct user input or must receive data via command arguments, files, or standard input.
 
-## 1. Ba khái niệm thường bị nhầm lẫn
+## 1. Three commonly confused concepts
 
-| Khái niệm | Java hoặc Spring API | Ý nghĩa |
+| Concept | Java or Spring API | Meaning |
 |---|---|---|
-| Console | `System.console()` | Đối tượng truy cập thiết bị console dạng ký tự nếu JVM được gắn với console phù hợp |
-| Standard input | `System.in` | Luồng dữ liệu đầu vào của tiến trình; có thể đến từ bàn phím, pipe hoặc file |
-| Interactive mode | `ShellRunner`, `ShellContext` | Spring Shell chạy REPL để người dùng nhập nhiều command trong một phiên |
+| Console | `System.console()` | Object accessing the character-based console device if the JVM is attached to a suitable console |
+| Standard input | `System.in` | The process's standard input stream; can come from a keyboard, pipe, or file |
+| Interactive mode | `ShellRunner`, `ShellContext` | Spring Shell runs a REPL so users can enter multiple commands in one session |
 
-Một tiến trình có thể đọc được `System.in` dù `System.console()` trả về `null`. Ví dụ, pipeline có thể chuyển nội dung file vào stdin. Ngược lại, một IDE có cửa sổ Output và cho phép xem log nhưng không cấp terminal device cho tiến trình Java.
+A process can read `System.in` even when `System.console()` returns `null`. For example, a pipeline can redirect file contents into stdin. Conversely, an IDE has an Output window that displays logs without attaching a terminal device to the Java process.
 
-Interactive mode cũng không có nghĩa chắc chắn đang có bàn phím hoặc TTY. `ShellContext.getInteractionMode()` cho biết Spring Shell đang chạy theo chế độ interactive hay non-interactive; nó không phải phép kiểm tra trực tiếp xem `System.console()` có tồn tại hay terminal có PTY hay không.
+Interactive mode also does not guarantee that a keyboard or TTY is present. `ShellContext.getInteractionMode()` reports whether Spring Shell is running in interactive or non-interactive mode; it is not a direct check for whether `System.console()` exists or whether the terminal has a PTY.
 
-Có thể hình dung các lớp như sau:
+You can visualize the layers as follows:
 
 ~~~mermaid
 flowchart TD
-    A["IDE / Terminal / CI / Container"] --> B["Tiến trình Java"]
+    A["IDE / Terminal / CI / Container"] --> B["Java process"]
     B --> C["System.in / System.out / System.err"]
-    B --> D["System.console() nếu có console device"]
+    B --> D["System.console() if console device exists"]
     B --> E["Spring Boot ApplicationArguments"]
     E --> F["Spring Shell ShellApplicationRunner"]
     F --> G["InteractiveShellRunner"]
     F --> H["NonInteractiveShellRunner"]
     F --> I["ScriptShellRunner"]
     G --> J["JLine REPL"]
-    H --> K["Chạy command từ arguments"]
-    I --> L["Chạy command từ file script"]
+    H --> K["Run command from arguments"]
+    I --> L["Run commands from script file"]
 ~~~
 
-Vì vậy, khi ứng dụng không đọc được input, trước tiên cần xác định dữ liệu được dự kiến đi vào qua console, stdin, tham số command hay script.
+Therefore, when an application cannot read input, first identify whether data is expected through the console, stdin, command arguments, or a script.
 
-## 2. Vì sao System.console() có thể trả về null?
+## 2. Why can System.console() return null?
 
-Java cung cấp `System.console()` để lấy đối tượng `java.io.Console` gắn với JVM. Đối tượng này thường có mặt khi ứng dụng được khởi chạy từ terminal tương tác và các luồng chuẩn chưa bị chuyển hướng.
+Java provides `System.console()` to obtain the `java.io.Console` object attached to the JVM. This object is typically present when the application is launched from an interactive terminal and the standard streams have not been redirected.
 
-Nếu `console` là `null`, không được gọi tiếp `console.readLine()` hoặc `console.readPassword()`. Những lời gọi đó sẽ gây `NullPointerException`.
+If `console` is `null`, do not call `console.readLine()` or `console.readPassword()`. Those calls will throw `NullPointerException`.
 
-Các trường hợp thường gặp:
+Common scenarios:
 
-- IDE chạy ứng dụng bằng cơ chế capture stdout/stderr riêng thay vì gắn tiến trình với terminal thật.
-- Chương trình được chạy từ background job hoặc scheduler.
-- Standard input hoặc output được chuyển hướng sang file hay pipe.
-- CI runner khởi chạy process trong môi trường không có terminal tương tác.
-- Container không được cấp TTY hoặc không giữ stdin mở.
-- SSH hoặc terminal multiplexer được cấu hình theo cách không cung cấp console device cho tiến trình.
+- An IDE runs the application using its own stdout/stderr capture mechanism rather than attaching the process to a real terminal.
+- The program is launched from a background job or scheduler.
+- Standard input or output is redirected to a file or pipe.
+- A CI runner launches the process in an environment without an interactive terminal.
+- A container is started without a TTY or without keeping stdin open.
+- SSH or a terminal multiplexer is configured in a way that does not provide a console device to the process.
 
-Không nên kết luận rằng mọi IDE đều không có console. Khả năng này phụ thuộc cấu hình Run/Debug, terminal tích hợp và cách IDE khởi chạy JVM. Hãy kiểm tra trong chính môi trường chạy ứng dụng.
+Do not conclude that every IDE lacks a console. This capability depends on Run/Debug settings, integrated terminals, and how the IDE launches the JVM. Verify in the exact environment where the application runs.
 
-### 2.1. Kiểm tra console và standard input khi khởi động
+### 2.1. Checking console and standard input at startup
 
-Có thể thêm một đoạn chẩn đoán ngắn trong giai đoạn phát triển:
+You can add a short diagnostic snippet during development:
 
 ~~~java
 import java.io.Console;
@@ -78,7 +78,7 @@ public class ConsoleDiagnostics {
 }
 ~~~
 
-Kết quả ví dụ khi chạy từ terminal:
+Example output when run from a terminal:
 
 ~~~text
 javaConsoleAvailable=true
@@ -86,7 +86,7 @@ stdinClass=java.io.BufferedInputStream
 stdoutClass=java.io.PrintStream
 ~~~
 
-Kết quả ví dụ khi chạy từ pipeline:
+Example output when run from a pipeline:
 
 ~~~text
 javaConsoleAvailable=false
@@ -94,26 +94,26 @@ stdinClass=java.io.BufferedInputStream
 stdoutClass=java.io.PrintStream
 ~~~
 
-Tên lớp của stream không đủ để xác định có TTY hay không. Đoạn mã chỉ giúp kiểm tra Java Console API có hiện diện và nhận diện các stream đang được sử dụng. Để xác định môi trường có PTY, cần kiểm tra terminal hoặc cấu hình runner/container tương ứng.
+The stream class name alone is not enough to determine whether a TTY is present. The snippet only checks whether the Java Console API is available and identifies the stream implementations in use. To determine whether the environment has a PTY, inspect the terminal or the corresponding runner/container configuration.
 
-Không dùng `System.in.available()` như phép kiểm tra xem người dùng có thể nhập hay không. Giá trị này chỉ phản ánh số byte có thể đọc ngay mà không chặn, không phải phép kiểm tra TTY hoặc EOF đáng tin cậy.
+Do not use `System.in.available()` as a check for whether the user can enter input. That value only reflects the number of bytes immediately readable without blocking, not a reliable TTY or EOF check.
 
-## 3. Phân biệt System.console() và System.in
+## 3. Distinguishing System.console() and System.in
 
-`System.console()` phục vụ tương tác với console device. `System.in` là luồng byte chuẩn đầu vào và có thể nhận dữ liệu từ nhiều nguồn.
+`System.console()` is for interacting with a console device. `System.in` is the standard input byte stream and can receive data from many sources.
 
-| Nguồn chạy | `System.console()` | `System.in` |
+| Execution source | `System.console()` | `System.in` |
 |---|---|---|
-| Terminal tương tác thông thường | Thường có | Thường nhận dữ liệu bàn phím |
-| IDE Output console | Có thể là `null` | Có thể được IDE kết nối hoặc không |
-| CI pipeline | Thường là `null` | Có thể nhận pipe, file hoặc EOF |
-| Container chạy với `-it` | Có khả năng có console | Được nối với terminal |
-| Container chạy với `-i` nhưng không có `-t` | Thường không có console device | Có thể nhận dữ liệu qua stdin |
-| Input được redirect từ file | Không có console device | Đọc dữ liệu từ file |
+| Standard interactive terminal | Usually present | Usually receives keyboard data |
+| IDE Output console | May be `null` | May or may not be connected by the IDE |
+| CI pipeline | Usually `null` | May receive a pipe, file, or EOF |
+| Container run with `-it` | Likely has a console | Connected to a terminal |
+| Container run with `-i` but without `-t` | Usually no console device | Can receive data via stdin |
+| Input redirected from a file | No console device | Reads data from the file |
 
-### 3.1. Đọc một dòng từ Java Console
+### 3.1. Reading a line from Java Console
 
-Nếu ứng dụng thực sự cần hỏi người dùng trực tiếp trong terminal, có thể dùng `Console.readLine()`:
+If the application genuinely needs to ask the user directly in a terminal, you can use `Console.readLine()`:
 
 ~~~java
 import java.io.Console;
@@ -141,13 +141,13 @@ public class ConfirmationReader {
 }
 ~~~
 
-`readLine()` trả về `null` khi đạt EOF, chẳng hạn người dùng nhấn Ctrl+D trên Unix hoặc Ctrl+Z trên Windows. Cần xử lý trường hợp này thay vì giả định luôn nhận được một chuỗi.
+`readLine()` returns `null` on EOF, such as when the user presses Ctrl+D on Unix or Ctrl+Z on Windows. Handle this case rather than assuming a string is always returned.
 
-Trong Spring Shell, nếu command đã được chạy bên trong REPL do JLine quản lý, nên ưu tiên các cơ chế nhập liệu của shell hoặc command option. Đừng tự tạo thêm một `Scanner(System.in)` bên trong command method nếu JLine cũng đang đọc cùng luồng, vì hai bộ đọc có thể tranh nhau dữ liệu.
+In Spring Shell, if the command already runs inside a JLine-managed REPL, prefer the shell's input mechanisms or command options. Do not create an extra `Scanner(System.in)` inside a command method if JLine is also reading the same stream, as the two readers can compete for input.
 
-### 3.2. Đọc mật khẩu
+### 3.2. Reading passwords
 
-`Console.readPassword()` đọc mật khẩu mà không echo ký tự ra terminal. Phương thức trả về `char[]`, vì vậy có thể xóa nội dung sau khi dùng:
+`Console.readPassword()` reads a password without echoing characters to the terminal. The method returns `char[]`, allowing its contents to be cleared after use:
 
 ~~~java
 import java.io.Console;
@@ -178,18 +178,18 @@ public class PasswordReader {
     }
 
     private void authenticateWithService(char[] password) {
-        // Gọi dịch vụ xác thực.
+        // Call authentication service.
     }
 }
 ~~~
 
-Không chuyển mật khẩu sang `String` nếu không cần thiết, vì `String` không thể bị ghi đè nội dung sau khi tạo. `char[]` có thể được xóa sau khi sử dụng, dù việc này chỉ giảm thời gian dữ liệu nhạy cảm tồn tại trong bộ nhớ chứ không bảo đảm xóa mọi bản sao ở cấp JVM.
+Avoid converting passwords to `String` unnecessarily, because `String` contents cannot be overwritten after creation. `char[]` can be zeroed out after use, though doing so only reduces how long sensitive data lingers in memory rather than guaranteeing removal of all JVM-level copies.
 
-Trong CI hoặc container chạy tự động, không nên chờ người dùng gõ mật khẩu. Hãy lấy secret từ cơ chế quản lý secret của môi trường, biến môi trường được cấp có kiểm soát hoặc file secret được mount với quyền truy cập phù hợp. Không in secret vào log.
+In CI or automated containers, do not wait for a user to type a password. Obtain secrets from the environment's secret management mechanism, controlled environment variables, or mounted secret files with appropriate permissions. Never print secrets to logs.
 
-### 3.3. Đọc dữ liệu được pipe qua System.in
+### 3.3. Reading piped data via System.in
 
-Khi stdin là một nguồn dữ liệu có chủ đích, Java có thể đọc nó bằng `BufferedReader`:
+When stdin is an intentional data source, Java can read it with `BufferedReader`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -210,37 +210,37 @@ public class StdinReader {
 }
 ~~~
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 printf 'inventory-api\n' | java -jar customer-cli.jar project import-from-stdin
 ~~~
 
-Nếu command được thiết kế để đọc stdin, nó có thể nhận `inventory-api` từ pipe dù không có Java Console.
+If the command is designed to read stdin, it can receive `inventory-api` from the pipe even without a Java Console.
 
-Lưu ý:
+Notes:
 
-- `readLine()` trả về `null` nếu stream đã hết dữ liệu.
-- Không đóng `System.in` trong command nếu tiến trình còn cần dùng stream đó.
-- Tạo một reader dùng chung nếu cần đọc nhiều dòng; không tạo nhiều reader độc lập trên cùng một stream.
-- Xác định encoding của dữ liệu, chẳng hạn UTF-8.
-- Khi chạy Spring Shell interactive, JLine thường đã sở hữu luồng nhập của terminal. Chỉ đọc trực tiếp `System.in` khi command được thiết kế rõ ràng để nhận batch input từ stdin và không cạnh tranh với REPL.
+- `readLine()` returns `null` when the stream reaches end-of-stream.
+- Do not close `System.in` inside a command if the process still needs that stream.
+- Create one shared reader if multiple lines must be read; do not create multiple independent readers on the same stream.
+- Specify the data encoding, such as UTF-8.
+- When running interactive Spring Shell, JLine normally already owns the terminal input stream. Only read `System.in` directly when the command is explicitly designed for batch stdin input and does not compete with a REPL.
 
-## 4. Các execution mode trong Spring Shell 3.x
+## 4. Execution modes in Spring Shell 3.x
 
-Spring Shell 3.x sử dụng `ShellApplicationRunner` để nhận `ApplicationArguments` của Spring Boot và chọn một `ShellRunner` phù hợp.
+Spring Shell 3.x uses `ShellApplicationRunner` to receive Spring Boot's `ApplicationArguments` and choose an appropriate `ShellRunner`.
 
-Ba runner chính:
+The three primary runners:
 
-| Runner | Chức năng | Trường hợp sử dụng |
+| Runner | Function | Use case |
 |---|---|---|
-| `InteractiveShellRunner` | Mở REPL, chờ người dùng nhập nhiều command | Terminal phát triển, terminal vận hành |
-| `NonInteractiveShellRunner` | Chạy command từ tham số khởi động rồi kết thúc | CI pipeline, automation, container job |
-| `ScriptShellRunner` | Đọc và chạy file script được chỉ định bằng đối số bắt đầu bằng `@` | Batch command theo thứ tự |
+| `InteractiveShellRunner` | Opens REPL, waits for user to enter multiple commands | Development terminal, operator terminal |
+| `NonInteractiveShellRunner` | Runs command from startup arguments and exits | CI pipeline, automation, container job |
+| `ScriptShellRunner` | Reads and runs a script file specified by an `@`-prefixed argument | Sequential batch commands |
 
-Trong Spring Shell 3.1.x và 3.2.x, cả ba runner được bật mặc định. Từ 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Vì vậy, một ứng dụng nâng từ 3.2 lên 3.3 có thể không còn tự mở prompt như trước nếu chưa bật interactive runner.
+In Spring Shell 3.1.x and 3.2.x, all three runners are enabled by default. From 3.3.x onward, only `NonInteractiveShellRunner` is enabled by default. Thus, an application upgraded from 3.2 to 3.3 may no longer open a prompt automatically unless the interactive runner is enabled.
 
-Các property điều khiển runner:
+Runner control properties:
 
 ~~~yaml
 spring:
@@ -253,13 +253,13 @@ spring:
       enabled: true
 ~~~
 
-Với ứng dụng Spring Shell 3.3.x cần REPL, phải bật `spring.shell.interactive.enabled=true`. Có thể cấu hình trong `application.yml`, profile riêng hoặc biến môi trường:
+For Spring Shell 3.3.x applications needing a REPL, you must set `spring.shell.interactive.enabled=true`. This can be configured in `application.yml`, a dedicated profile, or an environment variable:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=true
 ~~~
 
-Trong pipeline chỉ chạy command tự động, có thể tắt interactive runner:
+In pipelines running only automated commands, you can disable the interactive runner:
 
 ~~~yaml
 spring:
@@ -272,11 +272,11 @@ spring:
       enabled: true
 ~~~
 
-Không nên chỉ dựa vào việc có hay không có command argument để kết luận tiến trình đang có terminal. Runner selection và sự tồn tại của console/PTY là hai thông tin khác nhau.
+Do not infer that a process has a terminal solely from the presence or absence of command arguments. Runner selection and the existence of a console/PTY are two separate pieces of information.
 
-## 5. Chọn command phù hợp với interactive và non-interactive mode
+## 5. Choosing commands suited for interactive and non-interactive modes
 
-Một số command chỉ có ý nghĩa khi có phiên REPL đang hoạt động, ví dụ command mở wizard hoặc yêu cầu người dùng lựa chọn nhiều bước. Spring Shell legacy 3.x cho phép chỉ định `InteractionMode` trên `@ShellMethod`.
+Some commands only make sense when an active REPL session exists, such as a command that opens a wizard or asks the user through multiple steps. Legacy Spring Shell 3.x allows specifying `InteractionMode` on `@ShellMethod`.
 
 ~~~java
 import org.springframework.shell.context.InteractionMode;
@@ -305,17 +305,17 @@ public class SetupCommands {
 }
 ~~~
 
-`InteractionMode` có ba giá trị:
+`InteractionMode` has three values:
 
-- `ALL`: command dùng được ở cả hai chế độ.
-- `INTERACTIVE`: command chỉ có ý nghĩa trong REPL.
-- `NONINTERACTIVE`: command phù hợp cho một lần chạy tự động.
+- `ALL`: command works in both modes.
+- `INTERACTIVE`: command only makes sense in the REPL.
+- `NONINTERACTIVE`: command is suited for automated single runs.
 
-Nếu không khai báo, `@ShellMethod` mặc định dùng `InteractionMode.ALL`.
+If omitted, `@ShellMethod` defaults to `InteractionMode.ALL`.
 
-### 5.1. Đọc chế độ hiện tại qua ShellContext
+### 5.1. Reading the current mode via ShellContext
 
-Nếu cần biết shell đang chạy chế độ nào, có thể inject `ShellContext`:
+If you need to know which mode the shell is running in, you can inject `ShellContext`:
 
 ~~~java
 import org.springframework.shell.context.InteractionMode;
@@ -338,44 +338,44 @@ public class ExecutionModeInspector {
 }
 ~~~
 
-`getInteractionMode()` cho biết mode của Spring Shell. Nó không chứng minh JVM có `System.console()` hoặc terminal có PTY. Nếu command cần khả năng tương tác thực sự, vẫn phải xử lý trường hợp không có console hoặc input kết thúc sớm.
+`getInteractionMode()` reports Spring Shell's mode. It does not prove that the JVM has `System.console()` or that the terminal has a PTY. If a command requires genuine interactivity, it must still handle the absence of a console or premature end of input.
 
-### 5.2. Phân biệt interaction mode với PTY
+### 5.2. Distinguishing interaction mode from PTY
 
-PTY (pseudo-terminal) mô phỏng thiết bị terminal cho tiến trình. Nó cung cấp các đặc tính terminal như điều khiển echo, xử lý phím và tương tác theo dòng.
+A PTY (pseudo-terminal) emulates a terminal device for a process. It provides terminal characteristics such as echo control, key handling, and line-oriented interaction.
 
-Trong Spring Shell 3.1.x, `ShellContext` cung cấp `getInteractionMode()` và không có phương thức `hasPty()`. Tài liệu API 3.4.x bổ sung `hasPty()` để cho biết shell có terminal PTY phù hợp hay không. Không gọi `hasPty()` trong ứng dụng biên dịch với API 3.1.x.
+In Spring Shell 3.1.x, `ShellContext` provides `getInteractionMode()` and has no `hasPty()` method. The 3.4.x API docs add `hasPty()` to indicate whether the shell has a suitable PTY terminal. Do not call `hasPty()` in applications compiled against the 3.1.x API.
 
-Lưu ý: thông tin về `hasPty()` ở đây dựa trên API nhánh 3.4-SNAPSHOT; hãy kiểm tra Javadoc của đúng bản 3.4.x đang dùng trước khi phụ thuộc vào phương thức này.
+Note: information about `hasPty()` here is based on the 3.4-SNAPSHOT branch API; verify the Javadoc for your exact 3.4.x release before relying on this method.
 
-Ngay cả khi có PTY, command vẫn cần kiểm tra input và xử lý EOF. Ngược lại, một process không có PTY vẫn có thể đọc stdin từ pipe hoặc file.
+Even when a PTY is present, commands must still validate input and handle EOF. Conversely, a process without a PTY can still read stdin from a pipe or file.
 
-## 6. Chạy ứng dụng trong IDE
+## 6. Running the application in an IDE
 
-IDE thường có hai cách chạy khác nhau:
+IDEs typically offer two distinct ways of running an application:
 
-- Run/Debug console: IDE thu nhận output và có thể cung cấp vùng nhập liệu riêng.
-- Terminal tích hợp: IDE mở một shell hệ điều hành thực, chẳng hạn PowerShell, Bash hoặc zsh.
+- Run/Debug console: the IDE captures output and may provide its own input box.
+- Integrated terminal: the IDE opens a real OS shell, such as PowerShell, Bash, or zsh.
 
-Run/Debug console không phải lúc nào cũng là TTY. Vì vậy, ứng dụng có thể in được log nhưng `System.console()` vẫn là `null`.
+The Run/Debug console is not always a TTY. Therefore, an application may print logs while `System.console()` remains `null`.
 
-### 6.1. Khi cần REPL tương tác
+### 6.1. When an interactive REPL is needed
 
-Nếu muốn làm việc với Spring Shell như một terminal:
+If you want to work with Spring Shell like a terminal:
 
-1. Bật `spring.shell.interactive.enabled=true` nếu phiên bản hoặc cấu hình dự án đang tắt runner.
-2. Kiểm tra IDE có tùy chọn terminal emulation hoặc terminal integration cho cấu hình Run/Debug hay không.
-3. Nếu JLine không hoạt động đúng trong Run console, chạy JAR từ Terminal tích hợp của IDE.
-4. Kiểm tra `System.console()` nếu code Java có dùng trực tiếp Java Console API.
-5. Không xem việc log được hiển thị là bằng chứng tiến trình có thể đọc input tương tác.
+1. Enable `spring.shell.interactive.enabled=true` if your version or project configuration disables the runner.
+2. Check whether the IDE offers terminal emulation or terminal integration options in its Run/Debug configuration.
+3. If JLine does not behave properly in the Run console, run the JAR from the IDE's Integrated Terminal.
+4. Check `System.console()` if Java code directly uses the Java Console API.
+5. Do not treat visible log output as proof that the process can read interactive input.
 
-Ví dụ chạy trong terminal tích hợp:
+Example running in the integrated terminal:
 
 ~~~bash
 java -jar customer-cli.jar
 ~~~
 
-Prompt Spring Shell xuất hiện và người dùng có thể nhập command:
+The Spring Shell prompt appears and the user can enter commands:
 
 ~~~text
 shell:> help
@@ -383,25 +383,25 @@ shell:> project list
 shell:> exit
 ~~~
 
-### 6.2. Khi chỉ muốn chạy một command trong IDE
+### 6.2. When you only want to run a single command in the IDE
 
-Có thể cấu hình Program arguments trong Run/Debug configuration:
+You can configure Program arguments in the Run/Debug configuration:
 
 ~~~text
 project show --id 1042
 ~~~
 
-Spring Shell xử lý command theo non-interactive runner và tiến trình kết thúc sau khi chạy. Cách này dễ lặp lại trong debugger và phù hợp với integration test hoặc smoke test.
+Spring Shell processes the command via the non-interactive runner and the process exits after execution. This is easy to repeat in the debugger and works well for integration tests or smoke tests.
 
-Không cần gọi `System.console().readLine()` trong command để lấy dữ liệu mà có thể khai báo thành `@ShellOption` hoặc argument. Điều đó giúp chạy cùng một command trong IDE, terminal và pipeline.
+Do not call `System.console().readLine()` inside a command to collect data that can be declared as a `@ShellOption` or argument. Doing so allows the same command to run cleanly in IDEs, terminals, and pipelines.
 
-## 7. Chạy trong CI pipeline
+## 7. Running in a CI pipeline
 
-CI pipeline thường chạy trong process không có người dùng trực tiếp. Standard input có thể bị đóng, nối với pipe hoặc không được cung cấp. Vì vậy, command không nên chờ nhập liệu không giới hạn.
+CI pipelines typically run in processes without a human operator present. Standard input may be closed, connected to a pipe, or unavailable. Therefore, commands must not wait indefinitely for input.
 
-### 7.1. Truyền dữ liệu bằng command arguments
+### 7.1. Passing data via command arguments
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -jar customer-cli.jar deploy \
@@ -409,7 +409,7 @@ java -jar customer-cli.jar deploy \
   --project inventory-api
 ~~~
 
-Command nhận dữ liệu qua tham số:
+The command receives data via parameters:
 
 ~~~java
 import org.springframework.shell.standard.ShellOption;
@@ -427,11 +427,11 @@ public class DeploymentCommands {
 }
 ~~~
 
-Giá trị đã có ngay từ lúc khởi chạy. Không cần mở prompt để hỏi lại.
+Values are available immediately at startup. No prompt needs to be opened to ask again.
 
-### 7.2. Truyền cấu hình qua environment
+### 7.2. Passing configuration via environment
 
-Pipeline có thể cung cấp giá trị từ biến môi trường:
+Pipelines can supply values from environment variables:
 
 ~~~bash
 export DEPLOY_ENV=staging
@@ -442,34 +442,34 @@ java -jar customer-cli.jar deploy \
   --project "$PROJECT_NAME"
 ~~~
 
-Không ghi secret vào command line nếu hệ điều hành hoặc công cụ CI có thể lưu lại process arguments. Với thông tin nhạy cảm, ưu tiên secret store và cơ chế inject phù hợp của CI runner.
+Do not place secrets on the command line if the OS or CI tool might record process arguments. For sensitive data, prefer a secret store and the CI runner's proper injection mechanism.
 
-### 7.3. Không chờ xác nhận tương tác
+### 7.3. Avoid waiting for interactive confirmation
 
-Không nên viết command như sau cho pipeline:
+Do not write commands like this for pipelines:
 
 ~~~java
 Console console = System.console();
 String answer = console.readLine("Continue? [y/N] ");
 ~~~
 
-Trong CI, `console` có thể là `null`, hoặc tiến trình sẽ chờ mãi nếu không có người nhập. Thay vào đó, cung cấp option rõ ràng:
+In CI, `console` may be `null`, or the process may hang indefinitely waiting for a user response. Instead, provide an explicit option:
 
 ~~~text
 deploy --environment production --confirm true
 ~~~
 
-Command cần kiểm tra `--confirm` và các điều kiện nghiệp vụ trước khi thực hiện thao tác quan trọng. Không tự động xem EOF hoặc thiếu input là xác nhận đồng ý.
+The command should verify `--confirm` and business preconditions before performing critical operations. Never automatically treat EOF or missing input as affirmative confirmation.
 
-### 7.4. Sử dụng file script
+### 7.4. Using script files
 
-Spring Shell 3.x có `ScriptShellRunner`, nhận đối số bắt đầu bằng `@` và chạy các command trong file:
+Spring Shell 3.x has `ScriptShellRunner`, which accepts an `@`-prefixed argument and runs the commands inside the file:
 
 ~~~bash
 java -jar customer-cli.jar @deploy-steps.txt
 ~~~
 
-Ví dụ `deploy-steps.txt`:
+Example `deploy-steps.txt`:
 
 ~~~text
 project select --name inventory-api
@@ -477,45 +477,45 @@ environment select --name staging
 deploy --confirm true
 ~~~
 
-Ngoài ra, khi đang ở REPL, có thể dùng built-in command `script` để đọc file command:
+In addition, when already in the REPL, you can use the built-in `script` command to read a command file:
 
 ~~~text
 shell:> script --file deploy-steps.txt
 ~~~
 
-File script phù hợp khi cần chạy nhiều command theo thứ tự. Mỗi dòng nên là một command có thể tái lập và không yêu cầu thao tác bàn phím.
+Script files are suitable when running multiple commands in sequence. Each line should be a reproducible command requiring no keyboard interaction.
 
-## 8. Chạy trong container
+## 8. Running in a container
 
-Container không tự động có console tương tác. Việc có thể nhập từ terminal phụ thuộc cách container được khởi chạy và cách stdin/TTY được nối vào process.
+Containers do not automatically have an interactive console. Whether terminal input works depends on how the container is launched and how stdin/TTY are wired to the process.
 
-Docker phân biệt hai tùy chọn:
+Docker distinguishes two options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-i` / `--interactive` | Giữ stdin mở để có thể gửi dữ liệu vào container |
-| `-t` / `--tty` | Cấp pseudo-terminal cho container |
+| `-i` / `--interactive` | Keeps stdin open so data can be sent into the container |
+| `-t` / `--tty` | Allocates a pseudo-terminal for the container |
 
-### 8.1. Chạy container cho người dùng tương tác
+### 8.1. Running a container for an interactive user
 
-Dùng `-it` để giữ stdin mở và cấp PTY:
+Use `-it` to keep stdin open and allocate a PTY:
 
 ~~~bash
 docker run --rm -it customer-cli:latest
 ~~~
 
-Ứng dụng có thể mở REPL và đọc dữ liệu trực tiếp từ terminal:
+The application can open a REPL and read input directly from the terminal:
 
 ~~~text
 shell:> help
 shell:> project list
 ~~~
 
-Nếu container chạy một lệnh cần nhập password mà không có TTY, khả năng ẩn ký tự nhập có thể không hoạt động như mong đợi. Với tác vụ tương tác, cần cấp PTY và kiểm tra Java Console API thực tế.
+If a container runs a command requiring password input without a TTY, masking typed characters may not work as expected. For interactive tasks, allocate a PTY and verify the Java Console API in practice.
 
-### 8.2. Chạy container trong pipeline
+### 8.2. Running a container in a pipeline
 
-Với tác vụ tự động, không cần `-t`:
+For automated jobs, `-t` is unnecessary:
 
 ~~~bash
 docker run --rm customer-cli:latest \
@@ -523,26 +523,26 @@ docker run --rm customer-cli:latest \
   --project inventory-api
 ~~~
 
-Nếu command được thiết kế để đọc dữ liệu pipe từ stdin, có thể dùng `-i`:
+If the command is designed to read piped data from stdin, you can use `-i`:
 
 ~~~bash
 cat projects.txt | docker run --rm -i customer-cli:latest \
   project import-from-stdin
 ~~~
 
-`-i` giữ stdin mở nhưng không tự cấp PTY. Do đó, dữ liệu có thể được đọc từ pipe dù Java Console API không có sẵn. Không dùng `-t` trong pipeline chỉ để cố làm `System.console()` khác `null`, vì TTY giả có thể làm hỏng output được chuyển hướng hoặc xử lý tín hiệu.
+`-i` keeps stdin open without allocating a PTY. As a result, data can be read from a pipe even though the Java Console API is unavailable. Do not add `-t` in a pipeline solely to make `System.console()` non-null, because a fake TTY can corrupt redirected output or signal handling.
 
-### 8.3. Khi dùng Kubernetes hoặc môi trường container khác
+### 8.3. When using Kubernetes or other container platforms
 
-Các nền tảng container khác cũng phân biệt stdin và TTY. Khi cần phiên thao tác thủ công, cấu hình tương đương với giữ stdin mở và cấp TTY. Khi chạy Job hoặc pipeline, truyền command arguments, environment và volume chứa input file.
+Other container platforms likewise distinguish stdin and TTY. When a manual session is needed, configure the equivalent of keeping stdin open and allocating a TTY. When running a Job or pipeline, pass command arguments, environment variables, and volumes containing input files.
 
-Đừng mặc định pod đang chạy có terminal chỉ vì có thể xem log. Log là output của process; nó không cho biết process có thiết bị nhập tương tác.
+Do not assume a running pod has a terminal just because you can view its logs. Logs are process output; they do not indicate that the process has an interactive input device.
 
-## 9. Tránh xung đột khi đọc System.in trong Spring Shell
+## 9. Avoiding conflicts when reading System.in in Spring Shell
 
-Spring Shell với JLine cần đọc dòng lệnh, xử lý phím, lịch sử và completion. Nếu command method tự tạo một reader khác trên cùng `System.in`, hai thành phần có thể cùng tiêu thụ dữ liệu.
+Spring Shell with JLine needs to read command lines, handle keystrokes, history, and completion. If a command method creates another reader on the same `System.in`, both components can end up consuming the same data.
 
-Ví dụ không nên dùng trong command chạy bên trong REPL:
+Example to avoid in commands running inside the REPL:
 
 ~~~java
 @ShellMethod("Import data.")
@@ -553,22 +553,22 @@ public void importData() {
 }
 ~~~
 
-JLine có thể đã đọc trước dữ liệu vào buffer. Reader thứ hai không biết trạng thái buffer của JLine và có thể nhận dữ liệu thiếu hoặc bị treo.
+JLine may have already buffered incoming data. The second reader is unaware of JLine's buffer state and can receive incomplete data or hang.
 
-Nên ưu tiên một trong các cách sau:
+Prefer one of the following approaches:
 
-- Khai báo input thành `@ShellOption` hoặc argument để Spring Shell xử lý parsing và binding.
-- Dùng file hoặc resource làm nguồn dữ liệu cho command batch.
-- Nếu cần một prompt phụ trong REPL, dùng cơ chế terminal/JLine hoặc các component tương tác của Spring Shell thay vì tự mở reader mới.
-- Nếu command được thiết kế chuyên để xử lý stdin trong non-interactive mode, bảo đảm không có REPL đồng thời đọc cùng stream.
+- Declare inputs as `@ShellOption` or arguments so Spring Shell handles parsing and binding.
+- Use files or resources as the data source for batch commands.
+- If a secondary prompt is needed inside the REPL, use Spring Shell's terminal/JLine mechanisms or interactive components instead of opening a new reader.
+- If a command is explicitly designed to process stdin in non-interactive mode, ensure no REPL is simultaneously reading the same stream.
 
-## 10. Tách output, log và lỗi
+## 10. Separating output, logs, and errors
 
-Trong pipeline, stdout thường được dùng làm output chính và có thể được chuyển tiếp sang command khác. Nếu log khởi động hoặc log debug trộn với output dữ liệu, script phía sau có thể nhận dữ liệu sai.
+In pipelines, stdout is often used as the primary output and may be piped to another command. If startup logs or debug logs mix with data output, downstream scripts may parse invalid data.
 
-Spring Boot mặc định ghi log ra console. Spring Shell 3.1.x tài liệu khuyến nghị có thể tắt console logging hoặc chuyển log sang file để tránh trộn với output command.
+Spring Boot logs to the console by default. Spring Shell 3.1.x documentation recommends disabling console logging or redirecting logs to a file to avoid mixing them with command output.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 logging:
@@ -576,7 +576,7 @@ logging:
     name: customer-cli.log
 ~~~
 
-Hoặc nếu muốn im lặng console logging:
+Or to silence console logging:
 
 ~~~yaml
 logging:
@@ -584,20 +584,20 @@ logging:
     console:
 ~~~
 
-Quy ước nên áp dụng:
+Recommended conventions:
 
-- stdout: kết quả command mà script hoặc người dùng cần nhận.
-- stderr: thông báo lỗi và chẩn đoán.
-- file log: log ứng dụng, debug và thông tin vận hành.
-- Không in secret hoặc dữ liệu nhạy cảm vào bất kỳ stream nào.
+- stdout: command results intended for scripts or users.
+- stderr: error messages and diagnostics.
+- log file: application logs, debug info, and operational telemetry.
+- Never print secrets or sensitive data to any stream.
 
-Nếu command trả về JSON hoặc CSV, hãy giữ stdout chỉ chứa định dạng đó. Thông tin khởi động Spring Boot hoặc log không nên xuất hiện xen giữa các dòng dữ liệu.
+If a command returns JSON or CSV, keep stdout strictly in that format. Spring Boot startup banners or log lines must not appear interleaved with data lines.
 
-## 11. Đóng ứng dụng sau khi chạy non-interactive command
+## 11. Closing the application after a non-interactive command
 
-Một command chạy trong CI thường cần kết thúc tiến trình sau khi hoàn thành. Spring Boot thường đóng `ApplicationContext` sau khi các `ApplicationRunner` hoàn tất nếu không còn thread non-daemon giữ JVM sống.
+A command running in CI usually needs the process to exit upon completion. Spring Boot normally closes the `ApplicationContext` after all `ApplicationRunner` beans finish if no non-daemon threads keep the JVM alive.
 
-Nếu ứng dụng có scheduler, worker hoặc thread nền khiến process không kết thúc, Spring Shell 3.1.x có property:
+If the application has schedulers, workers, or background threads preventing process exit, Spring Shell 3.1.x provides the property:
 
 ~~~yaml
 spring:
@@ -606,46 +606,46 @@ spring:
       close: true
 ~~~
 
-Property này đăng ký listener yêu cầu đóng context sau khi shell hoàn tất execution logic. Không bật tùy tiện cho ứng dụng cần tiếp tục chạy tác vụ nền; chỉ dùng khi command shell là công việc cần kết thúc theo tiến trình.
+This property registers a listener requesting the context to close after shell execution logic finishes. Do not enable it indiscriminately for applications that must continue running background tasks; use it only when the shell command is a job meant to terminate with the process.
 
-Pipeline cũng nên kiểm tra exit code của process thay vì chỉ kiểm tra output có chữ “success”. Exit code là tín hiệu mà shell hệ điều hành và CI runner có thể sử dụng để quyết định bước tiếp theo.
+Pipelines should also check the process exit code instead of merely checking output for the word "success". Exit codes are the signal that OS shells and CI runners rely on to decide the next step.
 
-## 12. Khác biệt execution runner giữa các phiên bản Spring Shell
+## 12. Execution runner differences across Spring Shell versions
 
-Cấu hình runner có thay đổi theo phiên bản:
+Runner configuration varies by version:
 
-| Phiên bản | Runner mặc định | Lưu ý |
+| Version | Default runners | Notes |
 |---|---|---|
-| 3.1.x–3.2.x | `InteractiveShellRunner`, `NonInteractiveShellRunner`, `ScriptShellRunner` đều bật | Cần xem `ApplicationArguments` và runner precedence để biết runner nào xử lý |
-| 3.3.x trở lên trong dòng 3.x | Chỉ `NonInteractiveShellRunner` bật mặc định | Cần bật `spring.shell.interactive.enabled=true` nếu muốn REPL |
-| 4.x | Chọn mô hình runner khi khởi động | Không còn đánh dấu từng command bằng `InteractionMode`; tắt interactive để chạy command từ process arguments |
+| 3.1.x–3.2.x | `InteractiveShellRunner`, `NonInteractiveShellRunner`, `ScriptShellRunner` all enabled | Check `ApplicationArguments` and runner precedence to see which runner executes |
+| 3.3.x and later in 3.x | Only `NonInteractiveShellRunner` enabled by default | Set `spring.shell.interactive.enabled=true` if a REPL is wanted |
+| 4.x | Runner model chosen at startup | Individual commands are no longer marked with `InteractionMode`; disable interactive to run commands from process arguments |
 
-Spring Shell 4.x thay đổi thêm tên runner tương tác: `SystemShellRunner` dùng Java Console API, còn `JLineShellRunner` dùng JLine khi có dependency tương ứng. `NonInteractiveShellRunner` dành cho script và automation. Khi nâng từ 3.x lên 4.x, hãy xem migration guide và kiểm tra lại cấu hình terminal.
+Spring Shell 4.x also changes interactive runner names: `SystemShellRunner` uses the Java Console API, while `JLineShellRunner` uses JLine when the corresponding dependency is present. `NonInteractiveShellRunner` handles scripts and automation. When upgrading from 3.x to 4.x, consult the migration guide and recheck terminal configuration.
 
-Không lấy hành vi mặc định của Spring Shell 3.1.x áp dụng cho 3.3.x hoặc 4.x. Ghi rõ phiên bản Spring Shell trong tài liệu triển khai và kiểm thử các runner trên phiên bản đang đóng gói.
+Do not apply Spring Shell 3.1.x defaults to 3.3.x or 4.x. Document the exact Spring Shell version in deployment docs and test runners on the packaged version.
 
-## 13. Kiểm thử tương tác và non-interactive
+## 13. Testing interactive and non-interactive modes
 
-Spring Shell 3.1.x cung cấp `spring-shell-test` và `ShellTestClient` để kiểm tra hai loại phiên.
+Spring Shell 3.1.x provides `spring-shell-test` and `ShellTestClient` to test both session types.
 
-Kiểm thử interactive nên xác minh:
+Interactive tests should verify:
 
-- Shell mở được REPL.
-- Prompt xuất hiện.
-- Người dùng có thể gửi command và nhận output.
-- Input nhiều bước hoạt động đúng.
-- Command không yêu cầu console hoạt động khi chạy trong mode khác.
+- The shell opens a REPL.
+- The prompt appears.
+- Users can submit commands and receive output.
+- Multi-step input works properly.
+- Commands not requiring a console still work when run in another mode.
 
-Kiểm thử non-interactive nên xác minh:
+Non-interactive tests should verify:
 
-- Command được nhận từ application arguments.
-- Output đúng định dạng.
-- Command kết thúc mà không chờ bàn phím.
-- Lỗi trả về exit code phù hợp.
-- EOF hoặc stdin rỗng được xử lý rõ ràng.
-- Script chạy theo đúng thứ tự.
+- The command is received from application arguments.
+- Output matches the expected format.
+- The command finishes without waiting for keyboard input.
+- Errors return appropriate exit codes.
+- EOF or empty stdin is handled cleanly.
+- Scripts execute in the proper order.
 
-Ví dụ kiểm thử interactive theo tài liệu Spring Shell 3.1.x:
+Example interactive test from the Spring Shell 3.1.x docs:
 
 ~~~java
 @ShellTest
@@ -668,102 +668,102 @@ class InteractiveShellTests {
 }
 ~~~
 
-`ShellTestClient` cũng cung cấp phiên non-interactive để gửi command arguments và kiểm tra screen/output. Dùng đúng API của phiên bản đang cài vì tên method và test support có thể thay đổi giữa các dòng release.
+`ShellTestClient` also provides non-interactive sessions to send command arguments and inspect screen/output. Use the exact API of your installed version because method names and test support can change across releases.
 
-Ngoài test trong bộ giả lập terminal, nên chạy smoke test thực tế ở môi trường tương ứng: Run/Debug console, terminal tích hợp, CI job và container. Test unit không thể xác nhận runner có được cấp TTY hoặc stdin từ hệ điều hành hay không.
+Beyond tests in the terminal emulator, run real smoke tests in each target environment: Run/Debug console, integrated terminal, CI job, and container. Unit tests cannot verify whether the runner receives a TTY or stdin from the OS.
 
-## 14. Ma trận kiểm chứng theo môi trường
+## 14. Environment verification matrix
 
-| Môi trường | Console API | stdin | Cấu hình/kiểm tra cần làm |
+| Environment | Console API | stdin | Configuration/checks required |
 |---|---|---|---|
-| Terminal local | Thường có | Bàn phím | Chạy interactive runner, kiểm tra JLine |
-| IDE Run console | Có thể `null` | Tùy IDE | Kiểm tra terminal emulation; không phụ thuộc `System.console()` |
-| IDE integrated terminal | Có khả năng có | Bàn phím | Chạy ứng dụng từ terminal tích hợp |
-| CI pipeline | Thường `null` | Pipe, file hoặc EOF | Chạy non-interactive; truyền args/env/file |
-| Docker `-it` | Có khả năng có | Terminal | Dùng cho thao tác thủ công |
-| Docker `-i` | Thường `null` | Giữ stdin mở | Dùng để pipe dữ liệu batch |
-| Docker không có `-i`/`-t` | Thường `null` | Có thể EOF | Dùng command arguments và file |
-| Script runner | Không cần console | File script | Kiểm tra script, thứ tự command và exit status |
+| Local terminal | Usually present | Keyboard | Run interactive runner, verify JLine |
+| IDE Run console | May be `null` | Depends on IDE | Check terminal emulation; do not rely on `System.console()` |
+| IDE integrated terminal | Likely present | Keyboard | Run the application from the integrated terminal |
+| CI pipeline | Usually `null` | Pipe, file, or EOF | Run non-interactive; pass args/env/files |
+| Docker `-it` | Likely present | Terminal | Use for manual interactive operations |
+| Docker `-i` | Usually `null` | Keeps stdin open | Use for piping batch data |
+| Docker without `-i`/`-t` | Usually `null` | May be EOF | Use command arguments and files |
+| Script runner | Console not required | Script file | Check script, command order, and exit status |
 
-Khi xác minh, ghi lại:
+When verifying, record:
 
-1. Phiên bản Spring Shell và Spring Boot.
-2. Cách khởi chạy tiến trình.
-3. Runner nào được bật.
-4. `System.console()` có `null` không.
-5. stdin đến từ bàn phím, pipe, file hay EOF.
-6. Có PTY/TTY hay không.
-7. Command có prompt tương tác không.
-8. Output và exit code có đúng kỳ vọng không.
+1. Spring Shell and Spring Boot versions.
+2. How the process is launched.
+3. Which runner is enabled.
+4. Whether `System.console()` is `null`.
+5. Whether stdin comes from a keyboard, pipe, file, or EOF.
+6. Whether a PTY/TTY is present.
+7. Whether the command uses interactive prompts.
+8. Whether output and exit code match expectations.
 
-## 15. Quy trình chẩn đoán khi ứng dụng không đọc được input
+## 15. Diagnostic workflow when the application cannot read input
 
-Khi ứng dụng hiển thị prompt nhưng không nhận dữ liệu, hoặc chạy trong IDE được nhưng CI bị treo, hãy kiểm tra theo thứ tự:
+When the application shows a prompt but fails to accept input, or works in an IDE yet hangs in CI, check in order:
 
-### Bước 1: Xác định nguồn input dự kiến
+### Step 1: Identify the expected input source
 
-- Nếu là prompt của Spring Shell, kiểm tra interactive runner và terminal/JLine.
-- Nếu là dữ liệu pipe, kiểm tra stdin có được nối vào tiến trình hay không.
-- Nếu là command arguments, kiểm tra cách truyền arguments từ IDE hoặc CI.
-- Nếu là file script, kiểm tra `ScriptShellRunner` hoặc command `script`.
+- If it is a Spring Shell prompt, check the interactive runner and terminal/JLine.
+- If it is piped data, check whether stdin is connected to the process.
+- If it is command arguments, check how arguments are passed by the IDE or CI.
+- If it is a script file, check `ScriptShellRunner` or the `script` command.
 
-### Bước 2: Kiểm tra Java Console API
+### Step 2: Check the Java Console API
 
-Ghi nhận kết quả `System.console()`. Nếu là `null`, không gọi `readLine()` hoặc `readPassword()` trên console.
+Log the result of `System.console()`. If it is `null`, do not call `readLine()` or `readPassword()` on the console.
 
-### Bước 3: Kiểm tra stdin và EOF
+### Step 3: Check stdin and EOF
 
-Nếu dùng stdin, thử gửi một dòng dữ liệu mẫu. Xử lý trường hợp `readLine()` trả `null` và không chờ thêm dữ liệu khi pipe đã kết thúc.
+If using stdin, send a sample line of input. Handle the case where `readLine()` returns `null` and do not wait for more data once the pipe ends.
 
-### Bước 4: Kiểm tra runner của Spring Shell
+### Step 4: Check Spring Shell runners
 
-Xem các property `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled` và `spring.shell.script.enabled`. Xác minh default theo phiên bản: 3.1–3.2 khác 3.3 trở lên.
+Inspect `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled`, and `spring.shell.script.enabled`. Verify version-specific defaults: 3.1–3.2 differs from 3.3+.
 
-### Bước 5: Kiểm tra TTY/PTY của môi trường
+### Step 5: Check the environment's TTY/PTY
 
-Với Docker, xác minh `-i` và `-t` có được bật đúng mục tiêu không. Với CI, xác minh job có cấp pseudo-terminal hay không; nếu không, thiết kế job không yêu cầu prompt.
+For Docker, confirm `-i` and `-t` are enabled appropriately for the goal. For CI, verify whether the job allocates a pseudo-terminal; if not, design the job without prompts.
 
-### Bước 6: Loại bỏ reader cạnh tranh
+### Step 6: Remove competing readers
 
-Tìm trong command method các chỗ tạo `Scanner(System.in)`, `BufferedReader(System.in)` hoặc gọi `System.console()`. Nếu JLine đang sở hữu input, chuyển dữ liệu thành option hoặc dùng API tương tác của shell.
+Search command methods for places creating `Scanner(System.in)`, `BufferedReader(System.in)`, or calling `System.console()`. If JLine owns input, convert inputs to options or use the shell's interactive API.
 
-### Bước 7: Kiểm tra output và tiến trình kết thúc
+### Step 7: Check output and process termination
 
-Đảm bảo log không trộn vào stdout, command có exit status rõ ràng và application context không bị thread nền giữ lại ngoài ý muốn.
+Ensure logs are not mixed into stdout, commands return a clear exit status, and the application context is not kept alive unintentionally by background threads.
 
-## 16. Các lỗi thường gặp
+## 16. Common issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `System.console()` là `null` trong IDE | IDE capture output hoặc không cấp console device | Dùng terminal tích hợp hoặc không phụ thuộc Java Console API |
-| Command bị `NullPointerException` khi đọc console | Gọi `readLine()` khi console là `null` | Kiểm tra console trước khi đọc |
-| Pipeline bị treo | Command đang chờ input tương tác | Truyền arguments, environment hoặc file |
-| `System.in` đọc được trong container nhưng console là `null` | Có stdin nhưng không có PTY | Dùng stdin cho batch input; không gọi Console API |
-| Spring Shell không mở prompt sau nâng cấp | Spring Shell 3.3 chỉ bật non-interactive runner mặc định | Bật `spring.shell.interactive.enabled=true` |
-| Nhấn phím trong REPL không phản hồi | JLine không nhận terminal phù hợp hoặc reader khác đang tiêu thụ stdin | Kiểm tra terminal và loại bỏ reader cạnh tranh |
-| Password hiển thị trên log | Đọc bằng `readLine()` hoặc stdin không có TTY echo control | Dùng secure prompt trong terminal hoặc secret injection |
-| Output JSON bị lẫn log | Spring Boot logging ghi vào console | Chuyển log sang file/stderr và giữ stdout sạch |
-| Container không nhận bàn phím | Không giữ stdin mở | Dùng `-i`; nếu cần terminal thì thêm `-t` |
-| Command hoàn tất nhưng JVM không thoát | Thread nền còn sống | Kiểm tra lifecycle và cân nhắc `spring.shell.context.close` |
+| `System.console()` is `null` in IDE | IDE captures output or does not attach a console device | Use the integrated terminal or avoid relying on the Java Console API |
+| Command throws `NullPointerException` reading console | Calling `readLine()` when console is `null` | Check `console != null` before reading |
+| Pipeline hangs | Command is waiting for interactive input | Pass arguments, environment variables, or files |
+| `System.in` works in container yet console is `null` | Stdin is open without a PTY | Use stdin for batch input; do not call the Console API |
+| Spring Shell does not open prompt after upgrade | Spring Shell 3.3 enables only the non-interactive runner by default | Set `spring.shell.interactive.enabled=true` |
+| Keystrokes in REPL do not respond | JLine lacks a suitable terminal or another reader is consuming stdin | Inspect terminal setup and remove competing readers |
+| Password echoes in logs | Read via `readLine()` or stdin without TTY echo control | Use secure terminal prompt or secret injection |
+| JSON output contains log lines | Spring Boot logging writes to console | Redirect logs to a file/stderr and keep stdout clean |
+| Container ignores keyboard input | Stdin not kept open | Use `-i`; add `-t` if an interactive terminal is needed |
+| Command completes yet JVM does not exit | Background threads remain alive | Inspect thread lifecycle and consider `spring.shell.context.close` |
 
-## 17. Bài thực hành: chạy cùng command trong ba môi trường
+## 17. Hands-on exercise: running the same command in three environments
 
-Tạo command `project import` nhận option `--file` và một command `project import-from-stdin` đọc dữ liệu từ stdin trong chế độ batch.
+Create a `project import` command accepting a `--file` option and a `project import-from-stdin` command reading data from stdin in batch mode.
 
-Yêu cầu:
+Requirements:
 
-1. Chạy ứng dụng trong terminal local và xác nhận REPL hoạt động.
-2. Chạy từ IDE Run console, ghi nhận `System.console()` có thể khác terminal local.
-3. Chạy từ IDE integrated terminal và so sánh kết quả.
-4. Chạy `project import --file projects.csv` bằng non-interactive runner.
-5. Pipe một dòng dữ liệu vào `project import-from-stdin`.
-6. Chạy command trong Docker với `-it`.
-7. Chạy command trong Docker với `-i` nhưng không `-t`.
-8. Chạy cùng command trong CI job không có TTY.
-9. Xác minh không có command nào chờ input vô hạn trong pipeline.
-10. So sánh stdout, stderr, log và exit code.
+1. Run the application in a local terminal and verify the REPL works.
+2. Run from the IDE Run console, noting that `System.console()` may differ from the local terminal.
+3. Run from the IDE integrated terminal and compare results.
+4. Run `project import --file projects.csv` using the non-interactive runner.
+5. Pipe a line of data into `project import-from-stdin`.
+6. Run the command in Docker with `-it`.
+7. Run the command in Docker with `-i` but without `-t`.
+8. Run the same command in a CI job without a TTY.
+9. Verify that no command waits indefinitely for input in the pipeline.
+10. Compare stdout, stderr, logs, and exit code.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -jar customer-cli.jar project import --file projects.csv
@@ -777,34 +777,34 @@ docker run --rm customer-cli:latest \
   project import --file /workspace/projects.csv
 ~~~
 
-Ghi lại môi trường, runner, console availability, nguồn stdin và kết quả. Mục tiêu là làm cho command có thể vận hành ổn định cả khi có người nhập trực tiếp và khi chạy tự động.
+Record the environment, runner, console availability, stdin source, and results. The goal is to make the command operate reliably both when a human enters input directly and when run automatically.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-deployment checklist
 
-- [ ] Đã phân biệt Java Console API, standard input và Spring Shell execution mode.
-- [ ] Không giả định `System.console()` luôn tồn tại.
-- [ ] Đã xử lý trường hợp `System.console()` trả `null`.
-- [ ] Đã xử lý EOF khi đọc console hoặc stdin.
-- [ ] Không tạo reader cạnh tranh với JLine trong REPL.
-- [ ] Đã xác định runner phù hợp: interactive, non-interactive hoặc script.
-- [ ] Đã kiểm tra default runner theo phiên bản Spring Shell.
-- [ ] Đã truyền dữ liệu qua arguments, environment hoặc file trong CI.
-- [ ] Đã cấu hình Docker `-i` và `-t` theo nhu cầu thực tế.
-- [ ] Không yêu cầu nhập password hoặc xác nhận thủ công trong pipeline.
-- [ ] Đã tách stdout, stderr và log.
-- [ ] Đã kiểm tra exit code và thời điểm đóng ApplicationContext.
-- [ ] Đã kiểm thử interactive và non-interactive bằng test support.
-- [ ] Đã smoke test trong IDE, CI và container mục tiêu.
+- [ ] Distinguished Java Console API, standard input, and Spring Shell execution mode.
+- [ ] Did not assume `System.console()` is always present.
+- [ ] Handled the case where `System.console()` returns `null`.
+- [ ] Handled EOF when reading console or stdin.
+- [ ] Avoided creating readers competing with JLine in the REPL.
+- [ ] Identified the right runner: interactive, non-interactive, or script.
+- [ ] Checked runner defaults for the exact Spring Shell version.
+- [ ] Passed data via arguments, environment variables, or files in CI.
+- [ ] Configured Docker `-i` and `-t` according to actual needs.
+- [ ] Avoided requiring password entry or manual confirmation in pipelines.
+- [ ] Separated stdout, stderr, and logs.
+- [ ] Verified exit codes and when ApplicationContext closes.
+- [ ] Tested interactive and non-interactive modes with test support.
+- [ ] Smoke-tested in the target IDE, CI, and container.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Khả năng đọc từ console phụ thuộc cách JVM và tiến trình được khởi chạy. `System.console()` chỉ có khi JVM được gắn với console device; `System.in` có thể tiếp tục nhận dữ liệu từ pipe hoặc file dù Java Console API không tồn tại. Spring Shell lại có execution mode riêng, được điều khiển bởi các `ShellRunner` và cấu hình theo phiên bản.
+Console readability depends on how the JVM and process are launched. `System.console()` is only available when the JVM is attached to a console device; `System.in` can still receive data from pipes or files even when the Java Console API is absent. Spring Shell has its own execution modes controlled by `ShellRunner` implementations and version-specific configuration.
 
-Trong IDE, hãy xác minh terminal integration và runner. Trong pipeline, truyền input bằng command arguments, environment hoặc file và tránh chờ người dùng. Trong container, dùng `-it` cho phiên tương tác, `-i` cho stdin dạng pipe và bỏ TTY khi chạy batch. Khi Spring Shell đang dùng JLine, để shell quản lý input của REPL thay vì tạo thêm reader trên `System.in`.
+In an IDE, verify terminal integration and runner configuration. In pipelines, pass input via command arguments, environment variables, or files and avoid waiting on user prompts. In containers, use `-it` for interactive sessions, `-i` for piped stdin, and omit TTY allocation for batch jobs. When Spring Shell uses JLine, let the shell manage REPL input rather than creating additional readers on `System.in`.
 
-Thiết kế command nhận dữ liệu rõ ràng, xử lý EOF, tách log khỏi output và kiểm thử từng execution mode sẽ giúp cùng một ứng dụng chạy ổn định trong môi trường phát triển, tự động hóa và triển khai.
+Designing commands with explicit data inputs, handling EOF, separating logs from output, and testing each execution mode will keep the same application running reliably across development, automation, and deployment environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference: Execution and Shell Runners](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1.6 Reference: Testing](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
@@ -818,4 +818,3 @@ Thiết kế command nhận dữ liệu rõ ràng, xử lý EOF, tách log khỏ
 - [Java 17 API: `java.io.Console`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html)
 - [Java 17 API: `System.in`, `System.out`, and `System.err`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html)
 - [Docker Docs: `docker run`, stdin and TTY options](https://docs.docker.com/reference/cli/docker/container/run/)
-

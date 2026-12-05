@@ -1,62 +1,62 @@
-# Tự động kích hoạt làm mới từ webhook của kho Git
+# Automatically Triggering Refresh from a Git Repository Webhook
 
-Bài thực hành này xây dựng một luồng hoàn chỉnh: thay đổi file cấu hình trong Git, Git provider gửi webhook đến Spring Cloud Config Server, Config Server xác thực và nhận diện file thay đổi, sau đó thông báo refresh qua Spring Cloud Bus hoặc HTTP notifier tùy cấu hình để các Config Client tải lại cấu hình. Bạn sẽ kiểm tra từng chặng bằng Environment API, log, Bus trace và giá trị mà ứng dụng đang phục vụ.
+This lab builds a complete end-to-end flow: modify a configuration file in Git, have the Git provider send a webhook to Spring Cloud Config Server, have Config Server authenticate and detect the changed files, and then notify Config Clients to reload configuration via Spring Cloud Bus or the HTTP notifier depending on configuration. You will verify every stage using the Environment API, logs, Bus traces, and the values served by the applications.
 
-Dự án mô phỏng hai dịch vụ Spring Boot dùng chung một kho cấu hình. **catalog-service** có cấu hình riêng theo profile **prod**; **inventory-service** dùng một bộ thuộc tính riêng. Khi thay đổi file của Catalog, chỉ client tương ứng cần refresh. Khi thay đổi **application.yml**, mọi client nhận cấu hình chung có thể cần refresh.
+The project simulates two Spring Boot services sharing a configuration repository. **catalog-service** has its own configuration for the **prod** profile; **inventory-service** uses a separate set of properties. When a Catalog file changes, only the corresponding client needs to refresh. When **application.yml** changes, every client receiving shared configuration may need to refresh.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo Git repository chứa cấu hình chung và cấu hình riêng theo application/profile.
-- Chạy Config Server dùng Git backend và Spring Cloud Bus.
-- Chạy Config Client có **spring-cloud-starter-bus-amqp**.
-- Cấu hình webhook push từ Git provider đến endpoint **/monitor**.
-- Bảo vệ webhook bằng secret và chữ ký HMAC.
-- Theo dõi event refresh từ Config Server đến các client.
-- Xác minh client đã nạp revision mới bằng API của ứng dụng.
-- Chẩn đoán webhook được nhận nhưng cấu hình vẫn cũ.
-- Quay lại revision cấu hình đã biết khi phát hành có lỗi.
+- Create a Git repository containing shared configuration and per-application/profile configuration.
+- Run a Config Server using a Git backend and Spring Cloud Bus.
+- Run Config Clients with **spring-cloud-starter-bus-amqp**.
+- Configure a push webhook from the Git provider to the **/monitor** endpoint.
+- Secure the webhook with a secret and HMAC signature.
+- Trace refresh events from Config Server to the clients.
+- Verify that clients loaded the new revision via application APIs.
+- Diagnose cases where a webhook is received but configuration remains stale.
+- Roll back to a known configuration revision when a release fails.
 
-## 1. Kiến trúc phòng lab
+## 1. Lab Architecture
 
-Luồng thực hành:
+Lab flow:
 
 ```mermaid
 flowchart LR
     G[Git repository] -->|push event| W[Git webhook]
     W -->|HTTPS POST /monitor| C[Config Server]
     C -->|fetch Git revision| G
-    C -->|Bus notifier khi Bus active| B[(RabbitMQ)]
+    C -->|Bus notifier when Bus active| B[(RabbitMQ)]
     B --> A[Catalog Config Client]
     B --> I[Inventory Config Client]
-    C -->|HTTP notifier khi Bus absent/disabled tại Config Server| D[DiscoveryClient]
+    C -->|HTTP notifier when Bus absent/disabled on Config Server| D[DiscoveryClient]
     D -->|POST /actuator/refresh| A
     D -->|POST /actuator/refresh| I
-    A -->|GET /api/config| U[Người kiểm tra]
+    A -->|GET /api/config| U[Verifier]
     I -->|GET /api/config| U
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Git repository | Nguồn cấu hình có version control, commit và tag. |
-| Config Server | Đọc Git backend, cung cấp Environment API và nhận webhook tại **/monitor**. |
-| Git provider | Gửi webhook cho push event; nếu chỉ xử lý một branch, lọc riêng trường `ref` trong payload. |
-| RabbitMQ | Chuyển tiếp sự kiện Spring Cloud Bus giữa các ứng dụng. |
-| Config Client | Tải cấu hình từ Config Server và làm mới Environment/bean khi nhận event. |
-| Actuator và log | Cung cấp health, trạng thái refresh và bằng chứng chẩn đoán. |
+| Git repository | Version-controlled configuration source with commits and tags. |
+| Config Server | Reads the Git backend, provides the Environment API, and receives webhooks at **/monitor**. |
+| Git provider | Sends webhooks for push events; if handling only one branch, filter the `ref` field in the payload. |
+| RabbitMQ | Relays Spring Cloud Bus events between applications. |
+| Config Client | Loads configuration from Config Server and refreshes its Environment/beans when an event arrives. |
+| Actuator and logs | Provide health, refresh status, and diagnostic evidence. |
 
-**Điều kiện quan trọng:** **spring-cloud-config-monitor** phải có trên Config Server. Với luồng Bus của lab này, Spring Cloud Bus phải được bật ở cả Config Server và từng Config Client. Nếu Bus chỉ hoạt động ở Config Server nhưng một client thiếu Bus starter, client đó sẽ không nhận **RefreshRemoteApplicationEvent**; Config Server không tự chuyển riêng client đó sang HTTP notifier.
+**Important prerequisite:** **spring-cloud-config-monitor** must be present on Config Server. For the Bus flow in this lab, Spring Cloud Bus must be enabled on both Config Server and every Config Client. If Bus is active only on Config Server while a client lacks the Bus starter, that client will not receive **RefreshRemoteApplicationEvent**; Config Server does not automatically fall back to the HTTP notifier for that individual client.
 
-### HTTP notifier trong Spring Cloud Config 5.1
+### HTTP Notifier in Spring Cloud Config 5.1
 
-Spring Cloud Config 5.1 có thêm **HTTP property path notifier** như một lựa chọn thay cho Bus. Khi Bus không có hoặc bị tắt ở Config Server, HTTP notifier có thể được auto-configure nếu ứng dụng có một **DiscoveryClient** và `RestClient.Builder`. Nó dùng DiscoveryClient tìm các instance của những application bị ảnh hưởng, rồi gửi HTTP `POST` đến refresh endpoint của từng instance.
+Spring Cloud Config 5.1 adds an **HTTP property path notifier** as an alternative to Bus. When Bus is absent or disabled on Config Server, the HTTP notifier can be auto-configured if the application has a **DiscoveryClient** and a `RestClient.Builder`. It uses `DiscoveryClient` to locate instances of affected applications and sends an HTTP `POST` to each instance's refresh endpoint.
 
-Khi Bus có mặt và được bật ở Config Server, Bus notifier được ưu tiên. Không xem HTTP notifier là fallback theo từng client: nếu Config Server vẫn đang dùng Bus nhưng một Config Client không tham gia Bus, instance đó sẽ bỏ lỡ event. Để dùng HTTP path, hãy chọn nó ở phía Config Server (Bus không có hoặc đặt `spring.cloud.bus.enabled=false`) và bảo đảm các ứng dụng đăng ký trong service discovery, đồng thời expose endpoint refresh tương ứng.
+When Bus is present and enabled on Config Server, the Bus notifier takes precedence. Do not treat the HTTP notifier as a per-client fallback: if Config Server still uses Bus while one Config Client does not participate in Bus, that instance will miss the event. To use the HTTP path, select it on the Config Server side (omit Bus or set `spring.cloud.bus.enabled=false`), ensure applications register with service discovery, and expose the corresponding refresh endpoints.
 
-HTTP notifier mặc định gọi **`/actuator/refresh`**. Có thể cấu hình endpoint theo application:
+The HTTP notifier calls **`/actuator/refresh`** by default. Per-application endpoints can be configured:
 
 ```yaml
 spring:
@@ -70,32 +70,32 @@ spring:
               inventory-service: /actuator/custom-refresh
 ```
 
-Hoặc đặt metadata **`refresh-endpoint`** trên từng `ServiceInstance`. Cấu hình endpoint theo application có độ ưu tiên cao hơn metadata; nếu cả hai đều không có, notifier dùng `/actuator/refresh`. Client đích phải expose endpoint đã chọn và bảo vệ nó bằng authentication/network policy. Lab hiện tại dùng Bus AMQP ở server và clients, vì vậy HTTP notifier là phương án triển khai thay thế, không phải một bước đã được chạy trong lab. Tham khảo [HTTP Property Path Notifications](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
+Or set **`refresh-endpoint`** metadata on each `ServiceInstance`. Per-application endpoint configuration takes precedence over metadata; if neither is set, the notifier uses `/actuator/refresh`. Target clients must expose the chosen endpoint and protect it with authentication and network policies. This lab uses the AMQP Bus on the server and clients, so the HTTP notifier is an alternative deployment option rather than a step executed in this lab. See [HTTP Property Path Notifications](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Preparation
 
-Cần có:
+Prerequisites:
 
-- JDK và Maven tương thích với phiên bản Spring Boot được chọn.
+- JDK and Maven compatible with the chosen Spring Boot version.
 - Git.
-- Một Git repository mà Config Server có thể đọc.
+- A Git repository readable by Config Server.
 - RabbitMQ.
-- Một địa chỉ HTTPS công khai trỏ đến Config Server để Git provider gửi webhook. Khi chạy trên máy local, dùng tunnel HTTPS có kiểm soát hoặc triển khai Config Server ở môi trường staging.
-- Tài khoản Git provider có quyền cấu hình webhook.
+- A public HTTPS address pointing to Config Server so the Git provider can deliver webhooks. When running locally, use a controlled HTTPS tunnel or deploy Config Server in a staging environment.
+- A Git provider account with permission to configure webhooks.
 
-### Chọn phiên bản Spring Boot và Spring Cloud
+### Choose Spring Boot and Spring Cloud Versions
 
-Dùng Spring Cloud BOM tương thích với Spring Boot release đang chọn. Không chọn ngẫu nhiên phiên bản **spring-cloud-*** riêng lẻ. Tài liệu Spring Cloud có bảng tương thích giữa release train và Spring Boot; hãy chốt một cặp phiên bản đã được hỗ trợ rồi dùng xuyên suốt Config Server và Config Client.
+Use a Spring Cloud BOM compatible with the selected Spring Boot release. Do not pick arbitrary individual **spring-cloud-*** versions. Spring Cloud documentation provides a compatibility table between release trains and Spring Boot; lock in a supported pair and use it consistently across Config Server and Config Clients.
 
-Vì project mở endpoint webhook **`/monitor`**, hãy pin Spring Cloud Config **5.1.0** cùng Spring Boot tương thích. Nếu phải dùng nhánh cũ, tối thiểu phải ở bản đã vá: **5.0.5**, **4.3.5**, **4.2.9** hoặc **3.1.15** (một số bản 4.x/3.x chỉ có qua Enterprise Support). Các bản bị ảnh hưởng bởi **CVE-2026-47837** không xác thực webhook ở `/monitor`; chỉ cấu hình `webhook-secret` không thể bảo vệ chúng vì code của các bản đó chưa kiểm tra chữ ký. Kiểm tra version thực tế trong dependency tree trước khi mở endpoint:
+Because this project exposes the **`/monitor`** webhook endpoint, pin Spring Cloud Config **5.1.0** with a compatible Spring Boot version. If you must use an older branch, use at least the patched releases: **5.0.5**, **4.3.5**, **4.2.9**, or **3.1.15** (some 4.x/3.x releases are available only through Enterprise Support). Versions affected by **CVE-2026-47837** do not validate webhooks on `/monitor`; setting `webhook-secret` alone does not protect them because their code does not verify signatures. Check the actual version in the dependency tree before exposing the endpoint:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.cloud:spring-cloud-config-monitor
 ```
 
-Tham khảo [Spring Security Advisory CVE-2026-47837](https://spring.io/security/cve-2026-47837).
+See [Spring Security Advisory CVE-2026-47837](https://spring.io/security/cve-2026-47837).
 
-Ví dụ cấu trúc Maven rút gọn:
+Shortened Maven structure example:
 
 ```xml
 <dependencyManagement>
@@ -111,13 +111,13 @@ Ví dụ cấu trúc Maven rút gọn:
 </dependencyManagement>
 ```
 
-**SPRING_CLOUD_VERSION** là phiên bản release train đã chọn theo ma trận tương thích. Spring Boot parent hoặc Spring Boot BOM được quản lý riêng theo phiên bản dự án.
+**SPRING_CLOUD_VERSION** is the release train version chosen from the compatibility matrix. The Spring Boot parent or Spring Boot BOM is managed separately per project version.
 
-## 3. Tạo Git repository cấu hình
+## 3. Create the Git Configuration Repository
 
-Tạo repository tên **platform-config**. Dùng branch **main** cho lab; trong production, nên phát hành bằng tag hoặc commit SHA đã được phê duyệt để có thể tái hiện cấu hình.
+Create a repository named **platform-config**. Use the **main** branch for the lab; in production, release via approved tags or commit SHAs so configurations remain reproducible.
 
-Cấu trúc ban đầu:
+Initial structure:
 
 ```text
 platform-config/
@@ -127,7 +127,7 @@ platform-config/
 └── inventory-service.yml
 ```
 
-### File cấu hình chung
+### Shared Configuration File
 
 **application.yml**:
 
@@ -141,9 +141,9 @@ catalog:
     checkout-enabled: false
 ```
 
-File này cung cấp giá trị mặc định chung. Một thay đổi ở **application.yml** có thể ảnh hưởng nhiều application, vì vậy webhook cho file này thường dẫn đến refresh diện rộng.
+This file provides shared defaults. A change in **application.yml** can affect multiple applications, so webhooks for this file often trigger a broad refresh.
 
-### Cấu hình mặc định của Catalog
+### Default Catalog Configuration
 
 **catalog-service.yml**:
 
@@ -155,7 +155,7 @@ catalog:
     checkout-enabled: false
 ```
 
-### Cấu hình production của Catalog
+### Production Catalog Configuration
 
 **catalog-service-prod.yml**:
 
@@ -167,7 +167,7 @@ catalog:
     checkout-enabled: true
 ```
 
-### Cấu hình Inventory
+### Inventory Configuration
 
 **inventory-service.yml**:
 
@@ -177,7 +177,7 @@ inventory:
   release-id: "inventory-v1"
 ```
 
-Commit và push các file:
+Commit and push the files:
 
 ```bash
 git add application.yml catalog-service.yml catalog-service-prod.yml inventory-service.yml
@@ -185,15 +185,15 @@ git commit -m "config: add initial service configuration"
 git push origin main
 ```
 
-Ghi lại commit SHA. Config Server sẽ dùng branch **main** trong lab. Khi kiểm tra release production, hãy ghi cả label và revision thực tế.
+Record the commit SHA. Config Server will use the **main** branch in this lab. When verifying production releases, record both the label and the actual revision.
 
-## 4. Tạo ứng dụng Config Server
+## 4. Create the Config Server Application
 
-Tạo một Spring Boot project tên **config-server**.
+Create a Spring Boot project named **config-server**.
 
 ### Dependencies
 
-Thêm các dependency sau vào **pom.xml**:
+Add the following dependencies to **pom.xml**:
 
 ```xml
 <dependencies>
@@ -219,9 +219,9 @@ Thêm các dependency sau vào **pom.xml**:
 </dependencies>
 ```
 
-**spring-cloud-config-server** cung cấp Config Server; **spring-cloud-config-monitor** bổ sung webhook monitor; **spring-cloud-starter-bus-amqp** kích hoạt Bus qua RabbitMQ.
+**spring-cloud-config-server** provides Config Server; **spring-cloud-config-monitor** adds the webhook monitor; **spring-cloud-starter-bus-amqp** enables Bus over RabbitMQ.
 
-### Main class
+### Main Class
 
 ```java
 package com.example.configserver;
@@ -240,7 +240,7 @@ public class ConfigServerApplication {
 }
 ```
 
-### Cấu hình application.yml
+### Configure `application.yml`
 
 ```yaml
 server:
@@ -290,20 +290,20 @@ management:
         enabled: true
 ```
 
-Thay các biến môi trường bằng giá trị phù hợp:
+Substitute appropriate values for the environment variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| **CONFIG_REPO_URI** | URL clone Git mà Config Server dùng để fetch repository. |
-| **CONFIG_REPO_USERNAME** | Username nếu repository private dùng HTTPS authentication. |
-| **CONFIG_REPO_TOKEN** | Token đọc repository; không ghi vào Git. |
-| **GITHUB_WEBHOOK_SECRET** | Secret dùng để xác minh webhook GitHub. |
-| **RABBITMQ_HOST** | Host broker; mặc định **localhost** cho ứng dụng chạy trên máy host. |
-| **RABBITMQ_USERNAME / RABBITMQ_PASSWORD** | Tài khoản broker dành riêng cho lab. |
+| **CONFIG_REPO_URI** | Git clone URL Config Server uses to fetch the repository. |
+| **CONFIG_REPO_USERNAME** | Username if a private repository uses HTTPS authentication. |
+| **CONFIG_REPO_TOKEN** | Repository read token; never commit to Git. |
+| **GITHUB_WEBHOOK_SECRET** | Secret used to verify GitHub webhooks. |
+| **RABBITMQ_HOST** | Broker host; defaults to **localhost** for applications running on the host machine. |
+| **RABBITMQ_USERNAME / RABBITMQ_PASSWORD** | Broker credentials dedicated to the lab. |
 
-Với repository public, có thể bỏ username/token nếu backend cho phép clone không xác thực. Với repository private, dùng token chỉ có quyền đọc cần thiết. Không nhúng credential vào **CONFIG_REPO_URI** vì URI có thể xuất hiện trong log.
+For public repositories, you can omit username/token if the backend permits unauthenticated cloning. For private repositories, use a token with only the required read scope. Never embed credentials inside **CONFIG_REPO_URI**, as the URI may appear in logs.
 
-Thiết lập các biến lab trước khi chạy Config Server. Thay URL bằng URL clone thật của repository và tạo một webhook secret riêng:
+Set the lab variables before starting Config Server. Replace the URL with the actual clone URL of your repository and generate a dedicated webhook secret:
 
 ```bash
 export CONFIG_REPO_URI="https://github.com/<owner>/platform-config.git"
@@ -312,7 +312,7 @@ export RABBITMQ_USERNAME="configbus"
 export RABBITMQ_PASSWORD="local-only-password"
 ```
 
-Trong PowerShell, dùng cú pháp tương đương:
+In PowerShell, use the equivalent syntax:
 
 ```powershell
 $env:CONFIG_REPO_URI = "https://github.com/<owner>/platform-config.git"
@@ -321,22 +321,22 @@ $env:RABBITMQ_USERNAME = "configbus"
 $env:RABBITMQ_PASSWORD = "local-only-password"
 ```
 
-Nếu repository private, thiết lập thêm **CONFIG_REPO_USERNAME** và **CONFIG_REPO_TOKEN**. Giá trị mẫu chỉ dùng trong lab local; trong môi trường dùng chung, cấp các secret từ secret manager thay vì lưu trong shell profile hoặc file cấu hình.
+If the repository is private, also set **CONFIG_REPO_USERNAME** and **CONFIG_REPO_TOKEN**. Sample values are for local lab use only; in shared environments, supply secrets from a secret manager instead of storing them in shell profiles or config files.
 
-**refresh-rate: 10** giúp lab có khoảng fetch ngắn. Khi webhook chứa repository URL khớp với URL Git backend, Config Server sẽ làm hết hạn refresh interval của repository trước khi thông báo ứng dụng. Nếu payload không nhận diện được repository, ứng dụng vẫn có thể được thông báo nhưng repository có thể tiếp tục dùng clone cũ cho đến lần refresh kế tiếp. Tham khảo [cơ chế nhận diện repository trong webhook](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
+**refresh-rate: 10** gives the lab a short fetch interval. When a webhook contains a repository URL matching the Git backend URL, Config Server expires the repository's refresh interval before notifying applications. If the payload does not match the repository, applications may still be notified, but the repository may continue serving the stale clone until the next refresh interval. See [repository matching in webhooks](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
 
-Việc nhận diện repository so sánh **host và repository path**. So sánh không phụ thuộc protocol, credential, SSH username hoặc port; host/path được so sánh không phân biệt hoa thường, chuẩn hóa slash ở đầu/cuối và hậu tố **`.git`**. Vì vậy webhook GitHub có thể gửi `clone_url` dạng HTTPS trong khi Config Server clone cùng repository bằng SSH:
+Repository matching compares **host and repository path**. The comparison ignores protocol, credentials, SSH username, and port; host and path are compared case-insensitively with leading/trailing slashes and the **`.git`** suffix normalized. Thus a GitHub webhook can send an HTTPS `clone_url` while Config Server clones the same repository over SSH:
 
-| Nguồn | Repository URL |
+| Source | Repository URL |
 |---|---|
 | GitHub webhook `clone_url` | `https://github.com/acme/platform-config.git` |
 | Config Server `spring.cloud.config.server.git.uri` | `ssh://git@github.com:2222/acme/platform-config.git` |
 
-Hai URL trên vẫn nhận diện cùng repository vì host là `github.com` và path là `acme/platform-config`. Nếu host hoặc repository path khác, Config Server có thể không expire refresh interval: webhook vẫn có thể xác định application cần thông báo, nhưng lần client đọc cấu hình tiếp theo có thể lấy clone cũ. Khi đó hãy kiểm tra payload `clone_url`/`ssh_url`, Git URI và trường `version` từ Environment API.
+Both URLs still match the same repository because the host is `github.com` and the path is `acme/platform-config`. If the host or repository path differs, Config Server may fail to expire the refresh interval: the webhook may still identify which applications to notify, yet the next client configuration read could serve a stale clone. In that case, inspect the payload's `clone_url`/`ssh_url`, the Git URI, and the `version` field from the Environment API.
 
-## 5. Khởi chạy RabbitMQ
+## 5. Start RabbitMQ
 
-Tạo file **compose.yaml** cho broker dùng trong lab:
+Create a **compose.yaml** file for the lab broker:
 
 ```yaml
 services:
@@ -356,18 +356,18 @@ services:
       retries: 10
 ```
 
-Khởi động:
+Start it:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-RabbitMQ management UI của lab có thể truy cập ở **http://localhost:15672**. Chỉ dùng tài khoản và mật khẩu ví dụ trong môi trường local cô lập; thay bằng secret riêng trong staging/production. Không public cổng management ra Internet.
+The lab's RabbitMQ management UI is accessible at **http://localhost:15672**. Use the sample username and password only in an isolated local environment; replace them with dedicated secrets in staging/production. Never expose the management port to the public Internet.
 
-## 6. Tạo Config Client
+## 6. Create the Config Client
 
-Tạo project **catalog-service**.
+Create a project named **catalog-service**.
 
 ### Dependencies
 
@@ -395,11 +395,11 @@ Tạo project **catalog-service**.
 </dependencies>
 ```
 
-Bus starter ở client là bắt buộc để client tham gia broker và nhận **RefreshRemoteApplicationEvent**.
+The Bus starter on the client is required so the client joins the broker and receives **RefreshRemoteApplicationEvent**.
 
-### Cấu hình Config Data
+### Configure Config Data
 
-**application.yml** của Catalog:
+Catalog's **application.yml**:
 
 ```yaml
 server:
@@ -436,9 +436,9 @@ management:
         include: health,info,refresh,bustrace
 ```
 
-Import không có tiền tố **optional:** để Config Server là nguồn cấu hình bắt buộc trong lab. Nếu Config Server không truy cập được, ứng dụng sẽ báo lỗi khởi động thay vì âm thầm chạy với giá trị local thiếu. **spring.cloud.config.label** ghim label mà client yêu cầu; lab dùng **main**, còn release production nên dùng tag/commit đã được kiểm soát.
+The import omits the **optional:** prefix so Config Server is a mandatory configuration source in the lab. If Config Server is unreachable, the application fails startup rather than silently running with incomplete local values. **spring.cloud.config.label** pins the label the client requests; the lab uses **main**, while production releases should use controlled tags/commits.
 
-### Bean đọc cấu hình và hỗ trợ refresh
+### Bean Reading Configuration and Supporting Refresh
 
 ```java
 package com.example.catalog;
@@ -474,9 +474,9 @@ public class CatalogSettings {
 }
 ```
 
-**@RefreshScope** cho phép bean được tạo lại khi refresh scope bị làm mới. Controller giữ proxy của bean và đọc giá trị mới sau khi scope được refresh.
+**@RefreshScope** allows the bean to be recreated when the refresh scope is invalidated. The controller holds a proxy to the bean and reads the updated values after the scope is refreshed.
 
-### Endpoint để quan sát cấu hình
+### Endpoint to Observe Configuration
 
 ```java
 package com.example.catalog;
@@ -523,11 +523,11 @@ public class CatalogApplication {
 }
 ```
 
-Endpoint **/api/config** chỉ phục vụ kiểm tra lab. Không tạo endpoint công khai trả toàn bộ Environment hoặc các property có thể chứa secret.
+The **/api/config** endpoint is solely for lab verification. Never create public endpoints returning the full Environment or properties that could contain secrets.
 
-## 7. Tạo Config Client thứ hai để kiểm tra định tuyến
+## 7. Create a Second Config Client to Verify Routing
 
-Tạo project **inventory-service** từ cùng cấu trúc client. Thay các giá trị:
+Create an **inventory-service** project using the same client structure. Update the settings:
 
 ```yaml
 server:
@@ -557,9 +557,9 @@ management:
         include: health,info,refresh,bustrace
 ```
 
-Endpoint của Inventory có thể trả về **inventory.message** và **inventory.release-id**. Hai ứng dụng phải dùng cùng broker nhưng có **spring.application.name** khác nhau. Nếu chạy nhiều instance của cùng application, cần để Bus ID của mỗi instance là duy nhất; mặc định thường kết hợp application name với port hoặc instance index.
+Inventory's endpoint can return **inventory.message** and **inventory.release-id**. Both applications must share the same broker while having different **spring.application.name** values. If running multiple instances of the same application, ensure each instance's Bus ID is unique; by default it usually combines the application name with the port or instance index.
 
-Để Inventory có endpoint quan sát tương đương, tạo bean và controller sau:
+To give Inventory an equivalent observation endpoint, create the following bean and controller:
 
 ```java
 package com.example.inventory;
@@ -610,16 +610,16 @@ class InventoryConfigViewController {
 }
 ```
 
-## 8. Khởi động theo đúng thứ tự
+## 8. Start in the Right Order
 
-Khởi động broker trước, sau đó Config Server, rồi các client:
+Start the broker first, then Config Server, then the clients:
 
-1. RabbitMQ phải healthy.
-2. Config Server clone được Git repository và kết nối được RabbitMQ.
-3. Config Client lấy được Environment từ Config Server và kết nối broker.
-4. Kiểm tra health trước khi cấu hình webhook.
+1. RabbitMQ must be healthy.
+2. Config Server clones the Git repository and connects to RabbitMQ.
+3. Config Clients fetch their Environment from Config Server and connect to the broker.
+4. Check health before configuring the webhook.
 
-Ví dụ chạy ứng dụng bằng Maven:
+Example Maven startup commands:
 
 ```bash
 # Terminal 1 - Config Server
@@ -636,9 +636,9 @@ mvn spring-boot:run
 mvn spring-boot:run
 ```
 
-Các lệnh được chạy trong thư mục project tương ứng. Nếu dùng terminal PowerShell, đặt biến môi trường bằng cú pháp **$env:CONFIG_REPO_URI = "..."** trước khi chạy Maven; cú pháp **export** trong ví dụ chỉ dành cho Bash.
+Run each command in its corresponding project directory. If using PowerShell, set environment variables with **`$env:CONFIG_REPO_URI = "..."`** before running Maven; the **`export`** syntax in examples is for Bash only.
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl -i http://localhost:8888/actuator/health
@@ -646,100 +646,100 @@ curl -i http://localhost:8081/actuator/health
 curl -i http://localhost:8082/actuator/health
 ```
 
-Nếu Config Server chưa clone được repository, kiểm tra URL, credential, DNS và quyền đọc Git trước khi tiếp tục.
+If Config Server fails to clone the repository, check the URL, credentials, DNS, and Git read permissions before continuing.
 
-## 9. Xác minh Config Server trả đúng cấu hình
+## 9. Verify Config Server Serves the Expected Configuration
 
-Gọi Environment API trực tiếp:
+Call the Environment API directly:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/catalog-service/prod/main
 ```
 
-Kiểm tra các trường:
+Check these fields:
 
-- **name** là **catalog-service**.
-- **profiles** có **prod**.
-- **label** là **main**.
-- **version** là commit Git mà server đã checkout.
-- **propertySources** có **catalog-service.yml**, **catalog-service-prod.yml** và nguồn chung phù hợp.
+- **name** is **catalog-service**.
+- **profiles** contains **prod**.
+- **label** is **main**.
+- **version** is the Git commit checked out by the server.
+- **propertySources** contains **catalog-service.yml**, **catalog-service-prod.yml**, and appropriate shared sources.
 
-Gọi Inventory:
+Query Inventory:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/inventory-service/default/main
 ```
 
-Kiểm tra endpoint client:
+Check client endpoints:
 
 ```bash
 curl http://localhost:8081/api/config
 curl http://localhost:8082/api/config
 ```
 
-Kết quả ban đầu của Catalog dự kiến có **releaseId** là **catalog-prod-v1**; Inventory có **inventory-v1**.
+Initial output for Catalog is expected to have **releaseId** equal to **catalog-prod-v1**; Inventory has **inventory-v1**.
 
-Nếu Environment API trả đúng nhưng **/api/config** sai, điều tra Config Client, active profile, **@RefreshScope** và thứ tự nguồn cấu hình. Nếu Environment API đã sai, sửa Git backend, application/profile/label hoặc repository trước.
+If the Environment API returns the right data while **/api/config** is wrong, investigate the Config Client, active profile, **@RefreshScope**, and configuration source order. If the Environment API itself is wrong, fix the Git backend, application/profile/label, or repository first.
 
-## 10. Công bố endpoint webhook an toàn
+## 10. Expose the Webhook Endpoint Safely
 
-Git provider cần gọi được Config Server từ Internet. Không cấu hình webhook trỏ đến **localhost**; địa chỉ đó là máy của Git provider, không phải máy chạy Config Server.
+The Git provider needs to reach Config Server from the Internet. Do not configure the webhook to point to **localhost**; that address refers to the Git provider's host, not the machine running Config Server.
 
-Với lab local:
+For a local lab:
 
-- Dùng một HTTPS tunnel có xác thực/giới hạn truy cập để ánh xạ đến port **8888**.
-- Chỉ chuyển tiếp endpoint cần thiết.
-- Không mở RabbitMQ hoặc Actuator management port qua tunnel.
-- Dùng webhook secret riêng cho lab.
-- Thu hồi tunnel sau khi kết thúc.
+- Use an authenticated/access-restricted HTTPS tunnel mapping to port **8888**.
+- Forward only the required endpoint.
+- Never expose RabbitMQ or Actuator management ports through the tunnel.
+- Use a dedicated webhook secret for the lab.
+- Tear down the tunnel when finished.
 
-Với staging/production, đặt Config Server sau HTTPS ingress hoặc API gateway có kiểm soát. Chỉ expose **/monitor** cho webhook provider và các endpoint cần thiết; bảo vệ Environment API, Actuator và broker theo network policy riêng.
+For staging/production, place Config Server behind a controlled HTTPS ingress or API gateway. Expose only **/monitor** to the webhook provider and required endpoints; protect the Environment API, Actuator, and broker with separate network policies.
 
-## 11. Cấu hình webhook GitHub
+## 11. Configure the GitHub Webhook
 
-Trong repository **platform-config**:
+In the **platform-config** repository:
 
-1. Mở **Settings → Webhooks → Add webhook**.
-2. Đặt Payload URL là **https://<public-host>/monitor**.
-3. Chọn Content type **application/json**.
-4. Điền secret trùng với giá trị **GITHUB_WEBHOOK_SECRET** trên Config Server.
-5. Chọn sự kiện **Just the push event**.
-6. Bật SSL verification.
-7. Lưu webhook.
+1. Open **Settings → Webhooks → Add webhook**.
+2. Set Payload URL to **https://<public-host>/monitor**.
+3. Select Content type **application/json**.
+4. Enter the secret matching **GITHUB_WEBHOOK_SECRET** on Config Server.
+5. Select **Just the push event**.
+6. Enable SSL verification.
+7. Save the webhook.
 
-Lựa chọn **Just the push event** chỉ lọc loại sự kiện, không giới hạn branch. GitHub gửi push payload cho mọi ref được push; trường **`ref`** trong payload cho biết ref cụ thể, ví dụ **`refs/heads/main`** hoặc **`refs/heads/feature-x`**. Nếu chỉ muốn branch `main` kích hoạt refresh, hãy lọc ref ở ingress/CI hoặc trong một `PropertyPathNotificationExtractor` tùy chỉnh. Ví dụ mảnh logic trong extractor xử lý GitHub push sau khi webhook đã được xác thực:
+Selecting **Just the push event** filters only the event type, not the branch. GitHub sends push payloads for every pushed ref; the **`ref`** field in the payload identifies the specific ref, such as **`refs/heads/main`** or **`refs/heads/feature-x`**. If you want only the `main` branch to trigger a refresh, filter `ref` at the ingress/CI layer or in a custom `PropertyPathNotificationExtractor`. Example logic inside an extractor handling GitHub pushes after webhook validation:
 
 ```java
 if (!"push".equals(headers.getFirst("X-GitHub-Event"))) {
-    return null; // không phải GitHub push; để extractor khác xử lý
+    return null; // not a GitHub push; let other extractors handle it
 }
 if (!"refs/heads/main".equals(payload.get("ref"))) {
-    return new PropertyPathNotification(); // push đã nhận diện nhưng không refresh
+    return new PropertyPathNotification(); // recognized push, but do not refresh
 }
-// Với ref main, tiếp tục trích xuất các file path thay đổi.
+// For ref main, continue extracting changed file paths.
 ```
 
-Đăng ký extractor này với thứ tự phù hợp để nó xử lý GitHub push trước extractor mặc định; notification rỗng giúp request ngoài `main` không rơi tiếp xuống extractor khác. Giữ nguyên webhook signature validation ở Config Server khi thêm bộ lọc branch.
+Register this extractor with appropriate ordering so it handles GitHub pushes ahead of the default extractor; returning an empty notification prevents non-`main` requests from falling through to other extractors. Keep Config Server's webhook signature validation intact when adding branch filtering.
 
-Với GitHub push payload, extractor mặc định của Config Monitor đọc các danh sách file trong từng commit: **`commits[].added`**, **`commits[].modified`** và **`commits[].removed`**. Đây là các path mà monitor dùng để xác định application cần thông báo; nếu cần lọc branch, hãy kiểm tra **`ref`** trước khi chuyển các danh sách này thành notification.
+For GitHub push payloads, Config Monitor's default extractor reads the file lists in each commit: **`commits[].added`**, **`commits[].modified`**, and **`commits[].removed`**. These are the paths the monitor uses to determine which applications to notify; if branch filtering is needed, check **`ref`** before converting these lists into notifications.
 
-GitHub giới hạn push webhook payload ở **2.048 commit**. Một push lớn hơn giới hạn này không cung cấp đầy đủ danh sách commit trong webhook; do đó không thể coi các path trích xuất từ payload là toàn bộ thay đổi của lần push. Với batch lớn, hãy để CI lấy diff đầy đủ qua Git/provider API hoặc gửi manifest path riêng, rồi gọi monitor theo batch có kiểm soát. Sau khi nhận webhook, đối chiếu commit/revision và tập destination thực tế để phát hiện payload bị giới hạn.
+GitHub caps push webhook payloads at **2,048 commits**. A push exceeding this limit does not include the full commit list in the webhook; therefore, paths extracted from the payload cannot be assumed to represent all changes in that push. For large batches, let CI compute the full diff via Git/provider APIs or emit an explicit path manifest, then call `/monitor` in controlled batches. After receiving a webhook, cross-check the commit/revision and actual destination set to catch truncated payloads.
 
-GitHub ký raw request body bằng HMAC-SHA256 và gửi chữ ký trong header **X-Hub-Signature-256**. Config Server kiểm tra chữ ký với **spring.cloud.config.server.monitor.github.webhook-secret**; request sai hoặc thiếu chữ ký hợp lệ bị từ chối HTTP 403. Khi chưa cấu hình secret cho provider nào, endpoint monitor từ chối webhook theo mặc định. Không tắt validation filter chỉ để làm cho webhook hoạt động. Tham khảo [Webhook Secret Validation](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
+GitHub signs the raw request body with HMAC-SHA256 and sends the signature in the **X-Hub-Signature-256** header. Config Server verifies the signature against **spring.cloud.config.server.monitor.github.webhook-secret**; requests with missing or invalid signatures are rejected with HTTP 403. When no secret is configured for a provider, the monitor endpoint rejects webhooks by default. Never disable the validation filter just to make a webhook pass. See [Webhook Secret Validation](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
 
-Cần bảo đảm:
+Ensure:
 
-- Secret trên GitHub và Config Server giống nhau.
-- Secret không được commit vào Git hoặc đưa vào ảnh container.
-- Config Server đang chạy với đúng biến môi trường.
-- URL repository trong webhook payload nhận diện được repository đã cấu hình ở Git backend.
-- Config Server có thể fetch revision mới sau khi push.
+- The secret on GitHub and Config Server matches.
+- The secret is not committed to Git or baked into container images.
+- Config Server is running with the expected environment variables.
+- The repository URL in the webhook payload matches the repository configured in the Git backend.
+- Config Server can fetch new revisions after a push.
 
-## 12. Thực hiện thay đổi và quan sát tự động refresh
+## 12. Make a Change and Observe Automatic Refresh
 
-Mở file **catalog-service-prod.yml** trong Git repository, đổi nội dung:
+Open **catalog-service-prod.yml** in the Git repository and update its contents:
 
 ```yaml
 catalog:
@@ -749,7 +749,7 @@ catalog:
     checkout-enabled: false
 ```
 
-Commit và push:
+Commit and push:
 
 ```bash
 git add catalog-service-prod.yml
@@ -757,20 +757,20 @@ git commit -m "config(catalog): publish production v2"
 git push origin main
 ```
 
-Theo dõi lần lượt:
+Observe step by step:
 
-1. Git provider ghi nhận webhook delivery thành công.
-2. Config Server nhận POST **/monitor** và xác thực chữ ký.
-3. Monitor trích xuất path **catalog-service-prod.yml**.
-4. Config Server suy ra destination ứng dụng Catalog.
-5. Config Server phát **RefreshRemoteApplicationEvent**.
-6. RabbitMQ chuyển event đến các Config Client phù hợp.
-7. Catalog Client tải lại Environment và refresh bean.
-8. Inventory không cần thay đổi vì file riêng Catalog không nhắm đến Inventory.
+1. The Git provider records a successful webhook delivery.
+2. Config Server receives `POST` **/monitor** and verifies the signature.
+3. Monitor extracts the path **catalog-service-prod.yml**.
+4. Config Server infers the Catalog application destination.
+5. Config Server publishes **RefreshRemoteApplicationEvent**.
+6. RabbitMQ routes the event to matching Config Clients.
+7. The Catalog client reloads its Environment and refreshes its beans.
+8. Inventory does not need to change because Catalog's dedicated file does not target Inventory.
 
-Đợi webhook và refresh hoàn tất, sau đó gọi:
+Wait for the webhook and refresh to finish, then check:
 
-Trước khi kết luận Bus/client refresh thành công hay thất bại, xác minh **Config Server đã fetch revision mới**. Gọi Environment API với cùng application, profile và label mà Catalog đang dùng:
+Before concluding whether Bus/client refresh succeeded or failed, verify that **Config Server has fetched the new revision**. Call the Environment API with the same application, profile, and label used by Catalog:
 
 ```bash
 curl -sS -H "Accept: application/json" \
@@ -778,33 +778,33 @@ curl -sS -H "Accept: application/json" \
   | jq '{name, profiles, label, version, releaseIds: [.propertySources[].source["catalog.release-id"]]}'
 ```
 
-So sánh `version` với SHA của commit vừa push và kiểm tra `releaseIds` có **`catalog-prod-v2`** thay cho **`catalog-prod-v1`**. Nếu Config Server vẫn trả version/marker cũ, điều tra repository URL matching, `refresh-rate`, Git fetch và cache trước; chưa cần điều tra Bus. Nếu Config Server đã trả revision và marker mới nhưng client vẫn trả giá trị cũ, chuyển sang kiểm tra notifier, broker, Bus ID/destination và log refresh của client.
+Compare `version` with the SHA of the commit just pushed and verify `releaseIds` includes **`catalog-prod-v2`** instead of **`catalog-prod-v1`**. If Config Server still returns the old version/marker, investigate repository URL matching, `refresh-rate`, Git fetch, and caching first; no need to investigate Bus yet. If Config Server returns the new revision and marker while the client still serves old values, switch to inspecting the notifier, broker, Bus ID/destination, and client refresh logs.
 
 ```bash
 curl http://localhost:8081/api/config
 curl http://localhost:8082/api/config
 ```
 
-Catalog phải trả **catalog-prod-v2**; Inventory vẫn trả **inventory-v1**. Nếu giá trị không đổi, dùng ma trận xử lý sự cố bên dưới để tìm chính xác chặng bị lỗi.
+Catalog must return **catalog-prod-v2**; Inventory still returns **inventory-v1**. If values do not update, use the troubleshooting matrix below to pinpoint the failing stage.
 
-## 13. Kiểm tra phạm vi refresh
+## 13. Test Refresh Scope
 
-Thực hiện thêm hai thay đổi riêng biệt để kiểm tra định tuyến.
+Make two more separate changes to verify routing.
 
-| Thay đổi trong Git | Client dự kiến nhận refresh | Kết quả kiểm tra |
+| Change in Git | Expected Client Receiving Refresh | Verification Result |
 |---|---|---|
-| **catalog-service-prod.yml** | **catalog-service** | Catalog đổi release marker; Inventory giữ nguyên. |
-| **inventory-service.yml** | **inventory-service** | Inventory đổi marker; Catalog giữ nguyên. |
-| **application.yml** | Tất cả application phù hợp | Cả Catalog và Inventory có thể nhận refresh. |
-| **docs/runbook.md** | Không client nào | Không tạo refresh nếu path bị ignored. |
+| **catalog-service-prod.yml** | **catalog-service** | Catalog updates its release marker; Inventory stays unchanged. |
+| **inventory-service.yml** | **inventory-service** | Inventory updates its marker; Catalog stays unchanged. |
+| **application.yml** | All matching applications | Both Catalog and Inventory can receive a refresh. |
+| **docs/runbook.md** | No clients | No refresh triggered if the path is ignored. |
 
-Config Monitor mặc định suy ra application từ tên file: **foo.properties** nhắm đến **foo**, còn **application.properties** nhắm đến mọi ứng dụng. Với YAML, dùng quy ước tên file tương ứng của repository. Có thể dùng **ignored-paths** để loại tài liệu hoặc file không liên quan. Mỗi notification xử lý tối đa 20 path theo mặc định; **max-paths** có thể thay đổi giới hạn này. Tham khảo [Ignoring Paths và Path Matching](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
+Config Monitor infers applications from filenames by default: **foo.properties** targets **foo**, while **application.properties** targets all applications. With YAML, use the repository's corresponding naming convention. You can use **ignored-paths** to exclude documentation or unrelated files. Each notification processes at most 20 paths by default; **max-paths** adjusts this limit. See [Ignoring Paths and Path Matching](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html).
 
-### Tên file có dấu gạch ngang là heuristic
+### Hyphenated Filenames Are a Heuristic
 
-`PropertyPathEndpoint` suy ra service name bằng cách thử basename của file rồi lần lượt bỏ các segment ở cuối được phân tách bằng dấu gạch ngang. Vì vậy **`catalog-service-prod.yml`** có thể tạo các candidate **`catalog-service-prod`**, **`catalog-service`** và **`catalog`**. Nếu hệ thống có application trùng với nhiều candidate, một thay đổi có thể kích hoạt refresh nhiều service ngoài ý muốn.
+`PropertyPathEndpoint` infers service names by taking the file's basename and progressively stripping trailing hyphen-separated segments. Thus **`catalog-service-prod.yml`** can generate the candidates **`catalog-service-prod`**, **`catalog-service`**, and **`catalog`**. If your system has applications matching multiple candidates, one change could trigger unintended refreshes across multiple services.
 
-Spring Cloud Config 5.1 giới hạn số dấu gạch ngang được xét bằng **`spring.cloud.config.server.monitor.max-dashes`**; mặc định là **20**. Có thể đặt giới hạn phù hợp với quy ước tên application:
+Spring Cloud Config 5.1 caps the number of hyphens considered via **`spring.cloud.config.server.monitor.max-dashes`**; the default is **20**. You can tune this limit to match your application naming convention:
 
 ```yaml
 spring:
@@ -815,11 +815,11 @@ spring:
           max-dashes: 20
 ```
 
-Giới hạn này chặn việc tạo quá nhiều candidate, nhưng không biến heuristic thành ánh xạ một-một. Nếu webhook payload có thông tin application đích rõ ràng và cần mapping nghiêm ngặt, dùng `PropertyPathNotificationExtractor` tùy chỉnh để chuẩn hóa/allowlist path theo quy ước đích đã xác định; nếu cần ánh xạ vượt quá quy tắc basename mặc định, tùy biến cả bước routing tương ứng. Sau khi cấu hình, kiểm tra response của `/monitor` và danh sách destination thực tế trong Bus/HTTP notifier trước khi coi mapping là chính xác.
+This limit prevents generating too many candidates, though it does not turn the heuristic into a strict one-to-one mapping. If webhook payloads carry explicit target application info and require strict mapping, use a custom `PropertyPathNotificationExtractor` to normalize/allowlist paths to defined targets; if mapping needs go beyond default basename rules, customize the corresponding routing step as well. Once configured, inspect the `/monitor` response and actual destinations in the Bus/HTTP notifier before treating the mapping as accurate.
 
-## 14. Theo dõi Bus event và ACK
+## 14. Track Bus Events and ACKs
 
-Bật tracing ở Config Server và các client:
+Enable tracing on Config Server and the clients:
 
 ```yaml
 spring:
@@ -829,17 +829,17 @@ spring:
         enabled: true
 ```
 
-Khi **TraceRepository** có mặt trong ứng dụng, Spring Cloud Bus có thể ghi event sent và ACK của từng instance. Các trường hữu ích:
+When a **TraceRepository** is present in the application, Spring Cloud Bus can record sent events and ACKs from each instance. Useful fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **type** | Loại event, ví dụ **RefreshRemoteApplicationEvent**. |
-| **id** | ID dùng đối chiếu event và ACK. |
-| **origin** | Instance phát event. |
-| **destination** | Ứng dụng/instance đích. |
-| **signal** | **spring.cloud.bus.sent** hoặc **spring.cloud.bus.ack**. |
+| **type** | Event type, such as **RefreshRemoteApplicationEvent**. |
+| **id** | ID used to correlate events and ACKs. |
+| **origin** | Instance that emitted the event. |
+| **destination** | Target application/instance. |
+| **signal** | **spring.cloud.bus.sent** or **spring.cloud.bus.ack**. |
 
-Các file `application.yml` của Config Server, Catalog và Inventory trong lab đã expose endpoint **`bustrace`** cùng `health`, `info` và các endpoint cần thiết khác. Đọc trace trên từng process:
+The `application.yml` files for Config Server, Catalog, and Inventory in this lab already expose the **`bustrace`** endpoint alongside `health`, `info`, and other needed endpoints. Read traces on each process:
 
 ```bash
 curl http://localhost:8888/actuator/bustrace
@@ -847,136 +847,136 @@ curl http://localhost:8081/actuator/bustrace
 curl http://localhost:8082/actuator/bustrace
 ```
 
-Cách lưu trữ và định dạng trace phụ thuộc phiên bản Spring Cloud Bus/Spring Boot. Nếu endpoint không có trong release train đang dùng, kiểm tra endpoint ID và cấu hình Actuator của phiên bản đó; dùng log Bus, broker metrics và log refresh ở client làm bằng chứng thay thế. Chỉ expose endpoint trace trên management network và yêu cầu xác thực. Tham khảo [Spring Cloud Bus tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html).
+Trace storage and formatting depend on the Spring Cloud Bus/Spring Boot version. If the endpoint is missing in your release train, check the endpoint ID and Actuator configuration for that version; use Bus logs, broker metrics, and client refresh logs as alternative evidence. Expose trace endpoints only on the management network and require authentication. See [Spring Cloud Bus tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html).
 
-ACK xác nhận instance nhận event theo cơ chế Bus; nó chưa chứng minh bean nghiệp vụ đã áp dụng giá trị mới. Vì vậy, luôn kiểm tra thêm **/api/config** hoặc một release marker an toàn.
+An ACK confirms that an instance received the Bus event; it does not prove business beans applied the new values. Therefore, always verify **/api/config** or a safe release marker as well.
 
-## 15. Thử webhook sai chữ ký
+## 15. Test a Webhook with an Invalid Signature
 
-Gửi một request giả có header GitHub event nhưng chữ ký không hợp lệ. Config Server phải từ chối request với HTTP 403.
+Send a dummy request carrying the GitHub event header but an invalid signature. Config Server must reject the request with HTTP 403.
 
-Không cần gửi cấu hình hoặc secret thật trong body. Mục tiêu chỉ là xác minh webhook validation đang hoạt động.
+There is no need to include real configuration or secrets in the body. The goal is simply to confirm webhook validation is active.
 
-Nếu request giả vẫn được chấp nhận:
+If the dummy request is still accepted:
 
-- Kiểm tra **spring.cloud.config.server.monitor.github.webhook-secret**.
-- Xác minh Config Server đã nhận biến môi trường mới và được restart.
-- Kiểm tra có cấu hình tắt **validation-filter-enabled** hoặc **github.validation-enabled** không.
-- Xác nhận request đang đi đúng ingress và Config Server instance dự kiến.
+- Check **spring.cloud.config.server.monitor.github.webhook-secret**.
+- Verify Config Server picked up the new environment variable and was restarted.
+- Check whether **validation-filter-enabled** or **github.validation-enabled** was disabled.
+- Confirm the request is hitting the expected ingress and Config Server instance.
 
-Không tắt webhook validation trong môi trường dùng chung để vượt qua lỗi chữ ký.
+Never disable webhook validation in shared environments to bypass signature errors.
 
-## 16. Ma trận xử lý sự cố
+## 16. Troubleshooting Matrix
 
-| Triệu chứng | Điểm kiểm tra | Cách xử lý |
+| Symptom | Checkpoint | Resolution |
 |---|---|---|
-| GitHub delivery timeout | Public URL, TLS, ingress và port | Kiểm tra tunnel/ingress và route đến **/monitor**. |
-| **/monitor** trả 403 | Webhook secret và **X-Hub-Signature-256** | Đồng bộ secret, xác minh raw-body signature; không tắt filter. |
-| **/monitor** trả 404 | URL webhook hoặc endpoint không được bật | Xác nhận **spring-cloud-config-monitor** và URL **/monitor**. |
-| Webhook 2xx nhưng Config Server vẫn trả version cũ | Repository URL trong payload và Git **refresh-rate** | Đảm bảo host/path repo khớp, kiểm tra Git fetch và **version**. |
-| Config Server nhận webhook nhưng không có Bus event | Bus starter, broker connection và log publisher | Bật Bus ở server, kiểm tra RabbitMQ credentials/ACL. |
-| Một client không nhận event | Bus starter, Bus ID, destination và broker consumer | Bật Bus ở client, đảm bảo ID duy nhất và client kết nối broker. |
-| Client ACK nhưng giá trị API không đổi | Config Data fetch, profile/label và bean lifecycle | Kiểm tra Environment mới, **@RefreshScope** và bind/rebind. |
-| Mọi ứng dụng đều refresh | File **application.yml** hoặc path mapping | Xem file thay đổi và destination; tách file riêng application khi phù hợp. |
-| Chỉ một số file trong batch được xử lý | **max-paths** và warning log | Chia batch hoặc điều chỉnh giới hạn có kiểm soát. |
-| Client khởi động với giá trị cũ | Import optional hoặc Config Server unavailable lúc startup | Xem startup log và xác minh nguồn cấu hình bắt buộc. |
+| GitHub delivery timeout | Public URL, TLS, ingress, and port | Check tunnel/ingress and routing to **/monitor**. |
+| **/monitor** returns 403 | Webhook secret and **X-Hub-Signature-256** | Align secrets, verify raw-body signature; do not disable the filter. |
+| **/monitor** returns 404 | Webhook URL or endpoint not enabled | Verify **spring-cloud-config-monitor** and the **/monitor** URL. |
+| Webhook 2xx but Config Server returns old version | Repository URL in payload and Git **refresh-rate** | Ensure repo host/path match, check Git fetch and **version**. |
+| Config Server receives webhook but emits no Bus event | Bus starter, broker connection, and publisher logs | Enable Bus on server, check RabbitMQ credentials/ACLs. |
+| A client misses the event | Bus starter, Bus ID, destination, and broker consumer | Enable Bus on client, ensure unique IDs and broker connectivity. |
+| Client ACKs but API values do not change | Config Data fetch, profile/label, and bean lifecycle | Check refreshed Environment, **@RefreshScope**, and bind/rebind. |
+| Every application refreshes | **application.yml** file or path mapping | Check changed files and destination; split per-application files where appropriate. |
+| Only part of a batch is processed | **max-paths** and warning logs | Split batches or raise the limit in a controlled way. |
+| Client starts with stale values | Optional import or Config Server unavailable at startup | Check startup logs and enforce a mandatory configuration source. |
 
-### Chẩn đoán theo từng chặng
+### Stage-by-Stage Diagnosis
 
-Dùng thứ tự này để không nhầm một webhook thành công với một lần refresh thành công:
+Follow this sequence so you never mistake a successful webhook delivery for a successful refresh:
 
-1. Git provider có delivery record và HTTP response nào?
-2. Config Server có log nhận **/monitor** và xác thực thành công?
-3. Repository URL có được nhận diện để expire refresh interval không?
-4. Environment API của Config Server đã trả commit mới?
-5. Có **RefreshRemoteApplicationEvent** được publish?
-6. Broker có chuyển event và client có ACK?
-7. Client có tải lại Environment thành công?
-8. Giá trị bean/endpoint có phản ánh release marker mới?
+1. Does the Git provider show a delivery record and what HTTP response did it get?
+2. Does Config Server log receiving **/monitor** and passing authentication?
+3. Was the repository URL matched to expire the refresh interval?
+4. Does Config Server's Environment API return the new commit?
+5. Was **RefreshRemoteApplicationEvent** published?
+6. Did the broker deliver the event and did clients ACK?
+7. Did the client reload its Environment successfully?
+8. Do bean/endpoint values reflect the new release marker?
 
-## 17. Refresh thủ công khi cần phục hồi
+## 17. Manual Refresh for Recovery
 
-Webhook và Bus là đường tự động. Khi đang điều tra, có thể gọi endpoint refresh thủ công trên một instance để xác định lỗi nằm ở Bus hay Config Client.
+Webhooks and Bus form the automated path. During investigation, you can trigger a manual refresh on an individual instance to isolate whether the fault lies in Bus or the Config Client.
 
-Nếu đã expose endpoint **refresh** và bảo vệ nó, request sau chỉ refresh instance được gọi:
+If the **refresh** endpoint is exposed and secured, the following request refreshes only the targeted instance:
 
 ```bash
 curl -X POST http://localhost:8081/actuator/refresh
 ```
 
-Để yêu cầu Bus refresh nhiều instance, Spring Cloud Bus cung cấp endpoint **POST /actuator/busrefresh** khi endpoint được expose và bảo vệ. Endpoint này không thay thế việc sửa webhook hoặc Git backend; nó chỉ là thao tác refresh có chủ đích. Không expose các endpoint refresh ra Internet công khai.
+To request a Bus refresh across multiple instances, Spring Cloud Bus provides **POST /actuator/busrefresh** when exposed and secured. This endpoint does not replace fixing the webhook or Git backend; it is solely an intentional manual refresh operation. Never expose refresh endpoints to the public Internet.
 
-Nếu muốn dùng endpoint đó trong lab, thêm **busrefresh** vào danh sách **management.endpoints.web.exposure.include** của client, ví dụ **health,info,refresh,busrefresh**. Giữ endpoint trên management network và bật xác thực trước khi sử dụng.
+If you want to use that endpoint in the lab, add **busrefresh** to the client's **management.endpoints.web.exposure.include** list, such as **health,info,refresh,busrefresh**. Keep the endpoint on the management network and enable authentication before using it.
 
-## 18. Rollback cấu hình
+## 18. Configuration Rollback
 
-Giả sử release **catalog-prod-v2** có lỗi. Lấy commit trước đó đã được xác minh, ví dụ commit chứa **catalog-prod-v1**, rồi tạo/chọn tag rollback hoặc revert commit lỗi trên branch đang dùng.
+Suppose release **catalog-prod-v2** has a defect. Take a previously verified commit, such as the commit containing **catalog-prod-v1**, then create/select a rollback tag or revert the faulty commit on the active branch.
 
-Quy trình:
+Procedure:
 
-1. Xác định commit ổn định trong Git history.
-2. Đưa revision rollback lên remote dưới tag/commit có thể truy vết; nếu client dùng branch lab **main**, tạo commit revert thay đổi lỗi rồi push.
-3. Gọi Environment API bằng application/profile và label rollback, xác minh **version** cùng release marker trước khi tác động đến client.
-4. Nếu client ghim tag/commit qua **`spring.cloud.config.label`**, cập nhật label trong deployment/environment và thực hiện rolling redeploy hoặc restart client để Config Data import khởi động lại với label mới.
-5. Nếu client theo branch **main**, chờ webhook xử lý commit revert; sau khi Config Server trả revision đã rollback, phát refresh theo Bus/HTTP notifier đang dùng.
-6. Xác minh từng instance/cohort đã khởi động hoặc refresh và trả release marker mong muốn.
-7. Ghi lại incident, commit gây lỗi, revision rollback và người phê duyệt.
+1. Identify the stable commit in Git history.
+2. Push the rollback revision to the remote under a traceable tag/commit; if clients track the lab **main** branch, create a revert commit undoing the faulty change and push it.
+3. Call the Environment API with the application/profile and rollback label, verifying **version** and the release marker before touching clients.
+4. If clients pin a tag/commit via **`spring.cloud.config.label`**, update the label in deployment/environment settings and perform a rolling redeploy or restart so Config Data import restarts with the new label.
+5. If clients track the **main** branch, wait for the webhook to process the revert commit; once Config Server returns the rolled-back revision, trigger refresh via the active Bus/HTTP notifier.
+6. Verify each instance/cohort restarted or refreshed and returns the expected release marker.
+7. Document the incident, offending commit, rollback revision, and approver.
 
-**Lưu ý:** `spring.cloud.config.label` được dùng khi Config Client bootstrap Config Data. Một webhook hoặc Bus refresh trong process đang chạy không thay đổi label đã bootstrap. Với client ghim label, chỉ đổi biến môi trường/deployment chưa đủ; phải tạo process mới bằng rolling restart/redeploy rồi xác minh `version` trên từng cohort.
+**Note:** `spring.cloud.config.label` is evaluated when the Config Client bootstraps Config Data. A webhook or Bus refresh inside a running process does not change the already-bootstrapped label. For label-pinned clients, changing an environment variable or deployment manifest alone is not enough; you must roll new processes via rolling restart/redeploy and verify `version` across every cohort.
 
-Không force-update tag đã phát hành. Giữ lịch sử commit để có thể audit. Nếu thay đổi cấu hình có liên quan secret rotation hoặc schema bên ngoài, xác minh hệ thống đích còn tương thích với revision cũ trước khi rollback.
+Do not force-update already released tags. Preserve commit history for auditing. If the configuration change involved secret rotation or external schemas, verify target systems remain compatible with the older revision before rolling back.
 
-## 19. Hardening trước khi dùng ở môi trường thật
+## 19. Hardening Before Production Use
 
-Lab dùng RabbitMQ và credential minh họa. Trước khi đưa vào production:
+This lab uses RabbitMQ and illustrative credentials. Before moving to production:
 
-- Dùng HTTPS cho Git webhook và Config Server API.
-- Bắt buộc webhook secret validation; xoay secret theo quy trình.
-- Không commit Git token, RabbitMQ password hoặc secret ứng dụng.
-- Dùng secret manager hoặc Vault để cấp credential.
-- Giới hạn quyền Git token ở mức read-only.
-- Giới hạn RabbitMQ user/vhost/permissions theo ứng dụng.
-- Đặt Config Server và broker trong mạng riêng.
-- Bảo vệ Actuator, Environment API, **/refresh** và **/busrefresh**.
-- Dùng protected branch, review, CI và release tag bất biến.
-- Theo dõi Bus ACK, Git revision, refresh failure và thời gian hội tụ.
-- Kiểm thử webhook retry/duplicate và có quy trình refresh bù cho client offline.
-- Đặt timeout/retry hợp lý cho Git fetch và broker; kiểm tra replica Config Server trả cùng revision.
+- Use HTTPS for Git webhooks and the Config Server API.
+- Enforce webhook secret validation; rotate secrets on a schedule.
+- Never commit Git tokens, RabbitMQ passwords, or application secrets.
+- Use a secret manager or Vault to supply credentials.
+- Restrict Git token permissions to read-only.
+- Scope RabbitMQ users, vhosts, and permissions per application.
+- Place Config Server and the broker inside a private network.
+- Secure Actuator, the Environment API, **/refresh**, and **/busrefresh**.
+- Use protected branches, code review, CI, and immutable release tags.
+- Monitor Bus ACKs, Git revisions, refresh failures, and convergence time.
+- Test webhook retries/duplicates and maintain a compensating refresh process for offline clients.
+- Set sensible timeouts/retries for Git fetch and the broker; verify Config Server replicas serve the same revision.
 
-Không dùng **application.yml** cho các thay đổi nhỏ nếu nó khiến toàn bộ hệ thống refresh không cần thiết. Tách file theo application giúp thu hẹp phạm vi ảnh hưởng.
+Do not use **application.yml** for minor changes if it causes unnecessary system-wide refreshes. Splitting files per application narrows the blast radius.
 
-## 20. Checklist hoàn thành lab
+## 20. Lab Completion Checklist
 
-- [ ] Git repository có **application.yml** và file riêng cho từng application/profile.
-- [ ] Config Server clone được Git repository.
-- [ ] Config Server có **spring-cloud-config-monitor**.
-- [ ] Config Server và Config Clients đều có Spring Cloud Bus AMQP starter.
-- [ ] RabbitMQ healthy và các ứng dụng kết nối được broker.
-- [ ] Environment API trả đúng application, profile, label và version.
-- [ ] GitHub webhook trỏ đến HTTPS **/monitor**, chỉ nhận push event.
-- [ ] Webhook secret được cấu hình trên GitHub và Config Server.
-- [ ] Request sai chữ ký bị trả HTTP 403.
-- [ ] Push thay đổi file Catalog làm Catalog refresh.
-- [ ] Push thay đổi file chung làm các client phù hợp refresh.
-- [ ] Bus sent/ACK hoặc log tương đương có thể đối chiếu.
-- [ ] API ứng dụng trả release marker mới.
-- [ ] Đã thử một tình huống lỗi và thực hiện rollback.
+- [ ] Git repository contains **application.yml** and dedicated files per application/profile.
+- [ ] Config Server clones the Git repository.
+- [ ] Config Server includes **spring-cloud-config-monitor**.
+- [ ] Config Server and Config Clients all include the Spring Cloud Bus AMQP starter.
+- [ ] RabbitMQ is healthy and all applications connect to the broker.
+- [ ] The Environment API returns the expected application, profile, label, and version.
+- [ ] The GitHub webhook points to HTTPS **/monitor** and subscribes only to push events.
+- [ ] The webhook secret is configured on both GitHub and Config Server.
+- [ ] Requests with an invalid signature receive HTTP 403.
+- [ ] Pushing a change to Catalog's file refreshes Catalog.
+- [ ] Pushing a change to the shared file refreshes matching clients.
+- [ ] Bus sent/ACK events or equivalent logs can be correlated.
+- [ ] Application APIs return the new release marker.
+- [ ] Tested a failure scenario and executed a rollback.
 
-## 21. Những điểm cần ghi nhớ
+## 21. Key Points to Remember
 
-- **/monitor** nhận webhook; **spring-cloud-config-monitor** phải có trên Config Server.
-- **RefreshRemoteApplicationEvent** được truyền qua Bus khi Bus hoạt động ở cả Config Server và Config Client.
-- Git provider gửi thông báo; Git repository vẫn là nguồn dữ liệu cấu hình chuẩn.
-- Webhook secret validation ngăn caller không xác thực kích hoạt refresh.
-- Tên file thay đổi quyết định application destination; **application.yml** có thể ảnh hưởng mọi ứng dụng.
-- Repository URL khớp payload giúp Config Server expire **refresh-rate** để lần đọc tiếp theo fetch commit mới.
-- Bus ACK chứng minh event được nhận; API ứng dụng/release marker mới xác minh cấu hình đã có hiệu lực.
-- Git branch phù hợp cho lab; production nên dùng revision/tag có thể truy vết.
-- Cần có cảnh báo, reconciliation và rollback cho client bỏ lỡ event.
+- **/monitor** receives webhooks; **spring-cloud-config-monitor** must be present on Config Server.
+- **RefreshRemoteApplicationEvent** is propagated over Bus when Bus is active on both Config Server and Config Clients.
+- The Git provider sends notifications; the Git repository remains the canonical configuration source.
+- Webhook secret validation blocks unauthenticated callers from triggering refreshes.
+- Changed filenames determine target application destinations; **application.yml** can affect all applications.
+- Matching the repository URL in the payload lets Config Server expire **refresh-rate** so the next read fetches the new commit.
+- A Bus ACK proves the event was received; application APIs/new release markers prove the configuration took effect.
+- Git branches are convenient for labs; production should use traceable revisions/tags.
+- Alerting, reconciliation, and rollback mechanisms are needed for clients that miss events.
 
-Khi hoàn thành lab, một commit Git có thể kích hoạt refresh có kiểm soát từ đầu đến cuối: webhook được xác thực, Config Server nhận diện file và repository, Bus phân phối event, Config Client tải cấu hình mới, và release marker chứng minh ứng dụng đã áp dụng thay đổi.
+Once you complete this lab, a Git commit can trigger a controlled end-to-end refresh: the webhook is authenticated, Config Server identifies changed files and the repository, Bus distributes the event, Config Clients reload the new configuration, and release markers prove applications applied the change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
 - [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)

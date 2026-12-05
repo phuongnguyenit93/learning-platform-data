@@ -1,20 +1,20 @@
-# Khẳng định Location, WWW-Authenticate và nội dung lỗi
+# Asserting Location, WWW-Authenticate, and Error Bodies
 
-## 1. Vì sao phải kiểm tra response headers và error body?
+## 1. Why Check Response Headers and Error Bodies?
 
-Một request bị từ chối có thể trả status đúng nhưng vẫn vi phạm hợp đồng HTTP mà client đang dựa vào. Ví dụ, API trả 401 nhưng thiếu header WWW-Authenticate để client biết cơ chế xác thực; form login trả 302 nhưng Location trỏ sai trang; hoặc API trả 403 nhưng body JSON không có mã lỗi mà frontend cần để hiển thị thông báo phù hợp.
+A denied request can return the right status code and still violate the HTTP contract that clients rely on. For instance, an API returns 401 without a `WWW-Authenticate` header to tell the client which authentication scheme to use; form login returns 302 with a `Location` pointing to the wrong page; or an API returns 403 whose JSON body lacks the error code the frontend needs to show an appropriate message.
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên Servlet và Reactive. Chương **Khẳng định kết quả** tập trung vào bằng chứng sau request. Bài này hướng dẫn cách kiểm tra ba nhóm thông tin của response trong Spring MVC với MockMvc:
+In the **SPRING_SECURITY_TESTING** module, learners verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. The **Result Assertions** chapter focuses on evidence after a request. This lesson shows how to check three groups of response data in Spring MVC with MockMvc:
 
-- **Location**: đích chuyển hướng sau khi chưa đăng nhập, đăng nhập thành công/thất bại, hoặc URI của tài nguyên mới được tạo.
-- **WWW-Authenticate**: challenge cho client khi server yêu cầu xác thực, thường gặp với HTTP Basic và Bearer token.
-- **Nội dung lỗi**: JSON hoặc Problem Details do ứng dụng quy định, cùng status và content type tương ứng.
+- **Location**: redirect target when unauthenticated, after successful/failed login, or the URI of a newly created resource.
+- **WWW-Authenticate**: challenge sent to the client when the server requires authentication, common with HTTP Basic and Bearer tokens.
+- **Error body**: JSON or Problem Details defined by the application, along with the matching status and content type.
 
-Các header và body này bổ sung cho status assertion và security matcher. Chúng giúp xác nhận **client thực sự nhận được chỉ dẫn hoặc thông tin lỗi đúng như hợp đồng**.
+These headers and bodies complement status assertions and security matchers. They confirm that **the client actually receives instructions or error details matching the contract**.
 
-## 2. Chuẩn bị MockMvc và các matcher
+## 2. Setting Up MockMvc and the Matchers
 
-Với ứng dụng Spring Boot Servlet, dependency kiểm thử bảo mật là:
+For a Spring Boot Servlet application, the security test dependency is:
 
 ```xml
 <dependency>
@@ -24,7 +24,7 @@ Với ứng dụng Spring Boot Servlet, dependency kiểm thử bảo mật là:
 </dependency>
 ```
 
-Cấu hình test tích hợp:
+Integration test setup:
 
 ```java
 @SpringBootTest
@@ -36,24 +36,24 @@ class SecurityResponseContractTest {
 }
 ```
 
-@AutoConfigureMockMvc tích hợp các servlet filter của ứng dụng. Nếu tự dựng MockMvc từ WebApplicationContext, hãy áp dụng springSecurity() để request đi qua Spring Security filter chain.
+`@AutoConfigureMockMvc` integrates the application's servlet filters. If you build `MockMvc` manually from `WebApplicationContext`, apply `springSecurity()` so requests flow through the Spring Security filter chain.
 
-Các matcher thường dùng:
+Commonly used matchers:
 
-| Matcher | Mục đích |
+| Matcher | Purpose |
 | --- | --- |
-| header().exists(name) | Header phải xuất hiện |
-| header().doesNotExist(name) | Header không được xuất hiện |
-| header().string(name, value) | So sánh giá trị header |
-| header().string(name, matcher) | So sánh header bằng Hamcrest matcher |
-| header().stringValues(name, values...) | So sánh danh sách giá trị header |
-| redirectedUrl(url) | Kiểm tra URL chuyển hướng |
-| redirectedUrlPattern(pattern) | Kiểm tra URL chuyển hướng theo pattern |
-| content().contentTypeCompatibleWith(type) | Kiểm tra media type tương thích |
-| content().json(json) | Kiểm tra JSON response |
-| jsonPath(expression).value(value) | Kiểm tra một trường JSON |
+| `header().exists(name)` | Header must be present |
+| `header().doesNotExist(name)` | Header must not be present |
+| `header().string(name, value)` | Compares the header value |
+| `header().string(name, matcher)` | Compares the header using a Hamcrest matcher |
+| `header().stringValues(name, values...)` | Compares the list of header values |
+| `redirectedUrl(url)` | Checks the redirect URL |
+| `redirectedUrlPattern(pattern)` | Checks the redirect URL against a pattern |
+| `content().contentTypeCompatibleWith(type)` | Checks for a compatible media type |
+| `content().json(json)` | Checks the JSON response |
+| `jsonPath(expression).value(value)` | Checks a single JSON field |
 
-Import tĩnh thường dùng:
+Common static imports:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -64,15 +64,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các ví dụ lược bớt import thông thường để tập trung vào matcher. Tùy đoạn mã, cần bổ sung các lớp như `HttpHeaders`, `MediaType`, `URI`, `UriComponents`, `UriComponentsBuilder`, `MultiValueMap`, `MvcResult`, `Authentication`, `SimpleGrantedAuthority` và các API Spring Security tương ứng.
+The examples omit routine imports to focus on the matchers. Depending on the snippet, you will need classes such as `HttpHeaders`, `MediaType`, `URI`, `UriComponents`, `UriComponentsBuilder`, `MultiValueMap`, `MvcResult`, `Authentication`, `SimpleGrantedAuthority`, and the corresponding Spring Security APIs.
 
-Header name không phân biệt chữ hoa/chữ thường theo HTTP. Tuy vậy, giá trị header như scheme hoặc mã lỗi cần được kiểm tra theo giao thức và hợp đồng của ứng dụng.
+Header names are case-insensitive in HTTP. However, header values such as the scheme or error codes should be verified according to the protocol and application contract.
 
-## 3. Kiểm tra Location khi chuyển hướng đăng nhập
+## 3. Checking `Location` on Login Redirects
 
-### 3.1. Anonymous được chuyển tới login page
+### 3.1. Anonymous User Is Redirected to the Login Page
 
-Với ứng dụng web bật form login:
+For a web application with form login enabled:
 
 ```java
 @Bean
@@ -87,7 +87,7 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Một request anonymous truy cập trang được bảo vệ thường được chuyển hướng tới trang login mặc định:
+An anonymous request accessing a protected page is typically redirected to the default login page:
 
 ```java
 @Test
@@ -101,9 +101,9 @@ void anonymousIsRedirectedToLogin() throws Exception {
 }
 ```
 
-redirectedUrl(...) là matcher chuyên biệt cho redirect; kiểm tra trực tiếp Location giúp thể hiện rõ header mà client sẽ nhận. Không nhất thiết phải dùng cả hai trong mọi test, nhưng có thể kết hợp khi muốn xác nhận cả trạng thái chuyển hướng và giá trị header.
+`redirectedUrl(...)` is the specialized matcher for redirects; checking `Location` directly makes explicit the exact header the client receives. You do not need to use both in every test, though combining them is helpful when verifying both redirect status and header value.
 
-Nếu login page được cấu hình riêng:
+If a custom login page is configured:
 
 ```java
 .formLogin(form -> form
@@ -112,7 +112,7 @@ Nếu login page được cấu hình riêng:
 )
 ```
 
-thì đích chuyển hướng mong đợi cũng phải đổi thành /signin:
+then the expected redirect target must also change to `/signin`:
 
 ```java
 mockMvc.perform(get("/account/profile"))
@@ -120,11 +120,11 @@ mockMvc.perform(get("/account/profile"))
        .andExpect(redirectedUrl("/signin"));
 ```
 
-Nếu ứng dụng có nhiều SecurityFilterChain hoặc AuthenticationEntryPoint theo content negotiation, cần gửi đúng URL và header Accept như client thực tế. API JSON có thể trả 401 trong khi trang HTML được chuyển tới login page.
+If the application has multiple `SecurityFilterChain` beans or an `AuthenticationEntryPoint` using content negotiation, send the exact URL and `Accept` header a real client would use. A JSON API might return 401 while an HTML page redirects to the login page.
 
-### 3.2. URL chuyển hướng có query string hoặc biến động
+### 3.2. Redirect URLs with Query Strings or Dynamic Parts
 
-Một số ứng dụng gắn query string vào URL đích, ví dụ /signin?continue=/account/profile. Có thể dùng redirectedUrlPattern(...) nếu pattern đủ rõ:
+Some applications append query strings to the target URL, such as `/signin?continue=/account/profile`. You can use `redirectedUrlPattern(...)` when a pattern is clear enough:
 
 ```java
 mockMvc.perform(get("/account/profile"))
@@ -132,7 +132,7 @@ mockMvc.perform(get("/account/profile"))
        .andExpect(redirectedUrlPattern("/signin*"));
 ```
 
-Khi cần kiểm tra chính xác query parameter, lấy response rồi phân tích URI thay vì so sánh chuỗi URL dài:
+When you need to verify exact query parameters, inspect the response and parse the URI instead of comparing a long URL string:
 
 ```java
 MvcResult result = mockMvc.perform(get("/account/profile"))
@@ -148,25 +148,25 @@ assertThat(components.getQueryParams().getFirst("continue"))
         .isEqualTo("/account/profile");
 ```
 
-Ví dụ giả định ứng dụng thực sự tạo query parameter continue. Hãy thay tên và giá trị theo hợp đồng của mình. Location có thể là URL tương đối hoặc tuyệt đối tùy cách response được tạo; phân tích bằng URI giúp tránh phụ thuộc vào host/port nếu chúng không phải điều cần kiểm tra.
+This example assumes the application actually generates a `continue` query parameter. Adjust the parameter name and value to match your contract. `Location` may be a relative or absolute URL depending on how the response is generated; parsing with `URI` avoids coupling to host/port when those are not what you are testing.
 
-### 3.3. Request cache ảnh hưởng redirect sau đăng nhập
+### 3.3. Request Cache Affects Post-Login Redirects
 
-Spring Security có thể lưu request ban đầu để đưa người dùng trở lại trang vừa yêu cầu sau khi đăng nhập. Vì vậy, redirect sau login không phải lúc nào cũng là /. Nó có thể là URL được lưu trong request cache.
+Spring Security can save the original request so it can send the user back to the requested page after login. Therefore, the post-login redirect is not always `/`. It may be the URL saved in the request cache.
 
-Khi viết test, xác định rõ mục tiêu:
+When writing tests, be clear about your objective:
 
-- Nếu chỉ kiểm tra đăng nhập thành công, dùng status().is3xxRedirection() và authenticated().withUsername(...).
-- Nếu kiểm tra đích sau đăng nhập, cần duy trì cùng session/request cache giữa request ban đầu và request login, sau đó mới khẳng định Location.
-- Nếu success handler tùy chỉnh luôn chuyển tới dashboard, kiểm tra đúng URL dashboard theo hợp đồng ứng dụng.
+- If you only want to test that login succeeded, use `status().is3xxRedirection()` and `authenticated().withUsername(...)`.
+- If you want to test the post-login destination, preserve the same session/request cache between the initial request and the login request, and only then assert `Location`.
+- If a custom success handler always sends users to a dashboard, assert the exact dashboard URL per the application's contract.
 
-Không nên kiểm tra một redirect mặc định khi ứng dụng đã cấu hình SavedRequestAwareAuthenticationSuccessHandler hoặc success handler riêng.
+Do not assert a default redirect when the application uses `SavedRequestAwareAuthenticationSuccessHandler` or a custom success handler.
 
-## 4. Kiểm tra WWW-Authenticate với HTTP Basic
+## 4. Checking `WWW-Authenticate` with HTTP Basic
 
-### 4.1. Request thiếu credentials
+### 4.1. Request Missing Credentials
 
-Với HTTP Basic, server thường trả 401 kèm challenge WWW-Authenticate. Một ví dụ test:
+With HTTP Basic, the server typically returns 401 along with a `WWW-Authenticate` challenge. Example test:
 
 ```java
 @Test
@@ -181,9 +181,9 @@ void basicApiChallengesAnonymousRequest() throws Exception {
 }
 ```
 
-Challenge thường có dạng Basic realm="...". Realm có thể thay đổi theo cấu hình, do đó kiểm tra scheme bằng startsWith("Basic") thường ổn định hơn so sánh toàn bộ chuỗi.
+The challenge usually has the form `Basic realm="..."`. Because the realm can vary by configuration, checking the scheme with `startsWith("Basic")` is usually more stable than comparing the whole string.
 
-Nếu API cam kết một realm cụ thể và đó là một phần hợp đồng, có thể kiểm tra chính xác hơn:
+If the API commits to a specific realm as part of its contract, you can assert it more strictly:
 
 ```java
 .andExpect(header().string(
@@ -191,11 +191,11 @@ Nếu API cam kết một realm cụ thể và đó là một phần hợp đồ
         "Basic realm=\"api\""))
 ```
 
-Chỉ dùng giá trị cụ thể sau khi cấu hình BasicAuthenticationEntryPoint đã cố định realm đó.
+Only assert a specific value after configuring `BasicAuthenticationEntryPoint` to fix that realm.
 
-### 4.2. Credentials sai
+### 4.2. Wrong Credentials
 
-Credentials Basic sai cũng thường dẫn tới 401 và challenge:
+Wrong Basic credentials also typically produce 401 and a challenge:
 
 ```java
 @Test
@@ -210,22 +210,22 @@ void invalidBasicCredentialsAreRejectedWithChallenge() throws Exception {
 }
 ```
 
-Phép kiểm tra unauthenticated() xác nhận không có danh tính hợp lệ sau request. Header challenge giúp client hiểu server vẫn yêu cầu xác thực Basic.
+The `unauthenticated()` check confirms no valid identity remains after the request. The challenge header tells the client that the server still requires Basic authentication.
 
-### 4.3. Không phải mọi 401 đều có cùng challenge
+### 4.3. Not Every 401 Has the Same Challenge
 
-WWW-Authenticate mô tả scheme mà server chấp nhận. API có thể hỗ trợ nhiều scheme hoặc có handler tùy chỉnh. Vì thế:
+`WWW-Authenticate` describes the scheme the server accepts. An API may support multiple schemes or use custom handlers. Therefore:
 
-- Kiểm tra Basic khi endpoint được cấu hình HTTP Basic.
-- Kiểm tra Bearer khi endpoint là OAuth2 Resource Server.
-- Nếu hỗ trợ nhiều challenge, dùng header().stringValues(...) hoặc kiểm tra các giá trị phù hợp thay vì giả định chỉ có một header.
-- Nếu handler tùy chỉnh không gửi challenge, hãy xác định đó có phải hợp đồng chủ ý của ứng dụng hay không. Với HTTP authentication chuẩn, challenge là một phần quan trọng của phản hồi 401.
+- Check for `Basic` when the endpoint is configured for HTTP Basic.
+- Check for `Bearer` when the endpoint is an OAuth2 Resource Server.
+- If multiple challenges are supported, use `header().stringValues(...)` or inspect the matching values rather than assuming a single header.
+- If a custom handler omits the challenge, verify whether that is an intentional application contract. Under standard HTTP authentication, the challenge is an important part of a 401 response.
 
-Không nên kỳ vọng header Basic trên endpoint chỉ cấu hình Bearer, hoặc ngược lại.
+Do not expect a `Basic` header on an endpoint configured only for `Bearer`, or vice versa.
 
-## 5. Kiểm tra WWW-Authenticate với Bearer token
+## 5. Checking `WWW-Authenticate` with Bearer Tokens
 
-Resource server thường trả challenge Bearer khi không thể xác thực request:
+A resource server typically returns a `Bearer` challenge when it cannot authenticate a request:
 
 ```java
 @Test
@@ -239,9 +239,9 @@ void resourceServerChallengesMissingBearerToken() throws Exception {
 }
 ```
 
-Với token không hợp lệ, response Bearer có thể chứa tham số lỗi theo RFC 6750, chẳng hạn error="invalid_token". Không phải mọi lỗi đều phải trả cùng nội dung chi tiết; cần dựa vào loại lỗi và handler thực tế.
+For an invalid token, the Bearer response may include error parameters per RFC 6750, such as `error="invalid_token"`. Not every failure must return the same detailed parameters; base expectations on the failure kind and actual handler.
 
-Một trường hợp khác là token hợp lệ nhưng thiếu scope. Khi đó, resource server thường trả 403. Với BearerTokenAccessDeniedHandler mặc định, challenge có thể nêu error="insufficient_scope" và scope cần thiết:
+Another case is a valid token lacking a scope. In that case, the resource server usually returns 403. With the default `BearerTokenAccessDeniedHandler`, the challenge may include `error="insufficient_scope"` and the required scope:
 
 ```java
 @Test
@@ -259,7 +259,7 @@ void validJwtWithoutRequiredScopeReturnsInsufficientScope() throws Exception {
 }
 ```
 
-Assertion trên kiểm tra scheme Bearer. Nếu ứng dụng cố định handler theo RFC và muốn kiểm tra lỗi insufficient scope, có thể thêm:
+The assertion above checks the `Bearer` scheme. If the application uses the standard RFC handler and you want to verify the insufficient-scope error, you can add:
 
 ```java
 .andExpect(header().string(
@@ -267,24 +267,24 @@ Assertion trên kiểm tra scheme Bearer. Nếu ứng dụng cố định handle
         containsString("error=\"insufficient_scope\"")))
 ```
 
-Chỉ thêm assertion này nếu response hiện tại thực sự dùng handler phát ra tham số đó. jwt() tạo token giả lập và không kiểm tra chữ ký, issuer, audience hay thời hạn JWT; test này kiểm tra việc phân quyền sau khi có danh tính JWT giả lập.
+Only add this assertion if your active response genuinely uses a handler that emits that parameter. `jwt()` creates a mocked token and does not check JWT signature, issuer, audience, or expiration; this test checks authorization given a mocked JWT identity.
 
-## 6. Kiểm tra nội dung lỗi JSON
+## 6. Checking JSON Error Bodies
 
-### 6.1. Vì sao cần kiểm tra body?
+### 6.1. Why Check the Body?
 
-Status và header cho biết giao thức xử lý request, nhưng client thường còn cần một mã lỗi ổn định để quyết định hành động. Ví dụ:
+Status and headers describe protocol-level request handling, yet clients often also need a stable error code to decide how to respond. For example:
 
 ```json
 {
   "code": "AUTHENTICATION_REQUIRED",
-  "message": "Vui lòng đăng nhập để tiếp tục"
+  "message": "Please log in to continue"
 }
 ```
 
-Frontend có thể dựa vào code để hiển thị thông báo hoặc điều hướng. Test nên xác minh trường dữ liệu ổn định, thay vì phụ thuộc toàn bộ câu chữ có thể thay đổi theo ngôn ngữ.
+A frontend may rely on `code` to show a notification or navigate. Tests should verify stable data fields rather than coupling to full sentences that may change across locales.
 
-Một test response JSON giả định API đã cấu hình AuthenticationEntryPoint tùy chỉnh:
+A JSON response test assuming the API configured a custom `AuthenticationEntryPoint`:
 
 ```java
 @Test
@@ -301,16 +301,16 @@ void unauthenticatedApiReturnsStructuredError() throws Exception {
 }
 ```
 
-Ví dụ giả định entry point ghi JSON body có hai trường trên. BasicAuthenticationEntryPoint mặc định không có nghĩa vụ trả JSON theo cấu trúc này. Nếu chưa có error handler riêng, hãy kiểm tra response thực tế của ứng dụng và không tự thêm expectation không thuộc hợp đồng.
+This example assumes the entry point writes a JSON body containing the two fields above. The default `BasicAuthenticationEntryPoint` has no obligation to return JSON in this structure. If there is no custom error handler yet, inspect the application's actual response and do not add expectations outside the contract.
 
-### 6.2. Kiểm tra error body khi thiếu quyền
+### 6.2. Checking Error Bodies When Lacking Authority
 
-Với người dùng đã xác thực nhưng thiếu role, ứng dụng có thể trả:
+For an authenticated user missing a role, the application might return:
 
 ```json
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không có quyền thực hiện thao tác này"
+  "message": "You do not have permission to perform this action"
 }
 ```
 
@@ -330,18 +330,18 @@ void forbiddenApiReturnsAccessDeniedError() throws Exception {
 }
 ```
 
-Matcher authenticated() rất quan trọng ở đây: nó giúp chứng minh request bị từ chối trong khi đã có danh tính. Nếu body lỗi dùng cùng một mã cho cả 401 và 403, test nên kiểm tra thêm status để phân biệt hai tình huống.
+The `authenticated()` matcher is important here: it proves the request was rejected while already holding an identity. If the error body uses the same code for both 401 and 403, the test should also assert the status code to distinguish the two situations.
 
-### 6.3. Kiểm tra JSON bằng jsonPath hoặc content().json()
+### 6.3. Checking JSON with `jsonPath` or `content().json()`
 
-Dùng jsonPath khi chỉ cần xác nhận một vài trường:
+Use `jsonPath` when you only need to verify a few fields:
 
 ```java
 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
 .andExpect(jsonPath("$.details.reason").value("MISSING_ROLE"))
 ```
 
-Dùng content().json(...) khi cần so sánh cấu trúc JSON lớn hơn:
+Use `content().json(...)` when comparing a larger JSON structure:
 
 ```java
 .andExpect(content().json("""
@@ -354,15 +354,15 @@ Dùng content().json(...) khi cần so sánh cấu trúc JSON lớn hơn:
     """, false))
 ```
 
-Tham số false cho phép so sánh không strict theo overload tương ứng, phù hợp khi body có thêm trường không cần kiểm tra. Nếu dự án dùng phiên bản Spring Test không hỗ trợ text block Java, có thể truyền JSON dưới dạng chuỗi thông thường.
+The `false` argument allows non-strict matching per the corresponding overload, suitable when the body includes extra fields you do not need to assert. If your project uses a Spring Test version without Java text blocks, pass the JSON as a regular string.
 
-Không nên so sánh toàn bộ JSON khi body có timestamp, trace id hoặc thông tin biến động; hãy assert các trường hợp đồng ổn định.
+Do not compare the entire JSON when the body contains timestamps, trace IDs, or dynamic fields; assert stable contract fields instead.
 
-## 7. Problem Details và application/problem+json
+## 7. Problem Details and `application/problem+json`
 
-Spring Framework hỗ trợ ProblemDetail để biểu diễn lỗi theo định dạng Problem Details. Response thường dùng media type application/problem+json và các trường chuẩn như type, title, status, detail, instance. Ứng dụng có thể thêm extension field, ví dụ code.
+Spring Framework supports `ProblemDetail` to represent errors in Problem Details format. Responses typically use the `application/problem+json` media type and standard fields such as `type`, `title`, `status`, `detail`, and `instance`. Applications may add extension fields, such as `code`.
 
-Ví dụ body:
+Example body:
 
 ```json
 {
@@ -390,15 +390,15 @@ void authenticationFailureUsesProblemDetails() throws Exception {
 }
 ```
 
-Đây là hợp đồng do ứng dụng lựa chọn. Spring Security filter xử lý authentication failure nằm ngoài luồng controller thông thường; không mặc định mọi AuthenticationEntryPoint hay AccessDeniedHandler sẽ tự sinh ProblemDetail. Cần cấu hình handler để ghi body và content type này, rồi mới viết assertion tương ứng.
+This is a contract chosen by the application. Spring Security filters handle authentication failures outside normal controller flow; do not assume every `AuthenticationEntryPoint` or `AccessDeniedHandler` automatically generates `ProblemDetail`. Configure the handlers to write this body and content type before writing the corresponding assertions.
 
-Với 403, title/status/code phải phản ánh access denied. Không nên trả status 401 bên trong body nếu HTTP response thực tế là 403; hai lớp thông tin phải nhất quán.
+For 403, `title`/`status`/`code` must reflect access denied. Never return `status: 401` inside the body when the actual HTTP response is 403; both layers must be consistent.
 
-## 8. Location còn có thể chỉ tài nguyên vừa được tạo
+## 8. `Location` Can Also Point to a Newly Created Resource
 
-Location không chỉ xuất hiện trong redirect. Theo quy ước HTTP, response 201 Created có thể dùng Location để chỉ URI của tài nguyên mới.
+`Location` does not only appear in redirects. Per HTTP conventions, a `201 Created` response can use `Location` to point to the URI of the newly created resource.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @PostMapping("/api/documents")
@@ -422,13 +422,13 @@ void createdDocumentReturnsItsLocation() throws Exception {
 }
 ```
 
-Đây là response thành công, không phải redirect đăng nhập. Vì thế nên kết hợp status 201 với Location thay vì dùng redirectedUrl(...). Nếu API trả URI tuyệt đối hoặc có context path, hãy kiểm tra đúng dạng URI mà hợp đồng công khai cam kết.
+This is a successful response, not a login redirect. Therefore, combine status 201 with `Location` rather than using `redirectedUrl(...)`. If the API returns an absolute URI or includes a context path, assert the exact URI format committed in the public contract.
 
-## 9. Kiểm tra Location của OAuth2 authorization redirect
+## 9. Checking `Location` on OAuth2 Authorization Redirects
 
-Khi ứng dụng bật OAuth2 Login, request tới /oauth2/authorization/{registrationId} thường được chuyển hướng tới authorization endpoint của identity provider. Location có thể chứa các query parameter như client_id, redirect_uri, response_type, scope, state và code_challenge.
+When an application enables OAuth2 Login, a request to `/oauth2/authorization/{registrationId}` is typically redirected to the identity provider's authorization endpoint. `Location` may contain query parameters such as `client_id`, `redirect_uri`, `response_type`, `scope`, `state`, and `code_challenge`.
 
-Không nên hard-code giá trị state hoặc PKCE code challenge vì chúng được sinh động cho từng request. Có thể kiểm tra host/path và các tham số ổn định:
+Do not hardcode `state` or PKCE code challenge values because they are generated dynamically per request. You can assert the host/path and stable parameters:
 
 ```java
 MvcResult result = mockMvc.perform(get("/oauth2/authorization/acme"))
@@ -451,13 +451,13 @@ assertThat(query.getFirst("response_type")).isEqualTo("code");
 assertThat(query.getFirst("state")).isNotBlank();
 ```
 
-Ví dụ giả định registration acme được cấu hình với authorization endpoint https://idp.example.test/authorize và client id web-client. Thay các giá trị bằng cấu hình test thực tế. Nếu provider thêm tham số hoặc mã hóa query khác, nên kiểm tra những trường thuộc hợp đồng thay vì so sánh toàn bộ URL.
+This example assumes the `acme` registration is configured with authorization endpoint `https://idp.example.test/authorize` and client ID `web-client`. Replace these values with your actual test configuration. If the provider adds parameters or encodes queries differently, assert the contract fields rather than comparing the entire URL string.
 
-Test này kiểm tra **bước bắt đầu authorization redirect**. Nó không chứng minh callback, xác minh state/nonce, đổi authorization code hoặc xác minh ID Token đã thành công; những bước đó cần các ca kiểm thử riêng.
+This test verifies **the start of the authorization redirect**. It does not prove that the callback, state/nonce validation, authorization code exchange, or ID Token verification succeeded; those steps require separate test cases.
 
-## 10. Kết hợp headers, body và trạng thái xác thực
+## 10. Combining Headers, Body, and Authentication State
 
-Một test response từ chối có thể được thiết kế theo nhiều lớp:
+A denied response test can be structured across multiple layers:
 
 ```java
 @Test
@@ -473,14 +473,14 @@ void forbiddenResponseMatchesApiContract() throws Exception {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. status().isForbidden() khẳng định kết quả HTTP là 403.
-2. authenticated().withUsername("mai") xác nhận danh tính request.
-3. contentTypeCompatibleWith(...) xác nhận client nhận định dạng JSON.
-4. jsonPath(...) xác nhận mã lỗi mà client dựa vào.
+1. `status().isForbidden()` asserts the HTTP result is 403.
+2. `authenticated().withUsername("mai")` confirms the request's identity.
+3. `contentTypeCompatibleWith(...)` confirms the client receives JSON format.
+4. `jsonPath(...)` confirms the error code the client relies on.
 
-Đối với request anonymous dùng Basic, test tương ứng có thể là:
+For an anonymous request using Basic, a corresponding test might be:
 
 ```java
 mockMvc.perform(get("/api/me")
@@ -494,11 +494,11 @@ mockMvc.perform(get("/api/me")
        .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
 ```
 
-Đoạn thứ hai giả định custom entry point vừa ghi JSON vừa giữ challenge Basic. Nếu handler hiện tại chỉ trả challenge mà không có body, bỏ các assertion JSON hoặc cấu hình response contract trước.
+The second snippet assumes a custom entry point that both writes JSON and preserves the Basic challenge. If the current handler only returns the challenge without a body, omit the JSON assertions or configure the response contract first.
 
-## 11. WebTestClient trên Reactive
+## 11. `WebTestClient` in Reactive Applications
 
-Các matcher MockMvcResultMatchers không dùng trực tiếp trên WebTestClient. Với WebFlux, kiểm tra header và body qua API của WebTestClient:
+`MockMvcResultMatchers` are not used directly on `WebTestClient`. In WebFlux, check headers and body through the `WebTestClient` API:
 
 ```java
 webTestClient.get()
@@ -511,40 +511,40 @@ webTestClient.get()
         .jsonPath("$.code").isEqualTo("AUTHENTICATION_REQUIRED");
 ```
 
-Ví dụ giả định ứng dụng Reactive cấu hình Bearer authentication, custom error body JSON và response challenge. Tên phương thức matcher header có thể dùng valueEquals, valueMatches hoặc value tùy kiểu kiểm tra; chọn API theo phiên bản Spring Test đang sử dụng.
+This example assumes a Reactive application configured with Bearer authentication, a custom JSON error body, and a response challenge. Header matcher methods may use `valueEquals`, `valueMatches`, or `value` depending on the check; select the API matching your Spring Test version.
 
-Với redirect, có thể dùng expectStatus().is3xxRedirection() và expectHeader().valueEquals(HttpHeaders.LOCATION, "/signin"). Với JSON error, expectBody().jsonPath(...) xác minh các trường tương ứng. Nếu cần kiểm tra principal Reactive cụ thể, kết hợp test của security context ở tầng reactive; không chuyển matcher Servlet sang WebFlux.
+For redirects, you can use `expectStatus().is3xxRedirection()` and `expectHeader().valueEquals(HttpHeaders.LOCATION, "/signin")`. For JSON errors, `expectBody().jsonPath(...)` verifies the corresponding fields. If you need to inspect a specific Reactive principal, combine with reactive security-context testing; do not port Servlet matchers to WebFlux.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Status 401 đúng nhưng thiếu WWW-Authenticate | Entry point tùy chỉnh không ghi challenge hoặc dùng scheme khác | Xem lại authentication scheme và handler; xác định challenge có thuộc hợp đồng không |
-| Header Basic bị test với Bearer | Endpoint đang dùng resource server, không phải HTTP Basic | Assert đúng scheme theo SecurityFilterChain |
-| Redirect đúng status nhưng Location sai | Login page, context path, request cache hoặc success handler khác kỳ vọng | Kiểm tra cấu hình login và request đã lưu |
-| URL redirect có query động làm test fail | State, nonce, code challenge hoặc tham số tiếp tục thay đổi | Parse URI và assert các tham số ổn định |
-| JSON path không tìm thấy | Handler trả body rỗng, HTML hoặc media type khác | Kiểm tra response thực tế và cấu hình error handler |
-| Test mặc định mong ProblemDetail | Spring Security entry point/handler không tự sinh body này trong mọi cấu hình | Cấu hình custom handler rồi mới assert Problem Details |
-| Header có nhiều challenge nhưng test chỉ đọc một giá trị | Response có nhiều giá trị cùng tên header | Dùng matcher stringValues hoặc kiểm tra từng giá trị |
-| Mock JWT có body lỗi nhưng không test được decoder | Request post-processor bỏ qua việc xác minh token thật | Viết test Bearer token qua decoder/filter chain |
+| Status 401 is right, but `WWW-Authenticate` is missing | Custom entry point omits the challenge or uses another scheme | Review authentication scheme and handler; clarify whether challenge is in the contract |
+| `Basic` header tested with `Bearer` | Endpoint uses resource server rather than HTTP Basic | Assert the scheme matching the `SecurityFilterChain` |
+| Redirect status is right, but `Location` is wrong | Login page, context path, request cache, or success handler differs from expectation | Check login configuration and saved requests |
+| Redirect URL with dynamic query parameters makes test fail | `state`, `nonce`, `code_challenge`, or continue parameter changes | Parse the URI and assert stable parameters |
+| JSON path not found | Handler returned an empty body, HTML, or another media type | Inspect actual response and error handler configuration |
+| Test expects `ProblemDetail` by default | Spring Security entry points/handlers do not auto-generate this body in all configs | Configure custom handlers before asserting Problem Details |
+| Header has multiple challenges, but test reads only one value | Response has multiple values for the same header name | Use `stringValues` or inspect each value |
+| Mock JWT has error body, yet decoder is untested | Request post-processor bypasses real token validation | Write Bearer token tests passing through the decoder/filter chain |
 
-Các lỗi về header/body thường không nằm ở controller. Với response bảo mật, cần xác định filter hoặc handler nào tạo response trước khi thay đổi code ứng dụng.
+Header/body issues rarely reside in the controller. For security responses, identify which filter or handler produced the response before modifying application code.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Dùng ứng dụng Spring Security có API Basic, form login và resource server để thực hiện:
+Using a Spring Security application with Basic API, form login, and resource server, complete the following:
 
-1. Viết test anonymous gọi API Basic: xác nhận 401, unauthenticated() và WWW-Authenticate bắt đầu bằng Basic.
-2. Cấu hình login page /signin; viết test request HTML được chuyển hướng tới URL này và khẳng định Location.
-3. Viết test API Bearer thiếu token: xác nhận 401 và challenge Bearer. Sau đó tạo JWT giả lập thiếu scope và xác nhận 403.
-4. Tạo custom authentication entry point trả JSON có code và message; viết test kiểm tra status, content type và hai trường JSON.
-5. Nếu dùng Problem Details, kiểm tra application/problem+json, title, status và extension field code.
-6. Tạo endpoint tạo tài liệu trả 201 và Location; phân biệt assertion này với redirect 302.
-7. Nếu bật OAuth2 Login, kiểm tra authorization redirect bằng cách phân tích URI và xác minh client_id, response_type, state mà không hard-code state.
+1. Write an anonymous test calling the Basic API: verify 401, `unauthenticated()`, and `WWW-Authenticate` starting with `Basic`.
+2. Configure login page `/signin`; write a test verifying an HTML request redirects to this URL and assert `Location`.
+3. Write a Bearer API test missing a token: verify 401 and a `Bearer` challenge. Then create a mocked JWT missing a scope and verify 403.
+4. Create a custom authentication entry point returning JSON with `code` and `message`; write a test verifying status, content type, and both JSON fields.
+5. If using Problem Details, verify `application/problem+json`, `title`, `status`, and the `code` extension field.
+6. Create a document-creation endpoint returning 201 and `Location`; distinguish this assertion from a 302 redirect.
+7. If OAuth2 Login is enabled, check the authorization redirect by parsing the URI and verifying `client_id`, `response_type`, and `state` without hardcoding `state`.
 
-**Tiêu chí hoàn thành:** Người học chọn đúng matcher cho Location, WWW-Authenticate và body; giải thích được vì sao các giá trị có thể thay đổi theo handler; và viết test phản ánh đúng hợp đồng HTTP mà client sử dụng.
+**Completion criteria:** The learner chooses the right matchers for `Location`, `WWW-Authenticate`, and response bodies; explains why values can vary depending on handlers; and writes tests that accurately reflect the HTTP contract clients rely on.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — MockMvc Result Matchers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/result-matchers.html)
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)

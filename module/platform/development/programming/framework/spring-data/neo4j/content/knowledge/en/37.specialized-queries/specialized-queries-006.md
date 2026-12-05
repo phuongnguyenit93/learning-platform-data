@@ -1,49 +1,49 @@
-# Gọi APOC: cài đặt, quyền thực thi và dữ liệu trả về
+# Calling APOC: Installation, Execution Permissions, and Returned Data
 
-APOC (Awesome Procedures on Cypher) là thư viện mở rộng Neo4j với các procedure và function hỗ trợ xử lý graph, metadata, đường đi, chuyển đổi dữ liệu và tích hợp. Spring Data Neo4j (SDN) gọi APOC thông qua Cypher giống như gọi procedure khác: dùng `CALL`, chọn các cột bằng `YIELD`, rồi `RETURN` dữ liệu cần dùng. Ứng dụng không cần một thư viện APOC riêng trong classpath Java; APOC phải được cài và bật trên chính Neo4j DBMS mà SDN kết nối tới.
+APOC (Awesome Procedures on Cypher) is a Neo4j extension library providing procedures and functions for graph processing, metadata, paths, data transformation, and integration. Spring Data Neo4j (SDN) invokes APOC through Cypher just like any other procedure: using `CALL`, selecting columns with `YIELD`, and `RETURN`ing the required data. The application does not need a separate APOC library on the Java classpath; APOC must be installed and enabled on the Neo4j DBMS that SDN connects to.
 
-Trong module `SPRING_DATA_NEO4J`, APOC bổ sung khả năng cho repository và `Neo4jClient` khi Cypher cơ bản chưa đủ thuận tiện. Để gọi thành công, cần kiểm tra đúng phiên bản plugin, cấu hình procedure được load và unrestricted khi cần, quyền của database user, cũng như kiểu dữ liệu procedure trả về. Hãy chỉ bật procedure cần thiết và ánh xạ kết quả vào projection hoặc DTO phù hợp.
+In the `SPRING_DATA_NEO4J` module, APOC extends the capabilities of repositories and `Neo4jClient` when basic Cypher is not convenient enough. To call it successfully, verify the plugin version, check that procedures are loaded and unrestricted when required, ensure database user privileges are granted, and understand the data types returned by the procedure. Enable only the procedures you need and map results to appropriate projections or DTOs.
 
-## 1. APOC Core và APOC Extended
+## 1. APOC Core and APOC Extended
 
-Từ Neo4j 5, APOC được tách thành hai phần:
+Since Neo4j 5, APOC has been split into two parts:
 
-| Thành phần | Nội dung | Mức hỗ trợ và cài đặt |
+| Component | Contents | Support Level and Installation |
 |---|---|---|
-| APOC Core | Nhóm procedure/function phổ biến, được Neo4j duy trì và hỗ trợ chính thức | Có sẵn trên Neo4j Aura; cài được qua Neo4j Desktop hoặc plugin trên server/Docker |
-| APOC Extended | Procedure/function có dependency ngoài hoặc tính thử nghiệm, do cộng đồng duy trì | Cài riêng JAR tương thích; không được Neo4j product team hỗ trợ chính thức |
+| APOC Core | Commonly used procedures/functions maintained and officially supported by Neo4j | Available on Neo4j Aura; installable via Neo4j Desktop or as a plugin on server/Docker |
+| APOC Extended | Procedures/functions with external dependencies or experimental status, maintained by the community | Installed separately via a compatible JAR; not officially supported by the Neo4j product team |
 
-APOC Extended không bao gồm APOC Core. Nếu ứng dụng cần procedure từ cả hai phần, phải cài cả hai plugin phù hợp với phiên bản Neo4j đang chạy. Không dùng tên APOC Full trong tài liệu Neo4j mới để suy ra cách cài hiện tại; cách đóng gói trước Neo4j 5 khác với mô hình Core/Extended hiện nay.
+APOC Extended does not include APOC Core. If an application needs procedures from both parts, both plugins matching the running Neo4j version must be installed. Do not use the name "APOC Full" from older documentation to infer current installation steps; packaging prior to Neo4j 5 differs from the current Core/Extended model.
 
-Trước khi cài, hãy kiểm tra procedure cần dùng nằm trong Core hay Extended. Nhiều chức năng cũ của APOC đã có tương đương trong Cypher; khi Cypher cung cấp đầy đủ chức năng, nên ưu tiên Cypher vì một số APOC procedure/function tương ứng đã bị deprecated và có thể bị loại bỏ trong phiên bản tương lai.
+Before installing, check whether the procedure you need belongs to Core or Extended. Many older APOC features now have native Cypher equivalents; when Cypher provides full functionality, prefer Cypher because some corresponding APOC procedures/functions have been deprecated and may be removed in future releases.
 
-## 2. Cài APOC theo môi trường Neo4j
+## 2. Installing APOC by Neo4j Environment
 
-APOC chạy trong Neo4j DBMS, không chạy bên trong ứng dụng Spring. Vì vậy, cài đặt phải thực hiện ở máy chủ/container/database service mà `spring.neo4j.uri` trỏ tới.
+APOC runs inside the Neo4j DBMS, not inside the Spring application. Therefore, installation must happen on the server, container, or database service targeted by `spring.neo4j.uri`.
 
 ### Neo4j Desktop
 
-Với database local trong Neo4j Desktop:
+For a local database in Neo4j Desktop:
 
-1. Tạo hoặc chọn database cần sử dụng.
-2. Mở màn hình **Manage** của database.
-3. Chọn tab **Plugins**.
-4. Tìm APOC và nhấn **Install**.
-5. Chờ Desktop báo đã cài đặt thành công; khởi động lại database nếu Desktop yêu cầu.
+1. Create or select the database to use.
+2. Open the database's **Manage** screen.
+3. Select the **Plugins** tab.
+4. Find APOC and click **Install**.
+5. Wait for Desktop to report successful installation; restart the database if prompted by Desktop.
 
-Plugin APOC trong tab Plugins của Desktop là APOC Core. Không giả định thao tác này đã cài APOC Extended.
+The APOC plugin in Desktop's Plugins tab is APOC Core. Do not assume this action installs APOC Extended.
 
-### Neo4j Server cài trực tiếp
+### Direct Neo4j Server Installation
 
-Với Neo4j Server:
+For Neo4j Server:
 
-1. Xác định phiên bản Neo4j đang chạy.
-2. Tải JAR APOC Core tương thích với release series của Neo4j từ trang release chính thức.
-3. Đặt JAR vào thư mục `$NEO4J_HOME/plugins`.
-4. Kiểm tra cấu hình load/unrestricted nếu procedure yêu cầu.
-5. Khởi động lại Neo4j để plugin được nạp.
+1. Identify the running Neo4j version.
+2. Download the APOC Core JAR compatible with that Neo4j release series from the official releases page.
+3. Place the JAR into `$NEO4J_HOME/plugins`.
+4. Check load/unrestricted configuration if required by the procedure.
+5. Restart Neo4j so the plugin is loaded.
 
-Ví dụ vị trí file:
+Example file layout:
 
 ```text
 $NEO4J_HOME/
@@ -54,13 +54,13 @@ $NEO4J_HOME/
     neo4j.conf
 ```
 
-Một số bản phân phối Neo4j đặt JAR APOC Core trong `$NEO4J_HOME/labs`; có thể chuyển JAR tương thích từ `labs` sang `plugins` rồi restart. Với server production, nên quản lý JAR như một artifact triển khai có version rõ ràng thay vì tải tự động mỗi lần khởi động.
+Some Neo4j distributions place the APOC Core JAR inside `$NEO4J_HOME/labs`; you can move the compatible JAR from `labs` to `plugins` and restart. For production servers, manage the JAR as an explicitly versioned deployment artifact rather than downloading dynamically on every startup.
 
-APOC dựa vào API nội bộ của Neo4j nên cần dùng bản tương thích. Hãy đối chiếu compatibility matrix hoặc release notes; không lấy ngẫu nhiên JAR mới nhất rồi đặt vào server cũ. Với quy ước release hiện hành, phần version Neo4j của APOC phải khớp release series Neo4j tương ứng; patch number có thể khác theo ma trận tương thích.
+APOC relies on internal Neo4j APIs, so a compatible release must be used. Check the compatibility matrix or release notes; do not grab the latest JAR at random and drop it onto an older server. Under current release conventions, APOC's Neo4j version segment must match the corresponding Neo4j release series; patch numbers may vary per the compatibility matrix.
 
-### Docker cho môi trường phát triển
+### Docker for Development Environments
 
-Neo4j Docker image hỗ trợ biến môi trường `NEO4J_PLUGINS` để tải plugin khi container khởi động. Ví dụ sau cài APOC Core:
+The Neo4j Docker image supports the `NEO4J_PLUGINS` environment variable to download plugins at container startup. The following example installs APOC Core:
 
 ```bash
 docker run --name neo4j-apoc \
@@ -70,7 +70,7 @@ docker run --name neo4j-apoc \
   neo4j:<neo4j-version>
 ```
 
-Thay `<neo4j-version>` bằng tag image cụ thể và dùng mật khẩu phù hợp với môi trường. Cách tải plugin runtime qua `NEO4J_PLUGINS` phù hợp để dựng nhanh môi trường phát triển hoặc thử nghiệm. Với production, nên tải JAR tương thích trước, quản lý checksum/artifact và mount thư mục plugin đã chuẩn bị vào container:
+Replace `<neo4j-version>` with a specific image tag and use a password appropriate for your environment. Runtime plugin downloading via `NEO4J_PLUGINS` is suitable for quickly spinning up development or testing environments. For production, pre-download the compatible JAR, verify checksums/artifacts, and mount the prepared plugins directory into the container:
 
 ```bash
 docker run --name neo4j-apoc \
@@ -81,15 +81,15 @@ docker run --name neo4j-apoc \
   neo4j:<neo4j-version>
 ```
 
-Ví dụ này giả định thư mục `plugins` trên host đã chứa JAR APOC phù hợp. Cấu hình `neo4j.conf` có thể được mount hoặc chuyển thành environment variable theo quy tắc đặt tên của Neo4j Docker image.
+This example assumes the `plugins` directory on the host already contains the appropriate APOC JAR. `neo4j.conf` settings can be mounted or passed as environment variables following the Neo4j Docker image naming rules.
 
 ### Neo4j Aura
 
-APOC Core có sẵn trên Neo4j AuraDB/AuraDS, nên thường không cần tự cài JAR. Tuy nhiên, không phải mọi procedure đều được phép chạy trên mọi môi trường managed. Một số procedure bị hạn chế vì yêu cầu quyền truy cập hệ thống, file hoặc API nội bộ. APOC Extended không mặc nhiên có mặt trên Aura; kiểm tra danh sách tính năng được hỗ trợ của dịch vụ trước khi thiết kế phụ thuộc vào procedure cụ thể.
+APOC Core is pre-installed on Neo4j AuraDB/AuraDS, so manually installing JARs is usually unnecessary. However, not every procedure is permitted in every managed environment. Some procedures are restricted because they require system, filesystem, or internal API access. APOC Extended is not available by default on Aura; check the service's supported-features list before designing around a specific procedure.
 
-## 3. Xác minh APOC đã được cài và load
+## 3. Verifying APOC Is Installed and Loaded
 
-Sau khi cài plugin và restart Neo4j, kiểm tra từ Neo4j Browser hoặc Cypher Shell:
+After installing the plugin and restarting Neo4j, check from Neo4j Browser or Cypher Shell:
 
 ```cypher
 SHOW PROCEDURES
@@ -99,7 +99,7 @@ RETURN name, signature
 ORDER BY name;
 ```
 
-Query này liệt kê các procedure APOC đã được load vào DBMS và signature của chúng. Nếu cần kiểm tra một procedure cụ thể:
+This query lists APOC procedures loaded into the DBMS along with their signatures. To check a specific procedure:
 
 ```cypher
 SHOW PROCEDURES
@@ -108,9 +108,9 @@ WHERE name = 'apoc.meta.stats'
 RETURN name, signature;
 ```
 
-Nếu kết quả không có dòng nào, procedure chưa được load, không có trong plugin/version đang cài, hoặc bị giới hạn bởi allowlist. Nếu có dòng nhưng gọi vẫn bị từ chối, hãy kiểm tra `unrestricted`, quyền database user và giới hạn của môi trường managed.
+If no rows are returned, the procedure has not been loaded, does not exist in the installed plugin/version, or is excluded by the allowlist. If the row appears but calling it is rejected, check `unrestricted`, database user privileges, and managed-environment restrictions.
 
-Có thể xác minh bằng cách gọi procedure đơn giản trong môi trường thử nghiệm:
+You can verify by calling a simple procedure in a test environment:
 
 ```cypher
 CALL apoc.meta.stats()
@@ -118,70 +118,70 @@ YIELD nodeCount, relCount
 RETURN nodeCount, relCount;
 ```
 
-`apoc.meta.stats()` trả metadata từ transactional database statistics. Nó hữu ích cho quan sát tổng quan graph, nhưng không nên dùng thay cho phép đếm nghiệp vụ chính xác hoặc báo cáo tài chính. Procedure này cũng không được hỗ trợ trong parallel runtime và bị restricted trên Neo4j on-premise nếu chưa được cấu hình unrestricted.
+`apoc.meta.stats()` returns metadata from transactional database statistics. It is useful for high-level graph inspection, but should not be used in place of exact business counts or financial reporting. This procedure is also unsupported in parallel runtime and is restricted on on-premise Neo4j unless configured as unrestricted.
 
-## 4. Allowlist và unrestricted là hai cấu hình khác nhau
+## 4. Allowlist and Unrestricted Are Two Different Settings
 
-Neo4j có hai setting liên quan tới việc nạp và chạy procedure/function mở rộng:
+Neo4j has two settings governing loading and executing extension procedures/functions:
 
-| Setting | Tác dụng | Mặc định |
+| Setting | Effect | Default |
 |---|---|---|
-| `dbms.security.procedures.allowlist` | Chọn procedure/function nào được load vào DBMS | `*` (load tất cả procedure/function phù hợp trong plugin) |
-| `dbms.security.procedures.unrestricted` | Cho phép procedure/function được truy cập các API nội bộ bị hạn chế | Rỗng |
+| `dbms.security.procedures.allowlist` | Selects which procedures/functions are loaded into the DBMS | `*` (loads all matching procedures/functions in plugins) |
+| `dbms.security.procedures.unrestricted` | Grants procedures/functions access to restricted internal APIs | Empty |
 
-`allowlist` quyết định procedure có được load hay không. `unrestricted` quyết định procedure đã load có được dùng những API nội bộ mà Neo4j mặc định hạn chế hay không. Bật một setting không thay thế setting còn lại.
+`allowlist` determines whether a procedure is loaded at all. `unrestricted` determines whether an already-loaded procedure may use internal APIs that Neo4j restricts by default. Enabling one setting does not substitute for the other.
 
-Ví dụ chỉ load và unrestricted đúng procedure dùng trong bài:
+Example loading and unrestricting only the exact procedure used in this lesson:
 
 ```properties
 dbms.security.procedures.allowlist=apoc.meta.stats
 dbms.security.procedures.unrestricted=apoc.meta.stats
 ```
 
-`apoc.meta.stats` cần unrestricted trên Neo4j on-premise. Nếu ứng dụng cần thêm APOC procedure/function, thêm đúng tên hoặc package cần thiết vào allowlist. Tránh cấu hình rộng như `apoc.*` hoặc `*` trong production chỉ để một câu query chạy được.
+`apoc.meta.stats` requires `unrestricted` on on-premise Neo4j. If the application needs additional APOC procedures/functions, add their exact names or required packages to the allowlist. Avoid broad settings like `apoc.*` or `*` in production just to make a single query run.
 
-Với Docker, tên environment variable tương ứng có thể viết như sau:
+For Docker, the corresponding environment variables can be written as:
 
 ```bash
 --env NEO4J_dbms_security_procedures_allowlist='apoc.meta.stats' \
 --env NEO4J_dbms_security_procedures_unrestricted='apoc.meta.stats'
 ```
 
-Nếu allowlist đã được cấu hình cho plugin khác, hãy hợp nhất danh sách thay vì ghi đè và vô tình bỏ những procedure hợp lệ đang được workload khác sử dụng.
+If the allowlist is already configured for another plugin, merge the lists instead of overwriting and accidentally dropping valid procedures used by other workloads.
 
-## 5. Quyền thực thi procedure và quyền trên graph
+## 5. Procedure Execution Privileges and Graph Privileges
 
-Procedure có thể đọc hoặc ghi graph, gọi dịch vụ ngoài, đọc file hoặc dùng API nội bộ. Cài plugin thành công không có nghĩa mọi database user đều có thể thực hiện mọi thao tác mà procedure cung cấp.
+Procedures may read or write the graph, call external services, read files, or use internal APIs. Successfully installing a plugin does not mean every database user can execute every operation provided by a procedure.
 
-Cần phân biệt các lớp kiểm soát:
+Distinguish these control layers:
 
-1. **Plugin availability:** JAR đã được cài và Neo4j đã load procedure.
-2. **Procedure configuration:** allowlist cho phép load; unrestricted cho phép dùng API nội bộ nếu procedure yêu cầu.
-3. **Procedure execution privilege:** database user/role được phép gọi procedure.
-4. **Graph privileges:** các thao tác đọc/ghi bên trong procedure vẫn chịu quy tắc quyền tương ứng, trừ khi procedure được chạy theo cơ chế elevated privilege được cấp rõ ràng.
-5. **Operating-system/network access:** quyền file, URL và hệ thống bên ngoài vẫn phụ thuộc cấu hình Neo4j và môi trường triển khai.
+1. **Plugin availability:** the JAR is installed and Neo4j has loaded the procedure.
+2. **Procedure configuration:** `allowlist` permits loading; `unrestricted` permits internal API usage if the procedure requires it.
+3. **Procedure execution privilege:** the database user/role is allowed to invoke the procedure.
+4. **Graph privileges:** read/write operations inside the procedure remain subject to corresponding graph privilege rules, unless the procedure runs under an explicitly granted elevated privilege mechanism.
+5. **Operating-system/network access:** file, URL, and external system access still depend on Neo4j configuration and deployment environment.
 
-Trong Neo4j Enterprise, quyền thực thi procedure có thể quản lý theo role. Ví dụ cấp quyền chạy đúng procedure cho role `reporting`:
+In Neo4j Enterprise, procedure execution privileges can be managed per role. For example, granting execution permission for a specific procedure to the `reporting` role:
 
 ```cypher
 GRANT EXECUTE PROCEDURE apoc.meta.stats
 ON DBMS TO reporting;
 ```
 
-Lệnh này chỉ cấp quyền thực thi procedure. Nó không tự cấp quyền đọc/ghi graph và không tự bật unrestricted. Nếu procedure thực hiện thao tác graph, role vẫn cần các quyền graph tương ứng. `EXECUTE BOOSTED PROCEDURE` là quyền riêng cho trường hợp cần chạy procedure với quyền nâng cao; không cấp quyền này rộng rãi và không xem nó như cách sửa mọi lỗi permission.
+This command only grants procedure execution privilege. It does not automatically grant graph read/write privileges and does not enable `unrestricted`. If the procedure performs graph operations, the role still needs the corresponding graph privileges. `EXECUTE BOOSTED PROCEDURE` is a separate privilege for running a procedure with elevated privileges; do not grant it broadly and do not treat it as a fix for all permission errors.
 
-Quản lý execute privilege chi tiết theo role là tính năng RBAC của Neo4j Enterprise. Community Edition không có cùng bộ quyền execute theo role; procedure vẫn hoạt động theo quyền database user mà phiên bản/edition hỗ trợ. Dù dùng edition nào, hãy dùng tài khoản ứng dụng với quyền tối thiểu cần thiết và tránh chạy ứng dụng bằng tài khoản quản trị.
+Fine-grained role-based execute privilege management is a Neo4j Enterprise RBAC feature. Community Edition does not have the same role-based execute privilege system; procedures still operate under the database user permissions supported by that version/edition. Regardless of edition, run applications with least-privilege database accounts and avoid using administrative accounts.
 
-## 6. Procedure và function của APOC khác nhau thế nào?
+## 6. How Do APOC Procedures and Functions Differ?
 
-APOC cung cấp cả procedure và function. Cú pháp gọi khác nhau:
+APOC provides both procedures and functions. Their call syntax differs:
 
-| Loại | Cú pháp Cypher | Cách dùng |
+| Kind | Cypher Syntax | Usage |
 |---|---|---|
-| Procedure | `CALL apoc.package.name(...) YIELD ...` | Thực hiện một tác vụ và có thể trả về một hoặc nhiều record |
-| Function | `RETURN apoc.package.name(...)` hoặc dùng trong biểu thức | Trả về một giá trị để kết hợp trong biểu thức Cypher |
+| Procedure | `CALL apoc.package.name(...) YIELD ...` | Performs a task and can return one or more records |
+| Function | `RETURN apoc.package.name(...)` or inside expressions | Returns a single value to compose within Cypher expressions |
 
-Ví dụ procedure:
+Procedure example:
 
 ```cypher
 CALL apoc.meta.stats()
@@ -189,17 +189,17 @@ YIELD nodeCount, relCount
 RETURN nodeCount, relCount;
 ```
 
-Ví dụ function:
+Function example:
 
 ```cypher
 RETURN apoc.coll.toSet([1, 2, 2, 3]) AS uniqueValues;
 ```
 
-Không dùng `CALL` để gọi function và cũng không đặt procedure trực tiếp vào biểu thức `RETURN`. Hãy xem signature trong `SHOW PROCEDURES` hoặc tài liệu APOC để biết tên, tham số đầu vào và cột đầu ra chính xác.
+Do not use `CALL` to invoke a function, and do not place a procedure call directly inside a `RETURN` expression. Check signatures in `SHOW PROCEDURES` or APOC documentation for exact names, input parameters, and output columns.
 
-## 7. CALL, YIELD và RETURN: kiểm soát dữ liệu trả về
+## 7. CALL, YIELD, and RETURN: Controlling Returned Data
 
-Procedure có thể trả nhiều cột. `YIELD` chọn những cột mà query cần sử dụng; `RETURN` quyết định dữ liệu cuối cùng gửi về client.
+A procedure can return many columns. `YIELD` selects the columns the query needs; `RETURN` determines the final data sent to the client.
 
 ```cypher
 CALL apoc.meta.stats()
@@ -207,13 +207,13 @@ YIELD nodeCount, relCount, labels
 RETURN nodeCount, relCount, labels;
 ```
 
-Các phần của câu lệnh:
+Parts of the statement:
 
-- `CALL apoc.meta.stats()` gọi procedure không có tham số.
-- `YIELD nodeCount, relCount, labels` chỉ nhận ba trường đầu ra.
-- `RETURN ...` xác định record mà ứng dụng sẽ đọc.
+- `CALL apoc.meta.stats()` invokes the procedure with no arguments.
+- `YIELD nodeCount, relCount, labels` accepts only those three output fields.
+- `RETURN ...` defines the records the application will read.
 
-Có thể đổi tên cột khi trả về:
+Columns can be aliased when returning:
 
 ```cypher
 CALL apoc.meta.stats()
@@ -222,7 +222,7 @@ RETURN nodeCount AS totalNodes,
        relCount AS totalRelationships;
 ```
 
-Có thể lọc hoặc xử lý các dòng procedure trả về bằng `WHERE`, `WITH`, `ORDER BY`, `LIMIT` như các record Cypher khác:
+Rows yielded by a procedure can be filtered or processed with `WHERE`, `WITH`, `ORDER BY`, and `LIMIT` just like other Cypher records:
 
 ```cypher
 CALL apoc.meta.stats()
@@ -232,13 +232,13 @@ RETURN label, labels[label] AS nodeCount
 ORDER BY nodeCount DESC;
 ```
 
-Ở đây `labels` là map từ label sang số node; `keys(labels)` tạo danh sách key, `UNWIND` biến mỗi key thành một row. Ứng dụng nhận các row có hai cột `label` và `nodeCount`.
+Here `labels` is a map from label to node count; `keys(labels)` produces a list of keys, and `UNWIND` turns each key into a row. The application receives rows with two columns: `label` and `nodeCount`.
 
-Không nên mặc định `YIELD *` trong code ứng dụng lâu dài. Procedure có thể bổ sung cột ở phiên bản sau; chọn rõ cột cần dùng giúp hợp đồng kết quả ổn định hơn và tránh lấy dữ liệu không cần thiết.
+Avoid defaulting to `YIELD *` in long-lived application code. Procedures may add new output columns in future releases; explicitly selecting needed columns keeps the result contract stable and avoids fetching unnecessary data.
 
-## 8. Truyền tham số an toàn cho APOC
+## 8. Passing Parameters Safely to APOC
 
-Procedure nhận tham số theo signature của nó. Khi gọi qua SDN, bind tham số như Cypher bình thường:
+Procedures accept parameters according to their signatures. When calling through SDN, bind parameters just like standard Cypher:
 
 ```cypher
 CALL apoc.path.expandConfig($startNode, $config)
@@ -246,13 +246,13 @@ YIELD path
 RETURN path;
 ```
 
-`$startNode` và `$config` là tham số query. Không nối chuỗi từ request người dùng để tạo tên procedure, tên label hoặc một đoạn Cypher động. Parameter chỉ thay thế giá trị; nó không thay thế được tên procedure hay cấu trúc câu lệnh. Nếu cần chọn một procedure trong số các lựa chọn được hỗ trợ, hãy dùng allowlist ở tầng ứng dụng để ánh xạ lựa chọn sang câu Cypher cố định.
+`$startNode` and `$config` are query parameters. Never concatenate strings from user requests to build procedure names, label names, or dynamic Cypher fragments. Parameters only substitute values; they cannot substitute procedure names or statement structure. If you need to choose one procedure from a set of supported options, use an application-layer allowlist mapping the choice to a fixed Cypher query.
 
-Với các procedure có khả năng tải URL hoặc đọc file, phải kiểm tra nguồn dữ liệu và cấu hình quyền truy cập tương ứng. Không cho người dùng cuối tự cung cấp URL/file path tùy ý rồi chuyển thẳng vào procedure; điều đó có thể tạo nguy cơ SSRF, đọc file nhạy cảm hoặc lộ dữ liệu.
+For procedures capable of loading URLs or reading files, validate data sources and configure access permissions accordingly. Never allow end users to pass arbitrary URLs or file paths straight into a procedure; that can introduce SSRF risks, sensitive file reads, or data exposure.
 
-## 9. Gọi APOC từ repository bằng @Query
+## 9. Calling APOC from a Repository with @Query
 
-Nếu kết quả procedure có thể ánh xạ ổn định vào projection/DTO, có thể khai báo custom query trong repository. Ví dụ projection chỉ nhận hai số liệu:
+If procedure results map cleanly to a projection/DTO, you can declare a custom query in a repository. Example projection receiving two metrics:
 
 Entity:
 
@@ -294,13 +294,13 @@ public interface GraphInspectionRepository
 }
 ```
 
-Query trả về các cột có tên tương ứng với getter của projection. Kết quả này là dữ liệu thống kê, không phải một node entity `@Node`; không khai báo nó như entity graph chỉ để nhận các scalar.
+The query returns columns matching the projection's getters. This result is statistical metadata, not a `@Node` entity; do not declare it as a graph entity merely to receive scalar values.
 
-Nếu procedure trả map lồng nhau, kiểu dữ liệu phức tạp hoặc một cấu trúc không khớp domain model, dùng `Neo4jClient` để tự ánh xạ record thành DTO. Đây là lựa chọn linh hoạt hơn khi cần kiểm soát rõ cách đọc từng cột.
+If a procedure returns nested maps, complex types, or a structure that does not fit the domain model, use `Neo4jClient` to map records to a DTO manually. This is a more flexible choice when explicit control over reading each column is needed.
 
-## 10. Gọi APOC bằng Neo4jClient và ánh xạ DTO
+## 10. Calling APOC with Neo4jClient and Mapping DTOs
 
-`Neo4jClient` tích hợp với transaction management của Spring, có API bind parameter và cho phép truy cập từng record cùng Neo4j type system. Ví dụ dưới đây đọc số node, relationship và số node theo label từ `apoc.meta.stats()`.
+`Neo4jClient` integrates with Spring transaction management, provides parameter binding APIs, and gives access to each record along with the Neo4j type system. The example below reads node count, relationship count, and node counts by label from `apoc.meta.stats()`.
 
 DTO:
 
@@ -351,82 +351,82 @@ public class GraphInspectionService {
 }
 ```
 
-`fetchAs(GraphStats.class)` khai báo kiểu kết quả mong muốn; `mappedBy` chuyển từng record thành DTO. `labels` được trả về dưới dạng map, nên mapper chuyển mỗi Neo4j `Value` thành `long`. Procedure này thường trả một record; `.one()` biểu diễn kết quả dưới dạng `Optional` để code vẫn xử lý rõ trường hợp không có record.
+`fetchAs(GraphStats.class)` declares the desired result type; `mappedBy` converts each record into a DTO. `labels` is returned as a map, so the mapper converts each Neo4j `Value` into a `long`. This procedure typically returns one record; `.one()` represents the result as an `Optional` so the code explicitly handles the case where no record is returned.
 
-Không cần ánh xạ `GraphStats` thành node hoặc lưu nó bằng repository. Đây là read model chỉ phục vụ kết quả procedure. Nếu procedure trả nhiều record, dùng `.all()`; nếu chỉ cần một scalar, có thể map sang `Long`, `String` hoặc kiểu tương ứng.
+There is no need to map `GraphStats` as a node or save it via a repository. It is a read model solely serving procedure output. If a procedure returns multiple records, use `.all()`; if only a single scalar is needed, map to `Long`, `String`, or the appropriate type.
 
-`Neo4jClient` tuân theo transaction Spring đang hoạt động. Nếu gọi procedure ghi dữ liệu trong service, hãy dùng transaction boundary phù hợp và bảo đảm database user có quyền ghi. `readOnly = true` trong ví dụ chỉ phù hợp vì `apoc.meta.stats()` là thao tác đọc metadata.
+`Neo4jClient` participates in the active Spring transaction. If calling a write procedure in a service, use an appropriate transaction boundary and ensure the database user has write privileges. `readOnly = true` in the example is appropriate only because `apoc.meta.stats()` is a metadata read operation.
 
-## 11. Hiểu cấu trúc dữ liệu procedure trả về
+## 11. Understanding Procedure Return Data Structures
 
-Một procedure có thể trả scalar, map, list, node, relationship hoặc path. Hãy đọc signature và tài liệu để biết chính xác kiểu từng cột.
+A procedure can return scalars, maps, lists, nodes, relationships, or paths. Read the signature and documentation to know the exact type of each column.
 
-Ví dụ output của `apoc.meta.stats()` gồm:
+Example output columns of `apoc.meta.stats()`:
 
-| Cột | Kiểu dữ liệu | Ý nghĩa |
+| Column | Data Type | Meaning |
 |---|---|---|
-| `labelCount` | Integer | Số label phân biệt trong thống kê |
-| `relTypeCount` | Integer | Số relationship type phân biệt |
-| `propertyKeyCount` | Integer | Số property key |
-| `nodeCount` | Integer | Tổng số node theo transactional statistics |
-| `relCount` | Integer | Tổng số relationship theo transactional statistics |
-| `labels` | Map | Map label sang số lượng node |
-| `relTypes` | Map | Metadata pattern của relationship type theo label đầu/cuối |
-| `relTypesCount` | Map | Map relationship type sang số lượng |
-| `stats` | Map | Tập hợp các trường thống kê trên |
+| `labelCount` | Integer | Number of distinct labels in statistics |
+| `relTypeCount` | Integer | Number of distinct relationship types |
+| `propertyKeyCount` | Integer | Number of property keys |
+| `nodeCount` | Integer | Total node count per transactional statistics |
+| `relCount` | Integer | Total relationship count per transactional statistics |
+| `labels` | Map | Map from label to node count |
+| `relTypes` | Map | Relationship type pattern metadata by start/end label |
+| `relTypesCount` | Map | Map from relationship type to count |
+| `stats` | Map | Combined map of the statistics fields above |
 
-Không giả định mọi procedure trả một record hoặc một kiểu dữ liệu đơn giản. Một số procedure có thể trả nhiều row, mỗi row có cấu trúc riêng. Nếu query trả node/relationship, hãy quyết định ứng dụng cần entity graph hay chỉ cần dữ liệu hiển thị. Nếu chỉ cần tên, type hoặc count, trả scalar/map thay vì trả cả graph không cần thiết.
+Do not assume every procedure returns a single record or simple data types. Some procedures return many rows, each with its own structure. If a query returns nodes/relationships, decide whether the application needs an entity graph or just display values. If only names, types, or counts are needed, return scalars/maps instead of returning an entire graph unnecessarily.
 
-Với query dùng để ánh xạ entity qua SDN, nhớ rằng framework làm việc theo record. Nếu một root node xuất hiện ở nhiều record do `MATCH` relationship, hãy `collect()` các node/relationship liên quan để tạo một record cho mỗi root entity khi cần hydrate graph đầy đủ. Với kết quả phân tích hoặc thống kê APOC, DTO thường phù hợp hơn entity mapping.
+For queries mapped into entities via SDN, remember that the framework operates record-by-record. If a root node appears across multiple records due to matching relationships, `collect()` the related nodes/relationships to produce one record per root entity when full graph hydration is needed. For APOC analytical or statistical outputs, DTOs are generally a better fit than entity mapping.
 
-## 12. Kiểm soát chi phí và tác động của APOC
+## 12. Controlling APOC Cost and Impact
 
-APOC cung cấp nhiều tiện ích, nhưng không phải procedure nào cũng có cùng chi phí hoặc cùng phạm vi tác động.
+APOC provides many utilities, but not every procedure has the same cost or scope of impact.
 
-- Kiểm tra procedure có quét graph, đọc metadata toàn database hay thực hiện I/O ngoài hay không.
-- Giới hạn đầu ra bằng `YIELD` và `RETURN` các trường cần thiết.
-- Tránh gọi procedure nặng trên mỗi request nếu có thể cache hoặc chạy theo lịch.
-- Không chạy procedure bị đánh dấu không an toàn với parallel runtime trong parallel runtime.
-- Với procedure ghi, kiểm tra transaction boundary, khả năng retry và idempotency.
-- Với procedure đọc/ghi file hoặc URL, cấu hình nguồn được phép và quyền hệ điều hành rõ ràng.
-- Ưu tiên Cypher native khi đã có chức năng tương đương và đủ đáp ứng yêu cầu.
+- Check whether the procedure scans the graph, reads database-wide metadata, or performs external I/O.
+- Limit output using `YIELD` and `RETURN` only the required fields.
+- Avoid calling expensive procedures on every request if results can be cached or scheduled.
+- Do not execute procedures marked unsafe for parallel runtime inside parallel runtime.
+- For write procedures, verify transaction boundaries, retryability, and idempotency.
+- For procedures reading/writing files or URLs, explicitly configure allowed sources and OS permissions.
+- Prefer native Cypher whenever equivalent functionality exists and meets requirements.
 
-`apoc.meta.stats()` đọc transactional database statistics và bị đánh dấu không an toàn cho chạy đồng thời bằng parallel runtime. Dùng nó cho kiểm tra metadata/tổng quan, không dùng làm nguồn duy nhất cho chỉ số nghiệp vụ cần độ chính xác và nhất quán theo quy tắc riêng.
+`apoc.meta.stats()` reads transactional database statistics and is marked unsafe for concurrent execution under parallel runtime. Use it for metadata/overview checks, not as the sole source of truth for business metrics requiring strict custom accuracy and consistency rules.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `There is no procedure with the name ...` | APOC chưa cài, chưa load hoặc procedure không có trong phần Core/Extended đang dùng | Kiểm tra JAR, phiên bản, restart và `SHOW PROCEDURES` |
-| Procedure có trong `SHOW PROCEDURES` nhưng gọi bị từ chối | Procedure bị restricted hoặc thiếu quyền execute | Kiểm tra `dbms.security.procedures.unrestricted` và execute privilege phù hợp |
-| Procedure không xuất hiện sau khi cấu hình allowlist | Tên procedure/package chưa nằm trong allowlist | Bổ sung đúng procedure cần dùng và restart Neo4j |
-| Docker chạy được ở dev nhưng không ổn định ở production | Dùng cơ chế tải plugin runtime thay vì artifact được quản lý | Pin JAR tương thích, mount plugin và quản lý version |
-| APOC JAR không tương thích Neo4j | Dùng sai release series | Chọn bản theo compatibility matrix và xem log khởi động |
-| `YIELD` báo không có cột | Dùng sai tên cột hoặc procedure khác version | Xem signature bằng `SHOW PROCEDURES` và docs đúng phiên bản |
-| SDN không ánh xạ được kết quả thành entity | Procedure trả scalar/map hoặc nhiều record không đúng entity mapping | Dùng projection hoặc `Neo4jClient` với DTO mapper |
-| `Neo4jClient.one()` không có kết quả | Procedure/query không phát record hoặc điều kiện lọc loại hết row | Kiểm tra query trong Browser và xử lý `Optional.empty()` |
-| Procedure ghi thất bại dù đã được execute | User thiếu graph write privilege hoặc transaction không phù hợp | Cấp đúng quyền graph và kiểm tra transaction boundary |
-| Procedure đọc URL/file ngoài ý muốn | Quyền tải dữ liệu hoặc nguồn chưa được giới hạn | Hạn chế URL/file, tắt chức năng không dùng và áp dụng least privilege |
-| Procedure chạy chậm hoặc gây tải cao | Quét graph, xử lý lượng dữ liệu lớn hoặc gọi quá thường xuyên | Giới hạn phạm vi, batch/caching hợp lý và đo query plan/runtime |
+| `There is no procedure with the name ...` | APOC not installed, not loaded, or procedure absent from the Core/Extended edition in use | Check JAR, version, restart, and `SHOW PROCEDURES` |
+| Procedure appears in `SHOW PROCEDURES` but calling is denied | Procedure is restricted or missing execute privilege | Check `dbms.security.procedures.unrestricted` and appropriate execute privileges |
+| Procedure missing after configuring allowlist | Procedure/package name not included in allowlist | Add the exact required procedure and restart Neo4j |
+| Docker works in dev but is unstable in production | Using runtime plugin download instead of a managed artifact | Pin a compatible JAR, mount plugins, and manage versions |
+| APOC JAR incompatible with Neo4j | Wrong release series | Pick the version matching the compatibility matrix and check startup logs |
+| `YIELD` reports missing column | Wrong column name or different procedure version | Check signature via `SHOW PROCEDURES` and version-matched docs |
+| SDN fails to map result into an entity | Procedure returns scalars/maps or multiple records unsuitable for entity mapping | Use a projection or `Neo4jClient` with a DTO mapper |
+| `Neo4jClient.one()` returns empty | Procedure/query emits no records or filter removes all rows | Test query in Browser and handle `Optional.empty()` |
+| Write procedure fails despite execute permission | User lacks graph write privilege or improper transaction | Grant proper graph privileges and inspect transaction boundaries |
+| Procedure reads unintended URL/file | Data-loading permissions or sources are unrestricted | Restrict URLs/files, disable unused procedures, and apply least privilege |
+| Procedure runs slowly or causes high load | Graph scan, large data processing, or overly frequent calls | Narrow scope, batch/cache sensibly, and profile query plan/runtime |
 
-Khi debug, kiểm tra theo thứ tự: procedure có trong `SHOW PROCEDURES` không; signature có đúng với query không; allowlist có load nó không; procedure có yêu cầu unrestricted không; user có quyền execute và quyền graph phù hợp không; cuối cùng mới kiểm tra cách SDN ánh xạ kết quả.
+When debugging, check in order: whether the procedure appears in `SHOW PROCEDURES`; whether the signature matches the query; whether the allowlist loads it; whether it requires `unrestricted`; whether the user has execute and graph privileges; and finally how SDN maps the results.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. APOC Core và APOC Extended khác nhau về nội dung và mức hỗ trợ như thế nào?
-2. Vì sao cài APOC trên Neo4j server thay vì thêm dependency vào ứng dụng Spring?
-3. Cách cài APOC Core trên Neo4j Desktop, server và Docker khác nhau ra sao?
-4. `dbms.security.procedures.allowlist` khác `dbms.security.procedures.unrestricted` ở điểm nào?
-5. Vì sao `apoc.meta.stats()` cần unrestricted trên Neo4j on-premise?
-6. `GRANT EXECUTE PROCEDURE` trong Neo4j Enterprise cấp quyền gì và có thay thế graph privilege không?
-7. `CALL`, `YIELD` và `RETURN` phối hợp như thế nào khi gọi một APOC procedure?
-8. Vì sao không nên dùng `YIELD *` trong query ứng dụng lâu dài?
-9. Khi nào nên dùng repository projection và khi nào nên dùng `Neo4jClient` để map DTO?
-10. Vì sao procedure có thể trả kết quả thống kê nhưng không nên dùng các giá trị đó thay cho chỉ số nghiệp vụ chính xác?
+1. How do APOC Core and APOC Extended differ in content and support level?
+2. Why is APOC installed on the Neo4j server rather than added as a dependency in the Spring application?
+3. How does installing APOC Core differ across Neo4j Desktop, server, and Docker?
+4. How does `dbms.security.procedures.allowlist` differ from `dbms.security.procedures.unrestricted`?
+5. Why does `apoc.meta.stats()` require `unrestricted` on on-premise Neo4j?
+6. What does `GRANT EXECUTE PROCEDURE` grant in Neo4j Enterprise, and does it replace graph privileges?
+7. How do `CALL`, `YIELD`, and `RETURN` work together when calling an APOC procedure?
+8. Why should `YIELD *` be avoided in long-lived application queries?
+9. When should you use a repository projection vs. `Neo4jClient` to map a DTO?
+10. Why can a procedure return statistical results that should still not replace exact business metrics?
 
-APOC được cài và cấu hình tại Neo4j DBMS; SDN gọi nó bằng Cypher `CALL` như các procedure khác. Hãy chọn đúng Core/Extended và phiên bản tương thích, chỉ load/unrestrict procedure thực sự cần, cấp quyền execute và graph tối thiểu, sau đó dùng `YIELD`/`RETURN` để định hình dữ liệu. Khi kết quả là metadata hoặc DTO, `Neo4jClient` cho phép bind và ánh xạ từng record rõ ràng trong transaction Spring.
+APOC is installed and configured on the Neo4j DBMS; SDN calls it via Cypher `CALL` like other procedures. Choose the right Core/Extended package and compatible version, load/unrestrict only the procedures genuinely needed, grant minimal execute and graph privileges, and use `YIELD`/`RETURN` to shape the output. When the output is metadata or a DTO, `Neo4jClient` lets you bind parameters and map each record cleanly within Spring transactions.
 
-## Tài liệu tham khảo
+## References
 
 - [APOC Core — Installation](https://neo4j.com/docs/apoc/current/installation/)
 - [APOC Core — Security Guidelines](https://neo4j.com/docs/apoc/current/security-guidelines/)

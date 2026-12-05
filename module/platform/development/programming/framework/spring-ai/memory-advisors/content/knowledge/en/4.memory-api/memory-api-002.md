@@ -1,43 +1,43 @@
-# Thêm một hoặc nhiều thông điệp bằng ChatMemory.add
+# Adding One or More Messages with ChatMemory.add
 
-Trong phần **API bộ nhớ** của module **SPRING_AI_MEMORY_ADVISORS**, thao tác căn bản để xây dựng bộ nhớ hội thoại là đưa các thông điệp vào kho nhớ thông qua `ChatMemory.add`. Đây là bước cần hiểu trước khi cấu hình `MessageChatMemoryAdvisor` cho `ChatClient`, thay thế `ChatMemoryRepository` bằng JDBC, giới hạn cửa sổ ngữ cảnh hoặc tích hợp truy xuất ngữ nghĩa qua `VectorStore`.
+In the **Memory API** section of the **SPRING_AI_MEMORY_ADVISORS** module, the foundational operation for building conversation memory is putting messages into the memory store via `ChatMemory.add`. This is essential to understand before configuring `MessageChatMemoryAdvisor` for `ChatClient`, swapping `ChatMemoryRepository` for JDBC, bounding the context window, or integrating semantic retrieval through `VectorStore`.
 
-**Mục tiêu học tập:** sử dụng đúng hai dạng `add` cho một hoặc nhiều thông điệp; hiểu cách `conversationId` phân vùng hội thoại, cách `MessageWindowChatMemory` xử lý các thông điệp mới, cách đọc lại bằng `get`; và phân biệt ghi thủ công với cơ chế tự ghi của Advisor.
+**Learning objectives:** properly use both `add` overloads for single or multiple messages; understand how `conversationId` partitions conversations, how `MessageWindowChatMemory` handles new messages, and how to read them back with `get`; and distinguish manual writes from Advisor-managed writes.
 
-> **Phạm vi phiên bản:** ví dụ tập trung vào `ChatMemory` của Spring AI 1.x và các phiên bản 2.x còn duy trì API này. Kể từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được đánh dấu deprecated, dự kiến loại bỏ trong 3.0.0 để chuyển sang **Session Memory**. Phần cuối chỉ ra cách chuyển đổi về mặt khái niệm; khi tạo dự án mới, nên kiểm tra phiên bản và hướng dẫn Session Memory tương ứng.
+> **Version scope:** examples focus on `ChatMemory` in Spring AI 1.x and 2.x versions that still retain this API. Starting in **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked deprecated and scheduled for removal in 3.0.0 in favor of **Session Memory**. The final section shows the conceptual migration path; for new projects, check your version and the corresponding Session Memory guide.
 
-## 1. ChatMemory.add giải quyết vấn đề gì?
+## 1. What Problem Does ChatMemory.add Solve?
 
-Một mô hình ngôn ngữ thường không tự giữ lịch sử qua các request độc lập. Ứng dụng cần quản lý các thông điệp như “Tôi đang học Spring AI”, “Giải thích bằng Java” và lời đáp trước đó để gửi ngữ cảnh thích hợp ở lần gọi tiếp theo.
+A language model typically does not retain history across independent requests. The application must manage messages such as “I am learning Spring AI”, “Explain in Java”, and prior replies to send appropriate context on the next call.
 
-`ChatMemory` mô tả ba thao tác cốt lõi:
+`ChatMemory` defines three core operations:
 
-| API | Tác dụng |
+| API | Effect |
 | --- | --- |
-| `add(conversationId, message)` | Bổ sung **một** `Message` vào cuộc hội thoại xác định. |
-| `add(conversationId, messages)` | Bổ sung **danh sách** `List<Message>` vào cuộc hội thoại đó. |
-| `get(conversationId)` | Trả về các thông điệp hiện được lưu trong bộ nhớ cho ID đó. |
-| `clear(conversationId)` | Xóa bộ nhớ gắn với cuộc hội thoại đó. |
+| `add(conversationId, message)` | Appends **one** `Message` to the specified conversation. |
+| `add(conversationId, messages)` | Appends a **list** `List<Message>` to that conversation. |
+| `get(conversationId)` | Returns the messages currently stored in memory for that ID. |
+| `clear(conversationId)` | Clears the memory associated with that conversation. |
 
-Hai overload của `add` có chữ ký Java như sau:
+The two `add` overloads have the following Java signatures:
 
 ```java
-// Mô tả giao diện ChatMemory, rút gọn để tập trung vào add.
+// ChatMemory interface description, simplified to focus on add.
 void add(String conversationId, List<Message> messages);
 
 default void add(String conversationId, Message message) {
-    // API mặc định chuyển trường hợp một message thành danh sách.
+    // Default API converts the single-message case into a list.
     add(conversationId, List.of(message));
 }
 ```
 
-Mỗi `Message` là một đối tượng biểu diễn vai trò và nội dung trong cuộc hội thoại, ví dụ `UserMessage` (người dùng), `AssistantMessage` (trợ lý) hoặc `SystemMessage` (chỉ dẫn hệ thống).
+Each `Message` is an object representing a role and content in the conversation, such as `UserMessage` (user), `AssistantMessage` (assistant), or `SystemMessage` (system instruction).
 
-**Phân biệt đầu vào:** `add` không nhận chuỗi nội dung thuần như `add(id, "Xin chào")`. Cần tạo đối tượng `Message` thích hợp, ví dụ `new UserMessage("Xin chào")`. Phương thức trả về `void`; muốn kiểm tra trạng thái sau khi thêm, gọi `get` hoặc quan sát repository.
+**Input distinction:** `add` does not accept a plain string like `add(id, "Hello")`. You must construct the appropriate `Message` object, such as `new UserMessage("Hello")`. The method returns `void`; to inspect state after adding, call `get` or check the repository.
 
-### Conversation ID là khóa cách ly dữ liệu
+### Conversation ID Is the Data Isolation Key
 
-Tham số `conversationId` là **bắt buộc** trong mọi lời gọi `add`. Hai lời gọi có cùng ID sẽ cùng dùng một bộ nhớ; hai ID khác nhau là hai tập dữ liệu độc lập về mặt tra cứu.
+The `conversationId` parameter is **required** in every `add` call. Two calls with the same ID share the same memory; two different IDs are two independent datasets for lookup.
 
 ```text
 conversationId = "user-42:chat-1"  ->  [User, Assistant, User, ...]
@@ -45,13 +45,13 @@ conversationId = "user-42:chat-2"  ->  [User, Assistant, ...]
 conversationId = "user-99:chat-1"  ->  [User, Assistant, ...]
 ```
 
-Cách đặt ID trên chỉ minh họa. Trong ứng dụng thực, máy chủ phải gắn conversation với tài khoản đã xác thực và **kiểm tra quyền sở hữu** trước khi cho thêm, đọc hoặc xóa. Đừng dùng chung một ID cố định như `default` cho tất cả người dùng, và đừng xem một ID do client tự khai là bằng chứng phân quyền.
+The ID naming above is illustrative only. In a real application, the server must bind the conversation to an authenticated account and **verify ownership** before allowing additions, reads, or deletions. Never share a fixed ID like `default` across all users, and never treat a client-supplied ID as proof of authorization.
 
-## 2. Thiết lập bộ nhớ cho ví dụ
+## 2. Setting Up Memory for the Examples
 
-`ChatMemory` là abstraction; cần một implementation thực sự. `MessageWindowChatMemory` cung cấp bộ nhớ dạng cửa sổ, dùng `ChatMemoryRepository` để đọc/ghi những thông điệp được giữ lại.
+`ChatMemory` is an abstraction; a concrete implementation is needed. `MessageWindowChatMemory` provides windowed memory, using a `ChatMemoryRepository` to read and write retained messages.
 
-Ví dụ sau dùng repository trong RAM và tối đa tám thông điệp cho mục đích học:
+The following example uses an in-memory repository and up to eight messages for learning purposes:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -66,13 +66,13 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 String conversationId = "user-42:chat-spring-ai";
 ```
 
-`InMemoryChatMemoryRepository` cho phép thử API mà không cần database hoặc khóa truy cập mô hình. Dữ liệu của repository này chỉ tồn tại trong tiến trình; ứng dụng khởi động lại sẽ không tự khôi phục lịch sử. Khi chuyển sang JDBC hoặc backend lưu bền, cách gọi `ChatMemory.add` có thể giữ nguyên, nhưng cần cấu hình repository, schema, quyền truy cập và khả năng đồng thời phù hợp.
+`InMemoryChatMemoryRepository` lets you experiment with the API without a database or model access key. Data in this repository only lives inside the process; restarting the application will not automatically restore history. When moving to JDBC or a durable backend, `ChatMemory.add` calls can remain the same, but you must configure the repository, schema, access control, and concurrency handling appropriately.
 
-`maxMessages(8)` có nghĩa là chiến lược cửa sổ giới hạn **số đối tượng thông điệp**, không phải tám lượt hỏi–đáp và cũng không phải tám token. Cách loại thông điệp cũ phụ thuộc implementation. Trong `MessageWindowChatMemory`, thông điệp hệ thống được ưu tiên giữ và việc cắt cửa sổ có thể điều chỉnh theo ranh giới lượt trò chuyện.
+`maxMessages(8)` means the window strategy limits the **number of message objects**, not eight Q&A turns and not eight tokens. How older messages are evicted depends on the implementation. In `MessageWindowChatMemory`, system messages are preserved preferentially and window trimming can align to conversation turn boundaries.
 
-## 3. Thêm một thông điệp bằng add(conversationId, Message)
+## 3. Adding One Message with add(conversationId, Message)
 
-Đây là cách đơn giản nhất để ghi một câu hỏi của người dùng hoặc một câu trả lời đã có:
+This is the simplest way to record a user question or an existing answer:
 
 ```java
 import org.springframework.ai.chat.messages.UserMessage;
@@ -80,16 +80,16 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 
 memory.add(
         conversationId,
-        new UserMessage("Tôi đang học cách quản lý bộ nhớ với Spring AI.")
+        new UserMessage("I am learning how to manage memory with Spring AI.")
 );
 
 memory.add(
         conversationId,
-        new AssistantMessage("Bạn muốn xem ví dụ thao tác nào?")
+        new AssistantMessage("Which operation example would you like to see?")
 );
 ```
 
-Sau hai lời gọi, bộ nhớ của ID trên có hai thông điệp theo thứ tự đã thêm. Ta có thể kiểm tra:
+After the two calls, memory for that ID holds two messages in the order they were added. We can inspect them:
 
 ```java
 import java.util.List;
@@ -102,13 +102,13 @@ System.out.println(saved.get(0).getMessageType());   // USER
 System.out.println(saved.get(1).getMessageType());   // ASSISTANT
 ```
 
-Ở đây `memory.get` đọc nội dung đang nằm trong bộ nhớ. Nó **không** gọi mô hình AI, không phát sinh câu trả lời và không tự tạo embedding. `ChatMemory.add` chỉ xử lý việc đưa đối tượng thông điệp vào vùng nhớ theo chính sách implementation.
+Here `memory.get` reads the content currently stored in memory. It **does not** call the AI model, does not generate an answer, and does not automatically create embeddings. `ChatMemory.add` only handles placing message objects into the memory store according to the implementation's policy.
 
-Dùng overload một thông điệp khi chỉ có một sự kiện hội thoại mới và ứng dụng kiểm soát việc ghi thủ công. Khi vừa nhận `UserMessage` nhưng chưa có phản hồi mô hình, có thể thêm lời người dùng trước, rồi sau khi nhận đầu ra hợp lệ mới thêm `AssistantMessage`.
+Use the single-message overload when only one new conversation event occurs and the application controls manual writes. When a `UserMessage` arrives before the model responds, you can add the user's message first, and add the `AssistantMessage` once a valid output is received.
 
-## 4. Thêm nhiều thông điệp bằng add(conversationId, List<Message>)
+## 4. Adding Multiple Messages with add(conversationId, List<Message>)
 
-Khi cần khôi phục một đoạn hội thoại, nạp dữ liệu thử hoặc đưa một chuỗi thông điệp đã biết vào memory, hãy truyền `List<Message>` theo thứ tự thời gian:
+When restoring a conversation snippet, loading test data, or inserting a known sequence of messages into memory, pass `List<Message>` in chronological order:
 
 ```java
 import java.util.List;
@@ -117,36 +117,36 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 List<Message> importedMessages = List.of(
-        new UserMessage("Tôi muốn học ChatMemory.add."),
-        new AssistantMessage("Ta sẽ bắt đầu với cách thêm một message."),
-        new UserMessage("Còn trường hợp thêm cả danh sách?"),
-        new AssistantMessage("Truyền List<Message> vào overload thứ hai.")
+        new UserMessage("I want to learn ChatMemory.add."),
+        new AssistantMessage("We will start with adding a single message."),
+        new UserMessage("What about adding an entire list?"),
+        new AssistantMessage("Pass List<Message> to the second overload.")
 );
 
 memory.add(conversationId, importedMessages);
 ```
 
-Khác với overload một thông điệp, lời gọi này cung cấp toàn bộ danh sách cho cùng một thao tác xử lý. **Nó không bảo đảm giao dịch nguyên tử ở mọi repository.** Độ an toàn khi ghi lỗi, retry hoặc có nhiều request đồng thời phụ thuộc implementation và tầng lưu trữ bên dưới.
+Unlike the single-message overload, this call passes the entire list into a single operation. **It does not guarantee an atomic transaction across every repository.** Safety on write failures, retries, or concurrent requests depends on the implementation and underlying storage layer.
 
-Một cách khởi tạo ngắn gọn, vẫn minh bạch về kiểu generic:
+A concise initialization that remains explicit about the generic type:
 
 ```java
 memory.add(conversationId, List.<Message>of(
-        new UserMessage("Câu hỏi thứ nhất"),
-        new AssistantMessage("Phản hồi thứ nhất")
+        new UserMessage("First question"),
+        new AssistantMessage("First response")
 ));
 ```
 
-Cần nhớ rằng:
+Keep in mind:
 
-- **Thứ tự trong `List<Message>` rất quan trọng.** Nếu ghi phản hồi trước câu hỏi tương ứng, ngữ cảnh trả cho LLM có thể sai.
-- **Không có cơ chế tự loại trùng mặc định.** Nếu ứng dụng gọi `add` hai lần với cùng nội dung, có thể xuất hiện hai thông điệp tương tự trong bộ nhớ; phải xử lý retry/idempotency ở tầng ứng dụng khi cần.
-- **Danh sách có thể dài hơn cửa sổ.** `MessageWindowChatMemory` sẽ tính lại tập thông điệp giữ lại; những thông điệp cũ có thể không còn trong `get` sau khi thêm.
-- **Không nên truyền `null`.** Với implementation mặc định nêu trên, conversation ID rỗng, danh sách `null` hoặc phần tử `null` đều bị từ chối; `List.of` cũng tự từ chối phần tử `null`.
+- **Order in `List<Message>` matters.** If a response is recorded before its corresponding question, the context returned to the LLM can become invalid.
+- **There is no default deduplication.** If the application calls `add` twice with the same content, duplicate messages may appear in memory; handle retry/idempotency at the application layer when needed.
+- **The list can exceed the window.** `MessageWindowChatMemory` recalculates the retained set; older messages may no longer appear in `get` after adding.
+- **Do not pass `null`.** With the default implementation above, an empty conversation ID, a `null` list, or a `null` element are rejected; `List.of` also rejects `null` elements automatically.
 
-### Ví dụ Java hoàn chỉnh: cả hai overload
+### Complete Java Example: Both Overloads
 
-Đoạn sau chạy độc lập với provider AI (giả sử dự án đã có dependency Spring AI chứa các class được import):
+The following snippet runs independently of any AI provider (assuming the project has the Spring AI dependency containing the imported classes):
 
 ```java
 import java.util.List;
@@ -166,93 +166,93 @@ public class MemoryAddDemo {
 
         String conversationId = "learner-42:exercise-1";
 
-        // Overload 1: thêm đúng một thông điệp.
-        memory.add(conversationId, new UserMessage("Tôi đang học Spring AI."));
+        // Overload 1: add a single message.
+        memory.add(conversationId, new UserMessage("I am learning Spring AI."));
 
-        // Overload 2: thêm một danh sách thông điệp theo thứ tự.
+        // Overload 2: add a list of messages in order.
         List<Message> nextMessages = List.of(
-                new AssistantMessage("Hãy thử gọi ChatMemory.add."),
-                new UserMessage("Cách đọc lại nội dung đã thêm là gì?"),
-                new AssistantMessage("Gọi get(conversationId).")
+                new AssistantMessage("Try calling ChatMemory.add."),
+                new UserMessage("How do I read back the added content?"),
+                new AssistantMessage("Call get(conversationId).")
         );
         memory.add(conversationId, nextMessages);
 
         List<Message> result = memory.get(conversationId);
-        System.out.println("Số message: " + result.size()); // 4
+        System.out.println("Message count: " + result.size()); // 4
         result.forEach(m -> System.out.println(m.getMessageType()));
     }
 }
 ```
 
-Đầu ra về vai trò trong trường hợp này:
+The role output in this case:
 
 ```text
-Số message: 4
+Message count: 4
 USER
 ASSISTANT
 USER
 ASSISTANT
 ```
 
-`MessageWindowChatMemory.builder()` mặc định dùng repository in-memory, nên ví dụ không phải thiết lập cơ sở dữ liệu. Chạy lại chương trình là chạy với vùng nhớ mới. Với `maxMessages(10)`, bốn thông điệp ở ví dụ chưa bị loại bỏ.
+`MessageWindowChatMemory.builder()` defaults to an in-memory repository, so the example requires no database setup. Re-running the program starts with a fresh memory store. With `maxMessages(10)`, none of the four messages in this example are evicted.
 
-## 5. ChatMemory.add phối hợp với ChatMemoryRepository ra sao?
+## 5. How Does ChatMemory.add Coordinate with ChatMemoryRepository?
 
-Trong Spring AI, `ChatMemory` đặt ra API và chính sách chọn thông điệp. `ChatMemoryRepository` là abstraction phục vụ việc **lưu và tìm lại thông điệp**; thông thường ứng dụng gọi `ChatMemory.add` thay vì tự thao tác repository để đảm bảo chính sách cửa sổ được áp dụng.
+In Spring AI, `ChatMemory` defines the API and message-selection policy. `ChatMemoryRepository` is the abstraction responsible for **storing and retrieving messages**; applications typically call `ChatMemory.add` rather than manipulating the repository directly so that the window policy is enforced.
 
 ```mermaid
 flowchart LR
     A["add(conversationId, Message/List)"] --> B["MessageWindowChatMemory"]
-    B --> C["Đọc các message hiện có"]
-    C --> D["Ghép message mới và áp dụng cửa sổ"]
+    B --> C["Read existing messages"]
+    C --> D["Merge new messages and apply window"]
     D --> E["ChatMemoryRepository.saveAll"]
-    E --> F[("RAM / JDBC / kho lưu khác")]
+    E --> F[("RAM / JDBC / other store")]
     F --> G["get(conversationId)"]
 ```
 
-Lưu ý kỹ thuật: với `MessageWindowChatMemory`, khi gọi `add`, implementation **đọc** các thông điệp đang lưu, **tính toán** tập thông điệp sau khi thêm, rồi gọi `saveAll` trên repository. Đây là lý do bộ nhớ giới hạn cửa sổ có thể làm mất những thông điệp ngoài ngữ cảnh đang giữ, ngay cả khi backing store là một database bền vững.
+Technical note: in `MessageWindowChatMemory`, when `add` is called, the implementation **reads** currently stored messages, **computes** the post-addition message set, and then calls `saveAll` on the repository. This is why window-bounded memory can drop messages outside the retained context even when the backing store is a durable database.
 
-Bảng trách nhiệm:
+Responsibility table:
 
-| Thành phần | Trách nhiệm | Không tự làm |
+| Component | Responsibility | Does Not Do Automatically |
 | --- | --- | --- |
-| `ChatMemory.add` | Nhận thông điệp theo conversation ID, áp dụng contract của implementation | Không tự gọi LLM hoặc đánh giá ý nghĩa dữ kiện. |
-| `MessageWindowChatMemory` | Giữ cửa sổ ngữ cảnh, loại bớt message theo chính sách | Không bảo đảm lưu trữ đầy đủ mọi lượt vĩnh viễn. |
-| `ChatMemoryRepository` | Đọc/ghi những message mà `ChatMemory` yêu cầu lưu | Không mặc nhiên tự chọn bằng semantic search. |
-| `VectorStore` | Lưu tài liệu/embedding và tìm kiếm tương đồng nếu hệ thống có cấu hình | Không phải backend mặc định của `ChatMemory.add`. |
+| `ChatMemory.add` | Accepts messages by conversation ID, applies the implementation contract | Does not call an LLM or evaluate fact meaning. |
+| `MessageWindowChatMemory` | Maintains the context window, trims older messages per policy | Does not guarantee keeping all turns permanently. |
+| `ChatMemoryRepository` | Reads/writes the messages `ChatMemory` asks to save | Does not select messages via semantic search by default. |
+| `VectorStore` | Stores documents/embeddings and runs similarity search if configured | Not the default backend of `ChatMemory.add`. |
 
-**Chat memory khác audit log/chat history.** Nếu cần lưu trọn bản ghi hội thoại để kiểm toán hoặc hiển thị lịch sử, hãy thiết kế một kho lịch sử nghiệp vụ riêng, với quyền truy cập và chính sách retention rõ ràng. Không suy ra rằng `get` luôn trả về toàn bộ cuộc hội thoại từ lúc bắt đầu.
+**Chat memory is different from an audit log or chat history.** If you need to store full conversation transcripts for auditing or displaying history, design a separate business history store with clear access controls and retention policies. Do not assume `get` always returns the entire conversation from the beginning.
 
-## 6. Cửa sổ ngữ cảnh ảnh hưởng gì đến add?
+## 6. How Does the Context Window Affect add?
 
-Với `MessageWindowChatMemory`, việc thêm thông điệp mới có thể khiến thông điệp cũ bị loại khỏi danh sách bộ nhớ. Ví dụ giản lược, giả sử cửa sổ giữ tối đa bốn message và lịch sử gồm hai lượt hoàn chỉnh:
+With `MessageWindowChatMemory`, adding new messages can cause older messages to be evicted from the memory list. As a simplified illustration, suppose the window keeps at most four messages and the history has two complete turns:
 
 ```text
-Trước khi thêm:
-[U1, A1, U2, A2]                        (4 message)
+Before adding:
+[U1, A1, U2, A2]                        (4 messages)
 
-Thêm một lượt mới:
+Add a new turn:
 add(id, [U3, A3])
 
-Sau chính sách cửa sổ:
-[U2, A2, U3, A3]                        (4 message)
+After window policy:
+[U2, A2, U3, A3]                        (4 messages)
 ```
 
-Đây là minh họa không có `SystemMessage`. Trong implementation thực tế:
+This illustration has no `SystemMessage`. In the real implementation:
 
-- `SystemMessage` được xử lý đặc biệt và được ưu tiên giữ khi cắt cửa sổ; nếu thêm một system message mới, các system message cũ có thể được thay thế.
-- Tùy version, thuật toán cắt có thể lùi/tiến đến ranh giới `UserMessage` để tránh trả một câu đáp đơn lẻ không có yêu cầu gốc. Vì vậy khi giới hạn lẻ hoặc thông điệp có cấu trúc đặc biệt, kết quả giữ lại có thể khác thao tác cắt `List` theo chỉ số thuần túy.
-- `maxMessages` giới hạn **đối tượng message**, không tính theo kích thước token. Một message rất dài vẫn có thể khiến prompt vượt giới hạn của model, dù số message còn ít.
+- `SystemMessage` is handled specially and prioritized when trimming the window; if a new system message is added, older system messages may be replaced.
+- Depending on the version, the trimming algorithm may align backward/forward to a `UserMessage` boundary to avoid returning a standalone answer without its original prompt. Thus, with an odd limit or special message structures, the retained result may differ from pure index-based `List` slicing.
+- `maxMessages` limits **message objects**, not token size. A very long message can still push the prompt over the model's limit even when the message count is small.
 
-Do đó, hãy kiểm tra bằng `get` sau mỗi tình huống quan trọng. Với hệ thống lớn, còn cần giới hạn token đầu vào, tổng hợp lịch sử hoặc phương án session compaction tùy version Spring AI.
+Therefore, verify with `get` after important scenarios. For larger systems, you also need input token limits, history summarization, or session compaction strategies depending on the Spring AI version.
 
-## 7. Thêm thủ công hay để MessageChatMemoryAdvisor tự ghi?
+## 7. Manual Add vs. Automatic Recording by MessageChatMemoryAdvisor?
 
-Hai cách sử dụng `ChatMemory` thường gặp có mục tiêu khác nhau.
+The two common ways to use `ChatMemory` serve different purposes.
 
-### 7.1. Ghi thủ công khi điều khiển ChatModel
+### 7.1. Manual Writes When Controlling ChatModel
 
-Với luồng sử dụng `ChatModel` trực tiếp, ứng dụng có thể thêm câu hỏi, lấy lịch sử cho prompt, gọi mô hình rồi thêm câu trả lời:
+When using `ChatModel` directly, the application can add the question, fetch history for the prompt, invoke the model, and then add the response:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -262,7 +262,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 
 String conversationId = "user-42:session-1";
 
-UserMessage userMessage = new UserMessage("Hãy giải thích ChatMemory.add.");
+UserMessage userMessage = new UserMessage("Please explain ChatMemory.add.");
 
 memory.add(conversationId, userMessage);
 
@@ -276,20 +276,20 @@ if (response.getResult() != null
 }
 ```
 
-Đoạn này **giả định** đã có bean `chatModel` và biến `memory` được khởi tạo như phần trước. Trong ứng dụng thực, cần quy định rõ cách xử lý lỗi gọi model: có giữ lại `UserMessage` khi lời gọi thất bại hay không, có cho retry hay không, và làm sao tránh ghi lại nhiều lần.
+This snippet **assumes** a `chatModel` bean and `memory` variable have already been initialized as shown earlier. In a real application, you must specify how model call errors are handled: whether to keep the `UserMessage` if the call fails, whether retries are allowed, and how to avoid duplicate writes.
 
-Phương pháp này hữu ích khi muốn hiểu rõ luồng dữ liệu, dùng `ChatModel` trực tiếp, import nội dung hoặc chủ động quyết định thời điểm ghi.
+This approach is useful when you want explicit visibility into the data flow, use `ChatModel` directly, import content, or actively control write timing.
 
-### 7.2. Tự động ghi bằng Advisor khi dùng ChatClient
+### 7.2. Automatic Recording via Advisor When Using ChatClient
 
-`MessageChatMemoryAdvisor` kết hợp với `ChatClient` sẽ tự lấy message trước khi gọi mô hình và cập nhật memory trong vòng đời request, theo cách Advisor được triển khai trong phiên bản đang sử dụng.
+`MessageChatMemoryAdvisor` combined with `ChatClient` automatically fetches messages before calling the model and updates memory during the request lifecycle, according to how the Advisor is implemented in your version.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// chatModel và memory được tạo bằng cấu hình ứng dụng.
+// chatModel and memory are created via application configuration.
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(
                 MessageChatMemoryAdvisor.builder(memory).build()
@@ -298,120 +298,119 @@ ChatClient client = ChatClient.builder(chatModel)
 
 String conversationId = "user-42:session-2";
 
-// Nạp hai message cũ một lần trước khi tiếp tục hội thoại.
+// Preload two previous messages once before continuing the conversation.
 memory.add(conversationId, List.of(
-        new UserMessage("Tôi muốn ví dụ bằng Java."),
-        new AssistantMessage("Được, chúng ta sẽ dùng Java.")
+        new UserMessage("I want an example in Java."),
+        new AssistantMessage("Sure, we will use Java.")
 ));
 
-// Lượt tiếp theo được Advisor tự xử lý.
+// The next turn is handled automatically by the Advisor.
 String answer = client.prompt()
-        .user("Hãy cho tôi ví dụ về ChatMemory.add.")
+        .user("Give me an example of ChatMemory.add.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-**Tránh ghi trùng:** nếu Advisor đã phụ trách memory, đừng tự gọi `memory.add(conversationId, new UserMessage(...))` cho **chính request đang gửi** rồi để Advisor ghi tiếp cùng lời nói đó. Một câu hỏi có thể xuất hiện hai lần. Ví dụ trên chỉ dùng `add` để **nạp dữ liệu từ các lượt trước**, sau đó để Advisor ghi lượt mới.
+**Avoid duplicate writes:** if an Advisor already manages memory, do not manually call `memory.add(conversationId, new UserMessage(...))` for **the exact request being sent** and also let the Advisor write that same utterance. The same question could appear twice. The example above only uses `add` to **preload data from prior turns**, then lets the Advisor record the new turn.
 
-`ChatMemory.CONVERSATION_ID` là khóa trong context của Advisor, không phải thao tác xác thực; ứng dụng vẫn phải kiểm tra chủ sở hữu conversation ID. Ở Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` là khóa thay thế được tài liệu hướng dẫn, với cùng giá trị context.
+`ChatMemory.CONVERSATION_ID` is a key in the Advisor context, not an authentication mechanism; the application must still verify ownership of the conversation ID. In Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` is the replacement key documented with the same context value.
 
-### Bảng lựa chọn nhanh
+### Quick Selection Table
 
-| Tình huống | Nên dùng |
+| Scenario | Recommended Approach |
 | --- | --- |
-| Gọi `ChatModel` trực tiếp, tự xây `Prompt` | `add` thủ công + `get` trước lần gọi + `add` sau phản hồi. |
-| Gọi `ChatClient` với memory Advisor | Cho Advisor điều phối việc đọc/ghi lượt hiện tại. |
-| Nạp trước một cuộc hội thoại mẫu | `add(id, List<Message>)` trước khi người dùng bắt đầu lượt mới. |
-| Khôi phục từ nguồn lịch sử đáng tin | Chuyển đổi dữ liệu thành `Message` có vai trò đúng; xem xét giới hạn cửa sổ và tránh ghi trùng. |
-| Muốn tìm sở thích giữa nhiều cuộc hội thoại | Tạo cơ chế bộ nhớ dài hạn riêng, có thể dùng `VectorStore`. |
+| Calling `ChatModel` directly, building `Prompt` manually | Manual `add` + `get` before the call + `add` after the response. |
+| Calling `ChatClient` with a memory Advisor | Let the Advisor orchestrate reading/writing the current turn. |
+| Preloading a sample conversation | `add(id, List<Message>)` before the user starts a new turn. |
+| Restoring from a trusted history source | Convert data into `Message` instances with correct roles; consider window limits and avoid duplicate writes. |
+| Finding preferences across multiple conversations | Build a dedicated long-term memory mechanism, potentially using `VectorStore`. |
 
-## 8. Đầu vào hợp lệ, thứ tự và xử lý lỗi
+## 8. Valid Inputs, Ordering, and Error Handling
 
-Các thao tác dưới đây thường gây lỗi hoặc hành vi không như mong đợi:
+The following operations commonly cause errors or unexpected behavior:
 
-| Tình huống | Hiện tượng | Cách xử lý |
+| Scenario | Symptom | Resolution |
 | --- | --- | --- |
-| `conversationId` là `null`, rỗng hoặc chỉ chứa khoảng trắng | `IllegalArgumentException` trong `ChatMemory`/`MessageWindowChatMemory` theo kiểm tra đầu vào | Cấp ID hợp lệ, kiểm tra quyền ở máy chủ. |
-| `Message` là `null` | Bị từ chối ở overload một message | Tạo `UserMessage`/`AssistantMessage` hợp lệ trước khi gọi. |
-| `List<Message>` là `null` hoặc chứa phần tử null | Bị từ chối trong `MessageWindowChatMemory` | Kiểm tra nguồn import, loại dữ liệu hỏng theo quy tắc ứng dụng. |
-| Gọi `add` với `List<String>` | Sai kiểu, không biên dịch | Chuyển chuỗi thành các đối tượng triển khai `Message`. |
-| Lưu hai lần cùng request | Hội thoại có dữ liệu trùng | Chọn một luồng ghi: thủ công hoặc Advisor; xử lý idempotency khi retry. |
-| Trả `get` ít message hơn số đã thêm | Cửa sổ đã loại bớt nội dung cũ | Kiểm tra `maxMessages` và quy tắc cửa sổ; nếu cần lịch sử đầy đủ, xây kho riêng. |
-| Restart làm mất dữ liệu | Dùng `InMemoryChatMemoryRepository` | Chọn repository lưu bền và kiểm tra schema/kết nối. |
-| Nhiều request ghi đồng thời cùng ID | Có nguy cơ ghi đè hoặc sai thứ tự trong mô hình đọc-sửa-ghi | Điều phối thứ tự theo conversation, khóa/transaction/optimistic versioning nếu backend hỗ trợ. |
-| Hai người dùng cùng ID | Có thể lộ hoặc trộn dữ liệu hội thoại | Phân vùng ID, kiểm tra tenant/user và quyền truy cập. |
+| `conversationId` is `null`, empty, or whitespace-only | `IllegalArgumentException` in `ChatMemory`/`MessageWindowChatMemory` per input validation | Provide a valid ID and validate permissions on the server. |
+| `Message` is `null` | Rejected in the single-message overload | Construct a valid `UserMessage`/`AssistantMessage` before calling. |
+| `List<Message>` is `null` or contains a null element | Rejected in `MessageWindowChatMemory` | Validate the import source and strip malformed entries per application rules. |
+| Calling `add` with `List<String>` | Type mismatch, fails to compile | Convert strings into objects implementing `Message`. |
+| Saving the same request twice | Conversation contains duplicate data | Pick one write path: manual or Advisor; handle idempotency on retry. |
+| `get` returns fewer messages than added | Window evicted older content | Check `maxMessages` and window rules; if full history is needed, build a separate store. |
+| Restart loses data | Using `InMemoryChatMemoryRepository` | Choose a durable repository and verify schema/connectivity. |
+| Multiple requests write concurrently to the same ID | Risk of overwriting or misordering in read-modify-write | Serialize writes per conversation, use locks/transactions/optimistic versioning if supported by the backend. |
+| Two users share the same ID | Conversation data may leak or mix | Partition IDs and enforce tenant/user authorization checks. |
 
-### Vấn đề tính nhất quán khi thêm nhiều message
+### Consistency Issues When Adding Multiple Messages
 
-`List<Message>` trong một `add` là **một đầu vào cho thuật toán cập nhật memory**. Không mặc định suy ra rằng mọi kho lưu sẽ ghi cả danh sách như một transaction bất khả phân. Với nhiều node ứng dụng cùng sửa một conversation, hai luồng có thể đều đọc bản cũ, sau đó thay phiên ghi kết quả và làm mất một phần cập nhật.
+`List<Message>` in a single `add` is **an input to the memory update algorithm**. Do not assume every store writes the entire list as an indivisible transaction. With multiple application nodes modifying the same conversation, two threads can both read the old version, then overwrite each other's results and lose part of the update.
 
-Khi có yêu cầu song song thực sự, hãy xem xét:
+When true concurrency exists, consider:
 
-- Mỗi conversation có một bộ xử lý tuần tự hoặc queue.
-- Repository có phiên bản dữ liệu, optimistic locking hoặc giao dịch phù hợp.
-- Retry kèm ID của lượt hội thoại để ngăn bổ sung trùng.
-- Có kho lịch sử append-only riêng khi cần truy vết mọi event.
+- A per-conversation sequential processor or queue.
+- A repository supporting data versioning, optimistic locking, or appropriate transactions.
+- Retries tagged with a turn ID to prevent duplicate appends.
+- A separate append-only history store when every event must be traceable.
 
-## 9. Quyền riêng tư, chi phí và an toàn ngữ cảnh
+## 9. Privacy, Cost, and Context Safety
 
-`ChatMemory.add` có thể trông như thao tác lưu trữ bình thường, nhưng nội dung vừa ghi thường sẽ được đưa lại vào prompt trong các lượt sau. Vì vậy, việc ghi sai dữ liệu có thể làm tăng chi phí hoặc gây lộ thông tin.
+`ChatMemory.add` may look like an ordinary storage call, but the content written is usually fed back into prompts on subsequent turns. Therefore, writing the wrong data can inflate costs or leak sensitive information.
 
-**Quyền riêng tư:** không lưu API key, access token, mật khẩu hoặc dữ liệu nhạy cảm khi không cần thiết. Gắn kho nhớ với chủ sở hữu, thời hạn lưu và khả năng xóa. Cơ chế xác thực/ủy quyền phải thực thi trước khi gọi `add` hoặc `get`; conversation ID chỉ là định danh.
+**Privacy:** never store API keys, access tokens, passwords, or sensitive data unnecessarily. Bind memory storage to an owner, retention period, and deletion capability. Authentication/authorization must execute before calling `add` or `get`; the conversation ID is only an identifier.
 
-**Chi phí và token:** cửa sổ nhiều message làm tăng prompt token và độ trễ gọi mô hình. Cửa sổ ít message giảm chi phí nhưng mất bối cảnh cũ nhanh hơn. `maxMessages` **không** tương đương giới hạn token; nếu có request dài, cần kiểm soát cả kích thước nội dung.
+**Cost and tokens:** larger message windows increase prompt tokens and model call latency. Smaller windows reduce cost but lose older context sooner. `maxMessages` is **not** equivalent to a token limit; if requests are long, also constrain content size.
 
-**Prompt injection:** đừng để dữ liệu do người dùng cung cấp tùy ý trở thành `SystemMessage`. Chỉ dẫn hệ thống phải do ứng dụng tin cậy quản lý. Khi import transcript từ bên ngoài, xác thực vai trò, định dạng và nội dung; hãy xem các message đã lưu là dữ liệu có thể mang chỉ thị không đáng tin.
+**Prompt injection:** never allow arbitrary user-supplied data to become a `SystemMessage`. System instructions must be controlled by trusted application code. When importing external transcripts, validate roles, formats, and content; treat stored messages as data that could carry untrusted directives.
 
-**Vector Store:** `ChatMemory.add` **không tự sinh embedding** và không tự lưu vào `VectorStore`. Bộ nhớ ngữ nghĩa, RAG hoặc truy xuất sở thích liên phiên cần pipeline/Advisor riêng để trích xuất và tìm nội dung thích hợp; đồng thời áp dụng bộ lọc phân quyền trước khi đưa kết quả vào prompt.
+**Vector Store:** `ChatMemory.add` **does not automatically generate embeddings** and does not automatically write to `VectorStore`. Semantic memory, RAG, or cross-session preference retrieval requires a separate pipeline/Advisor to extract and query relevant content, while applying authorization filters before injecting results into the prompt.
 
-**Tính nhất quán:** thông tin cũ có thể sai. Nếu lưu sở thích của người dùng hoặc sự kiện dài hạn, nên có cơ chế cập nhật, hết hạn và xóa khác với cửa sổ hội thoại thuần túy.
+**Consistency:** stale information can become wrong. If storing user preferences or long-term facts, implement update, expiration, and deletion mechanisms separate from a pure conversation window.
 
-## 10. Bài thực hành: thử từng overload và quan sát cửa sổ
+## 10. Hands-On Lab: Try Each Overload and Observe the Window
 
-Tạo một chương trình thử với `MessageWindowChatMemory.builder().maxMessages(4).build()` và hai conversation ID, ví dụ `student-a:lab-1` và `student-b:lab-1`.
+Create a test program with `MessageWindowChatMemory.builder().maxMessages(4).build()` and two conversation IDs, such as `student-a:lab-1` and `student-b:lab-1`.
 
-1. Dùng overload `add(id, Message)` để thêm `U1` và `A1` cho student A; gọi `get(id)` và ghi nhận số lượng, vai trò, thứ tự.
-2. Dùng overload `add(id, List<Message>)` để thêm `U2`, `A2` vào ID A. Xác minh lịch sử gồm bốn message đúng thứ tự.
-3. Thêm cặp `U3`, `A3`; kiểm tra quy tắc cửa sổ làm giảm thông điệp cũ. Giải thích tại sao `get` không còn toàn bộ transcript.
-4. Đọc `get` của student B: ban đầu phải rỗng; thêm một `UserMessage` cho B rồi xác minh không ảnh hưởng bộ nhớ của A.
-5. Thử thêm `SystemMessage` được kiểm soát ở một conversation mới và kiểm tra quy tắc bảo toàn/thay thế system message của `MessageWindowChatMemory`.
-6. Thay repository in-memory bằng repository lưu bền khi có môi trường thử phù hợp; thử restart và đọc lại, sau đó kiểm tra hoạt động khi hai request thêm message cùng ID.
-7. Kết nối `ChatClient` qua `MessageChatMemoryAdvisor` và so sánh kết quả với luồng ghi thủ công. Đảm bảo mỗi lượt hiện tại chỉ được ghi một lần.
+1. Use the `add(id, Message)` overload to add `U1` and `A1` for student A; call `get(id)` and record the count, roles, and order.
+2. Use the `add(id, List<Message>)` overload to add `U2`, `A2` to ID A. Verify the history contains four messages in the right order.
+3. Add the pair `U3`, `A3`; observe how the window rule trims older messages. Explain why `get` no longer contains the full transcript.
+4. Read `get` for student B: it should initially be empty; add a `UserMessage` for B and verify it does not affect A's memory.
+5. Try adding a controlled `SystemMessage` in a new conversation and inspect the system message preservation/replacement rule of `MessageWindowChatMemory`.
+6. Replace the in-memory repository with a durable repository when an appropriate test environment is available; test restarting and reading back, then test behavior when two requests add messages to the same ID.
+7. Connect `ChatClient` via `MessageChatMemoryAdvisor` and compare the result with the manual write flow. Ensure each current turn is written only once.
 
-Để bài thực hành an toàn, hãy dùng thông điệp giả, không dùng thông tin cá nhân thật và không đưa toàn bộ nội dung memory vào log sản xuất. Có thể kiểm tra số lượng/role thay vì in nguyên văn thông điệp.
+To keep the lab safe, use synthetic messages, avoid real personal data, and never dump full memory contents into production logs. You can verify counts and roles instead of printing verbatim messages.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `add(conversationId, Message)` và `add(conversationId, List<Message>)` không phải là hai cách gọi AI?
-- Khi `get` chỉ trả về bốn message dù bạn đã thêm mười message, bạn cần kiểm tra gì?
-- Nếu cùng một đoạn hội thoại được ghi qua cả `ChatClient` memory Advisor và mã gọi `add` thủ công, lỗi nào có thể xuất hiện?
-- Vì sao một database bền vững không bảo đảm `ChatMemory` chứa toàn bộ lịch sử hội thoại?
-- Nếu hai người dùng truyền cùng một `conversationId`, thiết kế backend phải làm gì để cách ly dữ liệu?
-- Khi chuyển sang Session Memory, sự khác biệt giữa ghi lại một sự kiện hội thoại và chọn lịch sử đưa vào prompt là gì?
+- Why are `add(conversationId, Message)` and `add(conversationId, List<Message>)` not two ways of calling the AI?
+- When `get` returns only four messages even though you added ten messages, what should you check?
+- If the same conversation turn is written through both a `ChatClient` memory Advisor and manual `add` calls, what bug can occur?
+- Why does a durable database not guarantee that `ChatMemory` contains the entire conversation history?
+- If two users pass the same `conversationId`, what must the backend design do to isolate their data?
+- When moving to Session Memory, what is the difference between recording a conversation event and selecting history to put into a prompt?
 
-## 11. Chuyển đổi từ ChatMemory sang Session Memory
+## 11. Migrating from ChatMemory to Session Memory
 
-Từ Spring AI **2.1.0**, nhóm API `ChatMemory` đã được đánh dấu deprecated, dự kiến loại bỏ trong 3.0.0. Tài liệu Spring AI hiện khuyến nghị **Session Memory** cho triển khai mới: session lưu sự kiện theo mô hình append-only, còn cửa sổ/prompt được tạo từ một *view* của session. Cách này làm rõ sự khác biệt giữa **lưu sự kiện** và **chọn ngữ cảnh**.
+Starting with Spring AI **2.1.0**, the `ChatMemory` API group has been marked deprecated and is scheduled for removal in 3.0.0. Spring AI documentation now recommends **Session Memory** for new implementations: a session stores events in an append-only model, while windows/prompts are built from a *view* of the session. This clarifies the distinction between **recording events** and **selecting context**.
 
-Ánh xạ khái niệm:
+Conceptual mapping:
 
-| API Chat Memory trong bài | Hướng Session Memory |
+| Chat Memory API in This Lesson | Session Memory Direction |
 | --- | --- |
-| `chatMemory.add(id, message)` | Dùng `SessionService.appendMessage` với session được tạo hoặc tìm qua `findOrCreate`. |
-| `chatMemory.add(id, List<Message>)` | Chuyển từng thông điệp/lượt theo trình tự vào session theo API phù hợp; xác nhận hành vi phiên bản đang dùng. |
-| `chatMemory.get(id)` | `sessionService.getActiveMessages(id)` nếu cần các message đang hoạt động. |
-| `chatMemory.clear(id)` | `sessionService.delete(id)` theo chính sách xóa session. |
-| `MessageChatMemoryAdvisor` | Nhóm `SessionAdvisors` cho `ChatClient`. |
-| `MessageWindowChatMemory.maxMessages` | Chọn cửa sổ bằng filter như `EventFilter.lastN` hoặc dùng compaction trong session memory. |
+| `chatMemory.add(id, message)` | Use `SessionService.appendMessage` with a session created or retrieved via `findOrCreate`. |
+| `chatMemory.add(id, List<Message>)` | Pass each message/turn sequentially into the session via the appropriate API; verify behavior for your version. |
+| `chatMemory.get(id)` | `sessionService.getActiveMessages(id)` if active messages are needed. |
+| `chatMemory.clear(id)` | `sessionService.delete(id)` per session deletion policy. |
+| `MessageChatMemoryAdvisor` | The `SessionAdvisors` family for `ChatClient`. |
+| `MessageWindowChatMemory.maxMessages` | Select a window with a filter such as `EventFilter.lastN` or use compaction in session memory. |
 
-Không thay cơ học `add` bằng một lời gọi khác mà bỏ qua xác thực ID, chính sách lưu/xóa, xử lý request song song và định nghĩa rõ “lịch sử đầy đủ” so với “ngữ cảnh hoạt động”.
+Do not mechanically swap `add` for another call while ignoring ID authorization, retention/deletion policies, concurrent request handling, and a clear definition of “full history” versus “active context”.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): hai overload `add`, `ChatMemoryRepository`, `MessageWindowChatMemory` và vòng đời.
-- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): dùng `MessageChatMemoryAdvisor` với conversation ID.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): hướng triển khai thay thế cho dự án mới.
-- [Spring AI — ChatMemory.java (mã nguồn)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/ChatMemory.java): chữ ký `add`, `get` và `clear`.
-- [Spring AI — MessageWindowChatMemory.java (mã nguồn)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): cách đọc, thêm, áp dụng cửa sổ và ghi qua repository.
-
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): the two `add` overloads, `ChatMemoryRepository`, `MessageWindowChatMemory`, and lifecycle.
+- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): using `MessageChatMemoryAdvisor` with a conversation ID.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): replacement architecture for new projects.
+- [Spring AI — ChatMemory.java (source code)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/ChatMemory.java): `add`, `get`, and `clear` signatures.
+- [Spring AI — MessageWindowChatMemory.java (source code)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): reading, adding, applying the window, and writing through the repository.

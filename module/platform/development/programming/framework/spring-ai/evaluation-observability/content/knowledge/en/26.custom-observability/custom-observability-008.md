@@ -1,62 +1,62 @@
-# Kiểm thử metric, span và dữ liệu che bằng registry hoặc exporter thử nghiệm
+# Testing Metrics, Spans, and Redacted Data with a Test Registry or Exporter
 
-Custom observability chỉ đáng tin khi có thể kiểm thử. Một Observation có thể ghi Timer với tags sai, một span có thể mất parent context, một metric có thể vô tình mang case ID làm label, hoặc một HTTP instrumentation có thể export API key trong header. Những lỗi này thường không làm unit test nghiệp vụ thất bại, nhưng khiến dashboard sai số liệu hoặc làm lộ dữ liệu khi telemetry rời process.
+Custom observability is only trustworthy when it is testable. An Observation might record a Timer with wrong tags, a span might lose its parent context, a metric might accidentally carry a case ID as a label, or HTTP instrumentation might export an API key inside a header. These bugs rarely break functional business unit tests, yet they corrupt dashboards or leak data once telemetry leaves the process.
 
-Bài học thuộc chương **Quan sát tùy chỉnh** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline. Vì vậy, test observability cần xác minh cả kỹ thuật ghi nhận lẫn ý nghĩa dữ liệu: số logical calls, số dependency attempts, token usage, verdict, trace relationships và privacy.
+This lesson belongs to the **Custom Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module evaluates Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to detect degradation across prompt, model, and pipeline versions. Therefore, observability tests must verify both the mechanics of recording and the semantics of the data: logical call counts, dependency attempts, token usage, verdicts, trace relationships, and privacy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `SimpleMeterRegistry` và Observation handlers để kiểm thử metrics.
-- Dùng `TestObservationRegistry` để kiểm tra Observation lifecycle và metadata.
-- Dùng OpenTelemetry SDK cùng `InMemorySpanExporter` để kiểm thử span data.
-- Xác minh low-cardinality values đi vào metrics và high-cardinality details chỉ nằm ở traces.
-- Kiểm tra trace ID, parent span ID, span kind, status, attributes và events.
-- Kiểm tra redaction/allowlist bằng canary secrets trước khi telemetry được export.
-- Phân biệt unit tests, integration tests và smoke tests chạy cùng Java agent/Collector.
-- Phát hiện duplicate instrumentation, cardinality explosion và metric double counting.
+- Use `SimpleMeterRegistry` and Observation handlers to test metrics.
+- Use `TestObservationRegistry` to verify Observation lifecycles and metadata.
+- Use the OpenTelemetry SDK with `InMemorySpanExporter` to test span data.
+- Verify that low-cardinality values go into metrics while high-cardinality details stay only in traces.
+- Verify trace IDs, parent span IDs, span kinds, statuses, attributes, and events.
+- Test redaction/allowlists using canary secrets before telemetry is exported.
+- Distinguish unit tests, integration tests, and smoke tests running with a Java agent or Collector.
+- Catch duplicate instrumentation, cardinality explosions, and metric double-counting.
 
-## 1. Vì sao phải test observability như một hợp đồng?
+## 1. Why Must Observability Be Tested as a Contract?
 
-Một bài test business có thể xác nhận API trả đúng answer, nhưng không chứng minh:
+A business test can confirm an API returns the right answer without proving that:
 
-- Một logical request chỉ tăng request counter một lần.
-- Mỗi outbound model request có đúng một client span.
-- Child spans giữ đúng trace ID và parent ID.
-- Prompt version được ghi ở trace nhưng không tạo metric series vô hạn.
-- Raw prompt, tool arguments, API key hoặc email không xuất hiện trong telemetry.
-- Evaluation PASS/FAIL được tách khỏi span status ERROR.
-- Tracing sampler không làm giảm metrics hoặc evaluation result count.
+- One logical request increments the request counter only once.
+- Each outbound model request emits exactly one client span.
+- Child spans preserve the right trace ID and parent ID.
+- Prompt version is recorded on traces without creating unbounded metric series.
+- Raw prompts, tool arguments, API keys, or emails never appear in telemetry.
+- Evaluation PASS/FAIL is kept separate from span status ERROR.
+- Tracing samplers do not reduce metric counts or evaluation result counts.
 
-Vì vậy, test observability cần kiểm tra **contract** của telemetry, không chỉ kiểm tra code có gọi API instrumentation.
+Therefore, observability tests must verify the telemetry **contract**, not just that code invokes an instrumentation API.
 
-### 1.1. Các lớp cần kiểm thử
+### 1.1. Layers to Test
 
-| Lớp | Dữ liệu cần xác minh | Công cụ thử nghiệm |
+| Layer | Data to verify | Testing tool |
 |---|---|---|
 | Observation API | Name, lifecycle, key-values, error state | `TestObservationRegistry` |
-| Metrics handler | Timer, Counter, tags, count | `SimpleMeterRegistry` |
-| Tracing bridge/SDK | Span name, parent, status, attributes | In-memory span exporter |
-| Redaction/allowlist | Không có secret/raw content | Exported data assertions |
-| Collector pipeline | Transform, filtering, routing, export | Collector integration test |
-| Java agent | Auto-instrumentation boundaries | Forked JVM với `-javaagent` |
+| Metrics handler | Timers, Counters, tags, counts | `SimpleMeterRegistry` |
+| Tracing bridge/SDK | Span names, parents, statuses, attributes | In-memory span exporter |
+| Redaction/allowlist | No secrets or raw content | Exported data assertions |
+| Collector pipeline | Transforms, filtering, routing, export | Collector integration test |
+| Java agent | Auto-instrumentation boundaries | Forked JVM with `-javaagent` |
 | Production behavior | Cardinality, drops, sampling, latency | Staging smoke/load test |
 
-### 1.2. Không dùng một test thay cho mọi lớp
+### 1.2. Do Not Use One Test to Substitute for Every Layer
 
-- Unit test Observation handler nhanh và cô lập, nhưng không chứng minh Java agent đã instrument đúng thư viện.
-- In-memory exporter xác minh SpanData trong SDK test, nhưng không chứng minh Collector redaction config đang chạy.
-- Collector integration test xác minh dữ liệu sau pipeline, nhưng không thay thế test business result.
-- Production metrics xác minh traffic thật, nhưng không đủ để phát hiện mọi privacy leak ở từng span.
+- Observation handler unit tests are fast and isolated, but do not prove a Java agent instrumented the right library.
+- An in-memory exporter verifies SpanData in SDK tests, but does not prove Collector redaction rules are running.
+- A Collector integration test verifies post-pipeline output, but does not replace business-result tests.
+- Production metrics reflect real traffic, but are not enough to catch every per-span privacy leak.
 
-Kết hợp các mức test theo rủi ro và ownership của telemetry.
+Combine test layers according to risk and telemetry ownership.
 
-## 2. Chuẩn bị test dependencies và registry
+## 2. Setting Up Test Dependencies and Registries
 
-Ví dụ trong bài dùng các API Micrometer và OpenTelemetry phổ biến. Phiên bản dependency phải đồng bộ với Spring Boot/Spring AI của dự án. Không thêm một SDK production độc lập chỉ để chạy test; test fixture có thể tạo registry/exporter riêng trong test scope.
+Examples here use standard Micrometer and OpenTelemetry APIs. Dependency versions must match your project's Spring Boot and Spring AI versions. Do not add an extra standalone production SDK solely for testing; test fixtures can instantiate test-scoped registries and exporters.
 
-### 2.1. Micrometer test dependencies
+### 2.1. Micrometer Test Dependencies
 
-Với Gradle, các dependency thường cần trong test scope:
+In Gradle, typical test-scope dependencies:
 
 ```kotlin
 dependencies {
@@ -65,11 +65,11 @@ dependencies {
 }
 ```
 
-`micrometer-observation-test` cung cấp `TestObservationRegistry` và assertion helpers ở các phiên bản hỗ trợ. `SimpleMeterRegistry` nằm trong Micrometer core. Nếu Spring Boot dependency management đã quản lý version, không pin một version khác tùy tiện.
+`micrometer-observation-test` provides `TestObservationRegistry` and assertion helpers in supported versions. `SimpleMeterRegistry` lives in Micrometer core. When Spring Boot dependency management already governs versions, do not arbitrarily pin a different version.
 
-### 2.2. OpenTelemetry SDK testing
+### 2.2. OpenTelemetry SDK Testing
 
-Để kiểm tra spans bằng exporter trong bộ nhớ:
+To inspect spans with an in-memory exporter:
 
 ```kotlin
 dependencies {
@@ -79,11 +79,11 @@ dependencies {
 }
 ```
 
-`opentelemetry-sdk-testing` cung cấp `InMemorySpanExporter` trong các phiên bản SDK tương ứng. Dùng cùng version family với OTel API/SDK của ứng dụng.
+`opentelemetry-sdk-testing` provides `InMemorySpanExporter` in matching SDK versions. Use the same version family as the application's OTel API/SDK.
 
-### 2.3. Tạo test registry tường minh
+### 2.3. Creating an Explicit Test Registry
 
-Không cần Spring context cho mọi unit test. Có thể tạo registry trực tiếp:
+Not every unit test needs a Spring context. You can create registries directly:
 
 ```java
 SimpleMeterRegistry meters = new SimpleMeterRegistry();
@@ -92,20 +92,20 @@ observations.observationConfig().observationHandler(
         new DefaultMeterObservationHandler(meters));
 ```
 
-Khi test qua Spring Boot, có thể inject `ObservationRegistry` và `MeterRegistry` từ application context để xác minh auto-configuration thật. Hai cách kiểm tra hai điều khác nhau:
+When testing with Spring Boot, inject `ObservationRegistry` and `MeterRegistry` from the application context to verify real auto-configuration. The two styles verify different things:
 
-- Registry tự tạo: kiểm tra semantics của code instrumentation.
-- Registry trong Spring context: kiểm tra wiring, handlers, filters và properties của ứng dụng.
+- Standalone registry: verifies the semantics of instrumentation code.
+- Registry in Spring context: verifies application wiring, handlers, filters, and properties.
 
-### 2.4. Một test phải biết mình đang kiểm tra handler nào
+### 2.4. A Test Must Know Which Handler It Is Exercising
 
-Observation có thể được xử lý bởi nhiều handlers. Nếu chỉ tạo `ObservationRegistry` mà không gắn metrics/tracing handler, việc gọi `observe()` không tự tạo Timer hoặc span. Khi assertion thất bại, xác định registry đang có handler nào trước khi kết luận code instrumentation sai.
+An Observation can be processed by multiple handlers. If you create an `ObservationRegistry` without attaching a metrics or tracing handler, calling `observe()` will not create Timers or spans automatically. When an assertion fails, check which handlers are registered before concluding the instrumentation code is broken.
 
-## 3. Kiểm thử Observation lifecycle bằng TestObservationRegistry
+## 3. Testing the Observation Lifecycle with TestObservationRegistry
 
-`TestObservationRegistry` giúp kiểm tra Observation được bắt đầu, mở scope, ghi events và kết thúc như mong đợi. Assertion API cụ thể có thể khác giữa các Micrometer releases; khóa dependency version và tham khảo API tương ứng.
+`TestObservationRegistry` checks that an Observation starts, opens scopes, records events, and stops as expected. Exact assertion APIs can vary across Micrometer releases; lock your dependency version and consult the matching Javadoc.
 
-### 3.1. Tạo một Observation đơn giản
+### 3.1. Creating a Simple Observation
 
 ```java
 import io.micrometer.observation.Observation;
@@ -138,11 +138,11 @@ class AnswerObservationTest {
 }
 ```
 
-Imports/assertion methods trong ví dụ phản ánh API thường gặp của `micrometer-observation-test`; nếu phiên bản đang khóa có package hoặc fluent assertion khác, điều chỉnh theo Javadoc của chính version đó. Ý nghĩa cần kiểm tra vẫn là observation name và lifecycle.
+The imports and assertion methods above reflect common `micrometer-observation-test` APIs; if your pinned version uses a different package or fluent assertion, adjust to that version's Javadoc. What matters is verifying the observation name and lifecycle.
 
-### 3.2. Kiểm tra error lifecycle
+### 3.2. Testing the Error Lifecycle
 
-Cho fake operation ném exception có kiểm soát:
+Have a fake operation throw a controlled exception:
 
 ```java
 Observation.createNotStarted("app.ai.tool.execute", registry)
@@ -153,31 +153,31 @@ Observation.createNotStarted("app.ai.tool.execute", registry)
         });
 ```
 
-Test cần xác minh:
+Tests must verify:
 
-- Observation được kết thúc dù callback ném exception.
-- Error được chuyển đến handlers theo API/lifecycle.
-- Tool outcome được phân loại là `error`.
-- Không đưa raw exception message vào attributes nếu message có thể chứa dữ liệu nhạy cảm.
+- The Observation still stops even when the callback throws an exception.
+- The error is delivered to handlers per API/lifecycle rules.
+- Tool outcome is classified as `error`.
+- Raw exception messages are not attached to attributes if they could contain sensitive data.
 
-Đừng chỉ assert exception được ném ra; kiểm tra Observation lifecycle và dữ liệu được handler nhận.
+Do not merely assert that the exception was thrown; verify the Observation lifecycle and the data received by handlers.
 
-### 3.3. Kiểm tra scope và context
+### 3.3. Testing Scopes and Context
 
-Nếu custom code dùng `observation.openScope()`:
+If custom code calls `observation.openScope()`:
 
-- Scope phải được đóng trong `try-with-resources`.
-- Current observation phải được khôi phục sau khi scope đóng.
-- Exception không được làm rò current context sang operation tiếp theo.
-- Async task cần context propagation đúng cơ chế, không dựa vào ThreadLocal tự quản lý thiếu cleanup.
+- The scope must be closed via `try-with-resources`.
+- The previous current observation must be restored when the scope closes.
+- An exception must never leak the current context into subsequent operations.
+- Async tasks must use proper context propagation mechanisms rather than custom ThreadLocals lacking cleanup.
 
-Với async integration, kiểm tra bằng test chạy trên executor thực tế của ứng dụng.
+For async integrations, verify with tests executing on the application's actual executor.
 
-## 4. Kiểm thử metrics bằng SimpleMeterRegistry
+## 4. Testing Metrics with SimpleMeterRegistry
 
-Metrics test nên xác minh cả **giá trị đo** và **schema của tags**. Một Timer đúng count nhưng mang `caseId` làm tag vẫn là một lỗi observability nghiêm trọng.
+Metrics tests should verify both **measured values** and **tag schemas**. A Timer with the right count that carries `caseId` as a tag is still a severe observability bug.
 
-### 4.1. Gắn Observation với MeterRegistry
+### 4.1. Wiring Observation to MeterRegistry
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -222,11 +222,11 @@ class AnswerMetricTest {
 }
 ```
 
-Import `DefaultMeterObservationHandler` nằm trong Micrometer core ở các version hỗ trợ. Tên timer và tag mapping phụ thuộc Observation convention/config; test nên kiểm tra metric name/tag contract của ứng dụng đang dùng. Không dùng `Thread.sleep` để kiểm tra duration; nếu cần kiểm tra timing, inject clock hoặc chỉ assert count/tags trong unit test.
+`DefaultMeterObservationHandler` lives in Micrometer core in supported versions. Timer names and tag mappings depend on Observation conventions and configuration; tests should assert your application's actual metric name/tag contract. Never use `Thread.sleep` to test duration; if timing must be checked, inject a clock or assert only counts and tags in unit tests.
 
-### 4.2. Kiểm tra Counter cho outcome
+### 4.2. Testing Outcome Counters
 
-Nếu ứng dụng tự ghi Counter:
+If the application records Counters directly:
 
 ```java
 Counter.builder("app.ai.evaluation.cases")
@@ -241,30 +241,30 @@ assertThat(meters.get("app.ai.evaluation.cases")
         .count()).isEqualTo(1.0);
 ```
 
-Đây là metric tổng hợp. Không thêm run ID, case ID, trace ID, prompt text hoặc document ID vào tags.
+This is an aggregate metric. Never add run IDs, case IDs, trace IDs, prompt text, or document IDs as tags.
 
-### 4.3. Kiểm tra metric count độc lập trace sampling
+### 4.3. Verifying Metric Counts Are Independent of Trace Sampling
 
-Trong test application context, gửi nhiều requests qua instrumentation thật và cấu hình tracing sampler drop spans (nếu test harness hỗ trợ). Counter/Timer vẫn phải ghi nhận mọi logical operation theo semantics của metric handler.
+In an application-context test, send multiple requests through real instrumentation with the tracing sampler configured to drop spans (if supported by your test harness). Counters and Timers must still record every logical operation per the meter handler's semantics.
 
-Không suy ra metrics từ số spans export. Metrics handler và tracing handler là hai consumers khác nhau của Observation.
+Never derive metrics from exported span counts. The meter handler and tracing handler are separate consumers of an Observation.
 
-### 4.4. Kiểm tra tag allowlist
+### 4.4. Checking the Tag Allowlist
 
-Có thể duyệt `MeterRegistry.getMeters()` và assert:
+You can iterate over `MeterRegistry.getMeters()` and assert:
 
-- Chỉ có tag keys được phép.
-- Tag values thuộc tập enum/allowlist.
-- Không có `trace_id`, `case_id`, `user_id`, raw query hoặc email.
-- Số Meter IDs không tăng theo số request/case.
+- Only allowlisted tag keys appear.
+- Tag values belong to the enum/allowlist set.
+- No `trace_id`, `case_id`, `user_id`, raw query, or email exists.
+- The number of Meter IDs does not grow with request or case count.
 
-Đây là cách phát hiện cardinality leak ngay trong test.
+This catches cardinality leaks directly in automated tests.
 
-## 5. Kiểm thử span bằng OpenTelemetry InMemorySpanExporter
+## 5. Testing Spans with OpenTelemetry InMemorySpanExporter
 
-Metrics test xác minh Timer/Counter; span test cần quan sát SpanData sau khi span kết thúc. `InMemorySpanExporter` thu spans trong bộ nhớ, không cần chạy Collector hoặc backend.
+Metric tests verify Timers and Counters; span tests inspect `SpanData` after spans end. `InMemorySpanExporter` captures spans in memory without running a Collector or backend.
 
-### 5.1. Tạo SDK test độc lập
+### 5.1. Setting Up an Isolated Test SDK
 
 ```java
 import io.opentelemetry.api.OpenTelemetry;
@@ -337,30 +337,30 @@ class SpanExportTest {
 }
 ```
 
-Đây là SDK test riêng để minh họa API OTel. Trong ứng dụng dùng Micrometer Tracing bridge hoặc Java agent, test tích hợp phải lấy spans từ đúng provider/bridge mà process đang sử dụng; không khởi tạo SDK test song song rồi kết luận agent đã được kiểm tra.
+This is a standalone SDK test illustrating the OTel API. In applications using a Micrometer Tracing bridge or Java agent, integration tests must pull spans from the actual provider/bridge used by the process; never spin up a parallel test SDK and conclude the agent was tested.
 
-### 5.2. Luôn dùng sampler deterministic trong unit test
+### 5.2. Always Use a Deterministic Sampler in Unit Tests
 
-`Sampler.alwaysOn()` giúp test không phụ thuộc xác suất sampling. Nếu dùng ratio sampler ngẫu nhiên, test có thể chập chờn dù code không đổi. Test sampling policy nên có suite riêng để kiểm tra decision logic.
+`Sampler.alwaysOn()` keeps tests free from sampling randomness. A probabilistic ratio sampler makes tests flaky even when code is unchanged. Sampling policy logic should have its own dedicated test suite.
 
-### 5.3. Kiểm tra span kind, status và events
+### 5.3. Checking Span Kind, Status, and Events
 
-Ngoài name và parent:
+Beyond name and parent:
 
-- Span kind: SERVER, CLIENT, INTERNAL, PRODUCER hoặc CONSUMER theo operation.
-- Status: UNSET/OK/ERROR theo semantics.
-- Attributes: key, type và value.
-- Events: tên event và attributes.
-- Links: context được liên kết.
+- Span kind: SERVER, CLIENT, INTERNAL, PRODUCER, or CONSUMER matching the operation.
+- Status: UNSET/OK/ERROR per semantics.
+- Attributes: keys, types, and values.
+- Events: event names and attributes.
+- Links: linked contexts.
 - Resource: service name/version/environment.
 
-Một HTTP client span không nên bị ghi thành SERVER; một answer quality FAIL không tự động biến model generation span thành ERROR.
+An HTTP client span must not be recorded as SERVER; an answer quality FAIL verdict must not automatically turn the model generation span into ERROR.
 
-## 6. Kiểm tra low/high cardinality bằng cả metrics và traces
+## 6. Verifying Low/High Cardinality Across Both Metrics and Traces
 
-Trong Micrometer Observation, low-cardinality key-values có thể được dùng cho metrics và traces; high-cardinality key-values dành cho trace detail. Đây là điểm quan trọng khi kiểm thử prompt/case metadata.
+In Micrometer Observation, low-cardinality key-values can feed both metrics and traces, while high-cardinality key-values belong to trace detail. This distinction is vital when testing prompt and case metadata.
 
-### 6.1. Một Observation, hai loại metadata
+### 6.1. One Observation, Two Metadata Tiers
 
 ```java
 Observation.createNotStarted("app.ai.evaluation.case", observations)
@@ -375,28 +375,28 @@ Observation.createNotStarted("app.ai.evaluation.case", observations)
         .observe(() -> evaluator.evaluate(testCase));
 ```
 
-Contract cần kiểm tra:
+Contract to verify:
 
 | Field | Metrics | Trace |
-|---|---:|---:|
-| Feature | Có thể có | Có |
-| Verdict enum | Có thể có | Có |
-| Case ID | Không | Có thể có theo privacy policy |
-| Prompt version | Chỉ khi version set được giới hạn rõ | Có thể có |
-| Raw prompt/answer | Không | Không mặc định |
+|---|---|---|
+| Feature | May be present | Yes |
+| Verdict enum | May be present | Yes |
+| Case ID | No | Allowed per privacy policy |
+| Prompt version | Only when version set is strictly bounded | Allowed |
+| Raw prompt/answer | No | No by default |
 
-Không đưa high-cardinality values vào metrics tags chỉ để tiện filter. Nếu cần trend theo prompt version, dùng một tập variant/version có giới hạn và ngân sách series rõ ràng.
+Do not push high-cardinality values into metric tags merely for filtering convenience. If you need trends by prompt version, use a bounded set of variants/versions with an explicit series budget.
 
-### 6.2. Kiểm thử cardinality không tăng theo case count
+### 6.2. Testing That Cardinality Does Not Grow with Case Count
 
-Chạy 100 hoặc 1.000 case IDs khác nhau với cùng low-cardinality tags:
+Run 100 or 1,000 distinct case IDs sharing the same low-cardinality tags:
 
-- Metric series cho feature/verdict vẫn nằm trong tập dự kiến.
-- Không có meter tag chứa case ID.
-- Span có thể chứa case ID opaque nếu được phép.
-- Tổng số spans tăng theo số operations được test là bình thường; metric series không nên tăng theo từng case.
+- Metric series for feature/verdict stay within the expected set.
+- No meter tag contains case ID.
+- Spans may contain an opaque case ID if permitted.
+- Total span count growing with tested operations is normal; metric series count must not grow per case.
 
-Ví dụ assertion ở mức ý tưởng:
+Conceptual assertions:
 
 ```text
 assert meterSeriesCount == expectedFeatureVerdictCombinations
@@ -405,19 +405,19 @@ assert traceFor("case-017") contains caseId when policy allows
 assert traceFor("case-018") contains caseId when policy allows
 ```
 
-Không hardcode một con số series chung cho mọi registry/backend; tính từ tập tag combinations được phép trong test.
+Do not hardcode a universal series count across every registry/backend; compute the expected count from the allowed tag combinations in the test.
 
-### 6.3. Cardinality và privacy là hai kiểm tra khác nhau
+### 6.3. Cardinality and Privacy Are Separate Checks
 
-Một opaque case ID có thể không nhận diện cá nhân nhưng vẫn tạo cardinality cao. Ngược lại, một tag `feature=policy_assistant` có cardinality thấp nhưng có thể là dữ liệu nội bộ nhạy cảm tùy hệ thống. Test cần có cả allowlist key/value và privacy policy.
+An opaque case ID may not identify a person yet still cause high cardinality. Conversely, a tag like `feature=policy_assistant` has low cardinality yet might expose sensitive internal info depending on the system. Tests need both key/value allowlists and privacy policy checks.
 
-## 7. Kiểm thử redaction và dữ liệu không được export
+## 7. Testing Redaction and Forbidden Data Exports
 
-Redaction test nên dùng **canary values** giả, duy nhất và dễ tìm. Không dùng secret thật trong test.
+Redaction tests should use synthetic, unique, easy-to-search **canary values**. Never use real secrets in tests.
 
-### 7.1. Tạo canary values
+### 7.1. Creating Canary Values
 
-Ví dụ:
+Example:
 
 ```text
 question = "CANARY_PROMPT_7f31"
@@ -427,37 +427,37 @@ email = "canary-user-4d21@example.invalid"
 sqlValue = "CANARY_SQL_VALUE_0e42"
 ```
 
-Gửi canary qua các input paths có nguy cơ bị ghi:
+Send canaries through input paths at risk of being recorded:
 
-- User prompt và conversation metadata.
+- User prompts and conversation metadata.
 - Retrieved document content.
-- Tool arguments/result.
-- HTTP authorization/header.
+- Tool arguments and results.
+- HTTP authorization and headers.
 - SQL parameters.
-- Exception message.
+- Exception messages.
 
-Sau khi request chạy, kiểm tra telemetry đã export ở các lớp liên quan.
+After the request runs, inspect exported telemetry across all relevant layers.
 
-### 7.2. Kiểm tra attributes, events, links và resource
+### 7.2. Inspecting Attributes, Events, Links, and Resource
 
-Không chỉ kiểm tra span attributes. Canary có thể xuất hiện trong:
+Do not inspect only span attributes. Canaries can leak into:
 
-- Span name.
+- Span names.
 - Span attributes.
-- Event names/attributes.
+- Event names and attributes.
 - Link attributes.
 - Resource attributes.
-- Status description/exception event.
+- Status descriptions and exception events.
 - Metric tag values.
-- Log message/structured fields.
+- Log messages and structured fields.
 
-Một assertion chỉ xem `span.getAttributes()` có thể bỏ sót leak trong exception event hoặc log. Viết helper thu thập toàn bộ fields được phép quan sát trong test.
+An assertion checking only `span.getAttributes()` can miss a leak in an exception event or log line. Write a helper that gathers all observable fields in tests.
 
-### 7.3. Allowlist tốt hơn blacklist
+### 7.3. Allowlists Beat Blacklists
 
-Nếu instrumentation chỉ thêm các keys đã được cho phép, một dependency mới khó vô tình export toàn bộ request. Blacklist thường bỏ sót key mới khi library upgrade.
+When instrumentation attaches only explicitly permitted keys, a new dependency is unlikely to accidentally dump the entire request. Blacklists frequently miss new keys introduced by library upgrades.
 
-Ví dụ allowlist:
+Example allowlist:
 
 ```text
 ALLOWED_SPAN_ATTRIBUTES:
@@ -480,25 +480,25 @@ FORBIDDEN:
   - sql.bind.parameters
 ```
 
-Danh sách thực tế cần theo data classification và semantic conventions của ứng dụng. Allowlist không nên vô tình loại bỏ các attributes chuẩn cần thiết cho diagnostics; review mỗi khi thêm instrumentation.
+Your real list must align with data classification and application semantic conventions. Allowlists should not accidentally strip standard attributes required for diagnostics; review them whenever adding instrumentation.
 
-### 7.4. Kiểm tra dữ liệu ở exporter boundary
+### 7.4. Checking Data at the Exporter Boundary
 
-Với SDK in-memory exporter, kiểm tra `SpanData` sau khi span kết thúc. Nếu redaction được triển khai ở custom exporter wrapper, test chính wrapper đó và xác nhận payload được chuyển tiếp đã sanitized.
+With an SDK in-memory exporter, inspect `SpanData` after spans finish. If redaction runs inside a custom exporter wrapper, test that wrapper directly and assert the forwarded payload is sanitized.
 
-Nếu redaction nằm ở Collector processor, unit test SDK exporter chưa đủ. Phải gửi telemetry qua Collector test pipeline và kiểm tra output sau processor, vì dữ liệu nhạy cảm có thể đã rời process trước khi được redact.
+If redaction runs inside a Collector processor, SDK exporter unit tests are insufficient. Send telemetry through a Collector test pipeline and inspect output after the processor, because sensitive data would otherwise have already left the process before redaction.
 
-### 7.5. Đừng coi UI masking là redaction
+### 7.5. Do Not Confuse UI Masking with Redaction
 
-Backend UI có thể ẩn một field nhưng raw value vẫn được lưu và truy vấn qua API. Test phải kiểm tra payload ở điểm export hoặc dữ liệu đầu ra sau collector/backend test, không chỉ chụp màn hình UI.
+A backend UI might hide a field while the raw value remains stored and queryable via API. Tests must inspect payloads at the export boundary or post-collector/backend output, not rely on UI screenshots.
 
-## 8. Kiểm thử status, events và exception data của span
+## 8. Testing Span Status, Events, and Exception Data
 
-Một span có thể hoàn tất bình thường về kỹ thuật dù answer không đạt rubric. Ngược lại, timeout của judge là lỗi vận hành dù answer trước đó có thể đúng. Test cần xác minh semantics của status và event.
+A span can succeed technically even when the answer fails the rubric. Conversely, a judge timeout is an operational error even if the earlier answer was good. Tests must verify status and event semantics.
 
-### 8.1. Kiểm tra ERROR status
+### 8.1. Testing ERROR Status
 
-Ví dụ tạo một child span lỗi trong test SDK:
+Example creating a failed child span in an SDK test:
 
 ```java
 import io.opentelemetry.api.trace.StatusCode;
@@ -517,45 +517,45 @@ try {
 }
 ```
 
-Test cần assert:
+Tests must assert:
 
-- Status code là ERROR.
-- `error.type` là enum đã chuẩn hóa.
-- Event có tên ổn định.
-- Không có raw tool arguments hoặc exception message nhạy cảm.
+- Status code is ERROR.
+- `error.type` is a standardized enum value.
+- The event has a stable name.
+- No raw tool arguments or sensitive exception messages appear.
 
-Không ghi cùng một exception thành status description, event attribute và custom attribute nếu chỉ lặp nội dung. Giữ đủ dữ liệu chẩn đoán nhưng tránh payload dư thừa.
+Do not duplicate the same exception text across status description, event attributes, and custom attributes. Keep enough diagnostic context while avoiding redundant payloads.
 
-### 8.2. Quality verdict không phải span status
+### 8.2. Quality Verdict Is Not Span Status
 
-Ví dụ answer được sinh thành công nhưng evaluator chấm FAIL:
+Suppose an answer is generated cleanly yet scored FAIL by the evaluator:
 
 | Operation | Span status | Evaluation verdict |
 |---|---|---|
-| Model generation thành công | UNSET/OK theo convention | Chưa có |
-| Judge chạy xong, answer không grounded | Judge operation thành công | FAIL |
-| Judge timeout | Judge span ERROR | Không có verdict hợp lệ / ERROR |
-| Judge output sai schema | Validation operation error hoặc invalid | INVALID |
+| Model generation succeeded | UNSET/OK per convention | Not yet assigned |
+| Judge finished, answer ungrounded | Judge operation succeeded | FAIL |
+| Judge timed out | Judge span ERROR | No valid verdict / ERROR |
+| Judge output violated schema | Validation operation error or invalid | INVALID |
 
-Test phải ngăn code đặt model span ERROR chỉ vì evaluation verdict FAIL. Tương tự, không được gán verdict FAIL khi judge timeout hoặc output INVALID.
+Tests must prevent code from setting the model span to ERROR merely because the evaluation verdict was FAIL. Likewise, never assign a FAIL verdict when the judge times out or returns INVALID output.
 
-### 8.3. Kiểm tra event và exception recording
+### 8.3. Testing Event and Exception Recording
 
-Nếu instrumentation dùng `recordException`, kiểm tra event exception không chứa secret/canary. Exception message và stack trace có thể chứa:
+If instrumentation calls `recordException`, verify that exception events contain no secrets or canaries. Exception messages and stack traces can contain:
 
-- URL có query parameters.
-- SQL và bind values.
-- Prompt fragment.
+- URLs with query parameters.
+- SQL statements and bind values.
+- Prompt fragments.
 - Tool arguments.
-- Header hoặc token.
+- Headers or tokens.
 
-Chỉ ghi exception data sau khi có redaction/allowlist phù hợp. Với lỗi cần điều tra sâu, lưu sanitized error type và tham chiếu tới artifact bảo vệ thay vì raw payload.
+Record exception data only with proper redaction/allowlists in place. For deep debugging, store a sanitized error type and a reference to a protected artifact instead of raw payloads.
 
-## 9. Kiểm thử redaction ở Collector
+## 9. Testing Redaction in the Collector
 
-Nếu redaction được triển khai ở OpenTelemetry Collector, test cần gửi telemetry qua cùng processor chain như môi trường thật. Một in-memory exporter trong application chỉ cho biết dữ liệu đã rời process như thế nào; nó không chứng minh Collector đã loại bỏ fields.
+When redaction is implemented in the OpenTelemetry Collector, tests must route telemetry through the same processor chain used in real environments. An in-process in-memory exporter shows only what left the process; it does not prove the Collector stripped forbidden fields.
 
-### 9.1. Pipeline test tối thiểu
+### 9.1. Minimal Pipeline Test
 
 ```text
 Test application
@@ -565,7 +565,7 @@ Test application
 Test Collector
   ├── receiver
   ├── redaction/transform processor
-  ├── batch (nếu production dùng)
+  ├── batch (if used in production)
   └── test exporter / capture sink
           |
           v
@@ -576,105 +576,105 @@ Assertions:
   - expected spans are still present
 ```
 
-### 9.2. Test trước và sau processor
+### 9.2. Testing Before and After the Processor
 
-Gửi một span có:
+Send a span containing:
 
-- Attribute được phép `app.ai.feature=policy_assistant`.
-- Canary secret ở field bị cấm.
-- Event chứa một canary khác.
-- Resource attributes hợp lệ.
+- Allowed attribute `app.ai.feature=policy_assistant`.
+- A canary secret in a forbidden field.
+- Another canary inside an event.
+- Valid resource attributes.
 
-Xác minh:
+Verify:
 
-1. Test input xác nhận canary có mặt trước processor để chứng minh test thực sự tạo tình huống.
-2. Output sau processor không còn canary ở span attributes/events/links theo policy.
-3. Allowed fields vẫn tồn tại.
-4. Span name, trace ID, parent span ID và timestamps vẫn đúng.
-5. Không có processor nào vô tình drop toàn bộ span để làm test “pass”.
+1. Test input confirms the canary is present before the processor, proving the test actually exercises redaction.
+2. Post-processor output has no canaries in span attributes, events, or links per policy.
+3. Allowed fields remain intact.
+4. Span name, trace ID, parent span ID, and timestamps remain accurate.
+5. No processor accidentally dropped the entire span to make the test “pass”.
 
-### 9.3. Kiểm tra metrics và logs riêng
+### 9.3. Testing Metrics and Logs Separately
 
-Redaction processor cho traces không tự động bảo vệ metrics hoặc logs. Nếu Collector có pipeline riêng:
+A trace redaction processor does not automatically protect metrics or logs. If the Collector runs separate pipelines:
 
-- Test metric labels/attributes ở metrics pipeline.
-- Test log body/attributes ở logs pipeline.
-- Kiểm tra exporter và routing từng signal.
-- Xác minh canary không xuất hiện ở bất kỳ output nào.
+- Test metric labels/attributes on the metrics pipeline.
+- Test log bodies/attributes on the logs pipeline.
+- Verify exporters and routing per signal.
+- Verify canaries never appear in any signal output.
 
-Một secret bị loại khỏi trace nhưng vẫn có trong log hoặc metric label vẫn là privacy leak.
+A secret stripped from traces yet left in logs or metric labels is still a privacy leak.
 
-### 9.4. Kiểm tra cấu hình Collector bị lỗi
+### 9.4. Catching Broken Collector Configurations
 
-Test nên fail nếu:
+Tests should fail if:
 
-- Processor redaction không được gắn vào pipeline.
-- Config option không được version hiện tại nhận diện.
-- Pipeline export bypass processor.
-- Output exporter nhận dữ liệu thô.
-- Processor drop cả span hợp lệ thay vì chỉ field nhạy cảm.
+- The redaction processor is not wired into the pipeline.
+- A configuration option is unrecognized by the current Collector version.
+- An export pipeline bypasses the processor.
+- The output exporter receives unredacted data.
+- The processor drops valid spans instead of stripping only sensitive fields.
 
-Kiểm tra startup/config validation của Collector trong integration test. Không chỉ kiểm tra file YAML tồn tại.
+Validate Collector startup and configuration in integration tests. Do not merely check that a YAML file exists.
 
-## 10. Kiểm thử Java agent và auto-instrumentation
+## 10. Testing the Java Agent and Auto-Instrumentation
 
-Unit test dùng SDK do test tạo không kiểm tra bytecode instrumentation của Java agent. Agent phải được nạp khi JVM khởi động, vì vậy cần một integration/smoke test chạy trong process riêng có `-javaagent`.
+Unit tests using a test-created SDK do not exercise a Java agent's bytecode instrumentation. The agent must be loaded at JVM startup, so you need an integration or smoke test running in a separate process with `-javaagent`.
 
-### 10.1. Chạy test JVM với agent
+### 10.1. Running a Test JVM with the Agent
 
-Trong build/test harness:
+In your build/test harness:
 
-1. Pin agent artifact/version.
-2. Khởi động test application trong forked JVM với `-javaagent:<path-to-agent>`.
-3. Đặt sampler deterministic trong test (ví dụ always-on).
-4. Trỏ OTLP endpoint tới Collector test hoặc receiver capture.
-5. Gửi một HTTP request qua server test.
-6. Gọi HTTP client, JDBC hoặc messaging operation mà agent hỗ trợ.
-7. Thu output và assert span boundary/parent relation.
+1. Pin the agent artifact and version.
+2. Launch the test application in a forked JVM with `-javaagent:<path-to-agent>`.
+3. Set a deterministic sampler in tests (e.g., always-on).
+4. Point the OTLP endpoint to a test Collector or capture receiver.
+5. Send an HTTP request to the test server.
+6. Exercise HTTP client, JDBC, or messaging operations supported by the agent.
+7. Collect output and assert span boundaries and parent relationships.
 
-Không cố attach agent vào JVM đang chạy nếu agent không hỗ trợ dynamic attach cho mục đích đó. Không dùng test SDK độc lập làm bằng chứng agent đã hoạt động.
+Do not try to attach the agent to an already-running JVM if the agent does not support dynamic attach for that purpose. Never cite standalone SDK tests as proof that the agent works.
 
-### 10.2. Assertions cho agent spans
+### 10.2. Assertions for Agent Spans
 
-Với một inbound request:
+For a single inbound request:
 
-- Có đúng một server span cho boundary đã chọn.
-- Client span tương ứng với số outbound requests thực tế.
-- DB span tương ứng với số database operations thực tế.
-- Trace context được propagate qua downstream service.
-- Instrumentation scope cho biết agent/library tạo span.
-- Không có duplicate spans từ Micrometer/custom instrumentation.
+- Exactly one SERVER span exists for the chosen boundary.
+- CLIENT spans match actual outbound requests.
+- DB spans match actual database operations.
+- Trace context propagates across downstream services.
+- Instrumentation scope identifies the agent/library that produced each span.
+- No duplicate spans come from Micrometer or custom instrumentation.
 
-### 10.3. Kiểm tra agent options
+### 10.3. Testing Agent Options
 
-Nếu test tắt một instrumentation cụ thể:
+If a test disables a specific instrumentation:
 
-- Xác nhận startup diagnostics cho biết module đó disabled.
-- Xác nhận span tương ứng không còn.
-- Xác nhận các instrumentations khác vẫn hoạt động.
-- Xác nhận propagation vẫn còn nếu HTTP client boundary khác sở hữu inject/extract.
-- Xác nhận metrics không bị mất ngoài dự kiến.
+- Verify startup diagnostics report that the module is disabled.
+- Verify the corresponding spans no longer appear.
+- Verify other instrumentations continue working.
+- Verify propagation still works if another HTTP client boundary owns inject/extract.
+- Verify metrics are not dropped unexpectedly.
 
-Không chỉ assert biến môi trường đã được set; kiểm tra hành vi thực tế của agent.
+Do not merely assert that an environment variable was set; test the agent's actual runtime behavior.
 
-### 10.4. Test upgrade
+### 10.4. Upgrade Tests
 
-Khi nâng Java agent hoặc Spring Boot:
+When upgrading the Java agent or Spring Boot:
 
-- Chạy cùng smoke request trước/sau.
-- So span count theo operation.
-- So instrumentation scopes và attributes.
-- So request counts ở mock server/database fixture.
-- So metric IDs/tags và collector drops.
-- Kiểm tra canary secrets vẫn được loại bỏ.
+- Run the same smoke request before and after.
+- Compare span counts by operation.
+- Compare instrumentation scopes and attributes.
+- Compare request counts at mock server and database fixtures.
+- Compare metric IDs/tags and Collector drops.
+- Verify canary secrets are still stripped.
 
-## 11. Kiểm thử trong Spring Boot application context
+## 11. Testing Inside a Spring Boot Application Context
 
-Unit tests với registry tự tạo không xác minh auto-configuration. Một integration test nên chạy cùng Spring Boot context, inject registry thật và gọi endpoint hoặc service qua wiring thực tế.
+Unit tests with standalone registries do not verify auto-configuration. An integration test should boot the Spring Boot context, inject the real registries, and exercise an endpoint or service through real wiring.
 
-### 11.1. Kiểm tra ObservationRegistry và MeterRegistry được cấu hình
+### 11.1. Verifying Configured ObservationRegistry and MeterRegistry
 
-Ví dụ skeleton:
+Example skeleton:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -719,31 +719,31 @@ class AnswerObservabilityIntegrationTest {
 }
 ```
 
-Đây là skeleton cần điều chỉnh theo endpoint, response, metric name và Spring Boot test version của dự án. `@AutoConfigureObservability` có sẵn trong các Spring Boot versions hỗ trợ observability test auto-configuration; kiểm tra package và hành vi đúng version đang khóa. Fake model/vector store nên được inject để test không gọi provider thật.
+This skeleton should be adapted to your project's endpoints, responses, metric names, and Spring Boot test version. `@AutoConfigureObservability` is available in Spring Boot versions supporting observability test auto-configuration; verify the package and behavior in your pinned version. Inject fake model/vector store beans so tests never call live providers.
 
-### 11.2. Kiểm tra metrics handler vẫn hoạt động khi tracing không export
+### 11.2. Verifying Metrics Handlers Still Work When Tracing Does Not Export
 
-Trong một profile test:
+In a test profile:
 
-1. Giữ Observation metrics handler.
-2. Cấu hình tracing sampler drop spans hoặc dùng tracing handler test có thể kiểm soát.
-3. Gọi endpoint một lần.
-4. Assert request Timer và business Counter tăng đúng.
-5. Assert trace exporter không nhận span nếu sampler được cấu hình drop.
+1. Keep the Observation metrics handler active.
+2. Configure the tracing sampler to drop spans or use a controllable test tracing handler.
+3. Call the endpoint once.
+4. Assert the request Timer and business Counter increment as expected.
+5. Assert the trace exporter receives no spans when the sampler is configured to drop.
 
-Test này chứng minh metrics không bị buộc vào trace sampling.
+This test proves metrics are not coupled to trace sampling.
 
-### 11.3. Không assert metric name mù quáng
+### 11.3. Never Assert Metric Names Blindly
 
-Metric names có thể khác theo Spring Boot/framework version, convention và registry. Hãy lấy tên thực tế từ contract/dashboard của dự án. Không đổi code production chỉ để test khớp một tên ví dụ trong bài.
+Metric names can differ across Spring Boot/framework versions, conventions, and registries. Pull exact names from your project's contract or dashboards. Do not alter production code solely to match an illustrative metric name in this guide.
 
-### 11.4. Dọn state giữa các tests
+### 11.4. Cleaning State Between Tests
 
-`SimpleMeterRegistry` và test registries có thể giữ meters/observations giữa nhiều operations. Mỗi test nên dùng registry riêng hoặc clear/reset state theo API hỗ trợ. Nếu dùng singleton registry trong Spring context, tránh chạy tests song song cùng mutate cùng meters nếu assertion phụ thuộc count tuyệt đối.
+`SimpleMeterRegistry` and test registries can retain meters and observations across operations. Give each test its own registry or clear/reset state using supported APIs. When sharing a singleton registry in a Spring context, avoid running tests in parallel that mutate the same meters if assertions rely on absolute counts.
 
-## 12. Kiểm thử instrumentation trong Spring AI evaluation flow
+## 12. Testing Instrumentation in a Spring AI Evaluation Flow
 
-Một test thực tế nên đi qua các operation quan trọng nhưng dùng dependencies giả:
+A realistic test exercises the key operations using fake dependencies:
 
 ```text
 POST /api/answers
@@ -761,146 +761,146 @@ evaluation worker
     evaluation.result.persist
 ```
 
-### 12.1. Fake dependencies để kiểm tra semantics
+### 12.1. Fake Dependencies to Verify Semantics
 
-Fake ChatModel, VectorStore, tool callback và judge giúp test:
+Fake `ChatModel`, `VectorStore`, tool callbacks, and judges let tests verify:
 
-- Model call được instrument đúng một lần cho mỗi invocation.
-- Vector search ghi topK/hit count đúng.
-- Tool span chỉ tồn tại khi callback thực sự chạy.
-- Judge timeout tạo operation ERROR nhưng không biến answer verdict thành FAIL.
-- Result persistence được gọi đúng số lần.
+- Model calls are instrumented once per invocation.
+- Vector search records accurate `topK` and hit counts.
+- Tool spans appear only when the callback actually executes.
+- A judge timeout creates an operation ERROR without turning the answer verdict into FAIL.
+- Result persistence is invoked the exact expected number of times.
 
-Không cần gọi provider thật để kiểm tra Observation names/tags hoặc span parentage.
+You do not need to call live providers to verify Observation names, tags, or span parentage.
 
-### 12.2. Kiểm tra RAG attributes
+### 12.2. Testing RAG Attributes
 
-Một test retrieval có thể assert:
+A retrieval test can assert:
 
-- Strategy là `semantic` hoặc `hybrid`.
-- topK là integer/giá trị được chuẩn hóa theo convention.
-- hit count bằng số fake documents trả về.
-- index/filter version đúng.
-- Raw query và document content không có trong exported attributes.
+- Strategy is `semantic` or `hybrid`.
+- `topK` is an integer/value normalized per convention.
+- Hit count matches the number of fake documents returned.
+- Index and filter versions are accurate.
+- Raw queries and document contents are absent from exported attributes.
 
-Nếu source IDs được ghi ở result artifact, test trace không được vô tình thêm chúng vào metric labels.
+If source IDs are saved in the result artifact, trace tests must verify they do not slip into metric labels.
 
-### 12.3. Kiểm tra model usage
+### 12.3. Testing Model Usage
 
-Dùng fake model trả usage metadata xác định:
+Use a fake model returning deterministic usage metadata:
 
-- Input token count và output token count được ghi một lần.
-- Mỗi model turn có invocation span tương ứng.
-- Retry HTTP attempts không bị tính thành logical model turns.
-- Không có raw prompt/answer trong trace.
-- Cost metric dùng giá/version policy đã định nghĩa, không tự suy từ span count.
+- Input token count and output token count are recorded once.
+- Each model turn has a corresponding invocation span.
+- HTTP retry attempts are not counted as logical model turns.
+- No raw prompts or answers appear in traces.
+- Cost metrics use defined pricing/version policies rather than inferring cost from span counts.
 
-### 12.4. Kiểm tra tool calling
+### 12.4. Testing Tool Calling
 
-Test hai tình huống:
+Test two scenarios:
 
-1. Policy deny: dispatch span/event có outcome denied; callback và downstream HTTP span không xuất hiện.
-2. Policy allow: callback chạy; tool execution span và đúng một downstream client span xuất hiện.
+1. Policy deny: dispatch span/event has outcome denied; callback and downstream HTTP spans do not appear.
+2. Policy allow: callback executes; tool execution span and exactly one downstream client span appear.
 
-Nếu tool có side effect, test idempotency và duplicate execution riêng với trace assertions.
+If the tool has side effects, test idempotency and duplicate execution separately from trace assertions.
 
-### 12.5. Kiểm tra evaluation result
+### 12.5. Testing Evaluation Results
 
-Với dataset test nhỏ, xác minh:
+With a small test dataset, verify:
 
-- Mỗi case có result record đúng run/case/variant/rubric version.
-- PASS/FAIL/INVALID/ERROR được phân loại đúng.
-- Judge execution ERROR không được ghi thành quality FAIL.
-- Metrics verdict counts đúng số case.
-- Trace sampling không làm mất result records.
+- Every case gets a result record with the right run/case/variant/rubric versions.
+- PASS/FAIL/INVALID/ERROR are classified accurately.
+- Judge execution ERROR is never recorded as quality FAIL.
+- Verdict metric counts match exact case counts.
+- Trace sampling never drops result records.
 
-## 13. Kiểm thử duplicate spans và instrumentation ownership
+## 13. Testing Duplicate Spans and Instrumentation Ownership
 
-Khi ứng dụng dùng cả Micrometer và Java agent, test phải xác minh mỗi operation boundary có một owner chính.
+When an application uses both Micrometer and a Java agent, tests must verify that each operation boundary has a single primary owner.
 
-### 13.1. Assertions theo boundary
+### 13.1. Boundary Assertions
 
 | Boundary | Assertion |
 |---|---|
-| Inbound HTTP | Một SERVER span cho một request |
-| Business answer | Một `app.ai.answer` span |
-| Model logical call | Một span logical nếu framework/instrumentation cung cấp |
-| Outbound HTTP | Một CLIENT span cho mỗi request thực tế |
-| JDBC | Một DB span cho mỗi SQL execution |
-| Tool callback | Một execution span cho mỗi callback thực tế |
+| Inbound HTTP | One SERVER span per request |
+| Business answer | One `app.ai.answer` span |
+| Logical model call | One logical span if provided by framework/instrumentation |
+| Outbound HTTP | One CLIENT span per actual request |
+| JDBC | One DB span per SQL execution |
+| Tool callback | One execution span per actual callback |
 
-Các spans cha-con có semantics khác nhau vẫn hợp lệ. Không dùng tổng span count cố định nếu framework version bổ sung spans hữu ích.
+Parent-child spans representing distinct semantic layers are valid. Avoid brittle assertions on exact total span counts if framework upgrades add useful child spans.
 
-### 13.2. Phân biệt duplicate span với retry thật
+### 13.2. Distinguishing Duplicate Spans from Real Retries
 
-Một logical model call có hai HTTP attempts vì retry là hai transport requests thực tế, không phải duplicate instrumentation. Để phân biệt:
+One logical model call making two HTTP attempts due to retry represents two real transport requests, not duplicate instrumentation. To distinguish them:
 
-- Đếm requests tại mock provider.
-- Kiểm tra attempt index/retry event.
-- So span IDs và instrumentation scopes.
-- Xác minh timestamps có biểu diễn hai request liên tiếp hay hai spans overlap cùng request.
+- Count requests received at the mock provider.
+- Inspect attempt indexes and retry events.
+- Compare span IDs and instrumentation scopes.
+- Verify timestamps show two sequential requests rather than two overlapping spans for the same request.
 
-### 13.3. Kiểm tra exporter duplicate
+### 13.3. Checking Exporter Duplicates
 
-Nếu cùng Span ID được backend nhận hai lần:
+If the same Span ID reaches the backend twice:
 
-- Kiểm tra SDK có hai exporters gửi tới cùng backend không.
-- Kiểm tra Collector có route/fan-out hai lần không.
-- Kiểm tra retry/replay ở ingestion pipeline.
-- Kiểm tra backend deduplication behavior.
+- Check whether the SDK has two exporters sending to the same backend.
+- Check whether the Collector routes or fans out twice.
+- Check retries and replays in the ingestion pipeline.
+- Check backend deduplication behavior.
 
-Test exporter path bằng capture sink có thể giúp xác định dữ liệu đã được gửi qua bao nhiêu tuyến.
+Testing the exporter path against a capture sink shows how many routes delivered the data.
 
-## 14. Kiểm thử cardinality và budget
+## 14. Testing Cardinality and Budgets
 
-Cardinality nên được test bằng tập dữ liệu có kiểm soát, không chỉ review bằng mắt.
+Cardinality should be tested with controlled datasets, not just checked visually.
 
-### 14.1. Kiểm tra 100 case IDs
+### 14.1. Testing 100 Case IDs
 
-Chạy 100 cases với:
+Run 100 cases with:
 
-- Cùng feature.
-- Cùng operation.
-- Cùng một trong vài verdict enums.
-- Case IDs khác nhau.
-- Prompt versions trong một tập version có giới hạn.
+- The same feature.
+- The same operation.
+- One of a few verdict enums.
+- Distinct case IDs.
+- Prompt versions within a bounded set.
 
 Assert:
 
-- Không có metric tag key chứa `case_id`.
-- Meter IDs không tăng theo 100 case IDs.
-- Trace detail có thể chứa opaque case ID nếu policy cho phép.
-- Không có raw input hoặc user identifier.
+- No metric tag key contains `case_id`.
+- Meter IDs do not grow across the 100 case IDs.
+- Trace details may carry an opaque case ID if policy permits.
+- No raw inputs or user identifiers appear.
 
-### 14.2. Đặt budget theo tag combinations
+### 14.2. Setting a Tag-Combination Budget
 
-Nếu metric có 3 features, 4 outcomes và 2 environments, số series lý thuyết tối đa từ ba dimensions này là:
+If a metric has 3 features, 4 outcomes, and 2 environments, the theoretical maximum series from these three dimensions is:
 
 \[
 3 \times 4 \times 2 = 24
 \]
 
-Đây là phép tính cho tổ hợp dimensions đã nêu, chưa tính histogram buckets, các tags khác hoặc registry-specific series expansion. Test nên tính theo schema thật và giới hạn budget có chủ đích.
+This covers only the listed dimension combinations, excluding histogram buckets, other tags, or registry-specific series expansion. Tests should compute budgets from the actual schema and enforce deliberate limits.
 
-### 14.3. Test chống cardinality regression
+### 14.3. Cardinality Regression Tests
 
-Sau mỗi lần thêm tag:
+Whenever a new tag is added:
 
-1. Cập nhật metric catalog và owner.
-2. Thêm allowlist value.
-3. Chạy test với nhiều IDs/versions.
-4. Assert series count trong budget.
-5. Xem xét query/dashboard có thực sự cần dimension đó không.
+1. Update the metric catalog and assign an owner.
+2. Add allowlisted values.
+3. Run tests across many IDs and versions.
+4. Assert series count remains within budget.
+5. Confirm queries and dashboards genuinely need that dimension.
 
-Không đưa request IDs, trace IDs, case IDs, document IDs hoặc raw model names do user cung cấp vào labels.
+Never put request IDs, trace IDs, case IDs, document IDs, or user-supplied raw model names into labels.
 
-## 15. Kiểm tra redaction với helper và log capture
+## 15. Testing Redaction with Helpers and Log Capture
 
-Một test redaction tốt cần tìm canary ở nhiều nơi, thay vì chỉ assert một attribute cụ thể.
+A thorough redaction test searches for canaries across many fields rather than checking only one attribute.
 
-### 15.1. Helper kiểm tra SpanData
+### 15.1. Helper for Inspecting SpanData
 
-Ví dụ helper đơn giản để tìm canary trong các phần chính của SpanData:
+Example helper searching the main sections of `SpanData`:
 
 ```java
 import io.opentelemetry.sdk.trace.data.SpanData;
@@ -924,11 +924,11 @@ for (SpanData span : exporter.getFinishedSpanItems()) {
 }
 ```
 
-Đây là helper phục vụ test, không phải sanitizer production. `toString()` chỉ là cách tìm chuỗi thuận tiện trong fixture; nếu cần contract chặt, duyệt từng AttributeKey, event, link và resource field theo type/schema.
+This helper is for tests, not production sanitization. `toString()` is a convenient substring check inside fixtures; for strict contracts, inspect each `AttributeKey`, event, link, and resource field by type and schema.
 
-### 15.2. Kiểm tra metric tags
+### 15.2. Inspecting Metric Tags
 
-Với tất cả Meter IDs:
+Across all Meter IDs:
 
 ```java
 for (var meter : meters.getMeters()) {
@@ -941,11 +941,11 @@ for (var meter : meters.getMeters()) {
 }
 ```
 
-Đồng thời kiểm tra tag keys theo allowlist. Canary absence không thay thế allowlist: một dữ liệu nhạy cảm mới có thể không trùng canary đã chọn.
+Also validate tag keys against an allowlist. Absence of canaries does not replace an allowlist: a new sensitive field might not match the chosen canary strings.
 
-### 15.3. Kiểm tra log bằng appender test
+### 15.3. Inspecting Logs with a Test Appender
 
-Nếu ứng dụng dùng Logback, có thể gắn `ListAppender` trong test để thu log events:
+If the application uses Logback, attach a `ListAppender` in tests to capture log events:
 
 ```java
 ListAppender<ILoggingEvent> appender =
@@ -967,36 +967,36 @@ assertThat(capturedLogs)
         .doesNotContain("CANARY_TOOL_ARG_2a90");
 ```
 
-Import/package của Logback test appender phụ thuộc logging backend đang dùng. Nếu ứng dụng dùng Log4j2 hoặc backend khác, chọn test appender tương ứng. Kiểm tra cả structured arguments/MDC nếu logger ghi fields ngoài formatted message.
+Logback test appender imports depend on your logging backend. If using Log4j2 or another backend, pick the corresponding test appender. Check structured arguments and MDC as well if loggers write fields outside the formatted message.
 
-### 15.4. Test exception paths
+### 15.4. Testing Exception Paths
 
-Canary thường bị lộ trong error paths nhiều hơn success paths. Hãy test:
+Canaries leak on error paths far more often than on happy paths. Test:
 
-- HTTP client exception có URL chứa query string.
-- SQL exception có thể kèm statement/parameter.
-- Tool callback exception chứa arguments.
-- Model provider error body có prompt fragment.
-- Judge parser exception chứa raw output.
+- HTTP client exceptions containing URLs with query strings.
+- SQL exceptions that might include statements or parameters.
+- Tool callback exceptions containing arguments.
+- Model provider error bodies echoing prompt fragments.
+- Judge parser exceptions echoing raw output.
 
-Xác minh exception events, logs và metric labels không chứa payload.
+Verify that exception events, logs, and metric labels contain no raw payloads.
 
-## 16. Kiểm tra custom ObservationConvention và naming
+## 16. Testing Custom ObservationConvention and Naming
 
-Nếu ứng dụng dùng `ObservationConvention` để đặt tên/metadata, test convention như một hợp đồng riêng.
+If the application uses `ObservationConvention` for names and metadata, test the convention as an independent contract.
 
-### 16.1. Những gì cần kiểm tra
+### 16.1. What to Verify
 
-- Observation name ổn định theo operation.
-- Context được phân loại đúng feature/mode.
-- Low-cardinality keys chỉ có giá trị allowlist.
-- High-cardinality keys không bị đưa vào metric tags.
-- Không ghi version hoặc case ID vào span name.
-- Error/outcome mapping đúng semantics.
+- Observation name is stable per operation.
+- Context is classified with the right feature and mode.
+- Low-cardinality keys hold only allowlisted values.
+- High-cardinality keys never leak into metric tags.
+- Versions or case IDs are never embedded into span names.
+- Error and outcome mappings follow semantics.
 
-### 16.2. Không để raw values quyết định span name
+### 16.2. Never Let Raw Values Dictate Span Names
 
-Không dùng:
+Avoid names like:
 
 ```text
 app.ai.answer.user-123
@@ -1004,147 +1004,147 @@ app.ai.answer.prompt-v7
 app.ai.answer.query-what-is-policy
 ```
 
-Nên dùng span name ổn định `app.ai.answer` và attributes có schema riêng. Test có thể tạo nhiều request với raw values khác nhau rồi assert số span names distinct không tăng theo request content.
+Use a stable span name like `app.ai.answer` and schema-governed attributes. Tests can run multiple requests with varying raw inputs and assert that the count of distinct span names does not grow with request content.
 
-### 16.3. Kiểm thử custom convention bằng input biến thể
+### 16.3. Testing Custom Conventions with Varying Inputs
 
-Chạy cùng operation với:
+Run the same operation with:
 
-- Hai prompt versions.
-- Hai feature modes.
-- Nhiều case IDs.
-- Input chứa canary secret.
+- Two prompt versions.
+- Two feature modes.
+- Multiple case IDs.
+- Inputs containing canary secrets.
 
 Assert:
 
-- Span name vẫn ổn định.
-- Feature/mode tags nằm trong allowlist.
-- Case ID chỉ nằm trong trace detail khi được phép.
-- Raw input không xuất hiện ở attributes/events/logs.
+- Span name stays constant.
+- Feature/mode tags stay within the allowlist.
+- Case ID appears only in trace detail when permitted.
+- Raw input never appears in attributes, events, or logs.
 
-## 17. Ma trận test observability theo mức độ
+## 17. Observability Testing Matrix by Scope
 
-Không phải mọi thay đổi cần chạy toàn bộ hệ thống. Chọn test theo phần code và pipeline bị ảnh hưởng.
+Not every change requires running the entire stack. Pick tests matching the code and pipeline layers touched.
 
-| Test level | Kiểm tra | Khi nên chạy |
+| Test level | Verifies | When to run |
 |---|---|---|
-| Unit: Observation | Name, lifecycle, tags, error | Mỗi thay đổi custom instrumentation |
-| Unit: MeterRegistry | Timer/Counter, tag allowlist, cardinality | Mỗi thay đổi metric |
-| Unit: in-memory exporter | Span tree, attributes, status, events | Mỗi thay đổi tracing |
-| Unit: redaction helper | Canary absent, allowlist retained | Mỗi thay đổi privacy policy |
-| Spring context integration | Auto-config, handlers, actual registries | Thay đổi Spring Boot/Actuator |
-| Spring AI integration | ChatClient/RAG/tool/judge spans | Thay đổi Spring AI hoặc pipeline |
-| Collector integration | Redaction/transform/routing/export | Thay đổi Collector config |
-| Agent smoke test | Servlet/HTTP/JDBC auto-instrumentation | Nâng Java agent hoặc client libraries |
-| Staging load test | Cardinality, exporter drops, overhead | Thay đổi sampling/volume/config lớn |
+| Unit: Observation | Names, lifecycle, tags, errors | Every custom instrumentation change |
+| Unit: MeterRegistry | Timers/Counters, tag allowlists, cardinality | Every metric change |
+| Unit: in-memory exporter | Span tree, attributes, status, events | Every tracing change |
+| Unit: redaction helper | Canaries absent, allowlist retained | Every privacy policy change |
+| Spring context integration | Auto-config, handlers, actual registries | Spring Boot/Actuator changes |
+| Spring AI integration | ChatClient/RAG/tool/judge spans | Spring AI or pipeline changes |
+| Collector integration | Redaction/transform/routing/export | Collector config changes |
+| Agent smoke test | Servlet/HTTP/JDBC auto-instrumentation | Java agent or client library upgrades |
+| Staging load test | Cardinality, exporter drops, overhead | Major sampling/volume/config changes |
 
-### 17.1. Bộ test tối thiểu cho pull request
+### 17.1. Minimum Test Set for a Pull Request
 
-Với thay đổi custom Observation:
+For a custom Observation change:
 
-1. Unit test name và low/high cardinality.
-2. Meter test count/tags.
-3. Span test parent/attributes/status.
-4. Redaction test với canary.
+1. Unit test for name and low/high cardinality.
+2. Meter test for counts and tags.
+3. Span test for parent, attributes, and status.
+4. Redaction test with canaries.
 
-Nếu thay đổi Spring Boot/agent/Collector, bổ sung integration suite tương ứng. Không bắt mọi PR chạy agent container nếu code không đụng instrumentation runtime.
+If Spring Boot, the agent, or the Collector changes, add the corresponding integration suite. Do not force every PR to spin up an agent container when no instrumentation runtime code changed.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ test business response | Không phát hiện telemetry sai | Test observation/metrics/spans |
-| Tạo ObservationRegistry nhưng không gắn handler | Không có Timer/span | Gắn handler hoặc dùng registry của Spring context |
-| Dùng registry singleton giữa các tests | Counts bị cộng dồn, test chập chờn | Registry riêng hoặc reset đúng cách |
-| Dùng sleep để test duration | Test chậm và flaky | Inject clock/scheduler hoặc chỉ assert lifecycle |
-| Test span với sampler ngẫu nhiên | Kết quả chập chờn | Sampler deterministic trong unit test |
-| Chỉ kiểm tra span attributes | Bỏ sót event/resource/exception leak | Kiểm tra mọi telemetry fields |
-| Chỉ kiểm tra UI đã ẩn dữ liệu | Raw data vẫn được export/lưu | Kiểm tra exporter/Collector output |
-| Chỉ test SDK, bỏ qua Collector redaction | Leak ở Collector pipeline không bị phát hiện | Collector integration test |
-| Chỉ test SDK, cho rằng Java agent đã hoạt động | Không kiểm tra bytecode instrumentation | Forked JVM với agent |
-| Test high-cardinality chỉ bằng một case | Không phát hiện series explosion | Chạy nhiều case IDs/versions |
-| Assert tổng span count cố định | Test vỡ khi framework thêm span hợp lệ | Assert theo operation boundary |
-| Đếm evaluation từ sampled traces | Sai coverage/pass rate | Result store độc lập sampling |
-| Không test exception paths | Secret rò qua exception event/log | Canary trong failure scenarios |
-| Dùng blacklist vài key cố định | Dependency mới có thể thêm field nhạy cảm | Allowlist và schema review |
-| Không kiểm tra metric tags | Case/user IDs làm nổ cardinality | Tag allowlist và series budget |
-| Test Observation nhưng không test Spring context | Bỏ sót wiring/auto-config sai | Integration test theo version |
+| Testing only business responses | Telemetry bugs go unnoticed | Test observations, metrics, and spans |
+| Creating an ObservationRegistry with no handlers | No Timers or spans produced | Attach handlers or use Spring context registry |
+| Sharing a singleton registry across tests | Accumulated counts, flaky tests | Isolated registries or proper reset |
+| Using sleep to test durations | Slow, flaky tests | Inject a clock/scheduler or assert lifecycle only |
+| Testing spans with a random sampler | Flaky results | Deterministic sampler in unit tests |
+| Checking only span attributes | Misses event/resource/exception leaks | Check all telemetry fields |
+| Checking only that UI hides data | Raw data still exported/stored | Inspect exporter/Collector output |
+| Testing only SDK when Collector redacts | Collector pipeline leaks go unseen | Collector integration tests |
+| Testing only SDK and assuming Java agent works | Bytecode instrumentation untested | Forked JVM with agent |
+| Testing high cardinality with one case | Series explosion goes undetected | Run many case IDs and versions |
+| Asserting fixed total span counts | Tests break when framework adds valid spans | Assert per operation boundary |
+| Counting evaluations from sampled traces | Wrong coverage/pass rates | Sampling-independent result store |
+| Skipping exception-path tests | Secrets leak in exception events/logs | Inject canaries in failure scenarios |
+| Relying on a fixed blacklist of keys | New dependencies introduce sensitive fields | Allowlists and schema reviews |
+| Skipping metric tag assertions | Case/user IDs explode cardinality | Tag allowlists and series budgets |
+| Testing Observation without Spring context | Wiring/auto-config bugs missed | Version-matched integration tests |
 
-## 19. Bài thực hành: xây bộ test cho custom observability
+## 19. Hands-On Exercise: Building a Test Suite for Custom Observability
 
-**Bối cảnh:** Một Spring AI answer service dùng Spring Boot Actuator, Micrometer Observation, OpenTelemetry exporter, RAG qua VectorStore và tool tra cứu đơn hàng. Evaluation worker chạy judge model bất đồng bộ. Nhóm muốn xác minh metrics, spans và dữ liệu che trước khi rollout.
+**Scenario:** A Spring AI answer service uses Spring Boot Actuator, Micrometer Observation, an OpenTelemetry exporter, RAG via VectorStore, and an order-lookup tool. An evaluation worker runs a judge model asynchronously. The team wants to verify metrics, spans, and redaction before rollout.
 
-### Phần A — Metrics
+### Part A — Metrics
 
-1. Tạo `SimpleMeterRegistry` riêng cho unit test.
-2. Gắn `DefaultMeterObservationHandler`.
-3. Chạy một answer observation với feature/mode và case ID.
-4. Assert Timer count bằng một.
-5. Assert case ID không xuất hiện trong meter tags.
-6. Chạy 100 case IDs và kiểm tra series count không tăng theo case.
+1. Create an isolated `SimpleMeterRegistry` for unit tests.
+2. Attach `DefaultMeterObservationHandler`.
+3. Run an answer observation with feature/mode and a case ID.
+4. Assert Timer count equals 1.
+5. Assert case ID does not appear in meter tags.
+6. Run 100 case IDs and verify series count does not grow per case.
 
-### Phần B — Spans
+### Part B — Spans
 
-1. Tạo OTel SDK test với `InMemorySpanExporter`.
-2. Dùng sampler always-on.
-3. Tạo parent `app.ai.answer` và child `app.ai.model.generate`.
-4. Assert trace ID/parent span ID.
-5. Assert prompt version và model attributes đúng.
-6. Assert model quality FAIL không tự biến span thành ERROR.
+1. Create an OTel test SDK with `InMemorySpanExporter`.
+2. Use an always-on sampler.
+3. Create parent `app.ai.answer` and child `app.ai.model.generate`.
+4. Assert trace ID and parent span ID.
+5. Assert prompt version and model attributes are accurate.
+6. Assert a model quality FAIL does not turn the span into ERROR.
 
-### Phần C — Redaction
+### Part C — Redaction
 
-1. Tạo canary prompt, tool argument, API key, email và SQL value.
-2. Đưa canary qua success và failure paths.
-3. Thu span attributes/events/links/resource.
-4. Thu metric tags và log events.
-5. Assert canary không xuất hiện ở output.
-6. Nếu Collector chịu trách nhiệm redact, gửi qua test Collector và assert sau processor.
+1. Create canary prompt, tool argument, API key, email, and SQL values.
+2. Pass canaries through both happy and failure paths.
+3. Collect span attributes, events, links, and resource fields.
+4. Collect metric tags and log events.
+5. Assert canaries never appear in output.
+6. If the Collector handles redaction, send through a test Collector and assert post-processor output.
 
-### Phần D — Integration và agent
+### Part D — Integration and Agent
 
-1. Khởi chạy Spring Boot test context với fake ChatModel/VectorStore/tool.
-2. Gọi endpoint một lần và kiểm tra registry thật được dùng.
-3. Chạy một smoke JVM với Java agent nếu thay đổi auto-instrumentation.
-4. Kiểm tra mỗi HTTP/JDBC boundary chỉ có một instrumentation owner.
-5. Kiểm tra context propagation và metrics không bị ảnh hưởng bởi trace sampling.
-6. Lưu versions/config để tái lập test.
+1. Boot the Spring Boot test context with fake `ChatModel`/`VectorStore`/tools.
+2. Call the endpoint once and verify the real registry is used.
+3. Run a smoke JVM with the Java agent if auto-instrumentation changed.
+4. Verify each HTTP/JDBC boundary has exactly one instrumentation owner.
+5. Verify context propagation and confirm metrics are unaffected by trace sampling.
+6. Save versions and configuration for test reproducibility.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `SimpleMeterRegistry` xác minh điều gì?**  
-Nó cho phép kiểm tra Timer, Counter, tags và meter identity trong bộ nhớ. Nó không chứng minh Collector hoặc Prometheus production đang hoạt động.
+**1. What does `SimpleMeterRegistry` verify?**  
+It lets you verify Timers, Counters, tags, and meter identities in memory. It does not prove that a Collector or production Prometheus server is working.
 
-**2. Vì sao cần `TestObservationRegistry`?**  
-Nó giúp quan sát Observation lifecycle và metadata mà không cần backend tracing/metrics thật.
+**2. Why is `TestObservationRegistry` useful?**  
+It lets you inspect Observation lifecycles and metadata without needing a live tracing or metrics backend.
 
-**3. `InMemorySpanExporter` có kiểm tra Java agent không?**  
-Không tự động. Nó kiểm tra spans do SDK/provider được test cấu hình. Java agent cần JVM khởi động với `-javaagent` và một capture/export path riêng.
+**3. Does `InMemorySpanExporter` test a Java agent?**  
+Not automatically. It tests spans emitted by the SDK/provider configured in the test. A Java agent requires launching a JVM with `-javaagent` and a separate capture/export path.
 
-**4. High-cardinality case ID có thể xuất hiện ở đâu?**  
-Có thể ở trace detail nếu policy cho phép; không nên là metric tag. Cần kiểm tra cả privacy và cardinality.
+**4. Where is a high-cardinality case ID allowed to appear?**  
+In trace detail if permitted by policy; never as a metric tag. Check both privacy and cardinality rules.
 
-**5. Vì sao redaction test phải chạy qua Collector nếu Collector thực hiện redaction?**  
-Vì exporter trong process quan sát dữ liệu trước Collector. Chỉ output sau processor mới chứng minh Collector đã loại bỏ field.
+**5. Why must redaction tests run through the Collector when the Collector performs redaction?**  
+Because an in-process exporter sees data before it reaches the Collector. Only post-processor output proves the Collector removed the forbidden fields.
 
-**6. Có thể dùng `span.isRecording()` để quyết định có lưu evaluation result không?**  
-Không. Trace sampling chỉ điều khiển telemetry. Evaluation result phải được lưu theo run contract, bất kể span có được sample hay không.
+**6. Can `span.isRecording()` be used to decide whether to persist an evaluation result?**  
+No. Trace sampling controls telemetry only. Evaluation results must be persisted per the run contract regardless of whether the span was sampled.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **Observation test** xác minh operation name, lifecycle, scope, tags và error mapping.
-- **SimpleMeterRegistry** kiểm tra Timer/Counter, tag schema và cardinality trong unit tests.
-- **TestObservationRegistry** giúp kiểm tra Observation mà không cần backend.
-- **InMemorySpanExporter** cho phép assert SpanData, parent-child, attributes, events, status và resource.
-- **Low-cardinality values** có thể đi vào metrics; **high-cardinality values** chỉ nên nằm ở traces theo policy.
-- **Redaction tests** cần canary values và kiểm tra span name/attributes/events/links/resource, metric tags và logs.
-- **Collector redaction** cần integration test sau processor; test SDK không đủ.
-- **Java agent** cần smoke test trong forked JVM có agent, không thể được xác minh bằng SDK test độc lập.
-- **Spring Boot context tests** xác minh auto-configuration và handler wiring.
-- **Spring AI fake dependencies** giúp kiểm tra RAG/model/tool/judge instrumentation mà không gọi provider thật.
-- **Duplicate spans và metrics** cần được kiểm tra theo operation boundary và request counts thực tế.
-- **Trace sampling không được thay đổi metrics hoặc evaluation result coverage.**
-- **Test cardinality bằng nhiều case IDs/versions** và kiểm tra series budget.
-- **Test privacy trên failure paths** vì exception/event/log có thể chứa dữ liệu nhạy cảm.
+- **Observation tests** verify operation names, lifecycles, scopes, tags, and error mappings.
+- **`SimpleMeterRegistry`** checks Timers/Counters, tag schemas, and cardinality in unit tests.
+- **`TestObservationRegistry`** lets you test Observations without a backend.
+- **`InMemorySpanExporter`** asserts `SpanData`, parent-child relationships, attributes, events, statuses, and resources.
+- **Low-cardinality values** may enter metrics; **high-cardinality values** belong only in traces per policy.
+- **Redaction tests** use canary values and inspect span names/attributes/events/links/resources, metric tags, and logs.
+- **Collector redaction** requires post-processor integration tests; SDK tests alone are insufficient.
+- **Java agents** require smoke tests in a forked JVM with the agent attached and cannot be verified by standalone SDK tests.
+- **Spring Boot context tests** verify auto-configuration and handler wiring.
+- **Spring AI fake dependencies** let you test RAG/model/tool/judge instrumentation without calling live providers.
+- **Duplicate spans and metrics** must be checked per operation boundary against real request counts.
+- **Trace sampling must never alter metrics or evaluation result coverage.**
+- **Test cardinality with many case IDs and versions** and enforce series budgets.
+- **Test privacy on failure paths**, because exceptions, events, and logs frequently carry sensitive data.
 
-Kiểm thử metric, span và dữ liệu che bằng registry hoặc exporter thử nghiệm giúp custom observability trở thành hợp đồng có thể xác minh. Khi registry, exporter, Collector và Java agent được kiểm tra ở đúng tầng, nhóm phát triển có thể tin vào request counts, latency, token/cost, trace relationships và evaluation provenance mà không vô tình tạo cardinality explosion hoặc đưa prompt, tool arguments và secrets vào telemetry.
+Testing metrics, spans, and redacted data with a test registry or exporter turns custom observability into a verifiable contract. When registries, exporters, Collectors, and Java agents are tested at the right layer, teams can trust request counts, latencies, tokens/costs, trace relationships, and evaluation provenance without risking cardinality explosions or leaking prompts, tool arguments, and secrets into telemetry.

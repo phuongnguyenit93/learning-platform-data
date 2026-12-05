@@ -1,12 +1,12 @@
-# Đọc system name và metadata toàn ứng dụng
+# Reading the System Name and Application-Wide Metadata
 
-Trong Spring Modulith, `ApplicationModules` tạo ra mô hình kiến trúc của toàn ứng dụng từ lớp Spring Boot chính. Mô hình này cho phép đọc tên hệ thống, liệt kê các application module và xem những thông tin mô tả cũng như quy tắc phụ thuộc đã khai báo cho từng module.
+In Spring Modulith, `ApplicationModules` creates an architectural model of the entire application from the main Spring Boot class. This model allows reading the system name, listing the application modules, and inspecting descriptive information as well as the dependency rules declared for each module.
 
-Khả năng đọc metadata hữu ích khi bạn muốn kiểm tra cấu trúc ứng dụng bằng code, tạo báo cáo kiến trúc hoặc hỗ trợ công cụ nội bộ. Thay vì tự suy luận tên module từ đường dẫn thư mục, hãy để Spring Modulith xây dựng mô hình từ package và metadata khai báo trong mã nguồn.
+The ability to read metadata is useful when you want to inspect the application structure programmatically, generate architectural reports, or support internal tooling. Instead of inferring module names from directory paths yourself, let Spring Modulith build the model from packages and metadata declared in the source code.
 
-## 1. ApplicationModules là mô hình của toàn ứng dụng
+## 1. ApplicationModules Is the Model of the Entire Application
 
-`ApplicationModules` là điểm truy cập chính để khám phá các application module. Bạn tạo mô hình từ lớp ứng dụng:
+`ApplicationModules` is the main entry point for discovering application modules. You create the model from the application class:
 
 ```java
 package com.acme.shop;
@@ -25,9 +25,9 @@ public class ShopApplication {
 }
 ```
 
-Trong ví dụ này, `@Modulithic` khai báo metadata ở cấp ứng dụng. Thuộc tính `systemName` đặt tên định danh cho hệ thống là `shop`. Tên này mô tả toàn bộ ứng dụng modular monolith, không phải tên của một application module riêng lẻ.
+In this example, `@Modulithic` declares metadata at the application level. The `systemName` attribute sets the identifier name for the system to `shop`. This name describes the entire modular monolith application, not the name of an individual application module.
 
-Khởi tạo mô hình bằng `ApplicationModules.of(ShopApplication.class)`:
+Initialize the model with `ApplicationModules.of(ShopApplication.class)`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -43,54 +43,54 @@ class ModuleModelExample {
 }
 ```
 
-`ApplicationModules.of(...)` sử dụng lớp ứng dụng làm điểm bắt đầu để khám phá package và xây dựng mô hình. `getSystemName()` đọc tên hệ thống của mô hình; `forEach` cho phép duyệt qua các module đã được phát hiện. Có thể dùng `stream()` khi muốn lọc, ánh xạ hoặc tổng hợp danh sách module bằng Java Stream API.
+`ApplicationModules.of(...)` uses the application class as the starting point to discover packages and build the model. `getSystemName()` reads the system name from the model; `forEach` lets you iterate through the discovered modules. You can use `stream()` when you want to filter, map, or aggregate the module list with the Java Stream API.
 
-## 2. Phân biệt metadata cấp ứng dụng và cấp module
+## 2. Distinguishing Application-Level and Module-Level Metadata
 
-Metadata có thể được khai báo ở nhiều cấp, mỗi cấp trả lời một nhóm câu hỏi khác nhau:
+Metadata can be declared at multiple levels, with each level answering a different set of questions:
 
-| Cấp | Nơi khai báo | Thông tin mô tả |
+| Level | Declaration Location | Described Information |
 |---|---|---|
-| Toàn ứng dụng | `@Modulithic` trên lớp ứng dụng | Tên định danh của hệ thống và cấu hình khám phá module liên quan |
-| Application module | `@ApplicationModule` trong `package-info.java` của module | Tên hiển thị, loại module và các module được phép phụ thuộc |
-| Named interface | `@NamedInterface` trong `package-info.java` của package được công bố | Tên giao diện công khai bổ sung của module |
+| Application-wide | `@Modulithic` on the application class | System identifier name and related module discovery configuration |
+| Application module | `@ApplicationModule` in the module's `package-info.java` | Display name, module type, and allowed module dependencies |
+| Named interface | `@NamedInterface` in `package-info.java` of the exposed package | Name of an additional exposed public interface of the module |
 
-Ví dụ, hệ thống `shop` có các module `order`, `inventory` và `customer`. Tên hệ thống định danh toàn bộ mô hình; metadata của `order` mô tả riêng trách nhiệm và quy tắc phụ thuộc của module đơn hàng.
+For example, the `shop` system has the `order`, `inventory`, and `customer` modules. The system name identifies the overall model; `order`'s metadata specifically describes the responsibilities and dependency rules of the order module.
 
-Không nên đồng nhất tên hệ thống với tên hiển thị của module. Một hệ thống có thể chứa nhiều module và mỗi module có metadata riêng.
+Do not equate the system name with a module's display name. A system can contain many modules, and each module has its own metadata.
 
-## 3. Khai báo metadata cho application module
+## 3. Declaring Metadata for an Application Module
 
-`@ApplicationModule` được đặt trong `package-info.java` tại module base package. Ví dụ, module `order` có thể khai báo:
+`@ApplicationModule` is placed in `package-info.java` at the module base package. For example, the `order` module can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng",
+        displayName = "Order Management",
         allowedDependencies = "inventory"
 )
 package com.acme.shop.order;
 ```
 
-Trong đó:
+Where:
 
-- `displayName` cung cấp tên dễ đọc cho module trong các báo cáo và công cụ hiển thị.
-- `allowedDependencies` giới hạn các module mà `order` được phép phụ thuộc theo mô hình kiến trúc.
-- Package chứa `package-info.java` chính là module base package, vì vậy metadata được gắn với module `order`.
+- `displayName` provides a human-readable name for the module in reports and visualization tools.
+- `allowedDependencies` restricts which modules `order` is permitted to depend on according to the architectural model.
+- The package containing `package-info.java` is the module base package, so the metadata is attached to the `order` module.
 
-Nếu module cần sử dụng một named interface cụ thể, có thể khai báo phụ thuộc theo tên giao diện đó, chẳng hạn `inventory :: spi`, sau khi module `inventory` công bố named interface `spi`.
+If a module needs to use a specific named interface, you can declare a dependency on that interface name, such as `inventory :: spi`, after the `inventory` module exposes the `spi` named interface.
 
-Một named interface có thể được khai báo trong package con:
+A named interface can be declared in a sub-package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Package `inventory.spi` vẫn thuộc module `inventory`. Annotation chỉ đánh dấu package đó là một phần API được công bố có tên. Các package triển khai khác của `inventory` vẫn giữ vai trò nội bộ theo quy ước mặc định.
+The `inventory.spi` package still belongs to the `inventory` module. The annotation simply marks that package as part of a named exposed API. Other implementation packages in `inventory` retain their internal role by default convention.
 
-## 4. Đọc danh sách module và thông tin cơ bản
+## 4. Reading the Module List and Basic Information
 
-Sau khi tạo mô hình, bạn có thể truy cập module theo tên hoặc duyệt qua toàn bộ danh sách. Ví dụ:
+After creating the model, you can access a module by name or iterate over the entire list. For example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -113,17 +113,17 @@ class ModuleInventory {
 }
 ```
 
-Thông tin tên module và base package giúp xác định module nào được khám phá và package nào làm gốc cho module đó. Tên hiển thị hỗ trợ báo cáo hướng đến người đọc. `getModuleByName("order")` giúp truy cập một module cụ thể khi bạn đã biết tên định danh của nó.
+The module name and base package help identify which modules were discovered and which package serves as the root for each module. The display name supports human-oriented reports. `getModuleByName("order")` helps access a specific module when you already know its identifier name.
 
-Khi cần tra cứu theo một kiểu Java thuộc module, có thể dùng API tra cứu module theo type của `ApplicationModules`. Cách này hữu ích khi viết công cụ gắn thông tin kiến trúc với một class cụ thể, thay vì tự phân tích tên package.
+When you need to look up by a Java type belonging to a module, you can use `ApplicationModules`'s type-based module lookup API. This is useful when writing tooling that associates architectural information with a specific class instead of parsing package names manually.
 
-## 5. Metadata được dùng để kiểm tra kiến trúc
+## 5. Metadata Is Used for Architectural Verification
 
-Metadata không chỉ phục vụ hiển thị. Những khai báo như `allowedDependencies` và named interface cung cấp thông tin để Spring Modulith xác định phụ thuộc nào hợp lệ.
+Metadata is not just for display. Declarations such as `allowedDependencies` and named interfaces provide information for Spring Modulith to determine which dependencies are valid.
 
-Ví dụ, nếu `order` chỉ được phép phụ thuộc vào `inventory`, khai báo ở `order` sẽ làm rõ ý định kiến trúc. Khi code trong `order` tham chiếu module khác không nằm trong danh sách được phép, kiểm tra kiến trúc có thể phát hiện vi phạm.
+For example, if `order` is only permitted to depend on `inventory`, the declaration on `order` clarifies the architectural intent. When code in `order` references another module not in the allowed list, architectural verification can detect the violation.
 
-Bạn có thể kiểm tra toàn bộ mô hình bằng:
+You can verify the entire model using:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -138,13 +138,13 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc phụ thuộc và những ràng buộc kiến trúc mà mô hình module cung cấp. Vì vậy, metadata khai báo cần phản ánh đúng chính sách phụ thuộc mà nhóm phát triển mong muốn duy trì.
+`verify()` checks dependency rules and the architectural constraints provided by the module model. Therefore, declared metadata should accurately reflect the dependency policy the development team wants to maintain.
 
-Khi kiểm tra thất bại, hãy xem module gọi, module đích và loại phụ thuộc được báo cáo. Sau đó đối chiếu với `allowedDependencies` và các named interface đã công bố. Nếu phụ thuộc là hợp lệ về nghiệp vụ, hãy điều chỉnh metadata hoặc API theo quyết định kiến trúc có chủ đích rồi chạy lại kiểm tra.
+When verification fails, inspect the calling module, target module, and reported dependency type. Then compare against `allowedDependencies` and the exposed named interfaces. If the dependency is valid from a business standpoint, adjust the metadata or API according to a deliberate architectural decision and re-run verification.
 
-## 6. Dùng metadata để tạo báo cáo kiến trúc
+## 6. Using Metadata to Generate Architectural Reports
 
-Một công cụ nội bộ có thể dùng mô hình để in danh sách module và tên hệ thống. Ví dụ đơn giản:
+An internal tool can use the model to print the list of modules and the system name. A simple example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -168,41 +168,41 @@ class ArchitectureReport {
 }
 ```
 
-Đoạn code trên tạo báo cáo có tên hệ thống và danh sách module được sắp xếp theo tên. Có thể mở rộng báo cáo để hiển thị tên dễ đọc, các named interface và những phụ thuộc đã được khai báo. Khi tích hợp vào CI, báo cáo giúp reviewer hiểu nhanh phạm vi module mà bài kiểm tra kiến trúc đang kiểm soát.
+The snippet above generates a report containing the system name and the module list sorted by name. You can extend the report to display readable names, named interfaces, and declared dependencies. When integrated into CI, the report helps reviewers quickly understand the module scope guarded by the architectural tests.
 
-Nên lấy dữ liệu từ mô hình `ApplicationModules` thay vì tự quét thư mục nguồn. Việc tự quét có thể bỏ sót quy tắc khám phá module, package được công bố hoặc metadata annotation mà Spring Modulith đã xử lý.
+Prefer pulling data from the `ApplicationModules` model rather than scanning source directories yourself. Manual scanning can miss module discovery rules, exposed packages, or annotation metadata that Spring Modulith has already processed.
 
-## 7. Lưu ý khi đọc và quản lý metadata
+## 7. Notes on Reading and Managing Metadata
 
-1. **Đặt annotation đúng vị trí.** `@Modulithic` thuộc lớp ứng dụng; `@ApplicationModule` thuộc `package-info.java` của module; `@NamedInterface` thuộc package con được công bố.
-2. **Dùng tên ổn định.** Chọn `systemName` và tên module nhất quán để báo cáo, tài liệu và công cụ nội bộ có thể tham chiếu ổn định.
-3. **Phân biệt tên định danh và tên hiển thị.** Tên module dùng trong tra cứu và tham chiếu phụ thuộc cần nhất quán; `displayName` dành cho con người đọc.
-4. **Khai báo đúng phụ thuộc.** `allowedDependencies` biểu đạt chính sách kiến trúc. Không thêm mọi module vào danh sách chỉ để làm cho kiểm tra qua được.
-5. **Giữ API công khai nhỏ.** Named interface chỉ nên chứa hợp đồng cần chia sẻ. Không công bố package triển khai hoặc repository chỉ vì một module khác đang cần truy cập chúng.
-6. **Kiểm tra sau khi thay đổi metadata.** Chạy `ApplicationModules.of(ShopApplication.class).verify()` để xác nhận mô hình và các quy tắc phụ thuộc vẫn hợp lệ.
+1. **Place annotations in the right locations.** `@Modulithic` belongs on the application class; `@ApplicationModule` belongs in the module's `package-info.java`; `@NamedInterface` belongs on an exposed sub-package.
+2. **Use stable names.** Choose consistent `systemName` and module names so reports, documentation, and internal tools can reference them reliably.
+3. **Distinguish identifier names from display names.** Module names used for lookups and dependency references must stay consistent; `displayName` is intended for human readers.
+4. **Declare dependencies accurately.** `allowedDependencies` expresses architectural policy. Do not add every module to the list just to make the check pass.
+5. **Keep public APIs small.** Named interfaces should only contain contracts meant to be shared. Do not expose implementation or repository packages just because another module needs access to them.
+6. **Verify after metadata changes.** Run `ApplicationModules.of(ShopApplication.class).verify()` to confirm the model and dependency rules remain valid.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercise
 
-Với ứng dụng bán hàng có các module `order`, `inventory` và `customer`, hãy thực hiện:
+Given a sales application with the `order`, `inventory`, and `customer` modules, perform the following steps:
 
-1. Khai báo `@Modulithic(systemName = "shop")` trên `ShopApplication`.
-2. Đặt `@ApplicationModule(displayName = "Quản lý đơn hàng", allowedDependencies = "inventory")` trong `com.acme.shop.order/package-info.java`.
-3. Khai báo named interface `spi` trong `com.acme.shop.inventory.spi`.
-4. Tạo `ApplicationModules` từ `ShopApplication.class` và đọc system name.
-5. Duyệt danh sách module, in tên, base package và display name.
-6. Tra cứu module `order` bằng `getModuleByName("order")`.
-7. Chạy `verify()` và thử thêm một phụ thuộc không được phép để quan sát kết quả kiểm tra.
-8. Viết một báo cáo ngắn liệt kê tên hệ thống và các module được phát hiện.
+1. Declare `@Modulithic(systemName = "shop")` on `ShopApplication`.
+2. Place `@ApplicationModule(displayName = "Order Management", allowedDependencies = "inventory")` in `com.acme.shop.order/package-info.java`.
+3. Declare the `spi` named interface in `com.acme.shop.inventory.spi`.
+4. Create `ApplicationModules` from `ShopApplication.class` and read the system name.
+5. Iterate through the module list, printing the name, base package, and display name.
+6. Look up the `order` module using `getModuleByName("order")`.
+7. Run `verify()` and try adding a disallowed dependency to observe the verification output.
+8. Write a short report listing the system name and the discovered modules.
 
-Sau bài tập, hãy giải thích metadata cấp ứng dụng khác metadata cấp module ở điểm nào, và vì sao `allowedDependencies` có thể giúp duy trì ranh giới kiến trúc.
+After the exercise, explain how application-level metadata differs from module-level metadata, and why `allowedDependencies` helps maintain architectural boundaries.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- `ApplicationModules.of(ShopApplication.class)` tạo mô hình application module từ lớp ứng dụng.
-- `@Modulithic(systemName = "shop")` khai báo tên định danh ở cấp toàn ứng dụng; có thể đọc tên đó từ mô hình qua `getSystemName()`.
-- `@ApplicationModule` mô tả metadata của một module, chẳng hạn tên hiển thị và các phụ thuộc được phép.
-- `@NamedInterface` công bố một package con như một phần API có tên.
-- Có thể duyệt module, tra cứu theo tên và dùng `verify()` để kiểm tra các quy tắc kiến trúc.
-- Nên dùng mô hình Spring Modulith làm nguồn dữ liệu cho báo cáo kiến trúc thay vì tự suy luận module từ cấu trúc thư mục.
+- `ApplicationModules.of(ShopApplication.class)` creates the application module model from the application class.
+- `@Modulithic(systemName = "shop")` declares an application-wide identifier name; it can be read from the model via `getSystemName()`.
+- `@ApplicationModule` describes a module's metadata, such as its display name and allowed dependencies.
+- `@NamedInterface` exposes a sub-package as a named API part.
+- You can iterate over modules, look them up by name, and use `verify()` to check architectural rules.
+- Prefer using the Spring Modulith model as the data source for architectural reports instead of inferring modules from directory structure yourself.
 
-Khi nắm được cách đọc system name và metadata, bạn có thể xây dựng công cụ quan sát cấu trúc toàn ứng dụng, kiểm tra quy tắc phụ thuộc và duy trì modular monolith theo những ranh giới được khai báo rõ ràng.
+Once you understand how to read the system name and metadata, you can build tools to observe the application-wide structure, check dependency rules, and maintain a modular monolith along clearly declared boundaries.

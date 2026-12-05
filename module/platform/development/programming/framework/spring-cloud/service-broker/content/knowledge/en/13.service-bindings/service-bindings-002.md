@@ -1,24 +1,24 @@
-# PUT service binding và CreateServiceInstanceBindingRequest
+# PUT service binding and CreateServiceInstanceBindingRequest
 
-Trong Open Service Broker API (OSB API), thao tác **bind** tạo một liên kết giữa service instance đã provision và một consumer, thường là ứng dụng. Platform gửi `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` để yêu cầu broker cấp quyền truy cập cho consumer đó. Broker xác minh instance, service, plan và danh tính consumer, sau đó tạo credential hoặc thông tin kết nối riêng cho binding và trả về platform.
+In the Open Service Broker API (OSB API), the **bind** operation creates a link between a provisioned service instance and a consumer, typically an application. The platform sends `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` to ask the broker to grant access to that consumer. The broker verifies the instance, service, plan, and consumer identity, then creates credentials or connection information specific to the binding and returns it to the platform.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, binding là bước đưa tài nguyên đã cấp phát vào sử dụng. Ví dụ, sau khi tạo PostgreSQL instance, broker có thể tạo một database user riêng cho từng ứng dụng; sau khi tạo Redis instance, broker có thể phát hành một credential giới hạn quyền truy cập. Spring Cloud Open Service Broker chuyển request OSB thành `CreateServiceInstanceBindingRequest`, để lớp nghiệp vụ xử lý việc kiểm tra và tạo binding mà không phải tự phân tích HTTP request.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, binding is the step that puts an allocated resource into use. For example, after creating a PostgreSQL instance, the broker can create a separate database user for each application; after creating a Redis instance, the broker can issue a credential with restricted access permissions. Spring Cloud Open Service Broker converts the OSB request into `CreateServiceInstanceBindingRequest`, allowing the business layer to handle validation and binding creation without manually parsing HTTP requests.
 
-## 1. Binding là gì và vì sao cần binding ID?
+## 1. What is a binding and why is a binding ID needed?
 
-Service instance đại diện cho tài nguyên nền đã được provision, chẳng hạn một database, queue hoặc bucket. Binding đại diện cho mối liên kết giữa instance đó với một consumer cụ thể. Một instance có thể có nhiều binding:
+A service instance represents a provisioned underlying resource, such as a database, queue, or bucket. A binding represents the association between that instance and a specific consumer. One instance can have multiple bindings:
 
-- Ứng dụng A nhận database user và password riêng.
-- Ứng dụng B nhận một user khác trên cùng database.
-- Khi ứng dụng A ngừng sử dụng dịch vụ, broker có thể thu hồi credential của A mà không ảnh hưởng tới B.
+- Application A receives its own database user and password.
+- Application B receives a different user on the same database.
+- When Application A stops using the service, the broker can revoke A's credentials without affecting B.
 
-`binding_id` do platform cấp là định danh duy nhất của một binding trong phạm vi broker. Broker cần lưu ID này cùng instance ID, service ID, plan ID và consumer identity. Binding ID được dùng lại khi unbind, vì vậy phải ổn định trong suốt vòng đời liên kết.
+The platform-provided `binding_id` is the unique identifier of a binding within the broker's scope. The broker needs to store this ID along with the instance ID, service ID, plan ID, and consumer identity. The binding ID is reused during unbind, so it must remain stable throughout the association's lifecycle.
 
-Không dùng `app_guid` làm binding ID. Một ứng dụng có thể có nhiều binding tới các instance khác nhau, hoặc nhiều binding khác nhau tới cùng một instance. Mỗi liên kết cần một định danh riêng.
+Do not use `app_guid` as the binding ID. One application can have multiple bindings to different instances, or multiple distinct bindings to the same instance. Each association requires its own identifier.
 
-## 2. Endpoint PUT service binding
+## 2. The PUT service binding endpoint
 
-Endpoint OSB API có dạng:
+The OSB API endpoint has the following form:
 
 ```http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} HTTP/1.1
@@ -45,26 +45,26 @@ Content-Type: application/json
 }
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `instance_id` trong path | Service instance đã được provision trước đó. |
-| `binding_id` trong path | Định danh của liên kết mà platform muốn tạo. |
-| `service_id` | ID service trong catalog mà instance thuộc về. |
-| `plan_id` | ID plan gắn với instance và request bind. |
-| `app_guid` | Định danh ứng dụng kiểu cũ; trường này đã được đánh dấu deprecated trong OSB API, nên ưu tiên `bind_resource` khi platform hỗ trợ. |
-| `bind_resource` | Thông tin consumer hoặc tài nguyên sẽ sử dụng binding, ví dụ app hoặc route. |
-| `parameters` | Tham số bổ sung dành riêng cho thao tác bind, nếu service hỗ trợ. |
-| `context` | Ngữ cảnh platform cung cấp, chẳng hạn thông tin organization/space trong Cloud Foundry. |
+| `instance_id` in path | Previously provisioned service instance. |
+| `binding_id` in path | Identifier of the binding the platform wants to create. |
+| `service_id` | Service ID in the catalog to which the instance belongs. |
+| `plan_id` | Plan ID associated with the instance and bind request. |
+| `app_guid` | Legacy application identifier; this field is marked deprecated in the OSB API, so prefer `bind_resource` when the platform supports it. |
+| `bind_resource` | Information about the consumer or resource that will use the binding, such as an app or route. |
+| `parameters` | Additional parameters specific to the bind operation, if the service supports them. |
+| `context` | Platform-provided context, such as organization/space information in Cloud Foundry. |
 
-Không phải platform nào cũng gửi đầy đủ mọi trường. Broker cần xử lý đúng trường tùy chọn theo phiên bản OSB API và platform mục tiêu. Không suy ra consumer là ứng dụng chỉ vì request có `app_guid`; `bind_resource` có thể mô tả loại consumer khác, tùy capability và tích hợp.
+Not every platform sends all fields. The broker must handle optional fields properly according to the OSB API version and target platform. Do not infer that the consumer is an application merely because the request contains `app_guid`; `bind_resource` may describe another type of consumer depending on capabilities and integration.
 
-## 3. bind_resource và app_guid
+## 3. bind_resource and app_guid
 
-`bind_resource` mô tả tài nguyên sẽ tiêu thụ binding. Với application binding, object này thường chứa `app_guid`. Với các loại binding khác, nó có thể chứa thông tin route hoặc thông tin tài nguyên liên quan theo hợp đồng OSB API.
+`bind_resource` describes the resource that will consume the binding. For an application binding, this object typically contains `app_guid`. For other binding types, it may contain route information or related resource details per the OSB API contract.
 
-Ví dụ application binding:
+Example application binding:
 
 ```json
 {
@@ -74,7 +74,7 @@ Ví dụ application binding:
 }
 ```
 
-Ví dụ route binding:
+Example route binding:
 
 ```json
 {
@@ -84,39 +84,39 @@ Ví dụ route binding:
 }
 ```
 
-Trường `app_guid` ở cấp cao nhất của request là trường legacy/deprecated. Broker có thể cần hỗ trợ nó để tương thích với platform cũ, nhưng nên chuẩn hóa dữ liệu consumer vào một mô hình nội bộ thống nhất. Nếu cả `app_guid` và `bind_resource.app_guid` cùng được gửi mà không khớp, broker cần áp dụng quy tắc tương thích rõ ràng hoặc từ chối request; không âm thầm chọn một giá trị tùy ý.
+The top-level `app_guid` field in the request is a legacy/deprecated field. The broker may need to support it for compatibility with older platforms, but should normalize consumer data into a unified internal model. If both `app_guid` and `bind_resource.app_guid` are sent and do not match, the broker must apply an explicit compatibility rule or reject the request; never silently pick an arbitrary value.
 
-Không tin `bind_resource` như bằng chứng xác thực độc lập. Broker xác thực platform ở biên HTTP, sau đó kiểm tra consumer ID và context với chính sách tenant, quyền truy cập và service instance đã lưu.
+Do not trust `bind_resource` as independent proof of authentication. The broker authenticates the platform at the HTTP boundary, then checks the consumer ID and context against tenant policies, access permissions, and the stored service instance.
 
-## 4. Điều kiện để tạo binding
+## 4. Conditions for creating a binding
 
-Trước khi tạo credential, broker cần kiểm tra:
+Before creating credentials, the broker needs to verify:
 
-1. Request đến từ platform đã xác thực và phiên bản OSB API được hỗ trợ.
-2. `instance_id` tồn tại trong kho trạng thái broker.
-3. `service_id` và `plan_id` khớp với instance đã provision.
-4. Service được công bố `bindable: true` trong catalog.
-5. Instance đang ở trạng thái cho phép bind, thường là `AVAILABLE`.
-6. Instance không đang `DEPROVISIONING`, `DEPROVISIONED` hoặc ở trạng thái lỗi không cho phép cấp quyền mới.
-7. `binding_id` chưa được dùng cho một consumer hoặc request khác.
-8. Consumer được phép sử dụng instance theo tenant context và chính sách của nhà cung cấp.
-9. Tham số bind hợp lệ theo schema và quyền của plan.
+1. The request comes from an authenticated platform and the OSB API version is supported.
+2. `instance_id` exists in the broker's state store.
+3. `service_id` and `plan_id` match the provisioned instance.
+4. The service is advertised as `bindable: true` in the catalog.
+5. The instance is in a bindable state, typically `AVAILABLE`.
+6. The instance is not `DEPROVISIONING`, `DEPROVISIONED`, or in an error state that disallows issuing new permissions.
+7. `binding_id` has not already been used for a different consumer or request.
+8. The consumer is permitted to use the instance according to the tenant context and provider policy.
+9. Bind parameters are valid according to the schema and plan permissions.
 
-Nếu service không hỗ trợ binding, broker không được tạo credential chỉ vì platform gọi endpoint. Capability `bindable` trong catalog phải phản ánh đúng khả năng thực tế.
+If the service does not support binding, the broker must not create credentials simply because the platform called the endpoint. The `bindable` capability in the catalog must accurately reflect actual capabilities.
 
-## 5. CreateServiceInstanceBindingRequest trong Spring Cloud
+## 5. CreateServiceInstanceBindingRequest in Spring Cloud
 
-Spring Cloud Open Service Broker chuyển HTTP request thành đối tượng `CreateServiceInstanceBindingRequest` và gọi service implementation tương ứng. Trong các phiên bản Spring Cloud Open Service Broker sử dụng reactive API, điểm mở rộng thường là `ServiceInstanceBindingService` với phương thức `createServiceInstanceBinding(...)` trả về `Mono<CreateServiceInstanceBindingResponse>`.
+Spring Cloud Open Service Broker converts the HTTP request into a `CreateServiceInstanceBindingRequest` object and invokes the corresponding service implementation. In versions of Spring Cloud Open Service Broker using the reactive API, the extension point is typically `ServiceInstanceBindingService` with the method `createServiceInstanceBinding(...)` returning `Mono<CreateServiceInstanceBindingResponse>`.
 
-Request model cung cấp những thông tin cần thiết để lớp nghiệp vụ tạo binding, thường gồm:
+The request model provides the information needed for the business layer to create a binding, typically including:
 
-- Service instance ID và binding ID.
-- Service definition ID và plan ID.
-- Consumer information như app GUID hoặc bind resource.
-- Binding parameters do platform gửi.
-- Context của platform.
+- Service instance ID and binding ID.
+- Service definition ID and plan ID.
+- Consumer information such as app GUID or bind resource.
+- Binding parameters sent by the platform.
+- Platform context.
 
-Ví dụ cấu trúc triển khai minh họa:
+Illustrative implementation structure example:
 
 ```java
 @Service
@@ -148,34 +148,34 @@ public class BrokerServiceInstanceBindingService
 }
 ```
 
-Đây là ví dụ về cách tổ chức service layer; repository, exception và domain service là thành phần do ứng dụng định nghĩa. Tên getter, package, kiểu dữ liệu của bind resource và chữ ký interface cần khớp với phiên bản Spring Cloud Open Service Broker mà dự án đang dùng. Không sao chép một chữ ký từ phiên bản khác mà chưa đối chiếu dependency.
+This is an example of how to organize the service layer; repositories, exceptions, and domain services are application-defined components. Getter names, packages, bind resource data types, and interface signatures must match the version of Spring Cloud Open Service Broker that the project uses. Do not copy a signature from another version without verifying your dependencies.
 
-### Vai trò của request object
+### Role of the request object
 
-Lớp nghiệp vụ không cần tự đọc path variable hoặc parse JSON từ `ServerHttpRequest`. Framework đã chuyển các trường OSB API vào request object. Điều này giúp:
+The business layer does not need to manually read path variables or parse JSON from `ServerHttpRequest`. The framework already maps the OSB API fields into the request object. This helps:
 
-- Tách giao thức HTTP khỏi logic tạo credential.
-- Dễ kiểm thử bằng cách dựng request object trực tiếp.
-- Dùng cùng logic nghiệp vụ cho nhiều platform tương thích OSB API.
-- Giữ việc mapping lỗi và response ở lớp tích hợp của Spring Cloud Open Service Broker.
+- Decouple the HTTP protocol from credential creation logic.
+- Simplify testing by constructing request objects directly.
+- Reuse the same business logic across multiple OSB API-compatible platforms.
+- Keep error and response mapping inside the Spring Cloud Open Service Broker integration layer.
 
-Tuy nhiên, request object vẫn là dữ liệu đầu vào từ bên ngoài. Broker vẫn phải validate tất cả ID, context và parameters trước khi thực hiện side effect.
+However, the request object is still external input data. The broker must still validate all IDs, context, and parameters before executing side effects.
 
-## 6. Luồng xử lý tạo binding
+## 6. Binding creation flow
 
-Một luồng xử lý điển hình gồm các bước:
+A typical processing flow consists of the following steps:
 
-1. Framework nhận `PUT service_bindings` và tạo `CreateServiceInstanceBindingRequest`.
-2. Broker tra cứu service instance bằng `instance_id`.
-3. Xác minh service ID, plan ID, trạng thái instance và capability bindable.
-4. Chuẩn hóa consumer identity từ bind resource và context.
-5. Kiểm tra binding ID đã tồn tại chưa để xử lý retry/idempotency.
-6. Gọi provider tạo user, role, token hoặc quyền truy cập riêng cho binding.
-7. Lưu binding record và secret reference hoặc credential đã mã hóa theo chính sách.
-8. Tạo `CreateServiceInstanceBindingResponse` chứa credential và các trường binding response phù hợp.
-9. Framework trả response OSB API về platform.
+1. The framework receives `PUT service_bindings` and creates a `CreateServiceInstanceBindingRequest`.
+2. The broker looks up the service instance by `instance_id`.
+3. Verify service ID, plan ID, instance state, and bindable capability.
+4. Normalize the consumer identity from bind resource and context.
+5. Check whether the binding ID already exists to handle retries/idempotency.
+6. Call the provider to create a dedicated user, role, token, or access permission for the binding.
+7. Persist the binding record and secret reference or encrypted credentials per policy.
+8. Create a `CreateServiceInstanceBindingResponse` containing credentials and appropriate binding response fields.
+9. The framework returns the OSB API response to the platform.
 
-Sơ đồ tuần tự:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -200,20 +200,20 @@ sequenceDiagram
     Broker-->>Platform: 201 Created + credentials
 ```
 
-## 7. Tạo credential riêng cho từng binding
+## 7. Creating dedicated credentials per binding
 
-Broker thường không nên trả credential quản trị của service instance cho mọi consumer. Thay vào đó, mỗi binding được cấp một credential riêng có quyền tối thiểu.
+The broker should generally not return the service instance's administrative credentials to every consumer. Instead, each binding is issued a dedicated credential with least privilege.
 
-Ví dụ với PostgreSQL:
+For example, with PostgreSQL:
 
-- Instance có database `orders`.
-- Binding `binding-app-a` tạo user `orders_app_a` chỉ có quyền cần thiết trên database.
-- Binding `binding-app-b` tạo user `orders_app_b` với quyền riêng.
-- Khi unbind `binding-app-a`, broker revoke user A mà không ảnh hưởng user B hoặc database.
+- The instance has a database `orders`.
+- Binding `binding-app-a` creates user `orders_app_a` with only the permissions needed on the database.
+- Binding `binding-app-b` creates user `orders_app_b` with separate permissions.
+- When unbinding `binding-app-a`, the broker revokes user A without affecting user B or the database.
 
-Ví dụ với Redis, broker có thể tạo ACL user riêng cho binding và giới hạn command/key pattern. Với object storage, broker có thể cấp access key có scope tới bucket hoặc prefix cụ thể.
+For example, with Redis, the broker can create a dedicated ACL user for the binding and restrict commands/key patterns. With object storage, the broker can issue an access key scoped to a specific bucket or prefix.
 
-Credential nên bao gồm đúng những thông tin mà ứng dụng cần kết nối, ví dụ:
+Credentials should include only the information the application needs to connect, for example:
 
 ```json
 {
@@ -229,24 +229,24 @@ Credential nên bao gồm đúng những thông tin mà ứng dụng cần kết
 }
 ```
 
-Đây là ví dụ response credentials. Tên trường và định dạng cụ thể do broker thiết kế và phải phù hợp với cách platform cung cấp service binding cho ứng dụng. Không trả password quản trị hoặc token provider nếu ứng dụng không cần chúng.
+This is an example credentials response. Specific field names and formats are designed by the broker and must match how the platform delivers service bindings to applications. Do not return admin passwords or provider tokens if the application does not need them.
 
 ## 8. CreateServiceInstanceBindingResponse
 
-Khi tạo binding đồng bộ thành công, broker trả response model mà framework ánh xạ thành HTTP `201 Created`. Thành phần quan trọng nhất thường là `credentials`, một object chứa thông tin kết nối hoặc thông tin xác thực dành cho consumer.
+When synchronous binding creation succeeds, the broker returns a response model that the framework maps to HTTP `201 Created`. The most important component is usually `credentials`, an object containing connection or authentication details for the consumer.
 
-OSB API còn định nghĩa một số trường response chuyên biệt tùy loại binding:
+The OSB API also defines several specialized response fields depending on the binding type:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `credentials` | Thông tin xác thực hoặc kết nối để ứng dụng sử dụng service. |
-| `syslog_drain_url` | URL để platform cấu hình chuyển tiếp log tới service. |
-| `route_service_url` | URL endpoint của route service. |
-| `volume_mounts` | Mô tả mount cần thiết cho binding volume service. |
+| `credentials` | Authentication or connection information for the application to use the service. |
+| `syslog_drain_url` | URL for the platform to configure log forwarding to the service. |
+| `route_service_url` | Endpoint URL of a route service. |
+| `volume_mounts` | Mount descriptions required for volume service bindings. |
 
-Chỉ trả các trường phù hợp với loại service và capability đã công bố. Không trả đồng thời mọi trường nếu broker không triển khai chức năng tương ứng.
+Return only the fields appropriate for the service type and advertised capabilities. Do not return all fields simultaneously if the broker does not implement the corresponding functionality.
 
-Ví dụ JSON response:
+Example JSON response:
 
 ```http
 HTTP/1.1 201 Created
@@ -261,7 +261,7 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ builder ở tầng nghiệp vụ (API builder thực tế cần theo phiên bản thư viện):
+Example builder in the business layer (actual builder API must match the library version):
 
 ```java
 return CreateServiceInstanceBindingResponse.builder()
@@ -273,18 +273,18 @@ return CreateServiceInstanceBindingResponse.builder()
         .build();
 ```
 
-Response được platform chuyển tới consumer theo cơ chế service binding của nền tảng. Broker cần bảo đảm credential không bị log bởi controller, HTTP filter, tracing agent hoặc exception handler.
+The response is delivered by the platform to the consumer through the platform's service binding mechanism. The broker must ensure credentials are not logged by controllers, HTTP filters, tracing agents, or exception handlers.
 
-## 9. Binding parameters và bind resource không giống nhau
+## 9. Binding parameters and bind resource are not the same
 
-Hai phần này thường dễ bị nhầm:
+These two parts are often confused:
 
-| Trường | Câu hỏi được trả lời | Ví dụ |
+| Field | Question answered | Example |
 |---|---|---|
-| `bind_resource` | Ai hoặc tài nguyên nào sẽ sử dụng service? | `app_guid`, route hoặc thông tin consumer phù hợp. |
-| `parameters` | Consumer yêu cầu cấu hình binding như thế nào? | Tên role, quyền đọc/ghi, schema hoặc tùy chọn kết nối. |
+| `bind_resource` | Who or what resource will use the service? | `app_guid`, route, or relevant consumer information. |
+| `parameters` | How does the consumer want the binding configured? | Role name, read/write permissions, schema, or connection options. |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -298,31 +298,31 @@ Ví dụ:
 }
 ```
 
-Broker có thể tạo database user chỉ có quyền đọc schema `reporting`. `app_guid` nhận diện consumer; `access_mode` và `schema` là tham số nghiệp vụ. Broker phải validate chúng, không đưa trực tiếp vào SQL hoặc câu lệnh provider nếu chưa kiểm tra và escape phù hợp.
+The broker can create a database user with read-only access to the `reporting` schema. `app_guid` identifies the consumer; `access_mode` and `schema` are business parameters. The broker must validate them and never pass them directly into SQL or provider commands without proper validation and escaping.
 
-Nếu binding parameters có chứa secret, áp dụng cùng quy tắc phân loại, redaction và secret storage như provision parameters. Không lưu raw request hoặc in `request.toString()` ra log.
+If binding parameters contain secrets, apply the same classification, redaction, and secret storage rules as provision parameters. Do not store the raw request or print `request.toString()` to logs.
 
-## 10. Idempotency khi platform gửi lại PUT
+## 10. Idempotency when the platform retries PUT
 
-Platform có thể retry request khi timeout hoặc mất kết nối, kể cả khi broker đã tạo credential nhưng response chưa tới platform. Vì vậy, cùng một `binding_id` không được tạo thêm nhiều user/token ngoài dự kiến.
+The platform may retry requests on timeout or connection loss, even when the broker has already created credentials but the response did not reach the platform. Therefore, the same `binding_id` must not create unexpected extra users/tokens.
 
-Broker nên thực hiện:
+The broker should:
 
-- Dùng `binding_id` làm khóa duy nhất trong kho trạng thái.
-- Lưu quan hệ binding với `instance_id`, `service_id`, `plan_id` và consumer identity.
-- Nếu cùng binding ID được gửi lại với cùng ý nghĩa, trả lại kết quả đã tạo theo chính sách bảo mật.
-- Nếu cùng binding ID nhưng gắn với instance hoặc consumer khác, trả lỗi xung đột; không ghi đè binding hiện có.
-- Dùng idempotency key hoặc external identity ổn định khi gọi provider nếu provider hỗ trợ.
-- Nếu provider đã tạo credential nhưng broker chưa lưu được kết quả, có cơ chế tra cứu theo binding ID để phục hồi.
-- Không tạo password mới ở mỗi lần retry nếu binding đã tồn tại.
+- Use `binding_id` as a unique key in the state store.
+- Persist the binding's association with `instance_id`, `service_id`, `plan_id`, and consumer identity.
+- If the same binding ID is resent with the same semantics, return the previously created result according to security policy.
+- If the same binding ID is associated with a different instance or consumer, return a conflict error; do not overwrite the existing binding.
+- Use an idempotency key or stable external identity when calling the provider if the provider supports it.
+- If the provider created credentials but the broker failed to save the result, provide a lookup mechanism by binding ID to recover.
+- Do not generate a new password on each retry if the binding already exists.
 
-Điểm khó là credential thường chỉ được trả một lần. Nếu broker không thể lấy lại credential từ provider, cần lưu secret được mã hóa hoặc dùng secret manager với reference có thể truy xuất. Không lưu password dạng rõ trong bảng binding hoặc log chỉ để phục vụ retry.
+The challenge is that credentials are often returned only once. If the broker cannot retrieve credentials again from the provider, it needs to store encrypted secrets or use a secret manager with a retrievable reference. Do not store plaintext passwords in the binding table or logs merely to support retries.
 
-Để tránh hai request đồng thời tạo cùng binding, cần unique constraint trên `binding_id` và cơ chế claim/lock hoặc compare-and-set. Không giữ database transaction mở trong lúc gọi provider qua mạng; hãy lưu trạng thái `CREATING`, thực hiện side effect với idempotency key, rồi cập nhật `ACTIVE` và response data sau khi có kết quả.
+To prevent two concurrent requests from creating the same binding, enforce a unique constraint on `binding_id` and use a claim/lock or compare-and-set mechanism. Do not keep a database transaction open while calling the provider over the network; persist the `CREATING` state, perform the side effect with an idempotency key, then update to `ACTIVE` and save response data once the result is obtained.
 
-## 11. Trạng thái binding và phối hợp với unbind
+## 11. Binding states and coordination with unbind
 
-Một mô hình nội bộ đơn giản:
+A simple internal model:
 
 ```text
 CREATING -> ACTIVE -> DELETING -> DELETED
@@ -331,60 +331,60 @@ CREATING -> ACTIVE -> DELETING -> DELETED
   FAILED     FAILED     RETRY
 ```
 
-Trạng thái giúp broker xử lý các tình huống request trùng, provider timeout và worker restart. Trước khi tạo binding, instance phải cho phép bind. Khi instance chuyển sang `DEPROVISIONING`, broker không nhận binding mới. Khi unbind, broker chỉ thu hồi credential thuộc binding đó và cập nhật trạng thái binding.
+States help the broker handle duplicate requests, provider timeouts, and worker restarts. Before creating a binding, the instance must allow binding. When the instance transitions to `DEPROVISIONING`, the broker stops accepting new bindings. On unbind, the broker revokes only the credentials belonging to that binding and updates the binding state.
 
-Không xóa toàn bộ instance hoặc database khi unbind một binding. Ngược lại, deprovision instance cần bảo đảm các binding đã được thu hồi hoặc xử lý theo chính sách rõ ràng. Quan hệ giữa binding và instance phải được lưu bền vững để kiểm tra số consumer còn hoạt động.
+Do not delete the entire instance or database when unbinding a single binding. Conversely, deprovisioning an instance must ensure existing bindings are revoked or handled according to a clear policy. The relationship between bindings and instances must be durably persisted to check the number of active consumers.
 
-## 12. Bảo mật trong quá trình bind
+## 12. Security during binding
 
-Binding là ranh giới phát hành credential nên cần áp dụng nguyên tắc least privilege:
+Binding is the credential issuance boundary, so the principle of least privilege must be applied:
 
-1. Xác thực platform và kiểm tra quyền gọi OSB endpoint.
-2. Kiểm tra tenant context, instance ID và consumer identity.
-3. Chỉ cấp quyền trên tài nguyên và thao tác cần thiết cho consumer.
-4. Sinh credential ngẫu nhiên bằng nguồn ngẫu nhiên an toàn; không dùng ID dễ đoán làm password.
-5. Truyền credential qua TLS và chỉ trả trong response binding.
-6. Không ghi credentials, request parameters hoặc provider response vào log/trace/metrics.
-7. Mã hóa secret khi lưu và giới hạn quyền đọc secret reference.
-8. Thu hồi credential khi unbind hoặc khi binding bị vô hiệu hóa theo chính sách.
-9. Ghi audit event về binding ID, instance ID, consumer, thời điểm và kết quả mà không ghi giá trị secret.
+1. Authenticate the platform and verify authorization to call OSB endpoints.
+2. Validate tenant context, instance ID, and consumer identity.
+3. Grant permissions only on the resources and operations needed by the consumer.
+4. Generate random credentials using a cryptographically secure random source; do not use guessable IDs as passwords.
+5. Transmit credentials over TLS and return them only in the binding response.
+6. Do not write credentials, request parameters, or provider responses to logs/traces/metrics.
+7. Encrypt secrets at rest and restrict read access to secret references.
+8. Revoke credentials on unbind or when the binding is invalidated per policy.
+9. Record audit events containing binding ID, instance ID, consumer, timestamp, and outcome without recording secret values.
 
-Nếu platform cung cấp `context`, broker có thể dùng nó để áp dụng quy tắc theo nền tảng, organization hoặc space. Nhưng context phải được gắn với caller đã xác thực; không tin một trường `tenant_id` tùy ý do request body gửi lên.
+If the platform provides `context`, the broker can use it to enforce rules per platform, organization, or space. However, the context must be tied to the authenticated caller; do not trust an arbitrary `tenant_id` field submitted in the request body.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common errors and how to handle them
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Instance không tồn tại | Trả lỗi resource not found theo mapping OSB API. |
-| Service/plan không khớp instance | Từ chối request, không tạo credential. |
-| Service không bindable | Trả lỗi phù hợp; không gọi provider. |
-| Instance đang deprovision | Từ chối binding mới để tránh cấp quyền cho tài nguyên sắp bị xóa. |
-| Binding ID đã tồn tại cùng consumer | Xử lý idempotent và trả kết quả đã ghi nhận. |
-| Binding ID đã tồn tại nhưng consumer khác | Trả lỗi xung đột, không ghi đè. |
-| Provider timeout chưa rõ đã tạo user chưa | Tra cứu theo binding ID/idempotency key trước khi thử lại. |
-| Credential store không khả dụng | Không trả thành công nếu chưa có cách lưu/khôi phục credential an toàn. |
-| Tham số bind sai | Trả lỗi validation đã làm sạch, không phản chiếu secret. |
+| Instance does not exist | Return a resource not found error per OSB API mapping. |
+| Service/plan does not match instance | Reject the request, do not create credentials. |
+| Service is not bindable | Return the appropriate error; do not call the provider. |
+| Instance is deprovisioning | Reject new bindings to avoid granting access to a resource about to be deleted. |
+| Binding ID already exists with same consumer | Handle idempotently and return the recorded result. |
+| Binding ID already exists with different consumer | Return a conflict error, do not overwrite. |
+| Provider timeout with unknown user creation state | Look up by binding ID/idempotency key before retrying. |
+| Credential store unavailable | Do not return success unless credentials can be safely stored/recovered. |
+| Invalid bind parameters | Return a sanitized validation error without echoing secrets. |
 
-Lỗi trả về platform phải tuân theo status code và error schema OSB API của phiên bản hỗ trợ. Không đưa raw exception message, password, token hoặc provider response body vào `description`.
+Errors returned to the platform must follow the OSB API status codes and error schema for the supported version. Do not include raw exception messages, passwords, tokens, or provider response bodies in `description`.
 
-## 14. Kiểm thử CreateServiceInstanceBindingRequest
+## 14. Testing CreateServiceInstanceBindingRequest
 
-Nên kiểm thử cả request mapping, nghiệp vụ, provider adapter và response:
+Testing should cover request mapping, business logic, provider adapters, and responses:
 
-- Request có instance/service/plan hợp lệ tạo đúng binding.
-- `bind_resource.app_guid` được chuẩn hóa thành consumer identity.
-- Request legacy chỉ có `app_guid` được xử lý theo chính sách tương thích.
-- Service không bindable hoặc instance không ở trạng thái cho phép thì provider không được gọi.
-- Parameters được validate theo schema và plan.
-- Response chứa đúng credentials hoặc trường binding response tương ứng.
-- Credential không xuất hiện trong log hoặc exception.
-- Retry cùng binding ID không tạo thêm credential.
-- Cùng binding ID nhưng consumer khác bị từ chối.
-- Hai request đồng thời cho cùng binding ID không tạo side effect trùng.
-- Instance đang deprovision không nhận binding mới.
-- Unbind thu hồi đúng credential của binding và không ảnh hưởng binding khác.
+- Requests with valid instance/service/plan create the binding properly.
+- `bind_resource.app_guid` is normalized into the consumer identity.
+- Legacy requests with only `app_guid` are handled per compatibility policy.
+- If the service is non-bindable or the instance is not in an allowed state, the provider is not called.
+- Parameters are validated against schema and plan.
+- Response contains the expected credentials or corresponding binding response fields.
+- Credentials do not appear in logs or exceptions.
+- Retrying with the same binding ID does not create additional credentials.
+- Same binding ID with a different consumer is rejected.
+- Two concurrent requests for the same binding ID do not create duplicate side effects.
+- An instance currently deprovisioning does not accept new bindings.
+- Unbind revokes only that binding's credentials and does not affect other bindings.
 
-Ví dụ test service với Reactor:
+Example service test with Reactor:
 
 ```java
 @Test
@@ -403,28 +403,28 @@ void createsBindingForValidConsumer() {
 }
 ```
 
-Đây là test minh họa; fixture, response accessor và mock provider cần điều chỉnh theo API thực tế của dự án. Nên bổ sung test retry và kiểm tra log bằng một secret sentinel giả để chứng minh password không bị rò rỉ.
+This is an illustrative test; fixtures, response accessors, and mock providers must be adapted to the project's actual API. Add retry tests and log inspection using a dummy secret sentinel to prove passwords are not leaked.
 
-## 15. Tích hợp với Cloud Foundry và Kubernetes
+## 15. Integration with Cloud Foundry and Kubernetes
 
-Với **Cloud Foundry**, platform quản lý binding giữa service instance và application trong organization/space. Khi người dùng bind service vào app, platform gửi request OSB chứa định danh consumer và context tương ứng. Broker tạo credential, trả response và Cloud Foundry cung cấp thông tin binding cho ứng dụng qua cơ chế environment/service binding của platform. Khi unbind, broker thu hồi credential của binding đó.
+With **Cloud Foundry**, the platform manages bindings between service instances and applications within an organization/space. When a user binds a service to an app, the platform sends an OSB request containing the corresponding consumer identifier and context. The broker creates credentials, returns the response, and Cloud Foundry supplies the binding information to the application through the platform's environment/service binding mechanism. On unbind, the broker revokes that binding's credentials.
 
-Với **Kubernetes**, cần một thành phần tích hợp OSB API hoặc service binding controller chuyển yêu cầu binding tới broker. Sau khi nhận response, controller có thể đưa credentials vào Kubernetes Secret hoặc cơ chế workload binding phù hợp. Không mặc định mọi cluster tự hiểu response OSB hoặc tự tạo Secret; hành vi phụ thuộc controller và cấu hình được triển khai. Secret cần có RBAC, phạm vi namespace và chính sách rotation/retention rõ ràng.
+With **Kubernetes**, an OSB API integration component or service binding controller is required to forward binding requests to the broker. After receiving the response, the controller can place credentials into a Kubernetes Secret or an appropriate workload binding mechanism. Do not assume every cluster natively understands OSB responses or automatically creates Secrets; behavior depends on the deployed controller and configuration. Secrets must have clear RBAC, namespace scoping, and rotation/retention policies.
 
-Trong cả hai nền tảng, broker vẫn chịu trách nhiệm tạo và thu hồi credential phía provider. Platform chuyển credential tới workload, nhưng không thay thế logic authorization hoặc lifecycle của binding ở broker.
+On both platforms, the broker remains responsible for creating and revoking credentials on the provider side. The platform delivers credentials to the workload, but does not replace authorization or binding lifecycle logic in the broker.
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-deployment checklist
 
-- Service chỉ công bố `bindable: true` khi có implementation tạo binding.
-- Endpoint PUT xác minh instance, service, plan, consumer và trạng thái.
-- `CreateServiceInstanceBindingRequest` được dùng làm input đã map từ OSB API; service vẫn validate dữ liệu.
-- `bind_resource` và `app_guid` được xử lý theo quy tắc tương thích rõ ràng.
-- Binding ID có unique constraint và được dùng làm idempotency key.
-- Credential riêng cho từng consumer, quyền tối thiểu và có thể revoke.
-- Response chỉ chứa trường binding phù hợp, không chứa secret nội bộ hoặc credential quản trị.
-- Retry và request đồng thời không tạo nhiều credential.
-- Log, trace, metrics và error response không chứa secret.
-- Unbind thu hồi đúng binding; deprovision xử lý các binding còn tồn tại theo chính sách.
-- Có test cho happy path, lỗi, retry, concurrency, secret redaction và consumer mismatch.
+- The service advertises `bindable: true` only when a binding creation implementation exists.
+- The PUT endpoint verifies instance, service, plan, consumer, and state.
+- `CreateServiceInstanceBindingRequest` is used as mapped input from the OSB API; the service still validates the data.
+- `bind_resource` and `app_guid` are handled according to explicit compatibility rules.
+- Binding ID has a unique constraint and is used as an idempotency key.
+- Per-consumer credentials follow least privilege and can be revoked.
+- The response contains only appropriate binding fields, with no internal secrets or administrative credentials.
+- Retries and concurrent requests do not create multiple credentials.
+- Logs, traces, metrics, and error responses do not contain secrets.
+- Unbind revokes the exact binding; deprovision handles remaining bindings per policy.
+- Tests cover happy paths, errors, retries, concurrency, secret redaction, and consumer mismatches.
 
-`PUT service binding` là điểm chuyển từ một service instance đã provision sang một liên kết có thể được ứng dụng sử dụng. Khi broker xử lý `CreateServiceInstanceBindingRequest` bằng cách xác minh đầy đủ instance và consumer, tạo credential theo least privilege, lưu binding bền vững và trả response đúng hợp đồng OSB API, việc bind/unbind có thể vận hành độc lập cho từng consumer mà không làm ảnh hưởng các ứng dụng khác đang dùng cùng service instance.
+`PUT service binding` is the transition point from a provisioned service instance to a link that an application can use. When the broker handles `CreateServiceInstanceBindingRequest` by thoroughly verifying the instance and consumer, creating least-privilege credentials, persisting bindings durably, and returning responses compliant with the OSB API contract, bind/unbind operations can run independently per consumer without affecting other applications using the same service instance.

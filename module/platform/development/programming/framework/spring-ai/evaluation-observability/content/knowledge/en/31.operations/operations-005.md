@@ -1,42 +1,42 @@
-# Theo dõi sức khỏe của collector, registry và kho kết quả
+# Monitoring the Health of Collectors, Registries, and Result Stores
 
-## 1. Vì sao cần theo dõi sức khỏe của cả pipeline?
+## 1. Why Monitor the Health of the Entire Pipeline?
 
-Một ứng dụng Spring AI có thể gọi ChatModel, EmbeddingModel, VectorStore và evaluator trong cùng một request. Các thành phần này phát sinh metrics, traces và kết quả đánh giá. Dữ liệu quan sát thường đi qua nhiều tầng trước khi xuất hiện trên dashboard:
+A Spring AI application can invoke `ChatModel`, `EmbeddingModel`, `VectorStore`, and evaluators within the same request. These components emit metrics, traces, and evaluation results. Observability data typically crosses several tiers before appearing on a dashboard:
 
-1. Spring AI và Micrometer tạo observation, meter hoặc span.
-2. Registry và SDK giữ, tổng hợp hoặc xếp hàng dữ liệu.
-3. Exporter gửi telemetry ra ngoài.
-4. OpenTelemetry Collector nhận, xử lý và chuyển tiếp.
-5. Backend metrics/traces lưu và lập chỉ mục dữ liệu.
-6. Evaluator ghi verdict vào kho kết quả để phục vụ báo cáo, so sánh và release gate.
+1. Spring AI and Micrometer create observations, meters, or spans.
+2. Registries and SDKs hold, aggregate, or queue the data.
+3. Exporters ship telemetry outward.
+4. OpenTelemetry Collector receives, processes, and forwards it.
+5. Metrics/trace backends store and index the data.
+6. Evaluators write verdicts to the result store for reporting, comparison, and release gates.
 
-Nếu chỉ kiểm tra endpoint health của ứng dụng, ta chưa biết Collector có nhận span hay không. Nếu Collector trả HTTP 200, điều đó cũng chưa chứng minh exporter gửi thành công tới backend. Nếu dashboard có metrics nhưng kho kết quả đánh giá không ghi được, nhóm chất lượng vẫn thiếu dữ liệu để phân tích regression.
+Checking only the application's health endpoint does not tell you whether the Collector is receiving spans. Seeing HTTP 200 from the Collector does not prove its exporter succeeded in sending to the backend. If dashboards show metrics while the evaluation result store fails to persist writes, the quality team still lacks data to analyze regressions.
 
-Bài **“Theo dõi sức khỏe của collector, registry và kho kết quả”** thuộc chương **Vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **“Monitoring the Health of Collectors, Registries, and Result Stores”** belongs to the **Operations** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Mục tiêu là xây một mô hình health nhiều lớp, biết tín hiệu nào đang hoạt động, dữ liệu có mới không, có bị drop không và kết quả đánh giá đã được lưu bền vững chưa.
+The goal is to build a multi-layer health model that knows which signals are active, whether data is fresh, whether drops are occurring, and whether evaluation results are durably stored.
 
-## 2. Phân biệt bốn lớp sức khỏe
+## 2. Distinguishing Four Health Layers
 
-| Lớp | Thành phần | Câu hỏi cần trả lời |
+| Layer | Components | Question to Answer |
 | --- | --- | --- |
-| **Instrumentation/SDK** | ObservationRegistry, MeterRegistry, tracer, batch processor | Ứng dụng có tạo và giữ telemetry không? |
-| **Exporter/registry** | Prometheus registry, OTLP exporter, Zipkin reporter | Dữ liệu có được scrape hoặc gửi đi không? |
-| **Collector/backend** | OTel Collector, Prometheus, Tempo, Jaeger | Dữ liệu có được nhận, xử lý và lưu không? |
-| **Evaluation result store** | Database, object store hoặc search index | Verdict, score và metadata có được ghi/đọc đúng không? |
+| **Instrumentation/SDK** | `ObservationRegistry`, `MeterRegistry`, tracer, batch processor | Is the application creating and buffering telemetry? |
+| **Exporter/registry** | Prometheus registry, OTLP exporter, Zipkin reporter | Is data being scraped or pushed? |
+| **Collector/backend** | OTel Collector, Prometheus, Tempo, Jaeger | Is data being received, processed, and stored? |
+| **Evaluation result store** | Database, object store, or search index | Are verdicts, scores, and metadata read/written properly? |
 
-Các lớp này độc lập tương đối. Ví dụ:
+These layers are relatively independent. For example:
 
-- Spring AI tạo span thành công nhưng BatchSpanProcessor queue đầy và drop span.
-- Prometheus registry có meter nhưng Prometheus scrape không tới endpoint.
-- Collector nhận span nhưng exporter phía Collector không gửi được tới backend.
-- Judge model trả verdict nhưng transaction lưu kết quả bị rollback.
-- Database hoạt động nhưng schema migration thiếu cột mới khiến write evaluation fail.
+- Spring AI creates spans successfully, yet the `BatchSpanProcessor` queue fills and drops spans.
+- The Prometheus registry holds meters, yet Prometheus scrapes fail to reach the endpoint.
+- The Collector receives spans, yet the Collector's exporter fails to forward them to the backend.
+- The judge model returns a verdict, yet the transaction saving the result rolls back.
+- The database is up, yet a missing schema migration column causes evaluation writes to fail.
 
-Do đó, một dashboard sức khỏe phải theo dõi cả **availability**, **throughput**, **freshness**, **error/drop**, **capacity** và **durability**.
+Therefore, a health dashboard must track **availability**, **throughput**, **freshness**, **errors/drops**, **capacity**, and **durability**.
 
-## 3. Kiến trúc health monitoring end-to-end
+## 3. End-to-End Health Monitoring Architecture
 
 ```mermaid
 flowchart LR
@@ -56,36 +56,36 @@ flowchart LR
     E --> J
 ```
 
-Canary là một request hoặc event kiểm tra có kiểm soát. Nó giúp xác nhận luồng dữ liệu thực sự đi qua các tầng, thay vì chỉ kiểm tra một process đang sống.
+A canary is a controlled test request or event. It confirms data genuinely flows through every tier rather than merely checking whether a process is alive.
 
-Nên giữ hai nhóm health riêng:
+Maintain two separate health groups:
 
-- **Component health:** từng process, registry, exporter, collector, database có hoạt động không?
-- **Data-path health:** một telemetry sample hoặc evaluation result có đi hết đường tới nơi truy vấn được không?
+- **Component health:** are individual processes, registries, exporters, collectors, and databases running?
+- **Data-path health:** does a telemetry sample or evaluation result travel end-to-end to where it can be queried?
 
-Component health hữu ích để khoanh vùng. Data-path health mới chứng minh đường dữ liệu thực tế hoạt động.
+Component health helps localize faults. Data-path health proves the actual data pipeline works.
 
-## 4. Liveness, readiness và end-to-end health không giống nhau
+## 4. Liveness, Readiness, and End-to-End Health Are Not the Same
 
-Ba loại probe thường bị dùng thay thế nhau:
+Three probes are frequently used interchangeably by mistake:
 
-| Probe | Câu hỏi | Hành động khi fail |
+| Probe | Question | Action on Failure |
 | --- | --- | --- |
-| **Liveness** | Process còn sống và không bị kẹt không? | Orchestrator có thể restart |
-| **Readiness** | Instance có đủ điều kiện nhận traffic nghiệp vụ không? | Tạm ngừng route traffic tới instance |
-| **End-to-end synthetic check** | Dữ liệu có thực sự tới backend/kho kết quả không? | Alert và điều tra pipeline |
+| **Liveness** | Is the process alive and not deadlocked? | Orchestrator may restart it |
+| **Readiness** | Is the instance fit to receive business traffic? | Pause routing traffic to the instance |
+| **End-to-end synthetic check** | Does data actually arrive at the backend/result store? | Alert and investigate pipeline |
 
-Không nên đưa mọi dependency vào liveness. Nếu Collector tạm ngừng và liveness của API fail, orchestrator có thể restart liên tục các instance đang phục vụ request bình thường, làm sự cố lan rộng.
+Do not include every dependency in liveness. If the Collector temporarily goes down and the API's liveness fails, the orchestrator may continuously restart instances that are serving business requests fine, amplifying the outage.
 
-Readiness cũng cần phân loại dependency. Nếu metrics/traces chỉ phục vụ observability, Collector unavailable thường không nên làm API serving mất readiness. Nếu một kho dữ liệu là dependency bắt buộc để hoàn thành nghiệp vụ, readiness có thể cần phản ánh trạng thái đó.
+Readiness must also classify dependencies. If metrics/traces only serve observability, Collector unavailability should normally not make the serving API unready. If a data store is a mandatory dependency to complete business work, readiness may need to reflect its status.
 
-End-to-end check không nên chạy quá thường xuyên hoặc dùng dữ liệu người dùng thật. Có thể chạy từ một canary worker riêng, với timeout và quyền truy cập tối thiểu.
+End-to-end checks should not run too frequently or use real user data. They can run from a dedicated canary worker with timeouts and least-privilege access.
 
-## 5. Kiểm tra sức khỏe OpenTelemetry Collector
+## 5. Checking OpenTelemetry Collector Health
 
-Collector có nhiều thành phần: receiver, processor, exporter và extension. Một process có thể đang chạy trong khi pipeline export bị lỗi.
+The Collector has multiple components: receivers, processors, exporters, and extensions. The process can be running while the export pipeline is failing.
 
-Health check extension cung cấp endpoint để kiểm tra Collector process. Ví dụ cấu hình:
+The health check extension exposes an endpoint to inspect the Collector process. Example configuration:
 
 ```yaml
 extensions:
@@ -113,62 +113,62 @@ service:
       exporters: [debug]
 ```
 
-Đây là cấu hình minh họa. Pipeline debug exporter chỉ dùng để thử nghiệm; production cần exporter backend phù hợp. Địa chỉ và component phải được kiểm tra theo phiên bản Collector đang chạy.
+This is an illustrative configuration. The `debug` exporter pipeline is only for testing; production needs an appropriate backend exporter. Addresses and components must be verified against your running Collector version.
 
-Health check endpoint thường cho biết extension/process đang phản hồi. Nó **không tự chứng minh** receiver đã nhận telemetry, processor không drop, exporter gửi thành công hoặc backend đã lưu dữ liệu.
+The health check endpoint generally indicates that the extension/process responds. It **does not prove** receivers accepted telemetry, processors didn't drop items, exporters sent successfully, or backends stored the data.
 
-Nếu probe đến từ container khác, endpoint cần bind vào interface có thể truy cập và được giới hạn bằng network policy/firewall. Không expose endpoint quản trị Collector ra Internet công khai.
+If probes come from another container, bind the endpoint to a reachable interface restricted by network policies/firewalls. Never expose Collector management endpoints to the public Internet.
 
-## 6. Theo dõi receiver, processor và exporter riêng
+## 6. Monitoring Receivers, Processors, and Exporters Separately
 
-Collector pipeline nên được quan sát theo từng tầng:
+Inspect the Collector pipeline layer by layer:
 
-| Tầng | Tín hiệu cần xem | Câu hỏi |
+| Layer | Signals to Watch | Question |
 | --- | --- | --- |
-| Receiver | Accepted/refused spans, metrics hoặc logs | Ứng dụng có gửi dữ liệu tới Collector không? |
-| Processor | Processed/dropped items, batch size, memory | Có bị filter, drop hoặc giới hạn tài nguyên không? |
-| Exporter | Sent/failed items, queue size, retry | Backend đích có nhận dữ liệu không? |
-| Extension | Health endpoint, zPages nếu bật | Collector process có phản hồi không? |
+| Receiver | Accepted/refused spans, metrics, or logs | Are applications reaching the Collector? |
+| Processor | Processed/dropped items, batch size, memory | Are items filtered, dropped, or resource-limited? |
+| Exporter | Sent/failed items, queue size, retries | Is the target backend accepting data? |
+| Extension | Health endpoint, zPages if enabled | Is the Collector process responsive? |
 
-Một số bản Collector cung cấp self-telemetry metrics cho accepted/refused data, exporter sent/failed data và queue utilization. Tên metric và label phụ thuộc phiên bản, distribution và cấu hình; hãy xem series thực tế thay vì hard-code một tên được chép từ bản khác.
+Collector releases emit self-telemetry metrics for accepted/refused data, exporter sent/failed counts, and queue utilization. Exact metric names and labels depend on version, distribution, and configuration; inspect actual emitted series rather than hardcoding names copied from another release.
 
-Ví dụ cách diễn giải:
+Example interpretation:
 
-- Receiver accepted tăng, exporter sent tăng: dữ liệu đang đi qua pipeline.
-- Receiver accepted tăng, exporter failed tăng: Collector nhận được nhưng không chuyển tiếp thành công.
-- Receiver refused tăng: Collector hoặc receiver từ chối dữ liệu, có thể do tải hoặc cấu hình.
-- Exporter queue tăng kéo dài: backend chậm hơn tốc độ nhận.
-- Health endpoint xanh nhưng exporter failed tăng: process sống, data path đang có lỗi.
+- Receiver accepted rising, exporter sent rising: data is flowing through the pipeline.
+- Receiver accepted rising, exporter failed rising: Collector receives data but fails to forward it.
+- Receiver refused rising: Collector or receiver is rejecting data due to load or configuration.
+- Exporter queue rising continuously: backend is slower than incoming rate.
+- Health endpoint green while exporter failed rises: process is alive, data path is broken.
 
-## 7. Self-telemetry của Collector
+## 7. Collector Self-Telemetry
 
-Collector có thể xuất metrics về chính nó. Đây là nguồn quan trọng để phát hiện queue tăng, lỗi export, CPU/memory pressure và throughput.
+The Collector can emit metrics about itself. This is a primary signal for detecting growing queues, export failures, CPU/memory pressure, and throughput.
 
-Một cấu hình self-telemetry thay đổi theo release Collector. Một số phiên bản dùng cấu hình metrics address/level; các phiên bản mới có thể dùng readers và exporter cấu hình theo chuẩn telemetry SDK. Vì vậy, không nên sao chép một block service.telemetry từ phiên bản cũ mà chưa xác minh schema.
+Self-telemetry configuration varies across Collector releases. Some versions use metrics address/level settings; newer versions may use readers and exporters configured under telemetry SDK conventions. Never copy a `service.telemetry` block from an older release without validating its schema.
 
-Các bước triển khai:
+Implementation steps:
 
-1. Kiểm tra tài liệu đúng distribution và phiên bản Collector.
-2. Bật self-telemetry metrics ở mức cần thiết.
-3. Chọn endpoint nội bộ hoặc exporter phù hợp.
-4. Cấu hình Prometheus scrape hoặc OTLP export.
-5. Kiểm tra metrics thực tế được expose và có timestamp mới.
-6. Alert trên queue, refused/failed exports, memory và export latency.
+1. Consult documentation for your exact Collector distribution and version.
+2. Enable self-telemetry metrics at the needed verbosity level.
+3. Choose an internal endpoint or appropriate exporter.
+4. Configure Prometheus scraping or OTLP export.
+5. Verify metrics are actually exposed with fresh timestamps.
+6. Alert on queue depth, refused/failed exports, memory, and export latency.
 
-Không bật mức telemetry chi tiết nhất trên mọi Collector nếu chưa ước tính cardinality và chi phí. Chính hệ thống quan sát cũng có thể tạo tải đáng kể.
+Avoid enabling the most verbose telemetry level on every Collector without estimating cardinality and cost. The observability system itself can generate noticeable load.
 
-## 8. Sức khỏe của MeterRegistry trong Spring Boot
+## 8. `MeterRegistry` Health in Spring Boot
 
-MeterRegistry là nơi Micrometer ghi nhận và tổng hợp meter. Nó không phải Collector và cũng không đồng nghĩa với backend đã nhận dữ liệu.
+`MeterRegistry` is where Micrometer records and aggregates meters. It is not a Collector, nor does having meters guarantee the backend received data.
 
-Một số trường hợp thường gặp:
+Common cases:
 
-- **SimpleMeterRegistry:** giữ meter trong bộ nhớ để test hoặc dùng đơn giản; không tự gửi dữ liệu tới Prometheus/OTLP.
-- **PrometheusMeterRegistry:** cung cấp dữ liệu để Prometheus scrape.
-- **OTLP registry/exporter:** đẩy metrics theo chu kỳ tới endpoint được cấu hình.
-- **CompositeMeterRegistry:** chuyển meter tới nhiều registry con; một meter được tạo không chứng minh tất cả registry con đều export thành công.
+- **`SimpleMeterRegistry`:** keeps meters in memory for tests or simple local use; does not export to Prometheus/OTLP.
+- **`PrometheusMeterRegistry`:** exposes data for Prometheus scraping.
+- **OTLP registry/exporter:** pushes metrics periodically to a configured endpoint.
+- **`CompositeMeterRegistry`:** forwards meters to child registries; creating a meter does not prove all child registries export cleanly.
 
-Endpoint Actuator có thể giúp xem meter tại chỗ. Ví dụ:
+Actuator endpoints allow inspecting meters locally. For example:
 
 ```text
 GET /actuator/metrics
@@ -176,11 +176,11 @@ GET /actuator/metrics/gen_ai.client.operation
 GET /actuator/prometheus
 ```
 
-Tên meter hiển thị qua Actuator và tên series trên Prometheus có thể khác do quy tắc chuẩn hóa. Việc endpoint metrics trả dữ liệu chỉ chứng minh meter có ở instance đó; vẫn cần kiểm tra scrape target hoặc exporter delivery.
+Meter names shown in Actuator and series names in Prometheus may differ due to normalization rules. An Actuator metrics response only proves meters exist on that instance; you still must verify scrape targets or exporter delivery.
 
-### Kiểm tra registry có meter hay không
+### Checking Whether the Registry Contains Meters
 
-Có thể kiểm tra ở integration test hoặc startup diagnostic:
+You can verify in integration tests or startup diagnostics:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -201,85 +201,85 @@ public class RegistryDiagnostics {
 }
 ```
 
-Số meter lớn hơn 0 không chứng minh backend nhận metrics. Nó chỉ là tín hiệu nội bộ rằng registry có meter. Cần kiểm tra thêm exporter/registry type, scrape hoặc push success, và dữ liệu xuất hiện tại backend.
+A meter count greater than 0 does not prove the backend received metrics. It is only an internal signal that the registry holds meters. Also check exporter/registry type, scrape or push success, and visibility in the backend.
 
-## 9. Kiểm tra Prometheus scrape và OTLP push
+## 9. Verifying Prometheus Scrapes and OTLP Pushes
 
-Prometheus pull và OTLP push có điểm quan sát khác nhau:
+Prometheus pull and OTLP push have different observation points:
 
-| Cơ chế | Health check phù hợp | Bằng chứng end-to-end |
+| Mechanism | Suitable Health Check | End-to-End Evidence |
 | --- | --- | --- |
-| Prometheus scrape | Target up, scrape duration, scrape errors | Query được series canary mới |
-| OTLP metrics push | Export success/failure, exporter timeout | Backend có sample mới theo resource/service |
-| OTLP traces | Batch queue, export success/failure | Trace canary truy vấn được trong backend |
-| Zipkin reporter | Reporter errors, endpoint availability | Span canary xuất hiện trong Zipkin |
+| Prometheus scrape | Target up, scrape duration, scrape errors | Fresh canary series is queryable |
+| OTLP metrics push | Export success/failure, exporter timeouts | Backend shows fresh samples by resource/service |
+| OTLP traces | Batch queue, export success/failure | Canary trace is queryable in backend |
+| Zipkin reporter | Reporter errors, endpoint availability | Canary span appears in Zipkin |
 
-Prometheus có thể scrape thành công nhưng không scrape đúng instance hoặc metric mong muốn. OTLP exporter có thể trả success ở tầng transport nhưng backend xử lý/lưu chậm. Vì vậy cần kiểm tra cả ingestion freshness.
+Prometheus might scrape successfully yet scrape the wrong instance or miss desired metrics. An OTLP exporter might get transport-level success while the backend processes/indexes slowly. Therefore, check ingestion freshness too.
 
-Không coi HTTP 200 từ exporter/collector là bằng chứng duy nhất. Nếu backend có indexing delay, hãy đặt freshness threshold phù hợp với chu kỳ scrape, batch delay và thời gian ingest.
+Do not treat HTTP 200 from an exporter/collector as sole proof. If the backend has indexing lag, set freshness thresholds aligned with scrape interval, batch delay, and ingest time.
 
-## 10. Theo dõi SDK queue và exporter phía ứng dụng
+## 10. Monitoring Application-Side SDK Queues and Exporters
 
-Ngay cả khi Collector khỏe, SDK queue có thể đầy trước khi spans tới Collector. Với OpenTelemetry BatchSpanProcessor, cần xem:
+Even when the Collector is healthy, the SDK queue can fill before spans ever leave the app. For OpenTelemetry `BatchSpanProcessor`, monitor:
 
-- queue capacity và queue utilization;
-- số span bị drop;
+- queue capacity and queue utilization;
+- dropped span count;
 - batch size;
 - schedule delay;
-- export duration và timeout;
-- export failure/retry;
-- shutdown flush result.
+- export duration and timeouts;
+- export failures/retries;
+- shutdown flush results.
 
-Với Micrometer registry, cần theo dõi export step, lỗi push và độ trễ. Với Prometheus pull, kiểm tra scrape frequency và thời gian endpoint trả dữ liệu.
+For Micrometer registries, monitor export steps, push errors, and latency. For Prometheus pull, inspect scrape frequency and endpoint response duration.
 
-Các metric tự telemetry của SDK có thể thay đổi theo phiên bản. Nếu không có metric queue/drop trực tiếp, cần dùng log exporter có kiểm soát, custom instrumentation ở mức phù hợp hoặc kiểm tra SDK diagnostic. Không tự tạo metric giả để biểu diễn trạng thái không đo được.
+SDK self-telemetry metrics can change across versions. When direct queue/drop metrics are absent, use controlled exporter logging, targeted custom instrumentation, or SDK diagnostics. Never fabricate fake metrics to represent unmeasured states.
 
-## 11. Sức khỏe của kho kết quả đánh giá
+## 11. Health of the Evaluation Result Store
 
-Kho kết quả có thể là PostgreSQL, MySQL, MongoDB, Redis, object storage hoặc một search index. Nó lưu dữ liệu như:
+The result store may be PostgreSQL, MySQL, MongoDB, Redis, object storage, or a search index. It stores data such as:
 
-- evaluation job ID và request correlation;
+- evaluation job ID and request correlation;
 - dataset/case ID;
-- model, prompt và pipeline version;
-- evaluator type và judge model;
-- verdict, score và rationale đã được kiểm soát;
-- thời điểm bắt đầu/kết thúc;
-- trạng thái queued/running/completed/failed;
-- usage và cost nếu cần phân tích.
+- model, prompt, and pipeline versions;
+- evaluator type and judge model;
+- controlled verdicts, scores, and rationales;
+- start/end timestamps;
+- queued/running/completed/failed statuses;
+- usage and cost when needed for analysis.
 
-Một database connection trả lời thành công câu SELECT 1 chưa chắc đã chứng minh ứng dụng có thể ghi kết quả. Có thể connection pool còn kết nối nhưng role thiếu quyền INSERT, schema migration chưa chạy, transaction bị deadlock hoặc disk đầy.
+A database connection succeeding on `SELECT 1` does not prove the application can write results. The pool might be connected while the DB role lacks `INSERT` privileges, a schema migration hasn't run, transactions deadlock, or disks are full.
 
-Nên theo dõi riêng:
+Monitor separately:
 
-- read latency và write latency;
-- transaction commit/rollback;
-- connection pool active/idle/pending;
-- query errors và timeout;
-- replication lag nếu dùng read replica;
-- disk/storage usage;
+- read latency and write latency;
+- transaction commits/rollbacks;
+- connection pool active/idle/pending counts;
+- query errors and timeouts;
+- replication lag if using read replicas;
+- disk/storage utilization;
 - index/partition health;
-- queue lag nếu kết quả được ghi bất đồng bộ;
-- dead-letter count và retry backlog.
+- queue lag if results are written asynchronously;
+- dead-letter counts and retry backlogs.
 
-## 12. Read probe và write probe
+## 12. Read Probes vs. Write Probes
 
-Một probe đọc nhẹ phù hợp để kiểm tra kết nối và quyền truy vấn. Tuy nhiên, nếu yêu cầu là xác minh đường ghi kết quả, cần một canary write/read có kiểm soát.
+A lightweight read probe checks connectivity and query permissions. However, if you need to verify the result write path, use a controlled canary write/readback.
 
-| Probe | Kiểm tra được | Không chứng minh được |
+| Probe | Verifies | Does Not Prove |
 | --- | --- | --- |
-| TCP connect | Network path tới port | DB authentication/query/write |
-| DB ping/SELECT 1 | Kết nối và query cơ bản | Quyền ghi, schema ứng dụng |
-| Read representative row | Quyền đọc và query path | Transaction write |
-| Canary insert + readback | Đường ghi/đọc end-to-end | Độ bền qua mọi loại failover nếu chưa test |
-| Restore drill | Khả năng phục hồi backup | Không thay thế kiểm tra hằng ngày |
+| TCP connect | Network path to port | DB authentication/query/write |
+| DB ping/`SELECT 1` | Basic connection and query | Write permissions, application schema |
+| Read representative row | Read permission and query path | Write transactions |
+| Canary insert + readback | End-to-end write/read path | Durability across untested failovers |
+| Restore drill | Backup recoverability | Does not replace daily checks |
 
-Canary write nên dùng namespace/bảng riêng hoặc record có TTL, idempotency key và cleanup. Không ghi record giả vào bảng kết quả nghiệp vụ rồi để chúng bị tính vào báo cáo chất lượng.
+Canary writes should use a dedicated namespace/table or records with a TTL, idempotency key, and cleanup. Never insert synthetic records into business result tables where they skew quality reports.
 
-Nếu storage có chi phí write cao, chạy probe theo chu kỳ hợp lý và đặt timeout ngắn. Không chạy một transaction lớn trong mỗi health request.
+If storage writes are costly, run write probes on a sensible schedule with short timeouts. Never run a heavy transaction on every health endpoint call.
 
-## 13. Spring Boot HealthIndicator cho result store
+## 13. Spring Boot `HealthIndicator` for the Result Store
 
-Spring Boot Actuator hỗ trợ custom HealthIndicator để bổ sung trạng thái dependency. Ví dụ dưới đây dùng một interface probe do ứng dụng định nghĩa:
+Spring Boot Actuator supports custom `HealthIndicator` beans for dependency checks. The example below uses an application-defined probe interface:
 
 ```java
 import java.time.Duration;
@@ -289,7 +289,7 @@ public interface EvaluationStoreProbe {
 }
 ```
 
-HealthIndicator:
+`HealthIndicator`:
 
 ```java
 import org.springframework.boot.actuate.health.Health;
@@ -318,7 +318,7 @@ public class EvaluationResultStoreHealthIndicator
                     .build();
         }
         catch (Exception ex) {
-            // Không trả exception message hoặc thông tin kết nối ra endpoint.
+            // Do not expose exception messages or connection details on the endpoint.
             return Health.down()
                     .withDetail("check", "read_probe_failed")
                     .build();
@@ -327,13 +327,13 @@ public class EvaluationResultStoreHealthIndicator
 }
 ```
 
-EvaluationStoreProbe là abstraction của ứng dụng; implementation phải thực sự áp dụng timeout ở driver/query layer. Truyền Duration vào method nhưng không enforce timeout bên dưới thì chưa tạo được giới hạn thời gian.
+`EvaluationStoreProbe` is an application abstraction; the implementation must actually enforce the timeout at the driver/query layer. Passing a `Duration` without enforcing it underneath provides no time bound.
 
-Nếu cần kiểm tra write path, hãy tạo một probe riêng có canary record, TTL và cleanup. Tránh thực hiện write probe trong mỗi lần Actuator health được gọi vì orchestrator có thể poll rất thường xuyên.
+If you need to verify the write path, build a dedicated probe using canary records, TTLs, and cleanup. Avoid running write probes on every Actuator health call since orchestrators poll frequently.
 
-## 14. Tách health group cho liveness và readiness
+## 14. Separating Health Groups for Liveness and Readiness
 
-Có thể tổ chức Actuator health group để phân biệt process state và dependency cần cho traffic. Ví dụ cấu hình:
+Organize Actuator health groups to distinguish process state from dependencies required for traffic. Example configuration:
 
 ```properties
 management.endpoint.health.probes.enabled=true
@@ -341,48 +341,48 @@ management.endpoint.health.group.liveness.include=livenessState
 management.endpoint.health.group.readiness.include=readinessState,db,evaluationResultStore
 ```
 
-Đây là ví dụ property; cần kiểm tra tên HealthIndicator bean và cấu hình group theo phiên bản Spring Boot. Nếu kho kết quả chỉ phục vụ đánh giá nền, không nhất thiết đưa evaluationResultStore vào readiness của API serving. Có thể tạo health group riêng cho evaluation worker.
+These are illustrative properties; verify `HealthIndicator` bean names and group configuration for your Spring Boot version. If the result store only serves background evaluation, `evaluationResultStore` does not belong in the serving API's readiness group. You can define a separate health group for evaluation workers.
 
-Ví dụ phân chia:
+Example split:
 
-- API serving readiness: các dependency cần để trả lời người dùng.
-- Evaluation worker readiness: judge provider, queue consumer và result store nếu bắt buộc xử lý job.
-- Liveness: trạng thái process, không phụ thuộc Collector đang tạm thời unavailable.
-- Telemetry pipeline health: dashboard/alert riêng, không nhất thiết điều khiển traffic nghiệp vụ.
+- API serving readiness: dependencies required to answer users.
+- Evaluation worker readiness: judge provider, queue consumer, and result store if mandatory for job processing.
+- Liveness: process state, independent of temporary Collector unavailability.
+- Telemetry pipeline health: dedicated dashboard/alerts, not gating business traffic.
 
-Một dependency chỉ nên làm readiness fail khi instance thực sự không thể đảm nhận vai trò của nó.
+A dependency should only fail readiness when the instance genuinely cannot perform its assigned role.
 
-## 15. Kiểm tra trạng thái registry, exporter và Collector bằng canary
+## 15. Checking Registry, Exporter, and Collector Status with a Canary
 
-Một canary telemetry nên kiểm tra theo chuỗi:
+A telemetry canary should verify the chain end-to-end:
 
-1. Tạo một counter hoặc span có resource/service name cố định.
-2. Gửi qua đúng SDK/exporter đang dùng.
-3. Chờ tối đa một freshness window.
-4. Truy vấn backend để tìm sample/trace.
-5. Ghi kết quả pass/fail và latency của canary.
-6. Alert nếu nhiều lần liên tiếp không thấy dữ liệu.
+1. Emit a counter or span with a fixed resource/service name.
+2. Ship it through the exact SDK/exporter in use.
+3. Wait up to one freshness window.
+4. Query the backend for the sample/trace.
+5. Record canary pass/fail and end-to-end latency.
+6. Alert if consecutive runs fail to find data.
 
-Trace canary có thể có attribute như canary=true trong trace, nhưng không nên dùng ID duy nhất làm metric label. Metric canary nên có số lượng series cố định.
+Trace canaries can carry an attribute like `canary=true` in traces, but never use unique IDs as metric labels. Canary metrics should keep a fixed series count.
 
-Canary không được gửi prompt hoặc dữ liệu khách hàng. Có thể tạo một span nội bộ hoặc một request giả lập không chứa nội dung nhạy cảm.
+Canaries must never send prompts or customer data. Emit an internal span or a synthetic request free of sensitive content.
 
-Nếu trace sampling đang bật, canary cần được chọn theo policy hoặc gửi qua một pipeline canary riêng; nếu không, canary có thể bị sampler loại và tạo false alarm.
+If trace sampling is active, ensure canaries are selected by policy or sent via a dedicated canary pipeline; otherwise the sampler may drop them and trigger false alarms.
 
-## 16. Đo freshness: dữ liệu mới nhất đã tới backend khi nào?
+## 16. Measuring Freshness: When Did the Latest Data Reach the Backend?
 
-Availability và freshness là hai thuộc tính khác nhau. Backend có thể đang trả lời truy vấn nhưng dữ liệu mới nhất đã cũ 20 phút.
+Availability and freshness are distinct properties. A backend may respond to queries while the newest data is 20 minutes stale.
 
-Các chỉ số cần theo dõi:
+Indicators to track:
 
-- thời gian từ observation creation đến exporter send;
-- exporter queue wait;
+- time from observation creation to exporter send;
+- exporter queue wait time;
 - Collector processing/export delay;
-- backend ingestion/indexing delay;
-- thời điểm sample/trace canary cuối cùng xuất hiện;
-- độ trễ ghi evaluation job đến khi result query được.
+- backend ingestion/indexing lag;
+- timestamp of the last visible canary sample/trace;
+- lag from evaluation job completion until the result becomes queryable.
 
-Có thể định nghĩa:
+You can define:
 
 ```text
 telemetry_freshness_lag =
@@ -394,30 +394,30 @@ evaluation_result_lag =
     - evaluation_completed_timestamp
 ```
 
-Cần thống nhất timestamp và clock synchronization. Nếu đồng hồ các máy lệch nhau, phép trừ có thể âm hoặc phóng đại. Ưu tiên timestamp nguồn đáng tin cậy và theo dõi clock skew.
+Ensure consistent timestamps and clock synchronization. If host clocks skew, subtraction can turn negative or inflate. Prefer timestamps from reliable sources and monitor clock skew.
 
-Freshness SLO nên tính đến scrape interval, batch schedule delay, exporter timeout và backend indexing. Không đặt ngưỡng 1 giây nếu pipeline được thiết kế flush mỗi 30 giây.
+Freshness SLOs should account for scrape intervals, batch schedule delays, exporter timeouts, and backend indexing. Never set a 1-second threshold if the pipeline flushes every 30 seconds.
 
-## 17. SLI và SLO cho từng lớp
+## 17. SLIs and SLOs per Layer
 
-| Lớp | SLI | Ví dụ mục tiêu |
+| Layer | SLI | Example Target |
 | --- | --- | --- |
-| Application instrumentation | Tỷ lệ model calls tạo observation mong đợi | Theo operation/provider support |
-| SDK/exporter | Export success ratio, dropped spans | Drop nằm trong ngân sách |
-| Collector receiver | Accepted/refused ratio | Refused gần 0 trong tải bình thường |
-| Collector exporter | Sent/failed ratio, queue utilization | Queue không tăng kéo dài |
-| Metrics backend | Scrape success và sample freshness | Dữ liệu mới trong cửa sổ định trước |
-| Trace backend | Trace canary visible rate | Canary truy vấn được trong freshness window |
-| Evaluation store | Successful write/readback ratio | Kết quả hoàn tất được lưu bền vững |
-| Evaluation pipeline | Completed/failed/expired jobs | Backlog và oldest job age nằm trong budget |
+| Application instrumentation | Ratio of model calls creating expected observations | Per operation/provider support |
+| SDK/exporter | Export success ratio, dropped spans | Drops stay within budget |
+| Collector receiver | Accepted/refused ratio | Refused near 0 under normal load |
+| Collector exporter | Sent/failed ratio, queue utilization | Queue does not grow continuously |
+| Metrics backend | Scrape success and sample freshness | Data fresh within configured window |
+| Trace backend | Trace canary visibility rate | Canary queryable within freshness window |
+| Evaluation store | Successful write/readback ratio | Completed results stored durably |
+| Evaluation pipeline | Completed/failed/expired jobs | Backlog and oldest job age within budget |
 
-Các con số mục tiêu phải dựa trên SLO nghiệp vụ, chi phí và baseline thực tế. Không đặt một ngưỡng chung cho tất cả provider hoặc operation; một adapter không hỗ trợ usage metadata không nên bị coi là telemetry failure chỉ vì thiếu token usage.
+Targets must reflect business SLAs, cost, and measured baselines. Never apply one uniform target across all providers or operations; an adapter lacking usage metadata should not count as a telemetry failure merely for missing token counts.
 
-## 18. Dashboard cần có những gì?
+## 18. What Should the Dashboard Include?
 
-Một dashboard tổng quan có thể chia thành các khu vực:
+An overview dashboard can be organized into sections:
 
-| Khu vực | Panel nên có |
+| Section | Recommended Panels |
 | --- | --- |
 | Application | Request rate, error rate, latency, model operation count |
 | SDK/exporter | Queue utilization, export duration, dropped spans, export failures |
@@ -428,19 +428,19 @@ Một dashboard tổng quan có thể chia thành các khu vực:
 | Result store | Read/write latency, errors, connection pool, replication lag |
 | Evaluation outcomes | Completed, failed, skipped, verdict distribution, result lag |
 
-Đừng đặt mọi panel trên một biểu đồ mà không ghi rõ đơn vị và mẫu số. Ví dụ exporter sent spans là throughput, còn successful export requests là số batch; hai đại lượng khác nhau.
+Do not stack unrelated panels on one chart without stating units and denominators. For instance, exporter sent spans measures throughput, whereas successful export requests counts batches; those are two different quantities.
 
-## 19. Alerting: phát hiện lỗi trước khi người dùng báo
+## 19. Alerting: Catching Failures Before Users Report Them
 
-Một số rule PromQL minh họa:
+Illustrative PromQL rules:
 
-**Collector target không scrape được:**
+**Collector target unreachable by scrape:**
 
 ```promql
 up{job="otel-collector"} == 0
 ```
 
-**Tỷ lệ exporter send failures tăng** (tên metric cần xác nhận với phiên bản Collector):
+**Rising exporter send failure ratio** (verify metric names with your Collector version):
 
 ```promql
 sum(rate(otelcol_exporter_send_failed_spans[5m]))
@@ -452,146 +452,146 @@ clamp_min(
 )
 ```
 
-**Evaluation result write failure** với metric ứng dụng tự định nghĩa:
+**Evaluation result write failures** with application-defined metric:
 
 ```promql
 sum(rate(app_evaluation_result_write_failures_total[5m]))
 ```
 
-**Oldest evaluation job age** với gauge do worker export:
+**Oldest evaluation job age** with worker-exported gauge:
 
 ```promql
 app_evaluation_queue_oldest_job_age_seconds > 300
 ```
 
-Tên metric Collector có thể đổi theo phiên bản hoặc distribution; phải kiểm tra /metrics thực tế. Các metric app_evaluation_* là do ứng dụng tự định nghĩa. Alert cần có for duration, severity, owner và runbook; không cảnh báo mọi lỗi đơn lẻ nếu không ảnh hưởng SLO.
+Collector metric names vary across versions and distributions; inspect `/metrics` directly. `app_evaluation_*` metrics are application-defined. Alerts need a `for` duration, severity, owner, and runbook; avoid paging on single transient errors that do not breach SLOs.
 
-## 20. Bảo mật endpoint health và telemetry
+## 20. Securing Health and Telemetry Endpoints
 
-Health endpoint và self-telemetry có thể tiết lộ topology, dependency, hostname, queue size hoặc trạng thái backend. Vì vậy:
+Health endpoints and self-telemetry can leak topology, dependencies, hostnames, queue sizes, or backend status. Therefore:
 
-- chỉ expose endpoint cần thiết;
-- giới hạn bằng mạng quản trị, service mesh hoặc authentication;
-- không trả connection string, username, password, token hoặc exception message;
-- không để Collector health/debug endpoint truy cập công khai;
-- không đưa prompt, response, transcript hay document content vào health details;
-- tách quyền xem dashboard vận hành và kết quả đánh giá;
-- dùng TLS và credential rotation cho exporter/backend;
-- giới hạn retention của trace có thuộc tính nghiệp vụ.
+- expose only necessary endpoints;
+- restrict access via management networks, service meshes, or authentication;
+- never return connection strings, usernames, passwords, tokens, or raw exception messages;
+- never expose Collector health/debug endpoints publicly;
+- never include prompts, responses, transcripts, or document contents in health details;
+- separate access permissions between operational dashboards and evaluation results;
+- use TLS and credential rotation for exporters/backends;
+- cap retention on traces carrying business attributes.
 
-Health response nên nói dependency nào không khỏe và loại check nào thất bại, không tiết lộ cách kết nối chi tiết.
+Health responses should state which dependency is unhealthy and which check failed, without revealing connection details.
 
-## 21. Playbook khi Collector khỏe nhưng không có trace
+## 21. Playbook: Collector Healthy Yet No Traces Arrive
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Health endpoint trả OK, receiver accepted bằng 0 | App chưa gửi hoặc endpoint sai | SDK endpoint, network, trace sampling |
-| Receiver accepted tăng, exporter sent bằng 0 | Processor/filter hoặc exporter lỗi | Pipeline config và exporter metrics |
-| Exporter failed tăng | Backend down, auth, TLS hoặc quota | Exporter logs, status code, credentials |
-| SDK dropped spans tăng | Batch queue đầy | Queue size, export latency, throughput |
-| Exporter sent tăng nhưng backend query rỗng | Backend ingestion/indexing delay hoặc sai tenant | Resource attributes, project, time range |
-| Chỉ thiếu span của một model | Adapter không instrumented hoặc operation không được hỗ trợ | Spring AI/provider version |
-| Trace thiếu span con | Sampling/context propagation hoặc drop | Parent-based sampler, async context |
-| Canary mất nhưng metrics vẫn có | Trace exporter/path riêng bị lỗi | Tracing exporter và trace backend |
+| Health endpoint OK, receiver accepted = 0 | App not sending or wrong endpoint | SDK endpoint, network, trace sampling |
+| Receiver accepted rising, exporter sent = 0 | Processor/filter or exporter failing | Pipeline config and exporter metrics |
+| Exporter failed rising | Backend down, auth, TLS, or quota | Exporter logs, status codes, credentials |
+| SDK dropped spans rising | Batch queue full | Queue size, export latency, throughput |
+| Exporter sent rising, backend query empty | Backend ingestion/indexing lag or wrong tenant | Resource attributes, project, time range |
+| Missing spans for one model only | Adapter uninstrumented or operation unsupported | Spring AI/provider version |
+| Trace missing child spans | Sampling/context propagation or drops | Parent-based sampler, async context |
+| Canary missing while metrics present | Tracing exporter/path broken separately | Tracing exporter and trace backend |
 
-Trình tự điều tra:
+Investigation sequence:
 
-1. Kiểm tra app có tạo span.
-2. Kiểm tra SDK queue/drop.
-3. Kiểm tra endpoint và exporter.
-4. Kiểm tra Collector receiver/processor/exporter.
-5. Kiểm tra backend ingest, tenant và indexing.
-6. Kiểm tra query time range và sampling.
-7. Khôi phục từng tầng và xác nhận canary mới xuất hiện.
+1. Verify whether the app creates spans.
+2. Check SDK queue/drops.
+3. Check endpoints and exporters.
+4. Check Collector receiver/processor/exporter.
+5. Check backend ingestion, tenant, and indexing.
+6. Check query time ranges and sampling.
+7. Restore each layer and verify fresh canaries appear.
 
-## 22. Playbook khi evaluator trả verdict nhưng kho kết quả không có record
+## 22. Playbook: Evaluator Returns Verdict Yet Result Store Has No Record
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Judge call thành công, write failure tăng | DB permission, schema hoặc transaction | DB logs, migration, role grants |
-| Write thành công nhưng readback không thấy | Read replica lag, cache hoặc query filter | Primary/replica, tenant, time range |
-| Queue job completed nhưng result missing | State transition trước commit | Transaction boundary và event ordering |
-| Duplicate result | Retry sau timeout, consumer redelivery | Unique key và idempotency |
-| Oldest job age tăng | Worker không đủ capacity hoặc judge chậm | Consumer lag, concurrency, quota |
-| Connection pool pending tăng | DB quá tải hoặc leak | Pool metrics và query duration |
-| Disk/partition đầy | Retention/archival không chạy | Storage capacity, partition maintenance |
-| Result payload lỗi | Schema evolution hoặc serialization | Version, migration, compatibility |
+| Judge call succeeds, write failures rise | DB permissions, schema, or transaction error | DB logs, migrations, role grants |
+| Write succeeds yet readback misses record | Read replica lag, cache, or query filter | Primary/replica, tenant, time range |
+| Queue job completed yet result missing | State transition before commit | Transaction boundaries and event ordering |
+| Duplicate results | Retry after timeout, consumer redelivery | Unique keys and idempotency |
+| Oldest job age rising | Insufficient worker capacity or slow judge | Consumer lag, concurrency, quota |
+| Connection pool pending rising | DB overloaded or connection leak | Pool metrics and query durations |
+| Disk/partition full | Retention/archival not running | Storage capacity, partition maintenance |
+| Result payload error | Schema evolution or serialization mismatch | Versions, migrations, compatibility |
 
-Mỗi evaluation job nên có job ID duy nhất và trạng thái chuyển theo transaction rõ ràng. Nếu lưu kết quả qua queue, chỉ đánh dấu completed sau khi result store commit hoặc có một state machine/outbox bảo đảm nhất quán.
+Every evaluation job should carry a unique job ID and follow clear transactional state transitions. If results are persisted asynchronously via a queue, only mark completed after the result store commits, or use a state machine/outbox guaranteeing consistency.
 
-## 23. Backup, retention và khả năng phục hồi kho kết quả
+## 23. Backup, Retention, and Result Store Recovery
 
-Kho kết quả đánh giá là dữ liệu có giá trị cho regression analysis. Cần có:
+The evaluation result store holds critical data for regression analysis. Ensure:
 
-- backup định kỳ và kiểm tra restore;
-- retention theo loại dữ liệu;
-- partition theo thời gian hoặc dataset/version nếu phù hợp;
-- index phục vụ truy vấn báo cáo;
-- schema migration có version;
-- idempotency key để chống duplicate;
-- archival/export cho kết quả cũ;
-- quyền truy cập và audit trail;
-- chính sách xóa dữ liệu nhạy cảm.
+- scheduled backups and restore verification;
+- retention policies by data type;
+- partitioning by time or dataset/version where appropriate;
+- indexes supporting reporting queries;
+- versioned schema migrations;
+- idempotency keys preventing duplicates;
+- archival/export for older results;
+- access controls and audit trails;
+- sensitive data deletion policies.
 
-Không giữ vô thời hạn toàn bộ rationale hoặc raw context nếu không cần. Có thể lưu verdict, score, evaluator version, model version và reference tới artifact đã được quản lý riêng.
+Avoid retaining full rationales or raw contexts indefinitely if unnecessary. Store verdicts, scores, evaluator version, model version, and references to separately managed artifacts.
 
-Backup thành công chưa chứng minh restore thành công. Hãy chạy restore drill định kỳ và đo Recovery Point Objective (RPO) cùng Recovery Time Objective (RTO).
+A successful backup does not prove a successful restore. Run periodic restore drills and measure Recovery Point Objective (RPO) and Recovery Time Objective (RTO).
 
-## 24. Failure drill cho health monitoring
+## 24. Failure Drills for Health Monitoring
 
-Thực hiện trong staging với dữ liệu giả lập:
+Run in staging with synthetic data:
 
-1. Tạm dừng Collector nhưng giữ ứng dụng hoạt động.
-2. Xác nhận liveness API vẫn healthy nếu telemetry là dependency tùy chọn.
-3. Kiểm tra exporter queue/drop và alert.
-4. Khôi phục Collector, kiểm tra trace canary xuất hiện.
-5. Chặn đường Collector tới backend và xác nhận health process khác với exporter data-path health.
-6. Làm Prometheus scrape fail và kiểm tra alert target down.
-7. Tạm dừng result store hoặc revoke quyền ghi trong môi trường thử.
-8. Xác nhận evaluation worker không đánh dấu completed khi write chưa commit.
-9. Khôi phục store và xử lý retry/idempotency.
-10. Tạo backlog evaluation và kiểm tra oldest job age.
-11. Kiểm tra dashboard freshness và cảnh báo sau phục hồi.
-12. Thực hiện restore thử nghiệm từ backup và xác minh truy vấn kết quả.
+1. Pause the Collector while keeping the application running.
+2. Confirm API liveness remains healthy if telemetry is an optional dependency.
+3. Verify exporter queue/drop metrics and alerts.
+4. Restore the Collector and confirm trace canaries reappear.
+5. Block the Collector-to-backend path and confirm process health differs from exporter data-path health.
+6. Break Prometheus scraping and verify target-down alerts.
+7. Pause the result store or revoke write privileges in a test environment.
+8. Confirm evaluation workers do not mark jobs completed when writes fail to commit.
+9. Restore the store and verify retry/idempotency behavior.
+10. Build up an evaluation backlog and inspect oldest job age.
+11. Check dashboard freshness and recovery alerts.
+12. Perform a test restore from backup and verify result queries.
 
-### Tiêu chí pass
+### Pass Criteria
 
-- Health endpoint không báo healthy giả khi data path hỏng mà không có tín hiệu cảnh báo bổ sung.
-- Liveness/readiness không tạo restart storm do Collector tùy chọn unavailable.
-- Collector accepted/sent/failed/drop được phân biệt.
-- Metrics và traces có canary freshness.
-- Result store probe có timeout và không lộ secret.
-- Evaluation job chỉ completed khi kết quả được lưu theo hợp đồng.
-- Retry không tạo duplicate record.
-- Backup có thể restore trong RPO/RTO đã đặt.
+- Health endpoints do not report false healthy states without accompanying pipeline alerts when the data path fails.
+- Liveness/readiness probes do not trigger restart storms when an optional Collector is unavailable.
+- Collector accepted/sent/failed/dropped metrics are clearly distinguished.
+- Metrics and traces maintain canary freshness.
+- Result store probes enforce timeouts and leak no secrets.
+- Evaluation jobs reach completed status only when results are persisted per contract.
+- Retries do not create duplicate records.
+- Backups restore within defined RPO/RTO.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-1. **Health layers:** phân biệt SDK queue, MeterRegistry, Collector health endpoint và trace backend.
-2. **Liveness/readiness:** vì sao Collector down không nhất thiết làm API serving mất readiness?
-3. **Collector:** cấu hình health_check extension và giải thích endpoint này không chứng minh exporter gửi thành công.
-4. **Self-telemetry:** chọn metrics receiver accepted/refused, exporter sent/failed và queue utilization.
-5. **Registry:** vì sao Actuator /metrics có meter nhưng Prometheus vẫn có thể không có series?
-6. **Prometheus:** thiết kế canary metric với series cardinality cố định.
-7. **OTLP:** xây trace canary và đo thời gian từ tạo span tới lúc query được ở backend.
-8. **Result store:** so sánh SELECT 1 với canary write/readback.
-9. **HealthIndicator:** viết custom probe có timeout và không lộ exception message.
-10. **Readiness:** quyết định result store có nên nằm trong readiness group của API hay chỉ của evaluation worker.
-11. **Freshness:** pipeline flush 10 giây, scrape 15 giây, indexing 20 giây. Đề xuất freshness threshold có headroom.
-12. **Alert:** viết cảnh báo exporter failed ratio tăng và evaluation result write failures.
-13. **Data integrity:** thiết kế idempotency để retry không tạo duplicate evaluation result.
-14. **Backup:** xây RPO/RTO và restore drill cho kho kết quả.
-15. **Failure drill:** mô phỏng Collector process healthy nhưng exporter backend unavailable; cần dashboard thể hiện điều gì?
+1. **Health layers:** distinguish SDK queues, `MeterRegistry`, Collector health endpoints, and trace backends.
+2. **Liveness/readiness:** why should a down Collector not necessarily strip readiness from the serving API?
+3. **Collector:** configure the `health_check` extension and explain why this endpoint does not prove exporters succeed.
+4. **Self-telemetry:** choose metrics for receiver accepted/refused, exporter sent/failed, and queue utilization.
+5. **Registry:** why might Actuator `/metrics` contain meters while Prometheus still lacks the series?
+6. **Prometheus:** design a canary metric with fixed series cardinality.
+7. **OTLP:** build a trace canary and measure elapsed time from span creation until queryable in the backend.
+8. **Result store:** compare `SELECT 1` with a canary write/readback probe.
+9. **HealthIndicator:** write a custom probe with a timeout that does not leak exception messages.
+10. **Readiness:** decide whether the result store belongs in the serving API's readiness group or only the evaluation worker's.
+11. **Freshness:** pipeline flush is 10 seconds, scrape is 15 seconds, indexing is 20 seconds. Propose a freshness threshold with headroom.
+12. **Alerts:** write alerts for rising exporter failure ratio and evaluation result write failures.
+13. **Data integrity:** design idempotency so retries do not create duplicate evaluation results.
+14. **Backup:** define RPO/RTO and a restore drill for the result store.
+15. **Failure drill:** simulate a healthy Collector process whose exporter backend is unavailable; what should the dashboard show?
 
-## Tài liệu tham khảo
+## References
 
-- [OpenTelemetry Collector – Health Check Extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/healthcheckextension): endpoint health của Collector và cấu hình extension.
-- [OpenTelemetry Collector – Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): self-telemetry metrics và logging của Collector.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry, memory limiter và xử lý backend unavailable.
-- [Spring Boot – Actuator Health](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health endpoint, HealthIndicator và health groups.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer MeterRegistry, registry implementations và metrics export.
-- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, metrics và tracing integration.
-- [Prometheus – Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): target health và metric up.
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, GenAI metrics/traces và giới hạn theo provider.
+- [OpenTelemetry Collector – Health Check Extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/healthcheckextension): Collector health endpoint and extension configuration.
+- [OpenTelemetry Collector – Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): Collector self-telemetry metrics and logging.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, memory limiter, and handling backend unavailability.
+- [Spring Boot – Actuator Health](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health endpoint, `HealthIndicator`, and health groups.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer `MeterRegistry`, registry implementations, and metrics export.
+- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `ObservationRegistry`, metrics, and tracing integration.
+- [Prometheus – Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): target health and the `up` metric.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, GenAI metrics/traces, and provider limitations.
 
-> **Ghi chú phiên bản và kiểm chứng:** Tên self-telemetry metrics, cấu hình Collector health extension, registry exporter và Actuator health group có thể thay đổi theo phiên bản. Các metric app_evaluation_* và canary trong bài là thiết kế ứng dụng minh họa. Cần xác minh schema/config bằng đúng release, kiểm tra backend ingestion và chạy failure/restore drill trong staging. Bài viết là hướng dẫn vận hành, chưa phải kết quả kiểm thử trên hệ thống thực tế.
+> **Version and Verification Note:** Self-telemetry metric names, Collector health extension configurations, registry exporters, and Actuator health groups may change across versions. The `app_evaluation_*` metrics and canaries in this lesson are illustrative application designs. Verify schemas/configs against your exact release, inspect backend ingestion, and run failure/restore drills in staging. This article is an operations guide and does not represent test results on a live system.

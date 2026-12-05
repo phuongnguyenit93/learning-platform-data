@@ -1,27 +1,27 @@
-# Công cụ chạy lặp do cấu hình vòng lặp hoặc retry chồng nhau
+# Tools Running Repeatedly Due to Loop Configuration or Overlapping Retries
 
-Trong một ứng dụng Spring AI, cùng một công cụ xuất hiện nhiều lần trong log **chưa chắc là lỗi**. Mô hình có thể chủ động gọi lại tool để lấy dữ liệu mới; một response có thể chứa nhiều tool calls; HTTP client có thể retry sau timeout. Tuy nhiên, khi `createOrder`, `sendEmail` hay `refundOrder` được thực thi lặp ngoài dự kiến, hậu quả có thể là tạo giao dịch trùng, gửi thông báo nhiều lần, tăng chi phí token và làm sai trạng thái nghiệp vụ.
+In a Spring AI application, seeing the same tool appear multiple times in logs **is not necessarily a bug**. The model may intentionally call the tool again to fetch fresh data; a single response may contain multiple tool calls; an HTTP client may retry after a timeout. However, when `createOrder`, `sendEmail`, or `refundOrder` executes repeatedly outside expectations, the consequences can include duplicate transactions, repeated notifications, inflated token costs, and corrupted business state.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module `SPRING_AI_TOOL_CALLING`. Ta sẽ phân biệt **vòng model–tool**, **retry ở HTTP/SDK**, **retry toàn workflow**, **recursive advisor** và **resubscription của luồng reactive**; dùng trace để tìm lớp phát sinh bản sao; thiết kế một retry owner có giới hạn; chặn side effect trùng bằng idempotency, authorization và confirmation. Các ví dụ tập trung vào Spring AI **2.1.0**; với 1.x hoặc phiên bản khác cần đối chiếu API và cơ chế tool loop thực tế.
+This lesson belongs to the **Troubleshooting** chapter of the `SPRING_AI_TOOL_CALLING` module. We will distinguish **model–tool loops**, **HTTP/SDK retries**, **outer workflow retries**, **recursive advisors**, and **reactive stream resubscriptions**; use traces to locate which layer spawns duplicates; design a bounded single retry owner; and prevent duplicate side effects via idempotency, authorization, and confirmation. Examples target Spring AI **2.1.0**; for 1.x or other versions, verify the actual APIs and tool loop mechanics.
 
-## 1. Bắt đầu bằng câu hỏi: “lặp ở lớp nào?”
+## 1. Start With the Question: "Which Layer Is Repeating?"
 
-| Hiện tượng | Đối tượng lặp | Dấu hiệu |
+| Symptom | Repeating Component | Clue |
 | --- | --- | --- |
-| Model đề nghị `getOrderStatus` ở nhiều vòng | **Model tool loop** | Có model response mới và tool-call ID mới ở từng round |
-| Một tool call nhưng adapter gọi API ba lần | **HTTP/SDK retry** | Cùng tool-call ID, nhiều outbound attempts |
-| Tool response lỗi rồi model gọi lại | **Model tự lặp sau lỗi** | Có `ToolResponseMessage` chứa lỗi giữa hai rounds |
-| Toàn bộ `chatClient.prompt().call()` chạy lại | **Outer retry** | Một turn được bắt đầu lại, có outer attempt mới |
-| Một `Flux` bị subscribe hai lần | **Reactive resubscription** | Publisher thực hiện lại side effect ở subscription sau |
-| Queue giao lại cùng event | **Message redelivery** | Cùng event/action ID nhưng delivery attempt khác |
-| Hai calls trong cùng assistant response | **Một batch tool calls** | Có hai tool-call IDs cùng model round; không nhất thiết là retry |
-| Advisor retry/validation gọi lại tool loop | **Nested recursive advisor** | Có validation attempt mới và toàn bộ downstream chain chạy lại |
+| Model proposes `getOrderStatus` across multiple rounds | **Model tool loop** | A new model response and new tool-call ID appear in each round |
+| One tool call, yet adapter calls the API three times | **HTTP/SDK retry** | Same tool-call ID, multiple outbound attempts |
+| Tool returns an error, then model calls it again | **Model self-retry after error** | `ToolResponseMessage` containing an error between two rounds |
+| Entire `chatClient.prompt().call()` restarts | **Outer retry** | Whole turn restarts with a new outer attempt |
+| A `Flux` is subscribed twice | **Reactive resubscription** | Publisher re-executes side effects on the second subscription |
+| Queue redelivers the same event | **Message redelivery** | Same event/action ID, different delivery attempt |
+| Two calls inside one assistant response | **Single batch of tool calls** | Two tool-call IDs in the same model round; not necessarily a retry |
+| Retry/validation advisor re-invokes the tool loop | **Nested recursive advisor** | New validation attempt runs the entire downstream chain again |
 
-**Đừng chỉ đếm số log `@Tool`**. Muốn biết là mô hình lặp, transport retry hay workflow phát lại, cần ghép mỗi lần thực thi với turn ID, model round, tool-call ID, execution attempt và business action ID.
+**Do not just count `@Tool` log lines.** To tell whether it is model looping, transport retries, or workflow replay, correlate each execution with turn ID, model round, tool-call ID, execution attempt, and business action ID.
 
-## 2. Spring AI 2.x: một chủ sở hữu vòng model–tool
+## 2. Spring AI 2.x: One Owner for the Model–Tool Loop
 
-Với `ChatClient` trong Spring AI 2.1.0, `ToolCallingAdvisor` được đăng ký tự động theo mặc định. Nó gửi definitions tới model, nhận tool calls, giao `ToolCallingManager` thực thi các `ToolCallback`, nối tool responses vào lịch sử rồi gọi model tiếp. Vòng kết thúc khi model không phát tool calls, hoặc khi xảy ra return-direct, confirmation, giới hạn hay lỗi được xử lý theo policy.
+With `ChatClient` in Spring AI 2.1.0, `ToolCallingAdvisor` is auto-registered by default. It sends definitions to the model, receives tool calls, delegates execution of `ToolCallback` instances to `ToolCallingManager`, appends tool responses to history, and calls the model again. The loop finishes when the model emits no tool calls, or on return-direct, confirmation pause, limit breach, or policy-handled errors.
 
 ```mermaid
 sequenceDiagram
@@ -31,29 +31,29 @@ sequenceDiagram
     participant T as ToolCallingManager
     participant S as Business service
 
-    U->>C: Một user turn
+    U->>C: Single user turn
     C->>M: Model round 1
     M-->>C: Assistant tool call A
     C->>T: executeToolCalls(A)
-    T->>S: Tool A một lần theo policy
-    S-->>T: Kết quả A
+    T->>S: Tool A once per policy
+    S-->>T: Result A
     T-->>C: ToolResponseMessage(A)
     C->>M: Model round 2 + history
-    M-->>C: Final answer, không có tool calls
-    C-->>U: Kết quả cuối
+    M-->>C: Final answer, no tool calls
+    C-->>U: Final result
 ```
 
-Đây là **hai model rounds nhưng chỉ một tool execution**, hoàn toàn bình thường. Nếu tool A xuất hiện tiếp ở round 2, phải xem mô hình đã nhận gì ở tool result và có thật sự cần thêm thông tin không.
+That is **two model rounds but only one tool execution**, which is completely normal. If tool A appears again in round 2, inspect what the model received in the tool result and whether it genuinely needed more data.
 
-### Phân biệt Spring AI 1.x và 2.x
+### Distinguish Spring AI 1.x and 2.x
 
-- Spring AI **1.x** có tool execution loop ở model implementation.
-- Spring AI **2.x** chuyển vòng lặp tự động sang `ToolCallingAdvisor` của `ChatClient`.
-- Gọi `ChatModel.call(prompt)` **trực tiếp** trong 2.x chỉ nhận raw response có tool calls, **không tự thực thi callback**. Muốn tool chạy phải dùng ChatClient hoặc viết manual loop.
+- Spring AI **1.x** ran the tool execution loop inside the model implementation.
+- Spring AI **2.x** moved the automatic loop into `ChatClient`'s `ToolCallingAdvisor`.
+- Calling `ChatModel.call(prompt)` **directly** in 2.x only returns a raw response with tool calls—it **does not execute callbacks automatically**. To run tools, use `ChatClient` or write a manual loop.
 
-Do đó, code copy từ tutorial 1.x cần kiểm tra lại. Ngược lại, đã dùng ChatClient điều phối tự động thì **không tự bọc thêm** một vòng model–tool bằng tay quanh cùng ChatClient.
+Accordingly, code copied from 1.x tutorials must be reviewed carefully. Conversely, when using `ChatClient`'s automatic orchestration, **do not wrap another manual model–tool loop** around the same `ChatClient`.
 
-## 3. Retry chồng tầng làm tăng số lần gọi downstream
+## 3. Layered Retries Multiply Downstream Calls
 
 ```mermaid
 flowchart TD
@@ -62,37 +62,37 @@ flowchart TD
     C --> D[ToolCallback]
     D --> E[HTTP client / Retry]
     E --> F[(External service)]
-    F -- Timeout mơ hồ --> E
+    F -- Ambiguous timeout --> E
     E -- Retry attempt 2 --> F
     E --> G[ToolResponse]
     G --> H[Model round 2]
-    H -- Model gọi tool tiếp --> D
-    H -- Final answer --> I[Hoàn tất]
-    A -. Outer retry toàn turn .-> B
+    H -- Model calls tool again --> D
+    H -- Final answer --> I[Done]
+    A -. Outer retry of whole turn .-> B
 ```
 
-Giả sử ví dụ **minh họa, không phải mặc định của Spring AI**:
+Consider an **illustrative example (not Spring AI defaults)**:
 
-- Retry toàn user turn tối đa **2** lần.
-- Model gọi lại một tool tối đa **3** lần trong mỗi turn.
-- HTTP client thử tới **3** lần với cùng request.
+- Whole user turn retried up to **2** times.
+- Model calls a tool again up to **3** times per turn.
+- HTTP client attempts up to **3** tries per request.
 
-Số attempt tới downstream có thể lên đến **2 × 3 × 3 = 18**. Không có nghĩa 18 lần đều commit, nhưng nếu service đã ghi thành công rồi mất response, nhiều attempt có thể tạo side effect trùng. Việc retry chỉ exception mà không biết trạng thái commit là một rủi ro nghiêm trọng.
+Total downstream attempts can reach **2 × 3 × 3 = 18**. That does not mean all 18 commit, yet if the service committed and lost the response, multiple attempts can create duplicate side effects. Retrying blindly on exceptions without knowing commit status is a serious risk.
 
-**Quy tắc:** mỗi lớp retry phải có mục đích, điều kiện, giới hạn và idempotency. Không để ba tầng đều retry cùng một action ghi chỉ vì một lời gọi có timeout.
+**Rule:** each retry layer must have a distinct purpose, trigger condition, limit, and idempotency. Never let three layers all retry the same write action simply because one call timed out.
 
-## 4. Phân loại bằng trace, không suy từ số lần xuất hiện
+## 4. Classify Using Traces Instead of Counting Occurrences
 
 ```text
 A. Model loop:
 turn=t1 round=1 toolCall=c1 tool=sendEmail execution=1
 turn=t1 round=2 toolCall=c2 tool=sendEmail execution=1
 
-B. HTTP retry trong cùng callback:
+B. HTTP retry inside the same callback:
 turn=t1 round=1 toolCall=c1 tool=sendEmail httpAttempt=1 timeout
 turn=t1 round=1 toolCall=c1 tool=sendEmail httpAttempt=2 success
 
-C. Outer retry toàn turn:
+C. Outer retry of the entire turn:
 turn=t1 outerAttempt=1 round=1 toolCall=c1 success
 turn=t1 outerAttempt=2 round=1 toolCall=c2 success
 
@@ -101,65 +101,65 @@ event=e42 delivery=1 businessAction=a9 success
 event=e42 delivery=2 businessAction=a9 duplicate
 ```
 
-Ở A có hai **ý định** của model; B là một ý định với nhiều attempts kỹ thuật; C là toàn workflow được thực hiện lại; D là cùng message được giao lại. Một metric tổng hợp `tool_call_count=4` không thể phân biệt chúng.
+In A, there are two model **intents**; B is one intent with multiple technical attempts; C is the whole workflow re-executed; D is the same message redelivered. A single aggregate metric like `tool_call_count=4` cannot distinguish them.
 
-| Khóa quan sát | Scope | Dùng để làm gì? |
+| Correlation Key | Scope | Purpose |
 | --- | --- | --- |
-| `correlationId` | Hành trình qua HTTP, model, tool, service | Ghép trace phân tán |
-| `turnId` | Một lượt hỏi | Tách các user turns |
-| `outerAttempt` | Lần thử của workflow/queue | Nhận biết retry toàn tác vụ |
-| `modelRound` | Một lần gọi mô hình | Xác định model yêu cầu tool lại |
-| `toolCallId` | Một tool call do model sinh | Ghép assistant call với tool response |
-| `toolExecutionAttempt` | Một lần chạy callback/HTTP | Tách retry kỹ thuật |
-| `businessActionId` | Hành động nghiệp vụ duy nhất | Idempotency/audit xuyên retry |
-| `traceId/spanId` | Span giám sát | Tìm điểm lỗi hoặc chậm |
+| `correlationId` | Journey across HTTP, model, tool, service | Stitch distributed traces |
+| `turnId` | Single user turn | Separate user turns |
+| `outerAttempt` | Workflow/queue attempt | Identify whole-task retries |
+| `modelRound` | Single model invocation | Detect model re-requesting tools |
+| `toolCallId` | Single tool call emitted by model | Pair assistant call with tool response |
+| `toolExecutionAttempt` | Single callback/HTTP run | Separate technical retries |
+| `businessActionId` | Unique business action | Idempotency/audit across retries |
+| `traceId/spanId` | Monitoring span | Pinpoint latency or errors |
 
-`toolCallId` **không phải business idempotency key đủ tin cậy**: một lần model được gọi lại có thể sinh ID khác dù đó vẫn là yêu cầu gửi cùng email hoặc hoàn cùng đơn. ID hành động phải thuộc backend và gắn với actor, resource, payload và approval theo hợp đồng nghiệp vụ.
+`toolCallId` **is not a reliable business idempotency key**: invoking the model again can produce a brand-new ID even when it asks to send the same email or refund the same order. The action ID must belong to the backend and bind to actor, resource, payload, and approval per the business contract.
 
-## 5. Cây quyết định khi phát hiện tool chạy lặp
+## 5. Decision Tree When Detecting Repeated Tool Runs
 
 ```mermaid
 flowchart TD
-    A[Tool execution xuất hiện nhiều lần] --> B{Có model response mới cho mỗi lần?}
-    B -- Không --> C{Cùng toolCallId?}
-    C -- Có --> D[Kiểm tra HTTP retry, callback wrapper, reactive subscription]
-    C -- Không --> E[Kiểm tra outer retry, queue redelivery, request trùng]
-    B -- Có --> F{Có ToolResponse trong history của round sau?}
-    F -- Không --> G[Kiểm tra transcript, memory, custom advisor]
-    F -- Có --> H{ToolResponse có lỗi/thiếu dữ liệu?}
-    H -- Có --> I[Kiểm tra error processor và result contract]
-    H -- Không --> J[Kiểm tra goal, condition dừng và recursive retry]
-    D --> K[Chỉ một retry owner, idempotency ở service]
+    A[Tool execution appears multiple times] --> B{New model response for each run?}
+    B -- No --> C{Same toolCallId?}
+    C -- Yes --> D[Check HTTP retry, callback wrapper, reactive subscription]
+    C -- No --> E[Check outer retry, queue redelivery, duplicate requests]
+    B -- Yes --> F{ToolResponse present in next round history?}
+    F -- No --> G[Check transcript, memory, custom advisor]
+    F -- Yes --> H{ToolResponse contains error/missing data?}
+    H -- Yes --> I[Check error processor and result contract]
+    H -- No --> J[Check goal, stop condition, and recursive retry]
+    D --> K[Single retry owner, service idempotency]
     E --> K
-    G --> L[Giữ đúng tool-call/result pairs]
+    G --> L[Preserve valid tool-call/result pairs]
     I --> L
     J --> L
 ```
 
-Khi tool **có side effect** đang lặp, ưu tiên xử lý theo thứ tự: **ngăn commit trùng → xác định attempt phát sinh ở đâu → sửa logic loop/retry → đo lại**. Đừng đổi model temperature hoặc viết prompt “không gọi lặp” trước khi xác minh lỗi có thực sự thuộc model.
+When a tool **with side effects** is repeating, prioritize in order: **prevent duplicate commits → locate where attempts originate → fix loop/retry logic → re-measure**. Do not tweak model temperature or add "do not call twice" to the prompt before confirming the fault actually comes from the model.
 
-### Checklist chẩn đoán trong 15 phút đầu
+### First-15-Minute Diagnostic Checklist
 
-1. Xác định tool **đọc hay ghi**, có side effect có thể đã commit hay không.
-2. Tìm `turnId`, `modelRound`, `toolCallId`, `attempt` và `businessActionId` trên log.
-3. Đếm model requests **thực tế**, callback invocations, HTTP attempts và downstream commits riêng.
-4. Kiểm tra tool response mà model nhận ở round trước: thành công, lỗi, rỗng, mất ID hay chưa có?
-5. Kiểm tra advisor chain/order, vòng lặp thủ công, `@Retryable`, WebClient retry và outer job retry.
-6. Nếu streaming, kiểm tra số subscribers/cancellation/resubscription và callback thực tế.
-7. Chặn tạm tool ghi hoặc bật confirmation/idempotency guard trước khi thử tái hiện lỗi.
-8. Tái hiện trong test với fake model, fake server và cùng failure sequence.
+1. Determine whether the tool is **read or write**, and whether side effects may already have committed.
+2. Locate `turnId`, `modelRound`, `toolCallId`, `attempt`, and `businessActionId` in logs.
+3. Count **actual** model requests, callback invocations, HTTP attempts, and downstream commits separately.
+4. Inspect the tool response the model received in the prior round: success, error, empty, lost ID, or missing?
+5. Inspect advisor chain/order, manual loops, `@Retryable`, WebClient retries, and outer job retries.
+6. If streaming, check subscriber counts, cancellation/resubscription, and actual callbacks.
+7. Temporarily block write tools or enable confirmation/idempotency guards before reproducing.
+8. Reproduce in tests using a fake model, fake server, and the same failure sequence.
 
-## 6. “Hai ToolCallingAdvisor” thường không phải thủ phạm
+## 6. "Two `ToolCallingAdvisor` Instances" Is Usually Not the Culprit
 
-Spring AI 2.x có marker interface `ToolAdvisor`. `DefaultChatClient` bảo đảm **một** ToolAdvisor trong advisor chain:
+Spring AI 2.x defines the `ToolAdvisor` marker interface. `DefaultChatClient` enforces **one** `ToolAdvisor` in the advisor chain:
 
-- Nếu không custom, `ToolCallingAdvisor` mặc định được đăng ký tự động.
-- Nếu thêm **một** custom `ToolAdvisor`, default được thay thế.
-- Nếu thêm **hai** custom ToolAdvisor, chain **fail fast**, không lặng lẽ chạy cả hai.
+- Without customization, the default `ToolCallingAdvisor` is auto-registered.
+- Adding **one** custom `ToolAdvisor` replaces the default.
+- Adding **two** custom `ToolAdvisor` instances causes the chain to **fail fast**, rather than silently running both.
 
-Do đó, hiện tượng công cụ bị thực thi gấp đôi **không tự chứng minh** có hai ToolCallingAdvisor trong cùng ChatClient. Hãy kiểm tra retry ở tầng ngoài, custom recursive advisor, gọi tool qua đường khác hoặc code subscribe/dispatch trùng.
+Therefore, double tool execution **does not automatically prove** two `ToolCallingAdvisor` instances are running inside the same `ChatClient`. Check outer retries, custom recursive advisors, parallel tool invocation paths, or duplicate subscribe/dispatch logic.
 
-Ví dụ ChatClient bình thường, **không cần manual loop**:
+Normal `ChatClient` usage requiring **no manual loop**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -168,15 +168,15 @@ import org.springframework.ai.chat.model.ChatModel;
 ChatClient chatClient = ChatClient.builder(chatModel).build();
 
 String answer = chatClient.prompt()
-        .user("Đơn ORD-742 đang ở đâu?")
+        .user("Where is order ORD-742?")
         .tools(orderReadTools)
         .call()
         .content();
 ```
 
-`orderReadTools` là POJO có `@Tool` và được ứng dụng phân quyền. Khi dùng cách này, không viết thêm code gọi lại `ToolCallingManager.executeToolCalls(...)` với cùng assistant tool calls của ChatClient.
+`orderReadTools` is a `@Tool` POJO authorized by the application. When using this pattern, do not also call `ToolCallingManager.executeToolCalls(...)` on the same assistant tool calls from `ChatClient`.
 
-Nếu thật sự cần manager tùy chỉnh:
+If you genuinely need a custom manager:
 
 ```java
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
@@ -191,40 +191,40 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Đây là **thay thế một tool advisor**, không phải thêm hai. Manager dùng trong production phải giữ đầy đủ confirmation policy, error processor, tool-call limits và observation configuration cần thiết; đừng vô tình bỏ các bảo vệ có trong bean đã được Spring Boot cấu hình.
+This **replaces the single tool advisor**, rather than adding two. A production manager must retain all required confirmation policies, error processors, tool-call limits, and observability configurations; do not accidentally strip safeguards present in the Spring Boot auto-configured bean.
 
-## 7. Structured-output validation/retry advisor có thể bao cả tool loop
+## 7. Structured-Output Validation/Retry Advisors Can Wrap the Entire Tool Loop
 
-Spring AI hỗ trợ recursive advisors dùng `CallAdvisorChain.copy(...)` để gọi lại chain downstream, ví dụ `StructuredOutputValidationAdvisor` retry khi kết quả không khớp JSON Schema.
+Spring AI supports recursive advisors using `CallAdvisorChain.copy(...)` to re-invoke the downstream chain—for example, `StructuredOutputValidationAdvisor` retrying when output fails JSON Schema validation.
 
-Nếu validation advisor nằm **bên ngoài** `ToolCallingAdvisor`, một lần validation thất bại có thể chạy lại **cả tool loop**:
+If a validation advisor sits **outside** `ToolCallingAdvisor`, a single validation failure can re-run the **entire tool loop**:
 
 ```mermaid
 flowchart TD
     A[StructuredOutputValidationAdvisor: attempt 1] --> B[ToolCallingAdvisor]
-    B --> C[Model → tool ghi → model]
-    C --> D{Final output đúng schema?}
-    D -- Có --> F[Hoàn tất]
-    D -- Không --> E[Validation retry: attempt 2]
+    B --> C[Model → write tool → model]
+    C --> D{Final output valid schema?}
+    D -- Yes --> F[Done]
+    D -- No --> E[Validation retry: attempt 2]
     E --> B
 ```
 
-Với tool đọc, điều này thường làm tăng latency/chi phí. Với tool ghi, nếu action đã commit nhưng final answer không đúng format, validation retry có thể làm **tạo lại action**. Không sửa bằng cách chỉ tăng số attempts hoặc bắt model nói “đã hoàn thành” một cách chắc chắn.
+For read tools, this mostly increases latency and cost. For write tools, if an action already committed while the final answer failed formatting, a validation retry can **re-create the action**. Do not fix this by simply bumping attempt counts or telling the model to "sound confident it completed."
 
-Spring AI sắp advisor theo `getOrder()`: giá trị nhỏ hơn nằm ở **ngoài**; lớn hơn ở **trong** vòng. `ToolCallingAdvisor.DEFAULT_ORDER` là `Ordered.HIGHEST_PRECEDENCE + 300`. Khi troubleshooting, phải vẽ thứ tự advisor thực tế: retry, output validation, memory, RAG, metrics và custom tool advisor.
+Spring AI orders advisors by `getOrder()`: lower values run **outside**; higher values run **inside** the loop. `ToolCallingAdvisor.DEFAULT_ORDER` is `Ordered.HIGHEST_PRECEDENCE + 300`. When troubleshooting, map out the real advisor order: retry, output validation, memory, RAG, metrics, and custom tool advisors.
 
-Biện pháp an toàn:
+Safeguards:
 
-1. Không retry toàn turn chứa side effect khi chưa có idempotency.
-2. Phân tách **prepare/validate/preview** và **execute**.
-3. Nếu chỉ lỗi cấu trúc output, tạo lại **phần diễn giải** từ dữ liệu receipt đã có, không chạy lại tool ghi.
-4. Nếu vẫn dùng recursive output validation, giới hạn attempts và test rằng một businessActionId chỉ có một commit.
+1. Never retry an entire turn containing side effects without idempotency.
+2. Separate **prepare/validate/preview** from **execute**.
+3. If only output formatting failed, re-render the **presentation** from the existing receipt rather than re-running the write tool.
+4. If keeping recursive output validation, bound attempts and test that one `businessActionId` produces only one commit.
 
-## 8. Tool trả lỗi cho model: nguyên nhân vòng retry ngữ nghĩa
+## 8. Tool Returning Errors to the Model: The Source of Semantic Retry Loops
 
-Theo tài liệu Spring AI 2.1, `DefaultToolExecutionExceptionProcessor` có thể đưa thông điệp của `RuntimeException` về model như tool result khi `spring.ai.tools.throw-exception-on-error=false` (mặc định). Model nhìn thấy lỗi có thể thử cùng tool lần nữa để “tự sửa”.
+Per Spring AI 2.1 documentation, `DefaultToolExecutionExceptionProcessor` can return a `RuntimeException` message to the model as a tool result when `spring.ai.tools.throw-exception-on-error=false` (the default). Seeing an error, the model may try calling the same tool again to "self-correct."
 
-Ví dụ luồng:
+Example flow:
 
 ```text
 Round 1: model → getOrderStatus(orderId="ORD-742")
@@ -235,29 +235,29 @@ Round 3: model → getOrderStatus(orderId="ORD-742")
 ...
 ```
 
-Trong ví dụ, sự lặp có thể là phản ứng **hợp lý theo thông điệp lỗi**, nhưng không phù hợp với ngân sách. Một lỗi xác thực hoặc nghiệp vụ không thể tự sửa bằng retry lại càng không nên được biểu diễn như một lỗi transient.
+In this example, repeating may be a **logical reaction to the error message**, yet unsustainable for budgets. Validation or business errors that retrying cannot fix should never be phrased like transient errors.
 
-| Loại lỗi | Có nên retry tool? | Cách thông báo |
+| Error Type | Should Tool Retry? | How to Report |
 | --- | --- | --- |
-| `VALIDATION_ERROR` | Thường không, trừ khi model có thể sửa arguments mà không đoán | Nêu field hợp lệ và giới hạn |
-| `NOT_FOUND` cho ID xác định | Không dò ID khác nếu không được phép | Không tìm thấy/không được xác minh |
-| `ACCESS_DENIED` | **Không** | Dừng truy cập, không lộ resource tồn tại |
-| `RATE_LIMITED` | Có thể retry có backoff ở một tầng có ngân sách | Nêu tạm thời quá tải và giới hạn |
-| `TIMEOUT` của tool chỉ đọc | Có thể retry có giới hạn | Dùng mã lỗi ổn định |
-| `TIMEOUT` của tool ghi | **Không retry mù** vì commit có thể đã xảy ra | Trạng thái chưa rõ, tra receipt bằng action ID |
-| `INTERNAL_ERROR` không xác định | Chỉ retry nếu đã phân loại transient | Không gửi stack trace/raw secrets tới model |
+| `VALIDATION_ERROR` | Usually no, unless model can fix arguments without guessing | State valid fields and constraints |
+| `NOT_FOUND` for a specific ID | Do not probe other IDs unless authorized | Not found / unverified |
+| `ACCESS_DENIED` | **No** | Stop access; do not leak resource existence |
+| `RATE_LIMITED` | May retry with backoff in one budgeted layer | Indicate temporary overload and limits |
+| `TIMEOUT` on read-only tool | May retry within bounds | Use stable error code |
+| `TIMEOUT` on write tool | **Do not blindly retry** since commit may have occurred | Unknown status; check receipt by action ID |
+| Unclassified `INTERNAL_ERROR` | Retry only if classified transient | Never expose stack traces/raw secrets to model |
 
-Để chuyển mọi tool exception ra application, Spring AI có thuộc tính:
+To propagate tool exceptions out to the application, Spring AI offers:
 
 ```properties
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-Điều này **không tự động giải quyết retry**, vì outer handler vẫn có thể retry cả ChatClient. Hãy xác định exception classification và retry owner ở đúng tầng. Với custom `ToolCallback`, dùng `ToolExecutionException` và `ToolExecutionExceptionProcessor` theo contract phiên bản đang dùng; không lộ lỗi nội bộ vào tool response.
+This **does not automatically eliminate retries**, because an outer handler may still retry the whole `ChatClient` call. Define exception classification and retry ownership at the proper layer. For custom `ToolCallback` implementations, follow your version's `ToolExecutionException` and `ToolExecutionExceptionProcessor` contracts; never leak internal errors into tool responses.
 
-## 9. Thiếu hoặc hỏng tool history khiến model “không biết đã làm”
+## 9. Missing or Corrupted Tool History Makes the Model "Forget It Already Ran"
 
-Sau khi một tool được thực thi, round kế phải nhận đủ chuỗi:
+After a tool executes, the next round must receive the complete sequence:
 
 ```text
 UserMessage
@@ -266,44 +266,44 @@ ToolResponseMessage(responses=[result-of-call-1])
 AssistantMessage(final / next tool call)
 ```
 
-Nếu custom advisor hoặc manual orchestration bỏ mất `ToolResponseMessage`, model có thể lặp tool vì không thấy kết quả. Ngược lại, duplicate memory writes có thể khiến model “nhìn” lịch sử không nhất quán và sinh thêm tool calls.
+If a custom advisor or manual orchestration drops `ToolResponseMessage`, the model may repeat the tool because it never sees the result. Conversely, duplicate memory writes can make the model see inconsistent history and emit extra tool calls.
 
-Trong Spring AI 2.1.0:
+In Spring AI 2.1.0:
 
-- `ToolCallingAdvisor` mặc định tự giữ **history của các rounds trong một turn**.
-- Memory advisor **ngoài** tool loop thường chỉ thấy request ban đầu và final response.
-- Memory advisor **trong** loop có thể giữ per-round messages; khi đó phải tránh cả memory và ToolCallingAdvisor cùng tự quản lý lịch sử.
-- Với auto-registered ToolCallingAdvisor, Spring AI có cơ chế phát hiện `MemoryAdvisor` bên trong và điều chỉnh internal history; nếu tự tạo advisor thì có thể dùng `disableInternalConversationHistory()` theo hướng dẫn.
-- Spring AI 2.1 khuyến nghị **Session Memory** thay cho `MessageChatMemoryAdvisor`/`ChatMemory` cũ đang deprecated.
+- `ToolCallingAdvisor` by default manages **the history of rounds within a single turn**.
+- Memory advisors **outside** the tool loop usually see only the initial request and final response.
+- Memory advisors **inside** the loop may record per-round messages; avoid having both memory and `ToolCallingAdvisor` manage history simultaneously.
+- With auto-registered `ToolCallingAdvisor`, Spring AI detects an inner `MemoryAdvisor` and adjusts internal history; if constructing the advisor manually, you can call `disableInternalConversationHistory()` per the guide.
+- Spring AI 2.1 recommends **Session Memory** instead of the deprecated legacy `MessageChatMemoryAdvisor`/`ChatMemory`.
 
-**Không tự xóa một assistant tool call mà giữ riêng tool response**, hoặc gắn kết quả cho ID khác. Ngoài việc gây lặp, transcript sai có thể bị model provider từ chối.
+**Never delete an assistant tool call while keeping only the tool response**, or attach a result to a different ID. Beyond causing loops, invalid transcripts can be rejected by model providers.
 
-Kiểm tra khi nghi memory gây lỗi: log một bản **tối thiểu và đã redacted** gồm message role, tool-call ID, tool name, tool-result code, thứ tự và round index. Không ghi raw prompt, tokens, PII hay toàn bộ tool payload khi chưa có quyền.
+When suspecting memory bugs, log a **minimal redacted summary** with message role, tool-call ID, tool name, tool-result code, sequence order, and round index. Never log raw prompts, tokens, PII, or full tool payloads without authorization.
 
-## 10. Streaming: subscribe lại có thể chạy lại toàn chuỗi
+## 10. Streaming: Subscribing Twice Can Re-Run the Entire Chain
 
-Trong Reactor, một `Flux`/`Mono` lạnh (cold publisher) thường bắt đầu công việc khi có subscriber. Nếu ứng dụng tạo một luồng từ `ChatClient.stream()` rồi gọi `subscribe()` hai lần, có thể có **hai model requests và hai vòng tool execution**, dù lập trình viên chỉ tạo một biến publisher.
+In Reactor, a cold `Flux`/`Mono` typically begins work per subscription. If an application builds a stream from `ChatClient.stream()` and calls `subscribe()` twice, it can trigger **two model requests and two tool execution rounds**, even though the developer created only one publisher variable.
 
-Ví dụ **phản mẫu**, không nên áp dụng với tool có side effect:
+**Anti-pattern** example—never use this with tools that have side effects:
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> answer = chatClient.prompt()
-        .user("Đơn ORD-742 có thể hủy không?")
+        .user("Can order ORD-742 be cancelled?")
         .tools(orderTools)
         .stream()
         .content();
 
-answer.subscribe(uiSink::send);       // Subscription A
-answer.subscribe(metricsSink::accept); // Subscription B: có thể chạy lại toàn luồng
+answer.subscribe(uiSink::send);        // Subscription A
+answer.subscribe(metricsSink::accept); // Subscription B: can re-run entire stream
 ```
 
-Giải pháp dễ kiểm soát hơn: **một subscription** và quan sát trong chính pipeline đó:
+A more controllable approach: **single subscription** observing within the same pipeline:
 
 ```java
 Flux<String> answer = chatClient.prompt()
-        .user("Đơn ORD-742 có thể hủy không?")
+        .user("Can order ORD-742 be cancelled?")
         .tools(orderTools)
         .stream()
         .content()
@@ -311,14 +311,14 @@ Flux<String> answer = chatClient.prompt()
         .doOnError(error -> metricsSink.recordFailure(classify(error)))
         .doFinally(signal -> metricsSink.recordTerminalSignal(signal));
 
-return answer; // WebFlux framework giữ quyền subscribe một lần để trả response.
+return answer; // WebFlux framework subscribes once to write the HTTP response.
 ```
 
-`metricsSink` và `classify(...)` là thành phần do ứng dụng định nghĩa. Callback của `doOnNext` phải nhanh và không block event loop; xuất audit sang queue/scheduler có giới hạn khi cần. Nếu một response cần nhiều subscribers, phải thiết kế rõ multicast/cache cùng ranh giới actor/tenant, cancellation và retention; không thêm `.cache()` vô điều kiện lên kết quả chứa PII hoặc side effect.
+`metricsSink` and `classify(...)` are application-defined components. `doOnNext` callbacks must be fast and non-blocking on the event loop; offload audits to a bounded queue/scheduler when needed. If a response truly needs multiple subscribers, design explicit multicast/caching with actor/tenant boundaries, cancellation, and retention; never slap `.cache()` unconditionally onto streams containing PII or side effects.
 
-### Retry ở Reactor có thể tái subscription
+### Reactor Retry Can Resubscribe
 
-Một đoạn:
+A snippet like:
 
 ```java
 Flux<String> retried = answer.retryWhen(
@@ -326,13 +326,13 @@ Flux<String> retried = answer.retryWhen(
                 2, java.time.Duration.ofMillis(200)));
 ```
 
-có thể **đăng ký lại toàn bộ publisher**, từ đó gọi lại model và các callbacks trước lỗi. Đó không phải retry riêng một HTTP GET vô hại. Với workflow chứa tool ghi, không bao `retryWhen(...)` quanh nguyên `ChatClient.stream()` nếu chưa có idempotency và phân loại lỗi rõ.
+can **resubscribe to the entire publisher**, re-invoking the model and callbacks that ran before the error. It is not merely retrying one harmless HTTP GET. For workflows with write tools, never wrap `ChatClient.stream()` in `retryWhen(...)` without idempotency and clear error classification.
 
-**Streaming tool-call arguments:** một số provider gửi JSON arguments dưới dạng nhiều delta/partial chunks. Partial chunk **không phải** một tool call hoàn chỉnh; `ToolCallingManager` chỉ thực thi khi có tool call hoàn chỉnh. Nếu tự viết stream loop, không gọi callback với từng delta rồi lại gọi khi aggregate xong, vì điều đó tạo duplicate từ chính application code.
+**Streaming tool-call arguments:** some providers send JSON arguments as multiple delta/partial chunks. A partial chunk **is not** a complete tool call; `ToolCallingManager` executes only once a complete tool call arrives. If writing a custom stream loop, never execute a callback on each delta and then again after aggregation, as that creates duplicates in your own application code.
 
-## 11. Retry ở HTTP/SDK: không thể biết timeout có nghĩa là thất bại
+## 11. HTTP/SDK Retries: A Timeout Does Not Prove Failure
 
-Với công cụ chỉ đọc, retry GET sau lỗi mạng tạm thời có thể hợp lý. Với hành động ghi, timeout chỉ nói client **chưa nhận được response**, không chứng minh server chưa commit.
+For read-only tools, retrying a GET after a transient network error may be reasonable. For write actions, a timeout only tells the client **no response arrived**, not that the server failed to commit.
 
 ```mermaid
 sequenceDiagram
@@ -341,51 +341,51 @@ sequenceDiagram
     participant D as Ledger
 
     T->>G: refund(actionId=A, amount=50000)
-    G->>D: Ghi hoàn tiền A
+    G->>D: Record refund A
     D-->>G: COMMITTED
-    Note over G,T: Mất response / timeout
+    Note over G,T: Response lost / timeout
     T->>G: Retry refund(actionId=A, amount=50000)
-    G->>D: Kiểm tra actionId A
-    D-->>G: Đã COMMITTED, trả cùng receipt
-    G-->>T: Receipt của A, không hoàn thêm lần nữa
+    G->>D: Check actionId A
+    D-->>G: Already COMMITTED, return same receipt
+    G-->>T: Receipt for A, no second refund
 ```
 
-Nếu gateway không hỗ trợ idempotency hoặc tra cứu trạng thái theo action ID, **không tự động retry thao tác ghi** khi outcome chưa rõ. Dừng ở trạng thái `UNKNOWN`, đưa vào reconciliation queue và thông báo chưa thể xác minh. Dùng một refund ID do backend quản lý, không lấy tool-call ID làm khóa duy nhất.
+If the gateway does not support idempotency or status lookup by action ID, **do not auto-retry write operations** when the outcome is ambiguous. Stop in an `UNKNOWN` state, route to a reconciliation queue, and report that verification could not complete. Use a backend-managed refund ID, never the tool-call ID as the unique key.
 
-### Phân chia retry owner
+### Separating Retry Ownership
 
-| Tầng | Nên được retry? | Điều kiện |
+| Layer | Should Retry? | Conditions |
 | --- | --- | --- |
-| HTTP GET đọc dữ liệu | Có thể | Transient timeout/503/429, bounded backoff và deadline |
-| HTTP POST tạo side effect | Chỉ khi idempotent | Giữ **cùng** action ID, payload hash và business authority |
-| ToolCallback wrapper | Hạn chế | Không tự retry nếu HTTP client đã retry và không có lý do riêng |
-| ToolCallingAdvisor/model round | Để model quyết định bước kế | Không dùng làm retry transport vô hạn |
-| Whole ChatClient user turn | Tránh với tool ghi | Chỉ khi toàn workflow replay-safe |
-| Queue consumer | Có thể bị redeliver | Inbox deduplication theo event/business ID |
-| Recursive output validation | Có thể retry model output | Không chạy lại transaction đã commit |
+| Read-only HTTP GET | Possible | Transient timeout/503/429, bounded backoff and deadline |
+| Side-effect HTTP POST | Only if idempotent | Preserve the **same** action ID, payload hash, and business authority |
+| `ToolCallback` wrapper | Restricted | Do not retry if HTTP client already retries without a separate reason |
+| `ToolCallingAdvisor`/model round | Let model decide next step | Do not use as an unbounded transport retry |
+| Whole `ChatClient` user turn | Avoid for write tools | Only when the entire workflow is replay-safe |
+| Queue consumer | Redelivery can occur | Inbox deduplication by event/business ID |
+| Recursive output validation | May retry model formatting | Never re-run a committed transaction |
 
-Áp dụng nguyên tắc **một tầng sở hữu retry cho một loại lỗi**. Nếu Spring Retry `@Retryable` ở method tool đã retry, HTTP client lại có built-in retry, và outer workflow cũng retry, phải xác định tầng nào thực sự cần thiết; các tầng còn lại nên giới hạn hoặc tắt ở đường side effect.
+Follow the rule **one retry owner per failure category**. If Spring Retry `@Retryable` retries the tool method, the HTTP client has built-in retries, and an outer workflow also retries, decide which single layer owns it; constrain or disable the rest on side-effect paths.
 
-## 12. Idempotency: bảo vệ commit trùng, không phải chỉ “đếm đủ lần”
+## 12. Idempotency: Guarding Against Duplicate Commits, Not Merely "Counting Calls"
 
-Một token idempotency có giá trị khi **cùng business action** được yêu cầu lại từ các đường khác nhau. Thiết kế an toàn cần:
+An idempotency token protects when the **same business action** is requested again across different paths. Safe design requires:
 
-1. **Khóa từ backend:** tạo một `businessActionId` cho hành động cụ thể, ổn định qua outer retry, model retry và queue redelivery; không tin ID do model tự tạo.
-2. **Scope rõ:** ít nhất actor/tenant, tool action, resource và phiên bản nghiệp vụ; có thể kết hợp request payload hash.
-3. **Atomic claim:** hai callers đồng thời không cùng “nhìn thấy chưa có” rồi cùng chạy. Dùng unique constraint/transaction/conditional write thích hợp.
-4. **Result replay:** nếu action đã `SUCCEEDED`, trả lại **receipt cũ**, không chạy lại.
-5. **In-flight state:** nếu action đang `RUNNING`, chờ/tra cứu hoặc trả trạng thái rõ; không tạo lệnh thứ hai.
-6. **Unknown outcome:** nếu downstream có thể đã commit nhưng response mất, reconciliation theo action ID trước khi retry.
-7. **Payload mismatch:** cùng action ID với amount/recipient khác phải từ chối, không “sửa” ID để retry.
+1. **Backend-owned key:** generate a `businessActionId` for the specific action, stable across outer retries, model retries, and queue redelivery; never trust an ID invented by the model.
+2. **Clear scope:** at least actor/tenant, tool action, resource, and business version; optionally combined with a request payload hash.
+3. **Atomic claim:** two concurrent callers must not both "see it absent" and execute together. Use an appropriate unique constraint, transaction, or conditional write.
+4. **Result replay:** if the action is already `SUCCEEDED`, return the **existing receipt** without re-executing.
+5. **In-flight state:** if the action is `RUNNING`, wait/poll or return clear status; never launch a second command.
+6. **Unknown outcome:** if downstream may have committed before a lost response, reconcile by action ID before retrying.
+7. **Payload mismatch:** the same action ID with a different amount or recipient must be rejected—never "mutate" the ID to retry.
 
-Một abstraction của ứng dụng:
+An application abstraction:
 
 ```java
 import java.util.function.Supplier;
 
 public interface IdempotentActionStore {
 
-    // Impl phải atomic và bền vững; unit fake không chứng minh tính atomic.
+    // Implementation must be atomic and durable; unit fakes do not prove atomicity.
     <T> T executeOnce(
             String tenantId,
             String businessActionId,
@@ -394,7 +394,7 @@ public interface IdempotentActionStore {
 }
 ```
 
-Ví dụ service có quyền và idempotency:
+Example service combining authorization and idempotency:
 
 ```java
 import java.math.BigDecimal;
@@ -417,7 +417,7 @@ public final class RefundService {
     public RefundReceipt executeApprovedRefund(
             AuthenticatedActor actor,
             ApprovedRefund approved) {
-        // Kiểm tra actor, quyền trên đơn, approval và trạng thái mới nhất.
+        // Verify actor, order permissions, approval, and latest state.
         authorization.check(actor, approved);
 
         String fingerprint = approved.orderId() + "|"
@@ -437,13 +437,13 @@ public final class RefundService {
 }
 ```
 
-`RefundAuthorization`, `ApprovedRefund`, `PaymentPort`, `RefundReceipt` và `AuthenticatedActor` là kiểu ứng dụng tự định nghĩa. `ApprovedRefund` phải được lưu/đối chiếu ở backend sau human confirmation, không chỉ là arguments do model sinh. Việc dùng `executeOnce(...)` trong ví dụ **không tự bảo đảm exactly-once** khi process crash giữa call tới payment và ghi receipt; cần gateway idempotency hoặc transaction/outbox/reconciliation phù hợp.
+`RefundAuthorization`, `ApprovedRefund`, `PaymentPort`, `RefundReceipt`, and `AuthenticatedActor` are application-defined types. `ApprovedRefund` must be persisted/verified on the backend after human confirmation, not taken straight from model-generated arguments. Calling `executeOnce(...)` in this snippet **does not guarantee exactly-once** if the process crashes between the payment call and persisting the receipt; you need gateway idempotency or transaction/outbox/reconciliation patterns.
 
-Nếu hai yêu cầu có cùng ID nhưng fingerprint khác, kho idempotency phải từ chối với lỗi ổn định. Nếu quyền đã bị thu hồi sau khi approval được lưu, service phải kiểm tra lại trước khi thực hiện; idempotency không thay thế authorization.
+If two requests share an ID with different fingerprints, the idempotency store must reject with a stable error. If permissions were revoked after approval was stored, the service must re-check before execution; idempotency never replaces authorization.
 
-## 13. Giới hạn ToolCallingManager để dừng loop ngoài kiểm soát
+## 13. Limit `ToolCallingManager` to Stop Runaway Loops
 
-Spring AI 2.1.0 giới hạn số tool calls trong **một user turn** qua `ToolCallingManager`. Mặc định của `DefaultToolCallingManager` là **40 lần/công cụ** và **150 lần tổng cộng/turn**, theo tài liệu 2.1.0. Có thể đặt thấp hơn theo nghiệp vụ.
+Spring AI 2.1.0 bounds tool calls within **a single user turn** via `ToolCallingManager`. Defaults on `DefaultToolCallingManager` are **40 calls per tool** and **150 total calls per turn**, per the 2.1.0 documentation. You can set lower limits per business needs.
 
 ```java
 import org.springframework.ai.model.tool.ToolCallLimitBehavior;
@@ -458,7 +458,7 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Hoặc với Spring Boot:
+Or with Spring Boot:
 
 ```properties
 spring.ai.tools.limits.max-calls-per-tool-default=8
@@ -468,45 +468,45 @@ spring.ai.tools.limits.max-total-tool-calls=20
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ```
 
-Giới hạn trên là **call-count limits**, không phải model-round limits, HTTP retry limits, deadline hay giới hạn số commit. Lỗi từ HTTP retries trong một callback vẫn có thể tạo nhiều downstream attempts dù manager chỉ đếm **một** tool invocation.
+These limits are **call-count limits**, not model-round limits, HTTP retry limits, deadlines, or commit caps. HTTP retries inside a single callback can still produce multiple downstream attempts while the manager counts only **one** tool invocation.
 
-### THROW hay RETURN_ERROR_RESPONSE?
+### `THROW` or `RETURN_ERROR_RESPONSE`?
 
-| Cấu hình | Hành vi | Khi cân nhắc |
+| Setting | Behavior | When to Consider |
 | --- | --- | --- |
-| `THROW` | Manager ném `ToolCallLimitExceededException`, advisor tạo response cuối về limit; manual caller tự xử lý | Muốn **dừng chắc** đường auto-loop khi vượt budget |
-| `RETURN_ERROR_RESPONSE` | Bỏ call vượt giới hạn, trả error tool result cho model | Muốn model giải thích thất bại; cần giới hạn model rounds/deadline thêm |
+| `THROW` | Manager throws `ToolCallLimitExceededException`; advisor returns final limit message; manual caller handles directly | Need a **hard stop** on auto-loops when exceeding budget |
+| `RETURN_ERROR_RESPONSE` | Skips over-limit calls, returns error tool result to the model | Want the model to explain the failure; also bound model rounds and deadlines |
 
-Với `RETURN_ERROR_RESPONSE`, model có thể tiếp tục đề nghị cùng tool vì nó vẫn nhận lỗi như một tool result; không xem đây là biện pháp tự kết thúc mọi loại loop. Khi xác định sự cố loop lặp ở sản xuất, thường nên ưu tiên `THROW`/fail-safe và một final error rõ thay vì để model thử vô hạn.
+With `RETURN_ERROR_RESPONSE`, the model can keep proposing the same tool because it receives the failure as a tool result; do not treat it as an automatic terminator for every loop type. When mitigating runaway loops in production, prefer `THROW`/fail-safe and a clear final error rather than letting the model retry indefinitely.
 
-Mặc dù một action tool đã bị chặn bởi call limit, action khác trong batch có thể đã thành công trước khi lỗi xảy ra; Spring AI giữ metadata các tool responses từng thành công. Không giả định toàn batch được rollback nếu một call vượt hạn mức. Với nhiều tool calls trong một response, cần transaction policy riêng cho tác động liên quan.
+Even when one action is blocked by a call limit, earlier calls in the same batch may already have succeeded before the error; Spring AI preserves metadata for completed tool responses. Never assume an entire batch rolls back if one call hits a limit. For multi-call batches, enforce separate transaction policies for related mutations.
 
-## 14. Budget đa tầng: stop condition không chỉ là số tool calls
+## 14. Multi-Layer Budgets: Stop Conditions Beyond Tool Call Counts
 
-Một chiến lược dừng bền vững nên có nhiều giới hạn:
+A resilient stopping strategy layers multiple bounds:
 
-| Budget | Ví dụ chính sách | Ai thực thi |
+| Budget | Example Policy | Enforced By |
 | --- | --- | --- |
-| Tool calls/turn | Không quá 20, tool ghi tối đa 1 | `ToolCallingManager` |
-| Model rounds/turn | Ví dụ tối đa 6 | Custom advisor/orchestrator |
-| Tổng thời gian | Ví dụ deadline 12 giây | Request orchestration/timeout |
-| Downstream HTTP attempts | Ví dụ đọc tối đa 2–3, ghi 1 nếu không có idempotency | HTTP client/service adapter |
-| Output/result size | Tối đa số bản ghi, KB hoặc token | Tool result converter/service |
-| Token budget | Giới hạn tokens/cost theo workflow | App telemetry/budget guard |
+| Tool calls/turn | At most 20; write tools at most 1 | `ToolCallingManager` |
+| Model rounds/turn | E.g., maximum 6 | Custom advisor/orchestrator |
+| Total duration | E.g., 12-second deadline | Request orchestration/timeout |
+| Downstream HTTP attempts | E.g., reads up to 2–3; writes 1 without idempotency | HTTP client/service adapter |
+| Output/result size | Cap record count, KB, or tokens | Tool result converter/service |
+| Token budget | Workflow token/cost cap | App telemetry/budget guard |
 | Queue deliveries | Max attempts + DLQ | Messaging infrastructure |
-| Confirmation | Không execute trước approval | Tool-call confirmation + backend service |
+| Confirmation | No execution before approval | Tool-call confirmation + backend service |
 
-Các con số chỉ **minh họa**. Budget cho tool ghi tài chính khác với tool đọc tìm kiếm. Khi chạm một giới hạn, trả trạng thái `STOPPED_LIMIT` hoặc `REVIEW_REQUIRED` có thể quan sát được; không lặng lẽ gọi model lần nữa với cùng dữ liệu lỗi.
+These numbers are **illustrative only**. Budgets for financial write tools differ from read-only search tools. When hitting a limit, return an observable `STOPPED_LIMIT` or `REVIEW_REQUIRED` state; never silently invoke the model again with the same failed payload.
 
-**Deadline không làm rollback commit.** Nếu một request bị timeout sau khi payment gateway đã nhận hành động, việc cancel model stream hoặc HTTP request không có nghĩa remote side effect đã bị hủy. Dùng action receipt và reconciliation để xác định kết quả thật.
+**A deadline does not roll back commits.** If a request times out after a payment gateway accepted an action, cancelling the model stream or HTTP request does not undo the remote side effect. Use action receipts and reconciliation to establish ground truth.
 
-## 15. Điều kiện kết thúc: return-direct, confirmation và eligibility checker
+## 15. Termination Conditions: Return-Direct, Confirmation, and Eligibility Checker
 
-Không phải lúc nào model cũng cần nhận lại kết quả tool và sinh thêm một câu trả lời. Spring AI 2.1.0 có một số điều kiện kết thúc/gián đoạn được xác định rõ:
+Not every turn needs the model to receive the tool result and generate another reply. Spring AI 2.1.0 provides explicit stop and pause conditions:
 
-### Return-direct
+### Return-Direct
 
-Khi `ToolMetadata.returnDirect=true`, tool result có thể được trả về caller mà không gửi thêm model round. Với method tool:
+When `ToolMetadata.returnDirect=true`, the tool result can be returned straight to the caller without another model round. With a method tool:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -514,7 +514,7 @@ import org.springframework.ai.tool.annotation.Tool;
 class OrderReceiptTools {
 
     @Tool(
-        description = "Trả biên nhận của một giao dịch đã xác minh",
+        description = "Return the receipt for a verified transaction",
         returnDirect = true)
     String getVerifiedReceipt(String actionId) {
         return receiptService.renderAuthorizedReceipt(actionId);
@@ -522,24 +522,24 @@ class OrderReceiptTools {
 }
 ```
 
-`receiptService` phải kiểm tra quyền và định dạng output an toàn. Chỉ dùng return-direct khi **kết quả tool đã là câu trả lời cuối**; không dùng cho tool cần tổng hợp hoặc tham chiếu thêm nhiều kết quả. Nếu model trả **nhiều tool calls trong một response**, return-direct chỉ được áp dụng khi **mọi tool trong batch đều được đánh dấu returnDirect**. Nó không chặn việc model gọi cùng action nhiều lần ở các lượt khác hoặc HTTP client retry.
+`receiptService` must check permissions and format output safely. Use return-direct only when **the tool output is already the final answer**; avoid it for tools requiring synthesis or cross-referencing multiple results. When the model returns **multiple tool calls in one response**, return-direct applies only when **every tool in the batch is marked `returnDirect`**. It does not prevent the model from calling the same action across later turns or HTTP client retries.
 
 ### Confirmation
 
-Spring AI 2.1.0 hỗ trợ `@Tool(requiresConfirmation = true)` và `ToolCallConfirmationPolicy` của `ToolCallingManager`. Nếu **bất kỳ call** trong một batch yêu cầu duyệt, framework **tạm dừng cả batch trước khi thực thi**, trả paused reply để ứng dụng xin quyết định. Vì vậy, đây là một cơ chế chặn hành động trước side effect, không phải bằng chứng workflow đã hoàn tất.
+Spring AI 2.1.0 supports `@Tool(requiresConfirmation = true)` and `ToolCallConfirmationPolicy` on `ToolCallingManager`. If **any call** in a batch requires approval, the framework **pauses the entire batch before executing**, returning a paused reply so the application can gather a decision. Thus it is a pre-execution gate before side effects, not evidence that the workflow finished.
 
-Ứng dụng cần:
+The application must:
 
-- Lưu paused reply và prompt trong server-side state có phiên bản, ràng buộc actor/tenant.
-- Khi resume, có decision cho từng call; chống replay của cùng approval.
-- Dùng manager tương ứng để thực thi và gửi kết quả về model.
-- Bảo vệ mỗi action bằng idempotency ở service, vì retry API resume hoặc crash vẫn có thể xảy ra.
+- Persist the paused reply and prompt in versioned server-side state bound to actor/tenant.
+- On resume, supply per-call decisions and prevent replay of the same approval.
+- Use the corresponding manager to execute and feed results back to the model.
+- Protect each action with service-level idempotency, since resume API retries or crashes can still happen.
 
-Đừng nhầm `returnDirect`, `requiresConfirmation` và `tool-call limit`: một cái trả tool result trực tiếp, một cái tạm dừng để duyệt, một cái giới hạn số lần thực thi.
+Do not confuse `returnDirect`, `requiresConfirmation`, and `tool-call limit`: one returns the tool output directly, one pauses for approval, and one caps execution counts.
 
-### ToolExecutionEligibilityChecker
+### `ToolExecutionEligibilityChecker`
 
-`ToolCallingAdvisor` có `ToolExecutionEligibilityChecker`: mặc định kiểm tra response có tool calls hay không. Đây là hook quyết định **có tiếp tục vòng tool hay không**, không phải một retry policy cho HTTP timeout.
+`ToolCallingAdvisor` includes `ToolExecutionEligibilityChecker`, which by default checks whether the response has tool calls. This hook decides **whether to continue the tool loop**, not a retry policy for HTTP timeouts.
 
 ```java
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
@@ -550,13 +550,13 @@ var advisor = ToolCallingAdvisor.builder()
         .build();
 ```
 
-Đây là hành vi mặc định được viết ra để minh họa. Nếu model/provider trả metadata đặc biệt hoặc custom orchestrator muốn thay đổi điều kiện, phải test rằng callback **không bị bỏ qua** hoặc chạy khi response thực tế không hợp lệ. Tắt eligibility để “hết lặp” có thể khiến người dùng không nhận được dữ liệu cần thiết và che giấu lỗi gốc.
+This writes out the default behavior for illustration. If a model/provider returns special metadata or a custom orchestrator alters the condition, test that callbacks **are neither skipped** nor run on invalid responses. Disabling eligibility to "stop loops" can deprive users of required data and mask the root cause.
 
-## 16. Quan sát đúng vị trí của ToolCallingAdvisor
+## 16. Observe at the Right Position Relative to `ToolCallingAdvisor`
 
-Một inner advisor có thể quan sát **mỗi model round**, trong khi outer advisor thường chỉ thấy một request ban đầu và response cuối. Với Spring AI, advisor chạy theo order: `ToolCallingAdvisor.DEFAULT_ORDER` là `Ordered.HIGHEST_PRECEDENCE + 300`; advisor có order lớn hơn như `+400` nằm **trong** vòng tool.
+An inner advisor observes **each model round**, whereas an outer advisor generally sees only the initial request and final response. In Spring AI, advisors run in order: `ToolCallingAdvisor.DEFAULT_ORDER` is `Ordered.HIGHEST_PRECEDENCE + 300`; an advisor with a higher order value like `+400` sits **inside** the tool loop.
 
-Ví dụ một observer tối giản chỉ cho đường blocking:
+Minimal blocking-path observer example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -595,56 +595,56 @@ final class RoundCountAdvisor implements CallAdvisor {
 }
 ```
 
-`SafeLoopMetrics` là abstraction do ứng dụng viết; nó chỉ nhận metadata đã lọc. Observer trên **đếm model rounds**, không đếm HTTP attempts hoặc downstream commits. Muốn đo callback, dùng Micrometer tool observations hoặc decorator tại `ToolCallback`; Spring AI có observation `spring.ai.tool` cho tool execution. Với streaming, implement thêm `StreamAdvisor` đúng API, đừng coi mỗi chunk là một model round.
+`SafeLoopMetrics` is an application-written abstraction receiving only sanitized metadata. This observer **counts model rounds**, not HTTP attempts or downstream commits. To measure callbacks, use Micrometer tool observations or a decorator around `ToolCallback`; Spring AI emits `spring.ai.tool` for tool execution. For streaming, implement `StreamAdvisor` per the API rather than counting each chunk as a model round.
 
-**Bảo vệ dữ liệu:** tránh log raw arguments/result chứa thông tin cá nhân, mã giao dịch, thẻ thanh toán hoặc access token. Có thể ghi hashed request fingerprint, tool name, error code, duration và IDs để phân tích retry. Nếu log cần phục vụ forensic, áp dụng masking và retention có phân quyền.
+**Data protection:** avoid logging raw arguments or results containing personal data, transaction IDs, payment cards, or access tokens. Log hashed request fingerprints, tool names, error codes, durations, and IDs to analyze retries. If forensic logs are needed, apply masking and access-controlled retention.
 
-### Tách intent, execution và commit
+### Separate Intent, Execution, and Commit
 
-| Event | Mốc | Không nên suy ra |
+| Event | Milestone | Do Not Infer |
 | --- | --- | --- |
-| `TOOL_PROPOSED` | Model trả tool call | Tool đã được chạy |
-| `TOOL_DISPATCHED` | Manager bắt đầu callback | Service đã commit |
-| `HTTP_ATTEMPTED` | Client gửi request | Gateway đã nhận hoặc chưa |
-| `TOOL_RESPONSE_CREATED` | Callback trả string/exception | Transaction thành công |
-| `BUSINESS_COMMITTED` | Dữ liệu có receipt/commit xác thực | UI đã nhận response |
-| `RESPONSE_DELIVERED` | Caller nhận được response | Không có retry khác ở bên ngoài |
+| `TOOL_PROPOSED` | Model returned tool call | Tool already executed |
+| `TOOL_DISPATCHED` | Manager started callback | Service already committed |
+| `HTTP_ATTEMPTED` | Client sent request | Gateway received or missed it |
+| `TOOL_RESPONSE_CREATED` | Callback returned string/exception | Transaction succeeded |
+| `BUSINESS_COMMITTED` | Data has verified receipt/commit | UI already received response |
+| `RESPONSE_DELIVERED` | Caller received response | No outer retry happened |
 
-Trường hợp “model chỉ đề nghị hai lần” khác hoàn toàn trường hợp “hai biên nhận được commit”; báo cáo sự cố nên thể hiện cả hai số liệu.
+"The model proposed twice" is completely different from "two receipts were committed"; incident reports should track both counts.
 
-## 17. Điều tra tầng ngoài: API retry, scheduler và queue redelivery
+## 17. Investigate Outer Layers: API Retries, Schedulers, and Queue Redelivery
 
-Ngay cả khi Spring AI tool loop hoạt động đúng, một controller, API gateway, job scheduler hoặc message broker có thể làm gọi lại nguyên ChatClient request.
+Even when the Spring AI tool loop works cleanly, a controller, API gateway, job scheduler, or message broker can re-invoke the entire `ChatClient` request.
 
-Các ví dụ:
+Examples:
 
-- Frontend double-click hoặc gửi lại POST khi chưa nhận response; nếu backend không có request ID, tạo **hai turns** khác nhau.
-- API gateway retry một request sau 502/504; request cũ có thể vẫn đang chạy và đã execute tool.
-- Spring Retry `@Retryable` đặt quanh service gọi `ChatClient`; mỗi retry gọi lại toàn tool loop.
-- Scheduled job chạy đồng thời trên hai replicas nếu lock không đủ chặt.
-- Kafka/RabbitMQ message redelivery do consumer chưa ack sau khi callback đã commit.
-- Một workflow engine retry task vì heartbeat/lease hết hạn trong khi worker cũ vẫn chạy.
+- Frontend double-click or re-submitting a POST before receiving a response; without a backend request ID, this creates **two separate turns**.
+- API gateway retries a request after 502/504; the first request may still be running and already executed the tool.
+- Spring Retry `@Retryable` placed on the service calling `ChatClient`; every retry re-runs the full tool loop.
+- Scheduled job firing simultaneously across two replicas when locking is weak.
+- Kafka/RabbitMQ message redelivery because the consumer failed to ack after the callback already committed.
+- A workflow engine retries a task on lease/heartbeat expiration while the old worker is still running.
 
-Đối với request HTTP có side effect, ưu tiên một **client request key** hoặc **businessActionId** do backend xác minh. Với queue, nên có inbox deduplication theo event ID kết hợp idempotency của command. Không sửa lỗi bằng cách tắt redelivery/ack trước commit vì có thể làm mất giao dịch; thiết kế xử lý at-least-once bằng idempotency và cơ chế xác nhận phù hợp.
+For HTTP requests with side effects, prefer a backend-verified **client request key** or **`businessActionId`**. For queues, implement inbox deduplication by event ID paired with command idempotency. Never "fix" this by disabling redelivery or acking before commit, which risks losing transactions; design at-least-once handling with idempotency and verification.
 
-### Công việc đang chạy vẫn có thể commit sau timeout
+### In-Flight Work Can Still Commit After a Timeout
 
-Một lỗi hay gặp:
+A common race:
 
 ```text
-T0 API gateway gửi request A
-T1 Worker-1 gọi tool executeRefund(A)
-T2 Client hết timeout và gateway retry request A
-T3 Worker-2 gọi tool executeRefund(A) lần nữa
-T4 Worker-1 commit
-T5 Worker-2 commit nếu không có idempotency
+T0 API gateway sends request A
+T1 Worker-1 calls tool executeRefund(A)
+T2 Client times out and gateway retries request A
+T3 Worker-2 calls tool executeRefund(A) again
+T4 Worker-1 commits
+T5 Worker-2 commits if idempotency is missing
 ```
 
-Việc đặt timeout ngắn hơn không giải quyết nguyên nhân; nó còn có thể làm redelivery xảy ra thường xuyên hơn. Nếu service chưa hỗ trợ idempotency, tạm dừng đường thực thi side effect hoặc chuyển sang manual review khi outcome không rõ.
+Shortening timeouts does not fix this root cause; it can actually trigger redeliveries more often. If the downstream service does not yet support idempotency, halt the side-effect execution path or route ambiguous outcomes to manual review.
 
-## 18. Trường hợp nhiều tool calls trong cùng một model response
+## 18. Multiple Tool Calls Inside a Single Model Response
 
-Không được nhầm “batch có hai calls” với “retry hai lần”:
+Never confuse "a batch with two calls" with "retrying twice":
 
 ```json
 {
@@ -657,46 +657,46 @@ Không được nhầm “batch có hai calls” với “retry hai lần”:
 }
 ```
 
-Hai calls trên là hai hành động đọc **khác tài nguyên**, dù cùng tên tool. Nhưng nếu cả hai đều là `refundOrder(ORD-742, 50000)`, vấn đề không nằm ở số vòng: model đã đề nghị hai side effects giống nhau ngay **trong một batch**.
+These two calls are two read actions targeting **different resources**, even with the same tool name. However, if both were `refundOrder(ORD-742, 50000)`, the issue is not loop rounds: the model proposed two identical side effects **in the same batch**.
 
-Ứng dụng phải:
+The application must:
 
-1. Kiểm tra mọi call/arguments, không chỉ call đầu tiên.
-2. Không giả định batch được thực thi tuần tự hay song song; hành vi có thể phụ thuộc implementation/provider, và phép ghi có dependency cần điều phối rõ.
-3. Với tool ghi, dùng policy xác nhận, idempotency và kiểm tra trùng theo businessActionId trước commit.
-4. Nếu cần transaction nhiều bước, tổ chức một command/service workflow có thể kiểm soát thay vì cho model tạo batch các lệnh ghi phụ thuộc nhau.
-5. Giữ đúng `toolCallId` ↔ `ToolResponseMessage` cho mọi call, kể cả call bị từ chối.
+1. Validate every call and its arguments, not just the first call.
+2. Not assume batches run sequentially or in parallel; behavior can depend on implementation/provider, and dependent writes need explicit orchestration.
+3. For write tools, enforce confirmation policies, idempotency, and deduplication by `businessActionId` before committing.
+4. If a multi-step transaction is needed, wrap it in a controlled command/service workflow instead of letting the model batch dependent writes.
+5. Preserve exact `toolCallId` ↔ `ToolResponseMessage` pairs for every call, including rejected ones.
 
-Kết quả return-direct của một batch chỉ kết thúc vòng nếu mọi tool trong batch phù hợp. Với confirmation, một call yêu cầu phê duyệt có thể tạm dừng **cả batch** trước khi bất kỳ call nào chạy.
+Return-direct on a batch ends the loop only if every tool in the batch opts into it. With confirmation, one call requiring approval can pause the **entire batch** before any call runs.
 
-## 19. Ma trận kiểm thử tái hiện lỗi lặp
+## 19. Test Matrix for Reproducing Duplicate Execution Bugs
 
-Kiểm thử nên tách **model simulation**, **callback execution** và **downstream attempts** để phân biệt ba nguyên nhân. Dùng fake `ChatModel` phát responses xác định thay vì phụ thuộc model thật; dùng fake HTTP server hoặc mock `PaymentPort` để kiểm soát timeout sau/before commit.
+Tests should separate **model simulation**, **callback execution**, and **downstream attempts** to isolate the three causes. Use a fake `ChatModel` returning deterministic responses instead of a real LLM; use a fake HTTP server or mock `PaymentPort` to control timeouts before/after commit.
 
-| Kịch bản | Setup | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Một tool call, kết quả thành công | Model round 1 gọi tool, round 2 trả final | Callback chạy 1 lần |
-| Model đề nghị cùng tool ở round tiếp | Hai model responses có tool calls | Có 2 intentions; callback chỉ chạy theo policy/limits |
-| HTTP GET timeout lần đầu | Một toolCall ID, HTTP attempt 1 lỗi, 2 thành công | Một callback invocation, hai HTTP attempts |
-| HTTP POST timeout **sau commit** | Gateway ghi trước khi mất response | Retry cùng action ID chỉ có **một** business commit |
-| Outer validation advisor retry | Output final lần đầu sai schema | Phần format được retry; không thêm commit ghi |
-| Bị mất ToolResponse trong history | Fake loop cố tình bỏ result | Test phát hiện missing pair thay vì cho chạy production |
-| Inner memory ghi lặp | Hai history owners cùng append | History không chứa duplicated tool messages |
-| Hai subscribers vào cold Flux | Hai subscriptions của cùng stream | Test phát hiện hai executions, sau sửa còn một |
-| Tool call delta streaming | Arguments được chia thành nhiều chunks | Không callback nào chạy từ partial chunk |
-| Hai calls đọc trong một batch | Hai IDs và hai order IDs | Hai kết quả đúng cặp, không coi là retry |
-| Hai calls ghi giống nhau | Hai IDs nhưng cùng action nghiệp vụ | Idempotency chặn duplicate commit |
-| Limit bị vượt | Model liên tục gọi cùng tool | Dừng theo policy, không vòng vô hạn |
-| Confirmation bị replay | HTTP approve gửi hai lần | Chỉ một command commit/receipt |
-| Queue redelivery | Cùng event ID được xử lý lại | Inbox/action store không commit trùng |
-| Tenant khác truy cập lại | Same resource ID, actor khác | Authorization chặn, cache không lẫn dữ liệu |
-| Return-direct | Tool result đã là final output | Không thêm model round nếu toàn batch return-direct |
+| Single tool call, succeeds | Model round 1 calls tool, round 2 returns final | Callback runs 1 time |
+| Model proposes same tool next round | Two model responses with tool calls | 2 intents; callback runs per policy/limits |
+| HTTP GET first-attempt timeout | One toolCall ID, HTTP attempt 1 fails, 2 succeeds | 1 callback invocation, 2 HTTP attempts |
+| HTTP POST timeout **after commit** | Gateway commits before dropping response | Retry with same action ID yields **one** business commit |
+| Outer validation advisor retry | First final output fails schema | Formatting retries; zero extra write commits |
+| Missing `ToolResponse` in history | Fake loop deliberately drops result | Test catches missing pair before production |
+| Inner memory writes twice | Two history owners both append | History contains no duplicate tool messages |
+| Two subscribers on cold `Flux` | Two subscriptions on same stream | Test catches two runs; after fix, only one |
+| Streaming tool-call deltas | Arguments split across multiple chunks | Zero callbacks run on partial chunks |
+| Two read calls in one batch | Two IDs and two order IDs | Two paired results; not treated as retry |
+| Two identical write calls | Two IDs targeting same business action | Idempotency blocks duplicate commit |
+| Limit exceeded | Model keeps calling same tool | Stops per policy; no infinite loop |
+| Confirmation replayed | Approval HTTP POST sent twice | Only one command commit/receipt |
+| Queue redelivery | Same event ID reprocessed | Inbox/action store avoids duplicate commit |
+| Cross-tenant retry | Same resource ID, different actor | Authorization blocks; cache stays isolated |
+| Return-direct | Tool result is already final output | No extra model round when whole batch is return-direct |
 
-Test phải assert **ba con số riêng**: số model calls, số lần `ToolCallback.call(...)` và số lần downstream **commit**. Chỉ verify method callback được gọi một lần không chứng minh payment service không thực hiện hai HTTP attempts. Chỉ đếm commit cũng không chứng minh loop không tăng chi phí và latency.
+Tests should assert **three separate counts**: model call count, `ToolCallback.call(...)` count, and downstream **commit** count. Verifying only that the callback method ran once does not prove the payment service didn't make two HTTP attempts. Counting only commits does not prove the loop isn't inflating cost and latency.
 
-### Ví dụ unit test cho retry policy
+### Example Unit Test for a Retry Policy
 
-Một quy tắc an toàn có thể được kiểm thử mà không gọi mô hình:
+Safety rules can be tested without calling any model:
 
 ```java
 enum OperationKind { READ, WRITE }
@@ -757,21 +757,21 @@ class RetryPolicyTest {
 }
 ```
 
-Đây chỉ là **quy tắc quyết định attempt**, không thay thế idempotency store, payment reconciliation hay authorization. `stableIdempotencyKey=true` chỉ nên được set khi gateway/backend thực sự có cơ chế bảo vệ commit tương ứng; không chấp nhận giá trị boolean do model tự khai.
+This is only an **attempt-decision rule**; it does not replace an idempotency store, payment reconciliation, or authorization. `stableIdempotencyKey=true` should be set only when the gateway/backend actually enforces commit protection—never accept a boolean declared by the model.
 
-### Component test với fake model
+### Component Test With a Fake Model
 
-Một bộ test cao hơn nên dựng fake model theo trình tự:
+A higher-level test should script a fake model sequence:
 
 ```text
 Model response #1:
   AssistantMessage(toolCalls=[getOrderStatus("ORD-742"), id="c-1"])
 
 Tool callback:
-  trả {"status":"SHIPPED"}, toolResponseId="c-1"
+  returns {"status":"SHIPPED"}, toolResponseId="c-1"
 
 Model response #2:
-  AssistantMessage(finalAnswer="Đơn đang vận chuyển")
+  AssistantMessage(finalAnswer="Order is in transit")
 
 Assertions:
   modelRoundCount == 2
@@ -780,102 +780,102 @@ Assertions:
   no side-effect callback was invoked
 ```
 
-Tạo một biến thể khác cho model gọi tool lần nữa sau một tool error, và biến thể outer advisor retry do output invalid. Mục tiêu là chứng minh **chính xác tầng nào làm call count tăng**. Với một action ghi, sử dụng mock service hoặc fake gateway giữ receipt đã commit; không test bằng giao dịch thật.
+Create another variant where the model retries after a tool error, and a variant with an outer advisor retrying invalid output. The goal is proving **precisely which layer increases the call count**. For write actions, use a mock service or fake gateway recording committed receipts; never test with live transactions.
 
-## 20. Quan sát production: metric nào xác định nguyên nhân?
+## 20. Production Observability: Which Metrics Pinpoint the Root Cause?
 
-Các số liệu có ích:
+Useful signals:
 
-| Metric/signal | Ý nghĩa |
+| Metric / Signal | Meaning |
 | --- | --- |
-| `model_rounds_per_turn` | Model lặp do tool requests hoặc validation |
-| `tool_intents_per_round` | Một model response phát bao nhiêu calls |
-| `tool_callback_invocations` | Số lần manager thực thi callback |
-| `downstream_http_attempts` | Số request thật ra ngoài |
-| `downstream_commits` | Số giao dịch đã commit được xác minh |
-| `idempotency_duplicate_suppressed` | Số lần replay được chặn |
-| `outer_retry_attempts` | Tần suất retry toàn workflow |
-| `reactive_subscriptions_per_turn` | Phát hiện double subscribe |
-| `tool_call_limit_exceeded` | Loop chạm budget |
-| `tool_result_errors_by_code` | Model có nhận lỗi khiến nó gọi lại không |
-| `confirmation_paused/resumed` | Hành động tạm dừng và số lần resume |
-| `unknown_outcome_count` | Side effect có thể đã commit nhưng chưa xác minh |
+| `model_rounds_per_turn` | Model looping due to tool requests or validation |
+| `tool_intents_per_round` | How many calls a single model response emits |
+| `tool_callback_invocations` | Number of times manager executes callbacks |
+| `downstream_http_attempts` | Actual outbound requests |
+| `downstream_commits` | Verified committed transactions |
+| `idempotency_duplicate_suppressed` | Replays blocked |
+| `outer_retry_attempts` | Frequency of whole-workflow retries |
+| `reactive_subscriptions_per_turn` | Detects double subscriptions |
+| `tool_call_limit_exceeded` | Loops hitting budget |
+| `tool_result_errors_by_code` | Whether model receives errors prompting re-calls |
+| `confirmation_paused/resumed` | Paused actions and resume counts |
+| `unknown_outcome_count` | Side effects that may have committed without verification |
 
-Để tránh nhầm metric, tính số attempts **theo một scope nhất quán**, không cộng cả model intents và tool invocations thành một tổng “tool calls”. Spring AI có Micrometer observation tên `spring.ai.tool` cho thực thi tool; có thể dùng thêm custom observation cho downstream transport và business commit. Không đưa raw arguments, prompt, tool results, token truy cập hay thông tin thanh toán vào metric labels.
+To avoid misleading metrics, count attempts **within a consistent scope** rather than adding model intents and tool invocations into a single "tool calls" sum. Spring AI provides the Micrometer observation `spring.ai.tool` for tool execution; add custom observations for downstream transport and business commits. Never put raw arguments, prompts, tool results, access tokens, or payment details into metric labels.
 
-### Khi nào bật DEBUG?
+### When to Enable DEBUG?
 
-Spring AI hỗ trợ:
+Spring AI supports:
 
 ```properties
 logging.level.org.springframework.ai=DEBUG
 ```
 
-Chỉ bật có chọn lọc trong môi trường/trong thời gian phù hợp; kiểm tra log có dữ liệu nhạy cảm hay không, đặc biệt với tool arguments và kết quả nghiệp vụ. Trong production, ưu tiên structured events có masking và correlation ID thay vì ghi toàn bộ messages.
+Enable selectively in an appropriate environment and time window; check whether logs capture sensitive data, especially tool arguments and business outputs. In production, prefer structured events with masking and correlation IDs over dumping full messages.
 
-## 21. Playbook xử lý sự cố khi tool ghi đã chạy lặp
+## 21. Incident Playbook When a Write Tool Ran Repeatedly
 
-Nếu phát hiện `refundOrder` đã chạy nhiều lần, thực hiện các bước cụ thể:
+If `refundOrder` ran multiple times, execute these concrete steps:
 
-1. **Khoanh vùng tác động:** xác định businessActionId, order ID, tenant, khoảng thời gian, các receipts; không dựa vào số log model.
-2. **Ngăn commit tiếp:** tắt hoặc giới hạn tuyến execution nhạy cảm bằng feature flag/policy gate; cho phép thao tác read-only/tra cứu trạng thái tiếp tục nếu an toàn.
-3. **Đối soát trạng thái:** hỏi hệ thống có thẩm quyền xem những lần nào thực sự commit; phân biệt `REQUESTED`, `COMMITTED`, `FAILED`, `UNKNOWN`.
-4. **Giữ bằng chứng:** correlation IDs, attempt chain, exception codes, tool-call IDs, retry layer và phiên bản cấu hình. Mask PII/secrets.
-5. **Phân loại nguyên nhân:** model lặp, advisor retry, HTTP retry, queue redelivery, resubscription hay API duplicate.
-6. **Sửa ở đúng tầng:** bỏ nested retry không cần, sửa transcript, áp budget, tách formatter retry khỏi transaction và đặt idempotency bền vững.
-7. **Kiểm thử hồi quy:** tái hiện timeout sau commit, concurrent duplicate, user retry, approval replay và streaming double subscription.
-8. **Triển khai có kiểm soát:** quan sát duplicate-suppressed, commits-per-action, latency, call limits và lỗi mới. Với giao dịch đã tác động người dùng, thực hiện xử lý nghiệp vụ/đối soát theo quy trình công ty.
+1. **Scope impact:** identify `businessActionId`, order ID, tenant, time window, and receipts; do not rely solely on model log counts.
+2. **Stop further commits:** disable or restrict the sensitive execution path via feature flag/policy gate; allow safe read-only/status lookups to continue.
+3. **Reconcile state:** query the system of record to see which calls actually committed; distinguish `REQUESTED`, `COMMITTED`, `FAILED`, and `UNKNOWN`.
+4. **Preserve evidence:** correlation IDs, attempt chains, exception codes, tool-call IDs, retry layers, and config versions. Mask PII/secrets.
+5. **Classify root cause:** model loop, advisor retry, HTTP retry, queue redelivery, resubscription, or duplicate API request.
+6. **Fix the right layer:** remove redundant nested retries, repair transcripts, enforce budgets, separate formatter retries from transactions, and enforce durable idempotency.
+7. **Regression test:** reproduce post-commit timeouts, concurrent duplicates, user retries, approval replays, and streaming double subscriptions.
+8. **Roll out safely:** monitor duplicate-suppressed counts, commits-per-action, latency, call limits, and new errors. For user-impacting transactions, follow company business reconciliation procedures.
 
-Không tự động gửi thêm lệnh hoàn tiền để “khắc phục” khi chưa có trạng thái đáng tin cậy; một retry mù có thể làm tăng thiệt hại.
+Never automatically issue compensating refund/reversal commands before establishing reliable ground truth; blind retries can compound damage.
 
-## 22. Những cách sửa sai thường gặp
+## 22. Common Wrong Fixes
 
-| Cách sửa thiếu an toàn | Vì sao không giải quyết gốc | Phương án tốt hơn |
+| Unsafe Fix | Why It Misses the Root Cause | Better Approach |
 | --- | --- | --- |
-| Thêm prompt “đừng gọi tool hai lần” | Không ngăn HTTP retry/queue redelivery | Dò retry owner, idempotency và logs |
-| Chỉ hạ temperature | Model có thể vẫn gọi lại nếu thiếu tool result | Sửa history/tool result và stop policy |
-| Giảm max tool calls xuống 1 cho mọi tool | Cắt mất workflow đọc cần nhiều bước | Limits theo tool/risk và ngân sách toàn turn |
-| Tắt toàn bộ retry hệ thống | Có thể làm tăng lỗi transient cho tool đọc | Giữ retry an toàn ở đúng tầng |
-| Đặt `returnDirect=true` lên mọi tool | Bỏ bước model tổng hợp, chưa chặn duplicate HTTP | Chỉ áp dụng khi tool result đủ là câu trả lời cuối |
-| Bắt mọi exception rồi trả “success” | Model/ứng dụng tưởng action đã commit | Error code chuẩn, không giả trạng thái |
-| Thử lại POST với action ID mới | Biến một retry thành giao dịch mới | Giữ cùng idempotency key và payload hash |
-| Tắt memory để “hết lặp” | Có thể mất context hợp lệ | Sửa ownership/history và giữ tool pairs |
-| Dùng toolCallId làm khóa business duy nhất | Model phát ID mới qua outer retry | ID nghiệp vụ bền vững do backend kiểm soát |
-| `Flux.cache()` cho mọi response | Rò dữ liệu và khó kiểm soát session | Một subscription hoặc multicast có scope |
-| Chỉ log tool name | Không phân biệt intent, attempt và commit | Correlation, round, call ID, action ID |
-| Retry khi không biết payment đã commit chưa | Giao dịch trùng | Reconciliation và UNKNOWN state |
+| Add prompt "don't call tools twice" | Does not stop HTTP retries/queue redelivery | Trace retry owners, idempotency, and logs |
+| Only lower temperature | Model can still retry if tool result is missing | Fix history/tool results and stop policies |
+| Set max tool calls to 1 for all tools | Breaks multi-step read workflows | Set per-tool/risk limits and turn budgets |
+| Disable all retries system-wide | Increases transient errors for read tools | Keep safe retries in one proper layer |
+| Set `returnDirect=true` on all tools | Skips model synthesis, does not stop duplicate HTTP | Apply only when tool output is the complete final answer |
+| Catch all exceptions and return "success" | Model/app assumes action committed | Return standard error codes; never fake state |
+| Retry POST with a fresh action ID | Turns a retry into a brand-new transaction | Keep the same idempotency key and payload hash |
+| Turn off memory to "stop loops" | Drops valid conversation context | Fix history ownership and keep tool pairs |
+| Use `toolCallId` as unique business key | Model emits new IDs across outer retries | Backend-controlled durable business ID |
+| Put `Flux.cache()` on all responses | Leaks data and complicates session lifecycle | Single subscription or scoped multicast |
+| Log only tool names | Cannot distinguish intent, attempt, and commit | Log correlation, round, call ID, action ID |
+| Retry when payment commit status is unknown | Causes duplicate transactions | Reconciliation and `UNKNOWN` state |
 
-## 23. Checklist triển khai phòng lỗi lặp
+## 23. Implementation Checklist to Prevent Duplicate Runs
 
-- [ ] Phân biệt **model round**, **tool-call batch**, **callback invocation**, **HTTP attempt** và **business commit**.
-- [ ] Với Spring AI 2.x, xác nhận dùng một `ToolAdvisor` hoặc một manual loop do application sở hữu; không chồng nhiều cơ chế.
-- [ ] Vẽ order/recursive boundary của retry, validation, RAG, memory và tool advisors.
-- [ ] Không retry toàn user turn có side effect khi chưa có idempotency.
-- [ ] Gắn `correlationId`, `turnId`, `modelRound`, `toolCallId`, `attempt` và `businessActionId`.
-- [ ] Phân loại lỗi transient, validation, authorization và unknown outcome riêng.
-- [ ] Không đưa thông báo “hãy thử lại” vô hạn cho model sau timeout của tool ghi.
-- [ ] Giữ đầy đủ assistant tool calls và tool responses, khớp IDs.
-- [ ] Với Spring AI memory bên trong vòng, bảo đảm chỉ một owner quản lý transcript.
-- [ ] Không tạo subscription thứ hai từ cold ChatClient streaming publisher.
-- [ ] Không thực thi tool từ partial streaming argument deltas.
-- [ ] Đặt max calls per tool, total tool calls, model-round limit và request deadline.
-- [ ] Dùng `THROW`/fail-safe khi cần dừng cứng; đánh giá kỹ `RETURN_ERROR_RESPONSE`.
-- [ ] Tool ghi được bảo vệ bằng authorization, human confirmation và business idempotency.
-- [ ] Khi timeout sau side effect, xác minh receipt thay vì retry mù.
-- [ ] Test HTTP timeout trước/sau commit, output-validation retry, queue redelivery và concurrent duplicate.
-- [ ] Đo model intents, callback invocations, downstream attempts và commits thành chỉ số riêng.
-- [ ] Không log raw arguments/results, credentials hoặc PII vào traces không kiểm soát.
+- [ ] Distinguish **model round**, **tool-call batch**, **callback invocation**, **HTTP attempt**, and **business commit**.
+- [ ] In Spring AI 2.x, verify one `ToolAdvisor` or one application-owned manual loop; do not stack multiple mechanisms.
+- [ ] Map advisor ordering and recursive boundaries across retry, validation, RAG, memory, and tool advisors.
+- [ ] Never retry an entire side-effecting user turn without idempotency.
+- [ ] Attach `correlationId`, `turnId`, `modelRound`, `toolCallId`, `attempt`, and `businessActionId`.
+- [ ] Classify transient, validation, authorization, and unknown-outcome errors separately.
+- [ ] Never return unbounded "please retry" messages to the model after a write tool timeout.
+- [ ] Preserve full assistant tool calls and tool responses with matching IDs.
+- [ ] With Spring AI memory inside the loop, ensure a single owner manages the transcript.
+- [ ] Never create a second subscription on a cold `ChatClient` streaming publisher.
+- [ ] Never execute tools from partial streaming argument deltas.
+- [ ] Enforce max calls per tool, total tool calls, model-round limits, and request deadlines.
+- [ ] Use `THROW`/fail-safe for hard stops; evaluate `RETURN_ERROR_RESPONSE` carefully.
+- [ ] Protect write tools with authorization, human confirmation, and business idempotency.
+- [ ] On side-effect timeouts, reconcile receipts instead of retrying blindly.
+- [ ] Test HTTP timeouts before/after commit, output-validation retries, queue redelivery, and concurrent duplicates.
+- [ ] Track model intents, callback invocations, downstream attempts, and commits as distinct metrics.
+- [ ] Never log raw arguments/results, credentials, or PII into uncontrolled traces.
 
-**Kết luận:** để chẩn đoán tool chạy lặp trong Spring AI, trước tiên phải xác định **ai đang lặp và ở ranh giới nào**. `ToolCallingAdvisor` có thể gọi model qua nhiều vòng là hành vi bình thường; HTTP retries, outer workflow retries, recursive validation và reactive resubscriptions mới là những nguồn dễ gây nhân số lần thực thi ngoài ý muốn. Giải pháp bền vững là giữ **một owner của mỗi loại retry**, lịch sử tool đầy đủ, ngân sách có điều kiện dừng, sự kiện trace rõ ràng và idempotency được thực thi ngay tại nguồn nghiệp vụ — không đặt niềm tin vào việc model “sẽ không gọi lần nữa”.
+**Conclusion:** to diagnose repeating tools in Spring AI, first pinpoint **who is repeating and at which boundary**. `ToolCallingAdvisor` calling the model across multiple rounds is normal; HTTP retries, outer workflow retries, recursive validation, and reactive resubscriptions are the primary culprits behind unintended multiplication. The durable solution is **one retry owner per failure layer**, complete tool history, budgeted stop conditions, clear trace events, and idempotency enforced at the business source—never trusting that the model "won't call it again."
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling: vòng gọi và giới hạn ToolCallingManager](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — ToolCallingAdvisor: order, history, hooks, return-direct và confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1 — Recursive Advisors: retry và structured output validation](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)
-- [Spring AI 2.1 — ChatModel Tool Calling: vòng lặp thủ công](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
+- [Spring AI 2.1 — Tool Calling: call loops and ToolCallingManager limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1 — ToolCallingAdvisor: order, history, hooks, return-direct, and confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1 — Recursive Advisors: retry and structured output validation](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)
+- [Spring AI 2.1 — ChatModel Tool Calling: manual loops](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1 — Spring AI Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)
-- [Project Reactor — Retry và retryWhen](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
+- [Project Reactor — Retry and retryWhen](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
 - [Spring Retry — Reference](https://docs.spring.io/spring-retry/reference/)

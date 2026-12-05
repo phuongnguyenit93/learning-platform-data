@@ -1,12 +1,12 @@
-# Chia technical layer thành capability module
+# Splitting Technical Layers into Capability Modules
 
-Một ứng dụng Spring Boot cũ thường được tổ chức theo technical layer: tất cả controller nằm trong `controller`, tất cả service nằm trong `service`, repository nằm trong `repository`, còn entity nằm trong `model`. Cách chia này giúp nhận ra loại công việc của một class, nhưng không cho thấy class nào cùng chịu trách nhiệm cho một năng lực nghiệp vụ. Khi thay đổi một capability như đặt hàng, developer phải lần qua nhiều package kỹ thuật và có thể vô tình làm ảnh hưởng đến capability khác.
+A legacy Spring Boot application is often organized by technical layers: all controllers live in `controller`, all services live in `service`, repositories live in `repository`, and entities live in `model`. This arrangement shows what technical role a class plays, but it does not reveal which classes jointly serve a single business capability. When changing a capability like ordering, a developer must trace through multiple technical packages and may inadvertently affect another capability.
 
-Với modular monolith, có thể chuyển từ cách chia ngang theo kỹ thuật sang cách chia dọc theo business capability. Mỗi capability trở thành một application module và chứa các thành phần cần thiết để thực hiện trách nhiệm của nó: adapter đầu vào, application service, domain model và persistence adapter. Các module giao tiếp qua API được công khai hoặc application event, còn chi tiết triển khai vẫn nằm trong module sở hữu.
+With a modular monolith, you can shift from horizontal technical slicing to vertical slicing by business capability. Each capability becomes an application module containing the components needed to fulfill its responsibilities: incoming adapters, application services, domain models, and persistence adapters. Modules communicate through exposed APIs or application events, while implementation details stay inside the owning module.
 
-## 1. Nhận diện vấn đề của technical-layer package
+## 1. Identifying the problems with technical-layer packages
 
-Giả sử ứng dụng bán hàng có cấu trúc:
+Suppose an e-commerce application has this structure:
 
 ```text
 com.acme.shop
@@ -29,23 +29,23 @@ com.acme.shop
     └── Customer.java
 ```
 
-Đây là cách tổ chức theo technical layer. Các class cùng capability nằm rải rác ở nhiều package. Một thay đổi trong quy trình đặt hàng có thể yêu cầu sửa controller, service, repository và model ở bốn vị trí khác nhau.
+This is a technical-layer organization. Classes belonging to the same capability are scattered across multiple packages. A single change to the ordering workflow may require editing a controller, service, repository, and model in four separate locations.
 
-Các vấn đề thường xuất hiện khi codebase lớn dần:
+Common issues that emerge as the codebase grows:
 
-- **Khó xác định quyền sở hữu:** `Product` được dùng ở nhiều service nên không rõ module nào chịu trách nhiệm thay đổi mô hình sản phẩm.
-- **Phụ thuộc chéo dễ tăng:** service có thể gọi repository của capability khác vì tất cả repository nằm trong package chung và được import thuận tiện.
-- **Khó giới hạn API:** package `service` hoặc `repository` thường chứa cả class được chia sẻ và class chỉ phục vụ nội bộ.
-- **Thay đổi lan rộng:** developer phải hiểu nhiều technical layer trước khi hoàn thành một thay đổi nghiệp vụ nhỏ.
-- **Khó kiểm chứng ranh giới:** package tree không thể hiện trực tiếp `orders`, `catalog` và `customers` là những đơn vị kiến trúc độc lập.
+- **Unclear ownership:** `Product` is used across multiple services, making it unclear which module owns changes to the product model.
+- **Cross-dependencies creep in easily:** a service can call another capability's repository because all repositories sit in a shared package and are convenient to import.
+- **Hard to constrain the API:** the `service` or `repository` package often mixes shared classes with purely internal classes.
+- **Wide blast radius:** developers must understand multiple technical layers before completing a small business change.
+- **Hard to verify boundaries:** the package tree does not directly show that `orders`, `catalog`, and `customers` are independent architectural units.
 
-Vấn đề không nằm ở việc có controller, service hay repository. Những thành phần đó vẫn cần thiết. Vấn đề là chúng được gom theo loại kỹ thuật thay vì theo capability mà chúng cùng phục vụ.
+The problem is not having controllers, services, or repositories. Those components are still necessary. The problem is grouping them by technical kind rather than by the capability they jointly serve.
 
-## 2. Chia theo business capability
+## 2. Slicing by business capability
 
-Một capability là một trách nhiệm nghiệp vụ có mục tiêu và dữ liệu liên quan tương đối rõ. Trong ví dụ bán hàng, các capability có thể là quản lý đơn hàng, danh mục sản phẩm, khách hàng và tồn kho.
+A capability is a business responsibility with a relatively clear purpose and associated data. In the e-commerce example, the capabilities might be order management, product catalog, customers, and inventory.
 
-Sau khi tổ chức lại, cấu trúc có thể trở thành:
+After reorganization, the structure might look like:
 
 ```text
 com.acme.shop
@@ -82,73 +82,73 @@ com.acme.shop
     └── persistence
 ```
 
-Theo detection strategy mặc định, Spring Modulith nhận diện các package con trực tiếp của package chứa `ShopApplication` là application module. Trong cấu trúc trên, `orders`, `catalog`, `customers` và `inventory` là các module. Các package `web`, `domain` và `persistence` là package con bên trong module, không tự động trở thành module độc lập.
+Under the default detection strategy, Spring Modulith recognizes direct subpackages of the package containing `ShopApplication` as application modules. In the structure above, `orders`, `catalog`, `customers`, and `inventory` are the modules. The `web`, `domain`, and `persistence` packages are subpackages inside each module and do not automatically become independent modules.
 
-Mỗi module chứa một lát cắt dọc qua các technical layer. Ví dụ `orders` sở hữu controller nhận request đặt hàng, application service điều phối use case, domain model giữ quy tắc đơn hàng và repository lưu dữ liệu đơn hàng.
+Each module contains a vertical slice across technical layers. For instance, `orders` owns the controller receiving order requests, the application service orchestrating use cases, the domain model enforcing order rules, and the repository storing order data.
 
-## 3. Ánh xạ class từ layer cũ sang capability
+## 3. Mapping classes from legacy layers to capabilities
 
-Trước khi di chuyển file, hãy xác định capability mà mỗi class phục vụ. Không nên chỉ đổi tên package theo cảm tính.
+Before moving files, identify which capability each class serves. Do not rename packages merely by intuition.
 
-| Technical layer cũ | Class ví dụ | Capability đích |
+| Legacy technical layer | Example class | Target capability |
 |---|---|---|
 | `controller` | `OrderController` | `orders.web` |
-| `service` | `OrderService` | `orders` hoặc `orders.application` |
+| `service` | `OrderService` | `orders` or `orders.application` |
 | `repository` | `OrderRepository` | `orders.persistence` |
 | `model` | `Order`, `OrderLine` | `orders.domain` |
 | `controller` | `ProductController` | `catalog.web` |
-| `service` | `ProductService` | `catalog` hoặc `catalog.application` |
+| `service` | `ProductService` | `catalog` or `catalog.application` |
 | `repository` | `ProductRepository` | `catalog.persistence` |
 | `model` | `Product` | `catalog.domain` |
 
-Một class dùng chung cần được xem xét kỹ hơn. Ví dụ `Money` có thể là value object dùng bởi nhiều capability, nhưng `Customer` không nên được đưa vào một package `shared` chỉ vì nhiều module cần đọc thông tin khách hàng. Hãy xác định module sở hữu dữ liệu và cung cấp hợp đồng truy cập phù hợp.
+Shared classes require closer scrutiny. For example, `Money` might be a value object used by multiple capabilities, whereas `Customer` should not be placed into a `shared` package just because multiple modules need to read customer information. Identify the module that owns the data and provide an appropriate access contract.
 
-Khi một service cũ xử lý nhiều capability, hãy tách theo use case và invariant nghiệp vụ. Một `ShopService` vừa đặt hàng, vừa cập nhật sản phẩm, vừa tính phí giao hàng thường là dấu hiệu có nhiều trách nhiệm cần phân chia. Tách class theo capability trước, sau đó mới quyết định package kỹ thuật bên trong từng module.
+When a legacy service handles multiple capabilities, split it by use case and business invariants. A `ShopService` that places orders, updates products, and calculates shipping fees is usually a sign of multiple responsibilities that need separation. Split classes by capability first, then decide the internal technical packages inside each module.
 
-## 4. Xác định ranh giới capability trước khi di chuyển
+## 4. Defining capability boundaries before moving code
 
-Có thể dùng các câu hỏi sau để xác định một nhóm class có nên thuộc cùng module:
+You can use the following questions to decide whether a group of classes belongs in the same module:
 
-1. **Mục tiêu nghiệp vụ:** các class cùng hỗ trợ một kết quả nghiệp vụ nào?
-2. **Quyền sở hữu dữ liệu:** capability nào quyết định cách tạo, thay đổi và bảo vệ dữ liệu này?
-3. **Invariant:** quy tắc nào phải luôn đúng khi dữ liệu được thay đổi, và capability nào chịu trách nhiệm giữ quy tắc đó?
-4. **Vòng đời:** các đối tượng có thường được tạo, thay đổi và hoàn tất trong cùng một quy trình không?
-5. **Ngôn ngữ nghiệp vụ:** các class có cùng thuật ngữ và khái niệm trong một bounded context không?
-6. **Lý do thay đổi:** các class có thường thay đổi cùng nhau vì cùng một yêu cầu nghiệp vụ không?
+1. **Business goal:** which single business outcome do these classes jointly support?
+2. **Data ownership:** which capability decides how this data is created, modified, and protected?
+3. **Invariants:** which rules must always hold true when data changes, and which capability is responsible for enforcing them?
+4. **Lifecycle:** are these objects typically created, updated, and completed within the same workflow?
+5. **Domain language:** do these classes share the same terminology and concepts within a bounded context?
+6. **Reason to change:** do these classes usually change together for the same business requirement?
 
-Không nên tạo module chỉ vì một nhóm class đang dùng chung một framework hoặc công nghệ. Ví dụ `JpaRepository` là chi tiết persistence; nó không phải business capability. Tương tự, package `controllers` không phải capability chỉ vì mọi endpoint đều nằm ở đó.
+Do not create a module simply because a group of classes shares a framework or technology. For example, `JpaRepository` is a persistence detail; it is not a business capability. Likewise, a `controllers` package is not a capability just because every endpoint resides there.
 
-Một capability không nhất thiết phải có đủ mọi technical layer. Module chỉ cung cấp một API đọc dữ liệu có thể không cần controller riêng hoặc repository riêng. Hãy giữ cấu trúc nhỏ theo trách nhiệm thực tế, tránh tạo các package rỗng để ép mọi module có cùng hình dạng.
+A capability does not have to contain every technical layer. A module that only provides a data-reading API may not need its own controller or repository. Keep the structure lean according to actual responsibilities, avoiding empty packages created solely to force every module into the same shape.
 
-## 5. Di chuyển một capability theo từng lát cắt
+## 5. Migrating one capability slice at a time
 
-Không cần di chuyển toàn bộ ứng dụng trong một lần. Chọn một capability có ranh giới tương đối rõ, chẳng hạn `catalog`, rồi di chuyển các class liên quan theo từng bước.
+You do not need to migrate the entire application in one go. Choose a capability with relatively clear boundaries, such as `catalog`, and move the related classes step by step.
 
-### Bước 1: Tạo package gốc của module
+### Step 1: Create the module's root package
 
-Tạo `com.acme.shop.catalog` dưới package gốc của ứng dụng. Spring Modulith có thể nhận diện module này theo chiến lược mặc định.
+Create `com.acme.shop.catalog` directly under the application's root package so Spring Modulith can detect it under the default strategy.
 
-### Bước 2: Di chuyển các thành phần thuộc capability
+### Step 2: Move components belonging to the capability
 
-Chuyển `ProductController`, `ProductService`, `ProductRepository` và `Product` vào các package con của `catalog`. Cập nhật package declaration và import. Giữ URL, request/response contract và hành vi nghiệp vụ hiện có nếu mục tiêu của đợt migration là tái tổ chức code.
+Move `ProductController`, `ProductService`, `ProductRepository`, and `Product` into subpackages of `catalog`. Update package declarations and imports. Keep existing URLs, request/response contracts, and business behavior intact if the goal of this migration pass is code reorganization.
 
-### Bước 3: Tạo facade hoặc API module
+### Step 3: Create a module facade or API
 
-Nếu module khác cần tra cứu sản phẩm, cung cấp một hợp đồng công khai như `ProductCatalog`. Hợp đồng này có thể nằm trong package gốc của `catalog` hoặc named interface riêng.
+If other modules need to look up products, expose a public contract such as `ProductCatalog`. This contract can live in the root package of `catalog` or in a dedicated named interface.
 
-### Bước 4: Chuyển caller sang API
+### Step 4: Migrate callers to the API
 
-Tìm các module đang import `ProductRepository`, `Product` hoặc `ProductService` trực tiếp. Chuyển chúng sang gọi hợp đồng công khai phù hợp. Nếu caller chỉ cần biết sản phẩm có tồn tại hoặc lấy tên hiển thị, không nên để nó truy cập repository và entity nội bộ.
+Find modules directly importing `ProductRepository`, `Product`, or `ProductService`. Switch them to call the appropriate public contract. If a caller only needs to check whether a product exists or retrieve its display name, do not let it access internal repositories and entities.
 
-### Bước 5: Kiểm chứng và loại bỏ đường dẫn cũ
+### Step 5: Verify and remove legacy paths
 
-Chạy test nghiệp vụ, architecture test và kiểm tra các import còn trỏ tới package kỹ thuật cũ. Khi không còn caller, xóa package hoặc facade chuyển tiếp đã hết vai trò.
+Run business tests, architecture tests, and check for remaining imports pointing to the legacy technical packages. Once no callers remain, delete transitional packages or facades that are no longer needed.
 
-Lặp lại quy trình cho `orders`, `customers`, `inventory` và các capability còn lại. Mỗi bước nhỏ giúp khoanh vùng lỗi và dễ review hơn.
+Repeat the process for `orders`, `customers`, `inventory`, and the remaining capabilities. Each small step isolates regressions and makes reviews easier.
 
-## 6. Ví dụ API module thay cho việc dùng chung repository
+## 6. Example module API instead of sharing a repository
 
-Trước khi modularize, `OrderService` có thể gọi trực tiếp `ProductRepository`:
+Before modularization, `OrderService` might call `ProductRepository` directly:
 
 ```java
 package com.acme.shop.service;
@@ -168,12 +168,12 @@ class OrderService {
 
     void placeOrder(String sku) {
         Product product = products.findBySku(sku).orElseThrow();
-        // Tiếp tục tạo đơn hàng.
+        // Continue creating the order.
     }
 }
 ```
 
-Caller đang biết cách `catalog` lưu sản phẩm. Thay vào đó, module `catalog` công khai một hợp đồng nghiệp vụ:
+The caller knows how `catalog` persists products. Instead, the `catalog` module exposes a business contract:
 
 ```java
 package com.acme.shop.catalog.api;
@@ -193,7 +193,7 @@ public record ProductDetails(String sku, String displayName) {
 }
 ```
 
-Implementation ở bên trong module:
+The implementation lives inside the module:
 
 ```java
 package com.acme.shop.catalog.internal;
@@ -224,13 +224,13 @@ class ProductCatalogImpl implements ProductCatalog {
 }
 ```
 
-Module `orders` chỉ phụ thuộc vào `ProductCatalog` và DTO công khai `ProductDetails`. Nó không cần biết `ProductRepository`, entity `Product` hoặc cách truy vấn database.
+The `orders` module depends only on `ProductCatalog` and the public DTO `ProductDetails`. It does not need to know about `ProductRepository`, the `Product` entity, or how the database is queried.
 
-Trong ví dụ rút gọn, `ProductDetails` cần được định nghĩa trong package API của `catalog` và có thể là Java record. Implementation và repository nằm trong package nội bộ; chúng không được module khác import trực tiếp.
+In this simplified example, `ProductDetails` needs to be defined in `catalog`'s API package and can be a Java record. The implementation and repository reside in internal packages; they must not be imported directly by other modules.
 
-## 7. Dùng named interface và allowedDependencies để bảo vệ hợp đồng
+## 7. Using named interfaces and `allowedDependencies` to protect contracts
 
-Nếu muốn tách API khỏi package gốc, đặt hợp đồng trong named interface:
+If you want to separate the API from the root package, place the contract in a named interface:
 
 ```java
 // src/main/java/com/acme/shop/catalog/api/package-info.java
@@ -238,7 +238,7 @@ Nếu muốn tách API khỏi package gốc, đặt hợp đồng trong named in
 package com.acme.shop.catalog.api;
 ```
 
-Các type công khai như `ProductCatalog` và `ProductDetails` nằm trong `catalog.api`. Module `orders` khai báo chỉ được phép phụ thuộc hợp đồng này:
+Public types such as `ProductCatalog` and `ProductDetails` reside in `catalog.api`. The `orders` module declares that it is only allowed to depend on this contract:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -248,28 +248,28 @@ Các type công khai như `ProductCatalog` và `ProductDetails` nằm trong `cat
 package com.acme.shop.orders;
 ```
 
-Như vậy, `orders` được phép tham chiếu `catalog.api`, nhưng không được import `catalog.internal` hoặc package persistence của `catalog`. Tên `catalog-api` phải khớp với tên trong `@NamedInterface`; `catalog` là module identifier mặc định trong ví dụ.
+Thus, `orders` is allowed to reference `catalog.api`, but cannot import `catalog.internal` or `catalog`'s persistence package. The name `catalog-api` must match the name in `@NamedInterface`; `catalog` is the default module identifier in this example.
 
-Nếu module không khai báo `allowedDependencies`, Spring Modulith vẫn kiểm tra quyền truy cập API/internal theo loại module. Khi khai báo allowlist, các phụ thuộc phải khớp module hoặc named interface được liệt kê. Điều này giúp thể hiện rõ module nào được phép dùng hợp đồng nào.
+If a module does not declare `allowedDependencies`, Spring Modulith still enforces API/internal access rules based on the module type. When an allowlist is declared, dependencies must match the listed modules or named interfaces. This makes explicit which modules are permitted to use which contracts.
 
-## 8. Chọn giao tiếp đồng bộ hay application event
+## 8. Choosing synchronous communication or application events
 
-Sau khi chia capability, module vẫn cần phối hợp để hoàn thành quy trình nghiệp vụ. Hãy chọn cách giao tiếp theo ý nghĩa của tương tác:
+After splitting by capability, modules still need to collaborate to complete business workflows. Choose the communication style according to the interaction's semantics:
 
-| Nhu cầu | Cách giao tiếp phù hợp |
+| Need | Appropriate communication approach |
 |---|---|
-| Module cần câu trả lời ngay để tiếp tục use case | Gọi public API/facade của module cung cấp |
-| Module khác cần phản ứng sau khi một sự kiện nghiệp vụ xảy ra | Publisher phát application event, listener xử lý ở module nhận |
-| Module cần truy vấn hoặc cập nhật repository nội bộ của module khác | Thiết kế lại API hoặc chuyển trách nhiệm dữ liệu về module sở hữu |
-| Nhiều module cùng cần một giá trị nền tảng nhỏ, ổn định | Xem xét shared module sau khi xác định rõ quyền sở hữu và phạm vi |
+| A module needs an immediate answer to continue a use case | Call the public API/facade of the providing module |
+| Another module needs to react after a business event occurs | Publisher emits an application event; listener handles it in the receiving module |
+| A module needs to query or update another module's internal repository | Redesign the API or move data responsibility to the owning module |
+| Multiple modules need a small, stable foundational value | Consider a shared module after clarifying ownership and scope |
 
-Ví dụ, `orders` cần xác nhận sản phẩm tồn tại và lấy giá tại thời điểm đặt hàng thì có thể gọi `ProductCatalog`. Sau khi đơn hàng được ghi nhận, `orders` phát `OrderPlaced`; `inventory` lắng nghe để giữ hàng. Trong trường hợp event, dependency tĩnh của listener hướng về module công bố event contract, còn luồng event runtime hướng từ publisher tới listener.
+For example, if `orders` needs to confirm a product exists and fetch its price at order placement time, it can call `ProductCatalog`. Once the order is recorded, `orders` publishes `OrderPlaced`; `inventory` listens to reserve stock. In the event case, the listener's static dependency points toward the module publishing the event contract, whereas the runtime event flow goes from publisher to listener.
 
-Không nên chuyển mọi lời gọi đồng bộ thành event chỉ để giảm số mũi tên trong graph. Nếu use case cần kết quả ngay, API đồng bộ thường diễn đạt ý định rõ hơn. Event phù hợp khi module khác phản ứng với một sự kiện đã xảy ra và publisher không cần biết listener cụ thể.
+Do not convert every synchronous call into an event just to reduce arrows in a graph. If a use case needs an immediate result, a synchronous API usually expresses intent more clearly. Events fit best when other modules react to a fact that has occurred and the publisher does not need to know the specific listeners.
 
-## 9. Kiểm chứng module sau mỗi bước migration
+## 9. Verifying modules after each migration step
 
-Sau khi di chuyển một capability, tạo module model và chạy verification:
+After moving a capability, build the module model and run verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -284,88 +284,88 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` giúp phát hiện:
+`verify()` helps detect:
 
-- Chu trình phụ thuộc giữa các capability module.
-- Module khác truy cập package nội bộ của capability.
-- Phụ thuộc không nằm trong `allowedDependencies` đã khai báo.
+- Dependency cycles between capability modules.
+- Another module accessing a capability's internal package.
+- Dependencies not included in declared `allowedDependencies`.
 
-Nếu verification thất bại, đọc `Violations` để tìm module nguồn, module đích và type liên quan. Một lỗi thường gặp sau migration là caller vẫn import repository hoặc entity cũ thay vì dùng API mới. Hãy sửa dependency tại caller và xác định xem hợp đồng mới đã đủ dữ liệu cho use case chưa.
+If verification fails, inspect `Violations` to identify the source module, target module, and types involved. A common post-migration error is a caller still importing the old repository or entity instead of using the new API. Fix the dependency at the caller and check whether the new contract provides enough data for the use case.
 
-Ngoài architecture test, giữ các test nghiệp vụ và integration test cần thiết. Việc đổi package không tự chứng minh hành vi vẫn đúng. Có thể dùng `@ApplicationModuleTest` để kiểm tra module trong Spring context giới hạn, đặc biệt khi muốn xác nhận bean trong capability được wiring đúng.
+Alongside architecture tests, keep the necessary business tests and integration tests. Changing packages does not by itself prove behavior remains correct. You can use `@ApplicationModuleTest` to test a module in a scoped Spring context, especially when you want to verify that beans inside the capability are wired properly.
 
-## 10. Xử lý class dùng chung và dependency chuyển tiếp
+## 10. Handling shared classes and transitional dependencies
 
-Trong codebase cũ, một số class được nhiều technical layer sử dụng. Không nên di chuyển tất cả vào `shared` chỉ để làm cho import dễ dàng.
+In a legacy codebase, some classes are used across multiple technical layers. Do not move all of them into `shared` just to make imports convenient.
 
-| Loại class | Hướng xử lý |
+| Class type | Recommended handling |
 |---|---|
-| Value object thuần và ổn định như `Money`, `EmailAddress` | Có thể đặt trong shared kernel nhỏ nếu nhiều capability thật sự chia sẻ cùng ngữ nghĩa |
-| Entity thuộc một capability như `Customer` | Giữ quyền sở hữu trong module `customers`; module khác dùng API hoặc event contract |
-| Base controller/service chứa logic kỹ thuật chung | Cân nhắc thư viện kỹ thuật dùng chung, nhưng không để nó điều phối nghiệp vụ của nhiều capability |
-| DTO chỉ phục vụ một use case | Đặt gần module sở hữu use case; không đưa vào shared chỉ vì có nhiều field giống nhau |
-| Repository truy cập bảng của một capability | Giữ trong module sở hữu dữ liệu; không expose repository làm API liên module |
-| Utility tổng quát không mang ngữ nghĩa nghiệp vụ | Chỉ chia sẻ khi thật sự ổn định và không tạo phụ thuộc ngược vào capability |
+| Pure, stable value objects like `Money`, `EmailAddress` | Can live in a small shared kernel if multiple capabilities genuinely share the same semantics |
+| An entity belonging to a capability like `Customer` | Keep ownership in the `customers` module; other modules use an API or event contract |
+| Base controller/service containing shared technical logic | Consider a shared technical library, but do not let it orchestrate business logic across capabilities |
+| A DTO serving a single use case | Keep near the module owning the use case; do not move to shared just because fields look similar |
+| A repository accessing one capability's table | Keep inside the data-owning module; do not expose repositories as cross-module APIs |
+| Generic utilities with no domain semantics | Share only if truly stable and creating no backward dependencies on capabilities |
 
-Trong giai đoạn chuyển tiếp, có thể giữ một facade tương thích ở package cũ để caller được di chuyển dần. Facade chỉ nên ủy quyền tới module mới, có phạm vi rõ và kế hoạch loại bỏ. Tránh duy trì hai implementation nghiệp vụ song song vì trạng thái dữ liệu và quy tắc có thể lệch nhau.
+During the transition, you can keep a compatibility facade in the old package so callers can migrate gradually. The facade should only delegate to the new module, with a clear scope and removal plan. Avoid maintaining two parallel business implementations, because data state and rules can diverge.
 
-## 11. Những lỗi thường gặp khi chuyển từ layer sang capability
+## 11. Common mistakes when moving from layers to capabilities
 
-| Cách làm sai | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Tạo module `controller`, `service`, `repository` | Vẫn là chia ngang theo kỹ thuật | Tạo module theo capability như `orders`, `catalog`, `inventory` |
-| Chuyển package nhưng giữ mọi repository public | Module vẫn phụ thuộc persistence của nhau | Expose facade hoặc API nghiệp vụ |
-| Đưa mọi class dùng chung vào `shared` | Shared trở thành module tập trung, dễ tạo coupling | Xác định owner và chỉ chia sẻ abstraction ổn định |
-| Chia module theo từng entity | Một use case phải điều phối quá nhiều module nhỏ | Nhóm theo capability, invariant và vòng đời dữ liệu |
-| Đưa toàn bộ controller vào module riêng | Adapter đầu vào bị tách khỏi capability sở hữu use case | Đặt controller trong module tương ứng, thường ở package `web` |
-| Chuyển tất cả lời gọi thành event | Luồng nghiệp vụ khó theo dõi và thiếu kết quả đồng bộ | Dùng API cho yêu cầu cần kết quả ngay; event cho phản ứng sau sự kiện |
-| Dùng `OPEN` để mọi module import được code cũ | Ranh giới internal bị nới rộng | Công khai hợp đồng có chủ đích và giữ module `CLOSED` khi phù hợp |
-| Di chuyển tất cả capability trong một lần | Khó cô lập regression và review | Chuyển từng vertical slice, kiểm tra sau mỗi bước |
-| Chỉ chạy compile sau khi di chuyển | Không phát hiện dependency sai về mặt kiến trúc | Chạy architecture test và test nghiệp vụ liên quan |
+| Creating `controller`, `service`, `repository` modules | Remains horizontal technical slicing | Create capability modules such as `orders`, `catalog`, `inventory` |
+| Moving packages while keeping all repositories public | Modules still depend on each other's persistence | Expose a facade or business API |
+| Putting every shared class into `shared` | `shared` becomes a centralized hub causing tight coupling | Identify the owner and share only stable abstractions |
+| Splitting modules one-to-one per entity | A single use case must orchestrate too many tiny modules | Group by capability, invariants, and data lifecycle |
+| Putting all controllers in a separate module | Input adapters are separated from the use-case owning capability | Place controllers inside their respective modules, typically in a `web` package |
+| Turning every call into an event | Business flows become hard to trace and lack synchronous results | Use APIs for immediate results; events for post-fact reactions |
+| Using `OPEN` so all modules can import legacy code | Internal boundaries remain wide open | Deliberately expose contracts and keep modules `CLOSED` where appropriate |
+| Moving all capabilities at once | Hard to isolate regressions and review changes | Migrate one vertical slice at a time, verifying after each step |
+| Running only compilation after moving code | Fails to catch architectural dependency violations | Run architecture tests and relevant business tests |
 
-## 12. Quy trình migration theo từng capability
+## 12. Capability-by-capability migration workflow
 
-Một lộ trình thực tế có thể triển khai như sau:
+A practical workflow can be carried out as follows:
 
-1. **Lập bản đồ code hiện tại:** liệt kê controller, service, repository, entity và caller của từng capability.
-2. **Xác định business owner:** nhóm class theo use case, invariant, dữ liệu và lý do thay đổi.
-3. **Chọn capability đầu tiên:** ưu tiên nhóm có ranh giới tương đối rõ, ít phụ thuộc ngược và có test hiện hữu.
-4. **Tạo package module:** tạo package con trực tiếp dưới root package ứng dụng để Spring Modulith nhận diện.
-5. **Di chuyển vertical slice:** chuyển adapter, application logic, domain model và persistence liên quan vào module.
-6. **Công khai hợp đồng cần thiết:** dùng package gốc hoặc named interface; không expose repository và implementation.
-7. **Chuyển caller:** thay import technical class bằng API hoặc event contract.
-8. **Kiểm tra dependency:** chạy `ApplicationModules.verify()` và đọc toàn bộ violations.
-9. **Kiểm tra behavior:** chạy unit test, integration test và module integration test phù hợp.
-10. **Loại bỏ package layer cũ:** xóa facade chuyển tiếp khi không còn caller và cập nhật tài liệu kiến trúc.
-11. **Lặp lại:** tiếp tục với capability kế tiếp, giữ dependency graph không chu trình.
+1. **Map current code:** list controllers, services, repositories, entities, and callers for each capability.
+2. **Identify business owners:** group classes by use case, invariants, data, and reason to change.
+3. **Pick the first capability:** prioritize a group with relatively clear boundaries, few incoming dependencies, and existing tests.
+4. **Create the module package:** create a direct subpackage under the application root package so Spring Modulith detects it.
+5. **Move the vertical slice:** move related adapters, application logic, domain models, and persistence into the module.
+6. **Expose required contracts:** use the root package or a named interface; do not expose repositories and implementations.
+7. **Migrate callers:** replace imports of technical classes with API or event contracts.
+8. **Check dependencies:** run `ApplicationModules.verify()` and review all violations.
+9. **Check behavior:** run unit tests, integration tests, and appropriate module integration tests.
+10. **Remove legacy layer packages:** delete transitional facades once no callers remain and update architecture documentation.
+11. **Repeat:** proceed to the next capability, keeping the dependency graph acyclic.
 
-Có thể dùng một bảng theo dõi đơn giản trong quá trình migration:
+You can use a simple tracking table during migration:
 
-| Capability | Class đã chuyển | API đã xác định | Caller đã chuyển | Verification |
+| Capability | Classes moved | API defined | Callers migrated | Verification |
 |---|---|---|---|---|
-| `catalog` | Controller, service, repository, domain | `ProductCatalog` | `orders` | PASS sau khi xử lý dependency |
-| `orders` | Đang thực hiện | Chưa hoàn tất | Còn caller cũ | Chưa chạy |
-| `customers` | Chưa bắt đầu | Chưa xác định | Còn caller cũ | Chưa chạy |
+| `catalog` | Controller, service, repository, domain | `ProductCatalog` | `orders` | PASS after resolving dependencies |
+| `orders` | In progress | Incomplete | Legacy callers remain | Not run yet |
+| `customers` | Not started | Not defined | Legacy callers remain | Not run yet |
 
-Các trạng thái trong bảng chỉ là ví dụ minh họa; dự án cần ghi nhận tiến độ thật theo từng capability.
+The statuses in this table are illustrative examples; the project should track actual progress for each capability.
 
-## 13. Checklist trước khi hoàn tất một capability module
+## 13. Checklist before completing a capability module
 
-- [ ] Package gốc phản ánh một business capability có trách nhiệm rõ.
-- [ ] Controller, application service, domain model và persistence liên quan nằm trong module sở hữu.
-- [ ] Module có quyền sở hữu rõ đối với dữ liệu và invariant nghiệp vụ của nó.
-- [ ] Package con như `web`, `domain`, `persistence`, `internal` không bị hiểu nhầm là module độc lập.
-- [ ] Các type cần chia sẻ được expose qua API hoặc named interface.
-- [ ] Module tiêu thụ chỉ tham chiếu hợp đồng được phép.
-- [ ] Repository và entity nội bộ không bị import trực tiếp từ module khác.
-- [ ] Giao tiếp đồng bộ và application event được chọn theo nhu cầu nghiệp vụ.
-- [ ] `ApplicationModules.of(...).verify()` chạy thành công.
-- [ ] Test nghiệp vụ và integration test liên quan vẫn xác nhận hành vi đúng.
-- [ ] Package technical layer cũ không còn caller hoặc đã có kế hoạch loại bỏ rõ ràng.
+- [ ] Root package reflects a business capability with clear responsibilities.
+- [ ] Related controllers, application services, domain models, and persistence reside in the owning module.
+- [ ] The module has clear ownership over its data and business invariants.
+- [ ] Subpackages such as `web`, `domain`, `persistence`, and `internal` are not misidentified as independent modules.
+- [ ] Shared types are exposed via the API or a named interface.
+- [ ] Consuming modules reference only permitted contracts.
+- [ ] Internal repositories and entities are not directly imported from other modules.
+- [ ] Synchronous communication and application events are chosen based on business needs.
+- [ ] `ApplicationModules.of(...).verify()` passes.
+- [ ] Relevant business tests and integration tests still confirm correct behavior.
+- [ ] Legacy technical-layer packages have no remaining callers or have a clear removal plan.
 
-Chuyển từ technical layer sang capability module giúp code được tổ chức theo trách nhiệm nghiệp vụ. Mỗi module sở hữu một lát cắt dọc, kiểm soát dữ liệu và implementation của mình, rồi công khai những hợp đồng cần thiết cho module khác. Thực hiện migration từng capability và xác minh sau mỗi bước giúp modular monolith hình thành dần mà không phải thay đổi toàn bộ ứng dụng trong một lần.
+Moving from technical layers to capability modules organizes code around business responsibilities. Each module owns a vertical slice, controls its own data and implementation, and exposes only the contracts needed by other modules. Migrating one capability at a time and verifying after each step allows a modular monolith to emerge gradually without changing the entire application in a single pass.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

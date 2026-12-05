@@ -1,21 +1,21 @@
-# PropertyPath so với PersistentPropertyPath
+# PropertyPath vs. PersistentPropertyPath
 
-## 1. Hai cách nhìn về cùng một đường dẫn
+## 1. Two Perspectives on the Same Path
 
-Trong chương **Metadata ánh xạ** của module **SPRING_DATA_COMMONS**, một câu hỏi quan trọng là: khi nói đến đường dẫn `address.city`, ta đang mô tả cấu trúc của lớp Java hay cấu trúc thuộc tính được hệ thống persistence quản lý?
+In the **Mapping Metadata** chapter of the **SPRING_DATA_COMMONS** module, an important question is: when referring to the path `address.city`, are we describing the structure of the Java class or the property structure managed by the persistence system?
 
-Spring Data Commons có hai abstraction liên quan nhưng không thay thế cho nhau:
+Spring Data Commons has two related abstractions that do not replace one another:
 
-- `PropertyPath` mô tả và phân giải đường dẫn thuộc tính dựa trên thông tin kiểu Java.
-- `PersistentPropertyPath<P>` biểu diễn một chuỗi `PersistentProperty` đã được phân giải qua metadata của một `MappingContext`.
+- `PropertyPath` describes and resolves a property path based on Java type information.
+- `PersistentPropertyPath<P>` represents a chain of `PersistentProperty` instances resolved through the metadata of a `MappingContext`.
 
-Ví dụ, một thuộc tính có thể tồn tại trong lớp Java nhưng bị đánh dấu không lưu trữ. `PropertyPath` vẫn có thể tìm thấy thuộc tính đó, trong khi metadata persistence của store có thể loại nó ra. Ngược lại, để biết tên field được ánh xạ xuống document, chỉ có tên thuộc tính Java là chưa đủ.
+For example, a property can exist in the Java class yet be marked not to be persisted. `PropertyPath` may still find that property, while the store's persistence metadata can exclude it. Conversely, to know the field name mapped to a document, having only the Java property name is not enough.
 
-Bài học tập trung vào cách chọn đúng abstraction khi làm việc với repository, derived query, phân trang, sắp xếp và metadata. Các ví dụ MongoDB bên dưới chỉ minh họa một cách store sử dụng metadata; không suy rộng thành hành vi bắt buộc của mọi module Spring Data.
+This lesson focuses on choosing the right abstraction when working with repositories, derived queries, pagination, sorting, and metadata. The MongoDB examples below only illustrate one way a store uses metadata; do not generalize them into mandatory behavior for all Spring Data modules.
 
-## 2. Bắt đầu từ mô hình Java
+## 2. Starting from the Java Model
 
-Xét mô hình đơn giản:
+Consider a simple model:
 
 ```java
 import java.util.List;
@@ -39,31 +39,31 @@ class Order {
 }
 ```
 
-Các đường dẫn thuộc tính hợp lệ trên mô hình này gồm:
+Valid property paths on this model include:
 
-| Đường dẫn | Ý nghĩa trên mô hình Java |
+| Path | Meaning on the Java Model |
 | --- | --- |
-| `id` | Thuộc tính trực tiếp của `Customer` |
-| `address.city` | Thuộc tính `city` của đối tượng `Address` |
-| `address.postalCode` | Thuộc tính `postalCode` của `Address` |
-| `orders.code` | Thuộc tính `code` trên kiểu phần tử `Order` |
+| `id` | Direct property of `Customer` |
+| `address.city` | `city` property of the `Address` object |
+| `address.postalCode` | `postalCode` property of `Address` |
+| `orders.code` | `code` property on the element type `Order` |
 
-Đường dẫn `orders.code` mô tả một quan hệ về kiểu. Nó không chỉ định phần tử nào trong danh sách, không chọn một order cụ thể và không quyết định toán tử truy vấn của database.
+The path `orders.code` describes a type relationship. It does not specify which element in the list, does not select a specific order, and does not determine the database query operator.
 
-Để biết một đường dẫn có hợp lệ với mapping của store hay không, cần thêm metadata persistence. Đây là ranh giới giữa hai abstraction.
+To know whether a path is valid under the store's mapping, persistence metadata is also required. That is the boundary between the two abstractions.
 
-## 3. PropertyPath: phân giải đường dẫn từ thông tin kiểu
+## 3. PropertyPath: Resolving Paths from Type Information
 
-### 3.1. PropertyPath chứa điều gì?
+### 3.1. What Does PropertyPath Hold?
 
-`org.springframework.data.mapping.PropertyPath` biểu diễn một chuỗi các đoạn đường dẫn. Mỗi đoạn gắn với một thuộc tính và thông tin kiểu cần để đi tiếp.
+`org.springframework.data.mapping.PropertyPath` represents a chain of path segments. Each segment is tied to a property and the type information needed to continue traversing.
 
-Đầu vào cơ bản là:
+The basic inputs are:
 
-1. Một biểu thức đường dẫn.
-2. Kiểu gốc để bắt đầu phân giải.
+1. A path expression.
+2. The root type to start resolution from.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.mapping.PropertyPath;
@@ -77,7 +77,7 @@ String leafSegment = path.getLeafProperty().getSegment();
 boolean hasNext = path.hasNext();
 ```
 
-Với mô hình đã cho:
+With the given model:
 
 ```text
 normalized   = address.city
@@ -86,37 +86,37 @@ leafSegment  = city
 hasNext      = true
 ```
 
-`getSegment()` trả tên của đoạn hiện tại. Nó không trả toàn bộ đường dẫn.
+`getSegment()` returns the name of the current segment. It does not return the entire path.
 
-`getLeafProperty()` trả đoạn cuối dưới dạng `PropertyPath`; tên phương thức này không có nghĩa kết quả là một `PersistentProperty`.
+`getLeafProperty()` returns the final segment as a `PropertyPath`; the method name does not mean the result is a `PersistentProperty`.
 
-### 3.2. PropertyPath không chỉ tách chuỗi theo dấu chấm
+### 3.2. PropertyPath Does More Than Split Strings on Dots
 
-Thao tác sau chỉ tạo hai chuỗi:
+The following operation merely creates two strings:
 
 ```java
 String[] segments = "address.city".split("\\.");
 ```
 
-Trong khi đó, `PropertyPath.from(...)` còn phân giải từng đoạn dựa trên kiểu Java. Nó cần xác định `Customer` có thuộc tính `address`, rồi kiểu của thuộc tính đó có `city` hay không.
+Meanwhile, `PropertyPath.from(...)` also resolves each segment based on Java types. It needs to verify whether `Customer` has an `address` property, and whether that property's type has `city`.
 
-Nếu đường dẫn không tìm thấy thuộc tính tương ứng, việc phân giải có thể ném `PropertyReferenceException`.
+If the path fails to find a matching property, resolution may throw `PropertyReferenceException`.
 
-Do đó:
+Therefore:
 
 ```java
 PropertyPath.from("address.unknown", Customer.class);
 ```
 
-không chỉ tạo một chuỗi “trông giống đường dẫn”. Nó cố kiểm tra quan hệ thuộc tính và thất bại vì `Address` không có `unknown`.
+does not merely construct a "path-like" string. It attempts to check the property relationship and fails because `Address` has no `unknown`.
 
-Tuy nhiên, phân giải được trên mô hình Java chưa chứng minh rằng đường dẫn được lưu trữ, được phép truy vấn hoặc được phép dùng làm sort.
+However, resolving successfully on the Java model does not prove the path is persisted, allowed in queries, or permitted for sorting.
 
-### 3.3. Dấu chấm, camel case và dấu gạch dưới
+### 3.3. Dots, Camel Case, and Underscores
 
-Ngoài biểu thức có dấu chấm, `PropertyPath` hỗ trợ cách phân giải có liên quan đến quy ước tên phương thức truy vấn.
+Beyond dotted expressions, `PropertyPath` supports resolution rules related to query method naming conventions.
 
-Với mô hình đơn giản không có tên gây nhập nhằng:
+For a simple model without ambiguous names:
 
 ```java
 PropertyPath nested =
@@ -126,7 +126,7 @@ System.out.println(nested.toDotPath());
 // address.city
 ```
 
-Nhưng khi mô hình có cả thuộc tính trực tiếp và thuộc tính lồng nhau:
+But when the model has both a direct property and a nested property:
 
 ```java
 class AmbiguousCustomer {
@@ -136,7 +136,7 @@ class AmbiguousCustomer {
 }
 ```
 
-thì cần phân biệt:
+you must distinguish:
 
 ```java
 PropertyPath direct =
@@ -152,15 +152,15 @@ System.out.println(nested.toDotPath());
 // address.city
 ```
 
-Thuộc tính trực tiếp khớp tên được ưu tiên trong trường hợp này. Dấu gạch dưới giúp chỉ rõ điểm đi xuống thuộc tính lồng nhau.
+The matching direct property takes precedence in this case. The underscore explicitly marks the point where traversal descends into the nested property.
 
-Trong derived query, quy tắc này giúp giải thích khác biệt giữa tên như `findByAddressCity` và `findByAddress_City`. Các tên thuộc tính có sẵn dấu gạch dưới hoặc cách viết hoa đặc biệt có thêm quy tắc phân giải; không nên tự xây một parser bằng vài lệnh tách chuỗi.
+In derived queries, this rule helps explain the difference between names like `findByAddressCity` and `findByAddress_City`. Property names that already contain underscores or special casing have additional resolution rules; do not build your own parser out of a few string-split calls.
 
-Khi truyền đường dẫn tường minh vào mã hạ tầng, dạng có dấu chấm như `address.city` thường giúp ý định dễ đọc hơn.
+When passing explicit paths into infrastructure code, the dotted form such as `address.city` usually makes intent clearer to read.
 
-### 3.4. Collection và thông tin kiểu
+### 3.4. Collections and Type Information
 
-`PropertyPath` có thể sử dụng thông tin kiểu phần tử khi đi qua collection:
+`PropertyPath` can use element type information when traversing a collection:
 
 ```java
 PropertyPath path =
@@ -170,46 +170,46 @@ boolean startsWithCollection = path.isCollection();
 String leaf = path.getLeafProperty().getSegment();
 ```
 
-Trong ví dụ này:
+In this example:
 
 ```text
 startsWithCollection = true
 leaf                 = code
 ```
 
-`isCollection()` ở đây nói về đoạn hiện tại là `orders`, không phải một cờ tổng quát cho mọi đoạn trong đường dẫn.
+`isCollection()` here refers to the current segment `orders`, not a global flag for every segment in the path.
 
-Việc phân giải phụ thuộc vào thông tin kiểu mà mô hình cung cấp. Khai báo collection bằng raw type có thể làm mất thông tin cần thiết để xác định thuộc tính của phần tử.
+Resolution depends on type information provided by the model. Declaring a collection as a raw type can lose the information needed to determine element properties.
 
-`PropertyPath` không đọc các đối tượng `Customer` đang có trong bộ nhớ để tìm thành phố hoặc mã đơn hàng. Nó làm việc với metadata về kiểu, không duyệt dữ liệu runtime của từng entity.
+`PropertyPath` does not inspect `Customer` objects currently in memory to find cities or order codes. It operates on type metadata, not by traversing runtime data of individual entities.
 
-## 4. PersistentPropertyPath: đường dẫn qua metadata persistence
+## 4. PersistentPropertyPath: Paths Through Persistence Metadata
 
-### 4.1. Một chuỗi các PersistentProperty
+### 4.1. A Chain of PersistentProperty Instances
 
-`org.springframework.data.mapping.PersistentPropertyPath<P>` là abstraction biểu diễn đường dẫn gồm các `PersistentProperty`.
+`org.springframework.data.mapping.PersistentPropertyPath<P>` is the abstraction representing a path composed of `PersistentProperty` instances.
 
-Tham số kiểu có dạng:
+The type parameter has the form:
 
 ```java
 P extends PersistentProperty<P>
 ```
 
-Mỗi phần tử là metadata của một thuộc tính được mapping context quản lý. Tùy store, metadata đó có thể cung cấp thêm thông tin như:
+Each element is the metadata of a property managed by the mapping context. Depending on the store, that metadata can provide additional details such as:
 
-- Thuộc tính thuộc entity nào.
-- Thuộc tính có phải ID hoặc version hay không.
-- Thuộc tính là collection hoặc association hay không.
-- Annotation và đặc điểm ánh xạ tương ứng.
-- Tên field lưu trữ hoặc thông tin bổ sung qua API riêng của store.
+- Which entity the property belongs to.
+- Whether the property is an ID or version.
+- Whether the property is a collection or association.
+- Corresponding annotations and mapping traits.
+- Storage field name or supplementary information via store-specific APIs.
 
-Không phải mọi thông tin đặc thù đều nằm trong interface `PersistentProperty` chung. Ví dụ, muốn đọc tên field MongoDB bằng API chuyên biệt, thường cần kiểu `MongoPersistentProperty`.
+Not all specialized details reside in the generic `PersistentProperty` interface. For example, to read the MongoDB field name via a specialized API, you typically need the `MongoPersistentProperty` type.
 
-### 4.2. Vai trò của MappingContext
+### 4.2. Role of MappingContext
 
-`MappingContext` quản lý `PersistentEntity` và `PersistentProperty` cho mô hình của store.
+`MappingContext` manages `PersistentEntity` and `PersistentProperty` for the store's model.
 
-Thay vì tạo một danh sách tên rồi coi đó là persistent path, ta yêu cầu context phân giải đường dẫn:
+Instead of constructing a list of names and treating it as a persistent path, we ask the context to resolve the path:
 
 ```java
 import org.springframework.data.mapping.PersistentProperty;
@@ -232,20 +232,20 @@ public final class PersistentPathResolver {
 }
 ```
 
-Ví dụ đầu vào:
+Example input:
 
 ```text
 rootType = Customer.class
 dotPath  = address.city
 ```
 
-Context kiểm tra từng đoạn theo metadata mà nó quản lý. Nếu không tìm thấy thuộc tính hoặc không thể tiếp tục trên kiểu tương ứng, việc phân giải thất bại.
+The context checks each segment against the metadata it manages. If a property is not found or traversal cannot continue on the corresponding type, resolution fails.
 
-Đoạn utility trên không tự tạo hay cấu hình mapping context. Nó nhận một context đã được cấu hình phù hợp với store và mô hình của ứng dụng.
+The utility snippet above does not create or configure a mapping context itself. It accepts a context already configured appropriately for the application's store and model.
 
-### 4.3. Đọc đường dẫn đã phân giải
+### 4.3. Reading a Resolved Path
 
-Sau khi phân giải thành công:
+After resolving successfully:
 
 ```java
 PersistentPropertyPath<P> path =
@@ -259,9 +259,9 @@ String firstName = first.getName();
 String leafName = leaf.getName();
 ```
 
-Đoạn mã nằm trong ngữ cảnh generic có `P extends PersistentProperty<P>`.
+The snippet sits within a generic context having `P extends PersistentProperty<P>`.
 
-Với mô hình tương ứng:
+With the corresponding model:
 
 ```text
 logicalPath = address.city
@@ -269,44 +269,44 @@ firstName   = address
 leafName    = city
 ```
 
-`PersistentPropertyPath.toDotPath()` dùng tên thuộc tính logic. Không nên tự hiểu kết quả là tên cột SQL hoặc đường dẫn field vật lý đã hoàn thành mọi bước chuyển đổi của store.
+`PersistentPropertyPath.toDotPath()` uses logical property names. Do not assume the result is an SQL column name or a physical field path that has completed every store conversion step.
 
-### 4.4. Có metadata không đồng nghĩa có query hợp lệ
+### 4.4. Having Metadata Does Not Guarantee a Valid Query
 
-Một persistent path hợp lệ xác nhận rằng các đoạn đã được phân giải qua mô hình metadata tương ứng. Nó chưa xác nhận:
+A valid persistent path confirms that the segments resolved through the corresponding metadata model. It does not yet confirm that:
 
-- Store hỗ trợ mọi phép so sánh trên thuộc tính đó.
-- Có thể sort hiệu quả trên đường dẫn đó.
-- Một phép join hoặc điều kiện collection đã có ngữ nghĩa đúng.
-- Query đã được parameter binding hoặc chuyển đổi giá trị.
-- Schema thực tế đang đồng bộ với mô hình mapping.
+- The store supports every comparison operator on that property.
+- That path can be sorted efficiently.
+- A join or collection condition already has the right semantics.
+- The query has already performed parameter binding or value conversion.
+- The actual schema is synchronized with the mapping model.
 
-Metadata là đầu vào của các bước tiếp theo, không phải kết quả cuối cùng của toàn bộ pipeline truy vấn.
+Metadata is an input to subsequent steps, not the final output of the entire query pipeline.
 
-## 5. Bảng đối chiếu trực tiếp
+## 5. Side-by-Side Comparison Table
 
-| Tiêu chí | PropertyPath | PersistentPropertyPath |
+| Criterion | PropertyPath | PersistentPropertyPath |
 | --- | --- | --- |
-| Góc nhìn chính | Cấu trúc thuộc tính theo kiểu Java | Cấu trúc thuộc tính theo metadata persistence |
-| Đơn vị của đường dẫn | Các đoạn `PropertyPath` | Các đối tượng `PersistentProperty` |
-| Đầu vào phân giải điển hình | Biểu thức và kiểu gốc | Đường dẫn và mapping context của store |
-| Đối tượng phân giải điển hình | `PropertyPath.from(...)` | `MappingContext.getPersistentPropertyPath(...)` |
-| Cần mapping context của store | Không | Có trong luồng sử dụng này |
-| Biết tên field vật lý của store | Không tự cung cấp | Có thể truy cập qua metadata chuyên biệt |
-| Có thể thấy thuộc tính bị loại khỏi persistence | Có thể vẫn phân giải theo kiểu Java | Phụ thuộc metadata; thuộc tính bị loại không tạo thành persistent path hợp lệ |
-| Tự tạo query SQL hoặc MongoDB | Không | Không |
-| Tự đọc giá trị từ entity runtime | Không | Không |
-| Dạng `toDotPath()` mặc định | Tên thuộc tính Java | Tên thuộc tính logic từ metadata |
+| Primary perspective | Property structure by Java types | Property structure by persistence metadata |
+| Unit of the path | `PropertyPath` segments | `PersistentProperty` objects |
+| Typical resolution input | Expression and root type | Path and store mapping context |
+| Typical resolver | `PropertyPath.from(...)` | `MappingContext.getPersistentPropertyPath(...)` |
+| Requires store mapping context | No | Yes in this usage flow |
+| Knows store physical field names | Does not provide on its own | Accessible via specialized metadata |
+| Can see properties excluded from persistence | May still resolve via Java types | Depends on metadata; excluded properties do not form a valid persistent path |
+| Generates SQL or MongoDB queries on its own | No | No |
+| Reads values from runtime entities on its own | No | No |
+| Default `toDotPath()` format | Java property names | Logical property names from metadata |
 
-Hai abstraction có thể cùng biểu diễn chuỗi `address.city`, nhưng chuỗi giống nhau không có nghĩa thông tin và bảo đảm giống nhau.
+Both abstractions can represent the string `address.city`, but identical strings do not mean identical information and guarantees.
 
-## 6. Ví dụ MongoDB: tên Java khác tên lưu trữ
+## 6. MongoDB Example: Java Names Differ from Storage Names
 
-### 6.1. Mô hình có alias và thuộc tính transient
+### 6.1. Model with Aliases and a Transient Property
 
-Ví dụ này cần các dependency Spring Data MongoDB tương ứng. Nó dùng metadata của MongoDB để minh họa, không thêm yêu cầu MongoDB cho mọi ứng dụng dùng Commons.
+This example requires the corresponding Spring Data MongoDB dependencies. It uses MongoDB metadata for illustration, without adding a MongoDB requirement to every application using Commons.
 
-Mỗi public type được đặt trong file Java riêng:
+Each public type is placed in its own Java file:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -341,7 +341,7 @@ public class AddressDocument {
 }
 ```
 
-Một document tương ứng có thể có hình dạng:
+A corresponding document might look like:
 
 ```json
 {
@@ -353,18 +353,18 @@ Một document tương ứng có thể có hình dạng:
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-| Thuộc tính Java | Field lưu trữ |
+| Java Property | Storage Field |
 | --- | --- |
 | `address` | `addr` |
 | `address.city` | `addr.town` |
 | `address.postalCode` | `addr.zip_code` |
-| `temporaryLabel` | Không được lưu theo mapping đã khai báo |
+| `temporaryLabel` | Not persisted per declared mapping |
 
-Các giá trị trong JSON chỉ minh họa cấu trúc dữ liệu.
+Values in the JSON only illustrate data structure.
 
-### 6.2. PropertyPath vẫn dùng tên Java
+### 6.2. PropertyPath Still Uses Java Names
 
 ```java
 import org.springframework.data.mapping.PropertyPath;
@@ -376,19 +376,19 @@ System.out.println(javaPath.toDotPath());
 // address.city
 ```
 
-`PropertyPath` không đổi `address` thành `addr` hoặc `city` thành `town` chỉ vì có annotation `@Field`.
+`PropertyPath` does not turn `address` into `addr` or `city` into `town` just because `@Field` annotations exist.
 
-Ngược lại, đầu vào sau dùng tên lưu trữ thay cho tên Java:
+Conversely, the following input uses storage names instead of Java names:
 
 ```java
 PropertyPath.from("addr.town", CustomerDocument.class);
 ```
 
-sẽ không tìm thấy thuộc tính `addr` trong mô hình Java đã khai báo.
+and will fail to find property `addr` in the declared Java model.
 
-### 6.3. PersistentPropertyPath cho phép đọc metadata ánh xạ
+### 6.3. PersistentPropertyPath Enables Reading Mapping Metadata
 
-Giả định `MongoMappingContext` dưới đây là context đã được hạ tầng ứng dụng cấu hình cho mô hình này:
+Assuming `MongoMappingContext` below is the context configured by the application infrastructure for this model:
 
 ```java
 import org.springframework.data.mapping.PersistentPropertyPath;
@@ -415,7 +415,7 @@ public class MongoPathExample {
 }
 ```
 
-Kết quả tương ứng với mapping trong ví dụ:
+Result matching the mapping in the example:
 
 ```text
 address.city
@@ -423,11 +423,11 @@ addr
 town
 ```
 
-Đầu vào của `getPersistentPropertyPath` vẫn là đường dẫn thuộc tính logic. Sự khác biệt là kết quả chứa metadata để truy cập tên lưu trữ.
+The input to `getPersistentPropertyPath` is still the logical property path. The difference is that the result holds metadata to access storage names.
 
-### 6.4. Có thể ghép tên field để quan sát, nhưng cần giữ phạm vi
+### 6.4. Field Names Can Be Joined for Observation, Within Limits
 
-Với đúng trường hợp embedded object đơn giản ở trên, ta có thể quan sát tên field từng đoạn:
+For the exact simple embedded object case above, you can observe each segment's field name:
 
 ```java
 import java.util.StringJoiner;
@@ -450,13 +450,13 @@ public class EmbeddedFieldPathExample {
 }
 ```
 
-Với path `address.city` của ví dụ, kết quả là `addr.town`.
+For the example's `address.city` path, the result is `addr.town`.
 
-Đây là cách minh họa metadata, không phải bộ chuyển đổi query tổng quát. Query thực tế có thể liên quan đến ID, association/reference, collection, map, converter hoặc quy tắc tên field đặc biệt. Khi xây truy vấn ứng dụng, nên sử dụng API truy vấn và cơ chế mapping chính thức của store thay vì tự thay toàn bộ bộ ánh xạ bằng phép nối chuỗi.
+This is a metadata illustration, not a general-purpose query translator. Real queries can involve IDs, associations/references, collections, maps, converters, or special field-naming rules. When building application queries, use the store's official query APIs and mapping mechanisms rather than replacing the entire mapper with string concatenation.
 
-## 7. Ví dụ transient: hợp lệ trên Java, không hợp lệ trên persistence
+## 7. Transient Example: Valid in Java, Invalid for Persistence
 
-Trong `CustomerDocument`, `temporaryLabel` là một field Java có thật:
+In `CustomerDocument`, `temporaryLabel` is a real Java field:
 
 ```java
 PropertyPath javaPath =
@@ -466,9 +466,9 @@ System.out.println(javaPath.toDotPath());
 // temporaryLabel
 ```
 
-Việc phân giải kiểu Java không tự loại thuộc tính này theo quy tắc persistence.
+Java type resolution does not exclude this property under persistence rules.
 
-Nhưng khi dùng MongoDB mapping context của ví dụ:
+However, when using the MongoDB mapping context from the example:
 
 ```java
 mappingContext.getPersistentPropertyPath(
@@ -476,15 +476,15 @@ mappingContext.getPersistentPropertyPath(
         CustomerDocument.class);
 ```
 
-thuộc tính đã bị loại khỏi metadata persistent bởi `@Transient`, nên không tạo được persistent path hợp lệ.
+the property has been excluded from persistent metadata by `@Transient`, so a valid persistent path cannot be formed.
 
-Từ đó rút ra một nguyên tắc thiết kế: **kiểm tra PropertyPath thành công không đủ để xác nhận một trường có thể được dùng trong truy vấn persistence**.
+From this follows a design principle: **a successful PropertyPath check is not enough to confirm a field can be used in a persistence query**.
 
-Điều ngược lại cũng cần hiểu đúng: phân giải persistent path thành công không phải phép kiểm tra quyền truy cập. Một thuộc tính được lưu trữ vẫn có thể không thuộc tập trường mà API cho phép người dùng lọc hoặc sắp xếp.
+The converse also needs to be understood properly: a successful persistent path resolution is not an access-control check. A persisted property might still not belong to the set of fields that the API allows users to filter or sort by.
 
-## 8. Chuyển từ PropertyPath sang PersistentPropertyPath
+## 8. Converting from PropertyPath to PersistentPropertyPath
 
-Mapping context có API để phân giải một `PropertyPath` sang persistent path phù hợp:
+The mapping context has an API to resolve a `PropertyPath` into a matching persistent path:
 
 ```java
 import org.springframework.data.mapping.PropertyPath;
@@ -498,54 +498,54 @@ PersistentPropertyPath<MongoPersistentProperty> persistentPath =
         mappingContext.getPersistentPropertyPath(javaPath);
 ```
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Biểu thức đường dẫn và kiểu gốc"] --> B["PropertyPath"]
-    B --> C["Phân giải qua MappingContext của store"]
+    A["Path expression and root type"] --> B["PropertyPath"]
+    B --> C["Resolve via store MappingContext"]
     C --> D["PersistentPropertyPath"]
-    D --> E["Metadata từng thuộc tính"]
-    E --> F["Bộ dựng hoặc ánh xạ query của store"]
+    D --> E["Per-property metadata"]
+    E --> F["Store query builder or mapper"]
 ```
 
-Cần hiểu đây là một luồng có thể dùng khi phát triển hạ tầng. Không phải mọi query module đều buộc đi qua đúng chuỗi class này; một số store có metamodel và pipeline truy vấn riêng.
+Understand this as a flow available when building infrastructure. Not every query module is forced through this exact sequence of classes; some stores have their own metamodel and query pipeline.
 
-Chuyển đổi cũng không bảo đảm luôn thành công:
+Conversion is also not guaranteed to succeed:
 
-1. Đường dẫn đúng về kiểu Java.
-2. Mapping context bắt đầu kiểm tra theo metadata của nó.
-3. Một đoạn có thể là transient, kiểu không được quản lý hoặc không thể tiếp tục phân giải.
-4. Việc tạo persistent path thất bại.
+1. The path is valid in terms of Java types.
+2. The mapping context begins checking against its metadata.
+3. A segment may be transient, an unmanaged type, or unable to resolve further.
+4. Creating the persistent path fails.
 
-Vì vậy, hai loại kiểm tra không nên bị gộp thành một giả định “đã parse được thì chắc chắn lưu được”.
+Therefore, the two checks should not be merged into an assumption that "if it parses, it can definitely be persisted."
 
-## 9. Collection, association và các giới hạn cần hiểu
+## 9. Collections, Associations, and Limits to Understand
 
-### 9.1. Collection không biến path thành biểu thức truy vấn hoàn chỉnh
+### 9.1. Collections Do Not Turn a Path into a Complete Query Expression
 
-Với `orders.code`, thông tin kiểu có thể cho biết `orders` chứa các phần tử `Order`. Metadata persistence có thể mô tả thêm việc ánh xạ thuộc tính đó.
+With `orders.code`, type information can tell us `orders` holds `Order` elements. Persistence metadata can additionally describe how that property is mapped.
 
-Nhưng vẫn còn các câu hỏi dành cho tầng query:
+Yet questions remain for the query layer:
 
-- Điều kiện có nghĩa là tồn tại ít nhất một phần tử thỏa mãn hay tất cả phần tử?
-- Nếu có hai điều kiện, chúng cần áp dụng trên cùng một phần tử hay các phần tử khác nhau?
-- Có cần join, phép kiểm tra phần tử hoặc toán tử riêng của store?
-- Kết quả có bị nhân số dòng hoặc cần loại trùng không?
+- Does the condition mean at least one matching element exists, or all elements match?
+- If there are two conditions, must they apply to the same element or can they apply to different elements?
+- Is a join, element-match check, or store-specific operator needed?
+- Will results multiply rows or need deduplication?
 
-Cả `PropertyPath` lẫn `PersistentPropertyPath` đều không tự trả lời đầy đủ những câu hỏi này.
+Neither `PropertyPath` nor `PersistentPropertyPath` fully answers these questions on its own.
 
-### 9.2. Association không đồng nhất với object nhúng
+### 9.2. Associations Are Not Equivalent to Embedded Objects
 
-Một quan hệ tham chiếu tới entity khác có thể được lưu theo cách khác với một object nhúng.
+A reference relationship to another entity may be stored differently from an embedded object.
 
-Vì vậy, không nên suy ra rằng mọi path `a.b` đều tương ứng với field vật lý `a.b`. Query builder hoặc bộ ánh xạ của store còn cần xem xét loại quan hệ và khả năng truy vấn tương ứng.
+Therefore, do not assume every path `a.b` corresponds to a physical field `a.b`. The store's query builder or mapper also needs to consider relationship kind and corresponding query capabilities.
 
-Trong JPA, việc đi qua một thuộc tính có thể liên quan đến điều hướng association hoặc join theo ngữ nghĩa truy vấn. Trong MongoDB, field nhúng và reference không có cùng cách truy cập chỉ nhờ một chuỗi tên.
+In JPA, traversing a property may involve association navigation or joins according to query semantics. In MongoDB, embedded fields and references do not share the same access mechanism solely because of a name string.
 
-### 9.3. Path thuộc tính không phải JSONPath
+### 9.3. Property Paths Are Not JSONPath
 
-Các chuỗi sau thuộc những ngôn ngữ biểu thức khác nhau:
+The following strings belong to different expression languages:
 
 ```text
 address.city
@@ -554,24 +554,24 @@ $.orders[*].code
 orders.$[item].code
 ```
 
-Bài này dùng đường dẫn thuộc tính theo mô hình Java và metadata Spring Data. Không nên đưa trực tiếp cú pháp JSONPath, chỉ số mảng hoặc toán tử vị trí của store vào `PropertyPath` rồi mong nó có cùng ngữ nghĩa.
+This lesson uses property paths under the Java model and Spring Data metadata. Do not feed JSONPath syntax, array indices, or store positional operators directly into `PropertyPath` and expect identical semantics.
 
-### 9.4. Một leaf không chứa toàn bộ ngữ cảnh
+### 9.4. A Leaf Does Not Carry the Full Context
 
-Chỉ lấy `getLeafProperty()` có thể làm mất thông tin về các đoạn phía trước.
+Taking only `getLeafProperty()` can lose information about preceding segments.
 
-Ví dụ:
+For example:
 
 ```text
 billingAddress.city
 shippingAddress.city
 ```
 
-Cả hai đều có leaf tên `city`, nhưng không cùng đường dẫn. Khi lưu cấu hình sort, dựng thông báo lỗi hoặc lập khóa cache cho việc phân giải, cần giữ kiểu gốc và đường dẫn đầy đủ thay vì chỉ giữ tên leaf.
+Both have a leaf named `city`, yet they are not the same path. When storing sort configurations, constructing error messages, or building cache keys for resolution, retain the root type and full path instead of keeping only the leaf name.
 
-## 10. Liên hệ với repository và derived queries
+## 10. Relationship with Repositories and Derived Queries
 
-Tên phương thức repository thường dùng tên thuộc tính của domain:
+Repository method names typically use domain property names:
 
 ```java
 import java.util.List;
@@ -584,26 +584,26 @@ public interface CustomerDocumentRepository
 }
 ```
 
-Tên phương thức thể hiện đường đi `address.city`. Trong ví dụ MongoDB, annotation `@Field` định nghĩa tên lưu trữ; ứng dụng không đổi tên method thành `findByAddr_Town` chỉ vì document dùng `addr.town`.
+The method name expresses the traversal `address.city`. In the MongoDB example, the `@Field` annotation defines the storage name; the application does not rename the method to `findByAddr_Town` just because the document uses `addr.town`.
 
-Để một derived query chạy được, cần nhiều tầng phối hợp:
+For a derived query to execute, multiple layers must coordinate:
 
-1. Hợp đồng repository và domain type được nhận diện.
-2. Tên phương thức được phân tích theo quy tắc query derivation.
-3. Đường dẫn thuộc tính được phân giải.
-4. Store xác định toán tử và cách tạo query.
-5. Giá trị tham số được chuyển đổi và gắn vào query.
-6. Store thực thi và chuyển đổi kết quả.
+1. Repository contract and domain type are identified.
+2. Method name is parsed according to query derivation rules.
+3. Property path is resolved.
+4. Store determines operators and how to construct the query.
+5. Parameter values are converted and bound to the query.
+6. Store executes and converts the results.
 
-`PropertyPath` là một phần của câu chuyện phân giải thuộc tính. `PersistentPropertyPath` phục vụ làm việc với metadata khi pipeline của store sử dụng nó. Không abstraction nào một mình bảo đảm toàn bộ quy trình thành công.
+`PropertyPath` is one part of property resolution. `PersistentPropertyPath` serves metadata work when the store's pipeline uses it. Neither abstraction alone guarantees the entire process succeeds.
 
-Các keyword, kiểu dữ liệu được hỗ trợ và giới hạn quan hệ cần được xem theo store. Việc một path tồn tại không đồng nghĩa mọi dạng derived query trên path đó đều hợp lệ.
+Supported keywords, data types, and relationship limits must be checked per store. The fact that a path exists does not mean every form of derived query on that path is valid.
 
-## 11. Liên hệ với phân trang, sort, projection và auditing
+## 11. Relationship with Pagination, Sorting, Projection, and Auditing
 
-### 11.1. Sort dùng tên thuộc tính của mô hình khi đi qua repository API phù hợp
+### 11.1. Sort Uses Model Property Names When Passed Through Appropriate Repository APIs
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -616,113 +616,113 @@ Pageable pageable = PageRequest.of(
         Sort.by("address.city").ascending());
 ```
 
-Đoạn mã tạo yêu cầu phân trang và sắp xếp theo tên thuộc tính logic. Nó chưa tự truy cập database.
+This snippet creates a pagination and sorting request using logical property names. It does not access the database itself.
 
-Cách đường dẫn được kiểm tra và ánh xạ khi thực thi phụ thuộc store cùng API repository được gọi. Không nên thay bằng tên lưu trữ như `addr.town` ở mọi nơi chỉ vì đã đọc metadata MongoDB.
+How the path is validated and mapped at execution time depends on the store and the repository API invoked. Do not substitute storage names like `addr.town` everywhere just because you have inspected MongoDB metadata.
 
-Nếu ứng dụng có nhiều API nhận sort, cần phân biệt rõ API nào nhận tên Java, API nào nhận biểu thức query hoặc tên vật lý. Tên tham số đều là `String` không có nghĩa chúng thuộc cùng một ngôn ngữ.
+If the application has multiple APIs accepting sort arguments, clearly distinguish which API expects Java names and which expects query expressions or physical names. Parameter types both being `String` does not mean they belong to the same language.
 
-### 11.2. Projection không chỉ là persistent path
+### 11.2. Projection Is Not Just a Persistent Path
 
-Projection có thể sử dụng thông tin thuộc tính và metadata để xác định dữ liệu cần đọc. Tuy nhiên, alias kết quả, biểu thức tính toán và constructor của DTO có cơ chế riêng.
+Projections can use property information and metadata to determine which data to read. However, result aliases, computed expressions, and DTO constructors have their own mechanisms.
 
-Một tên được dùng làm alias projection không nhất thiết là đường dẫn thuộc tính trên entity. Ngược lại, một persistent path hợp lệ không tự tạo được mọi loại projection.
+A name used as a projection alias is not necessarily a property path on the entity. Conversely, a valid persistent path does not by itself produce every kind of projection.
 
-### 11.3. Auditing dùng metadata nhưng có vòng đời riêng
+### 11.3. Auditing Uses Metadata but Has Its Own Lifecycle
 
-Metadata của thuộc tính có thể giúp nhận diện các trường auditing. Việc tự động gán người tạo, thời điểm tạo hoặc thời điểm sửa còn cần cấu hình và callback/listener của store.
+Property metadata can help identify auditing fields. Automatically populating created-by, created-at, or modified-at still requires configuration and the store's callbacks/listeners.
 
-Tạo `PersistentPropertyPath` không tự bật auditing hoặc ghi giá trị vào entity. Đây vẫn là thao tác mô tả và phân giải metadata.
+Creating a `PersistentPropertyPath` does not enable auditing or write values to entities. It remains a metadata description and resolution operation.
 
-### 11.4. Query by Example vẫn có quy tắc theo store
+### 11.4. Query by Example Still Follows Store-Specific Rules
 
-Query by Example dựa trên probe, matcher và khả năng truy vấn của store. Việc metadata nhận diện một thuộc tính không tự làm mọi phép so sánh, điều kiện collection hay quan hệ trở nên được hỗ trợ trong Query by Example.
+Query by Example relies on a probe, matchers, and the store's querying capabilities. Metadata recognizing a property does not automatically make all comparisons, collection conditions, or relationships supported in Query by Example.
 
-Trong mọi trường hợp, cần tách ba câu hỏi: path có tồn tại, path có persistent và thao tác query trên path có được hỗ trợ hay không.
+In every case, separate three questions: whether the path exists, whether the path is persistent, and whether the query operation on the path is supported.
 
-## 12. Dùng đường dẫn do người dùng nhập
+## 12. Handling User-Supplied Paths
 
-Giả sử API cho phép sắp xếp danh sách khách hàng. Có thể thiết kế hợp đồng ngoài bằng một tập khóa rõ ràng:
+Suppose an API allows sorting a customer list. You can design the external contract using an explicit set of keys:
 
-| Khóa API | Đường dẫn logic nội bộ |
+| API Key | Internal Logical Path |
 | --- | --- |
 | `city` | `address.city` |
 | `postalCode` | `address.postalCode` |
 
-Luồng xử lý phù hợp:
+Appropriate processing flow:
 
-1. Kiểm tra khóa có thuộc tập API cho phép.
-2. Ánh xạ khóa sang đường dẫn logic.
-3. Dùng API sort/query phù hợp với store.
-4. Xử lý lỗi phân giải thành phản hồi đúng hợp đồng.
+1. Check whether the key belongs to the allowed API set.
+2. Map the key to the logical path.
+3. Use the sort/query API appropriate for the store.
+4. Translate resolution errors into contract-compliant responses.
 
-Không nên chỉ gọi `PropertyPath.from(userInput, Entity.class)` rồi coi mọi path phân giải được đều được phép sử dụng.
+Do not simply call `PropertyPath.from(userInput, Entity.class)` and treat every resolvable path as permitted for use.
 
-Việc dùng một alias ngoài cũng giúp tách hợp đồng API khỏi việc đổi tên field Java hoặc tên lưu trữ. Nhưng alias API, tên thuộc tính Java và tên field vật lý cần được quản lý như ba lớp tên riêng biệt.
+Using an external alias also decouples the API contract from renaming Java fields or storage names. However, API aliases, Java property names, and physical field names must be managed as three distinct naming layers.
 
-Đối với công cụ quản trị metadata nội bộ, nếu cần kiểm tra một trường có thật sự persistent hay không, mapping context mang lại thông tin phù hợp hơn phép phân giải kiểu Java đơn thuần.
+For internal metadata administration tools, when you need to check whether a field is truly persistent, the mapping context provides better information than plain Java type resolution.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibility to Check | How to Handle |
 | --- | --- | --- |
-| Không tìm thấy thuộc tính `addr` | Đưa tên field MongoDB vào bộ phân giải tên Java | Dùng `address`, để tầng mapping xử lý alias |
-| `addressCity` trỏ vào field trực tiếp | Mô hình có tên gây nhập nhằng | Dùng đường dẫn có dấu chấm hoặc chỉ rõ ranh giới theo API |
-| PropertyPath thành công nhưng persistent path thất bại | Thuộc tính transient hoặc metadata không hỗ trợ đường đi | Kiểm tra mapping context và annotation |
-| Không đi tiếp được qua collection | Thiếu thông tin kiểu phần tử hoặc giới hạn mapping | Kiểm tra generic và mô hình store |
-| Query sai dù path đúng | Toán tử, association hoặc ngữ nghĩa collection chưa đúng | Kiểm tra pipeline query của store |
-| Tên lưu trữ bị lẫn trong API | Nhầm hợp đồng tên Java, alias API và tên vật lý | Xác định rõ loại đầu vào của từng API |
-| Cùng một leaf nhưng ra đường dẫn sai | Chỉ giữ tên đoạn cuối | Giữ root type và đầy đủ các đoạn |
+| Property `addr` not found | Passed MongoDB field name into Java name resolver | Use `address`; let mapping layer handle aliases |
+| `addressCity` points to direct field | Model has ambiguous naming | Use dotted path or clarify boundary per API |
+| PropertyPath succeeds but persistent path fails | Transient property or metadata does not support path | Check mapping context and annotations |
+| Cannot continue traversing collection | Missing element type info or mapping limitation | Check generics and store model |
+| Query wrong despite valid path | Operator, association, or collection semantics incorrect | Inspect the store's query pipeline |
+| Storage names leaked into API | Confused Java names, API aliases, and physical names | Clarify input type expected by each API |
+| Same leaf leads to wrong path | Kept only the final segment name | Preserve root type and all segments |
 
-Khi bắt lỗi, cần phân biệt lỗi phân giải `PropertyPath` với lỗi metadata persistence. Ví dụ, `PropertyReferenceException` liên quan đến tìm thuộc tính theo kiểu; đường dẫn không hợp lệ trong mapping context có thể được báo bằng `InvalidPersistentPropertyPath` hoặc ngoại lệ mapping tương ứng.
+When catching errors, distinguish `PropertyPath` resolution errors from persistence metadata errors. For example, `PropertyReferenceException` relates to type-based property lookup; invalid paths in a mapping context may be reported via `InvalidPersistentPropertyPath` or a corresponding mapping exception.
 
-Không nên bắt mọi lỗi mapping rồi trả kết quả rỗng. “Không có dữ liệu phù hợp” và “đường dẫn không hợp lệ” là hai trạng thái khác nhau của hợp đồng truy vấn.
+Do not catch all mapping errors and return an empty result. "No matching data" and "invalid path" are two different states in the query contract.
 
-## 14. Cách kiểm chứng trong một dự án thực tế
+## 14. How to Verify in a Real Project
 
-Nếu triển khai chức năng dựa trên metadata, các kịch bản sau giúp kiểm tra đúng ranh giới:
+When implementing metadata-based functionality, the following scenarios help verify the right boundaries:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 | --- | --- |
-| `address.city` trên mô hình Java | PropertyPath phân giải đúng các đoạn |
-| Tên không tồn tại | Bộ phân giải báo lỗi |
-| Có field trực tiếp `addressCity` | Quy tắc phân giải không bị hiểu nhầm |
-| Đường dẫn chứa thuộc tính transient | Khác biệt giữa kiểu Java và metadata persistence được nhận diện |
-| Field có alias lưu trữ | Tên logic và tên lưu trữ được giữ đúng vai trò |
-| Collection có generic rõ ràng | Phân giải được kiểu phần tử phù hợp |
-| Query trên store thực | Kết quả đúng cả mapping và ngữ nghĩa truy vấn |
-| API nhận khóa sort | Chỉ các khóa trong hợp đồng được chấp nhận |
+| `address.city` on Java model | PropertyPath resolves segments accurately |
+| Non-existent name | Resolver throws an error |
+| Direct field `addressCity` exists | Resolution rules are not misunderstood |
+| Path contains a transient property | Difference between Java type and persistence metadata is recognized |
+| Field has a storage alias | Logical name and storage name keep their proper roles |
+| Collection has explicit generics | Matching element type is resolved |
+| Query on real store | Results match both mapping and query semantics |
+| API accepts sort keys | Only keys in the contract are accepted |
 
-Kiểm tra metadata có thể cho biết alias đã được nhận diện, nhưng muốn khẳng định query được thực thi đúng thì cần kiểm tra qua hạ tầng query của store. Một assertion rằng `toDotPath()` trả đúng chuỗi không thay thế được việc đó.
+Checking metadata can tell you whether an alias was recognized, but to confirm a query executes properly, test through the store's query infrastructure. An assertion that `toDotPath()` returns the right string cannot replace that.
 
-Các đoạn mã trong bài là ví dụ minh họa để áp dụng vào dự án. Chúng không phải báo cáo kết quả chạy test hoặc xác nhận một cấu hình store cụ thể đã được khởi động.
+The code snippets in this lesson are illustrative examples to apply in a project. They are not test execution reports or confirmation that a specific store configuration has been started.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Khi nào PropertyPath là đủ?**
+**When is PropertyPath enough?**
 
-Khi cần phân tích hoặc kiểm tra đường dẫn theo mô hình kiểu Java mà chưa cần thông tin mapping của store.
+When analyzing or validating paths against the Java type model without yet needing store mapping information.
 
-**Khi nào cần PersistentPropertyPath?**
+**When is PersistentPropertyPath needed?**
 
-Khi cần làm việc với các thuộc tính đã được mapping context nhận diện, chẳng hạn đọc metadata ID, association hoặc thông tin field của store.
+When working with properties recognized by a mapping context, such as reading ID metadata, associations, or store field information.
 
-**PersistentPropertyPath.toDotPath() có trả tên vật lý không?**
+**Does PersistentPropertyPath.toDotPath() return physical names?**
 
-Mặc định nó biểu diễn đường dẫn bằng tên thuộc tính logic. Tên lưu trữ cần lấy từ metadata tương ứng hoặc thông qua bộ ánh xạ chính thức của store.
+By default it represents the path using logical property names. Storage names must be retrieved from corresponding metadata or through the store's official mapper.
 
-**Một field transient có thể có PropertyPath không?**
+**Can a transient field have a PropertyPath?**
 
-Có, nếu bộ phân giải kiểu Java tìm thấy thuộc tính đó. Điều này không chứng minh field thuộc metadata persistent.
+Yes, if the Java type resolver finds that property. That does not prove the field belongs to persistent metadata.
 
-**Path qua collection có xác định đúng điều kiện truy vấn chưa?**
+**Does a path through a collection fully determine the query condition?**
 
-Chưa. Path xác định đường đi về mặt thuộc tính; toán tử, phạm vi phần tử và ngữ nghĩa query do tầng truy vấn quyết định.
+No. The path determines traversal in terms of properties; operators, element scope, and query semantics are decided by the query layer.
 
-**Có phải mọi store đều dùng PersistentPropertyPath trong mọi query không?**
+**Do all stores use PersistentPropertyPath in every query?**
 
-Không. Các module có thể sử dụng metamodel và pipeline riêng. Cần áp dụng abstraction đúng với hạ tầng thực tế của store.
+No. Modules may use their own metamodels and pipelines. Apply abstractions appropriate to the store's actual infrastructure.
 
-**Cần nhớ gì khi nhìn thấy chuỗi address.city?**
+**What should you remember when seeing the string address.city?**
 
-Trước hết xác định nó thuộc hợp đồng nào: tên thuộc tính Java, đường dẫn metadata persistence hay biểu thức mà một API truy vấn cụ thể chấp nhận. Chỉ khi rõ tầng sử dụng mới có thể chọn cách phân giải và chuyển đổi đúng.
+First identify which contract it belongs to: a Java property name, a persistence metadata path, or an expression accepted by a specific query API. Only when the target layer is clear can you choose the right resolution and conversion approach.

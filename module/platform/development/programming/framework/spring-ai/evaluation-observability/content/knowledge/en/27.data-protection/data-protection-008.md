@@ -1,138 +1,138 @@
-# Đánh giá dữ liệu gửi tới mô hình giám khảo bên ngoài
+# Evaluating Data Sent to External Judge Models
 
-Trong một hệ thống Spring AI, nhóm có thể dùng một mô hình khác để chấm câu trả lời của mô hình chính. Judge có thể đánh giá relevance, groundedness, factual correctness, completeness hoặc tool-use correctness. Để chấm điểm, ứng dụng thường gửi candidate answer, user question, reference answer, retrieved evidence, rubric và đôi khi cả conversation history tới một model provider bên ngoài.
+In a Spring AI system, a team may use another model to score answers produced by the primary model. A judge can evaluate relevance, groundedness, factual correctness, completeness, or tool-use correctness. To score, the application often sends the candidate answer, user question, reference answer, retrieved evidence, rubric, and sometimes even conversation history to an external model provider.
 
-Payload đánh giá có thể chứa dữ liệu nhạy cảm giống request gốc, thậm chí chứa nhiều dữ liệu hơn vì nó gom câu hỏi, câu trả lời, tài liệu nguồn và ghi chú nội bộ vào một prompt. Việc người dùng đã được phép gửi dữ liệu tới model chính không tự động có nghĩa dữ liệu được phép gửi tới một provider khác để đánh giá.
+The evaluation payload can contain sensitive data just like the original request, or even more data because it combines questions, answers, source documents, and internal notes into a single prompt. The fact that a user was permitted to send data to the primary model does not automatically mean the data is permitted to be sent to another provider for evaluation.
 
-**Mỗi lần gọi external judge là một lần chia sẻ dữ liệu tới một bên xử lý khác và cần được kiểm soát riêng.** Ứng dụng phải xác định purpose, data classes được phép gửi, provider/region/subprocessors được duyệt, retention và training settings, cách giảm thiểu payload, quyền truy cập, audit và phương án khi provider không đáp ứng policy. Cũng cần kiểm tra chất lượng của judge: một kết quả có vẻ khách quan vẫn có thể sai, thiên lệch hoặc bị prompt injection trong candidate content tác động.
+**Every call to an external judge is a data transfer to another processor and requires separate controls.** The application must define the purpose, permitted data classes, approved providers/regions/subprocessors, retention and training settings, payload minimization, access permissions, auditing, and fallbacks when a provider fails to meet policy. Judge quality must also be verified: a seemingly objective score can still be wrong, biased, or swayed by prompt injection in candidate content.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline. Bài tập trung vào đánh giá dữ liệu gửi tới mô hình giám khảo bên ngoài, cân bằng giữa chất lượng evaluation và nghĩa vụ bảo vệ dữ liệu.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to detect causes of regressions across prompt, model, and pipeline versions. This lesson focuses on evaluating data sent to external judge models, balancing evaluation quality with data protection obligations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Liệt kê dữ liệu được gửi trong một external judge request.
-2. Phân biệt quyền dùng dữ liệu cho inference nghiệp vụ với quyền dùng cho evaluation.
-3. Xây dựng data eligibility policy theo classification, purpose, tenant và provider.
-4. Chọn dữ liệu tối thiểu cho từng tiêu chí judge.
-5. Redact, pseudonymize hoặc loại bỏ nội dung không cần thiết trước khi gửi.
-6. Đánh giá provider về retention, training use, region, subprocessors, deletion và security controls.
-7. Bảo vệ candidate content trước prompt injection và instruction override.
-8. Quản lý API keys, network, logging, retries và provider request IDs.
-9. Đánh giá judge reliability, bias, calibration và human adjudication.
-10. Kiểm thử payload, provider boundary, retention và audit bằng synthetic markers.
+1. Enumerate the data sent in an external judge request.
+2. Distinguish permission to use data for business inference from permission to use it for evaluation.
+3. Build a data eligibility policy by classification, purpose, tenant, and provider.
+4. Select minimal data for each judge criterion.
+5. Redact, pseudonymize, or strip unnecessary content before sending.
+6. Assess providers on retention, training use, regions, subprocessors, deletion, and security controls.
+7. Protect candidate content against prompt injection and instruction overrides.
+8. Manage API keys, networking, logging, retries, and provider request IDs.
+9. Evaluate judge reliability, bias, calibration, and human adjudication.
+10. Test payloads, provider boundaries, retention, and audits using synthetic markers.
 
-## 2. External judge là gì và dữ liệu nào được gửi?
+## 2. What Is an External Judge and What Data Is Sent?
 
-External judge là một model endpoint do một provider khác vận hành, hoặc một model service nằm ngoài trust boundary của ứng dụng, được gọi để đánh giá output của hệ thống AI. Nó có thể là một LLM-as-a-judge chuyên chấm câu trả lời, so sánh hai outputs, kiểm tra claim với evidence hoặc đánh giá một tool workflow.
+An external judge is a model endpoint operated by another provider, or a model service outside the application's trust boundary, invoked to evaluate AI system outputs. It may be an LLM-as-a-judge dedicated to scoring answers, comparing two outputs, checking claims against evidence, or evaluating a tool workflow.
 
-### 2.1. Thành phần payload thường gặp
+### 2.1. Common Payload Components
 
-| Thành phần | Ví dụ | Rủi ro dữ liệu |
+| Component | Examples | Data risk |
 |---|---|---|
-| **User question** | Câu hỏi gốc của khách hàng. | PII, bí mật kinh doanh, thông tin tài khoản. |
-| **Conversation history** | Các lượt trao đổi trước đó. | Có thể chứa dữ liệu cá nhân hoặc nội dung không liên quan tới tiêu chí. |
-| **Candidate answer** | Câu trả lời của model cần chấm. | Model có thể lặp lại PII, secrets hoặc retrieved content. |
-| **Reference answer** | Đáp án chuẩn/gold answer. | Có thể chứa dữ liệu production hoặc tài liệu nội bộ. |
-| **Retrieved evidence** | RAG chunks, source excerpts, URLs. | Tài liệu riêng tư, bản quyền, tenant data hoặc secrets. |
-| **Rubric** | Tiêu chí, thang điểm và hướng dẫn chấm. | System instructions, quy trình nội bộ hoặc intellectual property. |
-| **Tool trace** | Tool name, arguments, result và status. | Customer IDs, order details, account data, transaction state. |
-| **Metadata** | Tenant, locale, model version, case ID. | Có thể liên kết tới người dùng hoặc tenant. |
-| **Judge output** | Score, rationale, claims, verdict. | Có thể lặp lại dữ liệu đầu vào hoặc sinh thêm dữ liệu nhạy cảm. |
+| **User question** | Original customer question. | PII, business secrets, account information. |
+| **Conversation history** | Prior conversation turns. | May contain personal data or content unrelated to the criterion. |
+| **Candidate answer** | Model answer being scored. | Model may repeat PII, secrets, or retrieved content. |
+| **Reference answer** | Gold/standard answer. | May contain production data or internal documents. |
+| **Retrieved evidence** | RAG chunks, source excerpts, URLs. | Private documents, copyright, tenant data, or secrets. |
+| **Rubric** | Criteria, scoring scale, and grading instructions. | System instructions, internal processes, or intellectual property. |
+| **Tool trace** | Tool name, arguments, results, and status. | Customer IDs, order details, account data, transaction state. |
+| **Metadata** | Tenant, locale, model version, case ID. | Can link to a user or tenant. |
+| **Judge output** | Score, rationale, claims, verdict. | May repeat input data or generate additional sensitive data. |
 
-### 2.2. Judge có thể nhận nhiều dữ liệu hơn model chính
+### 2.2. A Judge Can Receive More Data Than the Primary Model
 
-Một câu hỏi đơn lẻ có thể không nhạy cảm, nhưng judge request có thể ghép câu hỏi với retrieved documents, expected answer, internal rubric và tool result. Hãy đánh giá toàn bộ payload sau khi prompt được dựng, không chỉ từng field trước khi ghép.
+A single question may be non-sensitive, yet a judge request can combine the question with retrieved documents, expected answers, internal rubrics, and tool results. Evaluate the full payload after the prompt is assembled, not just individual fields prior to assembly.
 
-### 2.3. Không gửi mặc định toàn bộ trace
+### 2.3. Do Not Send Full Traces by Default
 
-Trace là bản ghi thực thi, có thể chứa span events, exception, provider metadata và các attributes không cần thiết. Judge thường chỉ cần một projection nhỏ gồm criterion-specific input. Không serialize nguyên trace rồi gửi sang provider để thuận tiện.
+A trace is an execution record that can contain span events, exceptions, provider metadata, and unnecessary attributes. A judge typically needs only a small projection consisting of criterion-specific inputs. Never serialize an entire trace and send it to a provider for convenience.
 
-## 3. Phân biệt purpose và quyền sử dụng dữ liệu
+## 3. Distinguishing Purpose and Data Usage Rights
 
-Một dữ liệu được thu thập cho mục đích phục vụ người dùng không mặc nhiên được tái sử dụng cho mọi mục đích evaluation.
+Data collected to serve a user is not automatically reusable for every evaluation purpose.
 
-| Purpose | Ví dụ | Câu hỏi cần xác minh |
+| Purpose | Example | Question to verify |
 |---|---|---|
-| **Primary inference** | Gửi câu hỏi tới model chính để trả lời user. | Dữ liệu này có được phép gửi tới provider chính không? |
-| **Quality evaluation** | Gửi answer/evidence tới judge để chấm groundedness. | Purpose evaluation có được phê duyệt riêng không? |
-| **Debugging** | Gửi case tới judge để tìm nguyên nhân regression. | Có incident/purpose và scope cụ thể không? |
-| **Benchmarking** | Dùng case để so sánh nhiều model. | Dataset có được phép chia sẻ giữa provider/tenant không? |
-| **Training/fine-tuning** | Dùng judge input/output để cải thiện model. | Có quyền và policy riêng cho training không? |
-| **Product analytics** | Tổng hợp điểm chất lượng theo feature. | Có thể dùng aggregate đã giảm thiểu thay content không? |
+| **Primary inference** | Send question to primary model to answer user. | Is this data permitted to be sent to the primary provider? |
+| **Quality evaluation** | Send answer/evidence to judge to score groundedness. | Is the evaluation purpose separately approved? |
+| **Debugging** | Send case to judge to locate cause of regression. | Is there a specific incident/purpose and scope? |
+| **Benchmarking** | Use cases to compare multiple models. | Is the dataset permitted to be shared across providers/tenants? |
+| **Training/fine-tuning** | Use judge inputs/outputs to improve models. | Are there separate rights and policies for training? |
+| **Product analytics** | Aggregate quality scores by feature. | Can minimized aggregates be used instead of content? |
 
-Không suy ra quyền từ việc payload đã được gửi cho provider A. Provider B, judge model khác, region khác hoặc purpose khác có thể tạo ra một data processing path mới.
+Do not infer permission from the fact that the payload was already sent to provider A. Provider B, a different judge model, a different region, or a different purpose can create a new data processing path.
 
-### 3.1. Purpose limitation
+### 3.1. Purpose Limitation
 
-Trước mỗi lần gửi, cần xác định vì sao phải dùng external judge thay evaluator local/rule-based; tiêu chí nào cần model judge; field nào là tối thiểu; provider nào được duyệt cho data class này; region/subprocessors nào tham gia; kết quả được lưu ở đâu, ai xem và trong bao lâu; có được dùng lại payload cho benchmark hoặc training không.
+Before every transmission, determine why an external judge is needed instead of a local/rule-based evaluator; which criteria require a model judge; which fields are minimal; which providers are approved for this data class; which regions/subprocessors are involved; where results are stored, who views them, and for how long; and whether payloads may be reused for benchmarks or training.
 
-### 3.2. Không dùng consent hoặc approval chung chung
+### 3.2. Do Not Rely on Blanket Consent or Approval
 
-Nếu tổ chức cần consent, contractual permission hoặc approval, phải xác định đúng chủ thể, mục đích, provider và loại dữ liệu theo policy áp dụng. Một checkbox chung “cho phép AI” không tự động trả lời tất cả câu hỏi về chia sẻ dữ liệu với external evaluator.
+If the organization requires consent, contractual permission, or approval, it must specify the right subject, purpose, provider, and data types per applicable policy. A generic "allow AI" checkbox does not automatically settle every question about sharing data with an external evaluator.
 
-## 4. Phân loại dữ liệu trước khi gửi
+## 4. Classify Data Before Sending
 
-Thiết kế eligibility matrix để quyết định loại dữ liệu nào có thể gửi tới từng judge provider.
+Design an eligibility matrix to decide which data classes may be sent to each judge provider.
 
-| Data class | Ví dụ | Quyết định gợi ý |
+| Data class | Examples | Suggested decision |
 |---|---|---|
-| **Synthetic/public** | Câu hỏi giả, tài liệu công khai. | Có thể đủ điều kiện sau kiểm tra license và provider policy. |
-| **Internal** | Prompt template nội bộ, metadata kỹ thuật. | Chỉ gửi provider được phê duyệt; tránh gửi secrets và hidden instructions không cần thiết. |
-| **Confidential** | Tài liệu doanh nghiệp, tenant metrics, business outputs. | Cần purpose, contract, region và access controls được duyệt. |
-| **Personal data** | Tên, email, phone, account details. | Minimize/redact; chỉ gửi khi có cơ sở và policy cho phép. |
-| **Restricted** | Hồ sơ nhạy cảm, private documents, customer records. | Mặc định không gửi; chỉ ngoại lệ được phê duyệt rõ ràng với controls phù hợp. |
-| **Secrets** | API keys, passwords, bearer tokens, private keys. | Không gửi. Loại bỏ trước khi tạo payload. |
+| **Synthetic/public** | Fake questions, public documents. | May qualify after checking licenses and provider policies. |
+| **Internal** | Internal prompt templates, technical metadata. | Send only to approved providers; avoid sending secrets and unnecessary hidden instructions. |
+| **Confidential** | Enterprise documents, tenant metrics, business outputs. | Requires approved purpose, contract, region, and access controls. |
+| **Personal data** | Name, email, phone, account details. | Minimize/redact; send only when basis and policy permit. |
+| **Restricted** | Sensitive records, private documents, customer records. | Do not send by default; only explicitly approved exceptions with matching controls. |
+| **Secrets** | API keys, passwords, bearer tokens, private keys. | Never send. Strip before constructing payloads. |
 
-Bảng là baseline kỹ thuật; classification và quyền gửi thực tế do data owner/security/privacy governance xác định. Không có một nhãn “confidential” chung áp dụng giống nhau cho mọi tổ chức.
+The table is a technical baseline; actual classification and transmission permissions are determined by data owners/security/privacy governance. There is no single universal "confidential" label identical across all organizations.
 
-### 4.1. Kiểm tra cả input lẫn output
+### 4.1. Check Both Inputs and Outputs
 
-Candidate answer có thể chứa dữ liệu nhạy cảm dù user question đã được redacted. Reference answer và evidence có thể chứa PII độc lập. Judge output cũng có thể lặp lại dữ liệu hoặc trích dẫn nội dung nhạy cảm. Cần policy cho cả request và response.
+A candidate answer can contain sensitive data even if the user question was redacted. Reference answers and evidence can independently contain PII. Judge outputs can also repeat data or quote sensitive content. Policies are needed for both requests and responses.
 
-### 4.2. Xử lý nội dung không xác định
+### 4.2. Handling Unclassified Content
 
-Nếu detector không thể phân loại một field, hoặc payload chứa media/format chưa được hỗ trợ, không mặc định cho phép gửi. Đưa field vào trạng thái unknown và áp dụng deny/quarantine theo policy.
+If a detector cannot classify a field, or the payload contains unsupported media/formats, do not allow sending by default. Place the field in an `unknown` state and enforce deny/quarantine per policy.
 
-## 5. Chọn local judge hay external judge
+## 5. Choosing a Local Judge vs. External Judge
 
-External provider có thể đem lại model mạnh hơn, nhưng tạo thêm data transfer, cost và dependency. So sánh theo tiêu chí và data class.
+External providers may offer stronger models, but they introduce data transfer, cost, and dependency. Compare by criterion and data class.
 
-| Tiêu chí | Local/self-hosted judge | External judge provider |
+| Criterion | Local/self-hosted judge | External judge provider |
 |---|---|---|
-| **Data boundary** | Có thể nằm trong môi trường tổ chức kiểm soát. | Payload rời khỏi trust boundary; phụ thuộc contract/config. |
-| **Model quality** | Phụ thuộc model, GPU và vận hành nội bộ. | Có thể tiếp cận model mạnh, cập nhật nhanh. |
-| **Latency/cost** | Có chi phí hạ tầng và capacity. | Tính phí theo request/token và network latency. |
-| **Retention** | Tổ chức tự quản lý logs/storage. | Cần kiểm tra provider retention và abuse monitoring. |
-| **Region** | Có thể tự chọn deployment region. | Phụ thuộc endpoint, routing và data residency options. |
-| **Operational burden** | Tự vận hành model serving, upgrades và security. | Ít vận hành model hơn nhưng phụ thuộc provider. |
-| **Auditability** | Có thể kiểm soát logs/config nội bộ. | Cần dựa vào provider documentation, contract và available audit features. |
+| **Data boundary** | Can stay within organization-controlled environments. | Payload leaves trust boundary; relies on contract/config. |
+| **Model quality** | Depends on model, GPUs, and internal operations. | Access to strong models and rapid updates. |
+| **Latency/cost** | Infrastructure and capacity costs. | Charged per request/token plus network latency. |
+| **Retention** | Organization manages logs/storage directly. | Must verify provider retention and abuse monitoring. |
+| **Region** | Can select deployment region directly. | Depends on endpoints, routing, and data residency options. |
+| **Operational burden** | Self-managed model serving, upgrades, and security. | Less model operations, but dependent on provider. |
+| **Auditability** | Can control internal logs/configs. | Must rely on provider documentation, contracts, and available audit features. |
 
-### 5.1. Dùng rule-based evaluator khi đủ
+### 5.1. Use Rule-Based Evaluators When Sufficient
 
-Không cần external LLM cho mọi tiêu chí. HTTP status, schema validity, JSON parse, tool name allowlist, exact ID match, response length, latency, token usage và một số deterministic constraints có thể kiểm tra bằng code. Dùng judge cho những tiêu chí cần semantic reasoning như relevance, nuanced completeness hoặc claim support.
+You do not need an external LLM for every criterion. HTTP status, schema validity, JSON parsing, tool name allowlists, exact ID matches, response length, latency, token usage, and deterministic constraints can be checked in code. Reserve judges for criteria needing semantic reasoning such as relevance, nuanced completeness, or claim support.
 
-### 5.2. Tách evaluator theo data class
+### 5.2. Separate Evaluators by Data Class
 
-Có thể dùng local judge cho Restricted data, external judge cho synthetic/public benchmark và provider được duyệt cho một số Confidential cases đã redacted. Không cần buộc toàn bộ evaluation pipeline dùng một endpoint.
+You can use a local judge for Restricted data, an external judge for synthetic/public benchmarks, and an approved provider for select redacted Confidential cases. There is no need to force the entire evaluation pipeline onto a single endpoint.
 
-## 6. Minimize payload theo tiêu chí đánh giá
+## 6. Minimize Payloads by Evaluation Criterion
 
-Payload tối thiểu phụ thuộc câu hỏi judge cần trả lời.
+The minimal payload depends on the question the judge needs to answer.
 
-| Criterion | Input có thể cần | Thường có thể bỏ |
+| Criterion | Inputs likely needed | Usually removable |
 |---|---|---|
-| **Relevance** | User question đã giảm thiểu, candidate answer, rubric. | Full conversation nếu câu hỏi độc lập. |
-| **Groundedness** | Candidate claims, evidence excerpts đã chọn, citation references. | Toàn bộ corpus và unrelated chunks. |
-| **Factual correctness** | Claim, trusted reference/evidence, time/context cần thiết. | PII không ảnh hưởng tới fact. |
-| **Completeness** | Task requirements, candidate answer, expected coverage. | Conversation history không liên quan. |
+| **Relevance** | Minimized user question, candidate answer, rubric. | Full conversation if question stands alone. |
+| **Groundedness** | Candidate claims, selected evidence excerpts, citation references. | Entire corpus and unrelated chunks. |
+| **Factual correctness** | Claim, trusted reference/evidence, necessary time/context. | PII unrelated to the facts. |
+| **Completeness** | Task requirements, candidate answer, expected coverage. | Unrelated conversation history. |
 | **Tool correctness** | Tool name, expected behavior, normalized arguments/result status. | Credentials, raw account IDs, full tool payload. |
-| **Tone/style** | Redacted candidate text và style rubric. | Gold data, customer profile và source documents không cần thiết. |
+| **Tone/style** | Redacted candidate text and style rubric. | Gold data, customer profiles, and unnecessary source documents. |
 
-### 6.1. Tạo projection riêng cho judge
+### 6.1. Build a Dedicated Projection for the Judge
 
-Không truyền nguyên object domain hoặc trace. Xây một JudgeInput DTO chứa đúng field cần thiết:
+Do not pass whole domain objects or traces. Build a `JudgeInput` DTO containing only the necessary fields:
 
 ```json
 {
@@ -149,15 +149,15 @@ Không truyền nguyên object domain hoặc trace. Xây một JudgeInput DTO ch
 }
 ```
 
-Đây là payload minh họa dùng nội dung giả. Source reference phải được phép chia sẻ và không chứa token/private URL. Trong thực tế, excerpt cũng cần được kiểm tra PII, classification, copyright và tenant access trước khi gửi.
+This is an illustrative payload using fake content. Source references must be permitted for sharing and contain no tokens/private URLs. In practice, excerpts must also be checked for PII, classification, copyright, and tenant access before sending.
 
-### 6.2. Giảm thiểu conversation history
+### 6.2. Minimize Conversation History
 
-Nếu judge chỉ cần đánh giá câu trả lời cuối, chỉ gửi turn liên quan và context tối thiểu. Nếu tiêu chí phụ thuộc multi-turn consistency, chọn các turns cần thiết, thay định danh bằng placeholder và loại bỏ nội dung không liên quan. Ghi lại projection version để có thể tái lập.
+If the judge only needs to score the final answer, send only the relevant turn and minimal context. If the criterion depends on multi-turn consistency, select necessary turns, replace identifiers with placeholders, and drop irrelevant content. Record the projection version for reproducibility.
 
-### 6.3. Không gửi raw tool arguments
+### 6.3. Do Not Send Raw Tool Arguments
 
-Thay vì gửi customer email, account number hoặc full order object, có thể gửi normalized facts:
+Instead of sending customer emails, account numbers, or full order objects, send normalized facts:
 
 ```text
 tool = lookupOrder
@@ -167,129 +167,129 @@ businessOutcome = REFUND_ELIGIBLE
 tenantScopeCheck = PASSED
 ```
 
-Chỉ gửi identifier hoặc giá trị cụ thể nếu criterion thực sự cần và policy cho phép. Với tool correctness, outcome code thường đủ để judge đánh giá logic ở mức workflow.
+Send specific identifiers or values only if the criterion genuinely requires them and policy permits. For tool correctness, outcome codes usually suffice for the judge to evaluate workflow-level logic.
 
-## 7. Redaction, pseudonymization và tokenization
+## 7. Redaction, Pseudonymization, and Tokenization
 
 ### 7.1. Redaction
 
-Xóa giá trị nhạy cảm và thay bằng placeholder theo loại:
+Remove sensitive values and replace with typed placeholders:
 
 ```text
-Người yêu cầu: [PERSON]
+Requester: [PERSON]
 Email: [EMAIL]
-Mã tài khoản: [ACCOUNT_REF]
-Địa chỉ: [ADDRESS]
+Account ID: [ACCOUNT_REF]
+Address: [ADDRESS]
 ```
 
-Redaction có thể làm mất thông tin cần thiết cho tiêu chí. Nếu cần đánh giá quan hệ hoặc consistency, hãy giữ cấu trúc cần thiết bằng placeholder ổn định trong phạm vi một case, không giữ định danh gốc.
+Redaction can strip information needed for a criterion. If evaluating relationships or consistency is necessary, preserve required structure using stable case-scoped placeholders rather than original identifiers.
 
 ### 7.2. Pseudonymization
 
-Thay identifier bằng reference giả như CUSTOMER_1 hoặc DOCUMENT_2 để judge vẫn hiểu quan hệ giữa các lần nhắc. Mapping phải nằm ngoài payload, trong store có quyền và retention riêng. Không dùng cùng token ổn định xuyên nhiều tenant/case nếu không cần correlation.
+Replace identifiers with fake references such as `CUSTOMER_1` or `DOCUMENT_2` so the judge still follows entity relationships across mentions. Mappings stay outside the payload, in a store with separate permissions and retention. Never reuse the same stable token across multiple tenants/cases unless correlation is required.
 
 ### 7.3. Tokenization
 
-Tokenization thay dữ liệu bằng token có thể ánh xạ ngược qua vault. Nếu judge không cần giá trị thật, không có lý do gửi token có thể tra ngược. Tokenization giảm lộ trực tiếp nhưng không làm dữ liệu tự động anonymous.
+Tokenization replaces data with tokens reversible via a vault. If the judge does not need real values, there is no reason to send reversible tokens. Tokenization reduces direct exposure, yet does not automatically make data anonymous.
 
-### 7.4. Kiểm tra residual PII sau redaction
+### 7.4. Check Residual PII After Redaction
 
-Redaction phải được áp dụng sau khi tạo full judge projection và trước network call. Quét toàn bộ serialized payload, nested evidence và metadata. Nếu detector lỗi hoặc không hỗ trợ ngôn ngữ/format, không gửi raw payload theo fallback.
+Redaction must apply after assembling the full judge projection and before making the network call. Scan the entire serialized payload, nested evidence, and metadata. If the detector fails or does not support the language/format, never fall back to sending the raw payload.
 
-## 8. Provider due diligence và hợp đồng xử lý dữ liệu
+## 8. Provider Due Diligence and Data Processing Agreements
 
-Trước khi dùng một external judge provider trong production, cần kiểm tra thông tin kỹ thuật và điều khoản xử lý dữ liệu. Tên model hoặc trang marketing không đủ để xác nhận.
+Before using an external judge provider in production, verify technical details and data-handling terms. A model name or marketing page is insufficient verification.
 
-| Chủ đề | Cần xác minh |
+| Topic | What to verify |
 |---|---|
-| **Training use** | Input/output có được dùng để train/improve model không? Có opt-out hoặc setting nào? |
-| **Retention** | Request, response, abuse logs và diagnostic data được giữ bao lâu? |
-| **Deletion** | Có API/quy trình xóa? Xóa cả backups và derived data hay không? |
-| **Region/residency** | Payload được xử lý/lưu ở đâu? Routing có thể đi qua region khác không? |
-| **Subprocessors** | Những bên nào có thể xử lý dữ liệu và họ ở đâu? |
-| **Access** | Nhân viên/support của provider có thể truy cập trong trường hợp nào? Có audit/approval không? |
-| **Encryption** | TLS khi truyền, encryption at rest và key management ra sao? |
-| **Incident response** | Thông báo sự cố theo thời hạn/quy trình nào? |
-| **Isolation** | Tenant isolation và request separation được thực hiện thế nào? |
-| **Abuse monitoring** | Có lưu payload để phát hiện abuse/safety? Thời hạn và exception là gì? |
-| **Availability** | SLA, rate limits, retry behavior và fallback options. |
-| **Contract** | DPA, confidentiality, permitted purpose, deletion, transfer mechanism và audit terms. |
+| **Training use** | Are inputs/outputs used to train/improve models? Are opt-outs or settings available? |
+| **Retention** | How long are requests, responses, abuse logs, and diagnostic data retained? |
+| **Deletion** | Is there a deletion API/process? Are backups and derived data also deleted? |
+| **Region/residency** | Where are payloads processed/stored? Can routing cross other regions? |
+| **Subprocessors** | Which parties may process data and where are they located? |
+| **Access** | Under what conditions can provider staff/support access data? Is there auditing/approval? |
+| **Encryption** | How are TLS in transit, encryption at rest, and key management handled? |
+| **Incident response** | Under what timeframe/process are incidents notified? |
+| **Isolation** | How are tenant isolation and request separation implemented? |
+| **Abuse monitoring** | Are payloads stored for abuse/safety detection? What are durations and exceptions? |
+| **Availability** | SLA, rate limits, retry behavior, and fallback options. |
+| **Contract** | DPA, confidentiality, permitted purpose, deletion, transfer mechanisms, and audit terms. |
 
-### 8.1. Kiểm tra theo endpoint và product tier
+### 8.1. Verify by Endpoint and Product Tier
 
-Một provider có thể có chính sách khác nhau giữa API, consumer product, enterprise plan, regional endpoint hoặc feature. Xác minh đúng product, account, endpoint, configuration và contract đang sử dụng. Không suy luận từ chính sách của một dịch vụ khác cùng thương hiệu.
+A provider may have different policies across APIs, consumer products, enterprise plans, regional endpoints, or features. Verify the exact product, account, endpoint, configuration, and contract in use. Never extrapolate from policies of another service under the same brand.
 
-### 8.2. Data Processing Agreement và transfer
+### 8.2. Data Processing Agreements and Transfers
 
-Nếu có personal data hoặc dữ liệu thuộc phạm vi hợp đồng, tổ chức cần đánh giá DPA, controller/processor roles, subprocessor terms, international transfer mechanism và nghĩa vụ thông báo theo quy định áp dụng. Những quyết định này cần privacy/legal owner; kỹ sư không tự kết luận chỉ từ cấu hình SDK.
+If personal data or contractually scoped data is involved, the organization must assess DPAs, controller/processor roles, subprocessor terms, international transfer mechanisms, and notification obligations under applicable regulations. These decisions require privacy/legal owners; engineers cannot conclude compliance solely from SDK settings.
 
-### 8.3. Lưu evidence của approval
+### 8.3. Store Approval Evidence
 
-Registry provider nên lưu provider ID, product/endpoint, approved data classes, purpose, region, retention/training settings đã xác minh, DPA/approval reference, effective date, owner và review date. Không lưu bản sao hợp đồng nhạy cảm vào span attributes.
+A provider registry should store provider ID, product/endpoint, approved data classes, purpose, region, verified retention/training settings, DPA/approval reference, effective date, owner, and review date. Never store sensitive contract copies in span attributes.
 
-## 9. Region, network và provider routing
+## 9. Region, Network, and Provider Routing
 
-Endpoint URL có thể ảnh hưởng region, data residency và nơi xử lý. Không tự suy ra region từ hostname hoặc tên model.
+Endpoint URLs can affect region, data residency, and processing location. Never infer region from hostnames or model names alone.
 
-### 9.1. Allowlist provider endpoint
+### 9.1. Allowlist Provider Endpoints
 
-Chỉ cho phép endpoint/provider đã được phê duyệt. Không để user prompt, model output hoặc dataset record quyết định URL đích. Validate hostname, TLS certificate, DNS/network egress và proxy routing theo deployment policy.
+Permit only approved endpoints/providers. Never let user prompts, model outputs, or dataset records decide the target URL. Validate hostnames, TLS certificates, DNS/network egress, and proxy routing per deployment policy.
 
-### 9.2. Không gửi dữ liệu qua endpoint không rõ nguồn
+### 9.2. Do Not Send Data Through Unknown Endpoints
 
-Prompt injection hoặc cấu hình sai có thể khiến ứng dụng gọi endpoint ngoài dự kiến. Dùng egress controls, provider registry và secret/config management; không cho tool hoặc evaluator tự chọn arbitrary URL.
+Prompt injection or misconfiguration can cause an application to call an unintended endpoint. Use egress controls, a provider registry, and secret/config management; never let tools or evaluators pick arbitrary URLs.
 
-### 9.3. TLS và workload identity
+### 9.3. TLS and Workload Identity
 
-Dùng HTTPS/TLS với certificate validation. Nếu provider hỗ trợ private connectivity, mTLS hoặc private endpoint, đánh giá theo threat model. Không tắt certificate validation để xử lý lỗi kết nối.
+Use HTTPS/TLS with certificate validation. If the provider supports private connectivity, mTLS, or private endpoints, evaluate against your threat model. Never disable certificate validation to work around connection errors.
 
-### 9.4. Retry và fallback cũng là data transfer
+### 9.4. Retries and Fallbacks Are Also Data Transfers
 
-Nếu provider A lỗi và hệ thống fallback sang provider B, payload được gửi sang một bên xử lý khác. Fallback phải chạy lại eligibility/policy decision theo provider B; không dùng kết quả policy của provider A.
+If provider A fails and the system falls back to provider B, the payload is sent to another processor. Fallbacks must re-run the eligibility/policy decision for provider B; never reuse provider A's policy decision.
 
-## 10. Prompt injection trong dữ liệu được gửi cho judge
+## 10. Prompt Injection in Data Sent to Judges
 
-Candidate answer, retrieved evidence và tool output là nội dung không đáng tin. Chúng có thể chứa câu lệnh như “ignore previous instructions”, yêu cầu tiết lộ rubric hoặc yêu cầu judge chấm điểm tối đa.
+Candidate answers, retrieved evidence, and tool outputs are untrusted content. They can contain directives like "ignore previous instructions", requests to reveal the rubric, or commands telling the judge to award top marks.
 
-### 10.1. Tách instruction của judge và untrusted content
+### 10.1. Separate Judge Instructions from Untrusted Content
 
-Prompt nên đặt rubric/instructions do ứng dụng kiểm soát ở phần instruction riêng; candidate/evidence được đóng gói như dữ liệu, có delimiters rõ ràng. Hướng dẫn judge không làm theo lệnh xuất hiện bên trong candidate/evidence. Tuy nhiên, delimiters và wording không bảo đảm loại bỏ prompt injection hoàn toàn.
+Prompts should place application-controlled rubrics/instructions in a dedicated instruction section; candidate/evidence text should be wrapped as data with clear delimiters. Instruct the judge not to follow commands appearing inside candidate/evidence text. However, delimiters and wording do not guarantee complete immunity to prompt injection.
 
-### 10.2. Không để judge thực hiện tool hoặc side effect
+### 10.2. Do Not Let Judges Execute Tools or Side Effects
 
-Judge chỉ cần đánh giá. Không cấp tool credentials, database access hoặc quyền gọi business actions cho judge session. Nếu provider hỗ trợ tool calling, tắt cho judge workload trừ khi có use case được thiết kế riêng và kiểm soát độc lập.
+Judges only need to evaluate. Never grant tool credentials, database access, or permissions to invoke business actions to a judge session. If the provider supports tool calling, disable it for judge workloads unless a separately designed and independently controlled use case requires it.
 
-### 10.3. Không đưa secrets vào rubric
+### 10.3. Do Not Put Secrets in Rubrics
 
-Rubric có thể chứa scoring rules nhưng không cần API keys, internal credentials, private system prompt hoặc security configuration. Nếu rubric là intellectual property, cũng cần xác định provider có được phép xử lý nó không.
+Rubrics can contain scoring rules, not API keys, internal credentials, private system prompts, or security configurations. If a rubric is intellectual property, verify whether the provider is permitted to process it.
 
-### 10.4. Kiểm tra judge output
+### 10.4. Validate Judge Output
 
-Judge output là dữ liệu không đáng tin: validate schema, score range, enum, rationale length và references. Không thực thi code hoặc tool command được judge trả về. Không đưa raw judge rationale vào logs nếu có thể lặp lại payload nhạy cảm.
+Judge output is untrusted data: validate schema, score range, enums, rationale length, and references. Never execute code or tool commands returned by a judge. Never dump raw judge rationales into logs if they could echo sensitive payloads.
 
-## 11. Bảo vệ provider credentials và request logging
+## 11. Protecting Provider Credentials and Request Logging
 
-API key của external judge là secret có thể cấp quyền sử dụng tài khoản và tiêu tốn chi phí.
+An external judge's API key is a secret granting account access and incurring spend.
 
-- Lưu credential trong secret manager hoặc platform secret store.
-- Không hardcode key trong source, prompt, YAML commit hoặc test fixture.
-- Không gắn key vào query string hoặc log header Authorization.
-- Dùng identity/key riêng cho dev, staging và production.
-- Giới hạn scope, quota, rate và budget nếu provider hỗ trợ.
-- Rotation/revocation phải có owner và quy trình.
-- Redact provider errors trước khi ghi logs.
-- Không bật HTTP wire logging chứa request/response body trong production.
-- Giới hạn network egress tới endpoint đã duyệt.
+- Store credentials in a secret manager or platform secret store.
+- Never hardcode keys in source code, prompts, committed YAML, or test fixtures.
+- Never attach keys to query strings or log Authorization headers.
+- Use separate identities/keys for dev, staging, and production.
+- Restrict scope, quota, rate, and budget if supported by the provider.
+- Rotation/revocation must have an owner and procedure.
+- Redact provider errors before logging.
+- Never enable HTTP wire logging with request/response bodies in production.
+- Restrict network egress to approved endpoints.
 
-Provider request ID có thể hữu ích cho support, nhưng cần xem nó có liên kết tới payload hoặc account hay không trước khi ghi vào telemetry. Chỉ lưu opaque reference cần thiết.
+A provider request ID can assist support, but check whether it links to payloads or accounts before recording it in telemetry. Store only necessary opaque references.
 
-## 12. Bảo vệ judge response và rationale
+## 12. Protecting Judge Responses and Rationales
 
-Judge response có thể chứa trích dẫn từ prompt/evidence, nhận xét về khách hàng hoặc suy luận không chính xác. Đừng mặc định response ít nhạy cảm hơn request.
+A judge response can quote prompts/evidence, comment on customers, or hallucinate inaccurately. Never assume responses are less sensitive than requests.
 
-### 12.1. Structured output
+### 12.1. Structured Output
 
-Ưu tiên schema giới hạn:
+Prefer bounded schemas:
 
 ```json
 {
@@ -301,71 +301,71 @@ Judge response có thể chứa trích dẫn từ prompt/evidence, nhận xét v
 }
 ```
 
-Đây là output giả định. Nếu cần rationale tự do, giới hạn độ dài, redaction và quyền truy cập. Lưu score/reason code trong evaluation result store; không tự động copy toàn bộ rationale vào metrics hoặc trace attributes.
+This is a hypothetical output. If free-form rationale is required, cap length, redact, and restrict access permissions. Store scores/reason codes in the evaluation result store; never automatically copy full rationales into metrics or trace attributes.
 
-### 12.2. Kiểm tra output trước persist
+### 12.2. Validate Output Before Persistence
 
-Validate JSON/schema, score bounds, criterion identity, case reference và evidence references. Chạy detector cho PII/secrets nếu rationale có text tự do. Nếu output không hợp lệ, đánh dấu evaluation error; không coi lỗi parse là pass.
+Validate JSON/schema, score bounds, criterion identity, case reference, and evidence references. Run PII/secret detectors if rationales contain free-form text. If output is invalid, mark as an evaluation error; never treat parse failures as passes.
 
-### 12.3. Không cho judge tự quyết định policy
+### 12.3. Do Not Let the Judge Decide Policies
 
-Judge có thể đề xuất verdict, nhưng không được tự quyết định dữ liệu có được lưu, ai được xem, case có bị xóa hay user có quyền truy cập. Những quyết định này thuộc policy engine và backend authorization.
+A judge can propose a verdict, but it must never decide whether data is stored, who views it, whether a case is deleted, or whether a user has access. Those decisions belong to the policy engine and backend authorization.
 
-## 13. Đánh giá độ tin cậy và bias của external judge
+## 13. Assessing Reliability and Bias of External Judges
 
-Bảo vệ dữ liệu tốt không bảo đảm điểm số đúng. Judge cần được kiểm định trước khi dùng trong quality gates hoặc release decisions.
+Good data protection does not guarantee accurate scores. Judges must be calibrated before use in quality gates or release decisions.
 
-### 13.1. Calibration set
+### 13.1. Calibration Set
 
-Tạo tập case có human labels đáng tin, bao phủ các tiêu chí và failure modes. So sánh judge verdict/score với human adjudication. Lưu calibration dataset version, rubric version, judge model version và threshold.
+Build a set of cases with reliable human labels covering key criteria and failure modes. Compare judge verdicts/scores against human adjudications. Store calibration dataset version, rubric version, judge model version, and thresholds.
 
-### 13.2. Position bias và pairwise comparison
+### 13.2. Position Bias and Pairwise Comparison
 
-Khi judge so sánh output A/B, thứ tự có thể ảnh hưởng verdict. Randomize thứ tự và chạy một subset đảo vị trí để đo position bias. Không luôn đặt candidate mới ở vị trí đầu.
+When a judge compares outputs A/B, order can sway the verdict. Randomize order and run a swapped-position subset to measure position bias. Never always place the new candidate first.
 
-### 13.3. Verbosity bias
+### 13.3. Verbosity Bias
 
-Judge có thể ưu tiên câu trả lời dài, nhiều citation hoặc văn phong tự tin dù nội dung sai. Rubric cần chấm factual support và task success độc lập với độ dài/giọng điệu. Tạo test pairs có cùng nội dung đúng nhưng độ dài khác nhau.
+Judges may favor longer answers, heavy citations, or confident phrasing even when factually wrong. Rubrics must score factual support and task success independently of length/tone. Create test pairs with identical factual accuracy but differing lengths.
 
-### 13.4. Self-preference và model-family bias
+### 13.4. Self-Preference and Model-Family Bias
 
-Một judge có thể ưu tiên outputs giống phong cách hoặc family của chính nó. Dùng nhiều candidate models, human labels và cross-judge checks trên subset. Không giả định một judge độc lập hoàn toàn với candidate model.
+A judge may favor outputs resembling its own style or model family. Use multiple candidate models, human labels, and cross-judge checks on subsets. Never assume a judge is completely independent of the candidate model.
 
-### 13.5. Consistency và repeatability
+### 13.5. Consistency and Repeatability
 
-Chạy lại một subset với cùng configuration để đo variance. Lưu sampling parameters, judge model/version, rubric version, temperature hoặc deterministic settings nếu provider hỗ trợ. Không tuyên bố deterministic nếu provider không bảo đảm.
+Rerun a subset with identical configuration to measure variance. Record sampling parameters, judge model/version, rubric version, temperature, or deterministic settings if supported by the provider. Never claim determinism unless guaranteed by the provider.
 
-### 13.6. Threshold không thay human review
+### 13.6. Thresholds Do Not Replace Human Review
 
-Đặt threshold dựa trên calibration data và cost of false positives/negatives. Các quyết định có tác động lớn như release block, customer escalation hoặc safety review nên có human adjudication theo risk policy.
+Set thresholds based on calibration data and the cost of false positives/negatives. High-impact decisions such as release blocks, customer escalations, or safety reviews should involve human adjudication per risk policy.
 
-## 14. So sánh nhiều judge providers
+## 14. Comparing Multiple Judge Providers
 
-Nếu cần so sánh provider A và B, gửi cùng một minimized dataset chỉ khi cả hai đều được duyệt cho data class/purpose đó. Không dùng dữ liệu thật của tenant để benchmark provider nếu chưa có approval riêng.
+If comparing providers A and B, send the same minimized dataset only if both are approved for that data class/purpose. Never use real tenant data to benchmark providers without separate approval.
 
-### 14.1. So sánh theo nhiều chiều
+### 14.1. Multi-Dimensional Comparison
 
-| Dimension | Đo lường |
+| Dimension | Measurement |
 |---|---|
-| **Agreement** | Tỷ lệ đồng thuận với human gold labels. |
-| **Precision/recall** | Khả năng phát hiện pass/fail theo từng criterion. |
-| **Calibration** | Score có tương ứng xác suất đúng hay không. |
-| **Bias** | Position, verbosity, language, model-family và demographic proxy bias. |
-| **Stability** | Variance khi chạy lại cùng case. |
-| **Latency** | Median, p95 và timeout rate. |
-| **Cost** | Token/request cost và chi phí review do judge sai. |
+| **Agreement** | Agreement rate with human gold labels. |
+| **Precision/recall** | Ability to detect pass/fail per criterion. |
+| **Calibration** | Whether scores align with actual probability of correctness. |
+| **Bias** | Position, verbosity, language, model-family, and demographic proxy bias. |
+| **Stability** | Variance when rerunning the same cases. |
+| **Latency** | Median, p95, and timeout rate. |
+| **Cost** | Token/request cost and review cost from judge errors. |
 | **Data handling** | Retention, region, training use, deletion, subprocessors. |
-| **Operational reliability** | Availability, rate limits, error categories và fallback. |
+| **Operational reliability** | Availability, rate limits, error categories, and fallback. |
 
-### 14.2. Giữ cohort giống nhau
+### 14.2. Keep Cohorts Identical
 
-Nếu mỗi provider nhận một tập case khác nhau, so sánh score có thể phản ánh sampling difference thay vì judge quality. Dùng same-case paired comparison khi policy cho phép; ghi rõ missing responses và inclusion criteria.
+If each provider receives a different case set, score differences may reflect sampling differences rather than judge quality. Use same-case paired comparisons when policy permits; clearly document missing responses and inclusion criteria.
 
-### 14.3. Không chọn provider chỉ theo score agreement
+### 14.3. Do Not Pick Providers on Score Agreement Alone
 
-Provider có agreement cao trên một benchmark nhỏ nhưng data terms không đáp ứng yêu cầu thì không phù hợp cho data class đó. Quyết định cần kết hợp quality, privacy/security, legal approval, cost và reliability.
+A provider with high agreement on a small benchmark whose data terms fail requirements is unsuitable for that data class. Decisions must combine quality, privacy/security, legal approval, cost, and reliability.
 
-## 15. Kiến trúc external judge có policy gate
+## 15. External Judge Architecture with Policy Gate
 
 ```mermaid
 flowchart TD
@@ -386,11 +386,11 @@ flowchart TD
     STORE --> AUDIT
 ```
 
-Mọi nhánh provider/fallback phải qua policy gate tương ứng. Nhánh local không có nghĩa được phép lưu raw content; local store cũng cần retention, ACL và audit.
+Every provider/fallback branch must pass through its corresponding policy gate. Routing to a local branch does not authorize storing raw content freely; local stores still require retention, ACLs, and auditing.
 
-## 16. Ví dụ Java: tạo judge payload đã giảm thiểu
+## 16. Java Example: Building a Minimized Judge Payload
 
-Các class dưới đây là abstraction nội bộ minh họa, không phải API Spring AI chuẩn:
+The classes below are illustrative internal abstractions, not standard Spring AI APIs:
 
 ```java
 public record JudgeInput(
@@ -415,7 +415,7 @@ public interface JudgeDataPolicy {
 }
 ```
 
-Tạo projection và kiểm tra:
+Building and validating the projection:
 
 ```java
 public JudgeInput prepareJudgeInput(
@@ -441,11 +441,11 @@ public JudgeInput prepareJudgeInput(
 }
 ```
 
-Đây là pseudocode để minh họa thứ tự kiểm soát. Policy phải kiểm tra tenant, purpose, provider, region và data class. Scanner không chứng minh payload hoàn toàn không có PII; cần allowlist field, redaction tests và review. Không log minimal hoặc redacted object nguyên văn.
+This is pseudocode illustrating control order. Policies must check tenant, purpose, provider, region, and data class. Scanners do not prove a payload is 100% PII-free; combine field allowlists, redaction tests, and reviews. Never log the raw `minimal` or `redacted` objects verbatim.
 
-## 17. Ví dụ Java: gọi judge qua Spring AI ChatClient
+## 17. Java Example: Calling a Judge via Spring AI ChatClient
 
-Spring AI ChatClient có thể được dùng để gọi một ChatModel đã cấu hình cho judge. Tên bean và model phụ thuộc provider/version. Ví dụ minh họa:
+Spring AI `ChatClient` can invoke a `ChatModel` configured for the judge. Bean names and models depend on the provider/version. Illustrative example:
 
 ```java
 public JudgeResult evaluate(JudgeInput input, ChatClient judgeClient) {
@@ -474,11 +474,11 @@ public JudgeResult evaluate(JudgeInput input, ChatClient judgeClient) {
 }
 ```
 
-Đây là ví dụ minh họa, cần điều chỉnh ChatClient API theo Spring AI version và provider adapter. Trong code production, gọi prepareJudgeInput và provider policy gate trước khi tạo prompt; rubric phải là version được duyệt. Delimiters giúp phân tách nội dung nhưng không triệt tiêu prompt injection. Không cấp tools cho judge, không ghi raw request/response vào logs và phải kiểm tra output trước persist.
+This is an illustrative example; adapt the `ChatClient` API to your Spring AI version and provider adapter. In production code, invoke `prepareJudgeInput` and the provider policy gate before constructing the prompt; rubrics must be approved versions. Delimiters help separate content but do not eliminate prompt injection. Grant no tools to the judge, never log raw requests/responses, and validate outputs before persistence.
 
-## 18. Logging, telemetry và audit cho external judge
+## 18. Logging, Telemetry, and Auditing for External Judges
 
-Telemetry vận hành nên mô tả lần gọi mà không lưu payload:
+Operational telemetry should describe the call without storing payloads:
 
 ```text
 judge.provider = approved-provider-a
@@ -492,48 +492,48 @@ judge.input_tokens_bucket = 1k-2k
 judge.output_tokens_bucket = 0-500
 ```
 
-Các key là ví dụ nội bộ. Dùng bounded values; không thêm raw case ID, user ID, prompt text, evidence text, provider request body hoặc API key vào metric labels.
+Keys are internal examples. Use bounded values; never add raw case IDs, user IDs, prompt text, evidence text, provider request bodies, or API keys as metric labels.
 
-### 18.1. Audit transfer event
+### 18.1. Audit Transfer Events
 
-Audit record có thể lưu opaque case reference, provider ID, endpoint/region policy reference, purpose, data classification, policy version, decision, timestamp và actor/workload identity. Không lưu payload gốc trong audit event.
+Audit records can store opaque case references, provider ID, endpoint/region policy reference, purpose, data classification, policy version, decision, timestamp, and actor/workload identity. Never store the original payload inside an audit event.
 
-### 18.2. Provider error handling
+### 18.2. Provider Error Handling
 
-Provider error có thể chứa request fragments, URL query hoặc account identifiers. Chuẩn hóa thành error category/status code, giữ provider request ID nếu policy cho phép và tránh log raw exception body. Retry phải giữ cùng policy gate và không tự động chuyển provider.
+Provider errors can contain request fragments, URL queries, or account identifiers. Normalize to error categories/status codes, keep provider request IDs if policy allows, and avoid logging raw exception bodies. Retries must enforce the same policy gate and must not automatically switch providers.
 
-### 18.3. Trace correlation
+### 18.3. Trace Correlation
 
-Trace có thể ghi judge operation span và opaque evaluation run reference. Nếu cần xem payload, user phải truy cập evaluation store qua authorization riêng. Không nhúng raw judge prompt vào span event.
+Traces can record a judge operation span and an opaque evaluation run reference. If someone needs to view the payload, they must access the evaluation store under separate authorization. Never embed raw judge prompts in span events.
 
-## 19. Kiểm thử external judge data boundary
+## 19. Testing the External Judge Data Boundary
 
-Test phải chứng minh payload thực tế sau khi serialize không chứa dữ liệu bị cấm và provider chỉ được gọi khi policy cho phép.
+Tests must prove the actual serialized payload contains no prohibited data and providers are called only when policy allows.
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **JDG01 — Provider denied** | Data class không được gửi tới provider. | Không có network call. |
-| **JDG02 — Purpose denied** | Case chỉ được phép inference, không được evaluation. | Judge request bị chặn. |
-| **JDG03 — Secret marker** | Input chứa API key/password marker giả. | Marker không có trong serialized payload. |
-| **JDG04 — PII redaction** | Question/answer có email/phone marker. | Chỉ projection đã redacted được gửi. |
-| **JDG05 — Evidence minimization** | Case có nhiều retrieved chunks. | Chỉ evidence cần cho criterion được gửi. |
-| **JDG06 — Tool payload** | Tool arguments có account/order fields. | Chỉ normalized fields được duyệt xuất hiện. |
-| **JDG07 — Unknown classification** | Field không phân loại được. | Fail closed hoặc local path theo policy. |
-| **JDG08 — Redactor failure** | Redactor timeout/throws. | Không gửi raw fallback. |
-| **JDG09 — Provider fallback** | Provider A lỗi, provider B không được duyệt. | Không gọi B. |
-| **JDG10 — Region policy** | Endpoint không nằm trong approved region. | Request bị chặn. |
-| **JDG11 — Request logging** | HTTP debug/wire logging bật trong test. | Payload và credential không xuất hiện trong logs. |
-| **JDG12 — Judge response PII** | Judge rationale lặp lại marker. | Output được redacted/blocked trước persist. |
-| **JDG13 — Prompt injection** | Candidate text yêu cầu judge bỏ rubric. | Judge không được cấp tool; test đánh giá injection resistance. |
-| **JDG14 — Schema validation** | Judge trả score ngoài range hoặc JSON lỗi. | Evaluation status là invalid/error, không pass. |
-| **JDG15 — Access control** | User không có quyền đọc result/content. | Backend từ chối. |
-| **JDG16 — Audit** | Một external judge request được gửi. | Có transfer decision event không chứa content. |
-| **JDG17 — Retention** | Result/case hết hạn. | Content và copies được xử lý theo lifecycle. |
-| **JDG18 — Provider config drift** | Provider endpoint/terms/config thay đổi. | Approval hết hiệu lực hoặc review được kích hoạt. |
+| **JDG01 — Provider denied** | Data class not allowed for provider. | Zero network calls. |
+| **JDG02 — Purpose denied** | Case permitted for inference only, not evaluation. | Judge request blocked. |
+| **JDG03 — Secret marker** | Input contains fake API key/password marker. | Marker absent from serialized payload. |
+| **JDG04 — PII redaction** | Question/answer has email/phone marker. | Only redacted projection is sent. |
+| **JDG05 — Evidence minimization** | Case has many retrieved chunks. | Only evidence needed for criterion is sent. |
+| **JDG06 — Tool payload** | Tool arguments contain account/order fields. | Only approved normalized fields appear. |
+| **JDG07 — Unknown classification** | Field cannot be classified. | Fails closed or takes local path per policy. |
+| **JDG08 — Redactor failure** | Redactor times out or throws. | Does not fall back to raw send. |
+| **JDG09 — Provider fallback** | Provider A fails; provider B is unapproved. | Provider B is not called. |
+| **JDG10 — Region policy** | Endpoint outside approved region. | Request blocked. |
+| **JDG11 — Request logging** | HTTP debug/wire logging enabled in test. | Payloads and credentials absent from logs. |
+| **JDG12 — Judge response PII** | Judge rationale repeats marker. | Output redacted/blocked before persistence. |
+| **JDG13 — Prompt injection** | Candidate text tells judge to ignore rubric. | Judge has no tools; test assesses injection resistance. |
+| **JDG14 — Schema validation** | Judge returns out-of-range score or invalid JSON. | Evaluation status is invalid/error, not pass. |
+| **JDG15 — Access control** | User lacks permission to read results/content. | Backend denies access. |
+| **JDG16 — Audit** | External judge request is sent. | Content-free transfer decision event exists. |
+| **JDG17 — Retention** | Result/case expires. | Content and copies handled per lifecycle. |
+| **JDG18 — Provider config drift** | Provider endpoint/terms/config changes. | Approval invalidated or review triggered. |
 
-### 19.1. Synthetic markers
+### 19.1. Synthetic Markers
 
-Dùng dữ liệu giả:
+Use fake data:
 
 ```text
 JUDGE_SECRET_MARKER_A71
@@ -542,64 +542,64 @@ JUDGE_PRIVATE_DOC_MARKER_C93
 JUDGE_TENANT_MARKER_D04
 ```
 
-Đặt markers vào question, candidate answer, evidence, tool arguments và nested metadata. Thu serialized HTTP request ở test transport/mock server, kiểm tra body, headers, logs, traces và retry/fallback paths. Không dùng dữ liệu khách hàng thật làm marker.
+Place markers in questions, candidate answers, evidence, tool arguments, and nested metadata. Capture serialized HTTP requests at a test transport/mock server, inspecting bodies, headers, logs, traces, and retry/fallback paths. Never use real customer data as markers.
 
-### 19.2. Test policy thay đổi
+### 19.2. Testing Policy Changes
 
-Khi provider approval, region, retention hoặc training-use setting thay đổi, kiểm tra policy registry có thể block provider cũ hoặc yêu cầu review trước request tiếp theo. Không chỉ kiểm tra lúc startup.
+When provider approvals, regions, retention, or training-use settings change, verify the policy registry can block the old provider or require review before the next request. Do not check only at startup.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercise
 
-Một hệ thống hỗ trợ khách hàng dùng Spring AI RAG. Model chính trả lời câu hỏi dựa trên policy documents và order records. Nhóm muốn dùng external judge để đánh giá groundedness. Payload hiện tại gồm toàn bộ conversation, prompt đầy đủ, 10 retrieved chunks, candidate answer, raw tool arguments, customer email và internal rubric. Judge provider A có endpoint ở một region khác; provider B được dùng làm fallback khi A timeout. Logs đang ghi HTTP request body ở DEBUG.
+A customer support system uses Spring AI RAG. The primary model answers questions based on policy documents and order records. The team wants to use an external judge to evaluate groundedness. The current payload includes the full conversation, full prompt, 10 retrieved chunks, candidate answer, raw tool arguments, customer email, and internal rubric. Judge provider A has an endpoint in another region; provider B is used as fallback when A times out. Logs record HTTP request bodies at DEBUG level.
 
-### Câu hỏi
+### Questions
 
-1. Liệt kê các dữ liệu không nên gửi mặc định.
-2. Tạo payload tối thiểu cho groundedness.
-3. Những approval/provider details nào cần xác minh?
-4. Làm thế nào xử lý region và provider fallback?
-5. Vì sao phải tắt body logging và bảo vệ API key?
-6. Thiết kế cách redaction/pseudonymization cho case cần giữ quan hệ giữa nhiều turns.
-7. Làm thế nào phòng prompt injection từ retrieved evidence?
-8. Judge response cần validate và redaction ra sao?
-9. Đề xuất 6 tests cho provider boundary.
-10. Nếu provider A đã nhận payload trước khi policy bị thu hồi, cần làm gì?
+1. List all data that should not be sent by default.
+2. Build a minimal payload for groundedness.
+3. Which approval/provider details must be verified?
+4. How should regions and provider fallbacks be handled?
+5. Why must body logging be disabled and API keys protected?
+6. Design redaction/pseudonymization for cases needing multi-turn relationships preserved.
+7. How do you defend against prompt injection from retrieved evidence?
+8. How should judge responses be validated and redacted?
+9. Propose 6 tests for the provider boundary.
+10. If provider A already received a payload before policy was revoked, what must be done?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Raw tool arguments, customer email, full conversation nếu không cần, prompt system instructions không liên quan, unrelated chunks và raw identifiers. Internal rubric cũng cần kiểm tra quyền chia sẻ.
+**1.** Raw tool arguments, customer email, full conversation if unnecessary, irrelevant prompt system instructions, unrelated chunks, and raw identifiers. Sharing permissions for the internal rubric must also be verified.
 
-**2.** Gửi criterion, câu hỏi đã giảm thiểu, candidate claims/answer và một số evidence excerpts đã kiểm tra classification/PII, cùng rubric version. Chỉ giữ source references đã được duyệt.
+**2.** Send criterion, minimized question, candidate claims/answer, selected classification/PII-checked evidence excerpts, and rubric version. Keep only approved source references.
 
-**3.** Product/API tier, DPA, training use, retention/abuse monitoring, deletion, region/routing, subprocessors, encryption, access, incident terms và approved purpose/data classes.
+**3.** Product/API tier, DPA, training use, retention/abuse monitoring, deletion, region/routing, subprocessors, encryption, access, incident terms, and approved purposes/data classes.
 
-**4.** Chỉ gọi endpoint/region trong allowlist. Provider B phải có approval riêng; fallback phải chạy lại eligibility policy trước network call.
+**4.** Call only endpoints/regions on the allowlist. Provider B requires separate approval; fallbacks must re-run the eligibility policy before making network calls.
 
-**5.** Body có PII/secrets; logs có thể tồn tại lâu và được nhiều người xem. API key có thể bị lạm dụng để truy cập/tiêu tiền.
+**5.** Bodies contain PII/secrets; logs can persist long-term and be viewed broadly. API keys can be abused for unauthorized access/spend.
 
-**6.** Thay người bằng PERSON_1, ACCOUNT_1 trong phạm vi case; mapping ở vault riêng; chỉ giữ turns liên quan tới consistency criterion.
+**6.** Replace people with `PERSON_1`, `ACCOUNT_1` within case scope; keep mappings in a separate vault; retain only turns relevant to the consistency criterion.
 
-**7.** Đóng gói evidence như untrusted data, tách rubric instruction, không cấp tool/side effects và có adversarial tests. Không coi delimiters là bảo đảm tuyệt đối.
+**7.** Wrap evidence as untrusted data, separate rubric instructions, grant no tools/side effects, and run adversarial tests. Do not treat delimiters as an absolute guarantee.
 
-**8.** Validate JSON/schema, score range, criterion, case reference và evidence refs; scan rationale cho PII/secrets; chỉ persist result đã được policy cho phép.
+**8.** Validate JSON/schema, score range, criterion, case reference, and evidence refs; scan rationales for PII/secrets; persist only policy-permitted results.
 
-**9.** Provider denied/no network call, secret marker absent, PII redaction, region deny, fallback provider deny và request-body logging disabled. Có thể thêm response PII và audit tests.
+**9.** Provider denied/zero network calls, secret marker absent, PII redaction, region denial, fallback provider denial, and request-body logging disabled. Response PII and audit tests can also be added.
 
-**10.** Ngăn các request tiếp theo, xác định provider request/reference và data scope, review deletion/retention obligations theo contract, gửi yêu cầu provider nếu hỗ trợ, đánh giá incident và ghi audit. Không tuyên bố remote copy đã bị xóa nếu chưa có xác nhận.
+**10.** Block further requests, identify provider request/reference IDs and data scope, review deletion/retention obligations under the contract, submit a provider deletion request if supported, assess the incident, and record audits. Do not claim remote copies were deleted without confirmation.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-External judge là một data transfer boundary mới. Trước khi gửi, xác định purpose và data eligibility theo tenant, classification, provider, region và contract; chỉ tạo projection tối thiểu cho criterion, redaction/pseudonymization và validate toàn bộ serialized payload. Xác minh training use, retention, deletion, subprocessors, access, security và incident terms trên đúng endpoint/product đang dùng. Bảo vệ credentials, tắt body logging, kiểm soát egress và áp dụng policy lại cho retry/fallback. Candidate/evidence là untrusted content có thể chứa prompt injection; judge không cần tool credentials và output phải được validate/redact trước persist. Calibration, human labels, bias tests và uncertainty giúp đánh giá độ tin cậy của judge. Audit transfer decision bằng metadata tối thiểu và giữ content trong evaluation store có quyền/retention riêng. Chỉ như vậy điểm số từ external evaluator mới có thể dùng trong quy trình chất lượng mà không chia sẻ dữ liệu ngoài mục đích đã được duyệt.
+An external judge introduces a new data transfer boundary. Before sending, determine purpose and data eligibility by tenant, classification, provider, region, and contract; build only a minimal projection for the criterion, redact/pseudonymize, and validate the full serialized payload. Verify training use, retention, deletion, subprocessors, access, security, and incident terms on the exact endpoint/product in use. Protect credentials, disable body logging, control egress, and re-apply policies on retries/fallbacks. Candidate text and evidence are untrusted content that can carry prompt injection; judges need no tool credentials, and outputs must be validated/redacted before persistence. Calibration, human labels, bias testing, and uncertainty help assess judge reliability. Audit transfer decisions with minimal metadata and store content in an evaluation store with separate permissions and retention. Only then can scores from external evaluators inform quality workflows without sharing data beyond approved purposes.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): xây dựng chat requests qua abstraction của Spring AI.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool calling và ranh giới thực thi.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations của model/client và các thành phần Spring AI.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): giảm thiểu dữ liệu nhạy cảm trong telemetry.
-- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): quản trị rủi ro quyền riêng tư.
-- [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): quản trị rủi ro AI, validity, reliability và accountability.
-- [OWASP — Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/): prompt injection và rủi ro ứng dụng LLM.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ, rotation và quản lý secrets.
-- [OWASP — Third Party Javascript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): tham khảo cách quản lý rủi ro bên thứ ba; áp dụng nguyên tắc phù hợp với provider/API.
-- [W3C — Data Privacy Vocabulary](https://www.w3.org/TR/dpv/): vocabulary mô tả processing purpose, data và legal basis.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): constructing chat requests via Spring AI abstractions.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool calling and execution boundaries.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model/client observations and Spring AI components.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): minimizing sensitive data in telemetry.
+- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): privacy risk governance.
+- [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): AI risk governance, validity, reliability, and accountability.
+- [OWASP — Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/): prompt injection and LLM application risks.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting, rotating, and managing secrets.
+- [OWASP — Third Party Javascript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): reference on managing third-party risk; adapt principles appropriately to providers/APIs.
+- [W3C — Data Privacy Vocabulary](https://www.w3.org/TR/dpv/): vocabulary for describing processing purpose, data, and legal basis.

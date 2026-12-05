@@ -1,24 +1,24 @@
-# Đồng bộ toàn bộ và chia dữ liệu thành các nhóm xử lý
+# Full Synchronization and Chunking Data into Processing Groups
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **đồng bộ toàn bộ (full synchronization)** giữa LDAP directory và một hệ thống đích, phân biệt nó với đồng bộ thay đổi (incremental synchronization).
-2. Xác định đúng phạm vi “toàn bộ”: **search base**, **scope**, `objectClass`, LDAP filter, các attribute cần đọc và quyền của tài khoản bind.
-3. Phân biệt **LDAP server-side paging** với **chia lô xử lý/ghi dữ liệu** ở ứng dụng.
-4. Thiết kế luồng đọc từng trang, chuẩn hóa entity và **upsert theo lô có thể chạy lại** mà không gom mọi entry vào bộ nhớ.
-5. Sử dụng `LdapTemplate`, `SingleContextSource` và paged results control của Spring LDAP khi server hỗ trợ.
-6. Xử lý checkpoint, retry, dữ liệu thay đổi giữa các trang, xóa dữ liệu không còn tồn tại và đối soát một lượt đồng bộ.
-7. Lập kế hoạch bảo mật, quan sát và kiểm thử với directory thực, tránh làm mất hoặc đồng bộ sai dữ liệu.
+1. Explain **full synchronization** between an LDAP directory and a target system, distinguishing it from incremental synchronization.
+2. Accurately define the "full" scope: **search base**, **scope**, `objectClass`, LDAP filter, attributes to read, and bind account permissions.
+3. Distinguish **LDAP server-side paging** from application-level **processing/write batching**.
+4. Design a flow that reads page by page, normalizes entities, and performs **retry-safe batch upserts** without buffering every entry in memory.
+5. Use `LdapTemplate`, `SingleContextSource`, and Spring LDAP's paged results control when supported by the server.
+6. Handle checkpoints, retries, data mutating across pages, deletion of absent data, and reconciliation of a sync run.
+7. Plan security, observability, and testing against a real directory to avoid losing or mis-syncing data.
 
-Bài thuộc chương **Đồng bộ dữ liệu** của module `SPRING_DATA_LDAP`. Trong module này, ứng dụng Java truy cập dịch vụ thư mục LDAP bằng repository và ánh xạ entry phân cấp sang đối tượng Java; việc đồng bộ dữ liệu còn phụ thuộc DN, `objectClass`, schema, truy vấn bằng `LdapTemplate`, CRUD, LDAP filter an toàn, kết nối bảo mật và kiểm thử với directory.
+This lesson belongs to the **Data Synchronization** chapter of the `SPRING_DATA_LDAP` module. In this module, Java applications access an LDAP directory service using repositories and map hierarchical entries to Java objects; data synchronization also depends on DNs, `objectClass`, schemas, querying with `LdapTemplate`, CRUD, safe LDAP filters, secure connections, and directory testing.
 
-## 1. Full sync là gì và phạm vi “toàn bộ” được xác định ra sao?
+## 1. What Is Full Sync and How Is the "Full" Scope Defined?
 
-**Full sync** là việc đọc lại toàn bộ những entry thuộc **một tập nguồn đã định nghĩa**, sau đó đối chiếu và cập nhật trạng thái tương ứng ở hệ thống đích. Ví dụ, một ứng dụng quản lý nhân sự muốn tạo bản sao chỉ-đọc của các tài khoản thuộc `ou=people` để phục vụ tìm kiếm nội bộ.
+**Full sync** means re-reading all entries belonging to **a defined source dataset**, then reconciling and updating the corresponding state in the target system. For example, an HR management application wants to build a read-only replica of accounts under `ou=people` for internal search.
 
-Một entry LDAP có thể là:
+An LDAP entry might look like:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -32,169 +32,169 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Câu “đồng bộ toàn bộ người dùng LDAP” **không có nghĩa** đọc mọi entry dưới gốc directory bất kể loại dữ liệu, quyền và nghiệp vụ. Trước khi chạy, phải trả lời:
+"Sync all LDAP users" **does not mean** reading every entry under the directory root regardless of data type, permissions, or business rules. Before running, you must answer:
 
-| Thuộc tính phạm vi | Giá trị minh họa | Tác dụng |
+| Scope Property | Illustrative Value | Purpose |
 | --- | --- | --- |
-| `ContextSource` base DN | `dc=example,dc=org` | Gốc mà các DN tương đối của Spring LDAP dựa vào |
-| Search base | `ou=people` | Nhánh người dùng cần đồng bộ |
-| Search scope | `SUBTREE_SCOPE` | Đọc cả entry thuộc các OU con |
-| Filter | `(&(objectClass=inetOrgPerson)(uid=*))` | Chỉ lấy các entry phù hợp |
-| Returned attributes | `uid`, `cn`, `sn` | Chỉ yêu cầu dữ liệu cần thiết |
-| Bind account | Tài khoản service có quyền đọc | Quyết định entry/attribute thực sự nhìn thấy |
-| Đích | Bảng `directory_person` | Nơi chứa bản sao dữ liệu |
+| `ContextSource` base DN | `dc=example,dc=org` | Root that Spring LDAP relative DNs are anchored to |
+| Search base | `ou=people` | User branch to synchronize |
+| Search scope | `SUBTREE_SCOPE` | Read entries in nested OUs as well |
+| Filter | `(&(objectClass=inetOrgPerson)(uid=*))` | Select only matching entries |
+| Returned attributes | `uid`, `cn`, `sn` | Request only necessary data |
+| Bind account | Read-only service account | Determines which entries/attributes are actually visible |
+| Target | Table `directory_person` | Destination storing the replicated data |
 
-Định nghĩa đầy đủ của tập nguồn là **những entry đáp ứng base + scope + filter và được tài khoản bind nhìn thấy**, tại những thời điểm server xử lý truy vấn. Nếu quyền truy cập thay đổi hoặc một nhánh LDAP không nằm trong base, client có thể không đọc được dữ liệu dù entry thực sự tồn tại.
+The complete definition of the source set is **entries matching base + scope + filter that are visible to the bind account** at the times the server processes the queries. If permissions change or an LDAP branch falls outside the base, the client may fail to read data even though the entries exist.
 
-> **Nguyên tắc:** Không coi “trả về 0 kết quả” là bằng chứng directory đã xóa hết người dùng. Sai search base, hết quyền đọc, lỗi paging hoặc filter bị đổi cũng có thể dẫn đến số lượng bất thường.
+> **Principle:** Never treat "0 results returned" as proof that the directory deleted all users. A wrong search base, revoked read access, paging errors, or a modified filter can also produce abnormal counts.
 
-### 1.1. Full sync và incremental sync
+### 1.1. Full Sync vs. Incremental Sync
 
-| Đặc điểm | Full sync | Incremental sync |
+| Characteristic | Full Sync | Incremental Sync |
 | --- | --- | --- |
-| Dữ liệu đọc | Toàn bộ tập nguồn được định nghĩa | Các thay đổi từ một thời điểm/cookie/sự kiện được hỗ trợ |
-| Ưu điểm | Có thể xây lại bản sao, kiểm tra tính đầy đủ tương đối | Ít tải hơn khi phần lớn dữ liệu không đổi |
-| Khó khăn | Chi phí đọc lớn, nhiều trang, xử lý xóa cẩn thận | Cần cơ chế change tracking và quy tắc checkpoint đáng tin |
-| Phù hợp | Bootstrap dữ liệu, đối soát định kỳ, phục hồi sau sai lệch | Cập nhật thường xuyên khi server có cơ chế phù hợp |
+| Data read | Entire defined source set | Changes since a supported timestamp/cookie/event |
+| Pros | Can rebuild the replica, supports relative completeness checks | Lower load when most data is unchanged |
+| Challenges | High read cost, multiple pages, careful deletion handling | Requires change-tracking mechanism and reliable checkpoint rules |
+| Best suited for | Initial data bootstrap, periodic reconciliation, drift recovery | Frequent updates when the server provides a suitable mechanism |
 
-Đồng bộ tăng dần không phải một API chung tự có trong `LdapRepository`; một số directory hỗ trợ cơ chế change log, persistent search, syncrepl/DirSync hoặc cách riêng của nhà cung cấp. Bài này tập trung **full sync và cách xử lý theo nhóm**, không mặc định server nào cũng có incremental change feed.
+Incremental sync is not a built-in universal API on `LdapRepository`; some directories support changelogs, persistent search, syncrepl/DirSync, or vendor-specific mechanisms. This lesson focuses on **full sync and group/batch processing** without assuming every server has an incremental change feed.
 
-## 2. Ba đơn vị cần phân biệt: entry, trang LDAP và lô ghi
+## 2. Three Units to Distinguish: Entry, LDAP Page, and Write Batch
 
-Một hệ thống có 100.000 entry không nên tải tất cả vào `List<PersonEntry>` chỉ để cập nhật một bảng đích. Cần tách ba lớp:
+A system with 100,000 entries should not load them all into a `List<PersonEntry>` just to update a target table. Separate three layers:
 
-- **Entry:** một bản ghi nguồn với DN và các attribute LDAP.
-- **Trang LDAP (page):** một nhóm kết quả trả về theo **LDAP Simple Paged Results control**; kích thước do client đề xuất, server quyết định theo khả năng và chính sách.
-- **Lô ứng dụng (processing/write batch):** một tập bản ghi được chuẩn hóa và ghi vào hệ thống đích trong một transaction hoặc một lượt gọi batch.
+- **Entry:** a single source record with a DN and LDAP attributes.
+- **LDAP page:** a chunk of results returned via the **LDAP Simple Paged Results control**; size is requested by the client and governed by server capability and policy.
+- **Application batch (processing/write batch):** a set of records normalized and written to the target system in one transaction or batch call.
 
 ```mermaid
 flowchart LR
     A["LDAP directory"] --> B["Paged LDAP search"]
-    B --> C["Trang 1"]
-    B --> D["Trang 2"]
-    B --> E["Trang N"]
-    C --> F["Chuẩn hóa, kiểm tra"]
+    B --> C["Page 1"]
+    B --> D["Page 2"]
+    B --> E["Page N"]
+    C --> F["Normalize, validate"]
     D --> F
     E --> F
-    F --> G["Upsert theo lô giới hạn kích thước"]
-    G --> H["Staging / bảng đích"]
-    H --> I["Đối soát, công bố phiên đồng bộ"]
+    F --> G["Bounded-size batch upsert"]
+    G --> H["Staging / target table"]
+    H --> I["Reconcile, publish sync version"]
 ```
 
-Hai tham số không nhất thiết bằng nhau. Ví dụ:
+The two sizes do not have to be equal. For example:
 
 ```text
-LDAP page size:       200 entry / lần gọi LDAP
-Application batch:   100 record / transaction ghi DB
-Maximum in-flight:     2 batch / worker
+LDAP page size:       200 entries / LDAP call
+Application batch:    100 records / DB write transaction
+Maximum in-flight:      2 batches / worker
 ```
 
-Nếu chọn 200 entry mỗi trang và 100 record mỗi lô ghi, một trang có thể được chia thành **hai transaction** đích. Ngược lại, không nên gom 20 trang vào một danh sách lớn rồi mới ghi chỉ vì muốn tối ưu số câu lệnh SQL.
+If you pick 200 entries per page and 100 records per write batch, one page can be split into **two target transactions**. Conversely, do not accumulate 20 pages into one giant list before writing just to optimize SQL statement counts.
 
-### 2.1. Vì sao “lấy hết rồi chia List” không giải quyết vấn đề?
+### 2.1. Why "Fetch Everything Then Split the List" Does Not Solve the Problem
 
 ```java
-// Không phù hợp khi directory rất lớn.
+// Unsuitable when the directory is very large.
 List<PersonEntry> all = repository.findAll();
 List<List<PersonEntry>> chunks = partition(all, 500);
 ```
 
-Đây là **giả mã**: phương thức `partition` không thuộc Java chuẩn, và chữ ký chính xác `findAll()` của repository có thể không trả `List`. Vấn đề không nằm ở tên method, mà ở việc **đã tải hết dữ liệu vào JVM trước khi chia lô**. Cách đó không giảm peak memory, thời gian search đầu tiên hay rủi ro LDAP server size limit.
+This is **pseudocode**: `partition` is not a standard Java method, and the exact `findAll()` repository signature may not return `List`. The problem is not the method name, but **loading the entire dataset into the JVM before chunking**. That approach does nothing to reduce peak memory, initial search latency, or the risk of hitting the LDAP server size limit.
 
-Giải pháp cần được bắt đầu từ **phương thức truy xuất nguồn**: LDAP trả từng trang, ứng dụng xử lý trang hiện tại rồi mới yêu cầu trang tiếp theo.
+The solution must start at the **source retrieval mechanism**: LDAP returns one page at a time, and the application processes the current page before requesting the next.
 
-## 3. Vì sao LDAP cần cơ chế phân trang ở server?
+## 3. Why Does LDAP Need Server-Side Paging?
 
-LDAP directory thường có các giới hạn như:
+LDAP directories typically enforce limits such as:
 
-- Số entry tối đa server trả về trong một search.
-- Thời gian search tối đa.
-- Dung lượng và tài nguyên server dành cho một yêu cầu.
-- Quyền đọc attribute và phạm vi tìm kiếm.
-- Giới hạn truy vấn của client, JNDI provider hoặc môi trường LDAP.
+- Maximum entries the server returns in a single search.
+- Maximum search time.
+- Server memory and resources allocated per request.
+- Attribute read permissions and search scope limits.
+- Query limits imposed by the client, JNDI provider, or LDAP environment.
 
-Nếu một search phù hợp 50.000 entry mà server cho phép trả tối đa 1.000 kết quả cho một lần yêu cầu, việc gọi `LdapTemplate.search(...)` thông thường có thể gặp giới hạn hoặc nhận kết quả không đầy đủ. Cắt nhỏ danh sách **sau khi search** không giải quyết giới hạn này.
+If a search matches 50,000 entries while the server returns at most 1,000 results per request, a normal `LdapTemplate.search(...)` call can hit the limit or return incomplete results. Slicing the list **after the search** does not bypass this limit.
 
-**LDAP Simple Paged Results control**, mô tả trong **RFC 2696**, cho phép client đề xuất số entry mỗi trang và lấy tiếp trang sau thông qua một **cookie** do server cung cấp. Control này có OID `1.2.840.113556.1.4.319`.
+The **LDAP Simple Paged Results control**, specified in **RFC 2696**, lets the client suggest a page size and retrieve subsequent pages using a server-provided **cookie**. This control has OID `1.2.840.113556.1.4.319`.
 
-### 3.1. Vòng đời cookie của một paged search
+### 3.1. Cookie Lifecycle of a Paged Search
 
 ```mermaid
 sequenceDiagram
     participant App as Java sync worker
     participant LDAP as LDAP server
-    App->>LDAP: Search + pageSize=200 + cookie rỗng
-    LDAP-->>App: Trang 1 + cookie C1
-    App->>App: Xử lý/ghi trang 1
-    App->>LDAP: Cùng search + cookie C1
-    LDAP-->>App: Trang 2 + cookie C2
-    App->>App: Xử lý/ghi trang 2
-    App->>LDAP: Cùng search + cookie C2
-    LDAP-->>App: Trang cuối + cookie rỗng
-    App->>App: Đánh dấu scan hoàn tất
+    App->>LDAP: Search + pageSize=200 + empty cookie
+    LDAP-->>App: Page 1 + cookie C1
+    App->>App: Process/write page 1
+    App->>LDAP: Same search + cookie C1
+    LDAP-->>App: Page 2 + cookie C2
+    App->>App: Process/write page 2
+    App->>LDAP: Same search + cookie C2
+    LDAP-->>App: Last page + empty cookie
+    App->>App: Mark scan complete
 ```
 
-Quy tắc:
+Rules:
 
-1. Trang đầu yêu cầu cookie rỗng.
-2. Các trang sau gửi lại **cookie mới nhất** từ response trước đó, giữ nguyên các tham số search liên quan; không tự sửa nội dung cookie.
-3. Cookie rỗng ở response cuối nghĩa là không còn trang tiếp.
-4. Cookie là **opaque token**, không phải offset số trang hoặc định danh entry.
-5. Giá trị `estimated result size` từ server (nếu có) chỉ là **ước lượng**, không nên dùng như số entry chính xác.
-6. Server có thể không hỗ trợ control; client cần phát hiện và xử lý thay vì giả định page nào cũng có dữ liệu hợp lệ.
+1. The first page requests with an empty cookie.
+2. Subsequent pages send back the **latest cookie** from the previous response while keeping the relevant search parameters identical; never modify the cookie contents.
+3. An empty cookie in the final response indicates no more pages remain.
+4. The cookie is an **opaque token**, not a numeric page offset or entry identifier.
+5. The `estimated result size` from the server (if present) is only an **estimate** and must not be treated as an exact entry count.
+6. The server might not support the control; the client must detect and handle that instead of assuming every page returns valid data.
 
-**Cookie không phải checkpoint khôi phục bền vững**: RFC 2696 không bảo đảm nó có thể dùng lại sau khi đóng kết nối, restart job hoặc đổi server. Spring LDAP hiện hành yêu cầu các lần gọi tiếp theo của chuỗi paging dùng **cùng kết nối bên dưới**. Vì vậy không lưu cookie vào DB rồi mặc định ngày mai có thể tiếp tục từ trang 17.
+**A cookie is not a durable recovery checkpoint**: RFC 2696 does not guarantee it remains valid after closing the connection, restarting a job, or switching servers. Modern Spring LDAP requires subsequent calls in a paging sequence to use **the same underlying connection**. Therefore, never persist the cookie to a DB and assume you can resume from page 17 tomorrow.
 
-### 3.2. Paging không đồng nghĩa snapshot nhất quán
+### 3.2. Paging Does Not Mean a Consistent Snapshot
 
-RFC 2696 cảnh báo: nếu tập kết quả thay đổi trong lúc client đọc qua nhiều trang, một entry có thể xuất hiện nhiều lần hoặc có entry bị bỏ sót. Ví dụ:
+RFC 2696 warns: if the result set mutates while the client iterates across multiple pages, an entry may appear multiple times or be missed. For example:
 
 ```text
-T0: Bắt đầu quét 10.000 người dùng
-T1: Đọc trang 1..5
-T2: Admin đổi OU hoặc thêm/xóa entry
-T3: Đọc trang 6..n
+T0: Start scanning 10,000 users
+T1: Read pages 1..5
+T2: Admin moves an OU or adds/deletes entries
+T3: Read pages 6..n
 ```
 
-**Một lượt paging không tự cung cấp snapshot isolation hoặc transaction bao trùm toàn LDAP.** Vì vậy:
+**A paging pass does not automatically provide snapshot isolation or a directory-wide transaction.** Therefore:
 
-- Upsert cần **idempotent** để entry trùng không tạo nhiều bản ghi.
-- Không được kết luận entry “đã bị xóa” chỉ vì nó không xuất hiện trong một lượt quét không được kiểm soát.
-- Khi cần kết quả chính xác mạnh, phải nghiên cứu cơ chế snapshot/changelog/reconciliation đặc thù directory hoặc tạm ổn định nguồn theo quy trình quản trị.
-- Với nguồn thay đổi liên tục, kết hợp full scan với incremental sync hoặc chạy lượt đối soát bổ sung là chiến lược thường được cân nhắc.
+- Upserts must be **idempotent** so duplicate entries do not create multiple records.
+- Never conclude an entry "was deleted" merely because it did not appear in an uncontrolled scan pass.
+- When strong consistency is required, study directory-specific snapshot/changelog/reconciliation mechanisms or temporarily stabilize the source via governance procedures.
+- For continuously changing sources, combining full scans with incremental sync or running a follow-up reconciliation pass is a common strategy.
 
-## 4. Các thành phần Spring Data LDAP và Spring LDAP liên quan
+## 4. Relevant Spring Data LDAP and Spring LDAP Components
 
-| Thành phần | Vai trò trong bài |
+| Component | Role in This Lesson |
 | --- | --- |
-| `LdapRepository<T>` | Truy vấn entity thuận tiện trong nghiệp vụ, ánh xạ entry thành Java object |
-| `LdapTemplate` / `LdapOperations` | Cung cấp search linh hoạt, bao gồm overload nhận `SearchControls` và `DirContextProcessor` |
-| `ContextSource` / `LdapContextSource` | Cấp context, URL, base DN, thông tin bind và TLS |
-| `DirContextProcessor` | Áp dụng request/response controls vào thao tác search |
-| `PagedResultsControlExchangeDirContextProcessor` | Quản lý Simple Paged Results control trong Spring LDAP mới |
-| `SingleContextSource` | Giữ cùng kết nối xuyên các lần gọi paging; giải phóng khi callback kết thúc |
-| `AttributesMapper<T>` / ODM | Chuyển các attribute được trả về thành dữ liệu Java cho hệ thống đích |
+| `LdapRepository<T>` | Convenient business entity queries, mapping entries to Java objects |
+| `LdapTemplate` / `LdapOperations` | Flexible search methods, including overloads accepting `SearchControls` and `DirContextProcessor` |
+| `ContextSource` / `LdapContextSource` | Provides context, URL, base DN, bind credentials, and TLS |
+| `DirContextProcessor` | Applies request/response controls to search operations |
+| `PagedResultsControlExchangeDirContextProcessor` | Manages the Simple Paged Results control in modern Spring LDAP |
+| `SingleContextSource` | Keeps the same connection across paging calls; releases when the callback finishes |
+| `AttributesMapper<T>` / ODM | Converts returned attributes into Java objects for the target system |
 
-**Không nên đánh đồng repository pagination với LDAP paging control.** Một số API phân trang quen thuộc từ JPA không có ngữ nghĩa tương đương trên LDAP, và khả năng hỗ trợ khác nhau theo phiên bản Spring Data LDAP. Với full sync dữ liệu lớn, `LdapTemplate` và control LDAP chuyên dụng giúp bạn quản lý ranh giới rõ ràng hơn.
+**Do not equate repository pagination with LDAP paging controls.** Familiar pagination APIs from JPA do not share identical semantics on LDAP, and support varies across Spring Data LDAP versions. For large full syncs, `LdapTemplate` and dedicated LDAP controls give you clearer boundary control.
 
-### 4.1. Chú ý phiên bản API
+### 4.1. Note on API Versions
 
-Theo tài liệu Spring LDAP mới, tên processor được khuyến nghị là `PagedResultsControlExchangeDirContextProcessor`. Lớp cũ `PagedResultsDirContextProcessor` bị đánh dấu deprecated trong API mới. Khi sao chép ví dụ, cần kiểm tra phiên bản dependency của dự án và Java API tương ứng; không dùng tên class theo trí nhớ từ các hướng dẫn Spring LDAP quá cũ.
+Per current Spring LDAP documentation, the recommended processor name is `PagedResultsControlExchangeDirContextProcessor`. The older `PagedResultsDirContextProcessor` class is deprecated in newer APIs. When adapting examples, check your project's dependency version and corresponding Java API; do not rely on class names remembered from outdated Spring LDAP guides.
 
-## 5. Ví dụ full sync đọc LDAP từng trang và xử lý theo lô
+## 5. Full Sync Example: Reading LDAP Page by Page and Processing in Batches
 
-Ví dụ sau giả sử:
+The following example assumes:
 
-- `ContextSource` đã cấu hình base DN `dc=example,dc=org`, kết nối LDAPS/StartTLS và tài khoản bind có quyền đọc.
-- Server hỗ trợ LDAP Simple Paged Results.
-- Các entry mục tiêu thuộc `inetOrgPerson` dưới `ou=people`.
-- Hệ thống đích triển khai interface `SnapshotSink` để mở run, **upsert có thể chạy lại** và lưu trạng thái run.
-- Java 17+ được sử dụng cho `record`.
+- `ContextSource` is configured with base DN `dc=example,dc=org`, LDAPS/StartTLS transport, and a read-capable bind account.
+- The server supports LDAP Simple Paged Results.
+- Target entries are `inetOrgPerson` under `ou=people`.
+- The target system implements `SnapshotSink` to open a run, perform **retry-safe upserts**, and persist run state.
+- Java 17+ is used for `record`.
 
-### 5.1. Hợp đồng dữ liệu và nơi ghi
+### 5.1. Data Contract and Write Sink
 
 ```java
-// Các khai báo public đặt ở những tệp .java riêng trong dự án.
+// Public declarations reside in separate .java files in the project.
 public record PersonRow(String uid, String commonName, String surname) {}
 ```
 
@@ -203,25 +203,25 @@ import java.util.List;
 
 public interface SnapshotSink {
 
-    // ID của một lần quét mới, không phải LDAP cookie.
+    // ID of a new scan run, not an LDAP cookie.
     String startRun();
 
-    // Phải ghi idempotent; cùng run + cùng dữ liệu được phép gọi lại.
+    // Must be idempotent; re-invoking with the same run + data is allowed.
     void upsertAndMarkSeen(String runId, List<PersonRow> batch);
 
-    // Chỉ đánh dấu thành công quét, KHÔNG xóa dữ liệu tự động.
+    // Marks scan completion only; DOES NOT automatically delete data.
     void finishScan(String runId);
 
-    // Run không đủ dữ liệu; cấm dùng run này để suy ra mục đã xóa.
+    // Incomplete run; forbidden to infer deleted items from this run.
     void markIncomplete(String runId);
 }
 ```
 
-`SnapshotSink` là **interface minh họa do ứng dụng định nghĩa**, không phải API có sẵn của Spring LDAP. Khi triển khai bằng database, `upsertAndMarkSeen` cần transaction thích hợp: **ghi phiên bản mới và dấu “đã nhìn thấy trong run” phải được commit nhất quán**, tránh tình trạng có dữ liệu nhưng thiếu dấu hoặc ngược lại.
+`SnapshotSink` is an **illustrative application-defined interface**, not a built-in Spring LDAP API. When backed by a database, `upsertAndMarkSeen` needs an appropriate transaction: **writing the new version and marking "seen in this run" must commit atomically**, avoiding states where data exists without the seen marker or vice versa.
 
-Nếu đích không phải database mà là search index/API ngoài, cần cơ chế retry, idempotency key và đối soát phù hợp với hệ thống đó.
+If the target is not a database but a search index or external API, you need retries, idempotency keys, and reconciliation suited to that system.
 
-### 5.2. Lớp đồng bộ dùng paged LDAP search
+### 5.2. Sync Class Using Paged LDAP Search
 
 ```java
 import java.util.List;
@@ -287,16 +287,16 @@ public final class FullDirectorySync {
                             paging
                         );
 
-                        // Sink thực thi upsert theo transaction riêng;
-                        // không tích lũy mọi trang vào một List.
+                        // Sink executes upsert in its own transaction;
+                        // do not accumulate every page into a single List.
                         sink.upsertAndMarkSeen(runId, page);
                     } while (paging.hasMore());
 
                     return null;
                 },
-                true,   // Dùng getReadOnlyContext để truy cập LDAP
-                false,  // Không âm thầm bỏ qua PartialResultException
-                false   // Không âm thầm bỏ qua NameNotFoundException
+                true,   // Use getReadOnlyContext to access LDAP
+                false,  // Do not silently ignore PartialResultException
+                false   // Do not silently ignore NameNotFoundException
             );
 
             sink.finishScan(runId);
@@ -310,52 +310,52 @@ public final class FullDirectorySync {
 }
 ```
 
-**Giải thích từng phần:**
+**Line-by-line explanation:**
 
-1. `SearchControls.SUBTREE_SCOPE` yêu cầu tìm trong các OU con; khác với việc chỉ tìm entry trực tiếp dưới `ou=people`.
-2. `setReturningAttributes(...)` chỉ đọc ba attribute mà ví dụ sử dụng. Với cơ chế theo dõi ID bền vững, cần bổ sung attribute phù hợp directory (như `entryUUID` nếu server hỗ trợ) hoặc dùng mapper lấy DN.
-3. `Objects.requireNonNull(...)` khiến thiếu attribute trở thành **lỗi rõ ràng**. Trong hệ thống thật, hãy phân loại entry không hợp lệ và quyết định fail run/quarantine theo chính sách, không âm thầm biến dữ liệu thiếu thành dữ liệu đúng.
-4. `PagedResultsControlExchangeDirContextProcessor` gửi và nhận paged results controls; `hasMore()` cho biết có trang tiếp theo.
-5. `SingleContextSource.doWithSingleContext(...)` giúp các lượt paging dùng **cùng kết nối**. Overload ví dụ yêu cầu context đọc; phải bảo đảm LDAP server và phiên bản Spring LDAP hỗ trợ cách sử dụng này.
-6. Mỗi `page` được xử lý trước khi lấy trang tiếp theo. Bộ nhớ dùng cho danh sách kết quả gần bằng một trang, thay vì tăng theo toàn bộ directory. Nếu write batch nhỏ hơn page size, `SnapshotSink` chịu trách nhiệm chia tiếp trang đó thành các transaction đích có giới hạn.
-7. `finishScan(runId)` chỉ được gọi sau khi paging hoàn thành bình thường và mọi lần ghi đồng bộ đã trả thành công.
-8. Nếu một bước thất bại, `markIncomplete(runId)` phải đánh dấu run **không đủ điều kiện dùng để xóa dữ liệu đích**.
+1. `SearchControls.SUBTREE_SCOPE` searches inside nested OUs as well, unlike searching only direct children of `ou=people`.
+2. `setReturningAttributes(...)` fetches only the three attributes used in the example. For durable ID tracking, add the directory-appropriate attribute (such as `entryUUID` if supported by the server) or use a mapper that extracts the DN.
+3. `Objects.requireNonNull(...)` turns missing attributes into an **explicit error**. In a real system, classify invalid entries and decide whether to fail the run or quarantine per policy instead of silently treating missing data as valid.
+4. `PagedResultsControlExchangeDirContextProcessor` sends and receives paged results controls; `hasMore()` indicates whether another page remains.
+5. `SingleContextSource.doWithSingleContext(...)` ensures paging calls share **the same connection**. The example overload requests a read-only context; verify that both the LDAP server and your Spring LDAP version support this usage.
+6. Each `page` is processed before fetching the next page. Memory used for the result list stays bounded to roughly one page rather than growing with the entire directory. If the write batch is smaller than the page size, `SnapshotSink` is responsible for splitting that page into bounded target transactions.
+7. `finishScan(runId)` is called only after paging finishes normally and all sync writes return successfully.
+8. If any step fails, `markIncomplete(runId)` must mark the run **ineligible for sweeping/deleting target data**.
 
-**Giới hạn của ví dụ:** Đây là skeleton minh họa kỹ thuật, không phải bộ đồng bộ production hoàn chỉnh. Việc xử lý lỗi ở `finally` cần tránh che giấu exception ban đầu nếu `markIncomplete` cũng thất bại; triển khai thật nên ghi nhận cả lỗi gốc và lỗi cleanup. Nếu target write bị chậm trong khi giữ LDAP connection, cookie/server state có thể hết hạn: cần đo tải và timeout.
+**Limitations of this example:** This is an illustrative technical skeleton, not a complete production synchronizer. Error handling in `finally` must avoid masking the original exception if `markIncomplete` also fails; real implementations should log both the root failure and cleanup error. If target writes are slow while holding the LDAP connection, cookies/server state may expire—measure load and timeouts.
 
-### 5.3. Khi cần cả DN hoặc stable ID
+### 5.3. When You Also Need the DN or a Stable ID
 
-`AttributesMapper` trong ví dụ tập trung vào attribute data. Nếu cần DN thực, có thể sử dụng `ContextMapper`/`DirContextOperations` để lấy DN của entry. DN vẫn có thể đổi khi move/rename; vì vậy:
+`AttributesMapper` in the example focuses on attribute data. If you need the actual DN, use `ContextMapper`/`DirContextOperations` to obtain the entry's DN. Because DNs can still change on move/rename:
 
-- Không dùng full DN làm primary key bất biến nếu ứng dụng phải theo dõi một người qua đổi OU.
-- Chỉ dùng `uid` làm khóa upsert nếu directory/cấu hình nghiệp vụ **thực sự bảo đảm** tính duy nhất và ổn định trong phạm vi đồng bộ.
-- Nếu server có `entryUUID`, `objectGUID` hoặc ID ổn định khác, hãy kiểm tra quyền đọc, kiểu dữ liệu và ý nghĩa qua rename/delete/recreate trước khi dùng làm khóa.
-- Tách `sourceIdentity` (khóa nhận diện) khỏi `lastKnownDn` (địa chỉ hiện tại) và `loginId` (giá trị đăng nhập).
+- Never use the full DN as an immutable primary key if the application must track a person across OU moves.
+- Only use `uid` as the upsert key if the directory/business configuration **genuinely guarantees** uniqueness and stability within the sync scope.
+- If the server provides `entryUUID`, `objectGUID`, or another stable ID, verify read permissions, data type, and behavior across rename/delete/recreate before using it as the key.
+- Separate `sourceIdentity` (identifying key) from `lastKnownDn` (current address) and `loginId` (login value).
 
-**Nếu không có khóa bền vững:** Full sync vẫn có thể thực hiện, nhưng bài toán đổi DN/rename phải có quy tắc nhận diện và đối soát riêng. Không thể giải quyết bằng cách chỉ tăng page size.
+**If no durable key exists:** Full sync can still run, but DN changes/renames require explicit matching and reconciliation rules. Increasing the page size will not solve that problem.
 
-## 6. Chia lô ghi ở đích: bounded memory, transaction và idempotency
+## 6. Batching Target Writes: Bounded Memory, Transactions, and Idempotency
 
-Đọc được từng trang mới là **nửa đầu** của bài toán. Nửa sau là ghi dữ liệu mà không gây quá tải hoặc tạo bản ghi trùng.
+Reading page by page is only the **first half** of the problem. The second half is writing data without causing overload or duplicate records.
 
-### 6.1. Upsert thay vì insert mù
+### 6.1. Upsert Instead of Blind Insert
 
-Giả sử khóa `sourceKey` có tính duy nhất đã được xác minh. Một thiết kế bảng đích có thể gồm:
+Assuming `sourceKey` has verified uniqueness, a target table design might include:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `source_key` | Khóa unique của entry nguồn, không đồng nhất DN nếu DN có thể thay đổi |
-| `current_dn` | DN gần nhất được đồng bộ |
-| `login_id` | Giá trị `uid` hoặc tên đăng nhập |
-| `common_name` | Tên hiển thị |
-| `last_seen_run_id` | ID run full sync mới nhất có thấy bản ghi |
+| `source_key` | Unique key of the source entry; not equated with DN if DN can change |
+| `current_dn` | Most recently synced DN |
+| `login_id` | Value of `uid` or username |
+| `common_name` | Display name |
+| `last_seen_run_id` | ID of the latest full sync run that observed the record |
 | `sync_state` | Active, missing candidate, quarantined... |
-| `updated_at` | Thời điểm đích ghi bản cập nhật |
+| `updated_at` | Timestamp when the target recorded the update |
 
-Một ví dụ **SQL khái niệm, không phụ thuộc database cụ thể**:
+A **conceptual, database-agnostic SQL** example:
 
 ```sql
--- Pseudocode: cú pháp ON CONFLICT phụ thuộc hệ quản trị DB.
+-- Pseudocode: ON CONFLICT syntax depends on the database engine.
 INSERT INTO directory_person (
     source_key, current_dn, login_id, common_name, last_seen_run_id
 )
@@ -368,107 +368,107 @@ DO UPDATE SET
     last_seen_run_id = EXCLUDED.last_seen_run_id;
 ```
 
-Phần `last_seen_run_id` cần được cập nhật cùng transaction với dữ liệu. Nếu một trang bị xử lý lại, upsert ghi cùng khóa, không tạo thêm hàng. Nếu entry xuất hiện hai lần giữa các trang do nguồn đang thay đổi, kết quả vẫn chỉ có một hàng theo khóa.
+`last_seen_run_id` must be updated in the same transaction as the data. If a page is reprocessed, the upsert updates the same key without creating duplicate rows. If an entry appears twice across pages because the source mutated mid-scan, the result still stays a single row per key.
 
-### 6.2. Lô ghi nhỏ và backpressure
+### 6.2. Small Write Batches and Backpressure
 
-Nếu một trang có 200 entry và database cho phép 100 row mỗi transaction:
+If a page contains 200 entries and the database allows 100 rows per transaction:
 
 ```text
-Trang LDAP 1: 200 entry
-  ├── Batch write 1: 100 row -> commit
-  └── Batch write 2: 100 row -> commit
+LDAP Page 1: 200 entries
+  ├── Write batch 1: 100 rows -> commit
+  └── Write batch 2: 100 rows -> commit
 
-Trang LDAP 2: 200 entry
-  ├── Batch write 3: 100 row -> commit
-  └── Batch write 4: 100 row -> commit
+LDAP Page 2: 200 entries
+  ├── Write batch 3: 100 rows -> commit
+  └── Write batch 4: 100 rows -> commit
 ```
 
-Không có giá trị page size/batch size tối ưu cho mọi hệ thống. Cần đo throughput, chi phí bind/TLS, lượng attribute, tốc độ xử lý đích và thời gian giữ connection.
+There is no single optimal page size or batch size for every system. Measure throughput, bind/TLS overhead, attribute payload size, target write speed, and connection hold times.
 
-**Backpressure** là việc chỉ đọc tiếp từ LDAP khi nơi ghi đã xử lý xong hoặc còn đủ năng lực nhận dữ liệu. Nếu worker tải 100 trang trước khi database bắt kịp, paging không còn bảo vệ bộ nhớ ứng dụng.
+**Backpressure** means reading the next page from LDAP only when the writer has finished or still has capacity to accept data. If a worker fetches 100 pages before the database catches up, paging no longer protects application memory.
 
-Trong một pipeline bất đồng bộ:
+In an asynchronous pipeline:
 
-- Queue phải có **giới hạn kích thước**.
-- Producer tạm dừng khi consumer xử lý chậm.
-- Không giữ hàng nghìn đối tượng `PersonEntry` trong bộ nhớ.
-- Cần xác định cách giữ cookie/connection và hạn hết phiên paging nếu consumer chậm.
-- Chỉ dùng parallel workers theo các **partition nguồn không chồng lấn**, không tự chia cookie của cùng một search cho nhiều worker.
+- Queues must have a **bounded capacity**.
+- Producers pause when consumers fall behind.
+- Never retain thousands of `PersonEntry` objects in memory.
+- Define how cookies/connections are held and paging session timeouts behave if consumers are slow.
+- Run parallel workers only over **non-overlapping source partitions**; never share a single search's cookie across multiple workers.
 
-### 6.3. Chunk processing khác với paging
+### 6.3. Chunk Processing vs. Paging
 
-| Cơ chế | Giải quyết vấn đề | Không tự bảo đảm |
+| Mechanism | Problem Solved | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| LDAP paging | Server không phải trả tất cả kết quả cùng lúc | Snapshot nhất quán, retry bền vững, không trùng |
-| Chia batch ghi đích | Giới hạn transaction, giảm peak memory và kiểm soát tải | Nguồn không thiếu entry |
-| Partition theo OU hoặc bộ lọc | Có thể phân phối công việc giữa workers | Các partition bao phủ đúng và không chồng lấn |
-| Checkpoint theo run/batch | Biết phần nào của đích đã ghi | Có thể tái sử dụng LDAP paging cookie sau restart |
-| Reconciliation | Nhận biết dữ liệu mới/vắng mặt | An toàn khi source scan lỗi hoặc ACL thay đổi |
+| LDAP paging | Server does not have to return all results at once | Consistent snapshot, durable retries, or deduplication |
+| Target write batching | Bounds transactions, lowers peak memory, controls load | That the source is not missing entries |
+| Partitioning by OU or filter | Distributes work across workers | That partitions cover everything without overlap |
+| Run/batch checkpointing | Tracks which parts of the target were written | That an LDAP paging cookie can be reused after restart |
+| Reconciliation | Identifies new/absent data | Safety when source scan fails or ACLs change |
 
-## 7. “Đồng bộ toàn bộ” không có nghĩa xóa mọi bản ghi không nhìn thấy ngay
+## 7. "Full Sync" Does Not Mean Immediately Deleting Every Unseen Record
 
-Đây là rủi ro mất dữ liệu lớn nhất trong hệ thống đồng bộ LDAP.
+This is the single largest data-loss risk in LDAP sync systems.
 
-**Cách nguy hiểm:**
+**The dangerous pattern:**
 
 ```text
-1. Bắt đầu đọc LDAP.
-2. Đã nhận được 4/10 trang.
-3. Kết nối timeout hoặc paging cookie hết hiệu lực.
-4. Xóa tất cả user đích chưa có trong 4 trang đã đọc.
+1. Start reading LDAP.
+2. Receive 4 of 10 pages.
+3. Connection times out or paging cookie expires.
+4. Delete all target users absent from the 4 pages read so far.
 ```
 
-Các user thuộc trang 5–10 **không hề bị xóa ở LDAP**, nhưng bị xóa khỏi database đích.
+Users on pages 5–10 **were never deleted in LDAP**, yet they get wiped from the target database.
 
-### 7.1. Run ID và mô hình mark-and-sweep
+### 7.1. Run ID and the Mark-and-Sweep Model
 
-Một cách tiếp cận an toàn hơn:
+A safer approach:
 
-1. **Start:** Tạo `runId` mới, trạng thái `RUNNING`. Giữ nguyên bộ dữ liệu đang phục vụ truy vấn.
-2. **Read + stage:** Đọc các trang, upsert theo khóa và gắn `lastSeenRunId = runId`.
-3. **Complete scan:** Chỉ đánh dấu `SCAN_COMPLETED` khi server báo hết trang và toàn bộ batch đã commit.
-4. **Validate:** Đánh giá số bản ghi, phạm vi scan, lỗi, tỷ lệ thay đổi và những kiểm tra chất lượng dữ liệu khác.
-5. **Publish:** Chỉ công bố phiên dữ liệu mới sau khi chạy đủ validation.
-6. **Reconcile absences:** Các hàng không được thấy trong run mới là **ứng viên vắng mặt**, không mặc định đã xóa nguồn.
-7. **Soft-delete / xác minh lại:** Sau quy tắc grace period, lượt đối chiếu bổ sung hoặc cơ chế event tin cậy, mới chuyển sang inactive/xóa theo chính sách.
+1. **Start:** Create a new `runId` with status `RUNNING`. Leave the currently served dataset untouched.
+2. **Read + stage:** Read pages, upsert by key, and stamp `lastSeenRunId = runId`.
+3. **Complete scan:** Mark `SCAN_COMPLETED` only when the server reports no more pages and every batch has committed.
+4. **Validate:** Evaluate record counts, scan scope, errors, churn rate, and other data-quality checks.
+5. **Publish:** Publish the new dataset version only after all validations pass.
+6. **Reconcile absences:** Rows unseen in the new run are **absence candidates**, not assumed deleted at source.
+7. **Soft-delete / re-verify:** Only after grace-period rules, a supplemental check, or a reliable event signal should records transition to inactive/deleted per policy.
 
 ```mermaid
 flowchart TD
-    A["Run mới: RUNNING"] --> B["Paged LDAP search"]
+    A["New run: RUNNING"] --> B["Paged LDAP search"]
     B --> C["Upsert + lastSeenRunId"]
-    C --> D{"Hết trang và mọi batch đã commit?"}
-    D -->|Không, có lỗi| E["INCOMPLETE: không sweep"]
-    D -->|Có| F["SCAN_COMPLETED"]
-    F --> G{"Validation đạt?"}
-    G -->|Không| H["QUARANTINED: điều tra"]
-    G -->|Có| I["Publish / đối soát"]
-    I --> J["Không thấy -> missing candidate"]
-    J --> K["Xác minh / grace -> inactive theo chính sách"]
+    C --> D{"All pages done and all batches committed?"}
+    D -->|No, error occurred| E["INCOMPLETE: do not sweep"]
+    D -->|Yes| F["SCAN_COMPLETED"]
+    F --> G{"Validation passed?"}
+    G -->|No| H["QUARANTINED: investigate"]
+    G -->|Yes| I["Publish / reconcile"]
+    I --> J["Not seen -> missing candidate"]
+    J --> K["Verify / grace -> inactive per policy"]
 ```
 
-**Không bao giờ cho run `INCOMPLETE` kích hoạt sweep.** Ngay cả run hoàn thành cũng chưa đủ đảm bảo không bỏ sót entry khi nguồn thay đổi trong lúc paging: cần xác định mức nhất quán nghiệp vụ và chính sách đối soát.
+**Never let an `INCOMPLETE` run trigger a sweep.** Even a completed run cannot guarantee zero missed entries if the source changed during paging: define business-appropriate consistency levels and reconciliation policies.
 
-### 7.2. Ví dụ ngưỡng bảo vệ
+### 7.2. Example Safeguard Thresholds
 
-Giả sử bình thường thấy 100.000 tài khoản nhưng run mới chỉ thấy 35.000:
+Suppose normal runs see 100,000 accounts, whereas a new run sees only 35,000:
 
 ```text
 previousAcceptedRun: 100,000 active users
 currentScan:          35,000 matched entries
 drop ratio:           65%
-action:               Quarantine, không deactivate 65,000 user
+action:               Quarantine; do not deactivate 65,000 users
 ```
 
-Ngưỡng như “giảm hơn 5% cần kiểm duyệt” chỉ là **ví dụ chính sách**; giá trị thực phụ thuộc doanh nghiệp, thay đổi tổ chức và dữ liệu lịch sử. Đừng nhầm một kiểm tra thống kê với chứng cứ đầy đủ rằng snapshot nguồn nhất quán.
+Thresholds like "more than a 5% drop requires review" are merely **policy examples**; real thresholds depend on the organization, restructuring events, and historical baselines. Do not mistake a statistical check for proof that the source snapshot is consistent.
 
-Một full scan có thể trả dữ liệu ít đi vì LDAP ACL vừa bị thay đổi; **mất quyền đọc không tương đương xóa user**.
+A full scan can return fewer records because LDAP ACLs were recently modified; **losing read permission does not equal deleting users**.
 
-## 8. Checkpoint, retry và khôi phục khi job bị gián đoạn
+## 8. Checkpoints, Retries, and Recovery When Jobs Are Interrupted
 
-### 8.1. Phải checkpoint điều gì?
+### 8.1. What Should Be Checkpointed?
 
-Một bản ghi run hữu ích có thể gồm:
+A useful run record might include:
 
 ```text
 runId:             2026-11-26T01:00:00Z-sync-001
@@ -485,38 +485,38 @@ finishedAt:        ...
 validation:        ...
 ```
 
-Những trường này là **metadata quản trị run**, không phải nội dung của LDAP cookie. Không ghi full LDAP filter có dữ liệu cá nhân hoặc credential vào log công khai.
+These fields are **run governance metadata**, not the contents of an LDAP cookie. Never write full LDAP filters containing personal data or credentials into public logs.
 
-### 8.2. Retry ở hai phạm vi khác nhau
+### 8.2. Retrying at Two Different Scopes
 
-**Retry ghi một batch đích:** Nếu transaction DB thất bại tạm thời, có thể thử lại **cùng batch trong RAM** khi idempotent và giới hạn số lượt; cần tránh ghi nửa vời bằng một transaction rõ ràng.
+**Retrying a target write batch:** If a DB transaction experiences a transient failure, you can retry **the same in-memory batch** when operations are idempotent with bounded attempts; avoid partial writes via an explicit transaction.
 
-**Retry toàn bộ LDAP scan:** Nếu cookie không còn hiệu lực, kết nối bị mất hoặc server từ chối resume, cách an toàn thường là **bắt đầu một scan mới với runId mới**. Những upsert của run cũ cần được đánh dấu incomplete hoặc đặt trong staging không được publish; không thử khôi phục từ `pagesRead=12` bằng cách dùng lại cookie cũ.
+**Retrying the entire LDAP scan:** If the cookie expires, the connection drops, or the server refuses to resume, the safe path is usually to **start a new scan with a new `runId`**. Upserts from the failed run must be marked incomplete or stay in unpublished staging; do not attempt to resume from `pagesRead=12` by reusing the old cookie.
 
-RFC 2696 yêu cầu cookie được xem là opaque và không cam kết dùng lại sau khi kết thúc phiên. Việc tự “skip 12 trang từ đầu” cũng không phải khôi phục chính xác: tập kết quả có thể đã thay đổi và thứ tự tìm kiếm LDAP không phải thứ tự bất biến.
+RFC 2696 requires treating the cookie as opaque and makes no guarantee it can be reused after a session ends. Trying to "skip the first 12 pages from the start" is also inaccurate recovery: the result set may have changed, and LDAP search order is not guaranteed to be immutable.
 
-### 8.3. Phân loại lỗi
+### 8.3. Error Classification
 
-| Lỗi | Diễn giải | Phản ứng phù hợp |
+| Error | Interpretation | Appropriate Response |
 | --- | --- | --- |
-| LDAP server không hỗ trợ paging control | Không thể dùng thuật toán paging như giả định | Dừng/quarantine; cân nhắc partition đáng tin hoặc giải pháp server |
-| Cookie hết hạn / context bị thay | Không thể resume chuỗi paging | Đóng phiên, đánh dấu run incomplete, bắt đầu run mới |
-| LDAP timeout hoặc mạng gián đoạn | Không rõ đã nhận đủ dữ liệu hay chưa | Dừng scan, ghi telemetry, không sweep |
-| `SizeLimitExceededException` / giới hạn server | Kết quả có thể chưa đủ | Không xem kết quả là full scan |
-| Schema / mapping thiếu attribute bắt buộc | Một số entry không chuyển đổi được | Fail hoặc quarantine theo chính sách, không xóa ngầm |
-| DB deadlock / timeout | Ghi đích tạm thất bại | Retry batch idempotent với backoff hữu hạn |
-| Sai quyền LDAP | Kết quả nguồn thiếu/sai phạm vi | Điều tra bind ACL trước khi đối soát |
-| Nhiều worker chạy cùng nguồn/đích | Run cạnh tranh, trạng thái lastSeen bị ghi chồng | Dùng lease/lock hoặc quy tắc run ordering |
+| LDAP server lacks paging control support | Cannot use the assumed paging algorithm | Halt/quarantine; evaluate valid partitioning or server-side solutions |
+| Expired cookie / changed context | Cannot resume paging sequence | Close session, mark run incomplete, start a new run |
+| LDAP timeout or network interruption | Unclear whether all data was received | Halt scan, emit telemetry, do not sweep |
+| `SizeLimitExceededException` / server limit | Results may be incomplete | Do not treat results as a full scan |
+| Schema / mapping missing mandatory attribute | Some entries cannot be converted | Fail or quarantine per policy; never silently delete |
+| DB deadlock / timeout | Target write temporarily failed | Retry idempotent batch with bounded backoff |
+| Incorrect LDAP permissions | Source results missing/wrong scope | Investigate bind ACLs before reconciling |
+| Multiple workers on same source/target | Competing runs overwriting `lastSeen` state | Use a lease/lock or strict run-ordering rules |
 
-Một số trường hợp referral hoặc LDAP partial result có thể không biểu diễn thành lỗi rõ nếu client bật chế độ bỏ qua ngoại lệ. Với full sync, **không âm thầm bỏ qua những phần kết quả không truy cập được** khi quy tắc nghiệp vụ yêu cầu tính đầy đủ.
+Some referral or LDAP partial-result situations may not surface as explicit exceptions if the client enables ignoring exceptions. For full sync, **never silently ignore inaccessible result partitions** when business rules require completeness.
 
-## 9. Chia dữ liệu thành nhiều partition để xử lý song song
+## 9. Partitioning Data for Parallel Processing
 
-Paging xử lý **một chuỗi search**. Khi dữ liệu rất lớn, có thể cần nhiều worker, nhưng phải xác định các **partition không chồng lấn và bao phủ đúng tập nguồn**.
+Paging processes **one search sequence**. When data is very large, multiple workers may be needed, but you must define **non-overlapping partitions that accurately cover the source set**.
 
-### 9.1. Partition theo nhánh LDAP
+### 9.1. Partitioning by LDAP Branch
 
-Ví dụ DIT:
+Example DIT:
 
 ```text
 dc=example,dc=org
@@ -526,147 +526,147 @@ dc=example,dc=org
 └── ou=contractors
 ```
 
-Có thể tạo ba partition:
+You could define three partitions:
 
-| Partition | Search base | Điều kiện bổ sung |
+| Partition | Search Base | Additional Condition |
 | --- | --- | --- |
 | P1 | `ou=engineering,ou=employees` | `(objectClass=inetOrgPerson)` |
 | P2 | `ou=sales,ou=employees` | `(objectClass=inetOrgPerson)` |
 | P3 | `ou=contractors` | `(objectClass=inetOrgPerson)` |
 
-Đây chỉ là partition hợp lệ cho nghiệp vụ **nếu** tất cả user mong muốn nằm đúng ba nhánh đó, và không có user ở ngay `ou=employees` hoặc những nhánh khác cần đồng bộ. Phải xác minh **tính bao phủ**, tránh suy ra từ sơ đồ minh họa.
+This is only a valid business partition **if** all desired users live strictly in those three branches and no users sit directly under `ou=employees` or other branches requiring sync. You must verify **coverage**, rather than inferring it from a diagram.
 
-Ưu điểm: mỗi worker có search base và cookie riêng; có thể điều chỉnh số worker theo giới hạn server. Nhược điểm: entry được move giữa OU trong lúc quét có thể bị thấy hai lần hoặc không thấy ở partition nào.
+Pros: each worker has its own search base and cookie; worker count can be tuned to server limits. Cons: an entry moved between OUs mid-scan may be seen twice or missed by all partitions.
 
-### 9.2. Partition theo giá trị attribute
+### 9.2. Partitioning by Attribute Value
 
-Một ý tưởng khác là chia người dùng theo dải `uid` hoặc chữ cái đầu. Nhưng LDAP matching rules và khả năng so sánh/range trên attribute khác nhau theo schema/server. Không mặc định rằng bộ lọc bắt đầu bằng A–F, G–M... là **bao phủ đủ và không chồng lấn**, nhất là với Unicode, trường hợp không có `uid` và các giá trị nhiều trị.
+Another idea is splitting users by `uid` ranges or initial letters. However, LDAP matching rules and range comparison behavior vary by schema and server. Never assume filters starting with A–F, G–M... are **exhaustive and non-overlapping**, especially with Unicode, missing `uid` values, and multi-valued attributes.
 
-Nếu cần partition theo giá trị, phải chứng minh quy tắc **không giao nhau + phủ hết tập cần lấy** bằng kiểm thử trên directory thực, hoặc dùng cơ chế phân vùng/khoảng đã được server hỗ trợ.
+If partitioning by value is required, prove the **disjoint + exhaustive** rule by testing on the real directory, or use a server-supported partitioning/range mechanism.
 
-### 9.3. Quản lý tải đồng thời
+### 9.3. Managing Concurrent Load
 
-Không nên mở hàng trăm paged searches song song chỉ vì ứng dụng có nhiều thread:
+Do not open hundreds of parallel paged searches simply because the application has many threads:
 
-- Server có thể giới hạn số search outstanding và timeout cookie.
-- Mỗi chuỗi paging gắn với connection riêng; nhiều worker giữ connection lâu.
-- Tải truy vấn có thể ảnh hưởng hệ thống đăng nhập và ứng dụng sản xuất.
-- Batch ghi đồng thời có thể tranh chấp khóa DB cùng `sourceKey`.
-- Nếu worker chậm, cần backpressure và giới hạn số partition hoạt động.
+- The server may limit outstanding searches and time out cookies.
+- Each paging sequence ties up a dedicated connection; many workers hold connections open longer.
+- Query load can degrade authentication systems and production applications.
+- Concurrent write batches can contend on DB locks for the same `sourceKey`.
+- If workers fall behind, enforce backpressure and cap active partitions.
 
-Khởi đầu với concurrency thấp, đo p95, error rate và throughput, rồi điều chỉnh theo **SLO và giới hạn thực tế**.
+Start with low concurrency, measure p95 latency, error rate, and throughput, then tune according to **SLOs and actual capacity limits**.
 
-## 10. Đối soát dữ liệu và đảm bảo chất lượng
+## 10. Data Reconciliation and Quality Assurance
 
-Sau mỗi full sync, nên theo dõi tối thiểu:
+After every full sync, monitor at least:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `runs_completed / runs_incomplete` | Những lượt đồng bộ nào hoàn tất hợp lệ? |
-| `pages_read` | Có thực sự đi đến cookie cuối cùng không? |
-| `entries_seen` | Số entry đọc từ LDAP là bao nhiêu, gồm cả trùng nếu có? |
-| `distinct_source_keys` | Có bao nhiêu khóa nguồn duy nhất được nhận diện? |
-| `rows_inserted / rows_updated` | Đích thay đổi bao nhiêu bản ghi? |
-| `missing_candidates` | Bao nhiêu bản ghi cũ không thấy trong run mới? |
-| `mapping_errors / rejected_entries` | Những entry nào không phù hợp schema/mapping? |
-| `page_latency / target_batch_latency` | Nghẽn ở LDAP hay DB? |
-| `source_access_errors` | Có mất quyền đọc, referral, timeout hoặc size limit không? |
+| `runs_completed / runs_incomplete` | Which sync runs completed validly? |
+| `pages_read` | Did it actually reach the final empty cookie? |
+| `entries_seen` | How many entries were read from LDAP, including any duplicates? |
+| `distinct_source_keys` | How many unique source keys were recognized? |
+| `rows_inserted / rows_updated` | How many target records changed? |
+| `missing_candidates` | How many older records were unseen in the new run? |
+| `mapping_errors / rejected_entries` | Which entries failed schema/mapping validation? |
+| `page_latency / target_batch_latency` | Is the bottleneck in LDAP or the DB? |
+| `source_access_errors` | Were there lost read permissions, referrals, timeouts, or size limits? |
 
-**Phân biệt số đếm:** `entries_seen` có thể lớn hơn `distinct_source_keys` nếu nguồn đổi trong lúc paging hoặc các partition trùng nhau. `rows_inserted` không bằng số entry nguồn khi hệ thống đã có dữ liệu cũ.
+**Distinguish the counts:** `entries_seen` can exceed `distinct_source_keys` if the source mutated during paging or partitions overlapped. `rows_inserted` will not equal source entry counts when the target already holds existing records.
 
-Không đưa DN, email, `uid` hoặc filter chứa dữ liệu người dùng làm metric tags: chúng có **cardinality cao** và có thể lộ dữ liệu nhạy cảm. Với audit yêu cầu truy vết từng entry, dùng kho log có kiểm soát quyền, thời hạn lưu và chính sách che/mã hóa thông tin phù hợp.
+Never put DNs, emails, `uid` values, or filters containing user data into metric tags: they have **high cardinality** and can leak sensitive data. For audits requiring per-entry traceability, use access-controlled log stores with defined retention and masking/encryption policies.
 
-### 10.1. Kiểm thử đối soát
+### 10.1. Reconciliation Testing
 
-Một lượt kiểm thử nên xác minh:
+A test suite should verify:
 
-1. Dataset nguồn 5 entry cho ra 5 khóa duy nhất.
-2. Chạy lần hai cùng dữ liệu không tạo bản ghi trùng.
-3. Một entry đổi `cn` làm đúng một bản ghi đích cập nhật.
-4. Một entry đổi DN nhưng giữ stable ID (nếu server hỗ trợ) không tạo “người dùng mới”.
-5. Quét 2/3 trang rồi lỗi không làm mất entry đích chưa được quét.
-6. Mất quyền đọc một nhánh khiến run được quarantine, không xóa user vô tội vạ.
-7. Thêm entry giữa hai trang không phá tính idempotent.
-8. Trang cuối đúng khi cookie rỗng; không dừng chỉ vì trang có ít entry hơn page size.
-9. Queue/batch bị nghẽn không làm bộ nhớ tăng không giới hạn.
-10. Hai run cạnh tranh được hệ thống lock/lease hoặc xử lý theo run ordering đã định nghĩa.
+1. A 5-entry source dataset produces 5 unique keys.
+2. Re-running on identical data creates zero duplicate records.
+3. Changing `cn` on one entry updates exactly one target record.
+4. Changing DN while keeping stable ID (if server-supported) does not create a "new user."
+5. Failing after 2 of 3 pages does not delete unscanned target entries.
+6. Losing read permission on a branch quarantines the run instead of blindly deleting users.
+7. Adding an entry between two pages does not break idempotency.
+8. The final page stops only when the cookie is empty, not merely when a page has fewer entries than `pageSize`.
+9. Queue/batch backpressure prevents unbounded memory growth.
+10. Two competing runs are serialized by lock/lease or handled via defined run ordering.
 
-## 11. Bảo mật và quyền của công cụ đồng bộ
+## 11. Security and Permissions of the Sync Tool
 
-Full sync có thể đọc lượng lớn dữ liệu cá nhân, vì vậy cần:
+Full sync can read large amounts of personal data, so ensure:
 
-- **LDAPS hoặc StartTLS** với chứng chỉ được xác minh đúng; không tắt TLS validation.
-- Service account **read-only**, chỉ đọc OU và attribute cần thiết.
-- Không đọc `userPassword` hoặc thuộc tính nhạy cảm không phục vụ mục đích đồng bộ.
-- Chỉ gửi những cột cần thiết sang hệ thống đích, áp dụng encryption và phân quyền ở đích.
-- Không ghép trực tiếp input người dùng thành raw LDAP filter; dùng API builder/binding hoặc filter tĩnh được kiểm duyệt.
-- Timeout, giới hạn tải, dừng được job và tránh chạy giờ directory phục vụ xác thực cao điểm.
-- Đối soát quyền đọc và danh sách returned attributes khi cấu hình LDAP thay đổi.
-- Quản lý credential qua secret store, không hardcode trong code/LDIF hoặc telemetry.
+- **LDAPS or StartTLS** with proper certificate verification; never disable TLS validation.
+- **Read-only** service account restricted to required OUs and attributes.
+- Do not read `userPassword` or sensitive attributes not required for synchronization.
+- Send only needed columns to the target system, applying encryption and access control at the target.
+- Never build raw LDAP filters by concatenating user input; use builder/binding APIs or vetted static filters.
+- Enforce timeouts, load caps, job cancellation, and avoid peak directory authentication hours.
+- Re-audit read permissions and returned attributes whenever LDAP configuration changes.
+- Manage credentials via a secret store; never hardcode in code, LDIF, or telemetry.
 
-Bài toán **quyền xóa dữ liệu ở đích** đặc biệt nhạy cảm: không cho một tài khoản worker chỉ cần quyền đọc LDAP được tự ý hard-delete toàn bộ cache người dùng khi scan lỗi. Hãy tách quyền ghi staging khỏi quyền publish/deactivate nếu kiến trúc và quy trình phù hợp.
+Target **delete permissions** are especially sensitive: never let a worker account that only needs LDAP read access arbitrarily hard-delete the entire user cache when a scan fails. Separate staging write permissions from publish/deactivate permissions where architecture and workflows allow.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Dấu hiệu | Vấn đề | Hướng cải thiện |
+| Symptom | Issue | Remediation |
 | --- | --- | --- |
-| `findAll()` rồi chia List thành từng nhóm | Toàn bộ dữ liệu đã nằm trong RAM | Dùng LDAP paging hoặc partition nguồn |
-| Dùng `setCountLimit(500)` rồi gọi là “pagination” | Giới hạn số entry không tự cho trang tiếp theo | Dùng RFC 2696 paged results control |
-| Dùng cookie như số trang để lưu checkpoint | Cookie không phải offset; có thể hết hạn/gắn connection | Mở run mới sau lỗi, lưu trạng thái batch riêng |
-| Kết nối mới cho mỗi page | Cookie/session paging có thể không còn hợp lệ | Dùng `SingleContextSource` hoặc cách giữ connection đúng |
-| Dừng khi một page có ít hơn page size | Server có thể trả page theo điều kiện riêng | Dừng theo `hasMore()`/cookie rỗng |
-| Ghi vào List tổng rồi mới upsert | Peak memory tăng theo số entry | Xử lý một page rồi giải phóng |
-| Đọc `uid` làm ID bất biến ở mọi server | `uid` có thể đổi/trùng; DN có thể đổi | Dùng khóa stable được bảo đảm hoặc reconciliation rõ |
-| Xóa tất cả bản ghi không thấy khi scan lỗi | Phân biệt sai “không thấy” và “đã xóa” | Run status, mark-and-sweep với validation |
-| Không phân loại ACL/size limit/referral | Full scan có thể thiếu tập nguồn | Fail/quarantine khi kết quả không đầy đủ |
-| Có 20 worker cùng paging một scope | Tải cao và ghi trùng | Partition không giao nhau, giới hạn concurrency |
-| Thêm `objectClass` filter nhưng quên nhánh cần sync | Thiếu entry đúng nghiệp vụ | Kiểm chứng tập nguồn và schema |
-| Chạy test trực tiếp trên production LDAP | Tải cao, rủi ro dữ liệu cá nhân | Dùng directory test với LDIF giả |
+| `findAll()` then split the List into groups | Entire dataset is already loaded into RAM | Use LDAP paging or source partitioning |
+| Using `setCountLimit(500)` and calling it "pagination" | Entry count limit does not fetch subsequent pages | Use the RFC 2696 paged results control |
+| Treating the cookie as a page number for checkpoints | Cookie is not an offset; can expire/bind to connection | Start a new run after errors; track batch status separately |
+| Opening a new connection per page | Paging cookie/session may become invalid | Use `SingleContextSource` or proper connection retention |
+| Stopping when a page has fewer items than page size | Server may return partial pages for internal reasons | Stop based on `hasMore()`/empty cookie |
+| Appending to a master List before upserting | Peak memory grows with total entries | Process one page and release it |
+| Treating `uid` as an immutable ID across all servers | `uid` can change/collide; DN can change | Use a guaranteed stable key or explicit reconciliation |
+| Deleting all unseen records when a scan fails | Confusing "not seen" with "deleted" | Run status, mark-and-sweep with validation |
+| Ignoring ACL/size limit/referral errors | Full scan may miss parts of the source set | Fail/quarantine when results are incomplete |
+| 20 workers paging the exact same scope | High load and duplicate writes | Non-overlapping partitions, bounded concurrency |
+| Adding `objectClass` filter while forgetting target branch | Valid business entries omitted | Verify source scope and schema |
+| Running tests directly against production LDAP | High load, personal data exposure | Use a test directory with synthetic LDIF |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-Một ứng dụng có `ContextSource` base `dc=example,dc=org`. Mục tiêu là đồng bộ người dùng `inetOrgPerson` dưới `ou=people` sang database, dự kiến 80.000 entry. Directory hỗ trợ paged results.
+An application has `ContextSource` base `dc=example,dc=org`. Its goal is to sync `inetOrgPerson` users under `ou=people` to a database, expecting 80,000 entries. The directory supports paged results.
 
-Yêu cầu:
+Tasks:
 
-**A.** Chọn cách lấy dữ liệu. Vì sao không dùng một repository call rồi chia danh sách thành các nhóm 200?
+**A.** Choose a retrieval strategy. Why shouldn't you use a single repository call and split the resulting list into chunks of 200?
 
-**B.** Giải thích vai trò của page size 200 và write batch 50. Khi một trang trả 200 entry, có thể phát sinh bao nhiêu batch ghi?
+**B.** Explain the roles of page size 200 and write batch size 50. When a page returns 200 entries, how many write batches can occur?
 
-**C.** Job đang đọc đến trang thứ 12 thì mất kết nối LDAP. Có nên dùng lại cookie đã lưu để chạy tiếp sau khi restart không?
+**C.** While reading page 12, the job loses its LDAP connection. Should you reuse a saved cookie to resume after restarting?
 
-**D.** Lần chạy trước có 80.000 account, lần chạy mới (bị lỗi ACL) chỉ nhận được 9.000. Có được đánh dấu 71.000 account là đã xóa không?
+**D.** The previous run saw 80,000 accounts, while the new run (hit by an ACL error) received only 9,000. May you mark 71,000 accounts as deleted?
 
-**E.** Directory chuyển user từ `ou=people` sang `ou=alumni`. Ứng dụng muốn giữ cùng identity nghiệp vụ qua move. Khóa nào thích hợp hơn DN nếu directory cung cấp ID ổn định?
+**E.** The directory moves a user from `ou=people` to `ou=alumni`. The application wants to preserve the same business identity across the move. Which key is more suitable than DN if the directory provides a stable ID?
 
-**F.** Vì sao hai partition là `ou=employees` và `ou=engineering,ou=employees` có thể làm trùng dữ liệu?
+**F.** Why can two partitions `ou=employees` and `ou=engineering,ou=employees` cause duplicate processing?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- **A:** Dùng server-side paged results hoặc phân vùng nguồn hợp lệ. Chia một danh sách đã tải xong không giảm RAM/LDAP size limit.
-- **B:** Page size giới hạn kết quả mỗi yêu cầu LDAP; batch size giới hạn số bản ghi commit đích. Một trang 200 có thể chia thành **4 batch 50** (nếu không có entry bị lọc/quarantine).
-- **C:** Không mặc định. Cookie RFC 2696 là opaque và gắn với phiên paging; nếu mất kết nối/restart thì thường phải khởi tạo **run mới**, trong khi ghi đích idempotent.
-- **D:** Không. Run không đầy đủ/ACL thay đổi phải được quarantine; không sweep hoặc deactivate dữ liệu vì vắng mặt không đáng tin.
-- **E:** `entryUUID` hoặc ID ổn định khác nếu server cung cấp và bảo đảm qua rename/move; không tự suy rằng thuộc tính có mặt trên mọi LDAP server.
-- **F:** Nếu search ở `ou=employees` dùng subtree scope, nó đã bao gồm entry dưới `ou=engineering,ou=employees`. Hai partition chồng lấn.
+- **A:** Use server-side paged results or valid source partitioning. Splitting an already-loaded list does not reduce RAM usage or avoid LDAP size limits.
+- **B:** Page size limits entries per LDAP request; batch size limits rows committed per target transaction. One page of 200 can split into **4 batches of 50** (assuming no entries are filtered/quarantined).
+- **C:** Not by default. RFC 2696 cookies are opaque and bound to the paging session; after disconnect/restart, you usually must start a **new run** while relying on idempotent target writes.
+- **D:** No. Incomplete runs or ACL changes must be quarantined; never sweep or deactivate records based on unreliable absences.
+- **E:** `entryUUID` or another stable ID if provided by the server and preserved across rename/move; never assume an attribute exists on every LDAP server.
+- **F:** If the search on `ou=employees` uses subtree scope, it already includes entries under `ou=engineering,ou=employees`. The two partitions overlap.
 
-## 14. Ghi nhớ cốt lõi
+## 14. Key Takeaways
 
-Full sync trên Spring Data LDAP không chỉ là gọi `findAll()`. Muốn đồng bộ dữ liệu lớn một cách an toàn, cần:
+Full sync in Spring Data LDAP is far more than calling `findAll()`. To synchronize large datasets safely, you need to:
 
-- **Định nghĩa chính xác tập nguồn** theo base DN, scope, filter, schema và quyền đọc.
-- **Lấy trang tại LDAP server** bằng paged results control khi hỗ trợ; giữ connection phù hợp trong chuỗi cookie và không xem cookie là checkpoint bền vững.
-- **Xử lý/ghi theo lô có giới hạn**, idempotent, có backpressure; không giữ toàn bộ dataset trong JVM.
-- **Lưu runId và trạng thái hoàn tất**, phân biệt incomplete scan với một lượt đồng bộ hợp lệ.
-- **Không xóa/deactivate dữ liệu vắng mặt** nếu nguồn đang biến động, scan lỗi, ACL sai hoặc chưa có đối soát.
-- **Dùng khóa identity thích hợp**, đo đạc và kiểm thử thật trên directory để phát hiện đổi DN, trùng, paging/timeout và thay đổi quyền.
+- **Define the source set precisely** by base DN, scope, filter, schema, and read permissions.
+- **Page on the LDAP server** using the paged results control when supported; keep an appropriate connection across the cookie sequence and never treat cookies as durable checkpoints.
+- **Process and write in bounded batches**, idempotently, with backpressure; never hold the entire dataset in the JVM.
+- **Persist `runId` and completion status**, distinguishing incomplete scans from valid sync runs.
+- **Never delete or deactivate absent records** when the source is mutating, the scan failed, ACLs are wrong, or reconciliation has not run.
+- **Use an appropriate identity key**, instrument metrics, and test against a real directory to catch DN changes, duplicates, paging/timeouts, and permission changes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring LDAP — Processing the DirContext / Paged Search Results](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html) — paged results và kết nối dùng xuyên nhiều trang.
+1. [Spring LDAP — Processing the DirContext / Paged Search Results](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html) — paged results and reusing a connection across multiple pages.
 2. [Spring LDAP — SingleContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/SingleContextSource.html) — `doWithSingleContext`.
-3. [Spring LDAP — PagedResultsControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html) — processor quản lý control mới.
-4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `search` và `DirContextProcessor`.
-5. [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html) — cookie, kết thúc chuỗi search và giới hạn khi nguồn thay đổi.
-6. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository, ODM và query.
-7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) và [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html).
+3. [Spring LDAP — PagedResultsControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html) — processor managing the modern control.
+4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `search` and `DirContextProcessor`.
+5. [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html) — cookies, ending search sequences, and limitations when the source mutates.
+6. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories, ODM, and queries.
+7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) and [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html).

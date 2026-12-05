@@ -1,162 +1,162 @@
-# Xác định mục tiêu độ trễ, thông lượng và mức sử dụng tài nguyên
+# Defining Latency, Throughput, and Resource Utilization Goals
 
-Một ứng dụng dùng **Spring Data Cassandra** có thể trả kết quả đúng khi chạy vài request thử nghiệm, nhưng vẫn chậm hoặc quá tải khi số người dùng tăng. Cassandra là cơ sở dữ liệu phân tán: một lời gọi `Repository`, `CassandraTemplate` hoặc CQL có thể đi qua Java Driver, coordinator, nhiều replica, mạng và cơ chế đọc/ghi của storage engine. Vì vậy, tối ưu hiệu năng cần bắt đầu bằng **mục tiêu đo được** cho độ trễ (*latency*), thông lượng (*throughput*) và mức sử dụng tài nguyên (*resource utilization*), gắn với truy vấn và dữ liệu thực tế.
+An application using **Spring Data Cassandra** can return correct results when running a few test requests, yet still become slow or overloaded as the number of users grows. Cassandra is a distributed database: a call to a `Repository`, `CassandraTemplate`, or CQL statement may traverse the Java Driver, coordinator, multiple replicas, the network, and the storage engine's read/write mechanisms. Therefore, performance optimization must start with **measurable targets** for latency, throughput, and resource utilization, tied to realistic queries and data.
 
-Bài học thuộc chương **Hiệu năng** của `SPRING_DATA_CASSANDRA`. Sau bài này, bạn có thể đặt mục tiêu kiểm thử tải theo từng loại truy vấn, tính tương quan giữa lưu lượng và số request đồng thời, chọn chỉ số giám sát ở ứng dụng/driver/Cassandra, và phân biệt hệ thống **trả lời nhanh** với hệ thống **duy trì được tốc độ đó khi có tải**.
+This lesson belongs to the **Performance** chapter of `SPRING_DATA_CASSANDRA`. After this lesson, you will be able to set load testing targets by query type, calculate the correlation between traffic rate and concurrent requests, choose monitoring metrics across the application/driver/Cassandra, and distinguish a system that **responds fast** from one that **sustains that speed under load**.
 
-## 1. Ba mục tiêu phải được xét cùng nhau
+## 1. Three Goals That Must Be Considered Together
 
-| Đại lượng | Câu hỏi cần trả lời | Đơn vị thường gặp | Ví dụ biểu hiện vấn đề |
+| Quantity | Question to Answer | Common Units | Example Symptom of a Problem |
 | --- | --- | --- | --- |
-| **Độ trễ** | Một request mất bao lâu để hoàn thành? | ms, `p50`, `p95`, `p99` | `p99` tăng mạnh dù trung bình vẫn thấp. |
-| **Thông lượng** | Có bao nhiêu thao tác **hoàn thành thành công** trong một giây? | request/s, operation/s, CQL statement/s | Tăng số client nhưng số thao tác hoàn thành không tăng. |
-| **Tài nguyên** | Để đạt độ trễ và thông lượng đó, cluster và ứng dụng tiêu tốn bao nhiêu tài nguyên? | CPU, RAM/heap, GC, IOPS, MB/s, queue depth | CPU hoặc disk bão hòa, pending compaction tích lũy. |
+| **Latency** | How long does a single request take to complete? | ms, `p50`, `p95`, `p99` | `p99` spikes sharply even though the average remains low. |
+| **Throughput** | How many operations **complete successfully** per second? | request/s, operation/s, CQL statement/s | Increasing the number of clients does not increase completed operations. |
+| **Resources** | To achieve that latency and throughput, how many resources do the cluster and application consume? | CPU, RAM/heap, GC, IOPS, MB/s, queue depth | CPU or disk saturates, pending compactions accumulate. |
 
-Ba đại lượng có quan hệ chặt chẽ. Cassandra vẫn có thể đạt `p95 = 60 ms` ở `50 requests/s`, nhưng không giữ được con số đó ở `1.000 requests/s`. Ngược lại, một bài stress test có thể đạt thông lượng cao nhưng tỷ lệ timeout hoặc độ trễ đuôi quá lớn, nên **không đạt mục tiêu phục vụ người dùng**.
+These three quantities are tightly coupled. Cassandra may still achieve `p95 = 60 ms` at `50 requests/s`, yet fail to hold that number at `1,000 requests/s`. Conversely, a stress test might reach high throughput while suffering excessive timeout rates or tail latency, thereby **failing to meet user-serving goals**.
 
-Trong hệ thống phân tán, hiệu năng còn phụ thuộc vào **cấu trúc bảng theo truy vấn**, partition key, kích thước partition, replication factor, consistency level, paging, mô hình dữ liệu và sự phân bố lưu lượng trên các node. Không có một mức `p99` hoặc CPU tối ưu chung cho mọi ứng dụng Cassandra.
+In a distributed system, performance also depends on **query-driven table design**, partition keys, partition sizes, replication factor, consistency level, paging, data modeling, and traffic distribution across nodes. There is no universal optimal `p99` or CPU target for every Cassandra application.
 
-## 2. Bắt đầu từ workload và truy vấn thực tế
+## 2. Start from the Real Workload and Queries
 
-Trước khi đặt ngưỡng, cần mô tả tải sẽ đo. Đơn vị nghiệp vụ (một lần mở trang, một lần tạo đơn) có thể tương ứng với **nhiều câu CQL**, không nhất thiết là một request tới Cassandra.
+Before setting thresholds, you need to describe the load being measured. A business unit of work (loading a page, creating an order) may correspond to **multiple CQL statements**, not necessarily a single request to Cassandra.
 
-Ví dụ hệ thống đặt hàng dùng Spring Data Cassandra có hai đường truy cập chính:
+For example, an ordering system using Spring Data Cassandra has two primary access paths:
 
 ```sql
--- Truy vấn danh sách đơn theo một partition khách hàng:
+-- Query the list of orders for a customer partition:
 SELECT order_id, created_at, status, total
 FROM orders_by_customer
 WHERE customer_id = ?;
 
--- Ghi đơn hàng theo khóa đầy đủ:
+-- Write an order by its full primary key:
 INSERT INTO orders_by_customer
     (customer_id, created_at, order_id, status, total)
 VALUES (?, ?, ?, ?, ?);
 ```
 
-Giả định bảng `orders_by_customer` được thiết kế với `customer_id` làm partition key và `created_at`, `order_id` làm clustering key. Với danh sách đơn hàng, cần kiểm soát **số dòng và số byte được trả về**, thường bằng phân trang; một `SELECT` lấy toàn bộ partition rất lớn có đặc tính tải khác một trang 50 dòng.
+Assume the `orders_by_customer` table is designed with `customer_id` as the partition key and `created_at`, `order_id` as clustering keys. For an order list, you must control the **number of rows and bytes returned**, typically via paging; a `SELECT` fetching an entire very large partition has a different load profile than a 50-row page.
 
-Một bản mô tả workload nên ghi rõ:
+A workload description should specify:
 
-| Thuộc tính | Ví dụ cụ thể cần xác định |
+| Attribute | Concrete Example to Define |
 | --- | --- |
-| Loại thao tác | Đọc đơn theo khách, ghi đơn, đọc một đơn, cập nhật trạng thái, lấy trang kế tiếp. |
-| Tỷ lệ đọc/ghi | Chẳng hạn 80% đọc, 20% ghi ở giờ cao điểm. |
-| Query shape | Truy vấn có đủ partition key không? Có index, collection, `ALLOW FILTERING` hay truy vấn nhiều partition không? |
-| Dữ liệu mỗi lần | 50 dòng/trang, kích thước hàng, độ rộng partition, số bản ghi trong mỗi partition. |
-| Tính phân bố | Bao nhiêu khách hàng, phân phối hot partition, mức lệch giữa các node. |
-| Mức nhất quán | `LOCAL_ONE`, `LOCAL_QUORUM` hoặc mức được ứng dụng yêu cầu. |
-| Hình dạng tải | Mức bình thường, mức cao điểm, burst ngắn, tăng trưởng theo tháng. |
-| Môi trường | Số node, loại ổ đĩa, RAM, CPU, số datacenter, replication factor. |
+| Operation types | Read orders by customer, write order, read single order, update status, fetch next page. |
+| Read/write ratio | For example, 80% reads, 20% writes at peak hour. |
+| Query shape | Does the query include the full partition key? Are there indexes, collections, `ALLOW FILTERING`, or multi-partition queries? |
+| Data per call | 50 rows/page, row size, partition width, number of records per partition. |
+| Distribution | Number of customers, hot partition distribution, skew across nodes. |
+| Consistency level | `LOCAL_ONE`, `LOCAL_QUORUM`, or whatever the application requires. |
+| Load shape | Baseline load, peak load, short bursts, monthly growth. |
+| Environment | Node count, disk type, RAM, CPU, datacenter count, replication factor. |
 
-**Quy tắc:** benchmark phải chạy với cấu trúc câu CQL, cách paging và consistency level mà ứng dụng thật sử dụng. So sánh một test `LOCAL_ONE` với sản phẩm đang chạy `LOCAL_QUORUM` có thể đưa ra kết luận sai về độ trễ.
+**Rule:** benchmarks must run with the exact CQL structure, paging behavior, and consistency level used by the real application. Comparing a `LOCAL_ONE` test against production running `LOCAL_QUORUM` can lead to wrong conclusions about latency.
 
-## 3. Đặt mục tiêu độ trễ bằng percentile
+## 3. Set Latency Targets Using Percentiles
 
-Độ trễ là thời gian từ một điểm bắt đầu đến một điểm kết thúc được định nghĩa trước. Có ít nhất ba góc nhìn:
+Latency is the time from a defined start point to a defined end point. There are at least three perspectives:
 
-1. **End-to-end latency:** từ khi API nhận yêu cầu đến khi trả phản hồi cho người dùng; bao gồm business logic, mạng, serialization và tất cả lệnh Cassandra.
-2. **Ứng dụng → Cassandra latency:** từ trước khi gọi `Repository`/`CassandraTemplate`/`CqlSession` đến khi nhận/tiêu thụ dữ liệu cần thiết. Với paging, cần nói rõ đo **trang đầu** hay **toàn bộ các trang**.
-3. **Driver/Cassandra request latency:** khoảng thời gian được driver hoặc server ghi nhận cho một request ở tầng tương ứng; không đồng nghĩa với độ trễ API.
+1. **End-to-end latency:** from when the API receives the request until it returns the response to the user; includes business logic, network, serialization, and all Cassandra calls.
+2. **Application → Cassandra latency:** from right before calling `Repository`/`CassandraTemplate`/`CqlSession` until the required data is received/consumed. With paging, specify whether you measure the **first page** or **all pages**.
+3. **Driver/Cassandra request latency:** the duration recorded by the driver or server for a single request at that layer; not synonymous with API latency.
 
-Chọn và ghi rõ **điểm đo**. Ví dụ API `GET /customers/{id}/orders` cần SLO end-to-end, còn tối ưu CQL cần đo riêng từng operation truy cập Cassandra.
+Choose and document the **measurement point**. For example, the `GET /customers/{id}/orders` API needs an end-to-end SLO, whereas CQL tuning needs measurements for each individual Cassandra access operation.
 
-### Vì sao không chỉ dùng số trung bình?
+### Why Not Rely Only on the Average?
 
-Giả sử 100 request có 95 request hoàn thành trong `20 ms`, còn 5 request mất `600 ms`. Trung bình là khoảng `49 ms`, dễ khiến ta tin rằng hệ thống khá nhanh; nhưng nhóm người dùng chậm nhất phải đợi lâu hơn nhiều.
+Suppose out of 100 requests, 95 complete in `20 ms`, while 5 take `600 ms`. The average is roughly `49 ms`, making it easy to believe the system is quite fast; yet the slowest group of users waits far longer.
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to Use |
 | --- | --- | --- |
-| `p50` | Khoảng 50% phép đo có độ trễ không vượt quá giá trị này. | Trải nghiệm phổ biến. |
-| `p95` | Khoảng 95% phép đo không vượt quá giá trị này. | SLO cho phần lớn request, phát hiện đuôi chậm. |
-| `p99` | Khoảng 99% phép đo không vượt quá giá trị này. | Phát hiện các trường hợp rất chậm; cần đủ mẫu. |
-| `max` | Độ trễ lớn nhất quan sát được trong cửa sổ đo. | Hữu ích khi điều tra nhưng dễ bị nhiễu, không nên thay percentile. |
+| `p50` | Roughly 50% of measurements have latency at or below this value. | Typical user experience. |
+| `p95` | Roughly 95% of measurements do not exceed this value. | SLO for most requests, detects slow tails. |
+| `p99` | Roughly 99% of measurements do not exceed this value. | Detects very slow cases; requires sufficient sample size. |
+| `max` | The largest latency observed in the measurement window. | Useful for investigation but noisy; should not replace percentiles. |
 
-Percentile phải đi kèm **số lượng mẫu** và **cửa sổ thời gian**. Với số request quá ít, `p99` không ổn định. Nếu hệ thống timeout ở `800 ms`, không được chỉ đo percentile của request thành công rồi bỏ qua các timeout; làm vậy có thể khiến báo cáo trông tốt hơn khi hệ thống thực tế đang hỏng.
+Percentiles must be accompanied by **sample count** and **time window**. With too few requests, `p99` is unstable. If the system times out at `800 ms`, do not measure percentiles only on successful requests while discarding timeouts; doing so can make reports look good when the system is actually failing.
 
-Hai cách diễn đạt mục tiêu cần phân biệt:
+Two ways of expressing targets must be distinguished:
 
-- **SLO theo percentile:** `p95 latency <= 150 ms` cho thao tác đọc, tính trên các request thành công theo quy ước đo được công bố; phải kèm một SLO lỗi/timeout độc lập.
-- **SLO kết hợp tốc độ và thành công:** ít nhất `99,9%` request hợp lệ **thành công trong 300 ms** trong một cửa sổ thời gian xác định. Request lỗi, quá hạn hoặc chưa hoàn thành không được tính là đạt.
+- **Percentile-based SLO:** `p95 latency <= 150 ms` for read operations, computed over successful requests per a published measurement convention; must be paired with a separate error/timeout SLO.
+- **Combined speed-and-success SLO:** at least `99.9%` of valid requests **succeed within 300 ms** over a defined time window. Failed, timed-out, or incomplete requests do not count as met.
 
-Cách kết hợp thứ hai phản ánh trải nghiệm phục vụ tốt hơn cho báo cáo ở tầng API. Phải xác định rõ cách xử lý request do client chủ động hủy, lỗi xác thực và truy vấn bất hợp lệ để tránh làm sai mẫu số SLI.
+The combined formulation better reflects serving experience for API-layer reporting. You must clearly define how client-aborted requests, authentication errors, and invalid queries are handled so the SLI denominator is not skewed.
 
-## 4. Mục tiêu thông lượng: phân biệt request tới API và CQL thật
+## 4. Throughput Targets: Distinguish API Requests from Actual CQL
 
-Thông lượng có thể được đo tại nhiều lớp:
+Throughput can be measured at multiple layers:
 
-- **Logical requests/s:** số request nghiệp vụ ứng dụng nhận, chẳng hạn số lần lấy danh sách đơn mỗi giây.
-- **Successful operations/s (goodput):** số thao tác **hoàn thành đúng** mỗi giây; đây là kết quả phục vụ hữu ích.
-- **CQL requests/s:** số câu CQL thực gửi tới Cassandra, có thể cao hơn số request nghiệp vụ vì một API gọi nhiều repository hoặc có retry/speculative execution.
-- **Rows/s và MB/s:** lượng dữ liệu đọc/ghi thực, giúp giải thích tại sao hai workload có cùng requests/s nhưng tải rất khác nhau.
+- **Logical requests/s:** the number of business requests received by the application, such as order list fetches per second.
+- **Successful operations/s (goodput):** the number of operations **completed correctly** per second; this is the useful serving output.
+- **CQL requests/s:** the actual number of CQL statements sent to Cassandra, which can exceed business requests because one API may call multiple repositories or trigger retries/speculative executions.
+- **Rows/s and MB/s:** the actual amount of data read/written, explaining why two workloads with the same requests/s can produce very different loads.
 
-Ví dụ giả định giờ cao điểm có `300 API đọc/s`, mỗi API chạy hai câu `SELECT`; đồng thời có `100 API ghi/s`, mỗi API chạy một câu `INSERT`. Tải ban đầu tới Cassandra xấp xỉ:
+For example, assume peak hour has `300 read APIs/s`, each executing two `SELECT` statements; and `100 write APIs/s`, each executing one `INSERT` statement. The initial load sent to Cassandra is approximately:
 
 \[
 300 \times 2 + 100 \times 1 = 700\ \text{CQL requests/s}
 \]
 
-Nếu có các lần thực thi bổ sung do retry hoặc speculative execution, lượng request vật lý thực tế có thể còn cao hơn. Vì vậy, **không đặt mục tiêu cluster là 400 requests/s chỉ vì API nhận tổng cộng 400 requests/s**.
+If extra executions occur due to retries or speculative execution, actual physical requests can be even higher. Therefore, **do not set the cluster target to 400 requests/s just because the API receives 400 requests/s in total**.
 
-### Định luật Little và số request đang xử lý
+### Little's Law and Concurrent In-Flight Requests
 
-Ở trạng thái tương đối ổn định, định luật Little cho phép ước lượng:
+In a relatively steady state, Little's Law provides an estimate:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó `L` là số yêu cầu trung bình cùng đang xử lý, `λ` là thông lượng trung bình (requests/s), `W` là thời gian trung bình mỗi yêu cầu (giây), với các đại lượng được đo trên **cùng một ranh giới hệ thống**.
+Where `L` is the average number of concurrent requests in progress, `λ` is the average throughput (requests/s), and `W` is the average time per request (seconds), with all quantities measured across the **same system boundary**.
 
-Ví dụ `500 requests/s` và thời gian xử lý trung bình `80 ms = 0,08 s` tương ứng khoảng `40` request đồng thời đang xử lý. Nếu độ trễ tăng khi mức đến vẫn là `500 requests/s`, số request chờ và in-flight có xu hướng tăng; khi hàng đợi tiếp tục phình ra, hệ thống có thể tiến đến bão hòa.
+For example, `500 requests/s` with an average processing time of `80 ms = 0.08 s` corresponds to roughly `40` concurrent requests in progress. If latency rises while the arrival rate remains `500 requests/s`, queued and in-flight requests tend to grow; as queues continue expanding, the system can approach saturation.
 
-Không dùng công thức trên để suy ra rằng chỉ cần đặt connection pool có đúng 40 kết nối, vì Java Driver multiplex nhiều request trên kết nối và luồng xử lý còn phụ thuộc coordinator, pool, giới hạn in-flight và backpressure.
+Do not use this formula to conclude that you should size the connection pool to exactly 40 connections, because the Java Driver multiplexes many requests over a single connection and execution flow also depends on the coordinator, pools, in-flight limits, and backpressure.
 
-## 5. Xác định ngân sách tài nguyên
+## 5. Define a Resource Budget
 
-Một mục tiêu hiệu năng hữu ích nói rõ **mức tải nào phải phục vụ được và mức tài nguyên tối đa nào được phép sử dụng**. Tài nguyên phải được đo ở cả ứng dụng Java lẫn các node Cassandra:
+A useful performance goal states **what load must be served and the maximum resources allowed to be consumed**. Resources must be measured on both the Java application and the Cassandra nodes:
 
-| Vị trí | Chỉ số nên quan sát | Khi chỉ số xấu đi, cần kiểm tra gì? |
+| Location | Metrics to Observe | What to Check When Metrics Degrade |
 | --- | --- | --- |
-| Ứng dụng Spring | CPU, heap/RSS, GC pause, thread pool, queue, thời gian serialization | Logic ứng dụng, batch xử lý, phân trang, áp lực bộ nhớ. |
-| Java Driver | Request in-flight, connection/pool, timeout, retry, speculative execution, latency mỗi loại CQL | Driver bị nghẽn, chọn coordinator, policy retry hoặc giới hạn client. |
-| Cassandra node | CPU, RAM/heap, GC pause, pending read/write tasks | Node quá tải hoặc có phân bố request không đều. |
-| Ổ đĩa/storage | IOPS, throughput MB/s, disk latency, dung lượng, compaction pending | Đọc SSTable, flush memtable, compaction, thiếu tài nguyên I/O. |
-| Truy vấn/dữ liệu | Read/write latency, tombstones scanned, kích thước partition, số hàng/byte trả về | Mô hình bảng theo truy vấn chưa phù hợp, đọc quá nhiều dữ liệu. |
-| Mạng và replication | Network throughput, lỗi kết nối, chậm giữa node/DC, tải theo replica | Chi phí nhất quán, replication và ảnh hưởng cross-DC. |
+| Spring application | CPU, heap/RSS, GC pauses, thread pools, queues, serialization time | Application logic, batch processing, paging, memory pressure. |
+| Java Driver | In-flight requests, connections/pool, timeouts, retries, speculative executions, latency per CQL type | Driver bottleneck, coordinator selection, retry policy, or client limits. |
+| Cassandra node | CPU, RAM/heap, GC pauses, pending read/write tasks | Overloaded node or uneven request distribution. |
+| Disk/storage | IOPS, throughput MB/s, disk latency, capacity, pending compactions | SSTable reads, memtable flushes, compaction, I/O resource exhaustion. |
+| Queries/data | Read/write latency, tombstones scanned, partition size, rows/bytes returned | Poorly matched query-driven table model, reading excessive data. |
+| Network and replication | Network throughput, connection errors, inter-node/cross-DC latency, per-replica load | Consistency overhead, replication, and cross-DC impact. |
 
-Ví dụ một ngưỡng nội bộ **chỉ mang tính minh họa**: dưới workload bình thường, CPU node Cassandra không vượt `70%` trong thời gian kéo dài, ổ đĩa còn đủ headroom cho compaction, không có hàng đợi tăng liên tục, và tỷ lệ timeout thấp hơn SLO lỗi. Không có quy tắc Cassandra chung rằng `70%` luôn an toàn: CPU, ổ đĩa và GC có đặc tính khác nhau giữa phần cứng, phiên bản và mô hình truy vấn.
+An **illustrative-only** internal threshold example: under normal workload, Cassandra node CPU does not exceed `70%` for sustained periods, disk retains enough headroom for compaction, no queues grow continuously, and timeout rate stays below the error SLO. There is no universal Cassandra rule saying `70%` is always safe: CPU, disk, and GC behave differently across hardware, versions, and query models.
 
-Đặc biệt cần để ý:
+Pay special attention to:
 
-- **Hot partition:** một số partition key nhận phần lớn lưu lượng khiến một nhóm replica quá tải dù CPU trung bình cluster còn thấp.
-- **Wide partition:** truy vấn có thể tạo nhiều SSTable read, bộ nhớ và lượng byte trả về lớn, nhất là khi đọc toàn bộ partition.
-- **Tombstones:** nhiều dữ liệu đã xóa/hết TTL có thể làm truy vấn đọc chậm do phải quét và bỏ qua tombstone.
-- **Compaction:** benchmark ngắn có thể trông tốt trước khi tải compaction tích lũy; cần chạy ổn định đủ lâu để quan sát xu hướng.
-- **Mất cân bằng đọc/ghi:** workload ghi cao có thể tăng pending compaction, làm hiệu năng đọc suy giảm về sau.
-- **Consistency level:** yêu cầu xác nhận từ nhiều replica có thể tác động độ trễ và tính sẵn sàng; phải là điều kiện đo được giữ cố định.
+- **Hot partitions:** a few partition keys receive most of the traffic, overloading one set of replicas even while cluster-average CPU looks low.
+- **Wide partitions:** queries can trigger many SSTable reads, high memory usage, and large byte responses, especially when reading an entire partition.
+- **Tombstones:** large amounts of deleted or TTL-expired data can slow reads because tombstones must be scanned and skipped.
+- **Compaction:** short benchmarks can look good before compaction load accumulates; run steady-state tests long enough to observe trends.
+- **Read/write imbalance:** write-heavy workloads can build up pending compactions, degrading read performance later.
+- **Consistency level:** requiring acknowledgments from more replicas affects latency and availability; it must be held fixed as a test condition.
 
-## 6. Mẫu mục tiêu SLI/SLO cho Spring Data Cassandra
+## 6. Sample SLI/SLO Template for Spring Data Cassandra
 
-Giả sử nhóm vận hành hệ thống đặt hàng có workload rõ ràng và cần tiêu chí đánh giá trước khi mở rộng người dùng. Một bộ mục tiêu **ví dụ để luyện tập, không phải chuẩn mặc định**:
+Suppose the team operating the ordering system has a clear workload and needs evaluation criteria before scaling users. Here is an **example set of targets for practice, not a default standard**:
 
-| Thao tác ở tầng API | Tải cần phục vụ | Độ trễ mục tiêu | Thành công | Điều kiện quan sát |
+| API-Layer Operation | Load to Serve | Target Latency | Success | Observation Conditions |
 | --- | --- | --- | --- | --- |
-| Lấy trang đầu 50 đơn theo `customer_id` | `500 API requests/s` liên tục | `p95 <= 150 ms`, `p99 <= 300 ms` | `>= 99,9%` trong cửa sổ công bố | Kích thước trang, dữ liệu và `LOCAL_QUORUM` cố định. |
-| Tạo một đơn hàng | `200 API requests/s` liên tục | `p95 <= 200 ms`, `p99 <= 400 ms` | `>= 99,9%` | Primary key đủ, payload cố định, ghi thành công theo consistency yêu cầu. |
-| Giờ cao điểm | Burst `800 requests/s` tổng trong 5 phút | Duy trì SLO của đường nghiệp vụ ưu tiên | Không vượt ngân sách lỗi | Có giới hạn admission/backpressure khi cần. |
+| Fetch first page of 50 orders by `customer_id` | `500 API requests/s` sustained | `p95 <= 150 ms`, `p99 <= 300 ms` | `>= 99.9%` over published window | Fixed page size, dataset, and `LOCAL_QUORUM`. |
+| Create an order | `200 API requests/s` sustained | `p95 <= 200 ms`, `p99 <= 400 ms` | `>= 99.9%` | Full primary key, fixed payload, written at required consistency. |
+| Peak hour | Burst of `800 requests/s` total for 5 minutes | Maintain SLO on priority business paths | Within error budget | Admission limits/backpressure enabled when needed. |
 
-Thêm tiêu chí vận hành như: không tăng queue hoặc compaction tồn đọng liên tục khi chạy tải ổn định; resource headroom đủ để xử lý giờ cao điểm và hoạt động nền. Đưa ra ngưỡng resource dựa trên kết quả benchmark của chính cluster rồi ghi chúng vào dashboard/runbook.
+Add operational criteria such as: no continuously growing queues or compaction backlogs under steady load; sufficient resource headroom to handle peak hours and background operations. Derive resource thresholds from your own cluster's benchmark results and record them in dashboards/runbooks.
 
-Khi dùng bảng mục tiêu, cần định nghĩa thêm:
+When using this target table, also define:
 
-1. **Cửa sổ SLO:** 5 phút để cảnh báo tức thời, 1 giờ hoặc 28/30 ngày để đánh giá mục tiêu dịch vụ, tùy yêu cầu nghiệp vụ.
-2. **Phạm vi tính:** một endpoint hay một loại CQL, vùng triển khai nào, giờ bình thường hay tất cả thời điểm.
-3. **Mức tải hợp lệ:** lưu lượng tối đa đã cam kết; không thể yêu cầu độ trễ bất biến ở mọi mức tải không giới hạn.
-4. **Định nghĩa thành công:** có đúng dữ liệu và đúng mức consistency, không chỉ nhận một mã HTTP thành công giả.
-5. **Ngân sách lỗi:** tỷ lệ request lỗi, timeout hoặc quá thời gian mục tiêu được chấp nhận trong cửa sổ.
+1. **SLO window:** 5 minutes for immediate alerting, 1 hour or 28/30 days for service-level evaluation, depending on business needs.
+2. **Scope:** a specific endpoint or CQL type, which deployment region, normal hours or all hours.
+3. **Valid load ceiling:** committed maximum traffic; you cannot require invariant latency at unlimited load.
+4. **Definition of success:** correct data and consistency level, not merely a false HTTP success status.
+5. **Error budget:** the acceptable rate of failed, timed-out, or deadline-exceeded requests within the window.
 
-## 7. Sơ đồ đo lường từ API tới Cassandra
+## 7. Measurement Diagram from API to Cassandra
 
 ```mermaid
 flowchart LR
@@ -170,11 +170,11 @@ flowchart LR
     N -.-> M3[CPU, I/O, GC, compaction, partitions]
 ```
 
-Đo ở cả ba vị trí giúp phân tích nguyên nhân. Nếu API latency tăng nhưng driver latency ổn định, điểm nghẽn có thể ở Java thread pool, serialization hoặc logic nghiệp vụ. Nếu driver timeout tăng, kiểm tra coordinator, cluster load và network. Nếu mỗi truy vấn chậm dần cùng với tombstone scan và disk read tăng, ưu tiên xem lại mô hình bảng hoặc vòng đời dữ liệu.
+Measuring at all three points helps isolate root causes. If API latency rises while driver latency stays flat, the bottleneck may be in the Java thread pool, serialization, or business logic. If driver timeouts increase, check the coordinator, cluster load, and network. If every query gradually slows alongside rising tombstone scans and disk reads, prioritize reviewing the table model or data lifecycle.
 
-## 8. Ví dụ đo một thao tác đọc bằng Micrometer
+## 8. Example of Measuring a Read Operation with Micrometer
 
-Spring Boot Actuator và Micrometer có thể ghi thời gian cho một đường đọc cụ thể. Ví dụ Java dưới đây đo lời gọi `CqlSession` có phân trang theo partition key. `Timer` đo **đúng phạm vi phương thức** (truy vấn và việc lấy tối đa 50 hàng), không đại diện tự động cho độ trễ end-to-end của API.
+Spring Boot Actuator and Micrometer can record timing for a specific read path. The Java example below times a paginated `CqlSession` call by partition key. The `Timer` measures **strictly the method scope** (the query and fetching up to 50 rows), and does not automatically represent end-to-end API latency.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -231,104 +231,104 @@ public class OrderReadGateway {
 }
 ```
 
-**Giải thích và giới hạn của ví dụ:**
+**Explanation and limitations of the example:**
 
-- `setPageSize(50)` là gợi ý số hàng mỗi trang ở driver; không phải điều kiện `LIMIT 50` của CQL. Vòng lặp dừng sau 50 hàng nên phép đo là **trang đầu tiên**; khi cần đọc nhiều trang, hãy đo thêm thời gian toàn bộ quá trình.
-- `setIdempotent(true)` phù hợp với truy vấn `SELECT` này theo giả định chỉ đọc; không tự động áp dụng cho counter update hoặc thao tác ghi có tác dụng phụ.
-- Tag Micrometer chỉ dùng `operation` và `outcome` có số giá trị hữu hạn. **Không gắn `customerId`, `orderId`, câu CQL đầy đủ hoặc UUID làm metric tag**, vì cardinality quá cao sẽ gây áp lực bộ nhớ và hệ thống giám sát.
-- `publishPercentileHistogram()` tạo dữ liệu histogram cho backend tương thích; cách tính percentile tổng hợp giữa instance và cấu hình bucket tùy backend. Kiểm tra cả count và phân phối lỗi khi đọc dashboard.
-- Với Spring Data `Repository`, có thể bọc chính phương thức service gọi repository bằng timer tương tự. Giữ nguyên điểm bắt đầu/kết thúc qua các lần thử nghiệm để kết quả so sánh được.
+- `setPageSize(50)` is a driver-level page size hint; it is not CQL `LIMIT 50`. The loop stops after 50 rows so the measurement covers the **first page**; when multiple pages must be read, measure the entire traversal duration as well.
+- `setIdempotent(true)` fits this `SELECT` query assuming it is read-only; do not blindly apply it to counter updates or writes with side effects.
+- Micrometer tags only use `operation` and `outcome` with bounded cardinality. **Never attach `customerId`, `orderId`, full CQL strings, or UUIDs as metric tags**, because high cardinality causes severe memory and monitoring system pressure.
+- `publishPercentileHistogram()` produces histogram data for compatible backends; cross-instance percentile aggregation and bucket configuration depend on the backend. Check both counts and error distributions when reading dashboards.
+- For a Spring Data `Repository`, you can wrap the service method calling the repository with a similar timer. Keep the start/stop boundaries consistent across test runs so results remain comparable.
 
-Hệ thống thực tế nên thu thập cả metric HTTP ở controller/gateway, metric driver và metric của node Cassandra; không chỉ dựa vào timer trong một method.
+Real systems should collect HTTP metrics at the controller/gateway, driver metrics, and Cassandra node metrics—not rely solely on a single method timer.
 
-## 9. Thiết kế bài kiểm thử tải có thể tái lập
+## 9. Designing a Reproducible Load Test
 
-Một bài kiểm thử đáng tin cậy cần cùng query shape, dữ liệu, cluster và cấu hình ở các lần chạy. Quy trình gợi ý:
+A reliable test requires consistent query shapes, data, cluster state, and configuration across runs. Recommended process:
 
-1. **Chốt môi trường:** ghi phiên bản Cassandra, Java Driver, Spring Boot/Spring Data, số node, datacenter, RF, consistency, CPU/RAM/disk và giới hạn container. Không so sánh các lần chạy ở cấu hình khác nhau như thể cùng một bài test.
-2. **Tạo dữ liệu đại diện:** đủ hàng và phân bố partition gần production; trộn partition nhỏ/lớn và hot key theo thống kê thật. Dataset quá ít có thể nằm hoàn toàn trong cache, che khuất disk I/O và compaction.
-3. **Xác định workload:** tỷ lệ đọc/ghi, tập truy vấn CQL, payload, số hàng/trang, mức đến theo thời gian, timeout, retry policy và tỷ lệ traffic giữa các endpoint.
-4. **Warm-up:** cho kết nối, JIT, cache và hệ thống ổn định ở mức tải đã định. Ghi rõ thời gian warm-up, không lẫn số liệu khởi động vào kết luận steady state.
-5. **Ramp-up có kiểm soát:** tăng dần lượng request đến và ghi `p50/p95/p99`, goodput, error, CPU, disk latency, GC và pending tasks ở mỗi mức.
-6. **Chạy steady state:** giữ tải mục tiêu đủ lâu để xem queue, compaction và tài nguyên có ổn định hay tích lũy; thêm một lượt soak test dài hơn khi đánh giá rủi ro vận hành.
-7. **Kiểm tra burst và quá tải:** đo khả năng hồi phục sau burst, hành vi timeout, queue/backpressure và giới hạn tải, thay vì chỉ ghi thông lượng đỉnh.
-8. **Xác minh kết quả:** kiểm tra dữ liệu đọc/ghi đúng, tỷ lệ lỗi, số request chưa hoàn tất và trường hợp client timeout. Không đánh dấu "PASS" chỉ vì load generator đã gửi đủ số request.
+1. **Lock down the environment:** record versions of Cassandra, Java Driver, Spring Boot/Spring Data, node count, datacenter, RF, consistency, CPU/RAM/disk, and container limits. Do not compare runs across different configurations as if they were the same test.
+2. **Generate representative data:** sufficient rows and partition distribution close to production; mix small/large partitions and hot keys according to real statistics. Too small a dataset may fit entirely in cache, hiding disk I/O and compaction.
+3. **Define the workload:** read/write ratio, CQL query mix, payloads, rows/page, arrival rate over time, timeouts, retry policy, and traffic split across endpoints.
+4. **Warm-up:** let connections, JIT, caches, and the system stabilize at a baseline load. Record the warm-up duration and exclude startup figures from steady-state conclusions.
+5. **Controlled ramp-up:** gradually increase arrival rate and record `p50/p95/p99`, goodput, errors, CPU, disk latency, GC, and pending tasks at each step.
+6. **Steady-state run:** hold the target load long enough to verify whether queues, compaction, and resources stabilize or accumulate; add a longer soak test when assessing operational risk.
+7. **Burst and overload testing:** measure recovery after bursts, timeout behavior, queuing/backpressure, and load limits, rather than recording peak throughput alone.
+8. **Verify results:** check read/write data correctness, error rates, incomplete requests, and client timeouts. Do not mark a run "PASS" merely because the load generator sent the expected number of requests.
 
-Tùy mục tiêu, có thể dùng k6/Gatling/JMeter ở tầng HTTP hoặc công cụ chuyên Cassandra ở tầng CQL. Hai loại đo trả lời câu hỏi khác nhau: test tầng HTTP kiểm chứng đường đi của ứng dụng; test CQL trực tiếp giúp cô lập chi phí phía Cassandra. Dù dùng công cụ nào, phải **giữ ổn định tốc độ request đến** khi so sánh độ trễ ở các mức tải, và nhận biết *coordinated omission* nếu công cụ sinh tải chậm lại mỗi khi server chậm.
+Depending on your goal, you can use k6/Gatling/JMeter at the HTTP layer or Cassandra-specific tools at the CQL layer. The two answer different questions: HTTP tests validate the application path; direct CQL tests isolate Cassandra-side cost. Whichever tool you use, **keep the request arrival rate constant** when comparing latencies across load levels, and watch out for *coordinated omission* if the load generator slows down whenever the server slows down.
 
-## 10. Nhận biết điểm bão hòa và đưa ra quyết định
+## 10. Identifying Saturation Points and Making Decisions
 
-Giả sử chạy một chuỗi thử nghiệm trên cùng cluster; các số sau **chỉ là ví dụ minh họa**, không phải đo thực tế:
+Suppose a series of tests runs on the same cluster; the numbers below are **illustrative examples only**, not real measurements:
 
-| Tốc độ gửi | Goodput | `p95` đọc | CPU node cao nhất | Lỗi/timeout | Nhận định |
+| Send Rate | Goodput | Read `p95` | Highest Node CPU | Errors/Timeouts | Assessment |
 | --- | --- | --- | --- | --- | --- |
-| 200 req/s | 200 req/s | 55 ms | 35% | 0% | Còn dư năng lực. |
-| 500 req/s | 498 req/s | 120 ms | 65% | 0,4% | Có thể đạt một số SLO; cần so với mục tiêu chính xác. |
-| 800 req/s | 715 req/s | 350 ms | 94% | 10,6% | Bão hòa: tăng tải không tạo goodput tương ứng. |
+| 200 req/s | 200 req/s | 55 ms | 35% | 0% | Headroom remaining. |
+| 500 req/s | 498 req/s | 120 ms | 65% | 0.4% | May meet some SLOs; check against exact targets. |
+| 800 req/s | 715 req/s | 350 ms | 94% | 10.6% | Saturated: adding load does not yield proportional goodput. |
 
-Ở mức `800 req/s`, điều đáng lo không chỉ là CPU tăng: goodput không theo kịp lượng đến, `p95` phình ra và lỗi/timeout tăng. Cần xác định bottleneck thực trước khi tăng số node hoặc thay đổi driver. Ví dụ:
+At `800 req/s`, the concern is not just rising CPU: goodput fails to keep pace with arrivals, `p95` balloons, and errors/timeouts spike. Identify the actual bottleneck before adding nodes or tuning the driver. For example:
 
-| Dấu hiệu | Hướng điều tra trước tiên |
+| Symptom | First Direction to Investigate |
 | --- | --- |
-| Một số node quá nóng, các node khác nhàn rỗi | Hot partition, token distribution, truy vấn tập trung theo partition key. |
-| Disk read latency, tombstone scan và `p99` cùng tăng | Query shape, TTL/delete, kích thước partition, compaction. |
-| CPU ứng dụng cao nhưng Cassandra còn nhàn rỗi | Serialization, business logic, đối tượng lớn, blocking threads. |
-| Timeout tăng khi retry/speculative execution tăng | Retry policy, ngưỡng timeout, quá tải cluster; giảm request bổ sung không cần thiết. |
-| Query trả quá nhiều hàng hoặc tự động fetch nhiều trang | Phân trang, chọn cột cần thiết, giới hạn đầu ra và mô hình bảng. |
+| Some nodes are hot while others are idle | Hot partitions, token distribution, queries concentrated on specific partition keys. |
+| Disk read latency, tombstone scans, and `p99` rise together | Query shape, TTL/deletes, partition size, compaction. |
+| Application CPU is high while Cassandra is idle | Serialization, business logic, large objects, blocking threads. |
+| Timeouts rise alongside retries/speculative executions | Retry policy, timeout thresholds, cluster overload; reduce unnecessary extra requests. |
+| Queries return too many rows or auto-fetch many pages | Paging, column projection, output limits, and table modeling. |
 
-Với mục tiêu phải đạt `p95 <= 150 ms` ở mức `500 req/s`, một lần chạy có `p95 = 120 ms` **chưa đủ** để kết luận pass nếu SLO thành công là `>= 99,9%`: ví dụ trên có lỗi `0,4%`, tương ứng chỉ `99,6%` thành công. Độ trễ và lỗi luôn phải được xét cùng nhau.
+If the goal requires `p95 <= 150 ms` at `500 req/s`, a run with `p95 = 120 ms` is **not enough** to pass if the success SLO is `>= 99.9%`: the example above has `0.4%` errors, or only `99.6%` success. Latency and errors must always be evaluated together.
 
-## 11. Các sai lầm phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao dẫn đến quyết định sai | Cách sửa |
+| Mistake | Why It Leads to Wrong Decisions | How to Fix |
 | --- | --- | --- |
-| Chỉ đặt mục tiêu "query nhanh dưới 100 ms" | Thiếu percentile, throughput, tải và cửa sổ đo. | Viết mục tiêu đầy đủ theo operation, `p95/p99`, goodput và điều kiện tải. |
-| Chỉ báo cáo độ trễ trung bình | Che khuất tail latency. | Theo dõi histogram, percentile, số mẫu và timeout. |
-| Đếm request gửi đi là thông lượng hoàn thành | Khi hệ thống quá tải, nhiều request timeout hoặc bị bỏ dở. | Phân biệt offered load và successful goodput. |
-| Benchmark Cassandra với dữ liệu nhỏ, truy vấn không có partition key như production | Không phản ánh kích thước partition, SSTable, tombstone và disk. | Tạo dữ liệu/phân bố thực, kiểm tra query plan và CQL. |
-| Thay `LOCAL_QUORUM` thành `LOCAL_ONE` chỉ để benchmark đẹp | Đổi điều kiện nhất quán so với yêu cầu nghiệp vụ. | Cố định consistency level theo sản phẩm. |
-| Chỉ theo dõi CPU trung bình cả cluster | Bỏ sót hot node, disk bottleneck, pending compaction. | Quan sát per-node và các chỉ số storage/GC. |
-| Lấy số liệu của page đầu rồi suy ra chi phí đọc toàn bộ kết quả | Fetching các trang tiếp theo có thể phát sinh nhiều request và byte. | Đo riêng first page, next page, whole traversal. |
-| Bật retry/speculative execution mà không tính tải bổ sung | Logical request/s không còn bằng physical CQL/s. | Theo dõi request vật lý, retry, idempotence và in-flight. |
-| Benchmark ngắn rồi kết luận đủ năng lực dài hạn | Chưa thấy compaction, tích tụ queue hoặc biến động GC. | Kết hợp ramp, steady state, soak và burst. |
+| Setting only "fast query under 100 ms" | Lacks percentiles, throughput, load level, and measurement window. | Write complete targets by operation, `p95/p99`, goodput, and load conditions. |
+| Reporting only average latency | Hides tail latency. | Track histograms, percentiles, sample counts, and timeouts. |
+| Counting sent requests as completed throughput | Under overload, many requests time out or are dropped. | Distinguish offered load from successful goodput. |
+| Benchmarking Cassandra with tiny data or non-production partition access | Fails to reflect partition size, SSTables, tombstones, and disk. | Create realistic data/distribution; inspect query plans and CQL. |
+| Switching `LOCAL_QUORUM` to `LOCAL_ONE` just for prettier benchmarks | Changes consistency conditions compared to business requirements. | Fix consistency levels to match production. |
+| Monitoring only cluster-average CPU | Misses hot nodes, disk bottlenecks, and pending compactions. | Observe per-node metrics plus storage/GC metrics. |
+| Extrapolating first-page timing to full-result cost | Fetching subsequent pages incurs additional requests and bytes. | Measure first page, next page, and full traversal separately. |
+| Enabling retries/speculative execution without counting extra load | Logical requests/s no longer equal physical CQL/s. | Track physical requests, retries, idempotence, and in-flight counts. |
+| Running short benchmarks and concluding long-term capacity is sufficient | Compaction, queue buildup, or GC swings have not surfaced yet. | Combine ramp, steady state, soak, and burst tests. |
 
-## 12. Bảng ghi mục tiêu và kết quả để dùng trong dự án
+## 12. Target and Result Worksheet for Projects
 
-Khi lập kế hoạch hiệu năng cho một module Spring Data Cassandra, có thể dùng mẫu sau để tránh thiếu dữ kiện:
+When planning performance for a Spring Data Cassandra module, use this template to avoid missing details:
 
-| Trường | Nội dung cần điền |
+| Field | Content to Fill In |
 | --- | --- |
-| Operation | Tên API, phương thức `Repository`/`CassandraTemplate`, hoặc câu CQL tương ứng. |
-| Dữ liệu & schema | Bảng, partition key, kích thước hàng/partition, số hàng mỗi trang. |
-| Consistency & topology | CL đọc/ghi, RF, datacenter, số node và loại ổ đĩa. |
-| Mức tải mục tiêu | Requests/s trung bình, peak và burst; tỷ lệ read/write. |
-| SLI/SLO | `p95`, `p99`, thành công trong deadline, timeout/error budget. |
-| Tài nguyên cho phép | CPU/heap/GC, IOPS, disk latency, compaction, in-flight và headroom. |
-| Dữ liệu quan sát | Dashboard/metrics, khoảng đo, số mẫu, tỷ lệ lỗi, phiên bản và commit triển khai. |
-| Kết luận | Đạt/không đạt, bottleneck, thay đổi đề xuất và kết quả chạy lại. |
+| Operation | API name, `Repository`/`CassandraTemplate` method, or corresponding CQL statement. |
+| Data & schema | Table, partition key, row/partition size, rows per page. |
+| Consistency & topology | Read/write CL, RF, datacenter, node count, and disk type. |
+| Target load | Average, peak, and burst requests/s; read/write ratio. |
+| SLI/SLO | `p95`, `p99`, success within deadline, timeout/error budget. |
+| Allowed resources | CPU/heap/GC, IOPS, disk latency, compaction, in-flight limits, and headroom. |
+| Observed data | Dashboards/metrics, measurement interval, sample count, error rate, version, and deployed commit. |
+| Conclusion | Pass/fail, bottleneck, proposed changes, and re-test results. |
 
-Một mục tiêu viết rõ có dạng: **"Trong giờ cao điểm với 500 yêu cầu đọc trang đầu mỗi giây, trên cluster ba node được cấu hình như môi trường kiểm thử và `LOCAL_QUORUM`, ít nhất 99,9% yêu cầu hợp lệ phải thành công trong 300 ms; `p95` của request thành công không quá 150 ms; tài nguyên không tạo backlog tăng liên tục trong 30 phút đo."** Các con số này chỉ là ví dụ; phải thay bằng yêu cầu nghiệp vụ và số liệu khả năng thực tế.
+A clearly written target looks like: **"During peak hours at 500 first-page read requests per second, on a three-node cluster configured like the test environment with `LOCAL_QUORUM`, at least 99.9% of valid requests must succeed within 300 ms; `p95` of successful requests must not exceed 150 ms; resources must not build a continuously growing backlog over a 30-minute window."** These numbers are examples only; replace them with business requirements and real capacity measurements.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Question
 
-Một API nhận `400 requests/s`, mỗi API gọi `3` câu CQL và trung bình `2%` request CQL phát sinh thêm **một** lần gửi do retry. Nếu mỗi lần gửi xử lý lượng dữ liệu tương tự nhau, số lần gửi CQL dự kiến xấp xỉ bao nhiêu mỗi giây?
+An API receives `400 requests/s`, each API call executes `3` CQL statements, and on average `2%` of CQL requests incur **one** extra send due to retries. Assuming each send processes a similar amount of data, approximately how many CQL sends per second are expected?
 
 <details>
-<summary>Đáp án và cách nghĩ</summary>
+<summary>Answer and Reasoning</summary>
 
-Ban đầu có `400 × 3 = 1.200` câu CQL/s. Với giả định mỗi CQL có xác suất 2% phát sinh chính xác một lần gửi thêm, dự kiến có `1.200 × 0,02 = 24` lần gửi bổ sung/s, tức khoảng **1.224 lần gửi CQL/s**. Đây là ước lượng tải, không phải số goodput; retry trên thực tế có thể phân bố không đều theo loại câu CQL và lỗi.
+Initially there are `400 × 3 = 1,200` CQL statements/s. Assuming each CQL statement has a 2% probability of incurring exactly one extra send, there are approximately `1,200 × 0.02 = 24` additional sends/s, for about **1,224 CQL sends/s**. This is a load estimate, not goodput; in practice, retries may be distributed unevenly by CQL statement type and error kind.
 
 </details>
 
-## 13. Checklist xác định mục tiêu hiệu năng
+## 13. Checklist for Defining Performance Goals
 
-- [ ] Mỗi API quan trọng đã được ánh xạ tới các câu CQL và đường truy cập theo partition key.
-- [ ] Đã định nghĩa mức tải bình thường, cao điểm, burst, tỷ lệ đọc/ghi, kích thước trang và phân bố dữ liệu.
-- [ ] Có SLI/SLO cho `p95/p99`, deadline, tỷ lệ thành công và cửa sổ thời gian; lỗi/timeout không bị loại khỏi báo cáo khả dụng.
-- [ ] Phân biệt offered load, goodput ở tầng API và CQL requests/s thực tại driver/cluster.
-- [ ] Mức consistency, replication, topology và cấu hình driver được ghi và giữ cố định giữa các lượt so sánh.
-- [ ] Có số liệu tài nguyên theo từng Cassandra node cùng metric của Spring/Java Driver.
-- [ ] Có benchmark trên dữ liệu đại diện, đủ thời gian cho warm-up, steady state, compaction và burst.
-- [ ] Kết luận dựa trên cả độ trễ, thông lượng **thành công** và headroom; không dựa vào một số trung bình đơn lẻ.
+- [ ] Every critical API is mapped to its CQL statements and partition-key access paths.
+- [ ] Baseline, peak, and burst load levels, read/write ratios, page sizes, and data distributions are defined.
+- [ ] SLIs/SLOs exist for `p95/p99`, deadlines, success rates, and time windows; errors/timeouts are not excluded from availability reporting.
+- [ ] Offered load, API-layer goodput, and actual CQL requests/s at the driver/cluster are distinguished.
+- [ ] Consistency level, replication, topology, and driver configuration are documented and held fixed across comparison runs.
+- [ ] Per-node Cassandra resource metrics are collected alongside Spring/Java Driver metrics.
+- [ ] Benchmarks use representative data with sufficient duration for warm-up, steady state, compaction, and bursts.
+- [ ] Conclusions are based on latency, **successful** throughput, and headroom together—never on a single average number.
 
-**Ghi nhớ:** mục tiêu hiệu năng cho Spring Data Cassandra phải gắn với **một workload cụ thể, một điều kiện tải cụ thể và một định nghĩa thành công cụ thể**. Hãy đo end-to-end latency, driver/CQL latency, goodput và tài nguyên theo node để hiểu hệ thống còn bao nhiêu khả năng phục vụ, thay vì chỉ tối ưu một truy vấn chạy nhanh trong môi trường ít tải.
+**Remember:** performance goals for Spring Data Cassandra must be tied to **a specific workload, specific load conditions, and a specific definition of success**. Measure end-to-end latency, driver/CQL latency, goodput, and per-node resources to understand how much serving capacity remains, rather than only tuning a query to run fast under light load.

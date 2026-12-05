@@ -1,18 +1,18 @@
-# Sao lưu nguồn tài liệu, metadata và cấu hình tái lập chỉ mục
+# Backing Up Source Documents, Metadata, and Reindexing Configurations
 
-Một hệ thống RAG chỉ có thể khôi phục đáng tin cậy khi tổ chức giữ được cả tài liệu nguồn, metadata mô tả tài liệu và cấu hình đã tạo ra các chunk cùng embedding. Sao lưu riêng vector database thường không đủ: sau sự cố, ứng dụng có thể phục hồi được vector nhưng không biết chúng được tạo từ phiên bản tài liệu nào, dùng embedding model nào hoặc cần áp dụng bộ lọc truy cập nào. Ngược lại, chỉ giữ file gốc cũng chưa đủ để khôi phục nhanh một index lớn nếu không có manifest và quy trình tái lập.
+A RAG system can only recover reliably when the organization preserves the source documents, the metadata describing them, and the configuration that produced the chunks and embeddings. Backing up only the vector database is usually insufficient: after an incident, the application may restore vectors without knowing which document versions produced them, which embedding model was used, or which access filters apply. Conversely, keeping only raw source files is not enough to quickly restore a large index without a manifest and a rebuild workflow.
 
-Trong module **SPRING_AI_RAG**, backup và reindex là một phần của vận hành vòng đời dữ liệu. Mục tiêu là có thể khôi phục nguồn, dựng lại metadata và tái tạo index theo một phiên bản cấu hình đã biết; đồng thời kiểm tra tính nhất quán, bảo vệ ACL, đo thời gian phục hồi và chuyển traffic an toàn. Bài học này trình bày cách thiết kế chiến lược backup nhiều lớp, quản lý manifest ingestion, tái lập chỉ mục bằng Spring AI, xác minh chất lượng sau restore và diễn tập khôi phục.
+In the **SPRING_AI_RAG** module, backup and reindexing are part of data lifecycle operations. The goal is to restore sources, rebuild metadata, and recreate the index under a known configuration version while verifying consistency, protecting ACLs, measuring recovery time, and safely switching traffic. This lesson explains how to design a multi-layered backup strategy, manage ingestion manifests, reindex with Spring AI, verify post-restore quality, and rehearse recovery.
 
-## 1. Vì sao phải sao lưu cả nguồn, metadata và cấu hình?
+## 1. Why Back Up Sources, Metadata, and Configurations Together?
 
-Một pipeline RAG biến tài liệu nguồn thành nhiều dữ liệu dẫn xuất:
+A RAG pipeline transforms source documents into multiple derived artifacts:
 
 ~~~text
-Nguồn tài liệu
+Source documents
     |
     v
-Parser / chuẩn hóa
+Parser / normalization
     |
     v
 Document + metadata
@@ -27,107 +27,107 @@ Embedding model
 Vector store / search index
     |
     v
-Retrieval và generation
+Retrieval and generation
 ~~~
 
-Mỗi bước phụ thuộc vào đầu vào và cấu hình. Cùng một file PDF có thể tạo ra các chunk khác nhau nếu thay đổi parser, cách loại header/footer, kích thước chunk hoặc overlap. Cùng một chunk có thể tạo ra vector khác nếu thay embedding model, model version, normalization hoặc dimension. Nếu thiếu các thông tin này, quá trình reindex có thể tạo ra một corpus khác với corpus ban đầu mà không có dấu hiệu rõ ràng.
+Each step depends on inputs and configuration. The same PDF file can produce different chunks if you change the parser, header/footer stripping, chunk size, or overlap. The same chunk can produce a different vector if you change the embedding model, model version, normalization, or dimensions. Without this information, reindexing may yield a corpus different from the original without any obvious sign.
 
-Cần bảo vệ ít nhất ba nhóm dữ liệu:
+Protect at least three groups of data:
 
-- **Nguồn tài liệu:** file gốc, phiên bản, bản đính kèm, object key và checksum.
-- **Metadata và lineage:** document ID, tenant, ACL, version, chunk ID, trạng thái ingestion, quan hệ nguồn-dẫn xuất và các mốc thời gian.
-- **Cấu hình tái lập:** parser, chunking, embedding model, vector store schema, metadata mapping, filter policy và phiên bản code/pipeline.
+- **Source documents:** original files, versions, attachments, object keys, and checksums.
+- **Metadata and lineage:** document IDs, tenants, ACLs, versions, chunk IDs, ingestion status, source-to-derived relationships, and timestamps.
+- **Reindexing configuration:** parser, chunking, embedding model, vector store schema, metadata mappings, filter policies, and code/pipeline versions.
 
-Vector index và các cache có thể được sao lưu như dữ liệu dẫn xuất để rút ngắn thời gian phục hồi. Tuy nhiên, nếu có nguồn cùng manifest đầy đủ, nhiều loại index có thể được xây dựng lại. Quyết định backup hay rebuild phụ thuộc vào chi phí, thời gian, khả năng export của provider và mục tiêu RPO/RTO.
+Vector indexes and caches can be backed up as derived data to shorten recovery time. However, given sources plus a complete manifest, many index types can be rebuilt. Choosing between backup or rebuild depends on cost, time, provider export capabilities, and RPO/RTO targets.
 
-## 2. Phân biệt backup, snapshot, replication và rebuild
+## 2. Distinguishing Backup, Snapshot, Replication, and Rebuild
 
-Các cơ chế này phục vụ những mục tiêu khác nhau:
+These mechanisms serve different purposes:
 
-| Cơ chế | Mục đích | Giới hạn |
+| Mechanism | Purpose | Limitations |
 |---|---|---|
-| Backup | Lưu bản sao có thể khôi phục từ thời điểm trước | Có thể cũ hơn dữ liệu hiện tại |
-| Snapshot | Chụp trạng thái nhất quán của một kho tại một thời điểm | Phạm vi phụ thuộc dịch vụ và snapshot có thể không đồng bộ với kho khác |
-| Replication | Duy trì bản sao để tăng khả năng sẵn sàng | Lỗi xóa hoặc hỏng logic có thể lan sang replica |
-| Export | Trích xuất dữ liệu theo định dạng có thể di chuyển | Có thể không giữ đầy đủ index internals hoặc cấu hình |
-| Rebuild / reindex | Tạo lại dữ liệu dẫn xuất từ nguồn và cấu hình | Tốn thời gian, compute và có thể tạo kết quả khác nếu pipeline thay đổi |
+| Backup | Store a copy recoverable from an earlier point in time | May be older than current data |
+| Snapshot | Capture a consistent state of one store at a point in time | Scope depends on the service and snapshots may be out of sync with other stores |
+| Replication | Maintain replicas to improve availability | Accidental deletions or logic corruption propagate to replicas |
+| Export | Extract data in a portable format | May omit internal index structures or configuration |
+| Rebuild / reindex | Recreate derived data from sources and configuration | Consumes time and compute, and can produce different results if the pipeline changed |
 
-Replication không thay thế backup. Nếu một tài liệu bị xóa nhầm hoặc metadata bị ghi sai, thay đổi có thể được replicate ngay. Backup có version và retention cho phép quay lại trạng thái trước sự cố.
+Replication does not replace backup. If a document is deleted by mistake or metadata is written wrongly, that change replicates immediately. Versioned backups with retention let you return to a pre-incident state.
 
-Snapshot của vector store cũng không tự bảo đảm nhất quán với object storage và metadata database. Nếu snapshot được tạo lúc một ingestion đang ghi dở, vector có thể tồn tại mà lineage chưa commit hoặc ngược lại. Cần một quy tắc tạo điểm khôi phục nhất quán cho toàn pipeline.
+A vector store snapshot also does not automatically guarantee consistency with object storage and the metadata database. If a snapshot is taken mid-ingestion, vectors might exist while lineage has not yet committed, or vice versa. You need a rule to establish a consistent recovery point across the whole pipeline.
 
-## 3. Xác định mục tiêu RPO và RTO
+## 3. Defining RPO and RTO Targets
 
-Trước khi chọn công nghệ, hãy xác định mức mất dữ liệu và thời gian gián đoạn chấp nhận được.
+Before choosing technologies, define acceptable data loss and downtime.
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất tính theo thời gian.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ về mức hoạt động được xác định.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss measured in time.
+- **RTO (Recovery Time Objective):** target time to restore the service to a defined operational level.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | RPO mục tiêu | RTO mục tiêu | Lý do |
+| Component | Target RPO | Target RTO | Rationale |
 |---|---:|---:|---|
-| File nguồn | 15 phút | 2 giờ | Nguồn gốc để rebuild |
-| Metadata/ACL | 5 phút | 30 phút | Cần khôi phục đúng quyền |
-| Vector index | 24 giờ hoặc rebuild | 4 giờ | Có thể tái tạo từ nguồn |
-| Manifest cấu hình | Theo mỗi lần release | 30 phút | Cần khôi phục chính xác pipeline |
-| Cache | Không yêu cầu phục hồi | 15 phút | Có thể tạo lại |
+| Source files | 15 minutes | 2 hours | Authoritative input for rebuild |
+| Metadata/ACL | 5 minutes | 30 minutes | Must restore accurate permissions |
+| Vector index | 24 hours or rebuild | 4 hours | Can be regenerated from sources |
+| Configuration manifest | Per release | 30 minutes | Must restore exact pipeline |
+| Cache | No recovery required | 15 minutes | Can be repopulated |
 
-Các con số trên chỉ là ví dụ. Mỗi hệ thống phải chọn mục tiêu theo mức độ quan trọng, quy mô corpus, chi phí và yêu cầu nghiệp vụ. Không nên đặt RPO/RTO cho vector store mà bỏ qua thời gian cần để nạp lại tài liệu, gọi embedding provider và kiểm chứng kết quả.
+These numbers are examples only. Each system must set targets based on criticality, corpus scale, cost, and business requirements. Never set vector store RPO/RTO while ignoring the time required to re-ingest documents, call the embedding provider, and verify results.
 
-Nên đo RTO thực tế bằng diễn tập. Thời gian khởi động database không đại diện cho thời gian RAG sẵn sàng; còn phải restore source, metadata, index, ACL, cache và kiểm tra retrieval.
+Measure actual RTO through drills. Database startup time does not represent RAG readiness; you must also restore sources, metadata, indexes, ACLs, caches, and validate retrieval.
 
-## 4. Lập inventory dữ liệu cần backup
+## 4. Building an Inventory of Data to Back Up
 
-Trước tiên, lập danh sách các hệ thống lưu dữ liệu hoặc cấu hình liên quan:
+First, list all systems storing relevant data or configuration:
 
-- Object storage, file share hoặc document repository.
-- Metadata database và bảng lineage.
-- Trạng thái ingestion, job queue và outbox.
-- Parsed content hoặc chunk store nếu được lưu riêng.
-- Vector database và search index.
-- Mapping giữa document version, chunk ID và vector ID.
-- ACL, tenant mapping và policy version.
-- Parser, OCR, chunking và embedding configuration.
-- Prompt hoặc metadata template có ảnh hưởng đến ingestion.
-- Schema, index definition và provider configuration.
-- Cache namespace hoặc epoch nếu cần khôi phục trạng thái vận hành.
-- Audit log và deletion ledger.
-- Secret reference và cấu hình kết nối, theo chính sách quản lý bí mật.
+- Object storage, file shares, or document repositories.
+- Metadata databases and lineage tables.
+- Ingestion state, job queues, and outboxes.
+- Parsed content or chunk stores if persisted separately.
+- Vector databases and search indexes.
+- Mappings between document versions, chunk IDs, and vector IDs.
+- ACLs, tenant mappings, and policy versions.
+- Parser, OCR, chunking, and embedding configurations.
+- Prompt or metadata templates affecting ingestion.
+- Schemas, index definitions, and provider configurations.
+- Cache namespaces or epochs if operational state must be restored.
+- Audit logs and deletion ledgers.
+- Secret references and connection configs, per secret management policy.
 
-Với mỗi nguồn, cần ghi:
+For each data source, record:
 
-| Trường inventory | Ý nghĩa |
+| Inventory field | Meaning |
 |---|---|
-| Data owner | Nhóm chịu trách nhiệm |
-| System of record | Nguồn dữ liệu có thẩm quyền |
-| Data class | Phân loại nhạy cảm |
-| Backup method | Snapshot, export, versioning hoặc dump |
-| Frequency | Tần suất sao lưu |
-| Retention | Thời hạn giữ bản sao |
-| Encryption | Cách mã hóa và quản lý key |
-| Restore procedure | Các bước khôi phục |
-| Verification | Cách chứng minh bản sao hợp lệ |
-| Dependency | Thành phần cần có trước khi restore |
+| Data owner | Responsible team |
+| System of record | Authoritative data source |
+| Data class | Sensitivity classification |
+| Backup method | Snapshot, export, versioning, or dump |
+| Frequency | Backup cadence |
+| Retention | Copy retention duration |
+| Encryption | Encryption and key management method |
+| Restore procedure | Recovery steps |
+| Verification | How to prove the copy is valid |
+| Dependencies | Components required before restoring |
 
-Không giả định tất cả dữ liệu cần cùng tần suất backup. File nguồn có thể được version hóa liên tục, còn manifest thay đổi theo mỗi lần release; cache thường có thể bỏ qua vì có thể tạo lại.
+Do not assume all data needs the same backup cadence. Source files may be continuously versioned while manifests change per release; caches can usually be skipped because they can be regenerated.
 
-## 5. Bảo vệ file nguồn và phiên bản tài liệu
+## 5. Protecting Source Files and Document Versions
 
-Nguồn tài liệu là nền tảng của khả năng rebuild. Cần lưu file trong kho có kiểm soát version và retention, tránh ghi đè không thể khôi phục.
+Source documents form the foundation of rebuildability. Store files in repositories with version control and retention, preventing unrecoverable overwrites.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Bật versioning hoặc object version ID.
-- Bật soft delete hoặc retention lock khi phù hợp.
-- Mã hóa dữ liệu khi lưu và truyền.
-- Phân quyền theo tenant và nhóm dữ liệu.
-- Lưu checksum cho từng phiên bản.
-- Tách bucket/container theo môi trường hoặc lớp dữ liệu nếu cần.
-- Sao chép bản backup sang account hoặc failure domain độc lập.
-- Theo dõi trạng thái upload và checksum trước khi đánh dấu nguồn đã lưu an toàn.
+- Enable versioning or object version IDs.
+- Enable soft delete or retention locks where appropriate.
+- Encrypt data at rest and in transit.
+- Enforce permissions by tenant and data group.
+- Store checksums for every version.
+- Separate buckets/containers by environment or data tier if needed.
+- Replicate backups to an independent account or failure domain.
+- Verify upload status and checksums before marking a source safely stored.
 
-Một metadata record nên tham chiếu chính xác tới phiên bản object, không chỉ tên file:
+A metadata record should reference the exact object version, not just a filename:
 
 ~~~json
 {
@@ -143,55 +143,55 @@ Một metadata record nên tham chiếu chính xác tới phiên bản object, k
 }
 ~~~
 
-Đây là ví dụ cấu trúc minh họa. Không lưu checksum giả hoặc version ID do ứng dụng tự đoán; phải lấy từ object store hoặc quá trình ingest thực tế.
+This is an illustrative structure. Never store fabricated checksums or app-guessed version IDs; obtain them from the object store or actual ingestion run.
 
-Khi một tài liệu được thay thế, nên tạo revision mới và giữ quan hệ với revision trước theo retention policy. Điều này giúp khôi phục một trạng thái index cụ thể và điều tra khác biệt giữa các lần ingestion.
+When a document is replaced, create a new revision and retain its relationship to the prior revision per retention policy. This enables restoring a specific index state and investigating differences across ingestion runs.
 
-## 6. Sao lưu metadata và lineage
+## 6. Backing Up Metadata and Lineage
 
-Metadata điều khiển cách RAG tìm, lọc và dẫn nguồn. Nếu chỉ restore vector mà mất metadata, ứng dụng có thể không xác định tenant, ACL, phiên bản, trạng thái tài liệu hoặc nguồn citation.
+Metadata governs how RAG searches, filters, and cites sources. Restoring vectors while losing metadata leaves the application unable to identify tenants, ACLs, versions, document states, or citation sources.
 
-Metadata cần sao lưu có thể gồm:
+Metadata to back up may include:
 
-- Document ID, tenant ID và source revision.
-- Source object key và object version.
-- MIME type, parser result và thời gian ingest.
-- Chunk ID, chunk ordinal và quan hệ document-chunk.
-- Vector record ID hoặc khóa định danh tương ứng.
-- ACL, classification label và policy version.
-- Trạng thái active, revoked, deleted hoặc legal hold.
-- Ingestion job ID, pipeline version và checksum.
-- Citation metadata và source location.
-- Deletion ledger hoặc tombstone cần áp dụng sau restore.
+- Document ID, tenant ID, and source revision.
+- Source object key and object version.
+- MIME type, parser results, and ingestion timestamp.
+- Chunk ID, chunk ordinal, and document-chunk relationships.
+- Vector record ID or corresponding identifier key.
+- ACLs, classification labels, and policy version.
+- Active, revoked, deleted, or legal hold status.
+- Ingestion job ID, pipeline version, and checksum.
+- Citation metadata and source locations.
+- Deletion ledger or tombstones to apply after restore.
 
-Cần xác định đâu là system of record cho từng trường. Ví dụ, ACL có thể đến từ identity service hoặc document repository. Khi restore, không nên dùng một bản metadata cũ để ghi đè quyền hiện hành nếu policy yêu cầu lấy quyền mới nhất từ hệ thống có thẩm quyền.
+Identify the system of record for each field. For instance, ACLs may originate from an identity service or document repository. During restore, never let stale metadata overwrite current permissions if policy requires fetching the latest permissions from the authoritative system.
 
-Lineage nên cho phép đi từ document version đến toàn bộ chunk/vector record được tạo ra và ngược lại. Quan hệ này phục vụ cả backup, rebuild, xóa dữ liệu và kiểm toán.
+Lineage should support traversing from a document version to every generated chunk/vector record and back. This relationship serves backups, rebuilds, data deletion, and audits alike.
 
-## 7. Sao lưu cấu hình tái lập ingestion
+## 7. Backing Up Reindexing Configuration
 
-Một bản backup file và metadata chưa chắc tái tạo được index nếu thiếu cấu hình pipeline. Cần version hóa các tham số có thể làm thay đổi output.
+Backing up files and metadata may still fail to reproduce an index without the pipeline configuration. Version every parameter capable of altering outputs.
 
-Manifest có thể chứa:
+A manifest may contain:
 
-| Nhóm cấu hình | Thuộc tính cần lưu |
+| Configuration group | Attributes to store |
 |---|---|
-| Parser | Tên, version, OCR engine, language và tùy chọn trích xuất |
-| Normalization | Quy tắc Unicode, loại header/footer, xử lý bảng |
-| Chunking | Strategy, chunk size, overlap, separator và metadata mapping |
-| Embedding | Provider, model ID, model revision, dimension, normalization |
+| Parser | Name, version, OCR engine, language, and extraction options |
+| Normalization | Unicode rules, header/footer stripping, table handling |
+| Chunking | Strategy, chunk size, overlap, separators, and metadata mapping |
+| Embedding | Provider, model ID, model revision, dimensions, normalization |
 | Vector store | Provider, collection, schema, distance metric, filter mapping |
-| Ingestion | Code revision, container image hoặc build ID |
+| Ingestion | Code revision, container image, or build ID |
 | Security | Tenant mapping, ACL policy version, classification rules |
-| Citation | Source locator, page/section mapping và format |
+| Citation | Source locator, page/section mapping, and format |
 
-Không đưa API key, password hoặc token bí mật vào manifest. Chỉ lưu reference tới secret manager và phiên bản cấu hình không chứa secret. Khi restore, cấp lại credential theo môi trường đích và kiểm tra quyền truy cập tối thiểu.
+Never place API keys, passwords, or secret tokens in the manifest. Store only references to a secret manager and non-secret configuration versions. On restore, re-provision credentials for the target environment and verify least-privilege access.
 
-Manifest cần bất biến theo pipeline release. Nếu chỉnh sửa một tham số, tạo manifest version mới để có thể tái tạo cả index cũ lẫn index mới.
+Manifests should be immutable per pipeline release. If a parameter is modified, create a new manifest version so both old and new indexes remain reproducible.
 
-## 8. Lưu manifest của một lần ingestion
+## 8. Storing the Manifest of an Ingestion Run
 
-Một manifest cho một lần ingest có thể được lưu cùng document version hoặc theo batch:
+An ingestion manifest can be persisted alongside each document version or per batch:
 
 ~~~yaml
 pipeline:
@@ -222,136 +222,136 @@ security:
   tenantId: tenant-a
 ~~~
 
-Các giá trị là ví dụ để minh họa cấu trúc. Tên model, kích thước vector, strategy và schema thực tế phải lấy từ cấu hình đã chạy. Không được dùng placeholder này làm manifest production.
+These values are examples illustrating structure. Actual model names, vector dimensions, strategies, and schemas must come from the executed configuration. Never use placeholder values as a production manifest.
 
-Nên lưu manifest bằng định dạng có schema validation và version. Một manifest không hợp lệ hoặc thiếu trường bắt buộc phải chặn rebuild trước khi ghi dữ liệu.
+Store manifests in a format with schema validation and versioning. An invalid manifest or one missing required fields must block a rebuild before writing data.
 
-## 9. Sao lưu vector store hay tái tạo index?
+## 9. Backing Up the Vector Store vs. Rebuilding the Index
 
-Không có một lựa chọn duy nhất cho mọi ứng dụng.
+No single choice fits every application.
 
-| Điều kiện | Backup vector store | Rebuild từ source |
+| Condition | Vector store backup | Rebuild from source |
 |---|---|---|
-| Corpus rất lớn, embedding đắt | Có thể rút ngắn RTO | Có thể mất nhiều thời gian |
-| Provider hỗ trợ snapshot nhất quán | Phù hợp để restore nhanh | Vẫn cần phương án dự phòng |
-| Cần đổi embedding model | Snapshot cũ không đáp ứng index mới | Cần rebuild |
-| Chỉ mục có thể tạo lại từ source | Backup là lớp tăng tốc | Có thể là chiến lược chính |
-| Metadata/lineage chưa đầy đủ | Snapshot có thể cứu trạng thái hiện tại | Rebuild khó tái lập chính xác |
-| Cần di chuyển provider | Export/import có thể bị giới hạn | Rebuild thường dễ kiểm soát hơn |
+| Very large corpus, expensive embeddings | Can shorten RTO | Can take a long time |
+| Provider supports consistent snapshots | Suited for fast restore | Still needs a fallback plan |
+| Embedding model change required | Old snapshots do not fit new index | Requires rebuild |
+| Index can be regenerated from source | Backup acts as an accelerator | Can serve as primary strategy |
+| Incomplete metadata/lineage | Snapshot can rescue current state | Rebuild struggles to reproduce accurately |
+| Provider migration required | Export/import may be restricted | Rebuild is usually easier to control |
 
-Một chiến lược thực tế có thể kết hợp snapshot vector store định kỳ với source backup và manifest bất biến. Snapshot giúp phục hồi nhanh; nguồn và manifest cho phép dựng lại khi snapshot lỗi, provider thay đổi hoặc cần tái lập index theo cấu hình mới.
+A practical strategy combines periodic vector store snapshots with source backups and immutable manifests. Snapshots enable fast recovery; sources and manifests enable rebuilding when snapshots fail, providers change, or an index must be regenerated under a new configuration.
 
-Cần xác định snapshot có bao gồm metadata, index schema và replica state hay không. Một file export embedding thô không nhất thiết đủ để khôi phục collection cùng filter/index definition.
+Determine whether a snapshot includes metadata, index schemas, and replica state. A raw embedding export file is not necessarily sufficient to restore a collection together with its filter/index definitions.
 
-## 10. Tạo điểm backup nhất quán giữa các thành phần
+## 10. Creating Consistent Backup Points Across Components
 
-Nếu source, metadata và vector index được backup vào các thời điểm khác nhau, bản khôi phục có thể không tương ứng với một trạng thái ingestion hoàn chỉnh.
+If sources, metadata, and the vector index are backed up at different times, a restored state may not correspond to a complete ingestion state.
 
-Ví dụ:
+Example:
 
-1. Source revision 18 đã upload.
-2. Metadata ghi nhận revision 18 đang ingest.
-3. Snapshot vector được tạo trước khi các chunk revision 18 được upsert.
-4. Metadata backup được tạo sau khi ingest hoàn tất.
+1. Source revision 18 is uploaded.
+2. Metadata records revision 18 as ingesting.
+3. A vector snapshot is taken before revision 18 chunks are upserted.
+4. Metadata backup is taken after ingestion finishes.
 
-Sau restore, metadata nói revision 18 đã sẵn sàng nhưng vector snapshot chưa có các vector tương ứng.
+After restore, metadata claims revision 18 is ready, yet the vector snapshot lacks the corresponding vectors.
 
-Có thể dùng ingestion checkpoint hoặc generation ID để tạo điểm nhất quán:
+Use ingestion checkpoints or generation IDs to create consistency points:
 
-- Mỗi batch ingestion có một generation ID.
-- Chỉ đánh dấu batch complete sau khi mọi artifact cần thiết đã ghi.
-- Backup manifest ghi generation ID đã commit.
-- Metadata snapshot và index snapshot tham chiếu cùng generation hoặc ghi rõ độ lệch.
-- Restore chỉ công bố generation đã được xác minh.
+- Every ingestion batch has a generation ID.
+- Mark a batch complete only after all required artifacts are written.
+- Backup manifests record committed generation IDs.
+- Metadata snapshots and index snapshots reference the same generation or explicitly record skew.
+- Restore promotes only verified generations.
 
-Nếu backend không hỗ trợ snapshot phân tán, cần lưu checkpoint và dùng reconciliation sau restore để tìm artifact thiếu hoặc thừa.
+If backends do not support distributed snapshots, persist checkpoints and run post-restore reconciliation to detect missing or extra artifacts.
 
-## 11. Backup theo batch và checkpoint
+## 11. Batch-Level Backups and Checkpoints
 
-Với corpus lớn, không nhất thiết phải tạo lại mọi thứ sau mỗi lần thay đổi. Có thể chia ingestion thành batch theo tenant, collection, source revision hoặc thời gian.
+For large corpora, you do not need to rebuild everything after every change. Partition ingestion into batches by tenant, collection, source revision, or time.
 
-Một checkpoint nên ghi:
+A checkpoint should record:
 
-- Batch ID và generation ID.
-- Danh sách source revision thuộc batch.
-- Số Document, chunk và vector dự kiến.
-- Số record đã ghi thành công.
-- Checksum hoặc manifest digest.
+- Batch ID and generation ID.
+- List of source revisions in the batch.
+- Expected Document, chunk, and vector counts.
+- Count of successfully written records.
+- Checksum or manifest digest.
 - Pipeline version.
-- Trạng thái complete/partial/failed.
-- Thời điểm bắt đầu và hoàn tất.
+- Complete/partial/failed status.
+- Start and completion timestamps.
 
-Không đánh dấu checkpoint complete chỉ vì queue đã rỗng. Cần xác nhận mọi bước parse, chunk, embedding, upsert và metadata commit đã hoàn tất.
+Never mark a checkpoint complete merely because the queue is empty. Confirm that parsing, chunking, embedding, upserting, and metadata commits have all completed.
 
-Checkpoint hỗ trợ resume sau sự cố. Worker có thể tiếp tục từ batch chưa hoàn tất thay vì nạp lại toàn bộ corpus, miễn là thao tác upsert idempotent và version được xác định rõ.
+Checkpoints support crash resumption. Workers can resume from unfinished batches instead of re-ingesting the entire corpus, provided upserts are idempotent and versions are well-defined.
 
-## 12. Thiết kế chiến lược backup nhiều lớp
+## 12. Designing a Layered Backup Strategy
 
-Một chiến lược thường gồm:
+A strategy typically comprises:
 
-**Lớp 1 — Bản sao vận hành nhanh**
+**Layer 1 — Fast operational copies**
 
-Snapshot database và vector store theo lịch phù hợp với RPO. Lưu ở failure domain riêng, mã hóa và kiểm tra khả năng restore.
+Schedule database and vector store snapshots to match RPO. Store in a separate failure domain, encrypt, and test restoration.
 
-**Lớp 2 — Source of truth**
+**Layer 2 — Source of truth**
 
-Version hóa file nguồn, metadata và lineage. Giữ manifest ingestion cùng source revision để có thể rebuild.
+Version source files, metadata, and lineage. Keep ingestion manifests alongside source revisions to support rebuilds.
 
-**Lớp 3 — Cấu hình và artifact triển khai**
+**Layer 3 — Configuration and deployment artifacts**
 
-Lưu code revision, container image digest, schema, parser/chunking/embedding config và policy version. Quản lý secret bằng secret manager.
+Archive code revisions, container image digests, schemas, parser/chunking/embedding configs, and policy versions. Manage secrets via a secret manager.
 
-**Lớp 4 — Deletion và audit state**
+**Layer 4 — Deletion and audit state**
 
-Giữ deletion ledger/tombstone cùng trạng thái policy cần áp dụng sau restore. Điều này ngăn tài liệu đã xóa xuất hiện lại từ một snapshot cũ.
+Maintain a deletion ledger/tombstones and policy states to reapply after restore. This prevents deleted documents from reappearing from an older snapshot.
 
-**Lớp 5 — Bản sao độc lập và diễn tập**
+**Layer 5 — Independent copies and drills**
 
-Lưu bản backup ngoài failure domain chính, kiểm tra checksum và diễn tập restore định kỳ.
+Store backups outside the primary failure domain, verify checksums, and run periodic restore drills.
 
-Không nên chỉ sao chép backup sang một thư mục khác trong cùng tài khoản hoặc cùng vùng lỗi rồi coi đó là bản sao độc lập. Phạm vi failure domain phải được xác định theo hạ tầng đang dùng.
+Do not simply copy a backup to another folder in the same account or fault zone and call it an independent copy. Failure domain boundaries must be defined according to your actual infrastructure.
 
-## 13. Bảo vệ backup và manifest
+## 13. Protecting Backups and Manifests
 
-Backup thường chứa dữ liệu nhạy cảm tập trung hơn hệ thống hoạt động, vì vậy cần bảo vệ nghiêm ngặt.
+Backups often concentrate more sensitive data than active systems, so protect them strictly.
 
-Các biện pháp:
+Measures:
 
-- Mã hóa khi truyền và khi lưu.
-- Quản lý encryption key độc lập với dữ liệu backup.
-- Giới hạn principal có quyền tạo, đọc và restore.
-- Tách quyền backup operator và data reader khi phù hợp.
-- Audit mọi lần tải, restore và thay đổi retention.
-- Bật immutability hoặc retention lock nếu nghiệp vụ yêu cầu.
-- Không lưu credential trong manifest hoặc file dump.
-- Kiểm tra backup không bị thay đổi qua checksum hoặc signature.
-- Thử khôi phục trong môi trường cô lập trước khi dùng production.
+- Encrypt in transit and at rest.
+- Manage encryption keys independently from backup data.
+- Restrict principals permitted to create, read, and restore backups.
+- Separate backup operator permissions from data reader permissions where appropriate.
+- Audit every download, restore, and retention change.
+- Enable immutability or retention locks if required by business policy.
+- Never store credentials in manifests or dump files.
+- Verify backup integrity via checksums or signatures.
+- Test restoration in an isolated environment before using in production.
 
-Một bản backup được mã hóa nhưng key bị mất thì không thể khôi phục. Ngược lại, nếu key được lưu chung và cùng quyền với backup, kẻ xâm nhập có thể lấy cả hai. Cần quy trình backup và recovery key riêng, có kiểm soát quyền và diễn tập.
+An encrypted backup whose key is lost cannot be restored. Conversely, if keys are stored alongside backups with the same permissions, an attacker can compromise both. Establish separate key backup and recovery procedures with access controls and drills.
 
-## 14. Khôi phục theo thứ tự phụ thuộc
+## 14. Restoring in Dependency Order
 
-Khi phục hồi một môi trường RAG, thứ tự restore ảnh hưởng tính nhất quán. Một trình tự tham khảo:
+When recovering a RAG environment, restore order affects consistency. A reference sequence:
 
-1. Khôi phục secret reference và kết nối hạ tầng theo môi trường đích.
-2. Khôi phục metadata database và lineage.
-3. Nạp deletion ledger/tombstone mới nhất.
-4. Khôi phục file nguồn hoặc xác minh object version còn tồn tại.
-5. Khôi phục manifest và schema.
-6. Restore vector snapshot hoặc tạo collection mới để rebuild.
-7. Rebuild các batch thiếu theo checkpoint.
-8. Đồng bộ ACL và policy version từ hệ thống có thẩm quyền.
-9. Reconcile source, metadata, chunk và vector counts.
-10. Chạy retrieval validation và security tests.
-11. Chỉ mở traffic khi trạng thái được xác minh.
+1. Restore secret references and infrastructure connectivity for the target environment.
+2. Restore the metadata database and lineage.
+3. Load the latest deletion ledger/tombstones.
+4. Restore source files or verify object versions still exist.
+5. Restore manifests and schemas.
+6. Restore vector snapshots or create a new collection for rebuild.
+7. Rebuild missing batches using checkpoints.
+8. Synchronize ACLs and policy versions from authoritative systems.
+9. Reconcile source, metadata, chunk, and vector counts.
+10. Run retrieval validation and security tests.
+11. Open traffic only after state is verified.
 
-Nếu dùng vector snapshot cũ, phải áp dụng lại deletion ledger và policy state sau thời điểm snapshot. Không đưa một index cũ vào phục vụ chỉ vì provider báo restore thành công.
+If restoring from an older vector snapshot, reapply the deletion ledger and policy changes that occurred after the snapshot timestamp. Never put an old index into service merely because the provider reports restore succeeded.
 
-## 15. Tái lập chỉ mục từ nguồn
+## 15. Reindexing from Source
 
-Reindex là quá trình tạo lại các dữ liệu dẫn xuất từ nguồn tài liệu và manifest đã version hóa.
+Reindexing is the process of regenerating derived data from source documents and versioned manifests.
 
-Một pipeline tổng quát:
+A general pipeline:
 
 ~~~text
 Source inventory
@@ -384,15 +384,15 @@ Apply ACL and deletion ledger
 Promote index generation
 ~~~
 
-Nên tạo index mới song song với index hiện tại thay vì xóa index đang phục vụ rồi xây dựng lại tại chỗ. Cách này cho phép kiểm thử, so sánh và rollback nếu generation mới lỗi.
+Build the new index in parallel with the existing one rather than deleting the serving index and rebuilding in place. This allows testing, comparison, and rollback if the new generation fails.
 
-Index mới chỉ được promote sau khi mọi batch bắt buộc hoàn tất và validation đạt ngưỡng. Trong quá trình rebuild, index cũ vẫn phục vụ request theo policy, trừ khi có lý do bảo mật yêu cầu đóng ngay.
+Promote the new index only after all required batches complete and validation meets thresholds. During the rebuild, the old index continues serving requests per policy unless a security issue requires immediate shutdown.
 
-## 16. Tái lập chỉ mục bằng Spring AI
+## 16. Reindexing with Spring AI
 
-Spring AI cung cấp abstraction **Document**, **EmbeddingModel** và **VectorStore** để tổ chức pipeline. Một luồng ingestion có thể đọc nguồn, tạo Document, gọi embedding và ghi vào vector store.
+Spring AI provides the **Document**, **EmbeddingModel**, and **VectorStore** abstractions for structuring the pipeline. An ingestion flow can read sources, create Documents, compute embeddings, and write to a vector store.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public class ReindexBatchService {
@@ -424,13 +424,13 @@ public class ReindexBatchService {
 }
 ~~~
 
-Đây là ví dụ về ranh giới trách nhiệm do ứng dụng tổ chức, không phải một API hoàn chỉnh có thể biên dịch nguyên trạng. Tên DocumentReader, DocumentTransformer và SourceManifest là abstraction ứng dụng. Trong dự án thực tế, có thể dùng DocumentReader, DocumentTransformer, TokenTextSplitter hoặc thành phần phù hợp với phiên bản Spring AI đang cài.
+This illustrates application-organized responsibility boundaries, not a verbatim compilable API. DocumentReader, DocumentTransformer, and SourceManifest here represent application abstractions. In real projects, use DocumentReader, DocumentTransformer, TokenTextSplitter, or components matching your installed Spring AI version.
 
-Một số VectorStore tự gọi EmbeddingModel khi add Document; một số kiến trúc có thể tạo embedding riêng trước khi ghi. Cần kiểm tra contract của implementation cụ thể để tránh tính embedding hai lần hoặc ghi vector có dimension không tương thích.
+Some VectorStore implementations automatically invoke EmbeddingModel on Document add; other architectures compute embeddings separately before writing. Verify the contract of your concrete implementation to avoid computing embeddings twice or writing vectors with incompatible dimensions.
 
-## 17. Tạo collection/generation mới và cutover
+## 17. Creating a New Collection/Generation and Cutover
 
-Reindex tại chỗ có thể làm mất khả năng phục vụ khi batch đang ghi dở. Mô hình blue-green giúp giảm rủi ro:
+In-place reindexing can disrupt service while batches are partially written. The blue-green model reduces risk:
 
 ~~~text
 Current traffic
@@ -457,265 +457,265 @@ Observe metrics
       +---- unhealthy --> Roll back routing to A
 ~~~
 
-Generation A tiếp tục phục vụ trong khi generation B được xây dựng. Sau validation, ứng dụng chuyển alias hoặc cấu hình routing sang B. Giữ A trong một khoảng thời gian rollback được phê duyệt, sau đó mới retire.
+Generation A continues serving while generation B is built. After validation, the application switches the alias or routing configuration to B. Retain A for an approved rollback window before retiring it.
 
-Không phải vector store nào cũng hỗ trợ alias hoặc atomic collection swap. Nếu không có, có thể dùng cấu hình collection trong application routing hoặc một lớp proxy. Việc cutover cần có một điểm thay đổi nhất quán để request không trộn kết quả từ hai generation không tương thích.
+Not every vector store supports aliases or atomic collection swaps. Where unavailable, use collection configuration in application routing or a proxy layer. Cutover needs a single consistent switch point so requests never mix results from two incompatible generations.
 
-## 18. Xử lý thay đổi trong lúc reindex
+## 18. Handling Changes During Reindexing
 
-Trong khi rebuild, nguồn tài liệu có thể tiếp tục thay đổi: tài liệu mới được thêm, sửa, xóa hoặc ACL bị thu hồi.
+During a rebuild, source documents may continue changing: new documents added, edited, deleted, or ACLs revoked.
 
-Có thể dùng một trong các chiến lược:
+You can use one of these strategies:
 
-- **Freeze window:** tạm dừng ingestion và thay đổi nguồn trong thời gian rebuild.
-- **Snapshot source:** rebuild từ một snapshot source có generation cố định.
-- **Change log replay:** sau khi rebuild snapshot, phát lại các thay đổi phát sinh sau checkpoint.
-- **Dual write:** ghi đồng thời vào index cũ và mới trong thời gian chuyển tiếp, nếu kiểm soát được tính nhất quán.
+- **Freeze window:** pause ingestion and source mutations during the rebuild.
+- **Snapshot source:** rebuild from a source snapshot tied to a fixed generation.
+- **Change log replay:** after rebuilding the snapshot, replay changes occurring after the checkpoint.
+- **Dual write:** write concurrently to old and new indexes during transition, if consistency can be controlled.
 
-Một cách thường dùng là snapshot + change log replay:
+A common approach is snapshot + change log replay:
 
-1. Ghi nhận source checkpoint C.
-2. Rebuild index mới từ tất cả source version tại C.
-3. Trong lúc rebuild, ghi các thay đổi mới vào change log.
-4. Sau khi rebuild, replay các thay đổi sau C theo thứ tự.
-5. Áp dụng deletion event và ACL update mới nhất.
-6. Kiểm tra generation mới đã bắt kịp.
-7. Chuyển traffic.
+1. Capture source checkpoint C.
+2. Rebuild the new index from all source versions at C.
+3. During rebuild, record new changes in a change log.
+4. After rebuild, replay post-C changes in order.
+5. Apply the latest deletion events and ACL updates.
+6. Confirm the new generation has caught up.
+7. Switch traffic.
 
-Cần xử lý thứ tự update/delete theo version. Một event cũ đến trễ không được ghi đè một revision mới hơn hoặc làm sống lại document đã bị xóa.
+Preserve update/delete ordering by version. A late-arriving older event must never overwrite a newer revision or resurrect a deleted document.
 
-## 19. Bảo đảm embedding và schema tương thích
+## 19. Ensuring Embedding and Schema Compatibility
 
-Một vector collection thường có ràng buộc về dimension và distance metric. Nếu manifest chỉ định embedding model khác, không thể mặc định ghi vector mới vào collection cũ.
+A vector collection typically constrains vector dimensions and distance metrics. If a manifest specifies a different embedding model, you generally cannot write new vectors into an old collection.
 
-Trước khi reindex, xác minh:
+Before reindexing, verify:
 
-- Model ID và revision.
-- Vector dimension.
-- Normalization và cách tính similarity.
-- Distance metric của collection.
-- Metadata field và filter schema.
-- ID strategy và uniqueness.
-- Tenant partition hoặc namespace.
-- Phiên bản embedding client/provider.
-- Giới hạn batch và rate limit.
+- Model ID and revision.
+- Vector dimensions.
+- Normalization and similarity calculation.
+- Collection distance metric.
+- Metadata fields and filter schema.
+- ID strategy and uniqueness.
+- Tenant partitions or namespaces.
+- Embedding client/provider version.
+- Batch limits and rate limits.
 
-Khi đổi dimension hoặc metric, tạo collection mới. Không trộn vector từ các model khác dimension hoặc semantics trong cùng một index nếu backend không hỗ trợ và ứng dụng không có chiến lược phân biệt rõ.
+When changing dimensions or metrics, create a new collection. Never mix vectors from models with different dimensions or semantics inside the same index unless the backend supports it and the application has an explicit disambiguation strategy.
 
-Ngay cả khi dimension giống nhau, embedding model khác vẫn có thể tạo không gian vector không tương thích về ý nghĩa. Nên rebuild toàn bộ collection cho một model revision mới thay vì cập nhật một phần tùy tiện.
+Even when dimensions match, a different embedding model produces a semantically incompatible vector space. Rebuild the entire collection for a new model revision rather than performing ad-hoc partial updates.
 
-## 20. Kiểm tra chất lượng sau restore và reindex
+## 20. Quality Checks After Restore and Reindex
 
-Restore thành công về mặt kỹ thuật chưa chứng minh retrieval hoạt động đúng. Cần kiểm tra nhiều lớp:
+A technically successful restore does not prove retrieval works properly. Verify across multiple layers:
 
-**Tính toàn vẹn dữ liệu**
+**Data integrity**
 
-- Source checksum khớp manifest.
-- Số document và chunk khớp checkpoint.
-- Không thiếu vector ID hoặc metadata bắt buộc.
-- Không có bản ghi ngoài tenant.
-- Mọi tombstone và deletion event cần thiết đã áp dụng.
+- Source checksums match manifests.
+- Document and chunk counts match checkpoints.
+- No missing vector IDs or required metadata.
+- Zero out-of-tenant records.
+- All required tombstones and deletion events applied.
 
-**Tính tương thích**
+**Compatibility**
 
-- Dimension và distance metric đúng.
-- Metadata filter chạy được.
-- ACL và tenant filter được áp dụng.
-- Citation locator trỏ tới đúng source version.
+- Dimensions and distance metric are correct.
+- Metadata filters execute properly.
+- ACL and tenant filters are enforced.
+- Citation locators point to valid source versions.
 
-**Chất lượng retrieval**
+**Retrieval quality**
 
-- Recall@K trên tập query chuẩn.
-- Precision@K hoặc relevance judgments.
-- Coverage của các evidence requirement.
-- Duplicate rate và kết quả trùng.
-- Latency và error rate.
+- Recall@K on a benchmark query set.
+- Precision@K or relevance judgments.
+- Coverage of evidence requirements.
+- Duplicate rate and duplicate results.
+- Latency and error rate.
 
-Không chỉ so sánh số lượng vector. Hai index có cùng số record vẫn có thể khác nội dung, embedding hoặc metadata. Cần kiểm tra checksum của source/chunk, manifest digest và một tập truy vấn đánh giá đã được quản lý.
+Do not compare vector counts alone. Two indexes with identical record counts can still differ in content, embeddings, or metadata. Verify source/chunk checksums, manifest digests, and a curated evaluation query set.
 
-## 21. Kiểm thử retrieval và citation sau khôi phục
+## 21. Testing Retrieval and Citations After Recovery
 
-Nên có một tập query chuẩn đại diện cho các use case quan trọng. Với mỗi query, lưu:
+Maintain a benchmark query set representing critical use cases. For each query, store:
 
-- Câu hỏi.
-- Tenant/principal test.
+- The question.
+- Test tenant/principal.
 - Expected source document/version.
-- Expected chunk hoặc claim được hỗ trợ.
-- Kết quả top K kỳ vọng ở mức relevance.
+- Expected chunk or supported claim.
+- Expected top-K results by relevance.
 - Expected citation locator.
-- Nhóm truy vấn và mức độ quan trọng.
+- Query cohort and criticality.
 
-Sau restore, chạy lại tập này và so sánh với baseline. Không nhất thiết yêu cầu thứ tự top K giống tuyệt đối nếu model hoặc index engine có nondeterminism, nhưng phải có ngưỡng về recall, relevance và citation validity.
+After restore, rerun this set and compare against baseline. Exact top-K ordering need not be identical if models or index engines exhibit nondeterminism, but recall, relevance, and citation validity thresholds must be met.
 
-Cần thêm test âm:
+Also include negative tests:
 
-- Principal không có quyền không nhận tài liệu.
-- Document đã xóa không xuất hiện.
-- Revision cũ không được ưu tiên hơn revision hiện hành.
-- Query không có evidence không tạo citation giả.
-- Filter theo tenant không trả kết quả của tenant khác.
+- Unauthorized principals receive no documents.
+- Deleted documents never appear.
+- Older revisions are never preferred over current revisions.
+- Queries without evidence do not fabricate citations.
+- Tenant filters never return another tenant's results.
 
-## 22. Reconciliation giữa source, metadata và index
+## 22. Reconciling Sources, Metadata, and Indexes
 
-Reconciliation là quá trình so sánh các nguồn dữ liệu để tìm chênh lệch sau backup/restore hoặc ingestion.
+Reconciliation compares data stores to uncover drift after backup/restore or ingestion.
 
-Ví dụ:
+Examples:
 
-| Kiểm tra | Dấu hiệu bất thường | Hành động |
+| Check | Anomaly sign | Action |
 |---|---|---|
-| Source version không có metadata | File mồ côi | Tạo ingestion request hoặc quarantine |
-| Metadata ACTIVE nhưng thiếu vector | Index thiếu dữ liệu | Rebuild batch |
-| Vector không có lineage | Record mồ côi | Cô lập và điều tra |
-| Chunk count lệch manifest | Parser/chunking khác hoặc batch thiếu | Kiểm tra pipeline version |
-| ACL version cũ | Có nguy cơ lộ dữ liệu | Đồng bộ policy trước khi phục vụ |
-| Tombstone nhưng vector còn | Xóa chưa hoàn tất | Tiếp tục deletion workflow |
-| Citation trỏ tới source version mất | Không thể mở nguồn | Restore source hoặc đánh dấu citation unavailable |
+| Source version lacks metadata | Orphan file | Trigger ingestion request or quarantine |
+| Metadata ACTIVE but missing vectors | Index missing data | Rebuild batch |
+| Vector lacks lineage | Orphan record | Isolate and investigate |
+| Chunk count differs from manifest | Different parser/chunking or missing batch | Check pipeline version |
+| Stale ACL version | Risk of data exposure | Sync policies before serving |
+| Tombstone exists yet vectors remain | Incomplete deletion | Resume deletion workflow |
+| Citation points to missing source version | Unable to open source | Restore source or mark citation unavailable |
 
-Reconciliation không nên tự động xóa mọi record không tìm thấy metadata. Một record có thể thuộc batch đang chạy hoặc nguồn đã chuyển vùng. Cần dùng checkpoint, generation và trạng thái để quyết định repair, quarantine hay deletion.
+Reconciliation should not automatically delete every record lacking metadata. A record might belong to an in-flight batch or a migrated source. Use checkpoints, generations, and states to decide between repair, quarantine, or deletion.
 
-## 23. Xử lý backup lỗi, thiếu hoặc không thể giải mã
+## 23. Handling Corrupted, Missing, or Undecryptable Backups
 
-Backup có thể hỏng, thiếu segment hoặc không thể giải mã do key rotation. Cần có nhiều điểm khôi phục và kiểm tra tính toàn vẹn.
+Backups can be corrupted, missing segments, or undecryptable due to key rotation. Maintain multiple recovery points and integrity checks.
 
-Các bước:
+Steps:
 
-1. Kiểm tra checksum/signature trước restore.
-2. Xác nhận backup catalog và dependency.
-3. Kiểm tra encryption key có thể sử dụng.
-4. Chọn snapshot gần nhất đã qua validation.
-5. Khôi phục trong môi trường cô lập.
-6. Reconcile metadata và source.
-7. Rebuild phần index không thể phục hồi.
-8. Chạy retrieval và ACL test.
-9. Ghi nhận phần dữ liệu không thể khôi phục và tác động nghiệp vụ.
+1. Verify checksums/signatures before restoring.
+2. Check the backup catalog and dependencies.
+3. Verify encryption keys are usable.
+4. Select the most recent validated snapshot.
+5. Restore into an isolated environment.
+6. Reconcile metadata and sources.
+7. Rebuild index portions that cannot be restored.
+8. Run retrieval and ACL tests.
+9. Record any unrecoverable data and business impact.
 
-Không ghi đè bản backup tốt bằng một bản export chưa được xác minh. Nên giữ nhiều generation backup và có quy trình kiểm tra tự động sau khi tạo.
+Never overwrite a good backup with an unverified export. Retain multiple backup generations and automate verification after backup creation.
 
-## 24. Bảo mật và xử lý deletion ledger sau restore
+## 24. Security and Deletion Ledger Processing After Restore
 
-Backup có thể chứa tài liệu đã bị xóa sau thời điểm backup. Do đó, restore phải áp dụng lại các yêu cầu xóa và thu hồi quyền mới nhất trước khi mở traffic.
+A backup may contain documents deleted after the backup timestamp. Therefore, restoration must reapply the latest deletions and permission revocations before opening traffic.
 
-Cần:
+Requirements:
 
-- Lưu deletion ledger ở nơi có thể truy cập độc lập với snapshot được restore.
-- So sánh document ID/version trong snapshot với tombstone hiện hành.
-- Không ingest hoặc upsert version đã revoked.
-- Vô hiệu cache cũ và semantic cache.
-- Đồng bộ ACL/policy từ hệ thống có thẩm quyền.
-- Giữ audit trail cho các lần replay deletion.
-- Kiểm thử tình huống tài liệu bị xóa sau snapshot nhưng trước restore.
+- Store the deletion ledger somewhere accessible independently of the restored snapshot.
+- Compare document IDs/versions in the snapshot against active tombstones.
+- Never ingest or upsert revoked versions.
+- Invalidate stale caches and semantic caches.
+- Sync ACLs/policies from authoritative systems.
+- Keep an audit trail for deletion replays.
+- Test scenarios where documents were deleted after a snapshot yet before restore.
 
-Nếu không thể xác định chính xác dữ liệu nào đã bị xóa sau snapshot, không nên mở index phục vụ ngay. Có thể restore trong vùng cô lập, chạy reconciliation và rebuild các phạm vi không thể chứng minh an toàn.
+If you cannot determine exactly which data was deleted after a snapshot, do not immediately expose the index. Restore in an isolated zone, run reconciliation, and rebuild any scopes that cannot be proven safe.
 
-## 25. Diễn tập khôi phục và runbook
+## 25. Recovery Drills and Runbooks
 
-Một quy trình backup chỉ đáng tin khi đã được thử khôi phục. Diễn tập nên được thực hiện định kỳ và sau thay đổi lớn về provider, schema hoặc ingestion pipeline.
+A backup procedure is trustworthy only once tested via restoration. Run drills periodically and after major changes to providers, schemas, or ingestion pipelines.
 
-Runbook có thể gồm:
+A runbook may cover:
 
-1. Xác định sự cố và phạm vi ảnh hưởng.
-2. Chọn recovery point phù hợp với RPO.
-3. Khởi tạo môi trường khôi phục cô lập.
-4. Kiểm tra backup, key và manifest.
-5. Restore metadata/lineage và deletion ledger.
-6. Restore source hoặc xác minh object version.
-7. Restore snapshot vector hoặc rebuild index.
-8. Reconcile và xử lý chênh lệch.
-9. Chạy ACL, retrieval, citation và quality tests.
-10. Đo thời gian thực tế so với RTO.
-11. Chuyển traffic hoặc giữ dịch vụ ở chế độ giới hạn.
-12. Ghi nhận kết quả diễn tập và cập nhật runbook.
+1. Identify the incident and blast radius.
+2. Select a recovery point aligned with RPO.
+3. Provision an isolated recovery environment.
+4. Verify backups, keys, and manifests.
+5. Restore metadata/lineage and the deletion ledger.
+6. Restore sources or verify object versions.
+7. Restore vector snapshots or rebuild the index.
+8. Reconcile and resolve discrepancies.
+9. Run ACL, retrieval, citation, and quality tests.
+10. Measure actual recovery time against RTO.
+11. Switch traffic or keep the service in degraded mode.
+12. Document drill outcomes and update the runbook.
 
-Nên diễn tập ít nhất các tình huống: mất vector store, metadata database hỏng, mất object storage version, embedding model ngừng cung cấp, restore snapshot cũ có document đã bị xóa và reindex thất bại giữa batch.
+Rehearse at least these scenarios: vector store loss, metadata database corruption, lost object storage versions, embedding model deprecation, restoring an old snapshot containing deleted documents, and mid-batch reindex failures.
 
-## 26. Quan sát backup và reindex trong production
+## 26. Observing Backups and Reindexing in Production
 
-Các chỉ số vận hành nên bao gồm:
+Operational metrics should include:
 
-- Thời điểm backup gần nhất và backup age.
-- Backup success/failure và checksum validation.
-- Số source document/version được bảo vệ.
-- Số metadata record và lineage edge.
+- Latest backup timestamp and backup age.
+- Backup success/failure and checksum verification.
+- Protected source document/version count.
+- Metadata record and lineage edge count.
 - Snapshot generation ID.
-- Reindex batch count, progress và failure.
-- Document/chunk/vector count theo generation.
-- Embedding request, token, cost và rate-limit.
-- Thời gian parse, chunk, embed và upsert.
-- Số orphan, missing vector và tombstone chưa áp dụng.
-- Thời gian restore thực tế.
-- RPO/RTO đạt hay không.
-- Retrieval quality và ACL test result sau cutover.
+- Reindex batch count, progress, and failures.
+- Document/chunk/vector counts per generation.
+- Embedding requests, tokens, cost, and rate limits.
+- Parse, chunk, embed, and upsert durations.
+- Orphan count, missing vectors, and unapplied tombstones.
+- Actual restore duration.
+- Whether RPO/RTO targets were met.
+- Retrieval quality and ACL test results after cutover.
 
-Không log nội dung tài liệu hoặc secret để theo dõi tiến độ. Dùng generation ID, batch ID, document ID được bảo vệ, count, checksum và error code.
+Do not log document content or secrets to track progress. Use generation IDs, batch IDs, protected document IDs, counts, checksums, and error codes.
 
-Cảnh báo nên được phát khi backup quá hạn, backup verification thất bại, reindex không tiến triển, số orphan tăng, deletion ledger chưa replay hoặc generation mới chưa đạt validation.
+Fire alerts when backups become overdue, backup verification fails, reindexing stalls, orphan counts rise, the deletion ledger remains un-replayed, or a new generation fails validation.
 
-## 27. Những lỗi triển khai thường gặp
+## 27. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ backup vector store | Không có nguồn hoặc lineage để rebuild | Backup source và metadata |
-| Chỉ backup file nguồn | Mất cấu hình tạo chunk/embedding | Version hóa ingestion manifest |
-| Coi replication là backup | Lỗi logic hoặc xóa lan sang replica | Giữ backup có retention độc lập |
-| Snapshot không nhất quán | Metadata và vector lệch generation | Dùng checkpoint/generation ID |
-| Không lưu model revision | Không tái tạo được embedding tương thích | Pin model và dimension |
-| Reindex trực tiếp collection đang phục vụ | Downtime hoặc index nửa chừng | Dùng generation mới và cutover |
-| Bỏ qua ACL khi restore | Có thể lộ dữ liệu ngoài quyền | Đồng bộ policy trước khi mở traffic |
-| Không replay deletion ledger | Tài liệu đã xóa xuất hiện lại | Áp dụng tombstone sau restore |
-| Không kiểm tra source checksum | Rebuild từ file sai phiên bản | Verify checksum và object version |
-| Chỉ so sánh số vector | Không phát hiện sai nội dung hoặc metadata | Reconcile lineage và chạy query set |
-| Không diễn tập restore | RTO thực tế vượt mục tiêu | Thực hiện recovery drill |
-| Ghi secret trong manifest | Lộ credential qua backup | Dùng secret manager reference |
+| Backing up vector store only | No sources or lineage to rebuild | Back up sources and metadata |
+| Backing up source files only | Loses chunking/embedding config | Version ingestion manifests |
+| Treating replication as backup | Logic bugs or deletes propagate to replicas | Keep backups with independent retention |
+| Inconsistent snapshots | Metadata and vectors out of sync on generation | Use checkpoints/generation IDs |
+| Not recording model revision | Cannot reproduce compatible embeddings | Pin model and dimensions |
+| Reindexing active collection in place | Downtime or half-built index | Build new generation and cut over |
+| Skipping ACLs during restore | Risk of exposing unauthorized data | Sync policies before opening traffic |
+| Failing to replay deletion ledger | Deleted documents reappear | Reapply tombstones after restore |
+| Skipping source checksum checks | Rebuilds from wrong file version | Verify checksums and object versions |
+| Comparing vector counts only | Misses content or metadata corruption | Reconcile lineage and run test queries |
+| Never rehearsing restores | Actual RTO exceeds targets | Run recovery drills |
+| Writing secrets into manifests | Credential leaks through backups | Use secret manager references |
 
-## 28. Quy trình triển khai
+## 28. Implementation Workflow
 
-Có thể triển khai theo thứ tự:
+Implement in order:
 
-1. Xác định RPO/RTO cho source, metadata, index và manifest.
-2. Lập inventory các kho dữ liệu và phụ thuộc.
-3. Chuẩn hóa document ID, source version, chunk ID và vector ID.
-4. Thiết lập versioning, checksum và backup cho source.
-5. Backup metadata, ACL, lineage và deletion ledger.
-6. Tạo manifest ingestion có version cho parser, chunking, embedding và vector schema.
-7. Thiết lập snapshot/export vector store theo khả năng provider.
-8. Tạo checkpoint và generation ID cho batch ingestion.
-9. Xây dựng quy trình restore theo thứ tự phụ thuộc.
-10. Tạo pipeline reindex vào collection/generation mới.
-11. Đồng bộ thay đổi nguồn và deletion event trong lúc rebuild.
-12. Chạy reconciliation, ACL, retrieval và citation tests.
-13. Cutover bằng alias hoặc routing có khả năng rollback.
-14. Diễn tập các kịch bản sự cố và đo RPO/RTO.
-15. Theo dõi backup age, reindex progress, orphan records và retrieval quality.
+1. Define RPO/RTO for sources, metadata, indexes, and manifests.
+2. Inventory data stores and dependencies.
+3. Standardize document IDs, source versions, chunk IDs, and vector IDs.
+4. Set up versioning, checksums, and backups for sources.
+5. Back up metadata, ACLs, lineage, and the deletion ledger.
+6. Create versioned ingestion manifests for parsers, chunking, embeddings, and vector schemas.
+7. Set up vector store snapshots/exports per provider capabilities.
+8. Add checkpoints and generation IDs for batch ingestion.
+9. Build a restore procedure following dependency order.
+10. Build a reindex pipeline into new collections/generations.
+11. Sync source mutations and deletion events during rebuilds.
+12. Run reconciliation, ACL, retrieval, and citation tests.
+13. Cut over via alias or rollback-capable routing.
+14. Rehearse failure scenarios and measure RPO/RTO.
+15. Monitor backup age, reindex progress, orphan records, and retrieval quality.
 
-Nên bắt đầu bằng một tập dữ liệu nhỏ có manifest đầy đủ, backup rồi restore trong môi trường thử nghiệm. Khi đã chứng minh có thể tái lập cùng source version, chunking và embedding configuration, mới mở rộng quy trình cho toàn bộ corpus.
+Start with a small dataset having a complete manifest, back it up, and restore it in a test environment. Only after proving you can reproduce the exact source version, chunking, and embedding configuration should you scale the process to the full corpus.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
-- RPO và RTO được xác định cho từng nhóm dữ liệu.
-- Đã lập inventory source, metadata, lineage, index, cache và manifest.
-- File nguồn có version và checksum.
-- Metadata có document ID, tenant, source revision và ACL version.
-- Có mapping từ document version tới chunk/vector ID.
-- Parser, normalization, chunking và embedding config được version hóa.
-- Model revision, dimension và distance metric được pin.
-- Manifest không chứa secret; chỉ tham chiếu secret manager.
-- Backup có mã hóa, retention và quyền truy cập được kiểm soát.
-- Bản backup nằm ngoài failure domain cần bảo vệ.
-- Có checkpoint/generation ID cho batch ingestion.
-- Snapshot source, metadata và vector được đối chiếu về tính nhất quán.
-- Deletion ledger được lưu độc lập và replay sau restore.
-- Reindex tạo generation mới và không ghi đè index đang phục vụ.
-- Thay đổi phát sinh trong lúc rebuild được replay hoặc xử lý theo freeze window.
-- ACL, tenant filter và citation được kiểm tra trước cutover.
-- Retrieval quality được so sánh với baseline.
-- Có phương án rollback generation.
-- Đã diễn tập restore và đo RPO/RTO thực tế.
-- Có cảnh báo backup quá hạn, reindex lỗi và reconciliation bất thường.
-- Audit log không chứa nội dung tài liệu hoặc secret.
+- RPO and RTO are defined for each data group.
+- Sources, metadata, lineage, indexes, caches, and manifests are inventoried.
+- Source files have versions and checksums.
+- Metadata includes document ID, tenant, source revision, and ACL version.
+- Mappings exist from document versions to chunk/vector IDs.
+- Parser, normalization, chunking, and embedding configs are versioned.
+- Model revision, dimensions, and distance metric are pinned.
+- Manifests contain no secrets; only secret manager references.
+- Backups have encryption, retention, and controlled access.
+- Backups reside outside the protected failure domain.
+- Checkpoints/generation IDs exist for batch ingestion.
+- Source, metadata, and vector snapshots are reconciled for consistency.
+- Deletion ledger is stored independently and replayed after restore.
+- Reindexing creates a new generation and never overwrites the serving index.
+- Changes occurring during rebuild are replayed or handled via a freeze window.
+- ACLs, tenant filters, and citations are verified before cutover.
+- Retrieval quality is compared against baseline.
+- Generation rollback capability exists.
+- Restores have been rehearsed and actual RPO/RTO measured.
+- Alerts cover overdue backups, failed reindexes, and reconciliation anomalies.
+- Audit logs contain no document content or secrets.
 
-Sao lưu và tái lập chỉ mục cần được xem là một quy trình có kiểm soát phiên bản. Nguồn tài liệu bảo đảm khả năng tái tạo, metadata và lineage xác định dữ liệu nào thuộc về nguồn nào, còn manifest mô tả chính xác parser, chunking, embedding và schema đã tạo ra index. Khi kết hợp backup có thể kiểm chứng, checkpoint nhất quán, deletion ledger, reindex sang generation mới và kiểm tra ACL cùng retrieval trước cutover, ứng dụng Spring AI RAG có thể phục hồi sau sự cố mà vẫn giữ được tính toàn vẹn và quyền truy cập của dữ liệu.
+Backing up and reindexing must be treated as a version-controlled workflow. Source documents guarantee reproducibility, metadata and lineage identify which data belongs to which source, and manifests specify the exact parser, chunking, embedding, and schema that built the index. Combining verifiable backups, consistent checkpoints, a deletion ledger, new-generation reindexing, and pre-cutover ACL and retrieval verification lets a Spring AI RAG application recover from incidents while preserving data integrity and access control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)

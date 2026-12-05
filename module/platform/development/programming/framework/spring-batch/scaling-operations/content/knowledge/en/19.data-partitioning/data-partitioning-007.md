@@ -1,42 +1,42 @@
-# Chia đều theo kích thước dữ liệu
+# Size-Balanced Data Partitioning
 
-## 1. Vì sao chia đều theo kích thước lại quan trọng?
+## 1. Why Does Size Balancing Matter?
 
-Một job Spring Batch cần đọc 1.000 file để nhập dữ liệu vào warehouse. Nếu mỗi file là một partition, các file 1 MB có thể hoàn tất trong vài giây, nhưng một file 100 GB giữ một worker hàng giờ. Khi các worker khác đã rảnh, **job vẫn phải chờ partition chậm nhất**. Tăng số thread từ 8 lên 32 không tự làm file 100 GB được chia thành 32 công việc.
+A Spring Batch job must read 1,000 files to load data into a warehouse. If each file becomes a partition, 1 MB files finish in seconds while one 100 GB file holds a worker for hours. Even after all other workers sit idle, **the job still has to wait on the slowest partition**. Raising threads from 8 to 32 does not magically split a 100 GB file into 32 tasks.
 
-**Chia đều theo kích thước dữ liệu** (*size-balanced data partitioning*) là cách xây dựng các **partition logic có lượng việc ước lượng gần nhau**, thay vì chỉ chia theo số lượng file, số tenant, số khoảng ID hoặc số partition vật lý bằng nhau.
+**Size-balanced data partitioning** builds **logical partitions with roughly equal estimated work**, rather than simply splitting into equal counts of files, tenants, ID spans, or physical partitions.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chiến lược này giúp mở rộng workload dữ liệu lớn bằng partitioning, đồng thời giữ được thread safety, retry/restart và khả năng vận hành. Trọng tâm là **cân bằng công việc thực**, không đơn thuần làm mọi nhóm có cùng số byte.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, this strategy scales large-data workloads via partitioning while preserving thread safety, retry/restart semantics, and operability. The focus is on **balancing actual work**, not merely making every group have identical byte counts.
 
-> **Một partition có kích thước bằng nhau chưa chắc chạy nhanh như nhau.** Chi phí xử lý còn phụ thuộc số bản ghi, định dạng, nén, SQL, API, dữ liệu lệch và băng thông từng nguồn.
+> **Partitions of equal size do not necessarily run at equal speed.** Processing cost also depends on record counts, file format, compression, SQL, APIs, data skew, and per-source bandwidth.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kích thước dữ liệu, số record, **chi phí ước lượng** và thời gian hoàn thành thực.
-2. Chọn cách phân nhóm file nhỏ, tách file lớn hoặc chia range ID mà không làm mất/trùng dữ liệu.
-3. Áp dụng thuật toán **Largest Processing Time first (LPT)** cho nhiều file độc lập.
-4. Viết `Partitioner` dựa trên **manifest đã đóng băng**, kết hợp `ExecutionContext` và `@StepScope`.
-5. Tách rõ **số partition được tạo** khỏi **mức concurrency của `PartitionHandler`**.
-6. Đo skew, straggler, bottleneck và đánh giá retry/restart trước khi đưa vào production.
+1. Distinguish data size, record count, **estimated cost**, and actual completion time.
+2. Choose how to group small files, split giant files, or split ID ranges without dropping or duplicating records.
+3. Apply the **Largest Processing Time first (LPT)** algorithm across independent files.
+4. Write a `Partitioner` backed by a **frozen manifest**, combined with `ExecutionContext` and `@StepScope`.
+5. Decouple **generated partition count** from **`PartitionHandler` concurrency**.
+6. Measure skew, stragglers, bottlenecks, and validate retries/restarts before going to production.
 
-## 2. Ba đại lượng khác nhau: dữ liệu, công việc và concurrency
+## 2. Three Distinct Quantities: Data, Work Partitions, and Concurrency
 
-| Đại lượng | Ví dụ | Ý nghĩa |
+| Quantity | Example | Meaning |
 | --- | --- | --- |
-| **Data size** | 300 GB, 40.000.000 records | Khối lượng dữ liệu nguồn cần xử lý |
-| **Work partition** | `group-0003` gồm 12 file | Một đơn vị quản lý, trạng thái và restart của Spring Batch |
-| **Concurrency** | Pool 4 worker | Số partition tasks thực sự có thể chạy đồng thời tại executor |
+| **Data size** | 300 GB, 40,000,000 records | Total source data volume to process |
+| **Work partition** | `group-0003` containing 12 files | A unit of Spring Batch management, state, and restart |
+| **Concurrency** | Pool of 4 workers | Number of partition tasks that can actually execute concurrently in the executor |
 
-Ví dụ: 400 file được gom thành **20 nhóm**; manager tạo 20 `StepExecution`, còn `ThreadPoolTaskExecutor` với `core=max=4` chỉ có **tối đa 4 worker threads** cho các task của pool này. Con số 20 không phải 20 thread, và `gridSize(4)` không bắt buộc một `Partitioner` tùy biến phải tạo đúng bốn nhóm.
+For example, 400 files are packed into **20 groups**; the manager creates 20 `StepExecution`s, while a `ThreadPoolTaskExecutor` with `core=max=4` runs **at most 4 worker threads** for tasks in that pool. Twenty partitions do not mean 20 threads, and `gridSize(4)` does not force a custom `Partitioner` to produce exactly four groups.
 
-Trong mô hình Spring Batch partitioning:
+In the Spring Batch partitioning model:
 
 ```mermaid
 flowchart TB
-    I["Nguồn dữ liệu và thống kê size/cost"] --> S["Planner cân bằng tải"]
-    S --> MF[("Frozen manifest: nhóm + thành viên")]
+    I["Data sources and size/cost stats"] --> S["Load-balancing planner"]
+    S --> MF[("Frozen manifest: groups + members")]
     MF --> P["Partitioner"]
     P --> C1["ExecutionContext group-0000"]
     P --> C2["ExecutionContext group-0001"]
@@ -44,35 +44,35 @@ flowchart TB
     C1 --> W1["Worker StepExecution"]
     C2 --> W2["Worker StepExecution"]
     C3 --> W3["Worker StepExecution"]
-    W1 --> R[("Sink có idempotency")]
+    W1 --> R[("Idempotent sink")]
     W2 --> R
     W3 --> R
-    W1 --> A["Partition manager tổng hợp"]
+    W1 --> A["Partition manager aggregates"]
     W2 --> A
     W3 --> A
 ```
 
-**Hai thời điểm cần tách biệt:**
+**Separate two distinct phases:**
 
-- **Lập kế hoạch:** đo kích thước/chi phí, tính grouping, ghi manifest **một lần** và xác minh tính đầy đủ.
-- **Thực thi/restart:** `Partitioner` tải **chính manifest đó** rồi cấp context cho worker; không tự cân bằng lại bằng danh sách dữ liệu mới mỗi lần khởi động.
+- **Planning:** measure size/cost, compute groupings, persist the manifest **once**, and verify completeness.
+- **Execution/restart:** `Partitioner` loads **that exact manifest** and passes contexts to workers; never rebalance against fresh listings on every startup.
 
-Đây là ranh giới giúp việc tối ưu performance không phá khả năng restart.
+This boundary keeps performance tuning from breaking restartability.
 
-## 3. “Đều” nên dựa trên chỉ số nào?
+## 3. Which Metric Should "Balanced" Be Based On?
 
-Đừng bắt đầu bằng việc chia `totalBytes / N` mà chưa đo phần xử lý tốn thời gian nhất.
+Do not start by dividing `totalBytes / N` before measuring where time is actually spent.
 
-| Tiêu chí | Khi nào phù hợp | Hạn chế |
+| Criterion | When it fits | Limitations |
 | --- | --- | --- |
-| **Byte size** | Copy file, đọc object, parsing có chi phí gần tuyến tính theo byte | Compression và số record làm lệch chi phí |
-| **Record count** | Processor làm thao tác gần như cố định cho mỗi item | Độ dài record/chi phí API có thể thay đổi |
-| **ID/time range** | Dữ liệu database có chỉ mục, phân bố tương đối đều | Khoảng ID bằng nhau không có nghĩa số row bằng nhau |
-| **Estimated processing time** | Có số liệu quá khứ về bytes/s, rows/s, API latency | Dự báo có sai số; phải hiệu chỉnh sau mỗi batch |
-| **Độ nóng của key/tenant** | Có nhóm dữ liệu đặc biệt nặng | Cần giữ ordering và isolation, khó gộp tùy ý |
-| **Số file/object** | Các file nhỏ gần bằng nhau | Một file lớn phá cân bằng toàn bộ |
+| **Byte size** | File copies, object reads, parsing whose cost scales roughly linearly with bytes | Compression and record counts skew actual cost |
+| **Record count** | Processor performs near-constant work per item | Record size or external API cost can vary |
+| **ID/time range** | Indexed database tables with fairly uniform key distribution | Equal ID spans do not guarantee equal row counts |
+| **Estimated processing time** | Historical metrics exist for bytes/s, rows/s, and API latency | Forecasts have error; must calibrate after batches |
+| **Hot keys/tenants** | Specific groups carry exceptionally heavy load | Must preserve ordering and isolation; hard to merge arbitrarily |
+| **File/object count** | Small files of nearly uniform size | One large file destroys overall balance |
 
-Một mô hình ước lượng tham khảo:
+A reference estimation model:
 
 ```text
 estimatedSeconds =
@@ -82,83 +82,83 @@ estimatedSeconds =
   + estimatedExternalCalls * expectedCallSeconds
 ```
 
-Mô hình này chỉ là **xấp xỉ để xếp hạng công việc**, không phải công thức Spring Batch hay dự báo chính xác. Nếu processor gọi API theo batch, chi phí không tuyến tính theo số record; nếu HTTP latency biến động theo thời gian, dùng P95, dữ liệu lịch sử và headroom khi lập kế hoạch.
+This model is strictly **an approximation for ranking work**, not a Spring Batch formula or exact forecast. If a processor batches API calls, cost is non-linear in record count; if HTTP latency fluctuates over time, factor in P95, historical numbers, and headroom when planning.
 
-### 3.1. Dữ liệu nén làm méo chỉ số size
+### 3.1. Compressed Data Distorts Size Metrics
 
-Hai file cùng 1 GB có thể hoàn toàn khác nhau:
+Two 1 GB files can behave completely differently:
 
-- File CSV không nén: 1 GB đọc từ disk và parse trực tiếp.
-- File GZIP 1 GB: sau giải nén có thể thành 8 GB; thời gian CPU parse và số record lớn hơn.
-- File Parquet 1 GB: column pruning và predicate pushdown có thể chỉ đọc một phần cột/row group.
+- Uncompressed 1 GB CSV: 1 GB read from disk and parsed directly.
+- 1 GB GZIP file: after decompression it may expand to 8 GB, demanding far more CPU parsing and holding far more records.
+- 1 GB Parquet file: column pruning and predicate pushdown may read only a small fraction of columns/row groups.
 
-Nếu có metadata `uncompressedBytes` và `recordCount`, thường nên đưa chúng vào estimation. **Không suy ra kích thước sau giải nén từ compressed file size bằng một hằng số chung cho mọi nguồn.**
+When `uncompressedBytes` and `recordCount` metadata are available, include them in the estimate. **Never estimate uncompressed size from compressed file size using one universal multiplier across all sources.**
 
-### 3.2. Mục tiêu cân bằng là thời điểm hoàn tất
+### 3.2. The Balancing Target Is Completion Time
 
-Với N worker độc lập và mỗi task có thời gian dự kiến `t_i`, mốc thấp nhất về lý thuyết (bỏ qua overhead và contention) là:
+Given N independent workers and each task having expected duration `t_i`, the theoretical lower bound (ignoring overhead and contention) is:
 
 ```text
 lowerBound >= max(
-    tổng estimatedSeconds của tất cả task / N,
-    estimatedSeconds của task lớn nhất không thể chia nhỏ
+    sum of estimatedSeconds across all tasks / N,
+    estimatedSeconds of the largest indivisible task
 )
 ```
 
-Không thuật toán grouping nào có thể làm một task **không chia được** có thời gian 40 phút hoàn thành trong 10 phút chỉ bằng cách đặt thêm worker chờ.
+No grouping algorithm can finish an **indivisible** 40-minute task in 10 minutes merely by leaving extra workers idle.
 
-## 4. Ví dụ: cân bằng 12 file vào bốn nhóm
+## 4. Example: Balancing 12 Files into Four Groups
 
-Giả sử 12 file độc lập có kích thước (GB):
+Suppose 12 independent files have sizes (in GB):
 
 ```text
 19, 18, 17, 16, 12, 11, 10, 9, 8, 7, 6, 5
-Tổng = 138 GB; bốn worker => trung bình lý tưởng 34,5 GB/worker.
+Total = 138 GB; four workers => ideal average 34.5 GB/worker.
 ```
 
-Một cách lập nhóm **Largest Processing Time first (LPT)**:
+A **Largest Processing Time first (LPT)** grouping approach:
 
-1. Sắp file theo kích thước ước lượng **giảm dần**.
-2. Khởi tạo bốn nhóm rỗng.
-3. Với từng file, gán vào nhóm đang có **tổng size nhỏ nhất**.
-4. Khi hòa, chọn group ID nhỏ hơn để kết quả **deterministic**.
-5. Ghi kết quả vào manifest, giữ nguyên cho mọi lần restart.
+1. Sort files by estimated size **descending**.
+2. Initialize four empty groups.
+3. For each file, assign it to the group with the **smallest current total size**.
+4. Break ties by lower group ID so the output is **deterministic**.
+5. Persist the assignment in the manifest and keep it identical across all restarts.
 
-| Group | Các file (GB) | Tổng |
+| Group | Files (GB) | Total |
 | --- | --- | ---: |
 | `group-0000` | 19 + 9 + 8 | 36 GB |
 | `group-0001` | 18 + 10 + 7 | 35 GB |
 | `group-0002` | 17 + 11 + 6 | 34 GB |
 | `group-0003` | 16 + 12 + 5 | 33 GB |
-| **Tổng** | **12 file, không trùng** | **138 GB** |
+| **Total** | **12 files, no duplicates** | **138 GB** |
 
-Nhóm nặng nhất 36 GB, nhóm nhẹ nhất 33 GB. Nếu thời gian xử lý gần tỷ lệ số byte và các worker có năng lực như nhau, mức lệch này thường dễ chấp nhận hơn cách chia ngẫu nhiên.
+The heaviest group is 36 GB and the lightest is 33 GB. If runtime scales roughly with bytes and workers have equal capacity, this skew is far more acceptable than naive random assignment.
 
-**LPT là heuristic, không bảo đảm tối ưu tuyệt đối.** Nó giúp cân bằng tương đối nhanh cho nhiều item có kích thước đã biết. Nên so sánh với cách đơn giản nhất trên dữ liệu thực, đặc biệt khi nhiều task có I/O bottleneck chung.
+**LPT is a heuristic, not a guaranteed global optimum.** It balances many known-size items quickly. Still compare against a simple baseline on real data, especially when tasks share a common I/O bottleneck.
 
-### 4.1. Trường hợp một file quá lớn
+### 4.1. When One File Is Way Too Large
 
-Với bốn worker và các file:
+With four workers and files:
 
 ```text
 40, 22, 16, 12, 8, 6, 4, 2, 1, 1 (GB)
-Tổng 112 GB, trung bình 28 GB/worker.
+Total 112 GB, average 28 GB/worker.
 ```
 
-**Không nhóm nào có thể nhẹ hơn 40 GB** nếu file 40 GB phải nằm trọn trong một partition. Do đó lower bound là 40 GB, không phải 28 GB. Muốn giảm critical path phải:
+**No group can be lighter than 40 GB** if the 40 GB file must sit inside a single partition. Thus the lower bound is 40 GB, not 28 GB. To shrink the critical path, you must:
 
-- Tách file 40 GB theo **ranh giới record hợp lệ**, nếu format cho phép.
-- Tối ưu parser, giảm overhead và I/O của chính file lớn.
-- Chuyển định dạng để có row groups/block/splittable shards ngay ở nguồn.
-- Hoặc chấp nhận đây là straggler và chọn SLA tương ứng.
+- Split the 40 GB file along **valid record boundaries**, if the format allows.
+- Optimize the parser, overhead, and I/O of the huge file itself.
+- Convert to a format with row groups, blocks, or splittable shards upstream.
+- Or accept it as a straggler and size the SLA accordingly.
 
-Không nên tự chia `byteOffset` của CSV có quoted newlines hay GZIP stream tùy ý: dễ mất/trùng dòng, lỗi encoding và checkpoint không khôi phục đúng.
+Never arbitrarily split `byteOffset`s on CSVs with quoted newlines or standard GZIP streams: you risk dropping/duplicating rows, breaking encoding, and corrupting checkpoints.
 
-## 5. Chuẩn bị manifest bất biến trước khi partition
+## 5. Preparing an Immutable Manifest Before Partitioning
 
-Một `Partitioner` được phép nhận `gridSize` và trả một `Map<String, ExecutionContext>`. Nhưng **lập lại thuật toán cân bằng khi restart** có thể biến `group-0002` từ tập file A/B/C thành tập D/E/F vì kích thước, số file hoặc thứ tự scan thay đổi.
+A `Partitioner` receives `gridSize` and returns a `Map<String, ExecutionContext>`. However, **re-running the balancing algorithm on restart** could mutate `group-0002` from files A/B/C into D/E/F if sizes, file counts, or scan order changed.
 
-### 5.1. Manifest mẫu
+### 5.1. Sample Manifest
 
 ```json
 {
@@ -185,47 +185,47 @@ Một `Partitioner` được phép nhận `gridSize` và trả một `Map<String
 }
 ```
 
-Số liệu trong JSON **chỉ minh họa cấu trúc**, không phải đầu ra của bảng 12 file ở mục trước. Để tránh metadata không nhất quán, công cụ tạo manifest thật phải kiểm tra `estimatedBytes` có bằng tổng size của các entry hay không và có đúng size/version thực tế.
+Numbers in this JSON **only illustrate structure**, not the 12-file table from the previous section. To prevent inconsistent metadata, a real manifest builder must verify `estimatedBytes` equals the sum of entry sizes and matches actual sizes/versions.
 
-Một manifest production nên lưu tối thiểu:
+A production manifest should store at minimum:
 
-- `manifestId`, `businessBatchId`, **algorithmVersion** và phiên bản input snapshot.
-- `groupId`, danh sách `sourceId`, input URI/định danh bất biến, thứ tự đọc đã xác định.
-- Size, checksum đáng tin cậy hoặc object version/generation; optional record count, estimated cost.
-- Quy tắc **không trùng/không sót**: một input xuất hiện đúng một lần trong các group của batch.
-- Phiên bản parser/schema và chính sách lỗi đối với file thiếu hoặc bị đổi.
-- Địa điểm lưu an toàn, phân quyền và retention đủ cho tất cả JobInstance còn có thể restart.
+- `manifestId`, `businessBatchId`, **`algorithmVersion`**, and input snapshot version.
+- `groupId`, list of `sourceId`s, immutable input URIs/identifiers, and deterministic read order.
+- Sizes, trusted checksums or object versions/generations; optionally record counts and estimated cost.
+- **No-duplicate / no-omission invariant:** every input appears exactly once across the batch's groups.
+- Parser/schema version and failure policy for missing or altered files.
+- Secure storage location, access controls, and retention covering all `JobInstance`s still eligible to restart.
 
-**Đừng lưu toàn bộ manifest vào `ExecutionContext` của từng partition.** Nó được persist trong `JobRepository`, có thể phình to và gây khó khăn cho serialization. Context chỉ cần `manifestId` và `groupId`, cùng một vài số liệu nhỏ.
+**Never dump the entire manifest into each partition's `ExecutionContext`.** Contexts are persisted in `JobRepository`, where huge payloads hurt serialization and bloat metadata. Contexts only need `manifestId`, `groupId`, and a few small scalars.
 
-### 5.2. Khi nào chốt manifest?
+### 5.2. When to Freeze the Manifest?
 
-Một chu trình thích hợp:
+A sound lifecycle:
 
 ```mermaid
 flowchart TB
-    D["Discover file/object hoàn tất upload"] --> V["Validate schema, size, unique IDs"]
+    D["Discover completed file/object uploads"] --> V["Validate schema, size, unique IDs"]
     V --> E["Estimate processing cost"]
     E --> L["LPT/grouping planner"]
-    L --> A["Audit: không trùng, không thiếu, group load"]
+    L --> A["Audit: no duplicates, no omissions, group load"]
     A --> F[("Persist immutable manifest")]
-    F --> P["JobInstance với identifying manifestId"]
-    P --> S["Partitioner chỉ đọc frozen groups"]
-    S --> W["Worker xử lý và checkpoint"]
-    W --> R["Restart dùng lại manifest cũ"]
+    F --> P["JobInstance with identifying manifestId"]
+    P --> S["Partitioner reads only frozen groups"]
+    S --> W["Workers process and checkpoint"]
+    W --> R["Restart reuses original manifest"]
 ```
 
-**Nếu input tiếp tục thay đổi:** file mới phải thuộc manifest/batch mới, hoặc cần một cơ chế version/snapshot chính thức. Đừng scan thư mục lần nữa để “bổ sung file còn thiếu” trong khi restart cùng JobInstance; điều đó làm ý nghĩa checkpoint thay đổi.
+**If new inputs continue arriving:** new files belong to a new manifest/batch, or require a formal versioning/snapshot mechanism. Never re-scan a folder to "pick up missing files" while restarting the same `JobInstance`; doing so invalidates checkpoint semantics.
 
-### 5.3. Nguồn object storage
+### 5.3. Object Storage Sources
 
-Một object `s3://bucket/key` có thể bị overwrite. Nếu source thay đổi giữa hai lần restart, checkpoint theo dòng hoặc byte sẽ trỏ tới dữ liệu khác. Pin object version ID (nếu hỗ trợ) hoặc dùng immutable key; xác minh checksum/size trước khi đọc. Với S3, ETag **không luôn là MD5 toàn object** (ví dụ multipart upload), nên không coi nó là checksum toàn vẹn mà chưa xét cách upload và server-side encryption.
+An `s3://bucket/key` object can be overwritten. If the source changes between restarts, line- or byte-based checkpoints point into different data. Pin the object version ID (when supported) or enforce immutable keys; verify checksums/sizes before reading. In S3, an ETag **is not always a full-object MD5** (e.g., multipart uploads), so never treat it as an integrity checksum without accounting for upload mode and server-side encryption.
 
-Đối với remote workers, đường dẫn local của manager như `C:\\data\\file.csv` **không tự tồn tại ở worker pod khác**. Cần shared filesystem hoặc object-store reader có quyền truy cập và version phù hợp.
+For remote workers, manager-local paths such as `C:\data\file.csv` **do not exist on another worker pod**. You need a shared filesystem or an object-store reader with appropriate credentials and versions.
 
-## 6. Java: thuật toán LPT có tính xác định
+## 6. Java: Deterministic LPT Algorithm
 
-Đoạn mã sau chỉ làm **planning**. Nó chưa tạo `StepExecution` và phải được chạy **trước khi chốt manifest**. Đầu vào là các file độc lập, mỗi file có ID ổn định, đường dẫn đã được allowlist và số byte đã xác minh. Mỗi nhóm được trả về theo thứ tự deterministic.
+The code below performs **planning only**. It creates no `StepExecution`s and must run **before freezing the manifest**. Inputs are independent files with stable IDs, allowlisted paths, and verified byte sizes. Each group is returned in deterministic order.
 
 ```java
 record InputFile(String sourceId, String path, long sizeBytes) {}
@@ -291,43 +291,43 @@ final class SizeBalancedPlanner {
 }
 ```
 
-**Điểm mạnh của ví dụ:**
+**Strengths of this example:**
 
-- File được xếp theo size giảm dần; cùng size được sắp theo `sourceId` để không phụ thuộc thứ tự liệt kê filesystem.
-- Khi hai group có tổng size bằng nhau, vòng lặp chọn group index nhỏ hơn; lập kế hoạch lặp với cùng dữ liệu/version cho kết quả giống nhau.
-- `Math.addExact` phát hiện overflow `long` thay vì âm thầm tạo số byte âm.
-- Mỗi input chỉ gán vào đúng một bin; ID trùng bị từ chối.
+- Files are sorted by size descending, with ties broken by `sourceId` so filesystem listing order has zero effect.
+- When two groups have equal total size, the loop picks the lower group index; re-planning identical inputs/version yields identical results.
+- `Math.addExact` catches `long` overflow instead of silently wrapping to negative byte totals.
+- Each input goes into exactly one bin; duplicate IDs are rejected.
 
-**Những giới hạn phải nhớ:**
+**Limitations to keep in mind:**
 
-1. Code **không** tự lưu manifest, không đọc file, không xác thực path quyền truy cập và không bảo đảm input không bị thay đổi sau planning.
-2. Group size được tính theo `sizeBytes`, chưa xét số record/CPU/API. Có thể thay weight bằng **estimatedMillis** được tính trước, nhưng phải version hóa thuật toán và các thống kê.
-3. Không được chạy `plan(...)` lại với số `requestedGroups` khác trong **cùng JobInstance đã có checkpoint**.
-4. Với số lượng cực lớn, sắp xếp tốn `O(F log F)` cho F file; đây là chi phí lập kế hoạch, không nên nằm trong hot path của từng worker.
-5. Không dùng `sourceId` chứa dữ liệu nhạy cảm hoặc path từ client chưa xác thực làm log/partition name.
+1. The code does **not** persist manifests, read files, validate path permissions, or guarantee inputs will not mutate after planning.
+2. Group load uses `sizeBytes`, ignoring record count/CPU/API cost. You can swap weights to precomputed **`estimatedMillis`**, provided you version the algorithm and stats.
+3. Never re-run `plan(...)` with a different `requestedGroups` for **an existing `JobInstance` that already has checkpoints**.
+4. For huge counts, sorting takes `O(F log F)` for F files; this is planning cost and should never sit in a worker's hot path.
+5. Never use `sourceId`s containing sensitive data or unvalidated client paths as log/partition names.
 
-### 6.1. Kiểm tra kết quả trước khi lưu manifest
+### 6.1. Verify Outputs Before Saving the Manifest
 
-Sau planning, xác minh:
+After planning, verify:
 
 ```text
-1. Tổng số source IDs trong groups = tổng source IDs của input.
-2. Mỗi source ID xuất hiện đúng một lần.
-3. Tổng estimatedBytes(groups) = tổng sizeBytes(input).
-4. Group IDs là duy nhất và không rỗng.
-5. Group nào cũng có ít nhất một input (trừ trường hợp input ban đầu rỗng).
-6. Không có input trỏ tới object version/path ngoài tập đã duyệt.
+1. Total source IDs across groups = total source IDs in input.
+2. Each source ID appears exactly once.
+3. Sum of estimatedBytes(groups) = sum of sizeBytes(input).
+4. Group IDs are unique and non-empty.
+5. Every group has at least one input (unless the initial input is empty).
+6. No input points to an object version/path outside the approved set.
 ```
 
-Nếu có file không đọc được hoặc size không còn khớp, **fail preflight trước khi Job bắt đầu**; đừng tiếp tục với manifest “xấp xỉ đủ tốt” cho dữ liệu nghiệp vụ bắt buộc đầy đủ.
+If any file is unreadable or its size no longer matches, **fail preflight before the Job starts**; never proceed with an "approximately good enough" manifest when complete business data is required.
 
-## 7. Tạo Partitioner từ các nhóm đã chốt
+## 7. Building a Partitioner from Frozen Groups
 
-Đừng để `Partitioner.partition(gridSize)` vừa scan nguồn, vừa tính lại LPT và thay đổi grouping khi job restart. Một cách tách trách nhiệm:
+Do not let `Partitioner.partition(gridSize)` re-scan the source, recompute LPT, and alter groupings during a job restart. Separate responsibilities cleanly:
 
-- **Planner:** tính LPT, lưu manifest bất biến.
-- **Partitioner:** đọc các **FileGroup đã chốt** và tạo `ExecutionContext` nhỏ.
-- **Worker:** lấy `manifestId + groupId` để mở đúng tài nguyên theo snapshot.
+- **Planner:** runs LPT and saves an immutable manifest.
+- **Partitioner:** reads the **frozen `FileGroup`s** and creates compact `ExecutionContext`s.
+- **Worker:** uses `manifestId + groupId` to open the exact snapshotted resources.
 
 ```java
 final class FrozenFileGroupPartitioner implements Partitioner {
@@ -362,43 +362,43 @@ final class FrozenFileGroupPartitioner implements Partitioner {
 }
 ```
 
-Nếu manifest có 20 groups, implementation này tạo **20 partition contexts**, dù `gridSize=4`. `gridSize` là tham số gợi ý của SPI và chỉ có tác dụng thực tế khi implementation sử dụng nó; không phải một bộ giới hạn tài nguyên cứng.
+If the manifest has 20 groups, this implementation creates **20 partition contexts**, even when `gridSize=4`. `gridSize` is an SPI hint that only takes effect if an implementation chooses to use it; it is not a hard resource cap.
 
-**Không coi `estimatedBytes` là khóa định danh:** kích thước có thể đổi khi nguồn mutable. `manifestId` và `groupId` xác định **chính xác cùng tập input**. Khi restart, các worker `StepExecution` đã hoàn tất thường không chạy lại, còn partition `FAILED` xử lý theo checkpoint; đổi thành viên group trong lúc đó có thể gây mất/trùng dữ liệu.
+**Do not treat `estimatedBytes` as an identity key:** file sizes can change if a source mutates. `manifestId` and `groupId` identify **the exact input set**. On restart, `COMPLETED` worker `StepExecution`s normally do not re-run, while `FAILED` partitions resume from checkpoints; altering group membership meanwhile can drop or duplicate data.
 
-### 7.1. PartitionNameProvider: tối ưu trong một số trường hợp
+### 7.1. PartitionNameProvider: Optimization for Certain Cases
 
-Spring Batch hỗ trợ `PartitionNameProvider` để có thể chỉ lấy tên partition trên restart, tránh việc tạo lại context quá đắt. Nếu muốn triển khai, tên trả về **phải khớp chính xác** với các key của `partition(...)`. Nó không cho phép lập lại grouping mới rồi tái sử dụng tên cũ.
+Spring Batch supports `PartitionNameProvider` to supply just partition names on restart, avoiding expensive context reconstruction. If implemented, returned names **must match** the keys of `partition(...)` exactly. It does not allow generating a new grouping and reusing old names.
 
-### 7.2. Giới hạn số partition rất lớn
+### 7.2. Bounding Very Large Partition Counts
 
-Với 100.000 file, planner có thể gộp chúng thành 64 hoặc 256 groups thay vì 100.000 `StepExecution` riêng lẻ. Cân bằng giữa:
+With 100,000 files, the planner can pack them into 64 or 256 groups instead of 100,000 individual `StepExecution`s. Balance among:
 
-- **Group quá lớn:** một lỗi gần cuối nhóm khiến việc khôi phục kéo dài, khó tách straggler.
-- **Group quá nhỏ:** chi phí metadata, mở reader, transaction và dispatch tăng.
-- **Quá nhiều group so với pool:** queue có thể quá tải nếu handler submit dồn dập; chọn `PartitionHandler`/admission strategy có giới hạn.
+- **Groups too large:** a failure near the end of a group prolongs recovery and hides stragglers.
+- **Groups too small:** metadata, reader-open, transaction, and dispatch overhead mount.
+- **Too many groups relative to the pool:** queues can overflow if the handler submits all at once; choose a `PartitionHandler`/admission strategy with bounded dispatch.
 
-Không mặc định tăng `queueCapacity` lên 100.000 là giải pháp. Queue lưu task, không tạo năng lực xử lý tương ứng.
+Do not blindly set `queueCapacity` to 100,000 as a fix. Queues hold waiting tasks—they do not add processing capacity.
 
-## 8. @StepScope: worker đọc đúng nhóm dữ liệu
+## 8. @StepScope: Worker Reads the Exact Group of Data
 
-Một `ExecutionContext` có `manifestId` và `groupId` phải được giải ra danh sách file đúng khi worker bắt đầu. Ví dụ dưới đây chỉ áp dụng cho **filesystem local/shared mount**; với S3/Azure/GCS cần resource/reader adapter thực sự hỗ trợ loại URI đó.
+An `ExecutionContext` carrying `manifestId` and `groupId` must resolve to the exact file list when the worker starts. The example below applies only to **local/shared-mount filesystems**; for S3/Azure/GCS, use a resource/reader adapter supporting those URIs.
 
-### 8.1. Giao diện truy xuất manifest
+### 8.1. Manifest Retrieval Interface
 
-Đây là contract ứng dụng **cần tự hiện thực** (database/object store có phân quyền), không phải interface có sẵn trong Spring Batch:
+This is an application contract **you implement yourself** (backed by an access-controlled database/object store), not a built-in Spring Batch interface:
 
 ```java
 interface FrozenManifestStore {
-    // Trả các file đúng group thuộc manifest immutable đã xác minh.
-    // Danh sách phải có thứ tự ổn định qua các lần restart.
+    // Returns exact files for the group from the verified immutable manifest.
+    // The list order must remain stable across restarts.
     List<InputFile> filesFor(String manifestId, String groupId);
 }
 
 record InvoiceRow(String invoiceId, BigDecimal amount) {}
 ```
 
-### 8.2. MultiResourceItemReader theo group
+### 8.2. Group-Based MultiResourceItemReader
 
 ```java
 @Bean("balancedGroupReader")
@@ -439,28 +439,28 @@ MultiResourceItemReader<InvoiceRow> balancedGroupReader(
 }
 ```
 
-Đây là ví dụ Java với các API phổ biến của Spring Batch 5.x; các import và bean infrastructure được lược bỏ. `FileSystemResource` dùng cho file local/shared mount, **không** tự mở cloud object URI. Với object storage, cần SDK/Resource chuyên dụng và cơ chế checkpoint phù hợp.
+This Java example uses standard Spring Batch 5.x APIs; imports and infrastructure beans are omitted. `FileSystemResource` is for local/shared-mount files and does **not** natively open cloud object URIs. For object storage, use a dedicated SDK/`Resource` and proper checkpointing.
 
-**Điểm cần kiểm chứng trong test tích hợp:**
+**Points to verify in integration tests:**
 
-1. `store.filesFor(...)` đọc manifest bất biến, trả đúng group, không nhận path từ yêu cầu không tin cậy.
-2. Toàn bộ file còn tồn tại và **checksum/version/size phù hợp**; nếu không, báo lỗi thay vì đọc sai.
-3. `MultiResourceItemReader` cần thứ tự resource ổn định khi lưu và khôi phục checkpoint; comparator của ví dụ dựa trên description của Resource, phải có **thứ tự toàn phần ổn định**. Nếu hai Resource có description giống nhau, tạo một khóa duy nhất từ manifest và sắp xếp xác định.
-4. Reader lưu state với `setSaveState(true)`; với dữ liệu đã thay đổi, state không còn đủ để restart đúng.
-5. `@StepScope` tạo bean **theo StepExecution**, nhờ vậy các partition không chia sẻ cùng reader/cursor. Một processor/writer singleton vẫn phải được kiểm tra thread safety nếu chạy ở nhiều partition.
-6. Nếu mỗi file đều có header, `linesToSkip(1)` cần được xác nhận hoạt động đúng theo logic delegate khi reader chuyển resource; test nhiều file, file trống và file thiếu header.
+1. `store.filesFor(...)` reads the immutable manifest, returns the exact group, and never takes paths from untrusted requests.
+2. Every file still exists and matches its **checksum/version/size**; otherwise fail loudly instead of reading wrong data.
+3. `MultiResourceItemReader` requires stable resource ordering for saving and restoring checkpoints; the example's comparator uses `Resource::getDescription`, which must provide a **stable total order**. If two `Resource`s could share a description, derive a unique key from the manifest and sort deterministically.
+4. The reader saves state via `setSaveState(true)`; if underlying data mutates, saved state is no longer enough for accurate restarts.
+5. `@StepScope` creates a bean **per `StepExecution`**, isolating readers/cursors across partitions. Singleton processors/writers still need thread-safety checks if shared across partitions.
+6. If every file has a header line, confirm `linesToSkip(1)` works cleanly in the delegate as the reader transitions across resources; test multi-file groups, empty files, and headerless files.
 
-### 8.3. Đừng gộp file theo cách mất thông tin nguồn
+### 8.3. Do Not Group Files in a Way That Loses Source Provenance
 
-Trong một group có nhiều file, khi cùng một `invoiceId` xuất hiện ở hai nguồn có thể là lỗi trùng, record hợp lệ hoặc phiên bản mới. Cần quy định business key rõ ràng.
+Within a multi-file group, when the same `invoiceId` appears in two sources, it could be a duplicate error, a valid separate record, or a newer version. Define the business key explicitly.
 
-Nếu writer idempotent theo `invoiceId`, phải đảm bảo ID thực sự unique ở phạm vi đó. Nếu không, dùng khóa ghép như `sourceSystem + sourceRecordId + sourceVersion` hoặc áp chính sách dedup đã thống nhất. Không giả định file nào xử lý trước luôn đúng nếu thứ tự load được thiết kế cho hiệu năng.
+If the writer is idempotent on `invoiceId`, ensure IDs are genuinely unique within that scope. Otherwise, use a composite key such as `sourceSystem + sourceRecordId + sourceVersion` or apply an agreed deduplication policy. Never assume one file always runs before another when file ordering is tuned for throughput.
 
-## 9. Ghép thành local partitioned Step
+## 9. Wiring into a Local Partitioned Step
 
-Một ví dụ local partitioning Spring Batch **5.x** gồm worker step, executor có giới hạn và manager step. Các bean `FrozenManifestStore`, `Partitioner` và `ItemWriter` phải do ứng dụng cung cấp.
+A Spring Batch **5.x** local partitioning example consisting of a worker step, a bounded executor, and a manager step. The application supplies `FrozenManifestStore`, `Partitioner`, and `ItemWriter` beans.
 
-### 9.1. Worker step
+### 9.1. Worker Step
 
 ```java
 @Bean("balancedFileWorkerStep")
@@ -479,9 +479,9 @@ Step balancedFileWorkerStep(
 }
 ```
 
-`chunk(100)` là kích thước chunk, không phải số partition hay số thread. Writer nên dùng transaction, unique constraint/UPSERT và idempotency theo nghiệp vụ; `JobRepository` quản lý checkpoint nhưng **không bảo đảm exactly-once cho mọi external API/file side effect**.
+`chunk(100)` is the chunk size, not partition count or thread count. The writer should use transactions, unique constraints/UPSERT, and business-level idempotency; `JobRepository` manages checkpoints yet **does not guarantee exactly-once for external API/file side effects**.
 
-### 9.2. Executor có giới hạn
+### 9.2. Bounded Executor
 
 ```java
 @Bean("sizeBalancedExecutor")
@@ -495,11 +495,11 @@ ThreadPoolTaskExecutor sizeBalancedExecutor() {
 }
 ```
 
-Nếu planner tạo 20 groups và executor có bốn worker, có thể có tối đa **bốn worker tasks chạy đồng thời trong pool này** và 16 task chờ. Trong thực tế submission, timing và partition handler quyết định việc queue có đầy/reject hay không.
+If the planner produces 20 groups and the executor has four workers, at most **four worker tasks run concurrently in this pool** with 16 tasks queued. In practice, submission timing and the partition handler determine whether the queue fills or rejects tasks.
 
-Đừng bật `CallerRunsPolicy` nếu yêu cầu nghiêm ngặt trần bốn **flow/partition tasks nghiệp vụ**: khi pool đầy, thread submit có thể tự chạy task ngoài worker pool, khiến tổng concurrency thực tế vượt giả định.
+Never enable `CallerRunsPolicy` if you strictly enforce a cap of four **concurrent business partition tasks**: when the pool fills, the submitting thread executes the task itself outside the worker pool, pushing actual concurrency above expectations.
 
-### 9.3. Manager step
+### 9.3. Manager Step
 
 ```java
 @Bean("balancedFileManagerStep")
@@ -518,26 +518,26 @@ Step balancedFileManagerStep(
 }
 ```
 
-Ví dụ này áp dụng cú pháp Spring Batch 5.x `chunk(size, transactionManager)`. Ở Spring Batch 6.x, API chunk builder có thay đổi như `chunk(size).transactionManager(transactionManager)`; hãy kiểm tra dependency trước khi sao chép code. Khái niệm partition manager/worker, `ExecutionContext` và late binding giữ nguyên.
+This example uses Spring Batch 5.x `chunk(size, transactionManager)` syntax. In Spring Batch 6.x, chunk builder APIs changed to `chunk(size).transactionManager(transactionManager)`; check your dependencies before copying code. The concepts of partition manager/worker, `ExecutionContext`, and late binding remain identical.
 
-**Lưu ý quan trọng:** `.gridSize(4)` không tự cắt 20 frozen groups thành bốn partition vì `FrozenFileGroupPartitioner` cố tình bỏ qua tham số. Muốn giảm số group phải **lập kế hoạch mới cho một business batch mới** hoặc dùng manifest đã chốt khác trước khi job bắt đầu; không thay mapping trong lúc restart.
+**Important note:** `.gridSize(4)` will not trim 20 frozen groups down to four partitions because `FrozenFileGroupPartitioner` intentionally ignores that parameter. To change group counts, **run a fresh planning pass for a new business batch** or select another frozen manifest before the job starts; never alter the mapping during a restart.
 
-### 9.4. Nếu partition quá nhiều
+### 9.4. What If There Are Too Many Partitions?
 
-Một handler/executor có thể submit nhiều `StepExecution` gần cùng lúc. Với queue nhỏ, `TaskRejectedException` có thể xảy ra trước khi toàn bộ partitions được xử lý. Vì vậy cần:
+A handler/executor can submit many `StepExecution`s nearly simultaneously. With a small queue, `TaskRejectedException` can fire before all partitions are processed. Therefore:
 
-- Chọn số group có cân nhắc tới **dispatch capacity**.
-- Kiểm tra semantics thực tế của `PartitionHandler` và `gridSize` trong phiên bản đang dùng.
-- Dùng grouping, bounded dispatch hoặc custom handler được kiểm thử nếu số partition rất lớn.
-- Không âm thầm discard task hay tạo queue vô hạn để “làm cho job hết lỗi”.
+- Choose group counts with **dispatch capacity** in mind.
+- Verify the actual semantics of `PartitionHandler` and `gridSize` in your framework version.
+- Use grouping, bounded dispatch, or a tested custom handler when partition counts are huge.
+- Never silently discard tasks or configure an unbounded queue just to "make the job stop throwing errors."
 
-## 10. Cân bằng file nhỏ, file lớn và định dạng đặc biệt
+## 10. Balancing Small Files, Large Files, and Special Formats
 
-### 10.1. Rất nhiều file nhỏ
+### 10.1. Very Many Small Files
 
-50.000 file 20 KB có tổng chỉ khoảng 1 GB, nhưng nếu mỗi file một partition thì metadata và open/close I/O có thể chiếm phần lớn runtime.
+50,000 files of 20 KB total only ~1 GB, yet one partition per file lets metadata and open/close I/O dominate total runtime.
 
-**Giải pháp:** gom các file nhỏ thành groups theo **cả tổng size và chi phí mở file**. Một heuristic đơn giản:
+**Solution:** pack small files into groups accounting for **both total size and file-open cost**. A simple heuristic:
 
 ```text
 weight(file) =
@@ -546,32 +546,32 @@ weight(file) =
   + fixedFileOpenSeconds
 ```
 
-LPT theo trọng số này thường hiệu quả hơn cân bằng bytes thuần nếu `fileOpenSeconds` đáng kể. Khi nhóm có nhiều file nhỏ, reader phải lưu trạng thái **file hiện tại + vị trí trong file**, không chỉ tổng số item trong toàn group mà chưa bảo đảm thứ tự.
+LPT weighted this way usually beats pure byte balancing when `fileOpenSeconds` is significant. When a group holds many small files, the reader must checkpoint **current file + position inside the file**, not merely an aggregate item count without guaranteed file order.
 
-### 10.2. Một file cực lớn
+### 10.2. One Extremely Large File
 
-Tách theo bytes có thể hợp lý cho **định dạng có biên block/record được xác định**:
+Byte-range splitting can work for **formats with well-defined block/record boundaries**:
 
-| Định dạng | Khả năng chia nhỏ | Điều phải kiểm tra |
+| Format | Splittability | What must be verified |
 | --- | --- | --- |
-| Plain text một record/dòng, không quoted newline | Có thể chia theo line offset nếu có index và xử lý biên đúng | UTF-8 nhiều byte, CRLF, dòng đầu/cuối |
-| CSV có multiline quoted fields | Không cắt byte tùy ý | Phải tìm ranh giới **record CSV**, không chỉ `newline` |
-| JSON Lines | Có thể tách theo newline khi mỗi dòng là một JSON độc lập | Encoding và record boundary |
-| GZIP thường | Không seek tùy ý rồi giải nén từ giữa stream | Cần block/index/splittable compression hoặc chia trước khi nén |
-| Parquet/ORC | Có row groups/stripes nếu reader hỗ trợ | Predicate pushdown, column/row-group semantics |
-| Database table | Có thể chia theo ID/time/keyset | Range không chồng lấn, snapshot, index và row density |
+| Plain text, one record per line, no quoted newlines | Can split by line offset with an index and proper boundary handling | Multi-byte UTF-8, CRLF, first/last lines |
+| CSV with multiline quoted fields | Cannot slice at arbitrary bytes | Must detect **CSV record** boundaries, not raw `newline`s |
+| JSON Lines | Can split on newlines when each line is an independent JSON object | Encoding and record boundaries |
+| Standard GZIP | Cannot seek arbitrarily and decompress mid-stream | Needs block/index/splittable compression or pre-compression splitting |
+| Parquet/ORC | Has row groups/stripes when supported by the reader | Predicate pushdown, column/row-group semantics |
+| Database table | Can split by ID/time/keyset | Non-overlapping ranges, snapshots, indexes, row density |
 
-Nếu buộc phải tách một object thành nhiều ranges, context nên lưu `objectVersion`, `startOffsetInclusive`, `endOffsetExclusive` hoặc record group identifiers. Reader phải xử lý biên chính xác và checkpoint trong từng range. **HTTP Range GET chỉ trả byte range, không xác nhận byte đó là đầu record.**
+If an object must be split into multiple ranges, store `objectVersion`, `startOffsetInclusive`, `endOffsetExclusive`, or record-group IDs in the context. The reader must handle boundaries precisely and checkpoint within each range. **HTTP Range GET only returns a byte slice—it never guarantees that byte starts a record.**
 
-### 10.3. Dữ liệu có phụ thuộc thứ tự
+### 10.3. Data with Ordering Dependencies
 
-Một pipeline tính số dư theo từng tài khoản không thể đưa giao dịch của cùng tài khoản vào các groups tùy ý chỉ để đều số bytes. Nếu item sau phụ thuộc item trước, cần chia theo **khóa đảm bảo tính độc lập** (ví dụ account), và giữ thứ tự trong từng khóa. Cân bằng bytes là **mục tiêu phụ sau correctness**, không được làm thay đổi kết quả nghiệp vụ.
+A pipeline computing running account balances cannot scatter transactions of the same account across arbitrary groups just to equalize byte sizes. When later items depend on earlier ones, partition by **a key that guarantees independence** (e.g., account) and preserve ordering within each key. Byte balance is **a secondary goal behind correctness**, never allowed to alter business results.
 
-## 11. Retry/restart khi group có nhiều nguồn
+## 11. Retries/Restarts When a Group Contains Multiple Sources
 
-### 11.1. Partition identity phải ổn định
+### 11.1. Partition Identity Must Be Stable
 
-Ví dụ lần chạy đầu:
+Example first run:
 
 ```text
 JobInstance: invoiceImport(manifestId=size-balanced-v1)
@@ -582,75 +582,75 @@ balancedFileWorkerStep:group-0002  COMPLETED
 balancedFileWorkerStep:group-0003  COMPLETED
 ```
 
-Khi restart cùng `JobInstance`, Spring Batch thường **không chạy lại** các partition đã `COMPLETED` theo mặc định, còn partition lỗi được thực thi lại theo checkpoint/logic recovery. Nếu lần restart `group-0001` bỗng chứa tập file khác trước vì planner chạy lại, checkpoint có thể áp lên **sai file**, gây đọc trùng/bỏ sót.
+When restarting the same `JobInstance`, Spring Batch normally **does not re-run** already-`COMPLETED` partitions by default, while the failed partition re-executes per its checkpoint/recovery logic. If on restart `group-0001` suddenly holds a different set of files because the planner re-ran, the checkpoint applies to **the wrong file**, causing duplicate reads or omissions.
 
-**Không làm:** `new SizeBalancedPlanner(...).plan(listDirectoryNow(), gridSize)` trực tiếp mỗi lần `partition(...)` được gọi cho một JobInstance đã có lịch sử.
+**Do not do:** `new SizeBalancedPlanner(...).plan(listDirectoryNow(), gridSize)` directly inside `partition(...)` for a `JobInstance` with prior history.
 
-**Nên làm:** `manifestStore.load(manifestId)` trả chính xác các nhóm đã đóng băng, kiểm tra checksum/version trước khi mở từng resource.
+**Do:** `manifestStore.load(manifestId)` returning the exact frozen groups, verifying checksums/versions before opening each resource.
 
-### 11.2. Transaction không bao trùm toàn group
+### 11.2. Transactions Do Not Span an Entire Group
 
-Với chunk-oriented worker:
+With a chunk-oriented worker:
 
-- Chunk trước có thể đã commit.
-- Chunk sau có thể fail giữa file thứ ba.
-- Người vận hành restart group, không có rollback tự động toàn bộ những file đã commit trước đó.
-- Nếu writer gọi API ngoài DB, side effect có thể xảy ra dù metadata checkpoint chưa được cập nhật.
+- Earlier chunks have already committed.
+- A later chunk may fail mid-way through the third file.
+- An operator restarts the group; previously committed files are not automatically rolled back.
+- If the writer calls external non-DB APIs, side effects may have happened even before checkpoint metadata updated.
 
-Vì vậy cần:
+Therefore ensure:
 
-1. **ItemStream checkpoint** phù hợp với reader nhiều file/record.
-2. **Business key/idempotency** cho writer; unique constraint hoặc UPSERT đúng phạm vi.
-3. **Frozen source:** cùng file bytes/order/schema khi restart.
-4. **Retry có giới hạn** và phân loại transient/permanent; đừng retry vô hạn file hỏng.
-5. **Đối soát:** tập source IDs, số record theo file, số output unique và tổng nghiệp vụ.
+1. **`ItemStream` checkpointing** suited for multi-file/multi-record readers.
+2. **Business keys/idempotency** in the writer; scoped unique constraints or UPSERTs.
+3. **Frozen sources:** identical file bytes, order, and schema on restart.
+4. **Bounded retries** distinguishing transient vs. permanent errors; never endlessly retry a corrupt file.
+5. **Reconciliation:** source ID sets, per-file record counts, unique output counts, and business control sums.
 
-### 11.3. Nhóm lớn giảm metadata nhưng tăng phạm vi phải khôi phục
+### 11.3. Large Groups Cut Metadata Overhead but Widen Recovery Blast Radius
 
-Nếu một group có 100 file và reader checkpoint tốt, một lỗi có thể tiếp tục ở file/dòng đang xử lý. Tuy nhiên **đừng giả định** mọi reader/transformer và external side effect đều cung cấp checkpoint an toàn. Khi không có checkpoint chi tiết, replay group lớn sẽ tốn thời gian và tăng nguy cơ duplicate.
+If a group holds 100 files and the reader checkpoints cleanly, a failure can resume near the active file/line. Still, **never assume** every reader, transformer, and external side effect supports fine-grained safe checkpointing. Without granular checkpoints, replaying a huge group wastes time and raises duplicate risks.
 
-Vì thế “chia đều bytes” không đủ để quyết định granularity: cần xét **thời gian phục hồi tối đa** khi một group fail, không chỉ runtime bình thường.
+Hence "equal bytes" alone cannot dictate granularity: factor in **maximum recovery time** when a group fails, not just steady-state runtime.
 
-## 12. Thread safety, backpressure và giới hạn tài nguyên
+## 12. Thread Safety, Backpressure, and Resource Limits
 
-Một partitioned step cục bộ có thể mở nhiều reader/writer ở các worker khác nhau. Dù các nhóm cân bằng, nguồn/đích vẫn chia sẻ CPU, disk và connections.
+A local partitioned step opens multiple readers/writers across different workers. Even balanced groups still share source/target CPU, disk, and connections.
 
-| Resource | Dấu hiệu bão hòa | Cách ứng phó |
+| Resource | Saturation signals | Response |
 | --- | --- | --- |
-| CPU | Core gần 100%, GC tăng | Tối ưu parse/processor, giảm số worker hoặc tăng CPU thực |
-| Disk/object storage | Throughput không tăng, 429/503, IOPS chạm trần | Giảm concurrency, giới hạn request, cache/format hợp lý |
-| DB | Pending connections, lock waits, deadlocks | Giảm workers, tối ưu SQL, batch write, tăng capacity hợp lý |
-| Heap | Queue/backlog lớn, allocation rate cao | Bounded queue, streaming, giới hạn items buffer |
-| Network | Băng thông đạt trần, timeout tăng | Phân bổ bandwidth, giảm tải, điều tiết retry |
-| `JobRepository` | Metadata/StepExecution quá nhiều | Gộp file nhỏ, giảm số partition hoặc tối ưu repository |
-| API downstream | 429/rate-limit, p95 tăng | Per-API quota/semaphore/rate limiter, backoff |
+| CPU | Cores near 100%, climbing GC | Optimize parser/processor, reduce workers, or add real CPU |
+| Disk/object storage | Flat throughput, 429/503s, maxed IOPS | Lower concurrency, throttle requests, tune caching/formats |
+| DB | Pending connections, lock waits, deadlocks | Reduce workers, tune SQL, batch writes, scale capacity appropriately |
+| Heap | Large queues/backlogs, high allocation rate | Bound queues, stream cleanly, cap item buffers |
+| Network | Saturated bandwidth, rising timeouts | Allocate bandwidth, shed load, pace retries |
+| `JobRepository` | Excessive metadata/`StepExecution` churn | Group small files, reduce partitions, or tune repository |
+| Downstream API | 429/rate limits, rising p95 | Per-API quotas/semaphores/rate limiters, backoff |
 
-**`@StepScope` không biến mọi bean dùng chung thành thread-safe.** Reader stateful theo partition là tốt; processor singleton có mutable state hoặc writer chia sẻ `Connection` vẫn có thể race. `Transaction` gắn với thread, và các side effect qua HTTP không tự rollback theo DB.
+**`@StepScope` does not make every shared bean thread-safe.** Per-partition stateful readers are safe; singleton processors with mutable fields or writers sharing a `Connection` can still race. Transactions are thread-bound, and HTTP side effects do not roll back alongside DB transactions.
 
-### 12.1. Nhiều pod hoặc executor con
+### 12.1. Multiple Pods or Child Executors
 
-Pool `max=4` chỉ giới hạn bốn worker threads **của một pool instance**. Với 5 pod độc lập có cùng pool, tổng khả năng chạy có thể lên tới 20 worker tasks. Nếu mỗi worker mở thêm executor, số HTTP calls/JDBC connections có thể lớn hơn nữa. Đặt quota ở resource dùng chung nếu cần giới hạn toàn cụm.
+A pool with `max=4` only caps four worker threads **in one pool instance**. Across 5 independent pods with identical pools, total active tasks can reach 20. If each worker opens an internal async executor, active HTTP calls/JDBC connections climb even higher. Enforce quotas on shared resources if cluster-wide caps are required.
 
-### 12.2. Kích thước group không thay cho backpressure
+### 12.2. Group Sizing Is Not a Substitute for Backpressure
 
-Một nhóm 30 GB và một nhóm 31 GB vẫn có thể khiến API bị quá tải nếu cả hai worker gọi API không hạn chế. Balancing giải quyết **phân phối công việc**, còn backpressure giải quyết **năng lực tiếp nhận và tiêu thụ**. Hệ thống production cần cả hai.
+A 30 GB group and a 31 GB group can still overwhelm an external API if both workers fire unthrottled requests. Balancing handles **work distribution**, whereas backpressure handles **intake and consumption capacity**. Production systems need both.
 
-## 13. Đo độ lệch và tìm điểm cân bằng
+## 13. Measuring Skew and Finding the Sweet Spot
 
-### 13.1. Các metric quan trọng
+### 13.1. Key Metrics
 
-- `estimated_bytes_per_group` và `actual_bytes_per_group`.
-- `estimated_seconds_per_group` và `actual_seconds_per_group`.
+- `estimated_bytes_per_group` and `actual_bytes_per_group`.
+- `estimated_seconds_per_group` and `actual_seconds_per_group`.
 - `partition_duration_seconds`, `readCount`, `writeCount`, `skipCount`, `commitCount`.
-- `worker_active_count`, queue depth, rejection, idle time.
-- `source_read_bytes_per_second`, DB write latency, API p95/p99.
-- Number of files/group, resource open overhead và GC/heap.
-- Thời gian **straggler**: partition cuối cùng hoàn thành sau khi nhiều worker đã rảnh.
-- Độ đúng: số input IDs duy nhất đã xử lý, output unique keys, sum/checksum nghiệp vụ.
+- `worker_active_count`, queue depth, rejections, and idle time.
+- `source_read_bytes_per_second`, DB write latency, and API p95/p99.
+- Files per group, resource-open overhead, and GC/heap behavior.
+- **Straggler duration:** the final partition finishing long after other workers go idle.
+- Correctness: unique input IDs processed, unique output keys, and business sums/checksums.
 
-Các tên metric chỉ là **đề xuất**, không phải Spring Batch/Micrometer xuất sẵn các tên đó.
+These metric names are **illustrative suggestions**, not out-of-the-box Spring Batch/Micrometer metric names.
 
-### 13.2. Hai cách đo skew
+### 13.2. Two Ways to Measure Skew
 
 ```text
 Size skew ratio =
@@ -660,151 +660,151 @@ Runtime skew ratio =
     max(actualDurationPerGroup) / median(actualDurationPerGroup)
 ```
 
-Với cùng một batch, chỉ số càng gần 1 có thể biểu thị các nhóm cân bằng hơn, nhưng **không có một ngưỡng phổ quát**. Nếu median bằng 0 hoặc có group rỗng, chỉ số phải được định nghĩa lại để tránh chia cho 0. Nếu job có nhiều ngắn, một group dài, cần kết hợp quan sát critical path và worker idle time.
+Within a given batch, ratios closer to 1 indicate better balance, though **no universal threshold exists**. If median duration is 0 or empty groups exist, redefine the metric to avoid division by zero. When a job has many short groups and one long group, inspect the critical path and worker idle time together.
 
-**Đừng tối ưu quá mức size skew** nếu runtime skew đã thấp và database/I/O mới là nút thắt. Khi mọi worker cùng chạm trần DB, cân bằng file đẹp hơn chưa chắc giúp job nhanh hơn.
+**Avoid over-optimizing size skew** when runtime skew is already low and database/I/O is the true bottleneck. When all workers hit a shared DB ceiling, prettier byte splits rarely speed up the job.
 
-### 13.3. Benchmark minh họa
+### 13.3. Illustrative Benchmark
 
-Giả sử job phải nhập **240 GB** dữ liệu, cùng source snapshot và infrastructure. Các số dưới đây **chỉ là ví dụ giả định**:
+Suppose a job imports **240 GB** of data using the same source snapshot and infrastructure. Numbers below are **purely hypothetical examples**:
 
-| Chiến lược | Worker | Group count | Runtime | Throughput |
+| Strategy | Workers | Group count | Runtime | Throughput |
 | --- | ---: | ---: | ---: | ---: |
-| Một reader tuần tự | 1 | 1 | 240 phút | 1,00 GB/phút |
-| Một file/partition, lệch size | 4 | 120 | 112 phút | 2,14 GB/phút |
-| LPT theo bytes | 4 | 16 | 78 phút | 3,08 GB/phút |
-| LPT theo estimated time | 4 | 16 | 71 phút | 3,38 GB/phút |
-| LPT theo estimated time | 8 | 24 | 52 phút | 4,62 GB/phút |
-| LPT theo estimated time | 16 | 48 | 55 phút | 4,36 GB/phút |
+| Single sequential reader | 1 | 1 | 240 minutes | 1.00 GB/min |
+| One file/partition, size skew | 4 | 120 | 112 minutes | 2.14 GB/min |
+| LPT by bytes | 4 | 16 | 78 minutes | 3.08 GB/min |
+| LPT by estimated time | 4 | 16 | 71 minutes | 3.38 GB/min |
+| LPT by estimated time | 8 | 24 | 52 minutes | 4.62 GB/min |
+| LPT by estimated time | 16 | 48 | 55 minutes | 4.36 GB/min |
 
-Bảng không chứng minh thuật toán nào luôn thắng: thay cả thuật toán và số group là **hai biến khác nhau**. Trong benchmark thực, đo từng biến riêng, lặp lại nhiều lượt và giữ môi trường tương đương. Có thể 16 worker chậm hơn 8 vì DB/disk/API contention.
+This table does not prove one algorithm always wins: changing both the algorithm and group count alters **two variables at once**. In real benchmarks, isolate one variable at a time, repeat runs, and keep the environment consistent. Sixteen workers can easily run slower than eight due to DB/disk/API contention.
 
-### 13.4. Quy trình đo có thể lặp lại
+### 13.4. Repeatable Measurement Process
 
-1. Chốt input manifest, kiểm tra size/record count và business totals.
-2. Chạy baseline, đo thời gian theo từng file hoặc một mẫu đại diện.
-3. Dùng cùng số worker để so sánh **theo số file**, **theo bytes**, **theo estimated processing time**.
-4. Giữ group count giống nhau giữa hai thuật toán khi muốn so sánh thuật toán.
-5. Thử 2–4–8 workers với thuật toán cố định để tìm giới hạn resource.
-6. Xem scatter plot `estimatedSize → actualDuration`; nếu tương quan thấp, thay mô hình cost.
-7. Thử lỗi giữa group, worker crash, file hỏng, missing object, restart và side effect duplicate.
-8. Chọn mức đạt SLA có headroom và RTO hợp lý, không chỉ thời gian tốt nhất một lượt.
+1. Freeze the input manifest; validate sizes, record counts, and business control totals.
+2. Run a baseline and measure per-file durations (or a representative sample).
+3. Using the same worker count, compare **by file count**, **by bytes**, and **by estimated processing time**.
+4. Hold group count constant between two algorithms when comparing algorithms.
+5. Sweep 2–4–8 workers with a fixed algorithm to locate resource ceilings.
+6. Plot `estimatedSize → actualDuration`; if correlation is weak, refine the cost model.
+7. Inject mid-group errors, worker crashes, corrupt files, missing objects, restarts, and side-effect replays.
+8. Pick the setting that meets SLA with headroom and acceptable RTO—not merely the fastest single-run time.
 
-## 14. Local vs remote partitioning khi dữ liệu lớn
+## 14. Local vs. Remote Partitioning at Large Data Scale
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Chạy worker | Trong một JVM bằng `TaskExecutorPartitionHandler` | Nhiều process/node qua transport/integration |
-| Chia nhóm | Từ frozen manifest | Cũng phải dùng frozen manifest |
-| Truy cập file local | Có thể chung mount | Không bảo đảm path manager tồn tại ở worker |
-| Cấp tài nguyên | CPU/RAM/DB của máy chủ | Thêm pods/nodes, network, broker và quota |
-| Restart | `StepExecution`/checkpoint per group | Thêm lỗi giao nhận, worker timeout và correlation |
-| Bảo mật | Filesystem ACL, JDBC least privilege | Identity cho từng worker, TLS, broker ACL, object permissions |
-| Chi phí | Ít thành phần vận hành | Có overhead transport/coordination |
+| Worker execution | Single JVM via `TaskExecutorPartitionHandler` | Multiple processes/nodes over transport/integration |
+| Grouping | From frozen manifest | Must also use frozen manifest |
+| Local file access | Can use shared mounts | Manager paths are not guaranteed on workers |
+| Resource scaling | Host CPU/RAM/DB | Adds pods/nodes, network, broker, and quotas |
+| Restart | Per-group `StepExecution`/checkpoint | Adds delivery failures, worker timeouts, and correlation |
+| Security | Filesystem ACLs, least-privilege JDBC | Per-worker identity, TLS, broker ACLs, object permissions |
+| Cost | Fewer operational components | Transport/coordination overhead |
 
-**Không dùng remote partitioning chỉ vì “dữ liệu lớn”.** Nếu bottleneck là một DB đang chạm IOPS/lock, thêm worker node có thể làm nguồn chậm hơn. Nếu local CPU/RAM đã hết nhưng nguồn hỗ trợ concurrent reads và sink đủ headroom, remote partitioning có thể đem lại lợi ích.
+**Never adopt remote partitioning simply because "data is big."** If the bottleneck is a single DB hitting IOPS/lock limits, adding worker nodes can slow the source down further. When local CPU/RAM is exhausted while the source supports concurrent reads and the sink has headroom, remote partitioning can deliver real gains.
 
-Một remote worker không được nhận credential, token hoặc signed URL có hạn ngắn qua `ExecutionContext` rồi lưu vào `JobRepository`. Nên nhận `manifestId/groupId`, tự tra thông tin và identity theo cơ chế bảo mật của hạ tầng.
+A remote worker must never receive credentials, tokens, or short-lived signed URLs via `ExecutionContext` persisted in `JobRepository`. Pass `manifestId/groupId`, and let workers resolve details and identity through platform security mechanisms.
 
-## 15. Case study: nhập 80.000 object dữ liệu
+## 15. Case Study: Importing 80,000 Data Objects
 
-Một đội dữ liệu nhập **80.000 object** mỗi đêm từ object storage. Phần lớn object nhỏ dưới 1 MB, một số vài GB; tổng dữ liệu khoảng 1,5 TB. Bản đầu mỗi object một StepExecution, pool tám worker:
+A data team ingests **80,000 objects** nightly from object storage. Most objects are under 1 MB while several reach multiple GB; total volume is ~1.5 TB. Their initial design created one `StepExecution` per object on an 8-worker pool:
 
-- Metadata tạo nhiều entries, mở/đóng object liên tục.
-- Một số object lớn chạy rất lâu trong khi phần lớn worker đã rảnh.
-- Khi operator restart, listing mới có thêm object, tên partition đánh số cũ có thể gắn file khác.
-- DB writer thỉnh thoảng timeout khiến retry tăng.
+- Metadata exploded with entries, constantly opening/closing objects.
+- A few large objects ran for a long time while most workers sat idle.
+- When operators restarted, fresh directory listings included new objects, causing numbered partition names to bind to different files.
+- Occasional DB writer timeouts drove up retries.
 
-**Thiết kế cải thiện:**
+**Improved design:**
 
-1. Ở preflight, chỉ đưa object đã upload hoàn tất vào danh sách; gắn version/generation/checksum.
-2. Thu thập `sizeBytes`, ước lượng uncompressed bytes, record count và historical processing time.
-3. Tạo manifest bất biến với `businessBatchId` và khoảng **64 groups** làm cấu hình thử nghiệm, không coi 64 là con số tối ưu cố định.
-4. Dùng LPT theo estimated processing time, nhưng giới hạn cả file count/group để tránh một group chứa quá nhiều open/close operations.
-5. Object cực lớn được tách theo row groups/record boundaries nếu reader hỗ trợ; không cắt byte tùy ý.
-6. `FrozenFileGroupPartitioner` chỉ lấy `manifestId/groupId`; mỗi worker xử lý danh sách cố định theo thứ tự đã chốt.
-7. Giới hạn pool và tổng concurrent object requests; theo dõi storage throttling, DB connections và CPU.
-8. Writer dùng business key/unique constraint để xử lý replay sau crash; output staging theo batch ID và publish sau đối soát.
-9. Tập trung đo runtime skew và 5–10 groups chạy lâu nhất; điều chỉnh cost model cho batch **tiếp theo**, không tái chia các group của batch đang restart.
-10. Benchmark 8/12/16 workers trên tập dữ liệu giống nhau rồi chọn mức đạt SLA và headroom.
+1. During preflight, include only fully uploaded objects; capture versions/generations/checksums.
+2. Collect `sizeBytes`, estimated uncompressed bytes, record counts, and historical processing rates.
+3. Build an immutable manifest keyed by `businessBatchId` with around **64 groups** as a test starting point—not treating 64 as a fixed magic number.
+4. Run LPT by estimated processing time, while capping max files per group so no group accumulates excessive open/close operations.
+5. Split giant objects along row groups/record boundaries only where supported by the reader; never slice bytes arbitrarily.
+6. `FrozenFileGroupPartitioner` passes only `manifestId/groupId`; each worker processes its fixed list in frozen order.
+7. Bound the thread pool and total concurrent object requests; monitor storage throttling, DB connections, and CPU.
+8. Writer uses business keys/unique constraints to handle crash replays; stage outputs by batch ID and publish after reconciliation.
+9. Track runtime skew and the 5–10 slowest groups; refine the cost model for **the next batch**, never regrouping an actively restarting batch.
+10. Benchmark 8/12/16 workers on identical datasets, then select the level meeting SLA with headroom.
 
-Nếu một object không còn đúng version khi worker restart, job phải fail an toàn và báo nguồn bị thay đổi; **không âm thầm lấy bản mới** để hoàn tất partition cũ.
+If an object no longer matches its pinned version when a worker restarts, fail safely and report source mutation; **never silently read a newer version** to finish an old partition.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-| Nhận định | Điều đúng cần nhớ |
+| Misconception | Accurate fact to remember |
 | --- | --- |
-| “Mỗi partition có bằng nhau số file thì tải sẽ đều.” | Một file 100 GB khác một file 1 MB. |
-| “Bằng số byte thì bằng thời gian.” | Record count, compression, API/CPU và I/O có thể khác. |
-| “LPT bảo đảm giải tối ưu mọi trường hợp.” | LPT là heuristic; cần benchmark và đo kết quả thực. |
-| “Tăng thread sẽ chia file lớn thành phần nhỏ.” | Không; file lớn cần tách ở record/block boundary hợp lệ. |
-| “`gridSize(4)` bắt buộc `Partitioner` sinh bốn groups.” | Không; custom partitioner có thể trả số groups khác. |
-| “Đọc lại list file mới nhất khi restart cho chính xác hơn.” | Có thể đổi mapping partition và làm checkpoint sai. |
-| “Group ID giữ nguyên nhưng thành viên group đổi vẫn ổn.” | Không; StepExecution cũ không còn cùng đơn vị công việc. |
-| “Object key và ETag luôn định danh immutable bytes.” | Key có thể overwrite; ETag không luôn là checksum toàn object. |
-| “`@StepScope` làm mọi bean thread-safe.” | Scope theo StepExecution; các singleton dùng chung vẫn cần an toàn. |
-| “Queue dài sẽ tăng số worker chạy.” | Queue chỉ giữ task đang chờ, không tăng concurrency. |
-| “Writer UPSERT là exactly-once end-to-end.” | API, broker và file side effects vẫn cần idempotency/reconciliation. |
-| “Chỉ cần runtime trung bình mỗi group.” | Phải xem straggler và thời điểm partition cuối hoàn thành. |
-| “Remote partitioning luôn nhanh hơn.” | Bottleneck dùng chung và transport overhead có thể làm chậm hơn. |
-| “Cân bằng lại nhóm trong lần restart là tối ưu.” | Đổi grouping có thể làm mất liên kết checkpoint và lặp/mất dữ liệu. |
+| "Equal file counts per partition mean equal load." | A 100 GB file is nothing like a 1 MB file. |
+| "Equal bytes mean equal runtime." | Record counts, compression, API/CPU, and I/O can differ drastically. |
+| "LPT guarantees the optimal solution in every case." | LPT is a heuristic; benchmark and measure actual outcomes. |
+| "Adding threads automatically splits a huge file." | No; giant files must be split on valid record/block boundaries. |
+| "`gridSize(4)` forces `Partitioner` to emit four groups." | No; custom partitioners can return a different group count. |
+| "Re-listing the latest files on restart is more accurate." | It can shift partition mappings and corrupt checkpoints. |
+| "Keeping group IDs the same while changing members is fine." | No; the old `StepExecution` no longer matches the same unit of work. |
+| "An object key and ETag always identify immutable bytes." | Keys can be overwritten; ETag is not always a full-object checksum. |
+| "`@StepScope` makes all beans thread-safe." | It scopes per `StepExecution`; shared singletons must still be thread-safe. |
+| "A longer queue increases active workers." | Queues hold waiting tasks; they do not raise concurrency. |
+| "Writer UPSERT gives end-to-end exactly-once." | API, broker, and file side effects still require idempotency/reconciliation. |
+| "Only average group runtime matters." | Watch stragglers and when the final partition completes. |
+| "Remote partitioning is always faster." | Shared bottlenecks and transport overhead can make it slower. |
+| "Rebalancing groups during a restart is optimal." | Changing groupings breaks checkpoint linkage and drops/duplicates data. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Có 12 file trong ví dụ mục 4 và bốn workers. Vì sao LPT đặt file 19 GB vào nhóm đầu tiên, rồi ưu tiên nhóm nhẹ nhất?
+**Question 1.** With 12 files in section 4 and four workers, why does LPT place the 19 GB file first and repeatedly pick the lightest group?
 
-*Gợi ý:* File lớn khó ghép về sau; gán từng file vào group có tổng size thấp nhất giúp giảm lệch tải theo heuristic.
+*Hint:* Huge items are hardest to fit later; assigning each next-largest file to the group with the smallest current sum minimizes load imbalance heuristically.
 
-**Câu 2.** Có một file 40 GB và toàn bộ dữ liệu 112 GB, bốn workers. Mốc thấp nhất về size-load của nhóm nặng nhất là bao nhiêu khi không được tách file?
+**Question 2.** One file is 40 GB out of 112 GB total across four workers. What is the lowest possible size-load of the heaviest group if the file cannot be split?
 
-*Gợi ý:* Ít nhất 40 GB vì file đó không chia được, dù trung bình toàn bộ là 28 GB.
+*Hint:* At least 40 GB, because that file is indivisible—even though the global average is 28 GB.
 
-**Câu 3.** Vì sao một source object mới xuất hiện trước restart không được tự thêm vào manifest của cùng JobInstance?
+**Question 3.** Why must a new source object arriving before a restart not be added automatically to the same `JobInstance`'s manifest?
 
-*Gợi ý:* Nó thay tập dữ liệu và có thể thay mapping/checkpoint; object mới cần batch mới hoặc chiến lược bổ sung dữ liệu được thiết kế có chủ đích.
+*Hint:* It alters the input set and can shift mappings/checkpoints; new objects require a new batch or an explicit, intentionally designed ingestion strategy.
 
-**Câu 4.** Một nhóm gồm 20 file nhỏ, một nhóm chứa một file gzip 20 GB. Hai nhóm cùng 20 GB nén có phải công việc tương đương?
+**Question 4.** One group holds 20 small files, and another holds a single 20 GB gzip file. Do both 20 GB compressed groups represent equal work?
 
-*Gợi ý:* Không; gzip có thể giải nén ra nhiều dữ liệu, số records/CPU/I/O khác nhau. Cần estimated cost theo workload.
+*Hint:* No; gzip can decompress into far more bytes, with different record counts, CPU, and I/O. Estimate cost according to workload characteristics.
 
-**Câu 5.** Khi `MultiResourceItemReader` restart, yếu tố nào quan trọng ngoài số dòng đã đọc?
+**Question 5.** When `MultiResourceItemReader` restarts, what matters besides the read line count?
 
-*Gợi ý:* Danh sách resource cố định, thứ tự ổn định, nội dung/version của từng file không đổi, trạng thái delegate và transaction/idempotency.
+*Hint:* A frozen resource list, deterministic ordering, unchanged file contents/versions, delegate state, and transaction/idempotency guarantees.
 
-**Câu 6.** Vì sao không nên tăng `queueCapacity` rất lớn nếu 100.000 partitions bị reject?
+**Question 6.** Why shouldn't you set a huge `queueCapacity` if 100,000 partitions get rejected?
 
-*Gợi ý:* Queue chỉ hoãn task và làm tăng bộ nhớ/latency; cần điều chỉnh số nhóm, dispatch bounded và downstream capacity.
+*Hint:* Queues only defer work while inflating memory and latency; tune group counts, bounded dispatch, and downstream capacity instead.
 
-## 18. Checklist đưa vào production
+## 18. Pre-Production Checklist
 
-- [ ] Định nghĩa rõ “kích thước” cần cân bằng: bytes, uncompressed bytes, records hay estimated duration.
-- [ ] Đã đo mối liên hệ size/cost với actual runtime trên dữ liệu đại diện.
-- [ ] Sử dụng chiến lược grouping deterministic, kiểm tra trùng/thiếu source IDs.
-- [ ] Manifest cố định có source identity, object version/checksum, algorithm version và group membership.
-- [ ] Không chạy lại thuật toán rebalancing cho JobInstance đã có StepExecution.
-- [ ] `ExecutionContext` chỉ giữ manifest/group references nhỏ và an toàn.
-- [ ] Worker `@StepScope` có reader/checkpoint riêng; thứ tự file ổn định qua restart.
-- [ ] Có giải pháp chia file lớn **chỉ khi** record/row-group boundary hợp lệ.
-- [ ] Có chính sách gộp file nhỏ, giới hạn số group và chi phí JobRepository.
-- [ ] Worker writer idempotent; external side effects có khóa hoặc quy trình đối soát.
-- [ ] `TaskExecutor`/dispatch bounded; có metric queue, rejection, active workers và DB/API quota.
-- [ ] Không coi `gridSize` là trần số partition cứng khi partitioner tùy biến.
-- [ ] Đã thử mất input, sửa source sau planning, crash sau commit và restart cùng manifest.
-- [ ] Có đo runtime skew, straggler duration, worker idle và SLA tổng.
-- [ ] Đã benchmark nhiều workload/worker counts và cân nhắc bottleneck hạ tầng.
-- [ ] Remote worker có quyền đúng với source/object, không phụ thuộc local path của manager.
-- [ ] Publish chỉ sau khi mọi partition cần thiết hoàn tất và dữ liệu được đối soát.
+- [ ] Clearly defined what "size" is balanced on: bytes, uncompressed bytes, records, or estimated duration.
+- [ ] Measured correlation between size/cost estimates and actual runtimes on representative data.
+- [ ] Deterministic grouping strategy verified against duplicate or missing source IDs.
+- [ ] Frozen manifest captures source identity, object version/checksum, algorithm version, and group membership.
+- [ ] Never re-runs rebalancing for a `JobInstance` that already has `StepExecution`s.
+- [ ] `ExecutionContext` stores only compact, safe manifest/group references.
+- [ ] `@StepScope` workers maintain isolated readers/checkpoints; file order stays stable across restarts.
+- [ ] Large-file splitting is enabled **only when** record/row-group boundaries are valid.
+- [ ] Small-file packing policy caps group counts and `JobRepository` overhead.
+- [ ] Worker writer is idempotent; external side effects have keys or reconciliation procedures.
+- [ ] `TaskExecutor`/dispatch bounded; metrics cover queue depth, rejections, active workers, and DB/API quotas.
+- [ ] Never treats `gridSize` as a hard partition cap when using a custom partitioner.
+- [ ] Tested missing inputs, post-planning source mutations, post-commit crashes, and restarts with the same manifest.
+- [ ] Measured runtime skew, straggler duration, worker idle time, and end-to-end SLA.
+- [ ] Benchmarked multiple workloads/worker counts while accounting for infrastructure bottlenecks.
+- [ ] Remote workers have proper source/object permissions without relying on manager-local paths.
+- [ ] Publishes only after all required partitions complete and data reconciles cleanly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, `PartitionHandler`, `gridSize` và worker `StepExecution`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local partitioning, `TaskExecutorPartitionHandler` và restart.
-- [Spring Batch API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): `gridSize` là hint cho splitter.
-- [Spring Batch API — MultiResourcePartitioner](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): một resource/partition, bỏ qua `gridSize`; khác với grouping tùy biến.
-- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và `stepExecutionContext`.
-- [Spring Batch — Flat File ItemReaders and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` và xử lý file.
-- [Spring Batch API — MultiResourceItemReader](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/item/file/MultiResourceItemReader.html): đọc nhiều resources và trạng thái restart.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, `ItemStream` và restart.
-- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html): checksum và ETag không luôn là MD5 toàn object.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, `PartitionHandler`, `gridSize`, and worker `StepExecution`s.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local partitioning, `TaskExecutorPartitionHandler`, and restarts.
+- [Spring Batch API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): `gridSize` as a hint to the splitter.
+- [Spring Batch API — MultiResourcePartitioner](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): one resource per partition, ignores `gridSize`; contrast with custom grouping.
+- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and `stepExecutionContext`.
+- [Spring Batch — Flat File ItemReaders and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` and file handling.
+- [Spring Batch API — MultiResourceItemReader](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/item/file/MultiResourceItemReader.html): reading multiple resources and restart state.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, `ItemStream`, and restarts.
+- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html): checksums and cases where ETag is not a full-object MD5.
 
-**Ghi nhớ:** chia đều theo kích thước là **bài toán lập kế hoạch công việc**, không phải chỉ tăng `gridSize` hoặc thread pool. Hãy dùng thống kê phù hợp để cân bằng, chia/gộp đúng ranh giới dữ liệu, giữ **manifest và partition identity bất biến qua restart**, rồi đo **runtime skew và bottleneck thật**. Mục tiêu là job hoàn thành đúng hạn, chính xác và có thể khôi phục, không chỉ có các cột dung lượng nhìn bằng nhau.
+**Key takeaway:** Size-balanced partitioning is a **work-planning problem**, not merely bumping `gridSize` or a thread pool. Use appropriate statistics to balance loads, split/pack along valid data boundaries, keep **manifests and partition identities immutable across restarts**, and measure **runtime skew and real bottlenecks**. The goal is a job that finishes on time, accurately, and recoverably—not just equal-looking byte columns.

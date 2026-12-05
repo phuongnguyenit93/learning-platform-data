@@ -1,50 +1,50 @@
-# Chi phí tạo link trong Spring HATEOAS
+# Link Generation Cost in Spring HATEOAS
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích những công đoạn tiêu tốn tài nguyên khi một REST API tạo hypermedia link.
-- Phân biệt chi phí tạo link với chi phí truy vấn dữ liệu và tuần tự hóa response.
-- Nhận diện các điểm gây lãng phí khi tạo link cho danh sách tài nguyên.
-- Tổ chức assembler và chiến lược tạo link để giữ response dễ bảo trì mà vẫn có hiệu năng tốt.
-- Đo đạc trước khi tối ưu và đánh giá tác động của số lượng link lên response.
+- Explain the resource-consuming stages when a REST API generates hypermedia links.
+- Distinguish link generation cost from data querying cost and response serialization cost.
+- Identify sources of waste when generating links for a collection of resources.
+- Organize assemblers and link-generation strategies to keep responses maintainable while achieving good performance.
+- Measure before optimizing and evaluate the impact of link count on the response.
 
-## 1. Vì sao cần quan tâm đến chi phí tạo link?
+## 1. Why Care About Link Generation Cost?
 
-Spring HATEOAS giúp response REST mô tả tài nguyên hiện tại và những tài nguyên hoặc hành động mà client có thể tiếp tục truy cập. Chẳng hạn, một đơn hàng có thể chứa link `self`, link đến khách hàng sở hữu đơn hàng và link đến danh sách dòng hàng. Các link này giúp client điều hướng theo hợp đồng hypermedia thay vì tự ghép URL từ quy ước nội bộ của server.
+Spring HATEOAS helps REST responses describe the current resource and the resources or actions that a client can access next. For example, an order might include a `self` link, a link to the customer who owns the order, and a link to its line items. These links help clients navigate by the hypermedia contract instead of piecing together URLs from internal server conventions.
 
-Mỗi link đều cần được xây dựng và đưa vào representation. Với một response chỉ có một tài nguyên và vài link, phần chi phí này thường nhỏ. Nhưng khi API trả về hàng trăm hoặc hàng nghìn phần tử, mỗi phần tử lại có nhiều link, tổng số thao tác tạo link, đối tượng trung gian và dữ liệu JSON có thể tăng đáng kể.
+Every link must be built and included in the representation. For a response with only one resource and a few links, this cost is usually small. However, when an API returns hundreds or thousands of items, each with multiple links, the total number of link creation operations, intermediate objects, and JSON data can grow significantly.
 
-Điều đó không có nghĩa là nên loại bỏ hypermedia. Mục tiêu là hiểu link được tạo ở đâu, chi phí phát sinh từ công đoạn nào và có cách nào tránh làm cùng một việc nhiều lần mà vẫn giữ được khả năng điều hướng của API.
+That does not mean hypermedia should be removed. The goal is to understand where links are created, which stages incur cost, and how to avoid doing the same work repeatedly while preserving the API's navigability.
 
-## 2. Các thành phần tạo nên chi phí
+## 2. Components That Make Up the Cost
 
-Quá trình tạo một link trong ứng dụng Spring HATEOAS thường bao gồm một số công đoạn sau:
+Generating a link in a Spring HATEOAS application typically involves the following stages:
 
-1. **Xác định đích đến:** ứng dụng chọn controller hoặc phương thức xử lý tương ứng với tài nguyên hay hành động.
-2. **Phân giải mapping:** Spring HATEOAS sử dụng thông tin mapping để xác định đường dẫn, biến đường dẫn và các thành phần URL liên quan.
-3. **Tạo URI:** các giá trị tham số được đưa vào URI; query parameter, context path và thông tin request có thể tham gia vào quá trình này.
-4. **Tạo đối tượng link:** quan hệ như `self`, `next`, `customer` được gắn với URI để tạo `Link`.
-5. **Đưa link vào representation:** link được thêm vào `EntityModel`, `CollectionModel`, `PagedModel` hoặc model tương ứng.
-6. **Tuần tự hóa response:** Jackson và cấu hình media type chuyển representation thành JSON, ví dụ HAL JSON.
+1. **Determining the target:** the application selects the controller or handler method corresponding to the resource or action.
+2. **Resolving the mapping:** Spring HATEOAS uses mapping metadata to determine the path, path variables, and related URL components.
+3. **Building the URI:** parameter values are substituted into the URI; query parameters, context path, and request information may participate in this process.
+4. **Creating the link object:** a relation such as `self`, `next`, or `customer` is paired with the URI to create a `Link`.
+5. **Adding the link to the representation:** the link is added to an `EntityModel`, `CollectionModel`, `PagedModel`, or an equivalent model.
+6. **Serializing the response:** Jackson and the media type configuration convert the representation into JSON, such as HAL JSON.
 
 ~~~mermaid
 flowchart TD
-    A[Entity hoặc DTO] --> B[Chọn đích đến và relation]
-    B --> C[Phân giải controller mapping]
-    C --> D[Tạo URI]
-    D --> E[Tạo Link]
-    E --> F[Thêm vào representation]
-    F --> G[Tuần tự hóa HAL JSON]
+    A[Entity or DTO] --> B[Select target and relation]
+    B --> C[Resolve controller mapping]
+    C --> D[Build URI]
+    D --> E[Create Link]
+    E --> F[Add to representation]
+    F --> G[Serialize HAL JSON]
     G --> H[HTTP response]
 ~~~
 
-Không phải mọi link đều tốn chi phí như nhau. Link có đường dẫn đơn giản thường ít công việc hơn link có nhiều tham số hoặc cần thông tin request. Việc tạo affordance để mô tả thêm phương thức HTTP, input và metadata của hành động cũng có thể cần thêm bước phân tích endpoint và tạo metadata.
+Not all links cost the same. A link with a simple path generally requires less work than one with many parameters or one that depends on request information. Creating affordances to describe additional HTTP methods, inputs, and action metadata can also require extra endpoint analysis and metadata generation steps.
 
-### 2.1. `methodOn` và phân giải phương thức
+### 2.1. `methodOn` and Method Resolution
 
-Một cách tạo link quen thuộc là dùng `methodOn` kết hợp với `linkTo`:
+A familiar way to create a link is using `methodOn` together with `linkTo`:
 
 ~~~java
 Link selfLink = linkTo(
@@ -52,30 +52,30 @@ Link selfLink = linkTo(
 ).withSelfRel();
 ~~~
 
-`methodOn` tạo một proxy để ghi nhận lời gọi phương thức controller cùng các đối số. Spring HATEOAS dùng thông tin đó để tìm mapping và xây URI tương ứng. Trong cách sử dụng thông thường này, phương thức controller không được thực thi như một request thật; vì vậy không nên hiểu đoạn mã trên là một lần gọi lại endpoint.
+`methodOn` creates a proxy to record the controller method invocation along with its arguments. Spring HATEOAS uses that information to look up the mapping and build the corresponding URI. In this normal usage, the controller method is not executed as a real request; therefore, the snippet above should not be understood as calling the endpoint again.
 
-Tuy vậy, việc tạo proxy, ghi nhận lời gọi, phân giải mapping và dựng URI vẫn có chi phí CPU và cấp phát đối tượng. Chi phí này thường không đáng kể ở quy mô nhỏ, nhưng có thể trở nên dễ thấy khi lặp lại trên một tập dữ liệu lớn.
+Even so, creating the proxy, recording the invocation, resolving the mapping, and building the URI still incur CPU and object allocation costs. This cost is usually negligible at small scale, but it can become noticeable when repeated over a large dataset.
 
-### 2.2. Số lượng link và kích thước response
+### 2.2. Link Count and Response Size
 
-Giả sử một response có `n` tài nguyên và mỗi tài nguyên tạo `k` link. Số link ở cấp tài nguyên xấp xỉ:
+Suppose a response contains `n` resources and each resource generates `k` links. The number of resource-level links is approximately:
 
 \[
 L = n \times k
 \]
 
-Nếu response còn có link điều hướng ở cấp collection hoặc page, cần cộng thêm số link đó. Khi `n = 500` và mỗi phần tử có 4 link, riêng các phần tử đã tạo ra khoảng 2.000 link.
+If the response also includes navigation links at the collection or page level, those links must be added to the total. When `n = 500` and each item has 4 links, the items alone produce around 2,000 links.
 
-Số link tăng kéo theo nhiều đối tượng cần tạo, nhiều trường cần tuần tự hóa và nhiều byte phải truyền qua mạng. Vì vậy, cần phân biệt hai tác động:
+More links mean more objects to create, more fields to serialize, and more bytes to transfer over the network. Therefore, two impacts should be distinguished:
 
-- **Chi phí trên server:** CPU và bộ nhớ dùng để tạo `Link`, representation và JSON.
-- **Chi phí truyền tải:** kích thước response tăng, có thể làm tăng thời gian truyền và lượng dữ liệu client phải phân tích.
+- **Server-side cost:** CPU and memory used to create `Link` instances, representations, and JSON.
+- **Transfer cost:** increased response size, which can increase transmission time and the amount of data the client must parse.
 
-Phân trang giúp giới hạn số tài nguyên trong một response. Đây là một cách kiểm soát quy mô response hiệu quả, đồng thời vẫn giữ các link `first`, `prev`, `self`, `next` và `last` cần thiết cho điều hướng trang.
+Pagination helps limit the number of resources in a single response. This is an effective way to control response size while still keeping the `first`, `prev`, `self`, `next`, and `last` links needed for page navigation.
 
-### 2.3. Chi phí phát sinh từ việc lấy dữ liệu
+### 2.3. Cost Arising from Data Fetching
 
-Bản thân `linkTo` không phải là thao tác truy vấn cơ sở dữ liệu. Tuy nhiên, biểu thức cung cấp đối số cho link có thể truy cập dữ liệu liên quan:
+`linkTo` itself is not a database query operation. However, the expressions providing arguments for the link may access related data:
 
 ~~~java
 Link customerLink = linkTo(
@@ -83,13 +83,13 @@ Link customerLink = linkTo(
 ).withRel("customer");
 ~~~
 
-Nếu `customer` là quan hệ lazy của ORM, việc gọi `getCustomer()` hoặc truy cập thuộc tính của nó có thể kích hoạt truy vấn. Trong vòng lặp qua nhiều đơn hàng, điều này có nguy cơ tạo ra mẫu truy vấn N+1.
+If `customer` is a lazy ORM association, calling `getCustomer()` or accessing its properties can trigger a query. In a loop over many orders, this risks causing an N+1 query pattern.
 
-Khi điều tra hiệu năng, hãy tách riêng thời gian lấy dữ liệu khỏi thời gian tạo link. Nếu mỗi link cần một truy vấn bổ sung, tối ưu `linkTo` sẽ không giải quyết được nguyên nhân chính.
+When investigating performance, separate data fetching time from link generation time. If each link triggers an additional query, optimizing `linkTo` will not solve the root cause.
 
-## 3. Tạo link cho một tài nguyên
+## 3. Generating Links for a Single Resource
 
-Giả sử API quản lý đơn hàng có endpoint đọc một đơn hàng theo ID. Controller có thể được khai báo như sau:
+Suppose an order management API has an endpoint to read a single order by ID. The controller can be declared as follows:
 
 ~~~java
 @RestController
@@ -98,14 +98,14 @@ class OrderController {
 
     @GetMapping("/{id}")
     EntityModel<Order> one(@PathVariable UUID id) {
-        // Tìm đơn hàng và trả về representation.
-        // Phần truy vấn được lược bỏ để tập trung vào cách tạo link.
+        // Find the order and return its representation.
+        // Query logic is omitted to focus on link generation.
         throw new UnsupportedOperationException("Example only");
     }
 }
 ~~~
 
-Một assembler tạo representation và link `self`:
+An assembler creates the representation and the `self` link:
 
 ~~~java
 @Component
@@ -123,9 +123,9 @@ class OrderModelAssembler
 }
 ~~~
 
-Assembler tập trung quy tắc chuyển một `Order` thành `EntityModel<Order>`. Controller có thể sử dụng cùng assembler cho endpoint chi tiết và endpoint danh sách. Khi cần thay đổi relation hoặc cách xây URI, nhóm phát triển có một vị trí rõ ràng để cập nhật.
+The assembler centralizes the rules for converting an `Order` into an `EntityModel<Order>`. The controller can use the same assembler for both detail and list endpoints. When relations or URI construction rules need to change, the development team has one clear place to update.
 
-Ví dụ trên dùng một link cho mỗi tài nguyên. Khi cần thêm link đến khách hàng, nên dùng một mã định danh đã có sẵn trong dữ liệu đơn hàng hoặc một projection phù hợp:
+The example above uses one link per resource. When adding a link to the customer, use an identifier already available in the order data or an appropriate projection:
 
 ~~~java
 @Override
@@ -142,11 +142,11 @@ public EntityModel<Order> toModel(Order order) {
 }
 ~~~
 
-Trong ví dụ này, `getCustomerId()` đại diện cho một thuộc tính ID có sẵn trên `Order`. Nếu mô hình thực tế chỉ có quan hệ ORM, hãy cân nhắc projection, truy vấn join phù hợp hoặc tải trước ID cần thiết. Không nên để assembler vô tình kích hoạt một truy vấn cho từng phần tử.
+In this example, `getCustomerId()` represents an ID property already available on `Order`. If the real model only has an ORM association, consider a projection, an appropriate join query, or preloading the required IDs. Do not let the assembler accidentally trigger a query per item.
 
-## 4. Tạo link cho collection mà không lặp công việc
+## 4. Generating Links for Collections Without Duplicating Work
 
-Một endpoint danh sách thường chuyển nhiều entity thành model. Với `RepresentationModelAssembler`, có thể tái sử dụng logic tạo model cho từng phần tử:
+A list endpoint typically converts many entities into models. With `RepresentationModelAssembler`, the per-item model creation logic can be reused:
 
 ~~~java
 @GetMapping
@@ -157,12 +157,12 @@ CollectionModel<EntityModel<Order>> all() {
 }
 ~~~
 
-Khi `toCollectionModel` được gọi, assembler chuyển từng phần tử và tạo các link tương ứng. Nếu mỗi phần tử cần một link `self` và một link `customer`, tổng số link cấp phần tử tăng tuyến tính theo số phần tử.
+When `toCollectionModel` is called, the assembler converts each item and creates the corresponding links. If each item requires a `self` link and a `customer` link, the total number of item-level links grows linearly with the number of items.
 
-Một cách triển khai kém hiệu quả là tạo cùng một link nhiều lần trong cùng quá trình xây dựng model:
+An inefficient implementation creates the same link multiple times during the same model-building process:
 
 ~~~java
-// Ví dụ minh họa cách làm dư thừa.
+// Example illustrating redundant work.
 model.add(linkTo(
     methodOn(OrderController.class).one(order.getId())
 ).withSelfRel());
@@ -172,7 +172,7 @@ model.add(linkTo(
 ).withSelfRel());
 ~~~
 
-Hai biểu thức trên cùng tạo link `self`. Ứng dụng vừa lặp lại công việc, vừa có nguy cơ đưa relation trùng vào model. Hãy tạo link một lần, giữ trong biến và tái sử dụng nếu nhiều bước trong cùng request cần đến nó:
+Both expressions above create the `self` link. The application both duplicates work and risks adding duplicate relations to the model. Create the link once, hold it in a variable, and reuse it if multiple steps within the same request need it:
 
 ~~~java
 Link self = linkTo(
@@ -180,36 +180,36 @@ Link self = linkTo(
 ).withSelfRel();
 
 model.add(self);
-// Các bước tiếp theo có thể dùng lại biến self khi cần.
+// Subsequent steps can reuse the self variable when needed.
 ~~~
 
-Việc tái sử dụng biến trong cùng một lần dựng representation giúp tránh tạo lại cùng một đối tượng link. Không nên biến điều này thành một cache toàn cục nếu URI có thể phụ thuộc vào request.
+Reusing the variable within a single representation build avoids recreating the same link object. Do not turn this into a global cache if the URI can depend on the request.
 
-## 5. Những cách tối ưu có tác dụng thực tế
+## 5. Optimizations That Have Practical Impact
 
-### 5.1. Giới hạn số tài nguyên trong mỗi response
+### 5.1. Limit the Number of Resources per Response
 
-Nếu endpoint trả về quá nhiều phần tử, hãy xem lại phân trang và kích thước page. Mỗi phần tử thường mang dữ liệu và các link riêng, vì thế giới hạn số phần tử cũng giới hạn số link cần tạo và tuần tự hóa.
+If an endpoint returns too many items, review pagination and page size. Each item usually carries its own data and links, so limiting the number of items also limits the number of links to create and serialize.
 
-Với API dùng Spring Data, có thể tích hợp `PagedResourcesAssembler` để tạo `PagedModel` từ `Page`. Cách này giúp biểu diễn thông tin trang và các link điều hướng theo mô hình phân trang của API. Hãy chọn page size dựa trên dữ liệu thực tế, kích thước response và nhu cầu của client.
+For APIs using Spring Data, you can integrate `PagedResourcesAssembler` to build a `PagedModel` from a `Page`. This represents page metadata and navigation links according to the API's pagination model. Choose the page size based on real data, response size, and client needs.
 
-### 5.2. Chỉ tạo link có ý nghĩa trong trạng thái hiện tại
+### 5.2. Only Generate Links Meaningful in the Current State
 
-Không phải tài nguyên nào cũng hỗ trợ mọi hành động. Một đơn hàng đã giao có thể không còn cho phép hủy; một đơn hàng đã hủy có thể không còn cho phép thanh toán. Chỉ thêm link hành động khi hành động đó thực sự khả dụng theo trạng thái và quyền của người dùng.
+Not every resource supports every action. A delivered order may no longer allow cancellation; a canceled order may no longer allow payment. Only add action links when those actions are genuinely available given the current state and user permissions.
 
-Điều này vừa làm response dễ hiểu hơn, vừa tránh tạo các link mà client không thể sử dụng. Quy tắc khả dụng nên được tính từ dữ liệu và chính sách nghiệp vụ đã có, tránh truy vấn riêng cho từng link.
+This makes responses easier to understand and avoids creating links the client cannot use. Availability rules should be computed from already-loaded data and business policies, avoiding separate queries per link.
 
-### 5.3. Tránh truy vấn dữ liệu trong assembler
+### 5.3. Avoid Querying Data Inside the Assembler
 
-Assembler nên tập trung chuyển đổi dữ liệu đã được chuẩn bị thành representation. Nếu assembler gọi repository hoặc truy cập quan hệ lazy cho từng entity, thời gian xử lý danh sách có thể tăng mạnh.
+An assembler should focus on converting already-prepared data into a representation. If the assembler calls a repository or accesses lazy associations for each entity, list processing time can spike sharply.
 
-Hãy đưa nhu cầu dữ liệu vào tầng truy vấn hoặc service: tải trước ID liên quan, dùng projection phù hợp hoặc gom truy vấn theo lô. Sau đó assembler chỉ đọc các giá trị cần thiết và tạo link.
+Push data requirements down to the query or service layer: preload related IDs, use appropriate projections, or batch queries. Then the assembler simply reads the needed values and generates links.
 
-### 5.4. Chọn cách xây link phù hợp với độ phức tạp của endpoint
+### 5.4. Choose a Link-Building Approach Appropriate to Endpoint Complexity
 
-`linkTo(methodOn(...))` giúp link gắn với mapping của controller, nhờ đó giảm việc lặp lại đường dẫn trong code. Đây thường là lựa chọn dễ bảo trì khi endpoint có path variable hoặc cấu trúc mapping thay đổi.
+`linkTo(methodOn(...))` keeps links tied to controller mappings, reducing path duplication in code. This is usually the most maintainable choice when endpoints have path variables or when mapping structures evolve.
 
-Với endpoint rất đơn giản, có thể xây từ mapping của controller rồi nối thêm phần đường dẫn:
+For very simple endpoints, you can build from the controller mapping and append the path segment:
 
 ~~~java
 Link self = linkTo(OrderController.class)
@@ -217,106 +217,105 @@ Link self = linkTo(OrderController.class)
     .withSelfRel();
 ~~~
 
-Cách này tránh bước ghi nhận lời gọi phương thức qua `methodOn` trong ví dụ đơn giản, nhưng cũng làm code phụ thuộc trực tiếp hơn vào cách ghép đường dẫn. Nó chỉ phù hợp khi cấu trúc URL thực sự tương ứng với mapping của controller và được kiểm thử khi mapping thay đổi.
+This approach avoids the `methodOn` method-call recording step in simple cases, but it also couples the code more tightly to manual path concatenation. It is only suitable when the URL structure truly matches the controller mapping and is tested when mappings change.
 
-Không nên thay toàn bộ `methodOn` chỉ vì giả định cách khác nhanh hơn. Hãy đo trong ứng dụng thực tế; lợi ích CPU nhỏ có thể không đáng để đổi lấy logic URL khó bảo trì.
+Do not replace all `methodOn` usages merely on the assumption that another way is faster. Measure in the real application; small CPU gains may not be worth trading for harder-to-maintain URL logic.
 
-### 5.5. Cân nhắc affordance
+### 5.5. Consider Affordances Carefully
 
-Affordance bổ sung thông tin về hành động có thể thực hiện, chẳng hạn phương thức HTTP và thông tin đầu vào. Chúng hữu ích khi client cần hiểu cách gửi yêu cầu tiếp theo từ hypermedia.
+Affordances add information about possible actions, such as HTTP methods and input metadata. They are useful when clients need to understand how to send follow-up requests from hypermedia.
 
-Metadata affordance có thể làm representation lớn hơn và tăng công việc xử lý khi tạo response. Chỉ mô tả những hành động thực sự có ích cho client. Nếu một response có hàng trăm phần tử và mỗi phần tử đều mang nhiều affordance, hãy đo riêng thời gian tạo metadata và kích thước JSON để xác định tác động.
+Affordance metadata can enlarge representations and increase processing work when building responses. Only describe actions that are genuinely useful to the client. If a response contains hundreds of items and each carries multiple affordances, measure metadata creation time and JSON size separately to determine the impact.
 
-### 5.6. Cẩn trọng với cache link và representation
+### 5.6. Be Careful with Caching Links and Representations
 
-URI tuyệt đối có thể phụ thuộc vào scheme, host, context path, cấu hình reverse proxy hoặc request hiện tại. Link cũng có thể phụ thuộc vào tenant, người dùng, quyền và trạng thái tài nguyên. Vì vậy, cache một `Link` đã tạo hoặc toàn bộ representation rồi dùng chung cho mọi request có thể trả về URI sai hoặc làm lộ hành động không phù hợp.
+Absolute URIs can depend on scheme, host, context path, reverse proxy configuration, or the current request. Links can also depend on tenant, user, permissions, and resource state. Therefore, caching a built `Link` or an entire representation and sharing it across all requests can return incorrect URIs or expose inappropriate actions.
 
-Chỉ cache representation khi có thể xác định rõ các yếu tố làm thay đổi nội dung và có chính sách cache tương ứng. Với dữ liệu công khai, ổn định, có thể cân nhắc HTTP cache và ETag. Với dữ liệu phụ thuộc người dùng hoặc request, cần phân vùng cache đúng hoặc không cache representation đó.
+Only cache representations when the factors that vary the content can be clearly identified and an appropriate cache policy is in place. For public, stable data, consider HTTP caching and ETags. For user- or request-dependent data, partition the cache properly or do not cache that representation.
 
-## 6. Đo lường trước khi tối ưu
+## 6. Measure Before Optimizing
 
-Không nên kết luận rằng tạo link là nút thắt chỉ vì API đang dùng Spring HATEOAS. Trong nhiều hệ thống, truy vấn cơ sở dữ liệu, gọi dịch vụ bên ngoài hoặc tuần tự hóa dữ liệu lớn mới là phần chiếm nhiều thời gian.
+Do not conclude that link generation is the bottleneck simply because the API uses Spring HATEOAS. In many systems, database queries, external service calls, or serializing large payloads account for most of the time.
 
-Một quy trình đo lường có thể thực hiện như sau:
+A measurement workflow can proceed as follows:
 
-1. Chọn endpoint có response lớn hoặc có độ trễ cao và ghi nhận kích thước dữ liệu đầu vào, số phần tử, số link cùng kích thước response.
-2. Đo thời gian truy vấn dữ liệu, chuyển đổi entity thành model, tạo link và tuần tự hóa nếu ứng dụng có thể tách các giai đoạn này.
-3. Dùng Java Flight Recorder hoặc profiler phù hợp để quan sát CPU, allocation và các phương thức xuất hiện nhiều trong thời gian xử lý request.
-4. Thử với các quy mô dữ liệu đại diện, chẳng hạn 1, 20, 100 và 500 phần tử, trong môi trường ổn định và có warm-up.
-5. Thay đổi một yếu tố mỗi lần, chẳng hạn giảm số link lặp, tải trước ID liên quan hoặc điều chỉnh page size; sau đó so sánh lại.
+1. Pick an endpoint with large responses or high latency and record input data size, item count, link count, and response size.
+2. Measure data query time, entity-to-model conversion time, link generation time, and serialization time if the application can separate these stages.
+3. Use Java Flight Recorder or a suitable profiler to observe CPU usage, allocations, and hot methods during request processing.
+4. Test with representative data scales, such as 1, 20, 100, and 500 items, in a stable environment with warm-up.
+5. Change one factor at a time, such as reducing duplicate links, preloading related IDs, or adjusting page size; then compare again.
 
-Các chỉ số nên theo dõi gồm:
+Metrics to track include:
 
-| Chỉ số | Điều cần tìm hiểu |
+| Metric | What to Look For |
 |---|---|
-| Thời gian xử lý p50, p95, p99 | Độ trễ điển hình và các request chậm |
-| CPU time | Tạo link có tiêu thụ đáng kể CPU không |
-| Allocation và GC | Có nhiều đối tượng tạm hoặc áp lực bộ nhớ không |
-| Số truy vấn SQL | Việc tạo model có vô tình kích hoạt truy vấn bổ sung không |
-| Số link và kích thước JSON | Response có quá nhiều metadata không |
-| Thời gian tuần tự hóa | Chi phí nằm ở tạo model hay ghi JSON |
+| Processing time p50, p95, p99 | Typical latency and slow requests |
+| CPU time | Whether link generation consumes significant CPU |
+| Allocation and GC | Whether there are many temporary objects or memory pressure |
+| SQL query count | Whether model creation accidentally triggers extra queries |
+| Link count and JSON size | Whether the response carries excessive metadata |
+| Serialization time | Whether cost lies in building models or writing JSON |
 
-Khi kiểm tra, nên dùng cùng loại dữ liệu, cùng cấu hình, cùng số request và cùng cách khởi động ứng dụng. Một phép đo đơn lẻ không đủ để kết luận; hãy chạy lặp lại và so sánh xu hướng. Nếu thời gian chủ yếu nằm ở truy vấn SQL, hãy xử lý truy vấn trước. Nếu CPU và allocation tập trung ở giai đoạn tạo representation, lúc đó mới xem xét tối ưu link.
+When testing, use the same type of data, the same configuration, the same request count, and the same application startup conditions. A single measurement is not enough to draw conclusions; run repeatedly and compare trends. If time is spent primarily on SQL queries, fix the queries first. If CPU and allocations concentrate in representation creation, then consider optimizing link generation.
 
-## 7. Ví dụ phân tích một response danh sách
+## 7. Example Analysis of a List Response
 
-Giả sử endpoint trả về 100 đơn hàng. Mỗi đơn hàng có:
+Suppose an endpoint returns 100 orders. Each order has:
 
-- Một link `self` đến chi tiết đơn hàng.
-- Một link `customer` đến khách hàng.
-- Một link `invoice` nếu hóa đơn đã được phát hành.
-- Một link `cancel` nếu trạng thái hiện tại cho phép hủy.
+- A `self` link to the order details.
+- A `customer` link to the customer.
+- An `invoice` link if the invoice has been issued.
+- A `cancel` link if the current state allows cancellation.
 
-Số link không cố định ở mức 400 vì hai link cuối phụ thuộc trạng thái. Nếu trung bình mỗi đơn hàng có 3 link, response tạo khoảng 300 link cấp phần tử, cộng với các link điều hướng collection hoặc page.
+The link count is not fixed at 400 because the last two links depend on state. If each order has an average of 3 links, the response generates about 300 item-level links, plus collection or page navigation links.
 
-Khi API chậm, hãy lần lượt kiểm tra:
+When the API is slow, check in order:
 
-- `customerId` và các dữ liệu liên quan đã được tải theo lô chưa?
-- Điều kiện hiển thị `invoice` và `cancel` có gọi repository riêng cho từng đơn hàng không?
-- Có link nào đang được tạo lặp cho cùng tài nguyên và relation không?
-- Page size có lớn hơn nhu cầu sử dụng thực tế không?
-- JSON tăng kích thước do link hay do nội dung entity được embed?
+- Have `customerId` and related data been batch-loaded?
+- Do the visibility checks for `invoice` and `cancel` call a separate repository query for each order?
+- Is any link being generated redundantly for the same resource and relation?
+- Is the page size larger than what clients actually need?
+- Is the JSON growing because of links or because of embedded entity payloads?
 
-Nếu phát hiện việc lấy trạng thái hóa đơn đang tạo một truy vấn cho mỗi đơn hàng, thay đổi truy vấn service để tải trạng thái theo lô thường có tác dụng lớn hơn việc thay cú pháp `methodOn`. Nếu dữ liệu đã được tải hiệu quả nhưng profiler cho thấy thời gian CPU tập trung ở việc tạo hàng nghìn link, hãy thử giảm link dư thừa hoặc giảm số phần tử mỗi response rồi đo lại.
+If fetching invoice status is found to issue one query per order, changing the service query to batch-load statuses usually has a much larger impact than changing `methodOn` syntax. If data is already loaded efficiently yet the profiler shows CPU time concentrated in generating thousands of links, try removing redundant links or reducing the number of items per response and measure again.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| `methodOn` gọi endpoint thật để lấy URL | `methodOn` ghi nhận lời gọi trên proxy; Spring HATEOAS dùng thông tin đó để phân giải mapping và tạo link. |
-| Tạo link luôn là phần chậm nhất của response | Truy vấn dữ liệu, dịch vụ bên ngoài và tuần tự hóa có thể tốn nhiều thời gian hơn. Cần profiler để xác định. |
-| Mỗi lần thêm một link chỉ ảnh hưởng một chút | Với collection lớn, số link và kích thước JSON tăng theo số phần tử. |
-| Có thể cache mọi link để tăng tốc | URI và hành động có thể phụ thuộc request, người dùng, quyền hoặc trạng thái tài nguyên. |
-| Bỏ link sẽ luôn làm API nhanh hơn | Bỏ link có thể làm giảm khả năng điều hướng và tăng việc client phải tự suy luận URL hoặc gọi thêm endpoint. |
+| `methodOn` calls the real endpoint to get the URL | `methodOn` records the invocation on a proxy; Spring HATEOAS uses that information to resolve the mapping and build the link. |
+| Link generation is always the slowest part of a response | Data queries, external services, and serialization can take more time. Use a profiler to verify. |
+| Adding one more link only has a tiny effect | For large collections, link count and JSON size scale with the number of items. |
+| Every link can be cached for speed | URIs and actions may depend on the request, user, permissions, or resource state. |
+| Removing links always makes the API faster | Removing links can reduce navigability and force clients to infer URLs or make extra endpoint calls. |
 
-## 9. Checklist khi thiết kế response có nhiều link
+## 9. Checklist When Designing Responses with Many Links
 
-- [ ] Mỗi link thể hiện một quan hệ hoặc hành động có ích cho client.
-- [ ] Link không bị tạo lặp trong cùng một representation.
-- [ ] Assembler không phát sinh truy vấn dữ liệu ngoài dự kiến.
-- [ ] Các ID cần cho URI đã được tải hiệu quả.
-- [ ] Collection lớn có phân trang và page size hợp lý.
-- [ ] Link hành động phản ánh đúng trạng thái và quyền hiện tại.
-- [ ] Affordance được thêm khi client thực sự cần metadata hành động.
-- [ ] Cache tôn trọng host, context path, tenant, người dùng và quyền.
-- [ ] Hiệu năng được đo bằng dữ liệu đại diện trước và sau khi thay đổi.
+- [ ] Every link represents a relation or action useful to the client.
+- [ ] Links are not generated redundantly within the same representation.
+- [ ] Assemblers do not trigger unexpected data queries.
+- [ ] IDs needed for URIs are loaded efficiently.
+- [ ] Large collections are paginated with a reasonable page size.
+- [ ] Action links accurately reflect current state and permissions.
+- [ ] Affordances are added when clients genuinely need action metadata.
+- [ ] Caching respects host, context path, tenant, user, and permissions.
+- [ ] Performance is measured with representative data before and after changes.
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-Một endpoint trả về 200 đơn hàng. Mỗi đơn hàng có link `self`, `customer`, `invoice` và `cancel`. API có độ trễ tăng mạnh khi số đơn hàng tăng từ 20 lên 200.
+An endpoint returns 200 orders. Each order has `self`, `customer`, `invoice`, and `cancel` links. The API latency increases sharply when the order count grows from 20 to 200.
 
-Hãy đề xuất cách điều tra và tối ưu theo thứ tự. Trong câu trả lời, cần phân biệt:
+Propose an investigation and optimization plan in order. In your answer, distinguish:
 
-1. Chi phí tạo URI và đối tượng `Link`.
-2. Truy vấn dữ liệu phát sinh khi assembler đọc quan hệ liên kết.
-3. Chi phí tuần tự hóa và truyền response có nhiều link.
-4. Tác động của phân trang và điều kiện hiển thị link theo trạng thái đơn hàng.
+1. The cost of building URIs and `Link` objects.
+2. Data queries triggered when the assembler reads linked associations.
+3. The cost of serializing and transferring a response with many links.
+4. The impact of pagination and conditional link visibility based on order state.
 
-Một hướng giải quyết tốt cần chỉ ra phép đo nào sẽ xác nhận nguyên nhân trước khi thay đổi code. Không nên bỏ link `self` hoặc các link điều hướng cần thiết chỉ để làm response nhỏ hơn; hãy xác định link dư thừa, truy vấn lặp hoặc số phần tử vượt nhu cầu thực tế.
+A good solution should specify which measurements will confirm the root cause before changing code. Do not remove `self` or essential navigation links just to shrink the response; identify redundant links, repeated queries, or item counts exceeding practical needs.
 
-## Kết luận
+## Conclusion
 
-Chi phí tạo link trong Spring HATEOAS đến từ việc phân giải mapping, dựng URI, tạo đối tượng link, xây representation và tuần tự hóa dữ liệu. Với response nhỏ, chi phí này thường không đáng kể; với collection lớn, số link và kích thước JSON có thể tăng nhanh.
+Link generation cost in Spring HATEOAS comes from resolving mappings, building URIs, creating link objects, assembling representations, and serializing data. For small responses, this cost is usually negligible; for large collections, link counts and JSON size can grow rapidly.
 
-Hãy dùng assembler để tập trung quy tắc tạo representation, tránh truy vấn dữ liệu trong vòng lặp, chỉ tạo link có ý nghĩa, phân trang collection và đo riêng từng giai đoạn. Khi có số liệu, bạn mới có thể chọn giữa tối ưu truy vấn, giảm số link dư thừa, điều chỉnh page size hoặc thay đổi cách xây URI mà vẫn giữ được hợp đồng hypermedia rõ ràng.
-
+Use assemblers to centralize representation rules, avoid querying data in loops, generate only meaningful links, paginate collections, and measure each stage separately. Only with real numbers can you choose effectively between optimizing queries, reducing redundant links, adjusting page size, or changing URI construction while maintaining a clear hypermedia contract.

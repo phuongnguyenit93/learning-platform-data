@@ -1,23 +1,23 @@
-# logout với URL, HTTP method và CSRF đúng cấu hình
+# Logout with Properly Configured URL, HTTP Method, and CSRF
 
-## 1. Đăng xuất là một request được bảo vệ
+## 1. Logout Is a Protected Request
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, kiểm thử logout cần xác nhận đúng request mới thực hiện việc kết thúc phiên đăng nhập. Một request sai URL, sai HTTP method hoặc thiếu CSRF token không được vô tình đăng xuất người dùng.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, logout testing must confirm that only the proper request ends the login session. A request with the wrong URL, wrong HTTP method, or missing CSRF token must never inadvertently log a user out.
 
-Với ứng dụng Servlet dùng form login, Spring Security cung cấp **LogoutFilter** để nhận diện request logout, gọi các handler xóa trạng thái bảo mật và chuyển tiếp đến trang hoặc handler thông báo thành công. Request logout phải khớp với **URL và HTTP method** đã cấu hình. Khi CSRF được bật (mặc định), logout tiêu chuẩn dùng **POST** và cần token hợp lệ.
+For Servlet applications using form login, Spring Security provides **LogoutFilter** to match logout requests, invoke handlers that clear security state, and forward to a success page or handler. The logout request must match both the configured **URL and HTTP method**. When CSRF is enabled (default), standard logout uses **POST** and requires a valid token.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu URL và HTTP method mặc định của logout trong Spring Security.
-- Phân biệt trang xác nhận logout qua GET với request thực sự thực hiện logout qua POST.
-- Cấu hình URL logout, success URL và xóa cookie.
-- Kiểm thử POST logout hợp lệ, thiếu CSRF, sai method và sai URL bằng MockMvc.
-- Xác minh session bị vô hiệu hóa và request tiếp theo cần đăng nhập lại.
-- Phân biệt logout dựa trên HTTP session với việc thu hồi bearer token trong API stateless.
+- Understand Spring Security's default logout URL and HTTP method.
+- Distinguish a GET logout confirmation page from a POST request that actually executes logout.
+- Configure the logout URL, success URL, and cookie deletion.
+- Test valid POST logout, missing CSRF, wrong method, and wrong URL using MockMvc.
+- Verify that the session is invalidated and subsequent requests must log in again.
+- Distinguish HTTP session-based logout from bearer token revocation in stateless APIs.
 
-## 2. LogoutFilter khớp URL và HTTP method
+## 2. LogoutFilter Matches URL and HTTP Method
 
-Trong cấu hình form login mặc định, Spring Security sử dụng đường dẫn **/logout** cho logout. Khi CSRF protection được bật, request thực hiện logout mặc định là:
+In the default form login configuration, Spring Security uses the path **/logout** for logout. When CSRF protection is enabled, the default request to perform logout is:
 
 ~~~http
 POST /logout
@@ -26,27 +26,27 @@ Content-Type: application/x-www-form-urlencoded
 _csrf=<valid-token>
 ~~~
 
-**GET /logout không phải request thực hiện logout** trong cấu hình mặc định có CSRF. Nếu trang logout mặc định được bật, GET /logout có thể hiển thị trang xác nhận chứa form gửi POST và CSRF token. Khi dùng trang logout tùy chỉnh hoặc không bật trang mặc định, phản hồi GET có thể khác; điều quan trọng là GET không khớp với matcher POST của LogoutFilter.
+**GET /logout does not perform logout** in the default configuration with CSRF enabled. If the default logout page is enabled, GET /logout may display a confirmation page containing a form that submits POST with a CSRF token. When using a custom logout page or disabling the default page, the GET response may differ; the key point is that GET does not match LogoutFilter's POST matcher.
 
 ~~~mermaid
 flowchart TD
-    A["Request đến ứng dụng"] --> B{"URL có khớp /logout?"}
-    B -->|Không| C["Tiếp tục filter chain bình thường"]
-    B -->|Có| D{"HTTP method là POST?"}
-    D -->|Không| E["Không thực hiện logout"]
-    D -->|Có| F{"CSRF token hợp lệ?"}
-    F -->|Không| G["403 Forbidden"]
-    F -->|Có| H["LogoutFilter gọi LogoutHandler"]
-    H --> I["Xóa Authentication / invalidate session"]
+    A["Request arrives at application"] --> B{"Does URL match /logout?"}
+    B -->|No| C["Continue filter chain normally"]
+    B -->|Yes| D{"Is HTTP method POST?"}
+    D -->|No| E["Do not perform logout"]
+    D -->|Yes| F{"Valid CSRF token?"}
+    F -->|No| G["403 Forbidden"]
+    F -->|Yes| H["LogoutFilter invokes LogoutHandler"]
+    H --> I["Clear Authentication / invalidate session"]
     I --> J["LogoutSuccessHandler"]
-    J --> K["Redirect hoặc response thành công"]
+    J --> K["Redirect or success response"]
 ~~~
 
-Nếu CSRF bị tắt, matcher logout mặc định có thể chấp nhận các HTTP method khác nhau. Điều đó không có nghĩa nên dùng GET để logout. GET được kỳ vọng là thao tác an toàn, không làm thay đổi trạng thái server; để tránh logout ngoài ý muốn do link, crawler hoặc prefetch, hãy giữ logout bằng POST có CSRF cho ứng dụng trình duyệt dùng session.
+If CSRF is disabled, the default logout matcher can accept different HTTP methods. That does not mean you should use GET for logout. GET is expected to be a safe operation that does not mutate server state; to prevent unintended logouts caused by links, crawlers, or prefetching, keep logout on POST with CSRF for session-based browser applications.
 
-## 3. Cấu hình logout trong ứng dụng Servlet
+## 3. Configuring Logout in a Servlet Application
 
-Ví dụ sử dụng **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, form login và session. Ứng dụng có người dùng alice và endpoint profile cần xác thực.
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, form login, and sessions. The application has user alice and a profile endpoint requiring authentication.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -104,7 +104,7 @@ class SecurityConfig {
 }
 ~~~
 
-Endpoint minh họa:
+Sample endpoint:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -121,21 +121,21 @@ class ProfileController {
 }
 ~~~
 
-Trong cấu hình trên:
+In the configuration above:
 
-- **logoutUrl("/logout")** xác định đường dẫn logout. Khi CSRF đang bật, request mặc định phải là POST.
-- **logoutSuccessUrl("/login?logout")** chuyển hướng sau khi logout thành công. URL đích nên được phép truy cập công khai.
-- **invalidateHttpSession(true)** yêu cầu vô hiệu hóa HTTP session hiện tại.
-- **clearAuthentication(true)** xóa Authentication khỏi SecurityContext.
-- **deleteCookies("JSESSIONID")** yêu cầu response xóa cookie session phía client bằng cookie cùng tên.
+- **logoutUrl("/logout")** sets the logout path. When CSRF is enabled, the request must be POST by default.
+- **logoutSuccessUrl("/login?logout")** redirects after a successful logout. The target URL should be publicly accessible.
+- **invalidateHttpSession(true)** requests invalidating the current HTTP session.
+- **clearAuthentication(true)** removes Authentication from the SecurityContext.
+- **deleteCookies("JSESSIONID")** instructs the response to expire the client-side session cookie by the same name.
 
-Các hành vi invalidate session và clear Authentication cũng là mặc định của cấu hình logout tiêu chuẩn; khai báo tường minh trong ví dụ giúp người đọc thấy rõ ý định và làm cho chính sách dễ rà soát. Xóa cookie ở trình duyệt là bước riêng: **cookie bị xóa không tự thay thế việc vô hiệu hóa session phía server**, và vô hiệu hóa session phía server cũng không tự bảo đảm mọi cookie liên quan được xóa khỏi client.
+Invalidating the session and clearing Authentication are also the defaults of standard logout configuration; declaring them explicitly in the example clarifies intent and makes the policy easier to review. Deleting the cookie in the browser is a separate step: **clearing the cookie does not replace server-side session invalidation**, and invalidating the server-side session does not guarantee all related cookies are removed from the client.
 
-Nếu ứng dụng dùng tên cookie session tùy chỉnh, hãy xóa đúng tên cookie đã cấu hình. Nếu có nhiều cookie hoặc nhiều cơ chế xác thực, cần xác định rõ cookie/token nào thuộc phiên cần kết thúc.
+If the application uses a custom session cookie name, delete that exact configured cookie name. If there are multiple cookies or multiple authentication mechanisms, explicitly identify which cookies/tokens belong to the session being ended.
 
-## 4. Đổi URL logout hoặc định nghĩa matcher riêng
+## 4. Changing the Logout URL or Defining a Custom Matcher
 
-Nếu ứng dụng muốn dùng **/signout**, hãy thay logout URL:
+If the application wants to use **/signout**, change the logout URL:
 
 ~~~java
 .logout(logout -> logout
@@ -144,9 +144,9 @@ Nếu ứng dụng muốn dùng **/signout**, hãy thay logout URL:
 )
 ~~~
 
-Với CSRF protection đang bật, Spring Security tiếp tục yêu cầu POST cho URL logout mới. Request **POST /logout** cũ không còn là URL logout được cấu hình; request **POST /signout** mới thực hiện logout.
+With CSRF protection enabled, Spring Security continues to require POST for the new logout URL. The old **POST /logout** request is no longer the configured logout URL; **POST /signout** now performs logout.
 
-Nếu cần kiểm soát rõ cả path lẫn method, có thể đặt matcher tường minh:
+If you need explicit control over both path and method, set an explicit matcher:
 
 ~~~java
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
@@ -159,13 +159,13 @@ import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 )
 ~~~
 
-Matcher trên chỉ khớp **POST /signout**. Hãy giữ CSRF protection và gửi token hợp lệ cho request này. Với ứng dụng đang dùng phiên bản Spring Security mới hơn, hãy kiểm tra API matcher phù hợp với phiên bản của dự án; mục tiêu vẫn là giới hạn chính xác path và HTTP method.
+The matcher above matches only **POST /signout**. Keep CSRF protection enabled and send a valid token for this request. For applications on newer Spring Security versions, check the matcher API appropriate to your project's version; the goal remains restricting both path and HTTP method accurately.
 
-Không nên cấu hình logout bằng GET chỉ để tiện đặt một liên kết. Nếu người dùng nhấn một đường dẫn GET, trình duyệt, crawler hoặc cơ chế prefetch có thể kích hoạt thao tác thay đổi trạng thái ngoài ý muốn. Với ứng dụng dùng cookie session, hãy dùng form POST có CSRF token.
+Do not configure logout on GET just for the convenience of placing a link. If a user clicks a GET link, browsers, crawlers, or prefetch mechanisms can trigger state changes unexpectedly. For applications using cookie sessions, use a POST form with a CSRF token.
 
-## 5. Kiểm thử logout bằng MockMvc
+## 5. Testing Logout with MockMvc
 
-Bộ kiểm thử dưới đây xác minh request logout thực sự đi qua filter chain. Test đăng nhập alice trước, lấy session từ request login, rồi gửi request logout bằng chính session đó.
+The test suite below verifies that the logout request actually goes through the filter chain. The test logs in as alice first, captures the session from the login request, and then sends the logout request using that exact session.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -248,8 +248,8 @@ class LogoutRequestTest {
     void getLogoutDoesNotPerformLogout() throws Exception {
         MockHttpSession session = loginAsAlice();
 
-        // GET có thể hiển thị trang xác nhận hoặc response theo cấu hình.
-        // Kiểm tra hành vi bảo mật thay vì phụ thuộc nội dung trang.
+        // GET may render a confirmation page or another response per config.
+        // Verify security behavior rather than depending on page content.
         mockMvc.perform(get("/logout").session(session));
 
         assertThat(session.isInvalid()).isFalse();
@@ -261,31 +261,31 @@ class LogoutRequestTest {
 }
 ~~~
 
-### 5.1. Kiểm tra logout thành công
+### 5.1. Verifying Successful Logout
 
-Ca test **postLogoutWithValidCsrfInvalidatesSession** kiểm tra ba kết quả:
+The **postLogoutWithValidCsrfInvalidatesSession** test checks three outcomes:
 
-1. POST /logout có session đã đăng nhập và CSRF token hợp lệ.
-2. Response redirect tới /login?logout theo cấu hình.
-3. Session cũ bị invalid và request tiếp theo không có session xác thực sẽ phải đăng nhập lại.
+1. POST /logout carries the logged-in session and a valid CSRF token.
+2. The response redirects to /login?logout as configured.
+3. The old session is invalidated and a subsequent request without an authenticated session must log in again.
 
-Đây là bằng chứng cho cả URL, method, CSRF và hành vi kết thúc session. Nếu ứng dụng dùng LogoutSuccessHandler tùy chỉnh, hãy thay assertion redirect bằng status/header/body mà handler thực tế trả về.
+This provides evidence for the URL, method, CSRF, and session termination behavior. If the application uses a custom LogoutSuccessHandler, replace the redirect assertion with the status/headers/body that the actual handler returns.
 
-### 5.2. Thiếu CSRF token phải bị từ chối
+### 5.2. Missing CSRF Token Must Be Rejected
 
-Ca **postLogoutWithoutCsrfIsRejectedAndKeepsLogin** gửi POST logout mà không có token. Với CSRF bật, request bị chặn với **403 Forbidden** trước khi LogoutFilter hoàn tất thao tác. Session vẫn hợp lệ và người dùng vẫn truy cập được profile.
+The **postLogoutWithoutCsrfIsRejectedAndKeepsLogin** test sends POST logout without a token. With CSRF enabled, the request is blocked with **403 Forbidden** before LogoutFilter completes the operation. The session remains valid and the user can still access the profile.
 
-Điều này rất quan trọng: một request logout bị từ chối không được vô tình xóa phiên đăng nhập. Nếu test thấy session đã invalid dù request thiếu token, cần kiểm tra cấu hình filter chain, CSRF matcher và các logout handler tùy chỉnh.
+This is critical: a rejected logout request must not accidentally wipe out the login session. If a test finds the session invalidated despite a missing token, check the filter chain configuration, CSRF matcher, and custom logout handlers.
 
-### 5.3. GET /logout không được làm thay đổi trạng thái
+### 5.3. GET /logout Must Not Mutate State
 
-Ca **getLogoutDoesNotPerformLogout** không cố định status của GET vì kết quả phụ thuộc việc ứng dụng có trang xác nhận logout mặc định hay không. Test chỉ xác minh session vẫn hợp lệ và người dùng vẫn đọc được profile sau GET.
+The **getLogoutDoesNotPerformLogout** test does not hardcode a GET status because the outcome depends on whether the application includes the default logout confirmation page. The test only verifies that the session remains valid and the user can still read the profile after GET.
 
-Nếu ứng dụng tự cấu hình matcher để GET cũng thực hiện logout, test này sẽ phát hiện hành vi đó. Với ứng dụng dùng session và trình duyệt, nên giữ thao tác logout ở POST có CSRF.
+If the application configures a custom matcher so that GET also executes logout, this test will catch that behavior. For browser applications using sessions, keep logout on POST with CSRF.
 
-## 6. Kiểm thử URL tùy chỉnh và method sai
+## 6. Testing Custom URLs and Wrong Methods
 
-Giả sử cấu hình logout đã đổi sang **/signout**. Một test riêng cần xác minh URL cũ không thực hiện logout, còn URL mới với POST và CSRF thì có.
+Suppose the logout configuration has changed to **/signout**. A dedicated test must verify that the old URL does not perform logout, while the new URL with POST and CSRF does.
 
 ~~~java
 @Test
@@ -316,25 +316,25 @@ void configuredLogoutUrlWithPostAndCsrfLogsOut() throws Exception {
 }
 ~~~
 
-Hai test trên thuộc **context test có cấu hình .logoutUrl("/signout")**; không chạy chúng với cấu hình mặc định /logout. Để kiểm thử đúng matcher, bảo đảm application context test thực sự nạp cấu hình custom và filter chain đang bật.
+These two tests belong to a **test context configured with .logoutUrl("/signout")**; do not run them against the default /logout configuration. To test the matcher properly, ensure the test application context actually loads the custom configuration and the filter chain is active.
 
-Nếu dùng matcher tường minh **AntPathRequestMatcher("/signout", "POST")**, test nên có thêm request GET /signout và xác minh session không bị invalid. Tương tự, nếu đổi sang path khác, cần kiểm tra cả path cũ và path mới để tránh cấu hình trùng hoặc matcher rộng ngoài ý muốn.
+If using an explicit **AntPathRequestMatcher("/signout", "POST")**, the test should also send GET /signout and verify that the session is not invalidated. Likewise, when switching to another path, check both the old path and the new path to avoid duplicate rules or overly broad matchers.
 
-## 7. Logout handler và LogoutSuccessHandler
+## 7. Logout Handlers and LogoutSuccessHandler
 
-Khi LogoutFilter nhận request khớp matcher, nó gọi các **LogoutHandler** rồi mới gọi **LogoutSuccessHandler**.
+When LogoutFilter receives a request matching its matcher, it invokes the **LogoutHandler** instances and then invokes the **LogoutSuccessHandler**.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **SecurityContextLogoutHandler** | Xóa Authentication, dọn SecurityContext và invalidate session theo cấu hình |
-| **CookieClearingLogoutHandler** | Gửi response cookie hết hạn để client xóa cookie được chỉ định |
-| **LogoutSuccessHandler** | Tạo response sau logout, thường redirect hoặc trả status cho API |
+| **SecurityContextLogoutHandler** | Clears Authentication, cleans up SecurityContext, and invalidates the session per configuration |
+| **CookieClearingLogoutHandler** | Sends expired cookies in the response so the client deletes the specified cookies |
+| **LogoutSuccessHandler** | Produces the post-logout response, typically a redirect or an API status code |
 
-Cấu hình **invalidateHttpSession(true)**, **clearAuthentication(true)** và **deleteCookies("JSESSIONID")** minh họa ba mục tiêu khác nhau: hủy session phía server, xóa danh tính trong ngữ cảnh bảo mật và yêu cầu client xóa cookie. Không nên coi một trong ba hành động là thay thế hoàn toàn hai hành động còn lại.
+Configuring **invalidateHttpSession(true)**, **clearAuthentication(true)**, and **deleteCookies("JSESSIONID")** illustrates three distinct goals: destroying the server-side session, clearing the identity in the security context, and instructing the client to remove the cookie. None of the three actions should be treated as a complete substitute for the other two.
 
-### API muốn trả 204 No Content sau logout
+### APIs Returning 204 No Content After Logout
 
-Với API có session, có thể cấu hình LogoutSuccessHandler để trả status thay vì redirect:
+For session-based APIs, you can configure LogoutSuccessHandler to return a status code instead of redirecting:
 
 ~~~java
 import jakarta.servlet.http.HttpServletResponse;
@@ -347,7 +347,7 @@ import jakarta.servlet.http.HttpServletResponse;
 )
 ~~~
 
-Nếu CSRF đang bật, request POST /api/logout vẫn cần token. Test tương ứng:
+If CSRF is enabled, the POST /api/logout request still needs a token. Corresponding test:
 
 ~~~java
 mockMvc.perform(post("/api/logout")
@@ -356,28 +356,28 @@ mockMvc.perform(post("/api/logout")
     .andExpect(status().isNoContent());
 ~~~
 
-Nếu API stateless dùng JWT bearer token, logout session phía server không tự thu hồi một JWT tự chứa đã phát hành. Muốn vô hiệu hóa token trước thời hạn cần thiết kế như token revocation/denylist, introspection hoặc token ngắn hạn và cơ chế refresh phù hợp. Việc xóa cookie trên client cũng không làm chữ ký hoặc thời hạn JWT thay đổi.
+If a stateless API uses JWT bearer tokens, server-side session logout does not automatically revoke an already-issued self-contained JWT. Invalidating a token before expiration requires designs such as token revocation/denylists, introspection, or short-lived tokens with an appropriate refresh mechanism. Clearing cookies on the client also does not alter a JWT's signature or expiration.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| POST /logout trả 403 | Thiếu CSRF token hoặc token không khớp | Dùng **.with(csrf())**, kiểm tra CSRF repository và matcher |
-| GET /logout không đăng xuất | Đúng với matcher POST mặc định khi CSRF bật | Kiểm tra session vẫn truy cập được tài nguyên bảo vệ |
-| POST /logout trả 404 hoặc không xử lý | Sai URL hoặc filter chain không chứa logout matcher mong muốn | Kiểm tra **logoutUrl**, **logoutRequestMatcher** và chain được chọn |
-| Logout thành công nhưng test vẫn thấy response redirect khác | LogoutSuccessHandler hoặc success URL tùy chỉnh | Kiểm tra handler thực tế và assertion response |
-| Session không invalid sau logout | Đã tắt **invalidateHttpSession**, custom handler không invalidate hoặc test dùng session khác | Lấy đúng session từ login request và kiểm tra logout handlers |
-| Cookie vẫn còn sau logout | Chưa cấu hình deleteCookies hoặc tên/path/domain cookie không khớp | Kiểm tra Set-Cookie trong response và cấu hình cookie |
-| Logout bằng session nhưng JWT vẫn dùng được | JWT stateless không bị session logout thu hồi | Dùng cơ chế revocation/introspection nếu yêu cầu |
-| GET link logout làm người dùng thoát ngoài ý muốn | Matcher tùy chỉnh chấp nhận GET hoặc CSRF bị tắt | Giới hạn matcher ở POST và giữ CSRF cho browser session |
+| POST /logout returns 403 | Missing CSRF token or token mismatch | Use **.with(csrf())**, check CSRF repository and matcher |
+| GET /logout does not log out | Expected with the default POST matcher when CSRF is enabled | Verify the session can still access protected resources |
+| POST /logout returns 404 or is ignored | Wrong URL or filter chain lacks the expected logout matcher | Check **logoutUrl**, **logoutRequestMatcher**, and selected chain |
+| Logout succeeds but test sees a different redirect | Custom LogoutSuccessHandler or success URL | Inspect actual handler and response assertions |
+| Session is not invalid after logout | **invalidateHttpSession** disabled, custom handler skips invalidation, or test checks wrong session | Retrieve the session from the login request and check logout handlers |
+| Cookie still remains after logout | Missing deleteCookies or cookie name/path/domain mismatch | Inspect Set-Cookie in the response and cookie settings |
+| Session logout succeeds but JWT still works | Stateless JWTs are not revoked by session logout | Use revocation/introspection mechanisms if required |
+| GET logout link logs users out unexpectedly | Custom matcher accepts GET or CSRF is disabled | Restrict matcher to POST and keep CSRF for browser sessions |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-1. Chạy ba test mặc định ở mục 5. Xác nhận POST có CSRF logout thành công, POST thiếu token bị 403 và GET không kết thúc phiên.
-2. Đổi URL thành /signout, chạy test path cũ/path mới và kiểm tra chỉ endpoint mới thực hiện logout.
-3. Thay logoutSuccessUrl bằng LogoutSuccessHandler trả 204; sửa assertion để kiểm tra response API.
-4. Bỏ deleteCookies("JSESSIONID"), so sánh header Set-Cookie trong response logout. Giải thích vì sao cookie client và session server là hai trạng thái khác nhau.
-5. Tắt CSRF trong một profile test riêng, quan sát matcher mặc định thay đổi ra sao; không dùng kết quả đó để mặc định thiết kế logout cho trình duyệt.
-6. Với API JWT stateless, xác minh logout session không thu hồi JWT và đề xuất cơ chế thu hồi token nếu sản phẩm cần.
+1. Run the three default tests in section 5. Confirm that POST with CSRF logs out successfully, POST without a token returns 403, and GET does not end the session.
+2. Change the URL to /signout, run tests for both the old path and new path, and verify only the new endpoint performs logout.
+3. Replace logoutSuccessUrl with a LogoutSuccessHandler returning 204; update assertions to check the API response.
+4. Remove deleteCookies("JSESSIONID") and compare the Set-Cookie header in the logout response. Explain why the client cookie and server session are two separate states.
+5. Disable CSRF in a separate test profile and observe how the default matcher behavior changes; do not use that outcome as a default browser logout design.
+6. For a stateless JWT API, verify that session logout does not revoke a JWT and propose a token revocation mechanism if required by the product.
 
-Một bài kiểm thử logout đầy đủ phải chứng minh **đúng URL, đúng HTTP method, CSRF hợp lệ và session được kết thúc**. Các ca sai method, sai URL hoặc thiếu token giúp bảo đảm người dùng chỉ bị đăng xuất khi gửi đúng request mà ứng dụng đã chủ động cấu hình.
+A complete logout test must prove **the right URL, the right HTTP method, a valid CSRF token, and session termination**. Wrong-method, wrong-URL, and missing-token cases ensure users are only logged out when sending the exact request the application intentionally configured.

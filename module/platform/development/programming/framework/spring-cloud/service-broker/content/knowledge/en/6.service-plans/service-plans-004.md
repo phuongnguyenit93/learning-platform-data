@@ -1,33 +1,33 @@
-# Khai báo plan_updateable và giới hạn chuyển đổi gói
+# Declaring `plan_updateable` and Plan Transition Limits
 
-Một service broker có thể cho phép nền tảng thay đổi plan của một service instance sau khi cấp phát. Ví dụ, một database đang dùng plan `basic` có thể được nâng lên `standard` khi ứng dụng tăng tải. Khả năng này được công bố trong catalog bằng thuộc tính `plan_updateable` của service definition. Trong Spring Cloud Open Service Broker, ứng dụng thường thiết lập thuộc tính đó bằng Java builder qua `planUpdateable(true)`.
+A service broker can allow the platform to change a service instance's plan after provisioning. For example, a database running on a `basic` plan might be upgraded to `standard` when application load increases. This capability is published in the catalog using the `plan_updateable` attribute of the service definition. In Spring Cloud Open Service Broker, applications typically configure this attribute via the Java builder using `planUpdateable(true)`.
 
-Thuộc tính này là một cam kết ở cấp service: broker có hỗ trợ yêu cầu thay đổi plan cho service đó hay không. Nó không có nghĩa mọi cặp plan đều chuyển đổi được, mọi instance đều đủ điều kiện hoặc backend có thể thay đổi tài nguyên ngay lập tức. Broker vẫn phải áp dụng chính sách chuyển đổi cụ thể, kiểm tra trạng thái instance và khả năng của hạ tầng trước khi chấp nhận từng yêu cầu.
+This attribute is a service-level commitment: whether the broker supports plan change requests for that service. It does not mean every pair of plans can be transitioned between, that every instance is eligible, or that the backend can modify resources instantaneously. The broker must still apply concrete transition policies, verify instance state, and check infrastructure capabilities before accepting each request.
 
-## 1. Ý nghĩa của plan_updateable trong catalog
+## 1. Meaning of `plan_updateable` in the Catalog
 
-Trong OSB API, `plan_updateable` là capability của `ServiceDefinition`. Khi broker công bố catalog, nền tảng đọc thuộc tính này để biết service có hỗ trợ thay đổi plan sau khi provision hay không.
+In the OSB API, `plan_updateable` is a capability of `ServiceDefinition`. When the broker publishes its catalog, the platform reads this attribute to know whether the service supports changing plans after provisioning.
 
-| Giá trị | Ý nghĩa | Hành vi nền tảng nên thực hiện |
+| Value | Meaning | Platform Behavior Expected |
 |---|---|---|
-| `true` | Service có hỗ trợ cập nhật plan | Có thể cung cấp thao tác thay đổi plan cho instance, tùy quy tắc và điều kiện của broker |
-| `false` hoặc không công bố | Broker không quảng bá khả năng đổi plan | Không nên cung cấp luồng đổi plan cho service đó |
+| `true` | Service supports plan updates | May offer plan change operations for instances, subject to broker rules and conditions |
+| `false` or omitted | Broker does not advertise plan change capability | Should not offer a plan change flow for that service |
 
-Trong JSON catalog, tên thuộc tính dùng dạng snake case `plan_updateable`. Trong Java builder của Spring Cloud Open Service Broker, tên method theo camel case là `planUpdateable(...)`.
+In catalog JSON, the attribute name uses snake case `plan_updateable`. In the Spring Cloud Open Service Broker Java builder, the camel case method name is `planUpdateable(...)`.
 
-Capability này cần được hiểu ở đúng phạm vi:
+This capability must be understood within its exact scope:
 
-- Nó thuộc về service definition, không phải một cờ riêng cho từng plan.
-- Nó cho biết broker có hỗ trợ plan update nói chung; broker vẫn có thể chỉ cho phép một số hướng chuyển đổi.
-- Nó không thay thế việc triển khai handler cập nhật service instance trong ứng dụng.
-- Nó không tự cấp quyền cho người dùng, tenant hoặc instance cụ thể.
-- Nó không bảo đảm thao tác update hoàn tất đồng bộ; broker có thể cần xử lý bất đồng bộ nếu backend mất thời gian.
+- It belongs to the service definition, not as an individual flag per plan.
+- It indicates that the broker supports plan updates in general; the broker may still permit only certain transition directions.
+- It does not replace implementing the service instance update handler in the application.
+- It does not automatically grant permission to specific users, tenants, or instances.
+- It does not guarantee synchronous update completion; the broker may need asynchronous processing if the backend takes time.
 
-Không bật `plan_updateable` chỉ để giao diện nền tảng hiển thị thêm chức năng. Chỉ bật khi broker có quy trình cập nhật thật, có chính sách chuyển đổi và có thể giữ trạng thái nhất quán khi thành công hoặc thất bại.
+Do not enable `plan_updateable` merely so the platform UI shows an extra option. Enable it only when the broker has a real update workflow, a transition policy, and the ability to keep state consistent on both success and failure.
 
-## 2. Khai báo bằng Java builder
+## 2. Declaring with the Java Builder
 
-Thuộc tính được đặt khi xây dựng `ServiceDefinition`. Ví dụ dưới đây công bố một service PostgreSQL có hai plan và hỗ trợ thay đổi plan:
+The attribute is set when constructing `ServiceDefinition`. The example below publishes a PostgreSQL service with two plans and plan update support:
 
 ```java
 import org.springframework.cloud.servicebroker.model.catalog.ServiceDefinition;
@@ -44,7 +44,7 @@ public final class DatabaseServiceCatalog {
         return ServiceDefinition.builder()
                 .id("8f2f1f8a-5c7b-4d0a-9f30-000000000001")
                 .name("postgresql-database")
-                .description("Dịch vụ cơ sở dữ liệu PostgreSQL")
+                .description("PostgreSQL database service")
                 .bindable(true)
                 .planUpdateable(true)
                 .plans(plans)
@@ -53,50 +53,50 @@ public final class DatabaseServiceCatalog {
 }
 ```
 
-Khi serialize thành catalog OSB, framework biểu diễn capability này thành `plan_updateable: true`. Nếu service không hỗ trợ đổi plan, hãy đặt `planUpdateable(false)` hoặc để giá trị mặc định theo API phiên bản đang dùng. Khi đó, catalog không quảng bá khả năng chuyển đổi plan.
+When serialized to the OSB catalog, the framework renders this capability as `plan_updateable: true`. If the service does not support plan changes, set `planUpdateable(false)` or leave the default according to the API version in use. The catalog will then not advertise plan transition support.
 
-Nếu chỉ một service trong catalog hỗ trợ plan update, hãy đặt cờ trên đúng `ServiceDefinition` đó. Không dùng một cấu hình toàn cục để bật đồng loạt cho mọi service, vì khả năng của database, cache và object storage có thể khác nhau.
+If only one service in the catalog supports plan updates, set the flag on that exact `ServiceDefinition`. Do not use a global configuration to toggle it on for all services at once, because capabilities across databases, caches, and object storage can differ.
 
-## 3. Phân biệt đổi plan và thay đổi tham số
+## 3. Distinguishing Plan Changes from Parameter Changes
 
-OSB có endpoint cập nhật service instance. Request update có thể chứa `service_id`, `plan_id`, `parameters`, `previous_values` và các thông tin context theo phiên bản API. Việc thay đổi `plan_id` là thay đổi plan; việc thay `parameters` là cập nhật cấu hình của instance. Hai loại thay đổi có thể cùng xuất hiện trong một request nhưng không nên bị đánh đồng.
+OSB provides a service instance update endpoint. An update request may contain `service_id`, `plan_id`, `parameters`, `previous_values`, and context fields according to the API version. Changing `plan_id` is a plan change; changing `parameters` is an instance configuration update. Both types of changes can appear in the same request but should not be conflated.
 
-| Trường hợp | Ý nghĩa | Điều broker cần kiểm tra |
+| Case | Meaning | What the Broker Must Verify |
 |---|---|---|
-| Chỉ có `parameters` thay đổi | Cập nhật cấu hình trong cùng plan | Service có hỗ trợ tham số cập nhật hay không, schema và tính bất biến của từng tham số |
-| `plan_id` thay đổi | Chuyển instance sang plan khác | `plan_updateable`, cặp plan nguồn/đích, trạng thái instance và năng lực backend |
-| `plan_id` và `parameters` cùng thay đổi | Chuyển plan kèm cấu hình mới | Kiểm tra cả chính sách chuyển plan lẫn schema tham số của plan đích |
-| `plan_id` không đổi hoặc không được gửi | Giữ nguyên plan hiện tại | Xử lý các thay đổi tham số nếu endpoint và service cho phép |
+| Only `parameters` changed | Configuration update within the same plan | Whether the service supports updatable parameters, schemas, and immutability of each parameter |
+| `plan_id` changed | Switching instance to another plan | `plan_updateable`, source/target plan pair, instance state, and backend capability |
+| Both `plan_id` and `parameters` changed | Plan switch with new configuration | Validate both the plan transition policy and the target plan's parameter schema |
+| `plan_id` unchanged or omitted | Keep current plan | Handle parameter changes if permitted by the endpoint and service |
 
-`plan_updateable` mô tả khả năng thay đổi plan. Nó không tự động có nghĩa mọi tham số đều có thể sửa. Một tham số như tên database hoặc vùng triển khai có thể bất biến sau khi tạo; tham số như giới hạn kết nối có thể cập nhật được. Broker phải định nghĩa riêng schema và quy tắc cập nhật tham số.
+`plan_updateable` describes the ability to change plans. It does not automatically mean every parameter can be modified. A parameter such as database name or deployment region may be immutable after creation; a parameter such as connection limit may be updatable. The broker must separately define parameter schemas and update rules.
 
-`previous_values` cung cấp thông tin về giá trị trước đó trong request update. Đây là dữ liệu hỗ trợ xử lý theo hợp đồng OSB; state store của broker vẫn là nguồn dữ liệu có thẩm quyền về service instance hiện tại. Không dùng `previous_values.plan_id` do client gửi làm bằng chứng duy nhất về plan đang được áp dụng.
+`previous_values` provides information about prior values in the update request. This is helper data per the OSB contract; the broker's state store remains the authoritative source of truth about the current service instance. Do not use client-supplied `previous_values.plan_id` as the sole evidence of the currently active plan.
 
-## 4. Khai báo capability không đồng nghĩa cho phép mọi chuyển đổi
+## 4. Declaring the Capability Does Not Mean Allowing Every Transition
 
-Giả sử service PostgreSQL công bố ba plan:
+Suppose a PostgreSQL service publishes three plans:
 
-| Plan | Tài nguyên minh họa | Mục đích |
+| Plan | Illustrative Resources | Purpose |
 |---|---|---|
-| `basic` | 1 vCPU, 2 GB RAM, 10 GB storage | Phát triển và tải nhỏ |
-| `standard` | 2 vCPU, 8 GB RAM, 100 GB storage | Ứng dụng production thông thường |
-| `high-availability` | Primary/standby, 4 vCPU, 16 GB RAM, 500 GB storage | Tải cao và yêu cầu dự phòng |
+| `basic` | 1 vCPU, 2 GB RAM, 10 GB storage | Development and light workloads |
+| `standard` | 2 vCPU, 8 GB RAM, 100 GB storage | General production applications |
+| `high-availability` | Primary/standby, 4 vCPU, 16 GB RAM, 500 GB storage | High load and redundancy requirements |
 
-Broker có thể cho phép nâng từ `basic` lên `standard`, rồi từ `standard` lên `high-availability`. Nhưng chiều ngược lại có thể bị giới hạn nếu dữ liệu đang dùng vượt dung lượng plan đích, nếu kiến trúc standby chưa thể tháo bỏ an toàn hoặc nếu hạ tầng không hỗ trợ giảm tài nguyên trực tiếp.
+The broker might allow upgrading from `basic` to `standard`, and from `standard` to `high-availability`. However, the reverse direction may be restricted if currently used data exceeds the target plan's capacity, if standby architecture cannot be safely dismantled, or if the infrastructure does not support shrinking resources in place.
 
-Một ma trận chuyển đổi minh họa:
+An illustrative transition matrix:
 
-| Plan hiện tại | `basic` | `standard` | `high-availability` |
+| Current Plan | `basic` | `standard` | `high-availability` |
 |---|---:|---:|---:|
-| `basic` | Giữ nguyên | Cho phép | Cho phép |
-| `standard` | Từ chối theo mặc định | Giữ nguyên | Cho phép |
-| `high-availability` | Từ chối | Từ chối hoặc yêu cầu quy trình riêng | Giữ nguyên |
+| `basic` | Keep unchanged | Allowed | Allowed |
+| `standard` | Rejected by default | Keep unchanged | Allowed |
+| `high-availability` | Rejected | Rejected or requires separate procedure | Keep unchanged |
 
-Ma trận là chính sách ví dụ, không phải quy tắc bắt buộc của OSB. Sản phẩm thực tế có thể cho phép downgrade sau khi kiểm tra dung lượng, có cửa sổ bảo trì hoặc yêu cầu người vận hành phê duyệt. Điều quan trọng là broker phải đưa ra kết quả nhất quán cho từng cặp plan và giải thích được lý do từ chối.
+This matrix is an example policy, not a mandatory OSB rule. A real product might allow downgrades after capacity checks, within a maintenance window, or upon operator approval. What matters is that the broker produces a consistent result for each plan pair and can explain the reason for rejection.
 
-## 5. Xây dựng chính sách chuyển đổi trong domain
+## 5. Building Transition Policy in the Domain
 
-Không nên đặt ma trận chuyển đổi trực tiếp trong controller hoặc rải các điều kiện `if` theo tên plan trong handler. Hãy đưa chính sách vào một thành phần nghiệp vụ độc lập. Ví dụ đơn giản sau biểu diễn các chuyển đổi được cho phép theo ID plan:
+Do not place the transition matrix directly in a controller or scatter `if` conditions on plan names inside handlers. Put the policy into an independent business component. The simple example below represents allowed transitions by plan ID:
 
 ```java
 import java.util.Map;
@@ -128,7 +128,7 @@ public final class PlanTransitionPolicy {
 }
 ```
 
-`UnsupportedPlanTransitionException` là exception nghiệp vụ do ứng dụng định nghĩa. Trong hệ thống thực, policy thường cần thêm context của instance và tenant thay vì chỉ so sánh hai ID:
+`UnsupportedPlanTransitionException` is an application-defined domain exception. In real systems, the policy usually needs instance and tenant context rather than comparing only two IDs:
 
 ```java
 public record PlanChangeContext(
@@ -143,35 +143,35 @@ public record PlanChangeContext(
 }
 ```
 
-Policy có thể kiểm tra:
+The policy can check:
 
-- Instance đang ở trạng thái cho phép cập nhật, thường là `ACTIVE`.
-- Plan đích tồn tại trong đúng service definition và còn được phép cấp phát.
-- Plan nguồn và plan đích có cặp chuyển đổi được hỗ trợ.
-- Dung lượng đang sử dụng không vượt giới hạn của plan đích.
-- Vùng triển khai, loại storage, phiên bản engine hoặc cấu hình mạng tương thích.
-- Tenant còn quota và được phép dùng plan đích.
-- Không có operation provision, update hoặc deprovision khác đang chạy trên instance.
-- Binding hiện tại có tương thích với thay đổi hoặc cần được xử lý theo quy trình riêng.
+- The instance is in a state that permits updates, typically `ACTIVE`.
+- The target plan exists in the right service definition and is still permitted for provisioning.
+- The source and target plans form a supported transition pair.
+- Currently used storage does not exceed the target plan's limit.
+- Deployment region, storage type, engine version, or network configuration are compatible.
+- The tenant has remaining quota and entitlement to use the target plan.
+- No other provision, update, or deprovision operation is currently running on the instance.
+- Existing bindings are compatible with the change or must follow a separate handling flow.
 
-Những điều kiện động phải được kiểm tra từ state store và nguồn quota đáng tin cậy. Catalog chỉ công bố khả năng tổng quát; nó không chứa trạng thái hiện thời của từng instance.
+Dynamic conditions must be checked against the state store and authoritative quota source. The catalog only publishes general capabilities; it does not contain the live state of individual instances.
 
-## 6. Luồng xử lý update trong Spring Cloud Open Service Broker
+## 6. Update Processing Flow in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp extension point cho vòng đời service instance. Ứng dụng triển khai xử lý update trong service tương ứng, sau đó chuyển request framework thành command nội bộ. Tên class và chữ ký method cụ thể phụ thuộc phiên bản thư viện; giữ phần chuyển đổi giao thức ở adapter và thực thi quy tắc ở application service.
+Spring Cloud Open Service Broker provides extension points for the service instance lifecycle. The application implements update handling in the corresponding service, then translates the framework request into an internal command. Exact class names and method signatures depend on the library version; keep protocol translation in the adapter and enforce rules in the application service.
 
-Một luồng xử lý plan update có thể gồm:
+A plan update processing flow may include:
 
-1. Nhận request update và xác định `instance_id`, `service_id`, `plan_id` đích cùng parameters.
-2. Đọc instance hiện tại từ state store; xác nhận instance thuộc service ID tương ứng và không ở trạng thái không cho phép cập nhật.
-3. Xác định plan hiện tại từ dữ liệu broker đã lưu.
-4. Nếu plan đích khác plan hiện tại, xác nhận service công bố `plan_updateable=true` và gọi `PlanTransitionPolicy`.
-5. Kiểm tra parameters theo schema của plan đích; từ chối tham số bất biến hoặc không hợp lệ.
-6. Lưu yêu cầu update và trạng thái operation để ngăn hai thao tác cạnh tranh trên cùng instance.
-7. Gọi cổng nghiệp vụ/infrastructure adapter để thay đổi tài nguyên.
-8. Khi thành công, cập nhật plan hiện tại và trạng thái instance; khi thất bại, ghi nhận kết quả và áp dụng chính sách phục hồi.
+1. Receive the update request and extract `instance_id`, `service_id`, target `plan_id`, and parameters.
+2. Read the current instance from the state store; confirm it belongs to the matching service ID and is not in a state disallowing updates.
+3. Determine the current plan from stored broker data.
+4. If the target plan differs from the current plan, confirm the service publishes `plan_updateable=true` and invoke `PlanTransitionPolicy`.
+5. Validate parameters against the target plan's schema; reject immutable or invalid parameters.
+6. Persist the update request and operation state to prevent two concurrent operations on the same instance.
+7. Invoke the business port/infrastructure adapter to modify resources.
+8. On success, update the current plan and instance state; on failure, record the outcome and apply recovery policy.
 
-Sơ đồ trình tự:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -184,122 +184,122 @@ sequenceDiagram
 
     Platform->>OSB: PUT service_instances/{id}
     OSB->>App: Update command
-    App->>Store: Đọc instance và plan hiện tại
+    App->>Store: Read current instance and plan
     Store-->>App: Instance state
-    App->>Policy: Kiểm tra currentPlan -> targetPlan
-    Policy-->>App: Cho phép / từ chối
-    App->>Store: Lưu operation và trạng thái UPDATING
-    App->>Infra: Thực hiện thay đổi tài nguyên
-    Infra-->>App: Kết quả cập nhật
-    App->>Store: Ghi plan mới và ACTIVE
+    App->>Policy: Check currentPlan -> targetPlan
+    Policy-->>App: Allow / reject
+    App->>Store: Save operation and UPDATING state
+    App->>Infra: Apply resource changes
+    Infra-->>App: Update result
+    App->>Store: Persist new plan and ACTIVE
     App-->>OSB: Update result
     OSB-->>Platform: OSB response
 ```
 
-Nếu policy từ chối, broker không gọi adapter và không thay đổi plan hiện tại. Response lỗi cần phản ánh request không thể thực hiện theo chính sách hoặc dữ liệu hiện tại, theo cách ánh xạ lỗi mà phiên bản OSB và framework hỗ trợ.
+If the policy rejects the transition, the broker does not invoke the adapter and does not alter the current plan. Error responses must reflect that the request cannot be fulfilled under current policy or data, following the error mapping supported by the OSB version and framework.
 
-## 7. Xử lý update bất đồng bộ
+## 7. Asynchronous Update Processing
 
-Thay đổi plan có thể yêu cầu tăng dung lượng volume, tạo replica, chuyển dữ liệu, đổi cấu hình database hoặc thực hiện failover. Những công việc này có thể vượt quá thời gian xử lý HTTP request. Khi service và nền tảng hỗ trợ asynchronous operations, broker có thể chấp nhận yêu cầu, lưu operation và để worker thực hiện.
+Changing a plan may require expanding volume capacity, creating replicas, migrating data, reconfiguring a database, or performing failover. Such tasks can exceed HTTP request timeouts. When both the service and the platform support asynchronous operations, the broker can accept the request, persist an operation, and let a worker execute it.
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> UPDATE_VALIDATING: nhận yêu cầu update
-    UPDATE_VALIDATING --> ACTIVE: validation thất bại
-    UPDATE_VALIDATING --> UPDATING: validation thành công
-    UPDATING --> ACTIVE: update thành công
-    UPDATING --> UPDATE_FAILED: backend báo lỗi
-    UPDATE_FAILED --> UPDATING: retry hoặc reconcile
-    UPDATE_FAILED --> ACTIVE: rollback hoàn tất
+    ACTIVE --> UPDATE_VALIDATING: receive update request
+    UPDATE_VALIDATING --> ACTIVE: validation failed
+    UPDATE_VALIDATING --> UPDATING: validation succeeded
+    UPDATING --> ACTIVE: update succeeded
+    UPDATING --> UPDATE_FAILED: backend reported error
+    UPDATE_FAILED --> UPDATING: retry or reconcile
+    UPDATE_FAILED --> ACTIVE: rollback completed
 ```
 
-Trong triển khai thực tế, có thể biểu diễn trạng thái operation riêng với `PENDING`, `IN_PROGRESS`, `SUCCEEDED` và `FAILED`, đồng thời giữ trạng thái instance riêng. Không nên gán plan đích thành plan hiện tại ngay khi mới nhận request. Nên lưu riêng:
+In real implementations, operation state can be tracked separately with `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, and `FAILED` while keeping instance state distinct. Do not immediately set the target plan as the current plan upon receiving the request. Store separately:
 
-- `currentPlanId`: plan đang được xác nhận là có hiệu lực;
-- `targetPlanId`: plan mà operation đang cố gắng áp dụng;
-- `operationId`: định danh thao tác update;
-- `previousPlanId`: plan trước thao tác để hỗ trợ reconcile hoặc rollback;
-- `status`, `attempt`, thời điểm bắt đầu/kết thúc và lỗi đã chuẩn hóa.
+- `currentPlanId`: the plan currently confirmed as active;
+- `targetPlanId`: the plan the operation is attempting to apply;
+- `operationId`: identifier of the update operation;
+- `previousPlanId`: the plan prior to the operation to support reconciliation or rollback;
+- `status`, `attempt`, start/end timestamps, and normalized error details.
 
-Khi backend xác nhận hoàn tất, broker mới cập nhật `currentPlanId` thành plan đích. Nếu backend có thể áp dụng một phần, worker cần truy vấn trạng thái thực tế trước khi retry hoặc rollback. Tránh chỉ dựa trên kết quả timeout của HTTP call để kết luận backend chưa thay đổi gì.
+Only when the backend confirms completion should the broker update `currentPlanId` to the target plan. If the backend may have applied partial changes, the worker needs to query actual backend state before retrying or rolling back. Avoid relying solely on an HTTP timeout to conclude the backend made no changes.
 
-Với thao tác bất đồng bộ, response ban đầu và endpoint truy vấn last operation phải tuân theo phiên bản OSB mà broker công bố. Nếu request không cho phép xử lý bất đồng bộ hoặc nền tảng không hỗ trợ khả năng đó, broker phải trả kết quả phù hợp theo hợp đồng thay vì âm thầm chuyển thao tác sang worker.
+For asynchronous operations, the initial response and the last operation polling endpoint must conform to the OSB version advertised by the broker. If the request does not permit asynchronous processing or the platform does not support it, the broker must respond according to the contract rather than silently offloading to a worker.
 
-## 8. Idempotency, cạnh tranh và phục hồi
+## 8. Idempotency, Concurrency, and Recovery
 
-Nền tảng có thể gửi lại request update sau timeout. Worker cũng có thể chạy lại operation sau khi tiến trình khởi động lại. Do đó, plan update cần idempotent và có kiểm soát cạnh tranh.
+The platform may resend an update request after a timeout. A worker may also rerun an operation after a process restart. Therefore, plan updates must be idempotent and concurrency-controlled.
 
-Các biện pháp thường dùng:
+Common measures:
 
-- Gắn operation với instance ID và một request/correlation key ổn định; lưu dấu vết request đã xử lý.
-- Dùng optimistic locking hoặc version column để hai request không cùng cập nhật một instance dựa trên cùng một trạng thái cũ.
-- Đặt ràng buộc chỉ cho phép một operation thay đổi vòng đời đang hoạt động trên một instance tại một thời điểm.
-- Truyền idempotency key đến backend nếu API hỗ trợ; nếu không, adapter cần kiểm tra cấu hình/tài nguyên hiện tại trước khi thực hiện lại.
-- Ghi trạng thái operation trước khi gửi công việc ra worker; transactional outbox giúp tránh mất công việc giữa transaction state và hàng đợi.
-- Phân loại lỗi có thể retry, lỗi cần rollback và lỗi cần can thiệp vận hành.
+- Associate the operation with the instance ID and a stable request/correlation key; retain records of processed requests.
+- Use optimistic locking or a version column so two requests cannot concurrently update an instance based on the same stale state.
+- Enforce a constraint allowing only one active lifecycle-mutating operation per instance at a time.
+- Forward an idempotency key to the backend if its API supports one; otherwise, the adapter must inspect current configuration/resources before re-executing.
+- Persist operation state before dispatching work to a worker; a transactional outbox prevents losing work between the state transaction and the queue.
+- Classify errors into retryable, rollback-required, and operator-intervention-required.
 
-Ví dụ: instance đang ở `basic`, request chuyển sang `standard` đã tạo volume mới nhưng worker mất kết nối trước khi ghi nhận kết quả. Khi retry, worker cần kiểm tra volume và cấu hình backend theo operation ID. Nếu volume đã được tạo, worker tiếp tục từ bước phù hợp; không tạo thêm volume thứ hai hoặc cập nhật `currentPlanId` hai lần.
+Example: an instance is on `basic`, and a transition request to `standard` already created a new volume before the worker lost connection prior to recording the result. On retry, the worker must check the backend volume and configuration by operation ID. If the volume already exists, the worker resumes from the appropriate step without creating a second volume or updating `currentPlanId` twice.
 
-## 9. Giới hạn downgrade và thay đổi không thể đảo ngược
+## 9. Downgrade Limits and Irreversible Changes
 
-Downgrade thường phức tạp hơn upgrade vì có thể làm giảm dung lượng hoặc loại bỏ khả năng mà dữ liệu hiện tại đang phụ thuộc. Một số giới hạn cần xác định rõ:
+Downgrades are usually more complex than upgrades because they can reduce capacity or remove capabilities on which existing data depends. Certain constraints must be clearly defined:
 
-| Rủi ro | Ví dụ | Chính sách có thể áp dụng |
+| Risk | Example | Applicable Policy |
 |---|---|---|
-| Dung lượng không đủ | Database đang dùng 80 GB nhưng plan đích chỉ có 50 GB | Từ chối downgrade hoặc yêu cầu giảm dữ liệu trước |
-| Mất tính sẵn sàng | Chuyển từ primary/standby sang một node | Yêu cầu cửa sổ bảo trì hoặc quy trình chuyển đổi có kiểm soát |
-| Tính năng không tương thích | Plan đích không hỗ trợ backup retention hiện tại | Kiểm tra parameters và thông báo giới hạn trước khi update |
-| Quota tenant | Tenant đã dùng hết quota của plan đích | Từ chối hoặc chờ quota được giải phóng |
-| Binding phụ thuộc plan | Ứng dụng đang dùng endpoint hoặc credential có đặc tính riêng | Giữ tương thích hoặc yêu cầu tái tạo binding theo chính sách |
-| Backend không hỗ trợ shrink | API chỉ cho phép tăng volume | Không quảng bá hoặc không cho phép downgrade theo đường tự động |
+| Insufficient capacity | Database currently uses 80 GB while target plan only allows 50 GB | Reject downgrade or require data reduction first |
+| Loss of availability | Switching from primary/standby to single node | Require maintenance window or controlled transition procedure |
+| Incompatible features | Target plan does not support current backup retention | Validate parameters and report limits before updating |
+| Tenant quota | Tenant has exhausted quota for the target plan | Reject or wait for quota to be freed |
+| Plan-dependent bindings | Application relies on plan-specific endpoints or credentials | Maintain compatibility or require binding recreation per policy |
+| Backend does not support shrinking | API only allows growing volumes | Do not advertise or disallow automated downgrades |
 
-Không nên thực hiện downgrade bằng cách thay đổi metadata plan trong database trước rồi mới tìm cách thu nhỏ tài nguyên. Trạng thái broker phải phản ánh tài nguyên thực tế. Nếu cần migration dữ liệu, hãy xem đó là workflow có các bước chuẩn bị, chuyển đổi, xác minh và bù trừ riêng.
+Do not perform a downgrade by updating plan metadata in the database first and trying to shrink resources afterward. Broker state must reflect actual resources. If data migration is needed, treat it as a workflow with dedicated preparation, cutover, verification, and compensation steps.
 
-## 10. Vòng đời plan và tương thích với instance hiện hữu
+## 10. Plan Lifecycle and Compatibility with Existing Instances
 
-Catalog có thể thay đổi theo phiên bản triển khai. Một plan có thể bị ngừng cung cấp cho instance mới nhưng vẫn đang được instance cũ sử dụng. Vì vậy, cần phân biệt:
+The catalog can change across deployment versions. A plan may be retired for new instances while still being used by existing ones. Therefore, distinguish among:
 
-- **Plan được công bố:** nền tảng có thể chọn cho yêu cầu provision mới.
-- **Plan được hỗ trợ cho instance hiện hữu:** broker vẫn có thể đọc trạng thái, cập nhật theo chính sách hoặc deprovision instance đã tạo bằng plan đó.
-- **Plan được phép chuyển đến:** plan đích được cho phép trong ma trận chuyển đổi hiện hành.
+- **Published plans:** selectable by the platform for new provision requests.
+- **Plans supported for existing instances:** the broker can still read state, update according to policy, or deprovision instances created under those plans.
+- **Allowed target plans:** target plans permitted by the active transition matrix.
 
-Ẩn plan khỏi catalog không đồng nghĩa xóa dữ liệu plan khỏi hệ thống. Broker nên lưu service ID, plan ID và thông tin phiên bản cấu hình cần thiết cùng instance. Khi nhận update, broker có thể nhận diện plan cũ và áp dụng quy tắc migration rõ ràng. Khi nhận deprovision, broker vẫn phải thu hồi tài nguyên của instance ngay cả khi plan đó đã bị loại khỏi catalog hiện tại.
+Hiding a plan from the catalog does not mean deleting plan data from the system. The broker should store the service ID, plan ID, and required configuration version details alongside the instance. When receiving an update, the broker can recognize the legacy plan and apply clear migration rules. When receiving a deprovision request, the broker must still reclaim the instance's resources even if that plan has been removed from the current catalog.
 
-Nếu đổi ID plan, hãy xem đó là thay đổi hợp đồng có ảnh hưởng đến nền tảng và instance hiện hữu. Thông thường nên giữ ID ổn định, thay đổi metadata hiển thị hoặc thêm plan mới khi cần một lựa chọn khác biệt. Nếu buộc phải loại bỏ plan, cần có giai đoạn tương thích và chính sách cho instance cũ.
+If changing a plan ID, treat it as a breaking contract change affecting the platform and existing instances. Normally, keep IDs stable, adjust display metadata, or add a new plan when a distinct option is needed. If removing a plan is unavoidable, establish a compatibility period and policy for legacy instances.
 
-## 11. Kiểm thử capability và ma trận chuyển đổi
+## 11. Testing Capabilities and the Transition Matrix
 
-Kiểm thử cần xác nhận cả catalog công bố lẫn hành vi update thực tế:
+Tests should verify both the published catalog and actual update behavior:
 
-| Phạm vi | Ca kiểm thử | Kết quả mong đợi |
+| Scope | Test Case | Expected Result |
 |---|---|---|
-| Catalog | Service có `planUpdateable(true)` | JSON catalog công bố `plan_updateable: true` |
-| Catalog | Service không hỗ trợ đổi plan | Capability không được quảng bá là true |
-| Policy | Cặp plan nằm trong allowlist | Cho phép đi tiếp sang bước kiểm tra instance/backend |
-| Policy | Cặp plan bị cấm | Từ chối trước khi gọi infrastructure adapter |
-| Policy | Plan đích không thuộc service | Từ chối request |
-| Instance state | Instance đang `UPDATING` hoặc `DEPROVISIONING` | Không nhận thêm thao tác cạnh tranh |
-| Resource constraint | Dung lượng hiện tại vượt giới hạn plan đích | Từ chối downgrade hoặc yêu cầu migration riêng |
-| Async worker | Backend thành công nhưng worker bị dừng trước khi ghi state | Retry/reconcile không tạo tài nguyên trùng |
-| Failure | Backend update thất bại | Giữ plan có hiệu lực hoặc ghi trạng thái cần reconcile rõ ràng |
-| Compatibility | Plan cũ không còn công bố nhưng instance vẫn tồn tại | Vẫn có thể đọc và deprovision instance theo chính sách |
+| Catalog | Service with `planUpdateable(true)` | Catalog JSON publishes `plan_updateable: true` |
+| Catalog | Service not supporting plan changes | Capability is not advertised as true |
+| Policy | Plan pair in allowlist | Permitted to proceed to instance/backend checks |
+| Policy | Disallowed plan pair | Rejected before calling infrastructure adapter |
+| Policy | Target plan does not belong to service | Request rejected |
+| Instance state | Instance is `UPDATING` or `DEPROVISIONING` | Rejects competing operations |
+| Resource constraint | Current storage exceeds target plan limit | Rejects downgrade or requires dedicated migration |
+| Async worker | Backend succeeds but worker stops before saving state | Retry/reconcile does not create duplicate resources |
+| Failure | Backend update fails | Preserves active plan or records clear reconciliation-needed state |
+| Compatibility | Old plan unpublished while instances exist | Instances can still be read and deprovisioned per policy |
 
-Ngoài unit test cho `PlanTransitionPolicy`, nên có contract test qua endpoint catalog và integration test cho `ServiceInstanceService` update. Test backend nên bao phủ timeout, lỗi một phần, retry, quota và giới hạn downgrade. Không chỉ kiểm tra rằng method `planUpdateable(true)` có mặt trong code; cần xác nhận JSON mà framework trả về và hành vi thật của endpoint update.
+In addition to unit tests for `PlanTransitionPolicy`, include contract tests against the catalog endpoint and integration tests for `ServiceInstanceService` updates. Backend tests should cover timeouts, partial failures, retries, quotas, and downgrade constraints. Do not merely assert that `planUpdateable(true)` is present in code; verify the JSON serialized by the framework and the actual behavior of the update endpoint.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- Bật `plan_updateable` nhưng chưa triển khai update handler.
-- Xem `plan_updateable=true` là cho phép mọi cặp plan chuyển đổi tự do.
-- Dựa vào tên plan hoặc display name thay vì ID ổn định.
-- Cập nhật plan trong database trước khi backend hoàn tất thao tác.
-- Không kiểm tra dung lượng, quota, trạng thái instance và binding phụ thuộc.
-- Chỉ kiểm tra capability ở giao diện nền tảng mà không xác thực lại tại broker.
-- Không khóa operation đồng thời hoặc không xử lý request lặp.
-- Xóa plan khỏi catalog rồi mất khả năng xử lý instance cũ.
+- Enabling `plan_updateable` without implementing the update handler.
+- Treating `plan_updateable=true` as allowing arbitrary transitions between all plan pairs.
+- Relying on plan names or display names instead of stable IDs.
+- Updating the plan in the database before the backend completes the operation.
+- Failing to check storage usage, quotas, instance state, and dependent bindings.
+- Validating capabilities only in the platform UI without re-validating in the broker.
+- Failing to lock concurrent operations or handle duplicate requests.
+- Deleting a plan from the catalog and losing the ability to handle legacy instances.
 
-## Kết luận
+## Conclusion
 
-`plan_updateable` cho nền tảng biết service có hỗ trợ thay đổi plan sau khi provision hay không. Trong Spring Cloud Open Service Broker, khai báo capability bằng `ServiceDefinition.builder().planUpdateable(true)` chỉ là bước công bố hợp đồng. Broker còn phải kiểm tra plan nguồn/đích, trạng thái instance, quota, dữ liệu, binding và năng lực backend cho từng request. Một ma trận chuyển đổi rõ ràng, state machine có lưu operation, cơ chế idempotency và chính sách tương thích cho plan cũ giúp việc nâng cấp hoặc hạ cấp tài nguyên diễn ra có kiểm soát và không làm sai lệch trạng thái mà nền tảng nhìn thấy.
+`plan_updateable` tells the platform whether a service supports changing plans after provisioning. In Spring Cloud Open Service Broker, declaring the capability via `ServiceDefinition.builder().planUpdateable(true)` is only the step of publishing the contract. The broker must still validate source/target plans, instance state, quotas, data, bindings, and backend capabilities for each request. A clear transition matrix, an operation-tracked state machine, idempotency mechanisms, and compatibility policies for legacy plans ensure resource upgrades and downgrades occur under control without desynchronizing the state visible to the platform.

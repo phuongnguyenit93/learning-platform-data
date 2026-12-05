@@ -1,14 +1,14 @@
-# Trùng self link trong Spring HATEOAS
+# Duplicate Self Links in Spring HATEOAS
 
-Một representation của tài nguyên thường chỉ cần một liên kết `self` để chỉ tới URI chính thức của chính tài nguyên đó. Tuy nhiên, khi ứng dụng có nhiều lớp cùng tham gia tạo representation, cùng một item có thể nhận self link nhiều lần. Ví dụ assembler đã thêm `self`, sau đó controller hoặc một helper lại thêm một link `self` nữa. Kết quả là response có thể chứa nhiều link cùng relation, khiến client khó xác định URI nào là địa chỉ chính.
+A resource representation typically needs only one `self` link pointing to the official URI of that resource itself. However, when multiple layers in an application participate in building a representation, the same item can receive a self link more than once. For example, an assembler adds `self`, and then a controller or helper adds another `self` link. As a result, the response can contain multiple links with the same relation, making it unclear to clients which URI is the primary address.
 
-Bài học này giải thích cách trùng self link phát sinh, vì sao nó khác với self link ở cấp collection, cách tổ chức trách nhiệm tạo link và cách phát hiện trùng bằng kiểm thử. Mục tiêu là mỗi item công bố một self link nhất quán, trỏ đúng endpoint đọc tài nguyên.
+This lesson explains how duplicate self links arise, why they differ from having self links at the collection level, how to organize link-creation responsibilities, and how to detect duplicates via tests. The goal is for each item to publish one consistent self link pointing to the right resource-reading endpoint.
 
-## 1. Trùng self link là gì?
+## 1. What is a duplicate self link?
 
-Trùng self link xảy ra khi một representation chứa từ hai liên kết trở lên cùng relation `self`. Các liên kết có thể có cùng `href` hoặc có URI khác nhau.
+A duplicate self link occurs when a single representation contains two or more links sharing the `self` relation. The links may share the same `href` or carry different URIs.
 
-Ví dụ hai link cùng trỏ tới một URI:
+Example of two links pointing to the same URI:
 
 ```json
 {
@@ -21,7 +21,7 @@ Ví dụ hai link cùng trỏ tới một URI:
 }
 ```
 
-Hoặc hai link cùng relation nhưng trỏ tới hai URI khác nhau:
+Or two links sharing the relation while pointing to two different URIs:
 
 ```json
 {
@@ -34,11 +34,11 @@ Hoặc hai link cùng relation nhưng trỏ tới hai URI khác nhau:
 }
 ```
 
-HAL cho phép một relation có nhiều link và biểu diễn chúng dưới dạng mảng. Vì vậy, việc có nhiều link cùng relation không phải lúc nào cũng sai. Chẳng hạn, nhiều link `alternate` có thể trỏ tới các phiên bản ngôn ngữ khác nhau. Nhưng với self link của một representation, nhiều URI chính thường là dấu hiệu thiết kế không rõ ràng: client không biết đâu là URI chuẩn để đọc chính tài nguyên.
+HAL permits multiple links under one relation and serializes them as an array. Thus, having multiple links for a relation is not always wrong. For instance, multiple `alternate` links might point to different language editions. Yet for a representation's self link, multiple primary URIs usually signal unclear design: clients do not know which URI is the canonical one for reading the resource itself.
 
-## 2. Phân biệt self link trùng với self link ở hai cấp
+## 2. Distinguishing duplicate self links from two-level self links
 
-Một response collection có thể có một self link ở cấp collection và một self link riêng trên từng item. Đây là các link thuộc những representation khác nhau, nên không phải trường hợp trùng.
+A collection response can have one self link at the collection level and an individual self link on each item. Because those links belong to different representations, that is not a duplicate.
 
 ```json
 {
@@ -58,13 +58,13 @@ Một response collection có thể có một self link ở cấp collection và
 }
 ```
 
-Trong ví dụ, self link bên ngoài xác định collection `/orders`; self link bên trong xác định item `/orders/42`. Mỗi representation có đúng một self link của riêng nó. Vấn đề chỉ xuất hiện khi cùng một model item bị thêm relation `self` nhiều lần.
+In this example, the outer self link identifies the `/orders` collection; the inner self link identifies item `/orders/42`. Each representation has exactly one self link of its own. The problem occurs only when the `self` relation is added multiple times to the same item model.
 
-## 3. Nguyên nhân phổ biến: assembler và controller cùng thêm self
+## 3. Common cause: both assembler and controller add self
 
-Một nguyên nhân thường gặp là assembler đã tạo self link cho từng item, nhưng controller lại tiếp tục thêm link cho các item sau khi chuyển collection.
+A frequent cause is that the assembler already builds the self link for each item, yet the controller loops over the items after building the collection and adds links again.
 
-Assembler đã có self link:
+Assembler already adding a self link:
 
 ```java
 @Component
@@ -87,20 +87,20 @@ class OrderModelAssembler
 }
 ```
 
-Nếu controller gọi `toCollectionModel(...)` rồi lặp lại trên từng item để thêm `self`, cùng item sẽ nhận hai link cùng relation:
+If the controller calls `toCollectionModel(...)` and then iterates over each item to add `self`, the same item receives two links with the same relation:
 
 ```java
 CollectionModel<EntityModel<OrderView>> result =
         orderAssembler.toCollectionModel(orderService.findAll());
 
-// Không thêm lại self cho từng item nếu assembler đã sở hữu việc này.
+// Do not re-add self to each item if the assembler already owns this.
 result.getContent().forEach(item ->
         item.add(linkTo(methodOn(OrderController.class)
                 .one(item.getContent().id())).withSelfRel())
 );
 ```
 
-Controller chỉ cần thêm self link của collection:
+The controller only needs to add the collection's self link:
 
 ```java
 CollectionModel<EntityModel<OrderView>> result =
@@ -110,34 +110,34 @@ result.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 return result;
 ```
 
-Ở đây, assembler chịu trách nhiệm link của item; controller chịu trách nhiệm link của collection. Phân định này ngăn hai lớp cùng sửa cùng một relation trên cùng một model.
+Here, the assembler owns item-level links; the controller owns collection-level links. This separation prevents two layers from modifying the same relation on the same model.
 
-## 4. Các nguồn khác có thể tạo self link trùng
+## 4. Other sources of duplicate self links
 
-Ngoài trường hợp assembler và controller, trùng self link có thể xuất phát từ:
+Besides the assembler-and-controller case, duplicate self links can stem from:
 
-- **Lớp model cơ sở và model chuyên biệt:** lớp cha thêm `self`, sau đó subclass hoặc assembler chuyên biệt thêm lại.
-- **Helper dùng chung và assembler:** một helper tự động bổ sung `self`, nhưng assembler cũng đã tạo link.
-- **Decorator hoặc response enricher:** một bước hậu xử lý thêm các liên kết vào model đã hoàn chỉnh mà không kiểm tra relation hiện có.
-- **Mapper và controller:** mapper chuyển DTO thành model có link, controller lại tự dựng link từ cùng mapping.
-- **Ghép nhiều nguồn link:** model nhận link từ một service và từ một thành phần tích hợp khác; cả hai cùng dùng relation `self`.
-- **Tạo link theo hai URI alias:** một lớp dùng đường dẫn cũ, lớp khác dùng đường dẫn mới nhưng đều đặt relation `self`.
+- **Base model and specialized model:** a parent class adds `self`, and then a subclass or specialized assembler adds it again.
+- **Shared helper and assembler:** a helper automatically injects `self`, while the assembler also builds the link.
+- **Decorators or response enrichers:** a post-processing step adds links to an already assembled model without checking existing relations.
+- **Mapper and controller:** a mapper converts a DTO into a model with links, and the controller also builds links from the same mapping.
+- **Combining multiple link sources:** a model receives links from a service and from another integration component, both using the `self` relation.
+- **Building links against two URI aliases:** one layer uses a legacy path and another uses a new path, both assigning the `self` relation.
 
-Khi truy tìm lỗi, hãy lần theo toàn bộ luồng tạo model: mapper, assembler, lớp cơ sở, controller và các bước bổ sung liên kết trước serialization. Chỉ kiểm tra controller có thể bỏ sót nơi thêm link đầu tiên.
+When tracking down the bug, trace the entire model-building pipeline: mapper, assembler, base class, controller, and any pre-serialization link-enrichment steps. Checking only the controller can miss where the first link was added.
 
-## 5. Vì sao không nên dựa vào add để tự loại trùng?
+## 5. Why you should not rely on add to deduplicate
 
-`RepresentationModel.add(...)` được dùng để thêm link vào model. Hãy xem đây là thao tác bổ sung link, không phải một chính sách đảm bảo chỉ tồn tại một link cho mỗi relation. Nếu nhiều lớp cùng gọi `add` với relation `self`, model có thể giữ nhiều link cùng relation.
+`RepresentationModel.add(...)` appends links to a model. Treat it as an append operation, not a policy guaranteeing only one link per relation. If multiple layers call `add` with the `self` relation, the model can hold multiple links for that relation.
 
-Các phương thức `hasLink("self")` hoặc `getLink("self")` hữu ích để kiểm tra sự hiện diện, nhưng chỉ biết có ít nhất một link. Chúng không chứng minh rằng model chỉ có đúng một self link. Vì vậy, test chỉ kiểm tra `hasLink("self")` có thể vẫn xanh dù response chứa mảng `self` bị trùng.
+Methods like `hasLink("self")` or `getLink("self")` are useful for checking presence, yet they only verify that at least one link exists. They do not prove the model has exactly one self link. Consequently, a test checking only `hasLink("self")` can still pass even when the response contains a duplicated `self` array.
 
-Khi một relation được phép có nhiều link, chẳng hạn `alternate`, việc giữ nhiều link là có chủ đích. Khi relation `self` được thiết kế là URI chính duy nhất của item, cần kiểm tra số lượng và giá trị `href` thay vì chỉ kiểm tra relation tồn tại.
+When a relation is allowed to carry multiple links, such as `alternate`, keeping multiple links is intentional. When `self` is designed to be the item's single primary URI, assert the link count and `href` value rather than merely checking whether the relation exists.
 
-## 6. Quy tắc thiết kế: chỉ một nơi sở hữu self link của item
+## 6. Design rule: a single owner for each item's self link
 
-Cách xử lý bền vững là chọn một thành phần duy nhất chịu trách nhiệm tạo self link cho item. Với ứng dụng dùng `RepresentationModelAssembler`, thường nên để `toModel(...)` tạo self link. `toCollectionModel(...)` sẽ dùng kết quả `toModel(...)` cho từng phần tử; controller chỉ bổ sung liên kết ở cấp collection hoặc các relation khác thực sự thuộc collection.
+The durable fix is to pick a single component responsible for creating an item's self link. In applications using `RepresentationModelAssembler`, it is usually best for `toModel(...)` to build the self link. `toCollectionModel(...)` reuses `toModel(...)` for every element; the controller only adds collection-level links or other relations belonging to the collection itself.
 
-Ví dụ phân chia trách nhiệm:
+Example separation of responsibilities:
 
 ```java
 @Component
@@ -172,15 +172,15 @@ CollectionModel<EntityModel<OrderView>> all() {
 }
 ```
 
-Mỗi item nhận self link từ assembler. Collection nhận self link riêng từ controller. Không có bước nào lặp lại việc thêm `self` vào item.
+Each item gets its self link from the assembler. The collection gets its own self link from the controller. No step repeats adding `self` to an item.
 
-Nếu dự án chọn controller hoặc một response enricher làm nơi sở hữu self link, hãy áp dụng quy tắc đó nhất quán và bỏ phần tạo link tương ứng ở assembler. Điều quan trọng là mỗi model item chỉ có một nguồn tạo self link.
+If a project designates the controller or a response enricher as the owner of self links, apply that rule consistently and remove the corresponding link creation from the assembler. What matters is that each item model has only one source of its self link.
 
-## 7. Khi cần thay thế self link đã có
+## 7. When an existing self link must be replaced
 
-Đôi khi một model được tạo từ thành phần dùng chung với self link mặc định, nhưng một lớp chuyên biệt cần thay thế bằng URI chuẩn của API hiện tại. Trong trường hợp này, việc thêm link mới mà không xử lý link cũ sẽ tạo ra nhiều relation `self`.
+Sometimes a model is created by a shared component with a default self link, while a specialized layer needs to replace it with the current API's canonical URI. In that scenario, adding a new link without handling the old one yields multiple `self` relations.
 
-`RepresentationModel` có phương thức loại bỏ link theo relation. Nếu thành phần hiện tại được giao quyền xác định self link chuẩn, có thể loại bỏ relation cũ rồi thêm link mới:
+`RepresentationModel` provides a method to remove links by relation. If the current component is authorized to establish the canonical self link, it can remove the old relation and then add the new link:
 
 ```java
 Link canonicalSelf = linkTo(methodOn(OrderController.class).one(orderId))
@@ -190,9 +190,9 @@ model.removeLinks(IanaLinkRelations.SELF);
 model.add(canonicalSelf);
 ```
 
-Đoạn mã trên đảm bảo model còn self link do thành phần này tạo ra. Chỉ dùng cách này khi lớp đang xử lý thực sự có trách nhiệm xác định URI chính thức. Không nên xóa self link tùy tiện nếu model có thể chứa một URI chuẩn được cung cấp từ nguồn đáng tin cậy khác.
+This snippet ensures the model retains only the self link built by this component. Use this approach only when the handling layer truly owns establishing the official URI. Avoid stripping self links arbitrarily if the model might already carry a canonical URI provided by another trusted source.
 
-Một cách kiểm tra đơn giản trước khi thêm là:
+A simple guard before adding is:
 
 ```java
 if (!model.hasLink(IanaLinkRelations.SELF)) {
@@ -200,19 +200,19 @@ if (!model.hasLink(IanaLinkRelations.SELF)) {
 }
 ```
 
-Điều kiện này ngăn thêm link khi đã có self, nhưng không sửa được trường hợp link hiện có sai URI hoặc có nhiều self link từ trước. Nếu cần bảo đảm canonical URI, hãy kiểm tra `href` hiện tại và thay thế theo một chính sách rõ ràng. Tránh dùng `removeLinks()` không tham số nếu chỉ muốn thay self link, vì thao tác đó xóa tất cả relation của model.
+This condition prevents adding a link when `self` already exists, though it will not fix cases where the existing link has the wrong URI or multiple self links already exist. If you need to guarantee a canonical URI, inspect the current `href` and replace it per an explicit policy. Avoid calling parameterless `removeLinks()` when you only want to replace the self link, as that clears every relation on the model.
 
-## 8. Self link khác nhau về URI: chọn URI chuẩn
+## 8. Self links with differing URIs: choosing the canonical URI
 
-Trường hợp khó hơn là hai self link cùng relation nhưng khác URI. Ví dụ một link trỏ tới `/orders/42`, link còn lại trỏ tới `/api/orders/42`. Cả hai có thể truy cập được do alias hoặc mapping cũ, nhưng client không biết URI nào là định danh chuẩn mà API muốn duy trì.
+A trickier case is two `self` links with the same relation but different URIs. For instance, one link points to `/orders/42` while the other points to `/api/orders/42`. Both may be reachable due to an alias or legacy mapping, yet the client cannot tell which URI is the canonical identifier the API intends to maintain.
 
-Hãy xác định một URI canonical theo hợp đồng API. Nếu endpoint cũ vẫn cần được hỗ trợ, có thể công bố nó bằng relation phù hợp như `alternate` hoặc duy trì redirect HTTP theo chính sách tương thích. Không nên gắn cả URI cũ và mới cùng relation `self` nếu API muốn chỉ ra một URI chính duy nhất.
+Define one canonical URI in the API contract. If the legacy endpoint must remain supported, publish it with a suitable relation such as `alternate` or maintain an HTTP redirect per your compatibility policy. Never attach both the old and new URIs under `self` if the API means to designate a single primary URI.
 
-Self link phải trỏ tới representation của chính tài nguyên. Một link tới endpoint thao tác như `/orders/42/cancel` không nên được đặt relation `self`; hãy dùng relation nghiệp vụ `cancel`. Tương tự, link đến collection `/orders` không phải self link của item `/orders/42`.
+A self link must point to the representation of the resource itself. A link to an action endpoint such as `/orders/42/cancel` should not carry the `self` relation; use the domain relation `cancel`. Likewise, the collection link `/orders` is not the self link for item `/orders/42`.
 
-## 9. Kiểm tra số lượng self link trong unit test
+## 9. Checking self link count in unit tests
 
-Test chỉ dùng `hasLink("self")` không phát hiện được duplicate. Hãy đếm số link có relation `self` và xác nhận chỉ có một:
+Tests using only `hasLink("self")` cannot catch duplicates. Count the links with the `self` relation and assert there is exactly one:
 
 ```java
 @Test
@@ -229,9 +229,9 @@ void itemHasExactlyOneSelfLink() {
 }
 ```
 
-Nếu assembler dùng `WebMvcLinkBuilder`, test cần request context phù hợp để tạo URI. Có thể dùng test web để xác nhận `href` đầy đủ và dùng unit test để xác nhận assembler không tạo nhiều relation `self`.
+If the assembler uses `WebMvcLinkBuilder`, tests need a suitable request context to build URIs. You can use web tests to verify the full `href` and unit tests to confirm the assembler does not emit multiple `self` relations.
 
-Khi test collection, kiểm tra từng item riêng biệt:
+When testing a collection, inspect each item individually:
 
 ```java
 for (EntityModel<OrderView> item : collection.getContent()) {
@@ -243,13 +243,13 @@ for (EntityModel<OrderView> item : collection.getContent()) {
 }
 ```
 
-Đồng thời kiểm tra self link cấp collection ở model ngoài cùng. Không cộng tất cả link `self` trong response thành một số duy nhất, vì collection và từng item là các representation khác nhau và mỗi representation có self link riêng.
+Also verify the collection-level self link on the outer model. Do not sum all `self` links across the response into a single total, because the collection and each item are distinct representations and each representation has its own self link.
 
-## 10. Kiểm tra HAL serialization để phát hiện mảng self
+## 10. Inspecting HAL serialization to catch self arrays
 
-Nếu có nhiều link cùng relation, HAL có thể serialize relation đó thành mảng. Do đó, kiểm thử HTTP cần xác nhận `_links.self` của item là một link object duy nhất, không phải mảng nhiều phần tử.
+When multiple links share a relation, HAL can serialize that relation as an array. Therefore, HTTP tests should assert that the item's `_links.self` is a single link object, not a multi-element array.
 
-Ví dụ với MockMvc, có thể parse response thành `JsonNode`:
+For example, with MockMvc, you can parse the response into a `JsonNode`:
 
 ```java
 MvcResult result = mockMvc.perform(get("/orders/{id}", orderId)
@@ -264,32 +264,32 @@ assertThat(self.isObject()).isTrue();
 assertThat(self.path("href").asText()).endsWith("/orders/" + orderId);
 ```
 
-Với item trong collection, lấy từng node trong `_embedded.orders` rồi xác nhận `_links.self` là object và có đúng `href`. Tên relation `orders` phải khớp cấu hình `@Relation` hoặc relation provider của ứng dụng.
+For items in a collection, retrieve each node under `_embedded.orders` and confirm `_links.self` is an object with the expected `href`. The `orders` relation name must match your application's `@Relation` or relation provider configuration.
 
-Kiểm thử serialization giúp phát hiện vấn đề mà unit test có thể bỏ qua: model trong bộ nhớ có link, nhưng khi nhiều link cùng relation được tuần tự hóa, client nhìn thấy một mảng ngoài dự kiến.
+Serialization testing catches an issue unit tests can overlook: the in-memory model holds links, yet when multiple links with the same relation are serialized, clients unexpectedly receive an array.
 
-## 11. Những nguyên tắc tránh trùng self link
+## 11. Principles for preventing duplicate self links
 
-- **Chỉ định một chủ sở hữu:** chọn assembler, mapper hoặc controller làm nơi tạo self link của item.
-- **Phân biệt phạm vi:** controller có thể tạo self link cho collection mà không cần thêm lại self cho từng item.
-- **Không dùng helper mù:** helper bổ sung link cần biết model đã có self hay chưa và ai chịu trách nhiệm về URI canonical.
-- **Không dùng `hasLink` làm bằng chứng duy nhất:** kiểm tra số lượng link và `href`.
-- **Không trộn URI canonical với alias:** chọn một self link chính; dùng relation khác hoặc redirect cho URI thay thế khi phù hợp.
-- **Kiểm thử cả model và HAL:** xác nhận số lượng trong bộ nhớ và cấu trúc serialization.
-- **Giữ relation hành động riêng:** `cancel`, `approve` hoặc `pay` không được dùng thay cho `self`.
+- **Assign a single owner:** pick the assembler, mapper, or controller as the sole creator of an item's self link.
+- **Separate scopes:** the controller can build the collection's self link without re-adding `self` to individual items.
+- **Avoid blind helpers:** any link-enrichment helper must know whether the model already has `self` and who owns the canonical URI.
+- **Do not treat `hasLink` as sole proof:** assert both the link count and `href`.
+- **Do not mix canonical URIs with aliases:** pick one primary self link; use another relation or a redirect for alternative URIs when appropriate.
+- **Test both the model and HAL output:** verify the in-memory count and the serialized structure.
+- **Keep action relations separate:** `cancel`, `approve`, or `pay` must never replace `self`.
 
-## 12. Bài tập thực hành và tiêu chí hoàn thành
+## 12. Hands-on exercise and completion criteria
 
-Hãy tạo một collection đơn hàng và chủ động mô phỏng lỗi duplicate self link:
+Create an order collection and intentionally reproduce the duplicate self link bug:
 
-1. Viết `OrderModelAssembler` thêm self link cho từng `EntityModel<OrderView>`.
-2. Trong controller, thêm self link cấp collection.
-3. Tạo một phiên bản lỗi trong test bằng cách thêm lại self link vào từng item.
-4. Xác nhận `hasLink("self")` vẫn trả về true dù item có nhiều link cùng relation.
-5. Đếm số link `self` và xác nhận test phát hiện trường hợp có hơn một link.
-6. Xóa bước thêm self link lặp lại ở controller hoặc helper.
-7. Nếu cần thay URI chuẩn, dùng chính sách loại bỏ relation cũ rồi thêm link canonical đúng nơi sở hữu.
-8. Kiểm tra HAL JSON cho thấy mỗi item có một object `_links.self` với `href` đúng.
-9. Kiểm tra self link collection vẫn trỏ tới danh sách và không bị xóa khi thay self link của item.
+1. Write `OrderModelAssembler` to add a self link to each `EntityModel<OrderView>`.
+2. In the controller, add the collection-level self link.
+3. Create a buggy test version by re-adding a self link to each item.
+4. Confirm that `hasLink("self")` still returns true even when an item has multiple links with that relation.
+5. Count the `self` links and confirm the test catches cases with more than one link.
+6. Remove the redundant self-link addition from the controller or helper.
+7. If you need to override the canonical URI, use a policy that removes the old relation before adding the canonical link at the designated owner.
+8. Verify in HAL JSON that each item has a single `_links.self` object with the right `href`.
+9. Verify that the collection's self link still points to the list and is not stripped when replacing an item's self link.
 
-Bạn đã xử lý tốt trùng self link khi xác định được nơi tạo link đầu tiên, phân biệt self link của item với collection, giữ một URI canonical cho mỗi item, kiểm thử số lượng relation và xác nhận response HAL không chứa mảng `self` ngoài ý muốn. Điều này giúp client luôn tìm được địa chỉ chính của tài nguyên một cách nhất quán.
+You have handled duplicate self links well when you can pinpoint where links are created first, separate item self links from collection self links, maintain one canonical URI per item, assert relation counts, and verify that HAL responses do not emit unexpected `self` arrays. This guarantees clients can always locate a resource's primary address consistently.

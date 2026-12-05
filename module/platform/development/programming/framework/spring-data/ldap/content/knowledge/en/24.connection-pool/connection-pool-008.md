@@ -1,88 +1,88 @@
-# Giới hạn khi pool dùng chung nhưng danh tính xác thực thay đổi
+# Limits of a Shared Pool When Authentication Identities Change
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java dùng Spring Data LDAP repository, Spring LDAP ODM và `LdapTemplate` để truy cập directory gồm các entry có DN (*Distinguished Name*), `objectClass` và schema. Một kết nối LDAP sau khi Bind đã gắn với **danh tính xác thực** cụ thể. LDAP server áp dụng ACL (*Access Control List*) theo danh tính đó cho các thao tác đọc, tìm kiếm và sửa entry.
+In **SPRING_DATA_LDAP**, Java applications use Spring Data LDAP repositories, Spring LDAP ODM, and `LdapTemplate` to access a directory containing entries with DNs (*Distinguished Names*), `objectClass`, and schema. Once an LDAP connection completes a Bind, it is tied to a specific **authentication identity**. The LDAP server enforces ACLs (*Access Control Lists*) according to that identity for read, search, and modify operations.
 
-Connection pool tái sử dụng `DirContext` để giảm chi phí TCP, TLS và Bind. Điều này rất hiệu quả khi mọi thao tác trong pool dùng **cùng một service account**. Nhưng nếu ứng dụng dùng một `AuthenticationSource` lấy principal/password theo người dùng hiện tại rồi đưa `ContextSource` đó vào một pool dùng chung, một vấn đề bảo mật nghiêm trọng xuất hiện: **pool có thể trả lại context đã Bind bằng credential của người trước cho request của người sau**.
+A connection pool reuses `DirContext` instances to cut TCP, TLS, and Bind overhead. This works very effectively when every operation in the pool uses **the same service account**. However, if an application uses an `AuthenticationSource` that resolves a principal/password per current user and wraps that `ContextSource` in a shared pool, a severe security flaw arises: **the pool can hand a context already bound with the previous user's credentials to the next user's request**.
 
-Ví dụ, Lan chỉ được đọc nhánh `ou=employees`, còn Bình chỉ được đọc `ou=partners`. Lan mượn context, thực hiện query và trả về pool. Request của Bình tiếp tục mượn context đó. Nếu context vẫn được Bind dưới danh tính Lan, LDAP server tiếp tục áp dụng ACL của Lan dù request hiện tại thuộc Bình. Tùy quyền của hai tài khoản, Bình có thể bị từ chối dữ liệu hợp lệ hoặc đọc nhầm dữ liệu mà Lan được phép xem.
+For example, suppose Lan may only read `ou=employees`, while Binh may only read `ou=partners`. Lan borrows a context, runs a query, and returns it to the pool. Binh's request then borrows that same context. If the context remains bound under Lan's identity, the LDAP server continues applying Lan's ACLs even though the current request belongs to Binh. Depending on the two accounts' permissions, Binh may either be denied legitimate data or inadvertently read data only Lan was permitted to see.
 
-Bài học này phân tích giới hạn của pool khi danh tính thay đổi, cách Spring LDAP lấy credential, khác biệt giữa `getReadOnlyContext()`/`getReadWriteContext()` và `getContext(principal, credentials)`, cách thiết kế pool cho service account cố định, xác thực Bind riêng cho từng user và các kiểm thử chống rò rỉ danh tính.
+This lesson analyzes the limits of pooling when identities vary, how Spring LDAP retrieves credentials, the difference between `getReadOnlyContext()`/`getReadWriteContext()` and `getContext(principal, credentials)`, how to design pools for fixed service accounts, isolated per-user Bind authentication, and tests that prevent identity leakage.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một LDAP connection đã Bind không tự đổi principal theo HTTP request.
-- Hiểu `AuthenticationSource` được hỏi khi tạo context, không phải trước mỗi thao tác LDAP.
-- Nhận biết pool chuẩn của Spring LDAP phân biệt context read-only/read-write, **không phân vùng theo user DN/password**.
-- Phát hiện nguy cơ khi kết hợp `AuthenticationSource` động với `PoolingContextSource`/`PooledContextSource` dùng chung.
-- Chọn mô hình service-account pool hoặc per-user Bind không dùng chung context.
-- Quản lý password rotation, session, pool lifecycle, TLS và quyền tối thiểu.
-- Viết integration test chứng minh hai người dùng không bao giờ nhận context của nhau.
+- Explain why an already-bound LDAP connection does not automatically switch principals per HTTP request.
+- Understand that `AuthenticationSource` is queried when creating a context, not before every LDAP operation.
+- Recognize that Spring LDAP's standard pool partitions contexts by read-only/read-write, **not by user DN/password**.
+- Spot the risk of combining a dynamic `AuthenticationSource` with a shared `PoolingContextSource`/`PooledContextSource`.
+- Choose a fixed service-account pool model or unpooled per-user Binds.
+- Manage password rotation, sessions, pool lifecycle, TLS, and least privilege.
+- Write integration tests proving two users never receive each other's contexts.
 
-## 1. Một DirContext thuộc về danh tính đã Bind
+## 1. A DirContext belongs to the identity that bound it
 
-Trong LDAP, client thường tạo một kết nối rồi thực hiện Bind. Sau khi Bind thành công, các operation tiếp theo trên context đó được server thực hiện dưới **authentication identity** của kết nối.
+In LDAP, a client typically opens a connection and performs a Bind. Once the Bind succeeds, subsequent operations on that context are executed by the server under the connection's **authentication identity**.
 
 ```text
-HTTP request của Lan
+Lan's HTTP request
        |
        v
-LdapContextSource tạo DirContext
+LdapContextSource creates DirContext
        |
        | Bind: uid=lan,ou=people,...
        v
-LDAP server xác thực Lan
+LDAP server authenticates Lan
        |
        v
-DirContext A gắn với danh tính Lan
+DirContext A bound to Lan's identity
        |
-       +-- Search ou=employees -> ACL của Lan
+       +-- Search ou=employees -> Lan's ACL
        |
-       +-- close() -> nếu là pooled wrapper, trả context về pool
+       +-- close() -> if pooled wrapper, returns context to pool
 ```
 
-`close()` trên một context được Spring LDAP pool bọc thường có nghĩa **trả context về pool**. Kết nối bên dưới có thể vẫn mở và vẫn giữ trạng thái Bind của Lan. Việc một request khác lấy lại wrapper không tự động thực hiện Bind lại bằng danh tính của request mới.
+Calling `close()` on a context wrapped by a Spring LDAP pool usually means **returning the context to the pool**. The underlying connection may remain open and retain Lan's Bind state. Another request picking up that wrapper does not automatically re-Bind under the new request's identity.
 
-Một context không phải đối tượng stateless có thể tùy ý chia sẻ giữa người dùng. Nó giữ trạng thái kết nối, danh tính đã xác thực và có thể cả trạng thái LDAP control/session. **Danh tính Bind là một phần của trạng thái kết nối.**
+A context is not a stateless object that can be arbitrarily shared across users. It carries connection state, the authenticated identity, and potentially LDAP control/session state. **The Bind identity is part of the connection state.**
 
-## 2. Hai loại ContextSource method có mục đích khác nhau
+## 2. Two kinds of ContextSource methods with different purposes
 
-Spring LDAP định nghĩa `ContextSource` với ba method quan trọng:
+Spring LDAP defines `ContextSource` with three key methods:
 
-| Method | Mục đích | Credential |
+| Method | Purpose | Credentials |
 |---|---|---|
-| `getReadOnlyContext()` | Lấy context để thực hiện thao tác đọc | Theo cấu hình mặc định hoặc `AuthenticationSource` của ContextSource |
-| `getReadWriteContext()` | Lấy context để thực hiện thao tác ghi | Theo cấu hình mặc định hoặc `AuthenticationSource` của ContextSource |
-| `getContext(principal, credentials)` | Tạo context được Bind bằng principal/password cụ thể | Do caller truyền trực tiếp |
+| `getReadOnlyContext()` | Acquire a context for read operations | From ContextSource's default config or `AuthenticationSource` |
+| `getReadWriteContext()` | Acquire a context for write operations | From ContextSource's default config or `AuthenticationSource` |
+| `getContext(principal, credentials)` | Create a context bound with a specific principal/password | Passed directly by the caller |
 
-Hai method đầu thường được `LdapTemplate` sử dụng. Khi được bọc bởi pool, chúng đi qua các nhóm context được quản lý để tái sử dụng.
+The first two methods are typically used by `LdapTemplate`. When wrapped by a pool, they go through managed context groups for reuse.
 
-Method thứ ba là một luồng **xác thực theo danh tính cụ thể**. Spring LDAP dùng nó để tạo context được xác thực bằng principal/password được truyền trực tiếp, ví dụ xác minh password của người dùng. Đây là đường riêng với việc mượn context read-only/write từ pool. Javadoc `ContextSource` nêu method này không dùng native Java LDAP pooling, nhằm bảo đảm password đã thay đổi có hiệu lực đối với lần xác thực mới.
+The third method is a **specific-identity authentication flow**. Spring LDAP uses it to create a context authenticated with directly supplied principal/password credentials, such as verifying a user's password. This path is separate from borrowing read-only/write contexts from a pool. The `ContextSource` Javadoc notes that this method does not use native Java LDAP pooling so that changed passwords take effect immediately on new authentication attempts.
 
-Khi cần Bind theo từng user, hãy coi đây là một thao tác tạo context riêng và đóng context sau khi dùng; không nhầm nó với việc mượn context read-only/write từ pool.
+When you need a per-user Bind, treat it as creating a dedicated context and closing it right after use; never confuse it with borrowing read-only/write contexts from a pool.
 
-### 2.1. AuthenticationSource cung cấp credential khi nào?
+### 2.1. When does AuthenticationSource supply credentials?
 
-Nếu `ContextSource` được cấu hình bằng `userDn` và `password`, principal/credential đó được dùng khi tạo context. Nếu cấu hình `AuthenticationSource`, Spring LDAP gọi source để lấy principal và password **mỗi khi cần tạo một context mới**.
+If `ContextSource` is configured with `userDn` and `password`, those static credentials are used whenever creating a context. If configured with an `AuthenticationSource`, Spring LDAP calls the source to fetch the principal and password **whenever a new context needs to be created**.
 
-Điều đó không có nghĩa `AuthenticationSource` được gọi cho mọi query. Khi pool đã có một context idle, pool có thể trả context đó mà không tạo connection mới. Vì vậy:
+That does not mean `AuthenticationSource` is called for every query. When the pool already holds an idle context, it can return that context without opening a new connection. Consequently:
 
 ```text
 Request A:
   AuthenticationSource -> principal A / password A
-  Tạo context A, Bind thành công
-  close() -> context A trở thành idle
+  Creates context A, Bind succeeds
+  close() -> context A becomes idle
 
 Request B:
-  AuthenticationSource không nhất thiết được gọi
-  Pool trả context A đang idle
-  Operation của B vẫn chạy dưới Bind identity A
+  AuthenticationSource not necessarily called
+  Pool returns idle context A
+  B's operation still runs under Bind identity A
 ```
 
-Đây là nguồn gốc của lỗi khi danh tính xác thực thay đổi theo request.
+This is the root cause of bugs when the authentication identity varies per request.
 
-## 3. Pool Spring LDAP không phải pool theo từng người dùng
+## 3. Spring LDAP pools are not per-user pools
 
-Spring LDAP Pool2 dùng Apache Commons Pool 2. `PooledContextSource` lấy context từ keyed object pool. Trong implementation chuẩn, khóa phân loại context là `DirContextType` — hai loại chính là **READ_ONLY** và **READ_WRITE**.
+Spring LDAP Pool2 uses Apache Commons Pool 2. `PooledContextSource` borrows contexts from a keyed object pool. In the standard implementation, the context key is `DirContextType` — whose two values are **READ_ONLY** and **READ_WRITE**.
 
 ```text
 Shared PooledContextSource
@@ -94,29 +94,29 @@ Shared PooledContextSource
                  [context 4] [context 5]
 ```
 
-Pool key không bao gồm:
+The pool key does not include:
 
-- DN của người dùng đang đăng nhập.
-- Password người dùng.
-- Tenant/user identity trong `SecurityContext`.
-- Principal hiện tại trong `ThreadLocal`.
-- Phiên đăng nhập HTTP đang gọi `LdapTemplate`.
+- The currently logged-in user's DN.
+- The user's password.
+- Tenant/user identity in `SecurityContext`.
+- The current principal in a `ThreadLocal`.
+- The HTTP login session invoking `LdapTemplate`.
 
-Do đó, `maxTotalPerKey` giới hạn số context theo loại key của pool, **không** tạo giới hạn độc lập cho từng user.
+Therefore, `maxTotalPerKey` limits contexts per pool key type; it **does not** create independent quotas per user.
 
-### 3.1. Vấn đề đã được Spring LDAP ghi nhận
+### 3.1. Issue documented by Spring LDAP itself
 
-Tài liệu Spring LDAP có mục **Custom Authentication** cảnh báo rằng `PoolingContextSource` giả định mọi context lấy từ `getReadOnlyContext()` có cùng environment; tương tự với `getReadWriteContext()`. Khi bọc một `LdapContextSource` dùng `AuthenticationSource` động, pool có thể được tạo bằng credential của người đầu tiên. Nếu không cần tạo connection mới, những request sau có thể nhận context mang credential của người đó thay vì credential hiện tại.
+The **Custom Authentication** section of the Spring LDAP documentation warns that `PoolingContextSource` assumes all contexts acquired from `getReadOnlyContext()` share the same environment, and likewise for `getReadWriteContext()`. When wrapping an `LdapContextSource` using a dynamic `AuthenticationSource`, the pool may be populated using the first user's credentials. Unless a new connection must be created, subsequent requests may receive a context holding that earlier user's credentials instead of the current user's.
 
-Nếu pool phải mở rộng trong lúc request của user khác đang chạy, context mới có thể được tạo dưới principal hiện tại ở thời điểm tạo. Khi đó cùng một pool key còn có thể chứa **nhiều context mang nhiều identity khác nhau**. Dù pool chứa một identity hay nhiều identity trộn lẫn, nó vẫn không có quy tắc bảo đảm request của Lan chỉ nhận context Lan và request của Bình chỉ nhận context Bình.
+If the pool happens to expand while another user's request is running, the new context may be created under whatever principal is active at creation time. A single pool key can then even contain **multiple contexts holding different identities**. Whether the pool holds one identity or a mix of identities, it has no mechanism guaranteeing Lan's request only receives Lan's context and Binh's request only receives Binh's context.
 
-Pool2 cũng phải được xem xét theo cùng nguyên tắc: `PooledContextSource` mượn context theo `DirContextType` và không cung cấp pool key theo từng principal. Đổi từ pool cũ sang Pool2 **không tự biến pool thành pool đa danh tính**.
+Pool2 must be evaluated by the same principle: `PooledContextSource` borrows contexts by `DirContextType` and does not key the pool per principal. Switching from the legacy pool to Pool2 **does not automatically turn the pool into a multi-identity pool**.
 
-Không nhầm Spring LDAP Pool2 với **native JNDI pooling**. Native pooling là cơ chế riêng của JDK LDAP provider; tài liệu `AbstractContextSource` ghi nhận cơ chế này phân pool theo user DN và có nhiều giới hạn hơn. `ContextSource.getContext(principal, credentials)` được thiết kế để không dùng native JNDI pooling, giúp password vừa đổi có hiệu lực ở lần Bind mới. Điều đó **không** biến `PooledContextSource` thành pool theo user: hai cơ chế có key và vòng đời khác nhau.
+Do not confuse Spring LDAP Pool2 with **native JNDI pooling**. Native pooling is the JDK LDAP provider's own mechanism; `AbstractContextSource` Javadoc notes it pools by user DN and carries more restrictions. `ContextSource.getContext(principal, credentials)` is designed to bypass native JNDI pooling so newly changed passwords take effect on the next Bind. That **does not** make `PooledContextSource` a per-user pool: the two mechanisms have different keys and lifecycles.
 
-### 3.2. Ví dụ lỗi với AuthenticationSource động
+### 3.2. Example bug with a dynamic AuthenticationSource
 
-Giả sử source trả principal/password theo người dùng hiện tại:
+Suppose a source returns principal/password for the current user:
 
 ```java
 import org.springframework.ldap.core.support.AuthenticationSource;
@@ -126,21 +126,21 @@ public final class CurrentUserAuthenticationSource
 
     @Override
     public String getPrincipal() {
-        // Đọc DN của người đang đăng nhập từ SecurityContext.
+        // Read logged-in user's DN from SecurityContext.
         return CurrentRequestIdentity.userDn();
     }
 
     @Override
     public String getCredentials() {
-        // Ví dụ minh họa: credential được lưu trong request context.
+        // Illustrative example: credential stored in request context.
         return CurrentRequestIdentity.password();
     }
 }
 ```
 
-`CurrentRequestIdentity` ở đây là một abstraction minh họa do ứng dụng định nghĩa. Không nên tự tạo static mutable field chứa password hoặc dùng một `ThreadLocal` tự quản lý mà không xử lý async, executor và cleanup.
+Here `CurrentRequestIdentity` is an illustrative application abstraction. Never create static mutable fields storing passwords or self-managed `ThreadLocal`s without proper async, executor, and cleanup handling.
 
-Nếu gắn source đó vào một `LdapContextSource` rồi bọc pool:
+If you attach that source to an `LdapContextSource` and wrap it in a pool:
 
 ```java
 LdapContextSource target = new LdapContextSource();
@@ -148,17 +148,17 @@ target.setUrl("ldaps://ldap.example.org:636");
 target.setBase("dc=example,dc=org");
 target.setAuthenticationSource(currentUserAuthenticationSource);
 
-// ANTI-PATTERN: context được pool theo READ_ONLY/READ_WRITE,
-// không theo principal hiện tại.
+// ANTI-PATTERN: contexts are pooled by READ_ONLY/READ_WRITE,
+// not by current principal.
 PoolConfig config = new PoolConfig();
 PooledContextSource pool = new PooledContextSource(target, config);
 ```
 
-Code trên chỉ minh họa **cấu hình nguy hiểm**. Không dùng nó cho ứng dụng có quyền theo từng người dùng. Nếu pool được tạo khi Lan là người đầu tiên cần context, connection được tạo có thể Bind dưới danh tính Lan. Khi Bình mượn lại context đó, ACL phía LDAP vẫn thấy Lan.
+The snippet above only illustrates a **dangerous configuration**. Never use it in applications with per-user permissions. If the pool is initialized when Lan is the first user needing a context, the created connection binds as Lan. When Binh later borrows that context, LDAP ACLs still see Lan.
 
-## 4. Minh họa lỗi rò rỉ identity
+## 4. Illustrating the identity leak bug
 
-Giả sử directory có hai nhánh và ACL:
+Suppose the directory has two branches and ACLs:
 
 ```text
 dc=example,dc=org
@@ -168,29 +168,29 @@ dc=example,dc=org
     └── uid=binh
 
 ACL:
-  Lan  -> chỉ đọc ou=employees
-  Binh -> chỉ đọc ou=partners
+  Lan  -> read-only ou=employees
+  Binh -> read-only ou=partners
 ```
 
-Luồng lỗi:
+Faulty flow:
 
 ```text
-1. Lan gọi GET /employees
-   -> pool tạo context, Bind as Lan
-   -> query thành công
-   -> close(), context trở về idle
+1. Lan calls GET /employees
+   -> pool creates context, Binds as Lan
+   -> query succeeds
+   -> close(), context returns to idle
 
-2. Binh gọi GET /partners
-   -> pool trả context idle của Lan
-   -> query chạy dưới ACL của Lan
-   -> Binh có thể nhận lỗi hoặc kết quả ngoài dự kiến
+2. Binh calls GET /partners
+   -> pool returns Lan's idle context
+   -> query executes under Lan's ACL
+   -> Binh may receive an error or unexpected results
 ```
 
-Trong một hệ thống có ACL rộng hơn, hậu quả có thể là **đọc dữ liệu ngoài phạm vi của user hiện tại**. Không phải mọi trường hợp đều hiển thị ngay một lỗi rõ ràng. Nếu Lan có quyền rộng hơn Bình, request của Bình có thể vô tình sử dụng quyền của Lan.
+In a system with broader ACLs, the consequence can be **reading data outside the current user's scope**. Not every case surfaces an obvious error immediately. If Lan has broader privileges than Binh, Binh's request can accidentally exercise Lan's privileges.
 
-### 4.1. Vì sao testOnBorrow không sửa được lỗi?
+### 4.1. Why testOnBorrow cannot fix this bug
 
-Validation của pool thường gửi một LDAP search nhỏ để kiểm tra context còn hoạt động. Nó kiểm tra **khả năng giao tiếp**, không kiểm tra context có đang Bind đúng principal mong muốn hay không.
+Pool validation usually sends a lightweight LDAP search to confirm the context is alive. It checks **connectivity**, not whether the context is bound to the expected principal.
 
 ```text
 Borrow context
@@ -200,63 +200,63 @@ testOnBorrow:
   Search objectClass=*
      |
      v
-Search thành công
+Search succeeds
      |
      v
-Pool trả context đã Bind dưới danh tính cũ
+Pool returns context bound to old identity
 ```
 
-Nếu tài khoản cũ vẫn được phép thực hiện probe, validation sẽ thành công. Vì vậy:
+As long as the old account is permitted to execute the probe, validation passes. Therefore:
 
-- `testOnBorrow` không đổi principal.
-- `testOnReturn` không đổi principal.
-- `testWhileIdle` không đổi principal.
-- `DefaultDirContextValidator` không xác nhận context thuộc user hiện tại.
+- `testOnBorrow` does not switch the principal.
+- `testOnReturn` does not switch the principal.
+- `testWhileIdle` does not switch the principal.
+- `DefaultDirContextValidator` does not verify the context belongs to the current user.
 
-**Validation không phải cơ chế phân tách danh tính.** Muốn kiểm soát identity, phải thiết kế đúng ranh giới pool/context ngay từ đầu.
+**Validation is not an identity-isolation mechanism.** To control identity, you must design proper pool/context boundaries from the start.
 
-## 5. Mô hình phù hợp: pool dùng một service account cố định
+## 5. Appropriate model: pooling with a fixed service account
 
-Với phần lớn ứng dụng web, mô hình đơn giản và dễ kiểm soát nhất là:
+For most web applications, the simplest and most controllable architecture is:
 
-1. Spring Security xác thực người dùng bằng LDAP Bind hoặc identity provider.
-2. Ứng dụng lấy các quyền của người dùng.
-3. Các thao tác nghiệp vụ với directory dùng một **service account cố định** có quyền tối thiểu.
-4. `LdapTemplate` sử dụng pool được Bind bằng service account đó.
-5. Tầng service kiểm tra quyền của người dùng trước khi gọi thao tác LDAP.
+1. Spring Security authenticates users via LDAP Bind or an identity provider.
+2. The application resolves the user's authorities.
+3. Business directory operations use a **fixed service account** with least privilege.
+4. `LdapTemplate` uses a pool bound as that service account.
+5. The service layer enforces user authorization before calling LDAP operations.
 
 ```text
 User Lan / Binh
        |
        v
-Spring Security: xác thực và phân quyền
+Spring Security: authentication and authorization
        |
        v
-Business Service: kiểm tra PEOPLE_READ / PEOPLE_EDIT
+Business Service: check PEOPLE_READ / PEOPLE_EDIT
        |
        v
 LdapTemplate
        |
        v
-PooledContextSource (một service identity cố định)
+PooledContextSource (one fixed service identity)
        |
        v
-LDAP server: ACL của service account
+LDAP server: service account ACL
 ```
 
-Ưu điểm:
+Advantages:
 
-- Context trong pool luôn có cùng danh tính Bind.
-- Pool có thể tái sử dụng connection an toàn giữa các request nghiệp vụ.
-- Không cần giữ password người dùng sau khi xác thực.
-- Có thể cấp service account quyền đọc/ghi tối thiểu theo từng OU/attribute.
-- Có thể theo dõi pool, giới hạn concurrency và rotate credential theo một quy trình tập trung.
+- Pooled contexts always share the exact same Bind identity.
+- The pool safely reuses connections across business requests.
+- No need to retain user passwords after authentication.
+- The service account can be granted least-privilege read/write permissions per OU/attribute.
+- Pool monitoring, concurrency caps, and credential rotation follow one centralized procedure.
 
-Điểm cần hiểu: LDAP server nhìn thấy **service account** khi ứng dụng thao tác. Nó không tự nhìn thấy Lan hoặc Bình chỉ vì HTTP request thuộc người dùng đó. Nếu cần audit theo người dùng, ứng dụng phải ghi nhận actor identity ở tầng nghiệp vụ; nếu cần LDAP server thực thi ACL theo user, phải chọn một mô hình delegation/Bind riêng.
+Key nuance: the LDAP server sees the **service account** when the application operates. It does not automatically see Lan or Binh just because an HTTP request came from that user. If per-user auditing is required, the application must log the actor identity at the business layer; if the LDAP server itself must enforce per-user ACLs, you must choose a dedicated delegation/Bind model.
 
-### 5.1. Cấu hình ContextSource cho service account
+### 5.1. ContextSource configuration for a service account
 
-Ví dụ Spring LDAP Pool2, Java 17+:
+Spring LDAP Pool2 example, Java 17+:
 
 **`ServiceLdapConfiguration.java`**
 
@@ -292,7 +292,7 @@ public class ServiceLdapConfiguration {
         source.setUserDn(serviceDn);
         source.setPassword(password);
 
-        // Spring Pool2 quản lý pool; không bật thêm native JNDI pooling.
+        // Spring Pool2 manages the pool; do not also enable native JNDI pooling.
         source.setPooled(false);
         source.setBaseEnvironmentProperties(Map.of(
                 "com.sun.jndi.ldap.connect.timeout", "3000",
@@ -333,9 +333,9 @@ public class ServiceLdapConfiguration {
 }
 ```
 
-`PoolConfig` và constructor `PooledContextSource(ContextSource, PoolConfig)` thuộc Spring LDAP Pool2. Giá trị giới hạn trong ví dụ chỉ là điểm bắt đầu để thử nghiệm, không phải con số mặc định phù hợp cho mọi server.
+`PoolConfig` and the `PooledContextSource(ContextSource, PoolConfig)` constructor belong to Spring LDAP Pool2. Limit values in the example are starting points for experimentation, not universal defaults for every server.
 
-**`application.yml` — tham chiếu secret**
+**`application.yml` — secret reference**
 
 ```yaml
 app:
@@ -348,20 +348,20 @@ app:
       max-total: 32
 ```
 
-Secret cần được cấp qua môi trường runtime/secret manager. Không ghi password service account vào Git, log, exception hoặc JMX metadata.
+Secrets must be injected via runtime environment/secret manager. Never write service account passwords to Git, logs, exceptions, or JMX metadata.
 
-### 5.2. Vì sao pool này an toàn hơn?
+### 5.2. Why is this pool safer?
 
-Tất cả context được tạo từ `serviceTargetContextSource` dùng cùng:
+Every context created from `serviceTargetContextSource` shares the same:
 
-- LDAP endpoint và base DN.
-- Bind DN của service account.
-- Credential của service account.
-- Authentication mechanism và TLS policy.
+- LDAP endpoint and base DN.
+- Service account Bind DN.
+- Service account credentials.
+- Authentication mechanism and TLS policy.
 
-Request của Lan và Bình có thể mượn các context khác nhau hoặc cùng một context ở hai thời điểm, nhưng danh tính Bind ở tầng LDAP luôn là **service account cố định**. Việc phân quyền theo Lan/Bình phải được thực hiện trước khi gọi `LdapTemplate`.
+Lan's and Binh's requests may borrow different contexts or the same context at different times, yet the LDAP-layer Bind identity is always the **fixed service account**. Authorization checks distinguishing Lan and Binh must happen before invoking `LdapTemplate`.
 
-Ví dụ service:
+Example service:
 
 ```java
 public PersonCard getPerson(
@@ -369,24 +369,24 @@ public PersonCard getPerson(
 
     authorization.requireAuthority(currentUser, "PEOPLE_READ");
 
-    // Query chạy dưới service account của serviceLdapTemplate.
+    // Query runs under serviceLdapTemplate's service account.
     return personDirectory.findByUid(uid);
 }
 ```
 
-`CurrentApplicationUser` và `authorization` là abstraction nghiệp vụ của ứng dụng. Kiểm tra quyền phải còn bao gồm tenant, ownership hoặc phạm vi OU nếu đó là điều kiện bảo mật. Không nên chỉ kiểm tra role tổng quát rồi cho service account đọc mọi entry mà caller có thể đoán DN.
+`CurrentApplicationUser` and `authorization` are application-level abstractions. Authorization checks must also enforce tenant, ownership, or OU scoping if security rules require them. Do not merely check a coarse role and let the service account read any arbitrary DN guessed by a caller.
 
-## 6. Xác thực từng user bằng Bind riêng, không tái sử dụng context giữa user
+## 6. Authenticating each user with a dedicated Bind, never reusing contexts across users
 
-Đường Bind theo credential cụ thể dùng `ContextSource.getContext(principal, credentials)`; method này tạo context được xác thực bằng principal/password được truyền trực tiếp.
+The specific-credential Bind path uses `ContextSource.getContext(principal, credentials)`; this method creates a context authenticated with the directly passed principal and password.
 
-`ContextSource.getContext(principal, credentials)` là API cấp thấp mà Spring LDAP dùng cho Bind cụ thể. Nếu tự gọi trực tiếp, `principal` thường phải là **DN đầy đủ**, bất kể `ContextSource.base`; ứng dụng cần tự tìm DN trước và luôn đóng context.
+`ContextSource.getContext(principal, credentials)` is the low-level API Spring LDAP uses for explicit Binds. If called directly, `principal` typically must be the **full DN**, regardless of `ContextSource.base`; the application must resolve the DN beforehand and always close the context.
 
-Một lưu ý quan trọng: một số server/cơ chế xác thực chỉ hoàn tất việc xác thực sau khi có operation trên context. Với luồng đăng nhập ứng dụng, Spring LDAP khuyến nghị dùng `LdapClient.authenticate()` thay vì tự viết một hàm Bind thấp cấp.
+An important caveat: some servers/authentication mechanisms only finalize authentication once an operation runs on the context. For application login flows, Spring LDAP recommends `LdapClient.authenticate()` rather than writing a low-level Bind helper manually.
 
-### 6.1. Dùng LdapClient.authenticate()
+### 6.1. Using LdapClient.authenticate()
 
-`LdapClient.authenticate()` (có từ Spring LDAP 3.1) tìm entry theo `LdapQuery`, sau đó dùng DN tìm được và password người dùng để thực hiện Bind. Ví dụ này dùng raw `serviceTargetContextSource` có service account cố định để tìm user; bean đó không phải pooled wrapper:
+`LdapClient.authenticate()` (introduced in Spring LDAP 3.1) locates the entry via an `LdapQuery`, then uses the discovered DN and user password to perform the Bind. This example uses the raw `serviceTargetContextSource` with a fixed service account to look up the user; that bean is not a pooled wrapper:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -401,7 +401,7 @@ LdapClient userAuthenticationLdapClient(
 }
 ```
 
-Service xác thực:
+Authentication service:
 
 ```java
 import org.springframework.ldap.core.LdapClient;
@@ -429,42 +429,42 @@ public class DirectoryLoginService {
 }
 ```
 
-`execute()` hoàn tất khi xác thực thành công; nếu password sai, user không tồn tại hoặc truy vấn không trả đúng một entry, API ném lỗi. `uid` phải duy nhất trong search base. Filter được xây bằng `LdapQueryBuilder`, không nối chuỗi từ input.
+`execute()` finishes cleanly on valid authentication; if the password is wrong, the user does not exist, or the query fails to match exactly one entry, the API throws an exception. `uid` must be unique within the search base. Filters are built with `LdapQueryBuilder`, never by concatenating input strings.
 
-Luồng này phân biệt rõ hai identity: service account dùng để **tìm DN**, còn Bind kiểm tra password của **user cuối**. Context Bind theo user chỉ tồn tại trong quá trình xác thực; nó không được đưa vào pool nghiệp vụ. Nếu ứng dụng cần thực hiện thao tác LDAP dưới quyền end-user sau login, đó là một thiết kế delegation/per-user context riêng, không phải hệ quả tự động của authentication.
+This flow cleanly separates two identities: the service account is used to **locate the DN**, while the Bind verifies the **end user's** password. The per-user Bind context exists only during authentication and is never placed into the business pool. If the application needs to run LDAP operations under end-user privileges after login, that requires an explicit delegation/per-user context design, not an automatic side effect of authentication.
 
-`LdapClient.authenticate()` quản lý vòng đời context trong quá trình xác thực; không giữ context user trong session HTTP hoặc cache để dùng lại cho các request tương lai.
+`LdapClient.authenticate()` manages the context lifecycle during authentication; never keep a user context in an HTTP session or cache for reuse across future requests.
 
 ### 6.2. Spring Security LDAP Bind Authentication
 
-Với ứng dụng Spring Security, thường nên dùng `LdapBindAuthenticationManagerFactory`/cấu hình LDAP authentication thay vì tự viết luồng so sánh password. Cơ chế Bind cho phép LDAP server xác minh password. Các context dùng để Bind từng user là **đường xác thực theo credential cụ thể**; không biến pool service account thành pool chứa context của mọi người dùng.
+For Spring Security applications, prefer `LdapBindAuthenticationManagerFactory` or standard LDAP authentication configuration instead of rolling custom password comparison logic. Binding lets the LDAP server verify the password directly. Contexts used to Bind individual users are **credential-specific authentication flows**; never turn the service-account pool into a pool storing contexts for every user.
 
-Sau khi đăng nhập thành công, ứng dụng thường không cần giữ lại password LDAP của user. Spring Security có thể xóa credential khỏi `Authentication` sau quá trình xác thực. Vì vậy, không giả định có thể lấy lại password từ `SecurityContextHolder` để dùng cho mọi LDAP operation sau đăng nhập.
+After login succeeds, applications generally do not need to retain the user's LDAP password. Spring Security may erase credentials from `Authentication` after authentication completes. Therefore, never assume you can pull the password back out of `SecurityContextHolder` for subsequent LDAP operations.
 
-## 7. AuthenticationSource và SpringSecurityAuthenticationSource
+## 7. AuthenticationSource and SpringSecurityAuthenticationSource
 
-Spring LDAP có `AuthenticationSource` để cung cấp principal/password động. Spring Security còn có `SpringSecurityAuthenticationSource` để đọc identity từ authentication hiện tại.
+Spring LDAP provides `AuthenticationSource` to supply dynamic principals/passwords. Spring Security also provides `SpringSecurityAuthenticationSource` to read identity from the current authentication.
 
-Các source này hữu ích khi **mỗi lần tạo context mới** cần dùng credential của user hiện tại. Nhưng có hai giới hạn:
+These sources are useful when **each newly created context** must use the current user's credentials. However, there are two limitations:
 
-1. Pool có thể trả một context đã tạo trước đó, nên source không được hỏi lại.
-2. Credential trong Spring Security authentication có thể đã bị xóa sau khi login; không nên lưu password plaintext lâu dài chỉ để tạo context sau này.
+1. A pool may return a previously created context without consulting the source again.
+2. Credentials inside Spring Security's `Authentication` may have been erased after login; never retain plaintext passwords long-term just to create contexts later.
 
-### 7.1. Khi nào có thể dùng AuthenticationSource?
+### 7.1. When can AuthenticationSource be used?
 
-Có thể cân nhắc khi:
+It can be considered when:
 
-- Không dùng pool cho các context gắn với user identity.
-- Mỗi operation tạo context mới từ credential hiện có và đóng ngay sau operation.
-- Có cơ chế bảo vệ credential rõ ràng, không lưu password lâu hơn cần thiết.
-- Luồng chạy đồng bộ/async có context propagation được kiểm soát.
-- Tài liệu và test chứng minh mọi context mới đều được tạo bằng identity đúng.
+- Pooling is **disabled** for contexts bound to user identities.
+- Every operation creates a fresh context from current credentials and closes it immediately after the operation.
+- Credentials are protected explicitly and never retained longer than necessary.
+- Synchronous/async execution has controlled context propagation.
+- Documentation and tests prove every new context is created under the right identity.
 
-Không dùng source động làm bằng chứng rằng một pool dùng chung sẽ tự tách context theo user. Nếu một ứng dụng cần truy vấn LDAP với quyền end-user, hãy thiết kế per-user context lifecycle rõ ràng hoặc sử dụng cơ chế delegation/authorization của LDAP server nếu được hỗ trợ.
+Never cite a dynamic source as proof that a shared pool automatically isolates contexts per user. If an application must query LDAP with end-user privileges, design an explicit per-user context lifecycle or use delegation/authorization features supported by the LDAP server.
 
-### 7.2. ThreadLocal không tạo pool key
+### 7.2. ThreadLocal does not create a pool key
 
-Một triển khai `AuthenticationSource` có thể đọc principal từ `SecurityContextHolder` hoặc `ThreadLocal`. Cách này không thay đổi key của pool:
+An `AuthenticationSource` implementation might read the principal from `SecurityContextHolder` or a `ThreadLocal`. This does not change the pool key:
 
 ```text
 Thread 1: SecurityContext = Lan
@@ -477,185 +477,185 @@ Thread 1 borrow -> A
 Thread 1 return -> A idle
 Thread 2 borrow -> A
 
-ThreadLocal của Thread 2 = Binh
-Nhưng DirContext A vẫn Bind as Lan.
+Thread 2's ThreadLocal = Binh
+Yet DirContext A is still bound as Lan.
 ```
 
-Trong tác vụ async, scheduled job hoặc executor, `SecurityContext` còn có thể không được truyền tự động. Vì vậy, không dùng thread-local credential làm cơ chế phân tách bảo mật cho một pool context có vòng đời dài.
+In async tasks, scheduled jobs, or executors, `SecurityContext` may not even propagate automatically. Therefore, never use thread-local credentials as a security isolation mechanism for a long-lived context pool.
 
-## 8. Có thể tạo pool riêng cho từng danh tính không?
+## 8. Can you create a separate pool per identity?
 
-Về mặt kiến trúc, có thể tạo một pool riêng cho **mỗi identity cố định hoặc mỗi tenant có số lượng giới hạn**, nhưng phải cân nhắc vòng đời credential và quy mô. Ví dụ:
+Architecturally, you can create a separate pool for **each fixed identity or a bounded number of tenants**, provided credential lifecycles and scale are manageable. For example:
 
 ```text
 Service account pool:
   service-read  -> pool A
   service-write -> pool B
 
-Tenant pools (số lượng tenant hữu hạn):
-  tenant-1 -> pool T1 (credential cố định)
-  tenant-2 -> pool T2 (credential cố định)
-  tenant-3 -> pool T3 (credential cố định)
+Tenant pools (finite tenant count):
+  tenant-1 -> pool T1 (fixed credential)
+  tenant-2 -> pool T2 (fixed credential)
+  tenant-3 -> pool T3 (fixed credential)
 ```
 
-Mỗi pool có `ContextSource`/`PooledContextSource` riêng và credential không đổi trong suốt vòng đời pool. Cách này có thể phù hợp với một số multi-tenant system có tenant count được kiểm soát.
+Each pool has its own `ContextSource`/`PooledContextSource` and immutable credentials for the pool's lifetime. This can fit certain multi-tenant systems with a controlled tenant count.
 
-**Không tạo một pool không giới hạn cho từng user cuối.** Nếu có 20.000 người dùng và mỗi người có pool riêng, chi phí socket, thread eviction, JMX, memory, idle connections và quản lý secret có thể vượt khả năng directory và ứng dụng.
+**Never create an unbounded pool per end user.** With 20,000 users each having a dedicated pool, socket counts, evictor threads, JMX overhead, memory, idle connections, and secret management will overwhelm both the directory and the application.
 
-### 8.1. Không đưa password thô vào pool key
+### 8.1. Never put raw passwords into a pool key
 
-Một ý tưởng có vẻ hợp lý là custom pool key:
+A tempting idea is a custom pool key:
 
 ```text
 key = principal + ":" + password
 ```
 
-Không làm như vậy:
+Do not do this:
 
-- Password trở thành dữ liệu key, có thể lộ qua debug, dump, log hoặc heap inspection.
-- Mỗi lần user đổi password sẽ tạo key mới; pool cũ vẫn giữ context đã Bind bằng password cũ.
-- Không có quy trình rõ ràng để hủy mọi context của key cũ khi credential bị thu hồi.
-- Nhiều key theo từng credential có thể gây tăng cardinality và cạn tài nguyên.
-- Hai password khác nhau của cùng principal không nhất thiết cần hai pool tồn tại lâu dài; một lần Bind mới là cách xác thực đơn giản hơn.
+- The password becomes key data, risking exposure via debug logs, heap dumps, or diagnostics.
+- Every user password change creates a new key; the old pool still holds contexts bound with the old password.
+- There is no clean lifecycle to destroy all contexts for an old key when credentials are revoked.
+- Many per-credential keys explode cardinality and exhaust resources.
+- Two different passwords for the same principal do not justify maintaining two long-lived pools; a fresh Bind is simpler.
 
-Nếu một hệ thống thực sự cần pool theo identity, phải thiết kế key bằng **identity/version không chứa secret**, cơ chế invalidation khi credential thay đổi, quota per identity, TTL và quy trình drain/destroy. Đây là custom pooling architecture, không phải tính năng tự động của `PooledContextSource`.
+If a system genuinely requires per-identity pooling, key it by a **secret-free identity/version**, paired with invalidation on credential rotation, per-identity quotas, TTLs, and drain/destroy procedures. That is a custom pooling architecture, not an automatic feature of `PooledContextSource`.
 
-### 8.2. Tách pool theo role không giống tách theo user
+### 8.2. Splitting pools by role is not the same as splitting by user
 
-Pool có thể có context read-only và read-write riêng. Nhưng đó là **loại context**, không phải user role của Spring Security:
+A pool can separate read-only and read-write contexts. Yet that is a **context type**, not a Spring Security user role:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Pool key `READ_ONLY` | Context được dùng cho operation đọc |
-| Pool key `READ_WRITE` | Context được dùng cho operation ghi |
-| LDAP Bind identity | Account mà LDAP server xác thực |
-| Application authority | Quyền của user trong Spring Security |
-| LDAP ACL | Quyền server cho phép Bind identity thực hiện |
+| Pool key `READ_ONLY` | Context used for read operations |
+| Pool key `READ_WRITE` | Context used for write operations |
+| LDAP Bind identity | Account authenticated by the LDAP server |
+| Application authority | User permissions in Spring Security |
+| LDAP ACL | Actions the server permits the Bind identity to perform |
 
-Không giả định `READ_WRITE` đồng nghĩa với quyền admin, hoặc `READ_ONLY` đồng nghĩa với user cuối chỉ có quyền đọc. ACL phía LDAP server mới quyết định identity đã Bind được phép làm gì.
+Do not assume `READ_WRITE` equals admin rights, or `READ_ONLY` means an end user only has read access. Directory ACLs determine what the bound identity can actually do.
 
-## 9. Password rotation và context cũ
+## 9. Password rotation and existing contexts
 
-Khi password của một account thay đổi, những context đã Bind trước đó có thể vẫn đang tồn tại. Pool không tự động đổi password bên trong connection.
+When an account's password changes, previously bound contexts may still exist. The pool does not automatically update passwords inside live connections.
 
-Ví dụ service account:
+Service account example:
 
 ```text
-T0: pool tạo 10 context bằng service password V1
-T1: secret manager đổi password sang V2
-T2: source/configuration được cập nhật
-T3: 10 context cũ vẫn đang được giữ hoặc đang active
-T4: context mới tạo có thể dùng V2; context cũ vẫn là kết nối cũ
+T0: pool creates 10 contexts using service password V1
+T1: secret manager rotates password to V2
+T2: source/configuration is updated
+T3: 10 old contexts are still retained or active
+T4: newly created contexts may use V2; old contexts remain old connections
 ```
 
-Hành động cần thiết tùy server và cơ chế Bind, nhưng một quy trình an toàn thường gồm:
+Required actions depend on the server and Bind mechanism, though a safe procedure typically includes:
 
-1. Cấp password mới và cập nhật secret runtime.
-2. Khởi tạo ContextSource/pool mới hoặc cập nhật theo cơ chế được hỗ trợ.
-3. Ngừng cho request mới mượn pool cũ.
-4. Chờ/drain context active trong giới hạn thời gian.
-5. Hủy context idle cũ và gọi `destroy()` cho pool cũ.
-6. Xác minh connection mới Bind thành công bằng credential mới.
-7. Thu hồi password cũ theo quy trình directory.
+1. Issue the new password and update runtime secrets.
+2. Instantiate a new `ContextSource`/pool or update via a supported rotation mechanism.
+3. Stop new requests from borrowing from the old pool.
+4. Wait/drain active contexts within a bounded timeout.
+5. Destroy old idle contexts and call `destroy()` on the old pool.
+6. Verify new connections Bind successfully with the new credentials.
+7. Revoke the old password per directory policy.
 
-Không chỉ ghi đè biến môi trường rồi giả định context idle đã dùng password mới. Tương tự, một user bị khóa hoặc đổi password không có nghĩa mọi connection đã Bind từ trước lập tức bị hủy trên mọi LDAP server.
+Do not just overwrite an environment variable and assume idle contexts now use the new password. Likewise, locking a user or changing their password does not guarantee every already-bound connection is immediately terminated across all LDAP servers.
 
-### 9.1. Password user cuối thay đổi
+### 9.1. End-user password changes
 
-Với Bind riêng cho từng lần xác thực, lần gọi `getContext(userDn, newPassword)` tiếp theo thực hiện Bind bằng password mới và không tái sử dụng context của lần trước. Đây là một lý do Spring LDAP mô tả overload `getContext(principal, credentials)` là luồng không dùng native Java LDAP pooling.
+With a dedicated Bind per authentication, the next `getContext(userDn, newPassword)` call binds with the new password and does not reuse any previous context. That is one reason Spring LDAP documents the `getContext(principal, credentials)` overload as bypassing native Java LDAP pooling.
 
-Không giữ context user cuối trong pool để giảm một Bind. Lợi ích hiệu năng đó phải được so sánh với rủi ro credential stale, quyền bị thu hồi và việc dùng nhầm identity.
+Never keep end-user contexts in a pool just to save one Bind. That performance gain is dwarfed by risks of stale credentials, revoked permissions, and cross-identity misuse.
 
-## 10. Validator không thay thế identity isolation
+## 10. Validators do not replace identity isolation
 
-`DefaultDirContextValidator` thường kiểm tra một LDAP search nhỏ để xác nhận context còn phản hồi. Nó không được thiết kế để xác nhận context đang thuộc về user hiện tại.
+`DefaultDirContextValidator` typically executes a small LDAP search to confirm the context still responds. It is not designed to verify which user currently owns the context.
 
-| Kiểm tra | Có trả lời được không? |
+| Check | Can it answer this? |
 |---|---|
-| Socket/LDAP context còn hoạt động? | Có thể, qua validation query |
-| LDAP server còn phản hồi? | Có thể |
-| Context có thể search một entry mà Bind identity được phép đọc? | Có thể |
-| Context đang Bind đúng Lan hay Bình? | **Không mặc định** |
-| User hiện tại có quyền đọc entry đích? | Phải kiểm tra ACL/authorization cho operation đích |
-| Password của user hiện tại còn hợp lệ? | Không, nếu đang dùng context đã Bind trước đó |
+| Is the socket/LDAP context still alive? | Yes, via validation query |
+| Is the LDAP server responding? | Yes |
+| Can the context search an entry the Bind identity is allowed to read? | Yes |
+| Is the context bound as Lan rather than Binh? | **Not by default** |
+| Does the current user have permission to read the target entry? | Must check ACL/authorization for the target operation |
+| Is the current user's password still valid? | No, if reusing an earlier bound context |
 
-Nếu custom validator cố xác minh danh tính bằng truy vấn đặc biệt, nó vẫn cần biết **expected principal của lần borrow hiện tại** và pool key phải bảo đảm context được mượn theo principal đó. Chỉ thêm một query vào validator không sửa được pool key sai.
+Even if a custom validator tries to check identity with a special query, it still needs to know **the expected principal of the current borrow**, and the pool key must guarantee contexts are borrowed per principal. Simply adding a query to a validator cannot fix a flawed pool key.
 
-## 11. Kiểm thử chống dùng nhầm danh tính
+## 11. Testing against identity mix-ups
 
-Một unit test chỉ kiểm tra số lượng context active/idle không đủ. Hãy tạo directory test có hai user và ACL khác nhau:
+A unit test checking only active/idle counts is insufficient. Set up a test directory with two users and distinct ACLs:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 uid=binh,ou=people,dc=example,dc=org
 
 Lan:
-  được đọc ou=employees
-  không được đọc ou=partners
+  can read ou=employees
+  cannot read ou=partners
 
 Binh:
-  được đọc ou=partners
-  không được đọc ou=employees
+  can read ou=partners
+  cannot read ou=employees
 ```
 
-### 11.1. Test sequential reuse
+### 11.1. Sequential reuse test
 
-Kịch bản bắt buộc:
+Required scenario:
 
-1. Request Lan lấy context và đọc entry thuộc `ou=employees`.
-2. Đóng context để pool nhận lại.
-3. Request Bình lấy context tiếp theo.
-4. Xác minh operation của Bình phản ánh ACL của Bình, không phải ACL của Lan.
-5. Lặp lại theo thứ tự ngược: Bình trước, Lan sau.
+1. Lan's request borrows a context and reads an entry under `ou=employees`.
+2. Close the context so the pool reclaims it.
+3. Binh's request borrows a context next.
+4. Verify Binh's operation reflects Binh's ACLs, not Lan's ACLs.
+5. Repeat in reverse order: Binh first, then Lan.
 
-Nếu pool dùng chung dynamic identity và có lỗi, test có thể phát hiện bằng cách:
+If a shared pool uses dynamic identities improperly, the test catches it when:
 
-- Bình đọc được entry chỉ Lan có quyền đọc.
-- Bình bị từ chối entry thuộc quyền của chính Bình vì context vẫn mang identity Lan.
-- Audit log của LDAP server cho thấy operation được thực hiện dưới principal không đúng.
+- Binh reads an entry only Lan is allowed to read.
+- Binh is denied access to an entry Binh owns because the context still carries Lan's identity.
+- LDAP server audit logs show operations executing under the wrong principal.
 
-### 11.2. Test concurrent reuse
+### 11.2. Concurrent reuse test
 
-Khi chạy đồng thời, cần kiểm tra:
+Under concurrent execution, test:
 
-- Nhiều request của Lan và Bình xen kẽ.
-- Một request giữ context lâu trong khi request khác mượn context khác.
-- Context trả về pool sau exception.
-- Một user logout trong khi request khác vẫn đang chạy.
-- Một request async không có SecurityContext như request HTTP ban đầu.
+- Many interleaved requests from Lan and Binh.
+- One request holding a context long while another borrows a different context.
+- Contexts returned to the pool after exceptions.
+- One user logging out while another request is still running.
+- An async task lacking the original HTTP request's `SecurityContext`.
 
-Kiểm thử concurrency cần lặp lại đủ nhiều và sử dụng ACL thực; không dựa vào một lần test thành công để khẳng định isolation.
+Concurrency tests must repeat enough times and enforce real ACLs; never rely on a single passing run to claim isolation.
 
-### 11.3. Ma trận test
+### 11.3. Test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Shared pool, một service identity cố định | Nhiều request có thể tái sử dụng context; LDAP audit luôn thấy service DN |
-| AuthenticationSource động + pool chung | Bị cấm trong thiết kế; integration test phải phát hiện context reuse sai principal |
-| Lan bind riêng, đóng context, Bình bind riêng | Bình được xác thực bằng credential của Bình |
-| Sai password của Bình | Bind thất bại; không mượn context của Lan |
-| Password Bình vừa đổi | Bind mới bằng password cũ thất bại, password mới thành công |
-| Service password rotation | Pool mới dùng secret mới; pool cũ được drain/destroy |
-| testOnBorrow bật | Chỉ chứng minh context qua validation; không thay test identity |
-| ThreadLocal thay đổi giữa request | Không làm thay đổi principal của context đã được pool tạo |
-| Pool read-only và read-write | Mỗi pool type vẫn phải dùng identity đã được thiết kế rõ |
-| Pool cạn khi nhiều request | Chờ/fail theo max wait; không mượn context của user khác để giải quyết |
-| User bị khóa sau khi context được Bind | Test hành vi server và policy đóng/revoke context; không giả định mọi connection tự mất hiệu lực |
-| User A và B cùng có uid ở hai tenant | Identity phải gắn đúng directory/tenant, không chỉ so sánh uid |
+| Shared pool, one fixed service identity | Multiple requests reuse contexts; LDAP audit always shows the service DN |
+| Dynamic `AuthenticationSource` + shared pool | Forbidden by design; integration tests detect cross-principal reuse |
+| Lan binds separately, closes context, Binh binds separately | Binh is authenticated with Binh's credentials |
+| Wrong password for Binh | Bind fails; never borrows Lan's context |
+| Binh's password just changed | New Bind with old password fails; new password succeeds |
+| Service password rotation | New pool uses new secret; old pool is drained/destroyed |
+| `testOnBorrow` enabled | Only proves the context passes validation; does not replace identity tests |
+| `ThreadLocal` changes between requests | Does not alter the principal of an already-pooled context |
+| Read-only and read-write pools | Each pool type still enforces explicitly designed identities |
+| Pool exhausted under high load | Waits/fails per max wait; never borrows another user's context |
+| User locked after context was bound | Test server behavior and close/revoke policy; never assume connections auto-invalidate |
+| Users A and B share a `uid` across two tenants | Identity must tie to the right directory/tenant, not compare `uid` alone |
 
-## 12. Quan sát pool và identity
+## 12. Observing the pool and identities
 
-Với Spring LDAP Pool2, có thể theo dõi:
+With Spring LDAP Pool2, monitor:
 
-- `getNumActive()`, `getNumIdle()` và `getNumWaiters()`.
-- Active/idle theo loại read-only và read-write.
-- Thời gian chờ borrow, thời gian tạo connection, TLS handshake và Bind.
-- Tỷ lệ Bind thất bại, connection invalidation, LDAP operation bị ACL từ chối.
-- Số lần pool bị drain/destroy khi rotate service credential.
+- `getNumActive()`, `getNumIdle()`, and `getNumWaiters()`.
+- Active/idle split by read-only and read-write.
+- Borrow wait times, connection creation times, TLS handshakes, and Binds.
+- Bind failure rates, connection invalidations, and ACL-denied LDAP operations.
+- Pool drain/destroy events during service credential rotation.
 
-Không đưa full user DN, password, token hoặc session ID vào metric tags. Các tag có cardinality cao và dữ liệu nhạy cảm khiến monitoring trở thành một nguồn rò rỉ.
+Never put full user DNs, passwords, tokens, or session IDs in metric tags. High-cardinality tags and sensitive data turn monitoring into a leak vector.
 
-Một log an toàn có thể dùng:
+A safe log event might look like:
 
 ```text
 event=ldap_context_borrow
@@ -666,69 +666,69 @@ principal_class=SERVICE_ACCOUNT
 request_id=...
 ```
 
-`principal_class` ở đây là nhãn do ứng dụng định nghĩa, không phải DN thật. Với per-user bind, có thể log một mã định danh đã được kiểm soát hoặc pseudonymous subject ID nếu chính sách audit cho phép.
+Here `principal_class` is an application-defined label, not a real DN. For per-user binds, log a controlled identifier or pseudonymous subject ID if audit policy permits.
 
-**Audit hai tầng:** LDAP server thường thấy service account trong mô hình shared pool; ứng dụng cần ghi lại actor user và quyết định authorization tương ứng. Nếu yêu cầu kiểm toán đòi LDAP server thấy danh tính end-user, mô hình service account không đáp ứng một mình; cần delegation/Bind theo user được server hỗ trợ và được thiết kế riêng.
+**Two-tier auditing:** the LDAP server typically sees the service account in a shared pool model; the application must record the acting user and corresponding authorization decision. If audit regulations require the LDAP server itself to see end-user identities, a service-account pool alone will not suffice; you need server-supported delegation or per-user Binds designed specifically for that requirement.
 
-## 13. Những anti-pattern cần tránh
+## 13. Anti-patterns to avoid
 
-| Anti-pattern | Rủi ro | Hướng xử lý |
+| Anti-pattern | Risk | Resolution |
 |---|---|---|
-| Một pool chung với AuthenticationSource đọc user hiện tại | Context của user trước được trả cho user sau | Pool chỉ dùng một service identity cố định |
-| Lưu password user trong ThreadLocal lâu dài | Rò credential, lỗi async/cleanup | Bind theo request cần thiết, đóng context ngay |
-| Bật testOnBorrow để sửa identity mismatch | Validator chỉ kiểm tra connectivity | Sửa pool/context lifecycle và identity boundary |
-| Dùng pool READ_WRITE cho user admin, READ_ONLY cho user thường | Nhầm loại context với role | ACL + app authorization; identity pool rõ ràng |
-| Đưa password vào pool key | Lộ secret, cardinality lớn, rotation khó | Không dùng password thô làm key |
-| Một pool cho tất cả tenant nhưng mỗi tenant có credential khác | Context có thể bị tái sử dụng sai tenant | ContextSource/pool riêng cho tenant hữu hạn hoặc Bind riêng |
-| Giữ context user trong HTTP session | Kết nối tồn tại lâu, logout không đồng nghĩa đóng context | Context ngắn hạn, close trong finally |
-| Dùng service account admin để tránh lỗi ACL | Blast radius lớn nếu app bị compromise | Cấp quyền tối thiểu theo OU/attribute |
-| Đổi credential runtime nhưng không drain pool | Context cũ tiếp tục sống | Rotate bằng pool lifecycle có kiểm soát |
-| Chia sẻ DirContext qua nhiều thread | JNDI context không được thiết kế để chia sẻ tùy tiện | Một context cho một đơn vị công việc; close đúng vòng đời |
+| One shared pool with an `AuthenticationSource` reading the current user | Previous user's context handed to next user | Pool only a fixed service identity |
+| Storing user passwords in `ThreadLocal` long-term | Credential leaks, async/cleanup bugs | Bind only per request when needed and close immediately |
+| Enabling `testOnBorrow` to fix identity mismatches | Validator only checks connectivity | Fix pool/context lifecycle and identity boundaries |
+| Using `READ_WRITE` pool for admins and `READ_ONLY` for regular users | Confusing context type with user roles | Enforce ACLs + app authorization; keep pool identities explicit |
+| Putting passwords inside pool keys | Secret exposure, high cardinality, hard rotation | Never use raw passwords as keys |
+| One pool for all tenants when each tenant has different credentials | Contexts reused across wrong tenants | Dedicated `ContextSource`/pools for finite tenants, or separate Binds |
+| Storing user contexts in HTTP sessions | Long-lived sockets, logout doesn't close context | Short-lived contexts, closed in `finally` |
+| Using an admin service account to bypass ACL errors | Huge blast radius if app is compromised | Grant least privilege per OU/attribute |
+| Rotating credentials at runtime without draining the pool | Old bound contexts stay alive | Rotate via controlled pool lifecycle |
+| Sharing a `DirContext` across multiple threads | JNDI contexts are not designed for arbitrary concurrent sharing | One context per unit of work; close properly |
 
-## 14. Checklist thiết kế production
+## 14. Production design checklist
 
-Trước khi bật pool trong ứng dụng có nhiều người dùng:
+Before enabling pooling in a multi-user application:
 
-1. **Xác định identity của pool:** mọi context trong pool sẽ Bind bằng một service DN cố định hay có principal động?
-2. **Kiểm tra pool key:** pool có phân vùng theo principal không? Spring LDAP Pool2 chuẩn phân loại read-only/read-write, không phải từng user.
-3. **Tách authentication và business access:** nếu user chỉ cần đăng nhập, dùng Bind riêng; truy vấn nghiệp vụ dùng service account pool và authorization ở app.
-4. **Đặt ACL tối thiểu:** service account chỉ đọc/ghi đúng OU và attribute cần thiết.
-5. **Không giữ password end-user:** tránh đưa credential vào session, log, pool key hoặc thread-local lâu dài.
-6. **Dùng TLS:** LDAPS/StartTLS đúng, trust chain và hostname verification đầy đủ.
-7. **Cấu hình pool:** max total, max per key, max idle, max wait và validation theo tải thực.
-8. **Kiểm thử identity isolation:** hai user có ACL khác nhau, sequential và concurrent.
-9. **Kiểm thử rotation:** đổi password service/user, drain context cũ và xác minh Bind mới.
-10. **Đóng context đúng cách:** luôn close trong finally/try-with-resources wrapper phù hợp; không giữ context ngoài request cần thiết.
-11. **Theo dõi audit:** phân biệt application actor với LDAP Bind identity.
-12. **Có đường rollback:** khi pool identity có vấn đề, chuyển về context mới không pool trong thời gian điều tra.
+1. **Define pool identity:** will all pooled contexts bind as one fixed service DN, or are principals dynamic?
+2. **Check the pool key:** does the pool partition by principal? Standard Spring LDAP Pool2 partitions by read-only/read-write, not per user.
+3. **Separate authentication from business access:** use dedicated Binds for user login; use a service-account pool plus app authorization for business queries.
+4. **Enforce least-privilege ACLs:** grant the service account read/write access only to necessary OUs and attributes.
+5. **Do not retain end-user passwords:** keep credentials out of sessions, logs, pool keys, and long-lived thread-locals.
+6. **Enforce TLS:** proper LDAPS/StartTLS, complete trust chain and hostname verification.
+7. **Configure pool limits:** max total, max per key, max idle, max wait, and validation tuned to real load.
+8. **Test identity isolation:** two users with different ACLs, tested sequentially and concurrently.
+9. **Test rotation:** rotate service/user passwords, drain old contexts, and verify new Binds.
+10. **Close contexts properly:** always close in `finally`/appropriate wrapper; never hold contexts beyond the active request.
+11. **Maintain audit trails:** distinguish the application actor from the LDAP Bind identity.
+12. **Have a rollback path:** if identity-pooling issues arise, fall back to fresh unpooled contexts while investigating.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-evaluation questions
 
-1. Sau khi LDAP Bind thành công, danh tính của một `DirContext` thay đổi thế nào?
-2. Vì sao `AuthenticationSource` được gọi khi tạo context không có nghĩa nó được gọi trước mỗi request?
-3. Pool Spring LDAP chuẩn phân biệt những loại context nào? Pool key có bao gồm user DN/password không?
-4. Rủi ro khi bọc `LdapContextSource` dùng credential động bằng `PoolingContextSource` là gì?
-5. Vì sao `testOnBorrow` không phát hiện context đang Bind bằng user trước?
-6. `getReadOnlyContext()` và `getContext(principal, credentials)` khác nhau như thế nào?
-7. Vì sao mô hình service account cố định thường phù hợp với pool dùng chung?
-8. Nếu LDAP server phải audit chính xác end-user, service-account pool có đáp ứng yêu cầu đó không?
-9. Vì sao không nên đưa password thô vào pool key?
-10. Password rotation cần xử lý các context active/idle như thế nào?
-11. Làm sao kiểm thử hai người dùng không nhận context của nhau?
-12. Vì sao pool READ_ONLY/READ_WRITE không thay thế ACL và application authorization?
+1. After an LDAP Bind succeeds, how does the identity of a `DirContext` change?
+2. Why does `AuthenticationSource` being called on context creation not mean it is called before every request?
+3. Which context categories does a standard Spring LDAP pool distinguish? Does the pool key include user DN/password?
+4. What is the risk of wrapping an `LdapContextSource` using dynamic credentials inside `PoolingContextSource`?
+5. Why does `testOnBorrow` fail to catch a context bound as the previous user?
+6. How do `getReadOnlyContext()` and `getContext(principal, credentials)` differ?
+7. Why does a fixed service-account model usually pair well with a shared pool?
+8. If the LDAP server must audit exact end-user identities, does a service-account pool satisfy that requirement?
+9. Why shouldn't raw passwords be placed into a pool key?
+10. How must password rotation handle active and idle contexts?
+11. How do you test that two users never receive each other's contexts?
+12. Why does a `READ_ONLY`/`READ_WRITE` pool not replace ACLs and application authorization?
 
-**Ghi nhớ:** một LDAP context đã Bind mang theo **danh tính của người đã xác thực**. Spring LDAP `AuthenticationSource` cung cấp credential khi tạo context, còn pool chuẩn tái sử dụng context theo loại READ_ONLY/READ_WRITE, không theo user DN/password. Vì vậy, hãy dùng **pool với service account cố định** cho thao tác nghiệp vụ dùng chung; dùng **Bind/context riêng và đóng ngay** khi cần xác thực theo từng user. Không dựa vào validation để sửa sai identity, không giữ password user trong pool/thread-local và luôn kiểm thử quyền bằng hai danh tính có ACL khác nhau.
+**Takeaways:** a bound LDAP context carries the **authenticated user's identity**. Spring LDAP's `AuthenticationSource` supplies credentials when creating a context, while standard pools reuse contexts by `READ_ONLY`/`READ_WRITE` key rather than user DN/password. Therefore, use a **pool with a fixed service account** for shared business operations, and use **separate Binds/contexts closed immediately** for per-user authentication. Never rely on validation to fix identity mismatches, never keep user passwords in pools or thread-locals, and always verify permissions using two identities with distinct ACLs.
 
-### Tài liệu tham khảo
+### References
 
-- Spring LDAP Reference — [Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): cơ chế pool, read-only/read-write context và mục Known Issues về Custom Authentication.
-- Spring LDAP Reference — [Configuration: Custom Principal and Credentials Management](https://docs.spring.io/spring-ldap/reference/configuration.html): `AuthenticationSource`, principal/password tĩnh và động.
+- Spring LDAP Reference — [Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): pool mechanics, read-only/read-write contexts, and Known Issues on Custom Authentication.
+- Spring LDAP Reference — [Configuration: Custom Principal and Credentials Management](https://docs.spring.io/spring-ldap/reference/configuration.html): `AuthenticationSource`, static and dynamic principals/passwords.
 - Spring LDAP API — [`ContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextSource.html): `getReadOnlyContext`, `getReadWriteContext`, `getContext(principal, credentials)`.
-- Spring LDAP API — [`PooledContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/PooledContextSource.html): pool keyed theo context type, cấu hình validator và các số liệu active/idle/waiters.
-- Spring LDAP API — [`PoolConfig`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PoolConfig.html): giới hạn pool, max wait và validation settings.
-- Spring LDAP API — [`AuthenticationSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AuthenticationSource.html): hợp đồng lấy principal/credentials khi tạo context.
-- Spring LDAP Reference — [User Authentication using Spring LDAP](https://docs.spring.io/spring-ldap/reference/user-authentication.html): `ContextSource.getContext`, tìm DN trước Bind, lưu ý operation bổ sung và `LdapClient.authenticate()`.
-- Spring LDAP API — [`LdapClient.AuthenticateSpec`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapClient.AuthenticateSpec.html): truy vấn user, cung cấp password và thực hiện authentication.
-- Spring LDAP API — [`AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `AuthenticationSource`, native JNDI pooling và context creation.
-- Spring Security — [LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): xác thực LDAP Bind và quản lý Authentication.
-- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Bind, authentication identity và bảo vệ credential.
+- Spring LDAP API — [`PooledContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/PooledContextSource.html): context-type keyed pool, validator configuration, and active/idle/waiter metrics.
+- Spring LDAP API — [`PoolConfig`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PoolConfig.html): pool limits, max wait, and validation settings.
+- Spring LDAP API — [`AuthenticationSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AuthenticationSource.html): contract for supplying principals/credentials on context creation.
+- Spring LDAP Reference — [User Authentication using Spring LDAP](https://docs.spring.io/spring-ldap/reference/user-authentication.html): `ContextSource.getContext`, finding DN before Bind, additional operation caveats, and `LdapClient.authenticate()`.
+- Spring LDAP API — [`LdapClient.AuthenticateSpec`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapClient.AuthenticateSpec.html): querying users, supplying passwords, and executing authentication.
+- Spring LDAP API — [`AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `AuthenticationSource`, native JNDI pooling, and context creation.
+- Spring Security — [LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): LDAP Bind authentication and Authentication management.
+- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Bind, authentication identity, and credential protection.

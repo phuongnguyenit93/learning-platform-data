@@ -1,12 +1,12 @@
-# Phân biệt metadata module với bean instance
+# Distinguishing Module Metadata from Bean Instances
 
-Trong một ứng dụng Spring Boot dùng Spring Modulith, từ “module” và “bean” nói về hai khía cạnh khác nhau. **Application module** là ranh giới kiến trúc dùng để nhóm mã nguồn theo trách nhiệm nghiệp vụ. **Spring bean** là một đối tượng được Spring IoC container tạo và quản lý trong lúc ứng dụng chạy.
+In a Spring Boot application using Spring Modulith, the terms "module" and "bean" refer to two different aspects. An **application module** is an architectural boundary used to group source code by business responsibility. A **Spring bean** is an object created and managed by the Spring IoC container at runtime.
 
-Spring Modulith mô tả module bằng metadata như package gốc, tên hiển thị, API công khai và các quan hệ phụ thuộc. Spring container quản lý những object instance như `OrderService`, `ProductCatalog` hoặc `StockRepository`. Metadata cho biết cấu trúc ứng dụng; bean instance thực hiện công việc khi ứng dụng hoạt động.
+Spring Modulith describes a module using metadata such as its root package, display name, public API, and dependency relationships. The Spring container manages object instances such as `OrderService`, `ProductCatalog`, or `StockRepository`. Metadata describes the application structure; bean instances perform the work when the application runs.
 
-## 1. Application module là mô hình kiến trúc
+## 1. An Application Module Is an Architectural Model
 
-Giả sử ứng dụng bán hàng có các module `catalog`, `orders` và `inventory`:
+Suppose a sales application has the modules `catalog`, `orders`, and `inventory`:
 
 ```text
 com.example.shop
@@ -25,27 +25,27 @@ com.example.shop
         └── StockService.java
 ```
 
-Spring Modulith phân tích cấu trúc package để nhận diện các application module. Mỗi module đại diện cho một phần của ứng dụng, có base package và ranh giới API riêng. Module `orders` chẳng hạn, quản lý mã nguồn thuộc `com.example.shop.orders` và có thể công khai `OrderManagement` cho module khác sử dụng.
+Spring Modulith analyzes the package structure to identify application modules. Each module represents a part of the application, with its own base package and API boundary. The `orders` module, for example, owns source code under `com.example.shop.orders` and can expose `OrderManagement` for other modules to use.
 
-Ta có thể khai báo metadata của module ở `package-info.java`:
+You can declare module metadata in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = {"catalog", "inventory"}
 )
 package com.example.shop.orders;
 ```
 
-`@ApplicationModule` cung cấp thông tin và quy tắc cho mô hình kiến trúc. Annotation này không phải `@Component` hay `@Service`, vì vậy nó không yêu cầu Spring tạo một object bean đại diện cho module `orders`.
+`@ApplicationModule` supplies information and rules to the architectural model. This annotation is not `@Component` or `@Service`, so it does not instruct Spring to create a bean object representing the `orders` module.
 
-Tương tự, `@NamedInterface` có thể đánh dấu một package là API được công khai. Annotation đó xác định ranh giới truy cập ở cấp kiến trúc; nó không tạo ra một bean hay một object proxy để đại diện cho API.
+Similarly, `@NamedInterface` can mark a package as an exposed API. That annotation defines an access boundary at the architectural level; it does not create a bean or a proxy object representing the API.
 
-## 2. Bean instance là đối tượng runtime do Spring quản lý
+## 2. A Bean Instance Is a Runtime Object Managed by Spring
 
-Spring bean là object mà Spring IoC container quản lý. Bean thường được đăng ký thông qua các stereotype như `@Component`, `@Service`, `@Repository`, `@Controller`, hoặc thông qua phương thức `@Bean` trong một lớp `@Configuration`.
+A Spring bean is an object managed by the Spring IoC container. Beans are typically registered via stereotypes such as `@Component`, `@Service`, `@Repository`, `@Controller`, or via `@Bean` methods in a `@Configuration` class.
 
-Ví dụ, module `orders` có một service:
+For example, the `orders` module has a service:
 
 ```java
 package com.example.shop.orders.internal;
@@ -61,13 +61,13 @@ class OrderService {
         this.repository = repository;
     }
 
-    // Các thao tác xử lý đơn hàng
+    // Order processing operations
 }
 ```
 
-Khi Spring khởi tạo application context và phát hiện bean definition này, container tạo hoặc cung cấp một bean instance của `OrderService`, đồng thời inject dependency `OrderRepository` theo cấu hình. Mặc định, bean có scope singleton nên container thường quản lý một instance cho mỗi bean definition trong một application context. Nếu khai báo scope khác, vòng đời và số lượng instance có thể khác.
+When Spring initializes the application context and discovers this bean definition, the container creates or provides a bean instance of `OrderService`, while injecting the `OrderRepository` dependency as configured. By default, beans have singleton scope, so the container typically manages one instance per bean definition within an application context. If a different scope is declared, the lifecycle and instance count may differ.
 
-Bean cũng có thể được đăng ký bằng phương thức `@Bean`:
+Beans can also be registered using a `@Bean` method:
 
 ```java
 @Configuration
@@ -80,42 +80,42 @@ class OrderConfiguration {
 }
 ```
 
-Trong ví dụ này, `OrderPolicy` là kiểu của object được tạo; `orderPolicy` là tên bean mặc định theo tên phương thức; object được trả về từ phương thức là bean instance do Spring quản lý.
+In this example, `OrderPolicy` is the type of the created object; `orderPolicy` is the default bean name derived from the method name; the object returned from the method is the bean instance managed by Spring.
 
-## 3. Một module có thể chứa nhiều bean và nhiều loại lớp
+## 3. A Module Can Contain Many Beans and Many Class Types
 
-Ranh giới application module không tương ứng một-một với bean instance. Một module nghiệp vụ thường chứa nhiều bean phối hợp với nhau, cùng các kiểu dữ liệu không phải bean.
+An application module boundary does not correspond one-to-one with a bean instance. A business module typically contains multiple collaborating beans alongside non-bean data types.
 
-Ví dụ module `orders` có thể chứa:
+For example, the `orders` module might contain:
 
-| Thành phần | Vai trò | Có nhất thiết là Spring bean? |
+| Component | Role | Must It Be a Spring Bean? |
 |---|---|---|
-| `OrderService` | Điều phối nghiệp vụ đơn hàng | Thường có, nếu được đăng ký với Spring |
-| `OrderRepository` | Truy cập dữ liệu đơn hàng | Có thể là bean, ví dụ repository do Spring Data tạo |
-| `Order` | Mô hình dữ liệu hoặc entity | Không nhất thiết |
-| `CreateOrderCommand` | Dữ liệu đầu vào cho use case | Thường không |
-| `OrderStatus` | Enum trạng thái đơn hàng | Không |
-| `OrderConfiguration` | Cấu hình các bean của module | Bản thân lớp cấu hình thường là bean nếu được Spring đăng ký; các phương thức `@Bean` tạo thêm bean |
+| `OrderService` | Orchestrates order business logic | Usually yes, if registered with Spring |
+| `OrderRepository` | Accesses order data | Can be a bean, e.g., a repository created by Spring Data |
+| `Order` | Data model or entity | Not necessarily |
+| `CreateOrderCommand` | Input data for a use case | Usually no |
+| `OrderStatus` | Enum for order status | No |
+| `OrderConfiguration` | Configures the module's beans | The configuration class itself is typically a bean if registered by Spring; `@Bean` methods create additional beans |
 
-Những lớp như entity, DTO, enum và value object vẫn thuộc mã nguồn của module dù Spring không quản lý chúng như bean. Vì thế, đếm số bean không cho biết một module có bao nhiêu thành phần mã nguồn hoặc ranh giới nghiệp vụ của module nằm ở đâu.
+Classes such as entities, DTOs, enums, and value objects still belong to the module's source code even though Spring does not manage them as beans. Therefore, counting beans does not tell you how many source components a module has or where the module's business boundaries lie.
 
-Ngược lại, một module có thể chỉ có một vài bean nhưng vẫn là một application module hoàn chỉnh nếu nó có trách nhiệm nghiệp vụ và ranh giới rõ ràng. Ranh giới module được thiết kế theo trách nhiệm và phụ thuộc, không theo số lượng object runtime.
+Conversely, a module might have only a few beans and still be a complete application module if it has clear business responsibilities and boundaries. Module boundaries are designed around responsibilities and dependencies, not around the number of runtime objects.
 
-## 4. Metadata module không phải bean đại diện cho module
+## 4. Module Metadata Is Not a Bean Representing the Module
 
-Khi tạo mô hình bằng Spring Modulith:
+When creating the model with Spring Modulith:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-`ApplicationModules` là mô hình chứa các application module được phát hiện. Mỗi `ApplicationModule` mô tả một module trong cấu trúc ứng dụng. Đây là các đối tượng mô hình của thư viện Spring Modulith, không phải những bean nghiệp vụ được Spring tự động đăng ký trong application context.
+`ApplicationModules` is the model containing the discovered application modules. Each `ApplicationModule` describes a module in the application structure. These are model objects from the Spring Modulith library, not business beans automatically registered by Spring in the application context.
 
-Có thể hình dung sự khác nhau như sau:
+You can visualize the difference as follows:
 
 ```text
-Phân tích kiến trúc                         Ứng dụng đang chạy
--------------------                         ------------------
+Architecture analysis                       Running application
+---------------------                       -------------------
 ApplicationModules                          Spring ApplicationContext
        |                                               |
        v                                               v
@@ -125,11 +125,11 @@ ApplicationModule                              Bean instances
 Base package, API, dependencies            OrderService  Repository  OrderPolicy
 ```
 
-Vế trái trả lời module nào tồn tại và quan hệ kiến trúc giữa chúng. Vế phải là các object thực thi do Spring container quản lý. Mô hình bên trái có thể được tạo để kiểm tra cấu trúc mà không cần khởi chạy toàn bộ application context hay tạo các bean nghiệp vụ ở vế phải.
+The left side answers which modules exist and the architectural relationships between them. The right side consists of runtime objects managed by the Spring container. The model on the left can be constructed to verify structure without starting the entire application context or instantiating the business beans on the right.
 
-## 5. Kiểm tra metadata và kiểm tra bean là hai việc khác nhau
+## 5. Verifying Metadata and Verifying Beans Are Two Different Tasks
 
-Ta có thể kiểm tra cấu trúc module bằng một bài test kiến trúc:
+You can verify module structure with an architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -144,9 +144,9 @@ class ModularityTests {
 }
 ```
 
-Kiểm thử này phân tích cấu trúc mã nguồn theo package gốc và kiểm tra các quy tắc module mà Spring Modulith áp dụng, chẳng hạn phụ thuộc giữa module hoặc truy cập package nội bộ. Nó không phải bài kiểm tra xem `OrderService` đã được Spring tạo thành bean instance hay chưa.
+This test analyzes the source code structure starting from the root package and checks the module rules enforced by Spring Modulith, such as inter-module dependencies or access to internal packages. It is not a test of whether `OrderService` has been instantiated as a bean by Spring.
 
-Nếu cần xác minh bean được đăng ký trong Spring context, hãy dùng một bài kiểm thử Spring phù hợp, chẳng hạn `@SpringBootTest` hoặc một context test nhỏ:
+If you need to verify that a bean is registered in the Spring context, use an appropriate Spring test, such as `@SpringBootTest` or a narrow context test:
 
 ```java
 package com.example.shop.orders.internal;
@@ -171,11 +171,11 @@ class OrderServiceContextTests {
 }
 ```
 
-Đoạn kiểm thử thứ hai khởi tạo Spring context để lấy bean từ container. Nó trả lời câu hỏi về cấu hình và vòng đời runtime, trong khi `ApplicationModules.verify()` trả lời câu hỏi về kiến trúc module. Một kiểm thử có thể thành công trong khi kiểm thử kia thất bại, vì hai kiểm thử kiểm tra những điều kiện khác nhau.
+The second test starts the Spring context to retrieve the bean from the container. It answers questions about configuration and runtime lifecycle, whereas `ApplicationModules.verify()` answers questions about module architecture. One test can pass while the other fails, because the two tests verify different conditions.
 
-## 6. Quan hệ giữa module dependency và bean dependency
+## 6. Relationship Between Module Dependencies and Bean Dependencies
 
-Khi `OrderService` sử dụng `ProductCatalog`, object graph lúc chạy có thể chứa một bean của `OrderService` tham chiếu đến bean cung cấp chức năng catalog. Ở cấp kiến trúc, việc mã nguồn của `orders` tham chiếu API của `catalog` tạo nên quan hệ phụ thuộc giữa hai application module.
+When `OrderService` uses `ProductCatalog`, the runtime object graph may contain an `OrderService` bean referencing the bean that provides catalog functionality. At the architectural level, `orders` source code referencing the `catalog` API creates a dependency relationship between the two application modules.
 
 ```text
 Application module:
@@ -185,24 +185,24 @@ Runtime bean graph:
 OrderService instance  ----->  ProductCatalog bean instance
 ```
 
-Hai quan hệ có liên quan nhưng không đồng nhất. Quan hệ module mô tả hướng phụ thuộc được phép trong thiết kế. Quan hệ bean mô tả các object được nối với nhau trong Spring context bằng dependency injection hoặc cơ chế khác.
+The two relationships are related but not identical. A module relationship describes the allowed direction of dependency in the design. A bean relationship describes objects wired together in the Spring context via dependency injection or another mechanism.
 
-Ví dụ, `allowedDependencies` trong `@ApplicationModule` là quy tắc metadata giới hạn module `orders` được phụ thuộc vào module nào. Nó không tự tạo dependency injection, không khởi tạo `ProductCatalog` và cũng không thay thế cấu hình bean. Việc inject vẫn cần các bean definition và cơ chế wiring hợp lệ của Spring.
+For example, `allowedDependencies` in `@ApplicationModule` is a metadata rule restricting which modules `orders` is allowed to depend on. It does not perform dependency injection itself, instantiate `ProductCatalog`, or replace bean configuration. Injection still requires valid Spring bean definitions and wiring mechanisms.
 
-Nếu một module có nhiều bean, các bean trong cùng module có thể gọi nhau mà không tạo thêm một module dependency. Khi một bean sử dụng kiểu thuộc module khác, quan hệ đó cần tuân thủ API công khai và quy tắc phụ thuộc mà kiến trúc đã khai báo.
+If a module has multiple beans, beans within the same module can call one another without introducing another module dependency. When a bean uses a type belonging to another module, that relationship must adhere to the public API and dependency rules declared by the architecture.
 
-## 7. Cách dùng đúng hai khái niệm trong thực tế
+## 7. Applying Both Concepts Properly in Practice
 
-Khi thiết kế một ứng dụng Spring Modulith, hãy bắt đầu từ module nghiệp vụ: xác định package gốc, API công khai, phần triển khai nội bộ và những module được phép phụ thuộc. Dùng metadata như `@ApplicationModule` và `@NamedInterface` để mô tả ranh giới, sau đó dùng `ApplicationModules.verify()` để kiểm tra cấu trúc.
+When designing a Spring Modulith application, start from business modules: define the root package, public API, internal implementation, and allowed target modules. Use metadata such as `@ApplicationModule` and `@NamedInterface` to describe boundaries, then use `ApplicationModules.verify()` to check the structure.
 
-Tiếp theo, trong từng module, xác định thành phần nào cần được Spring quản lý. Đăng ký service, repository, adapter và cấu hình phù hợp làm bean; giữ entity, DTO, enum và các kiểu dữ liệu thuần Java ở dạng object thông thường nếu chúng không cần vòng đời do container quản lý.
+Next, within each module, determine which components need to be managed by Spring. Register services, repositories, adapters, and appropriate configurations as beans; keep entities, DTOs, enums, and plain Java data types as ordinary objects when they do not require container-managed lifecycles.
 
-| Câu hỏi | Khái niệm cần xem xét |
+| Question | Concept to Examine |
 |---|---|
-| Phần nghiệp vụ này thuộc package và ranh giới nào? | Application module metadata |
-| Module nào được phép phụ thuộc vào module nào? | Module dependencies và quy tắc kiến trúc |
-| Đối tượng nào được Spring tạo và inject? | Bean definition và bean instance |
-| Service đã được đăng ký trong application context chưa? | Kiểm thử Spring context |
-| Ranh giới package có bị vi phạm không? | `ApplicationModules.verify()` |
+| Which package and boundary does this business area belong to? | Application module metadata |
+| Which module is allowed to depend on which module? | Module dependencies and architectural rules |
+| Which objects are created and injected by Spring? | Bean definitions and bean instances |
+| Is the service registered in the application context? | Spring context tests |
+| Are package boundaries being violated? | `ApplicationModules.verify()` |
 
-Giữ riêng hai góc nhìn này giúp tránh việc tìm một bean đại diện cho mỗi module hoặc cho rằng mọi lớp trong module đều là bean. Spring Modulith mô tả cấu trúc và quy tắc của ứng dụng; Spring IoC container quản lý các đối tượng cần thiết để ứng dụng thực thi nghiệp vụ.
+Keeping these two perspectives separate prevents looking for a dedicated bean representing every module or assuming every class in a module is a bean. Spring Modulith describes the structure and rules of the application; the Spring IoC container manages the objects required for the application to execute business logic.

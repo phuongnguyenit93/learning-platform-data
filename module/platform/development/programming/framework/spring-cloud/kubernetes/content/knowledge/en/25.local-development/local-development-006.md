@@ -1,63 +1,63 @@
-# Profile local không phụ thuộc Kubernetes
+# Local Profile Independent of Kubernetes
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and Use Case
 
-Trong chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**, không phải lần chạy nào cũng cần kết nối cluster. Khi sửa quy tắc tính giá, xử lý đầu vào hoặc giao diện HTTP, bạn nên có thể chạy ứng dụng từ IDE bằng dữ liệu thử nghiệm, ngay cả khi chưa cài kubectl, chưa có kubeconfig và chưa được cấp quyền Kubernetes.
+In the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module, not every run needs a cluster connection. When editing pricing rules, input validation, or HTTP handlers, you should be able to run the application from your IDE with test data, even without `kubectl` installed, without a `kubeconfig`, and without Kubernetes permissions.
 
-Bài này xây dựng profile `local` cho một ứng dụng tính báo giá. Profile đó dùng cấu hình trong file và một danh mục sản phẩm trong bộ nhớ. Cùng mã nghiệp vụ có thể dùng adapter HTTP trong profile `k8s`, nhưng đường chạy local không khởi tạo discovery, không đọc ConfigMap/Secret qua API và không cần Configuration Watcher.
+This lesson builds a `local` profile for a quote calculation application. That profile uses file-based configuration and an in-memory product catalog. The same business logic can use an HTTP adapter under the `k8s` profile, while the local execution path does not initialize discovery, read ConfigMaps/Secrets via the API, or require Configuration Watcher.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chạy ngoài cluster nhưng vẫn dùng Kubernetes với chạy local độc lập với Kubernetes.
-- Tách cấu hình được nạp lúc khởi động khỏi các bean chỉ dành cho cluster.
-- Chọn nguồn cấu hình và adapter local thay cho hạ tầng Kubernetes.
-- Kiểm tra ứng dụng khi không có credential hoặc đường mạng tới cluster.
-- Biết rõ những hành vi cần kiểm tra lại trong môi trường tích hợp Kubernetes.
+- Distinguish running outside the cluster while still using Kubernetes from running locally independent of Kubernetes.
+- Separate configuration loaded early at startup from beans intended solely for the cluster.
+- Choose configuration sources and local adapters instead of Kubernetes infrastructure.
+- Test the application without credentials or a network path to the cluster.
+- Recognize clearly which behaviors must be re-verified in a Kubernetes integration environment.
 
-Ví dụ dùng Spring Boot 3.5.x và cơ chế Config Data của Spring Cloud Kubernetes 3.3.x. Khi áp dụng cho dự án khác, dùng Spring Cloud BOM tương thích với Spring Boot của dự án, đồng thời đối chiếu thuộc tính theo phiên bản đang sử dụng.
+The examples use Spring Boot 3.5.x and the Config Data mechanism of Spring Cloud Kubernetes 3.3.x. When applying to another project, use a Spring Cloud BOM compatible with that project's Spring Boot version and cross-check properties for the version in use.
 
-## 1. Định nghĩa đúng “không phụ thuộc Kubernetes”
+## 1. Defining "Independent of Kubernetes" Accurately
 
-Một profile local đạt yêu cầu khi ứng dụng có thể khởi động và thực hiện luồng nghiệp vụ được chọn mà không cần:
+A `local` profile meets the bar when the application can start up and execute the selected business flow without needing:
 
-- Kết nối Kubernetes API hoặc phân giải tên API server.
-- Kubeconfig, ServiceAccount token hay chứng chỉ client của cluster.
-- Quyền RBAC để đọc Service, Pod, ConfigMap hoặc Secret.
-- DNS nội bộ dạng `catalog.namespace.svc.cluster.local`.
-- Chạy `kubectl port-forward` tới một dịch vụ trong cluster.
-- Controller Configuration Watcher gửi thông báo refresh.
+- Connection to the Kubernetes API or DNS resolution of the API server name.
+- A `kubeconfig`, `ServiceAccount` token, or cluster client certificate.
+- RBAC permissions to read Services, Pods, ConfigMaps, or Secrets.
+- Internal DNS such as `catalog.namespace.svc.cluster.local`.
+- Running `kubectl port-forward` to an in-cluster service.
+- A Configuration Watcher controller sending refresh notifications.
 
-Đây là phạm vi độc lập khi **chạy ứng dụng**. Lần build đầu vẫn có thể cần mạng để tải dependency Maven; nếu muốn build hoàn toàn offline, dependency phải được chuẩn bị riêng.
+This is runtime independence when **running the application**. The first build may still require network access to download Maven dependencies; for completely offline builds, dependencies must be prepared separately.
 
-So sánh ba cách phát triển:
+Comparing three development approaches:
 
-| Cách chạy | Nguồn cấu hình | Cách gọi dịch vụ phụ thuộc | Cần Kubernetes |
+| Run mode | Config source | How dependent services are called | Requires Kubernetes |
 | --- | --- | --- | --- |
-| JVM local dùng kubeconfig | Có thể đọc ConfigMap/Secret qua API | Discovery, Ingress, VPN hoặc port-forward | Có |
-| Profile local dùng HTTP stub | File local và biến môi trường | URL loopback của stub chạy trên máy | Không cần cluster, nhưng cần tiến trình stub |
-| Profile local dùng dữ liệu trong bộ nhớ | File local và dữ liệu mẫu | Gọi adapter trong cùng JVM | Không |
+| Local JVM using `kubeconfig` | Can read ConfigMaps/Secrets via API | Discovery, Ingress, VPN, or `port-forward` | Yes |
+| Local profile using HTTP stub | Local files and environment variables | Loopback URL of a stub running on the machine | No cluster needed, but requires a stub process |
+| Local profile using in-memory data | Local files and sample data | Calls an adapter in the same JVM | No |
 
-Bài thực hành chọn dòng cuối để có một đường chạy tối thiểu, dễ lặp lại. Khi cần kiểm tra hợp đồng HTTP, bạn có thể thay adapter bộ nhớ bằng HTTP stub mà vẫn giữ nguyên nguyên tắc tách Kubernetes.
+This lab selects the last row for a minimal, repeatable execution path. When you need to verify HTTP contracts, you can swap the in-memory adapter for an HTTP stub while keeping the same Kubernetes isolation principle.
 
-## 2. Tách phụ thuộc ở hai thời điểm
+## 2. Separating Dependencies at Two Distinct Phases
 
-Chỉ thêm `@Profile("k8s")` lên một service chưa chắc đã đủ. Có hai giai đoạn cần xử lý:
+Simply adding `@Profile("k8s")` to a service is rarely enough. Two phases must be addressed:
 
-| Giai đoạn | Phụ thuộc có thể xuất hiện | Cách tách |
+| Phase | Dependencies that may appear | How to separate |
 | --- | --- | --- |
-| Nạp cấu hình sớm | `spring.config.import=kubernetes:`, bootstrap, file cấu hình ngoài | Đặt cấu hình chỉ dành cho cluster vào profile riêng |
-| Tạo bean và chạy ứng dụng | `KubernetesClient`, `DiscoveryClient`, HTTP client dùng service ID, scheduled watcher | Tách adapter/bean theo profile và tắt tính năng không dùng |
+| Early config loading | `spring.config.import=kubernetes:`, bootstrap, external config files | Place cluster-only configuration into a dedicated profile |
+| Bean creation and runtime | `KubernetesClient`, `DiscoveryClient`, HTTP clients using service IDs, scheduled watchers | Split adapters/beans by profile and disable unused features |
 
-Config Data được xử lý trước khi các bean nghiệp vụ được tạo. Nếu file cấu hình chung vẫn khai báo import Kubernetes, việc gắn profile lên controller không loại bỏ đường nạp cấu hình đó. Cơ chế import được mô tả trong [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Config Data is processed before business beans are created. If the shared configuration file still declares a Kubernetes import, putting a profile annotation on a controller will not eliminate that configuration-loading path. The import mechanism is described in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Thiết kế của ví dụ:
+Design of the example:
 
 ```mermaid
 flowchart TD
     API["GET /quotes/{sku}"]
     GATEWAY["CatalogGateway"]
-    LOCAL["Adapter local: Map trong bộ nhớ"]
-    REMOTE["Adapter k8s: HTTP tới catalog"]
+    LOCAL["local adapter: in-memory Map"]
+    REMOTE["k8s adapter: HTTP to catalog"]
     LOCALCFG["application-local.yml"]
     K8SCFG["application-k8s.yml"]
     KAPI["Kubernetes API / ConfigMap"]
@@ -67,14 +67,14 @@ flowchart TD
     GATEWAY -->|"profile k8s"| REMOTE
     LOCALCFG --> LOCAL
     K8SCFG --> REMOTE
-    K8SCFG -->|"chỉ khi profile k8s được chọn"| KAPI
+    K8SCFG -->|"only when profile k8s is selected"| KAPI
 ```
 
-Controller phụ thuộc `CatalogGateway`, không phụ thuộc trực tiếp `DiscoveryClient` hay Kubernetes client. Chính adapter quyết định dữ liệu đến từ đâu.
+The controller depends on `CatalogGateway`, not directly on `DiscoveryClient` or a Kubernetes client. The adapter decides where data comes from.
 
-## 3. Tổ chức file cấu hình
+## 3. Organizing Configuration Files
 
-Trong ứng dụng thực hành, dùng cấu trúc:
+In the practice application, use this structure:
 
 ```text
 src/main/resources/
@@ -83,11 +83,11 @@ src/main/resources/
 └── application-k8s.yml
 ```
 
-Các đường dẫn và đoạn mã trong bài là hướng dẫn tạo ứng dụng mẫu. Chúng không yêu cầu sửa cấu hình hệ thống hoặc kubeconfig của máy.
+The paths and code snippets in this lesson are instructions for building the sample application. They do not require changing system configuration or your machine's `kubeconfig`.
 
-### Cấu hình chung chỉ chứa giá trị dùng chung
+### Shared Configuration Contains Only Shared Values
 
-Nội dung `application.yml`:
+Contents of `application.yml`:
 
 ```yaml
 spring:
@@ -104,18 +104,18 @@ management:
         include: health
 ```
 
-File chung không chứa:
+The shared file must not contain:
 
 - `spring.config.import: "kubernetes:"`.
-- URL dịch vụ chỉ có thể phân giải trong cluster.
-- Token hoặc namespace bắt buộc cho lần chạy local.
-- `spring.profiles.active: k8s` hoặc profile include tự kéo Kubernetes vào mọi môi trường.
+- Service URLs resolvable only inside the cluster.
+- Tokens or namespaces required for local runs.
+- `spring.profiles.active: k8s` or profile includes that pull Kubernetes into every environment.
 
-Bài này yêu cầu chọn profile rõ ràng khi khởi chạy. Không đặt `local` làm cơ chế fallback ngầm cho một deployment cấu hình sai.
+This lesson requires selecting a profile explicitly at startup. Do not make `local` an implicit fallback for a misconfigured deployment.
 
-### Profile local khai báo đầy đủ những gì cần cho local
+### The local Profile Declares Everything Needed Locally
 
-Nội dung `application-local.yml`:
+Contents of `application-local.yml`:
 
 ```yaml
 server:
@@ -148,30 +148,30 @@ management:
       enabled: false
 
 demo:
-  message: "Dữ liệu thử nghiệm trong JVM local"
+  message: "Test data in local JVM"
 ```
 
-Các lớp kiểm soát có mục đích khác nhau:
+Different control layers serve different purposes:
 
-| Thiết lập | Mục đích |
+| Setting | Purpose |
 | --- | --- |
-| `spring.main.cloud-platform=NONE` | Không coi lần chạy này là nền tảng Kubernetes trong các điều kiện auto-configuration liên quan |
-| `spring.cloud.kubernetes.discovery.enabled=false` | Tắt implementation discovery của Spring Cloud Kubernetes nếu có trên classpath |
-| `spring.cloud.discovery.enabled=false` | Tắt service discovery ở cấp Spring Cloud trong đường chạy không cần discovery |
-| `config.enabled=false`, `secrets.enabled=false` | Tắt các PropertySource Kubernetes tương ứng |
-| `reload.enabled=false` | Không dùng cơ chế reload trong ứng dụng của dòng phiên bản minh họa |
-| Các health indicator tương ứng bằng `false` | Không để health của local phụ thuộc kiểm tra discovery hoặc thông tin Pod |
-| `server.address=127.0.0.1` | Giới hạn máy chủ HTTP local ở loopback |
+| `spring.main.cloud-platform=NONE` | Do not treat this run as a Kubernetes platform in relevant auto-configuration conditions |
+| `spring.cloud.kubernetes.discovery.enabled=false` | Disable Spring Cloud Kubernetes discovery implementation if present on classpath |
+| `spring.cloud.discovery.enabled=false` | Disable Spring Cloud-level service discovery on a path that needs no discovery |
+| `config.enabled=false`, `secrets.enabled=false` | Disable the corresponding Kubernetes PropertySources |
+| `reload.enabled=false` | Disable reload mechanics in the app for the illustrative version line |
+| Corresponding health indicators set to `false` | Prevent local health from depending on discovery checks or Pod metadata |
+| `server.address=127.0.0.1` | Bind the local HTTP server strictly to loopback |
 
-Từ Spring Cloud Kubernetes 3.x, thuộc tính cũ `spring.cloud.kubernetes.enabled` không còn là cách bật/tắt nhận diện Kubernetes. Dùng `spring.main.cloud-platform` theo [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html).
+Starting with Spring Cloud Kubernetes 3.x, the legacy `spring.cloud.kubernetes.enabled` property is no longer how Kubernetes awareness is toggled. Use `spring.main.cloud-platform` per [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html).
 
-Công tắc discovery ở cấp Spring Cloud và các health indicator được mô tả trong [Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html). Việc tắt Pod Health Indicator dùng `management.health.kubernetes.enabled=false` theo [tài liệu Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+Spring Cloud-level discovery switches and health indicators are documented in [Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html). Disabling the Pod Health Indicator uses `management.health.kubernetes.enabled=false` per the [Pod Health Indicator documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Những công tắc này điều khiển các tích hợp tương ứng. Chúng không ngăn mã tự viết gọi `new KubernetesClientBuilder().build()`, đọc kubeconfig hoặc mở kết nối mạng. Các bean tùy chỉnh vẫn cần được tách đúng profile.
+These switches govern the corresponding integrations. They do not stop custom code from calling `new KubernetesClientBuilder().build()`, reading `kubeconfig`, or opening network connections. Custom beans must still be isolated to the right profile.
 
-### Profile k8s giữ riêng cấu hình dành cho cluster
+### The k8s Profile Keeps Cluster-Specific Settings Separate
 
-Để đối chiếu, `application-k8s.yml` có thể chứa:
+For comparison, `application-k8s.yml` can contain:
 
 ```yaml
 spring:
@@ -193,15 +193,15 @@ spring:
         enabled: false
 ```
 
-Đây là ví dụ triển khai chọn **ConfigMap qua API và gọi Service bằng DNS**. Nó không dùng DiscoveryClient nên discovery vẫn tắt. Nếu ứng dụng của bạn có nhu cầu discovery thật, hãy cấu hình và cấp quyền riêng cho tính năng đó.
+This is an example deployment choosing **ConfigMap via API and Service calls via DNS**. It does not use `DiscoveryClient`, so discovery remains disabled. If your application genuinely requires discovery, configure and grant permissions for that feature separately.
 
-Deployment phải chủ động chọn profile `k8s` và cung cấp `K8S_NAMESPACE`. Tên profile `k8s` là quy ước của ứng dụng, không phải từ khóa tự động bắt buộc của Spring. Spring Cloud Kubernetes có thể kích hoạt profile tên `kubernetes` khi ứng dụng chạy trong Pod; không giả định profile đó tự kích hoạt profile `k8s` do bạn đặt.
+The Deployment must explicitly select the `k8s` profile and supply `K8S_NAMESPACE`. The profile name `k8s` is an application convention, not a built-in Spring keyword. Spring Cloud Kubernetes may activate a profile named `kubernetes` when running in a Pod; do not assume that profile automatically activates your custom `k8s` profile.
 
-Import chỉ nằm trong file dành cho cluster, nên lần chạy `local` không cần nạp ConfigMap trước khi tạo bean. Cơ chế Config Data và cơ chế bootstrap cũ không được trộn lẫn; xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The import lives solely in the cluster-specific file, so a `local` run does not load ConfigMaps prior to bean creation. Config Data and legacy bootstrap mechanisms must not be mixed; see [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 4. Chọn dependency theo nhu cầu của artifact
+## 4. Selecting Dependencies Based on Artifact Needs
 
-Chuẩn bị một dự án Spring Boot đã có dependency management và Spring Cloud BOM tương thích. Ví dụ cần các dependency sau:
+Prepare a Spring Boot project with dependency management and a compatible Spring Cloud BOM. The example needs these dependencies:
 
 ```xml
 <dependencies>
@@ -222,15 +222,15 @@ Chuẩn bị một dự án Spring Boot đã có dependency management và Sprin
 </dependencies>
 ```
 
-Đoạn trên là phần dependency, không phải toàn bộ `pom.xml`. Dự án cần Spring Boot parent hoặc cấu hình tương đương, Spring Cloud BOM và Spring Boot Maven plugin nếu muốn tạo executable JAR.
+The snippet above is the dependencies block, not the entire `pom.xml`. The project needs a Spring Boot parent or equivalent configuration, the Spring Cloud BOM, and the Spring Boot Maven plugin if you want to build an executable JAR.
 
-Starter Kubernetes Config nằm trong artifact vì profile `k8s` dùng nó. Profile local vẫn chạy mà không gọi Kubernetes khi cấu hình và bean được tách đúng. Không cần loại dependency bằng một lần build khác chỉ để đổi môi trường chạy.
+The Kubernetes Config starter is included in the artifact because the `k8s` profile uses it. The `local` profile still runs without calling Kubernetes when configuration and beans are properly separated. You do not need to strip dependencies in a separate build just to switch runtime environments.
 
-Nếu ứng dụng chỉ dùng file cấu hình được mount và DNS Service, nó có thể không cần starter Kubernetes Config hoặc DiscoveryClient. Nếu dự án có thêm discovery starter, các cờ local phía trên vẫn phải được kiểm tra theo implementation đang dùng. Không chọn starter `all` chỉ vì ứng dụng có thể triển khai trên Kubernetes.
+If an application uses only mounted config files and Service DNS, it may not need the Kubernetes Config or `DiscoveryClient` starters at all. If a project includes a discovery starter, the local flags above must still be checked for that client implementation. Do not select the `all` starter simply because the application can deploy to Kubernetes.
 
-## 5. Ví dụ hoàn chỉnh cho luồng nghiệp vụ local
+## 5. Complete Example for the Local Business Flow
 
-Tạo lớp `CheckoutApplication.java` trong package `com.example.checkout` của ứng dụng mẫu:
+Create `CheckoutApplication.java` in the `com.example.checkout` package of the sample application:
 
 ```java
 package com.example.checkout;
@@ -312,13 +312,13 @@ public class CheckoutApplication {
             if (quantity < 1) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "quantity phải lớn hơn hoặc bằng 1");
+                        "quantity must be greater than or equal to 1");
             }
 
             Product product = catalogGateway.findBySku(sku)
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.NOT_FOUND,
-                            "Không tìm thấy sản phẩm"));
+                            "Product not found"));
 
             BigDecimal total = product.unitPrice()
                     .multiply(BigDecimal.valueOf(quantity));
@@ -334,17 +334,17 @@ public class CheckoutApplication {
 }
 ```
 
-Hai sản phẩm dùng giá minh họa theo VND; đây không phải bảng giá kinh doanh. Giá trị `BigDecimal` được tạo từ chuỗi để phép tính không phụ thuộc sai số biểu diễn số thực nhị phân.
+The two products use illustrative VND prices; this is not a commercial price list. `BigDecimal` values are constructed from strings so arithmetic does not suffer from binary floating-point representation errors.
 
-Adapter local có dữ liệu cố định, không mở socket, không đọc tài nguyên Kubernetes và không cần tiến trình catalog khác. Controller vẫn xử lý request, kiểm tra số lượng, xử lý trường hợp không có sản phẩm và tính tổng tiền.
+The local adapter holds fixed data, opens no sockets, reads no Kubernetes resources, and requires no separate catalog process. The controller still handles requests, validates quantities, handles missing products, and computes totals.
 
-Biểu thức `@Profile("local & !k8s")` chỉ cho phép adapter này xuất hiện khi chọn local mà không chọn k8s. Cách dùng profile để chọn nhóm bean được trình bày trong [Environment Abstraction của Spring Framework](https://docs.spring.io/spring-framework/reference/core/beans/environment.html).
+The `@Profile("local & !k8s")` expression allows this adapter to load only when `local` is active without `k8s`. Using profiles to select bean groups is covered in [Spring Framework Environment Abstraction](https://docs.spring.io/spring-framework/reference/core/beans/environment.html).
 
-Không đặt adapter local thành `@Primary` để tự che việc thiếu adapter thật. Khi chưa chọn profile phù hợp, việc không tạo được `CatalogGateway` giúp phát hiện lỗi cấu hình thay vì chạy ngầm với dữ liệu mẫu.
+Do not mark the local adapter as `@Primary` to silently mask missing production adapters. When no matching profile is selected, failing to instantiate `CatalogGateway` catches configuration mistakes instead of silently running with sample data.
 
-## 6. Adapter dành cho Kubernetes nằm ở cấu hình riêng
+## 6. The Kubernetes Adapter Lives in a Separate Configuration
 
-Để hoàn chỉnh phần đối chiếu, tạo lớp `KubernetesCatalogConfiguration.java` trong cùng package của ứng dụng mẫu:
+To complete the comparison, create `KubernetesCatalogConfiguration.java` in the same package of the sample application:
 
 ```java
 package com.example.checkout;
@@ -400,13 +400,13 @@ class KubernetesCatalogConfiguration {
 }
 ```
 
-Adapter giả định catalog cung cấp `GET /products/{sku}` và trả JSON có các trường `sku`, `unitPrice`. HTTP 404 được chuyển thành kết quả không có sản phẩm; timeout, lỗi kết nối và lỗi máy chủ không được đổi thành dữ liệu mẫu.
+The adapter assumes catalog exposes `GET /products/{sku}` returning JSON with `sku` and `unitPrice` fields. HTTP 404 is translated into an absent product; timeouts, connection failures, and server errors are not converted into sample data.
 
-Trong profile local, cấu hình này không được kích hoạt nên không tạo HTTP client nghiệp vụ. Việc dùng interface không có nghĩa là nuốt mọi lỗi của hệ thống thật để trả báo giá thành công.
+Under the `local` profile, this configuration is inactive and creates no business HTTP client. Using an interface does not mean swallowing real system errors to return a successful quote.
 
-`RestClient` ở đây là HTTP client thông thường, không có `@LoadBalanced`. Nó dùng URL được cấp; cơ chế client và xử lý phản hồi được mô tả trong [REST Clients của Spring Framework](https://docs.spring.io/spring-framework/reference/6.2/integration/rest-clients.html).
+`RestClient` here is a plain HTTP client without `@LoadBalanced`. It uses the supplied URL; client mechanics and response handling are described in [Spring Framework REST Clients](https://docs.spring.io/spring-framework/reference/6.2/integration/rest-clients.html).
 
-Một ConfigMap **dành cho lần triển khai k8s** có thể là:
+A ConfigMap **for the k8s deployment** might look like:
 
 ```yaml
 apiVersion: v1
@@ -415,51 +415,51 @@ metadata:
   name: checkout-service
   namespace: dev-playground
 data:
-  demo.message: "Cấu hình cho môi trường Kubernetes"
+  demo.message: "Configuration for Kubernetes environment"
   catalog.base-url: "http://catalog"
 ```
 
-Ví dụ giả định Service catalog ở cùng namespace và phục vụ HTTP cổng 80. Deployment chọn `SPRING_PROFILES_ACTIVE=k8s`, truyền `K8S_NAMESPACE=dev-playground` và dùng ServiceAccount có quyền đọc ConfigMap phù hợp. Các bước này thuộc môi trường tích hợp, không cần thực hiện để chạy phần local.
+This example assumes the `catalog` Service is in the same namespace and serves HTTP on port 80. The Deployment sets `SPRING_PROFILES_ACTIVE=k8s`, passes `K8S_NAMESPACE=dev-playground`, and uses a ServiceAccount permitted to read the ConfigMap. These steps belong to the integration environment and are not needed to run the `local` path.
 
-Bài không cấp quyền RBAC cho local vì local không gọi API. Không yêu cầu developer nhận credential cluster chỉ để khởi động luồng báo giá.
+This lesson grants no RBAC permissions for `local` because `local` makes no API calls. Do not require developers to obtain cluster credentials just to start the quote flow.
 
-## 7. Chạy local với profile được chọn rõ ràng
+## 7. Running Locally with an Explicitly Selected Profile
 
-Chạy tại thư mục ứng dụng mẫu đã có Maven Wrapper.
+Run from the sample application directory containing the Maven Wrapper.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd '-Dspring-boot.run.profiles=local' spring-boot:run
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 ./mvnw -Dspring-boot.run.profiles=local spring-boot:run
 ```
 
-Nếu đã build executable JAR, dùng tên artifact thực tế của dự án:
+If you already built an executable JAR, use your project's actual artifact name:
 
 ```powershell
 java -jar '.\target\checkout-service.jar' --spring.profiles.active=local
 ```
 
-Trong IDE, đặt program argument:
+In your IDE, set the program argument:
 
 ```text
 --spring.profiles.active=local
 ```
 
-Không cần khai báo KUBECONFIG, token, namespace hay `KUBERNETES_SERVICE_HOST`. Tên `local` là Spring profile lúc chạy ứng dụng; `mvn -Plocal` là Maven build profile và không tự có cùng ý nghĩa nếu dự án chưa định nghĩa liên kết.
+You do not need to set `KUBECONFIG`, tokens, namespaces, or `KUBERNETES_SERVICE_HOST`. `local` is a runtime Spring profile; `mvn -Plocal` is a Maven build profile and does not automatically mean the same thing unless your project explicitly wires them together.
 
-Quan sát log khởi động để xác nhận profile local đang hoạt động. Không chấp nhận tình huống profile `k8s` cũng được kích hoạt qua include, group hoặc cấu hình IDE. Hai adapter trong ví dụ cố ý loại trừ nhau bằng biểu thức profile.
+Watch startup logs to verify that the `local` profile is active. Do not allow `k8s` to also be activated via includes, groups, or IDE settings. The two adapters in the example intentionally exclude one another via profile expressions.
 
-Nếu bật đồng thời `local,k8s`, sẽ không có adapter phù hợp và ứng dụng không thể tạo `CatalogGateway`. Đây là cách phát hiện cấu hình mâu thuẫn ở tầng bean, không phải cơ chế ngăn import từ file `application-k8s.yml`; việc nạp cấu hình có thể đã xảy ra trước đó. Vì vậy, phải chọn profile đúng ngay từ lúc chạy.
+If you activate `local,k8s` simultaneously, neither adapter matches and the application fails to create `CatalogGateway`. That catches conflicting configuration at the bean layer rather than preventing `application-k8s.yml` imports; config loading may already have occurred earlier. Therefore, pick the right profile right at startup.
 
-## 8. Gọi API và quan sát hành vi nghiệp vụ
+## 8. Calling the API and Observing Business Behavior
 
-Sau khi ứng dụng khởi động, mở terminal khác:
+Once the application starts, open another terminal:
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:8080/actuator/health'
@@ -468,7 +468,7 @@ Invoke-RestMethod 'http://127.0.0.1:8080/quotes/spring-book?quantity=2' |
     ConvertTo-Json
 ```
 
-Kết quả minh họa của báo giá:
+Illustrative quote output:
 
 ```json
 {
@@ -476,37 +476,37 @@ Kết quả minh họa của báo giá:
   "quantity": 2,
   "unitPrice": 120000.00,
   "total": 240000.00,
-  "message": "Dữ liệu thử nghiệm trong JVM local"
+  "message": "Test data in local JVM"
 }
 ```
 
-Cách biểu diễn phần thập phân có thể khác giữa các công cụ đọc JSON; giá trị tiền và kết quả phép tính phải tương đương.
+Decimal formatting may differ slightly across JSON tools; the monetary values and calculation results must be equivalent.
 
-Kiểm tra thêm:
+Test further:
 
-| Request | Kết quả mong đợi |
+| Request | Expected result |
 | --- | --- |
-| `GET /quotes/kubernetes-book?quantity=3` | HTTP 200, tổng tiền 540000.00 |
+| `GET /quotes/kubernetes-book?quantity=3` | HTTP 200, total 540000.00 |
 | `GET /quotes/not-found?quantity=1` | HTTP 404 |
 | `GET /quotes/spring-book?quantity=0` | HTTP 400 |
-| `GET /quotes/spring-book?quantity=abc` | HTTP 400 do không chuyển được quantity sang số nguyên |
-| `GET /actuator/health` | HTTP 200 khi các thành phần của ứng dụng mẫu đang hoạt động |
+| `GET /quotes/spring-book?quantity=abc` | HTTP 400 because `quantity` cannot be parsed as an integer |
+| `GET /actuator/health` | HTTP 200 when sample app components are healthy |
 
-Các lỗi 400/404 là kết quả kiểm tra nghiệp vụ hoặc giao thức HTTP, không phải dấu hiệu cần bật Kubernetes trở lại.
+The 400/404 responses are business/HTTP protocol validation outcomes, not signs that Kubernetes needs to be turned back on.
 
-Trong ứng dụng thật, nếu có datasource, message broker hoặc dịch vụ khác, chúng vẫn có thể ảnh hưởng health. Tắt health của Kubernetes không làm các phụ thuộc đó biến mất. Profile local cần có lựa chọn tương ứng cho từng phụ thuộc mà luồng thực hành thực sự sử dụng.
+In a real application, if there is a datasource, message broker, or other service, those can still affect health. Disabling Kubernetes health does not make those dependencies disappear. The `local` profile needs corresponding choices for every dependency the practice flow actually uses.
 
-## 9. Chứng minh local không cần cluster
+## 9. Proving Local Needs No Cluster
 
-Khởi động thành công trên máy đang có kubeconfig chưa đủ để chứng minh tính độc lập. Có thể một đoạn mã vẫn âm thầm dùng credential có sẵn.
+Starting successfully on a machine that already has a `kubeconfig` is not enough to prove independence. Code might still quietly use existing credentials.
 
-Nên kiểm tra theo các lớp sau:
+Verify across the following layers:
 
-### Không yêu cầu cấu hình Kubernetes để chạy
+### Requires No Kubernetes Configuration to Run
 
-Khởi chạy bằng profile local trong môi trường không cung cấp namespace, token hoặc đường dẫn kubeconfig cho ứng dụng. Ứng dụng mẫu phải tạo được báo giá từ dữ liệu trong bộ nhớ.
+Launch using the `local` profile in an environment where no namespace, token, or `kubeconfig` path is provided to the application. The sample application must produce quotes from in-memory data.
 
-Nếu muốn kiểm tra biến KUBECONFIG không đóng vai trò bắt buộc, có thể dùng một đường dẫn chưa tồn tại trong **terminal thử nghiệm riêng**:
+If you want to verify `KUBECONFIG` plays no required role, you can point it to a nonexistent path in a **dedicated test terminal**:
 
 ```powershell
 $previousKubeconfig = $env:KUBECONFIG
@@ -518,7 +518,7 @@ try {
     $env:KUBECONFIG = Join-Path $env:TEMP $missingKubeconfigName
 
     if (Test-Path -LiteralPath $env:KUBECONFIG) {
-        throw 'Đường dẫn thử nghiệm phải chưa tồn tại.'
+        throw 'Test path must not exist yet.'
     }
 
     .\mvnw.cmd '-Dspring-boot.run.profiles=local' spring-boot:run
@@ -531,34 +531,34 @@ try {
 }
 ```
 
-Đoạn lệnh không tạo hoặc xóa file kubeconfig nào. Sau khi dừng ứng dụng bằng Ctrl+C, phần `finally` khôi phục biến môi trường trước đó.
+This snippet neither creates nor deletes any `kubeconfig` file. After stopping the application with Ctrl+C, the `finally` block restores the previous environment variable.
 
-Đây chỉ là một phép kiểm tra bổ sung. Nó không chứng minh tuyệt đối không có truy cập cluster: client có thể còn credential override, file mặc định hoặc nguồn thông tin khác nếu mã tích hợp vẫn được tạo.
+This is only an extra check. It does not strictly prove zero cluster access: a client could still pick up credential overrides, default files, or other sources if integration code were still active.
 
-### Chạy khi API không truy cập được
+### Running When the API Is Unreachable
 
-Để xác minh mạnh hơn, chạy artifact đã chuẩn bị dependency trong môi trường không có kubeconfig/ServiceAccount và không có đường truy cập Kubernetes API, chẳng hạn một môi trường CI cô lập. Với profile local:
+For stronger verification, run the artifact with prepared dependencies in an environment with no `kubeconfig`/`ServiceAccount` and no network path to the Kubernetes API, such as an isolated CI environment. Under the `local` profile:
 
-- Ứng dụng vẫn khởi động được.
-- Request báo giá vẫn trả kết quả đúng.
-- Không có vòng lặp list/watch, reconnect hoặc chờ cache discovery.
-- Không cần một phiên port-forward để request hoàn tất.
+- The application still starts.
+- Quote requests still return accurate results.
+- There are no list/watch loops, reconnects, or discovery cache waits.
+- No `port-forward` session is needed for requests to complete.
 
-Việc cô lập kết nối phải áp dụng cho chính môi trường chạy JVM. Thay đổi kết nối của Windows không nhất thiết phản ánh kết nối của JVM đang chạy trong WSL, container hoặc máy từ xa.
+Network isolation must apply to the exact environment running the JVM. Changing Windows network settings does not necessarily reflect the connectivity of a JVM running in WSL, a container, or a remote host.
 
-### Đối chiếu bean và hoạt động thực tế
+### Cross-Checking Beans and Runtime Activity
 
-Có thể chạy thêm `--debug` để đọc báo cáo điều kiện auto-configuration. Tìm các cấu hình Kubernetes không được kích hoạt do thuộc tính hoặc nền tảng đã chọn.
+You can run with `--debug` to read the auto-configuration conditions evaluation report. Look for Kubernetes configurations that were not activated due to the chosen properties or platform.
 
-Báo cáo điều kiện là bằng chứng hỗ trợ, không bao phủ các client được tạo thủ công. Với dự án có mã tích hợp tùy chỉnh, cần xem riêng các vị trí tạo client, constructor, `ApplicationRunner`, scheduled task và health contributor. Nếu môi trường có quan sát kết nối mạng, đối chiếu thêm rằng không phát sinh request tới API server.
+The condition report is supporting evidence, not coverage for manually constructed clients. In projects with custom integration code, separately inspect client creation sites, constructors, `ApplicationRunner` beans, scheduled tasks, and health contributors. If your environment has network monitoring, also confirm no requests are sent to the API server.
 
-Không thể kết luận “độc lập Kubernetes” chỉ từ việc log ít lỗi hơn hoặc `/actuator/health` chuyển sang `UP`.
+You cannot conclude "Kubernetes-independent" merely from fewer log errors or `/actuator/health` turning `UP`.
 
-## 10. Những cách sửa dễ tạo cảm giác độc lập giả
+## 10. Fixes That Create an Illusion of Independence
 
-### Chỉ đổi import thành optional
+### Merely Changing the Import to Optional
 
-Cấu hình:
+Configuration:
 
 ```yaml
 spring:
@@ -566,13 +566,13 @@ spring:
     import: "optional:kubernetes:"
 ```
 
-vẫn khai báo một nguồn Kubernetes. `optional:` không đồng nghĩa tắt resolver, tắt client hay bảo đảm không có request mạng; cách xử lý lỗi còn phụ thuộc loại location và implementation. Nếu mục tiêu là local độc lập, không nạp tài liệu có import Kubernetes trong đường chạy đó.
+still declares a Kubernetes source. `optional:` does not mean disabling the resolver, disabling the client, or guaranteeing zero network requests; error handling also depends on location type and implementation. If your goal is independent local execution, do not load documents containing Kubernetes imports on that execution path.
 
-Tương tự, `fail-fast=false` có thể thay đổi cách ứng dụng phản ứng với lỗi nạp cấu hình; nó không phải công tắc loại bỏ phụ thuộc.
+Similarly, `fail-fast=false` changes how the app reacts to config-loading errors; it is not a switch that removes the dependency.
 
-### Chỉ đặt import rỗng trong application-local.yml
+### Merely Setting an Empty Import in application-local.yml
 
-Không nên dựa vào việc ghi đè:
+Do not rely on overriding:
 
 ```yaml
 spring:
@@ -580,9 +580,9 @@ spring:
     import: ""
 ```
 
-để xóa tác động của một import đã được phát hiện ở tài liệu cấu hình khác. Hãy đặt import Kubernetes ngay trong tài liệu có điều kiện profile phù hợp thay vì làm cho local phải “gỡ” import từ file chung.
+to undo the effect of an import already discovered in another config document. Put the Kubernetes import directly inside the properly profile-conditioned document instead of making `local` "strip" imports from the shared file.
 
-Nếu thích một file YAML nhiều tài liệu, có thể thay các file profile bằng cấu trúc sau:
+If you prefer a single multi-document YAML file, you can replace the separate profile files with this structure:
 
 ```yaml
 spring:
@@ -613,115 +613,115 @@ spring:
     cloud-platform: KUBERNETES
 ```
 
-Đây là đoạn minh họa cách đặt điều kiện, chưa bao gồm mọi thiết lập của ứng dụng mẫu. Chọn cách nhiều file hoặc nhiều tài liệu cho nhất quán, không giữ hai bản cấu hình đầy đủ rồi để chúng ghi đè khó kiểm soát.
+This snippet illustrates conditional placement and does not include every setting from the sample app. Pick either multi-file or multi-document consistently rather than maintaining two full config sets that override one another unpredictably.
 
-### Tắt discovery nhưng mã vẫn bắt buộc inject DiscoveryClient
+### Disabling Discovery While Code Still Requires Injecting DiscoveryClient
 
-Ví dụ sau khiến tầng nghiệp vụ gắn chặt vào cơ chế discovery:
+The following example tightly couples the business layer to discovery:
 
 ```java
-// Ví dụ thiết kế cần xem lại cho đường chạy local.
+// Design example to reconsider for the local execution path.
 public PricingService(DiscoveryClient discoveryClient) {
     // ...
 }
 ```
 
-Khi discovery bị tắt, bean có thể không tồn tại. Cách giải quyết là chọn abstraction nghiệp vụ và adapter phù hợp như `CatalogGateway` ở trên, hoặc chỉ tạo cấu hình cần discovery trong profile tích hợp.
+When discovery is disabled, the bean may not exist. The fix is to introduce an appropriate business abstraction and adapters like `CatalogGateway` above, or only create configurations requiring discovery under the integration profile.
 
-Không tạo một Kubernetes client giả có quyền quá rộng chỉ để thỏa constructor. Cũng không bắt mọi lỗi rồi trả kết quả thành công, vì điều đó làm mất khả năng phân biệt môi trường sai với dữ liệu hợp lệ.
+Do not create a fake, overly privileged Kubernetes client just to satisfy a constructor. Nor should you catch every error and return a success result, because that destroys the ability to tell a broken environment apart from valid data.
 
-### Dùng client load-balanced với URL localhost
+### Using a Load-Balanced Client with a localhost URL
 
-Nếu chọn biến thể local gọi một HTTP stub qua `http://127.0.0.1:18080`, dùng HTTP client thông thường. Client có `@LoadBalanced` có thể diễn giải host thành service ID và đi tìm instance thay vì gọi thẳng địa chỉ đó.
+If you choose a local variant that calls an HTTP stub at `http://127.0.0.1:18080`, use a plain HTTP client. A `@LoadBalanced` client may interpret the host as a service ID and look up instances instead of calling that address directly.
 
-Trong biến thể này, profile local vẫn không cần Kubernetes nhưng cần stub local đang chạy. Phải ghi rõ điều kiện đó; đừng mô tả nó như adapter hoàn toàn trong bộ nhớ của bài chính.
+In that variant, the `local` profile still needs no Kubernetes, but it does require the local stub to be running. Document that requirement clearly; do not describe it as the purely in-memory adapter from the main lesson.
 
-### Chỉ tắt health indicator
+### Disabling Only the Health Indicator
 
-`management.health.kubernetes.enabled=false` chỉ tắt contributor tương ứng. Nó không bảo đảm Config Data không gọi API, không tắt một informer tùy chỉnh và không vô hiệu hóa lệnh gọi Kubernetes trong `ApplicationRunner`.
+`management.health.kubernetes.enabled=false` disables only that health contributor. It does not guarantee Config Data skips API calls, disable custom informers, or disable Kubernetes calls inside an `ApplicationRunner`.
 
-Nếu health tốt lên nhưng ứng dụng vẫn cần kubeconfig để khởi động, profile local chưa đạt yêu cầu.
+If health turns green while the application still requires a `kubeconfig` to start, the `local` profile has not met its goal.
 
-## 11. Kiểm soát cấu hình từ môi trường chạy
+## 11. Controlling Configuration from the Runtime Environment
 
-File `application-local.yml` là một nguồn cấu hình. Biến môi trường, system property, tham số chạy và file cấu hình ngoài có thể làm kết quả khác với bạn dự kiến.
+`application-local.yml` is just one configuration source. Environment variables, system properties, run arguments, and external config files can produce results different from what you expected.
 
-Khi local bất ngờ gọi Kubernetes, kiểm tra các nguồn sau:
+When `local` unexpectedly calls Kubernetes, inspect these sources:
 
-| Nguồn | Giá trị cần tìm |
+| Source | Values to look for |
 | --- | --- |
-| Program arguments trong IDE hoặc lệnh java | `--spring.profiles.active`, `--spring.config.import`, `--spring.main.cloud-platform` |
-| Biến môi trường | `SPRING_PROFILES_ACTIVE`, `SPRING_PROFILES_INCLUDE`, `SPRING_CONFIG_IMPORT` |
-| File cấu hình ngoài | `application.yml`, `application-local.yml` ở thư mục chạy hoặc đường dẫn bổ sung |
-| Vị trí cấu hình tùy chỉnh | `SPRING_CONFIG_LOCATION`, `SPRING_CONFIG_ADDITIONAL_LOCATION` |
-| Cấu hình JSON và JVM | `SPRING_APPLICATION_JSON`, VM options, `JAVA_TOOL_OPTIONS` |
-| Kích hoạt profile gián tiếp | `spring.profiles.include`, profile group hoặc mã gọi `setAdditionalProfiles` |
-| Bootstrap của dự án cũ | `spring-cloud-starter-bootstrap`, `spring.cloud.bootstrap.enabled`, cấu hình bootstrap còn nạp Kubernetes |
+| Program arguments in IDE or `java` command | `--spring.profiles.active`, `--spring.config.import`, `--spring.main.cloud-platform` |
+| Environment variables | `SPRING_PROFILES_ACTIVE`, `SPRING_PROFILES_INCLUDE`, `SPRING_CONFIG_IMPORT` |
+| External config files | `application.yml`, `application-local.yml` in the working directory or extra locations |
+| Custom config locations | `SPRING_CONFIG_LOCATION`, `SPRING_CONFIG_ADDITIONAL_LOCATION` |
+| JSON and JVM configs | `SPRING_APPLICATION_JSON`, VM options, `JAVA_TOOL_OPTIONS` |
+| Indirect profile activation | `spring.profiles.include`, profile groups, or code calling `setAdditionalProfiles` |
+| Legacy project bootstrap | `spring-cloud-starter-bootstrap`, `spring.cloud.bootstrap.enabled`, bootstrap config loading Kubernetes |
 
-Chỉ xem các giá trị cần thiết; không dump toàn bộ environment hoặc cấu hình có credential vào log.
+Inspect only the needed values; do not dump the full environment or configs containing credentials into logs.
 
-`spring.profiles.active` không được đặt bên trong `application-local.yml` để file tự kích hoạt chính nó. Tương tự, cần xem lại profile include/group ở cấu hình chung vì chúng có thể bổ sung profile ngoài giá trị bạn truyền khi chạy. Các quy tắc này nằm trong [Profiles của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
+`spring.profiles.active` must not be placed inside `application-local.yml` for the file to activate itself. Likewise, review profile includes/groups in shared configuration because they can add profiles beyond what you passed at launch. These rules are in [Spring Boot Profiles](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
 
-Với dự án dùng bootstrap cũ, một cờ trong `application-local.yml` có thể không nằm ở giai đoạn đủ sớm để điều khiển nguồn bootstrap. Cần tách cấu hình bootstrap theo môi trường hoặc chuyển có chủ đích sang Config Data. Ví dụ chính của bài không bật bootstrap.
+For projects using legacy bootstrap, a flag inside `application-local.yml` may not be processed early enough to control bootstrap sources. Separate bootstrap configuration per environment or intentionally migrate to Config Data. The main example in this lesson does not enable bootstrap.
 
-Không chữa lỗi bằng cách loại hàng loạt auto-configuration theo tên lớp lấy từ phiên bản khác. Trước tiên đối chiếu import, profile, cờ tính năng và bean tùy chỉnh; tên và cấu trúc auto-configuration có thể đổi theo release.
+Do not fix issues by excluding lists of auto-configuration class names copied from another release. First compare imports, profiles, feature flags, and custom beans; auto-configuration names and structure can change across releases.
 
-## 12. Giữ đúng ranh giới giữa local và kiểm thử Kubernetes
+## 12. Keeping Clear Boundaries Between Local and Kubernetes Testing
 
-Profile local giúp kiểm tra một tập hành vi, không thay thế mọi kiểm thử tích hợp:
+The `local` profile helps test one set of behaviors without replacing all integration tests:
 
-| Tính năng | Trong profile local của bài | Cần kiểm tra ở môi trường tích hợp |
+| Feature | In this lesson's local profile | Must be verified in integration environment |
 | --- | --- | --- |
-| DiscoveryClient | Tắt; adapter local không dùng service ID | Namespace, Service/EndpointSlice, lọc instance, RBAC list/watch |
-| ConfigMap | Giá trị nằm trong file local | Tên/namespace, quyền đọc, thứ tự ưu tiên và dữ liệu được nạp |
-| Secret | Không đọc từ API; không dùng credential thật | Nguồn Secret, quyền truy cập, cách cấp vào ứng dụng |
-| Spring Cloud LoadBalancer | Không cần cho adapter bộ nhớ | Lựa chọn instance, cổng và đường mạng tới instance |
-| Configuration Watcher | Không triển khai; đổi file rồi chạy lại JVM | Theo dõi tài nguyên, gửi sự kiện, refresh và kết nối tới ứng dụng |
-| Pod Health Indicator | Tắt vì JVM local không đại diện cho Pod | Thông tin Pod, readiness/liveness và điều kiện vận hành thực tế |
-| Quy tắc tính báo giá | Kiểm tra được bằng dữ liệu mẫu cố định | Kiểm tra tiếp với hợp đồng và dữ liệu hệ thống thật |
+| `DiscoveryClient` | Disabled; local adapter uses no service ID | Namespace, Service/EndpointSlice, instance filtering, RBAC list/watch |
+| ConfigMap | Values live in local file | Name/namespace, read permissions, precedence, and loaded data |
+| Secret | Not read from API; no real credentials used | Secret source, access permissions, and injection into app |
+| Spring Cloud LoadBalancer | Not needed for in-memory adapter | Instance selection, ports, and network path to instances |
+| Configuration Watcher | Not deployed; edit file and restart JVM | Resource watching, event dispatch, refresh, and connectivity to app |
+| Pod Health Indicator | Disabled because local JVM does not represent a Pod | Pod metadata, readiness/liveness, and real operational conditions |
+| Quote calculation rules | Testable with fixed sample data | Further testing against real contracts and live system data |
 
-Nếu dùng cơ sở dữ liệu hoặc hàng đợi trong ứng dụng thật, có thể chọn adapter bộ nhớ, một tiến trình local hoặc container phục vụ riêng tính năng đó. Phải nêu đúng phần nào vẫn cần hạ tầng; một tên profile `local` không tự khiến mọi phụ thuộc biến mất.
+If a real application uses a database or message queue, you can choose an in-memory adapter, a local process, or a dedicated container for that feature. Explicitly state which parts still require infrastructure; naming a profile `local` does not make every dependency vanish on its own.
 
-Thay đổi `demo.message` trong file cấu hình local cần khởi động lại JVM theo luồng bài này. Configuration Watcher của Kubernetes không theo dõi file source trên laptop và không cần tham gia vào lần chạy local.
+Changing `demo.message` in the local config file requires restarting the JVM in this lesson's flow. Kubernetes Configuration Watcher does not watch source files on your laptop and does not participate in local runs.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân cần ưu tiên kiểm tra | Cách xử lý |
+| Symptom | Most likely cause to check first | Remediation |
 | --- | --- | --- |
-| Local đòi namespace hoặc kubeconfig khi khởi động | Import Kubernetes/bean tích hợp vẫn được nạp | Tách tài liệu cấu hình và bean đúng profile |
-| Có request tới `kubernetes.default.svc` | Auto-configuration hoặc client tùy chỉnh vẫn hoạt động | Kiểm tra cloud-platform, cờ tính năng và nơi tạo client |
-| Dừng ở thông báo khởi tạo cache discovery | Discovery chưa tắt hoặc profile k8s bị kéo vào | Đối chiếu profile thực tế, include/group và cấu hình ngoài |
-| Không tạo được `DiscoveryClient` | Bean nghiệp vụ vẫn bắt buộc phụ thuộc discovery | Tách adapter hoặc chỉ tạo bean đó trong profile cần discovery |
-| Không tạo được `CatalogGateway` trong ví dụ | Không chọn local/k8s, hoặc chọn cả hai | Sửa profile lúc khởi chạy; không thêm fallback dữ liệu mẫu cho mọi môi trường |
-| Không tìm thấy `demo.message` | File local không được nạp hoặc vị trí cấu hình đã thay đổi | Kiểm tra active profile và `spring.config.location` |
-| Local có `503 No instances available` | Đang dùng service ID và client load-balanced | Dùng adapter local hoặc HTTP client thường với URL stub |
-| Health vẫn `DOWN` | Có contributor khác như datasource/broker | Xem đúng thành phần lỗi và cấu hình phụ thuộc tương ứng |
-| Chạy từ terminal được nhưng IDE không được | Run Configuration khác profile/biến môi trường/thư mục chạy | Đồng bộ cấu hình chạy, kiểm tra file ngoài được nạp |
-| Đổi message nhưng response chưa đổi | JVM đang dùng cấu hình đã nạp lúc khởi động | Dừng và khởi động lại, hoặc thiết kế refresh riêng nếu thật sự cần |
+| Local asks for namespace or `kubeconfig` at startup | Kubernetes import or integration beans are still loading | Separate config documents and beans into the right profile |
+| Requests made to `kubernetes.default.svc` | Auto-configuration or custom client is still active | Check `cloud-platform`, feature flags, and client creation sites |
+| Hangs on discovery cache initialization message | Discovery not disabled or `k8s` profile pulled in | Check active profiles, includes/groups, and external config |
+| Cannot create `DiscoveryClient` | Business bean still strictly requires discovery | Extract an adapter or instantiate that bean only in discovery profiles |
+| Cannot create `CatalogGateway` in example | Neither `local`/`k8s` selected, or both selected | Fix launch profile; do not add a sample-data fallback across all environments |
+| `demo.message` not found | Local file not loaded or config location changed | Check active profile and `spring.config.location` |
+| Local returns `503 No instances available` | Using a service ID with a load-balanced client | Use the local adapter or a plain HTTP client with a stub URL |
+| Health stays `DOWN` | Another contributor like datasource/broker is down | Inspect the failing component and corresponding dependency config |
+| Works in terminal, fails in IDE | Run Configuration differs in profile, env vars, or working dir | Align run config and check external files being loaded |
+| Message edited, but response unchanged | JVM still uses configuration loaded at startup | Stop and restart, or design explicit refresh if truly needed |
 
-Không sửa lỗi local bằng cách cấp `cluster-admin`, bỏ xác minh TLS hoặc yêu cầu mọi developer có credential cluster. Những thay đổi đó không giải quyết việc đường chạy local đang phụ thuộc nhầm vào hạ tầng.
+Never fix local failures by granting `cluster-admin`, disabling TLS verification, or requiring every developer to carry cluster credentials. Those changes do not fix a local execution path that accidentally depends on infrastructure.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Hands-On Exercise and Completion Criteria
 
-Thực hiện trên ứng dụng mẫu:
+Execute on the sample application:
 
-1. Tạo ba file cấu hình theo đúng vai trò: chung, local và k8s.
-2. Thêm gateway và adapter bộ nhớ, chạy bằng profile local.
-3. Gọi endpoint báo giá cho hai sản phẩm mẫu; kiểm tra cả trường hợp số lượng không hợp lệ và sản phẩm không tồn tại.
-4. Chạy lại khi không cung cấp cấu hình Kubernetes, rồi xác minh trong môi trường không có quyền truy cập API.
-5. Đổi `demo.message` trong file local, khởi động lại và quan sát response.
-6. Thử bỏ lựa chọn profile hoặc bật cả local/k8s để thấy cấu hình sai không được che bằng adapter mẫu. Thực hiện phép thử có k8s chỉ trong môi trường thử nghiệm phù hợp vì import của profile đó có thể được xử lý sớm.
-7. Dừng JVM; khôi phục các biến môi trường thử nghiệm nếu đã thay đổi.
+1. Create the three configuration files according to their roles: shared, `local`, and `k8s`.
+2. Add the gateway and in-memory adapter, then run with the `local` profile.
+3. Call the quote endpoint for both sample products; also verify invalid quantity and non-existent product cases.
+4. Rerun without providing any Kubernetes configuration, then verify in an environment with no API access.
+5. Change `demo.message` in the local file, restart, and observe the response.
+6. Try omitting the profile or enabling both `local` and `k8s` to see that misconfiguration is not masked by the sample adapter. Only test enabling `k8s` in a suitable test environment, as that profile's import can be processed early.
+7. Stop the JVM; restore test environment variables if modified.
 
-Dùng bảng sau để tự đánh giá:
+Use this table to self-assess:
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Local được chọn rõ ràng | Log khởi động thể hiện profile đúng; không kéo profile k8s vào |
-| Không nạp cấu hình cluster | Không có import Kubernetes trong tài liệu cấu hình được chọn cho local |
-| Nghiệp vụ hoạt động | Báo giá và các mã HTTP phù hợp dữ liệu/đầu vào của bài |
-| Không cần credential hoặc API | Luồng chạy thành công trong môi trường không có credential và không truy cập được Kubernetes API |
-| Tách bean đúng | Local dùng adapter bộ nhớ; adapter k8s không được tạo |
-| Hiểu phạm vi kiểm tra | Phân biệt được kiểm tra nghiệp vụ local với kiểm tra RBAC, discovery, Pod và refresh ở cluster |
+| `local` explicitly selected | Startup logs show the right profile; `k8s` profile is not pulled in |
+| No cluster configuration loaded | No Kubernetes import in the config document selected for `local` |
+| Business logic works | Quotes and HTTP status codes match the lesson's data and inputs |
+| No credentials or API needed | Flow succeeds without credentials and without access to the Kubernetes API |
+| Beans properly separated | `local` uses the in-memory adapter; `k8s` adapter is not created |
+| Understand test scope | Can distinguish local business testing from cluster RBAC, discovery, Pod, and refresh testing |
 
-Một lần chạy local tốt cho phép bạn sửa và kiểm tra nghiệp vụ ngay trên máy, đồng thời giữ nguyên các điểm tích hợp để kiểm tra riêng khi triển khai Kubernetes. Mỗi tính năng Spring Cloud Kubernetes được bật ở nơi có nhu cầu và điều kiện vận hành tương ứng.
+A clean local run lets you edit and test business logic directly on your machine while keeping integration points isolated for dedicated testing on Kubernetes. Each Spring Cloud Kubernetes feature is enabled only where the actual need and operational prerequisites exist.

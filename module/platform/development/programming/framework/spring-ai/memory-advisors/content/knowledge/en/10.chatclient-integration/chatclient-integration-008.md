@@ -1,64 +1,64 @@
-# Tránh gắn cùng Memory Advisor nhiều lần trong một chuỗi
+# Avoiding Attaching the Same Memory Advisor Multiple Times in a Chain
 
-Trong Spring AI, **MessageChatMemoryAdvisor** giúp ChatClient lấy lại các thông điệp đã lưu từ **ChatMemory**, bổ sung chúng vào prompt, rồi cập nhật bộ nhớ sau khi xử lý một yêu cầu hội thoại. Đây là cách thuận tiện để duy trì ngữ cảnh qua nhiều lượt. Tuy nhiên, khi cấu hình ChatClient ở nhiều lớp khác nhau, bạn có thể vô tình **đăng ký cùng một cơ chế Memory Advisor hai lần trong một chuỗi xử lý**. Khi đó, một yêu cầu có thể đi qua hai lớp cùng đọc và ghi lịch sử, dẫn đến ngữ cảnh lặp, thao tác lưu trùng, tăng token hoặc hành vi khó dự đoán.
+In Spring AI, **MessageChatMemoryAdvisor** helps `ChatClient` retrieve stored messages from **ChatMemory**, inject them into the prompt, and update memory after processing a conversational request. This is a convenient way to preserve context across turns. However, when configuring `ChatClient` across multiple layers, you can accidentally **register the same Memory Advisor mechanism twice in a single processing chain**. When that happens, one request passes through two layers that both read and write history, resulting in duplicated context, duplicate writes, extra tokens, or unpredictable behavior.
 
-Bài học thuộc chương **Tích hợp ChatClient** của module **SPRING_AI_MEMORY_ADVISORS**. Module tập trung vào **ChatMemory**, **ChatMemoryRepository**, các **Advisor** gắn với **ChatClient**, giới hạn cửa sổ ngữ cảnh, phối hợp với **Vector Store** và việc kiểm soát quyền riêng tư, chi phí, tính nhất quán. Riêng bài này giải quyết một quy tắc tích hợp quan trọng: **mỗi lời gọi hội thoại chỉ nên có một thành phần sở hữu chính sách đọc và ghi bộ nhớ**, trừ khi bạn thiết kế có chủ đích một quy trình khác và đã kiểm chứng từng tác động.
+This lesson belongs to the **ChatClient Integration** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module focuses on **ChatMemory**, **ChatMemoryRepository**, **Advisors** attached to **ChatClient**, context window limits, coordination with **Vector Store**, and controlling privacy, cost, and consistency. This specific lesson addresses one crucial integration rule: **each conversation call should have only one component owning the memory read/write policy**, unless you deliberately design a different workflow and verify every effect.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra các nơi Memory Advisor có thể được đăng ký: cấu hình **defaultAdvisors(...)**, cấu hình theo từng yêu cầu bằng **.advisors(...)** và các lớp tạo ChatClient dùng chung.
-2. Phân biệt **dùng chung một ChatMemory** với **gắn cùng loại Advisor hai lần vào một request**.
-3. Giải thích điều gì có thể xảy ra khi hai Memory Advisor liên tiếp cùng đọc, bổ sung và ghi lịch sử.
-4. Tổ chức một **ChatClient bean** chỉ có một điểm đăng ký Memory Advisor.
-5. Chọn phương án đăng ký mặc định hoặc đăng ký theo từng request, tránh kết hợp cả hai một cách vô ý.
-6. Thiết lập conversation ID đúng phạm vi và không tự ghi thông điệp trùng với Advisor.
-7. Kiểm tra cấu hình bằng quan sát repository, prompt và các lượt chat, kể cả khi có streaming hoặc retry.
-8. Giảm nguy cơ lộ dữ liệu, tăng chi phí token và mất nhất quán khi dùng nhiều Advisor.
+1. Identify where Memory Advisors can be registered: **defaultAdvisors(...)** configuration, per-request **.advisors(...)** configuration, and shared `ChatClient` factory layers.
+2. Distinguish **sharing a single ChatMemory** from **attaching the same kind of Advisor twice on one request**.
+3. Explain what can happen when two consecutive Memory Advisors both read, append, and write history.
+4. Structure a **ChatClient bean** with a single Memory Advisor registration point.
+5. Choose between default registration and per-request registration, avoiding accidental combinations of both.
+6. Set properly scoped conversation IDs and avoid manually writing messages already saved by the Advisor.
+7. Verify configuration by inspecting the repository, prompts, and chat turns, including under streaming or retries.
+8. Reduce risks of data exposure, token inflation, and inconsistency when using multiple Advisors.
 
-Kiến thức đầu vào: Java, Spring Boot, ChatClient, vai trò **UserMessage** và **AssistantMessage**, ChatMemoryRepository và khái niệm chuỗi Advisor.
+Prerequisites: Java, Spring Boot, `ChatClient`, the roles of **UserMessage** and **AssistantMessage**, `ChatMemoryRepository`, and the Advisor chain concept.
 
-## 2. Memory Advisor hoạt động như thế nào?
+## 2. How Does a Memory Advisor Work?
 
-Một mô hình AI thường không tự nhớ những lần gọi API trước. Khi người dùng gửi câu hỏi mới, ứng dụng phải quyết định phần lịch sử nào được đưa vào prompt. **MessageChatMemoryAdvisor** đảm nhiệm việc tích hợp lịch sử khi được đăng ký với ChatClient.
+An AI model normally does not remember prior API calls on its own. When a user sends a new question, the application must decide which portion of history to include in the prompt. **MessageChatMemoryAdvisor** handles this history integration when registered with `ChatClient`.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Ứng dụng
+    participant U as Application
     participant C as ChatClient
     participant A as MessageChatMemoryAdvisor
     participant M as ChatMemory
     participant L as ChatModel
     U->>C: message + conversationId
     C->>A: ChatClientRequest
-    A->>M: Lấy lịch sử theo conversationId
-    M-->>A: Các Message đã lưu
-    A->>L: Prompt có lịch sử và câu hỏi mới
+    A->>M: Fetch history by conversationId
+    M-->>A: Stored Messages
+    A->>L: Prompt with history and new question
     L-->>A: Assistant response
-    A->>M: Cập nhật thông điệp của lượt
+    A->>M: Update turn messages
     A-->>C: ChatClientResponse
-    C-->>U: Câu trả lời
+    C-->>U: Answer
 ~~~
 
-Đây là sơ đồ **logic** của lời gọi thông thường. Thời điểm cập nhật bộ nhớ, các message được lưu và cách xử lý streaming hoặc tool calling còn phụ thuộc phiên bản Spring AI và triển khai cụ thể.
+This is a **logical** diagram of a typical call. The exact timing of memory updates, which messages are saved, and how streaming or tool calling is handled depend on the Spring AI version and specific implementation.
 
-Các thành phần liên quan:
+Components involved:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **ChatClient** | Tạo request, áp dụng chuỗi Advisor rồi gọi ChatModel |
-| **MessageChatMemoryAdvisor** | Đưa lịch sử vào ngữ cảnh và tham gia cập nhật lịch sử |
-| **ChatMemory** | Giao diện thêm, lấy, xóa message theo conversation ID |
-| **MessageWindowChatMemory** | Giữ số lượng message gần theo chính sách cửa sổ |
-| **ChatMemoryRepository** | Lưu dữ liệu trong RAM, JDBC hoặc backend được phiên bản hỗ trợ |
-| **ChatModel** | Gửi prompt tới mô hình và nhận phản hồi |
+| **ChatClient** | Builds the request, applies the Advisor chain, and invokes `ChatModel` |
+| **MessageChatMemoryAdvisor** | Injects history into context and participates in updating history |
+| **ChatMemory** | Interface for adding, fetching, and clearing messages by conversation ID |
+| **MessageWindowChatMemory** | Retains recent messages according to a window policy |
+| **ChatMemoryRepository** | Stores data in RAM, JDBC, or another version-supported backend |
+| **ChatModel** | Sends prompts to the model and receives responses |
 
-Một lần gọi có thể có nhiều **Advisor khác nhiệm vụ**, như ghi metric hoặc truy xuất tài liệu. Vấn đề của bài này xuất hiện khi có **nhiều lớp cùng thực hiện trách nhiệm bộ nhớ cho chính một lượt**.
+One call can include multiple **Advisors with distinct roles**, such as logging metrics or retrieving documents. The problem covered in this lesson arises when **multiple layers perform the memory responsibility for the exact same turn**.
 
-## 3. Thế nào là “gắn cùng Memory Advisor nhiều lần”?
+## 3. What Does “Attaching the Same Memory Advisor Multiple Times” Mean?
 
-Xét ChatClient với chuỗi:
+Consider a `ChatClient` with the chain:
 
 ~~~text
 ChatClient
@@ -68,106 +68,79 @@ ChatClient
            -> ChatModel
 ~~~
 
-Nếu A và B đều là **MessageChatMemoryAdvisor** dùng cùng **ChatMemory**, một request có thể bị xử lý bộ nhớ ở cả hai vị trí. Tên biến hoặc việc dùng đúng cùng một đối tượng Java không làm thay đổi bản chất: **hai lần đăng ký vào chuỗi** có thể là hai mắt xích xử lý.
+If both A and B are **MessageChatMemoryAdvisor** instances using the same **ChatMemory**, one request can have memory processing applied at both positions. Variable names or reusing the exact same Java object instance does not change the outcome: **two registrations in the chain** act as two processing links.
 
-Ngược lại, các trường hợp sau không nhất thiết là lỗi trùng:
+Conversely, the following cases are not necessarily duplicate-registration bugs:
 
-| Tình huống | Có phải hai Memory Advisor trong cùng một request? | Giải thích |
+| Scenario | Are There Two Memory Advisors in One Request? | Explanation |
 |---|---|---|
-| Hai ChatClient khác nhau chia sẻ cùng ChatMemoryRepository | **Không nhất thiết** | Mỗi ChatClient có thể chỉ có một Memory Advisor riêng |
-| Một Advisor được đăng ký một lần trong **defaultAdvisors** | **Không** | Mỗi lần gọi đi qua một lớp memory |
-| Một Advisor được đăng ký một lần bằng **.advisors(...)** tại request | **Không** | Memory chỉ tham gia request đó |
-| Memory Advisor ở **defaultAdvisors**, rồi lại thêm ở request | **Có nguy cơ** | Cùng request có thể nhận hai lớp memory |
-| Hai cấu hình khác nhau mỗi cấu hình đều thêm Memory Advisor cho cùng builder | **Có nguy cơ** | Phụ thuộc cách builder được tái sử dụng và ghép cấu hình |
-| Một Memory Advisor kết hợp một Advisor truy xuất Vector Store | **Không mặc nhiên** | Hai Advisor có thể xử lý hai nguồn ngữ cảnh khác nhau |
-| Có Memory Advisor và service tự gọi **memory.add(...)** cho cùng lượt | **Không phải hai Advisor**, nhưng vẫn có thể ghi trùng | Hai thành phần cùng sở hữu thao tác ghi |
+| Two different `ChatClient`s sharing one `ChatMemoryRepository` | **Not necessarily** | Each `ChatClient` may have only one Memory Advisor of its own |
+| One Advisor registered once in **defaultAdvisors** | **No** | Every call passes through one memory layer |
+| One Advisor registered once via **.advisors(...)** on the request | **No** | Memory participates only in that request |
+| Memory Advisor in **defaultAdvisors**, and added again on the request | **At risk** | The same request can receive two memory layers |
+| Two separate config classes both adding a Memory Advisor to the same builder | **At risk** | Depends on how the builder is reused and configurations merge |
+| One Memory Advisor combined with a Vector Store retrieval Advisor | **Not by default** | The two Advisors handle two distinct context sources |
+| Active Memory Advisor plus service manually calling **memory.add(...)** for the same turn | **Not two Advisors**, yet still risks double writes | Two components both own the write operation |
 
-**Phân biệt cần nhớ:** có nhiều nơi *sử dụng* bộ nhớ không đồng nghĩa với nhiều lần *đăng ký Advisor* vào cùng chuỗi. Hãy đánh giá theo **một request thực tế đi qua những mắt xích nào**, thay vì đếm số class hoặc số bean trong toàn bộ ứng dụng.
+**Key distinction:** having multiple places that *use* memory does not mean multiple *Advisor registrations* in the same chain. Evaluate based on **which links an actual request traverses**, rather than counting classes or beans across the whole application.
 
-## 4. Điều gì xảy ra khi hai Memory Advisor chạy lồng nhau?
+## 4. What Happens When Two Memory Advisors Run Nested?
 
-Giả sử repository đã có lịch sử:
-
-~~~text
-U1: "Tôi đang học Java."
-A1: "Mình có thể hướng dẫn về Java."
-~~~
-
-Người dùng gửi tiếp:
+Suppose the repository already holds history:
 
 ~~~text
-U2: "Hãy giải thích kỹ hơn."
+U1: "I am learning Java."
+A1: "I can guide you through Java."
 ~~~
 
-Nếu có hai Memory Advisor A và B trong cùng chuỗi, luồng logic có thể giống:
+The user sends next:
+
+~~~text
+U2: "Please explain in more detail."
+~~~
+
+If two Memory Advisors A and B sit in the same chain, the logical flow can look like:
 
 ~~~mermaid
 flowchart TD
-    R["Request U2"] --> A1["Memory Advisor A<br/>đọc lịch sử"]
-    A1 --> B1["Memory Advisor B<br/>đọc và thêm lịch sử"]
-    B1 --> L["ChatModel nhận prompt"]
-    L --> B2["Memory Advisor B<br/>xử lý và lưu response"]
-    B2 --> A2["Memory Advisor A<br/>xử lý và lưu response"]
-    A2 --> O["Trả kết quả"]
+    R["Request U2"] --> A1["Memory Advisor A<br/>reads history"]
+    A1 --> B1["Memory Advisor B<br/>reads and appends history"]
+    B1 --> L["ChatModel receives prompt"]
+    L --> B2["Memory Advisor B<br/>processes and saves response"]
+    B2 --> A2["Memory Advisor A<br/>processes and saves response"]
+    A2 --> O["Return result"]
 ~~~
 
-Ví dụ minh họa **nguy cơ trùng ngữ cảnh**:
+Illustrative example of **context duplication risk**:
 
 ~~~text
-Prompt mong đợi khi dùng một Memory Advisor:
+Expected prompt with one Memory Advisor:
   U1, A1, U2
 
-Prompt có thể bị lặp khi hai Advisor cùng chèn lịch sử:
+Prompt potentially duplicated when two Advisors both inject history:
   U1, A1, U1, A1, U2
 ~~~
 
-Đây là **tình huống giả định để giải thích rủi ro**, không phải cam kết mọi phiên bản Spring AI luôn tạo chính xác chuỗi trên. Tùy cách Advisor ghép prompt, cách repository cập nhật dữ liệu và chính sách cửa sổ, các triệu chứng có thể khác nhau.
+This is a **hypothetical scenario to explain the risk**, not a promise that every Spring AI version always produces that exact sequence. Depending on how Advisors assemble prompts, how the repository updates data, and window policies, symptoms may vary.
 
-Hệ quả thường cần kiểm tra:
+Consequences to watch for:
 
-1. **Prompt có lịch sử lặp:** token đầu vào tăng, câu trả lời có thể thiên lệch vì nội dung xuất hiện nhiều lần.
-2. **Đọc bộ nhớ nhiều lần:** tăng truy vấn đến RAM/JDBC/Redis và độ trễ của request.
-3. **Thao tác ghi lặp hoặc xung đột:** hai Advisor có thể cùng cập nhật UserMessage/AssistantMessage; repository có thể chứa bản sao, cắt cửa sổ sớm hoặc ghi đè tùy triển khai.
-4. **Khó diễn giải message window:** maxMessages giới hạn message; việc thêm lặp làm cửa sổ dịch chuyển nhanh hơn dự kiến.
-5. **Khó quan sát:** log của hai Advisor có thể trông giống hai lượt chat, dù người dùng chỉ gửi một yêu cầu.
-6. **Kết quả thay đổi khi streaming hoặc retry:** thời điểm hoàn tất, hủy luồng và ghi lại lịch sử có thể tạo ra sự khác biệt.
+1. **Prompt with repeated history:** input tokens increase, and answers may become biased because content appears multiple times.
+2. **Repeated memory reads:** extra queries to RAM/JDBC/Redis and higher request latency.
+3. **Duplicate or conflicting writes:** both Advisors may update `UserMessage`/`AssistantMessage`; the repository may contain duplicates, evict the window early, or overwrite depending on implementation.
+4. **Hard-to-interpret message window:** `maxMessages` caps message count; duplicate appends advance the window faster than expected.
+5. **Confusing observability:** logs from two Advisors can look like two chat turns even though the user sent only one request.
+6. **Divergent behavior under streaming or retries:** completion timing, stream cancellation, and re-writing history can cause subtle discrepancies.
 
-**Không mặc định rằng hai Memory Advisor sẽ khiến ChatModel chạy hai lần.** Một chuỗi có hai Advisor thông thường vẫn có thể chỉ gọi ChatModel một lần, nhưng xử lý bộ nhớ hai lần. Số lần gọi mô hình tăng thường liên quan tới cách retry, subscribe nhiều lần hoặc tự gọi lại phần chain; cần phân tích riêng.
+**Do not assume two Memory Advisors automatically invoke `ChatModel` twice.** A chain with two Advisors normally still calls `ChatModel` once while processing memory twice. Extra model invocations usually come from retries, multiple subscriptions, or re-invoking part of the chain; diagnose those separately.
 
-## 5. Nguyên nhân phổ biến: defaultAdvisors cộng thêm advisors theo request
+## 5. Common Cause: defaultAdvisors Plus Per-Request advisors
 
-Trong Spring AI, bạn có thể đăng ký Advisor **mặc định cho ChatClient** và **riêng cho từng lời gọi**. Mỗi cơ chế có trường hợp sử dụng hợp lý; lỗi xuất hiện khi ứng dụng dùng cả hai cho cùng chức năng mà không nhận ra.
+In Spring AI, you can register Advisors **as defaults on `ChatClient`** and **per call**. Each mechanism has valid use cases; bugs appear when an application uses both for the exact same role unintentionally.
 
-### 5.1. Ví dụ cấu hình sai
+### 5.1. Wrong Configuration Example
 
-Giả sử **memoryAdvisor** được tạo từ một ChatMemory:
-
-~~~java
-MessageChatMemoryAdvisor memoryAdvisor =
-        MessageChatMemoryAdvisor.builder(chatMemory).build();
-
-ChatClient client = ChatClient.builder(chatModel)
-        .defaultAdvisors(memoryAdvisor)
-        .build();
-~~~
-
-Đến tầng service, người viết thêm cùng Advisor lần nữa:
-
-~~~java
-String answer = client.prompt()
-        .user("Hãy nhắc lại chủ đề tôi đang học.")
-        .advisors(memoryAdvisor) // Đã có trong defaultAdvisors!
-        .advisors(spec -> spec.param(
-                ChatMemory.CONVERSATION_ID,
-                conversationId
-        ))
-        .call()
-        .content();
-~~~
-
-Việc thêm **memoryAdvisor** theo request là phần cần loại bỏ trong trường hợp này. Đừng kỳ vọng framework tự bỏ qua hai đăng ký chỉ vì chúng tham chiếu cùng một đối tượng Java.
-
-### 5.2. Cách đúng: Advisor đăng ký mặc định một lần
+Suppose **memoryAdvisor** is built from a `ChatMemory`:
 
 ~~~java
 MessageChatMemoryAdvisor memoryAdvisor =
@@ -176,9 +149,14 @@ MessageChatMemoryAdvisor memoryAdvisor =
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(memoryAdvisor)
         .build();
+~~~
 
+Then in the service layer, the author adds the same Advisor again:
+
+~~~java
 String answer = client.prompt()
-        .user("Hãy nhắc lại chủ đề tôi đang học.")
+        .user("Remind me which topic I am learning.")
+        .advisors(memoryAdvisor) // Already in defaultAdvisors!
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -187,17 +165,39 @@ String answer = client.prompt()
         .content();
 ~~~
 
-Ở đây:
+Adding **memoryAdvisor** per request is what should be removed here. Do not expect the framework to deduplicate two registrations simply because they reference the same Java object.
 
-- **defaultAdvisors(memoryAdvisor)** quyết định **Advisor nào** có mặt trong chuỗi.
-- **.advisors(spec -> spec.param(...))** chỉ truyền **tham số context cho Advisor** đang có, gồm conversation ID.
-- Chỉ truyền **conversation ID** không có nghĩa đăng ký thêm một Memory Advisor.
+### 5.2. Right Approach: Register Default Advisor Once
 
-Đây là mô hình đơn giản nếu **mọi lời gọi qua ChatClient đó đều cần bộ nhớ**.
+~~~java
+MessageChatMemoryAdvisor memoryAdvisor =
+        MessageChatMemoryAdvisor.builder(chatMemory).build();
 
-### 5.3. Cách đúng khác: chỉ đăng ký Memory Advisor theo request
+ChatClient client = ChatClient.builder(chatModel)
+        .defaultAdvisors(memoryAdvisor)
+        .build();
 
-Nếu cùng một ChatClient phục vụ cả các lời gọi **có bộ nhớ** và **không cần bộ nhớ**, có thể không khai báo Advisor mặc định:
+String answer = client.prompt()
+        .user("Remind me which topic I am learning.")
+        .advisors(spec -> spec.param(
+                ChatMemory.CONVERSATION_ID,
+                conversationId
+        ))
+        .call()
+        .content();
+~~~
+
+Here:
+
+- **defaultAdvisors(memoryAdvisor)** decides **which Advisor** is in the chain.
+- **.advisors(spec -> spec.param(...))** only passes **context parameters to the existing Advisor**, including the conversation ID.
+- Passing only **conversation ID** does not register another Memory Advisor.
+
+This is the simplest pattern if **every call through that `ChatClient` needs memory**.
+
+### 5.3. Another Right Approach: Register Memory Advisor Per Request Only
+
+If the same `ChatClient` serves both **memory-enabled** and **stateless** calls, omit the default Advisor:
 
 ~~~java
 MessageChatMemoryAdvisor memoryAdvisor =
@@ -206,9 +206,9 @@ MessageChatMemoryAdvisor memoryAdvisor =
 ChatClient client = ChatClient.builder(chatModel)
         .build();
 
-// Chỉ lời gọi này dùng bộ nhớ.
+// Only this call uses memory.
 String answer = client.prompt()
-        .user("Giải thích tiếp khái niệm trước.")
+        .user("Continue explaining the previous concept.")
         .advisors(memoryAdvisor)
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
@@ -218,17 +218,17 @@ String answer = client.prompt()
         .content();
 ~~~
 
-**Chọn một trong hai cách đăng ký cho từng request.** Khi code phân tán nhiều tầng, ghi rõ trong tài liệu thiết kế liệu ChatClient đã có Memory Advisor mặc định chưa.
+**Pick one of the two registration approaches per request path.** When code spans multiple layers, document clearly whether `ChatClient` already carries a default Memory Advisor.
 
-## 6. Cấu hình Spring Boot: một điểm sở hữu rõ ràng
+## 6. Spring Boot Configuration: One Clear Owner
 
-Một nguyên nhân khác là nhiều cấu hình Spring cùng thêm Memory Advisor vào ChatClient. Ví dụ nhóm hạ tầng tạo **ChatClient.Builder**, rồi module nghiệp vụ nhận builder và tiếp tục thêm Advisor bộ nhớ mà không biết cấu hình đã có từ trước.
+Another cause is multiple Spring configurations each adding a Memory Advisor to `ChatClient`. For instance, an infrastructure team creates a **ChatClient.Builder**, and a business module receives the builder and adds a memory Advisor unaware that one was already configured.
 
-Trong dự án tương đối nhỏ, có thể đặt việc xây dựng ChatMemory và ChatClient trong một cấu hình chung.
+In smaller projects, placing `ChatMemory` and `ChatClient` construction in one configuration keeps ownership clear.
 
-### 6.1. Bean ChatMemory và ChatMemoryRepository
+### 6.1. ChatMemory and ChatMemoryRepository Beans
 
-Ví dụ theo các API phổ biến của Spring AI 1.x/2.0; cần có **ChatModel bean** từ model starter tương thích với dự án:
+Example using standard Spring AI 1.x/2.0 APIs; requires a **ChatModel bean** from a compatible model starter:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -256,9 +256,9 @@ public class MemoryConfiguration {
 }
 ~~~
 
-Repository RAM giúp kiểm chứng nhanh; nếu dùng JDBC hay backend khác, thay **repository bean** và cấu hình hạ tầng tương ứng, không tự động thêm một Advisor mới.
+An in-memory RAM repository enables fast verification; when moving to JDBC or another backend, swap the **repository bean** and infrastructure configuration rather than adding a new Advisor.
 
-### 6.2. Tạo đúng một Memory Advisor và ChatClient
+### 6.2. Creating Exactly One Memory Advisor and ChatClient
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -287,11 +287,11 @@ public class ChatClientConfiguration {
 }
 ~~~
 
-**Một bean Memory Advisor không tự chứng minh chuỗi chỉ có một Advisor.** Điều đó còn phụ thuộc các vị trí đăng ký trong code. Điểm mạnh của ví dụ là cấu hình **ChatClient bean** minh bạch: nó đăng ký Memory Advisor đúng một lần và các service chỉ nhận ChatClient.
+**Having one Memory Advisor bean does not by itself prove the chain contains only one Advisor.** That also depends on registration sites across the codebase. The strength of this example is its transparent **ChatClient bean** setup: it registers the Memory Advisor exactly once, and services receive only `ChatClient`.
 
-Nếu ứng dụng đã có **ChatClient.Builder** được Spring Boot cung cấp và nhiều cấu hình dùng chung builder đó, hãy xác định rõ builder đã được tùy biến những gì. Khi không kiểm soát được lịch sử tùy biến, xây dựng cấu hình ChatClient tại một nơi có trách nhiệm rõ ràng và kiểm tra chuỗi trong kiểm thử tích hợp.
+If the application uses Spring Boot's auto-configured **ChatClient.Builder** and multiple configs customize it, clearly document what has been customized on the builder. When customization history is unclear, centralize `ChatClient` construction in one accountable place and verify the chain in integration tests.
 
-### 6.3. Service chỉ truyền conversation ID
+### 6.3. Service Only Passes the Conversation ID
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -309,7 +309,7 @@ public class LearningChatService {
 
     public String ask(String conversationId, String question) {
         return client.prompt()
-                .system("Bạn hỗ trợ học Java và Spring AI bằng tiếng Việt.")
+                .system("You help learners study Java and Spring AI in English.")
                 .user(question)
                 .advisors(spec -> spec.param(
                         ChatMemory.CONVERSATION_ID, conversationId))
@@ -319,56 +319,56 @@ public class LearningChatService {
 }
 ~~~
 
-Service không cần biết repository dùng RAM hay JDBC. Nó không tạo lại Memory Advisor và cũng không tự gọi **memory.add(...)**. Quyết định này giảm các điểm có khả năng ghi lặp.
+The service does not need to know whether the repository uses RAM or JDBC. It neither recreates the Memory Advisor nor manually calls **memory.add(...)**. This keeps potential duplicate write points to a minimum.
 
-Đây là ví dụ học tập: trong ứng dụng thật, trước khi gọi **ask(...)**, API phải xác thực người dùng và kiểm tra người đó có quyền với **conversationId**. ID do client tự nhập không phải bằng chứng sở hữu cuộc hội thoại.
+This is a learning example: in a real application, before calling **ask(...)**, the API must authenticate the user and verify that user owns **conversationId**. A client-supplied ID is never proof of conversation ownership.
 
-## 7. Các nguồn đăng ký trùng cần rà soát
+## 7. Sources of Duplicate Registration to Audit
 
-Khi thấy một request dùng nhiều lớp memory, hãy tìm những điểm cấu hình có thể chồng lên nhau:
+Whenever a request runs through multiple memory layers, audit all places where configs can overlap:
 
-| Nguồn | Dấu hiệu trong code | Cách khắc phục |
+| Source | Signal in Code | How to Fix |
 |---|---|---|
-| ChatClient mặc định | **defaultAdvisors(memoryAdvisor)** | Chỉ đăng ký một lần tại nơi tạo client |
-| Request cụ thể | **prompt().advisors(memoryAdvisor)** | Bỏ nếu client đã có cùng Memory Advisor mặc định |
-| Tùy biến ChatClient.Builder | Nhiều cấu hình cùng gọi **defaultAdvisors(...)** | Quy định rõ ai sở hữu cấu hình bộ nhớ; không thêm lại |
-| Factory và service | Factory thêm memory; service không biết và thêm lần nữa | Ghi rõ hợp đồng factory, chỉ truyền conversation ID trong service |
-| Bộ thư viện chia sẻ của nhóm | Library tự gắn Memory Advisor; ứng dụng cũng gắn | Kiểm tra API cấu hình của library và chọn một chủ sở hữu |
-| Kết hợp hai Memory Advisor khác kiểu | Hai Advisor đều đưa lịch sử cùng nguồn vào prompt | Định nghĩa rõ chính sách, tránh hai lớp cùng tái hiện một ngữ cảnh |
-| Logic thủ công song song | Service tự **memory.get/add** bên cạnh Advisor | Chọn một cơ chế quản lý lịch sử cho cùng lượt |
-| Luồng retry hoặc tool loop | Nhiều lần chạy qua đoạn ghi bộ nhớ | Xác định số lần xử lý và chống ghi trùng khi cần |
+| Default `ChatClient` | **defaultAdvisors(memoryAdvisor)** | Register once where the client is built |
+| Specific request | **prompt().advisors(memoryAdvisor)** | Remove if the client already has the same default Memory Advisor |
+| `ChatClient.Builder` customizers | Multiple configs calling **defaultAdvisors(...)** | Assign one clear owner for memory setup; do not re-add |
+| Factory and service | Factory adds memory; service is unaware and adds it again | Document factory contract; pass only conversation ID in service |
+| Shared team library | Library attaches a Memory Advisor; app attaches one too | Check library configuration API and choose a single owner |
+| Combining two different Memory Advisors | Both Advisors inject history from the same source into the prompt | Define policies explicitly; avoid two layers replaying the same context |
+| Parallel manual logic | Service calls **memory.get/add** alongside an Advisor | Pick one history management mechanism per turn |
+| Retry or tool loops | Multiple passes through memory write logic | Inspect invocation counts and guard against duplicate writes |
 
-Chú ý: **Spring Bean tồn tại không nhất thiết đồng nghĩa bean đó đã được đăng ký vào Advisor Chain.** Ngược lại, một Advisor có thể được tạo trực tiếp bằng builder mà không phải bean. Vì thế, rà soát cả cấu hình Spring và những lời gọi ChatClient thực tế.
+Note: **The existence of a Spring Bean does not automatically mean that bean is registered in the Advisor Chain.** Conversely, an Advisor can be instantiated directly via a builder without being a bean. Inspect both Spring configuration and actual `ChatClient` call sites.
 
-### 7.1. Hai loại Memory Advisor khác nhau không mặc nhiên là hợp lệ
+### 7.1. Two Different Memory Advisor Classes Are Not Automatically Valid Together
 
-Một dự án có thể dùng hai cơ chế xử lý lịch sử, chẳng hạn một Advisor đưa các message theo role vào prompt và một Advisor khác ghép lịch sử thành văn bản. Dù tên class khác nhau, nếu cả hai dựa trên **cùng lịch sử** và cùng tạo ngữ cảnh cho model, prompt vẫn có thể bị lặp.
+A project might have two history handlers—for instance, one Advisor inserting role-based messages into the prompt and another flattening history into text. Even with different class names, if both draw from **the same history** and build context for the model, the prompt can still be duplicated.
 
-Hãy mô tả rõ **nguồn dữ liệu, trách nhiệm đọc, trách nhiệm ghi và vị trí trong chain** của mỗi Advisor. Đừng chỉ kiểm tra trùng theo tên class hoặc so sánh tham chiếu đối tượng.
+Document **data source, read responsibility, write responsibility, and chain position** for each Advisor. Do not check for duplicates solely by class name or object reference equality.
 
-### 7.2. Nhiều ChatClient dùng chung bộ nhớ
+### 7.2. Multiple ChatClients Sharing Memory
 
-Hai ChatClient có thể chia sẻ **ChatMemoryRepository** để các lần gọi từ hai kênh truy cập cùng cuộc hội thoại, ví dụ web và ứng dụng di động. Điều đó **khác** với việc một request đi qua hai Memory Advisor lồng nhau.
+Two `ChatClient`s can share a **ChatMemoryRepository** so calls from two channels—such as web and mobile apps—access the same conversation. That is **different** from one request passing through two nested Memory Advisors.
 
-Tuy nhiên, khi nhiều ChatClient cùng ghi vào một conversation ID, ứng dụng vẫn phải xem xét thứ tự ghi, idempotency, phân quyền và cập nhật đồng thời. Chia sẻ repository không tự động giải quyết các yêu cầu này.
+Still, when multiple `ChatClient`s write to one conversation ID, the application must account for write ordering, idempotency, authorization, and concurrent updates. Sharing a repository does not solve those requirements automatically.
 
-## 8. Phát hiện trùng bằng cách quan sát luồng thực tế
+## 8. Detecting Duplicates by Observing Real Execution Flow
 
-Chỉ nhìn thấy hai khai báo Memory Advisor trong mã nguồn chưa đủ để kết luận một request thực sự chạy qua cả hai. Cũng không nên chờ người dùng phản ánh “trợ lý nhắc lại câu cũ” mới bắt đầu kiểm tra. Cần quan sát **cấu hình, lời gọi đến bộ nhớ và prompt thực sự đi tới ChatModel**.
+Merely seeing two Memory Advisor declarations in source code is not enough to prove one request executes both. Nor should you wait for users to complain “the assistant repeats old messages” before investigating. Observe **configuration, memory calls, and the actual prompt reaching `ChatModel`**.
 
-Một quy trình chẩn đoán có thể bắt đầu từ:
+A diagnostic checklist:
 
-1. Xác định **ChatClient bean hoặc factory** mà endpoint đang dùng.
-2. Liệt kê tất cả nơi thêm **defaultAdvisors** và **.advisors(...)** trên đường đi của endpoint đó.
-3. Phân biệt **thêm Advisor** với **truyền tham số context** qua **.advisors(spec -> spec.param(...))**.
-4. Xác định **ChatMemory** và **ChatMemoryRepository** mà từng Advisor sử dụng; kiểm tra chúng trỏ cùng kho hay khác kho.
-5. Gửi một lượt có nội dung cố định trong một conversation ID mới; quan sát số lần đọc/ghi bộ nhớ và nội dung prompt.
-6. Đọc lại lịch sử qua repository. Xem có message lặp, thứ tự khác thường hoặc mất nội dung do cắt cửa sổ sớm không.
-7. Lặp lại với request thứ hai để quan sát việc đưa lịch sử vào prompt. Với streaming, kiểm tra cả trường hợp hoàn tất và hủy sớm.
+1. Identify which **ChatClient bean or factory** the endpoint uses.
+2. List every place calling **defaultAdvisors** and **.advisors(...)** along that endpoint's path.
+3. Distinguish **adding an Advisor** from **passing context parameters** via **.advisors(spec -> spec.param(...))**.
+4. Identify the **ChatMemory** and **ChatMemoryRepository** used by each Advisor; check whether they point to the same store or separate stores.
+5. Send one turn with fixed content under a fresh conversation ID; observe memory read/write counts and prompt contents.
+6. Read history back from the repository. Check for duplicate messages, odd ordering, or missing content from early window eviction.
+7. Repeat with a second request to observe history injection into the prompt. For streaming, test both normal completion and early cancellation.
 
-### 8.1. Instrument ChatMemory để đếm thao tác
+### 8.1. Instrumenting ChatMemory to Count Operations
 
-Ví dụ sau tạo lớp bọc quanh **ChatMemory** để theo dõi số lần gọi **get** và **add** trong môi trường kiểm thử. Class chỉ đếm sự kiện; nội dung người dùng không bị đưa vào log.
+The following example wraps **ChatMemory** to count **get** and **add** calls in tests. The class counts events only; user content is never logged.
 
 ~~~java
 import java.util.List;
@@ -414,7 +414,7 @@ public final class CountingChatMemory implements ChatMemory {
 }
 ~~~
 
-Sử dụng lớp bọc này khi tạo Memory Advisor trong bài kiểm thử:
+Use this wrapper when constructing the Memory Advisor in tests:
 
 ~~~java
 ChatMemory underlying = MessageWindowChatMemory.builder()
@@ -429,164 +429,164 @@ MessageChatMemoryAdvisor advisor =
         MessageChatMemoryAdvisor.builder(countingMemory).build();
 ~~~
 
-Để đoạn trên chạy, thêm các import của **MessageWindowChatMemory**, **InMemoryChatMemoryRepository** và **MessageChatMemoryAdvisor** tương ứng. Khi kiểm tra, dùng **underlying.get(id)** để đọc trạng thái, tránh thao tác kiểm thử tự làm tăng biến đếm **reads** của lớp bọc.
+To run this snippet, add the corresponding imports for **MessageWindowChatMemory**, **InMemoryChatMemoryRepository**, and **MessageChatMemoryAdvisor**. During assertions, use **underlying.get(id)** to inspect state so test assertions do not increment the wrapper's **reads** counter.
 
-**Cách diễn giải kết quả:** một request có hai Memory Advisor sử dụng chung CountingChatMemory có thể tạo nhiều lần đọc/ghi hơn cấu hình một Advisor. Dù vậy, không nên khẳng định chính xác “một request luôn gọi get một lần và add một lần” trên mọi phiên bản và mọi chế độ call/stream. Hãy lấy cấu hình **một Advisor** làm baseline, rồi so sánh với cấu hình bị nghi trùng trong cùng điều kiện.
+**Interpreting results:** a request with two Memory Advisors sharing `CountingChatMemory` can trigger more reads/writes than a single-Advisor setup. Still, do not assert rigidly that “every request always calls `get` once and `add` once” across all versions and call/stream modes. Use a **single-Advisor** configuration as your baseline and compare the suspected duplicate configuration under identical conditions.
 
-Nếu hai Advisor sử dụng **hai ChatMemory khác nhau**, phải bọc và quan sát cả hai; một bộ đếm duy nhất sẽ không thấy mọi hoạt động.
+If two Advisors use **two distinct ChatMemory instances**, wrap and observe both; a single counter will miss activity on the other.
 
-### 8.2. Kiểm tra prompt thay vì chỉ nhìn phản hồi AI
+### 8.2. Inspecting the Prompt Instead of Only the AI Reply
 
-Ví dụ người dùng đưa một câu độc nhất ở lượt đầu:
+Suppose the user sends a unique phrase on turn one:
 
 ~~~text
-U1: "Từ khóa ghi nhớ thử nghiệm là MUA-XANH-47."
-A1: "Đã ghi nhận trong ngữ cảnh hiện tại."
-U2: "Từ khóa vừa nhắc đến là gì?"
+U1: "The test memory keyword is BLUE-RAIN-47."
+A1: "Recorded in the current context."
+U2: "What was the keyword just mentioned?"
 ~~~
 
-Khi dùng Memory Advisor đúng một lần, prompt của lượt 2 thường gồm một bản lịch sử phù hợp và câu hỏi hiện tại. Nếu hai Advisor cùng chèn lịch sử, chuỗi ở lượt 2 có thể lặp U1/A1.
+With a Memory Advisor registered once, turn 2's prompt normally contains one copy of relevant history plus the current question. If two Advisors both inject history, turn 2's sequence may repeat U1/A1.
 
-**Đừng dùng câu trả lời của mô hình làm bằng chứng duy nhất**: mô hình có thể đoán đúng dù prompt chứa bản sao. Kiểm chứng đáng tin cậy nên quan sát **các Message được gửi vào ChatModel giả lập** trong test hoặc xem request đã được ghi nhận tại tầng kiểm thử có quyền phù hợp.
+**Do not rely on the model's answer as sole proof**: the model can still answer correctly even when the prompt contains duplicates. Reliable verification inspects **the Messages sent to a mock `ChatModel`** in tests or inspects requests captured in an appropriately authorized test harness.
 
-Không ghi toàn bộ prompt thật của người dùng vào log production chỉ để điều tra vấn đề này. Có thể dùng dữ liệu giả, thống kê độ dài prompt và số lần xuất hiện của một marker test.
+Never log full real user prompts in production logs just to investigate this bug. Use synthetic test data, prompt length stats, and occurrence counts of a test marker instead.
 
-### 8.3. Kiểm tra sau mỗi lần cập nhật
+### 8.3. Inspecting After Each Update
 
-Đối với một lượt đã hoàn tất, so sánh message trong ChatMemoryRepository theo conversation ID. Quan sát số phần tử, loại và thứ tự message. Nếu là **MessageWindowChatMemory**, cần tính đến **maxMessages** và cách xử lý SystemMessage. Đừng mặc định mọi lần ghi trùng đều tạo ra hai bản sao có thể nhìn thấy: repository có thể thay thế danh sách, cắt bớt hoặc ghi lại theo cách khác.
+For a completed turn, inspect messages in `ChatMemoryRepository` by conversation ID. Check element count, message types, and ordering. With **MessageWindowChatMemory**, account for **maxMessages** and `SystemMessage` handling. Do not assume every duplicate write produces two visible copies: a repository might replace the list, truncate, or overwrite in another way.
 
-## 9. Trùng Memory Advisor và message window
+## 9. Duplicate Memory Advisors and the Message Window
 
-Giả sử cửa sổ cấu hình **maxMessages = 6**; mỗi lượt bình thường có USER và ASSISTANT. Sau ba lượt đơn giản, cửa sổ có thể đầy:
+Suppose the window is configured with **maxMessages = 6**; a normal turn contains a USER and an ASSISTANT message. After three simple turns, the window can be full:
 
 ~~~text
 U1, A1, U2, A2, U3, A3
 ~~~
 
-Khi người dùng gửi lượt mới, MessageWindowChatMemory có thể loại cặp cũ nhất để giữ các message gần đây. Nếu logic lưu bị lặp hoặc nội dung prompt bị chèn hai lần, số message hữu ích có thể thấp hơn dự kiến và các thông điệp quan trọng ra khỏi ngữ cảnh sớm hơn.
+When the user sends a new turn, `MessageWindowChatMemory` may evict the oldest pair to keep recent messages. If save logic duplicates writes or prompt content is injected twice, useful message capacity drops below expectations and important facts fall out of context prematurely.
 
-| Cấu hình | Hành vi mong đợi | Nguy cơ khi ghi hoặc chèn trùng |
+| Configuration | Expected Behavior | Risk Under Duplicate Writes or Injection |
 |---|---|---|
-| **maxMessages=6**, không có tool call | Giữ các message gần nhất theo giới hạn | Nhiều vị trí dành cho nội dung lặp |
-| Có **SystemMessage** | Chịu quy tắc xử lý riêng cho message hệ thống | Không được giả định đếm giống USER/ASSISTANT |
-| Có **TOOL** và message trung gian | Phải quan sát đúng những message được lưu | Có thể thiếu quan hệ tool call/response sau khi cắt |
-| Có **streaming** | Lưu khi phù hợp với vòng đời phản hồi | Hủy stream hoặc ghi lặp làm lịch sử khó dự đoán |
-| Có **retry** | Quyết định rõ lượt nào được xem là hoàn tất | Có thể chạy lại thao tác không idempotent |
+| **maxMessages=6**, no tool calls | Keeps most recent messages within limit | Slots wasted on duplicated content |
+| With **SystemMessage** | Subject to special system-message handling rules | Do not assume it counts identically to USER/ASSISTANT |
+| With **TOOL** and intermediate messages | Must inspect exact saved messages | Tool call/response pairs may break after eviction |
+| With **streaming** | Saves according to response lifecycle | Stream cancellation or double writes make history unpredictable |
+| With **retry** | Must define which turn counts as complete | Non-idempotent operations may re-execute |
 
-**maxMessages là giới hạn theo số thông điệp**, không phải cơ chế phát hiện và loại bỏ mọi thông điệp trùng nội dung. Không nên dùng việc giảm maxMessages để “chữa” lỗi trùng Memory Advisor; cần sửa ngay cấu hình chuỗi.
+**`maxMessages` is a message-count limit**, not a deduplication mechanism for duplicate messages. Never try to “fix” a duplicate Memory Advisor bug by shrinking `maxMessages`; fix the chain registration immediately.
 
-## 10. Streaming, retry và tool calling
+## 10. Streaming, Retries, and Tool Calling
 
-### 10.1. Streaming khác call thông thường
+### 10.1. Streaming Differs from Synchronous Calls
 
-Một ChatClient hỗ trợ cả:
+A `ChatClient` supports both:
 
 ~~~java
 String response = client.prompt()
-        .user("Giải thích tiếp.")
+        .user("Continue explaining.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ~~~
 
-và:
+and:
 
 ~~~java
 Flux<String> chunks = client.prompt()
-        .user("Giải thích tiếp.")
+        .user("Continue explaining.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .stream()
         .content();
 ~~~
 
-Ví dụ thứ hai cần import **reactor.core.publisher.Flux**. Luồng streaming chỉ có thể cập nhật lịch sử hoàn chỉnh khi Advisor và pipeline nhận được các tín hiệu phù hợp. Nếu stream bị lỗi hoặc hủy, dữ liệu lưu có thể khác với một lời gọi **call()** thành công.
+The second example requires importing **reactor.core.publisher.Flux**. A streaming pipeline can only update complete history when the Advisor and pipeline receive the right lifecycle signals. If a stream errors or cancels, stored data can differ from a successful **call()**.
 
-Khi kiểm tra trùng đăng ký trong streaming, phải xác nhận cả **đường StreamAdvisor** chứ không chỉ CallAdvisor. Đừng gọi **subscribe()** nhiều lần trên một Publisher lạnh chỉ để “xem kết quả”, vì mỗi subscription có thể kích hoạt một lần xử lý mới. Trường hợp đó có thể tạo tác động lặp ngay cả khi chuỗi chỉ có một Memory Advisor.
+When checking for duplicate registration in streaming, verify **the `StreamAdvisor` path**, not just `CallAdvisor`. Never call **subscribe()** multiple times on a cold `Publisher` just to “peek at the result”, because each subscription can trigger a new execution—producing duplicate effects even with a single Memory Advisor in the chain.
 
-### 10.2. Retry có thể tạo thao tác lặp dù chỉ có một Advisor
+### 10.2. Retries Can Cause Duplicate Work Even with One Advisor
 
-Giả sử request đã ghi lịch sử, nhưng client gặp timeout trước khi nhận phản hồi và gửi lại cùng yêu cầu. Một Memory Advisor được đăng ký đúng một lần cho mỗi request vẫn có thể xử lý **hai request riêng biệt**.
+Suppose a request already wrote history, yet the client timed out waiting for the reply and resent the same request. Even a Memory Advisor registered properly once per request will still process **two separate requests**.
 
-Với yêu cầu cần chống trùng nghiêm ngặt, ứng dụng phải xác định **idempotency key**, trạng thái lượt, điều kiện retry và cách hòa giải dữ liệu. Không nhầm vấn đề retry với vấn đề **hai Memory Advisor trong một chain**: chúng có thể cùng xuất hiện nhưng phải được chẩn đoán riêng.
+For strict deduplication requirements, define an **idempotency key**, turn status, retry conditions, and reconciliation rules. Do not confuse retry issues with **two Memory Advisors in one chain**: both can occur together, yet must be diagnosed separately.
 
-### 10.3. Tool calling tạo thêm nhiều message
+### 10.3. Tool Calling Produces Extra Messages
 
-Một lượt có công cụ có thể bao gồm:
+A turn with tools can include:
 
 ~~~text
-USER: hỏi tình trạng đơn hàng
-ASSISTANT: yêu cầu gọi công cụ
-TOOL: trả trạng thái
-ASSISTANT: trả lời cuối
+USER: ask order status
+ASSISTANT: request tool call
+TOOL: return status
+ASSISTANT: final answer
 ~~~
 
-Tùy phiên bản, **ToolCallingAdvisor**, vị trí các Advisor và cơ chế lưu, Memory Advisor có thể quan sát chỉ một phần hoặc nhiều message của chu kỳ này. Khi đăng ký trùng Memory Advisor, việc diễn giải lịch sử càng khó. Để phục vụ audit hoặc phát lại chính xác tool cycle, hãy kiểm tra luồng message thực tế và thiết kế lưu sự kiện riêng nếu cần.
+Depending on the version, **ToolCallingAdvisor**, Advisor ordering, and storage mechanics, the Memory Advisor may observe only a subset or multiple messages of this cycle. Duplicate Memory Advisor registrations make interpreting history even harder. For auditing or exact tool-cycle replay, inspect actual message flows and design dedicated event logging if needed.
 
-## 11. Khi nào cần nhiều thành phần liên quan tới bộ nhớ?
+## 11. When Are Multiple Memory-Related Components Needed?
 
-Đôi khi một ứng dụng cần nhiều nguồn ngữ cảnh, nhưng mỗi thành phần phải có trách nhiệm độc lập và quy tắc phối hợp rõ ràng.
+Sometimes an application needs multiple context sources, yet each component must have an independent responsibility and clear coordination rules.
 
-| Nguồn | Nhiệm vụ | Điều cần kiểm soát |
+| Source | Role | What to Control |
 |---|---|---|
-| **ChatMemory** | Lấy những message hội thoại gần theo conversation ID | Cửa sổ, thứ tự, quyền truy cập |
-| **ChatMemoryRepository** | Lưu và truy xuất message cho ChatMemory | Vòng đời, khả năng phục hồi, đồng thời |
-| **Vector Store** | Truy xuất thông tin liên quan theo ngữ nghĩa | Bộ lọc tenant/user, độ chính xác và thời hạn dữ liệu |
-| **Kho transcript** | Lưu lịch sử đầy đủ để người dùng xem hoặc audit | Retention, quyền xóa, quyền đọc |
-| **Kho hồ sơ người dùng có cấu trúc** | Lưu sở thích hoặc dữ kiện được phép tái sử dụng | Nguồn dữ liệu, xác nhận và quyền riêng tư |
+| **ChatMemory** | Fetches recent conversation messages by conversation ID | Window, order, access permissions |
+| **ChatMemoryRepository** | Stores and retrieves messages for `ChatMemory` | Lifecycle, durability, concurrency |
+| **Vector Store** | Retrieves semantically relevant information | Tenant/user filters, accuracy, and data TTL |
+| **Transcript Store** | Stores full history for user viewing or audit | Retention, deletion rights, read permissions |
+| **Structured User Profile Store** | Stores preferences or reusable facts | Data provenance, verification, and privacy |
 
-Một Advisor dùng ChatMemory và một Advisor dùng Vector Store **không nhất thiết là đăng ký trùng**. Nhưng nếu cả hai đều đưa **cùng thông điệp lịch sử** vào prompt, chúng vẫn có thể tạo ngữ cảnh lặp. Giải pháp là phân định rõ dữ liệu và giới hạn mỗi nguồn, không đơn giản đếm số Advisor.
+One Advisor using `ChatMemory` and another using a Vector Store **is not necessarily duplicate registration**. However, if both inject **the exact same historical messages** into the prompt, they can still duplicate context. The fix is delineating data responsibilities and capping each source, not simply counting Advisors.
 
-Ví dụ: lịch sử hội thoại gần lấy từ MessageWindowChatMemory; tài liệu tra cứu dùng Vector Store; transcript đầy đủ lưu ở kho nghiệp vụ riêng. Các cơ chế này phục vụ nhu cầu khác nhau. Không tạo thêm Memory Advisor chỉ vì muốn có persistence hoặc vector retrieval: đó là trách nhiệm của repository hoặc Advisor truy xuất thích hợp.
+For example: recent dialogue comes from `MessageWindowChatMemory`; reference docs use the Vector Store; full transcripts live in a separate business store. Each serves a distinct purpose. Do not add another Memory Advisor just to get persistence or vector retrieval: that belongs to the repository or the proper retrieval Advisor.
 
-## 12. Bảo mật, chi phí và tính nhất quán
+## 12. Security, Cost, and Consistency
 
-Việc đăng ký Memory Advisor nhiều lần không chỉ ảnh hưởng code mà có thể tác động tới trải nghiệm và vận hành:
+Registering a Memory Advisor multiple times affects not only code cleanliness, but also user experience and operations:
 
-**Chi phí:** nếu lịch sử bị chèn hai lần, số token đầu vào có thể tăng dù số lượt người dùng không thay đổi. Mỗi lần đọc/ghi bộ nhớ lặp còn làm tăng tải JDBC/Redis. Hãy theo dõi token thực tế của mô hình và số lần truy cập repository, không chỉ độ dài câu trả lời.
+**Cost:** if history is injected twice, input token counts rise even when user turns stay constant. Repeated memory reads/writes also increase load on JDBC/Redis. Track actual model tokens and repository access counts rather than just reply length.
 
-**Quyền riêng tư:** mỗi lần chèn lịch sử là thêm dữ liệu hội thoại vào prompt đi tới mô hình. Một Advisor ghi log hoặc truy xuất đứng ở vị trí khác trong chain có thể nhìn thấy tập message khác nhau. Nếu lịch sử bị nhân đôi, lượng dữ liệu nhạy cảm được xử lý cũng có thể tăng.
+**Privacy:** every history injection adds dialogue data into prompts sent to the model. A logging or retrieval Advisor placed at a different chain position can observe a different message set. Duplicated history can multiply the amount of sensitive data processed.
 
-**Phân quyền:** conversation ID phải được gắn với người dùng/tenant đã xác thực trước khi đọc hoặc ghi. Hai Memory Advisor không bổ sung lớp bảo vệ; nếu thiếu kiểm tra quyền, chúng có thể làm tăng mức độ lộ dữ liệu.
+**Authorization:** `conversationId` must be tied to an authenticated user/tenant before reading or writing. Two Memory Advisors add zero protection; without authorization checks, they can amplify data exposure.
 
-**Tính nhất quán:** thao tác ghi nhiều lần, retry, streaming và nhiều request đồng thời có thể gây trùng, mất cập nhật hoặc thứ tự sai. Với các ứng dụng có yêu cầu nghiêm ngặt, cần kiểm chứng các bất biến của một lượt và chiến lược đồng bộ theo conversation ID.
+**Consistency:** multiple writes, retries, streaming, and concurrent requests can cause duplicates, lost updates, or out-of-order history. Applications with strict requirements must enforce single-turn invariants and per-conversation-ID synchronization strategies.
 
-**Quan sát vận hành:** khi ghi log, dùng marker tổng hợp, tên Advisor và thống kê số lần đọc/ghi; tránh log nguyên prompt, API key, message hệ thống, dữ liệu công cụ hoặc thông tin người dùng.
+**Operational observability:** in logs, emit synthetic markers, Advisor names, and read/write operation counts; avoid logging raw prompts, API keys, system messages, tool payloads, or user PII.
 
-## 13. Bảng xử lý lỗi thường gặp
+## 13. Common Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| Câu hỏi cũ xuất hiện hai lần trong prompt | Có hai Memory Advisor cùng chèn lịch sử | Rà soát defaultAdvisors và advisors theo request; kiểm tra prompt test |
-| Repository tăng số message nhanh bất thường | Có thao tác add lặp hoặc retry | Quan sát CountingChatMemory, kiểm tra trạng thái lượt |
-| Lịch sử bị cắt sớm | MessageWindowChatMemory phải xử lý message lặp | Sửa nguồn trùng, kiểm tra maxMessages và thứ tự |
-| Cùng một request gọi repository nhiều lần | Hai Advisor hoặc logic thủ công bổ sung | So sánh số thao tác với baseline một Advisor |
-| Log hiển thị nhiều lần xử lý memory | Advisor lồng nhau, retry hoặc nhiều subscription | Gắn correlation ID, phân biệt request và lần đăng ký |
-| ChatClient không nhớ lượt trước | Không đăng ký Memory Advisor hoặc conversation ID sai | Kiểm tra cấu hình ChatClient, ID và repository |
-| Có ChatMemory bean nhưng không có hiệu quả | Bean chưa được gắn vào Advisor của ChatClient đang dùng | Kiểm tra nơi xây client thực tế |
-| Mỗi request có lịch sử riêng | Tạo InMemoryChatMemoryRepository mới cho từng request | Dùng repository bean chia sẻ có vòng đời phù hợp |
-| Lịch sử bị trộn giữa người dùng | Dùng chung ID hoặc bỏ qua kiểm tra owner/tenant | Xác thực và kiểm tra quyền theo ID |
-| Streaming tạo kết quả lặp | Subscribe nhiều lần hoặc pipeline retry | Kiểm tra số subscription và lifecycle của Flux |
-| Model vẫn gọi một lần nhưng token tăng | Hai Advisor cùng thêm lịch sử trước model | Kiểm tra số message trong prompt thực tế |
-| Chuyển JDBC/Redis nhưng lỗi vẫn còn | Thay nơi lưu, chưa sửa chuỗi Advisor trùng | Kiểm tra logic đăng ký, không quy lỗi cho backend |
+| Old questions appear twice in prompt | Two Memory Advisors both injecting history | Audit `defaultAdvisors` and per-request `advisors`; inspect prompt in test |
+| Repository message count grows abnormally fast | Duplicate `add` calls or retries | Observe `CountingChatMemory`; inspect turn states |
+| History truncated prematurely | `MessageWindowChatMemory` processing duplicate messages | Fix duplicate source; inspect `maxMessages` and ordering |
+| Same request hits repository multiple times | Two Advisors or extra manual logic | Compare operation counts against a single-Advisor baseline |
+| Logs show multiple memory passes | Nested Advisors, retries, or multiple subscriptions | Attach correlation IDs; separate requests from registrations |
+| `ChatClient` forgets previous turn | Missing Memory Advisor or wrong conversation ID | Inspect `ChatClient` config, ID, and repository |
+| `ChatMemory` bean exists yet has no effect | Bean not wired into the active `ChatClient`'s Advisor | Check where the actual client is constructed |
+| Every request gets an isolated history | Creating a fresh `InMemoryChatMemoryRepository` per request | Use a shared repository bean with proper lifecycle |
+| History mixed across users | Shared ID or missing owner/tenant check | Authenticate and verify ownership by ID |
+| Streaming produces duplicate outcomes | Multiple subscriptions or retry pipeline | Check subscription counts and `Flux` lifecycle |
+| Model still called once yet tokens increased | Two Advisors both adding history before the model | Inspect actual message count in prompt |
+| Bug persists after switching to JDBC/Redis | Changed store without fixing duplicate Advisor chain | Audit registration logic rather than blaming the backend |
 
-## 14. Thực hành kiểm chứng
+## 14. Verification Exercises
 
-### Bài 1 — Phân loại cấu hình
+### Exercise 1 — Classify Configurations
 
-Với từng trường hợp sau, quyết định có nguy cơ gắn Memory Advisor trùng không:
+For each case below, decide whether there is a risk of duplicate Memory Advisor registration:
 
-1. ChatClient A dùng một Memory Advisor mặc định; ChatClient B dùng một Memory Advisor mặc định và cùng repository.
-2. ChatClient A dùng một Memory Advisor mặc định; mỗi request của A lại thêm cùng Advisor.
-3. ChatClient chỉ truyền **ChatMemory.CONVERSATION_ID** qua **.advisors(spec -> spec.param(...))**.
-4. ChatClient A có một Memory Advisor nhưng service đồng thời tự gọi **memory.add(...)** cho cùng lượt.
+1. `ChatClient` A uses one default Memory Advisor; `ChatClient` B uses one default Memory Advisor and the same repository.
+2. `ChatClient` A uses one default Memory Advisor; every request to A adds the same Advisor again.
+3. `ChatClient` passes only **ChatMemory.CONVERSATION_ID** via **.advisors(spec -> spec.param(...))**.
+4. `ChatClient` A has one Memory Advisor, while the service also calls **memory.add(...)** for the same turn.
 
-**Đáp án gợi ý:** (1) không mặc nhiên trùng trong cùng chain; (2) có nguy cơ đăng ký trùng; (3) chỉ truyền tham số, không thêm Advisor; (4) có nguy cơ ghi trùng dù chuỗi có một Advisor.
+**Suggested answers:** (1) not inherently duplicated in the same chain; (2) risk of duplicate registration; (3) passes parameter only, adds no Advisor; (4) risk of duplicate writes despite a single Advisor in the chain.
 
-### Bài 2 — Sửa ChatClient cấu hình sai
+### Exercise 2 — Fix a Misconfigured ChatClient
 
-Được cho đoạn code:
+Given the snippet:
 
 ~~~java
 ChatClient client = ChatClient.builder(model)
@@ -602,57 +602,57 @@ String answer = client.prompt()
         .content();
 ~~~
 
-Hãy sửa để mỗi request chỉ đi qua một Memory Advisor mà vẫn truyền được conversation ID. Giải thích vì sao xóa **.advisors(memoryAdvisor)** theo request là thay đổi cần thiết, còn **.advisors(spec -> spec.param(...))** vẫn phải được giữ lại.
+Fix it so each request passes through only one Memory Advisor while still passing the conversation ID. Explain why removing per-request **.advisors(memoryAdvisor)** is necessary while **.advisors(spec -> spec.param(...))** must remain.
 
-### Bài 3 — Quan sát thao tác bộ nhớ
+### Exercise 3 — Observe Memory Operations
 
-Dùng CountingChatMemory ở mục 8.1 với một repository RAM. Gửi hai lượt trong cùng ID qua ChatClient đã đăng ký một Memory Advisor, ghi số lần đọc/ghi. Tạo thêm một cấu hình thử nghiệm có cùng Advisor ở cả default và request để so sánh.
+Use `CountingChatMemory` from Section 8.1 with a RAM repository. Send two turns under the same ID via a `ChatClient` with one Memory Advisor registered and record read/write counts. Build a second test setup registering the same Advisor as both default and per-request to compare.
 
-**Tiêu chí đạt:** phân biệt được số lần gọi ChatModel với số lần xử lý ChatMemory; đọc lại message bằng đối tượng memory gốc để tránh làm sai bộ đếm.
+**Success criteria:** distinguish `ChatModel` call count from `ChatMemory` operation counts; read back messages using the underlying memory instance to avoid skewing the wrapper's read counter.
 
-### Bài 4 — Đối chiếu prompt với dữ liệu cố định
+### Exercise 4 — Verify Prompt Against Fixed Input
 
-Tạo một ChatModel giả lập ghi nhận danh sách **Message** đầu vào thay vì gọi dịch vụ thật. Gửi hai lượt với conversation ID cố định và marker riêng như **MUA-XANH-47**. Kiểm tra marker chỉ xuất hiện theo số lần dự kiến trong prompt.
+Create a mock `ChatModel` that records its incoming **Message** list instead of calling a live service. Send two turns with a fixed conversation ID and a unique marker like **BLUE-RAIN-47**. Confirm the marker appears only the expected number of times in the prompt.
 
-**Tiêu chí đạt:** đánh giá bằng dữ liệu thực sự đi vào ChatModel, không dựa vào khả năng mô hình trả lời đúng.
+**Success criteria:** evaluate based on data actually entering `ChatModel`, not the model's ability to guess an answer.
 
-### Bài 5 — Streaming và retry
+### Exercise 5 — Streaming and Retries
 
-Cho ứng dụng trả nội dung bằng **stream().content()**. Thiết kế hai phép thử: stream hoàn tất và stream bị hủy sớm. Ghi lại số lần subscription và trạng thái lưu trong repository. Tiếp theo, giả lập retry cùng một request.
+Have the application return responses using **stream().content()**. Design two tests: completed stream and early-canceled stream. Record subscription counts and repository persistence state. Next, simulate retrying the same request.
 
-**Tiêu chí đạt:** phân biệt được một Memory Advisor được dùng nhiều lần bởi **những lần thực thi riêng** với hai Memory Advisor được đăng ký trong **cùng một chuỗi**.
+**Success criteria:** distinguish one Memory Advisor running multiple times across **separate executions** from two Memory Advisors registered in **the same chain**.
 
-### Bài 6 — Nhiều nguồn ngữ cảnh
+### Exercise 6 — Multiple Context Sources
 
-Một trợ lý dùng ChatMemory cho các lượt gần, Vector Store cho tài liệu liên quan và kho transcript cho lịch sử đầy đủ. Hãy vẽ sơ đồ các thành phần và ghi rõ nơi nào **đọc**, nơi nào **ghi** và nơi nào **kiểm tra quyền**.
+An assistant uses `ChatMemory` for recent turns, a Vector Store for relevant documents, and a transcript store for full history. Draw a component diagram marking where each component **reads**, **writes**, and **checks permissions**.
 
-**Tiêu chí đạt:** không có hai thành phần cùng tự ý ghi lại một cặp USER–ASSISTANT; dữ liệu được lấy từ Vector Store có bộ lọc người dùng/tenant.
+**Success criteria:** no two components redundantly write the same USER–ASSISTANT pair; Vector Store queries enforce user/tenant filters.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Memory Advisor được gắn mặc định và gắn theo request khác nhau như thế nào?
-2. Vì sao **.advisors(spec -> spec.param(...))** không đồng nghĩa với đăng ký thêm một Advisor?
-3. Hai ChatClient chia sẻ một ChatMemoryRepository có nhất thiết bị coi là gắn trùng Memory Advisor không?
-4. Nếu hai Advisor cùng chèn lịch sử, điều gì có thể xảy ra với prompt và chi phí token?
-5. Vì sao không thể kết luận luôn có hai lần gọi ChatModel khi một chuỗi có hai Memory Advisor?
-6. Trường hợp nào service tự gọi **memory.add(...)** có thể gây tác động tương tự đăng ký trùng?
-7. Làm sao biết một request đã thực sự dùng ChatClient bean nào?
-8. Vì sao số bean Memory Advisor trong Spring Context không đủ để xác định số mắt xích trong chain?
-9. Vì sao nên so sánh cấu hình một Advisor với cấu hình nghi trùng khi dùng bộ đếm read/write?
-10. Tại sao không nên dùng câu trả lời tự nhiên của model làm bằng chứng duy nhất?
-11. Vì sao **maxMessages** không phải công cụ chống thông điệp trùng?
-12. Streaming, retry và tool calling tạo thêm khó khăn gì khi kiểm chứng lịch sử?
-13. Khi nào Advisor truy xuất Vector Store không được xem là Memory Advisor trùng?
-14. Conversation ID cần được kiểm tra như thế nào để tránh lộ lịch sử giữa các tài khoản?
+1. How do a default-attached Memory Advisor and a per-request Memory Advisor differ?
+2. Why does **.advisors(spec -> spec.param(...))** not register another Advisor?
+3. Are two `ChatClient`s sharing a `ChatMemoryRepository` necessarily a duplicate Memory Advisor bug?
+4. If two Advisors both inject history, what can happen to prompts and token cost?
+5. Why can you not assume `ChatModel` is always called twice when a chain has two Memory Advisors?
+6. When can a service calling **memory.add(...)** cause effects similar to duplicate Advisor registration?
+7. How do you determine which `ChatClient` bean a request actually used?
+8. Why is counting Memory Advisor beans in the Spring Context insufficient to know how many links are in a chain?
+9. Why should you compare a single-Advisor baseline against a suspected duplicate setup when using read/write counters?
+10. Why should you never use the model's natural-language reply as sole evidence?
+11. Why is **maxMessages** not a defense against duplicate messages?
+12. What extra verification challenges do streaming, retries, and tool calling introduce for history?
+13. When is a Vector Store retrieval Advisor not considered a duplicate Memory Advisor?
+14. How must `conversationId` be verified to prevent history leaks across accounts?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Một Memory Advisor có thể dùng lại qua nhiều lượt hoặc nhiều ChatClient, nhưng với mỗi request cần biết rõ chuỗi đang chứa bao nhiêu lần xử lý bộ nhớ.** Nếu đã đăng ký **MessageChatMemoryAdvisor** bằng **defaultAdvisors(...)**, tầng gọi thông thường chỉ cần truyền **conversation ID** qua tham số Advisor, không thêm lại cùng Advisor theo request.
+**A Memory Advisor can be reused across many turns or many `ChatClient`s, yet for every request you must know exactly how many memory-processing passes sit in its chain.** Once **MessageChatMemoryAdvisor** is registered via **defaultAdvisors(...)**, typical callers only need to pass **conversation ID** via Advisor parameters rather than re-adding the same Advisor per request.
 
-Khi nghi ngờ cấu hình trùng, hãy kiểm tra cả **nơi tạo ChatClient**, **defaultAdvisors**, **.advisors(...)**, các factory dùng chung và logic ghi thủ công. Sau đó quan sát số thao tác ChatMemory và prompt thật trong test. Sửa điểm đăng ký trùng giúp giữ lịch sử rõ ràng, giảm token, tránh ghi lặp và bảo vệ tính nhất quán; những yêu cầu như phân quyền, retention, streaming và retry vẫn cần được thiết kế riêng.
+When suspecting duplicate configuration, audit **where `ChatClient` is built**, **defaultAdvisors**, **.advisors(...)**, shared factories, and manual write logic. Then observe `ChatMemory` operation counts and actual prompts in tests. Eliminating duplicate registrations keeps history clean, reduces tokens, prevents double writes, and protects consistency; cross-cutting concerns such as authorization, retention, streaming, and retries still require dedicated design.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách khai báo defaultAdvisors, advisors theo request và truyền tham số context.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemory, ChatMemoryRepository và các Memory Advisor.
-- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): chuỗi Advisor và thứ tự xử lý request/response.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): declaring `defaultAdvisors`, per-request `advisors`, and passing context parameters.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, and Memory Advisors.
+- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor chains and request/response processing order.

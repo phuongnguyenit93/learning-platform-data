@@ -1,36 +1,36 @@
-# Kiểm thử truy vấn với khóa ghép, dữ liệu thiếu và tập kết quả rỗng
+# Testing Queries with Composite Keys, Missing Data, and Empty Result Sets
 
-> **Chương:** Truy vấn @Query  
-> **Công nghệ:** Spring Data Cassandra, CassandraRepository, CassandraTemplate, Apache Cassandra, CQL và Java driver.  
-> **Trọng tâm:** viết và kiểm thử các phương thức `@Query` khi bảng có **composite partition key** và **clustering columns**; phân biệt khóa chưa đủ, bản ghi không tồn tại, cột không có giá trị và trang kết quả rỗng; bảo đảm truy vấn không vô tình vượt ranh giới tenant hoặc quét dữ liệu rộng.
+> **Chapter:** `@Query` Queries  
+> **Technologies:** Spring Data Cassandra, `CassandraRepository`, `CassandraTemplate`, Apache Cassandra, CQL, and Java Driver.  
+> **Focus:** Writing and testing `@Query` methods when tables have a **composite partition key** and **clustering columns**; distinguishing incomplete keys, nonexistent rows, missing column values, and empty pages; ensuring queries never accidentally cross tenant boundaries or perform wide scans.
 
-## 1. Vì sao một truy vấn trả rỗng chưa chắc là đúng?
+## 1. Why Does an Empty Query Result Not Automatically Mean It Works?
 
-Hệ thống IoT lưu sự kiện của nhiều thiết bị. API cần hỗ trợ ba thao tác:
+An IoT platform stores events from many devices. Its API must support three operations:
 
-1. Mở **đúng một sự kiện** bằng tenant, thiết bị, ngày UTC, thời điểm và event ID.
-2. Đọc **50 sự kiện mới nhất** của một thiết bị trong một ngày, có thể đọc tiếp các trang.
-3. Lọc một **khoảng thời gian** trong cùng thiết bị/ngày để phục vụ màn hình lịch sử.
+1. Open **one exact event** by tenant, device, UTC day, timestamp, and event ID.
+2. Read the **50 newest events** for a device on a given day, with support for fetching more pages.
+3. Filter a **time interval** within the same device/day for a history view.
 
-Một phương thức repository trả `Optional.empty()` hoặc `List.of()` có thể là hành vi hoàn toàn hợp lệ nếu dữ liệu không có. Nhưng cũng có thể developer đã dựng **sai ngày UTC**, bind nhầm thứ tự tham số, bỏ sót một thành phần partition key hoặc đọc nhầm tenant.
+A repository method returning `Optional.empty()` or `List.of()` can be completely valid when no matching data exists. Yet it could also mean the developer computed the **wrong UTC day**, bound parameters in the wrong order, omitted a partition key component, or queried the wrong tenant.
 
-Bởi vậy, test không nên chỉ kiểm tra “không ném exception”. Test phải chứng minh:
+Therefore, tests must do more than check "no exception thrown." Tests must prove:
 
-- Query định vị đúng partition và row.
-- Query trả dữ liệu **đúng tenant, thiết bị, bucket và khoảng thời gian**.
-- Một row không tồn tại được biểu diễn khác với lỗi CQL hoặc lỗi kết nối.
-- Một cột regular có giá trị null không biến cả entity thành “không tồn tại”.
-- Phân trang trên tập rỗng và tập nhiều trang có ngữ nghĩa rõ ràng.
-- Cùng query chạy với timestamp chính xác đến millisecond và với dữ liệu ở ranh giới ngày UTC.
+- The query targets the right partition and row.
+- The query returns data for the **exact tenant, device, bucket, and time interval**.
+- A nonexistent row is handled differently from a CQL error or connection failure.
+- A regular column with a `null` value does not make the whole entity appear "nonexistent."
+- Pagination over empty sets and multi-page sets has clear semantics.
+- The same query works with millisecond-precision timestamps and data on UTC day boundaries.
 
-**Nguyên tắc:** kết quả rỗng là một dữ kiện nghiệp vụ chỉ khi truy vấn hợp lệ, đúng khóa và đã thực thi thành công. Không được “cứ catch exception rồi trả empty list”.
+**Rule:** An empty result is a business fact only when the query is valid, properly keyed, and succeeded. Never "catch exceptions and return an empty list."
 
-## 2. Bảng Cassandra dùng làm ví dụ
+## 2. Example Cassandra Table
 
-Cassandra phân phối dữ liệu theo partition key, rồi sắp xếp row trong partition bằng clustering columns. Ta dùng một bảng được thiết kế cho lịch sử thiết bị/ngày.
+Cassandra distributes data by partition key, then orders rows within each partition by clustering columns. Consider a table modeled for per-device daily history:
 
 ~~~sql
--- Ví dụ demo trên Cassandra một node.
+-- Demo example on single-node Cassandra.
 CREATE KEYSPACE IF NOT EXISTS telemetry
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -55,25 +55,25 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 );
 ~~~
 
-`SimpleStrategy` và RF=1 chỉ phù hợp môi trường học tập. Môi trường nhiều node/đa datacenter thường cần `NetworkTopologyStrategy` và replication factor được chốt theo topology, độ sẵn sàng và consistency.
+`SimpleStrategy` and RF=1 are only for learning environments. Multi-node or multi-datacenter setups typically require `NetworkTopologyStrategy` and a replication factor aligned with topology, availability, and consistency.
 
-Phân tích khóa:
+Key breakdown:
 
-| Thành phần | Vai trò | Ảnh hưởng tới test |
+| Component | Role | Testing Impact |
 | --- | --- | --- |
-| `tenant_id` | Partition key, vị trí đầu | Không được bỏ tenant hoặc đọc lẫn tenant khác |
-| `device_id` | Partition key, vị trí thứ hai | Không được lấy sự kiện từ thiết bị khác |
-| `event_day` | Partition key, vị trí thứ ba | Bucket UTC phải khớp lúc ghi và lúc đọc |
-| `event_time` | Clustering thứ nhất, DESC | Kiểm tra lọc theo khoảng và thứ tự mới nhất trước |
-| `event_id` | Clustering thứ hai, ASC | Hai event cùng millisecond vẫn là hai row khác nhau |
-| `event_type`, `payload`, `received_at` | Regular columns | Có thể vắng giá trị; không phải thành phần khóa |
+| `tenant_id` | Partition key, position 1 | Must never omit tenant or mix tenants |
+| `device_id` | Partition key, position 2 | Must never pull events from another device |
+| `event_day` | Partition key, position 3 | UTC bucket must match between writer and reader |
+| `event_time` | First clustering column, DESC | Test range filtering and newest-first ordering |
+| `event_id` | Second clustering column, ASC | Two events in the same millisecond remain distinct rows |
+| `event_type`, `payload`, `received_at` | Regular columns | May be absent/null; not part of the key |
 
-**Full primary key** ở đây có năm thành phần: `tenant_id`, `device_id`, `event_day`, `event_time` và `event_id`. **Composite partition key** chỉ gồm ba thành phần đầu.
+The **full primary key** here has five components: `tenant_id`, `device_id`, `event_day`, `event_time`, and `event_id`. The **composite partition key** consists of only the first three components.
 
-Hai loại truy vấn cần kiểm thử riêng:
+Two distinct query shapes require separate tests:
 
 ~~~sql
--- Truy cập một row chính xác bằng toàn bộ primary key:
+-- Look up one exact row using the full primary key:
 SELECT *
 FROM telemetry.events_by_device_day
 WHERE tenant_id = 11111111-1111-4111-8111-111111111111
@@ -84,7 +84,7 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 ~~~
 
 ~~~sql
--- Truy cập nhiều row trong một partition:
+-- Look up multiple rows within a single partition:
 SELECT *
 FROM telemetry.events_by_device_day
 WHERE tenant_id = 11111111-1111-4111-8111-111111111111
@@ -93,11 +93,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Một test tốt cần phân biệt **tìm một row bằng full key** với **tìm nhiều row bằng partition key**. Không phải vì cả hai có `WHERE` là dùng cùng một method được.
+Good tests distinguish **fetching one row by full key** from **fetching multiple rows by partition key**. Just because both use `WHERE` does not mean one method serves both.
 
-## 3. Mô hình Java cho composite primary key
+## 3. Java Model for the Composite Primary Key
 
-Sử dụng `@PrimaryKeyClass` và `@PrimaryKeyColumn` để chỉ rõ các thành phần của khóa. Tránh dựa vào quy tắc đặt tên mặc định khi cần đối chiếu truy vấn CQL chính xác.
+Use `@PrimaryKeyClass` and `@PrimaryKeyColumn` to declare each key component explicitly, avoiding reliance on default naming conventions when matching exact CQL queries.
 
 **`DeviceEventKey.java`**
 
@@ -185,11 +185,11 @@ public class DeviceEventKey implements Serializable {
 }
 ~~~
 
-Các kiểu Java này thường được ánh xạ sang Cassandra `uuid`, `date` và `timestamp`. `equals/hashCode` phải tính **đầy đủ thành phần khóa**; nếu chỉ so `eventId`, test/logic dùng Map hoặc Set có thể hiểu nhầm hai key khác partition là giống nhau.
+These Java types map to Cassandra `uuid`, `date`, and `timestamp`. `equals` and `hashCode` must include **all key components**; comparing only `eventId` causes tests or `Map`/`Set` lookups to conflate keys from different partitions.
 
-`@PrimaryKeyClass` không thay đổi schema đang chạy. Migration CQL cần tạo đúng bảng trước; integration test phải dùng database có primary key thật khớp với annotation.
+`@PrimaryKeyClass` does not modify an existing schema. CQL migrations must create the exact table beforehand, and integration tests must run against a database whose real primary key matches the annotations.
 
-## 4. Entity và các giá trị regular column có thể thiếu
+## 4. Entity with Potentially Missing Regular Columns
 
 **`DeviceEvent.java`**
 
@@ -239,15 +239,15 @@ public class DeviceEvent {
 }
 ~~~
 
-Trường `payload` và `received_at` có thể không được ghi hoặc trả về null. Chúng **khác với primary key**: không được sử dụng giá trị null cho thành phần khóa chính.
+`payload` and `received_at` might not be written or may read back as `null`. They **differ from primary key columns**: `null` is never allowed in primary key components.
 
-Trong test, nên cố tình tạo một row có `event_type = "BATTERY_LOW"` nhưng `payload = null`. Khi gọi phương thức trả `Optional<DeviceEvent>`, kết quả phải có entity, còn `event.getPayload()` có thể là null. Đó là test phân biệt “**row tồn tại**” và “**một cột không có giá trị**”.
+In tests, intentionally create a row with `event_type = "BATTERY_LOW"` and `payload = null`. Calling a method returning `Optional<DeviceEvent>` must return the entity, while `event.getPayload()` is `null`. That tests the distinction between "**the row exists**" and "**a column has no value**."
 
-Không mặc định mọi lần ghi null cho regular column là một phép bỏ qua: một mutation null có thể có ngữ nghĩa tombstone. Bài này tập trung **kiểm thử kết quả đọc**, còn cách cập nhật null/UNSET phải được định nghĩa rõ ở luồng ghi.
+Do not assume every `null` write to a regular column is a no-op: writing `null` can carry tombstone semantics. This lesson focuses on **testing read outcomes**, while null vs. `UNSET` write policies should be defined explicitly on the write path.
 
-## 5. Ba phương thức @Query đáp ứng ba access pattern khác nhau
+## 5. Three `@Query` Methods Serving Three Access Patterns
 
-Repository dùng kiểu ID là `DeviceEventKey`, không phải `UUID`:
+The repository uses `DeviceEventKey` as its ID type, not `UUID`:
 
 ~~~java
 import java.time.Instant;
@@ -264,7 +264,7 @@ import org.springframework.data.domain.Slice;
 public interface DeviceEventRepository
         extends CassandraRepository<DeviceEvent, DeviceEventKey> {
 
-    // Một row: đủ cả partition key và clustering columns.
+    // Single row: both partition key and clustering columns provided.
     @Query("SELECT * FROM events_by_device_day "
          + "WHERE tenant_id = ?0 AND device_id = ?1 "
          + "AND event_day = ?2 "
@@ -273,7 +273,7 @@ public interface DeviceEventRepository
         UUID tenantId, UUID deviceId, LocalDate eventDay,
         Instant eventTime, UUID eventId);
 
-    // Nhiều row cùng partition: truy vấn ngày, có paging state.
+    // Multiple rows in one partition: daily query with paging state.
     @Query("SELECT * FROM events_by_device_day "
          + "WHERE tenant_id = ?0 AND device_id = ?1 "
          + "AND event_day = ?2")
@@ -281,7 +281,7 @@ public interface DeviceEventRepository
         UUID tenantId, UUID deviceId,
         LocalDate eventDay, Pageable pageable);
 
-    // Khoảng thời gian trong một partition, tối đa 100 row.
+    // Time window within one partition, capped at 100 rows.
     @Query("SELECT * FROM events_by_device_day "
          + "WHERE tenant_id = ?0 AND device_id = ?1 "
          + "AND event_day = ?2 "
@@ -293,46 +293,46 @@ public interface DeviceEventRepository
 }
 ~~~
 
-`?0`, `?1`… là **tham số theo vị trí của Spring Data**, bắt đầu từ 0; `Pageable` là tham số đặc biệt phục vụ paging. Đổi thứ tự tham số trong Java mà quên sửa placeholder có thể dẫn đến sai kiểu, sai dữ liệu hoặc query lỗi. Đây là lý do phải kiểm thử dữ liệu nhiều thiết bị, nhiều tenant và nhiều ngày.
+`?0`, `?1`… are **Spring Data positional parameters**, 0-indexed; `Pageable` is a special parameter controlling paging. Reordering Java parameters without updating placeholders causes type errors, wrong data, or query failures. That is why tests must include multiple devices, multiple tenants, and multiple days.
 
-Điều cần chú ý:
+Notice:
 
-- `findExact` trả `Optional<DeviceEvent>` vì full key cho phép tối đa một row.
-- `findDay` trả `Slice<DeviceEvent>` vì một partition có thể có nhiều row và cần trang tiếp.
-- `findInWindow` trả `List<DeviceEvent>` nhưng giới hạn `LIMIT 100`; nên dùng `Slice`/driver paging nếu cần duyệt hơn 100 row.
-- Không câu nào cần `ALLOW FILTERING` vì đều ràng buộc đủ partition key; các điều kiện clustering hợp lệ.
-- Không có JOIN hay scan toàn bảng để tìm sự kiện chỉ bằng `eventId`.
+- `findExact` returns `Optional<DeviceEvent>` because the full key identifies at most one row.
+- `findDay` returns `Slice<DeviceEvent>` because a partition can hold many rows requiring pagination.
+- `findInWindow` returns `List<DeviceEvent>` capped with `LIMIT 100`; switch to `Slice`/driver paging if more than 100 rows must be traversed.
+- None of these queries require `ALLOW FILTERING` because each binds the full partition key and valid clustering predicates.
+- There is no JOIN or table-wide scan to look up an event by `eventId` alone.
 
-**Giới hạn của CQL:** `event_time` chỉ có thể được so sánh bằng range đúng vị trí clustering trong các truy vấn thích hợp. Đừng thêm tùy ý `WHERE event_type = ...` vào các method và cho rằng `@Query` giúp bỏ qua giới hạn của Cassandra.
+**CQL constraint:** `event_time` can only be range-filtered in valid clustering positions. Never arbitrarily tack `WHERE event_type = ...` onto these methods thinking `@Query` bypasses Cassandra's restrictions.
 
-## 6. @Query khác với findById như thế nào?
+## 6. How Does `@Query` Differ from `findById`?
 
-`CassandraRepository` đã có:
+`CassandraRepository` already provides:
 
 ~~~java
 Optional<DeviceEvent> found =
     repository.findById(fullKey);
 ~~~
 
-Với entity đã ánh xạ, `findById(fullKey)` tương đương về mục tiêu với `findExact(...)`: tìm một row bằng đầy đủ primary key.
+For a mapped entity, `findById(fullKey)` matches `findExact(...)` in purpose: looking up one row by its complete primary key.
 
-| Trường hợp | Lựa chọn gợi ý | Lý do |
+| Case | Suggested Choice | Reason |
 | --- | --- | --- |
-| Biết đủ năm thành phần khóa | `findById(DeviceEventKey)` | Gọn, tận dụng mapping của repository |
-| Cần biểu diễn CQL tường minh, kiểm soát projection | `@Query findExact(...)` | Câu CQL dễ review/kiểm tra |
-| Biết tenant/device/day, muốn 50 event mới | `@Query findDay(...)` | Đọc tập row trong một partition |
-| Biết dải time trong cùng ngày | `@Query findInWindow(...)` | Dùng range trên clustering key |
-| Chỉ biết eventId | Bảng định vị theo eventId hoặc sửa contract API | EventId không phải partition key của bảng nguồn |
+| All five key components are known | `findById(DeviceEventKey)` | Concise, reuses repository mapping |
+| Need explicit CQL and projection control | `@Query findExact(...)` | CQL is easy to review and audit |
+| Know tenant/device/day, want 50 newest events | `@Query findDay(...)` | Reads rows within a single partition |
+| Know time range within the same day | `@Query findInWindow(...)` | Uses clustering-key range predicates |
+| Know only `eventId` | Lookup table by `eventId` or revise API contract | `eventId` is not the partition key of this table |
 
-Không nên dựng `DeviceEventKey` chứa `eventTime=null` để giả lập “mọi sự kiện của ngày”. `findById` đòi hỏi full key; muốn nhiều row hãy dùng method truy vấn theo partition key.
+Never construct a `DeviceEventKey` with `eventTime=null` to simulate "all events for the day." `findById` requires a complete key; to list multiple rows, use a partition-key query method.
 
-Đối với bài học này, ta dùng cả `findById` và `@Query` trong test để chỉ ra rằng hai đường đọc chính xác cùng một row phải có kết quả tương ứng.
+In this lesson, tests exercise both `findById` and `@Query` to verify that both exact-key paths see the same row.
 
-## 7. Dựng khóa đúng ngày UTC và độ chính xác millisecond
+## 7. Building Keys with Exact UTC Day and Millisecond Precision
 
-Một nguyên nhân phổ biến khiến kết quả rỗng ngoài ý muốn là writer và reader tính `event_day` khác nhau hoặc dùng `Instant` khác độ chính xác của `timestamp` Cassandra.
+A common cause of unexpected empty results is writers and readers deriving `event_day` differently or using `Instant` precision beyond Cassandra `timestamp` precision.
 
-Cassandra `timestamp` lưu thời gian ở độ phân giải **millisecond**, còn Java `Instant` hỗ trợ nanosecond. Nên thống nhất quy tắc ngay khi xây key.
+Cassandra `timestamp` stores **millisecond** precision, whereas Java `Instant` supports nanoseconds. Standardize this conversion right when constructing keys:
 
 ~~~java
 import java.time.Instant;
@@ -364,53 +364,53 @@ public final class EventKeyFactory {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-occurredAt = 2026-11-25T23:59:59.999456789Z
-time lưu   = 2026-11-25T23:59:59.999Z
-event_day  = 2026-11-25 (UTC)
+occurredAt  = 2026-11-25T23:59:59.999456789Z
+stored time = 2026-11-25T23:59:59.999Z
+event_day   = 2026-11-25 (UTC)
 
-occurredAt = 2026-11-26T00:00:00.000Z
-event_day  = 2026-11-26 (UTC)
+occurredAt  = 2026-11-26T00:00:00.000Z
+event_day   = 2026-11-26 (UTC)
 ~~~
 
-Nếu một service dùng `ZoneId.systemDefault()` còn service khác dùng UTC, hai client có thể nhắm đến partition khác nhau tại ranh giới ngày. Test phải có sự kiện ngay trước và sau nửa đêm UTC.
+If one service uses `ZoneId.systemDefault()` while another uses UTC, two clients target different partitions around day boundaries. Tests must cover events right before and right after UTC midnight.
 
-**Không tạo event ID mới khi retry cùng một sự kiện.** Full key gồm `event_id`; tạo ID mới biến retry thành row mới, gây test trùng dữ liệu và báo cáo sai.
+**Never generate a new event ID when retrying the same event.** The full key includes `event_id`; creating a new ID turns a retry into a duplicate row, corrupting tests and reports.
 
-## 8. Phân loại “dữ liệu thiếu” trước khi viết test
+## 8. Classifying "Missing Data" Before Writing Tests
 
-Cụm từ **dữ liệu thiếu** có nhiều nghĩa khác nhau:
+The phrase **missing data** covers several distinct cases:
 
-| Loại thiếu | Ví dụ | Kết quả kỳ vọng |
+| Missing Type | Example | Expected Outcome |
 | --- | --- | --- |
-| **Thiếu một thành phần partition key trong query** | Chỉ có `tenant_id` và `device_id` | Query không hợp lệ với access pattern của bảng; không được coi là empty result |
-| **Thiếu một clustering key khi cần tìm đúng một row** | Có `event_time` nhưng không có `event_id` | Không định vị một row; cần phương thức range/prefix hợp lệ khác |
-| **Full key hợp lệ nhưng row chưa từng được ghi** | Event ID không tồn tại | `Optional.empty()` |
-| **Partition chưa có row** | Thiết bị khác/ngày khác | `Slice`/`List` rỗng, không phải exception |
-| **Row tồn tại nhưng regular column null** | `payload=null` | Có entity, field payload null |
-| **Row đã bị xóa hoặc hết TTL** | Mutation không còn hiển thị | Có thể trả rỗng tùy dữ liệu đang có và consistency |
-| **Không kết nối hoặc timeout** | Node lỗi/network lỗi | Exception/đường lỗi hệ thống, **không** chuyển thành rỗng |
-| **Mapping/schema sai** | Query chọn cột không tồn tại | Exception; cần sửa migration/query/mapping |
+| **Partition key component missing in query** | Only `tenant_id` and `device_id` provided | Query violates table access pattern; never treat as an empty result |
+| **Clustering key missing when seeking one row** | `event_time` provided without `event_id` | Does not pinpoint one row; use a valid range/prefix method |
+| **Valid full key, row never written** | Unknown event ID | `Optional.empty()` |
+| **Partition has no rows yet** | Different device or day | Empty `Slice`/`List`, not an exception |
+| **Row exists, regular column is null** | `payload=null` | Entity present, `payload` field is `null` |
+| **Row deleted or TTL expired** | Mutation no longer visible | May return empty depending on state and consistency |
+| **Connection failure or timeout** | Down node / network failure | Exception / system error path, **never** converted to empty |
+| **Broken mapping or schema** | Query selects nonexistent column | Exception; fix migration/query/mapping |
 
-Test cần đặt tên phản ánh tình huống cụ thể: `returnsEmptyWhenRowDoesNotExist` khác hoàn toàn `rejectsQueryMissingPartitionKey`.
+Name tests after the specific case: `returnsEmptyWhenRowDoesNotExist` is completely different from `rejectsQueryMissingPartitionKey`.
 
-Đừng gom mọi `DataAccessException` thành `Collections.emptyList()`. Làm vậy khiến các sự cố production bị hiển thị thành “không có dữ liệu”, che mất lỗi kết nối và schema.
+Never catch all `DataAccessException`s and return `Collections.emptyList()`. Doing so turns production outages into "no data found," hiding connectivity and schema failures.
 
-## 9. Hợp đồng kết quả: Optional, List và Slice
+## 9. Result Contracts: `Optional`, `List`, and `Slice`
 
-Với `@Query`, hãy chọn kiểu trả về theo số row mong đợi.
+For `@Query`, pick the return type matching expected row cardinality.
 
-| Kiểu trả về | Khi có dữ liệu | Khi không có dữ liệu | Lưu ý |
+| Return Type | When Data Exists | When No Data Exists | Notes |
 | --- | --- | --- | --- |
-| `Optional<DeviceEvent>` | `Optional.of(event)` | `Optional.empty()` | Phù hợp full-key query tối đa một row |
-| `List<DeviceEvent>` | Danh sách row | Danh sách rỗng | Không mặc nhiên đồng nghĩa “toàn dữ liệu” nếu có `LIMIT` |
-| `Slice<DeviceEvent>` | `getContent()` và thông tin trang tiếp | Content rỗng | Dùng paging state, không phải SQL offset |
-| `DeviceEvent` không bọc Optional | Entity khi tìm được | Hành vi vắng mặt phụ thuộc quy ước framework/API | Ưu tiên Optional để hợp đồng vắng row rõ ràng |
-| `long` từ `COUNT(*)` | Con số | Có thể là 0 | Đếm nhiều row/partition có thể đắt, không dùng thay existence test rộng |
+| `Optional<DeviceEvent>` | `Optional.of(event)` | `Optional.empty()` | Fits full-key queries returning at most one row |
+| `List<DeviceEvent>` | List of rows | Empty list | Does not imply "all data" if `LIMIT` is present |
+| `Slice<DeviceEvent>` | `getContent()` and next-page info | Empty content | Uses paging state, not SQL offset |
+| Bare `DeviceEvent` without `Optional` | Entity when found | Absent behavior depends on framework/API conventions | Prefer `Optional` to make absence explicit |
+| `long` from `COUNT(*)` | Numeric count | May be `0` | Counting large partitions can be costly; avoid as broad existence check |
 
-Với một màn hình chi tiết, code dùng Optional rõ hơn:
+For a detail view, `Optional` keeps code clean:
 
 ~~~java
 return repository.findExact(
@@ -418,53 +418,53 @@ return repository.findExact(
 ).map(this::toDto);
 ~~~
 
-Nếu `Optional.empty()`, tầng HTTP có thể trả 404 theo contract đã chốt **sau khi kiểm tra quyền truy cập**. Đừng để khác biệt giữa “thiếu event” và “không có quyền” làm lộ thông tin tenant khác. Chính sách trả 403/404 phụ thuộc bảo mật của ứng dụng.
+On `Optional.empty()`, the HTTP layer can return 404 per API contract **after checking authorization**. Avoid letting differences between "event missing" and "unauthorized" leak information about other tenants; choosing 403 vs. 404 follows your application's security policy.
 
-Với timeline, `List.isEmpty()` hoặc `Slice.hasContent()` là tình huống bình thường, chẳng hạn thiết bị mới chưa phát sinh sự kiện trong ngày.
+For timelines, `List.isEmpty()` or `!Slice.hasContent()` is a normal state—such as a newly provisioned device that has emitted no events today.
 
-## 10. Chuẩn bị fixture phân biệt nhiều nguyên nhân trả rỗng
+## 10. Designing Fixtures to Separate Multiple Empty-Result Causes
 
-Một bộ fixture tốt không chỉ có “1 row đúng”. Nó cần đủ khả năng bắt lỗi **thiếu điều kiện khóa hoặc bind sai vị trí**.
+A good test fixture goes beyond "one happy-path row." It must catch **missing key filters or misordered parameter bindings**.
 
-Giả sử tất cả timestamp đều ở UTC:
+Assume all timestamps are in UTC:
 
-| Fixture | Tenant | Device | Ngày | Thời điểm | Event ID | Mục đích |
+| Fixture | Tenant | Device | Day | Timestamp | Event ID | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
-| A1 | T1 | D1 | 25/11 | 09:00:00.000 | E1 | Row chính |
-| A2 | T1 | D1 | 25/11 | 09:30:00.000 | E2 | Row cùng partition |
-| A3 | T1 | D1 | 25/11 | 09:30:00.000 | E3 | Cùng timestamp, khác event ID |
-| A4 | T1 | D1 | 25/11 | 10:00:00.000 | E4 | Kiểm thử thứ tự và paging |
-| B1 | T1 | D1 | 26/11 | 00:00:00.000 | E5 | Bucket UTC khác |
-| C1 | T1 | D2 | 25/11 | 09:30:00.000 | E6 | Device khác |
-| D1 | T2 | D1 | 25/11 | 09:30:00.000 | E7 | Tenant khác |
-| N1 | T1 | D1 | 25/11 | 10:15:00.000 | E8 | Row có `payload=null` |
-| X | T1 | D1 | 25/11 | 09:30:00.000 | EX | **Không insert**: full key vắng mặt |
+| A1 | T1 | D1 | 25/11 | 09:00:00.000 | E1 | Baseline row |
+| A2 | T1 | D1 | 25/11 | 09:30:00.000 | E2 | Row in same partition |
+| A3 | T1 | D1 | 25/11 | 09:30:00.000 | E3 | Same timestamp, different event ID |
+| A4 | T1 | D1 | 25/11 | 10:00:00.000 | E4 | Ordering and paging test |
+| B1 | T1 | D1 | 26/11 | 00:00:00.000 | E5 | Different UTC bucket |
+| C1 | T1 | D2 | 25/11 | 09:30:00.000 | E6 | Different device |
+| D1 | T2 | D1 | 25/11 | 09:30:00.000 | E7 | Different tenant |
+| N1 | T1 | D1 | 25/11 | 10:15:00.000 | E8 | Row with `payload=null` |
+| X | T1 | D1 | 25/11 | 09:30:00.000 | EX | **Not inserted**: absent full key |
 
-Dùng `UUID.randomUUID()` cho tenant/device của mỗi test suite hoặc keyspace cô lập, nhưng **cố định các ID khi test cần so thứ tự giữa hai event trùng timestamp**. Nếu ID ngẫu nhiên, đừng hard-code thứ tự tie-breaker mà không tính comparator theo thứ tự Cassandra.
+Use `UUID.randomUUID()` per test suite or isolated keyspace for tenants/devices, yet **fix IDs when testing tie-breaker order between identical timestamps**. If using random IDs, never hardcode expected tie-break order without comparing using Cassandra's UUID ordering rules.
 
-Thiết kế fixture giúp phát hiện:
+This fixture matrix catches:
 
-- Query bỏ quên `tenant_id` vẫn trả nhầm sự kiện từ T2.
-- Query bỏ `device_id` vẫn trả nhầm dữ liệu từ D2.
-- Query tính sai ngày UTC có thể đọc nhầm B1.
-- Query chỉ lọc `event_time` nhưng thiếu `event_id` trả nhiều row dù mong đợi một.
-- Query bỏ `payload` trong projection khiến mapper có field null, cần kiểm tra chủ đích.
+- Queries omitting `tenant_id` leaking events from T2.
+- Queries omitting `device_id` leaking data from D2.
+- Queries computing the wrong UTC date reading B1 by mistake.
+- Queries filtering only `event_time` without `event_id` returning multiple rows when expecting one.
+- Queries omitting `payload` in projections producing null fields intentionally or accidentally.
 
-## 11. Tổ chức integration test với Cassandra thật
+## 11. Organizing Integration Tests Against Real Cassandra
 
-Unit test mock repository có thể kiểm tra rằng service gọi đúng method, nhưng **không** xác minh Spring Data sinh CQL đúng hay Cassandra chấp nhận các điều kiện khóa. Kiểm thử `@Query` cần một **Cassandra thực tế trong môi trường test cô lập**, ví dụ Testcontainers hoặc cluster integration test được tổ chức sẵn.
+Mock-repository unit tests check that a service calls the right method, yet **cannot** verify that Spring Data builds valid CQL or that Cassandra accepts the key filters. Testing `@Query` requires a **real Cassandra instance in an isolated test environment**, such as Testcontainers or a dedicated integration cluster.
 
-Các điều kiện chuẩn bị:
+Setup requirements:
 
-1. Dùng phiên bản Cassandra gần với môi trường production.
-2. Tạo keyspace/bảng bằng cùng migration đã chốt, **không** để entity tự tạo bảng rồi che thiếu migration.
-3. Cấu hình local datacenter, contact points, authentication/TLS phù hợp môi trường test.
-4. Nếu dùng Spring Boot 3.x, giữ starter/driver được dependency management chọn; không tự trộn driver version.
-5. Chờ schema agreement trước khi mở test query.
-6. Không chạy test ghi/xóa trên production keyspace.
-7. Cô lập fixture bằng keyspace cho suite hoặc tenant/device UUID riêng; không gọi `deleteAll()` trên dữ liệu dùng chung.
+1. Use a Cassandra version close to production.
+2. Create keyspaces and tables via the exact same migrations used in deployment—**never** rely on entity auto-DDL to mask missing migrations.
+3. Configure local datacenter, contact points, and auth/TLS matching the test environment.
+4. On Spring Boot 3.x, keep the starter/driver versions managed by dependency management without mixing driver versions manually.
+5. Wait for schema agreement before executing test queries.
+6. Never run write/delete tests against a production keyspace.
+7. Isolate fixtures per suite via keyspace or unique tenant/device UUIDs; never call `deleteAll()` on shared data.
 
-Ví dụ cấu hình Spring Boot dành cho môi trường test đã có Cassandra đang chạy:
+Example Spring Boot test configuration pointing at a running test Cassandra:
 
 ~~~yaml
 spring:
@@ -476,13 +476,13 @@ spring:
     schema-action: none
 ~~~
 
-`telemetry_test` và bảng tương ứng phải được migration test tạo trước. `datacenter1` chỉ là ví dụ; tên thực của datacenter phải được lấy từ cluster test. Khi dùng Testcontainers, cần nối mapped port/host và giá trị datacenter thực vào cấu hình Spring bằng cơ chế test phù hợp với phiên bản dự án.
+`telemetry_test` and its tables must already be created by test migrations. `datacenter1` is illustrative; read the real datacenter name from the test cluster. With Testcontainers, inject mapped host/port and real datacenter values into Spring configuration using your framework version's test property mechanism.
 
-**Bài này chỉ trình bày mã minh họa**, không chạy Gradle, Docker hay Content QA. Mục tiêu là thiết kế được test có thể áp dụng vào dự án.
+**This lesson presents illustrative code only** and does not run Gradle, Docker, or Content QA. The goal is designing tests ready to adopt in your project.
 
-## 12. Mẫu integration test: tìm đúng row bằng full key
+## 12. Integration Test Template: Finding One Exact Row by Full Key
 
-Giả sử repository đã được Spring Boot inject, schema đã tạo và một fixture có khóa chính xác:
+Assuming the repository is Spring-injected, the schema exists, and a fixture has exact keys:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -523,10 +523,10 @@ class DeviceEventRepositoryIT {
         assertThat(exact.orElseThrow().getEventType())
             .isEqualTo("TEMPERATURE");
 
-        // Đường tìm theo ID kế thừa phải nhìn thấy cùng row.
+        // Inherited findById path must see the same row.
         assertThat(repository.findById(key)).isPresent();
 
-        // Chỉ eventId đổi là một full key khác, không tồn tại.
+        // Changing only eventId yields a different full key that does not exist.
         var absent = repository.findExact(
             tenant, device, key.getEventDay(),
             key.getEventTime(), UUID.randomUUID());
@@ -536,18 +536,18 @@ class DeviceEventRepositoryIT {
 }
 ~~~
 
-Test này cần một row có dữ liệu thật. Nếu chỉ mock `findExact(...)`, ta không chứng minh được:
+This test requires a real persisted row. Mocking `findExact(...)` would fail to verify:
 
-- `?0…?4` có bind đúng thứ tự không.
-- Tên cột trong `@Query` có khớp migration không.
-- `timestamp` và `date` có chuyển đổi được không.
-- Cassandra thực sự chấp nhận CQL với composite key hay không.
+- Whether `?0…?4` bind in the right order.
+- Whether column names in `@Query` match migrations.
+- Whether `timestamp` and `date` convert cleanly.
+- Whether Cassandra accepts the composite-key CQL.
 
-**Không đồng nhất “test green” với hoàn thành QA:** cần thêm negative cases, nhiều partition và paging để tránh false positive do fixture quá đơn giản.
+**Do not equate "green tests" with complete QA:** add negative cases, multiple partitions, and pagination to prevent false positives from overly simple fixtures.
 
-## 13. Kiểm thử sai một thành phần khóa mà không nhầm với row vắng
+## 13. Testing Single Key-Component Mismatches Without Confusing Them with Empty Partitions
 
-Test nên thay **từng thành phần** của full key trong khi giữ nguyên những thành phần khác:
+Tests should vary **one component at a time** of the full key while holding the rest constant:
 
 ~~~java
 var correct = repository.findExact(
@@ -569,28 +569,28 @@ var wrongEvent = repository.findExact(
     tenant, device, day, timestamp, otherEventId);
 ~~~
 
-Nếu fixture chỉ có row với `correct`, các giá trị còn lại nên là `Optional.empty()`. Nhưng cần thêm fixture của **tenant/device khác** để kiểm tra truy vấn thực sự ràng buộc chúng, thay vì chỉ trả rỗng vì database không có dữ liệu nào khác.
+If the fixture contains only the `correct` row, all other lookups return `Optional.empty()`. However, you must also seed rows for **other tenants/devices** to prove the query actually filters on them—rather than returning empty only because no other rows exist in the database.
 
-Ví dụ: thêm một row cùng timestamp/event ID nhưng thuộc `otherTenant`, rồi khẳng định query của tenant hiện tại vẫn chỉ trả row của tenant đó. Kiểm thử này bắt được lỗi query vô tình thiếu filter tenant khi truy vấn được viết lại trong tương lai.
+For example, seed a row with the same timestamp and event ID under `otherTenant`, then assert the current tenant's query still returns only its own row. That catches queries that accidentally drop a tenant filter during future edits.
 
-Dù test cho `wrongTenant` trả empty, **không nên xem đó là kiểm thử phân quyền đầy đủ**. Quyền tenant còn phải được kiểm tra ở service/controller hoặc cơ chế cô lập dữ liệu mà sản phẩm áp dụng. Repository không tự xác thực quyền người dùng HTTP chỉ vì có cột `tenant_id`.
+Even when `wrongTenant` returns empty, **never treat that as complete authorization testing**. Tenant permissions must still be enforced in the service/controller or product data-isolation layer. A repository does not authenticate HTTP users just because `tenant_id` is a column.
 
-## 14. Dữ liệu thiếu: row tồn tại nhưng payload null
+## 14. Missing Column Data: Row Exists, Payload Is Null
 
-Khởi tạo một row có `event_type` nhưng `payload` bị bỏ trống/null theo hợp đồng ghi:
+Seed a row with `event_type` populated and `payload` left empty/null per write contract:
 
 ~~~java
 DeviceEvent event = new DeviceEvent(
     key,
     "BATTERY_LOW",
-    null, // payload không bắt buộc
+    null, // payload is optional
     Instant.parse("2026-11-25T10:15:00Z")
 );
 
 repository.save(event);
 ~~~
 
-Sau đó kiểm tra:
+Then assert:
 
 ~~~java
 var result = repository.findExact(
@@ -607,18 +607,18 @@ assertThat(result.orElseThrow().getEventType())
 assertThat(result.orElseThrow().getPayload()).isNull();
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `Optional` có giá trị vì **row có full primary key đang tồn tại** và có regular column `event_type`.
-- `payload == null` chỉ cho biết cột ấy không có giá trị hiển thị tại thời điểm đọc.
-- Nếu API yêu cầu `payload` bắt buộc, đây là lỗi **validation/domain** cần phát hiện ở đường ghi, không nên đổi thành “event không tồn tại”.
-- Tùy chiến lược ghi và phiên bản mapping, `null` có thể tương ứng một cột chưa từng ghi hoặc mutation xóa/tombstone; test không nên tự suy ra lịch sử từ kết quả null.
+- `Optional` is present because **the row with that full primary key exists** and holds regular column `event_type`.
+- `payload == null` simply indicates that column has no readable value at read time.
+- If the API considers `payload` mandatory, that is a **validation/domain** issue to catch on the write path—not "event not found."
+- Depending on write strategy and mapping version, `null` can reflect an unwritten column or a deleted/tombstoned cell; tests should not infer mutation history from `null` alone.
 
-Khi test `@Query` chỉ chọn projection một số cột, phải kiểm tra các field **được chọn** và hiểu rằng những cột không SELECT sẽ không có dữ liệu để mapper điền. Nếu cần full entity, sử dụng `SELECT *` trong test/hành vi tương ứng; trong production nên cân nhắc projection DTO để giảm payload khi row có nhiều trường lớn.
+When testing `@Query` methods that project only a subset of columns, assert the **selected** fields and remember unselected columns remain unpopulated by the mapper. Use `SELECT *` in tests/code needing full entities; in production, consider DTO projections to reduce payload when rows have large fields.
 
-## 15. Tập kết quả rỗng cho một partition hoàn toàn mới
+## 15. Empty Result Sets for a Brand-New Partition
 
-Để kiểm thử query timeline không có dữ liệu, chọn một tenant/device/day chưa từng insert. Không sử dụng `eventTime=null` hoặc một key thiếu thành phần để mô phỏng partition trống.
+To test timeline queries with no data, choose a tenant/device/day that has never been written. Never pass `eventTime=null` or an incomplete key to simulate an empty partition.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -638,7 +638,7 @@ assertThat(slice.hasContent()).isFalse();
 assertThat(slice.hasNext()).isFalse();
 ~~~
 
-Với `List<DeviceEvent>` của `findInWindow`, khi không có row khớp:
+For `List<DeviceEvent>` from `findInWindow` when no rows match:
 
 ~~~java
 var rows = repository.findInWindow(
@@ -649,14 +649,14 @@ var rows = repository.findInWindow(
 assertThat(rows).isEmpty();
 ~~~
 
-Không nên khẳng định `slice == null` hoặc `rows == null`: với những kiểu trả về collection/Slice thông thường, hợp đồng mong đợi là **đối tượng kết quả hợp lệ chứa 0 phần tử**, không phải một exception.
+Never assert `slice == null` or `rows == null`: for standard collection/`Slice` return types, the contract is a **valid empty result object**, never `null` or an exception.
 
-### Phân biệt với lỗi kết nối
+### Distinguish from Connectivity Errors
 
-Nếu Cassandra không khả dụng, query có thể ném exception. Đừng viết:
+If Cassandra is unreachable, queries throw exceptions. Never write:
 
 ~~~java
-// SAI: biến sự cố hạ tầng thành dữ liệu rỗng.
+// WRONG: turns infrastructure failures into empty data.
 try {
     return repository.findDay(tenant, device, day, pageable);
 } catch (Exception ex) {
@@ -664,31 +664,31 @@ try {
 }
 ~~~
 
-Ứng dụng cần xử lý timeout/unavailable theo chính sách lỗi/retry của API, báo đúng trạng thái giám sát và không làm người dùng tin rằng “ngày đó không có sự kiện”.
+The application must handle timeouts and unavailable clusters via its API error/retry policies, report monitoring alerts accurately, and never mislead users into believing "no events occurred that day."
 
-## 16. Test khoảng thời gian: inclusive và exclusive
+## 16. Testing Time Windows: Inclusive vs. Exclusive Bounds
 
-Trong `findInWindow`, điều kiện:
+In `findInWindow`, the predicates:
 
 ~~~sql
 AND event_time >= ?
 AND event_time < ?
 ~~~
 
-diễn tả **[fromInclusive, toExclusive)**. Cách này hữu ích vì các bucket thời gian liền kề có thể ghép lại mà không đếm một event ở ranh giới hai lần.
+express **`[fromInclusive, toExclusive)`**. This half-open convention is valuable because adjacent time buckets stitch together cleanly without double-counting boundary events.
 
-Ví dụ:
+Example:
 
 ~~~text
 Range A: [09:00:00.000, 10:00:00.000)
 Range B: [10:00:00.000, 11:00:00.000)
 ~~~
 
-Tạo ba event:
+Create three events:
 
-- E1 ở `09:00:00.000Z`.
-- E2 ở `09:59:59.999Z`.
-- E3 ở `10:00:00.000Z`.
+- E1 at `09:00:00.000Z`.
+- E2 at `09:59:59.999Z`.
+- E3 at `10:00:00.000Z`.
 
 Test:
 
@@ -703,15 +703,15 @@ assertThat(rows).extracting(
 ).containsExactlyInAnyOrder(e1Id, e2Id);
 ~~~
 
-E3 **không thuộc** khoảng giờ đầu. Test còn nên có dữ liệu ở `08:59:59.999Z` để chứng minh điều kiện `>=` không lấy thêm row trước phạm vi.
+E3 **does not belong** to the first hour. Also seed an event at `08:59:59.999Z` to prove `>=` does not pull in rows before the start bound.
 
-Nếu `from >= to`, service nên từ chối request hoặc trả rỗng theo contract đã chốt; không để client nhập mốc giờ tùy ý rồi hiểu nhầm kết quả.
+If `from >= to`, the service should reject the request or return empty according to its documented contract rather than letting callers pass arbitrary bounds and misread results.
 
-## 17. Test ngày UTC ở ranh giới nửa đêm
+## 17. Testing UTC Days at Midnight Boundaries
 
-Một event ở `2026-11-25T23:59:59.999Z` thuộc bucket `2026-11-25`, còn `2026-11-26T00:00:00.000Z` thuộc bucket `2026-11-26`.
+An event at `2026-11-25T23:59:59.999Z` belongs to bucket `2026-11-25`, while `2026-11-26T00:00:00.000Z` belongs to bucket `2026-11-26`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant beforeMidnight =
@@ -730,11 +730,11 @@ assertThat(keyB.getEventDay())
     .isEqualTo(LocalDate.of(2026, 11, 26));
 ~~~
 
-Sau khi insert cả hai row, query `findDay(..., 2026-11-25)` phải trả sự kiện A mà **không** trả B; query ngày 26 trả B.
+After inserting both rows, `findDay(..., 2026-11-25)` must return event A and **not** B; querying day 26 returns B.
 
-Không dùng múi giờ máy chạy test làm nguồn sự thật. Dùng `ZoneOffset.UTC` và `Instant.parse(...)` có hậu tố `Z` để kết quả ổn định trên máy developer, CI và container.
+Never rely on the test runner's system time zone as a source of truth. Always use `ZoneOffset.UTC` and `Instant.parse(...)` with `Z` so results stay deterministic across laptops, CI runners, and containers.
 
-### Thử timestamp chứa nanosecond
+### Testing Timestamps with Nanoseconds
 
 ~~~java
 Instant raw =
@@ -747,20 +747,20 @@ assertThat(key.getEventTime())
     .isEqualTo(Instant.parse("2026-11-25T09:30:00.123Z"));
 ~~~
 
-Test này giúp giữ cùng chính sách canonicalization cho writer và reader, giảm những trường hợp `Optional.empty()` do cách dựng khóa không nhất quán.
+This test keeps writers and readers on the same canonicalization policy, eliminating `Optional.empty()` bugs from inconsistent key truncation.
 
-## 18. Test nhiều row cùng timestamp và thứ tự clustering
+## 18. Testing Equal Timestamps and Clustering Order
 
-Nếu `event_time` có độ chính xác millisecond, hai event có thể cùng thời điểm. `event_id` là clustering tie-breaker để chúng có hai full key khác nhau.
+At millisecond precision, two events can share the exact same `event_time`. `event_id` acts as the clustering tie-breaker giving them distinct full keys.
 
-Cần test:
+Test:
 
-1. Ghi E1 và E2 với **cùng** `tenant, device, day, event_time` nhưng `event_id` khác.
-2. `findExact(... E1)` và `findExact(... E2)` đều có kết quả riêng.
-3. `findDay(...)` không làm mất một trong hai row.
-4. Các row được đọc theo `event_time DESC`; khi time bằng nhau, test thứ tự `event_id ASC` đúng với DDL.
+1. Write E1 and E2 with the **same** `tenant, device, day, event_time` and different `event_id`s.
+2. Both `findExact(... E1)` and `findExact(... E2)` return their respective rows.
+3. `findDay(...)` does not drop either row.
+4. Rows return ordered by `event_time DESC`; for identical timestamps, verify `event_id ASC` matches the DDL.
 
-Ví dụ chọn ID có thứ tự dễ quan sát:
+Example choosing deterministic, easily inspectable IDs:
 
 ~~~java
 UUID firstId = UUID.fromString(
@@ -770,25 +770,25 @@ UUID secondId = UUID.fromString(
 
 Instant time = Instant.parse("2026-11-25T09:30:00Z");
 
-// Insert hai DeviceEvent cùng time, khác event_id.
+// Insert two DeviceEvents with the same time and different event_id.
 
 var page = repository.findDay(
     tenant, device, LocalDate.of(2026, 11, 25),
     CassandraPageRequest.first(50));
 
-// Nếu chỉ có hai fixture này trong partition và DDL như ví dụ:
+// If only these two fixtures exist in the partition with the example DDL:
 assertThat(page.getContent())
     .extracting(e -> e.getKey().getEventId())
     .containsExactly(firstId, secondId);
 ~~~
 
-Nếu partition còn các fixture khác, đừng dùng `containsExactly` như ví dụ hai row cô lập. Cần khởi tạo partition riêng cho test hoặc lọc đối tượng so sánh có kiểm soát.
+If other fixtures exist in the same partition, do not use `containsExactly` as in this two-row isolated snippet. Either isolate a dedicated partition per test or filter assertions cleanly.
 
-**Không giả định ORDER BY toàn cục giữa nhiều partition.** Các test chỉ nên khẳng định thứ tự clustering trong một partition, hoặc kiểm tra riêng thuật toán merge của ứng dụng khi đọc nhiều ngày.
+**Never assume global `ORDER BY` across multiple partitions.** Tests should assert clustering order strictly within one partition, or separately test the application's merge logic when reading across multiple days.
 
-## 19. Test Slice nhiều trang và trang rỗng ở cuối
+## 19. Testing Multi-Page `Slice` Reads and Final Empty/Terminal Page
 
-Muốn test paging thật, cần seed **nhiều row hơn page size**, ví dụ 5 event cùng một partition và `CassandraPageRequest.first(2)`.
+To test real pagination, seed **more rows than the page size**—for example, 5 events in one partition with `CassandraPageRequest.first(2)`.
 
 ~~~java
 import java.util.ArrayList;
@@ -816,51 +816,51 @@ while (true) {
 assertThat(collected).hasSize(5);
 ~~~
 
-Ngoài số lượng, test phải khẳng định:
+Beyond total count, verify:
 
-- Không có `eventId` bị lặp qua hai trang.
-- Không thiếu event thuộc partition được seed.
-- Thứ tự toàn chuỗi phù hợp `event_time DESC, event_id ASC`.
-- Cursor/trang tiếp **không dùng lại** với tenant/device/day khác.
-- Nếu partition trống, trang đầu có `getContent().isEmpty()` và `hasNext() == false`.
-- Khi request tới cuối, vòng lặp dừng; không tiếp tục gọi `nextPageable()` tùy tiện khi `hasNext()` là false.
+- No `eventId` is duplicated across pages.
+- No seeded event in the partition is missing.
+- Overall sequence follows `event_time DESC, event_id ASC`.
+- A cursor/`nextPageable()` is **never reused** for another tenant/device/day.
+- When the partition is empty, the first page has `getContent().isEmpty()` and `hasNext() == false`.
+- Once the last page is reached, the loop stops; never call `nextPageable()` when `hasNext()` is false.
 
-Cassandra paging state không phải SQL offset; không nên test bằng “`page=1000`” rồi mong nhảy tới row thứ 50.000. Nếu API cần cursor giữa hai HTTP request, phải ký/xác thực token và gắn nó với filter, quyền tenant, bucket và page size.
+Cassandra paging state is not a SQL offset; do not write tests expecting "`page=1000`" to jump directly to row 50,000. If an API exposes cursors across HTTP requests, sign/validate the token and bind it to the filters, tenant permissions, bucket, and page size.
 
-### Một lưu ý về dữ liệu đang thay đổi
+### A Note on Mutating Data During Paging
 
-Khi một event mới được ghi trong lúc người dùng đang duyệt các trang cũ, Cassandra không tự tạo snapshot transaction bất biến cho toàn bộ quá trình paging. Test ổn định thứ tự phải dùng fixture **không có concurrent writes**. Sau đó mới thêm test riêng cho yêu cầu nghiệp vụ khi dữ liệu thay đổi trong lúc phân trang.
+If a new event is written while a user paginates through older pages, Cassandra does not automatically maintain an immutable snapshot across the entire pagination session. Ordering stability tests should use fixtures **without concurrent writes**, accompanied by separate tests specifying business expectations when live data mutates mid-pagination.
 
-## 20. Thiếu khóa không phải là một kết quả rỗng
+## 20. An Incomplete Key Is Not an Empty Result
 
-Câu sau không cung cấp đủ composite partition key của bảng:
+The following query fails to supply the table's complete composite partition key:
 
 ~~~sql
--- Không đúng access pattern của bảng:
+-- Does not match the table's access pattern:
 SELECT *
 FROM telemetry.events_by_device_day
 WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND device_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-`event_day` là thành phần thứ ba của partition key. Không có bucket ngày, Cassandra không thể định tuyến một partition duy nhất theo cách thiết kế.
+`event_day` is the third component of the partition key. Without the daily bucket, Cassandra cannot route to a single partition as modeled.
 
-Tương tự, query chỉ theo `event_id` không định vị được row:
+Likewise, querying by `event_id` alone cannot locate a row:
 
 ~~~sql
--- event_id là clustering column thứ hai, không phải partition key.
+-- event_id is the second clustering column, not a partition key.
 SELECT *
 FROM telemetry.events_by_device_day
 WHERE event_id = 33333333-3333-4333-8333-333333333333;
 ~~~
 
-**Không thêm `ALLOW FILTERING` vào test hoặc production chỉ để biến query sai thành “chạy được”.** Điều đó có thể làm server phải lọc nhiều partition và khiến chi phí tăng theo dữ liệu.
+**Never add `ALLOW FILTERING` in tests or production just to make a broken query "run."** That forces the server to filter across partitions, scaling cost with total data size.
 
-Nếu cần tìm event bằng `eventId` độc lập, thiết kế một bảng tra vị trí theo `event_id` hoặc thay API để client cung cấp đủ khóa. Test phải kiểm tra tính đồng bộ giữa bảng lookup và bảng nguồn nếu chọn giải pháp hai bảng.
+If you need to look up an event by `eventId` alone, build a dedicated lookup table keyed by `event_id` or change the API contract so clients supply the full key. If adopting two tables, write tests verifying synchronization between the lookup table and the source table.
 
-### Negative test với Java driver
+### Negative Test with the Java Driver
 
-Có thể dùng `CqlSession` trực tiếp trong integration test để xác nhận một câu CQL thiếu partition key bị Cassandra từ chối, và giữ tình huống này **ngoài repository production**:
+You can use `CqlSession` directly in an integration test to confirm Cassandra rejects a query missing part of the partition key, keeping that query **out of production repositories**:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -875,11 +875,11 @@ assertThatThrownBy(() -> session.execute(
 )).isInstanceOf(InvalidQueryException.class);
 ~~~
 
-Loại exception và thông điệp có thể khác theo phiên bản Cassandra/driver và cách Spring dịch lỗi; nếu gọi qua repository/template, có thể nhận `DataAccessException` của Spring. Test nên tập trung vào **việc truy vấn sai không được chấp nhận**, thay vì so khớp nguyên văn thông báo lỗi server.
+Exception classes and messages can vary by Cassandra/driver version and Spring's exception translation (calling through a repository/template may throw Spring's `DataAccessException`). Focus tests on proving **the invalid query is rejected**, rather than matching exact server error text.
 
-## 21. Đừng biến timeout thành Optional.empty()
+## 21. Never Turn a Timeout into `Optional.empty()`
 
-Một lớp service có thể có logic:
+A service method might look like:
 
 ~~~java
 public Optional<DeviceEvent> findDetail(
@@ -895,12 +895,12 @@ public Optional<DeviceEvent> findDetail(
 }
 ~~~
 
-Tầng service nên validate input trước khi gọi repository và chỉ chuyển `Optional.empty()` thành “không tìm thấy” theo API contract. Nếu có exception do Cassandra timeout, unavailable, schema mismatch hoặc mapping, hãy xử lý theo chính sách hạ tầng: log có ngữ cảnh, metrics, retry có kiểm soát và phản hồi lỗi phù hợp.
+Validate inputs in the service before invoking the repository, and translate only `Optional.empty()` into "not found" per API contract. Exceptions from Cassandra timeouts, unavailability, schema mismatches, or mapping errors must follow infrastructure error policies: contextual logging, metrics, controlled retries, and proper error responses.
 
-**Tuyệt đối tránh:**
+**Strictly avoid:**
 
 ~~~java
-// Anti-pattern: che lỗi DB thành "không tìm thấy".
+// Anti-pattern: masks DB errors as "not found".
 try {
     return repository.findExact(tenant, device, day, time, event);
 } catch (RuntimeException ex) {
@@ -908,93 +908,93 @@ try {
 }
 ~~~
 
-Một API có thể cần phân biệt HTTP 404 khi dữ liệu không tồn tại với HTTP 503/5xx khi backend không sẵn sàng. Che lỗi sẽ làm monitoring không nhìn thấy sự cố và có thể khiến người dùng đưa ra quyết định dựa trên thông tin sai.
+An API must distinguish HTTP 404 (record does not exist) from HTTP 503/5xx (backend unavailable). Swallowing errors blinds monitoring and causes users to act on false "missing data" claims.
 
-## 22. Consistency ảnh hưởng cách diễn giải test “không tìm thấy”
+## 22. Consistency Affects How "Not Found" Tests Are Interpreted
 
-Cassandra là cơ sở dữ liệu phân tán với nhiều replica. Trong cluster RF=3 ở một datacenter, một lần ghi với `LOCAL_QUORUM` cần đa số replica local xác nhận. Đọc `LOCAL_ONE` yêu cầu một replica local, nên trong một số trường hợp có thể trả dữ liệu cũ hoặc chưa thấy mutation mới nhất.
+Cassandra is a distributed database with multiple replicas. In an RF=3 cluster within one datacenter, a `LOCAL_QUORUM` write waits for a local majority of replicas. A `LOCAL_ONE` read contacts a single local replica, so in certain situations it may return stale data or miss the latest mutation.
 
-Các tình huống cần phân biệt:
+Distinguish these cases:
 
-- **Row chưa từng được ghi:** query hợp lệ trả rỗng.
-- **Row vừa được ghi nhưng một replica còn chậm:** kết quả đọc tùy consistency và trạng thái replica.
-- **Row bị xóa/hết TTL:** query có thể không thấy row.
-- **Bảng projection chưa được cập nhật:** read trên bảng projection thiếu dữ liệu dù bảng nguồn đã có.
-- **Đọc sai tenant/day/time:** query hợp lệ về cú pháp nhưng nhắm partition/row khác.
+- **Row never written:** valid query returns empty.
+- **Row just written, one replica lagging:** read outcome depends on consistency level and replica state.
+- **Row deleted or TTL-expired:** query may no longer see the row.
+- **Projection table not updated yet:** projection query returns empty even though the source table has the row.
+- **Wrong tenant/day/time queried:** query is syntactically valid but targets a different partition or row.
 
-Với test chức năng mapping, chạy trên cluster test ổn định, chờ write xác nhận rồi kiểm tra read theo consistency đã chốt. Đừng viết unit test kết luận “`LOCAL_ONE` luôn trả dữ liệu cũ” hoặc “`LOCAL_QUORUM` bảo đảm mọi thao tác nhiều bảng nhất quán” — cả hai đều không chính xác.
+For mapping and query-correctness tests, run against a stable test cluster, await write acknowledgment, and read at the configured consistency level. Never write tests claiming "`LOCAL_ONE` always returns stale data" or "`LOCAL_QUORUM` makes multi-table operations atomic"—both claims are false.
 
-Khi test fail không ổn định do timing, trước hết xác định nguyên nhân: chưa đợi container/schema, timestamp precision, eventual consistency, pipeline lag hay thực sự sai query. Không dùng `Thread.sleep(...)` tùy ý để che lỗi mô hình hoặc cấu hình.
+When tests flake due to timing, first pinpoint the root cause: container/schema not ready, timestamp precision, eventual consistency, pipeline lag, or an actually broken query. Never hide model or configuration bugs behind arbitrary `Thread.sleep(...)` calls.
 
-## 23. Kiểm thử @Query không được bỏ qua tenant isolation
+## 23. Testing `@Query` Must Not Skip Tenant Isolation
 
-Bảng ví dụ đưa `tenant_id` vào partition key, nhưng **đó chưa phải toàn bộ kiểm soát truy cập**. Service phải kiểm tra người dùng có quyền với tenant và device được yêu cầu.
+The example table puts `tenant_id` in the partition key, yet **that alone is not full access control**. The service must verify that the caller is authorized for the requested tenant and device.
 
-Test bảo vệ tối thiểu:
+Minimum protective tests:
 
 1. Seed tenant T1, device D1, event E1.
-2. Seed tenant T2, device D1 (cùng UUID thiết bị nếu domain cho phép), event E2.
-3. Gọi repository với T1; kết quả chỉ gồm event thuộc T1.
-4. Gọi API với credential không được quyền T2; hệ thống phải từ chối hoặc không tiết lộ dữ liệu theo chính sách bảo mật.
-5. Không cho phép request tự bỏ `tenantId` khỏi `@Query` hoặc truyền tenant khác qua một route phụ.
+2. Seed tenant T2, device D1 (same device UUID if the domain allows it), event E2.
+3. Query repository for T1; verify results contain only T1's event.
+4. Call the API with credentials lacking access to T2; verify the system denies access or reveals nothing per security policy.
+5. Never allow requests to strip `tenantId` from `@Query` or pass another tenant via a side route.
 
-Trong test repository, tập trung vào ranh giới **query filter**. Trong test API/security, tập trung vào **authorization**. Hai loại test bổ sung cho nhau; không thay thế lẫn nhau.
+Repository tests focus on **query filter boundaries**; API/security tests focus on **authorization**. The two test layers complement each other and never replace one another.
 
-Nếu cần kiểm tra “không có dữ liệu” nhưng thực chất do caller không có quyền, response HTTP phải theo chính sách bảo mật đã chốt, không để client suy đoán tồn tại dữ liệu tenant khác.
+When returning "not found" instead of revealing unauthorized access, ensure HTTP responses follow your security policy without letting callers probe whether another tenant's data exists.
 
-## 24. Truy vấn sai @Query có thể fail lúc nào?
+## 24. When Can a Broken `@Query` Fail?
 
-Một lỗi thường gặp là tin rằng ứng dụng khởi động được thì mọi method `@Query` đều đã hợp lệ. Tùy phiên bản Spring Data Cassandra, driver, quá trình khởi tạo repository và CQL cụ thể, một số sai sót có thể lộ ra khi **phương thức thực sự được gọi**:
+A common mistake is believing that if the application boots, every `@Query` method is valid. Depending on Spring Data Cassandra version, driver behavior, repository initialization, and the CQL text, some errors only surface when **the method is actually invoked**:
 
-- Tên bảng/cột sai hoặc migration chưa chạy.
-- Số lượng/kiểu bind values không phù hợp placeholder.
-- Cột trong `WHERE` không theo partition/clustering key.
-- Giá trị khóa bắt buộc null hoặc sai `date`/`timestamp`.
-- Projection và entity mapping không khớp loại dữ liệu.
-- Query bị Cassandra từ chối do filtering không phù hợp.
+- Wrong table/column name or unrun migrations.
+- Bind argument count or types incompatible with placeholders.
+- `WHERE` columns violating partition/clustering key rules.
+- Null required key values or malformed `date`/`timestamp` conversions.
+- Projection/entity mapping type mismatches.
+- Query rejected by Cassandra due to invalid filtering.
 
-Do đó, integration test nên **gọi từng phương thức query quan trọng ít nhất một lần** trên Cassandra thật, với fixture có row. Chỉ khởi động Spring context hoặc dùng mock DAO không đủ để bảo đảm câu CQL được server chấp nhận.
+Therefore, integration tests should **invoke every critical query method at least once** against real Cassandra with populated fixtures. Booting the Spring context or running mock DAO tests alone cannot prove the server accepts the CQL.
 
-Khi code có nhiều `@Query`, có thể lập test contract theo bảng:
+When a codebase has multiple `@Query` methods, track test coverage with a contract table:
 
-| Method | Có dữ liệu | Không dữ liệu | Sai khóa | Phân trang |
+| Method | Data Present | Data Absent | Invalid Keys | Paging |
 | --- | --- | --- | --- | --- |
-| `findExact` | 1 row đúng | `Optional.empty()` | Test đổi từng thành phần | Không áp dụng |
-| `findDay` | Đúng partition và thứ tự | Empty `Slice` | Thiếu tenant/day không được phép | Trang đầu/giữa/cuối |
-| `findInWindow` | Đúng dải và giới hạn | Empty `List` | Không được bỏ partition key | `LIMIT 100` hoặc nâng cấp `Slice` |
+| `findExact` | Exact 1 row | `Optional.empty()` | Vary each key part | N/A |
+| `findDay` | Right partition & order | Empty `Slice` | Missing tenant/day rejected | First/middle/last pages |
+| `findInWindow` | Right interval & limit | Empty `List` | Partition key required | `LIMIT 100` or upgrade to `Slice` |
 
-## 25. Kiểm thử trên dữ liệu phân bố thực tế
+## 25. Testing on Realistic Data Distributions
 
-Một test 3–5 row là cần thiết để chứng minh hành vi, nhưng chưa đủ để kết luận query phù hợp production. Sau unit/integration tests nên có kiểm thử workload riêng:
+A 3–5 row test proves functional behavior, not production readiness. Follow unit/integration tests with workload-focused checks:
 
-- Nhiều row cùng millisecond nhưng khác event ID.
-- Một thiết bị ít sự kiện và một thiết bị rất nhiều sự kiện.
-- Partition ngày UTC rỗng, rất nhỏ và rất lớn.
-- Dữ liệu ở ranh giới nửa đêm, TTL/hết hạn và event đến muộn.
-- Các tenant/device có UUID giống nhau trong các chiều khác để bắt lỗi filter.
-- Truy vấn read với `LIMIT`/paging ở mức tải đại diện.
-- Độ trễ p95/p99, timeout, retry và số partition chạm.
+- Multiple rows in the same millisecond with different event IDs.
+- One quiet device alongside one high-volume device.
+- Empty, tiny, and huge UTC daily partitions.
+- Midnight-boundary events, TTL/expirations, and late-arriving events.
+- Tenants/devices sharing identical UUIDs in other dimensions to catch missing filter predicates.
+- Read queries with `LIMIT`/paging under representative traffic.
+- p95/p99 latency, timeouts, retries, and partitions touched.
 
-**Không sử dụng `findAll()` hoặc query bỏ partition key để kiểm chứng “bảng có dữ liệu”** trên môi trường lớn. Với fixture test cô lập, có thể tìm row bằng full key hoặc query một partition đã biết để xác nhận setup.
+**Never use `findAll()` or partition-less queries to check "whether the table has data"** in large environments. On isolated test fixtures, look up rows by full key or query a known test partition to verify setup.
 
-## 26. Debug khi @Query trả rỗng bất thường
+## 26. Debugging When `@Query` Unexpectedly Returns Empty
 
-Khi API “mất dữ liệu”, làm theo trình tự thay vì vội thêm `ALLOW FILTERING`:
+When an API appears to "lose data," work through these steps systematically instead of adding `ALLOW FILTERING`:
 
-1. **In/ghi nhận query ID** và xác định method `@Query` đang chạy.
-2. **Đối chiếu full primary key** mong đợi với các tham số đã bind: tenant, device, ngày UTC, event time, event ID.
-3. **Kiểm tra timestamp precision**: cả writer và reader có dùng millisecond hay không.
-4. **Kiểm tra schema thật** bằng `DESCRIBE TABLE` trong `cqlsh` hoặc `system_schema`/driver metadata.
-5. **Đọc thử đúng full key** trên test/staging để phân biệt row vắng với query method sai.
-6. **Đối chiếu consistency và trạng thái ghi**: write đã nhận xác nhận chưa, replica có đang chậm không.
-7. **Kiểm tra TTL, delete và projection lag** nếu dữ liệu có lifecycle.
-8. **Kiểm tra paging state** nếu chỉ trang sau bị thiếu/trùng.
-9. **So sánh fixture tenant/device/day** để bắt lỗi thiếu điều kiện WHERE.
-10. **Phân loại exception**: server từ chối query, timeout và empty result là những trạng thái khác nhau.
+1. **Log/identify the query ID** and exact `@Query` method executing.
+2. **Compare the expected full primary key** against bound arguments: tenant, device, UTC day, event time, event ID.
+3. **Check timestamp precision**: confirm both writer and reader truncate to milliseconds.
+4. **Inspect the actual schema** with `DESCRIBE TABLE` in `cqlsh` or `system_schema`/driver metadata.
+5. **Query directly by full key** in test/staging to separate missing rows from buggy repository methods.
+6. **Check consistency and write status**: was the write acknowledged, and are replicas lagging?
+7. **Check TTL, deletes, and projection lag** if records have lifecycles.
+8. **Inspect paging state** if only later pages drop or duplicate rows.
+9. **Compare tenant/device/day fixtures** to spot missing `WHERE` conditions.
+10. **Classify exceptions**: server query rejections, timeouts, and genuine empty results are separate states.
 
-Khi log, chỉ ghi định danh/tracing cần thiết và thông tin thời gian được phép; không log payload nhạy cảm, mật khẩu, secret hay thông tin người dùng không cần thiết.
+When logging, record only necessary identifiers/tracing metadata and permitted timestamps; never log sensitive payloads, passwords, secrets, or unnecessary user details.
 
-Một ví dụ sai rất dễ bỏ qua:
+An easy-to-miss bug:
 
 ~~~text
 Writer:
@@ -1003,104 +1003,104 @@ Writer:
 
 Reader:
   event_time = 2026-11-25T23:45:00Z
-  event_day  = 2026-11-26 theo múi giờ địa phương
+  event_day  = 2026-11-26 in local time zone
 
 Result:
-  Optional.empty() — query có cú pháp đúng,
-  nhưng đang nhìn partition ngày khác.
+  Optional.empty() — syntactically valid query,
+  but looking at a different daily partition.
 ~~~
 
-## 27. Anti-pattern và phương án sửa
+## 27. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao sai | Cách làm phù hợp |
+| Anti-Pattern | Why It Is Wrong | Recommended Fix |
 | --- | --- | --- |
-| `findExact` chỉ bind `eventId` | Thiếu partition key và clustering prefix | Truyền full key hoặc tạo bảng lookup theo ID |
-| Dùng `findById` với clustering fields null | ID của row không đầy đủ | Tạo query theo partition key cho danh sách |
-| `@Query` thiếu tenant trong `WHERE` | Có nguy cơ đọc nhầm tenant/query không hợp lệ | Bind đầy đủ composite partition key |
-| Test chỉ có 1 row trong 1 partition | Không bắt được lỗi bỏ điều kiện khóa | Fixture đa tenant, đa device, đa ngày |
-| Dùng ngày local thay UTC | Sai bucket tại ranh giới ngày | Canonicalize UTC khi ghi và đọc |
-| Dùng `Instant` nanosecond không chuẩn hóa | Full key so khớp khác dữ liệu lưu | Truncate millisecond theo policy |
-| Catch mọi exception rồi trả empty | Che sự cố DB thành “không có dữ liệu” | Phân loại lỗi hệ thống và empty result |
-| Kiểm tra có payload mới coi event tồn tại | Regular column null không có nghĩa row vắng | Phân biệt entity presence và field presence |
-| `findDay` trả list không giới hạn | Rủi ro heap/latency khi partition lớn | `Slice`, `LIMIT` và paging có kiểm soát |
-| Truy vấn nhiều ngày rồi mong global `ORDER BY` | Ordering chỉ đúng trong partition | Đọc bucket riêng và merge ở ứng dụng |
-| Đếm toàn bảng để test dataset không rỗng | `COUNT(*)` rộng có chi phí lớn | Verify bằng full key hoặc test partition |
-| Thêm `ALLOW FILTERING` để sửa test fail | Che access pattern sai bằng scan | Sửa CQL/schema, không dùng filtering tùy tiện |
+| `findExact` binding only `eventId` | Missing partition key and clustering prefix | Pass full key or build a lookup table by ID |
+| Calling `findById` with null clustering fields | Incomplete row identity | Write a partition-key list query |
+| `@Query` missing tenant in `WHERE` | Risks cross-tenant leaks or invalid queries | Bind complete composite partition key |
+| Test suite with only 1 row in 1 partition | Fails to catch dropped key conditions | Multi-tenant, multi-device, multi-day fixtures |
+| Using local date instead of UTC | Wrong bucket around midnight | Canonicalize to UTC on writes and reads |
+| Passing raw nanosecond `Instant`s | Full key lookup misses stored millisecond timestamp | Truncate to milliseconds per policy |
+| Catching all exceptions and returning empty | Masks DB outages as "no data" | Separate system errors from empty results |
+| Requiring non-null payload for row existence | Regular column null does not mean row absent | Distinguish entity presence from field presence |
+| `findDay` returning an unbounded `List` | Heap/latency spike on large partitions | Use `Slice`, `LIMIT`, and controlled paging |
+| Querying multiple days expecting global `ORDER BY` | Ordering holds only within one partition | Read buckets separately and merge in app |
+| Counting the entire table to verify non-empty test data | Broad `COUNT(*)` is expensive | Verify by full key or known test partition |
+| Adding `ALLOW FILTERING` to make failing tests pass | Hides flawed access patterns behind scans | Fix CQL/schema; avoid arbitrary filtering |
 
-## 28. Bài tập thực hành
+## 28. Hands-on Exercises
 
-### Bài A — Phân loại kết quả rỗng
+### Exercise A — Classifying Empty Results
 
-Với bảng `PRIMARY KEY ((tenant_id, device_id, event_day), event_time, event_id)`, hãy phân loại năm tình huống:
+For `PRIMARY KEY ((tenant_id, device_id, event_day), event_time, event_id)`, classify five scenarios:
 
-1. `findExact` với full key chưa từng ghi.
-2. `findDay` với một partition mới chưa có event.
+1. `findExact` with a full key never written.
+2. `findDay` for a brand-new partition with no events.
 3. Query `WHERE tenant_id=? AND device_id=?`.
-4. Row có `event_type` nhưng `payload=null`.
-5. Cassandra timeout khi chạy `findExact`.
+4. Row has `event_type` with `payload=null`.
+5. Cassandra times out running `findExact`.
 
-**Gợi ý:** tương ứng: `Optional.empty()`; empty `Slice`; query không đủ partition key; entity có mặt nhưng field null; lỗi hệ thống/exception.
+**Hint:** respectively: `Optional.empty()`; empty `Slice`; query missing partition key; entity present with null field; system error/exception.
 
-### Bài B — Test sai thứ tự tham số
+### Exercise B — Testing Swapped Parameter Order
 
-Developer thay `@Query` thành `WHERE tenant_id=?1 AND device_id=?0` nhưng giữ nguyên chữ ký method. Với fixture đa tenant, đa device, test nào sẽ bắt lỗi? Vì sao chỉ có một row trong database dễ khiến lỗi không được phát hiện hoặc không được kiểm thử đủ?
+A developer changes `@Query` to `WHERE tenant_id=?1 AND device_id=?0` while keeping the method signature unchanged. With multi-tenant, multi-device fixtures, which test catches the bug? Why does a single-row database make this bug easy to miss or under-test?
 
-**Gợi ý:** tạo các ID khác nhau, seed các row tại nhiều partition; khẳng định đúng kết quả và tính cách ly. Nên kiểm tra binding/type ngay khi gọi integration test.
+**Hint:** generate distinct IDs and seed rows across multiple partitions; assert exact results and isolation. Verify binding/types directly in integration tests.
 
-### Bài C — Ranh giới UTC
+### Exercise C — UTC Boundary
 
-Viết test hai sự kiện ở `23:59:59.999Z` ngày 25 và `00:00:00.000Z` ngày 26, rồi đọc `findDay` cho từng ngày. Tại sao không dùng `ZoneId.systemDefault()` khi dựng `event_day`?
+Write a test with two events at `23:59:59.999Z` on the 25th and `00:00:00.000Z` on the 26th, then call `findDay` for each day. Why must you never use `ZoneId.systemDefault()` when building `event_day`?
 
-### Bài D — Equal timestamp, different eventId
+### Exercise D — Equal Timestamp, Different `eventId`
 
-Tạo hai event cùng `tenant, device, day, event_time` nhưng `event_id` khác. Kiểm tra cả hai tìm được bằng `findExact`, cùng xuất hiện trong `findDay` và có thứ tự phù hợp `event_id ASC`.
+Create two events with identical `tenant, device, day, event_time` and different `event_id`s. Verify both are retrievable via `findExact`, both appear in `findDay`, and their order matches `event_id ASC`.
 
-### Bài E — Range query
+### Exercise E — Range Query
 
-Bảng có sự kiện lúc `09:00:00.000Z`, `09:59:59.999Z` và `10:00:00.000Z`. Gọi `findInWindow(..., 09:00, 10:00)`; khẳng định chính xác hai event đầu, không lấy event thứ ba.
+Seed events at `09:00:00.000Z`, `09:59:59.999Z`, and `10:00:00.000Z`. Call `findInWindow(..., 09:00, 10:00)` and assert it returns exactly the first two events and excludes the third.
 
-### Bài F — Empty Slice và paging
+### Exercise F — Empty `Slice` and Paging
 
-Seed 5 event cùng một partition, page size 2. Viết vòng lặp `hasNext()/nextPageable()`, kiểm tra tập ID nhận được có đúng 5, không trùng, đúng thứ tự. Sau đó thử partition chưa có row; kỳ vọng gì với `hasContent()` và `hasNext()`?
+Seed 5 events in one partition with page size 2. Write the `hasNext()/nextPageable()` loop and verify all 5 IDs arrive with no duplicates and in the right order. Then query an empty partition; what should `hasContent()` and `hasNext()` return?
 
-### Bài G — Null field so với missing row
+### Exercise G — Null Field vs. Missing Row
 
-Ghi một event có `event_type="BATTERY_LOW"` và `payload=null`. Hãy viết test chứng minh `findExact` có entity nhưng payload null; đổi event ID sang khóa chưa có và chứng minh `Optional.empty()`.
+Write an event with `event_type="BATTERY_LOW"` and `payload=null`. Write a test proving `findExact` returns the entity with null payload; then query an absent event ID and prove it returns `Optional.empty()`.
 
-### Bài H — Thiếu khóa và cách giải quyết nghiệp vụ
+### Exercise H — Missing Keys and Domain Resolution
 
-Product cung cấp chỉ `eventId` nhưng yêu cầu mở chi tiết event. Vì sao không thể dùng `@Query` theo event ID đơn lẻ trên bảng theo device/day? Thiết kế bảng lookup theo event ID và nêu cách kiểm thử dual-write, backfill và retry idempotent.
+Product supplies only `eventId` and asks to open event details. Why can't a `@Query` on the device/day table look up by `eventId` alone? Design a lookup table keyed by `eventId` and outline how to test dual-writes, backfills, and idempotent retries.
 
-### Bài I — Đánh giá độ mới dữ liệu
+### Exercise I — Evaluating Data Freshness
 
-Ghi ở `LOCAL_QUORUM`, đọc ở `LOCAL_ONE`. Test nào nên dùng để xác minh mapping/CQL trên cluster test ổn định? Test nào dành riêng để đánh giá replica chậm, consistency và read-your-writes? Vì sao không được khẳng định `LOCAL_ONE` lúc nào cũng cũ?
+Writes use `LOCAL_QUORUM` and reads use `LOCAL_ONE`. Which tests verify mapping/CQL on a stable test cluster? Which tests specifically evaluate lagging replicas, consistency, and read-your-writes? Why can't you assert that `LOCAL_ONE` is always stale?
 
-**Tiêu chí hoàn thành:** người học tự viết được `@Query` với composite partition key và clustering columns, kiểm tra các trường hợp full key/missing row/null field/empty collection, phân trang bằng `Slice`, nhận diện lỗi thiếu khóa và phân biệt dữ liệu rỗng với exception.
+**Completion Criteria:** You can write `@Query` methods with composite partition keys and clustering columns, test full-key/missing-row/null-field/empty-collection scenarios, paginate with `Slice`, catch missing-key errors, and separate empty results from exceptions.
 
-## 29. Checklist review trước khi merge một @Query
+## 29. Pre-Merge Review Checklist for `@Query`
 
-- [ ] Method `@Query` có xác định đúng table và keyspace?
-- [ ] Query bind **đủ các thành phần partition key** cho access pattern dự kiến?
-- [ ] Nếu tìm một row, có đủ các clustering columns để xác định full primary key?
-- [ ] Chỉ số `?0, ?1, ...` khớp chính xác thứ tự tham số Java?
-- [ ] Kiểu `UUID`/`LocalDate`/`Instant` và migration CQL tương thích?
-- [ ] Bucket ngày dùng UTC và timestamp chuẩn millisecond?
-- [ ] Kiểu trả về `Optional`/`List`/`Slice` khớp số row và cách phân trang?
-- [ ] Test có row tồn tại, full key sai, partition trống và regular column null?
-- [ ] Test có nhiều tenant/device/day, ranh giới UTC và timestamp trùng?
-- [ ] Test trang đầu/giữa/cuối, không lặp/thiếu row khi đọc nhiều trang?
-- [ ] Không nuốt timeout/schema exception thành kết quả rỗng?
-- [ ] Không dùng `ALLOW FILTERING` hoặc `findAll()` để che query thiếu key?
-- [ ] Đã kiểm tra consistency, retention/TTL và khả năng dữ liệu đến muộn?
-- [ ] Đã có integration test trên Cassandra và schema do migration tạo?
-- [ ] Có log/metrics đủ điều tra nhưng không lộ payload hoặc thông tin tenant nhạy cảm?
+- [ ] Does `@Query` specify the right table and keyspace?
+- [ ] Does the query bind **all partition key components** for the intended access pattern?
+- [ ] When fetching one row, are all clustering columns included to form the full primary key?
+- [ ] Do `?0, ?1, ...` indices match the Java parameter order exactly?
+- [ ] Are `UUID`/`LocalDate`/`Instant` types compatible with CQL migrations?
+- [ ] Are daily buckets computed in UTC and timestamps truncated to milliseconds?
+- [ ] Does the return type (`Optional`/`List`/`Slice`) match cardinality and pagination needs?
+- [ ] Do tests cover existing row, wrong full key, empty partition, and null regular column?
+- [ ] Do tests cover multiple tenants/devices/days, UTC boundaries, and colliding timestamps?
+- [ ] Do pagination tests cover first/middle/last pages with no duplicates or missing rows?
+- [ ] Are timeout/schema exceptions propagated properly instead of swallowed into empty results?
+- [ ] Are `ALLOW FILTERING` and `findAll()` avoided as workarounds for missing keys?
+- [ ] Have consistency, retention/TTL, and late-arriving data been reviewed?
+- [ ] Do integration tests run against real Cassandra and migration-created schemas?
+- [ ] Are logs/metrics detailed enough for debugging without exposing payloads or sensitive tenant info?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, bind parameters và các kiểu trả về.
-- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `CassandraRepository`, `findById`, các phương thức CRUD.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@PrimaryKeyClass`, `@PrimaryKeyColumn`, entity mapping và Java types.
-- [Spring Data Cassandra — Paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `Slice`, `CassandraPageRequest` và paging state.
-- [Apache Cassandra — CQL SELECT](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): partition key, clustering conditions, `LIMIT` và `ALLOW FILTERING`.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế theo truy vấn và phân vùng.
-- [Java Driver 4 — Prepared Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/prepared/): bind parameters, kiểu dữ liệu và thực thi CQL.
+- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, bind parameters, and return types.
+- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `CassandraRepository`, `findById`, and CRUD methods.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@PrimaryKeyClass`, `@PrimaryKeyColumn`, entity mapping, and Java types.
+- [Spring Data Cassandra — Paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `Slice`, `CassandraPageRequest`, and paging state.
+- [Apache Cassandra — CQL SELECT](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): partition keys, clustering restrictions, `LIMIT`, and `ALLOW FILTERING`.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven design and partitioning.
+- [Java Driver 4 — Prepared Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/prepared/): bind parameters, data types, and CQL execution.

@@ -1,64 +1,64 @@
-# Không có transaction: transactional event listener có chạy không?
+# No transaction: does a transactional event listener run?
 
-## 1. Bài toán: đã publish nhưng listener không phản ứng
+## 1. The problem: published yet the listener doesn't react
 
-Trong **SPRING_MODULITH_APPLICATION_EVENTS**, các module Spring Modulith dùng application events để giao tiếp mà không phụ thuộc vào implementation của nhau. Chẳng hạn, module `orders` phát `OrderPlaced`, module `notifications` gửi email và module `reporting` cập nhật báo cáo. Các tác vụ phụ thường phải chạy **sau khi dữ liệu nghiệp vụ commit thành công**, tránh gửi email xác nhận cho một đơn hàng đã rollback.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, Spring Modulith modules use application events to communicate without depending on each other's implementations. For example, the `orders` module publishes `OrderPlaced`, the `notifications` module sends an email, and the `reporting` module updates reports. Secondary tasks usually must run **after business data commits successfully**, avoiding sending a confirmation email for a rolled-back order.
 
-Spring cung cấp `@TransactionalEventListener` để gắn thời điểm gọi listener với vòng đời transaction. Tuy nhiên, có một trường hợp dễ gây nhầm lẫn:
+Spring provides `@TransactionalEventListener` to bind listener invocation timing to the transaction lifecycle. However, there is an easy-to-miss pitfall:
 
-**Nếu sự kiện được publish mà không có transaction phù hợp đang hoạt động, `@TransactionalEventListener` mặc định không xử lý sự kiện đó.**
+**If an event is published without an eligible active transaction, `@TransactionalEventListener` does not handle that event by default.**
 
-Ví dụ, method có `@TransactionalEventListener` không được gọi mặc dù `ApplicationEventPublisher.publishEvent(...)` đã chạy không báo lỗi. Người phát nhìn thấy log “published”, còn người nhận không có log, exception hay bản ghi xử lý.
+For example, a method annotated with `@TransactionalEventListener` is never called even though `ApplicationEventPublisher.publishEvent(...)` executed without errors. The publisher logs "published," while the receiver shows no logs, exceptions, or processing records.
 
-Đây không phải chuyện “Spring làm rơi một event ngẫu nhiên”: nếu không có transaction, framework không thể xác định thời điểm `AFTER_COMMIT` hoặc `AFTER_ROLLBACK` của transaction đó. Việc bỏ qua sự kiện là một phần của **semantics mặc định**. Bài học này tập trung vào cách nhận biết, lựa chọn `fallbackExecution`, sửa ranh giới giao dịch và kiểm thử để không gây mất tác dụng phụ nghiệp vụ.
+This is not "Spring randomly dropping an event": without a transaction, the framework cannot determine the `AFTER_COMMIT` or `AFTER_ROLLBACK` timing of that transaction. Skipping the event is part of the **default semantics**. This lesson focuses on how to diagnose it, choose `fallbackExecution`, fix transaction boundaries, and test so business side effects are not lost.
 
-## 2. Vì sao `@TransactionalEventListener` cần transaction?
+## 2. Why does `@TransactionalEventListener` need a transaction?
 
-`@TransactionalEventListener` là biến thể transaction-aware của `@EventListener`. Nó cho phép method được gọi khi transaction đạt một giai đoạn nhất định:
+`@TransactionalEventListener` is a transaction-aware variant of `@EventListener`. It lets a method be invoked when a transaction reaches a specific phase:
 
-| `TransactionPhase` | Ý nghĩa khi transaction hợp lệ tồn tại |
+| `TransactionPhase` | Meaning when a valid transaction exists |
 | --- | --- |
-| `BEFORE_COMMIT` | Gọi trước khi transaction commit; vẫn có khả năng commit thất bại hoặc rollback |
-| `AFTER_COMMIT` | Gọi sau khi transaction commit thành công; **mặc định** khi không khai báo `phase` |
-| `AFTER_ROLLBACK` | Gọi sau khi transaction rollback |
-| `AFTER_COMPLETION` | Gọi sau khi transaction kết thúc, bất kể commit hay rollback |
+| `BEFORE_COMMIT` | Invoked before the transaction commits; commit failure or rollback is still possible |
+| `AFTER_COMMIT` | Invoked after the transaction commits successfully; **default** when `phase` is omitted |
+| `AFTER_ROLLBACK` | Invoked after the transaction rolls back |
+| `AFTER_COMPLETION` | Invoked after the transaction ends, regardless of commit or rollback |
 
-Framework dùng cơ chế synchronization với transaction để đăng ký callback cho listener. Một listener với `phase = AFTER_COMMIT` không đơn giản là “chạy sau dòng `publishEvent(...)`”; nó phải biết **transaction nào commit**.
+The framework uses transaction synchronization to register a callback for the listener. A listener with `phase = AFTER_COMMIT` is not simply "run after the `publishEvent(...)` line"; it must know **which transaction committed**.
 
-Khi không có transaction thích hợp, các pha này **không tồn tại để chờ**. Mặc định listener bỏ qua event, trừ khi người lập trình chủ động bật `fallbackExecution = true`.
+When no suitable transaction exists, those phases **do not exist to wait on**. By default, the listener skips the event unless the developer explicitly enables `fallbackExecution = true`.
 
 ```mermaid
 flowchart TD
-    A["publishEvent(OrderPlaced)"] --> B{"Có transaction phù hợp đang hoạt động?"}
-    B -->|"Có"| C["Đăng ký callback theo phase"]
-    C --> D{"Transaction kết thúc như thế nào?"}
-    D -->|"Commit"| E["AFTER_COMMIT listener chạy"]
-    D -->|"Rollback"| F["AFTER_COMMIT không chạy"]
-    B -->|"Không"| G{"fallbackExecution = true?"}
-    G -->|"Không (mặc định)"| H["Transactional listener bị bỏ qua"]
-    G -->|"Có"| I["Fallback gọi listener không chờ commit"]
+    A["publishEvent(OrderPlaced)"] --> B{"Eligible active transaction exists?"}
+    B -->|"Yes"| C["Register callback for phase"]
+    C --> D{"How does transaction finish?"}
+    D -->|"Commit"| E["AFTER_COMMIT listener runs"]
+    D -->|"Rollback"| F["AFTER_COMMIT does not run"]
+    B -->|"No"| G{"fallbackExecution = true?"}
+    G -->|"No (default)"| H["Transactional listener is skipped"]
+    G -->|"Yes"| I["Fallback invokes listener without waiting for commit"]
 ```
 
-Sơ đồ đang xét **`AFTER_COMMIT`** và cách dùng transaction trên thread thông thường. Với những pha khác, callback tương ứng được kích hoạt theo bảng trên. Fallback không giả lập một lần commit: nó chỉ cho phép xử lý event dù không có transaction.
+The diagram considers **`AFTER_COMMIT`** and standard thread-bound transactions. For other phases, the corresponding callback triggers according to the table above. Fallback does not simulate a commit: it simply permits event handling despite the absence of a transaction.
 
-## 3. So sánh khi publish không có transaction
+## 3. Comparison when publishing without a transaction
 
-Giả sử một event được phát từ method **không có transaction đang hoạt động**, và ứng dụng dùng multicaster mặc định đồng bộ, không có cấu hình bất đồng bộ khác:
+Suppose an event is published from a method **with no active transaction**, and the application uses the default synchronous multicaster with no other async configuration:
 
-| Cách khai báo listener | Phản ứng khi publish ngoài transaction | Điều cần nhớ |
+| Listener declaration | Behavior when published outside a transaction | Key point to remember |
 | --- | --- | --- |
-| `@EventListener` | Chạy ngay theo cơ chế dispatch thông thường | Không đợi commit; có thể xảy ra side effect trước khi giao dịch ở nơi khác hoàn tất |
-| `@TransactionalEventListener` | **Không chạy** | Mặc định `phase = AFTER_COMMIT` và `fallbackExecution = false` |
-| `@TransactionalEventListener(fallbackExecution = true)` | Chạy theo đường fallback | Không có transaction để đợi; có thể chạy tại thời điểm publish |
-| `@Async @EventListener` | Được đưa sang executor theo cấu hình async | Không tự đảm bảo sau commit hay độ bền |
-| `@Async @TransactionalEventListener` | Mặc định vẫn không chạy nếu event không có transaction | `@Async` không tự tạo transaction cho publisher |
-| `@ApplicationModuleListener` | Theo semantics transactional mặc định, không dùng để nhận mọi event ngoài transaction | Không mặc định bật fallback; cần kiểm tra context phát |
+| `@EventListener` | Runs immediately via standard dispatch | Does not wait for commit; side effects can occur before writes elsewhere finish |
+| `@TransactionalEventListener` | **Does not run** | Defaults to `phase = AFTER_COMMIT` and `fallbackExecution = false` |
+| `@TransactionalEventListener(fallbackExecution = true)` | Runs via fallback path | No transaction to wait on; may run at publish time |
+| `@Async @EventListener` | Dispatched to executor per async config | Does not inherently guarantee post-commit or durability |
+| `@Async @TransactionalEventListener` | Still does not run by default without a transaction | `@Async` does not create a transaction for the publisher |
+| `@ApplicationModuleListener` | Follows default transactional semantics; not intended to accept arbitrary non-transactional events | Does not enable fallback by default; check publish context |
 
-Ngay cả khi listener chạy, điều đó không có nghĩa việc gửi email hay cập nhật hệ thống ngoài sẽ thành công. Phát event trong cùng JVM **không mặc nhiên là durable queue hoặc message broker**.
+Even when a listener runs, that does not guarantee sending an email or updating an external system will succeed. Publishing an event within the same JVM **is not inherently a durable queue or message broker**.
 
-## 4. Ví dụ tối thiểu tái hiện hiện tượng
+## 4. Minimal example reproducing the behavior
 
-### 4.1. Event contract thuộc API của module phát
+### 4.1. Event contract belonging to the publishing module's API
 
 ```java
 // com/example/shop/orders/OrderPlaced.java
@@ -81,9 +81,9 @@ public record OrderPlaced(
 }
 ```
 
-`eventId` định danh một sự kiện để đối chiếu và hỗ trợ chống trùng khi retry; `orderId` định danh đơn hàng. Kiểu event nằm trong API công khai của module `orders`, không yêu cầu consumer import entity hay repository nội bộ.
+`eventId` identifies an event for correlation and retry deduplication; `orderId` identifies the order. The event type lives in the `orders` module's public API, without requiring consumers to import internal entities or repositories.
 
-### 4.2. Publisher không có transaction
+### 4.2. Publisher without a transaction
 
 ```java
 // com/example/shop/orders/internal/OrderEventTrigger.java
@@ -106,7 +106,7 @@ class OrderEventTrigger {
         this.clock = clock;
     }
 
-    // Cố ý KHÔNG có @Transactional để minh họa lỗi thiết kế.
+    // Intentionally WITHOUT @Transactional to illustrate a design mistake.
     public void emitWithoutTransaction(UUID orderId) {
         events.publishEvent(new OrderPlaced(
                 UUID.randomUUID(), orderId, Instant.now(clock)));
@@ -114,12 +114,12 @@ class OrderEventTrigger {
 }
 ```
 
-Đoạn ví dụ giả định không có transaction bao ngoài do caller mở; dự án cần cung cấp `Clock` bean. Chỉ nhìn chữ ký method chưa đủ để khẳng định không có transaction: nó có thể được gọi từ một service khác đã mở transaction.
+This snippet assumes no outer transaction opened by the caller; the project must supply a `Clock` bean. Looking at the method signature alone is not enough to prove there is no transaction: it might be called from another service that already opened one.
 
-### 4.3. Hai listener, hai kết quả khác nhau
+### 4.3. Two listeners, two different outcomes
 
 ```java
-// Ví dụ hai bean listener trong cùng Spring application context.
+// Example with two listener beans in the same Spring application context.
 @Component
 class OrdinaryOrderListener {
     @EventListener
@@ -137,13 +137,13 @@ class AfterCommitOrderListener {
 }
 ```
 
-Khi `emitWithoutTransaction(...)` được gọi từ context không có transaction, listener thường có thể in dòng đầu; **listener sau commit không in dòng thứ hai**. `publishEvent(...)` vẫn có thể trả về bình thường. Nếu sau đó method được gọi **từ transaction thật đang hoạt động**, listener sau commit có thể được đăng ký và chỉ chạy khi transaction commit.
+When `emitWithoutTransaction(...)` is called from a non-transactional context, the regular listener prints the first line; **the post-commit listener does not print the second line**. `publishEvent(...)` still returns normally. If the method is later called **from a real active transaction**, the post-commit listener gets registered and runs only when the transaction commits.
 
-> **Chẩn đoán chính:** Đừng kiểm tra duy nhất “có gọi publisher chưa?”. Hãy kiểm tra **transaction thực sự đang tồn tại tại thời điểm gọi `publishEvent`**.
+> **Primary diagnostic:** Do not check solely "was the publisher called?" Check whether **a transaction actually exists at the moment `publishEvent` is invoked**.
 
-## 5. `fallbackExecution = true`: cho phép chạy, không tạo commit
+## 5. `fallbackExecution = true`: allows running, creates no commit
 
-Spring cho phép chọn xử lý cả khi không có transaction:
+Spring allows choosing to handle events even without a transaction:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -171,33 +171,33 @@ class OrderLoggingListener {
 }
 ```
 
-`OrderAuditLogger` là abstraction minh họa do ứng dụng định nghĩa. Hành vi cần phân biệt:
+`OrderAuditLogger` is an illustrative application-defined abstraction. Distinguish these behaviors:
 
-| Bối cảnh lúc publish | Hành vi của listener trên |
+| Context at publish time | Behavior of the listener above |
 | --- | --- |
-| Có transaction, sau đó commit | Đợi pha `AFTER_COMMIT` rồi chạy |
-| Có transaction, sau đó rollback | **Không chạy** vì pha mong đợi là `AFTER_COMMIT` |
-| Không có transaction | Chạy theo đường fallback, **không đợi commit** |
+| Transaction present, then commits | Waits for `AFTER_COMMIT` phase and runs |
+| Transaction present, then rolls back | **Does not run** because expected phase is `AFTER_COMMIT` |
+| No transaction | Runs via fallback path, **without waiting for a commit** |
 
-Nói cách khác, bật fallback khiến **cùng một listener có hai semantics khác nhau tùy cách gọi publisher**. Trường hợp có transaction thì xử lý sau commit; trường hợp không có transaction thì xử lý tại lúc phát (hoặc theo cơ chế async nếu listener được cấu hình bất đồng bộ).
+In other words, enabling fallback gives **the same listener two different semantics depending on how the publisher is called**. With a transaction, it handles post-commit; without a transaction, it executes at publish time (or via async if the listener is configured asynchronously).
 
-### Rủi ro khi lạm dụng fallback
+### Risks of overusing fallback
 
-- Nếu publisher tưởng dữ liệu đã commit nhưng thực tế một service khác mới đang ghi, listener có thể đọc trạng thái chưa sẵn sàng.
-- Nếu event chỉ có ý nghĩa sau khi ghi thành công, fallback làm yếu đi contract “sự kiện tương ứng với nghiệp vụ đã commit”.
-- Đường fallback không tự ghi publication vào registry bền vững, không tự có retry hay transaction cho tác dụng phụ.
-- Một lỗi gọi từ bên ngoài transaction có thể **bị che giấu** thay vì được phát hiện và sửa.
-- Nếu listener truy cập hệ thống ngoài, không có database transaction gốc để liên hệ thành công/thất bại.
+- If the publisher thinks data is committed while another service is still writing, the listener may read unready state.
+- If the event is meaningful only after successful persistence, fallback weakens the contract "the event corresponds to committed business state."
+- The fallback path does not automatically persist publications to a durable registry, nor does it grant retries or a transaction for side effects.
+- A bug where the publisher is called outside a transaction can be **masked** instead of detected and fixed.
+- If the listener accesses an external system, there is no source database transaction to correlate success/failure.
 
-**Khi nào cân nhắc?** Một listener chỉ ghi log chẩn đoán hoặc xử lý tác vụ best-effort có thể chấp nhận cả trường hợp có và không có transaction, với hợp đồng hai chế độ đã được tài liệu hóa và kiểm thử.
+**When to consider it?** A listener that only logs diagnostics or performs best-effort work can accept both transactional and non-transactional callers, with the dual-mode contract documented and tested.
 
-**Khi nào không nên?** Nếu email, tích hợp thanh toán hoặc cập nhật read model bắt buộc chỉ xảy ra sau khi business data commit, **không dùng fallback làm giải pháp thay thế transaction**. Hãy sửa service phát và thiết kế độ bền publication phù hợp.
+**When not to use it?** If emails, payment integrations, or read-model updates must only happen after business data commits, **do not use fallback as a substitute for a transaction**. Fix the publishing service and design proper publication durability.
 
-## 6. Các nguyên nhân thực tế khiến publisher không có transaction
+## 6. Real-world reasons a publisher has no transaction
 
-### 6.1. Method quên `@Transactional`
+### 6.1. Method forgot `@Transactional`
 
-Một command handler lưu dữ liệu rồi publish event nhưng không có ranh giới transaction chung:
+A command handler saves data and publishes an event without a shared transaction boundary:
 
 ```java
 public UUID place(PlaceOrderCommand command) {
@@ -208,31 +208,31 @@ public UUID place(PlaceOrderCommand command) {
 }
 ```
 
-Nếu repository tự mở transaction riêng và commit trước khi trả về, việc publish tiếp theo xảy ra **sau transaction của repository**. Listener `AFTER_COMMIT` không có transaction phù hợp để đăng ký.
+If the repository opens its own transaction and commits before returning, the subsequent publish occurs **after the repository's transaction**. The `AFTER_COMMIT` listener has no matching transaction to register against.
 
-Không thể chỉ đọc tên method repository hay nhìn thấy annotation ở một phương thức thấp hơn rồi kết luận event đã nằm trong transaction của nơi gọi.
+You cannot simply read a repository method name or spot an annotation on a lower-level method and conclude the event lies inside the caller's transaction.
 
-### 6.2. Self-invocation làm `@Transactional` không được áp dụng
+### 6.2. Self-invocation causes `@Transactional` not to apply
 
 ```java
 @Service
 class OrderWorkflow {
     public void run(PlaceOrderCommand command) {
-        placeAndPublish(command); // Gọi this.method: có thể bỏ qua proxy.
+        placeAndPublish(command); // Calls this.method: may bypass the proxy.
     }
 
     @Transactional
     public void placeAndPublish(PlaceOrderCommand command) {
-        // Save và publish, tưởng đang ở trong transaction.
+        // Saves and publishes, assuming it is inside a transaction.
     }
 }
 ```
 
-Với transaction management theo cơ chế **Spring proxy** phổ biến, lời gọi nội bộ trên cùng object không đi qua transactional proxy, nên `@Transactional` của `placeAndPublish(...)` có thể không mở transaction. Cách khắc phục rõ ràng hơn là chuyển thao tác transactional sang một bean riêng và gọi qua Spring-managed bean/proxy, hoặc thiết kế entry point transactional phù hợp.
+Under standard **Spring proxy** transaction management, an internal call on the same object does not pass through the transactional proxy, so `@Transactional` on `placeAndPublish(...)` may fail to open a transaction. A cleaner fix is moving the transactional operation into a separate bean and invoking it via a Spring-managed bean/proxy, or designing an appropriate transactional entry point.
 
-Các tình huống tương tự: khởi tạo object bằng `new` thay vì để Spring quản lý, gọi từ constructor lúc proxy chưa sẵn sàng, áp dụng annotation ở method không được interceptor hỗ trợ trong cấu hình đang dùng, hoặc transaction management chưa được bật/cấu hình đúng.
+Similar situations: instantiating objects with `new` instead of letting Spring manage them, calling from a constructor before the proxy is ready, annotating methods not intercepted in the active configuration, or transaction management not being enabled/configured properly.
 
-### 6.3. `@Async` thay đổi thread và transaction context
+### 6.3. `@Async` changes threads and transaction context
 
 ```java
 @Async
@@ -242,13 +242,13 @@ public void publishLater(UUID orderId) {
 }
 ```
 
-Nếu method `publishLater(...)` được gọi từ một method `@Transactional`, transaction gốc **không tự chuyển sang thread executor**. Khi event được phát ở thread async, transactional listener có thể bị bỏ qua dù caller vẫn đang trong transaction hoặc vừa commit.
+If `publishLater(...)` is called from a `@Transactional` method, the source transaction **does not automatically transfer to the executor thread**. When the event is published on the async thread, transactional listeners may be skipped even though the caller is still in a transaction or just committed.
 
-`@Async` không có nghĩa “chạy sau commit” và cũng không tạo transaction mới trừ khi method xử lý tự có cấu hình transactional thích hợp. Đừng sao chép `TransactionSynchronizationManager` hoặc `EntityManager` qua thread để cố mang transaction gốc theo.
+`@Async` does not mean "run after commit," nor does it create a new transaction unless the invoked method itself has proper transactional configuration. Never copy `TransactionSynchronizationManager` or `EntityManager` across threads to try dragging the source transaction along.
 
-### 6.4. Scheduled job, message consumer hoặc startup hook
+### 6.4. Scheduled jobs, message consumers, or startup hooks
 
-Một job theo lịch, `CommandLineRunner`, callback khởi động hay consumer nhận message từ broker có thể không có transaction bao quanh method business:
+A scheduled job, `CommandLineRunner`, startup callback, or broker message consumer may lack a transaction wrapping the business method:
 
 ```java
 @Scheduled(fixedDelayString = "PT1M")
@@ -260,28 +260,28 @@ public void scanAndPublish() {
 }
 ```
 
-`pendingOrders.findIds()` là abstraction minh họa. Một method `@Scheduled` **không mặc nhiên mở transaction**. Nếu job cần ghi trạng thái và phát event cùng một transaction, hãy gọi một service transactional theo từng đơn hoặc từng batch với phạm vi được xác định rõ.
+`pendingOrders.findIds()` is an illustrative abstraction. A `@Scheduled` method **does not open a transaction automatically**. If a job must update state and emit an event in the same transaction, invoke a transactional service per order or per batch with a clearly defined scope.
 
-### 6.5. Propagation chủ động không mở transaction
+### 6.5. Propagation deliberately avoids opening a transaction
 
-| `@Transactional(propagation = ...)` | Hành vi khi không có transaction gọi vào |
+| `@Transactional(propagation = ...)` | Behavior when called without a transaction |
 | --- | --- |
-| `REQUIRED` (mặc định) | Mở transaction mới |
-| `REQUIRES_NEW` | Mở transaction mới |
-| `MANDATORY` | Ném lỗi vì yêu cầu transaction hiện có |
-| `SUPPORTS` | Chạy không có transaction thực sự nếu caller không có |
-| `NOT_SUPPORTED` | Chạy ngoài transaction; suspend transaction hiện có nếu có |
-| `NEVER` | Chỉ chấp nhận chạy không có transaction; lỗi nếu caller có transaction |
+| `REQUIRED` (default) | Opens a new transaction |
+| `REQUIRES_NEW` | Opens a new transaction |
+| `MANDATORY` | Throws an exception because an existing transaction is required |
+| `SUPPORTS` | Runs without an actual transaction if the caller has none |
+| `NOT_SUPPORTED` | Runs outside a transaction; suspends an existing transaction if present |
+| `NEVER` | Only allows running without a transaction; errors if caller has one |
 
-`SUPPORTS` đặc biệt dễ hiểu nhầm: có annotation `@Transactional` **không đồng nghĩa luôn có transaction thực sự**. Với `NOT_SUPPORTED`, việc phát event trong method bị tách khỏi transaction chủ động; transactional listener mặc định thường không có transaction để đăng ký.
+`SUPPORTS` is especially misleading: having `@Transactional` **does not always mean a real transaction exists**. With `NOT_SUPPORTED`, publishing inside the method is intentionally detached from any transaction; default transactional listeners usually have no transaction to bind to.
 
-### 6.6. Phát trong test nhưng transaction của test chưa commit
+### 6.6. Publishing in tests where the test transaction never commits
 
-Một test `@Transactional` thường được Spring TestContext **rollback** ở cuối. Event được publish *có transaction*, nhưng listener `AFTER_COMMIT` không chạy vì transaction test không bao giờ commit. Đây khác với trường hợp **không có transaction**; cần phân biệt bằng cách xem transaction có hoạt động và kết quả kết thúc là commit hay rollback.
+A `@Transactional` test is typically **rolled back** at the end by Spring TestContext. The event is published *with a transaction*, yet `AFTER_COMMIT` listeners do not run because the test transaction never commits. This differs from **no transaction**; distinguish them by checking whether a transaction is active and whether it ends in commit or rollback.
 
-## 7. Kiểm tra transaction ở đúng thời điểm
+## 7. Inspecting transactions at the exact point in time
 
-Khi nghi ngờ listener bị bỏ qua, có thể ghi nhận thông tin ở **ngay trước `publishEvent(...)`**:
+When suspecting a listener is being skipped, log diagnostics **right before `publishEvent(...)`**:
 
 ```java
 import org.slf4j.Logger;
@@ -301,20 +301,20 @@ final class TransactionDiagnostics {
 }
 ```
 
-Hai phương thức đầu **không đồng nghĩa nhau**:
+The first two methods **are not synonymous**:
 
-- `isActualTransactionActive()` cho biết đang có transaction thực sự gắn với thread theo cơ chế transaction management đồng bộ truyền thống.
-- `isSynchronizationActive()` cho biết synchronization đang được kích hoạt. Trong một số chế độ propagation như `SUPPORTS`, có thể có synchronization scope **mà không có resource transaction thực sự**.
+- `isActualTransactionActive()` indicates whether an actual transaction is bound to the thread under traditional synchronous transaction management.
+- `isSynchronizationActive()` indicates synchronization is active. In certain propagation modes like `SUPPORTS`, a synchronization scope can exist **without an actual resource transaction**.
 
-Do đó, để xác nhận semantics nghiệp vụ, đừng xem mỗi flag synchronization là bằng chứng transaction database có thể commit. Cần hiểu loại transaction manager, propagation, thread và đường gọi proxy thực tế.
+Therefore, to confirm business semantics, do not treat the synchronization flag alone as proof a database transaction can commit. Understand the transaction manager type, propagation, thread, and actual proxy call path.
 
-**Hạn chế:** `TransactionSynchronizationManager` dựa vào thread-bound context cho transaction thông thường. Với giao dịch reactive, thông tin transaction được giữ trong Reactor context theo mô hình khác; không dùng hai flag ThreadLocal làm phép đo tổng quát cho mọi luồng reactive.
+**Limitation:** `TransactionSynchronizationManager` relies on thread-bound context for imperative transactions. With reactive transactions, transaction state lives in the Reactor context under a different model; do not use these two ThreadLocal flags as a universal probe for reactive flows.
 
-Về vận hành, chỉ log các metadata chẩn đoán cần thiết, kèm event type, `eventId`, thread name và tên method; không log toàn bộ payload nếu có dữ liệu nhạy cảm.
+Operationally, log only essential diagnostic metadata alongside event type, `eventId`, thread name, and method name; do not log full payloads containing sensitive data.
 
-## 8. Cách sửa ưu tiên: mở transaction ở use case sở hữu thay đổi
+## 8. Preferred fix: open a transaction on the use case owning the change
 
-Nếu event có nghĩa “đơn hàng đã được ghi nhận bền vững”, publisher nên phát nó **trong transaction nghiệp vụ**, sau khi điều kiện nghiệp vụ đã thỏa mãn:
+If the event means "the order has been durably recorded," the publisher should emit it **inside the business transaction**, once business rules are satisfied:
 
 ```java
 // File: com/example/shop/orders/internal/OrderPlacementService.java
@@ -354,20 +354,20 @@ class OrderPlacementService {
 }
 ```
 
-Đây là code minh họa, cần cung cấp `OrderRepository`, `PlaceOrderCommand`, kiểu đơn trả về và `Clock`. Method `place(...)` cần được gọi **qua Spring bean/proxy được quản lý**, chứ không gọi nội bộ từ một method của chính bean theo kiểu bypass proxy.
+This is illustrative code; you must supply `OrderRepository`, `PlaceOrderCommand`, the returned order type, and `Clock`. The `place(...)` method must be invoked **through a Spring-managed bean/proxy**, not internally from another method on the same bean bypassing the proxy.
 
-Kết quả mong đợi:
+Expected outcome:
 
-1. `OrderPlacementService.place(...)` được gọi qua transactional proxy; transaction bắt đầu.
-2. `orders.create(...)` lưu thay đổi và `events.publishEvent(...)` phát event **trong cùng transaction**.
-3. `@TransactionalEventListener(AFTER_COMMIT)` đăng ký callback vào transaction này.
-4. Nếu commit thành công, listener được kích hoạt; nếu rollback, listener không chạy.
+1. `OrderPlacementService.place(...)` is called through the transactional proxy; a transaction starts.
+2. `orders.create(...)` persists changes and `events.publishEvent(...)` emits the event **within the same transaction**.
+3. `@TransactionalEventListener(AFTER_COMMIT)` registers a callback against this transaction.
+4. If commit succeeds, the listener triggers; if it rolls back, the listener does not run.
 
-**Nhưng:** đưa publish vào transaction **chưa tự bảo đảm event sống sót qua crash ngay sau commit**. Với tác vụ quan trọng, cần xem Event Publication Registry và storage backend phù hợp để lưu dấu publication một cách bền vững trong transaction đó.
+**However:** placing publish inside a transaction **does not by itself guarantee the event survives a crash immediately after commit**. For critical operations, check the Event Publication Registry and a suitable storage backend to durably record publications within that transaction.
 
-## 9. Cách sửa khi không muốn annotation: `TransactionTemplate`
+## 9. Fix when you don't want annotations: `TransactionTemplate`
 
-`TransactionTemplate` giúp chỉ ra ranh giới transaction một cách tường minh, thuận tiện cho job và những entry point không sử dụng proxy annotation:
+`TransactionTemplate` makes transaction boundaries explicit, convenient for jobs and entry points not relying on proxy annotations:
 
 ```java
 package com.example.shop.orders.internal;
@@ -410,17 +410,17 @@ class OrderBatchPublisher {
 }
 ```
 
-Khi `TransactionTemplate` được cấu hình với transaction manager đúng, callback `execute(...)` chạy trong transaction phù hợp; callback `AFTER_COMMIT` được kích hoạt sau khi transaction này commit.
+When `TransactionTemplate` is configured with the right transaction manager, the `execute(...)` callback runs inside a proper transaction; `AFTER_COMMIT` callbacks trigger after that transaction commits.
 
-Cần kiểm tra propagation của `TransactionTemplate` và trường hợp nó **tham gia transaction bên ngoài**: nếu chỉ tham gia, thời điểm commit thực sự thuộc transaction ngoài, không phải khi callback template kết thúc. Không dùng `TransactionTemplate` như cách “tạo transaction giả” quanh một HTTP operation ở xa.
+Check the `TransactionTemplate`'s propagation and the case where it **joins an outer transaction**: if it merely joins, the actual commit point belongs to the outer transaction, not when the template callback ends. Do not use `TransactionTemplate` to wrap a remote HTTP operation in a "fake transaction."
 
-## 10. Khi nghiệp vụ cố ý không có transaction, nên chọn gì?
+## 10. When the business flow intentionally has no transaction, what should you choose?
 
-Không phải event nào cũng cần gắn với database transaction. Ví dụ một tác vụ thuần thông báo “cấu hình trong bộ nhớ đã nạp xong”, một sự kiện UI hoặc invalidation best-effort không có ý nghĩa commit/rollback.
+Not every event needs to be tied to a database transaction. For example, an in-memory notification like "configuration reloaded," a UI event, or a best-effort cache invalidation with no commit/rollback meaning.
 
-Có ba lựa chọn chủ động:
+There are three intentional options:
 
-### Lựa chọn A: `@EventListener` thông thường
+### Option A: Regular `@EventListener`
 
 ```java
 @Component
@@ -432,25 +432,25 @@ class LocalCacheListener {
 }
 ```
 
-Nếu callback cần chạy ngay khi event phát và không liên quan transaction, `@EventListener` thường mô tả đúng ý nghĩa hơn. `CacheInvalidated` và `cache` là ví dụ minh họa. Không mặc định event này có retry hay độ bền khi JVM dừng.
+If the callback should run immediately on publish and is unrelated to transactions, `@EventListener` usually expresses intent more accurately. `CacheInvalidated` and `cache` are illustrative examples. Do not assume this event has retries or durability if the JVM stops.
 
-### Lựa chọn B: Fallback có chủ đích
+### Option B: Intentional fallback
 
-Dùng `@TransactionalEventListener(fallbackExecution = true)` nếu bạn **thật sự muốn** cùng listener chạy sau commit khi có transaction, hoặc chạy ngay khi không có transaction. Hãy ghi rõ contract hai chế độ và kiểm thử cả hai.
+Use `@TransactionalEventListener(fallbackExecution = true)` if you **truly want** the same listener to run after commit when a transaction exists, or run immediately when none exists. Document the dual-mode contract and test both.
 
-### Lựa chọn C: Tạo một giao dịch nghiệp vụ thật, hoặc chuyển sang kiến trúc phù hợp
+### Option C: Create a real business transaction, or switch to an appropriate architecture
 
-Nếu downstream cần biết thao tác nghiệp vụ đã hoàn tất bền vững, nhưng source là một message broker, remote API hoặc batch flow không có database transaction thích hợp, hãy mô hình hóa **đơn vị công việc bền vững** rõ ràng:
+If downstream consumers must know a business operation completed durably, yet the source is a message broker, remote API, or batch flow lacking a suitable database transaction, model an explicit **durable unit of work**:
 
-- Ghi trạng thái/outbox ở database trong transaction thực sự, rồi publish cho listener sau commit.
-- Xử lý trực tiếp qua API nghiệp vụ, nếu kết quả cần thiết trước khi trả lời caller.
-- Dùng consumer/broker với acknowledgment và cơ chế retry/idempotency phù hợp, thay vì cố dùng phase `AFTER_COMMIT` của transaction không tồn tại.
+- Write state/outbox to the database inside a real transaction, then publish for post-commit listeners.
+- Process directly via a business API if the result is needed before replying to the caller.
+- Use a consumer/broker with acknowledgments and proper retry/idempotency mechanisms, instead of trying to rely on the `AFTER_COMMIT` phase of a nonexistent transaction.
 
-Không nên “mở transaction rỗng” chỉ để khiến `@TransactionalEventListener` được gọi nếu không có trạng thái nghiệp vụ cần commit. Transaction rỗng có thể làm thay đổi thời điểm callback nhưng **không cung cấp bảo đảm atomicity có ích** giữa nguồn sự kiện bên ngoài và database.
+Do not "open an empty transaction" just to force `@TransactionalEventListener` to fire when there is no business state to commit. An empty transaction shifts callback timing yet **provides no useful atomicity guarantee** between an external event source and the database.
 
-## 11. `@ApplicationModuleListener` trong Spring Modulith
+## 11. `@ApplicationModuleListener` in Spring Modulith
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để listener giữa các module có thể chạy **bất đồng bộ, sau commit và trong transaction riêng của consumer**. Đó là lựa chọn phổ biến cho gửi thông báo hoặc cập nhật projection khi có transaction publisher:
+Spring Modulith provides `@ApplicationModuleListener` so cross-module listeners run **asynchronously, after commit, and in the consumer's own transaction**. It is a common choice for sending notifications or updating projections when the publisher has a transaction:
 
 ```java
 package com.example.shop.reporting.internal;
@@ -474,44 +474,44 @@ class OrderReportListener {
 }
 ```
 
-`ReportProjection.applyOnce(...)` là API do ứng dụng thiết kế; nó phải chống xử lý trùng để chịu được retry. Quan trọng là tách **transaction dùng để quyết định có kích hoạt listener** với **transaction mà listener sử dụng để ghi dữ liệu**:
+`ReportProjection.applyOnce(...)` is an application-designed API; it must prevent duplicate processing to tolerate retries. It is essential to separate **the transaction used to decide whether to trigger the listener** from **the transaction the listener uses to write data**:
 
-| Phần | Transaction |
+| Part | Transaction |
 | --- | --- |
-| Publisher `orders` | Transaction tạo đơn, tại thời điểm phát event |
-| Đăng ký callback `AFTER_COMMIT` | Gắn với transaction của publisher |
-| Listener `@ApplicationModuleListener` | Transaction riêng của handler khi được kích hoạt |
-| External API/email | Không tự tham gia transaction database của publisher hoặc consumer |
+| Publisher `orders` | Order-creation transaction, at event publish time |
+| `AFTER_COMMIT` callback registration | Bound to the publisher's transaction |
+| `@ApplicationModuleListener` listener | Handler's own separate transaction when triggered |
+| External API/email | Does not automatically join publisher or consumer database transactions |
 
-Nếu `orders` phát `OrderPlaced` **ngoài transaction**, việc listener tự có khả năng mở transaction khi xử lý **không giúp đăng ký callback sau commit** ở publisher. Hai vấn đề này phải được giải quyết riêng.
+If `orders` publishes `OrderPlaced` **outside a transaction**, the listener's ability to open its own transaction when executing **does not register a post-commit callback** at the publisher. Those two concerns must be addressed separately.
 
-### Event Publication Registry không tự chữa thiếu transaction
+### Event Publication Registry does not fix missing transactions
 
-Event Publication Registry của Spring Modulith có thể theo dõi publication tới transactional listener được hỗ trợ khi ứng dụng có storage implementation và cấu hình phù hợp. Nhưng nếu không có transaction cần thiết ở thời điểm publish:
+Spring Modulith's Event Publication Registry can track publications to supported transactional listeners when the application configures a suitable storage implementation. However, if the required transaction is absent at publish time:
 
-- Không được mặc định rằng registry đã tạo bản ghi publication bền vững cho listener không được kích hoạt.
-- Không có commit của publisher để ràng buộc atomicity giữa business data và publication.
-- Retry chỉ phát huy tác dụng khi có publication **đã được ghi nhận hợp lệ** và có cơ chế phục hồi tương ứng.
-- Một event chỉ tồn tại trong memory không trở thành durable message chỉ vì method listener mang annotation Spring Modulith.
+- Do not assume the registry created a durable publication record for an untriggered listener.
+- There is no publisher commit to enforce atomicity between business data and the publication.
+- Retries only help when a publication **was validly recorded** and a corresponding recovery mechanism exists.
+- An event existing only in memory does not become a durable message merely because the listener method carries a Spring Modulith annotation.
 
-Do đó, khi một `@ApplicationModuleListener` không chạy, hãy kiểm tra **transaction ở publisher trước tiên**, rồi mới điều tra storage, serialization, executor và cơ chế phục hồi.
+Therefore, when an `@ApplicationModuleListener` does not run, check **the publisher's transaction first**, before investigating storage, serialization, executors, and recovery mechanisms.
 
-## 12. Những khác biệt trong môi trường reactive
+## 12. Differences in reactive environments
 
-Các ví dụ phía trên tập trung vào giao dịch imperative gắn với thread. Từ **Spring Framework 6.1**, transactional event listeners còn có hỗ trợ cho **reactive transactions** do `ReactiveTransactionManager` quản lý. Tuy nhiên, trong reactive stack, trạng thái transaction được giữ trong **Reactor context**, không phải `ThreadLocal`.
+The examples above focus on thread-bound imperative transactions. Starting with **Spring Framework 6.1**, transactional event listeners also support **reactive transactions** managed by `ReactiveTransactionManager`. However, in the reactive stack, transaction state lives in the **Reactor context**, not `ThreadLocal`.
 
-Vì thế:
+Therefore:
 
-- Không dùng `TransactionSynchronizationManager.isActualTransactionActive()` kiểu imperative để xác định transaction reactive.
-- Việc publish event từ reactive transaction cần đảm bảo transaction context đến được listener theo cơ chế hỗ trợ; tài liệu Spring mô tả `TransactionalEventPublisher` hỗ trợ đặt transaction context vào event source.
-- Không giả định `ApplicationEventPublisher.publishEvent(...)` trong một callback reactive bất kỳ tự nhìn thấy transaction thông qua ThreadLocal.
-- Nếu Spring Modulith của dự án dùng imperative persistence, hãy kiểm thử transaction trên stack đó trước; không áp dụng giải pháp reactive một cách máy móc.
+- Do not use imperative `TransactionSynchronizationManager.isActualTransactionActive()` to detect reactive transactions.
+- Publishing events from a reactive transaction must ensure the transaction context reaches listeners via a supported mechanism; Spring documentation describes `TransactionalEventPublisher` for attaching transaction context to the event source.
+- Do not assume `ApplicationEventPublisher.publishEvent(...)` inside an arbitrary reactive callback sees a transaction via `ThreadLocal`.
+- If your Spring Modulith project uses imperative persistence, test transactions on that stack first; do not mechanically apply reactive solutions.
 
-**Quan trọng:** “không có transaction trên thread hiện tại” và “không có reactive transaction” là hai khẳng định khác nhau. Luôn xác định transaction manager và mô hình thực thi thật sự trước khi chẩn đoán.
+**Important:** "no transaction on the current thread" and "no reactive transaction" are two different statements. Always identify the actual transaction manager and execution model before diagnosing.
 
-## 13. Integration test xác nhận default và fallback
+## 13. Integration tests verifying default and fallback
 
-Test cần phân biệt **publish không có transaction**, **transaction commit** và **transaction rollback**. Ví dụ sau dùng Spring Boot test context có `PlatformTransactionManager` và `TransactionTemplate` hoạt động; dự án cần có cấu hình transaction manager phù hợp.
+Tests must distinguish **publishing without a transaction**, **transaction commit**, and **transaction rollback**. The example below uses a Spring Boot test context with an active `PlatformTransactionManager` and `TransactionTemplate`; your project needs an appropriate transaction manager configuration.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -584,7 +584,7 @@ class NoTransactionEventIntegrationTest {
     void afterCommit_bothListenersRun() {
         transactions.executeWithoutResult(status -> {
             events.publishEvent(new ProbeEvent(UUID.randomUUID()));
-            // Không listener nào được gọi trước commit.
+            // No listener is invoked before commit.
             assertEquals(0, probe.strict.get());
             assertEquals(0, probe.fallback.get());
         });
@@ -606,44 +606,44 @@ class NoTransactionEventIntegrationTest {
 }
 ```
 
-**Điều kiện để test có ý nghĩa:** không đặt `@Transactional` trên lớp test hoặc method `withoutTransaction_onlyFallbackRuns()`; test phải chạy trong context không có transaction bao ngoài. Các listener trong ví dụ **đồng bộ**, không mang `@Async`, nên assertions kiểm tra ngay sau commit là phù hợp. Với `@ApplicationModuleListener` hoặc listener có `@Async`, phải chờ kết quả có timeout và tránh giả định handler hoàn thành ngay khi `TransactionTemplate.execute...` trả về.
+**Condition for meaningful tests:** do not place `@Transactional` on the test class or on `withoutTransaction_onlyFallbackRuns()`; the test must run in a context with no outer transaction. The listeners in this example are **synchronous**, without `@Async`, so asserting immediately after commit is valid. For `@ApplicationModuleListener` or `@Async` listeners, await results with a timeout rather than assuming the handler finished as soon as `TransactionTemplate.execute...` returns.
 
-Trong dự án thật, test có thể phải cấu hình `TransactionTemplate` bean nếu auto-configuration hiện tại chưa cung cấp; không dùng trực tiếp ví dụ này để suy ra mọi project Spring Boot đều có bean đó.
+In a real project, tests may need to declare a `TransactionTemplate` bean if current auto-configuration does not supply one; do not infer from this example alone that every Spring Boot project provides that bean.
 
-### Test điều kiện “đã publish nhưng listener không chạy”
+### Testing the "published yet listener doesn't run" scenario
 
-Đừng chỉ mock `ApplicationEventPublisher` và assert `publishEvent(...)` được gọi. Mock như vậy không thực thi cơ chế event listener thật và **không chứng minh xử lý sau commit**. Integration test phải qua Spring application context, transaction manager và listener đã được đăng ký.
+Do not merely mock `ApplicationEventPublisher` and assert `publishEvent(...)` was called. Such a mock does not run the real event listener infrastructure and **does not prove post-commit execution**. Integration tests must go through the Spring application context, transaction manager, and registered listeners.
 
-Khi kiểm thử trạng thái database, hãy để transaction thật **commit hoặc rollback**, không giữ mãi một test transaction mặc định sẽ rollback ở teardown.
+When verifying database state, let real transactions **commit or roll back**, rather than keeping a default test transaction that always rolls back on teardown.
 
-## 14. Quy trình chẩn đoán khi thiếu log listener
+## 14. Diagnostic workflow when listener logs are missing
 
-Nếu người dùng báo “đơn đã lưu nhưng email không gửi”, làm theo trình tự:
+If a user reports "the order saved, yet no email was sent," follow this sequence:
 
-1. **Xác định entry point:** request HTTP, job, callback, async task hay message consumer đã gọi publisher?
-2. **Tìm thời điểm publish:** có gọi `publishEvent(...)` thật không, có truyền đúng event class không?
-3. **Kiểm tra transaction thực sự:** ngay trước publish, xác minh transaction manager, propagation, proxy và thread.
-4. **Kiểm tra kết quả kết thúc:** nếu có transaction, nó đã commit hay rollback? Listener `AFTER_COMMIT` chỉ chạy khi commit.
-5. **Kiểm tra listener registration:** bean có được scan, method signature đúng, phase và condition có phù hợp không?
-6. **Kiểm tra fallback:** nếu cố ý muốn nhận event ngoài transaction, đã đặt `fallbackExecution` và chấp nhận semantics khác biệt chưa?
-7. **Kiểm tra async:** event có bị publish trong executor không; bean nào thực sự mở transaction?
-8. **Kiểm tra registry:** nếu dựa vào độ bền, có publication record phù hợp và storage backend/khôi phục đã được cấu hình không?
-9. **Kiểm tra lỗi consumer:** exception có bị nuốt, thread pool có từ chối task, downstream có thất bại không?
-10. **Kiểm chứng bằng test:** tái hiện cả ba trường hợp *no transaction / commit / rollback*, rồi kiểm chứng retry hoặc restart nếu nghiệp vụ yêu cầu.
+1. **Identify the entry point:** did an HTTP request, job, callback, async task, or message consumer invoke the publisher?
+2. **Locate the publish point:** was `publishEvent(...)` actually called with the expected event class?
+3. **Verify the actual transaction:** right before publish, verify transaction manager, propagation, proxy, and thread.
+4. **Check completion outcome:** if a transaction existed, did it commit or roll back? `AFTER_COMMIT` listeners only run on commit.
+5. **Check listener registration:** was the bean scanned, and do method signature, phase, and condition match?
+6. **Check fallback:** if receiving non-transactional events is intentional, was `fallbackExecution` set and the semantic difference accepted?
+7. **Check async:** was the event published inside an executor; which bean actually opens a transaction?
+8. **Check registry:** if relying on durability, was a publication record created and are storage backend/recovery configured?
+9. **Check consumer errors:** was an exception swallowed, did a thread pool reject the task, or did downstream fail?
+10. **Verify with tests:** reproduce all three cases—*no transaction / commit / rollback*—and verify retries or restarts if business requirements demand them.
 
-Không kết luận “event bị mất” chỉ vì không thấy log trong listener; có thể transaction rollback và listener bỏ qua đúng thiết kế, hoặc listener chạy bất đồng bộ muộn. Phân biệt **bị bỏ qua theo contract**, **chưa hoàn thành**, **giao lại** và **mất thực sự không thể khôi phục**.
+Do not conclude "the event was lost" simply because listener logs are absent; the transaction may have rolled back and the listener skipped it by design, or an async listener may be delayed. Distinguish **skipped by contract**, **incomplete**, **redelivered**, and **genuinely unrecoverable loss**.
 
-## 15. Checklist trước khi sử dụng transactional listener
+## 15. Checklist before using transactional listeners
 
-1. **Ngữ nghĩa:** Event có thật sự cần gắn với commit/rollback của business transaction không?
-2. **Publisher:** `publishEvent(...)` có nằm trong transaction hợp lệ tại thời điểm gọi, không bị self-invocation/`@Async` tách ra?
-3. **Propagation:** Có đang dùng `SUPPORTS`, `NOT_SUPPORTED` hoặc lời gọi repository transaction riêng làm publisher mất transaction không?
-4. **Phase:** Listener dùng `AFTER_COMMIT`, `BEFORE_COMMIT`, `AFTER_ROLLBACK` hay `AFTER_COMPLETION` đúng với yêu cầu?
-5. **Fallback:** Nếu `fallbackExecution = true`, có tài liệu hóa và kiểm thử việc chạy ngay khi không có transaction không?
-6. **Consumer:** Có mở transaction mới khi cần ghi database sau commit, không dựa vào transaction vừa hoàn tất?
-7. **Modulith:** `@ApplicationModuleListener` có được gọi từ publisher có transaction và consumer chỉ phụ thuộc vào event/API module công khai?
-8. **Độ bền:** Nếu không được phép mất tác vụ sau commit, publication registry hoặc outbox có thực sự lưu dấu atomic với business data?
-9. **Retry và idempotency:** Event có ID ổn định, consumer chịu được giao lặp và lỗi downstream?
-10. **Kiểm thử:** Đã có test no-transaction, commit, rollback, async, restart/recovery và quan sát phù hợp với SLA chưa?
+1. **Semantics:** Does the event truly need to be tied to commit/rollback of a business transaction?
+2. **Publisher:** Is `publishEvent(...)` inside a valid active transaction at call time, not detached by self-invocation/`@Async`?
+3. **Propagation:** Are `SUPPORTS`, `NOT_SUPPORTED`, or separate-transaction repository calls stripping the publisher's transaction?
+4. **Phase:** Is the listener using `AFTER_COMMIT`, `BEFORE_COMMIT`, `AFTER_ROLLBACK`, or `AFTER_COMPLETION` as required?
+5. **Fallback:** If `fallbackExecution = true`, is immediate non-transactional execution documented and tested?
+6. **Consumer:** Does it open a new transaction when writing to the database post-commit, rather than relying on the finished transaction?
+7. **Modulith:** Is `@ApplicationModuleListener` triggered from a transactional publisher and does the consumer depend only on public module events/APIs?
+8. **Durability:** If post-commit tasks cannot be lost, does the publication registry or outbox persist atomically with business data?
+9. **Retries and idempotency:** Does the event have a stable ID, and can the consumer tolerate redeliveries and downstream failures?
+10. **Testing:** Are there tests for no-transaction, commit, rollback, async, restart/recovery, and observability matching SLAs?
 
-**Ghi nhớ:** `@TransactionalEventListener` mặc định **bỏ qua event khi không có transaction**, bởi không thể xác định pha commit/rollback để kích hoạt callback. `fallbackExecution = true` cho phép xử lý ngay theo đường fallback, **không tạo transaction hoặc bảo đảm sau commit**. Với Spring Modulith, hãy ưu tiên đặt `publishEvent(...)` trong **business transaction thật**, dùng `@ApplicationModuleListener` khi phù hợp để xử lý bất đồng bộ sau commit, và bổ sung Event Publication Registry, retry, idempotency cùng kiểm thử khi cần giao sự kiện đáng tin cậy.
+**Takeaway:** `@TransactionalEventListener` by default **skips events when there is no transaction**, because no commit/rollback phase can be determined to trigger the callback. `fallbackExecution = true` enables immediate fallback execution **without creating a transaction or post-commit guarantees**. In Spring Modulith, prefer placing `publishEvent(...)` inside a **real business transaction**, using `@ApplicationModuleListener` when appropriate for async post-commit handling, and adding the Event Publication Registry, retries, idempotency, and tests whenever reliable event delivery is required.

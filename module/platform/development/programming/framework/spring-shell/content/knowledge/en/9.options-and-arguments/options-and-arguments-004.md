@@ -1,42 +1,42 @@
-# Phân biệt không truyền, truyền chuỗi rỗng và truyền giá trị null
+# Distinguishing Omitted Values, Empty Strings, and Null Values
 
-Khi xây dựng CLI, một tham số có thể không xuất hiện trên dòng lệnh, xuất hiện với giá trị là chuỗi rỗng hoặc mang giá trị Java `null`. Ba trường hợp này có ý nghĩa khác nhau. Nếu gộp chúng thành một trường hợp “không có nội dung”, command có thể vô tình xóa dữ liệu, ghi đè giá trị đang có hoặc bỏ qua một yêu cầu cập nhật.
+When building a CLI, a parameter can be absent from the command line, present with an empty string value, or hold a Java `null` value. These three cases have different meanings. Merging them into a single "no content" case can cause a command to accidentally delete data, overwrite existing values, or skip an update request.
 
-Ví dụ, một command cập nhật ghi chú hồ sơ có thể cần ba hành vi:
+For example, a command that updates a profile note might need three distinct behaviors:
 
-- Người dùng không truyền `--note`: giữ nguyên ghi chú hiện tại.
-- Người dùng truyền `--note=""`: cập nhật ghi chú thành chuỗi rỗng.
-- Người dùng yêu cầu xóa ghi chú: cập nhật giá trị Java thành `null`.
+- User omits `--note`: keep the current note unchanged.
+- User passes `--note=""`: update the note to an empty string.
+- User requests to clear the note: update the Java value to `null`.
 
-Spring Shell cung cấp các API để nhận biết option hoặc argument có xuất hiện trong lần gọi hay không, đồng thời giữ giá trị đầu vào. Bài học này giải thích cách phân biệt ba trạng thái, cách chúng được ánh xạ vào Java và cách thiết kế command để không làm mất ý nghĩa của dữ liệu.
+Spring Shell provides APIs to detect whether an option or argument appeared in the invocation while preserving the input value. This lesson explains how to distinguish the three states, how they map to Java, and how to design commands without losing data semantics.
 
-## 1. Ba trạng thái không thể thay thế cho nhau
+## 1. Three Non-Interchangeable States
 
-Xét một option có tên `note` kiểu `String`:
+Consider a `String` option named `note`:
 
-| Trạng thái | Cách gọi ví dụ | Giá trị trong Java | Ý nghĩa |
+| State | Example invocation | Value in Java | Meaning |
 |---|---|---|---|
-| Không truyền | `profile` | `null` nếu option tùy chọn và không có mặc định | Người dùng không đưa ra chỉ dẫn cho trường này |
-| Truyền chuỗi rỗng | `profile --note=""` | `""` | Người dùng chủ động cung cấp một giá trị có độ dài bằng 0 |
-| Truyền chữ `null` | `profile --note=null` | `"null"` | Người dùng truyền bốn ký tự n, u, l, l |
-| Giá trị Java null | Không có token CLI tương ứng | `null` | Tham chiếu Java không trỏ tới đối tượng nào |
+| Not passed | `profile` | `null` if the option is optional and has no default | The user provided no instruction for this field |
+| Empty string passed | `profile --note=""` | `""` | The user actively supplied a zero-length value |
+| Literal `null` passed | `profile --note=null` | `"null"` | The user passed the four characters n, u, l, l |
+| Java null value | No corresponding CLI token | `null` | Java reference points to no object |
 
-Trong một command line, terminal truyền văn bản. Vì vậy, gõ `null` không tự tạo ra một tham chiếu Java null. Parser nhận được chuỗi ký tự `"null"`; ứng dụng chỉ chuyển nó thành null nếu chủ động quy định một quy tắc ánh xạ như vậy.
+On a command line, the terminal transmits text. Therefore, typing `null` does not automatically create a Java null reference. The parser receives the character string `"null"`; the application only converts it to null if it explicitly defines such a mapping rule.
 
-Chuỗi rỗng cũng là một giá trị thật. Nó có thể mang ý nghĩa “xóa nội dung về rỗng”, “không có nhãn” hoặc “ghi đè bằng giá trị rỗng”. Không nên tự động thay `""` bằng null nếu nghiệp vụ cần phân biệt hai trạng thái này.
+An empty string is also a real value. It can mean "clear content to empty", "no label", or "overwrite with an empty value". Do not automatically replace `""` with null if business logic needs to distinguish these two states.
 
-## 2. Spring Shell 4.x xử lý option không được truyền
+## 2. How Spring Shell 4.x Handles Omitted Options
 
-Với một option không bắt buộc, không có giá trị mặc định, hành vi hiện tại của Spring Shell 4.0.1 trở lên là:
+For an optional option with no default value, the current behavior in Spring Shell 4.0.1 and later is:
 
-- Tham số tham chiếu như `String`, `Boolean` hoặc `Integer` nhận `null` khi người dùng bỏ qua option.
-- Tham số nguyên thủy như `boolean` hoặc `int` nhận giá trị mặc định của Java, tương ứng là `false` hoặc `0`.
-- Nếu khai báo `defaultValue`, command nhận giá trị mặc định khi người dùng bỏ qua option.
-- Nếu khai báo `required = true`, việc bỏ qua option làm cho đầu vào không hợp lệ và command không được thực thi.
+- Reference parameters such as `String`, `Boolean`, or `Integer` receive `null` when the user omits the option.
+- Primitive parameters such as `boolean` or `int` receive Java's default values, `false` or `0` respectively.
+- If `defaultValue` is declared, the command receives the default value when the user omits the option.
+- If `required = true` is declared, omitting the option makes the input invalid and the command is not executed.
 
-Có một khác biệt lịch sử cần lưu ý khi nâng cấp. Trong Spring Shell 3.x, một option String không được truyền có giá trị null. Spring Shell 4.0.0 từng trả về chuỗi rỗng trong trường hợp này; lỗi tương thích đó được sửa ở 4.0.1. Issue #1273 ghi rõ thay đổi này: khi không khai báo default value, kiểu tham chiếu trở lại giá trị mặc định null. Issue #1262 cũng dẫn đến việc dùng giá trị mặc định của Java cho kiểu nguyên thủy. Hãy kiểm tra phiên bản thực tế của ứng dụng nếu command đang chạy trên 4.0.0.
+There is a historical difference to note when upgrading. In Spring Shell 3.x, an omitted String option had the value null. Spring Shell 4.0.0 returned an empty string in this case; that compatibility bug was fixed in 4.0.1. Issue #1273 documents this change: when no default value is declared, reference types return to the null default value. Issue #1262 also led to using Java's default values for primitive types. Check your application's actual version if the command runs on 4.0.0.
 
-Ví dụ command có option tùy chọn:
+Example command with an optional option:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -51,28 +51,28 @@ class ProfileCommands {
             @Option(longName = "note") String note) {
 
         if (note == null) {
-            return "Không có chỉ dẫn cập nhật ghi chú.";
+            return "No instruction to update note.";
         }
         if (note.isEmpty()) {
-            return "Ghi chú được truyền là chuỗi rỗng.";
+            return "Note was passed as an empty string.";
         }
-        return "Ghi chú mới: " + note;
+        return "New note: " + note;
     }
 }
 ~~~
 
-Với Spring Shell 4.0.1 trở lên, gọi `profile` sẽ đưa null vào tham số `note`. Gọi `profile --note=""` sẽ đưa chuỗi rỗng vào tham số. Command có thể xử lý hai trường hợp theo hai nhánh khác nhau.
+With Spring Shell 4.0.1 and later, invoking `profile` passes null to the `note` parameter. Invoking `profile --note=""` passes an empty string to the parameter. The command can handle the two cases in separate branches.
 
-## 3. Truyền chuỗi rỗng một cách tường minh
+## 3. Passing an Empty String Explicitly
 
-Để gửi một giá trị rỗng, hãy đặt cặp dấu nháy ngay sau dấu bằng hoặc sau tên option:
+To send an empty value, place a pair of quotes immediately after the equals sign or after the option name:
 
 ~~~text
 profile --note=""
 profile --note ''
 ~~~
 
-Dấu nháy bao ngoài được parser loại bỏ. Giá trị mà command nhận được là một String có độ dài bằng 0:
+The outer quotes are stripped by the parser. The value received by the command is a `String` of length 0:
 
 ~~~java
 String note = "";
@@ -82,39 +82,39 @@ note.isEmpty();     // true
 note.length() == 0; // true
 ~~~
 
-Không nhầm chuỗi rỗng với chuỗi chỉ có khoảng trắng:
+Do not confuse an empty string with a whitespace-only string:
 
-| Giá trị | `isEmpty()` | `isBlank()` |
+| Value | `isEmpty()` | `isBlank()` |
 |---|---:|---:|
-| `null` | Không gọi được trực tiếp | Không gọi được trực tiếp |
+| `null` | Cannot call directly | Cannot call directly |
 | `""` | `true` | `true` |
 | `"   "` | `false` | `true` |
 | `"note"` | `false` | `false` |
 | `"null"` | `false` | `false` |
 
-Trước khi gọi `isEmpty()` hoặc `isBlank()`, phải kiểm tra null. Ví dụ:
+Before calling `isEmpty()` or `isBlank()`, you must check for null. For example:
 
 ~~~java
 if (note == null) {
-    // Option không được truyền.
+    // Option was not passed.
 } else if (note.isEmpty()) {
-    // Option được truyền với chuỗi rỗng.
+    // Option was passed with an empty string.
 } else if (note.isBlank()) {
-    // Option có ký tự nhưng tất cả đều là khoảng trắng.
+    // Option has characters, but all are whitespace.
 } else {
-    // Option có nội dung.
+    // Option has content.
 }
 ~~~
 
-## 4. Chữ null trên dòng lệnh không phải Java null
+## 4. Literal `null` on the Command Line Is Not Java `null`
 
-Khi người dùng gọi:
+When the user invokes:
 
 ~~~text
 profile --note=null
 ~~~
 
-Với tham số kiểu String, giá trị nhận được là `"null"`:
+For a String parameter, the value received is `"null"`:
 
 ~~~java
 String note = "null";
@@ -123,17 +123,17 @@ note == null;       // false
 "null".equals(note); // true
 ~~~
 
-Điều này cũng đúng với các chuỗi như `"NULL"` hoặc `"Null"`; Java không tự chuyển chúng thành null. Với tham số có kiểu khác, converter có thể từ chối chuỗi đó nếu nó không phải giá trị hợp lệ của kiểu đích.
+The same applies to strings like `"NULL"` or `"Null"`; Java does not automatically convert them to null. For parameters of other types, a converter may reject that string if it is not a valid value for the target type.
 
-Không nên dùng chữ `null` làm quy ước ngầm để xóa dữ liệu trừ khi đó là cú pháp được sản phẩm định nghĩa rõ ràng. Nếu người dùng thực sự muốn lưu văn bản `null`, quy ước này sẽ khiến giá trị hợp lệ bị hiểu sai.
+Avoid using the word `null` as an implicit convention to delete data unless that syntax is explicitly defined by the product. If a user genuinely wants to store the text `null`, such a convention would misinterpret a valid value.
 
-Nếu cần một thao tác xóa rõ ràng, hãy tạo option riêng như `--clear-note=true` hoặc command riêng như `profile clear-note`. Khi đó ứng dụng chủ động gán null trong code; terminal không cần giả lập một tham chiếu Java.
+If an explicit clear operation is needed, create a dedicated option like `--clear-note=true` or a separate command like `profile clear-note`. Then the application explicitly assigns null in code; the terminal does not need to mimic a Java reference.
 
-## 5. Dùng CommandContext để biết option có được truyền hay không
+## 5. Using CommandContext to Detect Whether an Option Was Passed
 
-Giá trị của tham số phương thức giúp xử lý dữ liệu, nhưng đôi khi cần biết người dùng có thực sự gõ option hay không. Ví dụ, command khai báo `defaultValue` là `guest`. Khi người dùng bỏ qua option, tham số phương thức nhận `guest`; khi người dùng chủ động truyền `--name=guest`, tham số cũng nhận đúng chuỗi đó. Chỉ nhìn vào tham số đã bind thì không phân biệt được hai lần gọi.
+Method parameter values help process data, but sometimes you need to know whether the user actually typed the option. For example, a command declares `defaultValue` as `guest`. When the user omits the option, the method parameter receives `guest`; when the user explicitly passes `--name=guest`, the parameter receives the exact same string. Looking only at the bound parameter cannot distinguish between the two invocations.
 
-Trong Spring Shell 4.x, có thể dùng `CommandContext` để kiểm tra dữ liệu đã parse:
+In Spring Shell 4.x, you can use `CommandContext` to inspect the parsed data:
 
 ~~~java
 import org.springframework.shell.core.command.CommandContext;
@@ -154,34 +154,34 @@ class ProfileCommands {
                 context.getOptionByLongName("note");
 
         if (parsedOption == null) {
-            return "Không truyền --note; giá trị bind là: " + note;
+            return "--note not passed; bound value is: " + note;
         }
 
         String rawValue = parsedOption.value();
         if (rawValue == null) {
-            return "Option có mặt nhưng không có giá trị chuỗi.";
+            return "Option is present but has no string value.";
         }
         if (rawValue.isEmpty()) {
-            return "Người dùng đã truyền chuỗi rỗng.";
+            return "User passed an empty string.";
         }
-        return "Người dùng đã truyền: " + rawValue;
+        return "User passed: " + rawValue;
     }
 }
 ~~~
 
-`getOptionByLongName("note")` trả về option đã được nhận diện trong lần gọi hoặc null nếu không tìm thấy. Do đó:
+`getOptionByLongName("note")` returns the option recognized in the invocation or null if not found. Thus:
 
-- Kết quả null cho biết option không xuất hiện trong dữ liệu đã parse.
-- Một `CommandOption` có `value()` bằng `""` cho biết option được truyền với chuỗi rỗng.
-- Một `CommandOption` có `value()` bằng `"null"` cho biết người dùng truyền văn bản null.
+- A null result indicates the option did not appear in the parsed input.
+- A `CommandOption` with `value()` equal to `""` indicates the option was passed with an empty string.
+- A `CommandOption` with `value()` equal to `"null"` indicates the user passed the text null.
 
-`CommandOption.value()` được đánh dấu nullable trong API. Vì vậy, ngay cả khi đã tìm thấy đối tượng option, vẫn nên kiểm tra value trước khi gọi các phương thức String.
+`CommandOption.value()` is marked nullable in the API. Therefore, even after finding the option object, check `value` before calling String methods.
 
-Nếu command cần phân biệt trạng thái người dùng nhập với giá trị mặc định đã bind, hãy kiểm tra `CommandContext` hoặc `ParsedInput`. Đừng suy ra trạng thái “đã truyền” chỉ từ việc tham số phương thức khác null.
+If a command needs to distinguish user-entered input from a bound default value, inspect `CommandContext` or `ParsedInput`. Do not infer the "was passed" state merely from the method parameter being non-null.
 
-## 6. Argument cũng có trạng thái vắng mặt và giá trị
+## 6. Arguments Also Have Presence and Value States
 
-Argument là dữ liệu theo vị trí. Ví dụ:
+Arguments are positional data. For example:
 
 ~~~java
 @Command(name = "report")
@@ -193,28 +193,28 @@ public String report(
             context.getArgumentByIndex(0);
 
     if (parsedArgument == null) {
-        return "Không truyền kỳ báo cáo; dùng giá trị bind: " + period;
+        return "Report period not passed; using bound value: " + period;
     }
 
-    return "Kỳ báo cáo được truyền: " + parsedArgument.value();
+    return "Passed report period: " + parsedArgument.value();
 }
 ~~~
 
-Gọi `report` không cung cấp argument ở index 0; giá trị mặc định được bind vào tham số `period`. Gọi `report ""` cung cấp một argument là chuỗi rỗng. Khi cần phân biệt người dùng có đưa argument hay không, kiểm tra `getArgumentByIndex(0)` trong `CommandContext`.
+Calling `report` provides no argument at index 0; the default value is bound to the `period` parameter. Calling `report ""` supplies an argument that is an empty string. When you need to distinguish whether the user supplied an argument, check `getArgumentByIndex(0)` in `CommandContext`.
 
-Không nên đánh đồng một argument rỗng với việc không có argument. Với command có nhiều argument, việc giữ đúng index và trạng thái hiện diện đặc biệt quan trọng vì mỗi vị trí có thể mang ý nghĩa khác nhau.
+Do not equate an empty argument with an omitted argument. With commands that take multiple arguments, keeping track of indices and presence state is especially important because each position can carry a different meaning.
 
-## 7. required, defaultValue và validation giải quyết các vấn đề khác nhau
+## 7. required, defaultValue, and Validation Solve Different Problems
 
-Ba cơ chế này có mục đích riêng:
+These three mechanisms have distinct purposes:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| `required = true` | Người dùng có bắt buộc phải cung cấp option không? | Bắt buộc truyền đường dẫn đích |
-| `defaultValue` | Nếu bỏ qua, command dùng giá trị nào? | Mặc định định dạng là `csv` |
-| Bean Validation | Giá trị được truyền có hợp lệ không? | Không chấp nhận chuỗi rỗng hoặc chỉ có khoảng trắng |
+| `required = true` | Must the user provide the option? | Destination path is mandatory |
+| `defaultValue` | If omitted, what value does the command use? | Default format is `csv` |
+| Bean Validation | Is the supplied value valid? | Reject empty or whitespace-only strings |
 
-`required = true` kiểm tra sự hiện diện của option. Nếu yêu cầu nghiệp vụ là phải có nội dung thực, hãy dùng thêm validation như `@NotBlank`:
+`required = true` checks option presence. If business rules require actual content, add validation such as `@NotBlank`:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -226,30 +226,30 @@ public String setOwner(
         @Option(longName = "name", required = true)
         @NotBlank
         String name) {
-    return "Chủ sở hữu mới: " + name;
+    return "New owner: " + name;
 }
 ~~~
 
-Phân biệt các constraint:
+Distinguishing the constraints:
 
-- `@NotNull` từ chối null nhưng vẫn chấp nhận chuỗi rỗng.
-- `@NotEmpty` từ chối null và chuỗi rỗng, nhưng vẫn chấp nhận chuỗi chỉ có khoảng trắng.
-- `@NotBlank` từ chối null, chuỗi rỗng và chuỗi chỉ có khoảng trắng.
+- `@NotNull` rejects null but still accepts empty strings.
+- `@NotEmpty` rejects null and empty strings, but still accepts whitespace-only strings.
+- `@NotBlank` rejects null, empty strings, and whitespace-only strings.
 
-Spring Shell tích hợp Bean Validation và chạy các constraint trên tham số trước khi thực thi command. Ứng dụng cần có implementation Bean Validation tương ứng trong classpath.
+Spring Shell integrates Bean Validation and runs constraints on parameters before executing the command. The application must have a corresponding Bean Validation implementation on the classpath.
 
-## 8. Ví dụ nghiệp vụ: cập nhật hoặc xóa ghi chú
+## 8. Business Example: Updating or Clearing a Note
 
-Trong API cập nhật dữ liệu, ba trạng thái thường được ánh xạ như sau:
+In data update APIs, the three states are typically mapped as follows:
 
-| Đầu vào CLI | Hành động nghiệp vụ |
+| CLI input | Business action |
 |---|---|
-| Không truyền `--note` và không truyền `--clear-note` | Giữ nguyên ghi chú hiện tại |
-| `--note=""` | Ghi đè ghi chú bằng chuỗi rỗng |
-| `--note="Nội dung mới"` | Ghi đè bằng nội dung mới |
-| `--clear-note=true` | Xóa ghi chú, lưu Java null |
+| Neither `--note` nor `--clear-note` passed | Keep current note unchanged |
+| `--note=""` | Overwrite note with an empty string |
+| `--note="New content"` | Overwrite with new content |
+| `--clear-note=true` | Clear note, store Java null |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -274,82 +274,82 @@ class ProfileCommands {
 
         if (clearNote && noteWasProvided) {
             throw new IllegalArgumentException(
-                    "Chỉ chọn --note hoặc --clear-note, không dùng cả hai.");
+                    "Choose either --note or --clear-note, not both.");
         }
 
         if (clearNote) {
             profileService.updateNote(null);
-            return "Đã xóa ghi chú.";
+            return "Note cleared.";
         }
 
         if (noteWasProvided) {
             profileService.updateNote(note);
             return note.isEmpty()
-                    ? "Đã cập nhật ghi chú thành chuỗi rỗng."
-                    : "Đã cập nhật ghi chú.";
+                    ? "Note updated to an empty string."
+                    : "Note updated.";
         }
 
-        return "Không thay đổi ghi chú.";
+        return "Note unchanged.";
     }
 }
 ~~~
 
-Các lệnh minh họa:
+Illustrative commands:
 
 ~~~text
 profile update-note
 profile update-note --note=""
-profile update-note --note="Gọi lại vào thứ Sáu"
+profile update-note --note="Call back on Friday"
 profile update-note --clear-note=true
 ~~~
 
-Command chỉ gọi `updateNote(null)` khi người dùng chọn hành động xóa rõ ràng. Nếu người dùng không truyền option, service không bị gọi và dữ liệu cũ được giữ nguyên. Nếu người dùng truyền chuỗi rỗng, service nhận chính chuỗi rỗng.
+The command only calls `updateNote(null)` when the user selects the explicit clear action. If the user does not pass the option, the service is not called and existing data is preserved. If the user passes an empty string, the service receives that exact empty string.
 
-## 9. Kiểm thử cả ba trạng thái
+## 9. Testing All Three States
 
-Khi kiểm thử command, đừng chỉ kiểm tra trường hợp có nội dung. Cần kiểm tra riêng các trạng thái:
+When testing a command, do not only test the case with content. Separately test each state:
 
-| Lệnh gửi | Kết quả mong đợi |
+| Command sent | Expected result |
 |---|---|
-| `profile update-note` | Service không nhận yêu cầu cập nhật |
-| `profile update-note --note=""` | Service nhận `""` |
-| `profile update-note --note=null` | Service nhận chuỗi `"null"` |
-| `profile update-note --clear-note=true` | Service nhận Java null |
-| `profile update-note --note="   "` | Validation hoặc quy tắc nghiệp vụ xử lý khoảng trắng theo yêu cầu |
-| `profile update-note --note="Mới" --clear-note=true` | Command báo xung đột tham số |
+| `profile update-note` | Service receives no update request |
+| `profile update-note --note=""` | Service receives `""` |
+| `profile update-note --note=null` | Service receives the string `"null"` |
+| `profile update-note --clear-note=true` | Service receives Java null |
+| `profile update-note --note="   "` | Validation or business rule handles whitespace as required |
+| `profile update-note --note="New" --clear-note=true` | Command reports parameter conflict |
 
-Với `ShellTestClient`, gửi từng dòng command độc lập và kiểm tra output hoặc tương tác với mock service. Khi kiểm tra việc giữ nguyên giá trị, assertion phải phân biệt `null`, `""` và `"null"`; không dùng assertion chung chỉ kiểm tra “không có chữ”.
+With `ShellTestClient`, send each command line independently and assert the output or interactions with the mock service. When verifying value preservation, assertions must distinguish `null`, `""`, and `"null"`; do not use generic assertions that only check "no text".
 
-Ngoài kiểm thử command, nên kiểm thử service riêng để bảo đảm:
+In addition to command tests, test the service separately to guarantee:
 
-- Không gọi cập nhật khi trường không được truyền.
-- Ghi chuỗi rỗng đúng như dữ liệu đầu vào.
-- Lưu null khi có yêu cầu xóa rõ ràng.
-- Không tự chuyển chuỗi `"null"` thành null nếu nghiệp vụ không quy định.
+- No update is triggered when the field is not passed.
+- Empty strings are saved faithfully as supplied input.
+- Null is stored when there is an explicit clear request.
+- The string `"null"` is not automatically converted to null unless specified by business rules.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Option bỏ qua nhưng code nhận chuỗi rỗng | Đang dùng Spring Shell 4.0.0 hoặc có logic tự thay null bằng `""` | Nâng lên bản 4.0.1 trở lên và kiểm tra nơi chuẩn hóa dữ liệu |
-| Không phân biệt được không truyền với default value | Chỉ kiểm tra tham số đã bind vào phương thức | Dùng `CommandContext` để kiểm tra option có xuất hiện trong lần gọi |
-| Gõ `--note=null` nhưng code không nhận null | Parser nhận chuỗi literal `"null"` | Dùng option xóa riêng và gán null trong code |
-| Chuỗi rỗng bị coi là hợp lệ | Chỉ kiểm tra null hoặc dùng `@NotNull` | Dùng `@NotEmpty` hoặc `@NotBlank` theo yêu cầu |
-| Chuỗi khoảng trắng lọt qua validation | Dùng `@NotEmpty` | Dùng `@NotBlank` nếu khoảng trắng không được chấp nhận |
-| Không thể xóa trường trong thao tác cập nhật | Command gộp “không truyền” và “xóa” thành một trạng thái | Thêm option hoặc command xóa rõ ràng |
-| Giá trị mặc định ghi đè lựa chọn rỗng | Code tự thay mọi giá trị blank bằng default | Chỉ áp dụng default khi option thực sự không được truyền |
+| Option omitted but code receives an empty string | Using Spring Shell 4.0.0 or custom logic replacing null with `""` | Upgrade to 4.0.1 or later and check where data is normalized |
+| Cannot distinguish omitted from default value | Only checking the bound method parameter | Use `CommandContext` to check if the option appeared in the invocation |
+| Typing `--note=null` but code does not receive null | Parser receives the literal string `"null"` | Use a dedicated clear option and assign null in code |
+| Empty string treated as valid | Only checking null or using `@NotNull` | Use `@NotEmpty` or `@NotBlank` as required |
+| Whitespace string passes validation | Using `@NotEmpty` | Use `@NotBlank` if whitespace is not allowed |
+| Cannot clear a field during update | Command merges "not passed" and "clear" into one state | Add an explicit clear option or command |
+| Default value overwrites an empty selection | Code replaces every blank value with the default | Apply the default only when the option was truly not passed |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Tạo command `settings set-timezone` với option `--zone` và `--clear`:
+Create a `settings set-timezone` command with `--zone` and `--clear` options:
 
-- Nếu không truyền cả hai option, giữ nguyên múi giờ hiện tại.
-- Nếu truyền `--zone=""`, command phải nhận chuỗi rỗng và báo lỗi vì múi giờ không thể rỗng.
-- Nếu truyền `--zone=Asia/Ho_Chi_Minh`, cập nhật múi giờ.
-- Nếu truyền `--clear=true`, đặt múi giờ về Java null để hệ thống dùng cấu hình mặc định.
-- Nếu truyền đồng thời `--zone` và `--clear=true`, báo lỗi xung đột.
+- If neither option is passed, keep the current timezone unchanged.
+- If `--zone=""` is passed, the command must receive the empty string and report an error because a timezone cannot be empty.
+- If `--zone=Asia/Ho_Chi_Minh` is passed, update the timezone.
+- If `--clear=true` is passed, set the timezone to Java null so the system uses the default configuration.
+- If both `--zone` and `--clear=true` are passed together, report a conflict error.
 
-Thử các lệnh:
+Try these commands:
 
 ~~~text
 settings set-timezone
@@ -359,15 +359,15 @@ settings set-timezone --clear=true
 settings set-timezone --zone=UTC --clear=true
 ~~~
 
-Sau khi hoàn thành, hãy kiểm tra:
+After completing, verify:
 
-1. Command có nhận biết option đã xuất hiện hay chưa?
-2. Chuỗi rỗng có được phân biệt với null không?
-3. Chữ `null` có còn là một chuỗi thông thường không?
-4. Giá trị mặc định có chỉ áp dụng khi người dùng bỏ qua option không?
-5. Lệnh xóa có tạo ra Java null một cách tường minh không?
+1. Does the command detect whether the option appeared or not?
+2. Is an empty string distinguished from null?
+3. Does the text `null` remain an ordinary string?
+4. Is the default value applied only when the user omits the option?
+5. Does the clear command explicitly produce Java null?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell – Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html)

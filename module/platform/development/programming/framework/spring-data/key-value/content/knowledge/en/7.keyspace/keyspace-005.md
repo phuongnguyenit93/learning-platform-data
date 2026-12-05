@@ -1,26 +1,26 @@
-# Kế thừa @KeySpace và lọc kết quả theo kiểu đối tượng
+# Inheriting `@KeySpace` and Filtering Results by Object Type
 
-Trong Spring Data KeyValue, keyspace là vùng lưu trữ logic mà một loại entity sử dụng. Một entity thường được xác định trong keyspace bằng ID. Khi mô hình có nhiều loại đối tượng liên quan với nhau, ta cần quyết định chúng dùng chung keyspace hay tách riêng, đồng thời xác định cách truy vấn đúng kiểu đối tượng.
+In Spring Data KeyValue, a keyspace is the logical storage region used by an entity type. An entity is typically identified within a keyspace by its ID. When a model has multiple related object types, you must decide whether they share a keyspace or use separate ones, as well as determine how to query the right object type.
 
-`@KeySpace` giúp đặt tên keyspace cho entity. Khi đặt annotation ở một lớp cơ sở, các lớp entity kế thừa có thể dùng chung không gian lưu trữ theo cơ chế phân giải keyspace của Spring Data. Khi cần tách một loại con, lớp đó có thể khai báo keyspace riêng. Khi truy vấn, kiểu entity truyền vào `KeyValueTemplate` hoặc `KeyValueOperations` cho biết loại đối tượng mà thao tác hướng tới; adapter cần thực hiện đúng việc ánh xạ và lọc theo kiểu.
+`@KeySpace` assigns a keyspace name to an entity. When placed on a base class, inheriting entity classes can share the storage space according to Spring Data's keyspace resolution mechanism. When a subclass needs to be separated, that class can declare its own keyspace. When querying, the entity type passed to `KeyValueTemplate` or `KeyValueOperations` specifies which object type the operation targets; the adapter must properly perform type mapping and filtering.
 
-## 1. Keyspace, ID và kiểu đối tượng là ba khái niệm khác nhau
+## 1. Keyspace, ID, and Object Type Are Three Distinct Concepts
 
-Một bản ghi trong mô hình KeyValue có thể được hình dung bằng ba thông tin:
+A record in the KeyValue model can be visualized through three pieces of information:
 
-- **Keyspace:** nhóm dữ liệu mà entity thuộc về, ví dụ `catalog`.
-- **ID:** khóa định danh bản ghi trong keyspace, ví dụ `book-100`.
-- **Kiểu đối tượng:** lớp Java mô tả cấu trúc và hành vi của dữ liệu, ví dụ `Book` hoặc `Device`.
+- **Keyspace:** the data group the entity belongs to, such as `catalog`.
+- **ID:** the key identifying the record within the keyspace, such as `book-100`.
+- **Object type:** the Java class describing the data's structure and behavior, such as `Book` or `Device`.
 
-Keyspace và ID xác định vị trí lưu trữ. Kiểu đối tượng cho biết dữ liệu cần được ánh xạ thành loại entity nào và có thể được dùng để giới hạn tập kết quả.
+The keyspace and ID determine the storage location. The object type indicates which entity type the data should be mapped to and can be used to restrict the result set.
 
-Nếu hai lớp dùng chung keyspace, ID của chúng phải được quản lý trong cùng phạm vi định danh. Ví dụ, nếu `Book` và `Device` cùng dùng keyspace `catalog`, hai đối tượng không nên cùng sử dụng ID `100` nếu adapter lưu theo cặp (keyspace, ID), vì chúng có thể ghi đè cùng một mục.
+If two classes share a keyspace, their IDs must be managed within the same identification scope. For example, if `Book` and `Device` both use the `catalog` keyspace, two objects should not both use ID `100` if the adapter stores by `(keyspace, ID)` pair, because they can overwrite the same entry.
 
-Ngược lại, nếu `Book` dùng keyspace `books` và `Device` dùng keyspace `devices`, mỗi keyspace có thể có ID `100` mà không va chạm với keyspace còn lại.
+Conversely, if `Book` uses the `books` keyspace and `Device` uses the `devices` keyspace, each keyspace can have ID `100` without colliding with the other keyspace.
 
-## 2. Đặt @KeySpace trên lớp cơ sở
+## 2. Placing `@KeySpace` on a Base Class
 
-Giả sử cửa hàng có nhiều loại mục trong danh mục: sách và thiết bị. Cả hai loại đều có ID, tên và trạng thái kích hoạt. Có thể tạo một lớp cơ sở chứa phần dữ liệu chung:
+Suppose a store has multiple catalog item types: books and devices. Both types have an ID, a name, and an active status. You can create a base class holding the shared data:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -40,10 +40,10 @@ public abstract class CatalogEntry {
 
     protected CatalogEntry(String id, String name, boolean active) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("ID không được để trống");
+            throw new IllegalArgumentException("ID must not be blank");
         }
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
 
         this.id = id.trim();
@@ -65,7 +65,7 @@ public abstract class CatalogEntry {
 }
 ~~~
 
-Lớp `Book` kế thừa các trường chung:
+The `Book` class inherits the shared fields:
 
 ~~~java
 public class Book extends CatalogEntry {
@@ -86,7 +86,7 @@ public class Book extends CatalogEntry {
 }
 ~~~
 
-Lớp `Device` cũng kế thừa `CatalogEntry`:
+The `Device` class also inherits from `CatalogEntry`:
 
 ~~~java
 public class Device extends CatalogEntry {
@@ -111,37 +111,37 @@ public class Device extends CatalogEntry {
 }
 ~~~
 
-Với cách tổ chức này, keyspace `catalog` mô tả một nhóm dữ liệu có chung mục đích quản lý. Các entity con giữ những thuộc tính riêng của từng loại. Cách dùng lớp cơ sở giúp tránh lặp lại metadata keyspace ở từng lớp, đồng thời thể hiện mối quan hệ giữa các loại entity.
+With this organization, the `catalog` keyspace describes a data group sharing a common management purpose. Subclass entities hold properties specific to each type. Using a base class avoids repeating keyspace metadata across classes while expressing the relationship among the entity types.
 
-Khi sử dụng kế thừa annotation, cần lưu ý cơ chế phân giải annotation của Spring Data và cách resolver đang được cấu hình. Đặt `@KeySpace` trên một lớp cơ sở là cách phù hợp cho mô hình kế thừa lớp; nếu dùng interface, proxy hoặc một resolver tùy chỉnh, hãy kiểm tra kết quả phân giải thực tế thay vì giả định mọi loại kế thừa đều có cùng hành vi.
+When using annotation inheritance, pay attention to Spring Data's annotation resolution mechanism and how the resolver is configured. Placing `@KeySpace` on a base class suits class inheritance models; if using interfaces, proxies, or a custom resolver, verify the actual resolution result rather than assuming every form of inheritance behaves identically.
 
-## 3. Ghi đè keyspace ở lớp con khi cần tách dữ liệu
+## 3. Overriding the Keyspace on a Subclass When Separating Data
 
-Không phải mọi lớp con đều cần chia sẻ cùng keyspace. Ví dụ, nếu sách cần được quản lý trong một vùng riêng, có thể khai báo keyspace trực tiếp trên lớp con:
+Not every subclass needs to share the same keyspace. For example, if books need to be managed in a separate region, you can declare a keyspace directly on the subclass:
 
 ~~~java
 import org.springframework.data.keyvalue.annotation.KeySpace;
 
 @KeySpace("books")
 public class Book extends CatalogEntry {
-    // Các trường và phương thức riêng của Book
+    // Book-specific fields and methods
 }
 ~~~
 
-Khi lớp con có annotation keyspace riêng, cấu hình trực tiếp này thể hiện chủ đích tách loại dữ liệu đó. Cần kiểm tra resolver đang dùng có ưu tiên annotation trên lớp cụ thể so với metadata của lớp cha hay không; với resolver annotation-based tiêu chuẩn, metadata cụ thể của entity là nơi cần xem đầu tiên khi xác định keyspace.
+When a subclass has its own keyspace annotation, this direct configuration expresses the intent to separate that data type. Verify whether the resolver in use prioritizes the annotation on the concrete class over superclass metadata; with the standard annotation-based resolver, the concrete entity's metadata is the first place to check when determining the keyspace.
 
-Có hai mô hình phổ biến:
+There are two common patterns:
 
-| Mô hình | Cách khai báo | Hệ quả |
+| Pattern | How to Declare | Consequence |
 |---|---|---|
-| Dùng chung keyspace | Đặt `@KeySpace("catalog")` ở lớp cơ sở | Các loại con cùng thuộc một nhóm lưu trữ; cần quản lý ID chung |
-| Tách keyspace | Mỗi lớp con khai báo tên riêng | Các loại dữ liệu có vùng lưu trữ độc lập; ID có thể trùng giữa các keyspace |
+| Shared keyspace | Place `@KeySpace("catalog")` on the base class | Subclasses belong to the same storage group; IDs must be managed jointly |
+| Separate keyspaces | Each subclass declares its own name | Data types have independent storage regions; IDs may overlap across keyspaces |
 
-Chọn theo ranh giới dữ liệu và cách truy vấn. Nếu các loại đối tượng luôn được quản lý cùng một tập và cần truy vấn xuyên loại, keyspace chung có thể phù hợp. Nếu chúng có vòng đời, quyền truy cập hoặc chính sách lưu trữ khác nhau, tách keyspace thường dễ kiểm soát hơn.
+Choose based on data boundaries and query patterns. If the object types are always managed as a single collection and require cross-type queries, a shared keyspace may be suitable. If they have different lifecycles, access permissions, or storage policies, separating keyspaces is usually easier to control.
 
-## 4. Khai báo repository theo kiểu entity
+## 4. Declaring Repositories per Entity Type
 
-Có thể tạo repository riêng cho từng lớp con dù chúng cùng dùng một keyspace:
+You can create a separate repository for each subclass even when they share a single keyspace:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -153,21 +153,21 @@ public interface DeviceRepository extends KeyValueRepository<Device, String> {
 }
 ~~~
 
-Trong dự án thực tế, đặt mỗi interface public vào file Java riêng tương ứng với tên interface.
+In a real project, place each public interface in its own Java file matching the interface name.
 
-Kiểu generic đầu tiên của `KeyValueRepository` là entity mà repository quản lý; kiểu thứ hai là kiểu ID. Nhờ khai báo này, các phương thức như `findById`, `save` và `deleteById` làm việc với kiểu cụ thể.
+The first generic type parameter of `KeyValueRepository` is the entity managed by the repository; the second is the ID type. Thanks to this declaration, methods such as `findById`, `save`, and `deleteById` work with the concrete type.
 
 ~~~java
 Book book = new Book(
     "book-100",
-    "Spring Data căn bản",
+    "Spring Data Fundamentals",
     true,
-    "Nguyễn An"
+    "Nguyen An"
 );
 
 Device device = new Device(
     "device-200",
-    "Bàn phím cơ",
+    "Mechanical Keyboard",
     true,
     "KeyWorks"
 );
@@ -176,13 +176,13 @@ bookRepository.save(book);
 deviceRepository.save(device);
 ~~~
 
-Nếu hai repository cùng phân giải đến keyspace `catalog`, chúng đang thao tác trên cùng một vùng lưu trữ logic. Vì vậy, phải tránh trùng ID giữa các loại entity, trừ khi adapter hoặc thiết kế khóa có cơ chế phân biệt rõ ràng.
+If both repositories resolve to the `catalog` keyspace, they operate on the same logical storage region. Therefore, ID collisions between entity types must be avoided unless the adapter or key design provides an explicit distinguishing mechanism.
 
-Một cách đơn giản là dùng tiền tố theo loại như `book-100` và `device-200`. Trong hệ thống nhiều tenant, ID có thể chứa tenant hoặc một mã định danh duy nhất toàn cục, nhưng cần chuẩn hóa cách tạo khóa để mọi đường ghi đều tuân theo cùng quy tắc.
+A simple approach is to use type-based prefixes such as `book-100` and `device-200`. In multi-tenant systems, the ID may include the tenant or a globally unique identifier, though key generation must be standardized so every write path follows the same rule.
 
-## 5. Lọc kết quả theo kiểu đối tượng khi truy vấn
+## 5. Filtering Results by Object Type When Querying
 
-`KeyValueOperations` và `KeyValueTemplate` có các thao tác truy vấn nhận kiểu entity làm tham số. Ví dụ, khi cần lấy các sách đang kích hoạt trong keyspace được phân giải từ `Book.class`, có thể tạo query và truyền kiểu đích:
+`KeyValueOperations` and `KeyValueTemplate` provide query operations that accept an entity type parameter. For example, to retrieve active books in the keyspace resolved from `Book.class`, you can construct a query and pass the target type:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -217,74 +217,73 @@ public class CatalogReader {
 }
 ~~~
 
-Trong lời gọi `find(query, Book.class)`, `Book.class` xác định kiểu entity mà thao tác truy vấn hướng tới. Template dùng thông tin kiểu để phân giải keyspace và chuyển kết quả theo mô hình entity. Với keyspace có nhiều loại đối tượng, adapter phải hỗ trợ lọc hoặc ánh xạ kết quả theo kiểu được yêu cầu. Không nên giả định một adapter tùy chỉnh sẽ tự lọc đúng nếu hợp đồng triển khai của nó chỉ trả toàn bộ giá trị trong keyspace.
+In the call `find(query, Book.class)`, `Book.class` identifies the entity type targeted by the query operation. The template uses the type information to resolve the keyspace and convert results according to the entity model. For a keyspace containing multiple object types, the adapter must support filtering or mapping results by the requested type. Do not assume a custom adapter will filter properly if its implementation contract simply returns all values in the keyspace.
 
-Nếu muốn lấy thiết bị, dùng cùng cách truy vấn nhưng truyền `Device.class`. Việc chọn kiểu ở lời gọi giúp mã gọi nhận được kết quả có kiểu rõ ràng và tránh ép kiểu thủ công sau khi lấy toàn bộ đối tượng.
+To retrieve devices, use the same query approach while passing `Device.class`. Specifying the type at the call site ensures callers receive strongly typed results and avoids manual casting after fetching all objects.
 
-## 6. Vì sao cần lọc theo kiểu?
+## 6. Why Is Type Filtering Needed?
 
-Giả sử keyspace `catalog` chứa cả `Book` và `Device`. Nếu một thao tác trả về tất cả giá trị mà không kiểm tra kiểu, mã xử lý có thể gặp các vấn đề:
+Suppose the `catalog` keyspace contains both `Book` and `Device`. If an operation returns all values without type checking, consuming code can encounter problems:
 
-- Caller mong đợi `Book` nhưng nhận một `Device`.
-- Mã gọi phải tự kiểm tra `instanceof` và ép kiểu.
-- Một thay đổi mô hình có thể làm xuất hiện lỗi ép kiểu ở nơi không liên quan.
-- Khó giới hạn truy vấn và chuyển đổi theo metadata của đúng entity.
+- The caller expects a `Book` but receives a `Device`.
+- Calling code must perform manual `instanceof` checks and casting.
+- A model change can cause casting errors in unrelated places.
+- It becomes difficult to constrain queries and conversions using the metadata of the right entity.
 
-Một adapter hỗ trợ lọc kiểu cần bảo đảm các kết quả trả về tương thích với kiểu được yêu cầu. Nếu dùng Map adapter, hãy xác minh hành vi với phiên bản Spring Data đang dùng và viết kiểm thử có cả hai lớp trong cùng keyspace. Nếu tự viết adapter, kiểm tra kiểu trước khi chuyển đổi hoặc trả kết quả; không trả một đối tượng không tương thích với kiểu generic mà API khai báo.
+An adapter that supports type filtering must ensure returned results are compatible with the requested type. If using the Map adapter, verify behavior with the Spring Data version in use and write tests containing both classes in the same keyspace. If writing a custom adapter, check types before converting or returning results; never return an object incompatible with the generic type declared by the API.
 
-Ví dụ kiểm thử về mặt hành vi:
+Behavioral test example:
 
 ~~~java
-Book book = new Book("book-1", "Sách A", true, "Tác giả A");
-Device device = new Device("device-1", "Thiết bị B", true, "Maker B");
+Book book = new Book("book-1", "Book A", true, "Author A");
+Device device = new Device("device-1", "Device B", true, "Maker B");
 
 bookRepository.save(book);
 deviceRepository.save(device);
 
-// Truy vấn theo kiểu Book chỉ trả các kết quả Book.
+// Querying by type Book returns only Book results.
 List<Book> books = catalogReader.findActiveBooks();
 ~~~
 
-Kiểm thử nên xác nhận kết quả chỉ chứa `Book`, không chứa `Device`, và query vẫn trả đúng dữ liệu khi có nhiều loại entity trong cùng keyspace. Cũng nên kiểm tra hành vi khi một lớp con ghi đè keyspace để chắc chắn truy vấn được đưa đến đúng vùng lưu trữ.
+Tests should verify that results contain only `Book`, do not contain `Device`, and that queries still return accurate data when multiple entity types exist in the same keyspace. You should also test the case where a subclass overrides the keyspace to confirm queries are routed to the right storage region.
 
-## 7. Keyspace chung trong mô hình nhiều tenant
+## 7. Shared Keyspace in Multi-Tenant Models
 
-Trong ứng dụng nhiều tenant, có thể chọn một keyspace cho mỗi tenant hoặc dùng chung keyspace rồi đưa tenant vào ID. Hai cách có đánh đổi khác nhau.
+In multi-tenant applications, you can choose one keyspace per tenant or share a keyspace and embed the tenant into the ID. Both approaches have different trade-offs.
 
-| Cách tổ chức | Ví dụ | Điểm cần cân nhắc |
+| Organization Approach | Example | Considerations |
 |---|---|---|
-| Keyspace riêng theo tenant | `catalog_tenant_a`, `catalog_tenant_b` | Dễ cô lập vùng lưu trữ logic, nhưng số keyspace tăng theo số tenant |
-| Keyspace chung, ID có tenant | `catalog` với ID `tenant-a:book-100` | Ít keyspace hơn, nhưng mọi đường truy vấn phải giới hạn tenant |
-| Keyspace riêng theo loại và tenant | `books_tenant_a`, `devices_tenant_a` | Phân chia rõ, nhưng cần quy tắc đặt tên và quản lý số lượng nhất quán |
+| Separate keyspace per tenant | `catalog_tenant_a`, `catalog_tenant_b` | Easy to isolate logical storage regions, but keyspace count grows with tenant count |
+| Shared keyspace, tenant in ID | `catalog` with ID `tenant-a:book-100` | Fewer keyspaces, but every query path must restrict by tenant |
+| Separate keyspace per type and tenant | `books_tenant_a`, `devices_tenant_a` | Clear separation, but requires consistent naming and count management |
 
-Dù chọn cách nào, tenant phải được xác định từ ngữ cảnh đã xác thực, không tin trực tiếp một giá trị tenant tùy ý từ request. Tầng dịch vụ cần áp dụng tenant scope cho cả đọc, cập nhật và xóa. Keyspace hoặc ID có chứa tenant không tự thay thế kiểm tra quyền truy cập.
+Whichever approach you choose, the tenant must be determined from the authenticated context—never directly trust an arbitrary tenant value from a request. The service layer must enforce tenant scope on reads, updates, and deletes alike. A keyspace or ID containing a tenant does not replace access control checks.
 
-Với Map adapter cục bộ, phân chia theo tenant chỉ là quy ước tổ chức trong một tiến trình. Nó không tạo ra ranh giới bảo mật hoặc cách ly vật lý giữa tenant. Nếu yêu cầu cô lập nghiêm ngặt, cần thiết kế adapter và kho lưu trữ có hỗ trợ cơ chế tương ứng.
+With the local Map adapter, tenant separation is only an organizational convention within a single process. It does not create a security boundary or physical isolation between tenants. If strict isolation is required, design an adapter and storage backend that support the corresponding mechanisms.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Pitfalls
 
-**Dùng chung keyspace nhưng trùng ID.** Hai lớp con ghi cùng một ID vào một keyspace có thể ghi đè cùng vị trí. Hãy dùng ID duy nhất trong phạm vi keyspace hoặc tách keyspace.
+**Sharing a keyspace with colliding IDs.** Two subclasses writing the same ID into one keyspace can overwrite the same slot. Use IDs unique within the keyspace or separate the keyspaces.
 
-**Cho rằng tên lớp quyết định keyspace trong mọi trường hợp.** Nếu entity có `@KeySpace` hoặc dùng resolver tùy chỉnh, tên keyspace được phân giải theo cấu hình đó. Hãy kiểm tra kết quả thực tế thay vì suy ra từ tên Java class.
+**Assuming the class name always determines the keyspace.** If an entity has `@KeySpace` or uses a custom resolver, the keyspace name is resolved according to that configuration. Check the actual resolved result rather than inferring it from the Java class name.
 
-**Giả định mọi adapter tự lọc subtype.** Tham số kiểu trong API truy vấn xác định kiểu đích, nhưng adapter tùy chỉnh phải thực thi hợp đồng lọc và chuyển đổi phù hợp. Viết kiểm thử với nhiều kiểu đối tượng cùng keyspace.
+**Assuming every adapter automatically filters subtypes.** The type parameter in the query API specifies the target type, but custom adapters must enforce the proper filtering and conversion contract. Write tests with multiple object types in the same keyspace.
 
-**Dùng tenant ID không đáng tin cậy.** Mọi truy vấn phải ràng buộc tenant theo principal hoặc ngữ cảnh đã xác thực; không dùng dữ liệu client gửi lên làm căn cứ phân quyền duy nhất.
+**Using untrusted tenant IDs.** Every query must bind the tenant from the principal or authenticated context; never use client-supplied data as the sole authorization basis.
 
-**Thay đổi keyspace mà không di chuyển dữ liệu.** Đổi tên keyspace làm ứng dụng đọc ở vùng mới trong khi dữ liệu cũ vẫn nằm ở vùng cũ. Nếu dữ liệu cần giữ lại, phải có kế hoạch migration hoặc đọc song song/chuyển đổi theo từng giai đoạn.
+**Changing a keyspace without migrating data.** Renaming a keyspace causes the application to read from the new region while old data remains in the old region. If data must be retained, have a migration plan or phased dual-read/conversion strategy.
 
-## 9. Checklist thiết kế và kiểm thử
+## 9. Design and Testing Checklist
 
-- [ ] Xác định những entity nào có chung ranh giới dữ liệu.
-- [ ] Đặt `@KeySpace` ở lớp cơ sở khi các lớp con thực sự chia sẻ một keyspace.
-- [ ] Khai báo keyspace riêng ở lớp con khi cần tách vòng đời hoặc chính sách lưu trữ.
-- [ ] Kiểm tra resolver phân giải annotation cho lớp kế thừa và lớp ghi đè.
-- [ ] Bảo đảm ID duy nhất trong phạm vi keyspace được chia sẻ.
-- [ ] Khai báo repository theo kiểu entity cụ thể.
-- [ ] Truyền đúng kiểu entity khi gọi `KeyValueOperations.find(query, type)`.
-- [ ] Kiểm thử lọc kết quả với nhiều loại entity cùng keyspace.
-- [ ] Ràng buộc tenant ở tầng dịch vụ cho mọi thao tác đọc/ghi/xóa.
-- [ ] Có kế hoạch migration khi đổi tên hoặc phân chia lại keyspace.
+- [ ] Identify which entities share a common data boundary.
+- [ ] Place `@KeySpace` on the base class when subclasses genuinely share a keyspace.
+- [ ] Declare a separate keyspace on a subclass when lifecycle or storage policies need to be separated.
+- [ ] Verify how the resolver resolves annotations for inherited and overriding classes.
+- [ ] Ensure IDs are unique within any shared keyspace.
+- [ ] Declare repositories for concrete entity types.
+- [ ] Pass the correct entity type when calling `KeyValueOperations.find(query, type)`.
+- [ ] Test result filtering with multiple entity types in the same keyspace.
+- [ ] Enforce tenant binding at the service layer for all read/write/delete operations.
+- [ ] Prepare a migration plan when renaming or repartitioning keyspaces.
 
-Thiết kế keyspace tốt giúp nhóm dữ liệu phản ánh đúng ranh giới miền, tránh va chạm ID và hỗ trợ truy vấn theo kiểu entity rõ ràng. Khi kết hợp keyspace kế thừa với lọc kiểu tại thao tác truy vấn, ứng dụng có thể tổ chức nhiều loại entity liên quan trong cùng một vùng lưu trữ mà vẫn giữ được hợp đồng kiểu dữ liệu ở tầng sử dụng.
-
+Good keyspace design groups data to accurately reflect domain boundaries, avoids ID collisions, and supports clear entity-typed queries. By combining inherited keyspaces with type filtering in query operations, an application can organize multiple related entity types in the same storage region while preserving type contracts at the consuming layer.

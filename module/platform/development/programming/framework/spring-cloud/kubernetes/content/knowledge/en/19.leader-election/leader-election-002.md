@@ -1,153 +1,153 @@
-# Phân biệt leader của ứng dụng với leader của control plane
+# Distinguishing an application leader from a control plane leader
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bầu leader của ứng dụng giải quyết câu hỏi: **replica nào được đảm nhiệm một công việc riêng của ứng dụng?** Bầu leader trong control plane giải quyết việc phối hợp giữa các instance của một thành phần hạ tầng Kubernetes.
+In the **SPRING_CLOUD_KUBERNETES** module, application leader election answers the question: **which replica is responsible for a specific application task?** Leader election in the control plane solves coordination among instances of a Kubernetes infrastructure component.
 
-Ví dụ, ba Pod `reporting` cùng có lịch tổng hợp báo cáo. Việc Kubernetes đã có leader của `kube-scheduler` không khiến lịch trong Spring chỉ chạy ở một Pod. Ngược lại, Pod được bầu làm leader tạo báo cáo cũng không trở thành scheduler hoặc thành viên quản trị cụm.
+For example, three `reporting` Pods all have a report aggregation schedule. The fact that Kubernetes already has a `kube-scheduler` leader does not cause the Spring schedule to run on only one Pod. Conversely, the Pod elected as the report generation leader does not become the scheduler or a cluster management member.
 
-Bài thuộc chương **Bầu leader**, tập trung vào ranh giới trách nhiệm, phạm vi bầu chọn và cách quan sát đúng tầng. Ví dụ Spring dùng cơ chế Fabric8 dựa trên ConfigMap của **Spring Cloud Kubernetes 3.3.x**; không trộn thuộc tính hay sự kiện của các implementation khác.
+This lesson belongs to the **Leader Election** chapter and focuses on responsibility boundaries, election scope, and observing the right layer. The Spring example uses the ConfigMap-based Fabric8 mechanism of **Spring Cloud Kubernetes 3.3.x**; do not mix properties or events from other implementations.
 
-## 1. Leader luôn gắn với một nhóm và một trách nhiệm
+## 1. A leader is always tied to a group and a responsibility
 
-Câu “Pod này là leader” chưa đủ rõ. Cần trả lời thêm:
+The statement "This Pod is the leader" is not specific enough. You must also answer:
 
-| Câu hỏi | Ví dụ của ứng dụng báo cáo |
+| Question | Example from the reporting application |
 | --- | --- |
-| Leader của công việc nào? | Điều phối tác vụ tạo báo cáo ngày |
-| Những instance nào tham gia? | Các replica của `reporting` |
-| Phạm vi phối hợp ở đâu? | Namespace `sck-lab` và bản ghi bầu chọn riêng |
-| Tín hiệu nào cho phép bắt đầu hoặc dừng? | Sự kiện leadership của thư viện trong ứng dụng |
-| Ai bảo vệ kết quả nghiệp vụ? | Mã ứng dụng và hệ thống lưu kết quả |
+| Leader of which task? | Coordinating the daily report generation task |
+| Which instances participate? | The replicas of `reporting` |
+| Where is the coordination scope? | Namespace `sck-lab` and a dedicated election record |
+| Which signal allows starting or stopping? | The library's leadership events inside the application |
+| Who protects the business outcome? | Application code and the result storage system |
 
-Một ứng dụng có thể có nhiều vai trò cần phối hợp, chẳng hạn điều phối nhập dữ liệu và tạo báo cáo. Tùy thiết kế, chúng dùng các nhóm bầu chọn riêng hoặc một leader chung. Không có quy tắc rằng mọi công việc của mọi ứng dụng trong cụm phải dùng một leader duy nhất.
+An application can have multiple roles requiring coordination, such as coordinating data ingestion and generating reports. Depending on the design, they use separate election groups or a shared leader. There is no rule that every task across every application in the cluster must share a single leader.
 
-Từ `role` trong cấu hình bầu leader mô tả vai trò tranh quyền của ứng dụng. Nó không phải tài nguyên `Role` của Kubernetes RBAC.
+The key `role` in leader election configuration describes the application's contested role. It is not a Kubernetes RBAC `Role` resource.
 
-## 2. So sánh hai tầng trách nhiệm
+## 2. Comparing the two layers of responsibility
 
-| Tiêu chí | Leader của ứng dụng | Leader của thành phần control plane |
+| Criterion | Application leader | Control plane component leader |
 | --- | --- | --- |
-| Mục đích | Điều phối một tác vụ hoặc vai trò nghiệp vụ | Điều phối hoạt động của thành phần quản lý cụm |
-| Ứng viên | Các instance ứng dụng được cấu hình cùng nhóm | Các instance của thành phần tương ứng |
-| Ví dụ | Một replica điều phối xuất báo cáo | Một instance scheduler đảm nhiệm lập lịch trong cấu hình HA |
-| Phạm vi công việc | Dữ liệu và tiến trình của ứng dụng | Trạng thái và vòng điều khiển của Kubernetes |
-| Tài nguyên phối hợp | Có thể là ConfigMap, Lease hoặc cơ chế khác | Thường là Lease cho scheduler/controller manager hiện đại |
-| Chủ thể cấu hình | Nhóm phát triển và vận hành ứng dụng | Nhóm nền tảng hoặc nhà cung cấp Kubernetes |
-| Khi mất leader | Tác vụ cần leadership có thể tạm ngừng hoặc chuyển instance | Chức năng quản lý của thành phần đó có thể tạm gián đoạn |
-| Quyền cần có | Quyền API cho cơ chế phối hợp và dữ liệu thực sự cần | Quyền hệ thống phù hợp trách nhiệm control plane |
-| Có tự chọn leader ứng dụng không? | Đây là phạm vi mà ứng dụng phải triển khai | Không thực hiện việc này thay ứng dụng |
+| Purpose | Coordinate a business task or role | Coordinate the operation of a cluster management component |
+| Candidates | Application instances configured in the same group | Instances of the corresponding component |
+| Example | One replica coordinating report export | One scheduler instance handling scheduling in an HA setup |
+| Work scope | Application data and processes | Kubernetes state and control loops |
+| Coordination resource | Can be ConfigMap, Lease, or another mechanism | Usually Lease for modern scheduler/controller manager |
+| Configured by | Application development and operations team | Platform team or Kubernetes provider |
+| When leader is lost | Tasks requiring leadership may pause or move to another instance | Management functions of that component may experience brief interruption |
+| Required permissions | API permissions for the coordination mechanism and actually needed data | System permissions matching control plane responsibilities |
+| Automatically picks an app leader? | This is the scope the application must implement | Does not perform this on behalf of the application |
 
-“Leader của control plane” là cách nói rút gọn dễ gây hiểu nhầm. Kubernetes không có một chức danh duy nhất chọn ra một máy làm leader của toàn bộ cụm, rồi để máy đó quyết định mọi hoạt động.
+"Control plane leader" is shorthand that can be misleading. Kubernetes does not have a single title that picks one machine as leader of the entire cluster and lets that machine decide every action.
 
-[Tài liệu Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/) phân biệt API server, scheduler, controller manager và etcd theo trách nhiệm. Các cơ chế phối hợp của chúng cũng phải được nhìn theo từng thành phần.
+[Kubernetes Components documentation](https://kubernetes.io/docs/concepts/overview/components/) distinguishes API server, scheduler, controller manager, and etcd by responsibility. Their coordination mechanisms must also be viewed per component.
 
-## 3. Trong control plane có những khái niệm leader nào?
+## 3. What leader concepts exist in the control plane?
 
-### Scheduler và controller manager có phạm vi bầu chọn riêng
+### Scheduler and controller manager have separate election scopes
 
-Trong cấu hình HA có bật leader election, các instance `kube-scheduler` phối hợp để chọn instance đảm nhiệm hoạt động lập lịch của nhóm đó. `kube-controller-manager` có cơ chế phối hợp riêng cho các vòng điều khiển mà nó quản lý.
+In an HA setup with leader election enabled, `kube-scheduler` instances coordinate to select the instance responsible for scheduling within that group. `kube-controller-manager` has its own coordination mechanism for the control loops it manages.
 
-Tham số khóa bầu chọn được mô tả riêng trong tài liệu [kube-scheduler](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/) và [kube-controller-manager](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/). Các tên như `kube-system/kube-scheduler` hoặc `kube-system/kube-controller-manager` là những ví dụ thường gặp; cấu hình thực tế có thể khác.
+The election lock parameters are described separately in the [kube-scheduler](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/) and [kube-controller-manager](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/) documentation. Names such as `kube-system/kube-scheduler` or `kube-system/kube-controller-manager` are common examples; actual configurations may vary.
 
-Hai thành phần không bắt buộc có leader nằm trên cùng một máy. Mất leader của scheduler cũng không có nghĩa mọi process đang chạy trong các Pod ứng dụng lập tức dừng lại.
+The two components are not required to have their leaders on the same machine. Losing the scheduler leader also does not mean every process running inside application Pods immediately stops.
 
-### Leader của etcd thuộc giao thức đồng thuận của etcd
+### The etcd leader belongs to etcd's consensus protocol
 
-Nếu cụm dùng etcd làm kho dữ liệu, các thành viên etcd phối hợp qua Raft. Leader của nhóm etcd tham gia quá trình sao chép và đồng thuận dữ liệu của nhóm đó.
+If the cluster uses etcd as its datastore, etcd members coordinate via Raft. The leader of the etcd group participates in the replication and data consensus process of that group.
 
-Theo [tài liệu hiệu năng etcd](https://etcd.io/docs/v3.6/op-guide/performance/), etcd dùng Raft để sao chép yêu cầu và đạt đồng thuận. Cơ chế này không phải việc các Pod Spring tranh một ConfigMap.
+According to the [etcd performance documentation](https://etcd.io/docs/v3.6/op-guide/performance/), etcd uses Raft to replicate requests and reach consensus. This mechanism is not Spring Pods competing over a ConfigMap.
 
-Số replica ứng dụng không làm thay đổi số thành viên bỏ phiếu của etcd. Ba Pod `reporting` không trở thành ba thành viên Raft; ứng dụng thông thường truy cập Kubernetes API thay vì kết nối trực tiếp vào etcd.
+The number of application replicas does not change the number of voting members in etcd. Three `reporting` Pods do not become three Raft members; ordinary applications access the Kubernetes API rather than connecting directly to etcd.
 
-### API server không vận hành theo mô hình một leader phục vụ mọi yêu cầu
+### The API server does not operate on a single-leader model serving all requests
 
-`kube-apiserver` có thể chạy nhiều instance và phân phối lưu lượng giữa các instance. [Kubernetes Cluster Architecture](https://kubernetes.io/docs/concepts/architecture/#kube-apiserver) mô tả khả năng mở rộng ngang này.
+`kube-apiserver` can run multiple instances and distribute traffic across them. [Kubernetes Cluster Architecture](https://kubernetes.io/docs/concepts/architecture/#kube-apiserver) describes this horizontal scaling capability.
 
-Một API server nhận yêu cầu cập nhật khóa của ứng dụng không vì thế trở thành leader nghiệp vụ của ứng dụng. Không cần tìm “API server leader” để ứng dụng gửi tất cả yêu cầu Kubernetes API vào đó.
+An API server receiving a request to update an application's lock does not thereby become the business leader of the application. There is no need to find an "API server leader" for the application to send all Kubernetes API requests to.
 
-### Một cấu hình HA có thể đồng thời có nhiều leader khác nhau
+### An HA configuration can simultaneously have many different leaders
 
-Ví dụ **minh họa**, không phải cách Kubernetes bắt buộc phân bố thành phần:
+**Illustrative** example, not a required Kubernetes component placement:
 
 ~~~text
-Nhóm scheduler           -> instance trên control-plane-2
-Nhóm controller manager  -> instance trên control-plane-1
-Nhóm Raft của etcd       -> etcd-member-3
-Vai trò daily-report     -> Pod reporting-a trên worker-1
-Vai trò import-catalog   -> Pod importer-b trên worker-2
+Scheduler group           -> instance on control-plane-2
+Controller manager group  -> instance on control-plane-1
+etcd Raft group           -> etcd-member-3
+Role daily-report         -> Pod reporting-a on worker-1
+Role import-catalog       -> Pod importer-b on worker-2
 ~~~
 
-Các dòng này mô tả những trách nhiệm khác nhau. Không có mâu thuẫn khi chúng có các leader khác nhau.
+These lines describe distinct responsibilities. There is no contradiction when they have different leaders.
 
-## 4. Dùng chung Kubernetes API không có nghĩa cùng cuộc bầu chọn
+## 4. Sharing the Kubernetes API does not mean sharing the same election
 
-Ứng dụng có thể dùng Kubernetes làm nơi lưu bản ghi phối hợp. Control plane cũng có thể dùng các đối tượng Kubernetes cho bầu chọn thành phần. Điểm giống nhau về hạ tầng lưu trữ không gộp hai miền trách nhiệm.
+An application can use Kubernetes to store its coordination record. The control plane can also use Kubernetes objects for component election. Sharing the storage infrastructure does not merge the two domains of responsibility.
 
 ~~~mermaid
 flowchart TD
-    subgraph APP["Nhóm ứng dụng reporting"]
+    subgraph APP["reporting application group"]
         A["reporting-a"]
         B["reporting-b"]
         C["reporting-c"]
     end
-    subgraph SYS["Các nhóm thành phần Kubernetes"]
-        S["Nhóm kube-scheduler"]
-        M["Nhóm kube-controller-manager"]
+    subgraph SYS["Kubernetes component groups"]
+        S["kube-scheduler group"]
+        M["kube-controller-manager group"]
     end
-    A --> K1["ConfigMap khóa reporting trong sck-lab"]
+    A --> K1["reporting lock ConfigMap in sck-lab"]
     B --> K1
     C --> K1
-    S --> K2["Lease riêng của scheduler"]
-    M --> K3["Lease riêng của controller manager"]
+    S --> K2["Dedicated scheduler Lease"]
+    M --> K3["Dedicated controller manager Lease"]
     K1 --> API["Kubernetes API"]
     K2 --> API
     K3 --> API
-    API --> STORE["Kho dữ liệu cụm"]
-    STORE --> RAFT["Nhóm etcd tự thực hiện đồng thuận Raft"]
+    API --> STORE["Cluster datastore"]
+    STORE --> RAFT["etcd group running Raft consensus independently"]
 ~~~
 
-Sơ đồ thể hiện đường phụ thuộc logic, không phải kết nối mạng trực tiếp đến một “đối tượng khóa”. Client đọc hoặc cập nhật tài nguyên thông qua API.
+The diagram shows logical dependency paths, not direct network connections to a "lock object." Clients read or update resources through the API.
 
-Để xác định một miền bầu chọn của ứng dụng, cần xét các thông tin mà implementation sử dụng, chẳng hạn:
+To identify an application's election domain, examine the information used by the implementation, such as:
 
 ~~~text
 namespace
-+ loại tài nguyên khóa
-+ tên tài nguyên khóa
-+ vai trò hoặc khóa logic bên trong bản ghi
++ lock resource type
++ lock resource name
++ logical role or key inside the record
 ~~~
 
-Nếu hai nhóm ứng dụng được cấu hình để tranh cùng một khóa logic, chúng có thể ảnh hưởng nhau. Nếu cùng tên tài nguyên nhưng khác namespace hoặc khác loại tài nguyên, đó không mặc nhiên là cùng một miền phối hợp.
+If two application groups are configured to contend for the same logical lock, they can affect each other. If they have the same resource name in different namespaces or different resource types, they are not by default the same coordination domain.
 
-Tên `spring.application.name` hoặc tên Deployment giống nhau chưa đủ chứng minh các replica cùng tranh một khóa. Phải kiểm tra cấu hình bầu chọn thực sự có hiệu lực.
+Identical `spring.application.name` or Deployment names are not enough to prove replicas contend for the same lock. You must inspect the effective election configuration.
 
-## 5. Đối tượng Lease không phải lúc nào cũng là khóa bầu leader
+## 5. A Lease object is not always a leader election lock
 
-Kubernetes có tài nguyên `Lease` thuộc API group `coordination.k8s.io`. Mục đích của một đối tượng Lease phụ thuộc thành phần sử dụng nó.
+Kubernetes has the `Lease` resource in the `coordination.k8s.io` API group. The purpose of a Lease object depends on the component using it.
 
-| Quan sát | Ý nghĩa có thể có |
+| Observation | Possible meaning |
 | --- | --- |
-| Lease của scheduler/controller manager | Phối hợp leader cho thành phần tương ứng |
-| Lease tên Node trong `kube-node-lease` | Heartbeat của kubelet |
-| Lease công bố danh tính API server | Nhận diện instance API server |
-| Lease do một workload tạo | Cơ chế phối hợp do workload đó định nghĩa |
+| Lease of scheduler/controller manager | Leader coordination for the corresponding component |
+| Lease named after a Node in `kube-node-lease` | Kubelet heartbeat |
+| Lease publishing API server identity | Identifying an API server instance |
+| Lease created by a workload | Coordination mechanism defined by that workload |
 
-[Tài liệu Leases của Kubernetes](https://kubernetes.io/docs/concepts/architecture/leases/) mô tả các cách dùng này. Vì vậy, chỉ thấy `holderIdentity` trong một Lease chưa đủ kết luận “đây là leader toàn cụm”.
+The [Kubernetes Leases documentation](https://kubernetes.io/docs/concepts/architecture/leases/) describes these uses. Therefore, merely seeing `holderIdentity` in a Lease is not enough to conclude "this is the cluster-wide leader."
 
-Với một Lease dùng cho bầu chọn, các trường như `holderIdentity`, `renewTime` và `leaseDurationSeconds` hỗ trợ client theo dõi người giữ khóa và trạng thái gia hạn. Ý nghĩa trường được mô tả trong [Kubernetes Lease API](https://kubernetes.io/docs/reference/kubernetes-api/coordination/lease-v1/).
+For a Lease used for election, fields such as `holderIdentity`, `renewTime`, and `leaseDurationSeconds` help clients track the lock holder and renewal status. Field semantics are described in [Kubernetes Lease API](https://kubernetes.io/docs/reference/kubernetes-api/coordination/lease-v1/).
 
-Cần đọc theo giao thức của client. Một giá trị holder còn nằm trong đối tượng không tự chứng minh process đó vẫn có quyền thực hiện nghiệp vụ. Hết hạn phối hợp cũng không đồng nghĩa đối tượng Lease phải tự biến mất khỏi API.
+You must interpret them according to the client's protocol. A holder value still present in the object does not by itself prove that process still has permission to perform business work. Coordination expiration also does not mean the Lease object must automatically disappear from the API.
 
-Lease của Kubernetes và khái niệm lease bên trong etcd là hai giao diện khác nhau. Không áp dụng máy móc cơ chế TTL của khóa etcd cho vòng đời đối tượng `Lease` Kubernetes.
+A Kubernetes Lease and etcd's internal lease concept are two different interfaces. Do not mechanically apply etcd key TTL mechanics to the lifecycle of a Kubernetes `Lease` object.
 
-## 6. Ví dụ Spring: một vai trò daily-report giữa ba replica
+## 6. Spring example: one daily-report role across three replicas
 
-Giả sử nhóm vận hành đã có ứng dụng `reporting` gồm ba replica trong namespace `sck-lab`. Tất cả cùng tham gia vai trò `daily-report`.
+Suppose the operations team has a `reporting` application with three replicas in the `sck-lab` namespace. All participate in the `daily-report` role.
 
-### Dependency và cấu hình minh họa
+### Dependency and illustrative configuration
 
-[Tài liệu Leader Election của Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html) mô tả implementation Fabric8 dùng ConfigMap và các sự kiện Spring Integration.
+The [Spring Cloud Kubernetes 3.3 Leader Election documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html) describes the Fabric8 implementation using a ConfigMap and Spring Integration events.
 
-Thêm dependency với phiên bản được quản lý bằng Spring Cloud BOM tương thích với ứng dụng:
+Add the dependency with its version managed by a Spring Cloud BOM compatible with the application:
 
 ~~~xml
 <dependency>
@@ -156,7 +156,7 @@ Thêm dependency với phiên bản được quản lý bằng Spring Cloud BOM 
 </dependency>
 ~~~
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -171,17 +171,17 @@ spring:
         role: daily-report
 ~~~
 
-Các thuộc tính `namespace`, `config-map-name` và `role` được định nghĩa trong [LeaderProperties 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
+The properties `namespace`, `config-map-name`, and `role` are defined in [LeaderProperties 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
 
-Đây là cấu hình **leader của ứng dụng**, không phải tham số `--leader-elect` của scheduler hoặc controller manager.
+This is **application leader** configuration, not the `--leader-elect` flag of scheduler or controller manager.
 
-Các replica cần credential và RBAC phù hợp với các thao tác của implementation: đọc/cập nhật khóa, tạo khóa nếu cấu hình cho phép và truy cập tài nguyên phụ trợ cần thiết. Một Role chỉ đọc ConfigMap không đủ cho thành phần phải sửa bản ghi bầu chọn. Bộ quyền chi tiết phải khớp client thực tế.
+Replicas need credentials and RBAC matching the implementation's operations: reading/updating the lock, creating the lock if configuration permits, and accessing required auxiliary resources. A Role that only reads ConfigMaps is insufficient for a component that must update the election record. The exact permission set must match the actual client.
 
-Khóa `reporting-daily-election` là dữ liệu phối hợp, nên tách khỏi ConfigMap chứa cấu hình nghiệp vụ. Không gắn nhầm label khiến Configuration Watcher coi cập nhật khóa là thay đổi cấu hình cần refresh ứng dụng.
+The `reporting-daily-election` lock is coordination data and should be separated from ConfigMaps containing business configuration. Do not mistakenly attach labels that cause Configuration Watcher to treat lock updates as configuration changes requiring an application refresh.
 
-### Ghi log sự kiện để nhận biết đúng tầng
+### Logging events to identify the right layer
 
-Đặt lớp sau trong package được Spring Boot quét:
+Place the following class in a package scanned by Spring Boot:
 
 ~~~java
 package example.reporting;
@@ -214,153 +214,153 @@ public class ApplicationLeadershipObserver {
 }
 ~~~
 
-Ví dụ giả định một vai trò bầu leader được cấu hình trong application context này. Với nhiều nhóm hoặc vai trò, cần phân loại sự kiện theo nguồn/context tương ứng, không dùng chung một cờ không phân biệt.
+The example assumes one leader election role configured in this application context. With multiple groups or roles, classify events by their corresponding source/context instead of sharing an undifferentiated flag.
 
-Hai sự kiện trên được phát trong ứng dụng khi framework xử lý thay đổi leadership. Chúng không phải sự kiện “node control plane được bầu”. Theo [Spring Integration Leadership Event Handling](https://docs.spring.io/spring-integration/reference/leadership-event-handling.html), ứng dụng có thể dùng leadership để điều khiển vòng đời các endpoint hoặc thành phần xử lý phù hợp.
+The two events above are published inside the application when the framework handles leadership changes. They are not "control plane node elected" events. According to [Spring Integration Leadership Event Handling](https://docs.spring.io/spring-integration/reference/leadership-event-handling.html), an application can use leadership to control the lifecycle of appropriate endpoints or processing components.
 
-Lớp minh họa chỉ ghi log. Thêm dependency và nhận sự kiện không tự khiến mọi `@Scheduled`, HTTP endpoint hoặc luồng xử lý trong ứng dụng chỉ chạy trên leader. Mã nghiệp vụ phải chủ động sử dụng trạng thái và vòng đời leadership.
+The illustrative class only logs. Adding the dependency and receiving events does not automatically make every `@Scheduled`, HTTP endpoint, or processing flow in the application run only on the leader. Business code must actively use leadership state and lifecycle.
 
-### Follower vẫn có thể phục vụ công việc khác
+### Followers can still serve other work
 
-Một thiết kế thường gặp:
-
-~~~text
-reporting-a: leader daily-report + phục vụ HTTP
-reporting-b: follower daily-report + phục vụ HTTP
-reporting-c: follower daily-report + phục vụ HTTP
-~~~
-
-Quyền điều phối báo cáo không nhất thiết quyết định toàn bộ readiness của Pod. Nếu follower vẫn phục vụ các API bình thường, đánh dấu nó không sẵn sàng chỉ vì không phải leader có thể làm giảm dung lượng phục vụ không cần thiết.
-
-Nếu có endpoint chỉ leader được xử lý, cần cơ chế định tuyến hoặc từ chối/chuyển tiếp rõ ràng. DiscoveryClient và Spring Cloud LoadBalancer thông thường không tự suy ra người giữ khóa bầu chọn để chỉ gửi lưu lượng vào đó.
-
-## 7. Phạm vi khóa quyết định ai đang cạnh tranh
-
-Ba replica chỉ phối hợp khi chúng thực sự dùng cùng miền bầu chọn mà implementation hiểu.
-
-| Cấu hình | Hệ quả có thể có |
-| --- | --- |
-| Cùng namespace, cùng ConfigMap và cùng vai trò | Cùng tranh một vai trò |
-| Cùng tên ConfigMap nhưng khác namespace | Hai miền dữ liệu tách biệt |
-| Khác khóa hoặc khác vai trò logic | Có thể có các leader độc lập |
-| Hai ứng dụng vô tình dùng chung khóa và vai trò | Có thể cạnh tranh ngoài ý muốn |
-| Mỗi replica tự tạo một tên khóa riêng | Không tạo được một leader chung cho cả nhóm |
-
-Ví dụ, `daily-report` ở môi trường thử nghiệm và sản xuất nên được tách theo phạm vi triển khai phù hợp. Ngược lại, trong một đợt blue/green, nếu hai phiên bản phải phối hợp để chỉ một bên điều phối tác vụ chung, việc vô tình đổi tên khóa theo mỗi Deployment có thể tạo thành hai nhóm độc lập.
-
-Thiết kế khóa phải xuất phát từ phạm vi nghiệp vụ: một leader cho toàn hệ thống, cho từng tenant hay cho từng phân vùng công việc. Không quyết định chỉ dựa vào tên Pod hoặc số replica.
-
-Tương tự, nhãn node `node-role.kubernetes.io/control-plane` mô tả vai trò của node. Nó không xác định Pod ứng dụng nào đang giữ leadership. Một Pod chạy trên node control plane, nếu được phép lập lịch tại đó, vẫn không vì vị trí chạy mà trở thành thành phần control plane.
-
-## 8. Khi các loại leader thay đổi, điều gì bị ảnh hưởng?
-
-### Mất một leader ứng dụng
-
-Ví dụ `reporting-a` đang điều phối báo cáo rồi dừng:
-
-1. Các replica còn lại và thư viện phải nhận biết tình trạng theo cơ chế của implementation.
-2. Một replica phù hợp có thể tiếp nhận leadership.
-3. Mã nghiệp vụ trên replica mới bắt đầu hoặc tiếp tục nhiệm vụ theo thiết kế.
-4. Các tác vụ dở dang cần được xử lý bằng checkpoint, retry và cơ chế bảo vệ dữ liệu.
-
-Việc chuyển leadership không tự khôi phục bộ nhớ, thread hoặc transaction đang dang dở trong Pod cũ. Nó cũng không đòi hỏi scheduler hoặc etcd phải đổi leader.
-
-Nếu process đã chết, không thể trông chờ nó chạy callback `OnRevokedEvent` để dọn dẹp. Cơ chế an toàn không được phụ thuộc duy nhất vào một callback chắc chắn được thực thi trước khi chết.
-
-### Mất leader của scheduler
-
-Trong cấu hình HA phù hợp, instance scheduler khác có thể tiếp quản. Trong khoảng chuyển tiếp, quyết định lập lịch mới có thể bị chậm.
-
-Pod ứng dụng đang chạy không tự mất trạng thái leadership chỉ vì scheduler đổi leader. Tuy nhiên, nếu ứng dụng cần Pod mới thay thế một Pod hỏng thì sự chậm trễ của tầng hạ tầng có thể ảnh hưởng gián tiếp đến thời gian phục hồi.
-
-### Mất leader của controller manager
-
-Các vòng điều khiển do thành phần đó đảm nhiệm có thể tạm chậm cho đến khi có instance tiếp quản. Tùy vòng điều khiển, việc duy trì số replica hoặc cập nhật trạng thái liên quan có thể chịu ảnh hưởng.
-
-Điều này không phải một lệnh gửi tới Spring để đổi leader nghiệp vụ.
-
-### Mất khả năng ghi qua API hoặc mất quorum etcd
-
-Ứng dụng dùng Kubernetes làm nơi phối hợp phụ thuộc khả năng truy cập API và khả năng lưu thay đổi khóa.
-
-[Tài liệu thiết kế etcd](https://etcd.io/docs/v3.6/learning/design-learner/) phân tích vai trò của quorum trong các tình huống phân vùng mạng. Nếu đường phối hợp không hoạt động, cả leader election của ứng dụng và các thành phần hạ tầng phụ thuộc đường đó có thể gặp vấn đề.
-
-Tuy nhiên, không suy ra mọi Pod đang chạy đều lập tức dừng. Process nghiệp vụ có thể tiếp tục chạy bằng trạng thái cũ hoặc thực hiện công việc không phụ thuộc API. Điều này càng làm chính sách an toàn khi không xác nhận được leadership trở nên quan trọng.
-
-### Tách quan hệ phụ thuộc khỏi quan hệ đồng nhất
+A common design:
 
 ~~~text
-API/etcd gặp sự cố
-    -> có thể ảnh hưởng nhiều nhóm phối hợp
-
-Không suy ra:
-    leader reporting = leader scheduler = leader etcd
+reporting-a: leader daily-report + serves HTTP
+reporting-b: follower daily-report + serves HTTP
+reporting-c: follower daily-report + serves HTTP
 ~~~
 
-Các nhóm bầu chọn độc lập về trách nhiệm vẫn có thể cùng chịu một sự cố hạ tầng.
+Report coordination rights do not necessarily determine the entire Pod's readiness. If followers still serve normal APIs, marking them unready just because they are not the leader can unnecessarily reduce serving capacity.
 
-## 9. Một leader không đồng nghĩa tác vụ chỉ có hiệu ứng đúng một lần
+If an endpoint must only be handled by the leader, an explicit routing, rejection, or forwarding mechanism is required. `DiscoveryClient` and `Spring Cloud LoadBalancer` do not normally infer the election lock holder to send traffic exclusively there.
 
-Giả sử ứng dụng cần xuất báo cáo `report-date=2026-11-24`. Sau khi leader cũ gửi yêu cầu lưu kết quả, kết nối timeout. Leader mới không biết việc lưu đã thành công hay chưa và thực hiện lại.
+## 7. Lock scope decides who is competing
 
-Ngay cả khi việc chuyển leadership diễn ra đúng, vẫn có thể xuất hiện:
+Three replicas coordinate only when they actually share the same election domain understood by the implementation.
 
-- Tác vụ chạy lại sau một kết quả không xác định.
-- Hai công việc chồng lấn trong khoảng chuyển tiếp.
-- Process cũ tiếp tục thực hiện side effect sau khi mất quyền.
-- Một phần công việc đã hoàn thành nhưng checkpoint chưa ghi nhận.
-
-Tài liệu [client-go leader election](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection) nêu rõ cơ chế đó không bảo đảm fencing. Đây là giới hạn cần hiểu khi dùng bầu leader làm cơ chế phối hợp; không được biến sự tồn tại của một bản ghi khóa thành lời hứa rằng mọi side effect bên ngoài đã được loại trừ trùng lặp.
-
-Đối với ứng dụng nghiệp vụ, cần phân biệt:
-
-| Cơ chế | Vấn đề xử lý |
+| Configuration | Possible consequence |
 | --- | --- |
-| Leader election | Chọn instance điều phối một vai trò |
-| Idempotency key | Tránh lặp hiệu ứng cho cùng thao tác nghiệp vụ |
-| Unique constraint/transaction | Bảo vệ bất biến trong kho dữ liệu |
-| Fencing token | Cho hệ thống đích từ chối quyền sở hữu đã cũ |
-| Checkpoint và retry | Tiếp tục công việc sau gián đoạn |
+| Same namespace, same ConfigMap, and same role | Compete for the same role |
+| Same ConfigMap name but different namespaces | Two separate data domains |
+| Different lock or different logical role | Can have independent leaders |
+| Two applications accidentally share lock and role | May contend unintentionally |
+| Each replica generates its own lock name | Fails to elect a single shared leader for the group |
 
-Ví dụ `daily-report:2026-11-24` có thể là khóa idempotency. Việc kiểm tra và ghi khóa cần được thiết kế cùng thao tác nghiệp vụ tại nơi bảo vệ dữ liệu; một cờ `isLeader` trong RAM không thay thế điều đó.
+For example, `daily-report` in test and production environments should be isolated according to the appropriate deployment scope. Conversely, during a blue/green rollout, if two versions must coordinate so that only one party coordinates a shared task, accidentally changing the lock name per Deployment can create two independent groups.
 
-Fencing đòi hỏi hệ thống đích kiểm tra thứ tự/quyền sở hữu phù hợp và từ chối thao tác từ chủ cũ. Tự sinh một số trong từng Pod hoặc coi `metadata.resourceVersion` là số nguyên fencing dùng chung cho mọi hệ thống không phải thiết kế mặc nhiên đúng.
+Lock design must stem from business scope: one leader for the whole system, per tenant, or per work partition. Do not decide based solely on Pod names or replica counts.
 
-Vì vậy, leader election giúp giảm sự cạnh tranh và tổ chức trách nhiệm; tính đúng đắn của kết quả vẫn phải được bảo vệ tại lớp nghiệp vụ và lưu trữ.
+Similarly, the node label `node-role.kubernetes.io/control-plane` describes the node's role. It does not determine which application Pod holds leadership. A Pod running on a control plane node, if permitted to schedule there, still does not become a control plane component because of where it runs.
 
-## 10. Thực hành quan sát hai miền bầu chọn
+## 8. When different kinds of leaders change, what is affected?
 
-Mục tiêu là chứng minh một leader ứng dụng không đồng nhất với các leader hạ tầng. Không cần gây lỗi control plane để học sự khác biệt này.
+### Losing an application leader
 
-### Điều kiện
+Suppose `reporting-a` is coordinating reports and then stops:
 
-- Có ứng dụng `reporting` đã triển khai ba replica trong `sck-lab`, nhãn `app=reporting`.
-- Các replica dùng cùng cấu hình bầu chọn ở phần 6.
-- ServiceAccount ứng dụng đã được cấp quyền phù hợp với implementation.
-- Người quan sát được đọc Pod, log và ConfigMap của ứng dụng.
-- Phần xem Lease hệ thống chỉ thực hiện nếu tài khoản vận hành được cấp quyền đó. Managed Kubernetes có thể không công bố đầy đủ control plane cho người dùng.
+1. Remaining replicas and the library must detect the state per the implementation's mechanism.
+2. An eligible replica can assume leadership.
+3. Business code on the new replica starts or resumes the task as designed.
+4. Unfinished tasks must be handled with checkpoints, retries, and data-protection mechanisms.
 
-Các lệnh trong bài dùng PowerShell. Đây là thao tác quan sát trên môi trường đã chuẩn bị, không phải bộ cài đặt cụm hoặc triển khai đầy đủ ứng dụng.
+Transferring leadership does not automatically recover in-memory state, threads, or in-flight transactions inside the old Pod. It also does not require the scheduler or etcd to switch leaders.
 
-### Bước 1: ghi lại danh sách replica và khóa ứng dụng
+If the process has crashed, you cannot rely on it running the `OnRevokedEvent` callback to clean up. Safety mechanisms must not depend solely on a callback guaranteed to execute before death.
+
+### Losing the scheduler leader
+
+In an appropriate HA setup, another scheduler instance can take over. During the transition, new scheduling decisions may be delayed.
+
+Running application Pods do not automatically lose their leadership state just because the scheduler changed leaders. However, if the application needs a new Pod to replace a failed Pod, infrastructure-layer delay can indirectly affect recovery time.
+
+### Losing the controller manager leader
+
+Control loops managed by that component may pause briefly until another instance takes over. Depending on the control loop, maintaining replica counts or updating related statuses may be affected.
+
+This is not a command sent to Spring to switch the business leader.
+
+### Losing API write capability or losing etcd quorum
+
+An application using Kubernetes for coordination depends on API reachability and the ability to persist lock changes.
+
+The [etcd design documentation](https://etcd.io/docs/v3.6/learning/design-learner/) analyzes the role of quorum in network partition scenarios. If the coordination path stops working, both application leader election and infrastructure components relying on that path may encounter issues.
+
+However, do not deduce that every running Pod immediately stops. Business processes may continue running with stale state or perform work that does not depend on the API. This makes a safety policy when leadership cannot be confirmed even more important.
+
+### Separating dependency from identity
+
+~~~text
+API/etcd experiences an outage
+    -> can affect multiple coordination groups
+
+Do not infer:
+    reporting leader = scheduler leader = etcd leader
+~~~
+
+Election groups with independent responsibilities can still share a common infrastructure failure.
+
+## 9. One leader does not mean a task has effects exactly once
+
+Suppose the application needs to export report `report-date=2026-11-24`. After the old leader sends the save-result request, the connection times out. The new leader does not know whether the save succeeded and executes it again.
+
+Even when leadership handover happens properly, you can still encounter:
+
+- A task re-running after an indeterminate result.
+- Two executions overlapping during the transition window.
+- An old process continuing to perform side effects after losing leadership.
+- Part of the work completing without the checkpoint being recorded.
+
+The [client-go leader election](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection) documentation explicitly states that the mechanism does not guarantee fencing. This is a limitation to understand when using leader election as a coordination mechanism; do not turn the existence of a lock record into a promise that all external side effects are deduplicated.
+
+For business applications, distinguish:
+
+| Mechanism | Problem addressed |
+| --- | --- |
+| Leader election | Choose the instance coordinating a role |
+| Idempotency key | Avoid duplicate effects for the same business operation |
+| Unique constraint/transaction | Enforce invariants in the data store |
+| Fencing token | Allow the target system to reject stale ownership |
+| Checkpoints and retries | Resume work after interruption |
+
+For example, `daily-report:2026-11-24` can serve as an idempotency key. Checking and recording the key must be designed alongside the business operation at the data-protection boundary; an in-RAM `isLeader` flag does not replace it.
+
+Fencing requires the target system to validate sequence/ownership properly and reject operations from a stale owner. Generating a number locally in each Pod or treating `metadata.resourceVersion` as a universal fencing integer across every system is not an automatically valid design.
+
+Therefore, leader election reduces contention and organizes responsibility; correctness of outcomes must still be protected at the business and storage layers.
+
+## 10. Hands-on observation of the two election domains
+
+The goal is to demonstrate that an application leader is not identical to infrastructure leaders. You do not need to induce a control plane failure to learn this difference.
+
+### Prerequisites
+
+- A `reporting` application is deployed with three replicas in `sck-lab`, labeled `app=reporting`.
+- Replicas use the same election configuration from section 6.
+- The application ServiceAccount has been granted permissions matching the implementation.
+- The observer can read Pods, logs, and ConfigMaps of the application.
+- Inspecting system Leases should only be performed if the operator account has those permissions. Managed Kubernetes may not expose the full control plane to users.
+
+The commands in this lesson use PowerShell. These are observation operations on a prepared environment, not a cluster installer or full application deployment.
+
+### Step 1: record the replica list and application lock
 
 ~~~powershell
 kubectl -n sck-lab get pods -l app=reporting -o wide
 kubectl -n sck-lab get configmap reporting-daily-election -o yaml
 ~~~
 
-Ghi lại:
+Record:
 
-- Namespace và loại tài nguyên khóa.
-- Tên khóa và vai trò `daily-report` đã cấu hình.
-- Các trường dữ liệu bầu chọn do implementation thực tế lưu.
-- Danh tính ứng viên/leader, đối chiếu với định danh mà thư viện sử dụng.
+- Namespace and lock resource type.
+- Lock name and configured `daily-report` role.
+- Election data fields stored by the actual implementation.
+- Candidate/leader identity, compared against the identifier used by the library.
 
-Không mặc định mọi trường leader ID đều bằng tên Pod. HOSTNAME trong ví dụ log chỉ là thông tin nhận diện instance quan sát được.
+Do not assume every leader ID field equals the Pod name. `HOSTNAME` in the log example is simply an observable instance identifier.
 
-Đọc đúng ConfigMap khóa, không tìm Lease của ứng dụng rồi kết luận thất bại nếu đang dùng implementation ConfigMap của bài.
+Read the right lock ConfigMap; do not look for an application Lease and conclude failure when using this lesson's ConfigMap implementation.
 
-### Bước 2: xem log leadership của từng replica
+### Step 2: inspect leadership logs of each replica
 
 ~~~powershell
 $reportingPods = (kubectl -n sck-lab get pods -l app=reporting -o json | ConvertFrom-Json).items.metadata.name
@@ -370,50 +370,50 @@ foreach ($podName in $reportingPods) {
 }
 ~~~
 
-Tìm `APPLICATION_LEADERSHIP_GRANTED` và `APPLICATION_LEADERSHIP_REVOKED`. Nếu log khởi động đã nằm ngoài khoảng đọc, điều chỉnh thời gian hoặc xem hệ thống log tập trung.
+Look for `APPLICATION_LEADERSHIP_GRANTED` and `APPLICATION_LEADERSHIP_REVOKED`. If startup logs fall outside the read window, adjust the time range or inspect the centralized logging system.
 
-Hai Pod từng có log granted ở hai thời điểm khác nhau không chứng minh có hai leader đồng thời. Cần đặt chúng lên cùng dòng thời gian và xem quá trình chuyển quyền.
+Two Pods having granted logs at two different times does not prove there were two simultaneous leaders. You must place them on a shared timeline and inspect the handover process.
 
-Ngược lại, chỉ đọc được log của một Pod không chứng minh các Pod khác không thực hiện tác vụ. Quan sát đầy đủ các replica và kết quả công việc mới giúp đánh giá đúng.
+Conversely, reading logs from only one Pod does not prove other Pods did not run the task. Observing all replicas and actual task outputs is required for an accurate assessment.
 
-### Bước 3: quan sát Lease control plane bằng quyền vận hành
+### Step 3: observe control plane Leases with operator permissions
 
-Nếu có quyền đọc:
+If read permissions are available:
 
 ~~~powershell
 kubectl -n kube-system get leases.coordination.k8s.io -o custom-columns='NAME:.metadata.name,HOLDER:.spec.holderIdentity,RENEW:.spec.renewTime,DURATION:.spec.leaseDurationSeconds'
 ~~~
 
-Xác định các Lease thực sự thuộc scheduler/controller manager theo cấu hình cụm. Không coi toàn bộ dòng trong namespace `kube-system` là khóa cùng một cuộc bầu chọn.
+Identify the Leases that actually belong to scheduler/controller manager per cluster configuration. Do not treat every row in the `kube-system` namespace as a lock for the same election.
 
-Nếu có các tên thông thường, có thể đọc riêng:
+If standard names exist, you can read them individually:
 
 ~~~powershell
 kubectl -n kube-system get lease kube-scheduler -o yaml
 kubectl -n kube-system get lease kube-controller-manager -o yaml
 ~~~
 
-Nếu tài nguyên không tồn tại hoặc bị từ chối đọc, kết luận phù hợp là **chưa quan sát được qua tài khoản và giao diện này**. Điều đó không chứng minh thành phần không có cơ chế HA hoặc không có leader election.
+If a resource does not exist or read access is denied, the appropriate conclusion is **not observable via this account and interface**. That does not prove the component lacks HA or leader election.
 
-Không cần cấp quyền sửa các Lease này cho ứng dụng để hoàn thành bài học.
+You do not need to grant the application permission to modify these Leases to complete this lesson.
 
-### Bước 4: đối chiếu bằng một bảng thời gian
+### Step 4: compare using a timeline table
 
-| Mốc | Leader daily-report | Holder scheduler | Holder controller manager | Điều kiện quan sát |
+| Milestone | daily-report leader | scheduler holder | controller manager holder | Observation conditions |
 | --- | --- | --- | --- | --- |
-| Ban đầu | Điền từ khóa và log | Điền nếu được phép xem | Điền nếu được phép xem | Cụm hoạt động ổn định |
-| Sau thay đổi replica ứng dụng trong lab | Điền quan sát mới | Điền quan sát mới | Điền quan sát mới | Không cố ý thay đổi control plane |
-| Sau khi hệ thống ổn định | Điền quan sát mới | Điền quan sát mới | Điền quan sát mới | Kiểm tra tác vụ nghiệp vụ |
+| Initial | Fill from lock and logs | Fill if viewable | Fill if viewable | Cluster operating stably |
+| After changing app replicas in lab | Fill new observation | Fill new observation | Fill new observation | No intentional control plane changes |
+| After system stabilizes | Fill new observation | Fill new observation | Fill new observation | Verify business task |
 
-Trong một bài kiểm tra chuyển quyền ứng dụng đã được chuẩn bị, có thể dừng có kiểm soát replica đang giữ leadership rồi theo dõi replica khác tiếp nhận. Không cần dừng scheduler, sửa khóa hệ thống hoặc tác động vào thành viên etcd.
+In a prepared application handover test, you can perform a controlled stop of the replica holding leadership and watch another replica take over. There is no need to stop the scheduler, modify system locks, or touch etcd members.
 
-Kỳ vọng là thay đổi leader ứng dụng không đòi hỏi đổi holder của scheduler/controller manager. Nếu có nhiều thay đổi trùng thời điểm, cần kiểm tra sự kiện hạ tầng thay vì kết luận chúng là cùng một cuộc bầu chọn.
+The expectation is that changing the application leader does not require changing the holder of scheduler/controller manager. If multiple changes coincide in time, inspect infrastructure events rather than concluding they belong to the same election.
 
-Không áp dụng một thời gian failover cố định từ implementation Lease khác cho cơ chế ConfigMap trong bài. Hãy đo trên phiên bản và cấu hình thực tế.
+Do not apply a fixed failover time from another Lease implementation to the ConfigMap mechanism in this lesson. Measure on the actual version and configuration.
 
-### Bước 5: kiểm tra ranh giới quyền
+### Step 5: verify permission boundaries
 
-Với người vận hành có quyền impersonate:
+For an operator with impersonate permissions:
 
 ~~~powershell
 $appIdentity = "system:serviceaccount:sck-lab:reporting"
@@ -425,72 +425,72 @@ kubectl auth can-i update leases.coordination.k8s.io/kube-scheduler -n kube-syst
 kubectl auth can-i update leases.coordination.k8s.io/kube-controller-manager -n kube-system --as=$appIdentity
 ~~~
 
-Các quyền trên khóa ứng dụng phải phù hợp thao tác của implementation. Các quyền sửa khóa hệ thống không thuộc nhu cầu của ứng dụng báo cáo và được kỳ vọng trả `no` trong chính sách lab.
+Permissions on the application lock must match the implementation's operations. Permissions to modify system locks are not part of the reporting application's needs and are expected to return `no` in the lab policy.
 
-Nếu câu trả lời rộng hơn dự định, kiểm tra tổng các binding đã cấp. Đổi `role` của Spring không làm thay đổi quyền RBAC của ServiceAccount.
+If the answer is broader than intended, check the aggregate bindings granted. Changing Spring's `role` does not change the ServiceAccount's RBAC permissions.
 
-## 11. Chẩn đoán đúng tầng khi có sự cố
+## 11. Diagnosing the right layer during incidents
 
-| Hiện tượng | Giả thuyết cần kiểm tra trước | Không nên suy ra ngay |
+| Symptom | Hypothesis to check first | Do not jump to concluding |
 | --- | --- | --- |
-| Cả ba replica đều chạy cùng tác vụ | Mã tác vụ chưa sử dụng leadership hoặc khóa/vai trò không cùng nhóm | Scheduler có nhiều leader |
-| Không replica nào nhận leadership | Cấu hình, quyền khóa, credential, API và trạng thái ứng viên | Phải đổi leader etcd |
-| Một Pod nhận revoked liên tục | Lỗi API, vòng đời ứng dụng, tranh khóa và implementation | Node đó bị loại khỏi control plane |
-| Không lên được Pod thay thế | Lập lịch, tài nguyên, controller và node | Chỉ cần sửa listener Spring |
-| API không ghi được khóa, nhiều workload cùng bị ảnh hưởng | Kết nối API hoặc vấn đề hạ tầng dùng chung | Mọi ứng dụng đang cùng tranh một khóa |
-| etcd đổi leader nhưng leader ứng dụng giữ nguyên | Bầu chọn etcd đã phục hồi và đường phối hợp ứng dụng chưa mất điều kiện | Listener ứng dụng bị hỏng |
-| Hai cụm đều có leader của cùng ứng dụng | Mỗi cụm có khóa và miền API riêng | Kubernetes đang vi phạm tính duy nhất toàn cầu |
+| All three replicas run the same task | Task code does not use leadership, or lock/role are not in the same group | Scheduler has multiple leaders |
+| No replica receives leadership | Config, lock permissions, credentials, API, and candidate state | Must switch etcd leader |
+| One Pod repeatedly receives revoked | API errors, app lifecycle, lock contention, and implementation | That node was ejected from the control plane |
+| Replacement Pod cannot start | Scheduling, resources, controller, and node | Only need to fix the Spring listener |
+| API fails to write locks, multiple workloads affected | API connectivity or shared infrastructure issue | All apps are contending for one lock |
+| etcd changes leader while app leader stays the same | etcd election recovered and app coordination path did not lose its condition | App listener is broken |
+| Two clusters both have a leader for the same app | Each cluster has its own lock and API domain | Kubernetes is violating global uniqueness |
 
-Một số câu hỏi hữu ích khi đọc log:
+Useful questions when reading logs:
 
-1. Log do process Spring hay thành phần hạ tầng phát?
-2. Danh tính leader được nhắc tới là Pod, instance control plane hay thành viên etcd?
-3. Đối tượng phối hợp nằm ở namespace nào và thuộc loại tài nguyên nào?
-4. Cùng một tên vai trò có đang bị dùng bởi nhiều nhóm ngoài ý muốn không?
-5. Có bằng chứng side effect trùng lặp hay mới chỉ có các sự kiện granted ở những thời điểm khác nhau?
-6. Sự cố chỉ ảnh hưởng một vai trò hay nhiều đường truy cập API?
+1. Was the log emitted by the Spring process or an infrastructure component?
+2. Is the mentioned leader identity a Pod, a control plane instance, or an etcd member?
+3. Which namespace and resource type does the coordination object belong to?
+4. Is the same role name unintentionally used by multiple groups?
+5. Is there evidence of duplicate side effects, or only granted events at different timestamps?
+6. Does the incident affect only one role or multiple API access paths?
 
-Chỉ thấy chữ “leader” trong log chưa đủ xác định phạm vi sự cố.
+Merely seeing the word "leader" in a log is not enough to determine the scope of an incident.
 
-## 12. Khi nào ứng dụng thật sự cần bầu leader?
+## 12. When does an application truly need leader election?
 
-Trong phạm vi Spring Cloud Kubernetes, hãy bắt đầu từ yêu cầu công việc, không từ việc có sẵn một dependency.
+Within the scope of Spring Cloud Kubernetes, start from the workload requirement, not from having a dependency available.
 
-| Nhu cầu | Hướng suy nghĩ |
+| Requirement | Direction of thought |
 | --- | --- |
-| API stateless phục vụ song song trên nhiều replica | Thường không cần thêm leader chỉ để xử lý HTTP |
-| Một replica điều phối công việc dùng chung | Có thể cần bầu leader hoặc cơ chế điều phối tương đương |
-| Công việc đã được hệ thống hàng đợi phân công | Đánh giá cơ chế phân công hiện có trước khi thêm một leader toàn cục |
-| Tác vụ cần tránh lặp hiệu ứng | Bảo vệ bằng idempotency/transaction; leadership chưa đủ |
-| Cần một điều phối viên cho nhiều cụm | Khóa chỉ trong từng cụm không tự tạo phạm vi toàn cầu |
-| Muốn bảo vệ tính sẵn sàng của scheduler/etcd | Đây là thiết kế control plane do nền tảng quản lý |
+| Stateless API serving in parallel across replicas | Usually no need to add a leader just to handle HTTP |
+| One replica coordinating shared work | May need leader election or an equivalent coordination mechanism |
+| Work already dispatched by a queue system | Evaluate existing dispatch mechanism before adding a global leader |
+| Task needing duplicate-effect prevention | Protect with idempotency/transactions; leadership alone is insufficient |
+| Need one coordinator across multiple clusters | Per-cluster locks do not automatically create global scope |
+| Want to protect scheduler/etcd availability | This is control plane design managed by the platform |
 
-Việc có ba replica giúp dự phòng process, nhưng không tự quy định replica nào được thực hiện tác vụ độc quyền. Việc chỉ chạy một replica cũng không tạo lời bảo đảm “đúng một lần” khi có restart, retry hoặc kết quả ghi không xác định.
+Having three replicas provides process redundancy, but does not automatically specify which replica gets to perform an exclusive task. Running only one replica also does not guarantee "exactly once" across restarts, retries, or indeterminate write outcomes.
 
-Nếu quyết định dùng leader election, phải xác định rõ cách bắt đầu công việc, cách ngừng nhận công việc mới khi mất quyền và cách bảo vệ thao tác đang dở. Không chạy một tác vụ dài ngay trong listener chỉ để chứng minh đã trở thành leader; nên quản lý vòng đời công việc theo thiết kế ứng dụng.
+If you decide to use leader election, clearly define how work starts, how new work stops being accepted upon leadership loss, and how in-flight operations are protected. Do not run a long task directly inside the listener just to prove it became leader; manage work lifecycle according to application design.
 
-Quan sát sức khỏe cũng cần tách biệt:
+Health observation also needs separation:
 
-- `Running` cho biết trạng thái Pod theo Kubernetes, không xác nhận quyền điều phối.
-- `Ready` cho biết điều kiện nhận traffic đã cấu hình, không tự xác nhận leadership.
-- Leadership xác định vai trò đang được framework cấp, không chứng minh tác vụ nghiệp vụ đã hoàn thành.
-- Thành công nghiệp vụ cần được xác nhận tại hệ thống xử lý hoặc lưu kết quả.
+- `Running` indicates Pod status per Kubernetes, not coordination rights.
+- `Ready` indicates configured traffic-receiving conditions, not automatic confirmation of leadership.
+- Leadership indicates the role granted by the framework, not proof that business tasks have completed.
+- Business success must be confirmed at the processing system or result store.
 
-## 13. Tự kiểm tra bằng tình huống
+## 13. Scenario-based self-check
 
-**Tình huống 1:** Cụm có ba control-plane node và ba replica Spring, mỗi replica có một lịch chạy giống nhau. Đã có HA control plane thì lịch có tự chạy một lần không?  
-Không. HA của thành phần hạ tầng không lựa chọn replica chạy tác vụ Spring. Ứng dụng cần cơ chế điều phối phù hợp và bảo vệ kết quả.
+**Scenario 1:** A cluster has three control-plane nodes and three Spring replicas, each with an identical schedule. Since the control plane is HA, will the schedule automatically run once?  
+No. Infrastructure component HA does not select which replica runs a Spring task. The application needs an appropriate coordination mechanism and result protection.
 
-**Tình huống 2:** `reporting-b` nhận `OnGrantedEvent`. Có cần ServiceAccount của nó có quyền sửa Lease `kube-scheduler` không?  
-Không. Sự kiện chỉ liên quan vai trò ứng dụng. Quyền phối hợp chỉ cần khớp tài nguyên và phạm vi của cơ chế đang dùng.
+**Scenario 2:** `reporting-b` receives `OnGrantedEvent`. Does its ServiceAccount need permission to modify the `kube-scheduler` Lease?  
+No. The event only relates to the application role. Coordination permissions only need to match the resource and scope of the mechanism in use.
 
-**Tình huống 3:** Thấy ba Lease công bố danh tính API server trong `kube-system`. Có phải có ba leader Kubernetes không?  
-Không. Lease có nhiều mục đích; bản ghi danh tính không phải bằng chứng các instance đang cùng tranh một quyền điều phối duy nhất.
+**Scenario 3:** You see three Leases publishing API server identities in `kube-system`. Does that mean there are three Kubernetes leaders?  
+No. Leases have multiple purposes; identity records are not evidence that instances are competing for a single coordination right.
 
-**Tình huống 4:** Leader cũ mất kết nối API nhưng vẫn kết nối được cơ sở dữ liệu. Có thể mặc định nó không ghi thêm dữ liệu không?  
-Không. Cần xem hành vi implementation, vòng đời tác vụ và cơ chế bảo vệ ở hệ thống đích. Một bản ghi khóa không tự chặn process cũ.
+**Scenario 4:** The old leader loses API connectivity but can still reach the database. Can we assume it will not write any more data?  
+No. You must inspect the implementation's behavior, task lifecycle, and protection mechanisms at the target system. A lock record does not automatically block the old process.
 
-**Tình huống 5:** Mỗi cụm có một ứng dụng cùng tên và cùng tên ConfigMap khóa. Có thể có hai leader cho cùng công việc toàn cầu không?  
-Có. Nếu chỉ phối hợp trong API của từng cụm, đó là hai miền bầu chọn độc lập. Yêu cầu độc quyền toàn cầu cần thiết kế phạm vi phối hợp tương ứng.
+**Scenario 5:** Each cluster runs an application with the same name and the same lock ConfigMap name. Can there be two leaders for the same global task?  
+Yes. If coordination happens only within each cluster's API, those are two independent election domains. Global exclusivity requirements need a corresponding coordination scope design.
 
-Hoàn thành bài học khi bạn mô tả được **leader của việc gì, giữa những ứng viên nào, trên khóa và phạm vi nào**, đồng thời chỉ ra được phần trách nhiệm thuộc ứng dụng và phần thuộc nền tảng Kubernetes.
+You have completed this lesson when you can describe **leader of what task, among which candidates, on which lock and scope**, while identifying which responsibilities belong to the application and which belong to the Kubernetes platform.

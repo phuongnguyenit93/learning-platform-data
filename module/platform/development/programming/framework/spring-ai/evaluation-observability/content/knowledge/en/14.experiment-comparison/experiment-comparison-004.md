@@ -1,86 +1,86 @@
-# Đánh giá biến động qua nhiều lần chạy
+# Evaluating Variance Across Multiple Runs
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; kết hợp metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool calling tests; combine metrics, traces, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh công nghệ:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Các số liệu trong bài là ví dụ tổng hợp để học cách thiết kế phép đo, không phải kết quả benchmark của một model cụ thể.
+> **Technology context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Numbers in this lesson are synthetic examples for learning measurement design, not benchmark results for a specific model.
 
-## 1. Vì sao một lần chạy chưa đủ?
+## 1. Why is a single run not enough?
 
-Một bộ regression có 100 tình huống. Hôm nay ứng dụng đạt 91 PASS; chạy lại ngày mai chỉ đạt 87 PASS, dù nhóm không sửa prompt hay code. Nếu chỉ lưu một con số cho mỗi phiên bản, nhóm khó biết:
+A regression suite has 100 scenarios. Today the application scores 91 PASS; re-run tomorrow it scores only 87 PASS, even though the team changed neither prompts nor code. Storing only a single number per version makes it hard to tell:
 
-- Chênh lệch là **dao động ngẫu nhiên** của model hay là regression thật?
-- Generator đã tạo câu trả lời khác nhau cho cùng câu hỏi?
-- Judge LLM đã đổi verdict dù answer/evidence không đổi?
-- Provider chuyển model alias sang backend revision khác?
-- Vector index, corpus hoặc tool output thay đổi giữa hai lần chạy?
-- Quota, retry, concurrency hay latency đã làm mất verdict ở những case khó?
+- Is the gap **random fluctuation** of the model or a real regression?
+- Did the generator produce different answers for the same question?
+- Did the judge LLM flip its verdict even though the answer/evidence did not change?
+- Did the provider route the model alias to a different backend revision?
+- Did the vector index, corpus, or tool outputs change between the two runs?
+- Did quotas, retries, concurrency, or latency drop verdicts on hard cases?
 
-Với ứng dụng Spring AI, **một run là một mẫu quan sát**, không phải sự thật tuyệt đối về chất lượng model. Cần chạy lặp lại dưới điều kiện được kiểm soát, giữ lại kết quả theo từng case và phân tích độ biến động.
+In Spring AI applications, **one run is a single observation sample**, not an absolute truth about model quality. You must repeat runs under controlled conditions, retain per-case results, and analyze variance.
 
-Mục tiêu không phải chỉ tìm ra điểm trung bình cao nhất. Ta cần biết **hệ thống ổn định đến đâu, tình huống nào hay đổi verdict, biến động đến từ generator hay evaluator, và liệu có xu hướng suy giảm theo thời gian hay không**.
+The goal is not merely finding the highest average score. You need to know **how stable the system is, which scenarios flip verdicts, whether variance comes from the generator or evaluator, and whether quality is drifting downward over time**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **repeatability**, **reproducibility**, stochastic variation và drift.
-2. Thiết kế nhiều lần chạy trên cùng dataset với run manifest và run blocks.
-3. Tách biến động của generator, retriever, tool và judge.
-4. Đo pass rate từng run, trung bình qua runs, độ lệch chuẩn, confidence interval và coverage.
-5. Tính **pass probability**, verdict flip rate và độ ổn định theo từng case.
-6. Nhận diện flaky cases, lỗi kỹ thuật và biến động do provider/time window.
-7. Viết Java 21 aggregator và JUnit tests cho repeated runs.
-8. So sánh A/B theo các run blocks ghép cặp, không coi mọi request lặp là quan sát độc lập.
-9. Kết hợp score distribution, critical failures, metrics, traces, latency, token và cost trong quyết định release.
+1. Distinguish **repeatability**, **reproducibility**, stochastic variation, and drift.
+2. Design multiple runs on the same dataset using run manifests and run blocks.
+3. Separate generator, retriever, tool, and judge variance.
+4. Measure per-run pass rate, mean across runs, standard deviation, confidence intervals, and coverage.
+5. Compute **pass probability**, verdict flip rate, and per-case stability.
+6. Identify flaky cases, technical errors, and provider/time-window variations.
+7. Write a Java 21 aggregator and JUnit tests for repeated runs.
+8. Compare A/B across paired run blocks without treating repeated requests as independent observations.
+9. Combine score distributions, critical failures, metrics, traces, latency, tokens, and cost in release decisions.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa trong evaluation |
+| Concept | Meaning in evaluation |
 |---|---|
-| **Repeatability — tính lặp lại** | Cùng nhóm, cùng môi trường và điều kiện gần như không đổi, chạy lại có kết quả tương tự đến mức nào? |
-| **Reproducibility — khả năng tái lập** | Nhóm khác có thể dùng manifest, artifacts và môi trường được mô tả để thực hiện lại thí nghiệm và kiểm tra kết luận không? |
-| **Stochastic variation — biến động ngẫu nhiên** | Kết quả thay đổi dù cấu hình và dữ liệu đầu vào được giữ cố định, ví dụ do sampling hoặc hành vi serving |
-| **Drift — thay đổi theo thời gian** | Chất lượng/phân bố kết quả thay đổi có hệ thống qua thời gian, do model, dữ liệu, traffic, provider hoặc môi trường |
-| **Flaky case** | Một tình huống có lúc PASS, lúc FAIL hoặc lúc không có verdict qua các lần chạy |
+| **Repeatability** | For the same team, environment, and nearly identical conditions, how consistent are repeated runs? |
+| **Reproducibility** | Can another team use the described manifest, artifacts, and environment to re-run the experiment and verify the conclusion? |
+| **Stochastic variation** | Outputs vary despite fixed configuration and inputs, e.g., due to sampling or serving behavior |
+| **Drift** | Quality or output distribution shifts systematically over time due to model, data, traffic, provider, or environment changes |
+| **Flaky case** | A scenario that sometimes PASSes, sometimes FAILs, or lacks a verdict across repeated runs |
 
-Một pipeline có thể **repeatable nhưng không reproducible** nếu chỉ máy của một người có cấu hình bí mật chưa được ghi lại. Ngược lại, manifest có thể đầy đủ nhưng hosted LLM vẫn không trả output giống từng token vì provider thay backend hoặc sampling.
+A pipeline can be **repeatable yet not reproducible** if only one person's machine holds an undocumented configuration. Conversely, a manifest can be complete yet a hosted LLM still fails to emit token-identical outputs because the provider updates its backend or sampling.
 
-### Không đồng nhất temperature=0 với deterministic tuyệt đối
+### Do not equate temperature=0 with strict determinism
 
-`temperature=0` thường giảm ngẫu nhiên trong sampling, nhưng không đảm bảo output giống từng token giữa các lần gọi API. Provider có thể:
+`temperature=0` generally reduces sampling randomness, but does not guarantee token-identical outputs across API calls. A provider may:
 
-- thay model revision phía sau một alias;
-- thay hardware, batching hoặc inference backend;
-- cập nhật safety policy, tokenizer hoặc serving logic;
-- định tuyến request đến nhiều deployment;
-- không hỗ trợ seed hoặc chỉ hỗ trợ seed theo điều kiện nhất định.
+- swap the model revision behind an alias;
+- change hardware, batching, or inference backends;
+- update safety policies, tokenizers, or serving logic;
+- route requests across multiple deployments;
+- lack seed support or support seeds only conditionally.
 
-Vì vậy, ghi **requested model ID**, resolved revision nếu provider công bố, request options thực tế và response metadata. Nếu không biết resolved revision, ghi `null` hoặc `unknown`; không tự suy đoán.
+Therefore, record the **requested model ID**, resolved revision when published by the provider, actual request options, and response metadata. If the resolved revision is unknown, record `null` or `unknown`; never guess it.
 
-## 3. Nguồn gây biến động trong ứng dụng Spring AI
+## 3. Sources of variance in Spring AI applications
 
-Một run có thể thay đổi ở nhiều tầng:
+A run can vary across multiple layers:
 
-| Tầng | Nguồn biến động | Dấu hiệu |
+| Layer | Source of variance | Symptom |
 |---|---|---|
-| Generator | Sampling, model alias, provider backend, safety behavior | Answer khác dù question/context giống |
-| Prompt | Template revision, biến render, history, truncation | Rendered prompt digest khác |
-| Retrieval | Corpus update, index rebuild, embedding, filters, reranker | Retrieved document IDs khác |
-| Context assembly | Thứ tự chunks, deduplication, token budget | Context hash/length khác |
-| Tool | External state, timeout, retry, API contract, fixture | Tool output/arguments/status khác |
-| Judge | Model/prompt/rubric, sampling, parsing | Cùng answer nhưng verdict khác |
-| Runtime | JDK/dependencies, concurrency, queue, memory | Latency/error thay đổi |
-| Provider/network | Rate limit, overload, routing, region | 429/5xx/timeout, tail latency tăng |
-| Dataset | Labels, source documents, case selection | Mẫu số/ground truth thay đổi |
-| Telemetry | Sampling, exporter, retention, schema | Trace thiếu hoặc metrics đổi tên |
+| Generator | Sampling, model alias, provider backend, safety behavior | Different answer despite identical question/context |
+| Prompt | Template revision, rendered variables, history, truncation | Different rendered prompt digest |
+| Retrieval | Corpus updates, index rebuilds, embeddings, filters, reranker | Different retrieved document IDs |
+| Context assembly | Chunk ordering, deduplication, token budget | Different context hash/length |
+| Tool | External state, timeouts, retries, API contract, fixtures | Different tool output/arguments/status |
+| Judge | Model/prompt/rubric, sampling, parsing | Same answer yet different verdict |
+| Runtime | JDK/dependencies, concurrency, queues, memory | Changed latency/errors |
+| Provider/network | Rate limits, overload, routing, region | 429/5xx/timeouts, rising tail latency |
+| Dataset | Labels, source documents, case selection | Changed denominator/ground truth |
+| Telemetry | Sampling, exporter, retention, schema | Missing traces or renamed metrics |
 
-**Không gộp tất cả biến động thành “model không ổn định”.** Một case FAIL ngẫu nhiên do judge timeout là vấn đề evaluator/availability; một answer sai dù execution hoàn tất là vấn đề quality; context thay đổi là vấn đề retrieval/evidence.
+**Do not lump all variance into "the model is unstable."** A random FAIL caused by a judge timeout is an evaluator/availability issue; a wrong answer after clean execution is a quality issue; changed context is a retrieval/evidence issue.
 
-## 4. Đơn vị đo và cấu trúc dữ liệu nhiều lần chạy
+## 4. Units of measurement and data structure for repeated runs
 
-Một thí nghiệm repeated-run có các cấp:
+A repeated-run experiment has these levels:
 
 ~~~text
 Experiment
@@ -97,120 +97,120 @@ Experiment
               └── ...
 ~~~
 
-Các định danh:
+Identifiers:
 
-- `experiment_id`: câu hỏi nghiên cứu và kế hoạch.
-- `arm`: biến thể A/B.
-- `run_block_id`: một cửa sổ thực thi chứa các run cần ghép cặp, ví dụ A và B trong cùng khung giờ.
-- `run_id`: một lần chạy một arm trên dataset.
-- `case_id`: tình huống ổn định trong dataset.
-- `attempt`: một lần thực thi case; retry là attempt mới, không ghi đè attempt trước.
-- `assessment_id`: một lần chấm output bởi judge/rubric cụ thể.
+- `experiment_id`: the research question and plan.
+- `arm`: variant A or B.
+- `run_block_id`: an execution window grouping runs to be paired, e.g., A and B in the same time slot.
+- `run_id`: a single execution of an arm over the dataset.
+- `case_id`: stable scenario in the dataset.
+- `attempt`: a single execution of a case; a retry is a new attempt, never overwriting the previous one.
+- `assessment_id`: a single scoring pass of an output by a specific judge/rubric.
 
-**Không dùng một run_id cho tất cả lần chạy.** Mỗi run cần manifest và kết quả riêng, kể cả khi dùng cùng prompt/model.
+**Never reuse one `run_id` for all runs.** Every run needs its own manifest and results, even with the same prompt/model.
 
-### Hai loại lặp lại cần tách riêng
+### Two types of repeats to keep separate
 
-1. **Generation repeats:** chạy generator nhiều lần trên cùng question/context để đo biến động đầu ra.
-2. **Judge repeats:** giữ nguyên answer/evidence snapshot, chấm lại nhiều lần để đo biến động của evaluator.
+1. **Generation repeats:** run the generator multiple times on the same question/context to measure output variance.
+2. **Judge repeats:** hold the answer/evidence snapshot fixed and score it multiple times to measure evaluator variance.
 
-Nếu vừa sinh lại answer vừa đổi judge, không thể biết verdict flip đến từ generator hay judge. Khi cần chẩn đoán, có thể thực hiện ma trận:
+If you both regenerate answers and re-run the judge, you cannot tell whether verdict flips came from the generator or the judge. For diagnosis, you can build a matrix:
 
 | | Judge J1 | Judge J2 |
 |---|---|---|
-| Answer snapshot A1 | Chấm A1/J1 | Chấm A1/J2 |
-| Answer snapshot A2 | Chấm A2/J1 | Chấm A2/J2 |
+| Answer snapshot A1 | Score A1/J1 | Score A1/J2 |
+| Answer snapshot A2 | Score A2/J1 | Score A2/J2 |
 
-Ma trận này giúp quan sát riêng **answer variance** và **judge variance**. Để đánh giá chất lượng production, vẫn phải dùng judge/human policy đã được chọn trước.
+This matrix lets you observe **answer variance** and **judge variance** separately. For production quality decisions, still rely on the pre-selected judge/human policy.
 
-## 5. Thiết kế repeated runs có kiểm soát
+## 5. Designing controlled repeated runs
 
-### 5.1. Khóa các biến trước khi chạy
+### 5.1. Lock variables before running
 
-Trong một thí nghiệm muốn đo độ lặp lại của generator, giữ nguyên:
+In an experiment measuring generator repeatability, keep fixed:
 
-- dataset revision, case IDs, question và labels;
-- prompt template, render policy và context snapshot;
+- dataset revision, case IDs, questions, and labels;
+- prompt template, render policy, and context snapshot;
 - generator provider/model/options;
-- tool fixtures và expected outputs;
-- judge model, rubric, thresholds và calibration set;
-- JDK, Spring Boot/Spring AI BOM, dependencies và artifact;
-- timeout, retry policy, concurrency và token budget.
+- tool fixtures and expected outputs;
+- judge model, rubric, thresholds, and calibration set;
+- JDK, Spring Boot/Spring AI BOM, dependencies, and build artifact;
+- timeouts, retry policy, concurrency, and token budget.
 
-Nếu mục tiêu là đo **end-to-end pipeline drift**, có thể cho retrieval/tool chạy lại, nhưng phải lưu chính context và tool outputs của mỗi run. Không tuyên bố generator variance khi evidence đầu vào thay đổi.
+If the goal is measuring **end-to-end pipeline drift**, you may re-run retrieval/tools, provided you save the exact context and tool outputs of each run. Never claim generator variance when input evidence changed.
 
-### 5.2. Dùng run blocks và interleaving
+### 5.2. Use run blocks and interleaving
 
-Ví dụ có 5 run blocks. Mỗi block chạy A và B trong cùng cửa sổ thời gian, hoán đổi thứ tự:
+Suppose you have 5 run blocks. Each block executes A and B within the same time window, alternating order:
 
-| Block | Thứ tự chạy | Mục đích |
+| Block | Execution order | Purpose |
 |---|---|---|
 | 01 | A → B | Baseline |
-| 02 | B → A | Giảm ảnh hưởng order/time |
-| 03 | A → B | Lặp lại |
-| 04 | B → A | Lặp lại |
-| 05 | Randomized | Kiểm tra ổn định |
+| 02 | B → A | Reduce order/time bias |
+| 03 | A → B | Repeat |
+| 04 | B → A | Repeat |
+| 05 | Randomized | Stability check |
 
-Không bắt buộc dùng đúng 5 blocks. Số lần chạy cần được chọn theo mục tiêu precision, chi phí, mức dao động pilot và yêu cầu thống kê. **Ba lần chạy không phải một con số thần kỳ bảo đảm kết luận đúng.**
+You do not have to use exactly 5 blocks. Choose the repeat count based on target precision, cost, pilot variance, and statistical requirements. **Three runs is not a magic number guaranteeing a valid conclusion.**
 
-### 5.3. Randomize thứ tự case
+### 5.3. Randomize case order
 
-Nếu provider load tăng dần theo thời gian, chạy toàn bộ case dễ trước rồi mới đến case khó có thể gây confounding. Nên:
+If provider load rises over time, running all easy cases before all hard cases introduces confounding. You should:
 
-1. randomize hoặc interleave case order trong mỗi run;
-2. ghi seed dùng để tạo thứ tự;
-3. giữ cùng chiến lược giữa các arms;
-4. không dùng seed đó như bảo đảm model output giống nhau.
+1. randomize or interleave case order within each run;
+2. record the seed used for ordering;
+3. apply the same strategy across arms;
+4. never treat that seed as a guarantee of identical model outputs.
 
-### 5.4. Warmup và cache
+### 5.4. Warmup and caching
 
-Nếu có warmup, xác định trước:
+If using warmup, define upfront:
 
-- warmup requests có nằm trong report không;
-- cache được bật/tắt hay giữ trạng thái giống nhau;
-- cold-start latency và warm latency có báo riêng không.
+- whether warmup requests are excluded from the report;
+- whether caches are enabled/disabled or kept in an identical state;
+- whether cold-start latency and warm latency are reported separately.
 
-Không bỏ những request chậm đầu tiên sau khi thấy kết quả rồi mới gọi phần còn lại là benchmark.
+Never discard slow initial requests after inspecting results and call the remainder a clean benchmark.
 
-## 6. Chọn số lần chạy và độ chính xác mong muốn
+## 6. Choosing the number of runs and target precision
 
-Không có một số run cố định phù hợp mọi model, dataset và chi phí.
+No single run count fits every model, dataset, and budget.
 
-### Pilot trước, thiết kế sau
+### Pilot first, design second
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Chọn một tập pilot đại diện cho nghiệp vụ và độ khó.
-2. Chạy lặp để ước lượng biến động giữa các runs và giữa các lần sinh của cùng case.
-3. Xác định **mức chênh lệch nhỏ nhất có ý nghĩa** với sản phẩm, ví dụ 2 điểm phần trăm.
-4. Ước lượng số run/case cần thiết theo biến động và confidence interval mục tiêu.
-5. Đăng ký số lần chạy, retry policy và stopping rule trước khi xem kết quả chính thức.
+1. Select a pilot subset representative of business domains and difficulty.
+2. Run repeats to estimate between-run variance and within-case generation variance.
+3. Define the **minimum meaningful difference** for the product, e.g., 2 percentage points.
+4. Estimate the required runs/cases given pilot variance and target confidence interval width.
+5. Pre-register the run count, retry policy, and stopping rule before viewing official results.
 
-### Ước lượng sơ bộ cho trung bình run-level metric
+### Rough estimate for a run-level mean metric
 
-Nếu có `R` run blocks độc lập tương đối và độ lệch chuẩn pilot của paired delta là `s`, sai số chuẩn của trung bình xấp xỉ:
+With `R` roughly independent run blocks and a pilot standard deviation `s` of paired deltas, the standard error of the mean is approximately:
 
 \[
 SE(\bar{\Delta})=\frac{s}{\sqrt{R}}.
 \]
 
-Một ước lượng thô số blocks để có half-width mục tiêu `d`:
+A rough estimate of blocks needed for target half-width `d`:
 
 \[
 R \approx \left(\frac{z\,s}{d}\right)^2.
 \]
 
-Với confidence 95%, `z≈1.96` là xấp xỉ planning; khi R nhỏ nên dùng quantile t và thiết kế/power analysis phù hợp. Nếu run blocks có tự tương quan hoặc provider load theo thời gian, số mẫu hiệu dụng thấp hơn R.
+For 95% confidence, `z≈1.96` is a planning approximation; when R is small, use the t-quantile and proper design/power analysis. If run blocks are autocorrelated or provider load varies over time, the effective sample size is smaller than R.
 
-**Công thức này không phải power analysis đầy đủ cho mọi repeated binary data.** Với PASS/FAIL trên cùng cases, cần tính đến clustering theo case, run block và missing verdict; có thể dùng hierarchical bootstrap hoặc mixed-effects model khi cần kết luận chính thức.
+**This formula is not a complete power analysis for all repeated binary data.** For PASS/FAIL across the same cases, account for clustering by case, run block, and missing verdicts; use hierarchical bootstrap or mixed-effects models when formal inference is required.
 
-### Thực tế về chi phí
+### Cost reality
 
-Nếu dataset có 500 case, 10 runs và mỗi case gọi generator + hai judges, số model calls có thể lên đến hàng chục nghìn. Cần lập ngân sách token, rate limit, quota và thời gian trước khi chạy.
+With a 500-case dataset, 10 runs, and each case calling a generator plus two judges, total model calls reach tens of thousands. Budget tokens, rate limits, quotas, and wall-clock time before launching.
 
-## 7. Chỉ số cho mỗi run
+## 7. Metrics for each run
 
-Với mỗi run `r`, báo:
+For each run `r`, report:
 
 \[
 P_r=\frac{PASS_r}{PASS_r+FAIL_r}
@@ -220,7 +220,7 @@ P_r=\frac{PASS_r}{PASS_r+FAIL_r}
 C_r=\frac{PASS_r+FAIL_r}{Eligible_r}
 \]
 
-Trong đó `P_r` là pass rate trên case có verdict hợp lệ; `C_r` là evaluation coverage. Báo riêng:
+Here `P_r` is the pass rate on cases with valid verdicts; `C_r` is evaluation coverage. Separately report:
 
 - generation error rate;
 - tool error rate;
@@ -228,27 +228,27 @@ Trong đó `P_r` là pass rate trên case có verdict hợp lệ; `C_r` là eval
 - skipped/missing rate;
 - critical case count/rate;
 - score histogram;
-- latency, token usage và cost.
+- latency, token usage, and cost.
 
-### Bảng run-level ví dụ
+### Example run-level table
 
-Giả sử mỗi run có 100 eligible cases:
+Suppose each run has 100 eligible cases:
 
 | Run | PASS | FAIL | Eval error | Generation error | Coverage | Pass rate |
 |---|---:|---:|---:|---:|---:|---:|
-| R1 | 90 | 8 | 1 | 1 | 98% | 91,84% |
-| R2 | 87 | 11 | 1 | 1 | 98% | 88,78% |
-| R3 | 89 | 9 | 2 | 0 | 98% | 90,82% |
-| R4 | 85 | 12 | 2 | 1 | 97% | 87,63% |
-| R5 | 91 | 7 | 1 | 1 | 98% | 92,86% |
+| R1 | 90 | 8 | 1 | 1 | 98% | 91.84% |
+| R2 | 87 | 11 | 1 | 1 | 98% | 88.78% |
+| R3 | 89 | 9 | 2 | 0 | 98% | 90.82% |
+| R4 | 85 | 12 | 2 | 1 | 97% | 87.63% |
+| R5 | 91 | 7 | 1 | 1 | 98% | 92.86% |
 
-Mỗi run đều có tỷ lệ PASS khá cao, nhưng dao động gần 5,2 điểm phần trăm giữa min và max. Cần kiểm tra **run R4**: liệu đây là stochastic variation, lỗi provider, context drift hay một sự cố theo thời điểm?
+Every run has a high PASS rate, yet swings nearly 5.2 percentage points between min and max. Inspect **run R4**: is it stochastic variation, provider errors, context drift, or a time-window incident?
 
-Với các tỷ lệ đã làm tròn trong bảng, **mean run-level pass rate ≈ 90,38%**, **sample SD ≈ 2,16 điểm phần trăm**, **range ≈ 5,23 điểm phần trăm**. Pooled pass rate là `442/489 ≈ 90,39%` vì các run có 97–98 verdict hợp lệ. Hai cách tổng hợp gần nhau trong ví dụ này, nhưng vẫn phải báo đúng định nghĩa.
+From the rounded rates in the table, **mean run-level pass rate ≈ 90.38%**, **sample SD ≈ 2.16 percentage points**, **range ≈ 5.23 percentage points**. The pooled pass rate is `442/489 ≈ 90.39%` because runs had 97–98 valid verdicts. The two aggregations are close here, yet you must always report the exact definition used.
 
-Không gộp eval errors vào FAIL; coverage và errors là guardrails riêng.
+Never fold eval errors into FAIL; coverage and errors are separate guardrails.
 
-## 8. Mean qua runs và pooled pass rate là hai cách nhìn
+## 8. Mean across runs vs. pooled pass rate: two different views
 
 ### Mean run-level pass rate
 
@@ -256,7 +256,7 @@ Không gộp eval errors vào FAIL; coverage và errors là guardrails riêng.
 \bar P=\frac{1}{R}\sum_{r=1}^{R}P_r.
 \]
 
-Mỗi run có trọng số bằng nhau. Chỉ số này trả lời: **một run điển hình đạt bao nhiêu?**
+Every run receives equal weight. This answers: **what does a typical run achieve?**
 
 ### Pooled pass rate
 
@@ -265,9 +265,9 @@ P_{\mathrm{pooled}}=
 \frac{\sum_r PASS_r}{\sum_r(PASS_r+FAIL_r)}.
 \]
 
-Mỗi verdict hợp lệ có trọng số như nhau. Nếu run có số evaluated khác nhau, pooled rate có thể khác mean run-level.
+Every valid verdict receives equal weight. If runs have different evaluated counts, the pooled rate can differ from the run-level mean.
 
-### Ví dụ
+### Example
 
 | Run | PASS | FAIL | Pass rate |
 |---|---:|---:|---:|
@@ -282,35 +282,35 @@ Mỗi verdict hợp lệ có trọng số như nhau. Nếu run có số evaluate
 P_{\mathrm{pooled}}=(9+45)/(10+100)=49.09\%.
 \]
 
-Hai số trả lời hai câu hỏi khác nhau. **Không được chọn cách tính sau khi thấy cách nào đẹp hơn.** Đăng ký trước metric chính và báo cả hai nếu có ích.
+The two numbers answer different questions. **Never pick the aggregation method after seeing which looks better.** Pre-register the primary metric and report both when informative.
 
-Khi mọi run có cùng case IDs và cùng số verdict hợp lệ, pooled rate bằng trung bình của pass rates run-level. Nếu coverage khác nhau, chúng có thể lệch; phải giải thích lý do.
+When every run shares the exact same case IDs and valid verdict counts, the pooled rate equals the mean of run-level pass rates. When coverage varies, they can diverge; explain why.
 
-## 9. Đo độ biến động giữa các runs
+## 9. Measuring variance across runs
 
-Với các pass rates `P_1,...,P_R`:
+Given pass rates `P_1,...,P_R`:
 
-### Phương sai mẫu
+### Sample variance
 
 \[
 s_P^2=\frac{1}{R-1}\sum_{r=1}^{R}(P_r-\bar P)^2.
 \]
 
-### Độ lệch chuẩn mẫu
+### Sample standard deviation
 
 \[
 s_P=\sqrt{s_P^2}.
 \]
 
-Đơn vị của `s_P` là điểm tỷ lệ; nhân 100 để biểu diễn điểm phần trăm. Độ lệch chuẩn lớn cho biết run-level result dao động mạnh.
+`s_P` is in proportion units; multiply by 100 for percentage points. A large standard deviation indicates wide run-to-run swings.
 
-### Range và interquartile range
+### Range and interquartile range
 
-- `Range = max(P_r) - min(P_r)`: khoảng dao động toàn bộ, nhạy với outlier.
-- `IQR = P75 - P25`: độ rộng của 50% runs ở giữa.
-- `Median`: trung tâm bền vững hơn mean khi có run bất thường.
+- `Range = max(P_r) - min(P_r)`: overall spread, sensitive to outliers.
+- `IQR = P75 - P25`: width of the middle 50% of runs.
+- `Median`: a more robust center than mean when an anomalous run occurs.
 
-Không nên chỉ báo min/max vì một run có outage có thể làm range rất lớn; hãy giữ run bất thường trong báo cáo và phân loại nguyên nhân thay vì xóa.
+Do not report only min/max because a single outage run can inflate the range; keep anomalous runs in the report and classify their root cause instead of deleting them.
 
 ### Coefficient of variation
 
@@ -318,31 +318,31 @@ Không nên chỉ báo min/max vì một run có outage có thể làm range r�
 CV=\frac{s_P}{\bar P}.
 \]
 
-CV có thể dùng khi mean khác 0 và thang đo ratio có ý nghĩa, nhưng với pass rate gần 0 hoặc các metric bị chặn trong [0,1], CV có thể khó diễn giải. Trong evaluation, **SD theo điểm phần trăm, IQR và khoảng tin cậy** thường dễ đọc hơn.
+CV is usable when the mean is nonzero and ratio scaling is meaningful, but for pass rates near 0 or metrics bounded in [0,1], CV can be awkward to interpret. In evaluation, **SD in percentage points, IQR, and confidence intervals** are usually clearer.
 
-## 10. Biến động theo từng case: pass probability và verdict flips
+## 10. Per-case variance: pass probability and verdict flips
 
-Run-level mean không cho biết **case nào không ổn định**. Với case `i` chạy `R` lần, định nghĩa:
+The run-level mean does not reveal **which cases are unstable**. For case `i` executed `R` times, define:
 
 \[
 \hat p_i=\frac{N_{i,\mathrm{PASS}}}
 {N_{i,\mathrm{PASS}}+N_{i,\mathrm{FAIL}}}.
 \]
 
-`p̂_i` là tỷ lệ PASS quan sát được của case trong các lần có verdict hợp lệ. Ví dụ:
+`p̂_i` is the case's observed PASS rate across runs with valid verdicts. Example:
 
 | Case | PASS | FAIL | Error | Pass probability |
 |---|---:|---:|---:|---:|
 | policy-easy-01 | 10 | 0 | 0 | 100% |
 | policy-hard-04 | 6 | 4 | 0 | 60% |
-| tool-medium-08 | 4 | 5 | 1 | 44,44% |
+| tool-medium-08 | 4 | 5 | 1 | 44.44% |
 | rag-hard-12 | 2 | 8 | 0 | 20% |
 
-Case policy-hard-04 có lúc đạt, lúc không đạt. Nó có thể là **flaky case** cần review evidence/prompt/judge. tool-medium-08 còn có error, nên pass probability phải đọc cùng coverage 9/10.
+Case `policy-hard-04` sometimes passes and sometimes fails. It may be a **flaky case** requiring evidence/prompt/judge review. `tool-medium-08` also had an error, so read its pass probability alongside its 9/10 coverage.
 
 ### Verdict flip rate
 
-Nếu có thứ tự run đã định nghĩa, một case có thể chuyển PASS↔FAIL. Tỷ lệ flip trên các cặp run liền kề đều có verdict hợp lệ:
+Given a defined run ordering, a case can toggle PASS↔FAIL. The flip rate over adjacent run pairs where both have valid verdicts:
 
 \[
 FlipRate_i=
@@ -350,28 +350,28 @@ FlipRate_i=
 {N_{\mathrm{adjacent\ valid\ pairs}}}.
 \]
 
-Ví dụ chuỗi `PASS, PASS, FAIL, PASS, FAIL` có 4 cặp kề nhau, 3 lần đổi verdict:
+For example, the sequence `PASS, PASS, FAIL, PASS, FAIL` has 4 adjacent pairs and 3 verdict changes:
 
 \[
 FlipRate=3/4=75\%.
 \]
 
-Nếu một run bị error giữa hai run, không tự xem hai verdict ở hai phía là **cặp liền kề**. Hãy ghi số cặp có thể so sánh và số bị thiếu.
+If an intermediate run had an error, do not treat the two verdicts on either side as an **adjacent pair**. Record the count of comparable pairs and missing pairs.
 
 ### Majority agreement / stability
 
-Một chỉ số mô tả khác:
+Another descriptive indicator:
 
 \[
 Stability_i=\frac{\max(N_{PASS},N_{FAIL})}
 {N_{PASS}+N_{FAIL}}.
 \]
 
-Ví dụ 9 PASS, 1 FAIL → stability 90%; 5 PASS, 5 FAIL → 50%. Đây là **độ nhất quán theo đa số**, không phải accuracy. Một case luôn sai có stability 100% nhưng chất lượng vẫn 0%; do đó cần đọc cùng pass probability.
+For example, 9 PASS and 1 FAIL → 90% stability; 5 PASS and 5 FAIL → 50%. This measures **majority consistency**, not accuracy. A case that is always wrong has 100% stability yet 0% quality; always read it alongside pass probability.
 
-## 11. Biến động score khi dùng rubric nhiều mức
+## 11. Score variance with multi-level rubrics
 
-Với điểm ordinal 0–4, có thể lưu phân bố score cho từng case qua runs:
+With an ordinal 0–4 scale, store the score sequence per case across runs:
 
 ~~~text
 Case A: 4, 4, 4, 4, 4
@@ -379,85 +379,85 @@ Case B: 4, 3, 4, 3, 4
 Case C: 4, 1, 4, 0, 3
 ~~~
 
-Ba case có thể có mean tương đối gần nhau nhưng độ biến động rất khác.
+Three cases can have fairly similar means yet vastly different volatility.
 
-Nên báo:
+Report:
 
-- score count ở từng mức 0–4;
-- median và IQR;
-- mean/SD như thống kê bổ sung;
-- số lần vượt/không vượt pass threshold;
-- critical severity count và case IDs;
-- judge agreement nếu nhiều lần chấm cùng output.
+- score counts at each level 0–4;
+- median and IQR;
+- mean/SD as supplemental statistics;
+- how many times the pass threshold was met or missed;
+- critical severity count and case IDs;
+- judge agreement when the same output is scored multiple times.
 
-Vì score ordinal, không nên diễn giải variance như một đại lượng khoảng cách tuyệt đối. Nếu rubric đổi giữa runs, score series không còn cùng thang; cần rubric revision mới hoặc re-score snapshots bằng rubric chung.
+Because scores are ordinal, do not interpret variance as an absolute interval quantity. If the rubric changes across runs, the score series are no longer on the same scale; issue a new rubric revision or re-score snapshots under a common rubric.
 
-## 12. Tách generator variance khỏi judge variance
+## 12. Separating generator variance from judge variance
 
-Một cách chẩn đoán rất hữu ích:
+A very practical diagnostic approach:
 
-### Thí nghiệm A — giữ answer cố định, chạy judge nhiều lần
+### Experiment A — hold the answer fixed, run the judge multiple times
 
-1. Sinh answer một lần và lưu answer + evidence snapshot.
-2. Chạy judge J cùng rubric nhiều lần trên **chính answer/evidence ấy**.
-3. Đếm verdict flips, score distribution, judge error rate.
+1. Generate the answer once and save the answer + evidence snapshot.
+2. Run judge J with the same rubric multiple times on **that exact answer/evidence**.
+3. Count verdict flips, score distribution, and judge error rate.
 
-Nếu verdict đổi nhiều, **evaluator không ổn định**. Cần hiệu chuẩn prompt/model hoặc thêm human review trước khi dùng nó làm release gate.
+If verdicts change frequently, **the evaluator is unstable**. Calibrate its prompt/model or add human review before using it as a release gate.
 
-### Thí nghiệm B — giữ input cố định, sinh answer nhiều lần
+### Experiment B — hold input fixed, generate the answer multiple times
 
-1. Cố định question, context, tool fixtures và generator config.
-2. Sinh nhiều answer độc lập, mỗi lần có attempt ID.
-3. Chấm bằng cùng một judge policy (có thể dùng nhiều judges/human calibration nếu cần).
-4. Đo pass probability, score distribution và critical failure frequency.
+1. Fix the question, context, tool fixtures, and generator config.
+2. Generate multiple independent answers, each with an attempt ID.
+3. Score using the same judge policy (optionally with multiple judges/human calibration).
+4. Measure pass probability, score distribution, and critical failure frequency.
 
-Nếu judge ổn định trên cùng answer nhưng answer khác nhau qua generation repeats, nguồn biến động chủ yếu nằm ở generator hoặc upstream pipeline.
+If the judge is stable on identical answers while answers differ across generation repeats, variance originates mainly in the generator or upstream pipeline.
 
-### Ma trận chẩn đoán
+### Diagnostic matrix
 
-| Generator output | Judge verdict | Diễn giải |
+| Generator output | Judge verdict | Interpretation |
 |---|---|---|
-| Giống nhau | Giống nhau | Repeatable trong quan sát này |
-| Khác nhau | Giống nhau | Answer có khác biệt nhưng chưa đổi outcome theo rubric |
-| Giống nhau | Khác nhau | Judge/evaluation variance |
-| Khác nhau | Khác nhau | Generator variance, có thể kèm judge variance |
+| Identical | Identical | Repeatable in this observation |
+| Different | Identical | Answers differ without changing rubric outcome |
+| Identical | Different | Judge/evaluation variance |
+| Different | Different | Generator variance, possibly combined with judge variance |
 
-Để kết luận mạnh hơn, cần lưu rendered prompt, evidence, raw answer được phép, judge prompt/version và assessment output. Nếu chỉ lưu pass/fail thì khó tách nguồn.
+For stronger conclusions, retain rendered prompts, evidence, permitted raw answers, judge prompt/version, and assessment outputs. Storing only pass/fail makes source attribution difficult.
 
-## 13. Drift theo thời gian khác stochastic variation
+## 13. Temporal drift vs. stochastic variation
 
-**Variation** là dao động quanh mức tương đối ổn định; **drift** là thay đổi có hệ thống theo thời gian.
+**Variation** is fluctuation around a relatively steady level; **drift** is a systematic shift over time.
 
-Ví dụ:
+Example:
 
-| Tuần | Pass rate | Corpus | Requested model | Ghi chú |
+| Week | Pass rate | Corpus | Requested model | Notes |
 |---|---:|---|---|---|
 | W1 | 91% | corpus-v7 | model-alias-X | Baseline |
-| W2 | 90% | corpus-v7 | model-alias-X | Trong dao động pilot |
+| W2 | 90% | corpus-v7 | model-alias-X | Within pilot variation |
 | W3 | 87% | corpus-v8 | model-alias-X | Corpus update |
-| W4 | 84% | corpus-v8 | model-alias-X | Provider thông báo deployment update |
+| W4 | 84% | corpus-v8 | model-alias-X | Provider announced deployment update |
 
-Không thể quy mọi thay đổi cho model alias. Cần đối chiếu manifests, corpus/index, labels, provider metadata và evaluation policy.
+You cannot blame every shift on the model alias. Cross-check manifests, corpus/index, labels, provider metadata, and evaluation policy.
 
-### Dấu hiệu variation
+### Signs of variation
 
-- run-level values lên xuống nhưng không có xu hướng rõ;
-- cùng điều kiện, cùng case có lúc PASS/FAIL;
-- các biến động không đồng bộ với một revision cụ thể;
-- SD/IQR tương đối ổn định qua thời gian.
+- run-level values bounce up and down without a clear trend;
+- under unchanged conditions, the same cases alternate PASS/FAIL;
+- fluctuations do not align with a specific revision;
+- SD/IQR stays relatively steady over time.
 
-### Dấu hiệu drift
+### Signs of drift
 
-- moving average giảm/tăng kéo dài;
-- cùng case/slice ngày càng FAIL;
-- thay đổi trùng với corpus, prompt, model deployment hoặc judge revision;
-- phân bố retrieval IDs, token usage hoặc latency chuyển dịch có hệ thống.
+- sustained downward or upward moving average;
+- the same cases/slices increasingly FAIL;
+- shifts coincide with corpus, prompt, model deployment, or judge revisions;
+- distributions of retrieved IDs, token usage, or latency shift systematically.
 
-Không kết luận drift từ hai điểm thời gian đơn lẻ. Cần đủ run history, kiểm soát seasonality/provider load và xác định change points nếu có.
+Never declare drift from two isolated time points. Accumulate enough run history, control for seasonality/provider load, and identify change points where applicable.
 
-## 14. Thiết kế A/B repeated runs bằng run blocks
+## 14. Designing A/B repeated runs with run blocks
 
-Khi so hai variants A và B, tạo các **block ghép cặp theo thời gian**:
+When comparing variants A and B, build **time-paired blocks**:
 
 | Block | A | B | Delta |
 |---|---:|---:|---:|
@@ -467,77 +467,77 @@ Khi so hai variants A và B, tạo các **block ghép cặp theo thời gian**:
 | 04 | 87% | 89% | +2 pp |
 | 05 | 90% | 91% | +1 pp |
 
-Mỗi block nên:
+Each block should:
 
-- dùng cùng dataset, labels, scoring policy;
-- chạy A và B gần nhau về thời gian;
-- randomize thứ tự A/B;
-- dùng cùng concurrency/timeout/retry budgets;
-- lưu từng run manifest và case results;
-- ghi các yếu tố không thể giữ cố định.
+- use the same dataset, labels, and scoring policy;
+- execute A and B close together in time;
+- randomize the execution order of A and B;
+- use identical concurrency/timeout/retry budgets;
+- store each run manifest and case results;
+- log any factors that could not be held constant.
 
-### Delta theo block
+### Per-block delta
 
 \[
 \Delta_b=P_{B,b}-P_{A,b}.
 \]
 
-Trung bình paired delta:
+Mean paired delta:
 
 \[
 \bar{\Delta}=\frac{1}{B}\sum_{b=1}^{B}\Delta_b.
 \]
 
-Độ lệch chuẩn của paired deltas phản ánh **độ biến động giữa các blocks**. Confidence interval t đơn giản có thể dùng nếu blocks đủ độc lập và assumptions phù hợp:
+The standard deviation of paired deltas reflects **between-block variance**. A simple t confidence interval can be used if blocks are sufficiently independent and assumptions hold:
 
 \[
 \bar{\Delta}\pm t_{B-1,\,1-\alpha/2}
 \frac{s_\Delta}{\sqrt B}.
 \]
 
-Đây là CI trên **run-block deltas**, không phải CI đầy đủ cho mọi case trong quần thể. Nếu cần inference nghiêm ngặt, dùng hierarchical/cluster bootstrap hoặc mô hình phù hợp với repeated binary outcomes.
+This is a CI on **run-block deltas**, not a complete CI across all cases in the population. When rigorous inference is needed, use hierarchical/cluster bootstrap or a model suited for repeated binary outcomes.
 
-### Đừng giả vờ có pairing khi runs không đồng thời
+### Do not claim pairing when runs are not concurrent
 
-Nếu A chạy tuần này và B chạy tuần sau, provider/backend/time window có thể khác. Có thể so sánh descriptive nhưng phải gọi là **unpaired temporal comparison** hoặc observational comparison, không gán paired delta cho hai run không có block tương ứng.
+If A ran this week and B ran next week, provider/backend/time-window conditions may differ. You may report a descriptive comparison, but label it an **unpaired temporal comparison** or observational comparison rather than computing a paired delta between unmatched runs.
 
-## 15. Bootstrap đúng cấu trúc repeated data
+## 15. Bootstrapping repeated data properly
 
-Một bộ dữ liệu có thể có 100 case × 5 runs = 500 verdicts. Không nên mặc định 500 verdicts là 500 quan sát độc lập:
+A dataset with 100 cases × 5 runs yields 500 verdicts. Never treat 500 verdicts as 500 independent observations:
 
-- cùng case lặp qua 5 runs tạo phụ thuộc theo case;
-- nhiều case trong cùng run cùng chịu provider load/incident;
-- cùng tài liệu có thể tạo nhiều câu hỏi tương quan.
+- repeating the same case across 5 runs creates within-case dependence;
+- cases within the same run share provider load/incidents;
+- one document can spawn multiple correlated questions.
 
-### Hierarchical bootstrap khái niệm
+### Conceptual hierarchical bootstrap
 
-1. Lấy mẫu lại **case IDs** (hoặc document/topic clusters nếu cases phụ thuộc).
-2. Với mỗi case được chọn, giữ toàn bộ các lần lặp A/B tương ứng để bảo toàn pairing.
-3. Nếu cần mô hình hóa run-level shocks, lấy mẫu lại **run blocks** như một tầng.
-4. Tính lại metric/paired delta ở mỗi bootstrap replicate.
-5. Lấy interval và ghi rõ resampling unit, số lần lặp và seed.
+1. Resample **case IDs** (or document/topic clusters if cases are dependent).
+2. For each sampled case, retain all corresponding A/B repeats to preserve pairing.
+3. If modeling run-level shocks, resample **run blocks** as another level.
+4. Recompute the metric/paired delta on each bootstrap replicate.
+5. Extract the interval and document the resampling unit, iteration count, and seed.
 
-Nếu mục tiêu chỉ mô tả **dao động giữa run-level pass rates**, bootstrap trên run blocks có thể phù hợp hơn. Nếu mục tiêu tổng quát hóa qua **các case mới**, cần resample case IDs. Đừng dùng một bootstrap duy nhất cho mọi câu hỏi.
+If the goal is solely describing **variation among run-level pass rates**, bootstrapping run blocks may fit better. If the goal is generalizing to **new cases**, resample case IDs. Never use one generic bootstrap for every question.
 
-### Khi nào cần mô hình thống kê nâng cao?
+### When are advanced statistical models needed?
 
-- PASS/FAIL lặp trên case: logistic mixed-effects model có random effects theo case/run nếu cần tách nguồn variance.
-- Score ordinal: ordinal mixed model hoặc thống kê mô tả/paired rank methods phù hợp.
-- Nhiều nhóm và nhiều lần chạy: hierarchical model để tránh coi mỗi slice là độc lập hoàn toàn.
-- Ít run, nhiều case: ước lượng run-level variance còn yếu; tăng số blocks hoặc chỉ báo descriptive.
+- Repeated PASS/FAIL per case: logistic mixed-effects model with case/run random effects to partition variance.
+- Ordinal scores: ordinal mixed model or appropriate descriptive/paired rank methods.
+- Many slices and many runs: hierarchical modeling to avoid treating every slice as fully independent.
+- Few runs, many cases: run-level variance estimates remain weak; add more blocks or keep reporting descriptive.
 
-Các mô hình này cần người có chuyên môn thống kê chọn và kiểm tra assumptions; không cần đưa vào mọi bài regression hằng ngày.
+Such models should be selected and checked for assumptions by someone with statistical expertise; they are not needed in every daily regression run.
 
-## 16. Java 21: tổng hợp repeated results theo case và run
+## 16. Java 21: aggregating repeated results by case and run
 
-Ví dụ lớp Java thuần JDK nhận một result cho mỗi `run_id + case_id`. Nó tính:
+Example of a pure-JDK Java class taking one result per `run_id + case_id`. It computes:
 
-- run-level pass rate và coverage;
+- run-level pass rate and coverage;
 - pass/fail/error counts;
-- pass probability theo case;
-- verdict flip rate giữa các run liền kề có verdict;
+- per-case pass probability;
+- verdict flip rate across adjacent runs with valid verdicts;
 - majority agreement;
-- score mean và sample standard deviation (chỉ là thống kê bổ sung trên ordinal scale).
+- score mean and sample standard deviation (purely supplemental on an ordinal scale).
 
 ### File `RepeatedRunSummary.java`
 
@@ -626,17 +626,17 @@ public final class RepeatedRunSummary {
         if (orderedRunIds == null || orderedRunIds.isEmpty()
                 || expectedCaseIds == null || expectedCaseIds.isEmpty()
                 || observations == null) {
-            throw new IllegalArgumentException("Thiếu run/case/observations");
+            throw new IllegalArgumentException("Missing runs/cases/observations");
         }
 
         Set<String> runSet = new HashSet<>(orderedRunIds);
         if (runSet.size() != orderedRunIds.size()
                 || runSet.contains(null) || runSet.contains("")) {
-            throw new IllegalArgumentException("Run IDs trùng hoặc rỗng");
+            throw new IllegalArgumentException("Duplicate or blank run IDs");
         }
         if (expectedCaseIds.contains(null)
                 || expectedCaseIds.contains("")) {
-            throw new IllegalArgumentException("Case ID rỗng");
+            throw new IllegalArgumentException("Blank case ID");
         }
 
         Map<String, Map<String, Observation>> byRun = new LinkedHashMap<>();
@@ -650,33 +650,33 @@ public final class RepeatedRunSummary {
                     || !runSet.contains(row.runId())
                     || !expectedCaseIds.contains(row.caseId())) {
                 throw new IllegalArgumentException(
-                    "Observation có runId/caseId/outcome không hợp lệ");
+                    "Observation has invalid runId/caseId/outcome");
             }
             if (row.outcome() == Outcome.PASS
                     || row.outcome() == Outcome.FAIL) {
                 if (row.score() == null || row.score() < 0 || row.score() > 4) {
                     throw new IllegalArgumentException(
-                        "PASS/FAIL phải có score trong khoảng 0..4");
+                        "PASS/FAIL must have score in 0..4");
                 }
                 if (row.severity() == null) {
                     throw new IllegalArgumentException(
-                        "Verdict hợp lệ phải có severity");
+                        "Valid verdict must have severity");
                 }
                 if (row.outcome() == Outcome.PASS
                         && row.severity() == Severity.CRITICAL) {
                     throw new IllegalArgumentException(
-                        "Critical failure không thể đồng thời là PASS");
+                        "Critical failure cannot simultaneously be PASS");
                 }
             } else if (row.score() != null || row.severity() != null) {
                 throw new IllegalArgumentException(
-                    "Error/Skipped không được có score/severity");
+                    "Error/Skipped must not have score/severity");
             }
 
             Observation previous = byRun.get(row.runId())
                     .putIfAbsent(row.caseId(), row);
             if (previous != null) {
                 throw new IllegalArgumentException(
-                    "Trùng runId + caseId: " + row.runId()
+                    "Duplicate runId + caseId: " + row.runId()
                     + "/" + row.caseId());
             }
         }
@@ -805,20 +805,20 @@ public final class RepeatedRunSummary {
 }
 ~~~
 
-### Cách đọc output
+### How to read the output
 
-- `RunSummary.passRate` chỉ tính PASS/(PASS+FAIL), không tính errors.
-- `RunSummary.coverage` tính verdict hợp lệ/eligible.
-- `RunSummary.criticalCases` và `CaseStability.criticalRuns` đếm case/run có severity cao nhất là CRITICAL; aggregator giả định critical veto, nên một observation CRITICAL không thể mang verdict PASS.
-- `CaseStability.passProbability` là **tỷ lệ PASS quan sát được** trong các run có verdict, không phải xác suất đã được hiệu chuẩn cho mọi lần chạy tương lai.
-- `majorityAgreement` là tỷ lệ verdict theo phía chiếm đa số, **không phải accuracy**.
-- `criticalFrequency` là tỷ lệ run có critical trên số run có verdict hợp lệ; cần đọc cùng coverage.
-- `flipRate` chỉ xét hai run **liền kề theo thứ tự đã đăng ký** và cả hai có verdict. Một error/missing làm cặp liền kề đó không được tính.
-- `scoreStdDev` là sample SD mô tả trên thang ordinal 0–4; đọc cùng histogram và rubric.
+- `RunSummary.passRate` computes PASS/(PASS+FAIL) only, excluding errors.
+- `RunSummary.coverage` computes valid verdicts/eligible.
+- `RunSummary.criticalCases` and `CaseStability.criticalRuns` count cases/runs whose highest severity is CRITICAL; the aggregator assumes a critical veto, so a CRITICAL observation cannot carry a PASS verdict.
+- `CaseStability.passProbability` is the **observed PASS rate** among runs with valid verdicts, not a calibrated probability for all future runs.
+- `majorityAgreement` is the proportion of verdicts on the majority side, **not accuracy**.
+- `criticalFrequency` is the proportion of runs with critical failures out of runs with valid verdicts; read alongside coverage.
+- `flipRate` considers only **adjacent runs in the registered order** where both have valid verdicts. Any error/missing row omits that adjacent pair.
+- `scoreStdDev` is a descriptive sample SD on the ordinal 0–4 scale; read alongside the histogram and rubric.
 
-Ví dụ này coi danh sách `orderedRunIds` là thứ tự thời gian đã xác định. Nếu runs không theo thời gian, không diễn giải flip rate như xu hướng temporal.
+This example assumes `orderedRunIds` represents an established chronological order. If runs are not chronologically ordered, do not interpret flip rate as a temporal trend.
 
-## 17. JUnit 5: kiểm tra repeated runs và flaky cases
+## 17. JUnit 5: testing repeated runs and flaky cases
 
 ### File `RepeatedRunSummaryTest.java`
 
@@ -913,11 +913,11 @@ class RepeatedRunSummaryTest {
 }
 ~~~
 
-Đây là **code hướng dẫn**, chưa được build hoặc chạy trong phạm vi viết bài. Người học cần tạo project Java 21 có JUnit 5, đặt đúng package và chạy test. Trong hệ thống thực, cần mở rộng để lưu dataset revision, arm, metric eligibility, severity, attempt policy và expected run/case manifests.
+This is **instructional code**, not built or run within the scope of writing this lesson. Learners must create a Java 21 project with JUnit 5, set up the package properly, and run the tests. In production systems, extend it to track dataset revision, arm, metric eligibility, severity, attempt policy, and expected run/case manifests.
 
-## 18. So sánh hai arm qua nhiều run blocks
+## 18. Comparing two arms across multiple run blocks
 
-Một thí nghiệm A/B repeated có thể lưu:
+A repeated A/B experiment can store:
 
 ~~~yaml
 experiment_id: "generator-repeatability-001"
@@ -944,9 +944,9 @@ fixed:
   retry_policy_revision: "retry-v1"
 ~~~
 
-Mỗi block có hai run manifests, một cho A và một cho B. Các trường ví dụ cần được điền bằng metadata thật; không lưu secret values.
+Each block has two run manifests, one for A and one for B. Example fields must be populated with real metadata; never store secret values.
 
-### Report paired delta theo block
+### Reporting paired delta by block
 
 ~~~json
 {
@@ -964,72 +964,72 @@ Mỗi block có hai run manifests, một cho A và một cho B. Các trường v
 }
 ~~~
 
-Các giá trị là ví dụ giả lập. Nếu mỗi block có case coverage khác nhau, cần quyết định trước dùng **paired case set trong block**, pooled per-block rate hay metric khác. Không tự tính delta từ hai run có denominator/eligibility khác nhau.
+Values are simulated examples. If each block has differing case coverage, decide upfront whether to use the **within-block paired case set**, a pooled per-block rate, or another metric. Never compute a delta from two runs with mismatched denominators or eligibility.
 
-### Tách hai nguồn bất định
+### Separating two sources of uncertainty
 
-- **Between-run uncertainty:** kết quả có dao động theo thời điểm/provider run block không?
-- **Across-case uncertainty:** kết quả có tổng quát hóa sang những tình huống khác trong quần thể mục tiêu không?
+- **Between-run uncertainty:** do results fluctuate by execution time or provider run block?
+- **Across-case uncertainty:** do results generalize to other scenarios in the target population?
 
-Chỉ có nhiều runs trên cùng 10 cases sẽ ước lượng độ lặp lại của 10 cases đó khá hơn, nhưng **không tự tạo ra 100 tình huống mới độc lập**. Muốn khái quát qua case population, cần đủ case đại diện.
+Running many repeats on the same 10 cases estimates repeatability on those 10 cases more precisely, yet **does not manufacture 100 new independent scenarios**. To generalize across the case population, you need sufficient representative cases.
 
-## 19. Phát hiện flaky cases và ưu tiên điều tra
+## 19. Detecting flaky cases and prioritizing investigation
 
-Một quy tắc sàng lọc đơn giản có thể dùng pass probability:
+A simple screening rule can use pass probability:
 
-| Pass probability quan sát | Nhãn chẩn đoán minh họa |
+| Observed pass probability | Illustrative diagnostic label |
 |---:|---|
 | `p̂ ≥ 0.9` | Stable pass candidate |
 | `0.1 < p̂ < 0.9` | Potentially flaky / mixed outcome |
 | `p̂ ≤ 0.1` | Stable fail candidate |
 
-Đây là **heuristic nội bộ**, không phải chuẩn chung. Với ít runs, 1/1 PASS cho `p̂=100%` không đủ chứng minh ổn định. Luôn ghi số run, coverage, CI hoặc uncertainty.
+This is an **internal heuristic**, not a universal standard. With few runs, 1/1 PASS yielding `p̂=100%` is insufficient to prove stability. Always report run count, coverage, and CI or uncertainty.
 
-### Ưu tiên review
+### Review priority
 
-Ưu tiên cao khi một case:
+Prioritize highly when a case:
 
-- có critical failure dù chỉ một lần;
-- thường xuyên chuyển PASS↔FAIL;
-- nằm trong business/risk slice quan trọng;
-- có evidence/tool output thay đổi bất ngờ;
-- có judge disagreement hoặc evaluation errors lặp lại.
+- exhibits a critical failure even once;
+- frequently toggles PASS↔FAIL;
+- sits in a critical business/risk slice;
+- shows unexpected changes in evidence/tool outputs;
+- exhibits judge disagreements or repeated evaluation errors.
 
-**Một critical failure hiếm vẫn có thể là release blocker.** Không được dùng tỷ lệ trung bình để che một sự cố nghiêm trọng.
+**A rare critical failure can still be a release blocker.** Never use an average rate to hide a severe incident.
 
-### Flaky không nhất thiết là model sampling
+### Flakiness is not always model sampling
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. question/prompt/context digest có giống nhau không?
-2. retrieved document IDs và tool fixtures có giống nhau không?
-3. requested/resolved model và request options có đổi không?
-4. generator output có khác, hay chỉ judge verdict khác?
-5. có timeout, retries, 429/5xx hoặc sampling trace không?
-6. có concurrency/queue/cache/time-of-day effect không?
+1. Are the question/prompt/context digests identical?
+2. Are retrieved document IDs and tool fixtures identical?
+3. Did requested/resolved models or request options change?
+4. Did generator outputs differ, or only judge verdicts?
+5. Were there timeouts, retries, 429/5xx errors, or trace evidence of sampling?
+6. Were there concurrency/queue/cache/time-of-day effects?
 
-## 20. Quan sát latency, token và cost qua nhiều lần chạy
+## 20. Observing latency, tokens, and cost across repeated runs
 
-Với mỗi run, lưu:
+For each run, store:
 
 - generator p50/p95 latency;
-- retrieval, embedding, vector DB và tool latency;
-- judge latency riêng;
-- input/output/cached/reasoning tokens khi provider báo;
-- retry count và error codes;
-- actual cost theo rate card thời điểm chạy;
-- normalized cost nếu tính lại trên cùng rate card.
+- retrieval, embedding, vector DB, and tool latency;
+- judge latency separately;
+- input/output/cached/reasoning tokens when reported by the provider;
+- retry counts and error codes;
+- actual cost using the rate card at execution time;
+- normalized cost if recomputed on a single rate card.
 
-### So latency qua runs
+### Comparing latency across runs
 
-Nếu run R1 có p95 1,2 giây và R5 có p95 2,8 giây, cần xem histogram/trace và sample size. Không kết luận chỉ dựa trên hai quantile:
+If run R1 has p95 of 1.2s and R5 has p95 of 2.8s, inspect histograms/traces and sample sizes. Do not conclude from two quantiles alone:
 
-- p95 từ 20 requests rất bất ổn;
-- một outage/provider overload có thể tạo tail;
-- judge offline không được cộng vào user-facing latency;
-- span cha có thể bao gồm span con, không cộng hai lần.
+- p95 from 20 requests is highly unstable;
+- a provider outage/overload can create a heavy tail;
+- offline judging must not be added to user-facing latency;
+- parent spans may encompass child spans—do not double-count.
 
-### So token và chi phí
+### Comparing tokens and cost
 
 \[
 C_{\mathrm{model}}=
@@ -1037,41 +1037,41 @@ C_{\mathrm{model}}=
 +\frac{T_{\mathrm{output}}}{10^6}P_{\mathrm{output}}.
 \]
 
-Tổng cost/case cần cộng các calls thực tế: generator, judge(s), embedding nếu tính trong scope và tool/provider fees nếu có. Không cộng `input`, `output` và `total` đồng thời; không coi usage missing là zero.
+Total cost/case must sum actual calls: generator, judge(s), embeddings if in scope, and tool/provider fees if applicable. Never sum `input`, `output`, and `total` together; never treat missing usage as zero.
 
-Nếu rate card thay đổi theo thời gian, báo:
+If the rate card changes over time, report:
 
-1. **Actual spend** để hiểu hóa đơn thực tế.
-2. **Normalized cost** với cùng bảng giá nếu muốn so mức tiêu thụ tài nguyên.
+1. **Actual spend** to understand actual billing.
+2. **Normalized cost** on the same rate card to compare resource consumption.
 
-## 21. Metrics và traces trong Spring AI
+## 21. Metrics and traces in Spring AI
 
-Spring AI dùng Micrometer Observation/Tracing để ghi nhận hoạt động khi các thành phần tương ứng được gọi. Một số observation/metric logic thường gặp:
+Spring AI uses Micrometer Observation/Tracing to record activity when the corresponding components are invoked. Common logical observations/metrics:
 
-| Tín hiệu | Dùng trong repeated-run analysis |
+| Signal | Use in repeated-run analysis |
 |---|---|
-| `spring.ai.chat.client` | Duration ChatClient/advisors |
-| `spring.ai.advisor` | Thời gian từng advisor |
+| `spring.ai.chat.client` | ChatClient/advisors duration |
+| `spring.ai.advisor` | Duration of each advisor |
 | `gen_ai.client.operation` | ChatModel/EmbeddingModel operation duration |
 | `gen_ai.client.token.usage` | Input/output token usage |
 | `db.vector.client.operation` | VectorStore operations |
 | `spring.ai.tool` | Tool execution/errors |
-| `app.ai.evaluation.run` (custom) | Số liệu tổng hợp theo run/block |
-| `app.ai.evaluation.case` (custom) | Duration/outcome theo case, nếu cardinality policy cho phép ở metrics |
+| `app.ai.evaluation.run` (custom) | Aggregated numbers by run/block |
+| `app.ai.evaluation.case` (custom) | Per-case duration/outcome, if cardinality policy allows in metrics |
 
-### Metric labels cardinality thấp
+### Low-cardinality metric labels
 
-Có thể dùng `environment`, `arm`, `role`, `scenario` và `outcome` có giá trị đóng. Không dùng `run_id`, `case_id`, user ID, raw prompt hay document ID làm Prometheus labels.
+You may use `environment`, `arm`, `role`, `scenario`, and `outcome` with bounded values. Never use `run_id`, `case_id`, user ID, raw prompts, or document IDs as Prometheus labels.
 
-Run/case IDs nên nằm trong report store có phân quyền và có thể được dùng làm trace attributes theo policy. Traces có sampling/retention, nên không thay thế manifest và case result.
+Run/case IDs belong in an access-controlled report store and may be used as trace attributes per policy. Traces are subject to sampling/retention and do not replace manifests and case results.
 
-### Gắn run context
+### Attaching run context
 
-Runner có thể gắn run block và arm vào observation context nếu instrumentation hỗ trợ. Không giả định Spring AI tự tạo dimension `run_block_id` hoặc `arm`; cần bổ sung ở tầng ứng dụng. Giữ các giá trị metric labels trong tập hữu hạn để tránh cardinality explosion.
+The runner can attach run block and arm to the observation context if instrumentation supports it. Do not assume Spring AI automatically populates `run_block_id` or `arm` dimensions; add them at the application layer. Keep metric label values within a finite set to prevent cardinality explosion.
 
-## 22. Quality gate cho biến động và critical failures
+## 22. Quality gates for variance and critical failures
 
-Một policy mẫu:
+Sample policy:
 
 ~~~yaml
 repeatability_gate:
@@ -1091,129 +1091,129 @@ repeatability_gate:
   small_sample_action: "INCONCLUSIVE"
 ~~~
 
-Các ngưỡng này **chỉ là ví dụ**, không phải default của Spring AI. Phải hiệu chuẩn theo baseline/pilot, sample size, business risk, model provider và ngân sách. Không lấy một mức SD 2 pp áp cho mọi dataset.
+These thresholds are **illustrative only**, not Spring AI defaults. Calibrate them against baselines/pilots, sample sizes, business risk, model providers, and budget. Never apply a single 2 pp SD threshold blindly to every dataset.
 
-### Ba trạng thái quyết định
+### Three decision states
 
-| Quyết định | Khi nào |
+| Decision | When |
 |---|---|
-| `PROMOTE` | Đạt quality/operational gates, đủ runs/coverage, không có critical veto và biến động trong giới hạn |
-| `REJECT` | Có regression chất lượng rõ, critical failure hoặc operational budget bị vi phạm |
-| `INCONCLUSIVE/BLOCKED` | Thiếu run/coverage, judge không ổn định, manifest mismatch hoặc độ bất định quá lớn |
+| `PROMOTE` | Passes quality/operational gates, sufficient runs/coverage, zero critical vetoes, and variance within bounds |
+| `REJECT` | Clear quality regression, critical failure, or operational budget violation |
+| `INCONCLUSIVE/BLOCKED` | Insufficient runs/coverage, unstable judge, manifest mismatch, or excessive uncertainty |
 
-**Measurement gate phải được kiểm tra trước quality gate.** Nếu 30% case không có verdict, không nên gọi candidate thua về nội dung; kết quả cần BLOCKED/INCONCLUSIVE cho tới khi sửa phép đo.
+**Measurement gates must be checked before quality gates.** If 30% of cases lack verdicts, do not declare the candidate inferior on content; mark the result `BLOCKED/INCONCLUSIVE` until measurement is fixed.
 
-## 23. Các sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Chạy một lần rồi kết luận | Không thấy variation | Repeated runs và per-case stability |
-| Gọi temperature=0 là deterministic | Hosted serving vẫn có thể đổi | Ghi metadata và đo thực nghiệm |
-| Gộp generator và judge repeats | Không biết tầng nào biến động | Re-score frozen answers riêng |
-| Đếm N×R verdicts độc lập | Các lần chạy cùng case phụ thuộc nhau | Case/run-block aware analysis |
-| Xóa run xấu vì “outlier” | Che outage/drift thật | Giữ lại, phân loại nguyên nhân |
-| Retry ghi đè kết quả đầu | Mất bằng chứng flaky/error | Mỗi attempt có ID riêng |
-| So A tuần này với B tuần sau như paired | Time/provider confounding | Run blocks/interleaving |
-| Chỉ báo mean pass rate | Che SD, IQR và flaky cases | Report mean, spread, CI, case stability |
-| Bỏ error khỏi coverage | Candidate có vẻ ổn định giả tạo | Report error rates/coverage |
-| Dùng pass probability làm accuracy | Tính lặp lại không phải correctness | Đọc cùng ground truth/human labels |
-| Đếm critical incidents như unique cases | Double count case | Báo case count và incident count riêng |
-| Không lưu context/tool outputs | Không truy nguyên biến động upstream | Execution snapshots có kiểm soát |
-| Dùng run_id làm metric label | Cardinality tăng rất nhanh | Report store/trace reference |
-| Coi 5 runs là đủ cho mọi bài toán | Không có số run phổ quát | Pilot, precision/power, assumptions |
+| Running once and concluding | Hides variation | Repeated runs and per-case stability |
+| Calling temperature=0 deterministic | Hosted serving can still vary | Record metadata and measure empirically |
+| Mixing generator and judge repeats | Cannot tell which layer varies | Re-score frozen answers separately |
+| Treating N×R verdicts as independent | Repeated runs on the same case are correlated | Case/run-block aware analysis |
+| Deleting bad runs as "outliers" | Hides real outages/drift | Retain and classify root cause |
+| Overwriting initial results on retry | Loses flakiness/error evidence | Give every attempt its own ID |
+| Pairing A this week with B next week | Time/provider confounding | Run blocks/interleaving |
+| Reporting only mean pass rate | Hides SD, IQR, and flaky cases | Report mean, spread, CI, case stability |
+| Excluding errors from coverage | Candidate looks artificially stable | Report error rates/coverage |
+| Treating pass probability as accuracy | Repeatability is not correctness | Cross-check ground truth/human labels |
+| Counting critical incidents as unique cases | Double-counts cases | Report case count and incident count separately |
+| Omitting context/tool outputs | Cannot trace upstream variance | Controlled execution snapshots |
+| Using run_id as a metric label | Cardinality grows rapidly | Report store/trace references |
+| Assuming 5 runs fits every problem | No universal run count | Pilot, precision/power, assumptions |
 
-## 24. Bài thực hành có hướng dẫn
+## 24. Guided hands-on exercises
 
-### Bài A — Tạo repeated-run dataset
+### Exercise A — Creating a repeated-run dataset
 
-1. Chọn 20–50 cases tổng hợp gồm RAG, tool và no-context.
-2. Khóa dataset revision, prompt, model ID/options, rubric và fixtures.
-3. Chạy 5 run độc lập hoặc dùng fixture generator tạo chuỗi kết quả giả lập.
-4. Mỗi record lưu `run_id`, `case_id`, attempt, status, score và evidence reference.
-5. Không ghi đè retries; phân biệt generator và judge errors.
+1. Select 20–50 synthetic cases covering RAG, tools, and no-context.
+2. Lock dataset revision, prompt, model ID/options, rubric, and fixtures.
+3. Execute 5 independent runs or use a fixture generator to emit synthetic result sequences.
+4. Store `run_id`, `case_id`, attempt, status, score, and evidence reference for every record.
+5. Never overwrite retries; distinguish generator and judge errors.
 
-**Tiêu chí đạt:** có thể tái dựng run order và biết chính xác case nào thiếu verdict.
+**Acceptance criteria:** run order can be reconstructed and missing-verdict cases are known precisely.
 
-### Bài B — Tính stability theo case
+### Exercise B — Computing per-case stability
 
-Dùng các chuỗi:
+Use these sequences:
 
 - case A: PASS, PASS, PASS, PASS, PASS;
 - case B: PASS, FAIL, PASS, FAIL, PASS;
 - case C: FAIL, FAIL, FAIL, FAIL, FAIL;
 - case D: PASS, EVALUATION_ERROR, PASS, FAIL, PASS.
 
-Tính pass probability, majority agreement, adjacent pairs và flip rate. Giải thích vì sao case C ổn định nhưng vẫn sai, còn case D phải đọc cùng coverage.
+Compute pass probability, majority agreement, adjacent pairs, and flip rate. Explain why case C is stable yet still wrong, and why case D must be read alongside coverage.
 
-### Bài C — Tách generator và judge variance
+### Exercise C — Separating generator and judge variance
 
-1. Sinh 10 answer snapshots cho cùng một question/context.
-2. Chấm mỗi snapshot 3 lần bằng cùng judge/rubric.
-3. Tạo ma trận answer × judge attempts.
-4. So variation giữa answers và verdict variation trên cùng answer.
-5. Lấy mẫu các bất đồng để human review.
+1. Generate 10 answer snapshots for the same question/context.
+2. Score each snapshot 3 times with the same judge/rubric.
+3. Build an answer × judge attempts matrix.
+4. Compare between-answer variation against verdict variation on the same answer.
+5. Sample disagreements for human review.
 
-**Tiêu chí đạt:** chỉ ra nguồn biến động chủ yếu nằm ở generator, judge hay cả hai.
+**Acceptance criteria:** identifies whether primary variance lies in the generator, judge, or both.
 
-### Bài D — A/B theo 5 run blocks
+### Exercise D — A/B across 5 run blocks
 
-1. Khóa dataset và evaluation policy.
-2. Mỗi block chạy cả A và B trong cùng time window, randomize thứ tự.
-3. Tính run-level pass rate/coverage và delta theo block.
-4. Tính mean delta, SD và CI phù hợp; cảnh báo nếu số blocks ít.
-5. Phân tích các case flip và critical failures.
+1. Lock the dataset and evaluation policy.
+2. Within each block, run both A and B in the same time window with randomized order.
+3. Compute run-level pass rate/coverage and per-block deltas.
+4. Compute mean delta, SD, and appropriate CI; warn if block count is small.
+5. Analyze flipping cases and critical failures.
 
-### Bài E — Điều tra drift
+### Exercise E — Investigating drift
 
-Tạo timeline giả lập có pass rate giảm sau corpus update và provider deployment update. Đối chiếu run manifests, retrieved IDs, model metadata, traces và token/latency. Viết kết luận phân biệt **correlation** với nguyên nhân đã chứng minh.
+Create a simulated timeline showing pass rate dropping after a corpus update and a provider deployment update. Cross-check run manifests, retrieved IDs, model metadata, traces, and tokens/latency. Write a conclusion distinguishing **correlation** from proven causation.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một run không đủ mô tả chất lượng?
-2. Temperature=0 có bảo đảm hosted LLM trả cùng answer không?
-3. Repeatability khác reproducibility như thế nào?
-4. Vì sao cần tách generation repeats và judge repeats?
-5. Pass probability 100% trên một run chứng minh điều gì?
-6. Vì sao N cases × R runs không mặc định là N×R quan sát độc lập?
-7. Run blocks giúp giảm loại confounding nào?
-8. Flip rate có tính cặp có một run error không?
-9. Khi nào variation trở thành dấu hiệu drift?
-10. Vì sao một critical failure hiếm vẫn có thể chặn release?
+1. Why is a single run insufficient to characterize quality?
+2. Does temperature=0 guarantee a hosted LLM returns the same answer?
+3. How does repeatability differ from reproducibility?
+4. Why separate generation repeats from judge repeats?
+5. What does 100% pass probability on a single run prove?
+6. Why are N cases × R runs not N×R independent observations by default?
+7. Which confounders do run blocks help mitigate?
+8. Does flip rate count pairs where one run errored?
+9. When does variation become a signal of drift?
+10. Why can a rare critical failure still block a release?
 
-**Gợi ý:** (1) chưa ước lượng variation; (2) không; (3) lặp lại cùng điều kiện so với khả năng nhóm khác tái tạo quy trình; (4) để tách hai nguồn; (5) chỉ một quan sát; (6) cùng case và run có phụ thuộc; (7) time/provider load và order; (8) không, chỉ cặp liền kề có verdict; (9) có xu hướng hệ thống và liên hệ thay đổi; (10) hậu quả nghiêm trọng không được bù bởi trung bình.
+**Hints:** (1) variation has not been estimated; (2) no; (3) repeating under the same conditions vs. another team's ability to recreate the workflow; (4) to separate the two sources; (5) only a single observation; (6) same case and run introduce dependence; (7) time/provider load and order; (8) no, only adjacent pairs with valid verdicts; (9) systematic trend linked to changes; (10) severe impact is not offset by averages.
 
-## 25. Checklist trước khi công bố repeatability report
+## 25. Checklist before publishing a repeatability report
 
-- [ ] Experiment plan ghi giả thuyết, metric chính, run count và stopping rule.
-- [ ] Dataset, labels, prompt, judge/rubric và corpus/index revisions được khóa theo mục tiêu.
-- [ ] Mỗi lần chạy có run_id riêng; run blocks có thứ tự và timestamp.
-- [ ] Attempts/retries không ghi đè nhau.
-- [ ] Generator variance và judge variance được phân biệt.
-- [ ] Mỗi run có pass rate, coverage, error rates và critical counts.
-- [ ] Báo mean run-level và pooled rate với định nghĩa rõ.
-- [ ] Báo SD/IQR/range hoặc interval để mô tả variation.
-- [ ] Có per-case pass probability, flip rate và coverage.
-- [ ] Không gọi stability là accuracy; kiểm tra bằng ground truth/human review.
-- [ ] A/B được interleave/randomize trong run blocks khi cần so sánh paired.
-- [ ] Bootstrap/CI tôn trọng cấu trúc case/run block.
-- [ ] Không coi N×R verdicts là độc lập nếu cùng case được chạy lại.
-- [ ] Drift được phân biệt với dao động ngẫu nhiên và có manifest diff.
-- [ ] Critical failures có hard veto theo policy.
-- [ ] Metrics/traces/latency/token/cost được ghi theo role và run policy.
-- [ ] Không đưa run_id/case_id/PII/secrets vào metric labels.
-- [ ] Report giữ artifacts, snapshots, judge metadata và limitations.
-- [ ] Quyết định PROMOTE/REJECT/INCONCLUSIVE/BLOCKED có bằng chứng.
+- [ ] Experiment plan records hypothesis, primary metric, run count, and stopping rule.
+- [ ] Dataset, labels, prompt, judge/rubric, and corpus/index revisions are locked to the goal.
+- [ ] Each execution has its own `run_id`; run blocks have order and timestamps.
+- [ ] Attempts/retries never overwrite one another.
+- [ ] Generator variance and judge variance are separated.
+- [ ] Each run includes pass rate, coverage, error rates, and critical counts.
+- [ ] Both run-level mean and pooled rate are reported with clear definitions.
+- [ ] SD/IQR/range or intervals are reported to describe variation.
+- [ ] Per-case pass probability, flip rate, and coverage are included.
+- [ ] Stability is not conflated with accuracy; verified against ground truth/human review.
+- [ ] A/B runs are interleaved/randomized within run blocks for paired comparisons.
+- [ ] Bootstrap/CIs respect case/run-block structure.
+- [ ] N×R verdicts are never treated as independent when cases are repeated.
+- [ ] Drift is distinguished from random fluctuation with manifest diffs.
+- [ ] Critical failures carry a hard veto per policy.
+- [ ] Metrics/traces/latency/tokens/cost are recorded by role and run policy.
+- [ ] `run_id`/`case_id`/PII/secrets are never placed in metric labels.
+- [ ] Report preserves artifacts, snapshots, judge metadata, and limitations.
+- [ ] Decision of PROMOTE/REJECT/INCONCLUSIVE/BLOCKED is backed by evidence.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest` và đánh giá câu trả lời.
-2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, tool observations và tracing.
-3. [Spring AI 2.1 — Metrics](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): operation metrics và token usage.
-4. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, timers và histograms.
-5. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): thống kê mô tả, variance, sampling và confidence intervals.
-6. [NIST — Measurement Process Characterization](https://www.itl.nist.gov/div898/handbook/mpc/mpc.htm): đánh giá biến động và hệ thống đo lường.
-7. [SciPy — Bootstrap](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html): nguyên lý bootstrap confidence intervals.
-8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile latency và histogram buckets.
-9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong log/telemetry.
+1. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, and answer evaluation.
+2. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, tool observations, and tracing.
+3. [Spring AI 2.1 — Metrics](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): operation metrics and token usage.
+4. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, timers, and histograms.
+5. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): descriptive statistics, variance, sampling, and confidence intervals.
+6. [NIST — Measurement Process Characterization](https://www.itl.nist.gov/div898/handbook/mpc/mpc.htm): evaluating variability and measurement systems.
+7. [SciPy — Bootstrap](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html): principles of bootstrap confidence intervals.
+8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): latency percentiles and histogram buckets.
+9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Một kết quả evaluation không phải một con số cố định. Hãy chạy lặp trong điều kiện được ghi lại, lưu từng attempt, đo biến động theo run và theo case, tách generator khỏi judge, rồi phân biệt **dao động ngẫu nhiên** với **drift có hệ thống**. Chỉ khi coverage, độ ổn định, critical failures, latency và chi phí cùng đạt policy, nhóm mới có đủ bằng chứng để quyết định phát hành.
+> **Takeaway:** An evaluation result is never a single fixed number. Execute repeats under documented conditions, retain every attempt, measure variance per run and per case, separate generator from judge, and distinguish **random fluctuation** from **systematic drift**. Only when coverage, stability, critical failures, latency, and cost all satisfy policy does the team have sufficient evidence for a release decision.

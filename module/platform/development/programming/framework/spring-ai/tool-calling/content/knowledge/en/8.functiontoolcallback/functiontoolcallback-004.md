@@ -1,53 +1,53 @@
-# Cung cấp tên, mô tả và schema đầu vào
+# Providing Name, Description, and Input Schema
 
-**FunctionToolCallback** cho phép công bố một hàm Java như một công cụ mà mô hình có thể yêu cầu ứng dụng thực thi. Khi tạo callback, ứng dụng cần cung cấp ba thông tin quan trọng: tên tool, mô tả mục đích và schema đầu vào. Spring AI đóng gói các thông tin đó thành **ToolDefinition**, sau đó liên kết definition với function thực thi.
+**FunctionToolCallback** lets you expose a Java function as a tool that the model can ask the application to execute. When creating a callback, the application must provide three key pieces of information: the tool name, a description of its purpose, and an input schema. Spring AI packages this information into a **ToolDefinition**, then binds the definition to the execution function.
 
-Tên giúp hệ thống nhận diện chính xác công cụ. Mô tả giúp mô hình hiểu lúc nào nên gọi và cần dùng công cụ cho việc gì. Schema cho mô hình biết phải gửi những trường nào, kiểu dữ liệu nào và trường nào bắt buộc. Ba phần này tạo thành hợp đồng giữa mô hình và ứng dụng.
+The name helps the system identify the exact tool. The description helps the model understand when to call it and what to use it for. The schema tells the model which fields to send, their data types, and which fields are required. These three parts form the contract between the model and the application.
 
-## 1. FunctionToolCallback nằm ở đâu trong tool calling?
+## 1. Where does FunctionToolCallback fit in tool calling?
 
-Spring AI hỗ trợ nhiều cách định nghĩa tool. **@Tool** phù hợp khi muốn đánh dấu trực tiếp một phương thức; **MethodToolCallback** phù hợp khi cần tạo callback từ một phương thức cụ thể; **FunctionToolCallback** phù hợp khi logic đã được biểu diễn bằng **Function**, **Supplier**, **Consumer**, **BiFunction**, lambda hoặc method reference.
+Spring AI supports multiple ways to define tools. **@Tool** fits when you want to annotate a method directly; **MethodToolCallback** fits when creating a callback from a specific method; **FunctionToolCallback** fits when logic is already expressed using **Function**, **Supplier**, **Consumer**, **BiFunction**, a lambda, or a method reference.
 
-FunctionToolCallback chuyển function thành một **ToolCallback**. Callback cung cấp definition cho mô hình và nhận dữ liệu JSON để chuyển thành kiểu Java rồi gọi function. Ứng dụng vẫn sở hữu logic thực thi và chịu trách nhiệm kiểm tra dữ liệu, xác thực quyền cũng như xử lý kết quả.
+FunctionToolCallback turns a function into a **ToolCallback**. The callback provides the definition to the model and receives JSON data to convert into Java types before invoking the function. The application still owns the execution logic and is responsible for validating data, verifying permissions, and handling results.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring
+    participant App as Spring Application
     participant Client as ChatClient
-    participant Model as Mô hình
+    participant Model as Model
     participant Callback as FunctionToolCallback
-    participant Service as Dịch vụ nghiệp vụ
+    participant Service as Business Service
 
-    App->>Client: Gửi prompt kèm ToolCallback
+    App->>Client: Send prompt with ToolCallback
     Client->>Model: Prompt + ToolDefinition
     Model-->>Client: Tool call + JSON arguments
-    Client->>Callback: Chuyển JSON đầu vào
-    Callback->>Callback: Deserialize thành DTO
-    Callback->>Service: Gọi function
-    Service-->>Callback: Kết quả nghiệp vụ
-    Callback-->>Client: Tool result dạng String
-    Client->>Model: Gửi tool result
-    Model-->>Client: Câu trả lời cuối
-    Client-->>App: Trả nội dung
+    Client->>Callback: Pass JSON input
+    Callback->>Callback: Deserialize to DTO
+    Callback->>Service: Invoke function
+    Service-->>Callback: Business result
+    Callback-->>Client: Tool result as String
+    Client->>Model: Send tool result
+    Model-->>Client: Final answer
+    Client-->>App: Return content
 ~~~
 
-Khi dùng **ChatClient**, Spring AI điều phối vòng gọi công cụ: gửi definition, nhận tool call, tìm callback, thực thi, gửi kết quả về mô hình và tiếp tục cho đến khi mô hình tạo câu trả lời cuối. Nếu gọi **ChatModel** trực tiếp ở API mức thấp, ứng dụng phải tự xử lý vòng gọi công cụ; chỉ gửi tool definition không đồng nghĩa callback sẽ tự chạy.
+When using **ChatClient**, Spring AI orchestrates the tool calling loop: sending definitions, receiving tool calls, finding callbacks, executing them, sending results back to the model, and continuing until the model produces a final answer. If calling **ChatModel** directly at the low-level API, the application must handle the tool calling loop itself; merely sending a tool definition does not mean the callback will run automatically.
 
-## 2. Ba phần của ToolDefinition
+## 2. Three parts of ToolDefinition
 
-ToolDefinition là hợp đồng mà mô hình nhìn thấy. Nó có ba trường:
+ToolDefinition is the contract seen by the model. It has three fields:
 
-| Trường | Ý nghĩa | Câu hỏi cần trả lời |
+| Field | Meaning | Question to answer |
 | --- | --- | --- |
-| **name** | Tên định danh của tool | Mô hình cần yêu cầu gọi công cụ nào? |
-| **description** | Mô tả mục đích và cách sử dụng | Khi nào nên gọi công cụ này? |
-| **inputSchema** | JSON Schema của dữ liệu đầu vào | Cần gửi những trường nào và theo kiểu gì? |
+| **name** | Identifier name of the tool | Which tool should the model request to call? |
+| **description** | Description of purpose and usage | When should this tool be called? |
+| **inputSchema** | JSON Schema of the input data | Which fields must be sent and with what types? |
 
-Một tool definition tốt giúp mô hình chọn đúng công cụ và tạo được đối số có cấu trúc. Nó không cấp quyền truy cập cho mô hình và cũng không thay thế các kiểm tra phía ứng dụng.
+A good tool definition helps the model pick the right tool and generate structured arguments. It does not grant access permissions to the model and does not replace application-side checks.
 
-## 3. Cung cấp tên tool
+## 3. Providing the tool name
 
-Tên được truyền vào đối số đầu tiên của builder:
+The name is passed as the first argument to the builder:
 
 ~~~java
 FunctionToolCallback.builder(
@@ -56,20 +56,20 @@ FunctionToolCallback.builder(
 )
 ~~~
 
-Tên này là định danh phía tool calling. Nó không bắt buộc trùng với tên phương thức Java. Ví dụ, phương thức có thể tên là **findAvailableStock**, trong khi tên công cụ công bố cho mô hình là **lookup_inventory**.
+This name is the identifier on the tool calling side. It does not have to match the Java method name. For example, the method might be named **findAvailableStock**, while the tool name exposed to the model is **lookup_inventory**.
 
-Một tên tốt nên:
+A good name should be:
 
-- Duy nhất trong toàn bộ tập tool được cung cấp cho cùng một yêu cầu chat.
-- Thể hiện hành động và đối tượng nghiệp vụ, chẳng hạn **lookup_inventory** hoặc **find_order_status**.
-- Ổn định khi đổi tên lớp hoặc phương thức nội bộ.
-- Tránh tên quá chung như **process**, **execute** hoặc **get_data**.
+- Unique across the entire set of tools provided to the same chat request.
+- Expressive of the action and business object, such as **lookup_inventory** or **find_order_status**.
+- Stable when internal classes or methods are renamed.
+- Free of overly generic names such as **process**, **execute**, or **get_data**.
 
-Không dùng cùng một tên cho hai callback có hành vi khác nhau. Nếu hai tool cùng xử lý đơn hàng nhưng một tool tra cứu trạng thái còn tool kia hủy đơn, hãy đặt tên riêng để mô hình phân biệt được.
+Do not use the same name for two callbacks with different behaviors. If two tools both handle orders, where one looks up status and the other cancels an order, give them distinct names so the model can tell them apart.
 
-## 4. Viết mô tả để mô hình chọn đúng tool
+## 4. Writing descriptions so the model chooses the right tool
 
-Mô tả được cung cấp bằng phương thức **description(...)**:
+The description is supplied using the **description(...)** method:
 
 ~~~java
 FunctionToolCallback.builder(
@@ -77,27 +77,27 @@ FunctionToolCallback.builder(
         inventoryService::lookup
     )
     .description("""
-        Tra cứu số lượng tồn kho có thể bán theo mã SKU.
-        Dùng khi người dùng hỏi một sản phẩm còn hàng hay còn bao nhiêu.
-        Công cụ chỉ đọc dữ liệu tồn kho và không thay đổi số lượng.
+        Look up sellable inventory quantity by SKU.
+        Use when the user asks whether a product is in stock or how many remain.
+        This tool only reads inventory data and does not modify quantities.
         """)
 ~~~
 
-Mô tả nên làm rõ:
+The description should clarify:
 
-1. Công cụ thực hiện hành động gì và trên loại dữ liệu nào.
-2. Những câu hỏi hoặc điều kiện nào phù hợp để gọi công cụ.
-3. Đầu vào có định dạng hoặc quy ước gì đặc biệt.
-4. Công cụ chỉ đọc dữ liệu hay có tác động thay đổi trạng thái.
-5. Những giới hạn nghiệp vụ mà mô hình cần biết khi lựa chọn.
+1. What action the tool performs and on what type of data.
+2. Which questions or conditions are appropriate for calling the tool.
+3. Any special format or convention required for the input.
+4. Whether the tool is read-only or has state-changing side effects.
+5. Important business constraints the model needs to know when selecting it.
 
-Ví dụ, mô tả “Tra cứu sản phẩm” chưa đủ rõ nếu ứng dụng còn có công cụ tìm sản phẩm theo tên hoặc danh mục. Mô tả “Tra cứu số lượng tồn kho có thể bán theo mã SKU; dùng khi người dùng hỏi sản phẩm còn hàng hay không; chỉ đọc dữ liệu” giúp mô hình phân biệt mục đích cụ thể hơn.
+For example, the description "Look up product" is not clear enough if the application also has tools to search products by name or category. A description like "Look up sellable inventory quantity by SKU; use when the user asks whether a product is in stock; read-only" helps the model distinguish the exact purpose.
 
-Mô tả không phải cơ chế bảo mật. Viết “chỉ quản trị viên được gọi” không thay thế kiểm tra quyền trong ứng dụng. Nếu tool có thể đọc hoặc thay đổi dữ liệu nhạy cảm, service vẫn phải xác thực người dùng và kiểm tra quyền trên tài nguyên.
+A description is not a security mechanism. Writing "only administrators may call" does not replace permission checks in the application. If a tool can read or modify sensitive data, the service must still authenticate the user and verify permissions on the resource.
 
-## 5. Khai báo kiểu đầu vào bằng inputType
+## 5. Declaring the input type with inputType
 
-Tham số thứ hai của builder là function sẽ được gọi. Phương thức function cần có kiểu đầu vào mà Spring AI có thể chuyển đổi từ JSON. Với function nhận một DTO, cung cấp lớp DTO qua **inputType(...)**:
+The second parameter of the builder is the function to be called. The function method needs an input type that Spring AI can convert from JSON. For a function accepting a DTO, pass the DTO class via **inputType(...)**:
 
 ~~~java
 public record InventoryQuery(
@@ -112,7 +112,7 @@ public record InventoryResult(
 ) {}
 ~~~
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -121,56 +121,56 @@ import org.springframework.stereotype.Service;
 public class InventoryService {
 
     public InventoryResult lookup(InventoryQuery query) {
-        // Truy vấn dữ liệu và áp dụng quy tắc nghiệp vụ tại đây.
+        // Query data and apply business rules here.
         return new InventoryResult(
             query.sku(),
             12,
             Boolean.TRUE.equals(query.includeWarehouse())
-                ? "Kho miền Nam"
+                ? "Southern Warehouse"
                 : null
         );
     }
 }
 ~~~
 
-Khi cung cấp **InventoryQuery.class**, Spring AI dùng kiểu đầu vào để tạo JSON Schema. Khi nhận JSON arguments, callback cũng dùng kiểu này để chuyển dữ liệu thành đối tượng InventoryQuery trước khi gọi function.
+When **InventoryQuery.class** is provided, Spring AI uses the input type to generate the JSON Schema. Upon receiving JSON arguments, the callback also uses this type to convert the data into an InventoryQuery object before calling the function.
 
-Kiểu đầu vào nên là DTO hoặc record có cấu trúc rõ ràng. Các kiểu dữ liệu đầu vào và đầu ra cần có thể được serialize/deserialize bằng cấu hình chuyển đổi của ứng dụng. DTO công khai với các trường có kiểu rõ ràng giúp hợp đồng dễ hiểu và dễ kiểm thử.
+The input type should be a clearly structured DTO or record. Input and output data types must be serializable/deserializable by the application's conversion configuration. A public DTO with clearly typed fields keeps the contract easy to understand and test.
 
-## 6. Mô tả trường và xác định trường bắt buộc
+## 6. Describing fields and specifying required fields
 
-Tên trường và kiểu Java chưa luôn đủ để mô hình hiểu ý nghĩa nghiệp vụ. Có thể dùng **@ToolParam** trên thành phần của record để mô tả từng trường và đánh dấu trường tùy chọn:
+Field names and Java types are not always enough for the model to understand business meaning. You can use **@ToolParam** on record components to describe each field and mark optional fields:
 
 ~~~java
 import org.springframework.ai.tool.annotation.ToolParam;
 
 public record InventoryQuery(
     @ToolParam(
-        description = "Mã SKU của sản phẩm, ví dụ SKU-100"
+        description = "Product SKU code, e.g., SKU-100"
     )
     String sku,
 
     @ToolParam(
-        description = "Có đưa tên kho vào kết quả hay không",
+        description = "Whether to include the warehouse name in the result",
         required = false
     )
     Boolean includeWarehouse
 ) {}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **sku** là mã định danh sản phẩm mà mô hình cần gửi.
-- **includeWarehouse** là tùy chọn; mô hình có thể bỏ qua nếu người dùng không yêu cầu thông tin kho.
-- Kiểu **Boolean** cho phép ứng dụng phân biệt giá trị true, false và null khi cần xử lý riêng.
+- **sku** is the product identifier the model must send.
+- **includeWarehouse** is optional; the model can omit it if the user does not ask for warehouse info.
+- The **Boolean** type allows the application to distinguish between true, false, and null when special handling is needed.
 
-Theo mặc định, các trường đầu vào được xem là bắt buộc. Có thể dùng **@ToolParam(required = false)** để đánh dấu tùy chọn; các metadata tương thích như **@Nullable** hoặc annotation Jackson/Swagger cũng có thể tham gia tạo schema theo quy tắc ưu tiên của Spring AI.
+By default, input fields are treated as required. You can use **@ToolParam(required = false)** to mark a field optional; compatible metadata such as **@Nullable** or Jackson/Swagger annotations may also participate in schema generation according to Spring AI's precedence rules.
 
-Đặt required đúng rất quan trọng. Nếu mô hình không có cách xác định một giá trị nhưng schema bắt buộc phải gửi, mô hình có thể tự đoán. Chỉ đánh dấu bắt buộc những trường cần thiết và có thể được xác định từ yêu cầu hoặc ngữ cảnh đáng tin cậy.
+Setting required properly is critical. If the model has no way to determine a value yet the schema marks it required, the model may guess. Only mark fields as required when they are necessary and can be determined from the request or trusted context.
 
-## 7. Tạo callback hoàn chỉnh bằng FunctionToolCallback
+## 7. Building a complete callback with FunctionToolCallback
 
-Kết hợp tên, mô tả và kiểu đầu vào để tạo callback:
+Combine the name, description, and input type to build the callback:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallback;
@@ -188,10 +188,10 @@ public class InventoryToolConfiguration {
                 inventoryService::lookup
             )
             .description("""
-                Tra cứu số lượng tồn kho có thể bán theo mã SKU.
-                Dùng khi người dùng hỏi một sản phẩm còn hàng hay còn bao nhiêu.
-                Có thể yêu cầu kèm tên kho nếu người dùng cần.
-                Công cụ chỉ đọc dữ liệu tồn kho.
+                Look up sellable inventory quantity by SKU.
+                Use when the user asks whether a product is in stock or how many remain.
+                Warehouse name can be requested if the user needs it.
+                This tool only reads inventory data.
                 """)
             .inputType(InventoryQuery.class)
             .build();
@@ -199,15 +199,15 @@ public class InventoryToolConfiguration {
 }
 ~~~
 
-Ở đây, Spring inject **InventoryService** vào phương thức **@Bean**. Method reference **inventoryService::lookup** được truyền cho FunctionToolCallback để callback gọi đúng service khi có tool call. Builder tạo ToolDefinition từ tên, mô tả và schema được sinh từ **InventoryQuery**.
+Here, Spring injects **InventoryService** into the **@Bean** method. The method reference **inventoryService::lookup** is passed to FunctionToolCallback so the callback invokes the right service when a tool call occurs. The builder creates ToolDefinition from the name, description, and schema generated from **InventoryQuery**.
 
-Spring AI tự phát hiện các bean có kiểu **ToolCallback** trong application context và cung cấp chúng cho cơ chế phân giải tool. Có thể inject callback bean vào thành phần điều phối chat và truyền nó vào yêu cầu.
+Spring AI discovers beans of type **ToolCallback** in the application context and makes them available to the tool resolution mechanism. You can inject the callback bean into the chat orchestration component and pass it into the request.
 
-## 8. Cung cấp schema JSON tường minh
+## 8. Providing an explicit JSON schema
 
-Trong hầu hết trường hợp, dùng **inputType(...)** để Spring AI sinh schema từ DTO là đủ. Khi cần kiểm soát schema gửi cho mô hình, builder cũng cung cấp **inputSchema(...)** để khai báo JSON Schema tường minh.
+In most cases, using **inputType(...)** so Spring AI generates the schema from the DTO is sufficient. When you need full control over the schema sent to the model, the builder also provides **inputSchema(...)** to declare an explicit JSON Schema.
 
-Ví dụ:
+Example:
 
 ~~~java
 return FunctionToolCallback.builder(
@@ -215,7 +215,7 @@ return FunctionToolCallback.builder(
         inventoryService::lookup
     )
     .description(
-        "Tra cứu tồn kho có thể bán theo mã SKU."
+        "Look up sellable inventory by SKU."
     )
     .inputType(InventoryQuery.class)
     .inputSchema("""
@@ -224,11 +224,11 @@ return FunctionToolCallback.builder(
           "properties": {
             "sku": {
               "type": "string",
-              "description": "Mã SKU, ví dụ SKU-100"
+              "description": "SKU code, e.g., SKU-100"
             },
             "includeWarehouse": {
               "type": "boolean",
-              "description": "Có đưa tên kho vào kết quả hay không"
+              "description": "Whether to include the warehouse name in the result"
             }
           },
           "required": ["sku"],
@@ -238,20 +238,20 @@ return FunctionToolCallback.builder(
     .build();
 ~~~
 
-Hai cách khai báo có mục đích khác nhau:
+The two declarations serve different purposes:
 
-| Cách | Vai trò |
+| Approach | Role |
 | --- | --- |
-| **inputType(InventoryQuery.class)** | Cung cấp kiểu Java để callback chuyển JSON thành đối tượng đầu vào; Spring AI có thể sinh schema từ kiểu này |
-| **inputSchema("...")** | Cung cấp trực tiếp JSON Schema mà mô hình nhìn thấy |
+| **inputType(InventoryQuery.class)** | Supplies the Java type so the callback converts JSON into the input object; Spring AI can generate the schema from this type |
+| **inputSchema("...")** | Directly provides the JSON Schema seen by the model |
 
-Khi tự khai báo schema, vẫn cần cung cấp **inputType** để callback biết kiểu Java dùng khi deserialize JSON. Cần giữ schema đồng bộ với DTO mà function nhận. Tên trường, kiểu dữ liệu, trường bắt buộc và cấu trúc object phải khớp với dữ liệu mà callback có thể deserialize. Nếu schema yêu cầu một trường nhưng DTO không có, hoặc schema cho phép null trong khi kiểu Java không xử lý được, lời gọi có thể thất bại khi thực thi.
+When declaring a schema manually, you still need to provide **inputType** so the callback knows which Java type to use when deserializing JSON. Keep the schema synchronized with the DTO accepted by the function. Field names, data types, required fields, and object structure must match what the callback can deserialize. If the schema requires a field that the DTO lacks, or allows null when the Java type cannot handle it, the call may fail during execution.
 
-Schema cần có object gốc với **properties** và **required** phù hợp. Các mô tả trường nên nói rõ định dạng, đơn vị, múi giờ hoặc tập giá trị hợp lệ nếu những chi tiết đó ảnh hưởng đến cách tạo đối số. Một số provider chỉ hỗ trợ một tập con JSON Schema, vì vậy cần kiểm tra schema thực tế với model/provider mà ứng dụng triển khai.
+The schema needs a root object with appropriate **properties** and **required** fields. Field descriptions should specify format, unit, timezone, or valid value sets if those details affect argument generation. Some providers only support a subset of JSON Schema, so test the actual schema against the model/provider your application deploys.
 
-## 9. Đưa ToolCallback vào ChatClient
+## 9. Passing ToolCallback to ChatClient
 
-Có thể cung cấp callback riêng cho một yêu cầu:
+You can supply the callback specifically for a single request:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -280,33 +280,33 @@ public class InventoryAssistant {
 }
 ~~~
 
-Khi gọi **answer(...)**, callback được cung cấp qua **tools(...)** và chỉ sẵn có trong yêu cầu đó. Nếu callback phù hợp với câu hỏi, mô hình có thể tạo yêu cầu gọi tên **lookup_inventory** với JSON arguments theo schema đã công bố. ChatClient điều phối callback và gửi tool result về mô hình để tạo câu trả lời cuối.
+When calling **answer(...)**, the callback is provided via **tools(...)** and is only available for that request. If the callback matches the question, the model may emit a call request named **lookup_inventory** with JSON arguments matching the published schema. ChatClient orchestrates the callback and returns the tool result to the model to generate the final answer.
 
-Nếu công cụ cần có mặt trong mọi yêu cầu của một ChatClient, có thể đăng ký bằng **defaultTools(...)** khi tạo client. Hãy cân nhắc phạm vi cung cấp tool: các thao tác nhạy cảm hoặc có tác động phụ thường nên được thêm theo từng yêu cầu sau khi ứng dụng đã xác định quyền và mục đích.
+If a tool needs to be available in every request of a ChatClient, it can be registered via **defaultTools(...)** when building the client. Consider tool exposure scope carefully: sensitive operations or operations with side effects should generally be added per request after the application has verified permissions and intent.
 
-Từ Spring AI 2.0, cần đăng ký rõ ràng **ToolCallback** bean cho function-style tool. Cách cũ khai báo một bean Function trần rồi phân giải bằng tên qua **toolNames(...)** đã bị loại bỏ. Dùng **FunctionToolCallback.builder(...)** để tạo callback rõ ràng.
+Starting in Spring AI 2.0, **ToolCallback** beans must be registered explicitly for function-style tools. The old approach of declaring a bare Function bean and resolving it by name via **toolNames(...)** has been removed. Use **FunctionToolCallback.builder(...)** to build callbacks explicitly.
 
-## 10. Các dạng function được hỗ trợ
+## 10. Supported function forms
 
-FunctionToolCallback có thể bọc nhiều kiểu functional interface:
+FunctionToolCallback can wrap multiple functional interface types:
 
-| Kiểu | Dạng đầu vào | Dạng kết quả | Trường hợp dùng |
+| Type | Input form | Result form | Use case |
 | --- | --- | --- | --- |
-| **Function<I, O>** | Một đối tượng I | Một kết quả O | Tra cứu hoặc xử lý một yêu cầu |
-| **Supplier<O>** | Không có đối số | Một kết quả O | Lấy dữ liệu không cần tham số |
-| **Consumer<I>** | Một đối tượng I | Không có kết quả nghiệp vụ | Thực hiện một hành động |
-| **BiFunction<I, ToolContext, O>** | Đối tượng I và ngữ cảnh tool | Một kết quả O | Cần dữ liệu theo request do ứng dụng cung cấp |
+| **Function<I, O>** | One object I | One result O | Look up or process a request |
+| **Supplier<O>** | No arguments | One result O | Fetch data requiring no parameters |
+| **Consumer<I>** | One object I | No business result | Perform an action |
+| **BiFunction<I, ToolContext, O>** | Object I and tool context | One result O | Need per-request data provided by the application |
 
-Ví dụ dùng Supplier:
+Example using Supplier:
 
 ~~~java
 ToolCallback serverStatus = FunctionToolCallback
     .builder("get_server_status", statusService::currentStatus)
-    .description("Lấy trạng thái hoạt động hiện tại của dịch vụ.")
+    .description("Get the current operational status of the service.")
     .build();
 ~~~
 
-Ví dụ dùng BiFunction để nhận ngữ cảnh thực thi:
+Example using BiFunction to receive execution context:
 
 ~~~java
 import org.springframework.ai.chat.model.ToolContext;
@@ -320,21 +320,21 @@ ToolCallback tenantInventory = FunctionToolCallback
                 (String) context.getContext().get("tenantId")
             )
     )
-    .description("Tra cứu tồn kho của SKU trong tenant hiện tại.")
+    .description("Look up inventory for a SKU within the current tenant.")
     .inputType(InventoryQuery.class)
     .build();
 ~~~
 
-Tenant ID trong ví dụ đến từ **ToolContext** do ứng dụng cung cấp, không phải trường do mô hình tự chọn trong JSON. Service vẫn phải kiểm tra quyền truy cập vào dữ liệu của tenant đó.
+The tenant ID in this example comes from **ToolContext** provided by the application, not a field chosen by the model in JSON. The service must still verify access permissions for that tenant's data.
 
-## 11. Kiểm tra hợp đồng đã tạo
+## 11. Verifying the generated contract
 
-Sau khi build callback, có thể đọc definition mà callback công bố:
+After building the callback, you can inspect the definition it exposes:
 
 ~~~java
 ToolCallback callback = FunctionToolCallback
     .builder("lookup_inventory", inventoryService::lookup)
-    .description("Tra cứu tồn kho có thể bán theo mã SKU.")
+    .description("Look up sellable inventory by SKU.")
     .inputType(InventoryQuery.class)
     .build();
 
@@ -345,64 +345,64 @@ String description = definition.description();
 String inputSchema = definition.inputSchema();
 ~~~
 
-Việc kiểm tra này hữu ích trong unit test hoặc contract test. Có thể xác minh:
+This inspection is useful in unit tests or contract tests. You can verify:
 
-- Tên tool đúng và không trùng với tool khác trong cùng tập.
-- Mô tả không rỗng và phản ánh đúng hành vi.
-- Schema là JSON hợp lệ.
-- Schema có các trường cần thiết, kiểu dữ liệu chính xác và required đúng.
-- DTO mà function nhận tương thích với schema đã công bố.
+- The tool name is accurate and does not collide with other tools in the same set.
+- The description is non-empty and reflects actual behavior.
+- The schema is valid JSON.
+- The schema contains the needed fields, accurate data types, and proper required flags.
+- The DTO received by the function is compatible with the published schema.
 
-Nên kiểm thử cả function thực thi riêng và callback được tạo. Một test gọi trực tiếp service không chứng minh schema gửi cho mô hình đã đúng; ngược lại, kiểm tra schema không chứng minh service xử lý dữ liệu đúng.
+Test both the execution function separately and the built callback. A test calling the service directly does not prove the schema sent to the model is accurate; conversely, checking the schema does not prove the service handles data properly.
 
-## 12. Lỗi thường gặp
+## 12. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Mô hình không chọn tool | Mô tả quá chung hoặc không nói rõ khi nào dùng | Viết mô tả cụ thể về hành động, dữ liệu và tình huống gọi |
-| Mô hình gửi thiếu trường | Trường cần thiết bị đánh dấu tùy chọn | Xác định lại required và quy tắc mặc định |
-| Mô hình gửi sai kiểu | Schema và DTO không thống nhất | Kiểm tra inputType, inputSchema và kiểu Java |
-| Callback không deserialize được | JSON không tương thích với DTO hoặc kiểu không được hỗ trợ | Dùng DTO công khai, kiểu rõ ràng và kiểm tra binding |
-| Tool name bị trùng | Nhiều callback dùng cùng định danh trong một request | Đặt tên riêng và kiểm tra tập tool cuối cùng |
-| Tool bean không được tìm thấy | Chưa đăng ký callback thành bean hoặc chưa truyền vào ChatClient | Khai báo @Bean kiểu ToolCallback và inject đúng callback |
-| Thay DTO nhưng schema không đổi như mong đợi | Đang dùng inputSchema tường minh cũ | Cập nhật schema thủ công hoặc bỏ inputSchema để sinh từ inputType |
+| Model does not select the tool | Description is too generic or does not state when to use it | Write a specific description covering action, data, and invocation scenarios |
+| Model omits fields | Required field is marked optional | Re-verify required flags and default rules |
+| Model sends wrong types | Schema and DTO are inconsistent | Check inputType, inputSchema, and Java types |
+| Callback fails to deserialize | JSON is incompatible with DTO or type is unsupported | Use a public DTO, explicit types, and check binding |
+| Duplicate tool name | Multiple callbacks share the same identifier in a request | Assign distinct names and check the final tool set |
+| Tool bean not found | Callback not registered as a bean or not passed to ChatClient | Declare a @Bean of type ToolCallback and inject the right callback |
+| DTO changed but schema did not update as expected | Using an outdated explicit inputSchema | Update the manual schema or remove inputSchema to generate from inputType |
 
-Không nên dùng mô tả tool để thay thế validation hoặc phân quyền. Mô hình có thể tạo đối số đúng schema nhưng SKU vẫn không tồn tại, người dùng không có quyền xem dữ liệu hoặc trạng thái kho đã thay đổi. Function phải gọi dịch vụ nghiệp vụ có kiểm tra các điều kiện này.
+Do not use the tool description to replace validation or authorization. The model can generate schema-compliant arguments while the SKU still does not exist, the user lacks permission to view the data, or inventory state has changed. The function must call a business service that enforces these checks.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design principles
 
-1. **Tên duy nhất và ổn định.** Tên là định danh model dùng để yêu cầu thực thi callback.
-2. **Mô tả theo hành vi.** Nêu mục đích, tình huống phù hợp, loại dữ liệu và giới hạn của tool.
-3. **Dùng DTO rõ ràng.** Chọn input type có cấu trúc và trường có kiểu dữ liệu cụ thể.
-4. **Đặt required đúng.** Không bắt mô hình tự đoán thông tin mà nó không thể biết.
-5. **Giữ schema và DTO đồng bộ.** Đặc biệt khi khai báo JSON Schema thủ công.
-6. **Giới hạn tool được cung cấp.** Chỉ đưa callback phù hợp với yêu cầu và quyền của người dùng vào ChatClient.
-7. **Kiểm tra ở runtime.** Schema không thay thế validation, xác thực, phân quyền hoặc quy tắc nghiệp vụ.
-8. **Trả kết quả có kiểm soát.** Chỉ đưa dữ liệu cần thiết trở lại mô hình và không tiết lộ bí mật nội bộ.
+1. **Unique and stable name.** The name is the identifier the model uses to request callback execution.
+2. **Behavior-oriented description.** State purpose, suitable scenarios, data types, and tool limitations.
+3. **Use clear DTOs.** Choose an input type with clear structure and concretely typed fields.
+4. **Set required accurately.** Do not force the model to guess information it cannot know.
+5. **Keep schema and DTO synchronized.** Especially when declaring JSON Schema manually.
+6. **Limit provided tools.** Only pass callbacks appropriate for the request and the user's permissions to ChatClient.
+7. **Validate at runtime.** Schemas do not replace validation, authentication, authorization, or business rules.
+8. **Return controlled results.** Only send necessary data back to the model and never expose internal secrets.
 
-## Bài thực hành
+## Practice exercise
 
-Tạo FunctionToolCallback tên **find_customer_profile** để tra cứu hồ sơ khách hàng theo mã khách hàng.
+Create a FunctionToolCallback named **find_customer_profile** to look up a customer profile by customer ID.
 
-Yêu cầu:
+Requirements:
 
-- Tạo record **CustomerQuery** có trường mã khách hàng.
-- Tạo kiểu kết quả **CustomerProfile** gồm tên hiển thị và trạng thái tài khoản.
-- Dùng function hoặc method reference đến **CustomerService**.
-- Cung cấp tên **find_customer_profile** và mô tả rõ tình huống sử dụng.
-- Dùng **inputType(CustomerQuery.class)** để sinh schema.
-- Bổ sung mô tả trường bằng **@ToolParam**.
-- Đăng ký callback thành Spring bean và đưa vào **ChatClient.tools(...)**.
-- Kiểm tra definition.name(), description() và inputSchema().
-- Kiểm tra mã không tồn tại và quyền truy cập tại service.
+- Create a **CustomerQuery** record with a customer ID field.
+- Create a **CustomerProfile** result type containing display name and account status.
+- Use a function or method reference to **CustomerService**.
+- Provide the name **find_customer_profile** and clearly describe usage scenarios.
+- Use **inputType(CustomerQuery.class)** to generate the schema.
+- Add field descriptions using **@ToolParam**.
+- Register the callback as a Spring bean and pass it to **ChatClient.tools(...)**.
+- Verify definition.name(), description(), and inputSchema().
+- Handle non-existent IDs and access permissions in the service.
 
-Sau khi hoàn thành, hãy tự trả lời: mô hình nhìn thấy ba thông tin nào trong ToolDefinition; inputType giúp ích gì khi chuyển JSON thành Java; khi nào nên tự cung cấp inputSchema?
+Once completed, answer for yourself: what three pieces of information does the model see in ToolDefinition; how does inputType help when converting JSON to Java; when should you supply inputSchema manually?
 
-## Ghi nhớ
+## Key takeaways
 
-Với FunctionToolCallback, builder nhận tên tool và function thực thi. **description(...)** giải thích công cụ làm gì và khi nào nên dùng. **inputType(...)** cung cấp kiểu Java để Spring AI sinh schema và chuyển JSON arguments thành đối tượng đầu vào. Khi cần kiểm soát schema trực tiếp, có thể dùng **inputSchema(...)**, nhưng phải giữ schema đồng bộ với DTO. Callback sau đó được cung cấp cho ChatClient để ứng dụng điều phối thực thi và trả kết quả về mô hình.
+With FunctionToolCallback, the builder accepts the tool name and execution function. **description(...)** explains what the tool does and when it should be used. **inputType(...)** supplies the Java type so Spring AI can generate the schema and convert JSON arguments into the input object. When direct schema control is needed, **inputSchema(...)** can be used, provided it stays synchronized with the DTO. The callback is then supplied to ChatClient so the application can orchestrate execution and return results to the model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [FunctionToolCallback.Builder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/function/FunctionToolCallback.Builder.html)

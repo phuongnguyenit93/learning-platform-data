@@ -1,21 +1,21 @@
-# ReactiveCrudRepository và ReactiveSortingRepository
+# ReactiveCrudRepository and ReactiveSortingRepository
 
-## 1. Hai nhu cầu: thao tác dữ liệu và đọc có thứ tự
+## 1. Two Needs: Data Operations and Ordered Reads
 
-Một dịch vụ quản lý sản phẩm cần tạo sản phẩm, tìm theo ID, đổi giá, xóa và liệt kê theo giá tăng dần. Ứng dụng dùng một store hỗ trợ truy cập reactive và muốn nối các thao tác dữ liệu vào cùng luồng xử lý, thay vì chờ kết quả bằng lời gọi blocking.
+A product management service needs to create products, find by ID, change prices, delete, and list products in ascending price order. The application uses a store that supports reactive access and wants to chain data operations within the same processing pipeline, rather than waiting for results via blocking calls.
 
-Spring Data Commons cung cấp hai abstraction cần phân biệt:
+Spring Data Commons provides two abstractions that must be distinguished:
 
-- `ReactiveCrudRepository<T, ID>` cho các thao tác CRUD với kiểu trả về Reactor.
-- `ReactiveSortingRepository<T, ID>` cho việc đọc các entity theo `Sort`.
+- `ReactiveCrudRepository<T, ID>` for CRUD operations with Reactor return types.
+- `ReactiveSortingRepository<T, ID>` for reading entities with a `Sort`.
 
-Bài thuộc chương **Repository reactive** của module **SPRING_DATA_COMMONS**. Trọng tâm là hợp đồng của hai interface, cách kết hợp chúng và cách sử dụng đúng kết quả bất đồng bộ. Mapping, driver, khả năng query và transaction vẫn cần được cấu hình theo module lưu trữ thực tế.
+This lesson belongs to the **Reactive Repositories** chapter of the **SPRING_DATA_COMMONS** module. The focus is on the contract of the two interfaces, how to combine them, and how to properly use asynchronous results. Mapping, drivers, query capabilities, and transactions still need to be configured according to the actual storage module.
 
-Sau bài học, bạn cần khai báo được repository có cả CRUD và sorting, đọc đúng ý nghĩa `Mono`/`Flux`, ghép thao tác bằng operator và giải thích được vì sao sorting không tự cung cấp phân trang hoặc tính nguyên tử cho nhiều lần ghi.
+After this lesson, you should be able to declare a repository with both CRUD and sorting, correctly interpret `Mono`/`Flux` semantics, compose operations using operators, and explain why sorting does not automatically provide pagination or atomicity across multiple writes.
 
-## 2. Quan hệ giữa hai interface
+## 2. Relationship Between the Two Interfaces
 
-Trong Spring Data từ phiên bản 3.0, các sorting repository không còn kế thừa CRUD repository tương ứng. Khi cần cả hai nhóm chức năng, hãy kế thừa cả hai interface. [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+Starting with Spring Data 3.0, sorting repositories no longer extend the corresponding CRUD repository. When you need both sets of functionality, extend both interfaces. [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -27,9 +27,9 @@ public interface ProductRepository
 }
 ```
 
-`Product` là kiểu entity và `String` là kiểu ID trong thiết kế này. Hai interface cùng mô tả một domain type; không dùng kiểu ID khác nhau ở hai nhánh kế thừa.
+`Product` is the entity type and `String` is the ID type in this design. Both interfaces describe the same domain type; do not use different ID types across the two inheritance branches.
 
-Có thể hình dung khả năng được ghép như sau:
+The combined capabilities can be visualized as follows:
 
 ```text
 Repository<Product, String>
@@ -38,67 +38,67 @@ Repository<Product, String>
   └── ReactiveSortingRepository
         findAll(Sort)
 
-ProductRepository kết hợp cả hai nhóm khả năng
+ProductRepository combines both capability groups
 ```
 
-Nếu chỉ kế thừa `ReactiveSortingRepository`, đừng suy rằng sẽ có sẵn `save` hoặc `deleteById`. Ngược lại, nhóm CRUD không tự bổ sung overload `findAll(Sort)` chỉ vì đã có `findAll()`.
+If you only extend `ReactiveSortingRepository`, do not assume `save` or `deleteById` will be available. Conversely, the CRUD group does not automatically add a `findAll(Sort)` overload just because it already has `findAll()`.
 
-Khi ứng dụng có một base repository generic dùng chung, cần phân biệt nó với repository cụ thể mà framework phải tạo bean. Chỉ tạo lớp abstraction trung gian khi có nhu cầu dùng chung thật sự; bài này dùng một interface cụ thể để giữ đường đi của từng thao tác rõ ràng.
+When an application has a shared generic base repository, distinguish it from concrete repositories for which the framework must create beans. Only introduce an intermediate abstraction layer when there is a genuine need for reuse; this lesson uses a concrete interface to keep the path of each operation clear.
 
-## 3. Mono và Flux diễn đạt số lượng cùng tín hiệu kết thúc
+## 3. Mono and Flux Express Cardinality and Terminal Signals
 
-`Mono<T>` biểu diễn tối đa một giá trị; luồng có thể hoàn tất không có giá trị hoặc báo lỗi. `Mono<Void>` biểu diễn công việc không phát payload và được quan sát bằng tín hiệu hoàn tất hoặc lỗi. [Reactor: Mono](https://projectreactor.io/docs/core/release/reference/coreFeatures/mono.html).
+`Mono<T>` represents at most one value; the stream can complete without a value or signal an error. `Mono<Void>` represents work that emits no payload and is observed through its completion or error signal. [Reactor: Mono](https://projectreactor.io/docs/core/release/reference/coreFeatures/mono.html).
 
-`Flux<T>` có thể phát từ không đến nhiều phần tử rồi kết thúc thành công hoặc báo lỗi. [API Flux](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html).
+`Flux<T>` can emit from zero to many elements and then terminate successfully or with an error. [Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html).
 
-| Kiểu trả về | Cách đọc trong repository |
+| Return Type | How to Read It in a Repository |
 | --- | --- |
-| `Mono<Product>` | Có tối đa một sản phẩm, có thể không tìm thấy |
-| `Flux<Product>` | Có thể có nhiều sản phẩm, có thể không có phần tử nào |
-| `Mono<Boolean>` | Một kết quả kiểm tra đúng/sai khi thao tác thành công |
-| `Mono<Long>` | Một kết quả đếm khi thao tác thành công |
-| `Mono<Void>` | Quan sát hoàn tất hoặc lỗi, không chờ một object `Void` |
+| `Mono<Product>` | At most one product; may not be found |
+| `Flux<Product>` | Possibly many products; may have zero elements |
+| `Mono<Boolean>` | One true/false check result when the operation succeeds |
+| `Mono<Long>` | One count result when the operation succeeds |
+| `Mono<Void>` | Observe completion or error; do not expect a `Void` object |
 
-Với yêu cầu lấy sản phẩm, ba tình huống khác nhau cần được giữ rõ:
+For a product lookup request, three distinct situations must be kept clear:
 
 ```text
-Có sản phẩm       -> onNext(product), rồi onComplete
-Không có sản phẩm -> onComplete, không có onNext
-Truy vấn thất bại -> onError(error)
+Product present   -> onNext(product), then onComplete
+No product        -> onComplete, without onNext
+Query failed      -> onError(error)
 ```
 
-Không đổi mọi lỗi kết nối thành luồng rỗng chỉ để người gọi nhận cùng một kiểu dữ liệu. Trong nghiệp vụ quản lý sản phẩm, không tìm thấy ID và database không truy cập được là hai kết quả có ý nghĩa khác nhau.
+Do not turn every connection error into an empty stream merely so callers receive the same data type. In product management business logic, an ID not found and an unreachable database are two outcomes with different meanings.
 
-Cũng không truyền null vào stream để biểu diễn thiếu dữ liệu. Hãy dùng luồng rỗng hoặc một hợp đồng kết quả rõ ràng ở tầng ứng dụng.
+Also do not pass `null` into a stream to represent missing data. Use an empty stream or an explicit result contract at the application layer.
 
-## 4. Các thao tác của ReactiveCrudRepository
+## 4. Operations of ReactiveCrudRepository
 
-Hợp đồng CRUD cung cấp các thao tác với Reactor types và có những overload nhận `Publisher`. Bảng dưới rút gọn chữ ký để tập trung vào cách sử dụng. [API ReactiveCrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
+The CRUD contract provides operations using Reactor types and includes overloads accepting `Publisher`. The table below condenses the signatures to focus on usage. [ReactiveCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
 
-| Nhu cầu | Phương thức tiêu biểu | Kết quả |
+| Need | Representative Method | Result |
 | --- | --- | --- |
-| Lưu một entity | `save(entity)` | `Mono<S>` |
-| Lưu nhiều entity | `saveAll(Iterable<S>)`, `saveAll(Publisher<S>)` | `Flux<S>` |
-| Tìm một entity theo ID | `findById(id)` | `Mono<T>` |
-| Kiểm tra tồn tại | `existsById(id)` | `Mono<Boolean>` |
-| Đọc tất cả | `findAll()` | `Flux<T>` |
-| Đọc theo nhiều ID | `findAllById(ids)` | `Flux<T>` |
-| Đếm | `count()` | `Mono<Long>` |
-| Xóa theo ID | `deleteById(id)` | `Mono<Void>` |
-| Xóa một entity | `delete(entity)` | `Mono<Void>` |
-| Xóa tập entity được cung cấp | `deleteAll(entities)` | `Mono<Void>` |
+| Save one entity | `save(entity)` | `Mono<S>` |
+| Save multiple entities | `saveAll(Iterable<S>)`, `saveAll(Publisher<S>)` | `Flux<S>` |
+| Find one entity by ID | `findById(id)` | `Mono<T>` |
+| Check existence | `existsById(id)` | `Mono<Boolean>` |
+| Read all | `findAll()` | `Flux<T>` |
+| Read by multiple IDs | `findAllById(ids)` | `Flux<T>` |
+| Count | `count()` | `Mono<Long>` |
+| Delete by ID | `deleteById(id)` | `Mono<Void>` |
+| Delete one entity | `delete(entity)` | `Mono<Void>` |
+| Delete supplied entities | `deleteAll(entities)` | `Mono<Void>` |
 
-Generic `S extends T` trong thao tác lưu giữ kiểu của entity được truyền vào. Với ứng dụng minh họa chỉ có một kiểu `Product`, kết quả thường được sử dụng dưới dạng `Mono<Product>` hoặc `Flux<Product>`.
+The generic `S extends T` in save operations preserves the type of the entity passed in. For an illustrative application with a single `Product` type, the result is commonly used as `Mono<Product>` or `Flux<Product>`.
 
-Kết quả lưu là entity cần được dùng cho thao tác tiếp theo. Entity trả về có thể chứa ID, version hoặc giá trị do hạ tầng điền; với kiểu bất biến, không nên tiếp tục dựa vào instance đầu vào như thể nó đã tự đổi.
+The save result is the entity that should be used for subsequent operations. The returned entity may contain an ID, version, or values populated by the infrastructure; with immutable types, do not continue relying on the input instance as if it had mutated in place.
 
-Nhóm thao tác nhiều entity không tự xác định cách store tối ưu hóa thành batch, số lần gọi driver hoặc ranh giới transaction. Những quyết định đó cần kiểm tra ở module đang sử dụng.
+Multi-entity operations do not by themselves determine how the store optimizes batching, the number of driver calls, or transaction boundaries. Those decisions must be verified in the module being used.
 
-## 5. ReactiveSortingRepository bổ sung điều gì?
+## 5. What Does ReactiveSortingRepository Add?
 
-Hợp đồng sorting cung cấp `Flux<T> findAll(Sort sort)`. Tham số không được null; có thể truyền `Sort.unsorted()` nếu không yêu cầu thứ tự. Interface này là một fragment thường được kết hợp với CRUD. [API ReactiveSortingRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveSortingRepository.html).
+The sorting contract provides `Flux<T> findAll(Sort sort)`. The parameter must not be null; you can pass `Sort.unsorted()` if no order is required. This interface is a fragment commonly combined with CRUD. [ReactiveSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveSortingRepository.html).
 
-Ví dụ đọc sản phẩm theo giá rồi theo ID:
+Example reading products by price and then by ID:
 
 ```java
 Sort sort = Sort.by(
@@ -108,30 +108,30 @@ Sort sort = Sort.by(
 Flux<Product> ordered = repository.findAll(sort);
 ```
 
-Tên thuộc tính trong `Sort` là tên property của mô hình được module ánh xạ. Khi có tùy biến field hoặc column, hãy để mapping của module giải quyết biểu diễn lưu trữ và kiểm tra query thực tế nếu cần chẩn đoán.
+Property names in `Sort` are the property names of the model mapped by the module. When customizing fields or columns, let the module's mapping resolve the storage representation and inspect the actual query if troubleshooting is needed.
 
-Trong thiết kế này, ID là tiêu chí phụ để hai sản phẩm cùng giá vẫn có thứ tự xác định. Việc chọn khóa phụ là yêu cầu của truy vấn ứng dụng; không suy rằng database tự trả thứ tự ổn định khi chỉ sắp theo một giá trị trùng nhau.
+In this design, ID serves as a tie-breaker so two products with the same price still have a deterministic order. Choosing a secondary key is an application query requirement; do not assume the database automatically returns a stable order when sorting only by a duplicated value.
 
-Cần phân biệt hai cách biểu đạt:
+Distinguish between two ways of expressing sorting:
 
 ```java
-// Yêu cầu repository thực hiện truy vấn với thông tin sắp xếp.
+// Ask the repository to execute the query with sorting information.
 Flux<Product> fromRepository = repository.findAll(sort);
 
-// Sắp xếp các phần tử đã được phát ra trong pipeline Reactor.
+// Sort elements already emitted in the Reactor pipeline.
 Flux<Product> inPipeline = repository.findAll()
         .sort(java.util.Comparator.comparingLong(Product::priceInCents));
 ```
 
-Hai dòng không phải một kế hoạch thực thi tương đương. Với dữ liệu lớn, hãy xem nơi sorting diễn ra, khả năng dùng index và lượng dữ liệu đi qua ứng dụng; đừng chỉ so sánh kiểu trả về `Flux<Product>`.
+The two lines are not equivalent execution plans. With large datasets, check where sorting happens, index usability, and how much data passes through the application; do not compare only the `Flux<Product>` return type.
 
-## 6. Ví dụ tự chứa: sản phẩm và service reactive
+## 6. Self-Contained Example: Product and Reactive Service
 
-Ví dụ dùng Java 17, Spring Data từ thế hệ đã tách sorting khỏi CRUD và Spring Data MongoDB reactive có phiên bản tương thích. Mỗi public type đặt trong tệp Java riêng thuộc cùng package `example.products`; các đoạn mã lược dòng package.
+The example uses Java 17, a Spring Data generation where sorting is separated from CRUD, and a compatible version of Spring Data MongoDB reactive. Each public type resides in its own Java file under the same `example.products` package; the snippets omit the package declaration.
 
-Để chạy ví dụ cần cấu hình database, repository scanning và MongoDB Reactive Streams driver. MongoDB có hạ tầng driver và cấu hình reactive riêng, không thể chỉ thay interface trong một cấu hình blocking rồi coi kết nối đã đổi. [Spring Data MongoDB: Repositories](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/repositories.html).
+Running the example requires database configuration, repository scanning, and the MongoDB Reactive Streams driver. MongoDB has its own reactive driver infrastructure and configuration; you cannot simply swap an interface in a blocking configuration and assume the connection has changed. [Spring Data MongoDB: Repositories](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/repositories.html).
 
-### 6.1. Entity bất biến
+### 6.1. Immutable Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -147,10 +147,10 @@ public record Product(
 
     public Product {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("name bắt buộc");
+            throw new IllegalArgumentException("name is required");
         }
         if (priceInCents < 0) {
-            throw new IllegalArgumentException("priceInCents không được âm");
+            throw new IllegalArgumentException("priceInCents must be non-negative");
         }
     }
 
@@ -164,11 +164,11 @@ public record Product(
 }
 ```
 
-Bài dùng số nguyên đơn vị nhỏ nhất để biểu diễn giá minh họa. Quy tắc tiền tệ đầy đủ như loại tiền, làm tròn hoặc chuyển đổi nằm ngoài phạm vi repository của ví dụ.
+This lesson uses an integer in the smallest currency unit to illustrate prices. Full monetary rules such as currency types, rounding, or conversion are outside the repository scope of this example.
 
-`draft` không tự gán ID hoặc version. `withPrice` giữ lại các giá trị hiện có, để bản sao cập nhật vẫn đại diện đúng sản phẩm và phiên bản được đọc.
+`draft` does not assign an ID or version itself. `withPrice` preserves existing values so the updated copy still represents the exact product and version that were read.
 
-### 6.2. Repository kết hợp CRUD và sorting
+### 6.2. Repository Combining CRUD and Sorting
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -180,22 +180,22 @@ public interface ProductRepository
 }
 ```
 
-Không cần tự viết implementation cho từng phương thức CRUD trong ví dụ. Module reactive thích hợp tạo repository theo mapping và cấu hình của ứng dụng.
+You do not need to write implementations manually for each CRUD method in the example. The appropriate reactive module creates the repository according to the application's mapping and configuration.
 
-### 6.3. Lỗi không tìm thấy do tầng ứng dụng quy định
+### 6.3. Application-Layer Not-Found Error
 
 ```java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String productId) {
-        super("Không tìm thấy sản phẩm: " + productId);
+        super("Product not found: " + productId);
     }
 }
 ```
 
-Đây là chính sách của service: một thao tác yêu cầu sản phẩm bắt buộc có sẽ chuyển kết quả không tìm thấy thành lỗi riêng. Những truy vấn chỉ kiểm tra tồn tại hoặc tìm tùy chọn có thể giữ hợp đồng khác.
+This is a service policy: an operation requiring a mandatory product converts a not-found result into a dedicated error. Queries that merely check existence or perform optional lookups may keep a different contract.
 
-### 6.4. Ghép các thao tác trong cùng publisher
+### 6.4. Composing Operations Within the Same Publisher
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -221,7 +221,7 @@ public class ProductService {
         return Mono.defer(() -> {
             if (productId == null || productId.isBlank()) {
                 return Mono.error(new IllegalArgumentException(
-                        "productId bắt buộc"));
+                        "productId is required"));
             }
 
             return repository.findById(productId)
@@ -249,23 +249,23 @@ public class ProductService {
 }
 ```
 
-`Mono.defer` đưa việc dựng thao tác vào thời điểm subscription. Trong `create`, nó cũng giữ lỗi kiểm tra đầu vào của factory trong luồng lỗi reactive thay vì thực hiện việc dựng entity ngay khi gọi service.
+`Mono.defer` moves constructing the operation to subscription time. In `create`, it also keeps input validation errors from the factory inside the reactive error stream rather than building the entity eagerly when calling the service.
 
-`changePrice` dùng `flatMap` vì `save` trả một publisher cần được ghép vào luồng. `deleteRequired` quan sát sự tồn tại tại lần đọc trước khi xóa; cặp đọc/xóa này không tự tạo bảo đảm về cạnh tranh hoặc transaction cho toàn bộ nghiệp vụ.
+`changePrice` uses `flatMap` because `save` returns a publisher that needs to be flattened into the stream. `deleteRequired` observes existence at read time before deleting; this read/delete pair does not by itself create concurrency or transaction guarantees for the entire business operation.
 
-## 7. Assembly, subscription và việc không tách luồng ngoài ý muốn
+## 7. Assembly, Subscription, and Avoiding Unintended Stream Detachment
 
-Một biến kiểu `Mono<Product>` giữ mô tả công việc và hợp đồng tín hiệu, không phải một sản phẩm đã lấy xong. Việc subscribe kích hoạt luồng; hệ thống tích hợp hoặc test có thể đảm nhiệm subscription thay cho service. [Reactor: Creating and Subscribing](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
+A variable of type `Mono<Product>` holds a work description and signal contract, not an already-fetched product. Subscribing triggers the stream; the integrating system or test can handle the subscription on behalf of the service. [Reactor: Creating and Subscribing](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
 
-Ví dụ sau chỉ tạo pipeline:
+The following example only builds the pipeline:
 
 ```java
-Mono<Product> creation = service.create("Bàn phím", 250000);
+Mono<Product> creation = service.create("Keyboard", 250000);
 ```
 
-Không kết luận sản phẩm đã được lưu chỉ vì biến `creation` tồn tại. Trong một tầng xử lý reactive, thường trả publisher cho tầng gọi hoặc framework quản lý thay vì tự subscribe sâu trong service.
+Do not conclude the product has been saved just because the `creation` variable exists. In a reactive processing layer, you typically return the publisher to the caller or managing framework instead of calling subscribe deep inside the service.
 
-Một cách ghép sai:
+An incorrect composition:
 
 ```java
 public Mono<Product> changePriceIncorrectly(String id, long price) {
@@ -275,42 +275,42 @@ public Mono<Product> changePriceIncorrectly(String id, long price) {
 }
 ```
 
-Phương thức trả về không còn đại diện cho tác vụ ghi bên trong. Bên gọi có thể thấy hoàn tất rỗng mà không quan sát được kết quả hoặc lỗi của lần lưu.
+The returned method no longer represents the inner write task. The caller may observe empty completion without seeing the result or error of the save.
 
-Cách `flatMap` trong `ProductService` giữ việc tìm, tạo bản sao và lưu trong một hợp đồng kết quả. Đừng thay nó bằng `map` nếu lambda trả `Mono<Product>` rồi để kết quả trở thành `Mono<Mono<Product>>`.
+The `flatMap` approach in `ProductService` keeps finding, creating the updated copy, and saving within a single result contract. Do not replace it with `map` if the lambda returns `Mono<Product>` and ends up producing `Mono<Mono<Product>>`.
 
-Với publisher lạnh như mẫu `create` dùng `defer`, nhiều subscription có thể thực hiện nhiều lần tạo. Khi cần retry hoặc chia sẻ kết quả, hãy thiết kế rõ ý nghĩa ghi và khả năng lặp; không mặc định hai subscriber sẽ dùng cùng một lần lưu.
+With cold publishers like the `create` pattern using `defer`, multiple subscriptions can execute multiple creations. When you need to retry or share results, design write semantics and repeatability explicitly; do not assume two subscribers will share the same save execution.
 
-## 8. Luồng rỗng, lỗi và thao tác chỉ có completion
+## 8. Empty Streams, Errors, and Completion-Only Operations
 
-### 8.1. switchIfEmpty dành cho thiếu giá trị
+### 8.1. switchIfEmpty Is for Missing Values
 
-Trong `required`, `switchIfEmpty` chuyển trường hợp không có sản phẩm thành `ProductNotFoundException`. Nó không phải cơ chế đổi lỗi driver thành lỗi không tìm thấy.
+In `required`, `switchIfEmpty` turns the absence of a product into `ProductNotFoundException`. It is not a mechanism for turning driver errors into not-found errors.
 
-Nếu muốn ánh xạ lỗi kỹ thuật sang lỗi ứng dụng, hãy chọn loại lỗi cần xử lý và giữ được nguyên nhân cần thiết. Tránh một `onErrorResume` quá rộng trả `Mono.empty()` khiến lỗi kết nối, xung đột version và không tìm thấy đều có cùng biểu hiện.
+If you want to map technical errors to application errors, select the specific error types to handle and preserve the necessary cause. Avoid an overly broad `onErrorResume` returning `Mono.empty()` that causes connection errors, version conflicts, and not-found cases to look identical.
 
-### 8.2. Mono<Void> phải được ghép theo completion
+### 8.2. Mono<Void> Must Be Chained by Completion
 
-Một thao tác xóa không phát entity cho lambda tiếp theo. Nếu cần đếm sau khi xóa hoàn tất thành công, có thể ghép:
+A delete operation does not emit an entity to the next lambda. If you need to count after deletion completes successfully, you can chain:
 
 ```java
 Mono<Long> remaining = service.deleteRequired(productId)
         .then(repository.count());
 ```
 
-`then` chờ phần trước kết thúc thành công rồi chuyển sang publisher sau. Nó không có nghĩa xóa và đếm đã nằm trong cùng một snapshot hoặc transaction. [API Mono](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html).
+`then` waits for the preceding part to finish successfully and then switches to the next publisher. It does not mean the deletion and count happened in the same snapshot or transaction. [Mono API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html).
 
-Không dùng `switchIfEmpty` trên một `Mono<Void>` thành công để suy rằng bản ghi xóa không tồn tại. Kiểu này vốn không có payload để phân biệt các trường hợp theo cách đó.
+Do not use `switchIfEmpty` on a successful `Mono<Void>` to infer that the deleted record did not exist. This type inherently has no payload to distinguish cases that way.
 
-### 8.3. Optimistic locking và cập nhật cạnh tranh
+### 8.3. Optimistic Locking and Concurrent Updates
 
-Khi entity có version và store hỗ trợ tương ứng, thao tác lưu hoặc xóa có thể báo `OptimisticLockingFailureException` qua `onError` nếu version không khớp. [API ReactiveCrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
+When an entity has a version and the store supports it, a save or delete operation can signal `OptimisticLockingFailureException` via `onError` if the version does not match. [ReactiveCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
 
-Ví dụ hai request cùng đọc một sản phẩm rồi đổi giá: request sau cần nhận diện xung đột thay vì tự xóa version để ghi đè. Khi retry, có thể cần đọc trạng thái mới và đánh giá lại command; phát lại bản sao mang version cũ không tự giải quyết nguyên nhân lỗi.
+For example, if two requests read the same product and then update the price: the second request should recognize the conflict instead of clearing the version to overwrite. When retrying, it may be necessary to read the fresh state and re-evaluate the command; replaying a copy with the stale version will not resolve the root cause of the error.
 
-## 9. Publisher đầu vào và nhiều entity
+## 9. Input Publishers and Multiple Entities
 
-Overload nhận publisher không đồng nghĩa mọi phương thức đều tiêu thụ nhiều giá trị theo cùng cách. Chẳng hạn `findById(Publisher<ID>)` dùng giá trị ID đầu tiên, trong khi `findAllById(Publisher<ID>)` phục vụ tìm theo nhiều ID. [API ReactiveCrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
+Overloads accepting a publisher do not mean every method consumes multiple values in the same way. For instance, `findById(Publisher<ID>)` uses the first ID value, whereas `findAllById(Publisher<ID>)` looks up by multiple IDs. [ReactiveCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
 
 ```java
 Mono<Product> one = repository.findById(
@@ -320,52 +320,52 @@ Flux<Product> many = repository.findAllById(
         reactor.core.publisher.Flux.just("p-1", "p-2"));
 ```
 
-Đọc tên và hợp đồng phương thức trước khi chọn overload. Với truy vấn theo nhiều ID, không ghép kết quả và ID đầu vào theo vị trí mà chưa có bảo đảm về thứ tự và các ID không tồn tại.
+Read the method name and contract before choosing an overload. For multi-ID queries, do not pair results with input IDs by position without guarantees on ordering and missing IDs.
 
-Tương tự, có thể đưa nhiều bản nháp vào `saveAll`:
+Similarly, you can pass multiple drafts into `saveAll`:
 
 ```java
 Flux<Product> saved = repository.saveAll(
         reactor.core.publisher.Flux.just(
-                Product.draft("Chuột", 180000),
-                Product.draft("Bàn phím", 250000)));
+                Product.draft("Mouse", 180000),
+                Product.draft("Keyboard", 250000)));
 ```
 
-Kết quả là một luồng các sản phẩm đã lưu. Đừng suy ra toàn bộ thao tác là một transaction nguyên tử hoặc một lệnh bulk duy nhất chỉ từ tên `saveAll`.
+The result is a stream of saved products. Do not infer that the entire operation is an atomic transaction or a single bulk command solely from the name `saveAll`.
 
-Nếu một tác vụ cần toàn bộ thay đổi cùng commit hoặc cùng rollback, phải chọn cơ chế transaction phù hợp của store và đảm bảo pipeline tham gia đúng ngữ cảnh reactive. Hợp đồng CRUD dùng chung không thay thế cấu hình đó.
+If a task requires all changes to commit or roll back together, you must choose the appropriate transaction mechanism for the store and ensure the pipeline participates in the proper reactive context. The shared CRUD contract does not replace that configuration.
 
-## 10. Sorting, phân trang và backpressure là ba quyết định khác nhau
+## 10. Sorting, Pagination, and Backpressure Are Three Different Decisions
 
-`findAll(Sort)` mô tả thứ tự, không bổ sung sẵn `findAll(Pageable)` hay `Mono<Page<T>>` vào hai interface của bài. Nếu cần phân trang, phải chọn khả năng query của module hoặc tự xây hợp đồng kết quả rõ ràng.
+`findAll(Sort)` describes ordering; it does not automatically add `findAll(Pageable)` or `Mono<Page<T>>` to the two interfaces in this lesson. If you need pagination, you must choose the module's query capabilities or build an explicit result contract yourself.
 
-Ví dụ Spring Data R2DBC cho phép query methods nhận `Pageable` để chuyển offset và sorting vào truy vấn. Đây là khả năng của đường query được module hỗ trợ, không phải một phương thức có sẵn trong `ReactiveSortingRepository`. [Spring Data R2DBC: Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
+For example, Spring Data R2DBC allows query methods to accept `Pageable` to push offset and sorting into the query. This is a capability of the module-supported query path, not a built-in method on `ReactiveSortingRepository`. [Spring Data R2DBC: Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
 
-Cần phân biệt:
+Distinguish between:
 
-| Cách làm | Điều nó diễn đạt |
+| Approach | What It Expresses |
 | --- | --- |
-| `repository.findAll(sort)` | Yêu cầu thứ tự của kết quả repository |
-| `flux.take(20)` | Lấy tối đa một số phần tử ở pipeline và dừng phía sau theo operator |
-| Query có limit/offset được store hỗ trợ | Giới hạn phần dữ liệu theo kế hoạch truy vấn |
-| `collectList()` | Gom các phần tử thành một danh sách trong ứng dụng |
-| Truy vấn count riêng | Lấy một số đếm, không tự đồng bộ với lần đọc danh sách |
+| `repository.findAll(sort)` | Requests ordering of repository results |
+| `flux.take(20)` | Takes at most a set number of elements in the pipeline and stops downstream per the operator |
+| Store-supported limit/offset query | Limits the data slice according to the query plan |
+| `collectList()` | Collects elements into an in-memory list in the application |
+| Separate count query | Fetches a count, not automatically synchronized with the list read |
 
-Không coi `take(20)` là bằng chứng database chỉ đọc đúng 20 bản ghi hoặc dùng đúng kế hoạch truy vấn mong muốn. Buffer, prefetch, driver và cách store thực hiện query vẫn cần được xét.
+Do not treat `take(20)` as proof that the database only reads 20 records or uses the intended query plan. Buffering, prefetching, the driver, and how the store executes queries still need to be considered.
 
-Backpressure điều phối nhu cầu dữ liệu trong luồng Reactive Streams; nó không thay thế index, filter hoặc kế hoạch truy vấn. Việc `collectList()` trên một tập dữ liệu không giới hạn cũng có thể làm ứng dụng giữ quá nhiều dữ liệu dù nguồn trả `Flux`.
+Backpressure regulates data demand in the Reactive Streams flow; it does not replace indexes, filters, or query plans. Calling `collectList()` on an unbounded dataset can also cause the application to hold too much data even though the source returns `Flux`.
 
-Nếu cần tổng số và một trang kết quả, hãy mô tả thêm ý nghĩa khi dữ liệu thay đổi giữa hai truy vấn. Ghép hai publisher không tự tạo ảnh chụp nhất quán của database.
+If you need both a total count and a page of results, also account for what happens when data changes between the two queries. Combining two publishers does not automatically create a consistent database snapshot.
 
-## 11. Kiểm thử ví dụ bằng tín hiệu reactive
+## 11. Testing Examples with Reactive Signals
 
-`StepVerifier` thuộc `reactor-test` giúp mô tả các phần tử mong đợi, completion và lỗi; bước `verify` thực hiện subscription và kiểm tra kịch bản. [Reactor: Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+`StepVerifier` from `reactor-test` helps describe expected elements, completion, and errors; the `verify` step performs the subscription and checks the scenario. [Reactor: Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
 
-Các đoạn dưới là ví dụ thực hành, không phải báo cáo đã chạy trên dự án. Chúng giả định repository và service thật được cung cấp bởi môi trường thử nghiệm đã cấu hình; không kèm cấu hình build hoặc database.
+The snippets below are practice examples, not reports of runs executed on a project. They assume a real repository and service are supplied by a configured test environment; build or database configurations are not included.
 
-### 11.1. Kiểm tra trường hợp không tìm thấy
+### 11.1. Testing the Not-Found Case
 
-Trong một store thử nghiệm được bảo đảm không có ID `missing-product`:
+In a test store guaranteed not to contain the ID `missing-product`:
 
 ```java
 import java.time.Duration;
@@ -376,11 +376,11 @@ StepVerifier.create(service.required("missing-product"))
         .verify(Duration.ofSeconds(5));
 ```
 
-Kiểm tra này quan sát lỗi khi publisher được thực thi. Chỉ gọi `required(...)` rồi kiểm tra object khác null chưa kiểm tra hợp đồng không tìm thấy.
+This test observes the error when the publisher is executed. Simply calling `required(...)` and asserting the object is non-null does not test the not-found contract.
 
-### 11.2. Kiểm tra sorting sau khi lưu dữ liệu mẫu
+### 11.2. Testing Sorting After Saving Sample Data
 
-Đoạn sau yêu cầu collection thử nghiệm ban đầu rỗng và được dùng riêng cho kịch bản. Nó lưu ba giá rồi truy vấn thứ tự tăng dần:
+The following snippet requires the test collection to be initially empty and dedicated to this scenario. It saves three prices and then queries in ascending order:
 
 ```java
 import java.time.Duration;
@@ -390,9 +390,9 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 Mono<List<Long>> prices = repository.saveAll(List.of(
-                Product.draft("Mẫu C", 2500),
-                Product.draft("Mẫu A", 1200),
-                Product.draft("Mẫu B", 1800)))
+                Product.draft("Sample C", 2500),
+                Product.draft("Sample A", 1200),
+                Product.draft("Sample B", 1800)))
         .thenMany(repository.findAll(Sort.by("priceInCents", "id")))
         .map(Product::priceInCents)
         .collectList();
@@ -403,22 +403,22 @@ StepVerifier.create(prices)
         .verify(Duration.ofSeconds(5));
 ```
 
-Ở đây `collectList()` có phạm vi ba bản ghi đã biết để kiểm tra kết quả, không phải mẫu đọc không giới hạn cho production.
+Here `collectList()` is scoped to three known records to verify the result, not an unbounded read pattern for production.
 
-Những tình huống nên thực hành tiếp gồm giá không hợp lệ, cập nhật giữ ID và version, thao tác xóa hoàn tất không có payload, hai sản phẩm trùng giá và xung đột version giữa hai lần đọc/ghi.
+Additional scenarios worth practicing include invalid prices, updates preserving ID and version, delete operations completing with no payload, two products with equal prices, and version conflicts between two read/write cycles.
 
-## 12. Các quyết định cần giữ nhất quán
+## 12. Decisions to Keep Consistent
 
-Trước khi áp dụng hai interface vào một ứng dụng, hãy trả lời các câu hỏi:
+Before applying these two interfaces to an application, answer these questions:
 
-1. Store và driver đang dùng có thực sự hỗ trợ reactive repository không?
-2. Repository cần CRUD, sorting hay cả hai, và đã khai báo đủ interface chưa?
-3. Mỗi phương thức trả tối đa một giá trị, nhiều giá trị hay chỉ completion?
-4. Không tìm thấy dữ liệu được giữ là luồng rỗng hay chuyển thành lỗi nghiệp vụ?
-5. Tầng nào thực hiện subscription, và kết quả ghi có được trả về cùng pipeline không?
-6. Thứ tự được yêu cầu tại repository hay sau khi dữ liệu đã đi vào ứng dụng?
-7. Giới hạn dữ liệu và transaction có được thiết kế theo khả năng của store không?
+1. Do the store and driver in use genuinely support reactive repositories?
+2. Does the repository need CRUD, sorting, or both, and have enough interfaces been declared?
+3. Does each method return at most one value, multiple values, or completion only?
+4. Is missing data kept as an empty stream or converted into a business error?
+5. Which layer performs the subscription, and are write results returned within the same pipeline?
+6. Is ordering requested at the repository or after data has entered the application?
+7. Are data limits and transactions designed according to the store's capabilities?
 
-Việc bọc một lời gọi JPA hoặc JDBC blocking bằng `Mono` không tự biến driver thành reactive. Tên interface và kiểu trả về cần đi cùng hạ tầng thực tế, thay vì chỉ đổi hình thức chữ ký.
+Wrapping a blocking JPA or JDBC call in `Mono` does not automatically turn the driver reactive. Interface names and return types must be backed by real infrastructure rather than merely changing signature appearances.
 
-Khi giải thích một đoạn code sử dụng `ReactiveCrudRepository` và `ReactiveSortingRepository`, hãy chỉ ra được khả năng của interface, số lượng kết quả, thời điểm thực thi và nơi diễn ra sorting. Đó là nền tảng để tiếp tục học derived queries, phân trang và các khả năng riêng của từng reactive store.
+When explaining a piece of code using `ReactiveCrudRepository` and `ReactiveSortingRepository`, be sure to identify the capabilities of the interfaces, result cardinality, execution timing, and where sorting occurs. That forms the foundation for further learning about derived queries, pagination, and store-specific reactive features.

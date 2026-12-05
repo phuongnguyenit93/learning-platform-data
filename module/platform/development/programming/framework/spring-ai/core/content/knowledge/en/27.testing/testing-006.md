@@ -1,43 +1,43 @@
-# Kiểm thử streaming với phần dữ liệu rỗng, lỗi và hủy luồng
+# Testing Streaming with Empty Chunks, Errors, and Stream Cancellation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả các tín hiệu `onNext`, `onComplete`, `onError` và cancellation của `Flux<String>`.
-- Phân biệt publisher rỗng với chunk là chuỗi rỗng hoặc chỉ có khoảng trắng.
-- Dùng Reactor `StepVerifier` để kiểm thử dữ liệu, thứ tự chunk, hoàn tất, lỗi, timeout và backpressure.
-- Xác minh cancellation được truyền từ consumer đến nguồn streaming.
-- Kiểm thử service Spring AI qua một gateway có thể thay thế bằng fake hoặc mock.
-- Kiểm tra endpoint SSE bằng `WebTestClient` và kiểm thử provider adapter bằng HTTP server giả lập.
-- Tránh các test phụ thuộc vào nội dung sinh không tất định hoặc bị treo vô thời hạn.
+- Describe the `onNext`, `onComplete`, `onError`, and cancellation signals of `Flux<String>`.
+- Distinguish an empty publisher from empty-string or whitespace-only chunks.
+- Use Reactor's `StepVerifier` to test data, chunk order, completion, errors, timeouts, and backpressure.
+- Verify that cancellation propagates from the consumer to the streaming source.
+- Test Spring AI services through a gateway that can be replaced with a fake or mock.
+- Verify SSE endpoints with `WebTestClient` and test provider adapters with a mock HTTP server.
+- Avoid tests that rely on non-deterministic generated content or hang indefinitely.
 
-## 1. Vì sao cần kiểm thử các trường hợp biên của streaming?
+## 1. Why Test Streaming Edge Cases?
 
-Trong Spring AI, `ChatClient.stream().content()` trả về `Flux<String>`. Ứng dụng nhận từng chunk khi model sinh nội dung, sau đó stream kết thúc bình thường hoặc bằng lỗi. Ngoài luồng dữ liệu bình thường, ứng dụng phải xử lý publisher không phát chunk nào, chunk rỗng, lỗi trước hoặc sau khi đã nhận một phần nội dung, timeout và việc client hủy kết nối.
+In Spring AI, `ChatClient.stream().content()` returns a `Flux<String>`. The application receives chunks as the model generates content, after which the stream terminates normally or with an error. Beyond the happy path, the application must handle publishers that emit no chunks, empty chunks, errors before or after partial content has been received, timeouts, and client disconnections.
 
-Các trường hợp này ảnh hưởng trực tiếp đến trải nghiệm người dùng và tài nguyên hệ thống. Ví dụ, nếu client đóng tab nhưng subscription vẫn tiếp tục, request đến provider có thể vẫn tiêu tốn quota và kết nối. Nếu provider lỗi sau vài chunk mà ứng dụng tự động retry rồi nối nội dung mới vào nội dung cũ, người dùng có thể nhận câu trả lời bị lặp hoặc sai thứ tự.
+These edge cases directly impact user experience and system resources. For example, if a client closes a browser tab while the subscription remains active, the provider request may continue consuming quota and connections. If the provider fails after a few chunks and the application automatically retries by appending new content onto the old content, users may receive duplicated or out-of-order answers.
 
-Kiểm thử streaming cần xác nhận cả dữ liệu lẫn vòng đời publisher: nó phát gì, phát theo thứ tự nào, kết thúc ra sao và có dừng khi consumer không còn cần dữ liệu hay không.
+Streaming tests must verify both the data and the publisher lifecycle: what it emits, in what order, how it terminates, and whether it stops when the consumer no longer needs data.
 
-## 2. Nhắc lại các tín hiệu của Flux
+## 2. Reviewing Flux Signals
 
-Một `Flux<T>` có thể phát ba loại tín hiệu chính:
+A `Flux<T>` emits three primary signal types (plus subscriber cancellation):
 
-| Tín hiệu | Ý nghĩa | Điều cần kiểm tra |
+| Signal | Meaning | What to Verify |
 | --- | --- | --- |
-| `onNext(value)` | Publisher phát một phần tử. | Nội dung, thứ tự và số lượng chunk. |
-| `onComplete()` | Publisher kết thúc bình thường. | Luồng hoàn tất đúng lúc và không phát thêm dữ liệu. |
-| `onError(error)` | Publisher kết thúc do lỗi. | Loại lỗi, thời điểm lỗi và hành vi xử lý của service/controller. |
-| `cancel()` | Subscriber không còn yêu cầu dữ liệu. | Nguồn upstream nhận cancellation và giải phóng tài nguyên. |
+| `onNext(value)` | Publisher emits an element. | Content, ordering, and chunk count. |
+| `onComplete()` | Publisher finishes normally. | Stream completes at the expected time and emits no further data. |
+| `onError(error)` | Publisher terminates with an error. | Error type, timing, and service/controller handling behavior. |
+| `cancel()` | Subscriber no longer requests data. | Upstream source receives cancellation and releases resources. |
 
-Cancellation không phải tín hiệu terminal thứ tư được gửi từ publisher như `onComplete` hoặc `onError`; đó là hành động của subscriber thông qua `Subscription`. Vì vậy, một test kiểm tra cancellation phải chủ động hủy subscription rồi xác minh nguồn đã nhận hành động đó.
+Cancellation is not a fourth terminal signal sent by the publisher like `onComplete` or `onError`; it is an action performed by the subscriber via `Subscription`. Therefore, a test verifying cancellation must actively cancel the subscription and then confirm that the source received that action.
 
-`Flux` thường lazy: chỉ tạo publisher chưa có nghĩa request đến model đã bắt đầu. Request bắt đầu khi có subscriber. `StepVerifier` tạo subscription trong test và cho phép điều khiển demand cũng như cancellation.
+`Flux` is usually lazy: creating a publisher does not mean the model request has started. The request begins when a subscriber subscribes. `StepVerifier` creates a subscription in tests and lets you control demand as well as cancellation.
 
-## 3. Phân biệt stream rỗng và chunk rỗng
+## 3. Distinguishing Empty Streams from Empty Chunks
 
-Hai trường hợp sau khác nhau:
+The following cases are distinct:
 
 ```java
 Flux<String> noChunks = Flux.empty();
@@ -45,13 +45,13 @@ Flux<String> oneEmptyChunk = Flux.just("");
 Flux<String> whitespaceChunk = Flux.just("   ");
 ```
 
-- `Flux.empty()` không phát phần tử nào rồi hoàn tất.
-- `Flux.just("")` phát một phần tử có giá trị là chuỗi rỗng rồi hoàn tất.
-- `Flux.just("   ")` phát một chunk chứa khoảng trắng.
+- `Flux.empty()` emits no elements and then completes.
+- `Flux.just("")` emits one element whose value is an empty string, then completes.
+- `Flux.just("   ")` emits one chunk containing whitespace.
 
-Trong streaming, khoảng trắng có thể là một phần hợp lệ của nội dung vì chunk có thể bị cắt giữa từ hoặc giữa câu. Không tự động `trim()` từng chunk rồi ghép lại, vì thao tác đó có thể làm mất dấu cách giữa các từ. Nếu cần chuẩn hóa, hãy thực hiện sau khi tích lũy nội dung hoặc theo một hợp đồng token/chunk rõ ràng.
+In streaming, whitespace can be a valid part of content because chunks may be split mid-word or mid-sentence. Do not automatically `trim()` each chunk before concatenating, as doing so can strip spaces between words. If normalization is needed, perform it after accumulating content or according to a well-defined token/chunk contract.
 
-Ứng dụng cần quyết định publisher không phát chunk nào có được xem là kết quả rỗng hợp lệ hay là lỗi. Ví dụ dưới đây chọn cách coi stream rỗng là lỗi nghiệp vụ:
+The application must decide whether a publisher emitting zero chunks counts as a valid empty result or an error. The example below chooses to treat an empty stream as a domain error:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -83,13 +83,13 @@ public class StreamingAssistantService {
 }
 ```
 
-Trong mã nguồn thực tế, đặt `StreamingGateway`, `EmptyModelStreamException` và `StreamingAssistantService` ở các file Java riêng nếu chúng là kiểu `public`; code block trên gom chúng để trình bày mối quan hệ.
+In real source code, place `StreamingGateway`, `EmptyModelStreamException`, and `StreamingAssistantService` in separate Java files if they are `public`; the code block above groups them together to illustrate their relationship.
 
-`switchIfEmpty` chỉ kích hoạt khi publisher hoàn tất mà không phát phần tử nào. Nó không kích hoạt với `Flux.just("")` hoặc một chunk toàn khoảng trắng. Nếu sản phẩm muốn chấp nhận stream rỗng, có thể bỏ bước chuyển thành lỗi và kiểm thử hành vi đó một cách tường minh.
+`switchIfEmpty` only triggers when the publisher completes without emitting any elements. It does not trigger for `Flux.just("")` or a whitespace-only chunk. If the product intends to allow empty streams, omit converting to an error and test that behavior explicitly.
 
-## 4. Tách ChatClient khỏi logic cần kiểm thử
+## 4. Separating ChatClient from the Logic Under Test
 
-Để unit test không phải mock toàn bộ fluent API của `ChatClient`, có thể đặt một interface nhỏ giữa service và Spring AI:
+To avoid mocking `ChatClient`'s entire fluent API in unit tests, place a small interface between the service and Spring AI:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -115,13 +115,13 @@ public class ChatClientStreamingGateway implements StreamingGateway {
 }
 ```
 
-`StreamingAssistantService` chỉ phụ thuộc `StreamingGateway`. Trong production, Spring inject `ChatClientStreamingGateway`; trong unit test, test inject fake hoặc mock trả về publisher có tín hiệu đã biết.
+`StreamingAssistantService` depends only on `StreamingGateway`. In production, Spring injects `ChatClientStreamingGateway`; in unit tests, the test injects a fake or mock returning a publisher with known signals.
 
-Interface này không thay thế `ChatClient`; nó tạo một ranh giới kiểm thử và giúp service không phụ thuộc chi tiết provider. Cần giữ gateway mỏng, không nhân bản logic xử lý prompt hoặc retry ở nhiều tầng.
+This interface does not replace `ChatClient`; it establishes a testing boundary and keeps the service decoupled from provider details. Keep the gateway thin and avoid duplicating prompt-handling or retry logic across multiple layers.
 
-## 5. Dùng StepVerifier để kiểm tra luồng bình thường
+## 5. Using StepVerifier to Test Normal Flows
 
-`StepVerifier` thuộc module `reactor-test`. Thêm dependency test phù hợp với dependency management của dự án, sau đó mô tả chuỗi tín hiệu mong đợi:
+`StepVerifier` belongs to the `reactor-test` module. Add the appropriate test dependency per your project's dependency management, then assert the expected sequence of signals:
 
 ```java
 import java.time.Duration;
@@ -158,20 +158,20 @@ class StreamingFluxTest {
 
     @Test
     void preservesWhitespaceBetweenChunks() {
-        StepVerifier.create(Flux.just("Xin ", "chào"))
-                .expectNext("Xin ", "chào")
+        StepVerifier.create(Flux.just("Hello ", "world"))
+                .expectNext("Hello ", "world")
                 .verifyComplete();
     }
 }
 ```
 
-Các test này xác nhận publisher phát đúng phần tử và hoàn tất. Test `completesWithoutAnyChunk` chỉ kiểm tra hành vi của `Flux.empty()`; nó không kiểm tra policy `switchIfEmpty` của service. Hai loại test cần được tách riêng.
+These tests verify that the publisher emits the expected items and completes. `completesWithoutAnyChunk` only tests `Flux.empty()` behavior; it does not test the service's `switchIfEmpty` policy. Keep those two test types separate.
 
-Luôn đặt giới hạn thời gian cho test có khả năng chờ tín hiệu bất đồng bộ. `verifyComplete()` có thể chờ vô hạn nếu publisher không kết thúc; với test tích hợp hoặc nguồn có thể treo, dùng `verify(Duration)` để test thất bại thay vì giữ test suite mãi mãi.
+Always set a timeout for tests that wait on asynchronous signals. `verifyComplete()` can wait indefinitely if a publisher never terminates; for integration tests or sources that might hang, use `verify(Duration)` so the test fails rather than stalling the test suite forever.
 
-## 6. Kiểm thử policy khi stream không có dữ liệu
+## 6. Testing Policy When a Stream Has No Data
 
-Với service ở phần trên, có thể kiểm tra publisher rỗng được chuyển thành lỗi:
+With the service shown earlier, you can verify that an empty publisher is converted into an error:
 
 ```java
 import java.time.Duration;
@@ -194,13 +194,13 @@ class EmptyStreamPolicyTest {
 }
 ```
 
-Trong test service thật, mock `StreamingGateway` trả `Flux.empty()` rồi gọi `StreamingAssistantService.stream(...)`. Như vậy test kiểm tra cả việc service áp dụng policy, thay vì chỉ lặp lại một pipeline giống implementation trong test.
+In a real service test, mock `StreamingGateway` to return `Flux.empty()` and invoke `StreamingAssistantService.stream(...)`. That way, the test verifies that the service applies the policy rather than merely duplicating an implementation pipeline inside the test.
 
-Nếu nghiệp vụ cho phép nội dung rỗng, kiểm tra service hoàn tất bình thường và controller trả trạng thái hoàn tất phù hợp. Không để behavior phụ thuộc vào việc frontend tình cờ nhận được một chunk hay không.
+If business rules allow empty content, verify that the service completes normally and the controller returns an appropriate completion status. Do not let behavior depend on whether the frontend happens to receive a chunk.
 
-## 7. Kiểm thử lỗi trước khi có chunk
+## 7. Testing Errors Before Any Chunk Arrives
 
-Lỗi có thể xuất hiện trước khi provider phát dữ liệu, ví dụ lỗi xác thực, lỗi kết nối hoặc model không tồn tại. Test cần xác nhận lỗi được truyền hoặc chuyển đổi theo policy:
+Errors can occur before the provider emits any data, such as authentication errors, connection failures, or nonexistent models. Tests must confirm the error is propagated or mapped according to policy:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -225,22 +225,22 @@ class StreamErrorTest {
 }
 ```
 
-Trong test production, không nên phụ thuộc vào thông điệp exception tùy ý từ provider. Hãy kiểm tra loại lỗi nội bộ hoặc mã lỗi ổn định mà adapter/service tạo ra. Ví dụ trên dùng `IllegalStateException` đơn giản để minh họa tín hiệu `onError`.
+In production tests, avoid depending on arbitrary exception messages from providers. Assert the internal error type or stable error code generated by your adapter/service. The example above uses a simple `IllegalStateException` to illustrate the `onError` signal.
 
-## 8. Kiểm thử lỗi sau khi đã phát một phần nội dung
+## 8. Testing Errors After Partial Content Has Been Emitted
 
-Đây là trường hợp quan trọng của streaming: consumer đã nhận một số chunk nhưng publisher kết thúc bằng lỗi.
+This is a critical streaming scenario: the consumer has already received several chunks, and then the publisher terminates with an error.
 
 ```java
 @Test
 void emitsPartialContentThenFails() {
     Flux<String> source = Flux.concat(
-            Flux.just("Phần đầu ", "phần tiếp theo"),
+            Flux.just("First part ", "next part"),
             Flux.error(new IllegalStateException("connection lost")));
 
     StepVerifier.create(source)
-            .expectNext("Phần đầu ")
-            .expectNext("phần tiếp theo")
+            .expectNext("First part ")
+            .expectNext("next part")
             .expectErrorMatches(error ->
                     error instanceof IllegalStateException
                             && error.getMessage().equals("connection lost"))
@@ -248,13 +248,13 @@ void emitsPartialContentThenFails() {
 }
 ```
 
-Không kỳ vọng `onComplete` sau `onError`: đây là hai terminal signal loại trừ nhau. Nếu ứng dụng dùng `onErrorResume` để chuyển lỗi thành một event nghiệp vụ, hãy kiểm thử event lỗi và xác nhận không phát event `completed`.
+Do not expect `onComplete` after `onError`: these are mutually exclusive terminal signals. If the application uses `onErrorResume` to turn errors into a domain event, test the error event and verify that no `completed` event is emitted.
 
-Khi lỗi xảy ra sau khi HTTP response đã gửi một phần body, server thường không thể thay status code ban đầu. API SSE có thể định nghĩa event `error` với mã an toàn để client nhận biết; nếu không có event contract, client có thể chỉ thấy kết nối bị đóng. Không đưa stack trace hoặc nội dung exception thô vào event gửi cho người dùng.
+When an error occurs after the HTTP response has already sent part of its body, the server usually cannot change the initial status code. An SSE API can define an `error` event with a safe error code so the client can detect it; without such an event contract, the client may only see the connection close. Never include stack traces or raw exception messages in events sent to users.
 
-## 9. Kiểm thử timeout và publisher không phát tín hiệu
+## 9. Testing Timeouts and Silent Publishers
 
-Publisher có thể không phát chunk và cũng không hoàn tất, ví dụ kết nối upstream bị treo. Đây khác với `Flux.empty()`, vốn hoàn tất ngay mà không phát phần tử.
+A publisher may emit no chunks and also fail to complete—for example, if the upstream connection hangs. This differs from `Flux.empty()`, which completes immediately with zero elements.
 
 ```java
 import java.time.Duration;
@@ -277,13 +277,13 @@ class StreamTimeoutTest {
 }
 ```
 
-`withVirtualTime` phù hợp khi operator dùng scheduler ảo được Reactor hỗ trợ; tạo publisher bên trong supplier để operator nhận scheduler đã được thay thế. Không dùng `Thread.sleep()` để chờ timeout trong unit test.
+`withVirtualTime` works when operators use a virtual scheduler supported by Reactor; construct the publisher inside the supplier so operators receive the substituted scheduler. Do not use `Thread.sleep()` to wait for timeouts in unit tests.
 
-`timeout(Duration)` trên Flux thường giới hạn khoảng thời gian chờ tín hiệu kế tiếp; mỗi chunk mới có thể bắt đầu lại khoảng chờ. Nó phù hợp để phát hiện stream im lặng. Deadline tổng của request cần được quản lý riêng, vì một stream liên tục phát chunk nhỏ có thể không bao giờ vi phạm idle timeout.
+`timeout(Duration)` on a `Flux` typically limits the time waiting for the next signal; each new chunk can reset the wait window. It is well suited for detecting a silent stream. The overall request deadline must be managed separately, because a stream that keeps dripping tiny chunks might never trigger an idle timeout.
 
-## 10. Kiểm thử cancellation
+## 10. Testing Cancellation
 
-Khi subscriber hủy subscription, nguồn có thể dừng việc phát dữ liệu và giải phóng tài nguyên. Có thể dùng `Flux.create` để quan sát cancellation trong unit test:
+When a subscriber cancels a subscription, the source can stop emitting data and release resources. You can use `Flux.create` to observe cancellation in unit tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -303,11 +303,11 @@ class StreamCancellationTest {
 
         Flux<String> source = Flux.create(sink -> {
             sink.onCancel(() -> cancelled.set(true));
-            sink.next("Một phần nội dung");
+            sink.next("Partial content");
         });
 
         StepVerifier.create(source)
-                .expectNext("Một phần nội dung")
+                .expectNext("Partial content")
                 .thenCancel()
                 .verify(Duration.ofSeconds(1));
 
@@ -316,13 +316,13 @@ class StreamCancellationTest {
 }
 ```
 
-Test xác minh consumer đã hủy subscription và nguồn nhận được callback cancellation. Trong adapter thật, cần kiểm tra việc hủy được truyền đến HTTP response body hoặc SDK provider và tài nguyên được giải phóng. Một fake publisher chỉ chứng minh logic Reactor ở tầng test, không chứng minh provider đã dừng xử lý request.
+The test verifies that the consumer cancelled the subscription and the source received the cancellation callback. In a real adapter, verify that cancellation propagates to the HTTP response body or provider SDK and that resources are released. A fake publisher only proves Reactor behavior in the test layer; it does not prove the provider stopped processing the request.
 
-Không xem cancellation là lỗi provider. Người dùng đóng trang hoặc chủ động bấm nút dừng là hành vi hợp lệ; metrics nên phân biệt cancellation với lỗi kết nối.
+Do not treat cancellation as a provider error. A user closing the page or clicking a stop button is valid behavior; metrics should distinguish cancellation from connection failures.
 
-## 11. Kiểm thử backpressure
+## 11. Testing Backpressure
 
-Backpressure cho phép subscriber yêu cầu số phần tử cần nhận. Có thể kiểm tra demand theo từng bước:
+Backpressure lets the subscriber request the number of elements to receive. Demand can be verified step by step:
 
 ```java
 @Test
@@ -339,11 +339,11 @@ void emitsOnlyWhenSubscriberRequestsMore() {
 }
 ```
 
-Test này xác minh publisher tuân theo demand trong ví dụ Reactor. Adapter HTTP/provider có thể có buffering riêng; backpressure trong ứng dụng không nhất thiết làm model ngừng sinh token ngay lập tức. Cần kiểm thử tích hợp để quan sát hành vi transport và cancellation thực tế.
+This test verifies that the publisher honors demand in the Reactor example. An HTTP/provider adapter may have its own buffering; backpressure in the application does not necessarily stop the model from generating tokens immediately. Integration testing is needed to observe actual transport and cancellation behavior.
 
-## 12. Kiểm thử service bằng gateway giả lập
+## 12. Testing Services with a Mocked Gateway
 
-Một unit test có thể mock `StreamingGateway` và kiểm tra service truyền nguyên vẹn các chunk, chuyển stream rỗng thành lỗi và truyền lỗi upstream:
+A unit test can mock `StreamingGateway` and verify that the service forwards chunks intact, converts empty streams into errors, and propagates upstream errors:
 
 ```java
 import static org.mockito.Mockito.verify;
@@ -371,10 +371,10 @@ class StreamingAssistantServiceTest {
     @Test
     void returnsChunksFromGateway() {
         when(gateway.stream("hello"))
-                .thenReturn(Flux.just("Xin ", "chào"));
+                .thenReturn(Flux.just("Hello ", "world"));
 
         StepVerifier.create(service.stream("hello"))
-                .expectNext("Xin ", "chào")
+                .expectNext("Hello ", "world")
                 .verifyComplete();
 
         verify(gateway).stream("hello");
@@ -402,11 +402,11 @@ class StreamingAssistantServiceTest {
 }
 ```
 
-Các test này không gọi model thật nên chạy nhanh và lặp lại được. Có thể bổ sung test cho chunk rỗng, chunk khoảng trắng, lỗi sau chunk đầu tiên, timeout và cancellation bằng cách cấu hình publisher tương ứng.
+These tests do not call a real model, so they run fast and deterministically. Additional tests can cover empty chunks, whitespace chunks, errors after the first chunk, timeouts, and cancellation by configuring the corresponding publisher.
 
-## 13. Kiểm thử SSE endpoint bằng WebTestClient
+## 13. Testing SSE Endpoints with WebTestClient
 
-Nếu controller chuyển `Flux<String>` thành Server-Sent Events, cần kiểm tra cả HTTP contract và event sequence. Một hợp đồng có thể dùng các event `delta`, `completed` và `error`:
+If a controller transforms `Flux<String>` into Server-Sent Events, verify both the HTTP contract and the event sequence. A contract might define `delta`, `completed`, and `error` events:
 
 ```java
 import org.springframework.http.MediaType;
@@ -454,9 +454,9 @@ public class StreamingController {
 }
 ```
 
-Trong ví dụ, event `completed` chỉ được nối khi nguồn hoàn tất bình thường. Nếu nguồn lỗi, `concatWithValues` không phát event hoàn tất và `onErrorResume` phát event `error`. `safeErrorCode` chỉ trả mã được allowlist; không đưa exception message hoặc stack trace vào SSE.
+In this example, the `completed` event is appended only when the source completes normally. If the source errors, `concatWithValues` does not emit the completion event, and `onErrorResume` emits an `error` event. `safeErrorCode` returns only allowlisted codes; never include exception messages or stack traces in SSE payloads.
 
-Test với `WebTestClient` có thể kiểm tra status, content type và event:
+Tests with `WebTestClient` can check status, content type, and events:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -486,7 +486,7 @@ class StreamingControllerTest {
     @Test
     void streamsDeltaThenCompletedEvent() {
         when(service.stream("hello"))
-                .thenReturn(Flux.just("Xin ", "chào"));
+                .thenReturn(Flux.just("Hello ", "world"));
 
         var type = new ParameterizedTypeReference<ServerSentEvent<
                 StreamingController.StreamEvent>>() {};
@@ -512,18 +512,18 @@ class StreamingControllerTest {
 }
 ```
 
-Đây là ví dụ cho ứng dụng WebFlux và phiên bản Spring Boot có hỗ trợ test slice tương ứng. Tùy phiên bản, annotation mock bean có thể được thay bằng cơ chế bean override mới hơn. Nếu endpoint dùng Spring MVC, cấu hình và cách test streaming có thể khác.
+This example targets a WebFlux application and a Spring Boot version supporting the corresponding test slice. Depending on the version, the mock bean annotation may be replaced by a newer bean override mechanism. If the endpoint uses Spring MVC, streaming configuration and testing will differ.
 
-## 14. Kiểm thử lỗi và stream rỗng ở tầng controller
+## 14. Testing Errors and Empty Streams at the Controller Layer
 
-Với event contract ở phần trước, có thể kiểm tra lỗi sau một phần dữ liệu:
+With the event contract above, you can test an error after partial data:
 
 ```java
 @Test
 void mapsPartialFailureToErrorEvent() {
     when(service.stream("partial"))
             .thenReturn(Flux.concat(
-                    Flux.just("đã nhận một phần"),
+                    Flux.just("partial content received"),
                     Flux.error(new IllegalStateException("provider failed"))));
 
     var type = new ParameterizedTypeReference<ServerSentEvent<
@@ -545,13 +545,13 @@ void mapsPartialFailureToErrorEvent() {
 }
 ```
 
-Với stream rỗng, service chuyển `Flux.empty()` thành `EmptyModelStreamException`, do đó controller phát event `error` có code `EMPTY_STREAM`. Test cần xác nhận không có event `completed` trong trường hợp này.
+For an empty stream, the service converts `Flux.empty()` into `EmptyModelStreamException`, so the controller emits an `error` event with code `EMPTY_STREAM`. Tests must verify that no `completed` event is emitted in this case.
 
-Trong test thật, mỗi test nên tự cấu hình mock trước khi gọi endpoint và lấy `FluxExchangeResult` riêng. Đoạn trên minh họa phần assertion sau khi response đã được tạo; không dùng lại result của test khác.
+In real tests, each test should configure its own mock before calling the endpoint and obtain its own `FluxExchangeResult`. The snippet above illustrates asserting after the response has been produced; do not reuse a result from another test.
 
-## 15. Kiểm thử cancellation qua HTTP
+## 15. Testing Cancellation Over HTTP
 
-Unit test với `Flux.create` chứng minh Reactor cancellation. Để kiểm tra cả endpoint, cấu hình gateway fake phát một chunk rồi chờ consumer:
+The unit test with `Flux.create` proves Reactor cancellation. To test the endpoint as well, configure a fake gateway that emits one chunk and then waits for the consumer:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -573,7 +573,7 @@ class StreamingCancellationHttpTest {
         AtomicBoolean upstreamCancelled = new AtomicBoolean(false);
         StreamingGateway gateway = prompt -> Flux.create(sink -> {
             sink.onCancel(() -> upstreamCancelled.set(true));
-            sink.next("chunk đầu");
+            sink.next("first chunk");
         });
 
         var service = new StreamingAssistantService(gateway);
@@ -598,95 +598,95 @@ class StreamingCancellationHttpTest {
 }
 ```
 
-Test dùng `WebTestClient.bindToController` để xác minh cancellation ở ranh giới WebFlux trong cùng tiến trình. Dùng một server WebFlux thực trong integration test khi cần xác minh việc client ngắt socket thực sự làm subscription phía server bị hủy; test in-process không chứng minh mọi proxy hoặc network layer đều truyền disconnect tức thời.
+This test uses `WebTestClient.bindToController` to verify cancellation at the in-process WebFlux boundary. Use a real WebFlux server in integration tests when you need to verify that a client socket disconnect actually cancels the server-side subscription; in-process tests do not prove every proxy or network layer propagates disconnects immediately.
 
-## 16. Kiểm thử adapter với HTTP server giả lập
+## 16. Testing Adapters with a Mock HTTP Server
 
-Unit test gateway fake không kiểm tra cách Spring AI provider adapter giải mã giao thức streaming. Để kiểm tra adapter, dùng HTTP server giả lập như MockWebServer hoặc WireMock và trả về response theo đúng giao thức của provider đang dùng.
+Gateway fake unit tests do not test how the Spring AI provider adapter decodes the streaming protocol. To test the adapter, use a mock HTTP server such as MockWebServer or WireMock and return responses following the exact protocol of your provider.
 
-Các kịch bản nên mô phỏng:
+Scenarios to simulate:
 
-- SSE hợp lệ với nhiều event/chunk và event kết thúc.
-- Response stream không có content event.
-- Chunk chứa chuỗi rỗng hoặc khoảng trắng.
-- Provider trả lỗi HTTP trước khi bắt đầu stream.
-- Kết nối đóng đột ngột sau một vài event.
-- Event payload sai JSON hoặc thiếu field bắt buộc.
-- Client cancel khi response vẫn đang mở.
-- Header hoặc content type không đúng hợp đồng.
+- Valid SSE with multiple events/chunks and a terminal event.
+- Response stream with no content events.
+- Chunks containing empty strings or whitespace.
+- Provider returning an HTTP error before the stream starts.
+- Connection closing abruptly after a few events.
+- Event payload containing malformed JSON or missing required fields.
+- Client cancelling while the response is still open.
+- Headers or content types violating the contract.
 
-Định dạng SSE của provider không giống nhau. Hãy dùng fixture đúng với adapter/model integration đang kiểm tra; không tự giả định một frame chung cho mọi nhà cung cấp. Không cần gọi API provider thật cho từng nhánh lỗi.
+Provider SSE formats vary. Use fixtures matching the specific adapter/model integration under test; do not assume one generic framing format across all providers. There is no need to call the real provider API for every error branch.
 
-## 17. Không retry mù quáng sau partial output
+## 17. Do Not Blindly Retry After Partial Output
 
-Nếu stream lỗi trước chunk đầu tiên, policy có thể cho phép retry khi lỗi tạm thời và còn deadline. Nếu stream đã phát một phần nội dung, retry rồi nối dữ liệu mới có thể tạo câu trả lời trùng lặp hoặc không nhất quán.
+If a stream fails before the first chunk, policy may allow retrying on transient errors within the remaining deadline. If the stream has already emitted partial content, retrying and appending new data can produce duplicated or incoherent answers.
 
-Test cần xác minh policy cụ thể:
+Tests must verify the exact policy:
 
-- Lỗi retryable trước chunk đầu có thể tạo attempt mới theo số lần giới hạn.
-- Lỗi sau chunk đầu không tự động nối stream mới vào nội dung cũ.
-- Nếu sản phẩm cho phép retry sau partial output, client phải nhận attempt ID mới hoặc event reset để xóa phần cũ trước khi hiển thị kết quả mới.
-- Cancellation của người dùng không kích hoạt retry.
-- Lỗi validation hoặc lỗi không retryable không tạo attempt mới.
+- Retryable errors before the first chunk may trigger a bounded number of new attempts.
+- Errors after the first chunk do not automatically append a new stream onto old content.
+- If the product allows retrying after partial output, the client must receive a new attempt ID or reset event to clear old partial content before displaying the new result.
+- User cancellation does not trigger retries.
+- Validation errors or non-retryable errors do not trigger new attempts.
 
-Không chỉ kiểm tra số lần gọi mock; cần kiểm tra chuỗi event đến client để chắc chắn không có nội dung từ hai attempt bị trộn.
+Do not only assert mock invocation counts; inspect the event sequence sent to the client to ensure content from two attempts is never mixed.
 
-## 18. Kiểm thử tính không tất định của model
+## 18. Testing Model Non-Determinism
 
-Model có thể tạo nội dung khác nhau giữa các lần chạy dù prompt giống nhau. Unit test cho logic streaming không nên phụ thuộc vào một câu trả lời chính xác của model thật.
+Models can produce different content across runs even with the same prompt. Unit tests for streaming logic should not depend on an exact answer from a real model.
 
-Nên kiểm tra các thuộc tính ổn định:
+Verify stable properties instead:
 
-- Publisher phát dữ liệu theo đúng contract.
-- Chunk được giữ đúng thứ tự và ghép không mất dấu cách.
-- Stream kết thúc bằng complete hoặc error theo policy.
-- Empty, blank chunk, timeout và cancellation được phân biệt.
-- Event SSE có loại và schema đúng.
-- Không phát nội dung sau cancellation.
+- The publisher emits data according to contract.
+- Chunks preserve order and concatenate without losing spaces.
+- The stream terminates with `complete` or `error` per policy.
+- Empty streams, blank chunks, timeouts, and cancellations are handled distinctly.
+- SSE events have the expected types and schemas.
+- No content is emitted after cancellation.
 
-Với evaluation test dùng model thật, đánh giá tiêu chí ở mức nội dung như độ liên quan, độ đầy đủ, độ an toàn hoặc cấu trúc; không so sánh chuỗi output tuyệt đối trừ khi bài toán có kết quả xác định. Ghi model/version, prompt version và điều kiện chạy để có thể so sánh.
+For evaluation tests using a real model, grade content-level criteria such as relevance, completeness, safety, or structure; never assert exact output strings unless the problem has a strictly deterministic answer. Record the model/version, prompt version, and run conditions for comparison.
 
-## 19. Các lỗi thường gặp trong test streaming
+## 19. Common Streaming Testing Pitfalls
 
-| Lỗi test | Vì sao không tốt | Cách cải thiện |
+| Test Mistake | Why It Is Bad | How to Improve |
 | --- | --- | --- |
-| Dùng `Thread.sleep()` để chờ chunk | Test chậm và dễ flaky. | Dùng `StepVerifier`, virtual time hoặc tín hiệu đồng bộ. |
-| Không đặt timeout cho `verify()` | Test có thể treo vô hạn. | Dùng `verify(Duration)` ở test bất đồng bộ. |
-| Chỉ test `Flux.just(...)` | Bỏ qua empty, error, timeout và cancellation. | Tạo test riêng cho từng terminal behavior. |
-| Coi `Flux.empty()` giống `Flux.just("")` | Bỏ sót khác biệt giữa không có phần tử và chunk rỗng. | Kiểm thử hai trường hợp độc lập. |
-| Chỉ test lỗi trước chunk đầu | Không phát hiện lỗi sau partial output. | Dùng `Flux.concat(data, Flux.error(...))`. |
-| Chỉ kiểm tra controller trả 200 | Không xác nhận event sequence hoặc error contract. | Đọc response body bằng `StepVerifier`. |
-| Mock toàn bộ ChatClient fluent chain ở mọi test | Test dễ phụ thuộc implementation và khó bảo trì. | Tách gateway interface, mock ở ranh giới service. |
-| Không xác minh cancellation upstream | Có thể tiếp tục tiêu tốn tài nguyên sau khi client rời đi. | Gắn hook cancellation và kiểm thử integration. |
-| Assert nội dung model thật tuyệt đối | Test phụ thuộc đầu ra không tất định. | Dùng fake cho contract test và evaluation cho chất lượng. |
+| Using `Thread.sleep()` to wait for chunks | Tests become slow and flaky. | Use `StepVerifier`, virtual time, or synchronization signals. |
+| Omitting timeouts on `verify()` | Tests can hang indefinitely. | Use `verify(Duration)` in asynchronous tests. |
+| Only testing `Flux.just(...)` | Misses empty streams, errors, timeouts, and cancellation. | Write dedicated tests for each terminal behavior. |
+| Treating `Flux.empty()` like `Flux.just("")` | Misses the distinction between zero items and an empty chunk. | Test both cases independently. |
+| Only testing errors before the first chunk | Misses failures after partial output. | Use `Flux.concat(data, Flux.error(...))`. |
+| Only checking that controller returns 200 | Fails to verify event sequence or error contract. | Inspect the response body with `StepVerifier`. |
+| Mocking the entire `ChatClient` fluent chain in every test | Tests become coupled to implementation and hard to maintain. | Extract a gateway interface and mock at the service boundary. |
+| Not verifying upstream cancellation | Can keep consuming resources after the client disconnects. | Attach cancellation hooks and write integration tests. |
+| Asserting exact real-model content | Tests depend on non-deterministic output. | Use fakes for contract tests and evaluations for quality. |
 
-## 20. Checklist kiểm thử streaming
+## 20. Streaming Testing Checklist
 
-- Có test cho stream phát nhiều chunk và hoàn tất bình thường.
-- Có test cho `Flux.empty()` và chunk `""` riêng biệt.
-- Có test cho chunk chỉ chứa khoảng trắng để bảo toàn ranh giới nội dung.
-- Có test lỗi trước chunk đầu tiên.
-- Có test lỗi sau một hoặc nhiều chunk.
-- Có test timeout khi stream im lặng.
-- Có test cancellation và xác minh upstream nhận cancellation.
-- Có test backpressure nếu ứng dụng dựa vào demand.
-- Có test SSE status, content type, event order và event error.
-- Có integration test với HTTP server giả lập cho provider adapter.
-- Có giới hạn thời gian cho mọi test có thể chờ.
-- Không retry cancellation hoặc nối partial output với attempt mới ngoài policy.
-- Không dùng output cố định của model thật làm oracle cho unit test.
+- Test exists for a stream emitting multiple chunks and completing normally.
+- Separate tests exist for `Flux.empty()` and `""` chunks.
+- Test exists for whitespace-only chunks to preserve content boundaries.
+- Test exists for errors before the first chunk.
+- Test exists for errors after one or more chunks.
+- Test exists for timeouts when a stream goes silent.
+- Test exists for cancellation and verifies upstream receives cancellation.
+- Test exists for backpressure if the application relies on demand.
+- Tests exist for SSE status, content type, event ordering, and error events.
+- Integration test exists with a mock HTTP server for the provider adapter.
+- Timeouts are set on every test that can block/wait.
+- Cancellation is not retried, and partial output is not merged with new attempts outside policy.
+- Fixed output from a real model is never used as an oracle for unit tests.
 
-## Ghi nhớ
+## Takeaways
 
-Streaming là một chuỗi tín hiệu reactive, không chỉ là một chuỗi text được chia nhỏ. `StepVerifier` giúp kiểm tra thứ tự chunk, hoàn tất, lỗi, timeout, demand và cancellation. Cần phân biệt `Flux.empty()` với chunk rỗng hoặc chunk khoảng trắng; mỗi trường hợp có ý nghĩa riêng và phải theo policy ứng dụng.
+Streaming is a sequence of reactive signals, not just a split text string. `StepVerifier` helps test chunk order, completion, errors, timeouts, demand, and cancellation. Always distinguish `Flux.empty()` from empty or whitespace chunks; each has its own meaning and must follow application policy.
 
-Tách `ChatClient` sau một gateway để unit test service bằng publisher giả lập. Dùng `WebTestClient` kiểm tra HTTP/SSE contract và HTTP server giả lập kiểm tra provider adapter. Đặc biệt xác minh cancellation được truyền upstream và lỗi sau partial output không làm trộn các attempt. Test contract nên xác nhận tín hiệu và cấu trúc ổn định, còn chất lượng văn bản sinh được đánh giá bằng evaluation phù hợp với tính không tất định của model.
+Hide `ChatClient` behind a gateway so service unit tests can use fake publishers. Use `WebTestClient` to test the HTTP/SSE contract and a mock HTTP server to test the provider adapter. Pay special attention to verifying that cancellation propagates upstream and that failures after partial output do not mix attempts. Contract tests should assert stable signals and structure, while generated text quality is measured through evaluations suited to model non-determinism.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Phân biệt `Flux.empty()`, `Flux.just("")` và `Flux.just("   ")`.
-2. `StepVerifier` có thể kiểm tra những tín hiệu nào của một `Flux`?
-3. Vì sao cần test riêng lỗi trước chunk đầu và lỗi sau partial output?
-4. Làm thế nào xác minh cancellation được truyền đến nguồn upstream?
-5. Vì sao `timeout(Duration)` trên Flux thường không thay thế deadline tổng của request?
-6. Nên kiểm tra điều gì bằng unit test, WebTestClient và HTTP server giả lập?
+1. Distinguish `Flux.empty()`, `Flux.just("")`, and `Flux.just("   ")`.
+2. Which signals of a `Flux` can `StepVerifier` verify?
+3. Why should errors before the first chunk and errors after partial output be tested separately?
+4. How do you verify that cancellation is propagated to the upstream source?
+5. Why does `timeout(Duration)` on a `Flux` usually not replace an overall request deadline?
+6. What should be tested using unit tests, `WebTestClient`, and a mock HTTP server?

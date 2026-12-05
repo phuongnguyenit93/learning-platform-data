@@ -1,46 +1,46 @@
-# Phân biệt RAG cơ bản, RAG nâng cao và RAG mô đun
+# Distinguishing Naive RAG, Advanced RAG, and Modular RAG
 
-Retrieval-Augmented Generation (RAG) kết hợp khả năng truy xuất tri thức bên ngoài với mô hình ngôn ngữ lớn (LLM). Thay vì chỉ dựa vào kiến thức đã học trong quá trình huấn luyện, ứng dụng tìm những nội dung liên quan từ nguồn dữ liệu được quản lý, đưa chúng vào ngữ cảnh và yêu cầu mô hình tạo câu trả lời dựa trên bằng chứng.
+Retrieval-Augmented Generation (RAG) combines external knowledge retrieval with a large language model (LLM). Instead of relying solely on knowledge learned during training, the application finds relevant content from managed data sources, supplies it as context, and instructs the model to generate an evidence-based answer.
 
-Trong Spring AI, ứng dụng có thể kết nối mô hình embedding, vector store và chat model thông qua các abstraction như `EmbeddingModel`, `VectorStore`, `Document` và `ChatClient`. Tuy nhiên, việc sử dụng các thành phần này chưa tự động quyết định kiến trúc RAG. Nhóm phát triển còn phải chọn cách truy xuất, điều phối các bước, kiểm tra quyền, quản lý nguồn dẫn và đánh giá chất lượng.
+In Spring AI, an application can connect embedding models, vector stores, and chat models through abstractions such as `EmbeddingModel`, `VectorStore`, `Document`, and `ChatClient`. However, simply using these components does not automatically settle the RAG architecture. The engineering team still must choose how to retrieve, orchestrate steps, enforce permissions, manage citations, and evaluate quality.
 
-Ba cách gọi **RAG cơ bản**, **RAG nâng cao** và **RAG mô đun** mô tả ba cách tổ chức và phát triển giải pháp. Chúng hữu ích để lựa chọn mức độ phức tạp phù hợp, nhưng không phải ba chuẩn kỹ thuật có ranh giới tuyệt đối. Đặc biệt, “nâng cao” nói về kỹ thuật và khả năng của pipeline, còn “mô đun” nói về cách chia thành phần và điều phối chúng. Một hệ thống có thể vừa nâng cao vừa mô đun; một hệ thống mô đun cũng có thể chỉ triển khai RAG cơ bản.
+The three terms **Naive RAG** (basic RAG), **Advanced RAG**, and **Modular RAG** describe three ways of organizing and evolving a solution. They are useful for picking an appropriate level of complexity, rather than representing three rigid technical standards. In particular, "advanced" describes the techniques and capabilities of the pipeline, whereas "modular" describes how components are decomposed and orchestrated. A system can be both advanced and modular; conversely, a modular system might only implement basic RAG.
 
-## 1. RAG cơ bản: một luồng truy xuất rồi sinh câu trả lời
+## 1. Naive RAG: One Retrieval Flow Then Answer Generation
 
-RAG cơ bản thường dùng một pipeline tuyến tính:
+Naive RAG typically uses a linear pipeline:
 
-1. Nhận câu hỏi của người dùng.
-2. Chuyển câu hỏi thành embedding.
-3. Tìm các đoạn gần nhất trong vector store.
-4. Ghép các đoạn tìm được vào prompt cùng câu hỏi.
-5. Gọi LLM để tạo câu trả lời.
+1. Receive the user's question.
+2. Convert the question into an embedding.
+3. Search for the nearest chunks in the vector store.
+4. Combine the found chunks into the prompt alongside the question.
+5. Call the LLM to generate an answer.
 
-Tài liệu được chuẩn bị trước bằng cách trích xuất văn bản, chia thành chunk, tạo embedding và lưu cùng metadata. Khi có câu hỏi, ứng dụng thực hiện truy xuất trên chỉ mục đó.
+Documents are prepared ahead of time by extracting text, splitting into chunks, generating embeddings, and storing them with metadata. When a question arrives, the application executes retrieval against that index.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi] --> B[Embedding truy vấn]
+    A[Question] --> B[Query embedding]
     B --> C[Vector search]
     D[(Vector store)] --> C
-    C --> E[Chọn top K đoạn]
-    E --> F[Ghép context và prompt]
+    C --> E[Select top K chunks]
+    E --> F[Assemble context and prompt]
     F --> G[LLM]
-    G --> H[Câu trả lời]
+    G --> H[Answer]
 ```
 
-### Đặc điểm
+### Characteristics
 
-- Luồng xử lý dễ hiểu, dễ triển khai và dễ quan sát.
-- Thường chỉ dùng một truy vấn, một lần tìm kiếm và một lần sinh câu trả lời.
-- Phù hợp với kho tri thức tương đối đồng nhất, câu hỏi trực tiếp và yêu cầu truy xuất không quá phức tạp.
-- Có ít bước trung gian nên độ trễ và chi phí thường thấp hơn các pipeline nhiều tầng.
+- Simple to understand, implement, and observe.
+- Typically uses a single query, a single search, and a single answer-generation call.
+- Fits relatively uniform knowledge bases, direct questions, and uncomplicated retrieval requirements.
+- Having few intermediate steps keeps latency and cost lower than multi-stage pipelines.
 
-Ví dụ, một ứng dụng hỏi đáp quy trình nội bộ có thể lấy năm chunk gần nhất theo câu hỏi, đưa chúng vào prompt và yêu cầu mô hình trả lời kèm mã nguồn. Với bộ tài liệu nhỏ, nội dung rõ ràng và cách hỏi ổn định, cách làm này có thể đáp ứng tốt.
+For example, an internal procedure Q&A application might fetch the five nearest chunks for a question, insert them into the prompt, and ask the model to answer with source tags. With a small document set, clear content, and steady question patterns, this approach can work well.
 
-### Ví dụ với Spring AI
+### Example with Spring AI
 
-Đoạn mã sau minh họa phần cốt lõi: truy xuất các `Document` liên quan rồi đưa nội dung vào `ChatClient`.
+The following snippet illustrates the core flow: retrieving relevant `Document` items and passing the content to `ChatClient`.
 
 ```java
 List<Document> documents = vectorStore.similaritySearch(
@@ -55,114 +55,114 @@ String context = documents.stream()
     .collect(Collectors.joining("\n\n"));
 
 String answer = chatClient.prompt()
-    .system("Trả lời dựa trên ngữ cảnh. Nếu thiếu bằng chứng, hãy nói rõ.")
-    .user("Câu hỏi: " + question + "\n\nNgữ cảnh:\n" + context)
+    .system("Answer based on the context. If evidence is insufficient, state so clearly.")
+    .user("Question: " + question + "\n\nContext:\n" + context)
     .call()
     .content();
 ```
 
-Đây là ví dụ rút gọn về luồng cơ bản. Ứng dụng thực tế cần gắn metadata nguồn, kiểm soát quyền truy cập ngay trong truy vấn, giới hạn token và xử lý trường hợp không tìm thấy tài liệu. Tên phương thức hoặc cách cấu hình tìm kiếm có thể thay đổi theo phiên bản Spring AI và vector store adapter.
+This is a condensed example of the basic flow. A production application must attach source metadata, enforce access control right inside the query, apply token limits, and handle cases where no documents are found. Method names or search configuration may vary by Spring AI version and vector store adapter.
 
-### Giới hạn thường gặp
+### Common Limitations
 
-Một lần tìm kiếm tương đồng có thể không tìm được nội dung nếu câu hỏi dùng cách diễn đạt khác tài liệu, chứa mã lỗi hoặc tên định danh chính xác. Các chunk gần nhau về ngữ nghĩa cũng có thể thiếu phần định nghĩa hoặc điều kiện nằm ở đoạn khác. Kết quả truy xuất có thể lẫn nội dung cũ, trùng lặp hoặc ngoài phạm vi người dùng được phép xem.
+A single similarity search may fail to locate content if the question uses different wording from the documents or contains error codes or exact identifiers. Semantically close chunks may also omit definitions or conditions located in another passage. Retrieved results can mix in stale, duplicate, or out-of-scope content that the user is not authorized to view.
 
-Nếu prompt nhận quá nhiều đoạn, mô hình có thể bỏ qua bằng chứng quan trọng hoặc vượt ngân sách token. Nếu chỉ dẫn trả lời không yêu cầu dẫn nguồn và không có bước kiểm tra đầu ra, câu trả lời có thể nghe hợp lý nhưng không được tài liệu hỗ trợ. Những giới hạn này là lý do để cân nhắc các kỹ thuật RAG nâng cao.
+If the prompt receives too many chunks, the model can overlook key evidence or exceed the token budget. If answer instructions do not require citations and no output check exists, the response may sound plausible yet lack document support. These limitations are why teams consider Advanced RAG techniques.
 
-## 2. RAG nâng cao: cải thiện truy vấn, truy xuất và sử dụng bằng chứng
+## 2. Advanced RAG: Improving Queries, Retrieval, and Evidence Usage
 
-RAG nâng cao bổ sung một hoặc nhiều kỹ thuật để xử lý câu hỏi khó, dữ liệu không đồng nhất hoặc yêu cầu độ tin cậy cao. Không có một danh sách tính năng bắt buộc để một hệ thống được gọi là “nâng cao”. Điểm cốt lõi là pipeline giải quyết rõ những điểm yếu đã quan sát được của RAG cơ bản.
+Advanced RAG adds one or more techniques to handle hard questions, heterogeneous data, or strict reliability needs. There is no mandatory feature checklist for a system to qualify as "advanced." The key point is that the pipeline directly addresses observed weaknesses of Naive RAG.
 
-### 2.1. Cải thiện câu hỏi trước khi truy xuất
+### 2.1. Improving the Question Before Retrieval
 
-Người dùng thường đặt câu hỏi ngắn, dùng đại từ hoặc dựa vào nội dung hội thoại trước đó. Có thể xử lý bằng các kỹ thuật:
+Users often ask brief questions, use pronouns, or rely on prior conversation context. This can be addressed with techniques such as:
 
-- **Query rewriting:** viết lại câu hỏi thành truy vấn rõ nghĩa và độc lập hơn, nhưng vẫn giữ ý định ban đầu.
-- **Multi-query retrieval:** tạo nhiều cách diễn đạt cho cùng một câu hỏi, tìm kiếm với từng truy vấn rồi hợp nhất kết quả.
-- **Query decomposition:** tách câu hỏi nhiều phần thành các truy vấn nhỏ, chẳng hạn câu hỏi cần so sánh hai chính sách ở hai phiên bản.
-- **Routing:** xác định câu hỏi thuộc kho dữ liệu, miền nghiệp vụ hoặc công cụ nào trước khi truy xuất.
+- **Query rewriting:** rewriting the question into a clearer, more self-contained query while preserving original intent.
+- **Multi-query retrieval:** generating multiple phrasings for the same question, searching with each query, and merging results.
+- **Query decomposition:** splitting a multi-part question into smaller sub-queries, such as a question comparing two policies across two versions.
+- **Routing:** identifying which data store, domain, or tool a question belongs to prior to retrieval.
 
-Các bước này có thể tăng khả năng tìm đúng tài liệu, nhưng thêm lời gọi mô hình và có nguy cơ làm lệch ý câu hỏi. Nên giữ câu hỏi gốc, ghi nhận truy vấn đã biến đổi và đánh giá xem bước bổ sung có cải thiện Recall@k hoặc chất lượng câu trả lời hay không.
+These steps can increase the odds of finding the right documents, at the cost of extra model calls and the risk of drifting from the original question's intent. Keep the original question, log transformed queries, and evaluate whether the added step improves Recall@k or answer quality.
 
-### 2.2. Kết hợp nhiều chiến lược truy xuất
+### 2.2. Combining Multiple Retrieval Strategies
 
-Vector search tìm nội dung gần nhau về ngữ nghĩa. Tìm kiếm từ khóa như BM25 lại có lợi thế với mã định danh, tên hàm, thuật ngữ hiếm hoặc cụm từ chính xác. Hybrid search kết hợp hai loại tín hiệu này, sau đó hợp nhất và xếp hạng kết quả.
+Vector search finds semantically close content. Keyword search such as BM25 excels with identifiers, function names, rare terms, or exact phrases. Hybrid search combines both signals, then merges and ranks results.
 
-Ngoài ra, ứng dụng có thể:
+Additionally, the application can:
 
-- Lọc metadata theo tenant, quyền, loại tài liệu, phiên bản hoặc thời gian hiệu lực.
-- Dùng parent-child retrieval: tìm chunk nhỏ để định vị chính xác, rồi lấy thêm phần cha hoặc các chunk lân cận để phục hồi ngữ cảnh.
-- Dùng reranker để chấm điểm lại danh sách ứng viên dựa trên cả câu hỏi và nội dung từng đoạn.
-- Dùng contextual compression để rút gọn kết quả, giữ phần liên quan trực tiếp và giảm lượng token gửi đến LLM.
+- Filter metadata by tenant, permissions, document type, version, or validity period.
+- Use parent-child retrieval: match small chunks for precision, then fetch the parent section or neighboring chunks to restore surrounding context.
+- Use a reranker to re-score the candidate list based on both the question and each passage's content.
+- Use contextual compression to trim results, keeping directly relevant parts while reducing tokens sent to the LLM.
 
-Ví dụ, với câu hỏi “Mã lỗi AUTH-403 được xử lý ở đâu?”, vector search có thể tìm các đoạn nói về xác thực và quyền truy cập, còn BM25 có thể tìm chính xác chuỗi `AUTH-403`. Kết hợp hai kết quả giúp giảm khả năng bỏ sót tài liệu có chứa mã lỗi cụ thể.
+For instance, for the question "Where is error code AUTH-403 handled?", vector search can surface passages discussing authentication and authorization, while BM25 matches the exact string `AUTH-403`. Combining both results reduces the chance of missing the document containing the specific error code.
 
-### 2.3. Chọn ngữ cảnh có kiểm soát
+### 2.3. Controlled Context Selection
 
-Sau truy xuất, pipeline nâng cao có thể loại bản sao, kiểm tra phiên bản, xếp hạng lại và chọn nội dung theo ngân sách token. Mục tiêu không phải đưa càng nhiều đoạn vào prompt càng tốt, mà là đưa đúng bằng chứng cần thiết.
+After retrieval, an advanced pipeline can deduplicate items, verify versions, rerank, and select content within a token budget. The goal is not cramming as many chunks as possible into the prompt, but supplying the exact evidence needed.
 
-Mỗi đoạn nên giữ thông tin để truy ngược về tài liệu gốc, ví dụ `documentId`, `chunkId`, tiêu đề, trang, phiên bản và URI. Ứng dụng có thể gắn mã `[S1]`, `[S2]` vào từng đoạn để mô hình dẫn nguồn. Sau khi sinh, ứng dụng kiểm tra mã nguồn có tồn tại trong tập bằng chứng hay không và ánh xạ chúng về liên kết nguồn đã được lưu.
+Each chunk should preserve information for tracing back to the source document, such as `documentId`, `chunkId`, title, page, version, and URI. The application can assign `[S1]`, `[S2]` tags to each chunk so the model can cite sources. After generation, the application verifies that cited tags exist in the evidence set and maps them back to stored source links.
 
-### 2.4. Sinh câu trả lời có kiểm chứng
+### 2.4. Verified Answer Generation
 
-RAG nâng cao có thể thêm các bước sau khi LLM trả lời:
+Advanced RAG can add post-generation steps after the LLM responds:
 
-- Kiểm tra câu trả lời có được hỗ trợ bởi các đoạn truy xuất hay không.
-- Phát hiện mã dẫn nguồn không tồn tại hoặc nguồn không liên quan.
-- Yêu cầu mô hình trả lời “không đủ thông tin” khi bằng chứng không đáp ứng câu hỏi.
-- Tách câu trả lời thành các nhận định nhỏ để kiểm tra mức độ hỗ trợ theo từng nhận định.
-- Chuyển câu hỏi có rủi ro cao sang quy trình duyệt của con người.
+- Checking whether the answer is supported by retrieved passages.
+- Detecting nonexistent citation tags or irrelevant sources.
+- Requiring the model to respond with "insufficient information" when evidence does not answer the question.
+- Decomposing the answer into atomic claims to verify support per claim.
+- Routing high-risk questions to a human review workflow.
 
-Không nên xem một điểm số do LLM tự đánh giá là bằng chứng chắc chắn về tính đúng đắn. Cần kết hợp bộ câu hỏi có đáp án tham chiếu, bằng chứng kỳ vọng, đánh giá thủ công theo mẫu và các chỉ số truy xuất, dẫn nguồn, tính đúng sự thật.
+Do not treat a self-evaluation score from an LLM as conclusive proof of correctness. Combine a golden question set with reference answers, expected evidence, sampled manual review, and metrics for retrieval, citations, and factual accuracy.
 
-### 2.5. Luồng RAG nâng cao điển hình
+### 2.5. Typical Advanced RAG Flow
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi và lịch sử được phép dùng] --> B[Viết lại hoặc tách truy vấn]
-    B --> C[Router chọn nguồn]
+    A[Question and authorized history] --> B[Query rewriting or decomposition]
+    B --> C[Source selection router]
     C --> D[Vector search]
     C --> E[Keyword search]
-    F[(Các kho dữ liệu)] --> D
+    F[(Data stores)] --> D
     F --> E
-    D --> G[Hợp nhất kết quả]
+    D --> G[Result merging]
     E --> G
-    G --> H[Lọc metadata và quyền]
-    H --> I[Rerank, khử trùng lặp, nén ngữ cảnh]
-    I --> J[LLM tạo câu trả lời có dẫn nguồn]
-    J --> K[Kiểm tra bằng chứng và citations]
-    K --> L[Phản hồi hoặc chuyển duyệt]
+    G --> H[Metadata and permission filtering]
+    H --> I[Rerank, deduplicate, compress context]
+    I --> J[LLM generates cited answer]
+    J --> K[Verify evidence and citations]
+    K --> L[Respond or route for review]
 ```
 
-Các bước trong sơ đồ là những lựa chọn thiết kế. Một hệ thống không nhất thiết phải dùng tất cả. Nếu query rewriting không cải thiện bộ đánh giá, hoặc reranking chỉ tăng chi phí mà không tăng độ chính xác, nên bỏ bước đó.
+The steps in this diagram represent design options. A system does not have to use all of them. If query rewriting does not improve evaluation results, or reranking only adds cost without improving accuracy, remove that step.
 
-## 3. RAG mô đun: chia pipeline thành các thành phần có trách nhiệm rõ ràng
+## 3. Modular RAG: Splitting the Pipeline into Clearly Scoped Components
 
-RAG mô đun (Modular RAG) tổ chức hệ thống thành những thành phần có giao diện và trách nhiệm riêng. Thay vì viết một luồng lớn chứa toàn bộ logic truy xuất và sinh câu trả lời, ứng dụng chia thành các module có thể thay thế, kiểm thử và phối hợp theo nhu cầu.
+Modular RAG organizes the system into components with distinct interfaces and responsibilities. Instead of writing one monolithic flow containing all retrieval and generation logic, the application breaks into modules that can be swapped, tested, and composed as needed.
 
-Một cách phân chia thường gặp:
+A common breakdown:
 
-| Module | Trách nhiệm |
+| Module | Responsibility |
 |---|---|
-| Ingestion | Tiếp nhận, trích xuất, chuẩn hóa và quản lý vòng đời tài liệu |
-| Chunking và enrichment | Chia đoạn, gắn metadata, bổ sung tiêu đề hoặc ngữ cảnh |
-| Indexing | Tạo embedding và ghi vào vector store hoặc chỉ mục tìm kiếm |
-| Query understanding | Phân tích ý định, viết lại hoặc tách câu hỏi |
-| Routing | Chọn nguồn dữ liệu, retriever hoặc workflow phù hợp |
-| Retrieval | Tìm kiếm vector, từ khóa hoặc hybrid search |
-| Reranking | Xếp hạng lại và loại kết quả kém liên quan |
-| Context assembly | Kiểm tra quyền, khử trùng lặp, giới hạn token và gắn mã nguồn |
-| Generation | Tạo câu trả lời từ câu hỏi và ngữ cảnh |
-| Validation | Kiểm tra dẫn nguồn, mức hỗ trợ và chính sách phản hồi |
-| Evaluation và observability | Thu thập metric, trace, chi phí và kết quả đánh giá |
+| Ingestion | Intake, extraction, normalization, and document lifecycle management |
+| Chunking and enrichment | Splitting chunks, attaching metadata, enriching headings or context |
+| Indexing | Generating embeddings and writing to a vector store or search index |
+| Query understanding | Intent analysis, rewriting, or splitting questions |
+| Routing | Choosing the appropriate data source, retriever, or workflow |
+| Retrieval | Vector search, keyword search, or hybrid search |
+| Reranking | Re-scoring and filtering out weakly relevant results |
+| Context assembly | Permission checking, deduplication, token budgeting, and source tagging |
+| Generation | Generating the answer from the question and context |
+| Validation | Checking citations, evidence support, and response policies |
+| Evaluation and observability | Collecting metrics, traces, costs, and evaluation outcomes |
 
-Không nhất thiết mỗi dòng phải là một microservice. Ban đầu, các module có thể là các class hoặc Spring bean trong cùng một ứng dụng. Ranh giới module nên dựa trên trách nhiệm, hợp đồng dữ liệu và lý do thay đổi; tách service chỉ khi có nhu cầu triển khai, mở rộng, cô lập lỗi hoặc quản trị độc lập.
+Not every row needs to be a microservice. Initially, modules can be Java classes or Spring beans within a single application. Module boundaries should reflect responsibilities, data contracts, and reasons to change; extract separate services only when justified by deployment, scaling, fault isolation, or independent governance needs.
 
-### 3.1. Hợp đồng giữa các module
+### 3.1. Contracts Between Modules
 
-Các module cần trao đổi dữ liệu qua cấu trúc ổn định. Ví dụ, kết quả truy xuất có thể mang danh sách chunk cùng điểm xếp hạng, metadata nguồn, phiên bản và thông tin phạm vi truy cập. Module tạo ngữ cảnh nhận những kết quả đó và trả về prompt context cùng ánh xạ mã dẫn nguồn.
+Modules should exchange data through stable structures. For example, a retrieval result can carry a list of chunks along with ranking scores, source metadata, version, and access-scope info. The context assembly module accepts those results and returns prompt context together with a citation tag mapping.
 
-Một số hợp đồng logic có thể được biểu diễn bằng interface Java:
+Logical contracts can be expressed with Java interfaces:
 
 ```java
 public interface QueryPlanner {
@@ -188,23 +188,23 @@ public interface ContextAssembler {
 }
 ```
 
-Đây là các interface minh họa cho thiết kế của ứng dụng, không phải API có sẵn của Spring AI. Kiểu dữ liệu `RetrievalPlan`, `RetrievedChunk`, `UserContext` và `GroundedContext` cần được định nghĩa theo miền nghiệp vụ. Hợp đồng nên thể hiện rõ lỗi, timeout, phiên bản dữ liệu, nguồn và thông tin quyền truy cập cần thiết.
+These interfaces illustrate application design, not built-in Spring AI APIs. Types like `RetrievalPlan`, `RetrievedChunk`, `UserContext`, and `GroundedContext` must be defined for your business domain. Contracts should explicitly capture errors, timeouts, data versions, provenance, and required access-control details.
 
-### 3.2. Điều phối pipeline
+### 3.2. Pipeline Orchestration
 
-Khi đã có module, một thành phần điều phối (orchestrator) quyết định thứ tự gọi chúng. Có ba kiểu thường gặp:
+Once modules exist, an orchestrator decides the order in which to invoke them. Three patterns are common:
 
-- **Pipeline cố định:** luôn chạy các bước theo một thứ tự xác định. Dễ kiểm thử và phù hợp khi hầu hết câu hỏi có cùng quy trình.
-- **Pipeline có nhánh điều kiện:** router chọn retriever hoặc nhánh xử lý theo loại câu hỏi, quyền, nguồn dữ liệu hay kết quả trung gian.
-- **Điều phối theo tác nhân (agentic):** LLM hoặc bộ lập kế hoạch chọn bước tiếp theo, có thể lặp truy xuất, gọi công cụ hoặc yêu cầu làm rõ. Cần giới hạn số vòng, thời gian, công cụ và quyền để kiểm soát hành vi.
+- **Fixed pipeline:** always runs steps in a predetermined order. Easy to test and well suited when most questions follow the same workflow.
+- **Conditional branching pipeline:** a router selects retrievers or processing branches based on question type, permissions, data source, or intermediate results.
+- **Agentic orchestration:** an LLM or planner chooses the next step, potentially looping retrieval, calling tools, or requesting clarification. Cap loop counts, timeouts, permitted tools, and permissions to keep behavior bounded.
 
-Ví dụ, câu hỏi về chính sách nhân sự có thể được định tuyến tới kho tài liệu HR; câu hỏi về trạng thái đơn hàng cần gọi hệ thống nghiệp vụ; câu hỏi kết hợp hai miền có thể chạy hai nhánh rồi hợp nhất kết quả. Router phải dựa trên danh tính và chính sách phía máy chủ, không cho người dùng tự chỉ định một nguồn mà họ không có quyền truy cập.
+For example, HR policy questions can be routed to an HR document store; order status questions require calling a business system; cross-domain questions can run both branches and merge results. Routing must rely on server-side identity and policies—never allow users to specify a source they are not authorized to access.
 
-### 3.3. Sơ đồ kiến trúc mô đun
+### 3.3. Modular Architecture Diagram
 
 ```mermaid
 flowchart TB
-    Q[Câu hỏi] --> O[Orchestrator]
+    Q[Question] --> O[Orchestrator]
     O --> P[Query planner]
     P --> R[Router]
     R --> V[Vector retriever]
@@ -217,67 +217,67 @@ flowchart TB
     X --> C[Context assembler]
     C --> G[Generator]
     G --> Z[Validator]
-    Z --> A[Phản hồi]
-    I[Ingestion và indexing] --> VS[(Vector store)]
+    Z --> A[Response]
+    I[Ingestion and indexing] --> VS[(Vector store)]
     VS --> V
-    E[Evaluation và observability] -. đo lường .-> O
-    E -. đo lường .-> G
-    E -. đo lường .-> Z
+    E[Evaluation and observability] -. measures .-> O
+    E -. measures .-> G
+    E -. measures .-> Z
 ```
 
-Điểm mạnh của cấu trúc này là có thể thay một retriever hoặc reranker mà ít ảnh hưởng đến các module còn lại, miễn là hợp đồng không đổi. Có thể kiểm thử riêng router, truy xuất, lắp ghép ngữ cảnh và validator bằng dữ liệu giả lập hoặc bộ fixture cố định.
+The strength of this structure is that a retriever or reranker can be swapped with minimal impact on other modules, as long as contracts hold. Router, retrieval, context assembly, and validator components can be unit-tested independently with mocks or fixed fixtures.
 
-## 4. So sánh ba cách tiếp cận
+## 4. Comparing the Three Approaches
 
-| Tiêu chí | RAG cơ bản | RAG nâng cao | RAG mô đun |
+| Criterion | Naive RAG | Advanced RAG | Modular RAG |
 |---|---|---|---|
-| Trọng tâm | Luồng retrieve rồi generate đơn giản | Tăng chất lượng truy vấn, truy xuất và câu trả lời | Chia trách nhiệm và điều phối thành phần |
-| Luồng xử lý | Thường tuyến tính | Có thể nhiều bước và nhiều chiến lược | Có thể tuyến tính, có nhánh hoặc agentic |
-| Truy xuất | Thường một vector search | Hybrid, multi-query, filter, rerank, parent-child… | Một hoặc nhiều retriever được đóng gói thành module |
-| Khả năng thay thế | Thường gắn chặt trong service | Phụ thuộc cách triển khai | Cao hơn nhờ hợp đồng module rõ ràng |
-| Độ phức tạp | Thấp | Tăng theo số kỹ thuật bổ sung | Tăng theo số module và cách điều phối |
-| Độ trễ và chi phí | Thường thấp | Có thể tăng do nhiều lượt tìm kiếm hoặc gọi model | Phụ thuộc workflow được lắp ghép |
-| Kiểm thử | Tập trung vào toàn luồng | Cần kiểm thử từng kỹ thuật và tác động tổng thể | Có thể kiểm thử module riêng và tích hợp |
-| Phù hợp | Hỏi đáp đơn giản, dữ liệu đồng nhất | Câu hỏi khó, nhiều nguồn hoặc yêu cầu chính xác cao | Sản phẩm có nhiều workflow, nguồn dữ liệu và nhóm phát triển |
+| Focus | Simple retrieve-then-generate flow | Improving query, retrieval, and answer quality | Separating responsibilities and orchestrating components |
+| Execution flow | Usually linear | Can have multiple steps and multiple strategies | Can be linear, branched, or agentic |
+| Retrieval | Usually a single vector search | Hybrid, multi-query, filtering, reranking, parent-child… | One or more retrievers packaged as modules |
+| Replaceability | Often tightly coupled in a service | Depends on implementation | Higher due to explicit module contracts |
+| Complexity | Low | Grows with added techniques | Grows with module count and orchestration style |
+| Latency and cost | Usually low | Can rise due to extra searches or model calls | Depends on the assembled workflow |
+| Testing | Focused on end-to-end flow | Must test individual techniques and net impact | Can test modules individually and integrated |
+| Best suited for | Simple Q&A, homogeneous data | Hard questions, multiple sources, or high precision needs | Products with multiple workflows, data sources, and dev teams |
 
-Điểm cần nhớ là hai cột cuối không tạo thành một thang xếp hạng. RAG nâng cao có thể được viết trong một service lớn, còn RAG mô đun có thể chỉ gồm các module đơn giản gọi một vector search. Thiết kế tốt phụ thuộc vào vấn đề cần giải quyết và khả năng vận hành của nhóm.
+Keep in mind that the last two columns do not form a linear ranking scale. Advanced RAG can be written inside one large service, while Modular RAG can consist of simple modules invoking a single vector search. Good design depends on the problem being solved and the team's operational capacity.
 
-## 5. Chọn cách tiếp cận theo nhu cầu
+## 5. Choosing an Approach Based on Need
 
-Hãy bắt đầu bằng một RAG cơ bản khi câu hỏi trực tiếp, dữ liệu có cấu trúc tương đối đồng nhất, một vector store đáp ứng tốt và nhóm chưa có số liệu cho thấy cần thêm bước. Xây dựng bộ câu hỏi đại diện và lưu lại các chunk kỳ vọng để đo chất lượng truy xuất.
+Start with Naive RAG when questions are direct, data has relatively uniform structure, a single vector store works well, and the team lacks metrics showing extra steps are needed. Build a representative question set and record expected chunks to measure retrieval quality.
 
-Chuyển sang kỹ thuật nâng cao khi có bằng chứng về một giới hạn cụ thể. Nếu bỏ sót mã lỗi hoặc tên sản phẩm, thử hybrid search. Nếu câu hỏi phụ thuộc hội thoại, đánh giá query rewriting. Nếu kết quả đúng nhưng thiếu ngữ cảnh, thử parent-child retrieval. Nếu có nhiều đoạn liên quan nhưng thứ tự kém, đo tác động của reranking. Mỗi thay đổi nên được so sánh trên cùng bộ đánh giá để xác định mức cải thiện và chi phí phát sinh.
+Adopt advanced techniques when there is evidence of a specific limitation. If error codes or product names are missed, try hybrid search. If questions depend on conversation history, evaluate query rewriting. If retrieved results are relevant yet lack surrounding context, try parent-child retrieval. If relevant passages appear in poor order, measure the impact of reranking. Compare every change against the same evaluation suite to quantify both quality gains and added cost.
 
-Đầu tư vào cấu trúc mô đun khi hệ thống có nhiều miền dữ liệu, nhiều chiến lược truy xuất, nhiều workflow hoặc nhiều nhóm cần phát triển độc lập. Module hóa cũng hữu ích khi cần thay provider, kiểm thử riêng hoặc mở rộng một phần pipeline. Nếu ứng dụng chỉ có một luồng nhỏ ổn định, tạo quá nhiều abstraction có thể làm việc đọc và vận hành khó hơn.
+Invest in modular structure when the system spans multiple data domains, retrieval strategies, workflows, or teams working independently. Modularization also pays off when swapping providers, testing in isolation, or scaling part of the pipeline. If the application only has one small, stable flow, excessive abstractions can make reading and operating it harder.
 
-Một bảng quyết định rút gọn:
+A concise decision table:
 
-| Nhu cầu quan sát được | Hướng thử nghiệm |
+| Observed need | Direction to test |
 |---|---|
-| Câu hỏi đơn giản, truy xuất đã đủ tốt | Giữ RAG cơ bản |
-| Thiếu kết quả chứa từ khóa chính xác | Thử hybrid search |
-| Câu hỏi dài hoặc có nhiều ý | Thử query decomposition |
-| Kết quả có liên quan nhưng xếp hạng kém | Thử reranker |
-| Cần truy xuất nhiều kho dữ liệu | Thêm router và hợp nhất kết quả |
-| Nhiều nhóm cần thay đổi các bước độc lập | Thiết kế module với hợp đồng rõ ràng |
-| Cần quyết định bước tiếp theo linh hoạt | Cân nhắc điều phối có nhánh hoặc agentic, kèm giới hạn rõ ràng |
+| Simple questions, retrieval already works well | Keep Naive RAG |
+| Missing results containing exact keywords | Try hybrid search |
+| Long or multi-part questions | Try query decomposition |
+| Relevant results but poorly ranked | Try a reranker |
+| Need to query multiple data stores | Add a router and result merging |
+| Multiple teams need to modify steps independently | Design modules with explicit contracts |
+| Need flexible next-step decisions | Consider branched or agentic orchestration with strict bounds |
 
-## 6. Áp dụng các cách tiếp cận trong Spring AI
+## 6. Applying These Approaches in Spring AI
 
-Spring AI cung cấp các abstraction giúp hiện thực hóa từng phần của pipeline:
+Spring AI provides abstractions to implement each part of the pipeline:
 
-| Abstraction hoặc thành phần | Vai trò |
+| Abstraction or component | Role |
 |---|---|
-| `Document` | Mang nội dung chunk và metadata |
-| `EmbeddingModel` | Tạo vector cho tài liệu hoặc truy vấn |
-| `VectorStore` | Lưu và tìm kiếm vector cùng metadata |
-| `SearchRequest` | Mô tả yêu cầu tìm kiếm như truy vấn, số kết quả và bộ lọc được hỗ trợ |
-| `ChatClient` | Gửi prompt tới chat model và nhận phản hồi |
-| Advisor | Đóng gói các bước bổ sung vào luồng tương tác với `ChatClient`, tùy advisor và cấu hình |
+| `Document` | Carries chunk content and metadata |
+| `EmbeddingModel` | Generates vectors for documents or queries |
+| `VectorStore` | Stores and searches vectors alongside metadata |
+| `SearchRequest` | Describes search parameters such as query, result count, and supported filters |
+| `ChatClient` | Sends prompts to a chat model and receives responses |
+| Advisor | Encapsulates extra steps around `ChatClient` interactions, depending on advisor and configuration |
 
-Với RAG cơ bản, một service có thể gọi `VectorStore`, lắp ghép context và dùng `ChatClient`. Với RAG nâng cao, service bổ sung query rewriting, hybrid retrieval, reranking hoặc kiểm tra citations theo kết quả đánh giá. Với RAG mô đun, mỗi trách nhiệm được đóng gói thành Spring bean riêng; một orchestrator gọi các bean theo pipeline hoặc nhánh điều kiện.
+For Naive RAG, a service can call `VectorStore`, assemble context, and use `ChatClient`. For Advanced RAG, the service adds query rewriting, hybrid retrieval, reranking, or citation verification driven by evaluation results. For Modular RAG, each responsibility is encapsulated as its own Spring bean; an orchestrator invokes beans along a fixed pipeline or conditional branches.
 
-Ví dụ, có thể tổ chức package theo trách nhiệm:
+For example, packages can be organized by responsibility:
 
 ```text
 rag/
@@ -301,57 +301,57 @@ rag/
     RagOrchestrator
 ```
 
-Đây là gợi ý tổ chức mã nguồn, không phải cấu trúc package bắt buộc của Spring AI. Advisor có thể giúp giảm mã điều phối cho các luồng phổ biến. Khi cần logic phân nhánh, nhiều nguồn, quyền truy cập phức tạp hoặc kiểm tra chuyên biệt, service điều phối tường minh thường giúp thể hiện quy tắc nghiệp vụ rõ hơn. Cần kiểm tra API và khả năng của adapter theo phiên bản Spring AI đang dùng.
+This is a suggested source-code layout, not a mandatory Spring AI package structure. Advisors can reduce boilerplate orchestration for common flows. When you need branching logic, multiple sources, complex access control, or specialized checks, an explicit orchestrating service often expresses business rules more clearly. Always verify APIs and adapter capabilities against your Spring AI version.
 
-## 7. Bảo mật và vận hành ở cả ba cách tiếp cận
+## 7. Security and Operations Across All Three Approaches
 
-Mức độ phức tạp của RAG không làm thay đổi các nguyên tắc bảo vệ dữ liệu:
+RAG complexity does not alter core data protection principles:
 
-- Xác thực người dùng và xác định quyền ở phía máy chủ; áp dụng filter trong truy vấn hoặc tại lớp truy xuất đáng tin cậy trước khi nội dung được đưa vào prompt.
-- Không dùng metadata do client tự khai báo làm căn cứ duy nhất để quyết định quyền đọc.
-- Xem nội dung tài liệu truy xuất là dữ liệu không đáng tin cậy. Prompt injection trong tài liệu không được phép điều khiển công cụ hoặc ghi đè chỉ dẫn hệ thống.
-- Giữ liên kết từ câu trả lời tới chunk và tài liệu nguồn; kiểm tra mã citations trước khi trả kết quả.
-- Khi tài liệu thay đổi hoặc bị thu hồi, cập nhật chỉ mục và vô hiệu hóa cache tương ứng.
-- Giới hạn nội dung nhạy cảm trong log, trace và dữ liệu đánh giá; đặt quyền xem và thời gian lưu phù hợp.
+- Authenticate users and resolve permissions server-side; enforce filters in the query or a trusted retrieval layer before content enters any prompt.
+- Never rely on client-supplied metadata alone to determine read permissions.
+- Treat retrieved document content as untrusted data. Prompt injection inside documents must never invoke tools or override system instructions.
+- Preserve traceability from the answer to chunks and source documents; verify citation tags before returning responses.
+- When documents change or are revoked, update the index and invalidate corresponding caches.
+- Limit sensitive content in logs, traces, and evaluation datasets; configure appropriate viewing permissions and retention periods.
 
-Với RAG nâng cao hoặc mô đun, số lần gọi retriever, LLM và công cụ có thể tăng. Cần đo độ trễ và chi phí theo từng bước, đặt timeout, giới hạn số vòng lặp, retry có kiểm soát và ngân sách token. Một workflow agentic cần giới hạn công cụ được phép gọi và kiểm tra quyền ở từng hành động, vì quyết định định tuyến không thể thay thế kiểm soát truy cập.
+With Advanced or Modular RAG, calls to retrievers, LLMs, and tools can multiply. Measure per-step latency and cost, and configure timeouts, loop limits, bounded retries, and token budgets. An agentic workflow must restrict permitted tools and verify permissions on every action, because routing decisions cannot substitute for access control.
 
-## 8. Đánh giá để biết độ phức tạp có tạo ra giá trị
+## 8. Evaluating Whether Complexity Delivers Value
 
-So sánh các kiến trúc bằng cùng một tập câu hỏi và dữ liệu. Mỗi câu hỏi nên có đáp án tham chiếu hoặc tiêu chí chấm, tài liệu/chunk được kỳ vọng và phạm vi quyền của người hỏi. Theo dõi tối thiểu:
+Compare architectures using the exact same question set and dataset. Each question should have a reference answer or scoring rubric, expected documents/chunks, and the requester's permission scope. Track at a minimum:
 
-- **Chất lượng truy xuất:** Recall@k, MRR hoặc nDCG; tỷ lệ không tìm thấy bằng chứng.
-- **Chất lượng câu trả lời:** độ liên quan, tính đúng sự thật, mức hỗ trợ từ nguồn và khả năng thừa nhận thiếu dữ liệu.
-- **Dẫn nguồn:** nguồn có tồn tại, mở được, đúng phiên bản và thực sự hỗ trợ nhận định hay không.
-- **Hiệu năng:** độ trễ từng bước và toàn yêu cầu, tỷ lệ timeout, lỗi, retry và mức sử dụng cache.
-- **Chi phí:** token embedding, token đầu vào/đầu ra, số lần gọi model, reranker, công cụ và chi phí lưu trữ.
-- **Bảo mật:** truy xuất chéo tenant, truy cập trái phép, dữ liệu nhạy cảm xuất hiện trong prompt/log và khả năng xóa dữ liệu đã thu hồi.
+- **Retrieval quality:** Recall@k, MRR, or nDCG; rate of no evidence found.
+- **Answer quality:** relevance, factual accuracy, source support, and willingness to acknowledge missing data.
+- **Citations:** whether sources exist, are accessible, match the right version, and actually support claims.
+- **Performance:** per-step and end-to-end latency, timeout rate, errors, retries, and cache hit rate.
+- **Cost:** embedding tokens, input/output tokens, model call count, rerankers, tools, and storage cost.
+- **Security:** cross-tenant retrieval, unauthorized access, sensitive data appearing in prompts/logs, and ability to delete revoked data.
 
-Khi thêm một kỹ thuật, so sánh kết quả trước và sau trên cùng bộ kiểm thử. Chẳng hạn, reranker có thể tăng nDCG nhưng làm độ trễ p95 tăng đáng kể; multi-query có thể tăng Recall@k nhưng cũng làm tăng chi phí embedding và tìm kiếm. Nhóm cần xác định ngưỡng chấp nhận cho sản phẩm thay vì chỉ tối ưu một chỉ số riêng lẻ.
+When adding a technique, compare before-and-after results on the same test suite. For example, a reranker may raise nDCG while noticeably increasing p95 latency; multi-query may boost Recall@k while increasing embedding and search costs. Teams must define acceptable product thresholds rather than optimizing a single metric in isolation.
 
-Không log toàn bộ tài liệu và prompt theo mặc định chỉ để tiện debug. Có thể dùng correlation ID, định danh tài liệu, số lượng chunk, thời gian xử lý, điểm số và trạng thái để quan sát pipeline; chỉ lưu nội dung khi có mục đích rõ ràng và chính sách cho phép.
+Do not log full documents and prompts by default merely for debugging convenience. Use correlation IDs, document identifiers, chunk counts, processing durations, scores, and statuses to observe the pipeline; store full content only when there is a clear purpose and policy approval.
 
-## 9. Những sai lầm khi lựa chọn kiến trúc
+## 9. Common Mistakes When Choosing an Architecture
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Cho rằng RAG nâng cao luôn tốt hơn | Tăng độ trễ và chi phí mà chất lượng không cải thiện | Thêm kỹ thuật theo lỗi đo được và giữ lại khi có lợi ích |
-| Đồng nhất RAG mô đun với microservices | Hệ thống phân tán phức tạp quá sớm | Bắt đầu bằng module trong cùng ứng dụng; tách service khi có lý do vận hành |
-| Module hóa mọi hàm nhỏ | Nhiều abstraction nhưng hợp đồng và trách nhiệm không rõ | Chia theo lý do thay đổi và ranh giới nghiệp vụ |
-| Để agent tự quyết định mọi bước | Khó dự đoán, khó giới hạn chi phí và quyền | Dùng router/pipeline xác định khi đủ; giới hạn vòng lặp và tool khi dùng agent |
-| Chỉ đánh giá câu trả lời cuối | Không biết lỗi đến từ dữ liệu, truy xuất hay sinh | Đo riêng từng giai đoạn và lưu bằng chứng kỳ vọng |
-| Chỉ dựa vào điểm tương đồng | Có thể lấy nhầm phiên bản hoặc nội dung ngoài quyền | Kết hợp kiểm tra metadata, quyền, hiệu lực và mức hỗ trợ của nguồn |
+| Assuming Advanced RAG is always better | Higher latency and cost with no quality gain | Add techniques targeting measured errors and keep only what proves beneficial |
+| Equating Modular RAG with microservices | Prematurely complex distributed system | Start as modules inside one app; split services only for clear operational reasons |
+| Modularizing every tiny function | Many abstractions with unclear contracts and ownership | Split along reasons to change and business boundaries |
+| Letting an agent decide every step freely | Unpredictable behavior, hard to bound cost and permissions | Use deterministic routers/pipelines when sufficient; cap loops and tools when using agents |
+| Evaluating only the final answer | Cannot tell whether errors stem from data, retrieval, or generation | Measure each stage separately and maintain expected evidence sets |
+| Relying solely on similarity scores | May pull wrong versions or out-of-scope content | Combine metadata checks, permissions, validity checks, and source support verification |
 
-## 10. Quy trình tiến hóa có kiểm soát
+## 10. A Controlled Evolution Process
 
-Một lộ trình thực tế thường bắt đầu từ RAG cơ bản, sau đó cải thiện theo số liệu:
+A practical roadmap usually starts with Naive RAG and improves incrementally based on metrics:
 
-1. Xây dựng pipeline đơn giản, kiểm soát vòng đời tài liệu, metadata và quyền truy cập.
-2. Tạo bộ câu hỏi đại diện, gán nhãn bằng chứng và đo chất lượng truy xuất cùng câu trả lời.
-3. Xác định lỗi nổi bật: thiếu từ khóa, thiếu ngữ cảnh, xếp hạng kém, dữ liệu cũ hay dẫn nguồn sai.
-4. Thử một kỹ thuật nâng cao phù hợp với lỗi đó; đo lại chất lượng, độ trễ và chi phí.
-5. Khi số lượng workflow hoặc nguồn dữ liệu tăng, tách trách nhiệm thành module và xác định hợp đồng giữa chúng.
-6. Chỉ thêm điều phối động hoặc agentic khi workflow thực sự cần lựa chọn linh hoạt và có thể giới hạn hành động.
-7. Theo dõi liên tục chất lượng, bảo mật, độ trễ và chi phí khi dữ liệu, mô hình hoặc chính sách thay đổi.
+1. Build a simple pipeline with strict control over document lifecycle, metadata, and access rights.
+2. Create a representative question set, label expected evidence, and measure both retrieval and answer quality.
+3. Identify prominent failure modes: missing keywords, missing context, poor ranking, stale data, or inaccurate citations.
+4. Test an advanced technique targeting that failure mode; re-measure quality, latency, and cost.
+5. As workflows or data sources grow, separate responsibilities into modules and define explicit contracts between them.
+6. Add dynamic or agentic orchestration only when workflows genuinely require flexible selection and actions can be strictly bounded.
+7. Continuously monitor quality, security, latency, and cost as data, models, or policies evolve.
 
-RAG cơ bản cung cấp nền tảng dễ hiểu và dễ kiểm soát. RAG nâng cao bổ sung kỹ thuật để cải thiện những điểm yếu cụ thể của truy vấn, truy xuất và sinh câu trả lời. RAG mô đun giúp tổ chức các khả năng đó thành thành phần có thể phối hợp và thay thế. Lựa chọn phù hợp là lựa chọn giải quyết được nhu cầu thực tế, có thể đo lường và vận hành ổn định trong giới hạn dữ liệu, độ trễ và ngân sách của ứng dụng Spring AI.
+Naive RAG provides a clear, controllable foundation. Advanced RAG adds targeted techniques to fix specific weaknesses in querying, retrieval, and generation. Modular RAG organizes those capabilities into composable, replaceable components. The right choice is the one that solves real user needs, remains measurable, and operates reliably within your Spring AI application's data, latency, and budget constraints.

@@ -1,26 +1,26 @@
-# Giảm banner hoặc log khởi động khi cần đầu ra máy đọc
+# Reducing Banners or Startup Logs When Machine-Readable Output Is Needed
 
-Khi chạy Spring Shell CLI bằng script hoặc tích hợp với một hệ thống khác, đầu ra của command đôi khi cần được máy đọc như JSON, CSV hoặc một dòng trạng thái. Banner ASCII, log khởi động và log debug có thể chen vào luồng dữ liệu, khiến parser không đọc được kết quả.
+When running a Spring Shell CLI from scripts or integrating with another system, command output sometimes needs to be machine-readable such as JSON, CSV, or a single status line. ASCII banners, startup logs, and debug logs can mix into the data stream, causing parsers to fail reading the result.
 
-Spring Boot cung cấp các cấu hình riêng để điều khiển banner và thông tin khởi động. Logging framework lại có cấu hình mức log và nơi ghi log riêng. Cần phân biệt các lớp này để giảm phần hiển thị không cần thiết mà vẫn giữ được thông tin lỗi khi ứng dụng gặp sự cố.
+Spring Boot provides dedicated properties to control the banner and startup information. The logging framework has its own configuration for log levels and destinations. These layers must be distinguished to minimize unnecessary display output while still retaining error details when the application encounters issues.
 
-## 1. Phân biệt banner, startup info và log ứng dụng
+## 1. Distinguishing Banners, Startup Info, and Application Logs
 
-Ba nguồn đầu ra thường xuất hiện khi ứng dụng khởi chạy:
+Three output sources commonly appear when the application starts:
 
-| Nguồn | Ví dụ | Cấu hình điều khiển |
+| Source | Example | Controlling Configuration |
 |---|---|---|
-| Spring Boot banner | Logo ASCII và phiên bản Spring Boot | **spring.main.banner-mode** |
-| Thông tin khởi động | Tên ứng dụng, Java version, PID, active profiles | **spring.main.log-startup-info** |
-| Log của framework và ứng dụng | **INFO**, **WARN**, **ERROR**, thông tin service | **logging.level.*** và cấu hình logging |
+| Spring Boot banner | ASCII logo and Spring Boot version | **spring.main.banner-mode** |
+| Startup information | Application name, Java version, PID, active profiles | **spring.main.log-startup-info** |
+| Framework and application logs | **INFO**, **WARN**, **ERROR**, service info | **logging.level.*** and logging configuration |
 
-**spring.main.banner-mode** chỉ điều khiển banner của Spring Boot. Nó không xóa output do command tự in, prompt của terminal UI, hoặc log từ các thư viện khác.
+**spring.main.banner-mode** only controls the Spring Boot banner. It does not remove output printed by commands themselves, terminal UI prompts, or logs from other libraries.
 
-Tương tự, **spring.main.log-startup-info=false** tắt phần startup information do **SpringApplication** ghi, bao gồm thông tin active profiles. Các logger khác vẫn có thể ghi log theo level đã cấu hình.
+Similarly, **spring.main.log-startup-info=false** disables the startup information logged by **SpringApplication**, including active profiles info. Other loggers can still write logs according to their configured levels.
 
-## 2. Tắt banner Spring Boot bằng application.yml
+## 2. Disabling the Spring Boot Banner via application.yml
 
-Để tắt banner khi chạy CLI, đặt **spring.main.banner-mode** thành **off**:
+To disable the banner when running the CLI, set **spring.main.banner-mode** to **off**:
 
 ~~~yaml
 spring:
@@ -28,29 +28,29 @@ spring:
     banner-mode: "off"
 ~~~
 
-Trong YAML, cần đặt **off** trong dấu nháy. Một số bộ phân tích YAML coi từ **off** không có dấu nháy là giá trị boolean **false**, trong khi Spring Boot mong đợi một giá trị thuộc **Banner.Mode**.
+In YAML, wrap **off** in quotes. Some YAML parsers interpret unquoted **off** as the boolean value **false**, whereas Spring Boot expects a value of **Banner.Mode**.
 
-Có thể dùng file **application.properties** thay thế:
+Alternatively, use an **application.properties** file:
 
 ~~~properties
 spring.main.banner-mode=off
 ~~~
 
-Spring Boot hỗ trợ ba chế độ:
+Spring Boot supports three modes:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| **console** | In banner ra **System.out** |
-| **log** | Gửi banner qua logging system đã cấu hình |
-| **off** | Không in banner |
+| **console** | Prints the banner to **System.out** |
+| **log** | Sends the banner through the configured logging system |
+| **off** | Does not print the banner |
 
-Khi command phải trả JSON hoặc CSV trên stdout, **off** thường là lựa chọn phù hợp. Chế độ **log** vẫn tạo output qua logger và có thể xuất hiện trên console.
+When commands must return JSON or CSV on stdout, **off** is usually the right choice. **log** mode still produces output through the logger and can appear on the console.
 
-Nếu dự án có file **banner.txt** trong classpath, **spring.main.banner-mode=off** vẫn tắt việc in banner. **spring.banner.location** chỉ thay đổi vị trí đọc banner; nó không phải cấu hình tắt banner.
+If the project has a **banner.txt** file on the classpath, **spring.main.banner-mode=off** still disables printing the banner. **spring.banner.location** only changes where the banner is loaded from; it does not disable the banner.
 
-## 3. Giảm thông tin khởi động
+## 3. Reducing Startup Information
 
-Để không ghi thông tin khởi động và active profiles, đặt:
+To omit startup information and active profiles logs, set:
 
 ~~~yaml
 spring:
@@ -58,17 +58,17 @@ spring:
     log-startup-info: false
 ~~~
 
-Hoặc:
+Or:
 
 ~~~properties
 spring.main.log-startup-info=false
 ~~~
 
-Thuộc tính này hữu ích khi script chỉ cần kết quả command. Nó không tắt toàn bộ logging và không thay thế cấu hình mức log.
+This property is useful when scripts need only the command result. It does not disable all logging and does not replace log level configuration.
 
-Nếu ứng dụng vẫn cần thông tin chẩn đoán, có thể giữ startup info trong môi trường phát triển hoặc môi trường vận hành, rồi tắt riêng cho profile chạy tự động.
+If the application still needs diagnostic details, you can keep startup info in development or operational environments and disable it specifically for an automated execution profile.
 
-Ví dụ tạo file riêng **application-machine.yml**:
+For example, create a separate **application-machine.yml** file:
 
 ~~~yaml
 spring:
@@ -77,11 +77,11 @@ spring:
     log-startup-info: false
 ~~~
 
-Khi profile **machine** được kích hoạt bằng **--spring.profiles.active=machine**, các thiết lập trong file này áp dụng cho lần chạy đó. Cách này giúp tách cấu hình dành cho script khỏi cấu hình interactive mặc định.
+When the **machine** profile is activated via **--spring.profiles.active=machine**, these settings apply for that run. This cleanly separates script-oriented configuration from the default interactive configuration.
 
-## 4. Đặt log level để giảm log console
+## 4. Setting Log Levels to Reduce Console Logging
 
-Spring Boot cho phép cấu hình level theo logger bằng tiền tố **logging.level**:
+Spring Boot lets you configure levels per logger using the **logging.level** prefix:
 
 ~~~yaml
 logging:
@@ -89,13 +89,13 @@ logging:
     root: ERROR
 ~~~
 
-Với cấu hình trên:
+With the configuration above:
 
-- Log **ERROR** tiếp tục được ghi.
-- Log **WARN**, **INFO**, **DEBUG** và **TRACE** bị loại khỏi root logger.
-- Logger có level riêng có thể có hành vi khác tùy cấu hình kế thừa.
+- **ERROR** logs continue to be recorded.
+- **WARN**, **INFO**, **DEBUG**, and **TRACE** logs are excluded from the root logger.
+- Loggers with explicit levels may behave differently depending on inheritance configuration.
 
-Có thể giảm log của framework nhưng vẫn giữ log nghiệp vụ ở mức cần thiết:
+You can reduce framework logs while keeping business logs at a needed level:
 
 ~~~yaml
 logging:
@@ -105,24 +105,24 @@ logging:
     com.example.admin: INFO
 ~~~
 
-Ví dụ này vẫn cho phép package ứng dụng ghi **INFO**, vì vậy không thích hợp nếu stdout phải chứa duy nhất JSON hoặc CSV. Hãy chọn level dựa trên nơi nhận log và yêu cầu chẩn đoán.
+This example still allows the application package to write **INFO** logs, so it is unsuitable if stdout must contain strictly JSON or CSV. Choose levels based on log destination and diagnostic requirements.
 
-Các level thường dùng:
+Commonly used levels:
 
-| Level | Mục đích |
+| Level | Purpose |
 |---|---|
-| **TRACE** | Chi tiết rất sâu, thường chỉ dùng khi điều tra |
-| **DEBUG** | Thông tin phục vụ phát triển và gỡ lỗi |
-| **INFO** | Sự kiện vận hành thông thường |
-| **WARN** | Tình huống bất thường cần chú ý |
-| **ERROR** | Lỗi khiến một thao tác hoặc thành phần thất bại |
-| **OFF** | Tắt logger |
+| **TRACE** | Very deep details, usually used only during investigation |
+| **DEBUG** | Information for development and debugging |
+| **INFO** | Normal operational events |
+| **WARN** | Unusual situations needing attention |
+| **ERROR** | Errors causing an operation or component to fail |
+| **OFF** | Disables the logger |
 
-Không nên đặt **root: OFF** chỉ để làm sạch output máy đọc nếu vẫn cần nhận lỗi. Cấu hình **ERROR** hoặc chuyển log sang stderr/file thường giữ được khả năng chẩn đoán tốt hơn.
+Avoid setting **root: OFF** just to clean machine-readable output if you still need to observe errors. Configuring **ERROR** or routing logs to stderr/files generally preserves better diagnostics.
 
-## 5. Kết hợp các cấu hình cho chế độ machine
+## 5. Combining Settings for Machine Mode
 
-Một cấu hình cơ bản cho command chạy tự động:
+A basic configuration for automated command execution:
 
 ~~~yaml
 spring:
@@ -135,7 +135,7 @@ logging:
     root: ERROR
 ~~~
 
-Trong **application.properties**:
+In **application.properties**:
 
 ~~~properties
 spring.main.banner-mode=off
@@ -143,11 +143,11 @@ spring.main.log-startup-info=false
 logging.level.root=ERROR
 ~~~
 
-Kết hợp này tắt banner, giảm startup info và chỉ giữ log lỗi theo cấu hình root. Các thông báo do command chủ động ghi ra stdout vẫn xuất hiện; hãy bảo đảm command chỉ in dữ liệu mà script mong đợi.
+This combination disables the banner, reduces startup info, and retains only error logs at the root configuration. Messages intentionally written to stdout by the command still appear; ensure the command prints only the data the script expects.
 
-## 6. Truyền cấu hình khi chạy JAR
+## 6. Passing Configuration When Running the JAR
 
-Có thể đặt các thuộc tính Spring Boot bằng system property của JVM:
+Spring Boot properties can be set via JVM system properties:
 
 ~~~bash
 java \
@@ -158,9 +158,9 @@ java \
   report export --format json
 ~~~
 
-Các tùy chọn **-D...** phải đứng trước **-jar**. Chúng được JVM đặt thành system properties trước khi Spring Boot tạo environment.
+**-D...** options must appear before **-jar**. The JVM sets them as system properties before Spring Boot builds the environment.
 
-Có thể dùng biến môi trường:
+Environment variables can also be used:
 
 ~~~bash
 SPRING_MAIN_BANNER_MODE=off \
@@ -169,7 +169,7 @@ LOGGING_LEVEL_ROOT=ERROR \
 java -jar target/admin-cli.jar report export --format json
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:SPRING_MAIN_BANNER_MODE = 'off'
@@ -178,11 +178,11 @@ $env:LOGGING_LEVEL_ROOT = 'ERROR'
 java -jar "target/admin-cli.jar" report export --format json
 ~~~
 
-Biến môi trường phù hợp với CI hoặc container vì có thể thay đổi theo môi trường triển khai mà không phải sửa JAR.
+Environment variables work well in CI or containers because they can vary per deployment environment without modifying the JAR.
 
-## 7. Cấu hình SpringApplication bằng Java
+## 7. Configuring SpringApplication in Java
 
-Nếu cần đặt chế độ này trực tiếp trong mã khởi động, tạo **SpringApplication** rồi cấu hình trước khi gọi **run**:
+If you need to set this mode directly in startup code, instantiate **SpringApplication** and configure it before calling **run**:
 
 ~~~java
 import org.springframework.boot.Banner;
@@ -203,15 +203,15 @@ public class AdminCliApplication {
 }
 ~~~
 
-**setBannerMode(Banner.Mode.OFF)** tắt banner. **setLogStartupInfo(false)** tắt thông tin khởi động do **SpringApplication** ghi. Log level vẫn cần cấu hình qua logging properties hoặc logging configuration.
+**setBannerMode(Banner.Mode.OFF)** disables the banner. **setLogStartupInfo(false)** disables startup information logged by **SpringApplication**. Log levels still need to be configured via logging properties or logging configuration.
 
-Nếu dùng **SpringApplication.run(...)** trực tiếp, không có instance để tùy chỉnh trước khi chạy. Khi cần cấu hình lập trình, hãy tạo instance như ví dụ trên hoặc dùng **SpringApplicationBuilder**.
+If you call **SpringApplication.run(...)** directly, there is no instance to customize before running. When programmatic configuration is needed, instantiate it as shown above or use **SpringApplicationBuilder**.
 
-## 8. Giữ stdout sạch cho JSON hoặc CSV
+## 8. Keeping stdout Clean for JSON or CSV
 
-Khi một chương trình khác đọc stdout, hãy xem stdout là luồng dữ liệu có hợp đồng. Không in banner, tiến độ, lời nhắc hoặc log vào giữa dữ liệu.
+When another program reads stdout, treat stdout as a data stream with a strict contract. Do not print banners, progress messages, prompts, or logs in the middle of data.
 
-Một lệnh có thể ghi kết quả và chuyển stderr sang file:
+A command invocation can capture output and redirect stderr to a file:
 
 ~~~bash
 java -jar target/admin-cli.jar report export --format json \
@@ -219,9 +219,9 @@ java -jar target/admin-cli.jar report export --format json \
   2> admin-cli.log
 ~~~
 
-Lệnh chuyển hướng này chỉ tách được log nếu logging framework thực sự ghi log vào stderr. Nếu appender console đang ghi log vào stdout, **2>** không thể chuyển những dòng đó sang file.
+This redirection separates logs only if the logging framework actually writes logs to stderr. If the console appender writes to stdout, **2>** cannot redirect those lines to the file.
 
-Một cấu hình Logback có thể hướng log console sang **System.err** bằng **logback-spring.xml**:
+A Logback configuration can route console logs to **System.err** via **logback-spring.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -239,11 +239,11 @@ Một cấu hình Logback có thể hướng log console sang **System.err** b�
 </configuration>
 ~~~
 
-Với cấu hình này, log **WARN** trở lên được ghi vào stderr; command có thể dùng stdout cho dữ liệu máy đọc. Nếu ứng dụng dùng Log4j2 hoặc JUL, hãy cấu hình appender/handler tương ứng thay vì sao chép XML Logback.
+With this configuration, **WARN** logs and above go to stderr; commands can use stdout for machine-readable data. If the application uses Log4j2 or JUL, configure the corresponding appender/handler rather than copying Logback XML.
 
-## 9. Ghi log vào file
+## 9. Writing Logs to a File
 
-Spring Boot hỗ trợ **logging.file.name** và **logging.file.path**:
+Spring Boot supports **logging.file.name** and **logging.file.path**:
 
 ~~~yaml
 logging:
@@ -251,44 +251,44 @@ logging:
     name: logs/admin-cli.log
 ~~~
 
-Thuộc tính **logging.file.name** thêm file output bên cạnh console output theo cấu hình mặc định. Chỉ đặt thuộc tính này không có nghĩa là log console đã bị tắt.
+The **logging.file.name** property adds file output alongside the default console output. Setting this property alone does not disable console logging.
 
-Nếu cần file-only logging, dùng cấu hình native của logging system. Với Logback, tạo **logback-spring.xml** và chỉ gắn file appender vào root logger; không thêm console appender. Có thể dùng rolling policy để giới hạn dung lượng và thời gian lưu log.
+If file-only logging is required, use the logging system's native configuration. With Logback, create **logback-spring.xml** and attach only a file appender to the root logger without adding a console appender. Rolling policies can be used to bound file size and retention duration.
 
-Chọn cách ghi log theo nhu cầu:
+Choose logging destinations by need:
 
-| Nơi ghi | Khi nên dùng |
+| Destination | When to Use |
 |---|---|
-| stderr | Cần giữ stdout sạch nhưng vẫn muốn thấy cảnh báo/lỗi trên terminal |
-| File | Chạy batch hoặc CI cần lưu log để kiểm tra sau |
-| Console stdout | Ứng dụng tương tác với người dùng và log không làm nhiễu dữ liệu |
-| Không ghi log | Chỉ dùng trong trường hợp có cơ chế chẩn đoán khác và đã chấp nhận mất log |
+| stderr | Need to keep stdout clean while still seeing warnings/errors on the terminal |
+| File | Batch runs or CI needing persisted logs for later inspection |
+| Console stdout | Interactive user applications where logs do not interfere with data |
+| No logging | Only when another diagnostic mechanism exists and log loss is acceptable |
 
-## 10. Không nhầm banner với output của command
+## 10. Do Not Confuse the Banner with Command Output
 
-**spring.main.banner-mode=off** chỉ ngăn Spring Boot in banner lúc khởi động. Nếu command tự ghi các nội dung sau, chúng vẫn xuất hiện:
+**spring.main.banner-mode=off** only prevents Spring Boot from printing the startup banner. If a command writes any of the following, they will still appear:
 
-- **System.out.println(...)** hoặc **System.err.println(...)** trong mã ứng dụng.
-- Thông báo tiến độ do service hoặc listener ghi ra.
-- Prompt và nội dung terminal UI trong chế độ interactive.
-- Kết quả định dạng mặc định của command hoặc result handler.
+- **System.out.println(...)** or **System.err.println(...)** in application code.
+- Progress messages written by services or listeners.
+- Prompts and terminal UI content in interactive mode.
+- Default formatted output from commands or result handlers.
 
-Khi xây dựng command có output máy đọc, nên tách phần tạo dữ liệu khỏi phần trình bày. Chỉ ghi JSON/CSV vào stdout; ghi tiến độ và thông tin chẩn đoán vào logger hoặc stderr.
+When building commands with machine-readable output, separate data generation from presentation. Write only JSON/CSV to stdout; send progress and diagnostic info to a logger or stderr.
 
-Không trộn nội dung chẩn đoán vào JSON, ví dụ:
+Do not mix diagnostic messages into JSON, for example:
 
 ~~~text
 Starting report export...
 {"status":"ok","count":12}
 ~~~
 
-Một parser JSON mong đợi một tài liệu JSON duy nhất sẽ thất bại khi dòng đầu tiên không phải JSON. Dòng tiến độ nên được ghi vào stderr hoặc file log.
+A JSON parser expecting a single JSON document will fail when the first line is not JSON. The progress line should be sent to stderr or a log file.
 
-## 11. Chạy non-interactive cho tác vụ tự động
+## 11. Running Non-Interactively for Automated Tasks
 
-Khi command được gọi từ cron, CI hoặc script, hãy chạy theo chế độ non-interactive và truyền đủ đối số cần thiết. Không để command chờ prompt nếu không có terminal tương tác.
+When a command is invoked from cron, CI, or scripts, run in non-interactive mode and supply all required arguments. Never let a command wait on a prompt when no interactive terminal is present.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -jar target/admin-cli.jar report export \
@@ -296,13 +296,13 @@ java -jar target/admin-cli.jar report export \
   --output "build/reports/daily report.json"
 ~~~
 
-Nếu command yêu cầu xác nhận, hãy cung cấp option rõ ràng như **--yes** hoặc **--force** theo thiết kế của command và kiểm tra quyền trước khi thực hiện thao tác nguy hiểm. Không dựa vào prompt ẩn trong script.
+If a command requires confirmation, provide an explicit option such as **--yes** or **--force** according to the command design and verify authorization before performing dangerous operations. Do not rely on hidden prompts in scripts.
 
-Trong Spring Shell 3.3.x trở lên, non-interactive runner được bật mặc định; interactive runner cần được bật rõ ràng khi muốn mở REPL. Dù runner nào được dùng, banner và logging vẫn do cấu hình Spring Boot và logging system điều khiển.
+In Spring Shell 3.3.x and later, the non-interactive runner is enabled by default; the interactive runner must be explicitly enabled when opening a REPL. Regardless of which runner is used, banners and logging remain controlled by Spring Boot and logging configuration.
 
-## 12. Kiểm tra output bằng redirect
+## 12. Verifying Output with Redirection
 
-Sau khi cấu hình, chạy command với stdout và stderr tách riêng:
+After configuring, run the command with stdout and stderr separated:
 
 ~~~bash
 java -jar target/admin-cli.jar report export --format json \
@@ -310,24 +310,24 @@ java -jar target/admin-cli.jar report export --format json \
   2> startup-and-error.log
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. **result.json** bắt đầu bằng ký tự JSON hợp lệ, không có banner hoặc log.
-2. Nội dung JSON parse được bằng công cụ như **jq**.
-3. **startup-and-error.log** chỉ chứa log hoặc thông báo chẩn đoán.
-4. Command trả mã thoát đúng cho trường hợp thành công và thất bại.
+1. **result.json** starts with a valid JSON character, with no banner or logs.
+2. The JSON content parses cleanly with a tool like **jq**.
+3. **startup-and-error.log** contains only logs or diagnostic messages.
+4. The command returns the expected exit codes for success and failure cases.
 
-Ví dụ kiểm tra JSON:
+Example JSON check:
 
 ~~~bash
 jq . result.json
 ~~~
 
-Nếu **jq** báo lỗi ngay đầu file, hãy xem những dòng đầu để xác định banner, log hoặc thông báo tiến độ nào còn đi vào stdout.
+If **jq** reports an error at the very beginning of the file, inspect the first few lines to see which banner, log, or progress message is still leaking into stdout.
 
-## 13. Kiểm thử cấu hình startup
+## 13. Testing Startup Configuration
 
-Có thể kiểm tra trực tiếp bằng cách khởi chạy JAR trong tiến trình con và thu riêng hai luồng:
+You can test directly by launching the JAR in a child process and capturing the two streams separately:
 
 ~~~java
 import java.nio.file.Path;
@@ -363,58 +363,58 @@ String stdout = java.nio.file.Files.readString(stdoutFile);
 String stderr = java.nio.file.Files.readString(stderrFile);
 ~~~
 
-Ví dụ này minh họa cách tách stream và giới hạn thời gian chờ. Trong test thực tế, hãy xác nhận stdout parse được thành JSON, stderr chứa lỗi cần thiết khi thất bại, và exit code phản ánh kết quả command.
+This example illustrates how to separate streams and enforce a timeout. In real tests, verify that stdout parses as JSON, stderr contains expected errors on failure, and the exit code reflects the command outcome.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Banner vẫn xuất hiện | Property không được nạp hoặc cấu hình bị ghi đè | Kiểm tra profile, biến môi trường và **spring.main.banner-mode** |
-| YAML báo sai kiểu banner mode | Viết **off** không có dấu nháy | Dùng **banner-mode: "off"** |
-| Tắt banner nhưng vẫn có log Starting... | Chỉ tắt banner | Đặt thêm **spring.main.log-startup-info=false** |
-| Vẫn thấy log INFO | Chưa cấu hình logger level | Đặt **logging.level.root** hoặc level theo package |
-| Không còn thấy lỗi khi chạy script | Đặt root level thành **OFF** hoặc tắt logging quá rộng | Giữ **ERROR** và chuyển log sang stderr/file |
-| Redirect **2>** nhưng log vẫn nằm trong file JSON | Console appender ghi vào stdout | Cấu hình appender sang **System.err** |
-| **logging.file.name** vẫn có log trên console | Thuộc tính này thêm file output, không tắt console | Dùng custom file-only logging config nếu cần |
-| JSON có thêm dòng tiến độ | Command hoặc service tự in thông báo | Chuyển tiến độ sang stderr/logger |
-| Log active profiles vẫn xuất hiện | Startup info chưa bị tắt hoặc logger khác ghi lại | Kiểm tra **spring.main.log-startup-info** và logger tương ứng |
-| Output thay đổi giữa các profile | Mỗi profile có logging config khác nhau | Kiểm tra cấu hình đã được nạp cho profile đang chạy |
-| Log debug tăng đột ngột | Truyền **--debug** hoặc **debug=true** | Bỏ debug flag trong lệnh chạy máy đọc |
+| Banner still appears | Property not loaded or configuration overridden | Check active profiles, environment variables, and **spring.main.banner-mode** |
+| YAML reports invalid banner mode type | Unquoted **off** | Use **banner-mode: "off"** |
+| Banner disabled but Starting... log still appears | Only banner was disabled | Also set **spring.main.log-startup-info=false** |
+| INFO logs still visible | Logger level not configured | Set **logging.level.root** or package-level logging |
+| Errors no longer visible when running scripts | Root level set to **OFF** or logging disabled too broadly | Keep **ERROR** and route logs to stderr/file |
+| Redirected **2>** but logs still end up in JSON file | Console appender writes to stdout | Configure appender target to **System.err** |
+| **logging.file.name** still prints logs to console | This property adds file output, does not silence console | Use a custom file-only logging config if needed |
+| JSON includes extra progress lines | Command or service prints messages itself | Move progress messages to stderr/logger |
+| Active profiles log still appears | Startup info not disabled or another logger logs it | Check **spring.main.log-startup-info** and corresponding loggers |
+| Output varies across profiles | Each profile has different logging config | Inspect loaded configuration for the active profile |
+| Debug logs suddenly surge | **--debug** or **debug=true** was passed | Remove debug flags in machine-readable invocations |
 
-## 15. Checklist cho đầu ra máy đọc
+## 15. Checklist for Machine-Readable Output
 
-Trước khi tích hợp CLI với script hoặc pipeline, kiểm tra:
+Before integrating a CLI with scripts or pipelines, verify:
 
-1. Banner Spring Boot được tắt bằng **spring.main.banner-mode: "off"** nếu không cần.
-2. Startup information được tắt khi không cần bằng **spring.main.log-startup-info=false**.
-3. Log level được cấu hình để vẫn giữ lỗi cần chẩn đoán.
-4. stdout chỉ chứa dữ liệu command theo hợp đồng.
-5. Log và thông báo tiến độ được ghi vào stderr hoặc file.
-6. Không nhầm **logging.file.name** với chế độ file-only.
-7. Command không yêu cầu prompt khi chạy non-interactive.
-8. Không bật **--debug** hoặc **--trace** trong pipeline thông thường.
-9. JSON/CSV được kiểm tra bằng parser thực tế.
-10. Exit code được kiểm tra riêng cho thành công và thất bại.
+1. Spring Boot banner is disabled with **spring.main.banner-mode: "off"** if not needed.
+2. Startup information is disabled when unnecessary with **spring.main.log-startup-info=false**.
+3. Log levels are configured so diagnostic errors are still captured.
+4. stdout contains strictly contract-compliant command data.
+5. Logs and progress messages are directed to stderr or a file.
+6. **logging.file.name** is not mistaken for file-only mode.
+7. Commands do not wait on prompts in non-interactive execution.
+8. **--debug** or **--trace** are not enabled in normal pipelines.
+9. JSON/CSV output is validated with a real parser.
+10. Exit codes are tested separately for success and failure.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Tạo command **report export --format json** trả về dữ liệu báo cáo ở dạng JSON:
+Create a **report export --format json** command that returns report data in JSON format:
 
-1. Cấu hình **spring.main.banner-mode** thành **"off"**.
-2. Cấu hình **spring.main.log-startup-info=false**.
-3. Đặt root log level thành **ERROR**.
-4. Chuyển log console sang stderr bằng **logback-spring.xml**.
-5. Chạy JAR và redirect stdout vào **report.json**, stderr vào **report.log**.
-6. Dùng **jq** hoặc một parser JSON để xác nhận file stdout là JSON hợp lệ.
-7. Tạo tình huống lỗi và xác nhận thông báo lỗi vẫn xuất hiện ở stderr.
-8. Xác nhận exit code khác **0** khi export thất bại.
-9. Chạy lại ở chế độ tương tác và so sánh prompt/output với chế độ non-interactive.
+1. Configure **spring.main.banner-mode** to **"off"**.
+2. Configure **spring.main.log-startup-info=false**.
+3. Set the root log level to **ERROR**.
+4. Route console logs to stderr using **logback-spring.xml**.
+5. Run the JAR and redirect stdout to **report.json**, stderr to **report.log**.
+6. Use **jq** or a JSON parser to confirm the stdout file is valid JSON.
+7. Trigger an error scenario and verify the error message still appears on stderr.
+8. Verify a non-**0** exit code when the export fails.
+9. Run again in interactive mode and compare prompt/output with non-interactive mode.
 
-Sau bài tập, hãy giải thích được vì sao tắt banner, tắt startup info và chuyển logger sang stderr là ba thao tác riêng biệt.
+After completing the exercise, be able to explain why disabling the banner, disabling startup info, and routing loggers to stderr are three separate operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 – SpringApplication và Banner](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html)
+- [Spring Boot 3.5 – SpringApplication and Banner](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html)
 - [Spring Boot 3.5 – Logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html)
 - [Spring Boot 3.5 – Logging How-to](https://docs.spring.io/spring-boot/3.5/how-to/logging.html)
 - [Spring Boot 3.5 API – SpringApplication](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/SpringApplication.html)

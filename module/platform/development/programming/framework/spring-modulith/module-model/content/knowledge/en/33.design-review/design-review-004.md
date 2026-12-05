@@ -1,29 +1,29 @@
-# Đối chiếu `allowedDependencies` với nhu cầu
+# Aligning `allowedDependencies` with Actual Needs
 
-`allowedDependencies` là cam kết kiến trúc về những module mà một application module được phép sử dụng. Một khai báo tốt phải phản ánh đúng dependency mà code thực sự cần, đồng thời chỉ mở đúng phần API mà consumer sử dụng.
+`allowedDependencies` is an architectural commitment stating which modules an application module is permitted to use. A good declaration accurately reflects the dependencies the code genuinely needs while exposing only the exact portion of the API the consumer uses.
 
-Trong design review, không nên chọn dependency chỉ để làm `ApplicationModules.verify()` hết lỗi. Cần lần từ import và type reference trong code đến module sở hữu type, xác định package đó là root API hay named interface, rồi mới quyết định rule. Khai báo quá rộng làm giảm giá trị của boundary; khai báo quá hẹp khiến module không thể sử dụng hợp đồng hợp lệ.
+During a design review, do not choose dependencies just to make `ApplicationModules.verify()` stop failing. Trace from imports and type references in code to the owning module, determine whether that package is a root API or a named interface, and only then decide the rule. Overly broad declarations diminish the value of boundaries; overly narrow declarations prevent a module from using valid contracts.
 
-Bài học này đưa ra cách review có hệ thống, cú pháp dependency, các lựa chọn wildcard, ví dụ trước/sau và tiêu chí chấp nhận một thay đổi `allowedDependencies`.
+This lesson provides a systematic review approach, dependency syntax, wildcard options, before/after examples, and acceptance criteria for an `allowedDependencies` change.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `allowedDependencies` kiểm soát quan hệ nào giữa các application module.
-- Phân biệt dependency thực tế trong code với dependency được phép theo metadata.
-- Ánh xạ type được import về đúng module identifier và API package sở hữu nó.
-- Chọn root API, named interface hoặc wildcard đúng theo nhu cầu consumer.
-- Nhận diện allowlist quá rộng, quá hẹp, sai module identifier hoặc sai tên interface.
-- Đánh giá dependency có hợp lý về hướng, quyền sở hữu và trách nhiệm nghiệp vụ không.
-- Dùng `ApplicationModules.verify()` làm bằng chứng cho review.
-- Viết checklist và quyết định review có thể kiểm chứng.
+- Explain what relationships between application modules `allowedDependencies` controls.
+- Distinguish actual code dependencies from permitted dependencies in metadata.
+- Map imported types back to the exact owning module identifier and API package.
+- Choose root API, named interface, or wildcard appropriately based on consumer needs.
+- Identify allowlists that are too broad, too narrow, have wrong module identifiers, or wrong interface names.
+- Evaluate whether a dependency makes sense in terms of direction, ownership, and business responsibility.
+- Use `ApplicationModules.verify()` as evidence for the review.
+- Write a verifiable review checklist and decision.
 
-## `allowedDependencies` kiểm soát điều gì?
+## What Does `allowedDependencies` Control?
 
-Mỗi application module có một base package. Root package của module là API mặc định; các package con là internal, trừ khi được công bố rõ ràng bằng `@NamedInterface` hoặc module được cấu hình mở.
+Each application module has a base package. The module's root package is the default API; subpackages are internal unless explicitly exposed with `@NamedInterface` or the module is configured as open.
 
-`allowedDependencies` nằm trên metadata của module consumer và liệt kê những module/API mà consumer được phép phụ thuộc. Ví dụ:
+`allowedDependencies` resides on the consumer module's metadata and lists the modules/APIs the consumer is allowed to depend on. For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -32,51 +32,51 @@ Mỗi application module có một base package. Root package của module là A
 package com.acme.shipping;
 ```
 
-Trong ví dụ này, module `shipping` được phép dùng root API của module `orders` và named interface `reservation` của module `inventory`.
+In this example, the `shipping` module is allowed to use the root API of `orders` and the `reservation` named interface of `inventory`.
 
-Hai câu hỏi phải được review riêng:
+Two questions must be reviewed separately:
 
-1. **Provider có công bố type đó không?** Root package hoặc named interface phải tạo ra API hợp lệ.
-2. **Consumer có được phép phụ thuộc vào API đó không?** `allowedDependencies` phải cho phép đúng module và interface.
+1. **Does the provider expose that type?** The root package or named interface must form a valid API.
+2. **Is the consumer allowed to depend on that API?** `allowedDependencies` must permit the exact module and interface.
 
-Một allowlist không thể biến package internal thành public API. Ngược lại, một named interface đã được công bố cũng không tự động có nghĩa mọi consumer đều được phép dùng nó khi consumer đã bật explicit dependency rules.
+An allowlist cannot turn an internal package into a public API. Conversely, an exposed named interface does not automatically mean every consumer is permitted to use it once the consumer enables explicit dependency rules.
 
-Nếu module không khai báo `allowedDependencies`, module không thiết lập allowlist tường minh; các dependency module được chấp nhận theo quy tắc API visibility mặc định của Spring Modulith. Khi đã khai báo danh sách, các dependency thực tế phải khớp với những entry được cho phép. Vì vậy, việc thêm annotation này là một quyết định siết chính sách dependency, không chỉ là ghi chú tài liệu.
+If a module does not declare `allowedDependencies`, the module does not set an explicit allowlist; module dependencies are accepted according to Spring Modulith's default API visibility rules. Once a list is declared, actual dependencies must match the allowed entries. Thus, adding this annotation is a decision to tighten dependency policy, not merely a documentation note.
 
-## Phân biệt dependency thực tế và dependency được phép
+## Distinguish Actual Dependencies from Permitted Dependencies
 
-Dependency thực tế được tạo ra khi type trong module này tham chiếu type thuộc module khác. Tham chiếu có thể xuất hiện trong:
+Actual dependencies are created when a type in one module references a type belonging to another module. References can appear in:
 
-- Import và kiểu tham số, kiểu trả về hoặc field.
-- Constructor injection và method signature của Spring bean.
-- Generic type, superclass hoặc interface được triển khai.
-- Event type mà module tiêu thụ hoặc phát hành.
-- Annotation hoặc cấu hình có tham chiếu đến type thuộc module khác.
+- Imports and parameter types, return types, or fields.
+- Constructor injection and Spring bean method signatures.
+- Generic types, superclasses, or implemented interfaces.
+- Event types consumed or published by the module.
+- Annotations or configurations referencing types belonging to another module.
 
-`allowedDependencies` là tập quyền mà nhóm muốn cấp. Nó không tự tạo dependency và cũng không loại bỏ dependency đang có trong bytecode. Verification so sánh mô hình dependency thực tế với ranh giới được khai báo.
+`allowedDependencies` is the set of permissions the team wants to grant. It does not create dependencies by itself, nor does it remove dependencies present in bytecode. Verification compares the actual dependency model against the declared boundaries.
 
-Ví dụ, `shipping` import `OrderLookup` từ root package `orders` và `ReservationService` từ named interface `inventory::reservation`. Khi đó, hai dependency thực tế là:
+For example, `shipping` imports `OrderLookup` from `orders`'s root package and `ReservationService` from the `inventory::reservation` named interface. The two actual dependencies are:
 
 ```text
 shipping -> orders
 shipping -> inventory :: reservation
 ```
 
-Nếu code không tham chiếu module `billing`, không nên thêm `billing` vào allowlist chỉ vì có thể sẽ cần trong tương lai. Khi nhu cầu xuất hiện, review và bổ sung dependency cùng thay đổi code cụ thể.
+If the code does not reference the `billing` module, do not add `billing` to the allowlist just because it might be needed in the future. When the need arises, review and add the dependency alongside the concrete code change.
 
-## Cú pháp các dạng dependency
+## Syntax of Dependency Expressions
 
-Giá trị của `allowedDependencies` dùng logical module identifier. Khi cần giới hạn vào named interface, dùng dấu phân cách `::` giữa module và tên interface.
+Values in `allowedDependencies` use logical module identifiers. When restricting to a named interface, use the `::` separator between the module and interface name.
 
-| Khai báo | Phạm vi được phép | Khi nên dùng |
+| Declaration | Permitted Scope | When to Use |
 |---|---|---|
-| `"orders"` | Root API của module `orders` | Consumer chỉ cần hợp đồng chính ở base package |
-| `"orders :: events"` | Named interface `events` của `orders` | Consumer chỉ lắng nghe hoặc tham chiếu event contract |
-| `"orders :: spi"` | Named interface `spi` của `orders` | Consumer triển khai hoặc sử dụng SPI đã công bố |
-| `"orders :: *"` | Tất cả named interface được khai báo của `orders`, không bao gồm root package | Consumer cần nhiều named interface nhưng không cần root API |
-| `"orders :: **"` | Root package và tất cả named interface được khai báo của `orders` | Consumer thực sự cần toàn bộ bề mặt API được công bố |
+| `"orders"` | Root API of the `orders` module | Consumer only needs main contracts in the base package |
+| `"orders :: events"` | Named interface `events` of `orders` | Consumer only listens to or references event contracts |
+| `"orders :: spi"` | Named interface `spi` of `orders` | Consumer implements or uses an exposed SPI |
+| `"orders :: *"` | All declared named interfaces of `orders`, excluding the root package | Consumer needs multiple named interfaces but not the root API |
+| `"orders :: **"` | Root package and all declared named interfaces of `orders` | Consumer genuinely needs the entire exposed API surface |
 
-Có thể khai báo nhiều dependency:
+Multiple dependencies can be declared:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -89,23 +89,23 @@ Có thể khai báo nhiều dependency:
 package com.acme.shipping;
 ```
 
-Khi dùng nhiều entry, mỗi entry nên tương ứng với một dependency trực tiếp có lý do rõ ràng. Không thêm wildcard để thay thế việc hiểu code đang dùng API nào.
+When using multiple entries, each entry should correspond to a direct dependency with a clear rationale. Do not add wildcards as a substitute for understanding which APIs the code actually uses.
 
-## Review module identifier và named interface name
+## Review Module Identifiers and Named Interface Names
 
-Dependency phải dùng logical identifier của module, không dùng display name, tên class hay tên package đoán từ folder.
+Dependencies must use the module's logical identifier, not its display name, class name, or a package name guessed from a folder.
 
-Ví dụ module khai báo:
+For example, a module declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "order-management",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 ```
 
-Consumer tham chiếu bằng `order-management`:
+A consumer references it by `order-management`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -114,44 +114,44 @@ Consumer tham chiếu bằng `order-management`:
 package com.acme.shipping;
 ```
 
-Không dùng `Quản lý đơn hàng` trong `allowedDependencies`. Display name có thể được dịch hoặc đổi để tài liệu dễ đọc; identifier là khóa logic để cấu hình dependency.
+Do not use `Order Management` in `allowedDependencies`. The display name may be translated or changed for documentation readability; the identifier is the logical key for configuring dependencies.
 
-Tương tự, named interface phải dùng đúng tên được khai báo:
+Similarly, a named interface must use the exact declared name:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.orders.events;
 ```
 
-Dependency hợp lệ là `order-management :: events`. Các giá trị `orders :: event`, `order-management :: Events` hoặc `Quản lý đơn hàng :: events` không trỏ đến đúng cặp identifier/interface đã khai báo.
+The valid dependency is `order-management :: events`. Values like `orders :: event`, `order-management :: Events`, or `Order Management :: events` do not point to the declared identifier/interface pair.
 
-## Quy trình review: từ code đến allowlist
+## Review Process: From Code to Allowlist
 
-Với mỗi dependency mới hoặc hiện hữu, reviewer nên đi theo một chuỗi kiểm tra có thể truy vết:
+For each new or existing dependency, reviewers should follow a traceable verification chain:
 
-1. Xác định module consumer sở hữu code đang tham chiếu type.
-2. Ghi lại fully qualified name của type được tham chiếu.
-3. Xác định base package và logical identifier của module sở hữu type.
-4. Xác định type nằm trong root package, named interface hay package internal.
-5. Giải thích vì sao consumer cần type đó để hoàn thành trách nhiệm nghiệp vụ.
-6. Chọn entry hẹp nhất trong `allowedDependencies` đáp ứng nhu cầu.
-7. Kiểm tra hướng dependency có phù hợp với quyền sở hữu nghiệp vụ không.
-8. Chạy module verification và đọc mọi vi phạm còn lại.
-9. Review lại allowlist sau khi code thay đổi để loại entry không còn cần.
+1. Identify the consumer module that owns the code referencing the type.
+2. Record the fully qualified name of the referenced type.
+3. Identify the base package and logical identifier of the module owning that type.
+4. Determine whether the type is in the root package, a named interface, or an internal package.
+5. Explain why the consumer needs that type to fulfill its business responsibility.
+6. Choose the narrowest `allowedDependencies` entry that meets the need.
+7. Check whether the dependency direction aligns with business ownership.
+8. Run module verification and inspect any remaining violations.
+9. Re-review the allowlist after code changes to remove entries no longer needed.
 
-Một bảng dependency inventory giúp reviewer tránh bỏ sót:
+A dependency inventory table helps reviewers avoid oversights:
 
-| Consumer | Type được dùng | Module sở hữu | API package | Entry dự kiến | Lý do |
+| Consumer | Type Used | Owning Module | API Package | Expected Entry | Reason |
 |---|---|---|---|---|---|
-| `shipping` | `OrderLookup` | `orders` | Root package | `orders` | Tra cứu đơn hàng |
-| `shipping` | `ReservationService` | `inventory` | `reservation` | `inventory :: reservation` | Yêu cầu giữ hàng |
-| `notifications` | `OrderCompleted` | `orders` | `events` | `orders :: events` | Gửi thông báo sau khi đơn hoàn tất |
+| `shipping` | `OrderLookup` | `orders` | Root package | `orders` | Look up orders |
+| `shipping` | `ReservationService` | `inventory` | `reservation` | `inventory :: reservation` | Request stock reservation |
+| `notifications` | `OrderCompleted` | `orders` | `events` | `orders :: events` | Send notification after order completion |
 
-Không phải mọi dependency trong inventory đều phải được cho phép. Nếu type đang được dùng nằm trong package internal, hãy xem lại API boundary trước khi thêm entry.
+Not every dependency in the inventory should be permitted. If the type being used resides in an internal package, revisit the API boundary before adding an entry.
 
-## Ví dụ design review: dependency vừa đủ
+## Design Review Example: Just-Enough Dependencies
 
-Giả sử ứng dụng có các module:
+Suppose the application has these modules:
 
 ```text
 com.acme
@@ -174,23 +174,23 @@ com.acme
         └── ShippingService.java
 ```
 
-Module `shipping` cần tra cứu đơn hàng và yêu cầu giữ hàng. Nó không cần repository, entity hoặc implementation persistence của hai module kia.
+The `shipping` module needs to look up orders and request stock reservations. It does not need repositories, entities, or persistence implementations of the other two modules.
 
-Metadata của `orders.events`:
+Metadata for `orders.events`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.orders.events;
 ```
 
-Metadata của `inventory.reservation`:
+Metadata for `inventory.reservation`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservation")
 package com.acme.inventory.reservation;
 ```
 
-Metadata của `shipping`:
+Metadata for `shipping`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -202,19 +202,19 @@ Metadata của `shipping`:
 package com.acme.shipping;
 ```
 
-Review này hợp lý nếu code `shipping` chỉ import `OrderLookup` từ root API và `ReservationService` từ named interface `reservation`. `shipping` không được phép dùng `orders.events` theo allowlist trên; nếu sau này cần event type, nhóm phải bổ sung entry `orders :: events` cùng lý do.
+This review is sound if `shipping` code only imports `OrderLookup` from the root API and `ReservationService` from the `reservation` named interface. `shipping` is not permitted to use `orders.events` under the allowlist above; if it needs the event type later, the team must add the `orders :: events` entry with justification.
 
-## Nhận diện allowlist quá rộng
+## Identify Overly Broad Allowlists
 
-Allowlist quá rộng cho phép consumer phụ thuộc vào nhiều API hơn nhu cầu thực tế. Một số dấu hiệu:
+An overly broad allowlist lets a consumer depend on more APIs than it actually needs. Some signs include:
 
-- Dùng `orders :: **` trong khi code chỉ import một interface ở root package.
-- Dùng `inventory :: *` dù consumer chỉ cần `inventory :: reservation`.
-- Liệt kê module không có type reference nào trong code.
-- Cho phép một module chỉ vì dependency có thể cần trong tương lai.
-- Cho phép nhiều named interface nhưng không có owner hoặc consumer chịu trách nhiệm giải thích.
+- Using `orders :: **` when the code only imports a single interface in the root package.
+- Using `inventory :: *` even though the consumer only needs `inventory :: reservation`.
+- Listing a module with zero type references in the code.
+- Allowing a module just because a dependency might be needed in the future.
+- Allowing multiple named interfaces without an owner or consumer able to explain why.
 
-Ví dụ:
+For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -228,7 +228,7 @@ Ví dụ:
 package com.acme.shipping;
 ```
 
-Nếu `shipping` chỉ cần `OrderLookup` và `ReservationService`, khai báo trên cấp quyền quá mức. Có thể thu hẹp thành:
+If `shipping` only needs `OrderLookup` and `ReservationService`, the declaration above grants excessive permission. It can be narrowed to:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -240,26 +240,26 @@ Nếu `shipping` chỉ cần `OrderLookup` và `ReservationService`, khai báo t
 package com.acme.shipping;
 ```
 
-Thu hẹp allowlist giúp thay đổi API trong module provider ít có khả năng vô tình ảnh hưởng consumer. Nó cũng làm code review thấy rõ hợp đồng mà module thực sự dựa vào.
+Narrowing the allowlist makes API changes in the provider module less likely to accidentally break consumers. It also makes code reviews clearly show the contracts a module actually relies on.
 
-## Nhận diện allowlist quá hẹp hoặc thiếu
+## Identify Overly Narrow or Missing Allowlists
 
-Allowlist quá hẹp thường xuất hiện khi:
+Overly narrow allowlists often happen when:
 
-- Consumer import một named interface nhưng chỉ khai báo tên module không đúng.
-- Tên module trong entry không khớp `id`.
-- Tên named interface sai chính tả hoặc sai chữ hoa/thường.
-- Consumer cần cả root API và named interface nhưng chỉ cho phép một trong hai.
-- Code mới thêm dependency nhưng metadata chưa được cập nhật.
+- The consumer imports a named interface but declares only the module name incorrectly.
+- The module name in the entry does not match `id`.
+- The named interface name is misspelled or has wrong casing.
+- The consumer needs both the root API and a named interface but allows only one of them.
+- New code adds a dependency without updating metadata.
 
-Ví dụ consumer dùng cả `OrderLookup` ở root và `OrderCompleted` ở `orders::events`, nhưng chỉ khai báo:
+For example, a consumer uses both `OrderLookup` at the root and `OrderCompleted` in `orders::events`, but only declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(allowedDependencies = "orders :: events")
 package com.acme.notifications;
 ```
 
-Nếu consumer thực sự cần cả root API, hãy khai báo cả hai:
+If the consumer truly needs the root API as well, declare both:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -268,55 +268,55 @@ Nếu consumer thực sự cần cả root API, hãy khai báo cả hai:
 package com.acme.notifications;
 ```
 
-Không dùng `orders :: **` chỉ để tránh phải liệt kê hai entry nếu nhóm muốn giữ dependency rõ ràng và có thể review từng API.
+Do not use `orders :: **` just to avoid listing two entries if the team wants to keep dependencies explicit and reviewable per API.
 
-## `allowedDependencies` không công bố package internal
+## `allowedDependencies` Does Not Expose Internal Packages
 
-Đây là một lỗi thiết kế dễ gặp: consumer import type từ package internal, verification báo lỗi, rồi reviewer thêm module đó vào `allowedDependencies` với hy vọng cho phép truy cập.
+This is a common design mistake: a consumer imports a type from an internal package, verification fails, and the reviewer adds that module to `allowedDependencies` hoping to allow access.
 
-Ví dụ:
+For example:
 
 ```java
 import com.acme.orders.internal.JpaOrderRepository;
 ```
 
-Thêm `orders` hoặc `orders :: **` không phải cách sửa đúng cho một package internal. Wildcard `**` bao gồm root API và các named interface được công bố; nó không biến mọi package internal thành named interface.
+Adding `orders` or `orders :: **` is not the right fix for an internal package. The `**` wildcard covers the root API and exposed named interfaces; it does not turn every internal package into a named interface.
 
-Hãy chọn một trong các hướng:
+Choose one of these approaches instead:
 
-- Đưa interface nghiệp vụ và DTO cần thiết ra root package.
-- Đánh dấu package API bổ sung bằng `@NamedInterface`.
-- Chuyển trách nhiệm về module sở hữu dữ liệu hoặc logic.
-- Dùng application event nếu consumer chỉ cần phản ứng với một sự kiện đã xảy ra.
+- Move the required business interface and DTO to the root package.
+- Annotate an additional API package with `@NamedInterface`.
+- Move the responsibility to the module that owns the data or logic.
+- Use an application event if the consumer only needs to react to a fact that occurred.
 
-Không công bố repository, JPA entity hoặc implementation chỉ để vượt qua verification. Điều đó làm ranh giới mất ý nghĩa và khóa consumer vào chi tiết triển khai.
+Do not expose repositories, JPA entities, or implementations just to pass verification. That strips boundaries of meaning and locks consumers into implementation details.
 
-## Kiểm tra hướng dependency và quyền sở hữu
+## Check Dependency Direction and Ownership
 
-Một entry có thể hợp lệ về cú pháp nhưng không hợp lý về kiến trúc. Reviewer cần hỏi:
+An entry may be syntactically valid yet architecturally unsound. Reviewers should ask:
 
-- Module consumer có thực sự sở hữu use case đang gọi không?
-- Module provider có đang cung cấp capability qua API ổn định không?
-- Có dependency ngược khiến provider phải biết consumer không?
-- Hai module có đang chia sẻ entity hoặc repository thay vì trao đổi qua hợp đồng?
-- Dependency có tạo chu trình trong module graph không?
-- Một application event có phù hợp hơn lời gọi service trực tiếp không?
+- Does the consumer module truly own the use case making the call?
+- Is the provider module offering the capability through a stable API?
+- Is there a reverse dependency forcing the provider to know about the consumer?
+- Are two modules sharing entities or repositories instead of communicating through contracts?
+- Does the dependency create a cycle in the module graph?
+- Would an application event be more appropriate than a direct service call?
 
-Ví dụ, nếu `orders` import `shipping.ShippingService` chỉ để tính phí giao hàng, có thể trách nhiệm đang bị đảo. `orders` có thể định nghĩa một SPI để provider triển khai, hoặc gọi một capability công khai phù hợp theo hướng dependency đã thống nhất. Không nên giải quyết bằng cách thêm `orders` vào allowlist của `shipping` nếu dependency code thực tế đi theo chiều ngược lại.
+For example, if `orders` imports `shipping.ShippingService` solely to calculate shipping fees, responsibilities may be inverted. `orders` could define an SPI for a provider to implement, or invoke an appropriate public capability aligned with the agreed dependency direction. Do not resolve this by adding `orders` to `shipping`'s allowlist if the actual code dependency runs in the opposite direction.
 
-`allowedDependencies` không sửa chu trình. Nếu `orders` phụ thuộc `shipping` và `shipping` cũng phụ thuộc `orders`, cần xem lại ownership, tách hợp đồng hoặc dùng event để loại bỏ một cạnh. Sau đó chạy verification để xác nhận graph không còn cycle.
+`allowedDependencies` does not fix cycles. If `orders` depends on `shipping` and `shipping` also depends on `orders`, review ownership, split contracts, or use events to eliminate one edge. Then run verification to confirm the graph is cycle-free.
 
-## Phân biệt dependency trực tiếp và dependency bắc cầu
+## Distinguish Direct Dependencies from Transitive Dependencies
 
-Allowlist của một module nên phản ánh các module mà code của nó trực tiếp tham chiếu. Nếu `shipping` dùng API của `orders`, và `orders` tự dùng `customers`, điều đó không tự động có nghĩa `shipping` cần thêm `customers` vào allowlist.
+A module's allowlist should reflect the modules its own code directly references. If `shipping` uses `orders`'s API, and `orders` internally uses `customers`, that does not automatically mean `shipping` needs `customers` in its allowlist.
 
-Chỉ thêm `customers` nếu code trong `shipping` thực sự tham chiếu type thuộc module đó. Tránh mở rộng dependency theo suy luận rằng module A phụ thuộc B, B phụ thuộc C nên A cũng cần quyền dùng C.
+Add `customers` only if code inside `shipping` actually references types belonging to that module. Avoid expanding dependencies based on the reasoning that module A depends on B, B depends on C, so A must also need permission to use C.
 
-Nếu một public API làm lộ type của module khác trong chữ ký, consumer có thể tạo dependency trực tiếp vào type đó. Đây là lý do cần review cả generic type, return type, superclass và annotation, không chỉ các câu `import` hiển thị ở đầu file.
+If a public API leaks another module's type in its signature, consumers can form a direct dependency on that type. This is why you must review generic types, return types, superclasses, and annotations—not just the `import` statements visible at the top of the file.
 
-## Đưa quyết định vào `ApplicationModules.verify()`
+## Enforce Decisions with `ApplicationModules.verify()`
 
-Một test kiến trúc giúp kiểm tra dependency thực tế so với module metadata:
+An architecture test checks actual dependencies against module metadata:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -331,7 +331,7 @@ class ModularityTests {
 }
 ```
 
-Nếu cần đọc thông báo chi tiết trước khi test thất bại:
+If you need to inspect detailed messages before the test fails:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -341,53 +341,53 @@ violations.getMessages().forEach(System.err::println);
 violations.throwIfPresent();
 ```
 
-Verification giúp phát hiện dependency không được phép, truy cập package internal và dependency cycle. Nó không đánh giá được lý do nghiệp vụ của một entry allowlist. Reviewer vẫn phải xác nhận dependency có cần thiết và đúng hướng không.
+Verification detects unpermitted dependencies, internal package accesses, and dependency cycles. It cannot evaluate the business rationale behind an allowlist entry. Reviewers must still confirm that the dependency is necessary and points in the right direction.
 
-Khi model test pass, hãy đọc lại allowlist để phát hiện quyền thừa. Một test pass chỉ chứng minh các dependency hiện tại không vi phạm rule; nó không chứng minh rule được khai báo hẹp nhất hoặc thiết kế module đã tối ưu.
+Even when the model test passes, re-read the allowlist to spot redundant permissions. A passing test only proves current dependencies do not violate rules; it does not prove the rules are as narrow as possible or that the module design is optimal.
 
-## Review theo từng thay đổi pull request
+## Review Per Pull Request Change
 
-Khi pull request thêm hoặc sửa `allowedDependencies`, reviewer nên yêu cầu bằng chứng:
+When a pull request adds or modifies `allowedDependencies`, reviewers should ask for evidence:
 
-| Nội dung review | Bằng chứng mong đợi |
+| Review Item | Expected Evidence |
 |---|---|
-| Module consumer | Package root và logical identifier chính xác |
-| Type được sử dụng | Import, signature hoặc event contract cụ thể |
-| Module provider | Base package và owner của type |
-| API surface | Root package hoặc tên named interface chính xác |
-| Lý do dependency | Use case mà consumer cần hoàn thành |
-| Độ rộng rule | Entry hẹp nhất đáp ứng nhu cầu; giải thích nếu dùng wildcard |
-| Hướng dependency | Không tạo cạnh ngược hoặc chu trình không mong muốn |
-| Verification | Kết quả `ApplicationModules.verify()` |
-| Tính cần thiết | Entry không còn dùng được loại bỏ hoặc có kế hoạch xóa |
+| Consumer module | Exact root package and logical identifier |
+| Types used | Concrete imports, signatures, or event contracts |
+| Provider module | Base package and owner of the type |
+| API surface | Exact root package or named interface name |
+| Dependency rationale | Use case the consumer needs to fulfill |
+| Rule breadth | Narrowest entry meeting the need; justification if wildcard is used |
+| Dependency direction | Does not introduce undesired reverse edges or cycles |
+| Verification | Output of `ApplicationModules.verify()` |
+| Necessity | Unused entries removed or scheduled for removal |
 
-Nếu một entry mới chỉ được giải thích bằng câu “để test pass”, yêu cầu bổ sung lý do kiến trúc trước khi chấp nhận.
+If a new entry is justified only with "to make the test pass," require architectural justification before approving.
 
-## Checklist design review
+## Design Review Checklist
 
-- [ ] Mỗi entry tương ứng với dependency trực tiếp mà code thực sự cần.
-- [ ] Module identifier lấy từ `id` hoặc tên module được phát hiện, không lấy từ display name.
-- [ ] Tên named interface khớp chính xác với `@NamedInterface`.
-- [ ] Type consumer dùng nằm trong root API hoặc named interface được công bố.
-- [ ] Không dùng `allowedDependencies` để mở package internal.
-- [ ] Không dùng `*` hoặc `**` khi chỉ cần một API hẹp hơn.
-- [ ] Không thêm dependency bắc cầu nếu consumer không trực tiếp tham chiếu module đó.
-- [ ] Không tạo dependency ngược hoặc chu trình giữa các module.
-- [ ] Mỗi dependency có lý do nghiệp vụ và owner có thể giải thích.
-- [ ] Entry không còn cần đã được loại bỏ.
-- [ ] `ApplicationModules.verify()` chạy thành công trong CI.
-- [ ] Các thay đổi API và dependency được phản ánh trong tài liệu module.
+- [ ] Every entry corresponds to a direct dependency that the code genuinely needs.
+- [ ] Module identifiers come from `id` or detected module names, not from display names.
+- [ ] Named interface names match `@NamedInterface` exactly.
+- [ ] Types used by the consumer reside in the root API or an exposed named interface.
+- [ ] `allowedDependencies` is not used to open internal packages.
+- [ ] `*` or `**` is not used when a narrower API suffices.
+- [ ] Transitive dependencies are not added if the consumer does not directly reference that module.
+- [ ] No reverse dependencies or cycles are created between modules.
+- [ ] Every dependency has a business rationale and an explainable owner.
+- [ ] Unused entries have been removed.
+- [ ] `ApplicationModules.verify()` passes in CI.
+- [ ] API and dependency changes are reflected in module documentation.
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Ứng dụng có ba module `orders`, `inventory` và `shipping`.
+An application has three modules: `orders`, `inventory`, and `shipping`.
 
-- `shipping` import `OrderLookup` từ root package `orders`.
-- `shipping` import `ReservationService` từ named interface `inventory::reservation`.
-- `shipping` không dùng event của `orders`.
-- `shipping` không import bất kỳ type nào từ `billing`.
+- `shipping` imports `OrderLookup` from `orders`'s root package.
+- `shipping` imports `ReservationService` from the `inventory::reservation` named interface.
+- `shipping` does not use `orders`'s events.
+- `shipping` does not import any types from `billing`.
 
-Metadata hiện tại của `shipping`:
+Current metadata of `shipping`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -400,16 +400,16 @@ Metadata hiện tại của `shipping`:
 package com.acme.shipping;
 ```
 
-Hãy thực hiện design review:
+Perform a design review:
 
-1. Entry nào đang cấp quyền rộng hơn nhu cầu?
-2. Vì sao `orders :: **` rộng hơn cần thiết?
-3. Vì sao `inventory :: *` chưa thể hiện đúng hợp đồng consumer đang dùng?
-4. Vì sao `billing` nên được loại bỏ?
-5. Allowlist tối thiểu nào phản ánh đúng dependency thực tế?
-6. Cần kiểm tra điều gì nếu verification vẫn báo `ReservationService` là internal?
+1. Which entries grant broader permission than needed?
+2. Why is `orders :: **` broader than necessary?
+3. Why does `inventory :: *` fail to reflect the exact contract the consumer uses?
+4. Why should `billing` be removed?
+5. What minimal allowlist accurately reflects actual dependencies?
+6. What should you check if verification still reports `ReservationService` as internal?
 
-Một kết quả phù hợp là:
+An appropriate outcome is:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -421,13 +421,13 @@ Một kết quả phù hợp là:
 package com.acme.shipping;
 ```
 
-Nếu verification vẫn báo `ReservationService` là internal, hãy kiểm tra package `com.acme.inventory.reservation` đã được đánh dấu `@NamedInterface("reservation")` chưa. Allowlist chỉ cho phép một API đã được công bố; nó không tự công bố package.
+If verification still reports `ReservationService` as internal, check whether the `com.acme.inventory.reservation` package is annotated with `@NamedInterface("reservation")`. An allowlist only permits an already exposed API; it does not expose a package on its own.
 
-## Kết luận
+## Conclusion
 
-Một `allowedDependencies` tốt phản ánh đúng dependency trực tiếp và cấp quyền hẹp nhất đủ cho consumer. Review phải lần từ type thực tế đến module identifier, root API hoặc named interface, sau đó kiểm tra hướng dependency và lý do nghiệp vụ. Tránh wildcard và dependency dự phòng nếu không có nhu cầu rõ ràng; không dùng allowlist để mở package internal hoặc che dependency cycle. `ApplicationModules.verify()` cung cấp bằng chứng kỹ thuật, còn reviewer chịu trách nhiệm đánh giá tính cần thiết và chất lượng của từng cạnh trong module graph.
+A good `allowedDependencies` declaration accurately reflects direct dependencies and grants the narrowest permission sufficient for the consumer. Reviews must trace from actual types to module identifiers, root APIs, or named interfaces, then inspect dependency direction and business rationale. Avoid wildcards and speculative dependencies without a clear need; do not use allowlists to open internal packages or mask dependency cycles. `ApplicationModules.verify()` provides technical evidence, while reviewers remain responsible for assessing the necessity and quality of every edge in the module graph.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

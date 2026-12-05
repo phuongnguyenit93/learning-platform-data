@@ -1,125 +1,125 @@
-# URI bolt/neo4j, cổng kết nối và thông tin xác thực
+# bolt/neo4j URIs, Connection Ports, and Authentication Credentials
 
-Để Spring Data Neo4j làm việc với cơ sở dữ liệu, ứng dụng Java phải biết máy chủ Neo4j nằm ở đâu, dùng giao thức nào, kết nối qua cổng nào và xác thực bằng tài khoản nào. Những thông tin này được gom trong connection URI và cấu hình xác thực của Neo4j Java Driver. Spring Boot đưa chúng vào cấu hình `spring.neo4j`, sau đó Spring Data Neo4j sử dụng driver để thực hiện truy vấn Cypher và ánh xạ dữ liệu.
+For Spring Data Neo4j to work with the database, the Java application must know where the Neo4j server is located, which protocol to use, which port to connect through, and which account to authenticate with. These details are grouped into the connection URI and authentication configuration of Neo4j Java Driver. Spring Boot exposes them under the `spring.neo4j` configuration properties, and Spring Data Neo4j then uses the driver to execute Cypher queries and map data.
 
-Trong bài này, ta sẽ phân biệt kết nối Bolt với giao diện HTTP của Neo4j, hiểu các scheme `bolt://` và `neo4j://`, chọn cổng đúng, cấu hình TLS và thông tin xác thực, rồi kiểm tra kết nối từ ứng dụng Spring Boot.
+In this lesson, you will distinguish Bolt connections from Neo4j's HTTP interface, understand the `bolt://` and `neo4j://` schemes, choose the right port, configure TLS and authentication credentials, and verify connectivity from a Spring Boot application.
 
-## 1. Một kết nối Neo4j gồm những thành phần nào?
+## 1. What Makes Up a Neo4j Connection?
 
-Một connection URI thông thường có dạng:
+A typical connection URI has the form:
 
 ```text
 <scheme>://<host>[:<port>]
 ```
 
-Trong đó:
+Where:
 
-- `scheme` chọn giao thức, cơ chế định tuyến và cách mã hóa kết nối.
-- `host` là tên DNS hoặc địa chỉ IP mà tiến trình ứng dụng có thể truy cập.
-- `port` là cổng dịch vụ. Nếu bỏ qua, driver dùng cổng mặc định của scheme.
+- `scheme` selects the protocol, routing mechanism, and connection encryption mode.
+- `host` is a DNS name or IP address reachable from the application process.
+- `port` is the service port. If omitted, the driver uses the default port for the scheme.
 
-Ví dụ kết nối tới Neo4j đang chạy trên cùng máy với ứng dụng:
+Example of connecting to Neo4j running on the same machine as the application:
 
 ```text
 bolt://localhost:7687
 ```
 
-Ở đây, `bolt` là scheme, `localhost` là máy chủ và `7687` là cổng Bolt. URI này chỉ cho driver biết cách tìm và kết nối tới máy chủ. Tên người dùng, mật khẩu và cơ sở dữ liệu đích được cấu hình riêng.
+Here, `bolt` is the scheme, `localhost` is the host, and `7687` is the Bolt port. This URI only tells the driver how to locate and connect to the server. Username, password, and target database are configured separately.
 
-Một kết nối hoàn chỉnh còn phụ thuộc vào các điều kiện sau:
+A complete working connection also depends on the following conditions:
 
-1. Tiến trình Neo4j đang chạy và dịch vụ Bolt được bật.
-2. Máy chạy ứng dụng phân giải được `host` và có đường mạng tới `port`.
-3. Cấu hình TLS của client tương thích với chứng chỉ phía máy chủ nếu dùng kết nối mã hóa.
-4. Tài khoản được cung cấp có thông tin xác thực hợp lệ và đủ quyền trên database cần truy cập.
+1. The Neo4j process is running and the Bolt service is enabled.
+2. The application host can resolve `host` and has a network path to `port`.
+3. Client TLS settings are compatible with the server certificate if using an encrypted connection.
+4. The provided account has valid credentials and sufficient privileges on the target database.
 
-Kết nối thành công ở một lớp chưa chứng minh các lớp còn lại đều đúng. Chẳng hạn, mở được Neo4j Browser qua HTTP không đồng nghĩa ứng dụng Java đã truy cập được cổng Bolt.
+Succeeding at one layer does not prove the remaining layers are correct. For example, being able to open Neo4j Browser over HTTP does not mean the Java application can reach the Bolt port.
 
-## 2. Phân biệt Bolt và HTTP
+## 2. Distinguishing Bolt and HTTP
 
-Neo4j cung cấp nhiều cổng cho các mục đích khác nhau. Với cài đặt phổ biến, các cổng mặc định là:
+Neo4j exposes multiple ports for different purposes. In typical installations, the default ports are:
 
-| Cổng | Giao thức/dịch vụ | Mục đích thường dùng |
+| Port | Protocol/Service | Common Purpose |
 |---|---|---|
-| `7687` | Bolt | Kết nối nhị phân từ Neo4j Java Driver, Spring Data Neo4j và các ứng dụng driver khác |
-| `7474` | HTTP | Giao diện web Neo4j Browser và HTTP endpoint khi được bật |
-| `7473` | HTTPS | Truy cập web/HTTP được mã hóa TLS khi được bật |
+| `7687` | Bolt | Binary connections from Neo4j Java Driver, Spring Data Neo4j, and other driver-based apps |
+| `7474` | HTTP | Neo4j Browser web UI and HTTP endpoints when enabled |
+| `7473` | HTTPS | TLS-encrypted web/HTTP access when enabled |
 
-Ứng dụng Spring Data Neo4j dùng Java Driver và kết nối qua Bolt, thường là cổng `7687`. Neo4j Browser là giao diện web, thường truy cập qua `http://localhost:7474` trong môi trường phát triển. Hai dịch vụ có mục đích khác nhau.
+Spring Data Neo4j applications use the Java Driver and connect over Bolt, usually on port `7687`. Neo4j Browser is a web interface, usually accessed at `http://localhost:7474` in development. The two services serve different purposes.
 
-Ví dụ, cấu hình sau trỏ nhầm ứng dụng Java vào cổng HTTP:
+For example, the following configuration mistakenly points the Java application to the HTTP port:
 
 ```text
 bolt://localhost:7474
 ```
 
-URI này khai báo giao thức Bolt nhưng lại dùng cổng HTTP mặc định. Driver sẽ không thể hoàn tất bắt tay Bolt với dịch vụ HTTP. Cấu hình đúng cho máy Neo4j cục bộ thường là:
+This URI specifies the Bolt protocol yet uses the default HTTP port. The driver cannot complete a Bolt handshake with the HTTP service. The proper configuration for a local Neo4j server is usually:
 
 ```text
 bolt://localhost:7687
 ```
 
-Không cần mở tất cả các cổng cho mọi ứng dụng. Nếu chỉ có backend Spring Boot truy cập cơ sở dữ liệu, mạng giữa backend và Neo4j cần cho phép Bolt. Cổng HTTP/HTTPS chỉ cần mở cho người dùng hoặc hệ thống thật sự truy cập các endpoint web tương ứng.
+You do not need to open every port to every application. If only the Spring Boot backend accesses the database, the network between the backend and Neo4j needs to allow Bolt. HTTP/HTTPS ports only need to be open for users or systems that actually access those web endpoints.
 
-## 3. Chọn scheme `bolt://` hay `neo4j://`
+## 3. Choosing the `bolt://` or `neo4j://` Scheme
 
-Neo4j Java Driver hỗ trợ hai kiểu kết nối cơ bản:
+Neo4j Java Driver supports two fundamental connection styles:
 
-| Scheme | Hành vi | Trường hợp thường dùng |
+| Scheme | Behavior | Common Use Case |
 |---|---|---|
-| `bolt://` | Kết nối trực tiếp tới máy chủ được chỉ định | Máy Neo4j đơn lẻ hoặc khi ứng dụng cần kết nối trực tiếp tới một endpoint cụ thể |
-| `neo4j://` | Kết nối có hỗ trợ routing; driver lấy thông tin định tuyến từ máy chủ và chọn máy phù hợp | Cụm Neo4j hoặc triển khai cần routing theo vai trò máy chủ |
+| `bolt://` | Direct connection to the specified server | Single Neo4j server or when the application must connect directly to a specific endpoint |
+| `neo4j://` | Routing-enabled connection; driver retrieves routing information from the server and picks an appropriate server | Neo4j clusters or deployments requiring role-based server routing |
 
-Với Neo4j cục bộ dạng standalone, URI sau là lựa chọn đơn giản:
+For standalone local Neo4j, the following URI is the simplest choice:
 
 ```text
 bolt://localhost:7687
 ```
 
-URI sau dùng cơ chế routing:
+The following URI uses the routing mechanism:
 
 ```text
 neo4j://localhost:7687
 ```
 
-Trong môi trường cụm, `neo4j://` cho phép driver nhận routing table và gửi thao tác đọc/ghi tới máy phù hợp theo topology của cụm. Ứng dụng không cần tự quản lý danh sách máy đọc và máy ghi trong từng truy vấn.
+In a clustered environment, `neo4j://` lets the driver obtain a routing table and dispatch read/write operations to the appropriate server according to cluster topology. The application does not need to manually manage lists of readers and writers for every query.
 
-Routing chỉ hoạt động tốt nếu các địa chỉ mà Neo4j quảng bá cho driver đều có thể truy cập từ mạng của ứng dụng. Một lỗi thường gặp khi chạy trong Docker hoặc sau NAT là ứng dụng kết nối được seed address ban đầu nhưng không kết nối được địa chỉ nội bộ mà cụm trả về. Khi triển khai routing, hãy kiểm tra cấu hình advertised address, DNS, firewall và định tuyến mạng cho tất cả máy trong cụm.
+Routing only works well if every address that Neo4j advertises to the driver is reachable from the application's network. A common pitfall when running in Docker or behind NAT is that the application reaches the initial seed address but cannot connect to the internal addresses returned by the cluster. When deploying routing, verify the advertised address configuration, DNS, firewalls, and network routing for all cluster members.
 
-Chọn scheme theo kiến trúc triển khai. Dùng `bolt://` cho kết nối trực tiếp khi đó là chủ đích; dùng `neo4j://` khi muốn driver thực hiện routing. Scheme không thay thế việc cấu hình đúng host, cổng và quyền truy cập.
+Choose the scheme based on deployment architecture. Use `bolt://` for direct connections when intentional; use `neo4j://` when you want the driver to perform routing. The scheme does not replace configuring the right host, port, and access permissions.
 
-## 4. TLS và các biến thể URI
+## 4. TLS and URI Variants
 
-Khi dữ liệu đi qua mạng, TLS giúp mã hóa đường truyền và xác thực danh tính máy chủ. Driver cung cấp các biến thể scheme sau:
+When data travels over a network, TLS encrypts the transport and verifies the server's identity. The driver provides the following scheme variants:
 
-| Scheme | Kết nối | Ý nghĩa chứng chỉ |
+| Scheme | Connection | Certificate Semantics |
 |---|---|---|
-| `bolt://` | Bolt trực tiếp, không bật TLS theo scheme | Phù hợp cho mạng phát triển tin cậy hoặc cấu hình không mã hóa được cho phép |
-| `neo4j://` | Bolt có routing, không bật TLS theo scheme | Dùng khi routing được cấu hình mà môi trường không yêu cầu TLS |
-| `bolt+s://` | Bolt trực tiếp, có TLS | Xác minh chứng chỉ theo chuỗi CA tin cậy |
-| `neo4j+s://` | Routing, có TLS | Xác minh chứng chỉ theo chuỗi CA tin cậy |
-| `bolt+ssc://` | Bolt trực tiếp, có TLS | Chấp nhận chứng chỉ tự ký; thường chỉ dùng trong môi trường kiểm thử có kiểm soát |
-| `neo4j+ssc://` | Routing, có TLS | Chấp nhận chứng chỉ tự ký; thường chỉ dùng trong môi trường kiểm thử có kiểm soát |
+| `bolt://` | Direct Bolt, TLS not enabled by scheme | Suitable for trusted dev networks or setups where unencrypted traffic is permitted |
+| `neo4j://` | Routed Bolt, TLS not enabled by scheme | Used when routing is configured and the environment does not require TLS |
+| `bolt+s://` | Direct Bolt, with TLS | Verifies certificates against a trusted CA chain |
+| `neo4j+s://` | Routing, with TLS | Verifies certificates against a trusted CA chain |
+| `bolt+ssc://` | Direct Bolt, with TLS | Accepts self-signed certificates; normally only for controlled test environments |
+| `neo4j+ssc://` | Routing, with TLS | Accepts self-signed certificates; normally only for controlled test environments |
 
-Ví dụ URI dùng TLS với chứng chỉ được CA tin cậy cấp:
+Example URI using TLS with a certificate issued by a trusted CA:
 
 ```text
 neo4j+s://graph.example.com:7687
 ```
 
-Ví dụ dùng kết nối Bolt trực tiếp với chứng chỉ tự ký:
+Example using a direct Bolt connection with a self-signed certificate:
 
 ```text
 bolt+ssc://localhost:7687
 ```
 
-Hậu tố `+s` và `+ssc` đều bật mã hóa TLS, nhưng khác nhau ở cách tin cậy chứng chỉ. `+s` xác minh chứng chỉ theo CA tin cậy; `+ssc` chấp nhận chứng chỉ tự ký. Không dùng chế độ chấp nhận chứng chỉ tự ký như một cách né lỗi chứng chỉ trong production. Với môi trường thật, hãy cài đặt chứng chỉ hợp lệ và cấu hình trust chain đúng.
+Both `+s` and `+ssc` suffixes enable TLS encryption, but they differ in how certificates are trusted. `+s` verifies certificates against a trusted CA; `+ssc` accepts self-signed certificates. Do not use self-signed certificate acceptance as a workaround for certificate errors in production. In real environments, install valid certificates and configure the trust chain properly.
 
-Các scheme TLS vẫn thường sử dụng cổng Bolt `7687`, trừ khi máy chủ được cấu hình một cổng khác. TLS bảo vệ đường truyền, nhưng không thay thế xác thực tài khoản, phân quyền database hoặc quản lý bí mật.
+TLS schemes still typically use Bolt port `7687`, unless the server is configured on a different port. TLS protects the transport, but it does not replace account authentication, database authorization, or secret management.
 
-## 5. Cài Neo4j cục bộ và ánh xạ cổng
+## 5. Local Neo4j Setup and Port Mapping
 
-Khi chạy Neo4j bằng Docker, có thể ánh xạ cổng Bolt và cổng HTTP từ container ra máy host. Ví dụ Compose tối giản cho môi trường học tập:
+When running Neo4j with Docker, you can map the Bolt and HTTP ports from the container to the host machine. Minimal Compose example for a learning environment:
 
 ```yaml
 services:
@@ -137,21 +137,21 @@ volumes:
   neo4j_data:
 ```
 
-Tạo biến môi trường `NEO4J_PASSWORD` trước khi chạy Compose. Giá trị ví dụ ở đây được thay bằng mật khẩu riêng của môi trường; không đưa mật khẩu thật vào Git. `NEO4J_AUTH` thiết lập tài khoản ban đầu cho image Neo4j. Nếu volume đã chứa một database được khởi tạo trước đó, thay đổi biến môi trường không nhất thiết đặt lại mật khẩu đã lưu trong database.
+Set the `NEO4J_PASSWORD` environment variable before running Compose. Replace the example value with a password specific to your environment; never put real passwords into Git. `NEO4J_AUTH` initializes the initial account for the Neo4j image. If the volume already contains an initialized database, changing the environment variable does not necessarily reset the password already stored in the database.
 
-Với ánh xạ `"7687:7687"`, tiến trình chạy trên máy host kết nối tới `localhost:7687`. Nếu Spring Boot cũng chạy trong cùng Docker Compose network, nó nên kết nối bằng tên service:
+With the `"7687:7687"` mapping, processes running on the host machine connect to `localhost:7687`. If Spring Boot also runs on the same Docker Compose network, it should connect using the service name:
 
 ```text
 bolt://neo4j:7687
 ```
 
-Trong container backend, `localhost` trỏ về chính container backend, không phải container Neo4j. Đây là nguyên nhân phổ biến khiến cấu hình chạy được trên máy cá nhân nhưng thất bại khi đóng gói ứng dụng thành container.
+Inside the backend container, `localhost` points to the backend container itself, not the Neo4j container. This is a common reason why a configuration works on a personal machine yet fails once the application is containerized.
 
-Sau khi container khởi động, mở `http://localhost:7474` để vào Neo4j Browser. Dùng cổng Bolt `7687` cho backend Java. Trong môi trường thật, chỉ công khai các cổng cần thiết và giới hạn nguồn truy cập bằng cấu hình mạng hoặc firewall.
+After the container starts, open `http://localhost:7474` to access Neo4j Browser. Use Bolt port `7687` for the Java backend. In real environments, expose only the necessary ports and restrict access sources via network configuration or firewalls.
 
-## 6. Cấu hình URI và thông tin xác thực trong Spring Boot
+## 6. Configuring URI and Credentials in Spring Boot
 
-Spring Boot tự cấu hình Neo4j Java Driver từ các thuộc tính `spring.neo4j`. Spring Data Neo4j dùng driver đó cho repository và các thao tác với graph. Một cấu hình `application.yml` có thể viết như sau:
+Spring Boot auto-configures Neo4j Java Driver from `spring.neo4j` properties. Spring Data Neo4j uses that driver for repositories and graph operations. An `application.yml` configuration can be written as:
 
 ```yaml
 spring:
@@ -165,106 +165,106 @@ spring:
       database: ${NEO4J_DATABASE:neo4j}
 ```
 
-Ý nghĩa từng thuộc tính:
+Meaning of each property:
 
-- `spring.neo4j.uri`: URI kết nối gồm scheme, host và port.
-- `spring.neo4j.authentication.username`: tên tài khoản Neo4j.
-- `spring.neo4j.authentication.password`: mật khẩu của tài khoản.
-- `spring.data.neo4j.database`: database mà Spring Data Neo4j sử dụng. Nếu không khai báo, driver/server áp dụng database mặc định theo cấu hình Neo4j.
+- `spring.neo4j.uri`: Connection URI consisting of scheme, host, and port.
+- `spring.neo4j.authentication.username`: Neo4j account username.
+- `spring.neo4j.authentication.password`: Password for the account.
+- `spring.data.neo4j.database`: Database used by Spring Data Neo4j. If omitted, the driver/server applies the default database per Neo4j configuration.
 
-Các biểu thức `${TEN_BIEN:gia_tri_mac_dinh}` cho phép thay đổi cấu hình theo môi trường. Ví dụ, khi phát triển trên máy cá nhân, `NEO4J_URI` có thể không được đặt và ứng dụng dùng `bolt://localhost:7687`. Trong môi trường container hoặc staging, đặt `NEO4J_URI` thành URI tương ứng. `NEO4J_PASSWORD` không có giá trị mặc định để tránh vô tình chạy ứng dụng với một mật khẩu mẫu.
+The `${VAR_NAME:default_value}` expressions allow changing configuration per environment. For example, during local development, `NEO4J_URI` may be unset and the application falls back to `bolt://localhost:7687`. In container or staging environments, set `NEO4J_URI` to the appropriate URI. `NEO4J_PASSWORD` has no default value to prevent accidentally running the application with a sample password.
 
-Đặt các biến môi trường trước khi khởi động ứng dụng. Ví dụ trong PowerShell:
+Set the environment variables before starting the application. Example in PowerShell:
 
 ```powershell
 $env:NEO4J_URI = "bolt://localhost:7687"
 $env:NEO4J_USERNAME = "neo4j"
-$env:NEO4J_PASSWORD = "<mat-khau-cua-moi-truong>"
+$env:NEO4J_PASSWORD = "<environment-password>"
 $env:NEO4J_DATABASE = "neo4j"
 ```
 
-Trong Linux hoặc macOS, có thể export các biến tương ứng trong môi trường chạy ứng dụng. Hệ thống triển khai nên lấy mật khẩu từ secret manager hoặc cơ chế quản lý bí mật của nền tảng, thay vì ghi trực tiếp vào file cấu hình được commit.
+On Linux or macOS, you can export the corresponding variables in the application runtime environment. Deployment systems should retrieve the password from a secret manager or the platform's secret management mechanism rather than writing it directly into committed configuration files.
 
-Nếu chạy backend trong Docker Compose cùng Neo4j, đặt `NEO4J_URI` thành `bolt://neo4j:7687`. Nếu kết nối tới cụm có routing và TLS, dùng URI `neo4j+s://...` theo địa chỉ được nhà cung cấp hoặc quản trị viên cấp.
+If running the backend in Docker Compose alongside Neo4j, set `NEO4J_URI` to `bolt://neo4j:7687`. If connecting to a cluster with routing and TLS, use a `neo4j+s://...` URI according to the address provided by your provider or administrator.
 
-## 7. Tài khoản, mật khẩu và quyền truy cập
+## 7. Accounts, Passwords, and Access Privileges
 
-Neo4j xác thực người dùng trước khi cho phép thực hiện truy vấn. Trong cấu hình cơ bản, ứng dụng dùng username và password thông qua cơ chế xác thực mà driver hỗ trợ. Với tài khoản mặc định của một cài đặt mới, username thường là `neo4j`; mật khẩu được thiết lập trong quá trình khởi tạo hoặc theo cách triển khai.
+Neo4j authenticates users before allowing queries to run. In a basic setup, the application uses a username and password through an authentication mechanism supported by the driver. For the default account of a fresh installation, the username is typically `neo4j`; the password is set during initialization or according to deployment setup.
 
-Một số nguyên tắc cần áp dụng:
+Key principles to follow:
 
-1. **Không nhúng bí mật vào mã nguồn.** Không ghi mật khẩu thật vào `application.yml`, Dockerfile, file Compose được commit hoặc câu lệnh được lưu trong lịch sử shell. Dùng biến môi trường hoặc secret manager.
-2. **Tách tài khoản theo ứng dụng.** Không dùng tài khoản quản trị cho mọi backend. Tạo tài khoản riêng với quyền tối thiểu cần thiết trên database.
-3. **Phân biệt xác thực và phân quyền.** Kết nối có thể xác thực thành công nhưng vẫn bị từ chối khi tài khoản không có quyền đọc hoặc ghi dữ liệu cần thiết.
-4. **Luân chuyển bí mật có kế hoạch.** Khi thay đổi mật khẩu, cập nhật secret của ứng dụng và triển khai đồng bộ. Kiểm tra kết nối sau khi cập nhật để tránh backend tiếp tục dùng thông tin cũ.
-5. **Mã hóa kết nối qua mạng không tin cậy.** Chọn scheme TLS thích hợp và quản lý chứng chỉ đúng cách.
+1. **Never hardcode secrets in source code.** Do not put real passwords in `application.yml`, Dockerfiles, committed Compose files, or commands saved in shell history. Use environment variables or a secret manager.
+2. **Separate accounts per application.** Do not use the administrator account for every backend. Create dedicated accounts with the minimum privileges needed on the database.
+3. **Distinguish authentication from authorization.** A connection may authenticate successfully yet still be rejected when the account lacks read or write permissions on the required data.
+4. **Plan secret rotation.** When changing a password, update the application's secrets and deploy consistently. Verify connectivity after the update so the backend does not continue using stale credentials.
+5. **Encrypt connections over untrusted networks.** Choose the appropriate TLS scheme and manage certificates properly.
 
-Không nên đặt username và password trực tiếp trong URI như một chuỗi cấu hình tự ghép. Spring Boot cung cấp các thuộc tính xác thực riêng, giúp tách vị trí máy chủ khỏi bí mật và tránh lộ thông tin trong log hoặc thông báo lỗi chứa URI.
+Do not embed username and password directly inside the URI as a hand-crafted string. Spring Boot provides dedicated authentication properties, separating server location from secrets and avoiding leaking credentials in logs or error messages containing the URI.
 
-## 8. Kiểm tra kết nối trước khi chạy ứng dụng
+## 8. Verifying Connectivity Before Running the Application
 
-Khi cấu hình mới, kiểm tra theo từng lớp giúp khoanh vùng lỗi nhanh hơn.
+When setting up a new configuration, testing layer by layer helps isolate errors faster.
 
-**Bước 1: kiểm tra Neo4j đã chạy.** Xác nhận container hoặc service đang hoạt động. Với Docker, xem trạng thái container và log khởi động để biết database đã sẵn sàng hay chưa.
+**Step 1: Verify Neo4j is running.** Confirm the container or service is active. With Docker, check container status and startup logs to see if the database is ready.
 
-**Bước 2: kiểm tra cổng từ máy chạy ứng dụng.** Trên PowerShell, có thể dùng:
+**Step 2: Check the port from the application host.** In PowerShell, you can run:
 
 ```powershell
 Test-NetConnection localhost -Port 7687
 ```
 
-Nếu `TcpTestSucceeded` là `False`, hãy kiểm tra ánh xạ cổng Docker, cấu hình Bolt, firewall, host và đường mạng. Kiểm tra TCP thành công chỉ chứng minh cổng có thể truy cập; nó chưa xác nhận handshake Bolt, TLS hoặc xác thực thành công.
+If `TcpTestSucceeded` is `False`, inspect Docker port mapping, Bolt configuration, firewall, host, and network path. A successful TCP check only proves the port is reachable; it does not verify the Bolt handshake, TLS, or authentication.
 
-**Bước 3: thử đăng nhập bằng Cypher Shell.** Nếu đã cài `cypher-shell`, kết nối tới endpoint Bolt và nhập mật khẩu khi được hỏi:
+**Step 3: Test login with Cypher Shell.** If `cypher-shell` is installed, connect to the Bolt endpoint and enter the password when prompted:
 
 ```bash
 cypher-shell -a bolt://localhost:7687 -u neo4j
 ```
 
-Sau khi đăng nhập, chạy một truy vấn đơn giản:
+After signing in, run a simple query:
 
 ```cypher
 RETURN 1 AS connection_ok;
 ```
 
-Nếu truy vấn trả về `connection_ok = 1`, kết nối Bolt và xác thực cơ bản đã hoạt động. Hãy thoát shell trước khi kiểm tra cấu hình Spring Boot.
+If the query returns `connection_ok = 1`, the Bolt connection and basic authentication are working. Exit the shell before testing the Spring Boot configuration.
 
-**Bước 4: khởi động ứng dụng Spring Boot.** Kiểm tra log khởi động để xác nhận driver tạo được kết nối. Sau đó gọi một repository hoặc service có truy vấn đơn giản để xác nhận ứng dụng truy cập đúng database.
+**Step 4: Start the Spring Boot application.** Inspect startup logs to confirm the driver establishes a connection. Then invoke a repository or service with a simple query to confirm the application accesses the right database.
 
-## 9. Các lỗi cấu hình thường gặp
+## 9. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| `Connection refused` | Neo4j chưa chạy, Bolt chưa bật, sai host hoặc cổng chưa được publish | Kiểm tra trạng thái server, cấu hình Bolt và port mapping `7687` |
-| Timeout | Firewall chặn, DNS sai, route mạng không tới được server hoặc server quá tải | Kiểm tra DNS, đường mạng, firewall và thời gian sẵn sàng của server |
-| Lỗi handshake hoặc protocol | Dùng scheme Bolt với cổng HTTP, hoặc kết nối tới dịch vụ không phải Bolt | Xác nhận URI dùng cổng Bolt, thường là `7687` |
-| Authentication failure | Sai username/password, mật khẩu đã thay đổi hoặc secret của ứng dụng chưa cập nhật | Thử đăng nhập bằng Cypher Shell và đối chiếu secret runtime |
-| TLS certificate error | Chứng chỉ hết hạn, hostname không khớp hoặc CA chưa được tin cậy | Kiểm tra certificate chain, hostname và trust store; dùng scheme TLS phù hợp |
-| Kết nối ban đầu được nhưng routing thất bại | Địa chỉ máy trong routing table không thể truy cập từ ứng dụng | Kiểm tra advertised address, DNS, firewall và các cổng của cụm |
-| Login được nhưng truy vấn bị từ chối | Tài khoản thiếu quyền trên database hoặc thao tác | Kiểm tra role và quyền tối thiểu cần cấp |
-| Browser truy cập được nhưng ứng dụng lỗi | HTTP hoạt động nhưng Bolt có thể chưa mở hoặc URI backend sai | Kiểm tra riêng cổng `7687` và kết nối bằng Cypher Shell |
+| `Connection refused` | Neo4j is not running, Bolt is disabled, wrong host, or port not published | Check server status, Bolt config, and `7687` port mapping |
+| Timeout | Blocked by firewall, wrong DNS, unreachable network route, or overloaded server | Check DNS, network path, firewall, and server readiness time |
+| Handshake or protocol error | Using Bolt scheme with HTTP port, or connecting to a non-Bolt service | Verify the URI uses the Bolt port, usually `7687` |
+| Authentication failure | Wrong username/password, password changed, or application secret not updated | Try logging in via Cypher Shell and cross-check runtime secrets |
+| TLS certificate error | Expired certificate, hostname mismatch, or untrusted CA | Check certificate chain, hostname, and trust store; use the appropriate TLS scheme |
+| Initial connection succeeds but routing fails | Server addresses in the routing table are unreachable from the application | Check advertised addresses, DNS, firewalls, and cluster ports |
+| Login succeeds but queries are denied | Account lacks permissions on the database or operation | Check roles and minimum required privileges |
+| Browser works but application fails | HTTP works, yet Bolt may not be exposed or backend URI is wrong | Test port `7687` separately and connect using Cypher Shell |
 
-Khi đọc log, không chia sẻ công khai password, token, URI chứa thông tin nhạy cảm hoặc thông tin định danh nội bộ. Hãy che các giá trị bí mật trước khi gửi log cho người khác.
+When reading logs, never publicly share passwords, tokens, URIs containing sensitive data, or internal identifiers. Mask secret values before sending logs to others.
 
-## 10. Checklist cấu hình cho một môi trường mới
+## 10. Configuration Checklist for a New Environment
 
-Trước khi đưa ứng dụng Spring Data Neo4j vào chạy, hãy xác nhận:
+Before running a Spring Data Neo4j application, verify:
 
-- [ ] Neo4j đang chạy và database đích đã sẵn sàng.
-- [ ] URI dùng đúng scheme: kết nối trực tiếp hay routing, có TLS hay không.
-- [ ] Host có thể được phân giải và truy cập từ chính môi trường chạy Spring Boot.
-- [ ] Backend kết nối tới Bolt, thường ở cổng `7687`; không nhầm với HTTP `7474` hoặc HTTPS `7473`.
-- [ ] Username và password được nạp từ môi trường hoặc secret manager.
-- [ ] Tài khoản có quyền tối thiểu cần thiết trên database được chọn.
-- [ ] Nếu dùng TLS, chứng chỉ và hostname được xác minh đúng.
-- [ ] Nếu dùng routing, mọi địa chỉ được quảng bá trong routing table đều truy cập được.
-- [ ] Đã thử kết nối bằng driver/Cypher Shell và kiểm tra truy vấn từ ứng dụng.
+- [ ] Neo4j is running and the target database is ready.
+- [ ] The URI uses the correct scheme: direct or routed, with or without TLS.
+- [ ] The host is resolvable and reachable from the exact environment running Spring Boot.
+- [ ] The backend connects to Bolt, usually on port `7687`; not confused with HTTP `7474` or HTTPS `7473`.
+- [ ] Username and password are loaded from the environment or a secret manager.
+- [ ] The account has the minimum required privileges on the selected database.
+- [ ] If TLS is used, the certificate and hostname are properly verified.
+- [ ] If routing is used, all addresses advertised in the routing table are reachable.
+- [ ] Connectivity has been tested with the driver/Cypher Shell and a query has been verified from the application.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao Spring Data Neo4j kết nối tới cổng `7687` thay vì cổng Neo4j Browser `7474`?
-2. Khác biệt chính giữa `bolt://` và `neo4j://` là gì? Khi nào cần routing?
-3. Scheme `neo4j+s://` khác `neo4j+ssc://` ở cách xác minh chứng chỉ như thế nào?
-4. Vì sao `localhost` trong container Spring Boot không trỏ tới container Neo4j khác?
-5. Thuộc tính nào trong Spring Boot cấu hình URI, username, password và database?
-6. Nếu Neo4j Browser truy cập được nhưng ứng dụng báo `Connection refused`, bạn sẽ kiểm tra những thành phần nào trước?
+1. Why does Spring Data Neo4j connect to port `7687` instead of Neo4j Browser port `7474`?
+2. What is the main difference between `bolt://` and `neo4j://`? When is routing needed?
+3. How does the `neo4j+s://` scheme differ from `neo4j+ssc://` in terms of certificate verification?
+4. Why does `localhost` inside a Spring Boot container not point to another Neo4j container?
+5. Which Spring Boot properties configure the URI, username, password, and database?
+6. If Neo4j Browser is accessible but the application reports `Connection refused`, which components would you check first?

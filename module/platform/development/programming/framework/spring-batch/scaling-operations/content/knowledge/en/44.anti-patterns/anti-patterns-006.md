@@ -1,39 +1,39 @@
-# Anti-pattern: Giữ transaction qua network trong Spring Batch
+# Anti-pattern: Holding a Transaction Open Across Network Calls in Spring Batch
 
-Một Job đối soát xử lý hàng triệu giao dịch bằng Spring Batch. Trong mỗi chunk, ứng dụng cập nhật cơ sở dữ liệu, gọi HTTP API để xác nhận giao dịch, chờ API trả về rồi mới commit. Khi API bình thường, Job có vẻ đúng. Khi mạng chậm hoặc dịch vụ bên ngoài giảm tốc, số kết nối database bị chiếm giữ tăng, lock tồn tại lâu, chunk timeout, retry lặp lại và các step song song bắt đầu chờ nhau. Tăng số thread hoặc thêm worker lúc này có thể khiến hệ thống tệ hơn.
+A reconciliation job processes millions of transactions with Spring Batch. Inside every chunk, the application updates the database, calls an HTTP API to confirm the transaction, waits for the API response, and only then commits. When the API is healthy, the job looks fine. When the network slows down or the external service degrades, held database connections pile up, locks linger, chunks time out, retries loop, and parallel steps start blocking on each other. Adding threads or workers at that point can make the system worse.
 
-Đó là anti-pattern **giữ transaction qua network**: mở một transaction cục bộ, thực hiện thao tác mạng có độ trễ hoặc kết quả không chắc chắn trong lúc transaction còn mở, rồi kỳ vọng commit/rollback của database cũng quản lý được hành động ở hệ thống bên ngoài.
+This is the anti-pattern of **holding a transaction across network calls**: opening a local transaction, executing network I/O with latency or uncertain outcome while the transaction stays open, and expecting database commit/rollback to govern actions in an external system.
 
-Bài học nằm trong chương **Anti-pattern** của module **SPRING_BATCH_SCALING_OPERATIONS**, tập trung vào mở rộng Spring Batch với multi-threaded step, parallel steps, partitioning và xử lý phân tán. Người học sẽ nhận diện kiểu thiết kế này, đo tác động đến throughput/lock/pool, hiểu các cửa sổ lỗi của retry/restart, rồi áp dụng transaction ngắn, outbox, inbox, idempotency và chia giai đoạn phù hợp.
+This lesson belongs to the **Anti-pattern** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, focusing on scaling Spring Batch with multi-threaded steps, parallel steps, partitioning, and distributed processing. Learners will recognize this pattern, measure its impact on throughput/locks/pools, understand retry/restart failure windows, and apply short transactions, outbox, inbox, idempotency, and proper stage separation.
 
-## 1. Transaction cục bộ không bao trùm mạng
+## 1. A Local Transaction Does Not Span the Network
 
-Một **database transaction** quản lý commit/rollback các thao tác thuộc tài nguyên giao dịch của nó. Lời gọi HTTP, publish message tới broker hay thao tác trên dịch vụ khác có vòng đời riêng. Nếu chúng không tham gia cùng giao thức transaction phân tán được hỗ trợ thực sự, rollback của database **không hoàn tác được** side effect đã xảy ra ở dịch vụ bên ngoài.
+A **database transaction** manages commit/rollback for operations belonging to its own transactional resource. HTTP calls, broker message publishes, or operations on external services have their own lifecycles. Unless they participate in a genuinely supported distributed transaction protocol, a database rollback **cannot undo** side effects that already happened in an external service.
 
-Ví dụ:
+For example:
 
-1. Step mở transaction của database A.
-2. Writer cập nhật trạng thái giao dịch trong database A.
-3. Writer gọi HTTP API của hệ thống thanh toán B.
-4. B xử lý thành công và trả `200 OK`.
-5. Database A gặp lỗi khi commit và rollback.
-6. Spring Batch retry chunk. Lời gọi tới B được thực hiện lần nữa, có nguy cơ thanh toán hai lần.
+1. The step begins a transaction on database A.
+2. The writer updates the transaction status in database A.
+3. The writer calls the HTTP API of payment system B.
+4. B processes the request and returns `200 OK`.
+5. Database A fails on commit and rolls back.
+6. Spring Batch retries the chunk. The call to B executes again, risking double payment.
 
-Kịch bản ngược cũng có thể xảy ra: B đã xử lý nhưng phản hồi bị mất trên mạng; client thấy timeout và không biết kết quả thật. Retry “để chắc chắn” mà thiếu idempotency có thể tạo bản ghi trùng.
+The reverse scenario also happens: B processed the request, but the response is lost on the network; the client hits a timeout without knowing the real outcome. Retrying "just to be safe" without idempotency can create duplicate records.
 
-| Tầng | Có thể rollback cùng local DB transaction không? | Điều cần thiết kế |
+| Layer | Can Roll Back With Local DB Transaction? | What Must Be Designed |
 |---|---|---|
-| SQL dùng cùng `DataSource` và `PlatformTransactionManager` thích hợp | Thường có | Transaction boundary, isolation, lock, checkpoint |
-| SQL dùng một database khác / transaction manager khác | Không mặc định | Phối hợp hoặc nhất quán cuối cùng, chống ghi trùng |
-| HTTP/REST/gRPC tới hệ thống bên ngoài | Không | Idempotency key, timeout, đối soát, bù trừ khi cần |
-| Publish/consume message ở broker | Không mặc định | Outbox/inbox, delivery/ack semantics, correlation |
-| Remote worker/partition chạy JVM khác | Không | Transaction riêng của worker, work identity, checkpoint/restart |
+| SQL using the same `DataSource` and matching `PlatformTransactionManager` | Usually yes | Transaction boundaries, isolation, locks, checkpoints |
+| SQL on a different database / transaction manager | Not by default | Coordination or eventual consistency, duplicate prevention |
+| HTTP/REST/gRPC to an external system | No | Idempotency keys, timeouts, reconciliation, compensation when needed |
+| Publishing/consuming broker messages | Not by default | Outbox/inbox, delivery/ack semantics, correlation |
+| Remote worker/partition running on another JVM | No | Worker-local transactions, work identity, checkpoints/restarts |
 
-Thông điệp then chốt: **thời điểm mở transaction, thời điểm gọi mạng và thời điểm commit phải được thiết kế có chủ đích**. Chỉ thêm `@Transactional` cho toàn bộ phương thức không tạo ra tính nguyên tử xuyên nhiều hệ thống.
+Key message: **when to open a transaction, when to make network calls, and when to commit must be designed deliberately**. Slapping `@Transactional` onto an entire method does not create atomicity across systems.
 
-## 2. Anti-pattern xuất hiện ở đâu trong Spring Batch?
+## 2. Where Does This Anti-pattern Appear in Spring Batch?
 
-Với chunk-oriented step, một chunk thường được xử lý trong transaction. Nếu reader, processor hoặc writer gọi dịch vụ mạng một cách đồng bộ **bên trong phạm vi transaction của chunk**, thời gian chờ sẽ kéo dài chính transaction đó.
+In a chunk-oriented step, each chunk normally executes inside a transaction. If a reader, processor, or writer calls a network service synchronously **inside the chunk's transaction scope**, network wait time stretches that transaction.
 
 ```mermaid
 sequenceDiagram
@@ -42,30 +42,30 @@ sequenceDiagram
     participant API as HTTP API B
     B->>DB: BEGIN transaction
     B->>DB: UPDATE business data
-    DB-->>B: Đã ghi trong transaction
+    DB-->>B: Written inside transaction
     B->>API: POST /confirm
-    Note over B,API: Chờ mạng; transaction A vẫn mở
+    Note over B,API: Waiting on network; transaction A stays open
     API-->>B: 200 OK
     B->>DB: COMMIT
-    Note over DB,API: Commit của A không điều khiển kết quả B
+    Note over DB,API: A's commit does not control B's outcome
 ```
 
-Trong hệ thống chạy thực tế, kết nối và lock có thể bị giữ tùy thứ tự SQL, isolation và JDBC implementation. Không phải mọi transaction mở đều đang giữ một row lock, nhưng **một transaction đã cập nhật dữ liệu rồi chờ network** là nguồn lock contention rất thường gặp.
+In live systems, connections and locks may remain held depending on SQL order, isolation level, and JDBC implementation. Not every open transaction holds a row lock, yet **a transaction that has already modified rows and then waits on network I/O** is a very frequent source of lock contention.
 
-Các chỗ dễ gặp:
+Common places it appears:
 
-- `ItemProcessor` gọi REST API để enrich từng bản ghi trong chunk.
-- `ItemWriter` cập nhật DB rồi gửi email, gọi API thanh toán hoặc publish message trước commit.
-- Listener hoặc callback thực hiện mạng trong cùng thread với commit/rollback của chunk.
-- Một `Tasklet` được bọc transaction và vừa giữ khóa vừa đợi hệ thống khác.
-- Manager remote chunking/remote partitioning chờ worker trong khi vẫn giữ một transaction nghiệp vụ rộng.
-- Phương thức `@Transactional` của service bao cả thao tác DB và HTTP, được Step gọi cho nhiều item.
+- `ItemProcessor` calls a REST API to enrich each record inside the chunk.
+- `ItemWriter` updates the DB and then sends emails, calls a payment API, or publishes messages before commit.
+- A listener or callback performs network I/O on the same thread as the chunk's commit/rollback.
+- A `Tasklet` wrapped in a transaction holds locks while waiting for another system.
+- A remote chunking or remote partitioning manager waits on workers while holding a broad business transaction open.
+- A `@Transactional` service method combining DB and HTTP calls is invoked by a Step for multiple items.
 
-**Phân biệt hai lỗi khác nhau:** giữ transaction mở trong khi chờ mạng tạo vấn đề lock/pool/timeout; gửi request trước khi commit tạo **cửa sổ bất nhất giữa DB và dịch vụ ngoài**. Chuyển HTTP ra khỏi transaction giảm vấn đề thứ nhất nhưng **chưa tự giải quyết** vấn đề thứ hai.
+**Distinguish two different bugs:** holding a transaction open while waiting on the network causes lock/pool/timeout issues; sending a request before commit creates an **inconsistency window between the DB and external service**. Moving HTTP outside the transaction reduces the first issue, but **does not automatically solve** the second.
 
-## 3. Ví dụ mã có lỗi: gọi HTTP ngay trong chunk writer
+## 3. Buggy Code Example: Calling HTTP Directly Inside a Chunk Writer
 
-Ví dụ dưới đây minh họa một writer được gọi bên trong transaction của Step:
+The example below shows a writer invoked inside the Step's transaction:
 
 ```java
 import org.springframework.batch.item.Chunk;
@@ -85,7 +85,7 @@ public class DangerousPaymentWriter implements ItemWriter<Payment> {
     public void write(Chunk<? extends Payment> chunk) {
         for (Payment payment : chunk) {
             repository.markProcessing(payment.id());
-            // LỖI: chờ API trong khi transaction chunk vẫn mở.
+            // BUG: waits on external API while chunk transaction remains open.
             gateway.capture(payment.id(), payment.amount());
             repository.markCaptured(payment.id());
         }
@@ -93,20 +93,20 @@ public class DangerousPaymentWriter implements ItemWriter<Payment> {
 }
 ```
 
-Giả sử chunk size bằng 100, API mỗi lần trả về trong 300 ms thì chỉ riêng HTTP đã có thể chiếm khoảng **30 giây cho một chunk** nếu thực hiện tuần tự. Transaction có thể mở lâu hơn nữa vì đọc, xử lý, lock, commit và retry. Nếu API trả chậm 5 giây cho một số item, độ dài transaction biến động mạnh.
+Suppose `chunkSize` is 100 and each API call takes 300 ms; HTTP alone can consume roughly **30 seconds per chunk** when executed sequentially. The transaction stays open even longer due to reads, processing, locks, commit, and retries. If the API takes 5 seconds on some items, transaction duration fluctuates wildly.
 
-Những vấn đề phát sinh:
+Resulting problems:
 
-1. **Giữ tài nguyên:** connection, lock hoặc snapshot kéo dài; transaction khác phải chờ.
-2. **Rollback lớn:** một item lỗi gần cuối chunk có thể khiến công việc DB của nhiều item phải làm lại.
-3. **Không rollback được API:** gateway đã capture tiền vẫn giữ kết quả dù DB rollback.
-4. **Retry trùng:** Spring Batch retry method/chunk hoặc Kubernetes chạy lại Pod có thể gọi gateway lặp.
-5. **Khó stop/restart:** Step không đến checkpoint trong lúc HTTP đang chờ.
-6. **Không mở rộng tuyến tính:** nhiều thread làm số transaction chờ API và số connection cần thiết cùng tăng.
+1. **Resource hoarding:** connections, locks, or snapshots stay open longer; other transactions wait.
+2. **Large rollbacks:** one item failing near the end of a chunk forces DB work for many items to redo.
+3. **Cannot roll back the API:** the gateway already captured funds and keeps that state even when the DB rolls back.
+4. **Duplicate retries:** Spring Batch retrying the method/chunk or Kubernetes restarting a Pod can call the gateway again.
+5. **Hard to stop/restart:** the Step cannot reach a checkpoint while blocked on HTTP.
+6. **Sublinear scaling:** adding threads multiplies both transactions waiting on the API and required connections.
 
-Đặt timeout cho HTTP rất cần thiết, nhưng **timeout chỉ giới hạn thời gian chờ; không biến lời gọi HTTP thành thành viên của local DB transaction**.
+Setting HTTP timeouts is essential, yet **a timeout only caps wait duration; it does not make an HTTP call part of the local DB transaction**.
 
-### Biến thể với `@Transactional`
+### Variant With `@Transactional`
 
 ```java
 @Transactional
@@ -117,77 +117,77 @@ public void settle(Payment payment) {
 }
 ```
 
-Nếu annotation này thực sự được áp dụng qua Spring proxy và sử dụng đúng transaction manager, phương thức vẫn chứa cùng anti-pattern. Ngoài ra, `@Transactional` có thể **không tạo transaction mới** khi tự gọi method trong cùng bean theo proxy mode thông thường; phải xác nhận ranh giới transaction thật qua log, trace và cấu hình, không suy luận từ annotation.
+If this annotation is genuinely applied through a Spring proxy with the matching transaction manager, the method suffers from the exact same anti-pattern. Moreover, `@Transactional` may **fail to open a new transaction** on self-invocation within the same bean under standard proxy mode; always confirm real transaction boundaries through logs, traces, and configuration rather than guessing from annotations.
 
-## 4. Điều gì xảy ra khi tăng thread hoặc partition?
+## 4. What Happens When You Add Threads or Partitions?
 
-Giả sử hệ thống có 8 thread xử lý đồng thời. Mỗi chunk chỉ cần **80 ms xử lý database** nhưng còn phải chờ **2 giây gọi HTTP** trong cùng transaction.
+Suppose the system runs 8 concurrent worker threads. Each chunk only needs **80 ms of database work** yet waits **2 seconds on HTTP** inside the same transaction.
 
 ```text
-Thời gian giữ transaction/chunk (ví dụ xấp xỉ)
-= 0,08 s DB + 2,00 s HTTP
-= 2,08 s
+Transaction hold time per chunk (rough example)
+= 0.08 s DB + 2.00 s HTTP
+= 2.08 s
 
-8 transaction đồng thời chiếm 8 connection trong khoảng chờ đó.
-Thông lượng giới hạn bởi 8 worker và thời gian 2,08 s
-≈ 8 / 2,08 = 3,85 chunk/giây (trong giả định đơn giản).
+8 concurrent transactions hold 8 connections across that wait.
+Throughput capped by 8 workers and 2.08 s duration
+≈ 8 / 2.08 = 3.85 chunks/sec (under simplifying assumptions).
 ```
 
-Nếu tách HTTP ra khỏi transaction, thời gian connection bị giữ có thể giảm còn gần phần SQL thực tế. Điều đó **giải phóng capacity DB**, nhưng thông lượng nghiệp vụ cuối cùng vẫn phụ thuộc vào độ trễ HTTP, số concurrent requests và giới hạn của gateway. Không được suy diễn rằng tách transaction sẽ tự làm HTTP nhanh hơn.
+Moving HTTP outside the transaction can shrink connection hold time down near the actual SQL duration. That **frees DB capacity**, though final business throughput still depends on HTTP latency, concurrent request limits, and gateway quotas. Never assume separating the transaction automatically makes HTTP faster.
 
-| Thay đổi thiếu đo lường | Hậu quả có thể xảy ra |
+| Unmeasured Change | Possible Consequence |
 |---|---|
-| Tăng `throttle/concurrency` từ 8 lên 32 | 32 giao dịch cùng chờ HTTP, pool hoặc DB hết connection |
-| Tăng kích thước chunk | Transaction dài, rollback tốn kém, checkpoint thưa |
-| Tăng remote partition từ 4 lên 16 worker | Lock, kết nối và API rate limit bị nhân lên toàn cluster |
-| Tăng retry ngay trong transaction | Cùng transaction giữ tài nguyên qua nhiều lần backoff |
-| Tăng timeout DB để tránh lỗi | Lock giữ lâu hơn và Job không phản hồi stop kịp |
+| Raising `throttle/concurrency` from 8 to 32 | 32 transactions wait on HTTP simultaneously; pool or DB runs out of connections |
+| Increasing chunk size | Long transactions, costly rollbacks, sparse checkpoints |
+| Scaling remote partitions from 4 to 16 workers | Locks, connections, and API rate limits multiply cluster-wide |
+| Retrying inline inside the transaction | Same transaction holds resources across multiple backoffs |
+| Increasing DB timeout to silence errors | Locks held longer and Job fails to respond promptly to stop requests |
 
-### Nguyên tắc tính tổng tài nguyên
+### Rule for Summing Total Resources
 
-Trong một Pod nhiều thread, connection pool được chia sẻ giữa các Step đang dùng cùng DataSource. Trong remote partitioning, mỗi Pod có thể có connection pool riêng nhưng tất cả cùng kết nối vào một database.
+In a multi-threaded Pod, the connection pool is shared across Steps using the same `DataSource`. In remote partitioning, each Pod may have its own connection pool while all connect to a single database.
 
-Ví dụ **8 Pod × 12 kết nối/pool = 96 kết nối tối đa về mặt cấu hình**, chưa tính manager, monitoring và ứng dụng khác. Số thực tế phụ thuộc pool có mở đủ connection hay không. Nếu DB chỉ cho phép 80 connection tổng cộng, cách scaling hiện tại có thể làm nghẽn hệ thống trước khi tăng throughput.
+For example, **8 Pods × 12 connections/pool = 96 configured max connections**, excluding the manager, monitoring, and other apps. Actual usage depends on whether pools open all connections. If the DB only allows 80 connections total, scaling this way can choke the system before throughput improves.
 
-Kiểm tra thêm giới hạn CPU, memory, connection quota, rate limit API và transaction timeout; một giá trị `gridSize` hoặc `TaskExecutor` lớn không có ý nghĩa nếu downstream trở thành nút thắt.
+Also check CPU limits, memory, connection quotas, API rate limits, and transaction timeouts; a large `gridSize` or `TaskExecutor` means nothing if downstream becomes the bottleneck.
 
-## 5. Cửa sổ lỗi: tại sao retry có thể làm sai dữ liệu?
+## 5. Error Windows: Why Retries Can Corrupt Data
 
-Xét hai trình tự thường gặp.
+Consider two common execution orders.
 
-**Thứ tự A — DB trước, network sau (network vẫn trong transaction):**
+**Order A — DB first, network second (network still inside transaction):**
 
 ```text
 BEGIN DB
 UPDATE payment=PROCESSING
-POST /capture -> remote service ĐÃ capture thành công
-COMMIT DB -> lỗi/rollback
-Retry chunk -> POST /capture lần nữa
+POST /capture -> remote service ALREADY captured successfully
+COMMIT DB -> fails/rolls back
+Retry chunk -> POST /capture again
 ```
 
-**Thứ tự B — DB commit trước, network sau (không có outbox):**
+**Order B — DB commits first, network second (no outbox):**
 
 ```text
 BEGIN DB
 UPDATE payment=READY
-COMMIT DB -> thành công
-JVM crash TRƯỚC khi POST /capture
-Không có tác vụ bền vững nào ghi rằng cần POST /capture
+COMMIT DB -> succeeds
+JVM crashes BEFORE POST /capture
+No durable task records that POST /capture is needed
 ```
 
-Thứ tự A có thể **gửi trùng side effect**; thứ tự B có thể **làm mất side effect**. Vì vậy “đưa lời gọi HTTP ra khỏi transaction” là bước tốt để giảm thời gian giữ DB connection, nhưng nếu thao tác ngoài quan trọng, cần cơ chế giao việc có lưu bền vững.
+Order A can **send duplicate side effects**; Order B can **drop side effects**. Thus "moving HTTP calls outside the transaction" helps cut DB connection hold time, but when the external operation matters, you need durable work persistence.
 
-Những cửa sổ lỗi này xuất hiện cả khi không bật retry của Spring Batch: timeout mạng có thể làm client không biết remote đã xử lý chưa; Kubernetes restart container; manager/worker mất kết nối; message broker redeliver. Trong các trường hợp đó, **idempotency, checkpoint và đối soát kết quả** quyết định tính đúng đắn hơn là số lần retry.
+These failure windows exist even with Spring Batch retries disabled: network timeouts leave the client unsure whether remote execution succeeded; Kubernetes restarts containers; manager/worker connections drop; message brokers redeliver. In all those cases, **idempotency, checkpoints, and outcome reconciliation** determine correctness far more than retry counts.
 
-## 6. Thiết kế thay thế: Transaction ngắn + Transactional Outbox
+## 6. Alternative Design: Short Transactions + Transactional Outbox
 
-Nếu cần cập nhật DB và phát yêu cầu sang một hệ thống ngoài, **transactional outbox** là lựa chọn phổ biến:
+When you must update the DB and emit a request to an external system, the **transactional outbox** is a standard pattern:
 
-1. Trong transaction ngắn, cập nhật dữ liệu nghiệp vụ và ghi một bản ghi **outbox** vào **cùng database, cùng transaction thực sự**.
-2. Commit transaction. Spring Batch ghi checkpoint phù hợp với phần việc đã commit.
-3. Một dispatcher độc lập chọn outbox event, kết thúc transaction claim, rồi **gọi network bên ngoài transaction**.
-4. Nếu hệ thống ngoài xác nhận thành công, dispatcher đánh dấu delivered trong một transaction ngắn khác.
-5. Khi lỗi hoặc chết giữa các bước, event có thể được gửi lại; hệ thống nhận dùng **idempotency key** để không áp dụng hiệu ứng nghiệp vụ hai lần.
+1. Inside a short transaction, update business data and write an **outbox** record in **the exact same database and real transaction**.
+2. Commit the transaction. Spring Batch writes checkpoints aligned with committed work.
+3. An independent dispatcher claims outbox events, closes its claim transaction, and then **makes network calls outside any transaction**.
+4. Once the external system confirms success, the dispatcher marks the event delivered in another short transaction.
+5. On failures or crashes mid-flight, events can be re-sent; the receiving system uses an **idempotency key** so business effects never apply twice.
 
 ```mermaid
 sequenceDiagram
@@ -199,17 +199,17 @@ sequenceDiagram
     S->>DB: Upsert business row
     S->>DB: Insert outbox event
     S->>DB: COMMIT
-    D->>DB: Claim event (transaction ngắn)
+    D->>DB: Claim event (short transaction)
     DB-->>D: Event ID + payload
-    Note over D,API: Không giữ DB transaction trong lúc gọi mạng
-    D->>API: POST với idempotency key = event ID
-    API-->>D: Kết quả / trạng thái có thể đối soát
-    D->>DB: Mark delivered (transaction ngắn)
+    Note over D,API: Do not hold DB transaction during network call
+    D->>API: POST with idempotency key = event ID
+    API-->>D: Reconcilable result / status
+    D->>DB: Mark delivered (short transaction)
 ```
 
-### Thiết kế bảng outbox mẫu
+### Sample Outbox Table Design
 
-Ví dụ PostgreSQL (lược giản cho mục đích học tập):
+PostgreSQL example (simplified for learning):
 
 ```sql
 CREATE TABLE payment_outbox (
@@ -230,12 +230,12 @@ CREATE INDEX payment_outbox_ready_idx
     ON payment_outbox (status, lease_until, created_at);
 ```
 
-Trong giao dịch xử lý một payment, ghi business row và outbox:
+Inside the transaction processing a payment, update the business row and insert into the outbox:
 
 ```sql
 BEGIN;
 
--- Cập nhật ledger nghiệp vụ với key duy nhất phù hợp.
+-- Update business ledger with an appropriate unique key.
 UPDATE payment_ledger
 SET local_status = 'CAPTURE_REQUESTED'
 WHERE payment_id = :payment_id;
@@ -255,11 +255,11 @@ ON CONFLICT (event_id) DO NOTHING;
 COMMIT;
 ```
 
-`:payment_id`, `:deterministic_event_id` và `:payload_json` là tham số của client SQL, không phải cú pháp chạy độc lập trong `psql`. ID phải được định nghĩa theo **nghiệp vụ** để event của cùng thao tác có cùng key khi chunk được retry, nhưng những thao tác hợp lệ khác nhau vẫn có key khác nhau.
+`:payment_id`, `:deterministic_event_id`, and `:payload_json` are SQL client bind parameters, not standalone `psql` syntax. IDs must be derived **from business identity** so replays of the same operation produce the same key on chunk retry while distinct valid operations get distinct keys.
 
-**Điều kiện quan trọng:** Outbox và dữ liệu nghiệp vụ phải tham gia **cùng local transaction thực sự**. Nếu Spring Batch metadata/JobRepository và business database nằm ở hai DataSource độc lập, transaction của writer không tự nhiên trở thành transaction nguyên tử với checkpoint. Cần thiết kế restart/idempotency sao cho dữ liệu đầu ra vẫn đúng nếu checkpoint bị phát lại; không tuyên bố outbox đã khiến cả ba nơi (business DB, JobRepository, API) trở nên atomic.
+**Critical prerequisite:** the outbox and business data must participate in **the exact same real local transaction**. If Spring Batch metadata/`JobRepository` and the business database sit on two separate `DataSource`s, the writer transaction does not automatically become atomic with checkpoints. Design restarts and idempotency so outputs remain accurate if a checkpoint replays; never claim an outbox makes all three systems (business DB, `JobRepository`, API) globally atomic.
 
-### Ví dụ `ItemWriter` chỉ ghi DB + outbox
+### Example `ItemWriter` Writing Only DB + Outbox
 
 ```java
 import org.springframework.batch.item.Chunk;
@@ -285,21 +285,21 @@ public class OutboxPaymentWriter implements ItemWriter<Payment> {
                 payment.toCapturePayload()
             );
         }
-        // Không gọi HTTP hoặc chờ broker ở đây.
-        // Cả hai repository phải dùng cùng transaction manager/DB.
+        // Do not call HTTP or wait on a broker here.
+        // Both repositories must share the same transaction manager/DB.
     }
 }
 ```
 
-Đây là ví dụ phần lõi của writer; `Payment` và hai repository là kiểu ứng dụng tự định nghĩa, chưa phải chương trình chạy độc lập. Với chunk-oriented step có transaction, các thao tác ghi DB được commit ở boundary của framework. Nếu `upsertCaptureRequested` và `insertIfAbsent` sử dụng transaction khác nhau, outbox **mất tính nguyên tử**.
+This shows the core writer logic; `Payment` and both repositories are application-defined types, not a standalone runnable program. In a transactional chunk-oriented step, DB writes commit at the framework's chunk boundary. If `upsertCaptureRequested` and `insertIfAbsent` run in separate transactions, the outbox **loses atomicity**.
 
-### Dispatcher claim bền vững, gửi ngoài transaction
+### Dispatcher: Durable Claim, Send Outside Transactions
 
-Một dispatcher đơn giản có thể:
+A minimal dispatcher can work as follows:
 
 ```java
 public void dispatchOne() {
-    // Transaction ngắn: claim với lease/token chống nhiều worker nhận trùng.
+    // Short transaction: claim with lease/token to prevent duplicate worker pickup.
     ClaimedEvent event = transactionTemplate.execute(tx ->
         outbox.claimOne(workerId, clock.instant().plusSeconds(60))
     );
@@ -307,164 +307,164 @@ public void dispatchOne() {
         return;
     }
 
-    // Không giữ DB transaction trong lúc network I/O.
+    // Do not hold a DB transaction during network I/O.
     remoteGateway.capture(
         event.payload(),
         event.eventId(),      // Idempotency-Key
         Duration.ofSeconds(5)
     );
 
-    // Transaction ngắn khác: xác nhận event theo claim token hiện hành.
+    // Another short transaction: confirm delivery matching active claim token.
     transactionTemplate.executeWithoutResult(tx ->
         outbox.markDelivered(event.eventId(), event.claimToken())
     );
 }
 ```
 
-Ví dụ minh họa ranh giới giao dịch, giả định đã có `TransactionTemplate`, `outbox`, `remoteGateway`, `clock`, `workerId` và các kiểu ứng dụng liên quan. Trong production cần thêm:
+This illustrates transaction boundaries, assuming `TransactionTemplate`, `outbox`, `remoteGateway`, `clock`, `workerId`, and related types exist. Production implementations also need:
 
-- **Claim nguyên tử** và lock/lease, chẳng hạn cập nhật status + token trong một transaction hoặc áp dụng `SELECT ... FOR UPDATE SKIP LOCKED` theo quy tắc PostgreSQL. Không đọc `NEW` rồi gửi trước khi claim.
-- **Lease duration và timeout** được thiết kế tương ứng; nếu lease hết trước khi HTTP trả về, worker khác có thể gửi lại, vì vậy remote idempotency vẫn bắt buộc.
-- **Fencing token** hoặc so sánh `lease_token` tại lúc mark delivered để worker cũ không ghi đè trạng thái của worker đã nhận quyền mới.
-- **Retry có giới hạn và backoff**, phân biệt timeout/5xx có thể retry với lỗi nghiệp vụ 4xx, đưa event bất thường vào trạng thái cần điều tra.
-- **Truy vấn trạng thái ở remote** khi client timeout nhưng kết quả có thể đã thành công. Gửi lại vẫn phải giữ nguyên idempotency key.
-- **Quan sát backlog và tuổi event**, cảnh báo khi dispatcher đứng yên hoặc event chuyển poison/dead-letter.
+- **Atomic claiming** with locks/leases—such as updating status + token in one transaction or using PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED`. Never read `NEW` and send before claiming.
+- **Aligned lease duration and timeouts**; if a lease expires before HTTP returns, another worker may resend, making remote idempotency mandatory.
+- **Fencing tokens** or checking `lease_token` when marking delivered so a stalled old worker cannot overwrite state owned by a newer worker.
+- **Bounded retries and backoff**, separating retryable timeouts/5xx from 4xx business errors, moving anomalous events to an investigation state.
+- **Remote status lookup** when the client times out yet the remote operation may have succeeded. Re-sends must keep the same idempotency key.
+- **Backlog and event-age observability**, alerting when dispatchers stall or events move to poison/dead-letter states.
 
-Một lỗi sau khi API thực hiện thành công nhưng trước lúc `markDelivered` khiến event được gửi lại. Đó là hành vi có thể dự đoán trong mô hình **at-least-once delivery**; mục tiêu là *effectively-once theo nghiệp vụ* nhờ idempotency và đối soát, không phải giả định mạng chỉ gửi đúng một lần.
+A failure after the API succeeds yet before `markDelivered` causes the event to be sent again. That is expected behavior under **at-least-once delivery**; the goal is *business effectively-once* via idempotency and reconciliation, not pretending the network delivers exactly once.
 
-## 7. Biến thể phù hợp: staging, inbox và orchestration
+## 7. Matching Variants: Staging, Inbox, and Orchestration
 
-Outbox không phải cấu trúc duy nhất. Chọn theo hướng dữ liệu và yêu cầu business:
+Outbox is not the only structure. Choose based on data flow and business requirements:
 
-| Mô hình | Khi phù hợp | Điều kiện an toàn |
+| Pattern | When It Fits | Safety Conditions |
 |---|---|---|
-| **Staging + Step riêng** | Đọc/biến đổi dữ liệu trước, sau đó Step khác gọi API ngoài | Lưu key và state bền vững; restart không gửi thiếu/trùng |
-| **Outbox + dispatcher** | DB thay đổi và cần phát sự kiện/yêu cầu ngoài | Insert outbox cùng transaction DB, idempotent receiver |
-| **Inbox/dedup ở consumer** | Broker có thể redeliver request | Ghi nhận message ID/processing result theo transaction phù hợp |
-| **Saga/compensation** | Nhiều hệ thống phải phối hợp các bước không cùng transaction | Bù trừ rõ ràng, trạng thái orchestration bền vững |
-| **Remote partitioning** | Chia range dữ liệu cho worker độc lập | Mỗi worker transaction cục bộ, partition key ổn định, checkpoint đúng |
-| **Phê duyệt/đối soát thủ công** | Side effect không tự bù trừ, rủi ro cao | Truy vết theo key, giới hạn retry tự động |
+| **Staging + Separate Step** | Read/transform data first, then a later Step calls external APIs | Persist keys and state durably; restarts neither drop nor duplicate |
+| **Outbox + dispatcher** | DB mutates and external events/requests must be emitted | Insert outbox in same DB transaction; idempotent receiver |
+| **Consumer inbox/dedup** | Broker may redeliver requests | Persist message ID/outcome inside appropriate transaction |
+| **Saga/compensation** | Multiple systems coordinate steps without a shared transaction | Explicit compensation, durable orchestration state |
+| **Remote partitioning** | Split data ranges across independent workers | Local worker transactions, stable partition keys, accurate checkpoints |
+| **Manual approval/reconciliation** | Irreversible high-risk side effects | Keyed audit trail, bounded automatic retries |
 
-### Staging hai giai đoạn
+### Two-Stage Staging
 
-Thay vì gọi HTTP cho từng item khi đang ghi transaction, Step A lưu danh sách yêu cầu vào bảng staging với trạng thái `PENDING`; Step B hoặc một service dispatcher đọc staging, gọi API ngoài transaction và cập nhật kết quả ở transaction riêng.
+Instead of calling HTTP per item during write transactions, Step A writes requests into a staging table with status `PENDING`; Step B or a dispatcher reads staging, calls the API outside transactions, and writes results back in separate short transactions.
 
-Điều này làm mỗi transaction ngắn hơn và giúp theo dõi yêu cầu nào còn tồn đọng. Tuy nhiên, nếu Step B thất bại sau khi remote xử lý mà trước khi ghi nhận kết quả, vẫn cần idempotency hoặc API truy vấn trạng thái để tiếp tục đúng.
+This keeps every transaction short and makes pending requests observable. However, if Step B fails after remote execution but before saving the outcome, idempotency or a status-lookup API is still needed to resume accurately.
 
-### Inbox tại phía nhận
+### Receiver-Side Inbox
 
-Nếu bạn kiểm soát worker nhận message, có thể ghi dấu `message_id` cùng hiệu ứng nghiệp vụ trong **một local transaction**:
+When you control the receiving worker, you can record `message_id` alongside business effects in **one local transaction**:
 
 ```sql
--- Pseudocode SQL: một transaction ở database của consumer
+-- SQL pseudocode: single transaction in the consumer's database
 BEGIN;
 INSERT INTO processed_message (message_id)
 VALUES (:message_id)
 ON CONFLICT (message_id) DO NOTHING;
--- Chỉ áp dụng business update nếu vừa insert mới thành công.
+-- Apply business updates ONLY if the insert above actually created a new row.
 COMMIT;
 ```
 
-Trong ứng dụng thật, phải kiểm tra kết quả insert **ngay trong cùng transaction** rồi mới thay đổi nghiệp vụ. Chỉ dùng `ON CONFLICT DO NOTHING` mà vẫn cập nhật dữ liệu vô điều kiện sẽ **không chống được trùng**. Nếu consumer cần gọi thêm một API khác, tầng API đó vẫn cần cơ chế idempotency tương ứng.
+In real code, inspect the insert row count **within the same transaction** before applying business changes. Using `ON CONFLICT DO NOTHING` while still running updates unconditionally **will not prevent duplicates**. If the consumer must also call another API, that API layer still needs its own idempotency mechanism.
 
-### Giao dịch phân tán / XA có phải lối tắt?
+### Are Distributed Transactions / XA a Shortcut?
 
-XA/two-phase commit chỉ phù hợp khi **tất cả tài nguyên thực sự hỗ trợ tham gia phối hợp giao dịch**, hệ thống chấp nhận được độ phức tạp, timeout và xử lý in-doubt transaction. Một HTTP API thông thường không trở thành XA participant chỉ bằng `@Transactional`, và nhiều hệ thống broker/cloud service không cung cấp kiểu bảo đảm atomic với database mà bạn kỳ vọng.
+XA/two-phase commit fits only when **every resource genuinely supports transactional coordination** and the system accepts the added complexity, timeouts, and in-doubt transaction handling. A standard HTTP API does not become an XA participant via `@Transactional`, and many brokers or cloud services do not provide the cross-database atomicity you might expect.
 
-Đối với workload batch phân tán lớn, thường nên dùng transaction cục bộ ngắn + sự kiện bền vững + idempotency/compensation hơn là kéo dài distributed lock qua nhiều node. Nếu chọn XA, phải có kế hoạch kiểm tra coordinator failure, recovery log và giới hạn throughput thực tế.
+For large distributed batch workloads, short local transactions + durable events + idempotency/compensation are usually preferable to holding distributed locks across nodes. If you do choose XA, plan for testing coordinator crashes, recovery logs, and real throughput limits.
 
-## 8. Retry, skip, restart: giữ đúng semantics của Spring Batch
+## 8. Retry, Skip, Restart: Preserving Spring Batch Semantics
 
-Spring Batch cung cấp retry/skip/rollback theo Step và transaction policy. Các khả năng này **không tự biến HTTP thành thao tác có thể rollback**.
+Spring Batch provides retry/skip/rollback per Step and transaction policy. Those features **do not turn HTTP into a rollback-capable operation**.
 
-### Retry trong transaction là điểm nguy hiểm
+### Retrying Inside a Transaction Is a Trap
 
-Nếu mã gọi API thất bại hoặc timeout, retry ngay trong chunk có thể kéo dài thời gian giữ DB connection, lock và tăng số lượng yêu cầu chưa biết kết quả ở remote. Khi cần retry:
+If an API call fails or times out, retrying inline inside the chunk extends DB connection hold time, lock duration, and the number of ambiguous in-flight remote calls. When retries are required:
 
-- Giới hạn thời gian kết nối, thời gian đọc và tổng deadline của mỗi request.
-- Retry có **backoff và trần số lần**, tránh tạo retry storm lên API đang quá tải.
-- Chỉ retry các lỗi được xác định có thể phục hồi; phân biệt lỗi nghiệp vụ với lỗi vận hành.
-- Bảo toàn **cùng idempotency key** cho các lần thử của cùng thao tác.
-- Dùng circuit breaker/rate limiter khi cần, nhưng không coi chúng là cơ chế transaction.
-- Ưu tiên thực hiện retry ở **dispatcher ngoài transaction nghiệp vụ**, với state retry được lưu bền vững.
+- Bound connect, read, and total request deadlines.
+- Retry with **backoff and a max attempt cap**, avoiding retry storms against an overloaded API.
+- Retry only explicitly recoverable errors; separate business errors from transient operational faults.
+- Preserve **the same idempotency key** across attempts of the same operation.
+- Use circuit breakers/rate limiters where appropriate, without mistaking them for transactions.
+- Prefer retrying in an **external dispatcher outside business transactions**, with durable retry state.
 
-### Skip không có nghĩa side effect đã được hoàn tác
+### Skip Does Not Undo Side Effects
 
-Nếu writer gọi gateway thành công cho item rồi gặp lỗi DB, cấu hình `skip(Exception.class)` có thể làm Step tiếp tục và che mất việc remote đã xử lý. Skip chỉ nên được áp dụng theo rule nghiệp vụ rõ ràng, với khả năng đối soát. Không coi log “skipped 1 item” là bằng chứng không có dữ liệu bên ngoài.
+If a writer calls the gateway successfully for an item and then hits a DB error, `skip(Exception.class)` lets the Step continue and hides the fact that the remote call already executed. Use skip only per clear business rules with reconciliation. Never treat a `"skipped 1 item"` log as proof that no external effect occurred.
 
-### Restart phải xét checkpoint và side effect
+### Restarts Must Account for Checkpoints and Side Effects
 
-`JobRepository`/`ExecutionContext` giúp Spring Batch biết Step/chunk nào đã commit theo cơ chế framework. Sau crash, một số thao tác ngoài transaction có thể đã hoàn tất dù checkpoint chưa được lưu. Vì thế:
+`JobRepository`/`ExecutionContext` tells Spring Batch which Steps/chunks committed per framework checkpoints. After a crash, some external operations may have completed even if the checkpoint was not saved. Therefore:
 
-1. Định danh ổn định cho bản ghi, partition và external operation.
-2. Writer/upsert và outbox insert chịu được replay của chunk.
-3. Không tự tạo `run.id` mới chỉ để tránh `JobExecutionAlreadyRunningException`; instance mới có thể đọc lại toàn bộ dữ liệu.
-4. Với metadata `STARTED` còn sót sau OOM/SIGKILL, xác minh không còn worker cũ trước khi recovery; không sửa bừa trạng thái repository.
-5. Kiểm thử tình huống kill đúng lúc commit, sau commit nhưng trước ack, giữa lúc HTTP timeout và trong khi các partition khác vẫn chạy.
+1. Assign stable identifiers to records, partitions, and external operations.
+2. Make writer upserts and outbox inserts resilient to chunk replays.
+3. Never generate a fresh `run.id` just to bypass `JobExecutionAlreadyRunningException`; a new instance can re-read the entire dataset.
+4. For leftover `STARTED` metadata after OOM/SIGKILL, verify no old worker is still alive before recovering; never blindly edit repository tables.
+5. Test killing workers right at commit, after commit before ack, during HTTP timeouts, and while sibling partitions keep running.
 
-Outbox giảm cửa sổ mất công việc ngoài DB, nhưng không miễn trừ nhu cầu **reader/writer thread safety** hoặc **định danh partition ổn định**.
+Outbox shrinks the window of losing external work after DB commit, yet does not remove the need for **reader/writer thread safety** or **stable partition identifiers**.
 
-## 9. Ảnh hưởng tới từng chiến lược scaling
+## 9. Impact Across Scaling Strategies
 
-### Multi-threaded step
+### Multi-Threaded Step
 
-Một JVM có thể xử lý nhiều chunk đồng thời. Nếu mỗi chunk giữ transaction qua HTTP, số connection và lock bị giữ có thể tăng gần theo số thread đang active. Reader/writer stateful còn có nguy cơ race condition, checkpoint không nhất quán hoặc xử lý lại dữ liệu.
+One JVM can process multiple chunks concurrently. If each chunk holds a transaction across HTTP, active connections and locks grow roughly with active threads. Stateful readers/writers also risk race conditions, inconsistent checkpoints, or reprocessed data.
 
-Điều chỉnh nên thực hiện cùng lúc:
+Adjustments to apply together:
 
-- Ước lượng tổng transaction/connections đang hoạt động, timeout và API concurrency.
-- Đảm bảo ItemReader/ItemWriter thread-safe hoặc có phạm vi state riêng.
-- Không mở rộng thread pool nếu pool database hoặc API đã nghẽn.
-- Đo thời gian transaction riêng với thời gian network, không chỉ tổng Job duration.
+- Estimate aggregate active transactions/connections, timeouts, and API concurrency.
+- Ensure `ItemReader`/`ItemWriter` are thread-safe or properly state-scoped.
+- Never enlarge the thread pool if the DB pool or API is already saturated.
+- Measure transaction time separately from network time, not just total Job duration.
 
-### Parallel steps
+### Parallel Steps
 
-Hai Step khác nhau có thể dùng cùng DB và cùng các bảng nghiệp vụ. Nếu Step A giữ lock qua HTTP, Step B phải chờ và cả Job có vẻ bị stuck. Có thể tách các bước phụ thuộc bằng staging/outbox hoặc phân chia phạm vi update rõ ràng, đồng thời xác định thứ tự/transition trong Job flow.
+Two different Steps may share the same DB and business tables. If Step A holds locks across HTTP, Step B stalls and the entire Job looks stuck. Decouple dependent steps via staging/outbox or clear update boundaries, and define ordering/transitions in the Job flow.
 
-### Local/remote partitioning
+### Local/Remote Partitioning
 
-Mỗi partition cần **work identity** riêng, transaction cục bộ và checkpoint. Tăng số partition làm số request API/DB tăng; giữ network bên trong transaction của từng partition có thể tạo lock contention trên toàn cluster.
+Each partition needs its own **work identity**, local transactions, and checkpoints. Increasing partitions increases API/DB request volume; holding network calls inside each partition's transaction can cause cluster-wide lock contention.
 
-Trong remote partitioning, **manager không thể rollback transaction của worker chỉ vì một reply mất trên broker**. Worker có thể đã commit nhưng manager chưa nhận được kết quả. Vì vậy cần identity ổn định của partition, dữ liệu output idempotent và giao thức xác nhận/recovery.
+In remote partitioning, **the manager cannot roll back a worker's transaction just because a reply was lost on the broker**. The worker may have committed while the manager never received the reply. That requires stable partition identities, idempotent outputs, and explicit confirmation/recovery protocols.
 
-### Remote chunking
+### Remote Chunking
 
-Remote chunking trao đổi chunk qua broker; manager/worker có nhiệm vụ transaction khác nhau. Việc gửi request, chờ reply và commit kết quả có thể bị ngắt ở bất kỳ điểm nào; **đừng suy diễn rằng một transaction DB duy nhất bao trùm cả broker, manager và worker**.
+Remote chunking exchanges chunks over a broker; manager and workers have distinct transaction responsibilities. Sending requests, waiting for replies, and committing results can fail at any boundary; **never assume a single DB transaction spans broker, manager, and workers**.
 
-Nếu broker redeliver vì consumer chết sau khi commit mà trước khi ack, worker phải có idempotency hoặc dedup. Nếu reply bị mất, manager không được tự suy ra worker chưa xử lý. Khi cần đồng bộ trạng thái, dùng message ID/correlation, kết quả bền vững và đối soát.
+If the broker redelivers because a consumer crashed after commit before ACK, the worker needs idempotency or deduplication. If a reply is lost, the manager must not assume the worker failed to process. Synchronize state using message IDs/correlation, durable outcomes, and reconciliation.
 
 ```mermaid
 flowchart TD
-    A[Manager phát công việc] --> B[Broker hoặc queue]
-    B --> C[Worker nhận request]
-    C --> D[Transaction cục bộ: DB và outbox]
+    A[Manager dispatches work] --> B[Broker or queue]
+    B --> C[Worker receives request]
+    C --> D[Local transaction: DB and outbox]
     D --> E[COMMIT]
-    E --> F[Dispatcher gửi HTTP ngoài transaction]
-    F --> G[Remote xử lý idempotent]
-    G --> H[Ghi nhận kết quả]
+    E --> F[Dispatcher sends HTTP outside transaction]
+    F --> G[Remote handles idempotently]
+    G --> H[Persist outcome]
     H --> I[Reply / checkpoint / progress]
-    C -. duplicate message .-> J[Dedup theo workId]
+    C -. duplicate message .-> J[Deduplicate by workId]
     J --> H
 ```
 
-Sơ đồ mô tả một **kiến trúc được đề xuất**, không phải chi tiết triển khai mặc định của mọi Spring Batch remote chunking flow. Thứ tự ack/reply/checkpoint phải được định nghĩa theo broker và storage cụ thể; tránh gửi reply `COMPLETED` trước khi nghiệp vụ thực sự đạt điểm hoàn tất đã chọn.
+This diagram shows a **recommended architecture**, not the default internals of every Spring Batch remote chunking flow. ACK/reply/checkpoint ordering must match your exact broker and storage; avoid sending a `COMPLETED` reply before the business operation actually reaches its chosen completion point.
 
-## 10. Chẩn đoán anti-pattern trong production
+## 10. Diagnosing the Anti-pattern in Production
 
-Khi Job giảm tốc hoặc stuck, cần phân biệt network bottleneck với DB lock và GC. Thu thập đồng thời:
+When a Job slows down or hangs, separate network bottlenecks from DB locks and GC. Collect simultaneously:
 
-| Chỉ số | Dấu hiệu nghi ngờ | Cách xác minh |
+| Metric | Suspicious Signal | How to Verify |
 |---|---|---|
-| Transaction duration p95/p99 | Tăng cùng độ trễ HTTP | Trace cùng request/step và thời điểm mở/commit transaction |
-| DB connection pool active/pending | Pool active gần max, nhiều thread chờ | HikariCP metrics, thread dump |
-| Database lock wait và transaction age | Transaction mở lâu, lock blocking tăng | DB activity/lock view, xác định transaction owner |
-| HTTP latency, timeout, rate limit | API chậm hoặc 429/5xx tăng | Client metrics, correlation ID, retry count |
-| Chunk duration và commit interval | Ít checkpoint, chunk kéo dài | `StepExecution` counts + lịch sử latency |
-| Broker lag / in-flight / redelivery | Worker không ack, reply mất | Broker console/metrics, DLQ |
-| CPU throttling / GC / memory | Thread chậm dù API bình thường | Container metrics và JVM GC metrics |
-| Dữ liệu trùng/thiếu | Side effect không khớp metadata | Đối soát theo business key và operation ID |
+| Transaction duration p95/p99 | Climbs alongside HTTP latency | Correlate request/step traces with transaction begin/commit times |
+| DB connection pool active/pending | Active near max, threads waiting | HikariCP metrics, thread dumps |
+| Database lock waits and transaction age | Long-lived open transactions, rising lock blocking | DB activity/lock views, identify blocking owners |
+| HTTP latency, timeouts, rate limits | Slow API or rising 429/5xx | Client metrics, correlation IDs, retry counts |
+| Chunk duration and commit interval | Sparse checkpoints, stretched chunks | `StepExecution` counters + latency history |
+| Broker lag / in-flight / redeliveries | Workers not ACKing, lost replies | Broker console/metrics, DLQ |
+| CPU throttling / GC / memory | Threads slow even when API is healthy | Container and JVM GC metrics |
+| Duplicate/missing data | Side effects disagree with metadata | Reconcile by business key and operation ID |
 
-Với PostgreSQL, một truy vấn chỉ đọc có thể giúp xác định transaction cũ và các session đang chờ:
+For PostgreSQL, a read-only query helps spot old open transactions and blocked sessions:
 
 ```sql
 SELECT
@@ -482,11 +482,11 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ```
 
-Kết quả cần gắn với log và trace: query hiện tại của transaction không chứng minh thread có đang gọi HTTP hay không. Kết nối `idle in transaction` dài bất thường là manh mối; thread dump và distributed tracing giúp biết thread đang chờ đâu. Không tự kết thúc backend DB trên production chỉ dựa vào tuổi transaction vì có thể rollback công việc hợp lệ.
+Correlate results with logs and traces: a transaction's current SQL does not prove whether a thread is waiting on HTTP. Long-lived `idle in transaction` connections are a major clue; thread dumps and distributed tracing pinpoint where threads are waiting. Never kill production DB backends solely based on transaction age, as you might roll back valid work.
 
-### Cách kiểm chứng bằng tracing
+### Verifying With Distributed Tracing
 
-Gắn các span/metric có correlation key như `jobExecutionId`, `stepExecutionId`, `partitionKey`, `chunkId`/business key khi thích hợp. Quan sát thứ tự:
+Attach correlation keys such as `jobExecutionId`, `stepExecutionId`, `partitionKey`, and `chunkId`/business key where appropriate. Observe the sequence:
 
 ```text
 transaction.begin  t = 00:00:00.000
@@ -496,88 +496,88 @@ http.response      t = 00:00:05.040
 transaction.commit t = 00:00:05.060
 ```
 
-Nếu transaction duration gần bằng HTTP latency, nhiều khả năng network đang nằm trong boundary. Sau refactor, trace mong muốn:
+If transaction duration tracks HTTP latency closely, network I/O is likely inside the boundary. After refactoring, the desired trace looks like:
 
 ```text
 transaction.begin  t = 00:00:00.000
 db.update+outbox   t = 00:00:00.020
 transaction.commit t = 00:00:00.045
-dispatcher.claim   t = 00:00:00.080  (transaction ngắn)
-http.request       t = 00:00:00.100  (không có transaction DB mở)
+dispatcher.claim   t = 00:00:00.080  (short transaction)
+http.request       t = 00:00:00.100  (no DB transaction open)
 http.response      t = 00:00:05.100
-dispatcher.mark    t = 00:00:05.130  (transaction ngắn)
+dispatcher.mark    t = 00:00:05.130  (short transaction)
 ```
 
-Các mốc là số **minh họa**. Cần chú ý security khi gắn trace: không ghi mật khẩu, token, payload thẻ thanh toán hoặc dữ liệu nhạy cảm vào span.
+Timestamps are **illustrative**. Watch security when tracing: never put passwords, tokens, payment card payloads, or sensitive PII into spans.
 
-## 11. Tình huống thực tế: 10 triệu bản ghi và API đối soát
+## 11. Real-World Scenario: 10 Million Records and a Reconciliation API
 
-Một hệ thống xử lý 10 triệu item ban đêm với 8 worker, mỗi worker dùng pool tối đa 12 connection. Mỗi chunk 200 item. Code cũ cập nhật 200 dòng ledger, sau đó gọi API đối soát cho từng item trước commit. API bình thường 100 ms, nhưng giờ cao điểm tăng lên 1 giây/item.
+A nightly system processes 10 million items across 8 workers, each using a pool capped at 12 connections. Chunk size is 200. Legacy code updates 200 ledger rows and then calls a reconciliation API per item before committing. Normally the API takes 100 ms, but at peak hours it degrades to 1 second/item.
 
-**Hiện tượng:** Khi API chậm, một chunk có thể chờ tới khoảng 200 giây chỉ riêng HTTP tuần tự. 8 worker cùng giữ transaction và nhiều lock. Job bị chậm, pool pending tăng, một số Step `STOPPING` lâu vì chưa hoàn tất chunk; retry tạo thêm yêu cầu API. Tăng worker lên 16 làm DB/APIs chịu tải thêm mà không giải quyết gốc.
+**Symptoms:** When the API slows down, a single chunk can wait roughly 200 seconds on sequential HTTP alone. All 8 workers hold open transactions and locks. The job crawls, pool pending climbs, `STOPPING` Steps hang waiting for chunks to finish, and retries add extra API pressure. Scaling workers to 16 piles more load onto the DB and API without fixing the root cause.
 
-**Thiết kế lại:**
+**Redesign:**
 
-1. Step đọc và chuẩn hóa item; writer trong local transaction ghi ledger cùng outbox event có `event_id` ổn định cho mỗi yêu cầu đối soát.
-2. Commit chunk. Trạng thái Step phản ánh **đã chuẩn bị yêu cầu đối soát bền vững**, chưa phải API ngoài đã hoàn tất.
-3. Dispatcher độc lập claim outbox theo batch nhỏ, gửi API với số concurrent requests/rate limit được kiểm soát, không giữ DB transaction qua network.
-4. API hỗ trợ idempotency key; nếu timeout, dispatcher tra trạng thái theo key khi có khả năng, hoặc retry cùng key.
-5. Dispatcher cập nhật kết quả, đẩy event lỗi cần can thiệp sang dead-letter trạng thái và phát metrics backlog.
-6. Job orchestration quyết định khi nào dữ liệu **đối soát hoàn tất thực sự** (ví dụ Step tiếp theo chờ trạng thái mọi yêu cầu) thay vì lấy việc Step chuẩn bị outbox thành `COMPLETED` nghiệp vụ.
+1. The Step reads and normalizes items; in a local transaction, the writer persists the ledger along with an outbox event carrying a stable `event_id` for each reconciliation request.
+2. Commit the chunk. Step status reflects **durable preparation of reconciliation requests**, not external API completion yet.
+3. An independent dispatcher claims outbox rows in small batches and sends API calls under bounded concurrency and rate limits, holding zero DB transactions across network I/O.
+4. The API supports an idempotency key; on timeout, the dispatcher queries status by key if supported or retries with the same key.
+5. The dispatcher records results, routes unrecoverable events needing intervention to a dead-letter state, and emits backlog metrics.
+6. Job orchestration determines when data is **actually reconciled** (e.g., a downstream Step verifies every request reached terminal status) rather than treating outbox preparation as business `COMPLETED`.
 
-Nếu outbox có 10 triệu event, không nhất thiết phải giữ toàn bộ trong RAM. Dispatcher phân trang/claim theo thứ tự và index phù hợp; theo dõi backlog/retention/cleanup, bảo đảm scale consumer không vượt API rate limit. Sizing dựa vào throughput thực đo của dispatcher và downstream, không dựa vào CPU rảnh của Batch manager.
+With 10 million outbox events, you do not load them all into RAM. The dispatcher pages/claims sequentially using proper indexes, monitors backlog/retention/cleanup, and ensures consumer scaling never exceeds the API rate limit. Size capacity from measured dispatcher and downstream throughput—not idle Batch manager CPU.
 
-### Đánh giá hai mục tiêu khác nhau
+### Evaluating Two Separate Goals
 
-| Mục tiêu | Trước refactor | Sau refactor |
+| Goal | Before Refactor | After Refactor |
 |---|---|---|
-| Transaction DB ngắn | Không đạt vì chờ HTTP | Đạt nếu chỉ ghi ledger/outbox |
-| API xử lý nhanh hơn | Không tự động | Không tự động; cần concurrency/rate limit phù hợp |
-| Không mất yêu cầu sau DB commit | Có nguy cơ trong cách gọi network tùy thứ tự | Outbox bền vững cùng transaction DB |
-| Không nhân đôi side effect khi replay | Không được bảo đảm | Có thể bảo đảm theo nghiệp vụ nếu API/idempotency chuẩn |
-| Restart an toàn | Khó vì checkpoint và HTTP lệch nhau | Dễ đối soát hơn nhờ ID và state bền vững |
-| Job status phản ánh hoàn tất thực | Có thể bị hiểu nhầm | Phải định nghĩa ranh giới `prepared` và `delivered` rõ ràng |
+| Short DB transactions | Fails because of HTTP waits | Achieved by writing only ledger/outbox |
+| Faster external API | Not automatic | Not automatic; needs right concurrency/rate limits |
+| Zero lost requests after DB commit | Risky under naive network ordering | Outbox persisted in same DB transaction |
+| Zero duplicate side effects on replay | Not guaranteed | Achievable per business semantics with idempotent API |
+| Safe restarts | Hard as checkpoints and HTTP diverge | Easier to reconcile via durable IDs and state |
+| Job status reflects true completion | Easily misunderstood | Must distinguish `prepared` vs. `delivered` clearly |
 
-## 12. Cách kiểm thử để chứng minh đã loại bỏ anti-pattern
+## 12. How to Test and Prove the Anti-pattern Is Gone
 
-Một benchmark chỉ báo “Job chạy nhanh hơn” là chưa đủ; cần kiểm tra tính đúng và độ bền trong các điểm lỗi:
+A benchmark merely saying "the Job ran faster" is insufficient; test correctness and durability across failure points:
 
-1. **Network chậm:** giả lập API latency 50 ms, 500 ms, 5 giây; đo transaction age, pool pending và throughput.
-2. **Timeout không biết kết quả:** API xử lý thành công nhưng cố tình làm mất response. Dispatcher phải retry/tra cứu theo cùng operation ID, không tạo side effect mới.
-3. **Crash sau DB commit, trước dispatch:** khởi động lại, event outbox vẫn còn và được gửi.
-4. **Crash sau remote success, trước markDelivered:** event được gửi lại; remote dedup/idempotency tạo đúng kết quả nghiệp vụ.
-5. **Hai dispatcher cạnh tranh:** cùng claim event; phải có claim token/lease, và kiểm tra trùng thông qua khóa nghiệp vụ.
-6. **Chunk retry / partition restart:** phát lại chunk ở vị trí bất kỳ; business row/outbox không được nhân đôi.
-7. **Scale 1 → 4 → 8 → 16 worker:** xem TPS thực, DB connections, lock waits, retry, API 429/5xx và backlog.
-8. **Shutdown graceful:** dừng worker/dispatcher giữa lúc network đang chờ; không còn transaction mở quá hạn và việc chưa hoàn tất có thể tiếp tục.
+1. **Slow network:** simulate API latencies of 50 ms, 500 ms, and 5 seconds; measure transaction age, pool pending, and throughput.
+2. **Timeout with unknown outcome:** API succeeds while response is deliberately dropped. Dispatcher must retry or query by the same operation ID without creating a second side effect.
+3. **Crash after DB commit, before dispatch:** restart and confirm outbox events remain and get delivered.
+4. **Crash after remote success, before `markDelivered`:** event is re-sent; remote deduplication/idempotency produces a single business outcome.
+5. **Two competing dispatchers:** both try claiming events; claim tokens/leases must prevent double delivery, verified via business keys.
+6. **Chunk retry / partition restart:** replay chunks at arbitrary positions; business rows and outbox entries must not duplicate.
+7. **Scale 1 → 4 → 8 → 16 workers:** observe real TPS, DB connections, lock waits, retries, API 429/5xx, and backlog.
+8. **Graceful shutdown:** stop workers/dispatchers mid-network-wait; no overly long transactions remain open and unfinished work resumes cleanly.
 
-**Tiêu chí PASS mẫu:**
+**Sample PASS Criteria:**
 
-| Kiểm tra | Mục tiêu |
+| Check | Target |
 |---|---|
-| Transaction age p99 | Gần thời gian SQL, không tăng tuyến tính theo độ trễ HTTP |
-| DB connection pool | Không bị giữ bão hòa bởi client chờ API |
-| Kết quả nghiệp vụ | Một hiệu ứng logic cho mỗi operation ID hợp lệ |
-| Outbox backlog | Được xử lý sau crash/restart; có ngưỡng cảnh báo khi quá hạn |
-| Worker/partition restart | Không bỏ sót hoặc xử lý trùng về mặt nghiệp vụ |
-| Timeout/retry | Bounded, có backoff và có đủ thông tin đối soát |
-| Audit | Theo dõi được Job/Step/partition/event/remote operation ID |
+| Transaction age p99 | Close to SQL time; does not grow linearly with HTTP latency |
+| DB connection pool | Never saturated by threads waiting on external APIs |
+| Business outcomes | Exactly one logical effect per valid operation ID |
+| Outbox backlog | Drains after crash/restart; alerts fire on aging threshold |
+| Worker/partition restarts | No missing or logically duplicated business processing |
+| Timeouts/retries | Bounded, with backoff and full reconciliation trail |
+| Auditability | Traceable across Job/Step/partition/event/remote operation ID |
 
-Không dùng “gửi đúng một request ở test không lỗi” để kết luận exactly-once. Bài kiểm thử bắt buộc phải có tình huống **remote xử lý thành công nhưng xác nhận bị mất**, vì đó là lúc idempotency thật sự được kiểm chứng.
+Never claim "exactly-once" from a zero-error test sending one request. Tests must include **remote success with lost confirmation**, because that is where real idempotency is proven.
 
-## 13. Checklist review code trước production
+## 13. Pre-Production Code Review Checklist
 
-1. Xác định mọi HTTP/gRPC/JMS/Kafka/database khác được gọi trong reader, processor, writer, listener và Tasklet.
-2. Truy vết nơi transaction bắt đầu/commit; đo thời gian mở thực tế, không chỉ xem `@Transactional`.
-3. Không chờ network không xác định thời hạn khi đang giữ transaction nghiệp vụ hoặc DB lock.
-4. Tách phần phát side effect quan trọng bằng outbox/staging bền vững hoặc workflow có state rõ ràng.
-5. Với outbox, business write và event insert phải thật sự nằm cùng transaction cục bộ.
-6. Định danh duy nhất operation/event/work partition, chống trùng ở receiver hoặc đích nghiệp vụ.
-7. Thiết lập timeout, retry/backoff, rate limit và circuit breaker theo đặc điểm downstream.
-8. Chọn chunk size, thread pool, connection pool và số Pod từ phép đo; kiểm tra tổng tải lên DB/API.
-9. Kiểm thử crash tại các điểm trước/sau DB commit, remote success, broker ack và checkpoint.
-10. Đảm bảo JobRepository, StepExecution và ExecutionContext có thể phục hồi; giữ identity của JobInstance khi restart.
-11. Phân biệt trạng thái **đã tạo yêu cầu** với **đã hoàn tất hành động ngoài hệ thống** trong metrics, dashboard và SLA.
-12. Có runbook điều tra khi outbox không thoát backlog, partition đứng chờ hoặc remote trả kết quả không xác định.
+1. Identify every HTTP/gRPC/JMS/Kafka call or secondary database touched inside readers, processors, writers, listeners, and `Tasklet`s.
+2. Trace where transactions begin and commit; measure actual open duration rather than assuming from `@Transactional`.
+3. Never perform unbounded network waits while holding a business transaction or DB lock.
+4. Decouple critical external side effects using a durable outbox/staging table or an explicit stateful workflow.
+5. With an outbox, verify business writes and event inserts genuinely share the same local transaction.
+6. Assign unique IDs to operations, events, and work partitions, enforcing deduplication at the receiver or business target.
+7. Configure timeouts, retry/backoff, rate limits, and circuit breakers matching downstream characteristics.
+8. Size chunk size, thread pools, connection pools, and Pod counts from measurements; check aggregate DB/API load.
+9. Test crashes before/after DB commit, after remote success, before broker ack, and around checkpoints.
+10. Confirm `JobRepository`, `StepExecution`, and `ExecutionContext` recover cleanly while preserving `JobInstance` identity on restart.
+11. Separate **request prepared** from **external action completed** in metrics, dashboards, and SLAs.
+12. Maintain an investigation runbook for stuck outbox backlogs, stalled partitions, or unknown remote outcomes.
 
-**Kết luận:** Giữ một database transaction mở trong khi chờ network thường làm tăng thời gian chiếm connection/lock, giảm throughput và khuếch đại lỗi khi tăng song song Spring Batch. Chuyển sang **transaction cục bộ ngắn + giao việc bền vững + idempotency/reconciliation** giúp tách nút thắt dữ liệu khỏi nút thắt mạng, đồng thời giữ được khả năng restart của Job khi container, broker hoặc dịch vụ bên ngoài gặp sự cố.
+**Conclusion:** Keeping a database transaction open across network I/O inflates connection/lock hold times, reduces throughput, and amplifies failures as Spring Batch scales concurrently. Switching to **short local transactions + durable work handoff + idempotency/reconciliation** separates data bottlenecks from network bottlenecks while preserving Job restartability across container, broker, or external service failures.

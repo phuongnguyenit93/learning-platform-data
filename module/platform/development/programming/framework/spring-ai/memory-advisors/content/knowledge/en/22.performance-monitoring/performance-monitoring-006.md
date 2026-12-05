@@ -1,64 +1,64 @@
-# Số đo (metrics) và dấu vết (trace) của Advisor trong Spring AI
+# Advisor Metrics and Traces in Spring AI
 
-Một chatbot có thể **trả lời đúng nhưng chậm**, có thể **nhớ được lịch sử nhưng tốn nhiều token**, hoặc **truy xuất bộ nhớ ngữ nghĩa thành công nhưng bộ lọc quyền sai**. Nếu chỉ xem text trả về từ `ChatClient`, ta rất khó biết thời gian đã được dùng ở đâu: đọc `ChatMemoryRepository`, thực thi `MessageChatMemoryAdvisor`, gọi `VectorStore`, gọi công cụ hay đợi `ChatModel`.
+A chatbot can **answer accurately yet slowly**, **recall history yet burn too many tokens**, or **retrieve semantic memory successfully yet enforce the wrong authorization filter**. Looking only at the text returned by `ChatClient`, it is hard to tell where time went: reading `ChatMemoryRepository`, executing `MessageChatMemoryAdvisor`, querying `VectorStore`, calling tools, or waiting on `ChatModel`.
 
-Spring AI hỗ trợ **observability** dựa trên **Micrometer Observation**, tạo **metrics** (số đo tổng hợp) và **distributed traces** (dấu vết của một request qua nhiều thành phần). Bài học thuộc chương **Hiệu năng và giám sát** của module **SPRING_AI_MEMORY_ADVISORS**. Nội dung tập trung vào các Advisor gắn với `ChatClient`, kết hợp bộ nhớ hội thoại, RAG, công cụ và streaming; đồng thời kiểm soát thông tin nhạy cảm, chi phí và tính nhất quán.
+Spring AI provides **observability** built on **Micrometer Observation**, emitting **metrics** (aggregated measurements) and **distributed traces** (a request's path across components). This lesson belongs to the **Performance and Monitoring** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. It focuses on Advisors attached to `ChatClient`, combining conversation memory, RAG, tools, and streaming—while controlling sensitive data, cost, and consistency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **metric**, **trace/span**, **log** và **usage** của provider.
-- Nhận diện các observation `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `db.vector.client.operation` và `spring.ai.tool`.
-- Đọc đúng **thời gian bao trùm (inclusive duration)** của một Advisor, không nhầm với thời gian tự xử lý của chính nó.
-- Bật Spring Boot Actuator, Prometheus và tracing; đọc các metric timer, lỗi, token và số lời gọi đang hoạt động.
-- Tạo metric tùy chỉnh cho `ChatMemory.get/add/clear` và **time-to-first-token** mà không ghi nội dung hội thoại.
-- Thiết kế dashboard/SLO, điều tra sự cố chậm, token tăng, tool loop và truy xuất vector bất thường.
-- Hiểu giới hạn của sampling, trace propagation, streaming cancellation, high-cardinality tags và quyền riêng tư.
+- Distinguish **metrics**, **traces/spans**, **logs**, and provider **usage**.
+- Identify the `spring.ai.chat.client`, `spring.ai.advisor`, `gen_ai.client.operation`, `db.vector.client.operation`, and `spring.ai.tool` observations.
+- Read the **inclusive duration** of an Advisor accurately without mistaking it for the Advisor's own self-time.
+- Enable Spring Boot Actuator, Prometheus, and tracing; read timer, error, token, and active-call metrics.
+- Create custom metrics for `ChatMemory.get/add/clear` and **time-to-first-token** without logging conversation content.
+- Design dashboards/SLOs and investigate latency spikes, rising tokens, tool loops, and abnormal vector retrieval.
+- Understand the limits of sampling, trace propagation, streaming cancellation, high-cardinality tags, and privacy.
 
-> **Phạm vi phiên bản:** tên observation và các thuộc tính trong bài đối chiếu với tài liệu chính thức Spring AI **2.1.0**. Phần ví dụ về tên chuỗi Prometheus được kiểm tra thêm qua **Metrics Reference 2.1-SNAPSHOT**; đó là tài liệu phát triển, nên khi triển khai hãy đọc đầu ra thật từ `/actuator/prometheus` của phiên bản đang chạy. Spring AI 2.1.0 đánh dấu `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` là *deprecated*, định hướng chuyển sang **Session Memory**; `VectorStoreChatMemoryAdvisor` không thuộc nhóm deprecated. Bài vẫn trình bày cả hai kiểu vì nhiều ứng dụng đang chuyển đổi.
+> **Version scope:** observation names and attributes in this lesson align with official **Spring AI 2.1.0** documentation. Prometheus series name examples were cross-checked against **Metrics Reference 2.1-SNAPSHOT**; since that is a development reference, inspect live output from `/actuator/prometheus` on your running version when deploying. Spring AI 2.1.0 marks `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` *deprecated*, guiding migration toward **Session Memory**; `VectorStoreChatMemoryAdvisor` is not deprecated. This lesson covers both styles because many applications are migrating.
 
-## 1. Bốn tín hiệu quan sát và câu hỏi chúng trả lời
+## 1. Four Observability Signals and the Questions They Answer
 
-| Tín hiệu | Nó cung cấp gì? | Ví dụ câu hỏi | Giới hạn |
+| Signal | What It Provides | Example Question | Limitations |
 | --- | --- | --- | --- |
-| **Metrics** | Các đại lượng tổng hợp theo thời gian: số lời gọi, latency, lỗi, token, concurrency. | “P95 latency của ChatClient trong 5 phút qua tăng bao nhiêu?” | Không tái hiện đầy đủ một request cụ thể. |
-| **Trace** | Quan hệ cha–con giữa các **span/observation** của một request hoặc một chuỗi xử lý. | “Lượt chat này chậm vì Advisor, vector query, tool hay model?” | Có thể bị sampling; một số span không nối đúng nếu mất context. |
-| **Log** | Sự kiện có thông điệp theo thời gian, thường gắn trace ID để tra cứu. | “Repository trả lỗi timeout lúc nào?” | Có thể gây rò PII, prompt hoặc secret; không dùng làm bản sao transcript tùy tiện. |
-| **Usage metadata** | Token/chi tiết tiêu thụ mà model provider báo, thông qua `ChatResponse` hoặc telemetry. | “Request dùng bao nhiêu input/output tokens?” | Không phải provider nào cũng cung cấp đầy đủ; có thể là tổng qua nhiều model calls. |
+| **Metrics** | Time-aggregated quantities: call counts, latency, errors, tokens, concurrency. | "How much did ChatClient P95 latency rise in the last 5 minutes?" | Does not reconstruct an individual request end-to-end. |
+| **Trace** | Parent–child relationships between **spans/observations** of a request or processing flow. | "Was this chat turn slow because of an Advisor, vector query, tool, or model?" | Subject to sampling; some spans fail to link if context is lost. |
+| **Log** | Timestamped event messages, often correlated via trace ID. | "When did the repository return a timeout error?" | Risks leaking PII, prompts, or secrets; never use as an ad-hoc transcript store. |
+| **Usage metadata** | Token/consumption details reported by the model provider via `ChatResponse` or telemetry. | "How many input/output tokens did the request consume?" | Not every provider reports full details; may aggregate across multiple model calls. |
 
-**Metrics không phải trace**, **trace không phải transcript**, và **token của provider không phải số token do client ước lượng**. Một dashboard vận hành tốt kết hợp các tín hiệu nhưng vẫn biết chúng khác nhau ở phạm vi và độ tin cậy.
+**Metrics are not traces**, **traces are not transcripts**, and **provider-reported tokens are not client-estimated tokens**. A solid operations dashboard combines all signals while respecting their distinct scopes and reliability boundaries.
 
-### Ví dụ cùng một request
+### Example of a Single Request
 
-Một câu hỏi có thể kích hoạt `MessageChatMemoryAdvisor`, `QuestionAnswerAdvisor`, `ToolCallingAdvisor` và `ChatModel`:
+One question can trigger `MessageChatMemoryAdvisor`, `QuestionAnswerAdvisor`, `ToolCallingAdvisor`, and `ChatModel`:
 
 ```text
 POST /api/chat
   -> ChatClient
-     -> MessageChatMemoryAdvisor: đọc history, thêm prompt
+     -> MessageChatMemoryAdvisor: read history, augment prompt
      -> QuestionAnswerAdvisor: vector similarity search
-     -> ToolCallingAdvisor: có thể gọi công cụ
+     -> ToolCallingAdvisor: may invoke tools
      -> ChatModel: model call #1
         -> tool execution
         -> ChatModel: model call #2
-     -> memory lưu assistant
+     -> memory persists assistant reply
 
-Metrics: tổng số request, latency, token, lỗi theo thành phần
-Trace: đường đi từng span của request này
-Log: lỗi/trạng thái hệ thống đã loại bỏ thông tin nhạy cảm
-Usage: số token provider tính cho từng model call / tổng có sẵn
+Metrics: aggregate request counts, latency, tokens, errors per component
+Trace: span-by-span path of this specific request
+Log: sanitized system errors/status events
+Usage: provider-billed tokens per model call / available total
 ```
 
-Chỉ báo “ChatClient mất 2,4 giây” không cho biết toàn bộ 2,4 giây do model; cần nhìn các span con và số lần gọi công cụ.
+An indicator saying "`ChatClient` took 2.4 seconds" does not mean all 2.4 seconds came from the model; inspect child spans and tool invocation counts.
 
-## 2. Observation và span: mô hình nền tảng của Spring AI
+## 2. Observations and Spans: Spring AI's Core Model
 
-Spring AI dựa vào hệ sinh thái Micrometer:
+Spring AI relies on the Micrometer ecosystem:
 
-- **Observation** mô tả một thao tác đang được quan sát, mang tên và các key/value. Với cấu hình thích hợp, nó được ghi thành metric và span.
-- **MeterRegistry** lưu/đẩy metrics cho Prometheus hoặc backend khác.
-- **ObservationRegistry** quản lý cơ chế quan sát. Trong ứng dụng Spring Boot đã cấu hình Micrometer, Spring AI sử dụng registry được cung cấp qua auto-configuration.
-- **Tracer** tạo và liên kết span; exporter (OTLP, Zipkin...) đưa trace đến backend.
-- **Trace ID** liên hệ các span thuộc cùng một hành trình; **span ID** chỉ một thao tác. Chúng không phải `conversationId` hay `requestId` nghiệp vụ.
+- **Observation** describes an observed operation with a name and key/value pairs. With proper configuration, it emits both metrics and spans.
+- **MeterRegistry** stores/exports metrics to Prometheus or other backends.
+- **ObservationRegistry** manages observation lifecycles. In Spring Boot apps with Micrometer configured, Spring AI uses the auto-configured registry.
+- **Tracer** creates and links spans; an exporter (OTLP, Zipkin…) ships traces to a backend.
+- **Trace ID** correlates spans belonging to one journey; **span ID** identifies a single operation. Neither is a business `conversationId` or `requestId`.
 
 ```mermaid
 flowchart TD
@@ -73,75 +73,75 @@ flowchart TD
     TOOL --> LLM2["gen_ai.client.operation — next model call"]
 ```
 
-Đây là **trace lý tưởng minh họa**, không phải cam kết mọi request luôn có đúng cấu trúc này. Số thứ tự và mức lồng nhau phụ thuộc `getOrder()` của Advisor, phiên bản, tool loop, streaming và backend nào được instrument. Một số bước có thể không tạo span nếu không có tracing handler hoặc bị sampling.
+This is an **illustrative ideal trace**, not a guarantee every request has this exact shape. Ordering and nesting depth depend on Advisor `getOrder()`, version, tool loops, streaming, and which backends are instrumented. Some steps omit spans if no tracing handler is active or if dropped by sampling.
 
-### Low cardinality và high cardinality
+### Low Cardinality vs. High Cardinality
 
-Spring AI phân biệt:
+Spring AI distinguishes:
 
-- **Low-cardinality keys**: số giá trị có giới hạn (tên Advisor, model, loại operation...). Chúng được đưa vào **metrics và traces**.
-- **High-cardinality keys**: có thể có rất nhiều giá trị (conversation ID, danh sách Advisor, order...). Theo tài liệu Spring AI, chúng được đưa vào **traces**, không đưa vào metrics mặc định.
+- **Low-cardinality keys**: bounded value sets (Advisor name, model, operation kind…). Placed in both **metrics and traces**.
+- **High-cardinality keys**: potentially unbounded values (conversation ID, Advisor list, order…). Per Spring AI docs, these go into **traces**, not default metrics.
 
-| Key mẫu | Loại | Lưu ý |
+| Sample Key | Cardinality | Notes |
 | --- | --- | --- |
-| `spring.ai.advisor.name` | Low | Phân nhóm latency theo tên Advisor. |
-| `spring.ai.kind` | Low | Ví dụ `advisor`, `chat_client`, `vector_store`. |
-| `gen_ai.request.model` | Low ở ChatModel | Model được gọi, cần kiểm soát số lượng model labels. |
-| `spring.ai.chat.client.conversation.id` | High | Có thể là thông tin cá nhân/liên kết người dùng; không biến thành tag Prometheus. |
-| `spring.ai.chat.client.advisors` | High | Danh sách Advisor cấu hình cho request. |
-| `spring.ai.advisor.order` | High | Xem thứ tự thực tế khi debug chain. |
+| `spring.ai.advisor.name` | Low | Groups latency by Advisor name. |
+| `spring.ai.kind` | Low | e.g., `advisor`, `chat_client`, `vector_store`. |
+| `gen_ai.request.model` | Low on ChatModel | Invoked model; keep model label counts controlled. |
+| `spring.ai.chat.client.conversation.id` | High | May be personal/user-identifying data; never turn into a Prometheus tag. |
+| `spring.ai.chat.client.advisors` | High | List of Advisors configured for the request. |
+| `spring.ai.advisor.order` | High | Shows actual ordering when debugging chains. |
 
-**High cardinality không có nghĩa an toàn để xuất ra ngoài.** Trace ID hoặc conversation ID trong spans vẫn cần chính sách quyền truy cập, retention, sampling và redaction. Không thêm `userId`, nguyên văn câu hỏi hoặc document ID làm label của timer/counter.
+**High cardinality does not mean safe to expose externally.** Trace IDs or conversation IDs inside spans still require access policies, retention limits, sampling, and redaction. Never add `userId`, verbatim questions, or document IDs as timer/counter labels.
 
-## 3. Năm observation quan trọng nhất đối với ChatClient + Advisor
+## 3. Five Most Important Observations for ChatClient + Advisors
 
-Tài liệu Spring AI 2.1 mô tả các tên observation sau:
+Spring AI 2.1 documentation defines these observation names:
 
-| Observation name | Khi tạo | Cần nhìn gì? |
+| Observation Name | Created When | What to Inspect |
 | --- | --- | --- |
-| `spring.ai.chat.client` | Khi `ChatClient.call()` hoặc `stream()` được thực thi. | End-to-end latency trong ChatClient, mode streaming, lỗi. |
-| `spring.ai.advisor` | Khi từng Advisor trong chain chạy. | Advisor name, order, khoảng thời gian bao trùm chain phía trong. |
-| `gen_ai.client.operation` | Khi `ChatModel.call/stream` (và một số model operation khác) chạy. | Latency model, provider, model name, token usage. |
-| `spring.ai.tool` | Khi một tool được thực thi trong vòng gọi công cụ. | Tên tool, latency, exception. |
-| `db.vector.client.operation` | Khi `VectorStore` thực hiện query/add/upsert/delete theo implementation. | Backend vector, loại thao tác, độ trễ truy vấn/ghi. |
+| `spring.ai.chat.client` | `ChatClient.call()` or `stream()` executes. | End-to-end latency inside `ChatClient`, stream mode, errors. |
+| `spring.ai.advisor` | Each Advisor in the chain executes. | Advisor name, order, inclusive duration wrapping inner chain. |
+| `gen_ai.client.operation` | `ChatModel.call/stream` (and select model operations) runs. | Model latency, provider, model name, token usage. |
+| `spring.ai.tool` | A tool executes during a tool-calling round. | Tool name, latency, exceptions. |
+| `db.vector.client.operation` | `VectorStore` executes query/add/upsert/delete per implementation. | Vector backend, operation kind, query/write latency. |
 
-**Không phải mỗi phương thức repository đều tự có một observation chuẩn.** Đặc biệt, đừng giả định mọi backend `ChatMemoryRepository.get/saveAll` hoặc JDBC/Redis client đều xuất trực tiếp metric `spring.ai.chat.memory.get`. Nếu không có metric chi tiết cho storage, hãy quan sát backend JDBC/Redis riêng hoặc đo bằng Observation tùy chỉnh ở tầng service/repository.
+**Not every repository method has a built-in standard observation.** Specifically, do not assume every `ChatMemoryRepository.get/saveAll` or JDBC/Redis client automatically emits a `spring.ai.chat.memory.get` metric. Without granular storage metrics, observe the JDBC/Redis backend separately or wrap the service/repository layer with a custom Observation.
 
-### Nhớ điểm quan trọng: Advisor latency là inclusive
+### Remember This Key Fact: Advisor Latency Is Inclusive
 
-Một observation `spring.ai.advisor` đo **cả thời gian xử lý của Advisor và các Advisor phía sau nó**. Giả sử:
+A `spring.ai.advisor` observation measures **both the Advisor's own processing and all inner Advisors downstream of it**. Suppose:
 
 ```text
-A = Memory Advisor — 1.80 s (gồm RAG + Model)
-  B = RAG Advisor — 1.55 s (gồm Model)
+A = Memory Advisor — 1.80 s (includes RAG + Model)
+  B = RAG Advisor — 1.55 s (includes Model)
     C = Model call — 1.20 s
 ```
 
-Không được nói “Memory Advisor tự tốn 1,80 giây, RAG tự tốn 1,55 giây, model tốn 1,20 giây” rồi cộng thành 4,55 giây. Đó là **đếm trùng thời gian lồng nhau**.
+Do not say "Memory Advisor spent 1.80s, RAG spent 1.55s, model spent 1.20s" and sum them to 4.55s. That **double-counts nested durations**.
 
-Trong ví dụ lý tưởng không có nhánh song song, có thể phỏng đoán chênh lệch inclusive để tìm nơi cần kiểm tra, nhưng **không dùng phép trừ đơn giản làm metric self-time chuẩn** khi có tool calls lặp, chạy song song, cancellation, RAG nhiều truy vấn hoặc các span không lồng hoàn toàn.
+In an ideal example with no parallel branches, subtracting inclusive times hints at where to investigate, yet **never treat simple subtraction as a canonical self-time metric** when tool loops, parallelism, cancellations, multi-query RAG, or partially overlapping spans exist.
 
-Nếu muốn biết “chỉ thao tác đọc ChatMemory mất bao lâu”, hãy tạo **observation trực tiếp quanh lời gọi `memory.get`**, tách khỏi toàn bộ khoảng thời gian memory Advisor bao bọc.
+To know "how long `ChatMemory.get` alone took", place a **direct observation around `memory.get`**, separate from the outer memory Advisor span.
 
-## 4. Cấu hình Spring Boot Actuator và Prometheus
+## 4. Configuring Spring Boot Actuator and Prometheus
 
-Spring AI có instrumentation, nhưng để sử dụng metrics cần hạ tầng thu thập. Với ứng dụng Spring Boot dùng BOM tương thích, ví dụ Gradle (Groovy DSL):
+Spring AI includes instrumentation, but collecting metrics requires collection infrastructure. For a Spring Boot app using a compatible BOM, e.g., Gradle (Groovy DSL):
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
-    // Micrometer registry xuất Prometheus scrape:
+    // Micrometer registry exporting Prometheus scrape endpoint:
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
-    // Các starter ChatModel / VectorStore / Session Memory
-    // đã được chọn và quản lý bởi BOM dự án.
+    // ChatModel / VectorStore / Session Memory starters
+    // selected and managed by the project BOM.
 }
 ```
 
-Không hardcode version tùy ý cho starter Micrometer khác với Spring Boot BOM. Spring AI/BOM, Spring Boot và backend cụ thể phải **đúng ma trận tương thích**.
+Never hardcode arbitrary Micrometer starter versions conflicting with the Spring Boot BOM. Spring AI/BOM, Spring Boot, and storage backends must **match the compatibility matrix**.
 
-Cấu hình thử nghiệm:
+Lab configuration:
 
 ```yaml
 management:
@@ -177,9 +177,9 @@ spring:
         log-query-response: false
 ```
 
-Chính sách trong đoạn YAML cố ý giữ **prompt/completion/tool content/vector results không xuất ra telemetry**. Một số thuộc tính chỉ có hiệu lực khi tương ứng có component observation được hỗ trợ; kiểm tra version và cấu hình cuối ở runtime.
+The YAML settings intentionally ensure **prompts, completions, tool content, and vector results stay out of telemetry**. Some properties apply only when the corresponding component observation is supported; verify runtime behavior for your exact version.
 
-Khi ứng dụng chạy trong môi trường lab:
+When running in the lab:
 
 ```text
 GET http://localhost:8080/actuator/health
@@ -188,40 +188,40 @@ GET http://localhost:8080/actuator/metrics/spring.ai.advisor
 GET http://localhost:8080/actuator/prometheus
 ```
 
-Nếu chưa có lời gọi `ChatClient`, có thể chưa thấy tên meter liên quan: nhiều timer chỉ được đăng ký sau lần đầu ghi dữ liệu. Với Spring Boot, endpoint Prometheus **không tự được expose qua HTTP** nếu chưa cấu hình. Hãy bảo vệ management endpoint bằng network/Spring Security và chỉ cho phép monitoring system truy cập.
+Before any `ChatClient` call runs, related meter names may not appear yet: many timers register lazily on first measurement. In Spring Boot, the Prometheus endpoint is **not exposed over HTTP automatically** without configuration. Protect management endpoints with network policies/Spring Security so only the monitoring system can scrape them.
 
-### Chọn thư viện tracing theo dòng Spring Boot
+### Choosing Tracing Libraries by Spring Boot Line
 
-Spring Boot tích hợp **Micrometer Tracing** và có các cách exporter khác nhau tùy major version:
+Spring Boot integrates **Micrometer Tracing** with different exporter starters depending on major version:
 
-- **Spring Boot 4.x**: tài liệu hiện hành hỗ trợ `org.springframework.boot:spring-boot-starter-opentelemetry` cho OTLP hoặc `spring-boot-starter-zipkin` cho Zipkin/Brave. Cấu hình endpoint exporter theo nhóm thuộc tính tương ứng.
-- **Spring Boot 3.x**: thông thường dùng `io.micrometer:micrometer-tracing-bridge-otel` kèm `io.opentelemetry:opentelemetry-exporter-otlp`, hoặc bridge Brave + reporter Zipkin. Cách cấu hình endpoint có thể khác Boot 4.
-- **Ứng dụng không dùng Boot**: cần chủ động tạo `ObservationRegistry`, handler, `MeterRegistry`/Tracer và truyền registry vào các component được hỗ trợ.
+- **Spring Boot 4.x**: current docs support `org.springframework.boot:spring-boot-starter-opentelemetry` for OTLP or `spring-boot-starter-zipkin` for Zipkin/Brave. Configure exporter endpoints via the matching properties.
+- **Spring Boot 3.x**: commonly uses `io.micrometer:micrometer-tracing-bridge-otel` with `io.opentelemetry:opentelemetry-exporter-otlp`, or the Brave bridge + Zipkin reporter. Endpoint property names may differ from Boot 4.
+- **Non-Boot applications**: manually wire `ObservationRegistry`, handlers, and `MeterRegistry`/Tracer and pass the registry into supported components.
 
-Không trộn nguyên một ví dụ dependency/config của Boot 4 vào dự án Boot 3. Hãy kiểm tra trang tracing **đúng phiên bản Spring Boot** và dependency tree thực tế.
+Never copy a Boot 4 dependency/config snippet verbatim into a Boot 3 project. Check the tracing guide for your **exact Spring Boot version** and actual dependency tree.
 
-## 5. Metrics timer: count, sum, max, active
+## 5. Timer Metrics: Count, Sum, Max, Active
 
-Micrometer Timer cung cấp số lần thực hiện và phân bố thời gian. Spring AI dùng tên observation có dấu chấm; ở **Prometheus**, tên được đổi dấu chấm thành gạch dưới và thêm hậu tố.
+A Micrometer `Timer` exposes execution counts and duration distributions. Spring AI uses dot-separated observation names; in **Prometheus**, dots become underscores with suffixes appended.
 
-Ví dụ trong tài liệu Metrics Reference 2.1-SNAPSHOT:
+Examples from Metrics Reference 2.1-SNAPSHOT:
 
-| Observation | Prometheus series điển hình | Diễn giải |
+| Observation | Typical Prometheus Series | Interpretation |
 | --- | --- | --- |
-| `spring.ai.chat.client` | `spring_ai_chat_client_seconds_count`, `_sum`, `_max` | Số `ChatClient` operations hoàn tất và tổng thời gian. |
-| `spring.ai.advisor` | `spring_ai_advisor_seconds_count`, `_sum`, `_max` | Thời gian bao trùm mỗi Advisor. |
-| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_count`, `_sum`, `_max` | Thời gian model operations. |
-| `spring.ai.tool` | `spring_ai_tool_seconds_count`, `_sum`, `_max` | Thời gian thực thi tool. |
-| `db.vector.client.operation` | `db_vector_client_operation_seconds_count`, `_sum`, `_max` | Thời gian thao tác với Vector Store. |
-| `*.active` | Ví dụ `gen_ai_client_operation_active_seconds_count` | Số operation đang hoạt động theo cách registry export. |
+| `spring.ai.chat.client` | `spring_ai_chat_client_seconds_count`, `_sum`, `_max` | Completed `ChatClient` operations and total duration. |
+| `spring.ai.advisor` | `spring_ai_advisor_seconds_count`, `_sum`, `_max` | Inclusive duration of each Advisor. |
+| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_count`, `_sum`, `_max` | Duration of model operations. |
+| `spring.ai.tool` | `spring_ai_tool_seconds_count`, `_sum`, `_max` | Tool execution duration. |
+| `db.vector.client.operation` | `db_vector_client_operation_seconds_count`, `_sum`, `_max` | Vector Store operation duration. |
+| `*.active` | e.g., `gen_ai_client_operation_active_seconds_count` | Currently active operations depending on registry export. |
 
-**Đơn vị timer là giây** trong Prometheus. Một series `_seconds_count` có thể dùng để tính số lần hoàn tất, nhưng không phải toàn bộ request đang xử lý.
+**Timer units are seconds** in Prometheus. A `_seconds_count` series measures completed calls, not currently in-flight requests.
 
-Không mặc định rằng `_max` là cực đại của toàn bộ lịch sử; cách lưu max phụ thuộc registry và cửa sổ đo. Các tên `active` cũng thay đổi ở một số nhánh Spring AI/registry; hãy nhìn trực tiếp dữ liệu `/actuator/prometheus` và version trước khi viết alert.
+Do not assume `_max` reflects the all-time historical peak; max decay depends on registry and step windows. `active` metric names also vary across some Spring AI/registry versions; inspect live `/actuator/prometheus` output for your version before writing alerts.
 
-### Tính latency trung bình
+### Calculating Average Latency
 
-Với PromQL:
+With PromQL:
 
 ```promql
 sum(rate(spring_ai_chat_client_seconds_sum[5m]))
@@ -232,7 +232,7 @@ clamp_min(
 )
 ```
 
-Đây là **average latency của những operation hoàn tất trong khoảng 5 phút**, không phải p95. Nếu cần phân nhóm theo streaming mode:
+This returns **average latency of operations completed over the 5-minute window**, not p95. To group by streaming mode:
 
 ```promql
 sum by (spring_ai_chat_client_stream) (
@@ -247,13 +247,13 @@ clamp_min(
 )
 ```
 
-Các label cụ thể tùy exporter/phiên bản; nếu series không có `spring_ai_chat_client_stream`, trước tiên kiểm tra tag xuất ra thay vì tự tạo tên khác.
+Exact labels depend on exporter/version; if `spring_ai_chat_client_stream` is absent, inspect emitted tags rather than guessing another label name.
 
-## 6. Đo p95/p99: cần histogram, không lấy average thay thế
+## 6. Measuring p95/p99: Histograms Required, Never Substitute Averages
 
-Tính chất độ trễ của LLM thường có **đuôi dài**. Hai hệ thống có cùng latency trung bình 1,5 giây có thể có trải nghiệm rất khác nếu một hệ thống p95 lên đến 12 giây.
+LLM latency distributions typically exhibit a **long tail**. Two systems averaging 1.5 seconds deliver vastly different user experiences if one hits a 12-second p95.
 
-Prometheus `histogram_quantile` cần series `_bucket`. Micrometer/Spring Boot **không nhất thiết bật histogram buckets mặc định cho mọi timer**. Trong lab có thể bật:
+Prometheus `histogram_quantile` requires `_bucket` series. Micrometer/Spring Boot **does not automatically enable histogram buckets for every timer by default**. In a lab, enable:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
@@ -261,9 +261,9 @@ management.metrics.distribution.percentiles-histogram.spring.ai.chat.client=true
 management.metrics.distribution.percentiles-histogram.spring.ai.advisor=true
 ```
 
-Sau đó tra `/actuator/prometheus` để xác nhận có `_bucket{le="..."}`.
+Then check `/actuator/prometheus` to confirm `_bucket{le="..."}` exists.
 
-Ví dụ p95 theo model provider:
+Example p95 by model provider:
 
 ```promql
 histogram_quantile(
@@ -276,7 +276,7 @@ histogram_quantile(
 )
 ```
 
-Với Advisor:
+For Advisors:
 
 ```promql
 histogram_quantile(
@@ -287,16 +287,16 @@ histogram_quantile(
 )
 ```
 
-**P95 Advisor vẫn là inclusive duration.** Muốn so sánh hiệu năng bản thân phần memory load, hãy đo thêm một timer `app.ai.memory.get` độc lập. Khi tăng số buckets, số lượng chuỗi thời gian và chi phí storage cũng tăng; đừng bật hàng trăm buckets cho hàng nghìn labels.
+**Advisor P95 is still inclusive duration.** To compare the performance of memory loading itself, record an independent `app.ai.memory.get` timer. Adding buckets multiplies time series and storage cost; avoid enabling hundreds of buckets across thousands of label combinations.
 
-## 7. Đọc một distributed trace thực tế
+## 7. Reading a Real Distributed Trace
 
-Giả sử người dùng hỏi: “Trong lượt trước tôi chọn lưu bộ nhớ bằng gì? Hãy so với tài liệu triển khai của công ty.”
+Suppose a user asks: "What did I choose to store memory with in the previous turn? Compare it with the company's deployment guide."
 
-Một trace có thể gồm:
+A trace might look like:
 
 ```text
-traceId = a1b2...                 (minh họa)
+traceId = a1b2...                 (illustrative)
 HTTP POST /api/chat                2.70 s
 └─ spring.ai.chat.client           2.58 s
    └─ spring.ai.advisor: Memory    2.55 s   inclusive
@@ -306,30 +306,30 @@ HTTP POST /api/chat                2.70 s
             └─ spring.ai.tool execute_tool      0.12 s
 ```
 
-Không phải trace thực nào cũng có đúng cấu trúc này; nếu tool call yêu cầu một model call khác, có thể xuất hiện **nhiều** `gen_ai.client.operation`, và các span HTTP của provider có thể không là con như sơ đồ dự đoán.
+Not every real trace follows this exact shape; if a tool call triggers another model round, **multiple** `gen_ai.client.operation` spans appear, and provider HTTP spans may not nest exactly as drawn.
 
-Một quy trình điều tra:
+An investigation workflow:
 
-1. Tìm trace theo thời gian/HTTP route/trace ID đã được cấp quyền.
-2. Xem `spring.ai.chat.client` để đo toàn bộ thời gian trong client.
-3. Xem số lượng và order `spring.ai.advisor`; xác nhận có memory/RAG Advisor đúng cấu hình.
-4. Xem `db.vector.client.operation`: có bao nhiêu query, query chậm không, backend nào?
-5. Xem `gen_ai.client.operation`: bao nhiêu model calls, latency và model name.
-6. Xem `spring.ai.tool`: công cụ nào chạy, có nhiều vòng tool bất thường không?
-7. Nếu mọi span con nhanh mà Advisor còn dư thời gian, kiểm tra thao tác DB ở `ChatMemoryRepository` chưa instrument, compaction, serialization hoặc scheduling.
-8. Kiểm tra error/cancellation, sampling và propagations trước khi kết luận “span bị mất” có nghĩa operation không chạy.
+1. Locate the trace by time/HTTP route/authorized trace ID.
+2. Check `spring.ai.chat.client` for overall time spent inside the client.
+3. Check count and ordering of `spring.ai.advisor`; confirm memory/RAG Advisors are configured properly.
+4. Check `db.vector.client.operation`: query count, slow queries, which backend.
+5. Check `gen_ai.client.operation`: model call count, latency, and model name.
+6. Check `spring.ai.tool`: which tools ran and whether abnormal tool loops occurred.
+7. If all child spans are fast yet the Advisor still shows leftover time, inspect uninstrumented `ChatMemoryRepository` DB calls, compaction, serialization, or scheduling.
+8. Check errors/cancellations, sampling, and propagation before assuming a "missing span" means the operation never ran.
 
-### Cảnh báo đặc biệt về OpenAI streaming
+### Special Warning About OpenAI Streaming
 
-Tài liệu Spring AI 2.1.0 ghi nhận một hạn chế cụ thể: với **OpenAI streaming**, observation ở lớp HTTP (`okhttp.requests`) có thể được ghi nhưng **không được gắn làm child của span model** do thread/context switching trong SDK; dù `traceparent` vẫn có thể được truyền ra ngoài.
+Spring AI 2.1.0 documentation notes a specific limitation: with **OpenAI streaming**, HTTP-layer observations (`okhttp.requests`) may be recorded yet **not parented as children of the model span** due to thread/context switching inside the SDK, even though `traceparent` may still propagate outbound.
 
-Vì vậy một HTTP span đứng riêng lẻ trong trace UI **không nhất thiết** chứng minh request đã thiếu ChatModel instrumentation. Đối chiếu model provider, streaming mode và version; ưu tiên kiểm chứng bằng số model operations, log correlation và tài liệu của backend trước khi sửa hệ thống tracing.
+Thus a standalone HTTP span in the trace UI **does not necessarily** mean the request lacked ChatModel instrumentation. Cross-check model provider, streaming mode, and version; verify using model operation counts, log correlation, and backend documentation before altering your tracing setup.
 
-## 8. Quan sát Advisor khác với quan sát riêng thao tác memory
+## 8. Observing Advisors vs. Observing Memory Operations Directly
 
-`MessageChatMemoryAdvisor` có các việc như lấy message cũ, ghép prompt và lưu user/assistant. `VectorStoreChatMemoryAdvisor` còn phải dùng embedding và vector query; `SessionAdvisors` trong 2.1 có event reads/writes/compaction.
+`MessageChatMemoryAdvisor` loads old messages, augments prompts, and saves user/assistant messages. `VectorStoreChatMemoryAdvisor` also performs embeddings and vector queries; `SessionAdvisors` in 2.1 perform event reads/writes/compaction.
 
-Spring AI tạo `spring.ai.advisor` để bao phủ hoạt động Advisor nhưng **không hứa tạo sẵn một metric cho mọi lần `ChatMemory.get`, `add` hoặc `clear`**. Nếu performance issue cần tách riêng storage, có thể instrument ở tầng service hoặc decorator repository:
+Spring AI emits `spring.ai.advisor` covering Advisor execution, but **does not promise a built-in metric for every `ChatMemory.get`, `add`, or `clear` call**. When debugging requires isolating storage, instrument at the service layer or with a repository decorator:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -351,7 +351,7 @@ public final class ObservedMemoryReader {
 
     public List<Message> getForAuthorizedConversation(String conversationId) {
 
-        // Caller phải xác nhận owner/tenant trước khi gọi method này.
+        // Caller must verify owner/tenant before invoking this method.
         Observation observation =
                 Observation.createNotStarted("app.ai.memory.get", observations)
                         .lowCardinalityKeyValue("backend", "jdbc")
@@ -372,17 +372,17 @@ public final class ObservedMemoryReader {
 }
 ```
 
-**Đây là class do ứng dụng tự tạo**, không phải API `ObservedMemoryReader` của Spring AI. Nhãn `backend=jdbc` là giả định ví dụ, phải dựa vào implementation thật. Không thêm `conversationId` làm `lowCardinalityKeyValue`: một user có thể tạo hàng nghìn ID, gây **cardinality explosion** ở Prometheus.
+**This is an application-created class**, not a built-in Spring AI `ObservedMemoryReader` API. The `backend=jdbc` tag is an example assumption and must match your actual implementation. Never add `conversationId` as a `lowCardinalityKeyValue`: one user can create thousands of IDs, triggering a **cardinality explosion** in Prometheus.
 
-**Giới hạn scope:** helper chỉ ghi nhận những lần `get` **đi qua nó**. Nếu `MessageChatMemoryAdvisor` đang giữ một bean `ChatMemory` khác và tự gọi `get` trực tiếp, metrics trên helper sẽ **không bao gồm** các lần đọc bên trong Advisor. Muốn instrument toàn bộ, dùng một **decorator `ChatMemory`/`ChatMemoryRepository`** dùng chung ở điểm được Advisor inject, hoặc instrumentation ngay tại datasource/backend có quyền truy cập phù hợp.
+**Scope limitation:** this helper only captures `get` calls **passing through it**. If `MessageChatMemoryAdvisor` holds another `ChatMemory` bean and calls `get` directly, helper metrics will **miss** reads inside the Advisor. To instrument everything, use a **shared `ChatMemory`/`ChatMemoryRepository` decorator** injected into the Advisor, or instrument directly at an authorized datasource/backend layer.
 
-### Tự tạo span quá nhiều có thể làm hại hiệu năng
+### Creating Too Many Spans Hurts Performance
 
-Một Advisor có thể truy xuất 10 document và ghi 20 entry. Nếu mở 30 span nhỏ cho mỗi message, chi phí telemetry và độ phức tạp trace tăng. Chỉ tạo span ở **ranh giới có ý nghĩa vận hành**: `memory.load`, `memory.save`, `rag.search`, `session.compact`; dùng count/size metric tổng hợp cho các item thay vì span từng token hay từng chunk.
+An Advisor might retrieve 10 documents and write 20 entries. Opening 30 tiny spans per message inflates telemetry overhead and trace clutter. Create spans only at **operationally meaningful boundaries**: `memory.load`, `memory.save`, `rag.search`, `session.compact`; use aggregate count/size metrics for items instead of per-token or per-chunk spans.
 
-## 9. Phân biệt self-time của Advisor và storage latency
+## 9. Separating Advisor Self-Time from Storage Latency
 
-Một lớp quan sát hữu ích là tách các thao tác cụ thể:
+A helpful observation pattern separates specific operations:
 
 ```mermaid
 flowchart LR
@@ -395,19 +395,19 @@ flowchart LR
     X --> XM["ChatModel + other advisors"]
 ```
 
-Phân tích:
+Diagnosis:
 
-- Nếu `spring_ai_advisor` tăng nhưng `app_ai_memory_get` ổn định và `gen_ai_client_operation` tăng: nghi vấn nằm ở model/provider, không chỉ ở memory.
-- Nếu `app_ai_memory_get` tăng còn model latency ổn: nghi backend JDBC/Redis/NoSQL, khóa, pool hoặc query.
-- Nếu `db_vector_client_operation{db_operation_name="query"}` tăng: nghi vector index, metadata filter, vector DB hoặc lưu lượng query.
-- Nếu số lần `gen_ai_client_operation` tăng **nhiều hơn số HTTP requests**: kiểm tra tool loop, retry, multiple subscribers hoặc fallback gọi model nhiều lần.
-- Nếu `app_ai_memory_add` tăng sau streaming nhưng user thấy lỗi: kiểm tra persistence state riêng; metric duration không phải bằng chứng user đã nhận đủ response.
+- If `spring_ai_advisor` rises while `app_ai_memory_get` stays steady and `gen_ai_client_operation` rises: suspect the model/provider, not just memory.
+- If `app_ai_memory_get` rises while model latency stays steady: suspect JDBC/Redis/NoSQL backends, locks, pools, or queries.
+- If `db_vector_client_operation{db_operation_name="query"}` rises: suspect vector indexes, metadata filters, vector DB load, or query volume.
+- If `gen_ai_client_operation` counts rise **faster than HTTP requests**: inspect tool loops, retries, multiple subscribers, or multi-call fallbacks.
+- If `app_ai_memory_add` increases after streaming yet users see errors: inspect persistence state separately; timer duration does not prove the user received the full response.
 
-Đừng suy ra “memory lag” chỉ bằng cách lấy `Advisor elapsed - model elapsed` rồi gọi phần dư là database time: các bước khác, model calls lặp và thực thi song song có thể khiến phép trừ vô nghĩa.
+Never deduce "memory lag" simply by computing `Advisor elapsed - model elapsed` and calling the remainder database time: intermediate steps, repeated model calls, and concurrent execution invalidate naive subtraction.
 
-## 10. Metrics token và chi phí mô hình
+## 10. Token Metrics and Model Cost
 
-Spring AI quan sát `ChatModel`, kèm metric `gen_ai.client.token.usage` khi provider có usage. Trong Prometheus, counter điển hình là:
+Spring AI observes `ChatModel` alongside `gen_ai.client.token.usage` when providers report usage. In Prometheus, the typical counter is:
 
 ```text
 gen_ai_client_token_usage_total{
@@ -417,9 +417,9 @@ gen_ai_client_token_usage_total{
 }
 ```
 
-**Không được cộng cả `input`, `output` và `total`**, vì `total` đã bao gồm input/output. Chọn một trong hai cách: sum `total` **hoặc** sum `input` + `output`. Không phải mọi provider trả usage cho mọi kiểu call/stream. Nếu một request không có usage, **đừng tự ghi bằng 0 rồi kết luận không tốn token**.
+**Never sum `input`, `output`, and `total` together**, because `total` already includes input and output. Choose either summing `total` **or** summing `input` + `output`. Not all providers return usage for every call/stream mode. When usage is absent, **never record 0 and conclude zero tokens were consumed**.
 
-PromQL token/giây theo model:
+PromQL for tokens/second by model:
 
 ```promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -429,7 +429,7 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 )
 ```
 
-Token mỗi phút (để thấy tốc độ tiêu thụ):
+Tokens per minute (to visualize consumption rate):
 
 ```promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -439,16 +439,16 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ```
 
-Với tính phí, cần biết giá theo model, loại input/output, cached tokens, embedding model và nơi provider thu phí. **Token count không tự bằng tiền**. Bộ nhớ dài có thể tăng input tokens qua `MessageChatMemoryAdvisor`; RAG và semantic memory tăng số đoạn text gửi model và có thể phát sinh embedding/vector search chi phí riêng.
+For billing, you need rates per model, input/output tiers, cached tokens, embedding models, and provider billing rules. **Token counts are not automatically money.** Long history increases input tokens via `MessageChatMemoryAdvisor`; RAG and semantic memory add prompt passages and can incur separate embedding/vector search costs.
 
-### Đọc usage qua Java
+### Reading Usage in Java
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
 ChatResponse response = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .call()
         .chatResponse();
 
@@ -462,85 +462,85 @@ if (response != null && response.getMetadata() != null) {
 }
 ```
 
-Code dành cho lab với request giả, không log raw prompt hoặc key. `ChatResponse.getMetadata().getUsage()` có thể tổng hợp usage qua các vòng `ToolCallingAdvisor` ở cấp ChatClient; metric model-level lại đo **mỗi model call**. Vì vậy phải so sánh các chỉ số **cùng phạm vi**, tránh coi số tổng của một lượt chat là số một model call.
+This snippet is for lab testing with synthetic requests—never log raw prompts or keys. `ChatResponse.getMetadata().getUsage()` may aggregate usage across `ToolCallingAdvisor` rounds at the ChatClient level, whereas model-level metrics measure **per model call**. Compare metrics at **matching scopes**, avoiding treating a full-turn total as a single model call.
 
-## 11. Tool calling: vì sao request có thể có nhiều model spans?
+## 11. Tool Calling: Why Can One Request Have Multiple Model Spans?
 
-`ToolCallingAdvisor` có thể vận hành:
+`ToolCallingAdvisor` can operate like this:
 
 ```text
 ChatClient call #1
-  ChatModel call #1 → model yêu cầu tool
-  spring.ai.tool    → chạy tool
-  ChatModel call #2 → model dùng kết quả tool
-  ChatClient response cuối
+  ChatModel call #1 → model requests tool
+  spring.ai.tool    → executes tool
+  ChatModel call #2 → model consumes tool result
+  Final ChatClient response
 ```
 
-Vậy:
+Consequently:
 
-- Một `spring.ai.chat.client` không tương đương đúng một `gen_ai.client.operation`.
-- Có thể có nhiều `spring.ai.tool` trong một lượt.
-- Một custom Advisor đặt **bên trong** tool loop có thể chạy nhiều lần; nếu tạo metric `business_requests` ở đó, số “yêu cầu người dùng” bị đếm sai.
-- Tool result dài có thể làm model call sau tốn nhiều token hơn; phải đo theo **model call** và tổng lượt.
-- Một `spring.ai.tool` kết thúc thành công không chứng minh side effect tool đã được xác nhận đến người dùng hoặc đã rollback khi request sau đó lỗi.
+- One `spring.ai.chat.client` does not map 1:1 to one `gen_ai.client.operation`.
+- Multiple `spring.ai.tool` spans can occur within a single turn.
+- A custom Advisor placed **inside** the tool loop can execute multiple times; incrementing a `business_requests` metric there miscounts user turns.
+- Long tool results inflate tokens on subsequent model calls; measure both **per model call** and per turn.
+- A succeeding `spring.ai.tool` span does not prove tool side effects were confirmed to the user or rolled back if the request later fails.
 
-Dùng tag `spring.ai.tool.definition.name` cho loại tool (tập giá trị nhỏ). Không đưa tool arguments/results vào metric labels. Tài liệu Spring AI cho phép bật nội dung tool trong observation, nhưng **mặc định tắt** vì nguy cơ lộ dữ liệu; nên giữ như vậy trong production.
+Use the `spring.ai.tool.definition.name` tag for tool identity (a small bounded set). Never put tool arguments or results in metric labels. Spring AI allows enabling tool content in observations, yet keeps it **off by default** due to data exposure risks; keep it off in production.
 
-### Theo dõi vòng tool bất thường
+### Detecting Abnormal Tool Loops
 
-Một dashboard có thể so:
+A dashboard can compute:
 
 \[
 \text{modelCallsPerChat} =
 \frac{\text{rate(model call count)}}{\text{rate(ChatClient call count)}}
 \]
 
-Đây chỉ là **số trung bình sơ bộ**. Nếu hệ thống có embeddings, cần lọc `gen_ai_operation_name="chat"`. Cũng phải loại những request ChatModel trực tiếp không đi qua `ChatClient`, hoặc tách theo route/service, trước khi diễn giải tỷ lệ.
+This is only a **rough average**. If your system runs embeddings, filter by `gen_ai_operation_name="chat"`. Also exclude direct `ChatModel` calls bypassing `ChatClient`, or segment by route/service before interpreting the ratio.
 
-Khi tỷ lệ tăng đột ngột, kiểm tra tool retry, recursive advisor, streaming reconnect và validation/fallback model calls. Không mặc định đó là lỗi; một tác vụ hợp lệ có thể cần nhiều vòng tool.
+When the ratio jumps unexpectedly, inspect tool retries, recursive advisors, streaming reconnects, and validation/fallback model calls. Do not assume an error automatically; valid tasks may legitimately require multiple tool rounds.
 
-## 12. VectorStore, semantic memory và RAG trong trace
+## 12. VectorStore, Semantic Memory, and RAG in Traces
 
-Cả `VectorStoreChatMemoryAdvisor` và `QuestionAnswerAdvisor` có thể dùng `VectorStore`, nhưng phạm vi khác nhau:
+Both `VectorStoreChatMemoryAdvisor` and `QuestionAnswerAdvisor` can use `VectorStore`, with different scopes:
 
-| Luồng | Query | Điều kiện bảo mật | Metrics cần nhìn |
+| Flow | Query | Security Requirements | Metrics to Watch |
 | --- | --- | --- | --- |
-| Semantic memory | Tìm message liên quan trong cùng conversation. | `conversationId` đã qua kiểm tra owner và metadata filter đúng. | Số vector queries/adds, latency, kết quả truy xuất; token prompt. |
-| RAG | Tìm `Document` trong corpus. | Tenant/ACL/status/source filters. | `db.vector.client.operation`, số document, topK, threshold, latency. |
-| Session Memory | Lấy active view, append events, compaction. | Session ID/owner, giới hạn concurrency. | Custom session store timings, compaction, số event; model tokens. |
-| Message memory | `get/add/clear` message theo ID. | Conversation ownership và store isolation. | Custom memory read/write, window occupancy và lỗi backend. |
+| Semantic memory | Find relevant messages in the same conversation. | Owner-verified `conversationId` and proper metadata filter. | Vector queries/adds, latency, retrieved results; prompt tokens. |
+| RAG | Search `Document`s in a corpus. | Tenant/ACL/status/source filters. | `db.vector.client.operation`, document count, topK, threshold, latency. |
+| Session Memory | Load active view, append events, compact. | Session ID/owner, concurrency bounds. | Custom session store timings, compaction, event counts; model tokens. |
+| Message memory | `get/add/clear` messages by ID. | Conversation ownership and store isolation. | Custom memory read/write, window occupancy, backend errors. |
 
-Spring AI quan sát `db.vector.client.operation` cho các thao tác Vector Store. Các key điển hình gồm `db.operation.name` và `db.system`; một số thông tin như `db.vector.query.top_k` nằm trong trace, **không phải tag time-series mặc định**.
+Spring AI observes `db.vector.client.operation` for Vector Store operations. Typical keys include `db.operation.name` and `db.system`; fields like `db.vector.query.top_k` live in traces, **not as default time-series tags**.
 
-Không lấy `db.vector.query.top_k` trong trace rồi giả định Prometheus có label `top_k`. Muốn dashboard về topK do ứng dụng yêu cầu, có thể ghi một **distribution summary** riêng với tag loại pipeline `memory|rag`, không ghi query hay document IDs.
+Do not take `db.vector.query.top_k` from traces and assume Prometheus has a `top_k` label. To chart requested topK values, record a separate **`DistributionSummary`** tagged by pipeline kind `memory|rag`, never recording queries or document IDs.
 
-**Không ghi vector query text/response vào telemetry** trên production. `spring.ai.vectorstore.observations.log-query-response` mặc định là `false`, vì response có thể chứa dữ liệu của người dùng hoặc tài liệu riêng.
+**Never log vector query text/responses into telemetry** in production. `spring.ai.vectorstore.observations.log-query-response` defaults to `false`, because responses can contain user data or private documents.
 
-### Khi vector search chậm
+### When Vector Search Is Slow
 
-1. Kiểm tra observation `db.vector.client.operation` có được tạo và trace không bị rơi.
-2. Xem loại operation (query hay write).
-3. Xem DB backend, index, metadata filter, kích thước corpus, network latency.
-4. Xem embedding model latency riêng nếu query cần embed.
-5. Xem tài liệu trả về có bị cắt ở `topK`/threshold không.
-6. Xem volume theo tenant/route **qua hệ thống ứng dụng**, không biến tenant ID thành metric label có cardinality cao.
-7. Khi không có kết quả, **không tắt ACL** chỉ để trả được tài liệu.
+1. Confirm `db.vector.client.operation` observations are generated and traces are not dropped.
+2. Check operation type (query vs. write).
+3. Inspect DB backend, indexes, metadata filters, corpus size, and network latency.
+4. Check embedding model latency separately if queries require embedding.
+5. Check whether results are capped by `topK`/thresholds.
+6. Monitor per-tenant/route volume **via application stores**, never converting tenant IDs into high-cardinality metric labels.
+7. When zero hits return, **never disable ACLs** just to force results back.
 
-## 13. Streaming: đo TTFT, tổng thời gian và trạng thái kết thúc
+## 13. Streaming: Measuring TTFT, Total Duration, and Terminal State
 
-Với `ChatClient.stream().content()`, người dùng quan tâm **time-to-first-token (TTFT)** hoặc thực tế hơn là **time-to-first-content-chunk**. Metrics của ChatClient/model có thể đo khoảng thời gian bao trùm stream; chúng **không tự cho biết frontend render ký tự đầu sau bao lâu**.
+With `ChatClient.stream().content()`, users care about **time-to-first-token (TTFT)** or, more practically, **time-to-first-content-chunk**. ChatClient/model metrics capture inclusive stream duration; they **cannot tell how quickly the frontend rendered the first character**.
 
-Ba mốc cần phân biệt:
+Three milestones to distinguish:
 
-| Mốc | Ai đo? | Ý nghĩa |
+| Milestone | Measured By | Meaning |
 | --- | --- | --- |
-| `subscribe` / start | Backend | Bắt đầu quan sát một stream tại server. |
-| First `onNext` | Backend Reactor operator | Server nhìn thấy chunk đầu tiên ở vị trí đo. |
-| Client first render | Browser/client telemetry | Người dùng có thể bắt đầu thấy nội dung. |
+| `subscribe` / start | Backend | Server starts observing the stream. |
+| First `onNext` | Backend Reactor operator | Server sees the first chunk at the measurement point. |
+| Client first render | Browser/client telemetry | User can begin seeing content. |
 
-Backend TTFT ≠ network delivery latency ≠ thời điểm người dùng đọc màn hình.
+Backend TTFT ≠ network delivery latency ≠ moment the user reads the screen.
 
-### Java: đo first chunk và terminal signal mà không log nội dung
+### Java: Measuring First Chunk and Terminal Signal Without Logging Content
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -563,7 +563,7 @@ public final class ObservedStreamService {
     }
 
     public Flux<String> stream(String ownedConversationId, String question) {
-        // Owner và trạng thái conversation phải được service kiểm tra trước.
+        // Owner and conversation state must be verified by the service beforehand.
         return Flux.defer(() -> {
             long started = System.nanoTime();
             AtomicBoolean firstChunk = new AtomicBoolean();
@@ -596,34 +596,34 @@ public final class ObservedStreamService {
 }
 ```
 
-Giả định `client` có Advisor memory phù hợp và `ownedConversationId` được kiểm tra ở **trước subscribe**. Timer `app.ai.stream.first_chunk` và Counter `app.ai.stream.terminated` là **metrics do ứng dụng tự định nghĩa**, không phải tên Spring AI export mặc định.
+Assumes `client` has an appropriate memory Advisor configured and `ownedConversationId` was verified **before subscribing**. The `app.ai.stream.first_chunk` Timer and `app.ai.stream.terminated` Counter are **application-defined metrics**, not default Spring AI exports.
 
-Các lưu ý thực tế:
+Practical notes:
 
-- `Flux.defer` tạo state cho **mỗi subscription**, tránh dùng `AtomicBoolean` singleton.
-- Một source có thể hoàn tất mà không phát chunk text; timer first-chunk không được ghi mẫu, đó không có nghĩa TTFT bằng 0.
-- `doFinally` nhìn thấy `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL` tại vị trí operator; **không** chứng minh repository đã commit hoặc browser nhận toàn bộ.
-- Browser có thể ngắt kết nối nhưng upstream tiếp tục chạy một thời gian; cần so sánh telemetry client/server.
-- Hai lần subscribe vào cold stream có thể gọi model hai lần và ghi memory trùng. Không chỉ xem nó là “hai mẫu metric”.
-- Đo thêm event size/count nếu cần, nhưng **không ghi raw delta** hoặc `conversationId` làm tag.
+- `Flux.defer` creates fresh state **per subscription**, avoiding singleton `AtomicBoolean` bugs.
+- A source can complete without emitting any text chunk; no first-chunk sample is recorded, which does not mean TTFT equals 0.
+- `doFinally` observes `ON_COMPLETE`, `ON_ERROR`, or `CANCEL` at that operator position; it **does not** prove the repository committed or the browser received everything.
+- A browser may disconnect while upstream runs briefly longer; compare client and server telemetry.
+- Subscribing twice to a cold stream can invoke the model twice and write duplicate memory—never dismiss it as just "two metric samples".
+- Measure event sizes/counts if helpful, but **never log raw deltas** or `conversationId` as tags.
 
-## 14. Conversation ID, trace ID và request ID: ba vai trò khác nhau
+## 14. Conversation ID, Trace ID, and Request ID: Three Distinct Roles
 
-| ID | Dùng để làm gì? | Được đưa vào đâu? |
+| ID | Purpose | Where It Belongs |
 | --- | --- | --- |
-| `conversationId` / `sessionId` | Phân vùng bộ nhớ hội thoại và kiểm soát owner. | Advisor context và repository; có thể xuất hiện ở trace high-cardinality. |
-| `traceId` | Liên hệ các spans của một hành trình hệ thống. | Tracing backend và MDC/log correlation. |
-| `requestId` / `turnId` | Idempotency, retry và audit một lượt nghiệp vụ. | Backend registry, API response theo chính sách; có thể liên hệ trace an toàn. |
+| `conversationId` / `sessionId` | Partitions conversation memory and enforces ownership. | Advisor context and repositories; may appear as high-cardinality trace attribute. |
+| `traceId` | Links spans across one system execution path. | Tracing backend and MDC/log correlation. |
+| `requestId` / `turnId` | Idempotency, retries, and auditing one business turn. | Backend registry, API responses per policy; safely linkable to traces. |
 
-Một request có thể tạo **nhiều** model spans nhưng vẫn thuộc một trace; ngược lại một conversation kéo dài nhiều ngày có thể gồm **hàng trăm trace khác nhau**.
+One request can emit **many** model spans within a single trace; conversely, a multi-day conversation spans **hundreds of distinct traces**.
 
-**Không dùng conversationId làm traceId và cũng không lấy traceId để truy xuất history.** ID của trace thường thay theo request; conversation ID ổn định qua các lượt. Với streaming reconnect hoặc job bất đồng bộ, liên kết nhân quả có thể là trace links hoặc metadata kiểm soát riêng, không nhất thiết là cùng trace root.
+**Never use `conversationId` as `traceId`, and never use `traceId` to look up history.** Trace IDs change per request; conversation IDs persist across turns. For streaming reconnects or async jobs, causal links may use trace links or explicit correlation metadata rather than sharing one root trace.
 
-Spring Boot + Micrometer Tracing có thể thêm `traceId` và `spanId` vào MDC của log khi có scope phù hợp. Sử dụng correlation IDs để liên hệ lỗi nhưng không tự đổ full prompt/history vào log. Với Reactor async, kiểm tra cấu hình context propagation và client HTTP được auto-configured để không mất trace giữa thread/scheduler.
+Spring Boot + Micrometer Tracing can populate `traceId` and `spanId` in log MDC when a scope is active. Use correlation IDs to trace errors without dumping full prompts/histories into logs. With async Reactor pipelines, verify context propagation and auto-configured HTTP clients so traces are not dropped across threads/schedulers.
 
-## 15. Quan sát lỗi, timeout, retry và cancellation
+## 15. Observing Errors, Timeouts, Retries, and Cancellations
 
-Trong metrics timer, tag `error` thường có tên loại exception hoặc `none`. Từ đó có thể tính tỉ lệ lỗi theo Advisor:
+In timer metrics, the `error` tag typically holds the exception type name or `none`. You can compute error rates per Advisor:
 
 ```promql
 sum by (spring_ai_advisor_name) (
@@ -638,268 +638,267 @@ clamp_min(
 )
 ```
 
-Đây là **tỷ lệ operation bị ghi lỗi** theo observation, không phải tỉ lệ user thấy “câu trả lời tệ”. Nếu ứng dụng bắt exception và chuyển thành fallback thành công, timer ngoài có thể không có tag error dù phía trong đã lỗi. Ngược lại một lỗi từ inner Advisor có thể xuất hiện ở nhiều observation lồng nhau; **không cộng số lỗi của các Advisor thành “số request lỗi”**.
+This measures the **technical operation error rate** seen by observations, not the rate at which users experience "bad answers". If the app catches an exception and falls back cleanly, the outer timer may show `error=none` even though an inner step failed. Conversely, one inner Advisor exception can bubble through several nested observations; **never sum Advisor error counts as "failed user requests"**.
 
-Các tình huống cần đo riêng:
+Scenarios to monitor explicitly:
 
-| Tình huống | Số đo/trace gợi ý | Cảnh báo |
+| Scenario | Suggested Metric/Trace | Warning |
 | --- | --- | --- |
-| Chat provider timeout | Model error rate, timeout count, retry attempts. | Một attempt timeout không bảo đảm provider chưa xử lý token. |
-| Vector Store timeout | Query latency/error theo backend. | Không fallback sang search toàn corpus khi filter thất bại. |
-| Memory write thất bại | Custom memory save failure + trạng thái lượt chưa commit. | UI nhận text không đồng nghĩa memory đã lưu. |
-| Tool failure | `spring.ai.tool` error, tool operation ID. | Không retry side effect mù quáng. |
-| Stream cancel | `app.ai.stream.terminated{signal="cancel"}` hoặc tên enum tương ứng. | Hủy subscriber không nhất thiết hủy mọi work ngay lập tức. |
-| Retry toàn pipeline | Attempts/requestId, model calls/ChatClient call ratio. | Có thể ghi trùng user/assistant và tăng chi phí. |
-| Context overflow | Input estimates, provider error class, history size. | Không log full prompt để chẩn đoán trong production. |
+| Chat provider timeout | Model error rate, timeout counts, retry attempts. | A timed-out attempt does not guarantee the provider did not bill tokens. |
+| Vector Store timeout | Query latency/errors per backend. | Never fall back to full-corpus search when filters fail. |
+| Memory write failure | Custom memory save failure + uncommitted turn state. | UI receiving text does not guarantee memory persisted. |
+| Tool failure | `spring.ai.tool` errors, tool operation IDs. | Never blindly retry side effects. |
+| Stream cancellation | `app.ai.stream.terminated{signal="cancel"}` or matching enum name. | Subscriber cancel does not always halt all upstream work instantly. |
+| Full-pipeline retries | Attempts per `requestId`, model calls per `ChatClient` call ratio. | Can duplicate user/assistant writes and raise cost. |
+| Context overflow | Input estimates, provider error class, history size. | Never log full prompts in production to debug. |
 
-**Không suy rằng “error=none” đồng nghĩa câu trả lời đúng, an toàn hay đã được lưu.** Observability đo hành vi kỹ thuật; cần các quality/consistency assertions riêng.
+**Do not assume `error=none` means the answer is accurate, safe, or persisted.** Observability tracks technical execution; pair it with explicit quality and consistency assertions.
 
-## 16. Kiểm soát cardinality và dữ liệu nhạy cảm
+## 16. Controlling Cardinality and Sensitive Data
 
-Trong LLM, prompt, response, memory, RAG documents và tool arguments có thể chứa dữ liệu rất riêng tư. Việc bật telemetry không có nghĩa được sao chép những dữ liệu đó sang monitoring backend.
+In LLM applications, prompts, responses, memories, RAG documents, and tool arguments often contain highly private data. Enabling telemetry never justifies copying that data into monitoring backends.
 
-### Những cấu hình Spring AI cần biết
+### Spring AI Configuration Flags to Know
 
-| Thuộc tính | Mặc định | Dùng để làm gì? |
+| Property | Default | Purpose |
 | --- | --- | --- |
-| `spring.ai.chat.client.observations.log-prompt` | `false` | Log prompt ở tầng ChatClient. |
-| `spring.ai.chat.client.observations.log-completion` | `false` | Log completion ở tầng ChatClient. |
-| `spring.ai.chat.observations.log-prompt` | `false` | Log prompt ở tầng ChatModel. |
-| `spring.ai.chat.observations.log-completion` | `false` | Log completion ở tầng ChatModel. |
-| `spring.ai.chat.observations.include-error-logging` | `false` | Bổ sung logging lỗi trong observations. |
-| `spring.ai.tools.observations.include-content` | `false` | Xuất tool arguments/results vào span attributes. |
-| `spring.ai.vectorstore.observations.log-query-response` | `false` | Log nội dung kết quả vector search. |
+| `spring.ai.chat.client.observations.log-prompt` | `false` | Logs prompts at the `ChatClient` layer. |
+| `spring.ai.chat.client.observations.log-completion` | `false` | Logs completions at the `ChatClient` layer. |
+| `spring.ai.chat.observations.log-prompt` | `false` | Logs prompts at the `ChatModel` layer. |
+| `spring.ai.chat.observations.log-completion` | `false` | Logs completions at the `ChatModel` layer. |
+| `spring.ai.chat.observations.include-error-logging` | `false` | Adds error logging inside observations. |
+| `spring.ai.tools.observations.include-content` | `false` | Emits tool arguments/results as span attributes. |
+| `spring.ai.vectorstore.observations.log-query-response` | `false` | Logs vector search result contents. |
 
-Khi bật một trong các cờ trên, phải đánh giá ai có quyền đọc log/trace, thời gian retention, khả năng xóa theo yêu cầu và redaction. Chỉ bật trong môi trường lab với dữ liệu giả nếu thực sự cần xem payload.
+If enabling any flag above, assess who can read logs/traces, retention periods, deletion compliance, and redaction. Enable them only in lab environments with synthetic data when payload inspection is genuinely required.
 
-### Những tag nên và không nên dùng
+### Tags to Use vs. Avoid
 
-| Mục đích | Có thể dùng low-cardinality | Tránh trong metric labels |
+| Purpose | Safe Low-Cardinality Choice | Avoid in Metric Labels |
 | --- | --- | --- |
-| Phân loại model | Tên model/provider trong tập được quản lý. | Raw prompt hoặc model URL chứa token. |
-| Phân loại Advisor | `spring.ai.advisor.name`. | `conversationId`, `userId`, `sessionId`. |
-| Phân loại backend | `backend=jdbc/redis/vector`. | Connection string, host chứa tenant ID. |
-| Phân loại request | `mode=call/stream`, `status=success/error/cancel`. | Path thực có UUID, full query string, document title. |
-| Phân loại tool | Tool name từ allowlist. | Tool arguments, results hoặc private entity IDs. |
+| Categorize model | Managed set of model/provider names. | Raw prompts or model URLs containing tokens. |
+| Categorize Advisor | `spring.ai.advisor.name`. | `conversationId`, `userId`, `sessionId`. |
+| Categorize backend | `backend=jdbc/redis/vector`. | Connection strings or hosts embedding tenant IDs. |
+| Categorize request | `mode=call/stream`, `status=success/error/cancel`. | Paths with UUIDs, raw query strings, document titles. |
+| Categorize tools | Tool name from allowlist. | Tool arguments, results, or private entity IDs. |
 
-**Cardinality explosion** có thể làm Prometheus tốn nhiều RAM/disk hoặc backend thu phí theo số series. Một tag có một triệu user IDs sẽ tạo lượng series rất lớn khi kết hợp với model/Advisor/status. Thay vào đó dùng low-card labels, hoặc hệ thống nghiệp vụ/trace có quyền riêng để tra vấn đề của từng request.
+**Cardinality explosion** spikes Prometheus RAM/disk usage or drives up series-based vendor bills. A tag holding a million user IDs multiplies across every model/Advisor/status combination. Stick to low-cardinality labels, and use an authorized business/trace store to investigate individual requests.
 
-### Trace high-cardinality cũng có chính sách riêng
+### High-Cardinality Trace Data Needs Its Own Policy
 
-Spring AI có thể gắn `spring.ai.chat.client.conversation.id` vào trace. Nếu dữ liệu này được coi là định danh cá nhân theo chính sách tổ chức, cần giới hạn người xem trace, áp redaction/truncation ở exporter/collector hoặc kiểm soát việc thu thập. **“Nó không phải metric label” không có nghĩa được phép xuất ra mọi nơi.**
+Spring AI may attach `spring.ai.chat.client.conversation.id` to traces. If your organization treats that ID as personal data, restrict trace viewer access, configure exporter/collector redaction/truncation, or control collection. **"It is not a metric label" does not mean it is safe to broadcast everywhere.**
 
-## 17. Session Memory 2.1 và khả năng giám sát khác ChatMemory
+## 17. Session Memory 2.1 Observability Differs from ChatMemory
 
-Session Memory dùng `SessionAdvisors`, `SessionService` và `SessionRepository`:
+Session Memory uses `SessionAdvisors`, `SessionService`, and `SessionRepository`:
 
-- `SessionTurnAdvisor` bao ngoài một lượt `ChatClient`, điều phối hoàn tất/compaction.
-- `SessionMemoryAdvisor` nằm trong tool loop để quản lý active view và events.
-- `SessionRepository` có thể là JDBC/implementation phù hợp, với truy vấn/số event khác hẳn `ChatMemoryRepository`.
-- Việc compaction có thể thu nhỏ active view nhưng **không xóa event log gốc**.
+- `SessionTurnAdvisor` wraps a full `ChatClient` turn, coordinating completion/compaction.
+- `SessionMemoryAdvisor` sits inside the tool loop to manage the active view and events.
+- `SessionRepository` uses JDBC/supported stores with query patterns and event counts quite different from `ChatMemoryRepository`.
+- Compaction shrinks the active view **without deleting the underlying event log**.
 
-Vì vậy khi chuyển API:
+When migrating APIs:
 
-| Trước — ChatMemory | Sau — Session Memory 2.1 | Nên đo |
+| Before — ChatMemory | After — Session Memory 2.1 | What to Measure |
 | --- | --- | --- |
-| `memory.get(id)` | `sessionService.getActiveMessages(id)` / event reads. | Latency read, số message/event trong active view. |
-| `memory.add(id, ...)` | `sessionService.appendMessage` và writes trong Session Advisor. | Write latency, failure, event count. |
-| `MessageWindowChatMemory.maxMessages` | Window/compaction strategies. | Kích thước active view, số lần compaction, token tiết kiệm (nếu tính được). |
-| `ChatMemory.clear(id)` | `sessionService.delete(id)` cho xóa cả session. | Erasure attempts/success và cleanup latency. |
-| Legacy memory Advisor bên ngoài tool | `SessionMemoryAdvisor` trong tool loop. | Số model rounds, tool events, event-store latency. |
+| `memory.get(id)` | `sessionService.getActiveMessages(id)` / event reads. | Read latency, messages/events in active view. |
+| `memory.add(id, ...)` | `sessionService.appendMessage` and Session Advisor writes. | Write latency, failures, event counts. |
+| `MessageWindowChatMemory.maxMessages` | Window/compaction strategies. | Active view size, compaction frequency, estimated tokens saved (if tracked). |
+| `ChatMemory.clear(id)` | `sessionService.delete(id)` to delete whole session. | Deletion attempts/successes and cleanup latency. |
+| Legacy memory Advisor outside tools | `SessionMemoryAdvisor` inside tool loop. | Model rounds, tool events, event-store latency. |
 
-**Đừng tạo mọi metric Session bằng cách đếm mỗi vòng tool là một lượt người dùng.** Một session chỉ nên có một ChatClient call đang chạy tại một thời điểm theo hướng dẫn Spring AI 2.1, để tránh event interleaving. Cần giám sát số cuộc gọi đồng thời trên cùng session ở tầng ứng dụng nếu đây là rủi ro.
+**Never build Session metrics by counting every tool round as a user turn.** Per Spring AI 2.1 guidance, only one `ChatClient` call should run on a session at a time to avoid event interleaving. Monitor concurrent calls on the same session at the application layer if concurrency poses a risk.
 
-Khi instrument repository, **không ghi nội dung event log vào spans**. Với lỗi replay một tool call, trace về số event, version và trạng thái đủ giúp điều tra mà không cần dump toàn bộ output của công cụ.
+When instrumenting repositories, **never write event log contents into spans**. For tool-call replay errors, tracing event counts, versions, and statuses suffices without dumping entire tool outputs.
 
-## 18. Thiết kế dashboard điều hành và SLO
+## 18. Designing Operations Dashboards and SLOs
 
-Một dashboard hữu ích không chỉ có một đồ thị latency. Nó nên giúp trả lời các câu hỏi: **nhanh không, ổn định không, có tốn tiền không, memory có thật sự lưu được không, và dữ liệu có đúng scope không?**
+A useful dashboard needs more than a single latency chart. It should answer: **is it fast, stable, cost-effective, actually persisting memory, and enforcing proper scope?**
 
-| Panel | Nguồn metrics | Cách diễn giải |
+| Panel | Metric Source | Interpretation |
 | --- | --- | --- |
-| ChatClient throughput (RPS) | `spring_ai_chat_client_seconds_count` | Tốc độ requests hoàn tất. |
-| ChatClient latency p50/p95 | Histogram `spring.ai.chat.client`. | Trải nghiệm end-to-end phía server trong ChatClient. |
-| Advisor latency p95 theo tên | Histogram `spring.ai.advisor`. | Thời gian **inclusive** của mỗi Advisor. |
-| Model latency p95 | `gen_ai_client_operation_seconds_bucket`. | Độ trễ model/provider. |
-| Model/token usage per minute | `gen_ai_client_token_usage_total`. | Dự báo chi phí và context growth. |
-| Tool call count/error | `spring_ai_tool_seconds_count`. | Số lần gọi, lỗi, bất thường trong tool loop. |
-| Vector query p95/error | `db_vector_client_operation_seconds_bucket`. | Hiệu năng RAG và semantic memory. |
-| Memory repository read/write p95 | `app.ai.memory.get/save` tùy chỉnh. | Độ trễ storage không bị lẫn model. |
-| In-flight calls | `*_active...` tùy registry. | Concurrency, overload, pool pressure. |
-| Streaming first chunk p95 | `app.ai.stream.first_chunk` tùy chỉnh. | Thời gian đến chunk đầu tiên ở backend. |
-| Memory persistence failures | Custom counter + audit. | Lỗi mất history dù output đã đến UI. |
+| ChatClient throughput (RPS) | `spring_ai_chat_client_seconds_count` | Completed request rate. |
+| ChatClient latency p50/p95 | `spring.ai.chat.client` histogram. | Server-side end-to-end `ChatClient` experience. |
+| Advisor latency p95 by name | `spring.ai.advisor` histogram. | **Inclusive** duration per Advisor. |
+| Model latency p95 | `gen_ai_client_operation_seconds_bucket`. | Model/provider latency. |
+| Model/token usage per minute | `gen_ai_client_token_usage_total`. | Cost forecasting and context growth. |
+| Tool call count/errors | `spring_ai_tool_seconds_count`. | Invocation rates, errors, tool-loop anomalies. |
+| Vector query p95/errors | `db_vector_client_operation_seconds_bucket`. | RAG and semantic memory performance. |
+| Memory repository read/write p95 | Custom `app.ai.memory.get/save`. | Storage latency isolated from the model. |
+| In-flight calls | `*_active...` depending on registry. | Concurrency, saturation, pool pressure. |
+| Streaming first-chunk p95 | Custom `app.ai.stream.first_chunk`. | Backend time to first chunk. |
+| Memory persistence failures | Custom counter + audit. | Silent history loss despite UI output. |
 
-### Ví dụ SLO để bắt đầu thảo luận
+### Sample SLOs to Start Discussions
 
-Các giá trị sau **chỉ là bài tập thiết kế**, không phải chuẩn của Spring AI:
+The targets below are **design exercises only**, not Spring AI standards:
 
-- 99% chat requests thành công về mặt kỹ thuật trong một khoảng đo đã chọn.
-- p95 ChatClient latency dưới ngưỡng do team đo bằng baseline (chẳng hạn 6 giây với một task đơn giản).
-- p95 first-content-chunk dưới ngưỡng UX do sản phẩm xác nhận.
-- Tỷ lệ lưu assistant thành công sau model completion vượt ngưỡng nghiệp vụ.
-- Không có truy xuất tài liệu cross-tenant trong security tests.
-- Ngân sách input/output/embedding nằm dưới quota được duyệt.
+- 99% of chat requests technically succeed over the chosen measurement window.
+- P95 `ChatClient` latency stays below the team's baseline target (e.g., 6 seconds for a simple task).
+- P95 first-content-chunk stays under the product-validated UX threshold.
+- Assistant persistence success rate post-model-completion exceeds business targets.
+- Zero cross-tenant document retrievals in security tests.
+- Input/output/embedding spend remains within approved quotas.
 
-Quan trọng: **SLO latency không được “đạt” bằng cách bỏ qua xác minh owner hay giảm audit cần thiết**. Cần đánh giá trade-off chất lượng, token cost và quyền riêng tư.
+Crucially: **latency SLOs must never be "met" by skipping ownership checks or cutting required audits**. Evaluate trade-offs across quality, token cost, and privacy.
 
-### Alert nào có ích?
+### Which Alerts Are Actionable?
 
-Nên ưu tiên alert có hành động rõ:
+Prioritize actionable alerts:
 
-1. Model 5xx/timeout tăng, tool failure ratio vượt baseline.
-2. Latency vector queries tăng cùng lúc `memory.get` hoặc RAG latency tăng.
-3. In-flight operations kéo dài, dấu hiệu pool exhaustion/backpressure.
-4. Token consumption tăng bất thường mà throughput không tăng.
-5. Memory save error tăng, output UI có dấu hiệu không đồng bộ persistence.
-6. Trace exporter/Prometheus scrape thất bại quá lâu (mất khả năng quan sát).
-7. Authorization-denied spikes hoặc filter mismatch trong audit (không log plaintext).
+1. Model 5xx/timeouts rising, or tool failure ratio exceeding baseline.
+2. Vector query latency spiking alongside `memory.get` or RAG latency.
+3. Long-lived in-flight operations signaling pool exhaustion/backpressure.
+4. Token consumption surging while throughput stays flat.
+5. Memory save errors rising, indicating UI output drifting out of sync with persistence.
+6. Trace exporter/Prometheus scrapes failing too long (loss of observability).
+7. Authorization-denied spikes or filter mismatches in audits (without logging plaintext).
 
-Tránh alert trên **một** request AI chậm nếu sản phẩm có nhiều loại task dài ngắn; nên phân loại route/model/task bằng nhãn low-cardinality được kiểm soát.
+Avoid alerting on **a single** slow AI request if the product serves diverse short and long tasks; categorize routes/models/tasks via controlled low-cardinality labels.
 
-## 19. Khi metric và trace “không khớp”
+## 19. When Metrics and Traces "Disagree"
 
-Đây là các trường hợp rất dễ gây hiểu nhầm:
+These situations are frequently misinterpreted:
 
-| Hiện tượng | Giải thích có thể | Hướng kiểm tra |
+| Symptom | Possible Explanation | How to Check |
 | --- | --- | --- |
-| `ChatClient` count=1, `ChatModel` count=3 | Một lượt có 3 model rounds do tool/validation/retry. | Tool spans, model operation names, retry policy. |
-| Model timer tăng nhưng không thấy đủ spans | Trace sampling, propagation mất qua scheduler hoặc exporter lỗi. | Sampling setting, Reactor context, exporter/collector. |
-| Advisor timer lớn hơn tổng model timer | Advisor còn history/RAG/tools; các spans có thể lồng nhau. | Chọn trace cụ thể; đo memory DB riêng. |
-| Prometheus không có `_bucket` | Histogram chưa bật cho timer. | Cấu hình percentiles histogram và kiểm tra scrape. |
-| Mọi request có 0 tokens | Provider không trả usage hoặc chọn nhầm series. | `ChatResponseMetadata.Usage`, provider support, label `total`. |
-| Sau deploy không thấy `spring_ai_advisor` | Chưa có request, missing registry, Advisor không được đăng ký. | `/actuator/metrics`, bean wiring, endpoint exposure. |
-| Trace không nối HTTP span vào model stream | Có thể là giới hạn propagation ở OpenAI streaming đã được document. | So version/provider, `traceparent`, known limitation. |
-| Error ratio thấp nhưng UI báo lỗi nhiều | Lỗi bắt/chuyển thành fallback success hoặc nằm ngoài ChatClient. | HTTP 5xx, business failure counters, telemetry client. |
-| `doFinally(CANCEL)` tăng nhưng provider bills vẫn cao | Cancel không nhất thiết dừng provider kịp. | Provider usage, gateway logs, retry behavior. |
-| Vector search p95 tốt nhưng đáp án kém | Metric đo latency, không đo recall/relevance/ACL. | Retrieval quality eval, source/citation tests, security. |
+| `ChatClient` count=1, `ChatModel` count=3 | One turn triggered 3 model rounds from tools/validation/retries. | Tool spans, model operation names, retry policies. |
+| Model timer rises yet spans look missing | Trace sampling, context lost across scheduler, or exporter failures. | Sampling config, Reactor context, exporter/collector. |
+| Advisor timer exceeds sum of model timers | Advisor includes history/RAG/tools; spans can overlap/nest. | Inspect a specific trace; measure memory DB separately. |
+| Prometheus lacks `_bucket` series | Histograms not enabled for that timer. | Enable percentile histograms and verify scrape output. |
+| All requests report 0 tokens | Provider omits usage or wrong series selected. | `ChatResponseMetadata.Usage`, provider support, `total` label. |
+| `spring_ai_advisor` missing after deploy | No traffic yet, missing registry, or Advisor not registered. | `/actuator/metrics`, bean wiring, endpoint exposure. |
+| Trace fails to nest HTTP span under model stream | Known propagation limit in OpenAI streaming. | Check version/provider, `traceparent`, documented limitations. |
+| Low error ratio yet UI reports many errors | Exceptions caught into fallback success or thrown outside `ChatClient`. | HTTP 5xx, business failure counters, client telemetry. |
+| `doFinally(CANCEL)` rises yet provider bills stay high | Cancelling locally does not always halt provider execution immediately. | Provider usage, gateway logs, retry behavior. |
+| Good vector search p95 yet poor answers | Metric measures latency, not recall/relevance/ACLs. | Retrieval quality evals, citation checks, security tests. |
 
-Một lỗi thô khác: lấy một trace được lấy mẫu rồi suy ra toàn hệ thống có đúng một error. Trace sampling làm **mất một phần phân bố**; metrics tổng hợp ở backend giám sát thường phù hợp hơn để tính rate/latency.
+Another common mistake: grabbing one sampled trace and concluding the entire system had only one error. Trace sampling **drops part of the distribution**; aggregated metrics in the monitoring backend are better suited for rates and latency distributions.
 
-## 20. Bài thực hành A: bật metrics và nhận diện Advisor
+## 20. Hands-On Lab A: Enabling Metrics and Identifying Advisors
 
-**Bối cảnh:** chatbot học Spring AI dùng `ChatClient` và `MessageChatMemoryAdvisor` hoặc `SessionAdvisors`. Ở lab có thể dùng fake ChatModel để tránh tốn phí; muốn thấy observation ChatModel thực từ provider, cần backend tương thích và config tương ứng.
+**Context:** A Spring AI learning chatbot uses `ChatClient` and `MessageChatMemoryAdvisor` or `SessionAdvisors`. In the lab you may use a fake `ChatModel` to avoid spend; to observe live provider `ChatModel` metrics, configure a compatible backend.
 
-1. Thêm `spring-boot-starter-actuator` và `micrometer-registry-prometheus`.
-2. Expose `health,metrics,prometheus` trên localhost/nội bộ; không công khai toàn bộ Actuator.
-3. Tạo `ChatClient` với một memory Advisor và một RAG Advisor đã cấu hình filter an toàn.
-4. Gửi hai lượt cùng `conversationId`/`sessionId` đã xác thực.
-5. Gọi `GET /actuator/metrics`, tìm `spring.ai.chat.client` và `spring.ai.advisor`.
-6. Mở `GET /actuator/prometheus`, tìm `spring_ai_chat_client_seconds_count`, `spring_ai_advisor_seconds_count`.
-7. So label `spring_ai_advisor_name` cho đúng Advisor; nếu không có, xem Advisor đã đăng ký vào client nào.
-8. Kiểm tra riêng `gen_ai_client_operation_seconds_count`, `db_vector_client_operation_seconds_count` nếu model/vector store đang instrument.
-9. Đo sau khi gửi RAG request; không tự giả định vector query sẽ xuất hiện nếu không có RAG/vector call.
-10. Tắt mọi flag log prompt/content trước khi dùng dữ liệu người dùng thật.
+1. Add `spring-boot-starter-actuator` and `micrometer-registry-prometheus`.
+2. Expose `health,metrics,prometheus` on localhost/internal network; never expose all Actuator endpoints publicly.
+3. Build a `ChatClient` with one memory Advisor and one RAG Advisor configured with safe filters.
+4. Send two turns using the same verified `conversationId`/`sessionId`.
+5. Call `GET /actuator/metrics` and locate `spring.ai.chat.client` and `spring.ai.advisor`.
+6. Open `GET /actuator/prometheus` and find `spring_ai_chat_client_seconds_count` and `spring_ai_advisor_seconds_count`.
+7. Match `spring_ai_advisor_name` labels to your Advisors; if absent, verify how Advisors were registered on the client.
+8. Inspect `gen_ai_client_operation_seconds_count` and `db_vector_client_operation_seconds_count` separately when model/vector store are instrumented.
+9. Measure after sending a RAG request; do not assume vector queries appear without an actual RAG/vector call.
+10. Turn off all prompt/content logging flags before touching real user data.
 
-Kết quả đạt khi phân biệt được **một ChatClient call** với **nhiều Advisor/model/vector/tool operations** và nhìn thấy các nhãn low-cardinality phù hợp.
+Success means distinguishing **one `ChatClient` call** from **multiple Advisor/model/vector/tool operations** and verifying proper low-cardinality labels.
 
-## 21. Bài thực hành B: trace memory + RAG + tool
+## 21. Hands-On Lab B: Tracing Memory + RAG + Tools
 
-Giả lập hai loại request:
+Simulate two request types:
 
-- **R1:** hỏi tiếp hội thoại cũ, có memory nhưng không cần RAG.
-- **R2:** hỏi về tài liệu dự án, có RAG và một tool truy vấn dữ liệu test.
+- **R1:** follow-up in an existing conversation, using memory without needing RAG.
+- **R2:** question about project docs, triggering RAG and a tool querying test data.
 
-Quy trình:
+Procedure:
 
-1. Bật tracing exporter phù hợp Spring Boot major version.
-2. Trong lab, đặt sampling probability `1.0` để dễ thấy mọi request; **không mặc định giữ 100% ở production**.
-3. Chạy R1, R2; mở Zipkin/Jaeger/Tempo hoặc backend hỗ trợ OTLP.
-4. Tìm trace theo HTTP request time/trace ID.
-5. Với R1, xác định Advisor name, model span và thời gian response.
-6. Với R2, xác định vector query và tool spans; đếm số model calls.
-7. So thời gian ChatClient vs Advisor inclusive; không cộng những span lồng nhau.
-8. Kiểm tra trace propagation sang service ngoài bằng `traceparent` khi HTTP client được instrument.
-9. Đọc log có trace ID (đã khử dữ liệu nhạy cảm), xác nhận có thể liên hệ error message với trace.
-10. Hủy stream giữa chừng và xem terminal signal; xác nhận không đánh dấu “PERSISTED” chỉ dựa vào chunk UI.
-11. Chạy fake RAG backend chậm để xem latency có xuất hiện ở `db.vector.client.operation` hoặc observation tùy chỉnh hay không.
-12. Lưu bản ghi quan sát gồm tên span, duration, số vòng tool, nguyên nhân lỗi — **không lưu prompt thật**.
+1. Enable a tracing exporter matching your Spring Boot major version.
+2. In the lab, set sampling probability to `1.0` to inspect every request; **never leave 100% sampling on by default in production**.
+3. Run R1 and R2; open Zipkin/Jaeger/Tempo or your OTLP backend.
+4. Locate traces by HTTP timestamp/trace ID.
+5. For R1, inspect Advisor names, model spans, and response duration.
+6. For R2, inspect vector query and tool spans; count model calls.
+7. Compare `ChatClient` vs. inclusive Advisor durations; never add nested spans together.
+8. Verify trace propagation to external services via `traceparent` when HTTP clients are instrumented.
+9. Inspect logs carrying trace IDs (sanitized of sensitive data) to confirm error correlation works.
+10. Cancel a stream mid-flight and check the terminal signal; confirm you do not mark "PERSISTED" solely from UI chunks.
+11. Slow down a fake RAG backend and confirm latency surfaces in `db.vector.client.operation` or custom observations.
+12. Save an observation summary containing span names, durations, tool rounds, and error causes—**never saving raw prompts**.
 
-### Bảng kết quả cho lab
+### Lab Results Table
 
-| Request | ChatClient latency | Model calls | Vector ops | Tool calls | Memory read/write | Status |
+| Request | ChatClient Latency | Model Calls | Vector Ops | Tool Calls | Memory Read/Write | Status |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| R1 — Memory | Đo | Đếm | Đếm | Đếm | Từ custom metric/log an toàn | PASS/FAIL |
-| R2 — RAG + tool | Đo | Đếm | Đếm | Đếm | Từ custom metric/log an toàn | PASS/FAIL |
-| R3 — Stream cancel | Đo tới cancel | Đếm | Đếm | Đếm | Kiểm tra readback repository | CANCEL/ERROR |
-| R4 — Retry | Đo từng attempt | Đếm | Đếm | Đếm | Kiểm tra duplicate writes | PASS/FAIL |
+| R1 — Memory | Measure | Count | Count | Count | From safe custom metric/log | PASS/FAIL |
+| R2 — RAG + tool | Measure | Count | Count | Count | From safe custom metric/log | PASS/FAIL |
+| R3 — Stream cancel | Measure until cancel | Count | Count | Count | Verify via repository readback | CANCEL/ERROR |
+| R4 — Retry | Measure per attempt | Count | Count | Count | Verify duplicate writes | PASS/FAIL |
 
-## 22. Bài thực hành C: metric tự tạo và kiểm thử không lộ dữ liệu
+## 22. Hands-On Lab C: Custom Metrics and Zero-Leak Testing
 
-Thiết kế một `ObservedMemoryReader` và `ObservedStreamService` như ví dụ:
+Implement `ObservedMemoryReader` and `ObservedStreamService` as shown:
 
-1. Tạo `SimpleMeterRegistry` hoặc `ObservationRegistry` thử nghiệm để không cần exporter ngoài.
-2. Gọi `memory.get(id)` trên một conversation giả đã xác thực, đo observation `app.ai.memory.get`.
-3. Tạo request ChatClient stream giả ra hai chunk rồi hoàn tất; xác minh first-chunk timer có một mẫu.
-4. Cho stream giả phát `onError`; kiểm tra Counter `app.ai.stream.terminated` có status lỗi.
-5. Cancel sau chunk đầu; kiểm tra `SignalType.CANCEL` được ghi nhận.
-6. Chạy hai request song song có ID khác nhau; không có dữ liệu request trong field singleton metric helper.
-7. Kiểm tra Prometheus text **không có `conversationId`, email, raw prompt, token xác thực**.
-8. Thử khai báo `userId` làm tag tại lab để thấy số series tăng, sau đó loại bỏ hoàn toàn trước production.
-9. Giả lập provider không trả usage; metric không tăng tương ứng, nhưng application đánh dấu `usage_unknown` ở nơi có trách nhiệm nếu cần.
-10. Nếu đo `memory.get` ở service nhưng Advisor gọi một bean khác, xác định vì sao metric không hiện; chuyển instrumentation đến đúng nơi dùng chung.
+1. Create a test `SimpleMeterRegistry` or `ObservationRegistry` without needing external exporters.
+2. Call `memory.get(id)` on an authorized synthetic conversation and measure `app.ai.memory.get`.
+3. Trigger a fake streaming `ChatClient` request emitting two chunks then completing; verify the first-chunk timer records one sample.
+4. Emit `onError` on a fake stream; verify `app.ai.stream.terminated` Counter records the error status.
+5. Cancel after the first chunk; verify `SignalType.CANCEL` is recorded.
+6. Run two concurrent requests with distinct IDs; verify no per-request state leaks into singleton metric helper fields.
+7. Inspect Prometheus scrape text and verify **zero occurrences of `conversationId`, email, raw prompts, or auth tokens**.
+8. Temporarily test adding `userId` as a lab tag to observe series growth, then remove it completely before production.
+9. Simulate a provider omitting usage; confirm token metrics stay flat while the app marks `usage_unknown` in its authorized ledger if needed.
+10. If `memory.get` is measured in a service while the Advisor calls a different bean, diagnose why metrics stay silent and move instrumentation to the shared injection point.
 
-**Tiêu chí đạt:** metric vận hành có thể dùng để xác định vị trí chậm, lỗi và chi phí, nhưng không trở thành kênh sao chép nội dung hội thoại.
+**Pass criteria:** operational metrics pinpoint slowness, errors, and cost without becoming a side-channel copying conversation contents.
 
-## 23. Checklist production: nhanh, quan sát được và riêng tư
+## 23. Production Checklist: Fast, Observable, and Private
 
-Trước khi vận hành với nhiều người dùng:
+Before serving many users:
 
-- **Tên metric chính xác:** đã xác minh Spring AI/Spring Boot version và series thật ở `/actuator/prometheus`.
-- **Actuator exposure:** chỉ cho monitoring backend hoặc tài khoản vận hành được xem.
-- **Trace exporter:** đã có endpoint backend, sampling, retry/queue và retention phù hợp.
-- **PII protection:** prompt, completion, tool arguments/results và vector query responses không bị bật log ngoài ý muốn.
-- **Low cardinality:** không dùng conversation/user/document ID hoặc raw text làm metric tags.
-- **Trace high-card:** giới hạn quyền, lọc ID nhạy cảm và bảo vệ exporter/collector.
-- **Memory details:** biết Advisor timer là inclusive và có metric riêng cho repository khi cần.
-- **RAG isolation:** metrics không thay thế việc kiểm tra metadata ACL; không nới filter để tăng retrieval throughput.
-- **Tool calls:** phân biệt số tool executions với số lượt user; có idempotency cho thao tác ghi.
-- **Streaming:** đo first chunk, complete/error/cancel và persistence riêng; không đếm `onComplete` như “browser delivered”.
-- **Cost:** quan sát token thực tế; nhận diện khoảng trống khi provider không có usage.
-- **Concurrency:** tránh nhiều ChatClient calls trên cùng session nếu Session Memory yêu cầu serialize.
-- **Dashboard/SLO:** định nghĩa mẫu số, khoảng thời gian, exclusions, model/provider và loại request.
-- **Regression:** test thay đổi Advisor order, model/provider, vector backend và phiên bản Spring AI.
-- **Incident response:** có thể từ trace ID tìm request đáng ngờ mà không cần xem nội dung riêng tư ngoài quyền.
+- **Exact metric names:** verified against your Spring AI/Spring Boot version and live `/actuator/prometheus` output.
+- **Actuator exposure:** restricted to the monitoring backend or operator accounts.
+- **Trace exporter:** backend endpoint, sampling, retries/queues, and retention configured.
+- **PII protection:** prompt, completion, tool arguments/results, and vector query logging remain disabled unless strictly intended.
+- **Low cardinality:** zero conversation/user/document IDs or raw text in metric tags.
+- **High-card traces:** access-restricted, sensitive IDs redacted, exporter/collector secured.
+- **Memory granularity:** team knows Advisor timers are inclusive and maintains separate repository metrics where needed.
+- **RAG isolation:** metrics never substitute for metadata ACL checks; never relax filters to boost retrieval throughput.
+- **Tool calls:** distinguish tool executions from user turns; enforce idempotency on write tools.
+- **Streaming:** measure first chunk, complete/error/cancel, and persistence separately; never equate `onComplete` with "browser delivered".
+- **Cost:** track actual tokens; explicitly flag gaps when providers omit usage.
+- **Concurrency:** avoid concurrent `ChatClient` calls on one session when Session Memory requires serialization.
+- **Dashboards/SLOs:** explicitly define denominators, windows, exclusions, models/providers, and request types.
+- **Regression tests:** validate changes to Advisor order, model/provider, vector backend, and Spring AI versions.
+- **Incident response:** trace IDs locate suspicious requests without exposing unauthorized private contents.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Metric, span/trace, log và token usage khác nhau như thế nào?
-2. `spring.ai.advisor` được tạo ở đâu và có bao gồm thời gian của các Advisor sau nó không?
-3. Vì sao không cộng tất cả Advisor durations để tính latency ChatClient?
-4. Tên observation cho `ChatModel` và `VectorStore` là gì?
-5. Vì sao một ChatClient call có thể tạo nhiều model operation spans?
-6. Các key high-cardinality trong Spring AI có được thêm vào metric labels mặc định không? Điều đó có nghĩa chúng không nhạy cảm không?
-7. Khi nào cần đo thêm `app.ai.memory.get` ngoài `spring.ai.advisor`?
-8. Vì sao `MessageWindowChatMemory.maxMessages` không cho biết token usage?
-9. Trong Prometheus, sự khác biệt giữa `_seconds_count`, `_seconds_sum` và `_seconds_bucket`?
-10. Muốn tính p95 latency của model, cần cấu hình điều gì?
-11. Vì sao không cộng `gen_ai_token_type=total` với input và output?
-12. Khi provider thiếu usage, hệ thống có được ghi nhận “0 token” không?
-13. TTFT đo bởi `doOnNext` khác time-to-first-render ở browser ra sao?
-14. Vì sao `doFinally(CANCEL)` không chứng minh model không còn hoạt động ở provider?
-15. `conversationId`, `requestId` và `traceId` thuộc ba phạm vi nào?
-16. Tại sao không dùng `conversationId` làm low-cardinality label?
-17. Một RAG query thành công có chứng minh đã giữ đúng quyền tenant không?
-18. Khi OpenAI streaming có `okhttp.requests` span không lồng dưới model, nguyên nhân nào cần kiểm tra?
-19. Sau khi chuyển sang Session Memory 2.1, những thao tác nào cần thêm custom metrics?
-20. Tại sao một request có status kỹ thuật thành công vẫn có thể gây memory consistency failure?
-21. Có thể phát hiện prompt injection hoặc hallucination chỉ bằng latency/token metrics không?
-22. Sampling 10% ảnh hưởng điều gì khi điều tra một request cụ thể?
-23. Vì sao logger `SimpleLoggerAdvisor` cần cấu hình cẩn thận trong môi trường có dữ liệu thật?
-24. Khi dashboard token tăng nhưng RPS giữ nguyên, bạn sẽ kiểm tra ba nguyên nhân nào đầu tiên?
-25. Trong pipeline có tool loop, làm sao phân biệt lỗi model, tool, vector backend và memory write?
+1. How do metrics, spans/traces, logs, and token usage differ?
+2. Where is `spring.ai.advisor` emitted, and does it include downstream Advisors?
+3. Why should you never sum all Advisor durations to compute `ChatClient` latency?
+4. What are the observation names for `ChatModel` and `VectorStore`?
+5. Why can a single `ChatClient` call produce multiple model operation spans?
+6. Are Spring AI's high-cardinality keys added to default metric labels? Does excluding them from metrics make them non-sensitive?
+7. When do you need a custom `app.ai.memory.get` metric in addition to `spring.ai.advisor`?
+8. Why doesn't `MessageWindowChatMemory.maxMessages` tell you token usage?
+9. In Prometheus, what distinguishes `_seconds_count`, `_seconds_sum`, and `_seconds_bucket`?
+10. What must you configure to compute model p95 latency?
+11. Why must you never add `gen_ai_token_type=total` to `input` and `output`?
+12. When a provider omits usage, should the system record "0 tokens"?
+13. How does TTFT measured in `doOnNext` differ from browser time-to-first-render?
+14. Why does `doFinally(CANCEL)` not prove the provider stopped executing the model?
+15. What distinct scopes do `conversationId`, `requestId`, and `traceId` belong to?
+16. Why should `conversationId` never be a low-cardinality metric label?
+17. Does a successful RAG query prove tenant permissions were enforced?
+18. When OpenAI streaming produces an `okhttp.requests` span not nested under the model span, what cause should you check?
+19. After migrating to Session Memory 2.1, which operations need custom metrics?
+20. Why can a technically successful request still cause a memory consistency failure?
+21. Can latency/token metrics alone detect prompt injection or hallucinations?
+22. How does 10% sampling affect investigating a specific request?
+23. Why must `SimpleLoggerAdvisor` be configured carefully in environments holding real data?
+24. When dashboard token rates jump while RPS stays constant, what three causes should you check first?
+25. In a pipeline with a tool loop, how do you distinguish model errors, tool errors, vector backend errors, and memory write errors?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): tên observation, low/high cardinality, ChatClient/Advisor/ChatModel/Tool/VectorStore và các cờ log dữ liệu nhạy cảm.
-- [Spring AI Metrics Reference — 2.1-SNAPSHOT](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): tên time-series Prometheus, timer active, token usage, ví dụ PromQL và histogram; là trang nhánh phát triển nên kiểm tra lại qua exporter thực tế.
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, order, memory và quan sát Advisor.
-- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, `ChatResponse`, logger và advisor context.
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, `ChatMemoryRepository` và trạng thái deprecated.
-- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`, `SessionTurnAdvisor`, tool loop và scheduler.
-- [Spring AI 2.1 — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filtering và thao tác query/add.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng gọi công cụ và quản trị side effects.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registry và Prometheus actuator.
-- [Spring Boot — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure/security của `/actuator/prometheus` và các endpoint quản lý.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, OTLP/Zipkin, sampling, MDC và context propagation.
-- [Spring AI — OpenAI Chat Observability](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): giới hạn trace parenting của HTTP span khi streaming.
-
+- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observation names, low/high cardinality, `ChatClient`/Advisor/`ChatModel`/Tool/`VectorStore`, and sensitive-data logging flags.
+- [Spring AI Metrics Reference — 2.1-SNAPSHOT](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus time-series names, active timers, token usage, PromQL examples, and histograms; development branch docs—verify against live exporter output.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, ordering, memory, and Advisor observability.
+- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, `ChatResponse`, loggers, and advisor context.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and deprecation status.
+- [Spring AI 2.1 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`, `SessionTurnAdvisor`, tool loops, and schedulers.
+- [Spring AI 2.1 — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filtering and query/add operations.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool-calling loops and managing side effects.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registries, and Prometheus actuator.
+- [Spring Boot — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure/security of `/actuator/prometheus` and management endpoints.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, OTLP/Zipkin, sampling, MDC, and context propagation.
+- [Spring AI — OpenAI Chat Observability](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): HTTP span trace-parenting limitation during streaming.

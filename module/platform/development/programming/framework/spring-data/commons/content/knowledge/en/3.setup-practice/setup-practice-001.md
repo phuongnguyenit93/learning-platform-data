@@ -1,121 +1,121 @@
-# Chọn một store hỗ trợ để thực thi ví dụ API dùng chung
+# Choose a Supported Store to Execute Shared API Examples
 
-Một interface như `CrudRepository<Task, Long>` mô tả hợp đồng truy cập dữ liệu, nhưng chưa trả lời dữ liệu nằm ở đâu và ai thực thi hợp đồng đó. Spring Data Commons cung cấp nhiều abstraction dùng chung cho repository, CRUD, truy vấn, phân trang, sắp xếp, projection, metadata và auditing. Để chạy một ví dụ thật, ta cần một module Spring Data dành cho kho dữ liệu cụ thể cùng môi trường lưu trữ phù hợp.
+An interface such as `CrudRepository<Task, Long>` describes a data access contract, but does not yet answer where the data lives or who implements that contract. Spring Data Commons provides many shared abstractions for repositories, CRUD, queries, pagination, sorting, projections, metadata, and auditing. To run a real example, we need a Spring Data module for a specific data store along with an appropriate storage environment.
 
-Bài thực hành này thuộc chương **Khởi tạo thực hành** của Spring Data Commons (`SPRING_DATA_COMMONS`). Ta sẽ chọn **Spring Data JPA và H2 trong bộ nhớ** để thực thi một nhóm API dùng chung. Lựa chọn này giúp bắt đầu với Java, một tiến trình ứng dụng và một cơ sở dữ liệu không cần dịch vụ chạy riêng. Nó không biến JPA thành triển khai duy nhất của Commons, cũng không biến hành vi của H2 thành hành vi chung của mọi database.
+This practice lesson belongs to the **Setup Practice** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`). We will choose **Spring Data JPA and in-memory H2** to execute a set of shared APIs. This choice lets you start with Java, a single application process, and a database that requires no separate running service. It does not make JPA the only implementation of Commons, nor does it make H2's behavior the shared behavior of every database.
 
-Kết quả cần đạt là một ứng dụng nhỏ có thể lưu, đọc, sửa, xóa công việc học tập; tìm theo trạng thái; phân trang và sắp xếp bằng các kiểu của Commons. Những phần cần cấu hình riêng như mapping JPA vẫn được giữ rõ để sau này có thể phân biệt kiến thức dùng chung với kiến thức của store.
+The expected outcome is a small application that can save, read, update, and delete learning tasks; search by status; and paginate and sort using Commons types. Parts that require store-specific configuration, such as JPA mapping, are kept explicit so that later you can distinguish shared knowledge from store-specific knowledge.
 
-## 1. Phân biệt API dùng chung, module store và cơ sở dữ liệu
+## 1. Distinguish Shared APIs, Store Modules, and Databases
 
-Ba tầng sau thường bị gọi gộp là “Spring Data”, nhưng có trách nhiệm khác nhau:
+The following three layers are often grouped together as "Spring Data," yet they have different responsibilities:
 
-| Tầng | Ví dụ trong bài | Trách nhiệm |
+| Layer | Example in This Lesson | Responsibility |
 | --- | --- | --- |
-| Abstraction và hạ tầng dùng chung | `CrudRepository`, `PagingAndSortingRepository`, `Pageable`, `Page`, `Sort` | Mô tả hợp đồng và hỗ trợ hạ tầng repository. |
-| Module dành cho store | Spring Data JPA | Kết nối mô hình repository với cơ chế persistence của JPA. |
-| Công nghệ và môi trường lưu trữ | JPA provider, JDBC driver và H2 | Thực hiện việc tương tác với cơ sở dữ liệu và lưu trạng thái. |
+| Shared abstractions and infrastructure | `CrudRepository`, `PagingAndSortingRepository`, `Pageable`, `Page`, `Sort` | Describes contracts and supports repository infrastructure. |
+| Store-specific module | Spring Data JPA | Connects the repository model with JPA's persistence mechanism. |
+| Storage technology and environment | JPA provider, JDBC driver, and H2 | Performs database interaction and stores state. |
 
 ```mermaid
 flowchart TD
-    APP[Mã thực hành] --> API[API Spring Data Commons]
-    API --> JPA[Spring Data JPA và repository proxy]
+    APP[Practice code] --> API[Spring Data Commons API]
+    API --> JPA[Spring Data JPA and repository proxy]
     JPA --> PROVIDER[JPA provider]
     PROVIDER --> DRIVER[JDBC driver]
-    DRIVER --> DB[(H2 trong bộ nhớ)]
-    ENTITY[Entity và mapping JPA] --> PROVIDER
+    DRIVER --> DB[(In-memory H2)]
+    ENTITY[JPA entity and mapping] --> PROVIDER
 ```
 
-Sơ đồ là cách nhìn chức năng để hiểu đường thực thi, không mô tả toàn bộ lớp nội bộ của framework. Spring Boot có thể hỗ trợ cấu hình nhiều phần trong đường này khi dependency và điều kiện cấu hình phù hợp.
+The diagram provides a functional view to understand the execution path; it does not depict every internal framework class. Spring Boot can help configure many parts of this path when dependencies and configuration conditions match.
 
-Hai kết luận quan trọng:
+Two key takeaways:
 
-- Thêm `spring-data-commons` không tự tạo một database hoặc một repository lưu trữ được dữ liệu.
-- Thêm JDBC driver H2 cũng không tự cung cấp triển khai Spring Data repository. Driver giúp kết nối database; module store cung cấp mô hình truy cập phù hợp.
+- Adding `spring-data-commons` does not by itself create a database or a repository capable of storing data.
+- Adding the H2 JDBC driver also does not by itself provide a Spring Data repository implementation. The driver helps connect to the database; the store module provides the appropriate access model.
 
-Một lỗi khởi động vì thiếu entity mapping không phải bằng chứng `CrudRepository` không hoạt động. Đó có thể là một thành phần khác của đường thực thi chưa được cung cấp đúng.
+A startup failure due to a missing entity mapping is not proof that `CrudRepository` does not work. It may mean another component along the execution path was not properly provided.
 
-## 2. Chọn store theo mục tiêu thực hành
+## 2. Choose a Store Based on Practice Goals
 
-### 2.1. Những câu hỏi nên trả lời trước
+### 2.1. Questions to Answer First
 
-Trước khi thêm dependency, xác định:
+Before adding dependencies, determine:
 
-1. Ví dụ dùng API đồng bộ hay reactive?
-2. Có cần một database hoặc dịch vụ bên ngoài đang chạy không?
-3. Dữ liệu ví dụ phù hợp với mô hình quan hệ hay document?
-4. Những khả năng nào cần được thực thi ngay: CRUD, derived query, phân trang, projection hay auditing?
-5. Cần học abstraction trước hay cần kiểm chứng hành vi đặc thù của một công nghệ?
+1. Does the example use a synchronous or reactive API?
+2. Is a running external database or service needed?
+3. Does the sample data fit a relational or document model?
+4. Which capabilities need to be exercised right away: CRUD, derived queries, pagination, projections, or auditing?
+5. Do you need to learn the abstractions first, or verify behavior specific to a particular technology?
 
-Trong bài này, mục tiêu là chạy API đồng bộ và quan sát kết quả nhanh. Ta chưa cần một cụm dữ liệu, một HTTP API hoặc một mô hình quan hệ phức tạp.
+In this lesson, the goal is to run synchronous APIs and observe results quickly. We do not yet need a data cluster, an HTTP API, or a complex relational model.
 
-### 2.2. So sánh một số hướng khởi tạo
+### 2.2. Compare Several Setup Approaches
 
-| Hướng | Môi trường tối thiểu thường cần | Điểm cần phân biệt |
+| Approach | Typical Minimum Environment Needed | Points to Distinguish |
 | --- | --- | --- |
-| Spring Data JPA + H2 | Ứng dụng Java, JPA provider và H2 | Cần entity mapping JPA; thích hợp cho ví dụ quan hệ đồng bộ. |
-| Spring Data JDBC + H2 | Ứng dụng Java, JDBC driver và schema phù hợp | Mapping và vòng đời aggregate khác JPA; không dùng cấu hình Hibernate để sinh schema. |
-| Spring Data MongoDB | Ứng dụng Java và một MongoDB có thể kết nối | Mapping document, cấu hình kết nối và khả năng truy vấn theo module MongoDB. |
-| Spring Data R2DBC + driver phù hợp | Ứng dụng reactive và kết nối R2DBC | Dùng hợp đồng reactive và driver tương ứng; không thay bằng JDBC driver thông thường. |
+| Spring Data JPA + H2 | Java application, JPA provider, and H2 | Requires JPA entity mapping; suitable for synchronous relational examples. |
+| Spring Data JDBC + H2 | Java application, JDBC driver, and appropriate schema | Mapping and aggregate lifecycle differ from JPA; does not use Hibernate configuration to generate schema. |
+| Spring Data MongoDB | Java application and a reachable MongoDB instance | Document mapping, connection configuration, and query capabilities follow the MongoDB module. |
+| Spring Data R2DBC + appropriate driver | Reactive application and R2DBC connection | Uses reactive contracts and corresponding drivers; cannot be substituted with a standard JDBC driver. |
 
-Đây là các lựa chọn môi trường, không phải bảng khẳng định mọi module hỗ trợ cùng tập truy vấn. Với mỗi khả năng cụ thể, cần xem mức hỗ trợ của module và phiên bản đang dùng.
+These are environment choices, not a table claiming every module supports the exact same set of queries. For each specific capability, check the support level of the module and version in use.
 
-### 2.3. Vì sao bài này chọn JPA và H2?
+### 2.3. Why Does This Lesson Choose JPA and H2?
 
-- Starter JPA của Boot tập hợp các dependency cần thiết cho hướng JPA thông dụng.
-- H2 chạy trong bộ nhớ, giúp người học bắt đầu mà chưa cần cài một server dữ liệu riêng.
-- Có thể dùng các interface Commons ngay trong repository của module JPA.
-- Mô hình chỉ gồm một entity đơn giản nên kết quả CRUD và truy vấn dễ quan sát.
+- Boot's JPA starter brings together the dependencies needed for the common JPA path.
+- H2 runs in memory, allowing learners to start without installing a separate database server.
+- Commons interfaces can be used directly in repositories of the JPA module.
+- The model consists of only one simple entity, making CRUD and query results easy to observe.
 
-Đổi lại, bài thực hành dùng mapping JPA và có hành vi persistence của JPA. Những điều như persistence context, dirty checking, lazy loading hoặc SQL do provider sinh không phải cam kết chung cho mọi module Spring Data.
+In return, this practice lesson uses JPA mapping and exhibits JPA persistence behavior. Things like the persistence context, dirty checking, lazy loading, or provider-generated SQL are not universal guarantees across all Spring Data modules.
 
-H2 cũng không thay thế việc kiểm thử trên database đích khi ứng dụng phụ thuộc cú pháp SQL, kiểu dữ liệu, chỉ mục hoặc giao dịch cụ thể của database đó.
+H2 also does not replace testing against the target database when an application depends on SQL syntax, data types, indexes, or transaction semantics specific to that database.
 
-## 3. Chốt phạm vi API sẽ kiểm chứng
+## 3. Lock Down the API Scope to Verify
 
-Ta tạo các công việc học tập, mỗi công việc có:
+We will create learning tasks, each having:
 
 ```text
 LearningTask
-├── id: Long, định danh do database cấp
-├── title: String, tiêu đề
-└── status: TaskStatus, TODO hoặc DONE
+├── id: Long, identifier assigned by the database
+├── title: String, title
+└── status: TaskStatus, TODO or DONE
 ```
 
-Đường thực hành sử dụng:
+The practice path uses:
 
-| Nhu cầu | API dùng chung |
+| Need | Shared API |
 | --- | --- |
-| Lưu và cập nhật công việc | `CrudRepository.save` |
-| Đọc theo định danh | `CrudRepository.findById` và `Optional` |
-| Kiểm tra tồn tại, đếm và xóa | `existsById`, `count`, `deleteById` |
-| Tìm theo thuộc tính | Derived query `findByStatus` |
-| Mô tả yêu cầu trang | `Pageable`, `PageRequest` |
-| Nhận nội dung và tổng số phần tử | `Page` |
-| Mô tả thứ tự | `Sort` và `PagingAndSortingRepository` |
+| Save and update tasks | `CrudRepository.save` |
+| Read by identifier | `CrudRepository.findById` and `Optional` |
+| Check existence, count, and delete | `existsById`, `count`, `deleteById` |
+| Find by property | Derived query `findByStatus` |
+| Describe page request | `Pageable`, `PageRequest` |
+| Receive content and total element count | `Page` |
+| Describe ordering | `Sort` and `PagingAndSortingRepository` |
 
-Repository sẽ kế thừa các interface Commons, thay vì cần dùng ngay interface mở rộng riêng `JpaRepository`. Spring Data JPA vẫn là module thực thi ở phía dưới. Cách chọn interface không làm biến mất module store.
+The repository will extend Commons interfaces rather than immediately requiring the store-specific `JpaRepository` extension interface. Spring Data JPA remains the executing module underneath. Choosing the interface does not make the store module disappear.
 
-Projection, Query by Example và auditing sẽ được đặt vào bản đồ mở rộng ở cuối bài. Chưa cần đưa mọi khả năng vào lần khởi tạo đầu tiên để chứng minh môi trường đã hoạt động.
+Projections, Query by Example, and auditing will be placed in the extension map at the end of the lesson. There is no need to put every capability into the initial setup just to prove the environment works.
 
-## 4. Chuẩn bị dự án thực hành
+## 4. Prepare the Practice Project
 
-### 4.1. Chọn bộ phiên bản phù hợp
+### 4.1. Choose a Compatible Set of Versions
 
-Cần một JDK và công cụ Maven được bản Spring Boot đã chọn hỗ trợ. Mẫu sau sử dụng các import `jakarta.persistence`, vì vậy chọn dòng Boot/JPA dùng Jakarta Persistence tương ứng; không chép nguyên mapping này vào một dự án cũ đang dùng `javax.persistence`.
+You need a JDK and Maven tool supported by the chosen Spring Boot version. The sample below uses `jakarta.persistence` imports, so choose a Boot/JPA line that uses Jakarta Persistence accordingly; do not copy this mapping verbatim into an older project using `javax.persistence`.
 
-Trong POM mẫu có hai giá trị bắt buộc phải thay:
+In the sample POM, two placeholder values must be replaced:
 
-| Giá trị thay thế | Thay bằng |
+| Placeholder | Replace With |
 | --- | --- |
-| `BOOT_VERSION_DA_XAC_NHAN` | Phiên bản Boot ổn định được chọn cho dự án và môi trường học. |
-| `JAVA_VERSION_DA_XAC_NHAN` | Mức Java phù hợp với bản Boot, JPA provider và JDK thực tế. |
+| `CONFIRMED_BOOT_VERSION` | The stable Boot version chosen for the project and learning environment. |
+| `CONFIRMED_JAVA_VERSION` | The Java level compatible with the Boot version, JPA provider, and actual JDK. |
 
-Đây là các ký hiệu hướng dẫn, không phải version hợp lệ để Maven tải về. Không gắn thêm version riêng cho Commons hoặc JPA trong mẫu Boot này; dùng tập dependency được Boot quản lý.
+These are instructional placeholders, not valid versions for Maven to download. Do not pin separate versions for Commons or JPA in this Boot template; use the dependency set managed by Boot.
 
-### 4.2. Cấu trúc ví dụ
+### 4.2. Example Structure
 
-Tạo một dự án thực hành độc lập với cấu trúc:
+Create a standalone practice project with this structure:
 
 ```text
 commons-store-lab/
@@ -131,11 +131,11 @@ commons-store-lab/
         └── application-commons-lab.yml
 ```
 
-Đây là cấu trúc người học tạo cho ứng dụng ví dụ. Các đoạn mã trong bài thuộc những file tương ứng của dự án đó.
+This is the structure the learner creates for the sample application. The code snippets in this lesson belong to the corresponding files of that project.
 
-Đặt lớp ứng dụng ở package `com.example.commonslab`, cùng package hoặc phía trên các entity và repository. Điều này giúp cơ chế quét mặc định của Boot tìm đúng thành phần mà không cần thêm cấu hình quét riêng ở bước đầu.
+Place the application class in package `com.example.commonslab`, in the same package as or above the entities and repositories. This allows Boot's default component scanning to locate the components properly without adding separate scan configuration at the start.
 
-### 4.3. Dependency Maven
+### 4.3. Maven Dependencies
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -146,7 +146,7 @@ commons-store-lab/
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>BOOT_VERSION_DA_XAC_NHAN</version>
+        <version>CONFIRMED_BOOT_VERSION</version>
         <relativePath/>
     </parent>
 
@@ -155,7 +155,7 @@ commons-store-lab/
     <version>1.0.0-SNAPSHOT</version>
 
     <properties>
-        <java.version>JAVA_VERSION_DA_XAC_NHAN</java.version>
+        <java.version>CONFIRMED_JAVA_VERSION</java.version>
     </properties>
 
     <dependencies>
@@ -181,16 +181,16 @@ commons-store-lab/
 </project>
 ```
 
-Hai dependency có vai trò khác nhau:
+The two dependencies serve different roles:
 
-- Starter JPA đưa vào đường thực thi Spring Data JPA và các dependency liên quan, trong đó Commons được sử dụng qua đồ thị phụ thuộc.
-- H2 cung cấp database và JDBC driver cho môi trường này. Đặt ở runtime vì mã Java ví dụ không import lớp H2 trực tiếp.
+- The JPA starter brings in the Spring Data JPA execution path and related dependencies, through which Commons is included via the dependency graph.
+- H2 provides the database and JDBC driver for this environment. It is scoped to `runtime` because the sample Java code does not import H2 classes directly.
 
-Ví dụ không cần web starter vì chạy bằng `CommandLineRunner`, không cung cấp endpoint HTTP. Việc ứng dụng không mở cổng web trong trường hợp này là bình thường.
+The example does not need the web starter because it runs via `CommandLineRunner` and exposes no HTTP endpoints. It is normal for the application not to open a web port in this case.
 
-## 5. Cấu hình database thực hành bằng profile riêng
+## 5. Configure the Practice Database Using a Dedicated Profile
 
-Nội dung `application-commons-lab.yml`:
+Contents of `application-commons-lab.yml`:
 
 ```yaml
 spring:
@@ -204,19 +204,19 @@ spring:
       ddl-auto: create-drop
 ```
 
-Cấu hình này chỉ được chọn khi profile `commons-lab` có hiệu lực.
+This configuration is selected only when the `commons-lab` profile is active.
 
-- `mem:commonslab` chỉ database H2 trong bộ nhớ của tiến trình thực hành, không phải file dữ liệu bền vững.
-- `DB_CLOSE_DELAY=-1` giữ database trong bộ nhớ khi kết nối cuối đóng trong vòng đời JVM; nó không làm dữ liệu tồn tại qua lần chạy JVM tiếp theo.
-- `create-drop` yêu cầu Hibernate tạo schema cho lần chạy và dọn schema khi đóng bình thường. Bài dùng nó để mỗi lần thực hành bắt đầu với dữ liệu mới.
+- `mem:commonslab` indicates an in-memory H2 database for the practice process, not a persistent data file.
+- `DB_CLOSE_DELAY=-1` keeps the in-memory database alive when the last connection closes during the JVM's lifetime; it does not make data survive across subsequent JVM runs.
+- `create-drop` tells Hibernate to create the schema for the run and drop it upon normal shutdown. The lesson uses this so each practice run starts with fresh data.
 
-Đây là cấu hình dành cho database thực hành có thể tạo lại. Khi chuyển sang database chứa dữ liệu cần giữ, phải chọn chính sách quản lý schema phù hợp thay vì mang nguyên `create-drop` sang đó.
+This configuration is intended for a practice database that can be recreated. When moving to a database containing data that must be preserved, you must choose an appropriate schema management policy instead of carrying `create-drop` over verbatim.
 
-`ddl-auto` ở đây thuộc đường JPA/Hibernate. Nếu thay bằng Spring Data JDBC, không được chờ cấu hình này tự tạo bảng; cần chuẩn bị schema bằng cơ chế phù hợp với dự án JDBC.
+`ddl-auto` here belongs to the JPA/Hibernate path. If you switch to Spring Data JDBC, do not expect this configuration to create tables automatically; prepare the schema using a mechanism suited for JDBC projects.
 
-## 6. Viết mô hình tối thiểu
+## 6. Write the Minimal Model
 
-### 6.1. Lớp ứng dụng
+### 6.1. Application Class
 
 `CommonsStoreLabApplication.java`:
 
@@ -235,7 +235,7 @@ public class CommonsStoreLabApplication {
 }
 ```
 
-### 6.2. Trạng thái công việc
+### 6.2. Task Status
 
 `TaskStatus.java`:
 
@@ -248,7 +248,7 @@ public enum TaskStatus {
 }
 ```
 
-### 6.3. Entity và mapping JPA
+### 6.3. Entity and JPA Mapping
 
 `LearningTask.java`:
 
@@ -285,7 +285,7 @@ public class LearningTask {
 
     public LearningTask(String title, TaskStatus status) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được rỗng");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.title = title.strip();
         this.status = Objects.requireNonNull(status, "status");
@@ -309,20 +309,20 @@ public class LearningTask {
 }
 ```
 
-Những chi tiết này là quyết định của mô hình và mapping đã chọn:
+These details reflect decisions of the chosen model and mapping:
 
-| Chi tiết | Ý nghĩa |
+| Detail | Meaning |
 | --- | --- |
-| `Long id` | Kiểu ID của repository phải phù hợp; đối tượng mới có thể có ID `null`. |
-| `jakarta.persistence.Id` | Annotation ID của JPA, không phải annotation ID dùng chung của một số module khác. |
-| `@GeneratedValue` | Yêu cầu cơ chế cấp ID theo mapping JPA đã chọn. |
-| Constructor không tham số | Phục vụ cách khởi tạo entity của JPA. |
-| `EnumType.STRING` | Lưu tên trạng thái theo mapping enum thay vì phụ thuộc thứ tự hằng enum. |
-| `markDone()` | Hành vi miền đơn giản, tách khỏi thao tác ghi dữ liệu. |
+| `Long id` | The repository's ID type must match; a new object can have a `null` ID. |
+| `jakarta.persistence.Id` | JPA's ID annotation, not the shared ID annotation used by some other modules. |
+| `@GeneratedValue` | Requests ID generation according to the chosen JPA mapping. |
+| No-argument constructor | Supports how JPA instantiates entities. |
+| `EnumType.STRING` | Stores the status name according to the enum mapping instead of relying on enum constant ordinal order. |
+| `markDone()` | Simple domain behavior, separated from data write operations. |
 
-Không tự gán ID cho dữ liệu mẫu. Sau khi lưu, lấy ID qua đối tượng mà `save` trả về. Điều này cũng tránh phụ thuộc giả định ID luôn bắt đầu từ một giá trị cố định.
+Do not manually assign IDs to sample data. After saving, retrieve the ID from the object returned by `save`. This also avoids assuming IDs always start at a fixed value.
 
-## 7. Khai báo repository bằng interface Commons
+## 7. Declare the Repository Using Commons Interfaces
 
 `LearningTaskRepository.java`:
 
@@ -345,18 +345,18 @@ public interface LearningTaskRepository
 }
 ```
 
-Có bốn điểm cần nhận ra:
+There are four points to note:
 
-1. Interface xác định kiểu miền `LearningTask` và kiểu ID `Long`.
-2. `CrudRepository` mở các thao tác CRUD cần cho ví dụ.
-3. `PagingAndSortingRepository` mở các thao tác phân trang, sắp xếp tương ứng. Khai báo rõ cả hai hợp đồng giúp không dựa vào giả định interface phân trang luôn bao gồm CRUD ở mọi dòng phiên bản.
-4. Hai query method được suy ra từ thuộc tính Java `status`, không từ tên bảng `learning_tasks`.
+1. The interface specifies the domain type `LearningTask` and the ID type `Long`.
+2. `CrudRepository` exposes the CRUD operations needed for the example.
+3. `PagingAndSortingRepository` exposes the corresponding pagination and sorting operations. Explicitly declaring both contracts avoids assuming the paging interface always includes CRUD across all version lines.
+4. Both query methods are derived from the Java property `status`, not from the table name `learning_tasks`.
 
-Không cần tự viết lớp `LearningTaskRepositoryImpl` cho những phương thức này. Hạ tầng repository của module JPA tạo proxy và kết nối phương thức với triển khai tương ứng.
+You do not need to write a `LearningTaskRepositoryImpl` class manually for these methods. The JPA module's repository infrastructure creates a proxy and wires the methods to the appropriate implementations.
 
-Không thêm `@Repository` vào interface để chữa thiếu dependency, thiếu entity hoặc sai phạm vi quét. Những nguyên nhân đó phải được giải quyết đúng ở tầng cấu hình của chúng.
+Do not add `@Repository` to the interface as a workaround for missing dependencies, missing entities, or an incorrect scan scope. Those root causes must be resolved at their proper configuration layer.
 
-## 8. Chạy một kịch bản có kết quả quan sát được
+## 8. Run a Scenario with Observable Results
 
 `LabScenario.java`:
 
@@ -380,41 +380,41 @@ public class LabScenario {
     CommandLineRunner runCommonsScenario(LearningTaskRepository tasks) {
         return args -> {
             LearningTask first = tasks.save(
-                new LearningTask("Hiểu Repository", TaskStatus.TODO)
+                new LearningTask("Understand Repository", TaskStatus.TODO)
             );
             tasks.save(
-                new LearningTask("Thực hành phân trang", TaskStatus.TODO)
+                new LearningTask("Practice pagination", TaskStatus.TODO)
             );
             tasks.save(
-                new LearningTask("Đọc mapping JPA", TaskStatus.DONE)
+                new LearningTask("Read JPA mapping", TaskStatus.DONE)
             );
 
-            expect(first.getId() != null, "save phải trả về ID đã được cấp");
-            expect(tasks.count() == 3, "Cần có ba công việc ban đầu");
+            expect(first.getId() != null, "save must return an assigned ID");
+            expect(tasks.count() == 3, "Expected three initial tasks");
 
             LearningTask loaded = tasks.findById(first.getId())
-                .orElseThrow(() -> new IllegalStateException("Không đọc lại được ID"));
-            expect(loaded.getStatus() == TaskStatus.TODO, "Trạng thái ban đầu sai");
+                .orElseThrow(() -> new IllegalStateException("Failed to reload ID"));
+            expect(loaded.getStatus() == TaskStatus.TODO, "Incorrect initial status");
 
             loaded.markDone();
             LearningTask updated = tasks.save(loaded);
             LearningTask reloaded = tasks.findById(updated.getId())
-                .orElseThrow(() -> new IllegalStateException("Mất công việc sau sửa"));
-            expect(reloaded.getStatus() == TaskStatus.DONE, "Sửa chưa được lưu");
+                .orElseThrow(() -> new IllegalStateException("Task lost after update"));
+            expect(reloaded.getStatus() == TaskStatus.DONE, "Update was not persisted");
 
             List<LearningTask> remainingTodo = tasks.findByStatus(TaskStatus.TODO);
-            expect(remainingTodo.size() == 1, "Derived query phải tìm một TODO");
+            expect(remainingTodo.size() == 1, "Derived query must find one TODO");
 
             Page<LearningTask> donePage = tasks.findByStatus(
                 TaskStatus.DONE,
                 PageRequest.of(0, 1, Sort.by("id").ascending())
             );
-            expect(donePage.getNumber() == 0, "Chỉ số trang bắt đầu từ không");
-            expect(donePage.getContent().size() == 1, "Trang đầu lấy một phần tử");
-            expect(donePage.getTotalElements() == 2, "Cần có hai công việc DONE");
-            expect(donePage.hasNext(), "Vẫn còn một trang tiếp theo");
+            expect(donePage.getNumber() == 0, "Page index starts at zero");
+            expect(donePage.getContent().size() == 1, "First page takes one element");
+            expect(donePage.getTotalElements() == 2, "Expected two DONE tasks");
+            expect(donePage.hasNext(), "There is still a next page");
 
-            System.out.println("Danh sách theo ID tăng dần:");
+            System.out.println("List ordered by ascending ID:");
             tasks.findAll(Sort.by("id").ascending()).forEach(task ->
                 System.out.printf(
                     "%s | %s | %s%n",
@@ -423,8 +423,8 @@ public class LabScenario {
             );
 
             tasks.deleteById(updated.getId());
-            expect(!tasks.existsById(updated.getId()), "Xóa chưa có hiệu lực");
-            expect(tasks.count() == 2, "Sau xóa phải còn hai công việc");
+            expect(!tasks.existsById(updated.getId()), "Delete did not take effect");
+            expect(tasks.count() == 2, "Two tasks should remain after deletion");
 
             System.out.println("COMMONS_STORE_LAB: PASS");
         };
@@ -438,69 +438,69 @@ public class LabScenario {
 }
 ```
 
-Đây là một kịch bản thực hành với kiểm tra trực tiếp các kết quả mong đợi. Nó giả định schema mới, không có tiến trình khác cùng ghi vào database và chỉ có bộ dữ liệu được tạo trong runner này. Vì thế, các phép đếm cố định có ý nghĩa với môi trường mẫu, không phải kiểm tra dùng nguyên trạng cho database có sẵn dữ liệu khác.
+This is a practice scenario with direct checks on expected outcomes. It assumes a fresh schema, no other process concurrently writing to the database, and only the dataset created inside this runner. Therefore, fixed count checks are meaningful for this sample environment, not as-is assertions for a database containing other pre-existing data.
 
-Profile trên lớp cấu hình làm cho kịch bản chỉ chạy khi bật `commons-lab`. Việc tạo repository vẫn phụ thuộc cấu hình store và quét thành phần, không phụ thuộc riêng vào runner.
+The profile on the configuration class ensures the scenario only runs when `commons-lab` is enabled. Repository creation still depends on store configuration and component scanning, not solely on the runner.
 
-### 8.1. Vì sao gọi `save` sau khi sửa?
+### 8.1. Why Call `save` After Modifying?
 
-Đoạn runner không đặt toàn bộ ca sử dụng trong một giao dịch bao ngoài. Nó không dựa vào giả định entity lấy ra sẽ luôn còn được quản lý đến cuối luồng. Sau `markDone`, mã gọi `save` rõ ràng và đọc lại để quan sát trạng thái trong store.
+The runner does not wrap the entire use case inside an outer transaction. It does not rely on the assumption that a fetched entity remains managed until the end of the flow. After `markDone`, the code calls `save` explicitly and reads back to observe the state in the store.
 
-JPA có cơ chế theo dõi thay đổi trong persistence context khi entity còn được quản lý. Đó là chi tiết cần học riêng khi thiết kế giao dịch JPA. Không suy rộng cơ chế ấy sang mọi module thực thi `CrudRepository`.
+JPA has a mechanism for tracking changes inside a persistence context while an entity remains managed. That is a detail to learn separately when designing JPA transactions. Do not generalize that mechanism to every module that implements `CrudRepository`.
 
-Kịch bản cũng dùng giá trị trả về của `save`, vì hợp đồng không yêu cầu mọi triển khai luôn giữ đúng cùng instance truyền vào.
+The scenario also uses the return value of `save`, because the contract does not require every implementation to always preserve the exact same instance passed in.
 
-### 8.2. Vì sao sắp xếp theo ID?
+### 8.2. Why Sort by ID?
 
-Các hàng trong database không có thứ tự mặc định được bảo đảm chỉ vì chúng được thêm lần lượt. Ví dụ yêu cầu `Sort.by("id").ascending()` để kết quả phân trang có thứ tự rõ ràng với bộ dữ liệu này.
+Rows in a database have no guaranteed default order merely because they were inserted sequentially. The example requests `Sort.by("id").ascending()` so that pagination results have a clear order for this dataset.
 
-`id` là tên thuộc tính Java của entity. Với những kiểu dữ liệu hoặc thuộc tính khác, khả năng sắp xếp cần được hỗ trợ bởi module và database.
+`id` is the name of the Java property on the entity. For other data types or properties, sorting capability must be supported by the module and database.
 
-Không kiểm tra rằng `findByStatus` trả `List` không có sort phải có thứ tự cố định. Truy vấn đó chỉ được dùng để kiểm tra điều kiện lọc và số phần tử.
+Do not assume that `findByStatus` returning a `List` without a sort has a fixed order. That query is used only to check the filter condition and element count.
 
-## 9. Khởi chạy và đọc kết quả
+## 9. Launch and Read the Results
 
-Sau khi thay các giá trị phiên bản, tạo đủ các file ví dụ và chuẩn bị JDK/Maven phù hợp, người học có thể chạy từ thư mục dự án thực hành:
+After replacing the version placeholders, creating all example files, and preparing a compatible JDK/Maven setup, you can run from the practice project directory:
 
 ```shell
 mvn spring-boot:run "-Dspring-boot.run.profiles=commons-lab"
 ```
 
-Nếu dùng Maven Wrapper, thay lệnh Maven bằng wrapper tương ứng của môi trường. Lệnh trên là hướng dẫn chạy ứng dụng mẫu; kết quả thành công phải được quan sát ở chính lần chạy của người học.
+If using the Maven Wrapper, replace the Maven command with the corresponding wrapper for your environment. The command above is an instruction to run the sample application; the success result must be observed in your own run.
 
-Kết quả mong đợi:
+Expected results:
 
-1. Boot khởi tạo được JPA và datasource H2.
-2. Repository được tạo, mapping entity hợp lệ và schema được chuẩn bị.
-3. Runner hoàn thành các phép đọc, ghi và truy vấn.
-4. Console có danh sách ba công việc trước bước xóa và dòng `COMMONS_STORE_LAB: PASS`.
-5. Sau bước xóa, phép đếm trong runner xác nhận còn hai công việc.
+1. Boot initializes JPA and the H2 datasource.
+2. The repository is created, the entity mapping is valid, and the schema is prepared.
+3. The runner completes the reads, writes, and queries.
+4. The console prints the list of three tasks before deletion and the line `COMMONS_STORE_LAB: PASS`.
+5. After the delete step, the count in the runner confirms two tasks remain.
 
-Luồng trạng thái dữ liệu:
+Data state flow:
 
-| Thời điểm | TODO | DONE | Tổng |
+| Point in Time | TODO | DONE | Total |
 | --- | ---: | ---: | ---: |
-| Sau tạo dữ liệu | 2 | 1 | 3 |
-| Sau hoàn thành công việc đầu | 1 | 2 | 3 |
-| Sau xóa công việc đầu | 1 | 1 | 2 |
+| After data creation | 2 | 1 | 3 |
+| After completing first task | 1 | 2 | 3 |
+| After deleting first task | 1 | 1 | 2 |
 
-Các giá trị ID cụ thể có thể khác; điều cần quan sát là ID không rỗng, tìm lại được đúng đối tượng và thứ tự được yêu cầu rõ ràng.
+Specific ID values may vary; what to observe is that the ID is non-null, the right object is retrieved again, and ordering is explicitly requested.
 
-Dòng PASS chỉ xác nhận kịch bản mẫu đã hoàn thành trong store được cấu hình. Nó chưa chứng minh mọi tính năng Spring Data đều được hỗ trợ, không thay kiểm thử ứng dụng thật và không xác nhận tính tương đương với database khác.
+The PASS line only confirms that the sample scenario completed in the configured store. It does not prove every Spring Data feature is supported, does not replace real application testing, and does not confirm equivalence with other databases.
 
-## 10. Mở rộng có chọn lọc sang các khả năng Commons khác
+## 10. Selectively Expand to Other Commons Capabilities
 
-Sau khi đường CRUD cơ bản hoạt động, có thể mở rộng từng khả năng để thấy abstraction chung được một module cụ thể thực thi như thế nào.
+Once the basic CRUD path works, you can expand one capability at a time to see how a shared abstraction is executed by a specific module.
 
-| Khả năng | Hướng mở rộng trong môi trường JPA | Điều không nên suy ra |
+| Capability | Extension Direction in JPA Environment | What Not to Infer |
 | --- | --- | --- |
-| Projection | Thêm hình dạng kết quả chỉ đọc gồm ID và tiêu đề, rồi truy vấn theo khả năng module hỗ trợ. | Projection không tự trở thành aggregate hoặc bảo đảm mọi truy vấn chỉ lấy đúng số cột mong muốn. |
-| Query by Example | Bổ sung `QueryByExampleExecutor<LearningTask>` và tạo `Example` cùng `ExampleMatcher` phù hợp. | Đối tượng mẫu không diễn đạt mọi điều kiện truy vấn phức tạp; thuộc tính có giá trị ngoài ý muốn có thể trở thành điều kiện lọc. |
-| Auditing | Bật hạ tầng auditing của JPA và cấu hình thông tin thời gian hoặc người thao tác cần thiết. | Chỉ thêm một annotation Commons chưa chắc đã kích hoạt đủ auditing. |
-| Metadata | Quan sát ID, thuộc tính và chữ ký repository mà hạ tầng cần để tạo truy vấn và mapping. | Metadata dùng chung không có nghĩa mọi module đọc cùng một bộ annotation. |
-| Repository fragment | Ghép thêm hành vi tùy biến khi truy vấn khai báo không diễn đạt phù hợp. | Mã triển khai tùy biến không tự có tính di động giữa các store. |
+| Projection | Add a read-only result shape with ID and title, then query as supported by the module. | A projection does not automatically become an aggregate or guarantee every query fetches only the desired columns. |
+| Query by Example | Add `QueryByExampleExecutor<LearningTask>` and construct an appropriate `Example` and `ExampleMatcher`. | An example probe cannot express all complex query conditions; properties with unintended values can become filter criteria. |
+| Auditing | Enable JPA auditing infrastructure and configure the required timestamp or actor information. | Simply adding one Commons annotation may not be enough to activate auditing completely. |
+| Metadata | Observe the ID, properties, and repository signatures that infrastructure needs to build queries and mappings. | Shared metadata does not mean every module reads the same set of annotations. |
+| Repository fragment | Compose custom behavior when declarative queries cannot express the logic appropriately. | Custom implementation code is not automatically portable across stores. |
 
-Ví dụ projection đơn giản về mặt hợp đồng:
+Simple projection example in terms of contract:
 
 ```java
 package com.example.commonslab;
@@ -511,93 +511,93 @@ public interface TaskTitleView {
 }
 ```
 
-Nếu triển khai bài mở rộng này trong dự án thực hành, thêm phương thức sau vào `LearningTaskRepository`:
+If implementing this extension in the practice project, add the following method to `LearningTaskRepository`:
 
 ```java
 List<TaskTitleView> findProjectedByStatus(TaskStatus status);
 ```
 
-`Projected` nằm trong phần mô tả của tên truy vấn; điều kiện vẫn bắt đầu ở `ByStatus`. Kiểu trả về mô tả hình dạng đọc. Đường truy vấn và khả năng tối ưu thực tế thuộc module JPA đang sử dụng.
+`Projected` sits in the descriptive part of the query method name; the condition still begins at `ByStatus`. The return type describes the read shape. The actual query path and optimization capabilities belong to the JPA module in use.
 
-Với Query by Example, cần đọc kỹ matcher trước khi chạy. Nếu probe có cả `title` và `status`, mặc định lọc theo nhiều thuộc tính có thể tạo kết quả rỗng dù ý định chỉ tìm theo trạng thái. Việc ignore thuộc tính phải được đặt có chủ đích.
+With Query by Example, read the matcher carefully before running. If the probe has both `title` and `status`, filtering across multiple properties by default can produce an empty result even if the intent was only to search by status. Ignoring properties must be configured intentionally.
 
-Với auditing có người tạo hoặc sửa, cần nguồn cung cấp danh tính thao tác phù hợp, chẳng hạn một hiện thực `AuditorAware`. Ví dụ đang chạy bằng dòng lệnh không tự có người dùng đăng nhập như một ứng dụng web đã cấu hình bảo mật.
+For auditing with creator or modifier fields, you need a suitable source of actor identity, such as an `AuditorAware` implementation. A command-line example does not automatically have a logged-in user like a security-configured web application.
 
-## 11. Nếu chuyển sang một store khác
+## 11. If Switching to Another Store
 
-Để đổi từ JPA/H2 sang MongoDB hoặc một lựa chọn khác, hãy chia việc chuyển đổi thành các nhóm rõ ràng.
+To switch from JPA/H2 to MongoDB or another option, divide the migration into clear groups.
 
-### 11.1. Phần có thể giữ về mặt ý tưởng
+### 11.1. Parts That Can Be Kept Conceptually
 
-- Các ca sử dụng lưu, tìm theo ID, lọc trạng thái, phân trang và sắp xếp.
-- Ý nghĩa nghiệp vụ của tiêu đề, trạng thái và hành vi hoàn thành công việc.
-- Các abstraction phù hợp như `Pageable`, `Sort` hoặc hình dạng projection nếu module mới hỗ trợ.
-- Những kiểm tra kết quả không phụ thuộc cơ chế persistence cụ thể.
+- Use cases for saving, finding by ID, filtering by status, pagination, and sorting.
+- Business meaning of title, status, and task completion behavior.
+- Applicable abstractions such as `Pageable`, `Sort`, or projection shapes if supported by the new module.
+- Result checks that do not depend on a specific persistence mechanism.
 
-### 11.2. Phần phải xem lại
+### 11.2. Parts That Must Be Re-examined
 
-| Phần | Câu hỏi khi đổi store |
+| Part | Questions When Switching Stores |
 | --- | --- |
-| Dependency | Đã chọn module store và driver đúng chưa? Có còn dependency của store cũ làm việc nhận diện repository mơ hồ không? |
-| Kết nối | Database mới cần URL, thông tin xác thực hoặc dịch vụ chạy riêng nào? |
-| Mapping | Annotation, tên lưu trữ, constructor, ID và converter có phù hợp không? |
-| Repository | Từ khóa derived query, kiểu trả về và executor mở rộng có được hỗ trợ không? |
-| Dữ liệu và truy vấn | Cách so sánh chuỗi, null, sắp xếp hoặc kiểu thời gian có thay đổi không? |
-| Giao dịch | Thao tác đơn lẻ và nhiều bước có mức nguyên tử, kiểm soát đồng thời nào? |
-| Vòng đời môi trường | Dữ liệu có còn tự tạo mới, tự mất khi dừng tiến trình như H2 trong bài không? |
+| Dependencies | Have the right store module and driver been chosen? Are old store dependencies still present and making repository detection ambiguous? |
+| Connection | What URL, credentials, or separate running service does the new database require? |
+| Mapping | Are annotations, storage names, constructors, IDs, and converters appropriate? |
+| Repository | Are the derived query keywords, return types, and extended executors supported? |
+| Data and queries | Do string comparisons, nulls, sorting, or temporal types behave differently? |
+| Transactions | What atomicity and concurrency controls exist for single and multi-step operations? |
+| Environment lifecycle | Is data still recreated fresh and lost on shutdown like H2 in this lesson? |
 
-Không giữ nguyên `jakarta.persistence.Entity`, `GeneratedValue` và cấu hình Hibernate rồi chờ module MongoDB diễn giải chúng theo cách JPA. Không mặc định `Long` với ID tự tăng vẫn là lựa chọn phù hợp cho store mới.
+Do not keep `jakarta.persistence.Entity`, `GeneratedValue`, and Hibernate settings intact and expect the MongoDB module to interpret them the JPA way. Do not assume `Long` with auto-increment ID remains the right choice for the new store.
 
-Nếu muốn chuyển sang reactive, cần xem lại cả hợp đồng repository và cách điều phối mã. Một `List` trả về đồng bộ không trở thành luồng không chặn chỉ vì được bọc trong một publisher ở bên ngoài.
+If moving to reactive, review both the repository contract and orchestration code. A synchronous `List` return does not become a non-blocking stream merely by being wrapped externally in a publisher.
 
-## 12. Chẩn đoán lỗi theo tầng
+## 12. Diagnose Errors by Layer
 
-| Dấu hiệu | Điểm cần kiểm tra đầu tiên |
+| Symptom | First Place to Check |
 | --- | --- |
-| Maven không resolve được version | Đã thay giá trị phiên bản và dùng tập dependency được quản lý phù hợp chưa? |
-| Không có bean repository | Module store, phạm vi quét package và điều kiện cấu hình repository. |
-| `Not a managed type` hoặc thông báo tương tự của JPA | Entity có mapping JPA đúng, import đúng và nằm trong phạm vi quét không? |
-| Không tạo được datasource | Dependency driver, URL và profile thực sự có hiệu lực. |
-| Không có bảng `learning_tasks` | Cấu hình schema JPA/Hibernate có áp dụng với datasource đang chạy không? |
-| Không tìm được property khi tạo query | Tên phương thức có khớp thuộc tính Java `status` và entity đúng không? |
-| Ứng dụng chạy nhưng không có dòng PASS | Profile `commons-lab`, bean runner và lỗi xuất hiện trước khi runner hoàn tất. |
-| Phép đếm khác dữ liệu mẫu | Schema có mới không, có runner hoặc luồng ghi dữ liệu khác không? |
-| `NoSuchMethodError` từ thư viện | Đồ thị dependency có bị ghim lệch Commons, module store hoặc nền tảng không? |
+| Maven cannot resolve version | Have the version placeholders been replaced and is the managed dependency set used properly? |
+| No repository bean | Store module, package scan scope, and repository configuration conditions. |
+| `Not a managed type` or similar JPA message | Does the entity have proper JPA mapping, correct imports, and sit inside the scan scope? |
+| Cannot create datasource | Driver dependency, URL, and whether the profile is actually active. |
+| Table `learning_tasks` does not exist | Does the JPA/Hibernate schema configuration apply to the running datasource? |
+| Property not found when creating query | Does the method name match the Java property `status` and the right entity? |
+| App runs but no PASS line | `commons-lab` profile, runner bean, and any error occurring before the runner finishes. |
+| Counts differ from sample data | Is the schema fresh, or is another runner or write flow running? |
+| `NoSuchMethodError` from libraries | Is the dependency graph pinning mismatched versions of Commons, the store module, or the platform? |
 
-Đọc nguyên nhân gốc trong chuỗi lỗi thay vì chỉ nhìn dòng “application failed”. Ví dụ thiếu bảng và thiếu repository bean là hai sự cố khác nhau; thêm ngẫu nhiên annotation vào repository không sửa được cả hai.
+Read the root cause in the error stack instead of looking only at "application failed." For example, a missing table and a missing repository bean are two different failures; randomly adding annotations to the repository will not fix both.
 
-Chỉ thay một nhóm cấu hình có căn cứ rồi quan sát lại. Nếu thay đồng thời store, kiểu ID, version và mapping, ta sẽ khó biết thay đổi nào tạo ra hoặc sửa được lỗi.
+Change only one justified group of settings at a time and observe again. If you change the store, ID type, version, and mapping all at once, it becomes hard to know which change caused or fixed an error.
 
-## 13. Bài tập củng cố lựa chọn store
+## 13. Exercises to Reinforce Store Selection
 
-### Bài 1: bỏ module store
+### Exercise 1: Remove the Store Module
 
-Nếu chỉ giữ `spring-data-commons` và H2, điều gì còn thiếu để chạy repository trong ví dụ?
+If you keep only `spring-data-commons` and H2, what is still missing to run the repository in the example?
 
-**Gợi ý:** Commons cung cấp hợp đồng, H2 cung cấp database/driver. Đường triển khai repository dành cho store, cấu hình persistence và mapping tương ứng vẫn cần được cung cấp.
+**Hint:** Commons provides the contract, and H2 provides the database/driver. The store-specific repository implementation path, persistence configuration, and corresponding mapping still must be provided.
 
-### Bài 2: giữ API nhưng đổi Spring Data JDBC
+### Exercise 2: Keep the API but Switch to Spring Data JDBC
 
-Có thể chỉ thay starter rồi giữ nguyên `ddl-auto: create-drop` để tạo bảng không?
+Can you just swap the starter and keep `ddl-auto: create-drop` to create the table?
 
-**Gợi ý:** Không dựa vào cấu hình Hibernate cho đường JDBC. Cần xem lại mapping, schema và vòng đời aggregate theo module JDBC, đồng thời xác minh các phương thức truy vấn đang dùng.
+**Hint:** Do not rely on Hibernate configuration for the JDBC path. You must review mapping, schema, and aggregate lifecycle according to the JDBC module, and verify the query methods in use.
 
-### Bài 3: dữ liệu biến mất sau khi dừng
+### Exercise 3: Data Disappears After Stopping
 
-Sau khi khởi chạy lại, công việc trước đó không còn. Đây có phải lỗi của `save` không?
+After restarting, previous tasks are gone. Is this a bug in `save`?
 
-**Gợi ý:** H2 trong bộ nhớ và chính sách schema của bài chủ đích tạo môi trường mới. Độ bền dữ liệu phụ thuộc cấu hình lưu trữ, không chỉ hợp đồng `save`.
+**Hint:** In-memory H2 and this lesson's schema policy intentionally create a fresh environment. Data durability depends on storage configuration, not just the `save` contract.
 
-### Bài 4: muốn dùng MongoDB để học document
+### Exercise 4: Want to Use MongoDB to Learn Document Modeling
 
-Có nên chọn JPA/H2 chỉ vì ví dụ này ngắn hơn không?
+Should you choose JPA/H2 just because this example is shorter?
 
-**Gợi ý:** Nếu mục tiêu chính là mapping document hoặc hành vi MongoDB, chọn module MongoDB và môi trường MongoDB phù hợp. JPA/H2 phù hợp với mục tiêu khởi động API đồng bộ của bài, không phải mọi mục tiêu học tập.
+**Hint:** If the primary goal is document mapping or MongoDB behavior, choose the MongoDB module and an appropriate MongoDB environment. JPA/H2 fits this lesson's goal of bootstrapping synchronous APIs, not every learning objective.
 
-### Bài 5: muốn thực hành auditing
+### Exercise 5: Want to Practice Auditing
 
-Môi trường CRUD đã chạy có đủ để khẳng định auditing sẽ hoạt động không?
+Is a working CRUD environment enough to confirm that auditing will work?
 
-**Gợi ý:** Chưa. Cần bật hạ tầng auditing của module, mapping các thuộc tính liên quan và cung cấp dữ liệu người thao tác nếu dùng trường người tạo hoặc người sửa.
+**Hint:** No. You need to enable the module's auditing infrastructure, map the relevant properties, and supply actor data if using creator or modifier fields.
 
-Một môi trường thực hành có ích khi người học chỉ ra được **API nào dùng chung, module nào thực thi, mapping nào thuộc store và kết quả nào đã quan sát được**. Với JPA và H2, ta có đường chạy cụ thể để bắt đầu; khi thay công nghệ, tiếp tục đối chiếu từng khả năng thay vì giả định mọi phần đều được mang sang nguyên dạng.
+A practice environment is useful when the learner can point out **which API is shared, which module executes it, which mapping belongs to the store, and which results were observed**. With JPA and H2, we have a concrete path to get started; when switching technologies, continue checking each capability individually rather than assuming everything carries over verbatim.

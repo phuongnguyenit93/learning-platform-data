@@ -1,14 +1,14 @@
-# Tạo callback từ đối tượng và gom nhóm công cụ
+# Creating Callbacks from Objects and Grouping Tools
 
-Khi một ứng dụng có nhiều lớp chứa phương thức **@Tool**, có thể chuyển các đối tượng đó thành **ToolCallback** rồi gom chúng thành một nhóm để cung cấp cho mô hình. Spring AI hỗ trợ từng bước: **ToolCallbacks.from(...)** tạo mảng callback từ đối tượng có phương thức tool; **ToolCallbackProvider.from(...)** đóng gói những callback đã có thành một provider; **MethodToolCallbackProvider** tạo provider trực tiếp từ nhiều đối tượng tool.
+When an application has multiple classes containing **@Tool** methods, you can convert those objects into **ToolCallback** instances and group them to supply to the model. Spring AI supports each step: **ToolCallbacks.from(...)** creates a callback array from objects with tool methods; **ToolCallbackProvider.from(...)** wraps existing callbacks into a provider; **MethodToolCallbackProvider** builds a provider directly from multiple tool objects.
 
-Việc gom nhóm giúp ứng dụng tổ chức công cụ theo miền nghiệp vụ, chẳng hạn nhóm tồn kho, nhóm đơn hàng hoặc nhóm khách hàng. Khi gửi yêu cầu chat, ứng dụng chọn nhóm phù hợp với tác vụ và quyền của người dùng. Mô hình chỉ nhìn thấy các tool definition trong nhóm được cung cấp cho yêu cầu đó.
+Grouping helps an application organize tools by business domain, such as an inventory group, an order group, or a customer group. When sending a chat request, the application selects the group appropriate for the task and the user's permissions. The model only sees the tool definitions in the group supplied for that request.
 
-## 1. Từ đối tượng chứa @Tool đến ToolCallback
+## 1. From an @Tool object to ToolCallback
 
-Một lớp Java có thể chứa nhiều phương thức được đánh dấu **@Tool**. Mỗi phương thức cung cấp một khả năng nghiệp vụ và được mô tả bằng tên, mô tả cùng schema đầu vào.
+A Java class can contain multiple methods annotated with **@Tool**. Each method provides a business capability and is described by a name, description, and input schema.
 
-Ví dụ, nhóm tồn kho có hai thao tác chỉ đọc:
+For example, an inventory group with two read-only operations:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -26,33 +26,33 @@ public class InventoryTools {
 
     @Tool(
         name = "lookup_inventory",
-        description = "Tra cứu số lượng tồn kho có thể bán theo mã SKU."
+        description = "Look up sellable inventory quantity by SKU."
     )
     public InventoryResult lookupInventory(
-            @ToolParam(description = "Mã SKU, ví dụ SKU-100") String sku) {
+            @ToolParam(description = "SKU code, e.g., SKU-100") String sku) {
         return inventoryService.lookup(sku);
     }
 
     @Tool(
         name = "lookup_warehouse",
-        description = "Tra cứu thông tin kho theo mã kho."
+        description = "Look up warehouse details by warehouse code."
     )
     public WarehouseResult lookupWarehouse(
-            @ToolParam(description = "Mã kho cần tra cứu") String warehouseCode) {
+            @ToolParam(description = "Warehouse code to look up") String warehouseCode) {
         return inventoryService.lookupWarehouse(warehouseCode);
     }
 }
 ~~~
 
-**InventoryTools** là đối tượng chứa các phương thức tool. **@Component** đăng ký đối tượng thành Spring bean, còn **@Tool** đánh dấu phương thức mà Spring AI có thể công bố cho mô hình. Spring inject **InventoryService** qua constructor để phương thức gọi nghiệp vụ hiện có.
+**InventoryTools** is the object containing the tool methods. **@Component** registers the object as a Spring bean, while **@Tool** marks methods that Spring AI can expose to the model. Spring injects **InventoryService** via the constructor so the methods call existing business logic.
 
-Ví dụ giả định ứng dụng đã có **InventoryService**, **InventoryResult** và **WarehouseResult**. Đây là các kiểu nghiệp vụ mà phương thức tool sử dụng làm đầu vào hoặc kết quả; chúng không phải thành phần do ToolCallbacks tạo ra.
+The example assumes the application already has **InventoryService**, **InventoryResult**, and **WarehouseResult**. These are business types used by the tool methods as inputs or outputs; they are not components created by ToolCallbacks.
 
-Một đối tượng có thể chứa một hoặc nhiều phương thức **@Tool**. Mỗi phương thức được chuyển thành một callback riêng. Vì vậy, lớp có hai phương thức tool ở trên sẽ tạo ra hai **ToolCallback**.
+An object can contain one or more **@Tool** methods. Each method is converted into a separate callback. Therefore, the class with two tool methods above produces two **ToolCallback** instances.
 
-## 2. Tạo callback bằng ToolCallbacks.from(...)
+## 2. Creating callbacks with ToolCallbacks.from(...)
 
-Khi đã có đối tượng tool, dùng **ToolCallbacks.from(...)** để tạo mảng callback:
+Once you have a tool object, use **ToolCallbacks.from(...)** to build a callback array:
 
 ~~~java
 import org.springframework.ai.support.ToolCallbacks;
@@ -62,9 +62,9 @@ ToolCallback[] inventoryCallbacks =
     ToolCallbacks.from(inventoryTools);
 ~~~
 
-Phương thức **from(...)** nhận một hoặc nhiều đối tượng nguồn. Với các đối tượng có phương thức **@Tool**, Spring AI tạo callback tương ứng và trả về mảng **ToolCallback[]**.
+The **from(...)** method accepts one or more source objects. For objects with **@Tool** methods, Spring AI builds the corresponding callbacks and returns a **ToolCallback[]** array.
 
-Có thể truyền nhiều đối tượng trong cùng một lần:
+You can pass multiple objects in a single call:
 
 ~~~java
 ToolCallback[] backOfficeCallbacks =
@@ -75,13 +75,13 @@ ToolCallback[] backOfficeCallbacks =
     );
 ~~~
 
-Trong ví dụ này, callback được tạo từ các phương thức tool có trong ba đối tượng. Mảng kết quả có thể chứa nhiều callback thuộc nhiều miền nghiệp vụ khác nhau. Ứng dụng có thể đưa cả mảng vào một yêu cầu chat hoặc tiếp tục đóng gói chúng thành provider.
+In this example, callbacks are created from the tool methods in all three objects. The resulting array can contain callbacks spanning multiple business domains. The application can pass the entire array into a chat request or further wrap them into a provider.
 
-**ToolCallbacks.from(...)** là cách thuận tiện khi muốn lấy ngay các callback để kiểm tra, lọc hoặc truyền vào **ChatClient**. Nó không tạo ra một bean Spring mới; nó trả về các callback đã được xây dựng từ các đối tượng được truyền vào.
+**ToolCallbacks.from(...)** is convenient when you want to immediately obtain callbacks to inspect, filter, or pass to **ChatClient**. It does not create a new Spring bean; it returns callbacks built from the objects passed in.
 
-## 3. Dùng MethodToolCallbackProvider để gom đối tượng
+## 3. Using MethodToolCallbackProvider to group objects
 
-Nếu muốn biểu diễn một nhóm tool như một provider, có thể dùng **MethodToolCallbackProvider**:
+If you want to represent a group of tools as a provider, you can use **MethodToolCallbackProvider**:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -93,25 +93,25 @@ ToolCallbackProvider inventoryProvider =
         .build();
 ~~~
 
-Phương thức **toolObjects(...)** nhận nhiều đối tượng chứa phương thức **@Tool**. Khi gọi **build()**, provider tạo và cung cấp tập callback tương ứng. Có thể lấy mảng callback từ provider bằng **getToolCallbacks()** nếu cần xử lý từng callback:
+The **toolObjects(...)** method accepts multiple objects containing **@Tool** methods. Calling **build()** creates the provider and exposes the corresponding set of callbacks. You can retrieve the callback array from the provider with **getToolCallbacks()** if you need to process individual callbacks:
 
 ~~~java
 ToolCallback[] callbacks = inventoryProvider.getToolCallbacks();
 ~~~
 
-**MethodToolCallbackProvider** phù hợp khi ứng dụng muốn đăng ký một nhóm đối tượng tool theo cách khai báo rõ ràng. Nó thực hiện vai trò tạo callback từ các phương thức được đánh dấu **@Tool** và cung cấp chúng qua giao diện **ToolCallbackProvider**.
+**MethodToolCallbackProvider** fits well when the application wants to register a group of tool objects declaratively. It handles creating callbacks from `@Tool`-annotated methods and exposing them through the **ToolCallbackProvider** interface.
 
-## 4. Phân biệt ba API tạo và gom nhóm
+## 4. Distinguishing the three creation and grouping APIs
 
-Ba API có liên quan nhưng đảm nhiệm các bước khác nhau:
+The three APIs are related but handle different steps:
 
-| API | Đầu vào | Kết quả | Khi nên dùng |
+| API | Input | Output | When to Use |
 | --- | --- | --- | --- |
-| **ToolCallbacks.from(...)** | Một hoặc nhiều đối tượng có phương thức **@Tool** | Mảng **ToolCallback[]** | Cần tạo callback trực tiếp để lọc, kiểm tra hoặc truyền cho ChatClient |
-| **MethodToolCallbackProvider.builder().toolObjects(...).build()** | Một hoặc nhiều đối tượng có phương thức **@Tool** | **ToolCallbackProvider** | Muốn gom đối tượng tool thành một provider |
-| **ToolCallbackProvider.from(...)** | Một mảng hoặc danh sách callback đã tạo | **ToolCallbackProvider** | Muốn gom các callback có sẵn thành một nhóm |
+| **ToolCallbacks.from(...)** | One or more objects with **@Tool** methods | **ToolCallback[]** array | Need to create callbacks directly to filter, inspect, or pass to `ChatClient` |
+| **MethodToolCallbackProvider.builder().toolObjects(...).build()** | One or more objects with **@Tool** methods | **ToolCallbackProvider** | Want to group tool objects into a provider |
+| **ToolCallbackProvider.from(...)** | An array or list of already-created callbacks | **ToolCallbackProvider** | Want to bundle existing callbacks into a group |
 
-Ví dụ, nếu đã có các callback từ nhiều nguồn, có thể đóng gói chúng bằng factory của interface **ToolCallbackProvider**:
+For example, if you already have callbacks from multiple sources, you can wrap them using the factory on the **ToolCallbackProvider** interface:
 
 ~~~java
 import java.util.ArrayList;
@@ -129,11 +129,11 @@ ToolCallbackProvider operationsProvider =
     ToolCallbackProvider.from(operationsCallbacks);
 ~~~
 
-Factory này nhận các callback đã tồn tại. Nó không quét đối tượng và không tự tìm phương thức **@Tool**. Nếu đầu vào của bạn là các đối tượng chứa phương thức **@Tool**, hãy dùng **ToolCallbacks.from(...)** hoặc **MethodToolCallbackProvider.builder().toolObjects(...)** trước.
+This factory accepts already-existing callbacks. It does not scan objects and does not automatically discover **@Tool** methods. If your inputs are objects containing **@Tool** methods, use **ToolCallbacks.from(...)** or **MethodToolCallbackProvider.builder().toolObjects(...)** first.
 
-## 5. Tạo provider thành Spring bean
+## 5. Exposing providers as Spring beans
 
-Trong ứng dụng Spring, có thể đăng ký từng nhóm tool thành một bean **ToolCallbackProvider**. Spring inject các đối tượng tool đã được quản lý vào phương thức cấu hình:
+In a Spring application, you can register each tool group as a **ToolCallbackProvider** bean. Spring injects the managed tool objects into the configuration method:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -164,9 +164,9 @@ public class ToolRegistrationConfiguration {
 }
 ~~~
 
-Sau cấu hình này, ứng dụng có hai nhóm provider: **inventoryToolProvider** và **orderToolProvider**. Mỗi provider gom các callback thuộc cùng một miền chức năng. Các đối tượng tool được Spring tạo và inject dependency theo cấu hình của ứng dụng.
+After this configuration, the application has two provider groups: **inventoryToolProvider** and **orderToolProvider**. Each provider groups callbacks belonging to the same functional domain. The tool objects are created by Spring and have their dependencies injected according to the application configuration.
 
-Nếu cần tạo provider từ callback đã được dựng riêng, có thể dùng **ToolCallbackProvider.from(...)** trong phương thức **@Bean**:
+If you need to create a provider from separately constructed callbacks, you can use **ToolCallbackProvider.from(...)** inside the **@Bean** method:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallback;
@@ -182,11 +182,11 @@ ToolCallbackProvider reportingTools(
 }
 ~~~
 
-Chọn cách phù hợp với nguồn callback. Không cần chuyển một provider đã có thành một provider khác nếu mục tiêu chỉ là truyền nó cho **ChatClient**.
+Choose the approach that matches your callback source. There is no need to wrap an existing provider into another provider if the goal is simply to pass it to **ChatClient**.
 
-## 6. Cung cấp nhóm tool cho ChatClient
+## 6. Providing tool groups to ChatClient
 
-**ChatClient** chấp nhận đối tượng chứa phương thức **@Tool**, **ToolCallback**, **ToolCallbackProvider**, mảng hoặc collection của các thành phần này. Có thể truyền provider trực tiếp vào yêu cầu:
+**ChatClient** accepts objects with **@Tool** methods, **ToolCallback**, **ToolCallbackProvider**, or arrays/collections of these components. You can pass a provider directly into a request:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -226,30 +226,30 @@ public class OperationsAssistant {
 }
 ~~~
 
-Trong mỗi phương thức, ứng dụng chọn provider phù hợp với câu hỏi. Yêu cầu tra cứu tồn kho nhận nhóm tồn kho; yêu cầu về đơn hàng nhận nhóm đơn hàng. Mô hình chỉ có thể yêu cầu gọi các công cụ được cung cấp trong yêu cầu tương ứng.
+In each method, the application picks the provider suited to the question. Inventory lookup requests receive the inventory group; order requests receive the order group. The model can only request calls to tools supplied in that specific request.
 
-Cũng có thể truyền nhiều nhóm vào cùng một yêu cầu khi tác vụ cần phối hợp nhiều miền:
+You can also pass multiple groups into the same request when a task requires coordinating across domains:
 
 ~~~java
 return chatClient.prompt()
-    .user("Kiểm tra tồn kho SKU-100 và trạng thái đơn hàng ORD-200.")
+    .user("Check inventory for SKU-100 and status of order ORD-200.")
     .tools(inventoryToolProvider, orderToolProvider)
     .call()
     .content();
 ~~~
 
-Khi cần nhiều nhóm cùng lúc, hãy kiểm tra toàn bộ tập callback cuối cùng để bảo đảm tên tool không trùng nhau và các thao tác đều phù hợp với quyền hiện tại.
+When multiple groups are needed together, inspect the entire final callback set to ensure tool names do not collide and all operations match the current permissions.
 
-## 7. Nhóm mặc định và nhóm theo từng yêu cầu
+## 7. Default groups vs. per-request groups
 
-Có hai phạm vi phổ biến để cung cấp công cụ cho **ChatClient**:
+There are two common scopes for supplying tools to **ChatClient**:
 
-| Phạm vi | API | Đặc điểm |
+| Scope | API | Characteristics |
 | --- | --- | --- |
-| Theo từng yêu cầu | **ChatClient.prompt().tools(...)** | Công cụ được thêm cho lần gọi hiện tại |
-| Mặc định của client | **ChatClient.builder(...).defaultTools(...)** | Công cụ có sẵn cho các yêu cầu được tạo từ client đó |
+| Per request | **ChatClient.prompt().tools(...)** | Tools added for the current invocation |
+| Client default | **ChatClient.builder(...).defaultTools(...)** | Tools available for requests created from that client |
 
-Ví dụ đăng ký nhóm công cụ mặc định:
+Example registering a default tool group:
 
 ~~~java
 ChatClient inventoryClient = ChatClient.builder(chatModel)
@@ -257,19 +257,19 @@ ChatClient inventoryClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Với Spring AI 2.1, các tool được thêm bằng **tools(...)** ở cấp request được nối với các tool mặc định của client. Tập công cụ cuối cùng là hợp của hai nguồn này. Do đó, không nên giả định rằng gọi **tools(...)** sẽ loại bỏ mọi tool đã được khai báo trong **defaultTools(...)**.
+With Spring AI 2.1, tools added with **tools(...)** at the request level are combined with the client's default tools. The final tool set is the union of both sources. Therefore, do not assume calling **tools(...)** removes any tool already declared in **defaultTools(...)**.
 
-Tool mặc định được chia sẻ cho các request của client được tạo từ builder đó. Chỉ đưa vào đây những công cụ phù hợp với mọi request trong phạm vi client. Các công cụ có quyền cao, thao tác ghi hoặc chỉ phù hợp với một nhóm người dùng nên được chọn theo từng request sau khi ứng dụng kiểm tra quyền.
+Default tools are shared across requests of the client built from that builder. Put only tools appropriate for every request within that client's scope here. High-privilege tools, write operations, or tools suitable only for a subset of users should be selected per request after the application checks permissions.
 
-## 8. Tổ chức nhóm theo miền nghiệp vụ
+## 8. Organizing groups by business domain
 
-Gom nhóm nên phản ánh cách ứng dụng phân chia nghiệp vụ và quyền truy cập. Một cấu trúc có thể là:
+Grouping should reflect how the application separates business domains and access rights. One possible structure is:
 
 ~~~mermaid
 flowchart TD
-    A[ToolCallbackProvider] --> B[Nhóm tồn kho]
-    A --> C[Nhóm đơn hàng]
-    A --> D[Nhóm khách hàng]
+    A[ToolCallbackProvider] --> B[Inventory Group]
+    A --> C[Order Group]
+    A --> D[Customer Group]
     B --> E[InventoryTools]
     B --> F[WarehouseTools]
     C --> G[OrderTools]
@@ -278,22 +278,22 @@ flowchart TD
     D --> J[CustomerSupportTools]
 ~~~
 
-Một số nguyên tắc hữu ích:
+Several helpful principles:
 
-- Nhóm những tool có cùng miền dữ liệu hoặc mục đích nghiệp vụ.
-- Giữ tên tool duy nhất trong tập được gửi đến mô hình.
-- Không đưa quá nhiều công cụ không liên quan vào một request.
-- Tách nhóm đọc dữ liệu khỏi nhóm có thể thay đổi trạng thái nếu quyền khác nhau.
-- Chọn nhóm dựa trên tác vụ và quyền đã xác thực ở phía server.
-- Tránh tạo provider toàn cục chứa mọi công cụ nếu nhiều request không cần cùng một tập quyền.
+- Group tools that share a data domain or business purpose.
+- Keep tool names unique within the set sent to the model.
+- Avoid putting too many unrelated tools into a single request.
+- Separate read-only groups from state-changing groups when permissions differ.
+- Select groups based on the task and server-verified permissions.
+- Avoid creating one global provider with every tool if different requests do not share the same permission set.
 
-Nhóm tool là cách tổ chức và cung cấp callback. Bản thân provider không thay thế authorization. Nếu **OrderTools** chứa phương thức xem đơn hàng, service vẫn cần xác minh người dùng có quyền xem đơn hàng cụ thể đó.
+Tool groups are a way to organize and supply callbacks. The provider itself does not replace authorization. If **OrderTools** contains a method to view an order, the service still needs to verify that the user is permitted to view that specific order.
 
-## 9. Kiểm tra tên trùng và tập callback
+## 9. Checking duplicate names and callback sets
 
-Tên tool là định danh mô hình dùng khi gửi yêu cầu gọi. Trong một tập tool được cung cấp cho mô hình, mỗi tên phải duy nhất. Nếu hai đối tượng có phương thức cùng công bố tên **lookup_status**, mô hình không có cách phân biệt chính xác callback mà ứng dụng dự định chọn.
+The tool name is the identifier the model uses when sending a call request. Within a tool set supplied to the model, every name must be unique. If two objects declare methods sharing the name **lookup_status**, the model has no way to disambiguate which callback the application intended.
 
-Có thể kiểm tra tên sau khi tạo callback:
+You can check names after creating callbacks:
 
 ~~~java
 import java.util.Arrays;
@@ -318,25 +318,25 @@ List<String> duplicateNames = nameCounts.entrySet().stream()
 
 if (!duplicateNames.isEmpty()) {
     throw new IllegalStateException(
-        "Tên tool bị trùng: " + duplicateNames
+        "Duplicate tool names: " + duplicateNames
     );
 }
 ~~~
 
-Việc kiểm tra nên thực hiện trên tập cuối cùng sau khi đã hợp nhất các nhóm. Hai provider riêng có thể không trùng tên khi xét độc lập nhưng lại trùng khi được đưa vào cùng một request.
+This check should run on the final set after merging groups. Two separate providers may have no duplicates individually yet collide when passed into the same request.
 
-Ngoài tên, nên kiểm tra mô tả và schema:
+Besides names, verify descriptions and schemas:
 
-- Mô tả có nói đúng hành vi mà callback thực thi không?
-- Trường bắt buộc và tùy chọn có phù hợp với khả năng xác định dữ liệu không?
-- Schema có tương thích với DTO hoặc tham số của phương thức không?
-- Callback có gọi đúng service và trả kết quả đã được giới hạn không?
+- Does the description accurately state the behavior the callback executes?
+- Do required and optional fields match what data can realistically be identified?
+- Is the schema compatible with the DTO or method parameters?
+- Does the callback invoke the intended service and return a scoped result?
 
-## 10. Phân quyền trước khi chọn nhóm
+## 10. Authorizing before selecting groups
 
-Việc đưa provider vào request quyết định những công cụ nào được công bố cho mô hình trong lượt đó. Vì vậy, ứng dụng nên chọn nhóm sau khi đã xác định người dùng và mục đích nghiệp vụ.
+Attaching a provider to a request determines which tools are exposed to the model for that turn. Therefore, the application should select groups after identifying the user and business intent.
 
-Ví dụ, nhân viên hỗ trợ có thể được phép tra cứu hồ sơ và trạng thái đơn hàng, trong khi thao tác hoàn tiền chỉ dành cho vai trò được cấp quyền. Ứng dụng có thể chọn nhóm công cụ đọc cho yêu cầu thông thường:
+For example, a support agent might be permitted to look up customer profiles and order status, while refund actions are restricted to an authorized role. The application can select the read-only tool group for regular inquiries:
 
 ~~~java
 public String answer(
@@ -351,45 +351,45 @@ public String answer(
             .content();
     }
 
-    return "Bạn không có quyền tra cứu đơn hàng.";
+    return "You do not have permission to look up orders.";
 }
 ~~~
 
-Đây chỉ là lớp chọn tập công cụ. Trong **OrderService**, vẫn cần kiểm tra quyền trên từng đơn hàng để tránh truy cập chéo dữ liệu. Không lấy vai trò hoặc tenant ID từ nội dung do mô hình tạo. Ngữ cảnh bảo mật cần đến từ phiên xác thực của ứng dụng và có thể được truyền vào tool qua **ToolContext**.
+This is only the tool-set selection layer. Inside **OrderService**, per-order authorization checks are still required to prevent cross-tenant or unauthorized data access. Do not take roles or tenant IDs from model-generated content. Security context must come from the application's authentication session and can be passed to the tool via **ToolContext**.
 
-Với công cụ có tác động phụ, hãy cân nhắc xác nhận của người dùng, phê duyệt hoặc chính sách riêng trước khi callback thực thi. Việc không công bố một callback trong request là một lớp giới hạn khả năng lựa chọn của mô hình; kiểm tra quyền tại service vẫn là ranh giới thực thi.
+For tools with side effects, consider user confirmation, approval, or dedicated policies before the callback executes. Omitting a callback from a request is one layer that limits what the model can choose; authorization checks in the service remain the enforcement boundary.
 
-## 11. Phân biệt ToolCallbackProvider và ToolCallbackResolver
+## 11. Distinguishing ToolCallbackProvider and ToolCallbackResolver
 
-Hai thành phần này thường xuất hiện cùng nhau nhưng có trách nhiệm khác:
+These two components often appear together, but they have different responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **ToolCallbackProvider** | Cung cấp một tập callback thông qua **getToolCallbacks()** |
-| **ToolCallbackResolver** | Tìm callback theo tên tool tại thời điểm cần phân giải |
+| **ToolCallbackProvider** | Supplies a set of callbacks via **getToolCallbacks()** |
+| **ToolCallbackResolver** | Looks up a callback by tool name when resolution is needed |
 
-Thông thường, ứng dụng truyền trực tiếp callback hoặc provider qua **ChatClient.tools(...)** hoặc **defaultTools(...)**. Khi cần phân giải tên động từ nguồn khác, Spring AI sử dụng **ToolCallbackResolver**. Resolver mặc định có thể sử dụng các bean **ToolCallback** và provider được đăng ký trong application context.
+Typically, applications pass callbacks or providers directly via **ChatClient.tools(...)** or **defaultTools(...)**. When dynamic name resolution from another source is needed, Spring AI uses **ToolCallbackResolver**. The default resolver can utilize **ToolCallback** beans and providers registered in the application context.
 
-Không cần tự triển khai resolver chỉ để gom vài đối tượng tool tĩnh. Dùng **MethodToolCallbackProvider** hoặc **ToolCallbackProvider.from(...)** là đủ cho nhóm callback đã biết trước. Chỉ tạo resolver riêng khi có nhu cầu thực sự như tra cứu công cụ từ registry, nguồn dữ liệu động hoặc dịch vụ từ xa.
+There is no need to implement a custom resolver just to group a few static tool objects. Using **MethodToolCallbackProvider** or **ToolCallbackProvider.from(...)** is sufficient for a known set of callbacks. Create a custom resolver only when there is a genuine need, such as looking up tools from a registry, dynamic data source, or remote service.
 
-Từ Spring AI 2.0, cách khai báo bean **Function** trần rồi phân giải bằng tên qua **toolNames(...)** đã bị loại bỏ. Với function hoặc method reference, hãy tạo **FunctionToolCallback** tường minh và đăng ký callback/provider tương ứng.
+Starting in Spring AI 2.0, declaring bare **Function** beans and resolving them by name via **toolNames(...)** was removed. For functions or method references, create an explicit **FunctionToolCallback** and register the corresponding callback or provider.
 
-## 12. Kiểm thử việc tạo và gom nhóm callback
+## 12. Testing callback creation and grouping
 
-Nên kiểm thử cả bước tạo callback lẫn việc cung cấp nhóm cho ChatClient:
+Test both callback creation and providing groups to `ChatClient`:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Một đối tượng có một phương thức @Tool | Tạo đúng một callback với tên mong đợi |
-| Một đối tượng có nhiều phương thức @Tool | Tất cả phương thức hợp lệ được chuyển thành callback |
-| Nhiều đối tượng được truyền vào from(...) | Callback từ các đối tượng đều xuất hiện |
-| Provider được tạo từ toolObjects(...) | Provider trả về tập callback dự kiến |
-| Provider được tạo từ callback có sẵn | Không mất callback khi đóng gói |
-| Hai nhóm được hợp nhất | Không có tên tool trùng nhau |
-| Request không có quyền | Nhóm công cụ nhạy cảm không được cung cấp |
-| Request có quyền | Chỉ nhóm được phép xuất hiện trong tool set |
+| One object with one `@Tool` method | Produces one callback with the expected name |
+| One object with multiple `@Tool` methods | All valid methods are converted into callbacks |
+| Multiple objects passed to `from(...)` | Callbacks from all objects are present |
+| Provider built from `toolObjects(...)` | Provider returns the expected set of callbacks |
+| Provider built from existing callbacks | No callbacks are lost when wrapping |
+| Merging two groups | No duplicate tool names |
+| Unauthorized request | Sensitive tool group is not provided |
+| Authorized request | Only the permitted group appears in the tool set |
 
-Ví dụ unit test kiểm tra callback:
+Example unit test verifying callbacks:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -423,51 +423,51 @@ class InventoryToolRegistrationTest {
 }
 ~~~
 
-Trong Spring context test, có thể xác minh provider được đăng ký và chứa đúng callback. Với kiểm thử tích hợp ChatClient, hãy quan sát tool definition được gửi trong request và xác nhận callback tương ứng thực sự được gọi khi mô hình yêu cầu. Không chỉ kiểm tra câu trả lời cuối vì mô hình có thể diễn đạt cùng một dữ kiện theo nhiều cách.
+In a Spring context test, you can verify the provider is registered and holds the expected callbacks. In `ChatClient` integration tests, inspect the tool definitions sent in the request and verify the corresponding callback actually executes when requested by the model. Do not rely solely on checking the final text response, since the model can phrase the same fact in multiple ways.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mảng callback rỗng | Đối tượng không có phương thức **@Tool** hợp lệ | Kiểm tra annotation và đối tượng được truyền vào |
-| Không inject được đối tượng tool | Lớp chưa được Spring quản lý hoặc thiếu bean dependency | Đăng ký **@Component** hoặc **@Bean** |
-| Provider không chứa đủ callback | Chỉ truyền một số đối tượng vào **toolObjects(...)** | Kiểm tra danh sách đối tượng đầu vào |
-| Mô hình gọi nhầm công cụ | Tên hoặc mô tả trùng lặp, quá chung | Đặt tên duy nhất và mô tả rõ mục đích |
-| Lỗi tên trùng khi gộp nhóm | Hai nhóm riêng có cùng tool name | Kiểm tra tên trên tập callback cuối cùng |
-| Tool không có trong request | Chưa truyền provider vào **tools(...)** hoặc **defaultTools(...)** | Kiểm tra đường đi từ provider đến ChatClient |
-| Công cụ nhạy cảm xuất hiện ngoài dự kiến | Đăng ký quá nhiều tool mặc định | Chọn provider theo từng request và quyền người dùng |
+| Empty callback array | Object has no valid **@Tool** methods | Check the annotation and the object passed in |
+| Unable to inject tool object | Class is not managed by Spring or missing bean dependency | Register **@Component** or **@Bean** |
+| Provider missing expected callbacks | Only a subset of objects was passed to **toolObjects(...)** | Check the input object list |
+| Model calls the wrong tool | Duplicate or overly generic names or descriptions | Use unique names and clear purpose descriptions |
+| Duplicate name error when merging groups | Two separate groups share the same tool name | Validate names across the final callback set |
+| Tool missing from request | Provider was not passed to **tools(...)** or **defaultTools(...)** | Trace the path from provider to `ChatClient` |
+| Sensitive tool appears unexpectedly | Too many default tools registered | Select providers per request based on user permissions |
 
-## Bài thực hành
+## Practice exercise
 
-Tạo hai nhóm callback cho một ứng dụng bán hàng:
+Create two callback groups for a sales application:
 
-**Nhóm khách hàng**
+**Customer group**
 
-- **CustomerProfileTools**: tra cứu hồ sơ khách hàng.
-- **CustomerSupportTools**: tra cứu yêu cầu hỗ trợ.
+- **CustomerProfileTools**: look up customer profiles.
+- **CustomerSupportTools**: look up support tickets.
 
-**Nhóm đơn hàng**
+**Order group**
 
-- **OrderQueryTools**: tra cứu trạng thái đơn hàng.
-- **DeliveryQueryTools**: tra cứu tình trạng giao hàng.
+- **OrderQueryTools**: look up order status.
+- **DeliveryQueryTools**: look up delivery status.
 
-Yêu cầu:
+Requirements:
 
-1. Đăng ký từng đối tượng tool thành Spring bean và inject service qua constructor.
-2. Dùng **MethodToolCallbackProvider.builder().toolObjects(...)** để tạo hai provider.
-3. Inject provider vào assistant service.
-4. Chọn nhóm khách hàng hoặc đơn hàng theo nội dung và quyền của request.
-5. Kiểm tra tên tool không trùng khi hai nhóm được cung cấp đồng thời.
-6. Viết test xác nhận mỗi provider trả về đúng các callback.
-7. Đảm bảo service vẫn kiểm tra quyền trên từng khách hàng và đơn hàng.
+1. Register each tool object as a Spring bean and inject services via constructor.
+2. Use **MethodToolCallbackProvider.builder().toolObjects(...)** to build two providers.
+3. Inject the providers into an assistant service.
+4. Select the customer or order group based on request intent and permissions.
+5. Verify there are no duplicate tool names when both groups are supplied simultaneously.
+6. Write tests confirming each provider returns the expected callbacks.
+7. Ensure the services still enforce authorization per customer and per order.
 
-Sau khi hoàn thành, hãy tự trả lời: **ToolCallbacks.from(...)** khác **ToolCallbackProvider.from(...)** ở đâu? Khi nào nên dùng **MethodToolCallbackProvider**? Vì sao không nên cung cấp toàn bộ công cụ cho mọi yêu cầu chat?
+Once complete, answer for yourself: how does **ToolCallbacks.from(...)** differ from **ToolCallbackProvider.from(...)**? When should you use **MethodToolCallbackProvider**? Why should you avoid exposing all tools to every chat request?
 
-## Ghi nhớ
+## Takeaways
 
-**ToolCallbacks.from(...)** chuyển một hoặc nhiều đối tượng có phương thức **@Tool** thành mảng callback. **MethodToolCallbackProvider.builder().toolObjects(...)** gom các đối tượng tool thành một provider. **ToolCallbackProvider.from(...)** đóng gói các callback đã tạo thành một provider. Sau đó, ứng dụng truyền provider vào **ChatClient.tools(...)** hoặc **defaultTools(...)** theo phạm vi phù hợp. Hãy tổ chức nhóm theo miền nghiệp vụ, giữ tên duy nhất và chọn nhóm dựa trên quyền đã xác thực; service vẫn chịu trách nhiệm kiểm tra quyền khi thực thi.
+**ToolCallbacks.from(...)** converts one or more objects with **@Tool** methods into a callback array. **MethodToolCallbackProvider.builder().toolObjects(...)** bundles tool objects into a provider. **ToolCallbackProvider.from(...)** wraps already-created callbacks into a provider. The application then passes the provider to **ChatClient.tools(...)** or **defaultTools(...)** according to the appropriate scope. Organize groups by business domain, keep names unique, and select groups based on authenticated permissions; services remain responsible for checking permissions at execution time.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [ToolCallbacks API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/support/ToolCallbacks.html)

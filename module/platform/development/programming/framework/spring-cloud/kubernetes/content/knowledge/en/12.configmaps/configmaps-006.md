@@ -1,24 +1,24 @@
-# Chọn ConfigMap theo label khi chức năng được hỗ trợ
+# Selecting ConfigMaps by Label When Supported
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, chọn nguồn theo label giúp ứng dụng Spring lấy một nhóm cấu hình mà không cần ghi cố định tên từng ConfigMap. Ví dụ, ứng dụng catalog ở môi trường dev có thể đọc cả cấu hình giao diện lẫn giới hạn phân trang thuộc cùng một nhóm runtime.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, label-based source selection lets a Spring application pull a group of configurations without hardcoding each ConfigMap name. For example, a catalog application in the dev environment can read both UI settings and pagination limits belonging to the same runtime group.
 
-Điều kiện quan trọng là phiên bản Spring Cloud Kubernetes, implementation client và đường nạp đang dùng phải hỗ trợ cách chọn này. Kubernetes có label selector không đồng nghĩa mọi thư viện tích hợp đều cung cấp cùng một cú pháp cấu hình.
+A key condition is that the Spring Cloud Kubernetes version, client implementation, and loading path in use must support this selection mode. Having label selectors in Kubernetes does not mean every integration library provides the same configuration syntax.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định điều kiện hỗ trợ trước khi dùng bộ chọn label.
-- Khai báo label trên ConfigMap và tiêu chí chọn trong ứng dụng.
-- Kiểm chứng nguồn được chọn, nguồn bị loại và giá trị thực sự đi vào Spring Environment.
-- Xử lý tập khớp rỗng, trùng khóa, nguồn theo tên bổ sung và quyền RBAC.
-- Phân biệt chọn cấu hình lúc khởi động với theo dõi thay đổi bằng Configuration Watcher.
+- Verify support conditions before using label selectors.
+- Declare labels on ConfigMaps and selection criteria in the application.
+- Verify selected sources, excluded sources, and actual values entering the Spring Environment.
+- Handle empty match sets, duplicate keys, additional named sources, and RBAC permissions.
+- Distinguish startup configuration selection from change tracking with Configuration Watcher.
 
-Bài thực hành chỉ cần tính năng nạp ConfigMap qua Kubernetes API. Secret, DiscoveryClient và Spring Cloud LoadBalancer phục vụ các nhu cầu khác của module; không cần bật chúng để chọn ConfigMap theo label.
+This practice lesson only requires loading ConfigMaps via the Kubernetes API. Secrets, DiscoveryClient, and Spring Cloud LoadBalancer serve other needs of the module; there is no need to enable them to select ConfigMaps by label.
 
-## 1. Label chọn một tập tài nguyên
+## 1. Labels select a set of resources
 
-Một ConfigMap có thể mang các label sau:
+A ConfigMap can carry the following labels:
 
 ~~~yaml
 metadata:
@@ -29,51 +29,51 @@ metadata:
     config-set: runtime
 ~~~
 
-Bộ chọn tương ứng trong bài là:
+The corresponding selector in this lesson is:
 
 ~~~text
 app=catalog,environment=dev,config-set=runtime
 ~~~
 
-Các điều kiện kết hợp theo **AND**: tài nguyên phải có đủ cả ba cặp khóa–giá trị. Tài nguyên có thêm label khác vẫn có thể khớp. Label nằm trong `metadata.labels` của chính ConfigMap; gắn cùng label lên Pod không tự làm ConfigMap được chọn.
+Conditions combine with **AND**: a resource must have all three key-value pairs. Resources carrying additional labels can still match. Labels live in `metadata.labels` on the ConfigMap itself; attaching the same labels to a Pod does not automatically select the ConfigMap.
 
-Label không cung cấp tính duy nhất. Một bộ chọn có thể khớp không, một hoặc nhiều tài nguyên trong namespace được truy vấn. Quy tắc chung của Kubernetes được trình bày tại [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Labels do not enforce uniqueness. A selector can match zero, one, or multiple resources in the queried namespace. General Kubernetes rules are covered in [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Trong cấu hình Spring Cloud Kubernetes minh họa, `labels` là một map các cặp bằng nhau. Không coi nó là nơi nhập tùy ý mọi biểu thức selector Kubernetes, chẳng hạn `in`, `notin` hoặc `matchExpressions`, nếu phiên bản thư viện không tài liệu hóa khả năng đó.
+In the illustrative Spring Cloud Kubernetes configuration, `labels` is a map of equality pairs. Do not treat it as a place to enter arbitrary Kubernetes selector expressions, such as `in`, `notin`, or `matchExpressions`, unless your library version documents that capability.
 
 ~~~mermaid
 flowchart LR
-    A[Ứng dụng Spring] --> B[Bộ nạp ConfigMap]
+    A[Spring Application] --> B[ConfigMap Loader]
     B --> C[Namespace cm-label-lab]
-    C --> D{Khớp toàn bộ label?}
-    D -->|Có| E[Đọc và hợp nhất dữ liệu]
-    D -->|Không| F[Loại khỏi tập được chọn bằng label]
+    C --> D{Matches all labels?}
+    D -->|Yes| E[Read and merge data]
+    D -->|No| F[Excluded from label-selected set]
     E --> G[Spring Environment]
-    G --> H[Bind và kiểm tra giá trị ứng dụng]
+    G --> H[Bind and validate application values]
 ~~~
 
-Việc loại khỏi tập label chưa khẳng định tài nguyên không thể được nạp bằng một đường khác, chẳng hạn nguồn theo tên được khai báo riêng.
+Exclusion from the label set does not guarantee a resource cannot be loaded via another path, such as an explicitly declared named source.
 
-## 2. Xác nhận hỗ trợ trước khi viết cấu hình
+## 2. Verify support before writing configuration
 
-Ghi nhận bốn thông tin của ứng dụng đang triển khai:
+Record four details of the deployed application:
 
-| Thông tin | Điều cần xác nhận |
+| Detail | What to verify |
 | --- | --- |
-| Phiên bản | Nhánh Spring Cloud Kubernetes và BOM Spring Cloud thực tế đang dùng |
-| Implementation | Fabric8, Kubernetes Java Client hoặc một đường tích hợp khác |
-| Cách nạp | Config Data import, legacy bootstrap hoặc file được mount |
-| Thuộc tính | Phiên bản đó có hỗ trợ `config.sources[].labels` và các tùy chọn liên quan không? |
+| Version | Actual Spring Cloud Kubernetes branch and Spring Cloud BOM in use |
+| Implementation | Fabric8, Kubernetes Java Client, or another integration path |
+| Loading method | Config Data import, legacy bootstrap, or mounted files |
+| Properties | Does that version support `config.sources[].labels` and related options? |
 
-Các ví dụ dưới đây dùng **Spring Cloud Kubernetes 3.3.x với Fabric8 và Config Data import**. Đây là mốc minh họa có tài liệu hỗ trợ tìm ConfigMap theo label, không phải yêu cầu nâng hay hạ phiên bản của mọi ứng dụng. Xem [ConfigMap PropertySource — phiên bản 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+The examples below use **Spring Cloud Kubernetes 3.3.x with Fabric8 and Config Data import**. This is an illustrative baseline with documented support for label-based ConfigMap lookup, not a requirement to upgrade or downgrade every application. See [ConfigMap PropertySource — version 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Với nhánh khác, đối chiếu tài liệu đúng phiên bản và kiểm tra bằng một ConfigMap thử có khóa nhận diện riêng. Việc ứng dụng vẫn khởi động sau khi thêm một thuộc tính lạ chưa chứng minh thuộc tính đó được hỗ trợ hoặc đã được áp dụng.
+For other branches, consult the documentation for your exact version and test with a trial ConfigMap carrying a distinct marker key. An application still starting after adding an unfamiliar property does not prove that property is supported or applied.
 
-Nếu cách nạp hiện tại chỉ đọc file đã mount, map label dưới cấu hình Kubernetes API không tự làm thay đổi các file được mount. Khi chưa xác nhận hỗ trợ, dùng danh sách ConfigMap theo tên như phần cuối bài.
+If the current loading method only reads mounted files, a labels map under Kubernetes API settings will not change the mounted files. When support is unconfirmed, use a named ConfigMap list as shown at the end of this lesson.
 
-## 3. Chuẩn bị bộ dữ liệu có cả trường hợp được chọn và bị loại
+## 3. Preparing a dataset with both matched and excluded cases
 
-Giả sử có namespace thực hành `cm-label-lab`. Tạo bốn ConfigMap sau trong namespace đó. Dữ liệu đều là giá trị minh họa, không chứa thông tin xác thực.
+Assume the practice namespace `cm-label-lab` exists. Create the following four ConfigMaps in that namespace. All data consists of illustrative values containing no credentials.
 
 ~~~yaml
 apiVersion: v1
@@ -129,24 +129,24 @@ data:
   lab.probe.foreign: "billing-must-not-load"
 ~~~
 
-Tập kết quả mong đợi:
+Expected result set:
 
-| ConfigMap | Có khớp bộ chọn không? | Lý do |
+| ConfigMap | Matches selector? | Reason |
 | --- | --- | --- |
-| `catalog-core-dev` | Có | Đủ app, environment và config-set |
-| `catalog-limits-dev` | Có | Đủ ba điều kiện; component bổ sung không làm mất khớp |
-| `catalog-core-prod` | Không | Environment là prod |
-| `billing-core-dev` | Không | App là billing |
+| `catalog-core-dev` | Yes | Has app, environment, and config-set |
+| `catalog-limits-dev` | Yes | Matches all three conditions; extra component label does not break match |
+| `catalog-core-prod` | No | Environment is prod |
+| `billing-core-dev` | No | App is billing |
 
-Hai ConfigMap khớp dùng các khóa nghiệp vụ khác nhau để lượt thử chưa phụ thuộc thứ tự ghi đè. Mỗi nguồn có một khóa đánh dấu riêng; nguồn bị loại cũng có khóa riêng để phát hiện việc nạp rộng ngoài dự kiến.
+The two matching ConfigMaps use distinct business keys so the test does not depend on override ordering. Each source has its own marker key; excluded sources also have distinct keys to detect unexpectedly broad loading.
 
-Trong namespace lab, không tạo ConfigMap tên `label-config-demo`, là tên ứng dụng sẽ dùng ở phần tiếp theo. Điều này giúp kiểm soát đường tra cứu theo tên mặc định được giải thích bên dưới.
+In the lab namespace, do not create a ConfigMap named `label-config-demo`, which is the application name used in the next section. This helps control the default name-based lookup path explained below.
 
-## 4. Cấu hình ứng dụng để đọc theo label
+## 4. Configuring the application to read by label
 
-### 4.1. Dependency và import
+### 4.1. Dependencies and import
 
-Dự án Spring Boot web có lớp khởi động thông thường, dùng dependency management tương thích với nhánh Spring Cloud Kubernetes đã chọn. Ví dụ Maven:
+A standard Spring Boot web project with a startup class, using dependency management compatible with the chosen Spring Cloud Kubernetes branch. Maven example:
 
 ~~~xml
 <dependency>
@@ -159,9 +159,9 @@ Dự án Spring Boot web có lớp khởi động thông thường, dùng depend
 </dependency>
 ~~~
 
-Chọn một implementation cho chức năng này; không cần thêm đồng thời hai starter client chỉ để tìm ConfigMap theo label.
+Choose one implementation for this feature; do not add both client starters simultaneously just to look up ConfigMaps by label.
 
-Khai báo trong cấu hình local của ứng dụng, chẳng hạn `application.yaml` đóng gói cùng ứng dụng:
+Declare in the application's local configuration, such as `application.yaml` packaged with the application:
 
 ~~~yaml
 spring:
@@ -195,32 +195,32 @@ logging:
     org.springframework.cloud.kubernetes: DEBUG
 ~~~
 
-Các thiết lập xác định namespace, bộ chọn và cách xử lý lỗi phải có sẵn trước khi đọc ConfigMap. Không đặt chúng duy nhất trong chính nguồn cần tìm.
+Settings specifying namespace, selector, and error handling must be available before reading ConfigMaps. Do not place them solely inside the target source itself.
 
-Bài dùng Config Data và không bật thêm legacy bootstrap cho cùng chức năng. Hai cách nạp này cần được lựa chọn rõ ràng theo hướng dẫn [Kubernetes PropertySource implementations — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+This lesson uses Config Data and does not also enable legacy bootstrap for the same feature. These two loading mechanisms should be chosen explicitly according to [Kubernetes PropertySource implementations — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Đặt `include-profile-specific-sources: false` trong ví dụ nhằm cô lập đường chọn label ở nhánh minh họa. Nếu dùng phiên bản khác, kiểm tra hỗ trợ của tùy chọn này trên nguồn label; không coi mọi nhánh có cùng hành vi. Label `environment: dev` cũng không tự kích hoạt Spring profile `dev`.
+Setting `include-profile-specific-sources: false` in the example isolates the label-selection path on the illustrative branch. If using another version, verify support for this option on label sources; do not assume every branch behaves identically. Also, the `environment: dev` label does not automatically activate the `dev` Spring profile.
 
-### 4.2. Kiểm soát các đường nạp bổ sung
+### 4.2. Controlling additional loading paths
 
-Không giả định thêm `labels` sẽ luôn xóa bỏ mọi tra cứu theo tên. Trong Spring Cloud Kubernetes 3.3.3, bước chuẩn hóa nguồn có thể tạo cả nguồn theo tên, dùng tên mặc định từ ứng dụng, và nguồn theo label. Đây là hành vi thể hiện trong [ConfigMapConfigProperties của tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java).
+Do not assume adding `labels` always eliminates every name-based lookup. In Spring Cloud Kubernetes 3.3.3, the source normalization step can produce both a name-based source, using the default name from the application, and a label-based source. This behavior is visible in [ConfigMapConfigProperties at tag v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java).
 
-Vì vậy, với lượt thử này:
+Therefore, for this test run:
 
-- Chỉ khai báo một phần tử `sources` có các label cần kiểm tra.
-- Không có ConfigMap tên `label-config-demo` cung cấp dữ liệu qua tên mặc định.
-- Không khai báo nguồn mount hoặc import khác chứa các khóa `catalog.*` và `lab.probe.*` của phép thử.
-- Không cấp cùng giá trị bằng biến môi trường hoặc tham số có độ ưu tiên cao hơn.
+- Declare only one `sources` element containing the labels to test.
+- Ensure no ConfigMap named `label-config-demo` supplies data via the default name.
+- Do not declare other mounted or imported sources containing the test's `catalog.*` and `lab.probe.*` keys.
+- Do not supply the same values via environment variables or higher-priority arguments.
 
-Nếu log chỉ ra nguồn theo tên được thử nhưng rỗng, điều đó khác với một ConfigMap ngoài selector có dữ liệu đã được nạp. Cần đối chiếu tên nguồn và giá trị thực tế, thay vì yêu cầu log tuyệt đối không được nhắc tới tên ứng dụng.
+If logs show a name-based source was attempted but empty, that differs from an out-of-selector ConfigMap whose data was loaded. Compare the actual source names and values rather than demanding that logs never mention the application name.
 
-Khi cấu hình có cả `name` lẫn `labels`, kiểm tra cách phiên bản đó chuẩn hóa hai phần. Không tự hiểu chúng là điều kiện `tên bằng X AND khớp label`; chúng có thể tạo các nguồn bổ sung.
+When a configuration has both `name` and `labels`, check how that version normalizes the two fields. Do not assume they form an `name equals X AND matches labels` condition; they can produce additional sources.
 
-## 5. Cấp quyền đúng phạm vi namespace
+## 5. Granting permissions scoped to the namespace
 
-Ứng dụng cần xác thực với Kubernetes API và có quyền đọc ConfigMap. Với đường đọc Fabric8 3.3 trong bài, dữ liệu có thể được lấy theo namespace rồi lọc; quyền `list` vì vậy cần được xét cùng quyền `get`.
+The application needs to authenticate with the Kubernetes API and have permission to read ConfigMaps. With the Fabric8 3.3 reading path in this lesson, data can be fetched at the namespace level and filtered; `list` permission must therefore be considered alongside `get`.
 
-RBAC minh họa cho namespace thực hành:
+Illustrative RBAC for the practice namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -254,24 +254,24 @@ roleRef:
   name: label-config-reader
 ~~~
 
-Deployment thực hành phải dùng `serviceAccountName: label-config-reader`. Thêm quyền `watch` khi chức năng thực sự được bật và cần quyền ấy; lượt thử chỉ nạp lúc khởi động không cần biến thành bài triển khai watcher.
+The practice Deployment must use `serviceAccountName: label-config-reader`. Add `watch` permission only when a feature is actually enabled and requires it; a startup-only loading test does not need to become a watcher deployment exercise.
 
-Nếu tài khoản vận hành có quyền impersonation, kiểm tra:
+If the operator account has impersonation permission, test:
 
 ~~~powershell
 kubectl auth can-i list configmaps -n cm-label-lab --as=system:serviceaccount:cm-label-lab:label-config-reader
 kubectl auth can-i get configmaps -n cm-label-lab --as=system:serviceaccount:cm-label-lab:label-config-reader
 ~~~
 
-Kết quả mong đợi là `yes`. Nếu lệnh bị từ chối impersonation, cần kiểm tra bằng tài khoản đủ quyền; đó chưa phải kết luận về quyền ứng dụng.
+The expected output is `yes`. If the command is rejected on impersonation, verify using a sufficiently privileged account; that rejection is not yet a conclusion about the application's permissions.
 
-**Label là tiêu chí chọn dữ liệu, không phải ranh giới phân quyền.** Role trên cho phép đọc ConfigMap trong namespace theo các động từ đã cấp. Việc ứng dụng chỉ chọn `app=catalog` không làm ServiceAccount mất khả năng đọc ConfigMap của billing trong namespace ấy. Dùng namespace và RBAC để tổ chức quyền phù hợp; quy tắc RBAC nằm tại [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+**Labels are data-selection criteria, not authorization boundaries.** The Role above allows reading ConfigMaps in the namespace according to the granted verbs. Having the application select only `app=catalog` does not revoke the ServiceAccount's ability to read billing's ConfigMaps in that namespace. Use namespaces and RBAC to organize appropriate boundaries; RBAC rules are documented at [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Khả năng sửa label cũng cần được quản lý: đổi label có thể làm một ConfigMap gia nhập tập cấu hình mà ứng dụng đọc ở lượt nạp tiếp theo.
+Permission to edit labels must also be governed: changing a label can cause a ConfigMap to join the configuration set read by the application on its next load.
 
-## 6. Kiểm chứng trong Spring Environment
+## 6. Verifying in the Spring Environment
 
-Trong package được ứng dụng Spring Boot quét, thêm lớp kiểm chứng dành riêng cho lab:
+Inside a package scanned by the Spring Boot application, add a verification class dedicated to the lab:
 
 ~~~java
 package example.labels;
@@ -309,11 +309,11 @@ public class LabelSelectionProbe implements ApplicationRunner {
                 || !"core-dev-v1".equals(core)
                 || !"limits-dev-v1".equals(limits)) {
             throw new IllegalStateException(
-                    "Giá trị cấu hình không khớp bộ dữ liệu lab.");
+                    "Configuration values do not match the lab dataset.");
         }
         if (prodPresent || foreignPresent) {
             throw new IllegalStateException(
-                    "Phát hiện khóa đánh dấu của nguồn phải bị loại.");
+                    "Detected marker key from a source that should have been excluded.");
         }
 
         log.info("LABEL_SELECTION_OK title={} pageSize={} core={} limits={} "
@@ -323,23 +323,23 @@ public class LabelSelectionProbe implements ApplicationRunner {
 }
 ~~~
 
-Kết quả kỳ vọng trong log:
+Expected log output:
 
 ~~~text
 LABEL_SELECTION_OK title=Catalog DEV pageSize=25 core=core-dev-v1 limits=limits-dev-v1 prodPresent=false foreignPresent=false
 ~~~
 
-Đây là đầu ra minh họa, không phải log đã chạy sẵn trong cluster. Lớp trên cố ý ràng buộc vào dữ liệu lab để một lượt chọn sai không bị xem là thành công. Với mã ứng dụng thực tế, mô hình hóa cấu hình bằng `@ConfigurationProperties` và kiểm tra các ràng buộc nghiệp vụ phù hợp.
+This is illustrative output, not a log already captured from a cluster run. The class above intentionally asserts against the lab dataset so a wrong selection is not treated as success. In real application code, model configuration with `@ConfigurationProperties` and validate appropriate business constraints.
 
-Khóa đánh dấu giúp nhận biết kết quả trong một môi trường đã kiểm soát nguồn. Nó không phải bằng chứng nguồn gốc tuyệt đối nếu cùng khóa còn được đặt trong biến môi trường, file local hoặc import khác. Hãy kết hợp kết quả này với danh sách ConfigMap và log nguồn đã nạp.
+Marker keys help verify results in a source-controlled environment. They are not absolute proof of origin if the same keys are also set in environment variables, local files, or other imports. Combine this result with the ConfigMap listing and loaded-source logs.
 
-Ứng dụng khởi động được hoặc Pod Running chưa đủ chứng minh chọn đúng tập tài nguyên. Cần thấy cả hai dấu hiệu: giá trị từ hai nguồn mong đợi có mặt, giá trị đánh dấu của hai nguồn bị loại vắng mặt.
+An application starting up or a Running Pod is not enough to prove the right resource set was selected. You need to observe both indicators: values from both expected sources are present, and marker values from both excluded sources are absent.
 
-## 7. Đối chiếu kết quả ở ba tầng
+## 7. Cross-checking results across three layers
 
-### 7.1. Tầng Kubernetes: selector khớp những tài nguyên nào?
+### 7.1. Kubernetes layer: which resources match the selector?
 
-Trong terminal PowerShell của môi trường lab:
+In the lab environment's PowerShell terminal:
 
 ~~~powershell
 $labelSelector = 'app=catalog,environment=dev,config-set=runtime'
@@ -347,69 +347,69 @@ kubectl -n cm-label-lab get configmaps -l $labelSelector --show-labels
 kubectl -n cm-label-lab get configmaps -l $labelSelector -o name
 ~~~
 
-Kỳ vọng có đúng:
+Expect strictly:
 
 ~~~text
 configmap/catalog-core-dev
 configmap/catalog-limits-dev
 ~~~
 
-Thứ tự hiển thị không phải thứ tự ưu tiên cấu hình. Nếu kết quả khác, sửa namespace hoặc label trước khi điều tra binding trong Spring.
+Display order is not configuration precedence order. If the output differs, fix the namespace or labels before investigating Spring binding.
 
-Lệnh `kubectl` thường dùng danh tính của người vận hành. Nó cho biết selector khớp gì dưới quyền của danh tính đó, chưa chứng minh ServiceAccount ứng dụng có quyền hoặc client đã áp dụng cùng tiêu chí.
+`kubectl` commands typically use the operator's identity. They show what the selector matches under that identity's permissions, not whether the application's ServiceAccount has permissions or whether the client applied the same criteria.
 
-### 7.2. Tầng bộ nạp: ứng dụng đã đọc những nguồn nào?
+### 7.2. Loader layer: which sources did the application read?
 
-Giả sử Deployment tên `label-config-demo`, một replica, có nhãn Pod `app=label-config-demo`, image đã chứa mã và cấu hình ở trên:
+Assuming a Deployment named `label-config-demo`, one replica, Pod label `app=label-config-demo`, and an image containing the code and configuration above:
 
 ~~~powershell
 kubectl -n cm-label-lab rollout status deployment/label-config-demo
 kubectl -n cm-label-lab get pods -l app=label-config-demo -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount'
 ~~~
 
-Chọn đúng Pod mới và thay `TEN_POD`:
+Pick the new Pod and replace `POD_NAME`:
 
 ~~~powershell
-kubectl -n cm-label-lab logs TEN_POD --timestamps --tail=300
+kubectl -n cm-label-lab logs POD_NAME --timestamps --tail=300
 ~~~
 
-Đối chiếu namespace, tên hai ConfigMap mong đợi và lỗi API nếu có. Tên thông báo debug phụ thuộc phiên bản; không buộc mọi phiên bản phải in cùng một chuỗi. Một log về việc liệt kê hoặc đưa tài nguyên vào cache cũng chưa đồng nghĩa mọi dữ liệu của tài nguyên đó đã được đưa vào Environment.
+Cross-check the namespace, the names of the two expected ConfigMaps, and any API errors. Debug message wording depends on the version; do not require every version to print the exact same string. A log entry about listing or caching a resource also does not automatically mean all of that resource's data entered Environment.
 
-Nếu container đã restart, dùng thêm `--previous` để xem lần chạy trước khi log còn được giữ lại. Với nhiều container, chọn đúng container ứng dụng bằng `-c`.
+If the container restarted, add `--previous` to view the prior run while logs are still retained. With multiple containers, select the application container with `-c`.
 
-### 7.3. Tầng ứng dụng: giá trị nào thực sự được sử dụng?
+### 7.3. Application layer: which values are actually used?
 
-Tìm `LABEL_SELECTION_OK` trong đúng lần chạy container. Đối chiếu các giá trị và xác nhận không có lỗi khởi động sau đó. Nếu có readiness probe của ứng dụng, chờ Pod mới Ready theo quy trình triển khai.
+Locate `LABEL_SELECTION_OK` in the right container run. Verify the values and confirm no startup errors occurred afterward. If the application has a readiness probe, wait for the new Pod to become Ready according to the deployment workflow.
 
-Bảng ghi kết quả tối thiểu:
+Minimum evidence checklist:
 
-| Tầng | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| Kubernetes | Hai tên ConfigMap khớp bộ chọn trong đúng namespace |
-| Bộ nạp | Nguồn mong đợi được xử lý, không có lỗi quyền hoặc kết nối bị bỏ sót |
-| Environment | Hai marker dương đúng giá trị, hai marker âm vắng mặt |
-| Lần triển khai | Pod UID, image/phiên bản ứng dụng, thời điểm và lần chạy container |
+| Kubernetes | Two ConfigMap names matching the selector in the right namespace |
+| Loader | Expected sources processed, no overlooked permission or connection errors |
+| Environment | Two positive markers with right values, two negative markers absent |
+| Deployment run | Pod UID, application image/version, timestamp, and container run |
 
-## 8. Thử bỏ một nguồn khỏi tập bằng cách đổi label
+## 8. Testing removing a source from the set by changing a label
 
-Chỉ thực hiện trên dữ liệu lab. Trước tiên bỏ label environment khỏi ConfigMap giới hạn:
+Perform this only on lab data. First remove the environment label from the limits ConfigMap:
 
 ~~~powershell
 kubectl -n cm-label-lab label configmap catalog-limits-dev environment-
 kubectl -n cm-label-lab get configmaps -l 'app=catalog,environment=dev,config-set=runtime' -o name
 ~~~
 
-Kỳ vọng selector chỉ còn `catalog-core-dev`. Việc thiếu một điều kiện làm `catalog-limits-dev` không khớp, dù app và config-set vẫn đúng.
+Expect the selector to return only `catalog-core-dev`. Missing one condition causes `catalog-limits-dev` not to match, even though app and config-set remain intact.
 
-Lượt thử không bật reload. Để quan sát một lần nạp mới:
+This test run does not enable reload. To observe a fresh load:
 
 ~~~powershell
 kubectl -n cm-label-lab rollout restart deployment/label-config-demo
 ~~~
 
-Pod mới cần được kiểm tra bằng log. Với lớp probe của bài và các đường nạp bổ sung đã được kiểm soát, lượt khởi động này phải thất bại vì thiếu `catalog.page-size` hoặc `lab.probe.limits`. Không dùng log thành công của Pod cũ để đánh giá Pod mới. Một rolling update có thể vẫn giữ Pod cũ đang phục vụ khi phiên bản mới khởi động lỗi.
+The new Pod must be checked via logs. With the lesson's probe class and controlled extra loading paths, this startup must fail due to missing `catalog.page-size` or `lab.probe.limits`. Do not use success logs from an old Pod to judge the new Pod. A rolling update can keep the old Pod serving when the new version fails to start.
 
-Khôi phục label và nạp lại:
+Restore the label and reload:
 
 ~~~powershell
 kubectl -n cm-label-lab label configmap catalog-limits-dev environment=dev --overwrite
@@ -418,29 +418,29 @@ kubectl -n cm-label-lab rollout restart deployment/label-config-demo
 kubectl -n cm-label-lab rollout status deployment/label-config-demo
 ~~~
 
-Kiểm tra lại log của Pod mới và dấu mốc thành công. Các lệnh trên là hướng dẫn thực hành, không yêu cầu bật cơ chế cập nhật động chỉ để hoàn tất bài.
+Check the new Pod's logs and success marker again. The commands above are practice instructions and do not require enabling dynamic reload mechanisms just to complete the lesson.
 
-## 9. Khi nhiều ConfigMap cùng khớp
+## 9. When multiple ConfigMaps match together
 
-### 9.1. Bộ chọn không bầu ra một ConfigMap thắng
+### 9.1. A selector does not elect a single winning ConfigMap
 
-Hai nguồn cùng khớp đều có thể đóng góp dữ liệu. Nếu chúng chứa cùng một property, giá trị cuối cùng phụ thuộc cách thư viện xử lý nguồn và thứ tự ưu tiên có hiệu lực.
+Multiple matching sources can all contribute data. If they contain the same property, the final value depends on how the library processes sources and the effective precedence order.
 
-Không suy ra thứ tự ghi đè từ:
+Do not infer override order from:
 
-- Tên ConfigMap đứng trước trong kết quả `kubectl get`.
-- Tên có hậu tố `latest`, thời điểm tạo mới hơn hoặc resourceVersion lớn hơn.
-- Chuỗi tên property source đã được sắp xếp để hiển thị.
+- Which ConfigMap name appears first in `kubectl get` output.
+- Names suffixed with `latest`, newer creation timestamps, or larger `resourceVersion`.
+- Property source name strings sorted for display.
 
-Trong implementation minh họa, bộ lọc label kiểm tra các cặp khóa–giá trị và xử lý dữ liệu của nhiều nguồn; các chi tiết nằm trong [ConfigUtils — mã nguồn chính thức nhánh 3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java). Đừng thiết kế nghiệp vụ dựa trên một thứ tự chưa được xác nhận cho phiên bản đang dùng.
+In the illustrative implementation, label filtering evaluates key-value pairs and processes data from multiple sources; details are in [ConfigUtils — official source branch 3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/3.3.x/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java). Do not build business design around an order that has not been verified for the version in use.
 
-Cách tổ chức dễ kiểm chứng là để các ConfigMap trong cùng nhóm có các khóa không trùng nhau, giống `catalog.title` và `catalog.page-size` của bài.
+A verifiable way to organize them is to give ConfigMaps in the same group non-overlapping keys, like `catalog.title` and `catalog.page-size` in this lesson.
 
-### 9.2. Prefix có thể giúp tách nhóm khóa
+### 9.2. Prefixes can help separate key groups
 
-Nếu phiên bản hỗ trợ `explicit-prefix` hoặc `use-name-as-prefix`, các tùy chọn đó thay đổi tên property sau khi nạp. Chúng không làm selector chỉ khớp một tài nguyên.
+If your version supports `explicit-prefix` or `use-name-as-prefix`, those options change property names after loading. They do not restrict the selector to matching only one resource.
 
-Ví dụ một nhóm nguồn riêng có prefix cố định:
+Example of a separate source group with a fixed prefix:
 
 ~~~yaml
 spring:
@@ -456,21 +456,21 @@ spring:
             explicit-prefix: selected
 ~~~
 
-Với cách thêm prefix được hỗ trợ trong nhánh minh họa, khóa `catalog.title` đi vào ứng dụng dưới dạng `selected.catalog.title`; mã đọc cấu hình phải đổi tương ứng. Đây là biến thể riêng, không ghép vào lượt thử đang đọc các khóa chưa có prefix.
+With prefixing supported in the illustrative branch, the `catalog.title` key enters the application as `selected.catalog.title`; property-reading code must change accordingly. This is a separate variant—do not mix it into the test run reading unprefixed keys.
 
-Prefix chung của một nhóm vẫn không giải quyết hai ConfigMap cùng đóng góp `catalog.title` cho chính nhóm đó. Khi dùng prefix suy từ tên nguồn và selector khớp nhiều ConfigMap, phải xác nhận chính xác cách phiên bản thư viện dựng tên khóa; không mặc định mọi implementation đều tạo một namespace property riêng cho từng ConfigMap.
+A shared prefix for a group still does not resolve two ConfigMaps contributing `catalog.title` to that same group. When using a prefix derived from source names and a selector matching multiple ConfigMaps, verify exactly how your library version constructs key names; do not assume every implementation creates a separate property namespace per ConfigMap.
 
-### 9.3. Tập khớp rỗng cần được kiểm tra rõ ràng
+### 9.3. Empty match sets must be checked explicitly
 
-Không có nguồn khớp có thể được xử lý thành tập dữ liệu rỗng, thay vì một lỗi API. Vì vậy, `fail-fast: true` không thay thế kiểm tra rằng dữ liệu nghiệp vụ bắt buộc đã có.
+Matching zero sources can be handled as an empty dataset rather than an API error. Therefore, `fail-fast: true` does not replace verifying that mandatory business data is present.
 
-Bài dùng `getRequiredProperty` và marker để chặn tình huống thiếu dữ liệu. Với ứng dụng thực tế, dùng binding/validation và theo dõi cấu hình đang có hiệu lực. Không coi map label rỗng là cách diễn đạt chắc chắn “không chọn gì”; ngữ nghĩa khi tiêu chí rỗng phụ thuộc đường xử lý của thư viện.
+This lesson uses `getRequiredProperty` and markers to catch missing-data scenarios. In production applications, use binding/validation and monitor the effective configuration. Do not treat an empty labels map as a reliable way to express "select nothing"; semantics when criteria are empty depend on the library's processing path.
 
-## 10. Label key có dấu chấm và dấu gạch chéo
+## 10. Label keys containing dots and slashes
 
-Label Kubernetes thường dùng khóa có prefix miền, chẳng hạn `app.kubernetes.io/name`. Khi map được bind qua Spring Boot, ký tự đặc biệt cần được giữ nguyên.
+Kubernetes labels commonly use domain-prefixed keys, such as `app.kubernetes.io/name`. When the map is bound by Spring Boot, special characters must be preserved.
 
-Trên ConfigMap, khai báo khóa Kubernetes bình thường:
+On the ConfigMap, declare normal Kubernetes keys:
 
 ~~~yaml
 metadata:
@@ -479,7 +479,7 @@ metadata:
     config.example.com/environment: dev
 ~~~
 
-Trong cấu hình ứng dụng bind vào map, dùng bracket notation khi cần giữ nguyên khóa có dấu `/`:
+In the application configuration bound to a map, use bracket notation when preserving keys containing `/`:
 
 ~~~yaml
 spring:
@@ -492,30 +492,30 @@ spring:
               "[config.example.com/environment]": "dev"
 ~~~
 
-Dấu ngoặc vuông trong ví dụ thứ hai phục vụ binding của Spring; nó không phải một phần tên label trên ConfigMap. Quy tắc giữ nguyên map key được mô tả ở phần Binding Maps của [Spring Boot Externalized Configuration — 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Square brackets in the second snippet serve Spring binding; they are not part of the label name on the ConfigMap. Rules for preserving map keys are described under Binding Maps in [Spring Boot Externalized Configuration — 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Biến thể này thay đổi bộ tiêu chí so với ba label đơn giản của lượt thử chính. Hãy cập nhật cả manifest ConfigMap lẫn selector và kiểm chứng lại; không chỉ đổi một phía.
+This variant changes the criteria set compared to the three simple labels of the main test run. Update both the ConfigMap manifests and the selector and re-verify; do not change only one side.
 
-Giá trị label nên được viết dưới dạng chuỗi, đặc biệt các giá trị như `"true"` hoặc chuỗi số. Khi selector không khớp dù nhìn gần giống nhau, đối chiếu chính xác key, value, namespace và map sau binding.
+Label values should be written as strings, especially values like `"true"` or numeric strings. When a selector fails to match despite looking nearly identical, verify the exact key, value, namespace, and bound map.
 
-## 11. Chọn nguồn khác với theo dõi thay đổi
+## 11. Selecting sources differs from watching changes
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| `spring.cloud.kubernetes.config.sources[].labels` | Tiêu chí tìm ConfigMap cho bộ nạp cấu hình được hỗ trợ |
-| Label của Configuration Watcher | Điều kiện theo dõi hoặc phát thông báo thay đổi theo cấu hình watcher |
-| Label selector của Service | Tìm Pod đích cho lưu lượng mạng |
-| Label trên Pod | Metadata của Pod; không tự chuyển thành tiêu chí tìm ConfigMap |
+| `spring.cloud.kubernetes.config.sources[].labels` | Criteria for finding ConfigMaps for supported configuration loaders |
+| Configuration Watcher labels | Conditions for watching or broadcasting change notifications per watcher config |
+| Service label selector | Finds target Pods for network traffic |
+| Labels on a Pod | Pod metadata; does not automatically become ConfigMap lookup criteria |
 
-Ví dụ label `spring.cloud.kubernetes.config: "true"` có vai trò trong cơ chế Configuration Watcher của nhánh 3.3. Nó không tự khiến mọi ứng dụng nạp ConfigMap đó vào Environment. Tương tự, thêm `environment: dev` cho ConfigMap không tự làm bean trong một tiến trình đang chạy được refresh. Xem [Spring Cloud Kubernetes Configuration Watcher — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+For example, the `spring.cloud.kubernetes.config: "true"` label plays a role in the 3.3 branch's Configuration Watcher mechanism. It does not automatically make every application load that ConfigMap into Environment. Similarly, adding `environment: dev` to a ConfigMap does not automatically refresh beans inside a running process. See [Spring Cloud Kubernetes Configuration Watcher — 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Muốn cập nhật động, cần thiết kế cả việc phát hiện thay đổi, xác định ứng dụng nhận thông báo, đường refresh/restart và cách bean áp dụng giá trị mới. Với bài này, khởi động Pod mới tạo mốc nạp rõ ràng để kiểm chứng selector trước.
+To enable dynamic updates, you must design change detection, target application identification, the refresh/restart path, and how beans apply new values. In this lesson, starting a new Pod provides a clear loading milestone to verify the selector first.
 
-Khi nhiều ConfigMap tạo thành một bộ cấu hình, việc đổi label hoặc cập nhật từng tài nguyên cũng không tự tạo một giao dịch cập nhật đồng thời cho cả bộ. Nếu cần các phiên bản đồng bộ, có thể thêm label revision vào tiêu chí chọn và quản lý vòng đời bộ cấu hình theo quy trình phát hành. Vẫn cần kiểm soát các đường nạp bổ sung và kiểm tra giá trị thực tế của từng bản sao ứng dụng.
+When multiple ConfigMaps form a configuration bundle, editing labels or updating individual resources also does not create an atomic multi-resource update transaction. If synchronized versions are required, you can add a revision label to the selection criteria and manage the bundle lifecycle through release processes. You still need to control extra loading paths and verify effective values on each application replica.
 
-## 12. Phương án khi chưa có hỗ trợ chọn theo label
+## 12. Fallback option when label selection is not supported
 
-Nếu implementation hoặc phiên bản hiện tại chưa xác nhận hỗ trợ, dùng nguồn theo tên đã được hỗ trợ:
+If the current implementation or version has not confirmed support, use supported name-based sources:
 
 ~~~yaml
 spring:
@@ -530,33 +530,33 @@ spring:
           - name: catalog-limits-dev
 ~~~
 
-Đây là **cấu hình thay thế** cho phần sources chọn label. Gỡ tiêu chí label ở cả cấp mặc định và từng source nếu chúng không còn là chính sách mong muốn. Không để hai cấu hình cạnh nhau rồi giả định thư viện tự chọn một cách.
+This is an **alternative configuration** to the label-selecting sources section. Remove label criteria at both the default level and per-source level if they are no longer the intended policy. Do not leave both configurations side by side and assume the library automatically picks one.
 
-Bạn vẫn có thể giữ label trên tài nguyên để quản lý và tìm kiếm bằng `kubectl`. Việc gắn label là metadata của Kubernetes, còn khả năng đọc theo label là chức năng phải được bộ nạp triển khai.
+You can still keep labels on resources for management and querying with `kubectl`. Applying labels is Kubernetes metadata, whereas reading by label is a capability that must be implemented by the loader.
 
-Chọn theo tên phù hợp khi muốn công bố rõ các tài nguyên đầu vào hoặc cần tập nguồn cố định. Chọn theo label phù hợp khi tổ chức nguồn thành nhóm có quy ước ổn định và có kiểm tra tập kết quả. Quyết định dựa trên hành vi đã xác nhận của phiên bản dùng trong triển khai.
+Name-based selection suits cases where you want to explicitly declare input resources or need a fixed source set. Label-based selection suits organizing sources into groups with stable conventions and verifying the matched set. Base your decision on verified behavior of the version used in deployment.
 
-## 13. Chẩn đoán nhanh và tiêu chí hoàn tất
+## 13. Quick triage and completion criteria
 
-| Hiện tượng | Kiểm tra ưu tiên |
+| Symptom | Check first |
 | --- | --- |
-| `kubectl` không tìm thấy nguồn | Namespace, label trên chính ConfigMap, thiếu một điều kiện AND |
-| `kubectl` thấy nguồn nhưng ứng dụng không có giá trị | Hỗ trợ thư viện, đường nạp API, map sau binding, quyền ServiceAccount |
-| Nạp thêm nguồn ngoài dự kiến | Selector quá rộng, nguồn theo tên mặc định, sources khác hoặc profile-specific source |
-| Giá trị cuối cùng khác dữ liệu trong ConfigMap | Trùng property, prefix hoặc nguồn có độ ưu tiên cao hơn |
-| Thêm label nhưng tiến trình cũ chưa đổi | Cơ chế hiện tại chỉ nạp lúc khởi động; kiểm tra thiết kế refresh/restart |
-| Thêm cấu hình labels mà ứng dụng không báo lỗi | Thuộc tính có thể chưa được tiêu thụ; dùng marker để chứng minh hỗ trợ |
-| Thiếu nguồn nhưng khởi động vẫn thành công | Có fallback hoặc không kiểm tra khóa bắt buộc; đối chiếu validation |
-| Có lỗi Forbidden | Kiểm tra ServiceAccount, RoleBinding và đúng động từ API; sửa label không chữa RBAC |
+| `kubectl` finds no sources | Namespace, labels on the ConfigMap itself, one missing AND condition |
+| `kubectl` sees sources, but app lacks values | Library support, API loading path, bound map, ServiceAccount permissions |
+| Unexpected extra sources loaded | Overly broad selector, default named source, other sources, or profile-specific source |
+| Final value differs from ConfigMap data | Duplicate property, prefix, or higher-priority source |
+| Added label, but running process unchanged | Current mechanism only loads at startup; check refresh/restart design |
+| Added labels config and app reports no error | Property may not be consumed yet; use markers to prove support |
+| Missing source, yet startup still succeeds | Fallback or missing required-key check; inspect validation |
+| Forbidden error occurs | Check ServiceAccount, RoleBinding, and exact API verbs; fixing labels will not fix RBAC |
 
-Một lượt thực hành hoàn tất khi bạn ghi lại được:
+A practice run is complete when you have documented:
 
-1. Phiên bản, implementation và cách nạp có hỗ trợ chức năng đang dùng.
-2. Namespace cùng bộ cặp label thực sự được bind vào ứng dụng.
-3. Danh sách tài nguyên khớp mong đợi và các nguồn bị loại.
-4. Các đường tra cứu theo tên, profile hoặc import bổ sung đã được kiểm soát.
-5. Giá trị từ cả hai nguồn mong đợi có mặt, các marker âm vắng mặt trong đúng lần chạy ứng dụng.
-6. Việc bỏ rồi khôi phục một label thay đổi tập nguồn ở lượt nạp mới đúng như dự kiến.
-7. Quy tắc xử lý nguồn rỗng và trùng property đủ rõ để vận hành.
+1. The version, implementation, and loading method supporting the feature in use.
+2. The namespace and exact label pairs bound into the application.
+3. The expected matching resource list and excluded sources.
+4. That name-based, profile-based, or additional import lookup paths are controlled.
+5. That values from both expected sources are present and negative markers are absent in the exact application run.
+6. That removing and restoring a label changes the source set on a fresh load as expected.
+7. Rules for handling empty sources and duplicate properties clear enough for operations.
 
-Kết quả cần chứng minh là ứng dụng đã nhận đúng bộ cấu hình theo chính sách được hỗ trợ, với quyền phù hợp và dữ liệu kiểm chứng được. Từ đó mới quyết định có cần bổ sung Configuration Watcher hay giữ quy trình nạp cấu hình qua mỗi lần triển khai.
+The outcome to prove is that the application received the right configuration set under a supported policy, with appropriate permissions and verifiable data. From there, decide whether to add Configuration Watcher or keep loading configuration per deployment rollout.

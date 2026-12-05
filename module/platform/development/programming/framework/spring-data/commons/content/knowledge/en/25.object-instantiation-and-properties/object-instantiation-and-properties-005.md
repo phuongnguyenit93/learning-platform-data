@@ -1,87 +1,87 @@
-# Java record và canonical constructor
+# Java Records and the Canonical Constructor
 
-## 1. Vì sao record liên quan đến quá trình ánh xạ?
+## 1. Why Do Records Relate to Mapping?
 
-Khi đọc dữ liệu từ store, Spring Data phải tạo một object Java và cung cấp giá trị cho các thuộc tính của object đó. Với một class mutable, hạ tầng có thể tạo instance rồi gán field hoặc gọi setter. Với Java record, các thành phần trạng thái là final và được thiết lập qua constructor.
+When reading data from a store, Spring Data must create a Java object and supply values for its properties. With a mutable class, the infrastructure can instantiate the object and then assign fields or invoke setters. With a Java record, state components are final and are set through the constructor.
 
-Ví dụ:
+Example:
 
 ```java
 public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Record có thể được tạo trực tiếp như sau:
+A record can be created directly like this:
 
 ```java
 CustomerSummary summary =
         new CustomerSummary("Nguyen An", "an@example.com");
 ```
 
-Không cần viết setter hoặc constructor không tham số. Constructor nhận toàn bộ record component là điểm quan trọng để Spring Data tái tạo object từ kết quả truy vấn.
+There is no need to write setters or a no-arg constructor. The constructor accepting all record components is the key point for Spring Data to reconstruct the object from query results.
 
-Trong Spring Data Commons, metadata về kiểu, thuộc tính và creator giúp hạ tầng xác định cách khởi tạo. Tuy nhiên, record có sử dụng được làm đối tượng persistent hay không còn phụ thuộc module store, mapper và phiên bản thực tế.
+In Spring Data Commons, metadata about types, properties, and creators helps the infrastructure determine how to instantiate objects. However, whether a record can be used as a persistent object also depends on the store module, mapper, and actual version.
 
-Bài sử dụng cú pháp record đã hoàn thiện từ Java 16; các ví dụ có thể đọc theo mức Java 17 trở lên. Cần chọn JDK và bộ Spring Data tương thích cho ứng dụng đang chạy.
+This lesson uses record syntax finalized in Java 16; the examples can be read targeting Java 17 or later. Choose a compatible JDK and Spring Data version for your running application.
 
-## 2. Java tạo ra những gì cho một record?
+## 2. What Does Java Generate for a Record?
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Hai component là `displayName` và `email`. Java cung cấp những thành phần chính:
+The two components are `displayName` and `email`. Java provides these main members:
 
-- Field lưu trạng thái tương ứng với từng component.
-- Accessor `displayName()` và `email()`.
-- Canonical constructor có tham số tương ứng với các component.
-- `equals`, `hashCode` và `toString` dựa trên trạng thái record, trừ khi được override hợp lệ.
+- Fields storing state corresponding to each component.
+- Accessors `displayName()` and `email()`.
+- A canonical constructor with parameters corresponding to the components.
+- `equals`, `hashCode`, and `toString` based on record state, unless validly overridden.
 
-Sử dụng accessor:
+Using the accessors:
 
 ```java
 String name = summary.displayName();
 String email = summary.email();
 ```
 
-Accessor mặc định không có tên `getDisplayName()` hoặc `getEmail()`. Vì vậy, một công cụ chỉ hỗ trợ quy ước JavaBeans cũ chưa chắc xử lý record đúng. Cần dùng đường mapping và phiên bản có hỗ trợ record.
+Default accessors are not named `getDisplayName()` or `getEmail()`. Therefore, a tool that only supports legacy JavaBeans conventions may not handle records properly. Use a mapping path and version that support records.
 
-### Những giới hạn ảnh hưởng đến persistence
+### Constraints Affecting Persistence
 
-Một record:
+A record:
 
-- Là kiểu final.
-- Không có setter mặc định.
-- Không tự có constructor không tham số.
-- Không cho khai báo thêm instance field ngoài trạng thái do record components xác định.
-- Có thể có method, static field, static factory và triển khai interface.
-- Không thể được thiết kế như một class entity mutable thông thường cần framework tạo subclass để proxy.
+- Is a final type.
+- Has no default setters.
+- Does not automatically have a no-arg constructor.
+- Does not allow declaring additional instance fields beyond the state defined by record components.
+- May have methods, static fields, static factories, and implement interfaces.
+- Cannot be designed like an ordinary mutable entity class that requires the framework to generate a subclass for proxying.
 
-Không nên cố “sửa” một record bằng cách tìm cách gán lại component sau khi tạo instance. Nếu dữ liệu thay đổi, thông thường cần tạo một record mới.
+You should not try to "mutate" a record by finding ways to reassign components after instantiation. If data changes, you typically create a new record.
 
-## 3. Canonical constructor là gì?
+## 3. What Is the Canonical Constructor?
 
-Canonical constructor là constructor tương ứng đầy đủ với danh sách component của record, theo đúng thứ tự khai báo.
+The canonical constructor is the constructor whose parameters fully match the record's component list in the exact order of declaration.
 
-Với record:
+For the record:
 
 ```java
 public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-chữ ký canonical constructor là:
+the canonical constructor signature is:
 
 ```java
 public CustomerSummary(String displayName, String email)
 ```
 
-Nếu không khai báo constructor, Java cung cấp constructor thích hợp.
+If no constructor is declared, Java provides the appropriate constructor.
 
-Nếu viết canonical constructor đầy đủ, phải thiết lập trạng thái của các component:
+If you write out the full canonical constructor, it must initialize the components' state:
 
 ```java
 import java.util.Objects;
@@ -97,27 +97,27 @@ public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Với một public record, canonical constructor phải có mức truy cập phù hợp; không thể biến nó thành private để ngăn hạ tầng bên ngoài khởi tạo trong khi record vẫn public.
+For a public record, the canonical constructor must have matching visibility; you cannot make it private to block external infrastructure from instantiating it while the record remains public.
 
-### Tại sao constructor này quan trọng với mapper?
+### Why Is This Constructor Important to the Mapper?
 
-Canonical constructor cung cấp một đường tạo object có đủ trạng thái:
+The canonical constructor provides a path to create an object with complete state:
 
 ```text
-Kết quả truy vấn
-    → chuyển đổi giá trị theo metadata
-    → tham số displayName, email
+Query result
+    → convert values per metadata
+    → displayName, email arguments
     → canonical constructor
     → CustomerSummary
 ```
 
-Mapper không cần tạo object rỗng rồi tìm setter cho từng component.
+The mapper does not need to create an empty object and look for setters for every component.
 
-Đây là cơ sở để một record phù hợp với mô hình constructor binding. Nó không tự bảo đảm mọi store hoặc mọi cơ chế ORM đều hỗ trợ record làm entity.
+This is why a record fits the constructor-binding model. It does not by itself guarantee that every store or every ORM mechanism supports records as entities.
 
-## 4. Compact constructor: cùng canonical constructor, cú pháp ngắn hơn
+## 4. Compact Constructor: Same Canonical Constructor, Shorter Syntax
 
-Có thể viết logic kiểm tra bằng compact constructor:
+Validation logic can be written using a compact constructor:
 
 ```java
 import java.util.Objects;
@@ -138,11 +138,11 @@ public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Compact constructor không có danh sách tham số viết tường minh. Trong phần thân, tên `displayName` và `email` là các tham số constructor tương ứng với record components.
+A compact constructor has no explicit parameter list. Inside its body, `displayName` and `email` are the constructor parameters corresponding to the record components.
 
-Ở cuối quá trình thực thi thành công, Java thực hiện việc gán các giá trị tham số vào field của record.
+At the end of successful execution, Java assigns the parameter values into the record fields.
 
-Ví dụ:
+Example:
 
 ```java
 CustomerSummary summary =
@@ -152,18 +152,18 @@ System.out.println(summary.displayName()); // Nguyen An
 System.out.println(summary.email());       // an@example.com
 ```
 
-### Điều cần nhớ khi viết compact constructor
+### Things to Remember When Writing a Compact Constructor
 
-- Có thể kiểm tra tham số và gán lại biến tham số.
-- Không gán trực tiếp `this.displayName = ...` trong compact constructor.
-- Không đọc accessor rồi kỳ vọng field đã nhận giá trị tham số ngay từ đầu phần thân.
-- Không khai báo thêm một canonical constructor đầy đủ cùng chữ ký bên cạnh compact constructor.
+- You can validate parameters and reassign parameter variables.
+- Do not directly assign `this.displayName = ...` inside a compact constructor.
+- Do not call an accessor expecting the field to already hold the parameter value at the start of the body.
+- Do not declare an additional explicit canonical constructor with the same signature alongside a compact constructor.
 
-Compact constructor không phải một constructor bổ sung dùng riêng cho nghiệp vụ. Nó chính là một cách khai báo canonical constructor; logic của nó sẽ chạy khi mapper sử dụng constructor này để đọc dữ liệu.
+A compact constructor is not an extra constructor dedicated solely to business logic. It is a syntax for declaring the canonical constructor; its logic runs when the mapper uses this constructor to read data.
 
-## 5. Constructor validation cũng chạy khi nạp dữ liệu
+## 5. Constructor Validation Also Runs When Loading Data
 
-Giả sử compact constructor không chấp nhận tên rỗng:
+Suppose the compact constructor rejects blank names:
 
 ```java
 public CustomerSummary {
@@ -174,80 +174,80 @@ public CustomerSummary {
 }
 ```
 
-Quy tắc không chỉ áp dụng cho code:
+The rule applies not only to code like:
 
 ```java
 new CustomerSummary("", "an@example.com");
 ```
 
-Nó cũng có thể làm thất bại quá trình nạp một bản ghi cũ có `displayName` rỗng.
+It can also cause loading an old record with a blank `displayName` to fail.
 
-### Ba trường hợp phải phân biệt
+### Three Cases to Distinguish
 
-| Trường hợp | Điều xảy ra ở constructor | Hệ quả cần xem xét |
+| Case | What happens in constructor | Consequence to consider |
 | --- | --- | --- |
-| Tạo object mới trong ứng dụng | Kiểm tra dữ liệu đầu vào nghiệp vụ | Có thể từ chối yêu cầu không hợp lệ |
-| Nạp dữ liệu cũ từ store | Kiểm tra dữ liệu đã lưu trước đây | Có thể làm truy vấn thất bại vì dữ liệu lịch sử |
-| Dựng DTO từ kết quả truy vấn | Kiểm tra dữ liệu được chọn hoặc tính toán | Có thể từ chối kết quả có null từ join hoặc biểu thức |
+| Creating a new object in application | Validates business input data | Can reject invalid requests |
+| Loading old data from store | Validates previously stored data | Can cause queries to fail due to historical data |
+| Building DTO from query result | Validates selected or computed data | Can reject results containing null from joins or expressions |
 
-Nếu việc khởi tạo thất bại, mapper có thể bọc nguyên nhân trong một exception ánh xạ, chẳng hạn `MappingInstantiationException`. Cần xem nguyên nhân gốc thay vì chỉ kết luận “record không được hỗ trợ”.
+If instantiation fails, the mapper may wrap the cause in a mapping exception such as `MappingInstantiationException`. Inspect the root cause rather than jumping to the conclusion "records are not supported".
 
-### Chuẩn hóa cũng thay đổi dữ liệu quan sát được
+### Normalization Also Changes Observed Data
 
-Nếu compact constructor tự `trim` tên, object sau khi đọc có thể khác chuỗi gốc trong store.
+If the compact constructor trims the name automatically, the object after reading may differ from the raw string in the store.
 
-Một lần đọc rồi lưu lại có thể khiến dữ liệu được chuẩn hóa ngay cả khi tầng nghiệp vụ không chủ động chỉnh sửa tên. Chỉ đặt logic đó trong constructor khi đây là chủ đích của mô hình.
+Reading and saving back can cause data to be normalized even when the business layer did not intentionally edit the name. Only place such logic in the constructor when that is an intentional part of the model.
 
-Không nên dùng constructor để gọi repository khác, gửi request mạng hoặc thực hiện tác dụng phụ. Constructor có thể được gọi cho nhiều object trong một truy vấn và phải phù hợp với quá trình tái tạo dữ liệu.
+You should not use the constructor to call other repositories, send network requests, or perform side effects. The constructor may be invoked for many objects in a single query and must fit the data rehydration process.
 
-## 6. Cách Spring Data nhìn record khi khởi tạo
+## 6. How Spring Data Sees Records During Instantiation
 
-Với mapping implementation có hỗ trợ record, canonical constructor là đường khởi tạo mặc định quan trọng của record. Thông thường không cần thêm `@PersistenceCreator` chỉ để xác nhận constructor hiển nhiên này.
+In mapping implementations that support records, the canonical constructor is the record's primary default instantiation path. Usually there is no need to add `@PersistenceCreator` merely to confirm this obvious constructor.
 
-Có thể hình dung luồng đọc:
+You can picture the read flow:
 
-1. Store trả về dữ liệu.
-2. Converter giải mã và chuyển đổi giá trị.
-3. Metadata xác định các thuộc tính và creator được sử dụng.
-4. Giá trị thuộc tính được đưa vào các tham số constructor.
-5. Constructor tạo record hoàn chỉnh.
-6. Các bước xử lý sau đọc, nếu module có, tiếp tục trên object được tạo.
+1. The store returns data.
+2. The converter decodes and converts values.
+3. Metadata identifies the properties and the creator to use.
+4. Property values are passed into constructor parameters.
+5. The constructor creates the complete record.
+6. Post-read processing steps, if the module has any, continue on the created object.
 
-### 6.1. Tên thuộc tính và tên trong store
+### 6.1. Property Names and Store Names
 
-Tên tham số canonical constructor gắn với record components. Tên này mô tả thuộc tính Java, không nhất thiết trùng tên cột hoặc field trong store.
+Canonical constructor parameter names correspond to record components. These names describe Java properties and do not necessarily match column or field names in the store.
 
-Ví dụ:
+Example:
 
 ```text
-Tên field trong store: display_name
-Tên thuộc tính Java:  displayName
-Tham số constructor:  displayName
+Field name in store: display_name
+Java property name:  displayName
+Constructor param:   displayName
 ```
 
-Một mapper hỗ trợ annotation đổi tên sẽ thực hiện ánh xạ giữa tên store và thuộc tính Java trước khi dựng object.
+A mapper that supports renaming annotations performs the mapping between store names and Java properties before constructing the object.
 
-Không đổi tên tham số constructor thành tên cột một cách tùy tiện để “khớp SQL”, vì constructor record phải tương ứng với cấu trúc record hợp lệ.
+Do not arbitrarily rename constructor parameters to column names just to "match SQL", because a record constructor must conform to the valid record structure.
 
-### 6.2. Thứ tự tham số không phải thứ tự cột tùy ý
+### 6.2. Parameter Order Is Not an Arbitrary Column Order
 
-Java định nghĩa thứ tự canonical constructor theo thứ tự record components.
+Java defines canonical constructor order according to the order of record components.
 
-Nhưng mapper không nên được hiểu như cơ chế “lấy cột thứ nhất truyền vào tham số thứ nhất” cho mọi đường đọc. Việc ràng buộc có thể dựa trên metadata, tên thuộc tính, alias hoặc quy tắc riêng của query.
+However, the mapper should not be understood as "take the first column and pass it to the first parameter" for every read path. Binding may be based on metadata, property names, aliases, or query-specific rules.
 
-Với DTO constructor expression, thứ tự biểu thức trong query lại phải phù hợp constructor được gọi. Cần phân biệt hai cơ chế thay vì suy một quy tắc chung cho mọi loại truy vấn.
+With a DTO constructor expression, the order of expressions in the query must match the invoked constructor. Distinguish the two mechanisms instead of inferring one universal rule for every query type.
 
-### 6.3. Metadata tên tham số
+### 6.3. Parameter Name Metadata
 
-Constructor mapping của class thông thường có thể phụ thuộc thông tin tên tham số mà quá trình biên dịch hoặc annotation cung cấp.
+Constructor mapping for ordinary classes may rely on parameter name information supplied by compilation or annotations.
 
-Record còn có metadata về các components, và đường hỗ trợ record có thể khai thác thông tin này. Không mặc định rằng mọi record đều phải thêm `@ConstructorProperties` hoặc giải quyết bằng `-parameters`.
+Records also carry metadata about their components, and record-supporting paths can leverage this information. Do not assume every record must add `@ConstructorProperties` or be solved via `-parameters`.
 
-Nếu gặp lỗi nhận diện tham số, cần kiểm tra phiên bản, loại projection, mapper thực tế và artifact đã biên dịch. Không áp dụng hướng xử lý của một class thông thường cho record mà chưa xác định nguyên nhân.
+If you encounter a parameter-resolution error, check the version, projection kind, actual mapper, and compiled artifact. Do not apply an ordinary-class workaround to a record before identifying the cause.
 
-## 7. Constructor bổ sung và factory nghiệp vụ
+## 7. Additional Constructors and Business Factories
 
-Một record có thể có constructor bổ sung, nhưng constructor đó phải chuyển tiếp đến constructor khác của cùng record để cuối cùng thiết lập đủ trạng thái.
+A record may have additional constructors, but any such constructor must delegate to another constructor of the same record so that full state is ultimately initialized.
 
 ```java
 public record CustomerSummary(String displayName, String email) {
@@ -258,17 +258,17 @@ public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Constructor hai tham số là canonical constructor.
-- Constructor một tham số là constructor tiện dụng.
-- Nếu canonical constructor cấm email null, constructor tiện dụng trên sẽ không còn hợp lệ về hành vi.
+- The two-parameter constructor is the canonical constructor.
+- The one-parameter constructor is a convenience constructor.
+- If the canonical constructor forbids a null email, the convenience constructor above is no longer valid in behavior.
 
-Với record được mapper hỗ trợ, không nên thêm no-arg constructor chỉ vì nghĩ persistence luôn cần object rỗng.
+For a record supported by the mapper, do not add a no-arg constructor just out of a belief that persistence always needs an empty object.
 
-### Factory cho việc tạo mới không đồng nghĩa persistence creator
+### A Creation Factory Is Not the Same as a Persistence Creator
 
-Ví dụ factory:
+Example factory:
 
 ```java
 public static CustomerSummary withoutEmail(String displayName) {
@@ -276,24 +276,24 @@ public static CustomerSummary withoutEmail(String displayName) {
 }
 ```
 
-Đây có thể là API nghiệp vụ của ứng dụng. Nó không mặc nhiên trở thành creator mà Spring Data dùng để tái tạo dữ liệu đã lưu.
+This can be an application business API. It does not automatically become the creator Spring Data uses to rehydrate stored data.
 
-Annotation `@PersistenceCreator` thể hiện lựa chọn creator khi cần cấu hình tường minh theo cơ chế được hỗ trợ. Không gắn annotation này vào một factory chỉ vì factory có tên dễ đọc.
+The `@PersistenceCreator` annotation expresses creator selection when explicit configuration is needed under a supported mechanism. Do not place this annotation on a factory simply because the factory has a readable name.
 
-Đặc biệt, một factory tạo mới có thể:
+In particular, a creation factory might:
 
-- Gán ID bằng null.
-- Đặt trạng thái mặc định.
-- Bỏ qua timestamp hoặc version đã có.
-- Chỉ nhận một phần dữ liệu.
+- Set the ID to null.
+- Assign default status.
+- Ignore an existing timestamp or version.
+- Accept only partial data.
 
-Những hành vi đó thường không phù hợp với việc đọc lại một bản ghi đã tồn tại.
+Such behaviors are usually unsuitable for reading back an existing record.
 
-Nếu muốn thay đổi creator, phải kiểm tra quy tắc phát hiện creator của phiên bản và module đang dùng, đồng thời bảo đảm đường tái tạo giữ đủ trạng thái persistent.
+If you want to change the creator, check creator-discovery rules for your version and module, and ensure the rehydration path preserves all persistent state.
 
-## 8. Ví dụ record làm document trong Spring Data MongoDB
+## 8. Example Record as a Document in Spring Data MongoDB
 
-Phần này minh họa một module có hỗ trợ ánh xạ record. Không coi đây là mẫu entity áp dụng nguyên trạng cho mọi store.
+This section illustrates a module that supports record mapping. Do not treat it as an entity template applicable unchanged to every store.
 
 ### 8.1. Model
 
@@ -347,16 +347,16 @@ public record CustomerDocument(
 }
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- `id` được phép null để biểu diễn object mới trước khi store cấp ID.
-- Các thuộc tính bắt buộc được kiểm tra trong compact constructor.
-- `display_name` là tên field store, còn thuộc tính Java vẫn là `displayName`.
-- `newCustomer` phục vụ tạo mới, không được đánh dấu là persistence creator.
-- `withId` trả về record mới, giữ nguyên các component còn lại.
-- `deactivate` cũng tạo object mới, không sửa object hiện có.
+- `id` is allowed to be null to represent a new object before the store assigns an ID.
+- Required properties are validated in the compact constructor.
+- `display_name` is the store field name, while the Java property remains `displayName`.
+- `newCustomer` serves new creation and is not annotated as a persistence creator.
+- `withId` returns a new record, preserving the remaining components.
+- `deactivate` also creates a new object without mutating the existing one.
 
-Annotation đặt trên record component có thể được Java truyền tới các thành phần được sinh tương ứng theo target của annotation. Tuy nhiên, khả năng mapper sử dụng metadata đó vẫn cần phù hợp phiên bản module.
+Annotations placed on record components can be propagated by Java to corresponding generated members according to annotation targets. Still, the mapper's ability to use that metadata must align with the module version.
 
 ### 8.2. Repository
 
@@ -370,9 +370,9 @@ public interface CustomerRepository
 }
 ```
 
-Giả định ứng dụng đã cấu hình Spring Data MongoDB và phát hiện repository này.
+Assume the application has configured Spring Data MongoDB and detects this repository.
 
-### 8.3. Luôn sử dụng kết quả trả về từ save
+### 8.3. Always Use the Return Value from save
 
 ```java
 CustomerDocument draft =
@@ -385,46 +385,46 @@ CustomerDocument saved = repository.save(draft);
 System.out.println(saved.id());
 ```
 
-Với model immutable, hạ tầng có thể cần tạo một instance mới khi gán ID sinh tự động hoặc thay đổi thuộc tính do persistence quản lý.
+With an immutable model, the infrastructure may need to create a new instance when assigning an auto-generated ID or updating persistence-managed properties.
 
-Method `withId` cung cấp một đường tạo bản sao cho ID khi hạ tầng accessor của module nhận diện và sử dụng cơ chế này. Một đường mapping khác có thể tái tạo object qua constructor.
+The `withId` method provides a copy path for the ID when the module's accessor infrastructure recognizes and uses this mechanism. Another mapping path may reconstruct the object through the constructor.
 
-Trong mọi trường hợp, code gọi nên sử dụng instance do `save` trả về. Không kỳ vọng biến `draft` đã bị sửa tại chỗ:
+In all cases, calling code should use the instance returned by `save`. Do not expect the `draft` variable to be mutated in place:
 
 ```java
-// Không dùng cách này để lấy trạng thái sau lưu.
+// Do not use this approach to get post-save state.
 repository.save(draft);
 String id = draft.id();
 ```
 
-Nếu muốn cập nhật trạng thái nghiệp vụ:
+To update business state:
 
 ```java
 CustomerDocument inactive = saved.deactivate();
 CustomerDocument persisted = repository.save(inactive);
 ```
 
-Không thể gán:
+You cannot assign directly:
 
 ```java
-// Không hợp lệ với record.
+// Invalid for a record.
 // saved.active = false;
 // saved.setActive(false);
 ```
 
-### 8.4. Null ID khác với dữ liệu bắt buộc bị thiếu
+### 8.4. Null ID Differs from Missing Required Data
 
-Không nên kiểm tra “mọi component đều phải khác null” một cách máy móc.
+Do not mechanically enforce "every component must be non-null".
 
-Một ID được store cấp có thể cần null trước lần lưu đầu tiên. Timestamp auditing hoặc version cũng có thể chưa có ở thời điểm ứng dụng tạo object mới.
+A store-assigned ID may need to be null prior to the first save. Auditing timestamps or versions may also be absent when the application first creates a new object.
 
-Ngược lại, tên hoặc email có thể là invariant nghiệp vụ bắt buộc.
+Conversely, a name or email may be a mandatory business invariant.
 
-Phải thiết kế constructor dựa trên vòng đời thực tế của object, gồm tạo mới, đọc lại và nhận dữ liệu do store hoặc callback cung cấp. Record không tự cung cấp các giai đoạn khởi tạo riêng chỉ vì field là metadata persistence.
+Design constructors around the object's real lifecycle, including creation, rehydration, and receiving data supplied by the store or callbacks. Records do not automatically provide separate initialization phases just because a field is persistence metadata.
 
-## 9. Record làm DTO projection
+## 9. Records as DTO Projections
 
-Record thường phù hợp với kết quả truy vấn chỉ chứa một phần dữ liệu:
+Records often fit query results containing only a subset of data:
 
 ```java
 package com.example.customer;
@@ -435,7 +435,7 @@ public record CustomerSummary(
 }
 ```
 
-Ví dụ mở rộng repository ở phần trước:
+Example extending the repository above:
 
 ```java
 package com.example.customer;
@@ -451,39 +451,39 @@ public interface CustomerRepository
 }
 ```
 
-Đây là ví dụ class-based projection, áp dụng khi module và phiên bản hỗ trợ đường truy vấn tương ứng.
+This is an example of a class-based projection, applicable when the module and version support the corresponding query path.
 
-Canonical constructor cho mapper biết DTO cần `displayName` và `email`. Không cần setter để dựng kết quả.
+The canonical constructor tells the mapper that the DTO needs `displayName` and `email`. No setters are required to build the result.
 
-### 9.1. DTO không phải entity rút gọn có thể lưu tùy ý
+### 9.1. A DTO Is Not an Abbreviated Entity You Can Save Arbitrarily
 
-`CustomerSummary` không có ID và không giữ đủ trạng thái của `CustomerDocument`. Nó là một kiểu kết quả khác.
+`CustomerSummary` has no ID and does not hold the full state of `CustomerDocument`. It is a different result type.
 
-Không nên:
+Avoid:
 
-1. Query thiếu một số field của document.
-2. Dựng entity record với giá trị thiếu hoặc mặc định.
-3. Lưu lại entity đó như thể có đầy đủ dữ liệu.
+1. Querying only a subset of document fields.
+2. Constructing an entity record with missing or default values.
+3. Saving that entity back as if it held complete data.
 
-Tùy store, thao tác lưu có thể làm mất hoặc ghi đè dữ liệu chưa được nạp. DTO riêng giúp thể hiện rõ kết quả chỉ dùng để đọc.
+Depending on the store, saving can lose or overwrite unloaded data. A separate DTO clearly expresses a read-only result.
 
-### 9.2. Phân trang và sắp xếp
+### 9.2. Pagination and Sorting
 
-Khi module hỗ trợ projection kết hợp phân trang, có thể khai báo dạng:
+When a module supports projections combined with pagination, you can declare forms like:
 
 ```java
 Page<CustomerSummary> findByActiveTrue(Pageable pageable);
 ```
 
-Đây là một khai báo thay thế hoặc bổ sung theo chữ ký phù hợp, với các import `Page` và `Pageable` của Spring Data.
+This is an alternative or additional declaration with an appropriate signature, importing Spring Data's `Page` and `Pageable`.
 
-Canonical constructor chỉ quyết định cách dựng từng phần tử DTO. Nó không tự tạo count query hoặc làm cho store hỗ trợ mọi cơ chế phân trang.
+The canonical constructor only determines how each DTO element is built. It does not generate a count query by itself or make the store support every pagination mechanism.
 
-Tên sort vẫn phải phù hợp model truy vấn, chẳng hạn `displayName`; không chuyển thành chuỗi `"displayName()"` chỉ vì accessor của record có dấu ngoặc khi gọi trong Java.
+Sort property names must still match the query model, such as `displayName`; do not turn them into `"displayName()"` just because a record accessor has parentheses when called in Java.
 
-### 9.3. JPA DTO projection khác với JPA entity
+### 9.3. JPA DTO Projections Differ from JPA Entities
 
-Một record có thể được dùng làm DTO trong constructor expression phù hợp:
+A record can be used as a DTO in a suitable constructor expression:
 
 ```jpql
 select new com.example.customer.CustomerSummary(
@@ -494,26 +494,26 @@ from Customer c
 where c.active = true
 ```
 
-Ở đây `Customer` là entity JPA riêng; `CustomerSummary` là object kết quả được tạo bằng constructor.
+Here `Customer` is a separate JPA entity; `CustomerSummary` is the result object created via constructor.
 
-Không nên từ đó kết luận rằng chính record có thể thay trực tiếp entity JPA thông thường. Record là final, không có constructor không tham số mặc định và không phù hợp các yêu cầu của mô hình entity JPA thông thường.
+Do not conclude from this that a record itself can directly replace a standard JPA entity. Records are final, lack a default no-arg constructor, and do not meet the requirements of ordinary JPA entity models.
 
-Nếu provider có hỗ trợ record ở vai trò embeddable hoặc cơ chế mở rộng khác, phải xem riêng khả năng và phiên bản của provider. Hỗ trợ DTO không đồng nghĩa hỗ trợ entity.
+If a provider supports records as embeddables or via another extension mechanism, verify the specific provider's capabilities and version separately. DTO support does not imply entity support.
 
-## 10. Thiếu dữ liệu, null và giá trị mặc định
+## 10. Missing Data, null, and Default Values
 
-Record không tự giải quyết những khác biệt giữa schema và model Java.
+Records do not automatically resolve mismatches between schemas and Java models.
 
-### 10.1. Thêm component mới
+### 10.1. Adding a New Component
 
-Giả sử model cũ:
+Suppose the old model was:
 
 ```java
 public record CustomerSummary(String displayName, String email) {
 }
 ```
 
-Model mới:
+New model:
 
 ```java
 public record CustomerSummary(
@@ -523,9 +523,9 @@ public record CustomerSummary(
 }
 ```
 
-Cần xác định các kết quả cũ hoặc document cũ cung cấp gì cho `preferredLanguage`.
+You must decide what old query results or old documents supply for `preferredLanguage`.
 
-Có thể đặt default có chủ đích:
+You can set an intentional default:
 
 ```java
 public CustomerSummary {
@@ -535,49 +535,49 @@ public CustomerSummary {
 }
 ```
 
-Default này chỉ hữu ích nếu đường mapping có thể truyền null vào tham số. Nếu câu truy vấn, converter hoặc schema thất bại trước khi gọi constructor thì logic trong constructor không có cơ hội chạy.
+This default only helps if the mapping path can pass null to the parameter. If the query, converter, or schema fails before invoking the constructor, the logic inside the constructor never gets a chance to run.
 
-Việc thêm component cũng thay đổi canonical constructor và có thể ảnh hưởng query projection, code gọi và tương thích giữa các phiên bản ứng dụng.
+Adding a component also changes the canonical constructor and can affect query projections, callers, and compatibility across application versions.
 
-### 10.2. Primitive và wrapper
+### 10.2. Primitives and Wrappers
 
-So sánh:
+Compare:
 
 ```java
 public record AccountFlags(boolean enabled) {
 }
 ```
 
-với:
+with:
 
 ```java
 public record AccountFlags(Boolean enabled) {
 }
 ```
 
-`boolean` không thể biểu diễn null. `Boolean` có thể biểu diễn trạng thái “chưa biết” hoặc “chưa có dữ liệu”.
+`boolean` cannot represent null. `Boolean` can represent an "unknown" or "no data yet" state.
 
-Không giả định field store bị thiếu hoặc null luôn được chuyển thành `false`. Đường conversion và constructor binding có thể từ chối giá trị hoặc xử lý theo quy tắc riêng.
+Do not assume a missing or null store field always converts to `false`. Conversion and constructor binding may reject the value or apply module-specific rules.
 
-Cần chủ động chọn:
+Actively choose among:
 
-- Schema bảo đảm luôn có giá trị.
-- Wrapper cho phép biểu diễn dữ liệu thiếu.
-- Converter hoặc constructor cung cấp default đã được thiết kế.
+- Schema guarantees a value is always present.
+- Wrapper allows representing missing data.
+- Converter or constructor provides an explicitly designed default.
 
-Đối với số lượng, số tiền và thời điểm, cũng cần phân biệt “không có dữ liệu” với `0` hoặc một timestamp mặc định.
+For quantities, monetary amounts, and timestamps, also distinguish "no data" from `0` or an arbitrary default timestamp.
 
-### 10.3. Query có join hoặc biểu thức
+### 10.3. Queries with Joins or Expressions
 
-DTO record có component bắt buộc nhưng query dùng outer join có thể nhận null. Compact constructor cấm null khi đó sẽ làm quá trình dựng DTO thất bại.
+A DTO record with a required component may receive null when a query uses an outer join. A compact constructor forbidding null will then cause DTO instantiation to fail.
 
-Kiểu dữ liệu của biểu thức cũng phải phù hợp constructor. Ví dụ kết quả tổng hợp numeric có thể cần conversion cụ thể, không thể chỉ dựa vào việc tên component giống tên alias.
+Expression data types must also match the constructor. For example, numeric aggregate results may require specific conversion; you cannot rely solely on the component name matching an alias.
 
-## 11. Record chỉ bất biến ở cấu trúc tham chiếu
+## 11. Records Are Only Immutable at the Reference Structure Level
 
-Các component của record là final, nhưng object được tham chiếu có thể vẫn mutable.
+Record components are final, yet the referenced objects themselves may still be mutable.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -586,9 +586,9 @@ public record OrderSnapshot(String orderNumber, List<String> tags) {
 }
 ```
 
-Code gọi có thể giữ một list bên ngoài rồi thay đổi nó sau khi tạo record. Tham chiếu `tags` không đổi, nhưng nội dung list đổi.
+Calling code could retain an external list and mutate it after creating the record. The `tags` reference stays unchanged, while the list contents change.
 
-Có thể phòng tránh bằng defensive copy:
+You can prevent this with a defensive copy:
 
 ```java
 import java.util.List;
@@ -604,17 +604,17 @@ public record OrderSnapshot(String orderNumber, List<String> tags) {
 }
 ```
 
-`List.copyOf` tạo danh sách không cho sửa cấu trúc qua API thông thường và không chấp nhận phần tử null. Nếu dữ liệu store có null trong danh sách, constructor có thể thất bại khi nạp.
+`List.copyOf` produces an unmodifiable list that rejects null elements. If store data contains a null inside the list, the constructor may fail on load.
 
-Đây vẫn không phải deep copy của mọi phần tử. Nếu list chứa các object mutable, trạng thái bên trong phần tử vẫn có thể thay đổi.
+This is still not a deep copy of every element. If a list contains mutable objects, the internal state of elements can still be mutated.
 
-Khi record dùng làm value object hoặc DTO kết quả truy vấn, phải xem xét cả kiểu component chứ không chỉ từ khóa `record`.
+When using a record as a value object or query result DTO, examine component types as well, not just the `record` keyword.
 
-## 12. Equality, ID và phiên bản dữ liệu
+## 12. Equality, IDs, and Data Versions
 
-Mặc định `equals` và `hashCode` của record dựa trên toàn bộ components.
+By default, a record's `equals` and `hashCode` are based on all components.
 
-Với `CustomerDocument`:
+With `CustomerDocument`:
 
 ```java
 CustomerDocument before =
@@ -624,133 +624,133 @@ CustomerDocument after =
         new CustomerDocument("id-1", "Nguyen An", "an@example.com", true);
 ```
 
-Hai record này không bằng nhau vì ID khác nhau.
+These two records are not equal because their IDs differ.
 
-Tương tự, thay đổi trạng thái `active` cũng tạo giá trị khác theo equality mặc định.
+Similarly, changing the `active` status produces a different value under default equality.
 
-Điều này phù hợp với nhiều DTO và value object, nhưng có thể khác kỳ vọng “hai entity có cùng ID thì được xem là cùng thực thể”.
+This suits many DTOs and value objects, yet may differ from the expectation that "two entities with the same ID are considered the same entity".
 
-Cần cân nhắc khi:
+Think carefully when:
 
-- Dùng record persistent làm key của map hoặc phần tử set.
-- So sánh object trước và sau `save`.
-- Cache kết quả theo toàn bộ object.
-- Thêm component version hoặc timestamp.
-- Override equality theo một quy tắc domain riêng.
+- Using a persistent record as a map key or set element.
+- Comparing objects before and after `save`.
+- Caching results by whole-object equality.
+- Adding a version or timestamp component.
+- Overriding equality according to a specific domain rule.
 
-Record giúp viết ít code, nhưng không tự quyết định identity semantics cho aggregate.
+Records save boilerplate, but they do not automatically define identity semantics for aggregates.
 
-## 13. Liên hệ với auditing, read-only và Query by Example
+## 13. Relation to Auditing, Read-Only Properties, and Query by Example
 
-### 13.1. Auditing và thuộc tính do store quản lý
+### 13.1. Auditing and Store-Managed Properties
 
-Nếu record có `createdAt`, `updatedAt` hoặc `version`, hạ tầng cần một đường tạo object có giá trị đã cập nhật.
+If a record has `createdAt`, `updatedAt`, or `version`, the infrastructure needs a way to produce an object with updated values.
 
-Phải kiểm tra module hỗ trợ cập nhật object immutable thế nào: constructor, wither hoặc callback trả instance mới. Chỉ thêm annotation auditing không chứng minh mọi combination record–store đều hoạt động.
+Check how the module supports updating immutable objects: constructor, wither, or a callback returning a new instance. Simply adding auditing annotations does not prove every record–store combination works.
 
-Tương tự, một component read-only có thể được truyền vào constructor khi nạp từ store nhưng bị loại khỏi chiều ghi trong mapping hỗ trợ annotation. Nó không có nghĩa constructor được phép bỏ hẳn tham số đó.
+Likewise, a read-only component may be passed to the constructor when loading from the store yet excluded on writes in annotation-supporting mappings. That does not mean the constructor is allowed to omit that parameter altogether.
 
-Không cấm null ở constructor nếu vòng đời hợp lệ có giai đoạn thuộc tính chưa được store hoặc auditing cung cấp.
+Do not forbid null in the constructor if the valid lifecycle includes a stage before the store or auditing supplies the property.
 
 ### 13.2. Query by Example
 
-Một probe cho Query by Example cũng là object cần được tạo hợp lệ. Record không cần no-arg constructor để làm probe, nhưng constructor bắt buộc có thể khiến việc biểu diễn điều kiện tìm kiếm một phần trở nên khó khăn.
+A probe for Query by Example is also an object that must be validly constructed. Records do not need a no-arg constructor to serve as a probe, yet mandatory constructor validation can make expressing partial search criteria awkward.
 
-Ví dụ:
+Examples:
 
-- Constructor bắt buộc email khác null, trong khi tìm kiếm chỉ cần tên.
-- Component primitive có giá trị mặc định nhưng người dùng không có ý định lọc theo nó.
-- Constructor chuẩn hóa chuỗi làm thay đổi probe trước khi matcher xử lý.
+- The constructor requires non-null email, whereas the search only filters by name.
+- Primitive components carry default values even when the user did not intend to filter by them.
+- Constructor string normalization alters the probe before the matcher processes it.
 
-Nếu cần bỏ qua thuộc tính không tham gia điều kiện, phải cấu hình matcher phù hợp với khả năng module. Không tự nới lỏng mọi invariant của domain record chỉ để phục vụ một biểu mẫu tìm kiếm.
+If properties not participating in criteria must be ignored, configure the matcher according to the module's capabilities. Do not relax all invariants of your domain record just to accommodate a search form.
 
-Một request DTO riêng và một bước tạo truy vấn tường minh có thể diễn đạt nhu cầu tìm kiếm tốt hơn trong trường hợp đó.
+A separate request DTO and an explicit query-building step often express search needs better in that case.
 
-## 14. Kịch bản kiểm chứng phù hợp
+## 14. Appropriate Verification Scenarios
 
-### 14.1. Kiểm tra logic constructor
+### 14.1. Testing Constructor Logic
 
-Tạo record trực tiếp để kiểm tra:
+Construct records directly to verify:
 
-- Dữ liệu hợp lệ được giữ hoặc chuẩn hóa đúng.
-- Null và giá trị không hợp lệ được xử lý đúng chính sách.
-- Factory tạo mới giữ các default mong muốn.
-- Method trả bản sao không làm mất các component còn lại.
-- Collection được bảo vệ theo mức bất biến yêu cầu.
+- Valid data is preserved or normalized properly.
+- Nulls and invalid values follow the defined policy.
+- Creation factories supply intended defaults.
+- Copy methods preserve all remaining components.
+- Collections are protected to the required immutability level.
 
-Các kiểm tra này chỉ xác minh logic Java. Chúng không chứng minh mapper đang dùng canonical constructor đúng.
+These checks only verify Java logic. They do not prove the mapper uses the canonical constructor properly.
 
-### 14.2. Kiểm tra đọc từ store
+### 14.2. Testing Reads from the Store
 
-Dùng store thực tế hoặc môi trường integration phù hợp:
+Use a real store or suitable integration environment:
 
-1. Chuẩn bị bản ghi có tên field khác tên Java nếu model dùng annotation đổi tên.
-2. Đọc qua repository hoặc template đang dùng.
-3. Xác nhận các components nhận đúng giá trị.
-4. Xác nhận validation hoặc normalization của constructor có hành vi dự kiến.
-5. Thử một bản ghi thiếu field mới.
-6. Thử một bản ghi có null không hợp lệ và quan sát nguyên nhân lỗi.
+1. Prepare a record whose field name differs from the Java name if the model uses a renaming annotation.
+2. Read through the repository or template in use.
+3. Confirm components receive the right values.
+4. Confirm constructor validation or normalization behaves as expected.
+5. Test a record missing a newly added field.
+6. Test a record with an invalid null and observe the root error cause.
 
-Không chỉ dùng dữ liệu được tạo bằng chính record hợp lệ, vì cách đó có thể bỏ sót vấn đề tương thích với dữ liệu lịch sử.
+Do not use only data created through the valid record itself, as doing so can miss compatibility issues with historical data.
 
-### 14.3. Kiểm tra save và projection
+### 14.3. Testing Save and Projections
 
-Với record persistent:
+For a persistent record:
 
-1. Tạo object mới có ID chưa được cấp.
-2. Gọi `save` và giữ kết quả trả về.
-3. Kiểm tra ID và các metadata được cập nhật.
-4. Đọc lại để xác nhận dữ liệu authoritative.
-5. Tạo bản sao thay đổi một thuộc tính và lưu.
-6. Kiểm tra các thuộc tính không thay đổi vẫn được giữ đúng.
+1. Create a new object with an unassigned ID.
+2. Call `save` and keep the returned result.
+3. Check the updated ID and metadata.
+4. Read back to verify authoritative persisted data.
+5. Create a copy changing one property and save.
+6. Check that unchanged properties remain intact.
 
-Với DTO projection:
+For a DTO projection:
 
-1. Chỉ chọn dữ liệu mà DTO cần.
-2. Kiểm tra tên hoặc alias và kiểu giá trị phù hợp constructor.
-3. Kiểm tra kết quả có null từ các trường hợp truy vấn hợp lệ.
-4. Nếu có phân trang, kiểm tra nội dung và metadata trang theo khả năng store.
+1. Select only the data needed by the DTO.
+2. Check that names or aliases and value types match the constructor.
+3. Check results containing null from valid query scenarios.
+4. If paginated, check page contents and metadata per store capabilities.
 
-Không dùng thành công của DTO projection làm bằng chứng record persistent cũng được hỗ trợ.
+Do not use the success of a DTO projection as proof that persistent records are also supported.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to check | Remediation |
 | --- | --- | --- |
-| Mapper không tạo được record | Phiên bản hoặc đường mapping chưa hỗ trợ, hoặc creator không được nhận diện | Xác định mapper và bộ dependency thực tế |
-| Lỗi khởi tạo nhưng constructor đã được tìm thấy | Validation, null hoặc conversion thất bại | Xem nguyên nhân gốc và dữ liệu đầu vào |
-| Bị yêu cầu setter trong một đường xử lý | Hạ tầng đang dùng cơ chế bean mutable hoặc không nhận diện record | Chọn đường hỗ trợ constructor mapping hoặc đổi loại model |
-| Record đọc được từ store nhưng không tạo mới được | Constructor cấm ID hoặc metadata null trước lưu | Thiết kế lại invariant theo vòng đời persistence |
-| ID vẫn null sau khi gọi save | Code dùng instance cũ hoặc đường cập nhật immutable chưa phù hợp | Dùng kết quả trả về và kiểm tra cơ chế cấp ID |
-| DTO thiếu dữ liệu dù tên giống field store | Tên Java, alias và tên store bị nhầm | Kiểm tra metadata đổi tên và loại query |
-| Constructor tiện dụng gây hiểu nhầm | Factory/constructor tạo mới bị dùng như persistence creator | Tách mục đích và kiểm tra creator được chọn |
-| Nạp dữ liệu cũ bị lỗi sau khi thêm component | Schema, default hoặc nullability chưa được xử lý | Lập kế hoạch tương thích và migration |
-| Collection bên trong record vẫn đổi | Record chỉ bảo vệ tham chiếu component | Defensive copy và xem xét độ mutable của phần tử |
-| Record làm DTO được nhưng không làm entity JPA được | Nhầm constructor projection với entity lifecycle | Giữ entity JPA phù hợp và dùng record cho DTO |
+| Mapper cannot create record | Version or mapping path unsupported, or creator not recognized | Identify actual mapper and dependency versions |
+| Instantiation fails even though constructor was found | Validation, null, or conversion failure | Inspect root cause and input data |
+| Setter required in a processing path | Infrastructure using mutable bean mechanism or not recognizing record | Choose constructor-mapping path or change model type |
+| Record reads from store but cannot be created new | Constructor forbids null ID or metadata before save | Redesign invariants around persistence lifecycle |
+| ID remains null after calling save | Code uses old instance or immutable update path unsuitable | Use returned instance and check ID generation mechanism |
+| DTO missing data despite matching store field name | Java name, alias, and store name confused | Check renaming metadata and query type |
+| Convenience constructor causes confusion | Creation factory/constructor treated as persistence creator | Separate intents and inspect selected creator |
+| Old data fails to load after adding component | Schema, defaults, or nullability unhandled | Plan compatibility and migration |
+| Collection inside record still mutates | Record only protects component reference | Defensive copy and review element mutability |
+| Record works as DTO but not as JPA entity | Confusing constructor projection with entity lifecycle | Keep proper JPA entity and use record for DTO |
 
-## 16. Bài thực hành
+## 16. Hands-On Exercise
 
-Xây dựng một record `BookDocument` cho một module store có hỗ trợ record, với:
+Build a `BookDocument` record for a store module that supports records, with:
 
-- ID có thể chưa có trước lần lưu đầu tiên.
-- Tiêu đề bắt buộc.
-- Năm xuất bản có chính sách rõ ràng khi dữ liệu thiếu.
-- Danh sách tag không bị thay đổi từ list bên ngoài.
-- Một method tạo bản sao đổi tiêu đề.
+- An ID that may be absent before the first save.
+- A mandatory title.
+- A publication year with a clear policy when data is missing.
+- A tag list protected against external list mutation.
+- A copy method to change the title.
 
-Sau đó tạo DTO record `BookSummary` chỉ chứa tiêu đề và năm xuất bản.
+Then create a `BookSummary` DTO record containing only the title and publication year.
 
-Thực hiện:
+Tasks:
 
-1. Xác định canonical constructor của từng record.
-2. Viết compact constructor với validation có chủ đích.
-3. Tách factory tạo mới khỏi đường tái tạo dữ liệu đã lưu.
-4. Lưu một object mới và dùng instance trả về.
-5. Đọc lại bản ghi để kiểm tra constructor binding.
-6. Chuẩn bị dữ liệu lịch sử thiếu năm xuất bản và xác minh chính sách.
-7. Query ra `BookSummary` bằng cơ chế projection mà module hỗ trợ.
-8. Giải thích vì sao DTO không cần setter và vì sao điều này không đủ để kết luận record là entity hợp lệ cho mọi store.
+1. Identify the canonical constructor of each record.
+2. Write a compact constructor with intentional validation.
+3. Separate the creation factory from the stored-data rehydration path.
+4. Save a new object and use the returned instance.
+5. Read the record back to verify constructor binding.
+6. Prepare historical data missing the publication year and verify the policy.
+7. Query `BookSummary` using a projection mechanism supported by the module.
+8. Explain why the DTO needs no setters and why that is not enough to conclude a record is a valid entity for every store.
 
-Kết quả đạt yêu cầu khi phân biệt được ba vấn đề: cấu trúc record của Java, creator được Spring Data sử dụng, và khả năng lưu trữ cụ thể của module.
+The exercise is complete when you can distinguish three concerns: Java's record structure, the creator used by Spring Data, and the store module's concrete persistence capabilities.
 
-Canonical constructor là đường hình thành đầy đủ trạng thái của record. Compact constructor giúp thêm kiểm tra mà vẫn giữ đường tạo object đó. Khi dùng với Spring Data, cần thiết kế constructor cho cả dữ liệu mới lẫn dữ liệu được nạp, sử dụng instance trả về sau lưu và chọn đúng vai trò record theo store.
+The canonical constructor is the path that establishes a record's complete state. A compact constructor lets you add validation while keeping that same creation path. When using records with Spring Data, design constructors for both new and loaded data, use the instance returned after save, and pick the right record role for the store.

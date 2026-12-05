@@ -1,12 +1,12 @@
-# Unavailable, read timeout, write timeout và lỗi quá tải trong Spring Data Cassandra
+# Unavailable, Read Timeout, Write Timeout, and Overloaded Errors in Spring Data Cassandra
 
-Khi ứng dụng Java truy cập Apache Cassandra qua **Spring Data Cassandra** (repository, `CassandraTemplate` hoặc `ReactiveCassandraTemplate`), một yêu cầu không thành công có thể bắt nguồn từ số lượng replica, thời hạn chờ phản hồi hoặc khả năng xử lý của cụm. Bốn tình huống thường gặp là **`Unavailable`**, **`ReadTimeout`**, **`WriteTimeout`** và **`Overloaded`**. Chúng cần được xử lý khác nhau, nhất là khi ứng dụng định thử lại thao tác ghi.
+When a Java application accesses Apache Cassandra through **Spring Data Cassandra** (repositories, `CassandraTemplate`, or `ReactiveCassandraTemplate`), a failed request can stem from replica availability, response deadlines, or cluster capacity. Four common scenarios are **`Unavailable`**, **`ReadTimeout`**, **`WriteTimeout`**, and **`Overloaded`**. They must be handled differently, especially when the application considers retrying a write operation.
 
-Bài này tập trung vào cách Cassandra xác định lỗi, cách nhận diện lỗi trong Spring Data, cách quyết định retry và cách chẩn đoán từ góc độ thiết kế dữ liệu phân tán.
+This lesson focuses on how Cassandra defines these errors, how to identify them in Spring Data, how to make retry decisions, and how to diagnose them from a distributed data design perspective.
 
-## 1. Cơ chế nền tảng: coordinator, replica và consistency level
+## 1. Foundational Mechanism: Coordinator, Replicas, and Consistency Level
 
-Với mỗi partition key, Cassandra xác định các **replica** lưu dữ liệu. Một node nhận yêu cầu từ client đóng vai trò **coordinator**, gửi yêu cầu tới replica thích hợp và thu thập phản hồi theo **consistency level (CL)**. Spring Data gọi xuống Java Driver; driver gửi yêu cầu CQL tới coordinator.
+For each partition key, Cassandra identifies the **replicas** storing that data. A node receiving a client request acts as the **coordinator**, forwarding the request to the appropriate replicas and collecting responses according to the **consistency level (CL)**. Spring Data calls down to the Java Driver; the driver sends CQL requests to the coordinator.
 
 ~~~mermaid
 flowchart LR
@@ -21,96 +21,96 @@ flowchart LR
     C --> B
 ~~~
 
-Ví dụ một keyspace có **replication factor (RF) = 3 trong một datacenter**:
+For example, a keyspace with **replication factor (RF) = 3 in a single datacenter**:
 
-| Consistency level | Số replica phản hồi tối thiểu trong ví dụ | Ý nghĩa thực tế |
+| Consistency Level | Minimum Responding Replicas in Example | Practical Meaning |
 | --- | ---: | --- |
-| `LOCAL_ONE` | 1 | Chấp nhận phản hồi từ một replica trong datacenter cục bộ. |
-| `LOCAL_QUORUM` | 2 | Cần đa số replica trong datacenter cục bộ: `floor(3 / 2) + 1 = 2`. |
-| `ALL` | 3 | Cần tất cả replica của partition; dễ giảm khả dụng khi có node lỗi. |
+| `LOCAL_ONE` | 1 | Accepts a response from one replica in the local datacenter. |
+| `LOCAL_QUORUM` | 2 | Requires a majority of replicas in the local datacenter: `floor(3 / 2) + 1 = 2`. |
+| `ALL` | 3 | Requires all replicas of the partition; availability drops easily when a node fails. |
 
-Con số trên chỉ áp dụng cho ví dụ RF = 3 trong **một** datacenter. Trong cụm nhiều datacenter, `LOCAL_QUORUM` tính theo RF của datacenter cục bộ; không được lấy tổng số node trong cụm làm số replica cần thiết.
+These numbers apply only to the example of RF = 3 in **one** datacenter. In multi-datacenter clusters, `LOCAL_QUORUM` is computed against the local datacenter's RF; never use the total node count across the cluster as the required replica count.
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-- **Đủ replica đang được coordinator xem là khả dụng không?** Nếu không, yêu cầu có thể thất bại ngay bằng `Unavailable`.
-- **Các replica có trả lời kịp thời, đúng loại phản hồi cần thiết không?** Nếu đã đủ replica được xem là khả dụng nhưng phản hồi không đạt yêu cầu trước hạn, có thể phát sinh `ReadTimeout` hoặc `WriteTimeout`.
+- **Are enough replicas considered available by the coordinator?** If not, the request can fail immediately with `Unavailable`.
+- **Do the replicas respond in time and with the required response type?** If enough replicas are considered available yet responses miss the deadline or lack required content, `ReadTimeout` or `WriteTimeout` can occur.
 
-**CL là yêu cầu về mức độ nhất quán của phép đọc/ghi**, không phải một tham số hiệu năng có thể tự động hạ xuống mỗi khi lỗi. Hạ từ `LOCAL_QUORUM` xuống `LOCAL_ONE` có thể thay đổi cam kết dữ liệu với nghiệp vụ.
+**CL is a read/write consistency requirement**, not a performance knob to automatically dial down on every error. Lowering from `LOCAL_QUORUM` to `LOCAL_ONE` can alter data guarantees for the business logic.
 
-## 2. Phân biệt nhanh bốn loại lỗi
+## 2. Quick Comparison of the Four Error Types
 
-| Lỗi | Điều kiện cốt lõi | Điều ứng dụng biết chắc | Hướng xử lý ban đầu |
+| Error | Core Condition | What the Application Knows for Sure | Initial Handling Direction |
 | --- | --- | --- | --- |
-| **`UnavailableException`** | Coordinator thấy số replica sống **ít hơn** số replica mà CL yêu cầu. | Không thể đạt CL tại thời điểm coordinator kiểm tra; yêu cầu bị từ chối trước khi tiến hành thao tác. | Kiểm tra node, RF, datacenter, CL; chỉ retry ngắn hạn khi có cơ sở. |
-| **`ReadTimeoutException`** | Yêu cầu đọc đã đến coordinator nhưng chưa có đủ phản hồi hợp lệ trước hạn chờ phía server. | Chưa có kết quả đọc hoàn chỉnh để trả về; không được coi dữ liệu là “không tồn tại”. | Retry giới hạn cho truy vấn đọc an toàn; kiểm tra độ trễ, truy vấn và replica. |
-| **`WriteTimeoutException`** | Coordinator không nhận đủ xác nhận ghi theo CL trước hạn chờ phía server. | **Kết quả ghi chưa xác định**: một hoặc nhiều replica có thể đã ghi thành công. | Tránh retry mù; dùng khóa thao tác/idempotency và đối soát kết quả. |
-| **`OverloadedException`** | Coordinator báo không đủ khả năng nhận/xử lý thêm yêu cầu. | Yêu cầu bị từ chối do quá tải ở coordinator; cần xem cả khả năng các node khác cũng quá tải. | Backoff có jitter, giới hạn đồng thời, giảm áp lực và xử lý nút thắt. |
+| **`UnavailableException`** | The coordinator sees **fewer** live replicas than required by CL. | CL cannot be satisfied when the coordinator checks; request is rejected before proceeding. | Check nodes, RF, datacenter, CL; only do short-term retries when justified. |
+| **`ReadTimeoutException`** | Read reached the coordinator, but insufficient valid responses arrived before the server timeout. | No complete read result is available to return; do not treat data as "non-existent". | Bounded retry for safe read queries; inspect latency, query, and replicas. |
+| **`WriteTimeoutException`** | The coordinator did not receive enough write acknowledgments for CL before the server timeout. | **Write outcome is uncertain**: one or more replicas may have already succeeded. | Avoid blind retries; use operation keys/idempotency and reconcile results. |
+| **`OverloadedException`** | Coordinator reports insufficient capacity to accept/process more requests. | Request rejected due to coordinator overload; also check if other nodes are overloaded. | Jittered backoff, concurrency limits, shed load, and fix bottlenecks. |
 
-Tên lớp Java Driver 4.x thuộc package `com.datastax.oss.driver.api.core.servererrors`. Trong Spring Data, lớp truy cập dữ liệu có thể **dịch/wrap** exception của driver thành một `DataAccessException` của Spring; khi xử lý cần kiểm tra cả chuỗi nguyên nhân, không chỉ tên lớp exception ngoài cùng.
+Java Driver 4.x class names reside in package `com.datastax.oss.driver.api.core.servererrors`. In Spring Data, the data access layer may **translate/wrap** the driver's exception into a Spring `DataAccessException`; when handling errors, inspect the entire cause chain rather than only the outermost exception class name.
 
-### `UnavailableException`: chưa đủ replica đáp ứng CL
+### `UnavailableException`: Not Enough Replicas to Satisfy CL
 
-Giả sử RF = 3, truy vấn `LOCAL_QUORUM` cần hai replica. Nếu coordinator chỉ thấy **một** replica khả dụng, nó không thể đáp ứng yêu cầu và trả `Unavailable`. Các thông tin thường dùng:
+Suppose RF = 3 and a `LOCAL_QUORUM` query requires two replicas. If the coordinator sees only **one** available replica, it cannot satisfy the request and returns `Unavailable`. Commonly inspected fields:
 
-- `getRequired()`: số replica cần để đáp ứng CL.
-- `getAlive()`: số replica được coordinator xem là đang sống.
-- `getConsistencyLevel()`: CL của yêu cầu.
+- `getRequired()`: number of replicas needed to satisfy CL.
+- `getAlive()`: number of replicas the coordinator considers alive.
+- `getConsistencyLevel()`: the request's CL.
 
-Điểm quan trọng: `Unavailable` **không có nghĩa mọi node Cassandra đều chết**. Có thể chỉ nhóm replica sở hữu partition bị ảnh hưởng, một datacenter gặp sự cố, gossip chưa hội tụ hoặc coordinator có góc nhìn trạng thái chưa cập nhật. Thử sang coordinator khác đôi khi hữu ích, nhưng lặp đi lặp lại cùng một truy vấn khi vẫn thiếu replica không giải quyết nguyên nhân.
+Key point: `Unavailable` **does not mean every Cassandra node is dead**. Only the replica group owning that partition may be affected, one datacenter may have an outage, gossip may not have converged, or the coordinator may have a stale view of node state. Trying another coordinator sometimes helps, but repeatedly issuing the same query while replicas remain insufficient does not fix the root cause.
 
-Nếu tình huống lặp lại, kiểm tra `nodetool status`, replication strategy, các node thuộc replica set, vấn đề mạng/gossip và CL được cấu hình trên client. Không đổi CL để “cho chạy qua” khi chưa chấp nhận rõ hệ quả nhất quán.
+If the situation repeats, check `nodetool status`, replication strategy, nodes in the replica set, network/gossip issues, and the CL configured on the client. Do not change CL just "to make it pass" without explicitly accepting the consistency implications.
 
-### `ReadTimeoutException`: replica có thể sống nhưng trả lời chậm
+### `ReadTimeoutException`: Replicas May Be Alive, but Respond Slowly
 
-Coordinator cho rằng có đủ replica để bắt đầu đọc. Tuy nhiên, trước hạn chờ đọc của server, coordinator không tổng hợp đủ thông tin cần thiết để trả kết quả. Ví dụ RF = 3, `LOCAL_QUORUM` cần hai phản hồi nhưng mới nhận một phản hồi hợp lệ đúng hạn.
+The coordinator believed enough replicas were available to start the read. However, before the server's read timeout, it could not assemble sufficient required responses to return a result. For example, with RF = 3 and `LOCAL_QUORUM` needing two responses, only one valid response arrived in time.
 
-Thông tin chẩn đoán:
+Diagnostic fields:
 
-- `getReceived()` và `getBlockFor()`: số phản hồi đã nhận và số cần thiết.
-- `wasDataPresent()`: đã có phản hồi chứa **dữ liệu thực** hay mới nhận dạng phản hồi khác, chẳng hạn digest. Trường hợp `received >= blockFor` vẫn có thể timeout nếu thiếu phản hồi chứa dữ liệu cần thiết.
-- `getConsistencyLevel()`: CL được yêu cầu.
+- `getReceived()` and `getBlockFor()`: number of responses received vs. required.
+- `wasDataPresent()`: whether a response containing **actual data** arrived or only other responses such as digests. Even when `received >= blockFor`, a timeout can still happen if a data response is missing.
+- `getConsistencyLevel()`: the requested CL.
 
-Nguyên nhân thường gặp gồm partition quá lớn, nhiều tombstone, truy vấn đọc rộng, disk I/O chậm, compaction hoặc GC gây dừng dài, node quá tải và mạng giữa replica/coordinator có độ trễ cao.
+Common causes include oversized partitions, excessive tombstones, broad read queries, slow disk I/O, long compaction or GC pauses, overloaded nodes, and high network latency between replicas and coordinator.
 
-Một lỗi đọc **không tương đương kết quả rỗng**. Ví dụ tìm đơn hàng theo `order_id` bị timeout thì không được chuyển thành HTTP `404 Not Found` hoặc lưu cache rằng đơn hàng không tồn tại. Nếu đọc theo trang, chỉ retry trang chưa nhận thành công; không bỏ qua trang đó rồi tiếp tục với trạng thái phân trang kế tiếp.
+A read error **is not equivalent to an empty result**. For instance, if looking up an order by `order_id` times out, you must not turn it into HTTP `404 Not Found` or cache that the order does not exist. When paging through results, retry only the page that failed; do not skip that page and advance with the next paging state.
 
-### `WriteTimeoutException`: ghi có thể đã xảy ra
+### `WriteTimeoutException`: The Write May Have Already Happened
 
-Đối với phép ghi, coordinator chuyển mutation tới các replica nhưng không nhận đủ xác nhận theo CL trước hạn chờ. Ví dụ `LOCAL_QUORUM` cần hai acknowledgment, mới nhận một thì coordinator trả `WriteTimeout`. Replica thứ hai có thể đã ghi nhưng phản hồi bị trễ, hoặc có thể ghi sau khi timeout đã được báo về client.
+For a write, the coordinator forwards the mutation to replicas but fails to receive enough CL acknowledgments before timeout. For instance, `LOCAL_QUORUM` needs two acknowledgments, only one arrives, and the coordinator returns `WriteTimeout`. The second replica may have already written with a delayed acknowledgment, or may apply the write after the timeout was reported to the client.
 
-Cassandra **không rollback toàn bộ mutation chỉ vì client nhận `WriteTimeout`**. Do đó:
+Cassandra **does not roll back the entire mutation simply because the client received `WriteTimeout`**. Therefore:
 
 ~~~text
-Client gửi ghi -> replica A áp dụng thành công -> client nhận WriteTimeout
-                                         \
-                                          -> replica B có thể áp dụng sau đó
+Client sends write -> replica A applies successfully -> client receives WriteTimeout
+                                           \
+                                            -> replica B may apply afterward
 ~~~
 
-Đặc biệt thận trọng với các thao tác:
+Be especially cautious with operations such as:
 
-- Tăng `counter`, thêm phần tử vào `list`, cập nhật theo trạng thái hiện tại.
-- Ghi có `TTL`/timestamp tự phát sinh, nơi thực thi lại có thể thay đổi thời điểm hết hạn hoặc thứ tự thắng/thua của giá trị.
-- `INSERT ... IF NOT EXISTS`/lightweight transaction (LWT): retry có thể nhận `[applied] = false` dù lần đầu đã thành công; phải đối chiếu theo định danh nghiệp vụ.
-- Gọi thêm dịch vụ bên ngoài sau khi ghi: một lần retry API có thể gây **tác dụng phụ trùng lặp** ngoài Cassandra.
+- Incrementing a `counter`, appending to a `list`, or updates based on current state.
+- Writes with `TTL` or auto-generated timestamps, where re-execution can shift expiration time or win/lose ordering of values.
+- `INSERT ... IF NOT EXISTS` / lightweight transactions (LWT): a retry may return `[applied] = false` even though the first attempt succeeded; reconcile using business identifiers.
+- Calling external services after a write: an API retry can cause **duplicate side effects** outside Cassandra.
 
-Java Driver còn cung cấp `getWriteType()` để phân biệt loại ghi, ví dụ `SIMPLE`, `BATCH`, `BATCH_LOG`, `COUNTER`, `CAS`. Việc diễn giải và quyết định retry cần xét loại ghi, không chỉ tên exception.
+The Java Driver also provides `getWriteType()` to distinguish write types such as `SIMPLE`, `BATCH`, `BATCH_LOG`, `COUNTER`, and `CAS`. Interpretation and retry decisions should consider the write type, not just the exception name.
 
-**Ví dụ nghiệp vụ:** API tạo đơn hàng dùng một `orderId` do client sinh trước và lưu cùng `requestId` duy nhất. Nếu ghi timeout, server trả trạng thái chưa xác định hoặc khởi động quy trình đối soát theo `requestId`. Yêu cầu thử lại phải sử dụng **cùng định danh**, được thiết kế chống tạo hai đơn hàng. Việc đọc lại ngay cũng có thể gặp dữ liệu cũ tùy CL và tình trạng replica; chỉ coi kết quả đối soát là cuối cùng khi đã đáp ứng điều kiện nhất quán của nghiệp vụ.
+**Business example:** An order creation API uses a client-generated `orderId` and persists it with a unique `requestId`. If the write times out, the server returns an indeterminate status or triggers a reconciliation workflow by `requestId`. Retry requests must use **the same identifier** and be designed to prevent creating two orders. An immediate re-read may also return stale data depending on CL and replica state; treat reconciliation results as final only when business consistency conditions are met.
 
-### `OverloadedException`: coordinator từ chối vì quá tải
+### `OverloadedException`: Coordinator Rejects Due to Overload
 
-`Overloaded` là phản hồi lỗi từ **server/coordinator**. Nó khác với:
+`Overloaded` is an error response from the **server/coordinator**. It differs from:
 
-- `DriverTimeoutException`: hạn chờ ở **phía client/driver** đã hết; không nhất thiết Cassandra trả về lỗi timeout phía server.
-- `RequestThrottlingException` hoặc `NodeUnavailableException`: driver không thể/không cho phép thực thi yêu cầu trong tình huống giới hạn nội bộ hoặc không còn kết nối khả dụng.
-- `ReadFailureException`/`WriteFailureException`: lỗi xử lý phía server không thuộc nhóm timeout.
+- `DriverTimeoutException`: the **client/driver-side** timeout expired; Cassandra did not necessarily return a server-side timeout error.
+- `RequestThrottlingException` or `NodeUnavailableException`: the driver cannot or refuses to execute the request due to internal throttling limits or no available connections.
+- `ReadFailureException`/`WriteFailureException`: server-side processing errors not belonging to timeouts.
 
-Một ứng dụng tăng số luồng retry sau `Overloaded` có thể làm quá tải trầm trọng hơn. Cần kết hợp **bounded concurrency**, giới hạn số yêu cầu đang chờ, backoff tăng dần kèm jitter và cơ chế từ chối sớm khi đã quá tải. Nếu nhiều partition bị dồn vào cùng một replica, xử lý **hot partition** và phân bố tải mới là giải pháp gốc.
+An application that increases retry threads after `Overloaded` can worsen the overload. Combine **bounded concurrency**, limits on in-flight requests, exponential backoff with jitter, and early rejection when already overloaded. If many partitions pile onto the same replica, fixing **hot partitions** and load distribution is the root solution.
 
-## 3. Phân loại lỗi trong Spring Data Cassandra
+## 3. Classifying Errors in Spring Data Cassandra
 
-Ví dụ sau dùng Spring Data Cassandra với Java Driver 4.x. Dù gọi `CassandraRepository` hay `CassandraTemplate`, code ở biên dịch vụ nên quan sát `DataAccessException` và lần theo nguyên nhân gốc. `AllNodesFailedException` của driver có thể lưu **nhiều lỗi theo từng coordinator** trong `getAllErrors()`; chỉ duyệt `getCause()` sẽ bỏ sót tình huống đó.
+The following example uses Spring Data Cassandra with Java Driver 4.x. Whether calling `CassandraRepository` or `CassandraTemplate`, code at the service boundary should inspect `DataAccessException` and trace the root cause. The driver's `AllNodesFailedException` can hold **multiple errors per coordinator** in `getAllErrors()`; walking only `getCause()` would miss those details.
 
 ~~~java
 import com.datastax.oss.driver.api.core.AllNodesFailedException;
@@ -172,9 +172,9 @@ final class CassandraFailureClassifier {
 }
 ~~~
 
-Đây là bộ phân loại **phục vụ quan sát và điều hướng xử lý**, chưa phải một retry policy. Nếu `AllNodesFailedException` chứa nhiều nguyên nhân khác nhau, đoạn mã trả về loại lỗi đầu tiên nó gặp; trong hệ thống thực tế nên ghi nhận **tập nguyên nhân theo coordinator** để không đánh mất thông tin.
+This classifier is **for observability and routing error handling**, not a retry policy by itself. If `AllNodesFailedException` contains multiple distinct causes, the snippet returns the first matching failure kind it encounters; in production systems, record **the set of causes per coordinator** so details are not lost.
 
-Ví dụ ánh xạ entity và đọc bằng `CassandraTemplate`:
+Example entity mapping and read using `CassandraTemplate`:
 
 ~~~java
 import java.util.Optional;
@@ -214,32 +214,32 @@ public class OrderReadService {
                 CassandraFailureClassifier.classify(ex);
             log.warn("Cassandra read failed: type={}, table=orders_by_id",
                 kind, ex);
-            throw ex; // Để tầng API áp dụng chính sách lỗi thống nhất.
+            throw ex; // Let the API layer apply a unified error policy.
         }
     }
 }
 ~~~
 
-Giả sử ứng dụng kết nối đến keyspace chứa bảng `orders_by_id`, có `order_id` làm partition key. Cách lấy bằng khóa chính tương ứng với cách thiết kế bảng theo truy vấn; không dùng `ALLOW FILTERING` hoặc scan toàn bảng để tìm một bản ghi.
+Assume the application connects to the keyspace containing `orders_by_id`, with `order_id` as the partition key. Fetching by primary key aligns with query-driven table design; do not use `ALLOW FILTERING` or a full table scan to find a single record.
 
-**Lưu ý:** Trong một số đường thực thi, driver có thể ném exception trực tiếp hoặc bọc nhiều lớp; ví dụ trên bắt `DataAccessException` tại biên Spring Data. Nếu sử dụng `CqlSession` trực tiếp, phải xử lý các exception driver tương ứng. Với luồng reactive, lỗi thường xuất hiện ở tín hiệu `onError` khi subscriber thực sự đăng ký; nên phân loại trong `onErrorMap`/`doOnError` và tránh retry toàn bộ chuỗi một cách vô điều kiện.
+**Note:** In some execution paths, the driver may throw exceptions directly or wrap multiple layers; the example above catches `DataAccessException` at the Spring Data boundary. If using `CqlSession` directly, handle the corresponding driver exceptions. With reactive streams, errors typically surface as `onError` signals when a subscriber actually subscribes; classify inside `onErrorMap`/`doOnError` and avoid retrying the entire pipeline unconditionally.
 
-## 4. Quyết định retry theo tính chất thao tác
+## 4. Deciding Retries Based on Operation Semantics
 
-Không phải mọi lỗi tạm thời đều an toàn để thực thi lại. **Idempotent** nghĩa là thực hiện cùng thao tác nhiều lần có hiệu ứng nghiệp vụ tương đương một lần. Đối với Cassandra, cần kiểm tra cả mutation, TTL, timestamp, counter và tác dụng phụ bên ngoài.
+Not all transient errors are safe to re-execute. **Idempotent** means running the same operation multiple times has a business effect equivalent to running it once. For Cassandra, evaluate mutations, TTLs, timestamps, counters, and external side effects.
 
-| Tình huống | Có thể retry không? | Điều kiện và giới hạn |
+| Scenario | Can It Be Retried? | Conditions and Limits |
 | --- | --- | --- |
-| `Unavailable` khi đọc | Có thể, có giới hạn. | Chỉ khi còn thời gian trong deadline; thử coordinator khác có thể hữu ích nếu trạng thái node nhìn nhận khác nhau. |
-| `ReadTimeout` | Thường có thể. | Đọc không gây tác dụng phụ; giới hạn số lần, dùng backoff và theo dõi latency. |
-| `WriteTimeout` với mutation không idempotent | **Không tự động retry.** | Xử lý trạng thái chưa xác định; tra cứu/đối soát theo định danh thao tác. |
-| `WriteTimeout` với mutation đã thiết kế idempotent | Có điều kiện. | Đảm bảo key, giá trị, timestamp/TTL và tác dụng phụ đủ ổn định; vẫn giới hạn retry. |
-| `Overloaded` | Có thể sau khi giảm áp lực. | Backoff có jitter và giới hạn đồng thời; không tạo vòng retry dồn dập. |
-| `ReadFailure`/`WriteFailure` hoặc lỗi CQL không hợp lệ | Không coi là timeout thường gặp. | Tìm nguyên nhân cụ thể; lỗi schema/cú pháp/quyền truy cập cần sửa, không retry mù. |
+| `Unavailable` on read | Yes, bounded. | Only while time remains in the deadline; trying another coordinator can help if node views differ. |
+| `ReadTimeout` | Usually yes. | Reads have no side effects; bound attempts, use backoff, and monitor latency. |
+| `WriteTimeout` with non-idempotent mutation | **Do not auto-retry.** | Handle indeterminate state; look up/reconcile by operation identifier. |
+| `WriteTimeout` with idempotent-designed mutation | Conditionally. | Ensure keys, values, timestamps/TTLs, and side effects are stable; still bound retries. |
+| `Overloaded` | Yes, after shedding pressure. | Backoff with jitter and concurrency limits; avoid cascading retry storms. |
+| `ReadFailure`/`WriteFailure` or invalid CQL error | Do not treat as an ordinary timeout. | Find the specific cause; schema/syntax/permission errors must be fixed, not blindly retried. |
 
-Java Driver đã có cơ chế retry của riêng nó. Một số loại yêu cầu chỉ được driver retry khi statement đánh dấu **idempotent**; driver còn có quy tắc đặc biệt theo loại lỗi và retry policy. Nếu ứng dụng thêm retry tại service hoặc HTTP client, phải tính **tổng số lượt thử qua mọi tầng**. Chẳng hạn 3 lần ở HTTP × 2 lần ở service × 2 lần ở driver có thể tạo tới 12 lượt trong trường hợp xấu.
+The Java Driver already has its own retry mechanism. Certain request types are retried by the driver only when the statement is marked **idempotent**; the driver also applies specific rules by error type and retry policy. If the application adds retries in the service or HTTP client, calculate **the total number of attempts across all layers**. For example, 3 HTTP attempts × 2 service attempts × 2 driver attempts can produce up to 12 attempts in the worst case.
 
-Ví dụ chỉ đánh dấu truy vấn **đọc** là idempotent ở tầng driver:
+Example marking only a **read** query as idempotent at the driver layer:
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -254,31 +254,31 @@ SimpleStatement readById = SimpleStatement.builder(
     .setIdempotent(true)
     .setTimeout(Duration.ofSeconds(2))
     .build();
-// Ví dụ này dành cho CqlSession trực tiếp; entity/repository vẫn do Spring Data quản lý.
+// This example is for direct CqlSession usage; entities/repositories remain managed by Spring Data.
 ~~~
 
-Hạn chờ ở driver (`setTimeout` hoặc cấu hình `basic.request.timeout`), hạn chờ tại coordinator (trong `cassandra.yaml`) và deadline HTTP là **các lớp khác nhau**. Điều chỉnh chúng phải dựa trên SLO/độ trễ thực tế. Tăng timeout đơn thuần thường chỉ khiến nhiều yêu cầu chiếm tài nguyên lâu hơn khi cluster đã quá tải.
+Driver timeouts (`setTimeout` or `basic.request.timeout` config), coordinator timeouts (in `cassandra.yaml`), and HTTP deadlines are **separate layers**. Tuning them must reflect actual SLOs and latency. Simply raising timeouts usually just keeps more requests holding resources longer when the cluster is already overloaded.
 
-Khi phát hiện lỗi, một chính sách API khả thi là:
+When errors are detected, a practical API policy is:
 
-1. Với **đọc** bị `Unavailable`/`Overloaded`: trả HTTP `503 Service Unavailable` nếu hết ngân sách retry; với timeout trả `503` hoặc `504` theo quy ước API, kèm `requestId` để tra cứu.
-2. Với **ghi** bị `WriteTimeout`: không công bố ghi thành công; trả kết quả “chưa xác định/đang đối soát” theo hợp đồng API và cung cấp `operationId` hoặc `idempotencyKey` để client kiểm tra/truy vấn lại.
-3. Với lỗi nghiệp vụ như không tìm thấy dữ liệu sau **một phép đọc thành công**, mới cân nhắc `404`. Không chuyển lỗi Cassandra thành “không tìm thấy”.
+1. For **reads** hitting `Unavailable`/`Overloaded`: return HTTP `503 Service Unavailable` once retry budget is exhausted; for timeouts, return `503` or `504` per API convention, along with `requestId` for tracing.
+2. For **writes** hitting `WriteTimeout`: do not report write success; return an "indeterminate/reconciling" response per the API contract and provide an `operationId` or `idempotencyKey` so the client can poll/check status.
+3. For business outcomes such as record not found after **a successful read**, return `404`. Never turn a Cassandra error into "not found".
 
-Không bắt mọi `DataAccessException` rồi trả mã `200`, không nuốt lỗi thành `Optional.empty()` và không trả cả CQL/bind values nhạy cảm trong HTTP error body.
+Never catch every `DataAccessException` and return `200`, never swallow errors into `Optional.empty()`, and never return raw CQL or sensitive bind values in HTTP error bodies.
 
-## 5. Chẩn đoán theo dấu hiệu thay vì tăng timeout
+## 5. Diagnosing from Signals Instead of Raising Timeouts
 
-Khi một trong bốn nhóm lỗi tăng đột biến, hãy thu thập đồng thời bối cảnh **request**, **cluster** và **data model**.
+When any of the four error categories spikes, gather **request**, **cluster**, and **data model** context simultaneously.
 
-| Nguồn quan sát | Dữ liệu nên xem | Gợi ý tìm nguyên nhân |
+| Observation Source | Data to Inspect | Clue to Root Cause |
 | --- | --- | --- |
-| Client/Spring | Tên thao tác, keyspace/table, CL, loại exception, thời gian chờ, số lần retry, trace/request ID. | Nhận biết một API bị ảnh hưởng hay tất cả; phát hiện retry khuếch đại lỗi. |
-| Driver | Coordinator đã thử, connection pool, queue/throttling, timeout, kết quả `AllNodesFailedException.getAllErrors()`. | Phân biệt lỗi từng node với lỗi toàn cụm; phân biệt server timeout và client timeout. |
-| Cassandra | `nodetool status`, `nodetool tpstats`, `nodetool tablestats`, `nodetool compactionstats`; latency, dropped messages, pending tasks, disk, CPU, GC. | Tìm replica xuống, queue quá dài, compaction, áp lực I/O hoặc tài nguyên. |
-| Thiết kế bảng/truy vấn | Kích thước partition, phân phối partition key, tombstone, paging size, truy vấn theo khóa, pattern ghi. | Phát hiện hot partition, partition lớn, quét dữ liệu quá rộng và read amplification. |
+| Client/Spring | Operation name, keyspace/table, CL, exception type, elapsed wait, retry count, trace/request ID. | Distinguishes one affected API from all APIs; spots retry amplification. |
+| Driver | Coordinators tried, connection pool, queue/throttling, timeouts, `AllNodesFailedException.getAllErrors()` output. | Separates single-node errors from cluster-wide errors; distinguishes server vs. client timeouts. |
+| Cassandra | `nodetool status`, `nodetool tpstats`, `nodetool tablestats`, `nodetool compactionstats`; latency, dropped messages, pending tasks, disk, CPU, GC. | Finds down replicas, backed-up queues, compactions, I/O or resource pressure. |
+| Table/query design | Partition size, partition key distribution, tombstones, paging size, key-based queries, write patterns. | Detects hot partitions, oversized partitions, overly wide scans, and read amplification. |
 
-Ví dụ dùng các lệnh **chỉ quan sát** trên node Cassandra mà người vận hành có quyền:
+Example **read-only observational** commands on a Cassandra node where the operator has permissions:
 
 ~~~bash
 nodetool status
@@ -287,41 +287,41 @@ nodetool tablestats
 nodetool compactionstats
 ~~~
 
-Không chỉ nhìn CPU trung bình: chỉ một nhóm partition/replica quá nóng cũng có thể gây timeout trong khi các node khác rảnh. Với truy vấn CQL, nên ưu tiên truy cập đúng partition key, phân trang hợp lý, tránh partition quá lớn và chủ động kiểm soát tombstone. Khi log ở ứng dụng, hạn chế ghi raw partition key, thông tin người dùng hoặc câu CQL có dữ liệu nhạy cảm; có thể dùng tên truy vấn và hash định danh đã kiểm soát.
+Do not look only at average CPU: just a small set of hot partitions/replicas can trigger timeouts while other nodes sit idle. For CQL queries, favor exact partition-key lookups, sensible pagination, avoiding oversized partitions, and proactively managing tombstones. In application logs, avoid writing raw partition keys, user info, or CQL containing sensitive data; use query names and controlled identifier hashes instead.
 
-Quy trình điều tra gợi ý:
+Suggested investigation workflow:
 
-1. **Xác định loại lỗi:** `Unavailable`, server timeout, driver timeout hay `Overloaded`; xem có bị bọc bởi `AllNodesFailedException` không.
-2. **Xác định phạm vi:** một table/partition key, một datacenter, một nhóm coordinator hay toàn bộ traffic.
-3. **So CL và RF:** với `Unavailable`, đối chiếu `alive/required`; với timeout đối chiếu `received/blockFor` và `dataPresent`/`writeType`.
-4. **Quan sát tải và truy vấn:** latency p95/p99, queue, tombstone, compaction, GC, kết nối và retry rate.
-5. **Khắc phục nguyên nhân:** khôi phục replica/mạng, giảm concurrency, thiết kế lại hot partition/truy vấn hoặc phân phối tải; sau đó kiểm tra lại tần suất lỗi.
+1. **Identify the error type:** `Unavailable`, server timeout, driver timeout, or `Overloaded`; check if wrapped by `AllNodesFailedException`.
+2. **Identify the scope:** one table/partition key, one datacenter, one group of coordinators, or all traffic.
+3. **Compare CL and RF:** for `Unavailable`, compare `alive/required`; for timeouts, compare `received/blockFor` and `dataPresent`/`writeType`.
+4. **Inspect load and queries:** p95/p99 latency, queues, tombstones, compactions, GC, connections, and retry rates.
+5. **Fix the root cause:** restore replicas/network, reduce concurrency, redesign hot partitions/queries, or rebalance load; then verify error rates drop.
 
-## 6. Tình huống thực hành
+## 6. Practice Scenario
 
-**Bối cảnh:** hệ thống quản lý đơn hàng sử dụng bảng `orders_by_id(order_id PRIMARY KEY, state, ...)`, RF = 3 trong một datacenter. API đọc/ghi ở `LOCAL_QUORUM`.
+**Context:** An order management system uses table `orders_by_id(order_id PRIMARY KEY, state, ...)`, with RF = 3 in a single datacenter. The API reads/writes at `LOCAL_QUORUM`.
 
-| Sự kiện mô phỏng trong môi trường thử nghiệm | Lỗi dự kiến | Quyết định đúng |
+| Simulated Event in Test Environment | Expected Error | Right Decision |
 | --- | --- | --- |
-| Hai replica chứa partition đồng thời không khả dụng. | `Unavailable` (`alive=1`, `required=2`). | Báo dịch vụ tạm thời không khả dụng; kiểm tra replica và kết nối, không tự hạ CL. |
-| Replica còn sống nhưng đọc partition nhiều tombstone quá chậm. | `ReadTimeout`. | Không trả 404; đo latency và truy vấn, cân nhắc retry đọc với ngân sách nhỏ. |
-| Một replica xác nhận ghi, replica thứ hai phản hồi muộn. | `WriteTimeout` (`received=1`, `blockFor=2`). | Trạng thái ghi chưa xác định; dùng `operationId` để đối soát, tránh tạo đơn trùng. |
-| Bùng nổ traffic vào cùng partition và coordinator từ chối. | `Overloaded`. | Giảm đồng thời, thêm backoff/jitter; sửa phân phối partition key nếu là nút thắt. |
+| Two replicas holding a partition become unavailable simultaneously. | `Unavailable` (`alive=1`, `required=2`). | Report service temporarily unavailable; inspect replicas and connectivity, do not lower CL unilaterally. |
+| Replicas are alive, but reading a tombstone-heavy partition is too slow. | `ReadTimeout`. | Do not return 404; measure latency and query, consider bounded read retries with a small budget. |
+| One replica acknowledges a write, the second responds late. | `WriteTimeout` (`received=1`, `blockFor=2`). | Write state is indeterminate; use `operationId` to reconcile and avoid duplicate orders. |
+| Traffic burst hits the same partition and coordinator rejects requests. | `Overloaded`. | Reduce concurrency, add backoff/jitter; fix partition key distribution if it is the bottleneck. |
 
-Trong bài kiểm thử tích hợp có fault injection, nên khẳng định bằng **kết quả quan sát**, không chỉ bằng tên exception: client có bị nhân đôi tác dụng ghi không, timeout có bị biến thành 404 không, retry có vượt deadline không, và sau khi node phục hồi hệ thống có trở về độ trễ bình thường không. Kiểm thử gây mất node hoặc tạo tải lớn chỉ thực hiện ở môi trường được phép và cách ly.
+In integration tests with fault injection, assert **observable outcomes**, not just exception names: does the client duplicate write effects, does a timeout turn into 404, do retries exceed deadlines, and after nodes recover does latency return to normal? Tests that take down nodes or generate heavy load must only be run in authorized, isolated environments.
 
-## 7. Ghi nhớ
+## 7. Takeaways
 
-- `Unavailable`: chưa đủ **replica được xem là sống** cho consistency level.
-- `ReadTimeout`: đọc **chưa đủ phản hồi hữu ích đúng hạn**, nên chưa có kết quả; tuyệt đối không suy ra “không tìm thấy”.
-- `WriteTimeout`: **không đủ acknowledgment đúng hạn**, nhưng mutation có thể đã áp dụng; coi kết quả là chưa xác định.
-- `Overloaded`: coordinator báo **quá tải**; tăng retry có thể làm sự cố nặng hơn.
-- Spring Data có thể bọc lỗi trong `DataAccessException`. Quan sát nguyên nhân driver, CL và dữ liệu theo coordinator; thiết kế retry dựa trên **idempotency, deadline, backoff và số lần thử hữu hạn**.
+- `Unavailable`: not enough **replicas considered alive** for the consistency level.
+- `ReadTimeout`: read **did not receive enough useful responses in time**, so there is no result; never infer "not found".
+- `WriteTimeout`: **not enough acknowledgments in time**, yet the mutation may have been applied; treat the outcome as indeterminate.
+- `Overloaded`: coordinator reports **overload**; aggressive retries can worsen the incident.
+- Spring Data can wrap errors in `DataAccessException`. Inspect the driver cause, CL, and per-coordinator details; design retries around **idempotency, deadlines, backoff, and bounded attempts**.
 
-### Tài liệu tham khảo
+### References
 
-- [Apache Cassandra — Native Protocol: error codes và trường chẩn đoán](https://cassandra.apache.org/doc/stable/cassandra/reference/native-protocol.html).
-- [Apache Cassandra — Finding misbehaving nodes và các loại timeout](https://cassandra.apache.org/doc/latest/cassandra/troubleshooting/finding_nodes.html).
+- [Apache Cassandra — Native Protocol: error codes and diagnostic fields](https://cassandra.apache.org/doc/stable/cassandra/reference/native-protocol.html).
+- [Apache Cassandra — Finding misbehaving nodes and timeout types](https://cassandra.apache.org/doc/latest/cassandra/troubleshooting/finding_nodes.html).
 - [Java Driver 4.x — Retry policies](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/retries/).
 - [Apache Cassandra Java Driver — Query idempotence](https://github.com/apache/cassandra-java-driver/blob/trunk/manual/core/idempotence/README.md).
 - [Spring Data Cassandra — Reference Documentation](https://docs.spring.io/spring-data/cassandra/reference/).

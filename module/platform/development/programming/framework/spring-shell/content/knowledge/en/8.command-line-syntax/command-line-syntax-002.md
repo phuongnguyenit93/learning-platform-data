@@ -1,58 +1,58 @@
-# Khoảng trắng, dấu nháy và giá trị chứa nhiều từ
+# Whitespace, Quotes, and Multi-Word Values
 
-Trong Spring Shell, khoảng trắng dùng để phân tách các token của dòng lệnh. Vì vậy, nếu một tên người dùng, thông điệp hoặc đường dẫn có chứa dấu cách, bạn cần chỉ rõ phần nào thuộc cùng một giá trị. Dấu nháy đơn (`'`) và dấu nháy kép (`"`) giúp giữ nhiều từ thành một token; dấu gạch chéo ngược (`\`) cho phép đưa dấu nháy cùng loại hoặc ký tự gạch chéo ngược vào giá trị.
+In Spring Shell, whitespace separates command-line tokens. Therefore, if a user's name, a message, or a path contains spaces, you need to indicate which parts belong to the same value. Single quotes (`'`) and double quotes (`"`) keep multiple words together as a single token; the backslash (`\`) lets you include a matching quote or a backslash character inside the value.
 
-Nắm rõ quy tắc này giúp tránh lỗi khi nhập tên đầy đủ, câu thông báo, đường dẫn file, biểu thức hoặc dữ liệu có dấu nháy. Bài học sử dụng parser mặc định của Spring Shell 4.x và minh họa cách các quy tắc áp dụng cho cả positional argument lẫn named option.
+Understanding these rules helps avoid errors when entering full names, message strings, file paths, expressions, or data containing quotes. This lesson uses the default Spring Shell 4.x parser and illustrates how the rules apply to both positional arguments and named options.
 
-## 1. Khoảng trắng phân tách token
+## 1. Whitespace separates tokens
 
-Spring Shell đọc dòng lệnh rồi tách input thành các từ dựa trên khoảng trắng. Ví dụ:
+Spring Shell reads a command line and splits the input into words based on whitespace. For example:
 
 ```text
 greet Nguyen An
 ```
 
-Parser nhìn thấy hai token `Nguyen` và `An` sau tên command. Nếu command chỉ nhận một argument là tên người dùng, dữ liệu đã bị tách thành hai phần.
+The parser sees two tokens `Nguyen` and `An` after the command name. If the command only accepts one argument for the user's name, the data has been split into two parts.
 
-Khi muốn coi `Nguyen An` là một giá trị duy nhất, hãy đặt toàn bộ giá trị trong một cặp dấu nháy:
+When you want `Nguyen An` treated as a single value, wrap the entire value in a pair of quotes:
 
 ```text
 greet "Nguyen An"
 ```
 
-Lúc này, parser giữ `Nguyen An` thành một token. Dấu nháy chỉ đánh dấu ranh giới của giá trị và được loại bỏ khi phân tích; phương thức command nhận chuỗi `Nguyen An`.
+Now, the parser keeps `Nguyen An` as one token. The quotes only mark the value boundaries and are stripped during parsing; the command method receives the string `Nguyen An`.
 
-Quy tắc tương tự áp dụng cho nhiều loại dữ liệu:
+The same rule applies to many types of data:
 
-| Giá trị cần truyền | Cách viết trong command |
+| Value to pass | How to write in a command |
 |---|---|
-| Tên đầy đủ | `greet "Nguyen Minh An"` |
-| Tên dự án | `project create "Learning Platform"` |
-| Thông điệp | `notify --message "Build completed successfully"` |
-| Đường dẫn có dấu cách | `file show "C:/Work Reports/May report.csv"` |
-| Câu tìm kiếm | `search --query "spring shell command parser"` |
+| Full name | `greet "Nguyen Minh An"` |
+| Project name | `project create "Learning Platform"` |
+| Message | `notify --message "Build completed successfully"` |
+| Path with spaces | `file show "C:/Work Reports/May report.csv"` |
+| Search query | `search --query "spring shell command parser"` |
 
-Không cần đặt dấu nháy quanh giá trị chỉ có một token và không chứa ký tự đặc biệt cần bảo vệ. Dùng dấu nháy khi cần giữ nguyên khoảng trắng hoặc ký tự có ý nghĩa cú pháp.
+You do not need to quote a value that is a single token and contains no special characters needing protection. Use quotes when you need to preserve whitespace or characters with syntactic meaning.
 
-## 2. Dấu nháy đơn và dấu nháy kép
+## 2. Single quotes and double quotes
 
-Spring Shell hỗ trợ cả hai kiểu dấu nháy:
+Spring Shell supports both quote styles:
 
-- Dấu nháy đơn: `'...'`
-- Dấu nháy kép: `"..."`
+- Single quotes: `'...'`
+- Double quotes: `"..."`
 
-Hai kiểu có tác dụng tương đương khi bao quanh toàn bộ giá trị. Dấu nháy mở và đóng không xuất hiện trong chuỗi mà command nhận được.
+Both styles behave equivalently when enclosing an entire value. The opening and closing quotes do not appear in the string received by the command.
 
-Ví dụ với argument:
+Example with an argument:
 
 ```text
 greet 'Nguyen Minh An'
 greet "Nguyen Minh An"
 ```
 
-Cả hai cách đều truyền một giá trị `Nguyen Minh An`.
+Both forms pass a single value `Nguyen Minh An`.
 
-Ví dụ với option:
+Example with an option:
 
 ```text
 notify --message='Hello World'
@@ -61,11 +61,11 @@ notify --message 'Hello World'
 notify --message "Hello World"
 ```
 
-Các cách trên đều thể hiện option `message` có giá trị `Hello World`. Spring Shell hỗ trợ dạng `--key=value` và `--key value`; dấu nháy giúp parser giữ phần có khoảng trắng thành một giá trị.
+All of the above specify the `message` option with the value `Hello World`. Spring Shell supports both `--key=value` and `--key value`; quotes help the parser keep the part containing spaces as a single value.
 
-### Khai báo command nhận giá trị nhiều từ
+### Declaring a command that accepts multi-word values
 
-Ví dụ command nhận tên người dùng dưới dạng positional argument và lời chào dưới dạng option:
+Example of a command that accepts a user's name as a positional argument and a greeting message as an option:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -76,158 +76,158 @@ import org.springframework.stereotype.Component;
 @Component
 class GreetingCommands {
 
-    @Command(name = "greet", description = "Chào một người dùng")
+    @Command(name = "greet", description = "Greet a user")
     public String greet(
-            @Argument(index = 0, description = "Tên đầy đủ") String name,
-            @Option(longName = "message", description = "Thông điệp bổ sung") String message) {
-        return "Xin chào " + name + ". " + message;
+            @Argument(index = 0, description = "Full name") String name,
+            @Option(longName = "message", description = "Additional message") String message) {
+        return "Hello " + name + ". " + message;
     }
 }
 ```
 
-Có thể gọi command như sau:
+The command can be invoked as follows:
 
 ```text
-greet "Nguyen Minh An" --message "Chào mừng bạn đến với Spring Shell"
-greet 'Nguyen Minh An' --message='Chào mừng bạn đến với Spring Shell'
+greet "Nguyen Minh An" --message "Welcome to Spring Shell"
+greet 'Nguyen Minh An' --message='Welcome to Spring Shell'
 ```
 
-`@Argument(index = 0)` nhận token vị trí đầu tiên sau command path. `@Option(longName = "message")` nhận giá trị có tên `message`. Dấu nháy giữ toàn bộ tên và thông điệp thành từng giá trị, nên method nhận đúng hai chuỗi như mong muốn.
+`@Argument(index = 0)` receives the first positional token after the command path. `@Option(longName = "message")` receives the value named `message`. Quotes keep the entire name and message as single values, so the method receives the exact two strings as intended.
 
-## 3. Chọn loại dấu nháy để chứa dấu nháy bên trong
+## 3. Choosing quote style to include inner quotes
 
-Một kiểu dấu nháy có thể xuất hiện bình thường bên trong giá trị được bao bởi kiểu dấu nháy còn lại.
+One quote style can appear normally inside a value enclosed by the other quote style.
 
-Nếu thông điệp chứa dấu nháy đơn, hãy bao ngoài bằng dấu nháy kép:
+If a message contains a single quote, enclose it in double quotes:
 
 ```text
 notify --message="I'm ready!"
 ```
 
-Giá trị command nhận được:
+Value received by the command:
 
 ```text
 I'm ready!
 ```
 
-Nếu thông điệp chứa dấu nháy kép, hãy bao ngoài bằng dấu nháy đơn:
+If a message contains double quotes, enclose it in single quotes:
 
 ```text
 notify --message='He said "Start the deployment!"'
 ```
 
-Giá trị command nhận được:
+Value received by the command:
 
 ```text
 He said "Start the deployment!"
 ```
 
-Đây thường là cách dễ đọc nhất vì không cần escape dấu nháy bên trong. Hãy chọn kiểu dấu nháy bao ngoài sao cho ký tự xuất hiện nhiều trong nội dung được giữ nguyên.
+This is usually the most readable approach because inner quotes do not need escaping. Choose the outer quote style so that the character occurring more frequently in the content can stay as-is.
 
-## 4. Escape dấu nháy cùng loại bằng dấu `\`
+## 4. Escaping quotes of the same type with `\`
 
-Nếu giá trị cần chứa chính kiểu dấu nháy đang dùng để bao ngoài, hãy thêm dấu gạch chéo ngược (`\`) trước dấu nháy đó.
+If a value needs to contain the same type of quote used to enclose it, place a backslash (`\`) before that quote.
 
-Ví dụ bao ngoài bằng dấu nháy kép và cần chứa dấu nháy kép bên trong:
+Example enclosing with double quotes and needing inner double quotes:
 
 ```text
 notify --message="He said \"Deploy now!\""
 ```
 
-Giá trị command nhận được:
+Value received by the command:
 
 ```text
 He said "Deploy now!"
 ```
 
-Ví dụ bao ngoài bằng dấu nháy đơn và cần chứa dấu nháy đơn bên trong:
+Example enclosing with single quotes and needing an inner single quote:
 
 ```text
 notify --message='It\'s ready for review'
 ```
 
-Giá trị command nhận được:
+Value received by the command:
 
 ```text
 It's ready for review
 ```
 
-Chỉ escape dấu nháy trùng với kiểu dấu nháy đang bao ngoài. Nếu giá trị được bao bằng dấu nháy kép, dấu nháy đơn bên trong có thể để nguyên; nếu được bao bằng dấu nháy đơn, dấu nháy kép bên trong có thể để nguyên.
+Only escape quotes that match the enclosing quote style. If the value is enclosed in double quotes, inner single quotes can be left unescaped; if enclosed in single quotes, inner double quotes can be left unescaped.
 
-## 5. Giữ dấu gạch chéo ngược trong giá trị
+## 5. Preserving backslashes inside a value
 
-Trong một giá trị được bao bằng dấu nháy, dấu gạch chéo ngược có vai trò escape. Nếu muốn truyền chính ký tự `\` vào command, hãy viết hai dấu gạch chéo ngược liên tiếp (`\\`).
+Inside a quoted value, the backslash acts as an escape character. If you want to pass a literal `\` character to the command, write two consecutive backslashes (`\\`).
 
-Ví dụ đường dẫn Windows:
+Example with a Windows path:
 
 ```text
 file show --path="C:\\Work\\Reports\\May.csv"
 ```
 
-Command nhận giá trị:
+The command receives the value:
 
 ```text
 C:\Work\Reports\May.csv
 ```
 
-Điều này đặc biệt quan trọng với đường dẫn Windows, biểu thức chính quy hoặc dữ liệu có nhiều dấu gạch chéo ngược. Nếu cần truyền một dấu `\` theo nghĩa đen bên trong giá trị được quote, hãy escape nó thành `\\`.
+This is especially important for Windows paths, regular expressions, or data with many backslashes. If you need to pass a literal `\` inside a quoted value, escape it as `\\`.
 
-## 6. Dấu nháy phải bao quanh toàn bộ giá trị
+## 6. Quotes must enclose the entire value
 
-Spring Shell chỉ loại bỏ dấu nháy khi toàn bộ giá trị được bao bởi cặp dấu nháy tương ứng. Dấu nháy xuất hiện ở giữa một giá trị không được tự động xem là dấu phân cách để ghép các phần lại với nhau.
+Spring Shell only strips quotes when the entire value is enclosed by a matching pair of quotes. Quotes appearing in the middle of a value are not automatically treated as delimiters to join parts together.
 
-Ví dụ:
+For example:
 
 ```text
 echo value1"inside"value2
 ```
 
-Phần có dấu nháy ở giữa được giữ nguyên như nội dung:
+The quoted portion in the middle is kept verbatim as part of the content:
 
 ```text
 value1"inside"value2
 ```
 
-Parser không biến chuỗi đó thành `value1insidevalue2`. Nếu mục tiêu là một giá trị duy nhất có khoảng trắng, hãy đặt dấu nháy ở đầu và cuối toàn bộ giá trị:
+The parser does not turn that string into `value1insidevalue2`. If the goal is a single value containing spaces, put quotes at the start and end of the entire value:
 
 ```text
 echo "value1 inside value2"
 ```
 
-Quy tắc này giúp parser phân biệt ranh giới của giá trị một cách rõ ràng. Đừng đặt dấu nháy tùy ý giữa token và kỳ vọng chúng sẽ được nối lại.
+This rule helps the parser clearly identify value boundaries. Do not place quotes arbitrarily inside a token and expect them to be concatenated.
 
-## 7. Dấu nháy không cân bằng sẽ gây lỗi
+## 7. Unbalanced quotes cause errors
 
-Mỗi dấu nháy mở cần có dấu nháy đóng cùng loại. Ví dụ sau không hợp lệ:
+Every opening quote needs a closing quote of the same type. The following example is invalid:
 
 ```text
 notify --message="Deployment completed
 ```
 
-Giá trị chưa có dấu nháy kép đóng nên parser từ chối input. Khi gặp lỗi này:
+The value lacks a closing double quote, so the parser rejects the input. When encountering this error:
 
-1. Kiểm tra dấu nháy mở và đóng có cùng loại không.
-2. Kiểm tra dấu nháy bên trong đã được escape nếu trùng kiểu với dấu bao ngoài chưa.
-3. Kiểm tra dấu `\` cuối giá trị có vô tình escape dấu nháy đóng không.
-4. Thử nhập lại một dòng hoàn chỉnh trước khi chạy command.
+1. Check whether the opening and closing quotes are the same type.
+2. Check whether inner quotes of the same type as the outer quote have been escaped.
+3. Check whether a trailing `\` at the end of the value accidentally escaped the closing quote.
+4. Try re-entering a complete line before running the command.
 
-Trong interactive shell, lỗi parse được báo cho người dùng để sửa dòng lệnh. Trong script, một dòng có dấu nháy không cân bằng cũng cần được sửa trong file trước khi chạy lại.
+In the interactive shell, parse errors are reported to the user so the command line can be fixed. In scripts, a line with unbalanced quotes must also be fixed in the file before re-running.
 
-## 8. Dấu escape chỉ được xử lý bên trong giá trị có quote
+## 8. Escapes are only processed inside quoted values
 
-Spring Shell xử lý escape sequence trong ngữ cảnh giá trị được bao bằng dấu nháy. Đừng mặc định rằng một dấu `\` bên ngoài cặp dấu nháy sẽ được diễn giải giống như bên trong.
+Spring Shell processes escape sequences within the context of quoted values. Do not assume that a `\` outside a pair of quotes will be interpreted the same way as inside.
 
-Ví dụ nên dùng:
+Recommended example:
 
 ```text
 echo "Line with a \"quoted phrase\""
 ```
 
-Khi cần một chuỗi có nhiều dấu nháy hoặc dấu gạch chéo ngược, bao toàn bộ giá trị trước rồi mới escape ký tự bên trong. Cách này dễ đọc và giảm nhầm lẫn khi parser xử lý các token.
+When you need a string containing multiple quotes or backslashes, wrap the entire value first and then escape the characters inside. This approach is easier to read and reduces confusion when the parser processes tokens.
 
-## 9. Giá trị nhiều từ với `@Arguments`
+## 9. Multi-word values with `@Arguments`
 
-Nếu command cần nhận nhiều token còn lại thay vì một argument cố định, Spring Shell cung cấp `@Arguments` cho tham số kiểu mảng hoặc collection. Mỗi cụm được quote vẫn là một token khi đưa vào collection.
+If a command needs to collect multiple remaining tokens rather than one fixed argument, Spring Shell provides `@Arguments` for array or collection parameters. Each quoted phrase still counts as one token when placed into the collection.
 
 ```java
 import java.util.Arrays;
@@ -238,108 +238,108 @@ import org.springframework.stereotype.Component;
 @Component
 class LabelCommands {
 
-    @Command(name = "labels", description = "Hiển thị các nhãn")
+    @Command(name = "labels", description = "Display labels")
     public String labels(@Arguments String[] labels) {
         return Arrays.toString(labels);
     }
 }
 ```
 
-Gọi command:
+Invoke the command:
 
 ```text
 labels urgent "needs review" "customer request"
 ```
 
-Mảng nhận được có ba phần tử:
+The received array has three elements:
 
 ```text
 ["urgent", "needs review", "customer request"]
 ```
 
-`@Arguments` mặc định thu thập các argument còn lại. Thuộc tính `arity` có thể giới hạn số token được thu thập vào tham số đó. Nếu cần truyền một cụm nhiều từ như một phần tử, hãy quote cụm đó; parser sẽ giữ nó thành một token trước khi binding vào mảng hoặc collection.
+By default, `@Arguments` collects remaining arguments. The `arity` attribute can limit how many tokens are collected into that parameter. If you need to pass a multi-word phrase as a single element, quote that phrase; the parser will keep it as one token before binding it to the array or collection.
 
-## 10. Phân biệt parser Spring Shell với shell của hệ điều hành
+## 10. Distinguishing the Spring Shell parser from the OS shell
 
-Khi nhập lệnh tại prompt của Spring Shell, chính parser của Spring Shell xử lý dấu nháy và escape. Nhưng khi khởi động ứng dụng từ Bash, PowerShell hoặc Command Prompt, shell của hệ điều hành có thể xử lý dấu nháy trước khi JVM nhận đối số.
+When typing commands at the Spring Shell prompt, Spring Shell's own parser processes quotes and escapes. However, when starting the application from Bash, PowerShell, or Command Prompt, the operating system shell may process quotes before the JVM receives the arguments.
 
-Vì vậy có thể có hai lớp phân tích:
+Therefore, there can be two parsing layers:
 
 ```text
-Lệnh người dùng nhập
+Command entered by user
         |
         v
-Shell của hệ điều hành (nếu khởi chạy từ terminal ngoài)
+Operating system shell (if launched from an external terminal)
         |
         v
-Đối số JVM nhận được
+Arguments received by the JVM
         |
         v
 Spring Shell parser
         |
         v
-Giá trị được binding vào tham số command
+Values bound to command parameters
 ```
 
-Một ví dụ escape đúng trong prompt Spring Shell chưa chắc có thể sao chép nguyên văn vào lệnh `java -jar ...` của PowerShell hoặc Bash. Khi chạy từ script ngoài, hãy kiểm tra quy tắc quote của shell hệ điều hành đang dùng và xác nhận giá trị thực tế mà command nhận được.
+An escape example that works at the Spring Shell prompt cannot always be copied verbatim into a `java -jar ...` command in PowerShell or Bash. When running from external scripts, check the quoting rules of the operating system shell in use and verify the actual values received by the command.
 
-Để debug, có thể viết command tạm thời hiển thị giá trị và độ dài chuỗi, hoặc ghi từng phần tử của `@Arguments`. Không chỉ nhìn cách dòng lệnh được gõ; hãy kiểm tra dữ liệu sau khi parser và parameter binding xử lý.
+To debug, you can write a temporary command that prints each value and string length, or logs every element of `@Arguments`. Do not look only at how the command line was typed; inspect the data after the parser and parameter binding have processed it.
 
-## 11. Quy trình xử lý lỗi khi truyền giá trị nhiều từ
+## 11. Troubleshooting workflow when passing multi-word values
 
-Khi command nhận sai nội dung, hãy kiểm tra theo thứ tự:
+When a command receives incorrect content, check in order:
 
-1. **Xác định tham số:** dữ liệu đang bind vào `@Argument`, `@Option` hay `@Arguments`?
-2. **Đếm token:** khoảng trắng có làm một giá trị bị tách thành nhiều token không?
-3. **Kiểm tra quote:** dấu nháy có bao toàn bộ giá trị không?
-4. **Kiểm tra escape:** dấu nháy cùng loại và dấu `\` đã được escape đúng chưa?
-5. **Kiểm tra lớp terminal:** lệnh được nhập trong Spring Shell hay được truyền qua Bash/PowerShell?
-6. **Kiểm tra giá trị nhận được:** log hoặc hiển thị dữ liệu sau khi binding để xác nhận parser đã tạo đúng chuỗi.
+1. **Identify the parameter:** is the data binding to `@Argument`, `@Option`, or `@Arguments`?
+2. **Count tokens:** did whitespace cause one value to be split into multiple tokens?
+3. **Check quotes:** do the quotes enclose the entire value?
+4. **Check escapes:** are matching quotes and `\` characters properly escaped?
+5. **Check the terminal layer:** was the command entered inside Spring Shell or passed through Bash/PowerShell?
+6. **Check received values:** log or print the data after binding to confirm the parser produced the expected string.
 
-Bảng lỗi thường gặp:
+Common errors table:
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Tên người dùng bị tách thành nhiều phần | Không quote giá trị có khoảng trắng | Dùng `"Nguyen Minh An"` hoặc `'Nguyen Minh An'` |
-| Option chỉ nhận từ đầu tiên | Giá trị option chứa khoảng trắng nhưng không được quote | Dùng `--message "Hello World"` |
-| Dấu nháy xuất hiện trong chuỗi kết quả | Dấu nháy không bao toàn bộ giá trị hoặc nằm giữa chuỗi | Đặt cặp dấu nháy quanh toàn bộ giá trị |
-| Parser báo quote chưa đóng | Thiếu dấu nháy kết thúc hoặc escape nhầm dấu kết thúc | Cân bằng dấu nháy và kiểm tra `\` |
-| Dấu nháy kép trong câu bị mất hoặc lỗi | Dùng cùng loại quote nhưng không escape | Dùng quote ngược loại hoặc `\"` |
-| Đường dẫn Windows bị mất dấu `\` | Dấu gạch chéo ngược chưa được escape trong quoted value | Dùng `\\` cho mỗi dấu `\` cần giữ |
-| Kết quả khác giữa prompt và PowerShell | Hai parser xử lý quote ở hai lớp khác nhau | Kiểm tra quy tắc quote của terminal hệ điều hành |
+| User name is split into multiple parts | Value with spaces was not quoted | Use `"Nguyen Minh An"` or `'Nguyen Minh An'` |
+| Option only receives the first word | Option value contains spaces but is unquoted | Use `--message "Hello World"` |
+| Quotes appear in the resulting string | Quotes do not enclose the entire value or appear mid-string | Place a pair of quotes around the entire value |
+| Parser reports an unclosed quote | Missing closing quote or closing quote accidentally escaped | Balance quotes and check `\` |
+| Double quotes inside text are lost or cause errors | Used the same quote style without escaping | Use the opposite quote style or `\"` |
+| Windows path loses `\` characters | Backslashes were not escaped in a quoted value | Use `\\` for each `\` to preserve |
+| Different results between prompt and PowerShell | Two parsers handle quotes at two different layers | Check the OS terminal's quoting rules |
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-Xây dựng command `message send` để nhận tên người nhận và nội dung tin nhắn. Command cần hỗ trợ tên có nhiều từ, nội dung có dấu nháy đơn hoặc dấu nháy kép, và đường dẫn file đính kèm.
+Build a `message send` command that accepts a recipient name and message content. The command should support multi-word names, content containing single or double quotes, and an attachment file path.
 
-Hãy thực hiện:
+Perform the following steps:
 
-1. Khai báo `recipient` bằng `@Argument(index = 0)`.
-2. Khai báo `text` bằng `@Option(longName = "text")`.
-3. Khai báo `attachment` bằng `@Option(longName = "attachment")`.
-4. Gọi command với tên `"Nguyen Minh An"` và nội dung `"I'll send the report today"`.
-5. Gọi lại command với nội dung chứa câu trích dẫn `He said "approved"`.
-6. Truyền đường dẫn Windows có dấu `\` và xác nhận chuỗi nhận được giữ đúng đường dẫn.
-7. Tạo command thứ hai dùng `@Arguments String[]` để thu thập nhiều nhãn; thử một nhãn đơn và hai nhãn có khoảng trắng.
-8. Thử một dòng lệnh thiếu dấu nháy đóng, ghi nhận lỗi parser và sửa lại.
-9. Chạy cùng command trong prompt Spring Shell và từ PowerShell/Bash; so sánh dữ liệu nhận được.
+1. Declare `recipient` using `@Argument(index = 0)`.
+2. Declare `text` using `@Option(longName = "text")`.
+3. Declare `attachment` using `@Option(longName = "attachment")`.
+4. Invoke the command with name `"Nguyen Minh An"` and content `"I'll send the report today"`.
+5. Invoke the command again with content containing the quote `He said "approved"`.
+6. Pass a Windows path containing `\` and verify the received string preserves the path accurately.
+7. Create a second command using `@Arguments String[]` to collect multiple labels; test one single-word label and two labels containing spaces.
+8. Test a command line missing a closing quote, note the parser error, and fix it.
+9. Run the same command in the Spring Shell prompt and from PowerShell/Bash; compare the received data.
 
-**Kết quả cần nộp:** source code command, các dòng lệnh đã thử, giá trị thực tế nhận được sau binding và bảng mô tả kết quả của từng trường hợp quote/escape.
+**Expected deliverables:** command source code, the tested command lines, actual values received after binding, and a table describing the results of each quoting/escaping case.
 
-## 13. Checklist trước khi dùng giá trị nhiều từ
+## 13. Checklist before using multi-word values
 
-- [ ] Đã xác định khoảng trắng là dấu phân tách token.
-- [ ] Giá trị nhiều từ được bao bằng dấu nháy đơn hoặc dấu nháy kép.
-- [ ] Dấu nháy bao quanh toàn bộ giá trị.
-- [ ] Đã chọn kiểu quote phù hợp để giữ dấu nháy bên trong.
-- [ ] Dấu nháy cùng loại với quote bao ngoài đã được escape bằng `\`.
-- [ ] Dấu gạch chéo ngược cần giữ trong quoted value đã được viết thành `\\`.
-- [ ] Không còn quote mở chưa được đóng.
-- [ ] Đã kiểm tra từng token khi dùng `@Arguments`.
-- [ ] Đã tính đến khác biệt giữa parser Spring Shell và shell của hệ điều hành.
-- [ ] Đã kiểm tra giá trị thực tế sau khi command nhận tham số.
+- [ ] Identified whitespace as the token separator.
+- [ ] Enclosed multi-word values in single or double quotes.
+- [ ] Enclosed the entire value with quotes.
+- [ ] Chose the appropriate quote style to preserve inner quotes.
+- [ ] Escaped quotes of the same type as the outer quotes with `\`.
+- [ ] Wrote backslashes to be preserved inside quoted values as `\\`.
+- [ ] Left no unclosed opening quotes.
+- [ ] Checked each token when using `@Arguments`.
+- [ ] Accounted for differences between the Spring Shell parser and the OS shell.
+- [ ] Verified actual values after the command receives its parameters.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell API — `@Argument`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html)

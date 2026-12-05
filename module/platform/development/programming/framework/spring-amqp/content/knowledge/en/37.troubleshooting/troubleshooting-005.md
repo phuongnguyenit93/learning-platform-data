@@ -1,23 +1,23 @@
-# Thông điệp nằm ở ready vì listener chưa chạy hoặc bị hủy
+# Messages Stuck in Ready Because the Listener Is Stopped or Cancelled
 
-Một triệu chứng rất thường gặp khi vận hành **Spring AMQP** là publisher đã gửi thành công, RabbitMQ Management hiện queue có **`messages_ready` tăng liên tục**, nhưng nghiệp vụ phía consumer không xử lý sự kiện nào. Đội phát triển dễ kết luận “RabbitMQ bị nghẽn” hoặc “message không route được”, trong khi nguyên nhân có thể đơn giản là **`@RabbitListener` chưa được khởi động**, đã bị dừng bởi ứng dụng, hoặc **consumer bị broker hủy** (*consumer cancellation*) sau khi queue bị xóa hay channel bị đóng.
+A very common symptom when operating **Spring AMQP** is that the producer sends successfully and RabbitMQ Management shows **`messages_ready` climbing steadily** on a queue, yet the consumer side processes zero events. Development teams often jump to "RabbitMQ is congested" or "messages aren't routing," when the real cause is simply that **`@RabbitListener` never started**, was stopped by the application, or had its **consumer cancelled by the broker** (*consumer cancellation*) after a queue deletion or channel closure.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **SPRING_AMQP**. Ta sẽ kết hợp kiến thức `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, ACK/NACK, retry, dead-letter và quan sát hệ thống để phân biệt chính xác:
+This article belongs to the **Troubleshooting** chapter of the **SPRING_AMQP** module. We combine knowledge of `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK, retries, dead-lettering, and system observability to distinguish accurately between:
 
-- Message đã nằm trong queue và đang **ready**.
-- Message đã được giao cho consumer nhưng còn **unacknowledged**.
-- Listener/container của Spring **đang chạy hay đã dừng**.
-- Broker có consumer đăng ký trên **đúng queue và virtual host** hay không.
-- Broker **hủy consumer**, đóng channel, mất connection hoặc queue mất khả dụng.
-- Khi listener được khởi động lại, backlog được tiêu thụ ra sao và khi nào có thể phát sinh duplicate.
+- Messages sitting in the queue and currently **ready**.
+- Messages already delivered to a consumer but still **unacknowledged**.
+- Whether the Spring listener/container **is running or stopped**.
+- Whether the broker has consumers registered on the **right queue and virtual host**.
+- Whether the broker **cancelled the consumer**, closed the channel, lost the connection, or lost queue availability.
+- Once the listener starts again, how the backlog drains and when duplicates may occur.
 
-**Đích cần đạt:** Có một quy trình đọc metrics → kiểm tra topology/connection → xem lifecycle listener → xác định root cause → phục hồi có kiểm soát → xác minh backlog giảm; không dùng thao tác xóa/purge queue để che đi sự cố.
+**Goal:** Establish a disciplined workflow—read metrics -> inspect topology/connection -> check listener lifecycle -> pinpoint root cause -> recover safely -> verify backlog drainage—without purging or deleting queues to mask an incident.
 
-> Ví dụ hướng tới Java 17+, Spring Boot 3.x, Spring AMQP 3.x và RabbitMQ AMQP 0-9-1. Tên metric, log, một số thuộc tính container và hành vi phục hồi phụ thuộc phiên bản RabbitMQ/Spring AMQP; hãy đối chiếu phiên bản chạy thực tế khi vận hành.
+> Examples target Java 17+, Spring Boot 3.x, Spring AMQP 3.x, and RabbitMQ AMQP 0-9-1. Exact metric names, logs, some container properties, and recovery behaviors depend on RabbitMQ/Spring AMQP versions; verify against the actual versions you run.
 
-## 1. Hiểu đúng ready, unacked và consumer count
+## 1. Understanding Ready, Unacked, and Consumer Count Correctly
 
-### 1.1. Một message di chuyển qua những trạng thái nào?
+### 1.1. What States Does a Message Move Through?
 
 ```text
 RabbitTemplate / publisher
@@ -28,146 +28,146 @@ RabbitTemplate / publisher
           v
      RabbitMQ queue
    +-------------------+
-   | messages_ready    |  <-- message chưa được giao
+   | messages_ready    |  <-- message not yet delivered
    +-------------------+
           |
-          | consumer đủ điều kiện nhận và có credit/prefetch
+          | eligible consumer with credit/prefetch
           v
    +-------------------+
-   | unacknowledged    |  <-- đã delivery, broker còn chờ ACK
+   | unacknowledged    |  <-- delivered, broker awaiting ACK
    +-------------------+
           |
-          +--- ACK -------------> hoàn tất delivery
+          +--- ACK -------------> delivery settled
           |
-          +--- NACK/requeue ----> có thể quay về ready
+          +--- NACK/requeue ----> may return to ready
           |
-          +--- reject/no requeue -> DLX hoặc drop theo cấu hình
+          +--- reject/no requeue -> DLX or drop per config
           |
-          +--- channel mất ------> có thể redeliver sau phục hồi
+          +--- channel lost ------> may redeliver after recovery
 ```
 
-Các đại lượng RabbitMQ Management/CLI thường hiển thị:
+Metrics commonly displayed by RabbitMQ Management/CLI:
 
-| Chỉ số | Diễn giải | Không được suy diễn |
+| Metric | Interpretation | Do NOT infer |
 |---|---|---|
-| `messages_ready` | Số message đang nằm trong queue, **sẵn sàng để broker giao** theo điều kiện queue/consumer | Không phải số message đã xử lý và không đo chính xác số giây chờ |
-| `messages_unacknowledged` (unacked) | Delivery đã giao nhưng chưa có ACK | Không có nghĩa tất cả đang chạy trong method Java; một phần có thể ở buffer do prefetch |
-| `messages` | Tổng `ready + unacked` | Không phân biệt backlog ở broker với in-flight ở consumer |
-| `consumers` | Số consumer hiện được broker đăng ký trên **queue này** | Không bảo đảm mỗi consumer đều đang xử lý nhanh hoặc là Spring app mà bạn kỳ vọng |
-| Publish rate | Tốc độ message vào exchange/queue | Không phải tốc độ business commit ở consumer |
-| Deliver/get rate | Tốc độ broker giao message tới consumers | Không phải số nghiệp vụ xử lý thành công |
-| Ack rate | Tốc độ consumer xác nhận delivery | Không chứng minh nội dung nghiệp vụ đúng nếu listener nuốt exception |
+| `messages_ready` | Messages currently in the queue, **ready for the broker to deliver** given queue/consumer eligibility | Not the count of processed messages, and does not measure exact wait seconds |
+| `messages_unacknowledged` (unacked) | Deliveries sent out without an ACK yet | Does not mean all are executing inside Java methods; some may sit buffered by prefetch |
+| `messages` | Total `ready + unacked` | Does not distinguish broker backlog from consumer in-flight deliveries |
+| `consumers` | Number of consumers currently registered with the broker on **this queue** | Does not guarantee every consumer is fast or is the Spring app you expect |
+| Publish rate | Rate of messages entering the exchange/queue | Not the consumer business commit rate |
+| Deliver/get rate | Rate of broker deliveries to consumers | Not the rate of successful business processing |
+| Ack rate | Rate of consumer delivery acknowledgements | Does not prove business logic succeeded if a listener swallows exceptions |
 
-**Bằng chứng ban đầu mạnh nhất cho chủ đề bài này:** Trên **đúng queue/vhost**, `messages_ready > 0`, `consumers = 0` và publish rate vẫn tăng. Khi đó chưa có consumer đăng ký đang kéo message từ queue. Lúc này hãy kiểm tra listener không khởi tạo, dừng hoặc bị hủy, thay vì tăng `prefetch` hoặc tối ưu SQL ngay lập tức.
+**The strongest initial evidence for this article's topic:** On the **right queue/vhost**, `messages_ready > 0`, `consumers = 0`, and publish rate keeps rising. That means no registered consumer is pulling messages from the queue. Check for an uninitialized, stopped, or cancelled listener before raising `prefetch` or tuning SQL.
 
-**Nhưng:** Nếu `consumers > 0` và `ready > 0`, không kết luận ngay rằng listener “bị hủy”. Có thể consumer đang bận, đã đạt giới hạn prefetch, bị block do DB hoặc có **Single Active Consumer** mà chỉ một consumer thực sự nhận delivery.
+**However:** If `consumers > 0` and `ready > 0`, do not immediately assume the listener was "cancelled." Consumers may be busy, prefetch-saturated, DB-blocked, or constrained by **Single Active Consumer** where only one consumer actually receives deliveries.
 
-### 1.2. Ví dụ dữ liệu và diễn giải
+### 1.2. Sample Numbers and Interpretations
 
-| Ready | Unacked | Consumers | Nhận định ưu tiên |
+| Ready | Unacked | Consumers | Primary assessment |
 |---:|---:|---:|---|
-| 8.000 | 0 | 0 | Không có consumer đăng ký; kiểm tra lifecycle, queue/vhost, lỗi đăng ký |
-| 8.000 | 10 | 1 | Consumer tồn tại nhưng capacity/ACK chậm hoặc prefetch đã đầy |
-| 0 | 100 | 4 | Message đã được giao, đang chờ ACK; điều tra handler/DB/prefetch |
-| 0 | 0 | 2 | Không có backlog quan sát được; nếu nghiệp vụ thiếu, điều tra publisher/routing/outbox |
-| 3.000 | 0 | 2 | Có consumer nhưng delivery không tiến triển; kiểm tra consumer active, queue availability, channel flow |
-| 200 | 0 | 0 | Có thể là DLQ/quarantine cố ý không có consumer, không nhất thiết là lỗi production |
+| 8,000 | 0 | 0 | No registered consumers; check lifecycle, queue/vhost, registration errors |
+| 8,000 | 10 | 1 | Consumer exists but capacity/ACK is slow or prefetch is full |
+| 0 | 100 | 4 | Messages delivered, awaiting ACK; investigate handler/DB/prefetch |
+| 0 | 0 | 2 | No visible backlog; if business state is missing, investigate publisher/routing/outbox |
+| 3,000 | 0 | 2 | Consumers exist yet delivery stalls; check active consumer, queue availability, channel flow |
+| 200 | 0 | 0 | Could be a DLQ/quarantine intentionally without consumers, not necessarily a production outage |
 
-Con số chỉ là minh họa. Đối chiếu **trend trong vài phút**, không chỉ một snapshot. Với queue đang có retry/requeue, ready có thể tăng giảm rất nhanh mà nghiệp vụ vẫn thất bại.
+Numbers are illustrative. Compare **trends over several minutes**, not a single snapshot. On queues experiencing retry/requeue loops, ready can fluctuate rapidly while business processing still fails.
 
-## 2. Sơ đồ chẩn đoán nhanh từ RabbitMQ
+## 2. Quick Diagnostic Flowchart from RabbitMQ
 
-Khi thấy backlog tăng:
+When backlog rises:
 
 ```text
-RabbitMQ: messages_ready tăng?
+RabbitMQ: messages_ready rising?
          |
          v
-Đúng vhost + đúng queue + queue còn tồn tại?
+Right vhost + right queue + queue exists?
          |
-       NO --> Sai cấu hình endpoint, tên queue,
-         |    topology, quyền hoặc bạn đang xem nhầm queue
+       NO --> Wrong endpoint config, queue name,
+         |    topology, permissions, or viewing wrong queue
          |
         YES
          |
          v
-Broker thấy consumers > 0?
+Does broker show consumers > 0?
          |
       +--+--------------------------+
       |                             |
      NO                            YES
       |                             |
       v                             v
-Spring registry có listener?   unacked có cao không?
+Listener in Spring registry?   Is unacked high?
 container isRunning()?              |
       |                         +---+---+
       v                         |       |
 autoStartup, @EnableRabbit,     YES     NO
 component scan, stop(),         |       |
 broker basic.cancel             v       v
-connection/vhost,               Handler/DB/  Kiểm tra active
+connection/vhost,               Handler/DB/  Check active
 permission, queue missing       prefetch/ACK  consumer, SAC,
       |                         recovery     network/queue
       v                             |
-Khôi phục registration              v
-      |                        Sức tiêu thụ thực
+Restore registration                v
+      |                        Real consumption capacity
       v
 RabbitMQ consumers > 0?
       |
       v
-Deliver/ACK rate > 0 và ready giảm?
+Deliver/ACK rate > 0 and ready dropping?
       |
       v
-Xác minh DB/business effect + duplicate/DLQ
+Verify DB/business effect + duplicates/DLQ
 ```
 
-**Lưu ý:** `consumers=0` là **quan sát từ broker**. `container.isRunning()=true` là **trạng thái local của Spring**. Hai điều này có thể tạm thời khác nhau: container đang cố reconnect, queue không tồn tại, consumer bị cancel hoặc việc đăng ký chưa hoàn thành. Cần kết hợp cả hai phía mới kết luận.
+**Note:** `consumers=0` is a **broker-side observation**. `container.isRunning()=true` is **Spring's local state**. These two can temporarily disagree: the container may be trying to reconnect, the queue may be missing, the consumer may have been cancelled, or registration has not completed yet. Combine both sides before concluding.
 
-## 3. Bước 1: xác nhận đúng queue và virtual host
+## 3. Step 1: Confirm the Right Queue and Virtual Host
 
-Một lỗi hay bị bỏ qua là publisher gửi tới broker/vhost A, còn listener kết nối broker/vhost B, trong khi queue **cùng tên** đều tồn tại ở hai nơi.
+An easily overlooked bug is the producer sending to broker/vhost A while the listener connects to broker/vhost B, with queues of the **same name** existing in both places.
 
-### 3.1. Xem RabbitMQ Management
+### 3.1. Inspect RabbitMQ Management
 
-Trên trang queue cụ thể, ghi lại:
+On the specific queue page, record:
 
-- Vhost và tên queue chính xác.
-- Queue type (classic/quorum/stream), trạng thái và node/leader nếu có.
+- Exact vhost and queue name.
+- Queue type (classic/quorum/stream), state, and node/leader if applicable.
 - `Ready`, `Unacked`, `Total`, consumer count.
-- Publish, deliver/get, ack rates.
-- Danh sách consumers, consumer tags, ACK mode, prefetch và connection/channel nếu giao diện cung cấp.
-- Các bindings từ exchange nào, routing key nào.
-- Queue có **Single Active Consumer** hoặc exclusive consumer không.
+- Publish, deliver/get, and ack rates.
+- Consumer list, consumer tags, ACK mode, prefetch, and connection/channel if shown by the UI.
+- Bindings: from which exchange, with which routing keys.
+- Whether the queue has **Single Active Consumer** or exclusive consumers.
 
-Nếu consumer count bằng 0, không nên vội “purge ready messages” vì điều đó sẽ **xóa backlog chưa xử lý**.
+If consumer count is 0, do not hastily "purge ready messages"—that **destroys unprocessed backlog**.
 
-### 3.2. CLI read-only để lấy dữ liệu
+### 3.2. Read-Only CLI for Gathering Data
 
-Dùng CLI trên node/cluster được phép vận hành:
+Run CLI commands on an authorized node/cluster:
 
 ```bash
-# Thống kê queue trong vhost "/" (thay bằng vhost thực tế).
+# Queue stats in vhost "/" (replace with actual vhost).
 rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged consumers state
 
-# Những consumers broker hiện biết trong vhost "/".
+# Consumers currently known to the broker in vhost "/".
 rabbitmqctl list_consumers -p /
 
-# Connection metadata: xác minh user, vhost và trạng thái.
+# Connection metadata: verify user, vhost, and state.
 rabbitmqctl list_connections name peer_host user vhost state
 
-# Kiểm tra exchange và binding được định nghĩa như mong muốn.
+# Verify exchanges and bindings are defined as expected.
 rabbitmqctl list_exchanges -p / name type
 rabbitmqctl list_bindings -p / source_name destination_name routing_key
 ```
 
-Khi xử lý sự cố cụ thể, dùng RabbitMQ Management API hoặc `rabbitmqctl list_consumers` để biết consumer thuộc connection/channel nào. Chú ý dữ liệu từ một node đang bị partition có thể chưa phản ánh đầy đủ trạng thái cluster.
+During an incident, use RabbitMQ Management API or `rabbitmqctl list_consumers` to see which connection/channel owns each consumer. Note that data from a partitioned node may not reflect the full cluster state.
 
-**Queue có message ready nghĩa là ít nhất một đường routing đã đưa message vào queue đó.** Nếu business code không chạy, root cause thường là tiêu thụ hoặc bạn đang quan sát sai nơi; không thể chỉ từ ready mà kết luận mọi routing key/publisher khác đều đúng.
+**A queue having ready messages means at least one routing path placed messages into that queue.** If business code is not executing, the root cause is usually consumption or you are observing the wrong target; ready messages alone cannot prove all other routing keys or publishers work.
 
-### 3.3. Đối chiếu Spring connection config
+### 3.3. Cross-Check Spring Connection Config
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```yaml
 spring:
@@ -178,15 +178,15 @@ spring:
     password: REPLACE_FROM_SECRET_MANAGER
 ```
 
-Khi dùng cùng cluster, `addresses` là các endpoints thay thế cho connect/reconnect, **không phải hai broker độc lập để fan-out**. Nếu ứng dụng có nhiều `ConnectionFactory`, xác minh đúng `containerFactory` được chỉ định cho listener.
+When targeting one cluster, `addresses` provides failover endpoints for connect/reconnect, **not two independent brokers to fan out from**. If the app defines multiple `ConnectionFactory` beans, verify the exact `containerFactory` assigned to the listener.
 
-Đừng log password/connection URI có credential. Tên broker logic, vhost, queue, connection factory và listener ID thường đủ để đối chiếu nguồn gây lỗi.
+Never log passwords or connection URIs with credentials. Logical broker name, vhost, queue, connection factory, and listener ID are usually enough to identify mismatches.
 
-## 4. Bước 2: kiểm tra Spring @RabbitListener có được tạo và khởi chạy chưa
+## 4. Step 2: Check Whether Spring `@RabbitListener` Was Created and Started
 
-### 4.1. Những trường hợp listener không được đăng ký
+### 4.1. Cases Where a Listener Fails to Register
 
-Ví dụ listener:
+Example listener:
 
 ```java
 @Component
@@ -207,24 +207,24 @@ public class OrdersConsumer {
 }
 ```
 
-`OrderProcessingService` là service nghiệp vụ giả định được Spring đăng ký dưới dạng bean. Constructor injection giúp ví dụ thể hiện rõ dependency của listener.
+`OrderProcessingService` is a hypothetical business service registered as a Spring bean. Constructor injection clearly exposes the listener's dependency.
 
-Một số nguyên nhân khiến method **không trở thành consumer đang chạy**:
+Reasons a method **fails to become an active consumer**:
 
-1. Class không nằm trong package được Spring component-scan, thiếu `@Component`/`@Bean` hoặc bị loại bởi `@Profile`/`@Conditional`.
-2. Hạ tầng xử lý `@RabbitListener` chưa được bật/cấu hình đúng. Trong Spring thuần, thường dùng `@EnableRabbit`; Spring Boot có các cơ chế auto-configuration nhưng vẫn phải kiểm tra cách ứng dụng bootstrap annotation infrastructure.
-3. `@RabbitListener` bị đặt trên object không phải bean được Spring quản lý hoặc app chỉ khởi tạo bằng `new`.
-4. Không có `RabbitListenerContainerFactory` đúng tên khi chỉ định `containerFactory`.
-5. Factory sử dụng `ConnectionFactory` sai broker/vhost hoặc dùng credentials thiếu quyền.
-6. Queue không tồn tại khi container bắt đầu, broker từ chối consume, hoặc topology declaration thất bại.
-7. Listener ID trùng hoặc cấu hình endpoint lỗi làm Spring context không khởi tạo thành công.
-8. Startup bị tắt có chủ đích bằng `autoStartup=false` ở annotation/factory hoặc thông qua lifecycle control.
+1. Class lies outside Spring component-scan packages, lacks `@Component`/`@Bean`, or is excluded by `@Profile`/`@Conditional`.
+2. `@RabbitListener` processing infrastructure is not enabled/configured properly. In plain Spring, `@EnableRabbit` is typically required; Spring Boot auto-configures it, yet you must still verify how the app bootstraps listener infrastructure.
+3. `@RabbitListener` sits on an object not managed as a Spring bean or instantiated manually via `new`.
+4. No `RabbitListenerContainerFactory` matches the specified `containerFactory` name.
+5. The factory uses a `ConnectionFactory` pointing to the wrong broker/vhost or credentials lacking permissions.
+6. The queue does not exist at container startup, the broker rejects consume, or topology declaration fails.
+7. Duplicate listener IDs or invalid endpoint config prevent the Spring context from starting.
+8. Startup was intentionally disabled via `autoStartup=false` on the annotation/factory or via lifecycle controls.
 
-**Phân biệt:** Một exception xảy ra **bên trong listener method** thông thường được container xử lý theo error/ack/retry policy và **không tự hủy vĩnh viễn mọi consumer**. Nếu thấy consumer count về 0, phải tìm sự kiện lifecycle/channel/queue tương ứng chứ không mặc định do một exception nghiệp vụ bất kỳ.
+**Distinction:** An exception thrown **inside the listener method** is normally handled by the container's error/ack/retry policy and **does not permanently destroy all consumers**. If consumer count drops to 0, look for lifecycle/channel/queue events rather than blaming any random business exception.
 
-### 4.2. autoStartup=false và listener bị dừng
+### 4.2. `autoStartup=false` and Stopped Listeners
 
-Ví dụ listener được cố ý không tự khởi chạy:
+Example listener intentionally configured not to auto-start:
 
 ```java
 @Component
@@ -235,12 +235,12 @@ public class PausedOrdersConsumer {
             queues = "orders.created.work",
             autoStartup = "false")
     public void onOrder(String payload) {
-        // Logic ứng dụng; method không chạy trước khi start container.
+        // App logic; method will not run until container starts.
     }
 }
 ```
 
-Hoặc trong cấu hình container factory:
+Or on the container factory configuration:
 
 ```java
 @Bean("ordersListenerFactory")
@@ -250,20 +250,20 @@ SimpleRabbitListenerContainerFactory ordersListenerFactory(
     SimpleRabbitListenerContainerFactory factory =
             new SimpleRabbitListenerContainerFactory();
     factory.setConnectionFactory(connectionFactory);
-    factory.setAutoStartup(false); // Chỉ khởi chạy thủ công.
+    factory.setAutoStartup(false); // Manual start only.
     factory.setConcurrentConsumers(2);
     factory.setPrefetchCount(10);
     return factory;
 }
 ```
 
-Nếu áp dụng cả hai ví dụ trong cùng context, phải tránh tạo **hai listener có cùng ID**; hãy xem chúng là **hai cách cấu hình thay thế**. Trong ứng dụng có `@RabbitListener(..., containerFactory="ordersListenerFactory")`, một factory không auto-start có thể làm toàn bộ listeners dùng factory đó không chạy cho tới khi được start.
+If using both examples in the same context, avoid defining **two listeners with the same ID**; treat them as **two alternative ways of configuring**. In an app using `@RabbitListener(..., containerFactory="ordersListenerFactory")`, a factory with auto-start disabled prevents every listener using that factory from running until explicitly started.
 
-Các thuộc tính `spring.rabbitmq.listener.simple.auto-startup` hoặc `spring.rabbitmq.listener.direct.auto-startup` của Spring Boot cũng có thể ảnh hưởng **factory được Boot tự cấu hình**, tùy loại container. Không nên chỉ đọc YAML rồi kết luận cấu hình cuối cùng nếu ứng dụng có custom factories hoặc bean overrides.
+Spring Boot properties `spring.rabbitmq.listener.simple.auto-startup` or `spring.rabbitmq.listener.direct.auto-startup` also affect **Boot-auto-configured factories**, depending on container type. Never read YAML alone to guess final config if the app defines custom factories or bean overrides.
 
-### 4.3. Kiểm tra runtime bằng RabbitListenerEndpointRegistry
+### 4.3. Runtime Inspection via `RabbitListenerEndpointRegistry`
 
-Spring AMQP cung cấp `RabbitListenerEndpointRegistry` cho các container được tạo từ endpoints khai báo bằng `@RabbitListener`:
+Spring AMQP provides `RabbitListenerEndpointRegistry` for containers created from `@RabbitListener` endpoints:
 
 ```java
 @Component
@@ -288,7 +288,7 @@ public class OrdersListenerStatus {
 
         if (container == null) {
             throw new IllegalStateException(
-                    "Listener ID không được đăng ký trong registry");
+                    "Listener ID is not registered in the registry");
         }
         if (!container.isRunning()) {
             container.start();
@@ -305,7 +305,7 @@ public class OrdersListenerStatus {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -313,27 +313,27 @@ import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
 import org.springframework.stereotype.Component;
 ```
 
-**Ý nghĩa thực tế:**
+**Practical meaning:**
 
-- `getListenerContainer(id) == null`: Endpoint ID không hiện diện trong registry. Kiểm tra component scan, condition/profile, `@RabbitListener` infrastructure và ID; đừng vội cố `start()`.
-- `container.isRunning() == false`: Container local đang dừng. Xác minh đây là **pause có chủ đích** hay lỗi startup trước khi start.
-- `container.isRunning() == true`: Container lifecycle đang chạy, **chưa chứng minh** broker đã chấp nhận `basic.consume` hoặc đang delivery. Vẫn phải đối chiếu consumer count trên queue/vhost.
-- Registry chỉ bao phủ các listener containers nó quản lý. Một số containers tạo như **bean độc lập** hoặc tích hợp khác có thể không nằm trong registry; khi đó cần kiểm tra bean/lifecycle tương ứng.
+- `getListenerContainer(id) == null`: Endpoint ID is absent from the registry. Check component scan, conditions/profiles, `@RabbitListener` infrastructure, and ID; do not rush to call `start()`.
+- `container.isRunning() == false`: Local container is stopped. Verify whether this is an **intentional pause** or a startup failure before starting.
+- `container.isRunning() == true`: Container lifecycle is running, **not proof** that the broker accepted `basic.consume` or is delivering. Still cross-check consumer count on the queue/vhost.
+- The registry covers only listener containers it manages. Containers created as **standalone beans** or via other integrations may not appear in the registry; inspect their beans/lifecycles directly.
 
-**Cảnh báo:** Đưa `startForControlledRecovery()`/`pauseByOperator()` vào một endpoint quản trị production cần authentication, authorization, audit log và tránh thao tác từ lệnh không có quyền. Ví dụ chỉ minh họa API lifecycle, không khuyến khích mở public HTTP “start/stop listener”.
+**Warning:** Exposing `startForControlledRecovery()`/`pauseByOperator()` via a production management endpoint requires authentication, authorization, audit logs, and protection against unauthorized calls. This example illustrates lifecycle APIs, not a recommendation to expose public HTTP "start/stop listener" endpoints.
 
-### 4.4. Spring Boot startup logs và profile
+### 4.4. Spring Boot Startup Logs and Profiles
 
-Kiểm tra log tại lúc startup, trước khi queue bắt đầu tăng ready:
+Check startup logs from before the queue began accumulating ready messages:
 
-- Spring application context có khởi tạo thành công không?
-- Class chứa `@RabbitListener` có được tạo và profile đúng không?
-- RabbitListenerEndpointRegistry có endpoint với ID mong đợi không?
-- Factory đã chọn là simple hay direct listener container, và dùng connection factory nào?
-- Container đã cố đăng ký consumer chưa? Có retry/recover liên tục không?
-- Có lỗi credentials, vhost, certificate, hostname hoặc queue missing không?
+- Did the Spring application context initialize cleanly?
+- Was the `@RabbitListener` class instantiated under the active profile?
+- Does `RabbitListenerEndpointRegistry` contain the expected endpoint ID?
+- Is the chosen factory simple or direct, and which connection factory does it use?
+- Did the container attempt consumer registration? Is it stuck in retry/recover loops?
+- Are there credential, vhost, certificate, hostname, or missing-queue errors?
 
-Có thể bật DEBUG **tạm thời** ở package phù hợp để thu thập lifecycle logs:
+You can **temporarily** enable DEBUG on relevant packages to collect lifecycle logs:
 
 ```yaml
 logging:
@@ -343,29 +343,29 @@ logging:
     org.springframework.amqp.rabbit.core.RabbitAdmin: DEBUG
 ```
 
-Cẩn thận dung lượng log và thông tin nhạy cảm; không để DEBUG dài hạn cho luồng traffic cao. Các dòng log chính xác thay đổi theo Spring AMQP version.
+Watch log volume and sensitive information; do not leave DEBUG enabled long-term on high-traffic flows. Exact log lines vary by Spring AMQP version.
 
-## 5. Bước 3: xác định consumer bị ai hủy và khi nào
+## 5. Step 3: Identify Who Cancelled the Consumer and When
 
-### 5.1. Cancel bởi ứng dụng khác cancel bởi broker
+### 5.1. Application-Initiated Cancel vs Broker-Initiated Cancel
 
-Ở AMQP 0-9-1, consumer được đăng ký qua `basic.consume`. Một consumer có thể biến mất vì:
+In AMQP 0-9-1, consumers register via `basic.consume`. A consumer can disappear because of:
 
-| Nguồn | Tình huống | Thứ cần tìm |
+| Source | Scenario | What to look for |
 |---|---|---|
-| **Ứng dụng** | Gọi `container.stop()`, shutdown context, rolling deployment | Deployment events, lifecycle logs, registry.isRunning |
-| **Broker** | Queue bị xóa; broker gửi asynchronous `basic.cancel` notification nếu client hỗ trợ | RabbitMQ logs, queue deletion audit, cancellation callback/event |
-| **Broker/channel** | Channel đóng do lỗi protocol, permission hoặc consumer ack timeout | Channel.close reason, `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `PRECONDITION_FAILED` |
-| **Network** | Connection mất, heartbeat timeout, TLS/socket lỗi | Connection/shutdown logs, client reconnect |
-| **Cluster/queue** | Quorum leader election hoặc queue tạm unavailable | Queue leader/quorum health, connection/consumer re-registration |
-| **Exclusive consumer** | Có consumer khác giành quyền exclusive hoặc queue policy hạn chế | `RESOURCE_LOCKED`/`ACCESS_REFUSED` và danh sách consumers |
-| **Application startup** | Chưa có container hoặc autoStartup bị tắt | Registry, bean conditions, factory config |
+| **Application** | Calling `container.stop()`, context shutdown, rolling deployment | Deployment events, lifecycle logs, `registry.isRunning` |
+| **Broker** | Queue deleted; broker sends asynchronous `basic.cancel` notification if client supports it | RabbitMQ logs, queue deletion audit, cancellation callbacks/events |
+| **Broker/channel** | Channel closed due to protocol error, permissions, or consumer ack timeout | `Channel.close` reason, `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `PRECONDITION_FAILED` |
+| **Network** | Connection lost, heartbeat timeout, TLS/socket error | Connection/shutdown logs, client reconnects |
+| **Cluster/queue** | Quorum leader election or queue temporarily unavailable | Queue leader/quorum health, connection/consumer re-registration |
+| **Exclusive consumer** | Another consumer claimed exclusive access or queue policy restricts it | `RESOURCE_LOCKED`/`ACCESS_REFUSED` and consumer list |
+| **Application startup** | No container created or `autoStartup` disabled | Registry, bean conditions, factory config |
 
-**Consumer bị broker hủy** không nhất thiết đồng nghĩa queue bị xóa. Nhưng **xóa một queue** có consumer sẽ khiến broker hủy những registrations liên quan. Nếu queue bị xóa, **nội dung queue cũ cũng mất**; khi queue được tạo lại với cùng tên, backlog mới nhìn thấy không phải là bằng chứng message cũ đã sống sót.
+**A broker-cancelled consumer** does not automatically imply the queue was deleted. However, **deleting a queue** with active consumers forces the broker to cancel those registrations. If the queue was deleted, **its old messages are also lost**; recreating a queue with the same name does not mean old messages survived.
 
-Trái lại, một client tự dừng consumer bằng `basic.cancel` hoặc đóng channel **không nhất thiết xóa queue durable**, vì vậy message đã ready có thể nằm nguyên trong queue và tiếp tục tích tụ.
+Conversely, a client stopping its own consumer via `basic.cancel` or closing a channel **does not delete a durable queue**, so ready messages remain safely in the queue and continue piling up.
 
-### 5.2. Queue bị xóa trong lúc consumer đang chạy
+### 5.2. Queue Deleted While Consumer Is Running
 
 ```text
 RabbitMQ                       Spring listener container
@@ -374,65 +374,65 @@ RabbitMQ                       Spring listener container
    |------------- consume-ok ------------>|
    |                                      |
    |   operator deletes queue             |
-   X  queue bị xóa                        |
+   X  queue deleted                       |
    |------------- basic.cancel ---------->|
    |                                      |
-   |                         mất đăng ký consumer
-   |                         bắt đầu recovery theo policy
+   |                         consumer registration lost
+   |                         starts recovery per policy
    |
-   |   queue được tạo lại                 |
+   |   queue recreated                    |
    |<---------- basic.consume -----------|
    |------------- consume-ok ------------>|
 ```
 
-Trong sự cố này phải điều tra **ai đã xóa queue** (IaC rollout, operator, API, lifecycle auto-delete, temporary/exclusive queue). Không chỉ restart listener rồi bỏ qua nguyên nhân vì cùng tình huống có thể tái diễn.
+In this incident, investigate **who deleted the queue** (IaC rollout, operator, API, auto-delete lifecycle, temporary/exclusive queue). Do not just restart the listener and ignore the cause, or it will happen again.
 
-**Đối với queue durable, không auto-delete**, việc dừng consumer thông thường **không xóa queue**. Nếu queue biến mất, hãy xem queue declaration, vhost, policies, loại queue và audit trail.
+**For durable, non-auto-delete queues**, stopping consumers normally **does not delete the queue**. If the queue disappeared, check queue declarations, vhosts, policies, queue type, and audit trails.
 
-### 5.3. Missing queue lúc startup
+### 5.3. Missing Queue at Startup
 
-Nếu listener subscribe `orders.created.work` nhưng queue chưa được declare:
+If a listener subscribes to `orders.created.work` before the queue is declared:
 
-- Broker có thể báo `404 NOT_FOUND` khi client cố consume/passive declare.
-- Container có thể log missing queue, retry theo cấu hình hoặc không khởi động thành công; default chi tiết tùy container type và Spring AMQP version.
-- `RabbitAdmin` có thể chưa chạy, cấu hình `spring.rabbitmq.dynamic=false`, auto-declaration bị vô hiệu hoặc service account không có quyền configure.
-- Queue có thể được provision bằng IaC và deployment ứng dụng chạy **trước** bước tạo topology.
-- Nếu ứng dụng dùng `queuesToDeclare`/`bindings`, kiểm tra admin khai báo lên **đúng broker/vhost**, đặc biệt môi trường nhiều `ConnectionFactory`.
+- The broker may return `404 NOT_FOUND` when the client attempts consume/passive declare.
+- The container may log missing queue, retry per configuration, or fail startup; exact defaults depend on container type and Spring AMQP version.
+- `RabbitAdmin` may not have run, `spring.rabbitmq.dynamic=false` may be set, auto-declaration may be disabled, or the service account lacks `configure` permission.
+- The queue may be provisioned by IaC and the app deployed **before** topology creation ran.
+- If using `queuesToDeclare`/`bindings`, verify the admin targets the **right broker/vhost**, especially with multiple `ConnectionFactory` beans.
 
-Thuộc tính như `missingQueuesFatal` cho phép điều chỉnh hành vi khi queue thiếu, **không nên dùng để che lỗi topology**. Một hệ thống critical cần readiness/alert thể hiện listener chưa subscribe được, thay vì âm thầm “running” mà không có consumer.
+Properties like `missingQueuesFatal` adjust container behavior when queues are missing, **not to mask topology defects**. A critical system needs readiness checks/alerts surfacing that listeners failed to subscribe rather than silently reporting "running" with zero consumers.
 
-### 5.4. Ack timeout hoặc lỗi protocol đóng channel
+### 5.4. Ack Timeout or Protocol Error Closing the Channel
 
-Nếu consumer đã nhận message nhưng không ACK quá thời hạn do broker policy/consumer timeout, RabbitMQ có thể đóng channel với `PRECONDITION_FAILED`. Các delivery chưa ACK được broker xử lý lại theo quy tắc tương ứng, thường trở về sẵn sàng/redelivery sau connection/channel recovery.
+If a consumer receives a message and fails to ACK within the broker policy/consumer timeout, RabbitMQ can close the channel with `PRECONDITION_FAILED`. Unacknowledged deliveries are handled per broker rules, typically returning to ready/redelivery after connection/channel recovery.
 
-Dấu hiệu:
+Symptoms:
 
-- Trước sự cố `messages_unacknowledged` tăng, lâu không ACK.
-- Channel shutdown logs có lý do liên quan delivery acknowledgment timeout.
-- Sau channel close, consumer count giảm hoặc thay đổi trong lúc container recovery.
-- `messages_ready` tăng lại do redelivery, rồi có thể giảm khi consumer đăng ký lại.
+- Prior to the incident, `messages_unacknowledged` climbs without ACKs.
+- Channel shutdown logs cite delivery acknowledgement timeout.
+- After channel closure, consumer count drops or fluctuates during container recovery.
+- `messages_ready` rises again due to redelivery, then drops once the consumer re-registers.
 
-**Không kết luận “listener chưa chạy từ đầu”** chỉ vì sau sự cố thấy ready và consumers=0. Xem timeline trước đó để phân biệt **never started** với **started then cancelled**.
+**Do not conclude "the listener never started"** simply because after the incident you see ready messages and `consumers=0`. Inspect the earlier timeline to distinguish **never started** from **started then cancelled**.
 
-## 6. Bước 4: kiểm tra quyền, queue type và lỗi connection
+## 6. Step 4: Check Permissions, Queue Type, and Connection Errors
 
-### 6.1. Sai credentials và virtual host
+### 6.1. Wrong Credentials and Virtual Host
 
-Một số lỗi phổ biến:
+Common errors:
 
-- User/password không hợp lệ hoặc credential đã được rotate mà app chưa reload.
-- User không được phép truy cập vhost.
-- App kết nối `/orders` trong khi queue được provision tại `/billing`.
-- User thiếu quyền **read** queue, dẫn tới `basic.consume` thất bại; tài khoản provision topology có thể cần quyền **configure** tùy cơ chế triển khai.
-- TLS CA/hostname sai; network firewall chặn port; DNS trỏ sai cluster hoặc sai môi trường.
+- Invalid username/password or credentials rotated without the app reloading them.
+- User lacks access to the vhost.
+- App connects to `/orders` while the queue is provisioned in `/billing`.
+- User lacks **read** permission on the queue, causing `basic.consume` to fail; topology-provisioning accounts may need **configure** depending on deployment design.
+- Wrong TLS CA/hostname; network firewall blocking ports; DNS pointing to the wrong cluster or environment.
 
-Dù publisher hoạt động, consumer có thể thất bại vì **hai thành phần dùng account/vhost/connection factory khác nhau**. Hãy kiểm tra cả publisher và listener, không suy từ một service khỏe rằng service kia chắc chắn có quyền.
+Even if the publisher works, the consumer can fail because **the two components use different accounts, vhosts, or connection factories**. Inspect both publisher and listener rather than assuming one healthy service proves the other has permissions.
 
-### 6.2. Quorum queue và leader election
+### 6.2. Quorum Queues and Leader Election
 
-Với quorum queue, consumer có thể tạm ngưng tiến triển khi queue bầu leader hoặc mất majority members. Một node vẫn còn TCP connectivity và RabbitMQ Management có thể vẫn truy cập, nhưng queue cụ thể không phục vụ delivery.
+For quorum queues, consumers can temporarily stall while the queue elects a leader or loses a majority of members. A node may retain TCP connectivity and RabbitMQ Management may still respond, yet that specific queue cannot serve deliveries.
 
-Kiểm tra riêng:
+Check specifically:
 
 ```bash
 rabbitmq-diagnostics cluster_status
@@ -440,21 +440,21 @@ rabbitmq-queues quorum_status -p / orders.created.work
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Chỉ chạy `quorum_status` cho queue thực sự là **quorum**. Với classic queue, phân tích node giữ queue và tình trạng node/connection theo queue type. Không chữa lỗi mất quorum bằng cách tùy tiện xóa/declare lại queue, vì có nguy cơ mất dữ liệu.
+Run `quorum_status` only on queues that are actually **quorum** queues. For classic queues, inspect the node hosting the queue and node/connection health according to queue type. Never fix quorum loss by arbitrarily deleting and redeclaring the queue, as that risks data loss.
 
-### 6.3. Exclusive và Single Active Consumer
+### 6.3. Exclusive and Single Active Consumer
 
-RabbitMQ có những chế độ giảm số consumer thực sự có thể nhận delivery:
+RabbitMQ has modes that restrict how many consumers can actually receive deliveries:
 
-- **Exclusive consumer:** Cấu hình một consumer độc quyền khiến consumer thứ hai bị từ chối nếu có tranh chấp. Lỗi thường xuất hiện lúc đăng ký, chứ không phải method Java vẫn chạy bình thường.
-- **Single Active Consumer (SAC):** Queue có thể có **nhiều consumers đăng ký**, nhưng chỉ một consumer active được nhận delivery tại một thời điểm; những consumer khác standby. Nếu active consumer chậm, ready vẫn có thể tăng dù `consumers > 0`.
-- **Prefetch limit:** Broker đã gửi đủ unacked deliveries tới consumer, sẽ không cấp thêm cho tới khi ACK; queue tiếp tục có ready.
+- **Exclusive consumer:** Configures a single exclusive consumer, rejecting a second consumer on contention. Failures appear at registration rather than inside Java handler execution.
+- **Single Active Consumer (SAC):** A queue can have **multiple registered consumers**, yet only one active consumer receives deliveries at a time; others stay on standby. If the active consumer is slow, ready can still climb even with `consumers > 0`.
+- **Prefetch limit:** The broker has already sent the maximum unacked deliveries to a consumer and withholds more until ACKs arrive; ready messages continue accumulating.
 
-Vì thế cần đọc **consumer count, active status, prefetch, unacked và deliver/ack rates cùng nhau**. Đừng chỉ nhìn số pod đang chạy.
+Therefore read **consumer count, active status, prefetch, unacked, and deliver/ack rates together**. Never look only at running pod counts.
 
-## 7. Ví dụ cấu hình listener tránh nhầm đích
+## 7. Listener Configuration Examples That Avoid Target Mismatches
 
-### 7.1. Topology được khai báo rõ
+### 7.1. Explicitly Declared Topology
 
 ```java
 @Configuration
@@ -480,11 +480,11 @@ public class OrderTopology {
 }
 ```
 
-Imports chính: `org.springframework.amqp.core.DirectExchange`, `Queue`, `QueueBuilder`, `Binding`, `BindingBuilder`, `org.springframework.context.annotation.Configuration` và `Bean`.
+Key imports: `org.springframework.amqp.core.DirectExchange`, `Queue`, `QueueBuilder`, `Binding`, `BindingBuilder`, `org.springframework.context.annotation.Configuration`, and `Bean`.
 
-**Đừng dùng auto-declare để “sửa” một queue quan trọng mất tích mà chưa biết vì sao nó biến mất.** Trong ứng dụng production, có thể provision topology trước qua IaC, sau đó chỉ bật/tắt khai báo tự động theo chính sách vận hành. Với queue đã có, nếu đổi queue type/arguments không tương thích, broker trả lỗi `PRECONDITION_FAILED`; phải có migration plan, không restart vô hạn.
+**Never use auto-declare to "fix" a missing critical queue before understanding why it vanished.** In production, topology can be pre-provisioned via IaC, enabling or disabling auto-declaration per operational policy. For existing queues, incompatible queue type/argument changes return `PRECONDITION_FAILED`; plan a migration instead of restarting indefinitely.
 
-### 7.2. Listener container factory minh bạch
+### 7.2. Transparent Listener Container Factory
 
 ```java
 @Configuration
@@ -510,7 +510,7 @@ public class OrderListenerConfiguration {
 }
 ```
 
-Và listener:
+And the listener:
 
 ```java
 @Component
@@ -532,13 +532,13 @@ public class OrderCreatedConsumer {
 }
 ```
 
-Các imports liên quan: `org.springframework.amqp.rabbit.annotation.EnableRabbit`, `RabbitListener`, `org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.core.AcknowledgeMode`, `org.springframework.context.annotation.Bean`/`Configuration` và `org.springframework.stereotype.Component`.
+Relevant imports: `org.springframework.amqp.rabbit.annotation.EnableRabbit`, `RabbitListener`, `org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.core.AcknowledgeMode`, `org.springframework.context.annotation.Bean`/`Configuration`, and `org.springframework.stereotype.Component`.
 
-Đây là cấu hình minh họa. Cần service `OrderProcessingService` thực sự được đăng ký và có phương thức `applyOnce`. `defaultRequeueRejected(false)` chỉ an toàn khi **có DLX/DLQ và retry policy được thiết kế**; nếu message bị reject không requeue mà không có DLX, nó có thể bị loại mất. Không dùng việc chỉnh ACK mode để che vấn đề container chưa được đăng ký.
+This is an illustrative configuration. It requires a real `OrderProcessingService` bean with `applyOnce`. `defaultRequeueRejected(false)` is only safe when **a DLX/DLQ and retry policy are designed**; rejecting without requeue and without a DLX discards messages. Never tweak ACK modes to cover up an unregistered container.
 
-### 7.3. Nếu có nhiều RabbitMQ brokers
+### 7.3. When There Are Multiple RabbitMQ Brokers
 
-Trong môi trường nhiều connection factories, listener phải chỉ rõ factory đúng:
+In multi-connection-factory environments, listeners must explicitly name the right factory:
 
 ```java
 @RabbitListener(
@@ -546,34 +546,34 @@ Trong môi trường nhiều connection factories, listener phải chỉ rõ fac
         queues = "orders.created.work",
         containerFactory = "ordersListenerFactory")
 public void consume(String payload) {
-    // Consumer thuộc ordersListenerFactory -> ordersConnectionFactory.
+    // Consumer belongs to ordersListenerFactory -> ordersConnectionFactory.
 }
 ```
 
-Kiểm tra `ordersListenerFactory` được inject `ordersConnectionFactory` của đúng cluster/vhost. Queue có cùng tên trên broker Audit sẽ không tự nhận event từ Orders. Nếu thiếu `containerFactory` và ứng dụng có default listener factory khác, listener có thể consume sai nơi dù không ném lỗi compile.
+Verify `ordersListenerFactory` injects `ordersConnectionFactory` for the right cluster/vhost. A queue with the same name on an Audit broker will not magically receive Orders events. Omitting `containerFactory` when a different default listener factory exists can cause the listener to consume from the wrong broker without any compile error.
 
-## 8. Recovery sau basic.cancel và connection loss
+## 8. Recovery After `basic.cancel` and Connection Loss
 
-### 8.1. Một container “running” có thể đang retry
+### 8.1. A "Running" Container May Actually Be Retrying
 
-`SimpleMessageListenerContainer` và `DirectMessageListenerContainer` có những cơ chế phục hồi/giám sát consumer khác nhau. Khi broker cancel consumer hoặc connection mất, Spring thường có logic tạo lại consumer theo cấu hình; nhưng **không có bảo đảm mọi lỗi tự lành nếu nguyên nhân vẫn tồn tại**.
+`SimpleMessageListenerContainer` and `DirectMessageListenerContainer` implement different consumer recovery and monitoring mechanisms. When the broker cancels a consumer or drops a connection, Spring normally attempts to re-create consumers per configuration; however, **there is no guarantee of self-healing if the root cause persists**.
 
-Vì vậy một container có `isRunning()=true` vẫn có thể tạm thời không có broker-side consumer khi:
+Thus a container with `isRunning()=true` can still temporarily have zero broker-side consumers when:
 
-- Queue chưa tồn tại hoặc chưa thể consume.
-- App đang reconnect với node khác.
-- Queue quorum tạm unavailable.
-- Permission/credential chưa được sửa.
-- Broker vừa gửi `basic.cancel` nhưng container chưa đăng ký lại.
-- Consumer declarations liên tục gặp `404`/`403` hoặc inequivalent queue arguments.
+- The queue does not exist yet or cannot be consumed.
+- The app is reconnecting to another node.
+- A quorum queue is temporarily unavailable.
+- Permissions/credentials have not been fixed.
+- The broker just sent `basic.cancel` and the container has not re-registered yet.
+- Consumer declarations keep hitting `404`/`403` or inequivalent queue arguments.
 
-Theo dõi **recovery attempts, thời gian không có consumer, mức tăng `messages_ready` và số lần listener failed/cancelled**. Không chỉ kiểm tra một lần ngay lúc application start.
+Monitor **recovery attempts, duration without consumers, `messages_ready` growth, and listener failed/cancelled counts**. Do not check only once right at application startup.
 
-### 8.2. Lifecycle events trong Spring
+### 8.2. Spring Lifecycle Events
 
-Spring AMQP có các application events liên quan listener container lifecycle và failures, ví dụ `ListenerContainerConsumerFailedEvent`; tùy container/phiên bản còn có sự kiện consumer started/terminated hoặc queue missing.
+Spring AMQP emits application events for listener container lifecycle and failures, such as `ListenerContainerConsumerFailedEvent`; depending on container/version, consumer started/terminated or missing-queue events may also exist.
 
-Một listener quan sát sự cố có thể dùng:
+An incident observer listener can use:
 
 ```java
 @Component
@@ -593,62 +593,62 @@ public class RabbitConsumerFailureObserver {
 }
 ```
 
-Imports tiêu biểu: `org.springframework.context.event.EventListener`, `org.springframework.stereotype.Component`, `org.springframework.amqp.rabbit.listener.ListenerContainerConsumerFailedEvent`, `org.slf4j.Logger` và `org.slf4j.LoggerFactory`.
+Typical imports: `org.springframework.context.event.EventListener`, `org.springframework.stereotype.Component`, `org.springframework.amqp.rabbit.listener.ListenerContainerConsumerFailedEvent`, `org.slf4j.Logger`, and `org.slf4j.LoggerFactory`.
 
-Event cho biết consumer/container có vấn đề, **không tự xác định đầy đủ** queue nào bị ảnh hưởng nếu một container nghe nhiều queues. Gắn listener ID, connection factory alias, queue/vhost (từ cấu hình/runtime metadata) vào structured logging khi có thể. Không ghi payload hoặc credentials trong logs.
+The event signals a consumer/container problem, **yet does not fully pinpoint** which queue is affected if a container listens to multiple queues. Include listener ID, connection factory alias, and queue/vhost (from config/runtime metadata) in structured logs whenever possible. Never log payloads or credentials.
 
-### 8.3. Khi nào nên start lại bằng API?
+### 8.3. When Should You Restart via API?
 
-Nếu listener bị **stop chủ đích** do maintenance/pause, có thể dùng `RabbitListenerEndpointRegistry.getListenerContainer(id).start()` sau khi có change authorization và đã xác nhận broker/queue khỏe.
+If a listener was **intentionally stopped** for maintenance/pause, calling `RabbitListenerEndpointRegistry.getListenerContainer(id).start()` is appropriate after change authorization and verifying broker/queue health.
 
-Nếu lỗi là **thiếu queue hoặc quyền read**, chỉ gọi `start()` thường không sửa được. Khắc phục root cause trước, sau đó xác minh broker nhận `basic.consume` và `consumers` tăng.
+If the failure is a **missing queue or missing read permission**, calling `start()` alone will not fix it. Fix the root cause first, then verify the broker receives `basic.consume` and `consumers` increases.
 
-Nếu queue vừa bị xóa, khôi phục topology **đúng định nghĩa** và xác minh dữ liệu mất/còn; không khẳng định ready messages cũ tự quay lại chỉ vì queue mới được tạo.
+If a queue was deleted, restore topology **with the exact definition** and assess data loss; never claim old ready messages automatically return just because a new queue was created.
 
-## 9. Đừng nhầm listener cancelled với listener chậm
+## 9. Do Not Confuse a Cancelled Listener with a Slow Listener
 
-Khi broker hiển thị `consumers > 0` mà `messages_ready` vẫn tăng:
+When the broker shows `consumers > 0` yet `messages_ready` continues climbing:
 
 ```text
 Queue ready=5000
     |
     +-- consumer #1: prefetch=20, unacked=20
     |                    |
-    |                    +-- handler chờ DB lock
+    |                    +-- handler waiting on DB lock
     |
     +-- consumer #2: prefetch=20, unacked=20
                          |
-                         +-- handler gọi HTTP timeout
+                         +-- handler waiting on HTTP timeout
 ```
 
-Cả hai consumers **đã đăng ký thành công**. Broker không thể giao thêm vì prefetch đã đầy và ACK không tới. Nếu chỉ xem ready, người vận hành dễ restart listener rồi tạo thêm redelivery, làm vấn đề tệ hơn.
+Both consumers **registered successfully**. The broker cannot dispatch more messages because prefetch is full and ACKs are not arriving. Looking only at ready depth tempts operators into restarting listeners, triggering additional redeliveries and making the problem worse.
 
-Để phân biệt:
+To distinguish:
 
-- `consumers=0`: ưu tiên điều tra **registration/lifecycle/cancellation**.
-- `consumers>0, unacked cao`: ưu tiên điều tra **handler, DB, prefetch, ACK, thread pools**.
-- `consumers>0, unacked thấp, ready cao`: kiểm tra consumer active, SAC/exclusive, consumer capacity, queue state, blocked connections, phân phối workload.
-- `consumers>0, deliver rate cao, ACK rate thấp`: message đang được giao nhưng không hoàn thành, có thể có retry/requeue loop.
-- `ready=0, unacked cao`: backlog đã chuyển sang in-flight; chưa phải xử lý xong.
+- `consumers=0`: prioritize investigating **registration/lifecycle/cancellation**.
+- `consumers>0, high unacked`: prioritize investigating **handlers, DB, prefetch, ACK, thread pools**.
+- `consumers>0, low unacked, high ready`: check active consumers, SAC/exclusive, consumer capacity, queue state, blocked connections, workload distribution.
+- `consumers>0, high deliver rate, low ACK rate`: messages are being delivered but not completing—possible retry/requeue loop.
+- `ready=0, high unacked`: backlog moved in-flight; processing is not finished yet.
 
-**Một message từ `ready` sang `unacked` không chứng minh business method đã hoàn tất.** Việc tăng `prefetch` có thể làm ready giảm nhưng khiến nhiều message chờ ở buffer consumer hơn.
+**A message moving from `ready` to `unacked` does not prove the business method completed.** Increasing `prefetch` can lower ready counts while buffering even more messages inside consumers.
 
-## 10. Thu thập bằng chứng: timeline trước và sau sự cố
+## 10. Collecting Evidence: Timeline Before and After the Incident
 
-Một bộ bằng chứng tốt cho incident:
+A solid incident evidence bundle:
 
-| Thời điểm | Cần lưu | Lý do |
+| Timestamp | What to capture | Why |
 |---|---|---|
-| Trước deployment/restart | Consumer count, ready/unacked, listener IDs | Có đang hoạt động bình thường? |
-| Khi bắt đầu backlog | Publish/deliver/ACK rate, queue/vhost | Biết queue ngừng tiêu thụ từ lúc nào |
-| Khi consumer biến mất | Application logs, broker cancellation/channel close | Tìm sự kiện lifecycle |
-| Khi app reconnect | Connection factory endpoint, vhost, credentials status | Phân biệt sai broker với queue unavailable |
-| Khi sửa cấu hình | Thay đổi profile, factory, topology, queue policy | Xác định nguyên nhân gốc được xử lý |
-| Sau phục hồi | Consumer count, ready giảm, ACK tăng, business DB commit | Chứng minh thực sự xử lý backlog |
+| Before deployment/restart | Consumer count, ready/unacked, listener IDs | Was it operating normally beforehand? |
+| When backlog began | Publish/deliver/ACK rates, queue/vhost | Pinpoints when consumption stopped |
+| When consumers vanished | Application logs, broker cancellation/channel close | Finds the lifecycle event |
+| When app reconnected | Connection factory endpoint, vhost, credential status | Separates wrong broker from unavailable queue |
+| When config was fixed | Profile, factory, topology, queue policy changes | Confirms the root cause was addressed |
+| After recovery | Consumer count, ready falling, ACK rising, business DB commits | Proves backlog is truly draining |
 
-### 10.1. Structured log nên có gì?
+### 10.1. What Should Structured Logs Contain?
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 timestamp=2026-11-26T03:05:00Z
@@ -665,88 +665,88 @@ exceptionCategory=QUEUE_NOT_FOUND
 recoveryAttempt=12
 ```
 
-Đây là **sự kiện tổng hợp cần tự instrument/ghi nhận**, không phải một log line Spring tự phát ra nguyên dạng. Tương quan listener ID, queue và connection với broker-side event giúp tránh tìm sai container giữa hàng chục microservices.
+This is a **composite diagnostic event you instrument/emit**, not a single raw Spring log line. Correlating listener ID, queue, and connection with broker-side events prevents inspecting the wrong container among dozens of microservices.
 
-Không log password, URI chứa credential, JWT, business payload nhạy cảm hay dữ liệu định danh khách hàng không cần thiết.
+Never log passwords, URIs with credentials, JWTs, sensitive business payloads, or unnecessary customer PII.
 
-## 11. Các metric và alert dành riêng cho consumer registration
+## 11. Metrics and Alerts Dedicated to Consumer Registration
 
-| Metric/alert | Khi nào có ý nghĩa? | Ghi chú |
+| Metric/alert | When is it meaningful? | Notes |
 |---|---|---|
-| `rabbitmq_queue_messages_ready` hoặc metric tương đương | Ready backlog đang tăng | Kiểm tra tên metric và endpoint theo plugin/version |
-| `rabbitmq_queue_consumers` hoặc `rabbitmq_detailed_queue_consumers` | Consumer count giảm về 0 | Tên series có thể khác theo Prometheus endpoint/config |
-| `rabbitmq_queue_messages_unacked` | Phát hiện in-flight chờ ACK | Không nhầm với ready |
-| `app.rabbit.listener.running` | Container local đang chạy/dừng | Chỉ quan sát lifecycle, không chứng minh broker registration |
-| `app.rabbit.listener.registration.failures` | Queue missing, auth failures, cancelled/recover loops | Phát sinh từ events/logging ở ứng dụng |
-| `app.rabbit.listener.recovery.attempts` | Container liên tục thử reconnect | Cần phân loại exception để tránh alert nhiễu |
-| `app.rabbit.business.processed.total` | Nghiệp vụ thực sự commit | Không chỉ dựa vào consumer ACK |
-| `app.rabbit.consumer.effective.lag` | Tuổi message từ nguồn đến business commit | Phải định nghĩa nguồn timestamp rõ ràng |
+| `rabbitmq_queue_messages_ready` or equivalent | Ready backlog is rising | Verify metric name and endpoint by plugin/version |
+| `rabbitmq_queue_consumers` or `rabbitmq_detailed_queue_consumers` | Consumer count drops to 0 | Series names vary by Prometheus endpoint/config |
+| `rabbitmq_queue_messages_unacked` | Detects in-flight deliveries awaiting ACK | Do not confuse with ready |
+| `app.rabbit.listener.running` | Local container running/stopped | Observes lifecycle only; does not prove broker registration |
+| `app.rabbit.listener.registration.failures` | Missing queue, auth failures, cancel/recover loops | Derived from app events/logging |
+| `app.rabbit.listener.recovery.attempts` | Container repeatedly attempting reconnect | Classify exceptions to avoid noisy alerts |
+| `app.rabbit.business.processed.total` | Business logic actually committed | Do not rely solely on consumer ACK |
+| `app.rabbit.consumer.effective.lag` | Message age from origin to business commit | Requires a clearly defined source timestamp |
 
-**Quan trọng:** RabbitMQ Prometheus plugin có những metric families/endpoint chi tiết; không mặc định mọi tên metric `rabbitmq_detailed_*` xuất hiện trên `/metrics` của mọi môi trường. Kiểm tra thực tế exposition endpoint và Prometheus scrape config.
+**Important:** RabbitMQ's Prometheus plugin offers detailed metric families/endpoints; do not assume every `rabbitmq_detailed_*` metric appears on `/metrics` in every environment. Inspect your actual exposition endpoint and Prometheus scrape config.
 
-### 11.1. Alert có ý nghĩa nghiệp vụ
+### 11.1. Business-Meaningful Alerts
 
-Một alert có thể là:
+A strong alert condition:
 
-> Queue `orders.created.work` có ready lớn hơn 100 trong 5 phút **và** consumer count bằng 0, trong khi publish rate vẫn dương.
+> Queue `orders.created.work` has ready > 100 for 5 minutes **and** consumer count equals 0 while publish rate remains positive.
 
-Kết hợp điều kiện tránh báo nhầm khi queue cố ý tạm dừng vài giây trong rolling deployment. Tuy nhiên nếu queue rất quan trọng, **consumer count=0 liên tục** cũng có thể cần alert ngay cả khi chưa có message, vì hệ thống sẽ mất năng lực nhận sự kiện mới.
+Combining conditions avoids false positives when consumers briefly pause for a few seconds during rolling deployments. However, for critical queues, **sustained consumer count=0** can warrant alerting even before messages arrive, because the system has lost ingestion readiness.
 
-Nên có alert tách biệt:
+Separate alerts cleanly:
 
-- **Critical:** Critical queue không có consumer ngoài maintenance window.
-- **Critical:** Queue có ready tăng + consumers=0.
-- **Warning:** Consumer recovery loop hoặc broker cancels liên tục.
-- **Warning:** Unacked cao + ACK rate thấp, vì đây là bottleneck khác.
-- **Critical:** End-to-end business event age vượt SLO, dù RabbitMQ queue depth có vẻ thấp.
+- **Critical:** Critical queue has zero consumers outside a maintenance window.
+- **Critical:** Queue has rising ready messages + `consumers=0`.
+- **Warning:** Consumer recovery loops or repeated broker cancellations.
+- **Warning:** High unacked + low ACK rate, indicating a different bottleneck.
+- **Critical:** End-to-end business event age exceeds SLO, even if RabbitMQ queue depth looks low.
 
-**Readiness/health caveat:** Spring Boot Rabbit health contributor thường tập trung vào kết nối hoặc một thao tác broker phù hợp, **không mặc định chứng minh mọi `@RabbitListener` đang đăng ký và xử lý đúng queue**. Cần bổ sung health logic cho critical listener hoặc metrics từ broker khi mục tiêu đó là bắt buộc.
+**Readiness/health caveat:** Spring Boot's Rabbit health contributor usually checks connectivity or a lightweight broker operation, **not whether every `@RabbitListener` is registered and actively consuming the right queue**. Add custom health checks for critical listeners or broker-side metrics when that guarantee is required.
 
-## 12. Runbook khôi phục không làm mất message
+## 12. Recovery Runbook Without Losing Messages
 
-### 12.1. Phân loại trước khi thao tác
+### 12.1. Triage Before Acting
 
-| Trường hợp | Hành động đúng | Điều cần tránh |
+| Case | Right action | What to avoid |
 |---|---|---|
-| Listener `autoStartup=false` có chủ đích | Xác nhận change/maintenance đã kết thúc, start container có kiểm soát | Restart cả cluster RabbitMQ không cần thiết |
-| Component scan/profile sai | Sửa deploy config/code, rollout đúng artifact | Purge queue để ready về 0 |
-| Sai vhost/credentials | Sửa secret, permissions, endpoint rồi reconnect | Tăng prefetch/concurrency vô ích |
-| Queue missing vì chưa provision | Restore topology đúng, xác minh quyền và dữ liệu cũ | Tạo queue cùng tên nhưng type/arguments khác |
-| Queue bị xóa khi đang consume | Điều tra audit, recreate bằng quy trình được phê duyệt, đánh giá mất dữ liệu | Khẳng định backlog cũ sẽ tự phục hồi |
-| Channel ack timeout | Điều tra handler/DB, timeout config, ACK mode; sau đó recovery | Tăng timeout vô hạn mà không chữa handler |
-| Quorum queue unavailable | Khôi phục majority/leader theo runbook broker | Xóa/force-recreate queue tùy tiện |
-| Consumers còn nhưng unacked cao | Tối ưu downstream, prefetch, retry/backpressure | Coi đây là lỗi listener “chưa chạy” |
+| Intentional `autoStartup=false` | Confirm maintenance/change finished; start container cleanly | Restarting the entire RabbitMQ cluster unnecessarily |
+| Wrong component scan/profile | Fix deploy config/code, roll out the right artifact | Purging the queue to reset ready to 0 |
+| Wrong vhost/credentials | Fix secret, permissions, endpoint, then reconnect | Uselessly increasing prefetch/concurrency |
+| Queue missing because unprovisioned | Restore right topology, verify permissions and older data | Creating a queue with the same name but different type/args |
+| Queue deleted mid-consumption | Audit who deleted it, recreate via approved procedure, assess data loss | Claiming old backlog will restore itself |
+| Channel ack timeout | Fix handler/DB, timeout config, ACK mode; then recover | Raising timeouts infinitely without fixing the handler |
+| Quorum queue unavailable | Restore majority/leader per broker runbook | Arbitrarily deleting/force-recreating the queue |
+| Consumers present but high unacked | Optimize downstream, prefetch, retry/backpressure | Treating it as a "listener not running" bug |
 
-### 12.2. Quy trình từng bước
+### 12.2. Step-by-Step Procedure
 
-1. **Giữ nguyên backlog:** Không purge, delete hay sửa queue arguments. Nếu queue là business-critical, đánh dấu incident và bảo vệ bằng chứng.
-2. **Chụp số liệu:** Ready/unacked/consumers, queue type, vhost, publish/deliver/ack rates, logs lúc consumer count giảm.
-3. **Kiểm tra local lifecycle:** Bean/listener ID, registry `isRunning()`, `autoStartup`, profiles, application pod status.
-4. **Kiểm tra broker registration:** `list_consumers` trên đúng vhost; consumer tags, connection/channel, exclusive/SAC nếu có.
-5. **Kiểm tra failure reason:** `basic.cancel`, `404` queue missing, `403` permission, `PRECONDITION_FAILED`, network/heartbeat, quorum leader.
-6. **Sửa nguyên nhân gốc:** Provision topology, restore quyền, sửa factory/vhost, khôi phục cluster, hoặc start listener theo quy trình.
-7. **Giới hạn tốc độ phục hồi:** Khi backlog lớn, tăng concurrency/prefetch từ từ, bảo vệ DB/HTTP downstream và sử dụng idempotency.
-8. **Quan sát tiến triển:** Consumer count >0, deliver/ACK rates dương, ready giảm theo thời gian, unacked không bị kẹt kéo dài.
-9. **Đối soát nghiệp vụ:** Event IDs đã commit, duplicate skips, DLQ và retry backlog, không chỉ queue depth.
-10. **Đóng incident:** Ghi root cause, timeline, preventive action, alert và test regression.
+1. **Preserve the backlog:** Do not purge, delete, or alter queue arguments. If business-critical, declare an incident and protect evidence.
+2. **Capture baselines:** Ready/unacked/consumers, queue type, vhost, publish/deliver/ack rates, and logs from when consumer count dropped.
+3. **Check local lifecycle:** Bean/listener ID, registry `isRunning()`, `autoStartup`, profiles, app pod status.
+4. **Check broker registration:** `list_consumers` in the right vhost; consumer tags, connection/channel, exclusive/SAC if enabled.
+5. **Identify the failure reason:** `basic.cancel`, `404` missing queue, `403` permission, `PRECONDITION_FAILED`, network/heartbeat, or quorum leader.
+6. **Fix the root cause:** Provision topology, restore permissions, fix factory/vhost, heal cluster, or start listener per procedure.
+7. **Rate-limit recovery:** For large backlogs, ramp concurrency/prefetch gradually, protect downstream DB/HTTP services, and enforce idempotency.
+8. **Verify progress:** Consumer count > 0, positive deliver/ACK rates, ready steadily declining, unacked not piling up indefinitely.
+9. **Reconcile business state:** Committed event IDs, duplicate skips, DLQ, and retry backlogs—not just queue depth.
+10. **Close the incident:** Document root cause, timeline, preventive actions, alerts, and regression tests.
 
-### 12.3. Backlog sau khi listener chạy lại
+### 12.3. Backlog Surge Once the Listener Resumes
 
-Nếu listener đã ngừng trong 30 phút, có thể có hàng trăm nghìn message ready. Khi khôi phục:
+If a listener was down for 30 minutes, hundreds of thousands of ready messages may be waiting. On recovery:
 
-- Không tăng `concurrentConsumers` lên cực lớn ngay lập tức; DB có thể bị connection starvation và queue lại chuyển thành unacked backlog.
-- Dùng backpressure/rate limiting khi downstream có quota.
-- Xem publish rate có cao hơn ACK rate hay không; nếu vẫn cao hơn, backlog tiếp tục tăng dù listener đã hoạt động.
-- Giữ retry hữu hạn/backoff, phân loại poison messages để tránh một message hỏng làm container thất bại lặp lại.
-- Consumer phải idempotent: các delivery chưa ACK trước sự cố có thể được broker giao lại sau reconnect.
+- Do not immediately crank `concurrentConsumers` to the ceiling; the DB may hit connection starvation and turn ready backlog into an unacked backlog.
+- Apply backpressure/rate limiting when downstream services have quotas.
+- Compare publish rate vs ACK rate; if publish rate still exceeds ACK rate, backlog continues growing even with healthy listeners.
+- Keep retries bounded with backoff and isolate poison messages so one bad message does not crash-loop containers.
+- Keep consumers idempotent: deliveries unacknowledged before the incident may be redelivered after reconnect.
 
-**Một kết luận “đã phục hồi” phải dựa trên nghiệp vụ đã tiến triển**, không chỉ `isRunning()=true` hoặc ready giảm về 0 do purge.
+**A "recovered" verdict must rest on advancing business state**, not merely `isRunning()=true` or ready dropping to 0 via purge.
 
-## 13. Integration test mô phỏng listener chưa chạy
+## 13. Integration Test Simulating an Unstarted Listener
 
-Unit test với Mockito chỉ cho biết app đã gọi `RabbitTemplate` hoặc method handler nào; nó **không thể chứng minh broker có consumer đăng ký hay ready backlog được tiêu thụ sau container.start()**. Vì vậy cần integration test trên RabbitMQ thật, ví dụ dùng Testcontainers.
+Mockito unit tests only verify which methods app code called on `RabbitTemplate` or handlers; they **cannot prove the broker has a registered consumer or that ready backlog drains after `container.start()`**. Write integration tests against real RabbitMQ, for example using Testcontainers.
 
-### 13.1. Mô hình kiểm thử
+### 13.1. Test Model
 
 ```text
 Spring Boot test -> RabbitTemplate -> direct exchange -> durable test queue
@@ -760,9 +760,9 @@ Spring Boot test -> RabbitTemplate -> direct exchange -> durable test queue
                                    after start:  handled=1, ready=0
 ```
 
-Các dependencies test cần có: Spring Boot AMQP, `spring-boot-starter-test`, Testcontainers RabbitMQ + JUnit Jupiter; có thể dùng Awaitility để chờ điều kiện bất đồng bộ. Ví dụ dùng Testcontainers 1.x; package container thay đổi ở Testcontainers 2.x.
+Required test dependencies: Spring Boot AMQP, `spring-boot-starter-test`, Testcontainers RabbitMQ + JUnit Jupiter; Awaitility works well for async assertions. Examples target Testcontainers 1.x; container package names changed in Testcontainers 2.x.
 
-### 13.2. Listener dành cho test
+### 13.2. Listener for the Test
 
 ```java
 @Component
@@ -784,7 +784,7 @@ public class TestOrdersListener {
 }
 ```
 
-Trong test, cần thêm topology riêng:
+In the test, declare isolated topology:
 
 ```java
 @TestConfiguration
@@ -808,11 +808,11 @@ public class TestOrderTopology {
 }
 ```
 
-Các class có `@Component`/`@TestConfiguration` phải được đưa vào context của integration test. Đảm bảo ứng dụng đang dùng một queue test **riêng**, không có service khác consume. Không chạy trên queue production.
+Ensure `@Component`/`@TestConfiguration` classes are included in the integration test context. Use a **dedicated** test queue with no other service consuming from it. Never run against production queues.
 
-### 13.3. Test start listener và giải phóng backlog
+### 13.3. Test Starting the Listener and Draining Backlog
 
-Các bước cốt lõi (đặt trong một test class có `@SpringBootTest`, RabbitMQ Testcontainer và `@DynamicPropertySource` kết nối đến mapped port):
+Core test steps (inside a `@SpringBootTest` class with a RabbitMQ Testcontainer and `@DynamicPropertySource` pointing to the mapped port):
 
 ```java
 @Autowired RabbitTemplate template;
@@ -822,7 +822,7 @@ Các bước cốt lõi (đặt trong một test class có `@SpringBootTest`, Ra
 
 @Test
 void queuedMessageWaitsUntilListenerStarts() throws Exception {
-    // Đảm bảo topology đã được khai báo và listener đang dừng.
+    // Ensure topology is declared while the listener remains stopped.
     admin.initialize();
 
     MessageListenerContainer container =
@@ -833,7 +833,7 @@ void queuedMessageWaitsUntilListenerStarts() throws Exception {
     template.convertAndSend(
             "it.listener.events", "created", "ORDER-501");
 
-    // Không dùng Thread.sleep. Chờ broker ghi nhận message ready.
+    // Do not use Thread.sleep. Wait for broker to report ready message.
     await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
         Map<String, Object> stats =
                 admin.getQueueProperties("it.listener.orders");
@@ -847,7 +847,7 @@ void queuedMessageWaitsUntilListenerStarts() throws Exception {
         assertThat(consumers).isZero();
     });
 
-    // Khôi phục consumer một cách có kiểm soát.
+    // Start consumer in a controlled manner.
     container.start();
 
     await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
@@ -865,61 +865,61 @@ void queuedMessageWaitsUntilListenerStarts() throws Exception {
 }
 ```
 
-**Chú ý kiểu dữ liệu:** Các giá trị trả từ `RabbitAdmin.getQueueProperties` là `Number`; ép sang `intValue()` trước khi dùng AssertJ `isEqualTo(...)` hoặc `isZero()` như đoạn kiểm thử. Phương thức này truy vấn queue bằng passive declaration và có thể trả `null` khi queue không tồn tại, vì vậy cần kiểm tra null trước khi đọc stats. Truy vấn chỉ phục vụ chẩn đoán/test có giới hạn; không gọi nó với tần suất cao trên đường xử lý mỗi message.
+**Data type note:** Values returned by `RabbitAdmin.getQueueProperties` are `Number`; convert via `intValue()` before calling AssertJ `isEqualTo(...)` or `isZero()` as shown. This method queries the queue via passive declaration and can return `null` if the queue does not exist, so check for null before reading stats. Use this query strictly for bounded diagnostics/tests, never at high frequency on every message path.
 
-Dự án thực cần cleanup queue sau test, cô lập listener ID và tên queue để không bị xung đột khi CI chạy parallel. Có thể dùng suffix unique/queue properties hay một context riêng cho test. Khi container đã nhận delivery, verify danh sách processed an toàn thread bằng `CopyOnWriteArrayList`; nếu handler có DB transaction, thay bằng kiểm tra DB commit và idempotency.
+Real projects should clean up queues after tests and isolate listener IDs and queue names to avoid collisions during parallel CI runs. Use unique suffixes/properties or dedicated test contexts. Keep processed-message tracking thread-safe with `CopyOnWriteArrayList`; if the handler executes DB transactions, assert DB commits and idempotency instead.
 
-### 13.4. Những chi tiết cần tránh trong integration test
+### 13.4. Pitfalls to Avoid in Integration Tests
 
-- **Không** gọi `Thread.sleep(1000)` rồi assert readiness; dùng `Awaitility` hoặc polling có timeout.
-- **Không** dùng `RabbitTemplate.receive(...)` để quan sát ready trên queue đang test lifecycle: lệnh này **tự lấy message** và làm sai số liệu test.
-- **Không** dùng consumer thật khác cạnh tranh trên queue test.
-- **Không** bắt buộc broker count thay đổi ngay lập tức: registration/delivery/ACK bất đồng bộ.
-- **Không** test “stop listener” bằng xóa queue thật rồi giả định message cũ vẫn tồn tại.
-- **Không** dùng một listener có `autoStartup=false` mà vẫn kỳ vọng broker `consumers=1` trước start.
-- **Không** chỉ assert ready giảm: phải kiểm tra handler/business side effect để chứng minh message được xử lý chứ không bị purge/drop.
+- **Do not** call `Thread.sleep(1000)` and assert readiness; use `Awaitility` or bounded polling.
+- **Do not** call `RabbitTemplate.receive(...)` to inspect ready count during a lifecycle test: that **consumes the message itself** and skews test state.
+- **Do not** let another live consumer compete on the test queue.
+- **Do not** assert immediate broker count changes: registration, delivery, and ACK are asynchronous.
+- **Do not** test "stop listener" by deleting a real queue and expecting old messages to survive.
+- **Do not** use `autoStartup=false` while expecting broker `consumers=1` before calling `start()`.
+- **Do not** assert only that ready dropped: verify handler/business side effects to prove messages were processed rather than purged or dropped.
 
-## 14. Kiểm thử broker cancel và recovery
+## 14. Testing Broker Cancel and Recovery
 
-### 14.1. Test broker-side consumer cancellation
+### 14.1. Testing Broker-Side Consumer Cancellation
 
-Chạy trên **lab riêng**:
+Run in an **isolated lab**:
 
-1. Tạo queue có tên cố định cho test, khởi chạy listener và chờ broker hiện `consumers=1`.
-2. Tạm **xóa queue test** bằng API/broker control để tạo consumer cancellation.
-3. Quan sát Spring logs/events: consumer nhận cancel hoặc registration failure, `consumers=0` (hoặc queue không còn tồn tại).
-4. Xác định container đang retry/recover như thế nào theo version và cấu hình.
-5. Khai báo lại queue với **đúng arguments**, binding và permissions.
-6. Chờ consumer đăng ký lại và publish **một message mới**; xác minh handler nhận message.
-7. Không khẳng định message cũ từ queue bị xóa đã được bảo toàn: deletion làm mất nội dung queue.
+1. Create a fixed-name test queue, start the listener, and wait until the broker shows `consumers=1`.
+2. Temporarily **delete the test queue** via broker API/control to trigger consumer cancellation.
+3. Observe Spring logs/events: consumer receives cancellation or registration failure, `consumers=0` (or queue no longer exists).
+4. Observe how the container retries/recovers under your version and settings.
+5. Redeclare the queue with **matching arguments**, bindings, and permissions.
+6. Wait for the consumer to re-register and publish **a new message**; verify the handler receives it.
+7. Never claim old messages from the deleted queue were preserved: queue deletion destroys queue contents.
 
-**Không thực hiện kịch bản này trên production** hoặc queue có dữ liệu thật. Nó kiểm tra khả năng ứng dụng **nhận tín hiệu cancel và recover**, không phải kiểm thử backup.
+**Never run this scenario in production** or on queues holding real data. It tests the app's ability to **detect cancellations and recover**, not backup durability.
 
-### 14.2. Test application-initiated stop/start
+### 14.2. Testing Application-Initiated Stop/Start
 
-1. Có queue durable và listener chạy với ID cố định.
-2. Gọi `registry.getListenerContainer(id).stop()` trong lab.
-3. Xác minh broker consumer count giảm về 0.
-4. Publish một message mới; nó trở thành `ready`.
-5. Gọi `start()`; message được giao và ACK sau khi xử lý.
-6. Đối chiếu thời điểm stop/start với application audit log, để phân biệt maintenance có chủ đích với broker cancel.
+1. Create a durable queue and running listener with a fixed ID.
+2. Call `registry.getListenerContainer(id).stop()` in the lab.
+3. Verify broker consumer count drops to 0.
+4. Publish a new message; it stays `ready`.
+5. Call `start()`; the message is delivered and ACKed after processing.
+6. Correlate stop/start timestamps with app audit logs to distinguish intentional maintenance from broker cancellations.
 
-Dừng một listener không đồng nghĩa xóa durable queue. Nếu data bị mất sau stop/start, cần điều tra TTL, expiration, DLX, purge, queue auto-delete hoặc route khác.
+Stopping a listener does not delete a durable queue. If data goes missing after stop/start, investigate TTL, expiration, DLX, purge, auto-delete queues, or alternate routing.
 
-### 14.3. Test permission và missing queue
+### 14.3. Testing Permissions and Missing Queues
 
-Trong môi trường test:
+In a test environment:
 
-- Chạy consumer bằng service account không có quyền read trên queue; xác minh lỗi đăng ký, broker consumer count=0 và log permissions.
-- Chạy app trước khi provision queue; quan sát missing queue log và chính sách retry/fatal.
-- Provision queue đúng type/vhost, cấp quyền cần thiết và xác minh consumer hoạt động.
-- Cố ý dùng sai vhost và tạo queue cùng tên ở vhost khác để chứng minh phải đối chiếu cả vhost, không chỉ queue name.
+- Run a consumer with a service account lacking `read` permission on the queue; verify registration error, broker `consumers=0`, and permission logs.
+- Start the app before provisioning the queue; observe missing-queue logs and retry/fatal policy.
+- Provision the queue with right type/vhost, grant required permissions, and verify the consumer works.
+- Intentionally point to the wrong vhost and create an identically named queue in another vhost to demonstrate why you must always verify both vhost and queue name.
 
-Những test này ngăn nhóm phát triển chẩn đoán nhầm “RabbitMQ không deliver” khi consumer thực chất chưa subscribe được.
+These tests prevent teams from misdiagnosing "RabbitMQ isn't delivering" when the consumer never even subscribed.
 
-## 15. Tình huống tổng hợp: xử lý incident thực tế
+## 15. Capstone Scenario: Handling a Real Incident
 
-Giả sử ngày triển khai mới, RabbitMQ hiển thị:
+Suppose on a deployment day, RabbitMQ shows:
 
 ```text
 vhost=/orders
@@ -932,22 +932,22 @@ deliver_rate=0 msg/s
 ack_rate=0 msg/s
 ```
 
-Spring Boot pod vẫn báo `UP` trên health endpoint. Operator nghĩ “ứng dụng khỏe, broker đang bị delay”.
+The Spring Boot pod still reports `UP` on its health endpoint. An operator assumes "the app is healthy, the broker is lagging."
 
-Các bước chính xác:
+Right steps:
 
-1. Kiểm tra **RabbitMQ queue/vhost** trùng với Spring app config. Nếu vhost sai, sửa endpoint trước.
-2. Dùng `RabbitListenerEndpointRegistry` thấy `ordersCreatedListener` có trong registry nhưng `isRunning()=false`.
-3. Kiểm tra config deploy mới và phát hiện `spring.rabbitmq.listener.simple.auto-startup=false` trong profile production hoặc một operator gọi `stop()` nhưng chưa resume.
-4. Xác minh đây không phải pause có chủ đích; sửa config/điều phối restart hoặc dùng controlled `start()`.
-5. Chờ broker consumer count tăng (ví dụ lên 2 với `concurrentConsumers=2`) và deliver/ack rates phục hồi.
-6. Đo ready trend: nếu rate ACK lớn hơn publish rate, backlog giảm dần; nếu không, cần capacity planning.
-7. Theo dõi DB latency, unacked và DLQ; không tăng concurrency quá nhanh vì có thể làm DB quá tải.
-8. Đối soát event IDs đã xử lý, duplicate skips và business state.
+1. Match **RabbitMQ queue/vhost** against the Spring app's config. If the vhost is wrong, fix the endpoint first.
+2. Inspect `RabbitListenerEndpointRegistry`: `ordersCreatedListener` is registered yet `isRunning()=false`.
+3. Inspect the new deployment config and discover `spring.rabbitmq.listener.simple.auto-startup=false` in the production profile, or an operator called `stop()` and never resumed it.
+4. Confirm it is not an intentional maintenance pause; fix config / coordinate restart or invoke controlled `start()`.
+5. Wait for broker consumer count to rise (e.g., to 2 with `concurrentConsumers=2`) and deliver/ack rates to recover.
+6. Measure ready trend: if ACK rate exceeds publish rate, backlog drains; if not, capacity planning is needed.
+7. Watch DB latency, unacked, and DLQ; avoid scaling concurrency too aggressively and overloading the DB.
+8. Reconcile processed event IDs, duplicate skips, and business state.
 
-**Kết luận:** Pod “UP” hoặc `container.isRunning()` không đủ. Chỉ sự kết hợp **consumer registration trên broker + ACK throughput + business commit** mới xác nhận đường xử lý đã phục hồi.
+**Conclusion:** Pod "UP" or `container.isRunning()` is insufficient. Only **broker-side consumer registration + ACK throughput + business commits** confirm the processing pipeline has recovered.
 
-### 15.1. Một incident trông giống nhưng nguyên nhân khác
+### 15.1. A Similar-Looking Incident with a Different Root Cause
 
 ```text
 messages_ready=24870
@@ -958,64 +958,63 @@ deliver_rate=1/s
 ack_rate=1/s
 ```
 
-Ở đây listener **đã đăng ký**, nhưng broker có 40 delivery chưa ACK; nếu mỗi consumer `prefetch=20`, có thể cả hai đã đầy prefetch. Kiểm tra DB/HTTP call, lock contention, listener threads và timeout. Giải pháp **không** phải “bật @EnableRabbit” mà là xử lý bottleneck nghiệp vụ/downstream.
+Here listeners **are registered**, yet the broker has 40 unacked deliveries; if each consumer has `prefetch=20`, both are prefetch-saturated. Inspect DB/HTTP calls, lock contention, listener threads, and timeouts. The fix is **not** "add `@EnableRabbit`"—it is resolving the downstream/business bottleneck.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Điều đúng cần nhớ |
+| Misconception | Reality to keep in mind |
 |---|---|
-| “Ready tăng thì broker không route được.” | Message ready đã **ở trong queue**; cần kiểm tra consumer và đúng queue/vhost. |
-| “Spring pod UP nghĩa là `@RabbitListener` đang consume.” | Health có thể chỉ kiểm tra kết nối, không bảo đảm broker registration. |
-| “`isRunning()=true` nghĩa là broker consumers>0.” | Container có thể đang reconnect hoặc lỗi đăng ký. |
-| “Consumers>0 thì ready không thể tăng.” | Prefetch đầy, handler chậm, SAC hoặc consumer capacity thấp vẫn tạo backlog. |
-| “Unacked nghĩa là message đã xử lý xong.” | Đã delivery nhưng chưa có ACK, có thể vẫn đang xử lý/chờ buffer. |
-| “Một exception trong listener luôn hủy consumer.” | Thường container tiếp tục và xử lý reject/requeue; phải xem lỗi lifecycle cụ thể. |
-| “Đổi `prefetch=1000` sẽ làm listener đã dừng chạy lại.” | Prefetch không khởi tạo hay đăng ký consumer. |
-| “Queue bị xóa rồi tạo lại cùng tên thì message cũ còn.” | Xóa queue có thể làm mất toàn bộ nội dung queue cũ. |
-| “Không thấy consumer nghĩa là queue không tồn tại.” | Queue có thể vẫn tồn tại và tích lũy ready. |
-| “Publisher và listener cùng queue name nên chắc dùng chung queue.” | Queue name nằm trong vhost/broker; có thể khác endpoint. |
-| “Consumer cancelled đồng nghĩa mất mọi message trong queue durable.” | Cancel/stop consumer không tự xóa durable queue; **queue deletion** thì khác. |
-| “Quorum leader election giống listener autoStartup=false.” | Một bên là broker queue availability, một bên là local lifecycle. |
-| “Ready về 0 là incident giải quyết.” | Có thể do purge/reject; phải kiểm tra DB business commit/ACK và DLQ. |
-| “Restart app liên tục sẽ tự chữa mọi lỗi.” | Permission/topology/quorum sai sẽ khiến recovery loop kéo dài. |
+| "Ready is rising so the broker isn't routing." | Ready messages are already **in the queue**; check consumers and right queue/vhost. |
+| "Spring pod UP means `@RabbitListener` is consuming." | Health checks may only verify connectivity, not broker consumer registration. |
+| "`isRunning()=true` means broker `consumers > 0`." | The container may be reconnecting or failing registration. |
+| "With `consumers > 0`, ready cannot rise." | Full prefetch, slow handlers, SAC, or low consumer capacity still build backlogs. |
+| "Unacked means messages finished processing." | Delivered without ACK yet; may still be executing or buffered. |
+| "Any listener exception permanently cancels consumers." | Containers normally handle reject/requeue per policy; check specific lifecycle errors. |
+| "Setting `prefetch=1000` restarts a stopped listener." | Prefetch neither starts nor registers consumers. |
+| "Deleting and recreating a queue preserves old messages." | Deleting a queue destroys all its existing contents. |
+| "No consumers visible means the queue does not exist." | The queue may still exist and accumulate ready messages. |
+| "Publisher and listener share a queue name, so it's the same queue." | Queue names live inside vhosts/brokers; endpoints may differ. |
+| "Consumer cancelled means all durable queue messages are lost." | Stopping/cancelling a consumer does not delete a durable queue; **queue deletion** does. |
+| "Quorum leader election is the same as `autoStartup=false`." | One is broker queue availability; the other is local app lifecycle. |
+| "Ready dropping to 0 means the incident is solved." | Could be purge/reject; verify DB business commits/ACKs and DLQ. |
+| "Restarting the app repeatedly fixes everything." | Wrong permissions/topology/quorum will just prolong the recovery loop. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `messages_ready` khác `messages_unacknowledged` thế nào?
-2. Nếu queue ready=5000, unacked=0, consumers=0, bước kiểm tra nào nên ưu tiên?
-3. Tại sao phải xác minh virtual host dù tên queue ở publisher và listener giống nhau?
-4. `RabbitListenerEndpointRegistry.getListenerContainer(id)` trả `null` nói lên điều gì?
-5. Vì sao `container.isRunning()=true` chưa bảo đảm broker đã có consumer?
-6. `autoStartup=false` có thể được đặt ở những vị trí nào?
-7. Khi broker xóa queue đang có consumer, điều gì xảy ra với đăng ký consumer và dữ liệu queue?
-8. Khi app stop consumer mà không xóa durable queue, các message mới được route tới queue ra sao?
-9. Vì sao `consumers>0` mà `ready` vẫn có thể tăng?
-10. Nếu channel bị đóng do consumer ACK timeout, vì sao ready có thể tăng trở lại?
-11. `basic.cancel` khác với exception nghiệp vụ bên trong `@RabbitListener` ra sao?
-12. Vì sao một RabbitMQ TCP health check hoặc Spring Boot health UP chưa đủ?
-13. Nếu queue quorum mất majority, tăng listener concurrency có giải quyết được không?
-14. Khi backlog lớn sau recovery, vì sao không nên tăng ngay prefetch/concurrency đến mức tối đa?
-15. Một integration test tốt cho “listener chưa chạy” cần khẳng định ba điều kiện nào?
-16. Những số liệu nào cho biết hệ thống **thực sự** đã phục hồi đường xử lý?
+1. How does `messages_ready` differ from `messages_unacknowledged`?
+2. If a queue has `ready=5000`, `unacked=0`, `consumers=0`, which check comes first?
+3. Why must you verify the virtual host even when publisher and listener share the exact same queue name?
+4. What does `RabbitListenerEndpointRegistry.getListenerContainer(id)` returning `null` indicate?
+5. Why does `container.isRunning()=true` not guarantee the broker has a consumer?
+6. Where can `autoStartup=false` be configured?
+7. When the broker deletes a queue with active consumers, what happens to consumer registrations and queue data?
+8. When an app stops a consumer without deleting a durable queue, what happens to newly routed messages?
+9. Why can `ready` keep growing even when `consumers > 0`?
+10. If a channel closes due to consumer ACK timeout, why can `ready` climb again?
+11. How does `basic.cancel` differ from a business exception thrown inside `@RabbitListener`?
+12. Why is a RabbitMQ TCP health check or Spring Boot health `UP` insufficient?
+13. If a quorum queue loses majority, will increasing listener concurrency resolve it?
+14. During a large backlog recovery, why should you not immediately max out prefetch/concurrency?
+15. What three conditions should a strong integration test assert for an "unstarted listener"?
+16. Which metrics prove the processing pipeline has **truly** recovered?
 
-**Đáp án gợi ý:** (1) Chưa giao vs đã giao chưa ACK. (2) Broker consumer registration và local lifecycle. (3) Queue khác vhost là namespace khác. (4) Endpoint không được registry quản lý/đăng ký. (5) Có thể đang recover/chưa basic.consume thành công. (6) Annotation/factory/Boot config/lifecycle control. (7) Registration bị cancel; queue bị xóa thì dữ liệu queue cũ mất. (8) Có thể nằm ready trong durable queue. (9) Handler chậm, prefetch, SAC, capacity. (10) Unacked deliveries có thể được requeue/redeliver. (11) Cancel là sự kiện consumer lifecycle, không phải mọi business exception. (12) Không chứng minh critical queue đang được consume. (13) Không, phải khôi phục quorum. (14) Dễ gây DB overload và duplicate/retry. (15) Trước start: consumers=0 + ready>0; sau start: handler nhận, ready giảm. (16) Consumer count, deliver/ACK throughput, backlog trend, DB commits, DLQ và event ID reconciliation.
+**Suggested answers:** (1) Not yet delivered vs delivered and awaiting ACK. (2) Broker consumer registration and local lifecycle. (3) Same queue name in different vhosts is a different namespace. (4) Endpoint is not registered/managed by the registry. (5) It may be recovering or failing `basic.consume`. (6) Annotation/factory/Boot config/lifecycle control. (7) Registrations are cancelled; deleting the queue loses old messages. (8) They wait ready in the durable queue. (9) Slow handlers, prefetch, SAC, capacity. (10) Unacked deliveries may be requeued/redelivered. (11) Cancel is a consumer lifecycle event, not a normal business exception. (12) Does not prove critical queues are actively consumed. (13) No, quorum must be restored. (14) Easily causes DB overload and duplicate/retry storms. (15) Before start: `consumers=0` + `ready > 0`; after start: handler receives, `ready` drops. (16) Consumer count, deliver/ACK throughput, backlog trend, DB commits, DLQ, and event ID reconciliation.
 
-## 18. Tổng kết
+## 18. Summary
 
-Khi message nằm **ready** vì listener chưa chạy hoặc bị hủy, câu hỏi đầu tiên không phải “RabbitMQ có gửi nhanh không?”, mà là **broker có consumer thực sự đăng ký trên đúng queue/vhost hay không**. `messages_ready` khác `messages_unacknowledged`, và `container.isRunning()` của Spring khác **`consumers`** broker nhìn thấy. Ba tín hiệu này giúp phân biệt listener chưa khởi tạo, bị stop/cancel, mất connection với consumer đang chạy nhưng xử lý chậm.
+When messages sit in **ready** because a listener never started or was cancelled, the first question is not "Is RabbitMQ sending fast enough?"—it is **whether the broker actually has consumers registered on the right queue and vhost**. `messages_ready` differs from `messages_unacknowledged`, and Spring's `container.isRunning()` differs from the **`consumers`** count seen by the broker. Together, these signals separate an uninitialized, stopped/cancelled, or disconnected listener from a running-but-slow consumer.
 
-Với **Spring AMQP**, hãy kiểm tra `@RabbitListener`, `RabbitListenerEndpointRegistry`, `autoStartup`, component scan, container factory, connection/vhost/permissions, queue topology và broker cancellation/channel shutdown logs. Sau khi khắc phục, không chỉ start listener rồi dừng điều tra: cần nhìn consumer count, deliver/ACK rates, ready trend, DB commit, duplicate và DLQ. Tránh xóa/purge backlog để “làm đẹp” dashboard.
+In **Spring AMQP**, inspect `@RabbitListener`, `RabbitListenerEndpointRegistry`, `autoStartup`, component scan, container factories, connection/vhost/permissions, queue topology, and broker cancellation/channel shutdown logs. After fixing the root cause, do not stop at starting the listener: verify consumer count, deliver/ACK rates, ready trend, DB commits, duplicates, and DLQ. Avoid purging/deleting backlogs just to make dashboards look clean.
 
-**Nguyên tắc vận hành:** Một listener khỏe phải **tồn tại trong ứng dụng, đăng ký được với broker và tạo ra tiến triển nghiệp vụ**. Thiếu bất kỳ mắt xích nào, message vẫn có thể nằm ready dù Spring Boot pod và RabbitMQ node đều hiển thị UP.
+**Operational principle:** A healthy listener must **exist in the app, register on the broker, and drive business progress**. Missing any link leaves messages piling up in ready even while both Spring Boot pods and RabbitMQ nodes report UP.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queues, consumers, queue lifecycle và auto-delete/exclusive behavior.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registration, cancellation, acknowledgments và prefetch.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ready/unacked, ACK/NACK, redelivery.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue depth, consumer counts, delivery/ack rates.
-- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): detailed metrics và integration với Prometheus.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, listener endpoints và container factory.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/simple-message-listener-container.html): startup/recovery, missing queues và container behavior.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queues, consumers, queue lifecycle, and auto-delete/exclusive behavior.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registration, cancellation, acknowledgements, and prefetch.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ready/unacked, ACK/NACK, and redelivery.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue depth, consumer counts, and delivery/ack rates.
+- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): detailed metrics and Prometheus integration.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, listener endpoints, and container factories.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/simple-message-listener-container.html): startup/recovery, missing queues, and container behavior.
 - [Spring AMQP — Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer-events.html): consumer failure/recovery application events.
-

@@ -1,40 +1,40 @@
-# Quy ước method query của repository
+# Repository Method Query Conventions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Spring Data LDAP** cung cấp cơ chế repository trên nền **Spring LDAP**: thay vì tự viết mọi lệnh tìm kiếm bằng `LdapTemplate.search(...)`, lập trình viên khai báo phương thức như `findByUid(...)` hoặc `findBySurnameAndEmail(...)`. Spring Data phân tích **tên phương thức** và tạo LDAP Search phù hợp với metadata ánh xạ của đối tượng.
+**Spring Data LDAP** provides a repository mechanism on top of **Spring LDAP**: instead of writing every search manually with `LdapTemplate.search(...)`, developers declare methods such as `findByUid(...)` or `findBySurnameAndEmail(...)`. Spring Data parses the **method name** and creates an LDAP Search matching the object's mapping metadata.
 
-Trong chương **Repository**, bài học này giúp bạn:
+In the **Repository** chapter, this lesson helps you:
 
-1. Phân biệt **derived query method** (truy vấn suy ra từ tên phương thức) với phương thức CRUD có sẵn và với `@Query` khai báo LDAP filter trực tiếp.
-2. Hiểu cú pháp `find…By<Property><Keyword>`, cách nối điều kiện `And`/`Or` và các keyword thực sự được hỗ trợ trong Spring Data LDAP.
-3. Viết entity ODM có `@Entry`, `@Id`, `@Attribute` và interface `LdapRepository<T>`; nhận ra tên property Java khác tên LDAP attribute.
-4. Lựa chọn kiểu trả về phù hợp, xử lý 0/nhiều kết quả, DN, base DN, ACL và dữ liệu nhiều giá trị.
-5. Biết khi nào chuyển sang `@Query`, `LdapQuery` hoặc `LdapTemplate`; đặc biệt tránh áp dụng máy móc quy ước phân trang/sắp xếp của Spring Data JPA cho LDAP.
-6. Thiết kế kiểm thử để phát hiện sai filter, sai scope, thiếu quyền và rủi ro LDAP injection.
+1. Distinguish **derived query methods** (queries derived from method names) from built-in CRUD methods and from `@Query` declaring an LDAP filter directly.
+2. Understand the `find…By<Property><Keyword>` syntax, how `And`/`Or` conditions are combined, and which keywords are actually supported in Spring Data LDAP.
+3. Write an ODM entity with `@Entry`, `@Id`, and `@Attribute`, and an `LdapRepository<T>` interface; recognize that Java property names differ from LDAP attribute names.
+4. Choose appropriate return types, and handle 0 or multiple results, DNs, base DNs, ACLs, and multi-valued data.
+5. Know when to switch to `@Query`, `LdapQuery`, or `LdapTemplate`; especially avoid mechanically applying Spring Data JPA pagination/sorting conventions to LDAP.
+6. Design tests to catch wrong filters, wrong scopes, missing permissions, and LDAP injection risks.
 
-Nội dung áp dụng cho module **SPRING_LDAP** khi làm việc với DN, schema, filter, `ContextSource`, `LdapTemplate` và ODM. `LdapClient` có thể là lựa chọn khác cho truy vấn lập trình trực tiếp, nhưng **method-name query derivation** ở đây là tính năng của **Spring Data LDAP repository**, không phải một quy tắc tự động của mọi API LDAP.
+This content applies to the **SPRING_LDAP** module when working with DNs, schema, filters, `ContextSource`, `LdapTemplate`, and ODM. `LdapClient` can be another option for direct programmatic queries, but **method-name query derivation** here is a feature of **Spring Data LDAP repositories**, not an automatic rule across all LDAP APIs.
 
-## 1. Repository được tạo từ interface như thế nào?
+## 1. How Is a Repository Created from an Interface?
 
-Với Spring Data LDAP, bạn khai báo một **entity ODM** đại diện cho entry và một **interface repository**. Spring tạo proxy lúc khởi tạo application context; khi gọi phương thức truy vấn đã khai báo, proxy dựng truy vấn LDAP rồi thực hiện bằng hạ tầng Spring LDAP.
+With Spring Data LDAP, you declare an **ODM entity** representing an entry and a **repository interface**. Spring creates a proxy when the application context starts; when a declared query method is invoked, the proxy builds an LDAP query and executes it using the Spring LDAP infrastructure.
 
 ~~~mermaid
 flowchart LR
-    A["Service gọi findBySurname('Tran')"] --> B["Spring Data LDAP repository proxy"]
-    B --> C["Phân tích method name"]
+    A["Service calls findBySurname('Tran')"] --> B["Spring Data LDAP repository proxy"]
+    B --> C["Parse method name"]
     C --> D["ODM metadata + LDAP filter"]
     D --> E["LdapTemplate / ContextSource"]
     E --> F["LDAP server (schema, ACL, search)"]
     F --> G["LDAP entries"]
-    G --> H["ODM map sang Java objects"]
+    G --> H["ODM maps to Java objects"]
 ~~~
 
-Một phương thức `findBy...` **không chạy SQL**, không dùng bảng và cột như JPA. Nó được chuyển thành điều kiện LDAP Search trên các attribute đã ánh xạ.
+A `findBy...` method **does not run SQL** and does not use tables and columns like JPA. It is translated into LDAP Search conditions over mapped attributes.
 
-### 1.1. Entity ODM mẫu
+### 1.1. Sample ODM entity
 
-Giả sử thư mục có base `dc=example,dc=org`, nhánh `ou=people` và entry:
+Suppose the directory has base `dc=example,dc=org`, branch `ou=people`, and entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -49,7 +49,7 @@ mail: lan@example.org
 telephoneNumber: +84 90 111 2222
 ~~~
 
-Class Java:
+Java class:
 
 ~~~java
 import javax.naming.Name;
@@ -85,7 +85,7 @@ public class DirectoryPerson {
     private String[] phoneNumbers;
 
     public DirectoryPerson() {
-        // Constructor để ODM khởi tạo entity.
+        // Constructor for ODM to instantiate the entity.
     }
 
     public Name getDn() { return dn; }
@@ -97,20 +97,20 @@ public class DirectoryPerson {
 }
 ~~~
 
-Các annotation quan trọng:
+Key annotations:
 
-| Annotation | Ý nghĩa đối với repository |
+| Annotation | Meaning for the Repository |
 | --- | --- |
-| `@Entry` | Khai báo object class và base của loại entry mà entity đại diện |
-| `@Id` | Trường định danh DN của entry; **kiểu `javax.naming.Name`** |
-| `@Attribute(name = "cn")` | Ánh xạ Java property `fullName` đến LDAP attribute `cn` |
-| `@Attribute(name = "mail")` | Ánh xạ property `email` đến LDAP attribute `mail` |
-| `@Transient` (nếu dùng) | Bỏ qua field chỉ phục vụ tính toán trong Java |
-| `@DnAttribute` (nếu dùng) | Liên hệ field với thành phần RDN theo quy tắc ODM |
+| `@Entry` | Declares the object classes and base for the entry type represented by the entity |
+| `@Id` | Entry's DN identifier field; **type `javax.naming.Name`** |
+| `@Attribute(name = "cn")` | Maps the Java property `fullName` to the LDAP attribute `cn` |
+| `@Attribute(name = "mail")` | Maps the property `email` to the LDAP attribute `mail` |
+| `@Transient` (if used) | Ignores a field used only for Java-side computation |
+| `@DnAttribute` (if used) | Associates a field with an RDN component according to ODM rules |
 
-**Chú ý:** Truy vấn dẫn xuất được viết theo **tên property của entity**, không phải tự động dùng tên attribute LDAP. Trong entity trên, cú pháp là `findByFullName(...)`, không phải `findByCn(...)`, bởi class không có property tên `cn`.
+**Note:** Derived queries are written using **entity property names**, not automatically using LDAP attribute names. For the entity above, the syntax is `findByFullName(...)`, not `findByCn(...)`, because the class has no property named `cn`.
 
-### 1.2. Interface repository đúng kiểu LDAP
+### 1.2. Properly typed LDAP repository interface
 
 ~~~java
 import java.util.List;
@@ -137,13 +137,13 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Các phương thức không cần phần thân; Spring Data LDAP suy ra truy vấn từ tên, tham số và entity metadata. Hãy bảo đảm package repository được quét bằng `@EnableLdapRepositories` hoặc cấu hình Spring Data LDAP tương đương.
+The methods do not need bodies; Spring Data LDAP derives the query from the method name, parameters, and entity metadata. Make sure the repository package is scanned with `@EnableLdapRepositories` or equivalent Spring Data LDAP configuration.
 
-**Khác với một số ví dụ repository tổng quát:** `LdapRepository<T>` chỉ nhận **một kiểu generic**, vì ID LDAP được xác định là `Name`. Không khai báo `LdapRepository<DirectoryPerson, Long>` hoặc giả định ID là số tự tăng.
+**Unlike some general repository examples:** `LdapRepository<T>` takes only **one generic type**, because the LDAP ID is fixed as `Name`. Do not declare `LdapRepository<DirectoryPerson, Long>` or assume the ID is an auto-incrementing number.
 
-### 1.3. Cấu hình repository
+### 1.3. Repository configuration
 
-Ví dụ Java configuration ở mức tối giản:
+Minimal Java configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -157,9 +157,9 @@ public class DirectoryRepositoryConfig {
 }
 ~~~
 
-Cần có `ContextSource` và `LdapTemplate` được cấu hình trong ứng dụng. Thông thường hạ tầng Spring Data LDAP sẽ tìm bean `ldapTemplate` để thực thi repository. Kết nối phải có base DN đúng, bind account với quyền phù hợp và LDAPS/StartTLS đã kiểm tra chứng chỉ.
+A `ContextSource` and `LdapTemplate` must be configured in the application. Normally, Spring Data LDAP infrastructure looks up the `ldapTemplate` bean to execute repositories. The connection must have the correct base DN, a bind account with appropriate permissions, and LDAPS/StartTLS with certificate verification.
 
-Ví dụ thuộc tính kết nối chỉ để mô tả, **không** hardcode credentials:
+Illustrative connection properties only—**never** hardcode credentials:
 
 ~~~text
 LDAP URL:      ldaps://ldap.example.org:636
@@ -168,11 +168,11 @@ Entity base:   ou=people
 Search data:   uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Spring Data LDAP không cấp quyền truy vấn thay cho LDAP server và không bỏ qua schema. Quyền search/read vẫn do account bind và ACL quyết định.
+Spring Data LDAP does not grant query permissions on behalf of the LDAP server and does not bypass schema. Search/read rights are still governed by the bind account and ACLs.
 
-## 2. Quy ước tên phương thức: subject và predicate
+## 2. Method Naming Convention: Subject and Predicate
 
-Cú pháp thường gặp:
+Common syntax:
 
 ~~~text
 <subject>By<predicate>
@@ -183,36 +183,36 @@ findByFullNameStartingWith
 findByEmailIsNotNull
 ~~~
 
-Trong đó:
+Where:
 
-- **Subject (phần trước `By`):** diễn tả thao tác, như `find…By`, `read…By` hoặc `get…By` trong hệ quy ước Spring Data. Một số dạng như `exists…By` và `count…By` cũng thuộc quy ước chung; **khả năng hỗ trợ cụ thể phụ thuộc module và phiên bản**.
-- **Predicate (phần sau `By`):** gồm các **tên property của entity**, các từ khóa so sánh và toán tử nối như `And` / `Or`.
-- **Tham số:** được dùng làm giá trị so khớp khi tạo LDAP filter. Giá trị do user cung cấp phải được truyền dưới dạng tham số, không nối thủ công vào chuỗi LDAP filter.
+- **Subject (the part before `By`):** describes the operation, such as `find…By`, `read…By`, or `get…By` in Spring Data conventions. Forms such as `exists…By` and `count…By` also belong to the general convention; **specific support depends on the module and version**.
+- **Predicate (the part after `By`):** consists of **entity property names**, comparison keywords, and logical combinators such as `And` / `Or`.
+- **Parameters:** used as matching values when building the LDAP filter. User-supplied values must be passed as parameters, never concatenated manually into LDAP filter strings.
 
-### 2.1. Không có keyword: so khớp bằng nhau
+### 2.1. No keyword: equality match
 
 ~~~java
 List<DirectoryPerson> findBySurname(String surname);
 ~~~
 
-Với lời gọi:
+With the call:
 
 ~~~java
 List<DirectoryPerson> results =
     repository.findBySurname("Tran");
 ~~~
 
-Ý nghĩa filter khái niệm:
+Conceptual filter meaning:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(sn=Tran))
 ~~~
 
-Dòng filter là **minh họa ngữ nghĩa**, không phải cam kết byte-for-byte filter thực tế: Spring Data có thể thêm điều kiện objectClass theo entity metadata, diễn giải base và combine các objectClass khác nhau tùy phiên bản. Phần quan trọng là **`surname` được ánh xạ sang `sn`** rồi so khớp bằng nhau.
+The filter line is a **semantic illustration**, not a byte-for-byte guarantee of the actual generated filter: Spring Data may add `objectClass` conditions from entity metadata, interpret bases, and combine object classes differently depending on the version. The key point is that **`surname` is mapped to `sn`** and matched for equality.
 
-LDAP server quyết định case-sensitivity và normalization theo **EQUALITY matching rule** của attribute `sn`. Tên phương thức `findBySurname` **không bảo đảm** so khớp phân biệt chữ hoa/thường theo trực giác Java `String.equals`.
+The LDAP server determines case-sensitivity and normalization based on the **EQUALITY matching rule** of attribute `sn`. A method named `findBySurname` **does not guarantee** case-sensitive matching like Java's `String.equals`.
 
-### 2.2. Kết hợp nhiều điều kiện: And và Or
+### 2.2. Combining multiple conditions: And and Or
 
 ~~~java
 List<DirectoryPerson> findBySurnameAndEmail(
@@ -224,65 +224,65 @@ List<DirectoryPerson> findBySurnameOrFullName(
 );
 ~~~
 
-Với hai tham số, `And` có ý nghĩa tương đương:
+With two parameters, `And` means roughly:
 
 ~~~ldap
 (&(sn=Tran)(mail=lan@example.org))
 ~~~
 
-Còn `Or` có ý nghĩa tương đương:
+And `Or` means roughly:
 
 ~~~ldap
 (|(sn=Tran)(cn=Lan Tran))
 ~~~
 
-Các ví dụ bỏ phần objectClass để tập trung vào điều kiện. Khi kết hợp nhiều nhánh `And` và `Or` trong một tên phương thức rất dài, khả năng đọc và kiểm thử giảm nhanh; nên chuyển sang `@Query` hoặc `LdapQueryBuilder` để có filter tường minh.
+These examples omit the `objectClass` portion to focus on the conditions. When combining many `And` and `Or` branches in a very long method name, readability and testability drop quickly; switch to `@Query` or `LdapQueryBuilder` for an explicit filter.
 
-**Không hiểu `And` và `Or` như phép nối chuỗi tùy ý**. Parser của Spring Data phân tích token theo tên property, thứ tự tham số và quy tắc operator. Nếu tên property không khớp entity, repository có thể báo lỗi tạo query ngay khi khởi động.
+**Do not treat `And` and `Or` as arbitrary string concatenation.** Spring Data's parser analyzes tokens against property names, parameter order, and operator rules. If a property name does not match the entity, the repository may fail query creation at startup.
 
-## 3. Các keyword truy vấn Spring Data LDAP thường dùng
+## 3. Common Spring Data LDAP Query Keywords
 
-Tài liệu riêng của **Spring Data LDAP** liệt kê các keyword tiêu biểu sau. Bảng sử dụng property của entity mẫu để tránh nhầm với tên LDAP attribute.
+The **Spring Data LDAP** documentation lists the following typical keywords. The table uses properties of the sample entity to avoid confusion with LDAP attribute names.
 
-| Keyword | Phương thức ví dụ | Ý nghĩa LDAP |
+| Keyword | Example Method | LDAP Meaning |
 | --- | --- | --- |
-| Không có keyword | `findBySurname("Tran")` | `(sn=Tran)` |
+| No keyword | `findBySurname("Tran")` | `(sn=Tran)` |
 | `Not` | `findBySurnameNot("Tran")` | `(!(sn=Tran))` |
 | `IsNotNull` / `NotNull` | `findByEmailIsNotNull()` | `(mail=*)` |
 | `IsNull` / `Null` | `findByEmailIsNull()` | `(!(mail=*))` |
 | `StartingWith` | `findByFullNameStartingWith("Lan")` | `(cn=Lan*)` |
 | `EndingWith` | `findByFullNameEndingWith("Tran")` | `(cn=*Tran)` |
 | `Containing` | `findByFullNameContaining("an")` | `(cn=*an*)` |
-| `Like` | `findByFullNameLike(value)` | Tìm với mẫu LDAP theo ngữ nghĩa được module hỗ trợ |
-| `NotLike` / `IsNotLike` | `findByFullNameNotLike(value)` | Phủ định điều kiện dạng `Like` |
-| `LessThanEqual` | `findByAgeLessThanEqual(age)` * | LDAP `<=` nếu attribute hỗ trợ ORDERING |
-| `GreaterThanEqual` | `findByAgeGreaterThanEqual(age)` * | LDAP `>=` nếu attribute hỗ trợ ORDERING |
+| `Like` | `findByFullNameLike(value)` | Searches with an LDAP pattern according to module-supported semantics |
+| `NotLike` / `IsNotLike` | `findByFullNameNotLike(value)` | Negates the `Like`-style condition |
+| `LessThanEqual` | `findByAgeLessThanEqual(age)` * | LDAP `<=` if the attribute supports ORDERING |
+| `GreaterThanEqual` | `findByAgeGreaterThanEqual(age)` * | LDAP `>=` if the attribute supports ORDERING |
 
-*Dòng có `Age` minh họa keyword theo tài liệu module; entity `DirectoryPerson` ở trên **chưa khai báo property `age`**, vì vậy không thể chép phương thức đó vào interface mẫu nếu chưa bổ sung attribute và schema tương ứng. LDAP cũng không mặc định có attribute `age`: cần xác minh syntax, ORDERING matching rule và phạm vi hỗ trợ trên server.
+*The rows with `Age` illustrate keywords from the module documentation; the `DirectoryPerson` entity above **does not declare an `age` property**, so you cannot copy those methods into the sample interface without adding the corresponding attribute and schema. LDAP also does not include an `age` attribute by default: verify syntax, ORDERING matching rules, and server support.
 
-Các keyword `LessThanEqual` và `GreaterThanEqual` phải được hiểu theo ngữ nghĩa ordering của LDAP; không giống thao tác so sánh số nguyên Java khi thuộc tính là chuỗi.
+`LessThanEqual` and `GreaterThanEqual` must be understood according to LDAP ordering semantics, which differ from Java integer comparisons when an attribute is a string.
 
-**Đặc biệt:** Danh sách keyword trong **Spring Data Commons** là danh sách *tổng quát* dùng chung nhiều datastore. Đừng thấy `Between`, `Regex`, `In`, `IsEmpty`, `GreaterThan` hoặc các toán tử phức tạp trong tài liệu chung rồi mặc định Spring Data LDAP hỗ trợ chúng. Phải tra **bảng keyword cụ thể cho LDAP** và thử trên phiên bản đang dùng.
+**Specifically:** The keyword list in **Spring Data Commons** is a *general* list shared across many datastores. Do not see `Between`, `Regex`, `In`, `IsEmpty`, `GreaterThan`, or complex operators in general documentation and assume Spring Data LDAP supports them. Check the **LDAP-specific keyword table** and test against your version.
 
-### 3.1. IsNull là “không có attribute”, không phải SQL NULL
+### 3.1. IsNull means "attribute absent", not SQL NULL
 
-LDAP không có khái niệm cột `NULL` giống bảng quan hệ. Ví dụ:
+LDAP has no concept of a `NULL` column like relational tables. Example:
 
 ~~~java
 List<DirectoryPerson> findByEmailIsNull();
 ~~~
 
-Tương đương ý nghĩa filter:
+Equivalent filter meaning:
 
 ~~~ldap
 (!(mail=*))
 ~~~
 
-Nghĩa là “không tồn tại giá trị thuộc tính `mail` phù hợp điều kiện presence”, **không phải** tìm một trường `mail` có literal `null`. Khi entry không thể đọc vì ACL, điều kiện tìm kiếm còn phụ thuộc mô hình đánh giá quyền và quyền search của server.
+This means "no `mail` attribute value exists satisfying the presence condition", **not** finding a `mail` field containing a literal `null`. When entries are unreadable due to ACLs, search behavior also depends on the server's authorization model and search permissions.
 
-### 3.2. StartingWith, EndingWith và Containing
+### 3.2. StartingWith, EndingWith, and Containing
 
-Với:
+With:
 
 ~~~java
 repository.findByFullNameStartingWith("Lan");
@@ -290,19 +290,19 @@ repository.findByFullNameEndingWith("Tran");
 repository.findByFullNameContaining("an");
 ~~~
 
-Ý nghĩa lần lượt là mẫu prefix, suffix và substring đối với LDAP attribute `cn`. Khả năng tìm kiếm có nhanh hay không còn phụ thuộc index, matching rules và chính sách server. Tìm substring trên vùng dữ liệu lớn có thể tốn tài nguyên hơn so khớp chính xác.
+These represent prefix, suffix, and substring patterns against the LDAP attribute `cn`. Search speed depends on indexes, matching rules, and server policies. Substring searches over large datasets can be more expensive than exact equality matches.
 
-Đừng tự ghép ký tự `*` vào đầu vào tùy ý để “lái” truy vấn nếu đã dùng `StartingWith`/`Containing`. Hãy coi đầu vào là **dữ liệu**, để Spring Data hoặc API filter của Spring LDAP xử lý escaping đúng ngữ cảnh.
+Do not manually insert `*` into user input to "steer" the query when already using `StartingWith`/`Containing`. Treat input as **data**, and let Spring Data or Spring LDAP's filter API handle context-appropriate escaping.
 
-### 3.3. Like và ký tự wildcard
+### 3.3. Like and wildcard characters
 
-`Like` là từ khóa có trong danh sách Spring Data LDAP, nhưng ngữ nghĩa mẫu có thể khác mong đợi từ SQL `LIKE '%x%'`. LDAP filter dùng `*` cho substring, còn escaping theo quy tắc LDAP. Cần kiểm thử rõ giá trị đầu vào, ký tự `*`, dấu ngoặc và backslash trên phiên bản module thực tế, tránh coi chuỗi `%x%` của SQL như pattern LDAP.
+`Like` is present in Spring Data LDAP's keyword list, yet pattern semantics can differ from expectations shaped by SQL `LIKE '%x%'`. LDAP filters use `*` for substrings and follow LDAP escaping rules. Explicitly test inputs, `*` characters, parentheses, and backslashes on your actual module version, and do not treat SQL `%x%` strings as LDAP patterns.
 
-Nếu nghiệp vụ chỉ cần bắt đầu/kết thúc/chứa chuỗi, `StartingWith`, `EndingWith` và `Containing` thường **diễn đạt ý định rõ hơn** `Like`.
+If the business requirement only needs starts-with, ends-with, or contains matching, `StartingWith`, `EndingWith`, and `Containing` usually **express intent more clearly** than `Like`.
 
-## 4. Phân biệt property Java với LDAP attribute
+## 4. Distinguishing Java Properties from LDAP Attributes
 
-Khi viết repository interface, phần tên sau `By` trỏ đến **property của Java entity ODM**:
+When writing a repository interface, the name segment after `By` refers to the **Java property of the ODM entity**:
 
 ~~~java
 @Attribute(name = "cn")
@@ -312,25 +312,25 @@ private String fullName;
 private String email;
 ~~~
 
-Vì vậy:
+Therefore:
 
 ~~~java
-// Đúng với entity DirectoryPerson hiện tại:
+// Valid for the current DirectoryPerson entity:
 List<DirectoryPerson> findByFullName(String fullName);
 List<DirectoryPerson> findByEmail(String email);
 
-// Sai nếu entity không có property tên "cn" hoặc "mail":
+// Wrong if the entity has no property named "cn" or "mail":
 // List<DirectoryPerson> findByCn(String cn);
 // List<DirectoryPerson> findByMail(String mail);
 ~~~
 
-Spring Data phân tích tên `FullName` thành Java property `fullName`, rồi ODM mapping sang LDAP attribute `cn`. Một lỗi phổ biến là viết theo **tên attribute LDAP** trong interface nhưng class ODM lại đổi tên field để phù hợp domain model.
+Spring Data resolves `FullName` to the Java property `fullName`, and ODM maps it to the LDAP attribute `cn`. A common mistake is writing the **LDAP attribute name** in the interface when the ODM class renamed the field to fit the domain model.
 
-Các property sâu như `address.city` được nhiều module Spring Data hỗ trợ ở mức parser chung; nhưng LDAP không có cấu trúc object quan hệ giống JPA. **Không giả định** query dạng nested path hoạt động chỉ vì ví dụ JPA có `findByAddress_City(...)`. Cần xác minh mapper và loại LDAP attribute thực sự được hỗ trợ.
+Nested properties like `address.city` are supported at the generic parser level by many Spring Data modules, but LDAP does not have JPA-style relational object structures. **Do not assume** nested-path queries work just because JPA examples show `findByAddress_City(...)`. Verify what the mapper and LDAP attribute types actually support.
 
-### 4.1. Tên method đặc biệt: findById không đồng nghĩa findByUid
+### 4.1. Special method name: findById is not findByUid
 
-`LdapRepository<DirectoryPerson>` kế thừa phương thức CRUD như:
+`LdapRepository<DirectoryPerson>` inherits CRUD methods such as:
 
 ~~~java
 Optional<DirectoryPerson> findById(Name id);
@@ -338,7 +338,7 @@ boolean existsById(Name id);
 void deleteById(Name id);
 ~~~
 
-`id` ở đây là **DN của entry**, do field `@Id Name dn` đại diện.
+Here, `id` is the **entry's DN**, represented by the `@Id Name dn` field.
 
 ~~~java
 Name dn = LdapNameBuilder.newInstance()
@@ -348,55 +348,55 @@ Name dn = LdapNameBuilder.newInstance()
 
 Optional<DirectoryPerson> byDn = repository.findById(dn);
 
-// Khác hoàn toàn với search theo thuộc tính uid:
+// Completely different from searching by the uid attribute:
 Optional<DirectoryPerson> byUid = repository.findByUid("lan");
 ~~~
 
-Hai phương thức có hợp đồng khác nhau:
+The two methods have different contracts:
 
-- `findById(Name)`: tìm theo **DN cụ thể**.
-- `findByUid(String)`: tìm theo **attribute `uid`** trong base/scope của repository.
+- `findById(Name)`: looks up by **specific DN**.
+- `findByUid(String)`: searches by the **`uid` attribute** within the repository's base/scope.
 
-Thậm chí nếu DN đang dùng `uid=lan`, entry có thể được **move** sang OU khác; lúc đó findById với DN cũ không còn tìm đúng, trong khi một search theo `uid` ở vùng rộng hơn có thể vẫn tìm thấy.
+Even if a DN currently uses `uid=lan`, the entry can be **moved** to another OU; then `findById` with the old DN will no longer find it, whereas a broader `uid` search may still locate it.
 
-**Không dùng `Long` hoặc `String` làm ID generic theo thói quen JPA**; tài liệu Spring Data LDAP yêu cầu `javax.naming.Name`.
+**Do not use `Long` or `String` as the generic ID out of JPA habit**; Spring Data LDAP documentation requires `javax.naming.Name`.
 
-## 5. Kiểu trả về và số lượng entry
+## 5. Return Types and Entry Cardinality
 
-Cùng một LDAP filter có thể khớp **0, 1 hoặc nhiều entry**. Kiểu trả về của method phải tương thích với kỳ vọng nghiệp vụ.
+The same LDAP filter can match **0, 1, or many entries**. A method's return type must align with business expectations.
 
-| Kiểu trả về | Khi sử dụng | Lưu ý |
+| Return Type | When to Use | Notes |
 | --- | --- | --- |
-| `List<DirectoryPerson>` | Chấp nhận nhiều entry | Danh sách rỗng khi base hợp lệ nhưng không có kết quả |
-| `Optional<DirectoryPerson>` | Kỳ vọng tối đa một entry | Nếu nhiều entry, thường phát sinh lỗi kích thước kết quả tùy module/API |
-| `DirectoryPerson` | Kỳ vọng đúng hoặc tối đa một object theo hợp đồng | Cần xử lý trường hợp vắng mặt theo phiên bản/hợp đồng |
-| `boolean` từ `existsById(Name)` | Kiểm tra một DN cụ thể | Không phải kiểm tra uniqueness toàn bộ `uid` |
-| `Iterable<DirectoryPerson>` từ CRUD | Đọc nhiều entry | Cần chú ý tải và giới hạn server |
+| `List<DirectoryPerson>` | Multiple entries acceptable | Empty list when the base is valid and no entries match |
+| `Optional<DirectoryPerson>` | Expecting at most one entry | Multiple matching entries typically throw an incorrect result size exception depending on module/API |
+| `DirectoryPerson` | Expecting exactly or at most one object by contract | Handle the absent case according to version/contract |
+| `boolean` from `existsById(Name)` | Checking a specific DN | Not a uniqueness check for `uid` across the tree |
+| `Iterable<DirectoryPerson>` from CRUD | Reading multiple entries | Watch out for load and server limits |
 
-Ví dụ service không nên lấy phần tử đầu rồi kết luận duy nhất:
+Example of what a service should NOT do—picking the first element and assuming uniqueness:
 
 ~~~java
-// Có thể sai khi uid bị trùng giữa nhiều OU:
+// May be wrong when uid is duplicated across multiple OUs:
 List<DirectoryPerson> all = repository.findBySurname("Tran");
 if (!all.isEmpty()) {
     DirectoryPerson arbitrary = all.get(0);
 }
 ~~~
 
-Nếu nghiệp vụ khẳng định `uid` duy nhất, phải **định nghĩa phạm vi duy nhất**, xác minh policy/schema của LDAP server và kiểm thử trường hợp trùng trong các nhánh khác nhau. LDAP không mặc nhiên áp dụng unique constraint toàn cục cho mọi attribute.
+If business logic asserts that `uid` is unique, you must **define the uniqueness scope**, verify the LDAP server's policies/schema, and test duplicates across different branches. LDAP does not enforce global uniqueness constraints on arbitrary attributes by default.
 
-### 5.1. Không nhầm search rỗng với base DN không tồn tại
+### 5.1. Do not confuse an empty search with a missing base DN
 
-- Search trên base hợp lệ, filter không khớp: kết quả rỗng là tình huống bình thường.
-- Base DN/OU không tồn tại: server có thể trả `noSuchObject`, dẫn tới lỗi tìm tên; không nên coi đó là “không có nhân viên”.
-- Tài khoản bind thiếu quyền đọc: kết quả và thông báo có thể bị hạn chế tùy ACL; không suy diễn từ danh sách rỗng rằng entry bị xóa.
-- Lỗi kết nối, TLS, timeout hoặc schema: cần báo đúng nhóm lỗi, không gom tất cả thành `Optional.empty()`.
+- Search against a valid base where the filter matches nothing: an empty result is normal.
+- Non-existent base DN/OU: the server may return `noSuchObject`, causing a naming error; do not treat that as "no employees exist".
+- Bind account lacks read rights: results and messages may be restricted by ACLs; do not infer from an empty list that an entry was deleted.
+- Connection, TLS, timeout, or schema errors: report the proper error category instead of collapsing everything into `Optional.empty()`.
 
-## 6. Khi method name không đủ: dùng @Query
+## 6. When Method Names Are Not Enough: Use @Query
 
-Không nên kéo dài tên phương thức thành vài chục token để mô tả điều kiện phức tạp. **Spring Data LDAP** hỗ trợ `org.springframework.data.ldap.repository.Query` để khai báo LDAP filter trên method.
+Do not stretch a method name into dozens of tokens to express complex conditions. **Spring Data LDAP** supports `org.springframework.data.ldap.repository.Query` to declare an LDAP filter directly on the method.
 
-Ví dụ tìm hồ sơ theo email và họ trong nhánh người dùng:
+Example searching for profiles by email and surname in the people branch:
 
 ~~~java
 import java.util.List;
@@ -421,68 +421,68 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Ở ví dụ trên:
+In the example above:
 
-- `@Query.value` là **LDAP filter**, không phải SQL/JPQL.
-- `:email` và `:surname` là named parameters.
-- `base="ou=people"` được áp dụng theo ngữ cảnh tìm kiếm của Spring LDAP; nếu `ContextSource` có base `dc=example,dc=org`, không tự nhân đôi phần này.
-- `@Query` cũng có thể cấu hình `searchScope`, `timeLimit` và `countLimit` tùy phiên bản API.
+- `@Query.value` is an **LDAP filter**, not SQL/JPQL.
+- `:email` and `:surname` are named parameters.
+- `base="ou=people"` is applied relative to Spring LDAP's search context; if `ContextSource` already has base `dc=example,dc=org`, do not duplicate it.
+- `@Query` can also configure `searchScope`, `timeLimit`, and `countLimit` depending on the API version.
 
-Ví dụ filter trên chỉ cần những thuộc tính có trong schema minh họa. Không thêm điều kiện theo thuộc tính không tồn tại hoặc bị ACL chặn rồi xem đó là lỗi method query.
+The filter above relies only on attributes present in the sample schema. Do not add conditions on non-existent or ACL-blocked attributes and blame the query method mechanism.
 
-### 6.1. Named và positional parameters
+### 6.1. Named and positional parameters
 
-Spring Data LDAP cho phép hai kiểu binding trong `@Query`:
+Spring Data LDAP supports two binding styles in `@Query`:
 
 ~~~java
-// Named parameter: dễ đọc, thuận tiện refactor.
+// Named parameter: readable, convenient for refactoring.
 @Query("(mail=:email)")
 List<DirectoryPerson> byMailNamed(@Param("email") String email);
 
-// Positional parameter: chỉ số bắt đầu từ 0.
+// Positional parameter: index starts at 0.
 @Query("(mail=?0)")
 List<DirectoryPerson> byMailPositional(String email);
 ~~~
 
-Ưu tiên named parameter khi điều kiện dài. Với positional parameters, thay thứ tự tham số của method có thể làm filter tiếp tục chạy nhưng so khớp sai trường.
+Prefer named parameters when conditions grow longer. With positional parameters, reordering method arguments can leave the filter runnable while silently matching against the wrong field.
 
-### 6.2. Parameter encoding và LDAP injection
+### 6.2. Parameter encoding and LDAP injection
 
-LDAP filter có ký tự cú pháp đặc biệt như `*`, `(`, `)`, `\\` và NUL. Nếu tự nối chuỗi:
+LDAP filters have special syntax characters such as `*`, `(`, `)`, `\\`, and NUL. If you concatenate strings manually:
 
 ~~~java
-// Không an toàn với đầu vào không tin cậy:
+// Unsafe with untrusted input:
 String filter = "(mail=" + emailFromRequest + ")";
 ~~~
 
-người dùng có thể thay đổi ý nghĩa biểu thức tìm kiếm. Đối với derived query và binding thông thường của `@Query`, để framework thực hiện escaping theo cơ chế được tài liệu mô tả.
+users can alter the meaning of the search expression. For derived queries and standard `@Query` parameter binding, let the framework perform escaping as documented.
 
-Spring Data LDAP hỗ trợ `@LdapEncode` để điều chỉnh encoding cho **tham số của custom `@Query`** trong các trường hợp đặc biệt; không áp dụng annotation đó cho derived query. Việc tùy biến encoder hoặc cho phép wildcard phải được kiểm soát theo nghiệp vụ, tránh vô tình giảm mức bảo vệ đầu vào.
+Spring Data LDAP supports `@LdapEncode` to customize encoding for **custom `@Query` parameters** in special cases; that annotation does not apply to derived queries. Customizing encoders or allowing wildcards must be strictly controlled by business rules so input protection is not accidentally weakened.
 
-**Cảnh báo riêng về SpEL trong `@Query`:** Các giá trị từ expression/placeholder không tự được escaping theo cùng cách với binding chuỗi bình thường. Nếu cần sử dụng SpEL hoặc environment property để dựng filter, phải xử lý encoding an toàn và không đánh giá expression không đáng tin cậy. Nhiều trường hợp có thể tránh SpEL bằng named parameters hoặc `LdapQueryBuilder`.
+**Specific warning about SpEL in `@Query`:** Values from expressions or placeholders are not automatically escaped in the same way as normal string bindings. If you must use SpEL or environment properties to build a filter, handle safe encoding explicitly and never evaluate untrusted expressions. In many cases, SpEL can be avoided with named parameters or `LdapQueryBuilder`.
 
-## 7. Điều gì không nên giả định từ Spring Data JPA?
+## 7. What Not to Assume from Spring Data JPA
 
-Spring Data Commons dùng chung cách **đặt tên phương thức**, nhưng từng datastore chỉ hỗ trợ một tập tính năng nhất định. Với Spring Data LDAP, tài liệu cấu hình hiện hành nêu rõ **paging và sorting không được hỗ trợ ở tầng LDAP repository**.
+Spring Data Commons shares **method-naming conventions**, but each datastore only supports a specific subset of features. For Spring Data LDAP, the current configuration documentation explicitly states that **paging and sorting are not supported at the LDAP repository level**.
 
-| Mong đợi từ JPA | Thực tế cần nhớ với Spring Data LDAP |
+| Expectation from JPA | Reality to Remember with Spring Data LDAP |
 | --- | --- |
-| `JpaRepository<Entity, Long>` | LDAP dùng `LdapRepository<Entity>` và DN kiểu `Name` làm ID |
-| `findById(42L)` | `findById(Name)` tìm theo DN |
-| `Page<T> findByX(..., Pageable)` | Không mặc định có repository pagination theo `Pageable` |
-| `findByXOrderByYAsc(...)` | Không giả định repository tạo LDAP server-side sort tương đương |
-| `findTop10By...` | Từ khóa giới hạn thuộc parser chung; phải kiểm tra hỗ trợ chính xác của module/phiên bản |
-| `Between`, `Regex` hoặc nested path | Không mặc định hoạt động trên LDAP chỉ vì được liệt kê ở Spring Data Commons |
-| Database transaction cho nhiều bảng | LDAP có ngữ nghĩa thao tác riêng, không cung cấp transaction JPA tương đương |
-| SQL `LIKE '%text%'` | LDAP dùng filter và substring matching theo syntax/matching rule |
+| `JpaRepository<Entity, Long>` | LDAP uses `LdapRepository<Entity>` and a `Name` DN as ID |
+| `findById(42L)` | `findById(Name)` looks up by DN |
+| `Page<T> findByX(..., Pageable)` | Repository pagination via `Pageable` is not provided by default |
+| `findByXOrderByYAsc(...)` | Do not assume the repository generates an equivalent LDAP server-side sort |
+| `findTop10By...` | Limiting keywords belong to the general parser; check exact module/version support |
+| `Between`, `Regex`, or nested paths | Do not assume they work on LDAP just because they are listed in Spring Data Commons |
+| Multi-table database transactions | LDAP has its own operation semantics and does not provide JPA-equivalent transactions |
+| SQL `LIKE '%text%'` | LDAP uses filters and substring matching according to syntax/matching rules |
 
-Nếu cần **phân trang LDAP thật sự**, hãy dùng `LdapTemplate` với **Simple Paged Results Control (RFC 2696)**, `PagedResultsDirContextProcessor` hoặc API control tương thích. Nếu cần **sắp xếp trên server**, dùng **Server-Side Sorting Control (RFC 2891)** khi LDAP server hỗ trợ. Hai thao tác này cần xử lý cookie, sort response, giới hạn máy chủ và tính nhất quán của kết quả.
+If you need **real LDAP paging**, use `LdapTemplate` with the **Simple Paged Results Control (RFC 2696)**, `PagedResultsDirContextProcessor`, or a compatible control API. If you need **server-side sorting**, use the **Server-Side Sorting Control (RFC 2891)** when supported by the LDAP server. Both require handling cookies, sort responses, server limits, and result consistency.
 
-Không “giả lập phân trang” bằng cách tải toàn bộ dữ liệu qua `repository.findAll()` rồi chia danh sách trên client ở một directory lớn: việc đó không giảm được tải hay giới hạn từ LDAP server.
+Never "simulate pagination" by loading all data via `repository.findAll()` and slicing the list on the client over a large directory: that neither reduces load nor avoids LDAP server limits.
 
-## 8. Kiến trúc service: khi nào repository, khi nào LdapTemplate?
+## 8. Service Architecture: When Repository, When LdapTemplate?
 
-Một ứng dụng thực tế có thể kết hợp hai lớp mà không mâu thuẫn.
+A real application can combine both layers without conflict.
 
 ~~~text
 Controller
@@ -499,13 +499,13 @@ Spring Data LDAP Repository     LdapTemplate
            ContextSource / LDAP
 ~~~
 
-**Ưu tiên repository** khi cần CRUD/tra cứu theo các thuộc tính đã ánh xạ, điều kiện ngắn và không cần controls chuyên biệt.
+**Prefer repositories** when you need CRUD or lookups by mapped attributes with concise conditions and no specialized controls.
 
-**Ưu tiên `@Query`** khi vẫn muốn kết quả ODM nhưng LDAP filter phức tạp hoặc cần base/scope cụ thể, không muốn tên method quá dài.
+**Prefer `@Query`** when you still want ODM results, yet the LDAP filter is complex or needs a specific base/scope without excessively long method names.
 
-**Ưu tiên `LdapTemplate` hoặc `LdapClient`** khi cần điều khiển search scope, giới hạn, paged results, sorting controls, thao tác nhiều attribute hay xử lý đặc biệt ngoài khả năng repository.
+**Prefer `LdapTemplate` or `LdapClient`** when you need control over search scope, limits, paged results, sorting controls, multi-attribute modifications, or specialized handling beyond repository capabilities.
 
-Ví dụ service sử dụng repository, giữ tầng HTTP không phụ thuộc trực tiếp filter LDAP:
+Example service using a repository while keeping the HTTP layer independent of LDAP filters:
 
 ~~~java
 import java.util.List;
@@ -523,39 +523,39 @@ public class PeopleDirectoryService {
 
     public List<DirectoryPerson> searchBySurname(String surname) {
         if (surname == null || surname.isBlank()) {
-            throw new IllegalArgumentException("surname không được rỗng");
+            throw new IllegalArgumentException("surname must not be blank");
         }
         return repository.findBySurname(surname);
     }
 }
 ~~~
 
-Đây là ví dụ về tổ chức tầng, không khuyến khích trả nguyên ODM entity cho mọi public API. Nên map sang DTO chỉ chứa thông tin được phép công bố, không bao gồm DN/attribute nhạy cảm không cần thiết.
+This illustrates layer organization, not an endorsement of returning raw ODM entities from every public API. Map entities to DTOs containing only authorized public fields, excluding unnecessary sensitive DNs or attributes.
 
-## 9. Lỗi thường gặp khi đặt tên method query
+## 9. Common Mistakes When Naming Query Methods
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Startup báo không tìm thấy property `Cn` | Method là `findByCn` nhưng entity chỉ có `fullName` | Đặt `findByFullName` hoặc sửa mapping |
-| Repository bean không được tạo | Chưa `@EnableLdapRepositories` hoặc package nằm ngoài vùng scan | Kiểm tra cấu hình scan và dependency |
-| Generic repository khai báo sai | Dùng `LdapRepository<Entity, Long>` theo thói quen JPA | Chuyển thành `LdapRepository<Entity>`, ID là `Name` |
-| Kết quả rỗng dù có entry | Base/scope/filter/objectClass hoặc ACL không phù hợp | Kiểm tra `@Entry`, `ContextSource.base`, quyền search và filter |
-| `findById("lan")` không phù hợp | ID LDAP là DN, không phải giá trị `uid` | Dùng `findById(Name)` hoặc `findByUid(String)` |
-| Tìm một object nhưng có nhiều kết quả | Thuộc tính không unique trong vùng search | Sửa phạm vi và ràng buộc nghiệp vụ; dùng List nếu có thể nhiều |
-| `IsNull` hiểu sai | Tưởng tìm literal SQL NULL | Kiểm tra presence filter `(!(attr=*))` |
-| `Like` cho kết quả bất ngờ | Nhầm cú pháp SQL wildcard với LDAP substring | Dùng `StartingWith` / `Containing`; kiểm thử mẫu |
-| Kết quả sort/page không như JPA | Repository LDAP không có pagination/sorting tương đương | Dùng LDAP controls qua `LdapTemplate` |
-| Lỗi so sánh `<=`/`>=` | Attribute không có ORDERING phù hợp | Kiểm tra schema và matching rule |
-| `@Query` có filter lỗi hoặc injection | Ghép input tùy ý; dùng SpEL không escaping | Dùng named parameter/builder và encoder phù hợp |
-| Timeout khi dùng `Containing` | Search quá rộng, thiếu index hoặc bị server limit | Giới hạn base/scope, thêm index, phân tích filter |
+| Startup fails saying property `Cn` not found | Method is `findByCn` while entity only has `fullName` | Name it `findByFullName` or update the mapping |
+| Repository bean is not created | Missing `@EnableLdapRepositories` or package outside scan scope | Check scan configuration and dependencies |
+| Generic repository declared incorrectly | Using `LdapRepository<Entity, Long>` out of JPA habit | Change to `LdapRepository<Entity>`, ID is `Name` |
+| Empty results despite existing entries | Wrong base/scope/filter/objectClass or ACLs | Check `@Entry`, `ContextSource.base`, search rights, and filter |
+| `findById("lan")` does not fit | LDAP ID is a DN, not a `uid` value | Use `findById(Name)` or `findByUid(String)` |
+| Expected one object, got multiple results | Attribute is not unique in search scope | Narrow scope and enforce business constraints; use List if multiples are possible |
+| `IsNull` misunderstood | Assumed searching for literal SQL NULL | Check presence filter `(!(attr=*))` |
+| `Like` yields unexpected results | Confused SQL wildcard syntax with LDAP substrings | Use `StartingWith` / `Containing`; test patterns |
+| Sort/page behavior differs from JPA | LDAP repositories lack equivalent pagination/sorting | Use LDAP controls via `LdapTemplate` |
+| Error comparing `<=`/`>=` | Attribute has no suitable ORDERING rule | Check schema and matching rules |
+| `@Query` has malformed filter or injection | Raw input concatenation; unescaped SpEL | Use named parameters/builders and appropriate encoders |
+| Timeout when using `Containing` | Overly broad search, missing index, or server limit | Narrow base/scope, add index, analyze filter |
 
-**Quy tắc chẩn đoán:** Đầu tiên kiểm tra **Java property name và mapping**, tiếp đó kiểm tra **filter/schema/base DN**, sau cùng phân biệt **ACL, giới hạn server và lỗi kết nối**. Không chữa lỗi startup do tên method sai bằng cách nới ACL LDAP.
+**Diagnostic order:** First verify **Java property names and mappings**, next inspect **filter/schema/base DN**, and finally distinguish **ACLs, server limits, and connection errors**. Never "fix" a startup error caused by a bad method name by loosening LDAP ACLs.
 
-## 10. Kiểm thử derived query trên LDAP thật
+## 10. Testing Derived Queries Against a Real LDAP Server
 
-Một bài kiểm thử unit chỉ mock `DirectoryPersonRepository` không chứng minh Spring Data phân tích tên phương thức đúng hoặc server đánh giá filter như mong đợi. Cần kiểm thử tích hợp với LDAP server tương thích môi trường mục tiêu.
+A unit test that only mocks `DirectoryPersonRepository` does not prove that Spring Data parses the method name properly or that the server evaluates the filter as expected. Run integration tests against an LDAP server compatible with your target environment.
 
-Chuẩn bị một OU có dữ liệu thử:
+Prepare an OU with test data:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -588,29 +588,29 @@ cn: Binh Tran
 sn: Tran
 ~~~
 
-Các ca kiểm thử:
+Test cases:
 
-| Ca | Lời gọi | Kỳ vọng |
+| Case | Call | Expected Outcome |
 | --- | --- | --- |
-| Equality | `findBySurname("Tran")` | Nhận Lan và Binh nếu schema/ACL cho phép |
-| And | `findBySurnameAndEmail("Tran", "lan@example.org")` | Chỉ Lan |
-| Or | `findBySurnameOrFullName("Le", "Lan Tran")` | Minh và Lan |
-| StartingWith | `findByFullNameStartingWith("Lan")` | Tìm Lan theo prefix |
-| Containing | `findByFullNameContaining("Tran")` | Tìm các entry có `cn` chứa `Tran` |
-| IsNull | `findByEmailIsNull()` | Tìm Binh do không có `mail` |
-| IsNotNull | `findByEmailIsNotNull()` | Tìm Lan và Minh |
-| Không kết quả | `findByUid("unknown")` | `Optional.empty()` nếu không trùng |
-| DN lookup | `findById(Name của uid=lan)` | Trả object Lan ở đúng DN |
-| Tên Java khác LDAP | `findByFullName("Lan Tran")` | Tìm theo `cn` chứ không tìm attribute `fullName` |
-| Đầu vào ký tự đặc biệt | Tham số chứa `*` hoặc dấu ngoặc | Không làm thay đổi cấu trúc filter |
-| Sai cấu hình | Search base không tồn tại | Báo lỗi phù hợp, không âm thầm coi kết quả rỗng |
-| Thiếu quyền | Account không được search/read entry | Giữ nguyên giới hạn ACL, không che giấu thành công |
+| Equality | `findBySurname("Tran")` | Returns Lan and Binh if schema/ACLs allow |
+| And | `findBySurnameAndEmail("Tran", "lan@example.org")` | Only Lan |
+| Or | `findBySurnameOrFullName("Le", "Lan Tran")` | Minh and Lan |
+| StartingWith | `findByFullNameStartingWith("Lan")` | Finds Lan by prefix |
+| Containing | `findByFullNameContaining("Tran")` | Finds entries whose `cn` contains `Tran` |
+| IsNull | `findByEmailIsNull()` | Finds Binh because `mail` is absent |
+| IsNotNull | `findByEmailIsNotNull()` | Finds Lan and Minh |
+| No matches | `findByUid("unknown")` | `Optional.empty()` if none match |
+| DN lookup | `findById(Name of uid=lan)` | Returns Lan's object at the exact DN |
+| Java name differs from LDAP | `findByFullName("Lan Tran")` | Searches by `cn`, not an attribute named `fullName` |
+| Special character input | Parameter containing `*` or parentheses | Does not alter filter structure |
+| Misconfiguration | Search base does not exist | Raises an appropriate error instead of silently returning empty |
+| Missing permissions | Account cannot search/read entries | Preserves ACL restriction; does not mask as success |
 
-Trong các test quan trọng, hãy xác minh **DN hoặc UID của toàn bộ entry trả về**, không chỉ đếm số lượng. Với attribute có matching rule không phân biệt chữ hoa/thường, so sánh kỳ vọng theo **ngữ nghĩa LDAP**, không áp dụng mặc định so sánh chuỗi Java.
+In critical tests, verify the **DNs or UIDs of every returned entry**, not just the count. For attributes with case-insensitive matching rules, assert expectations according to **LDAP semantics**, rather than blindly applying Java string equality.
 
-### 10.1. Ví dụ kiểm thử tích hợp giản lược
+### 10.1. Simplified integration test example
 
-Giả sử môi trường test đã tạo các entry ở trên và repository được inject:
+Assuming the test environment created the entries above and the repository is injected:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -649,35 +649,35 @@ class DirectoryPersonRepositoryIT {
 }
 ~~~
 
-Đây là minh họa để nhấn mạnh **kết quả của query derivation**. Một bài kiểm thử thực tế còn phải khởi tạo/thu hồi LDAP test data, cô lập môi trường, sử dụng tài khoản đọc đúng quyền và bảo đảm không kết nối nhầm production.
+This is an illustration to highlight **query derivation results**. A real test must also provision and clean up LDAP test data, isolate the environment, use an appropriately scoped read account, and ensure it never connects to production by mistake.
 
-## 11. Bài tập tự thực hành
+## 11. Self-Practice Exercises
 
-Cho entity có các property `uid`, `fullName`, `surname`, `email`, trong đó mapping LDAP là `uid`, `cn`, `sn`, `mail`:
+Given an entity with properties `uid`, `fullName`, `surname`, and `email`, mapped to LDAP attributes `uid`, `cn`, `sn`, and `mail`:
 
-1. Khai báo `findByFullNameEndingWith(String suffix)`; viết filter LDAP tương đương về mặt ngữ nghĩa.
-2. Khai báo một method tìm người có `surname="Tran"` **và** `email` hiện diện. Giải thích vì sao `IsNotNull` không phải so sánh với literal `null`.
-3. Viết hai phương thức khác nhau để đọc theo **DN** và theo **uid**. Chỉ ra kiểu tham số phù hợp.
-4. Dùng `@Query` với named parameters cho điều kiện kết hợp `mail` và `sn` dưới `ou=people`.
-5. Giả sử `uid` xuất hiện ở hai OU. Nếu method trả `Optional<DirectoryPerson>`, điều gì có thể xảy ra? Thiết kế lại hợp đồng.
-6. Một người dùng nhập `a*)(uid=*)` làm giá trị tìm kiếm. Vì sao không được nối trực tiếp giá trị này vào LDAP filter?
-7. Viết một test chứng minh `findByFullName("Lan Tran")` truy vấn theo LDAP `cn`, không phải `fullName`.
-8. Nếu muốn API trả 20 entry mỗi lần và sort server-side, bạn sẽ dùng repository method name hay LDAP controls? Giải thích giới hạn.
+1. Declare `findByFullNameEndingWith(String suffix)`; write the semantically equivalent LDAP filter.
+2. Declare a method finding people with `surname="Tran"` **and** `email` present. Explain why `IsNotNull` does not compare against a literal `null`.
+3. Write two distinct methods to read by **DN** and by **uid**. Point out the appropriate parameter types.
+4. Use `@Query` with named parameters for a combined condition on `mail` and `sn` under `ou=people`.
+5. Suppose `uid` appears in two OUs. If the method returns `Optional<DirectoryPerson>`, what can happen? Redesign the contract.
+6. A user enters `a*)(uid=*)` as a search value. Why must this value never be concatenated directly into an LDAP filter?
+7. Write a test proving `findByFullName("Lan Tran")` queries LDAP attribute `cn`, not `fullName`.
+8. If an API needs to return 20 entries at a time with server-side sorting, would you use a repository method name or LDAP controls? Explain the limitation.
 
-**Tự đánh giá:** Người học hoàn thành bài khi có thể nhìn vào chữ ký `findByFullNameStartingWith("Lan")`, xác định **property Java**, **LDAP attribute**, **filter logic**, **phạm vi tìm kiếm**, **kiểu trả về** và **những điều kiện server có thể khiến kết quả khác kỳ vọng**.
+**Self-assessment:** You have mastered this lesson when you can look at a signature like `findByFullNameStartingWith("Lan")` and identify the **Java property**, **LDAP attribute**, **filter logic**, **search scope**, **return type**, and **server conditions that can cause results to differ from expectations**.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Với **Spring Data LDAP**, quy ước **method query** cho phép khai báo nhiều truy vấn chỉ bằng tên interface method: `findBySurname`, `findBySurnameAndEmail`, `findByFullNameContaining`, `findByEmailIsNull`... Parser đọc **property Java của entity ODM**, sau đó Spring LDAP tạo LDAP Search phù hợp với schema và mapping.
+With **Spring Data LDAP**, **method query conventions** let you declare many queries purely via interface method names: `findBySurname`, `findBySurnameAndEmail`, `findByFullNameContaining`, `findByEmailIsNull`, and so on. The parser reads the **Java properties of the ODM entity**, and Spring LDAP builds an LDAP Search aligned with the schema and mapping.
 
-**Không đồng nhất LDAP repository với JPA repository.** DN kiểu `Name` là ID, keyword có phạm vi hỗ trợ riêng, filter hoạt động theo matching rule và ACL của LDAP; đặc biệt **paging/sorting không mặc nhiên được hỗ trợ ở tầng repository**. Khi method name quá phức tạp, dùng `@Query` với parameter binding an toàn; khi cần paged results, sorting controls hoặc search tùy biến sâu, chuyển sang `LdapTemplate`/`LdapClient`.
+**Do not equate LDAP repositories with JPA repositories.** A `Name`-typed DN is the ID, supported keywords have datastore-specific boundaries, and filters obey LDAP matching rules and ACLs; in particular, **paging/sorting are not supported by default at the repository layer**. When method names become too complex, use `@Query` with safe parameter binding; when you need paged results, sorting controls, or deeply customized searches, move to `LdapTemplate`/`LdapClient`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html): cách suy truy vấn từ tên method, bảng keyword hỗ trợ và `@Query`.
-- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `LdapRepository<T>`, DN kiểu `Name`, kích hoạt repository và giới hạn paging/sorting.
-- [Spring Data LDAP — Defining Query Methods](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html): subject/predicate, keyword và tên method đặc biệt.
-- [Spring Data LDAP — Repository Query Keywords](https://docs.spring.io/spring-data/ldap/reference/repositories/query-keywords-reference.html): danh sách keyword tổng quát và lưu ý kiểm tra datastore-specific.
+- [Spring Data LDAP — Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html): how queries are derived from method names, supported keyword table, and `@Query`.
+- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `LdapRepository<T>`, `Name`-typed DNs, repository enablement, and paging/sorting limitations.
+- [Spring Data LDAP — Defining Query Methods](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html): subject/predicate structure, keywords, and special method names.
+- [Spring Data LDAP — Repository Query Keywords](https://docs.spring.io/spring-data/ldap/reference/repositories/query-keywords-reference.html): general keyword reference and notes on verifying datastore-specific support.
 - [Spring Data LDAP — @Query API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/Query.html): filter, base, searchScope, timeLimit, countLimit.
-- [Spring LDAP — ODM](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute` và ánh xạ LDAP entry.
-- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cấu trúc filter và escaping các ký tự đặc biệt.
+- [Spring LDAP — ODM](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, and LDAP entry mapping.
+- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and special character escaping.

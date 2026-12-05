@@ -1,46 +1,46 @@
-# SpringSessionBackedSessionRegistry và kiểm soát phiên trong cụm
+# SpringSessionBackedSessionRegistry and Cluster Session Control
 
-Khi một tài khoản đăng nhập trên nhiều thiết bị hoặc nhiều trình duyệt, ứng dụng có thể cần giới hạn số phiên đang hoạt động, từ chối lần đăng nhập mới hoặc kết thúc phiên cũ. Spring Security cung cấp cơ chế kiểm soát phiên đồng thời thông qua `SessionRegistry` và cấu hình `maximumSessions`. Khi ứng dụng dùng Spring Session với Redis hoặc JDBC, registry cần đọc được các phiên từ kho dùng chung để mọi instance đưa ra quyết định dựa trên cùng dữ liệu.
+When an account logs in across multiple devices or browsers, the application may need to limit the number of active sessions, reject new logins, or terminate older sessions. Spring Security provides concurrent session control via `SessionRegistry` and the `maximumSessions` configuration. When the application uses Spring Session with Redis or JDBC, the registry must be able to read sessions from the shared store so that every instance makes decisions based on the same data.
 
-`SpringSessionBackedSessionRegistry` là implementation `SessionRegistry` kết nối Spring Security với `FindByIndexNameSessionRepository` của Spring Session. Nó tra cứu session theo principal từ repository, vì vậy phù hợp với môi trường nhiều instance. Điều kiện quan trọng là repository phải hỗ trợ chỉ mục principal và dữ liệu principal trong session phải được xác định nhất quán.
+`SpringSessionBackedSessionRegistry` is the `SessionRegistry` implementation that connects Spring Security with Spring Session's `FindByIndexNameSessionRepository`. It looks up sessions by principal from the repository, making it suitable for multi-instance environments. The critical requirement is that the repository must support principal indexing and the principal data in the session must be identified consistently.
 
-## 1. Bài toán nhiều phiên đăng nhập
+## 1. The multiple login sessions problem
 
-Một người dùng có thể đăng nhập trên laptop, điện thoại và trình duyệt khác nhau. Mỗi lần đăng nhập thường tạo một HTTP session riêng với session ID riêng. Nếu không có chính sách giới hạn, cùng một tài khoản có thể duy trì nhiều phiên cùng lúc.
+A user can log in on a laptop, phone, and different browsers. Each login typically creates a separate HTTP session with its own session ID. Without a limiting policy, the same account can maintain multiple sessions simultaneously.
 
-Các yêu cầu thường gặp:
+Common requirements:
 
-- Cho phép đăng nhập trên nhiều thiết bị không giới hạn.
-- Chỉ cho phép một phiên đang hoạt động cho mỗi tài khoản.
-- Giới hạn tối đa hai hoặc ba phiên.
-- Khi đạt giới hạn, từ chối lần đăng nhập mới.
-- Hoặc cho phép lần đăng nhập mới và kết thúc phiên cũ nhất.
-- Cho phép quản trị viên thu hồi phiên theo tài khoản.
-- Bảo đảm chính sách vẫn đúng khi request chuyển qua nhiều instance.
+- Allow logging in across multiple devices without limits.
+- Allow only a single active session per account.
+- Limit to a maximum of two or three sessions.
+- When the limit is reached, reject new logins.
+- Or allow the new login and terminate the oldest session.
+- Allow administrators to revoke sessions by account.
+- Ensure the policy remains accurate when requests are routed across multiple instances.
 
-Giới hạn phiên là chính sách gắn với principal đã xác thực, không phải giới hạn số cookie trong một trình duyệt. Một người dùng có thể có nhiều session ID và các session đó có thể nằm trên những node khác nhau.
+A session limit is a policy tied to an authenticated principal, not a limit on the number of cookies in a single browser. One user can have multiple session IDs, and those sessions can reside on different nodes.
 
-## 2. SessionRegistry của Spring Security
+## 2. Spring Security's SessionRegistry
 
-`SessionRegistry` là abstraction để Spring Security theo dõi các session đã xác thực. Một số thao tác chính:
+`SessionRegistry` is the abstraction used by Spring Security to track authenticated sessions. Some key operations:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `getAllSessions(principal, includeExpiredSessions)` | Lấy các session đã đăng ký của một principal |
-| `getSessionInformation(sessionId)` | Tra cứu thông tin của một session |
-| `registerNewSession(sessionId, principal)` | Đăng ký session mới sau xác thực |
-| `removeSessionInformation(sessionId)` | Xóa thông tin session khỏi registry |
-| `getAllPrincipals()` | Liệt kê principal mà registry đang theo dõi |
+| `getAllSessions(principal, includeExpiredSessions)` | Retrieve registered sessions for a principal |
+| `getSessionInformation(sessionId)` | Look up information for a single session |
+| `registerNewSession(sessionId, principal)` | Register a new session after authentication |
+| `removeSessionInformation(sessionId)` | Remove session information from the registry |
+| `getAllPrincipals()` | List principals currently tracked by the registry |
 
-Trong cấu hình mặc định không dùng Spring Session, Spring Security thường dùng `SessionRegistryImpl`. Implementation này giữ thông tin trong bộ nhớ của một JVM. Nó cần nhận sự kiện hủy session để loại bỏ thông tin cũ; ứng dụng Servlet thường đăng ký `HttpSessionEventPublisher` để chuyển sự kiện vòng đời Servlet sang Spring ApplicationContext.
+In the default configuration without Spring Session, Spring Security typically uses `SessionRegistryImpl`. This implementation keeps data in a single JVM's memory. It needs to receive session destruction events to purge stale entries; Servlet applications typically register `HttpSessionEventPublisher` to forward Servlet lifecycle events to the Spring ApplicationContext.
 
-Trong môi trường nhiều instance, registry trong bộ nhớ của từng node không chia sẻ dữ liệu. Node A có thể biết một người dùng đã đăng nhập nhưng node B không biết. Vì vậy, hai node có thể cùng cho phép đăng nhập vượt quá giới hạn.
+In a multi-instance environment, each node's in-memory registry does not share data. Node A might know a user is logged in, while node B does not. Consequently, two nodes may both allow logins exceeding the limit.
 
-## 3. SpringSessionBackedSessionRegistry giải quyết điều gì?
+## 3. What does SpringSessionBackedSessionRegistry solve?
 
-`SpringSessionBackedSessionRegistry` triển khai `SessionRegistry` bằng cách truy vấn `FindByIndexNameSessionRepository`. Dữ liệu session và chỉ mục principal được lưu trong kho Spring Session dùng chung, thay vì chỉ nằm trong bộ nhớ của một instance.
+`SpringSessionBackedSessionRegistry` implements `SessionRegistry` by querying `FindByIndexNameSessionRepository`. Session data and the principal index are stored in the shared Spring Session store rather than existing only in a single instance's memory.
 
-Luồng hoạt động khái quát:
+High-level workflow:
 
 ```mermaid
 sequenceDiagram
@@ -49,57 +49,57 @@ sequenceDiagram
     participant S as Spring Security
     participant R as SpringSessionBackedSessionRegistry
     participant P as Shared SessionRepository
-    A->>S: Người dùng đăng nhập
-    S->>R: Tra cứu session theo principal
+    A->>S: User logs in
+    S->>R: Look up sessions by principal
     R->>P: findByPrincipalName(name)
-    P-->>R: Các session hiện có
-    R-->>S: Danh sách session
-    S->>S: Áp dụng maximumSessions
-    S->>P: Lưu session mới / đánh dấu session cũ hết hạn
-    B->>P: Request mang session ID cũ
-    P-->>B: Session có trạng thái hết hạn
-    B->>S: ConcurrentSessionFilter kiểm tra
-    S-->>B: Kết thúc phiên cũ
+    P-->>R: Existing sessions
+    R-->>S: Session list
+    S->>S: Apply maximumSessions
+    S->>P: Save new session / mark old session expired
+    B->>P: Request carrying old session ID
+    P-->>B: Session has expired state
+    B->>S: ConcurrentSessionFilter checks
+    S-->>B: Terminate old session
 ```
 
-Vì các instance cùng truy cập repository, node xử lý lần đăng nhập có thể nhìn thấy các phiên được tạo ở node khác. Đây là điểm khác biệt cốt lõi so với registry chỉ giữ dữ liệu cục bộ.
+Because instances access the same repository, the node handling a login can see sessions created on other nodes. This is the core difference compared to a registry that only holds local data.
 
-Registry này không tạo ra một kho session mới. Nó dùng chính repository mà Spring Session đang sử dụng, do đó namespace Redis, database/schema JDBC và cấu hình principal index phải nhất quán giữa các instance.
+This registry does not create a new session store. It uses the exact repository that Spring Session is using, so the Redis namespace, JDBC database/schema, and principal index configuration must be consistent across instances.
 
-## 4. Điều kiện: repository phải hỗ trợ principal index
+## 4. Requirement: the repository must support principal indexing
 
-`SpringSessionBackedSessionRegistry` cần một `FindByIndexNameSessionRepository`. Interface này mở rộng khả năng lưu session bằng cách cho phép tìm session theo tên chỉ mục và giá trị chỉ mục.
+`SpringSessionBackedSessionRegistry` requires a `FindByIndexNameSessionRepository`. This interface extends session storage capabilities by allowing sessions to be found by index name and index value.
 
-Phương thức quan trọng là:
+The key method is:
 
 ```java
 Map<String, ? extends Session> sessions =
         sessionRepository.findByPrincipalName("user-42");
 ```
 
-Tên index principal chuẩn được cung cấp bởi:
+The standard principal index name is provided by:
 
 ```java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ```
 
-Các repository indexed phổ biến gồm:
+Common indexed repositories include:
 
 | Repository | Principal index |
 |---|---|
-| `RedisIndexedSessionRepository` | Có |
-| `JdbcIndexedSessionRepository` | Có |
-| `MongoIndexedSessionRepository` | Có, tùy module và phiên bản |
-| `MapSessionRepository` | Không tự cung cấp principal index |
-| `RedisSessionRepository` không indexed | Không |
+| `RedisIndexedSessionRepository` | Yes |
+| `JdbcIndexedSessionRepository` | Yes |
+| `MongoIndexedSessionRepository` | Yes, depending on module and version |
+| `MapSessionRepository` | Does not provide a principal index by itself |
+| Non-indexed `RedisSessionRepository` | No |
 
-Không phải repository nào cũng đáp ứng contract cần thiết. Một ứng dụng vẫn có thể lưu và đọc session theo ID bằng repository cơ bản, nhưng không thể dùng nó trực tiếp cho `SpringSessionBackedSessionRegistry` nếu nó không triển khai `FindByIndexNameSessionRepository`.
+Not every repository satisfies the required contract. An application can still save and read sessions by ID with a basic repository, but it cannot use it directly for `SpringSessionBackedSessionRegistry` if it does not implement `FindByIndexNameSessionRepository`.
 
-Với Redis, cần chọn indexed repository. Từ Spring Session 3.5, cấu hình tường minh dùng `@EnableRedisIndexedHttpSession` để chọn indexed implementation; `@EnableRedisHttpSession` chọn repository Redis cơ bản. Ở các phiên bản cũ hơn, semantics annotation có thể khác, vì vậy phải kiểm tra phiên bản dependency trước khi nâng cấp. Với JDBC, dùng `JdbcIndexedSessionRepository` được cấu hình qua Spring Session JDBC.
+With Redis, an indexed repository must be selected. Starting from Spring Session 3.5, explicit configuration uses `@EnableRedisIndexedHttpSession` to select the indexed implementation; `@EnableRedisHttpSession` selects the basic Redis repository. In older versions, annotation semantics may differ, so check dependency versions before upgrading. With JDBC, use `JdbcIndexedSessionRepository` configured via Spring Session JDBC.
 
-## 5. Cấu hình SpringSessionBackedSessionRegistry
+## 5. Configuring SpringSessionBackedSessionRegistry
 
-Trong cấu hình Java, tạo bean registry từ repository indexed:
+In Java configuration, create the registry bean from the indexed repository:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -120,15 +120,15 @@ public class SessionRegistryConfiguration {
 }
 ```
 
-Bean này không tự bật session storage hoặc tạo principal index. Ứng dụng cần cấu hình Spring Session indexed repository trước đó. Nếu context chỉ có một repository không indexed, injection sẽ không thành công hoặc không có bean phù hợp.
+This bean does not enable session storage or create the principal index by itself. The application must configure a Spring Session indexed repository beforehand. If the context only has a non-indexed repository, injection will fail or no matching bean will be found.
 
-Có thể khai báo kiểu trả về cụ thể hơn nếu ứng dụng cần truy cập API riêng của implementation. Trong phần lớn cấu hình Spring Security, kiểu `SessionRegistry` là đủ vì `SessionManagementConfigurer` chỉ cần abstraction.
+You can declare a more specific return type if the application needs to access implementation-specific APIs. In most Spring Security configurations, the `SessionRegistry` type is sufficient since `SessionManagementConfigurer` only requires the abstraction.
 
-Không tạo thêm `SessionRegistryImpl` song song rồi truyền implementation đó vào `maximumSessions`. Nếu Spring Security sử dụng registry cục bộ trong khi session nằm trong Redis/JDBC, kiểm soát phiên vẫn bị giới hạn theo từng JVM.
+Do not create an additional `SessionRegistryImpl` alongside it and pass that implementation to `maximumSessions`. If Spring Security uses a local registry while sessions reside in Redis/JDBC, session control remains isolated per JVM.
 
-## 6. Kết hợp với maximumSessions trong SecurityFilterChain
+## 6. Combining with maximumSessions in SecurityFilterChain
 
-Sau khi có registry bean, truyền nó vào cấu hình session management:
+Once the registry bean is available, pass it into the session management configuration:
 
 ```java
 @Bean
@@ -150,22 +150,22 @@ SecurityFilterChain securityFilterChain(
 }
 ```
 
-`maximumSessions(1)` giới hạn mỗi principal có tối đa một session đang hoạt động theo registry. Có thể đổi thành `maximumSessions(2)` hoặc giá trị phù hợp với chính sách sản phẩm.
+`maximumSessions(1)` limits each principal to at most one active session according to the registry. You can change this to `maximumSessions(2)` or a value matching your product policy.
 
-Cấu hình này áp dụng cho luồng xác thực mà Spring Security quản lý trong `SecurityFilterChain`. Nếu ứng dụng có nhiều chain hoặc nhiều cơ chế đăng nhập, cần bảo đảm chain liên quan đều dùng đúng registry và chính sách mong muốn.
+This configuration applies to authentication flows managed by Spring Security within that `SecurityFilterChain`. If the application has multiple chains or multiple login mechanisms, ensure all relevant chains use the intended registry and policy.
 
-Không chỉ cấu hình `maximumSessions` mà bỏ qua repository. Nếu registry không tìm thấy session của principal, Spring Security có thể kết luận người dùng chưa đạt giới hạn dù các phiên khác vẫn đang hoạt động trên node khác.
+Do not just configure `maximumSessions` while neglecting the repository. If the registry cannot find the principal's sessions, Spring Security may conclude the user has not reached the limit even while other sessions remain active on other nodes.
 
-## 7. Hai chính sách khi đạt giới hạn
+## 7. Two policies when the limit is reached
 
-`maxSessionsPreventsLogin` quyết định hành vi khi người dùng đã đạt số phiên tối đa:
+`maxSessionsPreventsLogin` determines the behavior when the user has reached the maximum number of sessions:
 
-| Cấu hình | Hành vi | Trải nghiệm |
+| Configuration | Behavior | Experience |
 |---|---|---|
-| `maxSessionsPreventsLogin(true)` | Từ chối lần đăng nhập mới | Phiên hiện tại tiếp tục hoạt động |
-| `maxSessionsPreventsLogin(false)` | Cho phép đăng nhập mới và đánh dấu phiên cũ cần kết thúc | Phiên cũ bị kết thúc khi request tiếp theo được kiểm tra |
+| `maxSessionsPreventsLogin(true)` | Rejects the new login | Current session continues working |
+| `maxSessionsPreventsLogin(false)` | Allows the new login and marks the old session for termination | Old session is terminated when its next request is checked |
 
-Ví dụ từ chối đăng nhập mới:
+Example rejecting a new login:
 
 ```java
 .sessionManagement(session -> session
@@ -174,7 +174,7 @@ Ví dụ từ chối đăng nhập mới:
         .sessionRegistry(sessionRegistry))
 ```
 
-Ví dụ cho phép phiên mới thay thế phiên cũ:
+Example allowing a new session to replace an old session:
 
 ```java
 .sessionManagement(session -> session
@@ -183,88 +183,88 @@ Ví dụ cho phép phiên mới thay thế phiên cũ:
         .sessionRegistry(sessionRegistry))
 ```
 
-Khi cho phép đăng nhập mới, Spring Security thường chọn các session cũ theo thời điểm request gần nhất để đánh dấu hết hạn cho đến khi đạt giới hạn. `ConcurrentSessionFilter` kiểm tra thông tin session trên các request tiếp theo; khi thấy session đã hết hạn, filter gọi logout handler để kết thúc phiên.
+When allowing a new login, Spring Security typically picks older sessions by last request timestamp to mark as expired until within the limit. `ConcurrentSessionFilter` checks session information on subsequent requests; when it sees the session has expired, the filter invokes logout handlers to terminate the session.
 
-Vì việc kết thúc phiên cũ thường được thực hiện khi request tiếp theo đi qua filter, không nên diễn giải hành vi này là server lập tức đóng mọi kết nối hoặc xóa mọi dữ liệu trên thiết bị cũ ngay tại thời điểm đăng nhập mới.
+Because terminating the old session typically happens when the next request passes through the filter, this behavior should not be interpreted as the server immediately closing all connections or wiping all data on the old device at the exact moment of the new login.
 
-## 8. Cách principal được lập chỉ mục
+## 8. How the principal is indexed
 
-Registry tìm session bằng principal name. Khi Spring Security lưu `SecurityContext` trong `HttpSession`, Spring Session cần xác định tên principal để ghi vào index.
+The registry looks up sessions by principal name. When Spring Security stores `SecurityContext` in `HttpSession`, Spring Session needs to determine the principal name to write into the index.
 
-Spring Session cung cấp `PrincipalNameIndexResolver` để phân tích session và lấy tên người dùng từ security context. Với cấu hình tiêu chuẩn, resolver có thể nhận diện `Authentication` đã được lưu trong thuộc tính `SPRING_SECURITY_CONTEXT`.
+Spring Session provides `PrincipalNameIndexResolver` to inspect the session and extract the username from the security context. In standard configurations, the resolver can recognize the `Authentication` stored in the `SPRING_SECURITY_CONTEXT` attribute.
 
-Để tra cứu hoạt động chính xác:
-- Người dùng cần đăng nhập qua cơ chế xác thực lưu context vào session.
-- Principal cần có tên ổn định qua các request.
-- Session repository phải lập chỉ mục principal.
-- Các instance phải dùng cùng cách ánh xạ principal name.
-- Custom principal hoặc custom authentication cần được kiểm thử với resolver đang dùng.
+For lookup to work accurately:
+- The user must log in via an authentication mechanism that persists the context into the session.
+- The principal must have a stable name across requests.
+- The session repository must index the principal.
+- All instances must use the same principal name mapping.
+- Custom principals or custom authentication must be tested with the active resolver.
 
-Nếu ứng dụng lưu principal bằng một cơ chế riêng hoặc không lưu `SecurityContext` vào session, index có thể không được tạo. Registry khi đó không tìm thấy phiên dù session ID vẫn tồn tại trong Redis hoặc JDBC.
+If the application stores the principal using a custom mechanism or does not save `SecurityContext` into the session, the index may not be created. The registry then fails to find sessions even though the session ID still exists in Redis or JDBC.
 
-Không dùng email lúc thì viết thường, lúc giữ nguyên chữ hoa làm principal key nếu resolver và ứng dụng không chuẩn hóa giống nhau. Hãy chọn một định danh ổn định, duy nhất, chẳng hạn username nội bộ hoặc user ID dạng chuỗi, và dùng nhất quán.
+Do not use an email in lowercase in one place and mixed case in another as the principal key if the resolver and application do not normalize identically. Choose a stable, unique identifier—such as an internal username or string user ID—and use it consistently.
 
-## 9. Principal tùy chỉnh và index resolver
+## 9. Custom principals and index resolvers
 
-Ứng dụng có thể dùng principal tùy chỉnh thay vì `UserDetails`. Trong trường hợp đó, cần xác nhận Spring Session có thể lấy đúng tên principal từ `Authentication` hoặc cấu hình resolver phù hợp.
+An application may use a custom principal instead of `UserDetails`. In that case, verify that Spring Session can extract the right principal name from `Authentication` or configure an appropriate resolver.
 
-Ví dụ principal:
+Principal example:
 
 ```java
 public record ApplicationPrincipal(
         String userId,
         String username
 ) implements UserDetails {
-    // Các phương thức UserDetails được triển khai theo ứng dụng.
+    // UserDetails methods implemented according to the application.
 }
 ```
 
-`Authentication.getName()` nên trả về định danh mà ứng dụng muốn dùng làm principal index. Nếu `getName()` trả về một giá trị khác với giá trị truyền vào `SessionRegistry.getAllSessions(principal, ...)`, truy vấn có thể không khớp.
+`Authentication.getName()` should return the identifier the application wants to use as the principal index. If `getName()` returns a different value than the value passed to `SessionRegistry.getAllSessions(principal, ...)`, lookups may fail to match.
 
-Với mô hình custom, hãy kiểm tra dữ liệu index bằng API repository hoặc integration test. Nếu cần `IndexResolver` tùy chỉnh, cấu hình resolver theo extension point của repository và bảo đảm tất cả instance dùng cùng implementation. Không sửa trực tiếp key nội bộ trong Redis/JDBC để ép index khớp; cấu trúc lưu trữ là chi tiết triển khai.
+With custom models, inspect index data via repository APIs or integration tests. If a custom `IndexResolver` is needed, configure the resolver via the repository's extension point and ensure every instance uses the same implementation. Do not edit internal Redis/JDBC keys directly to force index matches; the storage layout is an implementation detail.
 
-## 10. SpringSessionBackedSessionRegistry hoạt động với SessionInformation ra sao?
+## 10. How SpringSessionBackedSessionRegistry works with SessionInformation
 
-`SessionRegistry` trả về `SessionInformation` để Spring Security biết session ID, principal, thời điểm truy cập cuối và trạng thái hết hạn.
+`SessionRegistry` returns `SessionInformation` so Spring Security knows the session ID, principal, last access time, and expiration status.
 
-Với registry dựa trên Spring Session:
-- Thông tin session được lấy từ repository dùng chung.
-- Trạng thái hết hạn của session có thể được lưu như thuộc tính session để các instance khác nhìn thấy.
-- Khi `expireNow()` được gọi, registry-backed session information ghi trạng thái hết hạn vào session repository.
-- `ConcurrentSessionFilter` đọc trạng thái khi request mang session đó được xử lý.
+With the Spring Session-backed registry:
+- Session details are retrieved from the shared repository.
+- The session's expired status can be persisted as a session attribute so other instances can see it.
+- When `expireNow()` is called, the registry-backed session information writes the expired status into the session repository.
+- `ConcurrentSessionFilter` reads the status when a request carrying that session is processed.
 
-Điểm quan trọng là thông tin hết hạn phải được chia sẻ qua repository, không chỉ đặt một cờ trong bộ nhớ của node A. Nếu session cũ bị đánh dấu hết hạn ở A, node B cũng cần nhìn thấy trạng thái đó khi request tiếp theo đến B.
+The key point is that expiration status must be shared through the repository, not merely flagged in node A's memory. If an old session is marked expired on node A, node B must also see that status when the next request arrives at B.
 
-Session repository vẫn áp dụng timeout và expiration riêng. Trạng thái bị đánh dấu bởi concurrency control không thay thế TTL của session; nó là một tín hiệu kết thúc phiên sớm theo chính sách số phiên.
+The session repository still applies its own timeout and expiration. The status flagged by concurrency control does not replace the session's TTL; it is a signal to end the session early per the session count policy.
 
-## 11. Giới hạn của SessionRegistry backed by repository
+## 11. Limitations of a repository-backed SessionRegistry
 
-`SpringSessionBackedSessionRegistry` được tối ưu cho tra cứu session theo principal, không phải một directory toàn cục của mọi tài khoản.
+`SpringSessionBackedSessionRegistry` is optimized for looking up sessions by principal, not as a global directory of every account.
 
-Một số giới hạn cần biết:
+Several limitations to be aware of:
 
-- `getAllPrincipals()` không thể cung cấp danh sách toàn bộ principal nếu repository không có API liệt kê tất cả principal. Không dùng registry này làm nguồn dữ liệu báo cáo toàn bộ người dùng đang đăng nhập.
-- `registerNewSession` và `removeSessionInformation` không có cùng vai trò quản lý map cục bộ như `SessionRegistryImpl`; repository là nguồn dữ liệu session chính.
-- Truy vấn theo principal phụ thuộc index được ghi đúng.
-- Session đã hết hạn hoặc bị xóa có thể không còn xuất hiện trong truy vấn.
-- Độ trễ cleanup vật lý không có nghĩa session hết hạn vẫn hợp lệ.
-- Không nên dùng `SessionRegistry` làm hệ thống kiểm toán lịch sử đăng nhập lâu dài.
+- `getAllPrincipals()` cannot provide a list of all principals if the repository lacks an API to list every principal. Do not use this registry as the data source for reporting all currently logged-in users.
+- `registerNewSession` and `removeSessionInformation` do not have the same local-map management role as `SessionRegistryImpl`; the repository is the primary session data source.
+- Principal-based lookups depend on properly written indexes.
+- Expired or deleted sessions may no longer appear in queries.
+- Physical cleanup lag does not mean an expired session remains valid.
+- Do not use `SessionRegistry` as a long-term login history auditing system.
 
-Nếu cần màn hình quản trị liệt kê mọi tài khoản đang đăng nhập, hãy xây dựng dữ liệu báo cáo hoặc audit riêng với mô hình truy vấn phù hợp. Không cố quét toàn bộ kho session theo cấu trúc key nội bộ để thay thế API principal index.
+If an admin screen listing all logged-in accounts is needed, build separate reporting or audit data with an appropriate query model. Do not attempt to scan the entire session store via internal key structures as a substitute for the principal index API.
 
-## 12. HttpSessionEventPublisher có còn cần không?
+## 12. Is HttpSessionEventPublisher still needed?
 
-Với `SessionRegistryImpl` cục bộ, `HttpSessionEventPublisher` thường được dùng để thông báo session bị hủy nhằm xóa thông tin khỏi registry trong bộ nhớ.
+With local `SessionRegistryImpl`, `HttpSessionEventPublisher` is commonly used to notify about destroyed sessions so entries can be removed from the in-memory registry.
 
-Với `SpringSessionBackedSessionRegistry`, repository Spring Session là nguồn dữ liệu session và registry truy vấn trực tiếp từ đó. Nó không cần dựa vào `SessionRegistryImpl` cùng cơ chế publisher để đồng bộ map cục bộ.
+With `SpringSessionBackedSessionRegistry`, the Spring Session repository is the session data source and the registry queries it directly. It does not need to rely on `SessionRegistryImpl` and a publisher mechanism to synchronize a local map.
 
-Điều này không có nghĩa ứng dụng không còn cần session events. Listener khác có thể vẫn cần nhận `SessionDestroyedEvent` hoặc sự kiện tương ứng để đóng WebSocket, ghi audit hoặc giải phóng tài nguyên. Hãy phân biệt nhu cầu lifecycle event của ứng dụng với nhu cầu đồng bộ trạng thái `SessionRegistry`.
+This does not mean the application no longer needs session events. Other listeners may still need `SessionDestroyedEvent` or corresponding events to close WebSockets, write audit logs, or release resources. Distinguish the application's lifecycle event needs from `SessionRegistry` state synchronization needs.
 
-Không đăng ký nhiều cơ chế quản lý cùng session chỉ vì thấy ví dụ cũ dùng `HttpSessionEventPublisher`. Chọn registry phù hợp với repository và phiên bản Spring Security/Spring Session đang chạy.
+Do not register multiple management mechanisms for the same session simply because an old example used `HttpSessionEventPublisher`. Choose the registry that matches your repository and running Spring Security/Spring Session versions.
 
-## 13. Kiểm soát phiên trong nhiều instance
+## 13. Cluster-wide session control across multiple instances
 
-Để kiểm soát phiên trong cụm, tất cả node phải chia sẻ cùng dữ liệu session và cùng chính sách:
+For cluster-wide session control, all nodes must share the same session data and the same policy:
 
 ```mermaid
 flowchart TB
@@ -278,44 +278,44 @@ flowchart TB
     R --> SES["Session data + expired state"]
 ```
 
-Các yêu cầu vận hành:
+Operational requirements:
 
-1. Mọi instance dùng cùng Redis namespace hoặc JDBC schema/table.
-2. Mọi instance dùng cùng repository type có principal index.
-3. Cùng cookie name, path, domain và cách resolve session ID.
-4. Cùng cấu hình `maximumSessions` và `maxSessionsPreventsLogin`.
-5. Cùng cách xác định principal name.
-6. Cùng phiên bản tương thích của Spring Session và Spring Security.
-7. Cùng serializer hoặc conversion configuration để đọc session.
-8. Không để một node dùng `SessionRegistryImpl` cục bộ trong khi node khác dùng registry backed by repository.
+1. Every instance uses the same Redis namespace or JDBC schema/table.
+2. Every instance uses the same repository type with principal indexing.
+3. Same cookie name, path, domain, and session ID resolution strategy.
+4. Same `maximumSessions` and `maxSessionsPreventsLogin` configuration.
+5. Same method for determining the principal name.
+6. Same compatible versions of Spring Session and Spring Security.
+7. Same serializer or conversion configuration to read sessions.
+8. Do not let one node use local `SessionRegistryImpl` while another uses the repository-backed registry.
 
-Nếu node A và B cùng dùng một kho session nhưng một node dùng repository indexed còn node kia dùng repository cơ bản hoặc namespace khác, quyết định concurrency có thể không nhất quán.
+If nodes A and B share a session store, yet one node uses an indexed repository while the other uses a basic repository or a different namespace, concurrency decisions can become inconsistent.
 
-## 14. Giới hạn khi nhiều lần đăng nhập xảy ra đồng thời
+## 14. Limitations when multiple logins occur concurrently
 
-`SpringSessionBackedSessionRegistry` giúp các node nhìn thấy session chung, nhưng bản thân thao tác kiểm tra giới hạn và tạo session không nhất thiết là một giao dịch admission-control nguyên tử xuyên cụm.
+`SpringSessionBackedSessionRegistry` lets nodes view shared sessions, but checking the limit and creating a session is not inherently a cluster-wide atomic admission-control transaction.
 
-Ví dụ với giới hạn một phiên:
-1. Request đăng nhập A trên node A truy vấn và thấy chưa có session.
-2. Cùng lúc, request đăng nhập B trên node B cũng truy vấn và thấy chưa có session.
-3. Cả hai request có thể vượt qua bước kiểm tra trước khi session còn lại được ghi và index cập nhật.
-4. Hai session có thể cùng tồn tại trong một khoảng thời gian hoặc vượt giới hạn trong tình huống tranh chấp.
+For example, with a limit of one session:
+1. Login request A on node A queries and sees no existing session.
+2. Simultaneously, login request B on node B also queries and sees no existing session.
+3. Both requests may pass the check before the other session is written and its index updated.
+4. Two sessions may coexist temporarily or exceed the limit under contention.
 
-Đây là race condition giữa bước đọc số session và bước tạo/đánh dấu session. Không nên coi `maximumSessions(1)` là một khóa phân tán hoặc bảo đảm tuyến tính tuyệt đối dưới mọi tải đồng thời.
+This is a race condition between reading the session count and creating/marking the session. Do not treat `maximumSessions(1)` as a distributed lock or an absolute linearizability guarantee under all concurrent loads.
 
-Nếu yêu cầu nghiệp vụ cần giới hạn nghiêm ngặt, cần thêm cơ chế đồng bộ theo principal, ví dụ:
-- Distributed lock có TTL và xử lý giải phóng an toàn.
-- Bảng admission-control có unique constraint hoặc transaction phù hợp.
-- Một dịch vụ đăng nhập tập trung tuần tự hóa quyết định cho từng principal.
-- Một cơ chế atomic update phù hợp với kho lưu trữ.
+If the business requirement demands a strict limit, add per-principal synchronization mechanisms, such as:
+- A distributed lock with TTL and safe release handling.
+- An admission-control table with a unique constraint or appropriate transaction.
+- A centralized login service that serializes decisions per principal.
+- An atomic update mechanism suited to the datastore.
 
-Cơ chế bổ sung phải xử lý crash, lock expiry, retry và request đăng nhập trùng lặp. Không giữ distributed lock trong thời gian dài của toàn bộ request nếu chỉ cần bảo vệ đoạn quyết định tạo session.
+Additional mechanisms must handle crashes, lock expiry, retries, and duplicate login requests. Do not hold a distributed lock for the entire duration of a request if only the session-creation decision needs protection.
 
-## 15. Kết hợp với giới hạn phiên và đăng xuất thiết bị
+## 15. Combining with session limits and device logout
 
-Một số ứng dụng cần cung cấp tính năng “đăng xuất khỏi thiết bị khác”. Khi có principal index, ứng dụng có thể lấy các session của người dùng rồi invalidate những session không phải session hiện tại.
+Some applications need to provide a "log out of other devices" feature. With a principal index, the application can retrieve the user's sessions and invalidate those other than the current session.
 
-Ví dụ khái quát:
+High-level example:
 
 ```java
 Map<String, ? extends Session> sessions =
@@ -326,100 +326,99 @@ sessions.values().stream()
         .forEach(session -> sessionRepository.deleteById(session.getId()));
 ```
 
-Đoạn code chỉ minh họa ý tưởng và cần điều chỉnh kiểu generic theo repository cụ thể. Trong ứng dụng thực tế, cần kiểm tra quyền của người gọi, tránh xóa nhầm phiên hiện tại và xử lý session thay đổi đồng thời trong lúc truy vấn.
+This snippet only illustrates the idea and needs generic types adjusted for the concrete repository. In a real application, check caller permissions, avoid accidentally deleting the current session, and handle sessions changing concurrently during the query.
 
-Nếu muốn dùng chính sách đánh dấu session cũ hết hạn theo Spring Security, hãy để concurrency strategy và registry xử lý thay vì tự xóa key nội bộ. Với thao tác “đăng xuất tất cả thiết bị”, có thể xóa các session tìm được qua principal index; client ở các thiết bị đó sẽ không còn khôi phục được session trong request tiếp theo.
+If you want to use Spring Security's policy of marking old sessions expired, let the concurrency strategy and registry handle it rather than manually deleting internal keys. For "log out all devices", delete the sessions found via the principal index; clients on those devices will no longer be able to restore the session on subsequent requests.
 
-Không trả session ID đầy đủ cho giao diện quản trị nếu không cần. Có thể hiển thị nhãn thiết bị, thời điểm truy cập và thông tin an toàn khác, còn ID phải được che hoặc giữ nội bộ.
+Do not return the full session ID to the admin UI unless necessary. You can display device labels, access timestamps, and other safe metadata, while masking or keeping IDs internal.
 
-## 16. Cấu hình theo repository Redis hoặc JDBC
+## 16. Configuration by Redis or JDBC repository
 
-### Redis indexed
+### Indexed Redis
 
-Redis phải dùng `RedisIndexedSessionRepository` và bật cấu trúc index principal. Với Spring Session 3.5 trở lên, cấu hình tường minh thường dùng:
+Redis must use `RedisIndexedSessionRepository` and enable principal index structures. With Spring Session 3.5 and later, explicit configuration typically uses:
 
 ```java
 @EnableRedisIndexedHttpSession
 ```
 
-Các dòng cũ có thể dùng annotation khác với semantics indexed; hãy xác nhận version. Nếu dùng Boot auto-configuration, chọn repository type indexed theo thuộc tính được phiên bản Boot hỗ trợ.
+Older lines may use a different annotation with indexed semantics; verify the version. If using Boot auto-configuration, select the indexed repository type via the property supported by your Boot version.
 
-Redis keyspace notifications cần được cấu hình nếu ứng dụng còn dựa vào sự kiện hết hạn/xóa. Principal index và session data phải dùng chung namespace giữa các instance.
+Redis keyspace notifications must be configured if the application also relies on expiration/deletion events. The principal index and session data must share the same namespace across instances.
 
-### JDBC indexed
+### Indexed JDBC
 
-`JdbcIndexedSessionRepository` hỗ trợ tra cứu theo principal và lưu session trong các bảng Spring Session JDBC. Cần triển khai schema đúng phiên bản, index phù hợp và cleanup task. Tất cả instance phải dùng cùng database/schema/table name.
+`JdbcIndexedSessionRepository` supports principal lookups and stores sessions in Spring Session JDBC tables. Deploy the version-matched schema, appropriate indexes, and cleanup task. All instances must use the same database/schema/table names.
 
-### Những lựa chọn không phù hợp
+### Unsuitable options
 
-Repository chỉ tìm session theo ID, chẳng hạn Redis repository không indexed hoặc Map repository cơ bản, không đáp ứng trực tiếp yêu cầu principal lookup. Không thể sửa bằng cách chỉ tạo bean `SpringSessionBackedSessionRegistry` nếu repository không triển khai interface cần thiết.
+Repositories that only look up sessions by ID, such as non-indexed Redis repositories or basic Map repositories, do not directly meet the principal lookup requirement. This cannot be fixed merely by creating a `SpringSessionBackedSessionRegistry` bean if the repository does not implement the required interface.
 
-## 17. Kiểm thử giới hạn phiên trong một instance
+## 17. Testing session limits in a single instance
 
-Một bài kiểm thử nên xác nhận cả hai chính sách.
+A test suite should verify both policies.
 
-**Trường hợp từ chối đăng nhập mới:**
-1. Đăng nhập user A lần thứ nhất.
-2. Giữ cookie/session đầu tiên.
-3. Đăng nhập cùng user ở client thứ hai.
-4. Xác nhận lần đăng nhập mới bị từ chối theo cấu hình `maxSessionsPreventsLogin(true)`.
-5. Gửi request bằng session đầu tiên và xác nhận nó vẫn được xác thực.
+**Rejecting new login case:**
+1. Log in as user A the first time.
+2. Keep the first cookie/session.
+3. Log in as the same user from a second client.
+4. Verify the new login is rejected per `maxSessionsPreventsLogin(true)`.
+5. Send a request using the first session and verify it remains authenticated.
 
-**Trường hợp phiên mới thay thế phiên cũ:**
-1. Đăng nhập user A lần thứ nhất.
-2. Đăng nhập user A ở client thứ hai.
-3. Xác nhận lần đăng nhập thứ hai thành công.
-4. Gửi request tiếp theo bằng cookie của phiên cũ.
-5. Xác nhận `ConcurrentSessionFilter` phát hiện phiên đã hết hạn và thực hiện logout.
-6. Xác nhận phiên mới vẫn hoạt động.
+**New session replacing old session case:**
+1. Log in as user A the first time.
+2. Log in as user A from a second client.
+3. Verify the second login succeeds.
+4. Send a subsequent request using the old session's cookie.
+5. Verify `ConcurrentSessionFilter` detects the session has expired and performs logout.
+6. Verify the new session continues working.
 
-Không chỉ kiểm tra HTTP status ở endpoint login. Cần xác nhận trạng thái phiên cũ ở request tiếp theo và kiểm tra repository có đánh dấu hoặc xóa session theo đúng chính sách.
+Do not only check the HTTP status at the login endpoint. Verify the old session's state on the subsequent request and inspect the repository to confirm the session was marked or deleted per the policy.
 
-## 18. Kiểm thử nhiều instance và principal index
+## 18. Testing multiple instances and the principal index
 
-Để chứng minh registry hoạt động trong cụm:
-- Khởi chạy hai application context hoặc hai instance độc lập.
-- Cấu hình cùng một Redis indexed repository hoặc JDBC database.
-- Đăng nhập user A qua instance A.
-- Đăng nhập user A qua instance B.
-- Xác nhận instance B nhìn thấy session do A tạo qua principal index.
-- Áp dụng `maximumSessions` và kiểm tra kết quả theo chính sách.
-- Gửi request với session cũ đến cả A và B để xác nhận trạng thái hết hạn được chia sẻ.
-- Kiểm tra session của user B không bị ảnh hưởng.
-- Thử custom principal và xác nhận tên index trùng với tên principal registry truy vấn.
+To prove the registry works in a cluster:
+- Start two independent application contexts or two instances.
+- Configure the same Redis indexed repository or JDBC database.
+- Log in as user A via instance A.
+- Log in as user A via instance B.
+- Verify instance B sees the session created by A through the principal index.
+- Apply `maximumSessions` and check the outcome according to policy.
+- Send requests with the old session to both A and B to verify the expired state is shared.
+- Verify user B's sessions are unaffected.
+- Test with a custom principal and verify the indexed name matches the principal name queried by the registry.
 
-Có thể dùng Testcontainers cho Redis hoặc database để integration test. Mock `SessionRegistry` không chứng minh principal index hoặc dữ liệu session thực sự được chia sẻ.
+Testcontainers for Redis or a database can be used for integration tests. Mocking `SessionRegistry` does not prove that the principal index or session data is actually shared.
 
-Nên bổ sung test đồng thời với hai lần đăng nhập gần như cùng thời điểm nếu sản phẩm yêu cầu giới hạn nghiêm ngặt. Nếu test cho thấy race condition có thể vượt giới hạn, bổ sung admission-control đồng bộ theo principal.
+Add concurrency tests with two nearly simultaneous logins if the product requires a strict limit. If tests reveal a race condition can exceed the limit, add synchronized admission control per principal.
 
-## 19. Các lỗi thường gặp
+## 19. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Mỗi node cho phép một phiên riêng | Dùng `SessionRegistryImpl` cục bộ | Xác nhận registry bean là `SpringSessionBackedSessionRegistry` |
-| Registry không tìm thấy session cũ | Repository không indexed hoặc principal index không được ghi | Kiểm tra interface và `findByPrincipalName` |
-| Đăng nhập luôn bị từ chối | Principal key không khớp hoặc session cũ chưa được dọn theo chính sách | Kiểm tra principal name, session state và maxSessions |
-| Phiên cũ vẫn truy cập được | Filter concurrency không có trong chain hoặc request chưa đi qua filter | Kiểm tra session management config và request chain |
-| Chỉ một số node nhận biết session hết hạn | Namespace/repository/version không đồng nhất | So sánh cấu hình cụm |
-| Không thể liệt kê tất cả principal | Kỳ vọng `getAllPrincipals` trả danh sách toàn cục | Dùng nguồn audit/reporting riêng |
-| Giới hạn bị vượt khi login đồng thời | Kiểm tra và tạo session không nguyên tử | Kiểm thử race và bổ sung admission control nếu cần |
+| Each node allows its own separate session | Using local `SessionRegistryImpl` | Confirm the registry bean is `SpringSessionBackedSessionRegistry` |
+| Registry does not find old sessions | Non-indexed repository or principal index not written | Check interface and `findByPrincipalName` |
+| Login is always rejected | Principal key mismatch or old sessions not cleaned up per policy | Check principal name, session state, and maxSessions |
+| Old session still grants access | Concurrency filter missing from chain or request bypasses filter | Check session management config and request chain |
+| Only some nodes recognize expired session | Mismatched namespace/repository/version | Compare cluster configurations |
+| Cannot list all principals | Expecting `getAllPrincipals` to return a global list | Use a dedicated audit/reporting source |
+| Limit exceeded during concurrent logins | Non-atomic check and session creation | Test races and add admission control if needed |
 
-Khi chẩn đoán, không ghi session ID hoặc cookie nguyên vẹn vào log. Ghi principal identifier đã được kiểm soát, instance ID, loại repository, số session tìm thấy và quyết định concurrency là đủ cho phần lớn tình huống.
+When diagnosing, do not log raw session IDs or cookies. Logging a controlled principal identifier, instance ID, repository type, number of sessions found, and concurrency decision is sufficient for most cases.
 
-## 20. Quy trình triển khai an toàn
+## 20. Safe rollout checklist
 
-Trước khi đưa kiểm soát nhiều phiên vào production:
+Before putting multiple-session control into production:
 
-1. Xác định chính sách sản phẩm: giới hạn bao nhiêu phiên và phiên nào bị kết thúc.
-2. Dùng repository triển khai `FindByIndexNameSessionRepository`.
-3. Xác nhận principal index được tạo từ security context và principal name ổn định.
-4. Tạo `SpringSessionBackedSessionRegistry` từ repository đó.
-5. Cấu hình `maximumSessions` cùng `maxSessionsPreventsLogin` trong đúng `SecurityFilterChain`.
-6. Bảo đảm mọi instance cùng repository, namespace/schema, cookie và chính sách.
-7. Kiểm thử login mới, phiên cũ, logout, timeout và request chuyển node.
-8. Kiểm thử login đồng thời nếu cần giới hạn nghiêm ngặt.
-9. Theo dõi số session theo principal, quyết định từ chối login, session bị đánh dấu hết hạn và lỗi index.
-10. Có phương án thu hồi session và xử lý khi repository tạm thời không truy cập được.
+1. Define the product policy: how many sessions are allowed and which session is terminated.
+2. Use a repository implementing `FindByIndexNameSessionRepository`.
+3. Confirm the principal index is generated from the security context and uses a stable principal name.
+4. Create `SpringSessionBackedSessionRegistry` from that repository.
+5. Configure `maximumSessions` alongside `maxSessionsPreventsLogin` in the right `SecurityFilterChain`.
+6. Ensure every instance shares the same repository, namespace/schema, cookies, and policy.
+7. Test new logins, old sessions, logout, timeouts, and cross-node requests.
+8. Test concurrent logins if a strict limit is required.
+9. Monitor session count per principal, login rejections, sessions marked expired, and index errors.
+10. Have a plan for session revocation and handling temporary repository unavailability.
 
-`SpringSessionBackedSessionRegistry` giúp Spring Security kiểm soát số phiên đăng nhập dựa trên session repository dùng chung. Điều kiện cốt lõi là repository phải hỗ trợ principal index, mọi instance phải dùng cùng dữ liệu và `ConcurrentSessionFilter` phải kiểm tra trạng thái phiên trong request. Cơ chế này giải quyết giới hạn của registry trong bộ nhớ từng JVM, nhưng không tự biến quy trình kiểm tra rồi tạo session thành thao tác nguyên tử. Với yêu cầu giới hạn tuyệt đối dưới login đồng thời, cần bổ sung một cơ chế admission-control có đồng bộ theo principal.
-
+`SpringSessionBackedSessionRegistry` enables Spring Security to control login session counts based on a shared session repository. The core conditions are that the repository must support principal indexing, all instances must use the same data, and `ConcurrentSessionFilter` must inspect session state on requests. This mechanism overcomes the limits of per-JVM in-memory registries, though it does not automatically make the check-then-create sequence atomic. For strict limits under concurrent logins, supplement it with an admission-control mechanism synchronized per principal.

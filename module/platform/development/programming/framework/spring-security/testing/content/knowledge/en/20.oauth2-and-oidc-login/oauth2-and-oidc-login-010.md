@@ -1,77 +1,77 @@
-# Giới hạn của helper không chạy redirect, đổi code hoặc xác minh ID token thật
+# Limitations of Helpers That Do Not Run Redirects, Code Exchange, or Real ID Token Verification
 
-Trong kiểm thử Spring Security, gọi `oauth2Login()` hoặc `oidcLogin()` của `spring-security-test` có thể làm một request `MockMvc` được xử lý như người dùng **đã đăng nhập**. Đây là tính năng hữu ích: ta có thể kiểm tra controller, method security và quyền truy cập theo authorities/claims mà không cần dựng một nhà cung cấp danh tính (Identity Provider, IdP).
+In Spring Security tests, calling `oauth2Login()` or `oidcLogin()` from `spring-security-test` makes a `MockMvc` request execute as an **already-logged-in** user. This is a useful feature: we can test controllers, method security, and access control based on authorities/claims without standing up an Identity Provider (IdP).
 
-Nhưng một request trả `200 OK` khi dùng helper **không chứng minh** rằng ứng dụng đã:
+However, a request returning `200 OK` when using a helper **does not prove** that the application has:
 
-- Chuyển hướng browser đến authorization endpoint của IdP.
-- Tạo và lưu OAuth 2.0 authorization request, `state` hoặc `nonce`.
-- Nhận callback chứa `code` rồi đổi authorization code lấy token tại token endpoint.
-- Xác thực chữ ký, issuer, audience, thời hạn hoặc nonce của **ID token OIDC thật**.
-- Gọi user-info endpoint, tạo session theo luồng callback hay sử dụng đúng client credentials.
+- Redirected the browser to the IdP's authorization endpoint.
+- Created and stored an OAuth 2.0 authorization request, `state`, or `nonce`.
+- Received a callback containing `code` and exchanged the authorization code for tokens at the token endpoint.
+- Validated the signature, issuer, audience, lifetime, or nonce of a **real OIDC ID token**.
+- Called the user-info endpoint, created a session via the callback flow, or used valid client credentials.
 
-Bài học thuộc chương **Đăng nhập OAuth2 và OIDC** của module `SPRING_SECURITY_TESTING`. Mục tiêu là hiểu rõ ranh giới của helper giả lập và chọn cách kiểm thử tương ứng trên ứng dụng Servlet bằng `MockMvc`; phần cuối đối chiếu với `WebTestClient` của Reactive.
+This lesson belongs to the **OAuth2 and OIDC Login** chapter of the `SPRING_SECURITY_TESTING` module. The goal is to clearly understand the boundaries of mock helpers and choose the corresponding test approach on Servlet applications using `MockMvc`; the end compares this with Reactive's `WebTestClient`.
 
-Sau bài này, bạn sẽ viết được test phân quyền dùng `oauth2Login()/oidcLogin()` và giải thích được vì sao cần một loại integration test khác để chứng minh redirect, code exchange hay xác thực ID token thực sự xảy ra.
+After this lesson, you will be able to write authorization tests using `oauth2Login()/oidcLogin()` and explain why a different kind of integration test is required to prove redirects, code exchange, or ID token validation actually occur.
 
-## 1. Phân biệt OAuth2 login, OIDC login và Resource Server
+## 1. Distinguishing OAuth2 Login, OIDC Login, and Resource Server
 
-Ba cơ chế thường xuất hiện trong cùng hệ sinh thái nhưng có mục đích khác nhau.
+Three mechanisms frequently appear in the same ecosystem yet serve different purposes.
 
-| Cơ chế | Vai trò của ứng dụng | Thông tin thường nhận | Mục đích |
+| Mechanism | Role of the Application | Typical Data Received | Purpose |
 | --- | --- | --- | --- |
-| `oauth2Login()` của ứng dụng | OAuth 2.0 Client, login qua browser | Authorization code, access token, thông tin người dùng từ user-info hoặc cơ chế tùy biến | Đăng nhập người dùng qua OAuth2 |
-| `oidcLogin()` của ứng dụng | OpenID Connect Relying Party | Authorization code, access token, **ID token** và có thể user-info | Xác thực danh tính người dùng theo OIDC |
-| `oauth2ResourceServer().jwt()` | Resource Server bảo vệ API | `Authorization: Bearer <JWT>` | Kiểm tra Bearer access token tới API |
-| `oauth2ResourceServer().opaqueToken()` | Resource Server bảo vệ API | `Authorization: Bearer <opaque>` | Introspect opaque access token |
+| Application `oauth2Login()` | OAuth 2.0 Client, browser login | Authorization code, access token, user info from user-info endpoint or custom mechanism | Log in users via OAuth2 |
+| Application `oidcLogin()` | OpenID Connect Relying Party | Authorization code, access token, **ID token**, and optionally user-info | Authenticate user identity per OIDC |
+| `oauth2ResourceServer().jwt()` | Resource Server protecting APIs | `Authorization: Bearer <JWT>` | Validate Bearer access tokens to APIs |
+| `oauth2ResourceServer().opaqueToken()` | Resource Server protecting APIs | `Authorization: Bearer <opaque>` | Introspect opaque access tokens |
 
-Ở đây, `SecurityMockMvcRequestPostProcessors.oauth2Login()` và `oidcLogin()` chỉ là **request post-processors cho test**, cùng tên gần với cấu hình ứng dụng `http.oauth2Login()` nhưng không có cùng tác dụng. Cấu hình production đăng ký các filter và cơ chế đăng nhập; helper test trực tiếp cung cấp authentication cho một request.
+Here, `SecurityMockMvcRequestPostProcessors.oauth2Login()` and `oidcLogin()` are strictly **test request post-processors**, named similarly to the application configuration `http.oauth2Login()` without having the same effect. Production configuration registers filters and the login mechanism; the test helper directly injects an authentication for a single request.
 
-**ID token** dùng để truyền thông tin xác thực danh tính từ OpenID Provider đến Client/Relying Party. Nó khác **access token**, thường được dùng để gọi resource server. Trả về một `OidcUser` giả lập trong test không có nghĩa API hoặc ứng dụng đã giải mã access token hay kiểm tra ID token từ IdP.
+An **ID token** carries identity authentication details from the OpenID Provider to the Client/Relying Party. It differs from an **access token**, which is typically used to call resource servers. Returning a mock `OidcUser` in a test does not mean an API or application has decoded an access token or verified an ID token from an IdP.
 
-### 1.1. Luồng browser login thật gồm những chặng nào?
+### 1.1. What Stages Make Up a Real Browser Login Flow?
 
-Với Authorization Code Flow của OAuth2/OIDC, đường đi thường là:
+In an OAuth2/OIDC Authorization Code Flow, the path typically looks like:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant A as Ứng dụng Spring Security
+    participant A as Spring Security Application
     participant I as Identity Provider
     B->>A: GET /oauth2/authorization/demo
-    A->>A: Sinh authorization request, state (và nonce với OIDC)
+    A->>A: Generate authorization request, state (and nonce for OIDC)
     A-->>B: 302 Location: IdP /authorize?...
     B->>I: GET /authorize?...client_id,redirect_uri,state,...
-    I-->>B: Đăng nhập/chấp thuận và redirect
+    I-->>B: Login/consent and redirect
     B->>A: GET /login/oauth2/code/demo?code=...&state=...
-    A->>A: Tra authorization request đã lưu và so khớp state
-    A->>I: POST /token với authorization code
-    I-->>A: Access token, và ID token nếu OIDC
+    A->>A: Look up saved authorization request and match state
+    A->>I: POST /token with authorization code
+    I-->>A: Access token, and ID token if OIDC
     opt OIDC
-        A->>A: Kiểm tra ID token theo cấu hình
+        A->>A: Validate ID token per configuration
     end
-    opt Có user-info
-        A->>I: Gọi user-info endpoint
-        I-->>A: Thuộc tính người dùng
+    opt With user-info
+        A->>I: Call user-info endpoint
+        I-->>A: User attributes
     end
-    A->>A: Tạo OAuth2AuthenticationToken và security context
-    A-->>B: Redirect sau login; session được cập nhật
+    A->>A: Create OAuth2AuthenticationToken and security context
+    A-->>B: Post-login redirect; session updated
 ```
 
-Các thành phần Spring Security quan trọng trong pipeline là:
+Key Spring Security components in the pipeline include:
 
-- `OAuth2AuthorizationRequestRedirectFilter`: xử lý URL khởi động login và tạo authorization redirect.
-- `AuthorizationRequestRepository<OAuth2AuthorizationRequest>` (thường là repository dựa trên HTTP session): lưu request để kiểm tra callback/state.
-- `OAuth2LoginAuthenticationFilter`: xử lý callback authorization code.
-- `OAuth2AccessTokenResponseClient`: đổi code lấy token từ token endpoint qua đường thực thi đã cấu hình.
-- `OAuth2UserService` hoặc `OidcUserService`: tải/chuẩn hóa thông tin principal tùy provider và cấu hình.
-- Bộ phận giải mã và xác minh ID token OIDC, thường sử dụng `JwtDecoderFactory<ClientRegistration>` và các validators của OIDC.
+- `OAuth2AuthorizationRequestRedirectFilter`: handles the login initiation URL and produces the authorization redirect.
+- `AuthorizationRequestRepository<OAuth2AuthorizationRequest>` (typically HTTP-session-backed): saves the request to verify callback/state.
+- `OAuth2LoginAuthenticationFilter`: handles the authorization code callback.
+- `OAuth2AccessTokenResponseClient`: exchanges the code for tokens from the token endpoint via the configured client path.
+- `OAuth2UserService` or `OidcUserService`: loads/normalizes principal details depending on the provider and configuration.
+- OIDC ID token decoding and verification, typically using `JwtDecoderFactory<ClientRegistration>` and OIDC validators.
 
-Pipeline này còn phụ thuộc cấu hình `ClientRegistration`, HTTP session, `state`, `nonce`, PKCE (nếu áp dụng), token endpoint/JWK Set và các success/failure handler. Một test chỉ gắn mock principal **không thực thi** các chặng đó.
+This pipeline also depends on `ClientRegistration` configuration, HTTP session, `state`, `nonce`, PKCE (if applicable), token endpoint/JWK Set, and success/failure handlers. A test that only attaches a mock principal **does not execute** those stages.
 
-## 2. Helper oauth2Login() và oidcLogin() tạo gì?
+## 2. What Do the oauth2Login() and oidcLogin() Helpers Create?
 
-`spring-security-test` có hai request post-processor dành riêng cho ứng dụng Servlet:
+`spring-security-test` provides two request post-processors dedicated to Servlet applications:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -83,25 +83,25 @@ mockMvc.perform(get("/api/me").with(oauth2Login()));
 mockMvc.perform(get("/api/me").with(oidcLogin()));
 ```
 
-Ý tưởng của helper là chuẩn bị `OAuth2AuthenticationToken` với một principal tương ứng, authorities và thông tin client cần cho tình huống test. Với `oauth2Login()`, principal là `OAuth2User`; với `oidcLogin()`, principal là `OidcUser` chứa `OidcIdToken` giả lập. Thông tin này được chèn vào security context của request test, chứ không phải là kết quả ứng dụng vừa thực hiện một authorization code flow.
+The idea of the helper is to prepare an `OAuth2AuthenticationToken` with a corresponding principal, authorities, and client details needed for the test scenario. With `oauth2Login()`, the principal is `OAuth2User`; with `oidcLogin()`, the principal is `OidcUser` holding a mock `OidcIdToken`. This information is injected into the test request's security context, rather than being the result of the application executing an authorization code flow.
 
-| Điều muốn kiểm tra | `oauth2Login()` | `oidcLogin()` |
+| What You Want to Test | `oauth2Login()` | `oidcLogin()` |
 | --- | --- | --- |
-| Controller đọc `Authentication.getName()` | Có | Có |
-| Rule `hasAuthority(...)` chấp nhận/từ chối | Có | Có |
-| Đọc thuộc tính `OAuth2User` | Có | Có, qua `OidcUser` |
-| Đọc claim của `OidcIdToken` giả lập | Không phải trọng tâm | Có |
-| Tạo redirect tới IdP và kiểm tra tham số `state` | **Không** | **Không** |
-| Gọi HTTP POST token endpoint để đổi code | **Không** | **Không** |
-| Kiểm tra chữ ký ID token bằng JWK thật | Không áp dụng | **Không** |
-| Xác minh `iss`, `aud`, `exp`, `nonce` như luồng login thật | Không | **Không** |
-| Chứng minh IdP thật chấp nhận credentials | **Không** | **Không** |
+| Controller reading `Authentication.getName()` | Yes | Yes |
+| `hasAuthority(...)` rule allowing/denying | Yes | Yes |
+| Reading `OAuth2User` attributes | Yes | Yes, via `OidcUser` |
+| Reading claims of a mock `OidcIdToken` | Not the focus | Yes |
+| Redirecting to IdP and validating `state` parameter | **No** | **No** |
+| HTTP POST to token endpoint to exchange code | **No** | **No** |
+| Verifying ID token signature using real JWK | N/A | **No** |
+| Validating `iss`, `aud`, `exp`, `nonce` as in real login | No | **No** |
+| Proving a real IdP accepts credentials | **No** | **No** |
 
-Helper cũng không tự thao tác browser hoặc follow HTTP redirects. Ngay cả một test `MockMvc` sử dụng callback thật cũng không phải là trình duyệt thật: `MockMvc` mô phỏng HTTP request/response qua Servlet pipeline trong JVM. Phân biệt hai tầng này giúp chọn đúng công cụ.
+Helpers also do not operate a browser or follow HTTP redirects. Even a `MockMvc` test exercising a real callback is not a real browser: `MockMvc` simulates HTTP requests/responses through the Servlet pipeline inside the JVM. Distinguishing these two layers helps choose the right tool.
 
-## 3. Ứng dụng mẫu: xác thực OAuth2/OIDC để bảo vệ endpoint
+## 3. Sample Application: OAuth2/OIDC Authentication Protecting Endpoints
 
-Ví dụ dùng Spring Boot Servlet, JUnit Jupiter, MockMvc và Spring Security 6.x. Dependency điển hình:
+The example uses Spring Boot Servlet, JUnit Jupiter, MockMvc, and Spring Security 6.x. Typical dependencies:
 
 ```groovy
 dependencies {
@@ -114,9 +114,9 @@ dependencies {
 }
 ```
 
-Sử dụng phiên bản Spring Security do Spring Boot BOM quản lý. Code sau minh họa cấu hình cần có; trong dự án thật, có thể tách `ClientRegistrationRepository` sang cấu hình test.
+Use the Spring Security version managed by the Spring Boot BOM. The code below illustrates the required configuration; in a real project, you can move `ClientRegistrationRepository` to a test configuration.
 
-### 3.1. SecurityFilterChain và ClientRegistration
+### 3.1. SecurityFilterChain and ClientRegistration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -144,7 +144,7 @@ class BrowserLoginSecurityConfig {
 }
 ```
 
-Một `ClientRegistrationRepository` mẫu cho OIDC (đặt trong cấu hình riêng) có thể được tạo bằng:
+A sample `ClientRegistrationRepository` for OIDC (placed in a separate configuration) can be created with:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -179,11 +179,11 @@ ClientRegistrationRepository clientRegistrationRepository() {
 }
 ```
 
-Đây là cấu hình **minh họa, không phải IdP đang hoạt động**. Các URL `example.test` sẽ không phục vụ code exchange. Muốn kiểm tra callback thật, cần thay các URL bằng mock HTTP server cục bộ hoặc môi trường IdP test đã sẵn sàng. Không đưa client secret production vào test.
+This configuration is **illustrative, not a live IdP**. The `example.test` URLs will not serve a code exchange. To test a real callback, replace the URLs with a local HTTP mock server or a ready test IdP environment. Never put production client secrets into tests.
 
-Lưu ý: code `@Bean` trên phải nằm trong một class `@Configuration` phù hợp. Nếu ứng dụng đã có `ClientRegistrationRepository` từ `application.yml`, không tạo thêm một bean cùng mục đích một cách vô tình.
+Note: the `@Bean` code above must sit inside an appropriate `@Configuration` class. If the application already has a `ClientRegistrationRepository` from `application.yml`, do not accidentally create a duplicate bean for the same purpose.
 
-### 3.2. Controller quan sát principal và quyền
+### 3.2. Controller Observing Principal and Authorities
 
 ```java
 import java.util.Map;
@@ -213,11 +213,11 @@ class LoginDemoController {
 }
 ```
 
-Ở đây, `/api/me` chỉ cần đăng nhập; `/api/reports` đòi `SCOPE_reports.read`. Endpoint `/api/oidc` cho phép kiểm tra một `OidcUser` được truyền vào controller. Đây là tầng sử dụng authentication đã có, thích hợp cho helper.
+Here, `/api/me` only requires login; `/api/reports` requires `SCOPE_reports.read`. The `/api/oidc` endpoint lets us inspect an `OidcUser` passed into the controller. This is the layer that consumes an already-established authentication, suitable for helpers.
 
-## 4. Dùng oauth2Login() để kiểm tra behavior sau khi đăng nhập
+## 4. Using oauth2Login() to Test Post-Login Behavior
 
-Giả sử ứng dụng đã nhận được một `OAuth2User` tên Alice từ provider và muốn kiểm tra API trả đúng danh tính. Ta tạo principal giả lập, rồi đưa nó vào request:
+Suppose the application receives an `OAuth2User` named Alice from the provider and wants to verify that the API returns the right identity. We build a mock principal and pass it to the request:
 
 ```java
 import java.util.List;
@@ -263,13 +263,13 @@ class OAuth2HelperTest {
 }
 ```
 
-**Bài test có giá trị:** controller xử lý được `OAuth2AuthenticationToken` chứa `OAuth2User`, danh tính có thể đến endpoint bảo vệ và được chuyển vào response đúng cách.
+**What this test establishes:** the controller handles an `OAuth2AuthenticationToken` containing an `OAuth2User`, the identity reaches the protected endpoint, and it is mapped into the response properly.
 
-**Bài test chưa chứng minh:** `/oauth2/authorization/demo` đã trả redirect, `state` được lưu hay callback `/login/oauth2/code/demo` đã đổi code lấy token. Việc tạo `DefaultOAuth2User` trong test cũng không chứng minh provider đã thực sự trả những thuộc tính đó.
+**What this test does not prove:** that `/oauth2/authorization/demo` returned a redirect, that `state` was stored, or that callback `/login/oauth2/code/demo` exchanged a code for tokens. Constructing `DefaultOAuth2User` in the test also does not prove that the provider actually returned those attributes.
 
-### 4.1. Kiểm tra phân quyền bằng authority giả lập
+### 4.1. Testing Authorization with Mock Authorities
 
-Ví dụ sau thuộc cùng class, cần thêm static import `content()` và `SecurityMockMvcRequestPostProcessors.oauth2Login` nếu tách riêng:
+The following example belongs to the same class; add static imports for `content()` and `SecurityMockMvcRequestPostProcessors.oauth2Login` if extracted separately:
 
 ```java
 @Test
@@ -291,15 +291,15 @@ void missingScopeIsForbiddenEvenWhenLoggedIn() throws Exception {
 }
 ```
 
-Hai test chỉ kiểm tra điều kiện `hasAuthority("SCOPE_reports.read")`. Trong luồng đăng nhập OAuth2 thật, authorities có thể đến từ `OAuth2UserService`, `GrantedAuthoritiesMapper` hoặc ánh xạ tùy chỉnh. Helper cho phép **gán trực tiếp** các authority, vì vậy nó không kiểm tra việc chuyển scope/claim từ provider có chính xác hay không.
+Both tests only check the `hasAuthority("SCOPE_reports.read")` condition. In a real OAuth2 login flow, authorities may come from `OAuth2UserService`, `GrantedAuthoritiesMapper`, or a custom mapper. The helper lets you **assign authorities directly**, so it does not check whether converting scopes/claims from the provider is accurate.
 
-Đừng mặc định mọi OAuth2 Login đều sinh ra `SCOPE_...` giống resource server. Quy tắc authorities phụ thuộc kết quả login và cách mapping được cấu hình; test phải dựng đúng loại authority mà ứng dụng thực sự sử dụng.
+Do not assume every OAuth2 Login automatically produces `SCOPE_...` authorities like a resource server. Authority rules depend on the login result and configured mapping; tests must build the exact authority format the application actually uses.
 
-## 5. Dùng oidcLogin(): claim giả lập không chứng minh ID token hợp lệ
+## 5. Using oidcLogin(): Mock Claims Do Not Prove a Valid ID Token
 
-OIDC bổ sung khái niệm **ID token** có các claim như `iss` (issuer), `sub` (subject), `aud` (audience), `exp` (expiration), `iat` (issued at), và đôi khi `nonce`. Với đăng nhập thật, ứng dụng phải xác minh ID token theo chính sách của OpenID Connect và cấu hình provider.
+OIDC adds the **ID token** concept with claims such as `iss` (issuer), `sub` (subject), `aud` (audience), `exp` (expiration), `iat` (issued at), and sometimes `nonce`. In real login, the application must validate the ID token per OpenID Connect policies and provider configuration.
 
-Helper `oidcLogin()` cho phép **tự tạo claim** của `OidcIdToken` ngay trong test:
+The `oidcLogin()` helper lets you **define claims manually** on `OidcIdToken` right in the test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -336,11 +336,11 @@ class OidcHelperTest {
 }
 ```
 
-`OidcIdToken` trong helper là **đối tượng Java chứa claims đã được chuẩn bị**. Nó không phải một compact ID token JWS vừa được tải từ token endpoint rồi kiểm tra chữ ký bằng public key của provider. Không có bước tra JWKS hay gọi `JwtDecoderFactory` trong request này.
+`OidcIdToken` inside the helper is a **Java object containing pre-built claims**. It is not a compact JWS ID token just downloaded from a token endpoint and signature-checked against the provider's public key. No JWKS lookup or `JwtDecoderFactory` invocation occurs in this request.
 
-### 5.1. Minh họa vì sao claim không được xác minh
+### 5.1. Demonstrating Why Claims Are Not Verified
 
-Ngay cả khi helper được cấp claim `iss` hoặc `aud` không khớp ClientRegistration thật, test vẫn có thể đi vào controller bởi helper **không chạy bộ xác minh ID token OIDC**:
+Even if the helper is given an `iss` or `aud` claim that does not match the real `ClientRegistration`, the test can still reach the controller because the helper **does not run the OIDC ID token verifier**:
 
 ```java
 @Test
@@ -355,40 +355,40 @@ void helperDoesNotVerifyIssuerOrAudience() throws Exception {
 }
 ```
 
-Với snippet tách riêng, import `java.util.List`. Ví dụ trên có ý nghĩa **minh họa ranh giới bảo mật của helper**, không phải gợi ý chấp nhận issuer/audience sai trong ứng dụng thật.
+If placed in a standalone snippet, import `java.util.List`. The example above **illustrates the helper's security boundary**, not a recommendation to accept mismatched issuers/audiences in a real application.
 
-Sự khác biệt quan trọng:
+An important distinction:
 
-- `oidcLogin().idToken(...)`: test tự cung cấp claims, Spring Security dùng principal đó để kiểm tra downstream behavior.
-- Callback OIDC thật: ứng dụng nhận token response, giải mã/kiểm tra ID token từ provider, kiểm tra những ràng buộc OIDC cần thiết và chỉ sau đó tạo `OidcUser`.
+- `oidcLogin().idToken(...)`: the test supplies claims manually; Spring Security uses that principal to test downstream behavior.
+- Real OIDC callback: the application receives the token response, decodes/verifies the ID token from the provider, checks required OIDC constraints, and only then creates `OidcUser`.
 
-Việc gọi `oidcLogin()` không chứng minh chữ ký RS256/ES256 hợp lệ, `exp` chưa hết hạn, `aud` có client ID hiện tại, `iss` đúng issuer hoặc `nonce` khớp với authorization request. Các thuộc tính đó phải được kiểm tra trong đường thực thi login thật, hoặc ở một bài test riêng trực tiếp cho bộ decoder/validator thật.
+Calling `oidcLogin()` does not prove that an RS256/ES256 signature is valid, `exp` is unexpired, `aud` contains the current client ID, `iss` matches the issuer, or `nonce` matches the authorization request. Those properties must be tested along the real login execution path or in a dedicated test directly targeting the real decoder/validator.
 
-### 5.2. Khi nào nên dùng helper cho OIDC?
+### 5.2. When Should You Use the Helper for OIDC?
 
-Đây là các trường hợp rất phù hợp:
+These cases are a great fit:
 
-| Câu hỏi của bài test | Dùng `oidcLogin()` được không? | Assertion gợi ý |
+| Test Question | Can You Use `oidcLogin()`? | Suggested Assertion |
 | --- | --- | --- |
-| Controller đọc `sub`/email từ `OidcUser` đúng không? | Có | Giá trị JSON/trường trả về |
-| Service có nhận đúng principal? | Có | Kết quả nghiệp vụ |
-| Quyền truy cập theo authority được ánh xạ sẵn? | Có | 200/403 |
-| Rule theo claim tùy biến hoạt động khi principal có claim? | Có | 200/403 hoặc logic nghiệp vụ |
-| IdP đã phát hành ID token ký bằng khóa hợp lệ? | Không | Decoder thật chấp nhận/từ chối token |
-| Callback kiểm tra issuer, audience, nonce, expiry? | Không | Login integration test với token response thật |
-| Redirect chứa state và callback dùng đúng session? | Không | HTTP redirect/callback test |
+| Does the controller read `sub`/email from `OidcUser` properly? | Yes | JSON values / returned fields |
+| Does the service receive the right principal? | Yes | Business outcome |
+| Does access control work for pre-mapped authorities? | Yes | 200/403 |
+| Does a custom claim rule work when the principal has the claim? | Yes | 200/403 or business logic |
+| Did the IdP issue an ID token signed with a valid key? | No | Real decoder accepts/rejects token |
+| Does the callback verify issuer, audience, nonce, expiry? | No | Login integration test with real token response |
+| Does the redirect contain state and does callback use the right session? | No | HTTP redirect/callback test |
 
-Nếu mục tiêu là phân quyền hoặc logic của controller, helper giúp bài test dễ đọc và tập trung. Nếu mục tiêu là chứng minh **cơ chế đăng nhập bảo mật**, cần đi qua những bước mà helper bỏ qua.
+When the goal is authorization or controller logic, the helper keeps tests readable and focused. When the goal is proving **a secure login mechanism**, you must exercise the steps the helper skips.
 
-## 6. Kiểm thử redirect thực của OAuth2AuthorizationRequestRedirectFilter
+## 6. Testing Real Redirects of OAuth2AuthorizationRequestRedirectFilter
 
-Một HTTP request tới URL khởi động login là bước đầu của integration test:
+An HTTP request to the login initiation URL is the first step of an integration test:
 
 ```http
 GET /oauth2/authorization/demo HTTP/1.1
 ```
 
-Với `ClientRegistration` có registrationId `demo`, `OAuth2AuthorizationRequestRedirectFilter` sẽ xây authorization request và trả redirect tới provider. Ta có thể kiểm tra **redirect** qua `MockMvc` mà chưa cần gọi provider thật.
+With a `ClientRegistration` whose registrationId is `demo`, `OAuth2AuthorizationRequestRedirectFilter` builds the authorization request and returns a redirect to the provider. We can test the **redirect** via `MockMvc` without calling a real provider yet.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -435,25 +435,25 @@ class OAuth2AuthorizationRedirectTest {
 }
 ```
 
-Đây là request qua **filter redirect thực** của ứng dụng. Nó chứng minh bước tạo authorization request và trả `302 Location` với provider/client được cấu hình, nhưng **chưa** chứng minh đổi code hoặc xác thực ID token. `MockMvc` không tự đi theo URL `Location` để mở trang IdP.
+This request goes through the application's **real redirect filter**. It proves the authorization request creation step and returns `302 Location` for the configured provider/client, but does **not** yet prove code exchange or ID token validation. `MockMvc` does not automatically follow the `Location` URL to open the IdP page.
 
-Cần kiểm tra thêm khi triển khai thật:
+Additional checks to perform in real implementations:
 
-- `response_type=code` và `redirect_uri` tương ứng với client registration, chú ý URL encoding.
-- `scope=openid` nếu bắt đầu OIDC login.
-- `state` có mặt, ngẫu nhiên thích hợp và được lưu trong authorization request repository.
-- `nonce` cho OIDC nếu library/flow tạo nonce; `code_challenge` khi PKCE được bật/cần dùng.
-- Ứng dụng không rò rỉ client secret vào browser redirect.
+- `response_type=code` and `redirect_uri` matching the client registration, accounting for URL encoding.
+- `scope=openid` when initiating OIDC login.
+- `state` is present, appropriately random, and saved in the authorization request repository.
+- `nonce` for OIDC if the library/flow generates one; `code_challenge` when PKCE is enabled/required.
+- The application does not leak the client secret in the browser redirect.
 
-Các tham số có thể được URL-encode và thứ tự khác nhau; thay vì so sánh một URL literal dài, nên parse query parameters rồi assert giá trị có ý nghĩa. Chỉ hardcode những giá trị thực sự là contract của cấu hình test.
+Parameters may be URL-encoded and appear in varying order; instead of comparing a long literal URL, parse query parameters and assert meaningful values. Only hardcode values that are genuinely part of the test configuration contract.
 
-### 6.1. Vì sao state và session quan trọng?
+### 6.1. Why Do State and Session Matter?
 
-Khi browser bắt đầu login, Spring Security tạo authorization request, thường lưu trong HTTP session, rồi redirect đến IdP. Callback tới ứng dụng cần mang `state` khớp giá trị đã tạo.
+When a browser starts login, Spring Security creates an authorization request, typically stored in the HTTP session, then redirects to the IdP. The callback back to the application must carry a `state` matching the generated value.
 
-Một test callback không có session hoặc có `state` sai **không tương đương** với một Authorization Code Flow thành công. Các cơ chế bảo vệ callback cần được kiểm thử riêng thay vì bỏ qua để lấy được HTTP 200.
+A callback test without a session or with the wrong `state` **is not equivalent** to a successful Authorization Code Flow. Callback protections should be tested directly rather than bypassed just to get HTTP 200.
 
-Có thể lấy session từ request bắt đầu login:
+You can capture the session from the login-initiation request:
 
 ```java
 MvcResult start = mockMvc.perform(
@@ -465,102 +465,102 @@ MockHttpSession session =
     (MockHttpSession) start.getRequest().getSession(false);
 
 String location = start.getResponse().getRedirectedUrl();
-// Trích tham số state từ location bằng một URI/query parser
-// và dùng cùng session khi mô phỏng callback.
+// Extract the state parameter from location using a URI/query parser
+// and reuse the same session when simulating the callback.
 ```
 
-Đoạn này là phần chuẩn bị, không phải test callback hoàn chỉnh. Import `MvcResult` từ `org.springframework.test.web.servlet` và `MockHttpSession` từ `org.springframework.mock.web`. Nếu repository/session strategy được tùy biến, cách giữ authorization request phải theo cấu hình đó.
+This snippet is preparation, not a complete callback test. Import `MvcResult` from `org.springframework.test.web.servlet` and `MockHttpSession` from `org.springframework.mock.web`. If the repository/session strategy is customized, store and carry the authorization request according to that configuration.
 
-## 7. Kiểm thử authorization code exchange tại callback
+## 7. Testing Authorization Code Exchange at the Callback
 
-Bước tiếp theo của flow thật là:
+The next step of the real flow is:
 
 ```http
-GET /login/oauth2/code/demo?code=test-authorization-code&state=<state-dung> HTTP/1.1
-Cookie: JSESSIONID=<session-cua-lan-bat-dau>
+GET /login/oauth2/code/demo?code=test-authorization-code&state=<matching-state> HTTP/1.1
+Cookie: JSESSIONID=<session-from-login-start>
 ```
 
-`OAuth2LoginAuthenticationFilter` kiểm tra callback và thông tin authorization request đã lưu, sau đó client trao đổi authorization code với token endpoint. Khi login OIDC, kết quả token endpoint có thể chứa `id_token` và ứng dụng phải xử lý/kiểm tra ID token.
+`OAuth2LoginAuthenticationFilter` validates the callback and the saved authorization request, then the client exchanges the authorization code with the token endpoint. In OIDC login, the token endpoint response can contain an `id_token`, and the application must process/validate that ID token.
 
-**Muốn chứng minh code exchange thực sự xảy ra, chỉ dùng `oidcLogin()` hoặc `oauth2Login()` là không đủ.** Một integration test cần dựng đường callback thật cùng một HTTP stub cho token endpoint.
+**To prove code exchange actually occurs, using `oidcLogin()` or `oauth2Login()` alone is not enough.** An integration test needs the real callback path wired to an HTTP stub for the token endpoint.
 
-Một kịch bản kiểm thử điển hình:
+A typical test scenario:
 
-1. Khởi động local HTTP stub server ở port động cho endpoint `/authorize`, `/token`, `/jwks` và `/userinfo` (nếu dùng).
-2. Cấp `ClientRegistration` trỏ đến local stub; giữ `client-id`, `redirect-uri` và OIDC metadata nhất quán.
-3. Gửi `GET /oauth2/authorization/demo` bằng `MockMvc`, ghi lại HTTP session và tham số `state` từ redirect.
-4. Mô phỏng callback `GET /login/oauth2/code/demo?code=...&state=...` bằng **cùng session**.
-5. Cho stub token endpoint trả OAuth2 token response; với OIDC, trả `id_token` đã ký bằng key test và expose public JWK qua `/jwks`.
-6. Kiểm tra stub đã nhận HTTP POST trao đổi code: phương thức, đường dẫn, body có `grant_type=authorization_code`, `code`, `redirect_uri`, client authentication/PKCE tùy cấu hình.
-7. Kiểm tra callback thành công hay thất bại, session authentication và endpoint bảo vệ ở request tiếp theo.
+1. Start a local HTTP stub server on a dynamic port for `/authorize`, `/token`, `/jwks`, and `/userinfo` (if used).
+2. Configure `ClientRegistration` pointing to the local stub; keep `client-id`, `redirect-uri`, and OIDC metadata consistent.
+3. Send `GET /oauth2/authorization/demo` via `MockMvc`, capturing the HTTP session and the `state` parameter from the redirect.
+4. Simulate the callback `GET /login/oauth2/code/demo?code=...&state=...` using **the same session**.
+5. Have the stub token endpoint return an OAuth2 token response; for OIDC, return an `id_token` signed with a test key and expose the public JWK via `/jwks`.
+6. Assert the stub received the HTTP POST code exchange: method, path, body containing `grant_type=authorization_code`, `code`, `redirect_uri`, and client authentication/PKCE per configuration.
+7. Assert callback success or failure, session authentication, and protected endpoints on subsequent requests.
 
-Khi test chạy với HTTP server cục bộ, bạn có thể assert:
+When tests run against a local HTTP server, you can assert:
 
-| Bước | Bằng chứng cần thấy |
+| Step | Evidence to Observe |
 | --- | --- |
-| Authorization request | Redirect thật chứa `state`, `client_id`, `redirect_uri` |
-| State binding | Callback dùng đúng session và đúng `state` được chấp nhận; state sai bị từ chối |
-| Token exchange | Local stub nhận POST `/token` và đúng authorization code |
-| ID token OIDC | Token được decoder/validator thật chấp nhận hoặc từ chối |
-| Session sau login | Request mới mang session thành công truy cập tài nguyên |
-| Failure handling | Code sai, token endpoint lỗi hoặc ID token sai khiến login không được xác thực |
+| Authorization request | Real redirect containing `state`, `client_id`, `redirect_uri` |
+| State binding | Callback with matching session and `state` is accepted; wrong state is rejected |
+| Token exchange | Local stub receives POST `/token` with the exact authorization code |
+| OIDC ID token | Token is accepted or rejected by the real decoder/validator |
+| Post-login session | Subsequent request carrying the session successfully accesses protected resources |
+| Failure handling | Wrong code, token endpoint error, or bad ID token prevents login authentication |
 
-Nếu chỉ mock `OAuth2AccessTokenResponseClient` để trả sẵn token, test có thể chứng minh callback filter đi tới client abstraction, nhưng chưa chứng minh HTTP POST/credentials. Nếu dùng token endpoint stub thật và decoder thật, phạm vi kiểm tra mở rộng đến giao tiếp HTTP và xác minh chữ ký/claims như cấu hình.
+If you only mock `OAuth2AccessTokenResponseClient` to return a canned token, the test can prove the callback filter reaches the client abstraction, yet does not prove the HTTP POST or credentials. Using a real token endpoint stub and a real decoder extends test coverage to HTTP communication and signature/claims verification as configured.
 
-### 7.1. Các tình huống thất bại cần có
+### 7.1. Failure Scenarios to Include
 
-**State không khớp:** Callback mang `state` khác giá trị trong authorization request. Luồng phải từ chối thay vì đổi code thành session đăng nhập. Assertion nên kiểm tra không có authentication hợp lệ và failure handler nhận lỗi tương ứng. Với cấu hình login mặc định, kết quả thường là redirect đến URL lỗi như `/login?error`; nếu handler tùy biến, trạng thái/URL cũng thay đổi.
+**Mismatched state:** The callback carries a `state` different from the authorization request. The flow must reject it instead of exchanging the code for a login session. Assertions should verify no valid authentication exists and the failure handler receives the error. With default login config, this typically redirects to an error URL like `/login?error`; with custom handlers, status/URL vary.
 
-**Authorization code sai hoặc đã dùng:** Token endpoint trả lỗi OAuth2 (thường `invalid_grant`). Ứng dụng không được tạo phiên đăng nhập thành công. Stub phải ghi nhận token request khi đã đi tới bước exchange.
+**Invalid or reused authorization code:** The token endpoint returns an OAuth2 error (typically `invalid_grant`). The application must not create an authenticated session. The stub should record the token request when the exchange step was reached.
 
-**Client credentials/redirect URI sai:** Token endpoint có thể từ chối token request; test phải kiểm tra request chứa cấu hình client mong muốn, không chỉ kiểm tra UI redirect.
+**Wrong client credentials/redirect URI:** The token endpoint may reject the token request; tests should verify the request contains the expected client settings, not just check the UI redirect.
 
-**Code hợp lệ nhưng ID token không hợp lệ:** Token endpoint trả token response với ID token có chữ ký sai, issuer/audience sai hoặc hết hạn. Khi dùng decoder thật/validator đã được cấu hình, OIDC login phải thất bại trước khi tạo principal hợp lệ.
+**Valid code, invalid ID token:** The token endpoint returns a token response with an ID token that has a bad signature, wrong issuer/audience, or is expired. With a real decoder/configured validator, OIDC login must fail before creating a valid principal.
 
-**Nonce không khớp:** Nếu OIDC flow tạo và yêu cầu nonce, ID token phải mang nonce tương ứng với authorization request. Test callback thật cần dựng nonce đúng từ phiên mở đầu, rồi có thể tạo một negative case nonce sai. `oidcLogin()` không cung cấp bằng chứng của phép đối chiếu này.
+**Mismatched nonce:** If the OIDC flow generates and requires a nonce, the ID token must carry the nonce matching the authorization request. Real callback tests need to extract the right nonce from the initial session, and can add a negative test with a wrong nonce. `oidcLogin()` provides no evidence of this verification.
 
-Không nên “sửa” test bằng cách vô hiệu hóa `state`, `nonce`, ID token validation hoặc thay tất cả handler thành `permitAll`. Làm vậy sẽ thay đổi cơ chế cần kiểm chứng.
+Do not "fix" tests by disabling `state`, `nonce`, ID token validation, or changing handlers to `permitAll`. Doing so alters the very mechanism under verification.
 
-## 8. Kiểm thử xác minh ID token thật cần những thành phần nào?
+## 8. What Components Are Needed to Test Real ID Token Verification?
 
-OIDC ID token thường là JWT có cấu trúc ba phần (header, payload, signature), được ký bằng thuật toán mà client tin cậy. Để thử xác minh thật, cần:
+An OIDC ID token is typically a three-part JWT (header, payload, signature), signed with an algorithm trusted by the client. To test real verification, you need:
 
-- Một cặp khóa kiểm thử hoặc JWK phù hợp với thuật toán đã cấu hình; private key để ký ID token mẫu, public key được công bố tại local JWKS endpoint.
-- ID token có chữ ký hợp lệ, `iss` của IdP test, `aud` chứa đúng `client_id`, `sub` và thời gian hợp lệ; `nonce` nếu flow yêu cầu.
-- Decoder/validator **thật** được dùng trong callback OIDC, với cấu hình issuer, JWK Set URI và các quy tắc OIDC đúng.
-- Callback thật sử dụng authorization request/state đã lưu và token endpoint trả `id_token` đó.
+- A test key pair or JWK matching the configured algorithm; the private key signs sample ID tokens, and the public key is published at the local JWKS endpoint.
+- An ID token with a valid signature, test IdP `iss`, `aud` containing the exact `client_id`, `sub`, and valid timestamps; `nonce` if required by the flow.
+- A **real** decoder/validator used during the OIDC callback, configured with the right issuer, JWK Set URI, and OIDC rules.
+- A real callback using the saved authorization request/state and a token endpoint returning that `id_token`.
 
-Sau đó kiểm tra những thay đổi độc lập:
+Then test independent variations:
 
-| Biến thể ID token | Mục đích | Kỳ vọng |
+| ID Token Variant | Purpose | Expectation |
 | --- | --- | --- |
-| Ký đúng bằng private key test, claims hợp lệ | Happy path | OIDC login thành công |
-| Sửa payload nhưng giữ chữ ký cũ | Chứng minh kiểm tra chữ ký | Login bị từ chối |
-| `iss` khác provider được tin cậy | Kiểm tra issuer | Login bị từ chối |
-| `aud` không chứa client ID | Kiểm tra audience | Login bị từ chối |
-| `exp` đã qua | Kiểm tra thời hạn | Login bị từ chối |
-| `nonce` sai khi nonce được yêu cầu | Kiểm tra liên kết authorization request | Login bị từ chối |
-| JWKS không có key phù hợp | Kiểm tra lỗi khóa | Login thất bại; phân biệt lỗi token với lỗi hạ tầng |
+| Signed validly with test private key, valid claims | Happy path | OIDC login succeeds |
+| Payload modified while keeping old signature | Prove signature check | Login rejected |
+| `iss` differs from trusted provider | Check issuer validation | Login rejected |
+| `aud` does not contain client ID | Check audience validation | Login rejected |
+| `exp` already passed | Check expiration validation | Login rejected |
+| Wrong `nonce` when nonce is required | Check authorization-request binding | Login rejected |
+| JWKS lacks matching key | Check key resolution failure | Login fails; distinguish token error from infrastructure error |
 
-**Không sử dụng `oidcLogin().idToken(...)` để kết luận các biến thể này được decoder từ chối.** Helper xây một `OidcIdToken` Java object từ claims và gắn nó vào principal; không thực hiện bước kiểm tra compact JWS.
+**Do not use `oidcLogin().idToken(...)` to conclude these variants are rejected by the decoder.** The helper constructs a Java `OidcIdToken` object from claims and attaches it to the principal; it never parses or verifies a compact JWS.
 
-Một test đơn vị riêng cho decoder có thể kiểm tra chữ ký và claims mà không cần browser redirect. Nhưng test đó **không** chứng minh callback/filter đã gọi decoder. Integration test callback là nơi hai bằng chứng giao nhau.
+A separate unit test for the decoder can test signatures and claims without browser redirects. However, that test does **not** prove the callback/filter invoked the decoder. A callback integration test is where those two pieces of evidence meet.
 
-### 8.1. Tránh nhầm mock decoder với decoder thật
+### 8.1. Avoid Confusing a Mock Decoder with a Real Decoder
 
-Có ba mức mô phỏng khác nhau:
+There are three distinct simulation levels:
 
-1. **Dùng `oidcLogin()`:** không gọi decoder, chỉ tạo user và claims phục vụ phân quyền.
-2. **Dùng callback thật nhưng mock decoder/JWT decoder factory:** có thể kiểm tra callback đã yêu cầu decode/validate và xử lý exception; vẫn chưa kiểm tra chữ ký.
-3. **Dùng callback thật với decoder và test JWK/token đã ký:** kiểm tra thực tế việc xác minh chữ ký và claims theo cấu hình hiện hành.
+1. **Using `oidcLogin()`:** never invokes a decoder; only creates a user and claims for authorization testing.
+2. **Using a real callback with a mocked decoder/JWT decoder factory:** can test that the callback invokes decode/validate and handles exceptions; still does not check signatures.
+3. **Using a real callback with a real decoder and signed test JWKs/tokens:** tests actual verification of signatures and claims per current configuration.
 
-Nếu mock trả ID token đã chấp nhận, một ID token có chữ ký sai vẫn có thể “đăng nhập thành công” trong test tùy cách mock. Điều này là hệ quả bình thường của việc thay decoder; không được trình bày kết quả như bằng chứng xác thực token thật.
+If a mock returns a pre-accepted ID token, an ID token with an invalid signature can still "log in successfully" in the test depending on the mock. That is an expected consequence of replacing the decoder; never present such a result as proof of real token verification.
 
-## 9. Session: helper có giống một lần login thành công thật không?
+## 9. Session: Is the Helper Equivalent to One Successful Real Login?
 
-Trong browser login, Spring Security thường lưu authentication sau callback thành công, rồi browser giữ session cookie để gửi các request tiếp theo. Với helper `oauth2Login()/oidcLogin()`, authentication được thiết lập cho **request mà test tạo ra**. Nó không tự sinh chuỗi redirect, callback hay cuộc trao đổi token.
+In browser login, Spring Security typically persists authentication after a successful callback, and the browser holds a session cookie for subsequent requests. With `oauth2Login()/oidcLogin()`, authentication is established for **the single request created by the test**. It does not generate redirects, callbacks, or token exchanges.
 
-Ví dụ:
+Example:
 
 ```java
 mockMvc.perform(get("/api/me").with(oidcLogin()))
@@ -570,27 +570,27 @@ mockMvc.perform(get("/api/me"))
     .andExpect(status().is3xxRedirection());
 ```
 
-Khi test gọi `perform()` lần hai mà không gửi session/authentication, request đó không đương nhiên được xem là đã đăng nhập. Trong cấu hình login mặc định, truy cập tài nguyên bảo vệ khi chưa xác thực thường chuyển hướng tới trang login; tuy nhiên status cụ thể phụ thuộc entry point, content negotiation và các chain của ứng dụng.
+When the test calls `perform()` a second time without carrying a session/authentication, that request is not automatically treated as logged in. In default login configurations, accessing a protected resource without authentication redirects to the login page; however, exact status depends on entry point, content negotiation, and application filter chains.
 
-Đối với test callback thật, thường cần giữ session đã dùng để lưu authorization request, sau đó lấy session/cookie của response thành công và dùng lại ở request kế tiếp. Test này chứng minh behavior session liên quan tới login, điều mà một assertion 200 với helper không tự chứng minh.
+For real callback tests, you typically retain the session used to save the authorization request, then take the session/cookie from the successful response and reuse it on the next request. That test proves session behavior tied to login—something a `200` assertion with a helper never proves on its own.
 
-Khi làm bài thực hành, hãy phân biệt:
-- **Request-local authentication:** `.with(oidcLogin())` cung cấp principal cho một request.
-- **Session sau authorization code flow:** callback thành công tạo/cập nhật security context và session theo cấu hình của ứng dụng.
-- **Browser end-to-end:** browser gửi cookie thật qua HTTP/TLS và đi theo redirect tới IdP.
+During practice, distinguish:
+- **Request-local authentication:** `.with(oidcLogin())` supplies a principal for a single request.
+- **Post-authorization-code-flow session:** a successful callback creates/updates the security context and session per application configuration.
+- **Browser end-to-end:** a browser sends real cookies over HTTP/TLS and follows redirects to the IdP.
 
-## 10. Các dấu hiệu test “xanh” nhưng sai mục tiêu
+## 10. Signs of "Green" Tests Targeting the Wrong Goal
 
-### 10.1. Chỉ test trạng thái 200
+### 10.1. Testing Only Status 200
 
 ```java
 mockMvc.perform(get("/api/me").with(oidcLogin()))
     .andExpect(status().isOk());
 ```
 
-Test này phù hợp khi mục tiêu là bảo vệ URL với user đã xác thực. Nhưng nó không chứng minh login thành công với authorization code hợp lệ. Để kiểm tra login flow, phải quan sát redirect/callback/token exchange và session.
+This test is appropriate when the goal is protecting a URL for an authenticated user. Yet it does not prove login succeeds with a valid authorization code. To test the login flow, observe redirects/callbacks/token exchange and session state.
 
-### 10.2. Đưa một ID token “giả” vào helper rồi xem là đã xác thực chữ ký
+### 10.2. Passing a "Fake" ID Token to the Helper and Treating Signature as Verified
 
 ```java
 mockMvc.perform(get("/api/oidc")
@@ -600,11 +600,11 @@ mockMvc.perform(get("/api/oidc")
     .andExpect(status().isOk());
 ```
 
-Helper không cần JWT string có chữ ký. Nó không xác nhận issuer này có trong danh sách provider được tin cậy. Đoạn test chỉ chứng minh endpoint làm việc được với principal chứa claims mà test tự cấp.
+The helper does not require a signed JWT string. It does not check whether this issuer is in the trusted provider list. The test only proves the endpoint works with a principal containing claims supplied by the test itself.
 
-### 10.3. Không chạy Spring Security filters
+### 10.3. Not Running Spring Security Filters
 
-Với Boot thông thường, `@SpringBootTest` và `@AutoConfigureMockMvc` đăng ký filters phù hợp. Nếu tự dựng `MockMvc`, cần tích hợp Spring Security:
+In standard Boot tests, `@SpringBootTest` and `@AutoConfigureMockMvc` register the appropriate filters. If building `MockMvc` manually, integrate Spring Security:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -616,29 +616,29 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-Dùng `MockMvcBuilders.standaloneSetup(controller)` đơn thuần hoặc `@AutoConfigureMockMvc(addFilters = false)` có thể bỏ qua redirect filter, login filter và authorization. Một test URL bắt đầu login không đi qua đúng filter chain không thể chứng minh redirect thực.
+Using `MockMvcBuilders.standaloneSetup(controller)` alone or `@AutoConfigureMockMvc(addFilters = false)` can bypass the redirect filter, login filter, and authorization. A login-start URL test that skips the real filter chain cannot prove real redirects.
 
-### 10.4. Mong MockMvc tự gọi IdP sau HTTP 302
+### 10.4. Expecting MockMvc to Call the IdP Automatically After HTTP 302
 
-`MockMvc` trả response của request đang thực thi; nó không tự mở trang IdP hay gọi URL `Location`. Nếu chỉ test bước đầu `GET /oauth2/authorization/demo` và nhận `302`, đó là **redirect test**, chưa phải code exchange test.
+`MockMvc` returns the response of the executed request; it does not open the IdP page or call the `Location` URL. If you only test the initial `GET /oauth2/authorization/demo` and assert `302`, that is a **redirect test**, not a code exchange test.
 
-### 10.5. Gửi callback mà không giữ state và session
+### 10.5. Sending a Callback Without Preserving State and Session
 
-Callback `/login/oauth2/code/demo` không thể được coi là độc lập với bước bắt đầu login. `state` và authorization request đã lưu được dùng để liên kết hai bước. Nếu chỉ tự gắn `code=foo` và `state=foo` mà không có session phù hợp, lỗi hoặc redirect xảy ra không chứng minh token endpoint xử lý code thành công hay thất bại.
+The `/login/oauth2/code/demo` callback cannot be treated as independent of login initiation. `state` and the saved authorization request link the two steps. Simply passing `code=foo` and `state=foo` without a matching session causes errors or redirects that do not prove whether the token endpoint handled a code.
 
-### 10.6. Mock toàn bộ IdP rồi tuyên bố đã kiểm tra thuật toán ký
+### 10.6. Mocking the Entire IdP and Claiming Signing Algorithms Were Tested
 
-Mock `OAuth2UserService`, `OAuth2AccessTokenResponseClient` hoặc decoder có thể giúp test nhanh một đoạn pipeline. Nhưng từng mock loại bỏ trách nhiệm của thành phần tương ứng. Muốn xác minh signature/issuer/audience thực, phải dùng decoder thật với token đã ký và trust material test phù hợp.
+Mocking `OAuth2UserService`, `OAuth2AccessTokenResponseClient`, or the decoder can speed up testing a slice of the pipeline. Yet each mock removes that component's responsibility. To verify real signature/issuer/audience checks, use a real decoder with signed tokens and appropriate test trust material.
 
-### 10.7. Nhầm OAuth2 Login với Bearer JWT authentication
+### 10.7. Confusing OAuth2 Login with Bearer JWT Authentication
 
-`oidcLogin()` là helper cho **OIDC client login**; `jwt()` của spring-security-test là helper cho **Resource Server JWT**. Chúng tạo các authentication/principal khác nhau và không gọi cùng bộ filter. Hãy chọn helper theo vai trò của ứng dụng và đường request cần kiểm tra.
+`oidcLogin()` is a helper for **OIDC client login**; `jwt()` in `spring-security-test` is a helper for **Resource Server JWT**. They create different authentications/principals and invoke different filter sets. Pick the helper matching your application's role and the request path under test.
 
-## 11. Đối chiếu nhanh với WebFlux và WebTestClient
+## 11. Quick Comparison with WebFlux and WebTestClient
 
-Trong ứng dụng Reactive, Spring Security Test có các configurer tương ứng như `SecurityMockServerConfigurers.mockOAuth2Login()` và `mockOidcLogin()`. Chúng giúp `WebTestClient` tạo authentication giả lập cho request, tương tự `oauth2Login()/oidcLogin()` ở Servlet.
+In Reactive applications, Spring Security Test provides corresponding configurers such as `SecurityMockServerConfigurers.mockOAuth2Login()` and `mockOidcLogin()`. They let `WebTestClient` create mock authentications for requests, analogous to `oauth2Login()/oidcLogin()` on Servlet.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -651,38 +651,37 @@ webTestClient.mutateWith(mockOidcLogin())
     .expectStatus().isOk();
 ```
 
-Đây vẫn là bài test downstream authorization. Configurer Reactive không đi tới authorization server, không đổi code và không kiểm tra chữ ký ID token thật chỉ vì request thành công. Khi cần kiểm tra browser login flow trên WebFlux, phải đi qua các reactive security web filters, lưu trạng thái/cookies cần thiết và stub HTTP provider tương ứng.
+This is still a downstream authorization test. The Reactive configurer does not contact an authorization server, exchange codes, or verify a real ID token signature merely because the request succeeds. When testing a browser login flow in WebFlux, requests must flow through the reactive security web filters, retain required state/cookies, and hit an appropriate HTTP provider stub.
 
-Không sao chép nguyên các API Servlet `MockMvc` sang WebTestClient: tên helper và cách thiết lập security context khác nhau. Điều giống nhau là **ranh giới** giữa mock authenticated user và thực thi giao thức OAuth2/OIDC.
+Do not copy Servlet `MockMvc` APIs verbatim into `WebTestClient`: helper names and security context setup differ. What stays the same is the **boundary** between mocking an authenticated user and executing the OAuth2/OIDC protocol.
 
-## 12. Chọn tầng kiểm thử theo yêu cầu
+## 12. Choosing the Test Layer Based on Requirements
 
-Một bộ test cân bằng thường bao gồm:
+A well-balanced test suite typically includes:
 
-| Mục tiêu | Công cụ phù hợp | Bằng chứng cần thu |
+| Goal | Appropriate Tool | Evidence to Collect |
 | --- | --- | --- |
-| Controller nhận `OAuth2User` / `OidcUser` | `oauth2Login()` / `oidcLogin()` | Response, principal, claims |
-| Quyền truy cập theo authorities | Helper + authorities giả lập | 200/403 |
-| Bắt đầu login, đúng IdP | `MockMvc GET /oauth2/authorization/{registrationId}` | 302, `Location`, `state`, client/redirect |
-| Callback kiểm tra state | Login filter thật + session trước đó | State sai bị từ chối, đúng được xử lý |
-| Code exchange thực | Callback thật + token endpoint HTTP stub | POST `/token`, code/redirect/client authentication |
-| User-info integration | HTTP stub + `OAuth2UserService`/`OidcUserService` thật | HTTP request và mapping attributes |
-| ID token signature, issuer, audience, expiry | Decoder/validators thật với JWK/token đã ký | Token tốt chấp nhận, token xấu bị từ chối |
-| OIDC nonce correlation | Bắt đầu login và callback đầy đủ | Nonce không khớp gây thất bại khi được yêu cầu |
-| Session sau callback | MockMvc nhiều requests chia sẻ session | Sau login có quyền, logout/mất session hết quyền |
-| Browser và IdP end-to-end | Browser automation + IdP test | Redirect/cookie/TLS/consent theo môi trường thật |
+| Controller accepting `OAuth2User` / `OidcUser` | `oauth2Login()` / `oidcLogin()` | Response, principal, claims |
+| Access control by authorities | Helper + mock authorities | 200/403 |
+| Login initiation, right IdP | `MockMvc GET /oauth2/authorization/{registrationId}` | 302, `Location`, `state`, client/redirect |
+| Callback validating `state` | Real login filter + prior session | Wrong state rejected, matching state processed |
+| Real code exchange | Real callback + token endpoint HTTP stub | POST `/token`, code/redirect/client authentication |
+| User-info integration | HTTP stub + real `OAuth2UserService`/`OidcUserService` | HTTP request and attribute mapping |
+| ID token signature, issuer, audience, expiry | Real decoder/validators with signed JWK/token | Good token accepted, bad token rejected |
+| OIDC nonce correlation | Full login start and callback | Mismatched nonce fails when required |
+| Post-callback session | Multi-request MockMvc sharing session | Access granted after login; lost after logout/session loss |
+| Browser and IdP end-to-end | Browser automation + test IdP | Redirect/cookie/TLS/consent in real environment |
 
-Không cần đưa tất cả tầng vào mọi test. Phần lớn biến thể quyền truy cập nên được kiểm tra nhanh bằng helper. Chỉ vài integration test chuyên biệt có thể cung cấp bằng chứng cho đường redirect, code exchange, xác thực ID token và session.
+You do not need every layer in every test. Most authorization variations should be tested quickly with helpers. A few dedicated integration tests provide evidence for redirects, code exchange, ID token validation, and sessions.
 
-### Bài tập thực hành
+### Practice Exercise
 
-Tạo ba nhóm test cho endpoint `/api/oidc`:
+Create three test groups for the `/api/oidc` endpoint:
 
-1. **Mock principal:** Gửi request với `oidcLogin().idToken(t -> t.claim("sub", "alice"))`, kiểm tra endpoint trả `alice`. Ghi rõ đây là kiểm tra xử lý principal đã được tạo.
-2. **Authorization redirect:** Gửi `GET /oauth2/authorization/demo`, kiểm tra `302`, `Location` chứa provider đúng, `state` và `client_id`. Giải thích vì sao bước này chưa chứng minh token exchange.
-3. **Callback + ID token:** Dùng session/state từ bước 2; local HTTP stub nhận POST `/token` và trả ID token ký bằng key test. Kiểm tra một ID token hợp lệ được chấp nhận, một ID token có issuer/audience/chữ ký sai bị từ chối bởi decoder thật. Ghi nhận session ở request sau login thành công.
+1. **Mock principal:** Send a request with `oidcLogin().idToken(t -> t.claim("sub", "alice"))`, verifying the endpoint returns `alice`. Explicitly note that this tests handling of an already-created principal.
+2. **Authorization redirect:** Send `GET /oauth2/authorization/demo`, verifying `302`, `Location` containing the right provider, `state`, and `client_id`. Explain why this step does not yet prove token exchange.
+3. **Callback + ID token:** Reuse session/state from step 2; have a local HTTP stub receive POST `/token` and return an ID token signed with a test key. Verify a valid ID token is accepted while an ID token with a bad issuer/audience/signature is rejected by the real decoder. Observe the session on a request after a successful login.
 
-Sau đó thêm một callback có `state` sai và xác nhận ứng dụng không tạo phiên đăng nhập hợp lệ. Thử thay decoder thật bằng mock, rồi chỉ ra bằng chứng nào về chữ ký/issuer/audience đã mất.
+Then add a callback with a mismatched `state` and confirm the application creates no valid login session. Try replacing the real decoder with a mock, then point out which evidence regarding signature/issuer/audience is lost.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được ba mệnh đề độc lập: **(1)** helper tạo một người dùng đã xác thực phục vụ kiểm thử quyền, **(2)** redirect và callback thực đi qua Spring Security login filters, và **(3)** ID token thật được kiểm tra bởi decoder/validator với khóa và claims theo cấu hình. Kết quả `200` của `oidcLogin()` chỉ đủ chứng minh mệnh đề đầu tiên; muốn chứng minh hai mệnh đề còn lại phải có các test chuyên biệt cho giao thức và token.
-
+**Completion criteria:** Learners distinguish three independent propositions: **(1)** helpers create an authenticated user for authorization testing, **(2)** real redirects and callbacks pass through Spring Security login filters, and **(3)** real ID tokens are verified by decoders/validators using configured keys and claims. A `200` from `oidcLogin()` only suffices to prove the first proposition; proving the remaining two requires dedicated protocol and token tests.

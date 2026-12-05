@@ -1,52 +1,52 @@
-# Webhook nhận được nhưng không ánh xạ đúng ứng dụng
+# Webhook Received but Not Mapped to the Right Application
 
-Webhook có thể tới Config Server thành công nhưng không làm đúng Config Client refresh. Lỗi thường nằm ở bước chuyển đổi đường dẫn file đã thay đổi thành tên ứng dụng đích. Ví dụ, Git provider báo file trong thư mục con của monorepo, tên file khác quy ước application name, hoặc file dùng chung bị hiểu thành cấu hình riêng của một ứng dụng.
+A webhook may reach Config Server successfully without causing the right Config Client to refresh. The bug usually lies in the step that converts changed file paths into target application names. For example, the Git provider reports a file inside a monorepo subdirectory, a file name differs from the application name convention, or a shared file is interpreted as a single application's dedicated configuration.
 
-Để chẩn đoán, hãy tách luồng thành các bước: xác thực webhook, trích xuất danh sách đường dẫn, lọc đường dẫn, suy ra application/profile, phát sự kiện Bus và để client nhận sự kiện. HTTP 2xx chỉ cho biết request đã được endpoint xử lý ở mức HTTP; nó không chứng minh danh sách ứng dụng đích chính xác hoặc client đã refresh.
+To diagnose, split the flow into steps: authenticate the webhook, extract the path list, filter paths, infer application/profile, publish the Bus event, and let the client receive the event. HTTP 2xx only indicates the request was processed by the endpoint at the HTTP level; it does not prove the target application list is accurate or that clients actually refreshed.
 
-## 1. Luồng ánh xạ từ webhook tới Config Client
+## 1. Mapping Flow From Webhook to Config Client
 
-Khi Config Server có dependency **spring-cloud-config-monitor** và Spring Cloud Bus được kích hoạt, endpoint **/monitor** tiếp nhận webhook. Extractor hiểu payload riêng của Git provider và trả về danh sách file paths đã thay đổi. Config Server dùng các path này để xác định ứng dụng cần refresh rồi phát **RefreshRemoteApplicationEvent**.
+When Config Server includes the **spring-cloud-config-monitor** dependency and Spring Cloud Bus is enabled, the **/monitor** endpoint accepts webhooks. An extractor understands the Git provider's specific payload and returns a list of changed file paths. Config Server uses these paths to determine which applications need a refresh and publishes a **RefreshRemoteApplicationEvent**.
 
 ~~~mermaid
 flowchart TD
     A[Git provider webhook] --> B[POST /monitor]
-    B --> C{Xác thực chữ ký hoặc token}
-    C -->|Không hợp lệ| X[HTTP 403]
-    C -->|Hợp lệ| D[PropertyPathNotificationExtractor]
-    D --> E[Danh sách changed paths]
-    E --> F[Lọc ignored paths và max-paths]
-    F --> G[Ánh xạ path thành application targets]
+    B --> C{Verify signature or token}
+    C -->|Invalid| X[HTTP 403]
+    C -->|Valid| D[PropertyPathNotificationExtractor]
+    D --> E[List of changed paths]
+    E --> F[Filter ignored paths and max-paths]
+    F --> G[Map paths to application targets]
     G --> H[RefreshRemoteApplicationEvent]
     H --> I[Spring Cloud Bus]
-    I --> J[Config Client có destination phù hợp]
-    J --> K[Client gọi Config Server và refresh]
+    I --> J[Config Client with matching destination]
+    J --> K[Client calls Config Server and refreshes]
 ~~~
 
-Mỗi bước có một kiểu lỗi riêng:
+Each step has its own failure mode:
 
-| Bước | Dấu hiệu lỗi | Nơi kiểm tra |
+| Step | Error Sign | Where to Check |
 |---|---|---|
-| Xác thực webhook | HTTP 403 | Secret, signature/token header, provider validation |
-| Trích xuất payload | Không có path hoặc extractor trả null | Event header, payload schema, provider extractor |
-| Lọc path | File cấu hình bị bỏ qua hoặc vượt giới hạn | ignored-paths, max-paths, log cảnh báo |
-| Ánh xạ application | Trả về sai tên hoặc không có target | Tên file, profile suffix, thư mục repository, application name |
-| Phát Bus event | Có target nhưng client không nhận | Bus dependency, broker, Bus ID, destination |
-| Client refresh | Client nhận sự kiện nhưng giá trị không đổi | Application/profile/label, Config Server response, bean refresh |
+| Webhook authentication | HTTP 403 | Secret, signature/token header, provider validation |
+| Payload extraction | No paths or extractor returns null | Event header, payload schema, provider extractor |
+| Path filtering | Config file skipped or limit exceeded | `ignored-paths`, `max-paths`, warning logs |
+| Application mapping | Returns wrong name or no targets | File name, profile suffix, repository directories, application name |
+| Bus event publishing | Targets present yet client receives nothing | Bus dependency, broker, Bus ID, destination |
+| Client refresh | Client receives event yet value stays unchanged | Application/profile/label, Config Server response, bean refresh |
 
-Không kết luận lỗi mapping chỉ từ việc không thấy giá trị mới trong bean. Trước hết phải xác nhận endpoint đã trích xuất path nào và đã tính ra target application nào.
+Do not conclude there is a mapping bug merely because a bean lacks the new value. First confirm which paths the endpoint extracted and which target applications it computed.
 
-## 2. Phân biệt tên file cấu hình với application name
+## 2. Distinguish Configuration File Names From Application Names
 
-Config Server phục vụ Environment theo ba tham số:
+Config Server serves an Environment based on three parameters:
 
-- **application**: mặc định lấy từ **spring.application.name** của client.
-- **profile**: các profile đang hoạt động, thường lấy từ **spring.profiles.active**.
-- **label**: branch, tag hoặc commit của backend có hỗ trợ version label.
+- **application**: defaults to the client's **spring.application.name**.
+- **profile**: active profiles, usually taken from **spring.profiles.active**.
+- **label**: branch, tag, or commit on backends that support version labels.
 
-Client có thể ghi đè các giá trị request bằng **spring.cloud.config.name**, **spring.cloud.config.profile** và **spring.cloud.config.label**. Vì vậy, khi webhook nhắm một application, cần so sánh tên target với định danh thực tế mà client dùng để tham gia Bus; đừng chỉ nhìn tên file hoặc URL repository.
+A client can override request values using **spring.cloud.config.name**, **spring.cloud.config.profile**, and **spring.cloud.config.label**. Therefore, when a webhook targets an application, compare the target name against the actual identifier the client uses to join the Bus; do not look only at file names or repository URLs.
 
-Ví dụ client:
+Client example:
 
 ~~~yaml
 spring:
@@ -61,68 +61,68 @@ spring:
       label: main
 ~~~
 
-Client này có service application name là **order-service** và yêu cầu Config Server trả cấu hình cho application **order-service**, profile **production**, label **main**.
+This client has the service application name **order-service** and asks Config Server for configuration for application **order-service**, profile **production**, label **main**.
 
-Nếu đặt **spring.cloud.config.name** thành danh sách nhiều tên, chẳng hạn tên ứng dụng cộng thêm một nhóm cấu hình dùng chung, thì đó là danh sách tên nguồn cấu hình client yêu cầu. Nó không tự biến tên file dùng chung thành Bus destination cho tất cả client tiêu thụ file đó. Hãy kiểm tra riêng:
+If **spring.cloud.config.name** is set to a comma-separated list of names, such as the application name plus a shared config group, that is the list of config source names the client requests. It does not automatically turn the shared file name into a Bus destination for every client consuming that file. Verify separately:
 
-1. **spring.application.name** của tiến trình client.
-2. **spring.cloud.config.name** được dùng khi gọi Config Server.
-3. Tên target mà **/monitor** trả về.
-4. Destination và Bus ID của client.
+1. The client process's **spring.application.name**.
+2. **spring.cloud.config.name** used when calling Config Server.
+3. The target names returned by **/monitor**.
+4. The client's destination and Bus ID.
 
-Không đặt application name bắt đầu bằng tiền tố dành riêng **application-**; tài liệu Config Client cảnh báo cách đặt tên này có thể gây vấn đề khi phân giải property source.
+Do not name an application starting with the reserved prefix **application-**; Config Client documentation warns that this naming pattern can cause issues when resolving property sources.
 
-## 3. Quy tắc mặc định: tên file gợi ý ứng dụng đích
+## 3. Default Rule: File Names Suggest Target Applications
 
-Với Git, SVN hoặc native repository, Config Server mặc định dùng tên file để suy ra ứng dụng bị ảnh hưởng. Ví dụ:
+With Git, SVN, or native repositories, Config Server defaults to using file names to infer affected applications. For example:
 
-- **order-service.yml** nhắm application **order-service**.
-- **application.yml** là cấu hình chung, nhắm tất cả ứng dụng.
-- **application-production.yml** là cấu hình chung cho profile production.
-- **order-service-production.yml** là file riêng cho application **order-service** và profile production.
+- **order-service.yml** targets application **order-service**.
+- **application.yml** is shared configuration, targeting all applications.
+- **application-production.yml** is shared configuration for the `production` profile.
+- **order-service-production.yml** is dedicated to application **order-service** and profile `production`.
 
-Quy tắc này dựa trên tên file và quy ước application/profile. Webhook không đọc nội dung YAML để tìm **spring.application.name**; nó dựa vào đường dẫn file được extractor trả về.
+This rule relies on file names and application/profile conventions. The webhook does not read YAML contents to look for **spring.application.name**; it relies on the file paths returned by the extractor.
 
-### Ví dụ mapping cơ bản
+### Basic Mapping Examples
 
-| File thay đổi | Target dự kiến | Ý nghĩa |
+| Changed File | Expected Target | Meaning |
 |---|---|---|
-| order-service.yml | order-service | Cấu hình mặc định của order-service |
-| order-service-production.yml | order-service:production và có thể có candidate theo quy tắc tên file của phiên bản | Cấu hình riêng theo profile |
-| inventory-service.yml | inventory-service | Cấu hình mặc định của inventory-service |
-| application.yml | * | Cấu hình dùng chung cho tất cả ứng dụng |
-| application-production.yml | *:production | Cấu hình chung theo profile production |
+| `order-service.yml` | `order-service` | Default configuration of `order-service` |
+| `order-service-production.yml` | `order-service:production` and possibly candidates per version naming rules | Profile-specific configuration |
+| `inventory-service.yml` | `inventory-service` | Default configuration of `inventory-service` |
+| `application.yml` | `*` | Shared configuration for all applications |
+| `application-production.yml` | `*:production` | Shared configuration for the `production` profile |
 
-Ký hiệu * là wildcard destination, không phải tên một service cụ thể. Nó có thể làm nhiều client nhận sự kiện. Vì vậy, nếu một file chỉ dùng cho một nhóm ứng dụng, không nên đặt nó theo tên file toàn cục application trừ khi muốn refresh rộng.
+The `*` symbol is a wildcard destination, not a specific service name. It can cause many clients to receive the event. Therefore, if a file applies only to a subset of applications, do not give it a global `application` file name unless a broad refresh is intended.
 
-## 4. Dấu gạch nối có thể tạo nhiều candidate application/profile
+## 4. Hyphens Can Generate Multiple Application/Profile Candidates
 
-Tên file profile-specific dùng dấu gạch nối để phân tách application và profile, ví dụ **order-service-production.yml**. Nhưng application name cũng thường chứa dấu gạch nối. Endpoint monitor phải suy đoán ranh giới giữa hai phần.
+Profile-specific file names use a hyphen to separate application and profile, such as **order-service-production.yml**. However, application names often contain hyphens too. The monitor endpoint must guess the boundary between the two parts.
 
-Trong các phiên bản có logic **guessServiceName**, một path như **foo-local-dev.yml** có thể tạo nhiều candidate:
+In versions with **guessServiceName** logic, a path like **foo-local-dev.yml** can produce multiple candidates:
 
-| Path | Candidate có thể được suy ra |
+| Path | Possible Inferred Candidates |
 |---|---|
-| foo.yml | foo |
-| application.yml | * |
-| application-local.yml | *:local |
-| foo-local.yml | foo:local, foo-local |
-| foo-local-dev.yml | foo:local-dev, foo-local:dev, foo-local-dev |
+| `foo.yml` | `foo` |
+| `application.yml` | `*` |
+| `application-local.yml` | `*:local` |
+| `foo-local.yml` | `foo:local`, `foo-local` |
+| `foo-local-dev.yml` | `foo:local-dev`, `foo-local:dev`, `foo-local-dev` |
 
-Điều này giúp hỗ trợ cả tên ứng dụng và profile có dấu gạch nối, nhưng có thể phát nhiều event hơn dự kiến. Một file **order-service-production.yml** có thể bị hiểu theo nhiều cách nếu hệ thống có các application name gần giống nhau.
+This supports both hyphenated application names and hyphenated profiles, but it can emit more events than expected. A file like **order-service-production.yml** can be interpreted in multiple ways if the system has similarly named applications.
 
-Khi gặp refresh nhầm:
+When encountering unintended refreshes:
 
-1. Xem danh sách target mà **/monitor** trả về.
-2. Đối chiếu từng candidate với **spring.application.name** của client đang chạy.
-3. Kiểm tra profile suffix có nằm trong danh sách profile thật của hệ thống hay không.
-4. Nếu application name chứa dấu gạch nối và quy tắc suy đoán không đủ chính xác, dùng quy ước tên file rõ ràng hoặc triển khai mapping tùy chỉnh.
+1. Inspect the target list returned by **/monitor**.
+2. Compare each candidate against the **spring.application.name** of running clients.
+3. Check whether the profile suffix is actually in the system's real profile list.
+4. If application names contain hyphens and heuristic guessing is not accurate enough, adopt clearer file naming conventions or implement custom mapping.
 
-Không giả định một file có dấu gạch nối chỉ tạo ra một target. Hành vi chi tiết có thể thay đổi theo phiên bản Spring Cloud Config; hãy kiểm thử bằng đúng release train đang triển khai.
+Do not assume a hyphenated file produces only one target. Exact behavior can vary across Spring Cloud Config versions; test against the exact release train deployed.
 
-## 5. Repository dùng thư mục con hoặc monorepo
+## 5. Repositories Using Subdirectories or Monorepos
 
-Một lỗi phổ biến là tổ chức cấu hình theo thư mục:
+A common mistake is organizing configuration by directory:
 
 ~~~text
 config-repo/
@@ -135,33 +135,33 @@ config-repo/
     └── application.yml
 ~~~
 
-Đường dẫn Git provider gửi có thể là:
+The path sent by the Git provider may be:
 
 ~~~text
 services/order-service/application.yml
 ~~~
 
-Trong khi đó, logic mặc định của monitor suy ra target từ tên file. Nếu tên file cuối cùng là **application.yml**, nó có thể bị hiểu là cấu hình chung và tạo wildcard *, dù thư mục cha là order-service.
+Meanwhile, the monitor's default logic infers targets from the file name. If the final file name is **application.yml**, it may be treated as shared configuration and produce wildcard `*`, even though its parent directory is `order-service`.
 
-Đây là khác biệt quan trọng giữa:
+This is an important distinction between:
 
-- **Cách Config Server tìm file:** có thể dùng search path, thư mục hoặc placeholder {application}.
-- **Cách Config Monitor suy ra client cần refresh:** dựa trên changed path và quy tắc target của monitor.
+- **How Config Server locates files:** it can use search paths, directories, or the `{application}` placeholder.
+- **How Config Monitor infers clients to refresh:** based on changed paths and monitor target rules.
 
-Hai cơ chế này không tự động dùng chung một bảng ánh xạ thư mục. Config Server có thể đọc đúng file trong services/order-service/, nhưng monitor vẫn suy ra sai application từ basename application.yml.
+These two mechanisms do not automatically share a directory-to-application mapping table. Config Server may read the right file inside `services/order-service/`, while monitor still infers the wrong application from the `application.yml` basename.
 
-### Cách khắc phục
+### How to Fix It
 
-- Dùng tên file mang application rõ ràng, ví dụ **order-service.yml** và **order-service-production.yml**.
-- Nếu giữ cấu trúc thư mục, tạo một mapping tường minh từ repository path sang application target.
-- Dùng custom endpoint hoặc lớp phát **RefreshRemoteApplicationEvent** nếu cần target chính xác theo metadata thư mục.
-- Viết integration test cho cả file trong thư mục con và file dùng chung.
+- Use explicit application-bearing file names, such as **order-service.yml** and **order-service-production.yml**.
+- If keeping the directory layout, build an explicit mapping from repository paths to application targets.
+- Use a custom endpoint or publisher for **RefreshRemoteApplicationEvent** if precise targeting from directory metadata is required.
+- Write integration tests covering both subdirectory files and shared files.
 
-Không nên đổi tất cả application.yml thành file riêng chỉ để tránh wildcard nếu các ứng dụng thực sự cần kế thừa cấu hình chung. Hãy giữ ý nghĩa của cấu hình dùng chung và sửa lớp mapping.
+Do not rename every `application.yml` into a service-specific file solely to avoid wildcards if applications genuinely need to inherit shared configuration. Preserve the semantics of shared configuration and fix the mapping layer instead.
 
-## 6. File dùng chung không đồng nghĩa với nhóm consumer
+## 6. A Shared File Does Not Equal a Consumer Group
 
-Giả sử nhiều client khai báo thêm tên cấu hình common:
+Suppose multiple clients declare an extra shared config name:
 
 ~~~yaml
 spring:
@@ -172,37 +172,37 @@ spring:
       name: order-service,common
 ~~~
 
-Client có thể đọc property source từ common.yml, nhưng webhook thay đổi common.yml có thể suy ra target là application common. Nếu không có client nào mang Bus application name common, các client thực tế đang tiêu thụ file đó có thể không nhận refresh.
+Clients can read property sources from `common.yml`, yet a webhook modifying `common.yml` may infer the target application `common`. If no client carries the Bus application name `common`, the actual clients consuming that file may not receive a refresh.
 
-Có ba cách thiết kế:
+There are three design options:
 
-1. Đưa key thực sự dùng chung vào application.yml để thay đổi tạo wildcard refresh.
-2. Dùng custom mapping để ánh xạ common.yml tới danh sách consumer đã đăng ký.
-3. Dùng endpoint phát sự kiện có target pattern rõ ràng cho nhóm ứng dụng cần refresh.
+1. Put genuinely global keys in `application.yml` so changes generate a wildcard refresh.
+2. Use custom mapping to map `common.yml` to the registered list of consumers.
+3. Use an event-publishing endpoint with an explicit target pattern for the group of applications needing refresh.
 
-Nếu chỉ một nhóm service dùng common.yml, wildcard toàn fleet có thể gây refresh thừa. Trong trường hợp đó, mapping consumer rõ ràng thường phù hợp hơn.
+If only a subset of services uses `common.yml`, a fleet-wide wildcard may trigger unnecessary refreshes. In that case, explicit consumer mapping is usually more appropriate.
 
-## 7. Kiểm tra payload và PropertyPathNotificationExtractor
+## 7. Check the Payload and `PropertyPathNotificationExtractor`
 
-Các Git provider không gửi payload giống nhau. GitHub thường gửi header **X-GitHub-Event: push** và JSON body có danh sách commit. GitLab, Gitea, Gitee, Gogs và Bitbucket có header hoặc cấu trúc payload riêng.
+Git providers do not send identical payloads. GitHub typically sends the **X-GitHub-Event: push** header and a JSON body containing a list of commits. GitLab, Gitea, Gitee, Gogs, and Bitbucket each have their own headers or payload structures.
 
-Spring Cloud Config Monitor hỗ trợ extractor cho các provider phổ biến. Extractor nhận headers và payload, sau đó trả về **PropertyPathNotification** chứa danh sách changed paths. Interface **PropertyPathNotificationExtractor** cho phép thay thế hoặc bổ sung cách diễn giải payload.
+Spring Cloud Config Monitor includes built-in extractors for common providers. An extractor receives headers and payload, then returns a **PropertyPathNotification** containing the list of changed paths. The **PropertyPathNotificationExtractor** interface lets you replace or supplement how payloads are interpreted.
 
-Khi event tới nhưng không có target, kiểm tra:
+When an event arrives yet yields no targets, check:
 
-- Provider có gửi đúng loại event, ví dụ push, không phải issue/comment event.
-- Header event có đúng tên và đúng giá trị theo provider.
-- Payload có chứa commit hoặc change records không.
-- Extractor có đọc cả file added, modified và removed không.
-- Có nhiều commit trong một delivery nhưng extractor chỉ đọc commit đầu tiên không.
-- Có xử lý rename theo cả path cũ và path mới không.
-- Extractor có loại bỏ path trùng mà vẫn giữ thứ tự kiểm tra được không.
+- Did the provider send the right event type, such as `push`, rather than an issue/comment event?
+- Does the event header have the exact name and value expected for that provider?
+- Does the payload contain commits or change records?
+- Does the extractor read added, modified, and removed files?
+- If a single delivery includes multiple commits, does the extractor read only the first commit?
+- Are renames handled for both old and new paths?
+- Does the extractor deduplicate paths while keeping deterministic order?
 
-Nếu extractor trả về danh sách rỗng, endpoint không có đường dẫn để suy ra application. Nếu extractor trả path không đúng, endpoint có thể nhắm sai service hoặc wildcard.
+If the extractor returns an empty list, the endpoint has no paths from which to infer applications. If the extractor returns inaccurate paths, the endpoint may target the wrong service or a wildcard.
 
-## 8. Mẫu custom extractor cho payload GitHub
+## 8. Sample Custom Extractor for GitHub Payloads
 
-Ví dụ dưới đây minh họa extractor chỉ xử lý GitHub push và lấy các path được thêm, sửa hoặc xóa. Spring Cloud Config đã có extractor GitHub tích hợp; chỉ cần viết extractor riêng khi payload đã tùy biến hoặc cần chuẩn hóa dữ liệu theo quy ước nội bộ.
+The example below illustrates an extractor that handles only GitHub pushes and collects added, modified, or removed paths. Spring Cloud Config already has a built-in GitHub extractor; only write a custom extractor when payloads are customized or need normalization to internal conventions.
 
 ~~~java
 import java.util.Collection;
@@ -264,20 +264,20 @@ public class LabGitHubPathExtractor implements PropertyPathNotificationExtractor
 }
 ~~~
 
-Các điểm cần giữ:
+Points to preserve:
 
-- Extractor chỉ xử lý đúng provider/event mà nó hiểu.
-- Trả null khi payload không thuộc extractor để extractor khác có cơ hội xử lý.
-- Không giả định mọi commit payload đều có đủ ba collection added/modified/removed.
-- Thu thập cả file bị xóa; xóa file cũng có thể làm thay đổi Environment.
-- Dùng tập có thứ tự để kết quả test và log ổn định.
-- Không tin path từ payload để truy cập filesystem tùy ý.
+- The extractor handles only the exact provider/event it understands.
+- Return `null` when the payload does not belong to this extractor so other extractors get a chance.
+- Do not assume every commit payload contains all three `added`/`modified`/`removed` collections.
+- Collect deleted files as well; deleting a file can also change the Environment.
+- Use an ordered set so test outputs and logs remain deterministic.
+- Never trust paths from a payload for arbitrary filesystem access.
 
-Extractor ở trên chỉ chuẩn hóa payload thành danh sách đường dẫn. Nó chưa thay đổi quy tắc suy ra application của **PropertyPathEndpoint**.
+The extractor above only normalizes the payload into a path list. It does not alter **PropertyPathEndpoint**'s application inference rules.
 
-## 9. Mapping tùy chỉnh cho monorepo
+## 9. Custom Mapping for Monorepos
 
-Nếu repository tổ chức file theo thư mục và basename không thể hiện application, cần một bảng ánh xạ có chủ đích. Ví dụ:
+If a repository organizes files by directory and the basename does not indicate the application, an explicit mapping table is needed. Example:
 
 ~~~text
 services/order-service/config/application.yml
@@ -285,27 +285,27 @@ services/inventory-service/config/application.yml
 shared/payment/application.yml
 ~~~
 
-Một bảng mapping có thể là:
+A mapping table might be:
 
-| Repository path | Application target |
+| Repository Path | Application Target |
 |---|---|
-| services/order-service/config/application.yml | order-service |
-| services/inventory-service/config/application.yml | inventory-service |
-| shared/payment/application.yml | order-service, checkout-service |
+| `services/order-service/config/application.yml` | `order-service` |
+| `services/inventory-service/config/application.yml` | `inventory-service` |
+| `shared/payment/application.yml` | `order-service`, `checkout-service` |
 
-Có hai hướng triển khai:
+There are two implementation approaches:
 
-**Chuẩn hóa path trước khi đưa vào endpoint mặc định:** custom extractor có thể biến các path đã xác thực thành tên file canonical như order-service.yml, nếu quy ước và hành vi của endpoint hiện tại hỗ trợ chính xác cách này. Phải kiểm thử để chắc chắn không tạo thêm candidate ngoài ý muốn.
+**Normalize paths before passing to the default endpoint:** a custom extractor can transform validated paths into canonical file names like `order-service.yml`, if current endpoint conventions and behavior accurately support this approach. Test thoroughly to ensure no unintended candidates are generated.
 
-**Tự triển khai lớp mapping và phát event:** tạo endpoint/handler riêng nhận **PropertyPathNotification**, tra bảng path-to-application, rồi phát **RefreshRemoteApplicationEvent** cho đúng target. Cách này phù hợp khi một path ánh xạ tới nhiều consumer, có thư mục lồng nhau hoặc có quy tắc theo repository/ref.
+**Implement your own mapping layer and event publisher:** create a dedicated endpoint/handler that receives **PropertyPathNotification**, looks up the path-to-application table, and publishes **RefreshRemoteApplicationEvent** for the exact targets. This fits well when one path maps to multiple consumers, directories are nested, or rules depend on repository/ref.
 
-Không nên sửa **PropertyPathEndpoint** bằng cách copy mã nguồn của một phiên bản cũ rồi giữ lâu dài mà không theo dõi nâng cấp. Nếu cần thay đổi endpoint mặc định, phải pin phiên bản, viết test tương thích và kiểm tra khác biệt khi nâng Spring Cloud Config.
+Do not customize **PropertyPathEndpoint** by copying source code from an older version and maintaining it long-term without tracking upgrades. If you need to modify default endpoint behavior, pin versions, write compatibility tests, and check diffs when upgrading Spring Cloud Config.
 
-## 10. Dùng form path để kiểm tra target độc lập với Git provider
+## 10. Use Form `path` to Test Target Resolution Independently of the Git Provider
 
-Spring Cloud Config cho phép POST form-encoded tới **/monitor** với tham số **path={application}**. Giá trị này là application pattern, có thể chứa wildcard; nó không phải Git file path.
+Spring Cloud Config allows form-encoded POST requests to **/monitor** with the **path={application}** parameter. This value is an application pattern that may contain wildcards; it is not a Git file path.
 
-Ví dụ nhắm một client:
+Example targeting one client:
 
 ~~~bash
 curl --include \
@@ -315,7 +315,7 @@ curl --include \
   http://localhost:8888/monitor
 ~~~
 
-Ví dụ nhắm mọi ứng dụng:
+Example targeting all applications:
 
 ~~~bash
 curl --include \
@@ -325,19 +325,19 @@ curl --include \
   http://localhost:8888/monitor
 ~~~
 
-Đây là phép thử hữu ích để tách lỗi:
+This is a useful test to isolate failures:
 
-- Nếu POST path=order-service tạo target đúng và client refresh, Bus có thể hoạt động; hãy tập trung kiểm tra provider payload/extractor/file-path mapping.
-- Nếu form path cũng không tạo refresh, kiểm tra Bus, destination, bảo mật endpoint và client subscription.
-- Nếu response trả target đúng nhưng chỉ một số replica refresh, kiểm tra Bus consumer và trạng thái từng instance.
+- If `POST path=order-service` produces the right target and the client refreshes, Bus likely works; focus on provider payload/extractor/file-path mapping.
+- If form `path` also fails to trigger a refresh, check Bus, destination, endpoint security, and client subscriptions.
+- If the response returns the right target yet only some replicas refresh, check Bus consumers and individual instance states.
 
-Endpoint này vẫn phải được bảo vệ. Không mở **/monitor** công khai hoặc cho phép người không tin cậy gửi wildcard refresh.
+This endpoint must still be secured. Never expose **/monitor** publicly or allow untrusted callers to send wildcard refreshes.
 
-## 11. Kiểm tra ignored paths và giới hạn số path
+## 11. Check Ignored Paths and Path Limits
 
-Config Server hỗ trợ bỏ qua các path bằng **spring.cloud.config.server.monitor.ignored-paths**. Mỗi regular expression được so khớp với toàn bộ webhook path. Path bị ignore sẽ bị loại trước khi xác định application cần refresh.
+Config Server supports ignoring paths via **spring.cloud.config.server.monitor.ignored-paths**. Each regular expression is matched against the entire webhook path. Ignored paths are excluded before determining which applications need refresh.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -352,23 +352,23 @@ spring:
           max-paths: 50
 ~~~
 
-Mặc định Config Server xử lý tối đa 20 paths trong một notification. Nếu push chứa nhiều hơn giới hạn, các path còn lại không được xử lý và warning được ghi log. Một file cấu hình ở vị trí sau danh sách có thể bị bỏ qua dù webhook payload có chứa file đó.
+By default, Config Server processes at most 20 paths in a single notification. If a push contains more than the limit, remaining paths are skipped and a warning is logged. A configuration file later in the list may be skipped even though the webhook payload includes it.
 
-Khi chỉ một ứng dụng không refresh trong commit lớn:
+When only one application fails to refresh in a large commit:
 
-1. Đếm số changed paths trong payload.
-2. Kiểm tra **max-paths**.
-3. Tìm warning về path vượt giới hạn.
-4. Kiểm tra regex **ignored-paths** có khớp cả path thư mục con hoặc tên file không.
-5. Tạm tăng giới hạn trong staging để xác nhận nguyên nhân.
+1. Count the changed paths in the payload.
+2. Check **max-paths**.
+3. Look for warnings about exceeding the path limit.
+4. Check whether **ignored-paths** regexes accidentally match subdirectory paths or file names.
+5. Temporarily increase the limit in staging to confirm the cause.
 
-Không tăng **max-paths** vô hạn mà không đánh giá tải Bus và số client bị ảnh hưởng. Tốt hơn là loại tài liệu/build files và chia nhỏ change set nếu phù hợp.
+Do not raise **max-paths** unboundedly without evaluating Bus load and affected client counts. It is better to exclude docs/build files and split change sets where appropriate.
 
-## 12. Kiểm tra target từ response của /monitor
+## 12. Inspect Targets From the `/monitor` Response
 
-Khi POST webhook, Config Server có thể trả danh sách application target được suy ra. Đây là bằng chứng hữu ích nhất để xác nhận mapping trước khi điều tra client.
+When a webhook is POSTed, Config Server can return the list of inferred application targets. This is the most useful evidence for verifying mapping before investigating clients.
 
-Ví dụ response mong muốn cho file order-service-production.yml có thể là:
+An expected response for `order-service-production.yml` might be:
 
 ~~~json
 [
@@ -376,7 +376,7 @@ Ví dụ response mong muốn cho file order-service-production.yml có thể l�
 ]
 ~~~
 
-Nếu response là:
+If the response is:
 
 ~~~json
 [
@@ -384,9 +384,9 @@ Nếu response là:
 ]
 ~~~
 
-thì endpoint đang coi path là file chung hoặc extractor đã trả một path không mang tên ứng dụng.
+then the endpoint is treating the path as a shared file or the extractor returned a path without an application name.
 
-Nếu response chứa:
+If the response contains:
 
 ~~~json
 [
@@ -396,175 +396,175 @@ Nếu response chứa:
 ]
 ~~~
 
-hãy xác minh các candidate này có phải do quy tắc phân tích dấu gạch nối của phiên bản đang dùng hay không. Danh sách target không nên được suy ra từ tên file bằng cảm tính; cần chạy test với đúng endpoint và phiên bản.
+verify whether these candidates come from the hyphen-parsing rules of the version in use. Target lists should not be guessed by intuition from file names; run tests against the exact endpoint and version.
 
-Một response rỗng thường cho thấy extractor không tạo notification, path không tạo ra target hoặc endpoint không phát được sự kiện theo cấu hình hiện tại. Hãy đọc log để xác định bước nào đã dừng.
+An empty response usually indicates the extractor produced no notification, the path yielded no targets, or the endpoint failed to publish an event under current settings. Read logs to see which step stopped.
 
-HTTP 200 với danh sách target đúng vẫn chưa chứng minh client đã refresh. Cần kiểm tra log phát Bus event, broker và client event listener.
+HTTP 200 with the right target list still does not prove clients refreshed. Check Bus event publishing logs, the broker, and client event listeners.
 
-## 13. Xác minh Bus và định danh client
+## 13. Verify Bus and Client Identity
 
-**RefreshRemoteApplicationEvent** chỉ được truyền qua Spring Cloud Bus khi Bus được kích hoạt ở cả Config Server và ứng dụng client. Nếu webhook mapping đúng nhưng client không nhận sự kiện, kiểm tra:
+**RefreshRemoteApplicationEvent** is delivered over Spring Cloud Bus only when Bus is enabled on both Config Server and client applications. If webhook mapping is right yet clients do not receive events, check:
 
-- Config Server có Bus starter và cấu hình broker đúng không.
-- Config Client có Bus starter tương ứng và kết nối cùng broker không.
-- Bus ID của mỗi instance có duy nhất và ổn định theo quy ước không.
-- Destination trong event có khớp **spring.application.name** của client không.
-- Event có bị giới hạn theo destination hoặc namespace không.
-- Broker có lỗi publish/consume, queue binding hoặc ACL không.
-- Client có log nhận **RefreshRemoteApplicationEvent** không.
+- Does Config Server have the Bus starter and proper broker configuration?
+- Does Config Client have the matching Bus starter and connect to the same broker?
+- Is each instance's Bus ID unique and stable by convention?
+- Does the event destination match the client's **spring.application.name**?
+- Is the event restricted by destination or namespace?
+- Does the broker have publish/consume errors, queue binding issues, or ACL blocks?
+- Do client logs show receiving **RefreshRemoteApplicationEvent**?
 
-Đừng nhầm tên cấu hình mà client đọc với tên client nhận event. Một service có thể đọc **application.yml** và **common.yml**, nhưng Bus destination vẫn cần nhắm đúng service instance/application.
+Do not confuse the configuration names a client reads with the client's name receiving events. A service may read **application.yml** and **common.yml**, while its Bus destination still targets that service's instance/application name.
 
-## 14. Xác minh Config Server thực sự có cấu hình mới
+## 14. Confirm Config Server Actually Has the New Configuration
 
-Ngay cả khi client nhận đúng refresh event, client vẫn có thể nhận giá trị cũ nếu Config Server đang phục vụ branch, label hoặc cache cũ.
+Even when a client receives the right refresh event, it can still receive old values if Config Server is serving an old branch, label, or cache.
 
-Gọi trực tiếp endpoint Environment:
+Call the Environment endpoint directly:
 
 ~~~bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/production/main
 ~~~
 
-Kiểm tra:
+Check:
 
-- Application trong URL có đúng tên client yêu cầu không.
-- Profile có đúng profile đang hoạt động không.
-- Label có đúng branch/tag/commit vừa cập nhật không.
-- **propertySources** có file mới và giá trị mong đợi không.
-- Git backend đã fetch commit mới chưa.
-- Client có cấu hình **spring.cloud.config.name** hoặc label riêng làm request khác không.
+- Does the application in the URL match what the client requests?
+- Does the profile match the active profile?
+- Does the label match the recently updated branch/tag/commit?
+- Does **propertySources** include the new file and expected values?
+- Has the Git backend fetched the new commit?
+- Does the client set **spring.cloud.config.name** or a custom label that alters the request?
 
-Nếu Environment response đã đúng nhưng client vẫn dùng giá trị cũ, chuyển sang kiểm tra event nhận được, refresh lifecycle và bean. Nếu response đã cũ, xử lý Git fetch/cache/label trước khi gửi refresh lặp lại.
+If the Environment response is already accurate yet the client still uses old values, investigate received events, refresh lifecycle, and beans. If the response is stale, resolve Git fetch/cache/label issues before sending repeated refreshes.
 
-## 15. Phân biệt lỗi xác thực với lỗi ánh xạ
+## 15. Distinguish Authentication Errors From Mapping Errors
 
-Các phiên bản Spring Cloud Config hiện hành có webhook secret validation theo provider. Nếu signature/token không hợp lệ, **/monitor** có thể trả HTTP 403 trước khi extractor xử lý path. Một request bị từ chối không phải lỗi mapping application.
+Current Spring Cloud Config releases include per-provider webhook secret validation. If a signature/token is invalid, **/monitor** may return HTTP 403 before extractors process paths. A rejected request is not an application mapping bug.
 
-| Kết quả | Hướng chẩn đoán |
+| Result | Diagnostic Direction |
 |---|---|
-| HTTP 403 | Xác minh provider secret, signature/token header và validation settings |
-| HTTP 2xx, response target rỗng | Kiểm tra event header, payload extractor, changed paths, ignored paths và tên file |
-| HTTP 2xx, response target sai | Kiểm tra quy tắc filename/profile, thư mục con, dấu gạch nối và mapping tùy chỉnh |
-| HTTP 2xx, target đúng, không client nào refresh | Kiểm tra Bus trên server/client, broker và destination |
-| Chỉ một phần client refresh | Kiểm tra target pattern, Bus consumer, client app name và replica health |
-| Client refresh nhưng giá trị không đổi | Kiểm tra Config Server Environment, label, Git fetch và property source precedence |
+| HTTP 403 | Verify provider secret, signature/token header, and validation settings |
+| HTTP 2xx, empty target response | Check event header, payload extractor, changed paths, ignored paths, and file names |
+| HTTP 2xx, wrong target response | Check filename/profile rules, subdirectories, hyphens, and custom mapping |
+| HTTP 2xx, right target, no clients refresh | Check Bus on server/clients, broker, and destination |
+| Only some clients refresh | Check target pattern, Bus consumers, client app names, and replica health |
+| Clients refresh yet values stay unchanged | Check Config Server Environment, label, Git fetch, and property source precedence |
 
-Không tắt xác thực webhook để xử lý lỗi mapping. Hãy dùng một payload kiểm thử có chữ ký hợp lệ hoặc POST form path trong mạng quản trị được bảo vệ.
+Do not disable webhook authentication to debug mapping errors. Use a test payload with a valid signature or POST form `path` inside a protected management network.
 
-## 16. Kiểm thử mapping tự động
+## 16. Automated Mapping Tests
 
-Mỗi quy ước repository nên có test cho path → target. Bộ test tối thiểu cần bao gồm:
+Every repository convention should have `path -> target` tests. A minimal test suite should cover:
 
-| Input path | Target mong đợi |
+| Input Path | Expected Target |
 |---|---|
-| order-service.yml | order-service |
-| order-service-production.yml | Target profile production đã thống nhất |
-| application.yml | Wildcard toàn ứng dụng |
-| application-production.yml | Wildcard profile production |
-| services/order-service/application.yml | Target order-service nếu dùng mapping monorepo tùy chỉnh |
-| docs/README.md | Không có refresh target |
-| scripts/build.yml | Không có refresh target nếu bị ignore |
-| order-service-production.yml đã xóa | Vẫn phải tạo refresh target cho ứng dụng bị ảnh hưởng |
+| `order-service.yml` | `order-service` |
+| `order-service-production.yml` | Agreed `production` profile target |
+| `application.yml` | Application-wide wildcard |
+| `application-production.yml` | `production` profile wildcard |
+| `services/order-service/application.yml` | Target `order-service` if using custom monorepo mapping |
+| `docs/README.md` | No refresh targets |
+| `scripts/build.yml` | No refresh targets if ignored |
+| Deleted `order-service-production.yml` | Must still produce a refresh target for the affected application |
 
-Test extractor nên kiểm tra:
+Extractor tests should cover:
 
-- Header event đúng/sai.
-- Payload thiếu commits.
-- Một delivery có nhiều commit.
-- File added, modified, removed.
-- Path trùng lặp.
-- Path có thư mục con.
-- Path không thuộc repository cấu hình.
-- Số lượng path vượt max-paths.
+- Valid and invalid event headers.
+- Payload missing `commits`.
+- Single delivery containing multiple commits.
+- Added, modified, and removed files.
+- Duplicate paths.
+- Paths with subdirectories.
+- Paths unrelated to configuration repositories.
+- Path count exceeding `max-paths`.
 
-Test mapping nên kiểm tra:
+Mapping tests should cover:
 
-- Tên application có dấu gạch nối.
-- Profile có dấu gạch nối.
-- Tên file application dùng chung.
-- Tên file profile-specific.
-- Case sensitivity và dấu phân cách.
-- Tất cả target trả về phải thuộc allowlist application đã biết.
+- Hyphenated application names.
+- Hyphenated profiles.
+- Shared application file names.
+- Profile-specific file names.
+- Case sensitivity and separators.
+- All returned targets belonging to a known application allowlist.
 
-Không chỉ assert extractor trả về đúng path. Cần có integration test gọi **PropertyPathEndpoint** hoặc endpoint monitor thật để xác nhận danh sách application cuối cùng.
+Do not assert only that the extractor returns the right paths. Include integration tests calling **PropertyPathEndpoint** or the real monitor endpoint to verify the final application target list.
 
-## 17. Quy trình xử lý sự cố theo thứ tự
+## 17. Ordered Incident Response Procedure
 
-Khi nhận báo cáo webhook đã tới nhưng sai ứng dụng refresh, thực hiện theo thứ tự:
+When receiving reports that a webhook arrived yet the wrong applications refreshed, proceed in order:
 
-1. Ghi nhận delivery ID, repository, ref, event type và thời điểm.
-2. Kiểm tra HTTP status và xác thực webhook.
-3. Lấy payload đã loại bỏ secret/token; xác nhận changed paths.
-4. Kiểm tra extractor có trả đủ path added/modified/removed không.
-5. Kiểm tra ignored-paths và max-paths.
-6. Xem danh sách target trả về từ /monitor.
-7. So sánh target với spring.application.name và Bus ID của client.
-8. Nếu target sai, sửa naming convention hoặc mapping monorepo.
-9. Nếu target đúng, kiểm tra Bus publish/consume và broker.
-10. Nếu client nhận event, gọi Config Server Environment endpoint để xác minh cấu hình mới.
-11. Xác nhận bean/runtime đã áp dụng giá trị mới; nếu cần, xử lý refresh scope hoặc restart.
-12. Lưu regression test cho payload và mapping đã gây sự cố.
+1. Record delivery ID, repository, ref, event type, and timestamp.
+2. Check HTTP status and webhook authentication.
+3. Obtain the payload with secrets/tokens stripped; confirm changed paths.
+4. Check whether the extractor returns all added/modified/removed paths.
+5. Check `ignored-paths` and `max-paths`.
+6. Inspect the target list returned by `/monitor`.
+7. Compare targets against client `spring.application.name` and Bus IDs.
+8. If targets are wrong, fix naming conventions or monorepo mapping.
+9. If targets are right, check Bus publish/consume and the broker.
+10. If clients receive events, call the Config Server Environment endpoint to verify the new configuration.
+11. Confirm beans/runtime applied new values; handle refresh scope or restarts if needed.
+12. Save a regression test for the payload and mapping that caused the incident.
 
-Không gửi lại webhook nhiều lần trước khi biết target đang sai ở bước nào. Nếu mapping sai, retry chỉ lặp lại cùng một event sai.
+Do not resend the webhook repeatedly before identifying which step produced the wrong target. When mapping is wrong, retrying merely repeats the same misrouted event.
 
-## 18. Ma trận triệu chứng và nguyên nhân
+## 18. Symptom and Cause Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| Webhook HTTP 403 | Secret hoặc signature sai | Cấu hình đúng cơ chế xác thực của provider |
-| HTTP 2xx nhưng target rỗng | Header event không được extractor nhận diện hoặc payload thiếu commit paths | Kiểm tra provider event, extractor và fixture payload |
-| File trong thư mục service tạo wildcard | Basename là application.yml | Dùng mapping monorepo hoặc canonical application filename |
-| File common.yml chỉ nhắm service common | Tên nguồn dùng chung bị hiểu là client application | Map tới consumer cụ thể hoặc dùng application-wide config |
-| Một file có dấu gạch nối refresh nhiều app | Endpoint tạo nhiều candidate application/profile | Dùng quy ước tên rõ ràng hoặc mapping tùy chỉnh |
-| File bị ignore | Regex khớp toàn bộ webhook path | Sửa regex sau khi kiểm tra full path |
-| Chỉ một số file trong push được xử lý | Vượt max-paths | Tăng giới hạn hợp lý hoặc tách change set |
-| Target đúng nhưng client không nhận | Bus chưa bật ở client/server hoặc destination sai | Kiểm tra Bus starter, broker và client application name |
-| Client nhận event nhưng cấu hình cũ | Config Server chưa fetch đúng commit/label | Xác minh Environment response và Git refresh |
-| Chỉ profile production không refresh | Profile suffix hoặc application/profile mapping không đúng | Kiểm tra file name, active profiles và target có profile |
-| File bị xóa không refresh | Custom extractor bỏ qua removed | Bổ sung removed paths vào notification |
-| Monorepo đổi một file làm mọi service refresh | Extractor trả basename application.yml | Ánh xạ path thư mục sang app target rõ ràng |
+| Webhook HTTP 403 | Wrong secret or signature | Configure the provider's exact authentication mechanism |
+| HTTP 2xx yet empty targets | Event header unrecognized by extractor or payload lacks commit paths | Check provider event, extractor, and payload fixture |
+| File inside service folder produces wildcard | Basename is `application.yml` | Use monorepo mapping or canonical application filename |
+| File `common.yml` targets only service `common` | Shared source name treated as client application | Map to specific consumers or use application-wide config |
+| One hyphenated file refreshes many apps | Endpoint generates multiple application/profile candidates | Use clearer naming conventions or custom mapping |
+| File gets ignored | Regex matches the entire webhook path | Fix regex after inspecting the full path |
+| Only some files in a push are processed | Exceeded `max-paths` | Raise limit sensibly or split change sets |
+| Right target yet client receives nothing | Bus disabled on client/server or wrong destination | Check Bus starters, broker, and client application name |
+| Client receives event yet config is old | Config Server has not fetched the right commit/label | Verify Environment response and Git refresh |
+| Only `production` profile fails to refresh | Wrong profile suffix or application/profile mapping | Check file name, active profiles, and profile-scoped target |
+| Deleted file triggers no refresh | Custom extractor skips `removed` | Include `removed` paths in notifications |
+| Monorepo change to one file refreshes all services | Extractor returns `application.yml` basename | Map directory paths to explicit app targets |
 
-## 19. Checklist cấu hình và vận hành
+## 19. Configuration and Operations Checklist
 
-- [ ] Đã xác định webhook provider và đúng loại event cần nhận.
-- [ ] spring-cloud-config-monitor được thêm vào Config Server.
-- [ ] Spring Cloud Bus được cấu hình ở cả Config Server và client.
-- [ ] Webhook secret validation hoạt động và không bị tắt để né lỗi.
-- [ ] Extractor nhận đúng header/payload của provider.
-- [ ] Extractor thu thập added, modified và removed paths.
-- [ ] Repository path được chuẩn hóa theo một quy ước đã tài liệu hóa.
-- [ ] File chung application*.yml được hiểu là wildcard có chủ đích.
-- [ ] Tên application và profile trong file khớp với client.
-- [ ] Đã kiểm thử tên application/profile có dấu gạch nối.
-- [ ] Đã kiểm tra thư mục con/monorepo không làm basename biến thành wildcard ngoài ý muốn.
-- [ ] ignored-paths không loại file cấu hình hợp lệ.
-- [ ] max-paths đủ cho kích thước commit thường gặp và có cảnh báo khi vượt giới hạn.
-- [ ] Danh sách target của /monitor được kiểm tra trong test.
-- [ ] Target khớp spring.application.name/Bus destination của client.
-- [ ] Config Server Environment endpoint trả đúng application/profile/label.
-- [ ] Có log correlation từ delivery ID tới target, Bus event và client refresh.
-- [ ] Không log webhook secret, signature, access token hoặc nội dung secret.
+- [ ] Webhook provider and expected event types are identified.
+- [ ] `spring-cloud-config-monitor` is added to Config Server.
+- [ ] Spring Cloud Bus is configured on both Config Server and clients.
+- [ ] Webhook secret validation is active and not disabled to bypass errors.
+- [ ] Extractor handles the provider's exact headers/payloads.
+- [ ] Extractor collects added, modified, and removed paths.
+- [ ] Repository paths are standardized under a documented convention.
+- [ ] Shared `application*.yml` files are understood as intentional wildcards.
+- [ ] Application and profile names in files match clients.
+- [ ] Hyphenated application/profile names have been tested.
+- [ ] Subdirectories/monorepos have been checked so basenames do not turn into unintended wildcards.
+- [ ] `ignored-paths` does not exclude valid config files.
+- [ ] `max-paths` accommodates typical commit sizes and alerts when exceeded.
+- [ ] `/monitor` target lists are covered by tests.
+- [ ] Targets match client `spring.application.name`/Bus destinations.
+- [ ] Config Server Environment endpoint returns the right application/profile/label.
+- [ ] Correlation logging exists from delivery ID to target, Bus event, and client refresh.
+- [ ] Webhook secrets, signatures, access tokens, and secret values are never logged.
 
-## 20. Mục tiêu cần đạt sau bài học
+## 20. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Mô tả luồng từ webhook payload qua extractor tới application target và Bus event.
-- Phân biệt webhook được nhận với webhook được ánh xạ đúng ứng dụng.
-- Giải thích quy tắc mặc định dùng tên file để suy ra application và profile.
-- Nhận diện ảnh hưởng của application.yml, profile suffix, dấu gạch nối và thư mục con.
-- Phân biệt spring.application.name với spring.cloud.config.name.
-- Dùng response /monitor để kiểm tra danh sách target.
-- Viết custom PropertyPathNotificationExtractor cho payload tùy chỉnh.
-- Thiết kế mapping riêng cho monorepo và file dùng chung.
-- Kiểm tra ignored paths, max paths, Bus destination và client refresh.
-- Xây dựng regression test cho các path mapping dễ gây refresh nhầm.
+- Describe the flow from webhook payload through extractor to application targets and Bus events.
+- Distinguish a received webhook from a webhook mapped to the right application.
+- Explain the default rule that infers application and profile from file names.
+- Recognize the effects of `application.yml`, profile suffixes, hyphens, and subdirectories.
+- Distinguish `spring.application.name` from `spring.cloud.config.name`.
+- Use the `/monitor` response to inspect target lists.
+- Write a custom `PropertyPathNotificationExtractor` for custom payloads.
+- Design custom mappings for monorepos and shared files.
+- Check ignored paths, max paths, Bus destinations, and client refreshes.
+- Build regression tests for path mappings prone to mis-targeted refreshes.
 
-**Tự kiểm tra:** Repository có file services/order-service/config/application-production.yml. Webhook được xác thực và endpoint /monitor trả HTTP 200 nhưng danh sách target là *. Client có spring.application.name=order-service và đang chạy profile production. Hãy giải thích vì sao basename có thể dẫn tới wildcard, các bước xác minh extractor/path mapping, hai cách sửa phù hợp cho monorepo, và cách chứng minh chỉ order-service nhận refresh.
+**Self-check:** A repository contains `services/order-service/config/application-production.yml`. The webhook authenticates and `/monitor` returns HTTP 200, yet the target list is `*`. The client has `spring.application.name=order-service` and is running the `production` profile. Explain why the basename can lead to a wildcard, the steps to verify extractor/path mapping, two suitable fixes for a monorepo, and how to prove only `order-service` receives the refresh.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
 - [Spring Cloud Config — Environment Repository and Application/Profile Mapping](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)

@@ -1,28 +1,28 @@
-# Kiểm thử link builder
+# Testing link builders
 
-Link builder của Spring HATEOAS tạo URI và relation cho các liên kết trong representation. Một link có thể nhìn đúng trong mã nguồn nhưng vẫn sai khi chạy: mapping controller có thể thay đổi, path variable có thể bị đặt sai, query parameter có thể bị mất hoặc URI tuyệt đối có thể chứa host không phù hợp với môi trường triển khai. Vì vậy, kiểm thử link builder cần xác nhận những liên kết thực sự xuất hiện trong HTTP response.
+Spring HATEOAS link builders generate URIs and relations for links in representations. A link might look right in source code yet still be wrong at runtime: controller mappings can change, path variables can be placed incorrectly, query parameters can be dropped, or absolute URIs can contain a host unsuitable for the deployment environment. Therefore, testing link builders requires verifying the actual links appearing in HTTP responses.
 
-Với Spring MVC, cách kiểm tra đáng tin cậy là dùng `MockMvc` để gọi endpoint và kiểm tra response hypermedia. Có thể bổ sung unit test cho assembler để xác nhận relation và điều kiện tạo link. Hai lớp kiểm thử này giúp phát hiện lỗi ở cả logic biểu diễn lẫn quá trình tạo URI theo mapping.
+With Spring MVC, a reliable approach is using `MockMvc` to invoke endpoints and inspect hypermedia responses. Unit tests for assemblers can complement this to verify relations and conditional link generation. Together, these two layers of testing catch issues in both representation logic and mapping-based URI construction.
 
-## Những gì cần kiểm thử
+## What needs to be tested
 
-Một link thường chứa relation (`rel`) và URI đích (`href`). Với Spring HATEOAS, kiểm thử nên tập trung vào các thuộc tính sau:
+A link typically contains a relation (`rel`) and a target URI (`href`). With Spring HATEOAS, tests should focus on the following properties:
 
-| Thành phần | Điều cần xác nhận | Ví dụ |
+| Component | What to verify | Example |
 |---|---|---|
-| Relation | Link mang đúng quan hệ | `self`, `customer`, `cancel` |
-| Path | URI phản ánh mapping controller | `/api/orders/{id}` |
-| Path variable | Giá trị định danh được truyền đúng | ID của đơn hàng hiện tại |
-| Query parameter | Bộ lọc, sắp xếp và phân trang được giữ đúng | `status`, `page`, `size` |
-| Media type | Response được tuần tự hóa đúng định dạng hypermedia | `application/hal+json` |
-| Điều kiện nghiệp vụ | Link chỉ xuất hiện khi hành động được công bố | `cancel` chỉ có ở đơn hàng đang chờ xử lý |
-| URI môi trường | Scheme, host, context path và proxy được xử lý đúng | `https://api.example.com/...` |
+| Relation | The link carries the expected relation | `self`, `customer`, `cancel` |
+| Path | The URI reflects the controller mapping | `/api/orders/{id}` |
+| Path variable | The identifier value is substituted properly | ID of the current order |
+| Query parameter | Filters, sorting, and pagination are preserved properly | `status`, `page`, `size` |
+| Media type | The response is serialized in the expected hypermedia format | `application/hal+json` |
+| Business condition | Links only appear when actions are advertised | `cancel` is only present on pending orders |
+| Environment URI | Scheme, host, context path, and proxy handling are accurate | `https://api.example.com/...` |
 
-Không nên chỉ kiểm tra một chuỗi URL đầy đủ cố định trong mọi test. Host, port và context path có thể khác nhau giữa máy phát triển, CI và môi trường triển khai. Thông thường nên kiểm tra relation, path và query parameter; chỉ kiểm tra scheme/host khi đó là một phần cụ thể của cấu hình cần bảo vệ.
+Avoid asserting only a single fixed full URL string in every test. Host, port, and context path can differ across developer machines, CI, and deployment environments. Usually you should assert the relation, path, and query parameters; only assert scheme/host when verifying that specific configuration.
 
-## Chuẩn bị endpoint và assembler mẫu
+## Setting up a sample endpoint and assembler
 
-Giả sử API có endpoint đọc một đơn hàng và endpoint tìm kiếm đơn hàng:
+Suppose an API has an endpoint to read a single order and an endpoint to search orders:
 
 ```java
 import java.util.UUID;
@@ -69,7 +69,7 @@ public class OrderController {
 }
 ```
 
-Assembler dùng `WebMvcLinkBuilder` để tạo link dựa trên mapping controller:
+The assembler uses `WebMvcLinkBuilder` to build links from controller mappings:
 
 ```java
 import java.util.UUID;
@@ -109,11 +109,11 @@ public class OrderModelAssembler
 }
 ```
 
-Trong ví dụ, `one(...)` và `cancel(...)` là các phương thức controller được assembler tham chiếu. `methodOn(...)` tạo tham chiếu để Spring HATEOAS đọc mapping và tham số; nó không thực thi logic nghiệp vụ của endpoint. Các kiểu `Order`, `OrderResponse`, service và phần còn lại của controller là thành phần ứng dụng.
+In this example, `one(...)` and `cancel(...)` are controller methods referenced by the assembler. `methodOn(...)` creates references so Spring HATEOAS can read mappings and arguments; it does not execute endpoint business logic. The `Order`, `OrderResponse`, service types, and the rest of the controller are application components.
 
-## Kiểm thử integration bằng MockMvc
+## Integration testing with MockMvc
 
-`MockMvc` chạy request qua Spring MVC trong test context. Vì link builder được đánh giá trong ngữ cảnh request và mapping thực tế, cách này kiểm tra được cả URI được tạo lẫn response serialization.
+`MockMvc` executes requests through Spring MVC inside a test context. Because the link builder is evaluated within an actual request and mapping context, this verifies both generated URIs and response serialization.
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -153,13 +153,13 @@ class OrderLinkBuilderTest {
 }
 ```
 
-Test xác nhận response dùng HAL JSON, nội dung mang đúng ID và self link trỏ tới path của endpoint đọc đơn hàng. Matcher `endsWith(...)` tránh phụ thuộc host và port do môi trường test cung cấp.
+The test confirms the response uses HAL JSON, the body carries the matching ID, and the self link points to the order detail endpoint's path. The `endsWith(...)` matcher avoids coupling to the host and port supplied by the test environment.
 
-Nếu ứng dụng dùng context path, chẳng hạn `/store`, hãy điều chỉnh matcher để kiểm tra path có context path đó. Khi context path là cấu hình cần bảo vệ, có thể kiểm tra chính xác phần path sau khi phân tích URI thay vì cố định toàn bộ absolute URL.
+If the application uses a context path such as `/store`, adjust the matcher to verify the path includes that context path. When the context path is configuration under test, you can parse the URI and assert the exact path portion rather than hardcoding the full absolute URL.
 
-## Kiểm thử link có path variable
+## Testing links with path variables
 
-Path variable phải được đưa vào đúng vị trí của URI. Một test có thể kiểm tra `self` và một link liên quan:
+Path variables must be placed in the right positions of the URI. A test can verify both `self` and a related link:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -171,18 +171,18 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             endsWith("/api/customers/" + customerId)));
 ```
 
-Test này phù hợp khi assembler tạo link `customer` từ ID khách hàng của đơn hàng. Nếu URI chứa ký tự cần mã hóa, hãy kiểm tra URI đã được encode đúng theo quy tắc URI thay vì so sánh một chuỗi chưa mã hóa. Dùng `URI` để đọc path/query sẽ giúp test phân biệt cấu trúc URI với cách biểu diễn ký tự.
+This test applies when the assembler creates a `customer` link from the order's customer ID. If a URI contains characters requiring encoding, verify the URI is encoded properly per URI rules rather than comparing against an unencoded string. Using `URI` to inspect path/query helps tests distinguish URI structure from character representation.
 
-## Kiểm thử query parameter
+## Testing query parameters
 
-Với endpoint tìm kiếm, link `self` cần phản ánh các tham số xác định kết quả. Ví dụ request:
+For search endpoints, the `self` link should reflect the parameters defining the result set. Example request:
 
 ```http
 GET /api/orders?status=PENDING&page=0&size=20
 Accept: application/hal+json
 ```
 
-Kiểm thử bằng MockMvc:
+Testing with MockMvc:
 
 ```java
 import static org.hamcrest.Matchers.allOf;
@@ -202,13 +202,13 @@ mockMvc.perform(get("/api/orders")
             )));
 ```
 
-Nếu assembler tạo link qua `methodOn(OrderController.class).search(status, page, size)`, test này xác nhận các tham số được phản ánh vào URI. Với query value chứa dấu cách, dấu `&`, dấu `+` hoặc ký tự Unicode, nên phân tích query string sau khi parse URI và kiểm tra giá trị đã decode. Không nên giả định mọi ký tự đặc biệt đều xuất hiện dưới dạng văn bản thô trong `href`.
+If the assembler builds links via `methodOn(OrderController.class).search(status, page, size)`, this test confirms those parameters appear in the URI. For query values containing spaces, `&`, `+`, or Unicode characters, parse the URI and inspect decoded query string values. Do not assume special characters appear as raw unencoded text inside `href`.
 
-## Kiểm thử relation và điều kiện xuất hiện
+## Testing relations and conditional presence
 
-Link builder tạo URI, còn assembler thường quyết định link nào được thêm vào model. Kiểm thử response cần xác nhận cả relation lẫn điều kiện nghiệp vụ.
+Link builders construct URIs, while assemblers typically decide which links are added to the model. Response tests must verify both relations and business conditions.
 
-Với đơn hàng đang chờ xử lý:
+For a pending order:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
@@ -218,7 +218,7 @@ mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với đơn hàng đã giao:
+For a delivered order:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
@@ -228,11 +228,11 @@ mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Hai test bảo vệ hợp đồng hypermedia: relation `cancel` xuất hiện khi thao tác được công bố và vắng mặt khi trạng thái không còn cho phép. Endpoint `cancel` vẫn phải kiểm tra quyền và trạng thái khi nhận request; sự tồn tại của link không phải cơ chế phân quyền.
+These two tests protect the hypermedia contract: the `cancel` relation appears when the operation is advertised and is absent when the state no longer allows it. The `cancel` endpoint must still validate permissions and state when receiving requests; link presence is not an authorization mechanism.
 
-## Kiểm thử link builder trong assembler
+## Testing link builders inside assemblers
 
-Có thể viết unit test cho assembler để xác nhận relation được thêm vào model theo trạng thái. Ví dụ, dùng một đối tượng miền dựng sẵn:
+Unit tests can be written for assemblers to verify that relations are added to the model based on state. For example, using a pre-constructed domain object:
 
 ```java
 import java.math.BigDecimal;
@@ -292,15 +292,15 @@ void assemblerOmitsCancelLinkForShippedOrder() {
 }
 ```
 
-Trong test class, `assembler` và `orderId` được khởi tạo trước. `RequestContextHolder` được gắn với mock servlet request để `WebMvcLinkBuilder` có thông tin tạo URI; `@AfterEach` xóa context nhằm tránh rò rỉ trạng thái sang test khác. Unit test này kiểm tra logic tạo model và link relation. Để xác nhận URI cuối cùng phản ánh đúng mapping và serialization, vẫn cần ít nhất một test MVC như phần trước.
+In the test class, `assembler` and `orderId` are initialized beforehand. `RequestContextHolder` is bound to a mock servlet request so `WebMvcLinkBuilder` has context to build URIs; `@AfterEach` clears the context to avoid leaking state across tests. These unit tests verify model construction and link relation logic. To confirm that final URIs accurately reflect mappings and serialization, at least one MVC test like the ones above is still needed.
 
-Nếu assembler gọi `WebMvcLinkBuilder` ngoài request context, cách thiết lập request context trong unit test có thể phụ thuộc phiên bản Spring và cấu hình MVC. Khi mục tiêu là kiểm tra URI cuối cùng, `MockMvc` thường đơn giản và gần với hành vi chạy thực tế hơn.
+If an assembler invokes `WebMvcLinkBuilder` outside a request context, how request context is set up in unit tests can depend on Spring version and MVC configuration. When the goal is verifying final URIs, `MockMvc` is usually simpler and closer to runtime behavior.
 
-## Kiểm thử link phân trang
+## Testing pagination links
 
-Khi dùng `PagedResourcesAssembler`, cần xác nhận các link điều hướng phù hợp với trang hiện tại. Ở trang đầu, thường có `self`, `next` và `last`; trang giữa có thể có `prev` và `next`; trang cuối có thể có `prev` và `first`.
+When using `PagedResourcesAssembler`, verify that navigation links match the current page. On the first page, `self`, `next`, and `last` are typically present; middle pages can include `prev` and `next`; the final page can include `prev` and `first`.
 
-Ví dụ kiểm tra trang đầu:
+Example testing the first page:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -314,24 +314,24 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$.page.number").value(0));
 ```
 
-Điều kiện xuất hiện link phụ thuộc tổng số trang và vị trí trang. Hãy tạo dữ liệu test đủ số phần tử để có nhiều trang; nếu chỉ có một trang thì `next` và `last` có thể không xuất hiện. Kiểm tra thêm trang cuối để bảo đảm link `next` không được công bố khi không còn trang tiếp theo.
+Link presence depends on total page count and page position. Create test data with enough items to span multiple pages; with only a single page, `next` and `last` may not appear. Also test the last page to ensure the `next` link is omitted when no subsequent page exists.
 
-## Kiểm thử URI khi có context path hoặc reverse proxy
+## Testing URIs with context paths or reverse proxies
 
-Trong triển khai, ứng dụng có thể chạy dưới context path hoặc sau reverse proxy. Link được tạo từ request cần phản ánh URI công khai mà client sử dụng.
+In deployment, an application may run under a context path or behind a reverse proxy. Links generated from requests must reflect the public URI used by clients.
 
-Với cấu hình proxy, hãy kiểm tra các tình huống:
+With proxy configurations, test these scenarios:
 
-- Scheme công khai là `https` dù kết nối proxy tới ứng dụng nội bộ dùng HTTP.
-- Host và port trong link là địa chỉ công khai đã cấu hình.
-- Context path hoặc prefix do gateway quản lý được giữ đúng.
-- Header `Forwarded` hoặc `X-Forwarded-*` chỉ được tin khi request đến từ proxy đáng tin cậy.
+- The public scheme is `https` even though the proxy-to-app internal connection uses HTTP.
+- The host and port in links match the configured public address.
+- The context path or gateway-managed prefix is preserved properly.
+- `Forwarded` or `X-Forwarded-*` headers are only trusted when requests originate from trusted proxies.
 
-Có thể gửi forwarded headers trong MockMvc nếu ứng dụng đã cấu hình `ForwardedHeaderFilter` hoặc cơ chế xử lý forwarded headers tương ứng. Test cần phản ánh cấu hình triển khai thực tế; việc chỉ thêm header vào request test không tự bật xử lý forwarded headers trong ứng dụng.
+You can send forwarded headers in MockMvc if the application has `ForwardedHeaderFilter` or the corresponding forwarded header handling configured. Tests must mirror actual deployment configuration; merely adding headers to a test request does not enable forwarded header processing in the application.
 
-## Kiểm thử link có thể theo được
+## Testing that links are followable
 
-Một link đúng định dạng vẫn có thể trỏ tới endpoint không tồn tại. Có thể viết kiểm thử hai bước: gọi endpoint nguồn, đọc `href`, sau đó gọi URI đích bằng request test.
+A well-formatted link can still point to a nonexistent endpoint. You can write a two-step test: call the source endpoint, read `href`, and then call the target URI in a test request.
 
 ```java
 import java.net.URI;
@@ -362,31 +362,31 @@ mockMvc.perform(get(pathAndQuery).accept(MediaTypes.HAL_JSON))
     .andExpect(status().isOk());
 ```
 
-Đoạn mã minh họa cho self link có host thuộc test server. Nếu URI chứa context path, cần bảo đảm request MockMvc được gửi với context path tương ứng. Với link trỏ sang hệ thống ngoài, không gọi mạng trong unit test; hãy kiểm tra relation, URI và hợp đồng của đích theo test phù hợp.
+This snippet illustrates a self link whose host belongs to the test server. If the URI includes a context path, ensure the MockMvc request is sent with that corresponding context path. For links pointing to external systems, do not make network calls in unit tests; verify the relation, URI, and target contract in appropriate tests.
 
-## Các lỗi thường gặp khi kiểm thử link builder
+## Common Mistakes when testing link builders
 
-| Lỗi | Vì sao chưa đủ | Cách xử lý |
+| Mistake | Why it falls short | Fix |
 |---|---|---|
-| Chỉ kiểm tra response có `_links` | Không biết relation và URI có đúng không | Kiểm tra từng `rel` và `href` quan trọng |
-| So sánh toàn bộ absolute URL | Test dễ hỏng do host/port khác môi trường | Phân tích URI và kiểm tra path/query; kiểm tra host khi cần |
-| Chỉ unit test assembler | Không xác nhận mapping và serialization HTTP | Bổ sung MockMvc integration test |
-| Chỉ test trang đầu với một trang dữ liệu | Không kiểm tra được `next` và `last` | Chuẩn bị nhiều trang và test đầu/giữa/cuối |
-| Bỏ qua query encoding | Ký tự đặc biệt có thể làm link sai | Parse URI và kiểm tra query đã decode |
-| Gửi forwarded header nhưng app không xử lý | Kết quả test không phản ánh proxy | Cấu hình filter/strategy trước khi kiểm thử |
-| Chỉ kiểm tra link tồn tại | Link có thể trỏ tới endpoint sai | Theo link trong test nội bộ hoặc xác nhận route đích |
+| Only asserting the response has `_links` | Does not verify whether relations and URIs are accurate | Assert each key `rel` and `href` |
+| Comparing the entire absolute URL | Tests break easily due to differing host/port across environments | Parse the URI and assert path/query; assert host when needed |
+| Unit-testing only the assembler | Does not verify HTTP mapping and serialization | Add MockMvc integration tests |
+| Testing only the first page with one page of data | Cannot verify `next` and `last` | Seed multiple pages and test first/middle/last |
+| Ignoring query encoding | Special characters can corrupt links | Parse URIs and verify decoded queries |
+| Sending forwarded headers when the app does not process them | Test results do not reflect proxy behavior | Configure the filter/strategy before testing |
+| Only asserting that a link exists | The link could point to the wrong endpoint | Follow links in internal tests or verify target routes |
 
-## Checklist kiểm thử link builder
+## Checklist for testing link builders
 
-1. Xác nhận relation của các link bắt buộc như `self` và các link nghiệp vụ.
-2. Xác nhận path được tạo từ mapping controller và đúng path variable.
-3. Xác nhận query parameter được giữ và encode đúng.
-4. Xác nhận media type hypermedia và cấu trúc `_links`.
-5. Kiểm tra link có điều kiện theo trạng thái nghiệp vụ.
-6. Kiểm tra link phân trang ở trang đầu, giữa và cuối.
-7. Kiểm tra context path, scheme và host khi ứng dụng có proxy hoặc gateway.
-8. Xác nhận các link nội bộ quan trọng dẫn tới endpoint hoạt động.
+1. Verify relations of required links such as `self` and business action links.
+2. Verify paths generated from controller mappings and accurate path variables.
+3. Verify query parameters are preserved and encoded properly.
+4. Verify hypermedia media types and `_links` structure.
+5. Test conditional links based on business state.
+6. Test pagination links on first, middle, and last pages.
+7. Test context path, scheme, and host when running with a proxy or gateway.
+8. Verify key internal links resolve to working endpoints.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử link builder cần xác nhận relation, URI, query parameter và điều kiện xuất hiện của từng liên kết trong response. Unit test giúp kiểm tra logic assembler; MockMvc xác nhận mapping controller, request context và HAL serialization. Khi kiểm tra thêm phân trang, context path và forwarded headers theo cấu hình thực tế, nhóm phát triển có thể phát hiện sớm lỗi điều hướng và giữ hợp đồng hypermedia ổn định khi API thay đổi.
+Testing link builders requires verifying the relation, URI, query parameters, and presence conditions of every link in responses. Unit tests validate assembler logic; MockMvc verifies controller mappings, request context, and HAL serialization. By also testing pagination, context paths, and forwarded headers under realistic configurations, development teams can catch navigation bugs early and keep the hypermedia contract stable as the API evolves.

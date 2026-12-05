@@ -1,70 +1,70 @@
-# Cookie, bộ nhớ phía client và thời gian sống của thông tin đăng nhập
+# Cookies, Client-Side Storage, and Credential Lifetimes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng web có thể nhận diện người dùng qua **cookie phiên**, **token** hoặc một cơ chế xác thực khác. Trình duyệt đồng thời cung cấp nhiều nơi lưu dữ liệu như **localStorage**, **sessionStorage**, **IndexedDB**, bộ nhớ JavaScript và Cache Storage. Chúng khác nhau về phạm vi, thời gian tồn tại và khả năng JavaScript truy cập. Chọn sai nơi lưu hoặc đánh đồng **thời hạn cookie** với **thời hạn xác thực** có thể dẫn đến tình huống người dùng tưởng đã đăng xuất nhưng credential vẫn còn giá trị, hoặc session hết hạn dù cookie vẫn xuất hiện trong DevTools.
+A web application can identify a user through a **session cookie**, a **token**, or another authentication mechanism. Meanwhile, browsers offer multiple storage locations such as **localStorage**, **sessionStorage**, **IndexedDB**, JavaScript memory, and Cache Storage. These differ in scope, lifetime, and JavaScript accessibility. Choosing the wrong storage location or equating **cookie expiration** with **authentication lifetime** can lead to situations where a user believes they logged out yet credentials remain valid, or a session expires while the cookie still shows up in DevTools.
 
-Bài này thuộc chương **Nền tảng trình duyệt** trong module **SPRING_SECURITY_HTTP_PROTECTION**: áp dụng các lớp phòng vệ HTTP/trình duyệt bằng Spring Security, từ **CSRF, CORS, security headers, CSP, HSTS** đến HTTP firewall và bảo vệ session. Kiến thức được liên hệ với cả **Servlet** và **Reactive/WebFlux**.
+This lesson belongs to the **Browser Foundations** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module: applying HTTP and browser defense layers with Spring Security, from **CSRF, CORS, security headers, CSP, and HSTS** to the HTTP firewall and session protection. Concepts are tied to both **Servlet** and **Reactive/WebFlux**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **cookie jar**, **localStorage**, **sessionStorage**, **IndexedDB**, bộ nhớ JavaScript và những giới hạn của chúng.
-2. Giải thích quy trình **Set-Cookie → browser lưu → browser gửi Cookie → server xác thực session**.
-3. Thiết kế đúng **Domain, Path, Secure, HttpOnly, SameSite, Max-Age, Expires**; hiểu cookie host-only, tiền tố **__Host-** và phân vùng cookie.
-4. Phân biệt **session cookie**, **persistent cookie**, **idle timeout**, **absolute lifetime**, **token expiration**, **refresh token rotation** và remember-me.
-5. Nhận diện rủi ro **CSRF, XSS, token replay, session fixation, session hijacking** khi lựa chọn cách lưu credential.
-6. Thiết kế đăng xuất, thu hồi phiên, xóa dữ liệu client và kiểm tra tính nhất quán trên nhiều tab/thiết bị.
-7. Áp dụng cấu hình và kiểm thử cơ bản trên Spring Security **Servlet** và **Reactive**, đồng thời chẩn đoán cookie còn nhưng user lại nhận 401/403.
+1. Distinguish the **cookie jar**, **localStorage**, **sessionStorage**, **IndexedDB**, JavaScript memory, and their limitations.
+2. Explain the lifecycle **Set-Cookie → browser stores → browser sends Cookie → server validates session**.
+3. Design **Domain, Path, Secure, HttpOnly, SameSite, Max-Age, Expires** properly; understand host-only cookies, the **__Host-** prefix, and cookie partitioning.
+4. Distinguish **session cookies**, **persistent cookies**, **idle timeout**, **absolute lifetime**, **token expiration**, **refresh token rotation**, and remember-me.
+5. Identify risks of **CSRF, XSS, token replay, session fixation, and session hijacking** when choosing how to store credentials.
+6. Design logout, session revocation, client-data cleanup, and multi-tab/multi-device consistency checks.
+7. Apply basic configuration and testing in Spring Security **Servlet** and **Reactive**, and diagnose cases where a cookie remains yet the user receives 401/403.
 
-## 1. Ba câu hỏi cần tách khi nói “người dùng còn đăng nhập không?”
+## 1. Three Questions to Separate When Asking "Is the User Still Logged In?"
 
-Giả sử người dùng đăng nhập tại **https://app.example.com**, còn API sử dụng cookie phiên hoặc token tại **https://api.example.com**. Trong hệ thống phải phân biệt ba lớp:
+Suppose a user logs in at **https://app.example.com**, while the API uses session cookies or tokens at **https://api.example.com**. The system must distinguish three layers:
 
-1. **Trình duyệt còn giữ credential không?** Cookie có trong cookie jar? Token còn trong bộ nhớ/localStorage/IndexedDB?
-2. **Trình duyệt hoặc ứng dụng có gửi credential ở request này không?** Phụ thuộc URL đích, cookie policy, fetch credentials mode, cách client thêm Authorization, HTTPS và ngữ cảnh site.
-3. **Server còn chấp nhận credential đó không?** Session đã hết hạn hay bị thu hồi? Token có hết hạn, bị vô hiệu hóa, sai chữ ký hoặc thiếu quyền không?
+1. **Does the browser still hold the credential?** Is the cookie in the cookie jar? Is the token still in memory/localStorage/IndexedDB?
+2. **Does the browser or application send the credential on this request?** Depends on target URL, cookie policy, fetch credentials mode, how the client attaches Authorization, HTTPS, and site context.
+3. **Does the server still accept that credential?** Has the session expired or been revoked? Is the token expired, invalidated, invalidly signed, or lacking permissions?
 
-Một người dùng có thể thấy cookie vẫn tồn tại trong DevTools nhưng **server trả 401** vì session phía server đã hết hạn. Ngược lại, một cookie đã bị xóa ở một tab **không chứng minh session id phía server đã được thu hồi**: nếu ai đó đã sao chép session id trước khi cookie bị xóa, mã phiên có thể còn dùng được cho đến khi server vô hiệu hóa.
+A user might see the cookie still present in DevTools while **the server returns 401** because the server-side session expired. Conversely, a cookie deleted in one tab **does not prove the server-side session ID was revoked**: if someone copied the session ID before the cookie was deleted, the session ID may remain usable until invalidated by the server.
 
 ~~~mermaid
 flowchart TD
-    A["Browser còn giữ credential?"] --> B{"Request có gửi credential?"}
-    B -->|Không| C["Request không được xác thực bằng credential này"]
-    B -->|Có| D{"Server còn chấp nhận credential?"}
-    D -->|Không| E["401 / yêu cầu đăng nhập lại hoặc phản hồi phù hợp"]
-    D -->|Có| F{"User được phân quyền?"}
-    F -->|Không| G["403 hoặc từ chối truy cập"]
-    F -->|Có| H["Thực thi theo quyền và điều kiện nghiệp vụ"]
+    A["Does browser still hold credential?"] --> B{"Does request send credential?"}
+    B -->|No| C["Request is not authenticated by this credential"]
+    B -->|Yes| D{"Does server still accept credential?"}
+    D -->|No| E["401 / re-authentication required or appropriate response"]
+    D -->|Yes| F{"Is user authorized?"}
+    F -->|No| G["403 or access denied"]
+    F -->|Yes| H["Execute per permissions and business rules"]
 ~~~
 
-Sơ đồ chỉ mô tả luồng kiểm tra điển hình. Một số endpoint công khai không cần credential, và mã HTTP cụ thể phụ thuộc cách ứng dụng xử lý.
+The diagram depicts only a typical verification flow. Some public endpoints need no credentials, and exact HTTP status codes depend on application handling.
 
-### 1.1. Một sơ đồ session cookie phổ biến
+### 1.1. A Common Session Cookie Sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant S as Spring Security
     participant R as Session repository
-    U->>B: Gửi thông tin đăng nhập
+    U->>B: Submit login credentials
     B->>S: POST /login (credentials)
-    S->>S: Xác thực, bảo vệ chống session fixation
-    S->>R: Tạo/lưu phiên
+    S->>S: Authenticate, protect against session fixation
+    S->>R: Create/store session
     S-->>B: Set-Cookie: __Host-session=opaque; Secure; HttpOnly
-    B->>B: Lưu cookie theo policy
-    U->>B: Mở /account
+    B->>B: Store cookie per policy
+    U->>B: Open /account
     B->>S: GET /account + Cookie: __Host-session=opaque
-    S->>R: Tìm phiên và kiểm tra trạng thái
-    R-->>S: Session hợp lệ / hết hạn
-    S-->>B: Trả dữ liệu hoặc từ chối
+    S->>R: Look up session and check state
+    R-->>S: Session valid / expired
+    S-->>B: Return data or deny
 ~~~
 
-**Mã phiên** nên là giá trị khó đoán, không thể suy ra thông tin người dùng. Thông thường server nắm trạng thái xác thực và liên kết session ID với security context. Cookie được gửi đến server theo các quy tắc của browser, **không chứng minh request có chủ ý của người dùng** — đây là điểm liên hệ trực tiếp tới CSRF.
+The **session ID** should be an unpredictable value from which user information cannot be inferred. Typically the server holds authentication state and binds the session ID to a security context. Cookies are sent to the server under browser rules, **not proving the request was user-intended**—which links directly to CSRF.
 
-## 2. Cookie: dữ liệu có thể được trình duyệt tự gửi
+## 2. Cookies: Data That the Browser Can Send Automatically
 
-Cookie là một cơ chế lưu dữ liệu nhỏ, được browser quản lý và lựa chọn gửi theo **URL đích cùng ngữ cảnh request**. Server thường đặt cookie qua **Set-Cookie response header**:
+Cookies are a small storage mechanism managed by the browser and selectively sent based on the **target URL and request context**. Servers normally set cookies via the **Set-Cookie response header**:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -72,7 +72,7 @@ Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 Content-Type: application/json
 ~~~
 
-Request về sau có thể chứa:
+Subsequent requests may include:
 
 ~~~http
 GET /account HTTP/1.1
@@ -80,119 +80,119 @@ Host: app.example.com
 Cookie: __Host-session=opaque-id
 ~~~
 
-**Set-Cookie** và **Cookie** là hai header khác nhau:
+**Set-Cookie** and **Cookie** are two different headers:
 
-| Header | Hướng | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| **Set-Cookie** | Response từ server | Đề nghị browser thêm, cập nhật hoặc xóa cookie. |
-| **Cookie** | Request từ browser | Gửi tên và giá trị những cookie đủ điều kiện gửi. |
+| **Set-Cookie** | Response from server | Instructs the browser to add, update, or delete a cookie. |
+| **Cookie** | Request from browser | Sends the names and values of eligible cookies. |
 
-Khi gửi Cookie request, browser **không gửi lại các thuộc tính** như HttpOnly, SameSite, Path hoặc Max-Age. Server cần tự hiểu cấu hình cookie và **kiểm tra mã phiên**, không suy ra cookie nào cũng hợp lệ chỉ vì xuất hiện trong header.
+When sending the Cookie request header, the browser **does not send back attributes** like HttpOnly, SameSite, Path, or Max-Age. The server must know its cookie configuration and **validate the session ID**, never assuming a cookie is valid just because it appeared in the header.
 
-### 2.1. Host-only so với Domain cookie
+### 2.1. Host-Only vs. Domain Cookies
 
-Cookie không có Domain thường là **host-only**:
+Cookies without a Domain attribute are normally **host-only**:
 
 ~~~http
 Set-Cookie: session=abc; Path=/; Secure; HttpOnly
 ~~~
 
-Nếu response từ **https://api.example.com** tạo cookie đó, cookie thường chỉ phù hợp với host **api.example.com**. Trang frontend **app.example.com** không tự được quyền đọc giá trị cookie HttpOnly của API.
+If a response from **https://api.example.com** creates that cookie, the cookie normally applies only to host **api.example.com**. Frontend page **app.example.com** does not automatically gain permission to read the API's HttpOnly cookie value.
 
-Nếu server đặt:
+If the server sets:
 
 ~~~http
 Set-Cookie: preference=dark; Domain=example.com; Path=/; Secure
 ~~~
 
-cookie có thể được gửi đến **example.com**, **app.example.com**, **api.example.com** và những subdomain phù hợp khi các điều kiện khác được đáp ứng.
+the cookie can be sent to **example.com**, **app.example.com**, **api.example.com**, and matching subdomains when other conditions are satisfied.
 
-Lưu ý:
+Notes:
 
-- Browser từ chối Domain không hợp lệ hoặc phạm vi public suffix theo quy tắc cookie; server không thể đặt cookie cho một miền hoàn toàn không liên quan.
-- Domain rộng có thể mở bề mặt rủi ro từ **subdomain không đáng tin hoặc bị chiếm quyền**.
-- **Port không tạo ranh giới cookie.** Cookie dành cho host localhost có thể khớp cả localhost:3000 lẫn localhost:8080 nếu các điều kiện khác phù hợp, mặc dù hai URL **cross-origin** vì port khác nhau.
-- Domain và Path **không thay thế xác thực hoặc phân quyền**.
+- Browsers reject invalid Domains or public suffix scopes under cookie rules; a server cannot set cookies for an unrelated domain.
+- A wide Domain can expand attack surface to **untrusted or compromised subdomains**.
+- **Ports do not create a cookie boundary.** A cookie for host localhost can match both localhost:3000 and localhost:8080 if other conditions align, even though those two URLs are **cross-origin** due to different ports.
+- Domain and Path **do not replace authentication or authorization**.
 
-Đối với session nhạy cảm, nên ưu tiên **cookie host-only** nếu kiến trúc hỗ trợ.
+For sensitive sessions, prefer **host-only cookies** whenever the architecture allows.
 
-### 2.2. Path, Secure và HttpOnly
+### 2.2. Path, Secure, and HttpOnly
 
-| Thuộc tính | Tác dụng | Không tự bảo đảm |
+| Attribute | Effect | Does not guarantee by itself |
 | --- | --- | --- |
-| **Path=/** | Cookie có thể khớp những đường dẫn phù hợp dưới gốc site. | Path không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host. |
-| **Secure** | Browser chỉ gửi qua kênh được coi là an toàn theo chính sách cookie, chủ yếu HTTPS. | Không mã hóa cookie tại nơi lưu hay ngăn XSS/CSRF. |
-| **HttpOnly** | JavaScript thông thường không đọc được cookie qua document.cookie. | Không cản browser gửi cookie, không ngăn CSRF. |
+| **Path=/** | Cookie can match paths under the site root. | Path is not a strong security boundary between applications on the same host. |
+| **Secure** | Browser sends only over channels considered secure under cookie policy, primarily HTTPS. | Does not encrypt the cookie at rest or prevent XSS/CSRF. |
+| **HttpOnly** | Normal JavaScript cannot read the cookie via document.cookie. | Does not stop the browser from sending the cookie, and does not prevent CSRF. |
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Một cookie **HttpOnly** vẫn có thể được browser tự thêm vào HTTP request khi mọi điều kiện phù hợp. Không cho script đọc session ID giúp giảm nguy cơ đánh cắp trực tiếp qua document.cookie, nhưng **script XSS chạy cùng origin** vẫn có thể kích hoạt request có session hiện tại. Đó là lý do HttpOnly không thay thế xử lý XSS và CSRF.
+An **HttpOnly** cookie can still be automatically attached to HTTP requests by the browser when all conditions match. Blocking scripts from reading the session ID reduces the risk of direct theft via document.cookie, yet an **XSS script running on the same origin** can still trigger requests using the active session. That is why HttpOnly does not replace XSS and CSRF defenses.
 
-**Secure** phải đi cùng **HTTPS** trên môi trường triển khai thực tế. Nếu Spring Boot đặt sau reverse proxy HTTPS nhưng backend nhận HTTP nội bộ, cần cấu hình forwarded headers/proxy một cách đáng tin, không tin bừa Header X-Forwarded-Proto do client ngoài gửi.
+**Secure** must be paired with **HTTPS** in production deployments. If Spring Boot sits behind an HTTPS reverse proxy while the backend receives internal HTTP, configure forwarded headers/proxies trustworthily—never blindly trust client-sent X-Forwarded-Proto headers.
 
-### 2.3. SameSite: cookie gửi theo site, không theo origin
+### 2.3. SameSite: Cookies Follow Site, Not Origin
 
-Theo **schemeful same-site** với tên miền thông thường, site dựa trên scheme và **registrable domain** (Public Suffix List). Hai URL **https://app.example.com** và **https://api.example.com** thường **same-site nhưng cross-origin**.
+Under **schemeful same-site** for regular domains, site is based on scheme and **registrable domain** (Public Suffix List). The two URLs **https://app.example.com** and **https://api.example.com** are typically **same-site yet cross-origin**.
 
-| SameSite | Hành vi chung | Giới hạn |
+| SameSite | General behavior | Limitations |
 | --- | --- | --- |
-| **Strict** | Cookie chỉ được gửi trong những ngữ cảnh same-site phù hợp. | Người dùng đi từ liên kết ngoài vào ứng dụng có thể không mang cookie trên điều hướng đầu. |
-| **Lax** | Gửi trong same-site và một số điều hướng cấp cao nhất bằng method an toàn như GET từ site khác. | Không bảo đảm chặn mọi request nguy hiểm; không dùng GET cho thao tác thay đổi trạng thái. |
-| **None; Secure** | Cho phép cookie trong ngữ cảnh cross-site theo điều kiện riêng. | Vẫn có thể bị chặn bởi chính sách third-party cookies và phân vùng. |
+| **Strict** | Cookie is sent only in matching same-site contexts. | Users arriving via an external link may not carry the cookie on the initial navigation. |
+| **Lax** | Sent in same-site contexts and certain top-level navigations using safe methods like GET from another site. | Does not guarantee blocking every dangerous request; never use GET for state-changing actions. |
+| **None; Secure** | Allows cookies in cross-site contexts under specific conditions. | Can still be blocked by third-party cookie policies and partitioning. |
 
-Cookie không khai báo SameSite thường được nhiều browser xử lý theo mặc định kiểu Lax, có thể có ngoại lệ tương thích riêng cho cookie mới tạo. **Không dựa vào mặc định để thiết kế phòng vệ CSRF**; nên khai báo thuộc tính rõ ràng và thử nghiệm.
+Cookies without an explicit SameSite attribute are typically handled by many browsers with a Lax-like default, potentially with compatibility exceptions for newly created cookies. **Do not rely on defaults for CSRF defense design**; declare attributes explicitly and test them.
 
-Ví dụ **Lax** có thể cho browser gửi cookie khi người dùng bấm liên kết top-level GET từ một site bên ngoài. Vì vậy **GET /transfer** hoặc **GET /logout** có tác dụng phụ là thiết kế nguy hiểm.
+For example, **Lax** can let the browser send cookies when a user clicks a top-level GET link from an external site. Therefore **GET /transfer** or **GET /logout** with side effects is a dangerous design.
 
-### 2.4. Tiền tố __Host- và __Secure-
+### 2.4. __Host- and __Secure- Prefixes
 
-Browser hỗ trợ các tiền tố cookie giúp yêu cầu thêm thuộc tính khi cookie được chấp nhận:
+Browsers support cookie prefixes that enforce extra attributes when accepting cookies:
 
 ~~~http
 Set-Cookie: __Secure-pref=dark; Secure; Path=/
 Set-Cookie: __Host-session=opaque-id; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-- **__Secure-** yêu cầu cookie được đặt từ nguồn an toàn và có thuộc tính Secure.
-- **__Host-** yêu cầu Secure, **Path=/** và **không có Domain**, nhằm gắn cookie với host hẹp hơn.
+- **__Secure-** requires the cookie to be set from a secure source and include the Secure attribute.
+- **__Host-** requires Secure, **Path=/**, and **no Domain**, binding the cookie more tightly to the host.
 
-Tiền tố __Host- đặc biệt hữu ích cho cookie session nếu ứng dụng dùng toàn bộ đường dẫn của một host. Nhưng nó **không tự chống CSRF, XSS hoặc session hijacking** nếu thông tin xác thực bị lộ theo cách khác.
+The __Host- prefix is especially useful for session cookies when an application uses the full path of one host. However, it **does not prevent CSRF, XSS, or session hijacking** if credentials are exposed in another way.
 
-### 2.5. Cookie không có kích thước hoặc số lượng vô hạn
+### 2.5. Cookies Do Not Have Unlimited Size or Count
 
-Cookie có giới hạn về kích thước, số lượng theo host/domain và chính sách riêng của browser. Nếu nhét quá nhiều dữ liệu vào cookie:
+Cookies are constrained in size, count per host/domain, and browser-specific policies. Stuffing too much data into cookies causes issues:
 
-- Request sẽ mang header Cookie lớn, tăng chi phí truyền tải và nguy cơ bị server/proxy từ chối.
-- Dữ liệu client có thể lỗi thời hoặc bị sửa nếu không có kiểm tra phù hợp.
-- Dữ liệu nhạy cảm có thể lộ qua các bề mặt xử lý HTTP nếu không thiết kế cẩn thận.
+- Requests carry large Cookie headers, increasing transmission overhead and risk of rejection by servers/proxies.
+- Client-side data can become stale or tampered with if not properly validated.
+- Sensitive data may leak through HTTP processing surfaces if not designed carefully.
 
-Trong mô hình server session, **chỉ đặt mã phiên opaque trong cookie** thường dễ kiểm soát hơn lưu trực tiếp dữ liệu quyền hay hồ sơ trong cookie. Nếu dùng cookie chứa trạng thái/tokens, phải đánh giá chữ ký, mã hóa khi cần, giới hạn kích thước và thu hồi.
+In a server-session model, **putting only an opaque session ID in the cookie** is usually easier to control than storing permission or profile payloads directly in cookies. If using cookies containing state/tokens, evaluate signatures, encryption when needed, size limits, and revocation.
 
-## 3. Bộ nhớ phía client: không phải nơi nào cũng tự gửi dữ liệu
+## 3. Client-Side Storage: Not Every Store Automatically Sends Data
 
-Browser cung cấp nhiều API lưu dữ liệu. Khác cookie, **localStorage, sessionStorage và IndexedDB không tự được browser biến thành Cookie hoặc Authorization header**.
+Browsers offer multiple storage APIs. Unlike cookies, **localStorage, sessionStorage, and IndexedDB are not automatically turned into Cookie or Authorization headers by the browser**.
 
-### 3.1. Bảng so sánh các lựa chọn chính
+### 3.1. Comparison Table of Main Options
 
-| Nơi lưu | Phạm vi điển hình | Thời gian tồn tại | JavaScript có đọc được? | Tự gắn vào HTTP request? |
+| Storage location | Typical scope | Lifetime | Can JavaScript read it? | Automatically attached to HTTP requests? |
 | --- | --- | --- | --- | --- |
-| **Cookie không HttpOnly** | Domain/host, Path, cookie policy | Session cookie hoặc có hạn dùng | Có, trong phạm vi và chính sách áp dụng | **Có thể**, khi URL và request phù hợp. |
-| **Cookie HttpOnly** | Domain/host, Path, cookie policy | Session cookie hoặc có hạn dùng | **Không** qua document.cookie | **Có thể**, khi URL và request phù hợp. |
-| **localStorage** | Theo origin, chịu storage partitioning/policy trong các ngữ cảnh đặc biệt | Thường qua nhiều lần tải trang và khởi động lại browser, cho đến khi bị xóa/evict | Có, từ script chạy trong origin đó | **Không**. |
-| **sessionStorage** | Theo origin **và ngữ cảnh duyệt cấp cao nhất/tab** | Thường trong vòng đời page session, có thể qua reload/restore | Có, trong ngữ cảnh phù hợp | **Không**. |
-| **IndexedDB** | Theo origin, có thể bị phân vùng/giới hạn theo chính sách | Thường bền qua reload; có quota, eviction, chính sách riêng | Có, qua API bất đồng bộ | **Không**. |
-| **Bộ nhớ JavaScript** | Runtime của trang, worker hoặc module | Thường mất khi runtime bị hủy/reload; tùy kiến trúc SPA | Có, bởi mã có quyền trong runtime | **Không**. |
-| **Cache Storage** | Origin/storage partition, service worker | Tồn tại đến khi bị xóa/evict, theo quota | Có, qua Cache API trong ngữ cảnh có quyền | **Không tự** gửi token như cookie. |
+| **Non-HttpOnly Cookie** | Domain/host, Path, cookie policy | Session cookie or dated | Yes, within applicable scope and policy | **Yes, when eligible**, if URL and request match. |
+| **HttpOnly Cookie** | Domain/host, Path, cookie policy | Session cookie or dated | **No** via document.cookie | **Yes, when eligible**, if URL and request match. |
+| **localStorage** | By origin, subject to storage partitioning/policy in special contexts | Typically persists across page loads and browser restarts until cleared/evicted | Yes, from scripts running in that origin | **No**. |
+| **sessionStorage** | By origin **and top-level browsing context/tab** | Typically for the page session lifetime, can survive reloads/restores | Yes, in the matching context | **No**. |
+| **IndexedDB** | By origin, may be partitioned/restricted by policy | Typically persists across reloads; has quota, eviction, and policies | Yes, via asynchronous API | **No**. |
+| **JavaScript memory** | Page, worker, or module runtime | Typically lost on runtime destruction/reload; depends on SPA architecture | Yes, by authorized code in runtime | **No**. |
+| **Cache Storage** | Origin/storage partition, service worker | Persists until deleted/evicted, subject to quota | Yes, via Cache API in authorized contexts | **Does not automatically** send tokens like cookies. |
 
-Từ **thường** rất quan trọng: trình duyệt có thể xóa dữ liệu do chế độ riêng tư, chính sách hạn ngạch, người dùng xóa site data, tính năng chống theo dõi hoặc trình duyệt dọn bộ nhớ. **Lưu cục bộ không phải cơ sở dữ liệu bền vững có bảo đảm tuyệt đối**.
+The word **typically** matters: browsers can clear data due to private mode, quota limits, user clearing site data, anti-tracking features, or browser storage cleanup. **Local storage is not a persistent database with absolute guarantees**.
 
-### 3.2. localStorage: tồn tại qua reload nhưng dễ bị JavaScript cùng origin đọc
+### 3.2. localStorage: Survives Reloads, Yet Easily Read by Same-Origin JavaScript
 
-Ví dụ:
+Example:
 
 ~~~javascript
 localStorage.setItem("theme", "dark");
@@ -203,19 +203,19 @@ console.log(theme);
 localStorage.removeItem("theme");
 ~~~
 
-localStorage phù hợp với **tùy chọn giao diện không nhạy cảm**. Nếu lưu access token ở đây:
+localStorage is suited for **non-sensitive UI preferences**. If storing an access token here:
 
 ~~~javascript
 localStorage.setItem("accessToken", token);
 ~~~
 
-mã JavaScript độc hại chạy trong **cùng origin** do XSS có thể đọc token từ localStorage và gửi ra ngoài. Browser không tự gửi token đó: chính ứng dụng phải đọc và gắn nó vào Authorization header.
+malicious JavaScript running in the **same origin** via XSS can read the token from localStorage and exfiltrate it. The browser does not send that token automatically: the application itself must read it and attach it to the Authorization header.
 
-**Không nên mặc định localStorage là nơi cất giữ an toàn cho credential dài hạn.** Trong ứng dụng có nguy cơ XSS, khả năng truy xuất trực tiếp bằng script là điểm cần đánh giá nghiêm túc.
+**Do not treat localStorage as a safe vault for long-lived credentials by default.** In applications exposed to XSS risk, direct script accessibility must be seriously evaluated.
 
-### 3.3. sessionStorage: theo page session, không đồng nghĩa đăng xuất an toàn
+### 3.3. sessionStorage: Scoped to Page Session, Not Safe Logout
 
-Ví dụ:
+Example:
 
 ~~~javascript
 sessionStorage.setItem("draftOrder", JSON.stringify({
@@ -226,21 +226,21 @@ sessionStorage.setItem("draftOrder", JSON.stringify({
 const draft = JSON.parse(sessionStorage.getItem("draftOrder") ?? "null");
 ~~~
 
-sessionStorage thường gắn với **origin và tab/page session**. Nó có thể tồn tại qua reload và một số cơ chế khôi phục tab; trong một số trường hợp, tab mới mở qua opener có thể nhận bản sao khởi tạo của sessionStorage trước khi tách biệt.
+sessionStorage is normally bound to **origin and tab/page session**. It can survive reloads and certain tab-restore mechanisms; in some cases, a new tab opened via opener can receive an initial copy of sessionStorage before diverging.
 
-Không dựa vào “đóng tab sẽ hủy mọi phiên đăng nhập” khi credential là **server session hoặc refresh token còn hiệu lực**. Xóa một mục sessionStorage ở một tab không làm session phía server hết hạn.
+Never rely on "closing the tab terminates all login sessions" when credentials are **still-valid server sessions or refresh tokens**. Removing an entry from sessionStorage in one tab does not expire the server-side session.
 
-### 3.4. IndexedDB: lưu dữ liệu ứng dụng, không tự thêm xác thực
+### 3.4. IndexedDB: Stores Application Data, Adds No Authentication
 
-IndexedDB phù hợp cho dữ liệu client có cấu trúc, kích thước lớn hơn localStorage và API bất đồng bộ. Một ứng dụng offline có thể cache biểu mẫu, bản nháp hoặc metadata ở IndexedDB.
+IndexedDB suits structured client data, larger capacities than localStorage, and asynchronous APIs. An offline app might cache forms, drafts, or metadata in IndexedDB.
 
-Nhưng mã cùng origin có quyền JavaScript có thể truy cập dữ liệu trong IndexedDB. Nếu lưu thông tin nhạy cảm, cần có chính sách tối thiểu hóa, xóa theo lifecycle, xử lý XSS và đánh giá tác động khi thiết bị bị chia sẻ.
+However, same-origin code with JavaScript access can read data in IndexedDB. When storing sensitive data, enforce minimization, lifecycle cleanup, XSS defenses, and shared-device impact assessment.
 
-Không coi IndexedDB là kho bí mật chỉ vì API phức tạp hơn localStorage.
+Never treat IndexedDB as a secret store simply because its API is more complex than localStorage.
 
-### 3.5. Bộ nhớ JavaScript: giảm độ bền, không loại trừ XSS
+### 3.5. JavaScript Memory: Reduces Persistence, Does Not Eliminate XSS
 
-Ví dụ giữ access token trong biến:
+Example holding an access token in a variable:
 
 ~~~javascript
 let accessToken = null;
@@ -258,21 +258,21 @@ async function loadProfile() {
 }
 ~~~
 
-Một token nằm trong bộ nhớ JavaScript thường mất khi tải lại trang, nhưng **mã độc chạy cùng origin vẫn có thể gọi API hoặc can thiệp vào luồng sử dụng token**. Bộ nhớ runtime giảm một số bề mặt lưu trữ lâu dài, **không tự bảo vệ trước XSS**.
+A token in JavaScript memory is usually cleared on page reload, yet **malicious code running in the same origin can still call APIs or tamper with token usage**. Runtime memory reduces certain long-lived storage surfaces; it **does not protect against XSS on its own**.
 
-### 3.6. Service worker, Cache Storage và dữ liệu sau đăng xuất
+### 3.6. Service Workers, Cache Storage, and Post-Logout Data
 
-Service worker có thể quản lý tài nguyên và Cache Storage để hỗ trợ offline. Nếu ứng dụng cache phản hồi chứa dữ liệu cá nhân, nội dung đó có thể **còn trên thiết bị sau khi session server hết hạn** trừ khi ứng dụng có chính sách xóa/quản lý cache.
+Service workers can manage resources and Cache Storage for offline support. If an application caches responses containing personal data, that content can **remain on the device after the server session expires** unless the application clears/manages the cache.
 
-Dùng **Cache-Control: no-store** cho phản hồi nhạy cảm khi cần tránh lưu trong HTTP cache, nhưng vẫn phải quản lý chủ động những dữ liệu mà **chính mã ứng dụng** lưu vào IndexedDB hoặc Cache Storage. Không nên suy ra no-store tự động xóa mọi bản sao đã được ứng dụng lưu vào storage khác.
+Use **Cache-Control: no-store** for sensitive responses when avoiding HTTP caching, while still actively managing data that **application code itself** stores in IndexedDB or Cache Storage. Do not assume no-store automatically erases copies the app wrote to other storage APIs.
 
-Cũng cần bảo đảm service worker không vô tình trả dữ liệu của user A cho user B trên thiết bị dùng chung do dùng cache key không phân biệt danh tính hoặc phiên.
+Also ensure service workers never accidentally serve user A's cached data to user B on a shared device due to cache keys that ignore identity or session.
 
-## 4. Cookie và storage có ranh giới nguồn khác nhau
+## 4. Cookies and Storage Have Different Origin Boundaries
 
-### 4.1. SOP và Web Storage
+### 4.1. SOP and Web Storage
 
-Với URL HTTP/HTTPS thông thường:
+For regular HTTP/HTTPS URLs:
 
 **Origin = scheme + host + port**
 
@@ -281,16 +281,16 @@ https://app.example.com        → origin A
 https://api.example.com        → origin B
 https://app.example.com:8443   → origin C
 
-A, B, C khác origin.
+A, B, C are different origins.
 ~~~
 
-JavaScript ở origin A không tự đọc localStorage của B, dù hai host thường **same-site**. Hai cổng khác nhau trên cùng hostname cũng là origin khác nhau.
+JavaScript at origin A cannot directly read B's localStorage, even though both hosts are typically **same-site**. Two different ports on the same hostname are also different origins.
 
-Cookie lại dựa trên **Domain/host, Path, Secure, SameSite**, không phân biệt port theo cách origin phân biệt. Đó là lý do cookie của localhost có thể áp dụng cho nhiều port, nhưng localStorage của **http://localhost:3000** và **http://localhost:8080** là hai vùng khác nhau.
+Cookies, by contrast, depend on **Domain/host, Path, Secure, SameSite**, without isolating by port the way origins do. That is why a localhost cookie can apply across multiple ports, while localStorage of **http://localhost:3000** and **http://localhost:8080** are two separate spaces.
 
-### 4.2. CORS không mở quyền đọc localStorage của origin khác
+### 4.2. CORS Does Not Open Read Access to Another Origin's localStorage
 
-Giả sử frontend ở app.example.com gọi API ở api.example.com:
+Suppose a frontend at app.example.com calls an API at api.example.com:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -298,131 +298,131 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Nếu API cấp quyền CORS phù hợp, JavaScript có thể đọc **response**. Điều này **không cấp quyền trực tiếp đọc localStorage/IndexedDB** thuộc origin api.example.com hoặc đọc DOM của một iframe cross-origin.
+If the API grants appropriate CORS permission, JavaScript can read the **response**. This **does not grant direct permission to read localStorage/IndexedDB** belonging to api.example.com or read the DOM of a cross-origin iframe.
 
-CORS là cơ chế chia sẻ **HTTP response** có kiểm soát, không phải “gộp” các origin thành một vùng lưu trữ.
+CORS is a mechanism for controlled sharing of **HTTP responses**, not for merging origins into one storage space.
 
-### 4.3. Cookie third-party và partitioning
+### 4.3. Third-Party Cookies and Partitioning
 
-Một widget bên thứ ba nhúng trong website khác có thể chịu chính sách **third-party cookie blocking** hoặc cookie partitioning. Một số trình duyệt hỗ trợ cookie phân vùng bằng **Partitioned**:
+A third-party widget embedded in another website can be subject to **third-party cookie blocking** or cookie partitioning. Some browsers support partitioned cookies using **Partitioned**:
 
 ~~~http
 Set-Cookie: __Host-widget=opaque; Secure; HttpOnly; Path=/; SameSite=None; Partitioned
 ~~~
 
-Trong ngữ cảnh phù hợp, cookie phân vùng theo top-level site thay vì một cookie third-party chia sẻ trên mọi site. Tính năng và chi tiết hỗ trợ khác nhau giữa browser; không được coi nó là cơ chế đảm bảo mọi iframe có cookie.
+In applicable contexts, the cookie is partitioned per top-level site rather than sharing one third-party cookie across every site. Features and support details vary across browsers; do not treat it as a guarantee that every iframe gets cookies.
 
-Khi ứng dụng cần tích hợp SSO/iframe cross-site, phải kiểm thử chính sách storage/cookie của browser mục tiêu. CORS và credentials: include **không tự vượt qua hạn chế third-party cookie**.
+When applications require cross-site SSO/iframe integrations, test the storage/cookie policies of target browsers. CORS and credentials: include **do not automatically bypass third-party cookie restrictions**.
 
-## 5. Thời hạn cookie: session cookie và persistent cookie
+## 5. Cookie Expiration: Session Cookies and Persistent Cookies
 
-### 5.1. Session cookie không có nghĩa hết hạn khi đóng một cửa sổ
+### 5.1. Session Cookies Do Not Necessarily Expire When Closing One Window
 
-Cookie không có **Expires** hoặc **Max-Age** thường được xem là **session cookie của browser**:
+A cookie without **Expires** or **Max-Age** is typically considered a **browser session cookie**:
 
 ~~~http
 Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nó gắn với khái niệm browser session, nhưng nhiều trình duyệt hỗ trợ **khôi phục phiên/tab** sau khi khởi động lại. Do đó **không nên xem việc đóng một cửa sổ hoặc thoát browser là cơ chế đăng xuất đáng tin cậy**.
+It is tied to the browser session concept, yet many browsers support **session/tab restoration** after restarts. Therefore **never treat closing a window or quitting the browser as a reliable logout mechanism**.
 
-Muốn bảo đảm khả năng truy cập kết thúc theo chính sách, server phải có **idle timeout, absolute timeout hoặc thu hồi session** độc lập.
+To ensure access ends according to policy, the server must enforce independent **idle timeout, absolute timeout, or session revocation**.
 
-### 5.2. Persistent cookie: Expires và Max-Age
+### 5.2. Persistent Cookies: Expires and Max-Age
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: rememberChoice=yes; Path=/; Secure; SameSite=Lax; Max-Age=604800
 ~~~
 
-**Max-Age=604800** yêu cầu cookie có tuổi thọ khoảng bảy ngày, tính theo quy tắc cookie. Có thể dùng **Expires** để đưa ra thời điểm hết hạn tuyệt đối:
+**Max-Age=604800** requests a cookie lifetime of roughly seven days, calculated under cookie rules. **Expires** can specify an absolute expiration timestamp:
 
 ~~~http
 Set-Cookie: preference=compact; Path=/; Secure; Expires=Wed, 09 Dec 2026 00:00:00 GMT
 ~~~
 
-Nếu cả **Max-Age** và **Expires** đều có, **Max-Age có ưu tiên** trong những trình duyệt hỗ trợ chuẩn.
+If both **Max-Age** and **Expires** are present, **Max-Age takes precedence** in standards-compliant browsers.
 
-Cookie hết hạn không còn được browser chọn gửi. Nhưng cookie chưa hết hạn **không chứng minh session phía server còn sống**. Không nên đặt Max-Age bảy ngày rồi mặc nhiên xem session server cũng kéo dài bảy ngày.
+Expired cookies are no longer selected by the browser to send. Yet an unexpired cookie **does not prove the server-side session is still alive**. Never set a seven-day Max-Age and assume the server session also lasts seven days.
 
-### 5.3. Xóa cookie phải khớp tên và phạm vi
+### 5.3. Deleting a Cookie Must Match Name and Scope
 
-Để yêu cầu browser xóa một cookie, server có thể gửi:
+To instruct the browser to delete a cookie, the server can send:
 
 ~~~http
 Set-Cookie: __Host-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 ~~~
 
-Cần quan tâm **cookie name, Domain (nếu có), Path** để xóa đúng bản ghi. Nếu cookie từng được tạo với Path=/app nhưng khi xóa lại dùng Path=/, có thể bạn đã tạo/ghi đè một cookie khác thay vì xóa đúng cookie cũ.
+Pay attention to **cookie name, Domain (if set), and Path** to delete the exact record. If a cookie was created with Path=/app yet logout sends Path=/, you may end up creating/overwriting a different cookie instead of deleting the original one.
 
-Xóa cookie trong response chỉ ảnh hưởng cookie jar mà browser xử lý; **không tự thu hồi session đang có hiệu lực trên server**. Một phương án đăng xuất an toàn phải xử lý cả hai lớp.
+Deleting a cookie in the response affects only the browser's cookie jar; it **does not revoke an active session on the server**. A secure logout strategy must handle both layers.
 
-### 5.4. Thời gian hệ thống và sai lệch đồng hồ
+### 5.4. System Time and Clock Skew
 
-Header Expires dùng thời gian tuyệt đối nên có thể chịu ảnh hưởng từ sai lệch đồng hồ giữa client và server; browser có các quy tắc xử lý riêng. **Max-Age** thường dễ diễn giải hơn cho thời hạn tương đối.
+The Expires header uses absolute timestamps and can be affected by clock skew between client and server; browsers have their own handling rules. **Max-Age** is generally easier to reason about for relative lifetimes.
 
-Với token có trường thời gian như exp/nbf/iat, **server hoặc bên kiểm tra token phải áp dụng đồng hồ và độ lệch cho phép một cách được kiểm soát**. Không dựa vào thời gian do frontend tự khai để quyết định token có hợp lệ hay không.
+For tokens with time claims such as exp/nbf/iat, **the server or token verifier must apply a controlled clock and allowed skew**. Never rely on client-reported time to decide whether a token is valid.
 
-## 6. Thời gian sống session phía server
+## 6. Server-Side Session Lifetime
 
-Một session có thể được quản lý trong bộ nhớ server, HTTP session store, Redis hoặc giải pháp tập trung như **Spring Session**. Các giá trị quan trọng:
+A session can be managed in server memory, an HTTP session store, Redis, or a centralized solution like **Spring Session**. Key concepts:
 
-| Khái niệm | Diễn giải | Ví dụ |
+| Concept | Explanation | Example |
 | --- | --- | --- |
-| **Idle timeout / max inactive interval** | Session hết hiệu lực sau một khoảng không hoạt động được ghi nhận theo chính sách server. | Không có hoạt động trong 20 phút thì session hết hạn. |
-| **Absolute session lifetime** | Session không được kéo dài vượt quá tổng tuổi thọ từ lúc tạo/đăng nhập, dù có hoạt động liên tục. | Buộc xác thực lại sau 12 giờ. |
-| **Sliding expiration** | Hoạt động hợp lệ có thể làm mới khoảng hết hạn tính theo inactivity. | Mỗi request phù hợp kéo dài idle deadline, nhưng không nhất thiết kéo dài absolute deadline. |
-| **Session invalidation / revocation** | Server chủ động làm mất hiệu lực session. | Đăng xuất, đổi mật khẩu, quản trị viên kết thúc phiên. |
-| **Session fixation protection** | Đổi hoặc tái tạo session ID khi xác thực thành công theo chiến lược bảo mật. | Session ID trước đăng nhập không được tái dùng theo cách nguy hiểm. |
-| **Concurrent session control** | Giới hạn hoặc quản lý phiên đồng thời trên nhiều thiết bị/tab. | Thông báo các phiên đang hoạt động hoặc giới hạn số phiên. |
+| **Idle timeout / max inactive interval** | Session expires after a recorded period of inactivity per server policy. | No activity for 20 minutes expires the session. |
+| **Absolute session lifetime** | Session cannot extend beyond a total lifetime since creation/login, even with continuous activity. | Force re-authentication after 12 hours. |
+| **Sliding expiration** | Valid activity can refresh the inactivity deadline. | Each matching request extends the idle deadline, without necessarily extending the absolute deadline. |
+| **Session invalidation / revocation** | Server actively invalidates the session. | Logout, password change, administrator terminating a session. |
+| **Session fixation protection** | Rotate or regenerate the session ID upon successful authentication per security strategy. | Pre-login session ID is not dangerously reused. |
+| **Concurrent session control** | Limits or manages simultaneous sessions across multiple devices/tabs. | Notify active sessions or cap session count. |
 
-Những giá trị như **20 phút** hoặc **12 giờ** chỉ là ví dụ chính sách, không phải giá trị bắt buộc của Spring Security hay khuyến nghị cố định cho mọi sản phẩm.
+Values like **20 minutes** or **12 hours** are only policy examples, not mandatory defaults in Spring Security or fixed recommendations for every product.
 
-### 6.1. Cookie còn nhưng session server hết hạn
+### 6.1. Cookie Remains Yet Server Session Expired
 
-Giả sử browser đang giữ:
+Suppose the browser holds:
 
 ~~~http
 Cookie: __Host-session=abc123opaque
 ~~~
 
-Nhưng session store đã xóa bản ghi abc123opaque do idle timeout. Server nhận request nhưng không khôi phục được security context; kết quả có thể là **401**, redirect đến trang login, hoặc phản hồi tương đương theo cấu hình ứng dụng.
+However, the session store evicted record abc123opaque due to idle timeout. The server receives the request yet cannot restore a security context; the result may be **401**, a redirect to the login page, or an equivalent response per application configuration.
 
-Vì vậy chẩn đoán theo thứ tự:
+Diagnose in order:
 
-1. Cookie có thực sự được gửi đến URL này không?
-2. Session ID có còn trong repository không?
-3. Session có hết hạn hoặc bị invalidated không?
-4. Authentication có được khôi phục từ session không?
-5. Authorization có cho phép endpoint không?
+1. Was the cookie actually sent to this URL?
+2. Does the session ID still exist in the repository?
+3. Did the session expire or get invalidated?
+4. Was Authentication restored from the session?
+5. Does Authorization allow the endpoint?
 
-Đừng chỉ thấy Cookie header và kết luận “Spring Security hỏng đăng nhập”.
+Do not see a Cookie header and immediately conclude "Spring Security broke login".
 
-### 6.2. Sliding session và request nền
+### 6.2. Sliding Sessions and Background Requests
 
-Nếu mỗi request hợp lệ đều gia hạn idle timeout, các request nền như polling, refresh dữ liệu hoặc heartbeat có thể **kéo dài session dù người dùng không tương tác**. Tùy mục tiêu bảo mật, đó có thể là hành vi không mong muốn.
+If every valid request extends the idle timeout, background requests such as polling, data refreshes, or heartbeats can **keep a session alive even when the user is not interacting**. Depending on security goals, that can be undesirable behavior.
 
-Cần quyết định rõ:
+Decide explicitly:
 
-- Những hoạt động nào đủ để coi người dùng còn hoạt động?
-- Có **absolute lifetime** để buộc xác thực lại không?
-- Một session hết hạn do idle có được tự khôi phục bằng remember-me không?
-- Khi user khóa màn hình, đổi mật khẩu hoặc tài khoản bị vô hiệu hóa, cần thu hồi phiên nào?
+- Which actions count as genuine user activity?
+- Is there an **absolute lifetime** to force re-authentication?
+- Should an idle-expired session be automatically restored via remember-me?
+- When a user locks the screen, changes password, or has their account disabled, which sessions must be revoked?
 
-Không phải mọi session store mặc định đều cung cấp sẵn absolute lifetime; muốn áp dụng cần có chính sách bổ sung phù hợp với kiến trúc.
+Not every default session store provides an absolute lifetime out of the box; enforcing one requires supplementary policy suited to your architecture.
 
-### 6.3. Session trên nhiều server
+### 6.3. Sessions Across Multiple Servers
 
-Nếu ứng dụng chạy nhiều instance mà dùng session **chỉ ở bộ nhớ từng instance**, request có thể gặp tình huống phiên tồn tại ở máy A nhưng không có ở máy B. Điều này dễ bị nhầm với cookie hết hạn ngẫu nhiên.
+If an application runs multiple instances using **per-instance in-memory sessions**, requests can hit cases where a session exists on machine A yet not on machine B. This is easily mistaken for random cookie expiration.
 
-Cần cân nhắc **shared session repository** (chẳng hạn Spring Session với Redis) hoặc chiến lược phù hợp với hệ thống. Việc dùng shared store không tự giải quyết CSRF, fixation, bảo vệ cookie hoặc quyền truy cập.
+Consider a **shared session repository** (such as Spring Session with Redis) or an architecture-appropriate strategy. Using a shared store does not by itself solve CSRF, fixation, cookie protection, or authorization.
 
-## 7. Access token, refresh token và remember-me
+## 7. Access Tokens, Refresh Tokens, and Remember-Me
 
-### 7.1. Access token có thời hạn kiểm chứng riêng
+### 7.1. Access Tokens Have Independent Verification Lifetimes
 
-Một access token tự chứa như JWT có thể có các claim:
+A self-contained access token such as a JWT may contain claims:
 
 ~~~json
 {
@@ -434,9 +434,9 @@ Một access token tự chứa như JWT có thể có các claim:
 }
 ~~~
 
-Các con số chỉ minh họa định dạng timestamp. **exp** thường biểu thị thời điểm token không còn được chấp nhận; server phải kiểm tra chữ ký hoặc phương thức xác thực token, issuer, audience, exp và những điều kiện liên quan. Không tin chỉ vì frontend giải mã được payload JSON.
+These numbers only illustrate timestamp formatting. **exp** typically indicates when the token is no longer accepted; the server must verify the signature or token validation method, issuer, audience, exp, and related conditions. Never trust a token just because the frontend can decode the JSON payload.
 
-Nếu access token được lưu trong localStorage, browser **không tự** đưa nó vào HTTP request. Ứng dụng thường phải chủ động thêm:
+If an access token is stored in localStorage, the browser **does not automatically** attach it to HTTP requests. The application must actively add it:
 
 ~~~javascript
 const token = getTokenFromApplication();
@@ -448,98 +448,98 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-**getTokenFromApplication()** là hàm minh họa của ứng dụng, không phải API browser. Sử dụng Bearer token có thể giảm một số kiểu CSRF nếu token chỉ được chủ động đính kèm bởi code hợp lệ, nhưng vẫn cần chống **XSS, đánh cắp token, replay, phân quyền sai**. Nếu refresh token nằm trong cookie tự gửi, endpoint refresh vẫn phải được đánh giá CSRF.
+**getTokenFromApplication()** is an illustrative application helper, not a browser API. Using Bearer tokens can reduce certain CSRF vectors if tokens are only actively attached by legitimate code, yet defenses against **XSS, token theft, replay, and broken authorization** remain required. If a refresh token sits in an automatically sent cookie, the refresh endpoint must still be evaluated for CSRF.
 
-### 7.2. Refresh token cần vòng đời và cơ chế thu hồi
+### 7.2. Refresh Tokens Need Lifecycle and Revocation Mechanisms
 
-Refresh token thường cho phép nhận access token mới mà không buộc người dùng đăng nhập lại ngay. Vì có khả năng duy trì phiên lâu hơn access token, nó cần:
+Refresh tokens typically allow obtaining new access tokens without forcing immediate re-login. Because they maintain authentication longer than access tokens, they require:
 
-- Lưu trữ với rủi ro phù hợp kiến trúc; ưu tiên hạn chế khả năng JavaScript tiếp cận khi không cần thiết.
-- **Rotation** hoặc cơ chế hạn chế reuse theo thiết kế nhà cung cấp xác thực.
-- **Revocation** khi đăng xuất, đổi mật khẩu, tài khoản bị khóa hoặc phát hiện dấu hiệu rủi ro.
-- Thời hạn **absolute** và/hoặc **idle** rõ ràng.
-- Ràng buộc với client/session/scopes theo cơ chế xác thực sử dụng.
-- Không đưa token vào URL query, log, analytics hoặc thông báo lỗi.
+- Storage whose risk aligns with the architecture; prefer limiting JavaScript access when unnecessary.
+- **Rotation** or reuse-restriction mechanisms per the identity provider's design.
+- **Revocation** upon logout, password change, account lock, or suspicious activity.
+- Explicit **absolute** and/or **idle** lifetimes.
+- Binding to client/session/scopes per the authentication mechanism used.
+- Never placing tokens in URL queries, logs, analytics, or error messages.
 
-Đừng nhầm “JWT access token exp trong 15 phút” với “người dùng hết đăng nhập sau 15 phút”: nếu refresh token còn hợp lệ, ứng dụng có thể cấp access token mới theo chính sách.
+Do not confuse "JWT access token exp in 15 minutes" with "user is logged out after 15 minutes": if the refresh token remains valid, the app can obtain a new access token per policy.
 
-### 7.3. Remember-me khác session cookie đơn thuần
+### 7.3. Remember-Me Differs from a Simple Session Cookie
 
-Tính năng **remember-me** có thể cho phép ứng dụng nhận diện user sau khi session HTTP kết thúc. Nó thường là một credential có thời hạn riêng, ví dụ cookie lưu lâu hơn session.
+A **remember-me** feature can let the application recognize a user after the HTTP session ends. It is usually a credential with its own lifetime, such as a cookie stored longer than the session.
 
-Điều này tạo **hai lớp vòng đời**:
+This creates **a two-tier lifecycle**:
 
 ~~~text
-HTTP session kết thúc
+HTTP session ends
      ↓
-Remember-me credential vẫn có thể còn hợp lệ
+Remember-me credential may still be valid
      ↓
-Ứng dụng có thể tái xác thực theo chính sách remember-me
+Application may re-authenticate per remember-me policy
 ~~~
 
-Vì vậy, nếu mục tiêu là “đăng xuất hoàn toàn”, cần kiểm tra **cả session hiện tại và remember-me credential**. Một số loại remember-me cookie có giá trị bị đánh cắp có thể bị phát lại nếu không được thu hồi/rotation đúng cách.
+Therefore, if the goal is "complete logout", check **both the current session and the remember-me credential**. Certain remember-me cookies, if stolen, can be replayed if not properly revoked/rotated.
 
-Trong Spring Security, cấu hình remember-me là **tính năng riêng**, không mặc định bật chỉ vì ứng dụng dùng session. Chỉ triển khai khi có yêu cầu rõ ràng, thời hạn phù hợp và cơ chế thu hồi/token repository đáp ứng nhu cầu bảo mật.
+In Spring Security, remember-me configuration is a **separate feature**, not enabled by default just because the app uses sessions. Implement it only with a clear requirement, appropriate lifetime, and revocation/token repository suited to security needs.
 
-### 7.4. Không dùng refresh token hoặc remember-me để lách chính sách hết phiên
+### 7.4. Do Not Use Refresh Tokens or Remember-Me to Bypass Session Expiration Policies
 
-Nếu hệ thống yêu cầu tái xác thực người dùng khi làm việc nhạy cảm, không nên để luồng refresh/remember-me âm thầm khôi phục mọi quyền vô hạn. Có thể cần **step-up authentication** cho hành động rủi ro, giới hạn thời gian kể từ lần xác thực mạnh gần nhất và thu hồi các credential dài hạn khi có sự kiện bảo mật.
+If a system requires re-authenticating users before sensitive actions, do not let refresh/remember-me flows silently restore full privileges indefinitely. Consider **step-up authentication** for risky actions, limiting time since last strong authentication, and revoking long-lived credentials on security events.
 
-## 8. Chọn nơi lưu credential: đánh đổi bảo mật
+## 8. Choosing Where to Store Credentials: Security Trade-Offs
 
-Một câu hỏi phổ biến là: **nên lưu access token ở localStorage hay cookie HttpOnly?** Không có câu trả lời an toàn tuyệt đối nếu bỏ qua mô hình đe dọa và luồng xác thực thực tế.
+A common question is: **should access tokens be stored in localStorage or HttpOnly cookies?** There is no universally safe answer without considering the threat model and actual authentication flow.
 
-### 8.1. Ma trận đánh đổi
+### 8.1. Trade-Off Matrix
 
-| Phương án | Ưu điểm điển hình | Nguy cơ chính | Điều kiện bổ sung |
+| Approach | Typical strengths | Main risks | Additional requirements |
 | --- | --- | --- | --- |
-| **Session ID trong cookie HttpOnly, Secure** | JavaScript không trực tiếp đọc mã phiên; browser quản lý gửi cookie; server chủ động thu hồi session. | Cookie tự gửi có thể bị lợi dụng cho **CSRF**; nếu XSS tồn tại, mã độc vẫn có thể thực hiện request với phiên hiện tại. | CSRF token, SameSite, phân quyền, session fixation protection, TLS, CSP/XSS defense. |
-| **Access token trong bộ nhớ JavaScript** | Không còn trên đĩa qua mỗi reload thông thường; ứng dụng kiểm soát khi thêm Authorization. | Script XSS cùng origin có thể dùng token hoặc thực hiện request; reload làm mất token nếu không có cơ chế khôi phục. | CSP/XSS defense, lifetime ngắn, luồng làm mới token được thiết kế an toàn. |
-| **Access token trong localStorage** | Dễ triển khai, tồn tại qua reload và phiên browser. | Mã JavaScript cùng origin có thể đọc token; token có thể tồn tại lâu không chủ đích. | XSS defense nghiêm ngặt, hạn dùng và thu hồi rõ ràng, đánh giá chính sách lưu trữ. |
-| **Access token trong sessionStorage** | Phạm vi theo page session hẹp hơn localStorage trong nhiều trường hợp. | Script XSS vẫn đọc được; khôi phục tab hoặc các luồng tạo tab khiến giả định “đóng tab là hết” không đáng tin tuyệt đối. | XSS defense, chính sách vòng đời và xóa dữ liệu. |
-| **Refresh token trong cookie HttpOnly** | Hạn chế JavaScript đọc token làm mới trực tiếp. | Request tới endpoint refresh có thể mang cookie tự động; CSRF/refresh abuse và replay vẫn phải đánh giá. | Rotation/reuse detection/revocation, CSRF khi phù hợp, Secure, SameSite, path/host scope. |
-| **Token hoặc khóa trong IndexedDB** | Tiện cho ứng dụng offline và dữ liệu có cấu trúc. | Mã JavaScript cùng origin thường có thể truy cập; dữ liệu bền qua reload. | XSS defense, chính sách xóa/eviction, giới hạn dữ liệu nhạy cảm. |
+| **Session ID in HttpOnly, Secure cookie** | JavaScript cannot read session ID directly; browser manages sending; server actively revokes sessions. | Automatically sent cookies can be abused for **CSRF**; if XSS exists, malicious script can still issue requests under the current session. | CSRF tokens, SameSite, authorization, session fixation protection, TLS, CSP/XSS defense. |
+| **Access token in JavaScript memory** | Not persisted on disk across regular reloads; app controls when Authorization is added. | Same-origin XSS scripts can use the token or call APIs; reloads lose the token unless restored. | CSP/XSS defense, short lifetime, securely designed token refresh flow. |
+| **Access token in localStorage** | Easy to implement, persists across reloads and browser sessions. | Same-origin JavaScript can read the token; token may linger unintentionally. | Strict XSS defense, clear expiration and revocation, storage policy review. |
+| **Access token in sessionStorage** | Scoped to page session, narrower than localStorage in many cases. | XSS scripts can still read it; tab restore or tab-opening flows make "closing tab ends it" unreliable. | XSS defense, lifecycle and cleanup policy. |
+| **Refresh token in HttpOnly cookie** | Limits JavaScript from reading refresh token directly. | Requests to the refresh endpoint may carry the cookie automatically; CSRF/refresh abuse and replay must still be assessed. | Rotation/reuse detection/revocation, CSRF where appropriate, Secure, SameSite, path/host scope. |
+| **Token or key in IndexedDB** | Convenient for offline apps and structured data. | Same-origin JavaScript can generally access it; data persists across reloads. | XSS defense, deletion/eviction policy, minimizing sensitive data. |
 
-**Không có cơ chế nào thay thế xác thực và phân quyền ở server.** CORS không biến localStorage thành nơi an toàn, và HttpOnly không ngăn hoàn toàn hành động từ script bị chèn vào origin hợp lệ.
+**No storage mechanism replaces server-side authentication and authorization.** CORS does not turn localStorage into a safe vault, and HttpOnly does not completely prevent actions from scripts injected into a trusted origin.
 
-### 8.2. Đánh giá theo tình huống, không theo khẩu hiệu
+### 8.2. Evaluate by Scenario, Not by Slogans
 
-Một hệ thống giao diện và API cùng origin, có session store và giao dịch nhạy cảm thường có thể dùng **session cookie HttpOnly**, kết hợp CSRF token. Một API được gọi bởi mobile app, background service hoặc frontend có OAuth2/OIDC có thể sử dụng Bearer tokens theo cơ chế thích hợp. Cùng một hệ thống có thể kết hợp session và token ở các khu vực khác nhau, nhưng phải có **ranh giới rõ ràng**.
+A system with same-origin UI and API, a session store, and sensitive transactions can often use **HttpOnly session cookies** combined with CSRF tokens. An API called by mobile apps, background services, or OAuth2/OIDC frontends may use Bearer tokens via an appropriate flow. The same system can combine sessions and tokens in different areas, provided there is a **clear boundary**.
 
-Hãy hỏi:
+Ask:
 
-1. Credential nào **browser tự gửi** khi website khác cố khởi tạo request?
-2. Credential nào **mã JavaScript cùng origin có thể đọc**?
-3. Nếu credential bị đánh cắp, có thể **thu hồi** không, hay phải chờ hết hạn?
-4. Nếu người dùng đăng xuất, credential nào còn ở **tab khác, thiết bị khác, storage khác**?
-5. Khi đổi mật khẩu hoặc khóa tài khoản, cơ chế nào thu hồi quyền ngay?
-6. Khi phản hồi chứa dữ liệu nhạy cảm, cache/service worker có thể tiếp tục lưu dữ liệu không?
+1. Which credentials **does the browser send automatically** when another site tries to initiate a request?
+2. Which credentials **can same-origin JavaScript read**?
+3. If a credential is stolen, can it be **revoked**, or must you wait for expiration?
+4. When a user logs out, which credentials remain in **other tabs, other devices, or other storage**?
+5. When a password changes or an account is locked, what mechanism revokes access immediately?
+6. When responses contain sensitive data, might caches or service workers keep storing the data?
 
-### 8.3. XSS và CSRF có mô hình khác nhau
+### 8.3. XSS and CSRF Have Different Models
 
 ~~~text
 XSS:
-  Mã độc chạy trong origin tin cậy
-    → có thể đọc storage JavaScript cho phép
-    → có thể gọi API theo quyền của trang
+  Malicious code runs inside a trusted origin
+    → can read JavaScript-accessible storage
+    → can call APIs with the page's privileges
 
 CSRF:
-  Trang không đáng tin khởi tạo request sang ứng dụng khác
-    → browser có thể tự gắn cookie/session
-    → server phải xác minh tính hợp lệ của thao tác
+  Untrusted page initiates a request to another application
+    → browser may automatically attach cookies/session
+    → server must verify the action's validity
 ~~~
 
-- **CSP**, escaping đúng ngữ cảnh, xử lý dữ liệu đầu vào và kiểm soát dependency hỗ trợ giảm rủi ro XSS.
-- **CSRF token**, SameSite, Origin/Fetch Metadata theo chính sách hỗ trợ giảm rủi ro CSRF.
-- **Authentication/authorization** vẫn quyết định user và quyền ở mọi endpoint; không được suy ra từ vị trí lưu dữ liệu phía client.
+- **CSP**, context-aware escaping, safe input handling, and dependency hygiene help mitigate XSS risk.
+- **CSRF tokens**, SameSite, and Origin/Fetch Metadata per policy help mitigate CSRF risk.
+- **Authentication/authorization** still govern user identity and permissions at every endpoint; never infer them from client-side storage location.
 
-Với **CSP frame-ancestors/X-Frame-Options**, server còn có thể hạn chế các trang nhạy cảm bị nhúng vào iframe. **HSTS** giúp browser dùng HTTPS trên host theo chính sách, nhưng không giải quyết thời hạn session hoặc thu hồi token.
+With **CSP frame-ancestors/X-Frame-Options**, the server can also restrict sensitive pages from being embedded in iframes. **HSTS** helps browsers enforce HTTPS for a host per policy, yet does not address session lifetime or token revocation.
 
-## 9. Spring Security Servlet: session cookie và thời gian sống
+## 9. Spring Security Servlet: Session Cookies and Lifetime
 
-Với Spring Boot 3.x, Spring Security 6.x trên **Spring MVC/Servlet**, có thể cấu hình cookie phiên và thời gian không hoạt động qua các thuộc tính servlet session.
+With Spring Boot 3.x and Spring Security 6.x on **Spring MVC/Servlet**, session cookies and idle timeout can be configured via servlet session properties.
 
-### 9.1. Ví dụ application.yml cho Servlet
+### 9.1. Example application.yml for Servlet
 
 ~~~yaml
 server:
@@ -554,18 +554,18 @@ server:
         same-site: lax
 ~~~
 
-**Đọc đúng ý nghĩa:**
+**Interpreting correctly:**
 
-- **server.servlet.session.timeout** cấu hình thời gian không hoạt động của session theo cơ chế servlet/session manager đang sử dụng, không phải thời hạn tuyệt đối kể từ lúc login.
-- **cookie.name** chọn tên cookie phiên do container/session integration quản lý.
-- Tên **__Host-session** yêu cầu **Secure, Path=/** và không đặt Domain; nếu không đáp ứng, browser có thể từ chối cookie.
-- **secure: true** phù hợp với production HTTPS; môi trường HTTP dev cần cấu hình riêng, không vì debug mà tắt Secure trên production.
-- **http-only: true** ngăn mã JavaScript đọc cookie session; không ngăn browser gửi cookie.
-- **same-site: lax** giảm gửi cookie trong nhiều ngữ cảnh cross-site; không thay thế CSRF token.
+- **server.servlet.session.timeout** configures session idle timeout for the servlet/session manager in use, not an absolute lifetime since login.
+- **cookie.name** chooses the session cookie name managed by the container/session integration.
+- The name **__Host-session** requires **Secure, Path=/**, and no Domain; otherwise browsers may reject the cookie.
+- **secure: true** fits HTTPS production; HTTP dev environments need separate configuration rather than turning off Secure in production for debugging.
+- **http-only: true** prevents JavaScript from reading the session cookie; does not prevent the browser from sending it.
+- **same-site: lax** reduces cookie sending in many cross-site contexts; does not replace CSRF tokens.
 
-Nếu cấu hình Spring Session hoặc proxy riêng, cần xác minh **cookie thực tế trong response** và timeout thực tế của repository thay vì chỉ đọc file cấu hình. Thuộc tính servlet không nhất thiết điều khiển mọi session store/plugin tùy chỉnh.
+If configuring Spring Session or a custom proxy, verify the **actual cookie in responses** and the repository's actual timeout rather than reading configuration files alone. Servlet properties do not necessarily govern every custom session store/plugin.
 
-### 9.2. SecurityFilterChain: giữ CSRF và bảo vệ login/logout
+### 9.2. SecurityFilterChain: Keeping CSRF and Protecting Login/Logout
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -590,41 +590,41 @@ class ServletSessionSecurityConfig {
                 .logout(logout -> logout
                         .invalidateHttpSession(true)
                         .deleteCookies("__Host-session"))
-                // CSRF protection mặc định vẫn hoạt động.
+                // Default CSRF protection remains active.
                 .build();
     }
 }
 ~~~
 
-Ví dụ cho ứng dụng có **form login**. Tùy phiên bản và servlet container, bảo vệ session fixation có thể đã là mặc định; cấu hình trên làm rõ ý định **đổi session ID sau khi xác thực**. Với cookie tên khác, chỉnh cấu hình xóa cookie tương ứng.
+Example for an application with **form login**. Depending on version and servlet container, session fixation protection may already be enabled by default; the configuration above makes explicit the intent to **rotate the session ID after authentication**. For another cookie name, adjust deleteCookies accordingly.
 
-**Không coi logout handler xóa cookie là đủ cho mọi trường hợp.** Phải xác minh session đã được vô hiệu hóa tại server, cookie thực tế được xóa với **Path/Domain** phù hợp, remember-me token (nếu có) đã được thu hồi, và các credential khác cũng có quy trình thu hồi.
+**Do not treat a logout handler deleting cookies as sufficient for every case.** Verify that the session is invalidated on the server, cookies are actually deleted with matching **Path/Domain**, remember-me tokens (if any) are revoked, and other credentials also follow a revocation flow.
 
-Nếu SPA gửi logout qua fetch cross-origin, cần bổ sung CORS phù hợp. Các request thay đổi trạng thái như POST /logout thường cần **CSRF token** khi CSRF đang bật. Không chuyển logout thành GET chỉ vì frontend muốn một liên kết.
+If an SPA sends logout via cross-origin fetch, add matching CORS configuration. State-changing requests like POST /logout usually need a **CSRF token** when CSRF is enabled. Never turn logout into GET just because the frontend wants a link.
 
-### 9.3. Lưu phiên theo session store dùng chung
+### 9.3. Storing Sessions in a Shared Session Store
 
-Một triển khai nhiều instance có thể dùng **Spring Session** với repository chung để tránh session chỉ tồn tại trên một instance. Nhưng cấu hình repository, expiration và cleanup cần phù hợp Redis/DB và deployment. Cần kiểm thử:
+A multi-instance deployment can use **Spring Session** with a shared repository to avoid per-instance-only sessions. However, repository configuration, expiration, and cleanup must fit Redis/DB and deployment topology. Test:
 
-- Session hết hạn sau idle timeout thực tế.
-- Yêu cầu sau logout không khôi phục session cũ.
-- Rotation session ID sau login không để session ID cũ tiếp tục có quyền ngoài ý muốn.
-- Nhiều instance trả cùng kết quả đối với cùng một session hợp lệ.
-- Thu hồi session trên một instance được các instance khác quan sát theo chính sách.
+- Session expires after the actual idle timeout.
+- Requests after logout do not restore the old session.
+- Session ID rotation after login does not leave the old session ID with unintended privileges.
+- Multiple instances yield the same result for a valid session.
+- Revoking a session on one instance is observed by other instances per policy.
 
-Không suy ra cookie Max-Age tự đồng bộ với TTL của session store.
+Do not assume cookie Max-Age automatically stays synchronized with the session store's TTL.
 
-### 9.4. Cookie có Max-Age và phiên server có timeout khác nhau
+### 9.4. Cookie Max-Age and Server Session Timeout Differ
 
-Giả sử một cookie phiên tồn tại bảy ngày nhưng session store chỉ lưu 20 phút không hoạt động. Sau 25 phút không có hoạt động, cookie vẫn có thể xuất hiện trong browser nhưng server đã loại session.
+Suppose a session cookie lasts seven days yet the session store keeps only 20 minutes of inactivity. After 25 minutes of inactivity, the cookie may still appear in the browser while the server has already evicted the session.
 
-Nếu muốn browser **xóa cookie đồng thời** với session theo một chính sách định trước, cần thiết kế rõ cách đặt cookie hạn dùng và bảo đảm server không chấp nhận token đã hết hiệu lực. Không thể luôn buộc browser xóa cookie chính xác vào đúng thời điểm server xóa session khi browser đang offline.
+If you want the browser to **clear cookies in alignment** with session policy, design cookie expiration clearly and ensure the server never accepts expired tokens. You cannot always force a browser to delete a cookie at the exact instant the server expires the session while the browser is offline.
 
-## 10. Spring Security Reactive/WebFlux: WebSession và cookie ID
+## 10. Spring Security Reactive/WebFlux: WebSession and Cookie ID
 
-WebFlux sử dụng **WebSession**, không phải HttpSession của Servlet. Có thể dùng **WebSessionIdResolver** và cookie builder để đặt tên và thuộc tính cookie ID.
+WebFlux uses **WebSession**, not Servlet's HttpSession. You can use **WebSessionIdResolver** and its cookie builder to set the cookie ID name and attributes.
 
-### 10.1. Cấu hình SecurityWebFilterChain
+### 10.1. Configuring SecurityWebFilterChain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -645,15 +645,15 @@ class ReactiveSessionSecurityConfig {
                         .pathMatchers("/public/**").permitAll()
                         .anyExchange().authenticated())
                 .formLogin(Customizer.withDefaults())
-                // CSRF protection mặc định vẫn hoạt động.
+                // Default CSRF protection remains active.
                 .build();
     }
 }
 ~~~
 
-Ví dụ giữ CSRF và yêu cầu authentication trên endpoint không công khai. Form login/logout thực tế cần được thiết kế tương thích với frontend, SecurityWebFilterChain và quy trình token của ứng dụng.
+This example keeps CSRF and requires authentication on non-public endpoints. Real form login/logout must be designed to match the frontend, SecurityWebFilterChain, and the application's token flow.
 
-### 10.2. Cấu hình cookie ID của WebSession
+### 10.2. Configuring the WebSession Cookie ID
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -680,11 +680,11 @@ class ReactiveSessionCookieConfig {
 }
 ~~~
 
-Đoạn code minh họa API WebFlux để đặt cookie session trên production HTTPS. Không đặt Domain khi dùng tiền tố **__Host-**. Trong hệ thống thực tế, nếu Spring Session reactive hoặc một SessionIdResolver tùy chỉnh đã được khai báo, cần tích hợp tại đúng điểm để tránh cấu hình bean trùng nhau.
+This snippet illustrates the WebFlux API for setting session cookies on HTTPS production. Do not set Domain when using the **__Host-** prefix. In real systems, if Spring Session Reactive or a custom SessionIdResolver is already declared, integrate at the right place to avoid duplicate bean conflicts.
 
-### 10.3. WebSession idle timeout
+### 10.3. WebSession Idle Timeout
 
-WebFlux cho phép quản lý **thời gian không hoạt động** của WebSession. Ví dụ minh họa trong một handler có quyền thao tác trên session hiện tại:
+WebFlux supports managing the **idle timeout** of WebSession. Example helper inside a handler authorized to modify the current session:
 
 ~~~java
 import java.time.Duration;
@@ -699,70 +699,70 @@ Mono<Void> configureSessionIdleTimeout(ServerWebExchange exchange) {
 }
 ~~~
 
-Đoạn trên là một **helper**, không phải lớp cấu hình session toàn ứng dụng. Nó phải được gọi tại điểm phù hợp trong luồng session đã được thiết kế, ví dụ khi khởi tạo hoặc cập nhật chính sách phiên. Không nên để mọi request công khai tự tạo session chỉ để chạy helper.
+The snippet above is a **helper**, not an application-wide session configuration class. It must be invoked at an appropriate point in the designed session flow, such as when initializing or updating session policy. Do not let every public request create a session just to run the helper.
 
-Phần mềm thực tế cũng cần kiểm tra timeout của **WebSessionStore hoặc Spring Session Reactive repository** nếu có, và việc server dọn phiên hết hạn. **Không áp dụng máy móc thuộc tính server.servlet.session.timeout cho WebFlux**: đó là cấu hình của servlet stack.
+Real applications must also check the timeout of **WebSessionStore or Spring Session Reactive repository** if used, plus server cleanup of expired sessions. **Never mechanically apply server.servlet.session.timeout to WebFlux**: that is a servlet stack property.
 
-### 10.4. Logout trong Reactive
+### 10.4. Logout in Reactive
 
-Logout của WebFlux phải dẫn tới **vô hiệu hóa trạng thái xác thực/session** theo cơ chế reactive tương ứng, xóa credential phía browser nếu áp dụng, và thu hồi remember-me/refresh token nếu tồn tại trong kiến trúc.
+WebFlux logout must lead to **invalidating authentication/session state** via the corresponding reactive mechanism, clearing browser credentials if applicable, and revoking remember-me/refresh tokens if present in the architecture.
 
-Cũng như Servlet, CSRF mặc định trong Spring Security WebFlux thường yêu cầu token cho các method làm thay đổi trạng thái. **Không dùng GET cho logout có tác dụng vô hiệu hóa phiên**. Khi test, kiểm tra rằng cookie cũ hoặc session ID cũ không tiếp tục truy cập được tài nguyên đã bảo vệ.
+Just like Servlet, default CSRF in Spring Security WebFlux generally requires tokens for state-changing methods. **Never use GET for logout that invalidates sessions**. When testing, verify that old cookies or old session IDs can no longer access protected resources.
 
-## 11. Luồng đăng xuất và thu hồi thông tin đăng nhập
+## 11. Logout Flow and Credential Revocation
 
-Đăng xuất là một thao tác bảo mật, không đơn thuần chỉ thay đổi nút giao diện từ “Logout” thành “Login”.
+Logout is a security operation, not merely flipping a UI button from "Logout" to "Login".
 
-### 11.1. Luồng đăng xuất có kiểm soát
+### 11.1. Controlled Logout Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant S as Spring Security
     participant R as Session/Token store
-    U->>B: Chọn đăng xuất
-    B->>S: POST /logout + cookie + CSRF token hợp lệ
-    S->>R: Invalidate session / revoke credential nếu áp dụng
-    R-->>S: Đã xử lý theo repository
-    S-->>B: Set-Cookie xóa cookie, response/logout redirect
-    B->>B: Xóa state client thuộc trách nhiệm ứng dụng
-    B-->>U: Hiển thị trạng thái đã đăng xuất
+    U->>B: Choose log out
+    B->>S: POST /logout + cookie + valid CSRF token
+    S->>R: Invalidate session / revoke credential if applicable
+    R-->>S: Processed per repository
+    S-->>B: Set-Cookie clearing cookie, response/logout redirect
+    B->>B: Clear client state owned by application
+    B-->>U: Show logged-out state
 ~~~
 
-Những hành động cần cân nhắc:
+Actions to consider:
 
-1. **Vô hiệu hóa session server-side**, không chỉ xóa cookie client.
-2. **Xóa cookie** với đúng tên/Path/Domain và các thuộc tính cần thiết.
-3. **Thu hồi refresh token, remember-me token** hoặc session khác theo chính sách logout hiện hành.
-4. **Xóa access token/đầu vào nhạy cảm** đang được frontend lưu trong bộ nhớ, localStorage hoặc sessionStorage, nếu chúng thuộc phạm vi phiên vừa đăng xuất.
-5. **Xóa hoặc cô lập dữ liệu nhạy cảm** trong IndexedDB/Cache Storage/service worker theo thiết kế.
-6. Xác định logout có áp dụng **tab hiện tại, mọi tab, thiết bị hiện tại hay mọi thiết bị**; đây là lựa chọn nghiệp vụ, không phải hành vi tự động của browser.
-7. Cân nhắc **Cache-Control: no-store** cho response chứa dữ liệu riêng tư và cách bảo vệ trang khi người dùng bấm Back sau đăng xuất.
+1. **Invalidate the server-side session**, not just delete client cookies.
+2. **Delete cookies** with the exact name/Path/Domain and required attributes.
+3. **Revoke refresh tokens, remember-me tokens**, or other sessions per active logout policy.
+4. **Clear access tokens/sensitive data** held by the frontend in memory, localStorage, or sessionStorage if they belong to the logged-out session.
+5. **Clear or isolate sensitive data** in IndexedDB/Cache Storage/service workers per design.
+6. Decide whether logout applies to the **current tab, all tabs, current device, or all devices**; this is a business choice, not automatic browser behavior.
+7. Consider **Cache-Control: no-store** for responses with private data and protecting pages when users press Back after logout.
 
-### 11.2. Xóa dữ liệu phía client không thu hồi token server
+### 11.2. Clearing Client-Side Data Does Not Revoke Server Tokens
 
 ~~~javascript
 localStorage.removeItem("accessToken");
 sessionStorage.removeItem("draftPrivateData");
 ~~~
 
-Các lệnh trên chỉ xóa dữ liệu trong phạm vi storage hiện tại. Chúng **không bảo đảm** token đã bị thu hồi tại issuer/API hoặc một bản sao token ở tab, thiết bị, storage hoặc client khác đã bị xóa.
+These commands only clear data in the current storage scope. They **do not guarantee** the token was revoked at the issuer/API or that copies in other tabs, devices, storage, or clients were removed.
 
-Nếu access token là JWT tự chứa và API chỉ kiểm tra chữ ký cùng exp, server có thể tiếp tục chấp nhận nó cho đến khi hết hạn trừ khi có cơ chế **revocation/denylist**, thay đổi khóa, phiên ràng buộc hoặc cơ chế tương ứng.
+If an access token is a self-contained JWT and the API checks only signature and exp, the server can keep accepting it until expiration unless there is a **revocation/denylist**, key rotation, bound session, or equivalent mechanism.
 
-### 11.3. Back button, browser cache và dữ liệu offline
+### 11.3. Back Button, Browser Cache, and Offline Data
 
-Sau logout, người dùng bấm Back có thể thấy một trang trước đó do browser cache hoặc trạng thái tab cũ hiển thị. Điều này **không nhất thiết chứng minh session vẫn còn hợp lệ**. Cần thử request API mới tới tài nguyên bảo vệ: nếu server đã thu hồi session đúng, API không được cấp dữ liệu mới.
+After logout, a user pressing Back may see a previous page due to browser cache or stale tab state. That **does not prove the session is still valid**. Send a fresh API request to a protected resource: if the server properly revoked the session, the API must not return fresh data.
 
-Với dữ liệu cực kỳ nhạy cảm, cần chính sách cache, trạng thái client và màn hình che dữ liệu sau logout phù hợp. Cân nhắc HTTP cache, bfcache, service worker và storage theo kiến trúc; không kỳ vọng một header duy nhất luôn xóa mọi nội dung đã được hiển thị trước đó.
+For highly sensitive data, implement appropriate cache policies, client state resets, and post-logout masking screens. Consider HTTP cache, bfcache, service workers, and storage across your architecture; do not expect a single header to erase all previously rendered content.
 
-### 11.4. Đăng xuất trên nhiều tab
+### 11.4. Logging Out Across Multiple Tabs
 
-Nếu user mở tab A và B cùng origin, sau logout ở tab A, tab B có thể vẫn hiển thị giao diện cũ trong bộ nhớ. Cần phát tín hiệu đồng bộ UI, ví dụ **BroadcastChannel** hoặc một cơ chế thông báo từ ứng dụng:
+If a user opens tabs A and B on the same origin, after logging out in tab A, tab B may still show stale UI in memory. Emit a UI sync signal, such as **BroadcastChannel** or an application notification mechanism:
 
 ~~~javascript
-// Ví dụ đơn giản cho các tab cùng origin.
+// Simple example for same-origin tabs.
 const channel = new BroadcastChannel("auth-state");
 
 function publishLoggedOut() {
@@ -771,83 +771,83 @@ function publishLoggedOut() {
 
 channel.addEventListener("message", (event) => {
   if (event.data?.type === "LOGGED_OUT") {
-    // Xóa state nhạy cảm trong tab hiện tại, chuyển về login.
+    // Clear sensitive state in current tab, redirect to login.
     clearSensitiveUiState();
   }
 });
 ~~~
 
-**clearSensitiveUiState()** là hàm của ứng dụng, không có sẵn trong browser. BroadcastChannel là **cơ chế đồng bộ giao diện**, không phải cơ chế thu hồi session. Vẫn phải vô hiệu hóa credential tại server và xử lý trường hợp tab bị treo, không nhận sự kiện hoặc offline.
+**clearSensitiveUiState()** is an application function, not built into the browser. BroadcastChannel is a **UI synchronization mechanism**, not a session revocation mechanism. You still must invalidate credentials on the server and handle cases where a tab is frozen, misses events, or is offline.
 
-## 12. Kiểm thử bằng DevTools và HTTP client
+## 12. Testing with DevTools and HTTP Clients
 
-Để xác định đúng vì sao user vẫn đăng nhập hoặc đột ngột mất session, hãy quan sát **từng lớp** thay vì chỉ nhìn giao diện.
+To pinpoint why a user stays logged in or suddenly loses a session, inspect **each layer** rather than looking only at the UI.
 
-### 12.1. Kiểm tra cookie đã được lưu chưa
+### 12.1. Checking Whether Cookies Were Stored
 
-Trong **DevTools → Application/Storage → Cookies**:
+In **DevTools → Application/Storage → Cookies**:
 
-- Xem cookie được lưu cho host nào.
-- Xem **Domain, Path, Secure, HttpOnly, SameSite, Expires/Max-Age**.
-- Kiểm tra cookie bị browser từ chối, bị chặn bởi third-party cookie policy hoặc bị phân vùng không.
-- Kiểm tra cookie có đúng tên không, đặc biệt khi dùng **__Host-**.
-- Phân biệt cookie có trong storage và cookie đã được gửi trong request cụ thể.
+- Check which host the cookie is stored under.
+- Check **Domain, Path, Secure, HttpOnly, SameSite, Expires/Max-Age**.
+- Check whether the cookie was rejected by the browser, blocked by third-party cookie policy, or partitioned.
+- Verify the exact cookie name, especially when using **__Host-**.
+- Distinguish cookies present in storage from cookies actually sent on a specific request.
 
-Lưu ý: DevTools có thể hiển thị nội dung cookie HttpOnly cho người đang sở hữu môi trường debug phù hợp, nhưng điều đó **không có nghĩa JavaScript bình thường đọc được cookie HttpOnly**.
+Note: DevTools can display HttpOnly cookie contents to someone holding an authorized debug environment, yet that **does not mean normal JavaScript can read HttpOnly cookies**.
 
-### 12.2. Kiểm tra network sau login
+### 12.2. Inspecting Network Traffic After Login
 
-Trong **DevTools → Network**, xem:
+In **DevTools → Network**, check:
 
-1. Response login có **Set-Cookie** không? Browser có cảnh báo Set-Cookie bị từ chối không?
-2. API request tiếp theo có **Cookie header** không?
-3. Với fetch cross-origin, frontend có **credentials: include** không?
-4. CORS response có **Access-Control-Allow-Origin** cụ thể và **Access-Control-Allow-Credentials: true** khi cần không?
-5. Request thực trả **401**, **403**, **302** về login hay lỗi CORS? Đừng đánh đồng chúng.
-6. Nếu có OPTIONS preflight, có phải OPTIONS bị chặn trước POST không? Preflight thường không mang session cookie.
-7. Nếu API vẫn nhận cookie nhưng báo session hết hạn, kiểm tra session repository, TTL, revocation, đồng hồ và sticky/shared sessions.
+1. Does the login response include **Set-Cookie**? Does the browser warn that Set-Cookie was blocked?
+2. Does the next API request include the **Cookie header**?
+3. For cross-origin fetch, did the frontend set **credentials: include**?
+4. Does the CORS response have a specific **Access-Control-Allow-Origin** and **Access-Control-Allow-Credentials: true** when required?
+5. Did the actual request return **401**, **403**, **302** to login, or a CORS error? Never conflate them.
+6. If there was an OPTIONS preflight, was OPTIONS blocked before POST? Preflight usually carries no session cookie.
+7. If the API still receives the cookie yet reports session expired, check the session repository, TTL, revocation, clocks, and sticky/shared sessions.
 
-### 12.3. Phân biệt 401, 403 và lỗi CORS
+### 12.3. Distinguishing 401, 403, and CORS Errors
 
-| Triệu chứng | Khả năng cần xem | Hướng kiểm tra |
+| Symptom | Possibilities to check | Inspection approach |
 | --- | --- | --- |
-| Browser giữ cookie nhưng request API không có Cookie. | URL không khớp Domain/Path, Secure/SameSite, credentials mode, third-party policy. | Network Cookies/Request Headers, URL đích và ngữ cảnh site. |
-| Cookie có trong request nhưng server trả 401. | Session store đã hết hạn/không tìm thấy, credential không hợp lệ hoặc auth chain khác. | Session repository, max idle, logout/revocation, Spring Security logs. |
-| Request có session và CSRF token nhưng trả 403. | Không đủ quyền hoặc token CSRF không đúng theo cấu hình. | Kiểm tra authorization, token repository và logs. |
-| OPTIONS trả 401/403, POST không được gửi. | Preflight bị xử lý sau auth hoặc CORS policy từ chối. | Kiểm tra thứ tự CORS và allowed Origin/method/header. |
-| POST 200 nhưng frontend báo CORS. | Response thực thiếu CORS header phù hợp. | Kiểm tra POST response và proxy, tránh retry giao dịch mù quáng. |
-| Login thành công trên instance A, request sau 401 trên B. | Session chỉ lưu cục bộ hoặc repository không đồng nhất. | Session store chung, load balancer, TTL, replication. |
-| Người dùng logout nhưng tab B còn thấy dữ liệu. | UI/cache chưa đồng bộ hoặc API chưa thu hồi session. | Gọi API mới, kiểm tra BroadcastChannel, HTTP cache và storage. |
-| Người dùng đóng browser rồi mở lại vẫn đăng nhập. | Browser session restore hoặc remember-me/refresh token. | Cookie type, remember-me policy và server auth logs. |
-| Token hết hạn nhưng frontend vẫn giữ chuỗi token. | Storage và tính hợp lệ token độc lập. | Kiểm tra exp, refresh, token validation và revocation. |
-| Sau triển khai HTTPS, cookie biến mất. | Cookie Secure/Domain/Path/Host prefix sai hoặc proxy forwarded headers cấu hình thiếu. | DevTools Issues/Storage và response Set-Cookie thực. |
+| Browser holds cookie, yet API request lacks Cookie. | URL mismatches Domain/Path, Secure/SameSite, credentials mode, third-party policy. | Network Cookies/Request Headers, target URL, and site context. |
+| Cookie is in request, yet server returns 401. | Session store expired/not found, invalid credential, or different auth chain. | Session repository, max idle, logout/revocation, Spring Security logs. |
+| Request has session and CSRF token, yet returns 403. | Insufficient permissions or wrong CSRF token per config. | Inspect authorization, token repository, and logs. |
+| OPTIONS returns 401/403, POST never sent. | Preflight handled after auth or rejected by CORS policy. | Check CORS ordering and allowed Origin/method/headers. |
+| POST 200, yet frontend reports CORS. | Actual response missing matching CORS headers. | Check POST response and proxy; avoid blind transaction retries. |
+| Login succeeds on instance A, next request gets 401 on B. | Session stored locally only or inconsistent repository. | Shared session store, load balancer, TTL, replication. |
+| User logs out, yet tab B still shows data. | UI/cache not synced or API has not revoked session. | Make a fresh API call; inspect BroadcastChannel, HTTP cache, and storage. |
+| User closes and reopens browser and stays logged in. | Browser session restore or remember-me/refresh token. | Cookie type, remember-me policy, and server auth logs. |
+| Token expired, yet frontend still holds token string. | Storage and token validity are independent. | Check exp, refresh, token validation, and revocation. |
+| After HTTPS rollout, cookies vanish. | Wrong Secure/Domain/Path/Host prefix or missing proxy forwarded headers. | DevTools Issues/Storage and actual Set-Cookie response. |
 
-### 12.4. Kiểm thử lifecycle session
+### 12.4. Testing the Session Lifecycle
 
-Trong môi trường kiểm thử:
+In a test environment:
 
-1. **Đăng nhập**, ghi nhận tên cookie, thời hạn và session ID ở server logs an toàn (không in đầy đủ session ID bí mật).
-2. **Gửi request GET** hợp lệ, xác nhận session được khôi phục.
-3. **Để phiên không hoạt động** lâu hơn idle timeout đã cấu hình, gọi lại API; xác nhận server không chấp nhận session cũ.
-4. **Đăng nhập lại** và kiểm tra việc đổi session ID theo chính sách chống session fixation.
-5. **Đăng xuất** qua phương thức hợp lệ với CSRF token khi áp dụng; thử lại request dùng session cũ để bảo đảm bị từ chối.
-6. **Đăng nhập trên hai thiết bị hoặc trình duyệt**; kiểm tra logout có áp dụng thiết bị hiện tại hay tất cả theo chính sách.
-7. **Kiểm tra nhiều tab**, làm mới trang, browser restart/restore và dữ liệu lưu offline.
-8. Nếu có remember-me hoặc refresh token, kiểm tra **hết hạn, rotation, reuse và revocation** theo hợp đồng hệ thống.
+1. **Log in**, recording cookie name, lifetime, and session ID in secure server logs (avoid printing full secret session IDs).
+2. **Send a valid GET request**, confirming the session is restored.
+3. **Leave the session inactive** longer than the configured idle timeout, call the API again, and confirm the server rejects the old session.
+4. **Log in again** and verify session ID rotation per anti-session-fixation policy.
+5. **Log out** via the valid method with a CSRF token when applicable; retry a request with the old session to confirm it is rejected.
+6. **Log in on two devices or browsers**; test whether logout applies to the current device or all devices per policy.
+7. **Test multiple tabs**, page reloads, browser restart/restore, and offline stored data.
+8. If using remember-me or refresh tokens, test **expiration, rotation, reuse, and revocation** per system contract.
 
-Dùng tài khoản test và dữ liệu có thể xóa; không ghi mã phiên/token thật vào báo cáo kiểm thử hoặc log chia sẻ rộng rãi.
+Use test accounts and disposable data; never record real session IDs/tokens in test reports or broadly shared logs.
 
-### 12.5. curl chỉ giúp xem HTTP, không mô phỏng đầy đủ browser
+### 12.5. curl Only Inspects HTTP, It Does Not Fully Emulate a Browser
 
-Trong môi trường kiểm thử được phép:
+In an authorized test environment:
 
 ~~~bash
 curl -i "https://app.example.com/account"
 ~~~
 
-Có thể sử dụng cookie jar của curl để mô phỏng một phần quá trình lưu/gửi cookie, nhưng **curl không thực thi đầy đủ SameSite, SOP/CORS, third-party cookie policy, page session hoặc UI tab** như browser.
+You can use curl's cookie jar to partially emulate saving/sending cookies, yet **curl does not enforce full SameSite, SOP/CORS, third-party cookie policies, page sessions, or UI tabs** like a browser.
 
-Ví dụ kiểm tra preflight của một SPA khác origin:
+Example testing preflight for a cross-origin SPA:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/orders" \
@@ -856,114 +856,114 @@ curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Để kiểm tra cookie thực sự được browser gửi, dùng **DevTools** thay vì chỉ dựa vào curl. Trên PowerShell, dùng **curl.exe** nếu cần tránh bí danh curl của PowerShell.
+To verify cookies actually sent by a browser, use **DevTools** rather than relying solely on curl. On PowerShell, use **curl.exe** if needed to avoid PowerShell's curl alias.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-### Tình huống A — Cookie vẫn có nhưng user bị đăng xuất
+### Scenario A — Cookie Still Exists, Yet User Is Logged Out
 
-Cookie session còn trong DevTools với Expires ngày mai; server-side idle timeout là 20 phút. Người dùng không hoạt động 30 phút và GET /account trả 401. Đây chắc chắn là lỗi browser?
+The session cookie remains in DevTools with Expires tomorrow; server-side idle timeout is 20 minutes. The user is idle for 30 minutes and GET /account returns 401. Is this definitely a browser bug?
 
-**Đáp án:** Không. Cookie còn nhưng session phía server có thể đã hết idle timeout. Cookie lifetime và session validity độc lập. Kiểm tra session repository, timeout và auth logs.
+**Answer:** No. The cookie remains, yet the server-side session may have exceeded its idle timeout. Cookie lifetime and session validity are independent. Inspect the session repository, timeout, and auth logs.
 
-### Tình huống B — localStorage tồn tại sau reload
+### Scenario B — localStorage Persists Across Reloads
 
-SPA lưu access token trong localStorage. Sau refresh, ứng dụng vẫn đọc được token. Điều đó chứng minh token còn hợp lệ?
+An SPA stores an access token in localStorage. After a refresh, the app can still read the token. Does that prove the token is still valid?
 
-**Đáp án:** Không. localStorage bảo toàn chuỗi dữ liệu qua reload, nhưng API phải kiểm tra token expiration, chữ ký, issuer/audience, scopes và trạng thái revocation theo cơ chế sử dụng.
+**Answer:** No. localStorage preserves the string across reloads, yet the API must verify token expiration, signature, issuer/audience, scopes, and revocation status per the mechanism in use.
 
-### Tình huống C — sessionStorage và nhiều tab
+### Scenario C — sessionStorage and Multiple Tabs
 
-Ứng dụng cho rằng token trong sessionStorage chắc chắn bị xóa khi đóng một tab, nên không cần thu hồi ở server. Có an toàn không?
+An application assumes a token in sessionStorage is guaranteed to be deleted when one tab closes, so no server-side revocation is needed. Is this safe?
 
-**Đáp án:** Không. Page session có thể được khôi phục tùy browser; một số luồng tab mới có thể nhận bản sao khởi tạo. Quan trọng hơn, bản sao token ở nơi khác có thể vẫn có hiệu lực. Thu hồi token cần cơ chế server/issuer khi chính sách yêu cầu.
+**Answer:** No. Page sessions can be restored depending on the browser; some new-tab flows can receive an initial copy. More importantly, copies of the token elsewhere may remain valid. Token revocation requires server/issuer mechanisms when policy demands it.
 
-### Tình huống D — HttpOnly có chống CSRF không?
+### Scenario D — Does HttpOnly Prevent CSRF?
 
-Cookie session có Secure, HttpOnly và SameSite=Lax. Lập trình viên nói “JavaScript không đọc được cookie nên CSRF không thể xảy ra”. Đúng không?
+A session cookie has Secure, HttpOnly, and SameSite=Lax. A developer says "JavaScript cannot read the cookie, so CSRF cannot happen." Is that true?
 
-**Đáp án:** Sai. Browser có thể tự gửi cookie HttpOnly. SameSite giảm rủi ro nhiều ngữ cảnh cross-site, nhưng không thay thế CSRF token và không chặn mọi request same-site từ subdomain không đáng tin.
+**Answer:** False. The browser can still send HttpOnly cookies automatically. SameSite reduces risk in many cross-site contexts, yet does not replace CSRF tokens and does not block every same-site request from an untrusted subdomain.
 
-### Tình huống E — Port khác nhưng cookie vẫn gửi
+### Scenario E — Different Port Yet Cookie Still Sent
 
-Frontend http://localhost:3000 gọi API http://localhost:8080. Một cookie host-only không Secure của localhost có thể được gửi sang port khác không? localStorage có được chia sẻ không?
+Frontend http://localhost:3000 calls API http://localhost:8080. Can a non-Secure host-only cookie for localhost be sent to another port? Is localStorage shared?
 
-**Đáp án:** Cookie không cô lập theo port nên có thể đủ điều kiện gửi theo các quy tắc khác, đặc biệt nếu fetch đặt credentials phù hợp. Nhưng hai URL khác origin, nên localStorage không tự chia sẻ giữa port 3000 và 8080; fetch khác origin còn chịu CORS.
+**Answer:** Cookies do not isolate by port, so it can qualify to be sent under other rules, especially if fetch sets matching credentials. However, the two URLs have different origins, so localStorage is not shared between port 3000 and 8080; cross-origin fetch is also subject to CORS.
 
-### Tình huống F — Logout chỉ xóa cookie
+### Scenario F — Logout Only Deletes the Cookie
 
-Ứng dụng gửi Max-Age=0 cho cookie phiên rồi hiển thị “Đã đăng xuất”, nhưng session ID vẫn hợp lệ trong session store. Có an toàn không?
+An application sends Max-Age=0 for the session cookie and displays "Logged out", yet the session ID remains valid in the session store. Is this secure?
 
-**Đáp án:** Chưa đủ. Cần invalidate session tại server. Nếu session ID đã bị sao chép trước đó, xóa cookie ở browser không ngăn dùng lại ID khi nó còn hiệu lực.
+**Answer:** Insufficient. You must invalidate the session on the server. If the session ID was copied beforehand, deleting the browser cookie does not stop reuse of the ID while it remains valid.
 
-### Tình huống G — Xóa cookie sai Path
+### Scenario G — Deleting Cookie with Wrong Path
 
-Cookie được tạo với Path=/app, nhưng logout gửi Max-Age=0 với Path=/. Có thể chắc chắn cookie cũ bị xóa không?
+The cookie was created with Path=/app, yet logout sends Max-Age=0 with Path=/. Can you be sure the old cookie was deleted?
 
-**Đáp án:** Không. Việc xóa cần khớp cookie name và phạm vi phù hợp, đặc biệt Path và Domain khi có. Kiểm tra Cookie Storage sau response logout.
+**Answer:** No. Deletion must match the cookie name and scope, especially Path and Domain when set. Check Cookie Storage after the logout response.
 
-### Tình huống H — Access token ngắn, refresh token dài
+### Scenario H — Short Access Token, Long Refresh Token
 
-Access token hết hạn sau 15 phút nhưng refresh token vẫn còn hợp lệ nhiều ngày. Người dùng còn có thể được cấp quyền truy cập mà không đăng nhập lại không?
+An access token expires after 15 minutes, yet the refresh token remains valid for several days. Can the user still obtain access without logging in again?
 
-**Đáp án:** Có thể, nếu refresh flow cho phép cấp access token mới. Thời hạn đăng nhập thực tế phụ thuộc cả refresh token, rotation, revocation, absolute policy và yêu cầu tái xác thực.
+**Answer:** Possibly, if the refresh flow allows issuing new access tokens. Effective login duration depends on refresh token rules, rotation, revocation, absolute policy, and re-authentication requirements.
 
-### Tình huống I — Remember-me sau session timeout
+### Scenario I — Remember-Me After Session Timeout
 
-Session HTTP hết hạn, nhưng browser vẫn có remember-me cookie và ứng dụng tự xác thực lại. Điều đó có mâu thuẫn với session timeout không?
+The HTTP session expires, yet the browser still holds a remember-me cookie and the application automatically re-authenticates. Does that contradict session timeout?
 
-**Đáp án:** Không. Remember-me là một cơ chế xác thực duy trì riêng với thời hạn riêng. Nếu không mong muốn tự đăng nhập lại, cần thay đổi chính sách remember-me, không chỉ giảm session idle timeout.
+**Answer:** No. Remember-me is a separate persistent authentication mechanism with its own lifetime. If automatic re-login is undesired, change the remember-me policy rather than merely lowering session idle timeout.
 
-### Tình huống J — XSS đọc token
+### Scenario J — XSS Reads Token
 
-Một SPA lưu access token trong localStorage và có lỗ hổng XSS. HttpOnly trên cookie session của API có bảo vệ access token trong localStorage không?
+An SPA stores an access token in localStorage and has an XSS vulnerability. Does HttpOnly on the API's session cookie protect the access token in localStorage?
 
-**Đáp án:** Không. HttpOnly chỉ áp dụng cho cookie được đặt thuộc tính đó. JavaScript độc hại cùng origin có thể đọc localStorage; cần bảo vệ XSS, giới hạn credential và xử lý token lifecycle thích hợp.
+**Answer:** No. HttpOnly applies only to cookies carrying that attribute. Same-origin malicious JavaScript can read localStorage; XSS protection, credential minimization, and proper token lifecycle management are required.
 
-### Tình huống K — Cookie session cùng site, khác origin
+### Scenario K — Same-Site Yet Cross-Origin Session Cookie
 
-Frontend https://app.example.com gọi https://api.example.com qua fetch. API có cookie host-only HttpOnly SameSite=Strict, nhưng fetch không có credentials: include. Browser có nhất thiết gửi cookie API không?
+Frontend https://app.example.com calls https://api.example.com via fetch. The API has a host-only HttpOnly SameSite=Strict cookie, yet fetch lacks credentials: include. Will the browser necessarily send the API's cookie?
 
-**Đáp án:** Không. Hai host có thể cùng site nhưng khác origin; fetch mặc định credentials: same-origin không tự gửi cookie cho request cross-origin. Khi dùng include, cookie còn phải khớp Domain/Path/Secure/SameSite và CORS phải phù hợp để JavaScript đọc response.
+**Answer:** No. The two hosts may be same-site yet cross-origin; fetch's default credentials: same-origin does not automatically send cookies on cross-origin requests. Even with include, the cookie must match Domain/Path/Secure/SameSite and CORS must permit JavaScript to read the response.
 
-### Tình huống L — Nhiều instance session
+### Scenario L — Multi-Instance Sessions
 
-Ứng dụng chạy ba instance, session chỉ nằm trong bộ nhớ của từng instance. Người dùng bị 401 ngẫu nhiên sau khi load balancer chuyển request. Vấn đề có chắc là cookie Expires?
+An application runs three instances with sessions kept only in each instance's memory. Users hit random 401s after the load balancer routes requests. Is cookie Expires definitely the cause?
 
-**Đáp án:** Không. Có thể do session repository không chia sẻ giữa instance. Cần kiểm tra routing, session store, TTL và chính sách multi-instance; cookie còn hợp lệ không bảo đảm instance mới có bản ghi session.
+**Answer:** No. It can be caused by session repositories not being shared across instances. Check routing, session store, TTL, and multi-instance policy; a valid cookie does not guarantee the new instance holds the session record.
 
-### Tình huống M — Sau logout vẫn thấy dữ liệu khi bấm Back
+### Scenario M — Still Seeing Data on Back Button After Logout
 
-Người dùng đã logout, bấm Back thấy màn hình giao dịch cũ. Có kết luận server vẫn cho phép truy cập không?
+A user logged out, presses Back, and sees an old transaction screen. Can you conclude the server still permits access?
 
-**Đáp án:** Chưa thể. Browser có thể hiện trạng thái/cached page cũ. Phải gọi API bảo vệ mới bằng credential cũ để kiểm tra session đã bị thu hồi, đồng thời xử lý HTTP cache và UI state phù hợp.
+**Answer:** Not yet. The browser may be displaying stale state or a cached page. Call a protected API endpoint using the old credential to confirm the session was revoked, while configuring HTTP cache and UI state properly.
 
-### Tình huống N — Session luôn tồn tại vì polling
+### Scenario N — Session Always Alive Because of Polling
 
-Ứng dụng poll API mỗi phút, server tính mỗi request là hoạt động và gia hạn idle timeout. Người dùng không tương tác trong nhiều giờ nhưng session không hết. Có trái với mục tiêu idle timeout theo tương tác người dùng không?
+An app polls an API every minute, and the server treats every request as activity and extends idle timeout. The user does not interact for hours yet the session never expires. Does this conflict with user-activity idle timeout goals?
 
-**Đáp án:** Có thể. Cần xác định loại request nào được tính là hoạt động, xem xét absolute lifetime hoặc cơ chế user-activity riêng và không để background polling vô tình giữ phiên vô thời hạn.
+**Answer:** Potentially yes. Define which request types count as activity, consider an absolute lifetime or separate user-activity tracking, and avoid letting background polling keep sessions alive indefinitely.
 
-### Tình huống O — Refresh token trong cookie HttpOnly
+### Scenario O — Refresh Token in HttpOnly Cookie
 
-Ứng dụng lưu refresh token trong cookie HttpOnly rồi bỏ qua kiểm tra CSRF cho endpoint /token/refresh vì JavaScript không đọc được cookie. An toàn chưa?
+An application stores a refresh token in an HttpOnly cookie and skips CSRF checks on /token/refresh because JavaScript cannot read the cookie. Is that safe?
 
-**Đáp án:** Chưa thể kết luận. Cookie vẫn có thể được browser tự gửi và endpoint refresh có tác dụng cấp credential mới. Cần đánh giá CSRF, cookie SameSite, Origin, token rotation, phạm vi cookie, kiểm soát response và chính sách cấp refresh/access token.
+**Answer:** Cannot conclude it is safe. The cookie can still be sent automatically by the browser, and the refresh endpoint issues fresh credentials. Evaluate CSRF, cookie SameSite, Origin, token rotation, cookie scope, response controls, and refresh/access token issuance policy.
 
-### Tình huống P — Server đã thu hồi session nhưng browser giữ cookie
+### Scenario P — Server Revoked Session Yet Browser Keeps Cookie
 
-Sau logout, browser còn cookie session nhưng server đã invalidate session id đúng cách. Request mới có cookie cũ có được truy cập tài nguyên riêng tư không?
+After logout, the browser still holds the session cookie, yet the server properly invalidated the session ID. Can a new request with the old cookie access private resources?
 
-**Đáp án:** Không được, nếu server kiểm tra session repository đúng và không có cơ chế tự xác thực lại khác như remember-me. Cookie chưa được xóa là vấn đề vệ sinh trạng thái và UX, nhưng server-side invalidation mới là ranh giới xác thực chính trong mô hình session.
+**Answer:** No, provided the server checks the session repository properly and has no other auto-reauthentication mechanism like remember-me. An unremoved cookie is a state-hygiene and UX issue, whereas server-side invalidation is the primary authentication boundary in the session model.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Credential đang được lưu**, **credential được gửi** và **credential được server chấp nhận** là ba trạng thái khác nhau; không suy ra một trạng thái từ trạng thái còn lại.
-- **Cookie do browser tự chọn gửi** theo Domain/host, Path, Secure, SameSite, hạn dùng và credentials mode. **HttpOnly** ngăn JavaScript đọc trực tiếp cookie, không ngăn browser gửi cookie hay tự chống CSRF.
-- **localStorage, sessionStorage, IndexedDB và bộ nhớ JavaScript không tự gắn giá trị thành Cookie/Authorization**. Script có quyền cùng origin thường truy cập được các vùng lưu đó; XSS là rủi ro quan trọng.
-- **Cookie session không có Expires/Max-Age** vẫn có thể sống qua browser restore; **persistent cookie** có thời hạn lưu client nhưng không bảo đảm session server còn hiệu lực.
-- **Idle timeout** là thời hạn theo không hoạt động; **absolute lifetime** là giới hạn tổng thời gian; **refresh token/remember-me** có thể duy trì xác thực sau khi HTTP session hoặc access token kết thúc.
-- **Logout đầy đủ** cần xử lý server-side invalidation/revocation, xóa cookie đúng Path/Domain, dọn state client/cache và xác định chính sách đối với nhiều tab/thiết bị.
-- **CORS** điều chỉnh khả năng JavaScript đọc response cross-origin; **CSRF token, authentication, authorization** vẫn bảo vệ hành động dùng cookie/session. CORS không cấp quyền và không làm cookie tự gửi.
-- Trong **Spring Security Servlet**, cấu hình cookie/timeout qua servlet session và security filter chain; trong **WebFlux**, dùng **WebSession**, resolver cookie và security web filter chain phù hợp.
-- Khi chẩn đoán, luôn xem **Set-Cookie response, Cookie request, storage, session repository, thời hạn/thu hồi token và log bảo mật** thay vì chỉ quan sát trạng thái giao diện.
+- **Credential stored**, **credential sent**, and **credential accepted by the server** are three distinct states; never infer one from another.
+- **Cookies are selectively sent by the browser** based on Domain/host, Path, Secure, SameSite, expiration, and credentials mode. **HttpOnly** stops JavaScript from reading cookies directly; it does not stop the browser from sending cookies or prevent CSRF by itself.
+- **localStorage, sessionStorage, IndexedDB, and JavaScript memory do not automatically turn values into Cookie/Authorization headers**. Same-origin scripts with execution privileges can generally access those stores; XSS is a major risk.
+- **Session cookies without Expires/Max-Age** can still survive browser restore; **persistent cookies** have client expiration dates yet do not guarantee the server session remains valid.
+- **Idle timeout** expires on inactivity; **absolute lifetime** caps total duration; **refresh tokens/remember-me** can sustain authentication after an HTTP session or access token ends.
+- **Complete logout** must handle server-side invalidation/revocation, deleting cookies with matching Path/Domain, clearing client state/caches, and defining multi-tab/multi-device policy.
+- **CORS** governs JavaScript's ability to read cross-origin responses; **CSRF tokens, authentication, and authorization** still protect cookie/session actions. CORS does not grant permissions and does not automatically send cookies.
+- In **Spring Security Servlet**, configure cookies/timeouts via servlet session and the security filter chain; in **WebFlux**, use **WebSession**, cookie resolvers, and the matching security web filter chain.
+- When diagnosing, always inspect **Set-Cookie responses, Cookie requests, storage, session repository, token lifetimes/revocation, and security logs** rather than observing UI state alone.

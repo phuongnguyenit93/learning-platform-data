@@ -1,90 +1,90 @@
-# Thiết kế việc nhập lại dữ liệu không tạo bản ghi trùng
+# Designing Idempotent Data Re-ingestion Without Duplicate Records
 
-Ingestion pipeline thường chạy nhiều lần trong suốt vòng đời của một kho tri thức: lần đầu nạp tài liệu, đồng bộ theo lịch, xử lý webhook báo nguồn thay đổi, retry sau lỗi hoặc khôi phục sau khi triển khai. Nếu mỗi lần chạy đều tạo ID mới cho từng chunk và gọi VectorStore.add mà không đối chiếu trạng thái cũ, cùng một tài liệu có thể sinh ra nhiều bản ghi vector. Các bản sao này chiếm bộ nhớ, làm kết quả tìm kiếm lặp lại, tăng chi phí embedding và khiến việc xóa hoặc cập nhật dữ liệu khó kiểm soát.
+An ingestion pipeline often runs multiple times throughout the lifecycle of a knowledge base: initial document loading, scheduled synchronization, handling webhooks that signal source changes, retrying after errors, or recovering after a deployment. If every run generates new IDs for each chunk and calls VectorStore.add without checking the previous state, the same document can produce multiple vector records. These duplicates consume storage, cause repeated search results, increase embedding costs, and make data deletion or updates difficult to control.
 
-Thiết kế ingest idempotent giúp một lần nhập lại với cùng đầu vào tạo ra trạng thái cuối tương đương lần chạy trước. Khi nguồn thay đổi, pipeline chỉ cập nhật phần bị ảnh hưởng, tạo chunk mới và dọn chunk không còn tồn tại. Để làm được điều đó, cần quản lý định danh nguồn, fingerprint nội dung, phiên bản parser/chunker/model, manifest các chunk mong đợi và trạng thái từng bước ghi.
+Idempotent ingestion design ensures that re-ingesting with the same input produces a final state equivalent to the previous run. When the source changes, the pipeline only updates the affected parts, creates new chunks, and cleans up chunks that no longer exist. To achieve this, you need to manage source identifiers, content fingerprints, parser/chunker/model versions, a manifest of expected chunks, and the status of each write step.
 
-Trong Spring AI, Document kết hợp nội dung với metadata và VectorStore cung cấp các thao tác thêm, xóa, tìm kiếm. Tuy nhiên, hành vi khi add một Document có ID đã tồn tại phụ thuộc implementation của vector store. Vì vậy, tính idempotent phải được thiết kế ở cấp pipeline và được kiểm chứng với backend thực tế.
+In Spring AI, Document combines content with metadata and VectorStore provides add, delete, and search operations. However, the behavior when calling add on a Document with an existing ID depends on the vector store implementation. Therefore, idempotency must be designed at the pipeline level and verified against the actual backend.
 
-## 1. Vì sao ingest lặp tạo ra bản ghi trùng?
+## 1. Why Does Repeated Ingestion Create Duplicate Records?
 
-Một quy trình đơn giản thường thực hiện:
+A simple pipeline typically performs:
 
-1. Đọc tài liệu nguồn.
-2. Chia tài liệu thành chunk.
-3. Tạo Document cho từng chunk.
-4. Gọi EmbeddingModel và ghi vào VectorStore.
+1. Read the source document.
+2. Split the document into chunks.
+3. Create a Document for each chunk.
+4. Call EmbeddingModel and write to VectorStore.
 
-Nếu mỗi lần chạy tạo ID ngẫu nhiên hoặc để Document tự sinh ID mới, cùng một chunk có thể được lưu dưới nhiều định danh:
+If each run generates random IDs or lets Document auto-generate a new ID, the same chunk can be stored under multiple identifiers:
 
 ~~~text
-Lần chạy 1:
+Run 1:
 id = 9f1a...
-content = "Thời hạn bảo hành là mười hai tháng."
+content = "The warranty period is twelve months."
 
-Lần chạy 2:
+Run 2:
 id = 4c82...
-content = "Thời hạn bảo hành là mười hai tháng."
+content = "The warranty period is twelve months."
 ~~~
 
-Vector store nhìn thấy hai Document khác ID, dù nội dung giống nhau. Tìm kiếm có thể trả cả hai đoạn; topK bị chiếm bởi bản sao và người dùng tưởng rằng có nhiều nguồn xác nhận cùng một thông tin.
+The vector store sees two Documents with different IDs, even though the content is identical. Search may return both passages; topK gets occupied by duplicates, and users assume that multiple sources confirm the same information.
 
-Ngay cả khi ID ổn định, vẫn có thể phát sinh lỗi nếu backend không upsert ID trùng, pipeline ghi cùng lúc từ hai worker, hoặc chunk cũ không được xóa khi cấu trúc tài liệu thay đổi. Chỉ tạo ID xác định là chưa đủ để bảo đảm idempotency.
+Even when IDs are stable, errors can still occur if the backend does not upsert duplicate IDs, if the pipeline writes concurrently from two workers, or if old chunks are not deleted when the document structure changes. Generating deterministic IDs alone is not enough to guarantee idempotency.
 
-## 2. Định nghĩa trạng thái idempotent
+## 2. Defining an Idempotent State
 
-Một thao tác ingest được xem là idempotent khi chạy lại cùng một đầu vào và cùng cấu hình xử lý sẽ không tạo thêm bản ghi ngoài trạng thái mong đợi. Nếu nguồn không đổi, lần chạy sau nên nhận ra dữ liệu đã được xử lý và bỏ qua những công việc không cần thiết.
+An ingestion operation is considered idempotent when re-running the same input and the same processing configuration does not create extra records beyond the expected state. If the source has not changed, subsequent runs should recognize that the data has already been processed and skip unnecessary work.
 
-Ví dụ:
+For example:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Nạp cùng nguồn hai lần, không thay đổi | Số chunk hiện hành không tăng |
-| Retry sau timeout khi ghi | Không tạo bản sao; xác minh ID trước khi ghi lại |
-| Nội dung một section thay đổi | Cập nhật hoặc thay thế chunk liên quan |
-| Một section bị xóa | Chunk cũ của section đó không còn được truy xuất |
-| Parser hoặc chunker đổi phiên bản | Tạo lại tập chunk theo phiên bản mới và dọn dữ liệu cũ |
-| Hai job cùng nhận một nguồn | Chỉ một job được quyền công bố phiên bản hiện hành |
-| Job thất bại giữa chừng | Có thể tiếp tục hoặc chạy lại mà không nhân đôi dữ liệu |
+| Ingest the same source twice, unchanged | Current chunk count does not increase |
+| Retry after a write timeout | No duplicates created; verify IDs before rewriting |
+| Content of one section changes | Update or replace the affected chunks |
+| A section is deleted | Old chunks of that section are no longer retrieved |
+| Parser or chunker changes version | Regenerate the chunk set under the new version and clean up old data |
+| Two jobs receive the same source concurrently | Only one job is allowed to publish the active version |
+| Job fails mid-way | Can resume or re-run without duplicating data |
 
-Idempotency mô tả trạng thái cuối của quy trình, không yêu cầu mọi bước bên trong chỉ chạy một lần. Ví dụ, một request embedding có thể được gửi lại sau timeout; điều quan trọng là kết quả lưu trữ cuối không có bản sao và pipeline có thể xác định thao tác nào đã thành công.
+Idempotency describes the final state of the workflow, not a requirement that every internal step runs only once. For example, an embedding request may be resent after a timeout; what matters is that the final stored result has no duplicates and the pipeline can determine which operations succeeded.
 
-## 3. Phân biệt nguồn, phiên bản và chunk
+## 3. Distinguishing Source, Revision, and Chunk
 
-Không nên dùng một định danh cho tất cả các cấp. Pipeline cần ít nhất ba khái niệm:
+You should not use a single identifier for all levels. A pipeline needs at least three concepts:
 
-- **sourceId:** định danh ổn định của tài liệu hoặc nguồn dữ liệu, ví dụ mã tài liệu trong hệ thống nghiệp vụ.
-- **sourceRevision:** phiên bản, revision hoặc fingerprint của nội dung nguồn tại một thời điểm.
-- **chunkId:** định danh của một đơn vị nội dung sau khi parser và chunker xử lý.
+- **sourceId:** stable identifier of the document or data source, such as a document code in the business system.
+- **sourceRevision:** version, revision, or fingerprint of the source content at a given point in time.
+- **chunkId:** identifier of a unit of content after the parser and chunker have processed it.
 
-Có thể bổ sung ingestionRunId để nhận diện một lần chạy, nhưng không nên đưa run ID ngẫu nhiên vào chunkId nếu muốn lần chạy sau nhận diện cùng một chunk.
+You can add ingestionRunId to identify a single run, but you should not include a random run ID in chunkId if you want subsequent runs to recognize the same chunk.
 
-| Trường | Phạm vi | Dùng để |
+| Field | Scope | Used For |
 |---|---|---|
-| sourceId | Nguồn | Gom mọi chunk thuộc cùng tài liệu |
-| sourceRevision | Phiên bản nguồn | Phát hiện nội dung nguồn thay đổi |
-| contentHash | Nguồn hoặc chunk | So sánh nội dung đã chuẩn hóa |
-| chunkerVersion | Quy tắc chia | Nhận biết thay đổi ranh giới chunk |
-| embeddingModelVersion | Vector | Nhận biết thay đổi không gian embedding |
-| chunkLogicalKey | Chunk | Nhận diện vị trí/ngữ nghĩa của chunk |
-| chunkId | Chunk | Khóa lưu trữ được truyền cho Document |
-| ingestionRunId | Lần chạy | Theo dõi log, retry và thống kê |
+| sourceId | Source | Grouping all chunks belonging to the same document |
+| sourceRevision | Source version | Detecting when source content changes |
+| contentHash | Source or chunk | Comparing normalized content |
+| chunkerVersion | Splitting rules | Recognizing chunk boundary changes |
+| embeddingModelVersion | Vector | Recognizing embedding space changes |
+| chunkLogicalKey | Chunk | Identifying the position/semantics of the chunk |
+| chunkId | Chunk | Storage key passed to Document |
+| ingestionRunId | Run | Tracking logs, retries, and metrics |
 
-Ví dụ, một file Markdown có sourceId là policy-refund. Khi nội dung thay đổi, sourceRevision mới được tạo. Các chunk vẫn có thể giữ logical key theo section, nhưng contentHash thay đổi để pipeline biết cần tạo lại embedding.
+For example, a Markdown file has sourceId policy-refund. When its content changes, a new sourceRevision is created. Chunks can still keep their logical keys by section, while contentHash changes so the pipeline knows it needs to regenerate embeddings.
 
-## 4. Tính fingerprint để nhận biết thay đổi
+## 4. Computing Fingerprints to Detect Changes
 
-Fingerprint là giá trị hash được tính từ dữ liệu đã chuẩn hóa. Nó giúp pipeline so sánh nguồn hiện tại với lần ingest trước mà không phải embedding lại mọi chunk.
+A fingerprint is a hash value computed from normalized data. It helps the pipeline compare the current source with the previous ingestion without having to re-embed every chunk.
 
-Có thể tính contentHash cấp nguồn từ:
+A source-level contentHash can be computed from:
 
-- Nội dung văn bản đã trích xuất và chuẩn hóa theo quy tắc ổn định.
-- Các thuộc tính nguồn có ảnh hưởng đến nội dung tìm kiếm.
-- Phiên bản parser nếu kết quả parse có thể thay đổi theo parser.
+- Extracted text content normalized according to stable rules.
+- Source attributes that affect searchable content.
+- Parser version if parsing output can vary across parser versions.
 
-Ở cấp chunk, chunkHash nên phản ánh nội dung thực tế được gửi vào EmbeddingModel, bao gồm ngữ cảnh tiêu đề nếu pipeline ghép tiêu đề vào chunk. Nếu metadata ảnh hưởng đến nội dung embedding, nó cũng phải được phản ánh trong fingerprint tương ứng.
+At the chunk level, chunkHash should reflect the actual content sent to EmbeddingModel, including heading context if the pipeline prepends headings to the chunk. If metadata affects the embedded content, it must also be reflected in the corresponding fingerprint.
 
-Ví dụ Java tính SHA-256:
+Java example for computing SHA-256:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -113,53 +113,53 @@ public final class Fingerprints {
 }
 ~~~
 
-Chuẩn hóa phải có quy tắc rõ ràng. Ví dụ, chuẩn hóa newline từ CRLF sang LF có thể tránh xem một thay đổi định dạng dòng là thay đổi nội dung. Nhưng không được xóa dấu câu, khoảng trắng trong code, số liệu hoặc ký tự có ý nghĩa nếu chúng làm thay đổi nội dung được embedding.
+Normalization must follow clear rules. For example, normalizing newlines from CRLF to LF can avoid treating a line-ending change as a content change. However, do not strip punctuation, whitespace inside code, numbers, or meaningful characters if they alter the embedded content.
 
-Không tính hash từ metadata thay đổi theo từng lần chạy như ingestedAt hoặc ingestionRunId. Nếu đưa timestamp vào fingerprint, cùng tài liệu sẽ luôn bị xem là mới và pipeline mất khả năng bỏ qua.
+Do not compute hashes from metadata that changes per run, such as ingestedAt or ingestionRunId. Including a timestamp in the fingerprint makes the same document always appear new, causing the pipeline to lose its ability to skip unchanged data.
 
-## 5. Chọn chiến lược định danh chunk
+## 5. Choosing a Chunk Identification Strategy
 
-Có hai cách phổ biến để xây dựng ID, mỗi cách phục vụ một chiến lược cập nhật khác nhau.
+There are two common ways to construct IDs, each serving a different update strategy.
 
-### 5.1. ID ổn định theo vị trí logic
+### 5.1. Stable ID Based on Logical Location
 
-ID được tạo từ sourceId, tenant và khóa logic của chunk, không chứa contentHash:
+The ID is generated from sourceId, tenant, and the chunk's logical key, without including contentHash:
 
 ~~~text
 tenant-a | policy-refund | section:eligibility
 tenant-a | policy-refund | section:processing-time
 ~~~
 
-Khi nội dung section thay đổi, chunk giữ cùng ID. Pipeline cần cập nhật nội dung và embedding tại ID đó. Cách này thuận tiện khi backend hỗ trợ upsert hoặc ứng dụng có thao tác thay thế được kiểm soát.
+When section content changes, the chunk keeps the same ID. The pipeline needs to update the content and embedding at that ID. This approach is convenient when the backend supports upsert or the application has a controlled replacement operation.
 
-Hạn chế: nếu backend không hỗ trợ upsert, pipeline phải thực hiện xóa/thêm hoặc dùng API cập nhật riêng. Cần quản lý tình huống thao tác xóa thành công nhưng thao tác thêm thất bại.
+Limitation: if the backend does not support upsert, the pipeline must perform delete/add or use a dedicated update API. You need to handle the case where the delete succeeds but the add fails.
 
-### 5.2. ID gắn với fingerprint nội dung
+### 5.2. ID Tied to Content Fingerprint
 
-ID được tạo từ sourceId, logical key và chunkHash:
+The ID is generated from sourceId, logical key, and chunkHash:
 
 ~~~text
 policy-refund | section:eligibility | hash:ab12...
 ~~~
 
-Khi nội dung thay đổi, ID mới được tạo. Pipeline ghi chunk mới, xác minh thành công rồi xóa chunk cũ. Cách này phù hợp với chiến lược thay thế theo phiên bản hoặc blue/green, nhưng cần manifest để biết ID cũ nào phải dọn.
+When content changes, a new ID is created. The pipeline writes the new chunk, verifies success, and then deletes the old chunk. This approach fits versioned replacement or blue/green strategies, but requires a manifest to know which old IDs must be cleaned up.
 
-### 5.3. So sánh hai chiến lược
+### 5.3. Comparing the Two Strategies
 
-| Tiêu chí | ID ổn định theo logical key | ID gắn với content hash |
+| Criterion | Stable ID by Logical Key | ID Tied to Content Hash |
 |---|---|---|
-| Nội dung không đổi | Giữ ID và có thể bỏ qua | Giữ ID nếu hash không đổi |
-| Nội dung thay đổi | Cập nhật cùng ID | Tạo ID mới |
-| Yêu cầu backend | Cần upsert hoặc cơ chế thay thế | Cần add mới và dọn ID cũ |
-| Rollback | Cần bản sao hoặc lịch sử riêng | Có thể giữ bản cũ tới khi kích hoạt xong |
-| Dọn chunk biến mất | Cần so sánh manifest | Cần so sánh manifest |
-| Phù hợp | Nguồn cần một bản hiện hành và backend có cập nhật đáng tin cậy | Cần triển khai phiên bản mới an toàn |
+| Unchanged content | Keeps ID and can be skipped | Keeps ID if hash is unchanged |
+| Changed content | Updates the same ID | Creates a new ID |
+| Backend requirement | Needs upsert or replacement mechanism | Needs new add and cleanup of old IDs |
+| Rollback | Needs separate copy or history | Can keep the old version until activation completes |
+| Cleaning up disappeared chunks | Needs manifest comparison | Needs manifest comparison |
+| Best suited for | Sources needing one active copy and a backend with reliable updates | Safely rolling out a new version |
 
-Không ghép sourceRevision vào ID một cách máy móc nếu không có chính sách dọn phiên bản cũ. Làm vậy sẽ tạo ID mới ở mọi lần nguồn đổi và có thể để lại toàn bộ vector cũ.
+Do not mechanically concatenate sourceRevision into the ID without a cleanup policy for old versions. Doing so creates new IDs on every source change and can leave all old vectors behind.
 
-## 6. Tạo ID xác định trong Java
+## 6. Generating Deterministic IDs in Java
 
-Nếu cần một ID chuỗi ổn định từ khóa logic, có thể sử dụng UUID xác định:
+If you need a stable string ID from a logical key, you can use a deterministic UUID:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -191,81 +191,81 @@ public final class ChunkIds {
 }
 ~~~
 
-UUID được tạo từ cùng chuỗi đầu vào sẽ có cùng giá trị. Cần chuẩn hóa cách viết tenantId, sourceId và logicalKey trước khi ghép để tránh hai cách biểu diễn của cùng một thực thể tạo ra hai ID khác nhau.
+A UUID generated from the same input string will have the same value. You must normalize how tenantId, sourceId, and logicalKey are formatted before joining them so two representations of the same entity do not produce two different IDs.
 
-Không dùng riêng chunkIndex làm khóa logic nếu chunker có thể thay đổi ranh giới. Khi thêm một đoạn ở đầu tài liệu, mọi chunk phía sau có thể đổi index dù nội dung của chúng không đổi. Với tài liệu có cấu trúc, logicalKey có thể dựa trên section ID, heading path đã chuẩn hóa hoặc ID nghiệp vụ. Với dữ liệu không có cấu trúc ổn định, content hash kết hợp vị trí nguồn có thể phù hợp hơn, nhưng cần chấp nhận rằng chỉnh sửa nhỏ có thể tạo ID mới.
+Do not use chunkIndex alone as the logical key if the chunker can shift boundaries. Inserting a paragraph at the beginning of a document can shift the index of every subsequent chunk even if their content has not changed. For structured documents, logicalKey can be based on a section ID, normalized heading path, or business ID. For unstructured data, a content hash combined with source position may be more suitable, though you must accept that small edits can generate new IDs.
 
-## 7. Manifest là nguồn sự thật về các chunk hiện hành
+## 7. Manifest as the Source of Truth for Active Chunks
 
-Pipeline cần biết nguồn hiện có những chunk nào và phiên bản nào đang được công bố. Manifest lưu trạng thái mong đợi để so sánh với dữ liệu đã ghi.
+The pipeline needs to know which chunks a source currently has and which version is published. The manifest stores the expected state to compare against what has been written.
 
-Một manifest cấp nguồn có thể gồm:
+A source-level manifest can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| sourceId | Định danh nguồn |
-| sourceRevision | Phiên bản nguồn hiện tại |
-| sourceHash | Fingerprint nội dung nguồn |
-| parserVersion | Phiên bản parser |
-| chunkerVersion | Phiên bản quy tắc chia |
-| embeddingModel | Model tạo vector |
-| activeGeneration | Thế hệ dữ liệu đang được truy vấn |
-| expectedChunkCount | Số chunk mong đợi |
-| completedChunkCount | Số chunk đã xác minh ghi thành công |
-| ingestionStatus | PENDING, PROCESSING, READY, FAILED hoặc trạng thái tương đương |
-| updatedAt | Thời điểm cập nhật manifest |
+| sourceId | Source identifier |
+| sourceRevision | Current source revision |
+| sourceHash | Source content fingerprint |
+| parserVersion | Parser version |
+| chunkerVersion | Splitting rules version |
+| embeddingModel | Model that generates vectors |
+| activeGeneration | Data generation currently being queried |
+| expectedChunkCount | Number of expected chunks |
+| completedChunkCount | Number of chunks verified as successfully written |
+| ingestionStatus | PENDING, PROCESSING, READY, FAILED, or equivalent status |
+| updatedAt | Timestamp when the manifest was updated |
 
-Manifest chunk có thể lưu:
+A chunk manifest can store:
 
-- chunkId và chunkLogicalKey.
+- chunkId and chunkLogicalKey.
 - chunkHash.
-- chunkIndex hoặc vị trí nguồn.
-- sourceId và generation.
-- trạng thái embedding/ghi.
-- thời điểm xác minh thành công.
+- chunkIndex or source position.
+- sourceId and generation.
+- embedding/write status.
+- timestamp of successful verification.
 
-Manifest có thể nằm trong một database quan hệ hoặc kho trạng thái bền vững. Không nên chỉ giữ manifest trong RAM của worker vì tiến trình có thể dừng giữa chừng và mất thông tin về những chunk đã ghi.
+The manifest can live in a relational database or a durable state store. You should not keep the manifest only in worker RAM because a process can stop mid-way and lose information about which chunks were already written.
 
-## 8. Quy trình so sánh trước khi tạo embedding
+## 8. Comparison Workflow Before Generating Embeddings
 
-Khi một nguồn được nhận lại, pipeline nên kiểm tra theo thứ tự:
+When a source is received again, the pipeline should check in order:
 
-1. Xác định sourceId và tenant từ nguồn tin cậy.
-2. Đọc nguồn và tính sourceHash.
-3. So sánh sourceHash với manifest hiện hành.
-4. Nếu nội dung và các phiên bản parser/chunker/model đều không đổi, đánh dấu nguồn không cần xử lý.
-5. Nếu có thay đổi, parse và chunk theo cấu hình đã chọn.
-6. Tính chunkHash và logical key cho từng chunk.
-7. So sánh tập chunk mới với manifest cũ để phân loại giữ nguyên, thay đổi, thêm mới và bị loại bỏ.
-8. Chỉ tạo embedding cho chunk cần thiết.
-9. Ghi và xác minh dữ liệu mới.
-10. Công bố manifest mới, sau đó dọn dữ liệu cũ theo chiến lược đã chọn.
+1. Determine sourceId and tenant from a trusted source.
+2. Read the source and compute sourceHash.
+3. Compare sourceHash with the current manifest.
+4. If the content and parser/chunker/model versions are all unchanged, mark the source as requiring no processing.
+5. If there are changes, parse and chunk according to the selected configuration.
+6. Compute chunkHash and logical key for each chunk.
+7. Compare the new chunk set with the old manifest to classify unchanged, changed, added, and removed chunks.
+8. Generate embeddings only for the chunks that require it.
+9. Write and verify the new data.
+10. Publish the new manifest, then clean up old data according to the chosen strategy.
 
-Điểm quan trọng là bỏ qua embedding khi dữ liệu không đổi. Việc này giảm request tới provider, chi phí token và thời gian ingest. Nếu chỉ so sánh sourceHash mà bỏ qua phiên bản chunker hoặc embedding model, pipeline có thể giữ vector không còn phù hợp với cấu hình mới.
+The key point is skipping embedding when data has not changed. This reduces requests to the provider, token cost, and ingestion time. If you only compare sourceHash and ignore the chunker or embedding model version, the pipeline can keep vectors that no longer match the new configuration.
 
-## 9. Phân loại chunk qua hai lần ingest
+## 9. Classifying Chunks Across Two Ingestion Runs
 
-Giả sử manifest cũ chứa tập ID A và manifest mới sau khi chunking chứa tập ID B:
+Suppose the old manifest contains ID set A and the new manifest after chunking contains ID set B:
 
-- **Unchanged:** ID và chunkHash giống nhau.
-- **Changed:** logical key giống nhau nhưng chunkHash khác.
-- **Added:** có trong B nhưng chưa có trong A.
-- **Removed:** có trong A nhưng không còn trong B.
+- **Unchanged:** identical ID and chunkHash.
+- **Changed:** identical logical key but different chunkHash.
+- **Added:** present in B but not in A.
+- **Removed:** present in A but no longer in B.
 
-Ví dụ:
+For example:
 
-| Logical key | Manifest cũ | Manifest mới | Hành động |
+| Logical Key | Old Manifest | New Manifest | Action |
 |---|---|---|---|
-| section:intro | hash-a | hash-a | Giữ nguyên, bỏ qua embedding |
-| section:eligibility | hash-b | hash-c | Cập nhật hoặc thay thế |
-| section:fees | Không có | hash-d | Tạo mới |
-| section:old-process | hash-e | Không có | Xóa hoặc đánh dấu inactive |
+| section:intro | hash-a | hash-a | Keep unchanged, skip embedding |
+| section:eligibility | hash-b | hash-c | Update or replace |
+| section:fees | Not present | hash-d | Create new |
+| section:old-process | hash-e | Not present | Delete or mark inactive |
 
-Nếu không có logical key ổn định, có thể so sánh theo chunkId hoặc hash. Tuy nhiên, việc đổi chunker có thể làm nhiều chunk bị phân loại thành added/removed dù nội dung tương tự. Cần xem chunkerVersion là một phần của cấu hình generation và chủ động tái tạo tập chunk khi phiên bản thay đổi.
+If you do not have a stable logical key, you can compare by chunkId or hash. However, changing the chunker can cause many chunks to be classified as added/removed even when the content is similar. Treat chunkerVersion as part of the generation configuration and proactively regenerate the chunk set when the version changes.
 
-## 10. Ghi Document với ID và metadata rõ ràng trong Spring AI
+## 10. Writing Documents with Explicit ID and Metadata in Spring AI
 
-Sau khi xác định chunk cần ghi, tạo Document với ID ổn định và metadata phục vụ truy vết:
+After determining the chunks to write, create a Document with a stable ID and metadata for traceability:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -289,52 +289,52 @@ Document document = Document.builder()
     .build();
 ~~~
 
-Sau đó có thể gửi Document tới VectorStore:
+Then you can send the Document to VectorStore:
 
 ~~~java
 vectorStore.add(List.of(document));
 ~~~
 
-ID được gán rõ giúp pipeline có thể đối chiếu và xác minh bản ghi. Tuy nhiên, không suy ra rằng gọi add với ID đã tồn tại luôn cập nhật bản ghi cũ. Một backend có thể upsert, backend khác có thể từ chối duplicate hoặc xử lý theo quy tắc riêng. Phải kiểm tra implementation và thử nghiệm hành vi ghi lặp trước khi dựa vào ID ổn định.
+An explicitly assigned ID helps the pipeline reconcile and verify records. However, do not assume that calling add with an existing ID always updates the old record. One backend might upsert, while another might reject duplicates or handle them according to its own rules. You must check the implementation and test repeated write behavior before relying on stable IDs.
 
-Nếu backend không hỗ trợ upsert theo cách cần thiết, có thể xây dựng adapter riêng thực hiện thao tác thay thế hoặc dùng chiến lược generation mới. Không cập nhật metadata hoặc nội dung trực tiếp ở backend mà bỏ qua bước tạo lại embedding khi văn bản đã thay đổi.
+If the backend does not support upsert in the required manner, you can build a custom adapter that performs a replacement operation or use a new generation strategy. Do not update metadata or content directly in the backend while skipping the embedding regeneration step when the text has changed.
 
-## 11. Hai cách thay thế dữ liệu khi chunk thay đổi
+## 11. Two Ways to Replace Data When Chunks Change
 
-### 11.1. Xóa rồi thêm lại
+### 11.1. Delete Then Re-add
 
-Với nguồn nhỏ và backend có thao tác xóa theo ID đáng tin cậy, pipeline có thể:
+For small sources and backends with reliable delete-by-ID operations, the pipeline can:
 
-1. Xác định ID cũ cần thay.
-2. Xóa ID cũ.
-3. Tạo embedding và ghi Document mới.
-4. Xác minh bản ghi mới.
-5. Cập nhật manifest.
+1. Identify old IDs that need replacement.
+2. Delete the old IDs.
+3. Generate embeddings and write the new Documents.
+4. Verify the new records.
+5. Update the manifest.
 
-Ưu điểm là dễ hiểu và không giữ hai bản cùng logical key sau khi hoàn tất. Nhược điểm là nếu xóa thành công nhưng tạo mới thất bại, dữ liệu có thể tạm thời biến mất. Nếu xóa cả nguồn trước khi nạp lại, một lỗi giữa chừng có thể làm mất toàn bộ khả năng truy xuất của tài liệu.
+The advantage is simplicity and avoiding two versions with the same logical key after completion. The disadvantage is that if the delete succeeds but creating the new records fails, data can temporarily disappear. If you delete the entire source before reloading, a mid-run failure can eliminate all retrievability for that document.
 
-Vì vậy, không nên xóa toàn bộ generation đang hoạt động trước khi generation mới đã sẵn sàng, trừ khi nghiệp vụ chấp nhận khoảng thời gian không có dữ liệu.
+Therefore, you should not delete the entire active generation before the new generation is ready, unless the business accepts a period with missing data.
 
-### 11.2. Ghi generation mới rồi chuyển active
+### 11.2. Write a New Generation Then Switch Active
 
-Với tài liệu quan trọng, tạo generation mới độc lập:
+For critical documents, create an independent new generation:
 
-1. Sinh generationId mới.
-2. Ghi toàn bộ chunk vào generation mới với metadata generationId.
-3. Xác minh số lượng, ID, nội dung và khả năng tìm kiếm.
-4. Cập nhật manifest để generation mới trở thành active.
-5. Truy vấn chỉ lấy generation active.
-6. Xóa generation cũ sau thời gian giữ lại hoặc khi rollback không còn cần.
+1. Generate a new generationId.
+2. Write all chunks into the new generation with generationId metadata.
+3. Verify record count, IDs, content, and searchability.
+4. Update the manifest so the new generation becomes active.
+5. Query only the active generation.
+6. Delete the old generation after a retention period or once rollback is no longer needed.
 
-Cách này giảm rủi ro công bố một tập dữ liệu chỉ được ghi một phần. Việc chuyển active thường được quản lý ở database manifest hoặc cấu hình truy vấn; không mặc định thao tác ghi vector và đổi manifest nằm trong cùng transaction.
+This approach reduces the risk of publishing a partially written dataset. Switching active is typically managed in the manifest database or query configuration; do not assume vector writes and manifest updates happen within the same transaction.
 
-Filter generation phải được tạo ở phía máy chủ. Nếu truy vấn quên lọc generation, người dùng có thể nhận cả nội dung cũ và mới. Hãy kiểm tra mọi đường tìm kiếm, kể cả API truy vấn theo ID.
+The generation filter must be constructed server-side. If a query forgets to filter by generation, users may receive both old and new content. Check every search path, including lookup-by-ID APIs.
 
-## 12. Xử lý chunk bị xóa khỏi nguồn
+## 12. Handling Chunks Removed from the Source
 
-Một lỗi thường gặp là chỉ thêm hoặc cập nhật chunk mới nhưng không xóa chunk đã biến mất. Ví dụ tài liệu cũ có năm section, tài liệu mới chỉ còn bốn section. Nếu pipeline chỉ ghi bốn chunk mới, chunk của section thứ năm có thể vẫn được tìm thấy.
+A common bug is only adding or updating new chunks without deleting chunks that disappeared. For example, an old document had five sections, and the new document only has four. If the pipeline only writes the four new chunks, the chunk from the fifth section may still be returned in searches.
 
-Manifest mới là cơ sở để xác định chunk đã bị loại:
+The new manifest is the basis for identifying removed chunks:
 
 ~~~text
 oldChunkIds = {A, B, C, D, E}
@@ -345,79 +345,79 @@ removed   = {C, E}
 added     = {F}
 ~~~
 
-Chỉ xóa ID thuộc đúng sourceId và generation cần xử lý. Không xóa dựa trên chunkIndex đơn lẻ vì nhiều nguồn có thể có cùng chỉ số. Nếu backend không hỗ trợ filter delete an toàn, lấy danh sách ID từ manifest rồi xóa theo batch.
+Only delete IDs belonging to the right sourceId and target generation. Do not delete based on chunkIndex alone because multiple sources can share the same indices. If the backend does not support safe filter deletes, retrieve the list of IDs from the manifest and delete in batches.
 
-Khi nguồn bị xóa hoàn toàn, tạo tombstone trong manifest để pipeline biết đây là yêu cầu xóa chứ không phải lỗi đọc nguồn. Sau đó xóa hoặc vô hiệu hóa toàn bộ chunk của sourceId, xác minh không còn kết quả và ghi nhận thời điểm hoàn tất.
+When a source is completely deleted, create a tombstone in the manifest so the pipeline knows this is a deletion request rather than a source-read error. Then delete or deactivate all chunks for that sourceId, verify no results remain, and record the completion timestamp.
 
-## 13. Quản lý trạng thái job và retry
+## 13. Managing Job State and Retries
 
-Một ingestion job nên có trạng thái đủ rõ để tiếp tục sau lỗi:
+An ingestion job should have clear enough states to resume after failure:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| DISCOVERED | Đã phát hiện nguồn cần xử lý |
-| CLAIMED | Worker đã nhận quyền xử lý nguồn |
-| EXTRACTING | Đang đọc và trích xuất nội dung |
-| CHUNKING | Đang tạo chunk và fingerprint |
-| EMBEDDING | Đang gọi EmbeddingModel |
-| WRITING | Đang ghi vào VectorStore |
-| VERIFYING | Đang kiểm tra dữ liệu đã ghi |
-| READY | Generation mới đã được xác minh và công bố |
-| FAILED | Lỗi cần xử lý hoặc retry |
-| SUPERSEDED | Job bị thay thế bởi revision mới hơn |
+| DISCOVERED | Source needing processing has been discovered |
+| CLAIMED | A worker has claimed ownership to process the source |
+| EXTRACTING | Reading and extracting content |
+| CHUNKING | Creating chunks and fingerprints |
+| EMBEDDING | Calling EmbeddingModel |
+| WRITING | Writing to VectorStore |
+| VERIFYING | Checking written data |
+| READY | New generation has been verified and published |
+| FAILED | Error requiring handling or retry |
+| SUPERSEDED | Job replaced by a newer revision |
 
-Khi retry, không nhất thiết phải chạy lại tất cả bước. Pipeline có thể đọc manifest và trạng thái từng chunk để bỏ qua phần đã xác minh thành công. Tuy nhiên, không được chỉ dựa vào trạng thái worker ghi trước khi gọi backend; timeout có thể xảy ra sau khi Redis hoặc database đã ghi thành công nhưng trước khi ứng dụng nhận phản hồi.
+When retrying, it is not always necessary to rerun every step. The pipeline can read the manifest and per-chunk status to skip parts already verified as successful. However, do not rely solely on the state written by a worker before calling the backend; a timeout can occur after Redis or the database succeeded in writing, but before the application received the response.
 
-Trong tình huống không rõ thao tác ghi đã thành công hay chưa, truy vấn kiểm tra theo ID hoặc dùng API idempotent của backend trước khi gửi lại. Nếu backend không thể xác minh theo ID qua abstraction chung, cần adapter hoặc truy vấn quản trị riêng.
+When it is unclear whether a write succeeded, query by ID to check or use an idempotent backend API before resending. If the backend cannot verify by ID through the common abstraction, a dedicated adapter or administrative query is needed.
 
-## 14. Tránh hai worker xử lý cùng một nguồn
+## 14. Preventing Two Workers from Processing the Same Source
 
-Hai job đồng thời có thể cùng đọc revision cũ, tạo generation mới và ghi đè manifest của nhau. Cần cơ chế claim hoặc khóa theo sourceId:
+Two concurrent jobs can read the same old revision, create new generations, and overwrite each other's manifests. You need a claim or locking mechanism keyed by sourceId:
 
-- Dùng unique constraint hoặc lease trong bảng job.
-- Dùng optimistic locking với revision của manifest.
-- Dùng distributed lock có TTL nếu phù hợp với hạ tầng.
-- Kiểm tra job vẫn sở hữu lease trước khi công bố generation.
-- Dùng sourceRevision để ngăn job cũ ghi đè kết quả của revision mới.
+- Use a unique constraint or lease in the job table.
+- Use optimistic locking with the manifest revision.
+- Use a distributed lock with a TTL if appropriate for the infrastructure.
+- Verify that the job still holds the lease before publishing the generation.
+- Use sourceRevision to prevent an older job from overwriting the result of a newer revision.
 
-Ví dụ logic claim:
+Example claim logic:
 
 ~~~text
 claim(sourceId, requestedRevision):
-    đọc manifest và lock hiện tại
-    nếu worker khác đang giữ lease còn hiệu lực:
-        trả BUSY
-    nếu requestedRevision cũ hơn revision mới nhất:
-        trả SUPERSEDED
-    tạo lease với ownerId và expiresAt
-    trả CLAIMED
+    read current manifest and lock
+    if another worker holds an active lease:
+        return BUSY
+    if requestedRevision is older than latest revision:
+        return SUPERSEDED
+    create lease with ownerId and expiresAt
+    return CLAIMED
 ~~~
 
-Lease cần có thời hạn và cơ chế gia hạn khi job chạy lâu. Khi worker chết, lease hết hạn để job khác có thể tiếp tục. Khi worker cũ quay lại sau khi lease hết hạn, nó phải kiểm tra owner token hoặc revision trước khi ghi manifest; không được tiếp tục công bố dữ liệu dựa trên quyền đã hết hiệu lực.
+A lease needs an expiration time and a renewal mechanism for long-running jobs. When a worker dies, the lease expires so another job can continue. When an old worker comes back after its lease has expired, it must verify its owner token or revision before writing the manifest; it must not continue publishing data based on an expired claim.
 
-Không dùng khóa trong bộ nhớ JVM để điều phối nhiều instance. Khóa cục bộ chỉ bảo vệ các thread trong cùng tiến trình và không ngăn một replica khác xử lý cùng nguồn.
+Do not use in-memory JVM locks to coordinate multiple instances. Local locks only protect threads within the same process and do not prevent another replica from processing the same source.
 
-## 15. Xử lý thay đổi parser, chunker và embedding model
+## 15. Handling Parser, Chunker, and Embedding Model Changes
 
-Ngay cả khi file nguồn không đổi, kết quả vector vẫn có thể cần tạo lại khi cấu hình pipeline thay đổi:
+Even when the source file has not changed, vector results may still need regeneration when pipeline configuration changes:
 
-| Thay đổi | Có cần xử lý lại? | Lý do |
+| Change | Reprocessing Needed? | Reason |
 |---|---|---|
-| Parser đổi cách trích xuất | Thường có | Văn bản đầu vào có thể thay đổi |
-| Chunker đổi kích thước hoặc ranh giới | Có | Tập chunk và ID có thể thay đổi |
-| Quy tắc ghép heading/metadata vào text đổi | Có | Nội dung embedding thay đổi |
-| Embedding model hoặc model version đổi | Có | Vector thuộc không gian embedding khác |
-| Số chiều embedding đổi | Có | Index/schema vector không còn tương thích |
-| Chỉ thay thông tin mô tả không tham gia embedding | Tùy chính sách | Có thể chỉ cần cập nhật metadata |
-| Chỉ thay ingestedAt | Không cần tạo embedding | Đây là thông tin vận hành, không phải nội dung |
+| Parser changes extraction logic | Usually yes | Input text may change |
+| Chunker changes size or boundaries | Yes | Chunk set and IDs may change |
+| Rules for prepending heading/metadata to text change | Yes | Embedded content changes |
+| Embedding model or model version changes | Yes | Vectors belong to a different embedding space |
+| Embedding dimensions change | Yes | Vector index/schema is no longer compatible |
+| Only descriptive metadata not part of embedding changes | Depends on policy | May only need a metadata update |
+| Only ingestedAt changes | No embedding needed | This is operational info, not content |
 
-Nên lưu parserVersion, chunkerVersion, embeddingModel và cấu hình liên quan trong manifest. Fingerprint của pipeline có thể được tính từ các phiên bản này để xác định generation hiện tại có còn hợp lệ hay không.
+Store parserVersion, chunkerVersion, embeddingModel, and related configuration in the manifest. A pipeline fingerprint can be computed from these versions to determine whether the current generation is still valid.
 
-Khi đổi embedding model, không trộn vector cũ và mới trong cùng index nếu chúng không cùng không gian biểu diễn. Tạo generation hoặc index mới, embedding lại tài liệu, kiểm thử truy xuất rồi chuyển traffic.
+When changing the embedding model, do not mix old and new vectors in the same index if they do not share the same representation space. Create a new generation or index, re-embed documents, test retrieval, and then shift traffic.
 
-## 16. Ví dụ bộ điều phối ingest ở cấp ứng dụng
+## 16. Application-Level Ingestion Orchestrator Example
 
-Ví dụ dưới đây mô tả cấu trúc điều phối, không phải một API có sẵn của Spring AI. Các thành phần repository, manifest và vector store adapter do ứng dụng triển khai:
+The example below illustrates the orchestration structure, not a built-in Spring AI API. The repository, manifest, and vector store adapter components are implemented by the application:
 
 ~~~java
 public IngestionOutcome ingest(Source source) {
@@ -469,121 +469,121 @@ public IngestionOutcome ingest(Source source) {
 }
 ~~~
 
-Trong triển khai thực tế, cần xử lý việc lease hết hạn, exception, retry, ghi manifest và xác minh từng chunk. Phần finally chỉ minh họa việc giải phóng khóa; nếu worker không còn sở hữu lease thì thao tác release phải kiểm tra owner token để không xóa lease của worker mới.
+In a real implementation, you need to handle lease expiration, exceptions, retries, manifest persistence, and per-chunk verification. The finally block only illustrates releasing the lock; if the worker no longer owns the lease, the release operation must check the owner token so it does not delete a new worker's lease.
 
-Điểm quan trọng của bộ điều phối là so sánh sourceHash và pipelineVersion trước khi gọi embedding. Khi không thay đổi, pipeline kết thúc sớm. Khi có thay đổi, nó lập kế hoạch tập chunk mong đợi, ghi và xác minh generation mới rồi mới công bố.
+The key part of the orchestrator is comparing sourceHash and pipelineVersion before calling embedding. When unchanged, the pipeline exits early. When changed, it plans the expected chunk set, writes and verifies the new generation, and only then publishes it.
 
-## 17. Chọn điểm kiểm tra sau khi ghi
+## 17. Verification Checkpoints After Writing
 
-Một lệnh add hoàn tất không đồng nghĩa toàn bộ pipeline đã hoàn tất. Cần xác minh:
+A completed add call does not mean the entire pipeline is complete. You must verify:
 
-- Mỗi chunk mong đợi có ID đúng.
-- Nội dung lưu trữ khớp chunkText đã chuẩn hóa.
-- Metadata có sourceId, sourceRevision, generation và chunkHash đúng.
-- Vector đã được lập chỉ mục với đúng số chiều.
-- Không có ID ngoài manifest hiện hành.
-- Chunk bị xóa không còn được truy xuất.
-- Truy vấn mẫu tìm được nội dung mới và không trả phiên bản cũ.
+- Every expected chunk has the correct ID.
+- Stored content matches normalized chunkText.
+- Metadata has the correct sourceId, sourceRevision, generation, and chunkHash.
+- Vectors are indexed with the correct dimensions.
+- No IDs exist outside the current manifest.
+- Deleted chunks are no longer retrieved.
+- Sample queries find the new content and do not return old versions.
 
-Với PGvector, có thể dùng truy vấn chỉ đọc theo ID hoặc source metadata để đối chiếu. Với Redis, có thể dùng Search index hoặc API quản trị theo ID phù hợp. Với mỗi backend, giữ adapter xác minh riêng vì VectorStore abstraction không bảo đảm một API đọc Document theo ID dùng chung.
+With PGvector, you can use read-only queries by ID or source metadata to reconcile. With Redis, you can use the Search index or an appropriate administrative API by ID. Maintain a dedicated verification adapter per backend because the VectorStore abstraction does not guarantee a common API for reading Documents by ID.
 
-Nếu ghi theo batch, backend có thể xử lý một phần thành công trước khi batch báo lỗi. Lưu kết quả theo từng chunk hoặc xác minh lại toàn bộ ID mong đợi trước khi retry. Không giả định batch add luôn nguyên tử trên mọi vector store.
+If writing in batches, the backend may partially succeed before the batch reports an error. Persist results per chunk or re-verify all expected IDs before retrying. Do not assume batch add is atomic across all vector stores.
 
-## 18. Đo hiệu quả và phát hiện bản ghi trùng
+## 18. Measuring Effectiveness and Detecting Duplicates
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| sourceIngestCount | Số nguồn được nhận xử lý |
-| unchangedSourceCount | Số nguồn được bỏ qua do không đổi |
-| chunkExpectedCount | Số chunk mong đợi |
-| chunkUnchangedCount | Số chunk được tái sử dụng |
-| chunkAddedCount | Số chunk mới |
-| chunkUpdatedCount | Số chunk thay đổi |
-| chunkRemovedCount | Số chunk cần dọn |
-| embeddingRequestCount | Số request tạo embedding |
-| vectorWriteCount | Số thao tác ghi |
-| retryCount | Số lần retry |
-| duplicateDetectedCount | Số bản ghi trùng được phát hiện |
-| generationVerifyFailureCount | Số generation không qua xác minh |
+| sourceIngestCount | Number of sources received for processing |
+| unchangedSourceCount | Number of sources skipped due to no changes |
+| chunkExpectedCount | Number of expected chunks |
+| chunkUnchangedCount | Number of reused chunks |
+| chunkAddedCount | Number of new chunks |
+| chunkUpdatedCount | Number of changed chunks |
+| chunkRemovedCount | Number of chunks needing cleanup |
+| embeddingRequestCount | Number of embedding generation requests |
+| vectorWriteCount | Number of write operations |
+| retryCount | Number of retries |
+| duplicateDetectedCount | Number of duplicate records detected |
+| generationVerifyFailureCount | Number of generations failing verification |
 
-Một nguồn không đổi nên có embeddingRequestCount gần bằng không sau lần ingest đầu, trừ trường hợp cache hoặc model yêu cầu xử lý lại. Nếu cùng sourceHash và pipelineVersion nhưng số chunk trong kho vẫn tăng sau mỗi lần chạy, có thể ID không ổn định hoặc backend không xử lý ID trùng như mong đợi.
+An unchanged source should have embeddingRequestCount close to zero after the initial ingestion, unless cache or model rules require reprocessing. If sourceHash and pipelineVersion are identical yet the chunk count in the store keeps growing after every run, IDs may be unstable or the backend may not handle duplicate IDs as expected.
 
-Có thể phát hiện trùng theo tổ hợp sourceId, generation, chunkHash hoặc logicalKey. Không dùng nội dung giống nhau trên toàn kho làm tiêu chí xóa tự động, vì hai tài liệu độc lập có thể hợp lệ khi chứa cùng một đoạn văn.
+Duplicates can be detected by the combination of sourceId, generation, chunkHash, or logicalKey. Do not use identical content across the entire store as an automatic deletion criterion, because two independent documents can legitimately contain the same paragraph.
 
-## 19. Kiểm thử tính idempotent
+## 19. Testing Idempotency
 
-Nên kiểm thử các trường hợp sau với backend thật hoặc test container tương thích:
+Test the following cases against a real backend or compatible test container:
 
-1. Ingest một nguồn lần đầu và ghi lại số chunk.
-2. Ingest lại nguyên nguồn; số chunk hiện hành không tăng.
-3. Giả lập timeout sau khi backend đã ghi; retry không tạo bản sao.
-4. Thay đổi một đoạn; chỉ chunk liên quan được tạo lại hoặc thay thế.
-5. Xóa một section; chunk cũ không còn được tìm thấy.
-6. Thay chunkerVersion; generation mới được tạo và generation cũ được dọn theo chính sách.
-7. Thay embeddingModel; vector được tạo lại trong không gian mới.
-8. Hai worker cùng nhận một sourceId; chỉ một worker công bố phiên bản hiện hành.
-9. Job thất bại sau khi ghi một phần; lần chạy tiếp tục và hội tụ về manifest mong đợi.
-10. Xóa nguồn; tombstone dẫn tới xóa toàn bộ chunk thuộc nguồn đó.
+1. Ingest a source for the first time and record the chunk count.
+2. Re-ingest the exact same source; the active chunk count does not increase.
+3. Simulate a timeout after the backend has written; retry creates no duplicates.
+4. Modify one paragraph; only the affected chunks are regenerated or replaced.
+5. Delete a section; old chunks are no longer found.
+6. Change chunkerVersion; a new generation is created and the old generation is cleaned up according to policy.
+7. Change embeddingModel; vectors are regenerated in the new space.
+8. Two workers receive the same sourceId concurrently; only one worker publishes the active version.
+9. Job fails after partial writes; the next run resumes and converges to the expected manifest.
+10. Delete the source; a tombstone leads to deleting all chunks belonging to that source.
 
-Không chỉ so sánh số lượng bản ghi. Cần so sánh tập ID, hash, metadata, generation và kết quả tìm kiếm. Hai kho có cùng số lượng bản ghi vẫn có thể chứa sai nội dung hoặc còn sót chunk cũ.
+Do not compare record counts alone. Compare the ID set, hashes, metadata, generation, and search results. Two stores with the same record count can still hold wrong content or leftover old chunks.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo UUID ngẫu nhiên mỗi lần ingest | Cùng chunk tạo nhiều bản ghi | Dùng ID xác định từ khóa logic |
-| Cho rằng VectorStore.add luôn upsert | Retry có thể bị từ chối hoặc tạo bản sao | Kiểm tra semantics theo backend |
-| Chỉ so sánh sourceHash | Bỏ sót thay đổi parser, chunker hoặc model | So sánh cả pipelineVersion |
-| Dùng chunkIndex làm ID duy nhất | Chỉnh sửa đầu tài liệu làm ID lệch | Dùng logical key ổn định hơn |
-| Không lưu manifest | Không biết chunk cũ cần xóa | Lưu tập ID và hash đã công bố |
-| Chỉ thêm chunk mới | Chunk đã bị xóa vẫn được truy xuất | So sánh old set và desired set |
-| Xóa dữ liệu cũ trước khi ghi mới | Job lỗi có thể làm tài liệu biến mất | Dùng generation và kích hoạt sau xác minh |
-| Retry mù sau timeout | Không biết thao tác trước đã thành công chưa | Kiểm tra theo ID trước khi retry |
-| Khóa chỉ trong JVM | Worker ở replica khác vẫn chạy đồng thời | Dùng lease/lock dùng chung |
-| Công bố manifest trước khi ghi xong | Truy vấn thấy generation thiếu dữ liệu | Chỉ activate sau verify |
-| Không có tombstone | Nguồn bị xóa nhưng vector vẫn còn | Biểu diễn xóa như một sự kiện vòng đời |
+| Generating random UUIDs on every ingestion | Same chunk creates multiple records | Use deterministic IDs from logical keys |
+| Assuming VectorStore.add always upserts | Retries may be rejected or create duplicates | Check semantics per backend |
+| Comparing only sourceHash | Misses parser, chunker, or model changes | Also compare pipelineVersion |
+| Using chunkIndex as the sole ID | Edits at the start of a document shift IDs | Use a more stable logical key |
+| Not storing a manifest | Unknown which old chunks need deletion | Persist the published set of IDs and hashes |
+| Only adding new chunks | Deleted chunks remain retrievable | Diff old set against desired set |
+| Deleting old data before writing new data | Failed jobs can make documents vanish | Use generations and activate after verification |
+| Blindly retrying after timeout | Unknown whether the previous operation succeeded | Check by ID before retrying |
+| Locking only within the JVM | Workers on other replicas still run concurrently | Use a shared lease/lock |
+| Publishing manifest before writes finish | Queries see a generation missing data | Activate only after verify |
+| No tombstone | Source is deleted but vectors remain | Model deletion as a lifecycle event |
 
-## 21. Quy trình ingest lặp an toàn
+## 21. Safe Repeated Ingestion Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận sự kiện nguồn"] --> B["Claim lease theo sourceId"]
-    B --> C["Đọc nguồn và tính sourceHash"]
-    C --> D{"Hash và pipelineVersion không đổi?"}
-    D -->|Có| E["Đánh dấu unchanged và kết thúc"]
-    D -->|Không| F["Parse và tạo chunk mong đợi"]
-    F --> G["Tính chunkId và chunkHash"]
-    G --> H["So sánh manifest cũ/mới"]
-    H --> I["Tạo embedding cho chunk thay đổi"]
-    I --> J["Ghi generation mới"]
-    J --> K["Xác minh ID, nội dung, metadata và search"]
-    K --> L{"Generation hợp lệ?"}
-    L -->|Không| M["Ghi lỗi và retry có kiểm soát"]
-    L -->|Có| N["Activate manifest mới"]
-    N --> O["Dọn chunk/generation cũ"]
-    O --> P["Ghi nhận READY và release lease"]
-    M --> Q["Giữ generation cũ đang hoạt động"]
+    A["Receive source event"] --> B["Claim lease by sourceId"]
+    B --> C["Read source and compute sourceHash"]
+    C --> D{"Hash and pipelineVersion unchanged?"}
+    D -->|Yes| E["Mark unchanged and finish"]
+    D -->|No| F["Parse and create expected chunks"]
+    F --> G["Compute chunkId and chunkHash"]
+    G --> H["Compare old and new manifests"]
+    H --> I["Generate embeddings for changed chunks"]
+    I --> J["Write new generation"]
+    J --> K["Verify IDs, content, metadata, and search"]
+    K --> L{"Generation valid?"}
+    L -->|No| M["Record error and retry with control"]
+    L -->|Yes| N["Activate new manifest"]
+    N --> O["Clean up old chunks/generation"]
+    O --> P["Mark READY and release lease"]
+    M --> Q["Keep old generation active"]
 ~~~
 
-Quy trình này bảo đảm dữ liệu cũ vẫn có thể phục vụ tìm kiếm trong khi generation mới được chuẩn bị. Nếu nguồn không đổi, pipeline không cần tạo embedding hoặc ghi lại vector. Nếu có thay đổi, chỉ những chunk cần thiết được xử lý và dữ liệu cũ chỉ được dọn sau khi bản mới đã được xác minh.
+This workflow ensures old data can still serve searches while the new generation is being prepared. If the source is unchanged, the pipeline does not need to generate embeddings or rewrite vectors. If there are changes, only the necessary chunks are processed, and old data is cleaned up only after the new version has been verified.
 
-## 22. Nguyên tắc áp dụng trong Spring AI
+## 22. Principles for Applying in Spring AI
 
-Khi thiết kế việc nhập lại dữ liệu không tạo bản ghi trùng, hãy áp dụng:
+When designing data re-ingestion without creating duplicate records, apply the following:
 
-1. Tạo sourceId ổn định và phân biệt sourceRevision với ingestionRunId.
-2. Tính sourceHash và chunkHash từ nội dung chuẩn hóa có quy tắc.
-3. Theo dõi parserVersion, chunkerVersion và embeddingModel trong manifest.
-4. Dùng logical key hoặc content hash để tạo ID xác định cho chunk.
-5. So sánh manifest cũ với tập chunk mong đợi để nhận diện unchanged, changed, added và removed.
-6. Chỉ tạo embedding cho nội dung hoặc cấu hình thực sự thay đổi.
-7. Không giả định VectorStore.add có semantics upsert giống nhau ở mọi backend.
-8. Xác minh ID, nội dung, metadata và khả năng truy xuất trước khi công bố generation.
-9. Dọn chunk cũ và xử lý tombstone khi nguồn hoặc section bị xóa.
-10. Dùng lease, optimistic locking hoặc cơ chế điều phối dùng chung để ngăn ingest cạnh tranh.
-11. Retry dựa trên trạng thái đã xác minh, không gửi lại mù sau timeout.
-12. Theo dõi số chunk, request embedding, bản ghi trùng và lỗi xác minh.
+1. Create a stable sourceId and distinguish sourceRevision from ingestionRunId.
+2. Compute sourceHash and chunkHash from rule-based normalized content.
+3. Track parserVersion, chunkerVersion, and embeddingModel in the manifest.
+4. Use a logical key or content hash to generate deterministic chunk IDs.
+5. Compare the old manifest with the expected chunk set to identify unchanged, changed, added, and removed items.
+6. Generate embeddings only for content or configuration that actually changed.
+7. Do not assume VectorStore.add has identical upsert semantics across all backends.
+8. Verify IDs, content, metadata, and retrievability before publishing a generation.
+9. Clean up old chunks and handle tombstones when a source or section is deleted.
+10. Use leases, optimistic locking, or a shared coordination mechanism to prevent competing ingestions.
+11. Retry based on verified state rather than blindly resending after timeouts.
+12. Monitor chunk counts, embedding requests, duplicate records, and verification failures.
 
-Một ingestion pipeline idempotent không chỉ tránh gọi add hai lần. Nó quản lý trạng thái mong đợi của từng nguồn, biết dữ liệu nào đã có, dữ liệu nào thay đổi và dữ liệu nào phải bị loại bỏ. Khi kết hợp fingerprint, manifest, ID ổn định, xác minh backend và công bố generation có kiểm soát, ứng dụng Spring AI có thể đồng bộ tài liệu lặp lại mà không làm kho vector phình to bởi các bản ghi trùng.
+An idempotent ingestion pipeline does more than avoid calling add twice. It manages the expected state of each source, knows what data already exists, what has changed, and what must be removed. By combining fingerprints, manifests, stable IDs, backend verification, and controlled generation publishing, a Spring AI application can repeatedly synchronize documents without bloating the vector store with duplicate records.

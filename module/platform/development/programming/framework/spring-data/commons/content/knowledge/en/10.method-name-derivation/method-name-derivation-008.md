@@ -1,60 +1,60 @@
-# Distinct, IgnoreCase và AllIgnoreCase
+# Distinct, IgnoreCase, and AllIgnoreCase
 
-## 1. Ba từ khóa, ba phạm vi tác động
+## 1. Three Keywords, Three Scopes of Impact
 
-Tên phương thức suy diễn trong Spring Data không chỉ mô tả thuộc tính và toán tử. Nó còn có thể chứa các từ khóa làm thay đổi cách chọn kết quả hoặc so sánh giá trị. Trong nhóm này, `Distinct`, `IgnoreCase` và `AllIgnoreCase` dễ bị hiểu thành cùng một loại tùy chọn, trong khi chúng tác động đến những phần khác nhau của truy vấn.
+Derived method names in Spring Data do not only describe properties and operators. They can also contain keywords that alter how results are selected or how values are compared. Within this group, `Distinct`, `IgnoreCase`, and `AllIgnoreCase` are easily mistaken for the same kind of option, whereas they affect different parts of the query.
 
-- `Distinct` biểu đạt yêu cầu kết quả phân biệt theo cách mô-đun kho dữ liệu thực thi truy vấn.
-- `IgnoreCase` yêu cầu so sánh không phân biệt hoa thường cho một điều kiện thuộc tính cụ thể.
-- `AllIgnoreCase` yêu cầu áp dụng chế độ không phân biệt hoa thường cho các thuộc tính phù hợp trong phần điều kiện.
+- `Distinct` expresses a requirement for distinct results according to how the data store module executes the query.
+- `IgnoreCase` requests case-insensitive comparison for one specific property condition.
+- `AllIgnoreCase` requests applying case-insensitive mode to all applicable properties in the condition part.
 
-`Distinct` không phải quy tắc chuẩn hóa chuỗi. `IgnoreCase` không tự gộp các bản ghi có cùng tên. `AllIgnoreCase` cũng không tự làm cho mọi kiểu dữ liệu trở thành chuỗi hoặc đổi cách sắp xếp kết quả.
+`Distinct` is not a string normalization rule. `IgnoreCase` does not merge records that share the same name. `AllIgnoreCase` also does not turn every data type into a string or change how results are sorted.
 
-Trong Spring Data Commons, bộ phân tích tên phương thức cung cấp cấu trúc chung để nhận diện các thành phần này. Mô-đun kho dữ liệu chịu trách nhiệm chuyển cấu trúc đó thành truy vấn và xác định mức hỗ trợ thực tế. Việc một từ khóa được bộ phân tích nhận diện chưa đủ để kết luận mọi kho dữ liệu thực hiện nó giống nhau.
+In Spring Data Commons, the method name parser provides the common structure for recognizing these elements. The data store module is responsible for translating that structure into a query and determining actual support levels. Having a keyword recognized by the parser is not enough to conclude that every data store executes it identically.
 
-Bài học dùng Spring Data JPA để minh họa hành vi cụ thể. Với mô-đun khác, cần đối chiếu hỗ trợ keyword, kiểu trả về và quy tắc so sánh của mô-đun đó.
+This lesson uses Spring Data JPA to illustrate concrete behavior. For other modules, cross-check keyword support, return types, and comparison rules of that module.
 
-## 2. Đọc một tên phương thức theo từng phần
+## 2. Reading a Method Name Part by Part
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Person> findDistinctByLastNameIgnoreCase(String lastName);
 ```
 
-Có thể đọc theo trình tự:
+It can be read in sequence:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `find` | Chủ đích truy xuất dữ liệu |
-| `Distinct` | Yêu cầu kết quả phân biệt |
-| `By` | Bắt đầu phần điều kiện |
-| `LastName` | Đường dẫn thuộc tính cần so sánh |
-| `IgnoreCase` | Chế độ so sánh của điều kiện trên `lastName` |
+| `find` | Data-retrieval intent |
+| `Distinct` | Requests distinct results |
+| `By` | Begins the condition part |
+| `LastName` | Property path to compare |
+| `IgnoreCase` | Comparison mode of the condition on `lastName` |
 
-Tên phương thức không nói “lấy danh sách họ duy nhất đã chuyển thành chữ thường”. Kiểu trả về là `List<Person>`, nên đối tượng kết quả trong ví dụ JPA vẫn là entity `Person`.
+The method name does not say "get a list of unique last names converted to lowercase." The return type is `List<Person>`, so the result objects in the JPA example remain `Person` entities.
 
-So sánh với:
+Compare with:
 
 ```java
 List<Person> findByFirstNameAndLastNameAllIgnoreCase(
         String firstName, String lastName);
 ```
 
-Ở đây `AllIgnoreCase` áp dụng cho các thuộc tính phù hợp trong phần điều kiện, bao gồm cả `firstName` và `lastName`. Nó không chỉ bổ nghĩa cho thuộc tính đứng ngay trước marker.
+Here `AllIgnoreCase` applies to the applicable properties in the condition part, including both `firstName` and `lastName`. It does not modify only the property sitting right before the marker.
 
-Một vị trí dễ đọc cho marker toàn phần là cuối chuỗi điều kiện, trước `OrderBy` nếu có:
+A readable position for the whole-predicate marker is at the end of the condition chain, before `OrderBy` if present:
 
 ```java
 List<Person> findByFirstNameAndLastNameAllIgnoreCaseOrderByIdAsc(
         String firstName, String lastName);
 ```
 
-Marker về hoa thường không đổi toán tử `And` thành `Or`, không thêm nhóm ngoặc và không thay đổi phạm vi dữ liệu theo người dùng hoặc tenant.
+Case-insensitivity markers do not turn `And` into `Or`, do not add grouping parentheses, and do not alter user or tenant data scoping.
 
-## 3. Mô hình và dữ liệu dùng trong ví dụ
+## 3. Model and Data Used in the Examples
 
-Giả sử ứng dụng có entity JPA sau, dùng Jakarta Persistence:
+Suppose the application has the following JPA entity, using Jakarta Persistence:
 
 ```java
 import jakarta.persistence.Entity;
@@ -99,7 +99,7 @@ public class Person {
 }
 ```
 
-Dữ liệu minh họa:
+Illustrative data:
 
 | id | firstName | lastName | age |
 | --- | --- | --- | --- |
@@ -110,17 +110,17 @@ Dữ liệu minh họa:
 | 5 | An | Trần | 25 |
 | 6 | An | Tran | 25 |
 
-Các bảng kết quả phía sau dùng giả định so sánh chuỗi thông thường phân biệt hoa thường và phân biệt dấu; phép chuyển hoa/thường cho phần chữ ASCII hoạt động như mong đợi. Đây là giả định để đọc ví dụ, không phải mặc định chung của mọi cơ sở dữ liệu.
+The result tables below assume standard case-sensitive and accent-sensitive string comparison, with ASCII letter case conversion working as expected. This is an assumption for reading the examples, not a universal default across all databases.
 
-Nếu collation của môi trường đã không phân biệt hoa thường hoặc không phân biệt dấu, một số kết quả so sánh có thể khác. Cần kiểm chứng trên hệ quản trị, mapping và collation của dự án thực tế.
+If your environment's collation is already case-insensitive or accent-insensitive, some comparison results may differ. Verify against your real project's database engine, mapping, and collation.
 
-Hai dòng có id 1 và 6 cùng giá trị tên, họ và tuổi nhưng vẫn là hai entity khác nhau. Đây là điểm quan trọng để hiểu `Distinct`.
+The two rows with id 1 and 6 have the same first name, last name, and age, yet they are still two distinct entities. This is a key point for understanding `Distinct`.
 
-## 4. Distinct: phân biệt cái gì?
+## 4. Distinct: Distinct Over What?
 
-### 4.1. Kết quả entity khác với giá trị một thuộc tính
+### 4.1. Entity Results vs. Single Property Values
 
-Với repository JPA trả entity:
+With a JPA repository returning entities:
 
 ```java
 import java.util.List;
@@ -131,7 +131,7 @@ public interface PersonRepository extends Repository<Person, Long> {
 }
 ```
 
-Ý định truy vấn có thể hình dung bằng JPQL:
+The query intent can be pictured in JPQL as:
 
 ```sql
 select distinct p
@@ -139,31 +139,31 @@ from Person p
 where p.lastName = :lastName
 ```
 
-Đây là JPQL minh họa ngữ nghĩa, không phải cam kết chuỗi SQL thực tế mà provider sẽ sinh.
+This is JPQL illustrating semantics, not a promise of the exact SQL string the provider will generate.
 
-Với đầu vào `"Tran"`, các entity có id 1, 2, 4 và 6 vẫn được giữ. Chúng có cùng họ nhưng khác định danh. `Distinct` không gộp chúng thành một người và không tự chọn một dòng đại diện cho họ `Tran`.
+With input `"Tran"`, entities with ids 1, 2, 4, and 6 are all retained. They share the same last name but have different identifiers. `Distinct` does not merge them into one person and does not pick one representative row for last name `Tran`.
 
-Nếu không có join làm nhân số hàng và mỗi entity vốn chỉ xuất hiện một lần, thêm `Distinct` có thể không làm thay đổi danh sách entity nhận được.
+If there is no join multiplying rows and each entity naturally appears only once, adding `Distinct` may make no difference to the returned list of entities.
 
-### 4.2. Vai trò khi quan hệ làm nhân số hàng
+### 4.2. Role When Relationships Multiply Rows
 
-Giả sử mô hình được mở rộng với quan hệ `roles`, mỗi role có thuộc tính `name`. Một người có thể vừa là `EDITOR` vừa là `REVIEWER`.
+Suppose the model is extended with a `roles` relationship, where each role has a `name` property. One person can be both `EDITOR` and `REVIEWER`.
 
 ```java
 List<Person> findDistinctByRolesNameIn(Collection<String> roleNames);
 ```
 
-Ví dụ này cần mô hình quan hệ và import `java.util.Collection` tương ứng. Nó minh họa tình huống join có thể tạo nhiều hàng trung gian cùng chỉ đến một người khi nhiều role khớp bộ lọc.
+This example requires the corresponding relationship model and importing `java.util.Collection`. It illustrates the case where a join can produce multiple intermediate rows pointing to the same person when several roles match the filter.
 
-`Distinct` thể hiện yêu cầu kết quả entity phân biệt. Không nên coi việc một provider đã tự khử lặp trong một đường thực thi là bằng chứng rằng mọi truy vấn tương tự đều có cùng hành vi.
+`Distinct` expresses the request for distinct entity results. Do not treat the fact that a provider deduplicated results in one execution path as proof that every similar query behaves the same way.
 
-Cũng không nên thêm `Distinct` để che một join sai hoặc thiếu điều kiện. Trước hết phải xác định đúng quan hệ, bộ lọc và đơn vị kết quả cần trả.
+Nor should you add `Distinct` to mask a broken join or missing condition. First ensure the relationship, filters, and returned result unit are modeled correctly.
 
-### 4.3. Tên phần subject không tự chọn cột
+### 4.3. Subject Text Does Not Select Columns Automatically
 
-Không nên đặt tên như `findDistinctLastNameByFirstName` rồi suy ra framework sẽ tự thực hiện `select distinct lastName`. Một phần văn bản mô tả trong subject không thay thế hợp đồng projection và cơ chế chọn dữ liệu.
+Do not write a name like `findDistinctLastNameByFirstName` and infer that the framework will automatically run `select distinct lastName`. Descriptive text in the subject does not replace projection contracts and data selection mechanisms.
 
-Nếu muốn danh sách giá trị họ phân biệt trong JPA, có thể khai báo rõ:
+If you want a list of distinct last-name values in JPA, declare it explicitly:
 
 ```java
 import java.util.List;
@@ -176,135 +176,135 @@ public interface PersonNameRepository extends Repository<Person, Long> {
 }
 ```
 
-Trong giả định dữ liệu và collation đã nêu, tập giá trị là `Tran`, `tran`, `Trần`. Thứ tự chưa được quy định vì truy vấn không có `order by`.
+Under the stated data and collation assumptions, the value set is `Tran`, `tran`, `Trần`. The order is unspecified because the query has no `order by`.
 
-`org.springframework.data.jpa.repository.Query` là annotation của JPA, không phải annotation truy vấn chung để dùng nguyên trạng cho mọi mô-đun Spring Data.
+`org.springframework.data.jpa.repository.Query` is a JPA annotation, not a generic query annotation to use verbatim across every Spring Data module.
 
-## 5. IgnoreCase: bổ nghĩa cho một điều kiện
+## 5. IgnoreCase: Modifier for One Condition
 
-### 5.1. Một thuộc tính chuỗi
+### 5.1. Single String Property
 
 ```java
 List<Person> findByFirstNameIgnoreCase(String firstName);
 ```
 
-Với đầu vào `"an"`, kết quả minh họa chứa các id 1, 2, 3, 5 và 6. Việc so sánh tên không phân biệt `An`, `an` và `AN` theo quy tắc của môi trường thực thi.
+With input `"an"`, the illustrative result contains ids 1, 2, 3, 5, and 6. Name comparison ignores differences between `An`, `an`, and `AN` according to the execution environment's rules.
 
-Trong Spring Data JPA, phép so sánh này thường được biểu đạt bằng cách chuyển hai phía về cùng dạng hoa/thường, chẳng hạn ý tưởng:
+In Spring Data JPA, this comparison is typically expressed by converting both sides to the same case, such as the idea:
 
 ```sql
 upper(p.firstName) = upper(:firstName)
 ```
 
-Đây là cách giải thích hành vi trong JPA, không phải cam kết cách dịch giống nhau ở mọi kho dữ liệu. SQL, hàm, collation và chi tiết provider cần được kiểm tra trong cấu hình thật.
+This explains JPA behavior, not a promise of identical translation across every data store. SQL, functions, collation, and provider details must be checked in the real configuration.
 
-`IgnoreCase` tác động đến so sánh; nó không cập nhật dữ liệu lưu trữ. Kết quả vẫn có thể chứa nguyên các giá trị `An`, `an` hoặc `AN`.
+`IgnoreCase` affects comparison; it does not update stored data. Results can still contain the original `An`, `an`, or `AN` values.
 
-### 5.2. Nhiều điều kiện nhưng chỉ một điều kiện bỏ qua hoa thường
+### 5.2. Multiple Conditions with Only One Ignoring Case
 
 ```java
 List<Person> findByFirstNameIgnoreCaseAndLastName(
         String firstName, String lastName);
 ```
 
-Lời gọi với `("an", "Tran")` cho tập id 1, 2 và 6 theo giả định của ví dụ:
+Calling with `("an", "Tran")` yields ids 1, 2, and 6 under the example's assumptions:
 
-- `firstName` được so sánh không phân biệt hoa thường.
-- `lastName` vẫn dùng quy tắc so sánh thông thường.
-- Id 3 bị loại vì họ là `tran` thay vì `Tran` trong môi trường đang giả định phân biệt hoa thường.
-- Id 5 bị loại vì họ có dấu là `Trần`.
+- `firstName` is compared case-insensitively.
+- `lastName` still uses normal comparison rules.
+- Id 3 is excluded because the last name is `tran` rather than `Tran` under the assumed case-sensitive environment.
+- Id 5 is excluded because the last name has a diacritic: `Trần`.
 
-Nếu muốn cả hai điều kiện đều bỏ qua hoa thường, có thể viết riêng marker cho từng điều kiện:
+If you want both conditions to ignore case, you can place a marker on each condition individually:
 
 ```java
 List<Person> findByFirstNameIgnoreCaseAndLastNameIgnoreCase(
         String firstName, String lastName);
 ```
 
-Hoặc sử dụng `AllIgnoreCase` như phần tiếp theo.
+Or use `AllIgnoreCase` as shown in the next section.
 
-### 5.3. Kết hợp với toán tử chuỗi khác
+### 5.3. Combining with Other String Operators
 
-Ở mô-đun có hỗ trợ, marker có thể kết hợp với toán tử chuỗi:
+In modules that support it, the marker can combine with string operators:
 
 ```java
 List<Person> findByLastNameContainingIgnoreCase(String fragment);
 ```
 
-`Containing` quyết định kiểu khớp chuỗi con; `IgnoreCase` quyết định cách xử lý hoa thường. Hai ý nghĩa cần được đọc riêng.
+`Containing` decides the substring matching style; `IgnoreCase` decides case handling. The two meanings should be read separately.
 
-Không suy ra rằng mọi toán tử hoặc mọi kiểu thuộc tính đều kết hợp được với `IgnoreCase`. Cũng không coi việc bộ phân tích nhận diện tên là bằng chứng truy vấn đã được provider hỗ trợ đầy đủ.
+Do not infer that every operator or every property type can be combined with `IgnoreCase`. Nor treat parser recognition of the name as proof that the query is fully supported by the provider.
 
-## 6. AllIgnoreCase: áp dụng cho mọi thuộc tính phù hợp
+## 6. AllIgnoreCase: Applying to All Applicable Properties
 
-### 6.1. Hai thuộc tính chuỗi
+### 6.1. Two String Properties
 
 ```java
 List<Person> findByFirstNameAndLastNameAllIgnoreCase(
         String firstName, String lastName);
 ```
 
-Với `("an", "tran")`, các id phù hợp là 1, 2, 3 và 6. Cả tên và họ đều so sánh không phân biệt hoa thường; id 5 vẫn không khớp theo giả định phân biệt dấu.
+With `("an", "tran")`, matching ids are 1, 2, 3, and 6. Both first and last names are compared case-insensitively; id 5 still does not match under the accent-sensitive assumption.
 
-Với các điều kiện chuỗi trong ví dụ JPA, cách này tương đương ý định của việc đặt `IgnoreCase` cho từng điều kiện. Nó giúp tránh bỏ sót marker khi phương thức có nhiều thuộc tính cần cùng một chế độ so sánh.
+For the string conditions in the JPA example, this is equivalent in intent to placing `IgnoreCase` on each condition. It helps avoid forgetting a marker when a method has several properties needing the same comparison mode.
 
-### 6.2. Thuộc tính chuỗi và thuộc tính số
+### 6.2. String Property and Numeric Property
 
 ```java
 List<Person> findByFirstNameAndAgeAllIgnoreCase(
         String firstName, Integer age);
 ```
 
-Trong JPA, `firstName` là chuỗi nên có thể áp dụng chế độ không phân biệt hoa thường. `age` là số nên vẫn được so sánh bằng giá trị số theo toán tử tương ứng.
+In JPA, `firstName` is a string so case-insensitive mode can be applied. `age` is numeric, so it is still compared numerically under its corresponding operator.
 
-Với `("an", 25)`, tập id minh họa là 1, 2, 5 và 6. Id 3 bị loại vì tuổi là 31, không phải vì cách viết tên.
+With `("an", 25)`, the illustrative id set is 1, 2, 5, and 6. Id 3 is excluded because age is 31, not because of how the name is capitalized.
 
-`AllIgnoreCase` không chuyển số thành chuỗi và không biến số 25 thành một giá trị có khái niệm chữ hoa/chữ thường. Từ “All” cần được hiểu cùng giới hạn “các thuộc tính phù hợp”.
+`AllIgnoreCase` does not convert numbers into strings and does not turn the number 25 into a value with upper/lowercase concepts. The word "All" must be understood with the qualifier "all applicable properties."
 
-Ngược lại, yêu cầu tường minh sau không phù hợp với thuộc tính `Integer` trong JPA:
+Conversely, the following explicit request is invalid for an `Integer` property in JPA:
 
 ```java
-// Ví dụ không hợp lệ cho thuộc tính Integer trong JPA.
+// Invalid example for an Integer property in JPA.
 List<Person> findByAgeIgnoreCase(Integer age);
 ```
 
-Với marker cục bộ `IgnoreCase`, JPA yêu cầu khả năng thực hiện xử lý hoa/thường cho thuộc tính tương ứng. Không nên kỳ vọng nó âm thầm bỏ qua yêu cầu này như trường hợp áp dụng toàn phần khi có thể. Thời điểm phát hiện lỗi còn phụ thuộc quá trình khởi tạo và thực thi query của ứng dụng.
+With the local `IgnoreCase` marker, JPA requires the ability to apply case handling to that specific property. Do not expect it to silently ignore the request as whole-method application may do when possible. When the error is detected also depends on the application's query initialization and execution process.
 
-### 6.3. Không suy ra IgnoreCase cho mọi kiểu được lưu thành văn bản
+### 6.3. Do Not Assume IgnoreCase for Every Type Stored as Text
 
-Một enum, UUID hoặc kiểu domain có converter có thể được lưu dưới dạng văn bản ở cơ sở dữ liệu, nhưng kiểu thuộc tính Java không nhất thiết là `String`. Điều đó không tự bảo đảm derived query hỗ trợ `IgnoreCase` trên thuộc tính ấy.
+An enum, UUID, or domain type with a converter may be stored as text in the database, yet the Java property type is not necessarily `String`. That does not automatically guarantee derived queries support `IgnoreCase` on that property.
 
-Cần đánh giá kiểu thuộc tính mà mô-đun query nhìn thấy, converter và cách thực thi. Nếu muốn tìm theo một khóa văn bản đã chuẩn hóa, có thể cần một thuộc tính hoặc truy vấn được thiết kế rõ cho mục đích đó.
+Evaluate the property type seen by the query module, converters, and execution mechanics. If you need to search by a normalized text key, you may need a property or query designed explicitly for that purpose.
 
-## 7. Kết hợp Distinct với IgnoreCase
+## 7. Combining Distinct with IgnoreCase
 
 ```java
 List<Person> findDistinctByLastNameIgnoreCase(String lastName);
 ```
 
-Hai marker giải quyết hai vấn đề độc lập:
+The two markers solve two independent concerns:
 
-1. `IgnoreCase` xác định cách so sánh `lastName` để tìm các entity phù hợp.
-2. `Distinct` yêu cầu kết quả phân biệt theo biểu thức được chọn.
+1. `IgnoreCase` determines how `lastName` is compared to find matching entities.
+2. `Distinct` requests distinct results over the selected expression.
 
-Với `"tran"`, tập entity minh họa có id 1, 2, 3, 4 và 6. Tất cả vẫn được giữ vì có định danh khác nhau, kể cả hai người có cùng toàn bộ giá trị tên, họ và tuổi.
+With `"tran"`, the illustrative entity set has ids 1, 2, 3, 4, and 6. All of them are kept because they have different identifiers, even the two people sharing identical first name, last name, and age values.
 
-Không có bước tự động chuyển tất cả họ thành `tran` rồi chỉ trả một người. Nếu cần danh sách họ đã chuẩn hóa, phải xác định một biểu thức kết quả khác.
+There is no automatic step converting every last name to `tran` and returning only one person. If you need a list of normalized last names, a different result expression must be specified.
 
-Trong JPA, có thể khai báo rõ:
+In JPA, it can be declared explicitly:
 
 ```java
 @Query("select distinct lower(p.lastName) from Person p")
 List<String> findDistinctLowercaseLastNames();
 ```
 
-Với giả định dữ liệu và collation của bài, tập kết quả là `tran` và `trần`. Đây là các giá trị được biểu thức `lower` tạo ra, không còn là entity `Person` hoặc giá trị hiển thị nguyên gốc.
+Under the lesson's data and collation assumptions, the result set is `tran` and `trần`. These are values produced by the `lower` expression, no longer `Person` entities or the original display values.
 
-Nếu sản phẩm muốn gộp nhiều cách viết thành một nhóm nhưng vẫn hiển thị cách viết đại diện, cần thêm quy tắc chọn đại diện. Ví dụ, có thể phải ưu tiên tên đã được xác minh hoặc một bản ghi chuẩn của nghiệp vụ. Chỉ viết `Distinct` không quyết định được quy tắc đó.
+If the product wants to group multiple spellings together while still displaying a representative spelling, an additional rule is needed to choose the representative. For instance, it might prioritize a verified name or a canonical business record. Writing `Distinct` alone cannot decide that rule.
 
-## 8. CountDistinctBy không đồng nghĩa đếm giá trị thuộc tính phân biệt
+## 8. CountDistinctBy Does Not Mean Counting Distinct Property Values
 
-Xét các phương thức:
+Consider the methods:
 
 ```java
 long countByLastNameIgnoreCase(String lastName);
@@ -312,9 +312,9 @@ long countByLastNameIgnoreCase(String lastName);
 long countDistinctByLastNameIgnoreCase(String lastName);
 ```
 
-Một cách hiểu dễ sai là cho rằng phương thức thứ hai đếm số cách viết họ phân biệt. Với entity JPA đơn giản có khóa `id` như ví dụ, derived count distinct đếm định danh entity phân biệt, không tự đổi biểu thức thành `count(distinct lastName)`.
+An easy misconception is assuming the second method counts the number of distinct last-name spellings. For a simple JPA entity with key `id` as in the example, derived count distinct counts distinct entity identifiers, rather than automatically changing the expression to `count(distinct lastName)`.
 
-Có thể hình dung ý định truy vấn count distinct trong trường hợp này bằng JPQL:
+You can picture the count distinct query intent in this case as JPQL:
 
 ```sql
 select count(distinct p.id)
@@ -322,35 +322,35 @@ from Person p
 where upper(p.lastName) = upper(:lastName)
 ```
 
-Với `"tran"`, cả hai phương thức đều trả 5 trong dữ liệu minh họa: id 1, 2, 3, 4 và 6. Nếu không có join làm nhân số hàng, việc thêm distinct theo định danh không nhất thiết làm số đếm giảm.
+With `"tran"`, both methods return 5 on the illustrative data: ids 1, 2, 3, 4, and 6. Without a join multiplying rows, adding distinct by identifier does not necessarily lower the count.
 
-Khi mục tiêu thực sự là đếm các giá trị họ phân biệt trên toàn bộ dữ liệu, cần diễn đạt rõ trong JPA:
+When the real goal is to count distinct last-name values across the dataset, express it explicitly in JPA:
 
 ```java
 @Query("select count(distinct p.lastName) from Person p")
 long countDistinctLastNameValues();
 ```
 
-Theo giả định phân biệt hoa thường và dấu, giá trị đếm là 3: `Tran`, `tran`, `Trần`. Biểu thức đếm giá trị thuộc tính này không phải hợp đồng của `countDistinctByLastNameIgnoreCase`.
+Under the case-sensitive and accent-sensitive assumptions, the count is 3: `Tran`, `tran`, `Trần`. This property-value counting expression is not the contract of `countDistinctByLastNameIgnoreCase`.
 
-Cần phân biệt thêm:
+Distinguish further:
 
-| Câu hỏi nghiệp vụ | Đơn vị cần đếm |
+| Business Question | Unit to Count |
 | --- | --- |
-| Có bao nhiêu người có họ phù hợp? | Entity hoặc định danh người |
-| Có bao nhiêu giá trị họ khác nhau theo quy tắc DB? | Giá trị thuộc tính |
-| Có bao nhiêu nhóm họ sau chuẩn hóa? | Khóa nhóm đã chuẩn hóa theo chính sách rõ ràng |
-| Có bao nhiêu hàng quan hệ phù hợp? | Hàng hoặc cặp quan hệ, có thể khác số người |
+| How many people have a matching last name? | Entities or person identifiers |
+| How many distinct last-name values exist per DB rules? | Property values |
+| How many last-name groups exist after normalization? | Normalized group keys under an explicit policy |
+| How many matching association rows exist? | Rows or association pairs, which may differ from person count |
 
-Phép `count` trên biểu thức thuộc tính cũng có quy tắc với giá trị `null`; không nên đồng nhất nó với đếm tất cả entity. Nếu cần đếm một nhóm “chưa có họ”, hãy mô tả riêng ý nghĩa và biểu thức tương ứng.
+Counting over a property expression also has rules for `null` values; do not equate it with counting all entities. If you need to count a "no last name yet" group, describe the exact meaning and expression separately.
 
-Không nên khái quát ví dụ count distinct của JPA thành cách triển khai chung cho mọi kho dữ liệu. Mô-đun khác có thể có quy tắc hoặc giới hạn khác; kiểu khóa phức tạp và query có join cũng cần kiểm tra riêng.
+Do not generalize this JPA count distinct example into a universal implementation across every data store. Other modules may have different rules or limitations; composite keys and queries with joins also require separate verification.
 
-## 9. Marker trong tên không tự sửa một truy vấn đã khai báo
+## 9. Markers in the Name Do Not Fix a Declared Query
 
-Các marker đang học thuộc cơ chế suy diễn từ tên phương thức. Nếu một truy vấn khai báo hoặc named query được chọn để thực thi, ngữ nghĩa chính nằm trong truy vấn đó.
+The markers studied here belong to method-name derivation. If a declared query or named query is selected for execution, the primary semantics reside in that query.
 
-Ví dụ JPA sau có tên gây hiểu nhầm:
+The following JPA example has a misleading name:
 
 ```java
 @Query("select p from Person p where p.lastName = :lastName")
@@ -358,9 +358,9 @@ List<Person> findByLastNameIgnoreCase(
         @Param("lastName") String lastName);
 ```
 
-Không được kỳ vọng chỉ riêng hậu tố `IgnoreCase` sẽ tự bổ sung hàm chuyển hoa/thường vào JPQL đã khai báo. Phép `=` trong query và collation thực tế quyết định cách so sánh của truy vấn này.
+Do not expect the `IgnoreCase` suffix alone to insert case-conversion functions into the declared JPQL. The `=` operator in the query and the actual collation determine how this query compares values.
 
-Nếu chủ đích là so sánh bằng một biểu thức chuyển hoa/thường trong JPA, hãy viết rõ:
+If the intent is to compare using case conversion in JPA, write it explicitly:
 
 ```java
 @Query("select p from Person p "
@@ -369,24 +369,24 @@ List<Person> searchByLastNameWithoutCase(
         @Param("lastName") String lastName);
 ```
 
-Các snippet dùng `org.springframework.data.jpa.repository.Query` và `org.springframework.data.repository.query.Param` trên một interface repository phù hợp.
+The snippets use `org.springframework.data.jpa.repository.Query` and `org.springframework.data.repository.query.Param` on an appropriate repository interface.
 
-Tương tự, việc tên phương thức chứa `Distinct` không phải cơ chế đáng tin cậy để thêm `distinct` vào một query khai báo chưa có nó. Tên, biểu thức truy vấn và kiểu kết quả phải thể hiện cùng một hợp đồng.
+Similarly, having `Distinct` in the method name is not a reliable way to inject `distinct` into a declared query that lacks it. The name, query expression, and return type must express the same contract.
 
-Điểm này hữu ích khi sửa lỗi: trước khi phân tích từng từ khóa trong tên, hãy xác định phương thức đang thực sự dùng derived query, query khai báo hay implementation fragment.
+This point helps when debugging: before dissecting each keyword in a method name, confirm whether the method actually uses derived queries, a declared query, or an implementation fragment.
 
-## 10. IgnoreCase khi lọc khác IgnoreCase khi sắp xếp
+## 10. IgnoreCase When Filtering Differs from IgnoreCase When Sorting
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Person> findByFirstNameAllIgnoreCaseOrderByLastNameAsc(
         String firstName);
 ```
 
-`AllIgnoreCase` tác động đến phần điều kiện phù hợp, ở đây là `firstName`. Nó không biến `OrderByLastNameAsc` thành sắp xếp không phân biệt hoa thường.
+`AllIgnoreCase` affects applicable condition parts, here `firstName`. It does not turn `OrderByLastNameAsc` into case-insensitive sorting.
 
-Nếu cần một yêu cầu sắp xếp động như vậy, Spring Data có thể biểu đạt qua `Sort.Order`:
+If you need such dynamic sorting, Spring Data can express it via `Sort.Order`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -402,176 +402,176 @@ Pageable request = PageRequest.of(0, 20, sort);
 Page<Person> page = repository.findByFirstNameIgnoreCase("an", request);
 ```
 
-Repository tương ứng cần phương thức:
+The corresponding repository needs the method:
 
 ```java
 Page<Person> findByFirstNameIgnoreCase(
         String firstName, Pageable pageable);
 ```
 
-Đây là yêu cầu sắp xếp cần được mô-đun và kiểu thuộc tính hỗ trợ, không phải bảo đảm mọi kho dữ liệu sẽ thực hiện giống nhau. Khóa phụ `id` giúp có thứ tự xác định khi các giá trị tên bằng nhau theo tiêu chí sắp xếp.
+This is a sort request that must be supported by the module and property type, not a guarantee that every data store executes it identically. The secondary key `id` provides deterministic ordering when name values are equal under the sort criterion.
 
-Cần tách rõ ba câu hỏi:
+Separate three questions clearly:
 
-- Điều kiện nào dùng so sánh không phân biệt hoa thường?
-- Kết quả có được yêu cầu phân biệt không và phân biệt theo biểu thức nào?
-- Kết quả được sắp xếp theo quy tắc nào?
+- Which condition uses case-insensitive comparison?
+- Are distinct results requested, and distinct over which expression?
+- By which rules are results sorted?
 
-Không có marker nào trong ba marker của bài tự trả lời thay cho cả ba câu hỏi.
+None of the three markers in this lesson answers all three questions for you automatically.
 
-## 11. Distinct, phân trang và projection phải cùng một ngữ nghĩa
+## 11. Distinct, Pagination, and Projections Must Share the Same Semantics
 
-### 11.1. Trang dữ liệu và tổng đếm
+### 11.1. Data Pages and Total Counts
 
-Một repository JPA có thể có phương thức:
+A JPA repository might have the method:
 
 ```java
 Page<Person> findDistinctByLastNameIgnoreCase(
         String lastName, Pageable pageable);
 ```
 
-Người gọi mong nhận một trang người phân biệt phù hợp điều kiện và tổng tương ứng với cùng tập người đó. Nếu thêm join hoặc đổi sang query khai báo, phải kiểm tra query dữ liệu và query đếm còn cùng đơn vị kết quả hay không.
+The caller expects a page of distinct people matching the condition and a total corresponding to that same set of people. If joins are added or you switch to a declared query, verify whether the data query and the count query still count the same result unit.
 
-Các trường hợp cần chú ý gồm:
+Cases needing attention include:
 
-- Query dữ liệu loại hàng trùng nhưng count đếm hàng join.
-- Query đếm thiếu một điều kiện đang có ở query dữ liệu.
-- Giới hạn được áp dụng ở một bước chưa phù hợp với cách khử lặp mong muốn.
-- Provider có cách xử lý riêng đối với collection fetch join và phân trang.
+- The data query deduplicates rows, while the count query counts joined rows.
+- The count query misses a filter present in the data query.
+- Limits are applied at a step incompatible with the desired deduplication.
+- The provider handles collection fetch joins and pagination in specific ways.
 
-Không nên đọc một danh sách, khử lặp bằng `Set` sau đó rồi lấy độ dài danh sách làm tổng của `Page`. Cách đó có thể làm trang thiếu phần tử, bỏ sót dữ liệu hoặc tạo tổng không đúng với toàn bộ tập phù hợp.
+Do not read a list, deduplicate with a `Set` afterward, and use that list length as the `Page` total. Doing so can leave pages short of elements, drop data, or produce a total inconsistent with the full matching set.
 
-### 11.2. Projection không phải phép khử lặp tùy ý
+### 11.2. Projection Is Not Arbitrary Deduplication
 
-Nếu đổi `List<Person>` thành projection chỉ gồm họ và tên, biểu thức select thực tế có thể thay đổi theo cơ chế projection của mô-đun. Kết luận về distinct của truy vấn trả entity không được tự áp dụng nguyên vẹn cho mọi projection.
+If you change `List<Person>` to a projection containing only first and last names, the actual select expression can change according to the module's projection mechanism. Conclusions about distinctness for an entity-returning query cannot be applied untouched to every projection.
 
-Hai người khác id có thể cho cùng nội dung DTO. Nhưng sự giống nhau của DTO không tự quy định framework sẽ khử lặp DTO bằng `equals` ở Java. Cần kiểm tra biểu thức được chọn, cách mô-đun dựng kết quả và query đếm nếu có.
+Two people with different ids can produce identical DTO contents. Yet DTO equality does not automatically mean the framework deduplicates DTOs using Java `equals`. Check the selected expression, how the module builds results, and the count query if present.
 
-Nếu yêu cầu là “mỗi cặp họ và tên chỉ xuất hiện một lần”, hãy mô tả rõ tập giá trị đó bằng projection và query được mô-đun hỗ trợ. Đừng trả entity rồi hy vọng `Distinct` tự bỏ qua định danh.
+If the requirement is "each first-name and last-name pair appears only once," express that value set explicitly via a projection and query supported by the module. Do not return entities hoping `Distinct` will ignore identifiers on its own.
 
-### 11.3. Distinct cùng OrderBy có thể chịu ràng buộc của DB
+### 11.3. Distinct with OrderBy Can Face DB Constraints
 
-Một số tổ hợp giữa `distinct`, biểu thức sắp xếp và danh sách được chọn có thể gặp giới hạn từ hệ quản trị hoặc provider. Ví dụ, sắp xếp bằng biểu thức chuyển hoa/thường phải được xem cùng biểu thức select thực tế.
+Some combinations of `distinct`, sort expressions, and select lists can hit database engine or provider restrictions. For example, sorting by a case-conversion expression must be examined alongside the actual select list.
 
-Không cần suy đoán chi tiết SQL để viết mọi repository, nhưng khi tổ hợp này gây lỗi hoặc hiệu năng kém, cần kiểm tra query sinh ra và hợp đồng của kho dữ liệu. Đổi tên phương thức không thay thế bước phân tích ấy.
+You do not need to guess SQL details to write every repository, yet when this combination causes an error or poor performance, inspect the generated query and the data store's contract. Renaming the method does not replace that analysis step.
 
-## 12. Collation, Unicode và chuẩn hóa dữ liệu
+## 12. Collation, Unicode, and Data Normalization
 
-### 12.1. Không phân biệt hoa thường khác không phân biệt dấu
+### 12.1. Case-Insensitive Differs from Accent-Insensitive
 
-`IgnoreCase` yêu cầu bỏ qua khác biệt hoa thường. Nó không tự yêu cầu bỏ dấu, xóa khoảng trắng, gộp dấu câu hoặc sửa lỗi chính tả.
+`IgnoreCase` requests ignoring case differences. It does not automatically strip diacritics, remove whitespace, merge punctuation, or fix typos.
 
-Trong giả định của bài, `Tran` và `tran` có thể cùng phù hợp một phép so sánh bỏ qua hoa thường; `Trần` vẫn là giá trị khác. Nếu collation của DB có quy tắc không phân biệt dấu, kết quả thực tế có thể rộng hơn giả định này.
+Under the lesson's assumptions, `Tran` and `tran` match a case-insensitive comparison; `Trần` remains a different value. If the DB's collation is accent-insensitive, actual results may be broader than this assumption.
 
-Tương tự, các marker không có nghĩa tự gọi `trim`. Nếu kiểu cột hoặc quy tắc DB xử lý khoảng trắng theo cách riêng, cần hiểu hành vi đó thay vì gán nó cho `IgnoreCase`.
+Similarly, these markers do not mean automatically calling `trim`. If a column type or DB rule handles whitespace specially, understand that behavior rather than attributing it to `IgnoreCase`.
 
-### 12.2. Quy tắc của DB có thể khác quy tắc trong Java
+### 12.2. DB Rules Can Differ from Java Rules
 
-Không nên kiểm chứng truy vấn chỉ bằng cách chuyển chuỗi sang chữ thường trong Java rồi kết luận cơ sở dữ liệu phải so sánh như vậy. Hàm chuyển hoa/thường, collation và xử lý Unicode thuộc môi trường thực thi của query.
+Do not validate a query merely by lowercasing strings in Java and concluding the database must compare the same way. Case-conversion functions, collation, and Unicode handling belong to the query execution environment.
 
-Với tên người, địa danh hoặc định danh đa ngôn ngữ, cần dữ liệu kiểm chứng đại diện cho ngôn ngữ sản phẩm hỗ trợ. Một vài cặp ASCII không chứng minh đầy đủ ngữ nghĩa Unicode.
+For person names, place names, or multilingual identifiers, use test data representative of the languages your product supports. A few ASCII pairs do not fully prove Unicode semantics.
 
-### 12.3. Chính sách chuẩn hóa nên được đặt tên rõ
+### 12.3. Normalization Policies Should Be Explicitly Named
 
-Nếu nghiệp vụ cần một khóa tìm kiếm hoặc khóa duy nhất theo quy tắc ổn định, có thể thiết kế một thuộc tính chuẩn hóa riêng. Ví dụ, `emailKey` biểu đạt khóa so sánh, còn `email` giữ giá trị hiển thị.
+If business rules require a lookup key or unique key following a stable rule, you can design a dedicated normalized property. For instance, `emailKey` expresses the comparison key, while `email` keeps the display value.
 
-Khi đó cần xác định:
+Then determine:
 
-- Quy tắc chuẩn hóa và nơi áp dụng khi ghi dữ liệu.
-- Cách xử lý dữ liệu cũ và thay đổi chính sách.
-- Index hoặc ràng buộc bảo vệ khóa đó.
-- Sự thống nhất giữa đường ghi, đường tìm kiếm và đường kiểm tra trùng.
+- The normalization rule and where it is applied when writing data.
+- How legacy data and policy changes are handled.
+- Indexes or constraints protecting that key.
+- Consistency across write, search, and duplicate-check paths.
 
-Đây là quyết định mô hình dữ liệu. Thêm `IgnoreCase` vào một phương thức không thay thế toàn bộ chính sách ấy.
+This is a data modeling decision. Adding `IgnoreCase` to a method does not replace that entire policy.
 
-### 12.4. Truy vấn không phải ràng buộc duy nhất
+### 12.4. Queries Are Not Uniqueness Constraints
 
-`findDistinct...` không ngăn lưu dữ liệu trùng. `existsByEmailIgnoreCase` cũng không tự bảo đảm chỉ có một tài khoản cho mỗi email theo quy tắc nghiệp vụ.
+`findDistinct...` does not prevent storing duplicate data. `existsByEmailIgnoreCase` also does not guarantee only one account per email under business rules.
 
-Hai yêu cầu tạo dữ liệu đồng thời có thể cùng kiểm tra chưa tồn tại rồi cùng ghi. Nếu cần tính duy nhất, phải có cơ chế ràng buộc và xử lý xung đột phù hợp với kho dữ liệu, nhất quán với chính sách hoa/thường hoặc chuẩn hóa đã chọn.
+Two concurrent creation requests can both check that no record exists and then both write. If uniqueness is required, there must be a constraint and conflict-handling mechanism suited to the data store, consistent with the chosen case/normalization policy.
 
-## 13. Chi phí thực thi cần được kiểm tra
+## 13. Execution Costs Must Be Checked
 
-### 13.1. Hàm trên cột và index
+### 13.1. Functions on Columns and Indexes
 
-Trong JPA, điều kiện có dạng `upper(column) = upper(parameter)` có thể có cách dùng index khác điều kiện so sánh trực tiếp trên cột. Index thông thường không tự bảo đảm tối ưu cho mọi biểu thức chuyển hoa/thường.
+In JPA, a condition of the form `upper(column) = upper(parameter)` may use indexes differently from direct column comparisons. Standard indexes do not automatically guarantee optimal performance for every case-conversion expression.
 
-Tùy hệ quản trị, có thể cần index theo biểu thức, collation phù hợp hoặc một khóa chuẩn hóa được đánh index. Không có một cấu hình chung dùng nguyên trạng cho mọi kho dữ liệu.
+Depending on the database engine, you may need an expression index, an appropriate collation, or an indexed normalized key. There is no single configuration to apply unchanged across every data store.
 
-Cần kiểm tra kế hoạch thực thi và dữ liệu đại diện. Không nên kết luận rằng cứ có `IgnoreCase` là query luôn chậm, hoặc thêm index bất kỳ là đã xử lý được vấn đề.
+Inspect execution plans with representative data. Do not conclude that having `IgnoreCase` always makes queries slow, or that adding an arbitrary index solves everything.
 
-### 13.2. Distinct có thể tạo thêm công việc
+### 13.2. Distinct Can Add Extra Work
 
-Cơ sở dữ liệu có thể cần các bước thực thi để bảo đảm kết quả phân biệt. Chi phí phụ thuộc số hàng, độ rộng dữ liệu, join, index và bộ tối ưu.
+The database may need extra execution steps to guarantee distinct results. Cost depends on row count, data width, joins, indexes, and the optimizer.
 
-Vì vậy, hãy thêm `Distinct` khi hợp đồng cần nó. Không dùng marker như một tùy chọn mặc định cho mọi phương thức để che việc chưa hiểu query.
+Therefore, add `Distinct` when the contract requires it. Do not use the marker as a default option on every method to mask not understanding the query.
 
-### 13.3. Không tối ưu bằng cách làm sai hợp đồng
+### 13.3. Do Not Optimize by Breaking the Contract
 
-Nếu mục tiêu là danh sách họ phân biệt, một query scalar hoặc projection thích hợp có thể phù hợp hơn tải toàn bộ entity rồi xử lý trong bộ nhớ.
+If the goal is a list of distinct last names, an appropriate scalar or projection query may fit better than loading full entities and processing in memory.
 
-Tuy nhiên, khi chuyển cách thực thi phải giữ các điều kiện lọc, quy tắc chuẩn hóa, thứ tự và thông tin tổng mà người gọi thực sự cần. Giảm lượng dữ liệu bằng cách bỏ một yêu cầu không phải tối ưu cùng chức năng.
+However, when changing execution strategy, preserve all filter conditions, normalization rules, ordering, and total information the caller actually needs. Reducing data volume by dropping a requirement is not a functionally equivalent optimization.
 
-## 14. Bảng hành vi và các ca cần kiểm chứng
+## 14. Behavior Table and Cases to Verify
 
-Các kết quả dưới đây dùng dữ liệu và giả định collation đã nêu; thứ tự các id chỉ để dễ đối chiếu, không phải thứ tự repository cam kết nếu không có sort.
+The results below use the stated data and collation assumptions; the order of ids is solely for easy cross-reference, not an order guaranteed by the repository without sorting.
 
-| Phương thức và đối số | Kết quả mong đợi trong ví dụ |
+| Method and Arguments | Expected Result in the Example |
 | --- | --- |
-| `findByFirstNameIgnoreCase("an")` | Id 1, 2, 3, 5, 6 |
-| `findByFirstNameIgnoreCaseAndLastName("an", "Tran")` | Id 1, 2, 6 |
-| `findByFirstNameAndLastNameAllIgnoreCase("an", "tran")` | Id 1, 2, 3, 6 |
-| `findByFirstNameAndAgeAllIgnoreCase("an", 25)` | Id 1, 2, 5, 6 |
-| `findDistinctByLastNameIgnoreCase("tran")` | Id 1, 2, 3, 4, 6 |
-| `countByLastNameIgnoreCase("tran")` | 5 người |
-| `countDistinctByLastNameIgnoreCase("tran")` | 5 định danh người phân biệt trong JPA minh họa |
-| Query `select distinct p.lastName` | Tập `Tran`, `tran`, `Trần` |
-| Query `select distinct lower(p.lastName)` | Tập `tran`, `trần` |
-| Query `count(distinct p.lastName)` | 3 giá trị thuộc tính |
+| `findByFirstNameIgnoreCase("an")` | Ids 1, 2, 3, 5, 6 |
+| `findByFirstNameIgnoreCaseAndLastName("an", "Tran")` | Ids 1, 2, 6 |
+| `findByFirstNameAndLastNameAllIgnoreCase("an", "tran")` | Ids 1, 2, 3, 6 |
+| `findByFirstNameAndAgeAllIgnoreCase("an", 25)` | Ids 1, 2, 5, 6 |
+| `findDistinctByLastNameIgnoreCase("tran")` | Ids 1, 2, 3, 4, 6 |
+| `countByLastNameIgnoreCase("tran")` | 5 people |
+| `countDistinctByLastNameIgnoreCase("tran")` | 5 distinct person identifiers in the JPA illustration |
+| Query `select distinct p.lastName` | Set `Tran`, `tran`, `Trần` |
+| Query `select distinct lower(p.lastName)` | Set `tran`, `trần` |
+| Query `count(distinct p.lastName)` | 3 property values |
 
-Khi triển khai trong dự án thực tế, nên kiểm chứng thêm:
+When implementing in a real project, also verify:
 
-- Chuỗi chỉ khác hoa thường và chuỗi có dấu theo ngôn ngữ được hỗ trợ.
-- Hai entity khác id nhưng cùng tên, họ và tuổi.
-- Quan hệ có thể tạo nhiều hàng join cho cùng entity.
-- Thuộc tính số trong phương thức `AllIgnoreCase`.
-- Đầu vào `null`, rỗng và có khoảng trắng theo hợp đồng phương thức.
-- Query trả entity so với query scalar hoặc projection.
-- Page dữ liệu, count và thứ tự khi nhiều giá trị bằng nhau.
-- Query khai báo có tên chứa marker nhưng biểu thức chưa thực hiện ý định đó.
+- Strings differing only in case and strings with diacritics in supported languages.
+- Two entities with different ids sharing identical first name, last name, and age.
+- Relationships that can produce multiple joined rows for the same entity.
+- Numeric properties in an `AllIgnoreCase` method.
+- `null`, empty, and whitespace inputs under the method contract.
+- Entity-returning queries vs. scalar or projection queries.
+- Data pages, counts, and ordering when multiple values are equal.
+- Declared queries whose names contain markers that the query expression does not implement.
 
-`AllIgnoreCase` không có nghĩa bỏ qua mọi tham số `null`. Derived query và query khai báo có thể xử lý `null` theo cách khác nhau; nếu ứng dụng không chấp nhận đầu vào ấy, cần kiểm tra rõ ở ranh giới phù hợp.
+`AllIgnoreCase` does not mean ignoring `null` parameters. Derived queries and declared queries may handle `null` differently; if the application does not accept such inputs, check explicitly at the appropriate boundary.
 
-Kiểm thử chỉ gọi một mock repository không chứng minh được collation, hàm chuyển hoa/thường hoặc query count hoạt động đúng. Những đặc tính đó cần được kiểm chứng qua mô-đun và kho dữ liệu phù hợp.
+Tests that merely call a mocked repository do not prove collation, case-conversion functions, or count queries work correctly. Those properties must be verified against the real module and data store.
 
-## 15. Tình huống tự đánh giá
+## 15. Self-Assessment Scenarios
 
-### A. Danh sách họ duy nhất
+### A. Unique Last-Name List
 
-Sản phẩm muốn bộ chọn gồm các họ khác nhau. Repository hiện trả `List<Person>` từ `findDistinctByLastNameIgnoreCase` và giao diện lấy `lastName` của từng phần tử.
+The product wants a selector of distinct last names. The repository currently returns `List<Person>` from `findDistinctByLastNameIgnoreCase` and the UI reads each element's `lastName`.
 
-Giải thích vì sao vẫn có thể thấy nhiều mục giống nhau. Đề xuất hợp đồng kết quả phù hợp và nêu quyết định cần có về hoa/thường, dấu và cách viết hiển thị.
+Explain why duplicate entries can still appear. Propose a suitable result contract and state the decisions needed regarding case, diacritics, and display spelling.
 
-### B. Đếm người hay đếm họ?
+### B. Counting People or Counting Last Names?
 
-Một báo cáo dùng `countDistinctByLastNameIgnoreCase("tran")` và kỳ vọng nhận 1 vì mọi người đều thuộc một nhóm họ sau khi bỏ qua hoa thường.
+A report uses `countDistinctByLastNameIgnoreCase("tran")` and expects `1` because everyone belongs to one last-name group when ignoring case.
 
-Xác định đơn vị đang được derived query JPA đếm, lý do kỳ vọng sai và cách mô tả lại yêu cầu trước khi viết query mới.
+Identify what unit the JPA derived query is actually counting, why the expectation is wrong, and how to restate the requirement before writing a new query.
 
-### C. Số cũng IgnoreCase
+### C. Numbers IgnoreCase Too
 
-Một repository có `findByFirstNameAndAgeAllIgnoreCase`. Thành viên nhóm muốn đổi sang `findByFirstNameIgnoreCaseAndAgeIgnoreCase` để “tường minh hơn”.
+A repository has `findByFirstNameAndAgeAllIgnoreCase`. A teammate wants to change it to `findByFirstNameIgnoreCaseAndAgeIgnoreCase` to be "more explicit."
 
-Giải thích khác biệt với thuộc tính `Integer` trong JPA. Nêu cách diễn đạt đúng nếu chỉ tên cần bỏ qua hoa thường.
+Explain the difference for an `Integer` property in JPA. State the proper way to express it if only the name needs to ignore case.
 
-### D. Lọc đúng nhưng thứ tự chưa đúng
+### D. Right Filter but Wrong Order
 
-Tìm kiếm theo tên đã dùng `AllIgnoreCase`, nhưng giao diện nhận thứ tự họ không như mong đợi trong môi trường có cách sắp xếp phân biệt hoa thường.
+Name search already uses `AllIgnoreCase`, yet the UI receives last names in an unexpected order in an environment with case-sensitive sorting.
 
-Phân biệt hợp đồng lọc với hợp đồng sort. Nêu cách biểu đạt yêu cầu sắp xếp cùng khóa phụ và điều cần kiểm tra ở mô-đun kho dữ liệu.
+Distinguish the filtering contract from the sorting contract. State how to express the sorting requirement along with a secondary key and what to verify in the data store module.
 
-### E. Tên phương thức và query khai báo mâu thuẫn
+### E. Method Name and Declared Query Contradict Each Other
 
-Một phương thức tên `findByLastNameIgnoreCase` có `@Query` chỉ so sánh `p.lastName = :lastName`. Nó trả kết quả khác giữa hai môi trường có collation khác nhau.
+A method named `findByLastNameIgnoreCase` has a `@Query` comparing only `p.lastName = :lastName`. It returns different results across two environments with different collations.
 
-Giải thích vì sao tên không tự sửa query khai báo. Đề xuất cách làm rõ hợp đồng và dữ liệu kiểm chứng cần có trước khi sửa triển khai.
+Explain why the name does not automatically fix the declared query. Propose how to align the contract and what test data is needed before fixing the implementation.

@@ -1,40 +1,40 @@
-# Phân biệt hợp đồng dùng chung với hành vi do từng store triển khai
+# Distinguishing Shared Contracts from Store-Specific Behavior
 
-Spring Data Commons cung cấp các abstraction dùng chung để làm việc với dữ liệu: repository, CRUD, mô tả truy vấn, phân trang, sắp xếp, projection, Query by Example và metadata phục vụ auditing. Những abstraction này tạo ra một cách diễn đạt quen thuộc giữa các module Spring Data. Tuy nhiên, cách lưu dữ liệu, tập toán tử truy vấn, cơ chế giao dịch và thời điểm thấy được thay đổi vẫn phụ thuộc module tích hợp và hệ quản trị phía dưới.
+Spring Data Commons provides shared abstractions for working with data: repositories, CRUD, query descriptions, pagination, sorting, projections, Query by Example, and auditing metadata. These abstractions establish a familiar vocabulary across Spring Data modules. However, how data is persisted, supported query operators, transaction mechanisms, and when changes become visible still depend on the integration module and underlying data store.
 
-Ví dụ, hai repository có thể cùng khai báo `save`, `findById` và nhận `Pageable`, nhưng một repository làm việc với thực thể trong cơ sở dữ liệu quan hệ, repository còn lại làm việc với document. Sự giống nhau ở API giúp giảm công học lại; nó không tự biến hai mô hình lưu trữ thành tương đương.
+For example, two repositories may both declare `save`, `findById`, and accept `Pageable`, yet one works with entities in a relational database while the other works with documents. API similarity reduces relearning effort; it does not automatically make two storage models equivalent.
 
-Bài học thuộc phần **Tổng quan** của Spring Data Commons, tập trung vào cách đọc đúng hợp đồng chung, nhận diện phần do từng store quyết định và đặt ranh giới phù hợp khi xây dựng ứng dụng.
+This lesson belongs to the **Overview** section of Spring Data Commons, focusing on reading shared contracts accurately, identifying what each store determines, and setting appropriate boundaries when building applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của Spring Data Commons, module Spring Data cho từng store và hệ quản trị dữ liệu.
-- Đọc một interface repository mà không suy diễn thêm về SQL, hiệu năng, giao dịch hoặc tính nhất quán.
-- Giải thích vì sao một derived query, projection hoặc Example dùng được ở module này chưa chắc dùng được ở module khác.
-- Nhận ra những cấu hình và metadata cần có để auditing, định danh và kiểm soát cập nhật hoạt động.
-- Thiết kế hợp đồng nghiệp vụ rõ ràng, đồng thời sử dụng khả năng đặc thù của store tại đúng nơi.
+- Distinguish the roles of Spring Data Commons, a store-specific Spring Data module, and the underlying database management system.
+- Read a repository interface without inferring unwarranted guarantees about SQL, performance, transactions, or consistency.
+- Explain why a derived query, projection, or Example that works in one module may not work in another.
+- Identify the configuration and metadata required for auditing, identity, and update control to operate.
+- Design clear business contracts while leveraging store-specific capabilities in the right places.
 
-## 2. Ba tầng cần tách khi suy luận
+## 2. Three layers to separate when reasoning
 
-Trong bài này, **store** là loại kho dữ liệu được một module Spring Data tích hợp, chẳng hạn JPA với cơ sở dữ liệu quan hệ, MongoDB, Redis hoặc Elasticsearch. Khả năng thực tế còn phụ thuộc phiên bản module, driver, cấu hình và phiên bản hệ quản trị.
+In this lesson, **store** refers to the kind of data store integrated by a Spring Data module—such as JPA with a relational database, MongoDB, Redis, or Elasticsearch. Actual capabilities also depend on module version, driver, configuration, and server version.
 
-| Tầng | Vai trò | Ví dụ câu hỏi thuộc tầng này |
+| Layer | Role | Example questions belonging to this layer |
 | --- | --- | --- |
-| Spring Data Commons | Định nghĩa API, mô hình và hạ tầng dùng chung cho các module Spring Data | `Pageable` mang những thông tin nào? `Optional<T>` biểu diễn kết quả ra sao? |
-| Module tích hợp store | Tạo repository implementation, xử lý mapping, diễn giải truy vấn và nối với công nghệ lưu trữ | Tên phương thức này có được hỗ trợ không? Thuộc tính Java được ánh xạ ra trường nào? |
-| Hệ quản trị và môi trường chạy | Thực thi thao tác, quản lý chỉ mục, ràng buộc, giao dịch và khả năng nhìn thấy dữ liệu | Có chỉ mục phù hợp không? Truy vấn chịu isolation nào? Bản ghi vừa lưu đã xuất hiện trong tìm kiếm chưa? |
+| Spring Data Commons | Defines shared APIs, models, and infrastructure for Spring Data modules | What information does `Pageable` carry? How does `Optional<T>` represent a result? |
+| Store integration module | Creates repository implementations, handles mapping, interprets queries, and connects to storage technology | Is this method name supported? Which storage field does a Java property map to? |
+| DBMS and runtime environment | Executes operations, manages indexes, constraints, transactions, and data visibility | Is there a suitable index? What isolation level applies to the query? Is a newly saved record visible to search yet? |
 
-Ngoài ba tầng trên, ứng dụng còn có **hợp đồng nghiệp vụ** của riêng mình: email có duy nhất không, đơn hàng có được tạo hai lần không, người dùng nào được sửa dữ liệu, những bước nào phải thành công cùng nhau. Repository không tự suy ra các yêu cầu đó từ tên phương thức.
+Beyond these three layers, the application also has its own **business contract**: whether emails are unique, whether an order can be created twice, which users may modify data, and which steps must succeed together. Repositories do not infer those requirements from method names on their own.
 
-Một cách kiểm tra suy luận hữu ích là đặt câu hỏi: “Điều này được hứa bởi API nào, được triển khai bởi module nào và được bảo đảm ở đâu?”. Nếu không chỉ ra được nơi bảo đảm, bạn đang dựa vào một giả định.
+A useful sanity check is to ask: "Which API promises this, which module implements it, and where is it enforced?" If you cannot point to where it is enforced, you are relying on an assumption.
 
-## 3. Hợp đồng dùng chung thực sự cho biết điều gì?
+## 3. What does a shared contract actually tell you?
 
-### 3.1. Kiểu generic xác định miền thao tác
+### 3.1. Generic types define the domain of operations
 
-Xét một ứng dụng quản lý khách hàng. Mô hình có `Customer`, kiểu định danh `String`, thuộc tính `email`, `status` và enum `CustomerStatus`.
+Consider a customer management application. The model has `Customer`, identifier type `String`, properties `email`, `status`, and enum `CustomerStatus`.
 
 ```java
 import java.util.Optional;
@@ -56,143 +56,143 @@ public interface CustomerRepository
 }
 ```
 
-Đây là phần khai báo repository minh họa. `Customer` và `CustomerStatus` là các kiểu miền của ứng dụng; mapping của `Customer` phải được bổ sung theo module thực sự sử dụng. Đoạn mã cũng giả định module đó hỗ trợ repository, các truy vấn và kiểu trả về tương ứng.
+This is an illustrative repository declaration. `Customer` and `CustomerStatus` are the application's domain types; mapping for `Customer` must be added according to the module actually used. The snippet also assumes that module supports repositories, the corresponding queries, and the return types.
 
-Từ interface trên, có thể đọc được:
+From this interface, you can read:
 
-- Repository làm việc với `Customer` và định danh kiểu `String`.
-- Ứng dụng yêu cầu các thao tác CRUD và các thao tác sắp xếp, phân trang qua hai interface tương ứng.
-- `findByEmail` diễn đạt truy vấn đơn kết quả hoặc không có kết quả.
-- `findByStatus` yêu cầu kết quả dạng trang và nhận mô tả phân trang từ bên gọi.
+- The repository operates on `Customer` with identifier type `String`.
+- The application requests CRUD operations and sorting/pagination operations via the two corresponding interfaces.
+- `findByEmail` expresses a query returning a single result or no result.
+- `findByStatus` requests paged results and accepts pagination parameters from the caller.
 
-Chưa thể kết luận dữ liệu nằm trong bảng nào, email đã có unique index hay chưa, truy vấn sẽ dùng chỉ mục nào hoặc các lời gọi liên tiếp có chung giao dịch hay không. Việc tạo bean repository cũng cần module tích hợp và cấu hình repository phù hợp; chỉ đưa Spring Data Commons vào classpath chưa tạo ra kết nối tới một kho dữ liệu.
+You cannot yet conclude which table holds the data, whether `email` has a unique index, which index a query will use, or whether consecutive calls share a transaction. Creating the repository bean also requires an integration module and proper repository configuration; putting Spring Data Commons on the classpath alone does not create a connection to any data store.
 
-### 3.2. CRUD diễn đạt thao tác, không ấn định câu lệnh lưu trữ
+### 3.2. CRUD expresses operations, not storage commands
 
-| API chung | Ý nghĩa có thể dựa vào | Điều cần xem ở module hoặc store |
+| Shared API | Meaning you can rely on | What to check in the module or store |
 | --- | --- | --- |
-| `save(entity)` | Lưu thực thể và trả về thực thể đã lưu; mã gọi nên dùng giá trị trả về | Cách nhận biết thực thể mới, phát sinh ID, insert/update/merge, phạm vi cập nhật và thời điểm gửi thay đổi |
-| `saveAll(entities)` | Lưu các thực thể được cung cấp theo hợp đồng API | Có tối ưu batch không, có bao nhiêu lượt giao tiếp và lỗi giữa chừng ảnh hưởng ra sao |
-| `findById(id)` | Tra cứu theo định danh, có thể không tìm thấy | Mapping ID, chuyển đổi kiểu, đường truy cập và khả năng nhìn thấy dữ liệu |
-| `existsById(id)` | Kiểm tra sự tồn tại theo định danh | Truy vấn thực tế, chi phí và dữ liệu có thể thay đổi ngay sau khi kiểm tra hay không |
-| `count()` | Lấy số lượng thực thể theo phạm vi repository | Chi phí đếm và cách hệ quản trị thực thi |
-| `deleteById(id)` | Yêu cầu xóa theo định danh trong phạm vi hợp đồng của API | Ràng buộc liên quan, callback, cascade và xử lý cạnh tranh |
+| `save(entity)` | Saves the entity and returns the saved entity; callers should use the returned value | New-entity detection, ID generation, insert/update/merge, update scope, and when changes are flushed |
+| `saveAll(entities)` | Saves the supplied entities per the API contract | Whether batching is optimized, how many round-trips occur, and how partial failures behave |
+| `findById(id)` | Looks up by identifier, possibly returning empty | ID mapping, type conversion, access path, and data visibility |
+| `existsById(id)` | Checks existence by identifier | Actual query executed, cost, and whether data could change immediately after checking |
+| `count()` | Retrieves entity count within the repository scope | Counting cost and how the DBMS executes it |
+| `deleteById(id)` | Requests deletion by identifier within the API contract | Related constraints, callbacks, cascades, and concurrency handling |
 
-Không suy ra `saveAll` là “một câu lệnh batch, thành công hoặc thất bại toàn bộ”. Đây là hai thuộc tính độc lập: tối ưu batch và tính nguyên tử. Cả hai đều cần xem xét riêng.
+Do not infer that `saveAll` is "a single batch statement that succeeds or fails atomically." Those are two independent properties: batch optimization and atomicity. Both must be examined separately.
 
-Với `save`, cách dùng an toàn về mặt hợp đồng là nhận lại kết quả:
+With `save`, the contract-safe way to use it is to capture the return value:
 
 ```java
 Customer persisted = customerRepository.save(customer);
 String customerId = persisted.getId();
 ```
 
-Giá trị trả về có thể mang ID, version hoặc trạng thái đã được xử lý khi lưu. Không nên mặc định instance đầu vào luôn chính là instance chứa đầy đủ trạng thái sau thao tác.
+The returned value may carry a generated ID, version, or state processed during persistence. Do not assume the input instance is always the instance holding full post-operation state.
 
-Cũng không nên hiểu `save` là cập nhật một phần chỉ những field bạn vừa sửa. Nếu nghiệp vụ cần một thao tác cập nhật nguyên tử trên một số trường, phải chọn API hoặc truy vấn cập nhật mà module hỗ trợ, rồi xác định rõ điều kiện cạnh tranh.
+Nor should you treat `save` as a partial update of only the fields you just changed. If business logic requires an atomic partial update on specific fields, select an update API or update query supported by the module and clearly define concurrency conditions.
 
-### 3.3. Kiểu kết quả không tạo ràng buộc dữ liệu
+### 3.3. Return types do not create data constraints
 
-`Optional<Customer> findByEmail(...)` diễn đạt kỳ vọng có tối đa một kết quả. Nó không tạo unique index cho email. Nếu dữ liệu thực tế có nhiều kết quả, cách xử lý phải tuân theo hợp đồng truy vấn đơn kết quả của module; ứng dụng không được mặc định hệ thống sẽ tự chọn một bản ghi bất kỳ.
+`Optional<Customer> findByEmail(...)` expresses the expectation of at most one result. It does not create a unique index on email. If actual data contains multiple matches, handling follows the module's single-result query contract; the application must not assume the system will arbitrarily pick one record.
 
-Nếu email phải duy nhất, cần xác định quy tắc chuẩn hóa, phạm vi duy nhất và cơ chế ràng buộc tương ứng. Ví dụ, “duy nhất trong từng tổ chức sau khi chuẩn hóa chữ hoa, chữ thường” khác với “duy nhất trên chuỗi email được lưu nguyên trạng”.
+If email must be unique, define normalization rules, uniqueness scope, and a corresponding constraint mechanism. For example, "unique within each organization after case normalization" differs from "unique on the raw stored email string."
 
-## 4. Từ lời gọi phương thức đến hành vi của store
+## 4. From method call to store behavior
 
-Một luồng xử lý khái quát của truy vấn repository là:
-
-```text
-Lời gọi từ ứng dụng
-        |
-        v
-Repository proxy do module Spring Data tạo
-        |
-        v
-Xác định implementation hoặc truy vấn cần thực thi
-        |
-        v
-Đọc metadata miền và mapping của module
-        |
-        v
-Chuyển thành thao tác mà store hỗ trợ
-        |
-        v
-Driver / công nghệ truy cập dữ liệu / hệ quản trị
-        |
-        v
-Chuyển kết quả về kiểu trả về đã khai báo
-```
-
-Luồng này giúp giải thích hai giới hạn quan trọng.
-
-Thứ nhất, một interface hợp lệ về mặt Java chưa chắc là một repository hợp lệ đối với module đang dùng. Module có thể không hỗ trợ một toán tử, kiểu kết quả hoặc cách ánh xạ nhất định. Lỗi có thể được phát hiện khi khởi tạo repository hoặc khi thực thi, tùy trường hợp.
-
-Thứ hai, cùng một khai báo không kéo theo cùng một kế hoạch thực thi. Store có thể biểu diễn điều kiện theo SQL, truy vấn document hoặc một cơ chế khác. Chỉ mục và phân bố dữ liệu tiếp tục quyết định chi phí thực tế.
-
-Commons cung cấp các thành phần dùng chung cho cơ chế này; phần triển khai cụ thể và giới hạn hỗ trợ thuộc từng module. Không nên hình dung Commons là một bộ máy có thể tự chuyển mọi truy vấn thành mọi ngôn ngữ lưu trữ.
-
-## 5. Những khác biệt điển hình giữa các store
-
-| Khía cạnh | Ví dụ khác biệt | Ý nghĩa khi thiết kế |
-| --- | --- | --- |
-| Mô hình dữ liệu | JPA làm việc với thực thể và mapping quan hệ; MongoDB làm việc với document; Redis có các cấu trúc dữ liệu riêng | Mô hình miền và cách biểu diễn quan hệ có thể phải thay đổi |
-| Trạng thái thực thể | JPA có ngữ cảnh persistence và khái niệm thực thể được quản lý; document repository không cung cấp cùng vòng đời đó | Không dựa vào dirty checking như một đặc tính chung của mọi repository |
-| Lưu và cập nhật | Cách phân biệt mới/cũ, merge, ghi document hoặc cập nhật trường phụ thuộc module và API | Kiểm tra phạm vi dữ liệu bị ghi và cách xử lý ghi đè |
-| Truy vấn | Tập toán tử, biểu thức đặc thù, tìm kiếm toàn văn hoặc địa lý khác nhau | Tách phần truy vấn đặc thù và xác nhận khả năng hỗ trợ |
-| Quan hệ | Join, tham chiếu, nhúng document và tải dữ liệu liên quan có cơ chế khác nhau | Không coi một đường dẫn thuộc tính là bảo đảm có join hiệu quả |
-| Giao dịch | Hỗ trợ và cấu hình phụ thuộc công nghệ, topology và transaction manager | Xác định rõ ranh giới giao dịch của nghiệp vụ |
-| Khả năng thấy thay đổi | Ví dụ, kết quả tìm kiếm Elasticsearch có thể phụ thuộc chu kỳ refresh | Định nghĩa yêu cầu đọc sau ghi theo API và cấu hình cụ thể |
-| Chỉ mục và ràng buộc | Cách khai báo, tạo và duy trì chỉ mục hoặc unique constraint khác nhau | Đưa ràng buộc vào thiết kế dữ liệu và quy trình vận hành |
-
-Các khác biệt này không có nghĩa là module nào “đầy đủ hơn” một cách tuyệt đối. Mỗi loại store tối ưu cho những mô hình truy cập khác nhau. Repository chung giúp tổ chức mã; việc chọn store vẫn bắt đầu từ nhu cầu dữ liệu và hành vi ứng dụng.
-
-Một repository kế thừa `JpaRepository` hoặc `MongoRepository` đã thể hiện sự phụ thuộc vào module tương ứng. Điều đó phù hợp khi ứng dụng cần khả năng của module. Chỉ nên đặt ra yêu cầu độc lập store nếu yêu cầu này có giá trị thực tế và có thể mô tả được hành vi cần giữ nguyên.
-
-## 6. Derived queries: chung cách diễn đạt, có giới hạn hỗ trợ
-
-Tên phương thức như `findByStatus` diễn đạt điều kiện dựa trên thuộc tính miền. Cơ chế suy diễn truy vấn dùng các quy ước chung, nhưng từng module quyết định phần nào có thể chuyển thành truy vấn phù hợp.
-
-Cần kiểm tra bốn điểm khi đọc một derived query:
-
-1. **Thuộc tính miền có tồn tại không?** Tên trong phương thức được diễn giải theo mô hình Java, không đơn giản là chép tên cột hoặc tên field lưu trữ.
-2. **Toán tử có được module hỗ trợ không?** Không suy ra một từ khóa dùng được trong module này cũng dùng được ở tất cả module khác.
-3. **Kiểu trả về có phù hợp không?** Truy vấn đơn kết quả, danh sách, `Page` và `Slice` có yêu cầu khác nhau.
-4. **Store thực thi điều kiện đó như thế nào?** Phân biệt hoa thường, đối chiếu chuỗi, xử lý `null` và chi phí truy vấn cần được xem theo ngữ cảnh cụ thể.
-
-Ví dụ, thêm điều kiện bỏ qua hoa thường vào một truy vấn email chưa đủ để bảo đảm truy vấn dùng chỉ mục sẵn có hoặc thống nhất với quy tắc duy nhất của email. Cần kiểm tra cả cách chuẩn hóa dữ liệu lẫn khả năng truy vấn của store.
-
-### Tên phương thức không thay thế được ràng buộc và kiểm soát cạnh tranh
-
-Luồng sau chứa một khoảng cạnh tranh:
+A generalized repository query flow looks like:
 
 ```text
-Yêu cầu A: kiểm tra email chưa tồn tại
-Yêu cầu B: kiểm tra email chưa tồn tại
-Yêu cầu A: lưu khách hàng
-Yêu cầu B: lưu khách hàng
+Call from application
+        |
+        v
+Repository proxy generated by Spring Data module
+        |
+        v
+Determine implementation or query to execute
+        |
+        v
+Read domain metadata and module mapping
+        |
+        v
+Translate into operation supported by the store
+        |
+        v
+Driver / data-access technology / DBMS
+        |
+        v
+Convert result to declared return type
 ```
 
-Một phương thức `existsByEmail` chỉ cho biết kết quả của lần kiểm tra đó. Nó không khóa quyền sử dụng email cho lời gọi kế tiếp. Nếu yêu cầu nghiệp vụ là không được trùng, cần cơ chế ràng buộc hoặc đồng bộ phù hợp ở nơi lưu dữ liệu, cùng cách chuyển lỗi thành phản hồi nghiệp vụ.
+This flow helps explain two key limitations.
 
-### Truy vấn khai báo cũng có thể mang tính đặc thù
+First, an interface that is valid Java is not necessarily a valid repository for the module in use. The module might not support a particular operator, return type, or mapping style. Errors may surface at repository initialization or at runtime, depending on the case.
 
-Một annotation có tên `@Query` ở hai module không có nghĩa là hai annotation đó dùng chung ngôn ngữ. Trong JPA, truy vấn có thể dùng JPQL hoặc SQL native theo cấu hình; trong MongoDB, biểu thức truy vấn theo mô hình MongoDB. Cần đọc đúng package của annotation và tài liệu của module.
+Second, the same declaration does not imply the same execution plan. The store may express conditions as SQL, document queries, or another mechanism. Indexes and data distribution continue to determine actual cost.
 
-Các khả năng như `JpaSpecificationExecutor` cũng thuộc phạm vi JPA. Không gán chúng thành năng lực bắt buộc của mọi repository Spring Data chỉ vì đều xuất hiện trong hệ sinh thái Spring Data.
+Commons supplies shared components for this mechanism; concrete implementations and support limits belong to each module. Do not picture Commons as an engine that automatically translates every query into every storage language.
 
-## 7. Phân trang và sắp xếp: mô tả yêu cầu chưa phải bảo đảm hiệu năng
+## 5. Typical differences between stores
 
-### 7.1. `Pageable`, `Page` và `Slice` có vai trò khác nhau
-
-`Pageable` mô tả yêu cầu phân trang, thường gồm số trang, kích thước trang và sắp xếp. `Page` và `Slice` mô tả kết quả với mức thông tin khác nhau.
-
-| Kiểu | Thông tin chính | Điều cần cân nhắc |
+| Aspect | Example differences | Design implication |
 | --- | --- | --- |
-| `Pageable` | Vị trí trang, kích thước và `Sort` | Module và phương thức truy vấn có hỗ trợ không; giới hạn kích thước phù hợp |
-| `Page<T>` | Nội dung trang và thông tin tổng số phần tử, tổng số trang | Việc có tổng số thường cần thêm công việc đếm; không mặc định mọi lần gọi luôn phát đúng hai truy vấn |
-| `Slice<T>` | Một phần kết quả và thông tin còn phần tiếp theo hay không | Thích hợp khi giao diện không cần tổng số; cách lấy thêm dữ liệu phụ thuộc implementation |
+| Data model | JPA works with entities and relational mapping; MongoDB works with documents; Redis has specialized data structures | Domain models and relationship representations may need to change |
+| Entity state | JPA has a persistence context and managed entities; document repositories do not offer that same lifecycle | Do not rely on dirty checking as a universal property of every repository |
+| Save and update | How new vs. existing is detected, merging, document writes, or field updates depend on module and API | Verify the scope of written data and overwrite behavior |
+| Querying | Operators, specialized expressions, full-text or geospatial search differ | Isolate store-specific queries and confirm support |
+| Relationships | Joins, references, embedded documents, and related-data loading use different mechanisms | Do not treat a property path as a guarantee of an efficient join |
+| Transactions | Support and configuration depend on technology, topology, and transaction manager | Define business transaction boundaries explicitly |
+| Change visibility | For instance, Elasticsearch search results may depend on refresh cycles | Define read-after-write requirements against specific APIs and configurations |
+| Indexes and constraints | How indexes or unique constraints are declared, created, and maintained differs | Build constraints into data design and operational workflows |
 
-Ví dụ tạo yêu cầu trang đầu tiên, tối đa 20 khách hàng:
+These differences do not mean one module is strictly "more complete" in every dimension. Each store optimizes for different access patterns. Shared repositories help organize code; choosing a store still starts from data requirements and application behavior.
+
+A repository extending `JpaRepository` or `MongoRepository` explicitly declares a dependency on that module. That is appropriate when the application needs that module's capabilities. Impose a store-independence requirement only when it brings real value and you can specify which behaviors must be preserved.
+
+## 6. Derived queries: shared expression style, bounded support
+
+A method name like `findByStatus` expresses a condition based on a domain property. Query derivation uses shared conventions, yet each module decides which parts can be translated into valid queries.
+
+Check four points when reading a derived query:
+
+1. **Does the domain property exist?** Names in the method are resolved against the Java model, not simply copied from storage column or field names.
+2. **Does the module support the operator?** Do not assume a keyword usable in one module works in every other module.
+3. **Is the return type appropriate?** Single-result queries, lists, `Page`, and `Slice` have different requirements.
+4. **How does the store execute that condition?** Case sensitivity, string collation, `null` handling, and query cost must be evaluated in context.
+
+For instance, adding a case-insensitivity flag to an email query is not enough to guarantee the query uses an existing index or aligns with email uniqueness rules. Check both data normalization and store querying capabilities.
+
+### Method names cannot replace constraints and concurrency control
+
+The following sequence contains a race window:
+
+```text
+Request A: check that email does not exist
+Request B: check that email does not exist
+Request A: save customer
+Request B: save customer
+```
+
+An `existsByEmail` method only reports the outcome of that check at that instant. It does not lock the right to use that email for a subsequent call. If business rules forbid duplicates, you need an appropriate constraint or synchronization mechanism at the storage layer, along with translating conflicts into business responses.
+
+### Declared queries can also be store-specific
+
+Having an annotation named `@Query` in two modules does not mean both annotations share the same language. In JPA, queries can use JPQL or native SQL depending on configuration; in MongoDB, query expressions follow the MongoDB model. Check the annotation's package and the module's documentation.
+
+Capabilities such as `JpaSpecificationExecutor` also belong to JPA's scope. Do not treat them as mandatory capabilities of every Spring Data repository simply because they appear in the Spring Data ecosystem.
+
+## 7. Pagination and sorting: describing a request is not a performance guarantee
+
+### 7.1. `Pageable`, `Page`, and `Slice` serve different roles
+
+`Pageable` describes a pagination request, typically comprising page number, page size, and sort order. `Page` and `Slice` describe results with different levels of information.
+
+| Type | Key information | Considerations |
+| --- | --- | --- |
+| `Pageable` | Page position, size, and `Sort` | Whether the module and query method support it; sensible size limits |
+| `Page<T>` | Page content plus total elements and total pages | Obtaining totals usually requires counting work; do not assume every call always fires exactly two queries |
+| `Slice<T>` | A portion of results and whether a next slice exists | Suitable when the UI does not need total counts; how more data is fetched depends on implementation |
+
+Example constructing a request for the first page, up to 20 customers:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -205,25 +205,25 @@ Sort sort = Sort.by(Sort.Order.asc("email"))
 Pageable request = PageRequest.of(0, 20, sort);
 ```
 
-Số trang của `PageRequest` bắt đầu từ `0`. Ví dụ giả định `email` và `id` là những thuộc tính hợp lệ, được module hỗ trợ để sắp xếp.
+Page numbers in `PageRequest` start at `0`. The example assumes `email` and `id` are valid properties supported for sorting by the module.
 
-Thêm khóa duy nhất như `id` làm tiêu chí cuối giúp thứ tự xác định hơn khi nhiều bản ghi có cùng email. Tuy nhiên, điều này không tạo một ảnh chụp dữ liệu xuyên suốt nhiều lần lấy trang. Nếu dữ liệu thay đổi giữa các lần gọi, phân trang theo offset vẫn có thể gặp dịch chuyển vị trí.
+Adding a unique key such as `id` as the final sort criterion makes ordering more deterministic when multiple records share the same email. However, this does not create a consistent data snapshot across multiple page fetches. If data changes between calls, offset-based pagination can still experience position shifts.
 
-Trang có offset lớn cũng không được bảo đảm truy xuất nhanh chỉ vì dùng `Pageable`. Với tập dữ liệu lớn, cần xem xét kế hoạch truy vấn và các cách cuộn hoặc phân trang theo khóa mà module hỗ trợ.
+High-offset pages are also not guaranteed to be fast merely because `Pageable` is used. For large datasets, inspect query plans and keyset or scrolling pagination options supported by the module.
 
-### 7.2. `Sort` không tạo chỉ mục
+### 7.2. `Sort` does not create indexes
 
-`Sort` diễn đạt thứ tự mong muốn theo thuộc tính và hướng sắp xếp. Nó không tự tạo chỉ mục phù hợp, không ấn định cùng cách đối chiếu chuỗi ở mọi store và không bảo đảm mọi cách xử lý `null` đều được tôn trọng như nhau.
+`Sort` expresses desired order by properties and direction. It does not create matching indexes on its own, does not enforce identical string collation across stores, and does not guarantee all `null`-handling options are honored identically.
 
-Ví dụ, các tùy chọn xử lý `null` trong mô hình sắp xếp có thể là gợi ý cho tầng thực thi. Trước khi đưa hành vi này vào yêu cầu sản phẩm, cần xác nhận module và store thực sự hỗ trợ.
+For example, null-handling options in the sort model may act as hints to the execution layer. Before making that behavior a product requirement, verify that the module and store actually support it.
 
-Nếu nhận tên trường sắp xếp từ API công khai, nên ánh xạ qua một danh sách trường được phép. Đây vừa là ranh giới hợp đồng của API, vừa giúp tránh cho người dùng phụ thuộc trực tiếp vào toàn bộ mô hình persistence.
+When accepting sort field names from a public API, map them through an allowlist of permitted fields. That establishes a clear API contract boundary and prevents callers from coupling directly to the entire persistence model.
 
-## 8. Projection và Query by Example
+## 8. Projections and Query by Example
 
-### 8.1. Projection mô tả hình dạng kết quả
+### 8.1. Projections describe the result shape
 
-Giả sử danh sách khách hàng chỉ cần ID và email:
+Suppose a customer list only needs ID and email:
 
 ```java
 public interface CustomerSummary {
@@ -232,101 +232,101 @@ public interface CustomerSummary {
 }
 ```
 
-Nếu module hỗ trợ loại projection này, repository có thể khai báo phương thức trả về `CustomerSummary` để diễn đạt hình dạng kết quả mong muốn.
+If the module supports this projection form, the repository can declare a method returning `CustomerSummary` to express the desired result shape.
 
-Điều có thể dựa vào là hợp đồng của kiểu kết quả. Điều cần kiểm tra là cách module tạo projection, các thuộc tính được hỗ trợ và việc truy vấn thực tế có giảm dữ liệu đọc hay không. Không được suy ra “trả về ít field” luôn đồng nghĩa “chỉ đọc đúng từng ấy field từ store”.
+What you can rely on is the return-type contract. What you must verify is how the module instantiates the projection, which properties are supported, and whether the actual query reduces the data read. Do not equate "returning fewer fields" with "always reading only those fields from the store."
 
-Projection dạng interface, DTO, projection động và projection có biểu thức không có cùng điều kiện hỗ trợ hoặc khả năng tối ưu. Projection lồng nhau cũng cần được xem xét cùng mapping và cách tải dữ liệu liên quan.
+Interface projections, DTOs, dynamic projections, and expression-based projections do not share identical support conditions or optimization capabilities. Nested projections must also be evaluated alongside mapping and related-data loading.
 
-Projection còn khác với phân quyền. Nếu một endpoint không được phép trả trường nhạy cảm, hãy thể hiện điều đó trong thiết kế API và kiểm soát truy cập, thay vì chỉ dựa vào hy vọng rằng tầng persistence sẽ không tải trường đó.
+Projections also differ from authorization. If an endpoint must not expose sensitive fields, enforce that in API design and access control rather than hoping the persistence layer will not load those fields.
 
-### 8.2. Query by Example dùng mô hình chung, còn khả năng truy vấn có giới hạn
+### 8.2. Query by Example uses a shared model with bounded querying power
 
-Query by Example thường sử dụng ba thành phần:
+Query by Example typically uses three components:
 
-- **Probe:** một đối tượng chứa các giá trị mẫu.
-- **`ExampleMatcher`:** mô tả cách so khớp, các thuộc tính bỏ qua và quy tắc liên quan.
-- **`Example`:** kết hợp probe với matcher để chuyển cho API truy vấn được hỗ trợ.
+- **Probe:** an object holding sample values.
+- **`ExampleMatcher`:** describes matching rules, ignored properties, and related settings.
+- **`Example`:** combines the probe and matcher to pass to a supported query API.
 
-Một module có thể tích hợp các abstraction này qua `QueryByExampleExecutor`. Việc các kiểu đó thuộc phần dùng chung không có nghĩa là mọi repository đều tự hỗ trợ Query by Example hoặc mọi kiểu so khớp đều khả dụng ở mọi store.
+A module may integrate these abstractions through `QueryByExampleExecutor`. The fact that these types belong to the shared layer does not mean every repository automatically supports Query by Example or that every matching mode is available on every store.
 
-Khi dùng Example cho biểu mẫu tìm kiếm khách hàng, cần quyết định rõ:
+When using Example for a customer search form, decide explicitly:
 
-- Trường nào thực sự tham gia điều kiện và trường nào phải bỏ qua.
-- Giá trị `null` được bỏ qua hay được dùng làm điều kiện theo matcher.
-- Trường kiểu nguyên thủy có vô tình mang giá trị mặc định vào probe hay không.
-- So khớp chuỗi theo chính xác, tiền tố hoặc chứa được module hỗ trợ đến đâu.
-- Điều kiện nghiệp vụ có vượt khỏi khả năng biểu đạt của Example không.
+- Which fields actually participate in conditions and which must be ignored.
+- Whether `null` values are ignored or treated as conditions per the matcher.
+- Whether primitive fields accidentally carry default values into the probe.
+- To what extent exact, prefix, or contains string matching is supported by the module.
+- Whether business conditions exceed Example's expressive capabilities.
 
-Không nên ép một truy vấn có nhiều nhóm điều kiện, quan hệ phức tạp hoặc tổng hợp dữ liệu vào Example chỉ để giữ một API có vẻ dùng chung. Chọn cách truy vấn phù hợp với yêu cầu trước, sau đó đánh giá mức phụ thuộc store chấp nhận được.
+Do not force a query with complex condition groups, intricate relationships, or aggregations into Example just to keep an apparently generic API. Choose the query approach that fits the requirements first, then assess acceptable store coupling.
 
-## 9. Metadata và auditing: annotation cần cơ chế thực thi
+## 9. Metadata and auditing: annotations need an execution mechanism
 
-Spring Data có các abstraction và annotation dùng chung để mô tả định danh, phiên bản hoặc thông tin auditing. Metadata cho biết ý nghĩa của thuộc tính; module và cấu hình quyết định việc đọc, cập nhật và sử dụng metadata đó.
+Spring Data has shared abstractions and annotations to describe identifiers, versions, or auditing metadata. Metadata expresses the meaning of a property; the module and configuration determine reading, updating, and using that metadata.
 
-Đối với auditing, các annotation thường gặp gồm:
+For auditing, common annotations include:
 
-- `@CreatedDate`: thông tin thời điểm tạo.
-- `@LastModifiedDate`: thông tin thời điểm sửa gần nhất.
-- `@CreatedBy`: thông tin chủ thể tạo.
-- `@LastModifiedBy`: thông tin chủ thể sửa gần nhất.
+- `@CreatedDate`: creation timestamp information.
+- `@LastModifiedDate`: last modification timestamp information.
+- `@CreatedBy`: creating principal information.
+- `@LastModifiedBy`: last modifying principal information.
 
-Để các trường này được xử lý, cần bật và cấu hình auditing theo module, bảo đảm mapping phù hợp và cung cấp nguồn chủ thể khi sử dụng auditing người dùng. Với luồng imperative, nguồn chủ thể thường được thể hiện qua `AuditorAware`; luồng reactive có abstraction tương ứng để phù hợp cách thực thi reactive.
+For these fields to be populated, auditing must be enabled and configured per module, mapping must be appropriate, and a principal source must be provided when tracking actors. In imperative flows, the principal source is typically exposed via `AuditorAware`; reactive flows have a corresponding abstraction suited to reactive execution.
 
-Các điểm cần giữ rõ ràng:
+Points to keep clear:
 
-1. Có annotation chưa đủ để kết luận auditing đã hoạt động.
-2. Ghi qua repository, ghi qua truy vấn cập nhật trực tiếp và ghi từ ứng dụng khác có thể đi qua những cơ chế khác nhau. Cần xác định đường ghi nào kích hoạt auditing.
-3. Ghi lại người sửa không đồng nghĩa đã kiểm tra người đó có quyền sửa.
-4. Các trường thời gian và người sửa trên bản ghi không tự tạo lịch sử đầy đủ của mọi phiên bản dữ liệu.
+1. Having annotations is not enough to conclude auditing is active.
+2. Writing via a repository, via direct update queries, and from external applications can go through different paths. Identify which write paths trigger auditing.
+3. Recording the modifier does not mean verifying that the user had permission to modify.
+4. Timestamp and actor fields on a record do not automatically build a full version history of all data states.
 
-Tương tự, metadata phiên bản chỉ có ý nghĩa kiểm soát cập nhật khi module hỗ trợ và đường ghi thực sự tham gia cơ chế đó. Chỉ thêm một trường tên `version` không tự ngăn việc hai yêu cầu ghi đè nhau.
+Similarly, version metadata only provides update control when the module supports it and the write path actually participates in that mechanism. Simply adding a field named `version` does not prevent two concurrent requests from overwriting each other.
 
-## 10. Giao dịch, khóa và tính nhất quán không thể suy từ tên interface
+## 10. Transactions, locking, and consistency cannot be inferred from interface names
 
-### 10.1. Ranh giới một phương thức khác với ranh giới một nghiệp vụ
+### 10.1. One method's boundary differs from a business operation's boundary
 
-Một nghiệp vụ có thể cần đồng thời tạo khách hàng và tạo một bản ghi đăng ký nhận tin. Hai lời gọi `save` liên tiếp chưa chứng minh hai thay đổi có tính nguyên tử.
+A business operation may need to create a customer and create a newsletter subscription record together. Two consecutive `save` calls do not prove the two changes are atomic.
 
 ```text
-Tạo khách hàng thành công
+Creating customer succeeds
         |
         v
-Tạo đăng ký nhận tin thất bại
+Creating newsletter subscription fails
         |
         v
-Cần biết: hệ thống giữ thay đổi đầu, rollback hay xử lý bù?
+Must know: does the system keep the first change, roll back, or compensate?
 ```
 
-Câu trả lời phụ thuộc các thành phần có cùng tham gia một giao dịch được hỗ trợ hay không, cách cấu hình transaction manager và cách lời gọi đi qua ranh giới giao dịch. Một số implementation cung cấp cấu hình giao dịch mặc định cho các phương thức nhất định; điều đó vẫn không xác định toàn bộ nghiệp vụ nhiều bước.
+The answer depends on whether the components participate in a supported shared transaction, how the transaction manager is configured, and how calls cross transaction boundaries. Some implementations provide default transaction settings for certain methods; that still does not define an entire multi-step business workflow.
 
-Ngay cả khi đều dùng `@Transactional`, hai cấu hình có thể điều phối tài nguyên khác nhau. Với nghiệp vụ qua nhiều loại store hoặc hệ thống ngoài, không được mặc định annotation này tạo một giao dịch nguyên tử bao trùm tất cả.
+Even when `@Transactional` is used everywhere, two configurations can coordinate different resources. For workflows spanning multiple store types or external systems, do not assume this annotation creates an atomic transaction covering everything.
 
-### 10.2. Khóa và kiểm soát cạnh tranh là lựa chọn cụ thể
+### 10.2. Locking and concurrency control are concrete choices
 
-Khóa bi quan, optimistic locking và thao tác cập nhật nguyên tử có yêu cầu và phạm vi hỗ trợ riêng. Không thể chuyển nguyên cơ chế khóa hàng của hệ quản trị quan hệ sang mọi store chỉ bằng cách giữ tên repository.
+Pessimistic locking, optimistic locking, and atomic update operations have distinct requirements and support scopes. You cannot carry relational row locking directly over to every store simply by keeping the repository name.
 
-Khi nghiệp vụ cần chống ghi đè, hãy mô tả kết quả mong muốn trước: “Nếu bản ghi đã bị sửa từ sau lúc người dùng đọc, cập nhật phải thất bại và yêu cầu tải lại dữ liệu”. Sau đó chọn cơ chế của store để thực hiện hợp đồng đó, bao gồm cả cách ánh xạ lỗi về ứng dụng.
+When business logic needs to prevent lost updates, state the desired outcome first: "If the record was modified since the user read it, the update must fail and ask to reload the data." Then pick the store mechanism to fulfill that contract, including how errors map back to the application.
 
-### 10.3. Reactive là một mô hình thực thi riêng
+### 10.3. Reactive is a distinct execution model
 
-Các abstraction như `ReactiveCrudRepository` biểu diễn kết quả theo kiểu reactive, khác với repository imperative trả về trực tiếp hoặc qua `Optional`. Đây không phải chỉ là thay tên interface: module phải hỗ trợ reactive, nguồn chủ thể auditing và ranh giới giao dịch cũng cần phù hợp.
+Abstractions like `ReactiveCrudRepository` represent results reactively, unlike imperative repositories that return values directly or via `Optional`. This is not just swapping interface names: the module must support reactive execution, and auditing principal providers as well as transaction boundaries must match.
 
-Không suy ra một API là non-blocking trên toàn bộ đường thực thi chỉ vì ứng dụng bọc lời gọi đồng bộ trong một kiểu reactive. Khả năng thực thi thực tế phải được xem xuyên suốt các thành phần liên quan.
+Do not conclude an API is non-blocking end to end simply because the application wraps a synchronous call in a reactive type. Actual execution behavior must be examined across all participating components.
 
-## 11. Tổ chức mã để phần dùng chung có ý nghĩa
+## 11. Organizing code so shared parts make sense
 
-Có hai nhu cầu thường gặp, cần lựa chọn theo mục tiêu thực tế.
+Two common needs arise, and the choice should match practical goals.
 
-### 11.1. Dùng trực tiếp repository theo store
+### 11.1. Using store-specific repositories directly
 
-Nếu ứng dụng đã chọn JPA và cần truy vấn hoặc cơ chế JPA, một repository dựa trên API JPA là lựa chọn rõ ràng. Phần mã đó công khai sự phụ thuộc công nghệ, giúp người bảo trì biết tài liệu và cơ chế nào cần xem.
+If an application has chosen JPA and relies on JPA queries or mechanisms, a repository based on JPA APIs is a clear choice. That code makes the technology dependency explicit, helping maintainers know which documentation and mechanics apply.
 
-Không cần tạo thêm nhiều lớp chỉ để che mọi tên công nghệ. Một lớp trung gian hữu ích khi nó bảo vệ một hợp đồng ứng dụng cụ thể, gom logic chuyển đổi có ý nghĩa hoặc tạo ranh giới thay đổi thực tế.
+There is no need to add extra layers merely to hide every technology name. An intermediate layer is useful when it protects a specific application contract, consolidates meaningful conversion logic, or establishes a genuine boundary of change.
 
-### 11.2. Đặt hợp đồng nghiệp vụ trước repository khi cần thay implementation
+### 11.2. Putting a business contract in front of repositories when implementations may vary
 
-Giả sử tính năng tra cứu khách hàng phải có thể dùng nhiều cách lưu trữ. Ứng dụng có thể định nghĩa một hợp đồng riêng, không kế thừa repository:
+Suppose a customer lookup feature must support multiple storage implementations. The application can define its own contract without extending a Spring Data repository:
 
 ```java
 import java.util.Optional;
@@ -336,85 +336,85 @@ public interface CustomerLookup {
 }
 ```
 
-`CustomerView` là kiểu kết quả của ứng dụng. Để hợp đồng này có ý nghĩa, cần quy định thêm:
+`CustomerView` is an application result type. For this contract to be meaningful, you must also specify:
 
-- Email được chuẩn hóa theo quy tắc nào và trong phạm vi khách hàng nào.
-- Một email được phép ánh xạ tới bao nhiêu khách hàng.
-- Trường hợp không tồn tại trả về rỗng như thế nào.
-- Yêu cầu đọc sau ghi và cách biểu diễn lỗi truy cập dữ liệu.
+- Which normalization rules apply to email and within what customer scope.
+- How many customers an email may map to.
+- How non-existence is returned as empty.
+- Read-after-write requirements and how data-access errors are represented.
 
-Implementation dùng JPA và implementation dùng MongoDB có thể sử dụng các repository riêng, miễn là cùng đáp ứng hợp đồng trên. Những chi tiết như mapping, biểu thức truy vấn và chỉ mục nằm ở adapter tương ứng.
+A JPA-based implementation and a MongoDB-based implementation can use separate internal repositories, provided both satisfy that contract. Details such as mapping, query expressions, and indexes live in their respective adapters.
 
-Việc dùng chung một interface không chứng minh hai adapter có hành vi tương đương. Cần đối chiếu cả kết quả và các yêu cầu có ý nghĩa với nghiệp vụ: tính duy nhất, phân biệt hoa thường, thời điểm thấy dữ liệu và xử lý cập nhật đồng thời.
+Sharing a single interface does not prove two adapters behave identically. Verify both outputs and business-meaningful properties: uniqueness, case sensitivity, visibility timing, and concurrent update behavior.
 
-### 11.3. Mở rộng repository với phạm vi rõ ràng
+### 11.3. Extending repositories with clear scope
 
-Khi nhiều repository trong cùng hệ thống cần một nhóm phương thức chung, có thể thiết kế base interface hoặc repository fragment theo cơ chế module hỗ trợ. Với base repository interface chỉ dùng để kế thừa, `@NoRepositoryBean` giúp thể hiện rằng không tạo repository bean trực tiếp từ interface trung gian đó.
+When multiple repositories in the same system need a shared group of methods, you can design a base interface or repository fragments using mechanisms supported by the module. For a base repository interface meant only for inheritance, `@NoRepositoryBean` indicates that no repository bean should be instantiated directly from that intermediate interface.
 
-Tuy nhiên, thêm phương thức vào interface chưa tự cung cấp thuật toán cho mọi store. Nếu phương thức yêu cầu hành vi mới, cần implementation hoặc cơ chế truy vấn thích hợp. Một fragment dùng API riêng của MongoDB vẫn là implementation phụ thuộc MongoDB dù được gắn vào một interface có tên tổng quát.
+However, adding a method to an interface does not automatically supply an algorithm for every store. If the method requires new behavior, you need an appropriate implementation or query mechanism. A fragment using MongoDB-specific APIs remains a MongoDB-dependent implementation even if attached to a generically named interface.
 
-## 12. Tình huống thực hành: chuyển danh sách khách hàng sang store khác
+## 12. Practice scenario: moving a customer list to another store
 
-Nhóm phát triển đang có màn hình liệt kê khách hàng với tìm theo trạng thái, sắp xếp theo email, hiển thị tổng số và các trường auditing. Một đề xuất cho rằng chỉ cần đổi dependency vì interface đã dùng các kiểu của Commons.
+A development team has a customer listing screen with filtering by status, sorting by email, total count display, and auditing fields. A proposal suggests only changing the dependency because the interface already uses Commons types.
 
-Hãy phân tích đề xuất theo từng yêu cầu:
+Analyze the proposal requirement by requirement:
 
-| Yêu cầu | Phần có thể tái sử dụng về ý tưởng | Phần phải xác nhận hoặc triển khai lại |
+| Requirement | Conceptually reusable parts | Parts to verify or re-implement |
 | --- | --- | --- |
-| Tìm theo trạng thái | Ý nghĩa bộ lọc và đầu vào của ứng dụng | Mapping enum, khả năng truy vấn và chỉ mục |
-| Sắp xếp theo email | Yêu cầu tăng/giảm và quy tắc thứ tự nghiệp vụ | Cách đối chiếu chuỗi, xử lý `null`, khóa phụ và chi phí |
-| Hiển thị tổng số | Giao diện cần thông tin tổng để điều hướng | Khả năng trả tổng, chi phí đếm và kỳ vọng nhất quán khi dữ liệu đổi |
-| Chỉ trả ID và email | Hình dạng dữ liệu phục vụ màn hình | Loại projection được hỗ trợ và dữ liệu thực tế được đọc |
-| Có thời điểm, người tạo/sửa | Ý nghĩa các trường auditing | Cấu hình, callback, nguồn thời gian/chủ thể và các đường ghi được bao phủ |
-| Email không trùng | Quy tắc nghiệp vụ | Cơ chế ràng buộc, chuẩn hóa và xử lý lỗi cạnh tranh |
+| Filter by status | Filter intent and application inputs | Enum mapping, query capability, and indexes |
+| Sort by email | Ascending/descending intent and business ordering rules | String collation, `null` handling, tie-breaker keys, and cost |
+| Display total count | UI need for totals for navigation | Ability to return totals, count cost, and consistency expectations while data changes |
+| Return only ID and email | Screen-oriented data shape | Supported projection types and what data is actually read |
+| Track creator/modifier and timestamps | Meaning of auditing fields | Configuration, callbacks, time/principal providers, and covered write paths |
+| Unique email | Business rule | Constraint mechanism, normalization, and race-condition error handling |
 
-Một kế hoạch phù hợp sẽ giữ lại hợp đồng API và hành vi nghiệp vụ đã xác định, sau đó triển khai mapping, repository và cấu hình cho store mới. Trước khi thay thế, cần kiểm tra trên store thực tế những tình huống có khả năng làm thay đổi hành vi.
+A sound plan preserves the API contract and defined business behavior, then implements mapping, repositories, and configuration for the new store. Before switching over, test scenarios on the real store that are likely to expose behavioral differences.
 
-Ví dụ, thử hai yêu cầu tạo cùng email đồng thời có giá trị hơn việc chỉ xác nhận cả hai repository đều có phương thức `save`. Thử danh sách có email trùng giá trị sắp xếp hoặc có `null` giúp phát hiện khác biệt mà kiểm tra với vài bản ghi đơn giản có thể bỏ qua.
+For instance, testing two concurrent requests creating the same email is far more valuable than only verifying that both repositories expose a `save` method. Testing lists with duplicate sort values or `null`s uncovers differences that testing with a few simple records can miss.
 
-## 13. Những suy luận dễ sai
+## 13. Common flawed inferences
 
-| Suy luận | Cách hiểu chính xác hơn |
+| Inference | More accurate understanding |
 | --- | --- |
-| “Cùng kế thừa `CrudRepository` nên mọi hành vi lưu đều giống nhau.” | Hợp đồng thao tác có phần chung; vòng đời thực thể, mapping và cách lưu cần xem theo module. |
-| “Có từ khóa truy vấn trong cơ chế chung thì mọi store phải chạy được.” | Phải kiểm tra tập tính năng mà module đang dùng hỗ trợ. |
-| “`Optional` bảo đảm email là duy nhất.” | Kiểu kết quả diễn đạt kỳ vọng; ràng buộc duy nhất cần được bảo đảm riêng. |
-| “`Page` lúc nào cũng rẻ và luôn dùng đúng hai truy vấn.” | Việc lấy tổng có chi phí; chiến lược thực thi có thể khác tùy trường hợp. |
-| “Đổi sang projection chắc chắn tránh đọc mọi trường còn lại.” | Khả năng tối ưu phụ thuộc loại projection, mapping và implementation. |
-| “Gắn auditing là đã có lịch sử thay đổi đầy đủ.” | Các trường auditing và lịch sử phiên bản là những yêu cầu khác nhau. |
-| “`saveAll` là giao dịch batch nguyên tử.” | API không tự hứa cả tối ưu batch lẫn tính nguyên tử cho mọi store. |
-| “Giữ nguyên interface là có thể đổi store mà không kiểm tra hành vi.” | Cần đối chiếu hợp đồng nghiệp vụ, truy vấn, dữ liệu, giao dịch và yêu cầu nhất quán. |
+| "Both extend `CrudRepository`, so all save behaviors are identical." | Operation contracts overlap; entity lifecycle, mapping, and persistence mechanics must be examined per module. |
+| "If a query keyword exists in the shared mechanism, every store must run it." | Check the feature set supported by the module in use. |
+| "`Optional` guarantees email is unique." | Return types express expectation; uniqueness constraints must be enforced separately. |
+| "`Page` is always cheap and always runs exactly two queries." | Obtaining totals has a cost; execution strategies vary by case. |
+| "Switching to a projection guarantees avoiding reading all remaining fields." | Optimization depends on projection type, mapping, and implementation. |
+| "Adding auditing provides a complete change history." | Auditing fields and version history are distinct requirements. |
+| "`saveAll` is an atomic batch transaction." | The API guarantees neither batch optimization nor atomicity across all stores. |
+| "Keeping the interface lets you swap stores without checking behavior." | Cross-check business contracts, queries, data, transactions, and consistency requirements. |
 
-## 14. Tự kiểm tra khả năng phân biệt hợp đồng
+## 14. Self-check on distinguishing contracts
 
-### Câu 1
+### Question 1
 
-Một phương thức trả về `Page<CustomerSummary>`. Có thể khẳng định truy vấn chỉ đọc hai trường của projection và luôn thực hiện đúng một lệnh đếm không?
+A method returns `Page<CustomerSummary>`. Can you conclude that the query reads only the two projection fields and always executes exactly one count command?
 
-**Gợi ý trả lời:** Không. Kiểu kết quả cho biết hình dạng dữ liệu và thông tin trang cần cung cấp. Tối ưu projection và chiến lược lấy tổng thuộc implementation, module và truy vấn cụ thể.
+**Suggested answer:** No. The return type specifies the data shape and page metadata to supply. Projection optimization and counting strategies belong to the specific implementation, module, and query.
 
-### Câu 2
+### Question 2
 
-Hai module cùng chấp nhận `Sort.by("email")`. Có đủ cơ sở để hứa với người dùng rằng chuỗi có dấu, chữ hoa và giá trị `null` sẽ có thứ tự hoàn toàn giống nhau không?
+Two modules both accept `Sort.by("email")`. Is that enough basis to promise users that accented strings, uppercase letters, and `null` values will sort identically?
 
-**Gợi ý trả lời:** Chưa đủ. Cần xác định quy tắc thứ tự nghiệp vụ, khả năng đối chiếu chuỗi và xử lý `null` của từng store, rồi bảo đảm implementation đáp ứng yêu cầu đó.
+**Suggested answer:** Not enough. You must define business ordering rules, check each store's string collation and `null` handling, and ensure the implementation satisfies those rules.
 
-### Câu 3
+### Question 3
 
-Repository có `existsByEmail` và `save`. Làm thế nào đánh giá yêu cầu “không bao giờ tạo hai khách hàng cùng email”?
+A repository has `existsByEmail` and `save`. How should you evaluate the requirement "never create two customers with the same email"?
 
-**Gợi ý trả lời:** Không chỉ ghép hai lời gọi. Phải xem phạm vi duy nhất, chuẩn hóa email, ràng buộc hoặc cơ chế đồng bộ phù hợp, cùng xử lý lỗi khi các yêu cầu diễn ra đồng thời.
+**Suggested answer:** Do not merely chain the two calls. Examine uniqueness scope, email normalization, appropriate constraints or synchronization mechanisms, and error handling under concurrent requests.
 
-### Câu 4
+### Question 4
 
-Một nhóm muốn dùng chung base repository với phương thức cập nhật số dư nguyên tử. Chỉ khai báo phương thức trong interface đã đủ chưa?
+A team wants a shared base repository with an atomic balance-update method. Is declaring the method on the interface sufficient?
 
-**Gợi ý trả lời:** Chưa. Phải định nghĩa điều kiện thành công/thất bại và cơ chế cập nhật nguyên tử cho từng store, cung cấp implementation tương ứng và xác nhận giới hạn giao dịch, cạnh tranh.
+**Suggested answer:** No. You must define success/failure conditions and atomic update mechanics per store, supply the corresponding implementations, and verify transaction and concurrency bounds.
 
-### Câu 5
+### Question 5
 
-Ứng dụng đã có `@LastModifiedBy` nhưng một đường cập nhật trực tiếp không thay đổi người sửa. Nên kiểm tra tầng nào?
+The application already has `@LastModifiedBy`, yet a direct update path does not update the modifier. Which layer should you inspect?
 
-**Gợi ý trả lời:** Kiểm tra cấu hình auditing của module, nguồn chủ thể và đường thực thi của thao tác cập nhật. Cần xác định thao tác đó có đi qua cơ chế kích hoạt auditing hay phải xử lý metadata theo cách khác.
+**Suggested answer:** Inspect the module's auditing configuration, the principal provider, and the update operation's execution path. Determine whether that operation passes through the auditing trigger mechanism or must handle metadata another way.
 
-Khi đọc hoặc thiết kế một repository, hãy luôn gắn từng lời hứa với nơi chịu trách nhiệm thực hiện nó: Commons định nghĩa abstraction, module diễn giải và tích hợp, store cung cấp cơ chế lưu trữ, còn ứng dụng quyết định hợp đồng nghiệp vụ cần bảo đảm.
+Whenever reading or designing a repository, always tie each promise to the component responsible for fulfilling it: Commons defines abstractions, the module interprets and integrates, the store supplies persistence mechanics, and the application decides the business contract to uphold.

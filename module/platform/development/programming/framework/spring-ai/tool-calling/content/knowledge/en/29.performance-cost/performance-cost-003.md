@@ -1,96 +1,96 @@
-# Giới hạn kích thước kết quả và lịch sử gửi lại mô hình
+# Limiting Result Sizes and History Sent Back to the Model
 
-Trong Spring AI Tool Calling, một tool có thể trả vài trường JSON hoặc hàng megabyte dữ liệu: danh sách đơn hàng, log, nội dung tài liệu, lịch sử giao dịch hay kết quả từ MCP server. Kết quả đó thường được gửi **trở lại mô hình** để mô hình quyết định bước tiếp theo. Khi có nhiều lượt model–tool, các kết quả trước còn có thể tiếp tục nằm trong lịch sử gửi lại. Không kiểm soát kích thước sẽ làm tăng token, độ trễ, chi phí, nguy cơ vượt context window và cả rủi ro lộ dữ liệu không cần thiết.
+In Spring AI Tool Calling, a tool can return a few JSON fields or megabytes of data: order lists, logs, document contents, transaction histories, or responses from an MCP server. That result is usually sent **back to the model** so the model can decide the next step. Across multiple model–tool rounds, earlier results may also remain in the resent history. Without size controls, tokens, latency, cost, context-window overflow risk, and unnecessary data exposure all increase.
 
-**Giới hạn từng tool result và giới hạn lịch sử là hai vấn đề khác nhau.** Một kết quả tool quá lớn có thể làm prompt kế tiếp thất bại ngay trong cùng request; lịch sử nhiều lượt dù mỗi result nhỏ vẫn tích lũy token theo thời gian. Hai lớp giới hạn phải phối hợp nhưng không thay thế nhau.
+**Limiting an individual tool result and limiting conversation history are two separate problems.** One oversized tool result can make the very next prompt fail within the same request; multi-turn history, even when each result is small, accumulates tokens over time. Both limit layers must work together and do not replace each other.
 
-Bài học thuộc module `SPRING_AI_TOOL_CALLING`, tập trung `@Tool`, `ToolCallback`, `ToolCallResultConverter`, `ToolCallingAdvisor`, `ToolContext` và session memory. Ví dụ nhắm **Spring AI 2.1.0**; tên API và kiến trúc memory có khác biệt với 1.x/2.0.x.
+This lesson belongs to the `SPRING_AI_TOOL_CALLING` module, focusing on `@Tool`, `ToolCallback`, `ToolCallResultConverter`, `ToolCallingAdvisor`, `ToolContext`, and session memory. Examples target **Spring AI 2.1.0**; API names and memory architecture differ from 1.x/2.0.x.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số item, số ký tự UTF-16, UTF-8 byte và số token.
-- Đặt ngân sách output cho mỗi tool, tổng nhiều tool, toàn request và lịch sử.
-- Giảm dữ liệu ở source bằng projection, pagination, aggregate và field preview.
-- Thiết kế envelope JSON nhỏ nhưng có `status`, `hasMore`, `nextCursor`, thời điểm/nguồn và trạng thái không đầy đủ.
-- Giới hạn kết quả **sau serialization** bằng `ToolCallResultConverter` mà không cắt hỏng JSON.
-- Giải thích lịch sử nội bộ trong vòng `ToolCallingAdvisor` và sự lặp lại token qua nhiều model rounds.
-- Cấu hình `SessionAdvisors`, `EventFilter`, `TokenCountTrigger` và compaction trong 2.1.0.
-- Bảo vệ tính toàn vẹn cặp assistant tool call – tool response.
-- Hiểu `returnDirect` và streaming không tự tạo ra giới hạn tool result.
-- Kiểm thử byte cap, budget, pagination, tenant isolation và sự đúng đắn của câu trả lời.
+- Distinguish item counts, UTF-16 code units, UTF-8 bytes, and token counts.
+- Set output budgets per tool, across multiple tools, per request, and for history.
+- Shrink data at the source using projection, pagination, aggregation, and field previews.
+- Design compact JSON envelopes that include `status`, `hasMore`, `nextCursor`, timestamp/source, and partial-completeness state.
+- Cap results **after serialization** with `ToolCallResultConverter` without breaking JSON.
+- Explain internal history inside the `ToolCallingAdvisor` loop and token repetition across multiple model rounds.
+- Configure `SessionAdvisors`, `EventFilter`, `TokenCountTrigger`, and compaction in 2.1.0.
+- Protect the integrity of assistant tool-call / tool-response pairs.
+- Understand that `returnDirect` and streaming do not automatically enforce tool result size limits.
+- Test byte caps, budgets, pagination, tenant isolation, and answer accuracy.
 
-## Tool result ảnh hưởng prompt như thế nào?
+## How Do Tool Results Affect the Prompt?
 
-Spring AI 2.x dùng `ToolCallingAdvisor` quản lý vòng gọi: model yêu cầu tool, `ToolCallingManager` thực thi callback, result được chuyển thành message, rồi lịch sử cập nhật được gửi vào model tiếp theo cho đến khi không còn tool call. Với cấu hình mặc định, history nội bộ của vòng này được giữ qua các iterations.
+Spring AI 2.x uses `ToolCallingAdvisor` to manage the calling loop: the model requests a tool, `ToolCallingManager` executes the callback, the result is converted into a message, and the updated history is sent to the next model call until no tool calls remain. By default, this loop's internal history is retained across iterations.
 
 ~~~mermaid
 flowchart TD
-    U[Câu hỏi user] --> M1[Model round 1]
-    M1 --> T1[Tool A: kết quả dài]
+    U[User question] --> M1[Model round 1]
+    M1 --> T1[Tool A: long result]
     T1 --> H1[History: user + call A + result A]
     H1 --> M2[Model round 2]
-    M2 --> T2[Tool B: kết quả khác]
-    T2 --> H2[History có A và B]
+    M2 --> T2[Tool B: another result]
+    T2 --> H2[History has A and B]
     H2 --> M3[Model round 3]
-    M3 --> ANS[Câu trả lời cuối]
-    T1 -. Giảm trước khi đưa vào history .-> P[Projection / page / cap]
-    P -. Ít token hơn .-> H1
+    M3 --> ANS[Final answer]
+    T1 -. Shrink before adding to history .-> P[Projection / page / cap]
+    P -. Fewer tokens .-> H1
 ~~~
 
-Nếu A trả khoảng 12.000 token và model gọi thêm hai vòng, phần A có thể bị gửi lại nhiều lần. Tổng token tiêu thụ một workflow xấp xỉ **tổng các prompt của từng model round**, không phải chỉ kích thước kết quả cuối. Spring AI 2.1.0 báo usage tích lũy trong vòng tool calling; đo tổng workflow thay vì chỉ đếm token của vòng cuối.
+If A returns around 12,000 tokens and the model runs two more rounds, A's payload may be resent multiple times. Total tokens consumed by a workflow roughly equal the **sum of prompts across every model round**, not just the size of the final output. Spring AI 2.1.0 reports cumulative usage across the tool-calling loop; measure the full workflow instead of counting only the last round's tokens.
 
-Những nguồn tăng trưởng cần phân biệt:
+Growth sources to distinguish:
 
-| Nguồn | Vị trí | Cơ chế giới hạn |
+| Source | Location | Limiting mechanism |
 |---|---|---|
-| Một result chứa quá nhiều bản ghi | Service và converter | Query LIMIT, DTO, hard byte/token cap |
-| Nhiều tool cùng được yêu cầu | Một round | Budget tổng các tool, số call |
-| Nhiều model–tool iterations | Một user turn | Tool-call limit, deadline, cost budget |
-| Lịch sử qua nhiều user turns | Session/memory | Active view, window, compaction |
+| One result contains too many records | Service and converter | Query LIMIT, DTO, hard byte/token cap |
+| Multiple tools requested together | One round | Combined tool budget, call count |
+| Many model–tool iterations | One user turn | Tool-call limit, deadline, cost budget |
+| History across multiple user turns | Session/memory | Active view, window, compaction |
 | Audit event log | Repository | Retention, TTL, ACL, storage quota |
-| Model viết quá dài | Output model | Output-token config, template trả lời |
+| Model writes overly long text | Model output | Output-token config, answer template |
 
-Không nhầm tham số **max output tokens** của model với giới hạn dữ liệu **tool trả vào prompt**. Output-token config không tự rút gọn JSON của callback.
+Do not confuse the model's **max output tokens** setting with limits on data **returned by tools into the prompt**. Output-token configuration does not automatically shrink callback JSON.
 
-## Ký tự, byte và token khác nhau
+## Characters, Bytes, and Tokens Differ
 
-| Đơn vị | Đo lường | Nhược điểm |
+| Unit | What it measures | Drawback |
 |---|---|---|
-| Số item | Bản ghi trả về | Một item vẫn có thể rất dài |
-| `String.length()` | UTF-16 code units | Không bằng UTF-8 bytes, token |
-| Unicode code point | Mã điểm Unicode | Một ký tự hiển thị có thể gồm nhiều code point |
-| UTF-8 byte | Kích thước chuỗi sau encode | Không tính chính xác token của model |
-| Token estimate | Ước tính context | Phụ thuộc tokenizer, metadata và provider |
-| Usage thực tế | Thống kê từ provider | Thường chỉ có sau request |
+| Item count | Returned records | A single item can still be huge |
+| `String.length()` | UTF-16 code units | Not equal to UTF-8 bytes or tokens |
+| Unicode code point | Unicode code points | One visible character may span multiple code points |
+| UTF-8 bytes | Encoded string size | Does not compute exact model tokens |
+| Token estimate | Context approximation | Depends on tokenizer, metadata, and provider |
+| Actual usage | Provider-reported stats | Usually available only after the request |
 
-Tiếng Việt có dấu, emoji, chuỗi JSON chứa nhiều dấu ngoặc và key lặp lại có thể có byte/token ratio rất khác nhau. Đừng dùng quy tắc bất biến như “4 ký tự = 1 token” để làm hard safety gate.
+Diacritics, emojis, and JSON strings full of braces and repeated keys can have very different byte-to-token ratios. Never use a fixed rule like "4 characters = 1 token" as a hard safety gate.
 
-Một cấu hình phù hợp thường phối hợp:
+A sound configuration typically combines:
 
-1. **Hard cap**: số item, độ dài field, UTF-8 bytes của serialized result.
-2. **Soft cap**: token ước tính của result và tổng prompt bằng tokenizer phù hợp.
-3. **Safety margin**: chừa overhead tool schema, system messages, provider wrapper và output.
-4. **Post-call usage**: quan sát provider usage để chỉnh budget và đo cost.
+1. **Hard cap**: item count, field length, and UTF-8 bytes of the serialized result.
+2. **Soft cap**: estimated tokens of the result and total prompt using a suitable tokenizer.
+3. **Safety margin**: headroom for tool schemas, system messages, provider wrappers, and output.
+4. **Post-call usage**: monitor provider usage to tune budgets and measure cost.
 
-## Chia ngân sách cho toàn request
+## Allocating a Budget Across the Entire Request
 
-Ví dụ giả định model có context **32.000 token**:
+Hypothetical example for a model with a **32,000-token** context:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative budget |
 |---|---:|
-| System/developer instructions | 2.000 |
-| Tool definitions | 3.000 |
-| Lịch sử/summary | 8.000 |
-| Kết quả tool trong lượt đang xử lý | 10.000 |
-| Dự phòng model output | 4.000 |
-| Safety margin và overhead | 5.000 |
-| **Tổng** | **32.000** |
+| System/developer instructions | 2,000 |
+| Tool definitions | 3,000 |
+| History/summary | 8,000 |
+| Tool results in the active turn | 10,000 |
+| Reserved model output | 4,000 |
+| Safety margin and overhead | 5,000 |
+| **Total** | **32,000** |
 
-Đây chỉ là phương án phân bổ của ứng dụng, không phải cấu hình mặc định Spring AI. Đọc giới hạn input/output và tokenizer từ model/provider thực tế. Chừa buffer vì tool arguments, tool response IDs và framing cũng tốn token.
+This is purely an application allocation plan, not a Spring AI default configuration. Read actual input/output limits and tokenizer behavior from the target model/provider. Leave buffer room because tool arguments, tool response IDs, and framing also consume tokens.
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~text
 perToolHardBytes          = 16384
@@ -101,20 +101,20 @@ maxPreviewCodepoints      = 120
 reservedModelOutputTokens = 4000
 ~~~
 
-Nếu một vòng gọi ba tool, `perTurnToolTokensCap` là budget **dùng chung**, không phải mỗi tool được phép tiêu toàn bộ mức đó. Khi hết budget, từ chối mở rộng dữ liệu hoặc yêu cầu lọc hẹp hơn, không tự bỏ message đang cần khớp tool call ID. Đặt counter theo request/turn; với tool chạy đồng thời, việc trừ budget phải có kiểm soát đồng thời.
+If one round invokes three tools, `perTurnToolTokensCap` is a **shared budget**, not an allowance for each tool to spend in full. When the budget runs out, refuse further data expansion or ask for a narrower filter—do not drop messages needed to match tool call IDs. Scope counters per request/turn; when tools run concurrently, decrementing the budget must be concurrency-safe.
 
-## Giảm kích thước từ nguồn trước khi serialize
+## Shrinking Size at the Source Before Serialization
 
-Cách hiệu quả nhất là **đừng truy vấn thông tin không cần thiết**:
+The most effective approach is **do not query unnecessary data**:
 
-- SQL hoặc repository chỉ select cột thực sự cần; không đưa toàn bộ entity graph vào DTO.
-- Lọc theo tenant, quyền xem, ngày tháng và điều kiện nghiệp vụ ngay tại query.
-- Dùng `LIMIT`, keyset pagination và stable sort.
-- Với câu hỏi tổng hợp, trả `COUNT`, `SUM`, grouping từ database thay vì hàng nghìn raw rows.
-- Với văn bản dài, trả đoạn có liên quan, preview ngắn, trích dẫn và handle được phân quyền.
-- Không đưa blob, toàn bộ PDF, stack trace hoặc raw HTTP headers vào result.
+- Have SQL or repositories select only truly needed columns; do not map entire entity graphs into DTOs.
+- Filter by tenant, view permissions, dates, and business criteria right in the query.
+- Use `LIMIT`, keyset pagination, and stable sorting.
+- For aggregate questions, return `COUNT`, `SUM`, and groupings from the database rather than thousands of raw rows.
+- For long text, return relevant passages, short previews, citations, and authorized handles.
+- Never put blobs, full PDFs, stack traces, or raw HTTP headers into tool results.
 
-Tránh result thừa dữ liệu:
+Avoid bloated results:
 
 ~~~json
 {
@@ -130,7 +130,7 @@ Tránh result thừa dữ liệu:
 }
 ~~~
 
-Kết quả gọn và có ngữ nghĩa:
+Compact and semantically clear result:
 
 ~~~json
 {
@@ -147,21 +147,21 @@ Kết quả gọn và có ngữ nghĩa:
 }
 ~~~
 
-`hasMore=true` cho biết **chưa phải toàn bộ kết quả**. `truncated=false` chỉ nghĩa là không cắt nội dung các item đã trả, không phải đã gửi tất cả bản ghi. Chỉ công bố `totalCount` nếu upstream tính được chính xác và chi phí cho phép.
+`hasMore=true` indicates **this is not the entire result set**. `truncated=false` only means returned items were not field-truncated, not that all records were sent. Expose `totalCount` only if the upstream source can compute it accurately at acceptable cost.
 
-### Cursor và handle phải giữ phạm vi
+### Cursors and Handles Must Remain Scoped
 
-Cursor phải do backend phát hành và kiểm tra; không nhận một điều kiện SQL do model tùy ý lắp ráp:
+Cursors must be issued and verified by the backend; never accept an arbitrary SQL predicate assembled by the model:
 
-- Cursor opaque, ký MAC hoặc lưu server side, có TTL.
-- Gắn với tenant, user/permission scope, query filter, sort key và snapshot/version nếu cần.
-- Tái kiểm tra authorization ở **mỗi** lần lấy trang tiếp theo.
-- Nếu dữ liệu thay đổi giữa các trang, quy định consistency và dedupe.
-- Nếu cắt item **sau** khi query, phải phát cursor dựa trên **item cuối thực gửi**, không dựa trên cuối trang đã fetch; nếu không có thể bỏ sót.
+- Opaque cursor, MAC-signed or stored server-side, with TTL.
+- Bound to tenant, user/permission scope, query filters, sort key, and snapshot/version if needed.
+- Re-check authorization on **every** next-page fetch.
+- If data changes between pages, define consistency and deduplication behavior.
+- If items are trimmed **after** querying, issue the cursor based on the **last item actually returned**, not the end of the fetched page; otherwise records can be skipped.
 
-## DTO nhỏ và pagination cho local @Tool
+## Small DTOs and Pagination for Local @Tool
 
-Các kiểu dữ liệu dưới đây là record của **ứng dụng minh họa**, không phải lớp có sẵn của Spring AI:
+The types below are **illustrative application records**, not built-in Spring AI classes:
 
 ~~~java
 import java.time.LocalDate;
@@ -197,7 +197,7 @@ record OrderSlice(
 ) {}
 ~~~
 
-Tool chỉ đọc và rút gọn dữ liệu:
+Read-only tool that shrinks output data:
 
 ~~~java
 import java.util.List;
@@ -218,12 +218,12 @@ public class OrderSearchTools {
         this.orderSearchService = orderSearchService;
     }
 
-    @Tool(description = "Tìm đơn hàng, trả một trang thông tin rút gọn")
+    @Tool(description = "Search orders, returning one page of summarized information")
     public OrderPage searchOrders(
-            @ToolParam(description = "Từ khóa") String keyword,
-            @ToolParam(description = "Số bản ghi, tối đa 8",
+            @ToolParam(description = "Keyword") String keyword,
+            @ToolParam(description = "Record count, max 8",
                        required = false) Integer pageSize,
-            @ToolParam(description = "Cursor trang sau",
+            @ToolParam(description = "Next page cursor",
                        required = false) String cursor,
             ToolContext toolContext) {
 
@@ -245,7 +245,7 @@ public class OrderSearchTools {
         String userId =
                 (String) toolContext.getContext().get("userId");
 
-        // Service xác thực quyền, cursor và LIMIT trước khi truy vấn.
+        // Service validates permissions, cursor, and LIMIT before querying.
         OrderSlice slice = orderSearchService.searchVisible(
                 tenantId, userId, keyword, limit, cursor
         );
@@ -285,17 +285,17 @@ public class OrderSearchTools {
 }
 ~~~
 
-`abbreviate` cắt theo Unicode code points, không cắt giữa cặp surrogate. Nó chưa phải byte/token cap. `searchVisible` phải có authorization/filter/sort/LIMIT trong service. `tenantId` và `userId` phải đến từ backend `ToolContext`, không để model tự khai trong JSON arguments.
+`abbreviate` truncates by Unicode code points so it never splits a surrogate pair. It is not yet a byte/token cap. `searchVisible` must enforce authorization/filtering/sorting/LIMIT inside the service. `tenantId` and `userId` must come from backend-supplied `ToolContext`, never letting the model supply them in JSON arguments.
 
-Trong ví dụ này, `truncated` cho biết một hay nhiều **mô tả của item** đã được rút gọn; `hasMore` độc lập cho biết **còn bản ghi khác**. Khi có yêu cầu provenance, nên bổ sung `source` và `asOf` được trả từ service thực tế, không để model tự đoán thời điểm đọc dữ liệu.
+In this example, `truncated` indicates that one or more **item descriptions** were shortened; `hasMore` independently indicates **more records exist**. When provenance is required, include `source` and `asOf` returned by the actual service rather than letting the model guess when data was read.
 
-Đối với tool ghi, không dùng quy tắc “giảm dữ liệu bằng mọi giá” đến mức mất trạng thái commit, operation ID, amount/currency hoặc mã lỗi quan trọng.
+For write tools, never apply "shrink data at all costs" to the point of losing commit status, operation IDs, amounts/currencies, or critical error codes.
 
-## Hard cap tại ToolCallResultConverter
+## Hard Cap at ToolCallResultConverter
 
-Spring AI dùng `ToolCallResultConverter` chuyển object do tool trả thành `String` gửi lại model; `DefaultToolCallResultConverter` dùng Jackson. Nếu DTO vẫn có field bất thường dài, sau khi serialize cần **giới hạn cuối cùng**.
+Spring AI uses `ToolCallResultConverter` to turn the object returned by a tool into a `String` sent back to the model; `DefaultToolCallResultConverter` uses Jackson. If a DTO still contains an unexpectedly long field, enforce a **final boundary** after serialization.
 
-Ví dụ converter dành cho **tool tra cứu chỉ đọc**:
+Example converter for **read-only lookup tools**:
 
 ~~~java
 import java.lang.reflect.Type;
@@ -321,7 +321,7 @@ public final class BoundedOrderResultConverter
             return json;
         }
 
-        // Còn là JSON hợp lệ, không cắt thô phần giữa object.
+        // Remains valid JSON rather than slicing raw text mid-object.
         return """
             {
               "status": "RESULT_TOO_LARGE",
@@ -335,11 +335,11 @@ public final class BoundedOrderResultConverter
 }
 ~~~
 
-Để dùng converter này, **đổi annotation của cùng method `searchOrders`** đã trình bày ở ví dụ trên, không thêm method trùng tên:
+To use this converter, **update the annotation on the same `searchOrders` method** shown earlier rather than adding a duplicate method:
 
 ~~~java
 @Tool(
-    description = "Tìm đơn hàng theo từ khóa, trả dữ liệu có giới hạn",
+    description = "Search orders by keyword, returning bounded data",
     resultConverter = BoundedOrderResultConverter.class
 )
 public OrderPage searchOrders(
@@ -347,37 +347,37 @@ public OrderPage searchOrders(
         Integer pageSize,
         String cursor,
         ToolContext toolContext) {
-    // Giữ logic phân trang và kiểm tra quyền ở ví dụ trước.
+    // Keep the pagination and authorization logic from the previous example.
 }
 ~~~
 
-Cần phân biệt:
+Keep these distinctions in mind:
 
-- Converter thấy **chuỗi JSON cuối** sau khi default converter serialize; đây là vị trí phù hợp để kiểm tra byte.
-- JSON error envelope nhỏ cho biết cần thu hẹp query, không giả vờ trả đầy đủ.
-- Nếu overflow, gọi lại với **cursor đầu vào cũ** và page size nhỏ hơn; không phát cursor cuối trang giả vì trang đó chưa được trả.
-- Giới hạn byte chỉ giảm kích thước transport; số token còn tùy tokenizer/model.
-- Nếu một record đơn lẻ đã vượt, phải cắt field hoặc thay bằng handle có quyền, không chỉ giảm số trang.
-- Với tool có **side effect**, không dùng fallback khiến model hiểu nhầm “chưa thực hiện”. Kết quả phải giữ operation ID và trạng thái đã commit.
+- The converter sees the **final JSON string** after the default converter serializes it; this is the right place to check byte size.
+- A compact JSON error envelope signals that the query needs narrowing rather than pretending to return full data.
+- On overflow, retry with the **previous input cursor** and a smaller page size; do not emit a fake end-of-page cursor since that page was not delivered.
+- Byte limits only cap transport size; actual token counts still depend on the tokenizer/model.
+- If a single record already exceeds the cap, trim its fields or replace it with an authorized handle rather than only reducing page size.
+- For tools with **side effects**, never return a fallback that misleads the model into thinking "nothing ran". The result must preserve the operation ID and committed state.
 
-Giới hạn `16 KiB` ở đây là **ví dụ của ứng dụng**, Spring AI không tự có hard cap mặc định cho kích thước từng tool result. Kết quả từ MCP server hoặc custom `ToolCallback` khác có thể không qua converter này; cần bọc callback hoặc giới hạn tại boundary tương ứng.
+The `16 KiB` limit here is an **application example**; Spring AI does not enforce a default hard cap on individual tool result sizes. Results from MCP servers or other custom `ToolCallback` implementations may bypass this converter; wrap the callback or enforce limits at the respective boundary.
 
-### Vì sao không dùng substring trên JSON?
+### Why Not Substring Raw JSON?
 
-Đoạn code sai:
+Broken code:
 
 ~~~java
 String json = converter.convert(result, resultType);
 return json.substring(0, Math.min(json.length(), 8000));
 ~~~
 
-Nó có thể cắt ngang string, để lại ngoặc chưa đóng, làm mất `hasMore`/`nextCursor`, cắt Unicode hoặc bỏ mất trạng thái source. Model có thể hiểu nhầm 8 item đầu là toàn bộ kết quả.
+This can slice through the middle of a string, leave unclosed braces, lose `hasMore`/`nextCursor`, split Unicode characters, or drop source status. The model may mistake the first 8 items for the entire dataset.
 
-**Quy tắc:** giới hạn số item/độ dài field ở DTO **trước serialization**; nếu đã serialize mà vượt mức, trả một object lỗi nhỏ **vẫn là JSON hợp lệ**. Không tự ghép các phần JSON đã cắt hoặc giả mạo total count.
+**Rule:** cap item counts and field lengths in the DTO **before serialization**; if serialized output still exceeds the limit, return a small error object that **remains valid JSON**. Never stitch together truncated JSON fragments or fabricate total counts.
 
-## Ngân sách token và byte phải kết hợp
+## Combining Token and Byte Budgets
 
-Khi tính soft budget, cần dùng tokenizer gần với model/provider hoặc `TokenCountEstimator` được cấu hình cho session compaction. Ví dụ pseudo-interface của ứng dụng:
+When computing soft budgets, use a tokenizer close to the target model/provider or the `TokenCountEstimator` configured for session compaction. Application pseudo-interface example:
 
 ~~~java
 public interface ResultTokenEstimator {
@@ -385,7 +385,7 @@ public interface ResultTokenEstimator {
 }
 ~~~
 
-Tầng điều phối có thể kiểm tra:
+The orchestration layer can check:
 
 ~~~java
 String payload = toolResultConverter.convert(result, resultType);
@@ -399,46 +399,46 @@ if (bytes > maxResultBytes
 return payload;
 ~~~
 
-`toolResultBudgetError()` là hàm minh họa, phải tạo JSON hợp lệ hoặc status nghiệp vụ phù hợp. Nếu các tool chạy song song, việc trừ `remainingToolTokens` phải nguyên tử và theo phạm vi **turn hiện tại**, không dùng một static counter cho mọi request.
+`toolResultBudgetError()` is an illustrative helper that must produce valid JSON or an appropriate business status. If tools execute concurrently, decrementing `remainingToolTokens` must be atomic and scoped to the **current turn**—never use a static counter across requests.
 
-Token estimator chỉ là ước lượng. Provider có thể thêm wrapper message, tool-call ID, role và metadata; tính thêm safety margin. Nếu model context đã sát giới hạn, đừng gửi request rồi hy vọng provider tự cắt.
+A token estimator is only an approximation. Providers may add message wrappers, tool-call IDs, roles, and metadata; include a safety margin. If model context is already near its limit, do not send the request hoping the provider will silently truncate it.
 
-### Độ chính xác quan trọng hơn tối đa số item
+### Accuracy Matters More Than Maximizing Item Count
 
-Giảm dữ liệu không được làm mất:
+Data reduction must never lose:
 
-- `source`, `asOf` và snapshot/version khi cần kiểm chứng.
-- `status` cuối như `COMPLETED`, `QUEUED`, `UNKNOWN`, `PARTIAL`.
-- Operation ID, payment ID, amount/currency trong thao tác ghi.
-- `hasMore`, `nextCursor` để model biết dữ liệu chưa đầy đủ.
-- `matchedCount` và `totalCount` chỉ khi tính thật, không được model tự đoán.
-- Mã lỗi ổn định khi query bị thu hẹp hoặc tài nguyên bị từ chối.
+- `source`, `asOf`, and snapshot/version when verification is needed.
+- Final `status` such as `COMPLETED`, `QUEUED`, `UNKNOWN`, `PARTIAL`.
+- Operation ID, payment ID, and amount/currency in write operations.
+- `hasMore`, `nextCursor` so the model knows data is incomplete.
+- `matchedCount` and `totalCount` only when genuinely computed, never guessed by the model.
+- Stable error codes when a query is narrowed or access to a resource is denied.
 
-Khi cần câu trả lời tổng hợp, database/service nên tính aggregate đáng tin (count/sum/group by) thay vì gửi hàng nghìn records để model tự đếm.
+When an aggregate answer is needed, have the database/service compute reliable aggregates (`count`/`sum`/`group by`) instead of sending thousands of records for the model to count itself.
 
-## Khi nào dùng summary, top-K, aggregate hoặc handle?
+## When to Use Summary, Top-K, Aggregate, or Handle?
 
-| Yêu cầu | Kết quả phù hợp |
+| Request | Appropriate output |
 |---|---|
-| “Hôm nay có bao nhiêu đơn đang giao?” | `COUNT` từ database, kèm scope/thời điểm |
-| “Đơn DH-1024 đang ở đâu?” | DTO một đơn và nguồn cập nhật |
-| “Những đơn chậm nhất?” | Top-K theo thời gian và tiêu chí rõ |
-| “Liệt kê toàn bộ đơn có vấn đề” | Trang đầu + cursor + filter |
-| “Tổng hợp lỗi 7 ngày” | Group/count/snapshot + drill-down |
-| “Đọc báo cáo PDF 200 trang” | Search chunks/snippets có page refs |
-| “Tải CSV 100 MB” | URL/job download có ACL, TTL; không nhúng CSV trong prompt |
+| "How many orders are shipping today?" | `COUNT` from the database, with scope and timestamp |
+| "Where is order DH-1024?" | Single-order DTO and update source |
+| "Which orders are most delayed?" | Top-K by duration with explicit criteria |
+| "List all orders with issues" | First page + cursor + filters |
+| "Summarize errors over the last 7 days" | Group/count/snapshot + drill-down |
+| "Read this 200-page PDF report" | Search chunks/snippets with page refs |
+| "Download the 100 MB CSV" | ACL-protected, TTL-bounded download URL/job; never embed CSV in prompt |
 
-Khi tóm tắt bằng code/query, số liệu có thể được kiểm chứng. Với LLM-based summarization, hãy ghi lại refs, timestamp và kiểm thử tình huống bỏ sót hoặc suy diễn. Summary dài vài câu không thay thế bản ghi authoritative về tiền, authorization hoặc trạng thái tác vụ.
+When summarizing via code/queries, numbers are verifiable. With LLM-based summarization, keep refs and timestamps and test for omissions or extrapolation. A few-sentence summary never replaces authoritative records for money, authorization, or job state.
 
-Handle không phải security token tự động. API dereference phải kiểm tra quyền và hạn dùng tại thời điểm người dùng/model muốn đọc lại.
+A handle is not an automatic security token. The dereference API must check permissions and expiration at the moment the user or model reads it back.
 
-## Return Direct giúp giảm vòng model khi nào?
+## When Does Return Direct Reduce Model Rounds?
 
-Trong Spring AI, `@Tool(returnDirect = true)` cho phép trả kết quả trực tiếp tới caller thay vì gửi lại model để diễn giải:
+In Spring AI, `@Tool(returnDirect = true)` allows returning the tool result directly to the caller instead of sending it back to the model for interpretation:
 
 ~~~java
 @Tool(
-    description = "Trả trạng thái đã định dạng cho người dùng",
+    description = "Return formatted status for the user",
     returnDirect = true
 )
 public PublicOrderStatus getPublicStatus(String orderId) {
@@ -446,49 +446,49 @@ public PublicOrderStatus getPublicStatus(String orderId) {
 }
 ~~~
 
-Lợi ích là tránh một model round và tránh gửi payload cuối đó lại model. Tuy nhiên:
+The benefit is avoiding one model round and avoiding sending that final payload back to the model. However:
 
-- Nếu model yêu cầu nhiều tool trong **cùng một response**, return-direct chỉ được áp dụng khi **tất cả** tool calls của response đều có `returnDirect=true`.
-- Return-direct không giảm kích thước dữ liệu **gửi cho người dùng**: vẫn cần giới hạn bytes và phân quyền.
-- Không dùng nếu model cần tổng hợp từ nhiều sources hoặc trả lời dựa trên kết quả.
-- Với side effects, kết quả phải thể hiện trạng thái xác thực, không hứa “thành công” trước commit.
+- If the model requests multiple tools in **the same response**, return-direct only applies when **all** tool calls in that response have `returnDirect=true`.
+- Return-direct does not shrink data **sent to the user**: byte caps and authorization are still required.
+- Do not use it if the model must synthesize across multiple sources or answer based on the result.
+- With side effects, the result must reflect verified state, never promising "success" before commit.
 
-### Streaming không tự chia nhỏ tool result
+### Streaming Does Not Automatically Split Tool Results
 
-`ChatClient.stream().content()` phát các chunk **câu trả lời model** cho UI; nó không biến return type của `@Tool` thành publisher mà mô hình tự xử lý qua các chunk. Nếu callback trả 100 KiB JSON, model round tiếp theo có thể vẫn nhận 100 KiB. Streaming giúp trải nghiệm hiển thị, không thay hard cap của tool result.
+`ChatClient.stream().content()` streams chunks of **the model's answer** to the UI; it does not turn a `@Tool` return type into a publisher that the model consumes chunk by chunk. If a callback returns 100 KiB of JSON, the next model round can still receive 100 KiB. Streaming improves UI responsiveness; it does not replace hard caps on tool results.
 
-## Ba loại lịch sử khác nhau
+## Three Distinct Types of History
 
-| Loại lịch sử | Được quản lý bởi | Rủi ro tăng trưởng |
+| History type | Managed by | Growth risk |
 |---|---|---|
-| **Trong tool loop** | `ToolCallingAdvisor` | Kết quả trước được gửi lại qua các model rounds |
-| **Qua nhiều user turns** | Memory/session advisor | Những nội dung cũ tiếp tục nằm trong prompt |
-| **Audit log/storage** | Repository, event store, logging | Dữ liệu lưu dài hạn không nhất thiết gửi lại model |
+| **Inside the tool loop** | `ToolCallingAdvisor` | Earlier results are resent across model rounds |
+| **Across multiple user turns** | Memory/session advisor | Old content remains in the prompt |
+| **Audit log/storage** | Repository, event store, logging | Long-term storage not necessarily resent to the model |
 
-`ToolCallingAdvisor` 2.1.0 mặc định `conversationHistoryEnabled(true)` khi tự quản lý loop. Nó giữ user message, model tool-call messages và tool responses trong cùng turn rồi dùng lịch sử đó cho những lần gọi model tiếp theo.
+`ToolCallingAdvisor` in 2.1.0 defaults to `conversationHistoryEnabled(true)` when managing its own loop. It retains the user message, model tool-call messages, and tool responses within the same turn and reuses that history for subsequent model calls.
 
-Khi `MemoryAdvisor` nằm **bên trong** loop, advisor mặc định có thể tắt internal history để memory phụ trách xây prompt. Chỉ tắt `conversationHistoryEnabled` khi có cơ chế khác tiếp quản. Nếu không model mất kết quả tool trước và có thể gọi lại hoặc trả lời không đủ căn cứ.
+When `MemoryAdvisor` runs **inside** the loop, the default advisor can disable internal history so memory builds the prompt instead. Only disable `conversationHistoryEnabled` when another mechanism takes over. Otherwise the model loses earlier tool results and may re-call tools or answer without grounding.
 
-### Các nhánh phiên bản
+### Version Branches
 
-| Spring AI | Cơ chế chính |
+| Spring AI | Primary mechanism |
 |---|---|
-| Spring AI 1.x | Vòng thực thi tool gắn với `ChatModel` trong nhiều ví dụ cũ |
-| Spring AI 2.0.x | `ToolCallingAdvisor` qua `ChatClient`, memory advisor có thể nằm ngoài loop |
-| Spring AI 2.1.0 | `Session Memory` và session advisors được khuyến nghị; `ChatMemory`/`MessageChatMemoryAdvisor` deprecated |
+| Spring AI 1.x | Tool execution loop tied to `ChatModel` in many older examples |
+| Spring AI 2.0.x | `ToolCallingAdvisor` via `ChatClient`; memory advisor could sit outside the loop |
+| Spring AI 2.1.0 | `Session Memory` and session advisors recommended; `ChatMemory`/`MessageChatMemoryAdvisor` deprecated |
 
-Không dùng mặc định `MessageWindowChatMemory` của hướng dẫn 1.x làm chiến lược dài hạn cho dự án đã nâng 2.1.0. Nếu đang ở 2.1.0, hãy phân biệt **log được lưu** và **active view được gửi cho model**.
+Do not blindly adopt `MessageWindowChatMemory` from 1.x guides as the long-term strategy on projects upgraded to 2.1.0. On 2.1.0, distinguish between the **persisted log** and the **active view sent to the model**.
 
-## Session Memory trong Spring AI 2.1.0
+## Session Memory in Spring AI 2.1.0
 
-`SessionAdvisors` gồm:
+`SessionAdvisors` includes:
 
-- `SessionTurnAdvisor` ở ngoài loop: quản lý một user turn, persist thông điệp kết thúc và kích hoạt compaction **sau** request.
-- `SessionMemoryAdvisor` ở trong loop: nạp active view, lưu messages/tool results và xây lại prompt từng model round.
+- `SessionTurnAdvisor` outside the loop: manages one user turn, persists closing messages, and triggers compaction **after** the request.
+- `SessionMemoryAdvisor` inside the loop: loads the active view, records messages/tool results, and rebuilds the prompt on each model round.
 
-Session có append-only event log; model chỉ nhận active view do filter/compaction chọn. Như vậy có thể giảm chi phí prompt mà không tự động xóa dữ liệu nguồn khỏi audit log.
+Sessions maintain an append-only event log; the model receives only the active view selected by filters/compaction. This reduces prompt cost without automatically deleting source data from the audit log.
 
-### Ví dụ: EventFilter + token-based compaction
+### Example: EventFilter + Token-Based Compaction
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -497,7 +497,7 @@ import org.springframework.ai.session.compaction.TokenCountTrigger;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
 import org.springframework.ai.session.EventFilter;
 
-// sessionService là SessionService đã cấu hình storage.
+// sessionService is a SessionService configured with storage.
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(
                 SessionAdvisors.builder(sessionService)
@@ -518,103 +518,103 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Có đơn hàng nào đang giao?")
+        .user("Are any orders currently shipping?")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ~~~
 
-`sessionService`, `orderSearchTools` và `sessionId` là bean/giá trị ứng dụng cung cấp. `sessionId` phải gắn với người dùng/tenant đã xác thực, không dùng một ID chung cho mọi khách hàng.
+`sessionService`, `orderSearchTools`, and `sessionId` are application-provided beans/values. `sessionId` must be tied to the authenticated user/tenant—never share one ID across customers.
 
-Ý nghĩa:
+Meaning:
 
-- `EventFilter.lastN(30)` chọn những sự kiện gần đây, nhưng **không bảo đảm đúng 30**.
-- `TokenCountTrigger.threshold(8000)` quyết định khi nào compact active view theo token ước tính.
-- `WindowCompactionStrategy.tokenBudget(5000)` chọn cửa sổ sau compaction.
-- `5.000 token` **không phải** hard cap cho toàn prompt: system prompt, tool definitions, user input, kết quả mới, overhead vẫn tính riêng.
+- `EventFilter.lastN(30)` selects recent events, but **does not guarantee exactly 30**.
+- `TokenCountTrigger.threshold(8000)` decides when to compact the active view based on estimated tokens.
+- `WindowCompactionStrategy.tokenBudget(5000)` chooses the post-compaction window.
+- `5,000 tokens` is **not** a hard cap for the entire prompt: system prompt, tool definitions, user input, new results, and overhead are counted separately.
 
-**Giới hạn quan trọng:** compaction mặc định diễn ra **sau khi turn hoàn tất**. Nó cũng cố giữ nguyên newest turn, kể cả turn đó quá budget. Vì vậy, một tool result khổng lồ ở turn hiện tại vẫn có thể làm vượt context trước khi compaction chạy. **Per-tool limit phải thực hiện trước vòng model kế tiếp**.
+**Important limitation:** compaction runs by default **after the turn completes**. It also tries to keep the newest turn intact, even if that turn exceeds the budget. Consequently, a massive tool result in the current turn can still blow the context before compaction runs. **Per-tool limits must execute before the next model round.**
 
-### Window không được cắt giữa cặp tool call/response
+### Windows Must Never Cut Between Tool Call/Response Pairs
 
-`EventFilter.lastN(n)` trong 2.1.0 là turn-aware: nếu cắt tại một event nằm giữa turn, view được mở rộng tới đầu turn liên quan. Điều này giúp không giữ tool response mà mất assistant tool call tương ứng.
+`EventFilter.lastN(n)` in 2.1.0 is turn-aware: if cutting lands on an event mid-turn, the view expands to the start of that turn. This prevents keeping a tool response while dropping its matching assistant tool call.
 
-Do đó `lastN(30)` có thể trả hơn 30 events nếu newest turn dài. Đây là lựa chọn giữ tính toàn vẹn thông điệp. Đừng tự sửa lịch sử bằng cách xóa “mọi message cũ” nếu có nguy cơ phá tool call IDs hoặc thứ tự provider yêu cầu.
+Therefore `lastN(30)` may return more than 30 events when the newest turn is long. This is an intentional choice to preserve message integrity. Do not manually edit history by deleting "all old messages" if doing so risks breaking tool call IDs or provider-required ordering.
 
-### Compaction không tự xóa audit log
+### Compaction Does Not Automatically Delete the Audit Log
 
-`SessionService.compact(...)` ghi boundary, summary và active view mới; event log cũ vẫn tồn tại. Vì vậy:
+`SessionService.compact(...)` writes a boundary, summary, and new active view; the old event log still exists. Thus:
 
-- Giảm active history **không đồng nghĩa** giảm dung lượng lưu trữ.
-- Cần retention, TTL, ACL riêng cho session repository/audit.
-- Summary cần giữ operation ID và trạng thái đã xác minh; model-generated summary không phải bằng chứng commit.
-- Nếu compaction lỗi, bị bỏ qua hoặc newest turn quá lớn, view có thể còn dài. Guard phía trước model vẫn cần thiết.
+- Shrinking active history **does not mean** shrinking storage volume.
+- Separate retention, TTL, and ACLs are needed for the session/audit repository.
+- Summaries must preserve operation IDs and verified statuses; a model-generated summary is not proof of commit.
+- If compaction fails, is skipped, or the newest turn is oversized, the active view can stay long. Guards before the model remain essential.
 
-## Tóm tắt lịch sử mà không làm mất trạng thái nghiệp vụ
+## Summarizing History Without Losing Business State
 
-Khi cuộc trò chuyện kéo dài, chỉ giữ N turns gần đây có thể làm model quên ràng buộc quan trọng. Có thể kết hợp window với **structured summary** hoặc retrieval:
+As conversations grow long, keeping only the last N turns can make the model forget key constraints. Combine a window with a **structured summary** or retrieval:
 
-- Mục tiêu người dùng hiện tại.
-- Entity/operation IDs còn liên quan.
-- Quyền và approval hiện hành **do backend xác minh lại**.
-- Tool nào đã tạo side effect, trạng thái đã đối soát.
-- Bước chưa xong, lỗi chưa được xử lý và hành động hợp lệ tiếp theo.
-- Source refs, timestamp, chính sách kiểm chứng của dữ liệu.
-- Thông tin nào đã quá hạn hoặc bị thu hồi quyền.
+- Current user goal.
+- Still-relevant entity/operation IDs.
+- Current permissions and approvals **re-verified by the backend**.
+- Which tools created side effects and their reconciled state.
+- Pending steps, unresolved errors, and valid next actions.
+- Source refs, timestamps, and data verification policy.
+- Which information has expired or had access revoked.
 
-Trong 2.1.0, compaction có thể dùng summarizer để biến phần lịch sử rời active view thành một summary turn. Cần đo chất lượng, vì mô hình tóm tắt có thể bỏ mất chi tiết. **Không** để một summary model tự viết thay database/ledger cho xác nhận thanh toán hay idempotency.
+In 2.1.0, compaction can use a summarizer to turn history leaving the active view into a summary turn. Measure quality because a summarizer model can drop details. **Never** rely on a model-written summary instead of a database/ledger for payment confirmation or idempotency.
 
-Nếu muốn truy hồi một nội dung cũ, hãy dùng tool đọc đúng nguồn có ACL thay vì luôn mang toàn bộ lịch sử qua mọi vòng. Tóm tắt không được tự biến một quyền user có từ trước thành quyền hiện tại.
+To retrieve old content, call a read tool against an ACL-checked source instead of dragging the entire history through every round. A summary must never turn a past user permission into a current permission.
 
-## Giữ lịch sử tool call và tool response hợp lệ
+## Keeping Tool Call and Tool Response History Valid
 
-Một số provider yêu cầu thông điệp assistant có tool call ID phải đi cùng các tool response tương ứng trong đúng cấu trúc. Xóa tùy ý một nửa trong pair có thể gây lỗi request hoặc khiến model nhầm lẫn.
+Some providers require assistant messages with tool call IDs to be paired with their corresponding tool responses in the exact expected structure. Arbitrarily deleting one half of a pair can fail the request or confuse the model.
 
-Các nguyên tắc:
+Rules:
 
-- Không cắt chuỗi lịch sử giữa một assistant tool call và tool response thuộc call đó.
-- Không tự thay tool call ID khi rút gọn content.
-- Khi có nhiều tool call trong cùng response, giữ ánh xạ mỗi ID tới đúng result.
-- Không đổi thứ tự message nếu provider đòi hỏi tool results liền sau lời gọi.
-- Dùng turn-aware `EventFilter`/session compaction hoặc tự kiểm tra sequence khi chủ động điều khiển loop.
-- Nếu rút gọn result, giữ **cùng ID** và trả một nội dung kết quả có cấu trúc, không để thiếu response.
+- Never split history between an assistant tool call and the tool response belonging to that call.
+- Never alter tool call IDs when shrinking content.
+- When multiple tool calls appear in one response, preserve each ID's mapping to its exact result.
+- Never reorder messages if the provider requires tool results immediately after the call.
+- Use turn-aware `EventFilter`/session compaction or validate sequences explicitly when controlling the loop manually.
+- When shrinking a result, keep the **same ID** and return structured result content rather than omitting the response.
 
-Một vòng tool calling đã diễn ra có thể có response `RESULT_TOO_LARGE`; đó vẫn là một **tool response** hợp lệ được gắn với call ID. Việc model dùng response để chọn query hẹp hơn là khác với việc backend bỏ luôn thông điệp response.
+A tool-calling round that already occurred may receive a `RESULT_TOO_LARGE` response; that is still a valid **tool response** linked to the call ID. Letting the model use that response to narrow its next query differs completely from the backend silently dropping the response message.
 
-## Bảo mật và giảm dữ liệu nhạy cảm
+## Security and Data Minimization
 
-Giới hạn output là cơ hội làm **data minimization**, nhưng không thay thế authorization:
+Output limits are an opportunity for **data minimization**, though they never replace authorization:
 
-- Chỉ truy vấn những cột user được phép nhìn thấy, không trả nguyên entity JPA.
-- Loại bỏ PII, access token, internal notes, mật khẩu, stack trace, SQL chi tiết và header nhạy cảm trước converter.
-- Cung cấp `tenantId`/`userId` qua `ToolContext` đáng tin; từng trang/query phải re-authorize.
-- Nếu dùng handle/URL tải nội dung, gắn thời hạn và quyền; không đưa local path thô cho model.
-- Result từ MCP hoặc API ngoài là dữ liệu **không đáng tin**; một result dài có thể chứa prompt injection, không được tự đổi system policy.
-- Không log raw arguments hoặc raw result chỉ để tính metric; metric nên dùng bytes, token estimate, tên tool, status code và duration.
-- Với `returnDirect`, dữ liệu vẫn tới caller nên giới hạn response và ACL còn nguyên.
+- Query only columns the user is permitted to see; never return raw JPA entities.
+- Strip PII, access tokens, internal notes, passwords, stack traces, SQL details, and sensitive headers before the converter.
+- Supply `tenantId`/`userId` via trusted `ToolContext`; every page/query must re-authorize.
+- If using handles/URLs to download content, attach expiration and permissions; never expose raw local paths to the model.
+- Results from MCP or external APIs are **untrusted data**; a long result could carry prompt injection and must never alter system policy.
+- Do not log raw arguments or raw results just to compute metrics; metrics should use bytes, token estimates, tool name, status code, and duration.
+- With `returnDirect`, data still reaches the caller, so response limits and ACLs still apply in full.
 
-Nếu tool có side effect đã commit, converter phải giữ được trạng thái đã xác minh. Không được tạo một error envelope khiến model hiểu “đã hủy thao tác” trong khi provider đã hoàn tiền thành công.
+If a side-effecting tool already committed, the converter must preserve its verified status. Never emit an error envelope that misleads the model into believing "the operation was canceled" when the provider actually completed the refund.
 
-## Các lỗi thường gặp và cách xử lý
+## Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `context_length_exceeded` | Tool result/historical prompt quá dài | Giới hạn source, result, active history |
-| Token bill tăng theo số vòng | Cùng result bị gửi lại ở nhiều iterations | Rút gọn DTO, giảm vòng, đo usage tích lũy |
-| Model nói “chỉ có 8 đơn” | Không có `hasMore` | Giữ pagination metadata |
-| JSON parse error | Cắt raw serialized JSON | Truncation theo cấu trúc |
-| Missing tool response/tool call ID | Cắt giữa cặp message | Turn-aware filter, giữ ID |
-| Compaction xong vẫn quá token | Newest turn quá lớn | Per-tool guard trước vòng model |
-| Model lặp lại query quá lớn | Result không hướng dẫn cách thu hẹp | Trả status `RESULT_TOO_LARGE` và hướng dẫn rõ |
-| Lộ PII dù DTO nhỏ | Projection không dựa quyền | Filter ở DB/service, test tenant |
-| Cursor bỏ sót bản ghi | Lấy cursor cuối trang trước khi giảm item | Cursor theo item cuối thực trả |
-| Câu trả lời thiếu dẫn chứng | Summary bỏ source/time | Giữ provenance và truy hồi theo source |
-| Tool ghi bị báo thất bại sau overflow | Đánh đồng output size với business outcome | Đối soát và trả trạng thái authoritative |
-| `stream()` vẫn lỗi context | Streaming không làm nhỏ input model | Limit tool result/history thực sự |
+| `context_length_exceeded` | Tool result/historical prompt too long | Cap at source, cap result, manage active history |
+| Token bill grows with round count | Same result resent across multiple iterations | Shrink DTOs, reduce rounds, measure cumulative usage |
+| Model claims "there are only 8 orders" | Missing `hasMore` | Preserve pagination metadata |
+| JSON parse error | Substringing raw serialized JSON | Truncate structurally |
+| Missing tool response/tool call ID | Cutting mid-pair | Turn-aware filter, preserve IDs |
+| Still over token budget after compaction | Newest turn too large | Per-tool guard before the model round |
+| Model repeats oversized query | Result gives no guidance on narrowing | Return `RESULT_TOO_LARGE` status with clear guidance |
+| PII leaked despite small DTO | Projection ignores authorization | Filter in DB/service, test tenant isolation |
+| Cursor skips records | Cursor taken from end of fetched page before trimming | Cursor from the last item actually returned |
+| Answer lacks citations | Summary drops source/time | Keep provenance and retrieve from source |
+| Write tool reported failed after overflow | Confusing output size with business outcome | Reconcile and return authoritative state |
+| `stream()` still fails context limit | Streaming does not shrink model input | Truly limit tool results and history |
 
-## Kiểm thử giới hạn ở ba tầng
+## Testing Limits Across Three Layers
 
-### 1. Converter trả JSON hợp lệ, byte không vượt ngưỡng
+### 1. Converter Returns Valid JSON Within Byte Cap
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -625,7 +625,7 @@ import java.util.List;
 void converterShouldBoundUtf8Bytes() {
     var converter = new BoundedOrderResultConverter();
 
-    String huge = "Đơn hàng 📦 ".repeat(3000);
+    String huge = "Order 📦 ".repeat(3000);
     OrderPage result = new OrderPage(
             "OK",
             List.of(new OrderSummary(
@@ -647,9 +647,9 @@ void converterShouldBoundUtf8Bytes() {
 }
 ~~~
 
-`jsonMapper` là fixture Jackson 3 `tools.jackson.databind.ObjectMapper` của test Spring AI 2.1.0/Spring Boot 4. Với Jackson 2 cần đổi import và getter API tương ứng. Không chỉ test `String.length()` vì Unicode có độ dài UTF-8 khác.
+`jsonMapper` is a Jackson 3 `tools.jackson.databind.ObjectMapper` test fixture in Spring AI 2.1.0 / Spring Boot 4. With Jackson 2, adjust imports and getter APIs accordingly. Do not test only `String.length()`, because Unicode characters have varying UTF-8 byte lengths.
 
-### 2. Tool trả đúng page size và quyền người dùng
+### 2. Tool Enforces Page Size and User Permissions
 
 ~~~java
 @Test
@@ -660,7 +660,7 @@ void searchToolShouldReturnAuthorizedBoundedPage() {
     ));
 
     OrderPage result = tools.searchOrders(
-            "đang giao", 1000, null, context
+            "shipping", 1000, null, context
     );
 
     assertThat(result.items()).hasSizeLessThanOrEqualTo(8);
@@ -674,99 +674,99 @@ void searchToolShouldReturnAuthorizedBoundedPage() {
     });
 
     verify(orderSearchService).searchVisible(
-            "tenant-A", "user-7", "đang giao", 8, null
+            "tenant-A", "user-7", "shipping", 8, null
     );
 }
 ~~~
 
-Đây là test contract khi mock `OrderSearchService` đã được cấu hình trả một `OrderSlice` hợp lệ. Tách test cho cursor giả, tenant khác, query rỗng, `pageSize=0`, Unicode dài và kết quả một item quá lớn.
+This is a contract test mocking `OrderSearchService` configured to return a valid `OrderSlice`. Add separate tests for forged cursors, other tenants, blank queries, `pageSize=0`, long Unicode strings, and single oversized items.
 
-### 3. Test callback thật và tool-result history
+### 3. Testing the Real Callback and Tool-Result History
 
-Lấy callback từ `ToolCallbacks.from(orderSearchTools)` và gọi `callback.call(jsonArgs, toolContext)` để đi qua schema, conversion và result converter. Xác minh:
+Obtain callbacks via `ToolCallbacks.from(orderSearchTools)` and call `callback.call(jsonArgs, toolContext)` to exercise schema binding, conversion, and the result converter. Verify:
 
-- Chuỗi output là JSON parse được, kích thước thực không vượt hard cap.
-- Với truy vấn nhiều dữ liệu, trạng thái `RESULT_TOO_LARGE` được xử lý an toàn.
-- Model không nhận field nhạy cảm hoặc raw SQL.
-- Result trả `hasMore` đúng và cursor hợp lệ.
-- Các message assistant tool call và tool response khớp ID.
-- Trong vòng model thứ hai, result cũ được giới hạn, không vô tình trở về payload raw.
-- Có test riêng cho `.call()` và `.stream()` nếu ứng dụng hỗ trợ cả hai.
+- Output string is parseable JSON and its actual size does not exceed the hard cap.
+- On high-volume queries, `RESULT_TOO_LARGE` is handled safely.
+- The model never receives sensitive fields or raw SQL.
+- The result returns accurate `hasMore` and a valid cursor.
+- Assistant tool-call and tool-response messages match IDs.
+- In the second model round, prior results remain bounded rather than accidentally reverting to raw payloads.
+- Both `.call()` and `.stream()` have dedicated tests if the application supports both.
 
-Không chỉ gọi trực tiếp `tools.searchOrders(...)` rồi cho rằng callback converter đã được test; direct method invocation bỏ qua bước Spring AI serialize.
+Do not merely invoke `tools.searchOrders(...)` directly and assume the callback converter was tested; direct method calls bypass Spring AI serialization.
 
-## Test session view và compaction
+## Testing Session Views and Compaction
 
-Với `SessionService` dùng repository test:
+Using `SessionService` with a test repository:
 
-1. Thêm nhiều turns, trong đó một turn có assistant tool call và tool response.
-2. Áp dụng `EventFilter.lastN(2)` và xác minh view vẫn không bị cắt giữa cặp tool call–response.
-3. Chạy compaction bằng `TokenCountTrigger` và `WindowCompactionStrategy`.
-4. Xác minh active view giảm khi có những turns được phép cover.
-5. Xác minh original event log vẫn còn theo retention của repository.
-6. Tạo newest turn dài hơn budget và chứng minh compaction **không đảm bảo** làm nó nhỏ hơn ngưỡng.
-7. Xác minh tool result guard chặn oversize trước lượt model kế tiếp.
-8. Dùng session ID của tenant khác và xác minh không thể đọc lịch sử trái quyền.
+1. Add multiple turns, including one turn with an assistant tool call and tool response.
+2. Apply `EventFilter.lastN(2)` and verify the view still does not split the tool call–response pair.
+3. Run compaction using `TokenCountTrigger` and `WindowCompactionStrategy`.
+4. Verify the active view shrinks when eligible turns are covered.
+5. Verify the original event log remains intact per repository retention.
+6. Create a newest turn exceeding the budget and prove compaction **does not guarantee** shrinking it below the threshold.
+7. Verify the tool result guard blocks oversize results before the next model round.
+8. Try another tenant's session ID and verify unauthorized history access fails.
 
-Vì `EventFilter.lastN(n)` giữ turn boundaries, số event trả về có thể lớn hơn `n`. Test không nên assertion cứng `size() == n`. Với token budget, cần đo thêm system prompt/pinned messages và các thành phần context nằm ngoài session.
+Because `EventFilter.lastN(n)` preserves turn boundaries, the returned event count may exceed `n`. Tests should not rigidly assert `size() == n`. For token budgets, also measure the system prompt/pinned messages and context components outside the session.
 
-## Metrics hiệu năng và chi phí
+## Performance and Cost Metrics
 
-| Metric | Công dụng |
+| Metric | Purpose |
 |---|---|
-| `tool_result_bytes_raw` | Kích thước data từ source trước projection |
-| `tool_result_bytes_sent` | Kích thước JSON sau converter |
-| `tool_result_tokens_estimated` | Ước tính số token result |
-| `tool_result_reduction_ratio` | Tỷ lệ giảm raw → sent |
-| `tool_result_overflow_count` | Số lần không thể trả đủ result |
-| `tool_pages_fetched` | Số trang model yêu cầu |
-| `tool_calls_per_turn` | Tool calls mỗi turn |
-| `prompt_tokens_cumulative` | Tổng input tokens nhiều vòng |
-| `completion_tokens_cumulative` | Tổng output tokens nhiều vòng |
-| `session_active_view_tokens` | Token estimate của view gửi model |
-| `compaction_count` | Số lần compaction |
-| `compaction_tokens_estimated_saved` | Token dự kiến tiết kiệm |
-| `p95_workflow_latency` | Độ trễ end-to-end |
-| `answer_grounded_rate` | Mức đúng/supported của câu trả lời |
-| `tool_result_miss_rate` | Case không đủ kết quả sau rút gọn |
+| `tool_result_bytes_raw` | Source data size before projection |
+| `tool_result_bytes_sent` | JSON size after converter |
+| `tool_result_tokens_estimated` | Estimated token count of the result |
+| `tool_result_reduction_ratio` | Reduction ratio raw → sent |
+| `tool_result_overflow_count` | Number of times full results could not be returned |
+| `tool_pages_fetched` | Number of pages requested by the model |
+| `tool_calls_per_turn` | Tool calls per turn |
+| `prompt_tokens_cumulative` | Total input tokens across rounds |
+| `completion_tokens_cumulative` | Total output tokens across rounds |
+| `session_active_view_tokens` | Estimated tokens of the view sent to the model |
+| `compaction_count` | Number of compactions |
+| `compaction_tokens_estimated_saved` | Estimated tokens saved |
+| `p95_workflow_latency` | End-to-end latency |
+| `answer_grounded_rate` | Accuracy/groundedness of answers |
+| `tool_result_miss_rate` | Cases with insufficient results after truncation |
 
-Một result rất ngắn vẫn có thể khiến model phải gọi thêm tool, làm tổng chi phí cao hơn. Vì vậy phải đo **quality, số vòng, token, latency và business outcome** cùng nhau.
+A very short result can still force the model to call extra tools, raising total cost. Always measure **quality, round count, tokens, latency, and business outcome** together.
 
-### So sánh A/B
+### A/B Comparison
 
-Chạy cùng bộ câu hỏi trên môi trường test:
+Run the same question suite in a test environment:
 
-- **A:** policy hiện tại.
-- **B:** source projection, page size nhỏ, converter hard cap và session compaction.
+- **A:** current policy.
+- **B:** source projection, small page size, converter hard cap, and session compaction.
 
-Báo trung bình/P95 token, số tool calls, completion rate, tỉ lệ `RESULT_TOO_LARGE`, accuracy và latency. Với model không hoàn toàn tất định, chạy nhiều lần và phân loại tác vụ. Không tối ưu chỉ từ một testcase.
+Report mean/P95 tokens, tool call count, completion rate, `RESULT_TOO_LARGE` rate, accuracy, and latency. Because models are non-deterministic, run multiple repetitions and group by task type. Never optimize based on a single test case.
 
-## Checklist trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Biết context window, input/output token giới hạn và tokenizer thực của model.
-- [ ] Tách ngân sách cho system, tool definitions, history, tool results và model output.
-- [ ] Tool đọc dùng filter, projection, stable order và LIMIT ở source.
-- [ ] Có page size cap, signed cursor, TTL và authorization theo từng trang.
-- [ ] Không trả raw entity chứa PII/secret.
-- [ ] Có giới hạn số item và độ dài từng field trước serialization.
-- [ ] Có hard cap UTF-8 bytes **sau** serialization và token estimate.
-- [ ] Không cắt raw JSON bằng substring.
-- [ ] `status`/`hasMore`/`nextCursor` phản ánh đúng phần đã trả và phần chưa trả.
-- [ ] Với tool ghi, trạng thái commit và operation ID không bị mất bởi rút gọn output.
-- [ ] Có tổng ngân sách cho nhiều tool calls và deadline toàn request.
-- [ ] Session memory/compaction đúng version và scope theo user/tenant.
-- [ ] Không cắt giữa tool call và tool response.
-- [ ] Hiểu compaction sau turn không thay per-tool guard.
-- [ ] Có test Unicode, byte cap, JSON hợp lệ, tenant, cursor, memory và multi-round.
-- [ ] Đo usage tích lũy, cost, latency và chất lượng trả lời trước khi phát hành.
+- [ ] Know the model's context window, input/output token limits, and actual tokenizer.
+- [ ] Allocate separate budgets for system prompt, tool definitions, history, tool results, and model output.
+- [ ] Read tools apply filters, projection, stable ordering, and LIMIT at the source.
+- [ ] Enforce page size caps, signed cursors, TTLs, and per-page authorization.
+- [ ] Never return raw entities containing PII/secrets.
+- [ ] Cap item counts and per-field lengths before serialization.
+- [ ] Enforce a UTF-8 byte hard cap **after** serialization along with token estimation.
+- [ ] Never slice raw JSON with substring.
+- [ ] `status`/`hasMore`/`nextCursor` accurately reflect returned vs. remaining data.
+- [ ] For write tools, commit status and operation IDs are never lost to output trimming.
+- [ ] Enforce a combined budget across multiple tool calls and an overall request deadline.
+- [ ] Session memory/compaction matches the Spring AI version and is scoped by user/tenant.
+- [ ] Never split between a tool call and its tool response.
+- [ ] Recognize that post-turn compaction does not replace per-tool guards.
+- [ ] Have tests covering Unicode, byte caps, valid JSON, tenants, cursors, memory, and multi-round loops.
+- [ ] Measure cumulative usage, cost, latency, and answer quality before release.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để giới hạn chi phí Tool Calling, hãy **giảm kết quả ở source**, dùng **DTO nhỏ và pagination**, rồi kiểm tra serialized result trước khi đưa nó cho model. Giữ trạng thái, nguồn, thời điểm, thông tin phân trang và các giá trị nghiệp vụ cần kiểm chứng. Không cắt raw JSON và không trình bày một trang như toàn bộ dữ liệu.
+To cap Tool Calling costs, **shrink results at the source**, use **small DTOs and pagination**, and inspect serialized output before passing it to the model. Preserve statuses, sources, timestamps, pagination metadata, and verifiable business values. Never slice raw JSON and never present a single page as the full dataset.
 
-`ToolCallingAdvisor` có thể gửi lại tool results cũ trong nhiều vòng, khiến chi phí tăng nhanh. Spring AI 2.1.0 có `SessionAdvisors`, `EventFilter` và compaction để quản lý active history giữa các turns. Nhưng chúng **không thể thay thế** byte/token cap ngay tại tool result của turn hiện tại. Cần kết hợp nhiều lớp giới hạn, quyền truy cập và kiểm thử chất lượng.
+`ToolCallingAdvisor` can resend earlier tool results across multiple rounds, driving up cost rapidly. Spring AI 2.1.0 provides `SessionAdvisors`, `EventFilter`, and compaction to manage active history across turns. However, they **cannot replace** byte/token caps directly on the current turn's tool results. Combine multiple limit layers, access controls, and quality testing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling: Result Conversion, Limits, Return Direct](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor: Conversation History](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
@@ -775,8 +775,3 @@ Báo trung bình/P95 token, số tool calls, completion rate, tỉ lệ `RESULT_
 - [Spring AI 2.1.0 — Session Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html)
 - [Spring AI 2.1.0 — Chat Memory Deprecated API](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI 2.1.x Javadoc — DefaultToolCallResultConverter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolCallResultConverter.html)
-
-
-
-
-

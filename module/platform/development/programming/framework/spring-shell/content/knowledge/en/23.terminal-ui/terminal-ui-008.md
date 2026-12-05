@@ -1,46 +1,46 @@
-# EventLoop và luồng xử lý sự kiện
+# EventLoop and Event Processing Flow
 
-Một ứng dụng terminal UI thường phải xử lý nhiều nguồn tương tác cùng lúc: phím bấm, chuột, tín hiệu từ terminal, sự kiện do view phát ra và kết quả của tác vụ chạy nền. Nếu mỗi thành phần tự đọc input và tự vẽ lại màn hình, các thao tác dễ xung đột và khó quản lý vòng đời.
+A terminal UI application often has to handle multiple interaction sources at the same time: key presses, mouse actions, terminal signals, view-emitted events, and results from background tasks. If each component reads input and repaints the screen on its own, operations easily collide and lifecycles become hard to manage.
 
-Trong Spring Shell 3.x, `EventLoop` là điểm điều phối các sự kiện trong vòng đời của terminal UI. Sự kiện được biểu diễn dưới dạng Spring `Message`, truyền qua các luồng Reactor `Flux`. Ứng dụng có thể đăng ký listener để nhận sự kiện, gửi message vào loop bằng `dispatch`, lọc theo loại hoặc kiểu payload và dọn dẹp subscription khi loop kết thúc.
+In Spring Shell 3.x, `EventLoop` is the event coordination hub within the terminal UI lifecycle. Events are represented as Spring `Message` objects flowing through Reactor `Flux` streams. The application can register listeners to receive events, push messages into the loop with `dispatch`, filter by event type or payload class, and clean up subscriptions when the loop ends.
 
-## 1. EventLoop giải quyết vấn đề gì?
+## 1. What Problem Does EventLoop Solve?
 
-`EventLoop` tập trung việc tiếp nhận và điều phối sự kiện của terminal UI. Nó hỗ trợ đồng bộ thời điểm cập nhật trạng thái component và vẽ lại màn hình.
+`EventLoop` centralizes receiving and dispatching terminal UI events. It helps synchronize when component state is updated and when the screen is redrawn.
 
-Một ứng dụng quản lý tiến trình triển khai có thể nhận các sự kiện sau:
+A deployment-progress monitoring application might receive the following events:
 
-- Người dùng nhấn `Ctrl+Q` để thoát.
-- Người dùng nhấn phím mũi tên để chọn một mục trong danh sách.
-- Người dùng nhấp chuột vào nút làm mới.
-- Terminal gửi tín hiệu resize.
-- Tác vụ chạy nền hoàn tất và trả về kết quả mới.
-- Một view phát sự kiện khi lựa chọn hoặc trạng thái nội dung thay đổi.
+- The user presses `Ctrl+Q` to exit.
+- The user presses arrow keys to select an item in a list.
+- The user clicks the refresh button.
+- The terminal sends a resize signal.
+- A background task completes and returns new results.
+- A view emits an event when selection or content state changes.
 
-Các nguồn này có thể đưa message vào cùng một event loop. View và ứng dụng đăng ký subscriber để xử lý đúng loại sự kiện mà mình quan tâm.
+All of these sources can feed messages into the same event loop. Views and application logic register subscribers to process only the event types they care about.
 
-`EventLoop` không phải command dispatcher của Spring Shell. Command dispatcher phân tích và gọi command CLI; event loop xử lý tương tác trong giao diện terminal UI đang hiển thị.
+`EventLoop` is not Spring Shell's command dispatcher. The command dispatcher parses and invokes CLI commands; the event loop handles interactions inside the currently displayed terminal UI.
 
-## 2. Message là đơn vị trao đổi sự kiện
+## 2. Message as the Unit of Event Exchange
 
-Trong Spring Shell 3.x, event loop làm việc với Spring `Message<?>`. Một message có:
+In Spring Shell 3.x, the event loop operates on Spring `Message<?>`. A message contains:
 
-- Payload: dữ liệu chính của sự kiện, ví dụ `KeyEvent`, `MouseEvent` hoặc một record do ứng dụng định nghĩa.
-- Header: metadata như loại sự kiện, view liên quan hoặc mức ưu tiên.
+- Payload: the primary event data, such as a `KeyEvent`, `MouseEvent`, or an application-defined record.
+- Headers: metadata such as event type, associated view, or priority.
 
-Spring Shell cung cấp `ShellMessageBuilder` để tạo message theo quy ước của terminal UI. Một số factory thường dùng:
+Spring Shell provides `ShellMessageBuilder` to construct messages following Terminal UI conventions. Commonly used factories:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `ShellMessageBuilder.ofKeyEvent(event)` | Tạo message từ `KeyEvent` |
-| `ShellMessageBuilder.ofMouseEvent(event)` | Tạo message từ `MouseEvent` |
-| `ShellMessageBuilder.ofSignal(signal)` | Tạo message tín hiệu |
-| `ShellMessageBuilder.ofRedraw()` | Tạo message yêu cầu vẽ lại |
-| `ShellMessageBuilder.ofInterrupt()` | Tạo message yêu cầu ngắt vòng lặp |
-| `ShellMessageBuilder.ofView(view, args)` | Tạo message liên quan đến view |
-| `ShellMessageBuilder.withPayload(payload)` | Bắt đầu tạo message tùy chỉnh |
+| `ShellMessageBuilder.ofKeyEvent(event)` | Creates a message from a `KeyEvent` |
+| `ShellMessageBuilder.ofMouseEvent(event)` | Creates a message from a `MouseEvent` |
+| `ShellMessageBuilder.ofSignal(signal)` | Creates a signal message |
+| `ShellMessageBuilder.ofRedraw()` | Creates a redraw request message |
+| `ShellMessageBuilder.ofInterrupt()` | Creates a loop-interrupt request message |
+| `ShellMessageBuilder.ofView(view, args)` | Creates a view-related message |
+| `ShellMessageBuilder.withPayload(payload)` | Starts building a custom message |
 
-Với message tùy chỉnh, gọi `setEventType(...)` để gắn loại sự kiện trước khi `build()`:
+For custom messages, call `setEventType(...)` to assign the event type before calling `build()`:
 
 ~~~java
 Message<RefreshRequested> message =
@@ -49,29 +49,29 @@ Message<RefreshRequested> message =
                 .build();
 ~~~
 
-`EventLoop.Type.USER` dành cho sự kiện do ứng dụng định nghĩa. Việc gắn type giúp subscriber lọc đúng nhóm message.
+`EventLoop.Type.USER` is reserved for application-defined events. Setting the type lets subscribers filter to the proper message category.
 
-## 3. Các loại sự kiện của EventLoop
+## 3. EventLoop Event Types
 
-`EventLoop.Type` trong Spring Shell 3.4.3 có các giá trị:
+`EventLoop.Type` in Spring Shell 3.4.3 defines the following values:
 
-| Type | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `KEY` | Sự kiện phím từ terminal |
-| `MOUSE` | Sự kiện chuột từ terminal |
-| `SIGNAL` | Tín hiệu được gửi từ terminal |
-| `SYSTEM` | Sự kiện hệ thống, ví dụ yêu cầu redraw |
-| `VIEW` | Sự kiện phát ra từ view |
-| `USER` | Sự kiện tùy chỉnh do ứng dụng gửi |
-| `TASK` | Nhóm type dành cho xử lý task; chi tiết phụ thuộc processor sử dụng |
+| `KEY` | Keyboard event from the terminal |
+| `MOUSE` | Mouse event from the terminal |
+| `SIGNAL` | Signal sent from the terminal |
+| `SYSTEM` | System event, such as a redraw request |
+| `VIEW` | Event emitted by a view |
+| `USER` | Custom event sent by the application |
+| `TASK` | Event group for task processing; details depend on the processor used |
 
-Type cho biết nhóm sự kiện, còn payload cho biết dữ liệu cụ thể. Ví dụ, hai message cùng có type `USER` vẫn có thể mang payload là `RefreshRequested` hoặc `ImportFinished`.
+The type indicates the event category, while the payload carries the specific data. For example, two messages both having type `USER` can carry payloads `RefreshRequested` or `ImportFinished`.
 
-Không nên dùng type `USER` cho mọi message chỉ vì nó dễ nhớ. Hãy dùng `KEY`, `MOUSE`, `SIGNAL`, `SYSTEM` hoặc `VIEW` khi sự kiện thuộc đúng nhóm đó, và dành `USER` cho sự kiện nghiệp vụ của ứng dụng.
+Do not use type `USER` for every message just because it is easy to remember. Use `KEY`, `MOUSE`, `SIGNAL`, `SYSTEM`, or `VIEW` when an event belongs to those categories, and reserve `USER` for application domain events.
 
-## 4. Lấy EventLoop từ TerminalUI
+## 4. Obtaining EventLoop from TerminalUI
 
-`TerminalUI` điều phối terminal, event loop và cây view. Có thể tạo trực tiếp với JLine `Terminal`, cấu hình view gốc rồi lấy event loop:
+`TerminalUI` coordinates the terminal, event loop, and view tree. You can construct it directly with a JLine `Terminal`, configure the root view, and obtain the event loop:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -86,42 +86,42 @@ public void runUi(Terminal terminal, View rootView) {
     ui.setRoot(rootView, true);
 
     EventLoop eventLoop = ui.getEventLoop();
-    // Đăng ký subscriber trước khi chạy vòng lặp.
+    // Register subscribers before running the loop.
 
     ui.run();
 }
 ~~~
 
-`ui.configure(rootView)` thiết lập các tích hợp cần thiết cho view, gồm event loop, theme resolver, tên theme và `ViewService`. `setRoot(rootView, true)` đặt view gốc và yêu cầu chế độ toàn màn hình.
+`ui.configure(rootView)` wires required integrations into the view, including the event loop, theme resolver, theme name, and `ViewService`. `setRoot(rootView, true)` attaches the root view and requests full-screen mode.
 
-`ui.run()` là thao tác blocking: phương thức giữ luồng hiện tại cho đến khi vòng lặp kết thúc. Vì vậy, hãy đăng ký các listener và cơ chế thoát trước khi gọi `run()`.
+`ui.run()` is a blocking operation: it holds the current thread until the loop finishes. Therefore, register listeners and exit mechanisms before calling `run()`.
 
-Trong ứng dụng Spring Boot, có thể dùng `TerminalUIBuilder` đã được auto-configure để tạo UI với các dịch vụ cần thiết. Cách tạo thủ công bằng `new TerminalUI(terminal)` hữu ích khi muốn thấy rõ các bước khởi tạo trong ví dụ.
+In a Spring Boot application, you can use the auto-configured `TerminalUIBuilder` to create the UI with all required services. Manual instantiation with `new TerminalUI(terminal)` is useful when you want to see every initialization step explicitly in examples.
 
-## 5. Đăng ký nhận mọi message hoặc một nhóm cụ thể
+## 5. Subscribing to All Messages or a Specific Group
 
-`events()` trả về `Flux` chứa các Spring `Message<?>`. Subscriber chỉ nhận sự kiện sau khi đăng ký:
+`events()` returns a `Flux` of Spring `Message<?>` items. Subscribers only receive events emitted after subscribing:
 
 ~~~java
 eventLoop.events()
         .subscribe(message -> {
             Object payload = message.getPayload();
-            // Phân loại và xử lý message.
+            // Classify and handle the message.
         });
 ~~~
 
-Thông thường nên dùng các phương thức lọc có kiểu rõ ràng thay vì nhận mọi message:
+Usually, prefer strongly typed filtering methods instead of consuming every message:
 
-| Phương thức | Kiểu payload |
+| Method | Payload Type |
 |---|---|
 | `keyEvents()` | `KeyEvent` |
 | `mouseEvents()` | `MouseEvent` |
 | `signalEvents()` | `String` |
 | `systemEvents()` | `String` |
-| `viewEvents(MyViewEvent.class)` | Kiểu con của `ViewEvent` |
-| `events(type, Payload.class)` | Payload có kiểu chỉ định và event type tương ứng |
+| `viewEvents(MyViewEvent.class)` | Subtype of `ViewEvent` |
+| `events(type, Payload.class)` | Payload of the specified class and matching event type |
 
-Ví dụ, chỉ theo dõi sự kiện phím:
+For example, observing only key events:
 
 ~~~java
 eventLoop.keyEvents()
@@ -131,30 +131,30 @@ eventLoop.keyEvents()
         });
 ~~~
 
-Hoặc chỉ nhận một loại payload do ứng dụng định nghĩa:
+Or receiving only an application-defined payload type:
 
 ~~~java
 eventLoop.events(EventLoop.Type.USER, RefreshRequested.class)
         .subscribe(event -> {
-            // Xử lý yêu cầu làm mới.
+            // Handle refresh request.
         });
 ~~~
 
-Các `Flux` này tiếp tục phát sự kiện cho đến khi subscription bị dispose hoặc event loop kết thúc. Nếu không có subscriber, đoạn xử lý trong `subscribe` không chạy.
+These `Flux` streams continue emitting events until the subscription is disposed or the event loop ends. Without a subscriber, the logic inside `subscribe` will not execute.
 
-## 6. Xử lý sự kiện bàn phím
+## 6. Handling Keyboard Events
 
-`KeyEvent` là record chứa mã phím và dữ liệu thô từ terminal. Một số phương thức hữu ích:
+`KeyEvent` is a record containing the key code and raw terminal data. Useful members:
 
-| Thành phần | Vai trò |
+| Member | Role |
 |---|---|
-| `key()` | Giá trị mã phím có mask |
-| `data()` | Chuỗi dữ liệu thô |
-| `getPlainKey()` | Mã phím sau khi bỏ phần modifier |
-| `hasCtrl()` | Kiểm tra modifier Ctrl |
-| `isKey(int)` | So sánh với một mã phím |
+| `key()` | Key code value including modifier mask |
+| `data()` | Raw data string |
+| `getPlainKey()` | Key code with modifiers stripped |
+| `hasCtrl()` | Checks for the Ctrl modifier |
+| `isKey(int)` | Compares against a key code |
 
-Ví dụ, đăng ký `Ctrl+Q` để gửi yêu cầu ngắt event loop:
+For example, registering `Ctrl+Q` to send an event-loop interrupt request:
 
 ~~~java
 import org.springframework.shell.component.message.ShellMessageBuilder;
@@ -169,13 +169,13 @@ eventLoop.keyEvents()
                 eventLoop.dispatch(ShellMessageBuilder.ofInterrupt()));
 ~~~
 
-`KeyEvent.Key.q` là hằng số mã phím `q`. Kết hợp với `hasCtrl()` giúp phân biệt `Ctrl+Q` với ký tự `q` thông thường.
+`KeyEvent.Key.q` is the constant for key `q`. Combining it with `hasCtrl()` distinguishes `Ctrl+Q` from the plain character `q`.
 
-Ví dụ trên chỉ gửi message ngắt vòng lặp. Để ứng dụng hoàn tất đúng cách, cần bảo đảm tài nguyên liên quan đến view và terminal được đóng theo vòng đời của ứng dụng.
+The snippet above only sends the loop interrupt message. For the application to shut down cleanly, ensure resources tied to views and the terminal are closed along with the application lifecycle.
 
-## 7. Thoát khỏi TerminalUI bằng interrupt message
+## 7. Exiting TerminalUI with an Interrupt Message
 
-Tài liệu Spring Shell minh họa cách thoát khỏi UI bằng tổ hợp `Ctrl+Q`. Event listener nhận phím, sau đó dispatch `ShellMessageBuilder.ofInterrupt()` vào event loop:
+Spring Shell documentation illustrates exiting the UI using `Ctrl+Q`. The event listener receives the key and dispatches `ShellMessageBuilder.ofInterrupt()` into the event loop:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -204,24 +204,24 @@ public void runUi(Terminal terminal, View rootView) {
 }
 ~~~
 
-`ofInterrupt()` tạo message đặc biệt yêu cầu vòng lặp dừng. Không nên chỉ đặt một biến boolean trong subscriber rồi chờ `ui.run()` tự kết thúc; hãy gửi message ngắt theo cơ chế của framework.
+`ofInterrupt()` creates a special message requesting that the loop stop. Do not merely flip a boolean flag in a subscriber and wait for `ui.run()` to exit on its own; send the interrupt message using the framework's mechanism.
 
-Trong mã ứng dụng thực tế, hãy giữ `Disposable` trả về từ `subscribe()` và đăng ký nó với `eventLoop.onDestroy(...)` như phần quản lý vòng đời bên dưới.
+In production code, retain the `Disposable` returned by `subscribe()` and register it with `eventLoop.onDestroy(...)` as shown in the lifecycle section below.
 
-## 8. Dispatch message vào event loop
+## 8. Dispatching Messages into the Event Loop
 
-`dispatch` có hai overload:
+`dispatch` has two overloads:
 
-- `dispatch(Message<?>)`: gửi một message.
-- `dispatch(Publisher<? extends Message<?>>)`: gửi nhiều message từ một publisher như `Mono` hoặc `Flux`.
+- `dispatch(Message<?>)`: sends a single message.
+- `dispatch(Publisher<? extends Message<?>>)`: sends multiple messages from a publisher such as `Mono` or `Flux`.
 
-Ví dụ gửi một message redraw:
+Example sending a redraw message:
 
 ~~~java
 eventLoop.dispatch(ShellMessageBuilder.ofRedraw());
 ~~~
 
-Hoặc gửi một message tùy chỉnh:
+Or sending a custom message:
 
 ~~~java
 record RefreshRequested(String section) {}
@@ -234,59 +234,59 @@ eventLoop.dispatch(
 );
 ~~~
 
-Một subscriber có thể nhận lại message này:
+A subscriber can receive this message:
 
 ~~~java
 eventLoop.events(EventLoop.Type.USER, RefreshRequested.class)
         .subscribe(request -> {
-            // Cập nhật trạng thái phần deployments.
+            // Update deployments section state.
             ui.redraw();
         });
 ~~~
 
-`dispatch` là cách đưa một sự kiện vào luồng điều phối. Không cần gọi trực tiếp subscriber hoặc tự gọi từng view để thông báo về một sự kiện ứng dụng.
+`dispatch` is how you inject an event into the coordination stream. You do not need to invoke subscribers directly or notify each view manually about an application event.
 
-## 9. Sự kiện từ view và bộ lọc theo view
+## 9. View Events and Per-View Filtering
 
-View có thể phát các sự kiện chuyên biệt, ví dụ nội dung input thay đổi, item trong danh sách được chọn hoặc dialog đóng. Những sự kiện này kế thừa `ViewEvent`.
+Views can emit specialized events, such as input text changing, a list item being selected, or a dialog closing. These events extend `ViewEvent`.
 
-Có thể nhận mọi view event của một kiểu:
+You can subscribe to all view events of a given type:
 
 ~~~java
 eventLoop.viewEvents(MyViewEvent.class)
         .subscribe(event -> {
-            // Xử lý event từ các view.
+            // Handle events from views.
         });
 ~~~
 
-Nếu chỉ quan tâm đến một view cụ thể, truyền thêm view vào bộ lọc:
+If you only care about a specific view, pass that view to the filter:
 
 ~~~java
 eventLoop.viewEvents(MyViewEvent.class, targetView)
         .subscribe(event -> {
-            // Chỉ xử lý event phát ra từ targetView.
+            // Handle only events emitted by targetView.
         });
 ~~~
 
-Cách lọc này hữu ích khi ứng dụng có nhiều component cùng phát một kiểu event. Subscriber của màn hình chi tiết có thể chỉ nhận sự kiện từ view chi tiết thay vì nhận sự kiện của toàn bộ cây UI.
+This filtering is useful when an application has multiple components emitting the same event type. A details-pane subscriber can receive events only from the details view instead of the entire UI tree.
 
-## 10. Sự kiện chuột
+## 10. Mouse Events
 
-`mouseEvents()` trả về `Flux<MouseEvent>`. `MouseEvent` chứa tọa độ X/Y và thông tin sự kiện chuột của JLine.
+`mouseEvents()` returns a `Flux<MouseEvent>`. `MouseEvent` contains X/Y coordinates and JLine mouse event details.
 
 ~~~java
 eventLoop.mouseEvents()
         .subscribe(event -> {
-            // Đọc tọa độ và loại thao tác chuột.
-            // Chuyển đổi thành hành động của view nếu cần.
+            // Read coordinates and mouse action type.
+            // Translate into view action if needed.
         });
 ~~~
 
-Terminal cần hỗ trợ mouse reporting thì ứng dụng mới nhận được đầy đủ sự kiện chuột. Khi triển khai trên terminal không hỗ trợ mouse mode, nên giữ các phím điều hướng tương đương để người dùng vẫn thao tác được.
+The terminal must support mouse reporting for the application to receive full mouse events. When deploying to terminals without mouse mode, keep equivalent keyboard navigation bindings so users can still operate the UI.
 
-## 11. Gửi sự kiện tùy chỉnh từ ứng dụng
+## 11. Sending Custom Events from the Application
 
-`EventLoop.Type.USER` phù hợp cho sự kiện do ứng dụng định nghĩa. Ví dụ, khi người dùng bấm nút làm mới, view có thể gửi `RefreshRequested`; service xử lý dữ liệu rồi gửi `RefreshCompleted`.
+`EventLoop.Type.USER` fits application-defined events. For instance, when a user clicks a refresh button, a view can dispatch `RefreshRequested`; a service loads the data and dispatches `RefreshCompleted`.
 
 ~~~java
 record RefreshRequested(String section) {}
@@ -294,23 +294,23 @@ record RefreshCompleted(String section, int itemCount) {}
 record RefreshFailed(String section, String reason) {}
 ~~~
 
-Đăng ký subscriber cho kết quả:
+Subscribe for results:
 
 ~~~java
 eventLoop.events(EventLoop.Type.USER, RefreshCompleted.class)
         .subscribe(event -> {
-            // Cập nhật số lượng item trên view.
+            // Update item count in view.
             ui.redraw();
         });
 
 eventLoop.events(EventLoop.Type.USER, RefreshFailed.class)
         .subscribe(event -> {
-            // Hiển thị lỗi trên status bar.
+            // Display error on status bar.
             ui.redraw();
         });
 ~~~
 
-Khi bắt đầu yêu cầu, dispatch sự kiện:
+When starting the request, dispatch the event:
 
 ~~~java
 eventLoop.dispatch(
@@ -321,13 +321,13 @@ eventLoop.dispatch(
 );
 ~~~
 
-Sự kiện tùy chỉnh tạo hợp đồng rõ ràng giữa các phần của UI. Payload nên chứa dữ liệu cần thiết cho subscriber, không mang theo cả đối tượng view hoặc các dependency không liên quan.
+Custom events establish a clean contract between parts of the UI. Payloads should carry only the data needed by subscribers, rather than embedding whole view objects or unrelated dependencies.
 
-## 12. Xử lý tác vụ chạy nền mà không chặn UI
+## 12. Handling Background Tasks Without Blocking the UI
 
-Một thao tác gọi API hoặc đọc dữ liệu có thể mất nhiều thời gian. Nếu thực hiện trực tiếp trong subscriber của event loop, giao diện có thể ngừng phản hồi trong lúc chờ.
+Calling an API or reading data can take significant time. If executed directly inside an event-loop subscriber, the interface may freeze while waiting.
 
-Hãy chạy I/O trên scheduler phù hợp, sau đó dispatch kết quả trở lại event loop:
+Run I/O on an appropriate scheduler and dispatch the result back to the event loop:
 
 ~~~java
 import reactor.core.Disposable;
@@ -352,39 +352,39 @@ Disposable task = Mono.fromCallable(reportService::loadLatest)
 eventLoop.onDestroy(task);
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Event loop nhận yêu cầu làm mới.
-2. Tác vụ đọc dữ liệu chạy trên `boundedElastic`, không giữ luồng xử lý UI trong lúc chờ I/O.
-3. Khi hoàn tất, tác vụ dispatch `RefreshCompleted` hoặc `RefreshFailed`.
-4. Subscriber của event loop nhận kết quả và cập nhật trạng thái view.
-5. `onDestroy(task)` đăng ký subscription để nó được dispose khi event loop kết thúc.
+1. The event loop receives the refresh request.
+2. The data-loading task executes on `boundedElastic`, avoiding blocking the UI thread during I/O.
+3. Upon completion, the task dispatches `RefreshCompleted` or `RefreshFailed`.
+4. The event-loop subscriber receives the outcome and updates view state.
+5. `onDestroy(task)` registers the subscription so it is disposed when the event loop finishes.
 
-`onDestroy` quản lý subscription, còn việc dừng một thao tác I/O đang chạy phụ thuộc khả năng hủy của nguồn dữ liệu. Nếu service gọi API hoặc thư viện không hỗ trợ cancellation, ứng dụng vẫn cần timeout và cơ chế đóng tài nguyên phù hợp.
+`onDestroy` manages the subscription, whereas stopping an in-flight I/O operation depends on whether the data source supports cancellation. If a service calls an API or library without cancellation support, the application still needs timeouts and proper resource closing mechanisms.
 
 ## 13. EventLoopProcessor
 
-`EventLoop.EventLoopProcessor` là hợp đồng xử lý message trước khi hoặc trong khi message được điều phối. Một processor có hai phương thức:
+`EventLoop.EventLoopProcessor` is a contract for processing messages before or during dispatch. A processor defines two methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `canProcess(Message<?>)` | Xác định processor có xử lý message này không |
-| `process(Message<?>)` | Xử lý message và trả về `Flux` chứa một hoặc nhiều message mới |
+| `canProcess(Message<?>)` | Determines whether the processor handles this message |
+| `process(Message<?>)` | Processes the message and returns a `Flux` of one or more new messages |
 
-Nếu `canProcess` trả `true`, `process` sẽ được gọi để chuyển đổi message. Nhờ vậy, một sự kiện đầu vào có thể được chuẩn hóa hoặc tạo thành các sự kiện tiếp theo.
+If `canProcess` returns `true`, `process` is invoked to transform the message. This allows an incoming event to be normalized or expanded into subsequent events.
 
-Spring Shell có các processor tích hợp như:
+Spring Shell provides built-in processors such as:
 
-- `AnimationEventLoopProcessor`: chuyển message đầu vào thành các message tick phục vụ animation.
-- `TaskEventLoopProcessor`: xử lý message liên quan đến task.
+- `AnimationEventLoopProcessor`: converts incoming messages into tick messages for animations.
+- `TaskEventLoopProcessor`: processes task-related messages.
 
-`DefaultEventLoop` là implementation mặc định và có constructor nhận danh sách `EventLoopProcessor`. Chỉ cần viết processor riêng khi ứng dụng thật sự cần một bước chuyển đổi sự kiện dùng chung. Với logic đơn giản của một màn hình, subscriber và `dispatch` thường dễ đọc hơn.
+`DefaultEventLoop` is the default implementation and has a constructor accepting a list of `EventLoopProcessor` instances. Write a custom processor only when the application genuinely needs a shared event transformation pipeline. For straightforward single-screen logic, subscribers and `dispatch` are usually easier to read.
 
-## 14. Quản lý subscription và vòng đời
+## 14. Subscription Management and Lifecycle
 
-Mỗi lần gọi `subscribe()` trả về một `Disposable`. Nếu subscription sống lâu hơn view hoặc event loop, nó có thể tiếp tục nhận sự kiện và giữ tham chiếu tới các đối tượng đã không còn dùng.
+Every call to `subscribe()` returns a `Disposable`. If a subscription outlives its view or event loop, it can continue receiving events and holding references to objects that are no longer in use.
 
-Đăng ký dọn dẹp cùng event loop:
+Register cleanup with the event loop:
 
 ~~~java
 Disposable keySubscription = eventLoop.keyEvents()
@@ -398,85 +398,85 @@ eventLoop.onDestroy(keySubscription);
 eventLoop.onDestroy(viewSubscription);
 ~~~
 
-Khi event loop kết thúc, các `Disposable` đã đăng ký được dispose. Với subscription cần dừng sớm trước khi UI kết thúc, có thể gọi `dispose()` trực tiếp.
+When the event loop terminates, registered `Disposable` instances are disposed. For subscriptions that must stop early before the UI ends, call `dispose()` directly.
 
-Các nguyên tắc cần giữ:
+Rules to follow:
 
-- Đăng ký subscriber sau khi đã lấy được event loop và trước khi chạy UI.
-- Không tạo subscription mới mỗi lần redraw nếu subscription cũ vẫn còn hoạt động.
-- Dispose listener gắn với view khi view bị hủy.
-- Đưa công việc I/O dài ra khỏi xử lý tương tác.
-- Định nghĩa nhánh xử lý lỗi cho các luồng Reactor chạy lâu.
+- Register subscribers after obtaining the event loop and before running the UI.
+- Do not create new subscriptions on every redraw when an existing subscription is still active.
+- Dispose listeners bound to a view when that view is destroyed.
+- Keep long I/O work off interactive event handling.
+- Define error-handling branches for long-lived Reactor streams.
 
-## 15. Phân biệt redraw, interrupt và signal
+## 15. Distinguishing Redraw, Interrupt, and Signal
 
-Ba message có mục đích khác nhau:
+These three messages serve different purposes:
 
-| Message | Ý nghĩa |
+| Message | Meaning |
 |---|---|
-| `ShellMessageBuilder.ofRedraw()` | Yêu cầu UI vẽ lại màn hình |
-| `ShellMessageBuilder.ofInterrupt()` | Yêu cầu dừng vòng lặp terminal UI |
-| `ShellMessageBuilder.ofSignal(value)` | Đưa một tín hiệu vào event loop |
+| `ShellMessageBuilder.ofRedraw()` | Requests the UI to repaint the screen |
+| `ShellMessageBuilder.ofInterrupt()` | Requests stopping the terminal UI loop |
+| `ShellMessageBuilder.ofSignal(value)` | Injects a signal into the event loop |
 
-`ui.redraw()` cũng yêu cầu vẽ lại toàn bộ màn hình bằng cách dispatch message vào event loop. Nên dùng API mức cao này khi đang có `TerminalUI`; dùng `ofRedraw()` khi cần tạo message redraw để gửi qua event loop.
+`ui.redraw()` also requests a full-screen repaint by dispatching a message into the event loop. Prefer this high-level API when you already have a `TerminalUI` reference; use `ofRedraw()` when constructing a redraw message to send directly via the event loop.
 
-Không dùng interrupt chỉ để làm mới giao diện. Interrupt kết thúc vòng lặp; redraw chỉ yêu cầu hiển thị lại trạng thái mới.
+Do not use interrupt merely to refresh the UI. Interrupt terminates the loop; redraw simply requests displaying the updated state.
 
-## 16. Lỗi thường gặp
+## 16. Common Issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Subscriber không nhận sự kiện | Chưa gọi `subscribe()` | Đăng ký subscriber trước khi chạy UI |
-| Subscriber nhận quá nhiều loại message | Dùng `events()` mà không lọc | Dùng `keyEvents()`, `viewEvents()` hoặc `events(type, Class)` |
-| Message tùy chỉnh không được nhận | Chưa gắn `EventLoop.Type` phù hợp | Gọi `setEventType(EventLoop.Type.USER)` trước `build()` |
-| Subscriber nhận sai payload | Bộ lọc type hoặc class không khớp | Kiểm tra event type và lớp payload khi dispatch |
-| UI không thoát khi nhấn phím | Chỉ đặt cờ trong listener, không gửi interrupt | Dispatch `ShellMessageBuilder.ofInterrupt()` |
-| UI đứng khi gọi service | Thực hiện I/O đồng bộ trong subscriber | Dùng Reactor scheduler hoặc cơ chế async phù hợp |
-| Listener chạy sau khi view đã hủy | Không dispose subscription | Đăng ký `Disposable` với `onDestroy` |
-| Vẽ lại liên tục hoặc nhấp nháy | Dispatch redraw quá nhiều lần | Gộp thay đổi trạng thái và chỉ redraw khi cần |
-| Tín hiệu chuột không đến | Terminal không hỗ trợ hoặc chưa bật mouse reporting | Kiểm tra terminal và cung cấp thao tác bàn phím thay thế |
-| Luồng nền cập nhật trực tiếp view | Không điều phối kết quả qua event loop | Dispatch một message kết quả rồi cập nhật view trong subscriber |
+| Subscriber receives no events | `subscribe()` was not called | Register subscribers before running the UI |
+| Subscriber receives too many message types | Using `events()` without filtering | Use `keyEvents()`, `viewEvents()`, or `events(type, Class)` |
+| Custom message is not received | Missing appropriate `EventLoop.Type` | Call `setEventType(EventLoop.Type.USER)` before `build()` |
+| Subscriber receives wrong payload | Mismatched event type or class filter | Check event type and payload class when dispatching |
+| UI does not exit on key press | Listener only sets a flag without sending interrupt | Dispatch `ShellMessageBuilder.ofInterrupt()` |
+| UI freezes when calling a service | Synchronous I/O executed in subscriber | Use a Reactor scheduler or appropriate async mechanism |
+| Listener runs after view is destroyed | Subscription not disposed | Register `Disposable` with `onDestroy` |
+| Constant redrawing or flickering | Dispatching redraw too frequently | Batch state updates and redraw only when needed |
+| Mouse events do not arrive | Terminal lacks or has not enabled mouse reporting | Check terminal capabilities and provide keyboard alternatives |
+| Background thread mutates view directly | Results not coordinated through the event loop | Dispatch a result message and update views in a subscriber |
 
-## 17. Checklist kiểm thử EventLoop
+## 17. EventLoop Testing Checklist
 
-Trước khi phát hành terminal UI, hãy kiểm tra:
+Before releasing a terminal UI, verify:
 
-1. View gốc được cấu hình bằng `ui.configure(view)` và đăng ký bằng `ui.setRoot(...)`.
-2. `ui.run()` bắt đầu vòng lặp và giữ luồng cho đến khi có yêu cầu kết thúc.
-3. Listener phím nhận đúng `KeyEvent` và phân biệt được modifier.
-4. Sự kiện chuột được nhận khi terminal hỗ trợ mouse reporting.
-5. `events(type, Payload.class)` chỉ nhận đúng type và payload.
-6. Message tùy chỉnh được dispatch và subscriber nhận đúng dữ liệu.
-7. Tác vụ chạy nền không làm UI ngừng phản hồi.
-8. Lỗi của tác vụ được chuyển thành message để view hiển thị.
-9. `Disposable` được dispose khi event loop kết thúc.
-10. Interrupt dừng UI; redraw chỉ làm mới màn hình.
+1. Root view is configured via `ui.configure(view)` and registered via `ui.setRoot(...)`.
+2. `ui.run()` starts the loop and holds the thread until exit is requested.
+3. Key listeners receive expected `KeyEvent` instances and distinguish modifiers.
+4. Mouse events arrive when the terminal supports mouse reporting.
+5. `events(type, Payload.class)` receives only the matching type and payload.
+6. Custom messages are dispatched and subscribers receive the right data.
+7. Background tasks do not make the UI unresponsive.
+8. Task failures are converted into messages for the view to display.
+9. `Disposable` handles are disposed when the event loop ends.
+10. Interrupt stops the UI; redraw only refreshes the screen.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Xây dựng một màn hình theo dõi tiến trình triển khai:
+Build a deployment-progress monitoring screen:
 
-- Hiển thị trạng thái hiện tại và số tác vụ đã hoàn tất.
-- Nhấn `R` để yêu cầu tải lại dữ liệu.
-- Nhấn `Ctrl+Q` để thoát.
-- Khi tải dữ liệu, hiển thị trạng thái đang xử lý.
-- Khi tác vụ hoàn tất, gửi `RefreshCompleted` qua event loop và cập nhật view.
-- Khi tác vụ lỗi, gửi `RefreshFailed` và hiển thị thông báo.
+- Display the current status and count of completed tasks.
+- Press `R` to request reloading data.
+- Press `Ctrl+Q` to exit.
+- While loading data, display an in-progress status.
+- When the task finishes, send `RefreshCompleted` through the event loop and update the view.
+- When the task fails, send `RefreshFailed` and display an error notice.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `TerminalUI`, cấu hình root view và lấy `EventLoop`.
-2. Đăng ký subscriber `keyEvents()` để xử lý `R` và `Ctrl+Q`.
-3. Tạo record `RefreshRequested`, `RefreshCompleted` và `RefreshFailed`.
-4. Dùng `ShellMessageBuilder.withPayload(...).setEventType(USER).build()` để dispatch event.
-5. Dùng `events(USER, Payload.class)` để nhận kết quả.
-6. Chạy thao tác tải dữ liệu trên scheduler phù hợp.
-7. Đăng ký mọi `Disposable` bằng `eventLoop.onDestroy(...)`.
-8. Kiểm thử thành công, lỗi, thao tác thoát và việc hủy subscription.
+1. Create `TerminalUI`, configure the root view, and get `EventLoop`.
+2. Subscribe to `keyEvents()` to handle `R` and `Ctrl+Q`.
+3. Create records `RefreshRequested`, `RefreshCompleted`, and `RefreshFailed`.
+4. Use `ShellMessageBuilder.withPayload(...).setEventType(USER).build()` to dispatch events.
+5. Use `events(USER, Payload.class)` to receive results.
+6. Execute data loading on an appropriate scheduler.
+7. Register every `Disposable` via `eventLoop.onDestroy(...)`.
+8. Test success, failure, exit behavior, and subscription disposal.
 
-Sau bài tập, hãy giải thích được vì sao sự kiện phím, kết quả tác vụ và yêu cầu redraw đều có thể đi qua cùng một event loop nhưng vẫn được phân biệt bằng event type và kiểu payload.
+After this exercise, you should be able to explain why key events, task results, and redraw requests can all travel through the same event loop while still remaining cleanly separated by event type and payload class.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 – EventLoop](https://docs.spring.io/spring-shell/reference/3.4/tui/events/eventloop.html)
 - [Spring Shell 3.4.3 – Events](https://docs.spring.io/spring-shell/reference/3.4/tui/events/index.html)

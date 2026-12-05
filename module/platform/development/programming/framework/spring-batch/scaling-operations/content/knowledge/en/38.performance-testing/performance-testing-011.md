@@ -1,50 +1,50 @@
-# Đọc kết quả bằng percentile latency khi kiểm thử hiệu năng Spring Batch
+# Interpreting Results with Percentile Latency in Spring Batch Performance Testing
 
-## 1. Bài toán: throughput cao nhưng một số chunk rất chậm
+## 1. Problem: High Throughput Yet Some Chunks Are Very Slow
 
-Trong chương **Performance testing** của module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu không chỉ là đẩy nhiều bản ghi mỗi giây. Ta còn phải kiểm chứng rằng hệ thống Spring Batch mở rộng bằng **multi-threaded step, parallel steps, partitioning hoặc remote chunking** có thời gian xử lý ổn định, không gây backlog, giữ checkpoint đúng và vẫn an toàn khi retry/restart.
+In the **Performance testing** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is not merely pushing more records per second. We also have to verify that a Spring Batch system scaled via **multi-threaded steps, parallel steps, partitioning, or remote chunking** maintains stable execution times, avoids backlogs, preserves checkpoints, and stays safe under retries and restarts.
 
-Hãy xét một job chuyển 10 triệu giao dịch:
+Consider a job migrating 10 million transactions:
 
-- Cấu hình A xử lý **1.400 giao dịch/giây**; phần lớn chunk nhanh, một số chunk chậm.
-- Cấu hình B xử lý **1.800 giao dịch/giây**; throughput tăng nhưng một số chunks phải chờ database locks hoặc broker reply rất lâu.
-- Average duration của B thậm chí có thể thấp hơn A, trong khi các chunk chậm nhất khiến job vượt cửa sổ xử lý hoặc worker timeout.
-- Một lần test chỉ đọc `mean` hoặc một con số `p99` không có định nghĩa boundary có thể đưa ra quyết định sai.
+- Configuration A handles **1,400 transactions/second**; most chunks are fast, with a few slow ones.
+- Configuration B handles **1,800 transactions/second**; throughput is higher, yet some chunks wait very long on database locks or broker replies.
+- B's average duration can even look lower than A's, while its slowest chunks push the job past its processing window or trigger worker timeouts.
+- A test looking only at `mean` or an un-scoped `p99` number without boundary definitions can drive the wrong decision.
 
-**Percentile latency** cho biết một mốc của **phân phối thời gian quan sát**, giúp phát hiện phần đuôi chậm (tail latency) mà giá trị trung bình dễ che khuất. Tuy nhiên cần đo ở **đúng boundary**, đủ samples, đúng loại histogram và trong cùng chế độ tải.
+**Percentile latency** marks a threshold in the **observed duration distribution**, exposing slow tails (tail latency) that averages easily hide. However, you must measure at **the right boundary**, with enough samples, the right histogram type, and identical load regimes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `p50`, `p90`, `p95`, `p99`, `p99.9` và phân biệt average, max, throughput.
-2. Tính percentile từ mẫu thực và giải thích giới hạn khi chỉ có vài chục observations.
-3. Chọn boundary latency: `read()`, `process()`, `write(Chunk)`, DB commit, queue wait, remote request/reply, StepExecution và JobExecution.
-4. Biết khi nào có thể **gộp histogram** qua workers/jobs và vì sao không được **lấy trung bình các p99**.
-5. Cấu hình Micrometer `Timer`, percentile histogram và SLO buckets cho Spring Batch 5.2.
-6. Viết PromQL `histogram_quantile`, ratio SLO và average từ đúng counter/histogram series.
-7. Đọc đồng thời percentile, sample counts, throughput, queue depth, retry, rollback, GC và resource utilization.
-8. Phát hiện sai lệch do warm-up, coordinated omission, timeout bị loại khỏi mẫu, retry mix, data skew và metric cardinality.
-9. Thiết kế benchmark so sánh local/remote scaling trên **cùng snapshot và correctness invariants**.
-10. Chọn action phù hợp dựa trên percentile pattern thay vì tăng thread count một cách mù quáng.
+1. Explain `p50`, `p90`, `p95`, `p99`, and `p99.9` and distinguish average, max, and throughput.
+2. Compute percentiles from real samples and explain limitations when holding only a few dozen observations.
+3. Choose latency boundaries: `read()`, `process()`, `write(Chunk)`, DB commit, queue wait, remote request/reply, `StepExecution`, and `JobExecution`.
+4. Know when you can **aggregate histograms** across workers/jobs and why you must never **average p99 values**.
+5. Configure Micrometer `Timer`, percentile histograms, and SLO buckets for Spring Batch 5.2.
+6. Write PromQL `histogram_quantile`, SLO ratios, and averages from the right counter/histogram series.
+7. Read percentiles alongside sample counts, throughput, queue depth, retries, rollbacks, GC, and resource utilization.
+8. Spot distortions from warm-up, coordinated omission, dropped timeouts, retry mixes, data skew, and metric cardinality.
+9. Design benchmarks comparing local vs. remote scaling on **identical snapshots and correctness invariants**.
+10. Choose actions from percentile patterns instead of blindly raising thread counts.
 
-> **Phạm vi:** Java 17+, Spring Batch **5.2.x**, Micrometer, Prometheus, Spring Boot Actuator nếu được cài đặt. Các snippet là ví dụ tích hợp cần context, dependencies và datasource phù hợp; không khẳng định tất cả metrics đều tự xuất hiện trên mọi deployment. Với Prometheus, phần truy vấn chính sử dụng **classic histograms**; native histogram có cú pháp khác, được giải thích riêng.
+> **Scope:** Java 17+, Spring Batch **5.2.x**, Micrometer, Prometheus, and Spring Boot Actuator if installed. Code snippets are integration examples requiring appropriate context, dependencies, and datasources; do not assume all metrics appear automatically in every deployment. For Prometheus, main queries use **classic histograms**; native histograms use different syntax, covered separately.
 
-## 2. Percentile latency là gì?
+## 2. What Is Percentile Latency?
 
-Với một tập `N` observations có cùng đơn vị đo và cùng boundary, **percentile p** diễn tả một mốc mà xấp xỉ `p%` observations nằm tại hoặc phía dưới mốc đó.
+Given `N` observations sharing the same unit and measurement boundary, the **p-th percentile** indicates a threshold at or below which roughly `p%` of observations fall.
 
-- **p50 / median:** mốc ở trung tâm phân phối.
-- **p90:** khoảng 90% observations không vượt quá mốc này.
-- **p95:** khoảng 95% observations không vượt quá mốc này.
-- **p99:** khoảng 99% observations không vượt quá mốc này.
-- **p99.9:** khoảng 99,9% observations không vượt quá mốc này.
+- **p50 / median:** the midpoint of the distribution.
+- **p90:** roughly 90% of observations do not exceed this threshold.
+- **p95:** roughly 95% of observations do not exceed this threshold.
+- **p99:** roughly 99% of observations do not exceed this threshold.
+- **p99.9:** roughly 99.9% of observations do not exceed this threshold.
 
-**p99 không có nghĩa** “1% requests chắc chắn timeout” hoặc “mọi requests dưới p99 đều thành công”: percentile chỉ mô tả **những lần đo được đưa vào quần thể**, không tự nói về success/failure, timeout, mất dữ liệu hay correctness.
+**p99 does not mean** "1% of requests definitely time out" or "every request under p99 succeeded": a percentile describes only **observations included in the measured population**, saying nothing by itself about success/failure, timeouts, lost data, or correctness.
 
-Nếu metric chỉ ghi durations của attempts **SUCCESS**, phần lỗi/timeout bị loại có thể khiến p99 trông rất đẹp dù hệ thống mất nhiều giao dịch.
+If a metric records durations only for `SUCCESS` attempts, omitting failures/timeouts can make p99 look great even while the system drops transactions.
 
-### Ký hiệu quần thể là bắt buộc
+### Labeling the Population Is Mandatory
 
-So sánh:
+Compare:
 
 ```text
 p99(process_item_attempt)  ≠  p99(chunk_write_call)
@@ -53,11 +53,11 @@ p99(worker_DB_commit)      ≠  p99(manager_request_reply)
 p99(job_execution)         ≠  p99(business_work_order)
 ```
 
-Hai p99 chỉ so được trực tiếp khi cùng **boundary, event population, units, load profile và statistical method**.
+Two p99s are directly comparable only when they share **boundary, event population, units, load profile, and statistical method**.
 
-## 3. Ví dụ tính percentile từ dữ liệu nhỏ
+## 3. Small-Dataset Percentile Calculation Example
 
-Giả sử có 20 lần gọi processor, durations đã sort tăng dần (ms):
+Suppose 20 processor invocations yield sorted ascending durations (ms):
 
 ```text
 10, 11, 12, 12, 13,
@@ -66,34 +66,34 @@ Giả sử có 20 lần gọi processor, durations đã sort tăng dần (ms):
 25, 30, 35, 80, 220
 ```
 
-Một quy ước đơn giản là **nearest-rank**:
+One simple convention is **nearest-rank**:
 
 ```text
-rank(p) = ceil(p × N), với 0 < p <= 1
-pXX = observation tại rank(p) trong danh sách đã sort
+rank(p) = ceil(p × N), for 0 < p <= 1
+pXX = observation at rank(p) in the sorted list
 ```
 
-Với `N=20`:
+With `N=20`:
 
-| Chỉ số | Rank theo nearest-rank | Giá trị |
+| Metric | Nearest-Rank Index | Value |
 | --- | ---: | ---: |
-| p50 | `ceil(0,50×20)=10` | **16 ms** |
-| p90 | `ceil(0,90×20)=18` | **35 ms** |
-| p95 | `ceil(0,95×20)=19` | **80 ms** |
-| p99 | `ceil(0,99×20)=20` | **220 ms** |
-| Max | Phần tử lớn nhất | **220 ms** |
-| Mean | `617/20` | **30,85 ms** |
+| p50 | `ceil(0.50×20)=10` | **16 ms** |
+| p90 | `ceil(0.90×20)=18` | **35 ms** |
+| p95 | `ceil(0.95×20)=19` | **80 ms** |
+| p99 | `ceil(0.99×20)=20` | **220 ms** |
+| Max | Largest element | **220 ms** |
+| Mean | `617/20` | **30.85 ms** |
 
-Đây là cách tính **nearest-rank**, không phải định nghĩa duy nhất của quantile. `percentile_cont` trong PostgreSQL, các thư viện thống kê, `histogram_quantile` hay Micrometer client-side percentiles có thể sử dụng **nội suy hoặc ước lượng** nên đưa ra giá trị hơi khác cho cùng dữ liệu.
+This uses **nearest-rank**, not the only definition of quantiles. PostgreSQL's `percentile_cont`, statistical libraries, `histogram_quantile`, and Micrometer client-side percentiles may apply **interpolation or estimation**, returning slightly different numbers on the same data.
 
-### Điều gì quan trọng ở đây?
+### What Matters Here?
 
-- Median chỉ 16 ms nhưng có một lần mất 220 ms.
-- Average 30,85 ms bị kéo lên bởi outlier, song vẫn không diễn đạt đầy đủ tail.
-- Khi `N=20`, p99 bằng max theo nearest-rank: **không có cơ sở suy ra tail p99 thật của production** từ mẫu nhỏ như vậy.
-- Nếu duration 220 ms thuộc một failure bị bỏ khỏi measurement, p99 chỉ còn đo trên một tập chọn lọc, tạo sai lệch nghiêm trọng.
+- Median is only 16 ms, yet one call took 220 ms.
+- Average (30.85 ms) gets pulled upward by the outlier, yet still understates the tail.
+- With `N=20`, nearest-rank p99 equals max: **there is no statistical basis to extrapolate true production tail p99** from such a tiny sample.
+- If the 220 ms call belonged to a failure omitted from measurements, p99 measures only a cherry-picked subset, introducing severe bias.
 
-## 4. Trực quan hóa distribution và long tail
+## 4. Visualizing Distributions and Long Tails
 
 ```mermaid
 flowchart LR
@@ -103,38 +103,38 @@ flowchart LR
     D --> E["Maximum = 220ms<br/>sample N=20"]
 ```
 
-Sơ đồ biểu diễn thứ tự các mốc **ở ví dụ `N=20`**, không phải các khoảng cách trên trục thời gian có tỷ lệ chính xác. Phân phối thật thường có một cụm lớn observations nhanh và phần đuôi dài do I/O wait, GC, lock contention, retries hoặc network.
+This diagram shows milestone ordering **for the `N=20` example**, not proportional spacing along a time axis. Real distributions usually pack most observations in a fast cluster with a long tail driven by I/O waits, GC, lock contention, retries, or network delays.
 
-### Một boxplot có đủ không?
+### Is a Boxplot Enough?
 
-Boxplot hữu ích để thấy median, quartiles và outliers, nhưng **p99/p99.9 cần nhiều dữ liệu tail hơn**. Đối với một job có millions items, xem thêm histogram hoặc distribution quantiles theo từng window/slice, không chỉ một boxplot của trung bình hàng ngày.
+Boxplots help show medians, quartiles, and outliers, yet **p99/p99.9 demand finer tail resolution**. For a job spanning millions of items, inspect histograms or distribution quantiles per window/slice rather than one daily-average boxplot.
 
-**Khuyến nghị:** Trong báo cáo benchmark, luôn hiển thị **N observations**, mean, p50, p95, p99, maximum, error/timeout rate, throughput và khoảng thời gian lấy mẫu.
+**Recommendation:** Always report **N observations**, mean, p50, p95, p99, max, error/timeout rate, throughput, and sampling window together.
 
-## 5. Tail latency có ý nghĩa gì với batch workload?
+## 5. What Does Tail Latency Mean for Batch Workloads?
 
-Batch khác một REST API:
+Batches differ from REST APIs:
 
-- Một **JobExecution** có thể kéo dài 40 phút, gồm hàng triệu item attempts.
-- Một chunk có p99 lâu hơn nhiều thường làm **worker concurrency bị giữ** và tăng end-to-end completion time.
-- Trong **partitioning**, job chờ worker/partition cuối; phần đuôi của partition durations có thể quyết định makespan.
-- Trong **remote chunking**, manager chờ replies và có thể giới hạn số pending chunks; một vài chunks chậm kéo dài thời gian đợi hoặc gây timeout.
-- Nếu có deadline phát hành dữ liệu trước 06:00, **job end-to-end duration** mới là SLA cuối, còn p99 chunk là chẩn đoán nguyên nhân.
+- A **`JobExecution`** may run 40 minutes across millions of item attempts.
+- A chunk with much slower p99 **ties up worker concurrency** and lengthens end-to-end completion time.
+- In **partitioning**, the job waits on the final worker/partition; the tail of partition durations dictates makespan.
+- In **remote chunking**, the manager awaits replies and may cap pending chunks; a few slow chunks stall progress or trigger timeouts.
+- With a 06:00 data publication deadline, **end-to-end job duration** is the ultimate SLA, while chunk p99 diagnoses root causes.
 
-### Tail amplification: nhiều bước làm tăng xác suất gặp chậm
+### Tail Amplification: Multiple Stages Multiply Slowdown Odds
 
-Ví dụ xác suất một step latency vượt ngưỡng riêng là 1%, và ta có 100 steps độc lập:
+Suppose any single step exceeds a threshold with 1% probability across 100 independent steps:
 
 ```text
-P(không step nào vượt ngưỡng) ≈ 0,99^100 ≈ 36,6%
-P(ít nhất một step vượt ngưỡng) ≈ 63,4%
+P(no step exceeds threshold)         ≈ 0.99^100 ≈ 36.6%
+P(at least one step exceeds threshold) ≈ 63.4%
 ```
 
-**Đây là minh họa xác suất với giả định độc lập**, không phải công thức tính p99 của một job bằng cách cộng p99 các steps. Correlation, concurrency, retry và lịch điều phối làm distribution của whole job phức tạp hơn. Vấn đề là **một luồng công việc nhiều stages có thể nhạy cảm với tail latency ở mỗi stage**.
+**This illustrates probability under independence**, not a formula to compute job p99 by adding step p99s. Correlation, concurrency, retries, and scheduling make whole-job distributions more complex. The key point is that **multi-stage pipelines can be sensitive to tail latency at every stage**.
 
-## 6. Cần đo đúng latency boundary nào?
+## 6. Which Latency Boundary Should You Measure?
 
-Một sơ đồ remote chunking:
+Remote chunking flow:
 
 ```mermaid
 flowchart LR
@@ -148,172 +148,172 @@ flowchart LR
     A --> M["Manager receives response"]
 ```
 
-| Boundary | Bắt đầu | Kết thúc | Phản ánh |
+| Boundary | Start | End | Reflects |
 | --- | --- | --- | --- |
-| **Item read** | Trước `ItemReader.read()` | Sau return/throw | Reader storage/query/parse |
-| **Item process attempt** | Trước `process(item)` | Return/throw | CPU/API + retry attempts |
-| **Chunk writer call** | Trước `ItemWriter.write(Chunk)` | Return/throw | Writer logic/batching; **chưa chắc gồm commit** |
-| **Chunk transaction/commit** | Transaction begin | Commit/rollback terminal | DB lock, I/O, durability |
-| **Local executor queue wait** | Task accepted/enqueued | Task bắt đầu | Scheduling/backpressure |
-| **Broker queue wait** | Broker nhận request | Worker nhận delivery | Transport + backlog wait |
-| **Worker service** | Receive handler bắt đầu | Business commit/terminal handler | Worker capacity |
-| **Remote request/reply** | Manager gửi/chấp nhận request | Correlated reply cuối đã nhận | Queue + worker + reply transport |
-| **StepExecution elapsed** | Step bắt đầu | Step kết thúc | Step lifecycle tổng thể |
-| **JobExecution elapsed** | Job bắt đầu | Job kết thúc | End-to-end job run |
-| **Business work-order elapsed** | Input/work order được admit | Kết quả nghiệp vụ cuối cùng visible | SLA thật, có thể gồm nhiều job attempts |
+| **Item read** | Before `ItemReader.read()` | Return/throw | Reader storage, queries, parsing |
+| **Item process attempt** | Before `process(item)` | Return/throw | CPU/API work + retry attempts |
+| **Chunk writer call** | Before `ItemWriter.write(Chunk)` | Return/throw | Writer logic/batching; **may exclude commit** |
+| **Chunk transaction/commit** | Transaction begin | Commit/rollback terminal | DB locks, I/O, durability |
+| **Local executor queue wait** | Task accepted/enqueued | Task starts running | Scheduling and backpressure |
+| **Broker queue wait** | Broker receives request | Worker receives delivery | Transport + backlog wait |
+| **Worker service** | Receive handler starts | Business commit/terminal handler | Worker capacity |
+| **Remote request/reply** | Manager sends/accepts request | Final correlated reply received | Queue + worker + reply transport |
+| **`StepExecution` elapsed** | Step starts | Step ends | Overall Step lifecycle |
+| **`JobExecution` elapsed** | Job starts | Job ends | End-to-end job execution |
+| **Business work-order elapsed** | Input/work order admitted | Final business result visible | True SLA; may span multiple job attempts |
 
-**Không kết luận `spring.batch.chunk.write` là “commit p99”** nếu timer chỉ đo invocation của writer. Commit DB có thể nằm ngoài thời điểm writer trả về, tùy transaction boundary.
+**Never treat `spring.batch.chunk.write` as "commit p99"** if the timer wraps only writer invocation. DB commit can occur outside `write()` returning depending on transaction boundaries.
 
-### Time-to-first-item, time-to-last-item
+### Time-to-First-Item and Time-to-Last-Item
 
-Với batch file rất lớn, chỉ `p99(item.process)` không mô tả:
+On huge batch files, `p99(item.process)` alone misses:
 
-- Job startup, loading manifest.
-- Reader restart phải skip lại hàng triệu dòng đầu.
-- Partition distribution/skew.
-- Final merge/export và publication.
-- External backlog/queue wait trước JobLauncher.
+- Job startup and manifest loading.
+- Reader restarts skipping millions of leading lines.
+- Partition distribution and skew.
+- Final merge/export and publication.
+- External queue wait before `JobLauncher`.
 
-Nên ghi **end-to-end job time**, **time to first output**, **time to last committed/published output** cùng stage percentiles.
+Record **end-to-end job time**, **time to first output**, and **time to last committed/published output** alongside stage percentiles.
 
-## 7. Thứ tự measurement phải thống nhất
+## 7. Measurement Discipline Must Stay Consistent
 
-Một phép đo đúng cần:
+Sound measurement requires:
 
-1. Xác định một operation và correlation/business ID ổn định.
-2. Chọn start/end đúng sự kiện quan trọng.
-3. Dùng monotonic clock **trong cùng process** để đo duration.
-4. Lưu kết quả theo một đơn vị (ví dụ nanoseconds rồi export seconds).
-5. Gắn outcome `SUCCESS/FAILURE/TIMEOUT` hoặc lý do terminal.
-6. Không vô tình đo cả logging, metrics publication hoặc test harness setup.
-7. Không làm cho mỗi item tạo high-cardinality tags.
-8. Khi dùng clocks từ nhiều processes để đo broker wait, kiểm tra **clock synchronization/skew** hoặc tận dụng timestamp cùng clock domain/broker observations.
+1. Identifying one operation with a stable correlation/business ID.
+2. Defining exact start/end milestones.
+3. Using a monotonic clock **within the same process** for durations.
+4. Storing values in one consistent unit (e.g., nanoseconds exported as seconds).
+5. Tagging outcomes `SUCCESS`/`FAILURE`/`TIMEOUT` or terminal reasons.
+6. Avoiding accidentally timing logging, metric publishing, or test-harness setup.
+7. Avoiding high-cardinality tags per item.
+8. Checking **clock synchronization/skew** when combining cross-process clocks for broker waits, or using same-clock/broker-native metrics.
 
-### Thời gian chờ giữa processes khó hơn một Stopwatch
+### Cross-Process Waits Are Harder Than a Stopwatch
 
-Một manager timestamp `t_send` trên host A và worker timestamp `t_receive` trên host B:
+Manager timestamp `t_send` on Host A and worker timestamp `t_receive` on Host B:
 
 ```text
 t_receive - t_send
 ```
 
-có thể âm nếu clocks lệch. Để tách transport latency trên nhiều hosts, cần NTP/PTP clock sync, tracing có caveat về skew, broker-native metrics hoặc measurements đặt trong cùng clock domain. **Dùng `System.nanoTime()` để tính duration trong một JVM, không so absolute `nanoTime` của hai JVMs.**
+can turn negative if clocks drift. Separating transport latency across hosts requires NTP/PTP clock sync, skew-aware tracing, broker-native metrics, or single-clock-domain measurements. **Use `System.nanoTime()` for intra-JVM durations—never compare raw `nanoTime` across two JVMs.**
 
-## 8. Mean, median, p95, p99 và max trả lời các câu hỏi khác nhau
+## 8. Mean, Median, p95, p99, and Max Answer Different Questions
 
-| Chỉ số | Câu hỏi | Hạn chế |
+| Metric | Question Answered | Limitation |
 | --- | --- | --- |
-| **Mean/average** | Chi phí thời gian trung bình một attempt? | Outliers ảnh hưởng mạnh |
-| **p50/median** | Item/chunk điển hình nhanh đến đâu? | Bỏ qua phần đuôi chậm |
-| **p90/p95** | Nhóm 5–10% chậm có tệ không? | Không thấy hết outliers hiếm |
-| **p99** | Khoảng 1% observations chậm nhất bắt đầu từ đâu? | Cần nhiều samples và đo đúng population |
-| **p99.9** | Tail rất hiếm đang thay đổi thế nào? | Nhiễu lớn, cần nhiều observations hơn |
-| **Max** | Slowest recorded observation? | Nhạy với một outlier, test duration |
-| **Failure/timeout rate** | Những operations không hoàn thành có nhiều không? | Không được che bởi histogram chỉ ghi success |
-| **Throughput** | Bao nhiêu business items hoàn tất trên đơn vị thời gian? | Có thể tốt dù tail quá chậm hoặc output sai |
-| **Queue age/depth** | Công việc đang chờ bao lâu/nhiều? | Không tự suy worker là bottleneck |
+| **Mean/average** | Average time cost per attempt? | Heavily skewed by outliers |
+| **p50/median** | How fast is a typical item/chunk? | Hides slow tails |
+| **p90/p95** | How bad is the slowest 5–10%? | Misses rarer extreme outliers |
+| **p99** | Where does the slowest ~1% start? | Needs large samples and full population |
+| **p99.9** | How is the rarest tail shifting? | High variance; demands even larger samples |
+| **Max** | Slowest recorded observation? | Sensitive to one outlier and test length |
+| **Failure/timeout rate** | How many operations failed to finish? | Easily hidden by success-only histograms |
+| **Throughput** | Business items completed per unit time? | Can look high despite bad tails or wrong output |
+| **Queue age/depth** | How long/how much work sits waiting? | Does not pinpoint worker vs. downstream bottlenecks alone |
 
-**Bộ ba hữu ích:** throughput + tail latency + failure rate; thêm data correctness và resource utilization để kết luận có thể scale an toàn.
+**Core trio:** throughput + tail latency + failure rate, paired with data correctness and resource utilization to confirm safe scaling.
 
-## 9. Không thể lấy trung bình các percentile
+## 9. You Cannot Average Percentiles
 
-Hai worker có phân phối khác nhau:
+Two workers with different distributions:
 
 ```text
-Worker A: 10.000 attempts, p99 = 20 ms
+Worker A: 10,000 attempts, p99 = 20 ms
 Worker B:     10 attempts, p99 = 900 ms
 ```
 
-Tính:
+Computing:
 
 ```text
 (20 + 900) / 2 = 460 ms
 ```
 
-**Không phải p99 toàn cluster.** Percentile không có tính chất cộng/average như `sum` hoặc `count`; p99 toàn cluster phải tính trên **tập observations gộp**, hoặc ước lượng từ các histogram buckets tương thích.
+**is not cluster-wide p99.** Percentiles are non-additive and cannot be averaged like `sum` or `count`; cluster-wide p99 must be computed across **pooled observations** or estimated from compatible histogram buckets.
 
-Ngay cả **weighted average** của p99 bằng sample counts cũng không tạo quantile toàn cục. Worker A và B có hình dạng phân phối khác nhau; cần distribution đầy đủ hoặc histogram.
+Even a sample-weighted average of p99s does not produce a valid global quantile. Workers A and B have different distribution shapes; you need the combined distribution or histogram.
 
-### Một ví dụ khác về lỗi aggregate
+### Another Aggregation Mistake
 
 ```promql
-# Sai: không lấy trung bình p99 client-side của nhiều instances.
+# Wrong: never average client-side p99s across instances.
 avg(batch_worker_latency_seconds{
   quantile="0.99"
 })
 ```
 
-Dùng histogram để Prometheus tổng hợp buckets theo đúng phạm vi.
+Use histograms so Prometheus aggregates buckets properly across scopes.
 
-## 10. Ba cách thu thập distribution
+## 10. Three Ways to Collect Distributions
 
-| Phương án | Cách hoạt động | Có tổng hợp percentile qua workers được? | Đổi lại |
+| Approach | How It Works | Aggregatable Across Workers? | Trade-Off |
 | --- | --- | --- | --- |
-| **Raw observations** | Lưu mỗi duration trong trace/log/benchmark result | Có, nếu thu đúng population và sort/tính lại | Tốn dung lượng, sampling/PII |
-| **Client-side percentile/summary** | Agent/JVM ước lượng p95/p99 trước khi export | **Không nên aggregate trực tiếp quantiles** | Ít buckets hơn nhưng thiếu linh hoạt |
-| **Classic histogram** | Export cumulative buckets theo ranh giới `le` | **Có**, nếu bucket schemes tương thích | Ước lượng phụ thuộc bucket width |
-| **Native histogram** | Export histogram dạng native có resolution scheme | **Có**, với Prometheus hỗ trợ | Cần exporter/backend/config phù hợp |
+| **Raw observations** | Store every duration in traces, logs, or benchmark output | Yes, if full population collected and re-sorted | Storage cost, sampling, PII concerns |
+| **Client-side percentiles/summary** | Agent/JVM estimates p95/p99 before export | **Never aggregate quantiles directly** | Fewer buckets, inflexible post-hoc slicing |
+| **Classic histogram** | Exports cumulative buckets by `le` bounds | **Yes**, if bucket schemas match | Estimation accuracy depends on bucket width |
+| **Native histogram** | Exports native exponential histograms | **Yes**, with Prometheus support | Requires compatible exporter/backend/config |
 
-Micrometer hỗ trợ `Timer.publishPercentileHistogram()` và `Timer.publishPercentiles(...)` với semantics khác nhau:
+Micrometer provides `Timer.publishPercentileHistogram()` and `Timer.publishPercentiles(...)` with distinct semantics:
 
-- `publishPercentileHistogram()` cung cấp histogram để backend như Prometheus tính quantile và **aggregate across dimensions**.
-- `publishPercentiles(0.5,0.95,0.99)` tính client-side percentiles ở từng meter, **không được average thành global percentile**.
-- `serviceLevelObjectives(Duration...)` tạo thêm bucket boundaries hữu ích cho đo tỷ lệ đạt SLO.
-- `minimumExpectedValue` / `maximumExpectedValue` giúp giới hạn phạm vi sinh buckets và chi phí memory/cardinality.
+- `publishPercentileHistogram()` emits histogram buckets so backends like Prometheus compute quantiles and **aggregate across dimensions**.
+- `publishPercentiles(0.5, 0.95, 0.99)` computes client-side percentiles per meter, which **must never be averaged into global percentiles**.
+- `serviceLevelObjectives(Duration...)` adds explicit bucket boundaries useful for exact SLO compliance ratios.
+- `minimumExpectedValue` / `maximumExpectedValue` bound generated bucket ranges to control memory and cardinality.
 
-Không bật histogram cho mọi Timer với hàng nghìn tags nếu không có nhu cầu: **số buckets × số tag combinations × số instances** quyết định chi phí time series.
+Never enable histograms on every Timer across thousands of tag combinations needlessly: **buckets × tag combinations × instances** drives time-series cost.
 
-## 11. Histogram classic và nội suy ảnh hưởng số p99
+## 11. Classic Histograms and How Interpolation Affects p99
 
-Một classic histogram xuất các **bucket tích lũy**:
+A classic histogram exports **cumulative buckets**:
 
 ```text
 le="0.01" : 40 observations <= 10 ms
 le="0.05" : 87 observations <= 50 ms
 le="0.10" : 95 observations <= 100 ms
 le="0.50" : 99 observations <= 500 ms
-le="+Inf" : 100 observations tổng cộng
+le="+Inf" : 100 observations total
 ```
 
-Nếu p99 nằm trong bucket `100–500 ms`, Prometheus phải **ước lượng** trong khoảng đó thay vì biết chính xác từng observation. Histogram rộng ở vùng SLO có thể tạo p99 khá sai.
+If p99 falls inside the `100–500 ms` bucket, Prometheus **interpolates** across that range instead of knowing exact raw values. Wide buckets near an SLO threshold can distort estimated p99 significantly.
 
-**Quan trọng:** Các buckets là cumulative. `le="0.5"` đã bao gồm các observations của `le="0.1"`, không được cộng số observations các buckets lại như những nhóm độc lập.
+**Important:** Buckets are cumulative. `le="0.5"` already includes all observations in `le="0.1"`—never sum buckets as disjoint sets.
 
-### SLO buckets giúp đo target chính xác hơn
+### SLO Buckets Measure Targets Accurately
 
-Giả sử mục tiêu `95% worker service durations <= 200 ms`, đặt bucket `le="0.2"`. Dùng đúng bucket này đo **ratio observations đạt ngưỡng** mà không cần nội suy quantile.
+Suppose the goal is `95% of worker service durations <= 200 ms`; configure bucket `le="0.2"`. Use that exact bucket to compute the **fraction meeting the threshold** without quantile interpolation.
 
-Nếu toàn bộ bucket scheme chỉ có `le="0.1"` và `le="0.5"`, không thể lấy chính xác tỷ lệ `<=0.2s` từ classic histogram; `histogram_quantile` sẽ chỉ cho ra ước lượng quantile, không phục hồi raw data.
+If your bucket layout only has `le="0.1"` and `le="0.5"`, you cannot get the exact `<= 0.2s` ratio from a classic histogram; `histogram_quantile` can only interpolate an estimate without recovering raw data.
 
-## 12. Spring Batch 5.2 cung cấp sẵn những Timer nào?
+## 12. Built-In Timers Provided by Spring Batch 5.2
 
-Spring Batch 5.2 đăng ký các built-in metrics dưới tiền tố `spring.batch` thông qua Micrometer global registry:
+Spring Batch 5.2 registers built-in metrics under the `spring.batch` prefix via Micrometer's global registry:
 
-| Meter Micrometer | Loại | Phạm vi |
+| Micrometer Meter | Type | Scope |
 | --- | --- | --- |
-| `spring.batch.job` | Timer | Duration JobExecution |
-| `spring.batch.job.active` | Long-task timer | Job đang chạy |
-| `spring.batch.step` | Timer | Duration StepExecution |
-| `spring.batch.step.active` | Long-task timer | Step đang chạy |
-| `spring.batch.item.read` | Timer | Duration `ItemReader.read()` |
-| `spring.batch.item.process` | Timer | Duration `ItemProcessor.process()` |
-| `spring.batch.chunk.write` | Timer | Duration `ItemWriter.write(Chunk)` |
+| `spring.batch.job` | Timer | `JobExecution` duration |
+| `spring.batch.job.active` | Long-task timer | Currently running job |
+| `spring.batch.step` | Timer | `StepExecution` duration |
+| `spring.batch.step.active` | Long-task timer | Currently running step |
+| `spring.batch.item.read` | Timer | `ItemReader.read()` duration |
+| `spring.batch.item.process` | Timer | `ItemProcessor.process()` duration |
+| `spring.batch.chunk.write` | Timer | `ItemWriter.write(Chunk)` duration |
 
-Timer tags khác nhau theo metric: `spring.batch.job` có `name`, `status`; `spring.batch.step` có `name`, `job.name`, `status`; read/process/write có `job.name`, `step.name`, `status`. `status` ở các item/write timers có thể là `SUCCESS` hoặc `FAILURE`.
+Timer tags vary by metric: `spring.batch.job` carries `name`, `status`; `spring.batch.step` carries `name`, `job.name`, `status`; read/process/write carry `job.name`, `step.name`, `status`. `status` on item/write timers can be `SUCCESS` or `FAILURE`.
 
-**Không** cho rằng các timers này đều tự bật percentile histogram. Micrometer Timer có thể ghi `count/sum/max` nhưng thiếu `_bucket` nếu chưa bật distribution histogram hoặc registry tương ứng.
+**Do not** assume these timers enable percentile histograms automatically. Micrometer Timers record `count/sum/max` without `_bucket` series unless distribution histograms are enabled for the target registry.
 
-### Cần đọc semantics của từng timer
+### Read Each Timer's Semantics Carefully
 
-- Item process timer đo **một lần gọi processor**; retries có thể tạo thêm observations.
-- Chunk write timer đo **một lần gọi writer**, không tự đo toàn bộ queue wait, middleware reply hay commit.
-- Step timer đo cả thời gian step, nhưng **mỗi StepExecution chỉ là một observation**; một job có vài step không đủ để suy p99 đáng tin cậy.
-- Job timer đo từng execution, **không tự gộp restart attempt** thành duration của business work order qua nhiều lần chạy.
-- Long-task timer cho active jobs/steps phục vụ quan sát đang chạy, **không dùng giống percentile histogram thông thường của completed Timer**.
+- Item process timer measures **one processor call**; retries emit additional observations.
+- Chunk write timer measures **one writer invocation**, not queue wait, middleware replies, or commits.
+- Step timer tracks whole step duration, yet **each `StepExecution` is one observation**; a job with a handful of steps cannot yield reliable p99.
+- Job timer measures individual executions without automatically aggregating restart attempts into multi-run business work-order durations.
+- Long-task timers observe in-flight jobs/steps and **do not behave like regular completed-Timer percentile histograms**.
 
-## 13. Spring Boot Actuator / Micrometer configuration
+## 13. Spring Boot Actuator / Micrometer Configuration
 
-Nếu ứng dụng dùng Spring Boot + Actuator + Prometheus registry, cấu hình tham khảo:
+If your app uses Spring Boot + Actuator + Prometheus registry, reference configuration:
 
 ```yaml
 management:
@@ -333,20 +333,20 @@ management:
         "spring.batch.chunk.write": "50ms,200ms,1s,5s"
 ```
 
-**Điều kiện sử dụng:**
+**Conditions for use:**
 
-- Đây là **ví dụ cấu hình Boot 3.x-style**; property binding và registry phải được kiểm tra theo phiên bản thực.
-- Để có `/actuator/prometheus`, cần dependencies Actuator + Prometheus registry, endpoint exposure và security phù hợp; không mặc định do Spring Batch thuần tạo ra.
-- `spring.batch.chunk.write` có nghĩa writer-call latency, **không phải job completion SLA**.
-- Percentile histograms làm tăng số series và memory; chỉ bật cho những timers cần phân tích.
-- Một số tags/status làm cùng một metric tách thành các quần thể `SUCCESS` và `FAILURE`; PromQL phải nhóm/ lọc có chủ đích.
-- Không public metrics endpoint không bảo vệ; dùng authentication/network policies/TLS nội bộ.
+- This is a **Boot 3.x-style configuration example**; verify property binding and registry behavior on your exact version.
+- Exposing `/actuator/prometheus` requires Actuator + Prometheus registry dependencies, endpoint exposure, and proper security—it is not created by standalone Spring Batch.
+- `spring.batch.chunk.write` reflects writer-call latency, **not job completion SLA**.
+- Percentile histograms expand series counts and memory; enable them selectively on timers you actively analyze.
+- Tags like `status` split one metric into `SUCCESS` and `FAILURE` populations; PromQL must group or filter intentionally.
+- Never expose metrics endpoints unauthenticated publicly; enforce auth, network policies, or internal TLS.
 
-**Kiểm tra thực tế:** Quan sát endpoint/exporter xem `spring_batch_item_process_seconds_bucket` có xuất hiện không; nếu không có, đừng vội kết luận mọi p99 bằng zero.
+**Verify in runtime:** check `/actuator/prometheus` directly to confirm `spring_batch_item_process_seconds_bucket` actually exists before concluding p99 equals zero.
 
-## 14. Java: instrument processor bằng Timer có histogram
+## 14. Java: Instrumenting a Processor with a Histogram Timer
 
-Dùng một wrapper không thay đổi business transformation:
+Wrap the processor without altering business transformations:
 
 ```java
 public final class TimedProcessor<I, O>
@@ -401,26 +401,26 @@ public final class TimedProcessor<I, O>
 }
 ```
 
-### Đúng và chưa đủ
+### What Is Right and What Is Still Insufficient
 
-**Đúng:**
+**Right:**
 
-- Mọi lần gọi `process` đều được đo bằng cùng clock domain.
-- Có quần thể `success/filtered/failure` riêng để không che failures.
-- `Timer.Sample` là per-call local state, không dùng một mutable stopwatch toàn singleton.
-- Tags `outcome` có đúng ba giá trị hữu hạn, không dùng `itemId`/correlation ID.
-- `Timer` được tạo một lần khi bean khởi tạo, không tạo meter mới mỗi item.
+- Every `process` call uses the same clock domain.
+- Separate `success`/`filtered`/`failure` populations prevent hiding failures.
+- `Timer.Sample` holds local per-call state rather than a mutable singleton stopwatch.
+- `outcome` tags have exactly three bounded values—zero `itemId` or correlation IDs.
+- `Timer` instances register once at bean construction rather than per item.
 
-**Chưa đủ:**
+**Insufficient:**
 
-- Timer đo **processor attempts**, không phải unique business items đã commit.
-- Exception ném từ processor có thể dẫn đến retry, nên cùng item có thể tạo nhiều failure/success observations.
-- `filtered` có nghĩa processor trả `null`, không phải business successfully published.
-- Timer không đo DB commit, broker wait hay queue time.
-- Counter metrics trong JVM có thể reset khi process restart; không thay business audit.
-- `minimumExpectedValue` và `maximumExpectedValue` là cấu hình bucket range, **không phải timeout hay automatic reject**; durations vượt range vẫn cần được xử lý/đánh giá đúng ở exporter.
+- The timer measures **processor attempts**, not uniquely committed business items.
+- Exceptions thrown here may trigger retries, generating multiple failure/success observations for one item.
+- `filtered` means the processor returned `null`, not business publication success.
+- The timer excludes DB commits, broker waits, and queue time.
+- In-JVM counters reset on process restarts and never replace business audits.
+- `minimumExpectedValue` and `maximumExpectedValue` shape bucket bounds, **not timeouts or automatic rejections**; out-of-range durations still need proper exporter/evaluation handling.
 
-## 15. Java: instrument writer-call nhưng không đặt nhầm tên commit timer
+## 15. Java: Instrumenting Writer Calls Without Mislabeling Them as Commit Timers
 
 ```java
 public final class TimedWriter<T> implements ItemWriter<T> {
@@ -459,11 +459,11 @@ public final class TimedWriter<T> implements ItemWriter<T> {
 }
 ```
 
-**Ranh giới đo:** `write-call` **có thể kết thúc trước transaction commit**: muốn đo commit p95/p99 phải đo ở transaction boundary thật (transaction instrumentation, DB driver/observability, hoặc một wrapper đã xác minh bao commit). Đừng đổi tên metric rồi giả định nó bao gồm DB commit. `TimedWriter` chỉ đo thời gian gọi delegate, kể cả trường hợp delegate ném exception; nó không có `outcome` tag nên muốn phân tích riêng failure phải bổ sung metric/counter phân loại.
+**Measurement boundary:** `write-call` **can finish before the transaction commits**; to measure commit p95/p99, instrument the actual transaction boundary (transaction manager instrumentation, DB driver/observability, or a verified commit-spanning wrapper). Never rename the metric and pretend it includes DB commits. `TimedWriter` times the delegate call regardless of whether it throws, and lacks an `outcome` tag—add failure classification metrics/counters if analyzing errors separately.
 
-## 16. Timing của DB commit cần một boundary khác
+## 16. DB Commit Timing Requires a Different Boundary
 
-Ví dụ:
+Example:
 
 ```text
 Chunk:
@@ -472,30 +472,30 @@ Chunk:
   Transaction commit             420 ms
   JobRepository/context update   10 ms
 
-Writer-call p99 có thể ~80 ms
-Transaction p99 có thể ~420 ms
+Writer-call p99 may be ~80 ms
+Transaction p99 may be ~420 ms
 Chunk end-to-end ~560 ms
 ```
 
-Đây là số liệu giả định để minh họa **khác biệt về phạm vi đo**, không phải một cam kết thứ tự transaction events trong mọi cấu hình Spring Batch. Framework/transaction manager có thể ghi metadata trong cùng transaction và thứ tự cụ thể phụ thuộc thiết lập.
+These are hypothetical numbers illustrating **measurement scope differences**, not a guarantee of transaction event order across all Spring Batch configurations. The framework or transaction manager may write metadata inside the same transaction depending on setup.
 
-Để biết commit thực sự là bottleneck:
+To confirm whether commit is truly the bottleneck:
 
-- Đo JDBC transaction commit latency qua instrumentation phù hợp.
-- Quan sát DB lock waits, connection pool pending, WAL/fsync và query p95.
-- Lập span/timer bao **chunk transaction** khi kiểm soát được lifecycle chuẩn.
-- So với `spring.batch.chunk.write` để tìm phần latency không nằm trong writer call.
-- Nếu sink là API hoặc multiple datasources, định nghĩa boundary commit/publish tương ứng.
+- Measure JDBC transaction commit latency via proper instrumentation.
+- Monitor DB lock waits, connection pool pending counts, WAL/fsync, and query p95.
+- Wrap **chunk transactions** with spans/timers when cleanly aligned with the lifecycle.
+- Compare against `spring.batch.chunk.write` to isolate latency outside the writer call.
+- For APIs or multiple datasources, define matching commit/publish boundaries.
 
-**Không thêm custom transaction wrapper ngoài framework chunk lifecycle một cách tùy tiện**, vì có thể phá checkpoint và rollback/retry semantics.
+**Never wrap custom transactions arbitrarily outside the framework chunk lifecycle**, as that can break checkpoints and rollback/retry semantics.
 
-## 17. PromQL: p95/p99 đúng cách cho classic histogram
+## 17. PromQL: Proper p95/p99 for Classic Histograms
 
-Giả sử series `batch_worker_process_attempt_seconds_bucket` tồn tại nhờ custom Timer hoặc exporter:
+Assuming `batch_worker_process_attempt_seconds_bucket` is exported by a custom Timer or exporter:
 
 ```promql
-# p95 process-attempt latency, tổng hợp qua JVM instances,
-# chỉ lấy outcome=success.
+# p95 process-attempt latency aggregated across JVM instances,
+# filtering to outcome=success only.
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -505,7 +505,7 @@ histogram_quantile(
   )
 )
 
-# p99 process-attempt latency, theo role/step đã gắn tags.
+# p99 process-attempt latency grouped by role/step tags.
 histogram_quantile(
   0.99,
   sum by (le, step_name) (
@@ -516,29 +516,29 @@ histogram_quantile(
 )
 ```
 
-**Cần sửa query cho đúng tags thực**: wrapper `TimedProcessor` phần 14 chỉ gắn `outcome`, chưa có `step_name`; ví dụ thứ hai **chỉ có ý nghĩa nếu ứng dụng thật sự gắn tag `step_name`**. Nếu không, query theo `step_name` không phân nhóm đúng như mong đợi. Không giả định có tags do tên variable ngụ ý.
+**Adjust queries to match actual tags:** the `TimedProcessor` wrapper in Section 14 only tags `outcome` and has no `step_name`; the second query **works only if your app actually attaches `step_name`**. Otherwise grouping by `step_name` won't behave as expected. Never assume tags exist just from variable names.
 
-### Quy tắc aggregate classic histogram
+### Rules for Aggregating Classic Histograms
 
-- Dùng `rate(..._bucket[5m])` **trước** khi `sum`.
-- Giữ label `le` trong `sum by` để `histogram_quantile` đọc ranh giới bucket.
-- Chỉ gộp các series có **cùng measurement boundary/unit và bucket layout tương thích**.
-- Với Spring Batch built-in timers, có tag `status`; chọn `status="SUCCESS"` hoặc báo cả success và failure đúng mục đích.
-- Không tổng hợp item process durations với chunk write durations thành một “p99 job”.
-- Query kết quả là **ước lượng** theo histogram buckets và 5-minute window, không phải percentile exact của mọi records.
+- Apply `rate(..._bucket[5m])` **before** `sum`.
+- Preserve `le` inside `sum by` so `histogram_quantile` sees bucket boundaries.
+- Aggregate only series sharing **identical measurement boundaries, units, and compatible bucket layouts**.
+- On built-in Spring Batch timers, filter `status="SUCCESS"` or report success and failure intentionally.
+- Never combine item process durations and chunk write durations into one "job p99."
+- Query outputs are **estimates** over histogram buckets and 5-minute windows, not exact percentiles of raw records.
 
-**Không dùng:**
+**Do not use:**
 
 ```promql
-# Sai: client-side percentiles không thể lấy trung bình.
+# Wrong: client-side percentiles cannot be averaged.
 avg(batch_worker_process_attempt_seconds{
   quantile="0.99"
 })
 ```
 
-## 18. PromQL: percentile và mean là hai phép toán khác nhau
+## 18. PromQL: Percentiles and Means Are Different Calculations
 
-Với cùng histogram:
+On the same histogram:
 
 ```promql
 # p50
@@ -561,7 +561,7 @@ histogram_quantile(
   )
 )
 
-# Mean, qua tổng durations / số lần đo.
+# Mean, via sum of durations / observation count.
 sum(rate(batch_worker_process_attempt_seconds_sum{
   outcome="success"
 }[5m]))
@@ -571,9 +571,9 @@ sum(rate(batch_worker_process_attempt_seconds_count{
 }[5m]))
 ```
 
-Mean lấy từ `sum/count` là **mean of observations** trong cửa sổ; khác percentile. Ở Prometheus, classic histogram Timer durations thường được export bằng **seconds**, không phải milliseconds. Khi hiển thị Grafana, chọn unit seconds hoặc nhân `1000` để thành milliseconds — đừng đọc 0,35 seconds thành 0,35 ms.
+Mean from `sum/count` is the **mean of observations** in that window, distinct from any percentile. In Prometheus, classic histogram Timer durations typically export in **seconds**, not milliseconds. Set Grafana units to seconds or multiply by `1000` for milliseconds—never read `0.35` seconds as `0.35 ms`.
 
-### Sample count trong cửa sổ
+### Sample Count in the Window
 
 ```promql
 sum(increase(batch_worker_process_attempt_seconds_count{
@@ -581,11 +581,11 @@ sum(increase(batch_worker_process_attempt_seconds_count{
 }[5m]))
 ```
 
-`increase` có thể trả **giá trị ngoại suy/fractional** do cơ chế scrape window, không phải exact integer counter delta tại từng event. Dùng làm chỉ báo volume; khi cần số samples chính xác của một benchmark offline, thu raw result/count ở nguồn test tương ứng.
+`increase` can return **extrapolated/fractional values** due to scrape window alignment rather than exact integer counter deltas. Treat it as a volume indicator; for exact benchmark sample counts, read raw counts from the test runner/source directly.
 
-## 19. PromQL: tính trực tiếp tỷ lệ đạt ngưỡng SLO
+## 19. PromQL: Computing SLO Attainment Ratios Directly
 
-Nếu custom Timer xuất bucket tại `le="0.2"` (200 ms), ta có thể tính:
+If a custom Timer publishes a bucket at `le="0.2"` (200 ms), compute:
 
 ```promql
 # Fraction of successful process attempts <= 200ms
@@ -599,29 +599,29 @@ sum(rate(batch_worker_process_attempt_seconds_count{
 }[5m]))
 ```
 
-**Điều kiện:** Bucket `le="0.2"` thực sự được publish. Nếu không, query mẫu không hoạt động — không thay bừa bằng `le="0.25"` nếu SLA yêu cầu 200ms.
+**Condition:** bucket `le="0.2"` must actually be published. Otherwise the query fails—never casually swap in `le="0.25"` when the SLA says 200 ms.
 
-### Coi failures/timeouts là vi phạm SLA thế nào?
+### Counting Failures and Timeouts as SLA Breaches
 
-Nếu mục tiêu là **95% business operations hoàn tất thành công trong 200ms**, mẫu số **không được chỉ gồm success attempts**. Cần một measurement theo **logical operations**, ghi cả successful latency và failed/timed-out outcomes, hoặc một bộ counter `total admitted`, `successful before deadline` để tính success-under-deadline ratio.
+If the target is **95% of business operations completing successfully within 200 ms**, the denominator **must not include only success attempts**. Track **logical operations** recording both successful latencies and failed/timed-out outcomes, or pair `total admitted` and `successful before deadline` counters to compute the true success-under-deadline ratio.
 
-Ví dụ business SLI:
+Example business SLI:
 
 ```text
-good_operations = số unique accepted work orders
+good_operations = unique accepted work orders
                   completed successfully <= deadline
 
-eligible_operations = số unique accepted work orders
-                      thuộc SLO scope
+eligible_operations = unique accepted work orders
+                      within SLO scope
 
 SLI = good_operations / eligible_operations
 ```
 
-Tỷ lệ này khác “95th percentile của `ItemProcessor.process` success latency”. Một job có p95 processor 50ms nhưng mất 30% requests vẫn **không đáp ứng** SLO business.
+This ratio differs from "95th percentile of `ItemProcessor.process` success latency." A job with 50 ms processor p95 that loses 30% of requests still **fails** the business SLO.
 
-## 20. Native histogram và client-side summary: đừng trộn cú pháp
+## 20. Native Histograms vs. Client-Side Summaries: Never Mix Syntaxes
 
-Với **classic histogram**:
+For **classic histograms**:
 
 ```promql
 histogram_quantile(
@@ -632,7 +632,7 @@ histogram_quantile(
 )
 ```
 
-Với **native histogram** thực sự được ingest và lưu dưới metric base name có histogram samples:
+For **native histograms** actually ingested and stored under the metric base name with histogram samples:
 
 ```promql
 histogram_quantile(
@@ -641,55 +641,55 @@ histogram_quantile(
 )
 ```
 
-**Không thay `_bucket` bằng base name nếu registry/exporter không bật native histograms**. Cú pháp thứ hai chỉ dùng khi Prometheus và exporter đã hỗ trợ native histogram tương ứng.
+**Never drop `_bucket` for the base name unless your registry and exporter actually enable native histograms.** The second syntax applies only when both Prometheus and your exporter support native histograms.
 
-Với **client-side quantile** (`quantile="0.99"`), có thể xem p99 của **một meter/instance**, nhưng không aggregate bằng `avg` across pods. Cần chọn hướng thu thập dựa trên mục đích phân tích và chi phí observability.
+With **client-side quantiles** (`quantile="0.99"`), you can inspect p99 for **one meter/instance**, yet never aggregate via `avg` across pods. Choose your collection method based on analytical needs and observability cost.
 
-## 21. Đọc kết quả theo cửa sổ thời gian thay vì chỉ một con số
+## 21. Reading Results Across Time Windows Instead of One Number
 
-Histogram query trên `[5m]` cho một phân phối **các observations được ghi trong khoảng đó**. Một bảng dashboard tốt:
+A histogram query over `[5m]` measures the distribution of **observations recorded inside that window**. A good dashboard table:
 
-| Khoảng | Số observations | p50 | p95 | p99 | Kết luận |
+| Window | Observations | p50 | p95 | p99 | Conclusion |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 00:00–00:05 | 50.000 | 18 ms | 70 ms | 210 ms | Ổn định |
-| 00:05–00:10 | 52.000 | 20 ms | 95 ms | 450 ms | Tail xấu dần |
-| 00:10–00:15 | 49.000 | 20 ms | 200 ms | 1.800 ms | DB lock/GC/retry cần xem |
-| 00:15–00:20 | 49.500 | 18 ms | 80 ms | 260 ms | Có phục hồi |
+| 00:00–00:05 | 50,000 | 18 ms | 70 ms | 210 ms | Steady |
+| 00:05–00:10 | 52,000 | 20 ms | 95 ms | 450 ms | Tail degrading |
+| 00:10–00:15 | 49,000 | 20 ms | 200 ms | 1,800 ms | Check DB locks / GC / retries |
+| 00:15–00:20 | 49,500 | 18 ms | 80 ms | 260 ms | Recovering |
 
-Số liệu **giả định**. Không suy từ p99 1.800ms rằng 1% items bị timeout nếu timeout threshold và outcome không được ghi. Cần đối chiếu data source, retries, timeouts và output.
+**Hypothetical data.** Do not infer from p99 = 1,800 ms that 1% of items timed out unless timeout thresholds and outcomes were recorded. Cross-check data sources, retries, timeouts, and outputs.
 
-### Vì sao tổng hợp cả job khác 5-minute window?
+### Why Whole-Job Aggregation Differs from 5-Minute Windows
 
-p99 trên từng cửa sổ 5 phút không nhất thiết có trung bình bằng p99 cả 20 phút. Để tính global p99, dùng buckets được gộp qua toàn interval với compatible bucket layout hoặc raw benchmark samples. **Không trung bình bốn p99 trong bảng**.
+Averaging the p99s of four 5-minute windows does not equal the 20-minute global p99. For global p99, aggregate buckets across the entire interval using compatible bucket layouts or use raw benchmark samples. **Never average the four p99 values in the table.**
 
-Một job ngắn 90 giây có thể không có đủ samples cho một biểu đồ `rate(...[5m])` có ý nghĩa nếu phần lớn thời gian cửa sổ là idle; điều chỉnh window và collection method phù hợp.
+A short 90-second job may not produce enough samples for a meaningful `rate(...[5m])` graph when most of the 5-minute window is idle; adjust windows and collection methods accordingly.
 
-## 22. Sai lệch do warm-up, JIT, connection và cache
+## 22. Bias from Warm-Up, JIT, Connections, and Caches
 
-Java benchmark có thể thấy:
+Java benchmarks often exhibit:
 
-- Lần đọc đầu mở file/connection chậm.
-- JVM JIT compilation, class loading và bean initialization.
-- DB buffer cache lạnh, query plan mới, object store cold fetch.
-- Broker consumer chưa subscribe hoặc connection chưa warmed.
-- Sau vài phút, CPU/GC ổn định, service latency đổi.
+- Slow initial file/connection opens.
+- JVM JIT compilation, class loading, and bean initialization.
+- Cold DB buffer caches, uncached query plans, and cold object-store fetches.
+- Broker consumers not yet subscribed or un-warmed connections.
+- Stabilizing CPU/GC and shifting service latency after a few minutes.
 
-### Hai phép đo khác nhau đều có giá trị
+### Both Measurements Have Value
 
-1. **Cold-start latency:** thời gian khởi động JobExecution và hoàn tất những chunk đầu tiên khi service mới deploy hoặc after restart.
-2. **Steady-state latency:** phân phối `process`/`write`/`reply` khi workload và tài nguyên đã đạt trạng thái tương đối ổn định.
+1. **Cold-start latency:** time to start a `JobExecution` and finish early chunks right after deploy or restart.
+2. **Steady-state latency:** `process`/`write`/`reply` distributions once workloads and resources stabilize.
 
-Không tự động loại cold start ra khỏi SLA khi production phải chạy những job ngắn hoặc cold start là phần quan trọng của deadlines. Khi báo cáo steady-state, ghi rõ warm-up duration và tiêu chí cắt samples; công khai thêm cold-start results.
+Never exclude cold starts from SLAs automatically if production runs short jobs or cold starts sit on the critical deadline path. When reporting steady state, document warm-up duration and sample-trimming criteria, and publish cold-start results separately.
 
-### Không chạy benchmark bằng unit-test stopwatch đơn lẻ
+### Never Benchmark Using One Unit-Test Stopwatch
 
-Một `System.nanoTime()` đo một `process()` trên laptop **không đủ** để kết luận p99 Spring Batch production. Cần một test harness đo nhiều observations, cùng input snapshot, concurrency, DB/broker và resource quotas, với statistical reporting.
+A single `System.nanoTime()` wrapping `process()` on a laptop **cannot** determine production Spring Batch p99. Use a proper harness collecting many observations over identical input snapshots, concurrency, DB/broker setups, and resource quotas, with sound statistical reporting.
 
-## 23. Coordinated omission: hệ thống ngừng nhận việc nên p99 trông đẹp
+## 23. Coordinated Omission: The System Stops Accepting Work So p99 Looks Good
 
-Đây là một bẫy quan trọng khi benchmark throughput và latency.
+This is a major trap when benchmarking throughput and latency.
 
-**Closed-loop load generator** có thể làm:
+A **closed-loop load generator** behaves like:
 
 ```text
 send request
@@ -697,41 +697,41 @@ wait until complete
 send next request
 ```
 
-Nếu một request mất 5 giây, generator không gửi thêm việc trong 5 giây. Histogram chỉ ghi **một lần chậm**, không ghi các work orders đáng lẽ đã tới trong thời gian bị stall. Vì vậy p99 quan sát có thể **đánh giá thấp trải nghiệm ở arrival rate cố định**.
+If one request stalls for 5 seconds, the generator sends nothing else for those 5 seconds. The histogram logs **one slow observation** and omits all work orders that should have arrived during the stall. Observed p99 then **understates what fixed-arrival workloads actually suffer**.
 
-**Open-loop/arrival-controlled load** cố tạo work theo một lịch định trước (ví dụ 1.000 item/s), đồng thời ghi `scheduledAt` và `completedAt`. Khi server chậm, backlog/queue wait tăng và latency từ **scheduled/admitted work** thể hiện đúng tác động hàng đợi.
+**Open-loop / arrival-controlled load** emits work on a schedule (e.g., 1,000 items/s), recording `scheduledAt` and `completedAt`. When the server stalls, backlog and queue waits grow, so latency measured from **scheduled/admitted work** faithfully reflects queueing delays.
 
-### Với Spring Batch
+### In Spring Batch
 
-- Khi worker chậm, manager remote chunk có thể tự giới hạn số request in-flight và **giảm dispatch**.
-- Nếu benchmark chỉ đo `worker process()` trên những chunks được nhận, có thể thấy p99 ổn định dù business work orders tồn đọng ở upstream.
-- Với local sequential step, source reader chỉ đọc khi downstream xử lý xong, nên **không có queue reader→processor** như pipeline nhiều stage.
-- Cần ghi cả **logical input arrival time**, start processing, commit time và end-to-end JobExecution/business work-order completion.
+- When workers slow down, a remote chunking manager may cap in-flight requests and **slow dispatch**.
+- If a benchmark measures only `worker process()` on received chunks, p99 looks flat even as business work orders pile up upstream.
+- In a local sequential step, the reader reads only after downstream finishes, so there is **no reader→processor queue** like in multi-stage pipelines.
+- Track **logical input arrival time**, processing start, commit time, and end-to-end `JobExecution`/business work-order completion.
 
-Không ép hệ thống ingest vô hạn để tránh coordinated omission: giới hạn queue/admission vẫn phải bảo vệ tài nguyên. Nhưng benchmark cần báo cáo **rejected/deferred arrivals** thay vì che chúng.
+Do not force unbounded ingestion just to avoid coordinated omission: admission/queue limits still protect resources. Instead, explicitly report **rejected/deferred arrivals** rather than hiding them.
 
-## 24. Percentile bị lệch khi timeout, fail và retry không được tính
+## 24. Percentiles Skew When Timeouts, Failures, and Retries Are Excluded
 
-Giả sử 1.000 chunks:
+Suppose 1,000 chunks run:
 
 ```text
-900 chunks thành công dưới 200ms
-50 chunks thành công sau 1–5s
-50 chunks timeout hoặc không có terminal response
+900 chunks succeed under 200ms
+50 chunks succeed in 1–5s
+50 chunks time out or never get a terminal response
 ```
 
-Nếu histogram chỉ ghi `SUCCESS`, sample size là **950**, p99 chỉ xét 950 observations. **50 chunks không có duration terminal đã biến khỏi mẫu** — nếu mục tiêu là end-to-end success trong 2s, chúng phải được tính là failure/breach.
+If the histogram records `SUCCESS` only, sample size is **950**, and p99 covers only those 950. **The 50 non-terminal chunks vanished from the sample**—under a 2-second end-to-end SLA, they are failures/breaches.
 
-### Hướng đo đúng
+### Right Way to Measure
 
-- Có counter tất cả `accepted/admitted logical operations`.
-- Có counter `success / failure / timeout / cancellation` theo policy.
-- Ghi duration từ accepted đến terminal khi có kết quả, bao gồm failure durations nếu phù hợp.
-- Đối với request chưa terminal, theo dõi **in-flight age/oldest work age** để chúng không biến mất khỏi báo cáo.
-- Khi một business item được retry ba lần, phân biệt **attempt latency distribution** và **logical item completion latency** qua các attempts.
-- Không biến `JobExecution FAILED` thành số 0 ms hoặc bỏ khỏi toàn bộ benchmark mà không báo.
+- Count all `accepted/admitted logical operations`.
+- Count `success / failure / timeout / cancellation` per policy.
+- Record durations from accepted to terminal whenever terminal, including failure durations where relevant.
+- For non-terminal requests, monitor **in-flight age / oldest work age** so they never disappear from reports.
+- When one business item retries three times, separate **attempt latency distribution** from **logical item completion latency** across attempts.
+- Never turn `JobExecution FAILED` into 0 ms or drop it from benchmarks silently.
 
-### Retry amplification
+### Retry Amplification
 
 ```text
 Input unique work orders: 1000
@@ -740,125 +740,125 @@ Final committed outputs:  980
 Unresolved/failed:        20
 ```
 
-`p99(process_attempt)` trên 1500 attempts khác với `p99(business_complete)` trên 980 completed items. Phân phối attempts có thể tốt dù end-to-end công việc phải retry nhiều và mất phút mới xong.
+`p99(process_attempt)` across 1,500 attempts differs from `p99(business_complete)` across 980 completed items. Attempt distributions can look crisp even while items retry repeatedly and take minutes to settle.
 
-## 25. Sample size: p99.9 cần nhiều observations hơn p95
+## 25. Sample Size: p99.9 Needs Far More Observations Than p95
 
-Đối với một mẫu độc lập cùng phân phối:
+For independent, identically distributed samples:
 
-- p99 mô tả phần **1% chậm nhất**.
-- p99.9 mô tả phần **0,1% chậm nhất**.
-- Với 100 observations, phần tail p99 có khoảng một observation; p99.9 hầu như chỉ tương đương max.
-- Với 1.000 observations, phần tail 0,1% chỉ cỡ **một** observation.
-- Với 100.000 observations, phần tail 0,1% có khoảng **100** observations — ổn hơn nhưng vẫn cần xem correlation, nonstationarity và histogram resolution.
+- p99 describes the **slowest 1%**.
+- p99.9 describes the **slowest 0.1%**.
+- With 100 observations, the p99 tail holds roughly one sample; p99.9 essentially equals max.
+- With 1,000 observations, the 0.1% tail holds roughly **one** sample.
+- With 100,000 observations, the 0.1% tail holds roughly **100** samples—much steadier, though still subject to autocorrelation, non-stationarity, and bucket resolution.
 
-Đây là **trực giác về lượng dữ liệu phần đuôi**, không phải công thức confidence interval chính xác. Nếu latency autocorrelated, 100.000 attempts liên tiếp từ một burst không tương đương 100.000 samples độc lập.
+This is **tail-data intuition**, not an exact confidence-interval formula. If latencies are autocorrelated, 100,000 consecutive burst attempts are not 100,000 independent samples.
 
-### Thiết kế benchmark cho p99/p99.9
+### Designing Benchmarks for p99/p99.9
 
-- Thu đủ observations từ cùng load profile và representative input distribution.
-- Ghi test duration, arrivals, completions và counts từng outcome.
-- Lặp benchmark nhiều lần để xem biến thiên theo run.
-- Dùng confidence interval/bootstrap trên **raw samples** hoặc phương pháp phù hợp nếu muốn kết luận thống kê.
-- Với chunk sizes khác nhau, số **chunk samples** khác nhau dù tổng items bằng nhau; đừng so độ ổn định p99 giữa `N=200` và `N=100.000` một cách ngây thơ.
-- Tránh tuyên bố “p99.9 đã giảm 2%” khi histogram buckets quá thô hoặc chỉ có vài observations tail.
+- Gather adequate observations from consistent load profiles and representative input distributions.
+- Log test duration, arrivals, completions, and per-outcome counts.
+- Repeat benchmarks multiple times to measure inter-run variance.
+- Compute confidence intervals / bootstrap over **raw samples** (or appropriate methods) before making statistical claims.
+- Varying chunk size changes **chunk sample count** even when total items stay fixed; never naively compare p99 stability between `N=200` and `N=100,000`.
+- Avoid claiming "p99.9 improved by 2%" when histogram buckets are coarse or tail counts are tiny.
 
-## 26. Throughput và latency có thể đi ngược chiều
+## 26. Throughput and Latency Can Move in Opposite Directions
 
-Giả sử cùng snapshot, cùng rules và đúng business output:
+Assume identical snapshot, rules, and verified business output:
 
-| Cấu hình | Committed items/s | p50 chunk total | p95 chunk total | p99 chunk total | Error rate |
+| Configuration | Committed items/s | p50 chunk total | p95 chunk total | p99 chunk total | Error rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| A: 4 workers | 1.400 | 35 ms | 130 ms | 480 ms | 0,01% |
-| B: 8 workers | 1.800 | 25 ms | 180 ms | 1.200 ms | 0,15% |
-| C: 6 workers | 1.650 | 30 ms | 145 ms | 510 ms | 0,02% |
+| A: 4 workers | 1,400 | 35 ms | 130 ms | 480 ms | 0.01% |
+| B: 8 workers | 1,800 | 25 ms | 180 ms | 1,200 ms | 0.15% |
+| C: 6 workers | 1,650 | 30 ms | 145 ms | 510 ms | 0.02% |
 
-Dữ liệu **giả định**, mỗi pXX ở đây cùng boundary **chunk total** và phương pháp đo.
+**Hypothetical data**; every pXX uses the same **chunk total** boundary and measurement method.
 
-- B có throughput cao nhất nhưng p99/error rate tệ hơn nhiều.
-- A có p99 thấp hơn nhưng throughput thấp hơn.
-- C là lựa chọn cân bằng **nếu SLA/chi phí/tài nguyên cho phép**.
-- Không thể chọn tốt nhất nếu chưa biết business deadlines, max backlog age, cost và correctness.
+- B achieves peak throughput yet suffers much worse p99 and error rates.
+- A keeps p99 lowest with lower throughput.
+- C offers a balanced choice **if SLAs, cost, and resources permit**.
+- You cannot pick the best option without business deadlines, max backlog age, cost, and correctness requirements.
 
-**Quy tắc chọn:** Đầu tiên lọc cấu hình **PASS business correctness + restart**, sau đó kiểm tra SLO, rồi tối ưu throughput và tài nguyên trong các phương án hợp lệ.
+**Selection rule:** Filter first for configs that **PASS business correctness + restarts**, check SLAs, then optimize throughput and resource cost among valid candidates.
 
-## 27. Latency theo stage: định vị bottleneck
+## 27. Latency by Stage: Locating the Bottleneck
 
-Một benchmark cho thấy:
+A benchmark reports:
 
 ```text
 p50(process) = 5ms,       p99(process) = 30ms
 p50(write)   = 25ms,      p99(write)   = 80ms
-p50(commit)  = 40ms,      p99(commit)  = 1.200ms
-p50(reply)   = 75ms,      p99(reply)   = 1.800ms
+p50(commit)  = 40ms,      p99(commit)  = 1,200ms
+p50(reply)   = 75ms,      p99(reply)   = 1,800ms
 ```
 
-**Không cộng bốn p99 để tạo p99 toàn pipeline.** Các tail events có thể xảy ra ở observations khác nhau, measurements có thể chồng lấn, và reply latency có thể **đã bao gồm** process/write/commit.
+**Never sum all four p99s to compute end-to-end p99.** Tail spikes happen on different observations, boundaries may overlap, and reply latency may **already wrap** process/write/commit.
 
-Phân tích theo dấu hiệu:
+Symptom-to-hypothesis guide:
 
-| Dấu hiệu | Giả thuyết | Bằng chứng bổ sung |
+| Symptom | Hypothesis | Corroborating Evidence |
 | --- | --- | --- |
-| p99 `read()` cao | DB query/file/network chậm | Storage latency, index, GC, page faults |
-| p99 `process()` cao, CPU bão hòa | CPU algorithm/JIT/serialization | JFR CPU samples, allocation profile |
-| p99 `process()` cao, CPU thấp | External API wait | HTTP p99, quota, timeout |
-| p99 writer call cao | JDBC batch/write locks | DB plan, rows per chunk, lock waits |
-| p99 commit cao, writer call thấp | Transaction/WAL/fsync/locks | DB logs, transaction instrumentation |
-| p99 reply cao, worker service thấp | Broker queue/reply transport | Ready/unacked/in-flight, lag age |
-| p99 chunk tốt, JobExecution rất dài | Source bottleneck, skew, final merge, scheduling | Step/partition makespan, Job startup/restart |
-| p50 ổn, p99 tăng khi tăng threads | Lock contention, DB pool, GC | Pool pending, BLOCKED threads, throttling |
-| p99 thấp, throughput thấp và backlog tăng | Producer throttled hoặc attempts được chọn lọc | Admission/rejected, deferred work, queue age |
+| High `read()` p99 | Slow DB query, file, or network | Storage latency, indexes, GC, page faults |
+| High `process()` p99, CPU saturated | CPU algorithm, JIT, or serialization | JFR CPU samples, allocation profiles |
+| High `process()` p99, CPU low | External API wait | HTTP p99, quotas, timeouts |
+| High writer-call p99 | JDBC batching or write locks | DB plans, rows/chunk, lock waits |
+| High commit p99, low writer-call | Transactions, WAL/fsync, or locks | DB logs, transaction instrumentation |
+| High reply p99, low worker service | Broker queues or reply transport | Ready/unacked/in-flight, lag age |
+| Chunk p99 looks fine, `JobExecution` huge | Source bottleneck, skew, final merge, scheduling | Step/partition makespan, Job startup/restarts |
+| p50 steady, p99 spikes with threads | Lock contention, DB pool, GC | Pool pending, `BLOCKED` threads, throttling |
+| Low p99, low throughput, growing backlog | Throttled producer or selective sampling | Admission/rejects, deferred work, queue age |
 
-## 28. Queue wait và service time: đừng nhầm
+## 28. Queue Wait vs. Service Time: Do Not Conflate Them
 
-Trong một pipeline bất đồng bộ:
+In an asynchronous pipeline:
 
 ```text
 T_end_to_end = T_queue_wait + T_worker_service + T_reply_wait
-              + các boundary khác nếu có
+              + other boundaries if any
 
 T_worker_service = T_process + T_write + T_commit + overhead
-                   với phạm vi do instrumentation định nghĩa
+                   within instrumentation-defined scope
 ```
 
-**Đây là decomposition ở mức một observation cụ thể**, không phải công thức cho percentile. Nói chung:
+**This decomposition holds per individual observation**, not as a quantile formula. In general:
 
 ```text
 p99(A + B) ≠ p99(A) + p99(B)
 ```
 
-Nếu `p99(queue_wait)` tăng từ 100ms lên 5s nhưng `p99(worker_service)` giữ 100ms, bottleneck có thể là thiếu worker, prefetch/backpressure hoặc backlog cũ, không phải processor chậm.
+If `p99(queue_wait)` climbs from 100 ms to 5 s while `p99(worker_service)` stays 100 ms, the bottleneck is scarce workers, prefetch/backpressure, or old backlog—not a slow processor.
 
-### Little's Law ở steady-state
+### Little's Law in Steady State
 
 ```text
 L = λ × W
 
-L: trung bình work outstanding trong đúng phạm vi
-λ: throughput ổn định của cùng work units
-W: thời gian trung bình work nằm trong phạm vi
+L: average outstanding work inside the exact scope
+λ: steady throughput of the same work units
+W: average residence time inside the scope
 ```
 
-Little's Law nói về **mean**, **không trực tiếp suy p99 từ queue depth**. Một queue trung bình 1.000 items, output 500 items/s gợi ý mean residence ~2s trong điều kiện ổn định, nhưng không chứng minh p99=2s.
+Little's Law applies to **means**—**never infer p99 directly from queue depth**. A queue averaging 1,000 items at 500 items/s implies ~2 s mean residence in steady state, not `p99 = 2 s`.
 
-## 29. Multi-threaded step: percentiles cần kèm thread safety
+## 29. Multi-Threaded Steps: Percentiles Must Accompany Thread Safety
 
-Nếu thêm `TaskExecutor` vào chunk step, concurrency tăng nhưng reader/processor/writer có thể chia sẻ state ở **cùng StepExecution**. `@StepScope` không đồng nghĩa một reader riêng mỗi chunk thread.
+Adding `TaskExecutor` to a chunk step raises concurrency, yet reader/processor/writer may share state inside **the same `StepExecution`**. `@StepScope` does not give each chunk thread a separate reader.
 
-Một benchmark A/B nên có:
+An A/B benchmark should maintain:
 
-- Cùng item set, chunk size, input snapshot và processor rules.
-- `read/process/write` p50/p95/p99, throughput và thread utilization.
-- DB connection pool, lock waits và rollback.
+- Identical item sets, chunk size, input snapshot, and processor rules.
+- `read/process/write` p50/p95/p99, throughput, and thread utilization.
+- DB connection pool, lock waits, and rollbacks.
 - `StepExecutionContext` checkpoint/restart tests.
-- Data completeness và duplicate-business-key checks.
-- Output ordering nếu hợp đồng yêu cầu.
+- Data completeness and duplicate-business-key checks.
+- Output ordering if required by contract.
 
-**Không chấp nhận cấu hình p99 tốt hơn nhưng làm thiếu hoặc trùng items khi restart.** Đó không còn là một optimization hợp lệ.
+**Never accept a config with better p99 that drops or duplicates items on restart.** That is no longer a valid optimization.
 
-### Hình dạng tail khi lock contention
+### Tail Shape Under Lock Contention
 
-Một nhóm threads lấy cùng monitor:
+Threads competing for one monitor:
 
 ```text
 95% acquisitions:   <5 ms
@@ -866,13 +866,13 @@ Một nhóm threads lấy cùng monitor:
  1% acquisitions:  >1 s
 ```
 
-p50 vẫn thấp nhưng p99 tăng mạnh; thread dumps/JFR monitor contention giúp xác nhận. Tăng thread count có thể làm phần đuôi tệ hơn.
+p50 stays low while p99 spikes; thread dumps and JFR monitor contention events confirm it. Adding more threads only worsens the tail.
 
-## 30. Parallel steps và partitioning: latency của partition chậm nhất
+## 30. Parallel Steps and Partitioning: Latency of the Slowest Partition
 
-Với local/remote partitioning, mỗi worker có `StepExecution` riêng. Job hoàn tất khi các partitions bắt buộc đạt trạng thái terminal phù hợp.
+In local/remote partitioning, each worker gets its own `StepExecution`. The job finishes once required partitions reach terminal states.
 
-Ví dụ:
+Example:
 
 ```text
 P0:  80 s
@@ -881,85 +881,85 @@ P2:  78 s
 P3: 440 s
 ```
 
-Average partition time là 170s, nhưng **manager makespan không thấp hơn ~440s** nếu phải chờ P3. Với chỉ bốn partitions, **p99 partition duration không có ý nghĩa thống kê vững chắc**; điều cần xem là **slowest partition, skew, rows processed, bytes và resource wait**.
+Average partition duration is 170 s, yet **manager makespan cannot drop below ~440 s** while waiting for P3. With only four partitions, **p99 partition duration has no solid statistical meaning**; inspect **slowest partition, skew, rows processed, bytes, and resource waits**.
 
-### Khi nào p99 partition hữu ích?
+### When Is Partition p99 Useful?
 
-Khi job lặp lại qua nhiều snapshots hoặc có rất nhiều partitions, ta có thể dùng distribution partition duration để phát hiện skew. Nhưng phải phân biệt:
+Across repeated snapshots or hundreds of partitions, partition-duration distributions help catch skew. Still distinguish:
 
-- p99 trên toàn bộ partitions nhỏ/lớn khác nhau có thể phản ánh size distribution.
-- p99 của StepExecutions tính gồm retries/failures theo cách nào?
-- p99 của các jobs có partition counts khác nhau không tự so được.
-- Thời gian job còn gồm manager overhead, merge/publish và reader startup.
+- p99 across mixed tiny/large partitions may simply mirror size distributions.
+- How `StepExecution` p99 accounts for retries and failures.
+- Jobs with different partition counts aren't directly comparable by partition p99.
+- Total job time also includes manager overhead, merges/publication, and reader startup.
 
-**Không lấy p99 của bốn partitions để tuyên bố SLA job trong một ngày đã được chứng minh**. Bổ sung makespan và max partition duration.
+**Never use p99 of four partitions to claim a daily job SLA is proven.** Pair it with makespan and max partition duration.
 
-## 31. Remote chunking: percentile của request/reply và late responses
+## 31. Remote Chunking: Request/Reply Percentiles and Late Responses
 
-Remote chunking có manager giữ reader và dispatch chunks; remote workers process/write rồi trả `ChunkResponse`. Các request có thể hoàn tất khác thứ tự gửi.
+In remote chunking, the manager reads and dispatches chunks; remote workers process/write and return `ChunkResponse`s, often completing out of dispatch order.
 
-Cần có **ba phân phối riêng**:
+Track **three distinct distributions**:
 
-1. **Manager dispatch-to-reply duration:** chứa queue wait, worker processing, DB commit và reply transport theo boundary được định nghĩa.
-2. **Worker service duration:** receive → write/commit terminal ở worker.
-3. **Business work-order duration:** từ khi input được admit đến khi output hoàn tất, có thể gồm manager waiting và nhiều retries.
+1. **Manager dispatch-to-reply duration:** spans queue wait, worker processing, DB commit, and reply transit within defined boundaries.
+2. **Worker service duration:** receive → terminal write/commit on the worker.
+3. **Business work-order duration:** from input admission to output completion, possibly spanning manager waits and retries.
 
-Ví dụ:
+Example:
 
 ```text
 Manager request/reply p99 = 5 s
 Worker service p99        = 300 ms
-Broker ready age          = vài giây
+Broker ready age          = several seconds
 ```
 
-Khả năng backlog/transport wait đóng góp lớn. Nhưng để kết luận, phải kiểm tra **correlation** từng chunk, queue ready/unacked, manager in-flight và timeout.
+Backlog/transport wait likely dominates. Still verify per-chunk **correlation**, ready/unacked queues, manager in-flight counts, and timeouts before concluding.
 
-### Timeout không chứng minh worker chưa commit
+### Timeouts Do Not Prove Workers Didn't Commit
 
-Nếu manager timeout ở 3s nhưng worker đã commit sau 2s và reply bị mất, request chưa xác nhận có thể được replay. Đừng dùng duration timeout như một success latency, và đừng cho manager ghi completion giả.
+If the manager times out at 3 s while the worker committed at 2 s and lost the reply, unconfirmed requests may replay. Never record timeout durations as success latencies or let the manager forge completion.
 
-Test cần:
+Tests must cover:
 
-- Lost/late/duplicate reply.
-- Worker commit xong trước khi ack/reply.
-- Manager restart khi worker còn in-flight.
-- Writer idempotent và JobRepository reconciliation.
-- Request/reply latency kèm failure/timeout rate.
+- Lost, late, and duplicate replies.
+- Worker commits completing before ACK/reply.
+- Manager restarts while workers remain in-flight.
+- Idempotent writers and `JobRepository` reconciliation.
+- Request/reply latency paired with failure/timeout rates.
 
-## 32. Failures, skip và restart làm phân phối biến dạng
+## 32. Failures, Skips, and Restarts Distort Distributions
 
-Trong Spring Batch:
+In Spring Batch:
 
-- `retry` có thể gọi `ItemProcessor`/`ItemWriter` nhiều lần cho cùng work.
-- `skip` cho phép bỏ item không hợp lệ nếu nghiệp vụ cho phép; output count khác input count.
-- `rollback` có thể làm một số items được xử lý lại.
-- `restart` tạo JobExecution mới cho **cùng JobInstance** khi đủ điều kiện.
-- Worker đã commit external side effect nhưng manager chưa ghi metadata có thể dẫn tới replay.
+- `retry` can invoke `ItemProcessor`/`ItemWriter` repeatedly for the same item/chunk.
+- `skip` drops invalid items if business rules allow; output count differs from input count.
+- `rollback` can reprocess items across transactions.
+- `restart` launches a new `JobExecution` for the **same `JobInstance`** when eligible.
+- Workers committing external side effects before metadata updates can trigger replays.
 
-**Hai quần thể phải tách:**
+**Separate these populations:**
 
-| Quần thể | Đơn vị observation | Tại sao cần? |
+| Population | Observation Unit | Why Needed |
 | --- | --- | --- |
-| `process_attempt_latency` | Mỗi lần gọi processor | Chẩn đoán CPU/API |
-| `chunk_write_attempt_latency` | Mỗi invocation writer | Chẩn đoán batching |
-| `chunk_terminal_latency` | Mỗi logical chunk terminal | Đo service/request |
-| `business_item_completion_latency` | Mỗi unique business item từ admit tới committed | SLA nghiệp vụ |
-| `job_execution_duration` | Một JobExecution | Khảo sát attempts |
-| `job_instance_completion_duration` | Một logical JobInstance qua retries/restart | SLA toàn workflow |
+| `process_attempt_latency` | Each processor call | Diagnose CPU/API cost |
+| `chunk_write_attempt_latency` | Each writer call | Diagnose batching |
+| `chunk_terminal_latency` | Each logical chunk reaching terminal state | Measure service/requests |
+| `business_item_completion_latency` | Each unique business item from admit to commit | Business SLA |
+| `job_execution_duration` | One `JobExecution` | Inspect individual attempts |
+| `job_instance_completion_duration` | One logical `JobInstance` across retries/restarts | Full workflow SLA |
 
-Nếu metadata chỉ có JobExecution timer, nó **không tự** tính end-to-end time của work order qua vài JobExecutions. Khi cần, audit `work_order.accepted_at` và `published_at` ở nguồn bền vững.
+A `JobExecution` timer alone **cannot** compute end-to-end work-order duration across multiple `JobExecutions`. When needed, audit `work_order.accepted_at` and `published_at` in durable storage.
 
-## 33. Instrumentation overhead và metric cardinality
+## 33. Instrumentation Overhead and Metric Cardinality
 
-Bật histogram cho mỗi `process()` trên job 20 triệu items là khả thi nếu metric IDs ít, nhưng:
+Enabling per-`process()` histograms on a 20-million-item job is feasible when label counts stay tiny, yet:
 
-- Mỗi label combination tạo một bộ histogram buckets/time series.
-- Nếu gắn `paymentId`, `jobExecutionId` hoặc `correlationId` làm tag, số series có thể tăng khổng lồ.
-- Scrape/export/storage cũng dùng CPU/RAM, có thể ảnh hưởng benchmark.
-- Instrumentation per-item tạo overhead; phải đo overhead ở load thật.
-- Observability backends có retention/series limits.
+- Every label combination multiplies histogram buckets/time series.
+- Tagging `paymentId`, `jobExecutionId`, or `correlationId` explodes series counts.
+- Scraping, exporting, and storing series consumes CPU/RAM and can skew benchmarks.
+- Per-item instrumentation adds overhead; measure that overhead under real load.
+- Observability backends enforce retention and series caps.
 
-### Tags nên dùng
+### Recommended Tags
 
 ```text
 job_name = "settlementJob"
@@ -970,84 +970,84 @@ outcome = "success" | "failure" | "timeout"
 pool = "payment-writer"
 ```
 
-**Không** gắn item-level IDs hoặc mỗi JobExecution ID thành time-series tag. Correlation IDs, run keys, exception stack và individual timings nên đưa vào **traces, structured logs hoặc database audit** với sampling và controls thích hợp.
+**Never** attach item-level IDs or every `JobExecution` ID as time-series tags. Keep correlation IDs, run keys, stack traces, and per-item timings in **traces, structured logs, or DB audits** with proper sampling and controls.
 
-## 34. Benchmark scenario: giữ input và điều kiện giống nhau
+## 34. Benchmark Scenario: Keep Inputs and Conditions Identical
 
-Một performance test có thể dùng:
+A performance test specification might look like:
 
 ```text
-Input snapshot:       2.000.000 business items
+Input snapshot:       2,000,000 business items
 Item distribution:    95% simple, 5% complex
 Chunk size:           500
 Writer:               PostgreSQL upsert
-Broker:               RabbitMQ nếu remote
+Broker:               RabbitMQ if remote
 Run version:          immutable rules v1
-Acceptance:           đủ unique keys; đúng values/version
+Acceptance:           all unique keys present; valid values/version
 Service SLO:          p95 chunk reply <= 500ms
 Business deadline:    JobInstance completed <= 35 minutes
 ```
 
-**SLO minh họa**, không phải chuẩn chung của Spring Batch.
+**Illustrative SLOs**, not universal Spring Batch standards.
 
-### Phải giữ cố định
+### What Must Stay Fixed
 
-- Input snapshot và tỷ lệ simple/complex records.
-- CPU quota/limits, memory, GC, JDK và Spring Batch version.
-- DB indexes, connection pool và dữ liệu nền.
-- Broker delivery/ack/prefetch/queue types nếu remote.
-- Processor behavior, timeout và retry policy.
-- Chunk size (trừ bài thử riêng về chunk size).
-- Sort/partition strategy và số bytes/items thực.
-- Warm-up/cold-start policy, test duration và sample count.
-- Failure injection/traffic arrival model, hệ thống khác cùng tài nguyên.
+- Input snapshot and simple/complex record mix.
+- CPU quotas/limits, memory, GC, JDK, and Spring Batch versions.
+- DB indexes, connection pools, and baseline table state.
+- Broker delivery/ACK/prefetch/queue settings if remote.
+- Processor behavior, timeouts, and retry policies.
+- Chunk size (except in dedicated chunk-size experiments).
+- Sort/partition strategies and actual byte/item volumes.
+- Warm-up/cold-start policies, test duration, and sample counts.
+- Failure-injection/arrival models and co-located background loads.
 
-Nếu thay chunk size từ 100 lên 1.000, **p99 chunk duration không thể so như cùng amount of work**: mỗi chunk có gấp mười items danh nghĩa. Khi đó cần thêm **per-item metrics, throughput và commit overhead**.
+If chunk size changes from 100 to 1,000, **chunk p99 durations cannot be compared as equal work**: each chunk holds ten times more nominal items. Pair them with **per-item metrics, throughput, and commit overhead**.
 
-## 35. Báo cáo A/B cho local versus remote scaling
+## 35. A/B Report for Local vs. Remote Scaling
 
-| Thông số | A: local partition, 4 workers | B: remote chunk, 8 workers |
+| Parameter | A: Local Partition, 4 Workers | B: Remote Chunk, 8 Workers |
 | --- | ---: | ---: |
-| Input | Cùng 2.000.000 items | Cùng 2.000.000 items |
-| Committed items/s | 1.300 | 1.850 |
+| Input | Same 2,000,000 items | Same 2,000,000 items |
+| Committed items/s | 1,300 | 1,850 |
 | p50 process attempt | 12 ms | 12 ms |
 | p95 process attempt | 40 ms | 42 ms |
 | p99 process attempt | 95 ms | 100 ms |
 | p95 chunk write call | 180 ms | 185 ms |
-| p99 request/reply | Không áp dụng | 1.800 ms |
-| Oldest pending work age | 0,3 s | 4,5 s |
-| Job total duration | 26 phút | 19 phút |
-| Error/retry attempts | 0,1% | 0,8% |
+| p99 request/reply | N/A | 1,800 ms |
+| Oldest pending work age | 0.3 s | 4.5 s |
+| Total job duration | 26 min | 19 min |
+| Error/retry attempts | 0.1% | 0.8% |
 | Output correctness | PASS | PASS |
 
-Số liệu **giả định**; hai dòng `p99 request/reply` không có cùng counterpart ở local partitioning, nên **không được so trực tiếp** như một apples-to-apples latency.
+**Hypothetical numbers**; `p99 request/reply` has no direct counterpart in local partitioning, so **do not compare it apples-to-apples** as identical latency.
 
-Kết luận đúng là B có throughput/end-to-end tốt hơn ở snapshot này, nhưng remote request/reply tail và retry rate cần theo dõi. Quyết định tùy SLA, broker capacity, chi phí và failure tolerance.
+The sound conclusion is that B delivers better throughput and end-to-end duration on this snapshot, though remote request/reply tails and retry rates need monitoring. Final choice depends on SLAs, broker capacity, cost, and fault tolerance.
 
-## 36. Latency và capacity: tìm điểm bão hòa
+## 36. Latency and Capacity: Finding the Saturation Point
 
-Một load sweep:
+A load sweep:
 
-| Active workers | Committed items/s | p50 stage | p95 stage | p99 stage | DB pool pending |
+| Active Workers | Committed items/s | p50 Stage | p95 Stage | p99 Stage | DB Pool Pending |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 | 350 | 12 ms | 40 ms | 85 ms | 0 |
 | 2 | 670 | 12 ms | 45 ms | 100 ms | 0 |
-| 4 | 1.210 | 14 ms | 60 ms | 160 ms | 1 |
-| 8 | 1.620 | 18 ms | 160 ms | 900 ms | 8 |
-| 16 | 1.500 | 22 ms | 400 ms | 3.000 ms | 25 |
+| 4 | 1,210 | 14 ms | 60 ms | 160 ms | 1 |
+| 8 | 1,620 | 18 ms | 160 ms | 900 ms | 8 |
+| 16 | 1,500 | 22 ms | 400 ms | 3,000 ms | 25 |
 
-Số liệu **giả định** của cùng stage và load profile.
+**Hypothetical data** for identical stage and load profile.
 
-- 8 workers tăng throughput nhưng p99 đột biến; cần xem DB pending/locks.
-- 16 workers làm throughput giảm và p99 xấu hơn — dấu hiệu capacity đã quá mức tối ưu.
-- Nếu SLA yêu cầu p99 dưới 250ms, cấu hình 4 workers có thể phù hợp hơn dù throughput thấp hơn.
-- Nếu deadline job quan trọng hơn per-chunk tail và có backlog budget, cần phân tích tổng thể.
+- 8 workers raise throughput yet spike p99; inspect DB pending/locks.
+- 16 workers cut throughput and degrade p99 further—indicating capacity passed the optimum.
+- If an SLA requires `p99 < 250 ms`, 4 workers may fit better despite lower throughput.
+- If job deadline outweighs per-chunk tail and backlog budgets allow, evaluate holistically.
 
-**Không chỉ tăng `maxPoolSize`:** Trong `ThreadPoolTaskExecutor`, core→queue→max behavior có thể khiến pool không chạy đúng số threads bạn tưởng. Đo active, current pool, queue depth, rejected tasks và business committed rate.
+**Do not merely bump `maxPoolSize`:** in `ThreadPoolTaskExecutor`, core→queue→max rules can keep active threads lower than assumed. Measure active threads, pool size, queue depth, rejected tasks, and business commit rates.
 
-## 37. JUnit: tính nearest-rank percentile từ raw samples
+## 37. JUnit: Computing Nearest-Rank Percentiles from Raw Samples
 
-Một helper đơn giản dùng cho **test dữ liệu nhỏ** (không dùng `List` hàng triệu latency trong production JVM):
+A simple helper for **small test datasets** (never hold millions of latencies in a `List` inside production JVMs):
 
 ```java
 public final class PercentileMath {
@@ -1104,15 +1104,15 @@ void calculatesNearestRankOnTwentySamples() {
 }
 ```
 
-**Đây không phải “kiểm thử thuật toán Prometheus”**. Nearest-rank dùng raw samples, còn Prometheus `histogram_quantile` ước lượng từ bucket distribution; các giá trị có thể khác.
+**This is not "testing Prometheus's algorithm."** Nearest-rank operates on raw samples, while Prometheus `histogram_quantile` interpolates across bucket distributions, so results can differ.
 
-### Khi nào không dùng nearest-rank helper?
+### When Not to Use a Nearest-Rank Helper
 
-Với hàng triệu observations hoặc streaming metric server, lưu all samples trong Java `List` để sort có thể tốn RAM và ảnh hưởng benchmark. Sử dụng histogram/TDigest/HdrHistogram/monitoring backend phù hợp, cùng nhận thức về sai số.
+With millions of observations or streaming metrics servers, storing all samples in a Java `List` to sort wastes RAM and skews benchmarks. Use proper histograms, TDigest, HdrHistogram, or monitoring backends with documented error bounds.
 
-## 38. JUnit: Micrometer Timer count và duration boundaries
+## 38. JUnit: Micrometer Timer Counts and Duration Boundaries
 
-`SimpleMeterRegistry` giúp test instrumentation không cần Prometheus server:
+`SimpleMeterRegistry` lets you unit-test instrumentation without a Prometheus server:
 
 ```java
 @Test
@@ -1141,9 +1141,9 @@ void timerCountsSuccessfulProcessorAttempts() throws Exception {
 }
 ```
 
-Test xác nhận metric **đếm hai processor invocations**, nhưng không chứng minh histogram buckets đã xuất ra Prometheus hoặc rằng đo p99 đáng tin. Với `SimpleMeterRegistry`, dùng `Timer.count()/totalTime()` để test wiring; để kiểm tra classic buckets/PromQL phải dùng Prometheus registry hoặc exporter integration test.
+This test verifies the metric **counted two processor calls**, without proving Prometheus exported buckets or that p99 measurement is reliable. With `SimpleMeterRegistry`, assert `Timer.count()/totalTime()` to verify wiring; verify classic buckets/PromQL using Prometheus registries or exporter integration tests.
 
-### Test exception vẫn được đo
+### Testing That Exceptions Are Still Timed
 
 ```java
 @Test
@@ -1171,228 +1171,228 @@ void timerRecordsFailedAttempt() {
 }
 ```
 
-**Không thay đổi processor production chỉ để gây lỗi trong CI**; fault injector là thành phần test profile.
+**Never alter production processor logic solely to inject failures in CI**; keep fault injectors in test profiles.
 
-## 39. Test percentile bằng JUnit có nên assert `p99 < 100ms`?
+## 39. Should JUnit Percentile Tests Assert `p99 < 100ms`?
 
-Đối với unit test nhỏ, **không nên hard-code absolute p99 từ wall-clock**:
+In small unit tests, **avoid hard-coding absolute wall-clock p99 assertions**:
 
 ```java
-// Dễ flaky, bị CPU quota / GC / CI machine ảnh hưởng:
+// Flaky; affected by CPU quotas, GC, and noisy CI runners:
 assertTrue(elapsedP99Millis < 100);
 ```
 
-Một test chạy trên laptop và trên shared CI runner có thể ra latency rất khác.
+A test running on a developer laptop vs. a shared CI runner yields vastly different latencies.
 
-Thay vào đó:
+Instead:
 
-- **Unit tests:** assertions deterministic về logic, measurement count, timeout handling, histogram configuration và tag set.
-- **Integration tests:** correctness/retry/restart trên broker/DB; timeouts đủ bảo vệ CI khỏi hang, không dùng như benchmark.
-- **Performance test riêng:** cùng môi trường đã chuẩn hóa; chạy warm-up/steady-state, đủ observations và repeat runs; báo cáo percentile + confidence/variance.
-- **Release gates:** SLO percentile/success rate dựa trên cùng load profile, sample-count floor và correctness, có control chart/baseline tolerance hợp lý.
+- **Unit tests:** deterministic assertions on logic, observation counts, timeout handling, histogram config, and tag sets.
+- **Integration tests:** correctness/retry/restart on brokers/DBs, using timeouts strictly to prevent CI hangs rather than as benchmarks.
+- **Dedicated performance tests:** normalized environments, warm-up/steady-state phases, adequate observations, repeated runs, reporting percentiles + confidence/variance.
+- **Release gates:** percentile/success-rate SLOs over consistent load profiles, minimum sample floors, and correctness with control-chart/baseline tolerances.
 
-Không biến một run duy nhất có p99 vừa vượt ngưỡng 1ms thành kết luận chắc chắn “regression” nếu sample noise/precision không được đánh giá.
+Never declare a single run brushing 1 ms over threshold a confirmed "regression" without evaluating sample noise and bucket precision.
 
-## 40. So sánh trước/sau thay đổi có cơ sở
+## 40. Evidence-Based Before/After Comparisons
 
-Một quy trình:
+Workflow:
 
-1. Chụp commit/JDK/Spring Batch version và input snapshot hash.
-2. Chạy baseline nhiều lần trong môi trường cách ly.
-3. Đo p50/p95/p99, throughput, failures, queue age, CPU/GC/DB metrics.
-4. Thực hiện **một thay đổi chính**: chunk size hoặc workers hoặc DB index.
-5. Chạy lại cùng conditions, giữ statistical metadata.
-6. So phần đuôi và quần thể outcomes, không chỉ median.
-7. Kiểm tra DB resource saturation, retry/rollback và JobRepository overhead.
-8. Chạy fault-injection/restart correctness tests trên cấu hình candidate.
-9. Chỉ chấp nhận khi lợi ích có ý nghĩa và SLA/correctness vẫn PASS.
-10. Lưu raw results/histogram snapshots cùng benchmark metadata để tái kiểm chứng.
+1. Record commit SHA, JDK/Spring Batch versions, and input snapshot hash.
+2. Run multiple baseline iterations in an isolated environment.
+3. Measure p50/p95/p99, throughput, failures, queue age, and CPU/GC/DB metrics.
+4. Make **one primary change**: chunk size, worker count, or DB index.
+5. Re-run under identical conditions, preserving statistical metadata.
+6. Compare tails and full outcome populations—not median alone.
+7. Check DB saturation, retries/rollbacks, and `JobRepository` overhead.
+8. Run fault-injection and restart correctness tests on the candidate.
+9. Accept only when gains are meaningful and SLAs/correctness PASS.
+10. Archive raw results/histogram snapshots with benchmark metadata for audits.
 
-### Ví dụ “cải thiện” gây nhầm
+### Example of a Misleading "Improvement"
 
-Bản mới **skip những items chậm** và vì vậy p99 processor giảm từ 800ms xuống 80ms. Nếu 1.000 payments bắt buộc không có output, đây là **regression nghiêm trọng**, không phải optimization.
+A new build **skips slow items**, dropping processor p99 from 800 ms to 80 ms. If 1,000 mandatory payments vanish from output, that is a **critical regression**, not an optimization.
 
-Luôn kiểm tra `expected input keys` so với `committed output keys`, skip/filter policy và DLQ trước khi so percentile.
+Always verify `expected input keys` vs. `committed output keys`, skip/filter rules, and DLQs before comparing percentiles.
 
-## 41. Fault-injection test giúp giải thích tail latency
+## 41. Fault-Injection Tests Explain Tail Latency
 
-| Kịch bản | Tiêm lỗi/tải | Tín hiệu nên tăng | Invariant cần giữ |
+| Scenario | Fault / Load Injected | Signals Expected to Rise | Invariant to Uphold |
 | --- | --- | --- | --- |
-| DB lock | Giữ transaction lock có thời hạn | Commit/write p99, DB wait | No duplicate/missing |
-| External API slow | Stub latency 50ms→2s | Process p95/p99 | Timeout/retry bounded |
-| GC pressure | Record payload lớn, chunk size cao | GC pauses, tail | No OOM / safe fail |
-| CPU throttling | Giảm container quota | Process p95/p99, throttling | Same committed keys |
-| Broker backlog | Giảm active consumers | Queue wait/request-reply p99 | Durable ownership |
-| Poison item | Một record luôn fail | Retry attempts, timeouts/DLQ | Business policy đúng |
-| Worker commit rồi mất reply | Chặn reply | In-flight age/manager timeout | Idempotent output |
-| Manager restart | Kill after dispatch | JobInstance completion time | Same instance, checkpoint/reconcile |
-| Partition skew | Một shard rất lớn | Slowest partition/makespan | No overlapping ranges |
-| Queue overflow | Producer > consumer | Rejections/deferred work | Không silently drop |
-| DNS/network jitter | Delay transport | Reply p99, retransmissions | No data corruption |
-| Late reply | Deliver response sau timeout | Unknown/pending states | Không double count |
+| DB lock | Hold transaction lock for fixed time | Commit/write p99, DB waits | Zero duplicates or omissions |
+| Slow external API | Stub 50ms→2s latency | Process p95/p99 | Bounded timeouts and retries |
+| GC pressure | Huge payloads, high chunk size | GC pauses, tails | No OOM / safe failure |
+| CPU throttling | Lower container quota | Process p95/p99, throttling | Identical committed keys |
+| Broker backlog | Cut active consumers | Queue wait / request-reply p99 | Durable ownership |
+| Poison item | One persistently failing record | Retry attempts, timeouts/DLQ | Follows business policy |
+| Worker commits then loses reply | Block replies | In-flight age / manager timeouts | Idempotent output |
+| Manager restart | Kill post-dispatch | `JobInstance` completion time | Same instance, checkpoint/reconcile |
+| Partition skew | One giant shard | Slowest partition / makespan | Zero overlapping ranges |
+| Queue overflow | Producer > consumer | Rejections / deferred work | Zero silent drops |
+| DNS/network jitter | Delay transport | Reply p99, retransmissions | Zero data corruption |
+| Late reply | Deliver response post-timeout | Unknown/pending states | Zero double counting |
 
-Không phải mọi failure làm p99 **tăng**: nếu lỗi khiến requests **không có observations** trong histogram, percentile có thể thấp giả. Vì vậy luôn đo **failure/timeout rate và outstanding age** cùng latency.
+Not every failure makes p99 **rise**: if errors prevent requests from recording histogram observations, percentiles can look artificially low. Always pair latency with **failure/timeout rates and outstanding work age**.
 
-## 42. Percentile và dữ liệu cho restartability
+## 42. Percentiles and Data Across Restartability
 
-Giả sử JobInstance `settlement-2026-11-25-v1`:
+Suppose `JobInstance` `settlement-2026-11-25-v1`:
 
 ```text
 JobExecution A:
-  800.000 items committed
-  một chunk FAILED
+  800,000 items committed
+  one chunk FAILED
   status FAILED
 
 JobExecution B (restart):
-  200.000 items còn lại
+  remaining 200,000 items
   status COMPLETED
 ```
 
-Nếu muốn đo end-to-end SLA từ khi work order được nhận tới final publish, phải bao gồm **thời gian chờ sửa lỗi và hai JobExecutions**. `spring.batch.job` timer chỉ cho durations của những **JobExecutions được quan sát**; percentile của job timer qua nhiều execution không tự cộng thành một business order duration.
+To measure end-to-end SLA from work-order arrival to final publication, include **incident wait time and both `JobExecutions`**. The `spring.batch.job` timer tracks only observed **`JobExecutions`**; job-timer percentiles across executions do not automatically sum into business order duration.
 
-### Những điều cần bảo toàn khi benchmark restart
+### What to Preserve When Benchmarking Restarts
 
-- Job name + identifying JobParameters giữ nguyên khi restart.
-- Snapshot/partition plan/schema/rules version bất biến theo logical run.
-- `ExecutionContext` checkpoint của reader/writer phục hồi đúng.
-- Worker old in-flight phải được drain/fence/reconcile trước khi restart.
-- Writer idempotent với stable business key.
-- Không dùng random `run.id` để “fix” FAILED và vô tình bắt đầu instance mới.
-- Business output complete/consistent trước khi gọi job completed.
-- Bảo toàn observed attempt count và total processing CPU cost để báo cáo retry overhead.
+- Keep job name + identifying `JobParameters` unchanged on restart.
+- Keep snapshot, partition plan, schema, and rule versions immutable per logical run.
+- Restore reader/writer `ExecutionContext` checkpoints cleanly.
+- Drain/fence/reconcile old in-flight workers before restarting.
+- Keep writers idempotent on stable business keys.
+- Never mint a random `run.id` to "fix" `FAILED` and accidentally launch a new instance.
+- Verify business output completeness/consistency before marking completion.
+- Preserve attempt counts and total CPU cost to report retry overhead accurately.
 
-**Không report p99=0 cho execution FAILED không có terminal output.** Thất bại là một outcome phải xuất hiện trong báo cáo.
+**Never report `p99 = 0` for a `FAILED` execution lacking terminal outputs.** Failures must appear explicitly in reports.
 
-## 43. Runbook khi p99 tăng đột biến
+## 43. Runbook When p99 Spikes Unexpectedly
 
-1. **Xác định metric:** `process()`, `chunk.write`, DB commit, reply hay JobExecution? Đơn vị seconds/ms? Status tag nào?
-2. **Kiểm tra N samples:** Histogram có đủ volume không? Window có quá nhỏ không?
-3. **Xem failures/timeouts:** Có request bị loại khỏi histogram và không terminal không?
-4. **Đối chiếu median/p95/p99/max:** Chỉ tail tăng hay toàn phân phối dịch sang phải?
-5. **Đo throughput và backlog:** Business committed/s, queue ready/unacked, oldest work age, manager in-flight.
-6. **Đo CPU/GC/threads:** JVM CPU, memory, GC pauses, pool active/queue, blocked threads.
-7. **Đo DB/API:** Connection pending, locks, disk I/O, API quota/p99.
-8. **Phân loại change:** Vừa tăng workers/chunk size, thay query/index, deploy mới hay có arrival burst?
-9. **Xác minh export:** Histogram buckets tương thích, labels đúng, không average client percentiles, không counter reset làm hiểu sai.
-10. **Khống chế overload:** Giảm concurrency nếu DB nghẽn, backpressure/admission để không làm queue vô hạn.
-11. **Thử thay đổi một biến:** Tuning chunk/workers/DB rồi benchmark lại cùng snapshot.
-12. **Kiểm tra restart:** Failed/late messages có tạo duplicate side effects không?
-13. **Đối soát:** Expected unique business keys và payload, không tin `writeCount` là số insert mới.
-14. **Theo dõi hồi phục:** p99, oldest work age và committed/s có ổn định dài hơn một window không?
-15. **Ghi incident:** source, boundary, sample count, p99 trước/sau, failures, tài nguyên, action và correctness evidence.
+1. **Identify the metric:** `process()`, `chunk.write`, DB commit, reply, or `JobExecution`? Seconds or ms? Which status tag?
+2. **Check N samples:** Does the histogram have sufficient volume, or is the window too narrow?
+3. **Inspect failures/timeouts:** Were requests omitted from the histogram or left non-terminal?
+4. **Compare median/p95/p99/max:** Did only the tail jump, or did the entire distribution shift right?
+5. **Check throughput and backlog:** Business commits/s, broker ready/unacked, oldest work age, manager in-flight.
+6. **Check CPU/GC/threads:** JVM CPU, heap, GC pauses, pool active/queue, blocked threads.
+7. **Check DB/API:** Pending connections, locks, disk I/O, API quotas/p99.
+8. **Classify recent changes:** Raised workers/chunk size, altered queries/indexes, new deploy, or arrival burst?
+9. **Verify export math:** Compatible histogram buckets, accurate labels, no averaged client percentiles, no misleading counter resets.
+10. **Contain overload:** Lower concurrency if DB is saturated; enforce backpressure/admission to avoid unbounded queues.
+11. **Vary one variable:** Tune chunk/workers/DB and re-benchmark on the exact snapshot.
+12. **Check restarts:** Did failed/late messages trigger duplicate side effects?
+13. **Reconcile:** Verify expected unique business keys and payloads rather than treating `writeCount` as fresh inserts.
+14. **Verify stabilization:** Confirm p99, oldest work age, and committed/s hold steady beyond a single window.
+15. **Document incident:** Source, boundary, sample count, before/after p99, failures, resources, actions, and correctness evidence.
 
-## 44. Các anti-pattern phổ biến
+## 44. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “p99=100ms” mà không nêu measurement boundary | Không thể biết đang tối ưu gì | Đặt tên phase/unit/population |
-| Trộn item, chunk và job durations | Distribution vô nghĩa | Separate timers và tags hữu hạn |
-| Average các p99 worker | Không phải global quantile | Gộp compatible histograms |
-| Bật `publishPercentiles` rồi gộp qua pods | Quantiles client-side không aggregatable | Server-side histogram |
-| Dùng `_bucket` mà chưa bật histogram | No data/false zero | Verify exporter/registry |
-| Bỏ label `le` trong `sum by` | `histogram_quantile` không xác định buckets | Giữ `le` |
-| Dùng `rate` cho latency gauge | Sai metric semantics | Phân biệt counter/gauge/timer |
-| Đọc duration seconds thành milliseconds | Sai 1.000 lần | Ghi/convert unit |
-| Không có SLO bucket tại deadline | SLO ratio đo sai | Cấu hình boundary thích hợp |
-| Bật buckets cho per-item dynamic tags | Series explosion/monitoring overhead | Low-cardinality dimensions |
-| p99 tính trên 20 observations rồi kết luận production | Mẫu không đại diện | N lớn, repeated runs |
-| So p99 của chunk 10 items với chunk 1000 items | Không cùng work unit | Normalized/per-item and total metrics |
-| Chỉ ghi successful attempts | Timeouts/failures bị biến mất | Separate outcome/SLI |
-| Benchmark closed-loop không báo arrivals bị hoãn | Coordinated omission | Arrival-controlled measurement |
-| Đo CPU hotspot khi job idle | Profile vô nghĩa | Representative load |
-| Cộng các stage p99 | Quantile không cộng trực tiếp | Đo end-to-end riêng |
-| Coi `chunk.write` timer là DB commit latency | Sai boundary | Commit-specific instrumentation |
-| Step p99 với ba partitions | N quá nhỏ | Slowest partition/makespan |
-| Coi queue ready=0 là hết outstanding | In-flight/unacked/retry vẫn tồn tại | Full lifecycle metrics |
-| Tăng threads khi DB pool nghẽn | Tail/rollback tệ hơn | Tune downstream/concurrency |
-| Không kiểm tra payload sau retry | Performance tốt giả nhưng sai dữ liệu | Idempotency + reconciliation |
-| Chỉ dùng `JobExecution` duration cho SLA qua restart | Bỏ mất outage/recovery time | Work-order end-to-end time |
+| Reporting "p99 = 100 ms" with no measurement boundary | Unclear what is being optimized | Name exact phase, unit, and population |
+| Mixing item, chunk, and job durations | Meaningless distribution | Separate timers and bounded tags |
+| Averaging worker p99s | Not a global quantile | Aggregate compatible histograms |
+| Enabling `publishPercentiles` then aggregating across pods | Client-side quantiles don't aggregate | Use server-side histograms |
+| Querying `_bucket` without enabling histograms | No data or false zero | Verify exporter and registry |
+| Dropping `le` from `sum by` | `histogram_quantile` loses bucket bounds | Keep `le` |
+| Applying `rate` to a latency gauge | Invalid metric semantics | Distinguish counters, gauges, and timers |
+| Reading duration seconds as milliseconds | Off by 1,000× | Label and convert units explicitly |
+| Missing SLO bucket at the deadline | Inaccurate SLO ratio | Configure exact boundary bucket |
+| Enabling buckets with per-item dynamic tags | Time-series explosion and overhead | Use low-cardinality dimensions |
+| Concluding production p99 from 20 observations | Unrepresentative sample | Large N and repeated runs |
+| Comparing p99 of 10-item vs. 1,000-item chunks | Unequal work units | Normalize with per-item and total metrics |
+| Timing only successful attempts | Timeouts/failures vanish | Track outcomes and SLIs separately |
+| Closed-loop benchmarks ignoring deferred arrivals | Coordinated omission | Arrival-controlled measurements |
+| Profiling CPU hotspots on an idle job | Meaningless profile | Use representative load |
+| Summing stage p99s | Quantiles aren't additive | Measure end-to-end directly |
+| Treating `chunk.write` timer as DB commit latency | Wrong boundary | Instrument commit boundary directly |
+| Step p99 over three partitions | N is far too small | Inspect slowest partition and makespan |
+| Treating `queue ready = 0` as zero outstanding work | In-flight, unacked, and retries remain | Track full lifecycle metrics |
+| Adding threads when DB pool is saturated | Worse tails and rollbacks | Tune downstream or cap concurrency |
+| Skipping payload verification after retries | Fake good performance on bad data | Enforce idempotency and reconciliation |
+| Using `JobExecution` duration alone across restarts | Drops outage and recovery duration | Measure end-to-end work-order time |
 
-## 45. Checklist thiết kế performance test
+## 45. Performance Test Design Checklist
 
-- [ ] Xác định **logical work unit** và latency boundary rõ ràng.
-- [ ] Ghi đơn vị seconds/ms và quy ước start/end.
-- [ ] Dùng monotonic clock trong một process; cross-host timestamps có chính sách clock sync.
-- [ ] Có throughput **unique committed business items/s**.
-- [ ] Có p50/p95/p99, sample count, max, average và failure/timeout rate.
-- [ ] Có SLO business với accepted-vs-successful operations, không chỉ successful processor attempts.
-- [ ] Dùng histogram aggregatable khi cần tổng hợp workers/pods.
-- [ ] Không average client-side percentiles; histogram bucket schemas tương thích.
-- [ ] PromQL `histogram_quantile` dùng `rate(..._bucket)`, `sum by(le)`.
-- [ ] Có buckets tại SLO deadline nếu cần đo tỷ lệ `<=threshold`.
-- [ ] Đã xác nhận `_bucket`/`_count`/`_sum` thật sự xuất ra.
-- [ ] Không nhầm `spring.batch.chunk.write` với DB commit timer.
-- [ ] Không nhầm StepExecution timer với JobInstance business SLA qua restarts.
-- [ ] Histogram sample counts đủ cho percentile muốn báo cáo.
-- [ ] Báo cáo warm-up/cold-start và steady-state theo yêu cầu nghiệp vụ.
-- [ ] Kiểm soát coordinated omission và arrivals/deferred work.
-- [ ] Ghi retry attempts, rollbacks, skips, DLQ và non-terminal requests.
-- [ ] Đo queue wait, worker service, broker reply và business completion tách biệt.
-- [ ] Với partitioning, đo slowest partition và skew, không chỉ p99 từ ít partitions.
-- [ ] Với remote chunking, theo dõi pending chunks, reply timeouts và idempotency.
-- [ ] Input snapshot, rules, JDK, Spring Batch, DB/broker và resources tương đương giữa runs.
-- [ ] Chạy benchmark ở nhiều mức workers/chunk size, thay một biến mỗi lần.
-- [ ] Có CPU/GC/thread/DB pool/lock metrics để chẩn đoán tail.
-- [ ] Monitoring tags low-cardinality; không gắn runKey/paymentId vào mọi time series.
-- [ ] Benchmark assertions có tolerance/statistical confidence, không dùng unit-test p99 wall clock flaky.
-- [ ] Có fault-injection tests cho DB lock, API timeout, broker backlog và worker restart.
-- [ ] Không xóa JobRepository giữa FAILED và restart test cùng JobInstance.
-- [ ] Mọi cấu hình candidate PASS completeness, duplicate/idempotency và payload correctness.
-- [ ] Có runbook khi percentile tăng, nhưng committed/s không tăng tương ứng.
-- [ ] Chọn cấu hình dựa trên **SLO + throughput + resource cost + correctness**.
+- [ ] **Logical work unit** and latency boundaries clearly defined.
+- [ ] Units (seconds/ms) and exact start/end conventions documented.
+- [ ] Intra-process durations use monotonic clocks; cross-host timestamps enforce clock sync policies.
+- [ ] Throughput measured in **unique committed business items/s**.
+- [ ] Reported p50/p95/p99, sample counts, max, mean, and failure/timeout rates.
+- [ ] Business SLO evaluates accepted vs. successful operations, not successful processor attempts alone.
+- [ ] Aggregatable histograms used whenever combining across workers/pods.
+- [ ] Client-side percentiles never averaged; histogram bucket schemas align.
+- [ ] PromQL `histogram_quantile` uses `rate(..._bucket)` and `sum by (le)`.
+- [ ] Explicit SLO buckets configured at deadlines for `<= threshold` ratios.
+- [ ] Confirmed `_bucket`, `_count`, and `_sum` actually export at runtime.
+- [ ] Never confuse `spring.batch.chunk.write` with DB commit timers.
+- [ ] Never confuse `StepExecution` timers with multi-restart `JobInstance` business SLAs.
+- [ ] Histogram sample counts are large enough for the reported quantile.
+- [ ] Warm-up/cold-start and steady-state reported per business requirements.
+- [ ] Coordinated omission controlled; rejected and deferred arrivals tracked.
+- [ ] Retries, rollbacks, skips, DLQs, and non-terminal requests recorded.
+- [ ] Queue wait, worker service, broker replies, and business completion measured separately.
+- [ ] For partitioning, slowest partition and skew tracked—not just p99 over few partitions.
+- [ ] For remote chunking, pending chunks, reply timeouts, and idempotency tracked.
+- [ ] Input snapshot, rules, JDK, Spring Batch, DB/broker, and resources held consistent across runs.
+- [ ] Benchmarks swept across worker counts and chunk sizes varying one variable at a time.
+- [ ] CPU, GC, thread, DB pool, and lock metrics captured for tail diagnosis.
+- [ ] Low-cardinality monitoring tags used; never attach `runKey` or `paymentId` to time series.
+- [ ] Benchmark assertions use statistical confidence/tolerances rather than flaky unit-test wall-clock p99s.
+- [ ] Fault-injection tests cover DB locks, API timeouts, broker backlogs, and worker restarts.
+- [ ] `JobRepository` never wiped between `FAILED` and restart on the same `JobInstance`.
+- [ ] Every candidate config passes completeness, duplicate/idempotency, and payload correctness.
+- [ ] Runbook ready when percentiles jump without matching committed/s gains.
+- [ ] Final config selected on **SLOs + throughput + resource cost + correctness**.
 
-## 46. Câu hỏi tự kiểm tra
+## 46. Self-Check Questions
 
-**1. p99=200ms nghĩa gì?** Trong distribution và phương pháp ước lượng đã định, khoảng 99% observations không vượt mốc 200ms. Không khẳng định 1% đã timeout hay job end-to-end dưới 200ms.
+**1. What does `p99 = 200 ms` mean?** Within the defined distribution and estimation method, roughly 99% of observations do not exceed 200 ms. It does not prove 1% timed out or that end-to-end job time is under 200 ms.
 
-**2. Tại sao p99 của processor không phải p99 của JobExecution?** Vì processor timer đo mỗi attempt; job duration còn các giai đoạn khác, waits, retries, startup, checkpoint và publication.
+**2. Why isn't processor p99 equal to `JobExecution` p99?** The processor timer measures single attempts; job duration includes other stages, waits, retries, startup, checkpoints, and publication.
 
-**3. Có được lấy trung bình p99 trên 8 worker pods không?** Không. Phải gộp raw observations hoặc compatible histograms rồi tính quantile.
+**3. Can you average p99 across 8 worker pods?** No. Aggregate raw observations or compatible histograms first, then compute the quantile.
 
-**4. Mean khác median thế nào?** Mean là tổng durations/số samples, bị outliers kéo mạnh; median là mốc 50% theo phân phối.
+**4. How does mean differ from median?** Mean is total duration divided by sample count and gets pulled by outliers; median is the 50th percentile of the distribution.
 
-**5. Với 20 observations, nearest-rank p99 có đáng tin cho production không?** Không. Nó thường bằng sample max, thiếu dữ liệu tail.
+**5. With 20 observations, is nearest-rank p99 reliable for production?** No. It normally collapses to the sample max with insufficient tail data.
 
-**6. Vì sao `spring.batch.chunk.write` p99 thấp mà DB commit p99 rất cao?** Timer writer call có thể kết thúc trước transaction commit; đó là hai measurement boundaries khác nhau.
+**6. Why might `spring.batch.chunk.write` p99 be low while DB commit p99 is huge?** The writer-call timer can finish before transaction commit; those are two separate measurement boundaries.
 
-**7. `histogram_quantile(0.99, sum(rate(metric_bucket[5m])))` thiếu gì với classic histogram?** Cần giữ label `le`: `sum by(le)(...)`.
+**7. What is missing from `histogram_quantile(0.99, sum(rate(metric_bucket[5m])))` for a classic histogram?** You must preserve the `le` label: `sum by (le)(...)`.
 
-**8. `publishPercentiles(0.99)` đã đủ để tổng hợp p99 toàn cluster chưa?** Chưa. Đó là client-side percentile per meter; dùng `publishPercentileHistogram()` với backend phù hợp để aggregate.
+**8. Is `publishPercentiles(0.99)` enough to aggregate p99 cluster-wide?** No. That emits client-side per-meter quantiles; use `publishPercentileHistogram()` with a compatible backend for aggregation.
 
-**9. Chỉ có p99 success latency, bỏ requests timeout, SLO có chính xác không?** Không. Timeout/failure là outcomes cần tính trong business SLI.
+**9. If you track only success latency p99 and drop timeouts, is your SLO accurate?** No. Timeouts and failures are outcomes that must factor into business SLIs.
 
-**10. Vì sao không cộng p99 read+process+write thành p99 chunk?** Percentile không cộng trực tiếp, các tail events không trùng samples và boundaries có thể chồng lấn; phải đo chunk end-to-end riêng.
+**10. Why can't you sum read + process + write p99s to get chunk p99?** Quantiles aren't additive, tail spikes occur on different items, and boundaries can overlap; measure chunk end-to-end directly.
 
-**11. Thế nào là coordinated omission?** Generator ngừng/giảm phát work khi hệ thống chậm khiến histogram bỏ qua delays của arrivals đáng lẽ đã xảy ra.
+**11. What is coordinated omission?** When a generator pauses or slows down as the system stalls, omitting latency samples for arrivals that would have occurred under fixed rates.
 
-**12. Queue depth tăng nhưng worker p99 process không đổi, đang nghẽn ở đâu?** Có thể upstream queue, worker concurrency, broker delivery hoặc DB commit; cần đo queue wait, active, DB và throughput.
+**12. Queue depth grows while worker process p99 stays flat. Where is the bottleneck?** Likely upstream queues, worker concurrency caps, broker delivery, or DB commits; inspect queue wait, active counts, DB, and throughput.
 
-**13. Khi nào p99.9 có ý nghĩa hơn?** Khi có đủ samples tail, histogram resolution và SLO cần quan tâm tới chậm hiếm; không thay thế error/timeout rate.
+**13. When is p99.9 meaningful?** When you have large tail sample counts, fine histogram resolution, and SLAs sensitive to rare spikes—still paired with error/timeout rates.
 
-**14. Job có 4 partitions, dùng p99 partition duration làm SLA chuẩn được không?** Mẫu quá ít; nên xem slowest partition, makespan và kết quả qua nhiều runs.
+**14. A job has 4 partitions; can partition-duration p99 serve as the SLA metric?** Sample count is far too small; inspect slowest partition, makespan, and results across multiple runs.
 
-**15. Chunk size tăng 10 lần nhưng p99 chunk cũng tăng: có nhất thiết regression không?** Không thể kết luận nếu không chuẩn hóa units/work per chunk, committed throughput và SLO.
+**15. Chunk size grows 10× and chunk p99 rises too. Is that automatically a regression?** Not without normalizing by items/work per chunk, committed throughput, and SLAs.
 
-**16. Tại sao Time-to-first-output quan trọng với file lớn?** Startup/restart có thể cần mở/skip file và không được phản ánh trong `process()` percentiles.
+**16. Why does Time-to-First-Output matter for large files?** Startup or restarts may scan/skip through huge files, invisible inside `process()` percentiles.
 
-**17. Retry làm histogram processor lệch thế nào?** Mỗi attempt tạo observation, có thể nhiều attempts cho một item; logical completion latency khác.
+**17. How do retries distort processor histograms?** Every attempt adds an observation, potentially emitting multiple observations per item; logical completion latency differs.
 
-**18. Khi nào kết luận tuning thành công?** Khi cùng snapshot và conditions, **business correctness/restart PASS**, SLO latency và failure rate đạt, throughput/resource efficiency cải thiện bền vững.
+**18. When can you declare tuning successful?** When on the same snapshot and conditions, **business correctness and restarts PASS**, latency SLOs and error rates pass, and throughput/resource efficiency improve sustainably.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): danh sách built-in job/step/read/process/write timers, tags và Micrometer.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded, parallel steps, remote chunking và partitioning.
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): reader/processor/writer, transaction/commit interval.
-- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): checkpoint, restart và `ExecutionContext`.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils` và integration tests.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): client-side percentiles, histogram buckets, SLO và aggregation.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer API, `Timer.Sample`, count/sum/time units.
-- [Spring Boot — Production-ready Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator integration và metrics distribution configuration.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram semantics, aggregating quantiles và SLA buckets.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `histogram_quantile` cho classic/native histograms.
-- [Prometheus — Histograms and Summaries Practice](https://prometheus.io/docs/practices/histograms/): mean, buckets và quantiles across replicas.
-- [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): `percentile_cont`, `percentile_disc` và cách diễn giải.
-- [Java 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): elapsed duration trong một process.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): built-in job/step/read/process/write timers, tags, and Micrometer integration.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded, parallel steps, remote chunking, and partitioning.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): reader/processor/writer, transactions, and commit intervals.
+- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): checkpoints, restarts, and `ExecutionContext`.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils`, and integration testing.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): client-side percentiles, histogram buckets, SLOs, and aggregation.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer API, `Timer.Sample`, counts, sums, and time units.
+- [Spring Boot — Production-ready Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator integration and metric distribution settings.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram semantics, quantile aggregation, and SLA buckets.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and `histogram_quantile` for classic/native histograms.
+- [Prometheus — Histograms and Summaries Practice](https://prometheus.io/docs/practices/histograms/): means, buckets, and quantiles across replicas.
+- [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): `percentile_cont`, `percentile_disc`, and interpretation.
+- [Java 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): intra-process elapsed duration.
 
-**Điều cần nhớ:** **Percentile latency chỉ có ý nghĩa khi xác định rõ observation, measurement boundary, outcome, số samples và cách ước lượng.** Đừng nhầm `p99(process())` với `p99(chunk commit)` hay SLA `JobInstance`; đừng average p99 giữa workers hoặc che timeouts. Với Spring Batch workload lớn, hãy đo **p50/p95/p99 cùng throughput, queue wait, failures/retries, DB/CPU/GC, correctness và restart**, ưu tiên histogram aggregatable với đúng SLO buckets. **Tối ưu thành công là xử lý nhiều business items đúng hơn trong deadline và dùng tài nguyên hợp lý**, không chỉ làm p99 của một metric đơn lẻ trông thấp hơn.
+**Key takeaway:** **Percentile latency is meaningful only when observation unit, measurement boundary, outcome population, sample count, and estimation method are explicit.** Never confuse `p99(process())` with `p99(chunk commit)` or `JobInstance` SLAs; never average worker p99s or hide timeouts. On large Spring Batch workloads, measure **p50/p95/p99 alongside throughput, queue wait, failures/retries, DB/CPU/GC, correctness, and restarts**, preferring aggregatable histograms with exact SLO buckets. **Successful optimization processes more valid business items within deadline at sensible resource cost**—not merely shrinking one isolated metric's p99.

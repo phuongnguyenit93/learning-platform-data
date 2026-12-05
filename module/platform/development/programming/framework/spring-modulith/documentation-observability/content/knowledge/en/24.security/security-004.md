@@ -1,48 +1,48 @@
-# Không đưa secret vào tag hoặc span
+# Do not put secrets into tags or spans
 
-## 1. Vì sao secret trong telemetry là rủi ro?
+## 1. Why are secrets in telemetry a risk?
 
-Trong chương **Bảo mật** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta tìm hiểu cách bảo vệ dữ liệu nhạy cảm khi Spring Boot và Spring Modulith tạo metrics, traces và logs. Observability giúp nhóm vận hành hiểu request đi qua module nào, thời gian xử lý ở đâu và lỗi phát sinh tại dependency nào. Tuy nhiên, mỗi tag hoặc span attribute được gửi tới backend telemetry cũng trở thành một bản sao dữ liệu trong hệ thống lưu trữ và tìm kiếm.
+In the **Security** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we learn how to protect sensitive data when Spring Boot and Spring Modulith generate metrics, traces, and logs. Observability helps operations teams understand which modules a request passes through, where processing time is spent, and which dependency raises errors. However, every tag or span attribute sent to a telemetry backend also becomes a copy of data inside a storage and search system.
 
-Nếu một access token, mật khẩu, API key, session cookie hoặc connection string xuất hiện trong tag/span, dữ liệu đó có thể được:
-- Gửi qua OTLP tới OpenTelemetry Collector.
-- Lưu ở Tempo, Jaeger hoặc tracing backend khác.
-- Sao chép sang log, dashboard, alert, archive và backup.
-- Hiển thị cho người có quyền đọc trace nhưng không có quyền truy cập hệ thống nghiệp vụ.
-- Giữ lại lâu hơn vòng đời của secret gốc.
+If an access token, password, API key, session cookie, or connection string appears in a tag/span, that data can be:
+- Sent over OTLP to the OpenTelemetry Collector.
+- Stored in Tempo, Jaeger, or another tracing backend.
+- Copied into logs, dashboards, alerts, archives, and backups.
+- Exposed to people who have permission to read traces but no permission to access the business system.
+- Retained longer than the lifecycle of the original secret.
 
-Do đó, **không đưa secret vào metric tag, span attribute, baggage, MDC hoặc log message**. Cách an toàn nhất là không thu thập giá trị nhạy cảm ngay từ đầu. Bộ lọc tại Collector chỉ là lớp bảo vệ bổ sung khi instrumentation hoặc ứng dụng khác vô tình phát ra dữ liệu đó.
+Therefore, **never put secrets into metric tags, span attributes, baggage, MDC, or log messages**. The safest approach is not to collect sensitive values in the first place. Filtering at the Collector is only an additional defense layer when instrumentation or another application accidentally emits that data.
 
-Trong ứng dụng Spring Modulith, các thuộc tính kiến trúc như module identifier, module name và invocation type thường đủ để định vị module. Không cần gắn token, request body hoặc thông tin xác thực vào module span để điều tra một lời gọi.
+In a Spring Modulith application, architectural attributes such as module identifier, module name, and invocation type are usually sufficient to locate a module. There is no need to attach tokens, request bodies, or authentication details to a module span to investigate a call.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Nhận diện secret và dữ liệu nhạy cảm có thể xuất hiện trong telemetry.
-2. Hiểu sự khác nhau giữa low-cardinality và high-cardinality tags.
-3. Thiết kế module span chỉ chứa metadata cần thiết.
-4. Kiểm soát custom Observation, baggage, MDC và log correlation.
-5. Dùng ObservationConvention/ObservationFilter đúng phạm vi.
-6. Xóa hoặc biến đổi thuộc tính nhạy cảm tại OpenTelemetry Collector.
-7. Bảo vệ Actuator endpoints và backend telemetry.
-8. Viết kiểm thử để phát hiện secret bị rò rỉ trong metrics, traces và logs.
+1. Identify secrets and sensitive data that can appear in telemetry.
+2. Understand the difference between low-cardinality and high-cardinality tags.
+3. Design module spans containing only necessary metadata.
+4. Control custom Observations, baggage, MDC, and log correlation.
+5. Use ObservationConvention/ObservationFilter within the proper scope.
+6. Delete or transform sensitive attributes at the OpenTelemetry Collector.
+7. Protect Actuator endpoints and telemetry backends.
+8. Write tests to detect secrets leaked into metrics, traces, and logs.
 
-## 2. Những dữ liệu không được đưa vào tag hoặc span
+## 2. Data that must not be put into tags or spans
 
-Secret là dữ liệu có thể dùng để xác thực, cấp quyền, giải mã hoặc truy cập tài nguyên. Một số dữ liệu không phải secret theo nghĩa mật mã nhưng vẫn nhạy cảm vì có thể nhận dạng cá nhân, tiết lộ giao dịch hoặc tạo điều kiện liên kết hành vi.
+A secret is data that can be used to authenticate, authorize, decrypt, or access resources. Some data is not a secret in the cryptographic sense but is still sensitive because it can identify individuals, reveal transactions, or enable behavioral correlation.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý trong telemetry |
+| Data category | Examples | Handling in telemetry |
 | --- | --- | --- |
-| Mật khẩu và thông tin đăng nhập | Password, passphrase, recovery code | Không thu thập |
-| Token và credential | Bearer token, refresh token, API key, OAuth client secret | Không thu thập; redact header trước logging/tracing |
-| Session | Cookie, session ID, CSRF token | Không ghi giá trị thô; nếu cần liên kết, dùng correlation ID riêng được phê duyệt |
-| Khóa mật mã | Private key, signing key, encryption key | Không thu thập |
-| Kết nối hạ tầng | JDBC URL chứa credential, database connection string, broker credential | Không thu thập; chỉ ghi tên dependency hoặc trạng thái |
-| Dữ liệu thanh toán | PAN, CVV, bank account, payment authorization secret | Không thu thập |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, government identifier | Tránh thu thập; chỉ dùng dữ liệu tổng hợp hoặc phân loại đã được phê duyệt |
-| Payload nghiệp vụ | Request/response body, order detail, customer profile | Không ghi toàn bộ payload; chọn metadata tối thiểu |
-| Thông tin lỗi nhạy cảm | SQL có dữ liệu, exception message chứa URL/credential | Chuẩn hóa thông báo và loại bỏ giá trị nhạy cảm |
+| Passwords and login credentials | Password, passphrase, recovery code | Do not collect |
+| Tokens and credentials | Bearer token, refresh token, API key, OAuth client secret | Do not collect; redact headers before logging/tracing |
+| Sessions | Cookie, session ID, CSRF token | Do not record raw values; if correlation is needed, use a dedicated approved correlation ID |
+| Cryptographic keys | Private key, signing key, encryption key | Do not collect |
+| Infrastructure connections | JDBC URL containing credentials, database connection string, broker credentials | Do not collect; record only dependency name or status |
+| Payment data | PAN, CVV, bank account, payment authorization secret | Do not collect |
+| Personal data | Email, phone number, address, government identifier | Avoid collecting; use only approved aggregated or categorical data |
+| Business payloads | Request/response body, order details, customer profile | Do not record full payloads; select minimal metadata |
+| Sensitive error details | SQL containing user data, exception message containing URL/credentials | Standardize messages and strip sensitive values |
 
-Ví dụ header sau không được ghi vào span, log hoặc baggage:
+For example, the following headers must not be recorded in spans, logs, or baggage:
 
 ```http
 Authorization: Bearer eyJhbGciOi...secret...
@@ -50,11 +50,11 @@ Cookie: SESSION=9f8a...private...
 X-Api-Key: live-secret-value
 ```
 
-Nếu cần điều tra lỗi xác thực, hãy ghi kết quả như `authentication.result=failed`, loại credential như `authentication.method=oauth2` hoặc tên client đã được chuẩn hóa. Không ghi token hoặc nội dung header.
+If authentication errors must be investigated, record the result such as `authentication.result=failed`, credential type such as `authentication.method=oauth2`, or a standardized client name. Do not record the token or header contents.
 
-## 3. Các đường secret có thể đi vào telemetry
+## 3. Paths by which secrets can enter telemetry
 
-Secret không chỉ xuất hiện khi lập trình viên chủ động thêm tag. Nó có thể được thu thập gián tiếp từ HTTP instrumentation, exception, log, baggage hoặc custom observation.
+Secrets do not only appear when a developer explicitly adds a tag. They can be collected indirectly from HTTP instrumentation, exceptions, logs, baggage, or custom observations.
 
 ```mermaid
 flowchart TD
@@ -72,58 +72,58 @@ flowchart TD
     G --> H
 ```
 
-Những điểm cần kiểm soát:
+Points to control:
 
-- **HTTP instrumentation:** không bật thu thập toàn bộ request headers, query parameters hoặc body nếu không có nhu cầu rõ ràng.
-- **Custom span:** không truyền đối tượng request, entity hoặc exception nguyên bản vào span attributes.
-- **Exception:** exception message và stack trace có thể chứa SQL, URL, payload hoặc credential.
-- **Baggage:** giá trị baggage có thể được gửi qua HTTP headers tới service tiếp theo.
-- **MDC:** trường correlation được đưa vào MDC có thể tự động xuất hiện trong log pattern.
-- **Collector:** dữ liệu đã tới Collector có thể tiếp tục được export nếu chưa được lọc.
-- **Dashboard và alert:** giá trị nhạy cảm có thể bị sao chép sang annotation, label hoặc notification.
+- **HTTP instrumentation:** do not enable capturing all request headers, query parameters, or bodies without a clear need.
+- **Custom spans:** do not pass raw request objects, entities, or exceptions into span attributes.
+- **Exceptions:** exception messages and stack traces can contain SQL, URLs, payloads, or credentials.
+- **Baggage:** baggage values can be sent via HTTP headers to downstream services.
+- **MDC:** correlation fields put into MDC can automatically appear in log patterns.
+- **Collector:** data reaching the Collector can still be exported if not filtered.
+- **Dashboards and alerts:** sensitive values can be copied into annotations, labels, or notifications.
 
-Không giả định một instrumentation library luôn loại bỏ mọi dữ liệu nhạy cảm. Hãy kiểm tra dữ liệu thực tế được xuất từ ứng dụng và những thuộc tính mà thư viện đang thu thập.
+Do not assume an instrumentation library always strips all sensitive data. Inspect the actual data exported from the application and the attributes the library collects.
 
-## 4. Low-cardinality không đồng nghĩa với an toàn
+## 4. Low-cardinality does not mean safe
 
-Micrometer phân loại key-value thành hai nhóm:
+Micrometer classifies key-values into two groups:
 
-| Loại | Nơi được xuất | Ví dụ |
+| Type | Where exported | Examples |
 | --- | --- | --- |
-| Low cardinality | Metrics và traces | `module.identifier=payment`, `outcome=success`, `region=ap-southeast-1` |
-| High cardinality | Traces | `module.method=authorize`, một request identifier hoặc giá trị có nhiều khả năng khác nhau |
+| Low cardinality | Metrics and traces | `module.identifier=payment`, `outcome=success`, `region=ap-southeast-1` |
+| High cardinality | Traces | `module.method=authorize`, a request identifier, or values with many possible variants |
 
-Low-cardinality values được dùng làm metric tags và cũng có thể xuất hiện trong traces. High-cardinality values không được dùng làm meter tags để tránh tạo quá nhiều time series, nhưng vẫn có thể được lưu trong traces.
+Low-cardinality values are used as metric tags and can also appear in traces. High-cardinality values are not used as meter tags to avoid creating too many time series, yet they can still be stored in traces.
 
-Điều này dẫn đến hai quy tắc:
+This leads to two rules:
 
-1. Không đưa secret vào low-cardinality tag vì nó có thể xuất hiện ở cả metrics lẫn traces.
-2. Không đưa secret vào high-cardinality tag với lý do nó không đi vào metrics. Trace backend vẫn lưu và cho phép tìm kiếm giá trị đó.
+1. Never put secrets into low-cardinality tags because they can appear in both metrics and traces.
+2. Never put secrets into high-cardinality tags on the grounds that they do not go into metrics. The trace backend still stores and allows searching those values.
 
-Ví dụ, `payment.provider=acme` có thể là low-cardinality metadata hợp lệ. `authorization=Bearer ...` là secret và không hợp lệ ở cả hai nhóm.
+For example, `payment.provider=acme` can be valid low-cardinality metadata. `authorization=Bearer ...` is a secret and invalid in both groups.
 
-### 4.1. Cardinality là vấn đề khác với phân loại dữ liệu
+### 4.1. Cardinality is a separate concern from data classification
 
-Một giá trị có cardinality thấp vẫn có thể nhạy cảm. Ví dụ, một mã tenant chỉ có vài giá trị có thể không làm tăng số series đáng kể nhưng vẫn tiết lộ danh tính khách hàng doanh nghiệp. Ngược lại, một module method có nhiều giá trị là high-cardinality nhưng thường không phải secret.
+A low-cardinality value can still be sensitive. For instance, a tenant code with only a few values may not significantly increase time series counts yet still disclose enterprise customer identities. Conversely, a module method with many values is high-cardinality but usually not a secret.
 
-Hãy đánh giá mỗi attribute theo hai câu hỏi riêng:
-- Giá trị có tập hợp hữu hạn hay không? Điều này quyết định vị trí metric/trace.
-- Giá trị có nhạy cảm, bí mật hoặc có thể nhận dạng cá nhân không? Điều này quyết định có được thu thập hay không.
+Evaluate each attribute with two separate questions:
+- Does the value have a finite set? This decides metric/trace placement.
+- Is the value sensitive, secret, or personally identifiable? This decides whether it may be collected at all.
 
-Nếu câu trả lời thứ hai là có, hãy bỏ dữ liệu đó khỏi telemetry dù nó thuộc loại cardinality nào.
+If the second answer is yes, exclude that data from telemetry regardless of its cardinality category.
 
-## 5. Metadata module nào nên xuất?
+## 5. Which module metadata should be exported?
 
-Spring Modulith bổ sung thông tin về module entry span để người vận hành hiểu lời gọi đi vào application module nào. Những thuộc tính kiến trúc thường hữu ích gồm:
+Spring Modulith enriches module entry spans so operators understand which application module a call enters. Commonly useful architectural attributes include:
 
-| Attribute | Mục đích | Đánh giá |
+| Attribute | Purpose | Assessment |
 | --- | --- | --- |
-| `module.identifier` | Technical identifier của module | Giữ lại |
-| `module.name` | Display name của module | Giữ lại nếu không chứa dữ liệu động |
-| `module.invocation-type` | Phân biệt bean và event listener invocation | Giữ lại |
-| `module.method` | Entry method được gọi | Dùng trong trace; tránh làm metric label nếu high-cardinality |
+| `module.identifier` | Technical identifier of the module | Keep |
+| `module.name` | Display name of the module | Keep if it contains no dynamic data |
+| `module.invocation-type` | Distinguish bean and event listener invocations | Keep |
+| `module.method` | Entry method invoked | Use in traces; avoid as a metric label if high-cardinality |
 
-Ví dụ span an toàn:
+Safe span example:
 
 ```text
 module.identifier = payment
@@ -134,9 +134,9 @@ payment.provider = acme
 payment.outcome = success
 ```
 
-Ví dụ này mô tả cấu trúc module và kết quả kỹ thuật ở mức tổng quát. Nó không cần token, account number hoặc payment payload.
+This example describes module structure and technical outcome at a general level. It does not need tokens, account numbers, or payment payloads.
 
-Không tự thêm các thuộc tính như:
+Do not add attributes such as:
 - `payment.authorization-token`
 - `customer.email`
 - `order.payment-card-number`
@@ -144,13 +144,13 @@ Không tự thêm các thuộc tính như:
 - `request.body`
 - `http.request.header.authorization`
 
-Nếu cần truy nguyên một giao dịch cụ thể, dùng trace ID do tracing system cấp và hệ thống correlation ID nội bộ đã được phê duyệt. Không dùng secret làm correlation identifier.
+If a specific transaction must be traced back, use the trace ID issued by the tracing system and an approved internal correlation ID system. Do not use a secret as a correlation identifier.
 
-## 6. Tạo custom Observation với dữ liệu an toàn
+## 6. Creating custom Observations with safe data
 
-Khi tạo observation riêng cho nghiệp vụ, chỉ thêm các giá trị đã được phân loại là an toàn. Dùng enum hoặc trạng thái có tập giá trị hữu hạn cho low-cardinality tags.
+When creating custom business observations, add only values classified as safe. Use enums or states with finite value sets for low-cardinality tags.
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop.payment;
@@ -181,43 +181,43 @@ public class PaymentObservation {
 }
 ```
 
-Lời gọi observation chỉ chứa module, provider đã chuẩn hóa và trạng thái tổng quát. Phần xử lý nghiệp vụ vẫn nhận credential qua cơ chế bảo mật riêng; credential không được truyền vào hàm tạo tag.
+The observation call only contains the module, standardized provider, and general status. Business processing still receives credentials via a separate security mechanism; credentials are not passed into the tag builder.
 
-### 6.1. Anti-pattern: gắn token hoặc request body vào span
+### 6.1. Anti-pattern: attaching tokens or request bodies to spans
 
 ```java
-// Không làm như vậy.
+// Do not do this.
 Observation.createNotStarted("payment.authorize", observationRegistry)
     .highCardinalityKeyValue("authorization", bearerToken)
     .highCardinalityKeyValue("request.body", requestBody)
     .observe(() -> paymentGateway.authorize(request));
 ```
 
-Dù dùng high-cardinality key, token và payload vẫn có thể được export vào trace backend. Không nên dựa vào việc backend không hiển thị chúng trong metrics.
+Even when using high-cardinality keys, tokens and payloads can still be exported to the trace backend. Do not rely on the fact that the backend does not display them in metrics.
 
-### 6.2. Tránh log exception nguyên bản khi có thể chứa secret
+### 6.2. Avoid logging raw exceptions when they may contain secrets
 
-Không dùng exception message từ HTTP client, JDBC driver hoặc SDK làm metric tag hoặc span attribute. Một số exception chứa URL đầy đủ, query, header hoặc dữ liệu phản hồi.
+Do not use exception messages from HTTP clients, JDBC drivers, or SDKs as metric tags or span attributes. Some exceptions contain full URLs, queries, headers, or response data.
 
-Thay vì lưu toàn bộ message, có thể ghi:
-- Tên loại lỗi đã chuẩn hóa, ví dụ `PaymentGatewayTimeout`.
-- Dependency gặp lỗi, ví dụ `payment-gateway`.
-- Kết quả, ví dụ `timeout`, `rejected` hoặc `unavailable`.
-- Một mã lỗi nội bộ không chứa dữ liệu người dùng.
+Instead of storing the full message, you can record:
+- A standardized error type name, e.g. `PaymentGatewayTimeout`.
+- The failing dependency, e.g. `payment-gateway`.
+- The outcome, e.g. `timeout`, `rejected`, or `unavailable`.
+- An internal error code containing no user data.
 
-Nếu cần stack trace để debug, hãy kiểm soát nơi lưu, quyền truy cập và redaction policy. Không sao chép stack trace nguyên bản vào custom attribute hoặc log công khai.
-## 7. Baggage và context propagation
+If stack traces are needed for debugging, control storage location, access permissions, and redaction policies. Do not copy raw stack traces into custom attributes or public logs.
+## 7. Baggage and context propagation
 
-Baggage là metadata được truyền theo trace context giữa các service. Nó hữu ích để chia sẻ một số thông tin xuyên suốt request, nhưng cũng tạo ra đường lan truyền dữ liệu nhạy cảm.
+Baggage is metadata propagated alongside trace context between services. It is useful for sharing certain information across a request, but it also creates a propagation path for sensitive data.
 
-Trong Spring Boot, baggage có thể được:
-- Truyền qua network bằng `management.tracing.baggage.remote-fields`.
-- Đưa vào MDC để ghi log bằng `management.tracing.baggage.correlation.fields`.
-- Thêm thành span tags bằng `management.tracing.baggage.tag-fields`.
+In Spring Boot, baggage can be:
+- Propagated over the network via `management.tracing.baggage.remote-fields`.
+- Placed into MDC for logging via `management.tracing.baggage.correlation.fields`.
+- Added as span tags via `management.tracing.baggage.tag-fields`.
 
-Nếu một field được cấu hình ở cả ba nơi, giá trị có thể xuất hiện trong HTTP headers, logs và traces. Vì vậy chỉ cho phép các field có giá trị đã được phân loại an toàn.
+If a field is configured in all three places, its value can appear in HTTP headers, logs, and traces. Therefore, allow only fields whose values are classified as safe.
 
-Ví dụ cấu hình chỉ truyền một phân loại tenant đã chuẩn hóa:
+Example configuration propagating only a standardized tenant classification:
 
 ```yaml
 management:
@@ -232,37 +232,37 @@ management:
         - tenant-tier
 ```
 
-`tenant-tier` trong ví dụ chỉ nên có các giá trị hữu hạn như `standard` hoặc `premium`. Không dùng tenant ID thực, email, user ID, session token hoặc API key làm baggage.
+`tenant-tier` in the example should only take finite values such as `standard` or `premium`. Do not use real tenant IDs, emails, user IDs, session tokens, or API keys as baggage.
 
-### 7.1. Vì sao không truyền credential qua baggage?
+### 7.1. Why should credentials not be passed through baggage?
 
-Baggage có thể được thêm vào request header gửi tới downstream service. Nếu credential bị đưa vào baggage, nó sẽ lan sang các service khác và có thể bị ghi log ở proxy, gateway hoặc tracing instrumentation.
+Baggage can be added to request headers sent to downstream services. If a credential is put into baggage, it spreads to other services and may be logged by proxies, gateways, or tracing instrumentation.
 
-Credential phải đi qua cơ chế xác thực riêng, có giới hạn scope và thời hạn. Trace context chỉ nên mang thông tin tương quan và phân loại an toàn.
+Credentials must travel via dedicated authentication mechanisms with limited scope and lifetime. Trace context should only carry correlation data and safe classifications.
 
-### 7.2. Không đưa baggage nhạy cảm vào MDC
+### 7.2. Do not put sensitive baggage into MDC
 
-MDC thường được dùng trong log pattern để tự động gắn correlation metadata vào mỗi log line. Nếu cấu hình correlation field chứa email hoặc session identifier, dữ liệu đó có thể xuất hiện ở mọi log line trong scope hiện tại.
+MDC is commonly used in log patterns to automatically attach correlation metadata to every log line. If correlation fields contain an email or session identifier, that data can appear in every log line within the current scope.
 
-Hãy kiểm tra:
-- Danh sách remote fields.
-- Danh sách correlation fields.
-- Danh sách tag fields.
-- Header mà service gửi tới downstream.
-- Log pattern và MDC keys được export.
+Check:
+- The list of remote fields.
+- The list of correlation fields.
+- The list of tag fields.
+- Headers that services send downstream.
+- Log patterns and exported MDC keys.
 
-## 8. Bảo vệ logs và MDC
+## 8. Protecting logs and MDC
 
-Logs là một phần của observability. Một trace an toàn vẫn có thể bị lộ secret nếu ứng dụng log toàn bộ request hoặc exception.
+Logs are part of observability. A safe trace can still leak secrets if the application logs entire requests or exceptions.
 
-Không log:
-- Header `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`.
-- Request/response body có mật khẩu, payment data hoặc thông tin cá nhân.
-- Database URL hoặc connection string chứa credential.
-- Raw session ID, reset token, OTP hoặc refresh token.
-- Toàn bộ object nghiệp vụ bằng `toString()` nếu object có dữ liệu nhạy cảm.
+Do not log:
+- `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` headers.
+- Request/response bodies containing passwords, payment data, or personal information.
+- Database URLs or connection strings containing credentials.
+- Raw session IDs, reset tokens, OTPs, or refresh tokens.
+- Entire business objects via `toString()` if they contain sensitive data.
 
-Ưu tiên log metadata đã chọn lọc:
+Prefer logging curated metadata:
 
 ```text
 timestamp=2026-11-27T10:15:22.184+07:00
@@ -276,44 +276,44 @@ trace_id=4bf92f3577b34da6a3ce929d0e0e4736
 span_id=00f067aa0ba902b7
 ```
 
-Trace ID và span ID giúp liên kết log với trace. Chúng không thay thế credential và không cần chứa thông tin nhận dạng người dùng.
+Trace ID and span ID link logs with traces. They do not replace credentials and do not need to contain user-identifying information.
 
-### 8.1. Redact trước khi log
+### 8.1. Redact before logging
 
-Nếu cần ghi lại header để chẩn đoán, chỉ chọn một allowlist header không nhạy cảm. Ví dụ, có thể ghi method, route template, response status và content type. Không ghi nguyên map headers.
+If headers must be recorded for diagnostics, select only an allowlist of non-sensitive headers. For example, you can record method, route template, response status, and content type. Do not log the raw headers map.
 
-Nếu log một giá trị đã che, hãy bảo đảm không để lộ một phần có thể dùng lại như prefix của token, session cookie hoặc key. Thông thường, bỏ hẳn giá trị credential là lựa chọn an toàn hơn.
+If logging a masked value, ensure it does not expose a reusable portion such as a token prefix, session cookie prefix, or key prefix. Usually, omitting the credential value entirely is the safer choice.
 
-### 8.2. Exception và stack trace
+### 8.2. Exceptions and stack traces
 
-Một exception có thể chứa:
-- URL đã gắn user/password.
-- Query SQL chứa dữ liệu người dùng.
-- Response body từ nhà cung cấp.
-- Header hoặc payload gửi tới dịch vụ ngoài.
-- Thông tin kết nối nội bộ.
+An exception may contain:
+- A URL with embedded username/password.
+- An SQL query containing user data.
+- A response body from a provider.
+- Headers or payloads sent to an external service.
+- Internal connection details.
 
-Hãy chuẩn hóa exception message ở ranh giới ứng dụng và tránh copy message nguyên bản vào custom span attribute. Nếu log stack trace đầy đủ, cần xem log backend là nơi có thể lưu dữ liệu nhạy cảm và áp dụng cùng chính sách quyền truy cập/retention như trace backend.
+Standardize exception messages at the application boundary and avoid copying raw messages into custom span attributes. If full stack traces are logged, treat the log backend as potentially containing sensitive data and apply the same access and retention policies as the trace backend.
 
-## 9. Dùng ObservationConvention và ObservationFilter
+## 9. Using ObservationConvention and ObservationFilter
 
-`ObservationConvention` quyết định observation name và các key-value được thêm vào context. Đây là nơi tốt để định nghĩa một allowlist thuộc tính có ích cho vận hành:
+`ObservationConvention` determines the observation name and the key-values added to the context. This is a good place to define an allowlist of operationally useful attributes:
 - Module identifier.
 - Invocation type.
-- Dependency name đã chuẩn hóa.
+- Standardized dependency name.
 - Operation name.
-- Kết quả kỹ thuật có tập giá trị hữu hạn.
+- Technical outcome with a finite set of values.
 
-Không lấy trực tiếp toàn bộ request parameters, headers hoặc domain object rồi biến chúng thành tags.
+Do not take all request parameters, headers, or domain objects directly and turn them into tags.
 
-`ObservationFilter` có thể sửa `Observation.Context` trước khi các handler xử lý trạng thái kết thúc của observation. Với custom context do ứng dụng sở hữu, có thể dùng filter để loại bỏ những key-value không được phép. Ví dụ minh họa:
+`ObservationFilter` can modify `Observation.Context` before handlers process the end state of an observation. With application-owned custom contexts, a filter can remove disallowed key-values. Illustrative example:
 
 ```java
 @Bean
 ObservationFilter paymentObservationFilter() {
     return context -> {
         if (context instanceof PaymentObservationContext paymentContext) {
-            // Method này do ứng dụng tự định nghĩa trên custom context.
+            // This method is defined by the application on the custom context.
             paymentContext.removeSensitiveValues();
         }
         return context;
@@ -321,22 +321,22 @@ ObservationFilter paymentObservationFilter() {
 }
 ```
 
-`PaymentObservationContext` và `removeSensitiveValues()` là ví dụ abstraction do ứng dụng định nghĩa, không phải API có sẵn của Micrometer.
+`PaymentObservationContext` and `removeSensitiveValues()` are illustrative application-defined abstractions, not built-in Micrometer APIs.
 
-Filter này chỉ xử lý context mà nó nhìn thấy. Nó không tự động scrub:
-- Log message đã được ghi trước đó.
-- Baggage đã được truyền sang service khác.
-- HTTP header do client tự log.
-- Span attribute do một instrumentation độc lập tạo ra ngoài observation context.
-- Dữ liệu đã export hoặc đã lưu trong backend.
+This filter only handles the context it sees. It does not automatically scrub:
+- Log messages already written earlier.
+- Baggage already propagated to another service.
+- HTTP headers logged directly by a client.
+- Span attributes created by independent instrumentation outside the observation context.
+- Data already exported or stored in the backend.
 
-Vì vậy, hãy loại secret tại nguồn trước khi tạo observation. Dùng filter để phòng vệ bổ sung và kiểm tra raw telemetry sau khi export.
+Therefore, remove secrets at the source before creating observations. Use filters as defense-in-depth and inspect raw telemetry after export.
 
-## 10. Redaction ở OpenTelemetry Collector
+## 10. Redaction at the OpenTelemetry Collector
 
-Khi ứng dụng export OTLP tới OpenTelemetry Collector, Collector có thể xóa hoặc biến đổi một số span attributes trước khi gửi tiếp tới backend. Đây là lớp bảo vệ bổ sung cho trường hợp instrumentation vô tình thu thập dữ liệu.
+When an application exports OTLP to the OpenTelemetry Collector, the Collector can delete or transform certain span attributes before forwarding them to the backend. This serves as an extra defense layer in case instrumentation accidentally captures data.
 
-Ví dụ dùng `attributes` processor để xóa các key nhạy cảm đã biết:
+Example using the `attributes` processor to delete known sensitive keys:
 
 ```yaml
 processors:
@@ -361,31 +361,31 @@ service:
       processors: [memory_limiter, attributes/scrub, batch]
 ```
 
-Đây là đoạn cấu hình minh họa phần processor và pipeline. Hãy ghép nó vào Collector configuration thực tế, bảo đảm distribution đang dùng có processor tương ứng và các processor khác cần thiết vẫn được giữ lại.
+This snippet illustrates the processor and pipeline configuration. Integrate it into your actual Collector configuration, ensuring your distribution includes the corresponding processor and other required processors remain intact.
 
-Tên attribute phụ thuộc instrumentation và semantic convention. Ví dụ `http.request.header.authorization` chỉ có tác dụng nếu attribute đó thực sự tồn tại trong dữ liệu nhận được. Hãy kiểm tra raw spans/logs ở môi trường thử nghiệm để xác định đúng key.
+Attribute names depend on instrumentation and semantic conventions. For example, `http.request.header.authorization` only has effect if that exact attribute exists in the received data. Inspect raw spans/logs in a test environment to verify exact keys.
 
-### 10.1. Delete, transform hay allowlist?
+### 10.1. Delete, transform, or allowlist?
 
-| Cách xử lý | Khi phù hợp | Lưu ý |
+| Approach | When appropriate | Notes |
 | --- | --- | --- |
-| Delete attribute | Giá trị không cần cho điều tra | Lựa chọn ưu tiên với secret |
-| Mask/redact | Chỉ cần biết field đã tồn tại | Không giữ prefix/suffix có thể giúp khôi phục secret |
-| Transform | Cần giảm độ chi tiết của dữ liệu | Phải kiểm tra kết quả và nguy cơ đảo ngược |
-| Allowlist | Muốn chỉ cho phép một số attribute đã biết | Cần cập nhật khi instrumentation thêm field mới |
+| Delete attribute | Value is not needed for investigation | Preferred choice for secrets |
+| Mask/redact | Only need to know the field existed | Do not retain prefix/suffix that could help recover the secret |
+| Transform | Need to reduce data granularity | Must verify output and reversibility risk |
+| Allowlist | Want to permit only a known set of attributes | Must update when instrumentation adds new fields |
 
-OpenTelemetry Collector có attribute, filter, redaction và transform processors. Với dữ liệu nhạy cảm, allowlist có thể an toàn hơn denylist nếu tổ chức kiểm soát được danh sách field được phép. Cần xác minh processor được chọn hỗ trợ đúng signal và phiên bản Collector đang triển khai.
+OpenTelemetry Collector provides attribute, filter, redaction, and transform processors. For sensitive data, an allowlist can be safer than a denylist if the organization can govern the permitted field list. Verify that the chosen processor supports the target signals and deployed Collector version.
 
-### 10.2. Không coi hashing là ẩn danh mặc định
+### 10.2. Do not treat hashing as anonymization by default
 
-Hash một email, số điện thoại hoặc ID không tự động làm dữ liệu trở nên vô danh. Nếu không gian giá trị nhỏ hoặc dễ đoán, attacker có thể thử hash các giá trị khả dĩ để đối chiếu. Với secret xác thực, không hash rồi giữ lại trong span; hãy xóa hẳn.
+Hashing an email, phone number, or ID does not automatically make data anonymous. If the value space is small or predictable, attackers can hash candidate values to match them. For authentication secrets, do not hash and keep them in spans; delete them completely.
 
-Nếu cần phân tích nhóm người dùng, hãy dùng category hoặc aggregation đã được phê duyệt thay vì định danh thô.
-## 11. Bảo vệ Actuator và endpoint observability
+If user-group analysis is needed, use approved categories or aggregations instead of raw identifiers.
+## 11. Protecting Actuator and observability endpoints
 
-Actuator endpoints có thể tiết lộ cấu hình, package, bean, dependency và trạng thái vận hành. Không expose mọi endpoint chỉ để tiện debug.
+Actuator endpoints can expose configuration, packages, beans, dependencies, and runtime operational state. Do not expose every endpoint simply for debugging convenience.
 
-Ví dụ allowlist endpoint cần thiết:
+Example allowlist of required endpoints:
 
 ```yaml
 management:
@@ -399,166 +399,166 @@ management:
       roles: OPS
 ```
 
-Chọn danh sách endpoint theo nhu cầu thực tế. Không thêm `env`, `configprops`, `beans`, `heapdump` hoặc `threaddump` vào public surface nếu chưa đánh giá rõ thông tin chúng có thể tiết lộ.
+Select the endpoint list based on actual needs. Do not add `env`, `configprops`, `beans`, `heapdump`, or `threaddump` to the public surface without clearly evaluating what information they can disclose.
 
-Cần phân biệt hai việc:
-- **Exposure:** endpoint có được ánh xạ ra HTTP/JMX hay không.
-- **Authorization:** ai được phép gọi endpoint đã expose.
+Distinguish two things:
+- **Exposure:** whether the endpoint is mapped over HTTP/JMX.
+- **Authorization:** who is allowed to call the exposed endpoint.
 
-Exposure allowlist không thay thế authentication hoặc network policy. Hãy:
-- Đặt management interface trong mạng quản trị hoặc private network.
-- Dùng Spring Security để giới hạn quyền theo role.
-- Dùng TLS; nếu telemetry/management đi qua mạng giữa các trust boundary, cân nhắc mTLS.
-- Giới hạn quyền xem health details và module structure.
-- Không đưa credential vào query string hoặc URL của management endpoint.
-- Kiểm tra custom `SecurityFilterChain` vì khi ứng dụng tự khai báo filter chain, cấu hình bảo vệ Actuator mặc định có thể không còn áp dụng như mong đợi.
+An exposure allowlist does not replace authentication or network policies. You should:
+- Place the management interface in an administrative or private network.
+- Use Spring Security to restrict permissions by role.
+- Use TLS; if telemetry/management traffic crosses network trust boundaries, consider mTLS.
+- Restrict permission to view health details and module structure.
+- Do not put credentials in query strings or URLs of management endpoints.
+- Check custom `SecurityFilterChain` beans because declaring a custom filter chain may cause default Actuator protection rules to no longer apply as expected.
 
-## 12. Bảo vệ đường export và backend telemetry
+## 12. Protecting export paths and telemetry backends
 
-Trace backend và log backend là kho dữ liệu vận hành có thể chứa thông tin nhạy cảm. Hãy áp dụng các biện pháp sau:
+Trace backends and log backends are operational data stores that can contain sensitive information. Apply the following controls:
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 | --- | --- |
-| Ứng dụng | Chỉ tạo attribute an toàn; không log header/body nhạy cảm |
-| Exporter | Dùng endpoint tin cậy, TLS và credential quản lý qua secret store |
-| Collector | Redact/delete attribute nhạy cảm trước khi export |
-| Backend | RBAC, SSO, audit access, tenant isolation |
-| Dashboard | Giới hạn quyền theo service, môi trường và nhóm trực vận hành |
-| Storage | Encryption at rest, retention và chính sách backup |
-| Vận hành | Audit truy cập, cập nhật credential và kiểm tra cấu hình định kỳ |
+| Application | Create only safe attributes; do not log sensitive headers/bodies |
+| Exporter | Use trusted endpoints, TLS, and credentials managed via secret stores |
+| Collector | Redact/delete sensitive attributes before exporting |
+| Backend | RBAC, SSO, access auditing, tenant isolation |
+| Dashboard | Restrict permissions by service, environment, and on-call group |
+| Storage | Encryption at rest, retention, and backup policies |
+| Operations | Audit access, rotate credentials, and inspect configuration periodically |
 
-Không nhúng OTLP token, backend password hoặc API key vào source code, span attribute, command line có thể bị lưu trong process listing hoặc log khởi động. Dùng secret manager, workload identity hoặc cơ chế credential injection được nền tảng hỗ trợ.
+Do not embed OTLP tokens, backend passwords, or API keys in source code, span attributes, command lines that may appear in process listings, or startup logs. Use a secret manager, workload identity, or platform-supported credential injection mechanism.
 
-Sampling không phải biện pháp bảo vệ secret. Trace được sample vẫn có thể chứa toàn bộ attribute nhạy cảm đã được ghi. Retention ngắn cũng không làm cho việc thu thập secret trở nên an toàn.
+Sampling is not a secret-protection measure. Sampled traces can still contain all recorded sensitive attributes. Short retention also does not make collecting secrets safe.
 
-## 13. Kiểm thử để phát hiện secret bị rò rỉ
+## 13. Testing to detect leaked secrets
 
-Chỉ review code là chưa đủ. Một instrumentation library có thể thêm attributes mà application code không trực tiếp khai báo. Hãy kiểm thử dữ liệu thực tế được export.
+Code review alone is insufficient. An instrumentation library can add attributes not directly declared by application code. Test the actual exported data.
 
-### 13.1. Dùng sentinel value trong môi trường test
+### 13.1. Use sentinel values in test environments
 
-Tạo một chuỗi giả lập dễ tìm, ví dụ:
+Create an easily searchable fake string, for example:
 
 ```text
 TEST_SECRET_DO_NOT_EXPORT_7F3A
 ```
 
-Không dùng secret production thật trong test. Đưa sentinel vào các vị trí dễ bị thu thập:
-- Authorization header của request test.
-- Cookie/session field giả.
-- Fake connection string.
-- Exception message do mock dependency tạo ra.
-- Request body chứa field nhạy cảm giả lập.
+Do not use real production secrets in tests. Inject the sentinel into places commonly captured:
+- Authorization header of test requests.
+- Fake cookie/session fields.
+- Fake connection strings.
+- Exception messages thrown by mock dependencies.
+- Request bodies containing simulated sensitive fields.
 
-Gọi endpoint hoặc nghiệp vụ tạo trace, log và metrics. Sau đó kiểm tra:
-1. Raw span attributes trước khi gửi.
-2. OTLP payload hoặc Collector debug output trong môi trường test.
-3. Trace backend sau khi Collector xử lý.
-4. Log output và MDC.
-5. Metrics exposition và label values.
-6. Outbound headers nếu baggage được bật.
+Invoke endpoints or operations that generate traces, logs, and metrics. Then inspect:
+1. Raw span attributes before sending.
+2. OTLP payloads or Collector debug output in the test environment.
+3. Trace backend after Collector processing.
+4. Log output and MDC.
+5. Metrics exposition and label values.
+6. Outbound headers if baggage is enabled.
 
-Assertion chính là sentinel không xuất hiện trong bất kỳ signal hoặc export destination nào. Nếu test dùng collector, kiểm tra cả dữ liệu trước và sau processor để chứng minh redaction đang chạy đúng.
+The main assertion is that the sentinel does not appear in any signal or export destination. If tests use a collector, verify data both before and after processors to prove redaction works as intended.
 
-### 13.2. Kiểm thử allowlist
+### 13.2. Test the allowlist
 
-Ngoài việc xác nhận secret vắng mặt, cần xác nhận metadata hữu ích vẫn còn:
+In addition to confirming secrets are absent, confirm useful metadata remains:
 
-| Dữ liệu | Kỳ vọng |
+| Data | Expectation |
 | --- | --- |
-| `module.identifier=payment` | Vẫn có |
-| `module.invocation-type=bean` | Vẫn có |
-| `payment.outcome=timeout` | Vẫn có |
-| `Authorization header` | Không xuất hiện |
-| `session.id` | Không xuất hiện |
-| `db.connection_string` | Không xuất hiện |
-| `customer.email` | Không xuất hiện nếu chưa được phê duyệt rõ ràng |
+| `module.identifier=payment` | Still present |
+| `module.invocation-type=bean` | Still present |
+| `payment.outcome=timeout` | Still present |
+| `Authorization header` | Absent |
+| `session.id` | Absent |
+| `db.connection_string` | Absent |
+| `customer.email` | Absent unless explicitly approved |
 
-Một bộ lọc xóa quá rộng có thể làm mất trace context hoặc metadata cần điều tra. Hãy kiểm tra cả điều kiện **secret bị loại bỏ** và **metadata vận hành cần thiết được giữ lại**.
+An overly broad filter can strip trace context or needed diagnostic metadata. Verify both that **secrets are removed** and **essential operational metadata is preserved**.
 
-### 13.3. Kiểm thử thay đổi instrumentation
+### 13.3. Test instrumentation changes
 
-Khi nâng cấp Spring Boot, Spring Modulith, Micrometer, OpenTelemetry agent hoặc HTTP client, hãy kiểm tra lại telemetry schema. Phiên bản mới có thể thêm attribute hoặc thay đổi tên key. Có thể duy trì một danh sách attribute được phép và so sánh output trong CI.
+When upgrading Spring Boot, Spring Modulith, Micrometer, OpenTelemetry agents, or HTTP clients, re-verify the telemetry schema. Newer versions may add attributes or change key names. Maintain a list of permitted attributes and compare output in CI.
 
-## 14. Nếu secret đã bị export thì xử lý thế nào?
+## 14. What to do if secrets have already been exported?
 
-Nếu phát hiện credential thật trong trace, metric, log hoặc baggage:
+If real credentials are found in traces, metrics, logs, or baggage:
 
-1. **Xử lý credential trước:** revoke hoặc rotate secret đã lộ theo quy trình của hệ thống. Không chỉ xóa span rồi tiếp tục dùng credential cũ.
-2. **Khoanh vùng phạm vi:** xác định service, thời gian, trace ID, log stream, Collector và backend đã nhận dữ liệu.
-3. **Giới hạn truy cập:** tạm thời siết quyền truy cập dashboard/backend và kiểm tra audit log.
-4. **Ngăn tái diễn:** sửa instrumentation, log redaction, baggage configuration hoặc Collector processor tại nguồn phát.
-5. **Xử lý bản sao đã lưu:** theo khả năng của backend, thực hiện purge/delete theo chính sách, xem cả archive và backup; không giả định xóa ở một UI sẽ xóa mọi bản sao.
-6. **Kiểm thử lại:** dùng sentinel giả để chứng minh secret không còn xuất hiện trong các signal.
-7. **Ghi nhận sự cố:** lưu loại dữ liệu, phạm vi ảnh hưởng và hành động khắc phục, nhưng không sao chép lại secret vào ticket hoặc báo cáo.
+1. **Handle the credential first:** revoke or rotate the exposed secret per system procedure. Do not merely delete the span and keep using the old credential.
+2. **Contain the scope:** identify services, timeframe, trace IDs, log streams, Collectors, and backends that received the data.
+3. **Restrict access:** temporarily tighten dashboard/backend permissions and inspect audit logs.
+4. **Prevent recurrence:** fix instrumentation, log redaction, baggage configuration, or Collector processors at the source.
+5. **Handle stored copies:** per backend capabilities, purge/delete according to policy, including archives and backups; do not assume deleting in one UI deletes every copy.
+6. **Re-test:** use fake sentinels to prove the secret no longer appears in signals.
+7. **Record the incident:** document data type, impact scope, and remediation actions, without copying the secret itself into tickets or reports.
 
-Nếu dữ liệu đã được gửi tới nhiều backend, mỗi bản sao cần được đánh giá riêng. Collector redaction chỉ tác động lên dữ liệu đi qua pipeline sau khi cấu hình có hiệu lực; nó không tự sửa dữ liệu đã lưu trước đó.
+If data was sent to multiple backends, evaluate each copy separately. Collector redaction only affects data flowing through the pipeline after the configuration takes effect; it does not retroactively fix previously stored data.
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Token xuất hiện trong trace | HTTP instrumentation hoặc custom observation thu thập header | Kiểm tra raw span attributes và instrumentation config |
-| Token không có trong span nhưng có trong log | Request logging hoặc exception message chứa header | Kiểm tra log pattern, request logger và MDC |
-| Baggage xuất hiện trong outbound request | Field nằm trong `remote-fields` | Kiểm tra `management.tracing.baggage.remote-fields` và outbound headers |
-| Baggage xuất hiện trong span | Field nằm trong `tag-fields` | Kiểm tra `management.tracing.baggage.tag-fields` |
-| Baggage xuất hiện trong log | Field nằm trong `correlation.fields` | Kiểm tra MDC và log encoder |
-| Collector đã cấu hình delete nhưng attribute vẫn còn | Sai key, sai signal hoặc processor chưa được gắn vào pipeline | Kiểm tra raw input, pipeline processors và Collector distribution |
-| Attribute bị xóa nhưng vẫn thấy trong backend | Backend còn dữ liệu cũ hoặc một đường export khác chưa được lọc | Kiểm tra timestamp, exporter và các bản sao lưu |
-| Metrics có secret dưới dạng label | Secret được thêm thành low-cardinality key hoặc custom meter tag | Kiểm tra MeterRegistry output và ObservationConvention |
-| Trace vẫn có secret dù key là high-cardinality | High-cardinality chỉ không vào metrics, vẫn được lưu trong trace | Xóa key ở nguồn và kiểm tra span export |
-| Actuator endpoint truy cập được từ Internet | Exposure quá rộng hoặc thiếu security/network policy | Kiểm tra exposure include/exclude, SecurityFilterChain và ingress |
-| Health details tiết lộ thông tin nội bộ | Cấu hình `show-details` quá rộng | Chuyển sang `when-authorized`, cấu hình role và kiểm tra response |
+| Token appears in trace | HTTP instrumentation or custom observation captured the header | Check raw span attributes and instrumentation config |
+| Token absent in span but present in log | Request logging or exception message contains the header | Check log patterns, request logger, and MDC |
+| Baggage appears in outbound requests | Field is in `remote-fields` | Check `management.tracing.baggage.remote-fields` and outbound headers |
+| Baggage appears in spans | Field is in `tag-fields` | Check `management.tracing.baggage.tag-fields` |
+| Baggage appears in logs | Field is in `correlation.fields` | Check MDC and log encoder |
+| Collector configured delete but attribute remains | Wrong key, wrong signal, or processor not attached to pipeline | Check raw input, pipeline processors, and Collector distribution |
+| Attribute deleted but still visible in backend | Backend holds older data or another export path is unfiltered | Check timestamps, exporters, and backups |
+| Metrics contain secret as a label | Secret added as a low-cardinality key or custom meter tag | Check MeterRegistry output and ObservationConvention |
+| Trace still has secret despite high-cardinality key | High-cardinality only omits from metrics, still stored in trace | Remove key at the source and verify span export |
+| Actuator endpoint reachable from the Internet | Overly broad exposure or missing security/network policy | Check exposure include/exclude, SecurityFilterChain, and ingress |
+| Health details disclose internal information | `show-details` configured too broadly | Switch to `when-authorized`, configure roles, and verify response |
 
-### Thứ tự debug đề xuất
+### Recommended debugging order
 
-1. Tìm nguồn đầu tiên tạo ra giá trị nhạy cảm: request, exception, custom Observation, baggage hoặc logger.
-2. Kiểm tra raw observation/span trước Collector.
-3. Kiểm tra Collector nhận đúng key và đúng pipeline.
-4. Kiểm tra backend có dữ liệu mới sau thời điểm cấu hình redaction.
-5. Kiểm tra log, metrics, baggage và outbound request riêng biệt.
-6. Rotate credential nếu giá trị thật đã bị export.
+1. Find the first source generating the sensitive value: request, exception, custom Observation, baggage, or logger.
+2. Inspect raw observations/spans before the Collector.
+3. Verify the Collector receives the expected key and runs the right pipeline.
+4. Check whether the backend still receives new data after redaction was configured.
+5. Check logs, metrics, baggage, and outbound requests separately.
+6. Rotate credentials if real values were exported.
 
-## 16. Bài tập thực hành
+## 16. Practice exercise
 
-Ứng dụng Spring Modulith có module `order` và `payment`. Request thanh toán đi qua HTTP controller, gọi payment module, sau đó gửi request tới payment gateway. Một developer thêm Authorization header vào custom span để tiện debug. Ứng dụng cũng cấu hình baggage `tenant-id` để truyền sang downstream và đưa baggage vào MDC.
+A Spring Modulith application has `order` and `payment` modules. Payment requests pass through an HTTP controller, call the payment module, and then send a request to a payment gateway. A developer added the Authorization header to a custom span for debugging convenience. The application also configured `tenant-id` baggage to propagate downstream and added baggage to MDC.
 
-**Yêu cầu**
+**Requirements**
 
-1. Giải thích vì sao Authorization header không được đưa vào high-cardinality tag.
-2. Chọn các module attributes an toàn để giữ lại trong payment span.
-3. Đề xuất thay thế cho việc ghi raw Authorization header khi điều tra lỗi xác thực.
-4. Nêu rủi ro khi `tenant-id` được truyền qua `remote-fields`, `correlation.fields` và `tag-fields`.
-5. Thiết kế một baggage value an toàn có cardinality thấp.
-6. Viết Collector attributes processor để xóa authorization, cookie và connection string.
-7. Nêu cách kiểm thử bằng sentinel value để xác nhận secret không xuất hiện trong trace, metrics và logs.
-8. Đề xuất các bước ứng phó nếu token thật đã được lưu trong Tempo và Loki.
+1. Explain why the Authorization header must not be placed in a high-cardinality tag.
+2. Select safe module attributes to retain in the payment span.
+3. Propose an alternative to recording the raw Authorization header when investigating authentication failures.
+4. State the risks when `tenant-id` is propagated via `remote-fields`, `correlation.fields`, and `tag-fields`.
+5. Design a safe low-cardinality baggage value.
+6. Write a Collector attributes processor to delete authorization, cookie, and connection string.
+7. Explain how to test with sentinel values to confirm secrets do not appear in traces, metrics, and logs.
+8. Propose response steps if a real token was already stored in Tempo and Loki.
 
-**Gợi ý đáp án**
+**Answer hints**
 
-- High-cardinality key vẫn được lưu trong traces; nó chỉ không được dùng làm metric tag.
-- Giữ `module.identifier`, `module.name`, `module.invocation-type`, `module.method`, dependency name đã chuẩn hóa và outcome.
-- Ghi authentication result, credential type hoặc error category đã chuẩn hóa; không ghi token.
-- `tenant-id` có thể bị truyền qua HTTP headers, thêm vào MDC và xuất thành span tag; cần xem xét liệu nó có nhận dạng tenant hoặc tiết lộ quan hệ khách hàng không.
-- Dùng phân loại như `tenant-tier=standard` hoặc `tenant-tier=premium` nếu phù hợp với mục đích và chính sách dữ liệu.
-- Xóa các attribute nhạy cảm ở Collector và kiểm tra đúng key theo instrumentation.
-- Gửi request test có sentinel giả, kiểm tra raw span, Collector output, backend, logs, metrics và outbound headers.
-- Rotate/revoke token, khoanh vùng backend/bản sao, giới hạn quyền, purge theo khả năng, sửa nguồn phát và kiểm thử lại.
+- High-cardinality keys are still stored in traces; they are simply excluded from metric tags.
+- Keep `module.identifier`, `module.name`, `module.invocation-type`, `module.method`, standardized dependency name, and outcome.
+- Record authentication result, credential type, or standardized error category; do not record the token.
+- `tenant-id` may be sent in HTTP headers, added to MDC, and exported as a span tag; evaluate whether it identifies tenants or reveals customer relationships.
+- Use a classification such as `tenant-tier=standard` or `tenant-tier=premium` if appropriate for purpose and data policy.
+- Delete sensitive attributes at the Collector and verify exact keys per instrumentation.
+- Send test requests with fake sentinels; inspect raw spans, Collector output, backends, logs, metrics, and outbound headers.
+- Rotate/revoke the token, contain backends/copies, restrict permissions, purge per capability, fix the source, and re-test.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Secret không được xuất hiện trong metric tag, span attribute, baggage, MDC hoặc log.** Low-cardinality values đi vào metrics và traces; high-cardinality values vẫn có thể được lưu trong traces. Vì vậy cardinality không phải tiêu chí để quyết định dữ liệu có an toàn hay không.
+**Secrets must never appear in metric tags, span attributes, baggage, MDC, or logs.** Low-cardinality values go into metrics and traces; high-cardinality values can still be stored in traces. Therefore, cardinality is not a criterion for deciding whether data is safe.
 
-Với Spring Modulith, hãy ưu tiên metadata kiến trúc như module identifier, module name và invocation type. Với custom Observation, chỉ thêm các giá trị đã được allowlist. Kiểm soát baggage vì nó có thể đi qua HTTP headers, MDC và span tags. Dùng Collector redaction làm lớp phòng vệ bổ sung, bảo vệ Actuator và telemetry backend bằng authentication, authorization, TLS và retention phù hợp.
+With Spring Modulith, prioritize architectural metadata such as module identifier, module name, and invocation type. For custom Observations, add only allowlisted values. Control baggage because it can travel across HTTP headers, MDC, and span tags. Use Collector redaction as an additional defense layer, and protect Actuator and telemetry backends with proper authentication, authorization, TLS, and retention.
 
-Cuối cùng, kiểm thử telemetry bằng sentinel giả và xác nhận dữ liệu nhạy cảm vắng mặt trên tất cả các signal. Nếu secret thật đã bị export, rotate credential và xử lý mọi bản sao theo quy trình sự cố của tổ chức.
+Finally, test telemetry using fake sentinels and confirm sensitive data is absent across all signals. If a real secret was exported, rotate credentials and handle every copy according to your organization's incident procedure.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, low/high cardinality, ObservationFilter và context propagation.
-2. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): baggage remote fields, correlation fields và tag fields.
-3. [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure, access control và bảo vệ Actuator.
-4. [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): ObservationConvention, ObservationFilter và cách low/high cardinality values được xử lý.
-5. [OpenTelemetry – Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): data minimization, attribute/filter/redaction/transform processors và hạn chế của hashing.
-6. [OpenTelemetry – Transforming Telemetry](https://opentelemetry.io/docs/collector/transforming-telemetry/): thêm, xóa và biến đổi telemetry attributes tại Collector.
-7. [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi trực tiếp vào log, confidentiality và kiểm soát log access.
-8. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans và các thuộc tính module được ghi nhận.
+1. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, low/high cardinality, ObservationFilter, and context propagation.
+2. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): baggage remote fields, correlation fields, and tag fields.
+3. [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure, access control, and securing Actuator.
+4. [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): ObservationConvention, ObservationFilter, and how low/high cardinality values are handled.
+5. [OpenTelemetry – Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): data minimization, attribute/filter/redaction/transform processors, and limitations of hashing.
+6. [OpenTelemetry – Transforming Telemetry](https://opentelemetry.io/docs/collector/transforming-telemetry/): adding, deleting, and transforming telemetry attributes at the Collector.
+7. [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to avoid logging directly, confidentiality, and log access control.
+8. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans, and recorded module attributes.

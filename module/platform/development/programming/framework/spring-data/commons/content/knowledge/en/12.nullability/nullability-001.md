@@ -1,44 +1,44 @@
-# Phân biệt không có kết quả, giá trị null và collection rỗng
+# Distinguishing No Results, Null Values, and Empty Collections
 
-## 1. Ba trạng thái trả lời những câu hỏi khác nhau
+## 1. Three States Answer Different Questions
 
-Khi truy vấn dữ liệu, “không thấy giá trị” có thể mang nhiều ý nghĩa. Không có khách hàng với định danh được yêu cầu khác với có khách hàng nhưng chưa có số điện thoại. Một danh sách khách hàng không có phần tử lại khác với một danh sách số điện thoại chứa một phần tử `null`.
+When querying data, “no value found” can carry several different meanings. Having no customer with the requested identifier is different from having a customer who does not yet have a phone number. A customer list with no elements is different from a phone number list containing a single `null` element.
 
-Nếu gom tất cả thành một giá trị mặc định, chương trình có thể hiển thị sai, bỏ qua lỗi hoặc đưa ra quyết định nghiệp vụ không đúng. Nullability cần bắt đầu từ việc xác định rõ truy vấn đang tìm entity, một giá trị scalar hay một tập kết quả.
+If all of these are collapsed into a single default value, the program may display incorrect information, silently ignore errors, or make wrong business decisions. Nullability must start by clearly identifying whether a query is looking for an entity, a scalar value, or a result set.
 
-Trong Spring Data Commons, kiểu kết quả repository giúp diễn đạt hợp đồng chung:
+In Spring Data Commons, repository return types help express the shared contract:
 
-- `Optional<T>` diễn đạt có hoặc không có một giá trị đơn.
-- Một kiểu `T` trực tiếp cần được đọc cùng hợp đồng cho phép hoặc không cho phép `null`.
-- `List<T>`, `Collection<T>` và các nguồn kết quả nhiều phần tử được hỗ trợ dùng kết quả rỗng để biểu đạt không có phần tử phù hợp.
+- `Optional<T>` expresses the presence or absence of a single value.
+- A direct `T` type must be read alongside a contract that permits or forbids `null`.
+- `List<T>`, `Collection<T>`, and supported multi-element result sources use an empty result to represent having no matching elements.
 
-Hợp đồng container không thay thế ngữ nghĩa dữ liệu bên trong. Một `Optional` có giá trị vẫn có thể chứa một đối tượng mà thuộc tính của nó là `null`. Một `List` không `null` cũng không bảo đảm mọi trường của các phần tử đều có dữ liệu.
+Container contracts do not replace the data semantics inside them. A present `Optional` can still hold an object whose properties are `null`. A non-`null` `List` likewise does not guarantee that every field of its elements has data.
 
-Các ví dụ thực thi cụ thể trong bài dùng Spring Data JPA và Jakarta Persistence. Với mô-đun khác, cần đối chiếu hỗ trợ kiểu trả về, mapping, quy tắc giá trị thiếu và cách xử lý tham số của mô-đun đó.
+The concrete execution examples in this article use Spring Data JPA and Jakarta Persistence. For other modules, you must verify that module's return type support, mapping, missing-value rules, and parameter handling.
 
-## 2. Tách bốn tầng khi đọc một kết quả
+## 2. Separating Four Layers When Reading a Result
 
-Có thể dùng bốn câu hỏi theo thứ tự:
+You can apply four questions in order:
 
-1. **Truy vấn có thực thi thành công không?** Lỗi kết nối hoặc lỗi cú pháp không phải kết quả rỗng.
-2. **Có bản ghi hoặc đối tượng kết quả phù hợp không?** Đây là câu hỏi về sự hiện diện của kết quả.
-3. **Thuộc tính được chọn có giá trị không?** Một bản ghi có thể tồn tại trong khi một cột hoặc trường chưa có giá trị.
-4. **Kiểu trả về biểu đạt được bao nhiêu trạng thái?** Một kiểu không đủ sức phân biệt các trạng thái cần thiết sẽ làm mất thông tin.
+1. **Did the query execute successfully?** A connection failure or syntax error is not an empty result.
+2. **Is there a matching record or result object?** This is the question about result presence.
+3. **Does the selected property have a value?** A record may exist while a column or field has no value yet.
+4. **How many states can the return type express?** A type that is not expressive enough to distinguish the necessary states will lose information.
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| Không có entity phù hợp | Không tồn tại khách hàng id 99 trong phạm vi truy vấn | Không có đối tượng khách hàng để trả |
-| Có entity, một thuộc tính `null` | Khách hàng id 2 tồn tại, `phone` chưa có giá trị | Có đối tượng, thiếu một giá trị thuộc tính |
-| Collection rỗng | Không có khách hàng ở thành phố được tìm | Có container kết quả nhưng không có phần tử |
-| Collection chứa `null` | Query chỉ chọn trường nullable của một bản ghi | Có một hàng kết quả, giá trị scalar của hàng là `null` |
-| Giá trị cụ thể | Số lượng phù hợp là 0 | Có kết quả đếm; 0 không phải `null` |
-| Lỗi | Không kết nối được kho dữ liệu | Không có kết quả hợp lệ để diễn giải |
+| No matching entity | Customer id 99 does not exist in the query scope | There is no customer object to return |
+| Entity present, one property `null` | Customer id 2 exists, `phone` has no value yet | The object exists; one property value is missing |
+| Empty collection | No customers in the searched city | Result container is present, with no elements |
+| Collection containing `null` | Query selects only a nullable field of one record | One result row exists; the row's scalar value is `null` |
+| Concrete value | Matching count is 0 | A count result exists; 0 is not `null` |
+| Error | Unable to connect to the data store | No valid result to interpret |
 
-“Không có entity” cũng cần gắn với phạm vi truy vấn. Không có kết quả trong một tenant, bộ lọc hoặc phạm vi được phép xem không chứng minh entity không tồn tại ở mọi nơi.
+“No entity” must also be tied to the query scope. Having no results within a tenant, filter, or permitted viewing scope does not prove the entity does not exist anywhere.
 
-## 3. Mô hình và dữ liệu minh họa
+## 3. Illustrative Model and Data
 
-Giả sử ứng dụng quản lý khách hàng với entity sau. Các kiểu trong ví dụ triển khai thuộc package `com.example.customer`, mỗi kiểu `public` đặt trong file riêng.
+Assume a customer management application with the following entity. Types in the implementation examples belong to the `com.example.customer` package, with each `public` type in its own file.
 
 ```java
 package com.example.customer;
@@ -85,23 +85,23 @@ public class Customer {
 }
 ```
 
-Dữ liệu:
+Data:
 
 | id | email | city | phone |
 | --- | --- | --- | --- |
 | 1 | an@example.test | Da Nang | `0901000001` |
 | 2 | binh@example.test | Da Nang | `null` |
-| 3 | chi@example.test | Hue | Chuỗi rỗng `""` |
+| 3 | chi@example.test | Hue | Empty string `""` |
 
-Không có khách hàng id 99. Giả định schema cho phép `phone` thiếu giá trị và kho dữ liệu trong ví dụ giữ chuỗi rỗng khác `null`. Cần kiểm chứng giả định này với kiểu cột và hệ quản trị thực tế.
+There is no customer with id 99. Assume the schema allows `phone` to be missing a value and the data store in this example keeps an empty string distinct from `null`. Verify this assumption against your actual column type and database management system.
 
-Bảng dùng `null` để ký hiệu giá trị thiếu, không phải chuỗi văn bản gồm bốn ký tự `"null"`. Chuỗi `"null"`, chuỗi rỗng và giá trị `null` là những khái niệm khác nhau trong mô hình Java.
+The table uses `null` to denote a missing value, not the four-character text string `"null"`. The string `"null"`, an empty string, and the `null` value are distinct concepts in the Java model.
 
-Mô hình minh họa chưa bao gồm mọi validation hoặc ràng buộc nghiệp vụ. Chẳng hạn, sản phẩm có thể không chấp nhận số điện thoại rỗng; đó là quy tắc phải được thiết kế, không phải điều tự suy ra từ kiểu `String`.
+The illustrative model does not yet include all validations or business constraints. For example, a product might reject an empty phone number; that is a rule that must be designed explicitly, not something automatically inferred from the `String` type.
 
-## 4. Không có entity: Optional và kết quả đơn
+## 4. Missing Entity: Optional and Single Results
 
-### 4.1. Optional biểu đạt sự hiện diện của kết quả
+### 4.1. Optional Expresses Result Presence
 
 ```java
 package com.example.customer;
@@ -117,58 +117,58 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Các lời gọi có ý nghĩa:
+Meaningful calls:
 
 ```java
 Optional<Customer> found = repository.findById(1L);
 Optional<Customer> missing = repository.findById(99L);
 ```
 
-- `found` chứa entity khách hàng id 1.
-- `missing` là `Optional.empty()`.
-- Bản thân container `Optional` theo hợp đồng này không được trả `null`.
+- `found` contains the customer entity with id 1.
+- `missing` is `Optional.empty()`.
+- Under this contract, the `Optional` container itself must not return `null`.
 
-Với id 2, kết quả vẫn là một `Optional` có giá trị vì entity tồn tại. Việc `customer.getPhone()` là `null` không làm toàn bộ khách hàng biến mất.
+For id 2, the result is still a present `Optional` because the entity exists. The fact that `customer.getPhone()` is `null` does not make the entire customer disappear.
 
-### 4.2. Không dùng Optional để bỏ qua mọi lỗi
+### 4.2. Do Not Use Optional to Swallow All Errors
 
-`Optional.empty()` diễn đạt sự vắng mặt của một giá trị, không phải một cách báo lỗi kết nối. Nếu truy vấn thất bại, cần giữ đường xử lý exception thích hợp.
+`Optional.empty()` expresses the absence of a value, not a way to report a connection error. If the query fails, preserve the appropriate exception handling path.
 
-Một query trả kết quả đơn cũng không tự chọn ngẫu nhiên một bản ghi khi có nhiều bản ghi phù hợp. Với hợp đồng đơn yêu cầu tối đa một kết quả, nhiều kết quả là vấn đề về cardinality; các repository Spring Data có thể báo `IncorrectResultSizeDataAccessException` theo cơ chế thực thi tương ứng.
+A single-result query also does not randomly pick one record when multiple records match. For a single-result contract requiring at most one result, multiple results are a cardinality issue; Spring Data repositories may throw `IncorrectResultSizeDataAccessException` according to the underlying execution mechanism.
 
-Muốn lấy phần tử đầu, phải có hợp đồng giới hạn và thứ tự rõ ràng được mô-đun hỗ trợ. Muốn bảo đảm duy nhất theo nghiệp vụ, cần có quy tắc dữ liệu phù hợp.
+To fetch the first element, you must define a clear limit and ordering contract supported by the module. To guarantee business uniqueness, appropriate data rules must be in place.
 
-### 4.3. Trả trực tiếp T cần đọc cùng nullability
+### 4.3. Returning T Directly Must Be Read Alongside Nullability
 
-Một phương thức dạng sau không tự cho biết đầy đủ cách xử lý trường hợp không có dữ liệu:
+A method of the following form does not on its own fully specify how missing data is handled:
 
 ```java
 Customer findByEmail(String email);
 ```
 
-Nếu hợp đồng cho phép kết quả nullable, không có kết quả đơn có thể được biểu đạt bằng `null`. Nếu hợp đồng yêu cầu non-null và có kiểm tra tương ứng, trường hợp không có kết quả phải được xử lý theo hợp đồng đó; trong cơ chế kiểm tra nullability repository của Spring Data, nó có thể được báo bằng `EmptyResultDataAccessException`.
+If the contract permits a nullable result, the absence of a single result can be expressed by `null`. If the contract requires non-null and corresponding checks are enabled, the no-result case must be handled according to that contract; in Spring Data's repository nullability checking mechanism, it may be reported via `EmptyResultDataAccessException`.
 
-Không nên dựa vào riêng từ `find` hay `get` trong tên để quyết định kết quả có được `null` hay không. Cần xem kiểu trả về, annotation, cấu hình nullability và tài liệu của phiên bản đang sử dụng.
+You should not rely solely on `find` or `get` in the method name to decide whether the result can be `null`. Check the return type, annotations, nullability configuration, and documentation for the version in use.
 
-Bài này không cố định một package annotation nullability cho mọi thế hệ Spring. Dự án phải dùng bộ annotation và cơ chế kiểm tra tương thích với nền tảng của mình. Điều cần giữ là sự nhất quán giữa hợp đồng và hành vi thực tế.
+This article does not fix a single nullability annotation package across all Spring generations. A project must use the annotation set and checking mechanism compatible with its platform. What must be preserved is consistency between the contract and actual behavior.
 
-## 5. Collection rỗng: không có phần tử phù hợp
+## 5. Empty Collection: No Matching Elements
 
-Với phương thức:
+With the method:
 
 ```java
 List<Customer> findByCityOrderByIdAsc(String city);
 ```
 
-Kết quả minh họa là:
+The illustrative results are:
 
-| Đối số | Kết quả |
+| Argument | Result |
 | --- | --- |
-| `"Da Nang"` | Danh sách có khách hàng id 1 và 2 |
-| `"Hue"` | Danh sách có khách hàng id 3 |
-| `"Unknown City"` | Danh sách rỗng |
+| `"Da Nang"` | List containing customer id 1 and 2 |
+| `"Hue"` | List containing customer id 3 |
+| `"Unknown City"` | Empty list |
 
-Không có khách hàng ở thành phố được tìm không có nghĩa repository nên trả `null` thay cho danh sách. Theo hợp đồng Spring Data cho các kiểu kết quả tập hợp được hỗ trợ, người gọi nhận một kết quả rỗng tương ứng.
+Having no customers in the searched city does not mean the repository should return `null` instead of a list. Under the Spring Data contract for supported collection return types, the caller receives a corresponding empty result.
 
 ```java
 List<Customer> customers = repository.findByCityOrderByIdAsc("Unknown City");
@@ -178,25 +178,25 @@ if (customers.isEmpty()) {
 }
 ```
 
-Một fragment tự viết cũng phải tôn trọng hợp đồng đã chọn. Trả `null` ở nhánh không có dữ liệu không trở thành đúng chỉ vì phương thức do ứng dụng triển khai.
+A custom-written fragment must also respect the chosen contract. Returning `null` on the no-data branch does not become right simply because the method is implemented by the application.
 
-### 5.1. Không cần thêm Optional chỉ để diễn đạt danh sách không có phần tử
+### 5.1. No Need to Wrap in Optional Just to Express an Empty List
 
-Nếu câu hỏi chỉ là “những khách hàng nào phù hợp?”, danh sách rỗng đã biểu đạt được trường hợp không có ai. Thêm một tầng `Optional<List<Customer>>` chỉ để báo không tìm thấy thường không bổ sung ý nghĩa hữu ích và còn cần kiểm tra khả năng hỗ trợ kiểu trả về của mô-đun.
+If the question is simply “which customers match?”, an empty list already expresses the case where nobody matches. Adding an extra `Optional<List<Customer>>` layer just to signal not found usually adds no useful meaning and also requires checking module return-type support.
 
-Nếu thực sự có một trạng thái riêng như “chưa chạy tìm kiếm”, hãy biểu đạt nó bằng hợp đồng có tên rõ ở tầng ứng dụng. Đừng bắt người gọi đoán sự khác nhau giữa `Optional.empty()` và một list rỗng nếu nghiệp vụ chưa định nghĩa hai trạng thái đó.
+If there truly is a separate state such as “search has not been run yet”, express it with a clearly named contract at the application layer. Do not force callers to guess the difference between `Optional.empty()` and an empty list if the domain has not defined those two states.
 
-### 5.2. Rỗng không có nghĩa không có lỗi ở mọi bước khác
+### 5.2. Empty Does Not Mean Error-Free at Every Other Step
 
-Một query thực thi thành công có thể không tìm thấy phần tử. Ngược lại, nếu mapping thất bại hoặc kho dữ liệu không truy cập được, không được tự chuyển lỗi thành danh sách rỗng rồi hiển thị “không có khách hàng”.
+A successfully executed query can find zero elements. Conversely, if mapping fails or the data store is unreachable, do not turn the error into an empty list and display “no customers”.
 
-Giữ phân biệt này giúp hệ thống phản hồi đúng và giúp việc theo dõi lỗi không bị che khuất.
+Preserving this distinction ensures the system responds accurately and keeps error tracking from being hidden.
 
-## 6. Collection không null vẫn có thể chứa giá trị null
+## 6. A Non-Null Collection Can Still Contain Null Values
 
-Nếu truy vấn trả entity, mỗi phần tử biểu đạt một entity phù hợp. Nhưng nếu query chỉ chọn một trường nullable, kết quả nhiều phần tử có thể chứa giá trị `null` của trường đó.
+If a query returns entities, each element represents a matching entity. However, if a query selects only a nullable field, the multi-element result can contain `null` values for that field.
 
-Ví dụ JPA:
+JPA example:
 
 ```java
 @Query("select c.phone from Customer c "
@@ -204,51 +204,51 @@ Ví dụ JPA:
 List<String> findPhoneValuesByCity(@Param("city") String city);
 ```
 
-Snippet nằm trong một interface repository phù hợp, với import `java.util.List`, `org.springframework.data.jpa.repository.Query` và `org.springframework.data.repository.query.Param`.
+This snippet lives in an appropriate repository interface, importing `java.util.List`, `org.springframework.data.jpa.repository.Query`, and `org.springframework.data.repository.query.Param`.
 
-Theo dữ liệu minh họa:
+Based on the illustrative data:
 
-| Thành phố | Danh sách giá trị phone |
+| City | List of phone values |
 | --- | --- |
 | `Da Nang` | `["0901000001", null]` |
 | `Hue` | `[""]` |
 | `Unknown City` | `[]` |
 
-Ba kết quả có ý nghĩa khác nhau:
+The three results have different meanings:
 
-- `[]`: không có hàng phù hợp với query.
-- `[null]`: có một hàng phù hợp nhưng giá trị được chọn của hàng đó là `null`.
-- `[""]`: có một hàng phù hợp và giá trị là chuỗi rỗng theo giả định kho dữ liệu của ví dụ.
+- `[]`: no rows matched the query.
+- `[null]`: one row matched, but the selected value of that row is `null`.
+- `[""]`: one row matched and its value is an empty string under the example's data-store assumption.
 
-Đừng dùng `list.isEmpty()` để kết luận mọi phần tử đều có dữ liệu. Cũng không nên gọi phương thức trên từng chuỗi mà chưa xem hợp đồng về phần tử nullable.
+Do not use `list.isEmpty()` to conclude that every element has data. Nor should you invoke methods on each string without checking the contract for nullable elements.
 
-Nếu người gọi cần biết giá trị thiếu thuộc về khách hàng nào, trả riêng danh sách số điện thoại là hợp đồng thiếu thông tin. Hãy trả DTO hoặc projection có định danh cùng giá trị tương ứng.
+If the caller needs to know which customer a missing value belongs to, returning a standalone list of phone numbers is an under-specified contract. Return a DTO or projection containing the identifier together with the corresponding value.
 
-Nullability của container và nullability của phần tử là hai tầng độc lập. Annotation nói container không `null` không tự nói mọi phần tử hoặc mọi trường bên trong đều non-null.
+Container nullability and element nullability are two independent layers. An annotation stating that the container is non-`null` does not automatically mean every element or every nested field is non-null.
 
-## 7. Optional của một scalar có thể làm mất sự khác biệt
+## 7. Optional of a Scalar Can Lose the Distinction
 
-### 7.1. Query chỉ chọn một thuộc tính nullable
+### 7.1. Query Selecting Only One Nullable Property
 
-Thêm phương thức JPA sau vào repository:
+Add the following JPA method to the repository:
 
 ```java
 @Query("select c.phone from Customer c where c.id = :id")
 Optional<String> findPhoneValueById(@Param("id") Long id);
 ```
 
-Với truy vấn này, có hai đường khác nhau cùng dẫn đến một kết quả `Optional.empty()`:
+With this query, two different paths lead to the exact same `Optional.empty()` result:
 
-- Id 99 không có hàng phù hợp.
-- Id 2 có hàng phù hợp nhưng giá trị scalar được chọn là `null`.
+- Id 99 has no matching row.
+- Id 2 has a matching row, but the selected scalar value is `null`.
 
-`Optional<String>` chỉ biểu đạt có hoặc không có một chuỗi. Nó không chứa một trạng thái riêng mang nghĩa “có hàng nhưng chuỗi là null”. Bản thân `Optional` không có trạng thái hợp lệ chứa một giá trị `null` bên trong.
+`Optional<String>` only expresses the presence or absence of a string. It has no separate state meaning “row exists, but the string is null”. `Optional` itself has no valid state holding a `null` value inside.
 
-Nếu người gọi chỉ cần biết có số điện thoại hay không, việc gộp hai đường có thể là hợp đồng chấp nhận được. Nếu người gọi phải phân biệt khách hàng không tồn tại với khách hàng chưa có số điện thoại, chữ ký này không đủ thông tin.
+If the caller only needs to know whether a phone number is available, collapsing the two paths may be an acceptable contract. If the caller must distinguish a nonexistent customer from a customer without a phone number yet, this signature lacks sufficient information.
 
-### 7.2. Dùng DTO để giữ sự hiện diện của hàng
+### 7.2. Using a DTO to Preserve Row Presence
 
-Có thể trả một đối tượng chứa cả định danh và thuộc tính nullable. Ví dụ dùng record, yêu cầu Java 17 trở lên:
+You can return an object containing both the identifier and the nullable property. An example using a record, requiring Java 17 or later:
 
 ```java
 package com.example.customer;
@@ -257,9 +257,9 @@ public record CustomerContact(Long id, String phone) {
 }
 ```
 
-Trong hợp đồng này, `phone` được phép `null`. Nếu dự án áp dụng mặc định non-null, cần biểu đạt ngoại lệ nullable bằng bộ annotation tương thích của dự án.
+In this contract, `phone` is allowed to be `null`. If the project applies non-null defaults, the nullable exception must be expressed with the project's compatible annotation set.
 
-Query JPA:
+JPA query:
 
 ```java
 @Query("select new com.example.customer.CustomerContact(c.id, c.phone) "
@@ -267,41 +267,41 @@ Query JPA:
 Optional<CustomerContact> findContactById(@Param("id") Long id);
 ```
 
-Kết quả giờ giữ được sự khác biệt:
+The result now preserves the distinction:
 
-| Đối số | Kết quả |
+| Argument | Result |
 | --- | --- |
-| `1L` | Optional có DTO với id 1, phone `"0901000001"` |
-| `2L` | Optional có DTO với id 2, phone `null` |
-| `3L` | Optional có DTO với id 3, phone `""` theo giả định của ví dụ |
+| `1L` | Optional containing DTO with id 1, phone `"0901000001"` |
+| `2L` | Optional containing DTO with id 2, phone `null` |
+| `3L` | Optional containing DTO with id 3, phone `""` under the example's assumption |
 | `99L` | `Optional.empty()` |
 
-Constructor projection tạo một đối tượng kết quả cho hàng phù hợp ngay cả khi trường `phone` của hàng ấy là `null`. Id giúp giữ rõ sự hiện diện của khách hàng.
+The constructor projection creates a result object for the matching row even when the row's `phone` field is `null`. The id keeps the customer's presence clear.
 
-Đây là một ví dụ về thiết kế projection theo câu hỏi nghiệp vụ. Không cần nạp toàn bộ entity nếu người gọi chỉ cần hai thuộc tính, nhưng cũng không nên chọn quá ít dữ liệu đến mức mất thông tin cần thiết.
+This is an example of designing a projection around the domain question. There is no need to load the entire entity if the caller only needs two properties, yet you should not select so little data that essential information is lost.
 
-### 7.3. DTO không tự giải thích lý do giá trị thiếu
+### 7.3. A DTO Does Not Explain Why a Value Is Missing
 
-`phone == null` cho biết chưa có giá trị trong hợp đồng dữ liệu này. Nó không tự nói nguyên nhân là khách hàng chưa cung cấp, hệ thống chưa nhập, dữ liệu bị xóa hay thông tin không được phép hiển thị.
+`phone == null` indicates that no value exists in this data contract. On its own, it does not tell you whether the customer did not provide it, the system has not entered it, the data was deleted, or the information is not permitted to be shown.
 
-Nếu nghiệp vụ cần phân biệt các nguyên nhân, hãy mô hình hóa trạng thái đó rõ ràng. Không dùng một `null` để ngầm mã hóa nhiều tình huống mà người gọi phải đoán.
+If the business domain needs to distinguish those reasons, model that state explicitly. Do not use a single `null` to implicitly encode multiple situations that callers have to guess.
 
-## 8. Optional.map cũng có thể gộp hai trạng thái
+## 8. Optional.map Can Also Collapse Two States
 
-Ngay cả khi repository trả entity, tầng ứng dụng vẫn có thể vô tình làm mất thông tin:
+Even when the repository returns an entity, the application layer can still accidentally discard information:
 
 ```java
 Optional<String> phone = repository.findById(customerId)
         .map(Customer::getPhone);
 ```
 
-`Optional.map` trả empty nếu giá trị mà hàm ánh xạ tạo ra là `null`. Vì vậy:
+`Optional.map` returns empty if the value produced by the mapping function is `null`. Therefore:
 
-- Không có khách hàng: kết quả empty.
-- Có khách hàng nhưng `getPhone()` là `null`: kết quả cũng empty.
-- Có khách hàng với phone là chuỗi rỗng: kết quả chứa chuỗi rỗng, không phải empty.
+- No customer: result is empty.
+- Customer exists, but `getPhone()` is `null`: result is also empty.
+- Customer exists with an empty string phone: result contains an empty string, not empty.
 
-Nếu cần giữ trạng thái hàng, có thể ánh xạ sang một đối tượng luôn được tạo khi có khách hàng:
+If you need to preserve row presence, map to an object that is always constructed when the customer exists:
 
 ```java
 Optional<CustomerContact> contact = repository.findById(customerId)
@@ -309,9 +309,9 @@ Optional<CustomerContact> contact = repository.findById(customerId)
                 customer.getId(), customer.getPhone()));
 ```
 
-Đây là khác biệt về thông tin được giữ, không phải cách viết ngắn hay dài hơn.
+This is a difference in what information is preserved, not merely a shorter or longer syntax.
 
-### 8.1. Giá trị mặc định có thể làm mất thêm ý nghĩa
+### 8.1. Default Values Can Lose Even More Meaning
 
 ```java
 String displayedPhone = repository.findById(customerId)
@@ -319,140 +319,140 @@ String displayedPhone = repository.findById(customerId)
         .orElse("");
 ```
 
-Đoạn này gộp ít nhất ba trường hợp vào cùng chuỗi rỗng: không có khách hàng, khách hàng có phone `null` và khách hàng có phone vốn là `""`.
+This snippet collapses at least three cases into the same empty string: no customer, customer with `null` phone, and customer whose phone was originally `""`.
 
-Việc gộp có thể phù hợp ở một bước hiển thị cụ thể nếu trạng thái khách hàng đã được xử lý trước đó. Không nên thực hiện sớm rồi để các quyết định nghiệp vụ phía sau dựa vào một giá trị đã mất thông tin.
+Collapsing them may be appropriate at a specific presentation step once the customer's existence has already been handled. Do not collapse early and let downstream business decisions rely on a value that has lost information.
 
-Tương tự, `orElse(null)` đưa người gọi trở lại hợp đồng nullable; nó không giữ ưu điểm biểu đạt tường minh nếu các tầng sau tiếp tục quên xử lý `null`.
+Similarly, `orElse(null)` puts the caller back into a nullable contract; it does not retain the benefit of explicitness if downstream layers continue forgetting to handle `null`.
 
-### 8.2. Chọn lỗi nghiệp vụ ở ranh giới phù hợp
+### 8.2. Choosing Business Errors at the Appropriate Boundary
 
-Nếu thao tác bắt buộc khách hàng phải tồn tại, service có thể chuyển empty thành lỗi nghiệp vụ:
+If an operation requires the customer to exist, the service can turn empty into a business error:
 
 ```java
 Customer customer = repository.findById(customerId)
         .orElseThrow(() -> new CustomerNotFoundException(customerId));
 ```
 
-`CustomerNotFoundException` là kiểu exception do ứng dụng định nghĩa. Chỉ sau khi biết khách hàng tồn tại, service mới xử lý riêng chính sách cho `customer.getPhone()`.
+`CustomerNotFoundException` is an application-defined exception type. Only after confirming the customer exists does the service separately handle the policy for `customer.getPhone()`.
 
-Không nên dùng một exception “không có khách hàng” để báo trường hợp chỉ thiếu số điện thoại. Hai trạng thái có thể cần thông báo, mã lỗi hoặc bước tiếp theo khác nhau.
+Do not use a “customer not found” exception to report a case that is only missing a phone number. The two states may require different messages, error codes, or next steps.
 
-## 9. Giá trị 0, false và aggregate null
+## 9. Zero, False, and Null Aggregates
 
-### 9.1. Count và exists trả giá trị có nghĩa
+### 9.1. Count and Exists Return Meaningful Values
 
-Trong mô-đun hỗ trợ các query method tương ứng:
+In modules that support the corresponding query methods:
 
 ```java
 long countByCity(String city);
 boolean existsByCity(String city);
 ```
 
-Với thành phố không có khách hàng, kết quả là 0 và `false`. Đây là những kết quả hợp lệ của phép đếm và kiểm tra tồn tại, không phải container rỗng hay lỗi nullability.
+For a city with no customers, the results are 0 and `false`. These are valid results of counting and existence checks, not empty containers or nullability errors.
 
-Không nên chuyển mọi số 0 thành “không có kết quả”. Một tổng tiền bằng 0 hoặc một số lượng bằng 0 có thể là kết quả nghiệp vụ chính xác.
+Do not turn every 0 into “no result”. A total amount of 0 or a count of 0 can be an exact business result.
 
-### 9.2. Truy vấn tổng hợp có ngữ nghĩa riêng
+### 9.2. Aggregate Queries Have Their Own Semantics
 
-Trong truy vấn quan hệ, cần tách số hàng đầu vào khỏi số hàng kết quả của aggregate:
+In relational queries, separate the number of input rows from the number of aggregate result rows:
 
-- `COUNT` cho biết số lượng theo biểu thức được đếm; khi không có phần tử phù hợp, giá trị đếm là 0.
-- `SUM`, `AVG`, `MIN`, `MAX` có thể trả `null` khi không có giá trị đầu vào phù hợp cho phép tổng hợp.
-- Một aggregate không có `GROUP BY` có thể trả một hàng chứa giá trị `null`, dù không có hàng dữ liệu đầu vào thỏa bộ lọc.
-- Aggregate theo nhóm có thể không tạo nhóm nào, dẫn đến không có hàng kết quả nhóm.
+- `COUNT` reports the count for the counted expression; when there are no matching elements, the count is 0.
+- `SUM`, `AVG`, `MIN`, `MAX` can return `null` when there are no matching input values for the aggregation.
+- An aggregate without `GROUP BY` can return a single row containing a `null` value, even when zero input rows match the filter.
+- A grouped aggregate may produce zero groups, resulting in no grouped result rows.
 
-Đây là khác biệt giữa **không có hàng kết quả** và **có hàng kết quả chứa một giá trị tổng hợp null**. Khi ánh xạ sang `Optional` scalar, hai đường lại có thể được biểu đạt bằng cùng trạng thái empty.
+This is the difference between **no result row** and **a result row containing a null aggregate value**. When mapped to a scalar `Optional`, both paths can again be expressed by the same empty state.
 
-Ví dụ, `COUNT(c)` đếm khách hàng, còn `COUNT(c.phone)` chỉ đếm các giá trị phone không null theo ngữ nghĩa aggregate tương ứng. Với hai khách hàng ở `Da Nang` trong dữ liệu minh họa, các số đếm đó lần lượt là 2 và 1.
+For example, `COUNT(c)` counts customers, whereas `COUNT(c.phone)` counts only non-null phone values according to the corresponding aggregate semantics. With the two customers in `Da Nang` in the illustrative data, those counts are 2 and 1, respectively.
 
-Nếu báo cáo cần phân biệt “không có giao dịch” với “có giao dịch nhưng chưa có số tiền”, có thể cần trả cả số hàng, số giá trị có dữ liệu và tổng. Một scalar `Optional<BigDecimal>` không tự phân biệt được mọi trường hợp ấy.
+If a report needs to distinguish “no transactions” from “transactions exist, but amounts are missing”, it may need to return the row count, the count of non-null values, and the sum. A scalar `Optional<BigDecimal>` cannot distinguish all of those cases on its own.
 
-Việc dùng giá trị mặc định như `coalesce` hoặc đổi `null` thành 0 phải là quyết định có chủ đích. Cần biết hợp đồng đã chọn chấp nhận gộp những trạng thái nào.
+Using defaults such as `coalesce` or turning `null` into 0 must be a deliberate decision. You must know which states the chosen contract allows to be collapsed.
 
-## 10. Null đầu vào là một câu hỏi khác với null đầu ra
+## 10. Input Null Is a Different Question from Output Null
 
-Một phương thức trả `Optional` không có nghĩa mọi tham số đều được phép `null`.
+A method returning `Optional` does not mean every parameter is allowed to be `null`.
 
-### 10.1. Định danh null không phải định danh không tồn tại
+### 10.1. A Null Identifier Is Not a Nonexistent Identifier
 
-Theo hợp đồng CRUD của Spring Data, `findById` yêu cầu id không null. Với phương thức tương ứng của `CrudRepository`, truyền `null` là đầu vào không hợp lệ và có thể dẫn đến `IllegalArgumentException`, thay vì `Optional.empty()`.
+Under Spring Data's CRUD contract, `findById` requires a non-null id. For the corresponding `CrudRepository` method, passing `null` is invalid input and may result in `IllegalArgumentException`, rather than `Optional.empty()`.
 
-Cần tách:
+Keep them separate:
 
 ```java
-repository.findById(99L);  // id hợp lệ, có thể không có entity
-repository.findById(null); // vi phạm điều kiện đầu vào của hợp đồng CRUD
+repository.findById(99L);  // valid id, entity may not exist
+repository.findById(null); // violates the input precondition of the CRUD contract
 ```
 
-Kiểm tra đầu vào không được gộp vào nhánh “không tìm thấy”. Điều đó giúp người gọi sửa request sai thay vì hiểu nhầm là dữ liệu không tồn tại.
+Input validation must not be folded into the “not found” branch. This helps callers fix invalid requests instead of misinterpreting them as missing data.
 
-### 10.2. Tham số null không tự có nghĩa bỏ qua bộ lọc
+### 10.2. A Null Parameter Does Not Automatically Mean Skip the Filter
 
-Với Spring Data JPA, một điều kiện bằng trong derived query có thể được chuyển thành kiểm tra `IS NULL` khi tham số là null và hợp đồng cho phép nhận null:
+With Spring Data JPA, an equality condition in a derived query can be translated into an `IS NULL` check when the parameter is null and the contract permits receiving null:
 
 ```java
 List<Customer> findByPhone(String phone);
 ```
 
-Vì vậy, không nên gọi `findByPhone(null)` rồi mặc định nó nghĩa là “lấy mọi khách hàng, không lọc theo phone”. Nó có thể là yêu cầu tìm khách hàng có phone null.
+Therefore, do not call `findByPhone(null)` assuming it means “fetch all customers without filtering by phone”. It can be a request to find customers whose phone is null.
 
-Khi chủ đích là tìm giá trị thiếu, một tên tường minh dễ đọc hơn:
+When the intent is to find missing values, an explicit name is easier to read:
 
 ```java
 List<Customer> findByPhoneIsNull();
 ```
 
-Hỗ trợ toán tử và cách xử lý tham số cần được đối chiếu với mô-đun thực tế. Nếu hợp đồng tham số không cho phép null, lỗi đầu vào có thể được phát hiện trước khi query chạy.
+Operator support and parameter handling must be checked against the actual module. If the parameter contract forbids null, invalid input may be caught before the query runs.
 
-### 10.3. Query khai báo cần biểu thức đúng
+### 10.3. Declared Queries Need the Right Expression
 
-Trong JPQL hoặc SQL, không nên coi điều kiện `c.phone = :phone` khi bind null tự tương đương với `c.phone is null`. So sánh với null có ngữ nghĩa riêng.
+In JPQL or SQL, do not assume `c.phone = :phone` when bound to null is automatically equivalent to `c.phone is null`. Comparisons with null have their own semantics.
 
-Nếu thiết kế tham số null có nghĩa bỏ bộ lọc, query JPA có thể biểu đạt chủ đích bằng một điều kiện như:
+If the design intends a null parameter to skip the filter, a JPA query can express that intent with a condition like:
 
 ```sql
 where (:phone is null or c.phone = :phone)
 ```
 
-Nếu thiết kế null có nghĩa tìm giá trị thiếu, cần dùng điều kiện phù hợp với ý nghĩa đó. Nếu null không được phép, hãy từ chối đầu vào.
+If the design intends null to search for missing values, use a condition matching that meaning. If null is forbidden, reject the input.
 
-| Ý nghĩa muốn có khi tham số không có giá trị | Hợp đồng cần thiết |
+| Intended meaning when parameter has no value | Required contract |
 | --- | --- |
-| Đầu vào sai | Kiểm tra hoặc khai báo non-null phù hợp |
-| Bỏ bộ lọc phone | Thiết kế predicate tùy chọn rõ ràng |
-| Chỉ tìm phone thiếu giá trị | Điều kiện `IS NULL` hoặc toán tử tương ứng |
-| Chưa quyết định có lọc hay không | Mô hình tiêu chí cần biểu đạt thêm trạng thái |
+| Invalid input | Appropriate validation or non-null declaration |
+| Skip the phone filter | Explicit optional predicate design |
+| Find only missing phone values | `IS NULL` condition or equivalent operator |
+| Undecided whether to filter or not | Criteria model needs to express an extra state |
 
-Không có một quy tắc null duy nhất tự động phù hợp cho cả bốn yêu cầu này.
+No single null rule automatically fits all four of these requirements.
 
-## 11. Nullability ở Java không thay thế ràng buộc dữ liệu
+## 11. Java Nullability Does Not Replace Data Constraints
 
-Có thể cần phối hợp nhiều tầng hợp đồng:
+Multiple contract layers may need to coordinate:
 
-| Tầng | Câu hỏi được giải quyết |
+| Layer | Question addressed |
 | --- | --- |
-| Kiểu kết quả repository | Có một hay nhiều kết quả, biểu đạt thiếu kết quả thế nào? |
-| Annotation nullability | Tham số, kết quả hoặc phần tử nào được phép null theo công cụ và cơ chế hỗ trợ? |
-| Mapping và schema | Trường nào được lưu null, ràng buộc nào thực sự được áp dụng? |
-| Validation | Dữ liệu nhận vào có đáp ứng quy tắc định dạng và nghiệp vụ không? |
-| Service | Khi không có entity hoặc thiếu thuộc tính, quy trình phải làm gì? |
+| Repository return type | Are there one or many results, and how is absence expressed? |
+| Nullability annotations | Which parameters, results, or elements are allowed to be null per tooling and runtime support? |
+| Mapping and schema | Which fields can store null, and which constraints are actually enforced? |
+| Validation | Does incoming data satisfy format and business rules? |
+| Service | When an entity is absent or a property is missing, what must the workflow do? |
 
-Một cột `NOT NULL` không bảo đảm truy vấn theo id luôn tìm thấy entity. Ngược lại, kết quả `Optional<Customer>` có giá trị không bảo đảm mọi cột của entity đều `NOT NULL`.
+A `NOT NULL` column does not guarantee a lookup by id will always find an entity. Conversely, a present `Optional<Customer>` result does not guarantee every column on the entity is `NOT NULL`.
 
-Annotation ở tầng Java cũng không tự sửa dữ liệu cũ hoặc tạo ràng buộc DB đã được triển khai đúng. Các cấu hình sinh schema, migration và trạng thái schema thực tế cần được quản lý riêng.
+Java-layer annotations also do not automatically fix legacy data or create properly deployed DB constraints. Schema generation settings, migrations, and actual schema state must be managed separately.
 
-Tương tự, khai báo kết quả collection không null không có nghĩa runtime sẽ tự kiểm tra đệ quy mọi phần tử và trường con. Mức phân tích tĩnh và kiểm tra runtime phụ thuộc bộ annotation, công cụ và nền tảng được dùng.
+Likewise, declaring a non-null collection result does not mean the runtime will recursively check every element and child field. The level of static analysis and runtime checking depends on the annotation set, tooling, and platform in use.
 
-Khi thay đổi hợp đồng từ nullable sang non-null, cần xác định nguồn dữ liệu và đường trả kết quả nào phải thay đổi. Chỉ thêm annotation có thể làm một trường hợp trước đây trả null chuyển thành exception mà chưa xử lý được ý nghĩa nghiệp vụ.
+When changing a contract from nullable to non-null, identify which data sources and return paths must change. Simply adding an annotation can turn a case that previously returned null into an exception without handling its business meaning.
 
-## 12. Chuyển ngữ nghĩa sang service và API
+## 12. Translating Semantics to Services and APIs
 
-### 12.1. Tìm một đối tượng
+### 12.1. Finding a Single Object
 
-Với thao tác đọc một khách hàng theo id, tầng ứng dụng có thể chọn báo không tìm thấy nếu `Optional` empty. Nếu khách hàng tồn tại nhưng phone null, vẫn có đối tượng khách hàng hợp lệ để trả, cùng một thuộc tính chưa có giá trị theo hợp đồng.
+For an operation reading one customer by id, the application layer can choose to report not found if the `Optional` is empty. If the customer exists with a null phone, there is still a valid customer object to return, along with a property that has no value under the contract.
 
-Ví dụ dữ liệu API cho khách hàng hiện có:
+Example API payload for an existing customer:
 
 ```json
 {
@@ -461,118 +461,118 @@ Ví dụ dữ liệu API cho khách hàng hiện có:
 }
 ```
 
-Không nên biến riêng thuộc tính phone null thành kết luận toàn bộ khách hàng không tồn tại.
+Do not turn a null phone property alone into the conclusion that the entire customer does not exist.
 
-### 12.2. Tìm một tập đối tượng
+### 12.2. Finding a Set of Objects
 
-Với thao tác liệt kê, không có phần tử phù hợp có thể được biểu đạt bằng mảng rỗng:
+For a listing operation, having no matching elements can be expressed with an empty array:
 
 ```json
 []
 ```
 
-Đó là kết quả thành công của truy vấn trong phạm vi đã xác định. Nó khác một phản hồi lỗi vì kho dữ liệu không hoạt động.
+That is a successful query result within the defined scope. It differs from an error response caused by an unavailable data store.
 
-### 12.3. Giữ phân biệt đến khi có lý do gộp
+### 12.3. Preserve Distinctions Until There Is a Reason to Collapse
 
-Một giao diện có thể muốn hiển thị “Chưa có số điện thoại” thay cho thuộc tính null. Việc đó nên diễn ra ở nơi hiểu ngữ cảnh hiển thị, sau khi sự tồn tại của khách hàng đã được xác định.
+A UI may want to display “No phone number provided” in place of a null property. That should happen where display context is understood, after the customer's existence has already been established.
 
-Cấu hình serialization cũng có thể bỏ các trường null. Nếu người tiêu thụ cần phân biệt trường bị bỏ với trường có giá trị null, hợp đồng API phải quy định rõ và cấu hình phải phù hợp.
+Serialization configuration may also omit null fields. If consumers need to distinguish an omitted field from a field whose value is null, the API contract must state this clearly and the configuration must match.
 
-Ở đầu vào cập nhật, “không gửi trường phone” cũng có thể khác “gửi phone bằng null”. Đây là câu hỏi của hợp đồng cập nhật, không thể giải quyết chỉ bằng kiểu trả về của repository.
+On update inputs, “omitting the phone field” can also differ from “sending phone as null”. That is a question of the update contract and cannot be solved solely by repository return types.
 
-## 13. Những cách xử lý dễ làm sai ngữ nghĩa
+## 13. Patterns That Easily Corrupt Semantics
 
-### Bắt mọi lỗi rồi trả rỗng
+### Catching All Errors and Returning Empty
 
-Không biến lỗi query hoặc mất kết nối thành `Optional.empty()` hoặc `List.of()` chỉ để tránh exception. Người dùng và hệ thống giám sát sẽ không phân biệt được không có dữ liệu với truy vấn thất bại.
+Do not turn query errors or lost connections into `Optional.empty()` or `List.of()` just to avoid exceptions. Users and monitoring systems will be unable to tell missing data apart from a failed query.
 
-### Đổi null thành chuỗi rỗng ở mọi tầng
+### Converting Null to Empty String at Every Layer
 
-Cách này có thể làm dữ liệu hiển thị dễ hơn trong một trường hợp, nhưng cũng xóa khác biệt giữa thiếu giá trị và một chuỗi đã được cung cấp. Chính sách chuẩn hóa cần nhất quán với validation, lưu trữ và truy vấn.
+This approach may make display easier in one scenario, but it erases the difference between a missing value and a string that was explicitly provided. Normalization policies must remain consistent with validation, storage, and querying.
 
-### Lọc bỏ phần tử null mà không xem lại số lượng
+### Filtering Out Null Elements Without Revisiting Counts
 
-Nếu query scalar trả hai hàng, trong đó một giá trị null, lọc bỏ null sẽ chỉ còn một phần tử. Kết quả mới đếm các giá trị có dữ liệu, không còn đại diện đầy đủ cho số bản ghi phù hợp.
+If a scalar query returns two rows, one of which is null, filtering out null leaves only one element. The new result counts populated values and no longer fully represents the number of matching records.
 
-Nếu báo cáo cần tỷ lệ khách hàng thiếu phone, thao tác lọc sớm này có thể làm sai mẫu số hoặc mất định danh cần xử lý.
+If a report needs the percentage of customers missing a phone number, this early filtering can skew the denominator or drop the identifiers that need follow-up.
 
-### Dùng Optional như một hộp chứa null
+### Using Optional as a Box for Null
 
-`Optional.of(null)` không tạo một Optional “có giá trị null”; nó gây lỗi. `Optional.ofNullable(null)` trả empty và vì vậy cũng không giữ trạng thái “có hàng nhưng giá trị null”.
+`Optional.of(null)` does not create an Optional “holding a null value”; it throws an error. `Optional.ofNullable(null)` returns empty and therefore also fails to preserve the state “row exists, value is null”.
 
-Muốn giữ sự hiện diện của hàng, cần một đối tượng kết quả như DTO đã minh họa, hoặc một mô hình trạng thái được đặt tên rõ.
+To preserve row presence, use a result object such as the DTO illustrated above, or an explicitly named state model.
 
-### Coi null là một lý do nghiệp vụ duy nhất
+### Treating Null as a Single Business Reason
 
-Một giá trị thiếu không tự giải thích được nguyên nhân thiếu. Khi quy trình cần biết nguyên nhân, hãy bổ sung trạng thái dữ liệu thay vì để nhiều nhánh nghiệp vụ suy diễn khác nhau từ cùng một null.
+A missing value does not explain why it is missing. When a workflow needs to know the cause, add explicit data states rather than letting multiple business branches infer different meanings from the same null.
 
-## 14. Thiết kế và kiểm chứng hợp đồng
+## 14. Designing and Verifying the Contract
 
-Trước khi viết repository method, có thể đi qua các câu hỏi:
+Before writing a repository method, walk through these questions:
 
-1. Kết quả là entity, scalar, projection hay tập hợp?
-2. Số phần tử hợp lệ là không, một hay nhiều?
-3. Có cần phân biệt không có hàng với có hàng chứa giá trị null không?
-4. Container, phần tử và các thuộc tính được phép null ở tầng nào?
-5. Tham số null bị cấm, biểu đạt giá trị thiếu hay có nghĩa bỏ bộ lọc?
-6. Các giá trị mặc định như 0 hoặc chuỗi rỗng có làm mất trạng thái cần thiết không?
-7. Trường hợp không có dữ liệu là bình thường hay là lỗi nghiệp vụ của thao tác?
-8. Lỗi hạ tầng được giữ riêng bằng cách nào?
+1. Is the result an entity, scalar, projection, or collection?
+2. Is the valid element count zero, one, or many?
+3. Is it necessary to distinguish no row from a row containing a null value?
+4. At which layers are the container, elements, and properties allowed to be null?
+5. Is a null parameter forbidden, used to represent a missing value, or meant to skip the filter?
+6. Do default values like 0 or empty strings lose a necessary state?
+7. Is having no data normal, or is it a business error for the operation?
+8. How are infrastructure errors kept separate?
 
-Trong dự án thực tế, các ca kiểm chứng nên phản ánh những câu trả lời đó:
+In a real project, verification cases should reflect those answers:
 
-| Ca | Điều cần quan sát |
+| Case | What to observe |
 | --- | --- |
-| Id 99 không tồn tại | Entity query trả empty theo hợp đồng |
-| Id 2 tồn tại, phone null | Entity hoặc DTO vẫn hiện diện |
-| Scalar phone của id 2 | Optional scalar có thể empty; không suy ra thiếu entity |
-| Thành phố không có khách hàng | List rỗng, không phải container null |
-| Scalar nhiều hàng có trường null | Giữ đúng số hàng và ngữ nghĩa phần tử |
-| Phone là chuỗi rỗng | Không tự đồng nhất với null nếu hợp đồng chưa chọn vậy |
-| Query đơn có nhiều kết quả | Không âm thầm chọn một dòng ngoài hợp đồng |
-| Tham số id null | Bị xử lý như đầu vào không hợp lệ theo hợp đồng CRUD |
-| Tham số filter null | Hành vi đúng chính sách đã chọn |
-| Count không có dữ liệu | Giá trị 0 có nghĩa, không bị báo thiếu kết quả |
-| Aggregate thiếu giá trị | Không bị nhầm với 0 khi cần giữ khác biệt |
-| Kho dữ liệu lỗi | Không bị chuyển thành kết quả rỗng |
+| Id 99 does not exist | Entity query returns empty per the contract |
+| Id 2 exists, phone null | Entity or DTO remains present |
+| Scalar phone of id 2 | Scalar Optional may be empty; do not infer missing entity |
+| City with no customers | Empty list, not a null container |
+| Multi-row scalar with null field | Preserves row count and element semantics |
+| Phone is empty string | Not automatically equated with null unless the contract chooses so |
+| Single query with multiple results | Does not silently pick one row outside the contract |
+| Null id parameter | Handled as invalid input per the CRUD contract |
+| Null filter parameter | Behavior matches the chosen policy |
+| Count with no data | Meaningful 0 value, not reported as missing result |
+| Aggregate missing values | Not confused with 0 when distinction must be kept |
+| Data store failure | Not converted into an empty result |
 
-Mock trả một `Optional` hoặc danh sách định sẵn có thể kiểm chứng logic service. Nó không chứng minh JPA mapping, query aggregate, tham số null hoặc nullability runtime đang hoạt động đúng. Những đặc tính đó cần mức kiểm chứng tích hợp phù hợp với mô-đun và kho dữ liệu.
+A mock returning a predefined `Optional` or list can verify service logic. It does not prove that JPA mapping, aggregate queries, null parameters, or runtime nullability behave properly. Those characteristics require an integration-level verification suited to the module and data store.
 
-## 15. Tình huống tự đánh giá
+## 15. Self-Assessment Scenarios
 
-### A. Không có số điện thoại hay không có khách hàng?
+### A. No Phone Number or No Customer?
 
-Repository dùng `Optional<String>` để lấy phone theo id. Cả id không tồn tại lẫn id có phone null đều cho empty. Service trả cùng một lỗi “khách hàng không tồn tại”.
+A repository uses `Optional<String>` to fetch phone by id. Both a nonexistent id and an id with a null phone return empty. The service returns the same “customer does not exist” error.
 
-Xác định thông tin đã bị mất và thiết kế lại kết quả để service phân biệt hai trường hợp. Giải thích vai trò của định danh trong DTO hoặc projection.
+Identify what information was lost and redesign the result so the service can distinguish the two cases. Explain the role of the identifier in a DTO or projection.
 
-### B. List rỗng và list chứa null
+### B. Empty List vs. List Containing Null
 
-Một query scalar trả `[null]`, nhưng người viết cho rằng nó tương đương `[]` vì “không có số điện thoại”. Báo cáo cần đếm số khách hàng phù hợp và tỷ lệ thiếu phone.
+A scalar query returns `[null]`, but the author treats it as equivalent to `[]` because “there is no phone number”. A report needs to count matching customers and the missing-phone rate.
 
-Giải thích khác biệt về số hàng và lý do việc thay `[null]` bằng `[]` có thể làm sai báo cáo. Nêu hợp đồng dữ liệu phù hợp hơn nếu cần biết khách hàng nào thiếu giá trị.
+Explain the difference in row count and why replacing `[null]` with `[]` can corrupt the report. Propose a better data contract when you need to know which customers are missing values.
 
-### C. Optional.map làm mất trạng thái
+### C. Optional.map Losing State
 
-Service lấy `findById(id).map(Customer::getPhone).orElse("")` rồi dựa vào chuỗi rỗng để quyết định có tạo khách hàng mới hay không.
+A service computes `findById(id).map(Customer::getPhone).orElse("")` and then relies on the empty string to decide whether to create a new customer.
 
-Liệt kê các trạng thái đã bị gộp và chỉ ra vì sao quyết định tạo mới không nên dựa trên kết quả ấy.
+List the states that were collapsed and explain why the creation decision should not rely on that result.
 
-### D. Null nghĩa là gì trong filter?
+### D. What Does Null Mean in a Filter?
 
-Một endpoint nhận `phone = null`. Thành viên thứ nhất hiểu là bỏ lọc, người thứ hai hiểu là chỉ tìm dữ liệu thiếu phone, còn người thứ ba cho rằng đầu vào sai.
+An endpoint receives `phone = null`. The first team member interprets it as skipping the filter, the second interprets it as finding only records missing a phone, and the third considers it invalid input.
 
-Thiết kế hợp đồng tiêu chí đủ rõ cho yêu cầu đã chọn. Phân biệt derived equality, điều kiện `IS NULL` và predicate tùy chọn trong query khai báo.
+Design a criteria contract clear enough for the chosen requirement. Distinguish derived equality, `IS NULL` conditions, and optional predicates in declared queries.
 
-### E. Tổng bằng 0 và chưa có giá trị để tổng hợp
+### E. Total of 0 vs. No Values to Aggregate
 
-Một báo cáo đổi mọi kết quả tổng hợp null thành 0. Sau đó người dùng không còn phân biệt được chưa có giao dịch với tổng giao dịch bằng 0.
+A report converts every null aggregate result into 0. Afterwards, users can no longer distinguish having no transactions from having transactions totaling 0.
 
-Xác định thông tin cần trả thêm và nơi hợp lý để quyết định có hiển thị giá trị mặc định hay không.
+Identify the additional information that needs to be returned and the appropriate place to decide whether to display a default value.
 
-### F. Thêm non-null để sửa lỗi
+### F. Adding Non-Null to Fix a Bug
 
-Nhóm thêm một hợp đồng non-null vào phương thức trả entity nhưng chưa xử lý trường hợp không có hàng. Lỗi null ở phía gọi được thay bằng exception ở ranh giới repository.
+A team adds a non-null contract to a method returning an entity without handling the no-row case. Null errors on the caller side are replaced by exceptions at the repository boundary.
 
-Giải thích điều đã thay đổi và điều chưa được giải quyết. Đề xuất cách lựa chọn giữa Optional, kết quả nullable và lỗi nghiệp vụ phù hợp với thao tác.
+Explain what changed and what remains unresolved. Propose how to choose among Optional, nullable results, and business errors appropriate to the operation.

@@ -1,34 +1,34 @@
-# Chuyển completion, availability và ánh xạ lỗi sang API mới
+# Migrating Completion, Availability, and Exception Mapping to the New APIs
 
-Spring Shell 4.0 thiết kế lại cách khai báo command và các phần mở rộng gắn với command. Ba khu vực thường cần sửa khi nâng cấp từ 3.4.x là gợi ý hoàn thành lệnh (completion), điều kiện command có thể chạy (availability) và cách chuyển exception thành trạng thái thoát (exit status).
+Spring Shell 4.0 redesigns how commands and their extensions are declared. Three areas that commonly require updates when upgrading from 3.4.x are command completion suggestions (completion), conditions under which a command can run (availability), and how exceptions are mapped to exit status.
 
-Trong Spring Shell 3, completion thường được khai báo riêng cho từng option, availability dùng annotation hoặc method riêng, còn xử lý exception được chia qua nhiều API. Spring Shell 4 gom các phần tùy chỉnh này vào hợp đồng của từng command: `CompletionProvider`, `AvailabilityProvider` và `ExitStatusExceptionMapper`.
+In Spring Shell 3, completion was typically declared per option, availability used separate annotations or methods, and exception handling was spread across multiple APIs. Spring Shell 4 consolidates these customizations into each command's contract: `CompletionProvider`, `AvailabilityProvider`, and `ExitStatusExceptionMapper`.
 
-Hướng dẫn này tập trung vào ba thay đổi đó. Trước khi chuyển, hãy nâng ứng dụng lên bản Spring Shell 3.4.x mới nhất để xử lý các deprecation và thay đổi trung gian. Spring Shell 4 dựa trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên; hãy nâng nền tảng dependency tương ứng trước khi sửa API command.
+This guide focuses on those three changes. Before migrating, upgrade the application to the latest Spring Shell 3.4.x release to address deprecations and intermediate changes. Spring Shell 4 is based on Spring Framework 7 and requires Spring Boot 4 or later; upgrade the underlying dependency platform accordingly before modifying command APIs.
 
-## 1. Bảng ánh xạ API cũ và mới
+## 1. Old-to-New API Mapping Table
 
-| Chức năng | Spring Shell 3.4.x | Spring Shell 4.x |
+| Feature | Spring Shell 3.4.x | Spring Shell 4.x |
 |---|---|---|
-| Gợi ý giá trị của từng option | `ValueProvider`, `@ShellOption(valueProvider = ...)`, `@OptionValues` | `CompletionProvider` ở cấp command, gắn bằng `@Command(completionProvider = "...")` |
-| Gợi ý enum và file | `EnumValueProvider`, `FileValueProvider` | `EnumCompletionProvider`, `FileNameCompletionProvider` |
-| Gộp nhiều nguồn gợi ý | Các provider/resolver theo từng option | `CompositeCompletionProvider` |
-| Availability theo annotation command | `@CommandAvailability(provider = "...")` | Thuộc tính `availabilityProvider` của `@Command` |
-| Availability của legacy `@ShellMethod` | `@ShellMethodAvailability` hoặc method `<commandName>Availability()` | Chuyển command sang `@Command` và dùng `availabilityProvider` |
-| Kiểu trả về availability | `Availability` | `Availability` |
-| Xử lý exception | `CommandExceptionResolver`, `CommandHandlingResult`, `@ExceptionResolver`, `@ExitCode` | `ExitStatusExceptionMapper` trả về `ExitStatus` |
-| Ánh xạ exit code bằng builder | `withErrorHandling().resolver(...)`, `withExitCode().map(...)` | `Command.Builder.exitStatusExceptionMapper(...)` |
-| Trạng thái command | Các API exit code/result tách rời | `ExitStatus(code, description)` |
+| Per-option value suggestions | `ValueProvider`, `@ShellOption(valueProvider = ...)`, `@OptionValues` | Command-level `CompletionProvider`, attached via `@Command(completionProvider = "...")` |
+| Enum and file suggestions | `EnumValueProvider`, `FileValueProvider` | `EnumCompletionProvider`, `FileNameCompletionProvider` |
+| Combining multiple suggestion sources | Per-option providers/resolvers | `CompositeCompletionProvider` |
+| Command-annotation availability | `@CommandAvailability(provider = "...")` | `availabilityProvider` attribute on `@Command` |
+| Availability for legacy `@ShellMethod` | `@ShellMethodAvailability` or `<commandName>Availability()` method | Migrate command to `@Command` and use `availabilityProvider` |
+| Availability return type | `Availability` | `Availability` |
+| Exception handling | `CommandExceptionResolver`, `CommandHandlingResult`, `@ExceptionResolver`, `@ExitCode` | `ExitStatusExceptionMapper` returning `ExitStatus` |
+| Builder exit code mapping | `withErrorHandling().resolver(...)`, `withExitCode().map(...)` | `Command.Builder.exitStatusExceptionMapper(...)` |
+| Command status | Separate exit code/result APIs | `ExitStatus(code, description)` |
 
-Các tên package cũng thay đổi. Trong Spring Shell 4, các API command mới nằm dưới `org.springframework.shell.core.command`; completion và availability có package con riêng. Không chỉ đổi tên import rồi giữ nguyên cách tổ chức cũ: cần chuyển logic về đúng cấp command mới.
+Package names also changed. In Spring Shell 4, the new command APIs reside under `org.springframework.shell.core.command`; completion and availability have their own subpackages. Do not just rename imports and keep the old organization: move the logic to the new command level.
 
-## 2. Chuyển completion từ ValueProvider sang CompletionProvider
+## 2. Migrating Completion from ValueProvider to CompletionProvider
 
-### Cách làm trong Spring Shell 3
+### Approach in Spring Shell 3
 
-Với command khai báo bằng `@ShellMethod`, mỗi option có thể chỉ định một `ValueProvider` qua `@ShellOption(valueProvider = ...)`. Provider nhận `CompletionContext` và trả về danh sách `CompletionProposal`.
+For commands declared with `@ShellMethod`, each option could specify a `ValueProvider` via `@ShellOption(valueProvider = ...)`. The provider receives `CompletionContext` and returns a list of `CompletionProposal`.
 
-Ví dụ provider gợi ý tên project:
+Example provider suggesting project names:
 
 ~~~java
 import java.util.List;
@@ -56,7 +56,7 @@ class ProjectNameValueProvider implements ValueProvider {
 }
 ~~~
 
-Command gắn provider vào option:
+Command attaching the provider to an option:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -72,18 +72,18 @@ class ProjectCommands {
                     value = "--name",
                     valueProvider = ProjectNameValueProvider.class)
             String projectName) {
-        // Triển khai project.
+        // Deploy project.
     }
 }
 ~~~
 
-Với command registration dạng builder, completion cũng được đặt ở từng option. Cách làm này dễ hiểu khi các giá trị gợi ý độc lập, nhưng khó phối hợp khi gợi ý của option này phụ thuộc vào option khác.
+With builder-based command registration, completion was likewise configured per option. That approach is straightforward when suggested values are independent, but awkward to coordinate when one option's suggestions depend on another option.
 
-### Cách làm trong Spring Shell 4
+### Approach in Spring Shell 4
 
-Spring Shell 4 dùng `CompletionProvider` ở cấp command. Provider nhận toàn bộ `CompletionContext`, có thể xem các từ đã nhập, từ hiện tại, command và option đang được hoàn thành. Nhờ đó, một provider có thể đưa ra gợi ý dựa trên nhiều option trong cùng một dòng lệnh.
+Spring Shell 4 uses command-level `CompletionProvider`. The provider receives the full `CompletionContext`, allowing it to inspect already-entered words, the current word, the command, and the option being completed. As a result, a single provider can generate suggestions based on multiple options on the same command line.
 
-Khai báo command và provider:
+Declaring the command and provider:
 
 ~~~java
 import java.util.List;
@@ -105,7 +105,7 @@ class ProjectCommands {
     public void deploy(
             @Option(longName = "name") String projectName,
             @Option(longName = "include-archived") boolean includeArchived) {
-        // Triển khai project.
+        // Deploy project.
     }
 
     @Bean
@@ -126,21 +126,21 @@ class ProjectCommands {
 }
 ~~~
 
-Trong ví dụ, provider xem các từ đã nhập để quyết định có đưa project đã lưu trữ vào danh sách hay không. `currentWord()` cung cấp từ tại vị trí con trỏ; `getWords()` cung cấp các từ trong buffer, không bao gồm tên command. `CompletionProposal` biểu diễn một gợi ý hoàn chỉnh mà shell có thể chèn vào dòng lệnh.
+In this example, the provider inspects the entered words to decide whether to include archived projects in the list. `currentWord()` supplies the word at the cursor position; `getWords()` supplies the words in the buffer, excluding the command name. `CompletionProposal` represents a complete suggestion that the shell can insert into the command line.
 
-Tên bean được tham chiếu bởi thuộc tính `completionProvider` của `@Command`. Bean có thể là một lambda như ví dụ, hoặc một lớp riêng triển khai `CompletionProvider` nếu logic phức tạp và cần kiểm thử độc lập.
+The bean name is referenced by the `completionProvider` attribute of `@Command`. The bean can be a lambda as in the example, or a separate class implementing `CompletionProvider` if the logic is complex and needs independent unit testing.
 
-### Dùng các provider tích hợp sẵn
+### Using Built-in Providers
 
-Spring Shell 4 cung cấp các provider thường dùng:
+Spring Shell 4 provides common built-in providers:
 
-| Provider | Mục đích |
+| Provider | Purpose |
 |---|---|
-| `EnumCompletionProvider` | Gợi ý các giá trị của enum |
-| `FileNameCompletionProvider` | Gợi ý file và thư mục từ working directory |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider |
+| `EnumCompletionProvider` | Suggests enum values |
+| `FileNameCompletionProvider` | Suggests files and directories from the working directory |
+| `CompositeCompletionProvider` | Combines multiple providers |
 
-Ví dụ kết hợp provider cho enum và tên người dùng:
+Example combining providers for an enum and user names:
 
 ~~~java
 import java.util.List;
@@ -164,26 +164,26 @@ CompletionProvider greetingCompletion() {
 }
 ~~~
 
-Khi dùng enum, kiểm tra tên option truyền vào `EnumCompletionProvider` trùng với `longName` của `@Option`. Với file path, có thể dùng `FileNameCompletionProvider` thay vì tự duyệt thư mục.
+When using enums, verify that the option name passed to `EnumCompletionProvider` matches the `@Option`'s `longName`. For file paths, use `FileNameCompletionProvider` rather than scanning directories manually.
 
-### Những API completion cần loại bỏ khi nâng cấp
+### Completion APIs to Remove When Upgrading
 
-- Bỏ các lớp tự viết chỉ triển khai `ValueProvider`; chuyển logic sang `CompletionProvider`.
-- Bỏ thuộc tính `valueProvider` khỏi `@ShellOption` khi chuyển sang mô hình command mới.
-- Bỏ `@OptionValues`; annotation này không còn được dùng trong Spring Shell 4.
-- Thay `EnumValueProvider` bằng `EnumCompletionProvider`.
-- Thay `FileValueProvider` bằng `FileNameCompletionProvider`.
-- Lưu ý built-in command `completion` đã bị loại bỏ trong Spring Shell 4. `CompletionProvider` điều khiển gợi ý trong shell tương tác; cấu hình completion cho Bash, Zsh hoặc shell hệ điều hành khác cần theo cơ chế riêng của shell đó.
+- Remove custom classes that only implement `ValueProvider`; move the logic to `CompletionProvider`.
+- Remove the `valueProvider` attribute from `@ShellOption` when migrating to the new command model.
+- Remove `@OptionValues`; this annotation is no longer used in Spring Shell 4.
+- Replace `EnumValueProvider` with `EnumCompletionProvider`.
+- Replace `FileValueProvider` with `FileNameCompletionProvider`.
+- Note that the built-in `completion` command has been removed in Spring Shell 4. `CompletionProvider` drives suggestions inside the interactive shell; generating completion scripts for Bash, Zsh, or other OS shells must follow each shell's own mechanism.
 
-Đừng tạo một `CompletionProvider` riêng cho từng option nếu chúng có thể dùng chung logic. Một provider cấp command giúp nhìn thấy ngữ cảnh đầy đủ và tránh nhân bản bean.
+Do not create a separate `CompletionProvider` for each option when they can share logic. A command-level provider sees the full context and avoids duplicating beans.
 
-## 3. Chuyển availability sang thuộc tính của @Command
+## 3. Moving Availability to a @Command Attribute
 
-Availability cho biết command có thể thực thi trong trạng thái hiện tại hay không. Ví dụ, `project deploy` chỉ chạy sau khi người dùng đã đăng nhập vào máy chủ hoặc đã chọn workspace.
+Availability indicates whether a command can execute in the current state. For example, `project deploy` only runs after the user has logged into a server or selected a workspace.
 
-### Cách làm trong Spring Shell 3
+### Approach in Spring Shell 3
 
-Với mô hình annotation command mới của Spring Shell 3, có thể đặt `@CommandAvailability` trên method command và chỉ định bean cung cấp trạng thái:
+In Spring Shell 3's new command annotation model, you could place `@CommandAvailability` on a command method and specify the bean providing availability status:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -195,7 +195,7 @@ import org.springframework.shell.command.annotation.CommandAvailability;
 @Command(command = "project deploy")
 @CommandAvailability(provider = "deployAvailability")
 public void deploy() {
-    // Triển khai project.
+    // Deploy project.
 }
 
 @Bean
@@ -206,11 +206,11 @@ AvailabilityProvider deployAvailability() {
 }
 ~~~
 
-Nếu ứng dụng vẫn dùng legacy `@ShellMethod`, availability thường được xác định bằng method trả về `Availability`, chẳng hạn `deployAvailability()`, hoặc được chỉ định qua `@ShellMethodAvailability`.
+If the application still used legacy `@ShellMethod`, availability was usually determined by a method returning `Availability`, such as `deployAvailability()`, or specified via `@ShellMethodAvailability`.
 
-### Cách làm trong Spring Shell 4
+### Approach in Spring Shell 4
 
-Trong Spring Shell 4, `@Command` có thuộc tính `availabilityProvider`. Không cần annotation riêng `@CommandAvailability`:
+In Spring Shell 4, `@Command` has an `availabilityProvider` attribute. No separate `@CommandAvailability` annotation is needed:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -226,7 +226,7 @@ class ProjectCommands {
 
     @Command(name = "project connect")
     public void connect() {
-        // Thực hiện kết nối.
+        // Perform connection.
         connected = true;
     }
 
@@ -234,7 +234,7 @@ class ProjectCommands {
             name = "project deploy",
             availabilityProvider = "deployAvailability")
     public void deploy() {
-        // Triển khai project.
+        // Deploy project.
     }
 
     @Bean
@@ -246,42 +246,42 @@ class ProjectCommands {
 }
 ~~~
 
-`AvailabilityProvider` là một functional interface cung cấp `Availability`. Khi command chưa khả dụng, trả về `Availability.unavailable(reason)` với lý do ngắn gọn, dễ ghép vào câu thông báo của shell. Khi trạng thái hợp lệ, trả về `Availability.available()`.
+`AvailabilityProvider` is a functional interface supplying `Availability`. When a command is unavailable, return `Availability.unavailable(reason)` with a concise reason that reads naturally inside the shell's message. When the state is valid, return `Availability.available()`.
 
-Lý do nên là một cụm từ tự nhiên, viết thường và không có dấu chấm cuối, vì shell sẽ ghép nó sau cụm “because”. Ví dụ `you are not connected` tạo thông báo dễ đọc hơn một câu hoàn chỉnh có dấu chấm.
+The reason should be a natural, lowercase phrase without a trailing period, because the shell appends it after "because". For example, `you are not connected` reads much better than a full sentence ending with a period.
 
-### Chuyển từ ShellMethodAvailability
+### Migrating from ShellMethodAvailability
 
-Nếu code cũ dựa vào quy ước method như `deployAvailability()` hoặc dùng `@ShellMethodAvailability`, hãy:
+If old code relies on a method naming convention such as `deployAvailability()` or uses `@ShellMethodAvailability`:
 
-1. Chuyển command từ `@ShellMethod` sang method được đánh dấu `@Command`.
-2. Đưa logic kiểm tra trạng thái vào bean triển khai `AvailabilityProvider`.
-3. Gắn bean bằng `@Command(availabilityProvider = "deployAvailability")`.
-4. Xóa method availability cũ và annotation legacy sau khi không còn nơi sử dụng.
+1. Migrate the command from `@ShellMethod` to a method annotated with `@Command`.
+2. Move the state-checking logic into a bean implementing `AvailabilityProvider`.
+3. Attach the bean with `@Command(availabilityProvider = "deployAvailability")`.
+4. Delete the old availability method and legacy annotation once no references remain.
 
-Một `AvailabilityProvider` có thể được dùng chung bởi nhiều command nếu chúng phụ thuộc cùng một trạng thái. Nếu mỗi command có quy tắc khác nhau, tạo provider riêng để lý do unavailable phản ánh đúng điều kiện.
+A single `AvailabilityProvider` can be shared across multiple commands if they depend on the same state. If each command has distinct rules, create separate providers so the unavailable reason accurately reflects each condition.
 
-### Availability không thay thế kiểm tra nghiệp vụ
+### Availability Does Not Replace Business Validation
 
-Availability cải thiện trải nghiệm người dùng bằng cách báo trước command chưa thể chạy. Service nghiệp vụ vẫn cần kiểm tra điều kiện quan trọng tại thời điểm thực thi, vì trạng thái có thể thay đổi giữa lúc shell hiển thị gợi ý và lúc người dùng gọi command.
+Availability improves user experience by signaling upfront that a command cannot run yet. Business services must still check critical preconditions at execution time, because state can change between when the shell displays suggestions and when the user invokes the command.
 
-Ví dụ, provider có thể kiểm tra đã kết nối hay chưa, nhưng service triển khai vẫn nên xác nhận phiên kết nối còn hiệu lực và người dùng có quyền thực hiện thao tác.
+For example, a provider may check whether a connection has been established, yet the deployment service should still verify the session remains valid and the user has permission to perform the operation.
 
-## 4. Chuyển ánh xạ exception sang ExitStatusExceptionMapper
+## 4. Migrating Exception Mapping to ExitStatusExceptionMapper
 
-Spring Shell 3 phân chia xử lý lỗi qua nhiều API:
+Spring Shell 3 split error handling across multiple APIs:
 
-- `CommandExceptionResolver` nhận exception và trả về `CommandHandlingResult`.
-- `CommandHandlingResult` có thể chứa thông báo và exit code.
-- `CommandExitCode` mô tả các hàm ánh xạ exception sang số exit code.
-- Với command annotation, `@ExceptionResolver` có thể xử lý exception; `@ExitCode` chỉ định mã thoát cho handler.
-- Với builder, `.withErrorHandling().resolver(...)` và `.withExitCode().map(...)` là hai nhánh cấu hình riêng.
+- `CommandExceptionResolver` takes an exception and returns `CommandHandlingResult`.
+- `CommandHandlingResult` could hold a message and an exit code.
+- `CommandExitCode` described functions mapping exceptions to integer exit codes.
+- For annotated commands, `@ExceptionResolver` could handle exceptions; `@ExitCode` specified the exit code for the handler.
+- For builders, `.withErrorHandling().resolver(...)` and `.withExitCode().map(...)` were two separate configuration branches.
 
-Spring Shell 4 đưa hợp đồng về một kiểu kết quả là `ExitStatus` và một mapper là `ExitStatusExceptionMapper`.
+Spring Shell 4 unifies the contract onto a single result type `ExitStatus` and a single mapper `ExitStatusExceptionMapper`.
 
-### Cách làm trong Spring Shell 3
+### Approach in Spring Shell 3
 
-Một resolver cũ có thể trả cả thông báo lẫn exit code:
+An old resolver could return both a message and an exit code:
 
 ~~~java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -300,11 +300,11 @@ class ProjectExceptionResolver implements CommandExceptionResolver {
 }
 ~~~
 
-Resolver có thể được đăng ký thành bean toàn cục hoặc gắn vào một `CommandRegistration`. Với annotation command, `@ExceptionResolver` method có thể trả về `CommandHandlingResult`, `String` hoặc `void`, kết hợp `@ExitCode` để đặt mã thoát.
+A resolver could be registered as a global bean or attached to a `CommandRegistration`. With annotated commands, an `@ExceptionResolver` method could return `CommandHandlingResult`, `String`, or `void`, combined with `@ExitCode` to set the exit code.
 
-### Cách làm trong Spring Shell 4
+### Approach in Spring Shell 4
 
-`ExitStatusExceptionMapper` nhận một `Exception` và trả về `ExitStatus`. `ExitStatus` là record chứa hai thành phần: `code` và `description`.
+`ExitStatusExceptionMapper` accepts an `Exception` and returns an `ExitStatus`. `ExitStatus` is a record containing two fields: `code` and `description`.
 
 ~~~java
 import org.springframework.shell.core.command.ExitStatus;
@@ -328,7 +328,7 @@ class ProjectExitStatusExceptionMapper
 }
 ~~~
 
-Gắn mapper vào command bằng tên bean:
+Attach the mapper to the command by bean name:
 
 ~~~java
 @Command(
@@ -339,7 +339,7 @@ public void deploy(@Option(longName = "name") String projectName) {
 }
 ~~~
 
-Mapper cũng có thể khai báo dưới dạng bean lambda:
+The mapper can also be declared as a lambda bean:
 
 ~~~java
 @Bean
@@ -353,30 +353,30 @@ ExitStatusExceptionMapper projectExitStatusExceptionMapper() {
 }
 ~~~
 
-Nếu đăng ký command bằng API lập trình, đặt mapper trực tiếp qua `Command.Builder.exitStatusExceptionMapper(...)`. Một mapper có thể được tái sử dụng cho nhiều command nếu cùng quy ước mã lỗi; nếu từng command cần thông điệp khác nhau, gắn mapper riêng để tránh ánh xạ quá rộng.
+If registering commands programmatically, set the mapper directly via `Command.Builder.exitStatusExceptionMapper(...)`. One mapper can be reused across multiple commands if they share the same error code convention; if individual commands need different messages, attach separate mappers to avoid overly broad mappings.
 
-### Chọn ExitStatus phù hợp
+### Choosing the Right ExitStatus
 
-Spring Shell 4 cung cấp các trạng thái dựng sẵn:
+Spring Shell 4 provides built-in status constants:
 
-| Hằng số | Ý nghĩa |
+| Constant | Meaning |
 |---|---|
-| `ExitStatus.OK` | Command hoàn tất thành công |
-| `ExitStatus.USAGE_ERROR` | Cách gọi command không hợp lệ |
-| `ExitStatus.AVAILABILITY_ERROR` | Command hiện không khả dụng |
-| `ExitStatus.EXECUTION_ERROR` | Lỗi trong khi thực thi |
+| `ExitStatus.OK` | Command completed successfully |
+| `ExitStatus.USAGE_ERROR` | Invalid command invocation |
+| `ExitStatus.AVAILABILITY_ERROR` | Command is currently unavailable |
+| `ExitStatus.EXECUTION_ERROR` | Error during execution |
 
-Khi cần mã riêng, tạo `new ExitStatus(code, description)`. Chọn mã ổn định và mô tả ngắn gọn để script, CI hoặc người vận hành có thể xử lý nhất quán.
+When a custom code is needed, construct `new ExitStatus(code, description)`. Choose stable codes and concise descriptions so scripts, CI, or operators can handle them consistently.
 
-### Phân biệt command status và process exit code
+### Distinguish Command Status from Process Exit Code
 
-`ExitStatusExceptionMapper` ánh xạ exception thành trạng thái của command. Tài liệu Spring Shell 4 nêu rõ command status khác mã thoát của tiến trình JVM; chỉ cấu hình mapper không tự cấu hình process exit code.
+`ExitStatusExceptionMapper` maps exceptions to a command's status. Spring Shell 4 documentation explicitly notes that command status is distinct from the JVM process exit code; configuring the mapper alone does not configure the process exit code.
 
-Nếu script hoặc CI cần dựa vào mã thoát của tiến trình, hãy kiểm tra riêng runner/entry point của ứng dụng và chạy integration test ở cấp tiến trình. Đừng kết luận rằng mapper trả `ExitStatus(4, ...)` thì mọi cách khởi chạy đều chắc chắn kết thúc JVM với mã `4`.
+If scripts or CI rely on the process exit code, separately verify your application's runner/entry point and run process-level integration tests. Do not assume that returning `ExitStatus(4, ...)` from a mapper guarantees every launch mode exits the JVM with code `4`.
 
-## 5. Chuyển exception resolver dạng annotation
+## 5. Migrating Annotation-Based Exception Resolvers
 
-Nếu ứng dụng 3.x dùng method resolver:
+If a 3.x application used resolver methods:
 
 ~~~java
 @ExceptionResolver
@@ -386,7 +386,7 @@ String handlePermissionError(ProjectPermissionException exception) {
 }
 ~~~
 
-Hãy chuyển logic phân loại exception sang `ExitStatusExceptionMapper`:
+Move the exception classification logic into an `ExitStatusExceptionMapper`:
 
 ~~~java
 @Bean
@@ -400,13 +400,13 @@ ExitStatusExceptionMapper projectExceptionMapper() {
 }
 ~~~
 
-Sau đó tham chiếu bean từ `@Command(exitStatusExceptionMapper = "projectExceptionMapper")`. Nếu nhiều command dùng chung chính sách lỗi, chúng có thể cùng tham chiếu một bean mapper.
+Then reference the bean from `@Command(exitStatusExceptionMapper = "projectExceptionMapper")`. If multiple commands share the same error policy, they can reference the same mapper bean.
 
-Không chuyển một method `@ExceptionResolver` thành một `@Command` mới. Exception mapper là thành phần xử lý kết quả lỗi, không phải command để người dùng gọi trực tiếp.
+Do not convert an `@ExceptionResolver` method into a new `@Command`. An exception mapper is a component that processes error outcomes, not a command for users to invoke directly.
 
-## 6. Chuyển command registration dạng builder
+## 6. Migrating Builder-Based Command Registrations
 
-Với command registration lập trình trong Spring Shell 3, availability, completion và exception handling có thể nằm ở các nhánh builder khác nhau. Ví dụ cũ:
+In programmatic command registration in Spring Shell 3, availability, completion, and exception handling could live in different builder branches. Old example:
 
 ~~~java
 CommandRegistration.builder()
@@ -420,7 +420,7 @@ CommandRegistration.builder()
         .build();
 ~~~
 
-Trong Spring Shell 4, command được tạo bằng `Command.Builder`; các provider được gắn trực tiếp vào command:
+In Spring Shell 4, commands are built with `Command.Builder`; providers are attached directly to the command:
 
 ~~~java
 Command.builder()
@@ -429,108 +429,108 @@ Command.builder()
         .completionProvider(projectCompletion)
         .exitStatusExceptionMapper(projectExitStatusMapper)
         .execute(context -> {
-            // Thực hiện command.
+            // Execute command.
             return ExitStatus.OK;
         });
 ~~~
 
-Đoạn mã trên thể hiện vị trí của ba API mới. Khi chuyển command thật, giữ nguyên parser, option và phần thực thi nghiệp vụ theo mô hình `Command.Builder` của phiên bản 4, rồi gắn provider phù hợp. Không giữ các nhánh `withErrorHandling()` hoặc `withExitCode()` từ builder 3.x.
+The snippet above shows where the three new APIs attach. When migrating a real command, preserve the parser, options, and business execution according to version 4's `Command.Builder` model, then attach the appropriate providers. Do not retain `withErrorHandling()` or `withExitCode()` branches from the 3.x builder.
 
-## 7. Checklist chuyển đổi theo từng command
+## 7. Per-Command Migration Checklist
 
-Với mỗi command đang có completion, availability hoặc exception resolver, thực hiện lần lượt:
+For each command that currently has completion, availability, or exception resolvers, go through these steps in order:
 
-1. Ghi lại tên command, các option và hành vi hiện tại.
-2. Liệt kê `ValueProvider`, `@OptionValues`, `EnumValueProvider` và `FileValueProvider` đang được dùng.
-3. Tạo `CompletionProvider` ở cấp command; chuyển các gợi ý cũ vào provider mới.
-4. Kiểm tra provider mới có cần đọc các option khác trong `CompletionContext` hay không.
-5. Chuyển `@CommandAvailability` hoặc `@ShellMethodAvailability` sang `AvailabilityProvider`.
-6. Gắn provider bằng `@Command(availabilityProvider = "...")`.
-7. Liệt kê các `CommandExceptionResolver`, method `@ExceptionResolver`, `@ExitCode` và mapping `CommandExitCode`.
-8. Chuyển logic ánh xạ sang `ExitStatusExceptionMapper`.
-9. Gắn mapper bằng `@Command(exitStatusExceptionMapper = "...")` hoặc `Command.Builder`.
-10. Xóa import, annotation, bean và dependency cũ sau khi không còn tham chiếu.
-11. Kiểm thử cả command khả dụng và unavailable, completion theo từng option và các nhánh exception.
-12. Kiểm tra riêng process exit code nếu command được gọi từ script hoặc CI.
+1. Record the command name, options, and current behavior.
+2. List any `ValueProvider`, `@OptionValues`, `EnumValueProvider`, and `FileValueProvider` currently in use.
+3. Create a command-level `CompletionProvider`; move old suggestions into the new provider.
+4. Check whether the new provider needs to inspect other options in `CompletionContext`.
+5. Migrate `@CommandAvailability` or `@ShellMethodAvailability` to `AvailabilityProvider`.
+6. Attach the provider via `@Command(availabilityProvider = "...")`.
+7. List all `CommandExceptionResolver`, `@ExceptionResolver` methods, `@ExitCode`, and `CommandExitCode` mappings.
+8. Move mapping logic into `ExitStatusExceptionMapper`.
+9. Attach the mapper via `@Command(exitStatusExceptionMapper = "...")` or `Command.Builder`.
+10. Remove old imports, annotations, beans, and dependencies once no references remain.
+11. Test both available and unavailable states, completion across options, and all exception branches.
+12. Separately test the process exit code if the command is invoked by scripts or CI.
 
-## 8. Lỗi thường gặp khi nâng cấp
+## 8. Common Upgrade Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không tìm thấy `ValueProvider` | API completion cũ đã bị thay thế | Dùng `CompletionProvider` trong package completion mới |
-| `@OptionValues` không còn tồn tại | Annotation đã bị loại bỏ | Chuyển logic gợi ý sang provider cấp command |
-| Gợi ý không xuất hiện sau khi chuyển | Chưa gắn bean bằng `completionProvider` hoặc tên bean sai | Kiểm tra `@Command` và bean provider |
-| Provider chỉ gợi ý đúng một option | Logic cũ vẫn giả định completion theo option | Đọc toàn bộ `CompletionContext` để xét ngữ cảnh liên quan |
-| Không tìm thấy `EnumValueProvider` | Tên API đã đổi | Dùng `EnumCompletionProvider` |
-| Không tìm thấy `FileValueProvider` | Tên API đã đổi | Dùng `FileNameCompletionProvider` |
-| `@CommandAvailability` không được nhận diện | Annotation cũ đã được gộp vào `@Command` | Dùng `availabilityProvider` |
-| Command luôn unavailable | Provider trả về `Availability.unavailable(...)` hoặc bean state không cập nhật | Kiểm tra trạng thái phiên và điều kiện trong provider |
-| Lỗi không còn được chuyển thành mã như trước | Resolver cũ chưa được chuyển sang mapper mới | Dùng `ExitStatusExceptionMapper` và trả `ExitStatus` |
-| `CommandHandlingResult` không còn tồn tại | Hợp đồng xử lý lỗi 3.x đã được thay thế | Trả `ExitStatus(code, description)` |
-| Mapper không được áp dụng | `@Command` tham chiếu sai tên bean | Kiểm tra tên bean và context |
-| Exit status đúng nhưng script nhận mã khác | Nhầm command status với process exit code | Kiểm thử runner và JVM ở cấp tiến trình |
-| Không biên dịch sau khi nâng cấp | Vẫn còn import API cũ hoặc dependency nền chưa nâng | Tìm các symbol cũ và kiểm tra tương thích Spring Boot 4/Spring Framework 7 |
+| `ValueProvider` not found | Old completion API was replaced | Use `CompletionProvider` in the new completion package |
+| `@OptionValues` no longer exists | Annotation was removed | Move suggestion logic to a command-level provider |
+| Suggestions do not appear after migration | Bean not attached via `completionProvider` or wrong bean name | Check `@Command` and the provider bean |
+| Provider only suggests for one option | Old logic still assumes per-option completion | Read full `CompletionContext` to consider related context |
+| `EnumValueProvider` not found | API name changed | Use `EnumCompletionProvider` |
+| `FileValueProvider` not found | API name changed | Use `FileNameCompletionProvider` |
+| `@CommandAvailability` not recognized | Old annotation was merged into `@Command` | Use `availabilityProvider` |
+| Command is always unavailable | Provider returns `Availability.unavailable(...)` or bean state is not updated | Check session state and conditions in the provider |
+| Errors no longer map to old codes | Old resolver not migrated to the new mapper | Use `ExitStatusExceptionMapper` and return `ExitStatus` |
+| `CommandHandlingResult` no longer exists | 3.x error handling contract was replaced | Return `ExitStatus(code, description)` |
+| Mapper is not applied | `@Command` references the wrong bean name | Check bean name and context |
+| Exit status is right but script gets a different code | Confusing command status with process exit code | Test runner and JVM at the process level |
+| Fails to compile after upgrade | Old API imports remain or baseline dependencies not upgraded | Search for old symbols and verify Spring Boot 4/Spring Framework 7 compatibility |
 
-## 9. Kiểm thử sau khi chuyển đổi
+## 9. Testing After Migration
 
 ### Completion
 
-- Nhấn Tab tại từng option và xác nhận gợi ý đúng.
-- Thử completion khi option khác đã được nhập.
-- Thử prefix rỗng và prefix một phần.
-- Kiểm tra giá trị enum, file path và provider tổng hợp.
-- Xác nhận proposal chèn đúng cú pháp option và không làm mất các từ đã nhập.
+- Press Tab at each option and confirm accurate suggestions.
+- Test completion when other options have already been entered.
+- Test empty prefixes and partial prefixes.
+- Test enum values, file paths, and composite providers.
+- Confirm proposals insert valid option syntax without erasing already-entered words.
 
 ### Availability
 
-- Trước khi kết nối, command bị chặn và có lý do dễ hiểu.
-- Sau khi kết nối, command trở nên khả dụng.
-- Khi phiên hết hạn hoặc trạng thái bị thu hồi, command lại unavailable.
-- Service nghiệp vụ vẫn kiểm tra điều kiện quan trọng khi thực thi.
+- Before connecting, the command is blocked with an understandable reason.
+- After connecting, the command becomes available.
+- When the session expires or state is revoked, the command becomes unavailable again.
+- Business services still verify critical preconditions during execution.
 
-### Exception mapping
+### Exception Mapping
 
-- Exception nghiệp vụ được ánh xạ đúng `ExitStatus.code()`.
-- Mô tả lỗi phù hợp và không làm lộ dữ liệu nhạy cảm.
-- Exception chưa được phân loại đi vào trạng thái lỗi mặc định đã chọn.
-- Nhiều command cùng dùng mapper không làm thay đổi quy tắc riêng ngoài dự kiến.
-- Nếu CLI phục vụ script/CI, kiểm tra mã thoát của tiến trình thực tế riêng với `ExitStatus`.
+- Business exceptions map to the expected `ExitStatus.code()`.
+- Error descriptions are appropriate and do not leak sensitive data.
+- Unclassified exceptions fall into the chosen default error status.
+- Sharing a mapper across multiple commands does not unintentionally alter per-command rules.
+- If the CLI serves scripts/CI, test the actual process exit code separately from `ExitStatus`.
 
-## 10. Lộ trình nâng cấp an toàn
+## 10. Safe Upgrade Roadmap
 
-Không nên nâng đồng thời toàn bộ command, dependency và chính sách lỗi trong một thay đổi khó rà soát. Một lộ trình dễ kiểm chứng:
+Do not upgrade all commands, dependencies, and error policies at once in one hard-to-review change. A verifiable roadmap:
 
-1. Nâng Spring Shell 3 lên bản 3.4.x mới nhất và xử lý deprecation.
-2. Nâng Spring Boot/Spring Framework lên phiên bản tương thích Spring Shell 4.
-3. Chuyển một command mẫu có đủ completion, availability và exception mapping.
-4. Chạy test command và test process-level cho command đó.
-5. Chuyển các command còn lại theo cùng mẫu.
-6. Xóa API cũ khi toàn bộ tham chiếu đã được thay thế.
-7. Chạy toàn bộ test suite và kiểm tra script/CI.
+1. Upgrade Spring Shell 3 to the latest 3.4.x release and resolve deprecations.
+2. Upgrade Spring Boot/Spring Framework to versions compatible with Spring Shell 4.
+3. Migrate one representative command that includes completion, availability, and exception mapping.
+4. Run command tests and process-level tests for that command.
+5. Migrate the remaining commands following the same pattern.
+6. Remove old APIs once all references have been replaced.
+7. Run the entire test suite and verify scripts/CI.
 
-Giữ một bảng mã lỗi ổn định trong quá trình chuyển để script hiện có không phải thay đổi ngoài dự kiến. Nếu muốn đổi mã hoặc thông điệp, thực hiện như một thay đổi hợp đồng riêng và cập nhật tài liệu gọi CLI.
+Keep a stable error code table during migration so existing scripts do not break unexpectedly. If you want to change codes or messages, treat that as a separate contract change and update CLI usage docs.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Có một ứng dụng quản lý project với ba command:
+Suppose a project management application has three commands:
 
-- `project connect`: tạo phiên kết nối.
-- `project deploy`: chỉ chạy khi đã kết nối; option `--name` có completion từ danh sách project.
-- `project delete`: nếu project không tồn tại, trả lỗi nghiệp vụ với mã riêng.
+- `project connect`: establishes a connection session.
+- `project deploy`: only runs when connected; `--name` option provides completion from the project list.
+- `project delete`: if the project does not exist, returns a business error with a custom code.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Chuyển `ProjectNameValueProvider` từ 3.x thành `CompletionProvider` cấp command.
-2. Làm cho completion của `--name` thay đổi theo option `--include-archived`.
-3. Chuyển availability từ `@CommandAvailability` sang `@Command(availabilityProvider = "...")`.
-4. Chuyển `CommandExceptionResolver` thành `ExitStatusExceptionMapper`.
-5. Gắn mapper vào `project delete` bằng thuộc tính `exitStatusExceptionMapper`.
-6. Kiểm thử completion, trạng thái kết nối, lỗi project không tồn tại và trạng thái mặc định.
-7. Chạy ứng dụng theo đúng cách CI sử dụng và xác nhận process exit code.
+1. Migrate `ProjectNameValueProvider` from 3.x to a command-level `CompletionProvider`.
+2. Make completion for `--name` adapt based on the `--include-archived` option.
+3. Migrate availability from `@CommandAvailability` to `@Command(availabilityProvider = "...")`.
+4. Migrate `CommandExceptionResolver` to `ExitStatusExceptionMapper`.
+5. Attach the mapper to `project delete` using the `exitStatusExceptionMapper` attribute.
+6. Test completion, connection state, project-not-found error, and default status.
+7. Run the application exactly as CI invokes it and verify the process exit code.
 
-Sau bài tập, hãy giải thích được vì sao completion và availability thuộc về command, vì sao `ExitStatus` chứa cả mã lẫn mô tả, và vì sao phải kiểm tra process exit code độc lập.
+After the exercise, explain why completion and availability belong to the command, why `ExitStatus` contains both a code and a description, and why process exit codes must be tested independently.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
 - [Spring Shell 3.4 – Completion](https://docs.spring.io/spring-shell/reference/3.4/completion.html)

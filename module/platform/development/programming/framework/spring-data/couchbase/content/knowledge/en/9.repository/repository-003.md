@@ -1,22 +1,22 @@
-# Tạo, đọc, sửa, xóa tài liệu theo định danh
+# Creating, Reading, Updating, and Deleting Documents by Identifier
 
-Trong **SPRING_DATA_COUCHBASE**, ứng dụng thường cần xử lý một document cụ thể dựa trên **document key**: tạo khách hàng, xem chi tiết, cập nhật tên và xóa khách hàng. Spring Data Couchbase cung cấp các thao tác này qua `CouchbaseRepository`; khi cần kiểm soát chặt việc chỉ chèn mới, CAS, TTL hay giao dịch, có thể kết hợp thêm `CouchbaseTemplate` hoặc API SDK phù hợp.
+In **SPRING_DATA_COUCHBASE**, applications often need to operate on a specific document based on its **document key**: creating a customer, viewing details, updating a name, and deleting the customer. Spring Data Couchbase provides these operations through `CouchbaseRepository`; when strict insert-only control, CAS, TTL, or transactions are needed, it can be combined with `CouchbaseTemplate` or the appropriate SDK APIs.
 
-Bài học thuộc chương **Repository**, tập trung vào luồng CRUD (*Create, Read, Update, Delete*) **theo định danh**. Các thao tác này khác với tìm kiếm theo thuộc tính JSON bằng SQL++. Hiểu sự khác nhau giúp thiết kế tầng truy cập dữ liệu có hiệu năng, nhất quán và dễ vận hành trong hệ thống dùng bucket, scope và collection.
+This lesson belongs to the **Repository** chapter and focuses on the CRUD (*Create, Read, Update, Delete*) flow **by identifier**. These operations differ from searching by JSON properties with SQL++. Understanding that difference helps you design a data access layer that is performant, consistent, and operable in systems using buckets, scopes, and collections.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tạo entity và repository để thực hiện `save`, `findById`, `existsById` và `deleteById` với document key.
-- Phân biệt **tạo mới**, **ghi đè/upsert** và **cập nhật**; tránh xem một lần gọi `save` là lời hứa "chỉ tạo nếu chưa có".
-- Viết service CRUD kiểm soát định dạng key và xử lý document không tồn tại.
-- Nhận diện xung đột cập nhật đồng thời qua `@Version`/CAS, cũng như các giới hạn của chuỗi thao tác đọc–sửa–ghi.
-- Giải thích ảnh hưởng của TTL, collection và quyền truy cập tới kết quả CRUD.
+- Create an entity and repository to perform `save`, `findById`, `existsById`, and `deleteById` with a document key.
+- Distinguish **insert**, **overwrite/upsert**, and **update**; avoid treating a single `save` call as a guarantee to "create only if absent".
+- Write a CRUD service that enforces key formatting and handles missing documents.
+- Identify concurrent update conflicts via `@Version`/CAS, as well as the limitations of a read–modify–write sequence.
+- Explain how TTL, collections, and access permissions affect CRUD outcomes.
 
-## 2. Document key là đầu vào của CRUD theo định danh
+## 2. The Document Key Is the Input for Identifier-Based CRUD
 
-Couchbase lưu document trong bucket → scope → collection. Trong **mỗi collection**, một document được xác định bằng một **key duy nhất**, chẳng hạn:
+Couchbase stores documents in bucket → scope → collection. Within **each collection**, a document is identified by a **unique key**, for example:
 
 ```text
 Bucket:      appdata
@@ -26,7 +26,7 @@ Collection:  customers
 Document key: customer::tenant-a::C102
 ```
 
-Phần nội dung JSON của document có thể là:
+The JSON body of the document might be:
 
 ```json
 {
@@ -36,31 +36,31 @@ Phần nội dung JSON của document có thể là:
 }
 ```
 
-Document key được lưu dưới dạng định danh document; nó **không nhất thiết xuất hiện như một trường JSON `id`**. Trong Java, Spring Data ánh xạ thuộc tính đánh dấu `@Id` thành key đó.
+The document key is stored as the document identifier; it **does not necessarily appear as a JSON `id` field**. In Java, Spring Data maps the property annotated with `@Id` to that key.
 
-Khi gọi:
+When calling:
 
 ```java
 repository.findById("customer::tenant-a::C102");
 ```
 
-repository truy cập **document có đúng key này** trong collection được cấu hình cho entity. Nó không tự tìm document có trường JSON `customerCode = "C102"`.
+the repository accesses **the document with that exact key** in the collection configured for the entity. It does not automatically search for documents with JSON field `customerCode = "C102"`.
 
-| Ý định | API thường dùng | Cơ chế truy cập |
+| Intent | Commonly used API | Access mechanism |
 | --- | --- | --- |
-| Đọc document có key xác định | `findById(id)` | Truy cập key-value (KV) theo key |
-| Kiểm tra key có tồn tại | `existsById(id)` | Kiểm tra theo key |
-| Lưu entity có `@Id` xác định | `save(entity)` | Ghi theo key, phụ thuộc mapping/version |
-| Xóa document theo key | `deleteById(id)` | Xóa theo key |
-| Tìm theo `tenantId` hoặc `customerCode` | Phương thức truy vấn của repository | Thường là SQL++, cần index phù hợp |
+| Read a document with a known key | `findById(id)` | Key-value (KV) access by key |
+| Check whether a key exists | `existsById(id)` | Check by key |
+| Save an entity with a defined `@Id` | `save(entity)` | Write by key, depending on mapping/version |
+| Delete a document by key | `deleteById(id)` | Delete by key |
+| Search by `tenantId` or `customerCode` | Repository query method | Usually SQL++, requires a suitable index |
 
-**Lợi ích:** với CRUD bằng key, không cần tạo chỉ mục SQL++ chỉ để định vị document đó. Điều này không đồng nghĩa tất cả phương thức repository đều dùng KV; `findAll` và các truy vấn theo thuộc tính có chi phí và điều kiện chỉ mục riêng.
+**Benefit:** with key-based CRUD, you do not need to create a SQL++ index just to locate that document. This does not mean every repository method uses KV; `findAll` and property-based queries have their own cost and indexing requirements.
 
-## 3. Tạo entity và repository
+## 3. Creating the Entity and Repository
 
-Ví dụ sử dụng Spring Data Couchbase với một collection `sales.customers`. Giả sử kết nối, bucket `appdata`, scope `sales` và collection `customers` đã được tạo và ứng dụng được cấp quyền cần thiết.
+The example uses Spring Data Couchbase with a `sales.customers` collection. Assume the connection, bucket `appdata`, scope `sales`, and collection `customers` already exist and the application has been granted the necessary permissions.
 
-### 3.1. Entity `Customer`
+### 3.1. The `Customer` Entity
 
 ```java
 package com.example.customer;
@@ -148,12 +148,12 @@ public class Customer {
 }
 ```
 
-Hai thuộc tính cần phân biệt:
+Two properties to distinguish:
 
-- `@Id private String id` chứa **document key**, chẳng hạn `customer::tenant-a::C102`.
-- `@Version private Long version` phục vụ optimistic locking dựa trên thông tin phiên bản/CAS; đây **không phải** thành phần của key. Để Spring Data tự quản lý, không tự gán số version tùy ý.
+- `@Id private String id` holds the **document key**, such as `customer::tenant-a::C102`.
+- `@Version private Long version` supports optimistic locking based on version/CAS metadata; this is **not** part of the key. Let Spring Data manage it automatically rather than assigning arbitrary version numbers manually.
 
-Tùy phiên bản Spring Data Couchbase và cấu hình chuyển đổi, metadata ánh xạ có thể thêm trường nội bộ vào JSON. Điều đó không làm thay đổi vai trò của document key.
+Depending on the Spring Data Couchbase version and converter configuration, mapping metadata may add an internal field to the JSON. That does not alter the role of the document key.
 
 ### 3.2. Repository
 
@@ -167,31 +167,31 @@ public interface CustomerRepository
 }
 ```
 
-`Customer` là kiểu entity; `String` là kiểu của `Customer.id` được đánh dấu `@Id`. Không khai báo `Long` cho repository khi entity dùng `String`, ngay cả khi mã khách hàng có dạng số.
+`Customer` is the entity type; `String` is the type of `Customer.id` marked with `@Id`. Do not declare `Long` for the repository when the entity uses `String`, even when the customer code is numeric.
 
-Spring Data tạo implementation repository khi ứng dụng được cấu hình Couchbase và component scanning/repository scanning phù hợp.
+Spring Data generates the repository implementation when the application is configured with Couchbase and appropriate component scanning/repository scanning.
 
-## 4. Vòng đời CRUD theo key
+## 4. Key-Based CRUD Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Chuẩn hóa tenantId và customerCode"] --> B["Tạo document key"]
-    B --> C{"Thao tác"}
-    C -->|Create| D["Ghi mới theo key"]
+    A["Normalize tenantId and customerCode"] --> B["Build document key"]
+    B --> C{"Operation"}
+    C -->|Create| D["Insert new by key"]
     C -->|Read| E["findById(key)"]
-    C -->|Update| F["findById → sửa entity → save"]
+    C -->|Update| F["findById → modify entity → save"]
     C -->|Delete| G["deleteById(key)"]
-    D --> H["Thành công hoặc xung đột key"]
+    D --> H["Success or key conflict"]
     E --> I["Optional<Customer>"]
-    F --> J["Thành công hoặc xung đột CAS"]
-    G --> K["Key không còn truy cập được"]
+    F --> J["Success or CAS conflict"]
+    G --> K["Key is no longer accessible"]
 ```
 
-Sơ đồ thể hiện ý tưởng nghiệp vụ. Tạo mới tuyệt đối và cập nhật có điều kiện cần chọn API và chiến lược đồng thời phù hợp; không phải mọi nhánh đều có cùng hành vi khi xảy ra tranh chấp.
+The diagram shows the business flow. Strict creation and conditional updates require choosing the right API and concurrency strategy; not every branch behaves identically under contention.
 
-### 4.1. Create: tạo document
+### 4.1. Create: Creating a Document
 
-Với entity có ID xác định, cách ghi ngắn gọn là:
+For an entity with a defined ID, the concise write call is:
 
 ```java
 String id = "customer::tenant-a::C102";
@@ -202,20 +202,20 @@ Customer customer = new Customer(
 Customer saved = repository.save(customer);
 ```
 
-Nếu document chưa có, dữ liệu được ghi vào collection. Nhưng tên phương thức `save` **không đủ để khẳng định** thao tác sẽ từ chối mọi document đã tồn tại: Spring Data quyết định đường ghi dựa trên trạng thái entity, chiến lược nhận diện entity mới và `@Version`. Nếu mapping không kiểm soát version, đường ghi có thể có hành vi upsert.
+If the document does not exist yet, the data is written to the collection. However, the method name `save` is **not sufficient to guarantee** that the operation rejects every existing document: Spring Data chooses the write path based on entity state, the new-entity detection strategy, and `@Version`. If mapping does not enforce version checks, the write path may behave as an upsert.
 
-Đối với nghiệp vụ **chỉ được tạo mới khi key chưa tồn tại**, nên dùng thao tác *insert-only* có tính nguyên tử của Couchbase, ví dụ API `insertById` do `CouchbaseTemplate` cung cấp ở các phiên bản hỗ trợ fluent operations, hoặc `insert` của SDK Couchbase. Khi key đã tồn tại, thao tác phải trả lỗi thay vì ghi đè.
+For business rules that require **creating only when the key does not already exist**, use an atomic *insert-only* operation in Couchbase, such as the `insertById` API provided by `CouchbaseTemplate` in versions supporting fluent operations, or the Couchbase SDK's `insert`. When the key already exists, the operation must fail rather than overwrite.
 
 ```java
-// Ví dụ minh họa với CouchbaseTemplate:
+// Illustrative example with CouchbaseTemplate:
 couchbaseTemplate
         .insertById(Customer.class)
         .one(customer);
 ```
 
-**Không sử dụng** chuỗi `if (!repository.existsById(id)) repository.save(entity)` như một cơ chế bảo vệ duy nhất. Hai request có thể cùng thấy key chưa tồn tại trước khi cùng ghi; đây là lỗi *time-of-check to time-of-use*.
+**Do not use** `if (!repository.existsById(id)) repository.save(entity)` as a sole uniqueness guard. Two requests can both observe that the key does not exist before both write; this is a *time-of-check to time-of-use* bug.
 
-### 4.2. Read: đọc theo key
+### 4.2. Read: Reading by Key
 
 ```java
 Optional<Customer> customer =
@@ -224,72 +224,72 @@ Optional<Customer> customer =
 if (customer.isPresent()) {
     System.out.println(customer.get().getDisplayName());
 } else {
-    System.out.println("Không tìm thấy khách hàng");
+    System.out.println("Customer not found");
 }
 ```
 
-`findById` trả `Optional<Customer>` để thể hiện trường hợp key không tồn tại, tránh phải dùng `null` làm tín hiệu không tìm thấy.
+`findById` returns `Optional<Customer>` to represent the case where the key does not exist, avoiding `null` as a missing-record signal.
 
-Nếu chỉ cần kiểm tra có tồn tại:
+If you only need to check existence:
 
 ```java
 boolean found =
         repository.existsById("customer::tenant-a::C102");
 ```
 
-`existsById` chỉ là một ảnh chụp trạng thái tại thời điểm kiểm tra. Một luồng khác có thể tạo hoặc xóa document ngay sau đó, vì vậy kết quả này không bảo đảm cho thao tác ghi tiếp theo.
+`existsById` is only a snapshot at the moment of the check. Another thread can create or delete the document right afterward, so this result provides no guarantee for a subsequent write.
 
-### 4.3. Update: đọc, sửa và lưu
+### 4.3. Update: Reading, Modifying, and Saving
 
-Khi thay đổi một thuộc tính của document đang có:
+When modifying a property of an existing document:
 
 ```java
 String id = "customer::tenant-a::C102";
 
 Customer existing = repository.findById(id)
         .orElseThrow(() ->
-                new IllegalArgumentException("Customer không tồn tại"));
+                new IllegalArgumentException("Customer does not exist"));
 
-existing.setDisplayName("Lan Anh Nguyễn");
+existing.setDisplayName("Lan Anh Nguyen");
 
 Customer updated = repository.save(existing);
 ```
 
-Đây là mô hình **read–modify–write**: đọc entity, thay đổi trường cần thiết rồi lưu. Nếu entity có `@Version` và được ánh xạ đúng, Spring Data Couchbase có thể dùng CAS để từ chối bản cập nhật dựa trên phiên bản cũ.
+This is the **read–modify–write** pattern: read the entity, modify the required fields, then save. If the entity has `@Version` and is mapped properly, Spring Data Couchbase can use CAS to reject updates based on a stale version.
 
-Ví dụ xung đột:
+Conflict example:
 
-1. Request A đọc customer ở phiên bản `v1`.
-2. Request B cũng đọc customer ở `v1`.
-3. B cập nhật và lưu thành công, document chuyển sang phiên bản `v2`.
-4. A cố ghi từ bản `v1`; optimistic locking có thể phát hiện xung đột và báo lỗi.
+1. Request A reads the customer at version `v1`.
+2. Request B also reads the customer at `v1`.
+3. B updates and saves successfully; the document moves to version `v2`.
+4. A attempts to write from `v1`; optimistic locking can detect the conflict and raise an error.
 
-Nếu bỏ `@Version` và không dùng kiểm soát đồng thời khác, thao tác ghi sau có thể ghi đè thay đổi của thao tác trước. Lưu toàn bộ entity cũng có thể ghi đè những trường mà request không chủ định sửa, vì vậy không nên tùy tiện dựng một entity thiếu dữ liệu rồi gọi `save` để "patch" một trường.
+If `@Version` is omitted and no other concurrency control is used, the later write can overwrite the earlier change. Saving the entire entity can also overwrite fields that the request did not intend to edit, so do not construct a partial entity with missing fields and call `save` to "patch" a single field.
 
-**Không tự đổi ID để cập nhật document:**
+**Do not change the ID to update a document:**
 
 ```java
 existing.setId("customer::tenant-a::C103");
 repository.save(existing);
 ```
 
-Đoạn này trỏ đến **một key khác**; không phải thao tác đổi tên document cũ. Nếu cần chuyển key, phải thiết kế quy trình sao chép/tạo mới, xử lý liên kết và xóa document cũ với kiểm soát xung đột phù hợp.
+This snippet targets **a different key**; it does not rename the old document. If you need to change a key, design a workflow to copy/create the new document, update references, and delete the old document with appropriate conflict control.
 
-### 4.4. Delete: xóa theo key
+### 4.4. Delete: Deleting by Key
 
 ```java
 repository.deleteById("customer::tenant-a::C102");
 ```
 
-Lệnh xóa nhắm tới document có key được truyền vào. Hành vi cụ thể khi key không tồn tại (trả về, bỏ qua hoặc phát sinh ngoại lệ) có thể khác theo phiên bản và triển khai repository; kiểm tra trong môi trường dự án nếu nghiệp vụ cần phân biệt rõ `404` và xóa lặp lại.
+The delete command targets the document with the supplied key. Exact behavior when the key does not exist (returning, ignoring, or throwing an exception) may vary by version and repository implementation; verify in your project environment if business logic must distinguish `404` from repeated deletes.
 
-Đối với API REST, có thể chọn chính sách xóa **idempotent**: sau khi xử lý, tài nguyên không còn tồn tại, và yêu cầu xóa lặp lại được coi là hợp lệ. Tuy nhiên, phải chủ động quyết định chính sách này tại lớp service/controller; đừng suy diễn nó chỉ từ tên `deleteById`.
+For REST APIs, you may choose an **idempotent** delete policy: after processing, the resource no longer exists, and repeated delete requests are considered valid. However, decide this policy intentionally at the service/controller layer; do not infer it solely from the name `deleteById`.
 
-Một lời gọi xóa bằng key **không tự động dọn các tham chiếu nghiệp vụ** ở những document khác. Nếu cần cập nhật đồng thời nhiều document, phải cân nhắc transaction hoặc thiết kế xử lý nhất quán tương ứng.
+A key-based delete call **does not automatically clean up business references** in other documents. If multiple documents must be updated together, consider transactions or an appropriate consistency design.
 
-## 5. Viết service CRUD có ranh giới rõ ràng
+## 5. Writing a CRUD Service with Clear Boundaries
 
-Service đặt quy tắc tạo key tại một chỗ, tránh mỗi controller tự ghép chuỗi khác nhau. Ví dụ dưới đây dùng `CouchbaseTemplate` để tạo mới có tính insert-only và repository cho đọc, cập nhật, xóa. Giả sử đã khai báo bean `CouchbaseTemplate` từ cấu hình Spring Data Couchbase của ứng dụng.
+The service centralizes the key-building rule in one place so controllers do not concatenate strings differently. The example below uses `CouchbaseTemplate` for insert-only creation and the repository for read, update, and delete. Assume a `CouchbaseTemplate` bean is already configured by the application's Spring Data Couchbase setup.
 
 ```java
 package com.example.customer;
@@ -311,7 +311,7 @@ public class CustomerService {
         this.template = template;
     }
 
-    // Create: lỗi nếu key đã tồn tại.
+    // Create: fails if the key already exists.
     public Customer create(
             String tenantId,
             String customerCode,
@@ -322,13 +322,13 @@ public class CustomerService {
         return template.insertById(Customer.class).one(customer);
     }
 
-    // Read: không tìm thấy được biểu diễn bằng Optional.empty().
+    // Read: not found is represented by Optional.empty().
     public Optional<Customer> read(
             String tenantId, String customerCode) {
         return repository.findById(keyOf(tenantId, customerCode));
     }
 
-    // Update: nạp bản hiện hành và giữ nguyên ID.
+    // Update: load current version and keep ID unchanged.
     public Customer rename(
             String tenantId,
             String customerCode,
@@ -337,13 +337,13 @@ public class CustomerService {
                 .findById(keyOf(tenantId, customerCode))
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Không tìm thấy customer"));
+                                "Customer not found"));
 
         customer.setDisplayName(newDisplayName);
         return repository.save(customer);
     }
 
-    // Delete: xóa đúng document key.
+    // Delete: delete exact document key.
     public void delete(
             String tenantId, String customerCode) {
         repository.deleteById(keyOf(tenantId, customerCode));
@@ -353,114 +353,114 @@ public class CustomerService {
         if (tenantId == null || tenantId.isBlank()
                 || customerCode == null || customerCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId và customerCode phải có giá trị");
+                    "tenantId and customerCode must have a value");
         }
         if (tenantId.contains("::") || customerCode.contains("::")) {
             throw new IllegalArgumentException(
-                    "Thành phần key không được chứa '::'");
+                    "Key component must not contain '::'");
         }
         return "customer::" + tenantId + "::" + customerCode;
     }
 }
 ```
 
-**Chính sách lỗi cần có ở tầng ứng dụng:**
+**Error policy needed at the application layer:**
 
-| Trường hợp | Hướng xử lý ở service/API |
+| Scenario | Handling in service/API |
 | --- | --- |
-| Create gặp key đã tồn tại | Báo xung đột nghiệp vụ, thường ánh xạ HTTP `409 Conflict`. |
-| Read không tìm thấy | Trả `Optional.empty()` hoặc chuyển thành `404 Not Found` ở tầng HTTP. |
-| Update không tìm thấy | Báo không tồn tại, không dùng `save` trên entity mới để vô tình tạo document. |
-| Update gặp CAS conflict | Báo xung đột; đọc lại và thử lại **chỉ khi** logic nghiệp vụ cho phép, không retry mù quáng. |
-| Delete không tìm thấy | Chọn trước ngữ nghĩa API (ví dụ xóa lặp lại hợp lệ hoặc trả `404`) và thực hiện thống nhất. |
-| Lỗi kết nối, timeout, thiếu quyền | Phân loại là lỗi hạ tầng; không đánh đồng với "không tìm thấy". |
+| Create encounters an existing key | Report a business conflict, typically mapped to HTTP `409 Conflict`. |
+| Read not found | Return `Optional.empty()` or translate to `404 Not Found` at the HTTP layer. |
+| Update not found | Report not found; do not call `save` on a new entity and accidentally create a document. |
+| Update encounters a CAS conflict | Report a conflict; re-read and retry **only if** business logic allows, never retry blindly. |
+| Delete not found | Decide the API semantics upfront (e.g., repeated delete succeeds or returns `404`) and apply consistently. |
+| Connection error, timeout, missing permissions | Classify as infrastructure error; do not lump together with "not found". |
 
-Với hệ thống nhiều tenant, tiền tố `tenant-a` trong key chỉ là một quy ước định danh. Controller/service vẫn phải xác minh người dùng có quyền truy cập tenant tương ứng trước khi đọc, sửa hoặc xóa dữ liệu.
+In a multi-tenant system, the `tenant-a` prefix in the key is only an identifier convention. The controller/service must still verify that the user is authorized for the corresponding tenant before reading, modifying, or deleting data.
 
-## 6. Chọn cách cập nhật theo mức độ nhất quán
+## 6. Choosing an Update Strategy by Consistency Level
 
-| Tình huống | Cơ chế phù hợp | Cần chú ý |
+| Situation | Suitable mechanism | Things to watch |
 | --- | --- | --- |
-| Đọc một document đã biết key | `repository.findById(id)` | Nhanh gọn, không cần SQL++ index cho việc định vị key |
-| Tạo một document mới, cấm trùng key | `CouchbaseTemplate.insertById(...).one(...)` hoặc SDK insert | Chặn trùng key tại thao tác ghi nguyên tử |
-| Ghi nội dung mà việc tạo mới hoặc thay thế đều hợp lệ | `save(...)` theo mapping hiện hành | Hiểu rõ cơ chế nhận diện entity mới và `@Version` |
-| Sửa dữ liệu quan trọng, có nhiều người cập nhật | Đọc rồi lưu với `@Version`/CAS | Xử lý optimistic locking conflict |
-| Cập nhật nhiều document như một đơn vị | Transaction phù hợp, khi được hỗ trợ/cấu hình | Kiểm tra giới hạn giao dịch và retry |
-| Chỉnh một thuộc tính với chi phí truyền nhỏ | API cập nhật có chọn lọc như sub-document, nếu phù hợp | Không mặc định hành vi giống lưu nguyên entity |
-| Cần API không chặn luồng | `ReactiveCouchbaseRepository` và service reactive tương ứng | Không gọi `block()` trong luồng reactive |
+| Read a document with a known key | `repository.findById(id)` | Fast and direct, no SQL++ index needed to locate the key |
+| Create a new document, forbid duplicate keys | `CouchbaseTemplate.insertById(...).one(...)` or SDK insert | Prevents duplicate keys via an atomic write |
+| Write content where either insert or replace is valid | `save(...)` under current mapping | Understand new-entity detection and `@Version` behavior |
+| Edit important data with concurrent writers | Read then save with `@Version`/CAS | Handle optimistic locking conflicts |
+| Update multiple documents as one unit | Appropriate transaction, when supported/configured | Check transaction limits and retry rules |
+| Edit one property with low transfer cost | Selective update API such as sub-document, if suitable | Do not assume identical behavior to saving the full entity |
+| Need non-blocking flow | `ReactiveCouchbaseRepository` and reactive service | Never call `block()` on a reactive flow |
 
-Không nên nghĩ optimistic locking hay giao dịch là một thuộc tính của **kiểu ID**. ID xác định document; CAS/version xác định điều kiện ghi; transaction hỗ trợ tính nhất quán của một tập thao tác.
+Do not think of optimistic locking or transactions as a property of the **ID type**. The ID identifies the document; CAS/version governs the write condition; transactions support consistency across a set of operations.
 
-## 7. Các tình huống ảnh hưởng kết quả CRUD
+## 7. Scenarios That Affect CRUD Results
 
-### 7.1. TTL: document có thể tự hết hạn
+### 7.1. TTL: Documents Can Expire Automatically
 
-Nếu document được gán **TTL**, sau thời hạn sống, thao tác `findById(id)` có thể không còn tìm thấy nó, dù ứng dụng chưa gọi `deleteById`.
+If a document is assigned a **TTL**, after its lifetime expires, `findById(id)` can no longer find it, even though the application never called `deleteById`.
 
-Việc ghi lại document có giữ nguyên, đặt mới hay thay đổi TTL phụ thuộc thao tác và tùy chọn expiration được sử dụng. Không giả định `save` luôn giữ TTL cũ; cần có chính sách TTL rõ ràng và kiểm thử trên đúng Couchbase/Spring Data version.
+Whether rewriting a document preserves, resets, or alters the TTL depends on the operation and expiration options used. Do not assume `save` always preserves the old TTL; establish an explicit TTL policy and test on the exact Couchbase/Spring Data version.
 
-### 7.2. Scope và collection quyết định không gian key
+### 7.2. Scope and Collection Define the Key Space
 
-Hai document cùng key:
+Two documents with the same key:
 
 ```text
 sales.customers  → customer::tenant-a::C102
 sales.archived   → customer::tenant-a::C102
 ```
 
-vẫn là **hai document khác nhau** vì nằm ở hai collection khác nhau. Nếu repository trỏ nhầm collection, `findById` có thể trả kết quả không tìm thấy dù key xuất hiện trong công cụ quản trị ở một collection khác.
+are still **two separate documents** because they reside in different collections. If a repository points to the wrong collection, `findById` may return not found even though the key appears in an admin tool under another collection.
 
-### 7.3. Thao tác KV và truy vấn SQL++ có đặc tính khác nhau
+### 7.3. KV Operations and SQL++ Queries Have Different Characteristics
 
-Đọc theo key thường dùng đường KV; tìm theo trường JSON thường đi qua SQL++ và chỉ mục. Sau một chuỗi ghi–đọc, hành vi nhất quán của truy vấn SQL++ có thể phụ thuộc scan consistency, trong khi đọc KV theo key có cơ chế khác. Vì vậy, khi kiểm tra ngay document vừa tạo, ưu tiên `findById` nếu đã biết key; không dùng kết quả truy vấn theo trường làm bằng chứng duy nhất về việc lưu thành công nếu chưa xét chế độ nhất quán.
+Key reads typically use the KV path; searches by JSON fields typically go through SQL++ and indexes. After a write–read sequence, the consistency behavior of a SQL++ query may depend on scan consistency, whereas KV reads by key follow a different mechanism. Therefore, when immediately verifying a newly created document, prefer `findById` if the key is known; do not use a field-based query result as sole proof of a successful write without considering the consistency mode.
 
-### 7.4. Retry có thể làm thay đổi ý nghĩa nghiệp vụ
+### 7.4. Retries Can Change Business Semantics
 
-Sau timeout của thao tác create, không thể chỉ dựa vào timeout để kết luận document chưa được ghi. Trước khi retry, cần xác định thao tác có thể lặp lại an toàn không, hoặc đọc kiểm tra document và dùng khóa/điều kiện ghi phù hợp.
+After a timeout on a create operation, you cannot conclude from the timeout alone that the document was not written. Before retrying, determine whether the operation is safe to repeat, or read-check the document and use an appropriate key/write condition.
 
-Đặc biệt, nếu một lần ghi đã thành công nhưng phản hồi bị mất, gọi lại insert-only có thể báo trùng key. Đây có thể là kết quả của lần ghi trước, không nhất thiết là lỗi nghiệp vụ do một request khác.
+In particular, if a write succeeded but the response was lost, calling insert-only again may report a duplicate key. That may be the outcome of the first write rather than a business conflict from another request.
 
-### 7.5. Xóa và cập nhật đồng thời
+### 7.5. Concurrent Delete and Update
 
-Nếu một luồng đọc document, luồng khác xóa key, sau đó luồng đầu gọi `save`, kết quả phụ thuộc đường ghi, version và điều kiện tồn tại. Với cập nhật nghiệp vụ cần đảm bảo document vẫn tồn tại, cần dùng optimistic locking hoặc thao tác ghi có điều kiện thay vì dựa vào việc đã đọc thành công trước đó.
+If one thread reads a document, another thread deletes the key, and then the first thread calls `save`, the outcome depends on the write path, version, and existence condition. For business updates that must ensure the document still exists, use optimistic locking or conditional writes instead of relying on an earlier successful read.
 
-## 8. Bài thực hành có thể tự kiểm chứng
+## 8. Self-Verifiable Practice Exercise
 
-Dùng môi trường Couchbase thử nghiệm riêng, tạo sẵn `appdata.sales.customers` và cấu hình kết nối cho Spring Boot.
+Use a dedicated Couchbase test environment with `appdata.sales.customers` created and Spring Boot connection configured.
 
-| Bước | Thao tác | Kết quả cần kiểm tra |
+| Step | Operation | Result to verify |
 | --- | --- | --- |
-| 1 | `create("tenant-a", "C102", "Lan Anh")` | Document có key `customer::tenant-a::C102` được tạo |
-| 2 | `read("tenant-a", "C102")` | `Optional` có giá trị, `displayName = "Lan Anh"` |
-| 3 | Gọi lại create với cùng tenant/key | Insert-only báo xung đột; document cũ không bị ghi đè |
-| 4 | `rename("tenant-a", "C102", "Lan Anh Nguyễn")` | Đọc lại cùng key thấy tên mới |
+| 1 | `create("tenant-a", "C102", "Lan Anh")` | Document with key `customer::tenant-a::C102` is created |
+| 2 | `read("tenant-a", "C102")` | `Optional` has value, `displayName = "Lan Anh"` |
+| 3 | Call create again with the same tenant/key | Insert-only reports a conflict; the old document is not overwritten |
+| 4 | `rename("tenant-a", "C102", "Lan Anh Nguyen")` | Re-reading the same key shows the new name |
 | 5 | `read("tenant-a", "C999")` | `Optional.empty()` |
-| 6 | `delete("tenant-a", "C102")` rồi đọc lại | Không còn tìm thấy key |
-| 7 | Tạo cùng `customerCode = "C102"` cho `tenant-a` và `tenant-b` | Tồn tại độc lập vì key khác nhau |
+| 6 | `delete("tenant-a", "C102")` then read again | Key is no longer found |
+| 7 | Create the same `customerCode = "C102"` for `tenant-a` and `tenant-b` | Both exist independently because their keys differ |
 
-**Bài tập mở rộng về CAS:** tạo hai bản `Customer` bằng hai lần đọc cùng một key, sửa tên ở cả hai, lưu bản thứ nhất rồi thử lưu bản thứ hai. Với `@Version` hoạt động đúng, bản thứ hai phải được phát hiện là cập nhật trên dữ liệu cũ. Kiểm tra ngoại lệ cụ thể và chính sách xử lý tại phiên bản framework đang dùng.
+**Extended CAS exercise:** create two `Customer` instances via two reads of the same key, edit the name in both, save the first one, and then try saving the second. With `@Version` working properly, the second save must be detected as updating stale data. Check the specific exception and handling policy in your framework version.
 
-## 9. Lỗi phổ biến và cách nhận biết
+## 9. Common Errors and How to Recognize Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `findById("C102")` không thấy dữ liệu | Key thực tế có tiền tố loại entity và tenant | Dùng hàm tạo key thống nhất |
-| Create vô tình ghi đè customer có trước | Dùng save/upsert thay vì insert-only | Chọn thao tác chỉ chèn khi chưa có |
-| Update tạo thêm document lạ | Entity bị thay `@Id` hoặc cập nhật bằng đối tượng mới thiếu ngữ cảnh | Giữ ID ổn định; đọc và sửa entity hiện có |
-| Người thứ hai ghi đè thay đổi của người thứ nhất | Không có CAS/version hoặc không xử lý xung đột | Bật `@Version`, xử lý lỗi optimistic locking |
-| Có key trong Couchbase nhưng repository báo không thấy | Trỏ sai bucket/scope/collection hoặc key khác ký tự/chữ hoa | Kiểm tra đích mapping và key chính xác |
-| Sau một thời gian document "biến mất" | TTL hết hạn | Kiểm tra cấu hình expiration và nhu cầu giữ dữ liệu |
-| Tìm theo trường JSON chậm dù findById nhanh | Truy vấn SQL++ thiếu index phù hợp | Tách lookup theo key khỏi truy vấn tìm kiếm |
-| Không xóa được hoặc lỗi truy cập | Quyền tài khoản, kết nối, CAS hoặc môi trường | Phân loại lỗi; không gộp tất cả vào `404` |
+| `findById("C102")` finds no data | Actual key has entity-type and tenant prefixes | Use a consistent key-builder function |
+| Create accidentally overwrites an existing customer | Using save/upsert instead of insert-only | Choose an operation that inserts only when absent |
+| Update creates a strange extra document | Entity `@Id` was changed or updated using a new object missing context | Keep ID stable; read and modify the existing entity |
+| Second writer overwrites the first writer's changes | Missing CAS/version or unhandled conflicts | Enable `@Version` and handle optimistic locking errors |
+| Key exists in Couchbase but repository reports not found | Pointing to wrong bucket/scope/collection or key differs in characters/casing | Verify mapping target and exact key |
+| Document "disappears" after some time | TTL expired | Check expiration settings and retention requirements |
+| Searching by JSON field is slow even though `findById` is fast | SQL++ query lacks a suitable index | Separate key lookups from search queries |
+| Cannot delete or access error occurs | Account permissions, connectivity, CAS, or environment issue | Classify errors; do not collapse everything into `404` |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Với Spring Data Couchbase, CRUD **theo định danh** bắt đầu từ document key: khai báo `@Id String id`, định nghĩa `CouchbaseRepository<Customer, String>`, dùng `findById`/`existsById`/`deleteById` và lựa chọn cơ chế ghi đúng với nghiệp vụ.
+With Spring Data Couchbase, **identifier-based** CRUD starts from the document key: declare `@Id String id`, define `CouchbaseRepository<Customer, String>`, use `findById`/`existsById`/`deleteById`, and pick the write mechanism that matches business rules.
 
-- **Create** yêu cầu chống trùng key: dùng thao tác *insert-only* nguyên tử khi không được phép ghi đè.
-- **Read** theo key trả về `Optional`; không nhầm key với trường dữ liệu JSON.
-- **Update** nên giữ nguyên ID, đọc dữ liệu hiện tại và dùng `@Version`/CAS khi cần bảo vệ cập nhật đồng thời.
-- **Delete** nhắm vào key cụ thể; cần tự xác định hành vi với key không tồn tại và dữ liệu liên quan.
-- **Vận hành** phải xét scope/collection, TTL, quyền truy cập, lỗi timeout và sự khác nhau giữa KV với truy vấn SQL++.
+- **Create** requires duplicate-key protection: use an atomic *insert-only* operation when overwrites are forbidden.
+- **Read** by key returns `Optional`; do not confuse the key with a JSON data field.
+- **Update** should keep the ID unchanged, read current data, and use `@Version`/CAS when concurrent updates must be guarded.
+- **Delete** targets a specific key; define the behavior for missing keys and related data explicitly.
+- **Operations** must account for scope/collection, TTL, permissions, timeout errors, and the difference between KV and SQL++ queries.
 
-Đây là nền tảng để tiếp tục học repository query, `CouchbaseTemplate`, chỉ mục, giao dịch và API reactive mà vẫn giữ được tính nhất quán của dữ liệu.
+This provides the foundation for continuing to repository queries, `CouchbaseTemplate`, indexes, transactions, and reactive APIs while preserving data consistency.

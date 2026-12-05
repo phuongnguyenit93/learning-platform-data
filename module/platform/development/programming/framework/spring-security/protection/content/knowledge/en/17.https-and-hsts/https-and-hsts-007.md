@@ -1,12 +1,12 @@
-# max-age và thời gian hiệu lực phía trình duyệt
+# max-age and Browser-Side Validity Duration
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt với Spring Security, bao gồm HTTPS/HSTS, CSRF, CORS, security headers, CSP, HTTP firewall và session, triển khai trên Servlet lẫn Reactive.  
-> **Trọng tâm:** cách browser tiếp nhận, tính lại, lưu, hết hạn và xóa chính sách `Strict-Transport-Security` theo directive `max-age`; các trường hợp ngoại lệ do `includeSubDomains`, preload, certificate error, reverse proxy và kiểm thử có trạng thái.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses with Spring Security, covering HTTPS/HSTS, CSRF, CORS, security headers, CSP, HTTP firewall, and sessions, implemented on both Servlet and Reactive.  
+> **Focus:** how browsers receive, recompute, store, expire, and delete `Strict-Transport-Security` policies per the `max-age` directive; edge cases from `includeSubDomains`, preload, certificate errors, reverse proxies, and stateful testing.
 
-## 1. Vì sao cần hiểu “thời gian hiệu lực” thay vì chỉ thêm một header?
+## 1. Why Understand "Validity Duration" Instead of Just Adding a Header?
 
-Giả sử nền tảng quản lý hóa đơn sử dụng `https://billing.example.com`. Một ngày trước, trình duyệt của nhân viên đã nhận:
+Suppose an invoicing platform runs at `https://billing.example.com`. One day ago, an employee's browser received:
 
 ```http
 HTTP/1.1 200 OK
@@ -14,63 +14,63 @@ Strict-Transport-Security: max-age=604800
 Content-Type: text/html; charset=utf-8
 ```
 
-Hôm nay, người ấy nhập `http://billing.example.com/invoices`. Trình duyệt vẫn chuyển trực tiếp sang HTTPS, dù đội phát triển vừa **xóa dòng cấu hình HSTS trên server** và thậm chí một HTTP endpoint không có rule redirect.
+Today, that user types `http://billing.example.com/invoices`. The browser still goes straight to HTTPS, even though the engineering team just **deleted the HSTS config line on the server** and an HTTP endpoint has no redirect rule.
 
-Lý do: HSTS đã được lưu ở phía user agent. Việc **không phát lại header** không tương đương với lệnh **hủy một policy đang có hiệu lực**. Browser có thể giữ entry cho đến khi hết hạn tính từ lần gần nhất nhận policy hợp lệ.
+Why: HSTS was cached inside the user agent. **Omitting the header** is not equivalent to **revoking an active policy**. Browsers retain the entry until it expires relative to the last time a valid policy was received.
 
-Ngược lại, đội vận hành nghĩ rằng đã bật HSTS một năm, nhưng trình duyệt của một khách hàng mới vẫn gửi HTTP request đầu tiên. Khách hàng đó chưa từng nhận policy từ HTTPS và host chưa được preload/HTTPS-first bảo vệ.
+Conversely, operations believes it enabled HSTS for one year, yet a new customer's browser still sends an initial HTTP request. That customer had never received the policy over HTTPS, and the host lacks preload/HTTPS-first protection.
 
-Cả hai hiện tượng đều được giải thích bằng **cùng một mô hình thời gian**.
+Both phenomena stem from **the exact same timing model**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đọc đúng `max-age` (số **giây**), kể cả `0`, và phân biệt **thời hạn tương đối** với thời điểm hết hạn browser lưu.
-2. Tính `t_expiry = t_received + max_age` cho nhiều lần response, giải thích vì sao policy được gia hạn theo kiểu *sliding expiration*.
-3. Phân biệt **response thiếu STS**, **header STS hợp lệ mới**, **header lỗi**, **max-age=0**, và **browser chưa từng ghi nhớ**.
-4. Giải thích hiệu lực HSTS theo hostname, các policy của parent/child, `includeSubDomains` và preload.
-5. Mô tả các thay đổi sau khi policy hết hạn: browser có thể gửi HTTP trên request tiếp theo nếu không còn nguồn bảo vệ khác.
-6. Cấu hình tuổi thọ HSTS với Spring Security Servlet, Spring Security Reactive WebFlux và reverse proxy mà không biến trusted forwarding thành cửa cho spoofing.
-7. Thiết kế phép thử mô phỏng thời gian, kiểm thử header và kiểm thử browser state; không coi `MockMvc.secure(true)` là TLS thật.
-8. Lập kế hoạch rollout/rollback theo độ trễ cập nhật policy của nhiều browser, không nhầm với `Cache-Control`, session timeout hay cookie expiry.
+1. Read `max-age` accurately (in **seconds**), including `0`, and distinguish **relative duration** from the expiration timestamp stored by browsers.
+2. Calculate `t_expiry = t_received + max_age` across multiple responses, explaining why the policy extends via *sliding expiration*.
+3. Distinguish **response lacking STS**, **new valid STS header**, **malformed header**, **`max-age=0`**, and **browser with no prior entry**.
+4. Explain HSTS validity by hostname, parent/child policies, `includeSubDomains`, and preload.
+5. Describe what changes after expiration: browsers may send HTTP on the next request if no other protection remains.
+6. Configure HSTS lifetimes in Spring Security Servlet, Spring Security Reactive WebFlux, and reverse proxies without turning trusted forwarding into a spoofing hole.
+7. Design tests simulating time, header tests, and browser-state tests without treating `MockMvc.secure(true)` as real TLS.
+8. Plan rollouts and rollbacks accounting for policy propagation delays across browsers, without confusing HSTS with `Cache-Control`, session timeouts, or cookie expiry.
 
-## 2. HSTS là ràng buộc transport cho lần truy cập tương lai
+## 2. HSTS Is a Transport Constraint for Future Visits
 
-HSTS (HTTP Strict Transport Security) được chuẩn hóa bởi [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797). Server công bố chính sách bằng response header **trên kết nối HTTPS hợp lệ**:
+HSTS (HTTP Strict Transport Security) is standardized by [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797). The server announces the policy via a response header **over a valid HTTPS connection**:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Nếu user agent hỗ trợ và chấp nhận header, nó có thể nhớ rằng các request tương lai đến hostname đó phải dùng HTTPS, kể cả khi URL được nhập là `http://...`. Browser thực hiện nâng cấp **trước khi gửi request HTTP ra mạng** khi host đang thuộc policy có hiệu lực.
+If a supporting user agent accepts the header, it remembers that future requests to that hostname must use HTTPS, even when the user enters `http://...`. The browser upgrades **before sending any HTTP request onto the wire** while the host policy remains active.
 
-HSTS **không** làm những việc sau:
+HSTS **does not**:
 
-- Thiết lập TLS listener, cài chứng chỉ hoặc mã hóa lại một HTTP request đã gửi.
-- Đảm bảo browser chưa từng ghé host sẽ tự biết policy động.
-- Tạo hoặc làm mới session đăng nhập.
-- Thay xác thực, phân quyền tenant/owner, chống CSRF hoặc CORS.
-- Ngăn XSS trong HTML; đó là công việc của output encoding, sanitization và CSP.
-- Bảo vệ mặc nhiên hop HTTP giữa ingress và Spring Boot sau TLS termination.
-- Ép mọi HTTP library/mobile SDK phải quản lý HSTS như browser.
+- Provision TLS listeners, install certificates, or retroactively encrypt an already-sent HTTP request.
+- Make a browser that has never visited the host know dynamic policies automatically.
+- Create or refresh login sessions.
+- Replace authentication, tenant/owner authorization, CSRF protection, or CORS.
+- Prevent XSS in HTML; that requires output encoding, sanitization, and CSP.
+- Automatically protect the internal HTTP hop between ingress and Spring Boot behind TLS termination.
+- Force every HTTP library or mobile SDK to maintain a browser-like HSTS store.
 
-**Chìa khóa:** `max-age` điều khiển **thời gian browser xem một hostname là Known HSTS Host**, không phải thời hạn của kết nối TLS hiện tại.
+**Key insight:** `max-age` governs **how long the browser treats a hostname as a Known HSTS Host**, not the lifetime of the current TLS connection.
 
-### 2.1. Bốn thời điểm cần phân biệt
+### 2.1. Four Moments to Distinguish
 
-| Thời điểm | Sự kiện | Có làm thay đổi HSTS store không? |
+| Moment | Event | Does It Mutate the HSTS Store? |
 | --- | --- | --- |
-| `t_request` | Browser phát request HTTPS | Chưa chắc; còn chờ response |
-| `t_received` | Browser nhận HSTS hợp lệ trên HTTPS đáng tin | **Có**: lưu hoặc cập nhật policy |
-| `t_expiry` | Thời điểm chính sách dự kiến hết hạn | Có thể không còn hiệu lực nếu không được gia hạn |
-| `t_next_navigation` | User mở lại HTTP URL | Browser kiểm tra state **tại thời điểm này** |
+| `t_request` | Browser sends HTTPS request | Not yet; awaiting response |
+| `t_received` | Browser receives valid HSTS over trusted HTTPS | **Yes**: stores or updates policy |
+| `t_expiry` | Expected policy expiration time | May stop applying if unrefreshed |
+| `t_next_navigation` | User opens an HTTP URL again | Browser checks state **at this moment** |
 
-Một server đã deploy HSTS không thể đồng bộ tức thời policy vào mọi browser; chỉ những browser nhận được response theo quy định mới cập nhật dynamic HSTS store.
+A server deploying HSTS cannot push policies synchronously to all browsers; only browsers that receive valid responses update their dynamic HSTS stores.
 
-## 3. Cú pháp max-age: số giây tương đối
+## 3. max-age Syntax: Relative Seconds
 
-Theo RFC 6797 `6.1.1, `max-age` là directive **bắt buộc** trong STS header. Cú pháp cơ bản là số nguyên không âm gồm các chữ số thập phân.
+Per RFC 6797 §6.1.1, `max-age` is a **required** directive in an STS header. Basic syntax is a non-negative integer of decimal digits.
 
 ```http
 Strict-Transport-Security: max-age=300
@@ -79,150 +79,150 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 Strict-Transport-Security: max-age=0
 ```
 
-**Đây là bốn ví dụ thay thế nhau**, không phải bốn header cần gửi đồng thời.
+**These are four alternative examples**, not four headers to send simultaneously.
 
-| Giá trị | Thời hạn tương đương | Nhận xét |
+| Value | Equivalent Duration | Notes |
 | --- | --- | --- |
-| `0` | Xóa dynamic policy của chính hostname khi được tiếp nhận hợp lệ | Không đồng nghĩa xóa parent/preload |
-| `60` | 1 phút | Hữu ích trên test hostname có kiểm soát |
-| `300` | 5 phút | Phù hợp quan sát vòng đời ngắn trong lab |
-| `3600` | 1 giờ | Không phải một giờ kể từ lúc cấu hình server |
-| `86400` | 1 ngày | Một bước rollout có thể cân nhắc |
-| `604800` | 7 ngày | Đủ dài để cần có rollback plan |
-| `2592000` | 30 ngày | Chú ý browser ít truy cập |
-| `31536000` | 365 ngày | Giá trị mặc định phổ biến của Spring Security HSTS writer |
-| `63072000` | 730 ngày | Ví dụ độ dài lớn; preload có yêu cầu riêng |
+| `0` | Deletes the hostname's own dynamic policy when validly received | Does not automatically delete parent/preload |
+| `60` | 1 minute | Useful on a controlled test hostname |
+| `300` | 5 minutes | Fits observing short lifecycles in a lab |
+| `3600` | 1 hour | Not one hour from server config time |
+| `86400` | 1 day | One candidate rollout step |
+| `604800` | 7 days | Long enough to require a rollback plan |
+| `2592000` | 30 days | Consider infrequent visitors |
+| `31536000` | 365 days | Common default in Spring Security's HSTS writer |
+| `63072000` | 730 days | Example long duration; preload has separate criteria |
 
-`max-age=3600` **không** có nghĩa là “HSTS có hiệu lực từ khi deploy đến một giờ sau”. Nó có nghĩa là user agent áp chính sách trong một giờ **tính từ khi nhận header HSTS qua HTTPS hợp lệ** (hoặc được cập nhật bằng response mới).
+`max-age=3600` **does not** mean "HSTS stays active from deploy time until one hour later." It means the user agent enforces the policy for one hour **from when it receives the HSTS header over valid HTTPS** (or refreshes it with a newer response).
 
-### 3.1. Những biểu thức không được dùng
+### 3.1. Disallowed Expressions
 
 ```http
-# Các ví dụ SAI, không dùng như policy thực
+# INVALID examples; never use as real policies
 Strict-Transport-Security: max-age=1year
 Strict-Transport-Security: max-age=24h
 Strict-Transport-Security: max-age=-1
 Strict-Transport-Security: max-age=2027-01-01
 ```
 
-RFC cho phép `max-age` số giây, không phải cú pháp ngày giờ hay đơn vị text. `max-age=0` **hợp lệ** và mang nghĩa xóa policy; số âm không hợp lệ. Đừng dùng Java `Duration.toMillis()` rồi đưa trực tiếp vào writer nhận **giây**.
+The RFC permits `max-age` in integer seconds, not date-time strings or unit suffixes. `max-age=0` **is valid** and means delete the policy; negative numbers are invalid. Never pass Java's `Duration.toMillis()` directly into a writer expecting **seconds**.
 
-### 3.2. Con số lớn không đồng nghĩa “vĩnh viễn”
+### 3.2. Large Numbers Do Not Mean "Forever"
 
-Một `max-age` dài không phải vô hạn. Browser có thể áp giới hạn nội bộ, xử lý overflow hoặc storage theo cách triển khai; RFC cũng bàn đến rủi ro lưu dài trong `11.2`. Không dựa vào số nguyên khổng lồ để bảo đảm policy không hết hạn.
+A huge `max-age` is not infinite. Browsers may enforce internal caps, overflow handling, or storage eviction; the RFC also discusses long-retention risks in §11.2. Never rely on giant integers to guarantee a policy never expires.
 
-Nếu tổ chức yêu cầu mức bảo vệ ngay ở lần đầu, hãy đánh giá preload và HTTPS-first theo client; đừng biến `max-age` thành một “cờ vĩnh viễn” không có kế hoạch hoàn nguyên.
+If the organization needs protection on the very first visit, evaluate preload and client HTTPS-first options instead of turning `max-age` into a "permanent flag" with no rollback plan.
 
-## 4. Công thức thời gian hiệu lực
+## 4. Validity Time Formula
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 t_expiry = t_received + max_age_seconds
 
 isDynamicHstsActive(host, t_now)
-    = (có entry hợp lệ cho host) AND (t_now < t_expiry)
+    = (valid entry exists for host) AND (t_now < t_expiry)
 ```
 
-Trong đó:
+Where:
 
-- `t_received`: thời điểm user agent **nhận được** STS response hợp lệ, không phải lúc server bắt đầu chạy hoặc build code.
-- `max_age_seconds`: con số trong directive.
-- `t_expiry`: hạn lưu của entry HSTS động trong browser.
-- `t_now`: thời điểm user agent đánh giá khi chuẩn bị request.
+- `t_received`: timestamp when the user agent **receives** a valid STS response, not when the server booted or built code.
+- `max_age_seconds`: numeric value in the directive.
+- `t_expiry`: expiration timestamp of the dynamic HSTS entry in the browser.
+- `t_now`: timestamp when the user agent evaluates state before sending a request.
 
-**Lưu ý thuật toán:** đây là một mô hình để suy luận/test, không phải hướng dẫn can thiệp cấu trúc dữ liệu HSTS bên trong Chrome/Firefox/Safari. Browser có thể lưu dạng timestamp riêng và có xử lý giới hạn, profile hoặc clock đặc thù.
+**Algorithm note:** this is a conceptual model for reasoning and testing, not instructions for poking Chrome/Firefox/Safari internal HSTS storage formats. Browsers may store timestamps in proprietary structures and apply specific caps, profiles, or clock rules.
 
-### 4.1. Ví dụ tính thời hạn đầu tiên
+### 4.1. First Expiration Calculation Example
 
-Browser nhận `max-age=86400` qua HTTPS lúc **08:00 thứ Hai**.
+A browser receives `max-age=86400` over HTTPS at **08:00 Monday**.
 
 ```text
-Nhận policy: thứ Hai 08:00
-Thời hạn:    86 400 giây = 24 giờ
-Hết hạn:     thứ Ba 08:00 (nếu không refresh)
+Policy received: Monday 08:00
+Duration:        86,400 seconds = 24 hours
+Expires:         Tuesday 08:00 (unless refreshed)
 ```
 
-Nếu người dùng vào một URL HTTP cùng host lúc thứ Hai 20:00, browser có thể nâng lên HTTPS ngay vì policy còn hiệu lực.
+If the user visits an HTTP URL on the same host at Monday 20:00, the browser upgrades to HTTPS immediately because the policy is still active.
 
-Nếu lúc thứ Ba 09:00 policy đã hết hạn và chưa có nguồn bảo vệ khác, browser có thể gửi HTTP khi user mở `http://...`. Lúc này server vẫn nên có redirect/reject HTTP chính xác.
+If by Tuesday 09:00 the policy has expired and no other protection applies, the browser may send HTTP when the user opens `http://...`. The server should still enforce proper HTTP redirect/reject rules.
 
-### 4.2. Thời hạn hiệu lực không phải TCP/TLS session timeout
+### 4.2. Validity Duration Is Not a TCP/TLS Session Timeout
 
-Một TLS handshake mới không tự gia hạn HSTS. Thời hạn chỉ được cập nhật khi user agent nhận response STS hợp lệ theo xử lý policy của nó.
+A new TLS handshake does not refresh HSTS on its own. Expiration updates only when the user agent receives a valid STS response per its policy rules.
 
-Ngược lại, browser có thể thiết lập nhiều TLS connections và request HTTP/2/HTTP/3 trên một hostname trong khi cùng một HSTS policy đã được lưu từ trước. HSTS không theo từng socket.
+Conversely, a browser may open multiple TLS connections and HTTP/2/HTTP/3 requests to a hostname under one previously cached HSTS policy. HSTS is not per-socket.
 
-## 5. Sliding expiration: mỗi lần nhận HSTS có thể đẩy hạn xa hơn
+## 5. Sliding Expiration: Every Valid HSTS Receipt Can Push Expiry Forward
 
-Điều hay bị bỏ qua nhất của `max-age`: **mỗi lần browser nhận lại HSTS hợp lệ có thể làm mới expiry time theo giá trị mới và thời điểm nhận mới**.
+The most commonly overlooked trait of `max-age`: **each time a browser receives a valid HSTS header, it can recompute the expiration from the new value and new receipt time**.
 
-Ví dụ đều nhận `max-age=86400`:
+Example repeatedly receiving `max-age=86400`:
 
-| Lần nhận | Thời điểm nhận | Expiry sau lần nhận | Vì sao |
+| Receipt | Receipt Time | Expiry After Receipt | Why |
 | --- | --- | --- | --- |
-| #1 | Thứ Hai 08:00 | Thứ Ba 08:00 | Lần đầu học 24 giờ |
-| #2 | Thứ Hai 20:00 | Thứ Ba 20:00 | Gia hạn từ 20:00 |
-| #3 | Thứ Ba 12:00 | Thứ Tư 12:00 | Gia hạn tiếp từ 12:00 |
-| #4 | Không nhận STS nữa | Giữ Thứ Tư 12:00 | Header vắng mặt không tự xóa |
+| #1 | Monday 08:00 | Tuesday 08:00 | Initial 24-hour learning |
+| #2 | Monday 20:00 | Tuesday 20:00 | Extended from 20:00 |
+| #3 | Tuesday 12:00 | Wednesday 12:00 | Extended again from 12:00 |
+| #4 | No STS header | Keeps Wednesday 12:00 | Omitted header does not self-delete |
 
 ```mermaid
 timeline
-    title HSTS max-age = 86400 (mô hình minh họa)
-    Thứ Hai 08:00 : Nhận HSTS
-                   : Hạn đến Thứ Ba 08:00
-    Thứ Hai 20:00 : Nhận HSTS lần nữa
-                   : Hạn dời đến Thứ Ba 20:00
-    Thứ Ba 12:00 : Nhận HSTS lần nữa
-                   : Hạn dời đến Thứ Tư 12:00
-    Thứ Tư 12:00 : Không refresh thêm
-                 : Dynamic policy hết hạn
+    title HSTS max-age = 86400 (illustrative model)
+    Monday 08:00 : Receive HSTS
+                 : Expires Tuesday 08:00
+    Monday 20:00 : Receive HSTS again
+                 : Expiry shifts to Tuesday 20:00
+    Tuesday 12:00 : Receive HSTS again
+                  : Expiry shifts to Wednesday 12:00
+    Wednesday 12:00 : No further refresh
+                    : Dynamic policy expires
 ```
 
-**Kết luận tại bước này:** thay một header một năm bằng **không có header** không khiến tất cả browser lập tức quên policy. Những browser đã từng truy cập và được gia hạn gần đây có thể tiếp tục tự nâng HTTPS trong nhiều tháng.
+**Takeaway:** replacing a one-year header with **no header** does not make browsers immediately forget the policy. Browsers that visited and refreshed recently will keep upgrading to HTTPS for months.
 
-### 5.1. Gia hạn kể cả khi cấu hình server không đổi
+### 5.1. Renewal Even When Server Config Never Changes
 
-Một user truy cập `https://billing.example.com` mỗi ngày, server phát `max-age=31536000` trên mỗi HTTPS response hợp lệ. Với mỗi lượt nhận policy, expiry có thể lại cách **một năm tính từ hôm đó**.
+A user visits `https://billing.example.com` daily, and the server sends `max-age=31536000` on every valid HTTPS response. On each visit, expiry slides forward to **one year from that day**.
 
-Do đó nếu đánh giá “HSTS đã có hiệu lực bao lâu?” cần phân biệt:
+So when answering "how long has HSTS been active?", distinguish:
 
-- **Thời gian server đã bật HSTS**.
-- **Thời gian kể từ lần browser nhận STS cuối**.
-- **Thời gian còn lại trong HSTS store**.
+- **How long the server has emitted HSTS.**
+- **Time elapsed since the browser last received STS.**
+- **Remaining lifetime inside the HSTS store.**
 
-Ba giá trị này không đồng nhất.
+These three durations are distinct.
 
-### 5.2. Gia hạn không cần browser nhận cùng URL/path
+### 5.2. Renewal Does Not Require Revisiting the Same URL/Path
 
-Browser lưu theo hostname. Nếu lần đầu `GET /login` trả HSTS, và sau đó `GET /assets/app.css` trên cùng hostname trả HSTS, policy của host có thể được refresh từ response CSS.
+Browsers key storage by hostname. If `GET /login` initially returns HSTS and later `GET /assets/app.css` on the same hostname returns HSTS, the host policy refreshes from the CSS response.
 
-HSTS không ghi nhớ theo path hay security role. Một response JSON/HTML/file HTTPS hợp lệ có STS cũng có thể ảnh hưởng policy của toàn hostname.
+HSTS is not scoped by path or security role. Any valid HTTPS JSON, HTML, or file response carrying STS updates the policy for the whole hostname.
 
-### 5.3. Response qua CDN/cache cần đánh giá ở phía client
+### 5.3. Cached CDN Responses Must Be Evaluated Client-Side
 
-Nếu CDN phục vụ một HTTPS response đã cache **và response cuối mà browser nhận có header HSTS hợp lệ**, browser xử lý policy trên response đó theo quy tắc của user agent. Đừng tính expiry dựa trên thời điểm origin **tạo** nội dung trong cache.
+If a CDN serves a cached HTTPS response **and the final response received by the browser contains a valid HSTS header**, the browser processes the policy per user-agent rules. Never compute expiry from when the origin **generated** the cached item.
 
-Cần kiểm tra hệ thống **có gửi HSTS trên response cuối** hay không, kể cả edge-generated errors, cache hits, redirects và static responses.
+Verify whether the system **emits HSTS on final responses**, including edge-generated errors, cache hits, redirects, and static assets.
 
-## 6. Header không xuất hiện khác với max-age=0
+## 6. Missing Header Differs from max-age=0
 
-Đây là khác biệt vận hành cốt lõi.
+This is a core operational distinction.
 
-| Response mới qua HTTPS hợp lệ | Browser chưa có entry | Browser đã có dynamic entry |
+| New Response Over Valid HTTPS | Policy-Naive Browser | Browser With Existing Dynamic Entry |
 | --- | --- | --- |
-| `Strict-Transport-Security: max-age=3600` | Học policy cho 3600 giây | Đặt lại thời hạn theo 3600 giây từ lúc nhận |
-| `Strict-Transport-Security: max-age=0` | Không thêm entry | Xóa policy **của hostname phát header** |
-| **Không có** `Strict-Transport-Security` | Không học policy | **Giữ entry cũ** cho tới khi hết hạn |
-| `max-age` không hợp lệ/thiếu | Không tạo entry theo RFC | Không cập nhật entry cũ bằng dữ liệu lỗi |
-| STS trên response **HTTP** | Bỏ qua header | Không dùng HTTP header đó để xóa/làm mới |
-| STS trên HTTPS có lỗi TLS/certificate | Không tin policy mới | Không coi response lỗi là cập nhật policy hợp lệ |
+| `Strict-Transport-Security: max-age=3600` | Learns policy for 3600 seconds | Resets expiration to 3600 seconds from receipt |
+| `Strict-Transport-Security: max-age=0` | Adds no entry | Deletes policy **of the header-emitting hostname** |
+| **No** `Strict-Transport-Security` | Learns no policy | **Retains existing entry** until expiry |
+| Invalid/missing `max-age` | Creates no entry per RFC | Does not update old entry with malformed data |
+| STS on **HTTP** response | Ignores header | Does not use HTTP header to clear or refresh |
+| STS on HTTPS with TLS/cert error | Distrusts new policy | Does not treat errored response as valid policy update |
 
-**Tuyệt đối không coi việc xóa header khỏi Nginx hoặc Spring Security là tương đương phát `max-age=0`.**
+**Never equate deleting the header from Nginx or Spring Security with emitting `max-age=0`.**
 
-### 6.1. Ví dụ xóa policy ở đúng hostname
+### 6.1. Example of Clearing Policy on the Exact Hostname
 
-Browser đã ghi nhớ dynamic HSTS cho `billing.example.com`. Hãy phát trên HTTPS hợp lệ:
+A browser has cached dynamic HSTS for `billing.example.com`. Emit over valid HTTPS:
 
 ```http
 HTTP/1.1 200 OK
@@ -230,62 +230,62 @@ Strict-Transport-Security: max-age=0
 Cache-Control: no-store
 ```
 
-Browser hỗ trợ sẽ loại bỏ **policy động riêng của hostname** khi nhận và xử lý response. Tuy nhiên:
+Supporting browsers remove **that hostname's own dynamic policy** upon receiving and processing the response. However:
 
-- Browser phải **truy cập được HTTPS** trước khi nhìn thấy chỉ thị xóa.
-- Parent `example.com` có `includeSubDomains` vẫn có thể ép `billing.example.com` dùng HTTPS.
-- Preload có cơ chế phân phối/loại bỏ riêng; `max-age=0` không bảo đảm bỏ trạng thái preloaded.
-- Các browser chưa kết nối lại website chưa nhận lệnh xóa.
-- Một số response do CDN/cache/edge có thể không mang header mới; phải kiểm tra bên ngoài.
+- The browser must **reach HTTPS successfully** to see the clearing directive.
+- A parent `example.com` with `includeSubDomains` can still force `billing.example.com` onto HTTPS.
+- Preload has a separate distribution/removal process; `max-age=0` does not guarantee clearing preloaded status.
+- Browsers that never reconnect do not receive the clear command.
+- Cached CDN/edge responses may omit the updated header; verify externally.
 
-### 6.2. Vì sao nên có kế hoạch thu hồi theo thời gian?
+### 6.2. Why You Need a Time-Based Revocation Plan
 
-Giả sử hôm nay đội vận hành muốn dừng HSTS trên một host test và chỉ **xóa header**. Những browser từng nhận `max-age=31536000` có thể tiếp tục áp trong gần một năm, tính từ lần refresh cuối.
+Suppose operations wants to halt HSTS on a test host today and simply **removes the header**. Browsers that received `max-age=31536000` can keep enforcing it for nearly a year from their last refresh.
 
-Nếu chủ động gửi `max-age=0`, client truy cập HTTPS hợp lệ sẽ có cơ hội xóa dynamic entry sớm hơn. Nhưng không thể “push” lệnh xóa tới mọi browser đã offline. Việc thay policy trên server không đồng bộ ngay trạng thái HSTS tại mọi máy.
+Actively sending `max-age=0` lets clients reaching valid HTTPS drop dynamic entries sooner. Still, you cannot "push" deletion to offline browsers. Changing server config does not synchronize HSTS state across every machine instantly.
 
-## 7. Giảm max-age không phải bật một bộ đếm từ lúc deploy
+## 7. Lowering max-age Does Not Start a Timer at Deploy Time
 
-Một service từng phát một năm, nay thay thành một ngày:
+A service used to emit one year, now changed to one day:
 
 ```text
-Cũ: Strict-Transport-Security: max-age=31536000
-Mới: Strict-Transport-Security: max-age=86400
+Old: Strict-Transport-Security: max-age=31536000
+New: Strict-Transport-Security: max-age=86400
 ```
 
-Hai browser:
+Two browsers:
 
-- **Browser A** kết nối HTTPS và nhận header mới ngay lúc deploy: expiry dynamic policy riêng của A được tính lại theo 86400 giây từ **thời điểm nó nhận**.
-- **Browser B** không ghé website: vẫn giữ expiry đã tính từ header một năm mà B nhận trước đó, cho đến khi nhận update mới hoặc hết hạn.
+- **Browser A** connects over HTTPS and receives the new header right after deploy: A's own dynamic policy expiration resets to 86400 seconds from **when A received it**.
+- **Browser B** never visits the site: B keeps the expiration computed from the earlier one-year header until receiving an update or expiring.
 
-**Không thể kết luận “đã giảm max-age xuống một ngày thì sau một ngày toàn bộ browser đều quên”.** Chỉ biết server đã bắt đầu quảng bá thời hạn ngắn hơn.
+**Never conclude "we lowered max-age to one day, so after one day every browser forgot it."** All you know is that the server began advertising a shorter duration.
 
-### 7.1. Bảng điều kiện khi thay đổi chính sách
+### 7.1. Outcome Matrix on Policy Changes
 
-| Thay đổi server | Browser đã từng học HSTS | Browser mới |
+| Server Change | Browser That Already Learned HSTS | New Browser |
 | --- | --- | --- |
-| Một năm → một tháng | Chỉ đổi expiry khi nhận HTTPS response mới | Học một tháng khi truy cập HTTPS lần đầu |
-| Một năm → không có STS | Giữ expiry đã lưu, không có refresh | Không học dynamic HSTS |
-| Một năm → `max-age=0` | Xóa policy riêng khi nhận HTTPS response mới | Không học policy |
-| Một năm → hai năm | Gia hạn theo hai năm khi nhận response | Học hai năm |
-| `includeSubDomains` true → false | Parent entry mới cập nhật **khi browser nhận** | Đọc policy hiện hành |
-| Parent policy bị xóa | Browser chưa được cập nhật vẫn có thể áp parent | Browser chưa từng học parent có thể khác |
+| One year → one month | Updates expiry only when receiving new HTTPS response | Learns one month on first HTTPS visit |
+| One year → no STS | Keeps stored expiry, no refresh | Learns no dynamic HSTS |
+| One year → `max-age=0` | Clears host policy on receiving new HTTPS response | Learns no policy |
+| One year → two years | Extends to two years on receipt | Learns two years |
+| `includeSubDomains` true → false | Parent entry updates **when browser receives it** | Reads current policy |
+| Parent policy deleted | Unupdated browsers may still apply parent | New browsers see current state |
 
-### 7.2. Hệ quả với rollback
+### 7.2. Consequences for Rollback
 
-Muốn thay đổi một chính sách dài hạn có thể mất thời gian vì những client:
+Altering a long-lived policy takes time because of clients that:
 
-- Không online.
-- Đang dùng browser/profile khác.
-- Chỉ truy cập qua app/SDK không cùng HSTS storage.
-- Có policy parent hoặc preload.
-- Không thể đi tới HTTPS do lỗi chứng chỉ/DNS.
+- Are offline.
+- Use different browsers/profiles.
+- Connect via apps/SDKs with separate HSTS storage.
+- Inherit parent or preload policies.
+- Cannot reach HTTPS due to certificate/DNS failures.
 
-Do đó hãy hoạch định rollback **trước khi tăng max-age**, không phải sau khi có outage.
+Plan rollback **before raising `max-age`**, never after an outage hits.
 
-## 8. Một mô hình trạng thái cho Known HSTS Host
+## 8. A State Model for Known HSTS Hosts
 
-Để lý giải hệ thống, có thể mô hình hóa một entry động bằng:
+To reason about the system, model a dynamic entry conceptually as:
 
 ```text
 HostPolicy {
@@ -296,39 +296,39 @@ HostPolicy {
 }
 ```
 
-Cấu trúc trên là **mô hình khái niệm**, không phải class thực tế của Chromium/Safari.
+This structure is a **conceptual model**, not an actual Chromium/Safari class.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Unknown : Chưa có dynamic HSTS
+    [*] --> Unknown : No dynamic HSTS yet
     Unknown --> Active : HTTPS + STS max-age>0
-    Active --> Active : HTTPS + STS hợp lệ mới (refresh/replace)
-    Active --> Expired : Tới thời điểm hết hạn; không refresh
+    Active --> Active : New valid HTTPS + STS (refresh/replace)
+    Active --> Expired : Reached expiry without refresh
     Active --> Removed : HTTPS + STS max-age=0
-    Expired --> Unknown : Entry hết hạn bị loại bỏ
-    Removed --> Unknown : Dynamic entry riêng đã xóa
-    Active --> Active : Response thiếu STS: giữ expiry cũ
+    Expired --> Unknown : Expired entry evicted
+    Removed --> Unknown : Host dynamic entry cleared
+    Active --> Active : Response omits STS: keep old expiry
 ```
 
-Trạng thái “Unknown” ở sơ đồ **không đồng nghĩa browser chắc chắn sẽ dùng HTTP**: có thể còn parent `includeSubDomains`, preload, HTTPS-first, người dùng nhập HTTPS ngay từ đầu hoặc policy doanh nghiệp.
+"Unknown" in the diagram **does not guarantee the browser will use HTTP**: parent `includeSubDomains`, preload, HTTPS-first, direct HTTPS navigation, or enterprise policies may still apply.
 
-### 8.1. Những state không được nhầm với HSTS
+### 8.1. States Never to Confuse with HSTS
 
-- Browser cache của HTML/JavaScript (`Cache-Control`).
-- Session cookie (`Max-Age` hoặc `Expires` của cookie).
-- TLS session resumption ticket.
+- Browser HTML/JavaScript cache (`Cache-Control`).
+- Session cookie (`Max-Age` or `Expires` on cookies).
+- TLS session resumption tickets.
 - HTTP connection keep-alive.
-- Service worker cache.
-- Browser saved passwords.
-- Local Storage/IndexedDB.
+- Service worker caches.
+- Saved browser passwords.
+- LocalStorage/IndexedDB.
 - DNS TTL.
 - OAuth access token expiry.
 
-HSTS là **host transport state**, có vòng đời riêng. Một user logout không có nghĩa HSTS mất; xóa HTTP cache hoặc cookies cũng không bảo đảm HSTS bị xóa trên mọi browser.
+HSTS is **host transport state** with its own lifecycle. User logout does not clear HSTS; clearing HTTP cache or cookies does not guarantee HSTS is cleared across all browsers either.
 
-## 9. Browser lưu policy theo hostname, không theo origin/path
+## 9. Browsers Store Policy by Hostname, Not Origin/Path
 
-Một website gồm:
+A site includes:
 
 ```text
 billing.example.com
@@ -337,44 +337,44 @@ static.billing.example.com
 legacy.example.com
 ```
 
-Nếu `billing.example.com` gửi:
+If `billing.example.com` sends:
 
 ```http
 Strict-Transport-Security: max-age=604800
 ```
 
-thì browser học dynamic policy cho **billing.example.com**. Nó không mặc nhiên tạo cùng một entry riêng cho `api.billing.example.com` nếu không có `includeSubDomains` hoặc chính sách từ hostname khác.
+browsers learn a dynamic policy for **billing.example.com**. They do not automatically create an entry for `api.billing.example.com` absent `includeSubDomains` or a policy from another hostname.
 
-### 9.1. HSTS không giống origin
+### 9.1. HSTS Is Not the Same as Origin
 
-Origin dùng scheme, hostname và port. HSTS policy theo hostname, vì vậy:
+An origin consists of scheme, hostname, and port. HSTS policies are keyed by hostname, so:
 
-- `https://billing.example.com:443` và `https://billing.example.com:8443` liên quan tới cùng tên host khi xét HSTS.
-- Khi browser nâng `http://billing.example.com`, nó dùng HTTPS default port; `http://billing.example.com:80` tương ứng 443.
-- Với HTTP URL dùng cổng **không phải 80**, browser theo HSTS giữ cổng đó khi đổi scheme, ví dụ `http://billing.example.com:8080` → `https://billing.example.com:8080`.
-- HSTS **không** dùng Spring Security Servlet `PortMapper` để suy 8080→8443.
+- `https://billing.example.com:443` and `https://billing.example.com:8443` share the same hostname for HSTS purposes.
+- When upgrading `http://billing.example.com`, browsers use the default HTTPS port; `http://billing.example.com:80` maps to 443.
+- For HTTP URLs with a **non-80 port**, browsers preserve that port during scheme upgrade, e.g., `http://billing.example.com:8080` → `https://billing.example.com:8080`.
+- HSTS **does not** consult Spring Security Servlet's `PortMapper` to map 8080→8443.
 
-Điểm cổng ảnh hưởng thực hành: một browser đã biết HSTS có thể không dùng được endpoint `http://billing.example.com:8080` nếu cổng 8080 không nói TLS.
+Practical port implication: an HSTS-primed browser cannot use `http://billing.example.com:8080` if port 8080 speaks only plaintext HTTP.
 
-### 9.2. Không thử dynamic HSTS bằng IP literal như DNS hostname
+### 9.2. Do Not Test Dynamic HSTS Using IP Literals as Stand-Ins for DNS Hostnames
 
-Theo mô hình RFC 6797, IP literal không được coi là HSTS host theo cách hostname DNS được dùng. Browser có thể xử lý đặc biệt localhost và các môi trường phát triển. Dùng một DNS hostname test với HTTPS/certificate hợp lệ để chứng minh thời hạn HSTS production.
+Under RFC 6797, IP literals are not treated as HSTS hosts the way DNS hostnames are. Browsers also apply special handling to localhost and dev setups. Use a test DNS hostname with valid HTTPS/certificates to verify production-like HSTS lifetimes.
 
-### 9.3. HSTS không giới hạn theo path
+### 9.3. HSTS Is Not Scoped by Path
 
-Nếu browser nhận STS từ `https://billing.example.com/login`, nó không chỉ nâng `http://billing.example.com/login` mà còn có thể nâng những URL khác cùng host, chẳng hạn `/invoices`, `/assets`, `/download`.
+If a browser receives STS from `https://billing.example.com/login`, it does not upgrade only `http://billing.example.com/login`—it upgrades other URLs on that host too, such as `/invoices`, `/assets`, and `/download`.
 
-Bởi vậy `max-age` không thể được cài riêng theo “thời hạn cho endpoint login” hay “thời hạn cho API POST” trong browser. Mọi đội dùng chung một hostname cần điều phối policy.
+Hence `max-age` cannot be configured separately as "duration for login endpoint" vs. "duration for API POST" in the browser. All teams sharing a hostname must coordinate one policy.
 
-## 10. includeSubDomains: một entry cha có thể ảnh hưởng cả cây
+## 10. includeSubDomains: One Parent Entry Can Govern an Entire Tree
 
-Giả sử host gốc `example.com` công bố qua HTTPS:
+Suppose root host `example.com` announces over HTTPS:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Khi browser học policy này, các host con cũng bị buộc HTTPS khi parent entry còn hiệu lực:
+Once browsers learn this policy, child hosts are also forced onto HTTPS while the parent entry stays active:
 
 ```mermaid
 flowchart TD
@@ -382,116 +382,116 @@ flowchart TD
     ROOT --> B["api.example.com"]
     ROOT --> C["legacy.example.com"]
     B --> D["v2.api.example.com"]
-    OTHER["example.net"] -. "Không nằm trong cây" .- ROOT
+    OTHER["example.net"] -. "Outside tree" .- ROOT
 ```
 
-**Khác biệt then chốt:** entry của `example.com` không biến thành nhiều entry riêng cho tất cả host con. Browser có thể kiểm tra tên host khi cần kết nối và áp parent matching policy.
+**Key distinction:** `example.com`'s entry does not split into separate entries per subdomain. The browser checks hostnames at connection time against active parent policies.
 
-### 10.1. Parent hết hạn có làm tất cả child trở về HTTP không?
+### 10.1. Does Parent Expiry Revert All Children to HTTP?
 
-Không thể kết luận ngay:
+Never assume that immediately:
 
-- Child `billing.example.com` có thể **đã tự học** dynamic HSTS từ response của nó.
-- Có thể tồn tại một ancestor khác đang hiệu lực.
-- Một hoặc nhiều host có thể được preload.
-- Browser HTTPS-first/HTTPS-only có thể tự nâng URL.
-- Client có thể luôn dùng HTTPS từ link đúng.
+- Child `billing.example.com` may **have learned its own** dynamic HSTS from its own responses.
+- Another ancestor may still hold an active policy.
+- One or more hosts may be preloaded.
+- Browser HTTPS-first/HTTPS-only may upgrade URLs.
+- Clients may already use HTTPS links directly.
 
-Hết hạn parent entry chỉ loại bỏ **ảnh hưởng của entry đó**; không xóa những entry riêng của child.
+Expiring the parent entry removes only **that entry's effect**; it does not delete independent child entries.
 
-### 10.2. Header max-age=0 của child không xóa parent
+### 10.2. A Child `max-age=0` Header Does Not Clear the Parent
 
-Giả sử:
+Suppose:
 
 ```text
 example.com
-  HSTS max-age=31536000; includeSubDomains (đã được browser lưu)
+  HSTS max-age=31536000; includeSubDomains (already cached by browser)
 
 billing.example.com
-  HSTS max-age=0 (mới phát qua HTTPS)
+  HSTS max-age=0 (just emitted over HTTPS)
 ```
 
-Browser có thể xóa **policy riêng của billing.example.com**, nhưng parent `example.com` vẫn buộc HTTPS trên billing nếu parent còn hiệu lực. Không nên báo “HSTS rollback hoàn tất” chỉ vì child đã trả `max-age=0`.
+The browser deletes **billing.example.com's own policy**, yet parent `example.com` still forces HTTPS on billing while the parent remains valid. Never declare "HSTS rollback complete" simply because a child returned `max-age=0`.
 
-### 10.3. Parent xóa policy không xóa các entry child
+### 10.3. Parent Clearing Policy Does Not Clear Child Entries
 
-Đảo chiều cũng đúng. `example.com` gửi `max-age=0` qua HTTPS hợp lệ. Điều này xóa dynamic entry của **example.com**, bao gồm directive `includeSubDomains` của entry đó, nhưng **không tự xóa** các HSTS entries mà các host con đã học độc lập.
+The reverse holds too. `example.com` sends `max-age=0` over valid HTTPS. That deletes **example.com's** dynamic entry (including its `includeSubDomains` directive), yet **does not delete** dynamic HSTS entries learned independently by child hosts.
 
-**Bài học về thời hạn:** quản lý hiệu lực theo **từng nguồn policy** (host riêng, ancestor, preload), không chỉ đọc một header của URL hiện tại.
+**Lifetime lesson:** track validity **per policy source** (host itself, ancestors, preload), not by reading a single header on the current URL.
 
-## 11. Preload là nguồn “biết trước” có vòng đời khác
+## 11. Preload Is a "Pre-Known" Source with a Different Lifecycle
 
-Một số trình duyệt cung cấp danh sách HSTS **preload** đóng gói hoặc phân phối theo phiên bản, giúp áp HTTPS **trước lần truy cập đầu**.
+Some browsers ship or distribute built-in HSTS **preload** lists enforcing HTTPS **before the first visit**.
 
-Ví dụ header thường liên quan tới quy trình đăng ký:
+Typical header associated with enrollment:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Nhưng directive `preload` **không tự đăng ký** hostname vào danh sách. Cần đáp ứng điều kiện và quy trình tại [hstspreload.org](https://hstspreload.org/), có thể thay đổi theo thời gian và theo hệ sinh thái browser.
+Yet the `preload` directive **does not automatically enroll** a hostname. Requirements and submission follow [hstspreload.org](https://hstspreload.org/), which can evolve over time across browser ecosystems.
 
-### 11.1. max-age=0 ảnh hưởng dynamic entry, không phải nút “xóa preload”
+### 11.1. max-age=0 Affects Dynamic Entries, Not a "Delete Preload" Switch
 
-Nếu browser đang ép HTTPS do preload, nhận `max-age=0` từ server không bảo đảm xóa tình trạng preloaded. Phải hiểu hai nguồn:
+When browsers enforce HTTPS via preload, receiving `max-age=0` from the server does not clear preloaded status. Understand all four sources:
 
-| Nguồn HSTS | Cách xuất hiện | Cách cập nhật |
+| HSTS Source | How Acquired | How Updated |
 | --- | --- | --- |
-| **Dynamic** | Browser nhận STS qua HTTPS hợp lệ | Response tiếp theo thay `max-age`, `includeSubDomains` hoặc dùng `0` |
-| **Preload** | Browser được phân phối entry trước khi user truy cập | Theo quy trình đăng ký/gỡ và cập nhật browser |
-| **Parent dynamic** | Browser nhận entry của ancestor có `includeSubDomains` | Cần ancestor nhận policy mới hợp lệ |
-| **Parent preload** | Preload ancestor bao gồm descendants | Phụ thuộc cập nhật danh sách/browser |
+| **Dynamic** | Browser receives STS over valid HTTPS | Subsequent response updates `max-age`, `includeSubDomains`, or sets `0` |
+| **Preload** | Browser receives list entry before user visits | Via submission/removal process and browser updates |
+| **Parent dynamic** | Browser cached ancestor entry with `includeSubDomains` | Requires ancestor to deliver updated valid policy |
+| **Parent preload** | Preloaded ancestor covers descendants | Depends on list/browser updates |
 
-Một domain vừa có dynamic entry vừa nằm trong preload có thể tiếp tục bắt buộc HTTPS sau khi dynamic entry bị xóa.
+A domain having both a dynamic entry and a preload entry continues enforcing HTTPS even after its dynamic entry is deleted.
 
-### 11.2. Vì sao preload cần phê duyệt cấp domain?
+### 11.2. Why Does Preload Require Domain-Level Approval?
 
-Preload cộng `includeSubDomains` có thể ảnh hưởng hostname legacy, staging, custom hosts dưới miền tổ chức. Nếu một host con không có TLS hợp lệ, browser preloaded sẽ từ chối kết nối và không thể đơn giản quay lại HTTP.
+Preload plus `includeSubDomains` affects legacy, staging, and custom hosts across the organization's domain. If a child host lacks valid TLS, preloaded browsers reject connections and cannot fall back to HTTP.
 
-Không bật `preload` chỉ để security scanner hiển thị điểm tốt hơn. Cần kiểm kê DNS, TLS/certificate renewal, quyền sở hữu subdomain và kế hoạch rollback.
+Never enable `preload` merely to boost a security scanner score. Inventory DNS, TLS/certificate renewal, subdomain ownership, and rollback plans first.
 
-## 12. Chỉ response HTTPS hợp lệ mới thay đổi dynamic HSTS state
+## 12. Only Valid HTTPS Responses Change Dynamic HSTS State
 
-Không phải bất kỳ gói HTTP nào chứa dòng `Strict-Transport-Security` cũng được browser tin.
+Not every HTTP response containing `Strict-Transport-Security` is trusted by browsers.
 
-| Đầu vào | Browser xử lý HSTS theo RFC |
+| Input | Browser HSTS Behavior per RFC |
 | --- | --- |
-| HTTPS response hợp lệ, TLS không có lỗi, STS đúng cú pháp | Ghi nhớ/cập nhật/xóa theo `max-age` |
-| HTTP plaintext response có STS | **Bỏ qua** STS |
-| HTTPS response có lỗi TLS/cert | Không coi là nguồn policy hợp lệ |
-| HTTPS response thiếu STS | Không xóa policy đang lưu |
-| HTTPS response có STS sai cú pháp | Bỏ qua STS sai cú pháp |
-| HTTPS response có nhiều STS headers | RFC 6797 quy định xử lý header đầu tiên; **không được thiết kế dựa trên duplicate** |
-| HTTPS response có directive không nhận diện nhưng các directive còn lại hợp lệ | Bỏ qua directive lạ theo quy tắc RFC; vẫn xem các directive được nhận diện |
-| Browser chưa từng nhận STS/preload | Không có dynamic HSTS để áp từ server đó |
+| Valid HTTPS response, zero TLS errors, valid STS syntax | Stores/updates/deletes per `max-age` |
+| Plaintext HTTP response with STS | **Ignores** STS |
+| HTTPS response with TLS/cert error | Not treated as a valid policy source |
+| HTTPS response omitting STS | Keeps existing stored policy |
+| HTTPS response with malformed STS | Ignores malformed STS |
+| HTTPS response with multiple STS headers | RFC 6797 processes the first header; **never design around duplicates** |
+| HTTPS response with unknown directive alongside valid ones | Ignores unknown directive per RFC; processes recognized directives |
+| Browser has never seen STS/preload | Has no dynamic HSTS from that server |
 
-### 12.1. Một ví dụ lỗi cú pháp có thể gây mất cập nhật
+### 12.1. Syntax Errors Can Silently Prevent Updates
 
 ```http
-# Không dùng những header này:
+# NEVER emit these headers:
 Strict-Transport-Security: max-age=1h
 Strict-Transport-Security: includeSubDomains
 Strict-Transport-Security: max-age=86400; max-age=31536000
 ```
 
-- `1h` không phải giá trị số giây.
-- Thiếu `max-age` không tạo policy STS hợp lệ.
-- Directive lặp vi phạm quy tắc cú pháp của RFC.
+- `1h` is not an integer count of seconds.
+- Missing `max-age` yields no valid STS policy.
+- Duplicate directives violate RFC syntax rules.
 
-Nếu browser đã lưu policy trước đó, header sai **không tự xóa entry**. Điều đó có thể làm QA nhầm rằng deploy policy mới thành công vì browser vẫn tự nâng URL.
+If the browser already cached an earlier policy, a malformed header **does not clear the entry**. QA might mistakenly believe the new policy deployed because the browser keeps upgrading URLs using the stale entry.
 
-### 12.2. Đừng lạm dụng duplicate header ở proxy
+### 12.2. Avoid Duplicate Headers at Proxies
 
-Nếu Spring Security và CDN cùng phát:
+If Spring Security and a CDN both emit:
 
 ```http
 Strict-Transport-Security: max-age=300
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-thì ý định của hệ thống không rõ ràng. RFC có quy tắc nhận header đầu tiên trong một response có nhiều STS, nhưng proxy/client có thể kết hợp hoặc thay đổi cách biểu diễn field. **Một hostname nên có một policy owner và một giá trị thống nhất trên response public**.
+system intent is ambiguous. Although the RFC specifies taking the first STS header, proxies/clients can fold or alter header ordering. **One hostname must have one policy owner and one unified value on public responses.**
 
-### 12.3. Không dùng HTTP để thu hồi
+### 12.3. Never Use HTTP for Revocation
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -499,155 +499,155 @@ Location: https://billing.example.com
 Strict-Transport-Security: max-age=0
 ```
 
-Nếu response trên được gửi **qua HTTP**, browser bỏ qua STS `max-age=0`. Để thay dynamic HSTS state, cần HTTPS response hợp lệ và hostname tương ứng.
+If sent **over HTTP**, browsers ignore `max-age=0`. Changing dynamic HSTS state requires a valid HTTPS response on the matching hostname.
 
-## 13. “HSTS đã hết hạn” không bằng “client chắc chắn gửi HTTP”
+## 13. "HSTS Expired" Does Not Equal "Client Definitely Sends HTTP"
 
-Một browser hết entry dynamic vẫn có thể mở HTTPS vì:
+A browser whose dynamic entry expired may still connect via HTTPS because:
 
-- URL ban đầu là `https://`.
-- Bookmark/link form/API base URL là HTTPS.
-- Browser dùng HTTPS-first/HTTPS-only mode.
-- Domain nằm trong preload.
-- Có parent `includeSubDomains`.
-- Một extension/policy doanh nghiệp điều chỉnh navigation.
-- Page đang ở HTTPS và các resource URLs cùng origin dùng relative paths.
+- The starting URL was `https://`.
+- Bookmarks, links, forms, or API base URLs use HTTPS.
+- Browser HTTPS-first/HTTPS-only mode is active.
+- The domain is preloaded.
+- A parent `includeSubDomains` policy applies.
+- An extension or enterprise policy governs navigation.
+- The current page is HTTPS and same-origin asset URLs use relative paths.
 
-Ngược lại, một HTTP library không có HSTS store có thể không tự nâng URL chỉ vì Spring Security phát header một năm. Với API clients, **cấu hình base URL HTTPS ngay từ đầu**.
+Conversely, an HTTP library lacking an HSTS store will not auto-upgrade URLs merely because Spring Security emits a one-year header. For API clients, **configure HTTPS base URLs directly**.
 
-### 13.1. HSTS không phải bảo đảm khả năng kết nối
+### 13.1. HSTS Does Not Guarantee Connectivity
 
-Nếu HSTS đã nâng request sang `https://billing.example.com` nhưng cert hết hạn hoặc server chỉ nghe HTTP, client có thể thất bại. Browser của Known HSTS Host thường xử lý certificate errors nghiêm ngặt, không cho người dùng tiếp tục qua lỗi như một số site khác.
+If HSTS upgrades a request to `https://billing.example.com` while the cert expired or the server only speaks HTTP, clients fail. Known HSTS Hosts enforce strict certificate checks without typical bypass prompts.
 
-Điều kiện **bắt buộc trước rollout duration dài** là TLS endpoint ổn định, certificate renewal và fallback/failover có HTTPS hợp lệ.
+**Mandatory prerequisite before long-duration rollouts:** reliable TLS endpoints, automated certificate renewal, and HTTPS-capable failover.
 
-## 14. Cache-Control max-age khác hoàn toàn HSTS max-age
+## 14. Cache-Control max-age Is Completely Different from HSTS max-age
 
-Hai header có cùng chữ `max-age` nhưng mang ý nghĩa khác nhau:
+Two headers share the token `max-age` with entirely different meanings:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 Cache-Control: private, max-age=60
 ```
 
-| Thuộc tính | HSTS `max-age` | `Cache-Control: max-age` |
+| Property | HSTS `max-age` | `Cache-Control: max-age` |
 | --- | --- | --- |
-| Quản lý thứ gì? | Host transport policy | Thời hạn freshness của representation |
-| Đối tượng chính | Browser/user agent hỗ trợ HSTS | Caches theo HTTP semantics |
-| Áp theo | Hostname (+ subdomains nếu chỉ định) | Response/cache key, request context |
-| Bắt đầu đếm | Khi UA nhận STS hợp lệ | Theo mô hình HTTP cache age |
-| Có được làm mới bởi HTTPS response? | Có nếu response mang STS hợp lệ | Cơ chế cache riêng |
-| Xóa response cache có xóa HSTS? | Không được bảo đảm | Không phải cùng state |
-| `max-age=0` có ý nghĩa? | Xóa dynamic HSTS của host khi nhận qua HTTPS hợp lệ | Freshness lifetime bằng 0 |
+| What does it govern? | Host transport policy | Representation freshness lifetime |
+| Primary consumer | HSTS-capable browser/user agent | HTTP caches per HTTP semantics |
+| Keyed by | Hostname (+ subdomains if specified) | Response/cache key, request context |
+| Starts counting | When UA receives valid STS | Per HTTP cache age model |
+| Refreshed by HTTPS response? | Yes, if response carries valid STS | Separate caching rules |
+| Clearing response cache clears HSTS? | Not guaranteed | Separate state stores |
+| Meaning of `max-age=0` | Clears host's dynamic HSTS over valid HTTPS | Freshness lifetime of 0 |
 
-Tương tự, `Set-Cookie: SESSION=...; Max-Age=3600` quản lý **tuổi cookie**, không quản lý Known HSTS Host. Một session có thể hết hạn sau 15 phút nhưng browser vẫn buộc HTTPS một năm.
+Similarly, `Set-Cookie: SESSION=...; Max-Age=3600` governs **cookie lifetime**, not Known HSTS Hosts. A session may expire after 15 minutes while browsers enforce HTTPS for a full year.
 
-### 14.1. Khác cả DNS TTL và TLS session lifetime
+### 14.1. Different from DNS TTL and TLS Session Lifetimes Too
 
-DNS TTL có thể hết nhưng HSTS vẫn còn, vì hostname vẫn là tên được so khớp. TLS session ticket có thể hết hạn trước HSTS. Không có lý do đặt tất cả các thời hạn này bằng nhau.
+DNS TTL can expire while HSTS remains active because matching uses the hostname. TLS session tickets can expire before HSTS. There is no reason to set these durations equal to each other.
 
-## 15. Đánh giá thời gian thực của browser: profile, đồng hồ và môi trường
+## 15. Evaluating Real Browser Timing: Profiles, Clocks, and Environments
 
-Browser là nơi lưu dynamic HSTS, nhưng implementation/đường dẫn lưu có thể khác nhau giữa Chromium, Firefox, Safari và các phiên bản.
+Browsers store dynamic HSTS, yet implementations and storage locations vary across Chromium, Firefox, Safari, and releases.
 
-### 15.1. Những yếu tố làm kết quả khác nhau
+### 15.1. Factors Causing Divergent Observations
 
-- Browser/profile đã truy cập hostname trước đó.
-- Chế độ riêng tư và quy tắc lưu state của trình duyệt.
-- Browser version/preload list đã cập nhật hay chưa.
-- Parent domain có HSTS mà người kiểm thử chưa phát hiện.
-- Thời điểm browser nhận header cuối cùng.
-- Đồng hồ hệ thống và cách user agent tính/kiểm soát expiry.
-- Những HTTPS responses do CDN trả sau khi đội vận hành đổi config.
-- Chế độ HTTPS-first, extension hoặc enterprise policy độc lập với HSTS.
+- Browser/profile previously visited the hostname.
+- Private browsing mode and browser state-isolation rules.
+- Browser version and preload list freshness.
+- Parent domain HSTS unnoticed by the tester.
+- Exact time the browser last received the header.
+- System clock and user-agent expiry checks.
+- Cached HTTPS responses served by a CDN after operations updated config.
+- Independent HTTPS-first modes, extensions, or enterprise policies.
 
-**Không dựa vào việc xóa cookies để khẳng định xóa HSTS.** Một số browser có giao diện hoặc công cụ riêng để quản lý transport-security state; API/giao diện cụ thể có thể đổi theo phiên bản.
+**Never rely on clearing cookies to claim HSTS is cleared.** Some browsers provide dedicated tools or UIs to inspect/clear transport-security state, which can change across versions.
 
-### 15.2. Không thử bằng cách đổi đồng hồ máy production
+### 15.2. Never Test by Changing Production User Clocks
 
-Mô hình `t_expiry = t_received + max-age` dễ tính, nhưng không nên kiểm thử bằng cách chỉnh thời gian hệ điều hành của người dùng. Việc đổi clock có thể làm sai certificate validation, token expiry, TLS, audit logs và các dịch vụ khác.
+`t_expiry = t_received + max-age` is easy to compute, yet never test it by shifting users' OS clocks. Altering clocks breaks certificate validation, token expiry, TLS, audit logs, and other services.
 
-Nếu cần test thời gian ngắn: dùng **hostname độc lập với `max-age` ngắn**, profile mới và automation có khả năng reset môi trường một cách kiểm soát. Đừng sửa trực tiếp HSTS store của user thật rồi dùng kết quả đó làm test của server.
+To test short expirations: use an **isolated hostname with a short `max-age`**, fresh profiles, and automation capable of resetting state cleanly. Never edit real users' HSTS stores manually and treat that as a server test.
 
-## 16. Giao nhau với HTTP→HTTPS redirect
+## 16. Interaction with HTTP→HTTPS Redirects
 
-Trước khi browser học HSTS, user có thể nhập:
+Before a browser learns HSTS, a user might submit:
 
 ```http
 GET /invoices HTTP/1.1
 Host: billing.example.com
 ```
 
-Server/edge trả:
+Server/edge returns:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
 Location: https://billing.example.com/invoices
 ```
 
-Client theo redirect, thiết lập TLS và nhận STS ở **HTTPS response**. Lần sau khi policy còn hiệu lực, browser có thể bỏ qua hoàn toàn HTTP hop.
+The client follows the redirect, establishes TLS, and receives STS on the **HTTPS response**. On subsequent visits while the policy stays active, the browser skips the HTTP hop altogether.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant E as HTTP edge
     participant T as HTTPS endpoint
-    Note over B,T: Browser chưa biết policy
+    Note over B,T: Browser does not know policy yet
     B->>E: HTTP GET /invoices
     E-->>B: 308 Location HTTPS
     B->>T: HTTPS GET /invoices
     T-->>B: HTTPS 200 + STS max-age=86400
-    Note over B: Ghi expiry tương đối từ lúc nhận header
-    Note over B,T: Browser còn HSTS hiệu lực
-    B->>B: User mở http://billing.example.com
-    B->>B: Nâng URL trước network
-    B->>T: HTTPS GET (không gửi HTTP request ban đầu)
+    Note over B: Computes relative expiry from header receipt
+    Note over B,T: Browser holds active HSTS
+    B->>B: User opens http://billing.example.com
+    B->>B: Upgrades URL before network
+    B->>T: HTTPS GET (no initial HTTP request sent)
     T-->>B: HTTPS 200 + STS max-age=86400
-    Note over B: Có thể refresh hạn thêm 86400 giây
+    Note over B: May refresh expiry by another 86400 seconds
 ```
 
-### 16.1. HSTS first visit gap
+### 16.1. HSTS First-Visit Gap
 
-Nếu browser **chưa biết** HSTS/preload và website có một HTTP URL, attacker kiểm soát mạng có thể can thiệp response HTTP trước khi HTTPS được thiết lập. Vì thế:
+When a browser **does not yet know** HSTS/preload and a site exposes an HTTP URL, an on-path attacker can tamper with the HTTP response before HTTPS is established. Therefore:
 
-- Form action, API URL, email links, OAuth callbacks phải dùng HTTPS **trực tiếp**.
-- HTTP endpoint chỉ nên redirect/reject; không phục vụ dữ liệu riêng tư qua HTTP.
-- Cookie `Secure` vẫn cần thiết.
-- HSTS là lớp phòng vệ cho **truy cập tiếp theo**, preload có thể giúp trước lần đầu ở browser hỗ trợ.
+- Form actions, API URLs, email links, and OAuth callbacks must use HTTPS **directly**.
+- HTTP endpoints should only redirect/reject, never serve private data over HTTP.
+- `Secure` cookies remain essential.
+- HSTS defends **subsequent visits**; preload can cover before the first visit in supporting browsers.
 
-### 16.2. HSTS không biến POST ban đầu thành an toàn
+### 16.2. HSTS Does Not Make Initial POSTs Safe
 
-Một POST chứa password đã đi qua HTTP không được bảo vệ hồi tố nếu server trả 307/308. Status có thể khiến client gửi lại method/body trên HTTPS nhưng không xóa rủi ro request đầu.
+A POST carrying a password over HTTP is not protected retroactively if the server returns 307/308. Those statuses may cause the client to resend method/body over HTTPS, without erasing the initial plaintext exposure.
 
-**Chính sách an toàn:** client và browser hợp lệ tạo unsafe requests trực tiếp tới HTTPS, còn HTTP unsafe requests ở public edge bị reject hoặc xử lý theo policy không có side effect.
+**Safe policy:** legitimate clients and browsers submit unsafe requests directly to HTTPS, while public HTTP edges reject or handle unsafe HTTP requests without executing side effects.
 
-## 17. Trách nhiệm cấu hình trong Spring Security
+## 17. Configuration Responsibilities in Spring Security
 
-Spring Security có thể công bố HSTS qua **security headers**; không có API “lưu policy vào browser” từ phía Java. Browser tự xử lý STS khi nhận HTTPS response hợp lệ.
+Spring Security announces HSTS via **security headers**; Java has no API to "write into the browser's HSTS cache." Browsers process STS upon receiving valid HTTPS responses.
 
-Với **Servlet**:
+For **Servlet**:
 
-- `HttpSecurity.headers(...)` cung cấp DSL.
-- `HstsHeaderWriter` thực hiện header writing.
-- Mặc định writer chỉ ghi khi `ServletRequest.isSecure() == true`.
-- Giá trị mặc định của writer thường là 1 năm, `includeSubDomains=true`, `preload=false` theo Javadoc.
+- `HttpSecurity.headers(...)` provides the DSL.
+- `HstsHeaderWriter` writes the header.
+- By default the writer emits only when `ServletRequest.isSecure() == true`.
+- Writer defaults are typically 1 year, `includeSubDomains=true`, `preload=false` per Javadoc.
 
-Với **Reactive WebFlux**:
+For **Reactive WebFlux**:
 
-- `ServerHttpSecurity.headers(...)` cung cấp Reactive DSL.
-- `StrictTransportSecurityServerHttpHeadersWriter` xử lý STS.
-- `maxAge(Duration)`, `includeSubdomains(...)`, `preload(...)` có trong cấu hình Reactive được hỗ trợ.
-- Request security được suy từ Reactive exchange sau pipeline/framework integrations phù hợp.
+- `ServerHttpSecurity.headers(...)` provides the Reactive DSL.
+- `StrictTransportSecurityServerHttpHeadersWriter` writes STS.
+- `maxAge(Duration)`, `includeSubdomains(...)`, `preload(...)` exist in supported Reactive configurations.
+- Request security is inferred from the Reactive exchange after proper pipeline/framework integration.
 
-Không dùng `HttpServletRequest.isSecure()` trên `ServerWebExchange` hoặc copy nguyên kiểu configurer Servlet sang Reactive.
+Never call `HttpServletRequest.isSecure()` on `ServerWebExchange` or copy Servlet configurer styles into Reactive.
 
-### 17.1. Lưu ý version trước khi dùng ví dụ
+### 17.1. Version Check Before Using Examples
 
-Các code dưới đây minh họa Spring Security **DSL hiện đại** và cần đối chiếu version được ghim. Một số API/overloads thay đổi trong Spring Security 5.x, 6.x và 7.x. **Kết luận về `max-age` của browser theo RFC không phụ thuộc Java DSL nào sinh header**, miễn browser nhận policy hợp lệ.
+The code below illustrates **modern Spring Security DSLs** and should be checked against your pinned version. Some APIs/overloads changed across Spring Security 5.x, 6.x, and 7.x. **Browser `max-age` semantics under the RFC do not depend on which Java DSL emitted the header**, as long as the browser receives a valid policy.
 
-## 18. Servlet: chọn max-age với HttpSecurity
+## 18. Servlet: Setting max-age with HttpSecurity
 
-Ví dụ một ứng dụng Servlet dùng policy **một ngày** để kiểm thử rollout (không phát preload và không áp subdomain):
+Example Servlet application using a **one-day** policy for rollout testing (no preload, no subdomains):
 
 ```java
 package example.security;
@@ -684,17 +684,17 @@ class HstsAgeServletConfig {
 }
 ```
 
-Khi request được coi là HTTPS/secure và qua chain này, một response có thể mang:
+When a request is recognized as HTTPS/secure and passes through this chain, responses can carry:
 
 ```http
 Strict-Transport-Security: max-age=86400
 ```
 
-**Đây là cấu hình thử nghiệm, không phải khuyến cáo cố định 1 ngày cho production.** Khi triển khai production, duration và subdomain scope phải được chủ hostname/DNS/security team phê duyệt.
+**This is a test configuration, not a recommendation to hardcode 1 day in production.** For production, duration and subdomain scope must be approved by hostname/DNS/security owners.
 
-### 18.1. Writer cho phép max-age=0
+### 18.1. The Writer Permits max-age=0
 
-Một kế hoạch xóa dynamic HSTS cho chính hostname có thể sử dụng:
+A plan to clear dynamic HSTS for the host itself can use:
 
 ```java
 .headers(headers -> headers
@@ -706,11 +706,11 @@ Một kế hoạch xóa dynamic HSTS cho chính hostname có thể sử dụng:
 )
 ```
 
-Nhưng điều kiện then chốt: **HTTPS response public vẫn phải hợp lệ**. Nếu backend chỉ nhận HTTP từ TLS proxy, writer mặc định có thể **không** phát STS, kể cả `max-age=0`. Chọn owner và trusted external scheme phù hợp trước khi tuyên bố đã rollback.
+Crucial precondition: **public HTTPS responses must still be valid**. If the backend sees only HTTP from a TLS proxy, the default writer may **omit** STS, including `max-age=0`. Choose an owner and trusted external scheme before declaring rollback complete.
 
-### 18.2. Với duration lớn: số giây hay milliseconds?
+### 18.2. Large Durations: Seconds or Milliseconds?
 
-API Servlet là `maxAgeInSeconds(long)`. Ví dụ đổi `Duration` thành giây an toàn:
+The Servlet API is `maxAgeInSeconds(long)`. Safely convert `Duration` to seconds:
 
 ```java
 long maxAgeSeconds = java.time.Duration
@@ -720,19 +720,19 @@ long maxAgeSeconds = java.time.Duration
 if (maxAgeSeconds < 0) {
     throw new IllegalArgumentException("max-age must be non-negative");
 }
-// Sau khi đã validate chính sách và version:
+// After validating policy and version:
 hsts.maxAgeInSeconds(maxAgeSeconds);
 ```
 
-`ofDays(30).getSeconds()` là 2.592.000; nếu dùng `toMillis()` sẽ thành 2.592.000.000, gấp 1000 lần ý định. Với giá trị đến từ config, validate phạm vi/kiểu số và không chấp nhận duration quá lớn do nhập sai.
+`ofDays(30).getSeconds()` is 2,592,000; calling `toMillis()` would produce 2,592,000,000—1000 times larger than intended. For config-driven values, validate numeric type/bounds and reject accidentally inflated durations.
 
-### 18.3. HSTS không thuộc redirectToHttps
+### 18.3. HSTS Does Not Belong to redirectToHttps
 
-`HttpSecurity.redirectToHttps(...)` (Servlet 6.5+; trước đó có `requiresChannel(...)`) xử lý **HTTP→HTTPS 3xx**. Nó không đặt `max-age` của `HstsHeaderWriter`. Có thể dùng cả hai nhưng phải quyết định **redirect owner** và **HSTS owner** để tránh loop/duplicate headers.
+`HttpSecurity.redirectToHttps(...)` (Servlet 6.5+; previously `requiresChannel(...)`) handles **HTTP→HTTPS 3xx**. It does not configure `HstsHeaderWriter`'s `max-age`. Both can be used together once you designate clear **redirect** and **HSTS** owners to prevent loops and duplicate headers.
 
-## 19. Reactive WebFlux: maxAge(Duration) thay vì số giây trực tiếp
+## 19. Reactive WebFlux: maxAge(Duration) Instead of Raw Seconds
 
-Reactive dùng `ServerHttpSecurity`, `SecurityWebFilterChain` và header writer tương ứng `StrictTransportSecurityServerHttpHeadersWriter`. Trong DSL WebFlux hiện đại, thời lượng nhận vào là `java.time.Duration`.
+Reactive uses `ServerHttpSecurity`, `SecurityWebFilterChain`, and `StrictTransportSecurityServerHttpHeadersWriter`. In modern WebFlux DSLs, duration takes a `java.time.Duration`.
 
 ```java
 package example.security;
@@ -768,32 +768,32 @@ class HstsAgeReactiveConfig {
 }
 ```
 
-Đoạn trên minh họa **chỉ cấu hình HSTS và authorization**, không phải cấu hình toàn bộ chính sách đăng nhập/CSRF cho mọi ứng dụng. Trong WebFlux, CSRF có các mặc định/cơ chế riêng; đừng giả định snippet này tự thực thi đúng mọi nghiệp vụ.
+This snippet illustrates **only HSTS and authorization configuration**, not a complete login/CSRF setup for every app. In WebFlux, CSRF has its own defaults/mechanisms; never assume this snippet covers every business requirement.
 
-### 19.1. So sánh hai stack tại điểm khai báo thời hạn
+### 19.1. Comparing Both Stacks at Duration Configuration
 
-| Khía cạnh | Servlet | Reactive WebFlux |
+| Aspect | Servlet | Reactive WebFlux |
 | --- | --- | --- |
 | HTTP builder | `HttpSecurity` | `ServerHttpSecurity` |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Writer | `HstsHeaderWriter` | `StrictTransportSecurityServerHttpHeadersWriter` |
-| Cấu hình max-age | `maxAgeInSeconds(86400)` | `maxAge(Duration.ofDays(1))` |
+| Configure max-age | `maxAgeInSeconds(86400)` | `maxAge(Duration.ofDays(1))` |
 | Include descendants | `includeSubDomains(false)` | `includeSubdomains(false)` |
-| Header name thực tế | `Strict-Transport-Security` | `Strict-Transport-Security` |
-| Điều kiện cơ sở | Servlet `isSecure()` | Request secure trong Reactive exchange |
+| Actual header name | `Strict-Transport-Security` | `Strict-Transport-Security` |
+| Base condition | Servlet `isSecure()` | Secure request on Reactive exchange |
 | Integration test | `MockMvc` | `WebTestClient` |
 
-Điểm khác biệt là **kiểu API của framework**, không phải ý nghĩa HSTS browser. Cùng một response `max-age=86400` sẽ được user agent hiểu theo RFC bất kể backend dùng Servlet hay WebFlux.
+Differences lie in **framework API types**, not browser HSTS semantics. An identical `max-age=86400` response is interpreted identically by user agents per the RFC regardless of Servlet vs. WebFlux.
 
-### 19.2. Reactive không phải Servlet RequestMatcher
+### 19.2. Reactive Does Not Use Servlet RequestMatcher
 
-WebFlux nhận `ServerWebExchange`, không dùng `HttpServletRequest`. Nếu phải chọn policy theo hostname, có thể dùng các Reactive matchers/chains phù hợp hoặc đưa policy về edge. Không gắn `HstsHeaderWriter` của Servlet vào `SecurityWebFilterChain`.
+WebFlux operates on `ServerWebExchange`, not `HttpServletRequest`. To scope policies by hostname, use appropriate Reactive matchers/chains or manage policies at the edge. Never plug Servlet's `HstsHeaderWriter` into `SecurityWebFilterChain`.
 
-### 19.3. Đừng biến Duration âm thành “xóa policy”
+### 19.3. Never Turn Negative Durations into "Delete Policy"
 
-Trong chương trình Java, việc nhận `Duration` từ config cần validation riêng. Đừng dùng negative duration để biểu thị “tắt HSTS” hay “xóa state”. `max-age=0` là thông điệp **xóa dynamic policy**, còn **không phát STS** là không cập nhật policy đang có. Chọn đúng hành vi nghiệp vụ.
+In Java, validate `Duration` values read from config. Never use negative durations to mean "disable HSTS" or "clear state." `max-age=0` means **delete dynamic policy**, whereas **omitting STS** means leave existing cached policy untouched. Choose the intended business behavior.
 
-Ví dụ input hợp lệ:
+Valid input example:
 
 ```java
 Duration duration = Duration.ofHours(12);
@@ -808,61 +808,61 @@ http.headers(headers -> headers
 );
 ```
 
-Đoạn trên là **mảnh ghép** cấu hình trong phương thức nhận `ServerHttpSecurity http`, cần imports và version hỗ trợ. Với duration bằng zero, xác minh header thực được phát và test rollback trên HTTPS public endpoint.
+This is a **configuration fragment** inside a method taking `ServerHttpSecurity http`, requiring imports and a compatible version. For zero duration, verify the emitted header and test rollback on a public HTTPS endpoint.
 
-## 20. TLS termination: vì sao server config đúng nhưng browser không được refresh
+## 20. TLS Termination: Why Server Config Is Right Yet Browsers Fail to Refresh
 
-Topology phổ biến:
+Common topology:
 
 ```mermaid
 flowchart LR
-    B["Browser\nHTTPS public :443"] -->|"TLS public"| E["CDN / Ingress\nTLS termination"]
-    E -->|"HTTP internal :8080"| A["Spring Boot"]
-    A --> W["HSTS writer\nkiểm tra secure?"]
+    B["Browser\nPublic HTTPS :443"] -->|"Public TLS"| E["CDN / Ingress\nTLS termination"]
+    E -->|"Internal HTTP :8080"| A["Spring Boot"]
+    A --> W["HSTS writer\nchecks secure?"]
     W --> E
     E --> B
 ```
 
-Browser **đang dùng HTTPS** với ingress, nhưng Spring Boot backend thấy `http://internal:8080`. Writer Servlet mặc định chỉ ghi STS khi `request.isSecure() == true`, còn Reactive writer cũng có điều kiện secure tương ứng. Nếu không có trusted forwarded scheme, app có thể không phát HSTS.
+The browser **speaks HTTPS** to ingress, while Spring Boot sees `http://internal:8080`. The default Servlet writer emits STS only when `request.isSecure() == true`, and the Reactive writer applies a corresponding secure check. Without a trusted forwarded scheme, the app omits HSTS.
 
-Khi browser không nhận STS mới, **expiry cũ vẫn trôi đi theo thời gian**; server đã deploy `max-age` cao nhưng không chắc browser được refresh.
+When browsers never receive a fresh STS, **old expirations continue ticking down**; the server deployed a long `max-age` without browsers actually refreshing.
 
-### 20.1. Chọn một owner cho HSTS
+### 20.1. Pick One Owner for HSTS
 
-**Phương án A — Edge sở hữu:**
+**Option A — Edge owns it:**
 
-- CDN/ingress phát `Strict-Transport-Security` trên HTTPS response cuối.
-- HSTS có thể hiện diện cả trên lỗi 4xx/5xx do edge tự tạo.
-- Spring Security có thể tắt riêng HSTS để không tạo duplicate/conflicting values.
-- Dễ kiểm soát policy nhất quán cho những app cùng hostname.
+- CDN/ingress emits `Strict-Transport-Security` on final HTTPS responses.
+- HSTS can also appear on edge-generated 4xx/5xx errors.
+- Spring Security can disable HSTS individually to avoid duplicate/conflicting values.
+- Easy to keep policy consistent across apps sharing one hostname.
 
-**Phương án B — Spring Security sở hữu:**
+**Option B — Spring Security owns it:**
 
-- Proxy truyền **external scheme/host/port đáng tin** tới backend.
-- Framework/container giải thích forwarded headers trước khi security writer đánh giá request.
-- App phát STS trên response do app xử lý; edge-generated responses cần kiểm tra riêng.
-- Mọi security chains/paths liên quan phải không vô tình vô hiệu hóa headers.
+- Proxy passes **trusted external scheme/host/port** to the backend.
+- Framework/container resolves forwarded headers before security writers inspect the request.
+- App emits STS on app-handled responses; edge-generated responses still require separate handling.
+- Ensure no security chains or paths accidentally disable headers.
 
-**Không ép HSTS lên HTTP bằng matcher always true chỉ để khiến unit test hiển thị header.** Browser sẽ bỏ qua STS trên response HTTP, còn lỗi trust boundary chưa được sửa.
+**Never force HSTS onto HTTP with an always-true matcher just to make unit tests show the header.** Browsers ignore STS on HTTP responses, and the underlying trust boundary bug remains unfixed.
 
-### 20.2. Vì sao edge phù hợp khi cần max-age đồng nhất?
+### 20.2. Why Is Edge Ownership Ideal When Uniform max-age Is Required?
 
-Một hostname có nhiều apps/paths:
+One hostname spanning multiple apps/paths:
 
 ```text
-https://billing.example.com/         -> Frontend CDN
+https://billing.example.com/          -> Frontend CDN
 https://billing.example.com/api/**    -> Servlet backend
 https://billing.example.com/stream/** -> WebFlux backend
 https://billing.example.com/errors/** -> Edge error pages
 ```
 
-Nếu mỗi app phát một `max-age` khác, policy của browser có thể được cập nhật **theo response hợp lệ nhận gần nhất**. Kết quả thời hạn lúc tăng, lúc giảm tùy route người dùng mở — khó debug và rollback.
+If each app emits a different `max-age`, the browser updates its policy **according to whichever valid response arrived most recently**. Effective lifetime then expands or shrinks depending on which route the user hit—hard to debug and roll back.
 
-Giải pháp: **chỉ một owner cho toàn hostname**, công bố cùng duration và subdomain scope trên các HTTPS responses theo policy.
+Solution: **one owner for the entire hostname**, publishing the same duration and subdomain scope across policy-covered HTTPS responses.
 
-## 21. Forwarded headers: thời gian HSTS không thể đúng nếu scheme bị giả
+## 21. Forwarded Headers: HSTS Timing Cannot Be Right If Scheme Is Spoofable
 
-Một ingress thường gửi:
+An ingress typically sends:
 
 ```http
 Forwarded: for=198.51.100.25;proto=https;host=billing.example.com
@@ -871,44 +871,44 @@ X-Forwarded-Host: billing.example.com
 X-Forwarded-Port: 443
 ```
 
-Nhưng đây chỉ là **các HTTP headers**. Không được xem `X-Forwarded-Proto: https` như bằng chứng TLS nếu client Internet có thể tự đặt hoặc thay đổi header đó.
+Yet these are merely **HTTP headers**. Never treat `X-Forwarded-Proto: https` as proof of TLS if Internet clients can supply or alter that header.
 
-### 21.1. Bốn điều kiện trust cần được thực thi
+### 21.1. Four Trust Conditions That Must Be Enforced
 
-1. Edge tiếp xúc Internet **xóa/ghi đè** các forwarded headers đến từ client chưa tin.
-2. App chỉ chấp nhận kết nối từ proxy đáng tin, qua network ACL/policy hoặc mTLS phù hợp.
-3. Hostnames public được validate/allowlist ở edge; không dùng `Host`/`X-Forwarded-Host` raw để tạo absolute URL/redirect.
-4. Mỗi hop của chuỗi CDN → load balancer → ingress → backend có quy tắc xử lý forwarded metadata rõ ràng.
+1. The Internet-facing edge **strips/overwrites** forwarded headers coming from untrusted clients.
+2. The app accepts connections only from trusted proxies via network ACLs/policies or appropriate mTLS.
+3. Public hostnames are validated/allowlisted at the edge; never use raw `Host`/`X-Forwarded-Host` to build absolute URLs/redirects.
+4. Every hop along CDN → load balancer → ingress → backend has clear rules for handling forwarded metadata.
 
-Spring Boot có cấu hình tham khảo:
+Reference Spring Boot configuration:
 
 ```yaml
-# Cấu hình chỉ phù hợp SAU KHI edge đã làm sạch metadata.
+# Appropriate ONLY AFTER the edge sanitizes metadata.
 server:
   forward-headers-strategy: framework
 ```
 
-Servlet có `ForwardedHeaderFilter`/cơ chế native của container, WebFlux có `ForwardedHeaderTransformer`/runtime integration. `framework` không tự chứng minh proxy là đáng tin.
+Servlet provides `ForwardedHeaderFilter`/container-native mechanisms; WebFlux provides `ForwardedHeaderTransformer`/runtime integration. `framework` does not prove the proxy is trustworthy on its own.
 
-### 21.2. Đừng dùng custom HSTS matcher để tin raw header
+### 21.2. Never Use a Custom HSTS Matcher to Trust Raw Headers
 
 ```java
-// KHÔNG dùng làm biện pháp bảo mật nếu client có thể tự gắn header.
+// DO NOT use as a security control if clients can inject the header.
 request -> "https".equalsIgnoreCase(
     request.getHeader("X-Forwarded-Proto"))
 ```
 
-Một attacker có thể kích hoạt đường xử lý sai, khiến app tin HTTP request là HTTPS, hoặc góp phần gây lỗi redirect/cookie attributes. Với HSTS, chỉ thêm header không biến HTTP plaintext thành secure transport.
+An attacker can trigger the wrong branch, making the app treat an HTTP request as HTTPS, or induce redirect and cookie-attribute bugs. For HSTS, merely printing the header never turns plaintext HTTP into secure transport.
 
-### 21.3. Đặt thời hạn phù hợp vẫn cần ngăn redirect loop
+### 21.3. Setting the Right Lifetime Still Requires Preventing Redirect Loops
 
-Nếu browser HTTPS qua edge mà backend nghĩ HTTP, một filter `redirectToHttps(...)` ở backend có thể liên tục trả `Location` về cùng URL. Khi browser không bao giờ nhận được HTTPS response cuối có STS như dự kiến, policy không được refresh đúng.
+If browsers speak HTTPS to the edge while the backend thinks HTTP, a backend `redirectToHttps(...)` filter can keep returning `Location` pointing to the same URL. Because the browser never receives the expected final HTTPS response with STS, the policy never refreshes properly.
 
-Debug theo thứ tự: public TLS → edge redirect rules → backend external scheme → app chain → response HSTS cuối → browser store, thay vì tắt CSRF/CORS hoặc hạ security để loại loop.
+Debug in order: public TLS → edge redirect rules → backend external scheme → app chain → final HSTS response → browser store, rather than disabling CSRF/CORS or lowering security to mask loops.
 
-## 22. HSTS policy tại Nginx/ingress: rollout và rollback rõ ràng
+## 22. HSTS Policy at Nginx/Ingress: Clear Rollout and Rollback
 
-Ví dụ Nginx sở hữu redirect và HSTS cho `billing.example.com`. Đây là **mẫu học tập**, chưa chứa đầy đủ TLS hardening, access logging/redaction, backend authentication, rate limits hay network isolation.
+Example Nginx owning redirects and HSTS for `billing.example.com`. This is an **educational sample**, omitting full TLS hardening, access logging/redaction, backend authentication, rate limits, and network isolation.
 
 ```nginx
 server {
@@ -924,13 +924,13 @@ server {
     ssl_certificate     /etc/ssl/private/billing-fullchain.pem;
     ssl_certificate_key /etc/ssl/private/billing-key.pem;
 
-    # Chỉ bắt đầu với duration ngắn; không includeSubDomains.
+    # Start with a short duration only; omit includeSubDomains.
     add_header Strict-Transport-Security "max-age=300" always;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
 
-        # Edge sở hữu HSTS; không chuyển bản backend để tránh trùng.
+        # Edge owns HSTS; strip backend copy to avoid duplicates.
         proxy_hide_header Strict-Transport-Security;
 
         proxy_set_header Host billing.example.com;
@@ -943,32 +943,32 @@ server {
 }
 ```
 
-**Những giả định quan trọng:**
+**Important assumptions:**
 
-- Cổng 80/443 thuộc public hostname tương ứng và certificate thật được quản lý an toàn.
-- Cổng backend `127.0.0.1:8080` chỉ minh họa máy đơn; môi trường nhiều node cần network policies.
-- Rule cố định hostname canonical, không nối từ `Host` chưa được kiểm tra.
-- `always` có ý nghĩa cho một số response lỗi, nhưng Nginx có quy tắc **inheritance `add_header`** khi vào `location`/nested config; kiểm tra response thật ở mọi route.
-- Nếu backend vẫn tạo redirect HTTPS từ HTTP nội bộ, cần sửa redirect ownership/trusted forwarding.
-- Khi cần trả `max-age=0`, chỉ thay ở **HTTPS server block**, không phải trên HTTP 308.
+- Ports 80/443 serve the corresponding public hostname with properly managed real certificates.
+- Backend `127.0.0.1:8080` illustrates a single machine; multi-node environments need network policies.
+- Rules pin the canonical hostname rather than interpolating an unvalidated `Host`.
+- `always` covers error responses in scope, though Nginx applies **`add_header` inheritance rules** inside `location`/nested blocks; verify real responses on every route.
+- If the backend still generates HTTPS redirects from internal HTTP, fix redirect ownership/trusted forwarding.
+- When rolling back with `max-age=0`, update only the **HTTPS server block**, not the HTTP 308 block.
 
-### 22.1. Kế hoạch rollback khi edge đã phát một năm
+### 22.1. Rollback Plan When Edge Previously Emitted One Year
 
-Nếu đã có người dùng học dynamic HSTS một năm, đổi config thành:
+Once users have cached one-year dynamic HSTS, changing config to:
 
 ```nginx
 add_header Strict-Transport-Security "max-age=0" always;
 ```
 
-chỉ có thể giúp những browser **truy cập HTTPS hostname và nhận response mới**. Browser không ghé lại chưa cập nhật; parent/preload vẫn có thể tác động. Vì vậy phải bảo đảm HTTPS hoạt động trong quá trình thu hồi, không hạ TLS trước.
+helps only browsers **that revisit the HTTPS hostname and receive the updated response**. Browsers that do not revisit remain unchanged; parent/preload policies may still apply. Keep HTTPS working throughout revocation—never drop TLS first.
 
-### 22.2. Một nginx config không xác nhận browser đã học
+### 22.2. An Nginx Config Does Not Confirm Browsers Learned It
 
-Kiểm thử kết nối TLS và response cuối bằng client có certificate verification. Sau đó phải test browser profile thật để xem động thái nâng cấp; chỉ kiểm tra file Nginx hoặc log deploy là chưa đủ.
+Test TLS connections and final responses with a certificate-verifying client. Then test a real browser profile to confirm upgrade behavior; inspecting Nginx files or deploy logs alone is insufficient.
 
-## 23. Mẫu kiểm thử Servlet: header được viết và thời gian do browser tự tính
+## 23. Servlet Test Pattern: Emitted Header vs. Browser-Computed Lifetime
 
-Với `spring-security-test` và `MockMvc` đã tích hợp đúng `SecurityFilterChain`, kiểm tra literal `max-age` được trả cho một mock secure request.
+With `spring-security-test` and `MockMvc` wired to the `SecurityFilterChain`, verify the literal `max-age` returned for a mocked secure request.
 
 ```java
 package example.security;
@@ -1007,31 +1007,31 @@ class ServletHstsAgeIntegrationTest {
 }
 ```
 
-**Giả định test fixture:** ứng dụng có `GET /health` trả `200`, được `permitAll`, và chưa có redirect-to-HTTPS filter khiến HTTP request đi lộ trình khác. Nếu chain/app có redirect hoặc auth flow, điều chỉnh status assertion theo contract và vẫn test HSTS writer riêng.
+**Test fixture assumptions:** the app exposes `GET /health` returning `200`, permitted via `permitAll`, with no redirect-to-HTTPS filter diverting HTTP requests onto another path. If your chain/app redirects or enforces auth, adjust status assertions to match contract and keep dedicated writer tests.
 
-### 23.1. Điều test này chứng minh
+### 23.1. What This Test Proves
 
-- Với Servlet request được đánh dấu secure, HSTS writer trong chain tạo header có duration một ngày.
-- Với HTTP request mock, writer mặc định không gửi HSTS.
-- Những tuyến vào chain có thể được kiểm soát bằng `securityMatcher`/`permitAll`/headers config.
+- For a Servlet request marked secure, the chain's HSTS writer emits a one-day duration header.
+- For a mocked HTTP request, the default writer omits HSTS.
+- Chain entry routes can be verified against `securityMatcher`/`permitAll`/headers config.
 
-### 23.2. Điều test này chưa chứng minh
+### 23.2. What This Test Does Not Prove
 
-- Browser đang ở HTTPS với TLS thật.
-- Certificate/hostname hợp lệ.
-- Browser đã lưu policy hoặc làm mới expiry.
-- Edge không cắt header trên response thực.
-- Nginx/CDN error page có HSTS.
-- Ngày hết hạn ở mọi browser được tính đúng.
-- POST cookie-session vẫn chống CSRF và phân quyền nghiệp vụ vẫn đúng.
+- Browsers are speaking HTTPS with real TLS.
+- Certificates/hostnames are valid.
+- Browsers cached the policy or refreshed expiry.
+- The edge does not strip headers on live responses.
+- Nginx/CDN error pages include HSTS.
+- Expiration dates are computed accurately across browsers.
+- Cookie-session POSTs still enforce CSRF and business authorization works.
 
-### 23.3. Kiểm thử giá trị 0 theo cách độc lập
+### 23.3. Testing Value 0 Independently
 
-Trong một **test context** có policy `maxAgeInSeconds(0)`, HTTPS mock request nên trả `max-age=0`. Nhưng chỉ kiểm tra header này **không chứng minh** browser đã nhận và xóa dynamic entry; cần browser/E2E riêng với policy không bị parent/preload tác động.
+In a **test context** configured with `maxAgeInSeconds(0)`, mocked HTTPS requests should return `max-age=0`. Merely asserting that header **does not prove** browsers received and deleted dynamic entries; run dedicated browser/E2E tests free of parent/preload interference.
 
-### 23.4. Test trực tiếp HstsHeaderWriter
+### 23.4. Testing HstsHeaderWriter Directly
 
-Khi cần cô lập writer khỏi route/controller, có thể dùng:
+To isolate the writer from routing/controllers:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1079,11 +1079,11 @@ class HstsWriterUnitTest {
 }
 ```
 
-Đây là unit test của class writer, không phải HTTP/TLS test. Hãy đối chiếu header format với phiên bản cụ thể nếu team dùng writer khác hoặc nhiều header writers.
+This unit-tests the writer class, not HTTP/TLS. Verify header formatting against your version if multiple writers or custom writers are used.
 
-## 24. Kiểm thử Reactive: WebTestClient và Duration
+## 24. Testing Reactive: WebTestClient and Duration
 
-Với `WebTestClient` đã bind đúng WebFlux application context và `SecurityWebFilterChain`, có thể viết:
+With `WebTestClient` bound to the WebFlux application context and `SecurityWebFilterChain`:
 
 ```java
 package example.security;
@@ -1116,56 +1116,56 @@ class ReactiveHstsAgeIntegrationTest {
 }
 ```
 
-**Điều kiện:** `GET /health` hiện diện, trả 200 và WebTestClient xử lý HTTPS URI trong test setup như dự kiến; `HttpHeaders` và `assertThat` imports ở snippet là tùy chọn nếu bổ sung assertions, có thể bỏ khi không dùng. Trong các bài test thực, cần đảm bảo security chain được áp, không chỉ test router bên ngoài chain.
+**Preconditions:** `GET /health` exists, returns 200, and `WebTestClient` handles the HTTPS URI as expected in your test setup; `HttpHeaders` and `assertThat` imports in the snippet are optional for extra assertions and can be omitted if unused. In real tests, verify the security chain runs rather than testing a router outside the chain.
 
-### 24.1. Những kiểm thử cần thêm cho Reactive
+### 24.1. Additional Tests Needed for Reactive
 
-- `http://api.example.com/health` ở app-bound client: kiểm tra không thêm HSTS khi exchange là HTTP, trừ khi app đổi behavior do redirect.
-- `https://api.example.com/health`: có HSTS khi app sở hữu policy.
-- `maxAge(Duration.ofSeconds(0))` ở test context: header `max-age=0` nếu writer hỗ trợ và request secure.
-- WebFlux security chain matcher, route handlers, CORS/CSRF hoạt động như thiết kế.
-- Test proxy forwarding riêng cho external scheme và test E2E public HTTPS.
+- `http://api.example.com/health` on an app-bound client: confirm HSTS is omitted when the exchange is HTTP, unless redirects alter flow.
+- `https://api.example.com/health`: HSTS present when the app owns policy.
+- `maxAge(Duration.ofSeconds(0))` in a test context: header `max-age=0` if writer supports it and request is secure.
+- WebFlux security chain matchers, route handlers, and CORS/CSRF operate as designed.
+- Separate proxy forwarding tests for external scheme and public HTTPS E2E tests.
 
-### 24.2. Giới hạn WebTestClient
+### 24.2. WebTestClient Limits
 
-Với bind-to-application, scheme HTTPS có thể là **metadata giả lập**, không có TLS handshake. Với bind-to-server thật, client phải trust certificate; không bật “trust-all” rồi tuyên bố TLS validation PASS.
+With `bindToApplicationContext`, the HTTPS scheme can be **simulated metadata** with no TLS handshake. With `bindToServer`, the client must trust the certificate; never enable "trust-all" and claim TLS validation passed.
 
-### 24.3. Không nên đo browser expiry bằng Java Unit Test
+### 24.3. Do Not Measure Browser Expiry with Java Unit Tests
 
-Spring Security **chỉ sinh header**. Nó không có bộ đếm HSTS của trình duyệt để unit test. Có thể kiểm tra số giây trong header và logic tính expiry ở một mô hình riêng, nhưng **bằng chứng browser đã nhớ và refresh** đòi browser E2E.
+Spring Security **only generates the header**. It has no browser HSTS timer to unit-test. You can unit-test the integer seconds emitted and a standalone model of expiry math, yet **proving browsers cached and refreshed it** requires browser E2E tests.
 
-## 25. Kiểm tra HTTPS response cuối, không chỉ nội dung file config
+## 25. Inspecting Final HTTPS Responses, Not Just Config Files
 
-Các lệnh minh họa dùng hostname test hoặc host bạn được phép kiểm tra. Không đưa secrets/cookie/token thật vào request HTTP.
+Illustrative commands use test hostnames or authorized hosts. Never pass real secrets, cookies, or tokens in HTTP tests.
 
-### 25.1. Đọc header từ public HTTPS
+### 25.1. Read Headers from Public HTTPS
 
 ```bash
 curl -v -D - -o /dev/null \
   https://billing.example.com/health
 ```
 
-Quan sát:
+Observe:
 
-- Certificate validation thành công, hostname đúng SAN.
-- Header STS xuất hiện trên HTTPS response.
-- `max-age` đúng policy hiện tại.
-- `includeSubDomains`/`preload` chỉ có khi đã được phê duyệt.
-- Không có duplicate/conflicting STS từ app và edge.
-- Status/route là response client thực sự nhận.
+- Certificate validation passes and hostname matches SAN.
+- STS header appears on the HTTPS response.
+- `max-age` matches current policy.
+- `includeSubDomains`/`preload` appear only when approved.
+- No duplicate/conflicting STS from app and edge.
+- Status/route matches what real clients receive.
 
-Không dùng `-k`/`--insecure` cho phép thử tuyên bố TLS hợp lệ.
+Never use `-k`/`--insecure` in checks claiming valid TLS.
 
-### 25.2. Quan sát HTTP redirect riêng
+### 25.2. Observe HTTP Redirects Separately
 
 ```bash
 curl -sS -D - -o /dev/null \
   http://billing.example.com/health
 ```
 
-Mục tiêu là kiểm tra public HTTP được redirect/reject theo policy. Nếu HTTP response có STS, browser vẫn **không học HSTS** từ response đó.
+Goal: confirm public HTTP redirects or rejects per policy. Even if an HTTP response contains STS, browsers **will not learn HSTS** from it.
 
-### 25.3. Theo chuỗi 3xx với GET vô hại
+### 25.3. Follow a 3xx Chain with a Harmless GET
 
 ```bash
 curl -sS -L --max-redirs 8 \
@@ -1173,13 +1173,13 @@ curl -sS -L --max-redirs 8 \
   http://billing.example.com/health
 ```
 
-Một client không có HSTS state có thể nhìn thấy HTTP 3xx trước HTTPS. Browser đã nhớ HSTS có thể nâng trước network nên không thấy response 3xx ấy. Hai hành vi không mâu thuẫn.
+A client without HSTS state sees the HTTP 3xx before HTTPS. An HSTS-primed browser upgrades pre-network and skips seeing that 3xx. Both behaviors are consistent.
 
-### 25.4. Đừng khẳng định “curl đã học HSTS” theo mặc định
+### 25.4. Never Claim "curl Learned HSTS" by Default
 
-Một số bản curl hỗ trợ HSTS storage khi được cấu hình tùy chọn riêng; nhiều lệnh curl thông thường không sử dụng một browser-like HSTS store. Phải ghi rõ công cụ/version/cấu hình và nguồn state, không suy rằng tất cả curl requests đều tự nâng URL sau khi thấy STS.
+Some `curl` builds support HSTS storage when explicitly configured via flags; standard `curl` invocations do not share a browser-like HSTS store. Always state exact tools, versions, flags, and state sources instead of assuming all `curl` calls upgrade URLs after seeing STS.
 
-### 25.5. TLS client và DNS
+### 25.5. TLS Client and DNS
 
 ```bash
 openssl s_client \
@@ -1189,102 +1189,102 @@ openssl s_client \
   -verify_hostname billing.example.com
 ```
 
-Lệnh hỗ trợ điều tra TLS/certificate; tùy OpenSSL version mà options có thể khác. Đừng coi `CONNECTED` là xác nhận chain/hostname nếu verification không được thực hiện. TLS test **khác** browser HSTS state test.
+Helps investigate TLS/certificates; flags vary by OpenSSL version. Never treat `CONNECTED` as chain/hostname confirmation if verification was skipped. TLS tests **differ from** browser HSTS state tests.
 
-## 26. Browser lab: chứng minh expiry và refresh từng bước
+## 26. Browser Lab: Proving Expiry and Refresh Step by Step
 
-Để kiểm thử `max-age` thực sự, dùng một hostname **không chịu preload hoặc parent HSTS** và có TLS hợp lệ. Ví dụ `hsts-age-lab.example.net` là tên minh họa cho host thuộc quyền kiểm soát của nhóm.
+To genuinely test `max-age`, use a hostname **unaffected by preload or parent HSTS** with valid TLS. `hsts-age-lab.example.net` illustrates a team-controlled test host.
 
-### 26.1. Chuẩn bị
+### 26.1. Preparation
 
-- Dùng hostname test riêng, không thay HSTS root production.
-- Có HTTPS server với certificate hợp lệ và HTTP listener chỉ redirect/reject.
-- Có log tại HTTP edge để biết **request HTTP thật** có đến hay không; không log credential.
-- Bật STS `max-age=300` trên HTTPS response từ host test.
-- Dùng browser profile mới chưa có dynamic HSTS/preload/parent policy.
-- Có thể thay policy trong lab thành `max-age=0` qua HTTPS hợp lệ.
-- Ghi lại browser type, version, profile và thời gian nhận response.
+- Use a dedicated test hostname without altering production root HSTS.
+- Set up an HTTPS server with a valid certificate and an HTTP listener that only redirects/rejects.
+- Enable logging at the HTTP edge to verify whether **real HTTP requests** arrive; never log credentials.
+- Serve STS `max-age=300` on HTTPS responses from the test host.
+- Start with a clean browser profile holding no dynamic HSTS, preload, or parent policy.
+- Be able to switch the lab policy to `max-age=0` over valid HTTPS.
+- Record browser type, version, profile, and response receipt timestamps.
 
-### 26.2. Kịch bản A — Lần đầu học policy
+### 26.2. Scenario A — First Policy Learning
 
-1. Trên profile sạch, mở `https://hsts-age-lab.example.net/health`.
-2. Xác nhận certificate hợp lệ và response có `max-age=300`.
-3. Ghi thời điểm browser nhận header là `t0`.
-4. Nhập `http://hsts-age-lab.example.net/health`.
-5. Quan sát browser upgrade lên HTTPS **trước request HTTP public**.
-6. So sánh với HTTP access log ở edge; không dựa duy nhất vào URL trên address bar.
+1. In a clean profile, open `https://hsts-age-lab.example.net/health`.
+2. Confirm valid certificate and response carrying `max-age=300`.
+3. Record when the browser received the header as `t0`.
+4. Enter `http://hsts-age-lab.example.net/health`.
+5. Observe the browser upgrading to HTTPS **before making a public HTTP request**.
+6. Cross-check against edge HTTP access logs rather than trusting the address bar alone.
 
-**Kết luận hợp lệ:** browser/profile đó đã chấp nhận HSTS cho hostname test.
+**Valid conclusion:** that browser/profile accepted HSTS for the test hostname.
 
-### 26.3. Kịch bản B — Refresh khi nhận lại header
+### 26.3. Scenario B — Refresh Upon Re-Receiving Header
 
-1. Sau một khoảng ngắn, giả sử 2 phút, mở lại HTTPS endpoint vẫn phát `max-age=300`.
-2. Ghi thời điểm nhận thứ hai là `t1`.
-3. Policy expiry mới kỳ vọng xấp xỉ `t1 + 300 giây`, không còn theo `t0 + 300`.
-4. Đảm bảo browser thực nhận response có STS; nếu chỉ nhìn cache UI, cần xác minh traffic/response phù hợp.
-5. Khi quá `t0 + 300` nhưng vẫn trước `t1 + 300`, thử HTTP navigation an toàn.
-6. Nếu browser vẫn tự nâng HTTPS và chưa có nguồn HSTS khác, đó là bằng chứng phù hợp với **refresh**.
+1. After a short pause, say 2 minutes, revisit the HTTPS endpoint still emitting `max-age=300`.
+2. Record the second receipt timestamp as `t1`.
+3. New expected policy expiration is roughly `t1 + 300 seconds`, no longer `t0 + 300`.
+4. Ensure the browser actually received the STS response rather than hitting an intermediate UI cache; verify network traffic/responses.
+5. Past `t0 + 300` yet before `t1 + 300`, attempt a safe HTTP navigation.
+6. If the browser still upgrades to HTTPS with no other HSTS source present, that supports **refresh**.
 
-**Không** thay đổi đồng hồ máy người dùng để “đẩy nhanh thời gian”; dùng test environment kiểm soát được nếu cần.
+**Never** alter a user's system clock to "fast-forward time"; use a controlled test environment if needed.
 
-### 26.4. Kịch bản C — Header biến mất
+### 26.4. Scenario C — Header Disappears
 
-1. Browser đã nhận `max-age=300` qua HTTPS ở `t0`.
-2. Server ngừng gửi HSTS ở HTTPS response tiếp theo (không phát `max-age=0`).
-3. Trước `t0+300`: browser vẫn có thể tự nâng HTTP URL vì policy cũ còn hiệu lực.
-4. Sau `t0+300` không có refresh và không có parent/preload: dynamic policy có thể hết hạn; quan sát hành vi với HTTP endpoint test.
-5. Ghi nhận sự khác biệt giữa **absence** và **removal**.
+1. Browser received `max-age=300` over HTTPS at `t0`.
+2. Server stops emitting HSTS on subsequent HTTPS responses (without sending `max-age=0`).
+3. Before `t0+300`: browser still upgrades HTTP URLs because the old policy remains active.
+4. After `t0+300` with no refresh and no parent/preload: dynamic policy expires; observe behavior against the HTTP test endpoint.
+5. Document the difference between **absence** and **removal**.
 
-### 26.5. Kịch bản D — max-age=0
+### 26.5. Scenario D — max-age=0
 
-1. Browser đang có dynamic entry cho test host.
-2. Server phát `Strict-Transport-Security: max-age=0` **qua HTTPS hợp lệ**.
-3. Browser truy cập HTTPS để nhận header mới.
-4. Khi không có parent/preload/HTTPS-first, kiểm tra browser không còn **dynamic HSTS upgrade do entry đó**.
-5. Không dùng một HTTP response mang `max-age=0` làm bằng chứng xóa.
+1. Browser holds an active dynamic entry for the test host.
+2. Server emits `Strict-Transport-Security: max-age=0` **over valid HTTPS**.
+3. Browser visits HTTPS to receive the new header.
+4. Absent parent/preload/HTTPS-first, verify the browser stops performing **dynamic HSTS upgrades from that entry**.
+5. Never use an HTTP response carrying `max-age=0` as evidence of clearing.
 
-### 26.6. Kịch bản E — Parent policy
+### 26.6. Scenario E — Parent Policy
 
-Chỉ trên miền thử nghiệm đã kiểm soát:
+Only on a controlled test domain:
 
 ```text
 lab.example.net         max-age=600; includeSubDomains
 a.lab.example.net       max-age=0
-outside.example.net     không thuộc cây lab.example.net
+outside.example.net     outside lab.example.net tree
 ```
 
-Sau khi browser học parent `lab.example.net`:
+Once the browser learns parent `lab.example.net`:
 
-- HTTP URL của `a.lab.example.net` vẫn có thể bị nâng do parent.
-- STS `max-age=0` từ `a.lab.example.net` không xóa parent.
-- `outside.example.net` không bị ảnh hưởng **chỉ bởi entry của lab.example.net**.
-- Khi parent entry hết hạn và không có dynamic child/preload, hành vi có thể đổi; cần tách browser HTTPS-first và URL gốc.
+- HTTP URLs for `a.lab.example.net` still upgrade via parent.
+- STS `max-age=0` from `a.lab.example.net` does not delete parent.
+- `outside.example.net` is unaffected **by `lab.example.net`'s entry alone**.
+- Once the parent entry expires with no child dynamic entry or preload, behavior can change; separate browser HTTPS-first from baseline behavior.
 
-## 27. Một bảng thời gian hoàn chỉnh để tính bằng tay
+## 27. Complete Timeline Table for Hand Calculation
 
-Xét hostname `portal.example.net`, không preload, không parent HSTS, browser clock nhất quán.
+Consider hostname `portal.example.net`, no preload, no parent HSTS, consistent browser clock.
 
-| Mốc | Response HTTPS nhận được | Dynamic expiry sau mốc | HTTP navigation ngay sau mốc |
+| Timestamp | HTTPS Response Received | Dynamic Expiry After Event | Immediate HTTP Navigation After |
 | --- | --- | --- | --- |
-| Thứ Hai 09:00 | `max-age=3600` | Thứ Hai 10:00 | Nâng HTTPS |
-| Thứ Hai 09:30 | Không có STS | **Giữ 10:00** | Nâng HTTPS |
-| Thứ Hai 09:40 | `max-age=7200` | Thứ Hai 11:40 | Nâng HTTPS |
-| Thứ Hai 10:15 | `max-age=600` | Thứ Hai 10:25 | Nâng HTTPS |
-| Thứ Hai 10:26 | Không nhận response mới | Entry đã hết hạn | Có thể đi HTTP |
-| Thứ Hai 10:28 | `max-age=3600` qua HTTPS hợp lệ | Thứ Hai 11:28 | Nâng HTTPS |
-| Thứ Hai 10:30 | `max-age=0` qua HTTPS hợp lệ | **Xóa entry** | Không còn dynamic policy này |
-| Thứ Hai 10:31 | STS gửi qua HTTP | **Vẫn không có** | HTTP header không tạo policy |
+| Monday 09:00 | `max-age=3600` | Monday 10:00 | Upgrades to HTTPS |
+| Monday 09:30 | No STS | **Keeps 10:00** | Upgrades to HTTPS |
+| Monday 09:40 | `max-age=7200` | Monday 11:40 | Upgrades to HTTPS |
+| Monday 10:15 | `max-age=600` | Monday 10:25 | Upgrades to HTTPS |
+| Monday 10:26 | No new response | Entry expired | May send HTTP |
+| Monday 10:28 | `max-age=3600` over valid HTTPS | Monday 11:28 | Upgrades to HTTPS |
+| Monday 10:30 | `max-age=0` over valid HTTPS | **Entry deleted** | Dynamic policy gone |
+| Monday 10:31 | STS sent over HTTP | **Still none** | HTTP header creates no policy |
 
-**Cách đọc:** policy không “bắt đầu từ lần deploy”, không cộng dồn thời hạn (`3600+7200`), và một response không có header **không** tính lại expiry. Thời hạn được **thay thế** theo lần nhận STS hợp lệ cuối.
+**How to read:** policies do not "start at deploy time," do not add durations together (`3600+7200`), and missing headers **do not** recalculate expiry. The lifetime is **replaced** based on the last valid STS receipt.
 
-### 27.1. Pseudocode mô hình hóa để luyện tập
+### 27.1. Modeling Pseudocode for Practice
 
 ```text
 state = Map<hostname, {expiresAt, includeSubDomains}>
 
 onHttpsResponse(hostname, sts, tlsValid, now):
     if not tlsValid or sts is missing/invalid:
-        return  // Không thay đổi state
+        return  // No state change
     if sts.maxAgeSeconds == 0:
         state.remove(hostname)
         return
@@ -1303,348 +1303,348 @@ onNavigateToHttp(hostname, now):
          proceedUnderOtherBrowserPolicies()
 ```
 
-Đây là **mô hình giản lược**, không mô tả đầy đủ normalization IDNA, phần mềm trình duyệt, chứng chỉ, HTTPS-first hay tất cả RFC branches. Nó hữu ích để học logic thời gian và kiểm thử bằng các ví dụ toán học.
+This is a **simplified model** omitting full IDNA normalization, browser internals, certificates, HTTPS-first, and all RFC edge cases. It is useful for reasoning about timing logic and checking mathematical examples.
 
-## 28. Ma trận kiểm thử max-age theo lớp
+## 28. Layered Test Matrix for max-age
 
-| Test ID | Lớp | Dữ liệu thử | Expected evidence |
+| Test ID | Layer | Test Input | Expected Evidence |
 | --- | --- | --- | --- |
-| AGE-01 | Header syntax | `max-age=300` | Browser nhận policy hợp lệ qua HTTPS |
-| AGE-02 | Header syntax | `max-age=24h` | Không học/cập nhật bằng giá trị sai |
-| AGE-03 | Header syntax | Không có `max-age` | Không học STS không hợp lệ |
-| AGE-04 | Header syntax | Duplicate directives | Không dựa vào STS lỗi để cập nhật |
-| AGE-05 | Protocol | STS từ HTTP | Browser bỏ qua |
-| AGE-06 | TLS | STS từ HTTPS cert lỗi | Không nhận policy mới |
-| AGE-07 | Browser state | Browser sạch, HTTPS STS | Học entry theo host |
-| AGE-08 | Browser state | Browser đã học, HTTP URL | Upgrade trước network |
-| AGE-09 | Browser state | Không nhận STS mới | Giữ expiry cũ đến khi hết hạn |
-| AGE-10 | Browser state | Nhận lại cùng `max-age` | Gia hạn theo thời điểm mới |
-| AGE-11 | Browser state | Nhận giá trị ngắn hơn | Thay expiry bằng duration mới khi nhận |
-| AGE-12 | Browser state | Nhận giá trị dài hơn | Thay expiry bằng duration mới khi nhận |
-| AGE-13 | Browser state | HTTPS `max-age=0` | Xóa dynamic entry của host |
-| AGE-14 | Browser state | HTTP `max-age=0` | Không xóa entry |
-| AGE-15 | Parent | Parent `includeSubDomains` còn hiệu lực | Child bị nâng HTTPS |
-| AGE-16 | Parent | Child `max-age=0` | Parent vẫn buộc HTTPS |
-| AGE-17 | Parent | Parent `max-age=0` | Child entry riêng vẫn có thể còn |
-| AGE-18 | Preload | Host nằm trong preload list | Không coi dynamic `0` là xóa preload |
+| AGE-01 | Header syntax | `max-age=300` | Browser accepts valid policy over HTTPS |
+| AGE-02 | Header syntax | `max-age=24h` | Does not learn/update from malformed value |
+| AGE-03 | Header syntax | Missing `max-age` | Does not learn invalid STS |
+| AGE-04 | Header syntax | Duplicate directives | Does not rely on malformed STS for updates |
+| AGE-05 | Protocol | STS over HTTP | Browser ignores it |
+| AGE-06 | TLS | STS over HTTPS with broken cert | Does not accept new policy |
+| AGE-07 | Browser state | Fresh browser, HTTPS STS | Learns entry by host |
+| AGE-08 | Browser state | Primed browser, HTTP URL | Upgrades before network |
+| AGE-09 | Browser state | No new STS | Keeps prior expiry until expiration |
+| AGE-10 | Browser state | Receives same `max-age` again | Extends from new receipt time |
+| AGE-11 | Browser state | Receives shorter value | Replaces expiry with new duration on receipt |
+| AGE-12 | Browser state | Receives longer value | Replaces expiry with new duration on receipt |
+| AGE-13 | Browser state | HTTPS `max-age=0` | Clears host's dynamic entry |
+| AGE-14 | Browser state | HTTP `max-age=0` | Does not clear entry |
+| AGE-15 | Parent | Parent `includeSubDomains` active | Child upgrades to HTTPS |
+| AGE-16 | Parent | Child `max-age=0` | Parent still enforces HTTPS |
+| AGE-17 | Parent | Parent `max-age=0` | Child's own entry can persist |
+| AGE-18 | Preload | Host on preload list | Dynamic `0` not treated as preload removal |
 | AGE-19 | Port | HTTP host :80 | HTTPS host :443 |
-| AGE-20 | Port | HTTP host :8080 | HTTPS host :8080 theo HSTS |
-| AGE-21 | Servlet | `maxAgeInSeconds(86400)` | Header đúng số giây |
-| AGE-22 | Servlet | `secure(false)` | HstsHeaderWriter mặc định không gửi STS |
+| AGE-20 | Port | HTTP host :8080 | HTTPS host :8080 per HSTS |
+| AGE-21 | Servlet | `maxAgeInSeconds(86400)` | Header has exact seconds |
+| AGE-22 | Servlet | `secure(false)` | Default `HstsHeaderWriter` omits STS |
 | AGE-23 | Reactive | `maxAge(Duration.ofDays(1))` | Header `max-age=86400` |
-| AGE-24 | Reverse proxy | External HTTPS/internal HTTP | Browser nhận STS đúng owner/trusted scheme |
-| AGE-25 | Proxy spoof | Forged `X-Forwarded-Proto` | Không làm app bỏ policy HTTPS |
-| AGE-26 | CDN | Cache hit/edge error | Header public đúng policy |
-| AGE-27 | Browser profile | Profile mới vs đã primed | Giải thích được state khác nhau |
-| AGE-28 | Cookie/session | Logout | Dynamic HSTS không bị nhầm với session |
-| AGE-29 | Security | POST HTTPS thiếu CSRF | Không có side effect |
-| AGE-30 | Security | User khác tenant qua HTTPS | Object authorization từ chối |
-| AGE-31 | SPA | CORS preflight và cookie cross-origin | Vẫn đúng CORS/CSRF, HSTS không thay |
-| AGE-32 | Recovery | Giảm duration hoặc `0` | Browser có cơ hội cập nhật qua HTTPS |
-| AGE-33 | Recovery | Host HTTPS cert hết hạn | Không coi HTTP fallback là giải pháp an toàn |
-| AGE-34 | Rollout | Nhiều CDN nodes trả duration khác nhau | Phát hiện policy không đồng nhất |
-| AGE-35 | Evidence | Client chỉ có `curl -I` | Không tuyên bố browser đã lưu/refresh |
-| AGE-36 | Browser | Cache-Control và STS khác duration | Không nhầm hai đồng hồ |
+| AGE-24 | Reverse proxy | External HTTPS/internal HTTP | Browser receives STS per owner/trusted scheme |
+| AGE-25 | Proxy spoof | Forged `X-Forwarded-Proto` | Cannot make app drop HTTPS policy |
+| AGE-26 | CDN | Cache hit/edge error | Public header matches policy |
+| AGE-27 | Browser profile | Fresh vs. primed profile | Differences explained by state |
+| AGE-28 | Cookie/session | Logout | Dynamic HSTS not confused with session |
+| AGE-29 | Security | HTTPS POST missing CSRF | No side effects |
+| AGE-30 | Security | Cross-tenant user over HTTPS | Denied by object authorization |
+| AGE-31 | SPA | Cross-origin CORS preflight and cookies | CORS/CSRF intact, not replaced by HSTS |
+| AGE-32 | Recovery | Shortened duration or `0` | Browsers update when hitting HTTPS |
+| AGE-33 | Recovery | Host HTTPS cert expired | HTTP fallback never treated as safe fix |
+| AGE-34 | Rollout | Multiple CDN nodes emit different durations | Detects inconsistent policy |
+| AGE-35 | Evidence | Only `curl -I` run | Never claim browsers cached/refreshed |
+| AGE-36 | Browser | `Cache-Control` and STS differ in duration | Never confuse the two clocks |
 
-Không bắt buộc chạy tất cả bằng một framework. Test header dùng Spring Security integration; test browser HSTS state cần browser; cert/TLS và response edge cần external HTTPS test; business invariants cần DB/service assertions.
+You do not run everything in one framework. Header tests use Spring Security integration; browser HSTS state tests need a browser; certs/TLS and edge responses need external HTTPS tests; business invariants need DB/service assertions.
 
-## 29. Chẩn đoán bằng triệu chứng và thời hạn
+## 29. Symptom- and Lifetime-Based Diagnosis
 
-| Triệu chứng | Nguyên nhân khả dĩ | Điều cần đo |
+| Symptom | Possible Cause | What to Measure |
 | --- | --- | --- |
-| Đã xóa STS nhưng browser vẫn ép HTTPS | Dynamic entry chưa hết hạn | Lần nhận STS cuối, profile, parent/preload |
-| Đã giảm một năm xuống một ngày nhưng user vẫn bị khóa nhiều tháng | User chưa nhận header ngắn mới | HTTPS response có đến browser đó? |
-| Chrome tự nâng URL còn curl vẫn thấy HTTP 308 | Browser có dynamic HSTS/preload | Browser state và client configuration |
-| HSTS hết hạn nhanh hơn dự kiến | Server mới phát duration ngắn, clock/profile khác | Header cuối, thời điểm nhận |
-| HSTS không hết hạn theo dự kiến | Browser liên tục nhận lại header cũ | Trace HTTPS responses, CDN config |
-| max-age=0 không xóa | Header qua HTTP, cert lỗi, CDN cache, parent/preload | Public HTTPS header và policy nguồn |
-| max-age=0 trên subdomain không có tác dụng | Parent includeSubDomains | Kiểm tra ancestor |
-| Một số host con bị HTTPS dù không có STS | Parent/preload | DNS tree và policy parent |
-| HSTS mất trên edge 502 | Response không qua app | Edge headers và `always` rules |
-| Spring Security không ghi STS | `isSecure=false`, chain missing, disabled writer | Request scheme, chain, HSTS owner |
-| Browser bị TLS error ở :8080 | HSTS giữ custom port | URL public và TLS listener |
-| Browser “không thấy” HTTP redirect | HSTS nâng scheme trước request | HTTP access logs vs DevTools |
-| HSTS có trên JSON nhưng không trên HTML | Khác origin/owner/static CDN | Response cuối từng hostname |
-| Session hết hạn nhưng HTTPS vẫn bị buộc | HSTS khác session TTL | Cookie vs HSTS entry |
-| Cache hết hạn nhưng vẫn HTTPS | HSTS khác Cache-Control | Header semantics |
-| Chỉ staging bị outage sau parent HSTS | Staging host chưa có TLS hợp lệ | Parent `includeSubDomains` và cert |
-| HSTS trở lại sau khi đã gửi `0` | CDN/app vẫn phát header dương ở route khác | So tất cả HTTPS routes/hops |
-| HSTS có nhưng POST bị CSRF | Cơ chế độc lập | Token, cookie, authorization |
-| HSTS có, user B đọc được file A | Object authorization/cache thiếu | Tenant/ACL và CDN cache key |
+| Removed STS yet browser still forces HTTPS | Dynamic entry not expired | Last STS receipt, profile, parent/preload |
+| Cut one year to one day yet users stay locked for months | Users never received new shorter header | Did HTTPS responses reach those browsers? |
+| Chrome auto-upgrades URL while curl still sees HTTP 308 | Browser holds dynamic HSTS/preload | Browser state and client configuration |
+| HSTS expires sooner than expected | Server emitted shorter duration, clock/profile differs | Final header, receipt time |
+| HSTS never expires as expected | Browser keeps refreshing old header | Trace HTTPS responses, CDN config |
+| `max-age=0` fails to clear | Sent over HTTP, broken cert, CDN cache, parent/preload | Public HTTPS headers and policy sources |
+| `max-age=0` on subdomain has no effect | Parent `includeSubDomains` | Check ancestors |
+| Child hosts forced onto HTTPS despite no STS | Parent/preload | DNS tree and parent policy |
+| HSTS missing on edge 502 | Response skips app | Edge headers and `always` rules |
+| Spring Security omits STS | `isSecure=false`, missing chain, disabled writer | Request scheme, chain, HSTS owner |
+| Browser hits TLS error on :8080 | HSTS preserves custom port | Public URL and TLS listener |
+| Browser "sees no" HTTP redirect | HSTS upgraded scheme pre-request | HTTP access logs vs. DevTools |
+| HSTS on JSON yet missing on HTML | Different origin/owner/static CDN | Final response per hostname |
+| Session expired yet HTTPS stays forced | HSTS differs from session TTL | Cookie vs. HSTS entry |
+| Cache expired yet HTTPS stays forced | HSTS differs from `Cache-Control` | Header semantics |
+| Only staging hits outage after parent HSTS | Staging host lacks valid TLS | Parent `includeSubDomains` and cert |
+| HSTS returns after sending `0` | CDN/app still emits positive header on another route | Compare all HTTPS routes/hops |
+| HSTS present yet POST suffers CSRF | Independent mechanisms | Tokens, cookies, authorization |
+| HSTS present, user B reads file A | Missing object authorization/caching bug | Tenant/ACL and CDN cache key |
 
-### 29.1. Một quy trình điều tra 10 bước
+### 29.1. A 10-Step Investigation Workflow
 
-1. Xác định **hostname chính xác** và URL public, không dùng backend internal URL để suy.
-2. Ghi browser/version/profile, khả năng preload và ancestor policies.
-3. Đọc **HTTPS response cuối** với TLS verification; ghi STS, status, host, timestamp.
-4. Kiểm tra các routes khác/CDN nodes có phát duration hoặc subdomain scope khác không.
-5. Xác nhận HTTP response (nếu có) chỉ redirect/reject và không được dùng làm nguồn học STS.
-6. Xác định HSTS owner edge hay Spring Security và request scheme backend sau trust proxy.
-7. Xem liệu header mới là `max-age=0`, duration ngắn, hay **header bị xóa**.
-8. Đối chiếu quy tắc expiry với những lần browser đã nhận header.
-9. Kiểm tra parent dynamic/preload khi dynamic entry riêng có vẻ đã hết nhưng HTTPS vẫn bắt buộc.
-10. Sửa cấu hình và chạy regression cho HTTPS/header/browser, rồi kiểm tra cookie/CSRF/CORS/CSP/authorization.
+1. Identify the **exact hostname** and public URL rather than inferring from internal backend URLs.
+2. Record browser/version/profile, possible preload, and ancestor policies.
+3. Read the **final HTTPS response** with TLS verification; note STS, status, host, and timestamp.
+4. Check whether other routes/CDN nodes emit different durations or subdomain scopes.
+5. Confirm HTTP responses (if any) only redirect/reject and are not used as an STS source.
+6. Identify whether edge or Spring Security owns HSTS and check backend request scheme after trusted proxy handling.
+7. Check whether the updated header is `max-age=0`, a shorter duration, or **deleted altogether**.
+8. Cross-check expiry rules against when browsers actually received headers.
+9. Inspect parent dynamic/preload entries whenever a host's own dynamic entry appears expired yet HTTPS persists.
+10. Fix configuration and run regression tests for HTTPS/headers/browser, then cookies/CSRF/CORS/CSP/authorization.
 
-## 30. Rollout: chọn max-age theo mức rủi ro và khả năng hoàn nguyên
+## 30. Rollout: Choosing max-age by Risk and Reversibility
 
-Một chính sách HSTS nên được điều hành theo **hostname**, không chỉ PR của một backend.
+An HSTS policy should be governed by **hostname**, not just one backend PR.
 
-### 30.1. Ví dụ giai đoạn tăng dần
+### 30.1. Illustrative Ramp-Up Stages
 
-| Giai đoạn | Header gợi ý để thảo luận | Tiêu chí trước khi tăng |
+| Stage | Suggested Header for Discussion | Criteria Before Increasing |
 | --- | --- | --- |
-| Lab | `max-age=300` | Test browser refresh/expiry/`0` thành công |
-| Staging | `max-age=86400` | TLS/cert đúng mọi ingress node |
-| Production thử hẹp | `max-age=604800` | Header cuối ổn định, redirect không loop |
-| Production dài hơn | `max-age=2592000` | Giám sát renewal và DNS thay đổi |
-| Dài hạn | `max-age=31536000` | Quy trình certificate renewal/rollback đáng tin |
-| includeSubDomains | Một duration đã được phê duyệt + directive | Mọi host con đủ HTTPS, owner DNS đồng ý |
-| Preload | Theo yêu cầu tại hstspreload.org | Phê duyệt tổ chức và kế hoạch gỡ preload |
+| Lab | `max-age=300` | Browser refresh/expiry/`0` tests pass |
+| Staging | `max-age=86400` | TLS/certs valid on all ingress nodes |
+| Narrow production trial | `max-age=604800` | Final headers stable, no redirect loops |
+| Longer production | `max-age=2592000` | Renewal monitoring and DNS changes stable |
+| Long-term | `max-age=31536000` | Reliable certificate renewal and rollback |
+| `includeSubDomains` | Approved duration + directive | All child hosts HTTPS-ready, DNS owner approves |
+| Preload | Per requirements at hstspreload.org | Org approval and preload removal plan |
 
-Đây là **một lộ trình minh họa**, không phải chuẩn bắt buộc hoặc lời hứa đủ điều kiện preload hiện hành. Bước tăng cần dựa trên kết quả thực, phạm vi hostname, client ecosystem và threat model.
+This is an **illustrative roadmap**, not a rigid mandate or guarantee of current preload eligibility. Each step depends on observed behavior, hostname scope, client ecosystem, and threat model.
 
-### 30.2. Nên phát STS ở đâu khi có nhiều backend?
+### 30.2. Where to Emit STS with Multiple Backends?
 
-Một edge/CDN sở hữu public TLS có thể thích hợp để phát STS nhất quán cho toàn hostname, bao gồm static content và edge-generated errors. Nếu ứng dụng trực tiếp terminate TLS và sở hữu cả host, Spring Security writer có thể phù hợp. Trong cả hai, tránh nhiều nguồn phát duration khác nhau vì browser refresh theo response nhận gần đây.
+An edge/CDN owning public TLS can emit STS consistently across the entire hostname, including static assets and edge-generated errors. If an app terminates TLS directly and owns the entire host, Spring Security's writer fits well. In either case, avoid multiple sources emitting different durations because browsers refresh from whichever valid response arrived last.
 
-### 30.3. Không phụ thuộc vào max-age dài để thay monitoring
+### 30.3. Never Rely on Long max-age to Replace Monitoring
 
-Gia hạn định kỳ không giải quyết việc server TLS hỏng. Cần tự động hóa certificate renewal, giám sát expiry/SAN/SNI, alert khi STS mất trên public HTTPS response và kiểm thử sau mỗi thay đổi CDN/proxy.
+Sliding renewals never fix broken server TLS. Automate certificate renewal, monitor expiry/SAN/SNI, alert if STS disappears from public HTTPS responses, and test after every CDN/proxy change.
 
-## 31. Rollback: ba kịch bản với kết quả khác nhau
+## 31. Rollback: Three Scenarios with Different Outcomes
 
-### 31.1. Trường hợp 1 — Chỉ đổi duration từ lớn thành nhỏ
+### 31.1. Case 1 — Simply Shortening Duration from Large to Small
 
-Công bố `max-age=86400` thay vì một năm. Những browser **nhận được** header mới sẽ tính lại expiry. Browser không nhận vẫn giữ lịch cũ.
+Publish `max-age=86400` instead of one year. Browsers **that receive** the new header recompute expiry; browsers that do not keep their old schedule.
 
-**Kế hoạch cần có:** thông báo độ trễ, tiếp tục duy trì HTTPS và theo dõi response cuối trên CDN/edge để mọi truy cập hợp lệ nhận header cập nhật.
+**Required plan:** communicate propagation lag, keep HTTPS online, and monitor final CDN/edge responses so valid visits pick up the updated header.
 
-### 31.2. Trường hợp 2 — Muốn xóa dynamic policy của host
+### 31.2. Case 2 — Removing the Host's Dynamic Policy
 
-Phát `max-age=0` trên HTTPS hợp lệ, duy trì certificate/host routing đủ lâu để client có thể nhận update. Sau đó có thể tiếp tục vận hành HTTPS không HSTS tùy chính sách — nhưng **không** khuyến khích hạ server sang HTTP cho dữ liệu nhạy cảm.
+Emit `max-age=0` over valid HTTPS, keeping certificates and host routing healthy long enough for clients to receive the update. Afterward you may run HTTPS without HSTS per policy—though **never** downgrade sensitive data back to HTTP.
 
-### 31.3. Trường hợp 3 — Host còn chịu parent hoặc preload
+### 31.3. Case 3 — Host Still Bound by Parent or Preload
 
-Một `max-age=0` trên child không khử parent `includeSubDomains`. Một dynamic `0` không xóa preload phân phối bởi browser. Rollback cần phân tích domain tree, chính sách ancestor, quy trình gỡ preload và thời gian cập nhật browser.
+Child `max-age=0` does not cancel parent `includeSubDomains`. Dynamic `0` does not remove browser-distributed preload entries. Rollback requires analyzing the domain tree, ancestor policies, preload removal steps, and browser update lag.
 
-### 31.4. Khi chứng chỉ HTTPS đã hỏng
+### 31.4. When the HTTPS Certificate Is Already Broken
 
-Browser có HSTS có thể không cho bypass TLS error. Muốn gửi `max-age=0` qua HTTPS, trước tiên phải **khôi phục HTTPS/certificate hợp lệ**. Không gửi lệnh xóa qua HTTP rồi hy vọng browser tin. Một số tình huống bắt buộc phải khôi phục certificate/network trước khi có đường thay policy.
+HSTS-bound browsers may refuse TLS-error bypasses. To deliver `max-age=0` over HTTPS, you must first **restore valid HTTPS/certificates**. Never send clearing commands over HTTP hoping browsers trust them. Some incidents force restoring certificates/networking before any policy change can reach clients.
 
-## 32. Case study: cắt max-age nhưng browser cũ vẫn bị buộc HTTPS
+## 32. Case Study: Cutting max-age Yet Old Browsers Stay Locked onto HTTPS
 
-### 32.1. Kiến trúc
+### 32.1. Architecture
 
-- `https://portal.example.com`: giao diện nhận HSTS từ CDN.
-- `https://api.example.com`: API Servlet có `HstsHeaderWriter`.
-- `https://stream.example.com`: API Reactive WebFlux.
-- Gateway nhận HTTPS 443 và forward HTTP nội bộ vào services.
-- `example.com` có thể phát HSTS `includeSubDomains`.
-- Một ứng dụng cũ `legacy.example.com` chuẩn bị thay đổi DNS/TLS.
+- `https://portal.example.com`: UI receiving HSTS from CDN.
+- `https://api.example.com`: Servlet API with `HstsHeaderWriter`.
+- `https://stream.example.com`: Reactive WebFlux API.
+- Gateway accepts HTTPS 443 and forwards internal HTTP to services.
+- `example.com` can emit HSTS with `includeSubDomains`.
+- A legacy app `legacy.example.com` is preparing DNS/TLS changes.
 
-Platform team tăng `max-age` cho parent lên một năm. Sau đó phát hiện legacy certificate không hợp lệ, team chuyển parent xuống một ngày rồi xóa header.
+The platform team raises parent `max-age` to one year. Soon after discovering an invalid certificate on `legacy`, the team drops the parent to one day and then deletes the header.
 
-### 32.2. Vì sao thay server chưa đủ?
+### 32.2. Why Server Changes Alone Were Not Enough
 
-1. Browser đã nhận parent một năm có thể **tiếp tục giữ** entry nếu không nhận header mới.
-2. Việc xóa header không phải `max-age=0`; browser vẫn giữ expiry cũ.
-3. Nếu một CDN edge khác tiếp tục phát HSTS một năm, browser có thể lại refresh duration lớn.
-4. Host con có thể có dynamic HSTS riêng và chịu cả parent policy.
-5. Nếu domain được preload, việc xóa dynamic entry không tự xóa preload.
-6. Lỗi certificate trên legacy làm browser HSTS khó nhận các response sửa policy nếu TLS không hợp lệ.
-7. Cookie/session expiry không liên quan thời hạn HSTS của hostname.
+1. Browsers that received the one-year parent policy **keep** the entry unless they receive a new header.
+2. Deleting the header is not `max-age=0`; browsers retain old expirations.
+3. If another CDN edge node keeps emitting one-year HSTS, browsers refresh the long duration again.
+4. Child hosts may hold independent dynamic HSTS in addition to the parent policy.
+5. If preloaded, deleting dynamic entries does not remove preload.
+6. Certificate errors on `legacy` prevent HSTS-bound browsers from receiving policy-updating responses over broken TLS.
+7. Cookie/session expiry has no connection to hostname HSTS duration.
 
-### 32.3. Kế hoạch khôi phục có thứ tự
+### 32.3. Ordered Recovery Plan
 
-1. Xác định chính xác scope parent/child và nguồn preload.
-2. Khôi phục HTTPS/certificate hợp lệ cho legacy host trong phạm vi bị buộc.
-3. Giữ HTTPS public trên tất cả affected hosts; không downgrade client vào HTTP.
-4. Phát một STS policy thống nhất tại owner đã chọn, có thể là `max-age=0` ở host/parent phù hợp sau phê duyệt.
-5. Xác minh CDN nodes, browser-visible 200/3xx/4xx/5xx đúng policy.
-6. Ghi nhận các browser offline sẽ không nhận ngay update.
-7. Nếu preload, làm thủ tục riêng và chấp nhận độ trễ phân phối.
-8. Giữ negative tests cho CSRF, authorization, cookie và cache — sự cố HSTS không được dùng làm lý do giảm kiểm soát nghiệp vụ.
+1. Pinpoint exact parent/child scope and preload sources.
+2. Restore valid HTTPS/certificates for the affected `legacy` host.
+3. Keep public HTTPS online across all affected hosts; never downgrade clients to HTTP.
+4. Emit one unified STS policy at the designated owner—potentially `max-age=0` on the right host/parent after approval.
+5. Verify CDN nodes and browser-visible 200/3xx/4xx/5xx responses match policy.
+6. Account for offline browsers not receiving immediate updates.
+7. If preloaded, follow the formal removal process and plan for distribution delay.
+8. Keep negative tests for CSRF, authorization, cookies, and caching—an HSTS incident must never excuse weakening business controls.
 
-### 32.4. Bằng chứng nghiệm thu cần tách lớp
+### 32.4. Layered Acceptance Evidence
 
-| Invariant | Phương pháp |
+| Invariant | Method |
 | --- | --- |
-| Public HTTPS hợp lệ | TLS client/cert/hostname verification |
-| STS policy có duration/scope đúng | HTTPS response inspection qua edge |
-| Browser mới học duration mới | Profile mới, test hostname có điều kiện |
-| Browser cũ được refresh/xóa sau khi nhận HTTPS response | Profile đã primed, test có trạng thái |
-| Parent/child và preload được hiểu đúng | Domain inventory + browser tests |
-| Không có redirect loop | Trace HTTP/HTTPS hops |
-| API bảo mật nghiệp vụ | Servlet/Reactive CSRF/authorization tests |
-| Cache không lộ dữ liệu cá nhân | Hai tài khoản/tenant qua CDN |
+| Public HTTPS valid | TLS client/cert/hostname verification |
+| STS policy has right duration/scope | HTTPS response inspection through edge |
+| Fresh browser learns new duration | Fresh profile, controlled test hostname |
+| Primed browser refreshes/clears upon HTTPS receipt | Primed profile, stateful test |
+| Parent/child and preload understood accurately | Domain inventory + browser tests |
+| No redirect loops | Trace HTTP/HTTPS hops |
+| Business API security intact | Servlet/Reactive CSRF/authorization tests |
+| Cache leaks no personal data | Two accounts/tenants through CDN |
 
-Không tự ghi “PASS” nếu chưa thực chạy phép thử; bảng trên là **tiêu chí nghiệm thu**.
+Never mark "PASS" without executing the tests; the table defines **acceptance criteria**.
 
-## 33. max-age và lớp phòng vệ HTTP còn lại
+## 33. max-age and Remaining HTTP Defense Layers
 
-HSTS là một lớp transport policy. Một HTTPS request sau khi được browser nâng scheme vẫn phải qua các kiểm soát ứng dụng.
+HSTS is a transport policy layer. An HTTPS request upgraded by the browser must still pass every application control.
 
-### 33.1. Cookie và session
+### 33.1. Cookies and Sessions
 
-Ví dụ cookie phiên:
+Sample session cookie:
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-- `Secure` hạn chế cookie gửi qua HTTP theo browser policy.
-- `HttpOnly` hạn chế JavaScript đọc trực tiếp cookie.
-- `SameSite` điều chỉnh khi cookie được gửi trong bối cảnh cross-site.
-- Session expiry/login/logout là state khác HSTS; không suy rằng logout xóa transport policy.
-- `max-age` của cookie và HSTS là hai bộ đếm độc lập.
+- `Secure` restricts cookies over HTTP per browser policy.
+- `HttpOnly` restricts direct JavaScript cookie access.
+- `SameSite` regulates cookie sending in cross-site contexts.
+- Session expiry/login/logout are separate state from HSTS; never assume logout clears transport policy.
+- Cookie `Max-Age` and HSTS `max-age` are two independent timers.
 
 ### 33.2. CSRF
 
-Một browser đang có HSTS có thể gửi POST HTTPS cùng session cookie theo ngữ cảnh phù hợp. TLS/HSTS không chứng minh người dùng cố ý thao tác. Khi API dùng ambient credential, cần CSRF token và test **request thiếu/sai token không gây side effect**, cùng authorization.
+A browser holding HSTS still attaches session cookies to HTTPS POSTs in matching contexts. TLS/HSTS does not prove user intent. When APIs use ambient credentials, keep CSRF tokens and test that **missing/invalid tokens cause no side effects**, alongside authorization.
 
-### 33.3. CORS và mixed content
+### 33.3. CORS and Mixed Content
 
-SPA HTML từ `https://portal.example.com` gọi API `http://api.example.com` có thể bị browser chặn mixed content/preflight trước khi cơ chế redirect xuất hiện. **Sửa frontend gọi URL HTTPS trực tiếp**, CORS allowlist và credentials đúng, không dựa vào HSTS của một hostname khác làm “fix”.
+SPA HTML from `https://portal.example.com` calling `http://api.example.com` can be blocked by browser mixed-content/preflight checks before redirects happen. **Fix the frontend to call HTTPS URLs directly**, configure proper CORS allowlists and credentials, rather than relying on another hostname's HSTS as a "fix."
 
-### 33.4. CSP và XSS
+### 33.4. CSP and XSS
 
-HSTS không chặn script độc hại được website tự render qua HTTPS. HTML phải áp output encoding, sanitization và CSP trên đúng document origin. `Content-Security-Policy: upgrade-insecure-requests` không phải thay thế bộ nhớ HSTS hostname.
+HSTS cannot stop malicious scripts rendered by the site itself over HTTPS. HTML must enforce output encoding, sanitization, and CSP on the serving document origin. `Content-Security-Policy: upgrade-insecure-requests` does not replace hostname HSTS memory.
 
-### 33.5. HTTP firewall và object-level authorization
+### 33.5. HTTP Firewall and Object-Level Authorization
 
-HSTS không chuẩn hóa URL, không chặn encoded path khác thường và không kiểm tra quyền tenant/owner. Servlet `StrictHttpFirewall`, Reactive firewall và authorization service vẫn cần test riêng. User Bob không được xem invoice của Alice chỉ vì URL đã chuyển HTTPS.
+HSTS does not normalize URLs, block unusual encoded paths, or verify tenant/owner permissions. Servlet `StrictHttpFirewall`, Reactive firewall, and authorization services still need dedicated tests. User Bob must never view Alice's invoice merely because the URL upgraded to HTTPS.
 
-## 34. Mẫu báo cáo test không nhầm giá trị cấu hình với browser state
+## 34. Test Report Template Separating Config Values from Browser State
 
 ```text
 Feature: HSTS max-age update
 Host: hsts-age-lab.example.net
-Browser/profile: [ghi tên, phiên bản, profile]
-Environment: [hostname test có TLS hợp lệ, không parent/preload]
-HSTS owner: [edge hoặc Spring Security]
+Browser/profile: [record name, version, profile]
+Environment: [test hostname with valid TLS, no parent/preload]
+HSTS owner: [edge or Spring Security]
 Start state: [fresh / dynamic policy known]
-t0 HTTPS received: [thời điểm quan sát thật]
+t0 HTTPS received: [actual observed timestamp]
 Header observed: Strict-Transport-Security: max-age=300
-Expected expiry: t0 + 300 seconds (mô hình RFC)
-Second HTTPS received: [t1 hoặc none]
-Header second: [max-age=... hoặc absent]
-Expected after second: [t1 + duration mới / giữ expiry cũ]
-HTTP navigation after: [thời điểm test]
+Expected expiry: t0 + 300 seconds (RFC model)
+Second HTTPS received: [t1 or none]
+Header second: [max-age=... or absent]
+Expected after second: [t1 + new duration / retain old expiry]
+HTTP navigation after: [test timestamp]
 Network observation: [HTTP request sent? HTTPS upgrade?]
 Evidence: [redacted response headers + edge HTTP log]
 Result: PASS / FAIL / BLOCKED
-Limits: Không chứng minh mọi browser khác cùng hành vi
+Limits: Does not prove identical behavior across all other browsers
 ```
 
-**Không đưa vào báo cáo:** session cookies, `Authorization` tokens, mã OAuth `code`/`state` thật, private keys, password hoặc PII trong URL. Nếu log cần gắn request ID, dùng correlation ID không phải secret.
+**Never include in reports:** real session cookies, `Authorization` tokens, real OAuth `code`/`state` values, private keys, passwords, or PII in URLs. Use non-secret correlation IDs if logs require request tracing.
 
-## 35. Checklist trước khi tăng max-age hoặc đổi chính sách
+## 35. Checklist Before Increasing max-age or Changing Policy
 
-- [ ] Đã phân biệt HSTS `max-age` với Cookie Max-Age và Cache-Control max-age.
-- [ ] Chỉ sử dụng `max-age` số giây không âm, không đưa milliseconds hay định dạng ngày.
-- [ ] Hiểu expiry tính từ **lúc browser nhận STS hợp lệ**.
-- [ ] Hiểu mỗi lần nhận STS mới có thể **thay expiry**; không cộng dồn các thời hạn.
-- [ ] Biết rằng HTTPS response **không có STS** không tự xóa entry cũ.
-- [ ] Khi muốn xóa dynamic policy, hiểu cần `max-age=0` trên HTTPS hợp lệ.
-- [ ] Có kế hoạch cho browser offline/chưa nhận policy cập nhật.
-- [ ] Đã kiểm tra parent `includeSubDomains` và entries của child.
-- [ ] Không dùng child `max-age=0` để giả định xóa parent policy.
-- [ ] Kiểm tra nguồn preload và quy trình gỡ nếu có.
-- [ ] Không bật preload hoặc includeSubDomains cho miền cha khi còn host con HTTP-only.
-- [ ] HTTPS listener và certificate/renewal/SAN/SNI hoạt động trên tất cả host trong phạm vi.
-- [ ] HTTP public endpoint chỉ redirect/reject; form/API nhạy cảm gọi HTTPS ngay từ đầu.
-- [ ] HSTS owner được xác định duy nhất ở edge hoặc app và có kiểm thử response cuối.
-- [ ] Không có duplicate/conflicting STS trên CDN/gateway/backend.
-- [ ] Servlet HSTS writer được dùng với `maxAgeInSeconds(long)`, chỉ phát cho secure request.
-- [ ] WebFlux HSTS DSL dùng `maxAge(Duration)`, đúng Reactive security chain.
-- [ ] Backend sau TLS proxy nhận trusted external scheme hoặc edge sở hữu STS.
-- [ ] Proxy xóa/ghi đè forwarded headers do client Internet gửi.
-- [ ] Client không spoof được `Forwarded`/`X-Forwarded-Proto` để bypass HTTPS.
-- [ ] Public HTTP và HTTPS không tạo redirect loop hoặc Location sai host/port.
-- [ ] Đã test cả browser mới và browser đã học policy trước đó.
-- [ ] Không đổi system clock của user thật để test expiry.
-- [ ] Test HeaderWriter/MockMvc/WebTestClient được tách khỏi TLS/browser E2E.
-- [ ] Response static, 3xx, 4xx, 5xx và cache hits được kiểm tra theo ownership.
-- [ ] HSTS không được dùng làm lý do bỏ `Secure` cookie, CSRF, CORS hoặc CSP.
-- [ ] Object-level authorization, HTTP firewall và CDN cache có negative tests.
-- [ ] Test evidence không chứa dữ liệu cá nhân, session IDs, passwords hay access tokens.
-- [ ] Có rollback plan xét đến browser stale state, parent policy, preload và chứng chỉ.
-- [ ] Mọi kết quả PASS ghi rõ môi trường, thời điểm nhận header, hostname và client version.
+- [ ] Distinguished HSTS `max-age` from Cookie `Max-Age` and `Cache-Control` `max-age`.
+- [ ] Only used non-negative integer seconds for `max-age`, never milliseconds or date strings.
+- [ ] Understood expiry counts from **when the browser receives valid STS**.
+- [ ] Understood each new valid STS receipt can **replace expiry**; durations do not stack.
+- [ ] Known that an HTTPS response **omitting STS** does not clear existing entries.
+- [ ] When clearing dynamic policy, understood `max-age=0` must arrive over valid HTTPS.
+- [ ] Planned for offline browsers or clients that have not yet received policy updates.
+- [ ] Audited parent `includeSubDomains` and child entries.
+- [ ] Never assumed child `max-age=0` clears a parent policy.
+- [ ] Checked preload status and removal workflow where applicable.
+- [ ] Never enabled preload or `includeSubDomains` on a parent while HTTP-only child hosts exist.
+- [ ] HTTPS listeners and certificates/renewal/SAN/SNI work across all hosts in scope.
+- [ ] Public HTTP endpoints only redirect/reject; sensitive forms/APIs call HTTPS directly.
+- [ ] Designated a single HSTS owner (edge or app) and tested final responses.
+- [ ] Verified no duplicate/conflicting STS across CDN/gateway/backend.
+- [ ] Servlet HSTS writer uses `maxAgeInSeconds(long)` and emits only for secure requests.
+- [ ] WebFlux HSTS DSL uses `maxAge(Duration)` on the right Reactive security chain.
+- [ ] Backend behind a TLS proxy receives a trusted external scheme, or the edge owns STS.
+- [ ] Proxies strip/overwrite forwarded headers from Internet clients.
+- [ ] Clients cannot spoof `Forwarded`/`X-Forwarded-Proto` to bypass HTTPS.
+- [ ] Public HTTP and HTTPS avoid redirect loops or wrong host/port in `Location`.
+- [ ] Tested both fresh browsers and previously primed browsers.
+- [ ] Never altered real users' system clocks to test expiry.
+- [ ] Separated `HeaderWriter`/`MockMvc`/`WebTestClient` tests from TLS/browser E2E tests.
+- [ ] Inspected static, 3xx, 4xx, 5xx responses and cache hits per ownership.
+- [ ] Never used HSTS as an excuse to drop `Secure` cookies, CSRF, CORS, or CSP.
+- [ ] Retained negative tests for object-level authorization, HTTP firewall, and CDN caching.
+- [ ] Test evidence omits personal data, session IDs, passwords, and access tokens.
+- [ ] Rollback plan accounts for stale browser state, parent policies, preload, and certificates.
+- [ ] Every PASS record logs environment, header receipt timestamps, hostname, and client version.
 
-## 36. Câu hỏi tự đánh giá
+## 36. Self-Assessment Questions
 
-**1. `max-age=3600` bắt đầu tính từ lúc build server hay lúc browser nhận header?**  
-Từ lúc browser nhận `Strict-Transport-Security` hợp lệ qua HTTPS được tin cậy.
+**1. Does `max-age=3600` start counting from server build time or when the browser receives the header?**  
+From when the browser receives a valid `Strict-Transport-Security` header over trusted HTTPS.
 
-**2. Browser nhận `max-age=86400` lúc thứ Hai 08:00 và lại nhận lúc 20:00. Khi nào dự kiến hết hạn?**  
-Thứ Ba 20:00 nếu không có refresh mới, theo mô hình tương đối.
+**2. A browser receives `max-age=86400` at 08:00 Monday and again at 20:00 Monday. When is it expected to expire?**  
+Tuesday 20:00 if no further refresh occurs, under the relative-duration model.
 
-**3. Server xóa hẳn STS header; browser đã học một năm có quên ngay không?**  
-Không. Nó giữ entry cũ cho đến khi hết hạn hoặc nhận policy cập nhật/xóa hợp lệ.
+**3. The server deletes the STS header entirely; does a browser that learned one year forget it immediately?**  
+No. It keeps the stored entry until expiration or until receiving a valid update/clear policy.
 
-**4. `max-age=0` khác gì không có header?**  
-`0` là chỉ thị xóa dynamic HSTS của hostname khi nhận qua HTTPS hợp lệ; không có header thì không cập nhật entry cũ.
+**4. How does `max-age=0` differ from omitting the header?**  
+`0` directs deleting the hostname's dynamic HSTS when received over valid HTTPS; omitting the header leaves the existing entry unchanged.
 
-**5. Gửi `max-age=0` trên HTTP 308 redirect có tác dụng xóa policy không?**  
-Không. Browser bỏ qua STS từ HTTP plaintext.
+**5. Does sending `max-age=0` on an HTTP 308 redirect clear the policy?**  
+No. Browsers ignore STS from plaintext HTTP.
 
-**6. Child gửi `max-age=0` có vô hiệu parent `includeSubDomains` không?**  
-Không. Parent entry vẫn áp trong thời hạn riêng của nó.
+**6. Does a child sending `max-age=0` cancel a parent's `includeSubDomains`?**  
+No. The parent entry continues applying for its own lifetime.
 
-**7. Parent gửi `max-age=0` có xóa HSTS entry riêng của mọi child không?**  
-Không. Dynamic entry của child có thể còn độc lập.
+**7. Does a parent sending `max-age=0` delete every child's own HSTS entry?**  
+No. Independent dynamic entries on children can persist.
 
-**8. Nếu browser hết dynamic entry thì lần tới chắc chắn gửi HTTP không?**  
-Không. URL có thể vốn là HTTPS; còn preload, parent, HTTPS-first hoặc policy khác.
+**8. Once a browser's dynamic entry expires, will the next request definitely use HTTP?**  
+No. The URL may already be HTTPS, or preload, parent policies, HTTPS-first, or other rules may apply.
 
-**9. HSTS tính theo path hay hostname?**  
-Theo hostname, có thể áp xuống subdomains. Không có duration riêng cho `/login` so với `/api` trong browser.
+**9. Is HSTS tracked by path or by hostname?**  
+By hostname, optionally cascading to subdomains. Browsers do not track separate durations for `/login` vs. `/api`.
 
-**10. `max-age=31536000` có gia hạn khi browser nhận lại cùng header?**  
-Có thể gia hạn theo mỗi lần tiếp nhận HTTPS response hợp lệ mang STS.
+**10. Does `max-age=31536000` renew when the browser receives the same header again?**  
+Yes, it can renew upon each valid HTTPS response carrying STS.
 
-**11. Browser đổi `http://host:8080` thành `https://host:8443` theo HSTS không?**  
-Không. HSTS thường giữ port 8080 khi port không phải 80; PortMapper của Spring Security là cơ chế server redirect khác.
+**11. Does a browser turn `http://host:8080` into `https://host:8443` via HSTS?**  
+No. HSTS generally keeps port 8080 when the port is not 80; Spring Security's `PortMapper` is a separate server-redirect mechanism.
 
-**12. Cấu hình Servlet dùng `maxAgeInSeconds` hay `maxAge(Duration)`?**  
-Servlet HSTS DSL dùng `maxAgeInSeconds(long)`; WebFlux HSTS DSL dùng `maxAge(Duration)` theo API tương ứng.
+**12. Does Servlet config use `maxAgeInSeconds` or `maxAge(Duration)`?**  
+The Servlet HSTS DSL uses `maxAgeInSeconds(long)`; the WebFlux HSTS DSL uses `maxAge(Duration)` per its API.
 
-**13. MockMvc `secure(true)` đủ chứng minh browser đã học HSTS không?**  
-Không. Cần TLS/public response và browser state E2E.
+**13. Is `MockMvc.secure(true)` enough to prove browsers learned HSTS?**  
+No. TLS/public responses and browser-state E2E tests are required.
 
-**14. TLS termination có thể ảnh hưởng việc refresh HSTS không?**  
-Có. Backend có thể thấy HTTP và writer không phát STS; hoặc edge phải đảm nhận header public.
+**14. Can TLS termination affect HSTS renewal?**  
+Yes. The backend may see HTTP so the writer omits STS, or the edge must own the public header.
 
-**15. Khi giảm max-age, vì sao hai user có expiry khác nhau?**  
-Vì mỗi browser nhận header mới ở thời điểm khác nhau; browser chưa nhận vẫn giữ expiry cũ.
+**15. After lowering `max-age`, why do two users have different expiration dates?**  
+Because each browser receives the new header at a different time; a browser that has not revisited keeps its older expiration.
 
-**16. `Cache-Control: max-age=60` có rút HSTS xuống 60 giây không?**  
-Không. Chúng quản lý hai state khác nhau.
+**16. Does `Cache-Control: max-age=60` shorten HSTS to 60 seconds?**  
+No. They govern two completely different states.
 
-**17. Nếu HTTPS certificate hỏng, có thể xóa HSTS qua HTTP để giải cứu user không?**  
-Không. Phải khôi phục HTTPS/certificate hợp lệ; parent/preload cần xử lý riêng.
+**17. If the HTTPS certificate breaks, can HSTS be cleared over HTTP to rescue users?**  
+No. Valid HTTPS/certificates must be restored; parent/preload policies require separate handling.
 
-**18. HSTS có thay CSRF cho POST dùng session cookie không?**  
-Không. Nó chỉ bảo vệ lựa chọn transport; kiểm tra CSRF và authorization vẫn cần.
+**18. Does HSTS replace CSRF for POSTs using session cookies?**  
+No. It only protects transport selection; CSRF checks and authorization remain mandatory.
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-Để tra giá trị mặc định và chữ ký cấu hình, dùng **Javadoc đúng Spring Security version trong build**. Để suy hành vi browser, ưu tiên RFC 6797 và tài liệu browser. Ví dụ trong bài là cấu hình/kiểm thử tham khảo, **chưa chạy trên dự án cụ thể**.
+To verify defaults and configuration signatures, consult the **Javadoc for your exact Spring Security build version**. To reason about browser behavior, prioritize RFC 6797 and browser documentation. Examples in this lesson are reference configs/tests and **have not been run against a specific project**.
 
-### HSTS và HTTP semantics
+### HSTS and HTTP Semantics
 
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — `6.1.1 max-age`, `8.1 tiếp nhận/xóa`, `8.1.1 storage`, `8.2 domain matching` và `11.2 expiration`.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — expiry refresh, absent header, max-age=0, parent/child và port behavior.
-- [HSTS Preload Submission](https://hstspreload.org/) — điều kiện/đăng ký/gỡ HSTS preload hiện hành.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — 3xx, method semantics, HTTP response.
-- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) — phân biệt freshness max-age.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — `6.1.1 max-age`, `8.1 receipt/removal`, `8.1.1 storage`, `8.2 domain matching`, and `11.2 expiration`.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — expiry refresh, absent header, max-age=0, parent/child, and port behavior.
+- [HSTS Preload Submission](https://hstspreload.org/) — current HSTS preload eligibility, submission, and removal.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — 3xx, method semantics, HTTP responses.
+- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) — distinguishing freshness max-age.
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie) — cookie `Max-Age`, `Secure`, `HttpOnly`, `SameSite`.
 
-### Spring Security và TLS infrastructure
+### Spring Security and TLS Infrastructure
 
-- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — HSTS mặc định và tùy biến.
-- [Spring Security — Reactive Security Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — `maxAge(Duration)` và Reactive writer.
-- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html) — `setMaxAgeInSeconds`, default secure matcher, includeSubDomains, preload.
+- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — default and custom HSTS.
+- [Spring Security — Reactive Security Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — `maxAge(Duration)` and Reactive writer.
+- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html) — `setMaxAgeInSeconds`, default secure matcher, `includeSubDomains`, `preload`.
 - [Spring Security — Servlet HeadersConfigurer.HstsConfig](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/HeadersConfigurer.HstsConfig.html).
 - [Spring Security — StrictTransportSecurityServerHttpHeadersWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html).
 - [Spring Security — Servlet architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html) — chain/header writer filter.
@@ -1657,7 +1657,4 @@ Không. Nó chỉ bảo vệ lựa chọn transport; kiểm tra CSRF và authori
 - [Spring Framework — Servlet forwarded headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 - [Spring Framework — WebFlux forwarded headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html#webflux-filters-forwarded-headers).
 
-**Kết luận:** HSTS `max-age` là **tuổi thọ tương đối tính từ lúc browser nhận STS qua HTTPS hợp lệ**, không phải đồng hồ bắt đầu khi server deploy. Mỗi lần nhận STS mới có thể tính lại expiry; **thiếu header** không xóa policy cũ, còn **`max-age=0`** chỉ xóa dynamic entry phù hợp khi nhận qua HTTPS và không tự gỡ parent `includeSubDomains` hay preload. Một cấu hình Spring Security đúng phải đồng thời bảo đảm **duration theo đúng đơn vị**, **secure request recognition**, **response public qua edge**, **browser state theo hostname**, và các kiểm soát độc lập như CSRF, CORS, CSP, HTTP firewall, cookie/session và object authorization. Chỉ khi kiểm thử được cả timeline phía trình duyệt lẫn TLS/headers trên network mới có thể kết luận thời gian hiệu lực HSTS đang hoạt động như chính sách mong muốn.
-
-
-
+**Conclusion:** HSTS `max-age` is a **relative lifetime counted from when a browser receives STS over valid HTTPS**, not a timer started at server deployment. Each new STS receipt can recompute expiration; **omitting the header** leaves old policies intact, while **`max-age=0`** deletes only matching dynamic entries when delivered over HTTPS and never automatically clears parent `includeSubDomains` or preload. A sound Spring Security configuration ensures **right duration units**, **accurate secure-request detection**, **consistent public edge responses**, **per-hostname browser state**, and independent controls such as CSRF, CORS, CSP, HTTP firewall, cookies/sessions, and object authorization. Only by testing both browser-side timelines and network-level TLS/headers can you verify HSTS validity duration behaves as intended.

@@ -1,28 +1,28 @@
-# Embedded resource là gì?
+# What Is an Embedded Resource?
 
-**Embedded resource** là biểu diễn của một tài nguyên liên quan được nhúng trực tiếp bên trong response của tài nguyên hiện tại. Thay vì chỉ cung cấp một URI để client gửi request riêng, server đưa dữ liệu biểu diễn của tài nguyên liên quan vào response, thường kèm các liên kết của chính tài nguyên được nhúng.
+An **embedded resource** is a representation of a related resource embedded directly inside the response of the current resource. Instead of only providing a URI for the client to send a separate request, the server includes the representation data of the related resource in the response, often accompanied by the embedded resource's own links.
 
-Trong HAL JSON, embedded resource được đặt trong thuộc tính **_embedded** và được nhóm theo link relation. Ví dụ, response collection đơn hàng có thể nhúng các biểu diễn đơn hàng dưới relation **orders**. Mỗi đơn hàng vẫn có thể mang self link riêng trong **_links**.
+In HAL JSON, embedded resources are placed inside the **_embedded** property and grouped by link relation. For example, an order collection response can embed order representations under the **orders** relation. Each order can still carry its own self link in **_links**.
 
-Spring HATEOAS sử dụng các model như **CollectionModel**, **EntityModel** và **RepresentationModel** để xây dựng response hypermedia. Khi serialize theo HAL, collection model được biểu diễn bằng cấu trúc embedded resources; các relation giúp client nhận biết loại tài nguyên được nhúng.
+Spring HATEOAS uses models such as **CollectionModel**, **EntityModel**, and **RepresentationModel** to build hypermedia responses. When serialized as HAL, a collection model is represented using an embedded resources structure; relations help clients identify the type of embedded resource.
 
-Trong module SPRING_HATEOAS, embedded resource là một cách tổ chức representation để client khám phá dữ liệu liên quan qua hypermedia. Bài học này giải thích khái niệm embedded resource, cấu trúc _embedded của HAL, sự khác nhau giữa embed và link, cách Spring HATEOAS tạo collection representation, cách đặt tên relation và những đánh đổi khi nhúng dữ liệu.
+In the SPRING_HATEOAS module, embedded resources are a way to organize representations so clients can discover related data through hypermedia. This lesson explains the concept of embedded resources, HAL's _embedded structure, the difference between embedding and linking, how Spring HATEOAS builds collection representations, how relation naming works, and the trade-offs of embedding data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích embedded resource và vai trò của nó trong hypermedia.
-- Phân biệt embedded resource với link và object lồng nhau thông thường.
-- Đọc cấu trúc _embedded và _links trong HAL JSON.
-- Dùng CollectionModel và model của từng item để tạo embedded resources.
-- Tùy chỉnh tên relation bằng @Relation và hiểu vai trò của LinkRelationProvider.
-- Quyết định khi nào nên embed dữ liệu và khi nào nên chỉ cung cấp link.
-- Kiểm thử relation, nội dung và link của embedded resources.
+- Explain embedded resources and their role in hypermedia.
+- Distinguish embedded resources from links and ordinary nested objects.
+- Read the _embedded and _links structures in HAL JSON.
+- Use CollectionModel and item models to create embedded resources.
+- Customize relation names with @Relation and understand the role of LinkRelationProvider.
+- Decide when to embed data and when to provide only links.
+- Test the relations, content, and links of embedded resources.
 
-## Embedded resource giải quyết vấn đề gì?
+## What Problem Do Embedded Resources Solve?
 
-Giả sử API trả về danh sách đơn hàng. Nếu response chỉ chứa các ID hoặc link đến từng đơn hàng, client cần gửi thêm request để lấy chi tiết từng item. Với một trang có nhiều item, số lần gọi mạng có thể tăng lên đáng kể.
+Suppose an API returns a list of orders. If the response only contains IDs or links to each order, the client needs to send additional requests to fetch the details of each item. With a page containing many items, the number of network calls can increase significantly.
 
-Response chỉ có link:
+Link-only response:
 
 ~~~json
 {
@@ -38,7 +38,7 @@ Response chỉ có link:
 }
 ~~~
 
-Client phải gọi từng URI nếu cần nội dung của từng đơn hàng. Với embedded resources, server có thể trả nội dung item ngay trong response collection:
+The client must call each URI if it needs the content of each order. With embedded resources, the server can return the item content directly inside the collection response:
 
 ~~~json
 {
@@ -46,7 +46,7 @@ Client phải gọi từng URI nếu cần nội dung của từng đơn hàng. 
     "orders": [
       {
         "id": 42,
-        "description": "Bàn phím cơ",
+        "description": "Mechanical keyboard",
         "status": "PAID",
         "_links": {
           "self": { "href": "/orders/42" }
@@ -54,7 +54,7 @@ Client phải gọi từng URI nếu cần nội dung của từng đơn hàng. 
       },
       {
         "id": 43,
-        "description": "Chuột không dây",
+        "description": "Wireless mouse",
         "status": "PENDING_PAYMENT",
         "_links": {
           "self": { "href": "/orders/43" }
@@ -68,17 +68,17 @@ Client phải gọi từng URI nếu cần nội dung của từng đơn hàng. 
 }
 ~~~
 
-Client có thể đọc dữ liệu cần thiết ngay trong response, đồng thời vẫn có self link để truy cập lại từng item khi cần. Cách này giảm các request tuần tự và tạo một representation collection giàu thông tin.
+The client can read the required data directly from the response while still having a self link to access each item individually when needed. This approach reduces sequential requests and produces a rich collection representation.
 
-## Embedded resource là một khái niệm hypermedia
+## Embedded Resources as a Hypermedia Concept
 
-Embedded resource là một representation của tài nguyên được đặt bên trong representation khác. Nó có định danh ngữ nghĩa thông qua relation và có thể có các link riêng. Nó không nhất thiết tương ứng với một object được lưu lồng trong cùng một bản ghi cơ sở dữ liệu.
+An embedded resource is a resource representation placed inside another representation. It has semantic identity through a relation and can have its own links. It does not necessarily correspond to an object stored nested inside the same database record.
 
-Ví dụ, một đơn hàng có thể tham chiếu đến khách hàng. API có thể trả đơn hàng cùng một biểu diễn khách hàng được nhúng. Khách hàng vẫn là tài nguyên độc lập, có thể có URI và vòng đời riêng; việc nhúng chỉ là cách response hiện tại cung cấp thêm biểu diễn của khách hàng.
+For example, an order may reference a customer. The API can return the order along with an embedded customer representation. The customer remains an independent resource that may have its own URI and lifecycle; embedding is simply how the current response provides an additional representation of the customer.
 
-### Embedded resource khác object lồng nhau thông thường
+### Embedded Resources Differ from Ordinary Nested Objects
 
-JSON có thể chứa object lồng nhau mà không dùng hypermedia:
+JSON can contain nested objects without using hypermedia:
 
 ~~~json
 {
@@ -90,9 +90,9 @@ JSON có thể chứa object lồng nhau mà không dùng hypermedia:
 }
 ~~~
 
-Trong ví dụ, shippingAddress có thể chỉ là một value object thuộc đơn hàng. Nó không nhất thiết là một tài nguyên có URI độc lập hoặc có link relation.
+In this example, shippingAddress may simply be a value object belonging to the order. It does not necessarily represent a resource with an independent URI or a link relation.
 
-Embedded resource trong HAL có ngữ nghĩa tài nguyên rõ ràng và được đặt dưới _embedded:
+An embedded resource in HAL has explicit resource semantics and is placed under _embedded:
 
 ~~~json
 {
@@ -100,7 +100,7 @@ Embedded resource trong HAL có ngữ nghĩa tài nguyên rõ ràng và được
   "_embedded": {
     "customer": {
       "id": 7,
-      "name": "Nguyễn An",
+      "name": "An Nguyen",
       "_links": {
         "self": { "href": "/customers/7" }
       }
@@ -112,30 +112,30 @@ Embedded resource trong HAL có ngữ nghĩa tài nguyên rõ ràng và được
 }
 ~~~
 
-Ở đây customer là một tài nguyên liên quan được nhúng, có relation customer và self link riêng. Dữ liệu được nhúng có thể được tải độc lập thông qua URI của chính nó.
+Here, customer is a related embedded resource with the customer relation and its own self link. The embedded data can be loaded independently via its own URI.
 
-### Embedded resource không phải JPA @Embedded
+### Embedded Resources Are Not JPA @Embedded
 
-Không nhầm embedded resource trong hypermedia với annotation @Embedded của JPA:
+Do not confuse hypermedia embedded resources with JPA's @Embedded annotation:
 
-| Khái niệm | Tầng | Ý nghĩa |
+| Concept | Layer | Meaning |
 | --- | --- | --- |
-| Embedded resource | HTTP representation / hypermedia | Nhúng biểu diễn của tài nguyên liên quan vào response |
-| JPA @Embedded | Persistence | Ánh xạ một embeddable value object vào entity |
-| JSON nested object | Cấu trúc dữ liệu | Object nằm trong object khác; không tự có semantics hypermedia |
+| Embedded resource | HTTP representation / hypermedia | Embeds a related resource's representation inside a response |
+| JPA @Embedded | Persistence | Maps an embeddable value object onto an entity |
+| JSON nested object | Data structure | An object inside another object; has no hypermedia semantics by itself |
 
-Một tài nguyên được nhúng trong HAL có thể được lấy từ một bảng khác, dịch vụ khác hoặc projection tổng hợp. Ngược lại, một JPA embeddable value object có thể chỉ được serialize thành thuộc tính JSON bình thường.
+An embedded resource in HAL can be fetched from another table, another service, or an aggregated projection. Conversely, a JPA embeddable value object may simply be serialized as an ordinary JSON property.
 
-## _embedded và _links trong HAL JSON
+## _embedded and _links in HAL JSON
 
-HAL JSON dùng hai thuộc tính quan trọng:
+HAL JSON uses two key properties:
 
-- **_links** chứa các liên kết đến tài nguyên hoặc đích điều hướng khác.
-- **_embedded** chứa các representation tài nguyên được nhúng trong response hiện tại.
+- **_links** contains links to other resources or navigation targets.
+- **_embedded** contains resource representations embedded in the current response.
 
-Hai phần này bổ sung cho nhau. _embedded mang nội dung; _links cung cấp khả năng điều hướng. Một embedded resource cũng có thể chứa _links của riêng nó.
+These two sections complement each other. _embedded carries content; _links provides navigation capabilities. An embedded resource can also contain its own _links.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -158,52 +158,52 @@ Ví dụ:
 }
 ~~~
 
-Trong response này:
+In this response:
 
-- _embedded.orders xác định các tài nguyên đơn hàng được nhúng trong collection.
-- _links.self ở cấp ngoài trỏ đến collection đơn hàng.
-- _links.self bên trong item trỏ đến chính đơn hàng đó.
-- _links.customer bên trong item cung cấp đường dẫn đến khách hàng liên quan.
+- _embedded.orders identifies the order resources embedded in the collection.
+- _links.self at the outer level points to the order collection.
+- _links.self inside the item points to that specific order.
+- _links.customer inside the item provides a path to the related customer.
 
-Relation orders là tên quan hệ của tài nguyên nhúng, không phải URI. URI của từng item được tìm trong self link bên trong embedded representation.
+The orders relation is the relationship name of the embedded resource, not a URI. Each item's URI is found in the self link inside the embedded representation.
 
-### Relation trong _embedded
+### Relations in _embedded
 
-Mỗi embedded resource hoặc nhóm embedded resources được đặt dưới một relation. Relation giúp client nhận biết loại tài nguyên mà key đại diện.
+Each embedded resource or group of embedded resources is placed under a relation. Relations help clients identify what type of resource the key represents.
 
-Ví dụ:
+Examples:
 
-| Relation | Nội dung được nhúng | Ý nghĩa |
+| Relation | Embedded Content | Meaning |
 | --- | --- | --- |
-| orders | Danh sách đơn hàng | Các đơn hàng trong collection |
-| customer | Một khách hàng | Khách hàng liên quan đến tài nguyên hiện tại |
-| items | Danh sách dòng hàng | Các dòng hàng thuộc đơn hàng |
-| reviews | Danh sách đánh giá | Các đánh giá của sản phẩm |
+| orders | List of orders | The orders in the collection |
+| customer | A customer | The customer related to the current resource |
+| items | List of line items | The line items belonging to the order |
+| reviews | List of reviews | The reviews for the product |
 
-Tên relation nên có semantics rõ ràng, nhất quán và được giữ ổn định. Client nên chọn nội dung theo relation thay vì phụ thuộc vào thứ tự thuộc tính JSON.
+Relation names should have clear semantics, be consistent, and remain stable. Clients should select content by relation rather than relying on JSON property order.
 
-## Embedded resource trong Spring HATEOAS
+## Embedded Resources in Spring HATEOAS
 
-Spring HATEOAS dùng các model để biểu diễn tài nguyên và collection:
+Spring HATEOAS uses models to represent resources and collections:
 
-| Kiểu | Vai trò |
+| Type | Role |
 | --- | --- |
-| RepresentationModel<T> | Model tùy chỉnh có thể mang links |
-| EntityModel<T> | Bọc một content object cùng links |
-| CollectionModel<T> | Bọc một tập hợp phần tử cùng links ở cấp collection |
-| PagedModel<T> | Biểu diễn trang kết quả, gồm content, metadata và links |
+| RepresentationModel<T> | Custom model that can carry links |
+| EntityModel<T> | Wraps a content object along with links |
+| CollectionModel<T> | Wraps a collection of elements along with collection-level links |
+| PagedModel<T> | Represents a page of results, including content, metadata, and links |
 
-Khi trả một CollectionModel theo HAL, các phần tử của collection được serialize thành embedded resources dưới _embedded. Kiểu của từng phần tử quyết định nội dung được nhúng:
+When returning a CollectionModel in HAL, the elements of the collection are serialized as embedded resources under _embedded. The type of each element determines what is embedded:
 
-- CollectionModel<OrderResponse> nhúng các DTO đơn hàng. DTO không tự có link riêng nếu nó không phải representation model.
-- CollectionModel<EntityModel<OrderResponse>> nhúng từng EntityModel, do đó mỗi item có thể có links riêng.
-- CollectionModel<OrderModel> nhúng các model tùy chỉnh kế thừa RepresentationModel, mỗi item có thể chứa dữ liệu và links.
+- CollectionModel<OrderResponse> embeds order DTOs. A DTO does not automatically have its own links if it is not a representation model.
+- CollectionModel<EntityModel<OrderResponse>> embeds each EntityModel, allowing each item to have its own links.
+- CollectionModel<OrderModel> embeds custom models extending RepresentationModel, where each item can contain data and links.
 
-Nếu client cần truy cập độc lập từng item, nên cung cấp self link cho từng embedded resource.
+If clients need to access individual items independently, you should provide a self link for each embedded resource.
 
-## Tạo embedded resources bằng CollectionModel
+## Creating Embedded Resources with CollectionModel
 
-Giả sử API có domain object Order và DTO công khai OrderResponse:
+Suppose the API has a domain object Order and a public DTO OrderResponse:
 
 ~~~java
 public record OrderResponse(
@@ -213,7 +213,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Assembler chuyển từng đơn hàng thành EntityModel:
+The assembler converts each order into an EntityModel:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -238,7 +238,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Controller tạo collection:
+The controller creates the collection:
 
 ~~~java
 import java.util.List;
@@ -276,11 +276,11 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định OrderService.findAll() trả về List<Order>, Order có các accessor id(), description() và status(), còn OrderController.one(id) là endpoint chi tiết.
+The example assumes OrderService.findAll() returns List<Order>, Order has accessors id(), description(), and status(), and OrderController.one(id) is the detail endpoint.
 
-CollectionModel chứa các EntityModel. Khi serialize theo HAL, mỗi EntityModel được nhúng dưới relation của collection và mang self link riêng. CollectionModel có self link ở cấp ngoài.
+CollectionModel contains EntityModels. When serialized as HAL, each EntityModel is embedded under the collection's relation and carries its own self link. CollectionModel has a self link at the outer level.
 
-Response HAL có thể có dạng:
+The HAL response may look like:
 
 ~~~json
 {
@@ -288,7 +288,7 @@ Response HAL có thể có dạng:
     "orders": [
       {
         "id": 42,
-        "description": "Bàn phím cơ",
+        "description": "Mechanical keyboard",
         "status": "PAID",
         "_links": {
           "self": { "href": "https://api.example.com/orders/42" }
@@ -296,7 +296,7 @@ Response HAL có thể có dạng:
       },
       {
         "id": 43,
-        "description": "Chuột không dây",
+        "description": "Wireless mouse",
         "status": "PENDING_PAYMENT",
         "_links": {
           "self": { "href": "https://api.example.com/orders/43" }
@@ -310,13 +310,13 @@ Response HAL có thể có dạng:
 }
 ~~~
 
-Tên relation orders phụ thuộc relation provider và kiểu representation được nhúng. Có thể tùy chỉnh tên này để giữ hợp đồng công khai ổn định.
+The relation name orders depends on the relation provider and the embedded representation type. You can customize this name to keep the public contract stable.
 
-## Tùy chỉnh tên embedded relation bằng @Relation
+## Customizing Embedded Relation Names with @Relation
 
-Spring HATEOAS dùng LinkRelationProvider để xác định relation cho representation model và collection. Provider mặc định có thể suy ra tên relation từ kiểu model. Khi API cần tên ổn định theo hợp đồng, có thể dùng annotation @Relation trên lớp model tùy chỉnh.
+Spring HATEOAS uses LinkRelationProvider to determine relations for representation models and collections. The default provider may infer the relation name from the model type. When an API requires a stable name per contract, you can use the @Relation annotation on a custom model class.
 
-Ví dụ model đơn hàng:
+Order model example:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -349,14 +349,14 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Hai thuộc tính annotation có ý nghĩa:
+The two annotation attributes mean:
 
-- value chỉ định relation dùng cho một representation item.
-- collectionRelation chỉ định relation dùng khi một collection các item được nhúng.
+- value specifies the relation used for a single item representation.
+- collectionRelation specifies the relation used when a collection of items is embedded.
 
-Với cấu hình trên, collection của OrderModel có thể được biểu diễn dưới relation orders. Việc khai báo rõ tên relation giúp tránh để tên lớp Java hoặc quy tắc pluralization trở thành một phần ngoài ý muốn của hợp đồng API.
+With this configuration, a collection of OrderModel can be represented under the orders relation. Explicitly declaring relation names avoids letting Java class names or pluralization rules become an unintended part of the API contract.
 
-Assembler có thể trả trực tiếp OrderModel:
+The assembler can return OrderModel directly:
 
 ~~~java
 import org.springframework.hateoas.server.RepresentationModelAssembler;
@@ -381,7 +381,7 @@ class OrderModelAssembler implements RepresentationModelAssembler<Order, OrderMo
 }
 ~~~
 
-Controller có thể trả:
+The controller can return:
 
 ~~~java
 @GetMapping
@@ -391,11 +391,11 @@ CollectionModel<OrderModel> all() {
 }
 ~~~
 
-RepresentationModelAssembler cung cấp toCollectionModel để chuyển từng entity thành model rồi bọc thành CollectionModel. Relation collection được dùng khi HAL serializer đặt các model trong _embedded.
+RepresentationModelAssembler provides toCollectionModel to convert each entity into a model and wrap them in a CollectionModel. The collection relation is used when the HAL serializer places the models in _embedded.
 
-### Collection rỗng và fallback type
+### Empty Collections and Fallback Type
 
-Khi collection không có phần tử, serializer không thể dựa vào item thực tế để suy luận relation của kiểu embedded. Nếu tên relation cần ổn định giữa response có phần tử và response rỗng, cung cấp fallback type:
+When a collection has no elements, the serializer cannot rely on an actual item to infer the relation of the embedded type. If the relation name must remain consistent between non-empty and empty responses, provide a fallback type:
 
 ~~~java
 CollectionModel<OrderModel> empty = CollectionModel.<OrderModel>empty()
@@ -403,29 +403,29 @@ CollectionModel<OrderModel> empty = CollectionModel.<OrderModel>empty()
     .add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ~~~
 
-Fallback type cho serializer biết loại representation dự kiến ngay cả khi collection rỗng. Hãy kiểm thử response rỗng trên phiên bản Spring HATEOAS mà ứng dụng sử dụng để bảo đảm relation trong _embedded hoặc cấu trúc collection được tạo đúng theo hợp đồng.
+The fallback type tells the serializer the expected representation type even when the collection is empty. Test empty responses on the Spring HATEOAS version your application uses to ensure the relation in _embedded or collection structure is generated according to the contract.
 
-## Embedded resource và link: nên chọn cách nào?
+## Embedded Resources vs. Links: Which Should You Choose?
 
-Embed và link phục vụ hai nhu cầu khác nhau:
+Embedding and linking serve two different needs:
 
-- **Embed:** client cần dữ liệu của tài nguyên liên quan ngay trong response hiện tại.
-- **Link:** client cần biết tài nguyên liên quan ở đâu và có thể tải nó khi cần.
+- **Embed:** the client needs the related resource's data immediately in the current response.
+- **Link:** the client needs to know where the related resource is and can load it when needed.
 
-| Tiêu chí | Embedded resource | Link |
+| Criterion | Embedded resource | Link |
 | --- | --- | --- |
-| Nội dung response | Có biểu diễn của tài nguyên liên quan | Có URI đích |
-| Số request của client | Có thể giảm request tiếp theo | Client có thể cần request riêng |
-| Kích thước payload | Thường lớn hơn | Thường nhỏ hơn |
-| Tính độc lập | Response cha chứa bản sao biểu diễn tại thời điểm tạo | Tài nguyên được tải độc lập |
-| Cập nhật dữ liệu | Có thể cũ khi tài nguyên liên quan thay đổi | Request mới lấy biểu diễn mới |
-| Phù hợp khi | Dữ liệu liên quan nhỏ, thường được đọc cùng nhau | Dữ liệu lớn, độc lập hoặc ít khi cần |
+| Response content | Contains the related resource's representation | Contains the target URI |
+| Client requests | Can reduce follow-up requests | Client may need separate requests |
+| Payload size | Usually larger | Usually smaller |
+| Independence | Parent response contains a snapshot at creation time | Resource is loaded independently |
+| Data freshness | May be stale when the related resource changes | New request fetches the latest representation |
+| Suitable when | Related data is small and frequently read together | Data is large, independent, or rarely needed |
 
-Không cần embed mọi tài nguyên liên quan. Một response lớn có thể làm tăng thời gian truyền, bộ nhớ và chi phí serialize. Nếu client chỉ cần một số thông tin nhỏ, có thể embed projection gọn; nếu cần dữ liệu đầy đủ, công bố link để client tải khi cần.
+You do not need to embed every related resource. A large response can increase transfer time, memory usage, and serialization cost. If the client only needs a small subset of information, you can embed a compact projection; if full data is needed, expose a link for the client to fetch when required.
 
-### Ví dụ kết hợp embed và link
+### Example Combining Embed and Link
 
-Một collection đơn hàng có thể nhúng các trường tóm tắt của từng đơn hàng, nhưng vẫn công bố link đến chi tiết:
+An order collection can embed summary fields of each order while still exposing links to details:
 
 ~~~json
 {
@@ -447,36 +447,36 @@ Một collection đơn hàng có thể nhúng các trường tóm tắt của t�
 }
 ~~~
 
-Client có thể dùng status ngay mà không cần tải lại item. Khi cần hóa đơn, client theo relation invoice. Khi cần representation chi tiết hơn, client theo self.
+The client can use status immediately without reloading the item. When it needs the invoice, the client follows the invoice relation. When it needs a more detailed representation, the client follows self.
 
-## Lợi ích và chi phí của embedded resources
+## Benefits and Costs of Embedded Resources
 
-### Lợi ích
+### Benefits
 
-- Giảm số request khi client thường xuyên cần dữ liệu liên quan cùng lúc.
-- Giảm độ trễ do nhiều request nối tiếp.
-- Cung cấp representation giàu ngữ cảnh trong một response.
-- Cho phép client hiển thị danh sách hoặc màn hình tổng quan nhanh hơn.
-- Vẫn giữ khả năng điều hướng nếu mỗi embedded resource có links riêng.
+- Reduces the number of requests when clients frequently need related data at the same time.
+- Reduces latency caused by multiple sequential requests.
+- Provides a context-rich representation in a single response.
+- Allows clients to render lists or overview screens faster.
+- Preserves navigability if each embedded resource has its own links.
 
-### Chi phí và rủi ro
+### Costs and Risks
 
-- Payload lớn hơn, tăng băng thông và chi phí serialize/deserialize.
-- Có thể gây truy vấn N+1 nếu server tải từng tài nguyên liên quan riêng lẻ.
-- Dữ liệu nhúng có thể cũ so với tài nguyên độc lập.
-- Response cha bị gắn chặt hơn với cấu trúc của tài nguyên con.
-- Quan hệ vòng có thể tạo response đệ quy hoặc quá sâu.
-- Dữ liệu nhạy cảm có thể bị lộ nếu không áp dụng quyền ở cấp embedded resource.
+- Larger payloads, increasing bandwidth and serialization/deserialization overhead.
+- Can cause N+1 queries if the server loads each related resource individually.
+- Embedded data can become stale compared to the standalone resource.
+- The parent response becomes more tightly coupled to the structure of child resources.
+- Circular relationships can produce recursive or overly deep responses.
+- Sensitive data can be exposed if authorization is not enforced at the embedded resource level.
 
-Embed giúp giảm request từ client nhưng không tự làm server truy vấn hiệu quả. Hãy dùng projection, batch query, fetch strategy hoặc cache phù hợp để tránh N+1.
+Embedding reduces client requests, but it does not automatically make server queries efficient. Use appropriate projections, batch queries, fetch strategies, or caching to avoid N+1 problems.
 
-## Thiết kế embedded resources có kiểm soát
+## Designing Embedded Resources Responsibly
 
-### Chỉ nhúng dữ liệu client thực sự cần
+### Embed Only What Clients Actually Need
 
-Trước khi embed, hãy xác định màn hình hoặc luồng client đang phục vụ. Nếu collection chỉ cần ID, trạng thái và ngày tạo, đừng nhúng toàn bộ hồ sơ khách hàng, địa chỉ và lịch sử giao dịch.
+Before embedding, identify the screen or client flow being served. If a collection only needs the ID, status, and creation date, do not embed the entire customer profile, address, and transaction history.
 
-DTO hoặc projection giúp kiểm soát các trường được công bố:
+DTOs or projections help control which fields are exposed:
 
 ~~~java
 import java.time.Instant;
@@ -488,17 +488,17 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Có thể dùng OrderSummary làm content của item representation. Khi client cần chi tiết, cung cấp self link đến endpoint item.
+OrderSummary can be used as the content of the item representation. When clients need details, provide a self link to the item endpoint.
 
-### Tránh collection nhúng không giới hạn
+### Avoid Unbounded Embedded Collections
 
-Không nên nhúng toàn bộ lịch sử giao dịch hoặc hàng nghìn phần tử vào một response. Dùng CollectionModel hoặc PagedModel để phân trang, hoặc chỉ embed một tập con có giới hạn cùng link đến collection đầy đủ.
+Do not embed an entire transaction history or thousands of elements in a single response. Use CollectionModel or PagedModel for pagination, or embed only a bounded subset along with a link to the full collection.
 
-### Tránh vòng lặp tài nguyên
+### Avoid Resource Cycles
 
-Giả sử Order embed Customer, trong khi Customer lại embed toàn bộ Orders. Nếu cả hai hướng đều mở rộng đầy đủ, response có thể lặp vô hạn hoặc tăng kích thước rất lớn.
+Suppose Order embeds Customer, while Customer embeds all Orders. If both directions expand fully, the response could loop infinitely or grow very large.
 
-Hãy xác định độ sâu embed:
+Define the embedding depth:
 
 ~~~text
 Order
@@ -509,38 +509,38 @@ Customer
   └── orders (link to collection)
 ~~~
 
-Một hướng nhúng có thể dùng representation tóm tắt; chiều ngược lại chỉ cung cấp link. Điều này giữ response dễ dự đoán và tránh lặp graph tài nguyên.
+One direction can embed a summary representation; the reverse direction only provides a link. This keeps responses predictable and prevents resource graph cycles.
 
-### Tôn trọng quyền truy cập
+### Respect Access Permissions
 
-Việc người dùng được đọc tài nguyên cha không đồng nghĩa họ được đọc mọi dữ liệu của tài nguyên con. Trước khi embed:
+The fact that a user can read a parent resource does not mean they are allowed to read all data of child resources. Before embedding:
 
-- Kiểm tra quyền truy cập của tài nguyên liên quan.
-- Chỉ đưa các trường mà người dùng hiện tại được phép xem.
-- Không nhúng token, thông tin xác thực hoặc dữ liệu nội bộ.
-- Xem xét ranh giới tenant và quyền sở hữu.
-- Không dựa vào việc ẩn link hoặc không embed để thay thế kiểm tra quyền ở endpoint.
+- Check access permissions for the related resource.
+- Include only fields that the current user is permitted to view.
+- Do not embed tokens, credentials, or internal data.
+- Consider tenant boundaries and ownership rules.
+- Do not rely on hiding links or omitting embeds as a substitute for endpoint-level authorization checks.
 
-Server phải áp dụng cùng chính sách bảo mật cho request tải độc lập và cho dữ liệu được nhúng trong response khác.
+The server must apply the same security policy to standalone requests and to data embedded inside another response.
 
-### Xem xét cache và độ mới dữ liệu
+### Consider Caching and Data Freshness
 
-Embedded resource là một phần của response cha tại thời điểm response được tạo. Nếu tài nguyên con thay đổi, bản nhúng trong cache của tài nguyên cha có thể chưa cập nhật.
+An embedded resource is part of the parent response at the time the response is generated. If a child resource changes, the embedded copy in a cached parent response may be out of date.
 
-Hãy xác định:
+Determine:
 
-- Thời gian cache của response cha.
-- Tần suất thay đổi của dữ liệu con.
-- Có cần ETag hoặc cache validator để phát hiện thay đổi không.
-- Khi dữ liệu con thay đổi, có cần làm mới hoặc vô hiệu cache của tài nguyên cha không.
+- The cache duration of the parent response.
+- How frequently the child data changes.
+- Whether ETags or cache validators are needed to detect changes.
+- When child data changes, whether the parent resource's cache needs to be refreshed or invalidated.
 
-Nếu dữ liệu con thay đổi thường xuyên và cần độ mới cao, chỉ cung cấp link có thể phù hợp hơn để client tải representation mới.
+If child data changes frequently and high freshness is required, providing only a link may be better so the client fetches a fresh representation.
 
-## Embedded resource trong controller và assembler
+## Embedded Resources in Controllers and Assemblers
 
-Controller thường không nên tự xây JSON _embedded bằng cách thao tác map. Hãy trả model Spring HATEOAS để serializer tạo cấu trúc HAL.
+Controllers generally should not manually construct `_embedded` JSON by manipulating maps. Return Spring HATEOAS models so the serializer generates the HAL structure.
 
-Ví dụ đầy đủ hơn:
+A more complete example:
 
 ~~~java
 import java.util.List;
@@ -601,13 +601,13 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định OrderService cung cấp findAll() và findById(), OrderResponse là DTO công khai, và các import cho Order, OrderService, HttpStatus, PathVariable cùng ResponseStatusException được khai báo trong ứng dụng. Controller trả CollectionModel chứa các EntityModel; serializer HAL tạo _embedded cho collection và giữ links của từng item.
+The example assumes OrderService provides findAll() and findById(), OrderResponse is a public DTO, and the imports for Order, OrderService, HttpStatus, PathVariable, and ResponseStatusException are declared in the application. The controller returns a CollectionModel containing EntityModels; the HAL serializer generates _embedded for the collection and preserves each item's links.
 
-## Kiểm thử embedded resources
+## Testing Embedded Resources
 
-Kiểm thử cần xác minh cả relation của collection, dữ liệu item được nhúng và link của từng item. Chỉ kiểm tra HTTP 200 hoặc số phần tử không đủ để bảo đảm hợp đồng hypermedia.
+Tests should verify the collection relation, the embedded item data, and each item's links. Simply checking HTTP 200 or the item count is not enough to guarantee the hypermedia contract.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -642,41 +642,41 @@ class OrderEmbeddedResourcesTest {
 }
 ~~~
 
-Test giả định dữ liệu kiểm thử có ít nhất một đơn hàng và relation collection được đặt tên orders. Nếu ứng dụng dùng @Relation hoặc LinkRelationProvider tùy chỉnh, JSONPath phải khớp với relation thực tế.
+The test assumes the test data contains at least one order and the collection relation is named orders. If the application uses @Relation or a custom LinkRelationProvider, the JSONPath must match the actual relation.
 
-Nên có thêm test cho:
+Additional tests should cover:
 
-1. Collection có nhiều item và mỗi item có đúng các trường được phép công bố.
-2. Relation _embedded ổn định và không phụ thuộc tên class Java ngoài ý muốn.
-3. Self link của từng embedded resource trỏ đến đúng endpoint item.
-4. Collection rỗng vẫn có response hợp lệ và relation được xác định đúng nếu hợp đồng yêu cầu.
-5. Tài nguyên con bị giới hạn quyền không bị lộ qua embedded representation.
-6. Dữ liệu nhúng không chứa các trường nội bộ hoặc nhạy cảm.
-7. Kích thước collection và payload được giới hạn hoặc phân trang.
-8. Client vẫn có thể dùng link để tải tài nguyên độc lập khi cần.
+1. Collections with multiple items where each item contains only the permitted public fields.
+2. Stable _embedded relations that do not accidentally depend on Java class names.
+3. Each embedded resource's self link pointing to the correct item endpoint.
+4. Empty collections still producing a valid response with the expected relation if required by the contract.
+5. Restricted child resources not being exposed through embedded representations.
+6. Embedded data not containing internal or sensitive fields.
+7. Collection and payload sizes being bounded or paginated.
+8. Clients still being able to follow links to load standalone resources when needed.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Nhầm _embedded với _links.** _embedded chứa representation của tài nguyên liên quan; _links chứa URI để điều hướng. Embedded resource có thể có links riêng.
+**Confusing _embedded with _links.** _embedded contains representations of related resources; _links contains URIs for navigation. Embedded resources can have their own links.
 
-**Nghĩ mọi object JSON lồng nhau đều là embedded resource.** Object lồng nhau có thể chỉ là value object. Embedded resource trong HAL được đặt dưới _embedded và có relation xác định.
+**Assuming every nested JSON object is an embedded resource.** A nested object may simply be a value object. An embedded resource in HAL is placed under _embedded and has a defined relation.
 
-**Nhầm embedded resource với JPA @Embedded.** Một khái niệm thuộc hypermedia response, khái niệm kia thuộc persistence mapping.
+**Confusing embedded resources with JPA @Embedded.** One belongs to hypermedia responses, while the other belongs to persistence mapping.
 
-**Embed toàn bộ dữ liệu liên quan.** Payload lớn, truy vấn N+1 và rò rỉ dữ liệu có thể xảy ra. Chỉ embed phần client cần.
+**Embedding all related data.** Large payloads, N+1 queries, and data leaks can occur. Embed only what clients need.
 
-**Bỏ self link của item.** Client có thể đọc item nhưng không có URI chuẩn để tải lại tài nguyên độc lập. Thêm self link khi item có endpoint riêng.
+**Omitting item self links.** Clients can read the item but lack a canonical URI to reload the standalone resource. Add a self link when the item has its own endpoint.
 
-**Không ổn định tên relation.** Tên relation trong _embedded là một phần hợp đồng API. Dùng @Relation khi cần kiểm soát tên item và collection relation.
+**Not stabilizing relation names.** Relation names in _embedded are part of the API contract. Use @Relation when you need control over item and collection relation names.
 
-**Không xử lý collection rỗng.** Khi không có item, serializer có thể thiếu thông tin để suy ra relation. Cân nhắc fallback type và kiểm thử response rỗng.
+**Not handling empty collections.** When there are no items, the serializer may lack information to infer the relation. Consider a fallback type and test empty responses.
 
-**Tạo vòng lặp embed.** Quan hệ hai chiều có thể làm response quá sâu hoặc phình lớn. Giới hạn độ sâu và chọn một hướng dùng link.
+**Creating embed cycles.** Bidirectional relationships can make responses overly deep or bloated. Limit depth and choose one direction to use links.
 
-**Coi embed là quyền truy cập.** Dữ liệu nhúng vẫn phải tuân thủ xác thực, phân quyền và quy tắc lọc trường như endpoint độc lập.
+**Treating embedding as authorization.** Embedded data must still obey authentication, authorization, and field-filtering rules just like standalone endpoints.
 
-## Kết luận
+## Summary
 
-Embedded resource là biểu diễn của tài nguyên liên quan được nhúng trong response hiện tại. Trong HAL JSON, nó nằm dưới _embedded và được nhận diện bằng relation; _links cung cấp khả năng điều hướng, còn từng embedded resource có thể mang links riêng. Spring HATEOAS dùng CollectionModel để biểu diễn collection và EntityModel hoặc RepresentationModel tùy chỉnh để mỗi item có dữ liệu cùng links.
+An embedded resource is a representation of a related resource embedded within the current response. In HAL JSON, it resides under _embedded and is identified by a relation; _links provides navigation, and each embedded resource can carry its own links. Spring HATEOAS uses CollectionModel to represent collections and EntityModel or custom RepresentationModel classes so each item has both data and links.
 
-Hãy embed khi client thường cần dữ liệu liên quan ngay cùng response và kích thước payload vẫn hợp lý. Dùng link khi tài nguyên độc lập, lớn, thay đổi thường xuyên hoặc chỉ được truy cập khi cần. Kiểm soát relation bằng @Relation khi cần hợp đồng ổn định, giới hạn độ sâu và kích thước, tránh N+1, bảo vệ dữ liệu nhúng và kiểm thử cả nội dung lẫn links.
+Embed when clients frequently need related data immediately alongside the response and payload size remains reasonable. Use links when resources are independent, large, change frequently, or are accessed only on demand. Control relations with @Relation when a stable contract is needed, limit depth and size, avoid N+1 queries, protect embedded data, and test both content and links.

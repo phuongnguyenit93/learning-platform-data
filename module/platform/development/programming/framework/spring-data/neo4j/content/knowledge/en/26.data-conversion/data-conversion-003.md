@@ -1,63 +1,63 @@
-# Đăng ký chuyển đổi bằng Neo4jConversions
+# Registering Conversions with Neo4jConversions
 
-Spring Data Neo4j (SDN) ánh xạ property giữa entity Java và kiểu dữ liệu mà Neo4j hỗ trợ. Những kiểu phổ biến như chuỗi, số, boolean, ngày giờ và collection giá trị đơn giản đã có chuyển đổi tích hợp. Khi domain model dùng value object riêng, chẳng hạn EmailAddress, Money hoặc mã định danh có kiểu mạnh, SDN cần biết cách biến kiểu đó thành giá trị có thể lưu trong Neo4j và cách khôi phục nó khi đọc.
+Spring Data Neo4j (SDN) maps properties between Java entities and data types supported by Neo4j. Common types such as strings, numbers, booleans, dates/times, and simple value collections already have built-in conversions. When a domain model uses its own value objects, such as `EmailAddress`, `Money`, or strongly typed identifiers, SDN needs to know how to transform that type into a value storable in Neo4j and how to restore it when reading.
 
-Neo4jConversions là nơi đăng ký các converter dùng chung cho toàn bộ mapping context. Sau khi đăng ký, SDN có thể dùng chúng khi đọc/ghi thuộc tính entity, relationship properties và trong các trường hợp chuyển đổi tham số truy vấn được hỗ trợ. Bài học này trình bày cách viết converter hai chiều, đăng ký bean Neo4jConversions và kiểm tra dữ liệu round-trip.
+`Neo4jConversions` is the central place to register converters shared across the entire mapping context. Once registered, SDN can use them when reading/writing entity properties, relationship properties, and in supported query parameter conversion scenarios. This lesson covers writing a bidirectional converter, registering the `Neo4jConversions` bean, and testing round-trip data.
 
-## 1. Khi nào cần custom conversion?
+## 1. When Do You Need Custom Conversion?
 
-Neo4j lưu property bằng các kiểu dữ liệu được hỗ trợ bởi Cypher và Neo4j Java Driver. Một object Java tùy ý không thể được lưu trực tiếp thành property lồng nhau. Ví dụ, nếu entity có trường EmailAddress, SDN cần biết biểu diễn nó dưới dạng String, số hoặc một kiểu property phù hợp khác.
+Neo4j stores properties using data types supported by Cypher and the Neo4j Java Driver. An arbitrary Java object cannot be stored directly as a nested property. For example, if an entity has an `EmailAddress` field, SDN needs to know how to represent it as a `String`, number, or another suitable property type.
 
-Có thể chọn một trong các hướng sau:
+You can choose one of the following approaches:
 
-- Dùng kiểu Java đã được SDN hỗ trợ sẵn nếu kiểu đó thể hiện đúng ý nghĩa nghiệp vụ.
-- Dùng custom converter khi một kiểu domain được biểu diễn thống nhất thành một kiểu property Neo4j.
-- Dùng converter gắn với thuộc tính cụ thể nếu chỉ một field cần cách chuyển đổi riêng.
-- Mô hình hóa thành node và relationship nếu đối tượng có định danh, vòng đời hoặc liên kết riêng trong graph.
+- Use a Java type already supported out of the box by SDN if that type expresses the business meaning accurately.
+- Use a custom converter when a domain type is uniformly represented as a single Neo4j property type.
+- Use a converter attached to a specific property if only one field needs custom conversion logic.
+- Model as a node and relationship if the object has its own identity, lifecycle, or links in the graph.
 
-Không nên tạo converter chỉ để thay đổi cách biểu diễn một kiểu đã được hỗ trợ tốt. Chuyển đổi tùy chỉnh làm tăng trách nhiệm tương thích dữ liệu và cần được kiểm thử khi schema hoặc format thay đổi.
+Do not create a converter just to alter the representation of a type that is already well supported. Custom conversion increases data compatibility responsibilities and must be tested whenever the schema or format changes.
 
-## 2. Phân biệt chiều đọc và chiều ghi
+## 2. Distinguishing Read and Write Directions
 
-Một converter cho SDN thường cần xác định rõ hai chiều:
+A converter for SDN usually needs to clearly define both directions:
 
-| Chiều | Đầu vào | Đầu ra | Mục đích |
+| Direction | Input | Output | Purpose |
 | --- | --- | --- | --- |
-| Ghi | Kiểu domain Java | Neo4j Driver Value | Chuẩn bị property để lưu vào graph |
-| Đọc | Neo4j Driver Value | Kiểu domain Java | Khôi phục property thành object Java |
+| Write | Java domain type | Neo4j Driver Value | Prepare the property for saving into the graph |
+| Read | Neo4j Driver Value | Java domain type | Restore the property into a Java object |
 
-Ví dụ, domain dùng EmailAddress nhưng Neo4j lưu giá trị email thành chuỗi:
+For example, the domain uses `EmailAddress`, but Neo4j stores the email value as a string:
 
 ~~~text
 Java: EmailAddress("an@example.com")
              |
-             | converter ghi
+             | write converter
              v
 Neo4j property: "an@example.com"
              |
-             | converter đọc
+             | read converter
              v
 Java: EmailAddress("an@example.com")
 ~~~
 
-Hai chiều phải thống nhất cùng một định dạng. Nếu converter ghi lưu một định dạng mà converter đọc không hiểu, dữ liệu có thể được tạo thành công nhưng lỗi khi tải entity trở lại.
+Both directions must agree on the same format. If the write converter saves a format that the read converter does not understand, data may be created successfully yet fail when loading the entity back.
 
-## 3. Tạo value object trong domain
+## 3. Creating a Value Object in the Domain
 
-Bắt đầu bằng một record biểu diễn địa chỉ email:
+Start with a record representing an email address:
 
 ~~~java
 public record EmailAddress(String value) {
 
     public EmailAddress {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không được để trống");
+            throw new IllegalArgumentException("Email must not be blank");
         }
     }
 }
 ~~~
 
-Entity có thể sử dụng kiểu domain này trực tiếp:
+An entity can use this domain type directly:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -73,15 +73,15 @@ public class Person {
 
     private EmailAddress email;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Domain model giữ kiểu EmailAddress xuyên suốt logic nghiệp vụ. Các lớp service không cần chuyển email thành String mỗi lần đọc hoặc ghi. Việc chuyển đổi được tập trung tại persistence boundary.
+The domain model keeps the `EmailAddress` type throughout business logic. Service classes do not need to convert emails to `String` on every read or write. Conversion is centralized at the persistence boundary.
 
-## 4. Viết converter hai chiều bằng GenericConverter
+## 4. Writing a Bidirectional Converter Using GenericConverter
 
-Với custom property type của SDN, tài liệu hiện hành hướng dẫn dùng GenericConverter và khai báo các cặp kiểu mà converter hỗ trợ. Trong ví dụ này, converter xử lý EmailAddress sang Neo4j Driver Value khi ghi và Value sang EmailAddress khi đọc.
+For custom SDN property types, current documentation recommends using `GenericConverter` and declaring the type pairs the converter supports. In this example, the converter handles `EmailAddress` to Neo4j Driver `Value` on write and `Value` to `EmailAddress` on read.
 
 ~~~java
 import java.util.Set;
@@ -124,21 +124,21 @@ public final class EmailAddressConverter implements GenericConverter {
         }
 
         throw new IllegalArgumentException(
-            "Không hỗ trợ chuyển đổi từ " + sourceType.getType().getName()
+            "Unsupported conversion from " + sourceType.getType().getName()
         );
     }
 }
 ~~~
 
-Converter khai báo hai ConvertiblePair tách biệt. Cặp EmailAddress → Value phục vụ chiều ghi; cặp Value → EmailAddress phục vụ chiều đọc. Values.value(...) tạo giá trị String theo định dạng property mà Neo4j hỗ trợ. Khi đọc, asString() lấy lại chuỗi để tạo value object.
+The converter declares two separate `ConvertiblePair` entries. The `EmailAddress` → `Value` pair serves the write direction; the `Value` → `EmailAddress` pair serves the read direction. `Values.value(...)` creates a `String` value in a Neo4j-supported property format. On read, `asString()` extracts the string back to construct the value object.
 
-GenericConverter nhận TypeDescriptor của nguồn và đích, vì vậy implementation kiểm tra kiểu nguồn trước khi chuyển đổi. Không nên giả định mọi object Java đều có thể được chuyển thành Value; chỉ xử lý những cặp kiểu đã khai báo.
+`GenericConverter` receives `TypeDescriptor` for source and target, so the implementation checks the source type before converting. Do not assume any arbitrary Java object can be converted into `Value`; only handle the declared type pairs.
 
-Nếu muốn dùng hai converter có kiểu cụ thể thay vì một GenericConverter, có thể triển khai Converter<EmailAddress, Value> và Converter<Value, EmailAddress>. Khi source và target đều là kiểu native hoặc có thể gây mơ hồ về chiều, dùng @WritingConverter hoặc @ReadingConverter để chỉ rõ mục đích đăng ký.
+If you prefer using two strongly typed converters instead of one `GenericConverter`, you can implement `Converter<EmailAddress, Value>` and `Converter<Value, EmailAddress>`. When source and target are both native types or could cause directional ambiguity, use `@WritingConverter` or `@ReadingConverter` to clarify registration intent.
 
-## 5. Đăng ký converter trong Neo4jConversions
+## 5. Registering the Converter in Neo4jConversions
 
-Tạo bean Neo4jConversions trong cấu hình Spring:
+Create a `Neo4jConversions` bean in Spring configuration:
 
 ~~~java
 import java.util.List;
@@ -159,15 +159,15 @@ public class Neo4jConversionConfiguration {
 }
 ~~~
 
-Spring Data Neo4j sử dụng bean Neo4jConversions này để đăng ký converter bổ sung. Constructor nhận collection converter; có thể truyền nhiều converter khi ứng dụng có nhiều value object cần ánh xạ.
+Spring Data Neo4j uses this `Neo4jConversions` bean to register additional converters. The constructor accepts a collection of converters; you can pass multiple converters when the application has multiple value objects to map.
 
-Neo4jConversions quản lý cả các chuyển đổi mặc định của SDN lẫn converter tùy chỉnh được cung cấp. Vì vậy, khi khai báo bean, hãy tạo Neo4jConversions với danh sách converter bổ sung thay vì tự xây dựng một conversion service riêng rồi bỏ qua các chuyển đổi mặc định.
+`Neo4jConversions` manages both SDN's default conversions and the provided custom converters. Therefore, when declaring the bean, instantiate `Neo4jConversions` with the list of additional converters rather than building a separate conversion service and omitting the default conversions.
 
-Các converter được đăng ký tường minh. Chỉ đánh dấu class bằng @Component hoặc đặt nó trong package component scan không có nghĩa SDN tự động đưa converter vào Neo4jConversions. Cần đăng ký instance trong bean nói trên.
+Converters are registered explicitly. Simply annotating a class with `@Component` or placing it in a component-scanned package does not cause SDN to automatically add the converter into `Neo4jConversions`. You must register the instance in the bean shown above.
 
-## 6. SDN sử dụng converter khi đọc và ghi entity
+## 6. How SDN Uses Converters When Reading and Writing Entities
 
-Sau khi converter được đăng ký, thao tác repository có thể làm việc với EmailAddress như một property domain thông thường:
+After the converter is registered, repository operations can work with `EmailAddress` like an ordinary domain property:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -191,20 +191,20 @@ Person loaded = personRepository.findById("person-100")
 EmailAddress email = loaded.getEmail();
 ~~~
 
-Khi lưu, converter chuyển EmailAddress thành Value chứa chuỗi để SDN ghi property. Khi đọc, converter nhận Value và khôi phục EmailAddress. Service và domain tiếp tục sử dụng kiểu EmailAddress ở cả hai phía.
+When saving, the converter transforms `EmailAddress` into a `Value` containing a string so SDN writes the property. When reading, the converter receives `Value` and restores `EmailAddress`. The service and domain continue using the `EmailAddress` type on both sides.
 
-Dữ liệu lưu trong Neo4j có thể được kiểm tra bằng Cypher:
+Data stored in Neo4j can be verified with Cypher:
 
 ~~~cypher
 MATCH (person:Person {id: $personId})
 RETURN person.email AS email
 ~~~
 
-Kết quả email là một property dạng String. Converter không tạo một node EmailAddress hoặc một map lồng nhau; nó ánh xạ value object thành một property đơn.
+The resulting `email` is a `String` property. The converter does not create an `EmailAddress` node or a nested map; it maps the value object to a single property.
 
-## 7. Chuyển đổi cho tham số truy vấn
+## 7. Converting Query Parameters
 
-Custom conversion cũng hữu ích khi kiểu domain được dùng làm tham số trong repository query hoặc thao tác truy vấn SDN. Ví dụ method nhận EmailAddress:
+Custom conversion is also useful when a domain type is used as a parameter in a repository query or SDN query operation. For example, a method accepting `EmailAddress`:
 
 ~~~java
 import java.util.Optional;
@@ -223,36 +223,36 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-SDN cần chuyển EmailAddress thành giá trị mà Driver có thể bind vào tham số Cypher. Với trường hợp converter chỉ phục vụ custom query parameter, tài liệu SDN cho phép chỉ cung cấp chiều ghi sang Value. Tuy nhiên, khi cùng kiểu được dùng làm property entity và cần đọc lại, phải đăng ký cả chiều đọc và chiều ghi.
+SDN needs to convert `EmailAddress` into a value the Driver can bind to a Cypher parameter. In cases where a converter only serves custom query parameters, SDN documentation allows providing only the write direction to `Value`. However, when the same type is used as an entity property and needs to be read back, both read and write directions must be registered.
 
-Không ghép giá trị email trực tiếp vào chuỗi Cypher. Dùng named parameter như $email để giữ cấu trúc truy vấn tách biệt khỏi dữ liệu đầu vào.
+Do not concatenate the email value directly into the Cypher string. Use a named parameter like `$email` to keep query structure separate from input data.
 
-## 8. Khi nào converter áp dụng toàn cục, khi nào chỉ áp dụng một field?
+## 8. When Does a Converter Apply Globally vs. to a Single Field?
 
-Neo4jConversions đăng ký converter theo cặp kiểu. Nếu EmailAddress được dùng ở nhiều entity, mọi property tương ứng có thể sử dụng cùng quy tắc chuyển đổi đó. Đây là lựa chọn phù hợp khi một kiểu domain luôn có một biểu diễn lưu trữ nhất quán.
+`Neo4jConversions` registers converters by type pair. If `EmailAddress` is used across multiple entities, all corresponding properties can use that same conversion rule. This is the right choice when a domain type always has a consistent storage representation.
 
-Nếu cùng một kiểu Java cần hai cách biểu diễn khác nhau tùy thuộc field, converter toàn cục có thể quá rộng. SDN cung cấp @ConvertWith để gắn một Neo4jPersistentPropertyConverter vào thuộc tính cụ thể, kể cả property trong entity @Node và relationship properties.
+If the same Java type needs two different representations depending on the field, a global converter may be too broad. SDN provides `@ConvertWith` to attach a `Neo4jPersistentPropertyConverter` to a specific attribute, including properties in `@Node` entities and relationship properties.
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Một kiểu domain luôn lưu theo cùng định dạng | Đăng ký converter trong Neo4jConversions |
-| Một field đặc biệt có format riêng | Cân nhắc @ConvertWith |
-| Một object có định danh và quan hệ graph | Mô hình hóa bằng node/relationship |
-| Kiểu đã được SDN hỗ trợ mặc định | Dùng chuyển đổi tích hợp |
+| A domain type is always stored in the same format | Register converter in `Neo4jConversions` |
+| One special field has its own format | Consider `@ConvertWith` |
+| An object has graph identity and relationships | Model with node/relationship |
+| Type is already supported by SDN by default | Use built-in conversion |
 
-Đừng đăng ký converter toàn cục cho một kiểu dùng nhiều ý nghĩa khác nhau nếu mỗi nơi cần format riêng. Hãy chọn converter theo thuộc tính hoặc tách kiểu domain để hợp đồng dữ liệu rõ ràng.
+Do not register a global converter for a type used with multiple meanings if each place needs its own format. Choose a per-property converter or separate the domain types so the data contract remains clear.
 
-## 9. Các chuyển đổi mặc định và lưu ý thời gian
+## 9. Default Conversions and Temporal Considerations
 
-SDN đã cung cấp nhiều converter mặc định, bao gồm chuyển đổi cho các kiểu thời gian JSR-310 và các kiểu dữ liệu Neo4j/Driver hỗ trợ. Trước khi viết custom converter, hãy kiểm tra xem kiểu Java có được hỗ trợ sẵn hay không.
+SDN already provides many default converters, including conversions for JSR-310 temporal types and data types supported by Neo4j/Driver. Before writing a custom converter, check whether the Java type is already supported out of the box.
 
-Một số chuyển đổi temporal mặc định giữa kiểu local date/time và java.util.Date phụ thuộc timezone mặc định của hệ thống. Nếu domain cần quy tắc timezone cụ thể, hãy thống nhất cách lưu trữ, chuyển đổi và đọc lại giữa các môi trường. Không ghi đè converter mặc định chỉ vì muốn thay đổi cách hiển thị ở API; định dạng API thường nên được xử lý ở tầng serialization hoặc DTO.
+Some default temporal conversions between local date/time types and `java.util.Date` depend on the system's default timezone. If the domain requires specific timezone rules, standardize how values are stored, converted, and read back across environments. Do not override a default converter simply to change API display formatting; API formatting should normally be handled at the serialization or DTO layer.
 
-Với kiểu ngày giờ biểu diễn một thời điểm tuyệt đối, cân nhắc Instant hoặc kiểu có offset/zone phù hợp với yêu cầu nghiệp vụ. Với thời gian địa phương không gắn timezone, dùng LocalDateTime khi đó thực sự là ý nghĩa của dữ liệu. Converter tùy chỉnh phải bảo toàn đúng ngữ nghĩa thời gian, không chỉ bảo toàn chuỗi ký tự.
+For date-time types representing an absolute point in time, consider `Instant` or a type with an offset/zone matching business requirements. For local times without an attached timezone, use `LocalDateTime` when that is truly the meaning of the data. Custom converters must preserve accurate temporal semantics, not just character strings.
 
-## 10. Kiểm thử converter và round-trip
+## 10. Testing Converters and Round-Trips
 
-Converter nên được kiểm thử độc lập trước khi kiểm thử qua repository. Với EmailAddress, kiểm tra hai chiều:
+Converters should be tested independently before testing through a repository. For `EmailAddress`, test both directions:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -295,61 +295,60 @@ class EmailAddressConverterTest {
 }
 ~~~
 
-Tiếp theo, kiểm thử tích hợp với Neo4j để xác nhận mapping context thực sự sử dụng bean Neo4jConversions:
+Next, run integration tests with Neo4j to confirm the mapping context actually uses the `Neo4jConversions` bean:
 
-1. Tạo một Person có EmailAddress.
-2. Lưu entity bằng repository.
-3. Đọc property email bằng Cypher và xác nhận giá trị String được lưu đúng.
-4. Đọc lại Person bằng repository.
-5. Xác nhận email được khôi phục thành EmailAddress và bằng giá trị ban đầu.
+1. Create a `Person` with an `EmailAddress`.
+2. Save the entity using the repository.
+3. Read the `email` property with Cypher and verify the `String` value is stored correctly.
+4. Reload the `Person` using the repository.
+5. Verify `email` is restored to `EmailAddress` and equals the original value.
 
-Round-trip test giúp phát hiện trường hợp converter ghi đúng nhưng converter đọc sai, hoặc converter đã viết nhưng chưa được đăng ký trong cấu hình SDN.
+Round-trip tests help catch cases where the write converter works properly but the read converter fails, or where a converter was written but not yet registered in the SDN configuration.
 
-Cũng cần kiểm tra giá trị null, chuỗi không hợp lệ và dữ liệu cũ nếu định dạng lưu trữ đã tồn tại trước khi converter mới được triển khai. Hành vi null cần phù hợp với quy tắc property của Neo4j: property có giá trị null không được lưu như một giá trị riêng trong node.
+You should also test null values, invalid strings, and legacy data if a storage format already existed before the new converter was deployed. Null behavior must align with Neo4j's property rules: a property with a null value is not stored as a separate value on a node.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Không thể lưu value object | Chưa có converter ghi hoặc converter không được đăng ký | Kiểm tra cặp kiểu domain → Value và bean Neo4jConversions |
-| Đọc entity bị lỗi chuyển kiểu | Thiếu converter đọc hoặc converter không xử lý kiểu Value | Đăng ký cặp Value → domain type và kiểm tra dữ liệu |
-| Converter không được gọi | Chỉ khai báo class mà không thêm vào Neo4jConversions | Đăng ký instance trong bean |
-| Converter bị chọn sai chiều | Cặp kiểu hoặc ý định đọc/ghi không rõ | Khai báo đúng ConvertiblePair; dùng @ReadingConverter/@WritingConverter với typed Converter khi cần |
-| Dữ liệu cũ không đọc được | Format lưu trữ đã thay đổi | Thiết kế migration hoặc converter tương thích format cũ |
-| Cùng kiểu domain có nhiều format | Converter toàn cục áp dụng quá rộng | Dùng @ConvertWith cho field cụ thể hoặc tách kiểu domain |
-| Query parameter không bind được | Thiếu chuyển đổi từ domain type sang Value | Đăng ký converter chiều ghi cho tham số |
+| Cannot save value object | Missing write converter or converter not registered | Check the `domain -> Value` type pair and the `Neo4jConversions` bean |
+| Type conversion error when reading entity | Missing read converter or converter does not handle `Value` | Register the `Value -> domain type` pair and inspect the data |
+| Converter is never invoked | Declared class without adding it to `Neo4jConversions` | Register the instance in the bean |
+| Converter selected in wrong direction | Type pair or read/write intent is ambiguous | Declare proper `ConvertiblePair`; use `@ReadingConverter`/`@WritingConverter` with typed `Converter` when needed |
+| Legacy data cannot be read | Storage format has changed | Design a migration or a converter compatible with the old format |
+| Same domain type has multiple formats | Global converter applies too broadly | Use `@ConvertWith` for the specific field or split the domain type |
+| Query parameter fails to bind | Missing conversion from domain type to `Value` | Register a write-direction converter for the parameter |
 
-Khi gặp lỗi, kiểm tra theo thứ tự: kiểu nguồn/đích, cặp converter đã khai báo, bean Neo4jConversions, định dạng property thực tế và phiên bản SDN/Driver đang dùng.
+When troubleshooting errors, check in order: source/target types, declared converter pairs, the `Neo4jConversions` bean, actual property format, and the SDN/Driver version in use.
 
-## 12. Quy trình thêm một converter mới
+## 12. Process for Adding a New Converter
 
-1. Xác định kiểu Java và kiểu property Neo4j sẽ dùng để lưu.
-2. Kiểm tra kiểu đó chưa được SDN hỗ trợ sẵn theo cách phù hợp.
-3. Viết converter ghi từ domain type sang Neo4j Driver Value.
-4. Viết converter đọc từ Value về domain type nếu entity cần được tải lại.
-5. Đăng ký converter instance trong bean Neo4jConversions.
-6. Kiểm thử độc lập cả hai chiều và các trường hợp null/invalid.
-7. Kiểm thử round-trip qua repository với Neo4j thật hoặc môi trường tích hợp tương thích.
-8. Nếu format lưu trữ thay đổi, chuẩn bị migration hoặc khả năng đọc dữ liệu cũ.
+1. Identify the Java type and the Neo4j property type that will be used for storage.
+2. Verify that the type is not already supported out of the box by SDN in a suitable way.
+3. Write a write converter from the domain type to Neo4j Driver `Value`.
+4. Write a read converter from `Value` back to the domain type if the entity needs to be reloaded.
+5. Register the converter instance in the `Neo4jConversions` bean.
+6. Test both directions independently along with null/invalid cases.
+7. Run round-trip tests through the repository against real Neo4j or a compatible integration environment.
+8. If the storage format changes, prepare a migration or support for reading legacy data.
 
-Mỗi converter nên có một trách nhiệm chuyển đổi rõ ràng. Tránh để converter chứa quy tắc nghiệp vụ, truy vấn database hoặc gọi service; những việc đó thuộc các tầng khác của ứng dụng.
+Each converter should have a clear conversion responsibility. Avoid putting business rules, database queries, or service calls inside a converter; those belong in other layers of the application.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Neo4jConversions có vai trò gì trong mapping của Spring Data Neo4j?
-2. Vì sao converter property thường cần cả chiều ghi và chiều đọc?
-3. GenericConverter khai báo các cặp kiểu bằng phương thức nào?
-4. Vì sao chỉ đánh dấu converter bằng @Component chưa đủ để SDN sử dụng nó?
-5. Khi nào chỉ cần converter ghi sang Value cho tham số custom query?
-6. Khi nào nên dùng @ConvertWith thay cho converter toàn cục?
-7. Vì sao cần kiểm thử round-trip sau khi đăng ký converter?
-8. Những rủi ro nào xuất hiện khi thay đổi format lưu trữ của một value object đã có dữ liệu?
+1. What role does `Neo4jConversions` play in Spring Data Neo4j mapping?
+2. Why do property converters usually need both write and read directions?
+3. Which method does `GenericConverter` use to declare type pairs?
+4. Why is annotating a converter with `@Component` alone not enough for SDN to use it?
+5. When is only a write converter to `Value` needed for custom query parameters?
+6. When should you use `@ConvertWith` instead of a global converter?
+7. Why do you need round-trip tests after registering a converter?
+8. What risks arise when changing the storage format of a value object that already has persisted data?
 
-Khi hoàn thành bài học, bạn cần có thể viết converter cho kiểu domain riêng, đăng ký chúng bằng Neo4jConversions và xác minh cả chiều đọc lẫn chiều ghi. Cách làm này giữ domain model giàu kiểu dữ liệu trong Java, đồng thời bảo đảm property được biểu diễn bằng các kiểu mà Neo4j lưu trữ và truy vấn được.
+Upon completing this lesson, you should be able to write converters for custom domain types, register them with `Neo4jConversions`, and verify both read and write directions. This keeps the domain model richly typed in Java while ensuring properties are represented using types that Neo4j can store and query.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Neo4jConversions API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/convert/Neo4jConversions.html)
 - [Spring Data – Custom Conversions](https://docs.spring.io/spring-data/commons/reference/custom-conversions.html)
-

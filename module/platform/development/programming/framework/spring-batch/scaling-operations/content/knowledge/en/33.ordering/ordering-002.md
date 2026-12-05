@@ -1,58 +1,58 @@
-# Ordering giữa các partition trong Spring Batch
+# Ordering Across Partitions in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đồng thời phải đo nút thắt, giữ thread safety, retry/restart an toàn và chọn kiến trúc theo tài nguyên thực tế. Bài thuộc chương **Ordering**, tập trung vào câu hỏi:
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models, while also measuring bottlenecks, preserving thread safety, ensuring safe retries/restarts, and choosing an architecture grounded in actual resources. This lesson belongs to the **Ordering** chapter and focuses on the question:
 
-> Khi một step được chia thành nhiều partition chạy song song, có thể dựa vào thứ tự partition để bảo đảm thứ tự xử lý hoặc thứ tự kết quả hay không?
+> When a step is divided into multiple partitions running in parallel, can you rely on partition order to guarantee processing order or result order?
 
-Câu trả lời là **không có bảo đảm thứ tự thực thi giữa các partition theo mặc định**. Spring Batch quản lý từng `StepExecution` và trạng thái hoàn thành, nhưng tên partition, số thứ tự khi tạo partition hay cách chọn `PartitionHandler` không phải là một hợp đồng về thứ tự nghiệp vụ. Muốn bảo đảm thứ tự, cần **định nghĩa chính xác mức ordering cần giữ** rồi thiết kế phân vùng, bước hợp nhất hoặc cơ chế đồng bộ tương ứng.
+The answer is **there is no default execution ordering guarantee across partitions**. Spring Batch tracks each `StepExecution` and completion status, but partition names, the order in which partitions are created, or the choice of `PartitionHandler` do not constitute a business ordering contract. To guarantee ordering, you must **precisely define the ordering level to preserve** and then design the partitioning scheme, merge step, or synchronization mechanism accordingly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thứ tự đọc, xử lý, commit, hoàn thành partition và xuất kết quả cuối.
-- Giải thích vì sao `partition-0`, `partition-1`, ... có thể hoàn tất khác thứ tự.
-- Chọn giải pháp phù hợp cho ordering theo từng khóa nghiệp vụ, ordering toàn cục và công việc có phụ thuộc thứ tự.
-- Viết partitioner tạo các khoảng không chồng lấn, reader có sort key xác định và pipeline **partition → staging → merge**.
-- Thiết kế kiểm thử concurrency, idempotency và restart để phát hiện thứ tự sai trong production.
+- Distinguish read order, processing order, commit order, partition completion order, and final output order.
+- Explain why `partition-0`, `partition-1`, ... can finish out of order.
+- Select the appropriate solution for per-business-key ordering, global ordering, and order-dependent workloads.
+- Write a partitioner that creates non-overlapping ranges, a reader with a deterministic sort key, and a **partition → staging → merge** pipeline.
+- Design concurrency, idempotency, and restart tests to catch ordering bugs in production.
 
-> **Phạm vi:** Ví dụ Java hướng tới Spring Batch **5.2.x**; ý tưởng ordering áp dụng cả local partitioning và remote partitioning. Cú pháp API có thể thay đổi ở phiên bản khác. Những đoạn minh họa rút gọn sẽ ghi rõ nơi cần tích hợp thêm hạ tầng.
+> **Scope:** Java examples target Spring Batch **5.2.x**; the ordering concepts apply to both local partitioning and remote partitioning. API syntax may differ in other versions. Abbreviated illustrative snippets explicitly note where additional infrastructure integration is required.
 
-## 1. “Ordering” thực chất có nhiều cấp độ
+## 1. “Ordering” Actually Has Multiple Levels
 
-Ví dụ job cần xử lý 900.000 giao dịch theo `transaction_id` tăng dần. `Partitioner` tạo ba phần:
+Suppose a job needs to process 900,000 transactions in ascending `transaction_id` order. A `Partitioner` creates three partitions:
 
-| Partition | Dải ID | Thời điểm bắt đầu giả định | Thời điểm hoàn thành giả định |
+| Partition | ID Range | Hypothetical Start Time | Hypothetical Completion Time |
 | --- | --- | --- | --- |
-| `partition-0` | 1–300.000 | 09:00:00 | 09:00:42 |
-| `partition-1` | 300.001–600.000 | 09:00:00 | 09:01:18 |
-| `partition-2` | 600.001–900.000 | 09:00:01 | 09:00:30 |
+| `partition-0` | 1–300,000 | 09:00:00 | 09:00:42 |
+| `partition-1` | 300,001–600,000 | 09:00:00 | 09:01:18 |
+| `partition-2` | 600,001–900,000 | 09:00:01 | 09:00:30 |
 
-`partition-2` xong trước `partition-0` và `partition-1`, dù tên và dải ID đứng sau. Thứ tự có thể khác ở lần chạy kế tiếp do tốc độ CPU, cache, I/O, khóa DB, độ lệch dữ liệu, lịch thread, độ trễ mạng và retry.
+`partition-2` finishes before `partition-0` and `partition-1`, even though its name and ID range come later. The order can differ on the next run due to CPU speed, cache, I/O, DB locks, data skew, thread scheduling, network latency, and retries.
 
-Cần nêu rõ yêu cầu ordering ở cấp nào:
+You must specify at which level ordering is required:
 
-| Cấp độ | Điều muốn bảo đảm | Partitioning có tự bảo đảm? |
+| Level | What You Want to Guarantee | Does Partitioning Guarantee It Automatically? |
 | --- | --- | --- |
-| **Thứ tự tạo partition** | Manager tạo `partition-0` trước `partition-1` | Có thể chủ động xây dựng thứ tự tạo; **không** suy ra thứ tự chạy |
-| **Thứ tự bắt đầu** | Worker của `partition-0` bắt đầu trước `partition-1` | Không |
-| **Thứ tự đọc trong một partition** | Reader đọc ID 1, 2, 3,... | Có thể bảo đảm bằng truy vấn/sort key phù hợp và worker tuần tự |
-| **Thứ tự xử lý trong một partition** | Processor xử lý cùng thứ tự reader | Chỉ khi không thêm xử lý bất đồng bộ hoặc concurrency làm đảo thứ tự |
-| **Thứ tự commit giữa các partition** | Partition A commit tất cả trước B | Không |
-| **Thứ tự hoàn thành partition** | A hoàn thành trước B | Không |
-| **Thứ tự kết quả cuối cùng** | File/bảng/report có các record theo thứ tự xác định | Có thể thiết kế **bước hợp nhất sau khi mọi partition thành công** |
-| **Thứ tự sự kiện theo business key** | Với một tài khoản, sự kiện `seq=2` không được áp dụng trước `seq=1` | Phải gom cùng key và kiểm soát thứ tự trong worker hoặc qua bộ điều phối |
+| **Partition creation order** | Manager creates `partition-0` before `partition-1` | Can be actively constructed at creation time; does **not** imply execution order |
+| **Start order** | Worker for `partition-0` starts before `partition-1` | No |
+| **Read order within a partition** | Reader reads IDs 1, 2, 3,... | Can be guaranteed with proper query/sort key and a sequential worker |
+| **Processing order within a partition** | Processor processes in the same order as reader | Only if you do not add async processing or concurrency that reorders items |
+| **Commit order across partitions** | Partition A commits everything before B | No |
+| **Partition completion order** | A finishes before B | No |
+| **Final result order** | File/table/report contains records in a deterministic order | Can be designed via a **merge step after all partitions succeed** |
+| **Event order per business key** | For one account, event `seq=2` must not be applied before `seq=1` | Must group the same key together and control order in the worker or via a coordinator |
 
-**Câu hỏi đầu tiên khi thiết kế** là: hệ thống cần thứ tự *hiển thị*, thứ tự *ghi dữ liệu*, hay thứ tự *tác động nghiệp vụ*? Nếu chỉ cần report cuối sắp theo thời gian, sắp xếp sau khi xử lý song song thường đủ. Nếu phải trừ tiền trước khi hoàn tiền cho một tài khoản, thao tác nghiệp vụ phải thực hiện theo thứ tự của **chính tài khoản đó**; sắp xếp report sau cùng không sửa được tác động sai đã xảy ra.
+**The first design question** is: does the system need *display* order, *data-write* order, or *business-effect* order? If only the final report needs to be sorted chronologically, sorting after parallel processing is usually enough. If you must debit an account before refunding it, the business operations must execute in **that account's own order**; sorting a final report cannot fix an already-corrupted side effect.
 
-## 2. Vì sao Spring Batch không giữ thứ tự giữa các partition?
+## 2. Why Doesn't Spring Batch Preserve Order Across Partitions?
 
-Một `PartitionStep` phối hợp các thành phần:
+A `PartitionStep` coordinates the following components:
 
-1. `Partitioner` tạo `Map<String, ExecutionContext>`, mỗi entry gắn với một vùng dữ liệu.
-2. `StepExecutionSplitter` tạo hoặc khôi phục các `StepExecution` con và trả tập công việc cần chạy. `gridSize` chỉ là gợi ý cho splitter; trên restart, số phần cần chạy lại có thể khác.
-3. `PartitionHandler` giao việc cho worker. `TaskExecutorPartitionHandler` dùng thread pool trong JVM; `MessageChannelPartitionHandler` có thể gửi yêu cầu qua middleware đến các worker ở máy khác.
-4. Các worker đọc/xử lý/ghi và cập nhật `JobRepository` độc lập. Manager tổng hợp kết quả để xác định bước thành công hay thất bại.
+1. `Partitioner` produces a `Map<String, ExecutionContext>`, each entry bound to a data slice.
+2. `StepExecutionSplitter` creates or recovers child `StepExecution` instances and returns the set of work to execute. `gridSize` is only a hint to the splitter; on restart, the number of parts to re-run may differ.
+3. `PartitionHandler` dispatches work to workers. `TaskExecutorPartitionHandler` uses an in-JVM thread pool; `MessageChannelPartitionHandler` can send requests over middleware to workers on other machines.
+4. Workers read/process/write and update `JobRepository` independently. The manager aggregates outcomes to determine whether the step succeeded or failed.
 
 ```mermaid
 flowchart TB
@@ -61,48 +61,48 @@ flowchart TB
     H --> A["partition-0: ID 1..300000"]
     H --> B["partition-1: ID 300001..600000"]
     H --> C["partition-2: ID 600001..900000"]
-    A -->|42 giây| R["Tổng hợp trạng thái"]
-    B -->|78 giây| R
-    C -->|29 giây| R
-    R --> N["Step tiếp theo khi manager thành công"]
+    A -->|42 seconds| R["Aggregate status"]
+    B -->|78 seconds| R
+    C -->|29 seconds| R
+    R --> N["Next step when manager succeeds"]
 ```
 
-Đường từ manager tới từng worker thể hiện **phân công công việc**, không phải trình tự thời gian. Những điều sau **không** tạo cam kết về thứ tự hoàn thành:
+The edges from manager to each worker represent **work assignment**, not chronological sequence. The following do **not** create a completion ordering commitment:
 
-- Đặt tên partition theo số tăng dần (`partition-0`, `partition-1`).
-- Dùng `LinkedHashMap` hoặc `TreeMap` trong `Partitioner`: tập `StepExecution` có thể được xử lý qua cấu trúc/handler khác; ngay cả thứ tự submission xác định cũng không kiểm soát thời gian hoàn tất.
-- Cấu hình `gridSize=4` hoặc pool có 4 thread: đây là giới hạn/cấu hình chia việc, không phải bộ sắp thứ tự.
-- Sắp thứ tự `ORDER BY` bên trong từng partition: điều này chỉ áp dụng **trong vùng dữ liệu riêng**, không tạo thứ tự commit giữa nhiều worker.
-- Dựa vào thứ tự reply từ broker, `Future` hoặc log timestamp: thời gian giao nhận và xử lý phụ thuộc hạ tầng.
+- Naming partitions with incrementing numbers (`partition-0`, `partition-1`).
+- Using a `LinkedHashMap` or `TreeMap` in the `Partitioner`: the collection of `StepExecution`s may be handled via different structures/handlers; even deterministic submission order does not control completion time.
+- Configuring `gridSize=4` or a 4-thread pool: these are work-splitting hints/concurrency limits, not an ordering coordinator.
+- Adding `ORDER BY` inside each partition: this applies only **within its own data slice**, not to commit order across multiple workers.
+- Relying on reply order from a broker, `Future`, or log timestamps: delivery and execution times depend on infrastructure.
 
-Ngay cả khi tạm giới hạn concurrency về 1, nếu thứ tự lấy partition không được định nghĩa rõ và restart bỏ qua những partition đã hoàn thành, **không thể** coi tên partition là hợp đồng ordering. Cần một bước điều phối có chủ đích nếu thứ tự toàn cục là yêu cầu bắt buộc.
+Even if concurrency is temporarily throttled to 1, if partition pickup order is not explicitly defined and restarts skip already-completed partitions, you **cannot** treat partition names as an ordering contract. You need an intentional coordination step whenever global order is mandatory.
 
-## 3. Ba kiểu yêu cầu ordering và cách giải
+## 3. Three Types of Ordering Requirements and How to Solve Them
 
-### 3.1. Không yêu cầu ordering toàn cục
+### 3.1. No Global Ordering Required
 
-**Ví dụ:** ETL hàng triệu sản phẩm, mỗi bản ghi độc lập và ghi vào bảng theo primary key; báo cáo sau đó chạy `SELECT ... ORDER BY product_id`.
+**Example:** ETL of millions of products, where each record is independent and written to a table by primary key; subsequent reports run `SELECT ... ORDER BY product_id`.
 
-Cách xử lý: chia các dải dữ liệu độc lập, cho worker xử lý song song, ghi idempotent. Kết quả bảng quan hệ **không có thứ tự hàng mặc định**; mọi truy vấn cần thứ tự phải có `ORDER BY` riêng.
+Approach: split into independent data slices, have workers process in parallel, and write idempotently. Relational tables have **no default row order**; every query needing ordering must specify its own `ORDER BY`.
 
-Đây thường là trường hợp mở rộng dễ nhất. Đừng trả thêm chi phí đồng bộ chỉ để làm log “nhìn đẹp”.
+This is usually the easiest case to scale. Do not pay synchronization overhead just to make logs “look neat”.
 
-### 3.2. Ordering theo business key
+### 3.2. Ordering by Business Key
 
-**Ví dụ:** Các giao dịch của cùng `account_id` phải áp dụng theo `event_seq` tăng dần, nhưng hai tài khoản khác nhau có thể chạy đồng thời.
+**Example:** Transactions for the same `account_id` must be applied in ascending `event_seq`, while two different accounts can run concurrently.
 
-Cách giải: bảo đảm **mọi sự kiện thuộc cùng account đi về cùng partition**, và worker xử lý tuần tự các sự kiện theo khóa đó:
+Solution: ensure **every event belonging to the same account goes to the same partition**, and the worker processes events sequentially for that key:
 
 ```text
 partition-0: account 10 -> seq 1,2,3 ; account 13 -> seq 1,2
 partition-1: account 11 -> seq 1,2,3
 partition-2: account 12 -> seq 1,2,3,4
 
-Các partition chạy song song.
-Trong mỗi account, seq phải tăng; giữa các account không đòi thứ tự.
+Partitions run in parallel.
+Within each account, seq must increase; across accounts no ordering is required.
 ```
 
-Có thể phân chia theo hash `account_id` hoặc dải `account_id`, miễn là tất cả bản ghi cùng key luôn ở **cùng một partition** trong một lần chạy và trên restart. Ví dụ SQL minh họa cho PostgreSQL với account ID không âm:
+You can partition by a hash of `account_id` or by `account_id` ranges, provided all records with the same key always land in **the same partition** within a run and across restarts. Illustrative SQL for PostgreSQL with non-negative account IDs:
 
 ```sql
 SELECT account_id, event_seq, event_id, amount
@@ -112,49 +112,49 @@ WHERE mod(account_id, :partitionCount) = :partitionIndex
 ORDER BY account_id ASC, event_seq ASC, event_id ASC;
 ```
 
-- `event_id` là tie-breaker duy nhất khi hai bản ghi có cùng `event_seq`.
-- `partitionCount` phải được cố định trong ngữ cảnh của **cùng một JobInstance**; thay số partition trong lúc restart có thể đổi owner của một account và phá vỡ checkpoint.
-- Lưu thêm snapshot/watermark ổn định để không vừa xử lý vừa thay đổi tập bản ghi đầu vào.
-- Reader của mỗi partition phải chạy tuần tự, và writer không phát sinh side effect bất đồng bộ làm đảo `event_seq`.
-- Nếu sự kiện có thể thiếu sequence, cần quy tắc phát hiện gap (ví dụ `seq=4` tới khi `seq=3` chưa tồn tại) và chính sách dừng/đợi/xử lý lỗi.
+- `event_id` acts as a unique tie-breaker if two records share the same `event_seq`.
+- `partitionCount` must remain fixed within the context of **the same JobInstance**; changing the partition count during a restart can change an account's owner and break checkpoints.
+- Also store a stable snapshot/watermark so the input record set does not change mid-processing.
+- Each partition's reader must run sequentially, and the writer must not produce asynchronous side effects that reorder `event_seq`.
+- If events can miss sequence numbers, you need a gap-detection rule (e.g., `seq=4` arrives when `seq=3` does not exist yet) and a halt/wait/error-handling policy.
 
-**Lưu ý:** Sắp xếp query không thay thế kiểm soát transaction hoặc tính nguyên tử của update trạng thái tài khoản. Cơ sở dữ liệu vẫn cần ràng buộc, optimistic/pessimistic lock hoặc quy tắc `expectedSequence` thích hợp.
+**Note:** Query sorting does not replace transaction control or atomic account-state updates. The database still needs appropriate constraints, optimistic/pessimistic locking, or an `expectedSequence` check.
 
-### 3.3. Ordering toàn cục của dữ liệu đầu ra
+### 3.3. Global Ordering of Output Data
 
-**Ví dụ:** Xuất một file thanh toán duy nhất bắt buộc được sắp theo `transaction_id` từ nhỏ tới lớn.
+**Example:** Exporting a single settlement file that must be sorted by `transaction_id` from lowest to highest.
 
-Cách giải thường phù hợp với batch dữ liệu lớn: **chia → xử lý song song → ghi staging riêng → hợp nhất có sort sau barrier**.
+A pattern well-suited for large batch data is: **partition → parallel processing → write separate staging → sorted merge after a barrier**.
 
 ```mermaid
 flowchart TD
-    S["Nguồn dữ liệu có snapshot cố định"] --> M["Manager: chia partition"]
-    M --> W0["Worker 0: ghi staging"]
-    M --> W1["Worker 1: ghi staging"]
-    M --> W2["Worker 2: ghi staging"]
-    W0 --> G["Barrier: tất cả thành công"]
+    S["Data source with fixed snapshot"] --> M["Manager: create partitions"]
+    M --> W0["Worker 0: write staging"]
+    M --> W1["Worker 1: write staging"]
+    M --> W2["Worker 2: write staging"]
+    W0 --> G["Barrier: all succeed"]
     W1 --> G
     W2 --> G
     G --> F["Merge Step: ORDER BY (sort_key, id)"]
-    F --> O["File / output cuối có thứ tự xác định"]
+    F --> O["Final file / output with deterministic order"]
 ```
 
-Trong Spring Batch, có thể định nghĩa `job.start(managerStep).next(mergeStep)`. `mergeStep` chỉ bắt đầu sau khi `managerStep` hoàn thành thành công theo flow cấu hình. Đây là barrier **giữa hai step**, không phải cam kết thứ tự bên trong các partition.
+In Spring Batch, you can define `job.start(managerStep).next(mergeStep)`. `mergeStep` only starts after `managerStep` completes successfully according to the configured flow. This is a barrier **between two steps**, not an ordering guarantee across partitions during execution.
 
-Nếu worker ghi các dải ID riêng không chồng lấn, **mỗi file đã được sort đúng trong dải**, có thể ghép file theo thứ tự dải để có đầu ra tăng dần. Nếu các partition phân phối theo hash hoặc các dải khóa chồng lấn theo sort key, phải **merge nhiều stream đã sort** hoặc dùng `ORDER BY` toàn cục tại bước cuối.
+If workers write non-overlapping ID ranges where **each file is already sorted within its range**, files can be concatenated in range order to produce ascending output. If partitions are distributed by hash or key ranges overlap on the sort key, you must **merge multiple sorted streams** or use a global `ORDER BY` in the final step.
 
-## 4. Ví dụ Java: chia dải ID và tạo manager/worker
+## 4. Java Example: Splitting ID Ranges and Creating Manager/Worker
 
-Giả sử bảng `orders` có khóa `id` dương, dữ liệu của một lần chạy được đóng băng tới `snapshotMaxId`. Ta dùng local partitioning để thấy rõ nguyên tắc; remote partitioning áp dụng được cùng thiết kế dữ liệu.
+Assume the `orders` table has a positive `id` key, and data for a run is frozen up to `snapshotMaxId`. We use local partitioning to make the principles clear; remote partitioning applies the same data design.
 
-### 4.1. Partitioner tạo các khoảng không chồng lấn
+### 4.1. Partitioner Creating Non-Overlapping Ranges
 
 ```java
 @Bean
 Partitioner orderRangePartitioner() {
     return gridSize -> {
         long firstId = 1;
-        long lastId = 900_000;  // Minh họa: thực tế lấy từ snapshot/job parameters.
+        long lastId = 900_000;  // Illustrative: in practice derive from snapshot/job parameters.
         int count = Math.max(1, gridSize);
         long width = (lastId - firstId + 1 + count - 1) / count;
 
@@ -176,13 +176,13 @@ Partitioner orderRangePartitioner() {
 }
 ```
 
-Khoảng `[fromId, toId]` không chồng lấn, phủ đủ dải `[1, 900000]`. Với 3 partition, ta nhận `[1,300000]`, `[300001,600000]`, `[600001,900000]`.
+The `[fromId, toId]` intervals do not overlap and fully cover `[1, 900000]`. With 3 partitions, you get `[1,300000]`, `[300001,600000]`, `[600001,900000]`.
 
-`LinkedHashMap` giúp mã ví dụ dễ đọc; **không được dùng thứ tự duyệt map làm bảo đảm thứ tự khởi chạy/commit**.
+`LinkedHashMap` keeps the sample readable; **never use map iteration order as a start/commit ordering guarantee**.
 
-Trong production, nếu ID bị khuyết hoặc dữ liệu lệch (skew), độ lớn dải ID chưa chắc tương ứng số bản ghi. Hãy đo số row/khối lượng thực tế trên mỗi partition để cân bằng thời gian hoàn thành.
+In production, if IDs have gaps or data is skewed, ID range width does not necessarily match record count. Measure actual row counts/workloads per partition to balance completion times.
 
-### 4.2. Cấu hình manager
+### 4.2. Configuring the Manager
 
 ```java
 @Bean
@@ -212,11 +212,11 @@ TaskExecutor partitionTaskExecutor() {
 }
 ```
 
-Manager có thể giao ba partition cùng lúc. `ThreadPoolTaskExecutor` kiểm soát concurrency; `gridSize` là số phần **gợi ý**, không phải thứ tự. Nếu worker xử lý nhanh/chậm khác nhau, thứ tự hoàn thành vẫn thay đổi.
+The manager can dispatch all three partitions simultaneously. `ThreadPoolTaskExecutor` controls concurrency; `gridSize` is a **hint** for the number of slices, not an ordering rule. If workers run at different speeds, completion order still varies.
 
-### 4.3. Reader sắp thứ tự ổn định trong từng partition
+### 4.3. Reader with Stable Sorting Within Each Partition
 
-Ví dụ Spring Batch 5.2.x: cấu hình `JdbcPagingItemReader` dưới `@StepScope`, nhận bounds từ `ExecutionContext` của `StepExecution` đang chạy.
+Spring Batch 5.2.x example: configuring `JdbcPagingItemReader` under `@StepScope`, receiving bounds from the running `StepExecution`'s `ExecutionContext`.
 
 ```java
 @Bean
@@ -240,18 +240,18 @@ JdbcPagingItemReader<Long> orderIdReader(
 }
 ```
 
-Ví dụ giả định reader chỉ đọc ID để writer cập nhật bảng staging. Các phần còn lại (transaction manager, worker step, `ItemWriter`, `DataSource`, schema metadata) do ứng dụng cấu hình. Nếu dùng paging theo các cột không duy nhất, **phải thêm tie-breaker duy nhất** vào sort key (chẳng hạn `(created_at, id)`) để hạn chế trùng/bỏ sót do thứ tự không xác định. Cần index phù hợp.
+This example assumes the reader reads only IDs for the writer to update a staging table. The remaining parts (transaction manager, worker step, `ItemWriter`, `DataSource`, metadata schema) are configured by the application. If paging by non-unique columns, **you must add a unique tie-breaker** to the sort key (such as `(created_at, id)`) to avoid duplicates or omissions caused by non-deterministic ordering. Proper indexes are required.
 
-**Phân biệt:** Truy vấn `ORDER BY id` hoặc `sortKeys(id ASC)` chỉ xác định thứ tự **trong worker này**. Worker khác vẫn có thể commit bản ghi ID lớn trước worker đang xử lý ID nhỏ.
+**Distinction:** `ORDER BY id` or `sortKeys(id ASC)` determines order **only within this worker**. Another worker can still commit a record with a larger ID before the worker processing smaller IDs.
 
-## 5. Thiết kế staging + merge để xuất dữ liệu đúng thứ tự
+## 5. Staging + Merge Design for Ordered Output
 
-Giả sử phải xuất toàn bộ `orders` thành một file CSV sắp theo `id ASC`. Worker không nên cùng append vào **một file chung** vì thread/transaction/network có thể làm bản ghi xen kẽ và việc append không rollback nguyên tử theo DB transaction.
+Suppose you must export all `orders` into a single CSV file sorted by `id ASC`. Workers must not append concurrently to **one shared file** because threads/transactions/network can interleave records and file appends do not roll back atomically with a DB transaction.
 
-Thiết kế dùng bảng staging, có khóa giúp ghi lại không trùng:
+Design with a staging table keyed to enable duplicate-free retries:
 
 ```sql
--- DDL minh họa cho PostgreSQL.
+-- Illustrative DDL for PostgreSQL.
 CREATE TABLE export_stage (
     run_key       varchar(100) NOT NULL,
     order_id      bigint       NOT NULL,
@@ -260,7 +260,7 @@ CREATE TABLE export_stage (
 );
 ```
 
-Mỗi worker ghi (hoặc upsert) theo cùng `run_key` xác định **một lần xử lý logic**. `run_key` cần giữ nguyên qua restart của cùng `JobInstance`, không lấy từ ID của từng `JobExecution` mới. Với PostgreSQL:
+Each worker writes (or upserts) under the same `run_key` identifying **one logical processing run**. `run_key` should remain unchanged across restarts of the same `JobInstance`, rather than using the ID of each new `JobExecution`. In PostgreSQL:
 
 ```sql
 INSERT INTO export_stage (run_key, order_id, csv_payload)
@@ -269,7 +269,7 @@ ON CONFLICT (run_key, order_id)
 DO UPDATE SET csv_payload = EXCLUDED.csv_payload;
 ```
 
-Sau khi manager step thành công, bước merge chạy **tuần tự**, đọc:
+After the manager step succeeds, the merge step runs **sequentially**, reading:
 
 ```sql
 SELECT order_id, csv_payload
@@ -278,7 +278,7 @@ WHERE run_key = :runKey
 ORDER BY order_id ASC;
 ```
 
-Sau đó ghi file tạm, flush/close, kiểm tra checksum/count rồi **publish** bằng cơ chế phù hợp với filesystem/object store. Chỉ publish khi file hoàn chỉnh; việc retry merge không được append thêm vào file đã publish.
+Then write a temporary file, flush/close, verify checksum/count, and **publish** using a mechanism appropriate for your filesystem/object store. Publish only when the file is complete; retrying the merge step must never append onto an already-published file.
 
 ```java
 @Bean
@@ -294,44 +294,44 @@ Job orderedExportJob(
 }
 ```
 
-**Điều kiện đúng của mô hình:**
+**Correctness conditions for this pattern:**
 
-1. Phân vùng tạo **đủ và không chồng lấn** trên snapshot xác định; trong một phân vùng dữ liệu không bị lọt do thay đổi trong lúc chạy.
-2. Staging không làm rơi record hoặc gây trùng kết quả; mỗi row gắn `run_key`.
-3. `mergeStep` có sort key duy nhất, cùng hướng sắp xếp của output yêu cầu.
-4. Nếu một partition fail, job không được publish file dở dang như kết quả thành công.
-5. Cleanup staging chỉ diễn ra sau khi publish và nghiệm thu; rollback/restart còn cần dữ liệu staging thì không xóa sớm.
+1. Partitioning creates **complete and non-overlapping** slices over a fixed snapshot; data within a partition is not missed due to mutations during execution.
+2. Staging neither drops records nor creates duplicate output; every row is scoped by `run_key`.
+3. `mergeStep` uses a unique sort key matching the required output sort direction.
+4. If any partition fails, the job must not publish a partial file as a successful output.
+5. Staging cleanup happens only after publish and verification; do not delete early if rollback/restart still depends on staging data.
 
-### Tối ưu cho dữ liệu rất lớn
+### Optimizing for Very Large Datasets
 
-Nếu cần xử lý hàng trăm triệu record, sort toàn cục sau khi ghi có thể là nút thắt mới. Có ba hướng:
+When handling hundreds of millions of records, a global post-write sort can become a new bottleneck. There are three options:
 
-- **Range partition trên cùng sort key:** mỗi worker tạo file riêng đã sort trong dải; bước ghép tuần tự theo `fromId ASC`. Cần xác minh mọi dải không chồng lấn.
-- **K-way merge:** khi mỗi worker tạo luồng đã sort nhưng dải khóa đan xen, đọc một phần tử đầu từ mỗi luồng bằng min-heap, xuất nhỏ nhất, rồi nạp phần tử kế tiếp từ luồng đó. Bộ nhớ xấp xỉ `O(P)` phần tử với `P` luồng; độ phức tạp tính toán xấp xỉ `O(N log P)`.
-- **Đẩy sort về DB:** bảng staging có index `(run_key, order_id)` giúp đọc theo thứ tự. Đo plan thực tế, I/O, spill-to-disk, pool và throughput; cách này đơn giản hơn nhưng có thể gây tải tập trung.
+- **Range partition on the same sort key:** each worker produces its own sorted file for its range; the merge step concatenates sequentially in `fromId ASC` order. You must verify all ranges are non-overlapping.
+- **K-way merge:** when each worker produces a sorted stream whose key ranges overlap, read the head element from each stream using a min-heap, emit the smallest, and pull the next element from that stream. Memory is approximately `O(P)` elements for `P` streams; computational complexity is approximately `O(N log P)`.
+- **Push sorting to the DB:** a staging table indexed by `(run_key, order_id)` supports ordered reads. Measure the actual query plan, I/O, spill-to-disk, connection pool, and throughput; this is simpler but can concentrate load.
 
-Không cố tạo đầu ra có thứ tự bằng cách cho nhiều worker tranh nhau ghi vào cùng một stream rồi “hy vọng” worker hoàn thành theo tên partition.
+Never attempt to produce ordered output by letting multiple workers race to write to the same stream and “hoping” workers finish in partition-name order.
 
-## 6. Khi nào phải bảo đảm thứ tự ngay trong quá trình xử lý?
+## 6. When Must Ordering Be Enforced During Processing Itself?
 
-Staging + merge chỉ giải quyết **thứ tự kết quả cuối**. Nó không phù hợp nếu mỗi hành động đã tạo side effect không thể đảo ngược, ví dụ:
+Staging + merge only solves **final output order**. It does not fit cases where each action creates irreversible side effects, such as:
 
-- Ghi bút toán có phụ thuộc vào số dư sau bút toán trước.
-- Phát sự kiện ra hệ thống ngoài với quy tắc `event_seq` phải tăng theo khách hàng.
-- Điều chỉnh tồn kho khi event “nhập” phải xảy ra trước event “xuất” tương ứng.
-- Gửi lệnh cập nhật trạng thái có điều kiện phiên bản (version) cho cùng một đối tượng.
+- Posting ledger entries that depend on the balance after the preceding entry.
+- Emitting events to an external system where `event_seq` must increase per customer.
+- Adjusting inventory where an “inbound” event must precede the corresponding “outbound” event.
+- Sending version-conditioned state update commands for the same entity.
 
-Với các trường hợp này, có ba chiến lược:
+For these cases, there are three strategies:
 
-| Chiến lược | Bảo đảm | Đánh đổi |
+| Strategy | Guarantee | Trade-off |
 | --- | --- | --- |
-| **Serialize theo business key** | Các sự kiện cùng key đi chung partition/consumer, xử lý tuần tự và kiểm tra sequence | Key “nóng” có thể là nút thắt; số partition cần ổn định |
-| **Tách tính toán và commit có thứ tự** | Tính toán song song phần độc lập, commit/publish theo sequence đã xác định | Cần coordinator, bộ đệm và cơ chế backpressure |
-| **Chạy tuần tự toàn bộ** | Dễ thiết lập thứ tự toàn cục nghiêm ngặt | Giảm throughput; phù hợp khi logic có phụ thuộc toàn cục thật sự |
+| **Serialize by business key** | Events with the same key go to the same partition/consumer, process sequentially, and check sequence | “Hot” keys can bottleneck; partition count must remain stable |
+| **Separate compute and ordered commit** | Compute independent parts in parallel; commit/publish in a defined sequence | Needs coordinator, buffers, and backpressure |
+| **Run entirely sequentially** | Simplest way to enforce strict global ordering | Lower throughput; fits when logic has genuine global dependencies |
 
-**Ví dụ serialize theo tài khoản:** Với `account_id = 42`, worker chỉ được áp dụng `seq = 101` sau khi `seq = 100` đã commit thành công. Nếu hai transaction có cùng `account_id` vào hai worker khác nhau, cần khóa/sequence gate ở nơi ghi hoặc thiết kế phân vùng lại. `ORDER BY` ở mỗi worker không đủ nếu cùng key bị chia ra nhiều worker.
+**Per-account serialization example:** For `account_id = 42`, a worker may apply `seq = 101` only after `seq = 100` has committed successfully. If two transactions with the same `account_id` reach two different workers, you need a lock/sequence gate at the write site or a redesigned partitioning scheme. `ORDER BY` inside each worker is insufficient if the same key is split across multiple workers.
 
-Có thể dùng kiểm tra optimistic concurrency:
+Optimistic concurrency checks can be used:
 
 ```sql
 UPDATE account_state
@@ -341,75 +341,75 @@ WHERE account_id = :accountId
   AND last_event_seq = :expectedPrevSeq;
 ```
 
-Nếu số row cập nhật là 0, phải phân biệt **event trùng**, **event đi trước/gap**, hoặc **ghi song song**; xử lý theo chính sách nghiệp vụ. Ví dụ trên chỉ minh họa sequence guard: việc tính `nextBalance`, transaction boundary và lịch sử event cũng cần được bảo đảm nguyên tử; không tự suy luận “0 row = retry vô hạn”.
+If 0 rows are updated, distinguish between a **duplicate event**, an **early/gap event**, or a **concurrent write**, and handle per business policy. The example above only illustrates the sequence guard: computing `nextBalance`, transaction boundaries, and event history must also be guaranteed atomic; never assume “0 rows = retry indefinitely”.
 
-## 7. Restart, retry và ordering
+## 7. Restart, Retry, and Ordering
 
-Một số sai lệch chỉ xuất hiện khi job lỗi rồi restart:
+Some discrepancies appear only when a job fails and restarts:
 
-| Kịch bản | Nguy cơ | Biện pháp |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| `partition-2` hoàn tất trước khi `partition-1` fail | Side effect của ID lớn đã xảy ra trước ID nhỏ | Chỉ dùng nếu side effect độc lập; nếu cần output toàn cục, hoãn publish tới merge |
-| Restart chạy lại partition thất bại | Partition đã hoàn tất có thể không chạy lại | Không dựa vào thứ tự chạy lại để tạo thứ tự xuất; đọc metadata và staging |
-| `gridSize` đổi giữa các lần chạy | Cách chia range/hash thay đổi, checkpoint không còn tương ứng | Giữ version/chính sách partition ổn định theo `JobInstance` |
-| Message remote bị redeliver | Cùng partition/record có thể gây side effect lặp | Idempotency key, unique constraint, xác minh trạng thái hiện tại và chính sách retry |
-| Tập dữ liệu đầu vào có insert/update giữa lúc chạy | Paging/biên partition có thể lọt hoặc xử lý trùng record | Snapshot/watermark, isolation phù hợp, keyset paging và quy tắc xử lý dữ liệu đến muộn |
-| Merge fail khi file xuất gần xong | File dở dang có thể được người dùng đọc nhầm | Ghi ra tên tạm, publish atomically nếu storage hỗ trợ hoặc dùng manifest/pointer đã xác thực |
+| `partition-2` finishes before `partition-1` fails | Side effects for larger IDs already occurred before smaller IDs | Use only if side effects are independent; for global output, defer publish until merge |
+| Restart re-runs failed partitions | Already-completed partitions may not re-run | Do not rely on rerun order to construct output order; read metadata and staging |
+| `gridSize` changes between runs | Range/hash partitioning changes, checkpoints no longer align | Keep partition version/policy fixed per `JobInstance` |
+| Remote messages are redelivered | Same partition/record can cause repeated side effects | Idempotency keys, unique constraints, current-state verification, and retry policy |
+| Input dataset receives inserts/updates mid-run | Paging/partition boundaries can drop or duplicate records | Snapshots/watermarks, proper isolation, keyset paging, and late-data handling rules |
+| Merge fails when export file is nearly finished | Partial file might be misread by consumers | Write to a temporary name, publish atomically if storage supports it, or use a verified manifest/pointer |
 
-`StepExecutionSplitter` được thiết kế hỗ trợ restart và phân biệt các `StepExecution` cần chạy lại. **Restartability bảo vệ metadata thực thi, không tự bảo đảm thứ tự nghiệp vụ hoặc exactly-once của side effect ở hệ thống ngoài.**
+`StepExecutionSplitter` is designed to support restarts and distinguish which `StepExecution`s must be re-executed. **Restartability protects execution metadata; it does not automatically guarantee business ordering or exactly-once side effects in external systems.**
 
-Trong mô hình remote partitioning, reply/broker delivery cũng có thể đến đảo thứ tự. Vì vậy phải nhận diện bản ghi theo **business key + sequence** hoặc **run key + record ID**, không dùng “thứ tự message tới” làm sort key.
+In remote partitioning, replies/broker deliveries can also arrive out of order. Therefore, identify records by **business key + sequence** or **run key + record ID**, never using “message arrival order” as a sort key.
 
-## 8. Kiểm thử ordering dưới concurrency thực tế
+## 8. Testing Ordering Under Realistic Concurrency
 
-Không chỉ chạy thử một lần trên dữ liệu nhỏ. Tạo test cố tình làm worker hoàn tất đảo thứ tự: partition có ID cao ngủ ngắn hơn, partition thấp xử lý chậm hơn, có retry và có worker bị dừng giữa chunk.
+Do not run just a single test on tiny data. Create tests that intentionally force workers to finish out of order: make higher-ID partitions sleep less, lower-ID partitions run slower, inject retries, and kill a worker mid-chunk.
 
-### 8.1. Invariant cần xác minh
+### 8.1. Invariants to Verify
 
-- **Đủ và duy nhất:** tập ID đầu ra bằng tập ID đầu vào cần xử lý; không bỏ sót/nhân đôi.
-- **Đúng thứ tự toàn cục (nếu yêu cầu):** với mỗi hai row liên tiếp, `(sort_key, id)` không giảm và tie-breaker xác định.
-- **Đúng thứ tự theo key (nếu yêu cầu):** `event_seq` của từng `account_id` tăng theo quy tắc, không có lỗ hổng không được phép.
-- **Tách biệt giữa các lần chạy:** staging của hai `run_key` không bị trộn.
-- **Restart an toàn:** kết quả sau lần chạy lại giống kết quả chạy hoàn chỉnh một lần (về tập bản ghi và thứ tự), không cần giống timestamp hay thứ tự hoàn thành partition.
+- **Complete and unique:** the output ID set equals the target input ID set; no omissions or duplicates.
+- **Globally ordered (if required):** for every two consecutive rows, `(sort_key, id)` is non-decreasing with a deterministic tie-breaker.
+- **Ordered per key (if required):** `event_seq` for each `account_id` increases per rules, with no disallowed gaps.
+- **Isolated across runs:** staging data from two different `run_key`s never mixes.
+- **Restart-safe:** output after restart matches a clean single run (in record set and ordering), without needing identical timestamps or partition completion order.
 
-### 8.2. Bộ kiểm thử gợi ý
+### 8.2. Recommended Test Suite
 
-1. Tạo 10.000 record, cố ý trộn thứ tự insert và có sort key trùng nhưng ID khác.
-2. Chạy với `gridSize=1, 2, 4, 8` và pool/worker chậm nhanh khác nhau; so sánh kết quả nghiệp vụ.
-3. Cố ý làm `partition-0` chậm và `partition-3` nhanh; xác nhận file cuối vẫn sort đúng.
-4. Gây exception giữa chunk, restart cùng `JobInstance`; đối chiếu count, checksum và unique key.
-5. Với hệ thống message, gửi trùng/đảo reply, kiểm tra xử lý idempotent và timeout.
-6. Thêm dữ liệu đầu vào giữa lúc job chạy; kiểm tra quy tắc snapshot/watermark.
-7. Chạy hai job đồng thời với `run_key` khác nhau, kiểm tra không trộn staging/output.
+1. Generate 10,000 records, intentionally shuffling insert order and including duplicate sort keys with distinct IDs.
+2. Run with `gridSize=1, 2, 4, 8` and varying fast/slow worker pools; compare business outputs.
+3. Intentionally make `partition-0` slow and `partition-3` fast; verify the final file is still properly sorted.
+4. Throw an exception mid-chunk and restart the same `JobInstance`; reconcile counts, checksums, and unique keys.
+5. For messaging systems, send duplicate/reordered replies and verify idempotent handling and timeouts.
+6. Insert new input data mid-run; verify snapshot/watermark rules.
+7. Run two jobs concurrently with different `run_key`s and verify staging/output isolation.
 
-Đo đồng thời `elapsed time`, p95/p99 thời gian mỗi partition, queue lag, commit latency, DB lock wait, kích thước staging, thời gian merge và số lần retry. Nếu bước merge chiếm phần lớn tổng thời gian, tăng worker thêm có thể không còn giúp tăng throughput.
+Simultaneously measure `elapsed time`, p95/p99 per-partition duration, queue lag, commit latency, DB lock waits, staging size, merge duration, and retry counts. If the merge step dominates total runtime, adding more workers may no longer improve throughput.
 
-## 9. Ma trận quyết định
+## 9. Decision Matrix
 
-| Yêu cầu nghiệp vụ | Cấu trúc phù hợp | Điều cần bảo vệ |
+| Business Requirement | Appropriate Architecture | What Must Be Protected |
 | --- | --- | --- |
-| Cập nhật độc lập theo primary key, không cần output có thứ tự | Partitioning song song, writer idempotent | Tập bản ghi đúng, tránh trùng và lock contention |
-| Báo cáo cuối phải sort toàn cục | Partition → staging → merge/sort | Barrier thành công, sort key duy nhất, publish nguyên vẹn |
-| File đầu ra sort theo key có thể chia dải | Range partition → file riêng đã sort → concat theo dải | Dải không chồng lấn, sort trong mỗi file, manifest xác thực |
-| Sự kiện phải đúng thứ tự theo customer/account | Affinity theo business key + worker tuần tự + sequence guard | Không split cùng key, checkpoint và xử lý gap |
-| Mỗi thao tác phụ thuộc vào kết quả thao tác trước trên toàn bộ dữ liệu | Sequential step hoặc commit coordinator | Bảo đảm thứ tự nghiệp vụ, giới hạn mức song song hữu ích |
-| Muốn đồng thời tính toán nặng nhưng xuất theo sequence | Parallel compute + ordered commit/publish | Buffer bounded, backpressure, retry và tránh deadlock |
+| Independent updates by primary key, ordered output not needed | Parallel partitioning, idempotent writer | Exact record set, avoiding duplicates and lock contention |
+| Final report must be globally sorted | Partition → staging → merge/sort | Completion barrier, unique sort key, atomic publish |
+| Output file sorted by range-splittable key | Range partition → separate sorted files → range-ordered concat | Non-overlapping ranges, per-file sorting, verified manifest |
+| Events must follow order per customer/account | Business-key affinity + sequential worker + sequence guard | Never split same key, checkpoints, and gap handling |
+| Every operation depends on prior result across all data | Sequential step or commit coordinator | Preserve business order, cap parallelism where useful |
+| Heavy parallel computation needed alongside sequenced output | Parallel compute + ordered commit/publish | Bounded buffers, backpressure, retries, deadlock avoidance |
 
-### Checklist trước khi đưa vào production
+### Pre-Production Checklist
 
-- [ ] Có định nghĩa ordering cần bảo đảm ở **cấp nào**, với **sort key và tie-breaker nào**.
-- [ ] Biên phân vùng, snapshot và partition name giữ ổn định qua restart.
-- [ ] Không coi thứ tự map/partition name/queue delivery là thứ tự nghiệp vụ.
-- [ ] Không có writer bất đồng bộ khiến event cùng key đảo thứ tự ngoài ý muốn.
-- [ ] Mọi side effect có idempotency hoặc cơ chế chống phát lại rõ ràng.
-- [ ] Nếu cần thứ tự output toàn cục, chỉ publish sau khi tất cả partition hoàn thành thành công và merge được kiểm chứng.
-- [ ] Có test đảo thứ tự hoàn thành, restart, trùng message, skew và dữ liệu đến muộn.
-- [ ] Có metric/alert cho partition chậm, thời gian barrier và merge, queue lag, lỗi thứ tự/sequence gap.
+- [ ] Defined explicitly **at which level** ordering is guaranteed, with which **sort key and tie-breaker**.
+- [ ] Partition boundaries, snapshots, and partition names stay stable across restarts.
+- [ ] Map order, partition names, and queue delivery order are never treated as business order.
+- [ ] No asynchronous writer inadvertently reorders events sharing the same key.
+- [ ] Every side effect has idempotency or explicit replay protection.
+- [ ] If global output order is required, publish happens only after all partitions succeed and merge is verified.
+- [ ] Tests cover out-of-order completion, restarts, duplicate messages, skew, and late-arriving data.
+- [ ] Metrics/alerts exist for slow partitions, barrier and merge durations, queue lag, and ordering/sequence-gap errors.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `PartitionStep`, `PartitionHandler`, `Partitioner`, `gridSize` và restart.
-- [Spring Batch 5.2 API — StepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/StepExecutionSplitter.html): cách sinh tập `StepExecution` và gợi ý về số partition.
-- [Spring Batch Reference — Spring Batch Architecture](https://docs.spring.io/spring-batch/reference/spring-batch-architecture.html): yêu cầu tránh tranh chấp tài nguyên khi xử lý song song.
+- [Spring Batch 5.2 Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `PartitionStep`, `PartitionHandler`, `Partitioner`, `gridSize`, and restarts.
+- [Spring Batch 5.2 API — StepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/StepExecutionSplitter.html): how `StepExecution` sets are generated and partition count hints.
+- [Spring Batch Reference — Spring Batch Architecture](https://docs.spring.io/spring-batch/reference/spring-batch-architecture.html): requirements for avoiding resource contention during parallel processing.
 
-**Ghi nhớ:** **Partitioning là công cụ chia và chạy công việc song song, không phải cơ chế sắp thứ tự**. Muốn tốc độ cao mà vẫn đúng, hãy giữ thứ tự ở phạm vi hẹp nhất nghiệp vụ thực sự cần (thường là business key); khi cần output toàn cục, đặt một bước merge rõ ràng sau khi các partition đã hoàn thành thành công.
+**Remember:** **Partitioning is a tool for splitting and running work in parallel, not an ordering mechanism**. To achieve high speed while staying correct, keep ordering within the narrowest scope the business genuinely requires (typically the business key); when global output order is needed, place an explicit merge step after partitions succeed.

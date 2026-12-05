@@ -1,16 +1,16 @@
-# Embedded không kiểm soát
+# Uncontrolled embedding
 
-Spring HATEOAS cho phép một representation chứa cả link điều hướng và resource nhúng. Trong HAL, link nằm trong _links còn nội dung nhúng nằm trong _embedded. Embedded giúp client lấy được dữ liệu liên quan trong cùng response, giảm số request tiếp theo và tạo trải nghiệm liền mạch.
+Spring HATEOAS allows a representation to contain both navigation links and embedded resources. In HAL, links live under _links while embedded content lives under _embedded. Embedding helps clients retrieve related data in the same response, reducing follow-up requests and providing a smoother experience.
 
-Vấn đề xuất hiện khi API nhúng mọi quan hệ mà domain model có, không giới hạn số lượng, độ sâu hoặc kích thước dữ liệu. Một response đơn hàng có thể kéo theo khách hàng, địa chỉ, từng dòng hàng, sản phẩm, nhà cung cấp, tồn kho, lịch sử và các đơn hàng liên quan. Kết quả là payload lớn, query tăng theo số item, dữ liệu bị lặp, quyền truy cập khó kiểm soát và client phụ thuộc chặt vào cấu trúc nội bộ.
+The problem arises when an API embeds every relationship present in the domain model, without bounding count, depth, or data size. A single order response may pull in the customer, address, every line item, product, supplier, inventory, history, and related orders. The result is oversized payloads, query counts growing with item count, duplicated data, hard-to-enforce access controls, and clients tightly coupled to internal structures.
 
-Đây là anti-pattern **embedded không kiểm soát**: server biến một resource thành bản sao của cả object graph thay vì thiết kế representation phục vụ đúng nhu cầu điều hướng của client.
+This is the **uncontrolled embedding** anti-pattern: the server turns a resource into a dump of the entire object graph instead of designing representations tailored to the client's navigation needs.
 
-## Embedded và link giải quyết hai nhu cầu khác nhau
+## Embedding and linking solve different problems
 
-Link cho biết client có thể đi tới resource liên quan ở đâu và quan hệ của nó với resource hiện tại là gì. Embedded cung cấp một phần nội dung của resource liên quan ngay trong response hiện tại.
+Links tell the client where to reach a related resource and what relationship it bears to the current resource. Embedding delivers part of the related resource's content directly inside the current response.
 
-Ví dụ response HAL cho đơn hàng:
+Example HAL response for an order:
 
 ~~~json
 {
@@ -36,104 +36,104 @@ Ví dụ response HAL cho đơn hàng:
 }
 ~~~
 
-Trong ví dụ, client nhận ngay tên khách hàng để hiển thị cạnh đơn hàng, nhưng vẫn có link tới resource khách hàng đầy đủ và collection các dòng hàng. Embedded customer là một preview; link customer là entry point tới resource độc lập.
+In this example, the client immediately receives the customer's name to display beside the order, while still having links to the full customer resource and the line-items collection. The embedded customer is a preview; the customer link is the entry point to the standalone resource.
 
-Hai cách này không loại trừ nhau. Một relation có thể có link để điều hướng và có embedded preview để client sử dụng ngay. Tuy nhiên, preview phải có phạm vi rõ ràng, không khiến client hiểu nhầm rằng đó là toàn bộ resource đích.
+These two approaches are not mutually exclusive. A relation can have both a link for navigation and an embedded preview for immediate use. However, the preview must have a well-defined scope so clients do not mistake it for the complete target resource.
 
-## Vì sao nhúng mọi thứ gây hại?
+## Why does embedding everything cause harm?
 
-Giả sử một trang có 30 đơn hàng. Mỗi đơn có 5 dòng hàng; mỗi dòng nhúng sản phẩm; mỗi sản phẩm lại nhúng nhà cung cấp và danh sách kho. Chỉ một request collection có thể tạo ra hàng trăm hoặc hàng nghìn object và link.
+Suppose one page contains 30 orders. Each order has 5 line items; each line embeds a product; each product embeds a supplier and warehouse list. A single collection request can generate hundreds or thousands of objects and links.
 
-Các chi phí thường tăng cùng nhau:
+Multiple costs tend to rise together:
 
-| Chi phí | Hậu quả của embedded không giới hạn |
+| Cost | Consequence of unbounded embedding |
 | --- | --- |
-| Database | Lazy loading và N+1 query khi assembler duyệt từng quan hệ |
-| CPU | Chuyển đổi nhiều object, tạo nhiều link và serialize JSON |
-| Bộ nhớ | Giữ object graph lớn trong heap cho một response |
-| Network | Payload tăng, thời gian truyền và parse ở client tăng |
-| Cache | Một thay đổi nhỏ ở resource con làm response cha cần cập nhật hoặc revalidate |
-| Bảo mật | Dễ đưa nhầm trường nhạy cảm hoặc dữ liệu ngoài phạm vi quyền của caller |
-| Hợp đồng API | Client phụ thuộc vào nhiều cấu trúc lồng nhau và khó nâng cấp độc lập |
+| Database | Lazy loading and N+1 queries as the assembler traverses relationships |
+| CPU | Converting many objects, building many links, and serializing JSON |
+| Memory | Holding large object graphs in heap for a single response |
+| Network | Larger payloads, higher transfer times, and slower client parsing |
+| Cache | A minor change to a child resource forces parent responses to update or revalidate |
+| Security | Easy to accidentally include sensitive fields or data outside the caller's permissions |
+| API contract | Clients couple to deeply nested structures and become hard to evolve independently |
 
-Độ lớn của response không chỉ phụ thuộc số item ở collection gốc. Nếu mỗi item nhúng một collection con, số object có thể tăng theo tích của các cardinality ở từng tầng. Ví dụ 30 đơn × 5 dòng hàng × 2 thông tin liên quan đã có thể tạo ra hàng trăm node trước khi tính các link và metadata.
+Response size does not depend solely on the root collection's item count. If each item embeds a child collection, object counts can multiply across every level's cardinality. For example, 30 orders × 5 line items × 2 related records already creates hundreds of nodes before counting links and metadata.
 
-## Các biểu hiện của anti-pattern
+## Manifestations of the anti-pattern
 
-### Nhúng toàn bộ object graph
+### Embedding the entire object graph
 
-Assembler lấy JPA entity rồi trả trực tiếp các quan hệ. Jackson hoặc HAL serializer tiếp tục đi qua các getter và vô tình tải thêm dữ liệu.
+An assembler takes a JPA entity and returns its relationships directly. Jackson or the HAL serializer keeps traversing getters and inadvertently loads additional data.
 
 ~~~java
-// Anti-pattern minh họa: trả entity với quan hệ rộng.
+// Anti-pattern example: returning an entity with broad relationships.
 @GetMapping("/orders/{id}")
 Order get(@PathVariable UUID id) {
     return orderRepository.findById(id).orElseThrow();
 }
 ~~~
 
-Entity có thể có quan hệ hai chiều như Order → Customer → Orders → Customer. Nếu không có kiểm soát, response có thể lặp sâu, gây recursion, lỗi serialize hoặc buộc phải thêm annotation JSON chỉ để né vòng tham chiếu.
+Entities may have bidirectional relationships such as Order → Customer → Orders → Customer. Without controls, serialization can recurse deeply, fail with serialization errors, or force JSON annotations just to dodge reference cycles.
 
-API nên định nghĩa representation riêng và chọn rõ trường nào được xuất hiện. Không dùng entity persistence làm hợp đồng HTTP.
+The API should define dedicated representations and explicitly choose which fields appear. Never use persistence entities as the HTTP contract.
 
-### Nhúng collection không giới hạn
+### Embedding unbounded collections
 
-Một đơn hàng có thể có hàng nghìn dòng hàng hoặc một khách hàng có hàng chục nghìn giao dịch. Nhúng toàn bộ collection vào item response khiến request GET tưởng như nhỏ nhưng thực tế trở thành bulk download.
+An order might have thousands of line items, or a customer might have tens of thousands of transactions. Embedding the entire collection in an item response turns what looks like a small GET request into a bulk download.
 
-Nếu collection có thể tăng theo thời gian, hãy coi nó là một resource có URI và pagination riêng. Parent representation chỉ cần link tới collection đó, hoặc một preview có giới hạn nếu có lý do sản phẩm rõ ràng.
+If a collection can grow over time, treat it as a separate resource with its own URI and pagination. The parent representation only needs a link to that collection, or a strictly bounded preview if there is a clear product reason.
 
-### Nhúng cùng một resource lặp lại trong collection
+### Embedding the same resource repeatedly across a collection
 
-Một trang có 50 đơn hàng nhưng chỉ có 4 khách hàng. Nếu mỗi đơn hàng nhúng lại toàn bộ customer object, response lặp cùng dữ liệu nhiều lần. Khi thông tin customer thay đổi, nhiều bản sao trong response có thể không đồng nhất nếu được lấy ở các thời điểm khác nhau.
+A page has 50 orders belonging to only 4 customers. If each order re-embeds the full customer object, the response duplicates the same data dozens of times. When customer data updates, copies within the same response could even become inconsistent if fetched at different moments.
 
-Có thể nhúng preview nhỏ, ổn định như tên hiển thị và tier. Với profile lớn hoặc dữ liệu thay đổi độc lập, dùng link customer để client tải resource khi cần.
+You can embed a small, stable preview such as display name and tier. For large profiles or independently changing data, use a customer link so clients fetch the resource when needed.
 
-### Nhúng dữ liệu ít liên quan tới tác vụ
+### Embedding data unrelated to the task
 
-Client đang hiển thị danh sách đơn hàng có thể chỉ cần mã đơn, trạng thái, tổng tiền và tên khách hàng. Nhúng audit history, địa chỉ đầy đủ, payment details và thông tin kho làm tăng payload mà màn hình không sử dụng.
+A client rendering an order list may only need order code, status, total amount, and customer name. Embedding audit history, full addresses, payment details, and warehouse information inflates the payload with data the screen never uses.
 
-Representation nên phản ánh nhu cầu của resource và tác vụ phổ biến. Nếu client cần chi tiết chuyên sâu, cung cấp resource con có link riêng.
+Representations should reflect the resource and common client tasks. When a client needs deep details, expose a sub-resource with its own link.
 
-### Nhúng dữ liệu nhạy cảm vì đã có quyền đọc parent
+### Embedding sensitive data simply because the caller can read the parent
 
-Quyền đọc đơn hàng không tự động có nghĩa là caller được đọc mọi trường của khách hàng, thông tin thanh toán hoặc ghi chú nội bộ. Nếu assembler nhúng toàn bộ đối tượng liên quan, API có thể vô tình vượt qua ranh giới authorization.
+Permission to read an order does not automatically grant permission to read all customer fields, payment details, or internal notes. When an assembler embeds entire related objects, the API can inadvertently bypass authorization boundaries.
 
-Mỗi embedded resource và từng trường nhạy cảm cần tuân theo policy truy cập tương ứng. Việc bỏ link hoặc không nhúng dữ liệu chỉ hỗ trợ discoverability; endpoint resource đích vẫn phải kiểm tra quyền khi được gọi trực tiếp.
+Every embedded resource and sensitive field must obey its corresponding access policy. Omitting a link or skipping embedded data only aids discoverability; the target resource endpoint must still check permissions when called directly.
 
-## Quy tắc quyết định nên embed hay link
+## Rules for deciding whether to embed or link
 
-Chỉ nhúng một resource khi phần nội dung đó nhỏ, có giới hạn, liên quan trực tiếp tới tác vụ hiện tại và caller được phép xem. Nếu một trong các điều kiện không đúng, hãy ưu tiên link.
+Embed a resource only when that content is small, bounded, directly relevant to the current task, and permitted for the caller. If any of those conditions does not hold, prefer a link.
 
-| Tiêu chí | Embed phù hợp khi | Link phù hợp khi |
+| Criterion | Embedding fits when | Linking fits when |
 | --- | --- | --- |
-| Kích thước | Preview nhỏ, số trường ít | Resource lớn hoặc có nhiều quan hệ |
-| Cardinality | Một resource hoặc collection nhỏ, có giới hạn cứng | Collection có thể tăng không giới hạn |
-| Mức sử dụng | Hầu hết client cần ngay | Chỉ một số client hoặc một số màn hình cần |
-| Vòng đời | Dữ liệu ít thay đổi và gắn chặt với tác vụ | Resource thay đổi độc lập hoặc có cache riêng |
-| Quyền | Cùng phạm vi truy cập đã được xác nhận | Có policy riêng hoặc cần kiểm tra quyền độc lập |
-| Pagination | Không cần phân trang riêng | Có sort, filter hoặc pagination riêng |
-| Tiến hóa | Hợp đồng preview nhỏ và ổn định | Resource có thể phát triển độc lập |
+| Size | Small preview with few fields | Large resource or many relationships |
+| Cardinality | Single resource or small, hard-bounded collection | Collection can grow without bound |
+| Usage | Most clients need it immediately | Only some clients or screens need it |
+| Lifecycle | Data changes rarely and is tightly bound to the task | Resource changes independently or has separate caching |
+| Authorization | Same verified access scope | Separate policy or independent permission checks needed |
+| Pagination | No separate pagination required | Has its own sorting, filtering, or pagination |
+| Evolution | Preview contract is small and stable | Resource can evolve independently |
 
-Không có quy tắc rằng mọi quan hệ to-one đều phải embed hoặc mọi quan hệ to-many đều phải link. Cardinality là tín hiệu quan trọng, nhưng quyết định cuối cùng dựa trên nhu cầu client, kích thước, quyền và vòng đời dữ liệu.
+There is no rule that every to-one relationship must be embedded or every to-many relationship must be linked. Cardinality is a strong signal, yet the final choice depends on client needs, size, permissions, and data lifecycle.
 
-## Thiết kế preview có giới hạn
+## Designing bounded previews
 
-Một preview nên:
+A preview should:
 
-- Chỉ chứa trường client thường dùng trong ngữ cảnh hiện tại.
-- Có kích thước và số lượng tối đa xác định.
-- Không chứa dữ liệu bí mật hoặc trường chỉ dành cho resource đích.
-- Có relation rõ nghĩa.
-- Có link tới resource đầy đủ khi client cần thêm thông tin.
-- Không lồng tiếp các collection lớn hoặc object graph không giới hạn.
+- Include only fields clients commonly need in the current context.
+- Have a defined maximum size and item count.
+- Exclude secrets or fields belonging solely to the target resource.
+- Have a clear relation name.
+- Include a link to the full resource when clients need more detail.
+- Avoid nesting further large collections or unbounded object graphs.
 
-Ví dụ đơn hàng có thể embed customer preview gồm displayName và tier, đồng thời giữ link customer. Dòng hàng có thể chỉ embed sku, productName và quantity; thông tin tồn kho, mô tả dài và lịch sử giá nằm ở resource khác.
+For example, an order can embed a customer preview containing displayName and tier while keeping the customer link. Line items might embed only sku, productName, and quantity; stock levels, long descriptions, and price history live in separate resources.
 
-Nếu cần hiển thị ba dòng hàng gần nhất, đặt relation riêng như recentItems và công bố link items tới collection đầy đủ. Không dùng cùng một relation để biểu diễn một phần collection rồi khiến client hiểu đó là toàn bộ danh sách.
+If you need to display the three most recent line items, give them a distinct relation such as recentItems and publish an items link to the full collection. Do not reuse the same relation for a partial subset and mislead clients into thinking it is the full list.
 
-## Dùng HalModelBuilder để embed có chủ đích
+## Using HalModelBuilder for intentional embedding
 
-Spring HATEOAS cung cấp HalModelBuilder để xây HAL representation có embedded document và preview gắn với link. Ví dụ sau chỉ nhúng customer summary, còn link customer dẫn tới resource đầy đủ:
+Spring HATEOAS provides HalModelBuilder to construct HAL representations containing embedded documents and link-associated previews. The following example embeds only a customer summary while the customer link points to the full resource:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -198,13 +198,13 @@ class OrderController {
 }
 ~~~
 
-preview(...).forLink(customer) đưa preview vào _embedded theo relation của link và đồng thời giữ link customer trong _links. Client có thể hiển thị tên khách hàng ngay, sau đó theo link để lấy profile chi tiết.
+preview(...).forLink(customer) places the preview into _embedded under the link's relation while keeping the customer link in _links. The client can display the customer name immediately, then follow the link for the detailed profile.
 
-OrderView là DTO được query service chuẩn bị trước; nó chỉ chứa dữ liệu cần cho response này. Ví dụ giả định OrderQueryService lấy order và customer preview bằng một query projection hoặc một fetch plan có giới hạn. Không gọi repository riêng cho từng trường từ assembler.
+OrderView is a DTO prepared beforehand by the query service; it contains only the data needed for this response. This example assumes OrderQueryService retrieves both the order and customer preview using a query projection or bounded fetch plan. Never issue separate repository calls per field from the assembler.
 
-## Embed collection nhỏ và giữ link tới collection đầy đủ
+## Embedding small collections while linking to the full collection
 
-Khi sản phẩm cần hiển thị vài item gần đây ngay trên trang đơn hàng, có thể nhúng một preview collection với giới hạn rõ ràng. Link items vẫn dẫn tới collection có pagination:
+When the product needs to display a few recent items directly on the order page, you can embed a strictly bounded preview collection. The items link still leads to the paginated collection:
 
 ~~~java
 import java.util.List;
@@ -225,7 +225,7 @@ RepresentationModel<?> toOrderModel(
 
     if (recentItems.size() > 3) {
         throw new IllegalArgumentException(
-            "Preview chỉ được chứa tối đa 3 item");
+            "Preview must contain at most 3 items");
     }
 
     return HalModelBuilder.halModelOf(order.summary())
@@ -239,13 +239,13 @@ RepresentationModel<?> toOrderModel(
 }
 ~~~
 
-Giới hạn ba item là quy tắc ví dụ của hợp đồng API; chọn con số theo yêu cầu giao diện và dữ liệu đo được. Query lấy preview cũng phải áp dụng LIMIT tương ứng ở database, không tải toàn bộ collection rồi cắt bằng Java.
+The three-item cap is an example API contract rule; choose the limit based on UI requirements and measured data. The query fetching the preview must also apply the corresponding LIMIT at the database rather than loading the entire collection and slicing in Java.
 
-Relation recent-order-items nói rõ đây là preview. Link items dẫn tới resource collection đầy đủ, nơi client có thể dùng sort, filter và pagination. Nếu preview rỗng nhưng API muốn công bố collection rỗng, HalModelBuilder.embed(collection, LinkRelation) cho phép chỉ định relation tường minh.
+The recent-order-items relation makes clear that this is a preview. The items link leads to the full collection resource, where clients can use sorting, filtering, and pagination. If the preview is empty and the API still wants to publish an empty collection, HalModelBuilder.embed(collection, LinkRelation) lets you specify the relation explicitly.
 
-## Không để quan hệ hai chiều tạo embedded cycle
+## Do not let bidirectional relationships create embedded cycles
 
-Domain model có thể có quan hệ hai chiều:
+Domain models may contain bidirectional relationships:
 
 ~~~text
 Customer
@@ -255,29 +255,29 @@ Customer
                     └── ...
 ~~~
 
-Không chuyển cấu trúc này trực tiếp thành embedded representation. Chọn một chiều để nhúng preview và dùng link ở chiều ngược lại. Ví dụ:
+Do not map this structure directly into embedded representations. Choose one direction for embedding a preview and use links in the reverse direction. For example:
 
-- Order có thể embed customer preview.
-- Customer chỉ có link orders tới collection đơn hàng.
-- Order không embed lại customer đầy đủ trong mỗi item của collection đó.
+- An Order can embed a customer preview.
+- A Customer only has an orders link to its orders collection.
+- An Order does not re-embed the full customer inside every item of that collection.
 
-Độ sâu embedded nên được giới hạn theo hợp đồng, thường chỉ một hoặc hai tầng có chủ đích. Nếu client cần đi sâu hơn, nó có thể theo link của resource con.
+Embedded depth should be capped by contract, typically one or two intentional levels. If the client needs to drill deeper, it can follow links on child resources.
 
-## Không để JPA lazy loading quyết định response
+## Do not let JPA lazy loading dictate the response
 
-Truyền entity có quan hệ lazy vào assembler và để serializer tự truy cập getter là cách dễ tạo N+1:
+Passing entities with lazy associations into an assembler and letting the serializer invoke getters is an easy way to trigger N+1 queries:
 
 ~~~java
-// Anti-pattern: mỗi lần đọc customer có thể phát sinh một query.
+// Anti-pattern: reading the customer each time may trigger a separate query.
 List<EntityModel<Order>> models = orders.stream()
     .map(order -> EntityModel.of(order)
         .add(customerLink(order)))
     .toList();
 ~~~
 
-Nếu representation cần customer name, hãy tải trường đó bằng projection hoặc query phù hợp trước khi assembly. Nếu cần preview collection, query theo page ID và giới hạn số bản ghi. Tránh dùng EAGER toàn cục để sửa một response cụ thể; điều đó có thể làm các use case khác tải quá nhiều dữ liệu.
+If the representation needs the customer name, fetch that field via a projection or dedicated query before assembly. If a preview collection is needed, query by page IDs with bounded row counts. Avoid applying EAGER fetching globally to fix a single endpoint; that can cause other use cases to over-fetch data.
 
-Ví dụ interface projection:
+Example interface projection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -293,7 +293,7 @@ interface OrderPreviewRow {
 }
 ~~~
 
-Repository có thể join customer để lấy đúng các trường preview:
+The repository can join customer to fetch only the preview fields:
 
 ~~~java
 import java.util.Optional;
@@ -324,43 +324,43 @@ Optional<OrderPreviewRow> findPreview(
 }
 ~~~
 
-Query áp dụng điều kiện tenant ngay tại database. Service có thể chuyển projection thành DTO bất biến rồi truyền cho assembler. Cách này giúp số query có thể dự đoán và tránh serializer truy cập persistence layer.
+The query enforces the tenant condition directly in the database. The service can convert the projection into an immutable DTO and pass it to the assembler. This keeps query counts predictable and prevents the serializer from touching the persistence layer.
 
-## Collection embedded phải có giới hạn
+## Embedded collections must be bounded
 
-Trước khi embed collection, xác định:
+Before embedding a collection, define:
 
-1. Số item tối đa được nhúng.
-2. Các trường nào được phép xuất hiện.
-3. Có cần sort ổn định để preview có ý nghĩa không.
-4. Query nào lấy preview mà không tải phần còn lại.
-5. Relation nào mô tả preview và link nào trỏ tới collection đầy đủ.
-6. Cách xử lý khi collection rỗng hoặc vượt giới hạn.
+1. Maximum number of embedded items.
+2. Which fields are permitted to appear.
+3. Whether deterministic sorting is needed for the preview to make sense.
+4. Which query loads the preview without loading the rest.
+5. Which relation describes the preview and which link points to the full collection.
+6. How empty collections or limit overflows are handled.
 
-Nếu collection có thể lớn, có bộ lọc hoặc sort, hay cần metadata phân trang, hãy biểu diễn nó thành resource riêng. Parent chỉ cần link tới collection. Đừng giả định một mảng trong _embedded tự mang semantics phân trang của resource con.
+If a collection can grow large, supports filtering or sorting, or needs pagination metadata, represent it as an independent resource. The parent only needs a link to that collection. Never assume an array inside _embedded carries child-resource pagination semantics on its own.
 
-## Cho phép client yêu cầu embed có kiểm soát
+## Allowing client-requested embedding in a controlled way
 
-Một số API hỗ trợ client chọn preview qua query parameter, ví dụ:
+Some APIs allow clients to opt into previews via a query parameter, for example:
 
 ~~~http
 GET /orders/42?include=customer
 Accept: application/hal+json
 ~~~
 
-Đây có thể là một phần hợp đồng hợp lệ nếu được thiết kế rõ. Tuy nhiên, không cho client yêu cầu bất kỳ đường dẫn object graph nào như include=customer.orders.items.product.supplier. Cách đó biến cấu trúc domain nội bộ thành API công khai, tạo nguy cơ query amplification và khó kiểm soát quyền.
+This can be a valid part of the contract when designed clearly. However, never let clients request arbitrary object graph paths such as include=customer.orders.items.product.supplier. That turns internal domain structure into public API surface, creates query amplification risks, and makes authorization hard to enforce.
 
-Nếu hỗ trợ include, hãy:
+If you support include, make sure to:
 
-- Dùng allow-list relation như customer, recentItems.
-- Đặt giới hạn số relation có thể yêu cầu trong một request.
-- Đặt giới hạn depth và số item cho mỗi preview.
-- Kiểm tra authorization riêng cho từng loại dữ liệu được nhúng.
-- Giữ link tới resource đầy đủ.
-- Đưa biến thể include vào cache key; URI query khác nhau là các request representation khác nhau.
-- Từ chối hoặc bỏ qua relation không được hỗ trợ theo một quy ước nhất quán và có tài liệu.
+- Use an allow-list of relations such as customer and recentItems.
+- Limit how many relations can be requested in a single call.
+- Bound depth and item count for each preview.
+- Enforce authorization independently for each embedded data type.
+- Retain links to the full resources.
+- Include the include parameter variations in cache keys; different query URIs represent distinct representations.
+- Reject or ignore unsupported relations according to a consistent, documented rule.
 
-Ví dụ parse allow-list:
+Example allow-list validation:
 
 ~~~java
 import java.util.Set;
@@ -377,38 +377,38 @@ Set<String> validateIncludes(Set<String> requested) {
 }
 ~~~
 
-Không dùng tên field Java hoặc tên association JPA làm giá trị include công khai. Relation trong API là một phần hợp đồng hypermedia và cần được đặt tên theo ngữ nghĩa mà client hiểu.
+Do not expose Java field names or JPA association names as public include values. API relations are part of the hypermedia contract and should be named according to semantics clients understand.
 
-## Embedded và quyền truy cập
+## Embedding and access control
 
-Nếu caller được phép đọc order nhưng không được phép đọc customer profile, không nhúng customer preview chứa thông tin riêng. Có thể:
+If a caller is permitted to read an order but not the customer profile, do not embed a customer preview containing private information. You can:
 
-- Chỉ nhúng trường công khai như tên hiển thị đã được phép chia sẻ.
-- Bỏ preview và chỉ công bố link nếu caller có quyền truy cập resource đích.
-- Không công bố link nếu caller không được phép khám phá resource đó, theo chính sách API.
+- Embed only public fields, such as a display name approved for sharing.
+- Omit the preview and publish only the link if the caller has permission to access the target resource.
+- Omit the link as well if the caller is not allowed to discover that resource, per API policy.
 
-Không dựa vào việc client không nhìn thấy link để bảo vệ endpoint. Khi client tự tạo URI hoặc giữ link cũ, controller/service của resource đích vẫn phải xác minh quyền.
+Never rely on the client not seeing a link to protect an endpoint. When clients craft URIs or retain old links, the target resource's controller/service must still verify permissions.
 
-Đối với collection, quyền truy cập phải được áp dụng trước khi query và pagination. Không tải tất cả dữ liệu rồi loại bỏ embedded item không được phép ở tầng serializer; cách đó có thể làm lộ số lượng, metadata hoặc dữ liệu qua log.
+For collections, access control must be applied before querying and paginating. Never load all rows and filter out unauthorized embedded items at the serializer layer; doing so can leak counts, metadata, or data through logs.
 
-## Embedded ảnh hưởng cache và tính nhất quán
+## How embedding affects caching and consistency
 
-Khi order response nhúng customer preview, response order phụ thuộc cả dữ liệu order lẫn một phần dữ liệu customer. Nếu customer đổi tên, cache representation order cũng có thể trở nên stale dù order không đổi.
+When an order response embeds a customer preview, the order response depends on both order data and part of the customer data. If the customer changes their name, a cached order representation can become stale even though the order itself did not change.
 
-Điều này tạo ra các câu hỏi:
+This raises several questions:
 
-- Cache validator của order có thay đổi khi preview customer thay đổi không?
-- Update customer có cần invalidate collection order chứa preview không?
-- TTL của response có phù hợp với tần suất thay đổi của cả hai resource không?
-- Dữ liệu embedded có được lấy trong cùng snapshot nhất quán hay ở các thời điểm khác nhau?
+- Does the order's cache validator change when the customer preview changes?
+- Does a customer update need to invalidate order collections containing previews?
+- Does the response TTL match the update frequency of both resources?
+- Is embedded data loaded in the same consistent snapshot or at different times?
 
-Nếu quan hệ thay đổi độc lập và yêu cầu freshness riêng, link tới resource con giúp cache và lifecycle tách biệt hơn. Nếu vẫn embed, ETag phải phản ánh toàn bộ representation, kể cả embedded data và link. Không dùng version của riêng entity cha làm validator nếu nó không đổi khi preview con thay đổi.
+When related data changes independently and requires separate freshness, linking to the child resource keeps caches and lifecycles cleanly separated. If you still embed, the ETag must reflect the entire representation, including embedded data and links. Do not use only the parent entity's version as a validator if it does not change when a child preview changes.
 
-## Embedded và khả năng tiến hóa API
+## Embedding and API evolution
 
-Khi client phụ thuộc vào trường lồng sâu, thay đổi schema của resource con có thể ảnh hưởng mọi endpoint đang nhúng nó. Ví dụ CustomerProfile được dùng trong order, invoice, shipment và support case. Một lần mở rộng profile có thể làm payload của cả bốn response tăng theo.
+When clients rely on deeply nested fields, schema changes on a child resource can impact every endpoint embedding it. For example, CustomerProfile might be used inside order, invoice, shipment, and support case responses. Expanding the profile can bloat all four responses at once.
 
-Tách preview thành DTO nhỏ giúp giữ hợp đồng của parent ổn định:
+Extracting previews into small DTOs keeps parent contracts stable:
 
 ~~~java
 record CustomerPreview(
@@ -417,13 +417,13 @@ record CustomerPreview(
 ) {}
 ~~~
 
-DTO preview chỉ chứa trường được công bố cho ngữ cảnh đó. Resource /customers/{id} có thể tiếp tục phát triển độc lập mà không buộc mọi parent response phải thay đổi.
+The preview DTO contains only fields published for that context. The /customers/{id} resource can continue evolving independently without forcing every parent response to change.
 
-Nếu nhiều parent cần các trường khác nhau, đừng dùng một Customer khổng lồ cho tất cả. Tạo projection hoặc preview theo use case và relation có ngữ nghĩa rõ ràng.
+If multiple parents need different fields, do not share one massive Customer model across all of them. Define projections or previews per use case and assign clear relation semantics.
 
-## Kiểm thử embedded có giới hạn
+## Testing bounded embedding
 
-MockMvc có thể xác nhận preview được nhúng và link tới resource đầy đủ vẫn tồn tại:
+MockMvc can assert that the preview is embedded while the link to the full resource remains present:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -440,9 +440,9 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
     .andExpect(jsonPath("$._links.items.href").exists());
 ~~~
 
-Tên JSONPath cụ thể phụ thuộc relation đã cấu hình. Ví dụ giả định preview customer được serialize dưới _embedded.customer.
+Exact JSONPath expressions depend on the configured relation names. The example assumes the customer preview is serialized under _embedded.customer.
 
-Kiểm tra collection preview không vượt giới hạn:
+Verify that a collection preview does not exceed its bound:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -458,15 +458,15 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .value(org.hamcrest.Matchers.lessThanOrEqualTo(3)));
 ~~~
 
-Nếu relation URI được rút gọn bằng CURIE, JSONPath phải dùng tên relation đã serialize. Test cũng cần xác nhận link items trỏ tới collection đầy đủ, không phải URI preview.
+If the relation URI is shortened via a CURIE, the JSONPath must match the serialized relation name. Tests should also assert that the items link points to the full collection rather than a preview URI.
 
-## Kiểm thử query count và payload
+## Testing query counts and payloads
 
-Không chỉ kiểm tra JSON. Hãy đo số query khi trả collection có embedded preview. Tăng page size từ 10 lên 30 không nên tạo thêm một query cho mỗi item.
+Do not inspect only JSON structure. Measure query counts when returning collections with embedded previews. Increasing page size from 10 to 30 should not trigger an additional query per item.
 
-Với Hibernate Statistics, có thể reset bộ đếm sau khi chuẩn bị fixture rồi thực hiện request hoặc gọi read service. Xác nhận query count nằm trong ngưỡng dự kiến, đồng thời kiểm tra response không chứa quan hệ ngoài allow-list.
+With Hibernate Statistics, you can reset counters after fixture setup and then execute the HTTP request or call the read service. Assert that the query count stays within the expected threshold, while verifying the response contains no relations outside the allow-list.
 
-Theo dõi kích thước response:
+Monitor response size:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/orders")
@@ -479,62 +479,62 @@ int responseBytes = result.getResponse().getContentAsByteArray().length;
 assertThat(responseBytes).isLessThan(MAX_ORDER_PAGE_BYTES);
 ~~~
 
-MAX_ORDER_PAGE_BYTES phải được chọn từ yêu cầu thực tế và baseline đo được. Không đặt một ngưỡng tùy ý rồi loại bỏ dữ liệu cần thiết chỉ để test qua.
+MAX_ORDER_PAGE_BYTES should be chosen from realistic requirements and measured baselines. Do not pick an arbitrary threshold and strip necessary data just to make a test pass.
 
-Các test bổ sung nên xác nhận:
+Additional tests should verify:
 
-- Embedded preview không chứa trường nhạy cảm.
-- Relation preview và link resource đầy đủ có tên rõ ràng.
-- Collection preview tuân thủ giới hạn ngay ở query.
-- Response không có embedded cycle hoặc object graph ngoài dự kiến.
-- include chỉ chấp nhận allow-list.
-- Quyền truy cập embedded resource được kiểm tra đúng.
-- ETag thay đổi khi embedded data thay đổi nếu API dùng conditional caching.
+- Embedded previews omit sensitive fields.
+- Preview relations and full resource links have clear, distinct names.
+- Collection previews enforce limits directly in the query.
+- Responses contain no embedded cycles or unexpected object graphs.
+- include accepts only allow-listed values.
+- Access control on embedded resources is enforced properly.
+- ETags change when embedded data changes if the API uses conditional caching.
 
-## Khi nào nên giữ embedded?
+## When should embedding be kept?
 
-Embedded là lựa chọn tốt khi client gần như luôn cần một phần dữ liệu nhỏ ngay cùng parent, số lượng có giới hạn và quyền truy cập tương thích. Ví dụ:
+Embedding is a good choice when clients almost always need a small subset of data right alongside the parent, item counts are bounded, and access permissions align. Examples include:
 
-- Tên hiển thị của người tạo trong task card.
-- Ảnh đại diện thumbnail trong danh sách người dùng.
-- Một vài dòng hàng đầu tiên trong order preview.
-- Tóm tắt địa chỉ giao hàng cần thiết để xác nhận đơn.
+- Creator display name on a task card.
+- Avatar thumbnail in a user list.
+- The first few line items in an order preview.
+- Shipping address summary needed to confirm an order.
 
-Ngay cả các trường hợp này, hãy giữ representation preview nhỏ và có link tới resource độc lập nếu client cần chi tiết hơn.
+Even in these cases, keep preview representations small and provide links to standalone resources when clients need deeper details.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Embed mọi quan hệ domain:** response phơi bày cấu trúc persistence thay vì hợp đồng API.
-- **Embed collection không giới hạn:** payload tăng theo dữ liệu và thời gian.
-- **Dùng JPA entity làm representation:** lazy loading và vòng tham chiếu khó kiểm soát.
-- **Lặp lại resource lớn trong từng item:** tăng payload và tạo dữ liệu trùng lặp.
-- **Embed cả dữ liệu ít dùng:** client phải tải và parse nội dung không cần thiết.
-- **Không kiểm tra quyền embedded:** có thể làm lộ dữ liệu của resource liên quan.
-- **Không có link tới resource đầy đủ:** client bị phụ thuộc vào preview thiếu trường.
-- **Dùng cùng relation cho preview và collection hoàn chỉnh:** client không biết embedded có đầy đủ hay không.
-- **Cho phép include tùy ý:** query graph và chi phí request không còn giới hạn.
-- **Dùng eager fetch toàn cục:** sửa một endpoint nhưng làm các use case khác tải dư dữ liệu.
-- **Bỏ qua cache dependency:** thay đổi resource con làm preview cũ tồn tại quá lâu.
-- **Chỉ test status 200:** không phát hiện payload phình to, N+1 hoặc embedded data bị lộ.
+- **Embedding every domain relationship:** responses expose persistence structure rather than an API contract.
+- **Embedding unbounded collections:** payloads grow continuously with data and time.
+- **Using JPA entities as representations:** lazy loading and reference cycles become hard to control.
+- **Repeating large resources inside every item:** inflates payloads and duplicates data.
+- **Embedding rarely used data:** clients download and parse unnecessary content.
+- **Skipping authorization checks on embedded data:** can leak data from related resources.
+- **Omitting links to full resources:** clients become stuck with incomplete previews.
+- **Using the same relation for a preview and the complete collection:** clients cannot tell whether embedded content is complete.
+- **Allowing arbitrary include paths:** query graphs and request costs become unbounded.
+- **Using global eager fetching:** fixes one endpoint while causing other use cases to over-fetch.
+- **Ignoring cache dependencies:** updates to child resources leave stale previews cached too long.
+- **Testing only HTTP 200:** fails to catch payload bloat, N+1 queries, or leaked embedded data.
 
-## Checklist kiểm soát embedded
+## Checklist for controlling embedding
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision needed |
 | --- | --- |
-| Client có thực sự cần dữ liệu này ngay không? | Chỉ embed phần phục vụ tác vụ hiện tại |
-| Kích thước và cardinality có giới hạn không? | Đặt max item, max depth và trường được phép |
-| Resource con có vòng đời riêng không? | Giữ link tới resource độc lập |
-| Có pagination/filter/sort riêng không? | Expose collection link thay vì nhúng toàn bộ |
-| Dữ liệu có cùng phạm vi quyền không? | Kiểm tra authorization cho preview và endpoint đích |
-| Query có phát sinh N+1 không? | Dùng projection, join hoặc batch query |
-| Relation có mô tả đúng preview không? | Đặt relation rõ nghĩa và link đầy đủ |
-| Cache có phản ánh thay đổi embedded data không? | Validator và invalidation bao phủ toàn representation |
-| Có cho phép client chọn embed không? | Dùng allow-list, depth và size limits |
-| Đã đo payload và query count chưa? | Có regression test và baseline thực tế |
+| Does the client truly need this data immediately? | Embed only what serves the current task |
+| Are size and cardinality bounded? | Set max items, max depth, and allowed fields |
+| Does the child resource have its own lifecycle? | Keep a link to the standalone resource |
+| Does it need separate pagination/filtering/sorting? | Expose a collection link instead of embedding everything |
+| Does the data share the same permission scope? | Enforce authorization for both previews and target endpoints |
+| Could queries trigger N+1? | Use projections, joins, or batch queries |
+| Does the relation accurately describe a preview? | Use clear preview relations and full resource links |
+| Does caching reflect changes to embedded data? | Validators and invalidation cover the whole representation |
+| Can clients choose what to embed? | Enforce allow-lists, depth, and size limits |
+| Have payloads and query counts been measured? | Maintain regression tests and realistic baselines |
 
-Embedded không kiểm soát biến một REST API thành object graph lớn, khó cache, khó bảo mật và khó tiến hóa. Trong Spring HATEOAS, hãy dùng HalModelBuilder để nhúng preview có chủ đích, giữ link tới resource đầy đủ và giới hạn collection theo cardinality rõ ràng. Tải dữ liệu bằng DTO projection hoặc batch query trước khi assembly; áp dụng authorization cho từng phần dữ liệu; đo query count, payload và cache behavior. Hypermedia có giá trị khi client được cung cấp đủ thông tin để điều hướng, còn mỗi representation vẫn giữ kích thước và trách nhiệm có thể kiểm soát.
+Uncontrolled embedding turns a REST API into a massive object graph that is hard to cache, hard to secure, and hard to evolve. In Spring HATEOAS, use HalModelBuilder to embed intentional previews, retain links to full resources, and bound collections by clear cardinality rules. Load data via DTO projections or batch queries before assembly; apply authorization to every piece of data; and measure query counts, payloads, and caching behavior. Hypermedia delivers value when clients receive enough information to navigate while each representation keeps its size and responsibilities under control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation, HAL representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [Spring HATEOAS – HalModelBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/HalModelBuilder.html)

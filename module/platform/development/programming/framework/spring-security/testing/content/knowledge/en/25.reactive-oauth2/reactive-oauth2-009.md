@@ -1,44 +1,44 @@
-# Kiểm tra người dùng hoặc authorized client được phương thức xử lý nhận
+# Verifying the User or Authorized Client Received by the Handler Method
 
-Trong ứng dụng Spring WebFlux, một phương thức controller có thể nhận **người dùng đã xác thực** và **OAuth2 authorized client** qua hai tham số khác nhau. Cả hai đều liên quan OAuth2, nhưng chúng đại diện cho hai câu hỏi độc lập:
+In a Spring WebFlux application, a controller method can receive an **authenticated user** and an **OAuth2 authorized client** through two different parameters. Both relate to OAuth2, yet they answer two independent questions:
 
-- **Ai đang gọi ứng dụng?** → `Authentication` hoặc principal như `OAuth2User`/`OidcUser`.
-- **Ứng dụng đã có OAuth2 access token nào để gọi dịch vụ khác thay mặt người dùng hoặc theo một client registration?** → `OAuth2AuthorizedClient`.
+- **Who is calling the application?** → `Authentication` or a principal such as `OAuth2User`/`OidcUser`.
+- **Which OAuth2 access token does the application already have to call another service on behalf of the user or for a client registration?** → `OAuth2AuthorizedClient`.
 
-Khi viết kiểm thử cho chương **OAuth2 Reactive** trong module `SPRING_SECURITY_TESTING`, ta cần chứng minh WebFlux đã truyền đúng đối tượng vào **phương thức xử lý HTTP**, và cần biết liệu đối tượng đến từ fixture của `spring-security-test` hay một luồng OAuth2 thật. Việc một endpoint trả `200 OK` là chưa đủ nếu bài test không kiểm tra tên principal, loại principal, registration ID, quyền hoặc authorized client được dùng.
+When writing tests for the **Reactive OAuth2** chapter in the `SPRING_SECURITY_TESTING` module, we need to prove that WebFlux passed the right objects into the **HTTP handler method**, and know whether those objects came from a `spring-security-test` fixture or a real OAuth2 flow. Having an endpoint return `200 OK` is not enough if the test does not check the principal name, principal type, registration ID, permissions, or authorized client used.
 
-Bài này sử dụng `WebTestClient`, `SecurityMockServerConfigurers.mockOAuth2Login()`, `mockOidcLogin()`, `mockOAuth2Client()`, `@AuthenticationPrincipal` và `@RegisteredOAuth2AuthorizedClient` để kiểm tra **argument resolution** của controller WebFlux. Sau đó, ta phân biệt kiểm thử với mock principal/client và kiểm thử qua redirect, callback, token exchange hoặc HTTP thật.
+This lesson uses `WebTestClient`, `SecurityMockServerConfigurers.mockOAuth2Login()`, `mockOidcLogin()`, `mockOAuth2Client()`, `@AuthenticationPrincipal`, and `@RegisteredOAuth2AuthorizedClient` to verify WebFlux controller **argument resolution**. Then we contrast tests using mock principals/clients with tests going through redirects, callbacks, token exchange, or real HTTP.
 
-## 1. Phân biệt authenticated user và authorized client
+## 1. Distinguishing Authenticated User and Authorized Client
 
-Hai khái niệm có thể xuất hiện cùng nhau nhưng không thay thế nhau.
+The two concepts can appear together, yet they do not replace each other.
 
-**Authenticated user** biểu diễn danh tính đang được Spring Security đặt trong security context của request. Khi đăng nhập OAuth2, `Authentication` thường là `OAuth2AuthenticationToken` chứa `OAuth2User`. Khi đăng nhập OpenID Connect, principal có thể là `OidcUser` với thông tin ID token, user-info và authorities.
+**Authenticated user** represents the identity placed by Spring Security into the request's security context. On OAuth2 login, `Authentication` is typically an `OAuth2AuthenticationToken` containing an `OAuth2User`. On OpenID Connect login, the principal may be an `OidcUser` carrying ID token, user-info, and authorities.
 
-**Authorized client** là đối tượng `OAuth2AuthorizedClient` mô tả một client registration đã được cấp quyền và có access token cho một principal. Nó chứa:
+**Authorized client** is an `OAuth2AuthorizedClient` describing an authorized client registration along with an access token for a principal. It contains:
 
-- `ClientRegistration`: registration ID, client ID, grant type, endpoint và scope được đăng ký.
-- `principalName`: tên principal gắn với việc ủy quyền.
-- `accessToken`: token type, token value, thời điểm cấp/hết hạn và các scope (nếu có).
-- `refreshToken`: tùy flow và server có cấp hay không.
+- `ClientRegistration`: registration ID, client ID, grant type, endpoints, and configured scopes.
+- `principalName`: principal name tied to the authorization.
+- `accessToken`: token type, token value, issued/expiry timestamps, and scopes (if present).
+- `refreshToken`: depending on the flow and whether the server issued one.
 
-Authorized client thường được lưu hoặc lấy qua `ServerOAuth2AuthorizedClientRepository` hay các service/manager liên quan trong kiến trúc Reactive. Nó phục vụ **OAuth2 Client** khi ứng dụng cần gọi API khác; nó không phải một HTTP user đã được xác thực chỉ vì chứa access token.
+Authorized clients are typically stored or retrieved through `ServerOAuth2AuthorizedClientRepository` or related services/managers in the Reactive architecture. They serve the **OAuth2 Client** when the application needs to call another API; having an access token does not make an inbound HTTP request an authenticated user.
 
-| Khía cạnh | User / Authentication | Authorized client |
+| Aspect | User / Authentication | Authorized Client |
 | --- | --- | --- |
-| Câu hỏi trả lời | Ai đang truy cập ứng dụng? | Client registration nào đã được cấp token để gọi tài nguyên? |
-| Kiểu điển hình | `OAuth2AuthenticationToken`, `OAuth2User`, `OidcUser` | `OAuth2AuthorizedClient` |
-| Controller lấy qua | `Authentication`, `Principal`, `@AuthenticationPrincipal` | `@RegisteredOAuth2AuthorizedClient` |
-| Nguồn trong test | `mockOAuth2Login()`, `mockOidcLogin()` | `mockOAuth2Client()` hoặc repository/manager test |
-| Có chứng minh login/HTTP token exchange thật? | **Không**, nếu được mock | **Không**, nếu được mock |
-| Dùng để kiểm tra | Danh tính, claims, authorities và authorization | Registration, access token, scope, truyền token sang outbound client |
-| Lỗi dễ mắc | Nhầm principal với access token | Nhầm có token nghĩa là request đã đăng nhập |
+| Question answered | Who is accessing the application? | Which client registration holds a token to call a resource? |
+| Typical types | `OAuth2AuthenticationToken`, `OAuth2User`, `OidcUser` | `OAuth2AuthorizedClient` |
+| Retrieved in controller via | `Authentication`, `Principal`, `@AuthenticationPrincipal` | `@RegisteredOAuth2AuthorizedClient` |
+| Source in tests | `mockOAuth2Login()`, `mockOidcLogin()` | `mockOAuth2Client()` or test repository/manager |
+| Proves real login/HTTP token exchange? | **No**, when mocked | **No**, when mocked |
+| Used to verify | Identity, claims, authorities, and authorization | Registration, access token, scopes, passing token to outbound client |
+| Common mistake | Confusing the principal with the access token | Assuming having a token means the request is logged in |
 
-Ví dụ: Alice đăng nhập bằng OIDC vào ứng dụng dashboard. Trong cùng request, controller có thể nhận `OidcUser` đại diện Alice và một `OAuth2AuthorizedClient` thuộc registration `reports-api` để gọi API báo cáo. Test cần chứng minh cả **đúng Alice** và **đúng registration/token của reports-api** nếu phương thức thực sự dùng cả hai.
+Example: Alice logs into a dashboard application via OIDC. In the same request, a controller might receive an `OidcUser` representing Alice and an `OAuth2AuthorizedClient` belonging to the `reports-api` registration to call the reports API. Tests must verify both **the right Alice** and **the right registration/token for reports-api** if the method uses both.
 
-## 2. Các argument resolver làm việc ở đâu?
+## 2. Where Do Argument Resolvers Operate?
 
-WebFlux có cơ chế xử lý tham số controller. Spring Security đóng góp dữ liệu xác thực và OAuth2 Client để các tham số phù hợp được giải quyết khi HTTP request đi qua `SecurityWebFilterChain`.
+WebFlux has a controller parameter resolution mechanism. Spring Security contributes authentication and OAuth2 Client data so matching parameters are resolved as HTTP requests flow through `SecurityWebFilterChain`.
 
 ```mermaid
 sequenceDiagram
@@ -47,17 +47,17 @@ sequenceDiagram
     participant R as WebFlux argument resolvers
     participant C as Handler method
     T->>F: GET /api/combined
-    F->>F: Thiết lập Authentication trong reactive security context
-    F->>R: Chuyển request / exchange
-    R->>R: @AuthenticationPrincipal → OAuth2User hoặc OidcUser
+    F->>F: Populate Authentication in reactive security context
+    F->>R: Forward request / exchange
+    R->>R: @AuthenticationPrincipal → OAuth2User or OidcUser
     R->>R: @RegisteredOAuth2AuthorizedClient → OAuth2AuthorizedClient
-    R->>C: Gọi method với hai đối tượng
-    C-->>T: JSON chứa dữ liệu đã chọn
+    R->>C: Invoke method with both objects
+    C-->>T: JSON containing selected fields
 ```
 
-Ở WebFlux, security context được liên kết với **Reactor Context**, chứ không nên giả định luôn đọc được thông qua một `ThreadLocal` cố định. Một handler có thể dùng `ReactiveSecurityContextHolder` khi cần lấy authentication trong luồng reactive; còn đối với method parameters, annotation giúp framework giải quyết tham số tại ranh giới HTTP.
+In WebFlux, the security context is bound to the **Reactor Context**, rather than assuming a fixed `ThreadLocal` is always readable. A handler can use `ReactiveSecurityContextHolder` when reading authentication inside a reactive stream; for method parameters, annotations let the framework resolve arguments at the HTTP boundary.
 
-Ba dạng ký hiệu thường gặp:
+Three common parameter signatures:
 
 ```java
 @GetMapping("/api/current-user")
@@ -78,11 +78,11 @@ Mono<String> clientName(
 }
 ```
 
-Trong test, hãy chọn đúng cơ chế tạo dữ liệu cho từng tham số. Nếu chỉ dùng `mockOAuth2Login()` mà không có authorized client cho registration cần thiết, không nên tự cho rằng tham số thứ ba sẽ luôn được truyền đúng.
+In tests, choose the right data-setup mechanism for each parameter. Using only `mockOAuth2Login()` without an authorized client for the needed registration will not guarantee the third parameter resolves properly.
 
-## 3. Chuẩn bị ứng dụng WebFlux và bộ test
+## 3. Preparing the WebFlux Application and Test Suite
 
-Ví dụ tương thích về ý tưởng với Spring Security 6.x và Spring Boot 3.x; đường import hoặc một số annotation trong các phiên bản mới hơn có thể thay đổi. Các dependency điển hình:
+The examples align conceptually with Spring Security 6.x and Spring Boot 3.x; imports or certain annotations may vary slightly in newer versions. Typical dependencies:
 
 ```groovy
 dependencies {
@@ -95,7 +95,7 @@ dependencies {
 }
 ```
 
-Để tập trung vào WebFlux, nên tránh để `spring-boot-starter-web` vô tình khiến Spring Boot chọn ứng dụng Servlet thay cho Reactive khi cả hai starter cùng có mặt. Nếu ứng dụng được cấu hình web application type rõ ràng, kiểm tra test context đã tải đúng kiểu ứng dụng trước khi kết luận về Reactive security.
+To stay focused on WebFlux, avoid letting `spring-boot-starter-web` accidentally make Spring Boot choose a Servlet application over Reactive when both starters are present. If the application configures web application type explicitly, confirm the test context loads the right application type before drawing conclusions about Reactive security.
 
 ### 3.1. SecurityWebFilterChain
 
@@ -128,11 +128,11 @@ class ReactiveOAuth2SecurityConfig {
 }
 ```
 
-`oauth2Login()` bật luồng đăng nhập OAuth2 của ứng dụng. `oauth2Client()` bật hỗ trợ OAuth2 Client để thực hiện các tác vụ như quản lý authorized client; application còn cần cấu hình `ReactiveClientRegistrationRepository` và các service/repository phù hợp. Các configurer này không tự phát hành token khi test dùng mock.
+`oauth2Login()` enables the application's OAuth2 login flow. `oauth2Client()` enables OAuth2 Client support for tasks like managing authorized clients; the application also needs `ReactiveClientRegistrationRepository` and matching services/repositories. These configurers do not issue tokens by themselves when tests use mocks.
 
-### 3.2. ClientRegistration phục vụ ví dụ
+### 3.2. ClientRegistration for the Example
 
-Dưới đây là một registration thử nghiệm được khai báo trong class `@Configuration`. URI chỉ minh họa và **không được gọi** trong các test mock ở phần sau.
+Below is a test registration declared in a `@Configuration` class. The URIs are illustrative and **are not called** by the mock tests later.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -174,11 +174,11 @@ class ReactiveOAuth2ClientConfig {
 }
 ```
 
-Để chạy luồng Authorization Code thật, cần provider và endpoint hoạt động. Test mock phía dưới chỉ dùng registration như metadata cho authorized client fixture. Không đưa client secret production vào tài liệu hoặc test. Nếu Spring Boot đã tạo bean registration từ `application.yml`, không khai báo thêm bean trùng chức năng vô tình làm thay đổi cấu hình.
+Running a real Authorization Code flow requires a working provider and endpoints. The mock tests below use this registration only as metadata for the authorized client fixture. Never include production client secrets in documentation or tests. If Spring Boot already creates a registration bean from `application.yml`, avoid adding a duplicate bean that unintentionally overrides configuration.
 
-## 4. Controller nhận OAuth2User hoặc OidcUser qua @AuthenticationPrincipal
+## 4. Controller Receiving OAuth2User or OidcUser via @AuthenticationPrincipal
 
-Controller dưới đây cố ý hiển thị các dữ liệu *không nhạy cảm* cần thiết để xác minh argument resolution. Không trả access token, refresh token hoặc toàn bộ ID token qua API chỉ để tiện test.
+The controller below intentionally exposes only the *non-sensitive* fields needed to verify argument resolution. Never return access tokens, refresh tokens, or full ID tokens from an API just to make test assertions convenient.
 
 ```java
 import java.util.Map;
@@ -224,9 +224,9 @@ class ReactiveIdentityController {
 }
 ```
 
-`OAuth2User` đại diện principal từ OAuth2 Login; `OidcUser` mở rộng thông tin OpenID Connect. Nếu request đã xác thực bằng HTTP Basic hoặc một cơ chế khác, principal có thể **không** phải `OAuth2User`. Test phải tạo đúng loại principal cho phương thức đang xét.
+`OAuth2User` represents an OAuth2 Login principal; `OidcUser` adds OpenID Connect details. If a request authenticates via HTTP Basic or another mechanism, the principal may **not** be an `OAuth2User`. Tests must supply the exact principal type expected by the method under test.
 
-`@AuthenticationPrincipal` cũng có thể nhận giá trị của một biểu thức, ví dụ tên hoặc thuộc tính cụ thể, nếu ứng dụng cần:
+`@AuthenticationPrincipal` can also evaluate an expression—for example, a specific name or attribute—if needed by the application:
  
 ```java
 @GetMapping("/api/subject")
@@ -237,11 +237,11 @@ Mono<String> subject(
 }
 ```
 
-Đừng ép mọi endpoint dùng biểu thức phức tạp. Với handler đọc nhiều claims, truyền `OAuth2User`/`OidcUser` vào method thường dễ hiểu hơn và giúp test kiểm tra đúng contract.
+Avoid forcing complex expressions onto every endpoint. For handlers reading multiple claims, passing `OAuth2User`/`OidcUser` directly is usually clearer and keeps contract tests straightforward.
 
-## 5. Thiết lập WebTestClient để kiểm tra Reactive security
+## 5. Setting Up WebTestClient to Test Reactive Security
 
-Khi muốn kiểm tra WebFlux web filters và handler method mà không cần mở cổng HTTP, dùng `WebTestClient.bindToApplicationContext(...)` kết hợp `springSecurity()` từ `spring-security-test`:
+When you want to test WebFlux web filters and handler methods without opening an HTTP port, use `WebTestClient.bindToApplicationContext(...)` together with `springSecurity()` from `spring-security-test`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -273,15 +273,15 @@ class ReactiveOAuth2ArgumentTest {
 }
 ```
 
-Cách bind này chạy WebFlux dispatch và security web filters trong bộ nhớ. `mockOAuth2Login()`, `mockOidcLogin()` và `mockOAuth2Client()` được thiết kế cho kiểu test server này, không phải để gửi một “mock principal” qua network tới ứng dụng xa.
+This binding runs WebFlux dispatch and security web filters in memory. `mockOAuth2Login()`, `mockOidcLogin()`, and `mockOAuth2Client()` are designed for this in-memory server test style, not for sending a "mock principal" over the network to a remote application.
 
-Khi dùng `@WebFluxTest` thay cho `@SpringBootTest`, cần bảo đảm security config, client registrations, argument resolvers và những bean handler cần thiết đều có trong slice; thiếu bean có thể khiến test không chạy đúng logic của ứng dụng thật. Ví dụ ở đây dùng context đầy đủ để dễ quan sát cơ chế.
+When using `@WebFluxTest` instead of `@SpringBootTest`, make sure the security config, client registrations, argument resolvers, and required handler beans are included in the slice; missing beans can keep the test from running real application logic. The example here uses a full context so the mechanics are easy to observe.
 
-## 6. Kiểm tra OAuth2User được truyền đúng vào handler
+## 6. Verifying OAuth2User Is Passed Correctly to the Handler
 
-Trong một bài test thông thường, ta tạo `OAuth2User` từ các thuộc tính mong muốn rồi dùng `mockOAuth2Login()` để đưa principal vào request. Không cần khởi động IdP.
+In a typical test, you build an `OAuth2User` with the desired attributes and use `mockOAuth2Login()` to attach the principal to the request. No IdP needs to be running.
 
-Đặt các test dưới đây vào `ReactiveOAuth2ArgumentTest`. Import:
+Place the tests below inside `ReactiveOAuth2ArgumentTest`. Imports:
 
 ```java
 import java.util.List;
@@ -319,27 +319,27 @@ void oauth2UserIsResolvedFromReactiveSecurityContext() {
 }
 ```
 
-Phép kiểm thử chứng minh ba việc:
+This test proves three things:
 
-1. Security test configurer đặt `OAuth2AuthenticationToken`/`OAuth2User` vào security context của request.
-2. WebFlux giải quyết tham số `@AuthenticationPrincipal OAuth2User` trong method `whoami(...)`.
-3. Handler đọc đúng principal name/claim do test thiết lập.
+1. The security test configurer places `OAuth2AuthenticationToken`/`OAuth2User` into the request's security context.
+2. WebFlux resolves the `@AuthenticationPrincipal OAuth2User` parameter in `whoami(...)`.
+3. The handler reads the exact principal name/claims configured by the test.
 
-**Nó không chứng minh** ứng dụng vừa redirect tới provider, nhận authorization code, gọi token endpoint hay tải user-info qua mạng. Các thao tác đó đã được helper bỏ qua. Khi mục tiêu chỉ là handler nhận user đúng và trả response đúng, đây chính là tầng kiểm thử thích hợp.
+**It does not prove** that the application redirected to a provider, received an authorization code, called the token endpoint, or fetched user-info over the network. Those steps are skipped by the helper. When the goal is strictly verifying that the handler receives the right user and returns the expected response, this is the right test layer.
 
-### 6.1. Tại sao không dùng mockUser() thay cho mockOAuth2Login()?
+### 6.1. Why Not Use mockUser() Instead of mockOAuth2Login()?
 
-`mockUser("alice")` tạo một danh tính kiểm thử dạng user/password authentication, phù hợp với endpoint đọc `Authentication` chung hoặc kiểm tra roles. Nhưng handler nhận `@AuthenticationPrincipal OAuth2User` yêu cầu principal có đúng loại và thuộc tính OAuth2; mock user thông thường không cung cấp `OAuth2User`.
+`mockUser("alice")` creates a username/password-style test identity, suitable for endpoints reading a generic `Authentication` or checking roles. However, a handler accepting `@AuthenticationPrincipal OAuth2User` expects a principal of the OAuth2 type and attributes; a generic mock user does not provide an `OAuth2User`.
 
-Nếu chọn sai helper, `@AuthenticationPrincipal` có thể trả `null`, khiến method không truy cập được thuộc tính hoặc dẫn tới lỗi mà test hiểu nhầm là lỗi WebFlux. Hãy chọn:
+If you pick the wrong helper, `@AuthenticationPrincipal` may inject `null`, causing the method to fail accessing attributes or trigger errors that look like WebFlux issues. Choose:
 
-- `mockUser()` cho handler dựa trên principal thông thường, khi ứng dụng thực sự hỗ trợ.
-- `mockOAuth2Login()` cho `OAuth2User` và các authorities của OAuth2 Login.
-- `mockOidcLogin()` cho `OidcUser` và ID token/user-info claims giả lập.
+- `mockUser()` for handlers relying on standard principals, when the application actually supports them.
+- `mockOAuth2Login()` for `OAuth2User` and OAuth2 Login authorities.
+- `mockOidcLogin()` for `OidcUser` and mock ID token/user-info claims.
 
-## 7. Kiểm tra OidcUser và claim được handler nhận
+## 7. Verifying OidcUser and Claims Received by the Handler
 
-Trong OIDC login, principal thường là `OidcUser`. Helper `mockOidcLogin()` cho phép chủ động đặt claim trong ID token kiểm thử:
+In OIDC login, the principal is typically `OidcUser`. The `mockOidcLogin()` helper lets you set claims explicitly on the test ID token:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -361,13 +361,13 @@ void oidcUserSubjectAndIssuerReachHandler() {
 }
 ```
 
-Test này xác nhận `@AuthenticationPrincipal OidcUser` được WebFlux truyền vào method và method đọc đúng subject/issuer. Nếu dự án dùng `OidcUser` được tùy biến, có thể dùng configurer để gắn principal phù hợp với contract ứng dụng.
+This test confirms `@AuthenticationPrincipal OidcUser` is passed into the method by WebFlux and the method reads the right subject/issuer. If the project uses a customized `OidcUser`, configure the principal to match the application's contract.
 
-**Giới hạn:** `mockOidcLogin().idToken(...)` dựng ID token object từ claims kiểm thử. Nó không kiểm tra chữ ký, issuer, audience, expiry hoặc nonce của ID token thật. Một test chấp nhận issuer không đáng tin cậy ở đây không phải là lỗ hổng đã được kiểm chứng; điều đó cho thấy test **đang dùng principal giả lập**. Muốn xác minh OIDC login thật, cần callback và decoder/validator theo cấu hình.
+**Limitation:** `mockOidcLogin().idToken(...)` constructs an ID token object from test claims. It does not verify the signature, issuer, audience, expiry, or nonce of a real ID token. A test accepting an untrusted issuer here is not a verified vulnerability; it simply reflects that the test **uses a mock principal**. To verify real OIDC login, test callbacks and the configured decoder/validators.
 
-### 7.1. Kiểm tra roles/authorities độc lập với claim
+### 7.1. Testing Roles/Authorities Independently from Claims
 
-Đối với endpoint `/api/reports` có rule `SCOPE_reports.read`, có thể dựng hai requests:
+For the `/api/reports` endpoint with rule `SCOPE_reports.read`, you can construct two requests:
 
 ```java
 @Test
@@ -391,7 +391,7 @@ void oauth2UserWithoutRequiredAuthorityIsForbidden() {
 }
 ```
 
-Hai ca này cần endpoint `GET /api/reports` được ứng dụng cung cấp. Có thể bổ sung vào controller:
+These two cases require `GET /api/reports` to exist in the application. You can add it to the controller:
 
 ```java
 @GetMapping("/api/reports")
@@ -400,13 +400,13 @@ Mono<String> reports() {
 }
 ```
 
-Kết quả kiểm tra chính sách authorization theo authorities được test gắn sẵn. Nó **không** chứng minh provider đã trả scope `reports.read` hoặc ứng dụng đã ánh xạ claims/authorities từ token thật. Với OAuth2 Login, authorities được định hình bởi user service hoặc mapper cấu hình, không nên mặc định rằng mọi login đều tự sinh quyền `SCOPE_...` giống Resource Server.
+The outcome tests the authorization policy against test-attached authorities. It **does not** prove the provider returned scope `reports.read` or that the application mapped claims/authorities from a real token. With OAuth2 Login, authorities are shaped by a user service or configured mapper; never assume every login automatically generates `SCOPE_...` authorities like a Resource Server.
 
-## 8. Kiểm tra OAuth2AuthorizedClient được handler nhận
+## 8. Verifying OAuth2AuthorizedClient Received by the Handler
 
-Khi ứng dụng phải gọi một API bên ngoài, handler có thể cần `OAuth2AuthorizedClient` của registration cụ thể. Spring Security hỗ trợ annotation `@RegisteredOAuth2AuthorizedClient` trong controller method.
+When the application must call an external API, the handler may need an `OAuth2AuthorizedClient` for a specific registration. Spring Security supports `@RegisteredOAuth2AuthorizedClient` on controller methods.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Map;
@@ -436,11 +436,11 @@ class ReactiveAuthorizedClientController {
 }
 ```
 
-Chủ ý chỉ trả registration ID, principal name và token type. **Không trả token value hoặc refresh token** ra response; nếu test cần xác nhận token được đưa vào outbound request, hãy ghi nhận header ở local HTTP stub hoặc mock service gọi API ngoài.
+It intentionally returns only the registration ID, principal name, and token type. **Never return the token value or refresh token** in responses; if a test needs to verify the token is placed on an outbound request, capture the header at a local HTTP stub or mock service calling the external API.
 
-### 8.1. Dùng mockOAuth2Client() để tạo authorized client trong test
+### 8.1. Using mockOAuth2Client() to Supply an Authorized Client in Tests
 
-`SecurityMockServerConfigurers.mockOAuth2Client()` tạo fixture authorized client phục vụ test. Ta gắn registration metadata và một access token giả lập:
+`SecurityMockServerConfigurers.mockOAuth2Client()` creates an authorized client fixture for tests. Attach registration metadata and a mock access token:
 
 ```java
 import java.time.Instant;
@@ -456,7 +456,7 @@ import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockOAuth2Login;
 ```
 
-Dùng repository test `registrations()` đã tạo ở mục 3.2 hoặc inject `ReactiveClientRegistrationRepository` rồi tìm registration trong setup:
+Use the test `registrations()` repository created in section 3.2 or inject `ReactiveClientRegistrationRepository` and look up the registration during setup:
 
 ```java
 @Autowired
@@ -472,7 +472,7 @@ void controllerReceivesAuthorizedClientForExpectedRegistration() {
 
     ClientRegistration reports = registrations
         .findByRegistrationId("reports-api")
-        .block(); // Chỉ block tại boundary setup của test.
+        .block(); // Block only at the test setup boundary.
 
     assertThat(reports).isNotNull();
 
@@ -502,27 +502,27 @@ void controllerReceivesAuthorizedClientForExpectedRegistration() {
 }
 ```
 
-Snippet dùng `assertThat` từ AssertJ (static import `org.assertj.core.api.Assertions.assertThat`) và các kiểu `List`, `Map`, `OAuth2User`, `DefaultOAuth2User`, `SimpleGrantedAuthority` đã được giới thiệu trước đó. Trong fixture này, `principalName("alice")` nhất quán với principal do `mockOAuth2Login().oauth2User(alice)` tạo. Khai báo `mockOAuth2Client()` có registration phù hợp để resolver chọn đúng authorized client cho annotation `"reports-api"`.
+The snippet uses `assertThat` from AssertJ (static import `org.assertj.core.api.Assertions.assertThat`) along with `List`, `Map`, `OAuth2User`, `DefaultOAuth2User`, and `SimpleGrantedAuthority` introduced earlier. In this fixture, `principalName("alice")` stays consistent with the principal created by `mockOAuth2Login().oauth2User(alice)`. Supplying `mockOAuth2Client()` with the right registration lets the resolver pick the matching authorized client for `"reports-api"`.
 
-Điều được chứng minh:
+What is proved:
 
-- Phương thức `clientDetails(...)` nhận được `OAuth2AuthorizedClient`.
-- Client registration ID là `reports-api`, không bị nhầm sang registration khác.
-- Principal name và token type khớp fixture kiểm thử.
+- `clientDetails(...)` receives the `OAuth2AuthorizedClient`.
+- The client registration ID is `reports-api`, not confused with another registration.
+- The principal name and token type match the test fixture.
 
-Điều **chưa** được chứng minh:
+What is **not** proved:
 
-- Ứng dụng đã gửi authorization redirect.
-- Authorization Server đã cấp access token.
-- Token vừa được refresh, còn hợp lệ hoặc được API ngoài chấp nhận.
-- Token endpoint HTTP đã nhận request.
-- Phương thức `WebClient` đã thật sự gắn Bearer token lên outbound HTTP request.
+- That the application sent an authorization redirect.
+- That the Authorization Server issued an access token.
+- That the token was refreshed, is still valid, or is accepted by the external API.
+- That the HTTP token endpoint received a request.
+- That `WebClient` actually attached the Bearer token to an outbound HTTP request.
 
-`mockOAuth2Client()` bỏ qua cơ chế cấp token thật giống như `mockOAuth2Login()` bỏ qua login flow. Hai helper phục vụ hai loại đối tượng khác nhau.
+`mockOAuth2Client()` skips real token issuance just as `mockOAuth2Login()` skips the login flow. The two helpers serve two different objects.
 
-### 8.2. Có thể kiểm tra registration và scope trong cùng method
+### 8.2. Checking Registration and Scopes in the Same Method
 
-Nếu requirement là handler nhận đúng scope của authorized client, có thể trả các thông tin không nhạy cảm phục vụ test:
+If a requirement states that the handler receives the authorized client's scopes, you can return non-sensitive fields for testing:
 
 ```java
 @GetMapping("/api/client-scopes")
@@ -537,7 +537,7 @@ Mono<Map<String, Object>> scopes(
 }
 ```
 
-Với fixture có `Set.of("reports.read")`, bài test có thể kiểm tra:
+With a fixture having `Set.of("reports.read")`, the test can verify:
 
 ```java
 client.mutateWith(mockOAuth2Login().oauth2User(alice))
@@ -553,11 +553,11 @@ client.mutateWith(mockOAuth2Login().oauth2User(alice))
     .jsonPath("$.scopes[0]").isEqualTo("reports.read");
 ```
 
-Nhưng danh sách scope ở đây được tạo trong `OAuth2AccessToken` giả lập. Điều này chỉ chứng minh **handler dùng đúng dữ liệu từ authorized client**, không chứng minh provider thật sự cấp scope đó.
+However, the scope list here was created inside the mock `OAuth2AccessToken`. This only proves **the handler uses data from the authorized client properly**, not that the real provider granted that scope.
 
-## 9. Kiểm tra đồng thời user và authorized client trong cùng handler
+## 9. Verifying Both User and Authorized Client in the Same Handler
 
-Một endpoint cần cả danh tính người dùng và authorized client có thể khai báo hai tham số:
+An endpoint needing both user identity and an authorized client can declare two parameters:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -581,7 +581,7 @@ Mono<Map<String, String>> combined(
 }
 ```
 
-Method này có hai nguồn dữ liệu. Nếu cả hai phải gắn với Alice, ta thiết lập riêng:
+This method consumes two data sources. If both must belong to Alice, configure both explicitly:
 
 ```java
 OAuth2User alice = new DefaultOAuth2User(
@@ -605,39 +605,39 @@ client.mutateWith(mockOAuth2Login().oauth2User(alice))
     .jsonPath("$.registrationId").isEqualTo("reports-api");
 ```
 
-Cách test này giúp phát hiện các lỗi về **định danh nguồn dữ liệu**:
+This test style catches bugs related to **data-source identity**:
 
-- Handler vô tình dùng authorized client thuộc registration khác.
-- Authorized client trong fixture gắn với principal khác người dùng hiện tại.
-- Controller đọc nhầm name của client thay vì name của người dùng.
-- Annotation `@RegisteredOAuth2AuthorizedClient` bị bỏ, sai registration ID hoặc không được resolver hỗ trợ vì thiếu cấu hình OAuth2 Client.
+- The handler accidentally using an authorized client from another registration.
+- The authorized client in the fixture belonging to a different principal than the current user.
+- The controller mistakenly reading the client's name instead of the user's name.
+- `@RegisteredOAuth2AuthorizedClient` being omitted, having the wrong registration ID, or lacking resolver support due to missing OAuth2 Client configuration.
 
-Một response 200 chung chung sẽ không phát hiện các sai lệch này. Các assertion tên người dùng, principalName và registrationId cho biết WebFlux đã truyền những đối tượng nào.
+A generic 200 response will not catch these mismatches. Assertions on user name, `principalName`, and `registrationId` verify exactly which objects WebFlux passed.
 
-**Lưu ý về tổ chức ví dụ:** Nếu dùng cùng code trong một project demo, đặt `combined(...)` và `client-scopes(...)` vào class `ReactiveAuthorizedClientController` ở mục 8, bảo đảm có các import tương ứng. Đó là những method bổ sung cho controller, không phải các method top-level trong Java.
+**Note on organizing the examples:** If putting this code into a single demo project, place `combined(...)` and `client-scopes(...)` inside the `ReactiveAuthorizedClientController` class from section 8 and ensure matching imports are present. Those are additional controller methods, not top-level Java methods.
 
-## 10. Authorized client không đồng nghĩa người dùng đã đăng nhập
+## 10. Authorized Client Does Not Imply the User Is Logged In
 
-Trong Spring Security, một `OAuth2AuthorizedClient` có thể tồn tại trong repository cho principal hoặc một luồng như `client_credentials`, trong khi request hiện tại không nhất thiết là một OAuth2 Login session. Ngược lại, người dùng đăng nhập thành công chưa chắc ứng dụng có authorized client **cho mọi registration**.
+In Spring Security, an `OAuth2AuthorizedClient` can exist in a repository for a principal or a flow like `client_credentials`, while the current request is not necessarily an OAuth2 Login session. Conversely, a logged-in user does not guarantee the application holds an authorized client **for every registration**.
 
-Có ít nhất bốn trạng thái hợp lệ cần phân biệt:
+At least four valid states must be distinguished:
 
-| Trạng thái request | User authentication | Authorized client `reports-api` | Hệ quả |
+| Request State | User Authentication | Authorized Client `reports-api` | Consequence |
 | --- | --- | --- | --- |
-| Login thành công, client đã được cấp token | Có | Có | Handler có thể nhận cả hai |
-| Login thành công, chưa cấp quyền cho reports API | Có | Chưa chắc có | Resolver/manager có thể cần ủy quyền tiếp hoặc báo lỗi |
-| Có authorized client lưu cho một registration nhưng request chưa xác thực | Không hoặc là anonymous | Có thể tồn tại | Không tự cấp quyền vào endpoint `authenticated()` |
-| Principal giả lập bằng helper | Có theo test fixture | Chỉ có nếu fixture/repository cung cấp | Không chứng minh flow thật đã chạy |
+| Login succeeded, client already holds token | Present | Present | Handler can receive both |
+| Login succeeded, reports API not yet authorized | Present | Not necessarily present | Resolver/manager may trigger authorization or error |
+| Authorized client stored for a registration, request unauthenticated | Missing or anonymous | May exist | Does not grant entry to `authenticated()` endpoints |
+| Principal mocked via helper | Present per test fixture | Present only if fixture/repository supplies it | Does not prove real flow ran |
 
-**Đặc biệt với `@RegisteredOAuth2AuthorizedClient`**, tùy `ReactiveOAuth2AuthorizedClientManager` và cách cấu hình, resolver có thể lấy client đã lưu, tìm registration, yêu cầu authorize lại hoặc bắt đầu một luồng phù hợp. Do đó, khi client **thiếu**, không nên mặc định một HTTP status duy nhất như 401 hoặc 404. Hãy xác định contract của ứng dụng: redirect để xin authorization, trả lỗi có kiểm soát, hoặc chỉ thực thi khi token đã sẵn sàng.
+**Especially with `@RegisteredOAuth2AuthorizedClient`**, depending on `ReactiveOAuth2AuthorizedClientManager` and configuration, the resolver may load a saved client, look up the registration, request re-authorization, or initiate an appropriate flow. Therefore, when a client is **missing**, do not assume a single fixed HTTP status like 401 or 404. Define the application's contract: redirect to request authorization, return a controlled error, or execute only when a token is ready.
 
-Trong test đơn vị của handler, có thể mock repository/manager để điều khiển nhánh không có authorized client. Trong test WebFlux integration, hãy giữ filter chain và config thật của app để kiểm tra nhánh thực tế.
+In unit tests of the handler, you can mock the repository/manager to drive the missing-authorized-client branch. In WebFlux integration tests, keep the app's real filter chain and config to verify the real branch.
 
-## 11. Reactor Context và việc dùng identity bên trong service
+## 11. Reactor Context and Using Identity Inside Services
 
-Trong ứng dụng Reactive, controller thường trả `Mono`/`Flux` và service tiếp tục xử lý trên một chuỗi Reactor. Truy cập identity bằng `SecurityContextHolder.getContext()` dựa trên ThreadLocal tại một thread bất kỳ có thể không phản ánh đúng identity qua các scheduler hoặc asynchronous boundaries. Khi cần đọc authentication trong reactive pipeline, dùng `ReactiveSecurityContextHolder`.
+In Reactive applications, controllers typically return `Mono`/`Flux` and services continue processing inside a Reactor chain. Accessing identity via `ThreadLocal`-based `SecurityContextHolder.getContext()` from an arbitrary thread may fail to reflect the real identity across schedulers or async boundaries. When reading authentication inside a reactive pipeline, use `ReactiveSecurityContextHolder`.
 
-Ví dụ một service:
+Service example:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -658,23 +658,23 @@ class CurrentUserService {
 }
 ```
 
-Nếu controller đã nhận `@AuthenticationPrincipal OAuth2User`, bạn cũng có thể truyền principal vào service như tham số để làm phụ thuộc rõ ràng và dễ test. Cần biết dữ liệu lấy từ **argument resolver** hay được đọc **bên trong pipeline** khi thiết kế assertion.
+If the controller already receives `@AuthenticationPrincipal OAuth2User`, you can also pass the principal as a parameter to the service to make dependencies explicit and easier to test. Know whether data comes from an **argument resolver** or is read **inside the pipeline** when designing assertions.
 
-Một bài test cho method handler cần khẳng định giá trị hiển thị hoặc service được gọi với đúng principal. Nếu service đọc Reactor Context trực tiếp, test cần chạy pipeline trong đúng security context do WebFlux test configurer cung cấp.
+A test for a handler method must verify the rendered value or that the service is called with the right principal. If the service reads Reactor Context directly, the test must execute the pipeline under the security context supplied by the WebFlux test configurer.
 
-## 12. Khi cần xác minh token được chuyển tới WebClient
+## 12. When You Need to Verify the Token Reaches WebClient
 
-Việc `@RegisteredOAuth2AuthorizedClient` cung cấp đối tượng đúng cho handler chỉ là bước đầu. Nếu yêu cầu nghiệp vụ là “handler dùng access token của authorized client để gọi reports API”, cần thêm test đối với **outbound request**.
+Confirming `@RegisteredOAuth2AuthorizedClient` supplies the right object to the handler is only the first step. If the business requirement states "the handler uses the authorized client's access token to call the reports API," add tests for the **outbound request**.
 
-Một thiết kế kiểm thử phù hợp:
+An appropriate test design:
 
-1. Handler nhận `OAuth2AuthorizedClient` của registration `reports-api`.
-2. Handler hoặc service dùng `WebClient`/OAuth2 client exchange filter phù hợp để gọi API ngoài.
-3. Local HTTP stub nhận request tới `/reports`.
-4. Test xác minh HTTP request từ ứng dụng có header `Authorization: Bearer <test-token>` hoặc credential phù hợp với cấu hình.
-5. API stub trả dữ liệu; test kiểm tra handler chuyển đổi response đúng.
+1. The handler receives `OAuth2AuthorizedClient` for the `reports-api` registration.
+2. The handler or service uses `WebClient`/an appropriate OAuth2 client exchange filter to call the external API.
+3. A local HTTP stub receives the request to `/reports`.
+4. The test verifies the HTTP request from the application includes `Authorization: Bearer <test-token>` or the credentials matching configuration.
+5. The API stub returns data; the test checks that the handler transforms the response properly.
 
-Ví dụ code **minh họa cho tầng service**, khi access token được truyền tường minh:
+Example code **illustrating the service layer**, when the access token is passed explicitly:
 
 ```java
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
@@ -701,30 +701,30 @@ class ReportsGateway {
 }
 ```
 
-Trong production, có thể cấu hình `ServerOAuth2AuthorizedClientExchangeFilterFunction` hoặc các cơ chế tích hợp OAuth2 Client để WebClient lấy và refresh token theo chính sách. Test phải chọn theo cơ chế ứng dụng thật dùng. Đừng vừa mock toàn bộ gateway vừa tuyên bố đã xác minh HTTP Authorization header; để kiểm tra header qua mạng, cần giữ đường WebClient và quan sát request tại stub.
+In production, you can configure `ServerOAuth2AuthorizedClientExchangeFilterFunction` or OAuth2 Client integration so `WebClient` obtains and refreshes tokens according to policy. Tests must match the mechanism the real application uses. Never mock the entire gateway and claim you verified the HTTP Authorization header; to test network headers, keep the `WebClient` path and inspect requests at the stub.
 
-**Không đưa token value vào body response hoặc log test** chỉ để assert. Header outbound tại local HTTP stub là nơi phù hợp hơn để kiểm tra token được gửi.
+**Never put the token value in the response body or test logs** just to assert it. The outbound header recorded at a local HTTP stub is the proper place to check that the token was sent.
 
-## 13. Phân biệt các helper trong spring-security-test
+## 13. Distinguishing Helpers in spring-security-test
 
-Đây là phần dễ bị nhầm nhất khi đọc test code.
+This is the easiest area to mix up when reading test code.
 
-| Helper WebFlux | Tạo dữ liệu gì? | Có trực tiếp kiểm tra? | Không kiểm tra |
+| WebFlux Helper | What Data Does It Create? | Directly Tests? | Does Not Test |
 | --- | --- | --- | --- |
-| `mockUser("alice")` | Username/password principal đã xác thực | Roles, authorization, handler dùng Principal chung | OAuth2 Login |
-| `mockOAuth2Login()` | OAuth2 Login authentication và `OAuth2User` | Handler nhận OAuth2User, quyền sau login | Redirect, state, authorization code, token/user-info endpoints |
-| `mockOidcLogin()` | OIDC Login authentication và `OidcUser` | Handler đọc claims, quyền sau OIDC login | Chữ ký và validation ID token thật |
-| `mockOAuth2Client()` | OAuth2AuthorizedClient fixture | Resolver nhận registration/token phù hợp | Token issuance, refresh, outbound HTTP và IdP |
-| `mockJwt()` | Resource Server JWT authentication | Authorization theo JWT claims/authorities | JWT decoder/chữ ký JWT thật |
-| `mockOpaqueToken()` | Opaque Bearer authentication | Authorization theo principal/scopes | Introspection endpoint thật |
+| `mockUser("alice")` | Authenticated username/password principal | Roles, authorization, generic `Principal` handlers | OAuth2 Login |
+| `mockOAuth2Login()` | OAuth2 Login authentication and `OAuth2User` | Handlers receiving `OAuth2User`, post-login permissions | Redirects, state, authorization code, token/user-info endpoints |
+| `mockOidcLogin()` | OIDC Login authentication and `OidcUser` | Handlers reading claims, post-OIDC-login permissions | Real ID token signature and validation |
+| `mockOAuth2Client()` | `OAuth2AuthorizedClient` fixture | Resolver receiving matching registration/token | Token issuance, refresh, outbound HTTP, and IdP |
+| `mockJwt()` | Resource Server JWT authentication | Authorization by JWT claims/authorities | Real JWT decoder/JWT signature |
+| `mockOpaqueToken()` | Opaque Bearer authentication | Authorization by principal/scopes | Real introspection endpoint |
 
-Các helper được thiết kế để tránh phụ thuộc mạng trong những bài kiểm tra downstream logic. Nếu mục tiêu là “request HTTP thực có gửi header Bearer hoặc cookie chưa?”, hãy dùng `WebTestClient.bindToServer()` và một server đang chạy, thay vì cố truyền test context giả lập qua socket đến server khác.
+These helpers are designed to avoid network dependencies in tests of downstream logic. If the goal is "does the real HTTP request send the Bearer header or cookie?", use `WebTestClient.bindToServer()` with a running server, instead of trying to push a mock test context across a socket to another server.
 
-## 14. Những ca âm tính có ý nghĩa
+## 14. Meaningful Negative Cases
 
-### 14.1. Không có authentication
+### 14.1. No Authentication
 
-Trên một endpoint được bảo vệ bởi `authenticated()`, request không gắn mock principal phải bị từ chối hoặc được chuyển sang login entry point:
+On an endpoint protected by `authenticated()`, a request with no mock principal attached must be rejected or routed to the login entry point:
 
 ```java
 client.get()
@@ -733,76 +733,75 @@ client.get()
     .expectStatus().is3xxRedirection();
 ```
 
-**Status 3xx ở đây phụ thuộc cấu hình OAuth2 Login** và content negotiation. Một ứng dụng dùng API entry point có thể trả 401 thay vì redirect. Test phải assert hành vi đã được ứng dụng thiết kế, không coi một mã trạng thái là mặc định tuyệt đối cho mọi config.
+**The 3xx status here depends on OAuth2 Login configuration** and content negotiation. An application using an API entry point may return 401 instead of redirecting. Tests must assert the behavior designed for the application, rather than treating one status code as an absolute default for every configuration.
 
-Nếu request không có authentication nhưng lại được handler trả 200, cần kiểm tra URL matcher của `SecurityWebFilterChain`, test configurer đang áp dụng và việc endpoint có bị `permitAll()` ngoài ý muốn hay không.
+If a request with no authentication still returns 200 from the handler, inspect the URL matchers in `SecurityWebFilterChain`, the active test configurer, and whether the endpoint was unintentionally covered by `permitAll()`.
 
-### 14.2. Principal không đúng loại
+### 14.2. Wrong Principal Type
 
-Handler nhận `@AuthenticationPrincipal OidcUser` cần OIDC principal. Một test dùng `mockOAuth2Login()` có thể thiếu thông tin ID token, dẫn đến tham số `null` hoặc lỗi xử lý. Đây là tín hiệu thiết kế test chưa phản ánh cơ chế đăng nhập mà handler yêu cầu, trừ khi chính ứng dụng cần hỗ trợ cả OAuth2 và OIDC.
+A handler expecting `@AuthenticationPrincipal OidcUser` needs an OIDC principal. A test using `mockOAuth2Login()` can lack ID token info, causing a `null` argument or handling errors. That signals the test setup does not match the login mechanism expected by the handler, unless the application intentionally supports both OAuth2 and OIDC.
 
-Có thể định nghĩa method nhận `OAuth2User` nếu hai loại principal đều phù hợp, vì `OidcUser` triển khai `OAuth2User`. Nếu method bắt buộc đọc `getIdToken()`, hãy dùng `OidcUser` và test OIDC.
+You can type the parameter as `OAuth2User` if both principals are valid, since `OidcUser` implements `OAuth2User`. If the method strictly reads `getIdToken()`, use `OidcUser` and test OIDC.
 
-### 14.3. Sai registration ID
+### 14.3. Wrong Registration ID
 
-Nếu annotation yêu cầu `@RegisteredOAuth2AuthorizedClient("reports-api")` nhưng fixture chỉ gắn `billing-api`, resolver không nhất thiết đưa client billing vào method reports. Tùy cấu hình manager/repository, nó có thể tìm registration reports, yêu cầu authorize hoặc báo lỗi. Hãy kiểm tra đúng registration ID được cấp; không dùng mọi client với nhau như một fixture vô danh.
+If the annotation requests `@RegisteredOAuth2AuthorizedClient("reports-api")` while the fixture attaches only `billing-api`, the resolver will not inject the billing client into the reports method. Depending on manager/repository configuration, it may look up the reports registration, ask to authorize, or error. Verify the exact registration ID supplied; never treat all clients as interchangeable anonymous fixtures.
 
-### 14.4. Authorized client có principal khác
+### 14.4. Authorized Client Belongs to Another Principal
 
-Nếu `mockOAuth2Login()` tạo Alice nhưng authorized client gắn với Bob, một test chấp nhận cả hai mà không kiểm tra quan hệ sẽ bỏ sót lỗi nghiệp vụ. Với logic cần token **on behalf of** người đang đăng nhập, assert `authorizedClient.getPrincipalName()` phù hợp `authentication.getName()`. Nếu hệ thống dùng `client_credentials` hoặc service account, quan hệ tên có thể khác; kiểm tra theo contract đó.
+If `mockOAuth2Login()` creates Alice while the authorized client belongs to Bob, a test accepting both without checking their relationship misses a business bug. For logic needing a token **on behalf of** the logged-in user, assert `authorizedClient.getPrincipalName()` matches `authentication.getName()`. If the system uses `client_credentials` or a service account, the naming contract may differ; test per that contract.
 
-### 14.5. Quyền access token khác quyền của authenticated user
+### 14.5. Access Token Permissions Differ from Authenticated User Permissions
 
-`OAuth2User.getAuthorities()` và `OAuth2AuthorizedClient.getAccessToken().getScopes()` là hai nguồn dữ liệu độc lập. App có thể có rule cho phép người dùng vào trang nhưng access token thiếu scope để gọi API ngoài. Khi xây fixture, nên tạo ca user có quyền nhưng client token không có scope cần thiết, rồi xem gateway xử lý lỗi 403 từ downstream như thế nào. Không tự giả định scope của token sẽ được chuyển thành role của user.
+`OAuth2User.getAuthorities()` and `OAuth2AuthorizedClient.getAccessToken().getScopes()` are two independent data sources. An app may let a user load a page while the access token lacks the scope to call an external API. When building fixtures, create a case where the user has access yet the client token lacks the required scope, then observe how the gateway handles a downstream 403 error. Never assume token scopes turn into user roles.
 
-### 14.6. Test xanh vì tắt security filters
+### 14.6. Tests Passing Because Security Filters Were Disabled
 
-Một test `WebTestClient.bindToController(controller)` không có WebFlux security chain có thể gọi thẳng method mà không kiểm tra bảo vệ HTTP. Nếu mục tiêu là cả argument resolver và access control, dùng `bindToApplicationContext(context).apply(springSecurity())` hoặc live server có security chain; tạo negative case unauthenticated để xác nhận endpoint thực sự được bảo vệ.
+A `WebTestClient.bindToController(controller)` test without a WebFlux security chain can invoke the method directly without testing HTTP protection. When the goal covers both argument resolvers and access control, use `bindToApplicationContext(context).apply(springSecurity())` or a live server with a security chain; write an unauthenticated negative case to confirm the endpoint is actually protected.
 
-## 15. Kiểm thử ngoài bộ nhớ: OAuth2 Reactive flow thật
+## 15. Out-of-Memory Testing: Real OAuth2 Reactive Flow
 
-Các helper ở trên không gọi authorization server. Khi yêu cầu cần chứng minh **người dùng hoặc authorized client có nguồn gốc từ OAuth2 flow thật**, hãy dựng integration test với một IdP hoặc HTTP stub cục bộ.
+The helpers above do not call an authorization server. When requirements demand proof that **the user or authorized client originated from a real OAuth2 flow**, build an integration test with a local IdP or HTTP stub.
 
-Một kịch bản kiểm tra OAuth2 Login gồm:
+An OAuth2 Login test scenario includes:
 
-1. Khởi động ứng dụng WebFlux trên test port và local stub cho authorization/token/user-info endpoints.
-2. Gửi request khởi động đăng nhập tới `/oauth2/authorization/{registrationId}` và quan sát `302 Location` chứa `state`.
-3. Mô phỏng authorization callback dùng chính `state` và session/cookie của bước 2.
-4. Để OAuth2 Client thực hiện HTTP POST đổi code lấy token tới local token endpoint.
-5. Nếu cần, cho user-info endpoint trả subject và authorities theo fixture.
-6. Gửi request vào `/api/whoami` sau callback với cookie/session đã được cấp; xác nhận handler nhận người dùng như kỳ vọng.
-7. Gửi request vào endpoint dùng `@RegisteredOAuth2AuthorizedClient`; kiểm tra đúng registration/token được repository/manager trả về.
-8. Thử token exchange lỗi, state sai hoặc thiếu authorized client và xác minh ứng dụng không tự xem những trường hợp đó là đã đăng nhập thành công.
+1. Start the WebFlux app on a test port with a local stub for authorization/token/user-info endpoints.
+2. Send a login-initiation request to `/oauth2/authorization/{registrationId}` and observe `302 Location` containing `state`.
+3. Simulate the authorization callback using that exact `state` and session/cookies from step 2.
+4. Let OAuth2 Client execute the HTTP POST exchanging the code for tokens at the local token endpoint.
+5. If needed, have the user-info endpoint return subject and authorities per fixture.
+6. Send a request to `/api/whoami` after the callback with the issued cookie/session; verify the handler receives the expected user.
+7. Send a request to an endpoint using `@RegisteredOAuth2AuthorizedClient`; verify the repository/manager returns the right registration/token.
+8. Test failed token exchange, wrong state, or missing authorized client and confirm the app never treats those cases as logged in.
 
-Đối với OIDC, token endpoint còn trả ID token; nếu mục tiêu là kiểm tra chữ ký/claims, phải dùng decoder/validators thật cùng test JWK/token được ký, không dùng `mockOidcLogin()` làm bằng chứng.
+For OIDC, the token endpoint also returns an ID token; if the goal is checking signatures/claims, use a real decoder/validators with a test JWK/signed token rather than using `mockOidcLogin()` as proof.
 
-Các đường HTTP này không tự xảy ra khi gọi `mockOAuth2Login()` hoặc `mockOAuth2Client()`. Kết quả 200 của mock test chỉ chứng minh phương thức nhận dữ liệu giả lập đúng. Kết quả 200 sau callback thực có thể mở rộng bằng chứng sang login/session/repository, tùy các thành phần mà test không thay bằng mock.
+These HTTP paths do not occur when calling `mockOAuth2Login()` or `mockOAuth2Client()`. A 200 result in a mock test only proves the method handles mock data properly. A 200 result after a real callback extends evidence to login/session/repository behavior, depending on which components were kept real.
 
-## 16. Ma trận kiểm thử cho handler Reactive
+## 16. Test Matrix for Reactive Handlers
 
-| Ca | Dữ liệu đầu vào | Phương thức nhận | Assertion quan trọng |
+| Case | Input Data | Receiving Mechanism | Key Assertion |
 | --- | --- | --- | --- |
-| OAuth2 user Alice | `mockOAuth2Login().oauth2User(alice)` | `@AuthenticationPrincipal OAuth2User` | Name/subject đúng |
-| OIDC user | `mockOidcLogin().idToken(...)` | `@AuthenticationPrincipal OidcUser` | `sub`, `iss` như fixture |
-| User được phép xem report | Mock login + authority `SCOPE_reports.read` | Security filter + handler | 200 |
-| User thiếu quyền | Mock login với scope khác | Security filter | 403, không vào handler |
-| Authorized client reports | `mockOAuth2Client()` với registration reports | `@RegisteredOAuth2AuthorizedClient("reports-api")` | Registration ID, principalName, token type |
-| Cả user và client | Ghép mock login + mock client | Hai tham số trong cùng method | Name và client principal khớp contract |
-| Thiếu authentication | Request không fixture | Endpoint được bảo vệ | 401 hoặc redirect theo entry point |
-| Thiếu/sai registration | Fixture chỉ có registration khác | Authorized client resolver | Nhánh recovery/error/redirect theo manager |
-| Token được relay outbound | Mock client + WebClient thật + local stub | Handler/service/gateway | Stub ghi nhận Bearer header |
-| User đến từ OAuth2 thật | Login callback + token/user-info HTTP stub | Handler sau session | Principal có nguồn từ callback |
-| Client đến từ token exchange thật | Callback/client manager + HTTP stub | `@Registered...` | Authorized client lưu/lấy đúng registration |
+| OAuth2 user Alice | `mockOAuth2Login().oauth2User(alice)` | `@AuthenticationPrincipal OAuth2User` | Correct name/subject |
+| OIDC user | `mockOidcLogin().idToken(...)` | `@AuthenticationPrincipal OidcUser` | `sub`, `iss` match fixture |
+| User allowed to view reports | Mock login + `SCOPE_reports.read` authority | Security filter + handler | 200 |
+| User missing permission | Mock login with another scope | Security filter | 403, handler not invoked |
+| Reports authorized client | `mockOAuth2Client()` with reports registration | `@RegisteredOAuth2AuthorizedClient("reports-api")` | Registration ID, principalName, token type |
+| Both user and client | Combine mock login + mock client | Two parameters in same method | Name and client principal match contract |
+| Missing authentication | Request with no fixture | Protected endpoint | 401 or redirect per entry point |
+| Missing/wrong registration | Fixture has only another registration | Authorized client resolver | Recovery/error/redirect branch per manager |
+| Token relayed outbound | Mock client + real WebClient + local stub | Handler/service/gateway | Stub records Bearer header |
+| User from real OAuth2 | Login callback + token/user-info HTTP stub | Post-session handler | Principal originates from callback |
+| Client from real token exchange | Callback/client manager + HTTP stub | `@Registered...` | Authorized client stored/retrieved for right registration |
 
-### Bài thực hành tự kiểm tra
+### Self-Check Hands-On Exercise
 
-Giả sử ứng dụng có endpoint `/api/combined` cần hiển thị tên người đang đăng nhập và registration của token sẽ dùng để gọi reports API. Hãy thực hiện ba nhóm test:
+Suppose the application has an `/api/combined` endpoint that must display the logged-in user's name and the registration of the token used to call the reports API. Complete three test groups:
 
-1. **User resolution:** dùng `mockOAuth2Login().oauth2User(alice)`, kiểm tra endpoint nhận `OAuth2User` đúng subject. Lặp lại với `mockOidcLogin()` nếu handler cần ID token/claims OIDC.
-2. **Authorized client resolution:** dùng `mockOAuth2Client()` cho `reports-api`, gắn access token fixture, kiểm tra handler nhận chính xác registration ID, principalName và token type; không hiển thị token value.
-3. **Combined behavior:** ghép hai helper và assert user name cùng client principal đúng theo contract. Thử sai registration ID, user/client principal khác nhau và thiếu authority để bảo đảm test phát hiện được vấn đề.
+1. **User resolution:** use `mockOAuth2Login().oauth2User(alice)` and verify the endpoint receives `OAuth2User` with the right subject. Repeat with `mockOidcLogin()` if the handler needs an ID token/OIDC claims.
+2. **Authorized client resolution:** use `mockOAuth2Client()` for `reports-api`, attach a fixture access token, and verify the handler receives the exact registration ID, `principalName`, and token type; do not expose the token value.
+3. **Combined behavior:** combine both helpers and assert user name and client principal per contract. Test mismatched registration IDs, different user/client principals, and missing authorities to verify the test catches issues.
 
-Nếu requirement là “dữ liệu này đến từ OAuth2 login/token endpoint thật”, mở rộng test bằng HTTP stub và callback/session thay vì kết luận chỉ từ mock helper.
+If the requirement states "this data comes from a real OAuth2 login/token endpoint," extend the test with an HTTP stub and callback/session instead of concluding from mock helpers alone.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được **principal của request**, **OAuth2AuthorizedClient của registration** và **OAuth2 access token dùng cho downstream API**; viết được WebTestClient test khiến WebFlux controller nhận đúng đối tượng qua `@AuthenticationPrincipal` và `@RegisteredOAuth2AuthorizedClient`; đồng thời nêu rõ các helper giả lập không chứng minh redirect, token exchange, ID token validation hoặc HTTP outbound đã xảy ra.
-
+**Completion Criteria:** The learner can distinguish the **request's principal**, the **registration's `OAuth2AuthorizedClient`**, and the **OAuth2 access token used for downstream APIs**; write `WebTestClient` tests ensuring WebFlux controllers receive the exact objects via `@AuthenticationPrincipal` and `@RegisteredOAuth2AuthorizedClient`; and clearly state that mock helpers do not prove redirects, token exchanges, ID token validation, or outbound HTTP occurred.

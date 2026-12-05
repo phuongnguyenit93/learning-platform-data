@@ -1,312 +1,312 @@
-# Phân loại lỗi từ mô hình embeddings, mạng, dữ liệu và kho vector
+# Classifying Failures from Embeddings Models, Network, Data, and Vector Stores
 
-Một hệ thống Spring AI dùng embedding và VectorStore đi qua nhiều thành phần: đọc tài liệu, chuẩn hóa và chia chunk, gọi EmbeddingModel, truyền dữ liệu qua mạng, ghi vào kho vector rồi truy vấn để lấy ngữ cảnh cho RAG. Khi một request thất bại, thông báo lỗi cuối cùng đôi khi chỉ cho biết thao tác tổng thể không thành công. Nếu không xác định được lỗi bắt đầu ở thành phần nào, đội phát triển dễ retry sai chỗ, che giấu sự cố hoặc làm dữ liệu trong kho vector không nhất quán.
+A Spring AI system using embeddings and `VectorStore` traverses multiple components: reading documents, normalizing and chunking, calling `EmbeddingModel`, transmitting data over the network, writing to the vector store, and then querying to retrieve context for RAG. When a request fails, the final error message sometimes only indicates that the overall operation did not succeed. Without identifying which component originated the error, development teams easily retry in the wrong place, mask incidents, or leave data in the vector store inconsistent.
 
-Phân loại lỗi theo bốn ranh giới **EmbeddingModel, mạng, dữ liệu và VectorStore** giúp xác định nguyên nhân, mức độ ảnh hưởng và hành động phù hợp. Lỗi quota của provider cần xử lý khác lỗi timeout mạng; dữ liệu sai định dạng cần đưa vào vùng cách ly thay vì retry vô hạn; lỗi schema hoặc sai số chiều vector cần sửa cấu hình trước khi ghi tiếp. Việc phân loại tốt cũng giúp theo dõi độ tin cậy của ingestion và retrieval bằng các chỉ số có ý nghĩa.
+Classifying errors along four boundaries—**EmbeddingModel, network, data, and VectorStore**—helps determine the root cause, impact level, and appropriate action. Provider quota errors require different handling than network timeouts; malformed data should be sent to quarantine rather than retried infinitely; schema or vector dimension mismatch errors require configuration fixes before continuing writes. Good classification also helps monitor ingestion and retrieval reliability with meaningful metrics.
 
-Trong module SPRING_AI_EMBEDDINGS_VECTOR_STORE, các thành phần EmbeddingModel, Document và VectorStore là những ranh giới chính để quan sát và xử lý lỗi. Mỗi backend và provider có exception cụ thể khác nhau, vì vậy ứng dụng nên chuẩn hóa lỗi tại ranh giới tích hợp thay vì để logic nghiệp vụ phụ thuộc vào tên exception của một nhà cung cấp.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, `EmbeddingModel`, `Document`, and `VectorStore` are the primary boundaries for observing and handling errors. Each backend and provider has different concrete exceptions, so applications should normalize errors at integration boundaries instead of letting business logic depend on a single provider's exception class names.
 
-## 1. Nhìn lỗi theo các giai đoạn của pipeline
+## 1. Viewing Errors by Pipeline Stage
 
-Một pipeline điển hình có thể chia thành các giai đoạn:
+A typical pipeline can be divided into the following stages:
 
-1. **Đọc nguồn:** lấy file, URL, bản ghi hoặc nội dung từ hệ thống nghiệp vụ.
-2. **Xử lý dữ liệu:** giải mã, chuẩn hóa, trích xuất văn bản, chia chunk và tạo metadata.
-3. **Tạo embedding:** gửi văn bản tới EmbeddingModel để nhận vector.
-4. **Ghi vector:** lưu ID, nội dung, embedding và metadata vào VectorStore.
-5. **Truy vấn:** tạo embedding cho câu hỏi, thực hiện similarity search và lọc kết quả.
-6. **Dùng ngữ cảnh:** kiểm tra tài liệu, tạo prompt và gọi mô hình sinh câu trả lời.
+1. **Source reading:** fetching files, URLs, records, or content from business systems.
+2. **Data processing:** decoding, normalizing, extracting text, chunking, and generating metadata.
+3. **Embedding generation:** sending text to `EmbeddingModel` to receive vectors.
+4. **Vector writing:** saving IDs, content, embeddings, and metadata into `VectorStore`.
+5. **Querying:** generating embeddings for the query, performing similarity search, and filtering results.
+6. **Context usage:** inspecting documents, building prompts, and calling the generative model to produce answers.
 
-Phạm vi bài này tập trung vào bốn nhóm lỗi của mô hình embedding, mạng, dữ liệu và kho vector. Lỗi ở mô hình sinh câu trả lời hoặc logic nghiệp vụ phía trên có thể được phân loại riêng, nhưng cần giữ trace liên kết để biết nó xuất hiện sau retrieval.
+The scope of this article focuses on the four error groups: embedding model, network, data, and vector store. Errors in the generative model or upstream business logic can be classified separately, while preserving linked traces to know they occurred after retrieval.
 
-| Giai đoạn | Thành phần chính | Nhóm lỗi thường gặp |
+| Stage | Primary Component | Common Error Groups |
 |---|---|---|
-| Đọc và xử lý nguồn | Parser, loader, chunker | Dữ liệu |
-| Tạo embedding | EmbeddingModel và provider | Mô hình embeddings, mạng |
-| Ghi vector | VectorStore, driver, database | VectorStore, mạng, dữ liệu |
-| Tìm kiếm | SearchRequest, index, filter | VectorStore, dữ liệu, mạng |
-| Truyền giữa các thành phần | HTTP, DNS, TLS, connection pool | Mạng |
+| Reading and processing sources | Parser, loader, chunker | Data |
+| Generating embeddings | EmbeddingModel and provider | Embeddings model, network |
+| Writing vectors | VectorStore, driver, database | VectorStore, network, data |
+| Searching | SearchRequest, index, filter | VectorStore, data, network |
+| Inter-component transport | HTTP, DNS, TLS, connection pool | Network |
 
-Nên ghi nhận stage ngay khi bắt đầu và kết thúc thao tác. Nếu chỉ ghi một log chung như “ingestion failed”, rất khó biết cần kiểm tra parser, provider hay database trước.
+The stage should be recorded as soon as an operation starts and finishes. If you only log a generic message like "ingestion failed", it is very difficult to know whether to inspect the parser, provider, or database first.
 
-## 2. Phân loại theo nguyên nhân và khả năng phục hồi
+## 2. Classification by Cause and Recoverability
 
-Ngoài nhóm thành phần gây lỗi, cần phân loại theo khả năng phục hồi:
+Beyond the failing component group, errors should be classified by recoverability:
 
-- **Transient:** lỗi tạm thời, có khả năng thành công khi thử lại sau một khoảng chờ, ví dụ timeout ngắn hoặc dịch vụ tạm quá tải.
-- **Permanent:** lỗi không thể khắc phục bằng retry cùng đầu vào, ví dụ API key sai, request không hợp lệ, metadata sai kiểu hoặc vector sai số chiều.
-- **Configuration:** cấu hình endpoint, model, index, quyền truy cập hoặc schema không đúng; cần sửa cấu hình trước khi chạy lại.
-- **Data-dependent:** chỉ một nguồn hoặc một chunk gây lỗi; cần cách ly, sửa dữ liệu hoặc xử lý lại riêng.
-- **Unknown:** chưa đủ bằng chứng để kết luận; cần giữ nguyên thông tin gốc, correlation ID và phân tích thêm.
+- **Transient:** temporary errors likely to succeed when retried after a wait, such as a brief timeout or temporary service overload.
+- **Permanent:** errors that cannot be resolved by retrying with the same input, such as an invalid API key, malformed request, wrong metadata type, or wrong vector dimensions.
+- **Configuration:** incorrect endpoint, model, index, access permissions, or schema configuration; configuration must be fixed before rerunning.
+- **Data-dependent:** only a single source or chunk causes an error; it must be quarantined, repaired, or reprocessed separately.
+- **Unknown:** insufficient evidence to conclude; preserve the original details, correlation ID, and investigate further.
 
-Không nên ánh xạ mọi exception thành một trong hai trạng thái thành công/thất bại rồi retry toàn bộ. Một lỗi có thể vừa thuộc nhóm mạng vừa là transient; lỗi kết nối TLS do chứng thư hết hạn lại là lỗi cấu hình cần sửa, không phải transient.
+Do not map every exception into a binary success/failure state and retry everything. An error can belong to the network group while being transient; a TLS connection error caused by an expired certificate is a configuration error that requires fixing, not transient.
 
-## 3. Nhóm lỗi từ EmbeddingModel
+## 3. Errors from EmbeddingModel
 
-EmbeddingModel nhận văn bản và trả về vector. Lỗi ở ranh giới này có thể xuất hiện trước khi VectorStore được gọi, vì vậy cần phân biệt rõ lỗi tạo embedding với lỗi ghi dữ liệu.
+`EmbeddingModel` accepts text and returns vectors. Errors at this boundary can occur before `VectorStore` is ever called, so embedding generation errors must be clearly distinguished from data write errors.
 
-### 3.1. Xác thực và quyền truy cập provider
+### 3.1. Provider Authentication and Authorization
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- API key không hợp lệ hoặc đã bị thu hồi.
-- Tài khoản không có quyền dùng model được yêu cầu.
-- Endpoint hoặc deployment name không tồn tại.
-- Provider từ chối model hoặc tính năng không được bật.
+- Invalid or revoked API key.
+- Account lacks permission to use the requested model.
+- Non-existent endpoint or deployment name.
+- Provider rejects a model or feature that is not enabled.
 
-Đây thường là lỗi permanent hoặc configuration. Retry liên tục không làm API key hợp lệ hơn và còn có thể làm tăng số request thất bại. Kiểm tra secret, tên model/deployment, quyền tài khoản và endpoint theo tài liệu provider.
+These are usually permanent or configuration errors. Continuous retries will not make an API key valid and may increase failed request counts. Verify secrets, model/deployment names, account permissions, and endpoints against the provider documentation.
 
-Không ghi API key, Authorization header hoặc URL chứa token vào log. Log mã lỗi, provider, model, operation và request ID đã được làm sạch.
+Do not log API keys, `Authorization` headers, or URLs containing tokens. Log the error code, provider, model, operation, and sanitized request ID.
 
-### 3.2. Quota, rate limit và giới hạn sử dụng
+### 3.2. Quota, Rate Limits, and Usage Limits
 
-Provider có thể từ chối request khi:
+Providers may reject requests when:
 
-- Vượt số request mỗi phút.
-- Vượt token hoặc ký tự cho phép trong một khoảng thời gian.
-- Hết quota hoặc số dư.
-- Vượt giới hạn đồng thời.
-- Gửi batch quá lớn.
+- Exceeding requests per minute.
+- Exceeding allowed tokens or characters within a time window.
+- Running out of quota or balance.
+- Exceeding concurrency limits.
+- Sending batches that are too large.
 
-Rate limit có thể là transient nếu quota được làm mới theo thời gian; quota cạn hoặc billing bị khóa có thể cần hành động quản trị. Nếu provider trả thời gian chờ như Retry-After, hãy tôn trọng giá trị đó và giới hạn retry. Nếu provider không đưa ra thời gian, dùng exponential backoff có jitter.
+Rate limits can be transient if quota refreshes over time; exhausted quota or suspended billing may require administrative action. If the provider returns a wait duration such as `Retry-After`, respect that value and bound retries. If the provider does not specify a duration, use exponential backoff with jitter.
 
-Giảm kích thước batch hoặc concurrency có thể giúp xử lý giới hạn thông lượng. Tuy nhiên, không chia một request quá lớn thành hàng nghìn request nhỏ mà không kiểm soát tổng request rate.
+Reducing batch size or concurrency can help handle throughput limits. However, do not split one oversized request into thousands of small requests without controlling the total request rate.
 
-### 3.3. Request không hợp lệ
+### 3.3. Invalid Requests
 
-Các nguyên nhân:
+Common causes:
 
-- Nội dung rỗng hoặc chỉ có khoảng trắng.
-- Đầu vào vượt giới hạn token hoặc kích thước.
-- Encoding hoặc ký tự không được hỗ trợ.
-- Cấu hình tham số không hợp lệ.
-- Model không hỗ trợ kiểu input hoặc tùy chọn được gửi.
+- Empty or whitespace-only content.
+- Input exceeding token or size limits.
+- Unsupported encoding or characters.
+- Invalid parameter configuration.
+- Model does not support the submitted input type or options.
 
-Đây thường là lỗi dữ liệu hoặc validation. Kiểm tra đầu vào trước khi gọi provider, ghi nhận sourceId/chunkId và lý do validation, sau đó cách ly chunk lỗi. Không retry cùng payload không hợp lệ.
+These are usually data or validation errors. Validate inputs before calling the provider, record the `sourceId`/`chunkId` and validation reason, then quarantine the failing chunk. Do not retry the exact same invalid payload.
 
-### 3.4. Lỗi phản hồi và chất lượng vector
+### 3.4. Response Errors and Vector Quality
 
-Provider có thể trả lỗi nội bộ, phản hồi thiếu dữ liệu hoặc số chiều không đúng với cấu hình mong đợi. Một số lỗi chỉ xuất hiện khi đọc response hoặc chuyển đổi sang kiểu vector mà ứng dụng sử dụng.
+Providers may return internal errors, incomplete responses, or dimensions that do not match expected configuration. Some errors only surface when reading the response or converting to the vector type used by the application.
 
-Kiểm tra:
+Verify:
 
-- Response có số embedding đúng với số input hay không.
-- Mỗi vector có số chiều như model đã cấu hình hay không.
-- Các phần tử có giá trị hữu hạn, không phải NaN hoặc Infinity hay không.
-- Model và phiên bản model có đúng với manifest của dữ liệu hay không.
-- Vector truy vấn có cùng không gian embedding với vector đã lưu hay không.
+- Whether the response has the exact number of embeddings matching the number of inputs.
+- Whether each vector has the number of dimensions configured for the model.
+- Whether elements have finite values, not `NaN` or `Infinity`.
+- Whether the model and model version match the data manifest.
+- Whether the query vector shares the same embedding space as stored vectors.
 
-Không chỉ kiểm tra số chiều. Hai model khác nhau có thể cùng tạo vector 1.536 chiều nhưng không có nghĩa vector của chúng tương thích để so sánh trực tiếp.
+Do not check dimensions alone. Two different models can both produce 1,536-dimensional vectors, which does not mean their vectors are compatible for direct comparison.
 
-## 4. Nhóm lỗi mạng
+## 4. Network Errors
 
-Lỗi mạng có thể xảy ra khi ứng dụng gọi embedding provider hoặc kết nối tới Redis, PostgreSQL/PGvector và các vector database khác.
+Network errors can occur when the application calls an embedding provider or connects to Redis, PostgreSQL/PGvector, and other vector databases.
 
-### 4.1. DNS và kết nối TCP
+### 4.1. DNS and TCP Connections
 
-Dấu hiệu:
+Symptoms:
 
-- Hostname không phân giải được.
+- Hostname cannot be resolved.
 - Connection refused.
 - Connection timeout.
-- Route hoặc firewall chặn kết nối.
-- Dịch vụ đích chưa khởi động hoặc đang failover.
+- Route or firewall blocking the connection.
+- Target service has not started or is undergoing failover.
 
-Kiểm tra hostname, port, DNS, network policy, security group, firewall và trạng thái dịch vụ. Connection refused thường cho thấy host có thể tới được nhưng không có dịch vụ lắng nghe ở port đó hoặc kết nối bị từ chối. Timeout có thể do route, firewall drop packet, server quá tải hoặc timeout client không phù hợp.
+Check hostname, port, DNS, network policies, security groups, firewalls, and service status. Connection refused usually indicates the host is reachable, but no service is listening on that port or the connection was rejected. Timeouts can stem from routing, firewall packet drops, server overload, or unsuitable client timeouts.
 
-Không coi mọi lỗi kết nối là lỗi ứng dụng. Ghi rõ endpoint logic, thời gian kết nối, stage và loại lỗi, nhưng không log thông tin xác thực.
+Do not treat all connection errors as application bugs. Log the logical endpoint, connection duration, stage, and error type, without logging credentials.
 
-### 4.2. TLS và chứng thư
+### 4.2. TLS and Certificates
 
-Lỗi TLS có thể do:
+TLS errors can result from:
 
-- Dùng sai port TLS.
-- CA chưa được tin cậy.
-- Chứng thư hết hạn.
-- Hostname không khớp Subject Alternative Name.
-- Thiếu client certificate khi dịch vụ yêu cầu mutual TLS.
-- Phiên bản TLS hoặc cipher không tương thích.
+- Using a non-TLS or wrong TLS port.
+- Untrusted CA.
+- Expired certificate.
+- Hostname mismatch with Subject Alternative Name.
+- Missing client certificate when the service requires mutual TLS.
+- Incompatible TLS version or cipher suite.
 
-Đây thường là lỗi cấu hình hoặc hạ tầng. Không tắt certificate verification để “làm cho kết nối chạy được”. Sửa trust store, CA, hostname, client certificate hoặc endpoint theo hướng dẫn của hệ thống.
+These are usually configuration or infrastructure errors. Never disable certificate verification just to "make the connection work". Fix the trust store, CA, hostname, client certificate, or endpoint according to system guidelines.
 
-### 4.3. Timeout và kết nối bị ngắt
+### 4.3. Timeouts and Dropped Connections
 
-Timeout có thể xảy ra ở các pha khác nhau:
+Timeouts can occur across different phases:
 
-| Pha | Ví dụ | Cách phân tích |
+| Phase | Example | How to Analyze |
 |---|---|---|
-| Connect timeout | Không thiết lập được kết nối | Kiểm tra DNS, route, firewall và pool |
-| TLS handshake timeout | Bắt tay TLS không hoàn tất | Kiểm tra TLS endpoint và tải mạng |
-| Read/response timeout | Đã gửi request nhưng không nhận response kịp | Kiểm tra tải provider/backend, batch và timeout |
-| Pool acquisition timeout | Không lấy được connection trong thời gian chờ | Kiểm tra pool size, connection leak và concurrency |
-| Idle connection reset | Kết nối bị đóng sau thời gian nhàn rỗi | Kiểm tra keepalive, idle timeout và cơ chế tái kết nối |
+| Connect timeout | Failed to establish a connection | Check DNS, routing, firewalls, and pool |
+| TLS handshake timeout | TLS handshake did not complete | Check TLS endpoint and network load |
+| Read/response timeout | Request sent but response not received in time | Check provider/backend load, batch size, and timeouts |
+| Pool acquisition timeout | Failed to acquire a connection within wait time | Check pool size, connection leaks, and concurrency |
+| Idle connection reset | Connection closed after idle period | Check keepalive, idle timeout, and reconnection logic |
 
-Đặt timeout riêng theo mục đích nếu client hỗ trợ: connect, read/response và pool acquisition. Một timeout tổng thể quá dài có thể giữ thread và request quá lâu; timeout quá ngắn có thể làm hỏng các truy vấn hợp lệ khi backend đang bận.
+Set separate purpose-specific timeouts if the client supports them: connect, read/response, and pool acquisition. An overall timeout that is too long can tie up threads and requests for too long; a timeout that is too short can break valid queries when the backend is busy.
 
-### 4.4. Mạng chập chờn và retry
+### 4.4. Flaky Networks and Retries
 
-Khi request timeout, ứng dụng không luôn biết server đã thực hiện thao tác hay chưa. Với thao tác ghi vector, server có thể đã lưu dữ liệu trước khi response bị mất. Gửi lại mù có thể tạo bản sao nếu backend không xử lý ID trùng theo cách idempotent.
+When a request times out, the application does not always know whether the server executed the operation. For vector write operations, the server might have saved the data before the response was lost. Blindly resending can create duplicates if the backend does not handle duplicate IDs idempotently.
 
-Trước khi retry thao tác ghi:
+Before retrying a write operation:
 
-1. Dùng ID ổn định cho Document.
-2. Kiểm tra hành vi duplicate/upsert của backend.
-3. Nếu kết quả lần ghi trước không rõ, xác minh theo ID hoặc trạng thái manifest.
-4. Chỉ gửi lại phần chưa được xác nhận thành công.
+1. Use stable IDs for `Document` instances.
+2. Check the backend's duplicate/upsert behavior.
+3. If the previous write outcome is unknown, verify by ID or manifest state.
+4. Resend only the parts not confirmed as successful.
 
-Với request embedding, retry thường không ghi trực tiếp vào VectorStore, nhưng vẫn có thể tốn quota và chi phí. Dùng giới hạn retry và cache kết quả embedding theo content hash khi chính sách dữ liệu cho phép.
+For embedding requests, retries typically do not write directly into `VectorStore`, but they still consume quota and incur cost. Use retry limits and cache embedding results by content hash when data policies allow.
 
-## 5. Nhóm lỗi dữ liệu
+## 5. Data Errors
 
-Lỗi dữ liệu xuất hiện khi nguồn, parser, chunker, metadata hoặc trạng thái ingest không đáp ứng hợp đồng mà pipeline yêu cầu.
+Data errors arise when sources, parsers, chunkers, metadata, or ingestion states fail to meet the contract required by the pipeline.
 
-### 5.1. Lỗi đọc và giải mã nguồn
+### 5.1. Source Reading and Decoding Errors
 
-Ví dụ:
+Examples:
 
-- File không tồn tại hoặc không có quyền đọc.
-- File rỗng hoặc bị hỏng.
-- Charset không được nhận diện đúng.
-- PDF/Office document không trích xuất được văn bản.
-- URL trả nội dung lỗi hoặc trang đăng nhập thay vì tài liệu.
-- Nguồn bị thay đổi trong khi đang đọc.
+- File does not exist or lacks read permissions.
+- Empty or corrupted file.
+- Incorrectly detected charset.
+- Text cannot be extracted from PDF/Office documents.
+- URL returns an error page or login page instead of the document.
+- Source was modified while being read.
 
-Ghi lại sourceId, source type, parser và mã lỗi; không nhất thiết lưu toàn bộ nội dung nguồn trong log. Nếu lỗi chỉ xảy ra với một tài liệu, cách ly tài liệu đó để xử lý riêng thay vì dừng cả batch nếu chính sách nghiệp vụ cho phép.
+Record `sourceId`, source type, parser, and error code; do not necessarily store full source content in logs. If the error occurs for only a single document, quarantine that document for separate handling rather than halting the entire batch if business policy allows.
 
-### 5.2. Lỗi chuẩn hóa và chunking
+### 5.2. Normalization and Chunking Errors
 
-Chunk có thể không hợp lệ khi:
+Chunks can become invalid when:
 
-- Nội dung sau chuẩn hóa trở thành rỗng.
-- Chunk vượt giới hạn input của embedding model.
-- Chunk bị cắt giữa cấu trúc quan trọng.
-- Tiêu đề hoặc ngữ cảnh nguồn không được gắn vào chunk như dự kiến.
-- Chunker tạo ID không ổn định qua các lần chạy.
-- Chunk trùng do parser hoặc pipeline chạy lặp.
+- Content becomes empty after normalization.
+- Chunk exceeds the embedding model's input limit.
+- Chunk is split across critical structures.
+- Titles or source context are not attached to chunks as expected.
+- Chunker generates unstable IDs across runs.
+- Duplicate chunks caused by parser or repeated pipeline runs.
 
-Nên kiểm tra chunk trước khi gọi EmbeddingModel: nội dung có chữ, kích thước nằm trong giới hạn, metadata bắt buộc tồn tại, sourceId và chunkId hợp lệ. Nếu một chunk lỗi, ghi nhận riêng chunk đó và giữ lại các chunk khác đã qua kiểm tra.
+Validate chunks before calling `EmbeddingModel`: non-empty textual content, size within bounds, required metadata present, and valid `sourceId` and `chunkId`. If one chunk fails, record that specific chunk and retain the other chunks that passed validation.
 
-### 5.3. Lỗi metadata
+### 5.3. Metadata Errors
 
-Metadata có thể sai kiểu, thiếu trường bắt buộc hoặc dùng tên field không khớp schema của vector store. Ví dụ year lúc lưu số nguyên, lúc lưu chuỗi; tenantId bị null; sourceVersion không có trong Document dù manifest yêu cầu.
+Metadata can have wrong types, missing required fields, or field names that do not match the vector store schema. For example, `year` stored sometimes as an integer and sometimes as a string; `tenantId` is null; `sourceVersion` missing from `Document` even though the manifest requires it.
 
-Phân loại:
+Classification:
 
-- **Missing field:** thiếu sourceId, tenantId, chunkId hoặc revision bắt buộc.
-- **Invalid type:** giá trị không khớp kiểu schema.
-- **Invalid value:** status không thuộc tập cho phép hoặc timestamp sai đơn vị.
-- **Schema mismatch:** field có trong Document nhưng chưa được khai báo trong index.
-- **Security metadata error:** tenant hoặc access scope không được lấy từ danh tính đã xác thực.
+- **Missing field:** missing required `sourceId`, `tenantId`, `chunkId`, or revision.
+- **Invalid type:** value does not match schema type.
+- **Invalid value:** `status` outside allowed set or timestamp in wrong unit.
+- **Schema mismatch:** field exists in `Document` but is not declared in the index.
+- **Security metadata error:** tenant or access scope was not derived from an authenticated identity.
 
-Các lỗi metadata thường cần sửa dữ liệu hoặc schema, không retry nguyên payload. Với trường phân quyền, fail closed: nếu không xác định được tenant/access scope, không truy vấn hoặc trả dữ liệu không giới hạn.
+Metadata errors usually require fixing data or schema, not retrying the same payload. For authorization fields, fail closed: if tenant/access scope cannot be determined, do not query or return unrestricted data.
 
-### 5.4. Lỗi trùng lặp và dữ liệu cũ
+### 5.4. Duplication and Stale Data Errors
 
-Một nguồn có thể tạo nhiều vector trùng khi mỗi lần ingest sinh ID ngẫu nhiên. Ngược lại, nếu nội dung nguồn thay đổi nhưng pipeline giữ vector cũ, metadata và nội dung có thể không còn nhất quán.
+A source can produce multiple duplicate vectors when each ingestion run generates random IDs. Conversely, if source content changes but the pipeline retains old vectors, metadata and content can become inconsistent.
 
-Kiểm tra:
+Check:
 
-- ID có ổn định theo source và logical chunk hay không.
-- contentHash có phản ánh nội dung đã embedding hay không.
-- sourceRevision và chunkerVersion có khớp manifest hay không.
-- Chunk đã bị xóa khỏi nguồn có còn được truy xuất không.
-- Retry có tạo thêm bản ghi hay không.
+- Whether IDs are stable per source and logical chunk.
+- Whether `contentHash` reflects the embedded content.
+- Whether `sourceRevision` and `chunkerVersion` match the manifest.
+- Whether chunks deleted from the source are still retrievable.
+- Whether retries create additional records.
 
-Đây là lỗi vòng đời dữ liệu. Cần dùng manifest, fingerprint, ID ổn định và thao tác dọn chunk cũ; không chỉ xóa kết quả trùng trong response sau tìm kiếm.
+These are data lifecycle errors. They require manifests, fingerprints, stable IDs, and stale chunk cleanup operations—not merely deduplicating search results after retrieval.
 
-## 6. Nhóm lỗi từ VectorStore
+## 6. Errors from VectorStore
 
-VectorStore nhận Document hoặc SearchRequest, giao tiếp với backend và trả kết quả. Lỗi có thể đến từ kết nối, xác thực, schema, index, dữ liệu hoặc tài nguyên của backend.
+`VectorStore` accepts `Document` or `SearchRequest`, communicates with the backend, and returns results. Errors can stem from connections, authentication, schemas, indexes, data, or backend resources.
 
-### 6.1. Xác thực và quyền truy cập
+### 6.1. Authentication and Access Permissions
 
-Dấu hiệu:
+Symptoms:
 
-- Redis trả NOAUTH, WRONGPASS hoặc NOPERM.
-- PostgreSQL báo authentication failed hoặc permission denied.
-- Vector database từ chối API key, project hoặc namespace.
-- Tài khoản có quyền query nhưng không có quyền tạo index hoặc ghi dữ liệu.
+- Redis returns `NOAUTH`, `WRONGPASS`, or `NOPERM`.
+- PostgreSQL reports `authentication failed` or `permission denied`.
+- Vector database rejects the API key, project, or namespace.
+- Account has query permission but lacks permission to create indexes or write data.
 
-Phân biệt lỗi xác thực với lỗi quyền. Nếu credentials sai, kiểm tra secret và username. Nếu đã xác thực nhưng thiếu quyền, xác định command, key, table hoặc index bị từ chối và cấp quyền tối thiểu cần thiết.
+Distinguish authentication errors from permission errors. If credentials are wrong, check secrets and usernames. If authenticated but lacking permissions, identify the denied command, key, table, or index and grant the minimum required privileges.
 
-Không xử lý lỗi NOPERM bằng cách cấp quyền quản trị không giới hạn. Trong production, có thể tách tài khoản migration/schema khỏi tài khoản runtime để ứng dụng thường ngày không cần quyền thay đổi schema.
+Do not resolve `NOPERM` errors by granting unrestricted administrative privileges. In production, separate migration/schema accounts from runtime accounts so the everyday application does not need permissions to alter schemas.
 
-### 6.2. Lỗi schema và index
+### 6.2. Schema and Index Errors
 
-Các trường hợp:
+Cases:
 
-- Index chưa được tạo hoặc sai index name.
-- Field vector không tồn tại.
-- Metadata field chưa được khai báo.
-- Số chiều vector không khớp schema.
-- Distance metric hoặc algorithm không tương thích.
-- Bảng hoặc extension PGvector chưa được chuẩn bị.
-- Schema thay đổi nhưng ứng dụng vẫn dùng index cũ.
+- Index has not been created or wrong index name.
+- Vector field does not exist.
+- Metadata field has not been declared.
+- Vector dimensions do not match schema.
+- Incompatible distance metric or algorithm.
+- PGvector table or extension has not been prepared.
+- Schema changed while the application still uses an old index.
 
-Đây thường là lỗi configuration hoặc deployment. Kiểm tra trạng thái schema/index và cấu hình vector store. Không retry liên tục thao tác add khi schema sai; sửa schema hoặc chạy migration trước.
+These are usually configuration or deployment errors. Check schema/index state and vector store configuration. Do not continuously retry `add` operations when the schema is wrong; fix the schema or run migrations first.
 
-### 6.3. Lỗi ghi dữ liệu và batch một phần
+### 6.3. Data Write Errors and Partial Batches
 
-Một batch có thể thất bại do một Document không hợp lệ, giới hạn payload, backend hết tài nguyên hoặc kết nối bị ngắt giữa chừng. Tùy backend, batch có thể nguyên tử hoặc một phần bản ghi đã được ghi trước khi lỗi được trả về.
+A batch can fail due to a single invalid `Document`, payload size limits, backend resource exhaustion, or mid-flight connection drops. Depending on the backend, a batch may be atomic or partially written before an error is returned.
 
-Không giả định VectorStore.add(List<Document>) luôn atomic trên mọi implementation. Khi có lỗi không rõ kết quả:
+Do not assume `VectorStore.add(List<Document>)` is always atomic across all implementations. When an error occurs with an unknown outcome:
 
-1. Lưu danh sách ID dự kiến của batch.
-2. Xác minh ID nào đã tồn tại và nội dung/metadata có đúng không.
-3. Đánh dấu chunk đã xác minh thành công.
-4. Retry chỉ các chunk còn thiếu hoặc sai.
-5. Cập nhật manifest sau khi trạng thái cuối được xác nhận.
+1. Save the expected list of batch IDs.
+2. Verify which IDs already exist and whether their content/metadata are accurate.
+3. Mark verified chunks as succeeded.
+4. Retry only missing or corrupted chunks.
+5. Update the manifest once the final state is confirmed.
 
-Nếu backend hỗ trợ upsert theo ID, kiểm tra chính xác cột nào được thay thế và metadata có được merge hay không. Nếu không, dùng chiến lược delete/add hoặc generation mới được kiểm soát.
+If the backend supports ID-based upsert, verify exactly which columns are replaced and whether metadata is merged. Otherwise, use a controlled delete/add or new-generation strategy.
 
-### 6.4. Lỗi truy vấn và giới hạn tài nguyên
+### 6.4. Query Errors and Resource Limits
 
-Tìm kiếm có thể thất bại hoặc chậm vì:
+Searches can fail or slow down because:
 
-- Query vector sai số chiều.
-- Filter expression sai cú pháp hoặc field chưa được lập chỉ mục.
-- topK vượt giới hạn backend.
-- Index lớn, thiếu RAM hoặc CPU.
-- Database connection pool cạn.
-- Query timeout hoặc backend đang compact/rebuild index.
-- ANN index chưa được cấu hình phù hợp.
+- Query vector has the wrong number of dimensions.
+- Filter expression has syntax errors or unindexed fields.
+- `topK` exceeds backend limits.
+- Large index with insufficient RAM or CPU.
+- Exhausted database connection pool.
+- Query timeout or backend currently compacting/rebuilding the index.
+- ANN index is not configured appropriately.
 
-Phân biệt lỗi request với lỗi tài nguyên. Filter sai cần sửa expression/schema; timeout do tải cần đo latency, concurrency, pool và backend metrics. Không tăng timeout vô hạn hoặc tăng pool mà không xác định bottleneck.
+Distinguish request errors from resource errors. Invalid filters require fixing expressions/schemas; load-induced timeouts require measuring latency, concurrency, pool usage, and backend metrics. Do not increase timeouts indefinitely or expand pools without identifying the bottleneck.
 
-### 6.5. Kết quả rỗng không phải lỗi backend
+### 6.5. Empty Results Are Not Backend Errors
 
-Similarity search có thể trả danh sách rỗng vì không có tài liệu vượt threshold, filter quá hẹp hoặc kho chưa có dữ liệu. Đây là kết quả hợp lệ nếu truy vấn đã thực thi thành công.
+Similarity search can return an empty list because no document exceeds the threshold, filters are too narrow, or the store has no data yet. This is a valid outcome if the query executed successfully.
 
-Ngược lại, timeout, connection failure, authentication failure hoặc index error là lỗi kỹ thuật. Không biến exception thành danh sách rỗng rồi thông báo người dùng rằng không có tài liệu. Điều đó che giấu sự cố và làm giảm độ tin cậy của RAG.
+Conversely, timeouts, connection failures, authentication failures, or index errors are technical failures. Do not turn exceptions into empty lists and tell users no documents exist. Doing so hides incidents and degrades RAG trustworthiness.
 
-## 7. Bảng phân loại lỗi và hành động đầu tiên
+## 7. Error Classification and First-Action Table
 
-| Nhóm | Ví dụ lỗi | Retry? | Hành động đầu tiên |
+| Group | Error Example | Retry? | First Action |
 |---|---|---|---|
-| EmbeddingModel | API key sai | Không | Kiểm tra secret và quyền provider |
-| EmbeddingModel | Rate limit | Có điều kiện | Tôn trọng Retry-After, giảm concurrency |
-| EmbeddingModel | Input vượt giới hạn | Không với payload cũ | Chia chunk hoặc giảm input |
-| EmbeddingModel | Response sai số chiều | Không | Kiểm tra model, dimensions và response |
-| Mạng | DNS tạm thời | Có giới hạn | Kiểm tra DNS, retry có backoff |
-| Mạng | TLS certificate invalid | Không cho tới khi sửa | Kiểm tra CA, hostname và chứng thư |
-| Mạng | Response timeout | Có điều kiện | Xác minh thao tác trước đã thực hiện chưa |
-| Dữ liệu | File hỏng | Không với cùng file | Cách ly nguồn, sửa hoặc lấy lại |
-| Dữ liệu | Metadata thiếu | Không với payload cũ | Sửa validation/mapping |
-| Dữ liệu | Chunk trùng | Không retry mù | Đối chiếu ID và manifest |
-| VectorStore | Index chưa tồn tại | Không liên tục | Tạo schema/migration |
-| VectorStore | Sai credentials | Không | Sửa username/password/secret |
-| VectorStore | NOPERM | Không | Cấp quyền tối thiểu cần thiết |
-| VectorStore | Backend quá tải | Có điều kiện | Giảm concurrency, kiểm tra tài nguyên |
-| VectorStore | Batch kết quả không rõ | Chỉ sau xác minh | Đối chiếu ID trước khi retry |
-| Retrieval | Không có kết quả vượt threshold | Không cần retry kỹ thuật | Trả no-result hoặc fallback có kiểm soát |
+| EmbeddingModel | Invalid API key | No | Check provider secret and permissions |
+| EmbeddingModel | Rate limit | Conditional | Respect `Retry-After`, reduce concurrency |
+| EmbeddingModel | Input exceeds limit | Not with old payload | Split chunks or reduce input |
+| EmbeddingModel | Response dimension mismatch | No | Check model, dimensions, and response |
+| Network | Temporary DNS failure | Bounded | Check DNS, retry with backoff |
+| Network | TLS certificate invalid | Not until fixed | Check CA, hostname, and certificate |
+| Network | Response timeout | Conditional | Verify whether previous operation executed |
+| Data | Corrupted file | Not with same file | Quarantine source, repair or re-fetch |
+| Data | Missing metadata | Not with old payload | Fix validation/mapping |
+| Data | Duplicate chunks | No blind retries | Reconcile IDs and manifest |
+| VectorStore | Index does not exist | Not continuously | Create schema/run migration |
+| VectorStore | Invalid credentials | No | Fix username/password/secret |
+| VectorStore | `NOPERM` | No | Grant least-privilege permissions |
+| VectorStore | Backend overloaded | Conditional | Reduce concurrency, check resources |
+| VectorStore | Unknown batch outcome | Only after verification | Reconcile IDs before retrying |
+| Retrieval | No results above threshold | No technical retry needed | Return no-result or controlled fallback |
 
-Quy tắc quan trọng: retry chỉ áp dụng khi lỗi có khả năng tự phục hồi và thao tác có thể lặp an toàn. Permanent/configuration/data errors phải được sửa nguyên nhân trước.
+Key rule: retries apply only when an error is recoverable and the operation can be repeated safely. Permanent, configuration, and data errors must have their root cause fixed first.
 
-## 8. Chuẩn hóa lỗi tại ranh giới tích hợp
+## 8. Normalizing Errors at Integration Boundaries
 
-Không để toàn bộ ứng dụng phụ thuộc vào exception cụ thể của OpenAI, Ollama, Redis, PostgreSQL hoặc một vector database. Hãy chuyển lỗi tại adapter thành một mô hình lỗi nội bộ có thông tin stage, category, retryability và mã nguyên nhân.
+Do not couple the entire application to specific exceptions from OpenAI, Ollama, Redis, PostgreSQL, or any single vector database. Translate errors at the adapter into an internal error model carrying stage, category, retryability, and reason codes.
 
-Ví dụ enum:
+Example enum:
 
 ~~~java
 public enum FailureCategory {
@@ -331,7 +331,7 @@ public enum FailureCategory {
 }
 ~~~
 
-Có thể biểu diễn lỗi đã chuẩn hóa:
+A normalized failure can be represented as:
 
 ~~~java
 import java.time.Duration;
@@ -350,13 +350,13 @@ public record PipelineFailure(
 }
 ~~~
 
-safeMessage không nên chứa token, password, nội dung tài liệu nhạy cảm hoặc request body đầy đủ. cause được giữ trong phạm vi xử lý nội bộ để phục vụ chẩn đoán; không serialize nguyên exception ra API công khai.
+`safeMessage` should not contain tokens, passwords, sensitive document contents, or full request bodies. `cause` is kept within internal handling scope for diagnostics; do not serialize raw exceptions out to public APIs.
 
-Classifier nên dựa trên loại lỗi và thông tin của provider/client tại adapter. Không nên chỉ so sánh chuỗi message vì nội dung message có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+Classifiers should inspect exception types and provider/client metadata at the adapter. Do not rely solely on matching message strings, as message wording can change across versions or locales.
 
-## 9. Ví dụ phân loại và quyết định retry
+## 9. Classification and Retry Decision Example
 
-Ứng dụng có thể định nghĩa một kết quả quyết định retry riêng:
+Applications can define a dedicated retry decision result:
 
 ~~~java
 import java.time.Duration;
@@ -396,120 +396,120 @@ public class RetryPolicy {
 }
 ~~~
 
-Đây là ví dụ mô hình hóa chính sách; trong production cần tính delay theo số lần thử, giới hạn tối đa và jitter ngẫu nhiên. Không dùng một delay cố định cho mọi lần retry.
+This is an example of policy modeling; in production, compute delay based on attempt count, maximum cap, and random jitter. Do not use a fixed delay for every retry attempt.
 
-Một chính sách backoff có thể mô tả:
+A backoff policy can be expressed as:
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^n) + jitter
 \]
 
-Trong đó d0 là thời gian chờ ban đầu, n là số lần retry và dmax là mức trần. Jitter giúp nhiều worker không cùng retry vào một thời điểm. Nếu provider trả Retry-After, ưu tiên hướng dẫn đó trong giới hạn chính sách của ứng dụng.
+Where `d0` is the initial wait time, `n` is the retry attempt count, and `dmax` is the ceiling. Jitter prevents multiple workers from retrying at the exact same instant. If the provider returns `Retry-After`, prioritize that hint within application policy bounds.
 
-Đặt giới hạn số lần retry và tổng thời gian retry. Sau khi vượt giới hạn, chuyển job sang FAILED hoặc trạng thái chờ xử lý, ghi nhận nguyên nhân và đưa vào dead-letter queue/quarantine nếu phù hợp.
+Set limits on retry count and total retry duration. Once exceeded, transition the job to `FAILED` or a pending review state, record the reason, and route to a dead-letter queue/quarantine if appropriate.
 
-## 10. Retry an toàn với thao tác embedding và ghi vector
+## 10. Safe Retries for Embedding and Vector Write Operations
 
-Hai thao tác có rủi ro lặp khác nhau:
+The two operations carry different duplication risks:
 
-### 10.1. Gọi EmbeddingModel
+### 10.1. Calling EmbeddingModel
 
-Nếu request embedding timeout, có thể provider đã xử lý request nhưng response chưa về. Gửi lại có thể phát sinh chi phí lần nữa. Để giảm việc tạo vector lặp:
+If an embedding request times out, the provider may have processed the request even though the response never arrived. Resending can incur charges again. To reduce duplicate vector generation:
 
-- Tính contentHash trước khi gọi provider.
-- Lưu model name, model version và tùy chọn số chiều.
-- Cache kết quả embedding theo hash + model configuration khi chính sách dữ liệu cho phép.
-- Giới hạn concurrency và batch size.
-- Ghi nhận request ID của provider nếu có.
+- Compute `contentHash` before calling the provider.
+- Store model name, model version, and dimension options.
+- Cache embedding results keyed by hash + model configuration when data policy allows.
+- Bound concurrency and batch size.
+- Record provider request IDs when available.
 
-Cache phải phân biệt model, phiên bản và cấu hình. Không dùng chung embedding cache cho hai model chỉ vì cùng nội dung đầu vào.
+Caches must distinguish model, version, and configuration. Never share an embedding cache across two models merely because the input content is identical.
 
-### 10.2. Ghi vào VectorStore
+### 10.2. Writing to VectorStore
 
-Nếu add timeout, kết quả ghi có thể không rõ. Trước khi retry:
+If `add` times out, the write outcome may be unknown. Before retrying:
 
-- Dùng ID ổn định cho Document.
-- Kiểm tra backend có upsert hay từ chối duplicate.
-- Đọc trạng thái theo ID qua adapter/backend nếu cần.
-- So sánh contentHash và metadata.
-- Chỉ ghi lại phần chưa xác minh.
+- Use stable IDs for `Document` instances.
+- Check whether the backend performs upserts or rejects duplicates.
+- Read state by ID through the adapter/backend if needed.
+- Compare `contentHash` and metadata.
+- Write only unverified items.
 
-Không giả định VectorStore.add() có semantics idempotent giống nhau ở mọi backend. Kiểm thử riêng khi nâng phiên bản Spring AI hoặc thay vector store.
+Do not assume `VectorStore.add()` has identical idempotency semantics across all backends. Test explicitly when upgrading Spring AI versions or switching vector stores.
 
-## 11. Xử lý lỗi một phần trong batch ingestion
+## 11. Handling Partial Failures in Batch Ingestion
 
-Một batch có 100 chunk và 3 chunk lỗi không nhất thiết phải khiến 97 chunk hợp lệ bị tạo lại. Có thể theo dõi kết quả ở cấp chunk:
+A batch of 100 chunks with 3 failing chunks should not force 97 valid chunks to be regenerated. Track results at the chunk level:
 
-| chunkId | Giai đoạn | Kết quả | Hành động |
+| chunkId | Stage | Result | Action |
 |---|---|---|---|
-| c-001 | Embedding | Thành công | Lưu vector |
-| c-002 | Embedding | Rate limit | Retry theo backoff |
-| c-003 | Validation | Thiếu sourceId | Cách ly và sửa metadata |
-| c-004 | VectorStore | Đã ghi, response timeout | Xác minh theo ID trước retry |
-| c-005 | VectorStore | NOPERM | Dừng ghi và sửa ACL |
+| c-001 | Embedding | Succeeded | Save vector |
+| c-002 | Embedding | Rate limit | Retry with backoff |
+| c-003 | Validation | Missing sourceId | Quarantine and fix metadata |
+| c-004 | VectorStore | Written, response timeout | Verify by ID before retrying |
+| c-005 | VectorStore | NOPERM | Halt writes and fix ACL |
 
-Manifest hoặc bảng trạng thái ingestion nên ghi chunkId, contentHash, model version, trạng thái embedding, trạng thái write và số lần retry. Nhờ đó job có thể tiếp tục từ phần chưa hoàn tất.
+The manifest or ingestion status table should record `chunkId`, `contentHash`, model version, embedding status, write status, and retry count. This allows jobs to resume from unfinished items.
 
-Không công bố generation mới nếu số chunk bắt buộc chưa được xác minh. Nếu nghiệp vụ cho phép dữ liệu một phần, phải biểu diễn rõ trạng thái partial và bảo đảm truy vấn chỉ dùng những chunk được phép.
+Do not publish a new generation if required chunks have not been verified. If business rules allow partial data, explicitly represent the partial state and ensure queries only use authorized chunks.
 
-## 12. Cô lập lỗi và ngăn lỗi lan rộng
+## 12. Fault Isolation and Preventing Cascading Failures
 
-Khi provider hoặc vector store đang lỗi, tiếp tục gửi request với tốc độ cao có thể làm tình trạng nặng hơn. Các cơ chế sau giúp giới hạn ảnh hưởng:
+When a provider or vector store is failing, continuing to send requests at high speed can worsen the outage. The following mechanisms help limit blast radius:
 
-- **Circuit breaker:** tạm ngừng gọi dịch vụ khi tỷ lệ lỗi vượt ngưỡng, sau đó thử lại có kiểm soát.
-- **Bulkhead:** giới hạn số request đồng thời cho từng provider hoặc backend để lỗi ở một nhóm không chiếm hết thread.
-- **Rate limiter:** giữ request rate trong giới hạn của provider và backend.
-- **Bounded queue:** giới hạn số job chờ; khi đầy, từ chối hoặc trì hoãn ingest theo chính sách.
-- **Dead-letter queue:** giữ job lỗi không thể retry tự động để xử lý sau.
-- **Quarantine:** tách nguồn hoặc chunk dữ liệu lỗi khỏi batch bình thường.
-- **Fallback:** dùng backend/provider dự phòng nếu đã kiểm tra tính tương thích của model và dữ liệu.
+- **Circuit breaker:** temporarily pause calling a service when error rates cross a threshold, then probe cautiously.
+- **Bulkhead:** cap concurrent requests per provider or backend so failures in one group do not exhaust all threads.
+- **Rate limiter:** keep request rates within provider and backend limits.
+- **Bounded queue:** cap pending jobs; when full, reject or defer ingestion per policy.
+- **Dead-letter queue:** retain failed jobs that cannot be retried automatically for later handling.
+- **Quarantine:** isolate faulty data sources or chunks from normal batches.
+- **Fallback:** switch to a backup backend/provider if model and data compatibility have been verified.
 
-Fallback embedding không thể tùy tiện đổi sang model khác rồi tiếp tục ghi vào cùng index. Model khác có thể tạo không gian vector khác; cần index/generation riêng hoặc quy trình tái embedding đầy đủ.
+Embedding fallback cannot arbitrarily switch to another model and keep writing into the same index. Another model may produce a different vector space; a separate index/generation or full re-embedding workflow is required.
 
-## 13. Log, trace và metrics để xác định điểm lỗi
+## 13. Logs, Traces, and Metrics to Pinpoint Failure Points
 
-Mỗi lần ingest hoặc truy vấn nên có correlation ID để liên kết các bước. Những trường hữu ích:
+Every ingestion or query run should carry a correlation ID linking steps together. Useful fields include:
 
-- operationId hoặc traceId.
-- sourceId, chunkId và generationId nếu có.
-- stage: parse, chunk, embed, write hoặc search.
-- provider, model, vector store và index name.
-- thời gian xử lý của từng stage.
-- batch size, số chunk thành công/thất bại.
-- category, error code, retryable và retry count.
-- backend request ID nếu được cung cấp.
-- trạng thái cuối: READY, PARTIAL, FAILED hoặc NO_RESULT.
+- `operationId` or `traceId`.
+- `sourceId`, `chunkId`, and `generationId` if present.
+- `stage`: parse, chunk, embed, write, or search.
+- provider, model, vector store, and index name.
+- processing duration of each stage.
+- batch size, count of succeeded/failed chunks.
+- category, error code, retryable flag, and retry count.
+- backend request ID if provided.
+- final outcome: `READY`, `PARTIAL`, `FAILED`, or `NO_RESULT`.
 
-Metrics có thể theo dõi:
+Metrics to track:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| embedding_requests_total | Tổng request embedding theo provider/model |
-| embedding_failures_total | Lỗi embedding theo category |
-| embedding_latency | Độ trễ tạo embedding |
-| vector_write_failures_total | Lỗi ghi vector |
-| vector_search_failures_total | Lỗi truy vấn vector |
-| vector_search_latency | Độ trễ tìm kiếm |
-| ingestion_chunks_total | Số chunk theo trạng thái |
-| ingestion_retry_total | Số lần retry |
-| ingestion_quarantine_total | Số nguồn/chunk bị cách ly |
-| vector_indexing_failures | Lỗi lập chỉ mục được backend báo cáo |
+| embedding_requests_total | Total embedding requests by provider/model |
+| embedding_failures_total | Embedding failures by category |
+| embedding_latency | Embedding generation latency |
+| vector_write_failures_total | Vector write failures |
+| vector_search_failures_total | Vector query failures |
+| vector_search_latency | Search latency |
+| ingestion_chunks_total | Chunk count by status |
+| ingestion_retry_total | Retry count |
+| ingestion_quarantine_total | Count of quarantined sources/chunks |
+| vector_indexing_failures | Indexing failures reported by backend |
 
-Tránh dùng sourceId, chunkId hoặc userId làm nhãn metric có cardinality cao. Đưa định danh chi tiết vào log/trace; metrics chỉ dùng nhãn có tập giá trị hữu hạn như provider, stage, category và outcome.
+Avoid using high-cardinality identifiers like `sourceId`, `chunkId`, or `userId` as metric labels. Put detailed identifiers into logs/traces; metrics should only use bounded label sets such as provider, stage, category, and outcome.
 
-Không ghi toàn bộ văn bản, prompt, vector, API key hoặc metadata nhạy cảm vào log. Dùng ID, hash hoặc bản rút gọn đã được làm sạch để điều tra.
+Do not log full text, prompts, vectors, API keys, or sensitive metadata. Use IDs, hashes, or sanitized excerpts for investigation.
 
-## 14. Phân biệt lỗi retrieval với không có kết quả phù hợp
+## 14. Distinguishing Retrieval Errors from No Matching Results
 
-Ở bước tìm kiếm, có ba trạng thái cần tách biệt:
+At the search step, three outcomes must be kept distinct:
 
-1. **SUCCESS_WITH_RESULTS:** truy vấn chạy thành công và có Document phù hợp.
-2. **SUCCESS_NO_RESULTS:** truy vấn chạy thành công nhưng không có Document đạt filter/threshold.
-3. **SEARCH_FAILURE:** truy vấn không hoàn tất do mạng, xác thực, schema, tài nguyên hoặc lỗi backend.
+1. **SUCCESS_WITH_RESULTS:** query executed successfully and returned matching `Document` items.
+2. **SUCCESS_NO_RESULTS:** query executed successfully, but no `Document` satisfied the filter/threshold.
+3. **SEARCH_FAILURE:** query did not complete due to network, authentication, schema, resource, or backend errors.
 
-Không chuyển SEARCH_FAILURE thành SUCCESS_NO_RESULTS. Trong RAG, nếu search failure bị coi như kho tri thức không có dữ liệu, ứng dụng có thể tạo câu trả lời không có căn cứ hoặc báo sai rằng tài liệu không tồn tại.
+Do not convert `SEARCH_FAILURE` into `SUCCESS_NO_RESULTS`. In RAG, if a search failure is treated as an empty knowledge base, the application may generate ungrounded answers or falsely report that no document exists.
 
-Ví dụ mô hình kết quả:
+Example outcome model:
 
 ~~~java
 public enum SearchOutcome {
@@ -519,11 +519,11 @@ public enum SearchOutcome {
 }
 ~~~
 
-Khi SUCCESS_NO_RESULTS, có thể yêu cầu người dùng làm rõ, thử fallback có giới hạn hoặc thông báo kho chưa có tài liệu đủ liên quan. Khi SEARCH_FAILURE, trả lỗi dịch vụ phù hợp, ghi trace và áp dụng retry/fallback theo chính sách kỹ thuật.
+On `SUCCESS_NO_RESULTS`, you can ask the user to clarify, try a bounded fallback, or inform them that the store has no sufficiently relevant documents yet. On `SEARCH_FAILURE`, return an appropriate service error, record a trace, and apply retry/fallback according to technical policy.
 
-## 15. Ví dụ xử lý lỗi tại service boundary
+## 15. Error Handling Example at Service Boundary
 
-Service có thể bọc lỗi ở từng stage để gắn thêm ngữ cảnh:
+A service can wrap errors at each stage to attach context:
 
 ~~~java
 public List<Document> createEmbeddingsAndStore(
@@ -546,72 +546,72 @@ public List<Document> createEmbeddingsAndStore(
 }
 ~~~
 
-Ví dụ này nhấn mạnh ranh giới bắt lỗi; trong nhiều Spring AI VectorStore, add tự gọi EmbeddingModel để tạo vector, vì vậy không nhất thiết phải gọi embeddingModel riêng trước đó. Nếu ứng dụng tạo embedding riêng, cần xác định rõ stage nào gọi provider để không phân loại nhầm lỗi embedding thành lỗi VectorStore.
+This example highlights the error-catching boundary; in many Spring AI `VectorStore` implementations, `add` calls `EmbeddingModel` internally to generate vectors, so calling `embeddingModel` separately beforehand is not always necessary. If the application generates embeddings separately, clearly identify which stage invokes the provider so embedding errors are not misclassified as `VectorStore` errors.
 
-Không bắt Exception rồi bỏ qua hoặc trả danh sách rỗng. Chuyển exception sang kiểu lỗi nội bộ có category và giữ nguyên cause để chẩn đoán.
+Do not catch `Exception` and swallow it or return an empty list. Translate exceptions into internal error types carrying a category and preserve the underlying `cause` for diagnostics.
 
-## 16. Quy trình chẩn đoán theo dấu hiệu
+## 16. Symptom-Based Diagnostic Workflow
 
-Khi ingestion hoặc retrieval thất bại, có thể đi theo cây quyết định:
+When ingestion or retrieval fails, follow this decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận lỗi tại pipeline"] --> B{"Lỗi xuất hiện ở stage nào?"}
-    B -->|Parse / Chunk| C["Kiểm tra nguồn, encoding, parser và metadata"]
-    B -->|Embedding| D["Kiểm tra model, input, credentials và quota"]
-    B -->|Write / Search| E["Kiểm tra VectorStore, index, schema và quyền"]
-    B -->|Kết nối bất kỳ stage| F["Kiểm tra DNS, TCP, TLS, timeout và pool"]
-    C --> G{"Dữ liệu có thể sửa tự động?"}
-    D --> H{"Lỗi transient?"}
-    E --> I{"Lỗi schema/quyền hay tài nguyên?"}
+    A["Pipeline failure received"] --> B{"At which stage did the error occur?"}
+    B -->|Parse / Chunk| C["Check source, encoding, parser, and metadata"]
+    B -->|Embedding| D["Check model, input, credentials, and quota"]
+    B -->|Write / Search| E["Check VectorStore, index, schema, and permissions"]
+    B -->|Connection at any stage| F["Check DNS, TCP, TLS, timeout, and pool"]
+    C --> G{"Can data be fixed automatically?"}
+    D --> H{"Is error transient?"}
+    E --> I{"Schema/permission or resource error?"}
     F --> H
-    G -->|Có| J["Chuẩn hóa rồi chạy lại phần lỗi"]
-    G -->|Không| K["Quarantine và yêu cầu xử lý"]
-    H -->|Có| L["Retry giới hạn với backoff và jitter"]
-    H -->|Không| M["Sửa cấu hình hoặc credentials"]
-    I -->|Schema / quyền| M
-    I -->|Tài nguyên| N["Giảm tải và kiểm tra backend"]
-    J --> O["Xác minh trạng thái cuối"]
+    G -->|Yes| J["Normalize then rerun failed part"]
+    G -->|No| K["Quarantine and request handling"]
+    H -->|Yes| L["Bounded retry with backoff and jitter"]
+    H -->|No| M["Fix configuration or credentials"]
+    I -->|Schema / permissions| M
+    I -->|Resources| N["Reduce load and inspect backend"]
+    J --> O["Verify final state"]
     K --> O
     L --> O
     M --> O
     N --> O
 ~~~
 
-Luôn xác minh trạng thái sau hành động phục hồi. Một retry thành công không chứng minh batch đã đầy đủ; cần đối chiếu ID và manifest. Một lần ping thành công không chứng minh Redis Search index hoặc PostgreSQL vector query hoạt động.
+Always verify state after recovery actions. A successful retry does not prove a batch is complete; reconcile IDs and manifests. A successful ping does not prove that a Redis Search index or PostgreSQL vector query is working.
 
-## 17. Checklist thiết kế xử lý lỗi
+## 17. Error Handling Design Checklist
 
-Trước khi đưa ingestion và retrieval vào vận hành, xác nhận:
+Before putting ingestion and retrieval into production, verify:
 
-1. Mỗi stage có tên và log bắt đầu/kết thúc rõ ràng.
-2. Lỗi provider, mạng, dữ liệu và VectorStore có category riêng.
-3. Lỗi xác thực, quyền, quota, input, schema và dimension không bị retry mù.
-4. Retry có giới hạn, backoff, jitter và tôn trọng Retry-After.
-5. Thao tác ghi có ID ổn định và quy tắc kiểm tra sau timeout.
-6. Batch có thể theo dõi thành công/thất bại ở cấp chunk.
-7. Manifest lưu trạng thái để tiếp tục sau lỗi.
-8. Nguồn hoặc chunk không hợp lệ được quarantine.
-9. Circuit breaker, rate limiter và bulkhead được đặt ở ranh giới phù hợp.
-10. Không công bố generation thiếu chunk bắt buộc.
-11. SEARCH_FAILURE khác SUCCESS_NO_RESULTS.
-12. Log/trace không chứa credentials hoặc dữ liệu nhạy cảm.
-13. Metrics có cardinality kiểm soát được.
-14. Có kịch bản kiểm thử lỗi provider, mạng, dữ liệu và backend.
+1. Each stage has a clear name and start/end logs.
+2. Provider, network, data, and `VectorStore` errors have distinct categories.
+3. Authentication, permission, quota, input, schema, and dimension errors are not blindly retried.
+4. Retries are bounded with backoff, jitter, and respect `Retry-After`.
+5. Write operations use stable IDs and post-timeout verification rules.
+6. Batches track success/failure at the chunk level.
+7. Manifests persist state to resume after failures.
+8. Invalid sources or chunks are quarantined.
+9. Circuit breakers, rate limiters, and bulkheads are placed at appropriate boundaries.
+10. Generations missing required chunks are not published.
+11. `SEARCH_FAILURE` is distinct from `SUCCESS_NO_RESULTS`.
+12. Logs/traces do not contain credentials or sensitive data.
+13. Metrics have controlled cardinality.
+14. Test scenarios cover provider, network, data, and backend failures.
 
-## 18. Nguyên tắc áp dụng với Spring AI
+## 18. Guidelines for Applying with Spring AI
 
-Khi phân loại và xử lý lỗi trong hệ thống embeddings/vector store, hãy nhớ:
+When classifying and handling errors in embeddings/vector store systems, keep in mind:
 
-1. Xác định stage trước khi chọn cách xử lý.
-2. Phân biệt lỗi EmbeddingModel với lỗi mạng khi gọi provider.
-3. Phân biệt lỗi dữ liệu đầu vào với lỗi schema hoặc index của VectorStore.
-4. Phân loại transient, permanent, configuration và data-dependent.
-5. Chỉ retry lỗi có khả năng phục hồi và thao tác có thể lặp an toàn.
-6. Dùng content hash, ID ổn định và manifest để xử lý timeout/partial write.
-7. Không giả định batch add atomic hoặc add luôn upsert trên mọi backend.
-8. Không biến lỗi truy vấn thành kết quả rỗng.
-9. Cô lập nguồn/chunk lỗi và giới hạn ảnh hưởng của provider/backend đang gặp sự cố.
-10. Theo dõi stage, category, latency, retry và trạng thái cuối bằng log, trace và metrics.
+1. Identify the stage before choosing a handling strategy.
+2. Distinguish `EmbeddingModel` errors from network errors when calling the provider.
+3. Distinguish input data errors from `VectorStore` schema or index errors.
+4. Classify transient, permanent, configuration, and data-dependent failures.
+5. Only retry recoverable errors on operations that can be safely repeated.
+6. Use content hashes, stable IDs, and manifests to handle timeouts/partial writes.
+7. Do not assume batch `add` is atomic or always an upsert across every backend.
+8. Do not convert query errors into empty results.
+9. Isolate faulty sources/chunks and limit the impact of failing providers/backends.
+10. Track stage, category, latency, retries, and final state using logs, traces, and metrics.
 
-Độ tin cậy của một hệ thống Spring AI không chỉ phụ thuộc vào việc các thành phần hoạt động bình thường. Hệ thống cần nhận biết đúng nơi xảy ra lỗi, giữ trạng thái dữ liệu có thể phục hồi và chọn hành động phù hợp với nguyên nhân. Khi lỗi được phân loại tại ranh giới EmbeddingModel, mạng, dữ liệu và VectorStore, pipeline có thể retry an toàn, cô lập dữ liệu hỏng và duy trì khả năng truy xuất nhất quán.
+The reliability of a Spring AI system does not depend solely on components working normally. The system must accurately detect where errors occur, preserve recoverable data state, and choose actions matched to the root cause. When errors are classified at the `EmbeddingModel`, network, data, and `VectorStore` boundaries, the pipeline can retry safely, quarantine corrupted data, and maintain consistent retrieval capability.

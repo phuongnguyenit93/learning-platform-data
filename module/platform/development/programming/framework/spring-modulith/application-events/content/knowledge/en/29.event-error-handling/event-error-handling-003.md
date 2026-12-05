@@ -1,53 +1,53 @@
-# Lỗi dữ liệu
+# Data Errors
 
-## Mục tiêu
+## Objectives
 
-Application event mang thông tin từ module phát tới các listener. Nếu dữ liệu trong event sai cấu trúc, thiếu thông tin hoặc không còn phù hợp với trạng thái nghiệp vụ, listener có thể thất bại. Việc xử lý mọi trường hợp bằng cùng một cách retry dễ khiến một event không thể xử lý chiếm tài nguyên, tạo backlog và làm chậm các event hợp lệ.
+Application events carry information from the publishing module to listeners. If the data in an event is malformed, incomplete, or no longer aligned with the business state, a listener can fail. Treating every case with the same retry strategy easily allows a single unprocessable event to consume resources, create a backlog, and slow down valid events.
 
-**Lỗi dữ liệu** là lỗi phát sinh khi dữ liệu event không đáp ứng hợp đồng hoặc điều kiện cần thiết để listener xử lý. Cần xác định lỗi nằm ở cấu trúc payload, ý nghĩa nghiệp vụ, tham chiếu tới dữ liệu khác hay thứ tự cập nhật. Mỗi nhóm có cách khắc phục khác nhau: từ chối ngay ở đầu vào, retry có giới hạn, chờ dữ liệu đến, cách ly để sửa hoặc phát một sự kiện nghiệp vụ mới.
+**Data errors** are errors that arise when event data does not satisfy the contract or the preconditions required for a listener to process it. You need to determine whether the error lies in the payload structure, business semantics, references to other data, or update ordering. Each category has a different remedy: reject immediately at ingress, perform bounded retries, wait for data to arrive, quarantine for repair, or emit a new business event.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi cấu trúc, lỗi schema, lỗi ngữ nghĩa và lỗi tham chiếu dữ liệu.
-- Kiểm tra event ở ranh giới publish/consume mà vẫn giữ trách nhiệm nghiệp vụ trong module sở hữu dữ liệu.
-- Phân loại lỗi dữ liệu có thể phục hồi và lỗi không thể retry với cùng payload.
-- Lưu failure record hoặc quarantine bền vững và phối hợp với Event Publication Registry.
-- Sửa dữ liệu, replay event có kiểm soát, kiểm thử và quan sát lỗi dữ liệu.
+- Distinguish structural errors, schema errors, semantic errors, and data-reference errors.
+- Validate events at the publish/consume boundary while keeping business rule ownership inside the module that owns the data.
+- Classify recoverable data errors versus errors that cannot be retried with the same payload.
+- Persist durable failure records or quarantine entries and coordinate with the Event Publication Registry.
+- Correct data, replay events in a controlled manner, and test and observe data errors.
 
-## 1. Nhận diện các loại lỗi dữ liệu
+## 1. Identifying Types of Data Errors
 
-Không phải mọi event listener thất bại đều do dữ liệu sai. Hãy phân loại theo nguyên nhân trước khi chọn hành động.
+Not every event listener failure is caused by invalid data. Classify by root cause before choosing an action.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error Category | Examples | Usually Appropriate Handling |
 | --- | --- | --- |
-| Lỗi cấu trúc | Thiếu `orderId`, sai kiểu timestamp, chuỗi vượt giới hạn. | Từ chối ở ranh giới đầu vào hoặc cách ly message đã được nhận. |
-| Lỗi schema/version | Event dùng phiên bản chưa hỗ trợ, enum có giá trị mới mà consumer không hiểu. | Nâng cấp consumer/mapper hoặc cách ly để xử lý theo version. |
-| Lỗi ngữ nghĩa | Số tiền âm, currency không hợp lệ, trạng thái không được phép. | Kiểm tra quy tắc trong module sở hữu nghiệp vụ; từ chối hoặc ghi kết quả nghiệp vụ. |
-| Thiếu tham chiếu | `customerId` chưa tồn tại vì event tạo khách hàng chưa được xử lý. | Có thể retry/chờ trong thời hạn nếu dữ liệu có khả năng xuất hiện. |
-| Dữ liệu lỗi thời hoặc sai thứ tự | Event version 4 tới sau version 5; snapshot cũ ghi đè dữ liệu mới. | Kiểm tra sequence/version, bỏ qua snapshot cũ hoặc chờ gap theo semantics. |
-| Dữ liệu không còn hợp lệ | Đơn đã hủy trước khi listener xử lý event giữ hàng. | Đọc trạng thái authoritative và xử lý theo quy tắc nghiệp vụ hiện tại. |
+| Structural error | Missing `orderId`, wrong timestamp type, string exceeding limit. | Reject at the ingress boundary or quarantine the received message. |
+| Schema/version error | Event uses an unsupported version, enum contains a new value unknown to the consumer. | Upgrade the consumer/mapper or quarantine for version-specific handling. |
+| Semantic error | Negative amount, invalid currency, disallowed state. | Check rules inside the module owning the business logic; reject or record a business outcome. |
+| Missing reference | `customerId` does not exist yet because the customer-creation event has not been processed. | Can retry/wait within a deadline if the data is expected to appear. |
+| Stale or out-of-order data | Event version 4 arrives after version 5; old snapshot overwrites newer data. | Check sequence/version, ignore stale snapshots, or wait for gaps depending on semantics. |
+| No-longer-valid data | Order was cancelled before the listener processed the inventory reservation event. | Read authoritative state and handle according to current business rules. |
 
-### Lỗi xác định và lỗi có thể phục hồi
+### Deterministic vs. Recoverable Errors
 
-Một lỗi xác định (deterministic) thường tiếp tục xảy ra nếu gửi lại cùng payload trong cùng điều kiện. Ví dụ payload thiếu field bắt buộc hoặc mã tiền tệ không nằm trong hợp đồng. Retry ngay không làm payload hợp lệ hơn.
+A deterministic error generally continues to occur if the same payload is sent again under the same conditions. For example, a payload missing a required field or containing a currency code outside the contract. Immediate retries will not make the payload valid.
 
-Một lỗi có thể phục hồi (transient/eventually resolvable) có thể hết khi dependency hoặc dữ liệu liên quan sẵn sàng. Ví dụ tham chiếu khách hàng chưa được tạo do event đến sai thứ tự, hoặc service tra cứu đang tạm thời không truy cập được. Trường hợp này có thể retry với backoff và deadline.
+A recoverable (transient/eventually resolvable) error may clear once a dependency or related data becomes ready. For instance, a customer reference has not been created yet due to out-of-order event delivery, or a lookup service is temporarily unreachable. In this case, you can retry with backoff and a deadline.
 
-Không nên kết luận một lỗi là vĩnh viễn chỉ từ một exception tổng quát. `EntityNotFoundException` có thể là dữ liệu sai thật, nhưng cũng có thể là event tới trước event tạo entity. Cần xét hợp đồng, thứ tự phát sinh và khả năng phục hồi của dữ liệu.
+Do not conclude an error is permanent solely from a generic exception. `EntityNotFoundException` may indicate genuinely bad data, or it may mean the event arrived before the entity-creation event. Consider the contract, emission order, and data recoverability.
 
-### Phân biệt lỗi dữ liệu với từ chối nghiệp vụ
+### Distinguishing Data Errors from Business Rejections
 
-Một yêu cầu không được chấp nhận có thể là kết quả hợp lệ. Ví dụ module Kho xác định không đủ hàng, hoặc module Thanh toán từ chối giao dịch do hạn mức. Đây không nhất thiết là lỗi kỹ thuật của listener. Hãy biểu diễn kết quả bằng event/response nghiệp vụ như `InventoryUnavailable` hoặc `PaymentRejected` thay vì ném exception rồi retry vô hạn.
+An unaccepted request can be a valid outcome. For example, the Inventory module determines stock is insufficient, or the Payment module declines a transaction due to a limit. This is not necessarily a technical listener error. Express the outcome using business events/responses such as `InventoryUnavailable` or `PaymentRejected` rather than throwing an exception and retrying endlessly.
 
-## 2. Đặt validation ở đúng ranh giới
+## 2. Placing Validation at the Right Boundaries
 
-Validation nên diễn ra ở nơi dữ liệu đi vào một hợp đồng. Mục tiêu là phát hiện dữ liệu sai sớm và cung cấp lỗi có thể hiểu được, đồng thời không biến listener thành nơi sở hữu quy tắc của module khác.
+Validation should happen where data enters a contract. The goal is to catch invalid data early and produce understandable errors without turning listeners into owners of another module's rules.
 
-### Trước khi publish event
+### Before Publishing an Event
 
-Module phát event phải bảo đảm event phản ánh một thay đổi nghiệp vụ đã được chấp nhận. Nếu command đầu vào không hợp lệ, từ chối command trước khi thay đổi aggregate hoặc phát event.
+The publishing module must ensure the event reflects an accepted business change. If the incoming command is invalid, reject the command before mutating the aggregate or publishing an event.
 
-Ví dụ:
+Example:
 
 ```java
 public record PlaceOrder(
@@ -81,13 +81,13 @@ class OrderApplicationService {
 }
 ```
 
-Đây là ví dụ minh họa. Trong ứng dụng thực tế, cần kiểm tra cả trường hợp `lines` là `null`, validate từng dòng và để aggregate/domain service thực thi invariant. Nếu transaction rollback, event được phát trong transaction đó không được xử lý như một thay đổi đã commit khi dùng listener sau commit.
+This is an illustrative example. In a real application, you should also check for `lines` being `null`, validate each line, and let the aggregate/domain service enforce invariants. If the transaction rolls back, events published within that transaction are not processed as committed changes when using post-commit listeners.
 
-### Khi nhận event
+### When Receiving an Event
 
-Listener nên xác nhận cấu trúc và version của event trước khi gọi logic nghiệp vụ. Với application event nội bộ có kiểu Java, compiler giúp kiểm tra một phần cấu trúc; nhưng dữ liệu vẫn có thể sai ngữ nghĩa, đến từ phiên bản cũ hoặc được tạo bởi code không tuân thủ contract. Với message từ broker, adapter còn phải decode và validate payload trước khi chuyển thành application command/event.
+A listener should verify the structure and version of an event before invoking business logic. With strongly typed Java internal application events, the compiler checks part of the structure; however, data can still be semantically invalid, originate from an older version, or be produced by code that violates the contract. With messages from a broker, an adapter must also decode and validate the payload before translating it into an application command/event.
 
-Ví dụ event contract:
+Example event contract:
 
 ```java
 public record OrderPlaced(
@@ -101,7 +101,7 @@ public record OrderPlaced(
         long aggregateVersion) {}
 ```
 
-Một validator có thể trả về danh sách lỗi thay vì dừng ở lỗi đầu tiên:
+A validator can return a list of issues rather than stopping at the first error:
 
 ```java
 public record DataIssue(String field, String code, String detail) {}
@@ -133,90 +133,90 @@ class OrderPlacedValidator {
 }
 ```
 
-Đoạn code chỉ minh họa cách thu thập lỗi cấu trúc. Không nên đặt mọi quy tắc nghiệp vụ vào validator dùng chung. Ví dụ việc một đơn có được phép chuyển sang `CONFIRMED` hay không phải do module Đơn hàng quyết định dựa trên trạng thái authoritative của aggregate.
+The code snippet only illustrates how to collect structural errors. Do not place all business rules into a shared validator. For instance, whether an order is allowed to transition to `CONFIRMED` must be decided by the Order module based on the aggregate's authoritative state.
 
-## 3. Schema validation và semantic validation
+## 3. Schema Validation and Semantic Validation
 
-Hai lớp validation có mục đích khác nhau:
+These two validation layers serve different purposes:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 | --- | --- | --- |
-| Schema/structural validation | Payload có đúng hình dạng hợp đồng không? | `eventId` có đúng UUID, `occurredAt` có parse được, field bắt buộc có mặt? |
-| Semantic validation | Giá trị có ý nghĩa và hợp lệ trong miền nghiệp vụ không? | Đơn có tồn tại, số tiền có khớp, trạng thái có cho phép thao tác? |
+| Schema/structural validation | Does the payload match the contract shape? | Is `eventId` a valid UUID, is `occurredAt` parseable, are required fields present? |
+| Semantic validation | Are the values meaningful and valid in the business domain? | Does the order exist, do amounts match, does the state permit the operation? |
 
-Schema validation thường được thực hiện ở adapter/serialization boundary. Semantic validation cần gọi API hoặc domain logic của module sở hữu dữ liệu. Tránh để module nhận event truy cập trực tiếp bảng nội bộ của module phát chỉ để kiểm tra dữ liệu.
+Schema validation is typically performed at the adapter/serialization boundary. Semantic validation requires calling the API or domain logic of the module that owns the data. Avoid letting an event-receiving module query internal tables of the publishing module directly just to validate data.
 
-### Phiên bản event
+### Event Versioning
 
-Event contract có thể thay đổi theo thời gian. Khi thêm field, đổi enum hoặc thay đổi ý nghĩa, consumer cần biết version nào được hỗ trợ. Có thể dùng field `schemaVersion`, event type version hoặc metadata do serializer/schema registry cung cấp.
+Event contracts can evolve over time. When adding fields, changing enums, or shifting semantics, consumers need to know which versions are supported. You can use a `schemaVersion` field, an event type version, or metadata provided by a serializer/schema registry.
 
-Nguyên tắc:
+Principles:
 
-- Giữ consumer đọc được các version còn nằm trong thời gian hỗ trợ.
-- Thêm field mới theo cách tương thích và có default khi định dạng cho phép.
-- Không đổi ý nghĩa của field nhưng giữ nguyên tên/kiểu.
-- Khi gặp version chưa hỗ trợ, ghi nhận rõ `UNSUPPORTED_VERSION`; không thử parse bằng một DTO khác một cách đoán mò.
-- Lưu payload gốc hoặc reference đủ để có thể xử lý lại sau khi consumer được nâng cấp, theo chính sách dữ liệu.
+- Keep consumers able to read versions still within their support window.
+- Add new fields in a backward-compatible way with defaults when the format allows.
+- Do not change the meaning of a field while keeping the same name/type.
+- When encountering an unsupported version, explicitly record `UNSUPPORTED_VERSION`; do not guess and try to parse it with another DTO.
+- Retain the original payload or a sufficient reference so it can be reprocessed after the consumer is upgraded, according to data policy.
 
-### Giá trị enum mới
+### New Enum Values
 
-Nếu producer phát `shipmentStatus = "RETURNING"` nhưng consumer chỉ biết `CREATED`, `IN_TRANSIT` và `DELIVERED`, consumer có thể lỗi khi deserialize hoặc xử lý switch. Hãy quyết định rõ cách xử lý giá trị chưa biết: từ chối và cách ly, ánh xạ sang `UNKNOWN` nếu hợp đồng cho phép, hoặc nâng cấp consumer trước khi producer phát giá trị mới.
+If a producer emits `shipmentStatus = "RETURNING"` while the consumer only knows `CREATED`, `IN_TRANSIT`, and `DELIVERED`, the consumer may fail during deserialization or switch handling. Explicitly decide how to handle unknown values: reject and quarantine, map to `UNKNOWN` if the contract allows, or upgrade consumers before producers emit new values.
 
-Không nên âm thầm ánh xạ mọi giá trị lạ sang một trạng thái có ý nghĩa khác. Điều đó có thể làm projection hoặc quyết định nghiệp vụ sai mà không tạo lỗi rõ ràng.
+Do not silently map every unfamiliar value to another meaningful state. Doing so can corrupt projections or business decisions without producing a clear error.
 
-## 4. Thiếu tham chiếu và event đến sai thứ tự
+## 4. Missing References and Out-of-Order Events
 
-Một event có thể hợp lệ về cấu trúc nhưng tham chiếu tới dữ liệu chưa tồn tại. Ví dụ `OrderPlaced` tới module Báo cáo trước khi projection khách hàng nhận `CustomerRegistered`. Đây có thể là vấn đề thứ tự delivery chứ không phải payload hỏng.
+An event can be structurally valid yet reference data that does not exist yet. For example, `OrderPlaced` arrives at the Reporting module before the customer projection receives `CustomerRegistered`. This may be a delivery-ordering issue rather than a corrupt payload.
 
-Trước khi đánh dấu event là không thể retry, hãy xác định:
+Before marking an event as non-retryable, determine:
 
-- Dữ liệu tham chiếu có thể được tạo bởi event khác đang trên đường xử lý không?
-- Hai event có dùng cùng partition/key hoặc có thứ tự được bảo đảm không?
-- Có thể tra cứu lại qua API công khai của module sở hữu không?
-- Có deadline nghiệp vụ sau đó tham chiếu được xem là không hợp lệ không?
+- Could the referenced data be created by another event currently in flight?
+- Do the two events share a partition/key or have guaranteed ordering?
+- Can it be looked up via the owning module's public API?
+- Is there a business deadline after which the reference is considered invalid?
 
-### Chính sách chờ dữ liệu
+### Waiting-for-Data Policy
 
-Nếu tham chiếu có thể xuất hiện trong thời gian ngắn, có thể retry với backoff và giới hạn thời gian. Khi hết deadline, chuyển sang quarantine với mã như `REFERENCE_NOT_FOUND_TIMEOUT` để người vận hành xem xét.
+If the reference may appear shortly, you can retry with backoff and a time limit. Once the deadline expires, move it to quarantine with a code like `REFERENCE_NOT_FOUND_TIMEOUT` for operator review.
 
-Nếu event phụ thuộc thứ tự theo aggregate, dùng sequence/version do nguồn phát quản lý. Consumer phát hiện version gap có thể giữ event chờ version còn thiếu thay vì áp dụng event sau rồi làm sai trạng thái.
+If events depend on per-aggregate ordering, use a sequence/version managed by the source. A consumer that detects a version gap can hold the event waiting for the missing version instead of applying a later event and corrupting state.
 
-Nếu event là snapshot đầy đủ, một snapshot version mới hơn có thể thay thế snapshot cũ. Nếu event là delta, bỏ qua một delta có thể làm mất thay đổi; cần giữ thứ tự hoặc tải lại trạng thái authoritative qua API được phép.
+If events are full snapshots, a newer snapshot version can supersede an older one. If events are deltas, skipping a delta can lose changes; preserve ordering or reload authoritative state via an allowed API.
 
-Không dùng timestamp làm thứ tự duy nhất nếu đồng hồ giữa các instance có thể lệch. Aggregate version hoặc sequence tăng đơn điệu thường là căn cứ tốt hơn.
+Do not use timestamps as the sole ordering key if clocks across instances can drift. Aggregate versions or monotonically increasing sequences are usually better grounds.
 
-## 5. Phân loại và định tuyến lỗi dữ liệu
+## 5. Classifying and Routing Data Errors
 
-Sau validation, listener hoặc adapter cần chọn một hành động rõ ràng. Một policy đơn giản:
+After validation, the listener or adapter must pick a clear action. A simple policy:
 
 ```mermaid
 flowchart TD
-    A[Nhận event] --> B{Cấu trúc và version hợp lệ?}
-    B -->|Không| Q[Quarantine với validation issues]
-    B -->|Có| C{Dữ liệu tham chiếu sẵn sàng?}
-    C -->|Chưa, còn deadline| R[Retry hoặc chờ version]
-    C -->|Không hợp lệ vĩnh viễn| Q
-    C -->|Có| D{Quy tắc nghiệp vụ chấp nhận?}
-    D -->|Không| N[Ghi business rejection/result event]
-    D -->|Có| S[Thực hiện nghiệp vụ]
-    S -->|Thành công| E[Hoàn tất listener]
-    S -->|Lỗi tạm thời| R
-    S -->|Lỗi không phân loại/hết ngân sách| Q
+    A[Receive event] --> B{Structure and version valid?}
+    B -->|No| Q[Quarantine with validation issues]
+    B -->|Yes| C{Referenced data ready?}
+    C -->|Not yet, within deadline| R[Retry or wait for version]
+    C -->|Permanently invalid| Q
+    C -->|Yes| D{Business rules accept?}
+    D -->|No| N[Record business rejection/result event]
+    D -->|Yes| S[Execute business logic]
+    S -->|Succeeded| E[Complete listener]
+    S -->|Transient error| R
+    S -->|Unclassified error/budget exhausted| Q
 ```
 
-Các hành động chính:
+Key actions:
 
-- **Reject tại đầu vào:** dùng khi producer/API đang gửi dữ liệu không hợp lệ và có thể trả lỗi trực tiếp cho caller trước khi tạo event.
-- **Retry/chờ:** dùng khi dữ liệu phụ thuộc có thể sẵn sàng hoặc lỗi phát sinh tạm thời.
-- **Business rejection:** ghi nhận kết quả nghiệp vụ hợp lệ, ví dụ `OrderRejected`, thay vì xem đó là lỗi listener.
-- **Quarantine/dead-letter:** lưu event và lỗi khi payload không thể xử lý tự động hoặc đã hết ngân sách retry.
-- **Manual review:** yêu cầu người có thẩm quyền sửa dữ liệu, nâng cấp consumer hoặc quyết định cách xử lý tiếp.
+- **Reject at ingress:** use when a producer/API sends invalid data and an error can be returned directly to the caller before creating an event.
+- **Retry/wait:** use when dependent data may become ready or the error is transient.
+- **Business rejection:** record a valid business outcome, such as `OrderRejected`, rather than treating it as a listener error.
+- **Quarantine/dead-letter:** store the event and error when the payload cannot be processed automatically or the retry budget is exhausted.
+- **Manual review:** require an authorized person to fix the data, upgrade the consumer, or decide the next action.
 
-Không nên retry vô hạn một payload sai schema hoặc thiếu field bắt buộc. Cũng không nên quarantine mọi lỗi `not found` ngay lập tức nếu event có thể đến trước dữ liệu tham chiếu.
+Do not infinitely retry a payload with a bad schema or missing required fields. Likewise, do not immediately quarantine every `not found` error if the event can arrive before its referenced data.
 
-## 6. Lưu failure record và quarantine bền vững
+## 6. Storing Durable Failure Records and Quarantine Entries
 
-Khi listener không thể xử lý event tự động, cần lưu đủ thông tin để tìm nguyên nhân và quyết định replay. Một failure record có thể có cấu trúc:
+When a listener cannot process an event automatically, enough information must be stored to find the root cause and decide on replay. A failure record might have this structure:
 
 ```sql
 CREATE TABLE event_data_failure (
@@ -240,28 +240,28 @@ CREATE UNIQUE INDEX ux_event_data_failure_listener
     ON event_data_failure (event_id, listener_id);
 ```
 
-Các trường giúp xác định event, listener, version hợp đồng, loại lỗi, danh sách validation issue và trạng thái xử lý. Nếu cần lưu payload, cân nhắc lưu ở kho riêng và chỉ ghi `payload_reference`; giới hạn kích thước và kiểm soát quyền truy cập.
+These fields help identify the event, listener, contract version, error category, list of validation issues, and processing status. If payloads need to be retained, consider storing them in a separate store and recording only `payload_reference`; cap sizes and enforce access control.
 
-Nếu cần lịch sử từng lần thử, dùng bảng `event_data_failure_attempt` riêng thay vì ghi đè mọi thông tin vào một dòng. Mỗi attempt nên có thời điểm, error code, route đã chọn và phiên bản consumer.
+If per-attempt history is required, use a separate `event_data_failure_attempt` table rather than overwriting all details on a single row. Each attempt should record the timestamp, error code, chosen route, and consumer version.
 
-### Không làm mất lỗi khi ghi quarantine
+### Do Not Lose Errors When Recording Quarantine
 
-Failure record phải được commit bền vững trước khi listener kết thúc theo nhánh quarantine. Nếu listener bắt exception, ghi record rồi trả về, Event Publication Registry có thể ghi nhận listener đã hoàn tất. Đây chỉ là xác nhận listener đã chuyển giao trách nhiệm xử lý sang quarantine; không có nghĩa nghiệp vụ thành công.
+The failure record must commit durably before the listener exits along the quarantine branch. If the listener catches an exception, writes the record, and returns, the Event Publication Registry may record the listener as completed. This only confirms the listener handed processing responsibility over to quarantine; it does not mean the business operation succeeded.
 
-Nếu ghi failure record thất bại, phải để lỗi truyền ra để publication còn có thể được retry/resubmit theo cấu hình. Không nuốt lỗi ghi quarantine rồi kết thúc listener, vì như vậy event có thể bị coi là đã xử lý trong khi không còn dấu vết lỗi.
+If writing the failure record fails, let the error propagate out so the publication can still be retried/resubmitted per configuration. Do not swallow quarantine-write errors and exit the listener, as that could treat the event as processed with no trace of the error remaining.
 
-Tùy transaction boundary, có thể cần một transaction riêng cho failure record. Chỉ dùng `REQUIRES_NEW` khi đã xác định rõ transaction hiện tại và hiểu rằng failure record có thể commit độc lập với transaction listener. Cần kiểm thử thực tế để bảo đảm record không bị rollback ngoài ý muốn và cũng không ghi nhận một trạng thái sai khi transaction nghiệp vụ khác thất bại.
+Depending on transaction boundaries, a separate transaction may be needed for the failure record. Only use `REQUIRES_NEW` when the current transaction is clearly understood and you recognize the failure record can commit independently of the listener transaction. Test thoroughly to ensure the record is not unintentionally rolled back and does not record a misleading state when another business transaction fails.
 
-## 7. Phối hợp với Spring Modulith Event Publication Registry
+## 7. Coordinating with the Spring Modulith Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các listener được quản lý và trạng thái hoàn tất của từng publication. Với listener như `@ApplicationModuleListener`, publication chưa hoàn tất có thể được phát hiện và resubmit theo cơ chế ứng dụng cấu hình.
+The Spring Modulith Event Publication Registry tracks application event publications to managed listeners and the completion status of each publication. For listeners such as `@ApplicationModuleListener`, incomplete publications can be detected and resubmitted according to the mechanism configured by the application.
 
-Khi xử lý lỗi dữ liệu, cần phân biệt hai tình huống:
+When handling data errors, distinguish two situations:
 
-1. **Listener chưa thể xử lý và chưa bàn giao bền vững:** để exception truyền ra. Publication còn chưa hoàn tất để retry/resubmission có thể tiếp tục.
-2. **Listener đã ghi failure record/quarantine thành công:** listener có thể kết thúc theo policy vì trách nhiệm đã được chuyển giao bền vững. Failure record vẫn giữ trạng thái lỗi dữ liệu riêng.
+1. **Listener cannot process yet and has not durably handed off:** let the exception propagate out. The publication remains incomplete so retries/resubmissions can continue.
+2. **Listener has successfully persisted a failure record/quarantine entry:** the listener may finish per policy because responsibility has been durably handed off. The failure record still maintains its own data-error status.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -293,64 +293,64 @@ class OrderPlacedProjectionListener {
 }
 ```
 
-Ví dụ giả định `quarantine` chỉ trả về sau khi failure record đã được lưu bền vững. Nếu phương thức này ném lỗi khi lưu, exception phải thoát khỏi listener. `projection.apply` cũng cần transaction và idempotency để xử lý trường hợp listener được giao lại sau crash window.
+The example assumes `quarantine` returns only after the failure record has been durably saved. If this method throws an error while saving, the exception must escape the listener. `projection.apply` also needs transactionality and idempotency to handle cases where the listener is redelivered after a crash window.
 
-Event Publication Registry không phải kho lưu toàn bộ event lịch sử và không thay thế failure record. Registry trả lời câu hỏi publication tới listener đã hoàn tất hay chưa; failure record trả lời event bị lỗi dữ liệu như thế nào và đang được xử lý ra sao.
+The Event Publication Registry is not a full historical event store and does not replace failure records. The registry answers whether a publication to a listener has completed; the failure record answers how the event failed data validation and how it is being resolved.
 
-## 8. Sửa dữ liệu và replay event
+## 8. Fixing Data and Replaying Events
 
-Replay chỉ an toàn khi đã hiểu nguyên nhân và xác định side effect trước đó. Quy trình gợi ý:
+Replay is only safe once the root cause is understood and prior side effects are verified. Recommended workflow:
 
-1. Tìm event theo `event_id`, `listener_id`, event type và error code.
-2. Đọc payload gốc hoặc reference, schema version, validation issues và lịch sử attempt.
-3. Xác định nguồn dữ liệu authoritative và nguyên nhân: producer bug, dữ liệu nguồn sai, consumer chưa hỗ trợ version hay event đến sai thứ tự.
-4. Sửa nguyên nhân ở nguồn hoặc nâng cấp consumer/mapper.
-5. Kiểm tra event đã tạo side effect một phần chưa; xác minh inbox/idempotency và trạng thái nghiệp vụ.
-6. Ghi người yêu cầu, lý do, thời điểm và phạm vi replay.
-7. Replay có kiểm soát, theo dõi kết quả và giữ liên kết với failure record ban đầu.
+1. Look up the event by `event_id`, `listener_id`, event type, and error code.
+2. Inspect the original payload or reference, schema version, validation issues, and attempt history.
+3. Identify the authoritative data source and root cause: producer bug, bad source data, consumer missing version support, or out-of-order delivery.
+4. Fix the root cause at the source or upgrade the consumer/mapper.
+5. Check whether the event already caused partial side effects; verify inbox/idempotency records and business state.
+6. Record the requester, reason, timestamp, and replay scope.
+7. Execute a controlled replay, monitor outcomes, and keep links to the original failure record.
 
-### Có nên sửa payload gốc không?
+### Should You Edit the Original Payload?
 
-Không nên âm thầm chỉnh sửa lịch sử event như thể producer đã phát dữ liệu khác. Nếu event gốc sai, có hai lựa chọn tùy nghiệp vụ:
+Do not silently alter event history as if the producer had emitted different data. If the original event was wrong, there are two options depending on business requirements:
 
-- Nếu chỉ cần chạy lại cùng một event sau khi consumer được sửa, replay payload gốc và giữ `eventId` gốc để idempotency nhận diện duplicate.
-- Nếu dữ liệu nghiệp vụ được sửa và tạo ra một sự kiện mới, phát event mới với `eventId` mới, đồng thời liên kết `causationId` hoặc `correctionOf` tới event gốc.
+- If you simply need to re-run the same event after the consumer is fixed, replay the original payload and preserve the original `eventId` so idempotency recognizes duplicates.
+- If business data was corrected and produces a new fact, emit a new event with a new `eventId`, linking `causationId` or `correctionOf` back to the original event.
 
-Ví dụ, sửa tên hiển thị khách hàng có thể tạo `CustomerProfileCorrected`; không nên viết lại event `CustomerRegistered` cũ. Việc lưu correction event giữ được lịch sử và giúp các consumer khác biết thay đổi nào đã xảy ra.
+For instance, fixing a customer's display name can emit `CustomerProfileCorrected`; do not rewrite the old `CustomerRegistered` event. Storing correction events preserves history and lets other consumers know what changed.
 
-Nếu cần biến đổi payload cũ để consumer mới đọc, thực hiện qua một adapter/translator có version và audit rõ ràng. Không sửa trực tiếp message trong Kafka topic đang lưu trữ.
+If an old payload must be transformed so a new consumer can read it, do so through a versioned, clearly audited adapter/translator. Do not edit messages directly in a live Kafka topic.
 
-## 9. Bảo vệ dữ liệu và quyền riêng tư
+## 9. Protecting Data and Privacy
 
-Failure record và quarantine thường chứa payload hoặc thông tin lỗi chi tiết, vì vậy có thể trở thành nơi tập trung dữ liệu nhạy cảm.
+Failure records and quarantine stores often contain payloads or detailed error data, so they can become concentrations of sensitive data.
 
-- Chỉ lưu field cần thiết để điều tra và replay.
-- Không ghi token, mật khẩu, thông tin xác thực hoặc dữ liệu thanh toán đầy đủ vào log/error message.
-- Mã hóa payload lưu trữ và giới hạn quyền đọc quarantine.
-- Có retention/cleanup policy cho failure record, payload và attempt history.
-- Audit mọi thao tác xem payload, replay, sửa dữ liệu và bỏ qua event.
-- Khi dữ liệu nguồn bị xóa/ẩn danh hóa, xác định cách cập nhật các projection và bản quarantine còn lưu.
+- Store only the fields necessary for investigation and replay.
+- Do not write tokens, passwords, credentials, or full payment details into logs/error messages.
+- Encrypt stored payloads and restrict read access to quarantine.
+- Enforce retention/cleanup policies for failure records, payloads, and attempt histories.
+- Audit all payload views, replays, data edits, and event skips.
+- When source data is deleted or anonymized, define how projections and retained quarantine entries are updated.
 
-Không nên dùng toàn bộ payload làm label của metric hoặc log key vì có thể lộ dữ liệu và tạo cardinality rất lớn. Dùng event type, listener, error code và version làm dimension; định danh cụ thể có thể nằm trong log/trace có kiểm soát.
+Do not use entire payloads as metric labels or log keys, as doing so can leak data and create massive cardinality. Use event type, listener, error code, and version as dimensions; specific identifiers belong in access-controlled logs/traces.
 
-## 10. Kiểm thử lỗi dữ liệu
+## 10. Testing Data Errors
 
-Kiểm thử cần chứng minh cả validation, lựa chọn route, transaction và khả năng replay.
+Tests must verify validation, route selection, transactions, and replay capabilities.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Thiếu field bắt buộc | Validator trả đúng field/code; event không đi vào projection. |
-| Sai định dạng hoặc schema version | Event được từ chối/cách ly với lý do cụ thể. |
-| Giá trị sai ngữ nghĩa | Module sở hữu nghiệp vụ từ chối theo quy tắc; không bị coi nhầm là lỗi transport. |
-| Tham chiếu chưa xuất hiện | Retry/chờ theo deadline; không quarantine quá sớm. |
-| Tham chiếu không tồn tại sau deadline | Quarantine với error code và attempt history. |
-| Event cũ đến muộn | Version/sequence ngăn ghi đè dữ liệu mới. |
-| Ghi failure record thất bại | Exception truyền ra; publication không bị coi là đã bàn giao. |
-| Quarantine commit thành công | Listener hoàn tất theo policy; failure record vẫn giữ trạng thái lỗi. |
-| Replay sau khi sửa nguyên nhân | Event được xử lý theo policy, lịch sử lỗi và replay còn liên kết. |
-| Duplicate khi replay | Idempotency ngăn lặp side effect. |
+| Missing required field | Validator returns the right field/code; event does not reach the projection. |
+| Invalid format or schema version | Event is rejected/quarantined with a specific reason. |
+| Semantically invalid value | Owning module rejects per rules; not misclassified as a transport error. |
+| Reference not yet present | Retries/waits per deadline; not quarantined prematurely. |
+| Reference missing past deadline | Quarantined with error code and attempt history. |
+| Stale event arrives late | Version/sequence prevents overwriting newer data. |
+| Writing failure record fails | Exception propagates out; publication is not treated as handed off. |
+| Quarantine commit succeeds | Listener completes per policy; failure record retains error status. |
+| Replay after root-cause fix | Event is processed per policy, with error and replay history linked. |
+| Duplicate during replay | Idempotency prevents repeated side effects. |
 
-Ví dụ unit test validator:
+Example validator unit test:
 
 ```java
 @Test
@@ -373,7 +373,7 @@ void reportsInvalidAmountAndCurrency() {
 }
 ```
 
-Ví dụ kiểm tra router:
+Example router test:
 
 ```java
 @Test
@@ -391,52 +391,52 @@ void quarantinesDeterministicValidationFailure() {
 }
 ```
 
-Unit test xác nhận logic validator/router. Integration test cần kiểm tra failure record commit, transaction rollback, Event Publication Registry và resubmission. Với listener chạy sau commit, test phải commit transaction rõ ràng; transaction test rollback mặc định có thể không kích hoạt listener như mong đợi.
+Unit tests verify validator/router logic. Integration tests must cover failure record commits, transaction rollbacks, the Event Publication Registry, and resubmission. For post-commit listeners, tests must explicitly commit the transaction; tests that roll back by default may not trigger the listener as expected.
 
-## 11. Quan sát và vận hành
+## 11. Observability and Operations
 
-Theo dõi lỗi dữ liệu như một luồng vận hành riêng. Các chỉ số hữu ích:
+Track data errors as a dedicated operational stream. Useful metrics:
 
-- Số event bị quarantine theo event type, listener, schema version và error code.
-- Tỷ lệ lỗi validation trên tổng số event nhận được.
-- Tuổi event trong quarantine lâu nhất và thời gian trung bình tới resolution.
-- Số event chờ tham chiếu, số event hết deadline và số event sai thứ tự.
-- Số lần retry/replay, tỷ lệ replay thành công và số event bị quarantine lại.
-- Số publication chưa hoàn tất trong Event Publication Registry.
-- Số lần ghi failure record thất bại.
+- Count of quarantined events by event type, listener, schema version, and error code.
+- Validation error rate over total received events.
+- Age of the oldest event in quarantine and mean time to resolution.
+- Count of events waiting for references, expired-deadline events, and out-of-order events.
+- Retry/replay counts, replay success rate, and re-quarantined event count.
+- Count of incomplete publications in the Event Publication Registry.
+- Count of failure-record write failures.
 
-Log/trace nên có `event_id`, `event_type`, `listener_id`, `schema_version`, `aggregate_id`, `aggregate_version`, `correlation_id`, `attempt`, `error_code` và route đã chọn. Không log toàn bộ payload nếu chứa dữ liệu nhạy cảm.
+Logs/traces should include `event_id`, `event_type`, `listener_id`, `schema_version`, `aggregate_id`, `aggregate_version`, `correlation_id`, `attempt`, `error_code`, and the chosen route. Do not log full payloads if they contain sensitive data.
 
-Đặt cảnh báo theo tác động: event thanh toán sai dữ liệu cần cảnh báo nhanh hơn một event cập nhật mô tả không quan trọng. Dashboard nên cho phép tìm theo event ID, xem validation issues, trạng thái publication, lịch sử attempt và quyết định resolution.
+Configure alerts by impact: a payment event with invalid data demands faster alerting than an unimportant description update event. Dashboards should allow searching by event ID and viewing validation issues, publication status, attempt history, and resolution decisions.
 
-Quy trình vận hành cần quy định ai chịu trách nhiệm cho từng event type, khi nào được replay, khi nào cần sửa dữ liệu ở nguồn và ai có quyền bỏ qua event. Mọi thao tác thủ công phải có lý do và audit trail.
+Operational runbooks should define who owns each event type, when replays are allowed, when source data must be corrected, and who is authorized to skip an event. Every manual action must include a reason and an audit trail.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Retry vô hạn payload sai schema | Một event lỗi tạo backlog và log liên tục. | Phân loại deterministic/transient; quarantine khi không thể phục hồi tự động. |
-| Đặt mọi validation trong listener dùng chung | Module nhận event vô tình sở hữu quy tắc của module phát. | Tách schema validation khỏi semantic validation; gọi API/domain owner. |
-| Coi mọi `not found` là lỗi vĩnh viễn | Event đến sai thứ tự bị cách ly quá sớm. | Xác định khả năng xuất hiện của reference và deadline. |
-| Nuốt exception khi ghi quarantine | Publication có thể hoàn tất dù không có failure record. | Chỉ kết thúc sau khi bàn giao bền vững; nếu ghi lỗi thì ném exception. |
-| Sửa payload gốc không audit | Mất khả năng truy vết dữ liệu producer thực sự đã phát. | Dùng correction event hoặc translator có version và audit. |
-| Replay mà không kiểm tra side effect | Có thể thực hiện nghiệp vụ hai lần. | Kiểm tra trạng thái và dùng event ID/idempotency key ổn định. |
-| Nhầm Event Publication Registry với kho lỗi | Không biết nguyên nhân và lịch sử xử lý dữ liệu sai. | Lưu failure record/quarantine riêng. |
-| Lưu payload nhạy cảm không giới hạn | Tăng rủi ro lộ dữ liệu và chi phí lưu trữ. | Tối thiểu hóa, mã hóa, phân quyền và đặt retention. |
+| Infinitely retrying bad-schema payloads | A single bad event creates backlog and continuous logs. | Classify deterministic/transient; quarantine when auto-recovery is impossible. |
+| Putting all validation in a shared listener | Event-receiving module inadvertently owns publishing module's rules. | Separate schema validation from semantic validation; call the owner's API/domain. |
+| Treating every `not found` as permanent | Out-of-order events get quarantined prematurely. | Determine whether the reference can appear and set a deadline. |
+| Swallowing exceptions during quarantine writes | Publication may complete without any failure record. | Exit only after durable handoff; throw an exception if writing fails. |
+| Editing original payloads without audit | Loses traceability of what the producer actually emitted. | Use correction events or a versioned, audited translator. |
+| Replaying without checking side effects | May execute the business operation twice. | Check state and use a stable event ID/idempotency key. |
+| Confusing Event Publication Registry with error store | Cannot see root causes or history of invalid data handling. | Store failure records/quarantine separately. |
+| Storing sensitive payloads unbounded | Increases data exposure risk and storage costs. | Minimize, encrypt, enforce access control, and set retention. |
 
-## 13. Quy trình áp dụng
+## 13. Implementation Workflow
 
-Khi xây dựng xử lý lỗi dữ liệu cho application events trong Spring Modulith:
+When implementing data error handling for application events in Spring Modulith:
 
-1. Xác định event contract, schema version và module sở hữu từng quy tắc nghiệp vụ.
-2. Validate command trước khi publish và validate cấu trúc/version tại ranh giới nhận event.
-3. Tách schema validation, semantic validation, lỗi tham chiếu và business rejection.
-4. Xác định lỗi deterministic, lỗi có thể phục hồi và deadline chờ dữ liệu.
-5. Chọn reject, retry, business result hoặc quarantine cho từng nhóm lỗi.
-6. Ghi failure record bền vững với event ID, listener, version, error code và validation issues.
-7. Phối hợp với Event Publication Registry; chỉ kết thúc listener khi đã xử lý hoặc bàn giao bền vững.
-8. Thiết kế correction/replay có idempotency, giữ lịch sử và audit.
-9. Kiểm thử dữ liệu sai, event sai thứ tự, rollback, ghi quarantine thất bại và replay.
-10. Theo dõi validation failure rate, quarantine age, retry/replay và publication chưa hoàn tất.
+1. Define event contracts, schema versions, and which module owns each business rule.
+2. Validate commands before publishing and validate structure/version at the event-receiving boundary.
+3. Separate schema validation, semantic validation, reference errors, and business rejections.
+4. Distinguish deterministic errors, recoverable errors, and data-waiting deadlines.
+5. Choose reject, retry, business result, or quarantine for each error category.
+6. Persist durable failure records with event ID, listener, version, error code, and validation issues.
+7. Coordinate with the Event Publication Registry; finish the listener only after processing or durable handoff.
+8. Design idempotent correction/replay that preserves history and audit trails.
+9. Test invalid data, out-of-order events, rollbacks, quarantine-write failures, and replays.
+10. Monitor validation failure rates, quarantine age, retries/replays, and incomplete publications.
 
-Xử lý lỗi dữ liệu hiệu quả bắt đầu từ việc hiểu chính xác dữ liệu sai ở đâu và ai sở hữu quy tắc đó. Khi validation đặt đúng ranh giới, lỗi được phân loại, quarantine được lưu bền vững và replay có kiểm soát, các module Spring Modulith có thể tiếp tục giao tiếp qua application events mà vẫn giữ được tính toàn vẹn và khả năng truy vết của dữ liệu nghiệp vụ.
+Effective data error handling begins with knowing precisely where data is invalid and who owns that rule. When validation sits at the right boundaries, errors are classified, quarantine is durably stored, and replay is controlled, Spring Modulith modules can keep communicating via application events while preserving business data integrity and traceability.

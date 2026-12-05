@@ -1,38 +1,38 @@
-# RECREATE, RECREATE_DROP_UNUSED và phạm vi dữ liệu bị xóa trong Spring Data Cassandra
+# RECREATE, RECREATE_DROP_UNUSED, and Scope of Deleted Data in Spring Data Cassandra
 
-Trong Spring Data Cassandra, hai giá trị cấu hình **`SchemaAction.RECREATE`** và **`SchemaAction.RECREATE_DROP_UNUSED`** có thể khiến dữ liệu biến mất **ngay khi ứng dụng khởi động**. Đây là các chế độ quản lý lược đồ phục vụ việc tái tạo cấu trúc bảng, không phải cơ chế migration giữ nguyên dữ liệu. Điểm khác nhau quan trọng nhất là **phạm vi đối tượng bị DROP**: chỉ những bảng và user-defined type (UDT) ứng dụng nhận diện, hay cả những bảng và UDT trong keyspace mà ứng dụng không biết đến.
+In Spring Data Cassandra, the two configuration values **`SchemaAction.RECREATE`** and **`SchemaAction.RECREATE_DROP_UNUSED`** can cause data to disappear **as soon as the application starts**. These are schema management modes meant for recreating table structures, not data-preserving migration mechanisms. The most important difference is the **scope of objects dropped**: only the tables and user-defined types (UDTs) recognized by the application, or all tables and UDTs in the keyspace including those unknown to the application.
 
-Bài học thuộc chương **Quản lý lược đồ** của `SPRING_DATA_CASSANDRA`. Mục tiêu là xác định chính xác điều gì sẽ bị xóa, vì sao một bảng không có `@Table` trong ứng dụng vẫn có thể mất dữ liệu, cách cấu hình schema action trong Spring Boot, và cách dùng quy trình thay đổi schema an toàn cho ứng dụng có entity mapping, repository, CassandraTemplate và truy vấn CQL.
+This lesson belongs to the **Schema Management** chapter of `SPRING_DATA_CASSANDRA`. The goal is to determine exactly what will be deleted, why a table without `@Table` in the application can still lose data, how to configure schema actions in Spring Boot, and how to use a safe schema-change process for applications with entity mappings, repositories, `CassandraTemplate`, and CQL queries.
 
-> **Cảnh báo thực hành:** Chỉ thử `RECREATE` hoặc `RECREATE_DROP_UNUSED` trên keyspace dùng riêng để học/test và chấp nhận xóa sạch dữ liệu. Với dữ liệu cần giữ, đặt `schema-action: NONE` và quản lý các thay đổi bằng CQL/migration được kiểm soát. Không thử hai chế độ này trên keyspace production hoặc keyspace dùng chung.
+> **Lab warning:** Only test `RECREATE` or `RECREATE_DROP_UNUSED` on a dedicated keyspace used for learning/testing where wiping all data is acceptable. For data you need to keep, set `schema-action: NONE` and manage changes with controlled CQL/migrations. Never test these two modes on a production keyspace or a shared keyspace.
 
-## 1. SchemaAction là gì và chạy khi nào?
+## 1. What Is SchemaAction and When Does It Run?
 
-Apache Cassandra yêu cầu định nghĩa **keyspace**, **table**, khóa phân vùng/clustering, chỉ mục và các kiểu dữ liệu tùy chỉnh trước khi truy vấn dữ liệu. Spring Data Cassandra có cơ chế dựng một phần schema từ metadata của các lớp Java, thông qua `SchemaAction` trong package:
+Apache Cassandra requires defining a **keyspace**, **tables**, partition/clustering keys, indexes, and custom data types before querying data. Spring Data Cassandra includes a mechanism to build part of the schema from metadata on Java classes via `SchemaAction` in the package:
 
 ```java
 org.springframework.data.cassandra.config.SchemaAction
 ```
 
-Tại quá trình **khởi tạo thành phần kết nối/session factory** của ứng dụng, Spring Data Cassandra có thể chạy các thao tác tạo hoặc xóa đối tượng CQL theo giá trị SchemaAction được cấu hình. Đây là thao tác lúc khởi tạo ứng dụng, **không phải** mỗi khi gọi `repository.save()`, `repository.findById()` hoặc `cassandraTemplate.select(...)`.
+During the application's **connection/session factory initialization**, Spring Data Cassandra may execute CQL object creation or deletion operations according to the configured `SchemaAction` value. This runs at application startup, **not** every time you call `repository.save()`, `repository.findById()`, or `cassandraTemplate.select(...)`.
 
-Các lựa chọn phổ biến:
+Common options:
 
-| SchemaAction | Ý nghĩa chính | Có xóa dữ liệu hiện có? |
+| SchemaAction | Core Meaning | Does It Delete Existing Data? |
 |---|---|---|
-| `NONE` | Không tạo/xóa bảng hay UDT tự động | Không do schema action |
-| `CREATE` | Tạo schema dựa trên entity/UDT đã mapping; báo lỗi nếu đối tượng cần tạo đã tồn tại | Không chủ động DROP, nhưng có thể khiến khởi động thất bại |
-| `CREATE_IF_NOT_EXISTS` | Tạo đối tượng còn thiếu; bỏ qua tên đã tồn tại | Không chủ động DROP; **không tự cập nhật schema cũ** |
-| `RECREATE` | DROP rồi tạo lại **các bảng/UDT được ứng dụng biết và quản lý** | **Có**, trên các đối tượng bị DROP |
-| `RECREATE_DROP_UNUSED` | DROP **mọi bảng/UDT trong keyspace được nhắm tới**, rồi chỉ tạo lại những đối tượng ứng dụng biết | **Có**, kể cả trên bảng/UDT ngoài mapping |
+| `NONE` | Do not automatically create or drop tables or UDTs | Not via schema action |
+| `CREATE` | Create schema based on mapped entities/UDTs; fails if an object to create already exists | Does not proactively DROP, though it can cause startup failure |
+| `CREATE_IF_NOT_EXISTS` | Create missing objects; skip existing names | Does not proactively DROP; **does not auto-update old schemas** |
+| `RECREATE` | DROP and then recreate **tables/UDTs known and managed by the application** | **Yes**, on the dropped objects |
+| `RECREATE_DROP_UNUSED` | DROP **every table/UDT in the targeted keyspace**, then recreate only objects known to the application | **Yes**, including on unmapped tables/UDTs |
 
-`NONE` là mặc định của cơ chế schema action. Khi cần chỉnh sửa schema đang chứa dữ liệu, không nên coi `CREATE_IF_NOT_EXISTS` là một migration tự động: nếu bảng `orders_by_id` đã tồn tại, thêm field vào Java entity không có nghĩa Cassandra tự chạy `ALTER TABLE ... ADD`.
+`NONE` is the default for the schema action mechanism. When modifying a schema that already contains data, do not treat `CREATE_IF_NOT_EXISTS` as an automatic migration: if `orders_by_id` already exists, adding a field to the Java entity does not mean Cassandra automatically runs `ALTER TABLE ... ADD`.
 
-Tài liệu tham khảo chính thức của Spring Data Cassandra mô tả cả hai chế độ `RECREATE` và `RECREATE_DROP_UNUSED` là **thao tác phá hủy dữ liệu**. Phạm vi chi tiết của việc xử lý UDT, chỉ mục và phụ thuộc schema cần được đối chiếu với phiên bản Spring Data/Cassandra đang sử dụng.
+Official Spring Data Cassandra reference documentation describes both `RECREATE` and `RECREATE_DROP_UNUSED` as **destructive operations**. The exact handling scope for UDTs, indexes, and schema dependencies should be verified against your specific Spring Data and Cassandra versions.
 
-## 2. Ví dụ nhất quán: một keyspace có bảng của ứng dụng và bảng bên ngoài
+## 2. Consistent Example: A Keyspace with Application Tables and an External Table
 
-Giả sử ta có keyspace **`schema_lab`** chạy trên một Cassandra node ở datacenter `dc1`. Chỉ dùng trong môi trường học tập:
+Suppose we have a **`schema_lab`** keyspace running on a single Cassandra node in datacenter `dc1`. Use only in a learning environment:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS schema_lab
@@ -43,7 +43,7 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Trong keyspace này có ba bảng:
+In this keyspace there are three tables:
 
 ```sql
 CREATE TABLE schema_lab.orders_by_id (
@@ -68,13 +68,13 @@ CREATE TABLE schema_lab.legacy_audit (
 );
 ```
 
-- `orders_by_id`: bảng phục vụ tra cứu đơn hàng theo ID; ứng dụng **có entity `@Table`** tương ứng.
-- `orders_by_customer_month`: bảng đọc danh sách đơn theo khách/tháng; ứng dụng **có entity `@Table`** tương ứng.
-- `legacy_audit`: bảng được một công cụ khác hoặc nhóm khác tạo bằng CQL; trong ứng dụng Spring này **không có entity được quét và mapping vào bảng**.
+- `orders_by_id`: table for looking up orders by ID; the application **has a corresponding `@Table` entity**.
+- `orders_by_customer_month`: table for reading order lists by customer/month; the application **has a corresponding `@Table` entity**.
+- `legacy_audit`: table created by another tool or another team via CQL; in this Spring application **no entity is scanned or mapped to this table**.
 
-Hai bảng đầu tiên phục vụ thiết kế dữ liệu theo truy vấn, với partition key và clustering phù hợp đường đọc. Bảng thứ ba cố ý không nằm trong tập entity của ứng dụng để quan sát sự khác nhau giữa hai schema action.
+The first two tables serve query-driven data design, with partition keys and clustering tailored to read paths. The third table is intentionally excluded from the application's entity set to observe the difference between the two schema actions.
 
-Có thể tạo thử dữ liệu:
+We can insert sample data:
 
 ```sql
 INSERT INTO schema_lab.orders_by_id
@@ -91,13 +91,13 @@ VALUES
      'Seed data from external tool');
 ```
 
-Đến đây, ta có dữ liệu mẫu để trả lời hai câu hỏi: **bảng nào còn tồn tại** và **hàng nào còn tồn tại** sau mỗi lần khởi động ứng dụng với một schema action.
+At this point, we have sample data to answer two questions: **which tables remain** and **which rows remain** after each application startup under a given schema action.
 
-## 3. “Ứng dụng biết bảng” nghĩa là gì?
+## 3. What Does "The Application Knows the Table" Mean?
 
-Spring Data Cassandra thường nhận diện những thực thể được đánh dấu `@Table` và những UDT được đánh dấu `@UserDefinedType`, trong **phạm vi package được cấu hình để quét**. Nó không tự động xem mọi bảng đang có trong Cassandra là một entity cần tạo lại.
+Spring Data Cassandra typically recognizes entities annotated with `@Table` and UDTs annotated with `@UserDefinedType` within **the configured package scanning scope**. It does not automatically treat every table existing in Cassandra as an entity to recreate.
 
-Ví dụ entity cho bảng `orders_by_id`:
+Example entity for `orders_by_id`:
 
 ```java
 import java.math.BigDecimal;
@@ -122,34 +122,34 @@ public class OrderById {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Bổ sung constructor, getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Với bảng thứ hai, lớp `OrderByCustomerMonth` cần mapping đầy đủ partition key tổng hợp `(customer_id, bucket_month)` và clustering key `(created_at, order_id)`. Ví dụ bài học giả định lớp ấy đã được khai báo `@Table("orders_by_customer_month")` và được quét. Không cần thêm lớp Java cho `legacy_audit` vì mục đích của ví dụ là xem điều gì xảy ra với một bảng **không được mapping**.
+For the second table, the `OrderByCustomerMonth` class needs full mapping for the composite partition key `(customer_id, bucket_month)` and clustering key `(created_at, order_id)`. This lesson assumes that class is already declared with `@Table("orders_by_customer_month")` and scanned. Do not add a Java class for `legacy_audit`, since the purpose of the example is to observe what happens to an **unmapped** table.
 
-**Phân biệt ba trạng thái:**
+**Distinguish three states:**
 
-1. **Bảng tồn tại trong Cassandra:** ví dụ `legacy_audit` được tạo thủ công.
-2. **Lớp Java tồn tại trong source code:** chưa chắc được Spring Data nhận diện; có thể thiếu `@Table` hoặc nằm ngoài package scan.
-3. **Bảng được Spring Data mapping trong ứng dụng hiện tại:** có entity phù hợp và được đưa vào metadata của quá trình quản lý schema.
+1. **Table exists in Cassandra:** e.g., `legacy_audit` created manually.
+2. **Java class exists in source code:** not necessarily recognized by Spring Data; it might lack `@Table` or sit outside the scan package.
+3. **Table is mapped by Spring Data in the current application:** has a matching entity and is included in the metadata used by schema management.
 
-Với `RECREATE`, trạng thái thứ ba quyết định nhóm đối tượng được tái tạo. Với `RECREATE_DROP_UNUSED`, những bảng tồn tại trong keyspace **nhưng nằm ngoài nhóm ấy cũng bị nhắm tới để xóa**.
+With `RECREATE`, the third state determines which objects are recreated. With `RECREATE_DROP_UNUSED`, tables existing in the keyspace **outside that group are also targeted for deletion**.
 
-Điều này đặc biệt quan trọng khi deploy một service chỉ quản lý một phần keyspace, hoặc vô tình đổi cấu hình `entity-base-packages` khiến Spring không tìm thấy entity như mong đợi.
+This matters especially when deploying a service that manages only part of a keyspace, or when accidentally changing `entity-base-packages` so Spring fails to find entities as expected.
 
-## 4. RECREATE: xóa và tạo lại những đối tượng đã mapping
+## 4. RECREATE: Drop and Recreate Mapped Objects
 
-Theo tài liệu chính thức, `SchemaAction.RECREATE` **drop và recreate các bảng, UDT hiện có mà ứng dụng biết là đang sử dụng**. Những bảng/UDT không được cấu hình trong ứng dụng **không bị drop bởi hành động này**.
+According to official documentation, `SchemaAction.RECREATE` **drops and recreates existing tables and UDTs that the application knows it uses**. Tables/UDTs not configured in the application **are not dropped by this action**.
 
-Với ví dụ ở mục 2:
+Using the example in Section 2:
 
 ```text
-Trước khởi động:
+Before startup:
 schema_lab
-  orders_by_id                [mapped, có dữ liệu]
-  orders_by_customer_month    [mapped, có thể có dữ liệu]
-  legacy_audit                [unmapped, có dữ liệu]
+  orders_by_id                [mapped, has data]
+  orders_by_customer_month    [mapped, may have data]
+  legacy_audit                [unmapped, has data]
 
 SchemaAction.RECREATE
   DROP orders_by_id
@@ -157,22 +157,22 @@ SchemaAction.RECREATE
   CREATE orders_by_id
   CREATE orders_by_customer_month
 
-Sau khởi động thành công:
-  orders_by_id                [còn bảng, dữ liệu cũ đã mất]
-  orders_by_customer_month    [còn bảng, dữ liệu cũ đã mất]
-  legacy_audit                [còn bảng, dữ liệu được giữ]
+After successful startup:
+  orders_by_id                [table exists, old data lost]
+  orders_by_customer_month    [table exists, old data lost]
+  legacy_audit                [table exists, data preserved]
 ```
 
-Các dòng `DROP` và `CREATE` là **mô hình logic** để hiểu phạm vi hành động; không phải bản log chính xác hoặc bảo đảm thứ tự DDL của một phiên bản Spring Data cụ thể. Nếu có UDT và các ràng buộc phụ thuộc, quá trình thực tế có thể bao gồm thao tác với UDT/index và có thể lỗi giữa chừng.
+These `DROP` and `CREATE` lines are a **logical model** to illustrate the action's scope, not an exact log transcript or guaranteed DDL ordering for a specific Spring Data version. When UDTs and dependency constraints exist, the actual process may involve UDT/index operations and can fail partway through.
 
-### Hậu quả dữ liệu cần nhớ
+### Data Consequences to Remember
 
-- **Mất dữ liệu trên bảng mapped:** lệnh `DROP TABLE` loại bỏ bảng cùng dữ liệu bên trong, rồi lệnh `CREATE TABLE` tạo một bảng **rỗng** với cùng tên.
-- **Bảng không mapping không bị xóa vì RECREATE:** `legacy_audit` vẫn nằm trong keyspace với dữ liệu cũ, nếu không chịu tác động từ các tác vụ khác.
-- **Không tự migrate dữ liệu:** những hàng của `orders_by_id` không được copy sang định nghĩa mới, dù các cột và tên bảng không thay đổi.
-- **Thay đổi entity có thể làm kết quả khác:** nếu chuyển tên bảng trong `@Table` từ `orders_by_id` sang `orders_current`, tên cũ không còn nằm trong nhóm mapped; `RECREATE` sẽ tạo bảng mới, nhưng không tự coi bảng cũ là đối tượng cần drop.
+- **Data loss on mapped tables:** `DROP TABLE` removes the table along with all rows inside, and `CREATE TABLE` creates an **empty** table with the same name.
+- **Unmapped tables are not dropped by RECREATE:** `legacy_audit` remains in the keyspace with its existing data, unless affected by other tasks.
+- **No automatic data migration:** rows from `orders_by_id` are not copied to the new definition, even if columns and table names did not change.
+- **Entity changes can yield different outcomes:** if you rename the table in `@Table` from `orders_by_id` to `orders_current`, the old name is no longer in the mapped set; `RECREATE` will create the new table, but will not automatically consider the old table for dropping.
 
-Ví dụ, sau khi `RECREATE` chạy xong:
+For example, after `RECREATE` finishes:
 
 ```sql
 SELECT *
@@ -184,20 +184,20 @@ FROM schema_lab.legacy_audit
 WHERE audit_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Truy vấn đầu dự kiến không còn hàng cũ; truy vấn thứ hai dự kiến vẫn trả về hàng audit. Kết luận áp dụng khi bài lab bắt đầu đúng trạng thái mô tả và không có writer khác chèn lại dữ liệu sau khi schema action chạy.
+The first query is expected to have no old rows; the second query is expected to still return the audit row. This conclusion holds when the lab starts in the exact state described and no other writer re-inserts data after the schema action runs.
 
-## 5. RECREATE_DROP_UNUSED: xóa cả những bảng không được mapping
+## 5. RECREATE_DROP_UNUSED: Drops Unmapped Tables Too
 
-`SchemaAction.RECREATE_DROP_UNUSED` có phạm vi rộng hơn: **drop tất cả các bảng và UDT trong keyspace mục tiêu**, rồi **chỉ tạo lại những bảng/UDT mà ứng dụng biết**. Từ “unused” dễ gây hiểu nhầm: nó không có nghĩa Spring chỉ xóa những bảng “đã được xác minh không còn người dùng”; ở đây nó là **những đối tượng không thuộc metadata mapping của ứng dụng hiện tại**.
+`SchemaAction.RECREATE_DROP_UNUSED` has a broader scope: it **drops all tables and UDTs in the target keyspace**, then **recreates only the tables/UDTs known to the application**. The word "unused" is misleading: it does not mean Spring only deletes tables "verified to have no users"; here it means **objects outside the current application's mapping metadata**.
 
-Với cùng ví dụ:
+With the same example:
 
 ```text
-Trước khởi động:
+Before startup:
 schema_lab
-  orders_by_id                [mapped, có dữ liệu]
-  orders_by_customer_month    [mapped, có thể có dữ liệu]
-  legacy_audit                [unmapped, có dữ liệu]
+  orders_by_id                [mapped, has data]
+  orders_by_customer_month    [mapped, may have data]
+  legacy_audit                [unmapped, has data]
 
 SchemaAction.RECREATE_DROP_UNUSED
   DROP orders_by_id
@@ -206,44 +206,44 @@ SchemaAction.RECREATE_DROP_UNUSED
   CREATE orders_by_id
   CREATE orders_by_customer_month
 
-Sau khởi động thành công:
-  orders_by_id                [còn bảng, rỗng]
-  orders_by_customer_month    [còn bảng, rỗng]
-  legacy_audit                [không còn bảng, mất dữ liệu]
+After successful startup:
+  orders_by_id                [table exists, empty]
+  orders_by_customer_month    [table exists, empty]
+  legacy_audit                [table gone, data lost]
 ```
 
-**Hai cấp độ mất dữ liệu:**
+**Two levels of data loss:**
 
-1. Dữ liệu trong **mọi bảng được ứng dụng mapping** bị xóa vì bảng bị drop/recreate.
-2. Dữ liệu trong **các bảng không mapping** cũng bị xóa vì bảng bị drop và **không được tạo lại**.
+1. Data in **every table mapped by the application** is wiped because those tables are dropped and recreated.
+2. Data in **unmapped tables** is also wiped because those tables are dropped and **not recreated**.
 
-Nếu một bảng chỉ được sử dụng bởi **service B** nhưng cả service A và B dùng chung keyspace, service A chạy `RECREATE_DROP_UNUSED` có thể xóa bảng của B dù source code của A chưa từng nhắc tới bảng đó. Đây là lý do chế độ này chỉ phù hợp với keyspace test có quyền sở hữu và phạm vi xóa được kiểm soát rất chặt.
+If a table is used exclusively by **service B**, but service A and service B share the same keyspace, service A running `RECREATE_DROP_UNUSED` can delete B's table even though A's source code never mentions it. That is why this mode is only suitable for test keyspaces with strictly controlled ownership and deletion scope.
 
-Không được hiểu `RECREATE_DROP_UNUSED` là “chỉ dọn bảng thừa và bảo toàn dữ liệu ở các bảng còn dùng”. **Mọi bảng bị tái tạo đều mất dữ liệu**, kể cả bảng vẫn dùng.
+Never interpret `RECREATE_DROP_UNUSED` as "clean up only leftover tables and preserve data in tables still in use." **Every recreated table loses its data**, including actively used tables.
 
-## 6. Bảng so sánh phạm vi DROP và kết quả sau khi tạo lại
+## 6. Comparison Table of DROP Scope and Post-Recreation Outcome
 
-Giả định chỉ có ứng dụng đang thực hiện schema action, thao tác DDL hoàn tất thành công, và không có cơ chế khôi phục/seed dữ liệu tự động nào khác.
+Assuming only this application runs the schema action, the DDL completes successfully, and no other automatic restore/seed mechanism runs:
 
-| Đối tượng ban đầu | Có metadata mapping? | Sau `RECREATE` | Sau `RECREATE_DROP_UNUSED` |
+| Initial Object | Has Mapping Metadata? | After `RECREATE` | After `RECREATE_DROP_UNUSED` |
 |---|---|---|---|
-| `orders_by_id` | Có | Bảng được tái tạo; **dữ liệu cũ mất** | Bảng được tái tạo; **dữ liệu cũ mất** |
-| `orders_by_customer_month` | Có | Bảng được tái tạo; **dữ liệu cũ mất** | Bảng được tái tạo; **dữ liệu cũ mất** |
-| `legacy_audit` | Không | Bảng và dữ liệu vẫn giữ | **Bảng bị drop**, không tự tái tạo |
-| Một UDT được đánh dấu `@UserDefinedType` và được quét | Có | Bị drop/recreate nếu thuộc tập được quản lý | Bị drop/recreate |
-| Một UDT trong keyspace nhưng ứng dụng không biết | Không | Không thuộc phạm vi DROP của action | Bị nhắm tới để drop |
-| Bảng trong **keyspace khác** | Không thuộc keyspace mục tiêu | Không nằm trong phạm vi action | Không nằm trong phạm vi action |
-| Chính **keyspace mục tiêu** | Không phải table/UDT | Không bị action này chủ động `DROP KEYSPACE` | Không bị action này chủ động `DROP KEYSPACE` |
+| `orders_by_id` | Yes | Table recreated; **old data lost** | Table recreated; **old data lost** |
+| `orders_by_customer_month` | Yes | Table recreated; **old data lost** | Table recreated; **old data lost** |
+| `legacy_audit` | No | Table and data preserved | **Table dropped**, not recreated |
+| A UDT annotated with `@UserDefinedType` and scanned | Yes | Dropped/recreated if in managed set | Dropped/recreated |
+| A UDT in the keyspace unknown to the app | No | Outside the action's DROP scope | Targeted for dropping |
+| Table in a **different keyspace** | Outside target keyspace | Outside the action's scope | Outside the action's scope |
+| The **target keyspace** itself | Not a table/UDT | Not proactively `DROP KEYSPACE`d by this action | Not proactively `DROP KEYSPACE`d by this action |
 
-**Điểm ranh giới:** hành vi được mô tả nằm ở **keyspace mà ứng dụng đang quản lý**, không phải toàn cluster. `RECREATE_DROP_UNUSED` là quét bảng/UDT trong **keyspace ấy**, không phải lệnh xóa mọi keyspace của Cassandra.
+**Boundary point:** the described behavior operates within **the keyspace managed by the application**, not cluster-wide. `RECREATE_DROP_UNUSED` scans tables/UDTs inside **that keyspace**, rather than wiping every Cassandra keyspace.
 
-Đừng mở rộng nhận định trên thành một bảo đảm rằng mọi đối tượng khác như materialized view, role, function, hoặc chính sách bảo mật sẽ được xử lý giống nhau. Spring Data Cassandra tài liệu hóa schema action chủ yếu cho **bảng và UDT**. Chỉ mục gắn với bảng bị drop có thể biến mất theo thao tác xóa bảng; các đối tượng và quan hệ phụ thuộc khác cần kiểm tra theo phiên bản Cassandra, DDL thực tế và quyền truy cập.
+Do not overgeneralize this into a guarantee that all other objects—such as materialized views, roles, functions, or security policies—are treated identically. Spring Data Cassandra documents schema actions primarily for **tables and UDTs**. Indexes attached to a dropped table may vanish when the table is dropped; other objects and dependency relationships must be checked against your Cassandra version, actual DDL, and permissions.
 
-## 7. UDT, index và dependency: phạm vi không chỉ có hàng dữ liệu
+## 7. UDTs, Indexes, and Dependencies: Scope Goes Beyond Data Rows
 
-### 7.1. User-defined type
+### 7.1. User-Defined Types
 
-Cassandra hỗ trợ **UDT** để nhóm các field thành một kiểu dữ liệu CQL. Spring Data có thể nhận diện các lớp Java với `@UserDefinedType`:
+Cassandra supports **UDTs** to group fields into a single CQL data type. Spring Data can recognize Java classes annotated with `@UserDefinedType`:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.UserDefinedType;
@@ -253,11 +253,11 @@ public class ShippingAddress {
     private String street;
     private String city;
 
-    // Bổ sung constructor, getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Một định nghĩa CQL tương ứng về mặt ý tưởng:
+A conceptually corresponding CQL definition:
 
 ```sql
 CREATE TYPE schema_lab.shipping_address (
@@ -266,28 +266,28 @@ CREATE TYPE schema_lab.shipping_address (
 );
 ```
 
-Nếu UDT này thuộc tập được Spring quản lý, cả hai action `RECREATE` và `RECREATE_DROP_UNUSED` có thể drop rồi tạo lại nó. Nếu có UDT `legacy_metadata` do công cụ khác quản lý mà Spring không biết, **`RECREATE` không nhắm tới nó**, còn **`RECREATE_DROP_UNUSED` có thể drop nó** trong phạm vi keyspace.
+If this UDT belongs to the set managed by Spring, both `RECREATE` and `RECREATE_DROP_UNUSED` may drop and recreate it. If there is a `legacy_metadata` UDT managed by another tool and unknown to Spring, **`RECREATE` does not target it**, whereas **`RECREATE_DROP_UNUSED` can drop it** within the keyspace.
 
-UDT có thể được dùng làm kiểu cột của bảng; các thao tác `DROP TYPE` bị chi phối bởi dependency. Không nên kỳ vọng quá trình xóa luôn thành công nếu schema còn view, table hoặc type tham chiếu đối tượng đó. Trong môi trường học tập, tránh tạo cấu trúc phụ thuộc phức tạp khi muốn quan sát hành vi cơ bản của hai action.
+UDTs can be used as column types in tables; `DROP TYPE` operations are governed by dependencies. Do not assume deletion will always succeed if views, tables, or other types still reference that object. In a learning environment, avoid complex dependency chains when observing the basic behavior of the two actions.
 
-### 7.2. Index và các đối tượng schema khác
+### 7.2. Indexes and Other Schema Objects
 
-Khi `DROP TABLE`, dữ liệu và các cấu trúc gắn với bảng có thể bị loại bỏ, gồm các index thuộc bảng đó. Nếu mapping có khai báo index, Spring có thể tạo index theo định nghĩa mapping trong phạm vi cơ chế hỗ trợ. Tuy nhiên, không nên giả định mọi index tạo thủ công hoặc mọi tính năng Cassandra đều được khôi phục tự động sau `CREATE TABLE`.
+When `DROP TABLE` executes, data and structures attached to the table can be removed, including indexes belonging to that table. If mappings declare indexes, Spring may recreate them according to the mapping definition within what the mechanism supports. However, do not assume every manually created index or every Cassandra feature is automatically restored after `CREATE TABLE`.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX IF NOT EXISTS orders_status_idx
 ON schema_lab.orders_by_id (order_status);
 ```
 
-Nếu bảng `orders_by_id` bị drop rồi tạo lại, ứng dụng phải xác minh index cần thiết có được tạo lại hay không. **`CREATE TABLE` không đồng nghĩa tự tạo lại toàn bộ cấu trúc phụ từng tồn tại**.
+If `orders_by_id` is dropped and recreated, the application must verify whether required indexes were recreated. **`CREATE TABLE` does not imply recreating every auxiliary structure that previously existed**.
 
-Đối với truy vấn quan trọng, nên ưu tiên thiết kế bảng theo **partition key và clustering key**; một index mới không thay thế được việc đánh giá phân bố dữ liệu, cardinality và truy vấn CQL.
+For critical queries, prioritize designing tables around **partition keys and clustering keys**; a new index does not replace evaluating data distribution, cardinality, and CQL access patterns.
 
-## 8. Cấu hình Spring Boot cho một keyspace test
+## 8. Spring Boot Configuration for a Test Keyspace
 
-Với **Spring Boot 3.x/4.x** trong những phiên bản có tích hợp property tương ứng, khóa cấu hình là **`spring.cassandra.schema-action`**. Ví dụ profile chỉ dùng ở môi trường lab:
+In **Spring Boot 3.x/4.x** versions integrating the corresponding property, the configuration key is **`spring.cassandra.schema-action`**. Example profile strictly for a lab environment:
 
 ```yaml
 # application-schema-lab.yml
@@ -300,11 +300,11 @@ spring:
     schema-action: RECREATE
 ```
 
-Đổi giá trị dòng cuối thành `RECREATE_DROP_UNUSED` sẽ thay đổi phạm vi xóa như mục 5. **Đây không phải cấu hình khuyên dùng cho production**.
+Changing the last line to `RECREATE_DROP_UNUSED` changes the deletion scope as described in Section 5. **This is not a recommended production configuration**.
 
-Ứng dụng cần chọn đúng keyspace (`schema_lab`), đúng DC và có quyền DDL nếu muốn schema action thực thi. Nếu không thể `DROP` hoặc `CREATE`, quá trình khởi tạo có thể lỗi; việc một thao tác đã thực hiện trước lỗi có được tự phục hồi hay không không được bảo đảm.
+The application must select the right keyspace (`schema_lab`), the right DC, and hold DDL privileges if the schema action is to execute. If it cannot `DROP` or `CREATE`, initialization may fail; whether an operation executed before the failure is rolled back is not guaranteed.
 
-### Cấu hình nên dùng khi có dữ liệu cần giữ
+### Recommended Configuration When Data Must Be Preserved
 
 ```yaml
 # application-prod.yml
@@ -316,39 +316,39 @@ spring:
     schema-action: NONE
 ```
 
-Với `NONE`, ứng dụng không yêu cầu cơ chế schema action tự động drop/create các bảng và UDT. Các thay đổi schema được thực hiện ở một quy trình migration có kiểm soát, dùng CQL hoặc công cụ vận hành phù hợp. Cấu hình `NONE` **không ngăn** code khác chủ động gửi `DROP TABLE` qua `CqlSession`, script startup tùy biến hoặc công cụ quản trị; đây chỉ là lựa chọn cho một cơ chế quản lý schema cụ thể.
+With `NONE`, the application does not instruct the schema action mechanism to automatically drop/create tables and UDTs. Schema changes are performed through a controlled migration process using CQL or appropriate operational tooling. Setting `NONE` **does not prevent** other code from explicitly issuing `DROP TABLE` via `CqlSession`, custom startup scripts, or admin tools; it only controls this specific schema management mechanism.
 
-Với một số phiên bản Spring Boot cũ hơn, tiền tố property từng là **`spring.data.cassandra.*`**. Cần kiểm tra đúng phiên bản dependency và property metadata trong dự án, không sao chép mù quáng giữa các phiên bản.
+In some older Spring Boot versions, the property prefix was **`spring.data.cassandra.*`**. Verify the exact dependency version and property metadata in your project instead of copying blindly across versions.
 
-### Cấu hình bằng Java
+### Configuring via Java
 
-Khi dùng cấu hình Spring Data Cassandra dựa trên `AbstractCassandraConfiguration`, có thể ghi đè phương thức:
+When using Spring Data Cassandra configuration based on `AbstractCassandraConfiguration`, you can override the method:
 
 ```java
 import org.springframework.data.cassandra.config.SchemaAction;
 
-// Trong lớp cấu hình kế thừa AbstractCassandraConfiguration:
+// Inside a configuration class extending AbstractCassandraConfiguration:
 @Override
 public SchemaAction getSchemaAction() {
     return SchemaAction.NONE;
 }
 ```
 
-Nếu thay `NONE` thành `RECREATE` hoặc `RECREATE_DROP_UNUSED`, hãy giới hạn trong cấu hình test rõ ràng. Dùng Spring Boot auto-configuration thì thường không cần ghi đè phương thức Java; nên quản lý schema action từ property/profile để tránh nhiều nơi cấu hình có ý nghĩa chồng chéo.
+If changing `NONE` to `RECREATE` or `RECREATE_DROP_UNUSED`, restrict it strictly to an explicit test configuration. When using Spring Boot auto-configuration, overriding the Java method is usually unnecessary; manage schema actions via properties/profiles to avoid overlapping configuration sources.
 
-## 9. Một thí nghiệm minh họa hai action
+## 9. An Experiment Illustrating Both Actions
 
-Mục tiêu của thí nghiệm là **quan sát sự khác biệt**, không dùng để cập nhật cơ sở dữ liệu thật.
+The goal of this experiment is **observing the difference**, not updating a real database.
 
-### Chuẩn bị
+### Setup
 
-1. Dùng một Cassandra instance dùng riêng cho lab và keyspace `schema_lab`.
-2. Tạo ba bảng ở mục 2; đảm bảo chỉ hai bảng `orders_by_id` và `orders_by_customer_month` có entity được Spring nhận diện.
-3. Seed ít nhất một hàng trong `orders_by_id` và `legacy_audit`.
-4. Ghi lại danh sách các bảng và dữ liệu mẫu bằng truy vấn đọc.
-5. Chạy ứng dụng test với `schema-action: RECREATE` và **không để một ứng dụng khác cùng ghi vào keyspace**.
+1. Use a dedicated Cassandra instance for the lab and the `schema_lab` keyspace.
+2. Create the three tables from Section 2; ensure only `orders_by_id` and `orders_by_customer_month` have entities recognized by Spring.
+3. Seed at least one row in `orders_by_id` and `legacy_audit`.
+4. Record the list of tables and sample data with read queries.
+5. Run the test application with `schema-action: RECREATE` and **do not let any other application write to the keyspace concurrently**.
 
-Lệnh kiểm tra bảng trước/sau:
+Commands to inspect tables before and after:
 
 ```sql
 SELECT table_name
@@ -356,31 +356,31 @@ FROM system_schema.tables
 WHERE keyspace_name = 'schema_lab';
 ```
 
-Kiểm tra hàng theo khóa bằng các truy vấn `SELECT ... WHERE <primary-key> = ...` như đã viết tại mục 4. Dữ liệu ở `orders_by_id` mất, còn hàng trong `legacy_audit` được giữ là kết quả dự kiến nếu các giả định của bài lab đúng.
+Check rows by key using `SELECT ... WHERE <primary-key> = ...` queries as written in Section 4. Losing data in `orders_by_id` while preserving the row in `legacy_audit` is the expected outcome if the lab assumptions hold.
 
-### Thử lần thứ hai trên một keyspace lab đã tạo lại
+### Second Run on a Freshly Seeded Lab Keyspace
 
-1. Tạo lại dữ liệu test trong ba bảng, vì bảng mapped đã bị reset ở lần đầu.
-2. Dừng ứng dụng test trước đó; khởi chạy riêng phiên bản dùng `schema-action: RECREATE_DROP_UNUSED`.
-3. Kiểm tra `system_schema.tables` và các truy vấn đọc.
+1. Recreate test data in the three tables, since mapped tables were reset on the first run.
+2. Stop the previous test application; launch only the variant using `schema-action: RECREATE_DROP_UNUSED`.
+3. Inspect `system_schema.tables` and run the read queries.
 
-Kết quả dự kiến: `orders_by_id` và `orders_by_customer_month` có bảng mới nhưng rỗng; `legacy_audit` **không còn tồn tại**. Câu lệnh `SELECT ... FROM schema_lab.legacy_audit` không còn thành công vì bảng đã bị drop.
+Expected result: `orders_by_id` and `orders_by_customer_month` exist as new empty tables; `legacy_audit` **no longer exists**. `SELECT ... FROM schema_lab.legacy_audit` no longer succeeds because the table was dropped.
 
-Ví dụ quan sát:
+Observed comparison:
 
-| Trước schema action | Sau `RECREATE` | Sau `RECREATE_DROP_UNUSED` |
+| Before Schema Action | After `RECREATE` | After `RECREATE_DROP_UNUSED` |
 |---|---|---|
-| 2 bảng mapped + 1 bảng unmapped | 2 bảng mapped rỗng + 1 bảng unmapped còn dữ liệu | 2 bảng mapped rỗng; bảng unmapped biến mất |
-| Dữ liệu `orders_by_id` có hàng | Hàng cũ mất | Hàng cũ mất |
-| Dữ liệu `legacy_audit` có hàng | Hàng còn | Bảng và hàng đều mất |
+| 2 mapped tables + 1 unmapped table | 2 empty mapped tables + 1 unmapped table with data intact | 2 empty mapped tables; unmapped table gone |
+| `orders_by_id` has rows | Old rows lost | Old rows lost |
+| `legacy_audit` has rows | Rows preserved | Both table and rows lost |
 
-Thí nghiệm nên được thực hiện **riêng từng lần từ trạng thái đầu vào đã biết**. Nếu chạy `RECREATE_DROP_UNUSED` sau `RECREATE` mà không seed lại, kết quả cũng cho thấy `legacy_audit` bị drop, nhưng sẽ không phân biệt được dữ liệu `orders_by_id` đã mất ở lần nào.
+Each run should start **independently from a known initial state**. If you run `RECREATE_DROP_UNUSED` right after `RECREATE` without re-seeding, the result will still show `legacy_audit` dropped, but you will not be able to tell which run wiped `orders_by_id`.
 
-## 10. Những tình huống mất dữ liệu thường bị bỏ sót
+## 10. Commonly Overlooked Data-Loss Scenarios
 
-### 10.1. Đổi tên entity hoặc tên bảng
+### 10.1. Renaming an Entity or Table Name
 
-Ban đầu:
+Initially:
 
 ```java
 @Table("orders_by_id")
@@ -389,7 +389,7 @@ public class OrderById {
 }
 ```
 
-Sau đó đổi thành:
+Later changed to:
 
 ```java
 @Table("orders_current")
@@ -398,174 +398,174 @@ public class OrderCurrent {
 }
 ```
 
-Nếu ứng dụng không còn nhận diện `orders_by_id` nhưng keyspace vẫn chứa bảng cũ:
+If the application no longer recognizes `orders_by_id` while the keyspace still holds the old table:
 
-- Với **`RECREATE`**, bảng `orders_current` được tạo theo mapping mới; `orders_by_id` nằm ngoài tập mapped nên vẫn còn nếu không có thao tác khác tác động.
-- Với **`RECREATE_DROP_UNUSED`**, bảng `orders_by_id` bị drop vì không còn thuộc tập mapping; bảng `orders_current` được tạo mới.
+- With **`RECREATE`**, `orders_current` is created from the new mapping; `orders_by_id` is outside the mapped set and remains unless touched by another operation.
+- With **`RECREATE_DROP_UNUSED`**, `orders_by_id` is dropped because it is no longer in the mapping set; `orders_current` is created empty.
 
-Không có hành vi **rename table và giữ hàng** tự động. Muốn đổi cách tổ chức dữ liệu theo partition key hoặc clustering key, thường phải thiết kế bảng mới và chuyển/backfill dữ liệu.
+There is no automatic **"rename table and keep rows"** behavior. Changing how data is organized by partition key or clustering key usually requires designing a new table and migrating/backfilling data.
 
-### 10.2. Quét sai package entity
+### 10.2. Misconfigured Entity Package Scanning
 
-Nếu entity `OrderById` vô tình bị di chuyển ra ngoài phạm vi component/entity scanning:
+If `OrderById` is accidentally moved outside component/entity scanning scope:
 
-- `RECREATE` không còn nhắm đến bảng đó như một bảng đã biết.
-- `RECREATE_DROP_UNUSED` vẫn quét bảng hiện có của keyspace để xóa, trong khi không còn metadata để tạo lại bảng vừa bị bỏ sót.
+- `RECREATE` no longer targets that table as a known table.
+- `RECREATE_DROP_UNUSED` still scans existing tables in the keyspace to drop them, while lacking metadata to recreate the missed table.
 
-Đây là một lỗi đặc biệt nguy hiểm: **thay đổi phạm vi scan của Java code có thể thay đổi phạm vi dữ liệu bị xóa** dù không ai sửa CQL.
+This is a particularly dangerous failure mode: **changing Java package scan scope can alter which data is deleted**, even though nobody touched any CQL.
 
-### 10.3. Nhiều service chia sẻ keyspace
+### 10.3. Multiple Services Sharing a Keyspace
 
-Service A quản lý `orders_by_id`, service B quản lý `invoices_by_id`; cả hai kết nối cùng keyspace. Nếu A chạy `RECREATE_DROP_UNUSED`, `invoices_by_id` không có trong mapping của A nên có nguy cơ bị drop. Việc B vẫn đang chạy repository bình thường **không bảo vệ** bảng khỏi thao tác DDL của A.
+Service A manages `orders_by_id`, service B manages `invoices_by_id`; both connect to the same keyspace. If A runs `RECREATE_DROP_UNUSED`, `invoices_by_id` is absent from A's mappings and risks being dropped. The fact that B is actively using its repository **does not protect** the table from A's DDL.
 
-Ngay cả `RECREATE` cũng không phù hợp với hệ thống đang chạy thật: nếu service A tái tạo `orders_by_id`, các service khác có thể thấy bảng tạm thời không tồn tại và dữ liệu biến mất.
+Even `RECREATE` is unsuitable for a live system: if service A recreates `orders_by_id`, other services can observe the table temporarily missing and data disappearing.
 
-### 10.4. Khởi động lại nhiều lần
+### 10.4. Repeated Restarts
 
-Schema action không tự “ghi nhớ rằng đã chạy hôm qua”. Nếu profile vẫn dùng `RECREATE`, mỗi lần ứng dụng khởi tạo cơ chế schema tương ứng có thể tiếp tục drop/recreate bảng. Dữ liệu vừa ghi sau lần khởi động trước **cũng có thể mất ở lần khởi động sau**.
+A schema action does not "remember that it already ran yesterday." If the active profile keeps `RECREATE`, each time the application initializes the schema mechanism it can drop and recreate tables again. Data written after the previous startup **can be wiped on the next restart**.
 
-Tương tự, `RECREATE_DROP_UNUSED` có thể xóa lại những bảng được service khác tạo giữa hai lần restart.
+Similarly, `RECREATE_DROP_UNUSED` can repeatedly wipe tables created by other services between restarts.
 
-### 10.5. Đã có replica thì không lo mất dữ liệu?
+### 10.5. Having Replicas Does Not Prevent Data Loss
 
-Replication factor và consistency level điều chỉnh cách đọc/ghi dữ liệu giữa các replica, **không biến `DROP TABLE` hợp lệ thành một thao tác giữ dữ liệu**. Nếu DDL xóa bảng được áp dụng trong cluster, các bản sao dữ liệu của bảng cũng chịu tác động. Không thể khôi phục hàng chỉ bằng cách nâng `LOCAL_ONE` thành `LOCAL_QUORUM` sau khi bảng đã bị drop.
+Replication factor and consistency levels govern how data is read and written across replicas; **they do not turn a valid `DROP TABLE` into a data-preserving operation**. Once table-dropping DDL is applied in the cluster, data replicas of that table are affected too. You cannot recover dropped rows simply by raising `LOCAL_ONE` to `LOCAL_QUORUM` after the table has been dropped.
 
-Tùy cấu hình Cassandra, snapshot/backups trước thao tác DDL có thể tồn tại; khả năng phục hồi phụ thuộc việc **đã có bản sao lưu hợp lệ, quy trình khôi phục đã kiểm chứng và thời gian lưu trữ**. Không mặc định có rollback tự động cho thao tác `RECREATE`.
+Depending on Cassandra configuration, pre-DDL snapshots/backups may exist; recoverability depends on **having a valid backup, a tested restore procedure, and retention settings**. There is no automatic rollback by default for `RECREATE`.
 
-## 11. Tại sao CREATE_IF_NOT_EXISTS không phải migration?
+## 11. Why Is CREATE_IF_NOT_EXISTS Not a Migration?
 
-Một câu hỏi thường gặp: “Nếu cần thêm cột, vì sao không chọn `CREATE_IF_NOT_EXISTS` thay vì `RECREATE`?”.
+A common question: "If I need to add a column, why not choose `CREATE_IF_NOT_EXISTS` instead of `RECREATE`?"
 
-Giả sử bảng `orders_by_id` đã tồn tại, và Java entity được thêm field `shipping_note`. Với `CREATE_IF_NOT_EXISTS`, tên bảng đã tồn tại nên thao tác tạo bảng được bỏ qua. **Cột `shipping_note` không tự xuất hiện** chỉ vì entity đã thay đổi.
+Suppose `orders_by_id` already exists, and a `shipping_note` field is added to the Java entity. With `CREATE_IF_NOT_EXISTS`, the table name already exists so table creation is skipped. **The `shipping_note` column does not appear automatically** just because the entity changed.
 
-Thay đổi nhỏ tương thích có thể dùng migration CQL rõ ràng:
+Small, compatible changes can use an explicit CQL migration:
 
 ```sql
 ALTER TABLE schema_lab.orders_by_id
 ADD shipping_note text;
 ```
 
-Lệnh này thêm cột mà không drop cả bảng. Tuy nhiên, nó vẫn là thay đổi schema phân tán; cần quan tâm schema agreement, client compatibility và quá trình rollout. Không phải mọi thay đổi đều là `ALTER TABLE` đơn giản: **partition key và clustering key không thể tùy ý sửa theo cách giữ nguyên dữ liệu**. Khi đổi access pattern hoặc primary key, cần tạo bảng mới, backfill và chuyển traffic có kiểm soát.
+This adds the column without dropping the entire table. Still, it remains a distributed schema change; you must consider schema agreement, client compatibility, and rollout sequencing. Not every change is a simple `ALTER TABLE`: **partition keys and clustering keys cannot be arbitrarily modified while keeping existing data in place**. When changing access patterns or primary keys, you need to create a new table, backfill, and shift traffic under control.
 
-So sánh mục đích:
+Purpose comparison:
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Tạo bảng lần đầu trên keyspace rỗng | `CREATE` hoặc migration CQL |
-| Chạy lab/test và chủ động muốn bảng mapped rỗng lại | `RECREATE` với keyspace cô lập |
-| Reset hoàn toàn bảng/UDT trong keyspace lab rồi dựng lại đúng tập mapping | `RECREATE_DROP_UNUSED` với keyspace cô lập |
-| Giữ dữ liệu và thêm cột tùy chọn | Migration `ALTER TABLE ... ADD` được kiểm soát |
-| Đổi partition/clustering key | Tạo bảng mới, backfill, chuyển đổi đọc/ghi |
-| Production có dữ liệu | `NONE` + quy trình migration, backup và phê duyệt thay đổi |
+| Create tables for the first time in an empty keyspace | `CREATE` or CQL migration |
+| Run labs/tests and intentionally reset mapped tables to empty | `RECREATE` in an isolated keyspace |
+| Completely wipe tables/UDTs in a lab keyspace and rebuild only the mapped set | `RECREATE_DROP_UNUSED` in an isolated keyspace |
+| Preserve data and add an optional column | Controlled `ALTER TABLE ... ADD` migration |
+| Change partition/clustering key | Create new table, backfill, switch reads/writes |
+| Production with live data | `NONE` + migration process, backups, and change approval |
 
-`CassandraTemplate`, repository hay `CqlSession` đều có thể truy vấn dữ liệu nhưng không tự thay thế công việc lập kế hoạch migration. Đường đọc hiệu quả vẫn phụ thuộc partition key, clustering, paging, consistency và thiết kế bảng theo truy vấn.
+`CassandraTemplate`, repositories, and `CqlSession` can all query data, but none replace migration planning. An efficient read path still depends on partition keys, clustering, paging, consistency, and query-driven table design.
 
-## 12. Cách triển khai schema change có kiểm soát thay vì DROP
+## 12. Deploying Controlled Schema Changes Instead of DROP
 
-Với một bảng cần giữ dữ liệu, quy trình tham khảo:
+For a table whose data must be preserved, a reference workflow:
 
-1. **Xác định yêu cầu:** thay đổi cột đơn giản hay thay đổi mô hình truy vấn/primary key?
-2. **Xem schema thực tế:** đối chiếu DDL của keyspace, table, index và UDT; xác định dịch vụ nào cùng sử dụng.
-3. **Đánh giá tương thích:** phiên bản ứng dụng cũ và mới có thể cùng chạy với schema chuyển tiếp không?
-4. **Lập kế hoạch dữ liệu:** backup/snapshot đã kiểm chứng; nếu tạo bảng mới thì có bước backfill và đối soát.
-5. **Thử migration:** chạy trên môi trường chứa dữ liệu/tải đại diện, đo thời gian và kiểm tra lỗi.
-6. **Triển khai theo thứ tự:** tạo schema cần thiết trước, sau đó triển khai code có thể đọc/ghi theo mô hình mới, rồi chuyển traffic.
-7. **Quan sát:** theo dõi schema agreement, lỗi CQL, latency, tombstone, compaction và kết quả truy vấn.
-8. **Thu hồi bảng cũ sau cùng:** chỉ khi chắc chắn các reader/writer cũ đã ngừng dùng và dữ liệu được kiểm chứng.
+1. **Clarify the requirement:** simple column addition or a change to the query model/primary key?
+2. **Inspect the actual schema:** check DDL for keyspaces, tables, indexes, and UDTs; identify all services sharing them.
+3. **Assess compatibility:** can old and new application versions coexist with the transitional schema?
+4. **Plan data handling:** verified backup/snapshot; if creating a new table, include backfill and reconciliation steps.
+5. **Test the migration:** run in an environment with representative data/load, measuring duration and checking errors.
+6. **Deploy in sequence:** create the required schema first, then deploy code capable of reading/writing the new model, then shift traffic.
+7. **Observe:** monitor schema agreement, CQL errors, latency, tombstones, compaction, and query results.
+8. **Decommission the old table last:** only after confirming old readers/writers have stopped and data is verified.
 
-Nếu chuyển từ `orders_by_id` sang bảng `orders_by_customer_month` để tối ưu truy vấn danh sách, đây là **một thiết kế dữ liệu bổ sung**. Quy trình có thể gồm tạo bảng mới, đồng bộ ghi mới sang cả hai bảng, backfill dữ liệu lịch sử và so sánh số lượng/kết quả theo partition. `RECREATE_DROP_UNUSED` hoàn toàn không thực hiện công việc backfill đó.
+Moving from `orders_by_id` to `orders_by_customer_month` to optimize list queries is **an additive data design**. The workflow typically includes creating the new table, syncing new writes to both tables, backfilling historical data, and comparing counts/results per partition. `RECREATE_DROP_UNUSED` performs none of that backfill work.
 
-Trong Cassandra phân tán, việc chạy DDL cần được điều phối để các node và ứng dụng có đủ thời gian nhận schema mới. Không nên để mỗi instance của một microservice tự chạy `RECREATE` khi triển khai nhiều replica ứng dụng: các lần khởi động song song có thể gây lỗi DDL, truy vấn tạm thời thất bại và mất dữ liệu lặp lại.
+In distributed Cassandra, running DDL must be coordinated so nodes and applications have time to converge on the new schema. Never let each microservice instance run `RECREATE` during a multi-replica deployment: concurrent startups can cause DDL errors, transient query failures, and repeated data loss.
 
-## 13. Kiểm tra keyspace và các đối tượng trước/sau thay đổi
+## 13. Inspecting Keyspaces and Objects Before/After Changes
 
-Để xác định những đối tượng đang tồn tại, có thể dùng metadata CQL:
+To determine which objects currently exist, you can query CQL metadata:
 
 ```sql
--- Các bảng trong keyspace cụ thể
+-- Tables in a specific keyspace
 SELECT table_name
 FROM system_schema.tables
 WHERE keyspace_name = 'schema_lab';
 
--- Các user-defined type trong keyspace
+-- User-defined types in the keyspace
 SELECT type_name
 FROM system_schema.types
 WHERE keyspace_name = 'schema_lab';
 
--- Các chỉ mục được khai báo
+-- Declared indexes
 SELECT table_name, index_name
 FROM system_schema.indexes
 WHERE keyspace_name = 'schema_lab';
 ```
 
-Trong `cqlsh` có thể xem DDL cụ thể:
+In `cqlsh`, you can view exact DDL:
 
 ```sql
 DESCRIBE KEYSPACE schema_lab;
 DESCRIBE TABLE schema_lab.orders_by_id;
 ```
 
-`DESCRIBE` là tiện ích của `cqlsh`; còn `system_schema.*` là các bảng metadata Cassandra cho phép truy vấn bằng CQL. Lệnh liệt kê bảng **không chứng minh dữ liệu hàng đã mất hay chưa**; cần chọn một số primary key mẫu và đọc lại bằng truy vấn `SELECT`.
+`DESCRIBE` is a `cqlsh` utility, whereas `system_schema.*` are Cassandra metadata tables queryable via CQL. Listing tables **does not prove whether row data is intact or lost**; pick sample primary keys and read them back with `SELECT` queries.
 
-Nếu ứng dụng đã chạy sai schema action, trước tiên cần xác định **keyspace nào**, **các table/UDT nào**, **bản deploy/profile nào**, **thời điểm khởi động** và **backup/snapshot nào đang tồn tại**. Việc bật lại schema action phá hủy hoặc restart thêm ứng dụng khi chưa biết trạng thái có thể làm khó điều tra hơn. Phục hồi cần dựa vào bản sao lưu hoặc nguồn dữ liệu có thể tái tạo và quy trình đã thử nghiệm; tự chạy `CREATE TABLE` chỉ tạo cấu trúc rỗng.
+If an application ran the wrong schema action, first identify **which keyspace**, **which tables/UDTs**, **which deployment/profile**, **startup timestamps**, and **which backups/snapshots exist**. Re-enabling a destructive schema action or restarting more instances before knowing the current state can make investigation harder. Recovery must rely on verified backups or replayable data sources using tested procedures; running `CREATE TABLE` alone only creates an empty structure.
 
-## 14. Các nhận định đúng và sai cần ghi nhớ
+## 14. True and False Statements to Remember
 
-| Nhận định | Đánh giá và giải thích |
+| Statement | Assessment and Explanation |
 |---|---|
-| “`RECREATE` chỉ cập nhật schema nhưng giữ hàng.” | **Sai.** Nó drop/recreate những bảng mapped, nên dữ liệu hiện có bị mất. |
-| “`RECREATE_DROP_UNUSED` chỉ xóa bảng không dùng.” | **Sai.** Nó xóa cả mapped lẫn unmapped rồi chỉ tạo lại mapped. |
-| “Một bảng không có `@Table` sẽ an toàn với mọi action.” | **Sai.** `RECREATE_DROP_UNUSED` vẫn có thể drop bảng đó trong keyspace. |
-| “`RECREATE_DROP_UNUSED` xóa toàn cluster.” | **Sai.** Phạm vi chính của action là các table/UDT trong keyspace mục tiêu. |
-| “Không thay Java entity nên restart không mất dữ liệu.” | **Sai** nếu vẫn giữ cấu hình `RECREATE`; startup tiếp theo vẫn có thể drop/recreate. |
-| “`CREATE_IF_NOT_EXISTS` sẽ thêm cột còn thiếu.” | **Sai.** Nó có thể giữ schema cũ và không thực hiện migration. |
-| “RF=3 sẽ tự khôi phục bảng sau DROP.” | **Sai.** Replication không thay thế backup/migration. |
-| “`NONE` là lựa chọn hợp lý khi tự quản lý migration.” | **Đúng.** Nó tắt việc tự động tạo/xóa bảng/UDT do SchemaAction. |
+| "`RECREATE` updates the schema while preserving rows." | **False.** It drops and recreates mapped tables, so existing data is lost. |
+| "`RECREATE_DROP_UNUSED` only deletes unused tables." | **False.** It drops both mapped and unmapped objects, then recreates only mapped ones. |
+| "A table without `@Table` is safe under every action." | **False.** `RECREATE_DROP_UNUSED` can still drop that table in the keyspace. |
+| "`RECREATE_DROP_UNUSED` wipes the entire cluster." | **False.** The action's main scope is tables/UDTs inside the target keyspace. |
+| "If the Java entity didn't change, restarting won't lose data." | **False** if `RECREATE` remains configured; the next startup can drop/recreate again. |
+| "`CREATE_IF_NOT_EXISTS` will add missing columns." | **False.** It keeps the existing schema and does not perform migrations. |
+| "RF=3 automatically restores a table after DROP." | **False.** Replication does not replace backups or migrations. |
+| "`NONE` is the sensible choice when managing migrations externally." | **True.** It disables automatic table/UDT creation and deletion by `SchemaAction`. |
 
-## 15. Bài tập tình huống có đáp án
+## 15. Scenario Exercises with Answers
 
-**Tình huống 1.** Keyspace `schema_lab` có `orders_by_id`, `legacy_audit`. Ứng dụng chỉ mapping `orders_by_id`. Cả hai bảng đều có dữ liệu. Khi startup dùng `RECREATE`, bảng nào mất dữ liệu?
+**Scenario 1.** Keyspace `schema_lab` contains `orders_by_id` and `legacy_audit`. The application maps only `orders_by_id`. Both tables hold data. When starting with `RECREATE`, which table loses data?
 
-**Đáp án:** `orders_by_id` bị drop/recreate và mất dữ liệu cũ. `legacy_audit` không được mapping nên nằm ngoài phạm vi drop của `RECREATE`.
+**Answer:** `orders_by_id` is dropped and recreated, losing its old data. `legacy_audit` is unmapped and therefore outside `RECREATE`'s drop scope.
 
-**Tình huống 2.** Giữ nguyên schema, chuyển sang `RECREATE_DROP_UNUSED`. Bảng nào còn lại sau khi startup thành công?
+**Scenario 2.** Keeping the same schema, switch to `RECREATE_DROP_UNUSED`. Which tables remain after startup succeeds?
 
-**Đáp án:** `orders_by_id` được tạo lại nhưng rỗng; `legacy_audit` bị drop và không được tạo lại vì không có mapping.
+**Answer:** `orders_by_id` is recreated empty; `legacy_audit` is dropped and not recreated because it has no mapping.
 
-**Tình huống 3.** Một bản deploy vô tình không scan được bất kỳ lớp `@Table` nào, nhưng keyspace chứa hàng chục bảng do nhiều service quản lý. Rủi ro lớn nhất nếu dùng `RECREATE_DROP_UNUSED`?
+**Scenario 3.** A deployment accidentally scans zero `@Table` classes, while the keyspace holds dozens of tables managed by multiple services. What is the biggest risk with `RECREATE_DROP_UNUSED`?
 
-**Đáp án:** hành động có thể drop toàn bộ bảng/UDT trong keyspace và gần như không tạo lại gì vì tập metadata được nhận diện rỗng. Đây là lý do không dùng chế độ này trên keyspace dùng chung.
+**Answer:** the action can drop all tables and UDTs in the keyspace and recreate virtually nothing because the discovered metadata set is empty. This is why this mode must never be used on shared keyspaces.
 
-**Tình huống 4.** Cần thêm trường `shipping_note` vào bảng đang chứa dữ liệu production. Có nên đổi schema action thành `RECREATE` trong một lần restart?
+**Scenario 4.** Need to add `shipping_note` to a table holding production data. Should you switch `SchemaAction` to `RECREATE` for a single restart?
 
-**Đáp án:** không. Cần migration `ALTER TABLE ... ADD` (nếu phù hợp), triển khai Java mapping tương thích và kiểm tra kết quả. `RECREATE` sẽ làm mất dữ liệu bảng.
+**Answer:** no. You need an `ALTER TABLE ... ADD` migration (where appropriate), compatible Java mappings, and result verification. `RECREATE` will wipe the table's data.
 
-**Tình huống 5.** Đã tắt `RECREATE_DROP_UNUSED` và đổi sang `NONE` sau khi bảng bị drop. Có nghĩa dữ liệu cũ lập tức trở lại?
+**Scenario 5.** Switched off `RECREATE_DROP_UNUSED` and changed it to `NONE` after a table was dropped. Does the old data come back immediately?
 
-**Đáp án:** không. `NONE` chỉ ngăn các thao tác schema tự động tiếp theo của cơ chế này. Dữ liệu đã bị drop cần được khôi phục từ backup/snapshot hoặc tái dựng bằng nguồn dữ liệu khác.
+**Answer:** no. `NONE` only prevents future automatic schema operations from this mechanism. Dropped data must be restored from backups/snapshots or rebuilt from another source.
 
-## 16. Checklist trước khi đặt SchemaAction
+## 16. Pre-Flight Checklist Before Setting SchemaAction
 
-1. **Keyspace có dữ liệu thật không?** Có chấp nhận mất tất cả hàng trong các bảng bị drop không?
-2. **Ai sở hữu keyspace?** Có service, công cụ hoặc nhóm khác quản lý bảng/UDT trong đó không?
-3. **Đã kiểm tra mapping?** Những lớp `@Table` và `@UserDefinedType` nào thực sự được scan?
-4. **Đã hiểu phạm vi?** `RECREATE` tác động nhóm mapped; `RECREATE_DROP_UNUSED` tác động toàn bộ bảng/UDT trong keyspace.
-5. **Có restart tự động không?** Mỗi startup có thể chạy lại action và xóa dữ liệu mới được ghi trước đó.
-6. **Có bản sao lưu và khôi phục đã thử chưa?** Replication/CL không thay backup.
-7. **Có index hoặc UDT phụ thuộc không?** Đã kiểm tra khả năng drop/recreate và thứ tự thay đổi schema?
-8. **Có cần migrate dữ liệu?** Nếu muốn giữ hàng, dùng migration phù hợp, không dùng chế độ drop/recreate.
-9. **Ứng dụng dùng cấu hình nào thực tế?** Kiểm tra active profile, keyspace, property `spring.cassandra.schema-action` hoặc Java override.
-10. **Đã kiểm chứng bằng metadata và dữ liệu?** Quan sát `system_schema`, DDL và truy vấn `SELECT` theo khóa trước/sau trên lab.
+1. **Does the keyspace hold real data?** Is losing every row in dropped tables acceptable?
+2. **Who owns the keyspace?** Do other services, tools, or teams manage tables/UDTs in it?
+3. **Have mappings been checked?** Which `@Table` and `@UserDefinedType` classes are actually scanned?
+4. **Is the scope understood?** `RECREATE` affects the mapped set; `RECREATE_DROP_UNUSED` affects all tables/UDTs in the keyspace.
+5. **Are restarts automated?** Each startup can re-run the action and wipe data written since the previous boot.
+6. **Are backups and restores tested?** Replication/CL do not replace backups.
+7. **Are there dependent indexes or UDTs?** Have drop/recreate behavior and schema-change order been checked?
+8. **Is data migration needed?** To preserve rows, use proper migrations instead of drop/recreate modes.
+9. **What config does the app actually use?** Check active profiles, keyspace, `spring.cassandra.schema-action`, or Java overrides.
+10. **Verified with metadata and data?** Inspect `system_schema`, DDL, and keyed `SELECT` queries before and after in the lab.
 
-Hai công thức dễ nhớ:
+Two easy formulas to remember:
 
-- **`RECREATE` = xóa rồi tạo lại những bảng/UDT mà ứng dụng quản lý → mất dữ liệu của nhóm ấy; đối tượng không được mapping thường được giữ.**
-- **`RECREATE_DROP_UNUSED` = xóa toàn bộ bảng/UDT trong keyspace mục tiêu → tạo lại riêng nhóm ứng dụng quản lý → mất dữ liệu cả ở bảng được quản lý lẫn bảng ngoài mapping.**
+- **`RECREATE` = drop and recreate tables/UDTs managed by the app → loses data in that group; unmapped objects are normally preserved.**
+- **`RECREATE_DROP_UNUSED` = drop all tables/UDTs in the target keyspace → recreate only the app-managed set → loses data in both mapped and unmapped tables.**
 
-Với Spring Data Cassandra, hãy dùng hai chế độ này đúng mục đích **reset môi trường dùng một lần**. Đối với dữ liệu phân tán cần giữ, kết hợp `SchemaAction.NONE` với kế hoạch schema migration có kiểm soát, thiết kế bảng theo truy vấn và kiểm chứng tính nhất quán là lựa chọn vận hành phù hợp.
+In Spring Data Cassandra, reserve these two modes strictly for **resetting disposable environments**. For distributed data you need to keep, combining `SchemaAction.NONE` with a controlled schema migration plan, query-driven table design, and consistency verification is the appropriate operational choice.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Schema Management](https://docs.spring.io/spring-data/cassandra/reference/cassandra/schema-management.html): ngữ nghĩa của `NONE`, `CREATE`, `CREATE_IF_NOT_EXISTS`, `RECREATE`, `RECREATE_DROP_UNUSED`, các bảng và UDT được quản lý.
-- [Spring Data Cassandra — SchemaAction API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/config/SchemaAction.html): mô tả enum và phạm vi thao tác theo keyspace.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): thuộc tính `spring.cassandra.schema-action` và những thuộc tính kết nối Cassandra khác.
+- [Spring Data Cassandra — Schema Management](https://docs.spring.io/spring-data/cassandra/reference/cassandra/schema-management.html): semantics of `NONE`, `CREATE`, `CREATE_IF_NOT_EXISTS`, `RECREATE`, `RECREATE_DROP_UNUSED`, and managed tables and UDTs.
+- [Spring Data Cassandra — SchemaAction API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/config/SchemaAction.html): enum description and keyspace-level operation scope.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.cassandra.schema-action` and other Cassandra connection properties.

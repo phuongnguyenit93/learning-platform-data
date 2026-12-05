@@ -1,47 +1,47 @@
-# Khám phá mô hình bằng ApplicationModules
+# Exploring the Model with ApplicationModules
 
-> **Chương:** Dự án thực hành  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module; kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, database/integration và CI quality gate để phát hiện phụ thuộc sai, hồi quy.
+> **Chapter:** Practice Project  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying Spring Modulith architectural boundaries with `ApplicationModules` and inter-module dependency rules; combining `@ApplicationModuleTest`, event testing, database/integration testing, and CI quality gates to detect invalid dependencies and regressions.
 
-## 1. Mục tiêu thực hành và mô hình mong đợi
+## 1. Practice Goals and Expected Model
 
-Bạn nhận một ứng dụng Spring Boot nhỏ có ba khu vực nghiệp vụ: `inventory` (kiểm hàng), `orders` (nhận và đặt đơn) và `billing` (tiếp nhận sự kiện đặt đơn). Công việc của bài **không phải viết lại toàn bộ chức năng bán hàng** mà là dùng `ApplicationModules` để trả lời bằng bằng chứng:
+You are given a small Spring Boot application with three business areas: `inventory` (stock checking), `orders` (accepting and placing orders), and `billing` (receiving order-placed events). Your task in this lesson is **not to rewrite the entire sales functionality**, but to use `ApplicationModules` to answer with evidence:
 
-1. Spring Modulith đang nhận diện **bao nhiêu application modules**?
-2. Tên và package gốc của từng module có đúng `inventory`, `orders`, `billing` không?
-3. Module nào đang **phụ thuộc tĩnh** vào module nào; sự kiện chạy từ đâu tới đâu?
-4. Kiểu nào là **public API** của module và kiểu nào thuộc `internal`?
-5. Khi một import vi phạm ranh giới, `verify()` có làm JUnit và CI đỏ không?
-6. Khi kiến trúc PASS, liệu module event test có thật sự chứng minh hành vi được công bố không?
+1. How many **application modules** is Spring Modulith currently detecting?
+2. Do the names and root packages of each module match `inventory`, `orders`, and `billing`?
+3. Which module **statically depends** on which; where do events flow from and to?
+4. Which types belong to a module's **public API**, and which belong to `internal`?
+5. When an import violates a boundary, does `verify()` turn JUnit and CI red?
+6. When architecture PASSes, does a module event test truly prove the published behavior?
 
-**Mô hình đích**:
+**Target model**:
 
 ```mermaid
 flowchart LR
-    B["billing"] -->|"dùng orders.OrderPlaced"| O["orders"]
-    O -->|"dùng inventory.StockAvailability"| I["inventory"]
+    B["billing"] -->|"uses orders.OrderPlaced"| O["orders"]
+    O -->|"uses inventory.StockAvailability"| I["inventory"]
 ```
 
-Đây là **hướng phụ thuộc kiểu Java**, không phải sơ đồ luồng nghiệp vụ. Ở runtime, `orders` **phát** sự kiện và `billing` **nhận**; vì vậy luồng thông tin là `orders → billing`, trong khi phụ thuộc tĩnh do import `OrderPlaced` là `billing → orders`. Nhầm hai mũi tên này thường dẫn đến kết luận sai rằng hệ thống có chu trình.
+This shows **Java type dependency direction**, not a business flow diagram. At runtime, `orders` **publishes** the event and `billing` **receives** it; therefore, the information flow is `orders → billing`, whereas the static dependency from importing `OrderPlaced` is `billing → orders`. Confusing these two arrows often leads to the false conclusion that the system has a cycle.
 
-### Bằng chứng phải nộp
+### Required Evidence to Submit
 
-| Bằng chứng | Điều cần nhìn thấy |
+| Evidence | What Needs to Be Visible |
 | --- | --- |
-| Output duyệt `ApplicationModules` | Ba module, đúng tên và public packages |
-| JUnit kiểm số module | Có đúng ba module, không lẫn package thứ tư |
-| JUnit `verify()` | PASS với thiết kế đúng |
-| Negative probe | Một dependency vào `internal` làm `verify()` FAIL |
-| `@ApplicationModuleTest` | Service phát `OrderPlaced` với ID/payload đúng |
-| CI test report | Các bài kiểm được thực thi, lỗi làm build FAIL |
+| `ApplicationModules` inspection output | Three modules, matching names and public packages |
+| JUnit module-count test | Exactly three modules, no unintended fourth package |
+| JUnit `verify()` | PASSes with valid design |
+| Negative probe | A dependency into `internal` makes `verify()` FAIL |
+| `@ApplicationModuleTest` | Service publishes `OrderPlaced` with accurate ID/payload |
+| CI test report | Tests are executed; failures cause the build to FAIL |
 
-Giới hạn phạm vi: `ApplicationModules` là **mô hình kiến trúc tĩnh**; một kết quả PASS không thay thế test SQL, transaction, listener retry hoặc delivery semantics. Những phần đó được nhắc đến đúng chỗ để người học biết dùng công cụ kiểm nào, không mở rộng thành một dự án tính tiền hoàn chỉnh.
+Scope limitation: `ApplicationModules` is a **static architectural model**; a PASS result does not replace SQL, transaction, listener retry, or delivery semantics tests. Those areas are noted in the appropriate places so learners know which verification tools to use, without expanding this into a full-fledged billing project.
 
-## 2. Chuẩn bị ba module có dependency đủ rõ để khám phá
+## 2. Preparing Three Modules with Clear Dependencies to Explore
 
-Khởi đầu từ một project Spring Boot có JDK 21, Spring Modulith core và test support phù hợp với phiên bản Spring Boot được chọn. Phải có JUnit Jupiter/AssertJ qua test starter; các examples sau giả định bạn đã cấu hình Maven Wrapper `./mvnw` hoặc task Gradle `test` với JUnit Platform.
+Start from a Spring Boot project with JDK 21, Spring Modulith core, and test support matching your chosen Spring Boot version. JUnit Jupiter/AssertJ must be available via the test starter; the following examples assume you have configured Maven Wrapper `./mvnw` or a Gradle `test` task with JUnit Platform.
 
-Đặt lớp khởi động tại **package gốc** `com.example.shop`. Bố cục tối thiểu:
+Place the startup class in the **root package** `com.example.shop`. Minimal layout:
 
 ```text
 src/main/java/com/example/shop/
@@ -82,9 +82,9 @@ public class ShopApplication {
 }
 ```
 
-Theo cách nhận diện module mặc định, các package con trực tiếp của package chứa `ShopApplication` là ứng viên application module. Vì thế `com.example.shop.inventory`, `com.example.shop.orders`, `com.example.shop.billing` là **ba module**, còn `inventory.internal` là phần nằm **bên trong module inventory**, không phải một application module thứ tư.
+Under default module detection, direct subpackages of the package containing `ShopApplication` are application module candidates. Hence `com.example.shop.inventory`, `com.example.shop.orders`, and `com.example.shop.billing` are **three modules**, while `inventory.internal` lies **inside the inventory module**, rather than being a fourth application module.
 
-### 2.1. Module `inventory`: chỉ công bố một port
+### 2.1. `inventory` Module: Exposing Only One Port
 
 `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
@@ -117,9 +117,9 @@ public class FixedStockAvailability implements StockAvailability {
 }
 ```
 
-Implementation là `public` theo Java để negative probe về sau có thể tham chiếu. Nhưng `public class` **không đồng nghĩa kiểu đó thuộc public API của Spring Modulith module**; package `inventory.internal` không tự trở thành API công bố.
+The implementation is Java `public` so that the negative probe later can reference it. However, a `public class` **does not mean the type belongs to the Spring Modulith module's public API**; the `inventory.internal` package does not automatically become an exposed API.
 
-### 2.2. Module `orders`: dùng port public và phát event public
+### 2.2. `orders` Module: Using a Public Port and Publishing a Public Event
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -197,9 +197,9 @@ public class OrderManagement {
 }
 ```
 
-Chỉ có **một phụ thuộc cross-module** trong `orders`: `StockAvailability` ở package root của `inventory`. Ở thời điểm khám phá model, service này không cần database hoặc transaction; chúng không làm rõ thêm câu hỏi cấu trúc cần trả lời. Nó có thể được mở rộng sau để ghi đơn và kiểm transaction.
+There is only **one cross-module dependency** in `orders`: `StockAvailability` in the root package of `inventory`. At the model-exploration stage, this service does not need a database or transactions; those add no clarity to the structural questions being answered. It can be extended later to persist orders and verify transactions.
 
-### 2.3. Module `billing`: chỉ import event contract
+### 2.3. `billing` Module: Importing Only the Event Contract
 
 `src/main/java/com/example/shop/billing/internal/BillingEventListener.java`:
 
@@ -220,30 +220,30 @@ public class BillingEventListener {
 
     @EventListener
     public void on(OrderPlaced event) {
-        // Chỉ demo một consumer của public event contract.
-        // Chưa tạo billing entry hay receipt trong database.
+        // Demo only of a consumer for the public event contract.
+        // Does not create a billing entry or receipt in the database yet.
         log.debug("Received order event={}, order={}",
                 event.eventId(), event.orderId());
     }
 }
 ```
 
-Module `billing` phụ thuộc tĩnh vào `orders` vì tham chiếu `orders.OrderPlaced`. `orders` **không** import `billing.internal.BillingEventListener` mà publish qua `ApplicationEventPublisher` của Spring. Vì vậy không hình thành chu trình giữa hai modules.
+The `billing` module statically depends on `orders` because it references `orders.OrderPlaced`. `orders` does **not** import `billing.internal.BillingEventListener`; instead, it publishes through Spring's `ApplicationEventPublisher`. Therefore, no cycle forms between the two modules.
 
-**Giới hạn rõ ràng:** Listener ghi log là một ví dụ **đủ để tạo dependency và quan sát mô hình**, không chứng minh đơn đã tính tiền, event delivery exactly-once, JDBC commit hay idempotency. Nếu mục tiêu tiếp theo là billing behavior, hãy thêm port/storage/transaction và kiểm bằng integration test riêng.
+**Clear limitation:** A logging listener is an example **sufficient to establish the dependency and observe the model**; it does not prove that the order was billed, nor does it prove exactly-once event delivery, JDBC commit, or idempotency. If your next goal is billing behavior, add a port/storage/transaction and verify it with a dedicated integration test.
 
-## 3. Gọi `ApplicationModules.of(...)` để duyệt mô hình
+## 3. Calling `ApplicationModules.of(...)` to Inspect the Model
 
-Không cần khởi động server, tạo schema hay insert order để khám phá mô hình từ cấu trúc Java. Entry point quan trọng:
+You do not need to start a server, create schemas, or insert orders to explore the model from Java structure. The key entry point is:
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(ShopApplication.class);
 ```
 
-`ApplicationModules` mô hình hóa những application modules mà Spring Modulith phát hiện từ application root. Khởi tạo nó không đồng nghĩa thực thi các business services. Cần dùng nó sớm để quan sát **thực tế framework nhìn thấy**, thay vì tin sơ đồ package do mình tự vẽ.
+`ApplicationModules` models the application modules that Spring Modulith discovers from the application root. Initializing it does not execute business services. Use it early to inspect **what the framework actually sees**, rather than trusting a package diagram you drew by hand.
 
-### 3.1. Một JUnit test in model để kiểm bằng mắt
+### 3.1. A JUnit Test Printing the Model for Visual Inspection
 
 `src/test/java/com/example/shop/ModuleDiscoveryTest.java`:
 
@@ -265,26 +265,26 @@ class ModuleDiscoveryTest {
 }
 ```
 
-Trong test report/console sẽ có phần mô tả từng module. Format chi tiết phụ thuộc phiên bản Spring Modulith; đây là **output để khám phá**, không phải một file text snapshot mà test nên so từng ký tự. Người học cần ghi nhận:
+The test report/console will output a description for each module. The exact format depends on the Spring Modulith version; this is **exploratory output**, not a text snapshot file that a test should compare character by character. Learners should check:
 
-- Có đúng `inventory`, `orders`, `billing` không?
-- Mỗi module tương ứng package gốc nào?
-- Các kiểu API và quan hệ phụ thuộc có khớp imports production không?
-- Có xuất hiện module thứ tư, ví dụ `config`, `common`, `shared`, vì đặt package sai vị trí không?
+- Are there exactly `inventory`, `orders`, and `billing`?
+- Which root package does each module correspond to?
+- Do the API types and dependency relationships match the production imports?
+- Did an unintended fourth module appear, such as `config`, `common`, or `shared`, due to misplaced packages?
 
-**Chú ý:** Test chỉ in model là một “đèn soi”, **không phải assertion bảo vệ CI**. Dù model nhận diện sai hoặc có phụ thuộc cấm, test trên vẫn có thể PASS nếu chỉ in output. Bước tiếp theo sẽ chuyển quan sát thành kiểm chứng có assertion.
+**Note:** A print-only test acts as a "flashlight," **not a CI protection gate**. Even if the model detects the wrong modules or contains forbidden dependencies, the test above can still PASS if it only prints output. The next step turns observation into assertion-based verification.
 
-### 3.2. Không sử dụng `@SpringBootTest` chỉ để liệt kê module
+### 3.2. Do Not Use `@SpringBootTest` Just to List Modules
 
-`ApplicationModules.of(ShopApplication.class)` không cần Spring Boot application context chạy toàn bộ. Gắn `@SpringBootTest` vào test discovery sẽ khiến database, broker hoặc web infrastructure khởi động không cần thiết, làm người học khó biết lỗi đến từ **mô hình kiến trúc** hay **wiring runtime**.
+`ApplicationModules.of(ShopApplication.class)` does not need the entire Spring Boot application context to run. Attaching `@SpringBootTest` to a discovery test unnecessarily starts databases, brokers, or web infrastructure, making it harder for learners to tell whether an error comes from the **architectural model** or **runtime wiring**.
 
-Về sau mới dùng `@ApplicationModuleTest` để chạy hành vi trong phạm vi một module; nó là **một công cụ khác** với `ApplicationModules`.
+Later, you will use `@ApplicationModuleTest` to run behavior within a single module's scope; it is **a different tool** from `ApplicationModules`.
 
-## 4. Chuyển quan sát thành test xác nhận đúng ba modules
+## 4. Turning Observation into a Test Confirming Exactly Three Modules
 
-Output con người đọc rất hữu ích ở vòng đầu, nhưng quality gate cần **assertions rõ ràng**. Một bất biến quan trọng của mini project là: ứng dụng phải được nhận diện thành **đúng ba modules** theo ý đồ nghiệp vụ.
+Human-readable output is helpful in the first pass, but a quality gate requires **explicit assertions**. An important invariant of this mini project is that the application must be recognized as **exactly three modules** matching the intended business design.
 
-Thêm vào `ModuleDiscoveryTest` hoặc viết một test class độc lập:
+Add to `ModuleDiscoveryTest` or write a standalone test class:
 
 ```java
 package com.example.shop;
@@ -316,89 +316,89 @@ class ThreeModulesModelTest {
 }
 ```
 
-Test dùng API truy xuất theo tên và lặp `ApplicationModules`. Nếu codebase thêm một package nghiệp vụ mới trực tiếp dưới `com.example.shop`, assertion count sẽ báo thay đổi mô hình dù `verify()` tự nó có thể vẫn PASS. Đó là lợi ích của việc **tách “mô hình mong đợi” khỏi “mô hình không vi phạm quy tắc”**.
+The test uses the lookup-by-name API and iterates over `ApplicationModules`. If the codebase adds a new business package directly under `com.example.shop`, the count assertion flags the model change even though `verify()` by itself might still PASS. That is the benefit of **separating "the expected model" from "a model violating no rules."**
 
-### 4.1. Vì sao kiểm cả tên và số lượng?
+### 4.1. Why Check Both Names and Count?
 
-| Assertion | Bắt được gì? | Chưa bắt được gì? |
+| Assertion | What It Catches | What It Does Not Catch |
 | --- | --- | --- |
-| `getModuleByName("orders").isPresent()` | Module `orders` không bị mất/đổi tên | Có thể vẫn có module thứ tư ngoài ý muốn |
-| Ba tên đều có | Các module kỳ vọng được phát hiện | Không kiểm chỉ có ba module |
-| `count == 3` | Không xuất hiện module thứ tư | Không kiểm tên hoặc dependency đúng |
-| `verify()` | Không có vi phạm theo rules của Modulith | Không buộc có đúng ba modules |
+| `getModuleByName("orders").isPresent()` | The `orders` module is not missing or renamed | An unintended fourth module could still exist |
+| All three names present | The expected modules are discovered | Does not ensure there are only three modules |
+| `count == 3` | No fourth module appeared | Does not verify names or valid dependencies |
+| `verify()` | No violations of Modulith rules | Does not enforce having exactly three modules |
 
-Với ứng dụng sẽ mở rộng sang module thứ tư trong tương lai, đừng giữ assertion `count==3` vô thời hạn. Khi **quyết định kiến trúc được review** thay đổi, cập nhật expected model cùng PR; không tự xóa test count chỉ vì muốn build xanh.
+For an application that will expand to a fourth module in the future, do not keep the `count==3` assertion indefinitely. When a **reviewed architectural decision** changes, update the expected model in the same PR; do not delete the count test just to force a green build.
 
-### 4.2. Không kiểm model qua chuỗi `toString()`
+### 4.2. Do Not Inspect the Model via `toString()` Strings
 
-Tránh:
+Avoid:
 
 ```java
-// Fragile: phụ thuộc format output của một phiên bản thư viện.
+// Fragile: depends on the output format of a specific library version.
 assertTrue(modules.toString().contains("orders"));
 ```
 
-Kiểm qua API được công bố của `ApplicationModules` và các phương thức truy vấn trên đối tượng là bền vững hơn việc “grep” nội dung console. `toString()` nên dành cho điều tra thủ công, không dùng làm source of truth của kiến trúc.
+Checking through the published API of `ApplicationModules` and object query methods is far more resilient than "grepping" console content. `toString()` should be reserved for manual investigation, not used as the architectural source of truth.
 
-## 5. Đọc public API, internal packages và hướng dependency
+## 5. Reading Public APIs, Internal Packages, and Dependency Direction
 
-Sau khi biết mô hình có ba modules, hãy mở rộng việc khám phá từ câu hỏi “có module nào” sang câu hỏi “mỗi module **cho phép phần còn lại nhìn thấy gì**”. Đây là phần quan trọng nhất để phát hiện nguy cơ coupling trước khi có hồi quy runtime.
+Once you know the model has three modules, expand your exploration from "which modules exist" to "what each module **allows the rest to see**." This is the most critical step to catch coupling risks before runtime regressions happen.
 
-### 5.1. Root package khác nested package
+### 5.1. Root Package vs. Nested Packages
 
-Theo mô hình public interface mặc định:
+Under the default public interface model:
 
 ```text
 inventory/
-  StockAvailability.java            <- API công bố ở module root
+  StockAvailability.java            <- public API at module root
   internal/
-    FixedStockAvailability.java     <- implementation nội bộ
+    FixedStockAvailability.java     <- internal implementation
 
 orders/
-  PlaceOrderCommand.java            <- API ở module root
-  OrderManagement.java              <- API ở module root
-  OrderPlaced.java                  <- event contract công bố
+  PlaceOrderCommand.java            <- API at module root
+  OrderManagement.java              <- API at module root
+  OrderPlaced.java                  <- published event contract
 
 billing/
   internal/
-    BillingEventListener.java       <- listener nội bộ
+    BillingEventListener.java       <- internal listener
 ```
 
-Một Java class `public` trong `inventory.internal` vẫn không phải **public Spring Modulith module API** theo ranh giới package mặc định. Nói cách khác, `public` là quyền nhìn thấy ở ngôn ngữ Java; module API là quyền phụ thuộc được mô hình kiến trúc cho phép.
+A Java `public` class inside `inventory.internal` is still not a **public Spring Modulith module API** under default package boundaries. In other words, `public` is visibility at the Java language level; a module API is the dependency access permitted by the architectural model.
 
-### 5.2. Lập bảng dependency từ source đang có
+### 5.2. Building a Dependency Table from the Current Source
 
-| Module nguồn | Loại được tham chiếu | Module đích | Đánh giá |
+| Source Module | Referenced Type | Target Module | Assessment |
 | --- | --- | --- | --- |
-| `orders` | `inventory.StockAvailability` | `inventory` | Public API: hợp lệ |
-| `billing` | `orders.OrderPlaced` | `orders` | Public event: hợp lệ |
-| `inventory` | Không cần type của module khác | — | Độc lập |
-| `orders` | `inventory.internal.FixedStockAvailability` | `inventory` | **Sai**: internal API |
-| `billing` | `orders.internal.JdbcOrderRepository` nếu có | `orders` | **Sai**: internal API |
-| `inventory` | `orders.OrderPlaced` | `orders` | Thêm vòng phụ thuộc `inventory ↔ orders` |
+| `orders` | `inventory.StockAvailability` | `inventory` | Public API: valid |
+| `billing` | `orders.OrderPlaced` | `orders` | Public event: valid |
+| `inventory` | Needs no types from other modules | — | Independent |
+| `orders` | `inventory.internal.FixedStockAvailability` | `inventory` | **Invalid**: internal API |
+| `billing` | `orders.internal.JdbcOrderRepository` if present | `orders` | **Invalid**: internal API |
+| `inventory` | `orders.OrderPlaced` | `orders` | Adds dependency cycle `inventory ↔ orders` |
 
-Đọc module output từ `modules.forEach(System.out::println)` và đối chiếu bảng này với imports/type usages thực sự. Nếu model không phản ánh dự đoán, đừng ngay lập tức thêm `allowedDependencies` hay package annotations để “làm đẹp” kết quả; xác định đúng chỗ đặt type trước.
+Read the module output from `modules.forEach(System.out::println)` and cross-check this table against actual imports/type usages. If the model does not match your expectation, do not immediately add `allowedDependencies` or package annotations to "beautify" the output; verify where the types belong first.
 
-### 5.3. Static dependency không phải event processing order
+### 5.3. Static Dependencies Are Not Event Processing Order
 
-Đây là hai sơ đồ khác nhau:
+These are two distinct diagrams:
 
 ```mermaid
 flowchart TD
-    subgraph STATIC["Phụ thuộc kiến trúc (import/type)"]
+    subgraph STATIC["Architectural dependencies (import/type)"]
        SB["billing"] --> SO["orders"]
        SO --> SI["inventory"]
     end
-    subgraph RUNTIME["Luồng nghiệp vụ (event)"]
+    subgraph RUNTIME["Business flow (event)"]
        RO["orders publisher"] --> RB["billing listener"]
     end
 ```
 
-Sự kiện làm `orders` không cần import `billing`, qua đó giữ dependency graph một chiều. Nhưng `billing` vẫn import `OrderPlaced` từ `orders`, nên module model có quyền ghi nhận `billing → orders`. Nếu vẽ chung hai loại mũi tên, người học dễ tưởng đây là một cycle.
+Events remove `orders`' need to import `billing`, keeping the dependency graph unidirectional. Yet `billing` still imports `OrderPlaced` from `orders`, so the module model rightly records `billing → orders`. Mixing both arrow types in one diagram easily misleads learners into thinking there is a cycle.
 
-### 5.4. Khi cần API trong nested package: `@NamedInterface`
+### 5.4. When an API Needs a Nested Package: `@NamedInterface`
 
-Giả sử dự án muốn tách các sự kiện khỏi các command trong `orders`:
+Suppose the project wants to separate events from commands inside `orders`:
 
 ```text
 orders/
@@ -411,7 +411,7 @@ orders/
     ...
 ```
 
-Nếu `OrderPlaced` **được chuyển** sang `com.example.shop.orders.events`, package này là nested package; cần khai báo named interface nếu muốn consumer module khác phụ thuộc nó theo quy tắc:
+If `OrderPlaced` **is moved** to `com.example.shop.orders.events`, that package is a nested package; you must declare a named interface if you want another consumer module to depend on it by policy:
 
 `src/main/java/com/example/shop/orders/events/package-info.java`:
 
@@ -420,7 +420,7 @@ Nếu `OrderPlaced` **được chuyển** sang `com.example.shop.orders.events`,
 package com.example.shop.orders.events;
 ```
 
-Ví dụ giới hạn `billing` chỉ được phụ thuộc vào named interface đó:
+Example restricting `billing` to depend only on that named interface:
 
 `src/main/java/com/example/shop/billing/package-info.java`:
 
@@ -430,26 +430,26 @@ Ví dụ giới hạn `billing` chỉ được phụ thuộc vào named interfac
 package com.example.shop.billing;
 ```
 
-**Đây là phương án tái cấu trúc thay thế**, không phải code cần thêm song song vào skeleton ở mục 2. Nếu áp dụng, phải:
+**This is an alternative refactoring option**, not code to add alongside the skeleton in section 2. If applied, you must:
 
-1. Chuyển `OrderPlaced` vào đúng package `orders.events`.
-2. Sửa imports ở `OrderManagement` và `BillingEventListener` theo package mới.
-3. Kiểm model và `verify()` lại để xác nhận `orders::events` là API công bố được phép.
-4. Kiểm `billing` không đồng thời dùng kiểu root `orders.OrderManagement` hoặc `orders.internal` trái policy.
+1. Move `OrderPlaced` into the `orders.events` package.
+2. Update imports in `OrderManagement` and `BillingEventListener` to the new package.
+3. Re-inspect the model and run `verify()` to confirm `orders::events` is an allowed exposed API.
+4. Check that `billing` does not simultaneously use root `orders.OrderManagement` or `orders.internal` types against policy.
 
-Một named interface **không phải cách hợp thức hóa một repository nội bộ** cho module khác chỉ vì muốn tránh thêm API đúng nghĩa.
+A named interface is **not a way to legitimize an internal repository** for another module just to avoid designing a proper API.
 
-### 5.5. Kiểm tên modules khi áp dụng package annotations
+### 5.5. Checking Module Names When Applying Package Annotations
 
-Sau khi đổi package hay thêm `@NamedInterface`, chạy lại `ModuleDiscoveryTest` và `ThreeModulesModelTest`. Tổng số **application modules vẫn là ba** nếu chỉ tạo `orders.events` dưới `orders`. Named interface là **một bề mặt API thuộc module orders**, không tự nhiên là application module thứ tư.
+After changing packages or adding `@NamedInterface`, re-run `ModuleDiscoveryTest` and `ThreeModulesModelTest`. The total number of **application modules remains three** if you only create `orders.events` under `orders`. A named interface is **an API surface belonging to the orders module**, not automatically a fourth application module.
 
-Nếu từ output thấy một module `events` riêng biệt, nhiều khả năng bạn đặt nó ở `com.example.shop.events` thay vì `com.example.shop.orders.events`, hoặc đã cấu hình module detection theo cách khác dự kiến.
+If the output shows a separate `events` module, you most likely placed it at `com.example.shop.events` instead of `com.example.shop.orders.events`, or configured module detection differently from what was expected.
 
-## 6. Chạy `verify()` và chứng minh nó phát hiện vi phạm
+## 6. Running `verify()` and Proving It Detects Violations
 
-Quan sát model là bước đầu; `ApplicationModules.verify()` mới kiểm kiến trúc theo những quy tắc mà Spring Modulith nhận diện.
+Inspecting the model is the first step; `ApplicationModules.verify()` enforces the architecture according to the rules Spring Modulith recognizes.
 
-### 6.1. Architectural JUnit test
+### 6.1. Architectural JUnit Test
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -468,72 +468,72 @@ class ModuleArchitectureTest {
 }
 ```
 
-Test này **không cần khởi động Spring context, H2 hoặc broker**. Nó phù hợp để chạy sớm trong CI, vì lỗi import sai là lỗi kiến trúc, không phải lỗi cấu hình SQL.
+This test **does not need to start a Spring context, H2, or a broker**. It is well suited to run early in CI because an invalid import is an architectural error, not an SQL configuration error.
 
-Nếu test FAIL, đừng làm cho nó xanh bằng cách bỏ `verify()`, đặt `@Disabled` hoặc công bố toàn bộ package `internal`. Cần đọc quan hệ phụ thuộc báo lỗi và sửa producer/consumer để đi qua public API hoặc tái thiết kế boundary một cách có chủ đích.
+If the test FAILs, do not make it green by removing `verify()`, adding `@Disabled`, or exposing the entire `internal` package. Read the reported dependency path and fix the producer/consumer to go through a public API or deliberately redesign the boundary.
 
-### 6.2. Negative probe A: Java compile được nhưng vi phạm module API
+### 6.2. Negative Probe A: Compiles in Java but Violates Module API
 
-Chỉ trên **nhánh thử**, tạo type production dưới package `orders`:
+On a **test branch only**, create a production type under the `orders` package:
 
 ```java
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.FixedStockAvailability;
 
-// Chỉ là thử nghiệm, PHẢI gỡ khỏi source sau khi kiểm.
+// Experimental only; MUST be removed from source after testing.
 class WrongCrossModuleReference {
 
     private FixedStockAvailability forbiddenImplementation;
 }
 ```
 
-Ở đây field có **kiểu Java thực sự** thuộc `inventory.internal`. `FixedStockAvailability` là `public class` nên Java có thể compile, nhưng Spring Modulith cần phát hiện dependency tới package không được công bố và làm `ModuleArchitectureTest` FAIL.
+Here the field has an **actual Java type** belonging to `inventory.internal`. `FixedStockAvailability` is a `public class` so Java can compile it, yet Spring Modulith detects the dependency on a non-exposed package and makes `ModuleArchitectureTest` FAIL.
 
-Chỉ thêm dòng import không được sử dụng là phép thử yếu: Java compiler có thể không giữ nó thành một dependency ở bytecode. Một field/constructor/return type reference như ví dụ tạo ra dấu vết phụ thuộc rõ ràng để structural verification phân tích.
+Merely adding an unused import line is a weak probe: the Java compiler may omit it from bytecode. A field/constructor/return-type reference like the example leaves a concrete dependency trace for structural verification to analyze.
 
-Khôi phục bằng cách **xóa class thử nghiệm** và để `orders` tiếp tục inject `inventory.StockAvailability`.
+Revert by **deleting the experimental class** and keeping `orders` injecting `inventory.StockAvailability`.
 
-### 6.3. Negative probe B: cố tình tạo cycle
+### 6.3. Negative Probe B: Intentionally Creating a Cycle
 
-Một sai lệch khác là cho `inventory` tham chiếu `orders.OrderPlaced`. Tại thời điểm đó:
+Another violation is having `inventory` reference `orders.OrderPlaced`. At that point:
 
 ```text
 orders    --> inventory (StockAvailability)
 inventory --> orders    (OrderPlaced)
 ```
 
-Hai module phụ thuộc lẫn nhau thành cycle. Một field hoặc method parameter thật sử dụng `orders.OrderPlaced` trong production class của `inventory` có thể tạo ra điều kiện để `verify()` báo lỗi cycle. Sau khi xác nhận, **gỡ dependency**. Không dùng event loại `OrderPlaced` làm API của `inventory` vì vòng phụ thuộc đó còn cho thấy mô hình trách nhiệm chưa đúng.
+The two modules mutually depend on each other, forming a cycle. An actual field or method parameter using `orders.OrderPlaced` inside a production class in `inventory` triggers `verify()` to report a cycle violation. After confirming, **remove the dependency**. Do not use an event like `OrderPlaced` as an API for `inventory`, because that cycle also indicates misplaced responsibilities.
 
-### 6.4. Xác định bằng chứng PASS và FAIL
+### 6.4. Identifying PASS and FAIL Evidence
 
-| Trạng thái code | `ThreeModulesModelTest` | `ModuleArchitectureTest` |
+| Code State | `ThreeModulesModelTest` | `ModuleArchitectureTest` |
 | --- | --- | --- |
-| Ba modules hợp lệ | PASS | PASS |
-| Thêm `orders → inventory.internal` | Có thể vẫn PASS (vẫn ba module) | **FAIL** |
-| Tạo cycle `inventory ↔ orders` | Có thể vẫn PASS | **FAIL** |
-| Thêm package `com.example.shop.reports` được nhận là module mới | **FAIL** (thành bốn module) | Có thể PASS nếu không vi phạm rules |
+| Three valid modules | PASS | PASS |
+| Added `orders → inventory.internal` | May still PASS (still three modules) | **FAIL** |
+| Created `inventory ↔ orders` cycle | May still PASS | **FAIL** |
+| Added `com.example.shop.reports` detected as new module | **FAIL** (becomes four modules) | May PASS if no rules violated |
 
-Hai tests bổ sung nhau: **mô hình có đúng phạm vi định trước không** và **những quan hệ bên trong mô hình đó có hợp lệ không**.
+The two tests complement each other: **does the model match the intended scope** and **are the relationships inside that model valid**.
 
-### 6.5. Điều `verify()` chưa chứng minh
+### 6.5. What `verify()` Does Not Prove
 
-Không suy những điều dưới đây từ architectural PASS:
+Do not infer the following from an architectural PASS:
 
-- Service đặt hàng thật sự kiểm tồn kho đúng.
-- `billing` đã nhận event hoặc ghi bút toán.
-- Event được gửi **chính xác một lần** hoặc còn sau crash.
-- Database migration và transaction rollback đúng.
-- REST API trả HTTP status chính xác.
-- Thông tin nhạy cảm không xuất hiện trong event/log.
+- The order service actually checks stock correctly.
+- `billing` received the event or recorded a ledger entry.
+- Events are delivered **exactly once** or survive a crash.
+- Database migrations and transaction rollbacks behave properly.
+- The REST API returns accurate HTTP statuses.
+- Sensitive information does not appear in events/logs.
 
-Với các yêu cầu runtime, cần unit/module/event/DB/integration tests tương ứng. Bước tiếp theo minh họa cách đối chiếu model đã khám phá với **một hành vi module có thể quan sát**.
+For runtime requirements, corresponding unit/module/event/DB/integration tests are required. The next step illustrates how to cross-check the discovered model against **observable module behavior**.
 
-## 7. Đối chiếu mô hình với `@ApplicationModuleTest` và `PublishedEvents`
+## 7. Cross-Checking the Model with `@ApplicationModuleTest` and `PublishedEvents`
 
-Mô hình `ApplicationModules` cho biết `orders` được phép phụ thuộc vào `inventory.StockAvailability` và công bố `OrderPlaced`. Một module test sẽ xác minh ứng dụng **thực sự dùng public port và phát đúng event contract**, thay vì chỉ có cấu trúc packages đẹp trên giấy.
+The `ApplicationModules` model states that `orders` is allowed to depend on `inventory.StockAvailability` and publish `OrderPlaced`. A module test verifies that the application **actually uses the public port and publishes the expected event contract**, rather than merely having a neat package layout on paper.
 
-### 7.1. Chỉ boot module `orders` với collaborator tối thiểu
+### 7.1. Booting Only the `orders` Module with Minimal Collaborators
 
 `src/test/java/com/example/shop/orders/OrdersModuleEventTest.java`:
 
@@ -561,7 +561,7 @@ class OrdersModuleEventTest {
 
         @Bean
         StockAvailability stockAvailableForModuleTest() {
-            // Chỉ là contract stub, không import inventory.internal.
+            // Contract stub only; does not import inventory.internal.
             return (sku, quantity) -> true;
         }
     }
@@ -594,57 +594,57 @@ class OrdersModuleEventTest {
 }
 ```
 
-**Vì sao có test stub?** `@ApplicationModuleTest` với bootstrap mặc định hướng tới phạm vi module `orders`, nên không nhất thiết có implementation `inventory.internal.FixedStockAvailability` trong context. Test cung cấp `StockAvailability` **qua public interface**, giữ nguyên ranh giới trong thiết kế production.
+**Why is there a test stub?** `@ApplicationModuleTest` with its default bootstrap targets the `orders` module scope, so `inventory.internal.FixedStockAvailability` is not necessarily present in the context. The test supplies `StockAvailability` **via the public interface**, preserving the boundary from the production design.
 
-Nếu test đổi bootstrap mode hoặc framework version khiến implementation từ module khác cũng được nạp, có thể xảy ra hai beans cùng type; khi đó điều chỉnh bootstrap scope hoặc dùng cơ chế test bean replacement phù hợp. Không chữa bằng cách inject trực tiếp `FixedStockAvailability` vào service `orders`.
+If the test changes bootstrap mode or a framework version loads implementations from other modules as well, two beans of the same type may conflict; in that case, adjust the bootstrap scope or use the appropriate test bean replacement mechanism. Do not fix it by injecting `FixedStockAvailability` directly into the `orders` service.
 
-### 7.2. Assertions đủ để bắt lỗi nào?
+### 7.2. Which Faults Are the Assertions Sufficient to Catch?
 
-| Thay đổi cố ý trong code production | Kết quả mong đợi |
+| Intentional Change in Production Code | Expected Result |
 | --- | --- |
-| Không gọi `publishEvent(...)` | `OrdersModuleEventTest` FAIL |
-| Publish event có `orderId` sai | `OrdersModuleEventTest` FAIL |
-| Publish event có `sku`/`quantity` sai | `OrdersModuleEventTest` FAIL |
-| Import `inventory.internal.FixedStockAvailability` trong `orders` | `ModuleArchitectureTest` FAIL |
-| `billing` không tạo business effect | Test này vẫn có thể PASS; cần billing/integration test |
+| Omit `publishEvent(...)` | `OrdersModuleEventTest` FAILs |
+| Publish event with wrong `orderId` | `OrdersModuleEventTest` FAILs |
+| Publish event with wrong `sku`/`quantity` | `OrdersModuleEventTest` FAILs |
+| Import `inventory.internal.FixedStockAvailability` in `orders` | `ModuleArchitectureTest` FAILs |
+| `billing` produces no business effect | This test may still PASS; requires a billing/integration test |
 
-`PublishedEvents.ofType(...).anySatisfy(...)` chứng minh **có ít nhất một event phù hợp**, không chứng minh đúng một lần publish hoặc consumer đã commit. Nếu yêu cầu đúng số lượng, dùng thêm assertion cardinality thích hợp với API `PublishedEvents` của phiên bản đã chọn.
+`PublishedEvents.ofType(...).anySatisfy(...)` proves **at least one matching event exists**, not that it was published exactly once or that a consumer committed. If exact count verification is required, add a cardinality assertion compatible with the `PublishedEvents` API of your chosen version.
 
-### 7.3. Đừng lẫn mục đích của hai annotation
+### 7.3. Do Not Confuse the Purpose of the Two Annotations
 
-- `@ApplicationModuleTest`: khởi động và kiểm **hành vi module** trong Spring context có phạm vi.
-- `ApplicationModules.of(...).verify()`: dựng và kiểm **mô hình kiến trúc** từ Java types/dependencies, không cần chạy Spring context.
-- `@SpringBootTest`: tích hợp nhiều modules và runtime infrastructure, hữu ích khi kiểm transaction/DB/event listener thật.
+- `@ApplicationModuleTest`: boots and verifies **module behavior** inside a scoped Spring context.
+- `ApplicationModules.of(...).verify()`: builds and checks the **architectural model** from Java types/dependencies without running a Spring context.
+- `@SpringBootTest`: integrates multiple modules and runtime infrastructure, useful for testing real transactions/DB/event listeners.
 
-Không viết `@ApplicationModuleTest` chỉ để gọi `ApplicationModules.of(...)`; làm vậy tăng chi phí boot mà không thêm bằng chứng về boundary. Ngược lại, chỉ gọi `verify()` không chứng minh service thực sự phát event.
+Do not write an `@ApplicationModuleTest` solely to invoke `ApplicationModules.of(...)`; doing so adds boot overhead without adding boundary evidence. Conversely, calling `verify()` alone does not prove the service actually publishes events.
 
-### 7.4. Khi module service chuyển sang dùng database
+### 7.4. When the Module Service Moves to Using a Database
 
-Giả sử `orders` về sau lưu `placed_orders` trước khi publish event. Khi đó module test ở trên cần DataSource/migrations hoặc một test collaborator thay cho storage port. Đặt ranh giới rõ:
+Suppose `orders` later saves `placed_orders` before publishing the event. At that point, the module test above needs a DataSource/migrations or a test collaborator replacing the storage port. Keep the boundaries clear:
 
 ```text
 Architectural:
-  ApplicationModules.verify()       -> Không cần database
+  ApplicationModules.verify()       -> No database needed
 
 Module behavior:
-  @ApplicationModuleTest            -> Cần đúng collaborators
-  PublishedEvents                   -> Quan sát event được publish
+  @ApplicationModuleTest            -> Requires proper collaborators
+  PublishedEvents                   -> Observe published events
 
 Database integration:
-  Gọi service thật qua Spring proxy
-  Query persisted rows theo scenario ID
-  Kiểm transaction/constraints/cleanup
+  Call the real service through Spring proxy
+  Query persisted rows by scenario ID
+  Verify transactions/constraints/cleanup
 ```
 
-Không giả định `PublishedEvents` tự xác nhận DB transaction đã commit hoặc event listener bất đồng bộ đã hoàn thành. Khi dùng event sau commit, việc test transaction bị rollback mặc định có thể làm listener không chạy; cần thiết kế test theo đúng lifecycle.
+Do not assume `PublishedEvents` inherently confirms that the DB transaction committed or that an asynchronous event listener has finished. When using after-commit events, default test-transaction rollback can prevent listeners from running; design tests around the right lifecycle.
 
-## 8. Điều tra khi mô hình khác sơ đồ thiết kế
+## 8. Investigating When the Model Differs from the Design Diagram
 
-Một lỗi thực tế thường gặp trong buổi khởi tạo là `ModuleDiscoveryTest` in ra **bốn modules** thay vì ba, hoặc `orders` không xuất hiện dù service vẫn boot.
+A common real-world mistake during bootstrapping is seeing `ModuleDiscoveryTest` print **four modules** instead of three, or seeing `orders` disappear even though the service still boots.
 
-### 8.1. Package dư thừa ở cùng cấp
+### 8.1. Extra Package at the Same Level
 
-Thí nghiệm trên nhánh thử:
+Experiment on a test branch:
 
 ```text
 com.example.shop/
@@ -652,67 +652,67 @@ com.example.shop/
   inventory/
   orders/
   billing/
-  reports/              <-- package con trực tiếp mới
+  reports/              <-- new direct subpackage
     ReportDefinition.java
 ```
 
-Với default module detection phù hợp, một package con trực tiếp có Java types của production có thể được nhận diện thành application module mới. Khi đó:
+With standard default module detection, a direct subpackage containing production Java types can be recognized as a new application module. When that happens:
 
-- `ThreeModulesModelTest` nên FAIL vì tổng số modules không còn bằng 3.
-- `ModuleArchitectureTest` **có thể vẫn PASS** nếu `reports` là module hợp lệ, không vi phạm dependencies.
+- `ThreeModulesModelTest` should FAIL because the total module count is no longer 3.
+- `ModuleArchitectureTest` **may still PASS** if `reports` is a valid module with no dependency violations.
 
-Đây không phải lỗi `ApplicationModules`: mô hình đã làm lộ việc cấu trúc package **không còn khớp quyết định kiến trúc “chỉ ba module”**. Nếu `reports` là module nghiệp vụ thật, cập nhật thiết kế/test theo quyết định được review. Nếu chỉ là code hỗ trợ, chuyển nó đến vị trí thích hợp hoặc cấu hình detection rõ ràng theo hướng dẫn dự án.
+This is not a bug in `ApplicationModules`: the model exposed that the package structure **no longer matches the architectural decision of "only three modules."** If `reports` is a genuine business module, update the design and tests per the reviewed decision. If it is merely supporting code, move it to an appropriate location or configure detection explicitly per project guidelines.
 
-### 8.2. Internal package không thành module riêng
+### 8.2. Internal Packages Do Not Become Separate Modules
 
-`inventory.internal` chứa implementation của `inventory`. Việc thêm thêm lớp `inventory.internal.OtherStockAdapter` không nên tự biến thành module `internal` thứ tư trong mô hình mặc định. Nếu output có module `internal` lạ, hãy kiểm root package và vị trí thật của lớp.
+`inventory.internal` holds implementations of `inventory`. Adding another class `inventory.internal.OtherStockAdapter` should not turn into a fourth `internal` module under the default model. If the output shows an unexpected `internal` module, check the root package and the actual location of that class.
 
-### 8.3. Không tự suy từ việc bean có hay không
+### 8.3. Do Not Infer Module Structure from Bean Presence Alone
 
-Một `@Component` có thể nằm trong package Spring Boot scan được nhưng không nằm trong module bạn nghĩ. Ngược lại, `ApplicationModules` có thể nhận diện một module chứa **kiểu Java không phải Spring bean** (record, interface, DTO). Vì thế:
+A `@Component` can reside in a package scanned by Spring Boot without residing in the module you intended. Conversely, `ApplicationModules` can recognize a module containing **non-Spring-bean Java types** (records, interfaces, DTOs). Therefore:
 
-- Component scan trả lời “Spring tìm thấy bean nào?”.
-- ApplicationModules discovery trả lời “Application module có những package/type nào?”.
-- `verify()` trả lời “Các dependency/module rules có bị vi phạm không?”.
+- Component scan answers "Which beans does Spring find?"
+- ApplicationModules discovery answers "Which packages/types make up the application modules?"
+- `verify()` answers "Are any dependency/module rules violated?"
 
-Không dùng kết quả `@Autowired` thành công làm bằng chứng duy nhất rằng public API boundary đã được giữ.
+Do not treat a successful `@Autowired` injection as sole proof that public API boundaries were respected.
 
-### 8.4. Các nguyên nhân cần kiểm khi test model FAIL
+### 8.4. Causes to Check When Model Tests FAIL
 
-| Dấu hiệu | Đường điều tra |
+| Symptom | Investigation Path |
 | --- | --- |
-| Không thấy `orders` | `ShopApplication` có ở đúng root? `orders` có production classes trong base package? |
-| Thấy `config` thành module | Có đặt `com.example.shop.config` trực tiếp cạnh ba module không? |
-| `inventory.internal` bị module khác dùng | Xem type-level reference thực trong production Java code |
-| Thêm named interface nhưng vẫn FAIL | `package-info.java` đã ở đúng package? Consumer import kiểu nào? |
-| Thêm `allowedDependencies` rồi FAIL nhiều hơn | Có ràng buộc hẹp hơn các dependencies hợp lệ hiện tại không? |
-| Cycle `orders ↔ inventory` | Kiểm cả phụ thuộc ngược, không chỉ nơi compile error |
-| `verify()` PASS nhưng behavior sai | Chạy `@ApplicationModuleTest` và integration tests đúng tầng |
-| Module count khác giữa environments | Kiểm classpath, phiên bản plugin, source sets và root/configuration thống nhất |
+| `orders` is missing | Is `ShopApplication` in the right root? Does `orders` have production classes in its base package? |
+| `config` shows up as a module | Was `com.example.shop.config` placed directly beside the three modules? |
+| `inventory.internal` used by another module | Inspect actual type-level references in production Java code |
+| Added named interface but still FAILs | Is `package-info.java` in the exact package? Which type is the consumer importing? |
+| Added `allowedDependencies` and got more FAILs | Did you restrict it more narrowly than existing valid dependencies? |
+| `orders ↔ inventory` cycle | Check the reverse dependency too, not just where compilation might fail |
+| `verify()` PASSes but behavior is wrong | Run `@ApplicationModuleTest` and integration tests at the proper layer |
+| Module count differs across environments | Check classpath, plugin versions, source sets, and consistent root/configuration |
 
-### 8.5. Một quy trình gỡ lỗi ngắn và có thể lặp
+### 8.5. A Short, Repeatable Debugging Workflow
 
-1. Ghi lại **mô hình kỳ vọng**: ba package, hai dependency directions.
-2. Chạy `ModuleDiscoveryTest`, xem output có đúng ba modules không.
-3. Chạy `ThreeModulesModelTest` để xác nhận expected names/count.
-4. Chạy `ModuleArchitectureTest`, đọc dependency path nếu FAIL.
-5. Xác định **file Java cụ thể** tạo ra reference không hợp lệ.
-6. Sửa qua API public hoặc tái thiết kế module boundary.
-7. Chạy lại model tests trước khi chạy test runtime để tiết kiệm thời gian.
-8. Sau khi structure PASS, chạy `OrdersModuleEventTest` và suite tích hợp liên quan.
+1. Write down the **expected model**: three packages, two dependency directions.
+2. Run `ModuleDiscoveryTest` and inspect whether the output shows exactly three modules.
+3. Run `ThreeModulesModelTest` to verify the expected names/count.
+4. Run `ModuleArchitectureTest` and read the dependency path if it FAILs.
+5. Identify the **specific Java file** creating the invalid reference.
+6. Fix it via a public API or redesign the module boundary.
+7. Re-run the model tests before runtime tests to save time.
+8. Once structure PASSes, run `OrdersModuleEventTest` and relevant integration suites.
 
-Đừng xóa một test mô hình chỉ vì project đổi architecture. Nếu thay đổi được chấp thuận, hãy cập nhật sơ đồ, chính sách và assertions **cùng một pull request**, để lần sau không phải đoán vì sao mô hình khác.
+Do not delete a model test simply because the project changed its architecture. If the change is approved, update the diagram, policy, and assertions **in the same pull request**, so the next person does not have to guess why the model changed.
 
-## 9. Đưa khám phá và kiểm chứng mô hình vào CI quality gate
+## 9. Integrating Model Discovery and Verification into the CI Quality Gate
 
-Một mô hình chỉ được in trên máy cá nhân là bằng chứng dùng để thảo luận. Để ngăn import sai trong pull request, ít nhất `ThreeModulesModelTest` và `ModuleArchitectureTest` phải được **phát hiện và chạy trong CI**. `OrdersModuleEventTest` là cổng bảo vệ bổ sung cho event contract.
+A model printed only on a local machine is evidence for discussion. To block bad imports in pull requests, at least `ThreeModulesModelTest` and `ModuleArchitectureTest` must be **discovered and executed in CI**. `OrdersModuleEventTest` is an additional guard for the event contract.
 
-### 9.1. Các dependencies test cần có
+### 9.1. Required Test Dependencies
 
-Với project Spring Boot/Maven đang dùng, cần Spring Modulith core ở runtime/classpath và Spring Modulith test support cùng JUnit Jupiter ở test scope. Ví dụ các artifact IDs:
+For the Spring Boot/Maven project in use, you need Spring Modulith core on the runtime/classpath and Spring Modulith test support plus JUnit Jupiter in test scope. Example artifact IDs:
 
 ```xml
-<!-- Quản lý version Spring Modulith qua BOM tương thích Boot. -->
+<!-- Manage the Spring Modulith version via a Boot-compatible BOM. -->
 <dependency>
     <groupId>org.springframework.modulith</groupId>
     <artifactId>spring-modulith-starter-core</artifactId>
@@ -731,21 +731,21 @@ Với project Spring Boot/Maven đang dùng, cần Spring Modulith core ở runt
 </dependency>
 ```
 
-Đây là **đoạn phụ thuộc cần kiểm**, không phải một `pom.xml` hoàn chỉnh. Project phải có parent/BOM tương thích và plugin/test engine phù hợp. Không tự gắn version riêng cho mỗi dependency Modulith khi đã dùng BOM.
+This is the **dependency snippet to check**, not a complete `pom.xml`. The project must have a compatible parent/BOM and appropriate plugins/test engine. Do not pin individual versions on each Modulith dependency when already using the BOM.
 
-### 9.2. Chạy tập trung rồi chạy toàn bộ
+### 9.2. Running Focused Tests First, Then the Full Suite
 
 Maven Wrapper:
 
 ```bash
-# Khám phá model + kiểm ranh giới, không cần boot runtime.
+# Discover model + verify boundaries, no runtime boot needed.
 ./mvnw -B -Dtest=ThreeModulesModelTest,ModuleArchitectureTest test
 
-# Chạy bộ kiểm chuẩn của project.
+# Run the project's standard verification suite.
 ./mvnw -B verify
 ```
 
-Nếu dùng Gradle với task `test` cấu hình `useJUnitPlatform()`:
+If using Gradle with a `test` task configured with `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ThreeModulesModelTest'
@@ -753,11 +753,11 @@ Nếu dùng Gradle với task `test` cấu hình `useJUnitPlatform()`:
 ./gradlew check
 ```
 
-Đây là **hai phương án theo build tool**, không yêu cầu chạy cả hai. Maven `verify` chỉ chạy integration tests `*IT` nếu Failsafe/lifecycle tương ứng được cấu hình; Gradle `check` chỉ chạy custom `integrationTest` task nếu được nối vào graph. Dù chọn tool nào, hãy xác nhận test report có các tên class mong đợi.
+These are **two options by build tool**; you do not need to run both. Maven `verify` runs `*IT` integration tests only if Failsafe/the corresponding lifecycle is configured; Gradle `check` runs a custom `integrationTest` task only if wired into the task graph. Whichever tool you pick, confirm that the test report lists the expected class names.
 
-### 9.3. Workflow mẫu cho một pull request
+### 9.3. Sample Workflow for a Pull Request
 
-Nếu project dùng GitHub Actions và đã có Maven Wrapper:
+If the project uses GitHub Actions and already has Maven Wrapper:
 
 ```yaml
 name: spring-modulith-architecture
@@ -780,155 +780,155 @@ jobs:
         run: ./mvnw -B verify
 ```
 
-Trong môi trường thực, ghim action revision theo chính sách an ninh của tổ chức, chọn JDK theo project và đặt job `verification` thành **required check** ở branch protection/ruleset. Không dùng `continue-on-error: true` để làm một job kiến trúc thất bại thành advisory nhưng vẫn cho merge.
+In a real environment, pin action revisions per your organization's security policy, select the JDK matching your project, and set the `verification` job as a **required check** in branch protection/rulesets. Do not use `continue-on-error: true` to make a failing architectural job merely advisory while still allowing merges.
 
-### 9.4. Đọc test report, không chỉ `BUILD SUCCESS`
+### 9.4. Reading the Test Report, Not Just `BUILD SUCCESS`
 
-| Test class | Bằng chứng cần thấy |
+| Test Class | Evidence Required |
 | --- | --- |
-| `ModuleDiscoveryTest` | Có thể có console output mô tả mô hình |
-| `ThreeModulesModelTest` | Test được thực thi và xác nhận đúng ba module |
-| `ModuleArchitectureTest` | `verify()` thực thi, không skipped |
-| `OrdersModuleEventTest` | Module context chạy, event của service được quan sát |
-| Integration tests khác nếu có | Không bỏ qua nhóm DB/listener do naming/task sai |
+| `ModuleDiscoveryTest` | May contain console output describing the model |
+| `ThreeModulesModelTest` | Executed and confirms exactly three modules |
+| `ModuleArchitectureTest` | `verify()` executed, not skipped |
+| `OrdersModuleEventTest` | Module context ran; service event observed |
+| Other integration tests if any | DB/listener groups not skipped due to wrong naming/task |
 
-Với Maven, xem `target/surefire-reports` và `target/failsafe-reports` nếu cấu hình Failsafe. Với Gradle, xem `build/test-results/<task>` và `build/reports/tests/<task>` theo subproject. **JUnit class tồn tại trong source chưa đủ**: khi plugin không khám phá test, CI có thể xanh mà chưa kiểm boundary.
+For Maven, check `target/surefire-reports` and `target/failsafe-reports` if Failsafe is configured. For Gradle, check `build/test-results/<task>` and `build/reports/tests/<task>` per subproject. **Having a JUnit class in source is not enough**: if a plugin fails to discover the test, CI can report green without checking boundaries.
 
-### 9.5. Negative probe trong CI nên được thực hiện thế nào?
+### 9.5. How Should Negative Probes Be Performed in CI?
 
-Không commit lớp `WrongCrossModuleReference` để làm branch chính luôn đỏ. Thực hành trên **branch tạm**:
+Do not commit `WrongCrossModuleReference` to keep the main branch permanently red. Practice on a **temporary branch**:
 
-1. Thêm type reference trái boundary.
-2. Chạy `ModuleArchitectureTest`.
-3. Xác nhận test FAIL với dependency liên quan `orders → inventory.internal`.
-4. Gỡ type vi phạm, chạy lại `verify()` và full test suite.
-5. Lưu **mô tả kết quả**, không lưu artifact chứa code cố ý sai vào branch chuẩn.
+1. Add a type reference violating a boundary.
+2. Run `ModuleArchitectureTest`.
+3. Confirm the test FAILs with the dependency involving `orders → inventory.internal`.
+4. Remove the violating type, then re-run `verify()` and the full test suite.
+5. Save **a description of the result**, without keeping artifacts containing intentionally broken code in the main branch.
 
-Kết quả cần báo cáo là “gate phát hiện lỗi” chứ không chỉ “sau khi sửa thì build xanh”. Cách này kiểm được công cụ `ApplicationModules` thật sự có tác dụng thay vì chỉ được thêm làm hình thức.
+The result to report is "the gate caught the violation," not merely "after fixing it, the build went green." This verifies that `ApplicationModules` actually works rather than being added cosmetically.
 
-### 9.6. Pipeline hai lớp và giới hạn bằng chứng
+### 9.6. Two-Layer Pipeline and Evidence Limits
 
 ```mermaid
 flowchart TD
     P["Pull request"] --> C["Compile / Test discovery"]
     C --> E["Expected modules: inventory/orders/billing"]
-    E -->|"Sai count/name"| R["CI FAIL"]
+    E -->|"Wrong count/name"| R["CI FAIL"]
     E --> V["ApplicationModules.verify()"]
-    V -->|"Vi phạm dependency"| R
+    V -->|"Dependency violation"| R
     V --> M["@ApplicationModuleTest + PublishedEvents"]
-    M -->|"Sai behavior/event"| R
-    M --> I["DB/integration suites nếu đã cấu hình"]
+    M -->|"Wrong behavior/event"| R
+    M --> I["DB/integration suites if configured"]
     I -->|"FAIL"| R
     I --> G["Required checks PASS"]
 ```
 
-Module model gate không thay thế runtime tests. Nó đặc biệt có giá trị vì một lỗi kiến trúc có thể **không làm biên dịch hoặc HTTP test thất bại ngay**, nhưng dần khiến việc refactor, test isolation và module ownership khó kiểm soát.
+A module model gate does not replace runtime tests. It is especially valuable because an architectural flaw may **not immediately break compilation or HTTP tests**, yet over time it makes refactoring, test isolation, and module ownership hard to control.
 
-## 10. Bài tập ngắn: đọc, làm sai có kiểm soát, sửa mô hình
+## 10. Short Exercises: Read, Break Controlledly, Fix the Model
 
-### Bài A — Xác định mô hình mà không chạy server
+### Exercise A — Identify the Model Without Running the Server
 
-**Given:** Cấu trúc `com.example.shop` từ mục 2.
+**Given:** The `com.example.shop` structure from section 2.
 
-**Thao tác:**
+**Steps:**
 
-1. Chạy `ModuleDiscoveryTest` để in mô hình.
-2. Liệt kê chính xác ba module IDs và package root.
-3. Vẽ hướng phụ thuộc tĩnh `billing → orders → inventory`.
-4. Viết một câu phân biệt dependency direction với event flow.
+1. Run `ModuleDiscoveryTest` to print the model.
+2. List the exact three module IDs and root packages.
+3. Draw the static dependency direction `billing → orders → inventory`.
+4. Write one sentence distinguishing dependency direction from event flow.
 
-**Expected:** Mô hình có ba application modules; event flow `orders → billing` không phải dependency tĩnh ngược lại.
+**Expected:** The model has three application modules; the event flow `orders → billing` is not a reverse static dependency.
 
-### Bài B — Biến discovery thành assertion có sức bảo vệ
+### Exercise B — Turn Discovery into a Protective Assertion
 
-**Thao tác:** Chạy `ThreeModulesModelTest`. Tạo tạm package `com.example.shop.reports` có một production Java class đơn giản, chạy test lại.
+**Steps:** Run `ThreeModulesModelTest`. Temporarily create package `com.example.shop.reports` with one simple production Java class, and run the test again.
 
-**Expected:** Trong cấu hình discovery mặc định, test count dự kiến FAIL nếu package đó được nhận thành module thứ tư. Nếu không đổi kết quả, xem root package và module detection configuration, không tự coi test đã thành công.
+**Expected:** Under default discovery configuration, the count test should FAIL if that package is detected as a fourth module. If the result does not change, check the root package and module detection configuration rather than assuming the test succeeded.
 
-**Câu hỏi:** Tại sao `verify()` có thể PASS dù `ThreeModulesModelTest` FAIL?
+**Question:** Why can `verify()` PASS even when `ThreeModulesModelTest` FAILs?
 
-### Bài C — Một dependency xuyên module sai
+### Exercise C — A Wrong Cross-Module Dependency
 
-**Thao tác:** Thêm `WrongCrossModuleReference` ở mục 6 tham chiếu `inventory.internal.FixedStockAvailability`, chạy `ModuleArchitectureTest` rồi gỡ.
+**Steps:** Add `WrongCrossModuleReference` from section 6 referencing `inventory.internal.FixedStockAvailability`, run `ModuleArchitectureTest`, then remove it.
 
-**Expected:** Java có thể compile, nhưng structural verification phát hiện non-exposed internal dependency. Sau khi gỡ, test PASS.
+**Expected:** Java may compile, yet structural verification detects the non-exposed internal dependency. After removal, the test PASSes.
 
-**Câu hỏi:** Nếu bạn chỉ thêm một `import` không được dùng, phép thử có còn đáng tin không?
+**Question:** If you only add an unused `import`, is the probe still reliable?
 
-### Bài D — Tách model verification khỏi behavior verification
+### Exercise D — Separate Model Verification from Behavior Verification
 
-**Thao tác:** Chạy `OrdersModuleEventTest` với stub `StockAvailability`. Tạm bỏ `events.publishEvent(placed)` khỏi `OrderManagement`.
+**Steps:** Run `OrdersModuleEventTest` with the `StockAvailability` stub. Temporarily remove `events.publishEvent(placed)` from `OrderManagement`.
 
 **Expected:**
 
-- `ThreeModulesModelTest` có thể vẫn PASS.
-- `ModuleArchitectureTest` có thể vẫn PASS.
-- `OrdersModuleEventTest` phải FAIL vì thiếu event đúng theo hợp đồng.
+- `ThreeModulesModelTest` may still PASS.
+- `ModuleArchitectureTest` may still PASS.
+- `OrdersModuleEventTest` must FAIL because the contracted event is missing.
 
-Khôi phục publication. Ghi lại lý do hai loại test có kết quả khác nhau.
+Restore publication. Note why the two types of tests produced different results.
 
-### Bài E — Named interface dành riêng cho event
+### Exercise E — Named Interface Dedicated to Events
 
-**Thao tác:** Chuyển `OrderPlaced` vào `orders.events`, thêm `@NamedInterface("events")`, cập nhật `billing` cho phép phụ thuộc `orders::events`, sửa imports rồi chạy lại tests.
+**Steps:** Move `OrderPlaced` to `orders.events`, add `@NamedInterface("events")`, update `billing` to allow depending on `orders::events`, fix imports, and re-run tests.
 
-**Expected:** Số application modules vẫn là ba, `billing` chỉ tham chiếu public named event interface, structural `verify()` PASS và module event test vẫn quan sát được event đúng.
+**Expected:** The number of application modules remains three, `billing` references only the public named event interface, structural `verify()` PASSes, and the module event test still observes the expected event.
 
-**Gợi ý:** Nếu chỉ thêm `@NamedInterface` mà không di chuyển event hoặc cập nhật imports, bạn chưa thực sự thử cấu trúc mới.
+**Hint:** If you only add `@NamedInterface` without moving the event or updating imports, you have not actually tested the new structure.
 
-### Bài F — CI phát hiện lỗi thay vì chỉ chạy xanh
+### Exercise F — CI Catches Errors Instead of Just Running Green
 
-**Thao tác:** Chạy Maven `verify` hoặc Gradle `check` theo project. Kiểm tên và số test được thực thi trong report. Lặp lại negative probe của bài C ở branch tạm.
+**Steps:** Run Maven `verify` or Gradle `check` for your project. Check the executed test names and counts in the report. Repeat the negative probe from Exercise C on a temporary branch.
 
-**Expected:** Job required check thất bại khi `ModuleArchitectureTest` FAIL; sau khi khôi phục code, full suite xanh.
+**Expected:** The required check job fails when `ModuleArchitectureTest` FAILs; after restoring the code, the full suite is green.
 
-### Bảng tiêu chí nộp bài
+### Submission Criteria Table
 
-| Sản phẩm | Tiêu chí chấp nhận |
+| Deliverable | Acceptance Criteria |
 | --- | --- |
-| Sơ đồ modules | Tách mũi tên dependency và mũi tên event runtime |
-| Output discovery | Đúng ba module IDs và base packages |
-| JUnit model assertion | Kiểm tên và số lượng, không grep output |
-| Architectural verification | PASS với code đúng; FAIL với internal dependency |
-| Event module test | Gọi service thật, có `PublishedEvents` với payload đúng |
-| CI report | Thấy các test bắt buộc thực thi và báo lỗi nonzero |
+| Module diagram | Separates dependency arrows from runtime event arrows |
+| Discovery output | Exact three module IDs and base packages |
+| JUnit model assertion | Checks names and count without grepping output |
+| Architectural verification | PASSes on valid code; FAILs on internal dependency |
+| Event module test | Calls real service; asserts `PublishedEvents` with matching payload |
+| CI report | Shows required tests executed and non-zero exit on failure |
 
-## 11. Checklist nghiệm thu và câu hỏi tự kiểm tra
+## 11. Acceptance Checklist and Self-Check Questions
 
-### Checklist kiến trúc và nội dung khám phá
+### Architecture and Discovery Checklist
 
-- [ ] `ShopApplication` nằm ở root package `com.example.shop`, không ở package con của một module.
-- [ ] `inventory`, `orders`, `billing` là ba **package con trực tiếp** như ý đồ.
-- [ ] `ApplicationModules.of(ShopApplication.class)` được dùng để duyệt mô hình, không cần boot toàn bộ runtime.
-- [ ] `ModuleDiscoveryTest` giúp đọc model nhưng không được coi là quality gate duy nhất.
-- [ ] `ThreeModulesModelTest` xác nhận **cả tên và số module**, không phụ thuộc format `toString()`.
-- [ ] `orders` chỉ phụ thuộc `inventory.StockAvailability` công bố, không import `inventory.internal`.
-- [ ] `billing` chỉ import public `orders.OrderPlaced` hoặc một named event interface đã công bố.
-- [ ] Hướng phụ thuộc tĩnh **không** bị nhầm với hướng thông tin event runtime.
-- [ ] Package `internal` không được mở quyền cho module khác chỉ để compiler/test chạy.
-- [ ] Khi cần nested public API, `@NamedInterface` và `allowedDependencies` thể hiện đúng policy.
-- [ ] `ApplicationModules.verify()` được chạy trong JUnit và FAIL khi tham chiếu internal package hoặc tạo cycle.
-- [ ] Negative probe dùng **type reference thực**, không chỉ import bị bỏ khỏi bytecode.
-- [ ] `@ApplicationModuleTest` gọi `OrderManagement` thật, collaborator từ module khác dùng public stub.
-- [ ] `PublishedEvents` được dùng để kiểm event được publish, không suy ra exactly-once hoặc DB commit.
-- [ ] Khi thay đổi cấu trúc có chủ đích, cập nhật expected model cùng review, không tắt test.
-- [ ] CI test report xác nhận discovery, architecture và module event tests đều được chạy.
-- [ ] Build/job không dùng skip tests hoặc nuốt exit code; quality gate là required check.
+- [ ] `ShopApplication` sits in the root package `com.example.shop`, not inside a module subpackage.
+- [ ] `inventory`, `orders`, and `billing` are three **direct subpackages** as intended.
+- [ ] `ApplicationModules.of(ShopApplication.class)` is used to explore the model without booting the full runtime.
+- [ ] `ModuleDiscoveryTest` aids model inspection but is not treated as the sole quality gate.
+- [ ] `ThreeModulesModelTest` verifies **both names and module count**, independent of `toString()` formatting.
+- [ ] `orders` depends only on exposed `inventory.StockAvailability`, never importing `inventory.internal`.
+- [ ] `billing` imports only public `orders.OrderPlaced` or an exposed named event interface.
+- [ ] Static dependency direction is **not** confused with runtime event information flow.
+- [ ] `internal` packages are never opened to other modules merely to let the compiler or tests pass.
+- [ ] When a nested public API is needed, `@NamedInterface` and `allowedDependencies` accurately reflect policy.
+- [ ] `ApplicationModules.verify()` runs in JUnit and FAILs on internal package references or cycles.
+- [ ] Negative probes use **real type references**, not unused imports stripped from bytecode.
+- [ ] `@ApplicationModuleTest` calls real `OrderManagement`, with collaborators from other modules supplied via public stubs.
+- [ ] `PublishedEvents` is used to verify event publication without inferring exactly-once or DB commit.
+- [ ] When structure changes intentionally, the expected model is updated in the same review rather than disabling tests.
+- [ ] CI test reports confirm discovery, architecture, and module event tests all executed.
+- [ ] Builds/jobs do not skip tests or swallow exit codes; the quality gate is a required check.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ApplicationModules.of(ShopApplication.class)` khác việc chạy `SpringApplication.run(...)` ở điểm nào?
-2. Tại sao `inventory.internal` là một phần của `inventory` chứ không mặc nhiên là module thứ tư?
-3. Một lớp `public` nằm ở `inventory.internal` có phải public API của Spring Modulith module không?
-4. Vì sao sơ đồ dependency là `billing → orders` dù event chạy từ `orders` tới `billing`?
-5. `modules.forEach(System.out::println)` giúp điều tra gì, và vì sao tự nó chưa đủ làm CI gate?
-6. Hai assertions “có module orders” và “có đúng ba modules” khác nhau ở điểm nào?
-7. Vì sao `verify()` có thể PASS khi package `reports` được thêm thành module thứ tư?
-8. `@NamedInterface("events")` phục vụ vấn đề gì khi `OrderPlaced` chuyển sang `orders.events`?
-9. Vì sao import một type từ `inventory.internal` có thể compile nhưng `verify()` vẫn FAIL?
-10. Vì sao chỉ thêm import không sử dụng là negative probe yếu?
-11. Tại sao `@ApplicationModuleTest` của `orders` có thể cần stub `StockAvailability`?
-12. `PublishedEvents` chứng minh điều gì, và cần công cụ nào để kiểm DB transaction hoặc listener async?
-13. Nếu một test PASS ở máy cá nhân nhưng không xuất hiện trong CI report, gate đã hoàn thành chưa?
-14. Khi mô hình mong đợi đổi từ ba thành bốn modules, bạn phải cập nhật những tài liệu và assertions nào?
+1. How does `ApplicationModules.of(ShopApplication.class)` differ from running `SpringApplication.run(...)`?
+2. Why is `inventory.internal` part of `inventory` rather than automatically becoming a fourth module?
+3. Is a `public` class in `inventory.internal` part of the Spring Modulith module's public API?
+4. Why is the dependency diagram `billing → orders` even though events flow from `orders` to `billing`?
+5. What does `modules.forEach(System.out::println)` help investigate, and why is it insufficient as a CI gate on its own?
+6. How do the two assertions "contains module `orders`" and "has exactly three modules" differ?
+7. Why can `verify()` PASS when a `reports` package is added as a fourth module?
+8. What problem does `@NamedInterface("events")` solve when `OrderPlaced` moves to `orders.events`?
+9. Why can importing a type from `inventory.internal` compile while `verify()` still FAILs?
+10. Why is adding only an unused import a weak negative probe?
+11. Why might `@ApplicationModuleTest` for `orders` need a `StockAvailability` stub?
+12. What does `PublishedEvents` prove, and which tools are needed to verify DB transactions or async listeners?
+13. If a test PASSes locally but is absent from the CI report, is the gate complete?
+14. When the expected model changes from three to four modules, which documentation and assertions must you update?
 
-**Ghi nhớ:** Khám phá mô hình bằng `ApplicationModules` là biến cấu trúc package và Java type dependencies thành **một mô hình có thể quan sát, đối chiếu và kiểm chứng**. Dùng `ApplicationModules.of(...)` để thấy modules thực tế; xác nhận IDs/count để giữ sơ đồ mong đợi; dùng `verify()` bắt phụ thuộc vào `internal` và chu trình; sau đó dùng `@ApplicationModuleTest`, `PublishedEvents` và integration tests cho hành vi runtime. Khi các phép kiểm thật sự được CI chạy và phản ánh failure, mỗi thay đổi làm lệch ranh giới module đều có cơ hội bị phát hiện trước khi merge.
+**Remember:** Exploring the model with `ApplicationModules` turns package structures and Java type dependencies into **an observable, comparable, and verifiable model**. Use `ApplicationModules.of(...)` to see the actual modules; assert IDs/count to keep the expected diagram; use `verify()` to catch `internal` dependencies and cycles; then use `@ApplicationModuleTest`, `PublishedEvents`, and integration tests for runtime behavior. When checks are genuinely run by CI and reflect failures, every change that drifts module boundaries has a chance to be caught before merge.

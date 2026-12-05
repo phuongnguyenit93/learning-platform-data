@@ -1,16 +1,16 @@
-# Phương thức toModel
+# The toModel Method
 
-Trong Spring HATEOAS, RepresentationModelAssembler là thành phần chuyển một đối tượng miền hoặc entity nguồn thành representation model dành cho API. Phương thức toModel(T entity) là điểm chuyển đổi chính: nhận một đối tượng nguồn, tạo kiểu biểu diễn phù hợp, ánh xạ dữ liệu công khai và gắn các liên kết hypermedia cần thiết.
+In Spring HATEOAS, `RepresentationModelAssembler` is the component that converts a domain object or source entity into a representation model for the API. The `toModel(T entity)` method is the primary conversion point: it takes a source object, creates the appropriate representation type, maps public data, and attaches the required hypermedia links.
 
-Một assembler giúp nhiều controller hoặc endpoint dùng chung một cách biểu diễn cho cùng loại tài nguyên. Khi quy tắc ánh xạ, tên relation hoặc cách tạo link thay đổi, ta có một nơi tập trung để cập nhật và kiểm thử. Điều này đặc biệt hữu ích với API REST có điều hướng hypermedia, nơi response phải thể hiện trạng thái tài nguyên và các đường đi tiếp theo mà server công bố.
+An assembler allows multiple controllers or endpoints to share a single representation for the same resource type. When mapping rules, relation names, or link creation logic change, you have one centralized place to update and test. This is especially useful for REST APIs with hypermedia navigation, where responses must reflect resource state and the next steps advertised by the server.
 
-Bài học này tập trung vào hợp đồng của toModel, cách triển khai assembler tổng quát, cách chọn kiểu đầu ra EntityModel hoặc model riêng, cách dùng SimpleRepresentationModelAssembler và RepresentationModelAssemblerSupport, cách tích hợp controller, xử lý dữ liệu tùy chọn và kiểm thử kết quả.
+This lesson focuses on the `toModel` contract, how to implement a general-purpose assembler, how to choose `EntityModel` or a custom model as the output type, how to use `SimpleRepresentationModelAssembler` and `RepresentationModelAssemblerSupport`, how to integrate with controllers, handle optional data, and test the results.
 
-## 1. Vai trò của toModel
+## 1. Role of toModel
 
-Interface RepresentationModelAssembler nằm trong package org.springframework.hateoas.server. Nó định nghĩa cách chuyển một kiểu nguồn thành một RepresentationModel.
+The `RepresentationModelAssembler` interface resides in the `org.springframework.hateoas.server` package. It defines how to convert a source type into a `RepresentationModel`.
 
-Chữ ký tổng quát:
+General signature:
 
 ~~~java
 public interface RepresentationModelAssembler<
@@ -20,36 +20,36 @@ public interface RepresentationModelAssembler<
 
     default CollectionModel<D> toCollectionModel(
             Iterable<? extends T> entities) {
-        // Chuyển từng phần tử bằng toModel(...)
+        // Convert each element using toModel(...)
     }
 }
 ~~~
 
-Hai tham số generic có ý nghĩa:
+The two generic parameters mean:
 
-- T là kiểu dữ liệu nguồn, thường là domain object hoặc entity được service/repository trả về.
-- D là kiểu representation đầu ra và phải kế thừa RepresentationModel.
+- `T` is the source data type, usually a domain object or entity returned by a service or repository.
+- `D` is the output representation type and must extend `RepresentationModel`.
 
-Phương thức toModel(T entity) nhận một đối tượng nguồn và trả về đúng kiểu D. Ví dụ, assembler có thể chuyển Order thành EntityModel<OrderRepresentation> hoặc chuyển Order thành OrderModel do ứng dụng tự định nghĩa.
+The `toModel(T entity)` method accepts a source object and returns the exact type `D`. For example, an assembler can convert an `Order` into `EntityModel<OrderRepresentation>` or convert an `Order` into an application-defined `OrderModel`.
 
-Phương thức này là một hợp đồng chuyển đổi. Nó không tự truy vấn dữ liệu, không tự quyết định status HTTP và cũng không tự chạy handler controller. Nhiệm vụ chính là tạo biểu diễn nhất quán từ đối tượng đầu vào.
+This method is a conversion contract. It does not query data on its own, does not decide HTTP status codes, and does not execute controller handlers. Its main job is to produce a consistent representation from the input object.
 
-## 2. Các trách nhiệm của toModel
+## 2. Responsibilities of toModel
 
-Một triển khai toModel thường thực hiện bốn nhóm công việc:
+A `toModel` implementation typically performs four groups of tasks:
 
-1. **Tạo representation:** khởi tạo DTO hoặc model chứa dữ liệu mà API muốn công bố.
-2. **Ánh xạ dữ liệu:** chuyển các trường từ mô hình nguồn sang cấu trúc response.
-3. **Tạo liên kết:** thêm self, liên kết đến tài nguyên liên quan và các link hành động phù hợp.
-4. **Trả model hoàn chỉnh:** trả về một RepresentationModel có kiểu rõ ràng để controller hoặc framework tuần tự hóa.
+1. **Create the representation:** instantiate a DTO or model containing the data the API wants to expose.
+2. **Map data:** copy fields from the source model into the response structure.
+3. **Create links:** add `self`, links to related resources, and appropriate action links.
+4. **Return the complete model:** return a strongly typed `RepresentationModel` for the controller or framework to serialize.
 
-Ví dụ, một Order trong miền nghiệp vụ có thể chứa thông tin nội bộ như ghi chú vận hành, thông tin thanh toán chi tiết và quan hệ ORM. Response công khai chỉ cần mã đơn, trạng thái và tổng tiền. toModel là nơi lựa chọn các trường đó và gắn các link mà client cần.
+For example, an `Order` in the business domain might contain internal information such as operational notes, detailed payment records, and ORM relationships. The public response only needs the order ID, status, and total amount. `toModel` is the place to select those fields and attach the links the client needs.
 
-Không nên trả null từ toModel. Mỗi đầu vào hợp lệ phải được chuyển thành một representation model hợp lệ hoặc phát sinh lỗi phù hợp nếu dữ liệu không thể biểu diễn. Với tài nguyên không tồn tại, controller/service nên xử lý 404 trước khi gọi assembler; assembler không nên âm thầm biến trường hợp đó thành model rỗng.
+Never return `null` from `toModel`. Every valid input should be converted into a valid representation model, or an appropriate error should be raised if the data cannot be represented. For non-existent resources, the controller or service should handle 404 before calling the assembler; the assembler should not silently turn that case into an empty model.
 
-## 3. Ví dụ nguồn và representation
+## 3. Source and Representation Example
 
-Giả sử ứng dụng có mô hình nguồn Order. Ví dụ dùng record để tập trung vào dữ liệu:
+Suppose the application has a source model `Order`. The example uses a record to focus on data:
 
 ~~~java
 import java.math.BigDecimal;
@@ -67,9 +67,9 @@ public record Order(
 }
 ~~~
 
-Đây là kiểu nguồn minh họa cho bài học. Trong ứng dụng thật, T có thể là JPA entity, aggregate của domain hoặc đối tượng do một dịch vụ khác trả về.
+This is an illustrative source type for the lesson. In a real application, `T` can be a JPA entity, a domain aggregate, or an object returned by another service.
 
-API dùng một representation riêng:
+The API uses a separate representation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -82,9 +82,9 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Order có thể chứa nhiều thuộc tính hơn OrderRepresentation. Việc tách hai kiểu giúp hợp đồng API không phụ thuộc trực tiếp vào cấu trúc lưu trữ.
+`Order` can contain more properties than `OrderRepresentation`. Separating the two types keeps the API contract from depending directly on the storage structure.
 
-Kiểu đầu ra được chọn là EntityModel<OrderRepresentation>. EntityModel bọc DTO và cho phép thêm các Link. Vì vậy, assembler có generic:
+The chosen output type is `EntityModel<OrderRepresentation>`. `EntityModel` wraps the DTO and allows adding `Link` objects. Therefore, the assembler has the generic signature:
 
 ~~~java
 RepresentationModelAssembler<
@@ -92,11 +92,11 @@ RepresentationModelAssembler<
     EntityModel<OrderRepresentation>>
 ~~~
 
-T là Order; D là EntityModel<OrderRepresentation>. Tham số generic thứ hai không phải DTO đơn thuần, vì D phải là một kiểu kế thừa RepresentationModel.
+`T` is `Order`; `D` is `EntityModel<OrderRepresentation>`. The second generic parameter cannot be a plain DTO, because `D` must be a type extending `RepresentationModel`.
 
-## 4. Triển khai toModel bằng EntityModel
+## 4. Implementing toModel with EntityModel
 
-Ví dụ assembler hoàn chỉnh:
+Complete assembler example:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -142,35 +142,35 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-Cách triển khai trên thể hiện rõ từng bước:
+The implementation clearly shows each step:
 
-- Tạo OrderRepresentation từ Order.
-- Tạo self link đến handler chi tiết của đơn hàng.
-- Tạo orders link đến tập hợp đơn hàng.
-- Chỉ thêm cancel link khi trạng thái nghiệp vụ cho phép.
-- Trả EntityModel chứa nội dung và liên kết.
+- Create `OrderRepresentation` from `Order`.
+- Create the `self` link pointing to the order detail handler.
+- Create the `orders` link pointing to the order collection.
+- Add the `cancel` link only when the business state permits.
+- Return the `EntityModel` containing the content and links.
 
-methodOn(...) ghi nhận lời gọi giả lập đến handler method; nó không thực thi logic của controller. linkTo(...) đọc metadata mapping để tạo URI. Khi controller đổi mapping, link được sinh từ handler có thể theo cấu hình mới mà không cần viết lại chuỗi đường dẫn ở assembler.
+`methodOn(...)` records a simulated invocation to the handler method; it does not execute controller logic. `linkTo(...)` reads the mapping metadata to build the URI. When the controller changes its mapping, links generated from the handler can follow the new configuration without rewriting hardcoded path strings in the assembler.
 
-Trong ví dụ, order không null. Nếu service không tìm thấy đơn hàng, controller nên chuyển trường hợp đó thành lỗi tài nguyên không tồn tại trước khi gọi toModel.
+In this example, `order` is non-null. If the service does not find the order, the controller should translate that case into a resource-not-found error before calling `toModel`.
 
-## 5. Chọn kiểu đầu ra phù hợp
+## 5. Choosing the Right Output Type
 
-Không phải mọi assembler đều cần tạo model riêng. Có ba cách thường gặp:
+Not every assembler needs to create a custom model. There are three common approaches:
 
-| Cách triển khai | Kiểu đầu ra | Khi phù hợp |
+| Implementation Approach | Output Type | When Appropriate |
 |---|---|---|
-| RepresentationModelAssembler tổng quát | EntityModel<DTO> hoặc model riêng | Cần tự kiểm soát cả ánh xạ dữ liệu và kiểu representation |
-| SimpleRepresentationModelAssembler | EntityModel<T> | Muốn giữ nguyên đối tượng nguồn làm content và chủ yếu bổ sung link |
-| RepresentationModelAssemblerSupport | Model riêng kế thừa RepresentationModel | Muốn tận dụng việc khởi tạo model và tạo self link theo controller mapping |
+| General `RepresentationModelAssembler` | `EntityModel<DTO>` or custom model | Need full control over both data mapping and representation type |
+| `SimpleRepresentationModelAssembler` | `EntityModel<T>` | Want to keep the source object as content and mainly add links |
+| `RepresentationModelAssemblerSupport` | Custom model extending `RepresentationModel` | Want helper support for instantiating the model and creating the `self` link from controller mapping |
 
-Nếu cần đổi Order thành OrderRepresentation, hãy dùng RepresentationModelAssembler tổng quát. Nếu chỉ muốn bọc Order hiện có rồi thêm link, SimpleRepresentationModelAssembler có thể giảm boilerplate. Nếu có model riêng và muốn helper tạo self link từ controller, RepresentationModelAssemblerSupport là một lựa chọn.
+If you need to convert `Order` into `OrderRepresentation`, use the general `RepresentationModelAssembler`. If you only want to wrap an existing `Order` and add links, `SimpleRepresentationModelAssembler` can reduce boilerplate. If you have a custom model and want a helper to create the `self` link from a controller, `RepresentationModelAssemblerSupport` is an option.
 
-Việc chọn kiểu đầu ra phải phản ánh hợp đồng response. Không nên chọn EntityModel<Order> chỉ vì nó ít code hơn nếu entity chứa dữ liệu nội bộ hoặc quan hệ persistence không phù hợp để công bố.
+The choice of output type should reflect the response contract. Do not choose `EntityModel<Order>` just because it requires less code if the entity contains internal data or persistence relationships unsuitable for exposure.
 
-## 6. Dùng SimpleRepresentationModelAssembler
+## 6. Using SimpleRepresentationModelAssembler
 
-SimpleRepresentationModelAssembler<T> là biến thể đơn giản khi nội dung của EntityModel chính là đối tượng nguồn T. Interface này cung cấp các hook addLinks thay cho việc phải tự viết toModel.
+`SimpleRepresentationModelAssembler<T>` is a simplified variant when the content of `EntityModel` is the source object `T` itself. This interface provides `addLinks` hooks instead of requiring you to write `toModel` manually.
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -212,15 +212,15 @@ public class SimpleOrderAssembler
 }
 ~~~
 
-SimpleRepresentationModelAssembler cung cấp triển khai mặc định cho toModel(T) và toCollectionModel(...). Với từng phần tử, framework tạo EntityModel từ đối tượng nguồn rồi gọi addLinks(EntityModel<T>). Với tập hợp, framework tạo CollectionModel và gọi addLinks(CollectionModel<EntityModel<T>>).
+`SimpleRepresentationModelAssembler` provides default implementations for `toModel(T)` and `toCollectionModel(...)`. For each element, the framework creates an `EntityModel` from the source object and calls `addLinks(EntityModel<T>)`. For a collection, the framework creates a `CollectionModel` and calls `addLinks(CollectionModel<EntityModel<T>>)`.
 
-Điểm quan trọng là kiểu content vẫn là T. Nếu muốn chuyển Order thành OrderRepresentation có cấu trúc khác, hãy triển khai RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>> thay vì cố nhồi logic chuyển đổi vào SimpleRepresentationModelAssembler.
+The important point is that the content type remains `T`. If you want to transform `Order` into an `OrderRepresentation` with a different structure, implement `RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>>` instead of trying to force conversion logic into `SimpleRepresentationModelAssembler`.
 
-## 7. Dùng RepresentationModelAssemblerSupport
+## 7. Using RepresentationModelAssemblerSupport
 
-RepresentationModelAssemblerSupport<T, D> là lớp cơ sở trong package org.springframework.hateoas.server.mvc. Nó hỗ trợ tạo representation model và thêm self link dựa trên controller class cùng resource type được khai báo trong constructor.
+`RepresentationModelAssemblerSupport<T, D>` is a base class in the `org.springframework.hateoas.server.mvc` package. It helps instantiate the representation model and add a `self` link based on the controller class and resource type declared in the constructor.
 
-Ví dụ model riêng:
+Custom model example:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -263,7 +263,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Assembler kế thừa lớp hỗ trợ:
+Assembler extending the support class:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -301,15 +301,15 @@ public class OrderModelAssembler
 }
 ~~~
 
-createModelWithId(...) tạo instance model và thêm self link dựa trên controller mapping đã khai báo cùng ID của entity. Các overload có thể nhận thêm tham số URI khi mapping cần nhiều giá trị.
+`createModelWithId(...)` instantiates the model and adds a `self` link based on the declared controller mapping and the entity ID. Overloads can accept additional URI parameters when the mapping requires multiple values.
 
-Mặc định, lớp hỗ trợ khởi tạo resource type bằng reflection và yêu cầu model có constructor không tham số. Nếu muốn dùng constructor riêng hoặc tránh chi phí reflection, có thể override instantiateModel(T entity) để tự khởi tạo model.
+By default, the support class instantiates the resource type using reflection and requires the model to have a no-arg constructor. If you want to use a custom constructor or avoid reflection overhead, you can override `instantiateModel(T entity)` to instantiate the model yourself.
 
-Lớp hỗ trợ này không thay thế logic ánh xạ trong toModel. Assembler vẫn phải điền các trường representation và thêm các liên kết nghiệp vụ còn lại.
+This support class does not replace mapping logic in `toModel`. The assembler still needs to populate the representation fields and add the remaining business links.
 
-## 8. Tích hợp toModel vào controller
+## 8. Integrating toModel into a Controller
 
-Sau khi assembler được đăng ký như Spring bean, controller có thể inject và gọi toModel:
+Once the assembler is registered as a Spring bean, the controller can inject it and call `toModel`:
 
 ~~~java
 @RestController
@@ -345,17 +345,17 @@ public class OrderController {
 }
 ~~~
 
-Controller chịu trách nhiệm nhận request, gọi service và trả kết quả. Assembler chuyển đối tượng nguồn thành representation. Service chịu trách nhiệm truy xuất dữ liệu và quy tắc nghiệp vụ.
+The controller is responsible for receiving requests, calling the service, and returning the result. The assembler converts the source object into a representation. The service is responsible for data retrieval and business rules.
 
-Không nên sao chép logic tạo DTO và link trong từng handler. Khi một tài nguyên được trả về từ nhiều endpoint, dùng chung assembler giúp các response nhất quán hơn.
+Do not duplicate DTO and link creation logic in individual handlers. When a resource is returned from multiple endpoints, sharing the assembler makes responses more consistent.
 
-Ví dụ trên giả định OrderService trả Order khi tìm thấy và một Iterable<Order> cho danh sách. Nếu service dùng Optional<Order>, hãy xử lý trường hợp empty trước khi gọi assembler. Nếu service dùng reactive publisher trong WebFlux, hãy dùng ReactiveRepresentationModelAssembler với chữ ký toModel(Order, ServerWebExchange) trả Mono<D>; không dùng assembler đồng bộ trong reactive pipeline chỉ để gọi block().
+The example above assumes `OrderService` returns an `Order` when found and an `Iterable<Order>` for the list. If the service uses `Optional<Order>`, handle the empty case before calling the assembler. If the service uses reactive publishers in WebFlux, use `ReactiveRepresentationModelAssembler` with the signature `toModel(Order, ServerWebExchange)` returning `Mono<D>`; do not use a synchronous assembler in a reactive pipeline just to call `block()`.
 
-## 9. toModel và toCollectionModel phối hợp ra sao?
+## 9. How Do toModel and toCollectionModel Work Together?
 
-RepresentationModelAssembler cung cấp phương thức mặc định toCollectionModel(Iterable<? extends T>). Phương thức này chuyển từng phần tử bằng toModel rồi bọc các representation trong CollectionModel.
+`RepresentationModelAssembler` provides a default `toCollectionModel(Iterable<? extends T>)` method. This method converts each element using `toModel` and wraps the representations in a `CollectionModel`.
 
-Về mặt khái niệm:
+Conceptually:
 
 ~~~java
 CollectionModel<D> toCollectionModel(
@@ -370,11 +370,11 @@ CollectionModel<D> toCollectionModel(
 }
 ~~~
 
-Đây là mô tả luồng xử lý để hiểu quan hệ giữa hai phương thức; ứng dụng thường gọi trực tiếp toCollectionModel(...) được cung cấp bởi interface.
+This is a conceptual illustration of the flow to understand the relationship between the two methods; applications typically call the `toCollectionModel(...)` method provided by the interface directly.
 
-Mỗi phần tử được xử lý qua cùng logic toModel. Vì vậy, link self và các link nghiệp vụ của từng tài nguyên được tạo nhất quán. CollectionModel là một tài nguyên tập hợp riêng và có thể cần link ở cấp collection như self, search, create hoặc phân trang. Việc thêm link cấp collection không tự động được bảo đảm chỉ vì từng phần tử đã có link.
+Each element is processed through the same `toModel` logic. Therefore, the `self` link and business links of each resource are generated consistently. `CollectionModel` is its own collection resource and may need collection-level links such as `self`, `search`, `create`, or pagination. Adding collection-level links is not automatically guaranteed just because individual items have links.
 
-Có thể bổ sung link collection ở controller:
+Collection links can be added in the controller:
 
 ~~~java
 return assembler.toCollectionModel(orders)
@@ -382,29 +382,29 @@ return assembler.toCollectionModel(orders)
         .withSelfRel());
 ~~~
 
-Với tập dữ liệu lớn, hãy giới hạn kết quả bằng phân trang hoặc cursor trước khi tạo collection. toCollectionModel nhận Iterable hữu hạn; không dùng nó để gom một nguồn vô hạn.
+For large datasets, limit the results with pagination or a cursor before creating a collection. `toCollectionModel` accepts a finite `Iterable`; do not use it to collect an infinite source.
 
-## 10. Giữ toModel tập trung và dễ dự đoán
+## 10. Keeping toModel Focused and Predictable
 
-Một assembler tốt thường có thể được đọc như một quy tắc chuyển đổi: đầu vào là một đối tượng nguồn, đầu ra là representation có dữ liệu và link phù hợp.
+A good assembler can usually be read like a transformation rule: the input is a source object, and the output is a representation with the appropriate data and links.
 
-Một số nguyên tắc thiết kế:
+Some design principles:
 
-- **Ánh xạ tường minh:** chọn các trường API cần công bố thay vì serialize toàn bộ entity.
-- **Không thay đổi nguồn:** tránh cập nhật trạng thái nghiệp vụ hoặc sửa entity bên trong toModel.
-- **Không gây tác dụng phụ:** không gửi email, ghi giao dịch hoặc thực hiện thao tác ngoài nhiệm vụ biểu diễn.
-- **Link có điều kiện rõ ràng:** chỉ thêm link hành động khi trạng thái và chính sách cho phép.
-- **Xử lý dữ liệu quan hệ có chủ đích:** chỉ truy xuất dữ liệu cần cho representation; tránh kích hoạt hàng loạt lazy loading.
-- **Trả model không null:** không dùng null để biểu thị tài nguyên không tồn tại.
-- **Tách trách nhiệm:** controller xử lý HTTP, service xử lý nghiệp vụ, assembler xử lý representation.
+- **Explicit mapping:** select the fields the API needs to expose rather than serializing the entire entity.
+- **Do not mutate the source:** avoid updating business state or modifying the entity inside `toModel`.
+- **No side effects:** do not send emails, record transactions, or perform actions outside the representation responsibility.
+- **Clear conditional links:** only add action links when state and policy allow.
+- **Handle relational data intentionally:** only fetch data needed for the representation; avoid triggering mass lazy loading.
+- **Return a non-null model:** do not use `null` to indicate a missing resource.
+- **Separate responsibilities:** the controller handles HTTP, the service handles business logic, and the assembler handles representation.
 
-Nếu việc tạo representation cần thêm dữ liệu từ nhiều nguồn, cân nhắc để service hoặc một query component chuẩn bị dữ liệu cần thiết trước khi gọi assembler. Điều này giúp toModel không trở thành một nơi truy vấn dữ liệu phức tạp và khó kiểm thử.
+If building the representation requires additional data from multiple sources, consider having the service or a query component prepare the necessary data before calling the assembler. This keeps `toModel` from turning into a complex data-querying layer that is hard to test.
 
-## 11. Xử lý quan hệ và dữ liệu tùy chọn
+## 11. Handling Relationships and Optional Data
 
-Một đơn hàng có thể liên kết với khách hàng, hóa đơn và dòng hàng. Không phải quan hệ nào cũng cần được nhúng vào payload.
+An order may be linked to a customer, an invoice, and line items. Not every relationship needs to be embedded in the payload.
 
-Nếu client cần truy cập tài nguyên riêng, assembler có thể thêm link:
+If the client needs to access a separate resource, the assembler can add a link:
 
 ~~~java
 model.add(
@@ -414,9 +414,9 @@ model.add(
 );
 ~~~
 
-Nếu thông tin khách hàng chỉ cần để hiển thị nhanh, representation có thể chứa một DTO tóm tắt. Link customer vẫn có thể được cung cấp nếu client cần điều hướng.
+If customer details are only needed for quick display, the representation can contain a summary DTO. The `customer` link can still be provided if the client needs to navigate.
 
-Với dữ liệu tùy chọn, kiểm tra rõ trước khi thêm link:
+For optional data, check explicitly before adding the link:
 
 ~~~java
 if (order.invoiceId() != null) {
@@ -428,13 +428,13 @@ if (order.invoiceId() != null) {
 }
 ~~~
 
-Không tạo href với ID null. Nếu quan hệ chưa tồn tại, hãy bỏ link hoặc biểu diễn trạng thái theo hợp đồng API. Client cần hiểu rằng một relation có thể không xuất hiện trong một số trạng thái.
+Do not generate an href with a null ID. If the relationship does not yet exist, omit the link or represent the state according to the API contract. Clients must understand that a relation may be absent in certain states.
 
-## 12. Kiểm thử toModel bằng unit test
+## 12. Unit Testing toModel
 
-Có thể kiểm thử assembler trực tiếp mà không cần gọi HTTP. Test cần xác nhận nội dung được ánh xạ đúng và link xuất hiện theo điều kiện.
+You can test an assembler directly without making HTTP calls. Tests should verify that the content is mapped correctly and that links appear conditionally.
 
-Ví dụ với JUnit và AssertJ:
+Example with JUnit and AssertJ:
 
 ~~~java
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -477,9 +477,9 @@ void mapsOrderAndAddsExpectedLinks() {
 }
 ~~~
 
-Khi assembler dùng WebMvcLinkBuilder, unit test cần có request context nếu muốn tạo URI tuyệt đối. Có thể thiết lập MockHttpServletRequest và RequestContextHolder, hoặc kiểm thử qua MockMvc để Spring thiết lập ngữ cảnh request.
+When an assembler uses `WebMvcLinkBuilder`, unit tests need a request context if they want to generate absolute URIs. You can configure `MockHttpServletRequest` and `RequestContextHolder`, or test via `MockMvc` so Spring sets up the request context.
 
-Ví dụ kiểm tra link hành động không xuất hiện:
+Example testing that an action link is absent:
 
 ~~~java
 @Test
@@ -498,11 +498,11 @@ void omitsCancelLinkWhenOrderCannotBeCancelled() {
 }
 ~~~
 
-Unit test nên tập trung vào quy tắc ánh xạ và relation. Không cần khóa cứng host, port hoặc scheme nếu chúng phụ thuộc môi trường.
+Unit tests should focus on mapping rules and relations. Avoid hardcoding host, port, or scheme if they depend on the environment.
 
-## 13. Kiểm thử response HTTP sau khi gọi toModel
+## 13. Testing the HTTP Response After Calling toModel
 
-Unit test không kiểm tra serializer, content negotiation hoặc controller mapping. Bổ sung integration test để xác nhận response HAL mà client nhận.
+Unit tests do not verify the serializer, content negotiation, or controller mapping. Add integration tests to confirm the HAL response that clients receive.
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -514,7 +514,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ~~~
 
-Nếu đơn hàng được phép hủy, kiểm tra relation cancel:
+If the order is allowed to be cancelled, check the `cancel` relation:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", processingOrderId)
@@ -523,45 +523,44 @@ mockMvc.perform(get("/orders/{id}", processingOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Nếu đơn hàng đã giao, xác nhận link đó không xuất hiện. Khi kiểm thử cả assembler và HTTP response, có thể phân biệt lỗi ánh xạ model với lỗi serialize hypermedia.
+If the order has been delivered, verify that the link is absent. Testing both the assembler and the HTTP response lets you distinguish model-mapping bugs from hypermedia-serialization bugs.
 
-## 14. Những lỗi thường gặp trong toModel
+## 14. Common Mistakes in toModel
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Trả null từ toModel | Collection assembler hoặc controller có thể tạo kết quả không hợp lệ | Trả representation hợp lệ hoặc ném lỗi phù hợp |
-| Dùng sai kiểu generic D | Không thể gán kết quả vào kiểu model mong muốn | Chọn D kế thừa RepresentationModel |
-| Đưa entity persistence trực tiếp vào response | Lộ dữ liệu nội bộ, lazy loading và vòng tham chiếu | Ánh xạ sang DTO khi cần |
-| Tạo link bằng chuỗi cố định | Link không theo mapping khi route thay đổi | Dùng WebMvcLinkBuilder |
-| Quên self link | Client khó nhận biết URI của tài nguyên | Tạo self link trong assembler hoặc dùng AssemblerSupport |
-| Gắn mọi link hành động ở mọi trạng thái | Client thấy thao tác không khả dụng | Kiểm tra trạng thái và quyền trước khi thêm link |
-| Truy vấn nhiều quan hệ trong toModel | Tăng truy vấn và làm assembler khó kiểm thử | Chuẩn bị dữ liệu cần thiết ở service/query layer |
-| Dùng SimpleRepresentationModelAssembler khi cần đổi DTO | Kiểu content vẫn là entity nguồn | Dùng RepresentationModelAssembler tổng quát |
-| Nghĩ toCollectionModel tự thêm self cho collection | Collection response thiếu link cấp tập hợp | Thêm link collection riêng |
-| Dùng assembler đồng bộ trong WebFlux | Có nguy cơ chặn reactive pipeline | Dùng ReactiveRepresentationModelAssembler |
+| Returning `null` from `toModel` | Collection assembler or controller may produce invalid results | Return a valid representation or throw an appropriate error |
+| Using the wrong generic type `D` | Result cannot be assigned to the expected model type | Choose `D` extending `RepresentationModel` |
+| Putting persistence entities directly in the response | Exposes internal data, lazy loading, and circular references | Map to a DTO when needed |
+| Building links with hardcoded strings | Links do not follow mappings when routes change | Use `WebMvcLinkBuilder` |
+| Forgetting the `self` link | Hard for clients to identify the resource URI | Create the `self` link in the assembler or use `AssemblerSupport` |
+| Attaching every action link in every state | Clients see unavailable operations | Check state and permissions before adding links |
+| Querying multiple relationships inside `toModel` | Increases queries and makes the assembler hard to test | Prepare required data in the service/query layer |
+| Using `SimpleRepresentationModelAssembler` when needing a different DTO | Content type remains the source entity | Use the general `RepresentationModelAssembler` |
+| Assuming `toCollectionModel` automatically adds `self` for the collection | Collection response lacks collection-level links | Add collection links separately |
+| Using a synchronous assembler in WebFlux | Risks blocking the reactive pipeline | Use `ReactiveRepresentationModelAssembler` |
 
-## 15. Quy trình triển khai toModel
+## 15. Implementation Workflow for toModel
 
-Khi tạo assembler cho một tài nguyên mới, có thể đi theo thứ tự:
+When creating an assembler for a new resource, you can follow this sequence:
 
-1. Xác định kiểu nguồn T mà service trả về.
-2. Chọn kiểu đầu ra D: EntityModel<DTO> hoặc model riêng.
-3. Khai báo RepresentationModelAssembler<T, D>.
-4. Triển khai toModel(T) để ánh xạ các trường công khai.
-5. Tạo self link từ handler method và gắn relation phù hợp.
-6. Thêm link đến tài nguyên liên quan và hành động có điều kiện.
-7. Inject assembler vào controller và gọi toModel cho endpoint tài nguyên đơn.
-8. Dùng toCollectionModel cho tập hợp và bổ sung link ở cấp collection.
-9. Kiểm thử nội dung, relation, điều kiện link và response HAL.
-10. Nếu dùng WebFlux, chọn assembler reactive tương ứng và giữ toàn bộ thao tác trong publisher.
+1. Identify the source type `T` returned by the service.
+2. Choose the output type `D`: `EntityModel<DTO>` or a custom model.
+3. Declare `RepresentationModelAssembler<T, D>`.
+4. Implement `toModel(T)` to map public fields.
+5. Create the `self` link from the handler method and attach the appropriate relation.
+6. Add links to related resources and conditional action links.
+7. Inject the assembler into the controller and call `toModel` for single-resource endpoints.
+8. Use `toCollectionModel` for collections and add collection-level links.
+9. Test content, relations, link conditions, and the HAL response.
+10. If using WebFlux, choose the corresponding reactive assembler and keep all operations within the publisher.
 
-toModel là điểm tập trung cách một đối tượng miền trở thành tài nguyên hypermedia. Khi phương thức này ánh xạ dữ liệu công khai rõ ràng, tạo link theo mapping và giữ quy tắc hành động nhất quán, các controller có thể trả về representation đồng bộ và dễ kiểm thử. Đây là nền tảng để API Spring HATEOAS duy trì hợp đồng điều hướng khi cấu trúc nội bộ và URI được thay đổi có kiểm soát.
+`toModel` is the central place that defines how a domain object becomes a hypermedia resource. When this method maps public data clearly, generates links from mappings, and keeps action rules consistent, controllers can return uniform and easily testable representations. This is the foundation for a Spring HATEOAS API to preserve its navigation contract while internal structures and URIs evolve in a controlled way.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation model assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
 - [SimpleRepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/SimpleRepresentationModelAssembler.html)
 - [RepresentationModelAssemblerSupport API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/RepresentationModelAssemblerSupport.html)
 - [ReactiveRepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/ReactiveRepresentationModelAssembler.html)
-

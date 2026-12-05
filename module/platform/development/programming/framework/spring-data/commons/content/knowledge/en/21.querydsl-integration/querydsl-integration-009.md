@@ -1,44 +1,44 @@
-# So sánh Querydsl, QBE và query method theo nhu cầu bộ lọc
+# Comparing Querydsl, QBE, and Query Methods by Filter Needs
 
-Một màn hình chỉ tìm khách hàng theo email có nhu cầu khác với màn hình tìm kiếm có nhiều trường tùy chọn, khoảng chi tiêu và nhóm điều kiện AND/OR. Chọn cách viết truy vấn theo hình dạng bộ lọc giúp repository dễ đọc và giữ đúng ý nghĩa khi nghiệp vụ mở rộng.
+A screen that only looks up a customer by email has different needs from a search screen with multiple optional fields, spending ranges, and AND/OR condition groups. Choosing a querying style based on filter shape keeps repositories readable and preserves intent as business rules expand.
 
-Trong Spring Data Commons, query method, Query by Example (QBE) và tích hợp Querydsl là những hướng tiếp cận có thể cùng xuất hiện trong một ứng dụng. Chúng không thay thế lẫn nhau trong mọi trường hợp. Store module quyết định khả năng triển khai thực tế, các phép toán hỗ trợ và cách chuyển điều kiện thành truy vấn.
+In Spring Data Commons, query methods, Query by Example (QBE), and Querydsl integration are approaches that can coexist within a single application. They do not substitute for one another in every case. The store module determines actual implementation capabilities, supported operators, and how conditions are translated into queries.
 
-Bài học so sánh ba hướng theo nhu cầu bộ lọc, từ điều kiện cố định đến điều kiện động có nhóm logic. Các ví dụ không giả định mọi store hỗ trợ đồng thời QBE, Querydsl và cùng một ngôn ngữ truy vấn khai báo.
+This lesson compares the three approaches by filter need, from fixed conditions to dynamic conditions with logical grouping. Examples do not assume every store simultaneously supports QBE, Querydsl, and the same declared query language.
 
-## 1. Làm rõ ý nghĩa của query method
+## 1. Clarifying What "Query Method" Means
 
-Trong phạm vi Spring Data, query method là phương thức repository dùng để truy vấn. Hai hình thức cần phân biệt:
+Within Spring Data, a query method is a repository method used for querying. Two forms must be distinguished:
 
-- **Derived query method:** Spring Data phân tích tên method để tạo truy vấn, ví dụ `findByEmail` hoặc `findByStatusAndCity`.
-- **Declared query method:** method có truy vấn được khai báo bằng cơ chế của store, chẳng hạn `@Query` trong Spring Data JPA.
+- **Derived query method:** Spring Data parses the method name to build the query, such as `findByEmail` or `findByStatusAndCity`.
+- **Declared query method:** A method whose query is declared using a store mechanism, such as `@Query` in Spring Data JPA.
 
-Khi đối chiếu độ dài tên method hoặc số tổ hợp bộ lọc, bài học chủ yếu nói về derived query method. Một method dùng `@Query` có thể biểu diễn nhóm điều kiện, join hoặc truy vấn phức tạp theo ngôn ngữ được hỗ trợ; không được gán giới hạn của tên method cho mọi query method.
+When comparing method-name length or the number of filter combinations, this lesson primarily discusses derived query methods. A method using `@Query` can express condition groups, joins, or complex queries in its supported query language; do not apply method-name limits to every query method.
 
-| Cách tiếp cận | Nơi biểu diễn điều kiện |
+| Approach | Where Conditions Are Expressed |
 | --- | --- |
-| Derived query method | Tên method và tham số |
-| QBE | Giá trị trong probe cùng `ExampleMatcher` |
-| Querydsl | Cây biểu thức có kiểu, thường qua Q-type |
-| Declared query method | Văn bản hoặc cấu trúc truy vấn theo store |
+| Derived query method | Method name and parameters |
+| QBE | Values on a probe along with `ExampleMatcher` |
+| Querydsl | Typed expression tree, typically via Q-types |
+| Declared query method | Store-specific query text or structure |
 
-Câu hỏi lựa chọn không chỉ là “cách nào ít dòng nhất”, mà là “điều kiện nào có thể được mô tả rõ ràng và duy trì đúng khi thay đổi”.
+The selection question is not just "which approach takes the fewest lines," but "which conditions can be described clearly and maintained accurately as things change."
 
-## 2. Mô hình dùng để so sánh
+## 2. Model Used for Comparison
 
-Giả sử `Customer` có các thuộc tính miền sau:
+Suppose `Customer` has the following domain properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh |
-| `tenantId` | `String` | Phạm vi dữ liệu |
-| `fullName` | `String` | Họ tên |
+| `id` | `Long` | Identifier |
+| `tenantId` | `String` | Data scope |
+| `fullName` | `String` | Full name |
 | `email` | `String` | Email |
-| `city` | `String` | Thành phố |
-| `status` | `CustomerStatus` | Trạng thái nghiệp vụ |
-| `active` | `Boolean` | Đang hoạt động hay không |
-| `totalSpent` | `BigDecimal` | Tổng chi tiêu |
-| `createdAt` | `Instant` | Metadata thời gian tạo |
+| `city` | `String` | City |
+| `status` | `CustomerStatus` | Business status |
+| `active` | `Boolean` | Whether active |
+| `totalSpent` | `BigDecimal` | Total spend |
+| `createdAt` | `Instant` | Creation timestamp metadata |
 
 ```java
 public enum CustomerStatus {
@@ -48,19 +48,19 @@ public enum CustomerStatus {
 }
 ```
 
-Các đoạn mã giả định `Customer` có constructor không tham số và getter/setter tương ứng. Mapping phải phù hợp với store đang dùng. Với ví dụ Querydsl, giả định đã có Q-type `QCustomer` và biến gốc `QCustomer.customer`.
+Snippets assume `Customer` has a no-arg constructor and corresponding getters/setters. Mapping must suit the store in use. For Querydsl examples, assume `QCustomer` and root variable `QCustomer.customer` already exist.
 
-Ba nhu cầu tìm kiếm sẽ được mở rộng dần:
+Three search needs will expand progressively:
 
-1. **Điều kiện ổn định:** tìm theo tenant, trạng thái và thành phố; cả ba đều được yêu cầu.
-2. **Bộ lọc tùy chọn:** tên, thành phố và trạng thái có thể không được cung cấp; những điều kiện được cung cấp đều phải thỏa.
-3. **Bộ lọc có biểu thức:** cần khoảng chi tiêu và cấu trúc `tenant AND status AND (tên OR thành phố)`.
+1. **Fixed conditions:** Search by tenant, status, and city; all three are required.
+2. **Optional filters:** Name, city, and status may be omitted; all provided conditions must match.
+3. **Expression-based filters:** Need a spending range and the structure `tenant AND status AND (name OR city)`.
 
-Các repository bên dưới minh họa các lựa chọn. Không cần tạo cả ba repository chỉ để phục vụ một tính năng nếu ứng dụng không có nhu cầu đó.
+The repositories below illustrate the options. There is no need to create all three repositories just to serve one feature if the application has no need for them.
 
-## 3. Derived query method: phù hợp với điều kiện ổn định
+## 3. Derived Query Methods: Suitable for Fixed Conditions
 
-Một repository có thể khai báo:
+A repository can declare:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -78,7 +78,7 @@ public interface CustomerMethodRepository
 }
 ```
 
-Lời gọi thể hiện rõ nghiệp vụ:
+The call expresses business intent clearly:
 
 ```java
 Page<Customer> result = repository.findByTenantIdAndStatusAndCity(
@@ -88,28 +88,28 @@ Page<Customer> result = repository.findByTenantIdAndStatusAndCity(
         pageable);
 ```
 
-Trong ví dụ, service đã bảo đảm ba tham số điều kiện hợp lệ và không dùng `null` để biểu diễn “bỏ qua bộ lọc”. Tên method là một mô tả ổn định, dễ tìm và không yêu cầu ứng dụng dựng một đối tượng truy vấn riêng cho mỗi lần gọi.
+In the example, the service already ensured the three condition arguments are valid and does not use `null` to represent "skip filter." The method name is a stable, searchable description and does not require building a separate query object per call.
 
-Derived query không chỉ hỗ trợ phép bằng. Tùy store và thuộc tính, có thể có các từ khóa như `GreaterThanEqual`, `Between`, `Containing`, `In`, `IsNull`, `And` và `Or`. Không nên chọn Querydsl chỉ vì xuất hiện một phép so sánh mà derived query đã biểu diễn rõ ràng được.
+Derived queries do not support only equality. Depending on store and property, keywords such as `GreaterThanEqual`, `Between`, `Containing`, `In`, `IsNull`, `And`, and `Or` may be available. Do not pick Querydsl merely because a comparison operator appears that a derived query already expresses clearly.
 
-### Khi các trường trở thành tùy chọn
+### When Fields Become Optional
 
-Nếu từng trường có thể được bỏ qua, một method cố định không tự biến thành một bộ lọc động theo ý nghĩa “tham số nào null thì không lọc”. Cố tạo một method cho mỗi tổ hợp có thể làm số method tăng nhanh.
+If individual fields can be omitted, a fixed method does not automatically turn into a dynamic filter meaning "if a parameter is null, do not filter." Trying to create one method per combination can make method count explode.
 
-Với n tiêu chí độc lập có hoặc không có, số tổ hợp đầu vào có thể lên tới `2^n`. Đây không phải yêu cầu phải tạo đúng `2^n` method; nó cho thấy vì sao việc liệt kê mọi tổ hợp bằng tên method có thể khó duy trì.
+With `n` independent optional criteria, input combinations can reach `2^n`. That does not mean anyone requires writing `2^n` methods; it illustrates why enumerating every combination via method names becomes hard to maintain.
 
-Các dấu hiệu cần đánh giá lại:
+Signs it is time to re-evaluate:
 
-- Tên method quá dài để đọc chính xác cấu trúc logic.
-- Nhiều method chỉ khác nhau một bộ lọc tùy chọn.
-- Thêm một field vào màn hình tìm kiếm buộc bổ sung hàng loạt nhánh chọn method trong service.
-- Điều kiện chung như tenant bị lặp trong nhiều biểu thức OR khó kiểm tra.
+- Method names are too long to read the logical structure accurately.
+- Many methods differ only by a single optional filter.
+- Adding one field to a search screen forces adding a cascade of method-dispatch branches in the service.
+- Shared conditions such as tenant are repeated across multiple OR branches, making verification hard.
 
-## 4. QBE: phù hợp với nhiều bộ lọc thuộc tính dạng AND
+## 4. QBE: Suitable for Multiple Optional Property Filters with AND
 
-QBE biểu diễn điều kiện qua một đối tượng mẫu. Với chính sách mặc định bỏ qua null, các thuộc tính không được gán có thể không tham gia bộ lọc.
+QBE expresses conditions via an example probe object. With the default ignore-null policy, unset properties can stay out of the filter.
 
-Repository công bố khả năng QBE nếu store hỗ trợ:
+A repository exposes QBE capability if supported by the store:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -121,7 +121,7 @@ public interface CustomerExampleRepository
 }
 ```
 
-Giả sử tên, thành phố và trạng thái đều tùy chọn:
+Suppose name, city, and status are all optional:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -144,69 +144,69 @@ Example<Customer> example = Example.of(probe, matcher);
 Page<Customer> result = repository.findAll(example, pageable);
 ```
 
-Trong ví dụ:
+In this example:
 
-- `currentTenantId` là phạm vi bắt buộc đã được service xác định và kiểm tra.
-- `normalizedName` và `normalizedCity` là giá trị đã chuẩn hóa theo quy ước đầu vào; không nhập có thể được chuyển thành `null`.
-- `requestedStatus` có thể null khi người dùng không lọc trạng thái.
-- Chỉ `fullName` được cấu hình chứa chuỗi và không phân biệt hoa thường. Không bật quy tắc đó toàn cục cho mọi thuộc tính.
-- `matchingAll()` yêu cầu các điều kiện được xét đều phải thỏa.
+- `currentTenantId` is the mandatory scope determined and validated by the service.
+- `normalizedName` and `normalizedCity` are normalized per input conventions; blank input can be converted to `null`.
+- `requestedStatus` can be null when the user does not filter by status.
+- Only `fullName` is configured for case-insensitive substring matching. That rule is not enabled globally for all properties.
+- `matchingAll()` requires all considered conditions to hold.
 
-Nếu chỉ truyền thành phố, ý định là:
+If only city is passed, the intent is:
 
 ```text
-tenantId khớp tenant hiện tại
-AND city khớp thành phố đã chọn
+tenantId matches current tenant
+AND city matches selected city
 ```
 
-Nếu truyền thêm tên và trạng thái, các điều kiện đó được bổ sung theo AND. Đây là hình dạng bộ lọc mà QBE có thể diễn đạt ngắn gọn khi mapping và store hỗ trợ các thuộc tính tương ứng.
+If name and status are also passed, those conditions are added via AND. This is the filter shape QBE expresses concisely when mapping and the store support the corresponding properties.
 
-### Những điểm dễ làm bộ lọc QBE sai ý nghĩa
+### Pitfalls That Cause QBE Filters to Misbehave
 
-`null`, chuỗi rỗng và khoảng trắng không giống nhau. `withIgnoreNullValues()` không tự loại một chuỗi `""` hoặc `"   "`.
+`null`, empty strings, and whitespace are not identical. `withIgnoreNullValues()` does not automatically exclude `""` or `"   "`.
 
-Kiểu primitive cũng không có trạng thái null. Nếu mô hình dùng `boolean active`, giá trị mặc định false có thể trở thành điều kiện dù người dùng chưa chọn bộ lọc. Với `Boolean`, null có thể biểu diễn không cung cấp giá trị, nếu phù hợp với mô hình nghiệp vụ.
+Primitive types also have no null state. If the model uses `boolean active`, the default value false can become a filter condition even when the user selected no filter. With `Boolean`, null can represent no value provided, if that fits the domain model.
 
-Các giá trị khởi tạo trong constructor và metadata được sao chép từ entity cũng có thể tham gia probe. Auditing không tự biến `createdAt` hay người cập nhật thành thuộc tính bị bỏ qua. Nên dựng probe mới từ đầu vào tìm kiếm, thay vì dùng nguyên một entity đã đọc làm bộ lọc.
+Field initializers in constructors and metadata copied from an entity can also participate in the probe. Auditing does not automatically mark `createdAt` or modifier fields as ignored properties. Build a fresh probe from search input rather than reusing a loaded entity as a filter.
 
-## 5. Giới hạn của QBE khi bộ lọc cần biểu thức
+## 5. Limits of QBE When Filters Need Expressions
 
-QBE không có API tổng quát để diễn đạt:
+QBE has no general API to express:
 
 ```text
 totalSpent >= minimumSpent
 AND totalSpent <= maximumSpent
 ```
 
-Gán `totalSpent = 1000000` trong probe không có nghĩa là “từ một triệu trở lên”. Đó là một giá trị mẫu để so khớp theo khả năng của store. Transformer giá trị cũng không tự biến phép so khớp thành toán tử khoảng.
+Setting `totalSpent = 1000000` on a probe does not mean "one million or more." It is an example value matched according to store capabilities. Property value transformers also do not turn equality matching into range operators.
 
-Với nhóm logic:
+For logical grouping:
 
 ```text
-tenantId = tenant hiện tại
+tenantId = current tenant
 AND status = ACTIVE
-AND (fullName chứa tên OR city bằng thành phố)
+AND (fullName contains name OR city equals city)
 ```
 
-`matchingAll()` tạo phép kết hợp AND cho các điều kiện được xét; `matchingAny()` chuyển sang OR. Không có một nhóm con tùy ý chỉ bằng cách đổi từ all sang any.
+`matchingAll()` combines considered conditions with AND; `matchingAny()` switches to OR. There is no arbitrary sub-grouping merely by switching between all and any.
 
-Đặc biệt, nếu đưa tenant và các điều kiện khác vào `matchingAny()`, kết quả có thể có ý nghĩa:
+In particular, placing tenant and other conditions under `matchingAny()` can result in:
 
 ```text
-tenantId khớp OR status khớp OR tên khớp OR thành phố khớp
+tenantId matches OR status matches OR name matches OR city matches
 ```
 
-Cấu trúc đó không giữ tenant như một điều kiện bắt buộc. Đừng dùng `matchingAny()` như một công tắc chung để làm các bộ lọc trở nên tùy chọn.
+That structure fails to keep tenant as a mandatory condition. Do not use `matchingAny()` as a blanket switch to make filters optional.
 
-Thuộc tính lồng nhau như `address.city` là một vấn đề khác với nhóm logic lồng nhau. Store có thể hỗ trợ một số đường dẫn lồng nhau hoặc quan hệ đơn trị, nhưng điều đó không đồng nghĩa QBE hỗ trợ mọi join hoặc điều kiện trên phần tử collection.
+Nested properties like `address.city` are a separate concern from nested logical groups. A store may support some nested paths or to-one relationships, yet that does not mean QBE supports every join or condition on collection elements.
 
-Khi yêu cầu xuất hiện EXISTS trên collection, cùng một phần tử thỏa nhiều điều kiện, điều kiện phủ định hoặc aggregate, cần một API thể hiện chính xác ý định và được store hỗ trợ.
+When requirements introduce EXISTS on a collection, multiple conditions on the same element, negation, or aggregates, you need an API that expresses intent accurately and is supported by the store.
 
-## 6. Querydsl: phù hợp với điều kiện động có cấu trúc rõ ràng
+## 6. Querydsl: Suitable for Dynamic Conditions with Clear Structure
 
-Querydsl biểu diễn điều kiện bằng các biểu thức có kiểu. Với Q-type, các thuộc tính được tham chiếu trong mã Java thay vì chỉ xuất hiện trong chuỗi tên đường dẫn.
+Querydsl represents conditions using typed expressions. With Q-types, properties are referenced in Java code rather than appearing only as path-name strings.
 
-Repository công bố khả năng nếu module đang dùng hỗ trợ:
+A repository exposes this capability if the module in use supports it:
 
 ```java
 import org.springframework.data.querydsl.QuerydslPredicateExecutor;
@@ -218,7 +218,7 @@ public interface CustomerPredicateRepository
 }
 ```
 
-Một biểu thức cố định để minh họa nhóm logic:
+A fixed expression illustrating logical grouping:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -235,22 +235,22 @@ Predicate predicate = customer.tenantId.eq(currentTenantId)
 Page<Customer> result = repository.findAll(predicate, pageable);
 ```
 
-Dấu ngoặc được phản ánh qua cách ghép biểu thức: tenant và trạng thái nằm ngoài nhóm tên hoặc thành phố. Giá trị tenant được service bảo đảm hợp lệ trước khi dựng predicate.
+Parentheses are reflected in how expressions compose: tenant and status sit outside the name-or-city group. The tenant value is validated by the service before building the predicate.
 
-Q-type giúp phát hiện nhiều lỗi tên thuộc tính và kiểu dữ liệu ở bước biên dịch, sau khi Q-type được sinh lại đúng. Nó không tự phát hiện một lỗi nghiệp vụ như dùng OR ở nơi phải dùng AND.
+Q-types help catch many property-name and data-type errors at compile time once regenerated properly. They do not automatically catch a business error such as using OR where AND was required.
 
-### Bộ dựng predicate cho yêu cầu nâng cao
+### Predicate Builder for the Advanced Requirement
 
-Giả sử quy ước mới của màn hình là:
+Suppose the screen's new specification is:
 
 ```text
-Tenant luôn bắt buộc.
-Status, mức chi tiêu tối thiểu và tối đa là bộ lọc tùy chọn.
-Nếu có tên hoặc thành phố, yêu cầu khớp ít nhất một trong hai.
-Nếu không có cả tên lẫn thành phố, bỏ nhóm đó.
+Tenant is always mandatory.
+Status, minimum spend, and maximum spend are optional filters.
+If name or city is provided, require matching at least one of the two.
+If neither name nor city is provided, omit that group.
 ```
 
-Lưu ý đây là yêu cầu tên OR thành phố, khác yêu cầu mọi trường được cung cấp đều kết hợp AND của ví dụ QBE trước đó.
+Note that this requires name OR city, unlike the earlier QBE example where all provided fields combined with AND.
 
 ```java
 import java.math.BigDecimal;
@@ -267,12 +267,12 @@ static Predicate advancedPredicate(
         BigDecimal maximumSpent) {
 
     if (currentTenantId == null || currentTenantId.isBlank()) {
-        throw new IllegalArgumentException("Thiếu phạm vi tenant");
+        throw new IllegalArgumentException("Missing tenant scope");
     }
     if (minimumSpent != null && maximumSpent != null
             && minimumSpent.compareTo(maximumSpent) > 0) {
         throw new IllegalArgumentException(
-                "Mức chi tiêu tối thiểu phải nhỏ hơn hoặc bằng tối đa");
+                "Minimum spend must be less than or equal to maximum spend");
     }
 
     QCustomer customer = QCustomer.customer;
@@ -304,30 +304,30 @@ static Predicate advancedPredicate(
 }
 ```
 
-Builder được tạo mới cho mỗi yêu cầu vì `BooleanBuilder` có thể thay đổi. Không chia sẻ một builder mutable giữa nhiều người dùng hoặc nhiều thread rồi bổ sung điều kiện vào nó.
+A fresh builder is created per request because `BooleanBuilder` is mutable. Do not share one mutable builder across users or threads and append conditions to it.
 
-Import cần dùng là `com.querydsl.core.types.Predicate`, không phải `java.util.function.Predicate`. Predicate Java kiểm tra đối tượng trong bộ nhớ, còn predicate Querydsl mô tả điều kiện để store dịch thành truy vấn.
+The import to use is `com.querydsl.core.types.Predicate`, not `java.util.function.Predicate`. Java's predicate tests an in-memory object, whereas Querydsl's predicate describes a condition for the store to translate into a query.
 
-## 7. Querydsl có chi phí thiết lập và giới hạn tích hợp
+## 7. Querydsl Has Setup Cost and Integration Limits
 
-So với một derived query method ngắn, Querydsl thường cần thêm:
+Compared to a short derived query method, Querydsl typically adds:
 
-- Dependency phù hợp với store và thế hệ API của dự án.
-- Cấu hình sinh Q-type và đưa mã sinh vào quá trình biên dịch.
-- Quy ước tổ chức các hàm dựng predicate.
-- Kiểm tra khả năng dịch các biểu thức, thứ tự và quan hệ ở module cụ thể.
+- Dependencies matching the project's store and API generation.
+- Q-type generation configuration and including generated code in compilation.
+- Conventions for organizing predicate builders.
+- Verification of expression, ordering, and relationship translation in the specific module.
 
-Đây là chi phí hợp lý khi nhiều bộ lọc cần được kết hợp, dùng lại và refactor. Với một truy vấn `findByEmail` ổn định, chi phí đó có thể không đem lại lợi ích tương xứng chỉ cho riêng truy vấn này.
+This cost is worthwhile when many filters must be combined, reused, and refactored. For a stable `findByEmail` lookup, that setup cost may not pay off for that query alone.
 
-`QuerydslPredicateExecutor` cũng không phải một query builder cho mọi nhu cầu. Các overload sẵn có không công bố đầy đủ mọi quyết định về join, fetch plan, aggregate, projection và truy vấn đếm tùy chỉnh.
+`QuerydslPredicateExecutor` is also not a universal query builder for every need. Built-in overloads do not expose full control over joins, fetch plans, aggregates, projections, and custom count queries.
 
-Nếu cần sắp xếp khách hàng theo đơn hàng gần nhất, lấy DTO từ nhiều nguồn hoặc thực hiện báo cáo nhóm dữ liệu, có thể cần một repository implementation riêng sử dụng API truy vấn của store. Querydsl vẫn có thể được dùng trong implementation đó nếu phù hợp, nhưng khi ấy phạm vi công việc lớn hơn việc thêm một predicate vào executor.
+If you need to sort customers by most recent order, fetch DTOs from multiple sources, or run grouped reports, you may need a custom repository implementation using the store's query API. Querydsl can still be used inside that implementation if suitable, though the scope of work then exceeds passing a predicate to an executor.
 
-Không nên suy luận rằng một biểu thức viết được bằng Querydsl sẽ tự thực thi được trên mọi Spring Data store. Cần xác nhận module thực tế hỗ trợ phần tích hợp nào.
+Do not assume an expression writable in Querydsl will automatically execute on every Spring Data store. Verify which parts of the integration the actual module supports.
 
-## 8. Declared query method vẫn có thể xử lý bộ lọc tùy chọn
+## 8. Declared Query Methods Can Still Handle Optional Filters
 
-Một phương án khác là viết query method có truy vấn khai báo. Ví dụ dưới đây dành riêng cho Spring Data JPA và JPQL:
+Another option is writing a query method with a declared query. The example below is specific to Spring Data JPA and JPQL:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -353,58 +353,58 @@ public interface CustomerJpaRepository
 }
 ```
 
-Ví dụ text block giả định Java 17 trở lên. Tenant được kiểm tra là đầu vào bắt buộc; `status` và `city` có quy ước rõ ràng là null thì bỏ điều kiện tương ứng.
+The text block example assumes Java 17 or later. Tenant is checked as mandatory input; `status` and `city` explicitly follow the convention that null skips the corresponding condition.
 
-Trong cách viết này, hành vi tùy chọn được khai báo trực tiếp trong truy vấn. Nó không xuất hiện tự động chỉ vì tham số Java có thể null.
+In this style, optional behavior is declared directly in the query. It does not happen automatically simply because a Java parameter can be null.
 
-Ưu điểm là người đọc thấy biểu thức ở một vị trí và không cần Q-type cho truy vấn này. Khi số điều kiện tăng, một câu query dài với nhiều nhánh `:param is null or ...` có thể khó bảo trì. Khả năng tối ưu kế hoạch thực thi cũng cần được quan sát trên dữ liệu thực tế, thay vì mặc định nó tương đương về chi phí với mọi cách dựng điều kiện động.
+The advantage is seeing the expression in one place without needing Q-types for this query. As the number of conditions grows, a long query with many `:param is null or ...` branches can become hard to maintain. Execution plan optimization must also be observed against real data rather than assuming its cost equals every dynamic condition-building approach.
 
-Ví dụ JPQL không áp dụng nguyên trạng cho MongoDB hoặc store không dùng JPA. Với truy vấn có join, group hay projection phức tạp, cần xác định thêm cách đếm tổng nếu trả Page; không dựa vào một quy tắc suy diễn count chung cho mọi query.
+The JPQL example does not apply verbatim to MongoDB or non-JPA stores. For queries with joins, grouping, or complex projections, determine how total count is computed when returning Page; do not rely on a single inferred count rule for all queries.
 
-## 9. So sánh theo khả năng biểu diễn bộ lọc
+## 9. Comparing Filter Expressiveness
 
-| Nhu cầu | Derived query method | QBE | Querydsl |
+| Need | Derived Query Method | QBE | Querydsl |
 | --- | --- | --- | --- |
-| Một vài điều kiện bằng, ổn định | Thường rõ ràng, ít mã | Có thể dùng nhưng cần probe | Có thể dùng, đôi khi nhiều thiết lập hơn cần thiết |
-| Nhiều thuộc tính tùy chọn kết hợp AND | Dễ tăng số tổ hợp method nếu liệt kê | Phù hợp khi giá trị mẫu và matcher đủ diễn đạt | Phù hợp, thêm predicate có điều kiện |
-| Khoảng số hoặc thời gian | Có thể dùng từ khóa store hỗ trợ | Không phải mô hình biểu diễn khoảng tổng quát | Có toán tử tương ứng nếu store dịch được |
-| Nhóm AND/OR có ngoặc | Tên method có giới hạn biểu đạt trực tiếp và dễ dài | Không có cây nhóm tùy ý trong matcher | Cấu trúc nhóm rõ qua biểu thức |
-| Tìm null cụ thể | Có thể dùng method IsNull hoặc quy tắc tham số của store | Cần cấu hình null và đường dẫn cẩn thận | Thường thể hiện bằng isNull trên đường dẫn hỗ trợ |
-| Thuộc tính lồng nhau | Tùy khả năng phân tích đường dẫn và store | Tùy mapping và store | Tùy mapping, Q-type và khả năng dịch |
-| Điều kiện trên phần tử collection | Từ khóa và store quyết định khả năng | Không có ngữ nghĩa phần tử portable cho mọi store | Có khả năng biểu đạt rộng hơn, vẫn cần xác nhận hỗ trợ |
-| Kiểm tra tên và kiểu biểu thức qua compiler | Tên method không có Q-type để kiểm tra | Probe có kiểu, đường dẫn matcher thường là chuỗi | Có khi dùng Q-type được sinh đúng |
-| Chi phí thiết lập riêng | Thường thấp | Cần executor và store hỗ trợ | Cần tích hợp cùng quy trình sinh Q-type |
+| A few fixed equality conditions | Usually clear, minimal code | Usable, though requires a probe | Usable, sometimes more setup than needed |
+| Multiple optional properties combined with AND | Method combinations grow quickly if enumerated | Well suited when probe values and matchers suffice | Well suited, conditional predicate additions |
+| Numeric or date/time ranges | Can use store-supported keywords | Not a general range-expression model | Has corresponding operators if store translates them |
+| Parenthesized AND/OR groups | Method names have direct expression limits and get long | No arbitrary grouping tree in matchers | Clear grouping structure via expressions |
+| Explicit null search | Can use IsNull method or store parameter rules | Requires careful null and path config | Typically expressed via isNull on supported paths |
+| Nested properties | Depends on path parsing and store | Depends on mapping and store | Depends on mapping, Q-types, and translation |
+| Conditions on collection elements | Keywords and store dictate capability | No portable element semantics across all stores | Broader expressiveness, still requires verifying support |
+| Compile-time name and expression type checks | Method names lack Q-type verification | Probe is typed; matcher paths are usually strings | Available when Q-types are properly generated |
+| Dedicated setup cost | Typically low | Requires executor and store support | Requires integration with Q-type generation pipeline |
 
-Declared query method không nằm trong cột đầu vì khả năng của nó khác derived query. Khi dùng `@Query`, phạm vi biểu đạt phụ thuộc ngôn ngữ truy vấn và module; đây có thể là lựa chọn phù hợp cho một truy vấn ổn định nhưng phức tạp.
+Declared query methods are omitted from the first three columns because their capabilities differ from derived queries. When using `@Query`, expressiveness depends on the query language and module; this can be a good fit for a stable yet complex query.
 
-Không chọn chỉ dựa vào số lượng field. Ba field có nhóm logic phức tạp có thể cần Querydsl hoặc query khai báo, trong khi mười field scalar tùy chọn kết hợp AND vẫn có thể phù hợp với QBE.
+Do not choose solely by field count. Three fields with complex logical grouping may call for Querydsl or a declared query, whereas ten optional scalar fields combined with AND can still fit QBE nicely.
 
-## 10. Thống nhất ý nghĩa của null và đầu vào không được cung cấp
+## 10. Aligning the Meaning of Null and Unprovided Input
 
-Một bộ lọc thường có ba ý định:
+A filter typically has three intents:
 
-| Ý định | Ví dụ với city |
+| Intent | Example with city |
 | --- | --- |
-| Không lọc | Chấp nhận mọi thành phố |
-| Lọc theo giá trị | Chỉ Huế |
-| Lọc theo null | Chỉ bản ghi chưa có thành phố |
+| Do not filter | Accept any city |
+| Filter by value | Only Huế |
+| Filter for null | Only records with no city set |
 
-Một field `String city` với null dùng cho cả “không truyền” và “tìm null” không đủ để phân biệt mọi trường hợp. Nếu nghiệp vụ cần cả ba, DTO bộ lọc phải biểu diễn được trạng thái riêng.
+A single `String city` field using null for both "not provided" and "search for null" cannot distinguish every case. If business rules require all three, the filter DTO must represent those states separately.
 
-Cách xử lý khác nhau giữa các hướng:
+Handling differs across approaches:
 
-- Với QBE, null mặc định bị bỏ qua; `withIncludeNullValues()` có thể đưa nhiều thuộc tính null vào điều kiện, không chỉ field đang quan tâm. Cần kết hợp ignored paths phù hợp.
-- Với Querydsl, có thể không thêm predicate khi không lọc, dùng `eq(value)` cho giá trị và dùng `isNull()` khi thật sự muốn lọc null. Không truyền null vào `eq` để thay cho quyết định đó.
-- Với derived query, không giả định null luôn bị bỏ qua. Chẳng hạn trong JPA, null ở tham số của phép bằng có thể được chuyển thành điều kiện `IS NULL` theo cơ chế suy diễn; muốn bỏ lọc cần thiết kế khác.
-- Với `@Query`, ý nghĩa được quyết định bởi biểu thức đã khai báo. Mẫu `:city is null or c.city = :city` chủ động chọn null là không lọc.
+- With QBE, null is ignored by default; `withIncludeNullValues()` can pull many null properties into the condition, not just the field of interest. Combine with ignored paths carefully.
+- With Querydsl, you can omit adding a predicate when not filtering, use `eq(value)` for a value, and use `isNull()` when genuinely filtering for null. Do not pass null to `eq` instead of making that decision explicitly.
+- With derived queries, do not assume null is always ignored. In JPA, for example, null in an equality parameter can be translated into an `IS NULL` condition by inference; skipping a filter requires a different design.
+- With `@Query`, meaning is governed by the declared expression. The pattern `:city is null or c.city = :city` intentionally chooses null to mean no filter.
 
-Chuỗi rỗng và khoảng trắng cũng cần quy ước rõ. Chuẩn hóa đầu vào trước khi dựng điều kiện giúp các cách triển khai không có hành vi khác nhau ngoài ý muốn.
+Empty strings and whitespace also need explicit rules. Normalizing input before building conditions prevents different implementations from diverging unintentionally.
 
-Không đồng nhất một field tài liệu không tồn tại với field có giá trị null nếu store phân biệt chúng. Khi yêu cầu cần kiểm tra sự tồn tại, phải dùng khả năng truy vấn phù hợp với cách lưu trữ.
+Do not equate a missing document field with a null-valued field if the store distinguishes them. When requirements need existence checks, use querying capabilities matching the storage model.
 
-## 11. Sort và Pageable không quyết định lựa chọn bộ lọc
+## 11. Sort and Pageable Do Not Dictate Filter Choice
 
-Cả ba hướng đều có thể phối hợp thứ tự và phân trang khi method hoặc executor tương ứng hỗ trợ. Ví dụ một thứ tự chung:
+All three approaches can combine ordering and pagination when the corresponding method or executor supports them. Example of a shared ordering:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -418,7 +418,7 @@ Pageable pageable = PageRequest.of(
                 .and(Sort.by("id").descending()));
 ```
 
-Sau đó dùng với một trong các lựa chọn:
+Then use it with one of the options:
 
 ```java
 // Derived query method.
@@ -432,70 +432,70 @@ exampleRepository.findAll(example, pageable);
 predicateRepository.findAll(predicate, pageable);
 ```
 
-Các biến `example` và `predicate` phải được dựng theo đúng yêu cầu cần so sánh. Không kết luận hai cách tương đương khi một bên dùng AND và bên kia dùng OR, hoặc một bên bỏ null còn bên kia tìm null.
+The `example` and `predicate` variables must be constructed to match the exact requirement being compared. Do not conclude two approaches are equivalent when one uses AND and the other uses OR, or one ignores null while the other searches for null.
 
-`PageRequest` bắt đầu từ trang 0. Thứ tự có khóa phân định như id giúp phân định các bản ghi có cùng `createdAt`; nó không tạo snapshot giữa các request khi dữ liệu thay đổi.
+`PageRequest` starts at page 0. Ordering with a tie-breaker key such as id disambiguates records with the same `createdAt`; it does not create a snapshot across requests when data changes.
 
-Trả Page có thể cần thao tác đếm để tạo metadata. Không mặc định mọi lời gọi luôn có đúng hai câu lệnh, nhưng cần kiểm tra cả chi phí lấy content lẫn xác định tổng khi đánh giá hiệu năng.
+Returning Page may require a count operation to produce metadata. Do not assume every call always issues exactly two statements, yet examine both content-fetching cost and total-count cost when evaluating performance.
 
-Không đọc một Page rồi lọc thêm bằng Java mà giữ nguyên `totalElements`. Những điều kiện quyết định bản ghi nào được chọn cần được áp dụng trước khi phân trang. Việc đổi entity sang DTO một-một bằng `Page.map` là một thao tác khác và không tự thay đổi tập bản ghi khớp.
+Do not read a Page and filter further in Java while keeping the original `totalElements`. Conditions deciding which records qualify must be applied before pagination. Transforming entities one-to-one into DTOs via `Page.map` is a different operation and does not alter the matching record set.
 
-## 12. Không suy ra hiệu năng chỉ từ cách viết
+## 12. Do Not Infer Performance from Coding Style Alone
 
-Một derived method, một Example và một predicate Querydsl có thể dẫn tới các truy vấn rất gần nhau nếu cùng biểu diễn điều kiện, mapping và thứ tự. Querydsl không tự nhanh hơn vì biểu thức có kiểu; QBE cũng không tự đọc toàn bộ rồi lọc trong Java.
+A derived method, an Example, and a Querydsl predicate can yield very similar queries if they express the same conditions, mapping, and ordering. Querydsl is not automatically faster because expressions are typed; QBE does not automatically load everything and filter in Java either.
 
-Các yếu tố cần xem xét gồm:
+Factors to examine include:
 
-- Điều kiện có thể sử dụng chỉ mục nào.
-- Phép tìm chứa chuỗi, không phân biệt hoa thường hoặc hàm trên cột được dịch thế nào.
-- Truy vấn có join hoặc làm nhân dòng của bản ghi gốc không.
-- Phân trang dùng offset lớn đến đâu và metadata tổng có tốn chi phí không.
-- Dữ liệu cần trả là entity đầy đủ, projection hay kết quả aggregate.
-- Việc đọc quan hệ lazy sau truy vấn có phát sinh nhiều truy vấn bổ sung không.
+- Which indexes the conditions can use.
+- How substring matching, case-insensitivity, or column functions are translated.
+- Whether the query introduces joins or multiplies root rows.
+- How large pagination offsets get and whether total metadata is expensive.
+- Whether returned data is full entities, projections, or aggregates.
+- Whether reading lazy relationships afterward triggers many extra queries.
 
-Các hình thức truy vấn không thay thế thiết kế chỉ mục, mapping hoặc chiến lược nạp dữ liệu. Khi cần tối ưu, quan sát truy vấn thực tế và kế hoạch thực thi của store, rồi xác định điểm cần thay đổi.
+Query styles do not replace index design, mapping, or data-loading strategies. When optimization is needed, inspect actual queries and store execution plans, then pinpoint what needs to change.
 
-Nếu chuyển từ QBE sang Querydsl chỉ để hỗ trợ thêm một khoảng chi tiêu, cần kiểm tra tập kết quả, xử lý null và thứ tự có còn đúng yêu cầu. Không coi việc thay API là bằng chứng truy vấn đã tốt hơn về hiệu năng hoặc ngữ nghĩa.
+If migrating from QBE to Querydsl solely to add a spending range, verify that the result set, null handling, and ordering still meet requirements. Do not treat swapping APIs as proof that query performance or semantics improved.
 
-## 13. Cách lựa chọn theo tình huống thực tế
+## 13. Choosing by Practical Scenario
 
-| Tình huống | Lựa chọn ban đầu hợp lý | Khi nào cần nâng cấp |
+| Scenario | Reasonable Starting Choice | When to Upgrade |
 | --- | --- | --- |
-| Tra cứu theo email trong tenant | Derived query method ngắn | Cần thêm biểu thức động hoặc truy vấn đặc thù |
-| Màn hình tùy chọn tên, thành phố, trạng thái, mọi điều kiện đều AND | QBE nếu store hỗ trợ | Xuất hiện khoảng, nhóm logic hoặc điều kiện phần tử |
-| Tìm theo nhiều bộ lọc động, có khoảng và nhóm OR | Querydsl nếu tích hợp được store hỗ trợ | Cần điều khiển join, fetch hoặc count riêng |
-| Một truy vấn nghiệp vụ phức tạp nhưng ổn định | Declared query method hoặc repository tùy chỉnh | Cấu trúc động tăng mạnh, query dài khó duy trì |
-| Báo cáo aggregate, nhiều nguồn hoặc kết quả chuyên biệt | API truy vấn theo store và kiểu kết quả riêng | Yêu cầu tối ưu hoặc cấu trúc báo cáo thay đổi |
+| Lookup by email within tenant | Short derived query method | Need dynamic expressions or specialized queries |
+| Optional name, city, status screen, all conditions AND | QBE if supported by store | Ranges, logical groups, or element conditions appear |
+| Search by many dynamic filters with ranges and OR groups | Querydsl if supported by store integration | Need control over joins, fetches, or custom counts |
+| Complex but stable business query | Declared query method or custom repository | Dynamic structure grows sharply and query becomes hard to maintain |
+| Aggregate reports, multiple sources, or specialized results | Store-specific query API and dedicated result type | Optimization needs or report structure changes |
 
-Một repository có thể cùng có `findByEmail`, QBE và một implementation tìm kiếm nâng cao nếu mỗi phần có vai trò rõ. Không cần chuyển mọi method đơn giản sang Querydsl chỉ vì một màn hình cần bộ lọc phức tạp.
+One repository can combine `findByEmail`, QBE, and an advanced search implementation if each part has a clear role. There is no need to convert every simple method to Querydsl just because one screen requires complex filters.
 
-Khi bộ lọc phát triển, có thể giữ nguyên DTO đầu vào và hợp đồng response, rồi thay bộ dựng điều kiện bên trong service hoặc repository. Phần cần giữ là ý nghĩa nghiệp vụ: phạm vi bắt buộc, điều kiện tùy chọn, cách xử lý null, nhóm logic và metadata phân trang.
+As filters evolve, you can keep the input DTO and response contract stable while swapping the condition builder inside the service or repository. What must stay intact is business semantics: mandatory scope, optional criteria, null handling, logical grouping, and pagination metadata.
 
-Tránh để service âm thầm chọn một cách truy vấn khác với ý nghĩa khác chỉ vì thiếu field. Ví dụ, không dùng QBE matchingAll ở một nhánh và Querydsl OR ở nhánh còn lại mà không có quy ước sản phẩm tương ứng.
+Avoid letting a service silently pick a query mechanism with different semantics merely because a field is missing. For example, do not run QBE matchingAll in one branch and Querydsl OR in another without a corresponding product rule.
 
-## 14. Những lỗi lựa chọn thường gặp
+## 14. Common Selection Mistakes
 
-| Quyết định hoặc hiện tượng | Vấn đề | Cách điều chỉnh |
+| Decision or Symptom | Issue | How to Adjust |
 | --- | --- | --- |
-| Tạo rất nhiều method cho mọi tổ hợp tùy chọn | Tên và nhánh chọn method khó duy trì | Đánh giá QBE hoặc bộ dựng predicate động |
-| Dùng QBE để tìm từ một mức tiền trở lên | Giá trị mẫu không phải toán tử khoảng | Dùng derived keyword, Querydsl hoặc query khai báo phù hợp |
-| Đổi matchingAll thành matchingAny để có nhóm OR | Mất cấu trúc điều kiện bắt buộc và nhóm con | Viết biểu thức có nhóm rõ ràng |
-| Cho rằng query method luôn chỉ là tên method | Bỏ qua khả năng truy vấn khai báo | Tách derived query và declared query khi đánh giá |
-| Chọn Querydsl chỉ vì nghĩ luôn nhanh hơn | Cách viết không quyết định toàn bộ truy vấn và kế hoạch | So sánh truy vấn thực tế với cùng ngữ nghĩa |
-| Dùng null như cùng một tín hiệu ở mọi API | QBE, derived query và biểu thức có thể hiểu khác nhau | Quy định ba trạng thái bộ lọc nếu cần |
-| Chia sẻ BooleanBuilder giữa các request | Điều kiện mutable có thể bị trộn | Tạo builder mới cho mỗi lần dựng predicate |
-| Dùng entity đã tải làm probe tìm kiếm | Metadata và giá trị mặc định tham gia ngoài ý muốn | Dựng probe riêng từ bộ lọc đã kiểm soát |
-| Có QuerydslPredicateExecutor nên cho rằng mọi join đều tùy biến được | Executor chỉ công bố một tập thao tác | Tạo repository implementation phù hợp khi cần |
+| Creating many methods for every optional combination | Method names and dispatch branches are hard to maintain | Evaluate QBE or a dynamic predicate builder |
+| Using QBE to search for at least a monetary amount | Sample values are not range operators | Use derived keywords, Querydsl, or a suitable declared query |
+| Switching matchingAll to matchingAny to get an OR group | Loses mandatory condition structure and sub-grouping | Write expressions with explicit grouping |
+| Assuming query methods are only method names | Overlooks declared query capabilities | Separate derived queries from declared queries when evaluating |
+| Picking Querydsl thinking it is always faster | Coding style does not determine full query and execution plan | Compare actual queries under identical semantics |
+| Treating null as the same signal across every API | QBE, derived queries, and expressions interpret it differently | Define a three-state filter representation if needed |
+| Sharing BooleanBuilder across requests | Mutable conditions can mix | Create a fresh builder each time a predicate is built |
+| Using a loaded entity as a search probe | Metadata and defaults participate unintentionally | Build a separate probe from validated filter inputs |
+| Having QuerydslPredicateExecutor and assuming all joins are customizable | Executor only exposes a fixed operation set | Create a suitable repository implementation when needed |
 
-## 15. Tự đánh giá một nhu cầu bộ lọc
+## 15. Self-Evaluating a Filter Requirement
 
-Trước khi chọn cách truy vấn, hãy viết yêu cầu thành một biểu thức cụ thể và xác định:
+Before choosing a querying approach, write the requirement down as a concrete expression and determine:
 
-1. Điều kiện nào bắt buộc, điều kiện nào chỉ xuất hiện khi có đầu vào?
-2. Các điều kiện kết hợp toàn bộ bằng AND hay có nhóm OR lồng nhau?
-3. Cần so khớp giá trị, khoảng, null, sự tồn tại hay điều kiện trên phần tử collection?
-4. Store và repository đang dùng thực sự hỗ trợ những abstraction nào?
-5. Cần entity, projection hay kết quả aggregate; có phân trang và tổng số không?
-6. Khi thêm một bộ lọc mới, cách triển khai hiện tại có còn dễ đọc và giữ đúng ngữ nghĩa không?
+1. Which conditions are mandatory, and which appear only when input is provided?
+2. Do conditions combine purely with AND, or are there nested OR groups?
+3. Do you need value matching, ranges, null checks, existence checks, or collection-element conditions?
+4. Which abstractions do the store and repository in use actually support?
+5. Do you need entities, projections, or aggregate results; is pagination with total counts needed?
+6. When adding a new filter, does the current implementation stay readable and preserve semantics?
 
-Với điều kiện ổn định và tên ngắn, derived query method thường đủ rõ. Với các thuộc tính tùy chọn có thể mô tả bằng probe và matcher, QBE là một lựa chọn gọn. Với bộ lọc động cần khoảng và nhóm biểu thức, Querydsl có thể làm cấu trúc điều kiện dễ kiểm tra hơn khi store hỗ trợ. Khi cần một truy vấn đặc thù hoặc toàn quyền điều khiển cấu trúc truy vấn, declared query và repository implementation riêng vẫn là những lựa chọn cần cân nhắc.
+For fixed conditions and short names, derived query methods are usually clear enough. For optional properties describable with a probe and matchers, QBE is a compact option. For dynamic filters needing ranges and expression groups, Querydsl can make condition structure easier to verify when the store supports it. When a specialized query or full control over query structure is needed, declared queries and custom repository implementations remain options to consider.

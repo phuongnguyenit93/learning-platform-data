@@ -1,45 +1,45 @@
-# TLS, mTLS, truststore và xác minh chứng thư máy chủ
+# TLS, mTLS, Truststores, and Server Certificate Verification
 
-Config Client thường kết nối đến Config Server trong giai đoạn khởi động và có thể tiếp tục lấy cấu hình khi refresh. Request này có thể chứa thông tin xác thực, còn response có thể chứa URL nội bộ, credential hoặc cấu hình nhạy cảm. Vì vậy, kết nối giữa client và server cần được bảo vệ bằng TLS để mã hóa dữ liệu trên đường truyền và xác minh danh tính đầu bên kia.
+Config Client typically connects to Config Server during startup and may continue fetching configuration during refresh. These requests can contain authentication credentials, and responses can contain internal URLs, credentials, or sensitive configuration. Therefore, the connection between client and server must be protected with TLS to encrypt data in transit and verify the identity of the peer.
 
-TLS một chiều xác minh chứng thư của máy chủ. mTLS (mutual TLS) bổ sung việc máy chủ yêu cầu và xác minh chứng thư của client. Để hai phía xác minh được nhau, cần phân biệt rõ keystore chứa danh tính và private key của chính mình với truststore chứa CA/chứng thư mà mình tin cậy. Chỉ bật HTTPS mà không kiểm tra trust chain và hostname vẫn có thể khiến client kết nối nhầm máy chủ.
+One-way TLS verifies the server's certificate. mTLS (mutual TLS) adds the requirement for the server to request and verify the client's certificate. For both sides to verify each other, you must clearly distinguish a keystore—containing a party's own identity and private key—from a truststore—containing the CAs/certificates it trusts. Merely enabling HTTPS without verifying the trust chain and hostname can still allow a client to connect to the wrong server.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích TLS bảo vệ kết nối Config Client đến Config Server như thế nào.
-- Phân biệt TLS một chiều với mTLS và xác định bên nào cần gửi chứng thư.
-- Phân biệt keystore với truststore, certificate với private key và CA với leaf certificate.
-- Cấu hình HTTPS cho Config Server bằng `server.ssl.*`.
-- Cấu hình Config Client xác minh server certificate bằng `spring.cloud.config.tls.*`.
-- Bật mTLS, cấp client certificate và xác minh client certificate ở Config Server.
-- Kiểm tra certificate chain, thời hạn, SAN/hostname và mục đích sử dụng chứng thư.
-- Chẩn đoán lỗi TLS phổ biến, xoay vòng chứng thư và vận hành an toàn trong production.
+- Explain how TLS protects the connection from Config Client to Config Server.
+- Distinguish one-way TLS from mTLS and identify which side must present a certificate.
+- Distinguish keystore from truststore, certificate from private key, and CA from leaf certificate.
+- Configure HTTPS for Config Server using `server.ssl.*`.
+- Configure Config Client to verify the server certificate using `spring.cloud.config.tls.*`.
+- Enable mTLS, issue client certificates, and verify client certificates on Config Server.
+- Inspect the certificate chain, validity period, SAN/hostname, and certificate intended usage.
+- Diagnose common TLS errors, rotate certificates, and operate TLS safely in production.
 
-## 2. Vì sao Config Server cần TLS?
+## 2. Why Does Config Server Need TLS?
 
-Config Server là nơi tập trung cấu hình cho nhiều ứng dụng. Client có thể gửi username/password, token hoặc client certificate để xác thực. Server có thể trả về các giá trị như:
+Config Server centralizes configuration for many applications. Clients may send usernames/passwords, tokens, or client certificates to authenticate. The server may return values such as:
 
-- Database URL, username và password.
-- Endpoint của dịch vụ nội bộ.
-- API token hoặc khóa tích hợp.
-- Feature flag, giới hạn giao dịch và chính sách vận hành.
-- Cấu hình bảo mật theo môi trường.
+- Database URLs, usernames, and passwords.
+- Internal service endpoints.
+- API tokens or integration keys.
+- Feature flags, transaction limits, and operational policies.
+- Environment-specific security configuration.
 
-Nếu kết nối dùng HTTP thuần trên mạng không tin cậy, người có khả năng quan sát hoặc can thiệp lưu lượng có thể đọc hoặc sửa dữ liệu truyền đi. TLS cung cấp ba thuộc tính quan trọng:
+If the connection uses plain HTTP over an untrusted network, anyone able to observe or intercept traffic can read or tamper with data in transit. TLS provides three critical properties:
 
-1. **Mã hóa:** dữ liệu trong phiên kết nối được mã hóa để người ngoài khó đọc.
-2. **Toàn vẹn:** dữ liệu được bảo vệ khỏi việc sửa đổi âm thầm trong quá trình truyền.
-3. **Xác thực peer:** client có thể xác minh danh tính server qua chứng thư; với mTLS, server cũng xác minh danh tính client qua chứng thư.
+1. **Encryption:** data within the connection session is encrypted so outsiders cannot easily read it.
+2. **Integrity:** data is protected against silent tampering during transit.
+3. **Peer authentication:** the client can verify the server's identity via its certificate; with mTLS, the server also verifies the client's identity via its certificate.
 
-TLS bảo vệ kênh truyền. Nó không tự quyết định client được phép đọc cấu hình của application nào. Xác thực và phân quyền truy cập Config Server vẫn cần được thiết kế riêng.
+TLS protects the transport channel. It does not by itself decide which application's configuration a client is allowed to read. Config Server authentication and authorization must still be designed separately.
 
-## 3. TLS một chiều và mTLS
+## 3. One-Way TLS and mTLS
 
-### TLS một chiều
+### One-Way TLS
 
-Trong mô hình phổ biến, Config Server trình chứng thư máy chủ cho Config Client. Client kiểm tra certificate chain và hostname trước khi gửi dữ liệu ứng dụng. Server không bắt buộc client phải có certificate ở tầng TLS; client có thể được xác thực thêm bằng HTTP Basic, OAuth2, token hoặc cơ chế bảo mật khác.
+In the common model, Config Server presents its server certificate to Config Client. The client validates the certificate chain and hostname before sending application data. The server does not require a client certificate at the TLS layer; the client can be authenticated further using HTTP Basic, OAuth2, tokens, or another security mechanism.
 
 ```mermaid
 sequenceDiagram
@@ -48,66 +48,66 @@ sequenceDiagram
     participant CA as Truststore / CA
     Client->>Server: ClientHello
     Server-->>Client: ServerHello + server certificate chain
-    Client->>CA: Kiểm tra chain, thời hạn và hostname
-    CA-->>Client: Certificate được tin cậy
-    Client->>Server: Hoàn tất TLS handshake
-    Client->>Server: HTTPS request lấy cấu hình
-    Server-->>Client: HTTPS response chứa Environment
+    Client->>CA: Verify chain, expiry, and hostname
+    CA-->>Client: Certificate trusted
+    Client->>Server: Complete TLS handshake
+    Client->>Server: HTTPS request to fetch config
+    Server-->>Client: HTTPS response containing Environment
 ```
 
-Client phải tin CA đã ký chứng thư server và phải xác minh tên máy chủ khớp với hostname trong URL. Nếu chỉ mã hóa mà bỏ qua xác minh certificate, client có thể thiết lập TLS với một server giả mạo.
+The client must trust the CA that signed the server certificate and verify that the server name matches the hostname in the URL. Encrypting while skipping certificate verification can allow the client to establish TLS with a spoofed server.
 
 ### Mutual TLS (mTLS)
 
-mTLS bổ sung xác thực ở chiều ngược lại. Server yêu cầu client trình chứng thư và kiểm tra chứng thư đó có được CA mà server tin cậy ký hay không.
+mTLS adds authentication in the reverse direction. The server asks the client to present a certificate and checks whether it was signed by a CA the server trusts.
 
 ```mermaid
 sequenceDiagram
     participant Client as Config Client
     participant Server as Config Server
-    participant ClientCA as CA được server tin cậy
-    participant ServerCA as CA được client tin cậy
+    participant ClientCA as CA trusted by server
+    participant ServerCA as CA trusted by client
     Client->>Server: ClientHello
-    Server-->>Client: Server certificate + yêu cầu client certificate
-    Client->>ServerCA: Xác minh server certificate và hostname
+    Server-->>Client: Server certificate + request client certificate
+    Client->>ServerCA: Verify server certificate and hostname
     Client-->>Server: Client certificate + proof of private key
-    Server->>ClientCA: Xác minh client certificate chain
-    ClientCA-->>Server: Client certificate được tin cậy
-    Client->>Server: Hoàn tất TLS handshake
-    Client->>Server: HTTPS request lấy cấu hình
+    Server->>ClientCA: Verify client certificate chain
+    ClientCA-->>Server: Client certificate trusted
+    Client->>Server: Complete TLS handshake
+    Client->>Server: HTTPS request to fetch config
     Server-->>Client: HTTPS response
 ```
 
-Trong mTLS:
+In mTLS:
 
-- Client dùng truststore để xác minh chứng thư của Config Server.
-- Client dùng keystore để giữ client certificate và private key của chính nó.
-- Server dùng keystore để giữ server certificate và private key của server.
-- Server dùng truststore để xác minh certificate chain do client trình lên.
+- The client uses a truststore to verify Config Server's certificate.
+- The client uses a keystore to hold its own client certificate and private key.
+- The server uses a keystore to hold the server certificate and server private key.
+- The server uses a truststore to verify the certificate chain presented by the client.
 
-mTLS xác thực danh tính ở tầng TLS. Sau handshake, ứng dụng vẫn cần ánh xạ danh tính client sang quyền truy cập phù hợp. Nếu mọi client được ký bởi cùng một CA đều được phép đọc mọi application, mTLS chưa đủ để tạo phân quyền theo service.
+mTLS authenticates identity at the TLS layer. After the handshake, the application still needs to map the client identity to appropriate access permissions. If every client signed by the same CA is allowed to read every application, mTLS alone is insufficient for per-service authorization.
 
-## 4. Phân biệt keystore và truststore
+## 4. Distinguishing Keystore and Truststore
 
-Hai loại store có mục đích khác nhau:
+The two stores serve different purposes:
 
-| Thành phần | Chứa gì? | Dùng để làm gì? | Ai cần bảo vệ? |
+| Component | What It Holds | Purpose | Who Needs to Protect It |
 | --- | --- | --- | --- |
-| Keystore | Private key và certificate chain của chính tiến trình | Chứng minh danh tính của server hoặc client khi handshake yêu cầu | Rất nhạy cảm; private key phải được giữ bí mật |
-| Truststore | CA certificate hoặc certificate được chọn để tin cậy | Xác minh certificate chain mà peer trình lên | Không chứa private key; cần bảo vệ tính toàn vẹn và quyền sửa |
-| Leaf/server certificate | Chứng thư định danh máy chủ | Gắn public key với DNS name của Config Server | Có thể công khai, nhưng phải bảo đảm chain và nội dung chính xác |
-| Client certificate | Chứng thư định danh client/service | Cho phép server xác minh client trong mTLS | Có thể công khai; private key tương ứng phải được bảo vệ |
-| CA certificate | Chứng thư của Certificate Authority | Là trust anchor hoặc trung gian để xác minh chain | Cần kiểm soát nguồn và thay đổi vì tin CA đồng nghĩa tin các chứng thư CA đó phát hành |
+| Keystore | The process's own private key and certificate chain | Proves server or client identity when requested during handshake | Highly sensitive; private key must be kept secret |
+| Truststore | CA certificates or explicitly trusted certificates | Verifies the certificate chain presented by the peer | Contains no private keys; integrity and write access must be protected |
+| Leaf/server certificate | Server identity certificate | Binds the public key to Config Server's DNS name | Can be public, though chain and contents must be accurate |
+| Client certificate | Client/service identity certificate | Enables server to authenticate client in mTLS | Can be public; its matching private key must be protected |
+| CA certificate | Certificate Authority certificate | Acts as trust anchor or intermediate to verify chains | Source and changes must be controlled because trusting a CA trusts certs it issues |
 
-Một truststore thông thường chỉ cần CA root/intermediate phù hợp. Không cần đưa private key vào truststore. Ngược lại, keystore dùng để trình danh tính cần có private key tương ứng với certificate.
+A typical truststore only needs the appropriate root/intermediate CAs. There is no need to place private keys into a truststore. Conversely, a keystore used to present identity must contain the private key matching the certificate.
 
-Java hỗ trợ nhiều định dạng như PKCS12 và JKS. PKCS12 thường là lựa chọn tương thích tốt cho triển khai mới. Phải khai báo đúng store type và alias nếu store có nhiều entry.
+Java supports multiple formats such as PKCS12 and JKS. PKCS12 is usually the best compatible choice for new deployments. Declare the correct store type and alias if a store contains multiple entries.
 
-## 5. Certificate chain và CA trust
+## 5. Certificate Chains and CA Trust
 
-Một chứng thư máy chủ thường được CA trung gian ký; CA trung gian có thể được CA gốc ký. Khi client nhận chứng thư, nó cần xây dựng được một đường tin cậy từ leaf certificate đến trust anchor có trong truststore.
+A server certificate is typically signed by an intermediate CA; the intermediate CA may be signed by a root CA. When the client receives a certificate, it must build a trust path from the leaf certificate up to a trust anchor present in its truststore.
 
-Ví dụ:
+Example:
 
 ```text
 Config Server certificate (leaf)
@@ -119,50 +119,50 @@ Internal Issuing CA (intermediate)
 Company Root CA (trust anchor)
 ```
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Server gửi đủ intermediate certificate cần thiết trong chain.
-- Truststore của client chứa CA phù hợp để xây dựng chain.
-- Certificate chưa hết hạn và chưa đến thời điểm hiệu lực.
-- Certificate được cấp cho đúng mục đích server authentication (`serverAuth`) hoặc client authentication (`clientAuth`) tùy vai trò.
-- Signature algorithm, key size và chính sách CA đáp ứng tiêu chuẩn của tổ chức.
-- Certificate chưa bị thu hồi theo chính sách kiểm tra revocation đang áp dụng.
+- The server sends all necessary intermediate certificates in the chain.
+- The client's truststore contains the appropriate CA to build the chain.
+- The certificate is neither expired nor before its validity start time.
+- The certificate was issued for the proper extended key usage: server authentication (`serverAuth`) or client authentication (`clientAuth`) depending on its role.
+- Signature algorithm, key size, and CA policy meet organizational standards.
+- The certificate has not been revoked under the applicable revocation-checking policy.
 
-Không nên chỉ nhập leaf certificate vào truststore như một giải pháp lâu dài nếu hệ thống có CA nội bộ và quy trình cấp chứng thư. Tin trực tiếp leaf certificate tạo ra certificate pinning; khi certificate được cấp lại, client có thể phải cập nhật truststore. Tin CA giúp quản lý vòng đời linh hoạt hơn nhưng phải kiểm soát chặt CA nào được tin.
+Avoid importing only the leaf certificate into a truststore as a long-term solution when you have an internal CA and issuance workflow. Directly trusting a leaf certificate creates certificate pinning; when the certificate is reissued, clients may need truststore updates. Trusting the CA gives more flexible lifecycle management, provided you tightly control which CAs are trusted.
 
-## 6. Xác minh hostname bằng SAN
+## 6. Hostname Verification with SAN
 
-Client không chỉ kiểm tra chữ ký CA. Nó còn phải xác minh tên host trong URL Config Server khớp với danh tính được ghi trong chứng thư.
+Clients do not only check the CA signature. They must also verify that the hostname in the Config Server URL matches an identity recorded in the certificate.
 
-Ví dụ client kết nối:
+For example, the client connects to:
 
 ```text
 https://config.example.internal
 ```
 
-Certificate của server cần có Subject Alternative Name (SAN) phù hợp, ví dụ:
+The server certificate needs a matching Subject Alternative Name (SAN), such as:
 
 ```text
 DNS:config.example.internal
 ```
 
-Nếu client truy cập bằng tên `config-server.internal` nhưng certificate chỉ có SAN `config.example.internal`, hostname verification có thể thất bại dù certificate được ký bởi CA tin cậy.
+If the client connects using `config-server.internal` while the certificate only lists SAN `config.example.internal`, hostname verification can fail even if the certificate is signed by a trusted CA.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên SAN DNS name hoặc IP SAN đúng với cách client truy cập.
-- Dùng một DNS name ổn định cho Config Server thay vì IP thay đổi theo Pod.
-- Nếu dùng load balancer hoặc reverse proxy, certificate phải khớp hostname client nhìn thấy ở đầu TLS.
-- Không dựa vào Common Name (CN) như cách thay thế SAN trong hệ thống mới.
-- Không tắt hostname verification hoặc cài trust-all manager để bỏ qua lỗi.
+- Prefer DNS SANs or IP SANs matching exactly how clients connect.
+- Use a stable DNS name for Config Server instead of Pod IPs that change.
+- If using a load balancer or reverse proxy, the certificate must match the hostname the client sees at the TLS termination endpoint.
+- Do not rely on Common Name (CN) as a substitute for SAN in modern systems.
+- Never disable hostname verification or install a trust-all manager to bypass errors.
 
-CA hợp lệ nhưng hostname sai vẫn phải bị từ chối. Đây là kiểm tra quan trọng để ngăn client kết nối đến một server khác có certificate do cùng CA ký.
+A valid CA with a mismatched hostname must still be rejected. This check is essential to prevent a client from connecting to a different server holding a certificate signed by the same CA.
 
-## 7. Cấu hình HTTPS trên Config Server
+## 7. Configuring HTTPS on Config Server
 
-Nếu TLS được kết thúc trực tiếp tại embedded web server của Config Server, Spring Boot dùng các thuộc tính `server.ssl.*`.
+If TLS is terminated directly at Config Server's embedded web server, Spring Boot uses `server.ssl.*` properties.
 
-Ví dụ dùng PKCS12 keystore:
+Example using a PKCS12 keystore:
 
 ```yaml
 server:
@@ -178,17 +178,17 @@ server:
       - TLSv1.2
 ```
 
-Keystore ở đây phải chứa private key của Config Server và certificate chain tương ứng. Certificate phải có SAN khớp hostname mà client dùng trong URI.
+This keystore must hold Config Server's private key and corresponding certificate chain. The certificate must include a SAN matching the hostname clients use in the URI.
 
-Nếu Config Server chỉ cần HTTPS một chiều, không cần cấu hình `server.ssl.client-auth` hoặc truststore dành cho client certificate. Client xác minh server certificate bằng JVM default truststore hoặc custom truststore ở phía client.
+If Config Server only needs one-way HTTPS, you do not need to configure `server.ssl.client-auth` or a truststore for client certificates. Clients verify the server certificate using the JVM default truststore or a client-side custom truststore.
 
-Nếu dùng CA công cộng được JVM tin cậy, thường không cần custom truststore ở Config Client. Với CA nội bộ, hãy cấp CA certificate qua truststore riêng cho các client.
+When using a public CA trusted by the JVM, Config Client typically does not need a custom truststore. With an internal CA, distribute the CA certificate via a dedicated truststore to clients.
 
-## 8. Cấu hình Config Client xác minh server certificate
+## 8. Configuring Config Client to Verify the Server Certificate
 
-Spring Cloud Config Client hỗ trợ TLS bằng namespace `spring.cloud.config.tls`. Client cần dùng URI HTTPS và bật TLS support.
+Spring Cloud Config Client supports TLS via the `spring.cloud.config.tls` namespace. The client must use an HTTPS URI and enable TLS support.
 
-Ví dụ với CA nội bộ:
+Example with an internal CA:
 
 ```yaml
 spring:
@@ -203,26 +203,26 @@ spring:
         trust-store-password: ${CONFIG_SERVER_TRUSTSTORE_PASSWORD}
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `spring.config.import` trỏ đến Config Server qua HTTPS.
-- `spring.cloud.config.tls.enabled` bật TLS support của Config Client.
-- `trust-store` chứa CA dùng để xác minh server certificate.
-- Client kiểm tra chain và hostname trước khi gửi request cấu hình.
+- `spring.config.import` points to Config Server over HTTPS.
+- `spring.cloud.config.tls.enabled` turns on Config Client TLS support.
+- `trust-store` holds the CA used to verify the server certificate.
+- The client validates the chain and hostname before sending the configuration request.
 
-Nếu không khai báo `spring.cloud.config.tls.trust-store`, Config Client dùng JVM default truststore. Kiểu mặc định của `key-store-type` và `trust-store-type` trong cấu hình TLS của Config Client là `PKCS12`. Nếu không khai báo password, cấu hình mặc định giả định password rỗng; trong production nên khai báo rõ theo cách quản lý secret của tổ chức.
+If `spring.cloud.config.tls.trust-store` is omitted, Config Client falls back to the JVM default truststore. The default value for `key-store-type` and `trust-store-type` in Config Client TLS settings is `PKCS12`. If no password is specified, the default configuration assumes an empty password; in production, configure passwords explicitly according to your organization's secret management standards.
 
-Với bootstrap legacy, URI và các thuộc tính Config Client có thể nằm trong `bootstrap.yml`; với Config Data API, sử dụng `spring.config.import`. Cách đặt thuộc tính cần phù hợp với cơ chế khởi động và phiên bản Spring Cloud đang dùng.
+With legacy bootstrap, the URI and Config Client properties may reside in `bootstrap.yml`; with the Config Data API, use `spring.config.import`. Property placement must match the startup mechanism and Spring Cloud version in use.
 
-## 9. Cấu hình mTLS ở Config Server
+## 9. Configuring mTLS on Config Server
 
-Để bắt buộc client trình certificate, Config Server cần:
+To require clients to present a certificate, Config Server needs:
 
-1. Server keystore chứa server private key và certificate chain.
-2. Server truststore chứa CA được phép ký client certificate.
-3. `server.ssl.client-auth: need` để yêu cầu client certificate trong TLS handshake.
+1. A server keystore containing the server private key and certificate chain.
+2. A server truststore containing the CA allowed to sign client certificates.
+3. `server.ssl.client-auth: need` to require a client certificate during the TLS handshake.
 
-Ví dụ:
+Example:
 
 ```yaml
 server:
@@ -242,21 +242,21 @@ server:
       - TLSv1.2
 ```
 
-`client-auth` có ba lựa chọn phổ biến:
+`client-auth` has three common options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `none` | Không yêu cầu client certificate ở tầng TLS |
-| `want` | Yêu cầu client certificate nhưng có thể tiếp tục nếu client không gửi certificate, tùy server implementation |
-| `need` | Bắt buộc client phải trình certificate hợp lệ |
+| `none` | Do not request a client certificate at the TLS layer |
+| `want` | Request a client certificate, but may proceed if the client sends none, depending on server implementation |
+| `need` | Require the client to present a valid certificate |
 
-Khi dùng `need`, client không có certificate hoặc certificate không được truststore của server tin cậy sẽ không hoàn tất handshake. Truststore server phải chứa CA cấp client certificate; không nhầm nó với truststore ở client dùng để tin server.
+When using `need`, a client without a certificate or with a certificate untrusted by the server's truststore will fail to complete the handshake. The server truststore must contain the CA that issues client certificates; do not confuse it with the client-side truststore used to trust the server.
 
-## 10. Cấu hình mTLS ở Config Client
+## 10. Configuring mTLS on Config Client
 
-Client cần truststore để xác minh Config Server và keystore để trình client identity.
+The client needs a truststore to verify Config Server and a keystore to present its client identity.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -275,48 +275,48 @@ spring:
         key-password: ${ORDERS_CLIENT_KEY_PASSWORD}
 ```
 
-Client keystore cần chứa client private key và certificate chain được CA mà server tin cậy ký. Truststore client chứa CA xác minh server certificate. Hai store có thể chứa các CA khác nhau vì mỗi bên xác minh peer ở một chiều khác nhau.
+The client keystore must contain the client private key and a certificate chain signed by a CA trusted by the server. The client truststore contains the CA verifying the server certificate. The two stores can hold different CAs because each side verifies its peer in a different direction.
 
-Không dùng cùng một client private key cho tất cả ứng dụng nếu mỗi ứng dụng cần danh tính riêng. Dùng certificate riêng theo service giúp thu hồi, audit và phân quyền rõ ràng hơn.
+Do not reuse the same client private key across all applications when services need distinct identities. Issuing per-service certificates makes revocation, auditing, and authorization much clearer.
 
-## 11. Bảng tổng hợp: store nào đặt ở đâu?
+## 11. Summary Table: Which Store Goes Where?
 
-| Kịch bản | Config Server | Config Client |
+| Scenario | Config Server | Config Client |
 | --- | --- | --- |
-| HTTPS một chiều | Keystore có server key/certificate | Truststore có CA server hoặc dùng JVM default truststore |
-| mTLS | Keystore server; truststore có CA cấp client certificate; `client-auth=need` | Truststore có CA server; keystore có client key/certificate; `spring.cloud.config.tls.enabled=true` |
-| Server dùng CA công cộng | Keystore server có chain phù hợp | Thường dùng JVM default truststore nếu CA đã được tin cậy |
-| Server dùng CA nội bộ | Keystore server có certificate do CA nội bộ cấp | Custom truststore chứa CA nội bộ |
-| TLS kết thúc tại reverse proxy | Proxy giữ server key/certificate; backend được bảo vệ theo network policy hoặc TLS nội bộ | Client xác minh certificate của proxy theo hostname public/internal đã cấu hình |
+| One-way HTTPS | Keystore with server key/certificate | Truststore with server CA or JVM default truststore |
+| mTLS | Server keystore; truststore with CA signing client certs; `client-auth=need` | Truststore with server CA; keystore with client key/cert; `spring.cloud.config.tls.enabled=true` |
+| Server uses public CA | Server keystore with complete chain | Usually JVM default truststore if CA is already trusted |
+| Server uses internal CA | Server keystore with cert issued by internal CA | Custom truststore containing the internal CA |
+| TLS terminated at reverse proxy | Proxy holds server key/cert; backend protected via network policy or internal TLS | Client verifies proxy's certificate against configured public/internal hostname |
 
-Điểm dễ nhầm nhất là truststore không chứa private key của chính tiến trình. Nó chỉ xác định CA hoặc certificate mà tiến trình chấp nhận khi xác minh peer.
+The most common confusion is thinking a truststore holds a process's own private key. It only specifies which CAs or certificates the process accepts when verifying a peer.
 
-## 12. TLS kết thúc tại reverse proxy hoặc load balancer
+## 12. TLS Termination at a Reverse Proxy or Load Balancer
 
-Nhiều hệ thống triển khai TLS ở ingress, API gateway hoặc load balancer thay vì embedded web server của Config Server.
+Many systems terminate TLS at an ingress, API gateway, or load balancer rather than Config Server's embedded web server.
 
 ```mermaid
 flowchart LR
     Client[Config Client] -->|HTTPS + server verification| Proxy[Ingress / reverse proxy]
-    Proxy -->|HTTP hoặc TLS nội bộ| Config[Config Server]
+    Proxy -->|HTTP or internal TLS| Config[Config Server]
     Config --> Repo[(Git / backend)]
 ```
 
-Khi proxy kết thúc TLS:
+When a proxy terminates TLS:
 
-- Certificate server mà client xác minh nằm ở proxy.
-- `server.ssl.*` trên Config Server có thể không được dùng cho kết nối từ client nếu hop proxy-to-server là HTTP.
-- Cần bảo vệ hop nội bộ bằng network policy, private network hoặc TLS/mTLS riêng nếu nó đi qua vùng không tin cậy.
-- Nếu mTLS được xác minh tại proxy, proxy phải xác thực client certificate và truyền danh tính đến backend qua kênh đáng tin cậy.
-- Config Server không được tin các header danh tính client do bất kỳ nguồn bên ngoài nào tự gửi; chỉ chấp nhận header từ proxy đã xác thực và giới hạn đường truy cập trực tiếp.
+- The server certificate verified by clients lives on the proxy.
+- `server.ssl.*` on Config Server might not be used for client traffic if the proxy-to-server hop uses HTTP.
+- Protect the internal hop with network policies, a private network, or separate internal TLS/mTLS if it traverses an untrusted zone.
+- If mTLS is verified at the proxy, the proxy must validate the client certificate and forward the identity to the backend over a trusted channel.
+- Config Server must never trust client-identity headers submitted directly by arbitrary external sources; accept headers only from the authenticated proxy and block direct bypass paths.
 
-Không cấu hình TLS ở cả proxy và server theo kiểu chồng lớp mà chưa xác định rõ nơi kết thúc TLS. Hãy vẽ sơ đồ từng hop và xác định bên nào chịu trách nhiệm xác minh certificate ở mỗi kết nối.
+Do not layer TLS on both proxy and server arbitrarily without clearly defining where TLS terminates. Diagram every hop and identify which party is responsible for verifying certificates on each connection.
 
-## 13. Tạo và kiểm tra keystore/truststore
+## 13. Inspecting and Validating Keystores/Truststores
 
-Trong production, certificate thường được cấp bởi CA nội bộ hoặc CA công cộng theo quy trình của tổ chức. Các lệnh dưới đây minh họa cách xem nội dung store và certificate, không thay thế quy trình cấp phát PKI.
+In production, certificates are typically issued by an internal or public CA following organizational workflows. The commands below show how to inspect store contents and certificates; they do not replace a PKI provisioning process.
 
-### Liệt kê entry trong PKCS12
+### Listing Entries in PKCS12
 
 ```bash
 keytool -list -v \
@@ -324,17 +324,17 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Kiểm tra alias, loại entry, certificate chain và thời hạn. Với keystore, xác nhận entry danh tính có private key. Với truststore, xác nhận các CA cần tin cậy đã được import.
+Check aliases, entry types, certificate chains, and expiration dates. For a keystore, confirm the identity entry includes a private key. For a truststore, confirm the required trusted CAs have been imported.
 
-### Xem SAN và thời hạn certificate
+### Inspecting Certificate SAN and Validity Dates
 
 ```bash
 openssl x509 -in config-server.crt -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Kết quả cần thể hiện hostname client dùng để kết nối nằm trong SAN. Đồng thời kiểm tra issuer và thời gian `notBefore`/`notAfter`.
+The output should show the hostname clients connect with listed in the SAN. Also verify the issuer and `notBefore`/`notAfter` timestamps.
 
-### Kiểm tra certificate chain bằng OpenSSL
+### Testing the Certificate Chain with OpenSSL
 
 ```bash
 openssl s_client \
@@ -345,9 +345,9 @@ openssl s_client \
   -verify_return_error
 ```
 
-`-servername` gửi SNI phù hợp với hostname. `-CAfile` cung cấp CA để xác minh chain. `-verify_return_error` khiến lỗi xác minh được thể hiện rõ trong kết quả. Hãy kiểm tra dòng xác minh cuối cùng và thông tin certificate được server gửi.
+`-servername` sends the SNI matching the hostname. `-CAfile` supplies the CA to verify the chain. `-verify_return_error` makes verification failures fail explicitly in the output. Check the final verification line and the certificate details returned by the server.
 
-### Kiểm tra mTLS
+### Testing mTLS
 
 ```bash
 openssl s_client \
@@ -359,18 +359,18 @@ openssl s_client \
   -verify_return_error
 ```
 
-Lệnh này trình client certificate và private key trong quá trình handshake. Chỉ dùng file key được cấp cho môi trường kiểm thử và bảo vệ file đó bằng quyền truy cập phù hợp.
+This command presents the client certificate and private key during the handshake. Only use key files provisioned for the test environment and protect them with appropriate file permissions.
 
-### Kiểm tra bằng curl
+### Testing with curl
 
-HTTPS một chiều với CA nội bộ:
+One-way HTTPS with an internal CA:
 
 ```bash
 curl --cacert company-root-ca.pem \
   https://config.example.internal:8888/orders/prod/main
 ```
 
-mTLS với PEM client certificate:
+mTLS with a PEM client certificate:
 
 ```bash
 curl --cacert company-root-ca.pem \
@@ -379,78 +379,78 @@ curl --cacert company-root-ca.pem \
   https://config.example.internal:8888/orders/prod/main
 ```
 
-Không dùng `curl -k` hoặc `--insecure` để kết luận TLS đã được cấu hình đúng. Tùy chọn đó tắt xác minh certificate và có thể che giấu lỗi trust chain hoặc hostname.
+Never use `curl -k` or `--insecure` to conclude TLS is configured properly. Those flags disable certificate verification and can mask trust chain or hostname errors.
 
-## 14. Chẩn đoán lỗi TLS phổ biến
+## 14. Diagnosing Common TLS Errors
 
-| Lỗi/biểu hiện | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Error / Symptom | Common Cause | Check and Resolution |
 | --- | --- | --- |
-| `PKIX path building failed` | Client không xây dựng được chain đến CA tin cậy | Kiểm tra truststore, CA root/intermediate và chain server gửi |
-| `unable to find valid certification path` | JVM không tin CA cấp server certificate | Import đúng CA vào truststore hoặc dùng JVM truststore phù hợp |
-| `No subject alternative DNS name matching ...` | Hostname URL không có trong SAN | Cấp lại certificate có SAN đúng hoặc dùng DNS name đúng |
-| `certificate has expired` | Certificate hết hạn | Cấp và triển khai certificate mới, kiểm tra đồng bộ thời gian |
-| `NotBefore` ở tương lai | Certificate chưa hiệu lực hoặc đồng hồ sai | Kiểm tra thời gian hệ thống và thời điểm cấp certificate |
-| `bad_certificate` hoặc handshake bị từ chối ở mTLS | Client certificate không hợp lệ hoặc server không tin CA cấp certificate | Kiểm tra client keystore, chain, EKU và server truststore |
-| `certificate_required` | Server yêu cầu client certificate nhưng client không trình | Cấu hình client keystore và bật `spring.cloud.config.tls.enabled` |
-| `handshake_failure` | Không thống nhất protocol/cipher, certificate hoặc chính sách TLS | Xem log TLS hai phía, protocol và cipher được hỗ trợ |
-| Client kết nối được qua proxy nhưng không kết nối trực tiếp | TLS termination hoặc trust chain ở hai đường khác nhau | Xác định hostname, certificate và trust boundary của từng hop |
-| Chỉ một số replica lỗi TLS | Replica mount truststore/keystore khác nhau hoặc dùng certificate cũ | So sánh secret version, file hash không nhạy cảm và thời điểm rollout |
+| `PKIX path building failed` | Client cannot build a chain to a trusted CA | Check truststore, root/intermediate CAs, and chain sent by server |
+| `unable to find valid certification path` | JVM does not trust the CA issuing the server cert | Import the proper CA into the truststore or use the right JVM truststore |
+| `No subject alternative DNS name matching ...` | URL hostname missing from SAN | Reissue certificate with the right SAN or use the matching DNS name |
+| `certificate has expired` | Certificate expired | Issue and deploy a new certificate; verify clock synchronization |
+| `NotBefore` in the future | Certificate not yet valid or clock skew | Check system time and certificate issuance timestamps |
+| `bad_certificate` or handshake rejected in mTLS | Invalid client cert or server does not trust issuing CA | Check client keystore, chain, EKU, and server truststore |
+| `certificate_required` | Server requires client cert but client did not send one | Configure client keystore and enable `spring.cloud.config.tls.enabled` |
+| `handshake_failure` | Protocol/cipher mismatch, certificate issue, or TLS policy mismatch | Check TLS logs on both sides, supported protocols, and ciphers |
+| Client connects via proxy but fails directly | Different TLS termination or trust chain along the two paths | Identify hostname, certificate, and trust boundary of each hop |
+| Only some replicas fail TLS | Replicas mount different truststore/keystore versions or stale certs | Compare secret versions, non-sensitive file hashes, and rollout timing |
 
-Không ghi private key, password hoặc toàn bộ secret vào log khi chẩn đoán. Nếu cần bật SSL debug của JVM trong thời gian ngắn, hãy giới hạn môi trường, bảo vệ log và tắt sau khi thu thập đủ bằng chứng.
+Never log private keys, passwords, or full secrets while troubleshooting. If enabling JVM SSL debugging briefly, restrict the environment, protect the logs, and turn it off once sufficient evidence is collected.
 
-## 15. Quản lý và xoay vòng certificate
+## 15. Managing and Rotating Certificates
 
-Certificate có thời hạn. Nếu không có quy trình theo dõi và thay thế, Config Client có thể đột ngột không khởi động được hoặc mất khả năng refresh cấu hình khi certificate hết hạn.
+Certificates expire. Without monitoring and replacement procedures, Config Clients can suddenly fail to start or lose the ability to refresh configuration when a certificate expires.
 
-Quy trình xoay vòng CA hoặc server certificate nên có các bước:
+A CA or server certificate rotation procedure should follow these steps:
 
-1. Cấp CA/certificate mới theo quy trình PKI.
-2. Nếu đổi CA, cập nhật truststore client để tin CA mới trước khi server chuyển certificate.
-3. Trong giai đoạn chuyển tiếp, truststore có thể chứa cả CA cũ và CA mới nếu chính sách cho phép.
-4. Triển khai server certificate mới với SAN, EKU, chain và thời hạn đúng.
-5. Kiểm tra TLS từ từng nhóm client và từ các mạng triển khai khác nhau.
-6. Sau khi mọi client đã chuyển, loại CA cũ khỏi truststore theo kế hoạch.
-7. Với mTLS, xoay vòng client certificate tương tự và bảo đảm server truststore tin CA mới trước khi client dùng certificate mới.
-8. Thu hồi certificate cũ nếu bị lộ hoặc không còn được phép sử dụng.
+1. Issue the new CA/certificate through the PKI workflow.
+2. If changing CAs, update client truststores to trust the new CA before the server switches certificates.
+3. During the transition window, the truststore can hold both the old and new CAs if policy permits.
+4. Deploy the new server certificate with accurate SAN, EKU, chain, and validity dates.
+5. Verify TLS connectivity from every client group and deployment network.
+6. Once all clients have migrated, remove the old CA from truststores on schedule.
+7. For mTLS, rotate client certificates similarly and ensure the server truststore trusts the new CA before clients present new certificates.
+8. Revoke old certificates if compromised or no longer authorized.
 
-Theo dõi ngày hết hạn của cả server certificate, client certificate, intermediate CA và trust anchor. Xác định ai chịu trách nhiệm gia hạn và thời gian cảnh báo đủ sớm để xử lý.
+Monitor expiration dates for server certificates, client certificates, intermediate CAs, and trust anchors alike. Define clear renewal ownership and alert thresholds early enough to act.
 
-Việc thay certificate trong keystore có được áp dụng ngay hay cần restart phụ thuộc web server, cách mount secret và cơ chế reload đang dùng. Nếu không có hot reload được xác nhận, hãy triển khai theo rolling restart có kiểm soát và kiểm tra health của từng instance.
+Whether updating a certificate in a keystore takes effect immediately or requires a restart depends on the web server, how secrets are mounted, and the reload mechanism in use. If hot reload is not verified, roll out changes via a controlled rolling restart and check each instance's health.
 
-## 16. Những sai lầm bảo mật cần tránh
+## 16. Security Mistakes to Avoid
 
-- Dùng HTTP thuần cho kết nối Config Client qua mạng không tin cậy.
-- Bật HTTPS nhưng tắt hostname verification hoặc trust mọi certificate.
-- Chỉ kiểm tra certificate được CA ký mà không kiểm tra SAN.
-- Đưa private key, keystore password hoặc truststore password vào Git.
-- Dùng một client private key cho mọi service dù cần phân biệt danh tính.
-- Nhầm truststore server với truststore client trong mTLS.
-- Chỉ import leaf certificate trong khi quy trình cần tin CA và hỗ trợ xoay vòng.
-- Đặt `server.ssl.client-auth=need` nhưng không cấp client certificate và truststore phù hợp.
-- Cho rằng mTLS tự động phân quyền đọc cấu hình theo application.
-- Để reverse proxy xác minh mTLS nhưng vẫn cho phép client truy cập trực tiếp backend bỏ qua proxy.
-- Không theo dõi certificate expiry và không thử quy trình rotate/rollback.
+- Using plain HTTP for Config Client connections over an untrusted network.
+- Enabling HTTPS while disabling hostname verification or trusting all certificates.
+- Checking only CA signature without verifying SAN.
+- Checking private keys, keystore passwords, or truststore passwords into Git.
+- Sharing one client private key across all services when distinct identities are needed.
+- Confusing the server truststore with the client truststore in mTLS.
+- Importing only the leaf certificate when operations require CA trust and rotation support.
+- Setting `server.ssl.client-auth=need` without provisioning client certificates and the proper truststore.
+- Assuming mTLS automatically authorizes configuration reads per application.
+- Letting a reverse proxy verify mTLS while still allowing clients to reach the backend directly, bypassing the proxy.
+- Failing to monitor certificate expiration and failing to rehearse rotate/rollback procedures.
 
-## 17. Checklist triển khai TLS/mTLS cho Config Server
+## 17. TLS/mTLS Deployment Checklist for Config Server
 
-- [ ] Config Server được truy cập bằng HTTPS trên hostname ổn định.
-- [ ] Server keystore có private key và certificate chain đúng.
-- [ ] Certificate server có SAN khớp hostname trong Config Client URI.
-- [ ] Client truststore chứa CA phù hợp hoặc JVM default truststore đã tin CA đó.
-- [ ] Client không tắt certificate/hostname verification.
-- [ ] Nếu dùng mTLS, server có truststore tin CA cấp client certificate.
-- [ ] Nếu dùng mTLS, `server.ssl.client-auth` được đặt đúng chính sách (`want` hoặc `need`).
-- [ ] Config Client có keystore chứa client certificate/private key và `spring.cloud.config.tls.enabled=true` khi mTLS được yêu cầu.
-- [ ] Certificate có thời hạn, EKU và key usage phù hợp.
-- [ ] TLS protocol/cipher theo chính sách bảo mật hiện hành.
-- [ ] Private key và password được cấp qua secret manager hoặc secret volume, không commit vào Git.
-- [ ] Nếu TLS kết thúc ở proxy, từng hop và trust boundary đều được bảo vệ.
-- [ ] Đã kiểm thử bằng `openssl s_client` hoặc `curl` có xác minh certificate.
-- [ ] Đã kiểm tra từ từng môi trường/replica và xác nhận Config Client lấy được cấu hình.
-- [ ] Có cảnh báo expiry, quy trình rotate và kế hoạch rollback certificate.
-- [ ] Xác thực HTTP và authorization của Config Server vẫn được cấu hình riêng.
+- [ ] Config Server is accessed over HTTPS using a stable hostname.
+- [ ] Server keystore contains the proper private key and certificate chain.
+- [ ] Server certificate includes a SAN matching the hostname in Config Client URIs.
+- [ ] Client truststore contains the appropriate CA or the JVM default truststore already trusts it.
+- [ ] Clients do not disable certificate or hostname verification.
+- [ ] If using mTLS, the server has a truststore trusting the CA that signs client certificates.
+- [ ] If using mTLS, `server.ssl.client-auth` matches policy (`want` or `need`).
+- [ ] Config Client has a keystore with client cert/private key and `spring.cloud.config.tls.enabled=true` when mTLS is required.
+- [ ] Certificates have appropriate validity periods, EKU, and key usage.
+- [ ] TLS protocols/ciphers conform to current security policy.
+- [ ] Private keys and passwords are provided via a secret manager or secret volume, never committed to Git.
+- [ ] If TLS terminates at a proxy, every hop and trust boundary is protected.
+- [ ] Tested with `openssl s_client` or `curl` with certificate verification enabled.
+- [ ] Verified from each environment/replica that Config Client successfully retrieves configuration.
+- [ ] Expiry alerting, rotation procedures, and certificate rollback plans are in place.
+- [ ] Config Server HTTP authentication and authorization remain configured separately.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Spring Cloud Config — Client-Side TLS](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Config — Security and TLS/HTTPS](https://docs.spring.io/spring-cloud-config/reference/server/security.html)

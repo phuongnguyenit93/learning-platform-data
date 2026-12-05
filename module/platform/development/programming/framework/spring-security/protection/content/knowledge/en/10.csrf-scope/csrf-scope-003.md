@@ -1,30 +1,30 @@
-# Giới hạn miễn trừ theo đường dẫn, phương thức và hợp đồng xác thực
+# Restricting Exemptions by Path, Method, and Authentication Contract
 
-> **Chương:** Phạm vi kiểm tra CSRF  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt bằng Spring Security trên cả Servlet và Reactive.  
-> **Vấn đề cần giải quyết:** Khi một request thực sự không cần CSRF token, làm thế nào giới hạn ngoại lệ đủ hẹp để các request khác vẫn được bảo vệ và chứng minh được giả định an toàn đó bằng kiểm thử?
+> **Chapter:** CSRF Protection Scope  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser protection in Spring Security across both Servlet and Reactive stacks.  
+> **Problem to Solve:** When a request genuinely does not require a CSRF token, how do you narrow the exemption enough that other requests remain protected, and prove that safety assumption through testing?
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **hợp đồng miễn trừ CSRF** bằng các điều kiện cụ thể: **HTTP method, route, client, cơ chế xác thực, nơi truyền credential và biện pháp bảo vệ thay thế**.
-2. Phân biệt “request được phép bỏ qua CSRF” với “request được phép truy cập”.
-3. Viết ngoại lệ giới hạn theo **đúng phương thức và đường dẫn** trong Spring Security Servlet; áp dụng nguyên tắc tương đương với `ServerWebExchangeMatcher` ở WebFlux.
-4. Nhận diện các ngoại lệ không an toàn: `/api/**` dùng session cookie, wildcard callback quá rộng, token trong cookie dù gọi là stateless, backend chấp nhận fallback sang session.
-5. Kiểm thử cả chiều **được miễn trừ đúng** và chiều **không được miễn trừ sai**, gồm route gần giống, method khác, cookie fallback, proxy/servlet mapping, các security chain chồng lấn.
-6. Phối hợp CSRF với kiểm tra chữ ký webhook, bearer authentication, HTTP firewall, CORS, security headers và session mà không nhầm vai trò của từng lớp.
+1. Define a **CSRF exemption contract** using concrete conditions: **HTTP method, route, client, authentication mechanism, credential transport, and alternative defenses**.
+2. Distinguish between "request allowed to bypass CSRF" and "request permitted access."
+3. Write exemptions constrained by **exact method and path** in Spring Security Servlet; apply the equivalent principle with `ServerWebExchangeMatcher` in WebFlux.
+4. Spot unsafe exemptions: `/api/**` using session cookies, overly broad callback wildcards, tokens in cookies labeled stateless, and backends accepting session fallback.
+5. Test both **properly exempted** and **properly protected** paths, including lookalike routes, different methods, cookie fallback, proxy/servlet mappings, and overlapping security chains.
+6. Coordinate CSRF with webhook signature verification, bearer authentication, HTTP firewall, CORS, security headers, and sessions without confusing each layer's role.
 
-Bài này tập trung vào **giới hạn một ngoại lệ đã được xác định là cần thiết**. Chính sách mặc định của Spring Security vẫn là yêu cầu CSRF token cho các HTTP method không an toàn trên các request đi qua security chain có bật CSRF.
+This lesson focuses on **bounding an exemption already determined to be necessary**. Spring Security's default policy remains requiring a CSRF token for unsafe HTTP methods on requests passing through a CSRF-enabled security chain.
 
-## 2. Vì sao ngoại lệ rộng có thể tạo lỗ hổng?
+## 2. Why Can Broad Exemptions Create Vulnerabilities?
 
-Giả sử ứng dụng có hai endpoint:
+Suppose an application has two endpoints:
 
-- `POST /api/account/change-email` do browser gọi kèm session cookie.
-- `POST /api/mobile/submit` do mobile app gọi với bearer token trong header `Authorization`.
+- `POST /api/account/change-email` called by a browser with a session cookie.
+- `POST /api/mobile/submit` called by a mobile app with a bearer token in the `Authorization` header.
 
-Để mobile app không phải mang CSRF token, một lập trình viên viết:
+So that the mobile app does not have to carry a CSRF token, a developer writes:
 
 ```java
 http.csrf(csrf -> csrf
@@ -32,102 +32,102 @@ http.csrf(csrf -> csrf
 );
 ```
 
-Cấu hình trên miễn trừ luôn thao tác đổi email, dù trình duyệt có thể tự đính kèm session cookie của người dùng. Một website độc hại có thể khiến browser nạn nhân gửi POST tới endpoint này; **không cần đọc response** để gây ra tác động. CORS, định dạng JSON hoặc tên thư mục `/api` không chứng minh rằng endpoint miễn nhiễm với CSRF.
+This configuration also exempts the email-change operation, even though the browser automatically attaches the user's session cookie. A malicious website can cause the victim's browser to send a POST to this endpoint; **reading the response is not necessary** to cause the impact. CORS, JSON format, or the `/api` folder prefix do not prove that an endpoint is immune to CSRF.
 
-Trọng tâm của việc sửa là **không mở rộng phạm vi của một ngoại lệ có lý do chính đáng sang các request không đáp ứng lý do đó**. Cần mô tả hợp đồng cụ thể mà request ngoại lệ phải tuân theo.
+The core fix is **not expanding the scope of a justified exemption to requests that do not satisfy that justification**. You must define the specific contract an exempted request must obey.
 
-### 2.1. Hợp đồng miễn trừ nghĩa là gì?
+### 2.1. What Does an Exemption Contract Mean?
 
-Một “hợp đồng xác thực” ở đây là các điều kiện có thể kiểm chứng mà server và client phải thỏa mãn trước khi xử lý thao tác. Ví dụ:
+An "authentication contract" here refers to verifiable conditions that both server and client must satisfy before processing an operation. Example:
 
-> Chỉ chấp nhận **POST /integrations/payment-events** từ hệ thống thanh toán; request mang chữ ký HMAC trên body gốc, timestamp hợp lệ, có kiểm tra chống phát lại; server **không dùng session cookie** để xác thực callback; sai chữ ký phải bị từ chối trước mọi thay đổi nghiệp vụ.
+> Accept only **POST /integrations/payment-events** from the payment provider; the request carries an HMAC signature over the raw body and a valid timestamp with replay checks; the server **does not use session cookies** to authenticate callbacks; invalid signatures must be rejected before any business state change.
 
-Với hợp đồng này, miễn trừ CSRF có thể hợp lý vì request được tạo bởi server đối tác, không dựa vào credential mà browser của người dùng tự gửi. Nếu sau này endpoint cũng được dùng cho dashboard quản trị bằng cookie session, hợp đồng đã thay đổi: cần thiết kế lại route/chain và phạm vi miễn trừ.
+Under this contract, a CSRF exemption can be justified because requests originate from a partner server rather than relying on credentials automatically sent by a user's browser. If the endpoint is later also used by an admin dashboard via session cookies, the contract has changed: you must redesign the route/chain and exemption scope.
 
-**Quan trọng:** Được miễn trừ kiểm tra CSRF **không đồng nghĩa** request đã được xác thực, được phân quyền hoặc chắc chắn được xử lý thành công.
+**Important:** Being exempted from CSRF checks **does not mean** the request is authenticated, authorized, or guaranteed to succeed.
 
-## 3. Ba điều kiện tối thiểu: method, path và credential
+## 3. Three Minimum Conditions: Method, Path, and Credentials
 
-### 3.1. Giới hạn theo HTTP method
+### 3.1. Restricting by HTTP Method
 
-Giả sử callback thanh toán chỉ nhận POST:
+Suppose the payment callback only accepts POST:
 
-| Request | Có khớp ngoại lệ POST chính xác? | Ý nghĩa |
-|---|---:|---|
-| `POST /integrations/payment-events` | Có | Được bỏ qua bước kiểm tra CSRF theo hợp đồng callback |
-| `PUT /integrations/payment-events` | Không | Vẫn theo kiểm tra CSRF mặc định nếu method không an toàn |
-| `DELETE /integrations/payment-events` | Không | Vẫn theo kiểm tra CSRF mặc định |
-| `GET /integrations/payment-events` | Không | Thường đã được loại khỏi CSRF bởi quy tắc method an toàn |
-| `POST /integrations/payment-events/42` | Không | Không phải đúng route callback |
-
-Việc GET không đòi token CSRF theo mặc định **không có nghĩa GET là ngoại lệ webhook**. Đó là hai lý do khác nhau. Hệ thống vẫn cần thiết kế GET không thay đổi trạng thái và có quyền truy cập thích hợp.
-
-Không dùng một matcher path-only khi chỉ có POST được phép. Nếu tương lai ai đó bổ sung PATCH dưới cùng đường dẫn và xác thực bằng cookie, matcher path-only có thể vô tình miễn trừ PATCH.
-
-### 3.2. Giới hạn theo đường dẫn
-
-Một ngoại lệ hẹp thường là **route chính xác**, ví dụ `/integrations/payment-events`. Hãy phân biệt:
-
-| Biểu thức/kiểu so khớp | Phạm vi điển hình | Rủi ro |
+| Request | Matches Exact POST Exemption? | Meaning |
 |---|---|---|
-| Đúng path `/integrations/payment-events` | Một endpoint | Dễ review và kiểm thử |
-| Tiền tố `/integrations/**` | Nhiều endpoint hiện tại và tương lai | Dễ miễn trừ nhầm callback, lệnh quản trị, route mới |
-| Toàn bộ `/api/**` | Rất nhiều nghiệp vụ | Có thể bỏ bảo vệ browser-session API |
-| So khớp chuỗi tự chế `startsWith("/integrations/pay")` | Có thể khớp route không liên quan | Dễ vướng đường dẫn gần giống hoặc thay đổi routing |
+| `POST /integrations/payment-events` | Yes | Bypasses CSRF validation per the callback contract |
+| `PUT /integrations/payment-events` | No | Still subject to default CSRF checks if unsafe method |
+| `DELETE /integrations/payment-events` | No | Still subject to default CSRF checks |
+| `GET /integrations/payment-events` | No | Already excluded from CSRF by the safe-method rule |
+| `POST /integrations/payment-events/42` | No | Not the exact callback route |
 
-Cần xác định **đường dẫn mà matcher thật sự nhìn thấy**. Trong Servlet, `request.getServletPath()` có thể khác URL công khai khi ứng dụng có servlet mapping, context path hoặc reverse proxy. Trong WebFlux, `exchange.getRequest().getPath().pathWithinApplication()` phản ánh đường dẫn trong ứng dụng. Matcher còn chịu ảnh hưởng từ bước chuẩn hóa đường dẫn và HTTP firewall.
+The fact that GET does not require a CSRF token by default **does not mean GET is a webhook exemption**. Those are two distinct reasons. The system must still ensure GET does not mutate state and enforces appropriate access control.
 
-Một số ca biên cần thử trên cấu hình gần production:
+Never use a path-only matcher when only POST is permitted. If someone later adds PATCH under the same path with cookie authentication, a path-only matcher would accidentally exempt PATCH.
 
-- `/integrations/payment-events/` (dấu gạch chéo cuối).
-- `/integrations/payment-events/extra` (path con).
-- `/integrations/payment-events-test` (tên gần giống).
-- Đường dẫn có encoding đặc biệt, ký tự `;`, dấu phân cách trùng lặp hoặc nhiều dạng biểu diễn.
-- Context path như `/shop`, servlet mapping khác `/`, gateway rewrite hoặc trusted forwarded headers.
-- Method override qua filter hoặc cơ chế `_method=DELETE` nếu ứng dụng cho phép.
+### 3.2. Restricting by Path
 
-Không tự xây bộ giải mã/chuẩn hóa URL riêng trong matcher. Ưu tiên matcher tương thích stack và routing, giữ HTTP firewall ở chế độ bảo vệ phù hợp; test hành vi cuối cùng của ứng dụng sau proxy. Không tin giá trị `X-Forwarded-*` do client bất kỳ tự khai báo khi không có proxy tin cậy đứng trước.
+A narrow exemption is typically an **exact route**, such as `/integrations/payment-events`. Compare:
 
-### 3.3. Giới hạn theo hợp đồng credential
+| Pattern / Match Style | Typical Scope | Risk |
+|---|---|---|
+| Exact path `/integrations/payment-events` | Single endpoint | Easy to review and test |
+| Prefix `/integrations/**` | Multiple current and future endpoints | Easy to accidentally exempt other callbacks, admin commands, or new routes |
+| Entire `/api/**` | Broad set of business operations | Can strip protection from browser-session APIs |
+| Ad-hoc string match `startsWith("/integrations/pay")` | Can match unrelated routes | Vulnerable to lookalike paths or routing changes |
 
-Ngay cả khi method và path đã khớp, ngoại lệ vẫn không an toàn nếu backend có đường xác thực dựa trên credential được trình duyệt tự động gửi.
+Determine **the path the matcher actually sees**. In Servlet, `request.getServletPath()` can differ from the public URL when the application uses servlet mappings, a context path, or a reverse proxy. In WebFlux, `exchange.getRequest().getPath().pathWithinApplication()` reflects the path within the application. Matchers are also affected by path normalization and the HTTP firewall.
 
-| Credential/hành vi server | Khả năng miễn trừ CSRF |
+Boundary cases to test on production-like setups:
+
+- `/integrations/payment-events/` (trailing slash).
+- `/integrations/payment-events/extra` (subpath).
+- `/integrations/payment-events-test` (lookalike name).
+- Paths with special encoding, `;` matrix characters, duplicate slashes, or alternate representations.
+- Context paths like `/shop`, non-root servlet mappings, gateway rewrites, or trusted forwarded headers.
+- Method overrides via filters or `_method=DELETE` parameters if enabled by the application.
+
+Do not build a custom URL decoder/normalizer inside your matcher. Prefer matchers compatible with your stack and routing, keep the HTTP firewall in an appropriate protective mode, and test end-to-end behavior behind proxies. Do not trust arbitrary client-supplied `X-Forwarded-*` headers when no trusted proxy sits in front.
+
+### 3.3. Restricting by Credential Contract
+
+Even when method and path match, an exemption remains unsafe if the backend provides an authentication path relying on credentials automatically sent by browsers.
+
+| Credential / Server Behavior | CSRF Exemption Eligibility |
 |---|---|
-| Session cookie cho web form, SPA hoặc BFF | **Giữ CSRF** cho thao tác thay đổi trạng thái |
-| JWT lưu trong cookie và server dùng cookie để xác thực | **Giữ CSRF**, dù ứng dụng không lưu session server-side |
-| HTTP Basic/Digest do browser tự gửi | Phải đánh giá như credential trình duyệt có thể tự gửi |
-| Bearer token do native app tự gắn trong `Authorization`, server không nhận cookie fallback | Có thể miễn trừ sau khi tách đúng route/chain và kiểm thử |
-| mTLS giữa server với server | Có thể miễn trừ CSRF; vẫn cần xác thực và phân quyền certificate |
-| Webhook có chữ ký body/timestamp, không dùng session người dùng | Có thể miễn trừ route cụ thể; chữ ký/replay là phòng vệ chính |
-| Một route nhận cả bearer header và session cookie | **Không được miễn trừ toàn bộ** chỉ vì có bearer client |
+| Session cookie for web forms, SPAs, or BFFs | **Keep CSRF** for state-changing operations |
+| JWT stored in a cookie and used by the server to authenticate | **Keep CSRF**, even if no server-side session is stored |
+| HTTP Basic/Digest automatically sent by browser | Must be treated as auto-sent browser credentials |
+| Bearer token explicitly set by native app in `Authorization`, with no server cookie fallback | Can be exempted after isolating the route/chain and testing |
+| Server-to-server mTLS | Can be exempted from CSRF; still requires certificate authentication and authorization |
+| Webhook with body/timestamp signature and no user session | Can exempt the specific route; signature/replay checks are the primary defense |
+| Single route accepting both bearer headers and session cookies | **Cannot blanket-exempt** just because bearer clients exist |
 
-**Điểm cần kiểm chứng:** “Không dùng cookie” là tính chất của **cơ chế xác thực mà server thực sự chấp nhận**, không chỉ là lời hứa từ client rằng nó sẽ không gửi cookie. Hãy kiểm thử thử trường hợp gửi cookie hợp lệ và không có bearer token tới endpoint dự kiến bearer-only.
+**Verification point:** "Does not use cookies" is a property of **what authentication mechanisms the server actually accepts**, not just a promise that a client won't send cookies. Test sending a valid cookie with no bearer token to any supposedly bearer-only endpoint.
 
-## 4. Đặc tả một ngoại lệ trước khi cấu hình
+## 4. Specifying an Exemption Before Configuration
 
-Một phiếu đánh giá ngoại lệ nên có ít nhất các trường sau:
+An exemption review record should include at least these fields:
 
-| Trường trong hợp đồng | Ví dụ webhook thanh toán |
+| Contract Field | Payment Webhook Example |
 |---|---|
-| Mục đích và chủ sở hữu | Nhận trạng thái giao dịch từ nhà cung cấp thanh toán |
-| Method duy nhất | `POST` |
-| Route được phép | `/integrations/payment-events`, không khớp path con |
-| Client gọi | Backend của nhà cung cấp thanh toán |
-| Cơ chế xác thực | Chữ ký trên body gốc với bí mật/khóa đã đăng ký |
-| Credential **không được** dùng | Cookie session của browser, fallback sang HTTP Basic hoặc bearer không liên quan |
-| Xử lý trước tác động nghiệp vụ | Xác minh chữ ký, timestamp, nhận diện sự kiện, tenant và chống replay |
-| Bảo vệ lạm dụng | Giới hạn kích thước body, rate limit, kiểm tra schema, idempotency |
-| Điều kiện từ chối | Chữ ký sai, quá hạn, sự kiện trùng không hợp lệ, sai tenant |
-| Kiểm thử âm | PUT cùng path, POST path gần giống, POST cookie-only, chữ ký sai |
-| Kiểm thử dương | POST đúng route/method với chữ ký hợp lệ và dữ liệu hợp lệ |
-| Bằng chứng vận hành | Log từ chối có kiểm soát, metric chữ ký sai, owner của secret và quy trình xoay khóa |
+| Purpose and owner | Receive transaction status updates from payment provider |
+| Single HTTP method | `POST` |
+| Allowed route | `/integrations/payment-events`, no subpaths |
+| Calling client | Payment provider's backend |
+| Authentication mechanism | Signature over raw body using registered secret/key |
+| Credentials **disallowed** | Browser session cookies, HTTP Basic fallback, or unrelated bearer tokens |
+| Pre-action checks | Verify signature, timestamp, event identity, tenant, and replay protection |
+| Abuse protection | Body size limit, rate limiting, schema validation, idempotency |
+| Rejection conditions | Invalid signature, expired timestamp, invalid duplicate event, wrong tenant |
+| Negative tests | PUT on same path, POST on lookalike path, cookie-only POST, bad signature |
+| Positive tests | POST on exact route/method with valid signature and valid payload |
+| Operational evidence | Controlled rejection logs, invalid-signature metrics, secret owner and rotation process |
 
-Đối với bearer-only API, thay trường xác thực bằng `Authorization: Bearer ...`; thêm yêu cầu JWT có issuer, audience, expiry, scope phù hợp và **không có session fallback**. CSRF exemption không thay cho kiểm tra token hoặc quyền.
+For a bearer-only API, replace the authentication field with `Authorization: Bearer ...`; require JWT issuer, audience, expiry, and scope validation, with **no session fallback**. A CSRF exemption never replaces token validation or authorization.
 
-### 4.1. Biểu diễn nguyên tắc bằng logic
+### 4.1. Expressing the Principle Logically
 
-Nếu ký hiệu `unsafeMethod` là method không thuộc `GET`, `HEAD`, `TRACE`, `OPTIONS` và `exemptExact` là ngoại lệ đã xác thực phạm vi:
+Let `unsafeMethod` denote methods outside `GET`, `HEAD`, `TRACE`, `OPTIONS`, and `exemptExact` denote the scope-verified exemption:
 
 ```text
 requireCsrf(request) =
@@ -139,15 +139,15 @@ exemptExact(request) =
     securityContract == "signed webhook, no browser-session auth"
 ```
 
-Đây là **biểu thức thiết kế**. Dòng `securityContract` không nhất thiết là một điều kiện mà request matcher tự đo được; hợp đồng này phải được thực thi bằng cấu hình authentication, security chain, filter xác minh chữ ký và kiểm thử. **Không** dùng một header tự khai báo như `X-Client-Type: webhook` làm bằng chứng duy nhất để miễn trừ CSRF, vì trang tấn công cũng có thể tạo request với thuộc tính do nó kiểm soát khi điều kiện trình duyệt cho phép.
+This is a **design expression**. The `securityContract` line is not necessarily something a request matcher can measure on its own; that contract must be enforced through authentication configuration, security chains, signature verification filters, and tests. **Never** use a self-declared header like `X-Client-Type: webhook` as sole proof to exempt CSRF, because an attack page can also initiate requests carrying attacker-influenced attributes under certain browser conditions.
 
-## 5. Servlet: miễn trừ đúng method và path
+## 5. Servlet: Exempting Exact Method and Path
 
-Trong Spring MVC/Servlet, cấu hình CSRF thuộc `HttpSecurity` và được thực thi bởi `CsrfFilter`.
+In Spring MVC/Servlet, CSRF configuration lives on `HttpSecurity` and is enforced by `CsrfFilter`.
 
-### 5.1. Giữ mặc định, thêm một ngoại lệ chính xác
+### 5.1. Keeping Defaults and Adding One Exact Exemption
 
-Đoạn code dưới đây dành cho ứng dụng dùng `DispatcherServlet` tại `/`, nơi `getServletPath()` trả về path như ví dụ. Matcher chỉ miễn trừ POST tới đúng endpoint. Việc kiểm tra chữ ký nằm ở filter/service riêng và phải diễn ra trước khi cập nhật dữ liệu.
+The snippet below applies to an application mounting `DispatcherServlet` at `/`, where `getServletPath()` returns paths as shown. The matcher exempts only POST to the exact endpoint. Signature verification lives in a separate filter/service and must run before any data updates.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -166,51 +166,51 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         .ignoringRequestMatchers(signedPaymentWebhook)
     );
 
-    // Cần thêm cấu hình authentication/authorization phù hợp;
-    // xác minh chữ ký/timestamp/replay của webhook vẫn bắt buộc.
+    // Appropriate authentication/authorization rules must be added;
+    // webhook signature/timestamp/replay verification remains mandatory.
     return http.build();
 }
 ```
 
-Cấu hình này **không tắt** CSRF cho `POST /orders`, `PATCH /account` hoặc `PUT /integrations/payment-events`. Trong ứng dụng có servlet mapping hoặc route mapping khác, cần thay bằng matcher tương thích với môi trường đó và kiểm thử các biến thể path thực tế.
+This configuration **does not disable** CSRF for `POST /orders`, `PATCH /account`, or `PUT /integrations/payment-events`. In applications with different servlet or route mappings, substitute a matcher compatible with that environment and test real path variants.
 
-**Không sử dụng** một trong các lối tắt sau khi có browser dùng cookie:
+**Do not use** any of the following shortcuts when browser cookies are in use:
 
 ```java
-// Rộng hơn hợp đồng: miễn trừ tất cả method và callback tương lai.
+// Broader than the contract: exempts all methods and future callbacks.
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/integrations/**"));
 
-// Rộng hơn hợp đồng: tất cả API, kể cả route dùng session/JWT cookie.
+// Broader than the contract: all APIs, including routes using session/JWT cookies.
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"));
 
-// Tắt CSRF trên cả chain có browser, không phân biệt method/route.
+// Disables CSRF across the entire browser chain regardless of method/route.
 http.csrf(csrf -> csrf.disable());
 ```
 
-Các đoạn trên là **phản ví dụ**, không phải những cấu hình cần chạy.
+The snippets above are **anti-patterns**, not configurations to deploy.
 
-### 5.2. Tại sao matcher CSRF không nên cố kiểm tra chữ ký?
+### 5.2. Why Should the CSRF Matcher Not Try to Verify Signatures?
 
-Một ý tưởng dễ mắc là chỉ miễn trừ CSRF khi request **có** header `X-Signature`:
+A tempting idea is to exempt CSRF only when the request **has** an `X-Signature` header:
 
 ```java
-// Không phải bằng chứng chữ ký hợp lệ:
+// Not proof of a valid signature:
 RequestMatcher unsafeExemption = request ->
     "POST".equals(request.getMethod())
         && "/integrations/payment-events".equals(request.getServletPath())
         && request.getHeader("X-Signature") != null;
 ```
 
-Header có mặt không đồng nghĩa chữ ký hợp lệ. Quan trọng hơn, trộn xác minh chữ ký vào request matcher của CSRF khiến thứ tự xử lý và lý do 403 khó kiểm soát. Hợp đồng đúng nên tách hai quyết định:
+Presence of a header does not mean a valid signature. More importantly, mixing signature checks into the CSRF request matcher obscures filter ordering and makes 403 causes harder to diagnose. A clean contract separates the two decisions:
 
-1. CSRF matcher nhận ra **request tới đúng webhook method và route** để miễn trừ token của browser.
-2. Cơ chế xác minh webhook kiểm tra chữ ký trên **body gốc**, timestamp, chống replay và quyền của đối tác **trước khi** thực thi tác động nghiệp vụ.
+1. The CSRF matcher recognizes **requests to the exact webhook method and route** to skip the browser token check.
+2. The webhook verifier validates the signature over the **raw body**, timestamp, replay protection, and partner authorization **before** executing business side effects.
 
-Một request webhook không có token CSRF vẫn phải **bị từ chối** khi sai chữ ký. Tùy cách thiết kế hệ thống, response có thể là 400/401/403; bài học cần chứng minh rằng lỗi đến từ bước xác minh chữ ký, không từ CSRF.
+A webhook request without a CSRF token must still be **rejected** if its signature is invalid. Depending on system design, the response may be 400/401/403; tests must prove the rejection came from signature verification, not CSRF.
 
-### 5.3. Khi nào nên tách security chain?
+### 5.3. When Should You Split Security Chains?
 
-Nếu ứng dụng có nhóm endpoint được truy cập **chỉ** bằng bearer token do client chủ động gắn header, có thể tạo một chain riêng. Ví dụ chỉ route POST chuyên dụng được xử lý bởi bearer-only chain, trong khi browser chain vẫn giữ CSRF mặc định.
+If an application has endpoints accessed **only** via bearer tokens explicitly attached by clients, you can create a separate chain. For example, only a dedicated POST route is handled by the bearer-only chain while the browser chain retains default CSRF protection.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -247,26 +247,26 @@ SecurityFilterChain browserChain(HttpSecurity http) throws Exception {
         .authorizeHttpRequests(auth -> auth
             .anyRequest().authenticated())
         .formLogin(Customizer.withDefaults());
-    // CSRF không bị disable ở browserChain.
+    // CSRF is not disabled in browserChain.
     return http.build();
 }
 ```
 
-Đây là **một thiết kế thay thế** cho trường hợp bearer-only đã được kiểm chứng, không phải đoạn cấu hình cần dán chồng lên ví dụ webhook mà không điều chỉnh rules. Trước khi áp dụng, cần xác nhận:
+This is an **alternative design** for a verified bearer-only case, not a snippet to stack onto the webhook example without adjusting rules. Before adopting it, confirm:
 
-- `POST /api/mobile/orders` thật sự chỉ xác thực bằng bearer; không có custom authentication filter dùng cookie/session fallback.
-- Chain có thứ tự ưu tiên đúng, không bị chain rộng khác bắt trước.
-- Các request không khớp method/path, như `PUT /api/mobile/orders`, đi vào chain khác và phải xử lý theo chính sách mong đợi.
-- Có cấu hình JWT decoder/trust và kiểm tra quyền phù hợp, đặc biệt issuer, audience và scope.
-- `SessionCreationPolicy.STATELESS` giúp giới hạn việc tạo/dùng HTTP session cho security context nhưng **một mình nó không chứng minh toàn bộ ứng dụng không thể xác thực bằng cookie**.
+- `POST /api/mobile/orders` genuinely authenticates only via bearer tokens, with no custom filter falling back to cookies/sessions.
+- The chain has the right priority order and is not shadowed by a broader preceding chain.
+- Requests not matching the method/path, such as `PUT /api/mobile/orders`, fall through to the other chain and follow the expected policy.
+- Proper JWT decoder/trust configuration and authorization checks—especially issuer, audience, and scope—are in place.
+- `SessionCreationPolicy.STATELESS` restricts creating/using HTTP sessions for the security context, but **by itself does not prove the entire application cannot authenticate via cookies**.
 
-Nếu muốn dùng một chain cho toàn bộ API bearer-only, chỉ mở rộng matcher sau khi đã kiểm kê mọi route và chứng minh cùng hợp đồng xác thực. Tên `/api/mobile/**` không tự bảo đảm an toàn.
+If you want one chain for an entire bearer-only API, expand the matcher only after inventorying every route and proving the same authentication contract. The name `/api/mobile/**` does not guarantee safety on its own.
 
-## 6. Reactive: ngoại lệ hẹp với `ServerWebExchangeMatcher`
+## 6. Reactive: Narrow Exemptions with `ServerWebExchangeMatcher`
 
-Spring WebFlux sử dụng `ServerHttpSecurity`, `SecurityWebFilterChain`, `CsrfWebFilter` và `ServerWebExchangeMatcher`. Nguyên tắc method + route + hợp đồng xác thực giữ nguyên, nhưng không dùng nguyên kiểu `RequestMatcher` của Servlet.
+Spring WebFlux uses `ServerHttpSecurity`, `SecurityWebFilterChain`, `CsrfWebFilter`, and `ServerWebExchangeMatcher`. The method + route + authentication contract principles remain identical, though Servlet's `RequestMatcher` type is not used directly.
 
-Ví dụ đặt điều kiện **yêu cầu CSRF** cho tất cả method không an toàn, **trừ** POST đúng đường dẫn callback thanh toán:
+Example configuring **CSRF requirement** for all unsafe methods **except** POST to the exact payment callback path:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -300,117 +300,117 @@ SecurityWebFilterChain reactiveSecurity(ServerHttpSecurity http) {
     http.csrf(csrf -> csrf
         .requireCsrfProtectionMatcher(requireCsrf));
 
-    // Authorization và xác minh chữ ký webhook được cấu hình riêng.
+    // Authorization and webhook signature verification are configured separately.
     return http.build();
 }
 ```
 
-Ở đây `requireCsrfProtectionMatcher` **thay thế** matcher yêu cầu CSRF mặc định. Ta chủ động mô phỏng quy tắc method an toàn và loại ngoại lệ hẹp, để những POST/PUT/PATCH/DELETE khác tiếp tục yêu cầu token. Đừng chuyển sang matcher chỉ xét path mà quên method.
+Here `requireCsrfProtectionMatcher` **replaces** the default CSRF requirement matcher. We explicitly reproduce the safe-method rule and exclude the narrow exemption so that other POST/PUT/PATCH/DELETE requests continue requiring a token. Do not switch to a path-only matcher that forgets the HTTP method.
 
-Có thể sử dụng các matcher dựng sẵn và tổ hợp bằng các toán tử matcher nếu phù hợp phiên bản Spring Security; điều thiết yếu là logic vẫn tương đương `unsafeMethod AND NOT exactException`. Trong môi trường nhiều `SecurityWebFilterChain`, các matcher ngoài cùng chọn chain; cần kiểm thử chain thực tế, không chỉ riêng biểu thức trên.
+You can use built-in matchers and combine them with matcher combinators where appropriate for your Spring Security version; the essential requirement is preserving logic equivalent to `unsafeMethod AND NOT exactException`. In multi-`SecurityWebFilterChain` environments, outer matchers select the chain; test actual chain routing rather than just the inner expression.
 
-### 6.1. Nếu endpoint dùng web session cookie
+### 6.1. What If an Endpoint Uses a Web Session Cookie?
 
-WebFlux không làm ứng dụng miễn nhiễm với CSRF. Nếu SPA gọi route bằng `WebSession`/cookie, browser vẫn có thể tự gửi cookie. Request thay đổi trạng thái phải được bảo vệ tương ứng. Một callback từ server đối tác có thể không cần token, còn API cùng module do browser gọi bằng cookie vẫn cần.
+WebFlux does not make an application immune to CSRF. If an SPA calls routes using `WebSession`/cookies, the browser still attaches cookies automatically. State-changing requests must be protected accordingly. A partner-server callback may not need a token, while an API in the same module called by a browser with cookies still does.
 
-## 7. Webhook: hợp đồng thay thế phải đủ mạnh
+## 7. Webhooks: The Alternative Contract Must Be Strong
 
-Khi bỏ CSRF cho webhook, hệ thống cần bảo đảm request đến từ chủ thể được cho phép và không bị phát lại. Một luồng điển hình:
+When removing CSRF for a webhook, the system must ensure requests come from an authorized sender and are not replayed. A typical flow:
 
 ```mermaid
 flowchart TD
-    A["POST đúng endpoint webhook"] --> B{"Method + route có khớp ngoại lệ CSRF?"}
-    B -- "Không" --> C["Áp dụng chính sách CSRF thông thường"]
-    B -- "Có" --> D{"Body, kích thước, format hợp lệ?"}
-    D -- "Không" --> Z["Từ chối"]
-    D -- "Có" --> E{"Xác minh chữ ký trên raw body + timestamp"}
-    E -- "Không" --> Z
-    E -- "Có" --> F{"Còn hiệu lực và không bị replay?"}
-    F -- "Không" --> Z
-    F -- "Có" --> G{"Sự kiện, tenant, giao dịch, quyền đối tác hợp lệ?"}
-    G -- "Không" --> Z
-    G -- "Có" --> H["Xử lý idempotent + ghi trạng thái"]
+    A["POST to exact webhook endpoint"] --> B{"Do method + route match CSRF exemption?"}
+    B -- "No" --> C["Apply standard CSRF policy"]
+    B -- "Yes" --> D{"Are body, size, and format valid?"}
+    D -- "No" --> Z["Reject"]
+    D -- "Yes" --> E{"Verify signature over raw body + timestamp"}
+    E -- "No" --> Z
+    E -- "Yes" --> F{"Within validity window and not replayed?"}
+    F -- "No" --> Z
+    F -- "Yes" --> G{"Are event, tenant, transaction, partner permissions valid?"}
+    G -- "No" --> Z
+    G -- "Yes" --> H["Idempotent processing + state update"]
 ```
 
-Các điểm triển khai quan trọng:
+Key implementation details:
 
-- Dùng thuật toán/định dạng chữ ký theo hợp đồng của nhà cung cấp; với HMAC, so sánh giá trị chữ ký theo cách chống timing leak và quản lý/luân chuyển secret an toàn.
-- Tính chữ ký trên **đúng dữ liệu nhà cung cấp đã ký** (thường là raw request body cùng timestamp), tránh parse rồi serialize lại khiến byte thay đổi.
-- Giới hạn thời gian chấp nhận timestamp; dùng event ID/nonce hoặc cơ chế phù hợp để phát hiện replay. Timestamp một mình không bảo đảm chống phát lại trong cửa sổ thời gian.
-- Kiểm tra event ID, loại sự kiện, tenant, invoice/order ID và quyền nguồn gửi; idempotency bảo đảm sự kiện hợp lệ gửi lặp không gây tác động nghiệp vụ hai lần.
-- Không tin địa chỉ IP hoặc hostname tự khai báo làm chứng cứ duy nhất; allowlist IP có thể là lớp bổ sung nếu bên cung cấp hỗ trợ dải địa chỉ tin cậy.
-- Không log secret, raw token hay dữ liệu nhạy cảm; log mã sự kiện và lý do từ chối phù hợp để chẩn đoán.
+- Use the signature algorithm/format defined in the provider's contract; for HMAC, compare signatures in constant time to prevent timing leaks and manage/rotate secrets securely.
+- Compute the signature over the **exact payload signed by the provider** (typically the raw request body plus timestamp), avoiding parse-and-reserialize steps that alter bytes.
+- Enforce a tight timestamp acceptance window; use event IDs/nonces or an equivalent mechanism to detect replays. A timestamp alone does not prevent replay within the validity window.
+- Validate event ID, event type, tenant, invoice/order ID, and sender authority; idempotency ensures legitimate retried deliveries do not apply business side effects twice.
+- Do not rely solely on IP addresses or self-reported hostnames; IP allowlisting can serve as an auxiliary layer if the provider publishes trusted ranges.
+- Never log secrets, raw tokens, or sensitive payloads; log event IDs and controlled rejection reasons for diagnostics.
 
-Việc cho phép endpoint webhook nhận request chưa có Spring Security principal có thể đòi một rule authorization phù hợp, nhưng `permitAll` cho route đó **không thay thế** bước xác minh chữ ký của nghiệp vụ. Bước này phải xảy ra trước mọi thay đổi trạng thái.
+Allowing a webhook endpoint to accept requests without a Spring Security principal may require a suitable authorization rule, but `permitAll` on that route **does not replace** business-level signature verification. Verification must execute before any state changes.
 
-## 8. Bearer-only API: xác thực đúng loại client
+## 8. Bearer-Only APIs: Authenticating the Right Client Type
 
-Tình huống thực tế: ứng dụng mobile gọi API bằng access token. Thiết kế miễn trừ chỉ hợp lý nếu **mọi đường xác thực mà endpoint chấp nhận** đều độc lập với credential browser tự gửi.
+Practical scenario: a mobile app calls an API using an access token. An exemption is sound only if **every authentication path accepted by the endpoint** is independent of browser-auto-sent credentials.
 
-| Tình huống gọi | Kỳ vọng |
+| Call Scenario | Expectation |
 |---|---|
-| `POST /api/mobile/orders`, bearer hợp lệ, không CSRF token | Được xác thực và xử lý theo quyền/nghiệp vụ |
-| Cùng route, bearer sai/hết hạn | Bị từ chối theo authentication, dù không cần CSRF |
-| Cùng route, chỉ có session cookie của browser | **Không** được xác thực nhờ cookie fallback |
-| Cùng route, có cả cookie và bearer sai | Không được “rơi xuống” session cookie để vượt qua bearer authentication |
-| `POST /orders`, browser có session cookie nhưng không CSRF token | Bị chặn CSRF trong browser chain |
-| `PUT /api/mobile/orders`, không thuộc ngoại lệ POST chuyên dụng | Theo chính sách chain còn lại; không tự động được miễn trừ |
+| `POST /api/mobile/orders`, valid bearer, no CSRF token | Authenticated and processed per permissions/business logic |
+| Same route, invalid/expired bearer | Rejected by authentication, even without CSRF |
+| Same route, browser session cookie only | **Not** authenticated via cookie fallback |
+| Same route, both cookie and invalid bearer | Must not "fall back" to session cookie to bypass bearer authentication |
+| `POST /orders`, browser with session cookie, no CSRF token | Blocked by CSRF in the browser chain |
+| `PUT /api/mobile/orders`, outside dedicated POST exemption | Follows remaining chain policy; not automatically exempted |
 
-**Cảnh báo về cookie JWT:** Nếu backend đọc JWT từ cookie và browser tự đính kèm cookie, endpoint có nguy cơ CSRF bất kể server có lưu session hay không. `SessionCreationPolicy.STATELESS` không biến một cookie tự gửi thành bearer header do ứng dụng chủ động thêm.
+**JWT cookie warning:** If the backend reads a JWT from a cookie and the browser attaches that cookie automatically, the endpoint has CSRF risk regardless of whether the server stores sessions. `SessionCreationPolicy.STATELESS` does not turn an auto-sent cookie into an explicitly attached bearer header.
 
-**Không lấy sự hiện diện của header `Authorization` làm điều kiện duy nhất để bỏ CSRF trên một route hỗn hợp.** Header có thể không hợp lệ; nếu logic xác thực fallback sang cookie session, trình duyệt vẫn có thể thực hiện request không mong muốn. Cần tách chain hoặc vô hiệu hóa fallback theo một hợp đồng rõ ràng, rồi kiểm thử.
+**Never use the mere presence of an `Authorization` header as the sole condition to skip CSRF on a mixed route.** The header might be invalid; if authentication falls back to a session cookie, a browser can still execute unwanted requests. Split chains or disable fallback under an explicit contract, then test it.
 
-## 9. Callback SSO, GraphQL và các endpoint dùng chung
+## 9. SSO Callbacks, GraphQL, and Shared Endpoints
 
-Ngoại lệ theo đường dẫn thường dễ bị áp dụng quá rộng ở những khu vực sau.
+Path-based exemptions are frequently over-applied in the following areas.
 
-### 9.1. Callback của identity provider
+### 9.1. Identity Provider Callbacks
 
-Một số callback OAuth2/OIDC/SAML có cơ chế bảo vệ giao thức riêng, ví dụ `state`, `nonce` hoặc chữ ký và liên kết response với phiên/luồng đăng nhập. Không thể áp dụng nguyên mẫu webhook HMAC cho mọi callback SSO. Nếu endpoint callback cần miễn trừ CSRF theo flow cụ thể, xác định chính xác method, route, protocol binding và cơ chế kiểm tra tính hợp lệ; không miễn trừ toàn bộ `/login/**` hoặc `/callbacks/**` chỉ dựa vào tên thư mục.
+Some OAuth2/OIDC/SAML callbacks carry protocol-specific defenses such as `state`, `nonce`, or signatures binding responses to the login session/flow. You cannot blindly copy an HMAC webhook pattern onto every SSO callback. If a callback endpoint requires a CSRF exemption for a specific flow, identify the exact method, route, protocol binding, and validation mechanism; never exempt all of `/login/**` or `/callbacks/**` based purely on directory naming.
 
 ### 9.2. GraphQL
 
-`POST /graphql` thường được dùng cho cả query và mutation. Matcher chỉ theo method/path **không biết** operation trong body có thay đổi trạng thái hay không. Nếu endpoint chấp nhận cookie session, miễn trừ POST trên toàn bộ route sẽ khiến mutation mất kiểm tra CSRF. Giữ bảo vệ mặc định, hoặc thiết kế lại route/credential tách biệt với bằng chứng đủ mạnh.
+`POST /graphql` often serves both queries and mutations. A method/path matcher **cannot know** whether the operation in the body mutates state. If the endpoint accepts session cookies, exempting POST across the whole route strips CSRF protection from mutations. Keep default protection, or redesign routes/credentials separately with solid justification.
 
-### 9.3. RPC hoặc các route “action” tổng quát
+### 9.3. RPC or Generic "Action" Routes
 
-`POST /actions`, `POST /rpc` và các proxy endpoint có thể xử lý nhiều lệnh theo payload. Một ngoại lệ cho toàn route áp dụng lên mọi action, kể cả những action được bổ sung sau này. Nếu máy gọi chỉ cần một loại hành động, tách route dành riêng hoặc kiểm soát hợp đồng ở tầng auth và router thích hợp.
+`POST /actions`, `POST /rpc`, and proxy endpoints handle diverse commands via payload. Exempting the entire route applies to every action, including ones added later. If machine callers only need specific actions, split dedicated routes or enforce strict contracts at the auth and router layers.
 
-### 9.4. Method override và redirect
+### 9.4. Method Overrides and Redirects
 
-Nếu filter hỗ trợ `X-HTTP-Method-Override` hoặc tham số `_method`, kiểm tra method **sau các lớp xử lý thực tế**; cấu hình sai thứ tự filter có thể làm hành vi đánh giá khác dự kiến. Redirect 307/308 có thể giữ nguyên method/body; xét cả luồng điều hướng nếu client có thể được chuyển sang URL khác. Không dùng GET để thực hiện thay đổi trạng thái chỉ để tránh CSRF.
+If a filter supports `X-HTTP-Method-Override` or `_method` parameters, verify the method **after actual processing layers**; misordered filters can cause checks to evaluate differently than expected. 307/308 redirects preserve method and body; evaluate redirect flows if clients may be redirected to another URL. Never use GET to perform state changes just to avoid CSRF.
 
-## 10. Ma trận kiểm thử: chứng minh ngoại lệ hẹp
+## 10. Test Matrix: Proving the Exemption Is Narrow
 
-Giả định chính sách:
+Policy assumptions:
 
-- Web browser xác thực bằng session cookie và mọi method không an toàn đều yêu cầu CSRF.
-- Chỉ `POST /integrations/payment-events` được miễn CSRF theo hợp đồng chữ ký.
-- `POST /api/mobile/orders` được xử lý bởi bearer-only chain có kiểm chứng, không dùng session fallback.
-- Các route khác vẫn đi qua browser chain với CSRF mặc định.
+- Web browsers authenticate with session cookies and all unsafe methods require CSRF.
+- Only `POST /integrations/payment-events` is CSRF-exempt under a signature contract.
+- `POST /api/mobile/orders` is handled by a verified bearer-only chain with no session fallback.
+- Other routes go through the browser chain with default CSRF enabled.
 
-| Test case | Kỳ vọng bảo vệ |
+| Test Case | Protection Expectation |
 |---|---|
-| Browser `POST /orders`, session hợp lệ, thiếu token | Bị từ chối bởi CSRF |
-| Browser `POST /orders`, token sai | Bị từ chối bởi CSRF |
-| Browser `POST /orders`, token hợp lệ và đủ quyền | Đi tiếp tới nghiệp vụ |
-| `POST /integrations/payment-events`, chữ ký hợp lệ, không CSRF token | Được đi qua CSRF và xử lý theo hợp đồng webhook |
-| Cùng webhook, chữ ký sai | Bị chặn bởi bước xác minh chữ ký |
-| Cùng webhook, request replay | Bị chặn hoặc xử lý trùng theo hợp đồng, không gây tác động hai lần |
-| `PUT /integrations/payment-events`, không token | Không thuộc ngoại lệ; chịu chính sách CSRF mặc định |
-| `POST /integrations/payment-events/42`, không token | Không thuộc ngoại lệ |
-| `POST /integrations/payment-events-test`, không token | Không thuộc ngoại lệ |
-| `POST /api/mobile/orders`, bearer hợp lệ, không token CSRF | Đi tiếp theo bearer-only chain |
-| `POST /api/mobile/orders`, chỉ có session cookie hợp lệ | Không được xác thực bằng cookie |
-| `POST /api/mobile/orders`, bearer sai kèm cookie hợp lệ | Không fallback sang session |
-| `GET /orders`, không token CSRF | Không bị chặn chỉ vì thiếu CSRF token |
-| Path có context prefix/encoding hoặc đi qua proxy rewrite | Matcher hoạt động theo đường dẫn ứng dụng thực tế, không tạo vùng miễn trừ mới |
+| Browser `POST /orders`, valid session, missing token | Rejected by CSRF |
+| Browser `POST /orders`, invalid token | Rejected by CSRF |
+| Browser `POST /orders`, valid token and sufficient permissions | Proceeds to business logic |
+| `POST /integrations/payment-events`, valid signature, no CSRF token | Passes CSRF and processed per webhook contract |
+| Same webhook, invalid signature | Blocked by signature verification |
+| Same webhook, replayed request | Blocked or deduplicated per contract; no duplicate side effect |
+| `PUT /integrations/payment-events`, no token | Outside exemption; subject to default CSRF policy |
+| `POST /integrations/payment-events/42`, no token | Outside exemption |
+| `POST /integrations/payment-events-test`, no token | Outside exemption |
+| `POST /api/mobile/orders`, valid bearer, no CSRF token | Proceeds via bearer-only chain |
+| `POST /api/mobile/orders`, valid session cookie only | Not authenticated by cookie |
+| `POST /api/mobile/orders`, invalid bearer with valid cookie | Does not fall back to session |
+| `GET /orders`, no CSRF token | Not blocked solely for missing CSRF token |
+| Path with context prefix/encoding or behind proxy rewrite | Matcher operates on real application path without creating new exempt zones |
 
-Các test negative quan trọng ngang test positive. Chỉ chứng minh webhook đúng hoạt động khi thiếu CSRF token là **chưa đủ**; còn phải chứng minh một request gần giống webhook **không** nhận được ngoại lệ.
+Negative tests are just as important as positive tests. Proving that a valid webhook works without a CSRF token is **not enough**; you must also prove that near-match requests **do not** receive the exemption.
 
-### 10.1. Servlet: kiểm thử ranh giới method và path với MockMvc
+### 10.1. Servlet: Testing Method and Path Boundaries with MockMvc
 
-Giả định test đã bật Spring Security filter và mock user có quyền nghiệp vụ. Đây là phần kiểm thử **biên ngoại lệ**; test chữ ký webhook phải dùng fixture hợp lệ theo nhà cung cấp cụ thể.
+Assume tests enable Spring Security filters and mock a user with business permissions. This tests **exemption boundaries**; webhook signature tests must use valid provider-specific fixtures.
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -440,13 +440,13 @@ void differentMethodOnWebhookPathIsNotExempt() throws Exception {
 }
 ```
 
-Các test trên chỉ chứng minh trường hợp thiếu token bị CSRF từ chối nếu request không bị một filter khác chặn trước. Bổ sung test với `csrf()` hợp lệ, cùng user và quyền, để xác nhận nguyên nhân. Với webhook đúng method/path, gửi request **không** có CSRF token nhưng có chữ ký hợp lệ để xác minh nó đến được handler; gửi chữ ký sai để xác minh bước xác thực webhook hoạt động.
+These tests prove missing tokens are rejected by CSRF only if the request is not blocked earlier by another filter. Pair them with a valid `csrf()` test for the same user and permissions to confirm the cause. For the exact webhook method/path, send a request **without** a CSRF token but with a valid signature to verify it reaches the handler, and send an invalid signature to verify webhook authentication rejects it.
 
-Nếu controller trả `404 Not Found` do path gần giống không tồn tại, phép thử sẽ không chứng minh CSRF đang bảo vệ: tùy thứ tự filter, CSRF thường chặn unsafe request trước khi routing, nhưng không nên coi mọi 403/404 là bằng chứng riêng rẽ. Nên kiểm tra bằng Spring Security test instrumentation/log hoặc fixture có route đích được kiểm soát.
+If a controller returns `404 Not Found` because a lookalike path does not exist, the test alone does not prove CSRF protection is active: depending on filter order, CSRF normally blocks unsafe requests before routing, yet you should not treat every 403/404 as isolated proof. Verify using Spring Security test instrumentation/logs or controlled target route fixtures.
 
-### 10.2. Reactive: kiểm thử ranh giới với WebTestClient
+### 10.2. Reactive: Testing Boundaries with WebTestClient
 
-Giả định `WebTestClient` được cấu hình đi qua `SecurityWebFilterChain`:
+Assume `WebTestClient` is configured to pass through `SecurityWebFilterChain`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -468,55 +468,55 @@ void reactiveDifferentMethodIsNotExempt() {
 }
 ```
 
-Để kiểm tra trường hợp positive, thêm `mutateWith(csrf())` cho route browser được bảo vệ và đưa đủ body/quyền để request đi tiếp; với webhook đúng route thì gửi chữ ký hợp lệ, không gửi CSRF token. Cần xác minh **chỉ** route webhook được bỏ CSRF khi trình tự matcher được thực thi.
+For positive cases, add `mutateWith(csrf())` on protected browser routes along with valid payload/permissions; on the exact webhook route, send a valid signature without a CSRF token. Verify that **only** the webhook route skips CSRF when the matcher sequence executes.
 
-### 10.3. Kiểm thử browser thực tế
+### 10.3. Real Browser Testing
 
-Ngoài integration test, có thể thiết lập tình huống kiểm tra an toàn trên môi trường thử nghiệm:
+Alongside integration tests, you can verify safely in a staging environment:
 
-1. Đăng nhập ứng dụng như một user thử nghiệm bằng browser với session cookie.
-2. Gửi POST thay đổi trạng thái từ luồng hợp lệ với token; xác nhận thành công và quyền nghiệp vụ.
-3. Tạo form cross-site thử nghiệm gửi cùng POST nhưng thiếu token; xác nhận thao tác bị chặn, không có thay đổi dữ liệu.
-4. Thử gửi POST đến endpoint webhook đúng path nhưng không có chữ ký; xác nhận hệ thống **không** thực thi nghiệp vụ dù CSRF được miễn.
-5. Thử cookie-only và bearer sai vào endpoint mobile để bảo đảm không tồn tại session fallback.
+1. Log into the application as a test user in a browser using a session cookie.
+2. Submit a state-changing POST from the legitimate UI with a token; verify success and authorization.
+3. Create a test cross-site form sending the same POST without a token; verify the action is blocked with no data changes.
+4. Send a POST to the exact webhook endpoint without a signature; verify the system **does not** execute business logic despite the CSRF exemption.
+5. Test cookie-only and invalid-bearer calls to the mobile endpoint to confirm no session fallback exists.
 
-Cấu hình `SameSite` và CORS có thể khiến một số request thử nghiệm không mang cookie hoặc không đi tiếp; ghi nhận điều đó như **một lớp phòng vệ bổ sung**, nhưng vẫn xác minh riêng CSRF matcher trong test có session/credential phù hợp. CSP, HSTS và security headers bảo vệ các khía cạnh khác của trình duyệt/đường truyền; chúng không thay thế hợp đồng miễn trừ CSRF.
+`SameSite` and CORS may prevent some test requests from carrying cookies or completing; record those as **additional defense layers**, while still verifying the CSRF matcher independently in tests with appropriate sessions/credentials. CSP, HSTS, and security headers protect other browser/transport aspects; they do not replace the CSRF exemption contract.
 
-## 11. Chẩn đoán khi request bị 403 hoặc ngoại lệ hoạt động sai
+## 11. Diagnosing 403s or Misbehaving Exemptions
 
-### 11.1. “Webhook đúng route vẫn nhận 403”
+### 11.1. "Valid Webhook Route Still Returns 403"
 
-Đừng mặc định là CSRF matcher sai. Kiểm tra lần lượt:
+Do not immediately assume the CSRF matcher is wrong. Check in order:
 
-1. Request đã vào security chain nào? Có chain khác khớp trước không?
-2. Method và đường dẫn mà matcher quan sát có đúng như hợp đồng không?
-3. 403 do `CsrfFilter`/`CsrfWebFilter`, do authorization, HTTP firewall, hay do logic kiểm tra chữ ký?
-4. Chữ ký được tính trên raw body đúng chuẩn hay body đã bị middleware biến đổi?
-5. Timestamp, clock skew, replay cache, tenant và event scope có hợp lệ không?
+1. Which security chain did the request enter? Did another chain match first?
+2. Do the method and path seen by the matcher match the contract?
+3. Did the 403 come from `CsrfFilter`/`CsrfWebFilter`, authorization, the HTTP firewall, or signature verification logic?
+4. Was the signature computed over the exact raw body, or did middleware alter the body?
+5. Are timestamp, clock skew, replay cache, tenant, and event scope valid?
 
-Chẩn đoán bằng log có kiểm soát, không in token hoặc khóa ký vào log.
+Diagnose using controlled logs without printing tokens or signing keys.
 
-### 11.2. “POST browser không token vẫn thành công”
+### 11.2. "Browser POST Without Token Still Succeeds"
 
-Cần xem đây là dấu hiệu nguy hiểm nếu route dùng cookie:
+Treat this as a critical red flag on cookie-authenticated routes:
 
-1. Có `csrf.disable()` trong chain đang xử lý không?
-2. `ignoringRequestMatchers` có wildcard quá rộng không?
-3. `requireCsrfProtectionMatcher` có bị thay thế bằng matcher chỉ xét vài route/method không?
-4. Request có được xử lý bởi bearer-only chain trước browser chain không?
-5. Test có thật sự tích hợp filter chain hay đang gọi controller trực tiếp?
+1. Is `csrf.disable()` present in the active chain?
+2. Does `ignoringRequestMatchers` contain an overly broad wildcard?
+3. Was `requireCsrfProtectionMatcher` replaced by one checking only a few routes/methods?
+4. Was the request caught by a bearer-only chain ahead of the browser chain?
+5. Does the test actually run the filter chain, or is it calling the controller directly?
 
-### 11.3. “PUT cùng path webhook cũng được bỏ qua CSRF”
+### 11.3. "PUT on Webhook Path Also Skips CSRF"
 
-Nguyên nhân thường là matcher chỉ xét path. Sửa ngoại lệ thành điều kiện **POST && exact path** và thêm regression test. Nếu API còn nhận PUT từ client máy hợp lệ, hãy viết một hợp đồng riêng, có cùng độ chặt về authentication, thay vì nới wildcard mà không đánh giá.
+Usually caused by a path-only matcher. Fix the exemption to **POST && exact path** and add a regression test. If the API also accepts PUT from legitimate machine clients, write a separate contract with equally strict authentication instead of widening a wildcard unexamined.
 
-### 11.4. “Exemption bị sai khi triển khai sau reverse proxy”
+### 11.4. "Exemption Fails Behind a Reverse Proxy"
 
-Kiểm tra context path, servlet mapping, cấu hình forwarded headers và route rewrite. Dùng matcher theo path mà ứng dụng nhận sau proxy; kiểm thử URL công khai và đường dẫn nội bộ tương ứng. HTTP firewall có thể từ chối path encoded bất thường trước CSRF; giữ phòng vệ này và chỉ nới chính sách khi có lý do, kiểm thử rõ ràng.
+Check context path, servlet mapping, forwarded headers config, and route rewrites. Match against the path the application receives behind the proxy, and test both public URLs and internal paths. The HTTP firewall may reject unusually encoded paths ahead of CSRF; retain that defense and relax policies only with explicit justification and testing.
 
-## 12. Tình huống thực hành: thu hẹp một ngoại lệ rộng
+## 12. Hands-on Scenario: Narrowing a Broad Exemption
 
-Đội phát triển có cấu hình:
+A development team has this configuration:
 
 ```java
 http.csrf(csrf -> csrf
@@ -524,27 +524,27 @@ http.csrf(csrf -> csrf
 );
 ```
 
-Hệ thống có năm luồng:
+The system has five flows:
 
-| Luồng | Request | Xác thực |
+| Flow | Request | Authentication |
 |---|---|---|
-| A | `POST /api/profile/email` | SPA sử dụng session cookie |
-| B | `POST /api/mobile/orders` | Mobile dùng bearer header duy nhất |
-| C | `POST /hooks/payments` | Payment provider ký HMAC |
-| D | `POST /hooks/admin/rebuild` | Dashboard quản trị dùng session cookie |
-| E | `GET /hooks/payments` | Endpoint health chỉ đọc |
+| A | `POST /api/profile/email` | SPA using session cookie |
+| B | `POST /api/mobile/orders` | Mobile using bearer header only |
+| C | `POST /hooks/payments` | Payment provider HMAC signature |
+| D | `POST /hooks/admin/rebuild` | Admin dashboard using session cookie |
+| E | `GET /hooks/payments` | Read-only health endpoint |
 
-**Bài tập:** Viết quyết định CSRF cho từng luồng; đề xuất ngoại lệ hẹp và những kiểm thử phải có.
+**Exercise:** Write the CSRF decision for each flow; propose narrow exemptions and required tests.
 
-**Gợi ý giải:**
+**Suggested Solution:**
 
-- **A:** Giữ CSRF vì browser tự đính kèm cookie khi gửi POST.
-- **B:** Có thể tách chain bearer-only hoặc miễn trừ đúng route/method nếu đã chứng minh server không có session fallback. Vẫn cần kiểm tra JWT và quyền.
-- **C:** Chỉ miễn trừ `POST /hooks/payments`; bảo vệ bằng chữ ký, timestamp, anti-replay, idempotency và phân quyền nguồn sự kiện.
-- **D:** Giữ CSRF và kiểm tra quyền admin; wildcard `/hooks/**` hiện tại vô tình loại bỏ CSRF cho hành động quản trị.
-- **E:** Không yêu cầu token CSRF vì GET là method an toàn theo mặc định; vẫn cần đảm bảo health endpoint chỉ đọc và áp dụng authorization phù hợp nếu có dữ liệu nhạy cảm.
+- **A:** Keep CSRF because the browser automatically attaches cookies on POST.
+- **B:** Can split into a bearer-only chain or exempt the exact route/method once proven the server has no session fallback. Still requires JWT validation and authorization.
+- **C:** Exempt only `POST /hooks/payments`; protect via signature, timestamp, anti-replay, idempotency, and event-source authorization.
+- **D:** Keep CSRF and enforce admin authorization; the current `/hooks/**` wildcard accidentally strips CSRF from an admin action.
+- **E:** No CSRF token required because GET is a safe method by default; still ensure the health endpoint is read-only and apply authorization if it exposes sensitive data.
 
-Cấu hình khởi đầu an toàn cho phần webhook của hệ thống Servlet:
+Safe starting configuration for the webhook portion in Servlet:
 
 ```java
 RequestMatcher paymentsPost = request ->
@@ -554,20 +554,20 @@ RequestMatcher paymentsPost = request ->
 http.csrf(csrf -> csrf.ignoringRequestMatchers(paymentsPost));
 ```
 
-Phần bearer-only được thiết kế riêng sau khi xác minh hợp đồng xác thực; không thêm vội `/api/mobile/**` vào ngoại lệ nếu chưa kiểm tra toàn bộ client và security chain. Ma trận test phải chứng minh A và D bị chặn khi thiếu token, C chỉ qua khi chữ ký hợp lệ, B không nhận cookie fallback và PUT tới C không được exempt.
+Design the bearer-only portion separately after verifying its authentication contract; do not hastily add `/api/mobile/**` to the exemption before inspecting all clients and security chains. Your test matrix must prove A and D are blocked without tokens, C passes only with a valid signature, B rejects cookie fallback, and PUT to C is not exempted.
 
-## 13. Checklist review một ngoại lệ CSRF
+## 13. Checklist for Reviewing a CSRF Exemption
 
-- [ ] Có hợp đồng diễn đạt **vì sao** endpoint không cần CSRF dựa trên cách credential thực sự được gửi và được server chấp nhận.
-- [ ] Method được ràng buộc chính xác; ngoại lệ không tự mở rộng sang PUT/PATCH/DELETE mới.
-- [ ] Path chính xác và tương thích với router/servlet mapping; path con và path gần giống không khớp.
-- [ ] Endpoint được miễn trừ không chấp nhận session cookie, cookie JWT hoặc Basic browser credential làm đường xác thực không được kiểm soát.
-- [ ] Cơ chế thay thế được thực thi trước nghiệp vụ: chữ ký webhook, bearer-only authentication, mTLS hoặc bảo vệ giao thức SSO phù hợp.
-- [ ] Có kiểm tra replay/timestamp/idempotency cho callback có nguy cơ phát lại.
-- [ ] Đã xác minh security chain được chọn và thứ tự chain; CSRF vẫn bật trên browser-session chain.
-- [ ] Có test positive và negative cho method, path, cookie fallback, chữ ký sai, token thiếu/sai/đúng.
-- [ ] Có test dưới context path/proxy hoặc môi trường gần production khi routing phức tạp.
-- [ ] Các lớp CORS, HTTP firewall, CSP, HSTS, headers, session và authorization được giữ đúng vai trò.
-- [ ] Có chủ sở hữu ngoại lệ và nguyên tắc đánh giá lại nếu client, credential hoặc endpoint thay đổi.
+- [ ] A documented contract states **why** the endpoint needs no CSRF based on how credentials are actually sent and accepted by the server.
+- [ ] The HTTP method is strictly bound; the exemption does not automatically extend to new PUT/PATCH/DELETE methods.
+- [ ] The path is exact and compatible with the router/servlet mapping; subpaths and lookalike paths do not match.
+- [ ] The exempted endpoint does not accept session cookies, JWT cookies, or browser Basic credentials as an unchecked auth path.
+- [ ] Alternative defenses execute before business logic: webhook signatures, bearer-only auth, mTLS, or appropriate SSO protocol checks.
+- [ ] Replay/timestamp/idempotency controls are in place for replay-prone callbacks.
+- [ ] Selected security chain and chain ordering are verified; CSRF remains enabled on the browser-session chain.
+- [ ] Positive and negative tests cover method, path, cookie fallback, bad signatures, and missing/invalid/valid tokens.
+- [ ] Tested under context path/proxy or production-like environments when routing is non-trivial.
+- [ ] CORS, HTTP firewall, CSP, HSTS, headers, sessions, and authorization remain properly scoped to their roles.
+- [ ] An owner and re-evaluation rule exist in case clients, credentials, or endpoints change.
 
-**Ghi nhớ:** Một ngoại lệ CSRF an toàn là lời khẳng định có thể kiểm chứng: **đúng method, đúng route, đúng cơ chế xác thực, không có đường credential tự gửi bị bỏ sót**. Chỉ mở phạm vi khi hợp đồng thật sự thay đổi và đã có kiểm thử chứng minh ranh giới mới.
+**Remember:** A safe CSRF exemption is a verifiable claim: **right method, right route, right authentication mechanism, and no overlooked auto-sent credential path.** Widen the scope only when the contract genuinely changes and tests prove the new boundary.

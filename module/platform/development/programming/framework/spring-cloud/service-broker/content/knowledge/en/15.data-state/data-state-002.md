@@ -1,61 +1,61 @@
-# Khóa dữ liệu theo nền tảng, khách hàng và định danh OSB
+# Data Keying by Platform, Tenant, and OSB Identifiers
 
-Một service broker có thể phục vụ nhiều nền tảng, nhiều khách hàng và nhiều service instance cùng lúc. Các nền tảng có thể tạo ra những chuỗi định danh giống nhau trong các phạm vi khác nhau; một tenant cũng có thể có nhiều organization, space, project hoặc namespace. Nếu broker chỉ dùng một ID bên ngoài để tìm bản ghi, request có thể truy cập nhầm tài nguyên của khách hàng khác hoặc tạo dữ liệu trùng.
+A service broker can serve multiple platforms, multiple customers, and multiple service instances simultaneously. Platforms can generate identical identifier strings across different scopes; a tenant can also have multiple organizations, spaces, projects, or namespaces. If the broker uses only an external ID to look up a record, a request may access another customer's resource by mistake or create duplicate data.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, mô hình khóa dữ liệu cần phân biệt rõ danh tính platform, tenant nội bộ, phạm vi tài nguyên và các ID của Open Service Broker API (OSB API). Mỗi định danh phải có phạm vi duy nhất được xác định bằng hợp đồng tích hợp; khóa nội bộ phải đủ ổn định để liên kết instance, binding, operation và tài nguyên backend. Việc thiết kế đúng khóa và ràng buộc dữ liệu giúp broker cô lập tenant, xử lý request lặp, mở rộng nhiều nền tảng và khôi phục trạng thái sau lỗi.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the data keying model needs to clearly distinguish platform identity, internal tenant, resource scope, and Open Service Broker API (OSB API) IDs. Every identifier must have a uniqueness scope defined by the integration contract; internal keys must be stable enough to link instances, bindings, operations, and backend resources. Designing proper keys and data constraints helps the broker isolate tenants, handle duplicate requests, scale across multiple platforms, and recover state after failures.
 
-## 1. Vì sao phải xác định phạm vi của khóa?
+## 1. Why define the scope of a key?
 
-Giả sử broker tích hợp hai nền tảng Cloud Foundry khác nhau. Cả hai có thể gửi instance ID là chuỗi giống nhau, ví dụ **orders-db-prod**. Nếu bảng service instance chỉ có một cột instance_id và broker giả định giá trị này duy nhất toàn hệ thống, request từ nền tảng thứ hai có thể va chạm với bản ghi của nền tảng thứ nhất.
+Suppose a broker integrates with two different Cloud Foundry platforms. Both might send the same instance ID string, for example **orders-db-prod**. If the service instance table only has an `instance_id` column and the broker assumes this value is globally unique, a request from the second platform could collide with the first platform's record.
 
-Tương tự, Kubernetes cluster A và cluster B đều có namespace **orders**; một cluster cũng có thể có nhiều tenant cùng dùng tên project hoặc workload giống nhau. Tên hiển thị hoặc ID do platform cấp chỉ có ý nghĩa trong phạm vi mà platform bảo đảm.
+Similarly, Kubernetes cluster A and cluster B both have a namespace **orders**; a single cluster can also have multiple tenants using the same project or workload names. Display names or platform-assigned IDs are only meaningful within the scope guaranteed by that platform.
 
-Ví dụ về các phạm vi khác nhau:
+Examples of different scopes:
 
-| Định danh | Phạm vi có thể áp dụng | Rủi ro nếu dùng đơn lẻ |
+| Identifier | Applicable scope | Risk if used alone |
 |---|---|---|
-| platform ID | Một broker registration hoặc một platform đã xác thực | Trộn dữ liệu từ hai nền tảng |
-| organization GUID | Một Cloud Foundry foundation | Trùng GUID ở foundation khác hoặc mất ngữ cảnh nguồn |
-| space GUID | Một foundation, thường thuộc organization | Dùng sai scope khi chỉ tra theo space |
-| cluster ID | Một hệ thống quản trị Kubernetes | Nhầm cluster hoặc registration |
-| namespace | Bên trong một cluster | Tên giống nhau ở nhiều cluster |
-| tenant ID | Phạm vi nội bộ do broker quản lý | Nhầm tenant nếu lấy trực tiếp từ request |
-| service instance ID | Theo phạm vi ID mà platform và broker thống nhất | Va chạm hoặc truy cập nhầm instance |
-| binding ID | Theo phạm vi binding mà broker quy định | Ghi đè binding của consumer khác |
-| backend resource ID | Hệ thống backend/provider | Nhầm resource giữa provider, region hoặc account |
+| platform ID | A broker registration or an authenticated platform | Mixing data from two platforms |
+| organization GUID | A Cloud Foundry foundation | Duplicate GUID in another foundation or losing source context |
+| space GUID | A foundation, usually belonging to an organization | Wrong scope when querying by space alone |
+| cluster ID | A Kubernetes management system | Confusing clusters or registrations |
+| namespace | Inside a cluster | Identical names across multiple clusters |
+| tenant ID | Internal scope managed by the broker | Confusing tenants if taken directly from the request |
+| service instance ID | Per the ID scope agreed between platform and broker | Collision or accessing the wrong instance |
+| binding ID | Per the binding scope defined by the broker | Overwriting another consumer's binding |
+| backend resource ID | Backend/provider system | Confusing resources across providers, regions, or accounts |
 
-Một khóa tốt trả lời được hai câu hỏi: **đối tượng này là gì?** và **đối tượng này thuộc phạm vi nào?** Khi một ID không có ý nghĩa toàn cục, khóa tra cứu phải kết hợp nó với platform, tenant hoặc parent resource thích hợp.
+A good key answers two questions: **what is this object?** and **which scope does this object belong to?** When an ID does not have global meaning, the lookup key must combine it with the appropriate platform, tenant, or parent resource.
 
-## 2. Phân biệt định danh bên ngoài và khóa nội bộ
+## 2. Distinguishing external identifiers from internal keys
 
-Broker nhận các ID từ OSB API và từ platform tích hợp, nhưng không nên dùng tất cả chúng làm primary key của mọi bảng. Nên có khóa nội bộ ổn định, thường là UUID hoặc kiểu khóa do database quản lý, rồi lưu các ID bên ngoài trong các cột có unique constraint theo phạm vi.
+The broker receives IDs from the OSB API and from the integrated platform, but should not use all of them as primary keys across every table. It is better to have a stable internal key, typically a UUID or database-managed key type, and store external IDs in columns with scoped unique constraints.
 
-Có thể phân thành ba nhóm:
+They can be classified into three groups:
 
-1. **Định danh catalog:** service ID và plan ID do broker công bố. Chúng là một phần của hợp đồng catalog và cần ổn định qua các lần triển khai.
-2. **Định danh vòng đời OSB:** instance ID, binding ID và operation token được dùng trong các endpoint provision, bind, update, unbind, deprovision và last operation.
-3. **Định danh hạ tầng:** backend resource ID, provider account, cluster UID, database identifier, cloud resource ARN hoặc Kubernetes object UID. Chúng định danh tài nguyên thật phía sau broker.
+1. **Catalog identifiers:** `service_id` and `plan_id` published by the broker. They are part of the catalog contract and must remain stable across deployments.
+2. **OSB lifecycle identifiers:** instance ID, binding ID, and operation token used in provision, bind, update, unbind, deprovision, and last operation endpoints.
+3. **Infrastructure identifiers:** backend resource ID, provider account, cluster UID, database identifier, cloud resource ARN, or Kubernetes object UID. They identify the actual resources behind the broker.
 
-Ví dụ bảng ánh xạ:
+Example mapping table:
 
-| ID | Nguồn | Lưu ở đâu | Dùng để |
+| ID | Source | Stored in | Purpose |
 |---|---|---|---|
-| service_id | Catalog broker | Service definition / instance | Chọn loại dịch vụ |
-| plan_id | Catalog broker | Plan definition / instance | Chọn cấu hình dịch vụ |
-| instance_id | Platform OSB | External identity của instance | Nhận diện instance qua endpoint OSB |
-| binding_id | Platform OSB | External identity của binding | Nhận diện quan hệ consumer |
-| operation_id | Broker | Operation record | Theo dõi công việc bất đồng bộ |
-| internal_instance_id | Broker/database | Primary key instance | Liên kết dữ liệu nội bộ |
-| internal_binding_id | Broker/database | Primary key binding | Liên kết binding và secret |
-| backend_resource_id | Backend/provider | Instance/backend mapping | Gọi API quản lý tài nguyên thật |
+| service_id | Broker catalog | Service definition / instance | Select service type |
+| plan_id | Broker catalog | Plan definition / instance | Select service configuration |
+| instance_id | OSB platform | External identity of instance | Identify instance via OSB endpoints |
+| binding_id | OSB platform | External identity of binding | Identify consumer relationship |
+| operation_id | Broker | Operation record | Track asynchronous work |
+| internal_instance_id | Broker/database | Instance primary key | Link internal data |
+| internal_binding_id | Broker/database | Binding primary key | Link binding and secrets |
+| backend_resource_id | Backend/provider | Instance/backend mapping | Call API to manage actual resource |
 
-Không dùng service ID hoặc plan ID làm khóa của instance. Nhiều instance có thể cùng sử dụng một service và plan. Không dùng backend resource ID thay cho instance ID, vì một instance có thể được triển khai qua nhiều tài nguyên backend và backend ID có thể thay đổi khi migration.
+Do not use service ID or plan ID as the instance key. Many instances can use the same service and plan. Do not use backend resource ID instead of instance ID, because an instance may be deployed across multiple backend resources and backend IDs may change during migration.
 
-## 3. Xác định platform identity từ nguồn tin cậy
+## 3. Determining platform identity from a trusted source
 
-Platform ID dùng để phân biệt các nền tảng đã đăng ký với broker. Giá trị này nên được xác định từ principal đã xác thực, chẳng hạn credential riêng, mutual TLS identity hoặc gateway registration. Không lấy một field tự khai trong request body làm danh tính platform có thẩm quyền.
+Platform ID is used to distinguish platforms registered with the broker. This value should be determined from the authenticated principal, such as dedicated credentials, mutual TLS identity, or gateway registration. Do not use a self-declared field in the request body as the authoritative platform identity.
 
-Ví dụ request có context:
+Example request with context:
 
 ~~~json
 {
@@ -67,33 +67,33 @@ Ví dụ request có context:
 }
 ~~~
 
-Trường platform trong JSON chỉ là metadata. Broker phải xác thực caller trước, sau đó dùng registration tương ứng để diễn giải organization và space. Nếu principal thuộc Cloud Foundry foundation A nhưng context khai foundation B hoặc scope không thuộc registration đó, broker phải từ chối.
+The `platform` field in JSON is just metadata. The broker must authenticate the caller first, then use the corresponding registration to interpret the organization and space. If the principal belongs to Cloud Foundry foundation A but the context declares foundation B or a scope not belonging to that registration, the broker must reject it.
 
-Mô hình platform registration có thể gồm:
+A platform registration model may include:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| platform_id | Khóa nội bộ ổn định cho platform registration |
-| platform_type | Loại adapter, ví dụ cloud-foundry hoặc kubernetes |
-| external_platform_key | ID foundation, cluster hoặc registration bên ngoài |
-| auth_principal_ref | Tham chiếu danh tính/certificate/credential đã xác thực |
-| status | Trạng thái active, suspended hoặc retired |
-| created_at / updated_at | Audit thay đổi registration |
+| platform_id | Stable internal key for the platform registration |
+| platform_type | Adapter type, e.g., cloud-foundry or kubernetes |
+| external_platform_key | External foundation, cluster, or registration ID |
+| auth_principal_ref | Reference to authenticated identity/certificate/credential |
+| status | Status: active, suspended, or retired |
+| created_at / updated_at | Audit trail of registration changes |
 
-Nếu một tổ chức vận hành nhiều Cloud Foundry foundation hoặc nhiều Kubernetes cluster, nên tạo platform registration riêng hoặc một mô hình phân cấp có ID ổn định. Khi đó, cùng một organization GUID hoặc namespace ở hai nền tảng không bị nhập thành một scope.
+If an organization operates multiple Cloud Foundry foundations or multiple Kubernetes clusters, create separate platform registrations or a hierarchical model with stable IDs. That way, the same organization GUID or namespace across two platforms will not be merged into a single scope.
 
-## 4. Ánh xạ platform scope sang tenant nội bộ
+## 4. Mapping platform scope to internal tenant
 
-Tenant ID là định danh nội bộ mà broker dùng để áp dụng quota, entitlement, ownership và phân quyền. Tenant ID không nhất thiết bằng organization GUID, space GUID, project ID hoặc namespace.
+Tenant ID is the internal identifier the broker uses to enforce quotas, entitlements, ownership, and authorization. Tenant ID does not necessarily equal organization GUID, space GUID, project ID, or namespace.
 
-Một tenant có thể có nhiều scope bên ngoài:
+One tenant may have multiple external scopes:
 
-- Một khách hàng có nhiều organization hoặc space trên Cloud Foundry.
-- Một khách hàng triển khai workload trên nhiều Kubernetes cluster.
-- Một tenant có thể dùng nhiều platform adapter.
-- Một namespace có thể là môi trường kỹ thuật, không phải đơn vị khách hàng hoặc ranh giới thanh toán.
+- A customer has multiple organizations or spaces on Cloud Foundry.
+- A customer deploys workloads across multiple Kubernetes clusters.
+- A tenant can use multiple platform adapters.
+- A namespace may represent a technical environment rather than a customer unit or billing boundary.
 
-Vì vậy, broker nên có bảng mapping riêng:
+Therefore, the broker should have a separate mapping table:
 
 ~~~sql
 CREATE TABLE platform_scope_mapping (
@@ -110,7 +110,7 @@ CREATE TABLE platform_scope_mapping (
 );
 ~~~
 
-Ví dụ:
+Examples:
 
 | platform_id | scope_type | external_scope_key | tenant_id |
 |---|---|---|---|
@@ -119,15 +119,15 @@ Ví dụ:
 | k8s-cluster-1 | namespace | orders | tenant-commerce |
 | k8s-cluster-2 | namespace | orders | tenant-commerce |
 
-Các giá trị trong bảng chỉ minh họa. Khóa external scope cần được tạo theo semantics của adapter. Với Kubernetes, namespace name nên kết hợp cluster identity hoặc namespace UID; với Cloud Foundry, space GUID nên được gắn với foundation/platform identity và có thể lưu organization GUID để kiểm tra quan hệ cha.
+The values in the table are illustrative only. The external scope key should be constructed according to adapter semantics. For Kubernetes, the namespace name should be combined with the cluster identity or namespace UID; for Cloud Foundry, the space GUID should be tied to the foundation/platform identity and can store the organization GUID to verify parent relationships.
 
-Không tự động tạo tenant mới chỉ vì request mang một organization hoặc namespace chưa biết. Việc đăng ký mapping cần qua quy trình quản trị hoặc provisioning đáng tin cậy, có xác thực và audit.
+Do not automatically create a new tenant just because a request carries an unknown organization or namespace. Registering mappings must go through a trusted administration or provisioning workflow with authentication and auditing.
 
-## 5. Khóa cho service và service plan
+## 5. Keys for service and service plan
 
-Service ID và plan ID được broker công bố trong catalog OSB API. Chúng không phải ID do từng tenant tự chọn. Broker nên giữ ID ổn định và không tái sử dụng một ID cho ý nghĩa khác.
+Service ID and plan ID are published by the broker in the OSB API catalog. They are not IDs chosen independently by each tenant. The broker should keep IDs stable and never reuse an ID with a different meaning.
 
-Một mô hình catalog nội bộ:
+An internal catalog model:
 
 ~~~sql
 CREATE TABLE service_definition (
@@ -151,22 +151,22 @@ CREATE TABLE service_plan (
 );
 ~~~
 
-Plan thuộc một service. Khi nhận provision, broker phải xác minh cặp service ID và plan ID là một quan hệ hợp lệ. Không chỉ kiểm tra plan ID tồn tại rồi bỏ qua service ID được gửi.
+A plan belongs to a service. Upon receiving a provision request, the broker must verify that the `(service_id, plan_id)` pair is a valid relationship. Do not just check that the plan ID exists and ignore the submitted service ID.
 
-Nếu catalog có version hoặc plan profile thay đổi, instance đã provision cần giữ snapshot hoặc version đã dùng. Không xóa metadata lịch sử mà các instance cũ cần để update, retrieve hoặc deprovision.
+If the catalog has versions or plan profiles that change, already-provisioned instances need to retain the snapshot or version that was used. Do not delete historical metadata that older instances need for update, retrieve, or deprovision.
 
-## 6. Khóa cho service instance
+## 6. Keys for service instance
 
-Service instance là tài nguyên được platform yêu cầu tạo từ một service và một plan. Instance ID thường xuất hiện trong path của các endpoint vòng đời OSB. Broker cần quy định phạm vi unique của ID theo contract platform.
+A service instance is the resource the platform requests to create from a service and a plan. Instance ID typically appears in the path of OSB lifecycle endpoints. The broker needs to define the uniqueness scope of the ID according to the platform contract.
 
-Có hai tình huống phổ biến:
+There are two common scenarios:
 
-- Nếu broker và platform bảo đảm instance ID duy nhất trên toàn broker, có thể đặt unique constraint toàn cục trên instance_id.
-- Nếu broker hỗ trợ nhiều platform registration và ID chỉ duy nhất trong từng platform, đặt unique constraint theo platform_id cùng instance_id. Nếu hợp đồng cho phép ID lặp trong các tenant scope của cùng platform, cần thêm scope key phù hợp.
+- If the broker and platform guarantee that instance IDs are unique across the entire broker, you can place a global unique constraint on `instance_id`.
+- If the broker supports multiple platform registrations and IDs are only unique within each platform, place a unique constraint on `platform_id` together with `instance_id`. If the contract permits duplicate IDs across tenant scopes within the same platform, add the appropriate scope key.
 
-Không nên thêm tenant_id vào khóa chỉ vì muốn an toàn hơn nếu điều đó cho phép cùng một instance ID xuất hiện hai lần trong cùng platform khi contract không cho phép. Unique constraint phải phản ánh chính xác phạm vi ID đã thỏa thuận.
+Do not add `tenant_id` to the key merely out of a desire to be safer if doing so allows the same instance ID to appear twice within the same platform when the contract forbids it. The unique constraint must accurately reflect the agreed ID scope.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -194,17 +194,17 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Đây là ví dụ cho hợp đồng mà instance ID duy nhất trong một platform registration. Nếu phạm vi thực tế khác, điều chỉnh unique key và cách lookup tương ứng. Có thể thêm composite foreign key hoặc domain validation để bảo đảm plan thuộc đúng service, không chỉ tồn tại độc lập.
+This is an example for a contract where instance IDs are unique within a platform registration. If the actual scope differs, adjust the unique key and lookup logic accordingly. You can add a composite foreign key or domain validation to ensure the plan belongs to the right service, not just that it exists independently.
 
-Primary key nội bộ giúp các bảng binding, operation, resource mapping và audit tham chiếu instance mà không phụ thuộc ID bên ngoài. Khi platform thay đổi cách đặt tên hoặc adapter cần migrate ID, internal ID vẫn giữ ổn định.
+The internal primary key allows binding, operation, resource mapping, and audit tables to reference the instance without depending on external IDs. When the platform changes naming conventions or an adapter needs to migrate IDs, the internal ID remains stable.
 
-## 7. Khóa cho service binding
+## 7. Keys for service binding
 
-Binding là quan hệ giữa instance và consumer. Một instance có thể có nhiều binding, vì vậy binding phải có khóa riêng và tham chiếu đến internal instance ID.
+A binding is a relationship between an instance and a consumer. One instance can have multiple bindings, so a binding must have its own key and reference the internal instance ID.
 
-Một binding ID có thể được platform tạo theo một phạm vi cụ thể. Broker cần định nghĩa unique key theo contract đang hỗ trợ, thường ít nhất là gắn binding ID với instance và platform. Không giả định binding ID duy nhất toàn cục nếu platform không bảo đảm điều đó; cũng không được bỏ qua instance parent vì binding chỉ có ý nghĩa trong quan hệ với instance.
+A binding ID can be generated by the platform within a specific scope. The broker needs to define the unique key according to the supported contract, usually at least tying the binding ID to the instance and platform. Do not assume a binding ID is globally unique if the platform does not guarantee it; nor should you omit the parent instance since a binding only makes sense in relation to an instance.
 
-Schema tham khảo:
+Reference schema:
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -228,15 +228,15 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Nếu platform có thể dùng cùng binding ID trên các instance khác nhau, khóa (internal_instance_id, external_binding_id) là phù hợp. Nếu hợp đồng có phạm vi rộng hơn, cần bổ sung platform hoặc scope tương ứng. Quan trọng là lookup theo cả parent instance và binding ID, sau đó xác minh platform/tenant ownership.
+If the platform can reuse the same binding ID across different instances, the key `(internal_instance_id, external_binding_id)` is appropriate. If the contract has a broader scope, add the corresponding platform or scope. Importantly, look up by both parent instance and binding ID, then verify platform/tenant ownership.
 
-Không dùng consumer ID làm khóa thay cho binding ID. Một ứng dụng có thể tạo nhiều binding khác nhau đến cùng instance hoặc đến các instance khác nhau. Consumer ID là thuộc tính mô tả chủ thể sử dụng; binding ID định danh quan hệ được quản lý.
+Do not use `consumer_id` as a key instead of `binding_id`. One application may create multiple distinct bindings to the same instance or to different instances. Consumer ID is an attribute describing the consuming subject; binding ID identifies the managed relationship.
 
-## 8. Khóa cho operation và tác vụ bất đồng bộ
+## 8. Keys for operation and asynchronous tasks
 
-Operation ID thường do broker tạo để platform truy vấn tiến độ provision, update, deprovision hoặc binding. Nó phải được lưu bền vững và liên kết với đúng resource cùng loại thao tác.
+Operation ID is typically generated by the broker for the platform to query the progress of provision, update, deprovision, or binding. It must be persisted durably and linked to the right resource and action type.
 
-Một bảng operation có thể gồm:
+An operation table may include:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -257,19 +257,19 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Một operation cần có một resource target rõ ràng: instance hoặc binding. Không lưu chỉ operation ID mà thiếu quan hệ resource, vì worker sẽ không biết phải tiếp tục tác động đến đối tượng nào sau khi process restart.
+An operation needs a clear target resource: instance or binding. Do not store only the operation ID without the resource relationship, because a worker will not know which object to continue acting on after a process restart.
 
-Operation ID không nên chứa tenant name, email hoặc thông tin nhạy cảm. Nếu token được dùng như một định danh có thể đoán được, cần bảo đảm endpoint last operation vẫn xác thực platform và kiểm tra ownership; operation ID không phải bearer authorization token trừ khi contract được thiết kế rõ như vậy.
+Operation ID should not contain tenant names, emails, or sensitive information. If a token is used as a predictable identifier, ensure the last operation endpoint still authenticates the platform and checks ownership; an operation ID is not a bearer authorization token unless the contract is explicitly designed that way.
 
-## 9. Khóa idempotency và request fingerprint
+## 9. Idempotency keys and request fingerprinting
 
-OSB platform có thể retry request khi timeout. Broker cần phân biệt:
+An OSB platform can retry a request upon timeout. The broker needs to distinguish:
 
-- Retry cùng yêu cầu logic.
-- Request mới dùng cùng external ID nhưng nội dung khác.
-- Request từ platform hoặc tenant khác có chuỗi ID trùng nhau.
+- A retry of the same logical request.
+- A new request using the same external ID but different content.
+- A request from another platform or tenant with an overlapping ID string.
 
-Idempotency key nên dựa trên định danh đã xác thực và operation target:
+The idempotency key should be based on the authenticated identifier and operation target:
 
 ~~~text
 idempotency_key = hash(
@@ -282,7 +282,7 @@ idempotency_key = hash(
 )
 ~~~
 
-Request fingerprint thể hiện nội dung có ảnh hưởng đến kết quả:
+The request fingerprint represents the content that affects the outcome:
 
 ~~~text
 request_fingerprint = hash(
@@ -294,25 +294,25 @@ request_fingerprint = hash(
 )
 ~~~
 
-Không đưa timestamp, trace ID hoặc thứ tự key JSON vào fingerprint. Hãy chuẩn hóa parameters trước khi hash để hai request có cùng ý nghĩa tạo fingerprint giống nhau. Không đưa password hoặc secret thô vào log; nếu cần so sánh bí mật, dùng HMAC hoặc cơ chế an toàn tương đương.
+Do not include timestamps, trace IDs, or JSON key ordering in the fingerprint. Canonicalize parameters before hashing so two semantically identical requests produce the same fingerprint. Do not put raw passwords or secrets into logs; if secrets need to be compared, use HMAC or an equivalent secure mechanism.
 
-Quy tắc xử lý:
+Processing rules:
 
-| Bản ghi hiện có | Request mới | Kết quả |
+| Existing record | New request | Result |
 |---|---|---|
-| Chưa có cùng khóa | ID hợp lệ | Tạo instance/binding và operation |
-| Có cùng khóa, fingerprint giống | Retry tương đương | Trả kết quả hoặc operation đã lưu |
-| Có cùng khóa, fingerprint khác | Request mâu thuẫn | Conflict; giữ nguyên dữ liệu cũ |
-| ID giống nhưng platform khác | Scope khác | Tìm bản ghi theo platform scope riêng |
-| ID giống nhưng tenant khác trong cùng platform | Ownership conflict | Từ chối; không chuyển tenant của resource |
+| No matching key yet | Valid ID | Create instance/binding and operation |
+| Same key, matching fingerprint | Equivalent retry | Return stored result or operation |
+| Same key, different fingerprint | Conflicting request | Conflict; keep existing data untouched |
+| Same ID, different platform | Different scope | Look up record under separate platform scope |
+| Same ID, different tenant in same platform | Ownership conflict | Reject; do not transfer resource tenant |
 
-Idempotency key cần được lưu cùng operation hoặc request ledger. Không chỉ tính trong bộ nhớ, vì retry có thể đến một instance broker khác hoặc sau khi process restart.
+Idempotency keys need to be stored alongside the operation or in a request ledger. Do not compute them only in memory, because retries may hit another broker instance or arrive after a process restart.
 
-## 10. Tra cứu luôn theo khóa có phạm vi
+## 10. Always query by scoped keys
 
-Một lỗi nghiêm trọng là tìm instance bằng external ID trước rồi mới kiểm tra tenant ở tầng controller. Cách làm này có thể trả về dữ liệu của tenant khác hoặc tạo side channel cho việc dò ID.
+A serious flaw is looking up an instance by external ID first and checking the tenant only at the controller layer. This approach can return another tenant's data or create a side channel for ID enumeration.
 
-Truy vấn nên giới hạn ngay trong điều kiện database:
+Queries should restrict scope directly in the database condition:
 
 ~~~sql
 SELECT *
@@ -321,7 +321,7 @@ WHERE platform_id = :authenticatedPlatformId
   AND external_instance_id = :instanceId;
 ~~~
 
-Nếu contract yêu cầu tenant scope trong khóa, thêm tenant ID đã được resolver xác minh:
+If the contract requires tenant scope in the key, include the tenant ID verified by the resolver:
 
 ~~~sql
 SELECT *
@@ -331,9 +331,9 @@ WHERE platform_id = :authenticatedPlatformId
   AND external_instance_id = :instanceId;
 ~~~
 
-Không lấy resolvedTenantId trực tiếp từ body. Giá trị này phải đến từ mapping đáng tin cậy gắn với platform principal và scope request.
+Do not take `resolvedTenantId` directly from the body. This value must come from a trusted mapping tied to the platform principal and request scope.
 
-Trong Spring Data, có thể thể hiện rõ scope trong repository method:
+In Spring Data, you can express scope explicitly in repository methods:
 
 ~~~java
 public interface ServiceInstanceRepository
@@ -354,22 +354,22 @@ public interface ServiceInstanceRepository
 }
 ~~~
 
-Chọn một phương thức theo quy tắc unique key của hệ thống. Không tạo một method findByInstanceId không có scope rồi để mọi caller tự nhớ kiểm tra tenant. Repository API nên làm cho việc truy vấn có phạm vi trở thành mặc định.
+Choose one method matching the system's unique key rules. Do not create an unscoped `findByInstanceId` method and rely on every caller remembering to check the tenant. The repository API should make scoped queries the default.
 
-## 11. Ràng buộc khóa và index trong database
+## 11. Key constraints and indexes in the database
 
-Các ràng buộc cần được bảo vệ ở database, không chỉ trong Java:
+Constraints must be enforced in the database, not only in Java:
 
-- Primary key cho mọi entity nội bộ.
-- Unique constraint cho external ID theo phạm vi đã xác định.
-- Foreign key từ plan đến service.
-- Foreign key từ instance đến service và plan.
-- Foreign key từ binding đến instance.
-- Unique key cho operation/idempotency identity.
-- Check constraint hoặc enum mapping cho lifecycle state.
-- Index hỗ trợ lookup theo platform, tenant, instance và binding.
+- Primary keys for every internal entity.
+- Unique constraints for external IDs within the defined scope.
+- Foreign keys from plan to service.
+- Foreign keys from instance to service and plan.
+- Foreign keys from binding to instance.
+- Unique keys for operation/idempotency identity.
+- Check constraints or enum mappings for lifecycle states.
+- Indexes supporting lookups by platform, tenant, instance, and binding.
 
-Ví dụ index:
+Example indexes:
 
 ~~~sql
 CREATE INDEX ix_instance_tenant_state
@@ -385,26 +385,26 @@ CREATE INDEX ix_operation_resource_state
     ON broker_operation (internal_instance_id, operation_state);
 ~~~
 
-Không tạo index cho mọi cột theo cảm tính. Hãy dựa vào query thực tế: lookup theo external ID, liệt kê instance theo tenant, tìm operation đang chạy và tìm binding của một instance. Index cũng cần tính đến thứ tự cột trong composite index và selectivity của từng field.
+Do not create indexes on every column by intuition. Base them on actual queries: lookup by external ID, listing instances by tenant, finding running operations, and finding bindings of an instance. Indexes also need to account for column order in composite indexes and the selectivity of each field.
 
-Unique constraint là lớp bảo vệ cuối cùng khi hai request đồng thời cùng cố tạo một instance hoặc binding. Kiểm tra SELECT trước INSERT không đủ để chống race condition.
+A unique constraint is the final line of defense when two concurrent requests attempt to create the same instance or binding. Checking with SELECT before INSERT is not enough to prevent race conditions.
 
-## 12. Tenant isolation ở tầng ứng dụng và database
+## 12. Tenant isolation at the application and database layers
 
-Tenant isolation cần được áp dụng xuyên suốt request, repository, cache, queue và backend adapter.
+Tenant isolation must be enforced across requests, repositories, caches, queues, and backend adapters.
 
-### Ở tầng ứng dụng
+### At the application layer
 
-- Xác thực platform trước khi đọc context.
-- Chuẩn hóa scope thành platform ID, tenant ID và platform scope ID.
-- Đưa scope vào service/domain command.
-- Repository lookup phải có scope.
-- Kiểm tra ownership trước update, bind, unbind và deprovision.
-- Không cho phép caller truyền internal tenant ID hoặc backend resource ID để ghi đè ownership.
+- Authenticate the platform before reading context.
+- Normalize scope into platform ID, tenant ID, and platform scope ID.
+- Pass scope into service/domain commands.
+- Repository lookups must be scoped.
+- Verify ownership before update, bind, unbind, and deprovision.
+- Do not allow callers to pass an internal tenant ID or backend resource ID to override ownership.
 
-### Ở tầng database
+### At the database layer
 
-Có thể dùng row-level security (RLS) nếu database hỗ trợ. Ví dụ PostgreSQL:
+You can use row-level security (RLS) if the database supports it. PostgreSQL example:
 
 ~~~sql
 ALTER TABLE service_instance ENABLE ROW LEVEL SECURITY;
@@ -416,23 +416,23 @@ USING (
 );
 ~~~
 
-Đây là ví dụ khái niệm. Ứng dụng cần đặt tenant context an toàn trong transaction, reset sau khi trả connection về pool và kiểm tra mọi đường truy cập nền/administrative. RLS không thay thế authorization ở application layer; nó là một lớp phòng vệ bổ sung.
+This is a conceptual example. The application must safely set the tenant context within the transaction, reset it before returning the connection to the pool, and audit all background/administrative access paths. RLS does not replace authorization at the application layer; it is an additional layer of defense.
 
-### Cache và message queue
+### Cache and message queue
 
-Cache key cũng phải chứa scope:
+Cache keys must also include scope:
 
 ~~~text
 service-instance:{platform_id}:{tenant_id}:{instance_id}
 ~~~
 
-Không dùng cache key chỉ là instance ID. Với message queue, payload nên chứa internal resource ID, platform/tenant ID đã xác minh, operation ID và schema version. Worker cần kiểm tra bản ghi trong state store trước khi thực thi; không tin payload cũ hoặc dữ liệu tenant do message producer không được xác thực cung cấp.
+Do not use just the instance ID as the cache key. For message queues, payloads should contain internal resource IDs, verified platform/tenant IDs, operation ID, and schema version. Workers need to read the record in the state store before executing; do not trust stale payloads or tenant data supplied by unauthenticated message producers.
 
-## 13. Context và scope của Cloud Foundry, Kubernetes
+## 13. Context and scope in Cloud Foundry and Kubernetes
 
 ### Cloud Foundry
 
-Một Cloud Foundry integration có thể gửi organization GUID và space GUID. Broker nên ánh xạ chúng trong phạm vi foundation đã xác thực:
+A Cloud Foundry integration may send an organization GUID and space GUID. The broker should map them within the authenticated foundation scope:
 
 ~~~text
 platform_id = cf-foundation-prod
@@ -440,11 +440,11 @@ external_scope = organization_guid + space_guid
 tenant_id = tenant-commerce
 ~~~
 
-Organization và space name là metadata hiển thị; GUID là định danh ổn định hơn. Tuy nhiên, GUID cần gắn với foundation/platform registration vì broker có thể kết nối nhiều foundation.
+Organization and space names are display metadata; GUIDs are more stable identifiers. However, GUIDs must be tied to a foundation/platform registration because a broker can connect to multiple foundations.
 
 ### Kubernetes
 
-Với Kubernetes, tên namespace không đủ để định danh một scope trên nhiều cluster. Nên dùng cluster registration cộng namespace UID hoặc namespace name đã được phân giải:
+With Kubernetes, a namespace name is not enough to identify a scope across multiple clusters. You should use cluster registration plus namespace UID or a resolved namespace name:
 
 ~~~text
 platform_id = k8s-controller-prod
@@ -453,13 +453,13 @@ namespace_uid = 7a0f...
 tenant_id = tenant-commerce
 ~~~
 
-Namespace có thể bị xóa rồi tạo lại cùng tên. Namespace UID mới biểu thị một đối tượng khác. Nếu broker chỉ lưu tên namespace, một namespace mới có thể vô tình nhận quyền truy cập vào tài nguyên cũ của namespace đã xóa. Cần quy định việc mapping lại scope và chuyển giao ownership một cách tường minh.
+A namespace can be deleted and recreated with the same name. A new namespace UID represents a different object. If the broker only stores the namespace name, a new namespace could accidentally inherit access to old resources of the deleted namespace. Scope remapping and ownership transfer must be defined explicitly.
 
-Một adapter Kubernetes có thể chuyển các định danh cluster/namespace/workload thành mô hình nội bộ chuẩn. Broker không nên ép mọi platform gửi cùng một JSON schema; nó cần giữ định danh gốc cùng platform registration và chuẩn hóa scope ở lớp adapter.
+A Kubernetes adapter can translate cluster/namespace/workload identifiers into a standard internal model. The broker should not force every platform to send the same JSON schema; it should preserve original identifiers alongside the platform registration and normalize scope in the adapter layer.
 
-## 14. Quan hệ khóa và vòng đời dữ liệu
+## 14. Key relationships and data lifecycle
 
-Mô hình tổng quát:
+General model:
 
 ~~~mermaid
 erDiagram
@@ -522,69 +522,69 @@ erDiagram
     }
 ~~~
 
-Sơ đồ mô tả quan hệ khái niệm. Một instance có thể ánh xạ đến nhiều backend resource nếu broker quản lý nhiều thành phần như database, volume và backup policy. Vì vậy, nếu thực tế là quan hệ một-nhiều, nên dùng bảng backend resource riêng thay vì chỉ một cột backend_resource_id trên instance.
+The diagram illustrates conceptual relationships. An instance can map to multiple backend resources if the broker manages multiple components such as a database, volume, and backup policy. Therefore, if the reality is a one-to-many relationship, use a separate backend resource table rather than a single `backend_resource_id` column on the instance.
 
-Binding luôn thuộc một instance. Operation có thể thuộc instance hoặc binding tùy loại thao tác. Nếu schema cho phép cả hai foreign key, cần ràng buộc để bảo đảm operation target đúng một loại resource hoặc có một aggregate reference rõ ràng.
+A binding always belongs to an instance. An operation can belong to an instance or a binding depending on the action type. If the schema allows both foreign keys, enforce constraints so an operation targets exactly one resource type or has a clear aggregate reference.
 
-## 15. Lưu backend resource ID có scope
+## 15. Storing scoped backend resource IDs
 
-Backend resource ID có thể không duy nhất trên mọi provider hoặc account. Ví dụ, một database ID có thể chỉ duy nhất trong một project, region hoặc provider account.
+Backend resource IDs may not be unique across all providers or accounts. For example, a database ID might only be unique within a single project, region, or provider account.
 
-Nên lưu backend identity cùng phạm vi:
+Store the backend identity along with its scope:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | provider | aws-rds |
 | account/project | cloud-account-42 |
 | region/cluster | ap-southeast-1 |
 | resource type | postgres-instance |
 | backend resource ID | db-abc123 |
-| internal instance ID | UUID do broker tạo |
+| internal instance ID | Broker-generated UUID |
 
-Nếu một instance tạo nhiều resource, bảng mapping có thể có unique key theo provider/account/region/resource ID. Khi gọi backend API, adapter phải dùng account và region đã lưu, không lấy chúng từ request DELETE hoặc UPDATE không được xác thực.
+If one instance creates multiple resources, the mapping table can have a unique key on `provider/account/region/resource ID`. When calling the backend API, the adapter must use the stored account and region—never take them from an unauthenticated DELETE or UPDATE request.
 
-Không xóa mapping backend ngay khi gửi yêu cầu delete. Giữ lại trạng thái deprovisioning và resource reference cho đến khi backend xác nhận hoặc reconciliation xác định rõ kết quả. Nếu xóa mapping quá sớm, broker mất khả năng retry và đối soát tài nguyên.
+Do not delete the backend mapping immediately upon sending a delete request. Keep the deprovisioning state and resource reference until the backend confirms or reconciliation determines the outcome clearly. Deleting the mapping too early causes the broker to lose the ability to retry and reconcile resources.
 
-## 16. Lifecycle state, tombstone và reuse ID
+## 16. Lifecycle state, tombstones, and ID reuse
 
-Xóa instance khỏi bảng ngay khi deprovision bắt đầu có thể làm mất thông tin cần thiết để xử lý request lặp hoặc worker còn chạy. Nên giữ trạng thái và lịch sử:
+Deleting an instance from the table as soon as deprovision begins can lose information needed to handle duplicate requests or still-running workers. Keep state and history:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PROVISIONING | Đã nhận yêu cầu, đang tạo tài nguyên |
-| ACTIVE | Tài nguyên sẵn sàng |
-| UPDATING | Đang thay đổi cấu hình/plan |
-| DEPROVISIONING | Đang thu hồi tài nguyên |
-| DEPROVISIONED | Backend đã được xác nhận thu hồi |
-| FAILED | Thao tác thất bại, cần policy retry hoặc can thiệp |
+| PROVISIONING | Request received, creating resources |
+| ACTIVE | Resource is ready |
+| UPDATING | Changing configuration/plan |
+| DEPROVISIONING | Releasing resources |
+| DEPROVISIONED | Backend confirmed release |
+| FAILED | Operation failed, requires retry policy or intervention |
 
-Sau khi deprovision, broker có thể giữ tombstone chứa external ID, platform scope, generation, fingerprint và thời điểm xóa trong một khoảng thời gian theo policy. Tombstone giúp nhận diện retry cũ và ngăn request cũ bị hiểu thành provision mới.
+After deprovision, the broker can retain a tombstone containing external ID, platform scope, generation, fingerprint, and deletion timestamp for a policy-defined duration. Tombstones help detect old retries and prevent an old request from being interpreted as a new provision.
 
-Nếu contract cho phép reuse ID, broker cần tạo generation mới sau khi vòng đời trước đã hoàn tất và tài nguyên cũ được đối soát. Idempotency key của generation mới phải khác key của generation cũ. Không tái sử dụng ID hoặc xóa tombstone khi còn operation cũ có khả năng chạy tiếp.
+If the contract allows ID reuse, the broker must create a new generation after the previous lifecycle has completed and old resources have been reconciled. The idempotency key of the new generation must differ from the old generation's key. Do not reuse an ID or delete a tombstone while an old operation might still run.
 
-## 17. Migration khi thay đổi khóa
+## 17. Migration when changing keys
 
-Khi broker thay đổi cách xác định scope, chẳng hạn từ unique instance ID toàn cục sang composite key theo platform, cần migration có kế hoạch.
+When a broker changes how scope is determined—such as from a global unique instance ID to a composite key by platform—a planned migration is required.
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Xác định phạm vi unique thực tế từ dữ liệu và contract platform.
-2. Tìm các ID trùng hoặc bản ghi thiếu platform/tenant mapping.
-3. Thêm cột mới dưới dạng nullable và index hỗ trợ.
-4. Backfill platform ID, tenant ID và scope từ nguồn mapping đáng tin cậy.
-5. Kiểm tra các trường hợp không thể phân giải; đưa vào hàng đợi xử lý thay vì tự gán tenant.
-6. Tạo unique constraint mới sau khi dữ liệu đã sạch.
-7. Chuyển repository lookup sang khóa mới.
-8. Theo dõi lỗi và đối chiếu request trong giai đoạn chuyển đổi.
-9. Chỉ bỏ cột/index cũ sau khi không còn consumer phụ thuộc.
+1. Determine the actual uniqueness scope from existing data and platform contracts.
+2. Identify duplicate IDs or records missing platform/tenant mappings.
+3. Add new columns as nullable along with supporting indexes.
+4. Backfill platform ID, tenant ID, and scope from trusted mapping sources.
+5. Review unresolvable cases; route them to a manual queue rather than guessing a tenant.
+6. Create the new unique constraint once the data is clean.
+7. Switch repository lookups to the new key.
+8. Monitor errors and reconcile requests during the transition period.
+9. Only drop old columns/indexes after no consumers depend on them.
 
-Không suy ra tenant từ tên namespace hoặc organization nếu có thể có trùng lặp. Không gán tất cả bản ghi thiếu mapping vào một tenant mặc định. Một migration sai có thể làm rò rỉ dữ liệu giữa khách hàng.
+Do not infer tenant from namespace or organization names if collisions are possible. Do not assign all unmapped records to a default tenant. A flawed migration can leak data across customers.
 
-Schema version cũng có ích cho operation bất đồng bộ. Worker cũ có thể xử lý message được tạo trước migration; message cần có schema version hoặc worker phải có khả năng đọc phiên bản cũ cho đến khi backlog được xử lý hết.
+Schema versions are also useful for asynchronous operations. Old workers may process messages created before migration; messages should carry a schema version, or workers must be able to read the old version until the backlog is drained.
 
-## 18. Tổ chức trong Spring Cloud Service Broker
+## 18. Organization in Spring Cloud Service Broker
 
-Có thể đặt các lớp chịu trách nhiệm phân giải khóa và scope riêng:
+You can organize classes responsible for resolving keys and scopes separately:
 
 ~~~text
 broker/
@@ -615,7 +615,7 @@ broker/
     TenantAwareRepositorySupport
 ~~~
 
-Một value object có thể biểu diễn định danh instance đã được phân giải:
+A value object can represent the resolved instance identity:
 
 ~~~java
 public record InstanceIdentity(
@@ -625,7 +625,7 @@ public record InstanceIdentity(
 ) {}
 ~~~
 
-Service nghiệp vụ nhận identity đã xác minh thay vì tự đọc field từ request:
+The business service receives the verified identity instead of reading fields from the request directly:
 
 ~~~java
 public Mono<ServiceInstanceEntity> loadOwnedInstance(
@@ -643,78 +643,77 @@ public Mono<ServiceInstanceEntity> loadOwnedInstance(
 }
 ~~~
 
-Đây là ví dụ thiết kế. Nếu unique key của broker chỉ gồm platform ID và instance ID, repository method cần phản ánh đúng khóa đó. Tenant ID vẫn được xác minh với bản ghi đã lưu trước khi thực hiện hành động. Không nên tạo một phương thức repository tổng quát chỉ nhận external ID.
+This is a design example. If the broker's unique key only consists of platform ID and instance ID, the repository method should reflect that exact key. Tenant ID is still verified against the stored record before taking action. Do not create a generic repository method that only accepts an external ID.
 
-### Tách trách nhiệm
+### Separation of responsibilities
 
-- Platform authentication xác định caller.
-- Platform context resolver phân giải external scope.
-- Tenant resolver ánh xạ scope sang tenant nội bộ.
-- Identity value object đóng gói khóa tra cứu.
-- Repository thực hiện lookup có scope và dựa trên unique constraint.
-- Domain service kiểm tra ownership và lifecycle.
-- Backend adapter dùng backend mapping đã lưu.
-- Operation worker đọc state store và xác minh scope trước khi tiếp tục.
+- Platform authentication identifies the caller.
+- Platform context resolver resolves the external scope.
+- Tenant resolver maps the scope to the internal tenant.
+- Identity value object encapsulates the lookup key.
+- Repository performs scoped lookups and relies on unique constraints.
+- Domain service checks ownership and lifecycle.
+- Backend adapter uses the stored backend mapping.
+- Operation worker reads the state store and verifies scope before continuing.
 
-Cách tách này tránh việc mỗi handler provision, update, bind, unbind và deprovision tự diễn giải platform ID theo cách khác nhau.
+This separation prevents each handler—provision, update, bind, unbind, and deprovision—from interpreting platform IDs differently.
 
-## 19. Kiểm thử khóa và cô lập tenant
+## 19. Testing keys and tenant isolation
 
-Bộ kiểm thử nên chứng minh rằng cùng một chuỗi ID không dẫn đến truy cập chéo tenant hoặc platform.
+The test suite should prove that identical ID strings never lead to cross-tenant or cross-platform access.
 
-| Ca kiểm thử | Dữ liệu | Kết quả mong đợi |
+| Test case | Data | Expected outcome |
 |---|---|---|
-| Cùng instance ID ở hai platform | platform A và B cùng gửi orders-db | Hai record độc lập nếu contract cho phép |
-| Cùng namespace ở hai cluster | namespace orders trên cluster A/B | Scope được phân biệt bằng cluster identity |
-| Scope chưa mapping | Platform gửi namespace/space chưa đăng ký | Từ chối, không tự tạo tenant |
-| Caller giả platform | Context ghi platform B nhưng principal thuộc A | Dùng principal A; scope không hợp lệ bị từ chối |
-| Tenant mismatch | Instance thuộc tenant A, request resolve tenant B | Không trả dữ liệu hoặc thay ownership |
-| Plan không thuộc service | Cặp service_id/plan_id sai | Từ chối provision |
-| Binding ID trùng instance khác | Cùng binding ID trên hai instance | Xử lý theo unique scope đã định nghĩa |
-| Request retry | Cùng platform, tenant, resource và fingerprint | Replay operation/kết quả |
-| Request mâu thuẫn | Cùng ID nhưng plan/parameters khác | Conflict, giữ nguyên record |
-| Request đồng thời | Hai request cùng external key | Unique constraint chỉ cho một bản ghi |
-| Cache isolation | Hai tenant cùng instance ID | Cache key khác nhau theo scope |
-| Queue redelivery | Worker nhận lại operation | Đọc lại ownership và state, không tác động resource khác |
-| Namespace bị tạo lại | Tên giống nhưng UID khác | Không tự kế thừa ownership cũ |
-| Deprovision tombstone | Retry DELETE sau khi đã xóa | Không tạo lại hoặc xóa nhầm tài nguyên |
-| Migration thiếu mapping | Bản ghi cũ không xác định tenant | Đưa vào xử lý thủ công, không gán mặc định |
+| Same instance ID on two platforms | platform A and B both send orders-db | Two independent records if contract allows |
+| Same namespace on two clusters | namespace orders on cluster A/B | Scopes distinguished by cluster identity |
+| Unmapped scope | Platform sends unregistered namespace/space | Rejected, does not auto-create tenant |
+| Spoofed platform caller | Context says platform B but principal belongs to A | Uses principal A; invalid scope rejected |
+| Tenant mismatch | Instance belongs to tenant A, request resolves tenant B | Does not return data or alter ownership |
+| Plan does not belong to service | Invalid `service_id`/`plan_id` pair | Rejects provision |
+| Duplicate binding ID on different instance | Same binding ID on two instances | Handled per defined uniqueness scope |
+| Request retry | Same platform, tenant, resource, and fingerprint | Replays stored operation/result |
+| Conflicting request | Same ID but different plan/parameters | Conflict, preserves existing record |
+| Concurrent requests | Two requests with same external key | Unique constraint permits only one record |
+| Cache isolation | Two tenants with same instance ID | Cache keys differ by scope |
+| Queue redelivery | Worker receives operation again | Re-reads ownership and state, affects no other resource |
+| Recreated namespace | Same name but different UID | Does not automatically inherit old ownership |
+| Deprovision tombstone | Retry DELETE after deletion | Does not recreate or delete the wrong resource |
+| Migration missing mapping | Old record with undetermined tenant | Sent to manual handling, not default-assigned |
 
-Nên dùng database thật hoặc Testcontainers cho test unique constraint và transaction cạnh tranh. Mock repository không chứng minh được composite key hoạt động đúng dưới hai request đồng thời.
+Use a real database or Testcontainers for testing unique constraints and concurrent transactions. Mock repositories cannot prove that composite keys work properly under two concurrent requests.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ dùng instance_id làm primary key trong mọi trường hợp | ID trùng giữa platform có thể va chạm | Dùng internal PK và unique key theo scope |
-| Lấy platform từ context body | Caller có thể giả mạo nền tảng | Lấy platform từ principal đã xác thực |
-| Dùng namespace name làm tenant ID | Trùng tên giữa cluster và tenant | Kết hợp cluster identity, namespace UID và mapping |
-| Dùng organization name làm khóa | Tên có thể đổi hoặc trùng | Dùng external ID ổn định trong platform scope |
-| Dùng binding ID làm khóa toàn cục không có căn cứ | Request hợp lệ từ instance khác có thể va chạm | Định nghĩa unique scope theo contract |
-| Truy vấn instance trước rồi mới kiểm tra tenant | Có nguy cơ IDOR và lộ dữ liệu | Scope query ngay từ database |
-| Chỉ kiểm tra uniqueness trong Java | Race condition có thể tạo bản ghi trùng | Unique constraint trong database |
-| Dùng backend resource ID thay instance ID | Mất liên kết OSB khi provider thay đổi | Lưu mapping riêng |
-| Cache key không có tenant/platform | Cache leak giữa khách hàng | Đưa scope vào cache key |
-| Worker tin payload queue | Message cũ hoặc sai scope có thể tác động nhầm | Đọc state store và xác minh ownership |
-| Xóa record ngay khi deprovision bắt đầu | Mất dữ liệu đối soát và retry | Giữ tombstone/lifecycle history |
-| Migration gán tenant mặc định | Trộn dữ liệu nhiều khách hàng | Phân giải từ nguồn tin cậy hoặc xử lý thủ công |
+| Using only `instance_id` as primary key in all cases | Duplicate IDs across platforms can collide | Use internal PK and scoped unique key |
+| Reading platform from context body | Callers can spoof the platform | Obtain platform from authenticated principal |
+| Using namespace name as tenant ID | Name collisions across clusters and tenants | Combine cluster identity, namespace UID, and mapping |
+| Using organization name as key | Names can change or collide | Use stable external ID within platform scope |
+| Using binding ID as global key without justification | Valid requests from other instances may collide | Define unique scope per contract |
+| Querying instance first then checking tenant | Risk of IDOR and data leakage | Scope queries directly in the database |
+| Checking uniqueness only in Java | Race conditions can create duplicate records | Enforce unique constraints in the database |
+| Using backend resource ID as instance ID | Breaks OSB linkage when provider changes | Store a separate mapping |
+| Cache key missing tenant/platform | Cache leak across customers | Include scope in cache key |
+| Worker trusting queue payload | Stale or wrong-scope message may affect wrong target | Read state store and verify ownership |
+| Deleting record when deprovision starts | Loses reconciliation and retry data | Keep tombstone/lifecycle history |
+| Migration assigning default tenant | Mixes data across customers | Resolve from trusted sources or handle manually |
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Principles to remember
 
-Khóa dữ liệu của service broker phải phản ánh phạm vi thật của từng định danh. Platform identity đến từ xác thực; tenant ID được phân giải từ mapping đáng tin cậy; service và plan ID thuộc catalog; instance và binding ID thuộc vòng đời OSB; operation ID do broker quản lý; backend resource ID thuộc hạ tầng.
+A service broker's data keys must reflect the true scope of each identifier. Platform identity comes from authentication; tenant ID is resolved from a trusted mapping; service and plan IDs belong to the catalog; instance and binding IDs belong to the OSB lifecycle; operation IDs are managed by the broker; backend resource IDs belong to infrastructure.
 
-Khi xây dựng bằng Spring Cloud Service Broker, hãy áp dụng các nguyên tắc:
+When building with Spring Cloud Service Broker, apply these principles:
 
-- Tách external ID khỏi internal primary key.
-- Xác định và ghi rõ phạm vi unique của từng ID theo contract platform.
-- Dùng platform registration và tenant mapping để chuẩn hóa context.
-- Ràng buộc plan với service, binding với instance và operation với đúng resource.
-- Đưa platform/tenant scope vào repository lookup, unique constraint, cache key và message.
-- Xác minh ownership ở mỗi thao tác vòng đời, không chỉ khi provision.
-- Dùng database constraint để chống trùng dưới tải đồng thời.
-- Giữ backend resource mapping, lifecycle history và tombstone đủ lâu cho retry/reconciliation.
-- Migration khóa phải dựa trên dữ liệu nguồn tin cậy và có bước xử lý bản ghi không xác định.
-- Không coi external ID hoặc context do caller gửi là bằng chứng quyền truy cập.
+- Separate external IDs from internal primary keys.
+- Define and document the uniqueness scope of each ID per the platform contract.
+- Use platform registrations and tenant mappings to normalize context.
+- Tie plans to services, bindings to instances, and operations to the exact resource.
+- Include platform/tenant scope in repository lookups, unique constraints, cache keys, and messages.
+- Verify ownership on every lifecycle operation, not just during provision.
+- Use database constraints to prevent duplicates under concurrent load.
+- Retain backend resource mappings, lifecycle history, and tombstones long enough for retries/reconciliation.
+- Key migrations must rely on trusted source data and include steps for unresolved records.
+- Never treat external IDs or caller-supplied context as proof of access permission.
 
-Khi mỗi ID có phạm vi rõ ràng và mọi truy vấn đều được giới hạn theo platform cùng tenant đã xác minh, broker có thể phục vụ nhiều nền tảng trong cùng hệ thống mà vẫn giữ dữ liệu, quyền truy cập và vòng đời tài nguyên tách biệt.
-
+When every ID has a clear scope and every query is constrained by verified platform and tenant, the broker can serve multiple platforms in the same system while keeping data, access permissions, and resource lifecycles isolated.

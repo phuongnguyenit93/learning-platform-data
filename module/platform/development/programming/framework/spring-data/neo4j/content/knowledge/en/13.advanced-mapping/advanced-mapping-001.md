@@ -1,12 +1,12 @@
-# @DynamicLabels và tập label được quản lý khi đọc–ghi
+# @DynamicLabels and Managed Label Sets on Read and Write
 
-Trong Neo4j, một node có thể mang nhiều label. Label tĩnh thường xác định loại thực thể, chẳng hạn `Person` hoặc `Product`. Ngoài ra, ứng dụng có thể cần gắn thêm label theo trạng thái hoặc phân loại tại thời điểm chạy, ví dụ `VIP`, `Moderator` hoặc `Featured`. Khi dùng Spring Data Neo4j, annotation `@DynamicLabels` cho phép ánh xạ tập label bổ sung này vào một collection trên entity.
+In Neo4j, a node can carry multiple labels. Static labels typically identify the entity type, such as `Person` or `Product`. In addition, an application may need to attach extra labels based on runtime status or classification, for example `VIP`, `Moderator`, or `Featured`. When using Spring Data Neo4j, the `@DynamicLabels` annotation maps this additional label set to a collection on the entity.
 
-Điểm quan trọng của annotation nằm ở cả hai chiều đọc và ghi: khi đọc, Spring Data Neo4j thu thập các label không được khai báo tĩnh vào collection; khi ghi entity, tập label trên node được thay bằng label tĩnh cộng với các giá trị trong collection. Vì vậy, collection này là nguồn sự thật cho các dynamic label mà entity quản lý. Hiểu đúng hành vi đó giúp cập nhật label có chủ đích và tránh xóa nhầm label do hệ thống khác quản lý.
+The key point of this annotation lies in both the read and write directions: on read, Spring Data Neo4j collects labels that are not statically declared into the collection; on write, the label set on the node is replaced with the static labels plus the values in the collection. Therefore, this collection serves as the source of truth for the dynamic labels managed by the entity. Understanding this behavior helps update labels intentionally and avoid accidentally deleting labels managed by another system.
 
-## 1. Label tĩnh và label động trong Neo4j
+## 1. Static Labels and Dynamic Labels in Neo4j
 
-Neo4j cho phép một node có nhiều label cùng lúc:
+Neo4j allows a node to have multiple labels at the same time:
 
 ```text
 (:Person:VIP:Moderator {
@@ -15,31 +15,31 @@ Neo4j cho phép một node có nhiều label cùng lúc:
 })
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Person` xác định loại node trong mô hình miền.
-- `VIP` và `Moderator` là các phân loại bổ sung có thể thay đổi theo nghiệp vụ.
-- `personKey` và `name` là property chứa dữ liệu của node.
+- `Person` identifies the node type in the domain model.
+- `VIP` and `Moderator` are additional classifications that can change according to business logic.
+- `personKey` and `name` are properties holding the node's data.
 
-Với Spring Data Neo4j, các label được khai báo ngầm từ tên lớp hoặc khai báo rõ qua `@Node` và class hierarchy được xem là **label tĩnh**. Chúng thuộc metadata của mô hình Java và không được thay đổi tùy ý qua collection dynamic labels.
+In Spring Data Neo4j, labels implicitly declared from the class name or explicitly declared via `@Node` and the class hierarchy are considered **static labels**. They belong to the metadata of the Java model and cannot be arbitrarily modified through the dynamic labels collection.
 
-**Dynamic label** là label bổ sung được quản lý tại thời điểm chạy. Ví dụ, một người có thể được gắn `VIP` sau khi đạt điều kiện thành viên, hoặc bỏ label `Moderator` khi vai trò quản trị kết thúc.
+A **dynamic label** is an additional label managed at runtime. For example, a person might be assigned `VIP` after meeting membership criteria, or have the `Moderator` label removed when their administrative role ends.
 
-Label và property phục vụ hai mục đích khác nhau:
+Labels and properties serve two different purposes:
 
-| Thành phần | Dùng để biểu diễn | Ví dụ |
+| Component | Used to Represent | Example |
 |---|---|---|
-| Label tĩnh | Loại node theo mô hình entity | `Person`, `Product` |
-| Dynamic label | Phân loại bổ sung có thể thay đổi | `VIP`, `Featured` |
-| Property | Dữ liệu mô tả từng node | `name`, `createdAt`, `score` |
+| Static label | Node type according to the entity model | `Person`, `Product` |
+| Dynamic label | Mutable additional classification | `VIP`, `Featured` |
+| Property | Data describing each individual node | `name`, `createdAt`, `score` |
 
-Không nên biến mọi giá trị nghiệp vụ thành label. Những dữ liệu như tên, email, số điểm hoặc thời điểm cập nhật phù hợp với property. Label phù hợp hơn với các nhóm phân loại có ý nghĩa khi truy vấn theo pattern, ví dụ tìm tất cả `Person` có label `VIP`.
+Not every business value should be turned into a label. Data such as names, emails, scores, or update timestamps belong in properties. Labels are better suited for classification groups that are meaningful when querying by pattern, such as finding all `Person` nodes with the `VIP` label.
 
-## 2. Khai báo @DynamicLabels trong entity
+## 2. Declaring @DynamicLabels in an Entity
 
-`@DynamicLabels` thuộc package `org.springframework.data.neo4j.core.schema` và được đặt ở cấp field. Field được đánh dấu phải có kiểu `Collection<String>`; các kiểu như `List<String>` hoặc `Set<String>` đều là lựa chọn hợp lệ.
+`@DynamicLabels` belongs to the `org.springframework.data.neo4j.core.schema` package and is placed at the field level. The annotated field must be of type `Collection<String>`; types such as `List<String>` or `Set<String>` are valid choices.
 
-Ví dụ entity `Person`:
+Example `Person` entity:
 
 ```java
 import java.util.HashSet;
@@ -78,20 +78,20 @@ public class Person {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Node("Person")` xác định label tĩnh của entity.
-- `personKey` là định danh nghiệp vụ của node.
-- `dynamicLabels` là nguồn label động do entity quản lý.
-- `HashSet` giúp tránh phần tử trùng trong bộ nhớ; thứ tự label không mang ý nghĩa nghiệp vụ.
+- `@Node("Person")` defines the static label of the entity.
+- `personKey` is the business identifier of the node.
+- `dynamicLabels` is the source of dynamic labels managed by the entity.
+- `HashSet` helps prevent duplicate elements in memory; label order carries no business meaning.
 
-Tên field `dynamicLabels` chỉ là tên thuộc tính Java. Vì field được đánh dấu `@DynamicLabels`, collection này được dùng để quản lý label của node, không được lưu như một property dạng danh sách có tên `dynamicLabels`.
+The field name `dynamicLabels` is simply a Java property name. Because the field is annotated with `@DynamicLabels`, this collection is used to manage the node's labels rather than being stored as a list property named `dynamicLabels`.
 
-## 3. Hành vi khi đọc entity
+## 3. Behavior on Entity Read
 
-Khi Spring Data Neo4j tải một node và ánh xạ thành `Person`, framework xác định các label tĩnh từ class hierarchy và `@Node`. Những label còn lại trên node sẽ được thu thập vào collection được đánh dấu `@DynamicLabels`.
+When Spring Data Neo4j loads a node and maps it to `Person`, the framework determines the static labels from the class hierarchy and `@Node`. Any remaining labels on the node are collected into the collection annotated with `@DynamicLabels`.
 
-Giả sử Neo4j có node:
+Suppose Neo4j has the node:
 
 ```cypher
 CREATE (:Person:VIP:Moderator {
@@ -100,7 +100,7 @@ CREATE (:Person:VIP:Moderator {
 })
 ```
 
-Repository đọc node:
+A repository reads the node:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -112,56 +112,56 @@ Person person = personRepository.findById("P-100")
     .orElseThrow();
 
 System.out.println(person.getDynamicLabels());
-// [VIP, Moderator] (thứ tự không được bảo đảm khi dùng Set)
+// [VIP, Moderator] (order is not guaranteed when using Set)
 ```
 
-`Person` là label tĩnh được ánh xạ từ `@Node`, vì vậy nó không nằm trong `dynamicLabels`. Các label `VIP` và `Moderator` là label bổ sung nên được đưa vào collection.
+`Person` is a static label mapped from `@Node`, so it is not included in `dynamicLabels`. The `VIP` and `Moderator` labels are additional labels and are placed into the collection.
 
-Để xem toàn bộ label trực tiếp từ Neo4j, có thể chạy:
+To inspect all labels directly from Neo4j, you can run:
 
 ```cypher
 MATCH (p:Person {personKey: $personKey})
 RETURN labels(p) AS allLabels
 ```
 
-Hàm `labels(p)` trả về cả label tĩnh lẫn label động. Khi so sánh với `getDynamicLabels()`, cần loại các label tĩnh đã được khai báo qua entity.
+The `labels(p)` function returns both static and dynamic labels. When comparing with `getDynamicLabels()`, you need to exclude the static labels already declared via the entity.
 
-## 4. Hành vi khi ghi entity: collection là nguồn sự thật
+## 4. Behavior on Entity Write: Collection as the Source of Truth
 
-Khi lưu một entity có `@DynamicLabels`, Spring Data Neo4j ghi tập label của node dựa trên hai nguồn:
+When saving an entity with `@DynamicLabels`, Spring Data Neo4j writes the node's label set based on two sources:
 
-1. Các label tĩnh được xác định bởi class hierarchy và `@Node`.
-2. Tất cả giá trị hiện có trong collection được đánh dấu `@DynamicLabels`.
+1. The static labels determined by the class hierarchy and `@Node`.
+2. All values currently present in the collection annotated with `@DynamicLabels`.
 
-Tập label trên node được thay thế bằng hợp của hai nhóm đó. Những label khác không thuộc class hierarchy, `@Node` hoặc collection sẽ bị loại khỏi node khi ghi.
+The label set on the node is replaced with the union of those two groups. Other labels that do not belong to the class hierarchy, `@Node`, or the collection are removed from the node on write.
 
-Ví dụ, entity sau khi đọc có:
+For example, after reading, the entity has:
 
 ```java
 person.getDynamicLabels(); // [VIP, Moderator]
 ```
 
-Nếu ứng dụng bỏ `Moderator` rồi lưu:
+If the application removes `Moderator` and saves:
 
 ```java
 person.getDynamicLabels().remove("Moderator");
 personRepository.save(person);
 ```
 
-Node sau khi lưu sẽ có label tĩnh `Person` và dynamic label `VIP`. Label `Moderator` bị gỡ khỏi node.
+After saving, the node will have the static label `Person` and the dynamic label `VIP`. The `Moderator` label is removed from the node.
 
-Nếu collection rỗng và entity được lưu, các dynamic label được quản lý sẽ bị loại bỏ; label tĩnh `Person` vẫn được giữ:
+If the collection is empty and the entity is saved, all managed dynamic labels are removed; the static label `Person` is still preserved:
 
 ```java
 person.getDynamicLabels().clear();
 personRepository.save(person);
 ```
 
-Đây là điểm khác biệt quan trọng so với việc chỉ thêm label bằng một câu Cypher. `@DynamicLabels` quản lý toàn bộ tập label bổ sung của node theo collection, không chỉ thêm những giá trị mới.
+This is an important difference compared to simply adding a label with a Cypher statement. `@DynamicLabels` manages the entire set of additional labels on the node according to the collection, rather than only appending new values.
 
-## 5. Thêm, bỏ và thay thế dynamic labels
+## 5. Adding, Removing, and Replacing Dynamic Labels
 
-Có thể đóng gói các thao tác cập nhật label vào service để kiểm tra quy tắc nghiệp vụ trước khi lưu.
+Label update operations can be encapsulated in a service to validate business rules before saving.
 
 ```java
 @Service
@@ -207,32 +207,32 @@ public class PersonLabelService {
 
     private Person load(String personKey) {
         return personRepository.findById(personKey)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
+            .orElseThrow(() -> new IllegalArgumentException("Person not found"));
     }
 
     private void validateLabel(String label) {
         if (!ALLOWED_LABELS.contains(label)) {
-            throw new IllegalArgumentException("Dynamic label không được hỗ trợ");
+            throw new IllegalArgumentException("Unsupported dynamic label");
         }
     }
 }
 ```
 
-Trong ví dụ, allowlist giới hạn những label mà nghiệp vụ cho phép. Danh sách này giúp tránh việc một request tùy ý gắn các phân loại không được thiết kế vào node. Các label được chọn cần thống nhất với truy vấn, phân quyền và quy ước đặt tên của ứng dụng.
+In this example, an allowlist restricts the labels permitted by business rules. This list helps prevent an arbitrary request from attaching unintended classifications to the node. Chosen labels should stay consistent with queries, authorization, and application naming conventions.
 
-Ba thao tác có ý nghĩa khác nhau:
+The three operations have distinct meanings:
 
-| Nghiệp vụ | Thao tác trên collection | Kết quả sau `save` |
+| Business Action | Collection Operation | Result After `save` |
 |---|---|---|
-| Thêm label | `add("VIP")` | Node có thêm `VIP` nếu chưa có |
-| Bỏ label | `remove("VIP")` | Node không còn `VIP` |
-| Thay toàn bộ | `clear()` rồi `addAll(labels)` | Tập dynamic label bằng đúng tập mới |
+| Add label | `add("VIP")` | Node gains `VIP` if not already present |
+| Remove label | `remove("VIP")` | Node no longer has `VIP` |
+| Replace all | `clear()` then `addAll(labels)` | Dynamic label set equals the exact new set |
 
-Không dùng `clear()` khi chỉ muốn bỏ một label. Vì collection là nguồn sự thật cho toàn bộ dynamic label, `clear()` sẽ yêu cầu loại bỏ tất cả label động khi lưu.
+Do not call `clear()` when you only want to remove a single label. Because the collection is the source of truth for all dynamic labels, `clear()` instructs the framework to remove all dynamic labels when saving.
 
-## 6. Label tĩnh không bị thay đổi bởi collection
+## 6. Static Labels Are Not Modified by the Collection
 
-Label tĩnh đến từ `@Node` hoặc class hierarchy. Ví dụ:
+Static labels come from `@Node` or the class hierarchy. For example:
 
 ```java
 @Node("Person")
@@ -241,115 +241,115 @@ public class Person {
 }
 ```
 
-`Person` là label tĩnh. Nếu collection chỉ chứa `VIP`, node sau khi lưu có các label `Person` và `VIP`.
+`Person` is a static label. If the collection contains only `VIP`, the node after saving will have the labels `Person` and `VIP`.
 
-Nếu entity dùng kế thừa, các label được xác định bởi class hierarchy cũng thuộc nhóm tĩnh. Không đưa các label tĩnh vào collection với mục đích bật/tắt chúng tại runtime. Muốn thay đổi cách phân loại động, hãy thêm hoặc bỏ các label bổ sung; muốn thay đổi loại entity, cần xem lại mô hình class và mapping.
+If the entity uses inheritance, the labels determined by the class hierarchy also belong to the static group. Do not put static labels into the collection intending to toggle them at runtime. To change dynamic classifications, add or remove additional labels; to change the entity type, revisit the class model and mapping.
 
-Ví dụ một truy vấn có thể tìm theo label tĩnh và label động cùng lúc:
+For example, a query can match both a static label and a dynamic label at the same time:
 
 ```cypher
 MATCH (p:Person:VIP)
 RETURN p.personKey AS personKey, p.name AS name
 ```
 
-Label `Person` xác định loại entity; `VIP` lọc nhóm người có phân loại động đó.
+The `Person` label identifies the entity type; `VIP` filters the group of people with that dynamic classification.
 
-## 7. Rủi ro khi nhiều ứng dụng cùng sửa label
+## 7. Risks When Multiple Applications Modify Labels Concurrently
 
-Vì collection `@DynamicLabels` là nguồn sự thật khi ghi, không nên dùng annotation này nếu ứng dụng khác có thể tự do thêm label vào cùng node mà không cập nhật collection.
+Because the `@DynamicLabels` collection is the source of truth on write, you should avoid using this annotation if another application can freely add labels to the same node without updating the collection.
 
-Ví dụ:
+For example:
 
-1. Spring Data Neo4j đọc node và thấy dynamic labels `[VIP]`.
-2. Một ứng dụng bên ngoài thêm label `Imported` trực tiếp bằng Cypher.
-3. Entity Spring Data Neo4j vẫn giữ collection `[VIP]`.
-4. Khi entity được lưu, framework ghi lại tập label tĩnh cộng `[VIP]`; `Imported` có thể bị loại bỏ.
+1. Spring Data Neo4j reads the node and sees dynamic labels `[VIP]`.
+2. An external application adds the `Imported` label directly via Cypher.
+3. The Spring Data Neo4j entity still holds the collection `[VIP]`.
+4. When the entity is saved, the framework writes back the static labels plus `[VIP]`; `Imported` may be removed.
 
-Đây không phải lỗi ngẫu nhiên: đó là hành vi quản lý label được quy định bởi `@DynamicLabels`. Tài liệu Spring Data Neo4j cũng khuyến cáo không dùng annotation này khi các ứng dụng khác tự thêm label vào node, vì tập label do entity quản lý sẽ trở thành tập label được ghi xuống database.
+This is not a random bug: it is the label management behavior defined by `@DynamicLabels`. The Spring Data Neo4j documentation also advises against using this annotation when other applications independently add labels to the node, because the label set managed by the entity becomes the label set written to the database.
 
-Nếu nhiều thành phần cùng sở hữu label, nên chọn một trong các hướng:
+If multiple components share label ownership, choose one of the following approaches:
 
-- Chỉ định một service làm chủ toàn bộ tập dynamic labels và các thành phần khác gửi yêu cầu cập nhật đến service đó.
-- Không dùng `@DynamicLabels` trên entity được nhiều ứng dụng cập nhật label độc lập; quản lý từng label bằng các thao tác Cypher chuyên biệt.
-- Tách loại phân loại do từng hệ thống sở hữu thành property hoặc mô hình node/relationship riêng nếu chúng không thực sự cần là label.
+- Designate a single service to own the entire dynamic label set, with other components sending update requests to that service.
+- Do not use `@DynamicLabels` on entities whose labels are updated independently by multiple applications; manage individual labels with dedicated Cypher operations.
+- Separate system-specific classifications into properties or dedicated node/relationship models if they do not strictly need to be labels.
 
-Ngoài ra, cần chú ý cập nhật đồng thời. Hai request cùng đọc một tập label cũ rồi lần lượt lưu hai thay đổi có thể khiến thay đổi của request sau ghi đè tập label của request trước. Với nghiệp vụ quan trọng, hãy dùng transaction, optimistic locking bằng `@Version` khi phù hợp, hoặc thiết kế thao tác cập nhật tập label có kiểm soát ở một nơi. `@Version` chỉ bảo vệ các luồng ghi tuân theo cơ chế version của Spring Data; các cập nhật Cypher bên ngoài không tự động tham gia cơ chế đó.
+In addition, watch out for concurrent updates. Two requests reading the same stale label set and sequentially saving two different changes can cause the later request to overwrite the earlier request's label set. For critical workflows, use transactions, optimistic locking with `@Version` where appropriate, or centralize label set updates in one controlled place. `@Version` only protects write flows that follow Spring Data's versioning mechanism; external Cypher updates do not automatically participate in that mechanism.
 
-## 8. Không nhầm dynamic label với property hoặc relationship type
+## 8. Do Not Confuse Dynamic Labels with Properties or Relationship Types
 
-`@DynamicLabels` chỉ quản lý label của node. Nó không ánh xạ property, không thay thế `@Relationship`, và không làm thay đổi relationship type.
+`@DynamicLabels` only manages node labels. It does not map properties, does not replace `@Relationship`, and does not alter relationship types.
 
-| Nhu cầu | Cách mô hình hóa |
+| Need | Modeling Approach |
 |---|---|
-| Phân loại node theo nhóm có ý nghĩa truy vấn | Label, có thể quản lý động bằng `@DynamicLabels` |
-| Lưu trạng thái như `status = "ACTIVE"` | Property `status` |
-| Lưu điểm, thời gian, tên hoặc mã định danh | Property có kiểu phù hợp |
-| Mô tả liên kết giữa hai node | `@Relationship` với relationship type |
-| Lưu dữ liệu riêng trên relationship | `@RelationshipProperties` và `@TargetNode` |
+| Classify nodes into query-meaningful groups | Labels, optionally managed dynamically with `@DynamicLabels` |
+| Store a status like `status = "ACTIVE"` | A `status` property |
+| Store scores, timestamps, names, or identifiers | Properties with appropriate types |
+| Describe links between two nodes | `@Relationship` with a relationship type |
+| Store data specific to a relationship | `@RelationshipProperties` and `@TargetNode` |
 
-Ví dụ, trạng thái đơn hàng thay đổi liên tục thường phù hợp với property:
+For example, an order status that changes frequently is usually better suited as a property:
 
 ```cypher
 MATCH (o:Order {orderNumber: $orderNumber})
 SET o.status = 'PAID'
 ```
 
-Không nhất thiết phải biến mỗi trạng thái thành label `PENDING`, `PAID`, `CANCELLED`. Nếu dùng label để phân loại, cần cân nhắc số lượng nhóm, cách truy vấn và tác động đến những ứng dụng khác cùng đọc node.
+There is no need to turn every state into labels like `PENDING`, `PAID`, or `CANCELLED`. If you use labels for classification, consider the number of groups, query patterns, and impact on other applications reading the same node.
 
-## 9. Kiểm tra label trước và sau khi lưu
+## 9. Verifying Labels Before and After Saving
 
-Khi triển khai `@DynamicLabels`, nên có integration test xác nhận cả chiều đọc lẫn chiều ghi.
+When implementing `@DynamicLabels`, you should write integration tests verifying both read and write directions.
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. Tạo node `Person` có label tĩnh `Person` và dynamic labels `VIP`, `Moderator`.
-2. Đọc qua `PersonRepository` và xác nhận collection chứa `VIP`, `Moderator` nhưng không chứa `Person`.
-3. Bỏ `Moderator`, lưu entity.
-4. Chạy `labels(p)` và xác nhận node còn `Person`, `VIP`.
-5. Xóa toàn bộ collection, lưu entity.
-6. Xác nhận node chỉ còn label tĩnh `Person`.
-7. Thêm một label ngoài collection bằng Cypher, sau đó lưu entity đã đọc trước đó và xác nhận label ngoài tập quản lý bị loại bỏ theo quy tắc của `@DynamicLabels`.
+1. Create a `Person` node with static label `Person` and dynamic labels `VIP` and `Moderator`.
+2. Read it through `PersonRepository` and verify that the collection contains `VIP` and `Moderator` but not `Person`.
+3. Remove `Moderator` and save the entity.
+4. Run `labels(p)` and verify the node retains `Person` and `VIP`.
+5. Clear the entire collection and save the entity.
+6. Verify the node retains only the static label `Person`.
+7. Add an out-of-band label via Cypher, then save the previously read entity and verify the unmanaged label is removed according to `@DynamicLabels` rules.
 
-Ví dụ truy vấn kiểm tra:
+Example verification query:
 
 ```cypher
 MATCH (p:Person {personKey: $personKey})
 RETURN labels(p) AS labels
 ```
 
-Do thứ tự label không phải một phần của mô hình nghiệp vụ, hãy so sánh dưới dạng tập hợp trong test thay vì so sánh thứ tự của danh sách.
+Since label order is not part of the business model, compare as a set in tests rather than comparing list order.
 
-Kiểm thử cũng nên bao gồm trường hợp collection rỗng, thêm label đã tồn tại, bỏ label không có và cập nhật đồng thời. Chạy test trên Neo4j cô lập để tránh thay đổi label của dữ liệu dùng chung.
+Tests should also cover an empty collection, adding an already-existing label, removing a non-existent label, and concurrent updates. Run tests against an isolated Neo4j instance to avoid altering labels on shared data.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Collection không nhận label mong đợi | Label đó thực tế là label tĩnh từ `@Node` hoặc class hierarchy | Phân biệt label tĩnh và label động; kiểm tra `labels(node)`. |
-| Lưu entity làm mất label do ứng dụng khác thêm | `@DynamicLabels` ghi lại toàn bộ tập label theo collection | Không dùng annotation khi nhiều ứng dụng tự quản lý label độc lập; thống nhất quyền sở hữu. |
-| Collection rỗng làm mất các label bổ sung | Collection rỗng có nghĩa không quản lý dynamic label nào | Chỉ clear khi thực sự muốn bỏ toàn bộ dynamic labels. |
-| Label bị trùng trong collection | Dùng `List` hoặc logic thêm không kiểm tra | Dùng `Set<String>` hoặc chuẩn hóa collection trước khi lưu. |
-| Không thể thay đổi label `Person` | Đây là label tĩnh từ `@Node("Person")` | Thay đổi dynamic labels chỉ tác động đến label bổ sung; xem lại class mapping nếu muốn đổi label tĩnh. |
-| Label được tạo từ đầu vào không hợp lệ | Thiếu allowlist hoặc quy ước tên | Kiểm tra label tại service và chỉ cho phép nhóm đã định nghĩa. |
-| Mất cập nhật khi có hai request đồng thời | Hai entity cũ ghi đè toàn bộ tập label | Kiểm soát transaction, version hoặc tập trung hóa thao tác cập nhật. |
+| Collection does not receive expected label | That label is actually a static label from `@Node` or class hierarchy | Distinguish static and dynamic labels; inspect `labels(node)`. |
+| Saving entity drops labels added by another app | `@DynamicLabels` rewrites the entire label set from the collection | Do not use the annotation when multiple apps manage labels independently; unify ownership. |
+| Empty collection removes extra labels | An empty collection means no dynamic labels are managed | Only clear when you genuinely want to remove all dynamic labels. |
+| Duplicate labels in the collection | Using `List` or add logic without checking | Use `Set<String>` or normalize the collection before saving. |
+| Cannot change the `Person` label | It is a static label from `@Node("Person")` | Changing dynamic labels only affects additional labels; review class mapping to change static labels. |
+| Invalid input creates unintended labels | Missing allowlist or naming convention | Validate labels in the service layer and only permit predefined groups. |
+| Lost updates under two concurrent requests | Two stale entities overwrite the entire label set | Control transactions, use versioning, or centralize update operations. |
 
-## 11. Quy trình thiết kế và vận hành
+## 11. Design and Operational Workflow
 
-1. Xác định label tĩnh cho từng entity bằng `@Node` và class hierarchy.
-2. Chọn những phân loại bổ sung thực sự cần là label; dữ liệu mô tả thông thường nên là property.
-3. Khai báo một collection `Collection<String>` với `@DynamicLabels` và khởi tạo collection rỗng.
-4. Xác định rõ service nào sở hữu tập dynamic labels; tránh để ứng dụng khác sửa label độc lập.
-5. Kiểm tra giá trị label theo allowlist hoặc quy tắc nghiệp vụ.
-6. Thêm, bỏ hoặc thay collection trong service và lưu entity trong transaction phù hợp.
-7. Xác minh `labels(node)` sau khi đọc và ghi; kiểm thử cả collection rỗng và cập nhật đồng thời.
+1. Define static labels for each entity using `@Node` and class hierarchy.
+2. Choose only additional classifications that genuinely need to be labels; ordinary descriptive data should be properties.
+3. Declare a `Collection<String>` field with `@DynamicLabels` and initialize it to an empty collection.
+4. Clearly define which service owns the dynamic label set; avoid letting other applications modify labels independently.
+5. Validate label values against an allowlist or business rules.
+6. Add, remove, or replace elements in the collection inside the service and save the entity within an appropriate transaction.
+7. Verify `labels(node)` after reads and writes; test both empty collections and concurrent updates.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`@DynamicLabels` đánh dấu một field kiểu `Collection<String>` làm nguồn quản lý label động của node. Khi đọc, Spring Data Neo4j đưa vào collection những label không được định nghĩa tĩnh bởi class hierarchy và `@Node`. Khi ghi, tập label của node được thay bằng label tĩnh cộng với nội dung collection.
+`@DynamicLabels` marks a `Collection<String>` field as the management source for a node's dynamic labels. On read, Spring Data Neo4j populates the collection with labels not statically defined by the class hierarchy and `@Node`. On write, the node's label set is replaced with the static labels plus the contents of the collection.
 
-Điều đó khiến thao tác thêm, bỏ hoặc thay dynamic label rất trực tiếp, nhưng cũng có nghĩa label ngoài collection sẽ bị loại khỏi node khi entity được lưu. Chỉ dùng annotation khi ứng dụng sở hữu toàn bộ tập label bổ sung của node. Nếu nhiều ứng dụng cùng thêm label độc lập, hãy chọn cơ chế quản lý khác hoặc tập trung quyền sở hữu để tránh mất dữ liệu.
+This makes adding, removing, or replacing dynamic labels straightforward, but it also means labels outside the collection are stripped from the node when the entity is saved. Only use this annotation when your application owns the node's entire set of additional labels. If multiple applications add labels independently, choose a different management mechanism or centralize ownership to prevent data loss.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – DynamicLabels API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/schema/DynamicLabels.html)
-- [Spring Data Neo4j – Metadata-based Mapping, mục Dynamic or runtime managed labels](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
+- [Spring Data Neo4j – Metadata-based Mapping, section Dynamic or runtime managed labels](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

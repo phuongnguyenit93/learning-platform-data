@@ -1,56 +1,56 @@
-# Vòng phụ thuộc giữa Config Server, Discovery Server và ứng dụng
+# Circular Dependencies Between Config Server, Discovery Server, and Applications
 
-Trong kiến trúc Spring Cloud dùng cơ chế bootstrap truyền thống, ứng dụng có thể tìm Config Server thông qua service discovery thay vì gọi một URL cố định. Cách này hữu ích khi địa chỉ Config Server thay đổi hoặc có nhiều instance, nhưng nó tạo thêm một phụ thuộc ở giai đoạn khởi động: Config Client phải liên hệ Discovery Server trước khi lấy được cấu hình tập trung.
+In Spring Cloud architectures using the traditional bootstrap mechanism, applications can locate the Config Server through service discovery instead of calling a fixed URL. This is useful when the Config Server address changes or runs multiple instances, but it introduces an additional dependency during startup: the Config Client must contact the Discovery Server before fetching centralized configuration.
 
-Nếu chính Discovery Server cũng cần Config Server để khởi động, trong khi Config Server lại cần Discovery Server để đăng ký hoặc tìm dịch vụ, hệ thống có thể rơi vào vòng phụ thuộc. Không thành phần nào có đủ thông tin để bắt đầu trước, hoặc một thành phần khởi động được nhưng không thể trở nên sẵn sàng.
+If the Discovery Server itself also needs the Config Server to start, while the Config Server needs the Discovery Server to register or discover services, the system can fall into a circular dependency. Neither component has enough information to start first, or one component starts up but cannot become ready.
 
-Bài học này phân tích quan hệ khởi động giữa Config Server, Discovery Server và các ứng dụng trong mô hình legacy bootstrap. Bạn sẽ nhận diện điểm tạo vòng, phân biệt phụ thuộc khởi động với đăng ký dịch vụ sau khởi động, thiết kế cấu hình nền tối thiểu cho các thành phần hạ tầng và tổ chức thứ tự triển khai để phá vòng một cách có chủ đích.
+This lesson analyzes the startup relationship between the Config Server, Discovery Server, and applications in the legacy bootstrap model. You will learn to identify cycle points, distinguish startup dependencies from post-startup service registration, design minimal baseline configurations for infrastructure components, and organize deployment ordering to break cycles intentionally.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cách Config Client dùng DiscoveryClient để tìm Config Server trong bootstrap context.
-- Giải thích chuỗi phụ thuộc giữa Discovery Server, Config Server và ứng dụng.
-- Nhận diện vòng phụ thuộc khi một thành phần hạ tầng cần chính dịch vụ mà nó phải khởi tạo.
-- Phân biệt cấu hình bootstrap cục bộ với cấu hình nghiệp vụ lấy từ xa.
-- Thiết kế thứ tự khởi động và readiness cho Discovery Server, Config Server và client.
-- Chọn giữa discovery-first lookup và địa chỉ Config Server tĩnh cho từng thành phần.
-- Chẩn đoán lỗi khởi động, đăng ký muộn và lookup không tìm thấy Config Server.
+- Describe how the Config Client uses DiscoveryClient to locate the Config Server in the bootstrap context.
+- Explain the dependency chain between the Discovery Server, Config Server, and applications.
+- Identify circular dependencies when an infrastructure component requires the very service it must help initialize.
+- Distinguish local bootstrap configuration from remote business configuration.
+- Design startup ordering and readiness checks for the Discovery Server, Config Server, and clients.
+- Choose between discovery-first lookup and a static Config Server address for each component.
+- Diagnose startup failures, delayed registration, and Config Server lookup misses.
 
-## 1. Ba thành phần và trách nhiệm của chúng
+## 1. Three Components and Their Responsibilities
 
-Một hệ thống thường có ba vai trò:
+A system typically involves three roles:
 
-**Discovery Server** duy trì registry chứa thông tin các dịch vụ đã đăng ký, chẳng hạn service ID, hostname, port, trạng thái và metadata của instance. Ví dụ phổ biến là Eureka Server hoặc một dịch vụ registry tương đương.
+**Discovery Server** maintains a registry containing information about registered services, such as service ID, hostname, port, status, and instance metadata. Common examples are Eureka Server or an equivalent registry service.
 
-**Config Server** đọc cấu hình từ Git hoặc backend khác, sau đó cung cấp qua HTTP cho Config Client. Nó có thể tự đăng ký vào Discovery Server để các client tìm được bằng service ID như <code>configserver</code>.
+**Config Server** reads configuration from Git or another backend and serves it over HTTP to Config Clients. It can register itself with the Discovery Server so clients can look it up by a service ID such as <code>configserver</code>.
 
-**Ứng dụng Config Client** là dịch vụ Spring Boot cần lấy cấu hình tập trung khi khởi động. Trong chế độ discovery-first, client hỏi Discovery Server để tìm địa chỉ Config Server rồi mới gửi request lấy cấu hình.
+**Config Client Application** is a Spring Boot service that needs centralized configuration at startup. In discovery-first mode, the client queries the Discovery Server to find the Config Server address before sending the configuration fetch request.
 
-Sơ đồ quan hệ thông thường:
+Typical relationship diagram:
 
 ~~~mermaid
 flowchart TD
     D["Discovery Server"] -->|"Registry / service lookup"| C["Config Server"]
-    C -->|"Đăng ký service ID configserver"| D
-    A["Ứng dụng Config Client"] -->|"Tìm service ID configserver"| D
-    A -->|"Lấy application / profile / label"| C
-    C --> G["Git hoặc config backend"]
+    C -->|"Register service ID configserver"| D
+    A["Config Client Application"] -->|"Look up service ID configserver"| D
+    A -->|"Fetch application / profile / label"| C
+    C --> G["Git or config backend"]
 ~~~
 
-Mũi tên giữa Config Server và Discovery Server trong sơ đồ thể hiện việc Config Server đăng ký hoặc tương tác với registry. Mũi tên từ ứng dụng tới Discovery Server thể hiện bước tìm vị trí Config Server. Sau đó client mới gọi Config Server để lấy property source.
+The arrows between Config Server and Discovery Server in the diagram represent the Config Server registering or interacting with the registry. The arrow from the application to the Discovery Server represents the step of locating the Config Server. Only then does the client call the Config Server to retrieve property sources.
 
-Hai bước của client là độc lập:
+The client's two steps are independent:
 
-1. Tìm địa chỉ server bằng discovery.
-2. Lấy nội dung cấu hình bằng Config Client.
+1. Locate the server address via discovery.
+2. Fetch configuration contents via the Config Client.
 
-Nếu bước thứ nhất thất bại, client chưa thể gửi request cấu hình tới Config Server. Nếu bước thứ hai thất bại, client đã tìm được server nhưng server không thể cung cấp cấu hình do lỗi Git, xác thực, label hoặc backend.
+If the first step fails, the client cannot send a configuration request to the Config Server yet. If the second step fails, the client has found the server, but the server cannot supply configuration due to Git, authentication, label, or backend errors.
 
-## 2. Discovery-first lookup trong legacy bootstrap
+## 2. Discovery-First Lookup in Legacy Bootstrap
 
-Trong cơ chế bootstrap truyền thống, Spring Cloud tạo bootstrap context trước application context chính. Config Client có thể dùng DiscoveryClient trong giai đoạn này để tìm Config Server.
+In the traditional bootstrap mechanism, Spring Cloud creates a bootstrap context before the main application context. The Config Client can use DiscoveryClient during this stage to locate the Config Server.
 
-Các thuộc tính thường gặp trong <code>bootstrap.yml</code> của ứng dụng client:
+Common properties in the client application's <code>bootstrap.yml</code>:
 
 ~~~yaml
 spring:
@@ -69,27 +69,27 @@ eureka:
       defaultZone: http://discovery-server:8761/eureka/
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- <code>spring.application.name</code> là tên dịch vụ cần lấy cấu hình.
-- <code>spring.cloud.config.discovery.enabled=true</code> bật discovery-first lookup cho Config Server.
-- <code>spring.cloud.config.discovery.service-id</code> là service ID mà client tìm trong registry; mặc định phổ biến là <code>configserver</code>.
-- <code>eureka.client.service-url.defaultZone</code> cho Eureka client biết địa chỉ Discovery Server.
-- <code>spring.cloud.config.fail-fast=true</code> yêu cầu quá trình bootstrap thất bại nếu không lấy được cấu hình từ xa.
+- <code>spring.application.name</code> is the service name requesting configuration.
+- <code>spring.cloud.config.discovery.enabled=true</code> enables discovery-first lookup for the Config Server.
+- <code>spring.cloud.config.discovery.service-id</code> is the service ID the client looks up in the registry; a common default is <code>configserver</code>.
+- <code>eureka.client.service-url.defaultZone</code> tells the Eureka client the Discovery Server address.
+- <code>spring.cloud.config.fail-fast=true</code> tells the bootstrap process to fail if remote configuration cannot be fetched.
 
-Client cần có cả Config Client và discovery client phù hợp, ví dụ Spring Cloud Config Client cùng Eureka Client khi dùng Eureka. Bootstrap context cũng phải được bật theo phiên bản Spring Cloud của dự án, thường bằng starter bootstrap ở những phiên bản không bật mặc định.
+The client needs both Config Client and an appropriate discovery client, such as Spring Cloud Config Client together with Eureka Client when using Eureka. The bootstrap context must also be enabled according to the project's Spring Cloud version, typically via the bootstrap starter in versions where it is not enabled by default.
 
-Sau khi DiscoveryClient tìm được instance có service ID <code>configserver</code>, Config Client dùng địa chỉ instance đó để gọi endpoint cấu hình. Request vẫn được xác định bằng application, profile và label, chẳng hạn:
+Once DiscoveryClient finds an instance with service ID <code>configserver</code>, Config Client uses that instance's address to call the configuration endpoint. The request is still identified by application, profile, and label, for example:
 
 ~~~http
 GET /orders-service/prod/release-2026.11
 ~~~
 
-Discovery Server chỉ giúp tìm vị trí Config Server. Nó không lưu property source và không thay thế Git backend.
+The Discovery Server only helps locate the Config Server. It does not store property sources and does not replace the Git backend.
 
-### Địa chỉ cố định và discovery-first
+### Fixed address vs. discovery-first
 
-Nếu không bật discovery-first, client có thể dùng URL cố định:
+If discovery-first is not enabled, the client can use a fixed URL:
 
 ~~~yaml
 spring:
@@ -99,104 +99,104 @@ spring:
       fail-fast: true
 ~~~
 
-Với địa chỉ tĩnh, client không cần truy vấn Discovery Server để tìm Config Server. Đổi lại, địa chỉ hoặc DNS của Config Server phải được biết trước và duy trì ổn định.
+With a static address, the client does not need to query the Discovery Server to find the Config Server. In return, the Config Server's address or DNS must be known in advance and kept stable.
 
-Trong discovery-first, client cần địa chỉ Discovery Server trước; Config Server được tìm bằng service ID. Cách này linh hoạt khi instance thay đổi nhưng làm tăng một phụ thuộc ở giai đoạn bootstrap.
+In discovery-first, the client needs the Discovery Server address first; the Config Server is looked up by service ID. This approach is flexible when instances change, but adds a dependency during the bootstrap phase.
 
-## 3. Phụ thuộc khởi động khác với phụ thuộc lúc vận hành
+## 3. Startup Dependencies Differ from Runtime Dependencies
 
-Không phải mọi quan hệ giữa các dịch vụ đều tạo vòng khởi động. Cần xác định một thành phần có cần dịch vụ khác **trước khi nó có thể khởi động**, hay chỉ cần dịch vụ đó sau khi tiến trình đã chạy.
+Not every relationship between services creates a startup cycle. You must determine whether a component needs another service **before it can start**, or only needs it after the process is already running.
 
-Ví dụ:
+For example:
 
-- Config Server có thể cần Discovery Server để đăng ký instance. Nếu registry chưa sẵn sàng, đăng ký có thể thất bại hoặc được thử lại tùy discovery client và cấu hình.
-- Config Client dùng discovery-first cần registry trả lời lookup trước khi có thể tìm Config Server.
-- Discovery Server có thể chạy độc lập bằng cấu hình cục bộ và không cần Config Server.
-- Discovery Server có thể được thiết kế để lấy cấu hình từ Config Server. Khi đó nó có một phụ thuộc khởi động tới Config Server.
+- The Config Server may need the Discovery Server to register its instance. If the registry is not ready yet, registration may fail or be retried depending on the discovery client and configuration.
+- A Config Client using discovery-first needs the registry to answer lookups before it can locate the Config Server.
+- The Discovery Server can run independently using local configuration without needing the Config Server.
+- The Discovery Server could be designed to fetch configuration from the Config Server. In that case, it has a startup dependency on the Config Server.
 
-Một quan hệ đăng ký dịch vụ sau khi tiến trình đã khởi động không nhất thiết chặn tiến trình. Ngược lại, nếu bootstrap bắt buộc phải gọi một dịch vụ khác để lấy thuộc tính cần thiết trước khi tạo application context, đó là phụ thuộc khởi động thực sự.
+Post-startup service registration does not necessarily block a process from starting. Conversely, if bootstrap must call another service to fetch properties required before creating the application context, that is a true startup dependency.
 
-Cần kiểm tra log và readiness của từng thành phần để xác định điểm chờ. Đừng chỉ nhìn sơ đồ kiến trúc rồi kết luận hai dịch vụ có vòng phụ thuộc.
+Inspect logs and readiness of each component to identify waiting points. Do not conclude that two services have a circular dependency just by looking at an architecture diagram.
 
-## 4. Vòng phụ thuộc hình thành như thế nào?
+## 4. How Do Circular Dependencies Form?
 
-Một vòng thường xuất hiện khi Discovery Server và Config Server cùng cần nhau ở giai đoạn bootstrap.
+A cycle typically appears when the Discovery Server and Config Server both need each other during the bootstrap phase.
 
-### Trường hợp A: Discovery Server tìm Config Server bằng chính Discovery Server
+### Case A: Discovery Server locates Config Server using Discovery Server itself
 
-Giả sử Discovery Server được cấu hình như một Config Client và dùng discovery-first:
+Suppose the Discovery Server is configured as a Config Client and uses discovery-first:
 
-1. Discovery Server bắt đầu bootstrap.
-2. Nó cần lấy cấu hình từ Config Server.
-3. Để tìm Config Server, nó gọi Discovery Server.
-4. Nhưng tiến trình Discovery Server hiện tại chưa khởi động xong và chưa thể cung cấp registry.
-5. Bootstrap không hoàn tất, nên Discovery Server không sẵn sàng.
-6. Config Server hoặc các client khác cũng không tìm được Discovery Server.
+1. The Discovery Server begins bootstrap.
+2. It needs to fetch configuration from the Config Server.
+3. To find the Config Server, it calls the Discovery Server.
+4. However, the current Discovery Server process has not finished starting and cannot serve the registry yet.
+5. Bootstrap cannot complete, so the Discovery Server never becomes ready.
+6. The Config Server and other clients cannot reach the Discovery Server either.
 
-Đây là vòng tự tham chiếu rõ ràng: registry phải chạy để tìm Config Server, nhưng registry lại cần lookup để có thể chạy.
+This is a clear self-referential cycle: the registry must be running to locate the Config Server, yet the registry needs a lookup to be able to run.
 
-### Trường hợp B: Config Server cần Discovery Server để tìm nguồn cấu hình khởi động
+### Case B: Config Server needs Discovery Server to locate a startup configuration source
 
-Nếu Config Server được cấu hình như một Config Client, dùng discovery-first để tìm một Config Server khác nhằm lấy cấu hình backend, đồng thời Discovery Server cũng cần Config Server đầu tiên để lấy cấu hình, hai thành phần có thể chờ nhau.
+If the Config Server is configured as a Config Client using discovery-first to find another Config Server for its backend configuration, while the Discovery Server also needs the first Config Server to fetch its configuration, the two components can block each other.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    D["Discovery Server khởi động"] -->|"Cần cấu hình từ xa"| C["Config Server"]
-    C -->|"Cần registry để tìm dependency hoặc đăng ký trước khi sẵn sàng"| D
-    D --> X["Không thể hoàn tất bootstrap"]
-    C --> Y["Không thể hoàn tất bootstrap"]
+    D["Discovery Server starts"] -->|"Needs remote configuration"| C["Config Server"]
+    C -->|"Needs registry to find dependencies or register before ready"| D
+    D --> X["Cannot complete bootstrap"]
+    C --> Y["Cannot complete bootstrap"]
 ~~~
 
-Một Config Server không nên cần chính dịch vụ discovery mà nó phải đăng ký vào để tìm chính nó hoặc tìm một nguồn cấu hình phụ thuộc ngược lại. Hãy tách cấu hình nền tảng của Config Server khỏi cấu hình mà nó phân phối cho các ứng dụng.
+A Config Server should not require the very discovery service it must register with in order to find itself or a configuration source that depends back on it. Separate the Config Server's foundational configuration from the configuration it distributes to applications.
 
-### Trường hợp C: ứng dụng bắt đầu trước hạ tầng
+### Case C: Applications start before the infrastructure
 
-Ứng dụng dùng discovery-first có thể khởi động trước khi Discovery Server và Config Server sẵn sàng:
+An application using discovery-first may start before the Discovery Server and Config Server are ready:
 
-1. Client bootstrap và hỏi Discovery Server.
-2. Registry chưa có endpoint hoặc chưa có instance <code>configserver</code>.
-3. Client không tìm được Config Server.
-4. Với fail-fast, ứng dụng dừng khởi động.
+1. The client bootstraps and queries the Discovery Server.
+2. The registry has no endpoint yet or no <code>configserver</code> instance registered.
+3. The client cannot find the Config Server.
+4. With fail-fast, the application halts startup.
 
-Đây là lỗi thứ tự triển khai hoặc readiness, không nhất thiết là vòng phụ thuộc giữa hai thành phần hạ tầng. Nếu retry có giới hạn được cấu hình, client có thể thử lại trong lúc hạ tầng hoàn tất khởi động.
+This is a deployment ordering or readiness issue, not necessarily a circular dependency between two infrastructure components. If bounded retry is configured, the client can retry while the infrastructure finishes starting.
 
-## 5. Vì sao bootstrap context làm vòng phụ thuộc khó xử lý?
+## 5. Why Does the Bootstrap Context Make Circular Dependencies Harder to Handle?
 
-Bootstrap tồn tại để lấy cấu hình từ xa trước khi application context chính được tạo. Vì thế, các thuộc tính cần thiết để kết nối Config Server phải có sẵn trong bootstrap context hoặc trong nguồn cấu hình được đọc sớm.
+Bootstrap exists to fetch remote configuration before the main application context is created. Therefore, the properties needed to connect to the Config Server must be available in the bootstrap context or in an early-read configuration source.
 
-Một chuỗi phụ thuộc có thể xảy ra:
+A possible dependency chain:
 
 ~~~text
-Bootstrap của ứng dụng
-    -> DiscoveryClient cần địa chỉ Discovery Server
-        -> Discovery Server cần cấu hình để khởi động
-            -> Config Client trong Discovery Server cần Config Server
-                -> Discovery-first lookup cần Discovery Server
+Application bootstrap
+    -> DiscoveryClient needs Discovery Server address
+        -> Discovery Server needs configuration to start
+            -> Config Client in Discovery Server needs Config Server
+                -> Discovery-first lookup needs Discovery Server
 ~~~
 
-Nếu mọi địa chỉ, credential và thông tin cần thiết đều nằm trong Config Server, không còn nguồn gốc độc lập để khởi động hạ tầng.
+If every address, credential, and required detail lives in the Config Server, there is no independent root left to start the infrastructure.
 
-Cách thiết kế an toàn là tạo một **bootstrap root**: một tập hợp cấu hình nhỏ có sẵn trước khi gọi Config Server. Nó thường gồm:
+A safe design is to establish a **bootstrap root**: a small set of configurations available before calling the Config Server. It typically includes:
 
-- Địa chỉ Discovery Server hoặc Config Server gốc.
-- Cổng và hostname cần để tiến trình lắng nghe.
-- Cấu hình kết nối tối thiểu của registry.
-- Danh tính và truststore cần để kết nối.
-- Cấu hình Git backend và secret cần thiết cho Config Server.
-- Các tùy chọn để không phụ thuộc vào dịch vụ mà chính tiến trình đang khởi tạo.
+- The address of the Discovery Server or root Config Server.
+- Port and hostname needed for the process to listen on.
+- Minimal registry connection settings.
+- Identities and truststores required for connections.
+- Git backend configuration and secrets required for the Config Server.
+- Options ensuring no dependency on the service that the current process itself is initializing.
 
-Bootstrap root có thể nằm trong <code>application.yml</code> cục bộ, <code>bootstrap.yml</code>, biến môi trường, tham số khởi chạy hoặc secret mount của nền tảng. Chỉ giữ các giá trị cần thiết để hạ tầng tự khởi động; cấu hình nghiệp vụ và mặc định dùng chung vẫn có thể lấy từ Config Server sau đó.
+The bootstrap root can reside in local <code>application.yml</code>, <code>bootstrap.yml</code>, environment variables, startup arguments, or platform secret mounts. Keep only the values required for infrastructure to self-start; business configuration and shared defaults can still be fetched from the Config Server afterward.
 
-## 6. Cách phá vòng: để Discovery Server khởi động độc lập
+## 6. Breaking the Cycle: Let Discovery Server Start Independently
 
-Với hệ thống mà Discovery Server là gốc của service discovery, một cách triển khai phổ biến là không bắt Discovery Server phụ thuộc vào Config Server khi bootstrap.
+In systems where the Discovery Server is the root of service discovery, a common deployment pattern is not making the Discovery Server depend on the Config Server during bootstrap.
 
-Discovery Server có thể dùng cấu hình cục bộ tối thiểu:
+The Discovery Server can use minimal local configuration:
 
 ~~~yaml
-# application.yml của Discovery Server
+# Discovery Server application.yml
 server:
   port: 8761
 
@@ -212,7 +212,7 @@ eureka:
       defaultZone: http://localhost:8761/eureka/
 ~~~
 
-Lớp ứng dụng bật Eureka Server:
+Application class enabling Eureka Server:
 
 ~~~java
 @SpringBootApplication
@@ -225,20 +225,20 @@ public class DiscoveryServerApplication {
 }
 ~~~
 
-Với một registry server độc lập, không cần đăng ký chính nó như một Eureka client và không cần fetch registry. Trong cụm nhiều node Eureka peer-aware, cấu hình peer replication sẽ khác; các node cần biết địa chỉ peer tĩnh hoặc từ hạ tầng để hình thành cluster. Không áp dụng cấu hình standalone này một cách máy móc cho cụm nhiều node.
+For a standalone registry server, it does not need to register itself as a Eureka client or fetch the registry. In a multi-node peer-aware Eureka cluster, peer replication configuration differs; nodes need static or infrastructure-provided peer addresses to form the cluster. Do not apply this standalone configuration mechanically to a multi-node cluster.
 
-Sau khi Discovery Server khởi động và readiness thành công, Config Server mới kết nối và đăng ký với registry. Các ứng dụng có thể dùng discovery-first để tìm Config Server.
+After the Discovery Server starts and passes readiness, the Config Server connects and registers with the registry. Applications can then use discovery-first to find the Config Server.
 
-Cách này phá vòng bằng cách bảo đảm Discovery Server không cần tìm Config Server để có thể cung cấp dịch vụ discovery.
+This breaks the cycle by ensuring the Discovery Server does not need to locate the Config Server in order to provide discovery services.
 
-## 7. Cấu hình nền cho Config Server
+## 7. Baseline Configuration for Config Server
 
-Config Server cần khởi động được ngay cả khi Discovery Server chưa sẵn sàng. Các thông tin thiết yếu để đọc Git backend nên được cấp qua cấu hình cục bộ hoặc biến môi trường.
+The Config Server must be able to start even when the Discovery Server is not yet ready. Essential details for reading the Git backend should be supplied via local configuration or environment variables.
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# application.yml của Config Server
+# Config Server application.yml
 server:
   port: 8888
 
@@ -258,7 +258,7 @@ eureka:
       defaultZone: http://discovery-server:8761/eureka/
 ~~~
 
-Lớp ứng dụng bật Config Server:
+Application class enabling Config Server:
 
 ~~~java
 @SpringBootApplication
@@ -271,20 +271,20 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- <code>spring.application.name: configserver</code> tạo service ID mà client sẽ tìm theo quy ước đã chọn.
-- Git URI và credential cần có sẵn để Config Server đọc repository.
-- Discovery Server URL phải được cung cấp tĩnh trong cấu hình nền của Config Server.
-- Config Server không dùng discovery-first để tìm chính nó.
-- Nếu Discovery Server chưa sẵn sàng, cần xác định việc đăng ký sẽ retry, chờ readiness hay được điều phối bằng thứ tự triển khai.
-- Config Server phải có health/readiness thể hiện khả năng đọc backend cấu hình, không chỉ trạng thái tiến trình.
+- <code>spring.application.name: configserver</code> creates the service ID that clients look up by convention.
+- Git URI and credentials must be available for the Config Server to read the repository.
+- The Discovery Server URL must be supplied statically in the Config Server's baseline configuration.
+- The Config Server does not use discovery-first to locate itself.
+- If the Discovery Server is not ready yet, define whether registration will retry, wait for readiness, or be coordinated via deployment order.
+- The Config Server should expose health/readiness reflecting its ability to read the configuration backend, not merely process liveness.
 
-Nếu Git repository private, cấp credential bằng secret manager hoặc biến môi trường của tiến trình Config Server. Không đưa token vào Git repository cấu hình mà Config Server đang đọc.
+If the Git repository is private, supply credentials via a secret manager or environment variables on the Config Server process. Do not place tokens inside the configuration Git repository that the Config Server reads.
 
-## 8. Cấu hình ứng dụng dùng discovery-first
+## 8. Configuring Applications to Use Discovery-First
 
-Khi Discovery Server và Config Server đã sẵn sàng, các ứng dụng nghiệp vụ có thể dùng discovery-first lookup trong <code>bootstrap.yml</code>:
+Once the Discovery Server and Config Server are ready, business applications can use discovery-first lookup in <code>bootstrap.yml</code>:
 
 ~~~yaml
 spring:
@@ -304,7 +304,7 @@ eureka:
       defaultZone: http://discovery-server:8761/eureka/
 ~~~
 
-Ứng dụng cần các dependency phù hợp với phiên bản Spring Cloud, ví dụ:
+The application needs dependencies compatible with its Spring Cloud version, for example:
 
 ~~~groovy
 dependencies {
@@ -314,64 +314,64 @@ dependencies {
 }
 ~~~
 
-Danh sách dependency chỉ là ví dụ cho một dự án dùng Eureka và legacy bootstrap. Quản lý phiên bản bằng Spring Cloud BOM tương thích với Spring Boot đang sử dụng. Ở các phiên bản cũ hơn, bootstrap có thể được bật theo cách khác; ở các phiên bản mới hơn, cần bật rõ nếu tiếp tục dùng cơ chế legacy.
+This dependency list is just an example for a project using Eureka and legacy bootstrap. Manage versions using a Spring Cloud BOM compatible with the Spring Boot version in use. In older versions, bootstrap may be enabled differently; in newer versions, enable it explicitly if continuing to use the legacy mechanism.
 
-Luồng khởi động của client:
+Client startup flow:
 
-1. Đọc cấu hình bootstrap cục bộ.
-2. Khởi tạo DiscoveryClient với địa chỉ registry đã biết.
-3. Tìm service ID <code>configserver</code>.
-4. Chọn instance Config Server theo cơ chế discovery/load balancing của phiên bản.
-5. Gọi Config Server với application, profile và label.
-6. Nạp property source từ xa.
-7. Khởi tạo application context chính và các bean.
+1. Read local bootstrap configuration.
+2. Initialize DiscoveryClient with the known registry address.
+3. Look up service ID <code>configserver</code>.
+4. Select a Config Server instance using the version's discovery/load-balancing mechanism.
+5. Call the Config Server with application, profile, and label.
+6. Load remote property sources.
+7. Initialize the main application context and beans.
 
-Nếu lookup discovery thất bại, kiểm tra registry trước. Nếu lookup thành công nhưng request Config Server thất bại, kiểm tra Config Server, Git backend và bảo mật.
+If discovery lookup fails, check the registry first. If lookup succeeds but the Config Server request fails, check the Config Server, Git backend, and security.
 
-## 9. Thứ tự triển khai an toàn
+## 9. Safe Deployment Sequence
 
-Với mô hình Discovery Server là gốc, có thể triển khai theo trình tự:
+With the Discovery Server as the root model, deployment can follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A["1. Khởi động Discovery Server bằng cấu hình cục bộ"] --> B["2. Kiểm tra health và readiness của registry"]
-    B --> C["3. Khởi động Config Server bằng bootstrap root tĩnh"]
-    C --> D["4. Xác nhận Config Server đọc được Git"]
-    D --> E["5. Xác nhận Config Server đã đăng ký trong registry"]
-    E --> F["6. Khởi động ứng dụng Config Client"]
-    F --> G["7. Client tìm configserver bằng discovery-first"]
-    G --> H["8. Client nạp cấu hình và kiểm tra bean"]
+    A["1. Start Discovery Server with local configuration"] --> B["2. Check registry health and readiness"]
+    B --> C["3. Start Config Server with static bootstrap root"]
+    C --> D["4. Verify Config Server can read Git"]
+    D --> E["5. Verify Config Server is registered in registry"]
+    E --> F["6. Start Config Client application"]
+    F --> G["7. Client locates configserver via discovery-first"]
+    G --> H["8. Client loads configuration and checks beans"]
 ~~~
 
-Không chỉ kiểm tra process đã chạy. Cần xác nhận từng điều kiện sẵn sàng:
+Do not only check that the process is running. Verify each readiness condition:
 
-| Thành phần | Điều kiện sẵn sàng nên kiểm tra |
+| Component | Readiness condition to check |
 |---|---|
-| Discovery Server | HTTP health thành công, registry endpoint phản hồi, có thể nhận đăng ký |
-| Config Server | Endpoint cấu hình phản hồi, Git backend đọc được label kiểm tra |
-| Đăng ký Config Server | Service ID và instance metadata xuất hiện trong registry |
-| Ứng dụng client | Tìm được instance Config Server, lấy đúng application/profile/label và bind được thuộc tính bắt buộc |
+| Discovery Server | HTTP health succeeds, registry endpoint responds, capable of accepting registrations |
+| Config Server | Configuration endpoint responds, Git backend can read a test label |
+| Config Server registration | Service ID and instance metadata appear in the registry |
+| Client application | Finds Config Server instance, fetches the right application/profile/label, and binds required properties |
 
-Trong môi trường container hoặc orchestrator, khai báo startup/readiness probe theo điều kiện thực tế. Một container đang chạy không có nghĩa registry đã nhận đăng ký hoặc Config Server đã clone/fetch Git thành công.
+In container or orchestrator environments, declare startup/readiness probes based on real conditions. A running container does not mean the registry has accepted registrations or the Config Server has successfully cloned/fetched Git.
 
-## 10. Nếu Discovery Server cũng cần cấu hình tập trung thì sao?
+## 10. What If Discovery Server Also Needs Centralized Configuration?
 
-Có thể một tổ chức muốn tất cả ứng dụng, kể cả Discovery Server, lấy cấu hình từ Git qua Config Server. Khi đó phải xác định một nguồn bootstrap độc lập cho Discovery Server.
+An organization may want all applications, including the Discovery Server, to pull configuration from Git via the Config Server. In that case, an independent bootstrap source must be established for the Discovery Server.
 
-Có hai hướng phổ biến.
+There are two common approaches.
 
-### Hướng A: Discovery Server dùng bootstrap cục bộ
+### Approach A: Discovery Server uses local bootstrap
 
-Discovery Server lấy các giá trị cần để chạy registry từ cấu hình cục bộ hoặc môi trường triển khai. Sau khi khởi động, nó có thể nhận cấu hình bổ sung cho các tính năng không thiết yếu, hoặc được quản lý như một thành phần hạ tầng có cấu hình riêng.
+The Discovery Server reads the values needed to run the registry from local configuration or the deployment environment. After starting, it may receive additional configuration for non-essential features, or be managed as an infrastructure component with its own configuration.
 
-Đây là cách đơn giản và ít phụ thuộc nhất. Không phải mọi thuộc tính của Discovery Server đều cần đưa vào Config Server. Các giá trị làm cho registry có thể khởi động nên nằm trong bootstrap root.
+This is the simplest approach with the fewest dependencies. Not every Discovery Server property needs to live in the Config Server. Values that enable the registry to start should belong in the bootstrap root.
 
-### Hướng B: Discovery Server dùng URI Config Server tĩnh
+### Approach B: Discovery Server uses a static Config Server URI
 
-Nếu Discovery Server cần cấu hình tập trung, nó có thể gọi Config Server bằng URL tĩnh được cung cấp từ bootstrap:
+If the Discovery Server needs centralized configuration, it can call the Config Server using a static URL supplied from bootstrap:
 
 ~~~yaml
-# bootstrap.yml của Discovery Server
+# Discovery Server bootstrap.yml
 spring:
   application:
     name: discovery-server
@@ -382,23 +382,23 @@ spring:
       label: release-2026.11
 ~~~
 
-Điều kiện quan trọng: Config Server phải khởi động độc lập mà không cần Discovery Server để tìm chính nó hoặc để lấy cấu hình nền thiết yếu. Config Server có thể được triển khai bằng cấu hình cục bộ, Git URI và credential được cấp từ môi trường.
+Critical condition: the Config Server must start independently without needing the Discovery Server to find itself or obtain essential baseline configuration. The Config Server can be deployed with local configuration, Git URI, and credentials supplied from the environment.
 
-Sau khi Discovery Server khởi động, Config Server có thể đăng ký với registry. Các ứng dụng nghiệp vụ chỉ dùng discovery-first sau khi registry đã sẵn sàng và có instance Config Server.
+After the Discovery Server starts, the Config Server can register with the registry. Business applications only use discovery-first after the registry is ready and has a Config Server instance.
 
-Cách này thay vòng phụ thuộc bằng một chuỗi có gốc rõ ràng:
+This replaces the circular dependency with a clearly rooted chain:
 
 ~~~text
-Config Server (địa chỉ tĩnh, cấu hình nền cục bộ)
-    -> Discovery Server (bootstrap dùng URI tĩnh)
-        -> Ứng dụng nghiệp vụ (discovery-first)
+Config Server (static address, local baseline configuration)
+    -> Discovery Server (bootstrap using static URI)
+        -> Business application (discovery-first)
 ~~~
 
-Nếu Config Server cũng phải lấy cấu hình bootstrap của chính nó từ một Config Server khác, hãy xác định rõ dịch vụ gốc đó và địa chỉ tĩnh của nó. Không để mọi Config Server đều cần discovery-first từ registry mà chúng cùng phải khởi tạo.
+If the Config Server must also fetch its own bootstrap configuration from another Config Server, explicitly identify that root service and its static address. Do not make every Config Server require discovery-first from the registry they are jointly responsible for initializing.
 
-## 11. Vai trò của fail-fast, retry và readiness
+## 11. Role of Fail-Fast, Retry, and Readiness
 
-<code>fail-fast</code> quyết định client có dừng khởi động khi không lấy được cấu hình từ xa hay không. Trong bootstrap legacy, ví dụ:
+<code>fail-fast</code> determines whether a client stops starting when remote configuration cannot be fetched. In legacy bootstrap, for example:
 
 ~~~yaml
 spring:
@@ -407,91 +407,90 @@ spring:
       fail-fast: true
 ~~~
 
-Khi Config Server là nguồn bắt buộc, fail-fast giúp tránh ứng dụng chạy với cấu hình mặc định không phù hợp. Nhưng nếu hạ tầng chưa sẵn sàng, mọi client có thể thất bại cùng lúc.
+When the Config Server is a mandatory source, fail-fast prevents the application from running with inappropriate default configuration. However, if infrastructure is not ready yet, all clients may fail simultaneously.
 
-Retry có thể giúp vượt qua một khoảng trễ ngắn khi Discovery Server vừa khởi động hoặc Config Server chưa kịp đăng ký. Retry nên có giới hạn số lần, khoảng chờ tăng dần và tổng thời gian phù hợp với startup budget. Nó không sửa được vòng phụ thuộc thật sự: nếu A luôn chờ B và B luôn chờ A, thử lại nhiều lần chỉ lặp lại trạng thái chờ.
+Retry can help overcome a brief delay when the Discovery Server has just started or the Config Server has not finished registering yet. Retry should have a bounded attempt count, increasing backoff intervals, and a total duration aligned with the startup budget. It cannot fix a genuine circular dependency: if A always waits for B and B always waits for A, retrying repeatedly only repeats the deadlock.
 
-Readiness cần phản ánh khả năng phục vụ của thành phần:
+Readiness should reflect a component's ability to serve traffic:
 
-- Discovery Server sẵn sàng khi registry có thể trả lời lookup và nhận đăng ký.
-- Config Server sẵn sàng khi có thể trả cấu hình từ backend được yêu cầu.
-- Ứng dụng sẵn sàng khi đã nạp cấu hình bắt buộc và khởi tạo các dependency chính.
+- Discovery Server is ready when the registry can answer lookups and accept registrations.
+- Config Server is ready when it can return configuration from the requested backend.
+- Application is ready when mandatory configuration is loaded and core dependencies are initialized.
 
-Liveness chỉ trả lời tiến trình còn sống hay không. Không dùng liveness thay readiness để quyết định có thể khởi động client phụ thuộc hay chưa.
+Liveness only answers whether the process is still alive. Do not use liveness instead of readiness to decide whether dependent clients can start.
 
-## 12. Nhiều instance và tính nhất quán của registry
+## 12. Multiple Instances and Registry Consistency
 
-Trong môi trường nhiều instance, có thể xảy ra các tình huống:
+In multi-instance environments, the following situations can occur:
 
-- Config Server đã chạy nhưng chưa đăng ký xong.
-- Registry đã nhận service ID nhưng instance chưa healthy.
-- Một client nhìn thấy instance cũ trong cache.
-- Config Server replica có Git ref hoặc cache khác nhau.
-- Một số client lookup được server nhưng server trả cấu hình từ label khác.
+- Config Server is running but has not finished registering.
+- The registry has received the service ID, but the instance is not healthy yet.
+- A client sees a stale instance in its cache.
+- Config Server replicas have different Git refs or caches.
+- Some clients look up the server, but the server returns configuration from a different label.
 
-Cần kiểm tra:
+Check the following:
 
-1. Service ID mà Config Server đăng ký có khớp với <code>spring.cloud.config.discovery.service-id</code> của client không.
-2. Hostname/IP và port mà registry công bố có thể truy cập từ mạng của client không.
-3. Instance metadata, health status và zone/region có phù hợp không.
-4. Các Config Server replica dùng cùng repository, credential, encryption key và label policy không.
-5. Client có cache discovery hoặc retry theo cách làm chậm nhận biết instance mới không.
+1. Whether the service ID registered by the Config Server matches the client's <code>spring.cloud.config.discovery.service-id</code>.
+2. Whether the hostname/IP and port published by the registry are reachable from the client's network.
+3. Whether instance metadata, health status, and zone/region are appropriate.
+4. Whether Config Server replicas use the same repository, credentials, encryption key, and label policy.
+5. Whether clients cache discovery or retry in a way that delays recognizing new instances.
 
-Không chỉ dựa vào việc một instance Config Server xuất hiện trên giao diện registry. Hãy thử lookup từ đúng mạng chạy ứng dụng và gọi endpoint cấu hình qua địa chỉ instance được trả về.
+Do not rely solely on seeing a Config Server instance in the registry UI. Test the lookup from the actual network where the application runs and call the configuration endpoint using the returned instance address.
 
-## 13. Chẩn đoán theo triệu chứng
+## 13. Symptom-Based Diagnostics
 
-| Triệu chứng | Vùng cần kiểm tra trước | Câu hỏi chẩn đoán |
+| Symptom | Area to check first | Diagnostic question |
 |---|---|---|
-| Discovery Server không khởi động | Bootstrap root của registry | Có Config Client trong bootstrap đang tìm Config Server qua chính registry này không? |
-| Config Server chạy nhưng không xuất hiện trong registry | Đăng ký service | Eureka URL, network, service name và credential có đúng không? |
-| Client không tìm thấy service ID configserver | Discovery lookup | Config Server đã đăng ký chưa, service ID có khớp không? |
-| Client tìm thấy Config Server nhưng nhận 404 | Request cấu hình | Application, profile, label và property source có đúng không? |
-| Client timeout trước khi gọi Config Server | Discovery Server hoặc network | Discovery endpoint có truy cập được từ bootstrap process không? |
-| Config Server không đọc được Git | Git backend | URI, credential, DNS, TLS và label có hợp lệ không? |
-| Hạ tầng khởi động được theo thứ tự thủ công nhưng fail khi triển khai đồng thời | Orchestration/readiness | Có phụ thuộc startup chưa được mô tả hoặc health check quá sớm không? |
-| Một số instance khởi động được, số khác thất bại | Registry/cache/network | Instance metadata và khả năng truy cập có nhất quán không? |
+| Discovery Server fails to start | Registry's bootstrap root | Is there a Config Client in bootstrap looking up Config Server through this very registry? |
+| Config Server runs but does not appear in registry | Service registration | Are the Eureka URL, network, service name, and credentials correct? |
+| Client cannot find service ID configserver | Discovery lookup | Has Config Server registered yet, and does the service ID match? |
+| Client finds Config Server but receives 404 | Configuration request | Are application, profile, label, and property sources correct? |
+| Client times out before calling Config Server | Discovery Server or network | Is the discovery endpoint reachable from the bootstrap process? |
+| Config Server cannot read Git | Git backend | Are the URI, credentials, DNS, TLS, and label valid? |
+| Infrastructure starts under manual ordering but fails on concurrent deployment | Orchestration/readiness | Are there undocumented startup dependencies or premature health checks? |
+| Some instances start while others fail | Registry/cache/network | Are instance metadata and reachability consistent? |
 
-### Phân biệt ba lỗi thường bị gộp
+### Distinguishing three commonly conflated errors
 
-**Không tìm thấy Discovery Server:** Config Client chưa thể tìm Config Server. Kiểm tra địa chỉ registry và network.
+**Cannot reach Discovery Server:** the Config Client cannot yet locate the Config Server. Check the registry address and network.
 
-**Không tìm thấy Config Server trong registry:** Discovery Server hoạt động, nhưng Config Server chưa đăng ký hoặc đăng ký sai service ID. Kiểm tra trạng thái Config Server và registry.
+**Config Server not found in registry:** the Discovery Server is working, but the Config Server has not registered or registered under the wrong service ID. Check the Config Server and registry status.
 
-**Config Server trả lỗi cấu hình:** client đã tới được server. Kiểm tra application/profile/label, xác thực client, Git backend và nội dung repository.
+**Config Server returns a configuration error:** the client reached the server. Check application/profile/label, client authentication, the Git backend, and repository contents.
 
-Phân biệt đúng ba lỗi này giúp không sửa Git khi vấn đề thực tế nằm ở registry hoặc startup order.
+Properly distinguishing these three errors prevents editing Git when the real issue lies in the registry or startup ordering.
 
-## 14. Những cách xử lý không giải quyết được vòng phụ thuộc
+## 14. Workarounds That Do Not Resolve Circular Dependencies
 
-Một số thay đổi chỉ che triệu chứng:
+Some changes only mask symptoms:
 
-- Tăng timeout nhưng không loại bỏ quan hệ A chờ B và B chờ A.
-- Retry vô hạn khiến tiến trình treo lâu mà không có điểm phục hồi.
-- Đặt optional cho mọi client khiến ứng dụng khởi động thiếu cấu hình bắt buộc.
-- Đưa toàn bộ cấu hình vào Config Server trong khi Config Server cần chính các giá trị đó để khởi động.
-- Cho Discovery Server dùng discovery-first để tìm Config Server trong khi nó là registry gốc.
-- Chỉ kiểm tra process running mà không kiểm tra readiness và đăng ký dịch vụ.
-- Dùng một URL Config Server tĩnh trong môi trường này và discovery-first trong môi trường khác nhưng không ghi lại chính sách.
+- Increasing timeouts without removing the relationship where A waits for B and B waits for A.
+- Infinite retries causing the process to hang indefinitely without a recovery point.
+- Marking all clients as optional, allowing applications to start without mandatory configuration.
+- Putting all configuration into the Config Server when the Config Server needs those exact values to start.
+- Having the Discovery Server use discovery-first to find the Config Server when it is the root registry.
+- Checking only that the process is running without verifying readiness and service registration.
+- Using a static Config Server URL in one environment and discovery-first in another without documenting the policy.
 
-Cách sửa bền vững là xác định thành phần gốc, cung cấp cấu hình nền độc lập cho nó và làm cho các phụ thuộc tiếp theo có thứ tự rõ ràng.
+The sustainable fix is to identify the root component, give it an independent baseline configuration, and establish a clear ordering for subsequent dependencies.
 
-## 15. Checklist thiết kế và vận hành
+## 15. Design and Operations Checklist
 
-- [ ] Đã vẽ dependency graph ở giai đoạn bootstrap, không chỉ sơ đồ request runtime.
-- [ ] Discovery Server có thể khởi động từ cấu hình nền độc lập.
-- [ ] Config Server có Git URI, credential, port và security bootstrap trước khi cần registry.
-- [ ] Config Server không dùng discovery-first để tìm chính nó.
-- [ ] Config Server đăng ký với đúng service ID mà client tìm kiếm.
-- [ ] Client chỉ dùng discovery-first sau khi Discovery Server sẵn sàng.
-- [ ] Địa chỉ Discovery Server được cấp tĩnh cho bootstrap context.
-- [ ] Đã xác nhận starter bootstrap và discovery client tương thích với phiên bản Spring Cloud.
-- [ ] Fail-fast và retry có giới hạn, phù hợp với startup budget.
-- [ ] Readiness kiểm tra khả năng lookup, đăng ký và đọc cấu hình thực tế.
-- [ ] Nhiều Config Server replica có repository, label và security configuration nhất quán.
-- [ ] Không dùng optional hoặc fallback để che thiếu cấu hình bắt buộc.
-- [ ] Đã thử nghiệm cold start, restart riêng từng thành phần và triển khai đồng thời.
-- [ ] Log có request ID, service ID và trạng thái từng bước nhưng không tiết lộ credential.
+- [ ] Dependency graph mapped for the bootstrap phase, not just runtime request flows.
+- [ ] Discovery Server can start from an independent baseline configuration.
+- [ ] Config Server has its Git URI, credentials, port, and security bootstrapped before needing the registry.
+- [ ] Config Server does not use discovery-first to locate itself.
+- [ ] Config Server registers under the exact service ID clients look up.
+- [ ] Clients use discovery-first only after the Discovery Server is ready.
+- [ ] Discovery Server address is statically supplied to the bootstrap context.
+- [ ] Bootstrap starter and discovery client are verified compatible with the Spring Cloud version.
+- [ ] Fail-fast and retry are bounded and aligned with the startup budget.
+- [ ] Readiness checks verify actual lookup, registration, and configuration reading capability.
+- [ ] Multiple Config Server replicas share consistent repository, label, and security configuration.
+- [ ] Optional or fallback settings are not used to hide missing mandatory configuration.
+- [ ] Cold starts, individual component restarts, and concurrent deployments have been tested.
+- [ ] Logs include request ID, service ID, and per-step status without exposing credentials.
 
-Vòng phụ thuộc giữa Config Server, Discovery Server và ứng dụng thường xuất hiện khi mọi thành phần đều cần cấu hình hoặc discovery từ một dịch vụ chưa thể khởi động nếu thiếu chính nó. Trong legacy bootstrap, hãy giữ một bootstrap root độc lập cho các thành phần hạ tầng, khởi động registry trước khi client cần discovery-first và để Config Server có thể chạy bằng địa chỉ cùng cấu hình backend đã biết. Khi startup dependency, readiness và thứ tự triển khai được xác định rõ, các ứng dụng có thể tìm Config Server qua registry mà không làm hạ tầng mắc kẹt trong vòng chờ lẫn nhau.
-
+Circular dependencies between the Config Server, Discovery Server, and applications typically arise when every component requires configuration or discovery from a service that cannot start without itself. In legacy bootstrap, keep an independent bootstrap root for infrastructure components, start the registry before clients need discovery-first, and allow the Config Server to run with a known address and backend configuration. When startup dependencies, readiness, and deployment order are clearly defined, applications can locate the Config Server through the registry without trapping the infrastructure in a mutual wait loop.

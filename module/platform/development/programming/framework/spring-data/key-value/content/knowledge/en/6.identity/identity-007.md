@@ -1,28 +1,28 @@
-# Đối chiếu ID truyền vào với ID trên đối tượng
+# Reconciling Passed-In IDs with Object IDs
 
-Trong Spring Data KeyValue, **ID của entity xác định key dùng để định vị bản ghi trong keyspace**. Khi ứng dụng nhận một ID từ URL, message hoặc tham số service, ID đó phải chỉ tới đúng entity mà ứng dụng định cập nhật. Nếu request truyền ID là `SKU-01` nhưng object mang `SKU-02`, thao tác dựa trên hai giá trị khác nhau có thể đọc hoặc ghi nhầm bản ghi.
+In Spring Data KeyValue, **an entity's ID determines the key used to locate the record in a keyspace**. When an application receives an ID from a URL, message, or service parameter, that ID must point to the exact entity the application intends to update. If a request passes `SKU-01` while the object carries `SKU-02`, operations relying on two different values can read or overwrite the wrong record.
 
-Bài học này tập trung vào cách kiểm tra tính nhất quán giữa ID bên ngoài và ID trên entity trước khi thực hiện thao tác. Việc đối chiếu thường thuộc trách nhiệm của service hoặc lớp xử lý request. KeyValueTemplate có thể lấy ID từ metadata của entity để truy cập kho dữ liệu, nhưng nó không biết ý nghĩa của ID trên URL hay quy tắc nghiệp vụ giữa URL và payload.
+This lesson focuses on verifying consistency between an external ID and the entity's ID before executing operations. Reconciliation is typically the responsibility of the service or request-handling layer. `KeyValueTemplate` can extract the ID from entity metadata to access the data store, but it has no knowledge of the URL ID's meaning or the business rules relating the URL and payload.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@Id` trong việc định vị entity.
-- Phân biệt ID được truyền vào thao tác với ID nằm trên object Java.
-- Đối chiếu ID từ request, ID dùng để đọc và ID của entity.
-- Phát hiện trường hợp request muốn cập nhật một bản ghi nhưng payload mang ID khác.
-- So sánh ID theo đúng kiểu dữ liệu và quy tắc chuẩn hóa.
-- Hiểu vì sao thay đổi ID là thay đổi địa chỉ lưu trữ, không đơn thuần là sửa một thuộc tính mô tả.
+- Explain the role of `@Id` in locating an entity.
+- Distinguish the ID passed to an operation from the ID held on the Java object.
+- Reconcile the ID from the request, the ID used for reading, and the entity's ID.
+- Detect cases where a request targets one record while the payload carries a different ID.
+- Compare IDs using the right data type and normalization rules.
+- Understand why changing an ID changes the storage address rather than merely editing a descriptive property.
 
-## 1. ID của entity là địa chỉ logic trong keyspace
+## 1. An Entity's ID Is Its Logical Address in the Keyspace
 
-Một entity KeyValue thường có hai phần thông tin quan trọng:
+A KeyValue entity typically has two important pieces of addressing information:
 
-- **Keyspace:** vùng tên logic của loại entity.
-- **ID:** key xác định một entity trong keyspace đó.
+- **Keyspace:** the logical namespace for the entity type.
+- **ID:** the key identifying an entity within that keyspace.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -55,38 +55,38 @@ public class Product {
 }
 ~~~
 
-Với object:
+With the object:
 
 ~~~java
-Product product = new Product("SKU-01", "Bàn phím");
+Product product = new Product("SKU-01", "Keyboard");
 ~~~
 
-metadata cho biết keyspace là `products` và ID là `SKU-01`. Địa chỉ logic của entity là:
+the metadata indicates the keyspace is `products` and the ID is `SKU-01`. The logical address of the entity is:
 
 \[
 (\text{keyspace}, \text{ID}) = (\text{products}, \text{SKU-01})
 \]
 
-Một entity `Customer` có thể dùng cùng chuỗi ID `SKU-01` trong keyspace `customers`; hai địa chỉ vẫn khác nhau vì keyspace khác nhau.
+A `Customer` entity can use the same ID string `SKU-01` in the `customers` keyspace; the two addresses remain distinct because their keyspaces differ.
 
-### ID và thuộc tính thông thường
+### IDs vs. Regular Properties
 
-ID có vai trò định vị bản ghi. Các thuộc tính như `name`, `price` hoặc `description` mô tả trạng thái của entity. Sửa tên sản phẩm không làm thay đổi địa chỉ lưu trữ; sửa ID có thể làm thay đổi key mà adapter sử dụng.
+An ID locates the record. Properties such as `name`, `price`, or `description` describe the entity's state. Editing a product's name does not change its storage address; editing its ID can change the key the adapter uses.
 
-Vì vậy, hãy chọn ID ổn định và tránh cho phép request cập nhật một cách tùy tiện.
+Therefore, choose a stable ID and avoid allowing requests to update it arbitrarily.
 
-## 2. ID truyền vào và ID trên object là hai giá trị khác nhau
+## 2. Passed-In ID and Object ID Are Two Separate Values
 
-Một thao tác có thể nhận ID từ một nguồn bên ngoài, trong khi entity có ID riêng:
+An operation may receive an ID from an external source while the entity carries its own ID:
 
-| Giá trị | Nguồn | Ý nghĩa |
+| Value | Source | Meaning |
 |---|---|---|
-| `requestedId` | URL, message hoặc tham số service | Bản ghi mà caller muốn thao tác |
-| `entity.getId()` | Thuộc tính được đánh dấu `@Id` | Địa chỉ logic được gắn với object |
-| ID truyền vào `findById` | Tham số của thao tác đọc | Key dùng để tìm trong keyspace của kiểu entity |
-| ID được template lấy khi ghi | Metadata của entity | Key dùng cho thao tác ghi entity |
+| `requestedId` | URL, message, or service parameter | The record the caller intends to operate on |
+| `entity.getId()` | Property annotated with `@Id` | The logical address attached to the object |
+| ID passed to `findById` | Read operation parameter | Key used to look up in the entity type's keyspace |
+| ID read by template on write | Entity metadata | Key used for the entity write operation |
 
-Trong một request cập nhật sản phẩm, ví dụ:
+In a product update request, for example:
 
 ~~~http
 PUT /products/SKU-01
@@ -94,38 +94,38 @@ Content-Type: application/json
 
 {
   "id": "SKU-02",
-  "name": "Bàn phím cơ"
+  "name": "Mechanical Keyboard"
 }
 ~~~
 
-Caller yêu cầu cập nhật `SKU-01`, nhưng payload lại mô tả object có ID `SKU-02`. Đây là dữ liệu không nhất quán. Nếu service đọc theo ID trên URL rồi thay ID hoặc tạo entity theo ID trong body, thao tác có thể ảnh hưởng tới địa chỉ khác với địa chỉ caller yêu cầu.
+The caller asks to update `SKU-01`, yet the payload describes an object with ID `SKU-02`. This data is inconsistent. If the service loads by the URL ID and then replaces the ID or creates an entity using the body ID, the operation can affect a different address from the one the caller requested.
 
-Không nên âm thầm chọn một trong hai ID mà không có quy tắc rõ ràng. Hãy xác định nguồn ID có thẩm quyền và từ chối request không nhất quán theo hợp đồng API của ứng dụng.
+Do not silently pick one of the two IDs without a clear rule. Establish the authoritative ID source and reject inconsistent requests according to the application's API contract.
 
-## 3. KeyValueTemplate sử dụng ID như thế nào?
+## 3. How Does KeyValueTemplate Use IDs?
 
-Với các thao tác đọc, ID được truyền trực tiếp cùng kiểu entity:
+For read operations, the ID is passed directly alongside the entity class:
 
 ~~~java
 Product product = operations.findById("SKU-01", Product.class);
 ~~~
 
-Template dùng kiểu `Product.class` để lấy metadata, xác định keyspace `products`, rồi tìm value theo key `SKU-01`.
+The template uses `Product.class` to obtain metadata, resolve the `products` keyspace, and then look up the value by key `SKU-01`.
 
-Với thao tác ghi hoặc cập nhật entity, template có thể lấy ID từ metadata của chính object:
+For entity insert or update operations, the template can read the ID from the object's own metadata:
 
 ~~~java
 operations.insert(product);
 operations.update(product);
 ~~~
 
-Ở các lời gọi này, caller truyền object. Template đọc keyspace và ID từ metadata entity để định vị bản ghi. Vì vậy, nếu một service có thêm ID từ URL hoặc message, service cần tự kiểm tra mối quan hệ giữa ID đó và ID trên object trước khi gọi thao tác.
+In these calls, the caller passes the object. The template reads the keyspace and ID from entity metadata to locate the record. Therefore, if a service also receives an ID from a URL or message, the service itself must verify the relationship between that ID and the object's ID before invoking the operation.
 
-KeyValueTemplate không thể tự suy ra rằng ID trên URL phải khớp ID trong body. Đó là quy tắc thuộc về luồng nghiệp vụ của ứng dụng.
+`KeyValueTemplate` cannot infer on its own that a URL ID must match a body ID. That rule belongs to the application's business workflow.
 
-## 4. Đối chiếu ID trước khi cập nhật
+## 4. Reconciling IDs Before Updating
 
-Giả sử API nhận ID qua URL và payload cũng chứa ID. Một service nên kiểm tra hai giá trị trước khi đọc hoặc thay đổi entity.
+Suppose an API accepts an ID in the URL and the payload also contains an ID. A service should verify both values before loading or modifying the entity.
 
 ~~~java
 import java.util.Objects;
@@ -157,7 +157,7 @@ public class ProductService {
 
         if (!Objects.equals(requestedId, request.id())) {
             throw new IllegalArgumentException(
-                "ID trong payload không khớp ID trên URL"
+                "Payload ID does not match URL ID"
             );
         }
 
@@ -166,13 +166,13 @@ public class ProductService {
 
         if (current == null) {
             throw new IllegalArgumentException(
-                "Không tìm thấy sản phẩm: " + requestedId
+                "Product not found: " + requestedId
             );
         }
 
         if (!Objects.equals(requestedId, current.getId())) {
             throw new IllegalStateException(
-                "ID của entity không khớp key được tra cứu"
+                "Entity ID does not match the looked-up key"
             );
         }
 
@@ -183,122 +183,121 @@ public class ProductService {
 }
 ~~~
 
-Có ba lần kiểm tra hoặc sử dụng ID theo mục đích riêng:
+There are three ID checks or uses, each with a specific purpose:
 
-1. **ID trên URL và ID trong payload:** xác nhận caller đang nói về cùng một sản phẩm.
-2. **ID truyền vào `findById` và ID trả về trên entity:** xác nhận dữ liệu đọc được mang định danh mong đợi.
-3. **ID trên entity khi gọi `update`:** template dùng metadata entity để xác định key cho thao tác ghi.
+1. **URL ID and payload ID:** confirms the caller is referring to the same product.
+2. **ID passed to `findById` and ID returned on the entity:** confirms the retrieved data carries the expected identifier.
+3. **ID on the entity when calling `update`:** the template uses entity metadata to determine the key for the write operation.
 
-Sau khi xác minh, ví dụ chỉ thay đổi tên trên entity đã tìm thấy. ID không cần được gán lại từ payload, nhờ vậy địa chỉ bản ghi giữ nguyên.
+After verification, the example only updates the name on the retrieved entity. The ID does not need to be reassigned from the payload, keeping the record's address unchanged.
 
-Nếu hợp đồng API không yêu cầu ID trong payload, có thể bỏ trường đó khỏi request DTO. Khi ấy ID trên URL là nguồn định danh duy nhất; service tải entity bằng ID này rồi cập nhật các thuộc tính được phép.
+If the API contract does not require an ID in the payload, you can omit that field from the request DTO. Then the URL ID is the single source of identity; the service loads the entity using that ID and updates the allowed properties.
 
-## 5. So sánh ID đúng cách
+## 5. Comparing IDs Properly
 
-### Dùng equality của kiểu ID
+### Using the ID Type's Equality
 
-Với ID kiểu `String`, có thể dùng:
+For `String` IDs, you can use:
 
 ~~~java
 Objects.equals(requestedId, entity.getId())
 ~~~
 
-Cách này xử lý được trường hợp một hoặc cả hai giá trị là `null`. Nếu hai giá trị đều `null`, kết quả là bằng nhau, nhưng ID rỗng hoặc null vẫn nên bị từ chối bằng bước kiểm tra hợp lệ riêng.
+This handles cases where one or both values are `null`. If both values are `null`, the result is equal, so blank or null IDs should still be rejected by a dedicated validation check.
 
-Không dùng:
+Do not use:
 
 ~~~java
 requestedId == entity.getId()
 ~~~
 
-Toán tử `==` với object kiểm tra hai biến có trỏ cùng object hay không. Hai chuỗi có nội dung bằng nhau vẫn có thể là hai object String khác nhau. So sánh ID cần kiểm tra giá trị, không kiểm tra identity của object tham chiếu.
+The `==` operator on objects checks whether two variables point to the same object instance. Two strings with identical content can still be two distinct `String` objects. Comparing IDs must check value equality, not object reference identity.
 
-### Chuyển về cùng kiểu trước khi so sánh
+### Converting to the Same Type Before Comparing
 
-Giả sử entity dùng ID kiểu `Long`, còn ID trên URL luôn là chuỗi:
+Suppose the entity uses a `Long` ID while the URL always provides a string:
 
 ~~~java
 Long requestedId = Long.valueOf(rawId);
 Long entityId = product.getId();
 
 if (!Objects.equals(requestedId, entityId)) {
-    throw new IllegalArgumentException("ID không khớp");
+    throw new IllegalArgumentException("ID mismatch");
 }
 ~~~
 
-Đừng so sánh trực tiếp `"42"` với `42L` hoặc chuyển mọi ID sang chuỗi một cách tùy tiện. Hãy parse và kiểm tra định dạng trước, sau đó so sánh hai giá trị cùng kiểu.
+Do not compare `"42"` directly against `42L` or convert all IDs to strings arbitrarily. Parse and validate the format first, then compare two values of the same type.
 
-### Chuẩn hóa có quy tắc
+### Rule-Based Normalization
 
-Nếu ID là chuỗi, ứng dụng cần quyết định rõ chữ hoa/chữ thường, khoảng trắng và định dạng. Ví dụ, nếu mã sản phẩm không phân biệt chữ hoa chữ thường, có thể chuẩn hóa ở một ranh giới thống nhất trước khi lưu và tra cứu. Nếu ID có phân biệt chữ hoa chữ thường, không được tự ý chuyển đổi.
+If IDs are strings, the application must decide explicitly on case sensitivity, whitespace, and formatting. For example, if product codes are case-insensitive, normalize them at a consistent boundary before storing and looking up. If IDs are case-sensitive, do not transform them arbitrarily.
 
-Với UUID, hãy parse thành `UUID` rồi so sánh giá trị UUID. Với ID số, parse thành kiểu số tương ứng. Chuẩn hóa phải là một phần của hợp đồng định danh, không phải một thao tác tùy hứng ở từng service.
+For UUIDs, parse into `UUID` before comparing UUID values. For numeric IDs, parse into the matching numeric type. Normalization must be part of the identity contract, not an ad-hoc operation inside individual services.
 
-## 6. Điều gì xảy ra nếu ID không khớp?
+## 6. What Happens If IDs Do Not Match?
 
-Hãy xét tình huống:
+Consider this scenario:
 
-- URL chỉ tới `SKU-01`.
-- Object trong payload mang ID `SKU-02`.
-- Service gọi `operations.update(object)`.
+- The URL points to `SKU-01`.
+- The object in the payload carries ID `SKU-02`.
+- The service calls `operations.update(object)`.
 
-Template lấy ID từ object để thực hiện thao tác ghi. Vì vậy, thao tác ghi được định vị bằng ID trên object, không phải tự động bằng ID ở URL. Tùy adapter, dữ liệu tại key cũ có thể vẫn còn; không nên giả định việc đổi ID tự động xóa hoặc di chuyển bản ghi cũ.
+The template reads the ID from the object to execute the write operation. Therefore, the write targets the ID on the object, not automatically the URL ID. Depending on the adapter, data at the old key may remain; do not assume changing the ID automatically deletes or moves the old record.
 
-Các rủi ro thường gặp:
+Common risks:
 
-| Lỗi | Hệ quả có thể xảy ra |
+| Mistake | Possible Consequence |
 |---|---|
-| Không so sánh ID URL với ID payload | Caller yêu cầu sửa một bản ghi nhưng service ghi theo ID khác. |
-| Gán ID payload lên entity đã đọc | Entity có thể được ghi dưới một key mới. |
-| Sửa ID của entity sau khi lưu | Địa chỉ logic thay đổi; bản ghi dưới key cũ có thể còn tồn tại. |
-| Dùng `==` để so sánh String ID | Hai ID có nội dung giống nhau vẫn có thể bị xem là khác. |
-| So sánh chuỗi thô với ID số hoặc UUID | Kiểm tra sai do khác kiểu hoặc định dạng. |
-| Chỉ kiểm tra ID payload mà không kiểm tra entity đọc được | Có thể bỏ qua dữ liệu không nhất quán trong kho hoặc adapter tùy biến. |
+| Not comparing URL ID with payload ID | Caller requests editing one record, yet service writes under a different ID. |
+| Overwriting the retrieved entity's ID with the payload ID | Entity may be written under a new key. |
+| Modifying an entity's ID after saving | Logical address changes; the record under the old key may remain. |
+| Using `==` to compare String IDs | Two IDs with identical text may be treated as different. |
+| Comparing raw strings against numeric or UUID IDs | Incorrect comparison due to type or format differences. |
+| Checking only the payload ID without checking the retrieved entity | Can miss inconsistent data in the store or custom adapters. |
 
-Nếu phát hiện ID không khớp, hãy dừng thao tác ghi và trả lỗi validation phù hợp với hợp đồng API. Không tự sửa ID để làm cho request có vẻ hợp lệ.
+If an ID mismatch is detected, halt the write operation and return a validation error matching your API contract. Do not silently rewrite the ID to make an invalid request look valid.
 
-## 7. Thay đổi ID là một quy trình đổi địa chỉ
+## 7. Changing an ID Is an Address-Migration Workflow
 
-Đổi tên sản phẩm là thay đổi thuộc tính. Đổi ID từ `SKU-01` sang `SKU-NEW` là thay đổi địa chỉ logic của entity.
+Renaming a product is a property change. Changing an ID from `SKU-01` to `SKU-NEW` is changing the entity's logical address.
 
-Nếu nghiệp vụ thật sự cần đổi ID, hãy thực hiện một quy trình có chủ đích:
+If the business truly requires changing an ID, execute a deliberate workflow:
 
-1. Đọc entity hiện tại bằng ID cũ.
-2. Xác minh entity tồn tại và ID trên object khớp ID cũ.
-3. Kiểm tra ID mới chưa được sử dụng trong cùng keyspace.
-4. Tạo hoặc cập nhật entity theo ID mới bằng thao tác phù hợp với adapter.
-5. Xác minh bản ghi mới đã được ghi thành công.
-6. Xóa bản ghi theo ID cũ sau khi chính sách di chuyển dữ liệu cho phép.
+1. Read the current entity using the old ID.
+2. Verify the entity exists and the object's ID matches the old ID.
+3. Check that the new ID is not already in use within the same keyspace.
+4. Create or update the entity under the new ID using an operation appropriate for the adapter.
+5. Verify the new record has been written successfully.
+6. Delete the record under the old ID once data migration policy permits.
 
-Thứ tự và tính nguyên tử của quy trình phụ thuộc khả năng của adapter. Map adapter trong bộ nhớ không cung cấp mọi bảo đảm giao dịch như một cơ sở dữ liệu; nếu quy trình đổi ID phải chịu lỗi giữa chừng, ứng dụng cần thiết kế cách phục hồi phù hợp.
+The ordering and atomicity of this workflow depend on the adapter's capabilities. The in-memory Map adapter does not provide database-style transactional guarantees; if an ID change workflow can fail partway through, the application must design an appropriate recovery strategy.
 
-Nếu ID là định danh ổn định của entity, lựa chọn tốt hơn thường là giữ ID và thay đổi các thuộc tính nghiệp vụ có thể chỉnh sửa.
+If the ID serves as the entity's stable identifier, the better choice is usually keeping the ID unchanged and modifying only editable business properties.
 
-## 8. Kiểm tra ở các ranh giới ứng dụng
+## 8. Validating at Application Boundaries
 
-Đối chiếu ID nên diễn ra ở nơi ứng dụng nhận dữ liệu từ một nguồn bên ngoài:
+ID reconciliation should occur where the application receives data from an external source:
 
-- **REST controller:** so sánh ID trên path với ID trong body nếu cả hai cùng được gửi.
-- **Message consumer:** so sánh aggregate ID trong header hoặc key của message với ID của payload.
-- **Service:** kiểm tra ID trước khi gọi thao tác cập nhật, xóa hoặc chuyển trạng thái.
-- **Adapter tùy biến:** bảo đảm ID được truyền để lưu khớp ID trên entity nếu API adapter nhận cả hai giá trị riêng biệt.
+- **REST controller:** compare the path ID with the body ID if both are sent.
+- **Message consumer:** compare the aggregate ID in the message header or key with the payload ID.
+- **Service:** verify the ID before invoking update, delete, or state-transition operations.
+- **Custom adapter:** ensure the ID passed for persistence matches the ID on the entity if the adapter API accepts both separately.
 
-Không cần lặp lại cùng một phép kiểm tra ở mọi dòng mã. Hãy đặt quy tắc tại ranh giới nơi có hai nguồn ID độc lập, rồi truyền tiếp entity đã được xác minh.
+There is no need to repeat the exact same check on every line of code. Place the check at the boundary where two independent ID sources meet, then pass the verified entity downstream.
 
-Đối với thao tác xóa, cũng cần bảo đảm ID dùng trong `delete(id, Product.class)` chính là ID mà caller được phép xóa. Đối với thao tác đọc, nếu object trả về mang ID không khớp key được yêu cầu, hãy xem đó là dấu hiệu dữ liệu không nhất quán và điều tra trước khi tiếp tục cập nhật.
+For delete operations, also ensure the ID passed to `delete(id, Product.class)` is the exact ID the caller is authorized to delete. For read operations, if the returned object carries an ID that does not match the requested key, treat it as a sign of data inconsistency and investigate before proceeding with updates.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Một request gửi `PUT /products/SKU-01` nhưng payload có `id = SKU-02`. Service nên làm gì trước khi cập nhật?
-2. Vì sao `operations.update(product)` sử dụng ID trên entity thay vì ID trên URL?
-3. Vì sao `Objects.equals(idFromPath, product.getId())` phù hợp hơn `idFromPath == product.getId()` khi ID là String?
-4. Nếu entity có ID kiểu UUID còn URL chứa String, cần làm gì trước khi so sánh?
-5. Thay đổi `@Id` sau khi lưu có giống thay đổi thuộc tính `name` không?
-6. Khi nào cần kiểm tra ID truyền vào `findById` với ID trên object được trả về?
+1. A request sends `PUT /products/SKU-01` while the payload has `id = SKU-02`. What should the service do before updating?
+2. Why does `operations.update(product)` use the ID on the entity instead of the ID in the URL?
+3. Why is `Objects.equals(idFromPath, product.getId())` more appropriate than `idFromPath == product.getId()` when IDs are Strings?
+4. If an entity has a `UUID` ID while the URL contains a `String`, what must be done before comparing?
+5. Is changing `@Id` after saving the same as changing the `name` property?
+6. When should you check the ID passed to `findById` against the ID on the returned object?
 
-**Gợi ý trả lời:** từ chối request không nhất quán; template lấy ID từ metadata entity khi ghi; `Objects.equals` so sánh giá trị; parse chuỗi thành UUID trước khi so sánh; đổi ID làm thay đổi địa chỉ logic; kiểm tra entity đọc được khi cần bảo vệ tính toàn vẹn dữ liệu hoặc adapter có thể lưu key và object không khớp.
+**Suggested answers:** reject inconsistent requests; the template reads the ID from entity metadata during writes; `Objects.equals` compares value equality; parse the string into `UUID` before comparing; changing the ID changes the logical address; check the retrieved entity when safeguarding data integrity or when an adapter could store mismatched keys and objects.
 
-## Kết luận
+## Conclusion
 
-ID truyền vào và ID trên object phải cùng chỉ tới một entity trước khi ứng dụng thực hiện cập nhật hoặc xóa. Trong Spring Data KeyValue, `findById(id, Type.class)` dùng ID được truyền để tra cứu trong keyspace của kiểu entity, còn thao tác ghi entity dựa vào ID trong metadata của object. Hãy so sánh ID theo giá trị và đúng kiểu dữ liệu, kiểm tra ở ranh giới request, giữ ID ổn định và xử lý việc đổi ID như một quy trình di chuyển địa chỉ có chủ đích.
-
+The passed-in ID and the object's ID must point to the same entity before the application performs an update or deletion. In Spring Data KeyValue, `findById(id, Type.class)` uses the supplied ID to look up within the entity type's keyspace, whereas entity write operations rely on the ID in the object's metadata. Compare IDs by value and matching data type, validate at request boundaries, keep IDs stable, and treat ID changes as deliberate address-migration workflows.

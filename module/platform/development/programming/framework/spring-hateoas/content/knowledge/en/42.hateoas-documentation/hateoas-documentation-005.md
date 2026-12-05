@@ -1,33 +1,33 @@
-# Ví dụ response trong tài liệu Spring HATEOAS
+# Response Examples in Spring HATEOAS Documentation
 
-Ví dụ response là phần cốt lõi của tài liệu API hypermedia. Chúng cho client thấy server thực sự trả về media type nào, payload nằm ở đâu, relation nào được công bố và representation thay đổi ra sao theo trang, trạng thái hoặc quyền truy cập. Một ví dụ JSON tĩnh không có request context thường chưa đủ: người đọc cần biết request headers, HTTP status, Content-Type và điều kiện tạo ra response đó.
+Response examples are the core of hypermedia API documentation. They show clients which media type the server actually returns, where the payload lives, which relations are advertised, and how the representation changes by page, state, or access permissions. A static JSON example without request context is rarely enough: readers need to know the request headers, HTTP status, Content-Type, and conditions that produced that response.
 
-Với Spring HATEOAS, representation có thể thay đổi theo trạng thái nghiệp vụ, quyền của người dùng, media type và dữ liệu hiện tại. Vì vậy, bộ ví dụ cần bao phủ resource đơn, collection, pagination, URI template, embedded resource, action affordance và error response. Mỗi ví dụ phải làm rõ semantics của relation, phân biệt link bắt buộc với link tùy chọn và chỉ ra client có thể làm gì tiếp theo. Bài này hướng dẫn thiết kế, chú giải, tổ chức và kiểm thử các ví dụ response đó, đồng thời kết hợp relation catalog và OpenAPI để giữ tài liệu nhất quán.
+With Spring HATEOAS, representations can vary by business state, user permissions, media type, and current data. Therefore, a set of examples should cover single resources, collections, pagination, URI templates, embedded resources, action affordances, and error responses. Each example must clarify relation semantics, distinguish required links from optional links, and indicate what clients can do next. This lesson guides you through designing, annotating, organizing, and testing those response examples, while combining a relation catalog and OpenAPI to keep documentation consistent.
 
-## 1. Chọn bộ ví dụ response đại diện
+## 1. Selecting a representative set of response examples
 
-Không nên chỉ đưa một response thành công duy nhất rồi xem đó là tài liệu đầy đủ. Hãy chọn một tập response đại diện cho các nhánh quan trọng của API:
+Do not show a single success response and treat it as complete documentation. Choose a set of examples representing the API's important branches:
 
-| Ví dụ response | Điều cần minh họa |
+| Response example | What to illustrate |
 | --- | --- |
-| Entry point | Relation gốc để client bắt đầu traversal. |
-| Resource đơn | Payload, self link và association links. |
-| Collection | Tên embedded relation, item links và collection links. |
-| Trang đầu/trang giữa/trang cuối | Page metadata và điều kiện xuất hiện của next/prev. |
-| Search template | Biến URI template, default và cách mở rộng. |
-| Action khả dụng/không khả dụng | Affordance xuất hiện hoặc vắng mặt theo quyền và state. |
-| Error response | HTTP status, Problem Details, mã lỗi và help links. |
-| Representation theo media type | Khác biệt giữa HAL, HAL-FORMS và Problem Details nếu API hỗ trợ. |
+| Entry point | Root relations for clients to begin traversal. |
+| Single resource | Payload, self link, and association links. |
+| Collection | Embedded relation name, item links, and collection links. |
+| First/middle/last page | Page metadata and appearance conditions for next/prev. |
+| Search template | URI template variables, defaults, and expansion. |
+| Available/unavailable action | Affordances appearing or disappearing based on permissions and state. |
+| Error response | HTTP status, Problem Details, error codes, and help links. |
+| Representation by media type | Differences across HAL, HAL-FORMS, and Problem Details if supported by the API. |
 
-Với mỗi ví dụ, ghi rõ request tối thiểu tạo ra nó, Accept header, HTTP status, Content-Type, response body và dữ liệu/điều kiện giả định. Nếu một link chỉ xuất hiện với chủ sở hữu hoặc khi đơn ở trạng thái PENDING, hãy nêu điều kiện ngay cạnh ví dụ. Nếu không, người đọc có thể hiểu nhầm link tùy chọn là một phần luôn có của schema.
+For each example, clearly state the minimal request that produces it, Accept header, HTTP status, Content-Type, response body, and assumed data/conditions. If a link only appears for the owner or when an order is PENDING, state that condition right next to the example. Otherwise, readers may mistake an optional link for an always-present part of the schema.
 
-Ví dụ trong bài dùng dữ liệu minh họa để giải thích cấu trúc. Khi áp dụng vào API thật, hãy thay bằng response lấy từ integration test hoặc môi trường mẫu, đồng thời loại bỏ token, PII và thông tin nội bộ trước khi xuất bản.
+Examples in this lesson use illustrative data to explain structure. When applying them to a real API, replace them with responses captured from integration tests or a sample environment, and strip tokens, PII, and internal details before publishing.
 
-Một tài liệu tốt cũng giúp người đọc trả lời được các câu hỏi: API entry point nằm ở đâu; client tìm tài nguyên bằng relation nào; dữ liệu nằm trong payload, _embedded hay một link; action dùng method/input nào; và client xử lý thế nào khi link hoặc affordance không xuất hiện.
+Good documentation also helps readers answer: where the API entry point is; which relation clients use to locate resources; whether data sits in the payload, _embedded, or a link; which method/input an action uses; and how clients handle a missing link or affordance.
 
-## 2. Bắt đầu từ entry point và hành trình của client
+## 2. Starting from the entry point and client journey
 
-Tài liệu nên chỉ ra một entry point ổn định. Client bắt đầu tại đó, đọc relation được công bố rồi theo href do server trả về. Ví dụ:
+Documentation should identify a stable entry point. Clients start there, read the advertised relations, and follow the hrefs returned by the server. Example:
 
 ~~~http
 GET /api
@@ -46,76 +46,76 @@ Response:
 }
 ~~~
 
-Tài liệu cần giải thích orders dẫn tới collection đơn hàng, profile dẫn tới mô tả profile/contract nếu API hỗ trợ, còn self trỏ tới entry point hiện tại. Client nên lấy href từ response thay vì tự nối /api/orders.
+Documentation should explain that orders leads to the order collection, profile leads to the profile/contract description if supported by the API, and self points to the current entry point. Clients should take hrefs from responses rather than concatenating /api/orders themselves.
 
-Một sơ đồ traversal giúp người đọc hình dung hành trình:
+A traversal diagram helps readers visualize the journey:
 
 ~~~mermaid
 flowchart TD
     A[API entry point] -->|orders| B[Order collection]
     B -->|item self| C[Order detail]
     C -->|customer| D[Customer resource]
-    C -->|cancel khi đủ điều kiện| E[Cancel action]
-    B -->|next| F[Trang kế tiếp]
+    C -->|cancel when eligible| E[Cancel action]
+    B -->|next| F[Next page]
 ~~~
 
-Sơ đồ cần mô tả relation và ý nghĩa, không chỉ vẽ các URL. Nếu một relation tùy chọn, ghi rõ điều kiện xuất hiện ngay trên sơ đồ hoặc trong relation catalog.
+The diagram should describe relations and meanings, not just draw URLs. If a relation is optional, note its appearance condition directly on the diagram or in the relation catalog.
 
-## 3. Xây dựng relation catalog
+## 3. Building a relation catalog
 
-Relation catalog là danh mục chính thức của các relation mà API công bố. Đây là một trong những phần quan trọng nhất của tài liệu hypermedia vì relation name là vocabulary mà client dùng để khám phá khả năng.
+A relation catalog is the authoritative directory of relations advertised by the API. It is one of the most important parts of hypermedia documentation because relation names form the vocabulary clients use to discover capabilities.
 
-Ví dụ catalog:
+Example catalog:
 
-| Relation | Loại | Ý nghĩa | Điều kiện xuất hiện |
+| Relation | Kind | Meaning | Appearance condition |
 | --- | --- | --- | --- |
-| self | IANA | Tài nguyên hoặc representation hiện tại. | Có trên resource/collection theo contract. |
-| orders | Extension relation | Collection đơn hàng của người dùng hiện tại. | Khi người dùng có quyền đọc đơn hàng. |
-| customer | Extension relation | Khách hàng liên quan tới đơn hàng. | Khi association tồn tại và được phép truy cập. |
-| next | IANA | Trang kế tiếp trong collection. | Khi còn trang tiếp theo. |
-| prev | IANA | Trang trước trong collection. | Khi không ở trang đầu. |
-| cancel | Extension relation | Hành động hủy đơn hàng. | Khi policy và trạng thái nghiệp vụ cho phép. |
-| help | IANA | Tài liệu trợ giúp cho resource hoặc action. | Khi có tài liệu trợ giúp tương ứng. |
+| self | IANA | Current resource or representation. | Present on resources/collections per contract. |
+| orders | Extension relation | Order collection for the current user. | When the user has permission to read orders. |
+| customer | Extension relation | Customer associated with the order. | When the association exists and is accessible. |
+| next | IANA | Next page in the collection. | When a subsequent page exists. |
+| prev | IANA | Previous page in the collection. | When not on the first page. |
+| cancel | Extension relation | Action to cancel the order. | When policy and business state allow. |
+| help | IANA | Help documentation for the resource or action. | When corresponding help documentation exists. |
 
-Mỗi relation nên có mô tả đầy đủ:
+Each relation should have a complete description:
 
-1. Tên relation và URI relation nếu là extension.
-2. Resource hoặc representation nơi relation xuất hiện.
-3. Ý nghĩa nghiệp vụ của target.
-4. Relation bắt buộc hay tùy chọn.
-5. Điều kiện xuất hiện hoặc biến mất.
-6. Media type và phương thức client có thể dùng với target.
-7. Thay đổi tương thích và chính sách deprecation.
+1. Relation name and relation URI if it is an extension.
+2. Resource or representation where the relation appears.
+3. Business meaning of the target.
+4. Whether the relation is required or optional.
+5. Conditions under which it appears or disappears.
+6. Media types and methods clients can use with the target.
+7. Compatibility changes and deprecation policy.
 
-Không tái sử dụng một relation cũ cho ý nghĩa khác. Nếu semantics mới khác với nghĩa đã công bố, hãy tạo relation mới và có kế hoạch chuyển đổi.
+Do not reuse an old relation for a different meaning. If new semantics differ from published meaning, create a new relation and provide a migration plan.
 
-## 4. Phân biệt IANA relation và extension relation
+## 4. Distinguishing IANA relations and extension relations
 
-Relation được đăng ký tại IANA có semantics dùng chung, ví dụ self, next, prev, first, last, collection, item, help và describedby. Khi một relation đã đăng ký phù hợp với mục đích, nên dùng relation đó để client có thể tận dụng vocabulary phổ biến.
+Relations registered with IANA have shared semantics, such as self, next, prev, first, last, collection, item, help, and describedby. When a registered relation fits the purpose, use it so clients can leverage a common vocabulary.
 
-Nếu API cần relation riêng như cancel-order hoặc approval-history, hãy dùng extension relation. Có thể dùng URI tuyệt đối do API kiểm soát:
+If the API needs custom relations such as cancel-order or approval-history, use extension relations. You can use absolute URIs controlled by the API:
 
 ~~~text
 https://api.example.com/rels/cancel
 https://api.example.com/rels/approval-history
 ~~~
 
-URI relation giúp tránh xung đột tên và có thể trỏ tới trang tài liệu mô tả semantics. Tài liệu nên ghi rõ relation là extension và không yêu cầu client hiểu mọi extension mà server có thể bổ sung.
+Relation URIs prevent naming collisions and can point to documentation pages describing semantics. Documentation should state clearly that the relation is an extension and not require clients to understand every extension the server may add.
 
-Nếu dùng CURIE trong HAL để rút gọn extension relation, giải thích prefix và cách mở rộng URI. Đừng giả định client có thể hiểu prefix nếu không đọc khai báo CURIE trong response.
+If using CURIEs in HAL to shorten extension relations, explain the prefix and how to expand the URI. Do not assume clients understand prefixes without reading the CURIE declaration in the response.
 
-## 5. Tài liệu hóa cấu trúc HAL
+## 5. Documenting HAL structure
 
-Khi API trả HAL JSON, hãy mô tả các thành phần:
+When the API returns HAL JSON, describe its components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Payload fields | Dữ liệu chính của resource. |
-| _links | Các link relation và href để điều hướng. |
-| _embedded | Representation được nhúng theo relation. |
-| page | Metadata pagination khi response là paged model. |
+| Payload fields | Primary data of the resource. |
+| _links | Link relations and hrefs for navigation. |
+| _embedded | Representations embedded under relations. |
+| page | Pagination metadata when the response is a paged model. |
 
-Ví dụ resource đơn:
+Single resource example:
 
 ~~~http
 GET /api/orders/o-42
@@ -138,9 +138,9 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Ghi chú ngay dưới ví dụ rằng cancel chỉ xuất hiện khi policy cho phép. Customer là association link; response chưa chứa dữ liệu customer. Nếu tài liệu có ví dụ cho người không đủ quyền, nên đặt cạnh ví dụ này để cho thấy relation cancel vắng mặt trong representation của họ.
+Note right below the example that cancel only appears when policy allows. Customer is an association link; the response does not yet include customer data. If the documentation includes an example for an unauthorized caller, place it beside this example to show that the cancel relation is absent from their representation.
 
-Ví dụ collection:
+Collection example:
 
 ~~~json
 {
@@ -170,28 +170,28 @@ Ví dụ collection:
 }
 ~~~
 
-Tài liệu cần nói rõ orders là collection relation, customer là association link của từng item, còn next là relation điều hướng pagination ở cấp collection. Nếu association customer được nhúng, nó sẽ nằm dưới _embedded của item; không mô tả một link association như thể payload đã có sẵn customer.
+Documentation must state clearly that orders is the collection relation, customer is an association link on each item, and next is a collection-level pagination relation. If the customer association were embedded, it would appear under the item's _embedded; do not describe an association link as if the payload already contained the customer.
 
-## 6. Mô tả các thuộc tính của HAL link
+## 6. Describing HAL link attributes
 
-Một HAL link có thể chứa nhiều thuộc tính ngoài href. Tài liệu nên mô tả những thuộc tính API thực sự sử dụng:
+A HAL link can contain multiple attributes besides href. Documentation should describe the attributes the API actually uses:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| href | URI hoặc URI template của target. |
-| templated | Cho biết href là URI template cần mở rộng. |
-| type | Gợi ý media type của target. |
-| deprecation | URI giải thích việc relation/link đang bị deprecated. |
-| name | Tên phụ để phân biệt link cùng relation khi contract cần. |
-| profile | URI profile mô tả semantics của target. |
-| title | Nhãn dễ đọc cho người dùng. |
-| hreflang | Ngôn ngữ của target nếu được công bố. |
+| href | URI or URI template of the target. |
+| templated | Indicates that href is a URI template requiring expansion. |
+| type | Media type hint for the target. |
+| deprecation | URI explaining that the relation/link is deprecated. |
+| name | Secondary name to distinguish links with the same relation when needed by the contract. |
+| profile | Profile URI describing the target's semantics. |
+| title | Human-readable label. |
+| hreflang | Language of the target if advertised. |
 
-Không phải mọi link đều cần mọi thuộc tính. href là thành phần cốt lõi; templated cần được giải thích khi API dùng URI template. Nếu có deprecation, tài liệu cần cho biết replacement relation và thời điểm dự kiến loại bỏ.
+Not every link needs every attribute. href is the core field; templated must be explained when the API uses URI templates. If deprecation is present, documentation should specify the replacement relation and expected removal timeline.
 
-## 7. Tài liệu hóa URI template và tham số
+## 7. Documenting URI templates and parameters
 
-Search link có thể công bố URI template:
+A search link can advertise a URI template:
 
 ~~~json
 {
@@ -199,85 +199,85 @@ Search link có thể công bố URI template:
     "search": {
       "href": "/api/orders/search{?status,createdAfter,page,size,sort}",
       "templated": true,
-      "title": "Tìm kiếm đơn hàng"
+      "title": "Search orders"
     }
   }
 }
 ~~~
 
-Tài liệu cần giải thích từng biến:
+Documentation must explain each variable:
 
-| Biến | Kiểu | Mặc định | Ý nghĩa |
+| Variable | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| status | Enum | Không lọc | Trạng thái đơn hàng. |
-| createdAfter | Date-time | Không lọc | Chỉ lấy đơn tạo sau thời điểm này. |
-| page | Integer | 0 | Chỉ số trang, bắt đầu từ 0. |
-| size | Integer | 20 | Số item tối đa trên trang. |
-| sort | String | createdAt,desc | Trường và hướng sắp xếp. |
+| status | Enum | Unfiltered | Order status. |
+| createdAfter | Date-time | Unfiltered | Only retrieve orders created after this timestamp. |
+| page | Integer | 0 | Page index, starting from 0. |
+| size | Integer | 20 | Maximum number of items per page. |
+| sort | String | createdAt,desc | Sort field and direction. |
 
-Nêu rõ miền giá trị, định dạng ngày giờ, quy tắc encoding và hành vi khi tham số không hợp lệ. Nếu server giới hạn size tối đa, ghi con số và cho biết server clamp giá trị hay trả lỗi.
+Clearly state value ranges, date-time formats, encoding rules, and behavior for invalid parameters. If the server enforces a maximum size, record the number and indicate whether the server clamps the value or returns an error.
 
-Client nên mở rộng template bằng thư viện URI Template hoặc API client hỗ trợ; không nối query string bằng string concatenation. Tài liệu nên có ví dụ request sau khi mở rộng template để người đọc dễ kiểm chứng.
+Clients should expand templates using a URI Template library or supporting API client; do not build query strings via string concatenation. Documentation should include a post-expansion example request so readers can easily verify it.
 
-## 8. Tài liệu hóa embedded resource và association
+## 8. Documenting embedded resources and associations
 
-Phân biệt ba cách biểu diễn quan hệ:
+Distinguish three ways of representing relationships:
 
-| Cách biểu diễn | Ví dụ | Ý nghĩa |
+| Representation style | Example | Meaning |
 | --- | --- | --- |
-| Embedded resource | _embedded.customer | Payload customer có ngay trong response. |
-| Association link | _links.customer.href | Client có URI để tải customer. |
-| Nested property | customer.name | JSON lồng nhau thông thường, không tự mang HAL relation. |
+| Embedded resource | _embedded.customer | Customer payload is immediately present in the response. |
+| Association link | _links.customer.href | Client receives a URI to fetch the customer. |
+| Nested property | customer.name | Plain nested JSON, does not inherently carry a HAL relation. |
 
-Với mỗi embedded relation, tài liệu cần mô tả:
+For each embedded relation, documentation should describe:
 
-- Relation name trong _embedded.
-- Kiểu payload và các field có sẵn.
-- Link của embedded item nếu có.
-- Embedded có luôn xuất hiện hay phụ thuộc projection/parameter.
-- Giới hạn độ sâu và số lượng item.
-- Quyền truy cập áp dụng cho dữ liệu embedded.
+- Relation name in _embedded.
+- Payload type and available fields.
+- Links on embedded items, if any.
+- Whether embedding always occurs or depends on projections/parameters.
+- Limits on nesting depth and item count.
+- Access permissions applying to embedded data.
 
-Nếu API hỗ trợ expansion qua query parameter, chỉ liệt kê các relation được phép mở rộng. Không mô tả rằng client có thể nhúng mọi association của domain entity.
+If the API supports expansion via query parameters, only list the relations allowed for expansion. Do not document that clients can embed every association of a domain entity.
 
-## 9. Tài liệu hóa pagination, sorting và filtering
+## 9. Documenting pagination, sorting, and filtering
 
-Đối với paged collection, cần mô tả:
+For paged collections, describe:
 
-- Relation self, first, prev, next, last và điều kiện xuất hiện.
-- Page index bắt đầu từ 0 hay 1.
-- Default page size và maximum page size.
+- Relations self, first, prev, next, last and their appearance conditions.
+- Whether page indexing starts at 0 or 1.
+- Default page size and maximum page size.
 - Metadata number, size, totalElements, totalPages.
-- Sort field được hỗ trợ, thứ tự ưu tiên và hướng mặc định.
-- Filter có thể kết hợp hay không, cách xử lý giá trị không hợp lệ.
-- Các query parameter có được giữ trong pagination links hay không.
+- Supported sort fields, precedence, and default direction.
+- Whether filters can be combined and how invalid values are handled.
+- Whether query parameters are preserved in pagination links.
 
-Ví dụ mô tả: next chỉ xuất hiện khi còn trang tiếp theo; client phải theo href được trả về. Khi thay đổi sort hoặc filter, client nên bắt đầu từ entry/search link phù hợp thay vì giữ link next cũ.
+Example description: next only appears when another page exists; clients must follow the returned href. When changing sort or filter criteria, clients should start from the appropriate entry/search link instead of reusing an old next link.
 
-Nên đưa ví dụ cho các vị trí trang khác nhau:
+Provide examples for different page positions:
 
-| Vị trí | Link thường có | Link thường không có |
+| Position | Typically present links | Typically absent links |
 | --- | --- | --- |
-| Trang đầu khi còn nhiều trang | self, first, next, last | prev |
-| Trang giữa | self, first, prev, next, last | Không có relation nào bị loại chỉ vì đang ở giữa. |
-| Trang cuối | self, first, prev, last | next |
-| Collection chỉ có một trang | self, first, last tùy cách serializer tạo | prev và next |
+| First page with more pages | self, first, next, last | prev |
+| Middle page | self, first, prev, next, last | No relation is omitted merely for being in the middle. |
+| Last page | self, first, prev, last | next |
+| Single-page collection | self, first, last depending on serializer generation | prev and next |
 
-Đây là mô tả điều kiện logic; response cụ thể phụ thuộc model và cấu hình pagination. Hãy lấy ví dụ thực tế từ API và không ép client giả định mọi relation đều xuất hiện ở mọi trang.
+These are logical condition descriptions; concrete responses depend on the model and pagination configuration. Capture real examples from the API and do not force clients to assume every relation appears on every page.
 
-Nếu dùng Slice hoặc cursor pagination không có total count, không ghi totalElements hay totalPages như thể server luôn cung cấp. Tài liệu phải phản ánh chính xác metadata hiện có.
+If using Slice or cursor pagination without total counts, do not document totalElements or totalPages as if the server always provides them. Documentation must accurately reflect the metadata actually present.
 
-## 10. Tài liệu hóa affordance và HAL-FORMS
+## 10. Documenting affordances and HAL-FORMS
 
-HAL link thông thường chỉ chỉ ra target. Nó không tự mô tả đầy đủ HTTP method, request body hoặc các field mà client cần gửi. Nếu API dùng affordance hoặc HAL-FORMS, tài liệu cần mô tả action metadata riêng.
+An ordinary HAL link only points to a target. It does not fully describe the HTTP method, request body, or fields a client must send. If the API uses affordances or HAL-FORMS, documentation must describe action metadata separately.
 
-Ví dụ HAL-FORMS template:
+Example HAL-FORMS template:
 
 ~~~json
 {
   "_templates": {
     "cancel": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "target": "/api/orders/o-42/cancel",
       "contentType": "application/json",
@@ -293,52 +293,52 @@ Ví dụ HAL-FORMS template:
 }
 ~~~
 
-Tài liệu cần giải thích:
+Documentation must explain:
 
-- Template name và relation/action mà nó đại diện.
-- HTTP method và target URI.
+- Template name and the relation/action it represents.
+- HTTP method and target URI.
 - Request content type.
-- Tên, kiểu, required/optional và validation của từng property.
-- Response thành công và các lỗi có thể xảy ra.
-- Điều kiện khiến template xuất hiện hoặc biến mất.
+- Name, type, required/optional status, and validation of each property.
+- Successful responses and possible errors.
+- Conditions causing the template to appear or disappear.
 
-Không giả định _templates.cancel luôn có mặt. Nếu action phụ thuộc quyền hoặc trạng thái, tài liệu phải nói rõ client chỉ được xem template là khả dụng khi nó được công bố trong representation hiện tại. Server vẫn phải kiểm tra authorization khi request được gửi.
+Do not assume _templates.cancel is always present. If an action depends on permissions or state, documentation must make clear that clients should only treat the template as available when advertised in the current representation. The server must still check authorization when the request is sent.
 
-## 11. Tài liệu hóa điều kiện xuất hiện của link
+## 11. Documenting link appearance conditions
 
-Link tùy chọn cần được mô tả bằng quy tắc dễ hiểu. Ví dụ:
+Optional links should be described with clear rules. For example:
 
-| Link | Điều kiện |
+| Link | Condition |
 | --- | --- |
-| cancel | Đơn ở trạng thái PENDING và người dùng là chủ đơn hoặc có authority quản trị phù hợp. |
-| pay | Đơn cần thanh toán và người dùng có quyền thanh toán. |
-| refund | Đơn đã thanh toán, đáp ứng chính sách hoàn tiền và người dùng có quyền. |
-| next | Collection còn trang tiếp theo. |
-| customer | Đơn có customer association và người dùng được phép đọc customer. |
+| cancel | Order is in PENDING state and the user is the order owner or holds an appropriate administrative authority. |
+| pay | Order requires payment and the user has payment permission. |
+| refund | Order is paid, meets refund policy criteria, and the user has permission. |
+| next | Collection has a subsequent page. |
+| customer | Order has a customer association and the user is allowed to read the customer. |
 
-Tài liệu không cần tiết lộ toàn bộ chi tiết security policy nội bộ. Cần nói đủ để consumer hiểu link có thể không xuất hiện và client không nên tự tạo URL thay thế khi link vắng mặt.
+Documentation does not need to expose every internal security policy detail. Say enough for consumers to understand that a link may be absent and that clients should not invent fallback URLs when a link is missing.
 
-Nếu một action không xuất hiện, client nên hiển thị trạng thái hoặc ẩn thao tác tương ứng. Nếu client gửi request trực tiếp, server vẫn phải áp dụng authorization và validation.
+If an action does not appear, clients should display the status or hide the corresponding action. If a client sends a request directly, the server must still enforce authorization and validation.
 
-## 12. Kết hợp OpenAPI với tài liệu hypermedia
+## 12. Combining OpenAPI with hypermedia documentation
 
-OpenAPI hữu ích để mô tả HTTP operations, parameters, request/response schemas, security schemes và status codes. Tuy nhiên, OpenAPI operation links được khai báo trong tài liệu không thay thế runtime HAL links mà server trả về.
+OpenAPI is useful for describing HTTP operations, parameters, request/response schemas, security schemes, and status codes. However, OpenAPI operation links declared in documentation do not replace runtime HAL links returned by the server.
 
-Nên dùng hai lớp tài liệu bổ trợ nhau:
+Use the two documentation layers to complement each other:
 
 | OpenAPI | Hypermedia guide/relation catalog |
 | --- | --- |
-| Operation, method và path template. | Entry point và cách client khám phá relation. |
-| Request parameters và schemas. | URI template được công bố trong response và semantics biến. |
-| Response schemas và status codes. | Ví dụ HAL có _links, _embedded và page metadata. |
-| Security schemes. | Điều kiện link/affordance xuất hiện theo quyền và trạng thái. |
-| Operation-level links được mô tả tĩnh. | Link target thực tế được server trả về ở runtime. |
+| Operations, methods, and path templates. | Entry points and how clients discover relations. |
+| Request parameters and schemas. | URI templates advertised in responses and variable semantics. |
+| Response schemas and status codes. | HAL examples with _links, _embedded, and page metadata. |
+| Security schemes. | Link/affordance appearance conditions by permission and state. |
+| Statically described operation-level links. | Actual link targets returned by the server at runtime. |
 
-OpenAPI có thể mô tả schema của HAL response bằng component riêng, nhưng không nên chỉ khai báo Map<String, Object> cho _links rồi cho rằng tài liệu đã giải thích relation. Relation catalog vẫn cần mô tả ý nghĩa từng relation.
+OpenAPI can describe HAL response schemas using dedicated components, but do not merely declare Map<String, Object> for _links and assume the documentation has explained the relations. A relation catalog is still needed to describe the meaning of each relation.
 
-## 13. Ví dụ OpenAPI cho HAL response
+## 13. OpenAPI example for HAL responses
 
-Ví dụ rút gọn dưới đây mô tả một operation trả collection HAL. Schema có thể được mở rộng theo field thực tế của API:
+The abbreviated example below describes an operation returning a HAL collection. Schemas can be expanded according to the API's actual fields:
 
 ~~~yaml
 openapi: 3.1.0
@@ -429,11 +429,11 @@ components:
               type: integer
 ~~~
 
-Đây là schema minh họa, không phải schema HAL đầy đủ cho mọi API. Trong contract thực tế, relation có thể mở rộng, link có thể chứa thêm thuộc tính và _embedded có thể có nhiều collection. Cần giữ schema khớp response thực tế và mô tả relation semantics ở phần description hoặc relation catalog.
+This is an illustrative schema, not a complete HAL schema for every API. In real contracts, relations may be extensible, links may include additional attributes, and _embedded may contain multiple collections. Keep schemas aligned with actual responses and describe relation semantics in descriptions or the relation catalog.
 
-## 14. Dùng annotation OpenAPI trong Spring MVC
+## 14. Using OpenAPI annotations in Spring MVC
 
-Nếu dự án dùng springdoc-openapi, annotation có thể mô tả operation và response media type:
+If a project uses springdoc-openapi, annotations can describe operations and response media types:
 
 ~~~java
 @Operation(
@@ -454,38 +454,38 @@ PagedModel<EntityModel<OrderSummary>> list(Pageable pageable) {
 }
 ~~~
 
-OrderCollectionDoc trong ví dụ là schema documentation DTO được tạo để mô tả cấu trúc JSON, không nhất thiết là kiểu controller trả về. Generic type và HAL wrapper có thể không được suy ra như mong muốn từ reflection, vì vậy hãy kiểm tra OpenAPI document được sinh ra thay vì giả định annotation đã mô tả đúng.
+OrderCollectionDoc in the example is a schema documentation DTO created to describe the JSON structure, not necessarily the controller's return type. Generic types and HAL wrappers may not be inferred as expected via reflection, so inspect the generated OpenAPI document rather than assuming annotations described it accurately.
 
-Không để schema documentation DTO trở thành nguồn dữ liệu nghiệp vụ thứ hai. Có thể sinh schema từ model thực tế nếu công cụ hỗ trợ tốt; nếu phải dùng DTO mô tả riêng, thêm contract test để phát hiện drift.
+Do not let schema documentation DTOs become a second source of business data. Generate schemas from actual models if tooling supports it well; if a separate documentation DTO is necessary, add contract tests to catch drift.
 
-## 15. Tài liệu hóa media type và profile
+## 15. Documenting media types and profiles
 
-Nêu rõ media type cho từng response:
+Specify the media type for each response:
 
-| Media type | Mục đích |
+| Media type | Purpose |
 | --- | --- |
-| application/hal+json | Representation HAL có links và embedded resources. |
-| application/problem+json | Problem Details theo RFC 9457. |
-| application/json | JSON thông thường nếu API có hỗ trợ. |
-| application/prs.hal-forms+json | HAL-FORMS representation nếu API công bố template theo media type này. |
+| application/hal+json | HAL representation with links and embedded resources. |
+| application/problem+json | Problem Details per RFC 9457. |
+| application/json | Plain JSON if supported by the API. |
+| application/prs.hal-forms+json | HAL-FORMS representation if the API advertises templates under this media type. |
 
-Tài liệu cần chỉ rõ Accept header client nên gửi và Content-Type server trả về. Nếu API hỗ trợ profile URI, mô tả profile bổ sung semantics gì và client có thể dựa vào nó ở mức nào.
+Documentation should clearly indicate which Accept header clients should send and which Content-Type the server returns. If the API supports a profile URI, describe what semantics the profile adds and to what extent clients can rely on it.
 
-Không khẳng định mọi response đều là HAL chỉ vì ứng dụng cài Spring HATEOAS. Content negotiation và converter quyết định representation thực tế. Cần có ví dụ request/response cho từng media type quan trọng.
+Do not claim every response is HAL simply because the application uses Spring HATEOAS. Content negotiation and converters determine the actual representation. Provide sample requests/responses for each important media type.
 
-## 16. Tài liệu hóa error representation
+## 16. Documenting error representations
 
-Tài liệu lỗi nên nêu:
+Error documentation should state:
 
 - HTTP status.
 - Problem type URI.
-- Application error code nếu có.
-- Ý nghĩa và điều kiện xảy ra.
-- Các field extension như errors hoặc JSON Pointer.
-- Link help/describedby nếu có.
-- Hành vi client nên thực hiện và khả năng retry.
+- Application error code if any.
+- Meaning and trigger conditions.
+- Extension fields such as errors or JSON Pointer.
+- help/describedby links if present.
+- Client action to take and retry eligibility.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -501,111 +501,111 @@ Link: <https://docs.example.com/problems/order-already-shipped>; rel="describedb
 }
 ~~~
 
-Tài liệu nên nhấn mạnh client dùng type hoặc code để phân loại, không phân tích title/detail. Nếu lỗi có relation trong HTTP Link header, mô tả cách đọc header; nếu API dùng HAL error model, mô tả media type và _links riêng.
+Documentation should emphasize that clients use type or code for classification, not parsing title/detail. If errors include relations in HTTP Link headers, describe how to read the header; if the API uses a HAL error model, document the media type and _links separately.
 
-## 17. Tài liệu hóa security và quyền truy cập
+## 17. Documenting security and access permissions
 
-Phân biệt:
+Distinguish:
 
-- Authentication: cách client chứng minh danh tính, ví dụ bearer token.
-- Authorization: server quyết định client được đọc resource hoặc thực hiện action nào.
-- Link visibility: relation/affordance nào server công bố trong representation hiện tại.
+- Authentication: how the client proves identity, e.g., bearer token.
+- Authorization: how the server decides which resources the client can read or which actions it can perform.
+- Link visibility: which relations/affordances the server advertises in the current representation.
 
-Ví dụ tài liệu cho relation cancel:
+Example documentation for the cancel relation:
 
-> Relation cancel chỉ xuất hiện khi người dùng hiện tại có quyền hủy đơn và trạng thái đơn cho phép thao tác. Việc không có relation nghĩa là client không nên hiển thị thao tác hủy trong representation hiện tại. Server vẫn xác thực và kiểm tra quyền khi nhận request trực tiếp tới action URI.
+> The cancel relation only appears when the current user has permission to cancel the order and the order state allows the operation. Absence of the relation means the client should not display the cancel action in the current representation. The server still authenticates and checks permissions upon receiving a direct request to the action URI.
 
-Không ghi các chi tiết bảo mật nhạy cảm như role nội bộ, rule engine expression hoặc thông tin định danh tenant. Mô tả hành vi công khai mà consumer cần hiểu.
+Do not record sensitive security details such as internal role names, rule engine expressions, or tenant identifiers. Describe public behavior that consumers need to understand.
 
-## 18. Tài liệu hóa versioning và deprecation
+## 18. Documenting versioning and deprecation
 
-Relation, field, URI template và affordance đều có thể trở thành một phần contract mà client phụ thuộc. Tài liệu cần ghi rõ:
+Relations, fields, URI templates, and affordances can all become part of the contract clients depend on. Documentation must clearly state:
 
-- API version hoặc profile áp dụng.
-- Relation/field/action nào được thêm mới.
-- Phần tử nào deprecated và replacement được đề xuất.
-- Thời gian hỗ trợ phần tử cũ nếu có cam kết.
-- Thay đổi nào phá vỡ tương thích.
-- Link hoặc URI tài liệu migration.
+- Applicable API version or profile.
+- Which relations/fields/actions were newly added.
+- Which elements are deprecated and their recommended replacements.
+- Support window for old elements if committed.
+- Which changes break compatibility.
+- Link or URI to migration documentation.
 
-Nếu HAL link có thuộc tính deprecation, giải thích URI đó trỏ tới thông tin gì. Không xóa relation cũ ngay khi đã thêm relation mới nếu client đang dùng relation cũ còn trong thời gian hỗ trợ.
+If a HAL link has a deprecation attribute, explain what information that URI points to. Do not remove an old relation immediately after adding a new one if clients using the old relation are still within the support window.
 
-## 19. Ví dụ end-to-end cho một use case
+## 19. End-to-end example for a use case
 
-Một ví dụ end-to-end nên có request, response và cách client tiếp tục. Ví dụ:
+An end-to-end example should contain requests, responses, and how the client continues. Example:
 
 ~~~http
 GET /api
 Accept: application/hal+json
 ~~~
 
-Server trả root có relation orders. Client lấy href rồi gọi:
+The server returns the root containing the orders relation. The client extracts the href and calls:
 
 ~~~http
 GET /api/orders?page=0&size=20
 Accept: application/hal+json
 ~~~
 
-Collection response có embedded orders và link next. Client chọn item đầu tiên, đọc _links.self.href và theo link đó để mở chi tiết. Nếu representation chi tiết có relation cancel, client có thể hiển thị action. Khi người dùng kích hoạt, client đọc method/input từ affordance hoặc tài liệu action contract rồi gửi request tới target được công bố.
+The collection response contains embedded orders and a next link. The client selects the first item, reads _links.self.href, and follows it to open details. If the detail representation has a cancel relation, the client can display the action. When the user triggers it, the client reads the method/input from the affordance or action contract documentation and sends a request to the advertised target.
 
-Tài liệu phải chỉ ra trường hợp cancel vắng mặt: client không hiển thị thao tác đó. Nếu request bị từ chối do state thay đổi sau khi GET, server trả Problem Details theo contract và client xử lý ORDER_ALREADY_SHIPPED.
+Documentation must cover the case where cancel is absent: the client does not display that action. If the request is rejected because state changed after the GET, the server returns Problem Details per contract and the client handles ORDER_ALREADY_SHIPPED.
 
-Ví dụ này kết nối entry point, relation catalog, embedded data, action discovery và error contract thành một luồng có thể thực hiện được.
+This example connects entry point, relation catalog, embedded data, action discovery, and error contract into an executable flow.
 
-## 20. Cách tổ chức bộ tài liệu
+## 20. How to organize a documentation suite
 
-Một bộ tài liệu cho API Spring HATEOAS có thể được chia thành:
+A documentation suite for a Spring HATEOAS API can be divided into:
 
-| Tài liệu | Nội dung |
+| Document | Content |
 | --- | --- |
-| Getting started | Base URL, authentication, entry point và media type. |
-| Hypermedia guide | Cách traversal, link, embedded resource và URI template. |
-| Relation catalog | Danh sách relation, semantics và điều kiện xuất hiện. |
-| Resource reference | Payload schema và representation của từng resource. |
-| Action/affordance guide | Method, input, output và điều kiện thực thi. |
-| Pagination guide | Page metadata, sorting, filtering và next/prev traversal. |
-| Error reference | Problem type, code, status và remediation links. |
-| Security guide | Authentication, authorization và link visibility. |
-| Versioning/deprecation | Chính sách tương thích và migration. |
-| OpenAPI document | Operations, schemas, parameters và security schemes. |
+| Getting started | Base URL, authentication, entry point, and media types. |
+| Hypermedia guide | Traversal, links, embedded resources, and URI templates. |
+| Relation catalog | List of relations, semantics, and appearance conditions. |
+| Resource reference | Payload schemas and representations of each resource. |
+| Action/affordance guide | Methods, inputs, outputs, and execution conditions. |
+| Pagination guide | Page metadata, sorting, filtering, and next/prev traversal. |
+| Error reference | Problem types, codes, statuses, and remediation links. |
+| Security guide | Authentication, authorization, and link visibility. |
+| Versioning/deprecation | Compatibility policy and migration. |
+| OpenAPI document | Operations, schemas, parameters, and security schemes. |
 
-Không cần tách mỗi mục thành một trang nếu API nhỏ. Điều quan trọng là người đọc tìm được thông tin theo nhiệm vụ của họ và relation được định nghĩa một lần làm nguồn tham chiếu thống nhất.
+You do not need to split every section into its own page if the API is small. What matters is that readers find information by their task and relations are defined once as a single source of truth.
 
-## 21. Tạo tài liệu từ code mà vẫn giữ semantics
+## 21. Generating documentation from code while preserving semantics
 
-Spring HATEOAS có thể tạo link động theo controller mapping, nhưng việc sinh OpenAPI từ controller không tự động giải thích đầy đủ ý nghĩa của relation. Tài liệu sinh tự động nên được bổ sung bằng metadata hoặc relation catalog được quản lý rõ.
+Spring HATEOAS can generate links dynamically from controller mappings, but generating OpenAPI from controllers does not automatically explain relation meanings fully. Auto-generated documentation should be supplemented with explicitly managed metadata or a relation catalog.
 
-Một số nguồn có thể dùng:
+Sources you can use include:
 
-- Controller annotations cho operation, method, parameters và status.
-- DTO/schema annotations cho payload fields.
-- @Relation để giữ item/collection relation name ổn định.
-- Constant hoặc registry cho extension relation URI.
-- Test fixture HAL để minh họa response.
-- Contract tests để xác nhận relation và schema được công bố.
+- Controller annotations for operations, methods, parameters, and statuses.
+- DTO/schema annotations for payload fields.
+- @Relation to keep item/collection relation names stable.
+- Constants or a registry for extension relation URIs.
+- HAL test fixtures to illustrate responses.
+- Contract tests to verify advertised relations and schemas.
 
-Tránh định nghĩa cùng một relation name ở nhiều nơi mà không có kiểm tra. Nếu assembler dùng chuỗi cancel, OpenAPI description dùng cancel-order, còn tài liệu relation catalog dùng cancel, chúng có thể drift. Có thể tạo constant cho relation trong code và kiểm thử response chứa đúng relation đã tài liệu hóa.
+Avoid defining the same relation name in multiple places without checks. If an assembler uses the string cancel, an OpenAPI description uses cancel-order, and the relation catalog uses cancel, they can drift. You can create a constant for the relation in code and test that responses contain the exact documented relation.
 
-## 22. Kiểm thử tài liệu không bị lệch implementation
+## 22. Testing that documentation does not drift from implementation
 
-Tài liệu cần được kiểm tra như một phần của contract:
+Documentation should be tested as part of the contract:
 
-1. Gọi endpoint trong test và xác nhận media type.
-2. Xác nhận relation bắt buộc xuất hiện.
-3. Xác nhận relation tùy chọn xuất hiện đúng điều kiện.
-4. Theo các link quan trọng để bảo đảm target hoạt động.
-5. So sánh payload với schema OpenAPI.
-6. Xác nhận relation name trong _embedded không đổi ngoài kế hoạch.
-7. Kiểm tra URI template variables và pagination links.
-8. Kiểm tra affordance method/input nếu API công bố.
-9. Kiểm tra Problem Details và help/describedby links.
-10. Kiểm tra ví dụ tài liệu còn parse được và không chứa URL giả định đã lỗi thời.
+1. Call endpoints in tests and verify media types.
+2. Verify required relations appear.
+3. Verify optional relations appear under the right conditions.
+4. Follow key links to ensure targets work.
+5. Compare payloads against OpenAPI schemas.
+6. Verify relation names in _embedded do not change unexpectedly.
+7. Verify URI template variables and pagination links.
+8. Verify affordance methods/inputs if advertised by the API.
+9. Verify Problem Details and help/describedby links.
+10. Verify documentation examples still parse and do not contain outdated placeholder URLs.
 
-Không nên snapshot toàn bộ response mà không chuẩn hóa host, ID hoặc timestamp. Ưu tiên assertion semantics: relation nào có mặt, href dẫn tới đâu, payload có field nào và action có điều kiện gì.
+Do not snapshot entire responses without normalizing hosts, IDs, or timestamps. Prefer semantic assertions: which relations are present, where hrefs point, which fields payloads contain, and what conditions govern actions.
 
-## 23. Ví dụ kiểm thử relation catalog bằng MockMvc
+## 23. Example testing the relation catalog with MockMvc
 
-Giả sử API cam kết collection luôn có self, có next khi còn trang và item luôn có self. Test có thể xác nhận:
+Suppose the API commits that collections always have self, have next when more pages exist, and items always have self. Tests can verify:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -619,64 +619,64 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ~~~
 
-Với fixture có nhiều hơn một trang, thêm assertion cho _links.next.href. Với trang cuối, xác nhận next không tồn tại. Nếu collection relation là một phần contract, test phải khóa chính xác _embedded.orders chứ không chỉ kiểm tra _embedded tồn tại.
+For fixtures with more than one page, add an assertion for _links.next.href. For the last page, verify next does not exist. If the collection relation is part of the contract, the test must lock _embedded.orders specifically rather than just checking that _embedded exists.
 
-## 24. Kiểm thử ví dụ và schema OpenAPI
+## 24. Testing OpenAPI examples and schemas
 
-Một quy trình CI có thể:
+A CI pipeline can:
 
-- Parse YAML OpenAPI để phát hiện lỗi cú pháp.
-- Validate document theo OpenAPI version đã chọn.
-- So sánh response thực tế với schema bằng validator phù hợp.
-- Kiểm tra ví dụ JSON có thể parse.
-- Chạy contract test để xác nhận relation và media type.
+- Parse OpenAPI YAML to catch syntax errors.
+- Validate the document against the chosen OpenAPI version.
+- Compare actual responses against schemas using an appropriate validator.
+- Verify JSON examples are parseable.
+- Run contract tests to verify relations and media types.
 
-Schema HAL có thể dùng additional properties hoặc extension relation vì relation set có thể mở rộng. Cần cân bằng giữa schema đủ chặt để bắt lỗi payload và đủ linh hoạt để chấp nhận relation mới mà client không hiểu.
+HAL schemas may use additional properties or extension relations because the relation set is extensible. Balance between a schema strict enough to catch payload bugs and flexible enough to allow new relations that clients do not understand.
 
-Nếu schema khai báo chỉ cho phép một danh sách relation đóng, việc thêm relation mới có thể bị validator coi là lỗi dù client hypermedia nên bỏ qua relation chưa biết. Hãy quyết định rõ schema strict hay extensible và tài liệu hóa quyết định đó.
+If the schema declares a closed list of allowed relations, adding a new relation may be flagged as an error by validators even though hypermedia clients should ignore unknown relations. Explicitly decide whether the schema is strict or extensible and document that decision.
 
-## 25. Các lỗi thường gặp khi viết tài liệu HATEOAS
+## 25. Common mistakes when writing HATEOAS documentation
 
-**Chỉ liệt kê endpoint và path.** Bổ sung entry point, relation catalog và traversal examples.
+**Listing only endpoints and paths.** Add entry points, a relation catalog, and traversal examples.
 
-**Ghi relation mà không mô tả semantics.** Nêu target là gì, xuất hiện ở đâu và khi nào có mặt.
+**Listing relations without describing semantics.** State what the target is, where it appears, and when it is present.
 
-**Coi mọi link là bắt buộc.** Phân biệt relation bắt buộc và tùy chọn, đặc biệt link theo quyền/trạng thái.
+**Treating every link as required.** Distinguish required and optional relations, especially permission/state-dependent links.
 
-**Nhầm embedded resource với association link.** Mô tả đúng vị trí _embedded và _links.
+**Confusing embedded resources with association links.** Describe the positions of _embedded and _links accurately.
 
-**Tài liệu URI template thiếu biến hoặc encoding.** Liệt kê kiểu, default, giới hạn và ví dụ expansion.
+**Documenting URI templates without variables or encoding.** List types, defaults, limits, and expansion examples.
 
-**Dùng OpenAPI thay cho relation catalog.** OpenAPI mô tả operations/schema; relation catalog giải thích vocabulary hypermedia runtime.
+**Using OpenAPI instead of a relation catalog.** OpenAPI describes operations/schemas; a relation catalog explains the runtime hypermedia vocabulary.
 
-**Giả định affordance luôn tồn tại.** Nêu rõ điều kiện và cách client xử lý khi action vắng mặt.
+**Assuming affordances are always present.** Clearly state conditions and how clients handle missing actions.
 
-**Không mô tả media type và Accept header.** Cung cấp request/response mẫu cho HAL, Problem Details và HAL-FORMS nếu được hỗ trợ.
+**Not describing media types and Accept headers.** Provide sample requests/responses for HAL, Problem Details, and HAL-FORMS if supported.
 
-**Ví dụ URL bị hard-code như contract.** Chỉ dùng URL mẫu để minh họa; nhấn mạnh client theo href thực tế từ response.
+**Hard-coding sample URLs as the contract.** Only use sample URLs for illustration; emphasize that clients follow actual hrefs from responses.
 
-**Không kiểm thử tài liệu.** Đưa relation, schema và examples vào CI để phát hiện drift.
+**Not testing documentation.** Include relations, schemas, and examples in CI to catch drift.
 
-## 26. Bài tập thực hành và tiêu chí hoàn thành
+## 26. Hands-on exercise and completion criteria
 
-Hãy xây dựng tài liệu cho API quản lý đơn hàng:
+Build documentation for an order management API:
 
-1. Viết Getting Started với base URL, authentication, entry point và media type.
-2. Tạo relation catalog cho orders, self, customer, next, prev, cancel và help.
-3. Mô tả HAL collection, item representation và association links.
-4. Viết URI template cho search, giải thích status/page/size/sort.
-5. Mô tả page metadata và cách theo pagination links.
-6. Tài liệu hóa điều kiện xuất hiện của cancel theo quyền và trạng thái.
-7. Nếu có affordance/HAL-FORMS, mô tả method, target, content type và properties.
-8. Tạo OpenAPI document cho operation, request/response schema, media type và security.
-9. Bổ sung Problem Details cho các lỗi ORDER_NOT_FOUND, ORDER_ALREADY_SHIPPED và VALIDATION_FAILED.
-10. Viết ít nhất một luồng traversal end-to-end từ entry point đến action.
-11. Viết MockMvc contract tests cho relation, embedded structure và pagination.
-12. Thêm kiểm tra OpenAPI/YAML examples vào CI và quy trình review deprecation.
+1. Write Getting Started covering base URL, authentication, entry point, and media types.
+2. Create a relation catalog for orders, self, customer, next, prev, cancel, and help.
+3. Describe the HAL collection, item representation, and association links.
+4. Write a URI template for search, explaining status/page/size/sort.
+5. Describe page metadata and how to follow pagination links.
+6. Document appearance conditions for cancel by permission and state.
+7. If affordances/HAL-FORMS are present, describe method, target, content type, and properties.
+8. Create an OpenAPI document for operations, request/response schemas, media types, and security.
+9. Add Problem Details for ORDER_NOT_FOUND, ORDER_ALREADY_SHIPPED, and VALIDATION_FAILED errors.
+10. Write at least one end-to-end traversal flow from entry point to action.
+11. Write MockMvc contract tests for relations, embedded structure, and pagination.
+12. Add OpenAPI/YAML example checks to CI and a deprecation review process.
 
-Bạn đã nắm được cách thiết kế tài liệu API hypermedia khi người đọc có thể bắt đầu từ entry point, khám phá tài nguyên bằng relation, hiểu cấu trúc HAL và URI template, biết khi nào affordance xuất hiện, xử lý lỗi theo contract và kiểm chứng các ví dụ bằng test. Tài liệu tốt mô tả semantics ổn định của API và giúp client điều hướng theo response thực tế thay vì phụ thuộc vào cấu trúc URL nội bộ.
+You have mastered designing hypermedia API documentation when readers can start from the entry point, discover resources via relations, understand HAL structures and URI templates, know when affordances appear, handle errors per contract, and verify examples with tests. Good documentation describes stable API semantics and helps clients navigate via actual responses instead of depending on internal URL structures.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)

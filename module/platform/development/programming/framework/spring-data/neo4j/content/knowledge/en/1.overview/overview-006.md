@@ -1,25 +1,25 @@
-# Khi nào dùng repository, Neo4jTemplate, Neo4jClient hoặc driver trực tiếp?
+# When to Use Repositories, Neo4jTemplate, Neo4jClient, or the Direct Driver?
 
-Spring Data Neo4j (SDN) cung cấp nhiều cách truy cập Neo4j vì mỗi ứng dụng có mức độ phức tạp khác nhau. Có lúc ta chỉ cần lưu và tải một node entity; có lúc cần thực hiện một truy vấn Cypher nhiều nhánh rồi ánh xạ kết quả thành DTO; cũng có lúc phải kiểm soát trực tiếp session hoặc transaction của Neo4j Java Driver.
+Spring Data Neo4j (SDN) offers multiple ways to access Neo4j because applications vary in complexity. Sometimes you only need to save and load a node entity; sometimes you need to execute a multi-branch Cypher query and map the result to a DTO; and other times you need direct control over a Neo4j Java Driver session or transaction.
 
-Bốn lựa chọn thường gặp là repository, `Neo4jTemplate`, `Neo4jClient` và driver trực tiếp. Chúng không phải bốn cách thay thế hoàn toàn cho nhau. Điểm quyết định là tầng ứng dụng cần làm việc với entity đã được SDN ánh xạ, cần viết Cypher linh hoạt, hay cần quyền điều khiển ở mức driver.
+The four common choices are repositories, `Neo4jTemplate`, `Neo4jClient`, and the direct driver. They are not mutually interchangeable replacements for one another. The deciding factor is whether the application layer needs to work with SDN-mapped entities, write flexible Cypher, or exercise driver-level control.
 
-## Bảng chọn nhanh
+## Quick Selection Table
 
-| Lựa chọn | Dùng khi | Điểm mạnh | Điều cần cân nhắc |
+| Option | Use When | Strengths | Considerations |
 | --- | --- | --- | --- |
-| Repository | Nghiệp vụ xoay quanh aggregate/entity và các thao tác CRUD hoặc truy vấn có cấu trúc ổn định | API khai báo, dễ đọc, tích hợp sẵn với mô hình entity và transaction của Spring | Không phù hợp để nhồi nhiều truy vấn động hoặc xử lý kết quả Cypher tùy biến phức tạp |
-| `Neo4jTemplate` | Cần thao tác lập trình với entity nhưng repository không diễn đạt được luồng xử lý | Dùng mapping context của SDN khi lưu, tìm và quản lý entity | Không phải lựa chọn thuận tiện nhất để đọc từng cột hoặc ánh xạ một kết quả báo cáo tùy ý |
-| `Neo4jClient` | Cần kiểm soát Cypher và hình dạng kết quả, chẳng hạn projection, thống kê hoặc DTO | API truy vấn linh hoạt, bind tham số và ánh xạ từng record | Người viết truy vấn chịu trách nhiệm rõ ràng về cấu trúc Cypher và mapping kết quả |
-| Neo4j Java Driver trực tiếp | Cần API mức thấp của driver hoặc cần tự kiểm soát session/transaction | Toàn quyền dùng các khả năng của driver | Phải tự quản lý vòng đời session, cách ánh xạ dữ liệu và sự phối hợp với transaction Spring |
+| Repository | Business logic centers on aggregates/entities and CRUD operations or queries with a stable structure | Declarative, readable API; built-in integration with SDN's entity model and Spring transactions | Not well suited for stuffing lots of dynamic queries or handling complex custom Cypher results |
+| `Neo4jTemplate` | Programmatic entity operations are needed where repositories cannot cleanly express the processing flow | Uses SDN's mapping context when saving, finding, and managing entities | Not the most convenient option for reading individual columns or mapping an arbitrary reporting result |
+| `Neo4jClient` | Control over Cypher and result shape is needed, such as projections, aggregations, or DTOs | Flexible query API, parameter binding, and per-record mapping | The query author is explicitly responsible for Cypher structure and result mapping |
+| Direct Neo4j Java Driver | Low-level driver APIs or manual session/transaction control are needed | Full access to driver capabilities | Must manually manage session lifecycles, data mapping, and coordination with Spring transactions |
 
-Với phần lớn nghiệp vụ thông thường, hãy bắt đầu bằng repository. Chỉ chuyển xuống abstraction thấp hơn khi yêu cầu cụ thể cho thấy repository không còn diễn đạt rõ ràng hoặc không cung cấp đủ quyền kiểm soát.
+For most standard business logic, start with a repository. Move to a lower-level abstraction only when specific requirements show that repositories no longer express the intent clearly or do not provide sufficient control.
 
-## 1. Repository: lựa chọn mặc định cho thao tác theo entity
+## 1. Repository: Default Choice for Entity-Based Operations
 
-Repository phù hợp khi một thao tác nghiệp vụ có thể mô tả bằng các hành động trên entity hoặc aggregate root: tạo, lưu, tìm theo ID, xóa, phân trang, sắp xếp và truy vấn theo thuộc tính. SDN cung cấp `Neo4jRepository` để kết hợp các thao tác CRUD với cơ chế ánh xạ node và relationship.
+A repository is suitable when a business operation can be described as actions on an entity or aggregate root: create, save, find by ID, delete, paginate, sort, and query by properties. SDN provides `Neo4jRepository` to combine CRUD operations with node and relationship mapping.
 
-Ví dụ, giả sử ứng dụng quản lý phim và diễn viên. `Movie` là node entity, còn quan hệ `ACTED_IN` nối `Person` với `Movie`:
+For example, suppose an application manages movies and actors. `Movie` is a node entity, and the `ACTED_IN` relationship connects `Person` to `Movie`:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
@@ -35,22 +35,22 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-`findByTitleContaining` là truy vấn được suy ra từ tên phương thức và thuộc tính entity. Với truy vấn có cấu trúc Cypher ổn định, `@Query` cho phép viết rõ đường đi trong đồ thị và trả về node `m` để SDN ánh xạ thành `Movie`.
+`findByTitleContaining` is a query derived from the method name and entity properties. For queries with a fixed Cypher structure, `@Query` lets you explicitly write the graph path and return node `m` for SDN to map into `Movie`.
 
-Chọn repository khi:
+Choose a repository when:
 
-- Phần lớn phương thức phục vụ một entity hoặc aggregate root cụ thể.
-- Truy vấn dựa trên thuộc tính entity, hoặc có một câu Cypher cố định, dễ đặt tên và kiểm thử.
-- Kết quả mong muốn chủ yếu là entity hoặc projection có cấu trúc ổn định.
-- Muốn giữ tầng persistence dễ đọc và để Spring quản lý việc tích hợp repository.
+- Most methods serve a specific entity or aggregate root.
+- Queries are based on entity properties, or have a fixed Cypher statement that is easy to name and test.
+- Expected results are mainly entities or projections with a stable structure.
+- You want to keep the persistence layer readable and let Spring manage repository integration.
 
-Repository không có nghĩa là mọi truy vấn phải được suy ra từ tên phương thức. `@Query` xử lý được nhiều trường hợp Cypher tùy chỉnh. Tuy vậy, nếu truy vấn thay đổi theo nhiều điều kiện lúc chạy, trả về một cấu trúc dữ liệu hoàn toàn khác entity, hoặc cần phối hợp nhiều thao tác truy vấn, hãy cân nhắc custom repository fragment dùng `Neo4jTemplate` hoặc `Neo4jClient`. Cách đó thường làm rõ trách nhiệm hơn một interface chứa quá nhiều phương thức đặc biệt.
+Using a repository does not mean every query must be derived from method names. `@Query` handles many custom Cypher cases. However, if a query varies across many runtime conditions, returns a data structure completely different from an entity, or needs to coordinate multiple query steps, consider a custom repository fragment using `Neo4jTemplate` or `Neo4jClient`. That approach usually keeps responsibilities clearer than stuffing too many specialized methods into a single interface.
 
-## 2. `Neo4jTemplate`: thao tác entity bằng mã lệnh
+## 2. `Neo4jTemplate`: Programmatic Entity Operations
 
-`Neo4jTemplate` phù hợp khi vẫn muốn tận dụng mapping context của SDN nhưng cần điều khiển luồng persistence bằng mã Java. Nó cung cấp các thao tác như lưu entity và tìm entity theo ID; SDN xử lý việc chuyển đổi giữa đối tượng Java với dữ liệu node và relationship theo metadata đã khai báo.
+`Neo4jTemplate` is appropriate when you still want to leverage SDN's mapping context but need to control the persistence flow in Java code. It provides operations such as saving entities and finding entities by ID; SDN handles converting between Java objects and node/relationship data according to the declared metadata.
 
-Ví dụ, một service có thể nhận entity từ nhiều bước xử lý rồi lưu hoặc tải entity theo một nhánh nghiệp vụ:
+For example, a service might receive an entity from multiple processing steps and then save or load an entity along a specific business branch:
 
 ```java
 @Service
@@ -72,21 +72,21 @@ public class MovieCatalog {
 }
 ```
 
-Trong ví dụ này, service không cần tự viết câu lệnh Cypher để lưu `Movie`. Template sử dụng metadata của entity để thực hiện thao tác persistence. Điều này hữu ích khi thao tác được quyết định trong một service hoặc trong phần triển khai custom repository, thay vì phù hợp với một phương thức repository cố định.
+In this example, the service does not need to write Cypher statements manually to save `Movie`. The template uses entity metadata to perform the persistence operation. This is useful when the operation is decided dynamically inside a service or within a custom repository implementation, rather than fitting a fixed repository method.
 
-Chọn `Neo4jTemplate` khi:
+Choose `Neo4jTemplate` when:
 
-- Cần thực hiện thao tác entity theo từng bước hoặc theo điều kiện trong mã Java.
-- Muốn dùng mapping và metadata của SDN để lưu, tìm hoặc xử lý entity.
-- Đang triển khai custom repository fragment và muốn cung cấp một API hướng entity cho phần còn lại của ứng dụng.
+- You need to perform entity operations step-by-step or conditionally in Java code.
+- You want to use SDN's mapping and metadata to save, find, or manipulate entities.
+- You are implementing a custom repository fragment and want to expose an entity-oriented API to the rest of the application.
 
-Nếu yêu cầu chính là chạy một câu Cypher tùy biến và đọc các cột kết quả, `Neo4jClient` thường diễn đạt ý định trực tiếp hơn. Template cũng không tự làm cho một mô hình entity trở thành mô hình đồ thị tốt: vẫn cần khai báo node, ID và relationship phù hợp với miền nghiệp vụ.
+If the main requirement is running a custom Cypher query and reading result columns, `Neo4jClient` usually expresses that intent more directly. Nor does the template automatically turn an entity model into a good graph model: you still need to declare nodes, IDs, and relationships suited to the domain.
 
-## 3. `Neo4jClient`: kiểm soát Cypher và ánh xạ kết quả
+## 3. `Neo4jClient`: Controlling Cypher and Result Mapping
 
-`Neo4jClient` là lựa chọn phù hợp khi Cypher là phần quan trọng của thao tác. Nó cho phép bind tham số, thực thi câu truy vấn và ánh xạ từng record sang kiểu kết quả mong muốn. Đây là cách hữu ích cho truy vấn đi qua nhiều loại node hoặc relationship, truy vấn tổng hợp, báo cáo và projection không cần tải toàn bộ entity.
+`Neo4jClient` is the right choice when Cypher is central to the operation. It allows binding parameters, executing the query, and mapping each record to the desired result type. This is useful for queries traversing multiple node or relationship types, aggregation queries, reports, and projections that do not need to load full entities.
 
-Ví dụ, màn hình thống kê cần tên phim cùng số diễn viên tham gia. Kết quả này là một DTO, không nhất thiết phải là một `Movie` entity:
+For example, a statistics screen needs movie titles along with the number of participating actors. This result is a DTO, not necessarily a `Movie` entity:
 
 ```java
 public record MovieStats(String title, long actorCount) {}
@@ -119,9 +119,9 @@ public class MovieStatistics {
 }
 ```
 
-`OPTIONAL MATCH` giữ lại cả phim chưa có diễn viên; `count(p)` trả về số diễn viên tìm được. `mappedBy` nêu rõ cách chuyển từng record thành `MovieStats`. Nhờ vậy, truy vấn chỉ trả về hai giá trị mà màn hình cần thay vì tải cả đồ thị entity liên quan.
+`OPTIONAL MATCH` preserves movies without actors yet; `count(p)` returns the number of actors found. `mappedBy` explicitly specifies how to convert each record into `MovieStats`. As a result, the query returns only the two values the screen needs instead of loading the entire related entity graph.
 
-Khi cần truyền giá trị đầu vào, hãy bind chúng thành tham số Cypher:
+When passing input values, bind them as Cypher parameters:
 
 ```java
 neo4jClient.query("""
@@ -135,22 +135,22 @@ neo4jClient.query("""
     .all();
 ```
 
-Bind tham số giúp tách dữ liệu đầu vào khỏi câu truy vấn và tránh ghép trực tiếp dữ liệu người dùng vào chuỗi Cypher. Tham số phù hợp cho giá trị như tên, ID, ngày hoặc ngưỡng số. Nếu cần thay đổi cấu trúc câu truy vấn, chẳng hạn tên label hoặc relationship type, hãy giới hạn lựa chọn bằng danh sách cho phép và kiểm tra đầu vào; không xem các thành phần cấu trúc đó như giá trị tham số thông thường.
+Parameter binding separates input data from the query string and avoids concatenating user data directly into Cypher. Parameters are suitable for values such as names, IDs, dates, or numeric thresholds. If structural parts of the query must change, such as label names or relationship types, restrict choices using an allowlist and validate input; do not treat those structural elements as ordinary parameter values.
 
-Chọn `Neo4jClient` khi:
+Choose `Neo4jClient` when:
 
-- Truy vấn cần nhiều bước `MATCH`, `OPTIONAL MATCH`, `WITH`, `UNWIND` hoặc phép tổng hợp.
-- Kết quả là scalar, map hoặc DTO được tạo từ nhiều trường.
-- Cần xây dựng truy vấn theo tham số nghiệp vụ và muốn kiểm soát rõ câu Cypher được gửi đi.
-- Muốn tránh tải một graph entity lớn trong khi chỉ cần một phần dữ liệu cho API hoặc báo cáo.
+- Queries require multi-step `MATCH`, `OPTIONAL MATCH`, `WITH`, `UNWIND`, or aggregations.
+- Results are scalars, maps, or DTOs assembled from multiple fields.
+- Queries need to be constructed from business parameters and you want explicit control over the Cypher sent to the database.
+- You want to avoid loading a large entity graph when only a portion of the data is needed for an API or report.
 
-Nếu nhiều truy vấn client cùng phục vụ một khái niệm nghiệp vụ, hãy đặt chúng sau một custom repository hoặc một service chuyên trách. Điều này giữ Cypher tập trung và giúp lớp gọi không phải biết chi tiết cấu trúc đồ thị.
+If multiple client queries serve the same business concept, place them behind a custom repository or a dedicated service. This keeps Cypher centralized and shields callers from graph structure details.
 
-## 4. Neo4j Java Driver trực tiếp: khi cần quyền điều khiển mức thấp
+## 4. Direct Neo4j Java Driver: When Low-Level Control Is Required
 
-SDN được xây dựng trên Neo4j Java Driver. Trong ứng dụng Spring, `Neo4jClient` thường đã cung cấp đủ khả năng chạy Cypher mà vẫn hòa hợp với cấu hình và transaction của Spring. Chỉ nên dùng `Driver` trực tiếp khi một yêu cầu cụ thể cần API mức thấp mà các abstraction của SDN không diễn đạt thuận tiện, hoặc khi truy cập Neo4j nằm ngoài luồng persistence thông thường của SDN.
+SDN is built on top of the Neo4j Java Driver. In a Spring application, `Neo4jClient` typically already provides ample capability to run Cypher while staying aligned with Spring configuration and transactions. Only use `Driver` directly when a specific requirement demands low-level APIs that SDN abstractions do not expose conveniently, or when Neo4j access sits outside SDN's normal persistence flow.
 
-Ví dụ sau dùng API transaction function của Java Driver 5.x để đọc kết quả:
+The following example uses the transaction function API of Java Driver 5.x to read results:
 
 ```java
 public List<String> findPersonNames(Driver driver, String name) {
@@ -168,45 +168,45 @@ public List<String> findPersonNames(Driver driver, String name) {
 }
 ```
 
-Đoạn mã làm việc trực tiếp với `Session`, `Transaction` và `Record`. Vì không đi qua mapping của SDN, ứng dụng tự quyết định cách đọc từng `Value` và chuyển đổi kết quả. API cụ thể có thể khác giữa các phiên bản Java Driver; hãy đối chiếu ví dụ với phiên bản mà dự án đang sử dụng.
+This code works directly with `Session`, `Transaction`, and `Record`. Because it bypasses SDN mapping, the application itself decides how to read each `Value` and convert the results. Specific APIs may differ across Java Driver versions; check the example against the exact version your project uses.
 
-Chọn driver trực tiếp khi:
+Choose the direct driver when:
 
-- Cần kiểm soát chi tiết cấu hình session, transaction hoặc những khả năng riêng của Java Driver.
-- Có mã tích hợp Neo4j độc lập với mô hình entity và repository của SDN.
-- Đang xây dựng một thành phần hạ tầng mức thấp, nơi việc tự ánh xạ và quản lý tài nguyên là chủ đích rõ ràng.
+- You need fine-grained control over session configuration, transactions, or Java Driver-specific features.
+- You have Neo4j integration code independent of SDN's entity and repository model.
+- You are building a low-level infrastructure component where manual mapping and resource management are explicitly intended.
 
-Driver là đối tượng dùng chung lâu dài và thread-safe; `Session` không nên được chia sẻ đồng thời giữa nhiều luồng và cần được đóng sau khi sử dụng. Trong Spring, hãy inject `Driver` đã được cấu hình thay vì tạo driver mới cho từng request. Mỗi session và transaction mở trực tiếp đều cần có vòng đời được quản lý rõ ràng.
+`Driver` is a long-lived, thread-safe shared object; `Session` should not be shared concurrently across threads and must be closed after use. In Spring, inject the configured `Driver` bean rather than creating a new driver per request. Every directly opened session and transaction must have a clearly managed lifecycle.
 
-Đặc biệt, đừng mặc định một transaction được mở trực tiếp bằng driver sẽ tự động tham gia transaction do `@Transactional` của Spring quản lý. Nếu một nghiệp vụ trộn thao tác repository/template/client với session tự mở, hãy xác định rõ chúng có cùng transaction hay không. Nếu không, một phần thao tác có thể commit trong khi phần còn lại rollback. Khi cần một transaction Spring thống nhất, ưu tiên repository, `Neo4jTemplate` hoặc `Neo4jClient` được cấu hình cùng `Neo4jTransactionManager`; chỉ dùng session trực tiếp khi đã thiết kế và xác minh rõ cách phối hợp transaction.
+In particular, do not assume a transaction opened directly via the driver will automatically join a Spring-managed `@Transactional` transaction. If a business flow mixes repository/template/client calls with a manually opened session, explicitly verify whether they share the same transaction. If not, part of the operations may commit while the rest roll back. When a unified Spring transaction is needed, prefer repositories, `Neo4jTemplate`, or `Neo4jClient` configured with `Neo4jTransactionManager`; only use a session directly after clearly designing and verifying transaction coordination.
 
-## 5. Chọn theo tình huống nghiệp vụ
+## 5. Choosing Based on the Business Scenario
 
-Có thể áp dụng thứ tự quyết định sau:
+You can apply the following decision order:
 
-1. **Thao tác chủ yếu trên entity hoặc aggregate root?** Dùng repository. Bắt đầu bằng CRUD và derived query; thêm `@Query` cho Cypher tĩnh, dễ hiểu.
-2. **Cần thao tác entity bằng một luồng Java linh hoạt?** Dùng `Neo4jTemplate` để tiếp tục tận dụng mapping của SDN.
-3. **Cần truy vấn đồ thị tùy biến hoặc kết quả không phải entity?** Dùng `Neo4jClient` để viết Cypher, bind tham số và ánh xạ record sang DTO.
-4. **Cần API session/transaction mức thấp của driver?** Dùng Java Driver trực tiếp, đồng thời chịu trách nhiệm rõ ràng về tài nguyên, mapping và transaction.
+1. **Operating primarily on an entity or aggregate root?** Use a repository. Start with CRUD and derived queries; add `@Query` for static, easy-to-follow Cypher.
+2. **Need to manipulate entities via a flexible Java flow?** Use `Neo4jTemplate` to continue leveraging SDN mapping.
+3. **Need custom graph queries or non-entity results?** Use `Neo4jClient` to write Cypher, bind parameters, and map records to DTOs.
+4. **Need low-level driver session/transaction APIs?** Use the Java Driver directly, while taking explicit responsibility for resources, mapping, and transactions.
 
-Một ứng dụng có thể dùng nhiều lựa chọn. Ví dụ, `MovieRepository` phục vụ thao tác CRUD; `Neo4jClient` cung cấp truy vấn thống kê; một custom repository dùng `Neo4jTemplate` cho một luồng lưu entity đặc biệt. Các thành phần này vẫn có thể phối hợp trong cùng service. Với thao tác cần tính nguyên tử, đặt ranh giới transaction ở service và dùng cấu hình transaction manager của SDN nhất quán.
+One application can combine multiple options. For example, `MovieRepository` serves CRUD operations; `Neo4jClient` powers statistics queries; and a custom repository uses `Neo4jTemplate` for a specialized entity persistence flow. These components can still collaborate within the same service. For operations requiring atomicity, place the transaction boundary in the service and consistently use SDN's transaction manager configuration.
 
-Đừng chọn abstraction chỉ dựa trên số dòng mã. Một câu Cypher dài trong `@Query` vẫn có thể phù hợp nếu nó ổn định và gắn chặt với repository. Ngược lại, một truy vấn báo cáo ngắn nhưng trả về DTO có thể rõ ràng hơn khi đặt trong adapter dùng `Neo4jClient`. Hãy để API thể hiện đúng ý định nghiệp vụ và giữ chi tiết truy vấn ở nơi dễ bảo trì.
+Do not choose an abstraction solely by line count. A long Cypher query inside `@Query` can still be appropriate if it is stable and tightly bound to the repository. Conversely, a short reporting query returning a DTO can be clearer when placed in an adapter using `Neo4jClient`. Let the API express the business intent accurately and keep query details where they are easiest to maintain.
 
-## 6. Những điểm cần kiểm tra khi triển khai
+## 6. Checklist During Implementation
 
-**Ánh xạ entity và relationship.** Repository và template làm việc dựa trên metadata entity của SDN. Hãy khai báo ID, label và `@Relationship` đúng với đồ thị thực tế. Khi dùng `Neo4jClient` hoặc driver trực tiếp, kết quả Cypher cần được ánh xạ rõ ràng; đừng giả định mọi record tự trở thành một graph entity hoàn chỉnh.
+**Entity and relationship mapping.** Repositories and templates work off SDN entity metadata. Declare IDs, labels, and `@Relationship` to match the actual graph. When using `Neo4jClient` or the direct driver, Cypher results must be mapped explicitly; do not assume every record automatically becomes a complete graph entity.
 
-**Ranh giới transaction.** Các thao tác repository, template và client được cấu hình với transaction manager của SDN có thể tham gia transaction Spring. Đặt `@Transactional` ở ranh giới nghiệp vụ cần commit hoặc rollback cùng nhau. Với driver trực tiếp, kiểm tra cách session và transaction được tạo, sử dụng và đóng để tránh vô tình tách một nghiệp vụ thành nhiều transaction.
+**Transaction boundaries.** Repository, template, and client operations configured with SDN's transaction manager can participate in Spring transactions. Place `@Transactional` at the business boundary that must commit or roll back together. With the direct driver, verify how sessions and transactions are created, used, and closed to avoid accidentally splitting one business operation into multiple transactions.
 
-**Tham số hóa và an toàn truy vấn.** Dùng tham số Cypher cho dữ liệu đầu vào. Tránh nối chuỗi từ dữ liệu người dùng vào câu truy vấn. Nếu cấu trúc truy vấn phải thay đổi theo lựa chọn, dùng các nhánh hoặc danh sách thành phần đã được cho phép.
+**Parameterization and query safety.** Use Cypher parameters for input data. Avoid concatenating user input strings into query strings. If query structure must vary based on choices, use branching or an allowlist of approved elements.
 
-**Hiệu năng truy vấn.** Chọn repository, template hay client không tự quyết định truy vấn nhanh hay chậm. Hãy trả về đúng các trường cần dùng, giới hạn kích thước kết quả, cân nhắc phân trang khi phù hợp, tạo index hoặc constraint cho thuộc tính được tra cứu thường xuyên và dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra kế hoạch thực thi. Với truy vấn đồ thị, chú ý số lượng node và relationship được mở rộng, tránh vô tình trả về toàn bộ graph khi màn hình chỉ cần một vài thuộc tính.
+**Query performance.** Choosing repository, template, or client does not by itself determine whether a query is fast or slow. Return only the fields needed, limit result sizes, consider pagination when appropriate, create indexes or constraints for frequently looked-up properties, and use `EXPLAIN` or `PROFILE` to inspect execution plans. For graph queries, pay attention to how many nodes and relationships are expanded, and avoid accidentally returning the entire graph when a screen only needs a few properties.
 
-**Ứng dụng reactive.** Nếu toàn bộ tầng dữ liệu sử dụng reactive API, hãy chọn các thành phần reactive tương ứng như `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate` và `ReactiveNeo4jClient`, đồng thời giữ luồng xử lý non-blocking. Không gọi API driver imperative theo cách blocking bên trong một pipeline reactive.
+**Reactive applications.** If the entire data layer uses reactive APIs, choose the corresponding reactive components such as `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate`, and `ReactiveNeo4jClient`, and keep the processing pipeline non-blocking. Do not make blocking calls to imperative driver APIs inside a reactive pipeline.
 
-Các ví dụ trên minh họa API phổ biến của Spring Data Neo4j và Neo4j Java Driver. Tên package, kiểu trả về và một số phương thức có thể thay đổi theo phiên bản SDN/Driver; hãy dùng phiên bản dependency thực tế của dự án làm chuẩn khi triển khai.
+The examples above illustrate common APIs of Spring Data Neo4j and the Neo4j Java Driver. Package names, return types, and certain methods may vary across SDN/Driver versions; always use your project's actual dependency versions as the reference when implementing.
 
-## Kết luận
+## Conclusion
 
-Hãy dùng repository làm điểm bắt đầu cho persistence theo entity; dùng `Neo4jTemplate` khi cần điều khiển thao tác entity bằng mã Java; dùng `Neo4jClient` khi cần kiểm soát Cypher và mapping kết quả; và chỉ truy cập driver trực tiếp khi cần quyền điều khiển mức thấp. Khi lựa chọn đúng abstraction, mô hình node/relationship, câu truy vấn và ranh giới transaction sẽ dễ hiểu, dễ kiểm tra và dễ bảo trì hơn.
+Use repositories as the starting point for entity-based persistence; use `Neo4jTemplate` when you need programmatic control over entity operations in Java; use `Neo4jClient` when you need control over Cypher and result mapping; and access the driver directly only when low-level control is required. Choosing the right abstraction makes your node/relationship model, queries, and transaction boundaries easier to understand, test, and maintain.

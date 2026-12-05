@@ -1,90 +1,90 @@
-# Dọn listener, subscription và resource trong kiểm thử Spring Modulith
+# Cleaning Up Listeners, Subscriptions, and Resources in Spring Modulith Testing
 
-## 1. Vấn đề: test đã kết thúc nhưng listener vẫn còn hoạt động
+## 1. Problem: The Test Finished, Yet Listeners Are Still Active
 
-Trong ứng dụng Spring Modulith, một hành động nghiệp vụ có thể phát Spring application event, được nhận bởi nhiều listener, sau đó kích hoạt task bất đồng bộ, luồng reactive hoặc một message consumer. Bài test đầu tiên chạy thành công; tới bài thứ hai, listener từ bài đầu vẫn nhận sự kiện hoặc một subscription cũ tiếp tục quan sát stream. Kết quả là test thứ hai thấy thêm event, ghi database hai lần hoặc timeout do resource đã bị đóng không đúng thứ tự.
+In a Spring Modulith application, a business action may emit a Spring application event, get handled by multiple listeners, and then trigger async tasks, reactive streams, or a message consumer. The first test succeeds; by the second test, a listener from the first test still receives events or an old subscription keeps observing the stream. As a result, the second test sees extra events, writes to the database twice, or times out because resources were closed out of order.
 
-Ví dụ: bài test A đăng ký thủ công một listener để đếm `PaymentCaptured`, rồi quên gỡ listener. Bài test B dùng lại Spring `ApplicationContext` do TestContext cache. Khi B publish event mới, cả listener của A và listener của B đều chạy. Nếu assertion chỉ kiểm tra “đã có ít nhất một event”, test có thể **pass giả**; nếu listener A còn giữ reference tới fixture đã cleanup, bài B có thể fail ở một thread khác.
+For example: test A manually registers a listener to count `PaymentCaptured`, then forgets to remove it. Test B reuses the Spring `ApplicationContext` via the TestContext cache. When B publishes a new event, both A's listener and B's listener execute. If assertions only check "at least one event arrived," the test may **falsely pass**; if listener A still holds references to a cleaned-up fixture, test B may fail on another thread.
 
-Chủ đề **“Dọn listener, subscription và resource”** thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module; thực hành `@ApplicationModuleTest`, event, database, kiểm thử tích hợp và đưa quality gate vào CI để chặn phụ thuộc sai cùng hồi quy.
+The topic **"Cleaning Up Listeners, Subscriptions, and Resources"** belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit's goal is verifying architectural boundaries with `ApplicationModules` and cross-module dependency rules; practicing `@ApplicationModuleTest`, events, databases, integration testing, and placing quality gates in CI to block invalid dependencies and regressions.
 
-Trong bài này, **cleanup** không có nghĩa “xóa mọi thứ khi test kết thúc”, mà là:
+In this lesson, **cleanup** does not mean "delete everything when the test finishes," but rather:
 
-- Biết **ai tạo** listener, subscription hoặc resource.
-- Biết **ai sở hữu** và có quyền dừng/hủy nó.
-- Biết **điểm hoàn tất** đủ an toàn trước khi dọn.
-- Không để callback, message hoặc commit của scenario trước ảnh hưởng scenario sau.
-- Không vô tình hủy resource đang được test khác hoặc Spring context sử dụng.
+- Knowing **who created** the listener, subscription, or resource.
+- Knowing **who owns** it and has the authority to stop/destroy it.
+- Knowing the **completion point** safe enough before cleaning up.
+- Preventing callbacks, messages, or commits from an earlier scenario from affecting a later one.
+- Never accidentally destroying resources still used by another test or the Spring context.
 
-Sau khi học, bạn có thể thiết kế cleanup có vòng đời rõ ràng, tránh listener đăng ký trùng, hủy subscription đúng scope, quản lý executor và broker consumer, xử lý nhánh timeout/failure và xác minh isolation trong CI.
+After studying, you can design cleanup with clear lifecycles, avoid duplicate listener registrations, cancel subscriptions at the right scope, manage executors and broker consumers, handle timeout/failure branches, and verify isolation in CI.
 
-## 2. Bốn loại vòng đời phải phân biệt
+## 2. Four Lifecycles That Must Be Distinguished
 
-Không phải mọi thứ được gọi là “listener” đều có cùng cơ chế đăng ký hoặc dọn.
+Not everything called a "listener" shares the same registration or cleanup mechanism.
 
-| Thành phần | Ai thường đăng ký? | Cách kết thúc phù hợp | Điều không nên làm |
+| Component | Who Usually Registers It? | Appropriate Way to End | What Not to Do |
 | --- | --- | --- | --- |
-| Spring `@EventListener` / `@TransactionalEventListener` được khai báo trên bean | Spring khi khởi tạo context | Spring quản lý lifecycle qua context; test cô lập context/bean khi thật cần | Gỡ bừa listener production khỏi context đang được cache |
-| `ApplicationListener` được thêm thủ công vào event multicaster | Test code hoặc infrastructure tự viết | Gỡ **chính instance listener** đã thêm, thường trong `finally` hoặc `AutoCloseable` | Chỉ clear bộ đếm mà quên unregister |
-| Reactive `Flux.subscribe(...)`, Spring Integration `SubscribableChannel.subscribe(...)` | Caller tạo subscription/handler | `Disposable.dispose()` hoặc `unsubscribe(handler)` theo API | Tưởng GC hoặc kết thúc test method sẽ tự unsubscribe |
-| Executor, scheduler, Kafka/RabbitMQ consumer, socket, container | Spring, test infrastructure hoặc external process | Stop, cancel, close, shutdown theo **ownership và lifecycle** tương ứng | Đóng resource dùng chung khi test khác còn chạy |
+| Spring `@EventListener` / `@TransactionalEventListener` declared on a bean | Spring at context initialization | Spring manages lifecycle via the context; tests isolate context/beans only when genuinely needed | Arbitrarily removing production listeners from a cached context |
+| `ApplicationListener` manually added to an event multicaster | Test code or custom infrastructure | Remove **that exact listener instance**, usually in `finally` or `AutoCloseable` | Clearing counters while forgetting to unregister |
+| Reactive `Flux.subscribe(...)`, Spring Integration `SubscribableChannel.subscribe(...)` | Caller creating subscription/handler | `Disposable.dispose()` or `unsubscribe(handler)` per API | Assuming GC or returning from the test method unsubscribes automatically |
+| Executors, schedulers, Kafka/RabbitMQ consumers, sockets, containers | Spring, test infrastructure, or external processes | Stop, cancel, close, shut down per **matching ownership and lifecycle** | Closing shared resources while other tests are still running |
 
-Một bài `@ApplicationModuleTest` chỉ bootstrap một phạm vi module/bean đã chọn; nó **không tự xóa dữ liệu database, offset broker, static field hoặc subscription mà test tạo ngoài cơ chế quản lý của Spring**.
+An `@ApplicationModuleTest` only bootstraps a selected module/bean scope; it **does not automatically wipe database rows, broker offsets, static fields, or subscriptions created by tests outside Spring's management**.
 
-### 2.1. Context-managed không đồng nghĩa test-method-scoped
+### 2.1. Context-Managed Does Not Mean Test-Method-Scoped
 
-Một bean với `@EventListener` có thể sống trong Spring context được reuse qua nhiều test methods/classes. Đây thường là hành vi **mong muốn** vì Spring TestContext cache làm test chạy nhanh.
+A bean with `@EventListener` can live inside a Spring context reused across many test methods/classes. This is usually the **desired** behavior because the Spring TestContext cache speeds up tests.
 
-Nếu listener là stateless và nhận event qua hợp đồng đúng, không cần unregister sau từng method. Nếu listener có mutable state, điểm sai thường là thiết kế state/test fixture, không phải việc Spring không hủy bean sau mỗi test.
+If the listener is stateless and consumes events via the right contract, there is no need to unregister it after each method. If the listener holds mutable state, the defect is usually in state/test fixture design, not in Spring keeping beans across tests.
 
-Ngược lại, một listener **do test tự thêm** trong `@BeforeEach` cần có cách gỡ tương ứng, kể cả khi context vẫn được reuse.
+Conversely, a listener **added manually by a test** in `@BeforeEach` needs matching removal, even when the context is reused.
 
-### 2.2. Resource nằm ngoài context có thể sống lâu hơn context
+### 2.2. Resources Outside the Context Can Outlive the Context
 
-Database, Kafka topic, RabbitMQ queue, HTTP mock server ngoài tiến trình và publication lưu bền có vòng đời riêng. `@DirtiesContext` chỉ làm Spring TestContext loại bỏ/khởi tạo lại context; nó **không** tự rollback một transaction listener đã commit, hủy topic, xóa pending publication hoặc chờ mọi tác vụ bất đồng bộ hoàn tất.
+Databases, Kafka topics, RabbitMQ queues, out-of-process HTTP mock servers, and persisted publications have their own lifecycles. `@DirtiesContext` only tells Spring TestContext to evict/recreate the context; it **does not** roll back a committed listener transaction, delete topics, erase pending publications, or wait for all asynchronous tasks to finish.
 
-## 3. Mô hình ownership cho test resource
+## 3. Ownership Model for Test Resources
 
-Một nguyên tắc đơn giản:
+A simple principle:
 
-> **Thành phần nào tạo hoặc đăng ký một resource thì phải xác định chủ sở hữu cleanup của resource đó.**
+> **Whichever component creates or registers a resource must define the cleanup owner of that resource.**
 
-Hãy dùng một bảng ownership khi thiết kế test:
+Use an ownership table when designing tests:
 
-| Resource | Phạm vi sở hữu mẫu | Cleanup khi nào? | Bằng chứng đã an toàn |
+| Resource | Typical Ownership Scope | When to Clean Up? | Evidence It Is Safe |
 | --- | --- | --- | --- |
-| Listener test được `addApplicationListener` | Test method | Sau assertion và sau khi event processing liên quan xong | Listener bị unregister; không còn callback test-owned |
-| Reactor `Disposable` | Test method/fixture instance | Sau khi scenario hoàn tất hoặc fail | Subscription đã dispose; pipeline không giữ resource cần hủy |
-| `SubscribableChannel` handler | Method hoặc test class | Unsubscribe cùng handler instance | Handler không còn được channel gọi cho sự kiện mới |
-| Test-only executor | Test class/fixture sở hữu executor | Sau khi không còn task của scenario cần chạy | Task có kết quả terminal hoặc được xử lý theo cancellation policy |
-| Spring-managed executor/consumer | Application context | Thường để Spring dừng khi context đóng | Container/bean lifecycle báo đã stop theo contract |
-| Kafka test consumer observer | Test method/class | Sau khi đã quan sát đủ message | Consumer đóng, không còn poll/commit offset ngoài ý định |
-| RabbitMQ test queue | Test class/environment riêng | Sau khi consumer đã settle và đóng | Queue/consumer test không còn message in-flight cần xử lý |
-| Registry publication | Database/test environment | Sau khi listener/retry không còn đụng dữ liệu đó | Có quyền sở hữu database/target và chính sách cleanup rõ |
-| Testcontainers container | Class/suite/environment | Khi app/context/client không còn phụ thuộc | Kết nối/worker đã đóng và lifecycle context phù hợp |
+| Test listener added via `addApplicationListener` | Test method | After assertions and related event processing finish | Listener unregistered; no test-owned callbacks remain |
+| Reactor `Disposable` | Test method / fixture instance | After the scenario completes or fails | Subscription disposed; pipeline holds no tear-down resources |
+| `SubscribableChannel` handler | Method or test class | Unsubscribe the exact handler instance | Handler is no longer invoked by the channel for new events |
+| Test-only executor | Test class / fixture owning the executor | After no scenario tasks remain to run | Tasks have terminal outcomes or follow cancellation policy |
+| Spring-managed executor/consumer | Application context | Usually let Spring stop it on context close | Container/bean lifecycle reports stopped per contract |
+| Kafka test consumer observer | Test method / class | After sufficient messages are observed | Consumer closed, no unintended polling or offset commits |
+| RabbitMQ test queue | Dedicated test class / environment | After consumer has settled and closed | Test queue/consumer has no in-flight messages left |
+| Registry publications | Database / test environment | After listeners/retries no longer touch that data | Clear DB/target ownership and cleanup policy |
+| Testcontainers container | Class / suite / environment | When apps/contexts/clients no longer depend on it | Connections/workers closed and context lifecycle aligned |
 
-**Không đánh đồng “cleanup đã gọi” với “cleanup đã hoàn tất”.** Lệnh stop/cancel có thể trả về trước khi một callback đang chạy kết thúc. Phải hiểu semantics của API và tìm điểm đồng bộ đủ mạnh cho hợp đồng test.
+**Do not equate "cleanup was called" with "cleanup finished."** A stop/cancel call can return before an active callback completes. Understand API semantics and establish a synchronization point strong enough for the test contract.
 
 ```mermaid
 flowchart TD
-    A["Setup fixture và đăng ký resource"] --> B["Ghi nhận owner + cleanup action"]
-    B --> C["Kích hoạt scenario"]
-    C --> D["Chờ kết quả nghiệp vụ / message theo ID"]
-    D --> E{"Đã đạt completion cần thiết?"}
-    E -->|"Có"| F["Ngừng nhận thêm stimulus"]
-    E -->|"Timeout/lỗi"| G["Thu log, xử lý task pending"]
+    A["Setup fixtures and register resources"] --> B["Record owner + cleanup action"]
+    B --> C["Trigger scenario"]
+    C --> D["Wait for business outcome / message by ID"]
+    D --> E{"Required completion reached?"}
+    E -->|"Yes"| F["Stop accepting new stimuli"]
+    E -->|"Timeout/error"| G["Collect logs, handle pending tasks"]
     G --> F
-    F --> H["Dừng consumer/subscription/test listener"]
-    H --> I["Chờ in-flight work theo khả năng"]
-    I --> J["Dọn DB/registry/broker resource riêng"]
-    J --> K["Kiểm tra hậu điều kiện và release"]
+    F --> H["Stop consumers/subscriptions/test listeners"]
+    H --> I["Wait for in-flight work as feasible"]
+    I --> J["Clean dedicated DB/registry/broker resources"]
+    J --> K["Verify post-conditions and release"]
 ```
 
-Thứ tự chính xác giữa các bước tùy hệ thống: ví dụ không thể đóng broker trước khi producer cần gửi thông điệp hoàn tất, và không thể xóa đơn hàng trước khi consumer vẫn cần truy cập nó. Sơ đồ là **quy trình tư duy**, không phải trình tự shutdown cố định của mọi stack.
+Exact ordering between steps depends on the system: for example, you cannot close a broker before a producer finishes sending required messages, and cannot delete an order while a consumer still needs to read it. The diagram is a **mental workflow**, not a fixed shutdown order for every stack.
 
-## 4. Spring event listener: loại nào nên gỡ?
+## 4. Spring Event Listeners: Which Ones Should Be Removed?
 
-Spring hỗ trợ các cơ chế như:
+Spring supports mechanisms such as:
 
 ```java
 @Component
@@ -103,21 +103,21 @@ class PaymentCapturedListener {
 }
 ```
 
-Listener trên là bean ứng dụng **do Spring đăng ký**. Trong test có context tái sử dụng, không nên chủ động gọi API multicaster để xóa listener này rồi bỏ mặc context ở trạng thái đã mất handler: bài test sau có thể fail không liên quan.
+The listener above is an application bean **registered by Spring**. In tests with a reused context, do not invoke multicaster APIs to remove this listener and leave the cached context missing a handler: subsequent tests may fail unrelatedly.
 
-Khi muốn kiểm tra riêng phản ứng của module `orders`:
+When testing only the `orders` module's reaction:
 
-- Đặt test dưới package của module và dùng `@ApplicationModuleTest` với phạm vi bootstrap phù hợp.
-- Không thêm một listener production thứ hai thủ công.
-- Dùng `Scenario` để publish event và chờ state qua API của module.
-- Nếu cần thay dependency ngoài, dùng test double/port hoặc test configuration được thiết kế hợp lệ.
-- Với những listener chỉ đăng ký trong test, quản lý đăng ký và hủy một cách đối xứng.
+- Place the test under the module's package and use `@ApplicationModuleTest` with the appropriate bootstrap scope.
+- Do not manually register a second copy of a production listener.
+- Use `Scenario` to publish events and wait for state via the module's API.
+- If external dependencies must be replaced, use well-designed test doubles/ports or test configurations.
+- For listeners registered solely by tests, manage registration and removal symmetrically.
 
-**Mã minh họa** trong bài sử dụng các class domain như `PaymentCaptured` và `OrderPaymentService` do ứng dụng tự định nghĩa; không phải API sẵn có của Spring Modulith.
+**Illustrative code** in this lesson uses application-defined domain types such as `PaymentCaptured` and `OrderPaymentService`; these are not built-in Spring Modulith APIs.
 
-### 4.1. Listener thủ công qua event multicaster
+### 4.1. Manual Listeners via Event Multicaster
 
-Spring cung cấp `ApplicationEventMulticaster` và các triển khai như `SimpleApplicationEventMulticaster` để đăng ký `ApplicationListener` theo chương trình. Dưới đây là **unit test độc lập với Spring Boot context**:
+Spring provides `ApplicationEventMulticaster` and implementations such as `SimpleApplicationEventMulticaster` to register `ApplicationListener` instances programmatically. Below is a **unit test independent of any Spring Boot context**:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -160,13 +160,13 @@ class ProgrammaticListenerLifecycleTests {
 }
 ```
 
-Ở ví dụ này, cùng một object `listener` được dùng cho `addApplicationListener(...)` và `removeApplicationListener(...)`. Tạo lambda mới trông giống hệt khi remove thường **không** bảo đảm gỡ đúng instance đã đăng ký.
+In this example, the exact same `listener` object is passed to `addApplicationListener(...)` and `removeApplicationListener(...)`. Creating a new identical-looking lambda when removing usually **fails** to remove the registered instance.
 
-Đây là bài unit test dành cho listener đăng ký thủ công trên multicaster *của test*. Không lấy multicaster dùng chung của application context rồi gỡ những listener framework quản lý.
+This is a unit test for a listener manually registered on *the test's own* multicaster. Do not grab the application context's shared multicaster and remove framework-managed listeners.
 
-### 4.2. Đăng ký có handle để cleanup không bị quên
+### 4.2. Registration Handles So Cleanup Is Not Forgotten
 
-Một wrapper `AutoCloseable` giúp gắn thao tác đăng ký với thao tác hủy:
+An `AutoCloseable` wrapper binds registration directly to removal:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -198,47 +198,47 @@ final class ListenerRegistration implements AutoCloseable {
 }
 ```
 
-Trong test:
+In the test:
 
 ```java
 try (var registration =
         new ListenerRegistration(multicaster, testListener)) {
-    // Kích hoạt stimulus; chờ/kiểm tra event.
-} // close() cố gắng remove đúng listener được đăng ký.
+    // Trigger stimulus; await/verify events.
+} // close() attempts to remove the exact registered listener.
 ```
 
-Wrapper do **test-support tự định nghĩa**. Một handle như vậy nên sở hữu đúng resource mà test đăng ký. Không dùng nó để hủy bean listener production mà Spring quản lý.
+The wrapper is **test-support code defined by the project**. Such a handle should own only test-registered resources. Never use it to remove Spring-managed production listener beans.
 
-**Lưu ý concurrency:** `removeApplicationListener(...)` không nhất thiết dừng một invocation đã được dispatch hoặc một callback đang chạy ở executor. Gỡ đăng ký chỉ ngăn các dispatch tương lai theo semantics của multicaster; nếu test cần chứng minh callback đã kết thúc, vẫn cần completion signal phù hợp.
+**Concurrency note:** `removeApplicationListener(...)` does not necessarily stop an already-dispatched invocation or a callback running on an executor. Unregistering only stops future dispatches per multicaster semantics; if a test must prove a callback finished, an appropriate completion signal is still required.
 
-## 5. Spring-managed `@EventListener`: không dùng cleanup làm thay đổi nghiệp vụ
+## 5. Spring-Managed `@EventListener`: Do Not Use Cleanup to Alter Business Wiring
 
-Một số bài test cố gắng tự remove listener để chặn side effect không mong muốn. Ví dụ, test `orders` nhận một event nhưng muốn tránh email thật, rồi gỡ listener `notifications` ở cuối method.
+Some tests try removing listeners themselves to block unwanted side effects. For example, an `orders` test receives an event, wants to avoid sending real emails, and removes the `notifications` listener at the end of the method.
 
-Cách đó có ít nhất ba vấn đề:
+That has at least three problems:
 
-1. Test đang sửa **bean graph hoạt động** của context dùng chung, làm bài sau khó đoán.
-2. Gỡ listener có thể không đảo ngược được việc nó đã nhận event hoặc đã schedule task.
-3. Test không còn phản ánh dependency/configuration mà application module thực sự cần.
+1. The test mutates the **live bean graph** of a shared context, making later tests unpredictable.
+2. Removing the listener might not undo events it already received or tasks it already scheduled.
+3. The test no longer reflects the dependencies/configuration the application module genuinely needs.
 
-Giải pháp tốt hơn là chọn **đúng phạm vi bootstrap**:
+A better solution is picking the **right bootstrap scope**:
 
-| Trách nhiệm test | Cách phù hợp |
+| Test Responsibility | Appropriate Approach |
 | --- | --- |
-| Test logic trong `orders` mà không cần email adapter | `@ApplicationModuleTest` phạm vi module, port/fake cho dependency ngoài |
-| Test event contract của producer | `PublishedEvents`, lọc event type/ID |
-| Test consumer xử lý event | `@ApplicationModuleTest` và `Scenario` chờ state |
-| Test nhiều module phối hợp thật | Integration test với scope dependency hoặc `@SpringBootTest` phù hợp |
-| Test email/Kafka adapter | Adapter integration test với fake server/broker test |
-| Test listener dynamic do một plugin tự đăng ký | Test lifecycle đăng ký/hủy riêng, theo owner |
+| Testing `orders` logic without an email adapter | Module-scoped `@ApplicationModuleTest`, ports/fakes for external dependencies |
+| Testing producer event contracts | `PublishedEvents`, filtering by event type/ID |
+| Testing consumer event handling | `@ApplicationModuleTest` and `Scenario` awaiting state |
+| Testing real collaboration across modules | Integration test with dependency scope or appropriate `@SpringBootTest` |
+| Testing email/Kafka adapters | Adapter integration tests with fake server / test broker |
+| Testing dynamic listeners registered by a plugin | Dedicated registration/unregistration lifecycle tests, by owner |
 
-Không nới `@ApplicationModuleTest` sang toàn ứng dụng chỉ để một test setup dễ hơn, và cũng không loại bỏ listener production bằng side effect ngầm. Cả hai có thể làm test bỏ sót lỗi wiring hoặc ranh giới module.
+Do not widen `@ApplicationModuleTest` to the whole app just to make setup easier, nor strip production listeners via hidden side effects. Both can cause tests to miss wiring defects or module boundary violations.
 
-## 6. Subscription trong Reactive Streams: hủy đúng đối tượng
+## 6. Reactive Streams Subscriptions: Dispose the Exact Handle
 
-Một lời gọi Reactor `Flux.subscribe(...)` thường tạo một subscription bắt đầu nhận tín hiệu; API có thể trả về `reactor.core.Disposable`. Khi test tạo subscription, test phải xác định lúc nào hủy bằng `dispose()`.
+A Reactor `Flux.subscribe(...)` call creates a subscription that begins receiving signals; the API can return `reactor.core.Disposable`. When a test creates a subscription, it must decide when to cancel via `dispose()`.
 
-Ví dụ một test support dùng stream do **test sở hữu**:
+Example test-support using a stream **owned by the test**:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -274,37 +274,37 @@ class ReactiveSubscriptionLifecycleTests {
 }
 ```
 
-Đoạn này là test **Reactor API**, không phải mặc định của `@ApplicationModuleTest` và chỉ có thể biên dịch khi dự án có Reactor. `Sinks.Many` ở đây là đối tượng local do test tạo, không chia sẻ với scenario khác. Một pipeline dùng `publishOn(...)` hoặc broker adapter có thể xử lý bất đồng bộ; test phải chờ tín hiệu hoàn tất trước assertion.
+This tests the **Reactor API**, not a default `@ApplicationModuleTest`, and only compiles if the project includes Reactor. `Sinks.Many` here is a local object created by the test, unshared with other scenarios. A pipeline using `publishOn(...)` or a broker adapter may execute asynchronously; tests must await completion signals before asserting.
 
-### 6.1. `dispose()` có nghĩa gì và không có nghĩa gì?
+### 6.1. What `dispose()` Means and Does Not Mean
 
-Hủy một Reactor subscription thường ngăn nhận **các tín hiệu tương lai** theo semantics của publisher/operator. Nó không tự:
+Disposing a Reactor subscription typically prevents receiving **future signals** per publisher/operator semantics. It does not automatically:
 
-- Rollback transaction database đã commit.
-- Thu hồi HTTP request đã gửi tới server.
-- Xóa message đã được broker nhận.
-- Bảo đảm mọi callback đang chạy đã dừng tại đúng thời điểm gọi.
-- Dọn những subscription khác mà code đã tạo nhưng test không giữ handle.
+- Roll back committed database transactions.
+- Recall HTTP requests already sent to a server.
+- Delete messages already received by a broker.
+- Guarantee every in-flight callback has halted at the exact instant of the call.
+- Clean up other subscriptions created by code whose handles the test did not keep.
 
-Nếu test có một listener `subscribe(...)` rồi đánh mất `Disposable`, sau đó chỉ tạo một `Disposable` mới để dispose, subscription cũ vẫn có thể tồn tại. **Giữ chính handle của lần đăng ký.**
+If a test has a listener call `subscribe(...)`, loses the `Disposable`, and later disposes a newly created `Disposable`, the old subscription may still remain active. **Keep the exact handle from the registration.**
 
-### 6.2. Với pipeline hữu hạn, ưu tiên kiểm thử có completion rõ
+### 6.2. For Finite Pipelines, Prefer Tests with Clear Completion
 
-Nếu bài toán là xử lý một `Mono` hoặc một `Flux` hữu hạn, có thể dùng `StepVerifier` khi dependency `reactor-test` được cung cấp. Test có thể kiểm chứng items, terminal signal, error, cancellation và virtual time theo semantics Reactor.
+When processing a `Mono` or a finite `Flux`, `StepVerifier` can be used if `reactor-test` is available. Tests can verify items, terminal signals, errors, cancellation, and virtual time per Reactor semantics.
 
-Khi test một hot stream sống liên tục, nên tạo subscription trong scope rõ và chủ động `thenCancel()`/dispose khi đã quan sát đủ tín hiệu. Không gọi `subscribe()` “fire-and-forget” ngay trong `@BeforeAll` nếu không có chiến lược hủy ở scope tương ứng.
+When testing a continuously live hot stream, create the subscription in a clear scope and explicitly call `thenCancel()`/dispose once enough signals have been observed. Never fire-and-forget `subscribe()` in `@BeforeAll` without a matching-scope cancellation strategy.
 
-### 6.3. Các hook global cũng phải được dọn nếu test tạo chúng
+### 6.3. Global Hooks Must Also Be Cleaned If Created by Tests
 
-Một số Reactor hooks/scheduler factory có phạm vi toàn process. Test thay global hooks để chẩn đoán mà không reset có thể ảnh hưởng pipeline của test khác. Ưu tiên công cụ test cục bộ, và nếu phải thiết lập global hooks, hãy dùng API reset được thư viện công bố cùng cơ chế serialized/fork isolation.
+Some Reactor hooks/scheduler factories are process-wide. Tests enabling global diagnostic hooks without resetting can affect other tests' pipelines. Prefer local test utilities, and if global hooks must be configured, use the library's published reset API alongside serialized/fork isolation.
 
-Không dùng reflection để tự xóa những map static nội bộ của Reactor hoặc framework.
+Never use reflection to manually clear internal static maps of Reactor or frameworks.
 
-## 7. Spring Integration `SubscribableChannel`: subscribe và unsubscribe đối xứng
+## 7. Spring Integration `SubscribableChannel`: Symmetric Subscribe and Unsubscribe
 
-Nếu dự án dùng Spring Integration, `SubscribableChannel` cho phép đăng ký một `MessageHandler` và gỡ cùng handler đó.
+If the project uses Spring Integration, `SubscribableChannel` lets you register a `MessageHandler` and remove that exact handler.
 
-Ví dụ unit test cho `DirectChannel`:
+Unit test example for `DirectChannel`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -342,43 +342,43 @@ class ChannelSubscriptionTests {
 }
 ```
 
-`DirectChannel` là thành phần của Spring Integration, **không phải** broker bền vững. Cần dependency `spring-integration-core` để chạy đoạn minh họa này.
+`DirectChannel` is a Spring Integration component, **not** a durable broker. The `spring-integration-core` dependency is needed to run this illustration.
 
-Trong hệ thống thật, việc test tạo handler trên một channel **được Spring context quản lý** có thể gây rò nếu không unsubscribe. Mặt khác, handler do Spring Integration flow cấu hình tự động thuộc lifecycle của flow/context; không gỡ thủ công một phần flow sản xuất nếu không kiểm soát toàn bộ vòng đời flow.
+In a real system, having a test add a handler onto a **Spring-context-managed** channel leaks if never unsubscribed. On the other hand, handlers wired automatically by a Spring Integration flow belong to that flow/context lifecycle; do not manually remove part of a production flow unless you control the whole flow lifecycle.
 
-## 8. Event listener, subscription và message consumer khác nhau ở điểm nào?
+## 8. How Do Event Listeners, Subscriptions, and Message Consumers Differ?
 
-Bảng sau giúp chọn phép đồng bộ và cleanup đúng:
+The following table helps choose the right synchronization and cleanup:
 
-| Hành vi | Đã hoàn tất theo nghĩa gì? | Thao tác cleanup thuộc owner |
+| Mechanism | Completed in What Sense? | Owner's Cleanup Action |
 | --- | --- | --- |
-| Spring synchronous listener | Callback của listener trong đường dispatch đã trả về | Không unregister listener managed; test-owned listener remove khi không còn dispatch |
-| `@Async` listener | Worker thực sự kết thúc công việc theo contract | Quiescence/completion signal trước reset hoặc đóng executor riêng |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Publisher transaction commit và callback được dispatch | Không đóng resource trước commit/callback; xác minh state đã visible |
-| Reactor `Disposable` | Subscription bị cancel/dispose theo contract | `dispose()` handle của chính test |
-| Spring Integration handler | Handler không còn subscribed | `unsubscribe(handler)` chính xác |
-| Kafka listener container | Consumer stop theo API/lifecycle; record in-flight được xử lý theo config | Chỉ stop container do test sở hữu hoặc được test phép; cân nhắc offset/rebalance |
-| RabbitMQ listener container | Consumer stop và ack/nack/requeue đã ổn định theo contract | Dừng đúng container/consumer; dọn queue test nếu thuộc scope |
-| Testcontainers service | Client, listener, context không còn cần endpoint | Đóng container theo lifecycle phù hợp |
+| Spring synchronous listener | Listener callback along dispatch path returned | Do not unregister managed listeners; remove test-owned ones when dispatches finish |
+| `@Async` listener | Worker genuinely finishes its task per contract | Quiescence/completion signal before resetting or closing test-owned executors |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Publisher transaction commits and callback is dispatched | Do not close resources before commit/callback; verify state is visible |
+| Reactor `Disposable` | Subscription cancelled/disposed per contract | Call `dispose()` on the test's own handle |
+| Spring Integration handler | Handler is no longer subscribed | Call `unsubscribe(handler)` on the exact instance |
+| Kafka listener container | Consumer stops per API/lifecycle; in-flight records handled per config | Stop only containers owned by or scoped for the test; account for offsets/rebalances |
+| RabbitMQ listener container | Consumer stops and ack/nack/requeue settle per contract | Stop the right container/consumer; clean test queues if in scope |
+| Testcontainers service | Clients, listeners, and contexts no longer need the endpoint | Close container per aligned lifecycle |
 
-**Một trạng thái nghiệp vụ đạt đích không nhất thiết đồng nghĩa mọi side effect đã kết thúc.** Ví dụ listener có thể commit `PAID` rồi còn publish event `OrderPaid` ra broker. Nếu test đợi `PAID` và xóa đơn ngay, downstream vẫn có thể đang xử lý.
+**Reaching a target business state does not necessarily mean all side effects are finished.** For example, a listener may commit `PAID` and then publish `OrderPaid` to a broker. If the test awaits `PAID` and immediately deletes the order, downstream work may still be running.
 
-## 9. Quiescence: làm sao biết có thể cleanup?
+## 9. Quiescence: How Do You Know It Is Safe to Clean Up?
 
-*Quiescence* trong ngữ cảnh test là trạng thái mà **những tác vụ liên quan tới resource cần dọn không còn có thể tiếp tục tác động lên resource đó**. Đây là điều kiện mạnh hơn “đã chờ một khoảng thời gian”.
+*Quiescence* in testing means the state where **tasks associated with the resource being cleaned can no longer mutate or access that resource**. This is a stronger condition than "waited some arbitrary duration."
 
-Một số dấu hiệu có ích:
+Helpful indicators:
 
-- Future hoặc task-specific completion đã kết thúc, không chỉ executor có `activeCount == 0` trong một thời điểm.
-- Listener đã báo một completion marker cho **đúng event ID**.
-- Broker consumer đã xử lý/ack message theo mốc cần test.
-- Một transaction ghi đã commit và query API nhìn thấy state.
-- Retry/resubmission worker đã dừng hoặc được cách ly trong môi trường test.
-- Không còn subscriber/test observer giữ reference tới data đã định xóa.
+- Future or task-specific completion finished, not merely `activeCount == 0` at a single instant on an executor.
+- The listener emitted a completion marker for **the exact event ID**.
+- The broker consumer processed/acked the message at the tested checkpoint.
+- A write transaction committed and the query API observes the state.
+- Retry/resubmission workers are stopped or isolated within the test environment.
+- No subscribers or test observers hold references to data scheduled for deletion.
 
-### 9.1. Dùng cổng test `CountDownLatch` khi cần kiểm tra race
+### 9.1. Using a Test `CountDownLatch` Gate to Verify Races
 
-Một gate do test sở hữu có thể cố ý giữ worker tại một điểm để xác minh thứ tự. Ví dụ helper:
+A test-owned gate can deliberately hold a worker at a checkpoint to verify ordering. Example helper:
 
 ```java
 import java.time.Duration;
@@ -405,35 +405,35 @@ final class ListenerGate {
 }
 ```
 
-Helper là **test-support do dự án định nghĩa**, không phải Spring Modulith API. Nếu đưa vào listener qua test configuration, mỗi scenario nên có gate riêng hoặc lifecycle được cô lập. Với test:
+This helper is **project-defined test-support**, not a Spring Modulith API. If injected into a listener via test configuration, each scenario should get its own gate or isolated lifecycle. In tests:
 
-1. Chờ `awaitEntered(...)` với timeout hữu hạn.
-2. Kiểm tra state trước mốc cần thử.
-3. Luôn gọi `release()` trong `finally`, kể cả khi assertion lỗi.
-4. Chờ future/handler completion sau khi release, thay vì kết thúc test ngay.
-5. Chỉ cleanup dữ liệu khi callback không còn sử dụng resource.
+1. Wait on `awaitEntered(...)` with a finite timeout.
+2. Check state before the tested checkpoint.
+3. Always call `release()` in `finally`, even if assertions fail.
+4. Wait for the future/handler completion after releasing, rather than returning immediately.
+5. Clean up data only once callbacks are no longer using the resource.
 
-**Không dùng static latch dùng chung mọi method.** Latch một lần đếm về 0 không reset; test sau có thể pass sớm. Không để một lỗi assertion giữ task chờ vô hạn rồi treo toàn bộ CI.
+**Never share a static latch across methods.** A one-shot latch at 0 never resets; later tests may pass prematurely. Never let a failed assertion leave a task blocked forever and hang all of CI.
 
-### 9.2. Cancel không đồng nghĩa transaction rollback
+### 9.2. Cancellation Does Not Mean Transaction Rollback
 
-Nếu test gọi `future.cancel(true)`, việc interrupt task chỉ là một yêu cầu theo API concurrency: task có thể không kiểm tra interrupt, có thể đã commit DB hoặc đã publish message. Không được suy ra data đã quay về baseline. Sau cancel vẫn cần xác định outcome, cleanup transaction/resource và trạng thái worker.
+If a test calls `future.cancel(true)`, interrupting the task is just a concurrency API request: the task might ignore interrupts, or may have already committed DB rows or published messages. Never assume data reverted to baseline. After cancelling, still verify the outcome, transaction/resource cleanup, and worker state.
 
-### 9.3. Assertion âm đòi điểm đồng bộ riêng
+### 9.3. Negative Assertions Require Their Own Synchronization Point
 
-Với yêu cầu “không có thông báo trùng”, đọc bộ đếm ngay sau publish và thấy `0` **không** chứng minh handler không tạo notification; handler có thể chưa chạy. Test phải biết stimulus đã được xử lý hoặc đã bị từ chối theo một terminal signal có thể quan sát, sau đó mới kiểm tra side effect âm.
+For requirements like "no duplicate notifications," reading a counter right after publish and seeing `0` **does not** prove the handler skipped creating notifications; the handler may simply not have run yet. Tests must know the stimulus was processed or rejected via an observable terminal signal before checking negative side effects.
 
-## 10. `@BeforeEach`, `@AfterEach` và `try/finally`: đặt cleanup ở đâu?
+## 10. `@BeforeEach`, `@AfterEach`, and `try/finally`: Where Should Cleanup Live?
 
-Một số nguyên tắc:
+Guidelines:
 
-- **Resource có scope chỉ một đoạn code:** ưu tiên `try-with-resources` nếu nó có `AutoCloseable`.
-- **Resource tạo tại đầu test và dùng suốt method:** `try/finally` hoặc `@AfterEach` nếu có thể bảo đảm đăng ký/dọn đối xứng.
-- **Resource dùng chung một test class:** quản lý theo `@BeforeAll`/`@AfterAll` hoặc class-scoped fixture có owner rõ, không dọn giữa các method đang dùng.
-- **Resource thuộc Spring context:** ưu tiên lifecycle do Spring quản lý; `@DirtiesContext` chỉ khi context thật sự không an toàn để reuse.
-- **Resource external/shared:** không xóa chỉ vì method kết thúc; phải có ownership và cách ly.
+- **Resources scoped to a block of code:** prefer `try-with-resources` if `AutoCloseable`.
+- **Resources created at test start and used throughout the method:** `try/finally` or `@AfterEach` if symmetric registration/cleanup is guaranteed.
+- **Resources shared across a test class:** manage via `@BeforeAll`/`@AfterAll` or a class-scoped fixture with a clear owner; never clean mid-class while methods still use them.
+- **Spring-context-owned resources:** let Spring manage their lifecycle; use `@DirtiesContext` only when the context is genuinely unsafe to reuse.
+- **External/shared resources:** never delete merely because a method ended; require explicit ownership and isolation.
 
-### 10.1. Gỡ đăng ký trong `finally` thường an toàn hơn chỉ dùng `@AfterEach`
+### 10.1. Unregistering in `finally` Is Often Safer Than `@AfterEach` Alone
 
 ```java
 ListenerRegistration registration =
@@ -446,30 +446,30 @@ try {
 }
 ```
 
-Ưu điểm: cleanup nằm ngay cạnh đăng ký, kể cả khi có nhiều bước setup. `@AfterEach` vẫn hữu ích cho fixture cấp method, nhưng cần cẩn thận khi bước setup ném lỗi trước lúc field nhận handle.
+Benefit: cleanup sits right beside registration, even across multi-step setups. `@AfterEach` remains useful for method-level fixtures, though be careful if setup throws before a field receives its handle.
 
-### 10.2. Nếu `@BeforeEach` setup thất bại thì sao?
+### 10.2. What If `@BeforeEach` Setup Fails?
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
 @BeforeEach
 void prepare() {
-    registerListener(); // Đã đăng ký.
-    startExternalServer(); // Ném exception.
-    // Handle chưa được lưu/cleanup.
+    registerListener(); // Already registered.
+    startExternalServer(); // Throws an exception.
+    // Handle was not yet stored/cleaned up.
 }
 ```
 
-Nếu setup có nhiều bước, nên giữ resource đã tạo vào stack cleanup trong scope test ngay khi tạo. Khi bước sau fail, những resource trước vẫn phải được dọn. Một helper `AutoCloseable` có thể gom nhiều hành động cleanup, thực hiện ngược thứ tự tạo và ghi nhận lỗi cleanup mà không nuốt lỗi gốc.
+With multi-step setups, push each created resource onto a test-scoped cleanup stack immediately upon creation. When a later step fails, earlier resources must still be cleaned up. An `AutoCloseable` helper can gather multiple cleanup actions, close them in reverse creation order, and preserve cleanup errors without swallowing the original error.
 
-### 10.3. `@AfterAll` và `@TestInstance(PER_CLASS)`
+### 10.3. `@AfterAll` and `@TestInstance(PER_CLASS)`
 
-Khi một test class chia sẻ broker observer hoặc test server, `@AfterAll` có thể phù hợp, nhưng test phải không còn worker/consumer đang tham chiếu resource đó. JUnit `PER_CLASS` khiến instance field cũng sống qua nhiều method; điều này không tự tạo isolation. Nếu test class có mutable recorder dùng chung, cần reset theo ID, đồng bộ hoặc tách fixture.
+When a test class shares a broker observer or test server, `@AfterAll` can fit, provided no workers/consumers still reference that resource. JUnit `PER_CLASS` makes instance fields persist across methods too; that does not create isolation by itself. If a test class holds a shared mutable recorder, reset/filter by ID, synchronize, or split fixtures.
 
-## 11. Cleanup stack có thể kiểm tra được
+## 11. A Testable Cleanup Stack
 
-Có thể xây một utility nhỏ dành cho test để quản lý nhiều resource `AutoCloseable` theo nguyên tắc LIFO: dọn cái tạo sau trước.
+You can build a small test utility to manage multiple `AutoCloseable` resources in LIFO order: closing later-created resources first.
 
 ```java
 import java.util.ArrayDeque;
@@ -507,38 +507,38 @@ final class TestResources implements AutoCloseable {
 }
 ```
 
-Đây là code **test-support minh họa**. Nó sở hữu các resource mà test cố ý đăng ký vào stack; không tự quyết định cách dừng Kafka/RabbitMQ hoặc những bean Spring được quản lý nơi khác. Khi close một resource có thao tác bất đồng bộ, wrapper tương ứng phải bảo đảm completion semantics cần thiết trước khi trả về, hoặc expose một bước await riêng.
+This is **illustrative test-support code**. It owns resources intentionally pushed onto the stack by the test; it does not decide how to stop Kafka/RabbitMQ or Spring beans managed elsewhere. When closing a resource that involves async operations, the wrapper must enforce required completion semantics before returning, or expose a dedicated await step.
 
-Dùng trong method:
+Usage inside a method:
 
 ```java
 try (var resources = new TestResources()) {
     var registration = resources.own(
             new ListenerRegistration(multicaster, listener));
-    // Đăng ký và sở hữu thêm resource theo nhu cầu.
-    // Chạy scenario, xác minh outcome, chờ công việc liên quan.
-} // Resource được close theo LIFO.
+    // Register and own additional resources as needed.
+    // Run scenario, verify outcomes, await related work.
+} // Resources are closed in LIFO order.
 ```
 
-**Không nuốt lỗi cleanup:** nếu test assertion đã fail và cleanup cũng fail, cả hai đều hữu ích để tìm nguyên nhân. Utility trên lưu lỗi cleanup dưới dạng suppressed; cách JUnit ghép lỗi assertion với lỗi `close()` còn tùy ngữ nghĩa Java và runner.
+**Never swallow cleanup failures:** if a test assertion already failed and cleanup fails too, both are valuable for root-cause analysis. The utility preserves cleanup exceptions via suppressed exceptions; exact merging with assertion failures depends on Java `try-with-resources` and runner semantics.
 
-## 12. Executor và scheduler: chủ sở hữu nào có quyền dừng?
+## 12. Executors and Schedulers: Which Owner Has the Right to Stop Them?
 
-Trong Spring Boot, `TaskExecutor`/`TaskScheduler` có thể là bean dùng chung cho nhiều module. Một module test **không** được gọi `shutdown()` trên executor production được context cache reuse chỉ để kết thúc một task của scenario, bởi các test sau sẽ không thể gửi task nữa.
+In Spring Boot, `TaskExecutor`/`TaskScheduler` may be shared beans across multiple modules. A module test **must not** call `shutdown()` on a production executor reused via the context cache just to stop one scenario's task, because subsequent tests will no longer be able to submit tasks.
 
-Phân biệt:
+Distinguish clearly:
 
-| Resource | Chủ sở hữu phù hợp | Hành động |
+| Resource | Appropriate Owner | Action |
 | --- | --- | --- |
-| Executor là bean singleton của context | Spring application context | Spring quản lý shutdown khi context đóng; test không kill tùy tiện |
-| Executor riêng do test tạo | Test method/class | Chờ/cancel task có chủ đích, shutdown và awaitTermination |
-| Future của task test tạo | Scenario | Chờ outcome hoặc cancel theo hợp đồng; không suy ra side effect được rollback |
-| Scheduled task do fixture đăng ký động | Fixture/test infrastructure | Giữ handle để cancel task đăng ký |
-| Production scheduled job | Spring/ứng dụng | Chọn profile/test config hoặc kiểm thử scheduler riêng thay vì stop global job tùy tiện |
+| Executor that is a context singleton bean | Spring application context | Spring manages shutdown when closing the context; tests do not kill it arbitrarily |
+| Dedicated executor created by the test | Test method/class | Deliberately await/cancel tasks, `shutdown`, and `awaitTermination` |
+| Future of a test-submitted task | Scenario | Await outcome or cancel per contract; do not assume side effects rolled back |
+| Scheduled task dynamically registered by fixture | Fixture / test infrastructure | Keep handle to cancel the registered task |
+| Production scheduled job | Spring / application | Choose profiles/test config or test the scheduler separately instead of killing global jobs arbitrarily |
 
-### 12.1. Executor test-owned với lifecycle rõ
+### 12.1. Test-Owned Executor with Explicit Lifecycle
 
-Ví dụ Java thuần để quản lý executor do **test tạo**:
+Pure Java example for managing a **test-created** executor:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -570,19 +570,19 @@ class TestExecutorLifecycleTests {
 }
 ```
 
-Đây là ví dụ cho **executor local**, không phải yêu cầu gọi `shutdownNow()` trên bean `TaskExecutor` do Spring context quản lý. `shutdownNow()` chỉ cố ngắt task; không bảo đảm mọi công việc dừng tức thì hoặc rollback transaction đã commit.
+This example applies to a **local executor**, not an instruction to call `shutdownNow()` on a Spring-context-managed `TaskExecutor` bean. `shutdownNow()` only attempts to interrupt tasks; it does not guarantee all work stops instantaneously or roll back committed transactions.
 
-### 12.2. Test scheduler và thời gian ảo
+### 12.2. Testing Schedulers and Virtual Time
 
-Một scheduler có thể giữ job/timer sau test nếu test tự đăng ký task rồi không cancel. Cần giữ `ScheduledFuture` hoặc handle tương đương và cancel khi không dùng nữa. Việc dùng `Clock.fixed(...)` cho business time **không tự huỷ hoặc tiến nhanh mọi task scheduled**; có thể cần mock scheduler hoặc công cụ virtual time phù hợp.
+A scheduler can retain jobs/timers after a test if the test manually registers a task and fails to cancel it. Keep the `ScheduledFuture` or equivalent handle and cancel it when done. Using `Clock.fixed(...)` for business time **does not cancel or fast-forward scheduled tasks**; a mock scheduler or appropriate virtual-time tooling may be needed.
 
-Không thay scheduler global hoặc Reactor hooks trong một test rồi bỏ mặc nhóm test khác, đặc biệt khi CI chạy song song.
+Never alter global schedulers or Reactor hooks in one test and leave them dirty for other tests, especially when CI runs in parallel.
 
-## 13. Kafka consumer: stop container khác với xóa topic
+## 13. Kafka Consumers: Stopping Containers Differs from Deleting Topics
 
-Trong Spring Kafka, một listener được khai báo bằng `@KafkaListener` thường do framework quản lý qua listener container. `KafkaListenerEndpointRegistry` cho phép tìm container theo listener ID khi cấu hình phù hợp.
+In Spring Kafka, a listener declared with `@KafkaListener` is typically managed by the framework via a listener container. `KafkaListenerEndpointRegistry` lets you look up containers by listener ID when configured appropriately.
 
-Ví dụ API mang tính minh họa:
+Illustrative API example:
 
 ```java
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -610,97 +610,97 @@ class KafkaTestConsumerControl {
 }
 ```
 
-**Chỉ dùng khi container đó thực sự thuộc scope test hoặc việc stop được test thiết kế có chủ đích.** Không gọi stop lên toàn bộ registry hoặc consumer production đang dùng trong context cache rồi quên start lại.
+**Use only when that container truly belongs to the test's scope or stopping is intentionally part of the test design.** Never stop the entire registry or a production consumer inside a cached context without restarting or isolating it.
 
-Tùy implementation, stop có thể có callback/lifecycle bất đồng bộ; test không nên suy “gọi `stop()` xong = mọi message đã xử lý xong và ack”. Cần chờ trạng thái dừng/điểm hoàn tất theo API và mục tiêu cụ thể.
+Depending on implementation, stopping may involve async callbacks/lifecycles; tests must not assume "calling `stop()` finished = every message is processed and acked." Await the stopped state / completion point per API and goal.
 
-### 13.1. Kafka có nhiều lớp state
+### 13.1. Kafka Has Multiple Layers of State
 
-- **Consumer container:** worker/poll loop của Spring trong JVM.
-- **Consumer group:** thành viên, rebalance và committed offsets.
-- **Topic/partition:** records được lưu trong broker.
-- **Retry/DLT:** message lỗi còn trong topic phụ.
-- **Business DB:** commit của handler.
-- **Event Publication Registry:** nếu luồng ứng dụng có tracking, publication state được quản lý riêng.
+- **Consumer container:** Spring's worker/poll loop in the JVM.
+- **Consumer group:** membership, rebalances, and committed offsets.
+- **Topic/partition:** records stored on the broker.
+- **Retry/DLT:** failed messages remaining on auxiliary topics.
+- **Business DB:** handler commits.
+- **Event Publication Registry:** if the application flow uses tracking, publication state is managed separately.
 
-Stop container **không xóa** committed offsets, topic records hoặc DLT. Tạo consumer observer group mới có thể giúp quan sát event độc lập, nhưng observer phải được đóng và có offset/assignment phù hợp trước stimulus.
+Stopping a container **does not erase** committed offsets, topic records, or DLTs. Creating a fresh consumer observer group enables independent event observation, provided the observer is closed afterward and has proper offsets/assignments before the stimulus.
 
-### 13.2. Không dùng observer cùng group với consumer nghiệp vụ
+### 13.2. Never Share a Consumer Group Between an Observer and a Business Consumer
 
-Hai consumer trong cùng group có thể chia partition; test observer có thể “ăn” record mà consumer nghiệp vụ lẽ ra cần xử lý. Với test outbound message, dùng group observer riêng và lọc theo `eventId`; với test consumer inbound, để consumer nghiệp vụ xử lý, rồi đọc state qua public API.
+Two consumers in the same group split partitions; a test observer can "steal" records meant for the business consumer. For outbound message tests, use a separate observer group and filter by `eventId`; for inbound consumer tests, let the business consumer process the message, then read state via the public API.
 
-Sau test, đóng observer do test sở hữu. Không xóa topic dùng chung hoặc reset offset của group production/test khác.
+After the test, close test-owned observers. Never delete shared topics or reset offsets of production/other-test groups.
 
-## 14. RabbitMQ: queue và consumer có lifecycle độc lập
+## 14. RabbitMQ: Queues and Consumers Have Independent Lifecycles
 
-RabbitMQ có exchange, binding, queue, consumer và ack/nack/requeue. Dọn một object Java không đồng nghĩa queue đã rỗng hoặc message đã được settle.
+RabbitMQ has exchanges, bindings, queues, consumers, and ack/nack/requeue mechanics. Cleaning a Java object does not mean a queue is empty or messages are settled.
 
-Những ví dụ cần phân biệt:
+Cases to distinguish:
 
-- **Test observer queue riêng:** test sở hữu queue/consumer, có thể hủy khi đã dừng consumer và kiểm tra đủ message.
-- **Application listener container:** framework sở hữu; test không tự stop nếu context sẽ được reuse cho method khác.
-- **Durable queue chung:** không được purge tùy tiện vì có thể chứa message test khác hoặc công việc hợp lệ.
-- **DLQ/retry queue:** có thể giữ poison message từ scenario trước, cần isolation theo scope.
+- **Dedicated test observer queue:** test owns the queue/consumer and can delete it after stopping the consumer and verifying expected messages.
+- **Application listener container:** framework-owned; tests must not stop it if the context will be reused by other methods.
+- **Shared durable queue:** never purge arbitrarily, as it may hold another test's messages or valid work.
+- **DLQ/retry queue:** may hold poison messages from prior scenarios; isolate by scope.
 
-Một bài integration test có thể dùng queue duy nhất theo class hoặc môi trường, correlation ID riêng theo method, và cleanup khi không còn consumer in-flight. Với kiểm thử retry/DLQ, **không assert “queue rỗng” ngay sau publish**: consumer có thể chưa bắt đầu xử lý.
+An integration test can use a unique queue per class or environment, distinct correlation IDs per method, and cleanup once no consumers are in flight. When testing retries/DLQs, **never assert "queue is empty" immediately after publishing**: the consumer may not have started processing yet.
 
-## 15. Event Publication Registry: dọn subscription không dọn publication bền
+## 15. Event Publication Registry: Cleaning Subscriptions Does Not Clean Durable Publications
 
-Spring Modulith hỗ trợ Event Publication Registry theo cấu hình và provider lưu trữ. Registry theo dõi publication cho các listener target phù hợp, trong đó có những publication **chưa hoàn tất** cần được resubmit/retry.
+Spring Modulith supports the Event Publication Registry according to configuration and storage provider. The registry tracks publications for eligible listener targets, including **incomplete** publications pending resubmission/retry.
 
-Một scenario có thể bị nhiễm nếu:
+A scenario can be polluted if:
 
-1. Test A phát `PaymentCaptured` rồi listener thất bại.
-2. Registry giữ incomplete publication của A.
-3. Test A gỡ listener hoặc hủy subscription do test tạo.
-4. Test B dùng cùng database registry, khởi động retry/resubmission worker.
-5. Worker xử lý lại event A trong lúc B đang chạy.
+1. Test A emits `PaymentCaptured` and the listener fails.
+2. The registry retains A's incomplete publication.
+3. Test A removes its test-created listener or subscription.
+4. Test B uses the same registry database and starts a retry/resubmission worker.
+5. The worker reprocesses A's event while B is running.
 
-**Gỡ listener không tương đương xóa dữ liệu registry.** Cũng như `@DirtiesContext`, gỡ subscription không tự hoàn tác publication đã ghi bền.
+**Removing a listener does not erase registry data.** Just like `@DirtiesContext`, unsubscribing does not undo persisted publications.
 
-| Mốc | Bằng chứng cần kiểm tra |
+| Milestone | Evidence to Check |
 | --- | --- |
-| Event được publish | `PublishedEvents` hoặc producer contract test |
-| Publication được registry tracking | Provider/API test probe phù hợp, đúng event và listener target |
-| Listener hoàn tất | Terminal/completion signal, transaction outcome |
-| Business state visible | Public query API theo aggregate/correlation ID |
-| Registry không còn outstanding | Query theo provider/retention policy và target |
-| Recovery đã xử lý | Resubmission path hoàn tất, idempotency và business side effect không nhân đôi |
+| Event published | `PublishedEvents` or producer contract test |
+| Publication tracked by registry | Matching provider/API test probe, exact event and listener target |
+| Listener finished | Terminal/completion signal, transaction outcome |
+| Business state visible | Public query API by aggregate/correlation ID |
+| No outstanding registry entries | Query per provider/retention policy and target |
+| Recovery handled | Resubmission path finished, idempotency holds, business side effects not duplicated |
 
-Nếu test recovery **cố ý giữ** incomplete publication qua restart, nó cần database/schema/container **riêng cho chính test**, không dọn giữa hai pha. Nếu là test độc lập, phải tách hoặc dọn publication theo scope và có điểm quiescence trước khi cleanup.
+If a recovery test **intentionally keeps** an incomplete publication across a restart, it needs a database/schema/container **dedicated to that test**, without wiping it between phases. For independent tests, separate or clean publications by scope with a quiescence checkpoint before cleanup.
 
-Không giả định tên bảng hoặc API xóa của mọi registry provider giống nhau; test infrastructure cần tương thích với provider/version đang sử dụng.
+Do not assume table names or deletion APIs are identical across all registry providers; test infrastructure must match the active provider/version.
 
-## 16. Database, transaction và cleanup: nên dọn khi nào?
+## 16. Databases, Transactions, and Cleanup: When Should Cleanup Run?
 
-Một listener `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể chỉ chạy sau commit của transaction phát event. Một listener `@Async` thường chạy ở thread khác và có thể commit dữ liệu trong transaction riêng.
+A `@TransactionalEventListener(phase = AFTER_COMMIT)` listener may run only after the event-publishing transaction commits. An `@Async` listener typically runs on another thread and may commit data in its own transaction.
 
-Vì vậy:
+Therefore:
 
-- Fixture chuẩn bị state cần **commit** trước khi listener khác transaction đọc.
-- `saveAndFlush(...)` không đồng nghĩa transaction đã commit.
-- `@Transactional` trên test method mặc định thường rollback test-managed transaction; **không** tự rollback transaction riêng của listener.
-- Gọi `@AfterEach` xóa dữ liệu ngay khi test timeout có thể tạo race với handler vẫn đang chạy.
-- Đợi một state terminal chỉ chứng minh **predicate đã đạt**, không bảo đảm audit/broker send/registry completion sau đó đã xong.
+- Fixtures preparing state must **commit** before listeners in other transactions read it.
+- `saveAndFlush(...)` does not mean the transaction committed.
+- `@Transactional` on a test method defaults to rolling back the test-managed transaction; it **does not** automatically roll back a listener's separate transaction.
+- Deleting data immediately in `@AfterEach` upon test timeout can race with handlers still running.
+- Waiting for a terminal state only proves **the predicate was satisfied**, not that subsequent audits, broker sends, or registry completions have finished.
 
-### 16.1. Một trình tự cleanup có trách nhiệm
+### 16.1. A Responsible Cleanup Sequence
 
-1. Tạo aggregate/event/correlation ID riêng cho scenario.
-2. Xác nhận fixture baseline đã commit, trước stimulus.
-3. Kích hoạt event đúng một lần theo hợp đồng test.
-4. Chờ business outcome qua API công khai, timeout hữu hạn.
-5. Nếu cleanup tác động các side effect khác, chờ **completion signal tương ứng**.
-6. Ngừng nhận thêm message/subscription thuộc test; gỡ test listener.
-7. Đóng observer/consumer test-owned; đóng executor local nếu được sở hữu.
-8. Dọn registry/DB/broker **theo ID/namespace** và khóa ngoại hợp lệ, hoặc hủy môi trường cô lập.
-9. Xác minh không còn task có thể tác động lên dữ liệu đã dọn.
-10. Nếu không chắc đã quiescent sau timeout, giữ môi trường cô lập để điều tra thay vì xóa bừa resource dùng chung.
+1. Generate distinct aggregate/event/correlation IDs for the scenario.
+2. Confirm the fixture baseline has committed before the stimulus.
+3. Trigger the event exactly once per test contract.
+4. Wait for the business outcome via public APIs with a finite timeout.
+5. If cleanup affects other side effects, wait for **the corresponding completion signal**.
+6. Stop receiving test-owned messages/subscriptions; remove test listeners.
+7. Close test-owned observers/consumers; close local executors if owned.
+8. Clean registry/DB/broker state **by ID/namespace** respecting foreign keys, or discard the isolated environment.
+9. Verify no tasks remain that could touch the cleaned data.
+10. If quiescence is uncertain after a timeout, preserve the isolated environment for investigation rather than deleting shared resources blindly.
 
-Một test chỉ kiểm tra database mà không cần broker có thể có cleanup ngắn hơn. Mục tiêu là **mức quiescence đủ cho tài nguyên đang dọn**, không phải cố chờ mọi thành phần của ứng dụng mãi mãi.
+A test checking only the database without a broker can have a shorter cleanup. The goal is **sufficient quiescence for the resources being cleaned**, not waiting forever for unrelated parts of the application.
 
-## 17. Ví dụ `@ApplicationModuleTest`: listener do Spring quản lý, test chỉ dọn resource của mình
+## 17. `@ApplicationModuleTest` Example: Spring Manages the Listener, the Test Cleans Only Its Own Resources
 
-Giả sử module `payments` công bố event công khai, module `orders` xử lý. Dưới đây là các kiểu **do ứng dụng minh họa định nghĩa**, không phải class Spring Modulith tự sinh. Mỗi khai báo `public` nằm trong file Java riêng.
+Suppose `payments` publishes a public event and `orders` handles it. Below are types **defined by the illustrative application**, not classes auto-generated by Spring Modulith. Each `public` declaration belongs in its own Java file.
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -765,10 +765,10 @@ public interface OrderQueries {
 }
 ```
 
-Test fixture cần trả về aggregate ID mới và đã commit:
+The test fixture must return a fresh, committed aggregate ID:
 
 ```java
-// Interface test-support do dự án triển khai.
+// Project-implemented test-support interface.
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -777,7 +777,7 @@ interface OrderFixture {
 }
 ```
 
-Một bài test cụ thể:
+Concrete test:
 
 ```java
 package com.example.shop.orders;
@@ -834,71 +834,71 @@ class OrderListenerCleanupTests {
 }
 ```
 
-**Giới hạn của mã mẫu:** dự án cần có listener `PaymentCaptured` thuộc module `orders`, repository/query adapter, bean `OrderFixture` được đăng ký trong test context và transaction manager phù hợp. Test method không cần tự thêm listener mới: Spring sở hữu lifecycle listener production.
+**Limitations of the sample code:** the project needs the `PaymentCaptured` listener in `orders`, repository/query adapters, an `OrderFixture` bean registered in the test context, and an appropriate transaction manager. The test method does not manually add a listener: Spring owns production listener lifecycles.
 
-Nếu listener sử dụng `@TransactionalEventListener(AFTER_COMMIT)`, đường phát event trong test phải có transaction commit thích hợp. Phụ thuộc phiên bản/cấu hình, không nên giả định mọi lời gọi `publish(...)` có cùng ngữ nghĩa transaction; kiểm tra đường xử lý của ứng dụng trước khi kết luận timeout do listener đã bị gỡ.
+If the listener uses `@TransactionalEventListener(AFTER_COMMIT)`, the test's event-publishing path must have an appropriate transaction commit. Depending on version/configuration, do not assume every `publish(...)` call shares identical transaction semantics; inspect your application's execution path before blaming timeouts on a removed listener.
 
-### 17.1. Test này có dọn hết resource không?
+### 17.1. Does This Test Clean Up All Resources?
 
-**Không.** Test trên chủ yếu kiểm chứng event → business state và hạn chế đăng ký listener trùng. Nó không tự dọn order đã commit, không xóa registry publication bền, không đóng broker. Chiến lược data cleanup của suite phải được thiết kế riêng theo scope fixture và sau khi các tác vụ liên quan hoàn tất.
+**No.** This test primarily verifies event → business state and avoids duplicate listener registration. It does not automatically delete committed orders, purge durable registry publications, or close brokers. The suite's data cleanup strategy must be designed per fixture scope and after related tasks complete.
 
-Điều này là chủ đích: một ví dụ `Scenario` không nên giả vờ `andWaitForStateChange(...)` giải quyết toàn bộ lifecycle resources.
+This is intentional: a `Scenario` example should not pretend `andWaitForStateChange(...)` solves the entire resource lifecycle.
 
-### 17.2. Khi thêm một test observer động
+### 17.2. When Adding a Dynamic Test Observer
 
-Nếu muốn test thu event bằng một observer đăng ký thủ công, hãy gói observer trong `ListenerRegistration` và `try-with-resources` như mục 4; đợi callback của observer xử lý **đúng event ID** trước khi đóng. Nếu dùng `PublishedEvents` cho publication contract, thường không cần tự đăng ký observer vào event multicaster.
+If a test collects events with a manually registered observer, wrap the observer in `ListenerRegistration` and `try-with-resources` as in Section 4; wait for the observer callback to process **the matching event ID** before closing. When using `PublishedEvents` for publication contracts, manually registering an observer on the event multicaster is usually unnecessary.
 
-## 18. Đoạn cleanup theo scope trong test dùng broker thật
+## 18. Scoped Cleanup Flow in Tests Using a Real Broker
 
-Một thiết kế integration test có thể dùng:
+An integration test design can use:
 
 ```text
 SETUP
-  - Cấp riêng test namespace / topic / queue / consumer group nếu cần.
-  - Khởi tạo observer/consumer test-owned, ghi lại handle.
-  - Đăng ký listener động (nếu có), ghi lại handle.
-  - Tạo business ID và event ID mới; fixture commit.
+  - Provision dedicated test namespace / topic / queue / consumer group if needed.
+  - Initialize test-owned observer/consumer, store handle.
+  - Register dynamic listener (if any), store handle.
+  - Generate fresh business ID and event ID; commit fixture.
 
 STIMULUS
-  - Gọi use case hoặc publish event đúng một lần.
+  - Invoke use case or publish event exactly once.
 
 WAIT / VERIFY
-  - Chờ đúng event ID, producer ack hoặc consumer completion theo mục tiêu.
-  - Chờ public read API đạt state + invariant của scenario.
-  - Nếu kiểm tra duplicate/retry, chờ cả lần redelivery hoàn tất.
+  - Wait for matching event ID, producer ack, or consumer completion per goal.
+  - Wait for public read API to reach scenario's state + invariants.
+  - If testing duplicates/retries, wait for the redelivery pass to complete too.
 
 TEARDOWN
-  - Ngừng tạo stimulus mới.
-  - Đóng subscription/observer đúng instance.
-  - Chờ in-flight work đã kết thúc theo hợp đồng.
-  - Dừng container/consumer thuộc sở hữu test nếu cần.
-  - Dọn data/registry/message theo scope hoặc hủy môi trường test riêng.
-  - Báo lỗi cleanup thay vì âm thầm bỏ qua.
+  - Stop creating new stimuli.
+  - Close the exact subscription/observer instance.
+  - Wait for in-flight work to finish per contract.
+  - Stop test-owned containers/consumers if needed.
+  - Clean data/registry/messages by scope or destroy dedicated test environment.
+  - Report cleanup errors instead of silently ignoring them.
 ```
 
-Nếu observer và business consumer **cùng một RabbitMQ queue**, chúng có thể tranh nhau message; dùng queue observer riêng khi cần quan sát outbound transport. Với Kafka, observer có thể dùng consumer group riêng, nhưng vẫn cần thiết lập offset/assignment phù hợp và lọc theo event ID.
+If an observer and a business consumer **share a RabbitMQ queue**, they compete for messages; use a dedicated observer queue when observing outbound transport. With Kafka, an observer can use its own consumer group, while still configuring offsets/assignments properly and filtering by event ID.
 
-### 18.1. Vì sao cleanup theo tên queue/topic dùng chung nguy hiểm?
+### 18.1. Why Is Cleaning by Shared Queue/Topic Name Dangerous?
 
-Một câu lệnh purge/truncate toàn bộ topic/queue hoặc registry có thể phá những test đang chạy song song. Tương tự, một test tự stop tất cả listener container của context có thể làm scenario khác không nhận event nữa.
+A command purging/truncating an entire topic/queue or registry can break tests running in parallel. Similarly, a test stopping every listener container in the context can prevent other scenarios from receiving events.
 
-Dọn đúng **resource test sở hữu**, được namespace/ID hóa. Nếu không thể tách vì hạ tầng dùng chung hoặc yêu cầu kiểm thử concurrency, sử dụng nhóm test chạy tuần tự hoặc environment riêng.
+Clean up only **test-owned resources** that are namespaced/ID-scoped. When shared infrastructure or concurrency tests prevent separation, run that group sequentially or in a dedicated environment.
 
-## 19. Context cache, `@DirtiesContext` và resource lifecycle
+## 19. Context Cache, `@DirtiesContext`, and Resource Lifecycles
 
-Spring TestContext cache tăng hiệu năng bằng cách reuse context có cấu hình tương đương. Hệ quả:
+The Spring TestContext cache boosts performance by reusing contexts with equivalent configuration. Implications:
 
-- Bean listener production có thể tiếp tục tồn tại qua nhiều test methods: **đúng theo thiết kế**.
-- Test recorder singleton có thể giữ event từ scenario trước: phải lọc ID hoặc reset/instance-scope.
-- Listener đăng ký động vào multicaster của context có thể tiếp tục hoạt động nếu quên remove.
-- Test-only executor/scheduler được tạo ngoài context không bị Spring đóng khi context đóng.
-- DB/broker/container không được làm sạch chỉ bằng context cache eviction.
+- Production listener beans continue living across test methods: **by design**.
+- Singleton test recorders may hold events from previous scenarios: filter by ID or reset/instance-scope them.
+- Dynamically registered listeners on the context's multicaster keep firing if forgotten.
+- Test-only executors/schedulers created outside the context are not closed by Spring when the context closes.
+- DBs/brokers/containers are not cleaned merely by context cache eviction.
 
-`@DirtiesContext` phù hợp khi **context thật sự bị làm bẩn** và không thể reset an toàn. Không dùng nó để thay thế một lời gọi `unsubscribe()`/`dispose()` bị quên hoặc để tự động xóa dữ liệu ngoài context.
+`@DirtiesContext` fits when **the context is genuinely polluted** and cannot be safely reset. Never use it as a replacement for a forgotten `unsubscribe()`/`dispose()` call or to wipe out-of-context storage automatically.
 
-### 19.1. Static field có thể giữ reference tới context đã đóng
+### 19.1. Static Fields Can Retain References to Closed Contexts
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
 final class GlobalEventBridge {
@@ -906,62 +906,62 @@ final class GlobalEventBridge {
 }
 ```
 
-Nếu test giữ bean/publisher trong static field, sau khi context đóng static field vẫn có thể giữ reference tới context/bean cũ. Một test sau sử dụng bridge này có thể publish vào context đã đóng hoặc gặp callback state không hợp lệ.
+If a test stores a bean/publisher in a static field, after the context closes the static field can keep referencing the closed context/bean. A later test using this bridge may publish into a closed context or encounter invalid callback state.
 
-Không dùng static global holder để vượt DI. Inject dependency qua Spring bean hoặc test fixture đúng scope. Nếu một thư viện dùng global registry chính thức, cần lifecycle API của thư viện và tách test tương ứng.
+Never use a static global holder to bypass DI. Inject dependencies via Spring beans or properly scoped test fixtures. If a library uses an official global registry, follow the library's lifecycle API and isolate tests accordingly.
 
-### 19.2. Testcontainers dùng `static @Container` có thể hợp lệ nhưng cần phối hợp lifecycle
+### 19.2. Testcontainers `static @Container` Can Be Valid, Yet Requires Lifecycle Alignment
 
-Một container khai báo static để reuse theo class/suite không mặc nhiên là lỗi. Nhưng nếu Spring context cache giữ client/connection trỏ container đã được JUnit extension dừng sau class, bài test kế tiếp có thể lỗi kết nối. Chọn lifecycle context/container tương thích và vẫn cô lập dữ liệu giữa các test methods.
+A `static` container reused per class/suite is not automatically an error. However, if the Spring context cache retains clients/connections pointing to a container stopped by the JUnit extension after a class, the next test will hit connection errors. Pick compatible context/container lifecycles and still isolate data between test methods.
 
-Không tự xóa container chung khi những context hoặc test khác vẫn giữ kết nối tới nó.
+Never delete a shared container while other contexts or tests still hold open connections to it.
 
-## 20. Dấu hiệu cleanup sai và cách chẩn đoán
+## 20. Signs of Faulty Cleanup and Diagnosis
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| Event callback được gọi hai lần | Listener đăng ký thủ công hai lần hoặc quên remove | Liệt kê registration owner, kiểm tra listener instance |
-| Test B thấy event của A | Static recorder/singleton recorder hoặc async callback A còn chạy | Correlation ID, completion/cleanup timing |
-| `@DirtiesContext` xong DB vẫn có row | Listener commit riêng hoặc fixture commit | Transaction boundaries và DB cleanup |
-| `Scenario` timeout sau test trước | Test trước stop executor/listener production dùng chung | Kiểm tra context lifecycle, container running state |
-| Flux vẫn in log sau test | Subscription chưa dispose hoặc pipeline còn tác vụ | Theo dõi `Disposable`, scheduler và subscriber count |
-| Spring Integration handler gọi lặp | SubscribableChannel handler chưa unsubscribe | Giữ chính handler instance đã subscribe |
-| Kafka consumer test không nhận record | Group offset, partition assignment, container đã stop | Registry, group ID, offset và start/stop timing |
-| RabbitMQ consumer thỉnh thoảng mất message | Observer cạnh tranh trên cùng queue | Queue/consumer ownership, ack/requeue |
-| Cleanup làm listener báo row không tồn tại | Xóa dữ liệu trước khi async listener xong | In-flight work và transaction commit |
-| Message cũ bị xử lý sau restart | Registry/broker còn publication chưa hoàn tất | Registry storage, retry/resubmission policy |
-| Test treo khi failure injection | Gate không được release, task không cancel được | `finally`, bounded await, thread dump |
-| Test pass ngay với state cũ | Reuse aggregate ID hoặc predicate quá dễ | Baseline và event/transaction ID mới |
-| Test chỉ lỗi khi chạy song song | Global stop/purge/reset phá test khác | Namespace và lifecycle owner theo test |
-| Java process không thoát sau suite | Thread/executor/test server do test tạo không đóng | Thread dumps, non-daemon threads, `close()/shutdown()` |
+| Event callback runs twice | Listener manually registered twice or never removed | List registration owners, check listener instances |
+| Test B sees A's events | Static/singleton recorder or A's async callback still running | Correlation IDs, completion/cleanup timing |
+| DB still has rows after `@DirtiesContext` | Listener committed separately or fixture committed | Transaction boundaries and DB cleanup |
+| `Scenario` times out after prior test | Earlier test stopped shared production executor/listener | Inspect context lifecycle and container running state |
+| `Flux` keeps logging after test | Subscription never disposed or pipeline still has tasks | Track `Disposable`, schedulers, and subscriber counts |
+| Spring Integration handler called repeatedly | `SubscribableChannel` handler never unsubscribed | Keep exact subscribed handler instance |
+| Kafka consumer test receives no records | Stale group offset, partition assignment, stopped container | Registry, group ID, offsets, and start/stop timing |
+| RabbitMQ consumer occasionally drops messages | Observer competing on the same queue | Queue/consumer ownership, ack/requeue |
+| Cleanup causes listener to report missing row | Data deleted before async listener finished | In-flight work and transaction commits |
+| Old message reprocessed after restart | Registry/broker still holds incomplete publications | Registry storage, retry/resubmission policies |
+| Test hangs on fault injection | Gate never released, task un-cancellable | `finally`, bounded awaits, thread dumps |
+| Test passes immediately on stale state | Reused aggregate ID or overly permissive predicate | Baseline and fresh event/transaction IDs |
+| Fails only under parallel execution | Global stop/purge/reset disrupting other tests | Per-test namespaces and lifecycle owners |
+| Java process fails to exit after suite | Test-created threads/executors/servers not closed | Thread dumps, non-daemon threads, `close()/shutdown()` |
 
-### 20.1. Cần log gì khi cleanup thất bại?
+### 20.1. What to Log When Cleanup Fails?
 
-Ghi **thông tin truy vết không nhạy cảm**:
+Log **non-sensitive diagnostic details**:
 
-- Tên scenario và tên module đang kiểm thử.
-- `orderId`, `eventId`, `transactionId` của dữ liệu giả.
-- Listener target/subscription handle được tạo bởi test.
-- Bước đăng ký, dispatch, commit, completion và cleanup đã đạt.
-- Queue/topic/group/registry namespace thuộc test.
-- Timeout hữu hạn và trạng thái quan sát cuối.
-- Resource nào stop/close thất bại và exception tương ứng.
+- Scenario name and module under test.
+- Dummy `orderId`, `eventId`, and `transactionId`.
+- Listener targets / subscription handles created by the test.
+- Registration, dispatch, commit, completion, and cleanup stages reached.
+- Queue/topic/group/registry namespaces belonging to the test.
+- Finite timeout and last observed state.
+- Which resource failed to stop/close and its exception.
 
-Không dump secrets, thông điệp nhạy cảm hoặc toàn bộ environment properties. Không nuốt lỗi cleanup vì có thể khiến suite tiếp tục chạy trong trạng thái không đáng tin cậy.
+Never dump secrets, sensitive payloads, or entire environment properties. Never swallow cleanup errors, as doing so leaves the rest of the suite running in an untrustworthy state.
 
-## 21. Kiểm chứng ranh giới kiến trúc khi dọn resource
+## 21. Verifying Architectural Boundaries During Resource Cleanup
 
-Một test `orders` không nên import `notifications.internal.KafkaListenerContainer` hoặc `inventory.internal.InventoryRepository` chỉ để stop listener hoặc xóa dữ liệu. Làm vậy biến cleanup thành con đường **phá ranh giới module**.
+An `orders` test must not import `notifications.internal.KafkaListenerContainer` or `inventory.internal.InventoryRepository` just to stop a listener or delete rows. Doing so turns cleanup into a path that **breaks module boundaries**.
 
-Hướng phù hợp:
+The right direction:
 
-1. Module sở hữu event công bố event contract qua public API hoặc named interface.
-2. Module sở hữu dữ liệu cung cấp public query API cho assertion consumer-visible.
-3. Test infrastructure có quyền quản trị broker/container trong **integration-test scope**, không phải production API của module khác.
-4. Resource cleanup nên đi qua test fixture/adapter sở hữu đúng resource; không truy cập thẳng package `internal` của module khác.
-5. Test kiến trúc vẫn chạy tách biệt với test hành vi.
+1. Event-owning modules expose event contracts via public APIs or named interfaces.
+2. Data-owning modules provide public query APIs for consumer-visible assertions.
+3. Test infrastructure manages brokers/containers inside **integration-test scope**, not via another module's production API.
+4. Resource cleanup goes through fixtures/adapters owning those resources; never reach directly into another module's `internal` package.
+5. Architecture tests still run separately alongside behavioral tests.
 
-Ví dụ công bố event contract:
+Example exposing an event contract:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -969,7 +969,7 @@ Ví dụ công bố event contract:
 package com.example.shop.payments.events;
 ```
 
-Module consumer giới hạn dependency:
+Consumer module restricting dependencies:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -978,7 +978,7 @@ Module consumer giới hạn dependency:
 package com.example.shop.orders;
 ```
 
-Kiểm chứng:
+Verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -993,94 +993,94 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class minh họa. Cấu hình `allowedDependencies` phải khớp đúng tên module/named interface của dự án. `ApplicationModules.verify()` có thể phát hiện dependency sai, nhưng **không** tự kiểm tra listener đã unsubscribe hay executor đã stop; hai nhóm test bổ trợ nhau.
+`ShopApplication` is an illustrative Spring Boot application class. `allowedDependencies` must match the project's real module and named interface names. `ApplicationModules.verify()` detects invalid dependencies, but **does not** automatically check whether listeners unsubscribed or executors stopped; the two test groups complement each other.
 
-## 22. CI quality gate: biến cleanup thành tiêu chí kiểm chứng
+## 22. CI Quality Gate: Turning Cleanup Into a Verification Criterion
 
-Một pipeline đáng tin nên có nhiều lớp:
+A trustworthy pipeline should layer:
 
-1. **Architecture gate:** `ApplicationModules.of(...).verify()` để ngăn phụ thuộc vào package nội bộ module khác.
-2. **Unit lifecycle tests:** thử đăng ký/hủy `ApplicationListener`, `Disposable` và `SubscribableChannel` với resource local.
-3. **Module event tests:** `@ApplicationModuleTest` + `Scenario`, fixture commit và assertion đúng event ID/state.
-4. **Async listener tests:** xác minh completion/cancellation, không có task cũ gây side effect giữa scenarios.
-5. **Broker integration tests:** kiểm tra Kafka group/offset hoặc RabbitMQ queue/ack bằng môi trường có namespace riêng.
-6. **Registry/recovery tests:** tách dữ liệu bền và kiểm tra resubmission/idempotency đúng target.
-7. **Resource-leak check:** theo dõi thread còn sống, listener/subscriber count, open client, pending task/publication.
-8. **Isolation check:** chạy một test riêng, cả class/suite và parallel ở nhóm an toàn.
-9. **Failure reporting:** timeout, leak hoặc cleanup failure phải làm CI fail; không dùng retry tùy tiện để che lỗi.
+1. **Architecture gate:** `ApplicationModules.of(...).verify()` to block dependencies on other modules' internal packages.
+2. **Unit lifecycle tests:** test registering/removing `ApplicationListener`, `Disposable`, and `SubscribableChannel` with local resources.
+3. **Module event tests:** `@ApplicationModuleTest` + `Scenario`, committed fixtures, and assertions matching event IDs/state.
+4. **Async listener tests:** verify completion/cancellation with no old tasks causing cross-scenario side effects.
+5. **Broker integration tests:** verify Kafka groups/offsets or RabbitMQ queues/acks in namespaced environments.
+6. **Registry/recovery tests:** isolate durable storage and test resubmission/idempotency per target.
+7. **Resource-leak checks:** monitor lingering threads, listener/subscriber counts, open clients, pending tasks/publications.
+8. **Isolation checks:** run a test alone, the full class/suite, and in parallel for safe groups.
+9. **Failure reporting:** timeouts, leaks, or cleanup failures must fail CI; never mask errors with arbitrary retries.
 
-Lệnh Gradle minh họa nếu dự án đã khai báo JUnit test trong task `test`:
+Illustrative Gradle command if the project configures JUnit tests in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu broker/integration tests có task riêng, CI phải chạy cả task đó. Bài học này **không thực thi Gradle** và không mặc định một lần `test` bao phủ toàn bộ integration tests.
+If broker/integration tests live in a separate task, CI must run that task too. This lesson **does not execute Gradle** and does not assume a single `test` run covers all integration tests.
 
-### 22.1. Checklist review trước khi merge
+### 22.1. Pre-Merge Review Checklist
 
-- [ ] Tôi biết listener/subscription/resource nào do Spring sở hữu và cái nào do test tự tạo.
-- [ ] Mỗi thao tác register/subscribe có thao tác unregister/unsubscribe tương ứng.
-- [ ] Cleanup dùng đúng **handle/instance** đã đăng ký.
-- [ ] Không stop listener/executor production trong context sẽ được reuse.
-- [ ] Không giả định `dispose()`/`cancel()` rollback side effect đã commit.
-- [ ] Có điểm đồng bộ trước cleanup khi async callback vẫn có thể chạy.
-- [ ] Không chỉ `Thread.sleep(...)` để đợi task hoàn tất.
-- [ ] Fixture có ID riêng, commit rõ ràng trước event async/after-commit.
-- [ ] Predicate đợi state và invariant của đúng scenario.
-- [ ] Kafka observer/RabbitMQ consumer thuộc queue/group test phù hợp.
-- [ ] Registry incomplete publication và retry được quản lý riêng với subscription in-memory.
-- [ ] Không purge/stop resource dùng chung của các test song song.
-- [ ] `@DirtiesContext` được dùng có lý do, không thay thế cleanup đúng scope.
-- [ ] Test kiến trúc vẫn xác minh dependency module.
-- [ ] Cleanup failure được ghi nhận và làm test fail nếu ảnh hưởng tính tin cậy.
+- [ ] Do I know which listeners/subscriptions/resources are Spring-owned vs. test-created?
+- [ ] Does every register/subscribe operation have a matching unregister/unsubscribe?
+- [ ] Does cleanup use the exact registered **handle/instance**?
+- [ ] Are production listeners/executors never stopped inside a context that will be reused?
+- [ ] Is `dispose()`/`cancel()` never assumed to roll back committed side effects?
+- [ ] Is there a synchronization checkpoint before cleanup whenever async callbacks might still run?
+- [ ] Is `Thread.sleep(...)` avoided as the sole way to wait for task completion?
+- [ ] Do fixtures have distinct IDs and commit explicitly before async/after-commit events?
+- [ ] Do predicates wait for the exact scenario's state and invariants?
+- [ ] Are Kafka observers/RabbitMQ consumers scoped to the right test queues/groups?
+- [ ] Are incomplete registry publications and retries managed separately from in-memory subscriptions?
+- [ ] Are shared resources never purged/stopped during parallel tests?
+- [ ] Is `@DirtiesContext` used only with clear justification, never as a substitute for scoped cleanup?
+- [ ] Do architecture tests still verify module dependencies?
+- [ ] Are cleanup failures logged and allowed to fail the test if reliability is compromised?
 
-## 23. Bài tập thực hành
+## 23. Hands-on Exercises
 
-**Bài A — listener đăng ký thủ công:** dùng `SimpleApplicationEventMulticaster`, thêm một `ApplicationListener`, phát hai event và xác minh số lần gọi. Gỡ chính listener đã đăng ký, phát event thứ ba, xác minh bộ đếm không tăng.
+**Exercise A — Manually registered listeners:** Using `SimpleApplicationEventMulticaster`, add an `ApplicationListener`, multicast two events, and verify the invocation count. Remove the exact registered listener, emit a third event, and verify the counter does not increment.
 
-**Bài B — lỗi lambda mới khi remove:** thử `addApplicationListener(event -> ...)` rồi `removeApplicationListener(event -> ...)` với một lambda expression khác. Giải thích vì sao không thể dựa vào việc hai lambda trông giống nhau để xóa đúng registration. Sửa bằng cách lưu handle listener.
+**Exercise B — New lambda bug on removal:** Try `addApplicationListener(event -> ...)` followed by `removeApplicationListener(event -> ...)` with a separate lambda expression. Explain why two identical-looking lambdas cannot reliably remove the registration. Fix it by keeping the listener handle.
 
-**Bài C — Reactor subscription:** tạo `Sinks.Many` local, subscribe hai observer, dispose một observer, phát event tiếp theo. Kiểm chứng observer còn lại nhận theo hợp đồng; không hủy cả stream chỉ để bỏ một subscription do test sở hữu.
+**Exercise C — Reactor subscriptions:** Create a local `Sinks.Many`, subscribe two observers, dispose one, and emit another event. Verify the remaining observer still receives events per contract; do not destroy the whole stream just to drop one test-owned subscription.
 
-**Bài D — Spring Integration:** đăng ký `MessageHandler` vào `DirectChannel` và unsubscribe đúng instance trong `finally`. So sánh với cách quên unsubscribe trong context cache.
+**Exercise D — Spring Integration:** Subscribe a `MessageHandler` to a `DirectChannel` and unsubscribe the exact instance in `finally`. Compare with forgetting to unsubscribe under context caching.
 
-**Bài E — lifecycle qua `@AfterEach`:** tạo test listener trong `@BeforeEach`. Làm bước setup tiếp theo ném exception có chủ đích. Thiết kế cleanup stack/handle để listener cũ không tồn tại trong lần chạy sau.
+**Exercise E — Lifecycle via `@AfterEach`:** Create a test listener in `@BeforeEach`. Make the next setup step throw intentionally. Design a cleanup stack/handle so the stale listener does not survive into the next run.
 
-**Bài F — async gate:** tạo một listener có `ListenerGate` và giữ callback tại checkpoint. Làm một assertion cố ý fail rồi bảo đảm `release()` trong `finally`; chờ worker hoàn tất trước khi dọn fixture. Không dùng sleep cố định.
+**Exercise F — Async gates:** Create a listener with `ListenerGate` and hold the callback at a checkpoint. Intentionally fail an assertion while ensuring `release()` runs in `finally`; await worker completion before cleaning up the fixture. Do not use fixed sleeps.
 
-**Bài G — state và completion:** listener cập nhật `PAID` rồi publish `OrderPaid` ra broker. Chứng minh chỉ chờ `PAID` chưa đủ để dọn broker/container; bổ sung completion signal phù hợp cho bước gửi.
+**Exercise G — State vs. completion:** Have a listener update `PAID` and then publish `OrderPaid` to a broker. Show why awaiting `PAID` alone is unsafe before tearing down the broker/container; add an appropriate completion signal for the outbound send.
 
-**Bài H — Kafka:** tạo observer consumer với group riêng, lọc message theo event ID. Đóng observer sau assertion và không stop business listener container của module khác. Thử chẩn đoán khi group offset cũ làm test không thấy record.
+**Exercise H — Kafka:** Create an observer consumer in its own group and filter messages by event ID. Close the observer after assertions without stopping business listener containers of other modules. Diagnose what happens when stale group offsets cause the test to miss records.
 
-**Bài I — RabbitMQ:** tạo queue dành riêng cho bài integration test, xác minh message theo correlation ID. Dừng consumer trước khi hủy queue; thử một error path đưa message vào DLQ và dọn đúng scope.
+**Exercise I — RabbitMQ:** Create a dedicated queue for an integration test and verify messages by correlation ID. Stop the consumer before deleting the queue; test an error path routing a message to the DLQ and clean up at the right scope.
 
-**Bài J — Event Publication Registry:** tạo publication incomplete có chủ đích, sau đó unregister một test observer. Kiểm tra registry data vẫn tồn tại. Thiết kế recovery test với provider/DB riêng để resubmit, đợi completion và xác minh idempotency.
+**Exercise J — Event Publication Registry:** Intentionally leave an incomplete publication, then unregister a test observer. Verify the registry row still exists. Design a recovery test with a dedicated provider/DB to resubmit, await completion, and verify idempotency.
 
-**Bài K — Spring context cache:** viết hai test classes có cùng cấu hình. Test A thêm listener thủ công nhưng không remove; quan sát test B có thể nhận callback ngoài ý định. Sửa bằng `ListenerRegistration`, không mặc định dùng `@DirtiesContext` cho tất cả.
+**Exercise K — Spring context cache:** Write two test classes with identical configuration. Have test A add a listener manually without removing it; observe test B receiving unexpected callbacks. Fix it with `ListenerRegistration` instead of defaulting everything to `@DirtiesContext`.
 
-**Bài L — kiến trúc và CI:** thêm test `ApplicationModules.verify()`, module event scenario và lifecycle tests vào CI. Cố ý cho test/production code phụ thuộc package `internal` của module khác ở nhánh học tập; xác nhận architecture gate phát hiện rồi hoàn nguyên.
+**Exercise L — Architecture and CI:** Add `ApplicationModules.verify()`, module event scenarios, and lifecycle tests to CI. Intentionally depend on another module's `internal` package on a learning branch; verify the architecture gate catches it, then revert.
 
-**Tiêu chí đạt:** mọi resource test-owned có chủ sở hữu và hành động cleanup rõ; listener/subscription được hủy đúng handle; callback async được đồng bộ trước teardown; DB/registry/broker không nhiễm giữa scenarios; architecture gate và behavior tests cùng hoạt động.
+**Completion criteria:** Every test-owned resource has a clear owner and cleanup action; listeners/subscriptions are cancelled via exact handles; async callbacks are synchronized before teardown; DBs/registries/brokers do not leak between scenarios; and architecture gates and behavioral tests work together.
 
-## 24. Ghi nhớ và tài liệu tham khảo
+## 24. Key Takeaways and References
 
-**Đừng dọn theo cảm giác “test đã xong”; hãy dọn theo ownership và điểm hoàn tất.** Listener do Spring đăng ký thuộc lifecycle của context. Listener/subscription do test tạo phải giữ handle để unregister/dispose. Executor, Kafka/RabbitMQ consumer và external resource cần stop/close theo owner; dữ liệu DB và Event Publication Registry lưu bền phải được xử lý độc lập.
+**Do not clean up based on a hunch that "the test is over"; clean up by ownership and completion checkpoints.** Spring-registered listeners belong to the context lifecycle. Test-created listeners/subscriptions must keep handles to unregister/dispose. Executors, Kafka/RabbitMQ consumers, and external resources must be stopped/closed by their owners; durable DB rows and Event Publication Registry records must be managed independently.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, một bài test tốt vừa biết **đúng module và listener nào phải chạy**, vừa biết **khi nào listener thật sự hoàn tất**, **resource nào vẫn còn**, và **ai có quyền dọn**. Kết hợp `@ApplicationModuleTest`, `Scenario`, public query API, `ApplicationModules.verify()` và CI quality gate để phát hiện cả lỗi hành vi, lỗi cleanup và lỗi kiến trúc.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, a solid test knows **which module and listener must run**, **when the listener genuinely completes**, **which resources remain**, and **who has authority to clean them up**. Combine `@ApplicationModuleTest`, `Scenario`, public query APIs, `ApplicationModules.verify()`, and CI quality gates to catch behavioral bugs, cleanup bugs, and architectural violations alike.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents` và `Scenario`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener, Event Publication Registry, xử lý lại event.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundaries.
-- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): context, listener và event publication.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executor, scheduler và lifecycle.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và `AFTER_COMMIT`.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): vòng đời context test.
-- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): Reactor streams, subscription và cancellation.
-- [Spring Integration — Reference](https://docs.spring.io/spring-integration/reference/): message channels và subscribe/unsubscribe.
-- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): listener container, consumer group và offset.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): queue, consumer, ack và cleanup.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): lifecycle callbacks, test instances và parallel execution.
-- [Testcontainers for Java](https://java.testcontainers.org/): container lifecycle trong integration tests.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, the Event Publication Registry, and event reprocessing.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): contexts, listeners, and event publication.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, executors, schedulers, and lifecycles.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and `AFTER_COMMIT`.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): test context lifecycles.
+- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): Reactor streams, subscriptions, and cancellation.
+- [Spring Integration — Reference](https://docs.spring.io/spring-integration/reference/): message channels and subscribe/unsubscribe.
+- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): listener containers, consumer groups, and offsets.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): queues, consumers, acks, and cleanup.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): lifecycle callbacks, test instances, and parallel execution.
+- [Testcontainers for Java](https://java.testcontainers.org/): container lifecycles in integration tests.

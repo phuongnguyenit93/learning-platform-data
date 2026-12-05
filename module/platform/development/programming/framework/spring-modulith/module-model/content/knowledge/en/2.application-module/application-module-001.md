@@ -1,28 +1,28 @@
-# Cấu trúc cơ bản của một application module
+# Basic Structure of an Application Module
 
-Spring Modulith giúp tổ chức một ứng dụng Spring Boot thành các mô-đun nghiệp vụ có ranh giới rõ ràng. Mỗi mô-đun sở hữu một phần trách nhiệm của ứng dụng, công bố một API mà mô-đun khác được phép sử dụng và giữ phần triển khai bên trong. Mô hình này giúp ứng dụng vẫn có thể được triển khai như một khối thống nhất (modular monolith), đồng thời giữ cấu trúc mã nguồn dễ hiểu và dễ kiểm soát khi hệ thống phát triển.
+Spring Modulith helps organize a Spring Boot application into business modules with clear boundaries. Each module owns a portion of the application's responsibilities, exposes an API that other modules are allowed to use, and keeps its implementation internal. This model allows the application to still be deployed as a unified unit (modular monolith), while keeping the codebase structure easy to understand and control as the system grows.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, việc đọc cấu trúc package là bước đầu để nhận diện ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package. Bài học này tập trung vào cách một application module được hình thành từ package, phần nào được xem là API, phần nào là nội bộ và cách thể hiện cấu trúc đó trong mã nguồn.
+In `SPRING_MODULITH_MODULE_MODEL`, reading the package structure is the first step to identifying business boundaries, public APIs, and dependencies between packages. This lesson focuses on how an application module is formed from packages, which parts are considered API, which parts are internal, and how that structure is represented in source code.
 
-## 1. Application module là gì?
+## 1. What is an application module?
 
-Application module là một đơn vị chức năng bên trong ứng dụng. Đơn vị đó thường tương ứng với một khả năng nghiệp vụ như quản lý đơn hàng, tồn kho, thanh toán hoặc khách hàng. Một module có thể chứa controller, service, repository, entity, cấu hình và các thành phần khác cần thiết để thực hiện trách nhiệm của nó.
+An application module is a functional unit inside an application. That unit typically corresponds to a business capability such as order management, inventory, payment, or customer management. A module may contain controllers, services, repositories, entities, configuration, and other components required to fulfill its responsibilities.
 
-Điểm quan trọng là ranh giới module được xác định theo trách nhiệm nghiệp vụ, không phải theo loại kỹ thuật. Ví dụ, `order` và `inventory` là hai module có ý nghĩa nghiệp vụ. `controller`, `service` và `repository` thường là các package kỹ thuật nằm bên trong từng module.
+The key point is that module boundaries are defined by business responsibility, not by technical layer. For example, `order` and `inventory` are two modules with business meaning. `controller`, `service`, and `repository` are typically technical packages placed inside each module.
 
-Spring Modulith mặc định nhận diện module dựa trên cấu trúc package của ứng dụng:
+By default, Spring Modulith detects modules based on the application's package structure:
 
-- Package gốc của ứng dụng thường là package chứa lớp khởi chạy có `@SpringBootApplication`.
-- Mỗi package con trực tiếp của package gốc được xem là một application module.
-- Các package con nằm bên trong một module tiếp tục thuộc về module đó.
+- The application's root package is usually the package containing the startup class annotated with `@SpringBootApplication`.
+- Each direct sub-package of the root package is treated as an application module.
+- Sub-packages located inside a module continue to belong to that module.
 
-Ví dụ, nếu lớp khởi chạy nằm trong `com.example.shop`, các package `com.example.shop.order` và `com.example.shop.inventory` là hai module riêng biệt. Các package sâu hơn như `com.example.shop.order.internal` vẫn thuộc module `order`, không tự trở thành module cấp cao nhất.
+For example, if the startup class is in `com.example.shop`, the packages `com.example.shop.order` and `com.example.shop.inventory` are two separate modules. Deeper packages such as `com.example.shop.order.internal` still belong to the `order` module and do not automatically become top-level modules.
 
-Spring Modulith tổ chức ranh giới này ở cấp package. Bạn không cần tách mỗi module thành một Maven module, Gradle module hay tiến trình riêng. Các module vẫn có thể chạy trong cùng một ứng dụng Spring Boot và cùng được đóng gói, triển khai.
+Spring Modulith organizes these boundaries at the package level. You do not need to split each module into a separate Maven module, Gradle module, or separate process. Modules can still run within the same Spring Boot application and be packaged and deployed together.
 
-## 2. Nhìn cấu trúc module qua cây package
+## 2. Viewing module structure through the package tree
 
-Giả sử ứng dụng bán hàng có hai khả năng nghiệp vụ là quản lý tồn kho và quản lý đơn hàng. Cấu trúc package có thể được tổ chức như sau:
+Suppose a retail application has two business capabilities: inventory management and order management. The package structure can be organized as follows:
 
 ```text
 com.example.shop
@@ -40,21 +40,21 @@ com.example.shop
         └── OrderRepository.java
 ```
 
-Trong cấu trúc trên:
+In the structure above:
 
-| Package hoặc lớp | Vai trò |
+| Package or Class | Role |
 |---|---|
-| `com.example.shop` | Package gốc của ứng dụng, nơi đặt lớp khởi chạy |
-| `com.example.shop.inventory` | Package gốc của module `inventory` |
-| `com.example.shop.inventory.internal` | Package chứa phần triển khai nội bộ của `inventory` |
-| `com.example.shop.order` | Package gốc của module `order` |
-| `com.example.shop.order.internal` | Package chứa phần triển khai nội bộ của `order` |
+| `com.example.shop` | Application root package, where the startup class is placed |
+| `com.example.shop.inventory` | Root package of the `inventory` module |
+| `com.example.shop.inventory.internal` | Package containing the internal implementation of `inventory` |
+| `com.example.shop.order` | Root package of the `order` module |
+| `com.example.shop.order.internal` | Package containing the internal implementation of `order` |
 
-Tên package cấp cao nhất nên diễn đạt khả năng nghiệp vụ. Khi đó, chỉ cần nhìn cây package, người đọc đã có thể nhận ra ứng dụng được chia thành những phần chức năng nào.
+Top-level package names should express business capabilities. When they do, simply looking at the package tree lets the reader recognize which functional areas the application is divided into.
 
-### Package gốc của ứng dụng
+### Application root package
 
-Package gốc là điểm xuất phát để Spring Modulith tìm các module. Lớp khởi chạy thường được đặt ở đây:
+The root package is the starting point for Spring Modulith to discover modules. The startup class is usually placed here:
 
 ```java
 package com.example.shop;
@@ -71,11 +71,11 @@ public class ShopApplication {
 }
 ```
 
-Đặt lớp khởi chạy ở package gốc giúp Spring Boot quét các thành phần trong những package con. Đồng thời, Spring Modulith có thể dùng lớp ứng dụng này làm điểm tham chiếu khi xây dựng mô hình module, chẳng hạn qua `ApplicationModules.of(ShopApplication.class)`.
+Placing the startup class in the root package allows Spring Boot to scan components in the sub-packages. At the same time, Spring Modulith can use this application class as the reference point when building the module model, for example via `ApplicationModules.of(ShopApplication.class)`.
 
-### Package gốc của module
+### Module root package
 
-Package gốc của module chứa những kiểu dữ liệu và thành phần tạo nên giao diện mà module muốn công bố. Trong ví dụ, `InventoryManagement` là API để module khác yêu cầu kiểm tra tồn kho:
+A module's root package contains the types and components that form the interface the module wants to expose. In the example, `InventoryManagement` is the API for other modules to request stock checks:
 
 ```java
 package com.example.shop.inventory;
@@ -86,11 +86,11 @@ public interface InventoryManagement {
 }
 ```
 
-Một module có thể công bố nhiều lớp hoặc interface ở package gốc. Các kiểu này tạo thành bề mặt API của module. Nên giữ API nhỏ, thể hiện đúng nhu cầu mà module khác cần, để phần triển khai bên trong có thể thay đổi mà ít ảnh hưởng đến các bên sử dụng.
+A module can expose multiple classes or interfaces in its root package. These types form the module's API surface. You should keep the API small, expressing precisely what other modules need, so that the internal implementation can change with minimal impact on consumers.
 
-### Package con chứa phần triển khai
+### Sub-package containing the implementation
 
-Phần triển khai có thể được đặt trong package con, ví dụ `internal`:
+The implementation can be placed in a sub-package, such as `internal`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -114,22 +114,22 @@ class InventoryManagementImpl implements InventoryManagement {
 }
 ```
 
-`InventoryManagementImpl` và `InventoryRepository` phục vụ việc thực hiện nghiệp vụ tồn kho. Module `order` không cần biết module `inventory` dùng repository nào, truy vấn dữ liệu ra sao hay triển khai kiểm tra tồn kho bằng cách nào. Module `order` chỉ cần gọi API `InventoryManagement`.
+`InventoryManagementImpl` and `InventoryRepository` serve to carry out the inventory business logic. The `order` module does not need to know which repository the `inventory` module uses, how it queries data, or how it implements stock checks. The `order` module only needs to call the `InventoryManagement` API.
 
-## 3. API công khai và phần nội bộ
+## 3. Public API and internal parts
 
-Một application module cần có ranh giới truy cập rõ ràng. Theo quy ước mặc định của Spring Modulith, các kiểu nằm trực tiếp trong package gốc của module được xem là thành phần được công bố. Các package con được xem là nội bộ, trừ khi chúng được công bố rõ ràng bằng named interface hoặc module được cấu hình theo kiểu mở.
+An application module needs clear access boundaries. By Spring Modulith's default convention, types located directly in the module's root package are considered exposed components. Sub-packages are considered internal unless they are explicitly exposed via a named interface or the module is configured as open.
 
-Với module `inventory` trong ví dụ:
+For the `inventory` module in the example:
 
-- `com.example.shop.inventory.InventoryManagement` thuộc API công khai.
-- `com.example.shop.inventory.StockItem` cũng nằm trong package gốc và có thể là một kiểu công khai nếu API cần dùng nó.
-- `com.example.shop.inventory.internal.InventoryManagementImpl` thuộc phần nội bộ.
-- `com.example.shop.inventory.internal.InventoryRepository` thuộc phần nội bộ.
+- `com.example.shop.inventory.InventoryManagement` belongs to the public API.
+- `com.example.shop.inventory.StockItem` is also in the root package and can be a public type if the API needs to use it.
+- `com.example.shop.inventory.internal.InventoryManagementImpl` belongs to the internal part.
+- `com.example.shop.inventory.internal.InventoryRepository` belongs to the internal part.
 
-Sự phân biệt này có ý nghĩa ở cấp kiến trúc. Java có thể cho phép một lớp `public` được import từ package khác, nhưng điều đó không có nghĩa lớp đó nên được module khác sử dụng. Spring Modulith kiểm tra việc truy cập theo mô hình module để phát hiện những phụ thuộc đi vào package nội bộ.
+This distinction matters at the architectural level. Java may allow a `public` class to be imported from another package, but that does not mean the class should be used by other modules. Spring Modulith checks access according to the module model to detect dependencies reaching into internal packages.
 
-Ví dụ, module `order` có thể phụ thuộc vào API công khai của `inventory`:
+For example, the `order` module can depend on the public API of `inventory`:
 
 ```java
 package com.example.shop.order.internal;
@@ -154,30 +154,30 @@ class OrderService {
 }
 ```
 
-Module `order` gọi qua `InventoryManagement`. Nó không import `InventoryManagementImpl` hoặc `InventoryRepository`. Nhờ vậy, module tồn kho có thể thay đổi cách lưu trữ hoặc cách tính số lượng khả dụng mà không buộc module đơn hàng thay đổi theo.
+The `order` module calls through `InventoryManagement`. It does not import `InventoryManagementImpl` or `InventoryRepository`. As a result, the inventory module can change how it stores data or calculates available stock without forcing the order module to change along with it.
 
-### Công bố một package con bằng named interface
+### Exposing a sub-package using a named interface
 
-Đôi khi API của module cần được chia thành nhiều nhóm. Ví dụ, module `inventory` có API thông thường và một nhóm kiểu dành cho tích hợp hoặc mở rộng. Bạn có thể công bố một package con có chủ đích bằng `@NamedInterface`.
+Sometimes a module's API needs to be divided into multiple groups. For example, the `inventory` module may have a standard API and a group of types meant for integration or extension. You can intentionally expose a sub-package using `@NamedInterface`.
 
-Đặt `package-info.java` trong package cần công bố:
+Place `package-info.java` in the package to be exposed:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Các kiểu trong `com.example.shop.inventory.spi` khi đó thuộc named interface có tên `spi`. Module khác có thể phụ thuộc vào giao diện được công bố này theo tên, thay vì truy cập tùy ý vào mọi package nội bộ của `inventory`.
+Types in `com.example.shop.inventory.spi` then belong to the named interface named `spi`. Other modules can depend on this exposed interface by name, instead of arbitrarily accessing every internal package of `inventory`.
 
-Named interface hữu ích khi một module có nhiều nhóm người dùng hoặc nhiều loại hợp đồng khác nhau. Tên giao diện nên thể hiện mục đích sử dụng, chẳng hạn `spi`, `api` hoặc một tên gắn với nghiệp vụ. Không nên công bố package nội bộ chỉ để giải quyết nhanh một lỗi truy cập; trước tiên hãy xem xét liệu kiểu đó có thực sự là hợp đồng cần chia sẻ hay không.
+Named interfaces are useful when a module has multiple consumer groups or multiple types of contracts. The interface name should reflect its intended purpose, such as `spi`, `api`, or a business-oriented name. Do not expose an internal package just to quickly work around an access error; first consider whether that type is truly a contract that needs to be shared.
 
-### Mở toàn bộ module
+### Opening the entire module
 
-Spring Modulith cũng hỗ trợ cấu hình module theo kiểu mở bằng `@ApplicationModule(type = ApplicationModule.Type.OPEN)`. Khi module được mở, các package bên trong có thể được truy cập rộng hơn theo quy tắc của kiểu module. Cách này phù hợp với một số trường hợp đặc biệt, nhưng làm giảm khả năng kiểm soát API. Với module nghiệp vụ thông thường, nên bắt đầu từ cấu trúc đóng mặc định và chỉ công bố những phần thực sự cần thiết.
+Spring Modulith also supports configuring an open module using `@ApplicationModule(type = ApplicationModule.Type.OPEN)`. When a module is opened, internal packages can be accessed more broadly according to the module type's rules. This approach suits certain special cases, but reduces API control. For typical business modules, start from the default closed structure and only expose what is genuinely needed.
 
-## 4. Khai báo thông tin và quy tắc của module
+## 4. Declaring module information and rules
 
-Bạn có thể đặt `@ApplicationModule` trong `package-info.java` của package gốc module để khai báo thông tin hoặc giới hạn phụ thuộc. Ví dụ, module `order` chỉ định module `inventory` là một phụ thuộc được cho phép:
+You can place `@ApplicationModule` in `package-info.java` of the module's root package to declare metadata or restrict dependencies. For example, the `order` module specifies that the `inventory` module is an allowed dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -186,33 +186,33 @@ Bạn có thể đặt `@ApplicationModule` trong `package-info.java` của pack
 package com.example.shop.order;
 ```
 
-`allowedDependencies` giúp diễn đạt những module mà module hiện tại được phép phụ thuộc. Khi khai báo quy tắc này, tên module phải khớp với tên package module mà Spring Modulith nhận diện. Nếu module cần sử dụng một named interface, hãy khai báo phụ thuộc theo cú pháp mà phiên bản Spring Modulith của dự án hỗ trợ cho named interface đó.
+`allowedDependencies` helps express which modules the current module is allowed to depend on. When declaring this rule, module names must match the module package names recognized by Spring Modulith. If a module needs to use a named interface, declare the dependency using the syntax supported by your project's Spring Modulith version for that named interface.
 
-Không phải module nào cũng cần `package-info.java`. Nếu cấu trúc package đã đủ rõ và chưa cần metadata bổ sung, quy ước package mặc định vẫn có thể mô tả mô hình module. Khi cần chính sách truy cập, tên hiển thị hoặc cấu hình module, `@ApplicationModule` là nơi thích hợp để khai báo.
+Not every module needs `package-info.java`. If the package structure is already clear enough and no additional metadata is needed yet, the default package convention can still describe the module model. When access policies, display names, or module configuration are needed, `@ApplicationModule` is the appropriate place to declare them.
 
-## 5. Phụ thuộc giữa các module
+## 5. Dependencies between modules
 
-Khi một module sử dụng API của module khác, một quan hệ phụ thuộc được hình thành. Ví dụ:
+When one module uses the API of another module, a dependency relationship is formed. For example:
 
 ```mermaid
 flowchart LR
     Order["order module"] -->|InventoryManagement| Inventory["inventory module"]
 ```
 
-Hướng mũi tên thể hiện module `order` phụ thuộc vào module `inventory`. Trong mã nguồn, quan hệ này xuất hiện khi lớp của `order` import và sử dụng kiểu được công bố bởi `inventory`.
+The arrow direction indicates that the `order` module depends on the `inventory` module. In source code, this relationship appears when a class in `order` imports and uses a type exposed by `inventory`.
 
-Một cấu trúc tốt thường có các đặc điểm sau:
+A good structure typically has the following characteristics:
 
-1. **Phụ thuộc đi qua API công khai.** Module sử dụng hợp đồng đã công bố, không truy cập lớp triển khai hoặc repository nội bộ của module khác.
-2. **Trách nhiệm nghiệp vụ được giữ đúng nơi.** Logic quản lý tồn kho thuộc `inventory`; logic xử lý đơn hàng thuộc `order`. Module gọi nhau qua hợp đồng khi cần phối hợp.
-3. **Tránh phụ thuộc vòng.** Nếu `order` phụ thuộc `inventory` và `inventory` lại phụ thuộc `order`, hai module đã bị ràng buộc chặt. Hãy xem lại quyền sở hữu nghiệp vụ, đưa hợp đồng dùng chung về vị trí phù hợp hoặc cân nhắc giao tiếp qua sự kiện.
-4. **Giữ số lượng phụ thuộc ở mức cần thiết.** Mỗi quan hệ phụ thuộc bổ sung thêm một ràng buộc mà nhóm phát triển phải hiểu và duy trì.
+1. **Dependencies go through the public API.** Modules use published contracts and do not access implementation classes or internal repositories of other modules.
+2. **Business responsibilities stay in the right place.** Inventory management logic belongs to `inventory`; order processing logic belongs to `order`. Modules call each other through contracts when coordination is needed.
+3. **Avoid circular dependencies.** If `order` depends on `inventory` and `inventory` also depends on `order`, the two modules are tightly coupled. Review business ownership, move shared contracts to the appropriate place, or consider communicating via events.
+4. **Keep dependencies to the necessary minimum.** Every dependency relationship adds an extra constraint that the development team must understand and maintain.
 
-Trong một số luồng nghiệp vụ, module phát sự kiện và module khác lắng nghe sự kiện có thể giảm phụ thuộc trực tiếp. Chẳng hạn, sau khi đơn hàng được tạo, `order` phát sự kiện `OrderPlaced`; module khác có thể phản ứng với sự kiện đó. Cách giao tiếp bằng sự kiện là một lựa chọn thiết kế bổ sung. Dù dùng API hay sự kiện, mỗi module vẫn cần có trách nhiệm và ranh giới package rõ ràng.
+In some business flows, having a module publish events and another module listen to them can reduce direct dependencies. For instance, after an order is created, `order` publishes an `OrderPlaced` event; other modules can react to that event. Event-based communication is a complementary design option. Whether using APIs or events, each module still needs clear responsibilities and package boundaries.
 
-## 6. Cách chọn cấu trúc package cho một ứng dụng
+## 6. How to choose a package structure for an application
 
-Khi bắt đầu chia module, hãy đi từ các khả năng nghiệp vụ mà ứng dụng cung cấp. Với một hệ thống bán hàng, cấu trúc cấp cao có thể là:
+When starting to split modules, start from the business capabilities the application provides. For a retail system, the high-level structure could be:
 
 ```text
 com.example.shop
@@ -224,7 +224,7 @@ com.example.shop
 └── shipping
 ```
 
-Sau đó, mỗi module có thể tự tổ chức các package con theo nhu cầu:
+Then, each module can organize its own sub-packages as needed:
 
 ```text
 com.example.shop.order
@@ -241,9 +241,9 @@ com.example.shop.order
     └── OrderRepository.java
 ```
 
-Đây là một cách tổ chức minh họa. Bạn có thể chọn tên và cách chia package con khác, miễn là cấu trúc thể hiện được trách nhiệm và giữ được ranh giới truy cập. Những package như `web`, `application`, `domain` hoặc `internal` ở đây đều nằm dưới `order`, nên chúng vẫn thuộc module `order`.
+This is an illustrative organization. You can choose different names and sub-package layouts, as long as the structure expresses responsibilities and preserves access boundaries. Packages such as `web`, `application`, `domain`, or `internal` here are all under `order`, so they still belong to the `order` module.
 
-Tránh tổ chức toàn bộ ứng dụng theo các package kỹ thuật ở cấp trực tiếp dưới package gốc, ví dụ:
+Avoid organizing the entire application by technical packages directly under the root package, for example:
 
 ```text
 com.example.shop
@@ -253,13 +253,13 @@ com.example.shop
 └── entity
 ```
 
-Theo quy ước phát hiện module mặc định, các package cấp trực tiếp như `controller`, `service`, `repository` và `entity` có thể bị nhận diện thành các module riêng. Cách chia này còn làm một nghiệp vụ bị phân tán qua nhiều module kỹ thuật, khiến ranh giới nghiệp vụ khó nhận biết. Thay vào đó, hãy đặt các thành phần kỹ thuật bên trong module nghiệp vụ tương ứng.
+Under the default module detection convention, direct sub-packages like `controller`, `service`, `repository`, and `entity` may be recognized as separate modules. This layout also scatters a single business capability across multiple technical modules, making business boundaries hard to discern. Instead, place technical components inside their corresponding business module.
 
-Một package tên `common` ở cấp gốc cũng cần được cân nhắc kỹ. Nếu mọi module đều đưa các kiểu tiện ích hoặc nghiệp vụ dùng chung vào đó, package này dễ trở thành nơi tập trung phụ thuộc và khó xác định quyền sở hữu. Chỉ tạo module dùng chung khi có một trách nhiệm rõ ràng và hợp đồng ổn định; nếu một kiểu chỉ phục vụ một nghiệp vụ, hãy giữ nó trong module sở hữu nghiệp vụ đó.
+A package named `common` at the root level also requires careful thought. If every module puts shared utility or business types into it, this package can easily become a dependency magnet and make ownership unclear. Only create a shared module when there is a clear responsibility and a stable contract; if a type serves only one business capability, keep it inside the module that owns that capability.
 
-## 7. Kiểm tra mô hình module
+## 7. Verifying the module model
 
-Sau khi tổ chức package, bạn có thể dùng `ApplicationModules` để yêu cầu Spring Modulith xây dựng mô hình và kiểm tra các quy tắc kiến trúc. Một kiểm thử đơn giản có thể viết như sau:
+After organizing the packages, you can use `ApplicationModules` to ask Spring Modulith to build the model and verify the architectural rules. A simple test can be written as follows:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -274,43 +274,43 @@ class ModularityTests {
 }
 ```
 
-Lệnh `verify()` kiểm tra mô hình module, bao gồm những vi phạm ranh giới và phụ thuộc không hợp lệ mà Spring Modulith có thể phát hiện. Khi kiểm thử thất bại, hãy đọc thông báo để xác định module nào đang truy cập package nội bộ, phụ thuộc chưa được cho phép hoặc tạo thành chu trình phụ thuộc. Sau đó, sửa hợp đồng hoặc cấu trúc package tại đúng module sở hữu trách nhiệm.
+Calling `verify()` checks the module model, including boundary violations and invalid dependencies that Spring Modulith can detect. When the test fails, read the message to identify which module is accessing an internal package, making an unallowed dependency, or forming a dependency cycle. Then, fix the contract or package structure in the module that owns the responsibility.
 
-Bạn cũng có thể duyệt mô hình để quan sát những module được phát hiện:
+You can also inspect the model to observe the detected modules:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Việc kiểm tra bằng mã giúp quy tắc kiến trúc được thực thi lặp lại trong quá trình phát triển và trong CI. Nhờ đó, một thay đổi package hoặc một import mới có thể được phát hiện sớm nếu nó làm sai lệch ranh giới đã thiết kế.
+Automated verification in code allows architectural rules to be enforced repeatedly during development and in CI. As a result, a package change or a new import can be caught early if it deviates from the designed boundaries.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Một module phải là một Maven hoặc Gradle module | Application module của Spring Modulith có thể chỉ là một nhóm package trong cùng ứng dụng. |
-| Package `service` luôn là module | Chỉ package con trực tiếp của package gốc mới được nhận diện thành module theo quy ước mặc định; package kỹ thuật nên nằm dưới module nghiệp vụ. |
-| Cứ khai báo lớp `public` là đã tạo API module | Khả năng truy cập của Java và quy tắc công bố API của Spring Modulith là hai khái niệm khác nhau. |
-| Module khác có thể import bất kỳ lớp nào nếu ứng dụng vẫn biên dịch | Mã có thể biên dịch nhưng vẫn vi phạm ranh giới kiến trúc mà Spring Modulith kiểm tra. |
-| Đưa mọi kiểu dùng chung vào `common` luôn làm thiết kế tốt hơn | Cần xác định rõ quyền sở hữu và trách nhiệm của phần dùng chung để tránh tạo một module tập trung phụ thuộc. |
-| Named interface đồng nghĩa với việc mở toàn bộ module | Named interface chỉ công bố một nhóm package có tên; module vẫn có thể giữ các package khác ở trạng thái nội bộ. |
+| A module must be a Maven or Gradle module | A Spring Modulith application module can simply be a group of packages within the same application. |
+| A `service` package is always a module | Only direct sub-packages of the root package are recognized as modules by the default convention; technical packages should live under a business module. |
+| Simply declaring a `public` class creates a module API | Java visibility and Spring Modulith's API exposure rules are two different concepts. |
+| Another module can import any class as long as the application compiles | Code can compile yet still violate the architectural boundaries that Spring Modulith checks. |
+| Putting all shared types into `common` always improves the design | Ownership and responsibility of shared parts must be clearly defined to avoid creating a dependency-concentrating module. |
+| A named interface means opening the entire module | A named interface only exposes a named group of packages; the module can still keep other packages internal. |
 
-## 9. Checklist thiết kế một application module
+## 9. Checklist for designing an application module
 
-Trước khi xem một package là module hoàn chỉnh, hãy kiểm tra các điểm sau:
+Before considering a package a complete module, check the following points:
 
-- [ ] Package gốc ứng dụng được xác định rõ và lớp khởi chạy nằm ở vị trí phù hợp.
-- [ ] Mỗi package con trực tiếp của package gốc đại diện cho một khả năng hoặc trách nhiệm nghiệp vụ.
-- [ ] Các package con của module được tổ chức bên trong đúng module sở hữu chúng.
-- [ ] API công khai nằm ở package gốc hoặc trong named interface được công bố có chủ đích.
-- [ ] Lớp triển khai, repository và chi tiết nội bộ được giữ trong package nội bộ.
-- [ ] Module khác chỉ phụ thuộc vào hợp đồng đã công bố.
-- [ ] Các quan hệ phụ thuộc có hướng rõ ràng và không tạo chu trình.
-- [ ] Kiểm thử `ApplicationModules.of(...).verify()` được dùng để kiểm tra quy tắc kiến trúc.
+- [ ] The application root package is clearly identified and the startup class is placed in the appropriate location.
+- [ ] Each direct sub-package of the root package represents a business capability or responsibility.
+- [ ] Module sub-packages are organized inside the exact module that owns them.
+- [ ] The public API resides in the root package or in an intentionally exposed named interface.
+- [ ] Implementation classes, repositories, and internal details are kept in internal packages.
+- [ ] Other modules depend only on published contracts.
+- [ ] Dependency relationships have clear directions and form no cycles.
+- [ ] The `ApplicationModules.of(...).verify()` test is used to verify architectural rules.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Cấu trúc cơ bản của một application module bắt đầu từ package gốc ứng dụng và các package con trực tiếp đại diện cho module nghiệp vụ. Bên trong mỗi module, package gốc tạo nên API được công bố theo mặc định, còn các package con giữ phần triển khai nội bộ trừ khi được mở rõ ràng bằng named interface hoặc cấu hình module phù hợp.
+The basic structure of an application module starts from the application root package and direct sub-packages representing business modules. Inside each module, the root package forms the API exposed by default, while sub-packages hold the internal implementation unless explicitly opened via a named interface or appropriate module configuration.
 
-Khi tổ chức package theo trách nhiệm nghiệp vụ, giữ API nhỏ và kiểm soát phụ thuộc qua Spring Modulith, ứng dụng Spring Boot có thể duy trì sự thống nhất trong triển khai mà vẫn có các ranh giới kiến trúc đủ rõ để phát triển và kiểm chứng lâu dài.
+By organizing packages around business responsibilities, keeping APIs small, and controlling dependencies through Spring Modulith, a Spring Boot application can maintain unified deployment while still having architectural boundaries clear enough for long-term development and verification.

@@ -1,63 +1,63 @@
-# Đối chiếu nullability 3.x với JSpecify ở dòng 4.x
+# Comparing 3.x Nullability with JSpecify in 4.x
 
-## 1. Chuyển phiên bản là dịp đối chiếu lại hợp đồng null
+## 1. A Version Upgrade Is an Opportunity to Re-Verify Null Contracts
 
-Trong chương **Phiên bản và AOT** của module **SPRING_DATA_COMMONS**, chuyển từ dòng 3.x sang 4.x không chỉ là thay import của một annotation tên Nullable.
+In the **Versions and AOT** chapter of the **SPRING_DATA_COMMONS** module, moving from the 3.x line to 4.x is not just swapping the import of an annotation named `Nullable`.
 
-Điều cần giữ là hợp đồng:
+What must be preserved is the contract:
 
-- Đối số nào được phép null?
-- Không có kết quả thì trả null, Optional.empty, collection rỗng hay báo lỗi?
-- Một collection không null có được chứa phần tử null không?
-- Nullability của mảng áp dụng cho mảng hay từng phần tử?
-- Kotlin nhìn thấy kiểu nullable, non-null hay platform type?
-- Kiểm tra nào xảy ra ở compiler/tooling, ở repository proxy và ở database?
+- Which arguments are allowed to be null?
+- When there is no result, does it return null, `Optional.empty`, an empty collection, or throw an error?
+- Can a non-null collection contain null elements?
+- Does array nullability apply to the array itself or to each element?
+- Does Kotlin see a nullable type, a non-null type, or a platform type?
+- Which checks happen at the compiler/tooling level, at the repository proxy, and at the database?
 
-Spring Data 3.x thường trình bày nullability repository bằng các annotation `org.springframework.lang`, dựa trên cơ chế JSR-305. Spring Framework 7 và Spring Data 4 chuyển trọng tâm sang JSpecify; các annotation null-safety cũ của Spring được deprecate từ Framework 7. [Hướng dẫn null-safety của Spring Framework](https://docs.spring.io/spring-framework/reference/core/null-safety.html).
+Spring Data 3.x typically expresses repository nullability using `org.springframework.lang` annotations based on JSR-305 mechanisms. Spring Framework 7 and Spring Data 4 shift focus to JSpecify; Spring's legacy null-safety annotations are deprecated as of Framework 7. [Spring Framework null-safety guide](https://docs.spring.io/spring-framework/reference/core/null-safety.html).
 
-Bài này đối chiếu quy ước 3.x với hướng dùng JSpecify ở 4.x. Khi nói về implementation runtime, cần đối chiếu đúng phiên bản cụ thể; không suy rằng mọi bản 3.x hoặc mọi bản 4.x có toàn bộ chi tiết giống nhau.
+This lesson compares 3.x conventions with the JSpecify approach in 4.x. When discussing runtime implementation, always check the exact version in question; do not assume every 3.x release or every 4.x release shares identical details.
 
-## 2. Ba lớp phải được phân biệt
+## 2. Three Layers That Must Be Distinguished
 
-| Lớp | Ví dụ | Ai thực thi? |
+| Layer | Examples | Who Enforces It? |
 | --- | --- | --- |
-| Hợp đồng nullness của API | Parameter không null, phần tử list có thể null | Người đọc, IDE, Kotlin compiler hoặc nullness checker |
-| Kiểm tra tại lời gọi repository | Chặn đối số null, từ chối kết quả null ở API bắt buộc | Hạ tầng proxy/validator khi được áp dụng |
-| Ràng buộc dữ liệu | Column NOT NULL, validator document, invariant entity | Store, mapping hoặc code nghiệp vụ tương ứng |
+| API nullness contract | Non-null parameter, list elements may be null | Readers, IDE, Kotlin compiler, or nullness checker |
+| Repository invocation checks | Rejecting null arguments, rejecting null results on required APIs | Proxy/validator infrastructure when applied |
+| Data constraints | NOT NULL columns, document validators, entity invariants | The corresponding store, mapping, or business code |
 
-Một annotation JSpecify không tự thêm câu lệnh kiểm tra null vào mọi method Java. Một cột NOT NULL cũng không tự làm Kotlin hiểu chính xác kiểu trả về của Java API.
+A JSpecify annotation does not automatically insert null checks into every Java method. Nor does a `NOT NULL` column automatically tell Kotlin the exact return type of a Java API.
 
-AOT là một trục khác nữa: xử lý cấu hình ứng dụng sớm không thay thế các hợp đồng nullness và kiểm tra dữ liệu.
+AOT is yet another axis: processing application configuration early does not replace nullness contracts or data validation.
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo hợp đồng nullness"] --> B["Tooling hoặc compiler phân tích"]
-    A --> C["Repository infrastructure đọc metadata nếu hỗ trợ"]
-    B --> D["Phát hiện lời gọi hoặc implementation không phù hợp"]
-    C --> E["Kiểm tra tại runtime theo phạm vi thực tế"]
-    F["Schema và dữ liệu store"] --> G["Kiểm tra mapping và ràng buộc dữ liệu"]
-    E --> H["Hành vi ứng dụng được kiểm chứng"]
+    A["Declare nullness contract"] --> B["Tooling or compiler analyzes"]
+    A --> C["Repository infrastructure reads metadata if supported"]
+    B --> D["Detect incompatible call sites or implementations"]
+    C --> E["Validate at runtime within actual scope"]
+    F["Store schema and data"] --> G["Check mapping and data constraints"]
+    E --> H["Verified application behavior"]
     G --> H
 ~~~
 
-## 3. Quy ước phổ biến ở Spring Data 3.x
+## 3. Common Conventions in Spring Data 3.x
 
-### 3.1. NonNullApi là mặc định cho parameter và return value
+### 3.1. NonNullApi as the Default for Parameters and Return Values
 
-Ví dụ nội dung một package-info.java trong mã 3.x:
+Example contents of a `package-info.java` in 3.x code:
 
 ~~~java
 @org.springframework.lang.NonNullApi
 package example.accounts;
 ~~~
 
-`@NonNullApi` định nghĩa mặc định non-null cho parameter và return value trong package. Nó không phải annotation mặc định cho mọi generic type-use hoặc mọi field. [NonNullApi của Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/NonNullApi.html).
+`@NonNullApi` defines a non-null default for parameters and return values in the package. It is not a default annotation for all generic type-uses or all fields. [Spring Framework 6.2 NonNullApi](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/NonNullApi.html).
 
-Nếu dùng `@NonNullFields`, đó là một khai báo riêng cho field trong package. Không gộp hai annotation thành một ý nghĩa chỉ vì tên đều bắt đầu bằng NonNull. [NonNullFields API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/NonNullFields.html).
+If `@NonNullFields` is used, that is a separate declaration for fields in the package. Do not merge the two annotations into a single meaning simply because both names start with `NonNull`. [NonNullFields API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/NonNullFields.html).
 
-### 3.2. Nullable của Spring là annotation trên declaration
+### 3.2. Spring's Nullable Is a Declaration Annotation
 
-Ví dụ repository 3.x trong package đã có NonNullApi:
+Example 3.x repository in a package that already has `NonNullApi`:
 
 ~~~java
 package example.accounts;
@@ -81,30 +81,30 @@ public interface AccountRepository extends Repository<Account, Long> {
 }
 ~~~
 
-`Account` là domain type của ứng dụng, có các property username, email và enabled, được map theo module store đang dùng. Các public type/snippet trong bài cần đặt trong những file phù hợp khi đưa vào dự án.
+`Account` is an application domain type with properties `username`, `email`, and `enabled`, mapped according to the store module in use. Public types/snippets in this lesson should be placed in appropriate files when added to a project.
 
-Ở đây:
+Here:
 
-- `getByUsername` diễn đạt kết quả bắt buộc và đối số không null theo default.
-- `findByEmail` khai báo cho phép cả đối số email null lẫn kết quả null.
-- `findOptionalByUsername` dùng empty Optional để biểu diễn không có kết quả.
-- `findByEnabledTrue` dùng collection rỗng khi không có phần tử.
+- `getByUsername` expresses a required result and a non-null argument by default.
+- `findByEmail` declares that both a null `email` argument and a null result are permitted.
+- `findOptionalByUsername` uses an empty `Optional` to represent the absence of a result.
+- `findByEnabledTrue` uses an empty collection when there are no elements.
 
-Spring `@Nullable` có target method, parameter và field; nó không cung cấp cùng semantics type-use như JSpecify. [Nullable của Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/Nullable.html).
+Spring `@Nullable` targets methods, parameters, and fields; it does not provide the same type-use semantics as JSpecify. [Spring Framework 6.2 Nullable](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/lang/Nullable.html).
 
-### 3.3. Kết quả không tồn tại và kết quả bắt buộc
+### 3.3. Missing Results and Required Results
 
-Với cấu hình non-null repository phù hợp, tài liệu dòng 3.5 mô tả query trả entity bắt buộc sẽ báo lỗi khi không có kết quả; query nullable trả null; query Optional trả Optional.empty. Collection/wrapper/stream được hạ tầng hỗ trợ dùng biểu diễn rỗng thay cho null. [Null handling của Spring Data Commons 3.5](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/null-handling.html).
+With an appropriate non-null repository configuration, the 3.5 documentation states that queries returning a required entity throw an error when no result is found; nullable queries return null; `Optional` queries return `Optional.empty`. Collections/wrappers/streams supported by the infrastructure use empty representations instead of null. [Spring Data Commons 3.5 null handling](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/null-handling.html).
 
-Nullability của parameter chỉ nói API có chấp nhận giá trị null. Nó không nói query sẽ bỏ qua predicate, tìm field null hay chuyển null thành một giá trị mặc định. Semantics đó phải được kiểm tra theo module/query cụ thể.
+Parameter nullability only states whether the API accepts a null value. It does not state whether the query ignores the predicate, searches for a null field, or converts null into a default value. Those semantics must be verified per specific module/query.
 
-Ví dụ, “email null là không áp dụng bộ lọc” là một quyết định nghiệp vụ riêng. Đừng gắn Nullable vào parameter rồi mặc định query derivation có đúng ý nghĩa đó.
+For example, "a null email means skip the filter" is a separate business decision. Do not place `@Nullable` on a parameter and assume query derivation automatically has that exact meaning.
 
-## 4. Hướng khai báo ở Spring Data 4.x với JSpecify
+## 4. Declaration Style in Spring Data 4.x with JSpecify
 
-### 4.1. NullMarked đặt mặc định theo một scope
+### 4.1. NullMarked Sets the Default for a Scope
 
-Ví dụ package-info.java cho package repository đã được đối chiếu:
+Example `package-info.java` for a reconciled repository package:
 
 ~~~java
 @NullMarked
@@ -113,13 +113,13 @@ package example.accounts;
 import org.jspecify.annotations.NullMarked;
 ~~~
 
-`@NullMarked` xác định một null-marked context; các type usage thông thường trong scope được hiểu là không chứa null nếu không có khai báo khác. Nó có thể dùng ở những scope được JSpecify quy định như package hoặc type. [NullMarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullMarked.html).
+`@NullMarked` establishes a null-marked context; normal type usages within the scope are understood not to include null unless declared otherwise. It can be applied at scopes specified by JSpecify such as packages or types. [NullMarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullMarked.html).
 
-Quan trọng: package Java không phải một cây scope kế thừa theo tên. Đặt NullMarked trên `example.accounts` không tự đánh dấu `example.accounts.internal`. Cần kiểm tra từng package hoặc chọn scope khác phù hợp. [JSpecify user guide về scope](https://jspecify.dev/docs/user-guide/).
+Important: Java packages are not an inheritance tree of scopes by name. Placing `@NullMarked` on `example.accounts` does not automatically mark `example.accounts.internal`. Inspect each package individually or choose another appropriate scope. [JSpecify user guide on scopes](https://jspecify.dev/docs/user-guide/).
 
-### 4.2. Nullable áp dụng lên type usage
+### 4.2. Nullable Applies to Type Usage
 
-Repository tương ứng ở dòng 4.x:
+Corresponding repository in the 4.x line:
 
 ~~~java
 package example.accounts;
@@ -142,37 +142,37 @@ public interface AccountRepository extends Repository<Account, Long> {
 }
 ~~~
 
-Đây là phiên bản thay thế cho interface 3.x phía trước, không phải interface đăng ký song song cùng tên.
+This is the replacement version for the earlier 3.x interface, not an interface registered alongside it under the same name.
 
-Điểm khác nằm ở `org.jspecify.annotations.Nullable` và default scope của JSpecify. Annotation này có target TYPE_USE: nó đánh dấu lần sử dụng kiểu cụ thể có thể bao gồm null. [JSpecify Nullable API](https://jspecify.dev/docs/api/org/jspecify/annotations/Nullable.html).
+The difference lies in `org.jspecify.annotations.Nullable` and JSpecify's default scoping. This annotation targets `TYPE_USE`: it marks that a specific type usage may include null. [JSpecify Nullable API](https://jspecify.dev/docs/api/org/jspecify/annotations/Nullable.html).
 
-Spring Data 4 mô tả JSpecify như cách biểu đạt nullability cho repository cùng hướng tích hợp của Framework 7. [Null handling ở dòng Spring Data 4](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
+Spring Data 4 describes JSpecify as the way to express repository nullability alongside Framework 7's integration direction. [Null handling in the Spring Data 4 line](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
 
-### 4.3. Bảng đối chiếu
+### 4.3. Comparison Table
 
-| Mục tiêu | Cách quen thuộc trong 3.x | Cách JSpecify trong 4.x |
+| Goal | Familiar Approach in 3.x | JSpecify Approach in 4.x |
 | --- | --- | --- |
-| Default cho parameter/return | NonNullApi ở package | NullMarked ở scope phù hợp |
-| Khai báo nullable | Spring Nullable trên declaration | JSpecify Nullable trên type usage |
-| Khai báo non-null tường minh | Spring NonNull | JSpecify NonNull khi cần |
-| Mặc định cho field | NonNullFields riêng | Type usage của field trong null-marked context |
-| Nullability phần tử generic | Không biểu đạt đầy đủ bằng nhóm annotation Spring cũ | Có thể ghi ở type argument |
-| Phân biệt mảng và phần tử | Declaration annotation không có cùng độ chính xác | Đặt type-use đúng vị trí |
-| Vùng chưa được phân loại | Thường là code chưa có default/annotation | Null-unmarked context, có thể khai báo NullUnmarked |
+| Default for parameters/returns | NonNullApi at package level | NullMarked at an appropriate scope |
+| Nullable declaration | Spring Nullable on declarations | JSpecify Nullable on type usages |
+| Explicit non-null declaration | Spring NonNull | JSpecify NonNull when needed |
+| Default for fields | Separate NonNullFields | Field type usage inside a null-marked context |
+| Generic element nullability | Not fully expressible with legacy Spring annotations | Can be placed on type arguments |
+| Distinguishing array vs. element | Declaration annotations lack the same precision | Place type-use annotation in the right position |
+| Unclassified areas | Typically code without defaults/annotations | Null-unmarked context, optionally declared with NullUnmarked |
 
-Bảng này là đối chiếu ý nghĩa, không phải danh sách find-and-replace an toàn. Đặc biệt, một NullMarked mới có thể làm hợp đồng của các field/type argument rõ và chặt hơn phạm vi NonNullApi cũ.
+This table compares meaning rather than serving as a safe find-and-replace checklist. In particular, a new `@NullMarked` can make the contracts of fields and type arguments clearer and stricter than the older `NonNullApi` scope.
 
-### 4.4. Không cần ghi NonNull ở mọi vị trí
+### 4.4. No Need to Write NonNull Everywhere
 
-Trong scope NullMarked, một type cụ thể thông thường như String đã có default non-null. Thêm NonNull ở mọi parameter và return value thường tạo nhiễu.
+Inside a `NullMarked` scope, a normal concrete type like `String` is already non-null by default. Adding `@NonNull` to every parameter and return value usually creates noise.
 
-NonNull vẫn có vai trò trong một số trường hợp như khai báo tường minh ở scope chưa được đánh dấu hoặc các tình huống type variable nâng cao. [JSpecify NonNull API](https://jspecify.dev/docs/api/org/jspecify/annotations/NonNull.html).
+`@NonNull` still plays a role in certain cases such as explicit declarations in unmarked scopes or advanced type-variable scenarios. [JSpecify NonNull API](https://jspecify.dev/docs/api/org/jspecify/annotations/NonNull.html).
 
-Không suy rằng mọi type variable T đều được hiểu y hệt một type cụ thể String; phần generic cần xét upper bound và type argument.
+Do not assume every type variable `T` is interpreted identically to a concrete type like `String`; generics require examining upper bounds and type arguments.
 
-## 5. Collection: container và phần tử là hai hợp đồng
+## 5. Collections: Container and Elements Are Two Contracts
 
-Trong một scope NullMarked, các chữ ký sau khác nhau:
+Within a `NullMarked` scope, the following signatures differ:
 
 ~~~java
 import java.util.List;
@@ -187,42 +187,42 @@ List<@Nullable Account> accountsWithPossibleNullEntries();
 @Nullable List<@Nullable Account> nullableListWithNullableEntries();
 ~~~
 
-Đây là ví dụ API Java tổng quát để đọc type-use, không phải khuyến nghị query repository trả collection null.
+These are general Java API examples for reading type-use annotations, not a recommendation for repository queries to return null collections.
 
-| Chữ ký | List có thể null? | Phần tử có thể null? |
+| Signature | Can the List be null? | Can elements be null? |
 | --- | --- | --- |
-| List<Account> | Không | Không |
-| @Nullable List<Account> | Có | Không |
-| List<@Nullable Account> | Không | Có |
-| @Nullable List<@Nullable Account> | Có | Có |
+| List<Account> | No | No |
+| @Nullable List<Account> | Yes | No |
+| List<@Nullable Account> | No | Yes |
+| @Nullable List<@Nullable Account> | Yes | Yes |
 
-Ba trạng thái dữ liệu cũng phải tách rõ:
+Three data states must also be clearly separated:
 
 ~~~text
-null                   -> không có reference collection
-[]                     -> có collection, không có phần tử
-[null]                 -> có một phần tử là null
+null                   -> no collection reference
+[]                     -> collection present, no elements
+[null]                 -> contains one element whose value is null
 ~~~
 
-Chúng không tương đương. Thay null bằng list rỗng có thể đúng cho một API repository theo hợp đồng đã công bố, nhưng không được áp dụng mù quáng cho mọi DTO hoặc nghiệp vụ.
+They are not equivalent. Replacing null with an empty list may be right for a repository API under its published contract, but should not be applied blindly to every DTO or business case.
 
-Trong migration, chữ ký 3.x kiểu `List<Account>` dưới NonNullApi không tự cho cùng mức thông tin nullness phần tử như chữ ký đó trong một null-marked context JSpecify. Cần xem implementation và dữ liệu thực tế trước khi công bố phần tử không null.
+During migration, a 3.x signature like `List<Account>` under `NonNullApi` did not automatically convey the same element nullness information as that signature inside a JSpecify null-marked context. Inspect actual implementations and data before declaring elements non-null.
 
-### 5.1. Wrapper không null vẫn có thể biểu diễn không có kết quả
+### 5.1. A Non-Null Wrapper Can Still Represent Absence of a Result
 
-`Optional<Account>` không null không có nghĩa luôn có Account. Nó vẫn có thể là Optional.empty.
+A non-null `Optional<Account>` does not mean an `Account` is always present. It can still be `Optional.empty`.
 
-Không thêm `@Nullable Optional<Account>` để biểu diễn việc không tìm thấy nếu hợp đồng đã dùng Optional.empty. Làm như vậy tạo thêm một trạng thái vắng mặt mà caller phải xử lý.
+Do not add `@Nullable Optional<Account>` to represent not-found if the contract already uses `Optional.empty`. Doing so creates an extra absence state that callers have to handle.
 
-Tương tự, một Mono không null có thể hoàn thành rỗng. Không đổi thành publisher reference null chỉ vì query không có entity.
+Similarly, a non-null `Mono` can complete empty. Do not change it into a null publisher reference just because the query matches no entity.
 
-Với Reactor, nullable annotation trên type argument không thay đổi quy tắc tín hiệu không phát giá trị null. Cần giữ biểu diễn absence đúng với API reactive, không coi JSpecify như cơ chế cho phép null đi qua mọi wrapper.
+With Reactor, a nullable annotation on a type argument does not alter the rule that signals never emit null values. Keep absence representations aligned with reactive APIs rather than treating JSpecify as a mechanism to pass null through every wrapper.
 
-## 6. Mảng và varargs: đổi import có thể đổi hợp đồng
+## 6. Arrays and Varargs: Changing Imports Can Change the Contract
 
-### 6.1. Một chữ ký nhìn gần giống nhưng ý nghĩa khác nhau
+### 6.1. Nearly Identical Syntax with Different Meaning
 
-Trong mã 3.x dùng Spring Nullable:
+In 3.x code using Spring `Nullable`:
 
 ~~~java
 import org.springframework.lang.Nullable;
@@ -234,9 +234,9 @@ public interface LegacyAliases {
 }
 ~~~
 
-Annotation trên return declaration diễn đạt việc reference mảng có thể null. Khi chuyển sang JSpecify, không nên chỉ thay import rồi giữ nguyên vị trí mà không đối chiếu.
+The annotation on the return declaration expresses that the array reference may be null. When migrating to JSpecify, do not merely swap the import and keep the same placement without checking.
 
-Trong scope NullMarked, chữ ký sau dùng JSpecify:
+In a `NullMarked` scope, the following signature using JSpecify:
 
 ~~~java
 import org.jspecify.annotations.Nullable;
@@ -247,34 +247,34 @@ public interface Aliases {
 }
 ~~~
 
-lại đánh dấu **phần tử String** nullable; bản thân mảng không null theo default.
+instead marks the **`String` elements** nullable; the array itself is non-null by default.
 
-Nếu cần reference mảng nullable nhưng phần tử không null:
+If you need a nullable array reference with non-null elements:
 
 ~~~java
 String @Nullable [] aliases();
 ~~~
 
-Nếu cả mảng và phần tử đều có thể null:
+If both the array and its elements may be null:
 
 ~~~java
 @Nullable String @Nullable [] aliases();
 ~~~
 
-Đây là khác biệt do TYPE_USE, không phải một thay đổi về database. Hướng dẫn migration của Spring cũng lưu ý phải chuyển vị trí annotation cho mảng/varargs để giữ đúng ý định. [Migrating Spring null-safety annotations](https://docs.spring.io/spring-framework/reference/core/null-safety.html#migrating-from-spring-null-safety-annotations).
+This difference comes from `TYPE_USE`, not a database change. Spring's migration guide also notes that annotation placement on arrays/varargs must be adjusted to preserve intent. [Migrating Spring null-safety annotations](https://docs.spring.io/spring-framework/reference/core/null-safety.html#migrating-from-spring-null-safety-annotations).
 
-### 6.2. Bảng đọc mảng trong NullMarked
+### 6.2. Array Reading Table in NullMarked
 
-| Chữ ký return type | Mảng có thể null? | Phần tử có thể null? |
+| Return Type Signature | Can the array be null? | Can elements be null? |
 | --- | --- | --- |
-| String[] | Không | Không |
-| String @Nullable [] | Có | Không |
-| @Nullable String[] | Không | Có |
-| @Nullable String @Nullable [] | Có | Có |
+| String[] | No | No |
+| String @Nullable [] | Yes | No |
+| @Nullable String[] | No | Yes |
+| @Nullable String @Nullable [] | Yes | Yes |
 
-Nếu hợp đồng 3.x chưa mô tả nullness phần tử, việc chọn một trong các chữ ký mới còn là quyết định hoàn thiện hợp đồng. Không tự công bố phần tử non-null chỉ vì trước đó không có annotation phần tử.
+If the 3.x contract did not describe element nullness, choosing one of the new signatures is also a contract-completion decision. Do not declare elements non-null merely because there was no element annotation previously.
 
-Fixture nên phân biệt:
+Fixtures should distinguish:
 
 ~~~text
 null
@@ -283,11 +283,11 @@ new String[] { "Lan" }
 new String[] { null }
 ~~~
 
-Mỗi hình dạng là một trường hợp dữ liệu riêng để đối chiếu với hợp đồng đã chọn.
+Each shape is a distinct data case to verify against the chosen contract.
 
-### 6.3. Varargs có cùng hai chiều nullness
+### 6.3. Varargs Have the Same Two Nullness Dimensions
 
-Trong scope NullMarked:
+Inside a `NullMarked` scope:
 
 ~~~java
 void acceptNullableElements(@Nullable String... aliases);
@@ -295,17 +295,17 @@ void acceptNullableElements(@Nullable String... aliases);
 void acceptNullableArray(String @Nullable ... aliases);
 ~~~
 
-Method đầu cho phép phần tử null nhưng không cho reference mảng varargs null. Method sau cho phép reference mảng null còn phần tử thông thường không null.
+The first method allows null elements but not a null varargs array reference. The second allows a null array reference while regular elements are non-null.
 
-Khi triển khai, cần xử lý đúng những trạng thái API cho phép. Annotation cho phép null không tự tạo code xử lý null trong method body.
+When implementing, handle the states permitted by the API properly. An annotation permitting null does not automatically generate null-handling code inside the method body.
 
-## 7. Generics: xét type argument và upper bound
+## 7. Generics: Examine Type Arguments and Upper Bounds
 
-### 7.1. Không đồng nhất List<T> với List<String>
+### 7.1. Do Not Equate List<T> with List<String>
 
-Với một type cụ thể như String trong NullMarked, ý nghĩa default thường dễ đọc. Với T, cần xem T có thể được thay bằng kiểu nullable hay không.
+With a concrete type like `String` inside `NullMarked`, the default meaning is usually easy to read. With `T`, you must examine whether `T` can be substituted with a nullable type.
 
-Một generic class mặc định trong null-marked context:
+A default generic class in a null-marked context:
 
 ~~~java
 import org.jspecify.annotations.NullMarked;
@@ -325,7 +325,7 @@ public final class RequiredBox<T> {
 }
 ~~~
 
-Upper bound ngầm của T là Object; trong context này, bound đó không bao gồm null. Nếu thiết kế cần chấp nhận nullable type argument, phải khai báo bound phù hợp.
+The implicit upper bound of `T` is `Object`; in this context, that bound does not include null. If the design needs to accept nullable type arguments, an appropriate bound must be declared.
 
 ~~~java
 import org.jspecify.annotations.NullMarked;
@@ -346,32 +346,32 @@ public final class Box<T extends @Nullable Object> {
 }
 ~~~
 
-Ở Box:
+In `Box`:
 
-- `Box<String>` gắn với giá trị String không null.
-- `Box<@Nullable String>` cho phép giá trị String hoặc null.
-- T giữ nullness theo type argument; không phải mọi T đều tự trở thành nullable hoặc non-null cố định.
+- `Box<String>` binds to a non-null `String` value.
+- `Box<@Nullable String>` permits a `String` value or null.
+- `T` follows the nullness of the type argument; not every `T` automatically becomes permanently nullable or non-null.
 
-Đó là lý do không thêm Nullable vào mọi T để “sửa” cảnh báo generic. Cần giữ quan hệ giữa đầu vào, field và kết quả. [Các trường hợp type variable trong NullMarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullMarked.html).
+That is why you should not add `@Nullable` to every `T` just to "fix" generic warnings. Preserve the relationship between inputs, fields, and results. [Type variable cases in the NullMarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullMarked.html).
 
-### 7.2. Generic base repository có thể làm lộ hợp đồng mới
+### 7.2. Generic Base Repositories Can Expose New Contracts
 
-Giả sử ứng dụng có một base repository hoặc fragment generic. Khi nâng lên API 4.x được annotate chặt hơn, compiler/checker có thể phát hiện:
+Suppose an application has a generic base repository or fragment. When upgrading to a more strictly annotated 4.x API, the compiler or checker may uncover:
 
-- Type parameter của extension quá rộng so với bound mới.
-- Implementation trả nullable trong khi interface đòi non-null.
-- Mapper cho phép null nhưng collection kết quả được công bố không có phần tử null.
-- Một method giữ T tùy ý nhưng tự gán null vào T không đúng thiết kế.
+- Extension type parameters that are broader than the new bound.
+- Implementations returning nullable values where the interface requires non-null.
+- Mappers allowing null even though the resulting collection declares non-null elements.
+- A method accepting an arbitrary `T` yet assigning null to `T` contrary to design.
 
-Cách sửa phụ thuộc ý nghĩa của extension. Có thể cần giới hạn bound hoặc thể hiện nullable type argument đúng chỗ; không dùng raw type và ép kiểu chỉ để làm hết diagnostic.
+How to fix this depends on the extension's semantics. It may require constraining bounds or expressing nullable type arguments in the right places; do not use raw types and casts merely to silence diagnostics.
 
-JSpecify có semantics cụ thể cho type variables và các phép chiếu nullness. Nếu thư viện có generic API phức tạp, cần đối chiếu specification thay vì áp quy tắc từ một ví dụ String. [JSpecify nullness specification](https://jspecify.dev/docs/spec/).
+JSpecify defines specific semantics for type variables and nullness projections. If a library has complex generic APIs, consult the specification instead of extrapolating rules from a `String` example. [JSpecify nullness specification](https://jspecify.dev/docs/spec/).
 
-## 8. Override phải giữ hợp đồng của interface
+## 8. Overrides Must Preserve the Interface Contract
 
-Annotation trên method cha không nên được coi là sẽ tự xuất hiện trên mọi declaration override theo cùng một cách đọc metadata.
+Annotations on a parent method should not be assumed to appear automatically on every overriding declaration under every metadata reader.
 
-Ví dụ API JSpecify:
+JSpecify API example:
 
 ~~~java
 import org.jspecify.annotations.NullMarked;
@@ -383,7 +383,7 @@ public interface NameFormatter {
 }
 ~~~
 
-Implementation giữ cùng hợp đồng:
+An implementation preserving the same contract:
 
 ~~~java
 import org.jspecify.annotations.NullMarked;
@@ -399,26 +399,26 @@ public final class DefaultNameFormatter implements NameFormatter {
 }
 ~~~
 
-Nếu implementation bỏ Nullable trên parameter raw trong scope NullMarked, declaration đó sẽ không còn diễn đạt việc chấp nhận null như API cha.
+If the implementation omits `@Nullable` on parameter `raw` within a `NullMarked` scope, that declaration no longer expresses acceptance of null like the parent API.
 
-Về nguyên tắc thay thế:
+By substitution principles:
 
-- Không thu hẹp tập đối số mà implementation phải chấp nhận so với hợp đồng cha.
-- Không nới kết quả thành có thể null nếu caller của API cha được hứa non-null.
-- Nếu chỉ muốn override implementation và giữ nguyên API nullness, lặp lại khai báo nullable cần thiết.
-- Một thay đổi hợp đồng có chủ đích phải được đánh giá như thay đổi API, không chỉ là sửa style.
+- Do not narrow the set of arguments an implementation accepts relative to the parent contract.
+- Do not widen a return value to nullable if callers of the parent API are promised non-null.
+- If you only intend to override the implementation while keeping API nullness unchanged, repeat the necessary nullable declarations.
+- An intentional contract change must be evaluated as an API change, not just a style edit.
 
-Với repository fragment, custom base repository hoặc converter, hãy kiểm tra cả interface lẫn implementation. Chỉ nhìn declaration của repository công khai có thể bỏ sót một implementation đang trả null.
+For repository fragments, custom base repositories, or converters, inspect both interfaces and implementations. Looking only at the public repository declaration can miss an implementation returning null.
 
-## 9. Kotlin: cùng Java API có thể được nhìn rõ hơn
+## 9. Kotlin: The Same Java API Can Become Better Defined
 
-### 9.1. Platform type không phải hợp đồng nullable rõ ràng
+### 9.1. Platform Types Are Not Explicit Nullable Contracts
 
-Kotlin có thể nhìn một Java reference chưa có thông tin nullness như platform type, thường được IDE biểu diễn bằng ký hiệu T!.
+Kotlin can view a Java reference lacking nullness information as a platform type, commonly shown by IDEs using the `T!` notation.
 
-Khi thông tin nullness được hiểu, API Java được chuyển thành kiểu Kotlin non-null hoặc nullable tương ứng. Việc một đoạn Kotlin từng compile không chứng minh Java API trước đó luôn an toàn với null.
+Once nullness information is understood, Java APIs translate into corresponding Kotlin non-null or nullable types. The fact that a Kotlin snippet previously compiled does not prove the earlier Java API was always null-safe.
 
-Ví dụ Java trong scope NullMarked:
+Java example in a `NullMarked` scope:
 
 ~~~java
 import org.jspecify.annotations.NullMarked;
@@ -433,97 +433,97 @@ public interface DisplayNameLookup {
 }
 ~~~
 
-Caller Kotlin có thể xử lý:
+A Kotlin caller can handle it:
 
 ~~~kotlin
 fun describe(lookup: DisplayNameLookup): String {
     val required: String = lookup.requiredName()
     val optional: String? = lookup.optionalName()
 
-    return required + " / " + (optional ?: "(chưa có)")
+    return required + " / " + (optional ?: "(not set)")
 }
 ~~~
 
-Nếu caller gọi `lookup.optionalName().length` không kiểm tra, diagnostic có thể xuất hiện ở compile time thay vì chờ NullPointerException runtime. Đây là một hợp đồng đã được nhìn rõ hơn, không nhất thiết là code Java vừa phát sinh thêm null.
+If a caller invokes `lookup.optionalName().length` without checking, diagnostics can appear at compile time instead of waiting for a runtime `NullPointerException`. This is a more clearly visible contract, not necessarily Java code newly producing nulls.
 
-### 9.2. JSR-305 và JSpecify có cơ chế diagnostic khác nhau
+### 9.2. JSR-305 and JSpecify Have Different Diagnostic Mechanisms
 
-Trong dự án 3.x, cấu hình Kotlin thường có lựa chọn xử lý JSR-305, chẳng hạn:
+In 3.x projects, Kotlin configuration often included an option for handling JSR-305, such as:
 
 ~~~text
 -Xjsr305=strict
 ~~~
 
-Khi API chuyển sang JSpecify, không mặc định lựa chọn đó điều khiển cả JSpecify.
+When APIs move to JSpecify, do not assume that option controls JSpecify as well.
 
-Kotlin có lựa chọn riêng:
+Kotlin has its own option:
 
 ~~~text
 -Xjspecify-annotations=strict
 ~~~
 
-Các mức strict, warn và ignore cần được hiểu theo compiler thực tế. Tài liệu Kotlin hiện hành mô tả strict là mặc định cho JSpecify; không áp kết luận về mặc định của compiler hiện hành cho một toolchain cũ chưa được đối chiếu. [Kotlin Java interop và JSpecify](https://kotlinlang.org/docs/java-interop.html#jspecify-support).
+The `strict`, `warn`, and `ignore` levels must be understood according to the actual compiler. Current Kotlin documentation describes `strict` as the default for JSpecify; do not apply conclusions about current compiler defaults to an older unverified toolchain. [Kotlin Java interop and JSpecify](https://kotlinlang.org/docs/java-interop.html#jspecify-support).
 
-Đổi toàn bộ sang ignore có thể làm migration compile nhanh hơn nhưng cũng che các hợp đồng cần xử lý. Nếu dùng mức nhẹ hơn tạm thời, cần biết phần nào chưa được kiểm tra và giữ kế hoạch hoàn thiện tương ứng.
+Switching everything to `ignore` may make a migration compile faster, but it also hides contracts that need attention. If a softer level is used temporarily, track what remains unchecked and maintain a plan to finish it.
 
-### 9.3. Override generic trong Kotlin cũng cần xét bound
+### 9.3. Generic Overrides in Kotlin Must Also Consider Bounds
 
-Khi implement một Java generic API, Kotlin cần giữ ràng buộc non-null/nullable mà type parameter của API công bố.
+When implementing a Java generic API, Kotlin needs to preserve the non-null/nullable constraints published by the API's type parameters.
 
-Đừng đổi mọi T thành T? hoặc thêm `!!` ở mọi chỗ chỉ để làm hết lỗi. Cần xác định:
+Do not turn every `T` into `T?` or insert `!!` everywhere just to eliminate errors. Determine:
 
-- Java declaration có default scope nào.
-- Type argument có cho phép null không.
-- Bound ở interface và implementation có tương thích không.
-- Kết quả nullable có cần đổi hợp đồng hay xử lý absence.
+- Which default scope the Java declaration has.
+- Whether the type argument permits null.
+- Whether bounds on the interface and implementation are compatible.
+- Whether a nullable result requires changing the contract or handling absence.
 
-Một `!!` có thể chỉ dời lỗi từ compile time sang runtime mà không giải quyết nguồn dữ liệu null.
+A `!!` may simply shift the failure from compile time to runtime without addressing the source of null data.
 
-## 10. Kiểm tra runtime của repository khác static nullness analysis
+## 10. Repository Runtime Checks Differ from Static Nullness Analysis
 
-### 10.1. JSpecify không tự instrument mọi method
+### 10.1. JSpecify Does Not Automatically Instrument Every Method
 
-JSpecify định nghĩa annotation và semantics. Muốn Java build từ chối các vi phạm, cần một checker/tooling được cấu hình phù hợp. IDE diagnostic và lỗi build cũng là hai mức thực thi khác nhau.
+JSpecify defines annotations and semantics. For a Java build to reject violations, a properly configured checker/tooling is required. IDE diagnostics and build errors are also two different levels of enforcement.
 
-Plain javac không tự biến tất cả khai báo non-null thành câu lệnh kiểm tra null ở đầu method. Một method tự viết vẫn phải thực hiện đúng hợp đồng mà nó công bố.
+Plain `javac` does not automatically convert every non-null declaration into null checks at the start of a method. Hand-written methods must still honor the contracts they publish.
 
-Ở phía Spring Data, repository infrastructure có thể đọc metadata và thêm kiểm tra phù hợp cho lời gọi. Đây là hành vi của framework, không phải tác dụng tự thân của annotation JSpecify trên bất kỳ object nào.
+On the Spring Data side, repository infrastructure can read metadata and add appropriate invocation checks. That is framework behavior, not an intrinsic effect of JSpecify annotations on arbitrary objects.
 
-### 10.2. Validator không phải deep validator của toàn object graph
+### 10.2. The Validator Is Not a Deep Validator of the Entire Object Graph
 
-Trong implementation 4.0.0, NullnessMethodInvocationValidator kiểm tra đối số lời gọi và kết quả trả về theo nullness được xác định. Cơ chế đó không phải một phép duyệt đệ quy mọi field, phần tử list hoặc payload tương lai của publisher. [NullnessMethodInvocationValidator 4.0.0](https://github.com/spring-projects/spring-data-commons/blob/4.0.0/src/main/java/org/springframework/data/util/NullnessMethodInvocationValidator.java).
+In the 4.0.0 implementation, `NullnessMethodInvocationValidator` checks invocation arguments and return values according to resolved nullness. That mechanism is not a recursive traversal of every field, list element, or future publisher payload. [NullnessMethodInvocationValidator 4.0.0](https://github.com/spring-projects/spring-data-commons/blob/4.0.0/src/main/java/org/springframework/data/util/NullnessMethodInvocationValidator.java).
 
-Vì vậy:
+Therefore:
 
-| Quan sát | Chưa đủ để kết luận |
+| Observation | Insufficient to Conclude |
 | --- | --- |
-| Repository trả List không null | Mọi phần tử và field bên trong đều hợp lệ |
-| Repository trả Optional không null | Optional luôn có giá trị |
-| Method trả Mono không null | Query đã chạy hoặc publisher sẽ phát một entity |
-| Domain object không null | Các property bắt buộc trong store đều đúng |
-| Static checker không báo lỗi | Không có boundary chưa annotate hoặc dữ liệu cũ sai hợp đồng |
+| Repository returns a non-null List | Every element and inner field is valid |
+| Repository returns a non-null Optional | The Optional always holds a value |
+| Method returns a non-null Mono | The query already ran or the publisher will emit an entity |
+| Domain object is non-null | All required properties in the store are valid |
+| Static checker reports no errors | There are no unannotated boundaries or legacy data violating the contract |
 
-Muốn kiểm tra payload, mapping và dữ liệu nguồn, cần test ở đúng tầng.
+To validate payloads, mapping, and source data, tests are needed at the appropriate layer.
 
-### 10.3. Scope của JSpecify không tự bằng điều kiện kích hoạt proxy validator
+### 10.3. JSpecify Scope Does Not Equal Proxy Validator Activation Condition
 
-JSpecify định nghĩa NullMarked ở nhiều scope. Điều kiện một phiên bản Spring Data dùng để gắn validator vào repository proxy là một chi tiết tích hợp cần kiểm chứng riêng.
+JSpecify defines `NullMarked` at multiple scopes. The condition a Spring Data version uses to attach a validator to a repository proxy is an integration detail that must be verified separately.
 
-Ví dụ triển khai package-info ở package repository bám theo hướng dẫn và là một cách khai báo rõ ràng cho cả công cụ lẫn hạ tầng. Nếu chỉ annotate một class/method ở vị trí khác, không tự suy rằng mọi đường runtime validation tương ứng đã được bật giống hệt.
+Implementing `package-info` in the repository package follows the guide and is an explicit declaration for both tools and infrastructure. If you only annotate a class/method elsewhere, do not assume every corresponding runtime validation path is enabled identically.
 
-RepositoryFactorySupport 4.0.0 chọn việc thêm validator dựa trên khả năng hỗ trợ của hạ tầng nullness. Test cần đi qua repository proxy nếu muốn chứng minh cơ chế đó hoạt động. [RepositoryFactorySupport 4.0.0](https://github.com/spring-projects/spring-data-commons/blob/4.0.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java).
+`RepositoryFactorySupport` 4.0.0 decides whether to add the validator based on nullness infrastructure support. Tests must go through the repository proxy if you want to prove that mechanism operates. [RepositoryFactorySupport 4.0.0](https://github.com/spring-projects/spring-data-commons/blob/4.0.0/src/main/java/org/springframework/data/repository/core/support/RepositoryFactorySupport.java).
 
-### 10.4. Các bản 3.x không phải một khối implementation bất biến
+### 10.4. 3.x Releases Are Not a Single Immutable Implementation Block
 
-Dòng 3.5 có thay đổi tổ chức các class validator so với các dòng trước. Khi viết extension chạm vào API hạ tầng hoặc kỳ vọng chính xác một exception, cần xét bản thực tế.
+The 3.5 line changed the organization of validator classes compared to earlier lines. When writing extensions that touch infrastructure APIs or expect a specific exception, check the actual version.
 
-Không dùng suy luận “có class tên NullnessMethodInvocationValidator nên đã có toàn bộ semantics JSpecify của 4.x”. Mã validator 3.5.0 và 4.0.0 dùng cơ chế nhận diện không hoàn toàn giống nhau. [Validator 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/util/NullnessMethodInvocationValidator.java).
+Do not reason that "because a class named `NullnessMethodInvocationValidator` exists, all 4.x JSpecify semantics are already present." The validator code in 3.5.0 and 4.0.0 uses detection mechanisms that are not completely identical. [Validator 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/util/NullnessMethodInvocationValidator.java).
 
-Việc dùng JSpecify cho API ứng dụng, khả năng đọc annotation của compiler và khả năng framework thực thi runtime là ba điều cần được đối chiếu riêng khi migration theo từng bước.
+Using JSpecify in application APIs, compiler annotation reading, and framework runtime enforcement are three things that must be verified separately during a staged migration.
 
-## 11. NullUnmarked hỗ trợ chuyển dần, không có nghĩa “mọi thứ nullable”
+## 11. NullUnmarked Supports Gradual Migration, Not "Everything Is Nullable"
 
-Nếu chưa thể đối chiếu đầy đủ một vùng legacy, JSpecify cung cấp NullUnmarked để quay lại trạng thái unspecified nullness cho các type usage không annotate trong scope đó.
+If a legacy area cannot be fully reconciled yet, JSpecify provides `NullUnmarked` to revert to unspecified nullness for unannotated type usages in that scope.
 
 ~~~java
 import org.jspecify.annotations.NullUnmarked;
@@ -534,13 +534,13 @@ public interface LegacyNameSource {
 }
 ~~~
 
-Chữ ký trên chưa hứa rằng kết quả luôn non-null, cũng chưa công bố rõ một hợp đồng nullable như `@Nullable String`. Đây là vùng thiếu thông tin nullness, không phải tập hợp mọi declaration đều được xem như đã annotate Nullable.
+The signature above neither promises the result is always non-null nor explicitly publishes a nullable contract like `@Nullable String`. It represents an area lacking nullness information, not a declaration that everything should be treated as annotated `@Nullable`.
 
-NullMarked và NullUnmarked được áp dụng theo scope bao gần nhất. Chúng phục vụ migration từng phần, nhưng cần theo dõi vùng chưa hoàn thiện thay vì dùng NullUnmarked khắp nơi để tránh diagnostic. [NullUnmarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullUnmarked.html).
+`NullMarked` and `NullUnmarked` apply according to the innermost enclosing scope. They support incremental migration, yet unfinished areas must be tracked rather than scattering `NullUnmarked` everywhere to avoid diagnostics. [NullUnmarked API](https://jspecify.dev/docs/api/org/jspecify/annotations/NullUnmarked.html).
 
-### 11.1. Đặt một boundary rõ ràng trước API mới
+### 11.1. Place a Clear Boundary Before New APIs
 
-Ví dụ adapter của ứng dụng chủ động định nghĩa lại kết quả:
+Example of an application adapter deliberately redefining the result:
 
 ~~~java
 import java.util.Objects;
@@ -569,255 +569,255 @@ public final class NameReader {
 }
 ~~~
 
-API mới nói rõ:
+The new API states clearly:
 
-- key là một đầu vào non-null theo hợp đồng.
-- Kết quả có thể null.
-- Chuỗi blank được đổi thành absence theo một quyết định của adapter.
+- `key` is a non-null input by contract.
+- The result may be null.
+- Blank strings are converted into absence by an adapter decision.
 
-Đó là logic ứng dụng, không phải hành vi tự sinh của NullMarked. Quyết định blank thành null cũng cần đúng yêu cầu nghiệp vụ; không áp nó cho mọi dữ liệu chỉ để tiện migration.
+That is application logic, not an automatic behavior of `NullMarked`. Turning blank into null must also match business requirements; do not apply it to all data merely for migration convenience.
 
-### 11.2. Không trộn annotation chỉ theo tên ngắn
+### 11.2. Do Not Mix Annotations by Short Name Alone
 
-Trong giai đoạn chuyển dần, các package có thể đang dùng hai hệ annotation khác nhau. Cần biết từng import thuộc hệ nào.
+During gradual migration, packages may use two different annotation systems. Know which system each import belongs to.
 
-Hai import cùng tên Nullable trong một compilation unit có thể gây mơ hồ. Ngay cả khi code compile được, một import cũ còn sót lại cũng có thể khiến vị trí annotation được hiểu khác ý định mới.
+Two imports both named `Nullable` in one compilation unit can create ambiguity. Even if the code compiles, a leftover legacy import can cause annotation placement to be interpreted differently from the new intent.
 
-Không thêm cả Spring Nullable và JSpecify Nullable lên cùng một declaration để “chắc chắn mọi công cụ đều hiểu”. Hãy chọn hợp đồng có chủ đích và kiểm tra toolchain thực tế của package đó.
+Do not place both Spring `Nullable` and JSpecify `Nullable` on the same declaration "just to be sure every tool understands." Choose a contract intentionally and inspect the actual toolchain of that package.
 
-## 12. Hợp đồng dữ liệu cần được đối chiếu riêng
+## 12. Data Contracts Must Be Reconciled Separately
 
-### 12.1. Java nullable, Kotlin nullable và schema là ba góc nhìn
+### 12.1. Java Nullable, Kotlin Nullable, and Schema Are Three Perspectives
 
-Giả sử dữ liệu cũ có displayName null. Một model Java/Kotlin mới công bố displayName non-null có thể làm lộ vấn đề khi materialize, kể cả khi caller không bao giờ truyền null vào repository.
+Suppose legacy data has a null `displayName`. A new Java/Kotlin model declaring `displayName` non-null can expose a failure during materialization, even if callers never pass null into the repository.
 
-Cần hỏi:
+Ask:
 
-1. Null đó hợp lệ trong nghiệp vụ hay dữ liệu không hợp lệ?
-2. Schema hiện tại có cho phép null không?
-3. Query có select đúng field/alias không?
-4. Converter hoặc constructor nào đang tạo object?
-5. Hợp đồng mới cần nullable, migration dữ liệu hay từ chối dữ liệu?
+1. Is that null valid in the business domain or invalid data?
+2. Does the current schema permit null?
+3. Does the query select the right fields/aliases?
+4. Which converter or constructor creates the object?
+5. Does the new contract require nullable, data migration, or rejecting the data?
 
-Thêm JSpecify Nullable không sửa schema. Đặt cột NOT NULL cũng không tự cập nhật chữ ký API mà caller đang đọc.
+Adding JSpecify `Nullable` does not alter the schema. Adding a `NOT NULL` column does not automatically update the API signatures callers read.
 
-Nếu dùng annotation mapping để sinh DDL trong một môi trường, vẫn phải xác nhận schema thực tế ở môi trường dùng migration riêng. Nullness của Java API không thay bằng chứng dữ liệu đã được migrate.
+If mapping annotations are used to generate DDL in one environment, you still need to confirm the actual schema in environments using separate migrations. Java API nullness does not substitute for proof that data was migrated.
 
-### 12.2. ID, version và auditing có vòng đời
+### 12.2. ID, Version, and Auditing Have Lifecycles
 
-Trong Spring Data, một số metadata có thể chưa có giá trị ở một giai đoạn của entity:
+In Spring Data, some metadata may not have a value yet at a given stage of an entity's lifecycle:
 
-| Property | Câu hỏi cần đối chiếu |
+| Property | Question to Verify |
 | --- | --- |
-| ID do store cấp | Trước save có null không, sau save lấy giá trị từ instance nào? |
-| Version | Trạng thái entity mới được module nhận diện như thế nào? |
-| Created/modified date | Callback/auditing cấp giá trị ở thời điểm nào? |
-| Auditor | Có trường hợp không xác định được actor không? |
-| Field legacy mới thêm | Dữ liệu cũ thiếu field có được đọc hợp lệ không? |
+| Store-generated ID | Is it null before save, and from which instance is the value read after save? |
+| Version | How does the module detect new entity state? |
+| Created/modified date | When do callbacks/auditing populate the value? |
+| Auditor | Can there be cases where no actor is identifiable? |
+| Newly added legacy field | Can old data missing the field be read validly? |
 
-Đừng đổi Long nullable thành long với default 0 chỉ để bỏ nullable warning. Điều đó có thể làm thay đổi trạng thái persistence hoặc ý nghĩa nghiệp vụ.
+Do not change a nullable `Long` to primitive `long` with default `0` just to suppress nullable warnings. Doing so can alter persistence state or business semantics.
 
-Với model bất biến, kết quả save có thể là instance cần dùng để đọc ID/version đã cấp. Một field chưa đổi trên object đầu vào không tự là bằng chứng nullability mới sai.
+With immutable models, the return value of `save` may be the instance needed to read the assigned ID/version. An unchanged field on the input object does not by itself prove the new nullability is wrong.
 
-Hợp đồng cần phản ánh các trạng thái mà ứng dụng thực sự cho phép. Có thể tách kiểu dữ liệu đầu vào và kiểu snapshot sau lưu nếu đó là thiết kế rõ ràng hơn việc một type cố diễn đạt mọi giai đoạn.
+Contracts must reflect the states the application genuinely permits. You can separate an input data type from a post-save snapshot type if that yields a clearer design than one type trying to represent every stage.
 
-### 12.3. Projection và DTO cũng phải phản ánh nguồn dữ liệu
+### 12.3. Projections and DTOs Must Also Reflect the Data Source
 
-Một projection đọc field nullable không tự trở thành an toàn chỉ vì repository method có kết quả outer non-null.
+A projection reading a nullable field does not become safe merely because the repository method has a non-null outer result.
 
-Nếu một query không select đủ column, thêm Nullable vào DTO có thể che lỗi query thay vì biểu đạt dữ liệu hợp lệ. Cần phân biệt:
+If a query fails to select enough columns, adding `Nullable` to the DTO can mask a query bug instead of representing valid data. Distinguish:
 
 ~~~text
-Field được chọn và giá trị thật sự null
-    khác
-Field không được query cung cấp
-    khác
-Converter hoặc alias mapping không đúng
+Field selected and its actual value is null
+    differs from
+Field not provided by the query
+    differs from
+Incorrect converter or alias mapping
 ~~~
 
-Mỗi trường hợp có hướng sửa khác nhau.
+Each case has a different fix.
 
-## 13. Dependency và công cụ phải đọc cùng hợp đồng
+## 13. Dependencies and Tools Must Read the Same Contract
 
-JSpecify được phát hành dưới artifact `org.jspecify:jspecify`; tài liệu dùng phiên bản annotation 1.0.0 làm ví dụ. Khi dự án có dependency management, cần đối chiếu với tổ hợp đã được quản lý thay vì tự nâng riêng một thành phần framework.
+JSpecify is published under the artifact `org.jspecify:jspecify`; documentation uses annotation version 1.0.0 as an example. When a project uses dependency management, align with the managed combination instead of upgrading a single framework component on its own.
 
-Hướng dẫn JSpecify khuyến nghị không giấu annotation khỏi consumer và giữ annotation khả dụng ở runtime. Với thư viện công bố API, classpath của consumer quan trọng không kém classpath biên dịch nội bộ. [Using JSpecify annotations](https://jspecify.dev/docs/using/).
+The JSpecify guide recommends not hiding annotations from consumers and keeping annotations available at runtime. For libraries exposing APIs, the consumer classpath is just as important as the internal compilation classpath. [Using JSpecify annotations](https://jspecify.dev/docs/using/).
 
-Cần xác định:
+Identify:
 
-| Thành phần | Điều cần biết |
+| Component | What You Need to Know |
 | --- | --- |
-| Java compiler/checker | Có thực hiện nullness analysis không, phạm vi nào? |
-| IDE | Có cùng cách đọc JSpecify với build không? |
-| Kotlin compiler | Phiên bản và mức diagnostic cho JSR-305/JSpecify |
-| Spring Data/Framework | Runtime có đọc metadata và kích hoạt validator phù hợp không? |
-| Library artifact | Annotation/default scope có được giữ và nhìn thấy ở consumer không? |
-| Native/AOT artifact | Các đường kiểm tra và mapping cần thiết có được kiểm chứng không? |
+| Java compiler/checker | Does it perform nullness analysis, and over what scope? |
+| IDE | Does it read JSpecify the same way as the build? |
+| Kotlin compiler | Version and diagnostic level for JSR-305/JSpecify |
+| Spring Data/Framework | Does runtime read metadata and activate the appropriate validator? |
+| Library artifact | Are annotations and default scopes preserved and visible to consumers? |
+| Native/AOT artifact | Have required checks and mappings been verified? |
 
-Một build Java sạch trong khi IDE còn cảnh báo có thể chỉ là build chưa bật checker. Một consumer Kotlin lỗi sau khi nâng thư viện có thể đang đọc một hợp đồng chính xác hơn trước đó.
+A clean Java build while the IDE still warns may simply mean the build has not enabled a checker. A Kotlin consumer failing after a library upgrade may be reading a more accurate contract than before.
 
-Nếu mã tự đọc annotation bằng reflection, hãy nhớ annotation type-use có thể cần được đọc từ AnnotatedType thay vì chỉ từ declaration annotation. Không viết một scanner chỉ tìm annotation tên Nullable trên method rồi cho rằng nó đã hỗ trợ đầy đủ JSpecify generics và arrays.
+If custom code reads annotations via reflection, remember type-use annotations may need to be read from `AnnotatedType` rather than only from declaration annotations. Do not write a scanner that only looks for an annotation named `Nullable` on methods and assume it fully supports JSpecify generics and arrays.
 
-## 14. Quy trình migration có thể kiểm chứng
+## 14. A Verifiable Migration Process
 
-### Bước 1: Chốt hai tổ hợp phiên bản cần so sánh
+### Step 1: Lock Down the Two Version Combinations to Compare
 
-Ghi nhận Spring Data, Framework, Boot nếu có, JDK, Kotlin và nullness checker thực tế.
+Record the actual Spring Data, Framework, Boot if applicable, JDK, Kotlin, and nullness checker versions.
 
-Đối với một ứng dụng hoặc thư viện có nhiều dòng hỗ trợ, phân biệt:
+For an application or library supporting multiple release lines, distinguish:
 
-- Mã nguồn nào cần compile với tổ hợp 3.x.
-- Mã nguồn/artifact nào dành cho tổ hợp 4.x.
-- Consumer Java/Kotlin nào cần được kiểm chứng.
-- Backend và các đường mapping nào thuộc phạm vi thử nghiệm.
+- Which source code must compile with the 3.x combination.
+- Which source code/artifacts target the 4.x combination.
+- Which Java/Kotlin consumers need verification.
+- Which backends and mapping paths fall within the test scope.
 
-Không suy dependency từ tên thư mục hoặc một tài liệu của phiên bản khác.
+Do not infer dependencies from folder names or documentation for another version.
 
-### Bước 2: Lập hợp đồng trước khi thay annotation
+### Step 2: Write Down the Contract Before Changing Annotations
 
-Với từng API quan trọng, xác định:
+For each important API, determine:
 
 ~~~text
-Parameter: required hay nullable?
-Return outer: required, nullable hay wrapper?
-Element/type argument: có thể null không?
-Array/container: reference có thể null không?
-Absence: empty, null hay exception?
-Data boundary: giá trị null có thể đến từ đâu?
+Parameter: required or nullable?
+Outer return: required, nullable, or wrapper?
+Element/type argument: can it be null?
+Array/container: can the reference be null?
+Absence: empty, null, or exception?
+Data boundary: where could null values originate?
 ~~~
 
-Đây là thông tin để đánh giá thay đổi, không cần tạo thêm một loại metadata runtime trong ứng dụng.
+This is information for evaluating changes, without needing to invent new runtime metadata in the application.
 
-### Bước 3: Chọn scope NullMarked có chủ đích
+### Step 3: Choose NullMarked Scopes Deliberately
 
-Bắt đầu ở package hoặc API có thể đối chiếu rõ. Kiểm tra subpackage riêng, generated code, implementation và các vùng legacy.
+Start with packages or APIs that can be reconciled clearly. Check subpackages separately, generated code, implementations, and legacy areas.
 
-Nếu dùng NullUnmarked tạm thời, giới hạn scope và chỉ rõ phần chưa có hợp đồng. Đừng đổi toàn bộ codebase sang default chặt hơn rồi thêm suppress diện rộng để qua build.
+If using `NullUnmarked` temporarily, limit its scope and clearly identify what lacks a contract. Do not flip the entire codebase to a stricter default and then add broad suppressions just to pass the build.
 
-### Bước 4: Chuyển declaration và type-use theo ý nghĩa
+### Step 4: Migrate Declarations and Type-Use Positions by Meaning
 
-Đối chiếu riêng:
+Verify separately:
 
-- Scalar parameter/return.
-- Field.
-- Collection outer và element.
-- Array/varargs outer và element.
-- Generic upper bound.
-- Interface và method override.
+- Scalar parameters/returns.
+- Fields.
+- Collection outer and elements.
+- Array/varargs outer and elements.
+- Generic upper bounds.
+- Interfaces and method overrides.
 
-Mảng là trường hợp dễ đổi semantics khi chỉ thay import. Generic là trường hợp dễ làm sai quan hệ giữa các type khi sửa theo cảm tính.
+Arrays are where simply swapping imports easily changes semantics. Generics are where intuitive edits easily break type relationships.
 
-### Bước 5: Sửa implementation và caller
+### Step 5: Update Implementations and Callers
 
-Thay đổi cần thiết có thể gồm:
+Necessary changes may include:
 
-- Xử lý nullable result tại caller.
-- Dùng Optional/empty representation đúng API.
-- Giữ null case trong implementation override.
-- Sửa converter hoặc query không cung cấp đủ dữ liệu.
-- Chuẩn hóa hoặc migrate dữ liệu khi invariant thật sự yêu cầu.
-- Điều chỉnh generic bound theo hợp đồng, không dùng raw type để né kiểm tra.
+- Handling nullable results at callers.
+- Using the right `Optional`/empty representation for the API.
+- Preserving null cases in overriding implementations.
+- Fixing converters or queries that do not supply complete data.
+- Normalizing or migrating data when invariants genuinely require it.
+- Adjusting generic bounds to match the contract instead of using raw types to bypass checks.
 
-Không thêm một giá trị mặc định giả chỉ để biến null thành object hợp lệ. Ví dụ, tự sinh thời điểm tạo lúc đọc không bảo toàn auditing lịch sử.
+Do not invent a fake default value just to turn null into a valid object. For example, generating a creation timestamp on read does not preserve auditing history.
 
-### Bước 6: Chạy các tầng kiểm chứng khác nhau
+### Step 6: Run Different Verification Layers
 
-| Tầng | Điều được kiểm chứng |
+| Layer | What Is Verified |
 | --- | --- |
-| Static analysis Java | Implementation và call site tuân theo annotation |
-| Compile consumer Kotlin | Nullable/non-null/generic được nhìn đúng |
-| Unit test | Logic xử lý null/absence của helper/adapter |
-| Repository integration | Proxy, query, wrapper và mapping theo store |
-| Data migration test | Dữ liệu cũ chuyển sang hợp đồng mới đúng |
-| AOT/native test khi thuộc phạm vi | Artifact được tối ưu vẫn giữ hành vi cần thiết |
+| Java static analysis | Implementations and call sites obey annotations |
+| Kotlin consumer compilation | Nullable/non-null/generics are interpreted properly |
+| Unit tests | Null/absence handling logic in helpers/adapters |
+| Repository integration | Proxies, queries, wrappers, and mapping per store |
+| Data migration tests | Legacy data transitions cleanly to the new contract |
+| AOT/native tests when in scope | Optimized artifacts retain required behavior |
 
-Một tầng qua không thay thế tầng khác. Các bước này mô tả công việc migration khi áp dụng vào dự án; không phải báo cáo đã chạy cho các đoạn minh họa trong bài.
+Passing one layer does not replace another. These steps describe migration work when applied to a project; they are not a report that the illustrative snippets in this lesson were executed.
 
-## 15. Ma trận kiểm thử nullability cho repository và consumer
+## 15. Nullability Test Matrix for Repositories and Consumers
 
-Một bộ test hữu ích cần phản ánh hợp đồng đã chọn:
+A useful test suite should reflect the chosen contracts:
 
-| Tình huống | Kỳ vọng cần xác định |
+| Scenario | Expectation to Verify |
 | --- | --- |
-| Parameter non-null nhận giá trị hợp lệ | Query đi đúng đường |
-| Parameter nullable nhận null | Hợp đồng chấp nhận và query có semantics đúng |
-| Parameter non-null bị truyền null từ boundary Java | Runtime từ chối tại đúng tầng khi validator được áp dụng |
-| Query không có kết quả, return nullable | Trả null theo hợp đồng |
-| Query không có kết quả, return Optional | Trả Optional.empty |
-| Query không có kết quả, return bắt buộc | Báo lỗi theo cấu hình/phiên bản được kiểm chứng |
-| Collection không có phần tử | Trả collection rỗng theo API repository |
-| Collection có phần tử null | Được chấp nhận hay từ chối ở tầng đã xác định |
-| Mảng null và mảng có phần tử null | Không nhầm hai hợp đồng type-use |
-| Override của fragment/converter | Giữ đúng parameter và return contract |
-| Consumer Kotlin dùng kết quả nullable | Compiler yêu cầu xử lý phù hợp |
-| Dữ liệu cũ có field null/thiếu | Mapping và chính sách migration đúng |
+| Non-null parameter receives valid value | Query takes the expected path |
+| Nullable parameter receives null | Contract accepts it and query has expected semantics |
+| Non-null parameter passed null from Java boundary | Runtime rejects at the right layer when validator applies |
+| Query with no result, nullable return | Returns null per contract |
+| Query with no result, Optional return | Returns Optional.empty |
+| Query with no result, required return | Throws error per verified configuration/version |
+| Collection with no elements | Returns empty collection per repository API |
+| Collection containing null elements | Accepted or rejected at the designated layer |
+| Null array vs. array with null elements | Two type-use contracts are not confused |
+| Fragment/converter overrides | Parameter and return contracts are preserved |
+| Kotlin consumer using nullable result | Compiler requires appropriate handling |
+| Legacy data with null/missing fields | Mapping and migration policy behave properly |
 
-### 15.1. Test compile và test runtime có cách tạo input khác nhau
+### 15.1. Compile Tests and Runtime Tests Construct Inputs Differently
 
-Một negative compile test cố ý truyền nullable vào parameter non-null sẽ không thuộc cùng tập source cần build thành công bình thường.
+A negative compile test that intentionally passes nullable to a non-null parameter will not belong to the same source set expected to build cleanly.
 
-Tương tự, test runtime muốn đưa null từ boundary Java vào repository phải được tổ chức sao cho kiểm tra tĩnh không chặn chính fixture âm đó trước khi test chạy.
+Similarly, a runtime test intending to pass null from a Java boundary into a repository must be structured so static checks do not block that negative fixture before the test runs.
 
-Đừng tắt checker toàn dự án chỉ để tạo một test âm. Dùng fixture kiểm thử hoặc boundary được thiết kế cho mục tiêu đó, rồi vẫn kiểm tra chính sách production đúng phạm vi.
+Do not disable the checker across the entire project just to create one negative test. Use a test fixture or boundary designed for that purpose while still checking production policies within their proper scope.
 
-### 15.2. Không chỉ assert loại exception chung chung
+### 15.2. Do Not Assert Only a Generic Exception Type
 
-Một assertion “có RuntimeException” có thể qua vì lỗi kết nối hoặc mapping, không phải vì vi phạm nullability.
+An assertion checking "some `RuntimeException`" can pass due to a connection or mapping error rather than a nullability violation.
 
-Cần xác định:
+Identify:
 
-- Lời gọi nào được test thực sự đi qua proxy.
-- Điều kiện đầu vào/fixture nào tạo ra null.
-- Lỗi đến từ validator, converter, constructor hay store.
-- Kết quả absent có được biểu diễn đúng cách không.
+- Which invocation under test actually goes through the proxy.
+- Which input/fixture condition produces null.
+- Whether the error comes from the validator, converter, constructor, or store.
+- Whether absent results are represented appropriately.
 
-Nếu code bắt một exception cụ thể của Spring Data, đối chiếu phiên bản và đường thực thi thay vì suy từ một class validator dùng chung. Một subclass hoặc module có thể quyết định loại lỗi cuối cùng mà caller nhận.
+If code catches a specific Spring Data exception, verify against the exact version and execution path instead of assuming from a shared validator class. A subclass or module can determine the final error type the caller receives.
 
-## 16. AOT và native: cùng hợp đồng, thêm một môi trường cần kiểm chứng
+## 16. AOT and Native: Same Contract, One More Environment to Verify
 
-Spring AOT phân tích application context ở build time và đưa một phần discovery/decision logic ra trước runtime. Nó không tự chứng minh mọi giá trị đầu vào và dữ liệu store sẽ tuân thủ annotation nullness. [Spring AOT overview](https://docs.spring.io/spring-framework/reference/core/aot.html).
+Spring AOT analyzes the application context at build time and shifts part of discovery/decision logic ahead of runtime. It does not prove all input values and store data will comply with nullness annotations. [Spring AOT overview](https://docs.spring.io/spring-framework/reference/core/aot.html).
 
-Do đó:
+Therefore:
 
-- AOT processing thành công không thay cho static nullness analysis.
-- Static analysis thành công không thay cho kiểm thử mapping ở native artifact.
-- Annotation JSpecify không tự tạo runtime hints cho mọi đoạn reflection tự viết.
-- Một thư viện hỗ trợ JVM thông thường chưa tự có bằng chứng hành vi đầy đủ trên native image.
+- Successful AOT processing does not replace static nullness analysis.
+- Successful static analysis does not replace mapping tests on the native artifact.
+- JSpecify annotations do not automatically generate runtime hints for arbitrary custom reflection.
+- A library supporting normal JVM execution does not automatically carry full behavioral proof on native image.
 
-Nếu ứng dụng thuộc phạm vi AOT/native, chạy lại các tình huống null/absence quan trọng trên artifact tương ứng: required parameter, nullable result, Optional.empty, collection rỗng, DTO có field nullable và custom converter.
+If the application falls within AOT/native scope, re-run key null/absence scenarios on the corresponding artifact: required parameters, nullable results, `Optional.empty`, empty collections, DTOs with nullable fields, and custom converters.
 
-Nếu chỉ native artifact lỗi, hãy xác định metadata/reflective access nào thực sự cần trước khi thay đổi hợp đồng null. Không thêm Nullable lên mọi field để che một lỗi cấu hình AOT.
+If only the native artifact fails, identify what metadata or reflective access is actually needed before changing null contracts. Do not add `Nullable` to every field to mask an AOT configuration error.
 
-## 17. Các lỗi migration thường gặp
+## 17. Common Migration Mistakes
 
-| Biểu hiện | Nguyên nhân cần xét | Hướng xử lý |
+| Symptom | Cause to Examine | Resolution |
 | --- | --- | --- |
-| Đổi import xong mảng có nghĩa khác | Nullable chuyển từ declaration sang type-use | Đặt annotation đúng array level |
-| Package con vẫn có platform type | Default không tự lan theo tên package | Kiểm tra scope của package con |
-| Override mới bị cảnh báo | Parameter/return contract không còn khớp | Giữ đúng nullness của API cha |
-| List không null nhưng caller lỗi ở phần tử | Outer và element nullness bị gộp | Đối chiếu type argument và dữ liệu |
-| Generic extension không compile | Bound của extension và API không tương thích | Sửa bound theo semantics |
-| Kotlin cần xử lý nullable sau nâng phiên bản | Thông tin nullness được đọc rõ hơn | Sửa call site hoặc sửa contract sai |
-| Java build không báo vi phạm rõ ràng | Build chưa dùng checker tương ứng | Đối chiếu tooling, không suy từ javac |
-| NullUnmarked dùng như Nullable | Unspecified bị hiểu thành cho phép null rõ ràng | Hoàn thiện hợp đồng theo scope |
-| Runtime vẫn nhận payload không hợp lệ | Validator chỉ kiểm tra boundary nhất định | Kiểm tra mapping và nội dung dữ liệu |
-| Test qua nhưng dữ liệu cũ không đọc được | Fixture chưa có null/missing legacy | Bổ sung migration/mapping scenario |
+| Array changes meaning after swapping import | Nullable shifted from declaration to type-use | Place annotation at the right array level |
+| Subpackage still has platform types | Defaults do not propagate by package name | Check subpackage scope |
+| New override triggers warnings | Parameter/return contract no longer matches | Preserve parent API nullness |
+| List is non-null but caller fails on elements | Outer and element nullness were conflated | Reconcile type arguments and data |
+| Generic extension fails to compile | Extension bounds conflict with API | Fix bounds according to semantics |
+| Kotlin needs nullable handling after upgrade | Nullness info is read more accurately | Fix call sites or fix incorrect contracts |
+| Java build reports no clear violations | Build has not enabled a checker | Verify tooling rather than inferring from javac |
+| NullUnmarked treated as Nullable | Unspecified interpreted as explicitly nullable | Complete contracts per scope |
+| Runtime still receives invalid payloads | Validator only checks certain boundaries | Check mapping and data contents |
+| Tests pass yet legacy data cannot be read | Fixtures lack legacy null/missing values | Add migration/mapping scenarios |
 
-Việc deprecate annotation cũ không có nghĩa mọi code cũ lập tức biến mất hoặc mọi metadata cũ bị framework bỏ qua. Nó xác định hướng API mới; migration vẫn phải dựa vào semantics và tổ hợp phiên bản cụ thể.
+Deprecating legacy annotations does not mean all old code immediately disappears or all legacy metadata is ignored by the framework. It defines the new API direction; migration must still rely on semantics and the specific version combination.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check Questions
 
-1. NonNullApi khác NullMarked về phạm vi thông tin nào?
-2. Vì sao đổi import Nullable chưa đủ để giữ hợp đồng của mảng?
-3. List<@Nullable Account> khác @Nullable List<Account> như thế nào?
-4. NullUnmarked có đồng nghĩa mọi parameter và return đều nullable rõ ràng không?
-5. Vì sao một generic T phải được đọc cùng upper bound?
-6. Khi override một parameter nullable, bỏ annotation dưới NullMarked có thể gây vấn đề gì?
-7. JSR-305 compiler option có tự điều khiển JSpecify diagnostic của Kotlin không?
-8. Một repository trả collection không null chưa chứng minh gì về từng phần tử?
-9. Vì sao JSpecify không thay cho schema NOT NULL hoặc kiểm thử dữ liệu cũ?
-10. Khi nào ID/version/auditing cần nullable theo vòng đời thay vì thêm default giả?
-11. AOT processing thành công chưa chứng minh những gì về nullability?
-12. Cần những lớp bằng chứng nào để kết luận migration 3.x sang 4.x giữ đúng hợp đồng?
+1. How does `NonNullApi` differ from `NullMarked` in information scope?
+2. Why is changing the `Nullable` import insufficient to preserve an array contract?
+3. How does `List<@Nullable Account>` differ from `@Nullable List<Account>`?
+4. Does `NullUnmarked` mean every parameter and return value is explicitly nullable?
+5. Why must a generic `T` be read alongside its upper bound?
+6. When overriding a nullable parameter, what problem can omitting the annotation under `NullMarked` cause?
+7. Does the JSR-305 compiler option automatically control Kotlin's JSpecify diagnostics?
+8. What does a repository returning a non-null collection fail to prove about individual elements?
+9. Why does JSpecify not replace `NOT NULL` schemas or legacy data testing?
+10. When should ID/version/auditing be nullable by lifecycle instead of adding a fake default?
+11. What does successful AOT processing fail to prove about nullability?
+12. Which layers of evidence are needed to conclude that a 3.x-to-4.x migration preserves contracts?
 
-Đối chiếu nullability khi chuyển phiên bản cần giữ nguyên ý nghĩa của API và dữ liệu, đồng thời tận dụng độ chính xác của JSpecify ở type-use. Scope rõ ràng, implementation đúng hợp đồng, consumer Kotlin được kiểm tra và test qua repository/store thực tế giúp tránh một migration chỉ thay annotation trên bề mặt.
+Reconciling nullability during a version transition requires preserving API and data meaning while leveraging JSpecify's precision at type-use positions. Clear scopes, contract-compliant implementations, verified Kotlin consumers, and tests through real repositories/stores prevent a migration that only swaps annotations on the surface.

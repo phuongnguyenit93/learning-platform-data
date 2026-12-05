@@ -1,56 +1,56 @@
-# Kiểm thử chính factory để tránh danh tính giả lập không hợp lệ
+# Testing the Factory Itself to Prevent Invalid Mock Identities
 
-## 1. Vì sao cần kiểm thử factory riêng?
+## 1. Why Test the Factory Separately?
 
-Một custom `WithSecurityContextFactory` là nơi chuyển tham số annotation hoặc fixture thành `Authentication` và `SecurityContext`. Nếu factory ánh xạ sai `userId`, `tenantId`, principal, authorities hoặc trạng thái authentication, mọi test dùng annotation đó có thể cho kết quả sai. Test HTTP có thể trả `403` dù policy đúng, hoặc nguy hiểm hơn, trả `200` vì fixture vô tình cấp thêm quyền.
+A custom `WithSecurityContextFactory` is where annotation parameters or fixtures become an `Authentication` and a `SecurityContext`. If the factory mis-maps `userId`, `tenantId`, the principal, authorities, or authentication state, every test using that annotation can produce misleading results. HTTP tests may return `403` even when the policy is right—or worse, return `200` because the fixture accidentally grants extra permissions.
 
-Khi chỉ kiểm tra endpoint, khó biết lỗi đến từ factory, method security, filter chain hay policy nghiệp vụ. Vì vậy nên kiểm thử factory như một thành phần riêng: xác minh đầu vào được chuyển thành đúng danh tính, đúng quyền, đúng kiểu authentication và một context độc lập. Sau đó, một test tích hợp nhỏ xác minh Spring Security Test thực sự gọi factory và cài context trong lifecycle.
+When testing only endpoints, it is hard to tell whether a bug comes from the factory, method security, the filter chain, or domain policy. Therefore, test the factory as its own component: verify inputs turn into the right identity, permissions, authentication type, and an independent context. Then a small integration test confirms Spring Security Test actually invokes the factory and installs the context in the lifecycle.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học này giúp người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive. Ta sẽ xây dựng test cho factory, fixture hợp lệ/không hợp lệ và các ca HTTP được phép hoặc bị từ chối để tránh dùng danh tính giả lập sai.
+Within the **SPRING_SECURITY_TESTING** module, this lesson helps you verify real authentication, authorization, and HTTP protections using `spring-security-test` on Servlet and Reactive stacks. We will write tests for the factory, valid/invalid fixtures, and allowed/denied HTTP cases to avoid relying on faulty mock identities.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định hợp đồng cần kiểm tra của factory: principal, authentication type, authorities và trạng thái.
-- Viết unit test trực tiếp cho `createSecurityContext(...)` với fixture kiểm soát được.
-- Kiểm tra trường hợp user/tenant không tồn tại và bảo đảm factory thất bại rõ ràng.
-- Chứng minh mỗi lần gọi tạo `SecurityContext` và `Authentication` mới.
-- Viết integration test xác nhận `WithSecurityContextTestExecutionListener` inject factory và cài context.
-- Tách lỗi fixture khỏi lỗi authorization, rồi kiểm tra request `200`, `401`, `403`.
+- Identify the factory contract to verify: principal, authentication type, authorities, and state.
+- Write direct unit tests for `createSecurityContext(...)` with controlled fixtures.
+- Test missing user/tenant cases and ensure the factory fails clearly.
+- Prove every invocation creates a fresh `SecurityContext` and `Authentication`.
+- Write an integration test confirming `WithSecurityContextTestExecutionListener` injects the factory and installs the context.
+- Separate fixture errors from authorization denials, then test `200`, `401`, and `403` requests.
 
-## 2. Hợp đồng của factory cần được xác minh
+## 2. The Factory Contract to Verify
 
-Giả sử annotation `@WithLocalIdentity` mô tả username và tenant. Factory phải tạo một `TenantPrincipal`, giữ đúng authorities trong fixture và trả về context mới.
+Suppose `@WithLocalIdentity` specifies a username and tenant. The factory must create a `TenantPrincipal`, preserve the exact authorities from the fixture, and return a new context.
 
 ```mermaid
 flowchart TD
     A[Annotation: username + tenantId] --> B[LocalIdentityFactory]
     C[TestIdentityCatalog] --> B
-    B --> D[Kiểm tra fixture tồn tại]
-    D --> E[Principal đúng userId và tenantId]
-    E --> F[Authentication đúng trạng thái và authorities]
-    F --> G[SecurityContext mới]
+    B --> D[Verify fixture exists]
+    D --> E[Principal with right userId and tenantId]
+    E --> F[Authentication with right state and authorities]
+    F --> G[New SecurityContext]
     G --> H[Unit test factory]
     G --> I[Spring Test listener integration]
     I --> J[MockMvc / service authorization test]
 ```
 
-Các điều kiện nên kiểm tra:
+Conditions to verify:
 
-| Thành phần | Assertion cần có | Vì sao |
+| Component | Required assertions | Why |
 | --- | --- | --- |
-| Context | Không `null`; khác instance context được tạo ở lần gọi khác | Tránh cache context dùng chung |
-| Authentication | Đúng subtype mà ứng dụng mong đợi; `isAuthenticated()` đúng | Tránh fixture chỉ có username nhưng sai loại token |
-| Principal | Đúng class, `userId`, `username`, `tenantId` | Tránh ánh xạ nhầm danh tính/phạm vi |
-| Authorities | Chính xác tập quyền, không thiếu và không thừa | Tránh false positive hoặc false negative trong authorization |
-| Credentials | Không giữ mật khẩu/token nếu không cần | Hạn chế lưu dữ liệu nhạy cảm trong context test |
-| Fixture không tồn tại | Lỗi setup rõ ràng | Không biến lỗi cấu hình test thành response `403` |
-| Nhiều lần gọi | Context và authentication độc lập | Tránh state của test trước lọt sang test sau |
+| Context | Not `null`; distinct instance from contexts created on other calls | Prevent caching a shared context |
+| Authentication | Exact subtype expected by the application; `isAuthenticated()` matches | Avoid fixtures that have a username but the wrong token type |
+| Principal | Right class, `userId`, `username`, `tenantId` | Avoid mis-mapping identity/scope |
+| Authorities | Exact permission set, neither missing nor extra | Prevent false positives or false negatives in authorization |
+| Credentials | Do not retain passwords/tokens unless needed | Limit sensitive data stored in test contexts |
+| Missing fixture | Clear setup error | Do not turn test configuration errors into `403` responses |
+| Repeated calls | Independent context and authentication | Prevent previous test state from leaking into later tests |
 
-Một test factory trực tiếp không thay thế integration test. Unit test xác minh logic chuyển đổi; integration test xác minh annotation, Spring Test context và listener thực sự kết nối đúng.
+A direct factory test does not replace an integration test. Unit tests verify the conversion logic; integration tests verify the annotation, Spring Test context, and listener wire up properly.
 
-## 3. Chuẩn bị mô hình fixture tối giản
+## 3. Preparing a Minimal Fixture Model
 
-Ví dụ dùng principal trong `src/main/java/com/example/security/TenantPrincipal.java`:
+Example using a principal in `src/main/java/com/example/security/TenantPrincipal.java`:
 
 ```java
 package com.example.security;
@@ -67,7 +67,7 @@ public record TenantPrincipal(String userId, String username, String tenantId)
 }
 ```
 
-Fixture test gồm `TestIdentity.java`:
+Test fixtures include `TestIdentity.java`:
 
 ```java
 package com.example.security;
@@ -83,7 +83,7 @@ public record TestIdentity(
 }
 ```
 
-Và `TestIdentityCatalog.java`:
+And `TestIdentityCatalog.java`:
 
 ```java
 package com.example.security;
@@ -96,7 +96,7 @@ public interface TestIdentityCatalog {
 }
 ```
 
-Catalog chỉ đọc fixture. Trong unit test, ta sẽ mock catalog để kiểm soát dữ liệu trả về; trong integration test, có thể cung cấp một bean in-memory.
+The catalog only reads fixtures. In unit tests, we will mock the catalog to control returned data; in integration tests, we can supply an in-memory bean.
 
 Annotation `WithLocalIdentity.java`:
 
@@ -121,9 +121,9 @@ public @interface WithLocalIdentity {
 }
 ```
 
-## 4. Factory cần có hành vi rõ ràng và dễ kiểm thử
+## 4. A Factory Should Have Clear, Testable Behavior
 
-Đặt `LocalIdentityFactory.java` trong `src/test/java/com/example/security`:
+Place `LocalIdentityFactory.java` in `src/test/java/com/example/security`:
 
 ```java
 package com.example.security;
@@ -146,8 +146,8 @@ public final class LocalIdentityFactory
         TestIdentity identity = identityCatalog
                 .find(marker.username(), marker.tenantId())
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Không có test identity: " + marker.username()
-                                + " trong " + marker.tenantId()));
+                        "No test identity found: " + marker.username()
+                                + " in " + marker.tenantId()));
 
         TenantPrincipal principal = new TenantPrincipal(
                 identity.userId(), identity.username(), identity.tenantId());
@@ -163,13 +163,13 @@ public final class LocalIdentityFactory
 }
 ```
 
-Factory có một dependency duy nhất và không thực hiện side effect. Khi catalog không tìm thấy cặp username/tenant, factory ném `IllegalArgumentException` với thông tin đủ để sửa annotation. Khi tìm thấy, factory tạo principal mới, authentication mới và context mới.
+The factory has a single dependency and performs no side effects. When the catalog cannot find the username/tenant pair, the factory throws `IllegalArgumentException` with enough information to fix the annotation. When found, it creates a new principal, a new authentication, and a new context.
 
-Lưu ý: factory được Spring Security Test khởi tạo và autowire trong test context khi listener xử lý annotation. Trong unit test trực tiếp, ta có thể dùng Mockito `@InjectMocks` để đưa mock catalog vào field. Không tự `new LocalIdentityFactory()` rồi gọi method khi chưa thiết lập dependency.
+Note: the factory is instantiated and autowired by Spring Security Test inside the test context when the listener processes the annotation. In a direct unit test, we can use Mockito `@InjectMocks` to inject the mock catalog into the field. Do not manually call `new LocalIdentityFactory()` and invoke its method without setting up its dependency.
 
-## 5. Unit test trực tiếp `createSecurityContext(...)`
+## 5. Directly Unit Testing `createSecurityContext(...)`
 
-Unit test dưới đây kiểm tra contract của factory mà không cần khởi động server. Dùng `spring-boot-starter-test` (JUnit Jupiter, Mockito, AssertJ) và `spring-security-test` trong test dependencies.
+The unit test below checks the factory contract without starting a server. Include `spring-boot-starter-test` (JUnit Jupiter, Mockito, AssertJ) and `spring-security-test` in test dependencies.
 
 ```java
 package com.example.security;
@@ -243,11 +243,11 @@ class LocalIdentityFactoryTests {
 }
 ```
 
-Phương thức test tự đọc annotation của chính nó bằng reflection rồi truyền vào factory. Vì lớp này chỉ dùng `MockitoExtension`, annotation `@WithLocalIdentity` không được Spring Security Test listener xử lý tự động; nó đóng vai trò dữ liệu đầu vào cho unit test trực tiếp. Cách này kiểm tra factory độc lập với lifecycle.
+The test method reads its own annotation via reflection and passes it to the factory. Since this class uses only `MockitoExtension`, `@WithLocalIdentity` is not automatically processed by Spring Security Test's listener; it serves as input data for the direct unit test. This tests the factory independently of the test lifecycle.
 
-Assertion `containsExactly` có chủ đích: ngoài việc xác nhận quyền cần có, nó còn phát hiện quyền thừa. Nếu chỉ dùng `contains("invoice:read")`, fixture có thể vô tình cấp thêm `invoice:delete` mà test vẫn xanh.
+The `containsExactly` assertion is intentional: beyond confirming expected permissions, it catches excess permissions. If you only used `contains("invoice:read")`, a fixture could accidentally grant `invoice:delete` and the test would still pass.
 
-### 5.1. Kiểm tra fixture không tồn tại
+### 5.1. Testing a Missing Fixture
 
 ```java
 @Test
@@ -267,9 +267,9 @@ void missingIdentityFailsDuringSetup() throws Exception {
 }
 ```
 
-Ca này xác nhận fixture không tồn tại khiến factory thất bại trong giai đoạn setup. Không nên biến lỗi này thành `403` của controller: chưa có authentication hợp lệ để request đi vào policy. Một test `403` cần một fixture tồn tại và authentication được tạo thành công, nhưng không đủ quyền hoặc không đúng tenant.
+This case confirms a missing fixture makes the factory fail during setup. Never turn this error into a controller `403`: there is no valid authentication yet for the request to reach policy. A `403` test needs an existing fixture and a successfully created authentication that lacks permission or has the wrong tenant.
 
-### 5.2. Kiểm tra mỗi lần gọi tạo object mới
+### 5.2. Testing That Every Call Creates New Objects
 
 ```java
 @Test
@@ -293,13 +293,13 @@ void everyInvocationCreatesIndependentObjects() throws Exception {
 }
 ```
 
-Factory có thể dùng lại fixture bất biến, nhưng không dùng lại `SecurityContext`, `Authentication` hoặc principal mutable giữa các lần gọi. Test này bảo vệ ranh giới đó.
+A factory may reuse immutable fixtures, but it must never reuse `SecurityContext`, `Authentication`, or mutable principals across calls. This test guards that boundary.
 
-## 6. Integration test xác minh Spring Security Test gọi factory
+## 6. Integration Test Verifying Spring Security Test Calls the Factory
 
-Unit test trực tiếp không xác nhận listener đã tạo factory và inject bean đúng cách. Ta cần ít nhất một test tích hợp nhỏ chạy trong Spring Test context, dùng chính annotation `@WithLocalIdentity` trên phương thức.
+A direct unit test does not verify that the listener instantiates the factory and injects beans properly. We need at least one small integration test running in the Spring Test context using `@WithLocalIdentity` on the method itself.
 
-Ví dụ test configuration cung cấp catalog in-memory:
+Example test configuration supplying an in-memory catalog:
 
 ```java
 package com.example.security;
@@ -333,7 +333,7 @@ public class IdentityFactoryTestConfiguration {
 }
 ```
 
-Test kiểm tra listener và dependency injection:
+Test verifying the listener and dependency injection:
 
 ```java
 package com.example.security;
@@ -374,13 +374,13 @@ class LocalIdentityFactoryIntegrationTests {
 }
 ```
 
-Test này dùng `@SpringBootTest` để kích hoạt Spring Test integration và `WithSecurityContextTestExecutionListener`. Bean catalog được import; listener tạo factory, inject bean, gọi `createSecurityContext` và cài kết quả trước thân test. Phương thức thứ hai xác minh authentication của test trước không rò rỉ sang test method khác; không phụ thuộc thứ tự vì mỗi phương thức được listener chuẩn bị/cleanup riêng.
+This test uses `@SpringBootTest` to activate Spring Test integration and `WithSecurityContextTestExecutionListener`. The catalog bean is imported; the listener instantiates the factory, injects the bean, calls `createSecurityContext`, and installs the result before the test body. The second method verifies that the previous test's authentication does not leak into another test method; it is order-independent because each method is set up and cleaned up separately by the listener.
 
-Nếu ứng dụng có nhiều bean `TestIdentityCatalog`, hãy chỉ định `@Primary` hoặc `@Qualifier` phù hợp trong test context. Nếu dùng `@WebMvcTest`, nhớ import test configuration vì slice có thể không nạp bean này.
+If the application has multiple `TestIdentityCatalog` beans, specify `@Primary` or an appropriate `@Qualifier` in the test context. When using `@WebMvcTest`, remember to import the test configuration because the slice may not load this bean.
 
-## 7. Kiểm thử request được phép và bị từ chối
+## 7. Testing Allowed and Denied Requests
 
-Sau khi factory contract đã được kiểm tra, dùng `MockMvc` để xác minh authentication do factory tạo hoạt động với policy thực. Giả sử endpoint yêu cầu `invoice:read` và tenant khớp principal; method security và security filter chain đã được bật.
+Once the factory contract is verified, use `MockMvc` to confirm the factory-created authentication works with real policy. Assume the endpoint requires `invoice:read` and a matching tenant on the principal, with method security and the security filter chain enabled.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -424,43 +424,43 @@ class InvoiceFactoryAuthorizationTests {
 }
 ```
 
-Hai request đầu dùng cùng một identity hợp lệ, nhưng tenant yêu cầu khác nhau. Ca đầu chứng minh fixture có thể đi qua policy; ca thứ hai chứng minh policy kiểm tra phạm vi. Ca thứ ba dùng `carol`, một fixture tồn tại nhưng không có authority nào, nên request được xác thực nhưng bị policy từ chối với `403`.
+The first two requests use the same valid identity with different requested tenants. The first case proves the fixture passes policy; the second proves policy enforces scope. The third uses `carol`, an existing fixture with no authorities, so the request is authenticated yet denied by policy with `403`.
 
-Với anonymous request, không gắn `@WithLocalIdentity`; status thường là `401` nếu dùng HTTP Basic/Bearer entry point, nhưng có thể là redirect với form login. Hãy kỳ vọng theo cấu hình thật của ứng dụng.
+For anonymous requests, omit `@WithLocalIdentity`; the status is typically `401` with an HTTP Basic/Bearer entry point, though it can be a redirect with form login. Set expectations according to your application's real configuration.
 
-## 8. Lỗi thường gặp khi kiểm thử factory
+## 8. Common Errors When Testing Factories
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `NullPointerException` ở catalog | Factory được tự tạo bằng `new` hoặc Mockito chưa inject mock | Dùng `@InjectMocks` cho unit test hoặc Spring listener integration |
-| Unit test pass nhưng annotation integration fail | Factory không được Spring autowire hoặc test context thiếu bean | Kiểm tra `@SpringBootTest`, `@Import`, `@WithSecurityContext` và listener mặc định |
-| Request trả `403` dù fixture được cho là hợp lệ | Sai principal, tenant, authority hoặc method security | Assert factory output trước; sau đó kiểm tra policy và filter chain |
-| Request trả `200` khi thiếu quyền | Fixture cấp quyền thừa hoặc policy chưa được bật | Dùng assertion authorities chính xác và kiểm tra `@EnableMethodSecurity` |
-| Fixture không tồn tại nhưng test mong `403` | Factory thất bại trước khi request được thực thi | Dùng fixture tồn tại nhưng thiếu quyền để kiểm tra `403` |
-| Principal đúng nhưng controller ép kiểu lỗi | Factory tạo sai authentication/principal subtype | Assert class của `Authentication` và `getPrincipal()` |
-| Test sau thấy authentication của test trước | Context bị cache/chia sẻ hoặc cleanup bị thay thế | Tạo context mới và giữ `WithSecurityContextTestExecutionListener` |
-| Test chỉ fail khi chạy suite | Fixture static bị sửa hoặc test phụ thuộc thứ tự | Dùng fixture bất biến, tạo context mới, bỏ shared mutable state |
+| `NullPointerException` on catalog | Factory was instantiated manually with `new`, or Mockito did not inject mock | Use `@InjectMocks` in unit tests or Spring listener integration |
+| Unit test passes but annotation integration fails | Factory is not autowired by Spring or test context lacks bean | Check `@SpringBootTest`, `@Import`, `@WithSecurityContext`, and default listeners |
+| Request returns `403` despite supposedly valid fixture | Wrong principal, tenant, authority, or method security | Assert factory output first; then inspect policy and filter chain |
+| Request returns `200` when permission is missing | Fixture over-grants permissions or policy is not enabled | Use exact authority assertions and check `@EnableMethodSecurity` |
+| Fixture does not exist yet test expects `403` | Factory fails before the request executes | Use an existing fixture lacking permissions to test `403` |
+| Right principal yet controller fails to cast | Factory builds the wrong authentication/principal subtype | Assert the classes of `Authentication` and `getPrincipal()` |
+| Next test sees previous test's authentication | Context was cached/shared or cleanup was bypassed | Create a fresh context and keep `WithSecurityContextTestExecutionListener` |
+| Test fails only when running full suite | Static fixture was mutated or test depends on order | Use immutable fixtures, fresh contexts, and remove shared mutable state |
 
-Một cách debug hiệu quả là kiểm tra theo thứ tự: (1) factory trả gì, (2) listener có cài kết quả vào context không, (3) request có đi qua filter chain không, (4) policy có đánh giá đúng authority và tenant không. Trình tự này giúp khoanh vùng lỗi mà không cần thêm log hoặc sửa policy theo phỏng đoán.
+An effective debugging order is: (1) check what the factory returns, (2) check whether the listener installs it into the context, (3) check whether the request passes through the filter chain, and (4) check whether the policy evaluates the authority and tenant properly. This sequence isolates faults without adding ad-hoc logs or guessing at policy edits.
 
-## 9. Factory cho JWT/OAuth2/OIDC cũng cần test hợp đồng riêng
+## 9. Factories for JWT/OAuth2/OIDC Also Need Dedicated Contract Tests
 
-Nếu factory tạo `JwtAuthenticationToken`, `OAuth2AuthenticationToken` hoặc một subtype riêng, unit test cần kiểm tra đúng kiểu đó và dữ liệu tương ứng:
+If a factory constructs `JwtAuthenticationToken`, `OAuth2AuthenticationToken`, or a custom subtype, unit tests must check that exact type and its data:
 
-| Loại authentication | Các assertion nên có |
+| Authentication type | Assertions to include |
 | --- | --- |
-| `JwtAuthenticationToken` | Token type, subject, claims như `tenant_id`, authorities đã ánh xạ |
-| `OAuth2AuthenticationToken` | Principal `OAuth2User`, registration ID, authorities |
-| OIDC login | Principal `OidcUser`, subject, ID token claims và authorities |
-| Custom domain token | Subtype cụ thể, principal miền, authorities và trạng thái authenticated |
+| `JwtAuthenticationToken` | Token type, subject, claims such as `tenant_id`, mapped authorities |
+| `OAuth2AuthenticationToken` | `OAuth2User` principal, registration ID, authorities |
+| OIDC login | `OidcUser` principal, subject, ID token claims, and authorities |
+| Custom domain token | Concrete subtype, domain principal, authorities, and authenticated flag |
 
-Một JWT mock được tạo trong factory không kiểm tra chữ ký, issuer, audience hoặc thời hạn access token. Nếu mục tiêu là kiểm tra converter từ JWT sang authorities, test converter riêng; nếu mục tiêu là xác minh token thật, gửi bearer token qua Resource Server decoder/validator trong integration test. Không để factory gọi authorization server để lấy token chỉ nhằm dựng bối cảnh cho test policy.
+A mock JWT created inside a factory does not check signatures, issuer, audience, or access token expiration. If the goal is testing JWT-to-authorities conversion, test the converter separately; if the goal is verifying real tokens, send a bearer token through the Resource Server decoder/validator in an integration test. Do not let a factory call an authorization server for tokens merely to set up a policy test context.
 
-## 10. Reactive và `WebTestClient`
+## 10. Reactive and `WebTestClient`
 
-Với WebFlux, `SecurityContext` được truyền qua Reactor Context. Unit test cho factory vẫn có thể gọi `createSecurityContext(...)` trực tiếp và kiểm tra object trả về; integration test reactive cần xác nhận context xuất hiện trong pipeline theo cơ chế reactive.
+In WebFlux, `SecurityContext` travels via the Reactor Context. Unit tests for a factory can still invoke `createSecurityContext(...)` directly and inspect the returned object; reactive integration tests need to confirm the context appears in the pipeline via reactive mechanisms.
 
-Khi kiểm tra endpoint, `WebTestClient` có thể nhận authentication theo request:
+When testing endpoints, `WebTestClient` can accept authentication per request:
 
 ```java
 Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
@@ -473,31 +473,31 @@ webTestClient.mutateWith(mockAuthentication(authentication))
         .expectStatus().isOk();
 ```
 
-Ví dụ giả định route Reactive và policy tương ứng; dùng static import `SecurityMockServerConfigurers.mockAuthentication`. Nếu test reactive method security dùng `@WithSecurityContext`, tích hợp `ReactorContextTestExecutionListener`. Đừng chỉ assert `SecurityContextHolder` ThreadLocal rồi kết luận authentication đã được truyền vào reactive request.
+This example assumes a matching Reactive route and policy; statically import `SecurityMockServerConfigurers.mockAuthentication`. When testing reactive method security with `@WithSecurityContext`, integrate `ReactorContextTestExecutionListener`. Do not assert ThreadLocal `SecurityContextHolder` alone and assume authentication propagated into a reactive request.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Hãy hoàn thiện bộ kiểm thử cho `LocalIdentityFactory`:
+Complete the test suite for `LocalIdentityFactory`:
 
-1. Unit test danh tính `alice` trong `tenant-a`, xác nhận principal và `invoice:read` chính xác.
-2. Unit test fixture không tồn tại; xác nhận factory ném lỗi setup có username và tenant trong thông báo.
-3. Unit test hai lần gọi factory; xác nhận context, authentication và principal là các instance riêng.
-4. Integration test dùng `@WithLocalIdentity` để xác minh Spring listener inject catalog và cài context.
-5. Kiểm tra test method tiếp theo không nhận authentication cũ.
-6. Kiểm thử endpoint cho phép tenant đúng và từ chối tenant khác bằng `MockMvc`.
-7. Thêm fixture tồn tại nhưng thiếu permission để phân biệt `403` với lỗi fixture.
-8. Nếu ứng dụng dùng JWT hoặc OIDC, viết assertion tương ứng cho subtype, claims và authorities; giữ xác minh chữ ký/token thật trong integration test xác thực riêng.
+1. Unit test the `alice` identity in `tenant-a`, asserting the exact principal and `invoice:read`.
+2. Unit test a missing fixture; confirm the factory throws a setup error naming the username and tenant.
+3. Unit test calling the factory twice; confirm the context, authentication, and principal are distinct instances.
+4. Integration test with `@WithLocalIdentity` to verify the Spring listener injects the catalog and installs the context.
+5. Verify the next test method does not inherit the old authentication.
+6. Test the endpoint allowing the matching tenant and denying another tenant via `MockMvc`.
+7. Add an existing fixture lacking permission to distinguish `403` from a fixture failure.
+8. If the application uses JWT or OIDC, write matching assertions for subtype, claims, and authorities; keep real signature/token checks in a separate authentication integration test.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao nên test `WithSecurityContextFactory` trực tiếp trước khi debug một test HTTP trả `403`?
-- Assertion `containsExactly` authorities phát hiện lỗi nào mà `contains` có thể bỏ qua?
-- Vì sao fixture không tồn tại nên gây lỗi setup thay vì trả `403`?
-- Unit test trực tiếp factory có chứng minh Spring đã inject bean và listener đã cài context không?
-- Cần thêm test nào để chứng minh `WithSecurityContextTestExecutionListener` hoạt động?
-- Khi factory tạo `JwtAuthenticationToken`, những phần nào cần test riêng để xác minh chữ ký JWT thật?
+- Why should you test `WithSecurityContextFactory` directly before debugging an HTTP test returning `403`?
+- What bug does `containsExactly` on authorities catch that `contains` might miss?
+- Why should a missing-user fixture cause a setup failure instead of returning `403`?
+- Does directly unit testing a factory prove Spring injected its beans and the listener installed the context?
+- What additional test is needed to prove `WithSecurityContextTestExecutionListener` works?
+- When a factory creates `JwtAuthenticationToken`, what parts still need separate testing to verify real JWT signatures?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)
@@ -505,4 +505,4 @@ Hãy hoàn thiện bộ kiểm thử cho `LocalIdentityFactory`:
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 - [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html)
 
-Kiểm thử chính factory giúp bảo đảm danh tính giả lập phản ánh đúng người dùng, tenant, kiểu authentication và tập quyền mà ứng dụng mong đợi. Kết hợp unit test cho factory với integration test cho listener và request test cho policy sẽ phân biệt được lỗi fixture, lỗi thiết lập context và lỗi phân quyền; nhờ vậy các kết quả được phép hoặc bị từ chối có ý nghĩa rõ ràng.
+Testing the factory itself ensures mocked identities faithfully represent the user, tenant, authentication type, and authority set expected by the application. Combining unit tests for the factory with integration tests for the listener and request tests for policies cleanly separates fixture bugs, context setup bugs, and authorization bugs—making both allowed and denied results meaningful.

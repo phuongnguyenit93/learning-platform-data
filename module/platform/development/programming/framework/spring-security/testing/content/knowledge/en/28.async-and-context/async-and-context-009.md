@@ -1,14 +1,14 @@
-# Chờ kết quả có điều kiện và giới hạn thời gian của ca kiểm thử
+# Conditional Waiting and Time Limits in Test Cases
 
-Một bài kiểm thử Spring Security đôi khi thất bại không phải vì phân quyền sai, mà vì **assertion chạy trước khi công việc bất đồng bộ hoàn tất**. Ví dụ, API `POST /reports` trả `202 Accepted`, một worker xử lý yêu cầu rồi ghi sự kiện `REPORT_READY` sau đó; test kiểm tra database ngay lập tức sẽ báo thiếu bản ghi. Nếu sửa bằng `Thread.sleep(3000)`, test có thể chạy xanh trên máy cá nhân nhưng tiếp tục chập chờn trên CI. Nguy hiểm hơn, một test chỉ nhìn HTTP `401`/`403` mà không chờ đủ để quan sát tác vụ bất đồng bộ có thể bỏ sót việc ghi dữ liệu trái phép **sau khi response đã kết thúc**.
+A Spring Security test sometimes fails not because authorization is wrong, but because **an assertion runs before asynchronous work has finished**. For instance, `POST /reports` returns `202 Accepted`, a worker processes the request and records a `REPORT_READY` event afterward; a test querying the database immediately will report a missing record. Fixing it with `Thread.sleep(3000)` may pass on a developer laptop yet stay flaky on CI. Worse still, a test that only checks HTTP `401`/`403` without waiting long enough to observe async tasks can miss unauthorized data writes **after the response has ended**.
 
-Bài này thuộc chương **Bất đồng bộ và ngữ cảnh** của module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép/bị từ chối. Mục tiêu trực tiếp là **chờ theo điều kiện cần kiểm và đặt giới hạn thời gian rõ ràng cho mỗi ca**, đồng thời không đánh đồng việc một test đã hoàn thành với việc request/nghiệp vụ hoặc các tác vụ phụ của nó đã hoàn thành.
+This lesson belongs to the **Asynchronous Execution and Context** chapter of the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and practical HTTP protection using `spring-security-test` on Servlet and Reactive stacks, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed/denied cases. Its direct goal is **waiting on the condition under test and setting explicit time bounds per test case**, without equating test completion with completion of the request, business flow, or its side-effect tasks.
 
-> **Nguyên tắc:** Chờ một *điều kiện có thể quan sát* thay vì chờ một khoảng thời gian đoán trước. Mọi thao tác chờ trong test phải có **hạn chót hữu hạn**. Đối với bảo mật, kết quả HTTP và hậu điều kiện (database, event, quyền truy cập, danh tính) phải được kiểm đúng ranh giới bất đồng bộ.
+> **Principle:** Wait for an *observable condition* rather than a guessed duration. Every wait in a test must have a **finite deadline**. For security, HTTP outcomes and postconditions (database, events, access privileges, identity) must be verified at the right asynchronous boundaries.
 
-## 1. Bốn thời điểm thường bị trộn lẫn
+## 1. Four Moments Often Confused
 
-Giả sử một API nhận lệnh xuất báo cáo. Luồng thực tế có thể như sau:
+Suppose an API accepts a report-export command. The actual flow may look like this:
 
 ```mermaid
 sequenceDiagram
@@ -20,40 +20,40 @@ sequenceDiagram
     T->>H: POST /api/reports/export
     H->>H: Authentication + Authorization
     H-->>T: 202 Accepted
-    H->>W: Tạo job (nếu được phép)
-    W->>D: Lưu trạng thái COMPLETED
-    D-->>W: Commit thành công
-    T->>D: Poll đến khi trạng thái COMPLETED
-    D-->>T: Điều kiện đạt
+    H->>W: Create job (if authorized)
+    W->>D: Save status COMPLETED
+    D-->>W: Commit succeeds
+    T->>D: Poll until status COMPLETED
+    D-->>T: Condition met
 ```
 
-Bốn dấu mốc cần phân biệt:
+Four milestones to distinguish:
 
-1. **HTTP request được tiếp nhận:** Filter chain và controller đã bắt đầu xử lý.
-2. **Response HTTP hoàn tất:** Test nhận status/body; có thể chỉ mang ý nghĩa “đã nhận job”.
-3. **Publisher/`Future` hoàn tất:** Kết quả của một công việc bất đồng bộ đã phát terminal signal hoặc hoàn thành.
-4. **Tác dụng phụ được quan sát:** Một transaction commit, sự kiện được ghi, trạng thái bên ngoài được thay đổi.
+1. **HTTP request accepted:** The filter chain and controller have started processing.
+2. **HTTP response completed:** The test receives status/body; this may only mean "job accepted".
+3. **Publisher/`Future` completed:** An async task emitted a terminal signal or finished.
+4. **Side effect observed:** A transaction committed, an event was recorded, or external state changed.
 
-`200 OK` hoặc `202 Accepted` không tự bảo đảm (3) và (4) đã xảy ra; ngược lại, `401 Unauthorized` ở ranh giới HTTP phải được đối chiếu thêm với việc **không có tác vụ được bảo vệ nào được tạo ra**.
+`200 OK` or `202 Accepted` does not guarantee (3) and (4) have occurred; conversely, `401 Unauthorized` at the HTTP boundary must also be cross-checked to verify **no protected task was created**.
 
-### 1.1. Chờ đúng bằng chứng
+### 1.1. Waiting for the Right Evidence
 
-| Câu hỏi | Điểm quan sát | Cơ chế chờ phù hợp |
+| Question | Observation point | Appropriate wait mechanism |
 |---|---|---|
-| Servlet `Callable`/`DeferredResult` đã cho kết quả? | `MvcResult` và async dispatch | `request().asyncStarted()`, `getAsyncResult(timeout)`, `asyncDispatch` |
-| `CompletableFuture` đã hoàn tất? | Future terminal state | `get(timeout, unit)`, `orTimeout` khi thích hợp |
-| Một trạng thái DB sẽ xuất hiện? | Repository/query | Awaitility `untilAsserted`/`until` với `atMost` |
-| Một event đã phát tới listener? | Captured event hoặc queue | Latch có timeout, Awaitility, Mockito `timeout(...)` |
-| Một `Mono`/`Flux` đã phát tín hiệu đúng? | Reactor subscriber | `StepVerifier` với `verify(Duration)` |
-| Logic chỉ phụ thuộc đồng hồ/delay? | Virtual Scheduler | `StepVerifier.withVirtualTime(...)` |
-| Server WebFlux có trả response đúng hạn? | HTTP response | `WebTestClient.responseTimeout(...)` |
-| Dịch vụ async đã dừng sau lỗi auth? | DB/outbox/queue + gate kiểm soát được | Quan sát hậu điều kiện và xác nhận không tạo tác vụ trái phép |
+| Has a Servlet `Callable`/`DeferredResult` produced a result? | `MvcResult` and async dispatch | `request().asyncStarted()`, `getAsyncResult(timeout)`, `asyncDispatch` |
+| Has a `CompletableFuture` completed? | Future terminal state | `get(timeout, unit)`, `orTimeout` when appropriate |
+| Will a DB state appear? | Repository/query | Awaitility `untilAsserted`/`until` with `atMost` |
+| Was an event delivered to a listener? | Captured event or queue | Latch with timeout, Awaitility, Mockito `timeout(...)` |
+| Did a `Mono`/`Flux` emit the expected signals? | Reactor subscriber | `StepVerifier` with `verify(Duration)` |
+| Does logic depend only on clocks/delays? | Virtual Scheduler | `StepVerifier.withVirtualTime(...)` |
+| Did the WebFlux server respond in time? | HTTP response | `WebTestClient.responseTimeout(...)` |
+| Did the async service stop after an auth failure? | DB/outbox/queue + controllable gate | Observe postconditions and verify no unauthorized task was created |
 
-**Không dùng cùng một timeout cho mọi ranh giới.** Timeout từ client HTTP, timeout của test assertion, `Mono.timeout()` ở ứng dụng, database transaction timeout và deadline của một job thực tế là các chính sách khác nhau.
+**Do not reuse the same timeout across every boundary.** HTTP client timeout, test assertion timeout, `Mono.timeout()` in the app, database transaction timeout, and an actual job's business deadline are distinct policies.
 
-## 2. Vì sao `Thread.sleep()` làm test bất ổn?
+## 2. Why Does `Thread.sleep()` Make Tests Unstable?
 
-Đây là anti-pattern:
+This is an anti-pattern:
 
 ```java
 mockMvc.perform(post("/api/reports/export")
@@ -66,14 +66,14 @@ assertThat(exportRepository.findLatestFor("alice"))
     .isPresent();
 ```
 
-Nếu worker hoàn tất sau 100 ms, test lãng phí 1,9 giây. Nếu CI chậm hơn 2 giây, test thất bại dù hệ thống hoạt động đúng. Nếu worker nhanh bất thường, test vẫn không chứng minh **điều kiện đạt trước deadline nghiệp vụ nào**; nó chỉ đo một ảnh chụp sau khoảng chờ cố định.
+If the worker finishes in 100 ms, the test wastes 1.9 seconds. If CI runs slower than 2 seconds, the test fails even though the system works properly. Even when the worker is fast, the test still does not prove **the condition was satisfied before a business deadline**; it only inspects a snapshot after a fixed wait.
 
-Một phép chờ tốt có hai tính chất:
+A good wait has two properties:
 
-- **Dừng sớm:** Kết thúc ngay khi điều kiện được thỏa mãn.
-- **Hữu hạn:** Nếu điều kiện không bao giờ thỏa mãn, báo lỗi có ngữ cảnh sau một khoảng tối đa.
+- **Early exit:** Stops as soon as the condition is satisfied.
+- **Bounded:** If the condition is never met, fails with context after a maximum duration.
 
-Với event/repository, nên viết:
+For events/repositories, write:
 
 ```java
 await()
@@ -87,7 +87,7 @@ await()
             .isEqualTo(ExportStatus.COMPLETED));
 ```
 
-Ví dụ dùng [Awaitility](https://github.com/awaitility/awaitility), các import cơ bản:
+Example using [Awaitility](https://github.com/awaitility/awaitility), basic imports:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -95,11 +95,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 ```
 
-Ở đây `untilAsserted` lặp lại assertion cho tới khi nó đạt hoặc vượt giới hạn. Mỗi lần poll cần là một phép đọc **an toàn, không có side effect đáng kể**; đừng dùng polling để gọi lại endpoint `POST` tạo job.
+Here `untilAsserted` repeats the assertion until it passes or hits the limit. Each poll must be a **safe, effectively side-effect-free** read; never use polling to repeatedly invoke a job-creating `POST` endpoint.
 
-### 2.1. Điều kiện đúng phải tương ứng với contract
+### 2.1. The Right Condition Must Match the Contract
 
-Kiểm một bản ghi `exists()` có thể chưa đủ nếu nghiệp vụ yêu cầu trạng thái hoàn tất và owner chính xác. Chọn assertion mô tả trạng thái thực:
+Checking that a record `exists()` may not be enough if the business contract requires a completed status and the exact owner. Choose assertions describing the true state:
 
 ```java
 await().atMost(Duration.ofSeconds(3))
@@ -115,23 +115,23 @@ await().atMost(Duration.ofSeconds(3))
     });
 ```
 
-Khi repository đọc từ read replica có eventual consistency, nên biết rõ khả năng nhìn thấy dữ liệu trễ và chọn hạn chót phù hợp. Không tăng timeout vô hạn để che lỗi transaction hoặc xử lý job không ổn định.
+When a repository reads from an eventually consistent read replica, account for delayed visibility and pick an appropriate deadline. Never inflate timeouts indefinitely to hide transaction bugs or flaky job processing.
 
-## 3. Đặt ngân sách thời gian theo từng tầng
+## 3. Setting Time Budgets per Layer
 
-Có ít nhất bốn loại timeout:
+There are at least four kinds of timeouts:
 
-| Loại | Mục tiêu | Nơi cấu hình | Nếu hết hạn thì sao? |
+| Kind | Goal | Where configured | What happens on expiry? |
 |---|---|---|---|
-| **Business deadline** | Job/API phải hoàn tất trong thời hạn nghiệp vụ | App/service/SLA | Hệ thống xử lý lỗi/cancel/compensate theo contract |
-| **HTTP client timeout** | Test không treo khi chờ response | `WebTestClient.responseTimeout(...)` hoặc HTTP client khác | Test fail ở ranh giới I/O |
-| **Async result wait** | Chờ callback/Servlet async result hữu hạn | `MvcResult.getAsyncResult(timeout)` | Test fail nếu không có kết quả kịp |
-| **Assertion deadline** | Chờ hậu điều kiện/eventual consistency | Awaitility `atMost`, `Future.get`, `StepVerifier.verify(Duration)` | Test fail với điều kiện còn sai |
-| **Build/test runner timeout** | Ngăn cả suite treo do deadlock | JUnit/Gradle/CI | Runner hủy hoặc đánh dấu test fail |
+| **Business deadline** | Job/API must finish within business SLA | App/service/SLA | System handles error/cancel/compensate per contract |
+| **HTTP client timeout** | Test does not hang waiting for response | `WebTestClient.responseTimeout(...)` or other HTTP client | Test fails at the I/O boundary |
+| **Async result wait** | Finite wait for callback/Servlet async result | `MvcResult.getAsyncResult(timeout)` | Test fails if result does not arrive in time |
+| **Assertion deadline** | Wait for postconditions/eventual consistency | Awaitility `atMost`, `Future.get`, `StepVerifier.verify(Duration)` | Test fails with the still-unmet condition |
+| **Build/test runner timeout** | Prevent entire suite from hanging on deadlock | JUnit/Gradle/CI | Runner aborts or marks test failed |
 
-Không nên dựa hoàn toàn vào timeout của CI. Nó thường quá rộng, khiến một test đơn lẻ hỏng kéo dài cả suite và không cho biết ranh giới nào kẹt.
+Do not rely solely on CI's global timeout. It is usually far too wide, letting a single broken test stall the whole suite without revealing which boundary got stuck.
 
-Một chính sách thử nghiệm có thể là:
+An illustrative test policy might define:
 
 ```java
 private static final Duration HTTP_TIMEOUT =
@@ -144,35 +144,35 @@ private static final Duration POLL_INTERVAL =
         Duration.ofMillis(50);
 ```
 
-Đây chỉ là **giá trị minh họa**. Số thực tế phải được chọn từ contract của hệ thống, môi trường CI, và độ trễ hợp lệ; test unit dùng virtual time thường cần deadline khác integration test có network/database.
+These are only **illustrative values**. Real numbers must come from your system contract, CI environment, and valid latencies; unit tests using virtual time usually need different deadlines than integration tests involving network/database I/O.
 
-### 3.1. Cẩn thận về thứ tự timeout
+### 3.1. Be Careful About Timeout Ordering
 
-Đặt một deadline quá nhỏ ở tầng HTTP rồi mong assertion DB có thể chạy sẽ không có ý nghĩa: HTTP đã fail trước khi trả correlation ID. Ngược lại, đặt `atMost(30 giây)` cho một logic `Mono` thuần không có I/O có thể làm sai phạm vi test.
+Setting too tight a deadline at the HTTP layer and expecting DB assertions to run makes no sense: HTTP fails before returning a correlation ID. Conversely, setting `atMost(30 seconds)` for pure in-memory `Mono` logic with no I/O distorts the test scope.
 
-Hãy làm rõ từng bước:
+Clarify each step:
 
 ```text
-T0: test gửi request
-T1: request hoàn tất và cung cấp jobId
-T2: job COMPLETED hoặc FAILED được quan sát
-T3: test kết luận
+T0: test sends request
+T1: request completes and supplies jobId
+T2: job COMPLETED or FAILED is observed
+T3: test concludes
 
-HTTP timeout: giới hạn T0 → T1
-Business deadline: giới hạn hợp đồng của T1 → T2
-Awaitility timeout: thời gian test dành để quan sát T1 → T2
+HTTP timeout: bounds T0 → T1
+Business deadline: contractual bound of T1 → T2
+Awaitility timeout: time test spends observing T1 → T2
 ```
 
-Một **assertion timeout** không nhất thiết kích hoạt **business timeout**. Nếu service không có timeout production, việc `await().atMost(...)` bị lỗi chỉ làm test kết thúc; tác vụ có thể vẫn chạy sau đó. Khi cần kiểm cancellation hoặc rollback, phải xác minh riêng.
+An **assertion timeout** does not necessarily trigger a **business timeout**. If the service has no production timeout, `await().atMost(...)` failing only stops the test; the task may keep running afterward. When testing cancellation or rollback, verify it explicitly.
 
-## 4. Servlet: MockMvc và request xử lý bất đồng bộ
+## 4. Servlet: MockMvc and Asynchronous Request Processing
 
-Spring MVC hỗ trợ `Callable`, `DeferredResult`, `CompletionStage` và các return type async tương ứng. Một request có thể **bắt đầu** xử lý bất đồng bộ trước khi response cuối cùng sẵn sàng. `MockMvc` hỗ trợ kiểm theo hai bước:
+Spring MVC supports `Callable`, `DeferredResult`, `CompletionStage`, and corresponding async return types. A request can **start** async processing before the final response is ready. `MockMvc` supports two-step testing:
 
-1. Gửi request ban đầu; assert `request().asyncStarted()`.
-2. Chờ async result hữu hạn và gọi `asyncDispatch` để chạy phần dispatch còn lại, rồi assert status/body cuối.
+1. Send the initial request; assert `request().asyncStarted()`.
+2. Wait finitely for the async result and call `asyncDispatch` to execute the remaining dispatch, then assert final status/body.
 
-Ví dụ controller minh họa:
+Illustrative controller:
 
 ```java
 @RestController
@@ -190,7 +190,7 @@ class AsyncGreetingController {
 }
 ```
 
-Import tiêu biểu:
+Typical imports:
 
 ```java
 import java.util.Map;
@@ -201,9 +201,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Spring Security tích hợp `WebAsyncManagerIntegrationFilter` giúp truyền SecurityContext sang luồng xử lý `Callable` của Spring MVC trong các thiết lập chuẩn. Điều này **không mặc định áp dụng** cho mọi `CompletableFuture.supplyAsync(...)`/`@Async` do ứng dụng tự tạo.
+Spring Security integrates `WebAsyncManagerIntegrationFilter` to propagate `SecurityContext` to Spring MVC's `Callable` execution thread in standard setups. This **does not automatically apply** to arbitrary `CompletableFuture.supplyAsync(...)`/`@Async` calls created by the application.
 
-### 4.1. Test bằng asyncStarted, bounded wait và asyncDispatch
+### 4.1. Testing with asyncStarted, Bounded Wait, and asyncDispatch
 
 ```java
 @SpringBootTest
@@ -225,7 +225,7 @@ class AsyncGreetingIT {
                     .andExpect(request().asyncStarted())
                     .andReturn();
 
-        // Chờ tối đa 2 giây để Spring MVC tạo kết quả async.
+        // Wait up to 2 seconds for Spring MVC to produce the async result.
         assertThat(started.getAsyncResult(2000))
                 .isNotNull();
 
@@ -237,7 +237,7 @@ class AsyncGreetingIT {
 }
 ```
 
-Static imports chính:
+Main static imports:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -255,26 +255,26 @@ import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.jsonPath;
 ```
 
-Lưu ý: `getAsyncResult(2000)` dùng timeout tính bằng **mili giây**. Nếu async result không xuất hiện kịp, test sẽ thất bại/throw theo Spring Test thay vì chờ vô hạn. `asyncDispatch` là bước cần thiết để kiểm response cuối cùng, không chỉ trạng thái của request trước khi async hoàn tất.
+Note: `getAsyncResult(2000)` takes a timeout in **milliseconds**. If the async result fails to appear in time, the test fails/throws via Spring Test rather than waiting forever. `asyncDispatch` is required to check the final response, not just the pre-completion request state.
 
-Bộ test giả định ứng dụng có security chain cho phép `REPORT_USER` vào `/api/async/name`, và `MockMvc` tích hợp Spring Security filters. Nếu controller không được map hoặc chain không chạy, một kết quả status riêng lẻ không phải bằng chứng đầy đủ.
+This test assumes the application has a security chain allowing `REPORT_USER` to `/api/async/name`, and `MockMvc` integrates Spring Security filters. If the controller is unmapped or the filter chain does not run, a lone status code is incomplete evidence.
 
-### 4.2. Lỗi phổ biến: assert response trước asyncDispatch
+### 4.2. Common Mistake: Asserting Response Before asyncDispatch
 
 ```java
-// SAI về mặt ý nghĩa đối với response được tạo sau async.
+// Semantically WRONG for a response produced asynchronously.
 mockMvc.perform(get("/api/async/name")
         .with(user("alice")))
     .andExpect(status().isOk());
 ```
 
-Status ban đầu có thể là giá trị tạm trước khi async dispatch hoàn tất; body chưa chắc chứa dữ liệu cuối. Test có thể xanh mà không thực hiện assertion trên phần trả về sau cùng.
+The initial status may just be a provisional value before async dispatch finishes; the body may not contain the final payload yet. A test can pass without ever asserting the final returned data.
 
-Tương tự, nếu dùng `@WithMockUser` trong test Callable, phải kiểm security context được truyền đến **luồng Callable** qua Spring Security integration. Một assertion chỉ đọc `SecurityContextHolder` trên thread JUnit không chứng minh worker async nhận đúng principal.
+Similarly, if using `@WithMockUser` in a `Callable` test, verify that security context reaches **the `Callable` thread** via Spring Security integration. An assertion that only reads `SecurityContextHolder` on the JUnit thread does not prove the async worker received the right principal.
 
-## 5. Kiểm soát hoàn thành bằng CompletableFuture thay cho sleep
+## 5. Controlling Completion with CompletableFuture Instead of Sleep
 
-Đối với luồng async có thể chủ động điều khiển kết thúc, dùng một **test-controlled Future** để tránh phụ thuộc đồng hồ. Mẫu sau minh họa một service trả future; controller chỉ tiếp tục khi future được hoàn tất.
+For async flows whose completion you can actively drive, use a **test-controlled Future** to avoid clock dependencies. The pattern below shows a service returning a future; the controller continues only once the future completes.
 
 ```java
 public interface ReportQuery {
@@ -312,7 +312,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Một fake có thể điều khiển:
+A controllable fake:
 
 ```java
 final class ControlledReportQuery implements ReportQuery {
@@ -330,7 +330,7 @@ final class ControlledReportQuery implements ReportQuery {
         CompletableFuture<String> future = pending.get(id);
         if (future == null) {
             throw new IllegalStateException(
-                    "Chưa có request cho " + id);
+                    "No pending request for " + id);
         }
         future.complete(result);
     }
@@ -341,7 +341,7 @@ final class ControlledReportQuery implements ReportQuery {
 }
 ```
 
-Dùng fake như test bean thay cho cổng đọc báo cáo; giữ **MVC controller và SecurityFilterChain** thật. Nếu test đang kiểm security flow, chỉ thay ranh giới I/O bên ngoài, không thay toàn bộ filter chain.
+Use the fake as a test bean replacing the report-reading port; keep the real **MVC controller and SecurityFilterChain**. When testing security flows, swap only the external I/O boundary, not the entire filter chain.
 
 ```java
 @Test
@@ -367,11 +367,11 @@ void completesOnlyAfterControlledSignal() throws Exception {
 }
 ```
 
-`controlledQuery` là bean test được inject, có trạng thái riêng cho mỗi test; cần reset để không rò rỉ `CompletableFuture` giữa các ca. Khi chạy test song song, dùng report ID khác nhau hoặc một fake được cô lập theo test context.
+`controlledQuery` is an injected test bean holding per-test state; reset it so `CompletableFuture` instances do not leak across test cases. When running tests in parallel, use distinct report IDs or isolate the fake per test context.
 
-### 5.1. Kiểm auth trước khi tạo công việc async
+### 5.1. Checking Auth Before Creating Async Work
 
-Ca âm tính quan trọng:
+An important negative test:
 
 ```java
 @Test
@@ -391,15 +391,15 @@ void forbiddenRequestMustNotEnqueueAsyncWork()
 }
 ```
 
-`hasPending(reportId)` là một helper read-only cần bổ sung vào fake (`return pending.containsKey(reportId)`). Test này phù hợp khi authorization diễn ra **trước controller**. Nếu ứng dụng tạo work ở một filter/service trước khi kiểm quyền, có thể phải dùng spy/fake ở cổng phát job và assert không có invocation.
+`hasPending(reportId)` is a read-only helper to add to the fake (`return pending.containsKey(reportId)`). This test fits when authorization occurs **before the controller**. If the application creates work in a filter/service prior to permission checks, you may need a spy/fake at the job-submission port and assert zero invocations.
 
-Đừng cố gọi `asyncDispatch` trong ca request đã bị chặn trước khi async bắt đầu. Khi `403` được tạo ngay tại security filter, `request().asyncStarted()` phải **không** được dùng làm assertion bắt buộc.
+Do not try to call `asyncDispatch` when a request was rejected before async started. When `403` is returned directly by a security filter, `request().asyncStarted()` must **not** be asserted.
 
-## 6. Awaitility: chờ repository hoặc event đến trạng thái mong đợi
+## 6. Awaitility: Waiting for Repositories or Events to Reach Expected State
 
-Nhiều hệ thống dùng message broker, outbox, scheduler, webhook hoặc job queue. Kết quả cần xác minh có thể không gắn với một `Future` của controller. Khi đó chờ theo **điều kiện nghiệp vụ có thể quan sát** là phù hợp.
+Many systems use message brokers, outboxes, schedulers, webhooks, or job queues. The outcome to verify may not be tied to a controller `Future`. In that case, waiting on an **observable business condition** is appropriate.
 
-Dependency Maven hoặc Gradle (ví dụ):
+Maven or Gradle dependency (example):
 
 ```groovy
 dependencies {
@@ -407,7 +407,7 @@ dependencies {
 }
 ```
 
-Một test sau request thành công:
+A test after a successful request:
 
 ```java
 @Test
@@ -439,13 +439,13 @@ void allowedExportEventuallyCreatesCompletedJob()
 }
 ```
 
-Các thành phần `ExportJob`, `ExportStatus`, repository, endpoint là ví dụ nghiệp vụ; cần có implementation tương ứng mới chạy nguyên đoạn. `.with(csrf())` đúng khi ứng dụng Servlet đang bảo vệ request ghi bằng CSRF; trong API Bearer stateless có cấu hình khác, test nên giữ chính sách production.
+`ExportJob`, `ExportStatus`, the repository, and the endpoint are business examples; corresponding implementations are needed to run the snippet as-is. `.with(csrf())` applies when a Servlet app protects write requests with CSRF; in a stateless Bearer API with a different setup, tests should preserve production policy.
 
-`untilAsserted` không kết luận job sẽ thành công ngay lập tức. Nó kiểm tra eventual completion **trước deadline test**. Nếu job chạy quá hạn, assertion cuối gần nhất giúp debug trạng thái không mong đợi.
+`untilAsserted` does not assume the job succeeds immediately. It checks eventual completion **before the test deadline**. If the job runs past the deadline, the most recent failing assertion helps debug the unexpected state.
 
-### 6.1. Dùng correlation ID thay vì đọc “job cuối cùng”
+### 6.1. Use Correlation IDs Instead of Reading "the Latest Job"
 
-Trong test song song, `findLatestJob()` có thể trả job do test khác tạo. Mỗi request nên có `correlationId`/job ID riêng và query đúng đối tượng:
+In parallel tests, `findLatestJob()` can return a job created by another test. Every request should carry its own `correlationId`/job ID and query that exact record:
 
 ```java
 String correlationId =
@@ -458,17 +458,17 @@ await().atMost(Duration.ofSeconds(5))
             .isPresent());
 ```
 
-Ngoài giảm flaky, correlation ID giúp kiểm rằng **sự kiện đến từ đúng user/tenant/request**. Với bảo mật, đây là điều kiện quan trọng: một job xuất hiện cho Alice không chứng minh job của Bob đã bị ngăn nếu query quá rộng.
+Beyond reducing flakiness, correlation IDs help verify that **the event came from the right user/tenant/request**. For security, this is vital: a job appearing for Alice does not prove Bob's job was prevented if the query is too broad.
 
-### 6.2. Poll interval không phải business timeout
+### 6.2. Poll Interval Is Not Business Timeout
 
-`pollInterval(50 ms)` chỉ quyết định tần suất đọc trạng thái; `atMost(5 s)` quyết định hạn chót kiểm thử. Chọn poll interval quá nhỏ có thể tăng tải DB/queue, tạo lỗi giả do cạnh tranh tài nguyên. Chọn quá lớn thì test chậm nhận biết điều kiện đã đúng. Giá trị phù hợp phụ thuộc hệ thống.
+`pollInterval(50 ms)` only controls how often state is read; `atMost(5 s)` sets the test deadline. Picking too tiny a poll interval can increase DB/queue load and cause spurious resource-contention failures. Picking too large an interval delays recognizing when the condition became true. Good values depend on your system.
 
-Không đặt `atMost` quá lớn để bỏ qua dấu hiệu hệ thống treo. Nếu worker không phát được event, test cần fail nhanh và hiện được thông tin: job ID, trạng thái cuối quan sát được, nguyên nhân exception, số lần retry và trace ID (không in credential).
+Do not set `atMost` excessively high to mask a hanging system. If a worker fails to emit an event, the test should fail fast and show diagnostic info: job ID, last observed status, exception cause, retry count, and trace ID (never log credentials).
 
-## 7. Kiểm rằng điều **không xảy ra**: nguy cơ âm tính giả
+## 7. Testing That Something **Did Not Happen**: Risk of False Negatives
 
-Test này là bằng chứng yếu:
+This test provides weak evidence:
 
 ```java
 mockMvc.perform(post("/api/exports")
@@ -480,13 +480,13 @@ assertThat(repository.countFor("mallory"))
     .isZero();
 ```
 
-Ngay tại thời điểm assertion, worker có thể **chưa kịp** ghi job vào DB; vài trăm mili giây sau mới xuất hiện. Trên CI chậm, test có thể xanh dù có lỗi bảo mật.
+At the exact instant of the assertion, a worker may **not yet** have written the job to the DB; a few hundred milliseconds later it appears. On a slow CI runner, the test can pass despite a security bug.
 
-Có hai phương pháp bổ trợ, tùy kiến trúc.
+There are two complementary techniques, depending on architecture.
 
-### 7.1. Bảo đảm không gọi cổng phát job
+### 7.1. Verify the Job-Submission Port Was Never Called
 
-Ở ranh giới controller/service, inject một fake hoặc spy đồng bộ cho hành động enqueue/publish. Sau HTTP `403`, assert chưa có enqueue:
+At the controller/service boundary, inject a synchronous fake or spy for enqueue/publish actions. After HTTP `403`, assert no enqueue occurred:
 
 ```java
 mockMvc.perform(post("/api/exports")
@@ -497,11 +497,11 @@ mockMvc.perform(post("/api/exports")
 verifyNoInteractions(exportQueue);
 ```
 
-Nếu authorization diễn ra trước handler, test này có thể chứng minh **request không tạo job qua cổng đang quan sát**. Tuy nhiên nếu cổng đã gọi một phương thức khác hoặc hệ thống có đường xử lý phụ, cần quan sát đúng collaborator.
+If authorization happens before the handler, this test can prove **the request created no job through the observed port**. However, if the port was called via another method or the system has a secondary path, inspect the right collaborator.
 
-### 7.2. Quan sát sự vắng mặt trong một cửa sổ hữu hạn
+### 7.2. Observe Absence Over a Finite Window
 
-Awaitility có khả năng yêu cầu điều kiện giữ đúng liên tục trong một khoảng:
+Awaitility can require a condition to stay true continuously over an interval:
 
 ```java
 await()
@@ -513,24 +513,24 @@ await()
                 correlationId).isEmpty());
 ```
 
-Test trên kiểm rằng điều kiện “không có job” **tiếp tục đúng trong cửa sổ quan sát**. Nó không thể chứng minh sẽ không có event sau cửa sổ đó, nên chỉ dùng khi có lý do thực tế để chọn cửa sổ (ví dụ worker/queue có deadline xử lý đã biết). Với lỗi security quan trọng, ưu tiên thêm bằng chứng rằng lệnh **không được enqueue ngay từ đầu**, hoặc dùng gate/signal có thể điều khiển chắc chắn trong pipeline.
+The test above verifies that "no job exists" **remains true throughout the observation window**. It cannot prove no event will ever appear after the window, so use it only when there is a practical reason for the window (e.g., a worker/queue has a known processing bound). For critical security checks, prioritize proving the command **was never enqueued in the first place**, or use a deterministically controllable gate/signal in the pipeline.
 
-`await().during(...)` có thể tiêu tốn khoảng thời gian chủ động; đó là chi phí có chủ đích cho **negative temporal assertion**, khác với `Thread.sleep` không gắn điều kiện.
+`await().during(...)` intentionally consumes active test time; that is a deliberate cost for a **negative temporal assertion**, unlike an unconditioned `Thread.sleep`.
 
-### 7.3. Dùng gate để loại bỏ giả định về thời gian
+### 7.3. Using a Gate to Eliminate Timing Assumptions
 
-Với một fake queue xử lý khi test chủ động phát tín hiệu, có thể:
+With a fake queue that processes messages only when signaled by the test, you can:
 
-1. Gửi request bị từ chối.
-2. Xác minh fake queue không nhận message.
-3. Mở gate cho worker và đợi đồng bộ cho mọi message **đã được nhận** xử lý xong.
-4. Assert repository không thay đổi.
+1. Send the rejected request.
+2. Verify the fake queue received no message.
+3. Open the gate for the worker and wait synchronously until all **received** messages finish processing.
+4. Assert the repository did not change.
 
-Cách này mạnh hơn “ngủ một lúc rồi xem DB” vì test biết chính xác công việc nào đã được nhận và khi nào pipeline đã yên. Tuy nhiên **gate** phải được thiết kế đúng: nếu producer không được phép tạo message ở nhánh lỗi, assert ở điểm enqueue mới là điều kiện quan trọng nhất.
+This approach is stronger than "sleep a bit and check the DB" because the test knows exactly which work was received and when the pipeline settled. However, the **gate** must be designed properly: if the producer is forbidden from creating a message on error paths, asserting at the enqueue point remains the most important check.
 
-## 8. CompletableFuture và CountDownLatch: chờ có hạn
+## 8. CompletableFuture and CountDownLatch: Bounded Waiting
 
-Đối với task Java bất đồng bộ, `Future.get` có overload nhận timeout:
+For asynchronous Java tasks, `Future.get` has a timeout overload:
 
 ```java
 CompletableFuture<String> result =
@@ -542,13 +542,13 @@ String value =
 assertThat(value).isEqualTo("READY");
 ```
 
-Nếu task không hoàn thành, `get` ném `TimeoutException`; test không treo vô hạn. Phân biệt:
+If the task does not finish, `get` throws `TimeoutException`; the test does not hang indefinitely. Distinguish:
 
-- `future.get(timeout, unit)`: giới hạn **thời gian thread test đợi**.
-- `future.orTimeout(timeout, unit)`: làm future **hoàn thành ngoại lệ** nếu hết hạn (thay đổi trạng thái future, có thể ảnh hưởng các consumer khác).
-- `future.completeOnTimeout(value, timeout, unit)`: hoàn tất bằng giá trị dự phòng khi hết hạn; không nên dùng để “làm cho test xanh” nếu bài test cần bắt lỗi timeout.
+- `future.get(timeout, unit)`: bounds **how long the test thread waits**.
+- `future.orTimeout(timeout, unit)`: causes the future to **complete exceptionally** on expiry (mutating future state, which can affect other consumers).
+- `future.completeOnTimeout(value, timeout, unit)`: completes with a fallback value on expiry; never use this to "make a test green" if the test is meant to catch timeout errors.
 
-Nếu dùng `CountDownLatch`, cũng luôn dùng overload có timeout:
+When using `CountDownLatch`, always use the timeout overload too:
 
 ```java
 CountDownLatch delivered = new CountDownLatch(1);
@@ -562,19 +562,19 @@ eventBus.register(event -> {
 triggerAction();
 
 assertThat(delivered.await(3, TimeUnit.SECONDS))
-        .as("Chờ event của đúng correlationId")
+        .as("Wait for event of the matching correlationId")
         .isTrue();
 ```
 
-Dùng latch khi đã có một **tín hiệu chính xác** từ producer/consumer. Không chuyển `CountDownLatch` thành khóa toàn cục dùng chung cho test song song; một event của test A không được làm xanh test B.
+Use a latch when you have an **exact signal** from producer/consumer. Do not turn a `CountDownLatch` into a global lock shared across parallel tests; an event from test A must not make test B pass.
 
-### 8.1. Cẩn thận với `join()`
+### 8.1. Be Careful with `join()`
 
-`CompletableFuture.join()` có thể chờ vô hạn nếu future không được hoàn thành. Trong test async có nguy cơ lỗi, prefer `get(timeout, unit)` hoặc cấu hình deadline tập trung. Khi future ném lỗi, giữ nguyên nguyên nhân bằng assertion/expection phù hợp, đừng chỉ bắt mọi `Exception` rồi coi test đã thành công.
+`CompletableFuture.join()` can block indefinitely if the future is never completed. In async tests that may fail, prefer `get(timeout, unit)` or centralized deadlines. When a future throws an error, preserve the root cause with matching assertions/exceptions rather than catching every `Exception` and treating the test as passing.
 
-## 9. Mockito.timeout: dùng đúng phạm vi
+## 9. Mockito.timeout: Use in the Right Scope
 
-Mockito hỗ trợ kiểm một invocation cuối cùng **có thể đến sau**:
+Mockito supports verifying an invocation **that may arrive later**:
 
 ```java
 verify(eventPublisher,
@@ -584,18 +584,18 @@ verify(eventPublisher,
                 event.correlationId())));
 ```
 
-Cách này hữu ích khi kiểm test double nhận lời gọi trong khoảng thời gian ngắn. Nhưng `verify(..., timeout(...))` chỉ cho biết **invocation xảy ra**, không chứng minh transaction DB đã commit hoặc consumer đã xử lý thành công.
+This is useful when checking that a test double receives a call within a short window. However, `verify(..., timeout(...))` only confirms **the invocation occurred**, not that a DB transaction committed or a consumer processed it successfully.
 
-Một số lưu ý:
+Notes:
 
-- Invocation verification với `timeout` **không thay thế** việc kiểm kết quả của việc xử lý bất đồng bộ.
-- Với điều kiện không xuất hiện trong một cửa sổ, Mockito có `after(...)`, nhưng kiểm vắng mặt vẫn chỉ áp dụng trong thời gian quan sát hữu hạn.
-- Không dùng `verifyNoInteractions` ngay sau khi gọi một producer async rồi kết luận sự kiện không bao giờ được phát; cần biết producer đã qua ranh giới được quan sát hay chưa.
-- Không dùng `times(1)` nếu contract chấp nhận retry/idempotency khiến số lần gọi vật lý khác số lần tác dụng nghiệp vụ; hãy kiểm trạng thái cuối và tính idempotent.
+- Invocation verification with `timeout` **does not replace** verifying the outcome of async processing.
+- For absence within a window, Mockito provides `after(...)`, yet absence checks still apply only over a finite observation period.
+- Do not call `verifyNoInteractions` right after calling an async producer and conclude the event is never emitted; verify whether the producer crossed the observed boundary.
+- Do not assert `times(1)` if the contract allows retries/idempotency where physical call counts differ from business-effect counts; check final state and idempotency instead.
 
-## 10. Reactor: StepVerifier kiểm tín hiệu hoàn tất theo deadline
+## 10. Reactor: StepVerifier Verifies Completion Signals Within a Deadline
 
-Trong WebFlux, một `Mono`/`Flux` chỉ thực thi khi được subscribe. `StepVerifier` vừa subscribe, vừa kiểm chuỗi signal. Dạng có thời hạn:
+In WebFlux, a `Mono`/`Flux` executes only when subscribed. `StepVerifier` both subscribes and checks the signal sequence. Bounded form:
 
 ```java
 Mono<String> result =
@@ -607,12 +607,12 @@ StepVerifier.create(result)
         .verify(Duration.ofSeconds(3));
 ```
 
-Phân biệt:
+Distinguish:
 
-- `.expectComplete()` mô tả terminal signal mong đợi; nó **chưa** subscribe hoặc block.
-- `.verify(Duration.ofSeconds(3))` bắt đầu verify và giới hạn thời gian chờ.
-- `.verifyComplete()` là cú pháp ngắn để đợi complete; nếu muốn deadline tường minh theo test, dùng `.expectComplete().verify(Duration)` như trên.
-- `.expectError(...)` chỉ nên dùng nếu service **thực sự** được yêu cầu phát lỗi, không dùng để che lỗi do thiếu Reactor security context.
+- `.expectComplete()` declares the expected terminal signal; it does **not** subscribe or block yet.
+- `.verify(Duration.ofSeconds(3))` triggers verification and bounds the wait time.
+- `.verifyComplete()` is shorthand for expecting completion; when you want an explicit per-test deadline, use `.expectComplete().verify(Duration)` as above.
+- `.expectError(...)` should only be used if the service is **actually** required to emit an error, never to mask errors caused by a missing Reactor security context.
 
 Dependency:
 
@@ -622,7 +622,7 @@ dependencies {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.time.Duration;
@@ -630,9 +630,9 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 ```
 
-### 10.1. Dữ liệu bất đồng bộ và thứ tự sự kiện
+### 10.1. Asynchronous Data and Event Ordering
 
-Một `Flux` có thể phát nhiều event. Nếu thứ tự là một phần của contract:
+A `Flux` can emit multiple events. If ordering is part of the contract:
 
 ```java
 StepVerifier.create(eventStream)
@@ -643,11 +643,11 @@ StepVerifier.create(eventStream)
     .verify(Duration.ofSeconds(3));
 ```
 
-Nếu stream không hứa thứ tự (ví dụ `Flux.merge(...)` từ các nguồn đồng thời), đừng viết assertion `expectNext` cố định; kiểm tập kết quả bằng `collectList()` và `containsExactlyInAnyOrder`, hoặc các predicate phù hợp. Test phải khớp **contract**, không ép scheduler tình cờ chạy theo một thứ tự.
+If the stream does not promise ordering (e.g., `Flux.merge(...)` from concurrent sources), do not hardcode ordered `expectNext` assertions; check the result set with `collectList()` and `containsExactlyInAnyOrder`, or appropriate predicates. Tests must match **the contract**, not rely on a scheduler happening to run in one order.
 
-### 10.2. Tín hiệu không xuất hiện trong khoảng thời gian
+### 10.2. No Signal Within a Duration
 
-`StepVerifier.expectNoEvent(Duration)` hữu ích cho các contract có khoảng im lặng. Nhớ rằng **subscription** cũng là một event trong StepVerifier; đặt `.expectSubscription()` trước:
+`StepVerifier.expectNoEvent(Duration)` is useful for contracts with quiet periods. Remember that **subscription** itself counts as an event in `StepVerifier`; place `.expectSubscription()` before it:
 
 ```java
 StepVerifier.create(
@@ -660,11 +660,11 @@ StepVerifier.create(
     .verify(Duration.ofSeconds(2));
 ```
 
-Ví dụ có timing thật nên có thể bị ảnh hưởng bởi scheduler/CI. Nếu muốn test thời gian xử lý như logic thuần, nên chuyển sang **virtual time**.
+Real-time examples can be affected by schedulers/CI load. When testing timing as pure logic, switch to **virtual time**.
 
-## 11. Virtual time: không đợi thời gian thật cho logic delay
+## 11. Virtual Time: Avoid Waiting Real Time for Delay Logic
 
-Khi logic chỉ phụ thuộc vào timer hoặc Reactor scheduler, `StepVerifier.withVirtualTime` có thể cho thời gian **ảo** tiến nhanh, không cần `Thread.sleep`.
+When logic depends solely on timers or Reactor schedulers, `StepVerifier.withVirtualTime` can advance **virtual** time rapidly without `Thread.sleep`.
 
 ```java
 @Test
@@ -680,20 +680,20 @@ void reportBecomesReadyAfterFiveVirtualMinutes() {
 }
 ```
 
-**Vì sao publisher được tạo bên trong lambda?** `withVirtualTime` cấu hình `VirtualTimeScheduler` cho các operator dựa trên scheduler được tạo trong phạm vi thích hợp. Nếu dựng publisher chứa `delay` **trước** lambda, nó có thể đã chọn real scheduler, khiến virtual time không tác động như mong đợi.
+**Why is the publisher created inside the lambda?** `withVirtualTime` wires `VirtualTimeScheduler` for scheduler-backed operators created inside that scope. If you build a publisher containing `delay` **before** the lambda, it may already have bound to a real scheduler, preventing virtual time from taking effect.
 
-Virtual time phù hợp với:
+Virtual time fits:
 
-- Delay có chủ đích (`Mono.delay`, `Flux.interval`).
-- Retry/backoff dùng Reactor scheduler.
-- Pipeline dùng `timeout(Duration)`.
-- Tình huống thời hạn logic mà ta điều khiển scheduler.
+- Intentional delays (`Mono.delay`, `Flux.interval`).
+- Retry/backoff using Reactor schedulers.
+- Pipelines using `timeout(Duration)`.
+- Logical deadline scenarios where you control the scheduler.
 
-Virtual time **không làm** một database thật commit nhanh hơn, không làm network request kết thúc và không thay đổi clock của JWT decoder, DB hoặc worker bên ngoài nếu chúng không được thiết kế dùng cùng test clock.
+Virtual time **does not make** a real database commit faster, does not finish network requests, and does not shift the clock of a JWT decoder, DB, or external worker unless they are designed to share the same test clock.
 
-### 11.1. Kiểm timeout của ứng dụng, không nhầm với timeout test
+### 11.1. Testing Application Timeouts Without Confusing Them with Test Timeouts
 
-Giả sử service có timeout production:
+Suppose a service has a production timeout:
 
 ```java
 Mono<String> withDeadline =
@@ -701,7 +701,7 @@ Mono<String> withDeadline =
             .timeout(Duration.ofSeconds(2));
 ```
 
-Đây là timeout **bên trong ứng dụng**, có thể phát `TimeoutException` tới caller. Test:
+This is an **in-application** timeout that can emit `TimeoutException` to the caller. Test:
 
 ```java
 @Test
@@ -716,7 +716,7 @@ void serviceTimesOutWhenRemoteNeverReplies() {
 }
 ```
 
-Tham số `verify(Duration.ofSeconds(3))` là **safety bound của test**; `.timeout(Duration.ofSeconds(2))` là **hành vi của publisher**. Hai con số không phải một: 2 giây là virtual duration của domain flow, còn 3 giây là thời gian thật test tối đa để xác minh.
+`verify(Duration.ofSeconds(3))` is the **test's safety bound**; `.timeout(Duration.ofSeconds(2))` is **the publisher's behavior**. The two numbers are not the same: 2 seconds is the virtual duration of the domain flow, whereas 3 seconds is the maximum real wall-clock time the test waits to verify.
 
 Import:
 
@@ -724,9 +724,9 @@ Import:
 import java.util.concurrent.TimeoutException;
 ```
 
-Nếu test đặt `verify(Duration)` nhưng ứng dụng không có `.timeout(...)`, việc hết giờ của StepVerifier chỉ báo **test không nhận được kết quả**, không chứng minh app tự hủy công việc đang chạy.
+If a test sets `verify(Duration)` yet the application has no `.timeout(...)`, `StepVerifier` timing out only reports **the test did not receive a result**, not that the app cancels in-flight work on its own.
 
-### 11.2. Test retry/backoff bằng virtual time
+### 11.2. Testing Retry/Backoff with Virtual Time
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -749,13 +749,13 @@ StepVerifier.withVirtualTime(() ->
 assertThat(attempts.get()).isEqualTo(3);
 ```
 
-Đây là ví dụ đơn giản; `Retry.backoff` có jitter mặc định và thời gian tăng theo số lần retry. Việc `thenAwait(10 giây)` virtual bảo đảm đủ dư địa minh họa, không phải con số chính xác về từng delay. Nếu yêu cầu kiểm từng mốc retry, hãy cấu hình jitter/cơ chế scheduler có kiểm soát và dùng `thenAwait` theo contract.
+This is a simple example; `Retry.backoff` has default jitter and exponential growth across retries. The virtual `thenAwait(10 seconds)` gives ample headroom for illustration, not an exact sum of each delay. If you need to verify each retry milestone, configure controlled jitter/schedulers and advance `thenAwait` per contract.
 
-**Lưu ý:** Retry một request được bảo vệ không được lặp lại thao tác ghi không idempotent hoặc bypass authorization. Với OAuth2 Client, retry/refresh token là flow riêng; kiểm token mới và danh tính sau retry, không chỉ số lần gọi.
+**Note:** Retrying a protected request must never repeat non-idempotent writes or bypass authorization. For an OAuth2 Client, token retry/refresh is its own flow; verify the new token and identity after retry, not just attempt counts.
 
-## 12. WebTestClient: giới hạn chờ response của HTTP request
+## 12. WebTestClient: Bounding HTTP Request Response Wait Time
 
-Với ứng dụng Spring WebFlux chạy cổng ngẫu nhiên, `WebTestClient` có thể cấu hình `responseTimeout`:
+For a Spring WebFlux app running on a random port, `WebTestClient` can configure `responseTimeout`:
 
 ```java
 @SpringBootTest(
@@ -790,13 +790,13 @@ class ReactiveReportHttpIT {
 }
 ```
 
-Các biến/endpoint `validSignedTestToken` và `/api/reports/current` là cấu hình nghiệp vụ giả định. Muốn kiểm **JWT thực**, token phải được ký hợp lệ và server giữ `ReactiveJwtDecoder`/validators production. Nếu chỉ kiểm policy với mock principal trong runtime WebTestClient bind-to-context, có thể dùng `mockJwt()` nhưng không tuyên bố đã kiểm chữ ký/issuer/audience.
+The `validSignedTestToken` variable and `/api/reports/current` endpoint are assumed business fixtures. To test **real JWTs**, the token must be validly signed and the server must keep production `ReactiveJwtDecoder`/validators. If only testing policies with a mock principal in a bind-to-context `WebTestClient` runtime, `mockJwt()` can be used, but never claim signature/issuer/audience validation was tested.
 
-`responseTimeout` bảo vệ **test client** khỏi một response không xuất hiện trong thời hạn đã chọn. Nó không mặc định hủy tất cả DB writes, message events hay task nội bộ của server. Khi server bị timeout ở phía client, cần kiểm thêm log/correlation ID và cleanup/cancellation theo contract.
+`responseTimeout` protects **the test client** from a response that fails to arrive within the chosen bound. It does not automatically cancel DB writes, message events, or internal server tasks. When the client hits a timeout, also check logs/correlation IDs and server-side cleanup/cancellation per contract.
 
-### 12.1. Dòng HTTP hoàn tất chưa chắc job đã xong
+### 12.1. HTTP Completion Does Not Mean the Job Is Finished
 
-Một WebFlux endpoint có thể trả `202 Accepted` với `jobId`. Khi đó nên tách:
+A WebFlux endpoint might return `202 Accepted` with a `jobId`. Separate the checks:
 
 ```java
 EntityExchangeResult<JobAccepted> accepted =
@@ -823,28 +823,28 @@ await().atMost(Duration.ofSeconds(5))
             .isEqualTo(ExportStatus.COMPLETED));
 ```
 
-Đây là skeleton: `JobAccepted`, `jobRepository`, `request` và DTO cần được triển khai trong ứng dụng. Nếu ứng dụng Reactive lưu DB bằng `Mono<ExportJob>`, có thể dùng `StepVerifier` với timeout thay cho repository blocking query, hoặc cổng test đã được thiết kế để query async.
+This is a skeleton: `JobAccepted`, `jobRepository`, `request`, and DTOs must be implemented in the application. If the Reactive app persists to DB returning `Mono<ExportJob>`, use `StepVerifier` with a timeout instead of a blocking repository query, or use a test port designed for async querying.
 
-**Đừng poll cùng endpoint tạo job**. Poll endpoint đọc trạng thái (hoặc repository/fake cổng ngoài), tránh vô tình tạo thêm N job.
+**Never poll the same endpoint that creates jobs.** Poll a status-reading endpoint (or the repository/fake external port) to avoid accidentally creating N extra jobs.
 
-## 13. SecurityContext trong công việc bất đồng bộ Servlet
+## 13. SecurityContext in Servlet Asynchronous Work
 
-Một test được chờ đúng nhưng vẫn nhận principal sai nếu security context không được truyền qua executor.
+A test that waits properly still sees the wrong principal if security context is not propagated through the executor.
 
-### 13.1. Spring MVC Callable và WebAsyncManager
+### 13.1. Spring MVC Callable and WebAsyncManager
 
-Với `Callable<T>` được trả trực tiếp từ Spring MVC controller, Spring Security có hỗ trợ tích hợp context qua `WebAsyncManagerIntegrationFilter` trong filter chain chuẩn. Test cần xác minh:
+For `Callable<T>` returned directly from a Spring MVC controller, Spring Security supports context integration via `WebAsyncManagerIntegrationFilter` in the standard filter chain. Tests should verify:
 
-- Request có authentication `alice`.
-- Trong `Callable`, `SecurityContextHolder.getContext().getAuthentication()` là `alice`.
-- `asyncDispatch` trả đúng kết quả.
-- Request thiếu quyền bị từ chối trước khi chạy Callable.
+- The request carries `alice`'s authentication.
+- Inside `Callable`, `SecurityContextHolder.getContext().getAuthentication()` is `alice`.
+- `asyncDispatch` returns the right result.
+- Unauthorized requests are rejected before running the `Callable`.
 
-Mẫu ở mục 4 thực hiện được bước đầu, còn quyền ở `SecurityFilterChain` của dự án cần được cấu hình tương ứng.
+The pattern in section 4 handles the initial wiring, while rules in the project's `SecurityFilterChain` must be configured accordingly.
 
-### 13.2. @Async hoặc Executor tự quản lý cần propagation tường minh
+### 13.2. @Async or Self-Managed Executors Need Explicit Propagation
 
-Đoạn sau **không được mặc định** có principal của caller:
+The snippet below is **not guaranteed** to have the caller's principal:
 
 ```java
 CompletableFuture<String> future =
@@ -854,9 +854,9 @@ CompletableFuture<String> future =
                 .getName());
 ```
 
-Nó có thể chạy ở common pool, nơi ThreadLocal của request **không được truyền**. Không nên sửa bằng `MODE_INHERITABLETHREADLOCAL` cho thread pools. Khi cần context ở worker, dùng các wrapper Spring Security chuyên dụng hoặc truyền danh tính/identity claims đã được xác minh theo hợp đồng.
+It may run on the common pool, where the request's `ThreadLocal` is **not propagated**. Do not fix this with `MODE_INHERITABLETHREADLOCAL` for thread pools. When a worker needs context, use Spring Security's dedicated wrappers or pass verified identity claims per contract.
 
-Ví dụ có thể kiểm:
+Verifiable example:
 
 ```java
 ExecutorService delegate =
@@ -893,7 +893,7 @@ try {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.util.concurrent.Executor;
@@ -903,25 +903,25 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutor;
 ```
 
-Đây là ví dụ cấp thấp để giải thích propagation. Trong ứng dụng thực, `DelegatingSecurityContextAsyncTaskExecutor`, `DelegatingSecurityContextExecutorService` hoặc adapter phù hợp cần được cấu hình ở chính ranh giới executor mà `@Async`/các task sử dụng. Kiểm cả cleanup của context sau task; đừng cố giữ shared `Authentication` thay đổi được giữa các request.
+This is a low-level example explaining propagation. In a real application, `DelegatingSecurityContextAsyncTaskExecutor`, `DelegatingSecurityContextExecutorService`, or an appropriate adapter must be configured at the exact executor boundary used by `@Async`/tasks. Also verify context cleanup after tasks; never share a mutable `Authentication` across requests.
 
-### 13.3. Awaitility không tự mang SecurityContextHolder của JUnit thread
+### 13.3. Awaitility Does Not Automatically Carry the JUnit Thread's SecurityContextHolder
 
-Awaitility thường poll điều kiện ở một thread khác. Không nên viết:
+Awaitility often polls conditions on another thread. Avoid writing:
 
 ```java
-// Dễ hiểu sai: SecurityContextHolder phụ thuộc thread.
+// Easy to misread: SecurityContextHolder is thread-bound.
 await().atMost(Duration.ofSeconds(2))
     .until(() ->
         SecurityContextHolder.getContext()
             .getAuthentication() != null);
 ```
 
-Test có thể chỉ quan sát ThreadLocal của polling thread, không phải principal trong async job. Thay vào đó, đo kết quả được worker ghi vào fake/repository theo **correlation ID**, hoặc dùng synchronization primitive/callback tại ranh giới đang quan sát. Nếu nghiệp vụ cần principal trong worker, test phải khẳng định **kết quả công việc gắn với principal đúng**, không nhìn holder trên thread khác từ xa.
+The test might only be observing the polling thread's `ThreadLocal`, not the principal inside the async job. Instead, inspect results written by the worker to a fake/repository under a **correlation ID**, or use a synchronization primitive/callback at the observed boundary. If business logic needs a principal inside the worker, the test must assert **the task's output reflects the right principal**, not inspect a holder on a different thread from afar.
 
-## 14. Reactor Context: identity đi theo subscriber, không theo test thread
+## 14. Reactor Context: Identity Follows the Subscriber, Not the Test Thread
 
-Spring WebFlux lưu security context ở `ReactiveSecurityContextHolder` thông qua Reactor Context của subscription. Test thuần Reactive nên cấp context ngay cho pipeline:
+Spring WebFlux stores security context in `ReactiveSecurityContextHolder` via the subscription's Reactor Context. Pure Reactive tests should supply context directly to the pipeline:
 
 ```java
 Authentication alice =
@@ -946,9 +946,9 @@ StepVerifier.create(current)
     .verify(Duration.ofSeconds(2));
 ```
 
-`delayElement` minh họa việc operator có thể chuyển scheduler/thread mà danh tính vẫn thuộc Reactor subscription. Test không cần gọi `SecurityContextHolder.setContext(...)` trên JUnit thread.
+`delayElement` illustrates that an operator can switch schedulers/threads while identity still stays with the Reactor subscription. Tests do not need to call `SecurityContextHolder.setContext(...)` on the JUnit thread.
 
-Với HTTP WebFlux, dùng:
+For WebFlux HTTP, use:
 
 ```java
 client.mutateWith(mockJwt()
@@ -960,30 +960,30 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Chỉ dùng `mockJwt()` khi mục tiêu là **authorization với authentication giả lập**. Để kiểm decoder JWT, gửi header Bearer ký thật qua HTTP. Việc `StepVerifier.verify(Duration)` hết hạn cũng không chứng minh thiếu quyền; nó chỉ cho biết publisher không tạo tín hiệu mong đợi kịp.
+Use `mockJwt()` only when the goal is **authorization with a mocked authentication**. To test a JWT decoder, send a real signed Bearer header over HTTP. Similarly, `StepVerifier.verify(Duration)` timing out does not prove missing permissions; it only indicates the publisher did not emit expected signals in time.
 
-### 14.1. Không tạo subscription phụ mất correlation
+### 14.1. Do Not Spawn Detached Subscriptions That Lose Correlation
 
-Code như sau là anti-pattern trong service:
+Code like the following is an anti-pattern inside a service:
 
 ```java
-// Tránh tự subscribe bên trong service.
+// Avoid subscribing manually inside a service.
 auditPublisher.publish(event).subscribe();
 return Mono.just("ACCEPTED");
 ```
 
-Test chờ response `ACCEPTED` có thể kết thúc trước khi audit/publish chạy, và Reactor Context không chắc được bảo toàn theo cách mong muốn trong subscription tự tách ra. Thay bằng một chuỗi được compose có chủ đích:
+A test waiting for the `ACCEPTED` response may finish before audit/publish executes, and Reactor Context is not guaranteed to be preserved as intended in the detached subscription. Replace with a deliberately composed chain:
 
 ```java
 return auditPublisher.publish(event)
         .thenReturn("ACCEPTED");
 ```
 
-Nếu domain thật sự yêu cầu fire-and-forget qua queue, hãy dùng một cổng enqueue rõ ràng và đo ack/commit của cổng đó; không coi response của một `Mono` riêng lẻ là chứng cứ đã xử lý xong toàn bộ queue.
+If the domain truly requires fire-and-forget via a queue, use an explicit enqueue port and measure that port's ack/commit; do not treat the response of a lone `Mono` as proof that the whole queue was processed.
 
-## 15. Test JWT hết hạn: dùng đồng hồ test, không chờ token chết
+## 15. Testing Expired JWTs: Use a Test Clock, Do Not Wait for Token Death
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ```java
 String token = createJwtExpiringInOneSecond();
@@ -991,7 +991,7 @@ Thread.sleep(1500);
 assertUnauthorized(token);
 ```
 
-Cách này vừa chậm vừa nhạy với clock skew, CI timing và cache. Hãy **tạo JWT có `exp` đã nằm trong quá khứ đủ xa** để validator từ chối:
+This is both slow and sensitive to clock skew, CI timing, and caching. Instead, **mint a JWT whose `exp` is already far enough in the past** for the validator to reject it:
 
 ```java
 Instant now = Instant.now();
@@ -1002,20 +1002,20 @@ String expiredJwt = signJwt(
         Set.of("reports.read"));
 ```
 
-Hoặc nếu đang kiểm ranh giới `exp/nbf` cụ thể, cấu hình `Clock.fixed(...)` vào validator/decoder/test fixture nơi thư viện hỗ trợ và kiểm bằng mốc cố định. Không dùng Reactor virtual time để giả định JWT decoder hoặc authorization server tự đổi đồng hồ theo Reactor scheduler.
+Or, if testing exact `exp/nbf` boundaries, inject `Clock.fixed(...)` into the validator/decoder/test fixture where supported and test against a fixed instant. Do not use Reactor virtual time assuming a JWT decoder or authorization server shifts its clock with the Reactor scheduler.
 
-Khi nhận `401` cho JWT sai, test phải kiểm:
+When receiving `401` for an invalid JWT, tests should check:
 
-- Một JWT ký đúng, issuer/audience/expiry hợp lệ **được chấp nhận**.
-- JWT hết hạn nhưng các điều kiện khác đúng bị từ chối.
-- JWT chữ ký sai nhưng thời gian/claims đúng bị từ chối.
-- Request bị từ chối không phát job ghi dữ liệu bất đồng bộ.
+- A validly signed JWT with valid issuer/audience/expiry **is accepted**.
+- An expired JWT with otherwise valid fields is rejected.
+- A JWT with an invalid signature but valid timestamps/claims is rejected.
+- A rejected request triggers no async data-writing jobs.
 
-Với OAuth2 Client làm refresh token hoặc OIDC login, cơ chế cần thử khác với Resource Server; hãy chọn đúng manager/provider và clock tương ứng, không dùng `@WithMockUser` để kết luận refresh thực đã chạy.
+For an OAuth2 Client performing token refresh or OIDC login, the test setup differs from a Resource Server; use the matching manager/provider and clock, and never use `@WithMockUser` to claim real refresh ran.
 
-## 16. Timeout của ứng dụng và cancellation: hai việc khác nhau
+## 16. Application Timeouts vs. Cancellation: Two Different Things
 
-Giả sử WebFlux service dùng:
+Suppose a WebFlux service uses:
 
 ```java
 return remoteApi.fetchReport()
@@ -1023,10 +1023,10 @@ return remoteApi.fetchReport()
         .onErrorResume(TimeoutException.class,
                 ex -> Mono.error(
                     new ReportUnavailableException(
-                        "Remote API quá hạn")));
+                        "Remote API timed out")));
 ```
 
-Ứng dụng có hành vi timeout rõ ràng. Test có thể mô phỏng remote không phát response:
+The application has explicit timeout behavior. A test can simulate a remote that never replies:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -1035,52 +1035,52 @@ StepVerifier.withVirtualTime(() ->
             .onErrorMap(
                 TimeoutException.class,
                 ex -> new ReportUnavailableException(
-                    "Remote API quá hạn")))
+                    "Remote API timed out")))
     .expectSubscription()
     .thenAwait(Duration.ofSeconds(2))
     .expectError(ReportUnavailableException.class)
     .verify(Duration.ofSeconds(3));
 ```
 
-Ở tầng HTTP, custom exception handler của ứng dụng có thể map sang `503`, `504`, hoặc mã khác theo contract; test controller/request riêng phải kiểm mapping này.
+At the HTTP layer, the app's custom exception handler may map this to `503`, `504`, or another status per contract; dedicated controller/request tests must verify that mapping.
 
-**Timeout không đồng nghĩa mọi tác vụ phụ đã bị hủy.** Ví dụ một `CompletableFuture`, blocking database call hoặc message đã enqueue có thể vẫn tiếp tục sau khi client ngắt kết nối. Do đó, thêm test idempotency, cancellation propagation và bảo vệ dữ liệu theo thiết kế; đặc biệt ở request bị `401/403`, tuyệt đối không để công việc nghiệp vụ được khởi tạo trước bước authorization thích hợp.
+**Timeout does not mean all side-effect tasks were cancelled.** For example, a `CompletableFuture`, a blocking database call, or an already-enqueued message may keep running after the client disconnects. Therefore, add tests for idempotency, cancellation propagation, and data protection by design; especially for `401/403` requests, never allow business work to start before the proper authorization step.
 
-### 16.1. Phân biệt deadline kiểm thử và deadline hệ thống
+### 16.1. Distinguishing Test Deadlines from System Deadlines
 
-Một test dùng `StepVerifier.verify(Duration.ofSeconds(3))` mà không có `.timeout(...)` trong publisher **không chứng minh** production xử lý chậm thế nào. Nếu yêu cầu bảo mật/năng lực vận hành là request phải timeout trong 2 giây, test phải chạy implementation của timeout và assert lỗi/mapping phù hợp, không chỉ để build runner giết test sau 3 giây.
+A test using `StepVerifier.verify(Duration.ofSeconds(3))` without `.timeout(...)` inside the publisher **does not prove** how production handles slowness. If a security or operational requirement says requests must time out within 2 seconds, tests must exercise the timeout implementation and assert the matching error/mapping rather than letting the build runner kill the test after 3 seconds.
 
-### 16.2. Đảm bảo cleanup khi test thất bại
+### 16.2. Guaranteeing Cleanup When Tests Fail
 
-Mọi resource được tạo để thử async cần được giải phóng:
+Every resource created for async testing must be released:
 
 ```java
 ExecutorService executor =
         Executors.newSingleThreadExecutor();
 
 try {
-    // Test có hạn chót.
+    // Bounded test.
 } finally {
     executor.shutdownNow();
 }
 ```
 
-Nếu dùng queue fake, latch hoặc future pending, bổ sung cleanup trong `@AfterEach`; nếu dùng server/consumer thật, dùng lifecycle theo test context. Một test fail vì timeout mà để worker chạy mãi có thể làm test kế tiếp xanh/sai do side effect muộn.
+If using fake queues, latches, or pending futures, add cleanup in `@AfterEach`; if using real servers/consumers, tie lifecycle to the test context. A test failing by timeout that leaves workers running indefinitely can make the next test pass or fail spuriously from late side effects.
 
-## 17. Tránh hai loại flaky thường gặp
+## 17. Avoiding Two Common Causes of Flakiness
 
-### 17.1. Race giữa “đăng ký listener” và “phát event”
+### 17.1. Race Between "Registering a Listener" and "Emitting an Event"
 
-Ví dụ sai:
+Broken example:
 
 ```java
 startAction();
 eventBus.register(listener);
 ```
 
-Nếu event được phát trước khi listener đăng ký, latch sẽ đợi mãi dù ứng dụng hoạt động đúng. Cần đăng ký listener/fake sink **trước** khi kích hoạt sự kiện, hoặc dùng durable queue có offset/cursor được thiết lập trước request.
+If the event fires before the listener is registered, the latch waits forever even though the app works properly. Register the listener/fake sink **before** triggering the action, or use a durable queue whose offset/cursor is established before the request.
 
-Một test tốt:
+A solid test:
 
 ```java
 CountDownLatch received = new CountDownLatch(1);
@@ -1098,46 +1098,46 @@ assertThat(received.await(
         3, TimeUnit.SECONDS)).isTrue();
 ```
 
-### 17.2. Test song song dùng chung state hoặc timeout global
+### 17.2. Parallel Tests Sharing State or Global Timeouts
 
-Một `static CompletableFuture` dùng chung cho Alice/Bob có thể khiến test A hoàn tất future của test B. Một `Awaitility` global default bị thay trong một test có thể ảnh hưởng toàn suite. Một `StepVerifier.setDefaultTimeout` toàn cục có thể thay deadline của test khác.
+A `static CompletableFuture` shared between Alice and Bob can let test A complete test B's future. Mutating an `Awaitility` global default in one test can affect the entire suite. A global `StepVerifier.setDefaultTimeout` can alter another test's deadline.
 
-Ưu tiên:
+Prefer:
 
-- Mỗi test có fake, queue, `correlationId`, fixture DB và timeouts riêng.
-- Đặt `atMost(...)`, `responseTimeout(...)`, `verify(Duration)` **tường minh tại nơi sử dụng**.
-- Dọn `SecurityContextHolder` và test resources sau test.
-- Nếu cùng ApplicationContext chứa worker dùng chung, đảm bảo reset có kiểm soát giữa test hoặc tách context khi cần.
-- Chỉ bật chạy song song khi dữ liệu và lịch thực thi không thể lẫn danh tính/tenants.
+- Giving each test its own fake, queue, `correlationId`, DB fixtures, and timeouts.
+- Specifying `atMost(...)`, `responseTimeout(...)`, and `verify(Duration)` **explicitly at each call site**.
+- Cleaning up `SecurityContextHolder` and test resources after each test.
+- If multiple tests share an `ApplicationContext` with shared workers, performing controlled resets between tests or isolating contexts when needed.
+- Enabling parallel execution only when data and execution schedules cannot cross identities or tenants.
 
-## 18. Kiểm thử an ninh trên luồng bất đồng bộ
+## 18. Security Testing Across Asynchronous Flows
 
-Bộ test bảo mật phải kiểm **ai được thực thi công việc** và **thời điểm công việc được thực thi**:
+A security test suite must verify **who is allowed to execute work** and **when work gets executed**:
 
-| Ca | Principal/credential | Tình huống async | Kỳ vọng |
+| Case | Principal/credential | Async scenario | Expectation |
 |---|---|---|---|
-| A01 | Alice có `REPORT_USER` | Controller trả `Callable` | Sau `asyncDispatch`, response đúng chủ thể |
-| A02 | Mallory thiếu quyền | Gọi cùng endpoint | `403` ngay; không tạo future/job |
-| A03 | Không có credential | Gọi endpoint có auth | `401`; không có work được enqueue |
-| A04 | JWT chữ ký sai | HTTP Bearer qua decoder thật | `401`; DB/event không đổi |
-| A05 | JWT hợp lệ thiếu scope | Header Bearer ký thật | `403`; không tạo export trái phép |
-| A06 | Alice hợp lệ | Job hoàn tất sau response `202` | Awaitility đạt `COMPLETED` đúng correlationId |
-| A07 | Mallory bị từ chối | Worker queue có thể trễ | Không enqueue; quan sát DB/event trong cửa sổ phù hợp |
-| A08 | Alice/Bob chạy đồng thời | Hai subscription/future | Không trộn identity/tenant |
-| A09 | Worker quá hạn | Remote `Mono.never()` hoặc fake không hoàn tất | Contract timeout được thực thi, test bounded |
-| A10 | Lỗi giữa job | Exception ở future/Flux | Error được truyền hoặc recorded, không báo success giả |
-| A11 | Retry | Token refresh/event handling | Không lặp tác vụ ghi trái phép, idempotency đúng |
-| A12 | Test cleanup | Timeout làm test fail | Không để worker/queue chạy sang test khác |
-| A13 | Async Http response nhưng DB commit chậm | `202` rồi trạng thái `COMPLETED` | Cả HTTP và persistence được đo |
-| A14 | Reactive pipeline có scheduler switch | `publishOn`/`delayElement` | Reactor Context giữ principal |
-| A15 | Servlet tự tạo executor | DelegatingSecurityContext wrapper | Principal đúng trên worker; cleanup đúng |
-| A16 | Có session và async request | Authentication lấy qua session | Chỉ đúng user của request, không dùng context của test thread |
+| A01 | Alice with `REPORT_USER` | Controller returns `Callable` | After `asyncDispatch`, response reflects the right principal |
+| A02 | Mallory lacking permission | Calls the same endpoint | Immediate `403`; no future/job created |
+| A03 | No credentials | Calls authenticated endpoint | `401`; no work enqueued |
+| A04 | JWT with invalid signature | HTTP Bearer via real decoder | `401`; DB/events unchanged |
+| A05 | Valid JWT missing scope | Real signed Bearer header | `403`; no unauthorized export created |
+| A06 | Valid Alice | Job finishes after `202` response | Awaitility reaches `COMPLETED` for the right correlationId |
+| A07 | Denied Mallory | Worker queue may lag | Nothing enqueued; observe DB/events over a suitable window |
+| A08 | Concurrent Alice/Bob | Two subscriptions/futures | No identity/tenant mixing |
+| A09 | Worker times out | Remote `Mono.never()` or uncompleted fake | Contract timeout enforced, test bounded |
+| A10 | Error mid-job | Exception in future/Flux | Error propagated or recorded, never reports false success |
+| A11 | Retry | Token refresh / event handling | No duplicate unauthorized writes, idempotency preserved |
+| A12 | Test cleanup | Timeout fails the test | No worker/queue leaks into subsequent tests |
+| A13 | Async HTTP response with slow DB commit | `202` then `COMPLETED` status | Both HTTP and persistence measured |
+| A14 | Reactive pipeline with scheduler switch | `publishOn`/`delayElement` | Reactor Context preserves principal |
+| A15 | Servlet self-created executor | DelegatingSecurityContext wrapper | Right principal on worker; proper cleanup |
+| A16 | Session with async request | Authentication loaded via session | Only the request's user, never the test thread's context |
 
-Các ca âm tính phải có **đối chứng dương**: nếu tất cả job đều không được tạo do queue cấu hình sai, test “user không có quyền không tạo job” có thể xanh; nhưng test user hợp lệ tạo job đúng sẽ báo lỗi. Khi đo quyền đối tượng, kiểm tài nguyên cụ thể thay vì chỉ HTTP status.
+Negative cases must have a **positive control**: if no jobs are ever created due to a misconfigured queue, a "low-privilege user creates no job" test can pass while the valid-user test catches the bug. When checking object-level access, inspect the specific resource rather than only HTTP status.
 
-### 18.1. Assertion cho dữ liệu trái phép cần mạnh hơn response
+### 18.1. Assertions on Unauthorized Writes Must Be Stronger Than Response Checks
 
-Giả sử có endpoint async ghi `Order`:
+Suppose an async endpoint writes `Order`:
 
 ```java
 mockMvc.perform(post("/api/orders/{id}/approve", orderId)
@@ -1150,28 +1150,28 @@ assertThat(orderRepository.findById(orderId)
     .isEqualTo(OrderStatus.PENDING);
 ```
 
-Nếu có worker chỉ chạy sau khi queue nhận message, nên bổ sung assertion không có enqueue hoặc một cửa sổ quan sát đủ gắn với contract. Không gọi `await().untilAsserted(() -> assertThat(status).isEqualTo(PENDING))` rồi coi nó chứng minh không bao giờ ghi: điều kiện có thể đúng **ngay ở lần poll đầu**, trước khi worker bất hợp lệ thực thi. Dùng gate, spy cổng enqueue hoặc `during(...)` đúng mục tiêu.
+If a worker only runs after a queue receives a message, add an assertion that nothing was enqueued or observe over a window grounded in the contract. Do not call `await().untilAsserted(() -> assertThat(status).isEqualTo(PENDING))` and treat it as proof that a write never happens: that condition passes **on the very first poll** before an illegal worker executes. Use gates, enqueue-port spies, or `during(...)` as appropriate.
 
-## 19. Chiến lược debug một ca test hết hạn
+## 19. Debugging Strategy for a Timed-Out Test
 
-Khi test fail vì timeout, **trước khi tăng timeout**, hãy phân loại vấn đề:
+When a test fails due to timeout, **before increasing the timeout**, classify the problem:
 
-1. **Không có request async?** Kiểm `request().asyncStarted()` và mapping endpoint; có thể request đã bị security filter từ chối trước controller.
-2. **Có asyncStarted nhưng không có result?** Kiểm future/latch có được complete, worker có ném exception, deadlock hoặc không được schedule.
-3. **HTTP response đã có nhưng DB chưa đổi?** Kiểm job queue, transaction commit, eventual consistency, correlation ID.
-4. **StepVerifier bị treo?** Kiểm publisher có `Mono.never()` ngoài dự kiến, thiếu subscription, `Flux` không complete theo contract.
-5. **Virtual time không tiến?** Kiểm publisher có được tạo *trong* supplier `withVirtualTime`, scheduler có dùng virtual time, có I/O thật trộn vào không.
-6. **WebTestClient response timeout?** Kiểm server port, downstream network, connection pool, response streaming/infinite SSE (cần test theo signals thay vì đợi body hoàn tất).
-7. **Authentication của worker rỗng?** Kiểm `DelegatingSecurityContextExecutor`/`@Async` boundary hoặc Reactor Context, không nhìn JUnit ThreadLocal rồi suy ra worker đã có identity.
-8. **Chỉ fail khi CI chạy song song?** Kiểm test data, latches, timeouts global, clock, shared ApplicationContext và worker tài nguyên.
-9. **Test âm tính xanh quá dễ?** Thử đối chứng dương; kiểm không có job bị chặn vì service/queue luôn hỏng.
-10. **Side effect đến sau test?** Kiểm cleanup resources, future còn pending, event retries và test isolation.
+1. **No async request started?** Check `request().asyncStarted()` and endpoint mapping; the request may have been rejected by a security filter before reaching the controller.
+2. **Async started, yet no result?** Check whether the future/latch was completed, whether the worker threw an exception, deadlocked, or was never scheduled.
+3. **HTTP response arrived, yet DB unchanged?** Check the job queue, transaction commit, eventual consistency, and correlation ID.
+4. **StepVerifier hung?** Check for unexpected `Mono.never()`, missing subscription, or a `Flux` that never completes per contract.
+5. **Virtual time not advancing?** Check that the publisher was created *inside* `withVirtualTime`'s supplier, that operators use virtual-time schedulers, and that no real I/O is mixed in.
+6. **WebTestClient response timeout?** Check server port, downstream network, connection pool, or streaming/infinite SSE responses (test by signals instead of waiting for body completion).
+7. **Empty worker authentication?** Check `DelegatingSecurityContextExecutor`/`@Async` boundaries or Reactor Context rather than assuming the worker inherited the JUnit ThreadLocal.
+8. **Fails only when CI runs in parallel?** Check test data, latches, global timeouts, clocks, shared `ApplicationContext`, and worker resources.
+9. **Negative test passes too easily?** Run a positive control; verify jobs are not failing globally because the service/queue is broken.
+10. **Side effects arrive after the test?** Check resource cleanup, pending futures, event retries, and test isolation.
 
-Nếu cần log, ghi **correlation ID, trạng thái job, thời điểm bắt đầu/kết thúc, loại exception**; không ghi access token, refresh token, mật khẩu, cookie phiên hoặc thông tin nhạy cảm của user.
+If logging for diagnostics, record **correlation ID, job status, start/end timestamps, and exception type**; never log access tokens, refresh tokens, passwords, session cookies, or sensitive user details.
 
-### 19.1. Thông điệp lỗi có ích hơn “Timed out”
+### 19.1. Error Messages More Helpful Than "Timed Out"
 
-Khi một test ngừng do Awaitility, ngoài timeout nên gắn mô tả:
+When a test stops via Awaitility, attach a description alongside the timeout:
 
 ```java
 await("report export " + correlationId)
@@ -1182,71 +1182,71 @@ await("report export " + correlationId)
             .isEqualTo(ExportStatus.COMPLETED));
 ```
 
-Với `StepVerifier`, đặt tên test theo tín hiệu mong đợi (`shouldFailWhenRemoteNeverReplies`) và kiểm loại lỗi chính xác; với `MockMvc`, giữ `MvcResult` và correlation ID để debug quá trình async dispatch. Không biến một failure thành `catch (Exception ignored)` chỉ để test kết thúc đúng hạn.
+With `StepVerifier`, name tests after the expected signal (`shouldFailWhenRemoteNeverReplies`) and assert exact error types; with `MockMvc`, keep `MvcResult` and correlation IDs to debug async dispatch. Never turn a failure into `catch (Exception ignored)` just to let a test exit on time.
 
-## 20. Bài thực hành tổng hợp: export chỉ chạy khi được phép
+## 20. Comprehensive Hands-On Exercise: Export Runs Only When Authorized
 
-Bài thực hành này kết hợp **Spring Security và công việc bất đồng bộ có thể quan sát**. Giả sử endpoint `POST /api/exports` yêu cầu `ROLE_EXPORTER`; khi được phép, nó trả `202` và một `jobId`, sau đó worker ghi trạng thái `COMPLETED`.
+This exercise combines **Spring Security with observable asynchronous work**. Suppose `POST /api/exports` requires `ROLE_EXPORTER`; when authorized, it returns `202` and a `jobId`, and a worker later writes status `COMPLETED`.
 
-### Phần A — Có quyền
+### Part A — Authorized
 
-1. Gửi `MockMvc` request với `.with(user("alice").roles("EXPORTER"))` và `.with(csrf())` nếu cấu hình yêu cầu.
-2. Assert HTTP `202` và nhận `jobId`/correlation ID.
-3. Dùng `await().atMost(...).untilAsserted(...)` chờ `ExportJob.status == COMPLETED`.
-4. Assert `owner == alice`, đúng tenant và output không bị nhầm với job khác.
-5. Nếu xuất file hoặc phát event, kiểm nội dung qua cổng thực hoặc fake tại ranh giới thích hợp.
+1. Send a `MockMvc` request with `.with(user("alice").roles("EXPORTER"))` and `.with(csrf())` if required by config.
+2. Assert HTTP `202` and extract the `jobId`/correlation ID.
+3. Use `await().atMost(...).untilAsserted(...)` to wait for `ExportJob.status == COMPLETED`.
+4. Assert `owner == alice`, the right tenant, and that output is not confused with another job.
+5. If exporting a file or emitting an event, verify content via a real or fake port at the right boundary.
 
-### Phần B — Thiếu quyền
+### Part B — Unauthorized
 
-1. Gửi request với role `GUEST`.
+1. Send the request with role `GUEST`.
 2. Assert `403`.
-3. Assert cổng enqueue/export worker không được gọi cho correlation ID bị từ chối.
-4. Nếu công việc có thể xuất hiện chậm, dùng `during(...)` hoặc gate control để đo **sự vắng mặt trong cửa sổ có ý nghĩa**.
-5. Assert không có DB write/output/event nghiệp vụ trái phép.
+3. Assert the enqueue/export worker port was not invoked for the rejected correlation ID.
+4. If work could appear with delay, use `during(...)` or gate control to measure **absence over a meaningful window**.
+5. Assert no unauthorized DB writes, outputs, or business events occurred.
 
-### Phần C — Phản ứng và token
+### Part C — Reactive and Tokens
 
-1. Tạo endpoint WebFlux tương đương; dùng `WebTestClient` với `responseTimeout` hữu hạn.
-2. Với unit/service test, dùng `StepVerifier` và Reactor Context của Alice để kiểm publisher.
-3. Với token JWT thật, gửi header `Bearer` qua HTTP và decoder/validators production; kiểm thiếu/sai token `401`, token hợp lệ thiếu scope `403`, token hợp lệ đủ scope `202`.
-4. Với logic timer/retry/backoff thuần, dùng `withVirtualTime` thay vì `Thread.sleep`.
-5. Nếu client hết thời gian đợi, xác minh cancellation/cleanup theo hợp đồng riêng — không suy ra từ `responseTimeout` của test.
+1. Build the equivalent WebFlux endpoint; use `WebTestClient` with a bounded `responseTimeout`.
+2. For unit/service tests, use `StepVerifier` and Alice's Reactor Context to test the publisher.
+3. With real JWT tokens, send a `Bearer` header over HTTP through production decoder/validators; verify missing/invalid token returns `401`, valid token missing scope returns `403`, and valid token with sufficient scope returns `202`.
+4. For pure timer/retry/backoff logic, use `withVirtualTime` instead of `Thread.sleep`.
+5. If the client times out waiting, verify cancellation/cleanup per its own contract — do not infer it from the test's `responseTimeout`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Tại sao `Thread.sleep(2000)` không phải giải pháp đáng tin cho eventual consistency? Vì nó không quan sát điều kiện, luôn chờ đủ 2 giây và có thể vẫn quá ngắn trên CI.
+**1.** Why is `Thread.sleep(2000)` unreliable for eventual consistency? Because it does not observe the condition, always waits the full 2 seconds, and may still be too short on CI.
 
-**2.** Khi `MockMvc` báo `asyncStarted()`, đã được phép assert body cuối chưa? Chưa. Cần chờ async result và `asyncDispatch` để kiểm response cuối.
+**2.** Once `MockMvc` reports `asyncStarted()`, can you assert the final body immediately? No. You must wait for the async result and call `asyncDispatch` to verify the final response.
 
-**3.** `StepVerifier.verify(Duration)` hết hạn có chứng minh service phát `TimeoutException` không? Không. Nó chỉ là deadline của phép verify; muốn test service timeout, pipeline phải có hành vi timeout được kiểm.
+**3.** Does `StepVerifier.verify(Duration)` expiring prove the service emitted `TimeoutException`? No. It is only the verification deadline; to test a service timeout, the pipeline itself must implement and be tested for timeout behavior.
 
-**4.** Tại sao `assertThat(repository.count()).isZero()` ngay sau `403` có thể cho cảm giác an toàn giả? Vì một task bất đồng bộ tạo trái phép có thể ghi sau đó. Cần chứng minh không enqueue và kiểm hậu điều kiện phù hợp.
+**4.** Why can `assertThat(repository.count()).isZero()` right after `403` create a false sense of security? Because an improperly triggered async task might write slightly later. Prove nothing was enqueued and check postconditions appropriately.
 
-**5.** `SecurityContextHolder` của JUnit thread có tự đi vào `CompletableFuture.supplyAsync()` không? Không được bảo đảm. Cần propagation qua executor Spring Security hoặc truyền identity tường minh.
+**5.** Does the JUnit thread's `SecurityContextHolder` automatically enter `CompletableFuture.supplyAsync()`? Not guaranteed. Use propagation via Spring Security's executor wrappers or pass identity explicitly.
 
-**6.** `WebTestClient.responseTimeout(3 s)` có đảm bảo server hủy toàn bộ tác vụ ở giây thứ ba không? Không. Nó giới hạn thời gian client test chờ response; cancellation/rollback là trách nhiệm riêng.
+**6.** Does `WebTestClient.responseTimeout(3 s)` guarantee the server cancels all work at the 3-second mark? No. It bounds how long the test client waits for a response; cancellation/rollback is a separate responsibility.
 
-**7.** Khi nào nên dùng virtual time? Khi kiểm hành vi phụ thuộc timer/delay/retry trong Reactor, không phải để giả lập I/O của database hoặc JWKS server thật.
+**7.** When should virtual time be used? When testing behavior driven by timers/delays/retries in Reactor, not to simulate real database or JWKS server I/O.
 
-## 21. Checklist trước khi đưa test async lên CI
+## 21. Pre-CI Checklist for Async Tests
 
-- [ ] Test mô tả đúng **điều kiện cần đạt**, không chỉ một khoảng sleep.
-- [ ] Mọi phép chờ `Future`, latch, `StepVerifier`, Awaitility và HTTP đều có **timeout hữu hạn**.
-- [ ] Có **đối chứng dương** (request hợp lệ hoàn thành) cho các ca âm tính bảo mật.
-- [ ] Có correlation ID/job ID riêng, không lấy bản ghi “mới nhất” không gắn request.
-- [ ] Nếu Spring MVC dùng async, đã assert `asyncStarted` và `asyncDispatch` đúng thứ tự.
-- [ ] Nếu WebFlux dùng publisher, test subscribe và kiểm terminal signal; không chỉ assembly.
-- [ ] Không dùng `@WithMockUser` để chứng minh JWT decoder/authorization server đã xác minh token thật.
-- [ ] Có assert principal/tenant/scope đúng **bên trong** tác vụ bất đồng bộ hoặc kết quả của nó.
-- [ ] Test `401/403` kiểm không enqueue, không ghi DB/event trái phép.
-- [ ] Quan sát sự vắng mặt trong một **khoảng có cơ sở** nếu pipeline có độ trễ; không coi snapshot tức thời là chứng minh vĩnh viễn.
-- [ ] Logic timer được test bằng virtual time khi khả thi; không dùng `Thread.sleep` để đợi token hết hạn.
-- [ ] Có cleanup executor, listener, future, queue và test data ở `finally`/`@AfterEach`.
-- [ ] Không chỉnh các global timeout/scheduler/security context settings làm ảnh hưởng test khác.
-- [ ] Failure message cho biết ranh giới hết hạn, correlation ID và trạng thái cuối có thể quan sát.
-- [ ] Deadline của test được tách khỏi timeout/cancellation của ứng dụng và được ghi rõ trong contract.
+- [ ] Tests express the exact **target condition**, not just a sleep interval.
+- [ ] Every `Future`, latch, `StepVerifier`, Awaitility, and HTTP wait has a **finite timeout**.
+- [ ] A **positive control** (valid request completing) exists alongside security negative cases.
+- [ ] Tests use dedicated correlation/job IDs rather than querying "the latest" unanchored record.
+- [ ] If Spring MVC uses async, `asyncStarted` and `asyncDispatch` are asserted in the right order.
+- [ ] If WebFlux uses publishers, tests subscribe and assert terminal signals, not just assembly.
+- [ ] `@WithMockUser` is never used to claim a JWT decoder or authorization server validated a real token.
+- [ ] Principal/tenant/scope are asserted **inside** the async task or its observable output.
+- [ ] `401/403` tests verify nothing was enqueued and no unauthorized DB/event writes occurred.
+- [ ] Absence is observed over a **grounded window** when pipelines have latency; instantaneous snapshots are not treated as permanent proof.
+- [ ] Timer logic is tested with virtual time where feasible; `Thread.sleep` is not used to wait for token expiration.
+- [ ] Executors, listeners, futures, queues, and test data are cleaned up in `finally`/`@AfterEach`.
+- [ ] Global timeout/scheduler/security-context settings are never mutated in ways that affect other tests.
+- [ ] Failure messages identify the timed-out boundary, correlation ID, and last observed state.
+- [ ] Test deadlines are separated from application timeouts/cancellation and documented in the contract.
 
-## 22. Tài liệu đối chiếu
+## 22. References
 
 - [Spring Framework — MockMvc asynchronous requests](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/async-requests.html)
 - [Spring Framework — Asynchronous requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html)
@@ -1259,4 +1259,4 @@ Bài thực hành này kết hợp **Spring Security và công việc bất đ�
 - [Awaitility — Usage documentation](https://github.com/awaitility/awaitility/wiki/Usage)
 - [Mockito — VerificationWithTimeout](https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/verification/VerificationWithTimeout.html)
 
-**Kết luận:** Một phép thử bất đồng bộ đáng tin phải trả lời ba câu hỏi: **chờ điều kiện nào**, **chờ tối đa bao lâu**, và **bằng chứng đó thuộc ranh giới nào của hệ thống**. `MockMvc` async dispatch, Awaitility, `Future`/latch, `StepVerifier` và `WebTestClient` giải quyết những vấn đề chờ khác nhau. Trong kiểm thử Spring Security, hãy thêm đối chứng quyền được phép/bị từ chối, truyền đúng security context qua ranh giới async, và kiểm tra không có tác dụng phụ trái phép dù response HTTP đã hoàn tất.
+**Conclusion:** A trustworthy asynchronous test must answer three questions: **what condition to wait for**, **how long to wait at most**, and **which system boundary that evidence belongs to**. `MockMvc` async dispatch, Awaitility, `Future`/latches, `StepVerifier`, and `WebTestClient` solve different waiting problems. In Spring Security testing, pair this with positive/negative authorization controls, proper security context propagation across async boundaries, and checks ensuring no unauthorized side effects occur even after the HTTP response finishes.

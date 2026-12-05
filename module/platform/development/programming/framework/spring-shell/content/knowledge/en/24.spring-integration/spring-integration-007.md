@@ -1,29 +1,29 @@
-# Chọn môi trường đích bằng cấu hình có thể kiểm chứng
+# Selecting the Target Environment Using Verifiable Configuration
 
-Một CLI triển khai, đồng bộ hoặc quản trị hệ thống thường chạy ở nhiều môi trường: local, staging và production. Nếu URL đích, account hoặc tên môi trường được hard-code rải rác trong command, người vận hành khó biết command sẽ tác động vào hệ thống nào. Một lựa chọn sai có thể khiến dữ liệu thử nghiệm đi vào production hoặc ngược lại.
+A deployment, synchronization, or system administration CLI typically runs across multiple environments: local, staging, and production. If target URLs, accounts, or environment names are hard-coded and scattered across commands, operators cannot easily tell which system a command will affect. One wrong choice could send test data into production or vice versa.
 
-Spring Boot cung cấp externalized configuration và profiles để tách cấu hình khỏi mã nguồn. ConfigurationProperties gom các giá trị liên quan thành một kiểu dữ liệu có cấu trúc; Bean Validation có thể từ chối cấu hình thiếu hoặc mâu thuẫn ngay khi ứng dụng khởi động. Spring Shell có thể hiển thị target đang có hiệu lực và cung cấp command kiểm tra kết nối trước thao tác.
+Spring Boot provides externalized configuration and profiles to separate configuration from source code. ConfigurationProperties groups related values into a structured type; Bean Validation can reject missing or conflicting configuration right at application startup. Spring Shell can display the active target and provide a command to verify connectivity before performing operations.
 
-## 1. Xác định rõ target của một lần chạy
+## 1. Clearly defining the target of an execution
 
-Target là đích mà command sẽ gọi hoặc thay đổi. Một target thường gồm:
+A target is the destination a command will call or modify. A target typically consists of:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| Environment | Nhóm môi trường | STAGING |
-| Base URI | Địa chỉ API gốc | https://api.staging.example.test |
-| Account ID | Tài khoản hoặc tenant đích | staging-account |
-| Project ID | Dự án hoặc workspace đích | orders-staging |
+| Environment | Environment tier | STAGING |
+| Base URI | Root API address | https://api.staging.example.test |
+| Account ID | Target account or tenant | staging-account |
+| Project ID | Target project or workspace | orders-staging |
 
-Trong bài này, mỗi tiến trình CLI sử dụng một target đã được cấu hình khi khởi động. Người vận hành chọn profile, ứng dụng bind các thuộc tính target, xác thực chúng rồi mới cho phép command sử dụng. Cách này giúp mọi command trong cùng tiến trình dùng chung một target rõ ràng.
+In this lesson, each CLI process uses a single target configured at startup. The operator selects a profile, the application binds the target properties, validates them, and only then allows commands to use them. This ensures all commands in the same process share one unambiguous target.
 
-Nếu sản phẩm cần chuyển qua lại nhiều target trong cùng một phiên, hãy dùng một catalog target có tên và option --target để chọn mục trong catalog. Không thay đổi spring.profiles.active giữa các command để giả lập chuyển môi trường; profiles được dùng để cấu hình ApplicationContext khi khởi động.
+If your product needs to switch between multiple targets within a single session, use a named target catalog and a --target option to choose an entry from the catalog. Do not mutate spring.profiles.active between commands to simulate switching environments; profiles exist to configure the ApplicationContext at startup.
 
-## 2. Tách cấu hình bằng Spring Profiles
+## 2. Separating configuration with Spring Profiles
 
-Spring Boot hỗ trợ file cấu hình theo profile với quy ước application-{profile}.yml. File application.yml chứa thiết lập chung; file profile chứa giá trị riêng của môi trường.
+Spring Boot supports profile-specific configuration files following the application-{profile}.yml convention. The application.yml file holds shared settings; profile files hold environment-specific values.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 src/main/resources/
@@ -33,7 +33,7 @@ src/main/resources/
   application-production.yml
 ```
 
-File application.yml có thể đặt chính sách không tự chọn một môi trường mặc định:
+The application.yml file can enforce a policy that does not pick a default environment automatically:
 
 ```yaml
 spring:
@@ -41,9 +41,9 @@ spring:
     default: none
 ```
 
-Khi không có profile được kích hoạt, target sẽ không được cấu hình và validation sẽ khiến ứng dụng dừng khởi động. Cách này tránh việc một bản CLI vô tình sử dụng một target mặc định mà người vận hành không nhận ra.
+When no profile is activated, no target is configured and validation causes startup to fail. This prevents a CLI invocation from silently using a default target without the operator realizing it.
 
-File application-staging.yml:
+The application-staging.yml file:
 
 ```yaml
 deployment:
@@ -53,7 +53,7 @@ deployment:
     account-id: staging-account
 ```
 
-File application-local.yml:
+The application-local.yml file:
 
 ```yaml
 deployment:
@@ -63,7 +63,7 @@ deployment:
     account-id: local-account
 ```
 
-File application-production.yml:
+The application-production.yml file:
 
 ```yaml
 deployment:
@@ -73,11 +73,11 @@ deployment:
     account-id: production-account
 ```
 
-Các hostname .example.test chỉ là địa chỉ minh họa dành cho tài liệu; thay chúng bằng hostname được tổ chức phê duyệt.
+The .example.test hostnames are illustrative addresses for documentation only; replace them with hostnames approved by your organization.
 
-## 3. Kích hoạt profile khi chạy CLI
+## 3. Activating a profile when running the CLI
 
-Profile có thể được kích hoạt bằng property spring.profiles.active. Với ứng dụng CLI, biến môi trường là cách rõ ràng để chọn cấu hình trước khi tiến trình bắt đầu:
+Profiles can be activated via the spring.profiles.active property. For CLI applications, environment variables are a clear way to select configuration before the process starts:
 
 Linux/macOS:
 
@@ -92,38 +92,38 @@ $env:SPRING_PROFILES_ACTIVE = "staging"
 java -jar app.jar
 ```
 
-Spring Boot cũng hỗ trợ kích hoạt nhiều profile, ví dụ staging,metrics. Nếu nhiều profile cùng định nghĩa một thuộc tính, thứ tự profile có ảnh hưởng đến giá trị cuối cùng: profile được xử lý sau có thể ghi đè giá trị trước. Vì vậy, chỉ nên dùng nhiều profile cho các nhóm cấu hình có chủ đích, chẳng hạn một profile môi trường và một profile bật metrics.
+Spring Boot also supports activating multiple profiles, such as staging,metrics. If multiple profiles define the same property, profile order determines the final value: a profile processed later can override earlier values. Therefore, use multiple profiles only for intentional configuration groupings, such as an environment profile and a metrics-enabling profile.
 
-spring.profiles.active và spring.profiles.default phải được đặt trong tài liệu cấu hình không gắn profile. Không đặt chúng bên trong application-staging.yml hoặc application-production.yml; Spring Boot không cho phép kích hoạt profile từ một tài liệu vốn chỉ được nạp khi profile đã hoạt động. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/profiles.html" title="Profiles — Spring Boot 3.4"/>.
+spring.profiles.active and spring.profiles.default must be set in non-profile-specific configuration documents. Do not put them inside application-staging.yml or application-production.yml; Spring Boot does not allow activating profiles from a document that is only loaded once a profile is already active. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/profiles.html" title="Profiles — Spring Boot 3.4"/>.
 
-## 4. Hiểu thứ tự ưu tiên của cấu hình
+## 4. Understanding configuration precedence
 
-Spring Boot có nhiều nguồn cấu hình. Giá trị đến từ nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị trong nguồn thấp hơn.
+Spring Boot has multiple configuration sources. Values from a higher-precedence source can override values from a lower-precedence source.
 
-Một số nguồn thường gặp, theo thứ tự ưu tiên tăng dần:
+Common sources, in ascending order of precedence:
 
-| Nguồn | Ví dụ |
+| Source | Example |
 | --- | --- |
-| Giá trị mặc định trong ứng dụng | SpringApplication.setDefaultProperties(...) |
-| File cấu hình trong JAR | application.yml |
-| File cấu hình theo profile trong JAR | application-staging.yml |
-| File cấu hình bên ngoài JAR | ./config/application.yml |
-| File profile bên ngoài JAR | ./config/application-staging.yml |
-| Biến môi trường hệ điều hành | DEPLOYMENT_TARGET_BASEURI |
+| Application default properties | SpringApplication.setDefaultProperties(...) |
+| Configuration file inside JAR | application.yml |
+| Profile-specific file inside JAR | application-staging.yml |
+| Configuration file outside JAR | ./config/application.yml |
+| Profile-specific file outside JAR | ./config/application-staging.yml |
+| OS environment variables | DEPLOYMENT_TARGET_BASEURI |
 | Java system properties | -Ddeployment.target.environment=STAGING |
-| Command-line properties của Spring Boot | --deployment.target.environment=STAGING |
+| Spring Boot command-line properties | --deployment.target.environment=STAGING |
 
-Command-line properties có độ ưu tiên cao hơn file cấu hình. Điều này tiện cho kiểm thử một lần chạy, nhưng cũng có nghĩa giá trị target thực tế có thể khác với file YAML mà người vận hành vừa xem. Hãy xác minh target sau khi Spring bind cấu hình thay vì chỉ đọc một file. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html" title="Externalized Configuration — Spring Boot 3.4"/>.
+Command-line properties take precedence over configuration files. This is convenient for one-off test runs, but it also means the active target values can differ from the YAML file an operator just inspected. Always verify the target after Spring binds configuration rather than merely reading one file. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html" title="Externalized Configuration — Spring Boot 3.4"/>.
 
-Các đối số dạng --deployment.target... trong bảng là property truyền lúc khởi động JVM. Sau khi Spring Shell đã mở prompt, chỉ dùng option mà command hiện tại khai báo; gõ một property của Spring Boot tại prompt không thay đổi Environment hoặc profile của tiến trình đang chạy.
+Arguments like --deployment.target... in the table are properties passed at JVM startup. Once Spring Shell has opened its prompt, only options declared by the current command apply; typing a Spring Boot property at the prompt does not alter the Environment or profiles of the running process.
 
-Tên biến môi trường thường chuyển dấu chấm thành dấu gạch dưới và dùng chữ hoa. Ví dụ deployment.target.base-uri có thể được truyền dưới dạng DEPLOYMENT_TARGET_BASEURI theo quy tắc relaxed binding của Spring Boot. Hãy kiểm tra quy tắc chuyển tên property cho key cụ thể và thử trong môi trường triển khai thực tế.
+Environment variable names typically convert dots to underscores and use uppercase. For example, deployment.target.base-uri can be passed as DEPLOYMENT_TARGET_BASEURI under Spring Boot's relaxed binding rules. Verify the property name mapping rules for specific keys and test them in your actual deployment environment.
 
-## 5. Gom target thành kiểu dữ liệu với ConfigurationProperties
+## 5. Grouping target settings into a typed object with ConfigurationProperties
 
-Không nên rải nhiều Value cho từng thuộc tính target. Dùng ConfigurationProperties để gom các giá trị có liên quan vào một đối tượng có kiểu dữ liệu.
+Do not scatter multiple Value annotations for individual target properties. Use ConfigurationProperties to group related values into a strongly typed object.
 
-Đầu tiên, định nghĩa enum môi trường:
+First, define an environment enum:
 
 ```java
 public enum TargetEnvironment {
@@ -133,7 +133,7 @@ public enum TargetEnvironment {
 }
 ```
 
-Sau đó định nghĩa record cấu hình:
+Next, define the configuration record:
 
 ```java
 import java.net.URI;
@@ -152,7 +152,7 @@ public record DeploymentTargetProperties(
         @NotNull URI baseUri,
         @NotBlank String accountId) {
 
-    @AssertTrue(message = "base-uri không khớp với environment đã chọn")
+    @AssertTrue(message = "base-uri does not match the selected environment")
     public boolean isEndpointAllowedForEnvironment() {
         if (environment == null || baseUri == null || baseUri.getHost() == null) {
             return false;
@@ -173,13 +173,13 @@ public record DeploymentTargetProperties(
 }
 ```
 
-Ví dụ dùng NotNull và NotBlank để kiểm tra trường bắt buộc. Phương thức isEndpointAllowedForEnvironment kiểm tra mối quan hệ giữa environment và hostname. Vì vậy, cấu hình environment STAGING đi cùng hostname production sẽ bị từ chối.
+The example uses NotNull and NotBlank to validate required fields. The isEndpointAllowedForEnvironment method validates the relationship between environment and hostname. As a result, a configuration pairing STAGING with a production hostname is rejected.
 
-Đây là allow-list minh họa. Trong hệ thống thực tế, hãy lấy danh sách hostname từ cấu hình được quản lý hoặc một registry đáng tin cậy; không cho phép người vận hành truyền một URI bất kỳ rồi coi đó là target hợp lệ.
+This is an illustrative allow-list. In real systems, retrieve the allowed hostnames from managed configuration or a trusted registry; never allow operators to supply an arbitrary URI and treat it as a valid target.
 
-## 6. Đăng ký ConfigurationProperties
+## 6. Registering ConfigurationProperties
 
-Có thể dùng ConfigurationPropertiesScan trên lớp ứng dụng để Spring Boot tìm các lớp cấu hình trong package của ứng dụng:
+You can place ConfigurationPropertiesScan on the application class so Spring Boot discovers configuration classes in the application's packages:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -196,11 +196,11 @@ public class SpringShellApplication {
 }
 ```
 
-Nếu không dùng scanning, có thể đăng ký class bằng EnableConfigurationProperties(DeploymentTargetProperties.class) trên một lớp Configuration.
+If not using scanning, register the class with EnableConfigurationProperties(DeploymentTargetProperties.class) on a Configuration class.
 
-Spring Boot bind giá trị từ Environment vào đối tượng có kiểu. Khi có Validated và implementation Jakarta Bean Validation trên classpath, constraint được kiểm tra khi cấu hình được tạo. Với cấu trúc lồng nhau, đánh dấu field bằng Valid để validation đi tiếp vào object con. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation" title="ConfigurationProperties Validation — Spring Boot 3.4"/>.
+Spring Boot binds values from Environment into the typed object. When Validated and a Jakarta Bean Validation implementation are on the classpath, constraints are checked when the configuration object is created. For nested structures, mark fields with Valid so validation cascades into child objects. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation" title="ConfigurationProperties Validation — Spring Boot 3.4"/>.
 
-Với Maven và Spring Boot dependency management, thêm starter validation để có implementation Jakarta Bean Validation:
+With Maven and Spring Boot dependency management, add the validation starter to include a Jakarta Bean Validation implementation:
 
 ```xml
 <dependency>
@@ -209,24 +209,24 @@ Với Maven và Spring Boot dependency management, thêm starter validation đ�
 </dependency>
 ```
 
-Nếu thiếu implementation validation trên classpath, các annotation constraint sẽ không được thực thi như mong đợi.
+Without a validation implementation on the classpath, constraint annotations will not be enforced as expected.
 
-## 7. Validation lúc khởi động và kiểm tra trước thao tác
+## 7. Startup validation vs. pre-operation verification
 
-Hai lần kiểm tra có mục đích khác nhau:
+The two checks serve different purposes:
 
-| Thời điểm | Kiểm tra | Ví dụ |
+| Timing | What is checked | Example |
 | --- | --- | --- |
-| Khi bind cấu hình | Cấu trúc và tính nhất quán của target | Environment hợp lệ, URI đúng hostname được phép |
-| Trước khi thực hiện command | Target còn hoạt động và người dùng có quyền | Account còn hiệu lực, project được phép triển khai |
+| When binding configuration | Structure and consistency of the target | Valid environment, URI uses an allowed hostname |
+| Before executing command | Target is reachable and user is authorized | Account is active, project is permitted for deployment |
 
-Validation lúc khởi động ngăn ứng dụng chạy với cấu hình thiếu hoặc mâu thuẫn. Nó không chứng minh API từ xa đang hoạt động và không chứng minh người dùng có quyền thực hiện hành động.
+Startup validation prevents the application from running with missing or conflicting configuration. It does not prove the remote API is reachable or that the user has permission to perform the action.
 
-Ví dụ, URI có thể hợp lệ nhưng DNS không phân giải được, chứng chỉ TLS hết hạn hoặc dịch vụ từ xa đang bảo trì. Command target verify nên thực hiện một phép kiểm tra chỉ đọc để xác nhận kết nối thực tế.
+For example, a URI may be structurally valid while DNS fails to resolve, the TLS certificate has expired, or the remote service is in maintenance. A target verify command should perform a read-only check to confirm live connectivity.
 
-## 8. Hiển thị target đang có hiệu lực trong Spring Shell
+## 8. Displaying the active target in Spring Shell
 
-Người vận hành nên có cách xem target mà ứng dụng đã bind. Command chỉ hiển thị thông tin không nhạy cảm:
+Operators should have a way to inspect the target the application has bound. The command should display only non-sensitive information:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -245,7 +245,7 @@ public class TargetCommands {
         this.targetConnectionVerifier = targetConnectionVerifier;
     }
 
-    @ShellMethod(key = "target show", value = "Hiển thị môi trường đích hiện tại")
+    @ShellMethod(key = "target show", value = "Show the current target environment")
     public String showTarget() {
         return """
                 Environment: %s
@@ -259,11 +259,11 @@ public class TargetCommands {
 }
 ```
 
-Chỉ in hostname thay vì toàn bộ URI nếu URI có thể chứa path nhạy cảm. Không in password, access token, API key hoặc header xác thực. target show giúp người vận hành kiểm tra target hiệu lực trước khi gọi command thay đổi dữ liệu.
+Print only the hostname instead of the full URI if the URI could contain sensitive path segments. Never print passwords, access tokens, API keys, or authorization headers. target show lets operators verify the active target before running data-mutating commands.
 
-## 9. Kiểm tra khả năng kết nối trước khi thao tác
+## 9. Verifying connectivity before operating
 
-Nếu API đích cung cấp endpoint health chỉ đọc và endpoint đó được phép truy cập, có thể dùng RestClient để kiểm tra:
+If the target API exposes a read-only health endpoint and access to that endpoint is permitted, you can use RestClient to check it:
 
 ```java
 import java.net.URI;
@@ -294,23 +294,23 @@ public class TargetConnectionVerifier {
 }
 ```
 
-RestClient.Builder được Spring Boot tự cấu hình khi ứng dụng có Spring Web trên classpath, chẳng hạn qua spring-boot-starter-web. Ví dụ giả định dịch vụ đích công bố /actuator/health và cho phép CLI gọi endpoint đó. Nếu hệ thống dùng endpoint kiểm tra riêng hoặc cơ chế xác thực khác, thay bằng client và probe phù hợp.
+RestClient.Builder is auto-configured by Spring Boot when Spring Web is on the classpath, such as via spring-boot-starter-web. This example assumes the target service exposes /actuator/health and allows the CLI to call it. If your system uses a custom health endpoint or different authentication mechanism, substitute the appropriate client and probe.
 
-Gắn verifier vào command:
+Wire the verifier into a command:
 
 ```java
-@ShellMethod(key = "target verify", value = "Kiểm tra kết nối tới môi trường đích")
+@ShellMethod(key = "target verify", value = "Verify connectivity to the target environment")
 public String verifyTarget() {
     targetConnectionVerifier.verify();
-    return "Đã kết nối tới " + target.baseUri().getHost();
+    return "Connected to " + target.baseUri().getHost();
 }
 ```
 
-Nếu probe thất bại, command phải báo lỗi và dừng trước thao tác ghi. Không biến một lỗi kết nối thành thông báo thành công hoặc tự động chuyển sang endpoint khác.
+If the probe fails, the command must report an error and halt before any write operation. Never turn a connection failure into a success message or silently fall back to another endpoint.
 
-## 10. Profile chọn cấu hình, không cấp quyền
+## 10. Profiles select configuration, not authorization
 
-Profile xác định nhóm bean và cấu hình nào được nạp. Ví dụ production adapter có thể chỉ được đăng ký khi profile production hoạt động:
+Profiles determine which group of beans and settings are loaded. For example, a production adapter might only be registered when the production profile is active:
 
 ```java
 import org.springframework.context.annotation.Profile;
@@ -319,19 +319,19 @@ import org.springframework.stereotype.Component;
 @Component
 @Profile("production")
 public class ProductionDeploymentAdapter implements DeploymentAdapter {
-    // Implementation dành cho production.
+    // Production implementation.
 }
 ```
 
-Profile không phải cơ chế authorization. Người có thể đặt SPRING_PROFILES_ACTIVE=production chưa chắc được phép triển khai production. Service thực hiện thao tác vẫn cần xác minh danh tính, quyền trên account/project và chính sách phê duyệt.
+Profiles are not an authorization mechanism. Someone able to set SPRING_PROFILES_ACTIVE=production is not necessarily authorized to deploy to production. The service executing the operation must still verify identity, permissions on the account/project, and approval policies.
 
-Tương tự, hostname nằm trong allow-list chỉ xác nhận cấu hình trỏ tới một endpoint đã biết. Nó không thay thế xác thực TLS, credential management hoặc kiểm tra quyền ở phía hệ thống đích.
+Similarly, an allow-listed hostname only confirms that configuration points to a known endpoint. It does not replace TLS verification, credential management, or authorization checks on the target system.
 
-## 11. Tách một target mỗi tiến trình và catalog nhiều target
+## 11. Single target per process vs. multi-target catalog
 
-**Một target mỗi tiến trình** phù hợp với CLI vận hành theo môi trường. Profile chọn một cấu hình, mọi command trong tiến trình dùng cùng DeploymentTargetProperties. Cách này dễ kiểm tra và hạn chế nhầm lẫn khi script chạy nhiều bước.
+**One target per process** works well for environment-scoped operational CLIs. A profile selects one configuration, and every command in the process shares the same DeploymentTargetProperties. This is easy to verify and reduces mistakes in multi-step scripts.
 
-Nếu cần thao tác với nhiều target trong cùng phiên, mô hình hóa chúng thành một map:
+If you need to operate across multiple targets within a single session, model them as a map:
 
 ```yaml
 deployment:
@@ -344,36 +344,36 @@ deployment:
       account-id: production-account
 ```
 
-Command nhận --target staging, tra cứu key trong catalog rồi validate endpoint trước khi tạo client. Nếu key không tồn tại, command phải dừng với lỗi rõ ràng. Không nhận URI tùy ý từ người dùng khi chỉ cho phép chọn trong một danh sách target đã phê duyệt.
+The command accepts --target staging, looks up the key in the catalog, and validates the endpoint before constructing a client. If the key does not exist, the command must stop with a clear error. Never accept an arbitrary user URI when only an approved target list is permitted.
 
-Hai mô hình có thể cùng tồn tại, nhưng nên chọn một cách nhất quán cho từng workflow. Không dùng profile để thay đổi target động giữa các command trong cùng ApplicationContext.
+Both models can coexist, but pick one consistently per workflow. Never use profiles to dynamically switch targets between commands inside the same ApplicationContext.
 
-## 12. Kiểm chứng cấu hình cuối cùng
+## 12. Verifying the resolved configuration
 
-Khi target có giá trị bất ngờ, kiểm tra nguồn nào đã ghi đè giá trị ban đầu. Spring Boot Actuator cung cấp endpoint env và configprops để chẩn đoán Environment và các bean ConfigurationProperties. Các endpoint này có thể chứa thông tin nhạy cảm, vì vậy chỉ bật và cấp quyền truy cập trong môi trường vận hành phù hợp.
+When a target has unexpected values, check which source overrode the initial value. Spring Boot Actuator provides the env and configprops endpoints to diagnose Environment and ConfigurationProperties beans. These endpoints can expose sensitive details, so enable and restrict access to them only in appropriate operational environments.
 
-Một quy trình preflight có thể gồm:
+A preflight procedure might include:
 
-1. Xác nhận profile đang hoạt động.
-2. Chạy target show để xem environment, hostname và account.
-3. Xác nhận hostname khớp với environment.
-4. Chạy target verify để kiểm tra kết nối chỉ đọc.
-5. Xác nhận project/account đích và quyền của người vận hành.
-6. Sau đó mới chạy command thay đổi dữ liệu.
+1. Confirm the active profile.
+2. Run target show to inspect environment, hostname, and account.
+3. Confirm the hostname matches the environment.
+4. Run target verify for a read-only connectivity check.
+5. Confirm the target project/account and operator permissions.
+6. Only then run data-modifying commands.
 
-Với command có tác động lớn, hãy hiển thị lại target trong phần xác nhận trước khi thực thi. Nếu target không rõ hoặc không qua validation, dừng thao tác.
+For high-impact commands, redisplay the target in the confirmation step before execution. If the target is ambiguous or fails validation, abort the operation.
 
-## 13. Bảo vệ bí mật trong cấu hình
+## 13. Protecting secrets in configuration
 
-Không commit password, token, private key hoặc client secret vào application-production.yml. Dùng secret manager, biến môi trường hoặc cơ chế cấp credential của nền tảng triển khai. Chỉ bind những giá trị cần thiết vào service; không in chúng ra target show, exception message hoặc log.
+Never commit passwords, tokens, private keys, or client secrets into application-production.yml. Use a secret manager, environment variables, or the deployment platform's credential provider. Bind only necessary values into services; never print them in target show, exception messages, or logs.
 
-URI cũng có thể chứa user-info hoặc query string. Ví dụ trong bài kiểm tra và từ chối URI có user-info, query và fragment. Khi hiển thị target, ưu tiên getHost() hoặc một nhãn target đã được đăng ký thay vì in toàn bộ URI.
+URIs can also contain user-info or query strings. The example rejects URIs containing user-info, queries, and fragments. When displaying a target, prefer getHost() or a registered target label instead of printing the entire URI.
 
-## 14. Kiểm thử cấu hình và chọn target
+## 14. Testing configuration and target selection
 
-Nên có test cho cấu hình hợp lệ, cấu hình thiếu và cấu hình mâu thuẫn.
+Tests should cover valid configuration, missing configuration, and conflicting configuration.
 
-Test cấu hình hợp lệ với profile:
+Testing valid configuration with a profile:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -399,7 +399,7 @@ class DeploymentTargetPropertiesTest {
 }
 ```
 
-Với cấu hình sai, có thể dùng ApplicationContextRunner để xác nhận context không khởi động:
+For invalid configuration, you can use ApplicationContextRunner to verify the context fails to start:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -437,59 +437,59 @@ class InvalidTargetConfigurationTest {
 }
 ```
 
-Các kiểm thử bổ sung:
+Additional tests:
 
-- Không có profile và thiếu target phải làm ứng dụng dừng khởi động.
-- URI không phải HTTPS hoặc hostname không nằm trong allow-list phải bị từ chối.
-- Property command line ghi đè profile phải được phản ánh trong target show.
-- Probe lỗi phải ngăn command triển khai tiếp tục.
-- Người dùng không có quyền phải bị từ chối dù target hợp lệ.
-- Log và output không chứa credential.
+- No active profile and missing target must prevent application startup.
+- Non-HTTPS URIs or hostnames outside the allow-list must be rejected.
+- Command-line properties overriding a profile must be reflected in target show.
+- Probe failure must stop deployment commands from proceeding.
+- Unauthorized users must be rejected even when the target is valid.
+- Logs and output must not contain credentials.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Ứng dụng dùng nhầm môi trường mặc định | Profile mặc định hoặc file chung chứa target không mong muốn | Bỏ target mặc định và yêu cầu profile rõ ràng |
-| Profile được chọn nhưng target không đổi | File application-{profile} sai tên hoặc không nằm trong config locations | Kiểm tra profile và vị trí file |
-| spring.profiles.active không có tác dụng | Đặt trong file profile-specific | Đặt ở biến môi trường, system property hoặc tài liệu không gắn profile |
-| Target hiển thị khác YAML | Biến môi trường hoặc command-line property ghi đè | Kiểm tra property source và chạy target show |
-| Environment staging nhưng URL production | Cấu hình bị ghi đè một phần | Dùng cross-field validation và allow-list |
-| Ứng dụng khởi động nhưng API không truy cập được | Validation chỉ kiểm tra hình dạng cấu hình | Chạy target verify và xử lý lỗi kết nối |
-| Người dùng chọn production dù không có quyền | Nhầm profile với authorization | Kiểm tra quyền trong service và hệ thống đích |
-| Bí mật xuất hiện trong log | In toàn bộ URI hoặc cấu hình | Chỉ hiển thị nhãn/hostname và che dữ liệu nhạy cảm |
+| Application uses the wrong default environment | Default profile or shared file contains an unwanted target | Remove default target and require an explicit profile |
+| Profile selected yet target does not change | application-{profile} file misnamed or outside config locations | Check profile name and file locations |
+| spring.profiles.active has no effect | Placed inside a profile-specific file | Set via environment variable, system property, or non-profile document |
+| Displayed target differs from YAML | Overridden by environment variable or command-line property | Check property sources and run target show |
+| Environment is staging yet URL is production | Configuration was partially overridden | Use cross-field validation and an allow-list |
+| Application starts yet API is unreachable | Validation only checks configuration shape | Run target verify and handle connectivity failures |
+| User selects production without authorization | Confused profiles with authorization | Check permissions in the service and target system |
+| Secrets appear in logs | Printed full URI or raw configuration | Display only labels/hostnames and mask sensitive data |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive hands-on exercise
 
-Xây dựng CLI quản lý triển khai với ba môi trường:
+Build a deployment management CLI with three environments:
 
-1. Tạo application.yml và các file application-local.yml, application-staging.yml, application-production.yml.
-2. Đặt default profile là none để yêu cầu người vận hành chọn môi trường.
-3. Tạo TargetEnvironment enum và DeploymentTargetProperties dùng ConfigurationProperties.
-4. Bật validation bằng Validated, Jakarta constraints và kiểm tra hostname theo environment.
-5. Đăng ký properties bằng ConfigurationPropertiesScan.
-6. Tạo command target show để hiển thị target hiệu lực mà không lộ bí mật.
-7. Tạo command target verify dùng probe chỉ đọc tới endpoint được cấu hình.
-8. Trong service triển khai, kiểm tra quyền account/project trước khi thực hiện thao tác ghi.
-9. Thử ghi đè base-uri bằng biến môi trường hoặc command-line property; xác nhận cấu hình mâu thuẫn bị từ chối.
-10. Viết test cho profile hợp lệ, target không hợp lệ, probe lỗi và quyền không đủ.
+1. Create application.yml along with application-local.yml, application-staging.yml, and application-production.yml.
+2. Set the default profile to none so operators must choose an environment.
+3. Create the TargetEnvironment enum and DeploymentTargetProperties using ConfigurationProperties.
+4. Enable validation with Validated, Jakarta constraints, and environment-hostname matching checks.
+5. Register properties using ConfigurationPropertiesScan.
+6. Create a target show command to display the active target without exposing secrets.
+7. Create a target verify command using a read-only probe against the configured endpoint.
+8. In the deployment service, verify account/project permissions before performing write operations.
+9. Try overriding base-uri via an environment variable or command-line property; verify conflicting configuration is rejected.
+10. Write tests for valid profiles, invalid targets, probe failures, and insufficient permissions.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Profiles | Chọn đúng file cấu hình theo profile và hiểu quy tắc active/default |
-| Property precedence | Biết biến môi trường và command-line property có thể ghi đè file |
-| Type-safe config | Gom target bằng ConfigurationProperties |
-| Startup validation | Từ chối cấu hình thiếu, sai kiểu hoặc mâu thuẫn |
-| Target visibility | Hiển thị đúng environment, hostname và account hiệu lực |
-| Connectivity | Kiểm tra kết nối bằng probe chỉ đọc |
-| Security | Không coi profile hoặc allow-list là authorization |
-| Secrets | Không lưu hoặc in credential trong cấu hình/log |
-| Multiple targets | Biết khi nào dùng một target mỗi process và khi nào dùng catalog |
-| Testing | Kiểm tra profile, override, target sai và quyền truy cập |
+| Profiles | Select the right configuration file by profile and understand active/default rules |
+| Property precedence | Understand that environment variables and command-line properties can override files |
+| Type-safe config | Group target settings using ConfigurationProperties |
+| Startup validation | Reject missing, mistyped, or conflicting configuration |
+| Target visibility | Display accurate active environment, hostname, and account |
+| Connectivity | Verify connectivity with a read-only probe |
+| Security | Never treat profiles or allow-lists as authorization |
+| Secrets | Never store or print credentials in configuration/logs |
+| Multiple targets | Know when to use one target per process vs. a catalog |
+| Testing | Test profiles, overrides, invalid targets, and access control |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.4 — Profiles](https://docs.spring.io/spring-boot/3.4/reference/features/profiles.html)
 - [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html)

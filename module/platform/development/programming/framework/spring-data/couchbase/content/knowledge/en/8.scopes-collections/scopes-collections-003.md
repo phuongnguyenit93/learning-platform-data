@@ -1,12 +1,12 @@
-# @Scope và @Collection trên entity, repository và phương thức
+# @Scope and @Collection on Entities, Repositories, and Methods
 
-Trong **Spring Data Couchbase**, mỗi document nằm trong một **bucket, scope và collection** cụ thể. Hai annotation `@Scope` và `@Collection` giúp khai báo đích đọc/ghi ở ba cấp: entity, repository và phương thức repository. Đặt annotation đúng cấp giúp hệ thống dùng cùng một kiểu document cho nhiều tình huống mà vẫn kiểm soát được nơi dữ liệu được lưu, truy vấn và cập nhật.
+In **Spring Data Couchbase**, every document resides in a specific **bucket, scope, and collection**. The `@Scope` and `@Collection` annotations allow you to declare read/write targets at three levels: entity, repository, and repository method. Placing annotations at the right level helps a system reuse the same document type across multiple scenarios while maintaining control over where data is saved, queried, and updated.
 
-Bài học thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`. Ngoài mapping document và repository, bài minh họa liên hệ với `CouchbaseTemplate`, SQL++, chỉ mục, API reactive và các khía cạnh nhất quán, TTL, CAS và vận hành.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module. Beyond document and repository mapping, it illustrates how they relate to `CouchbaseTemplate`, SQL++, indexes, reactive APIs, as well as consistency, TTL, CAS, and operational considerations.
 
-## 1. Hai annotation dùng để làm gì?
+## 1. What Are These Two Annotations Used For?
 
-Giả sử bucket `shop` được tổ chức như sau:
+Suppose the `shop` bucket is organized as follows:
 
 ```text
 Bucket: shop
@@ -20,42 +20,42 @@ Bucket: shop
     └── Collection: orders_history
 ```
 
-Khi viết:
+When you write:
 
 ```java
 @Scope("commerce")
 @Collection("orders")
 ```
 
-Spring Data Couchbase hiểu rằng thao tác tương ứng nhắm tới scope `commerce` và collection `orders` trong bucket đã cấu hình. Với bucket `shop`, keyspace thực tế là **`shop.commerce.orders`**.
+Spring Data Couchbase understands that the corresponding operation targets the `commerce` scope and the `orders` collection in the configured bucket. With the `shop` bucket, the actual keyspace is **`shop.commerce.orders`**.
 
-| Annotation | Trách nhiệm | Ví dụ |
+| Annotation | Responsibility | Example |
 | --- | --- | --- |
-| `@Scope("commerce")` | Chọn scope | `commerce` |
-| `@Collection("orders")` | Chọn collection nằm trong scope đang được chọn | `orders` |
-| `@Document` | Đánh dấu kiểu Java được mapping thành Couchbase document | `OrderDocument` |
-| `@Id` | Xác định thuộc tính dùng làm document key | `order::1001` |
+| `@Scope("commerce")` | Selects the scope | `commerce` |
+| `@Collection("orders")` | Selects the collection within the active scope | `orders` |
+| `@Document` | Marks a Java type mapped as a Couchbase document | `OrderDocument` |
+| `@Id` | Identifies the property used as the document key | `order::1001` |
 
-**Phân biệt quan trọng:** cùng document key `order::1001` tại `shop.commerce.orders` và `shop.archive.orders_history` biểu diễn **hai document độc lập**. Thay đổi annotation không tự di chuyển dữ liệu từ collection này sang collection khác.
+**Important distinction:** the same document key `order::1001` in `shop.commerce.orders` and `shop.archive.orders_history` represents **two independent documents**. Changing annotations does not automatically move data from one collection to another.
 
-Ba tổ hợp scope–collection hợp lệ theo Couchbase là:
+The three valid scope–collection combinations in Couchbase are:
 
-1. Scope `_default` và collection `_default`.
-2. Scope `_default` và một collection do ứng dụng tạo, ví dụ `audit`.
-3. Scope do ứng dụng tạo và collection do ứng dụng tạo, ví dụ `commerce.orders`.
+1. The `_default` scope and the `_default` collection.
+2. The `_default` scope and an application-created collection, such as `audit`.
+3. An application-created scope and an application-created collection, such as `commerce.orders`.
 
-**Không thể** sử dụng collection `_default` trong một scope tùy chỉnh như `commerce`. Cần khai báo collection nghiệp vụ hợp lệ khi chọn scope riêng.
+You **cannot** use the `_default` collection inside a custom scope like `commerce`. You must declare a valid domain collection when selecting a custom scope.
 
-## 2. Import đúng annotation
+## 2. Importing the Right Annotations
 
-Đối với Spring Data Couchbase hiện đại, hai annotation nằm trong package **`org.springframework.data.couchbase.repository`**:
+In modern Spring Data Couchbase, both annotations reside in the **`org.springframework.data.couchbase.repository`** package:
 
 ```java
 import org.springframework.data.couchbase.repository.Scope;
 import org.springframework.data.couchbase.repository.Collection;
 ```
 
-Các import khác thường cần dùng:
+Other imports commonly needed:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -63,15 +63,15 @@ import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
 ```
 
-Không nhầm `org.springframework.data.couchbase.repository.Scope` với `org.springframework.context.annotation.Scope`, vì annotation của Spring Framework dùng để cấu hình vòng đời bean, không chọn Couchbase scope.
+Do not confuse `org.springframework.data.couchbase.repository.Scope` with `org.springframework.context.annotation.Scope`, because the Spring Framework annotation configures bean lifecycle scope, not a Couchbase scope.
 
-Tương tự, `org.springframework.data.couchbase.repository.Collection` là annotation, khác với `java.util.Collection` là interface tập hợp trong Java. Các annotation của Couchbase có thể áp dụng ở mức **kiểu** và **phương thức** theo Javadoc của Spring Data Couchbase.
+Similarly, `org.springframework.data.couchbase.repository.Collection` is an annotation, distinct from the `java.util.Collection` interface in Java. According to the Spring Data Couchbase Javadoc, the Couchbase annotations can be applied at the **type** and **method** levels.
 
-Phần này áp dụng cho Couchbase Server 7.0 trở lên cùng các phiên bản Spring Data Couchbase hỗ trợ scope/collection (từ 4.3.1). Khi làm việc trong dự án cụ thể, nên đối chiếu phiên bản dependency với Javadoc tương ứng.
+This section applies to Couchbase Server 7.0 and later along with Spring Data Couchbase versions that support scopes/collections (from 4.3.1 onward). When working on a specific project, verify your dependency version against the corresponding Javadoc.
 
-## 3. Đặt @Scope và @Collection trên entity
+## 3. Placing @Scope and @Collection on an Entity
 
-Khai báo ở cấp entity phù hợp khi một loại document gần như luôn được lưu vào cùng một collection:
+Entity-level declarations are appropriate when a document type is almost always stored in the same collection:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -108,7 +108,7 @@ public class OrderDocument {
 }
 ```
 
-Repository tương ứng có thể không cần lặp lại annotation:
+The corresponding repository does not need to repeat the annotations:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -118,7 +118,7 @@ public interface OrderRepository
 }
 ```
 
-Với bucket mặc định `shop` và không có cấu hình override có ưu tiên cao hơn:
+With the default bucket `shop` and no higher-precedence override configuration:
 
 ```java
 OrderDocument order =
@@ -131,15 +131,15 @@ OrderDocument restored = orderRepository
     .orElseThrow();
 ```
 
-Cả `save` và `findById` đều thao tác trên **`shop.commerce.orders`**.
+Both `save` and `findById` operate on **`shop.commerce.orders`**.
 
-**Ưu điểm:** thông tin vị trí lưu gắn chặt với kiểu document, khiến việc đọc code dễ hiểu.
+**Advantages:** storage location information is tightly coupled with the document type, making the code easy to read.
 
-**Điểm cần cân nhắc:** nếu một entity được tái sử dụng ở nhiều môi trường (dev, staging, production) với tên scope khác nhau, việc hardcode `@Scope("commerce")` trên entity có thể ghi đè scope mặc định được khai báo trong cấu hình ứng dụng.
+**Considerations:** if an entity is reused across multiple environments (dev, staging, production) with different scope names, hardcoding `@Scope("commerce")` on the entity may override the default scope declared in application configuration.
 
-## 4. Đặt @Scope và @Collection trên repository interface
+## 4. Placing @Scope and @Collection on a Repository Interface
 
-Nếu cần xác định nơi lưu theo một đường truy cập cụ thể, có thể đặt annotation ở interface repository:
+If you need to specify the storage target per specific access path, you can place the annotations on the repository interface:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -153,7 +153,7 @@ public interface OrderRepository
 }
 ```
 
-Annotation trên repository interface có **ưu tiên cao hơn** annotation tương ứng trên entity. Vì vậy, giả sử entity có `@Scope("commerce")` và `@Collection("orders")`, một repository chuyên truy cập dữ liệu lịch sử có thể viết:
+Annotations on a repository interface take **higher precedence** than the corresponding annotations on an entity. Thus, assuming the entity has `@Scope("commerce")` and `@Collection("orders")`, a repository dedicated to accessing historical data can be written as:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -167,24 +167,24 @@ public interface HistoricalOrderRepository
 }
 ```
 
-Khi dùng `HistoricalOrderRepository`, các thao tác mặc định trỏ tới **`shop.archive.orders_history`**. Khi dùng `OrderRepository`, thao tác mặc định vẫn trỏ tới **`shop.commerce.orders`**.
+When using `HistoricalOrderRepository`, default operations point to **`shop.archive.orders_history`**. When using `OrderRepository`, default operations still point to **`shop.commerce.orders`**.
 
-Đây là hai nguồn dữ liệu độc lập dù cùng ánh xạ về lớp `OrderDocument`. Việc sử dụng chung entity yêu cầu cấu trúc document ở cả hai collection phù hợp với mapping Java và metadata cần thiết.
+These are two independent data sources even though both map to the `OrderDocument` class. Sharing an entity requires that document structures in both collections match the Java mapping and required metadata.
 
-**Khi nên chọn cấp repository:**
+**When to choose the repository level:**
 
-- Tách đường truy cập đơn hàng hiện hành và đơn hàng lịch sử.
-- Cùng một entity cần được dùng ở nhiều collection có cấu trúc tương đồng.
-- Muốn entity mô tả dữ liệu, còn repository mô tả nơi lưu.
-- Muốn tránh việc mọi thao tác với entity đều cố định vào một scope.
+- Separating access paths for active orders and historical orders.
+- The same entity needs to be used across multiple collections with similar structures.
+- You want the entity to describe the data, while the repository describes the storage location.
+- You want to avoid tying every operation on the entity to a single fixed scope.
 
-Người bảo trì cần phân biệt rõ repository nào đang được inject vào service, vì cùng tên phương thức `findById` trên hai repository có thể trả về document khác nhau.
+Maintainers must clearly distinguish which repository is being injected into a service, because calling the same `findById` method on two repositories can return different documents.
 
-## 5. Đặt @Scope và @Collection trên phương thức repository
+## 5. Placing @Scope and @Collection on a Repository Method
 
-Hai annotation cũng có thể được áp dụng trực tiếp trên một phương thức repository. Chúng sẽ ghi đè cấu hình ở mức interface và entity **cho phương thức đó**.
+The two annotations can also be applied directly to a repository method. They override interface-level and entity-level configuration **for that method**.
 
-Ví dụ phần lớn truy vấn lấy đơn hàng đang hoạt động, riêng một finder lấy dữ liệu lịch sử:
+For example, most queries fetch active orders, while one finder fetches historical data:
 
 ```java
 import java.util.List;
@@ -197,32 +197,32 @@ import org.springframework.data.couchbase.repository.Collection;
 public interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {
 
-    // Dùng shop.commerce.orders
+    // Uses shop.commerce.orders
     List<OrderDocument> findByStatus(String status);
 
-    // Chỉ phương thức này dùng shop.archive.orders_history
+    // Only this method uses shop.archive.orders_history
     @Scope("archive")
     @Collection("orders_history")
     List<OrderDocument> findByCustomerId(String customerId);
 }
 ```
 
-Bảng kết quả:
+Result table:
 
-| Lời gọi repository | Scope/collection hiệu lực |
+| Repository Call | Effective Scope/Collection |
 | --- | --- |
 | `save(order)` | `shop.commerce.orders` |
 | `findById("order::1001")` | `shop.commerce.orders` |
 | `findByStatus("NEW")` | `shop.commerce.orders` |
 | `findByCustomerId("customer::42")` | `shop.archive.orders_history` |
 
-Annotation trên `findByCustomerId` chỉ áp dụng cho lời gọi này, không đổi đích lưu của `save`, `findById` hay các finder khác.
+The annotations on `findByCustomerId` apply only to this call and do not change the storage target for `save`, `findById`, or other finders.
 
-Ví dụ cố ý làm rõ **độ ưu tiên**. Trong mã thực tế, tên phương thức cần thể hiện rằng nó truy vấn archive để tránh nhầm lẫn, hoặc có thể tách một repository lịch sử riêng. Với query derivation được phiên bản Spring Data hỗ trợ, phần mô tả trước `By` có thể dùng để làm rõ mục đích, ví dụ `findArchivedByCustomerId`.
+This example intentionally highlights **precedence**. In production code, the method name should make clear that it queries the archive to avoid confusion, or a separate historical repository can be extracted. With query derivation supported by your Spring Data version, the descriptive part before `By` can clarify intent, such as `findArchivedByCustomerId`.
 
-### Kết hợp @Query ở cấp phương thức
+### Combining with Method-Level @Query
 
-Trường hợp dùng SQL++ tùy chỉnh, Spring Data Couchbase cung cấp các biểu thức SpEL như `#{#n1ql.selectEntity}`, `#{#n1ql.filter}` và tham số vị trí `$1`.
+When using custom SQL++, Spring Data Couchbase provides SpEL expressions such as `#{#n1ql.selectEntity}`, `#{#n1ql.filter}`, and positional parameter `$1`.
 
 ```java
 import java.util.List;
@@ -244,43 +244,43 @@ public interface OrderRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- `#{#n1ql.selectEntity}` sinh phần SELECT/FROM thích hợp cho việc ánh xạ entity.
-- `#{#n1ql.filter}` thêm điều kiện lọc kiểu document mà Spring Data sử dụng.
-- `$1` là tham số thứ nhất của phương thức.
-- Annotation phương thức chọn scope `archive` và collection `orders_history` cho truy vấn.
+- `#{#n1ql.selectEntity}` generates the appropriate SELECT/FROM clause for entity mapping.
+- `#{#n1ql.filter}` adds the document type filter condition used by Spring Data.
+- `$1` is the first parameter of the method.
+- The method annotations select the `archive` scope and `orders_history` collection for the query.
 
-**Cảnh báo:** nếu viết SQL++ tùy chỉnh với mệnh đề `FROM` hardcode tới collection khác, annotation không thể được kỳ vọng tự sửa nội dung SQL++. Nên dùng SpEL do Spring Data hỗ trợ hoặc kiểm tra câu truy vấn cuối cùng.
+**Warning:** if you write custom SQL++ with a `FROM` clause hardcoded to a different collection, annotations cannot be expected to rewrite the SQL++ body automatically. Use Spring Data-supported SpEL or inspect the final generated query.
 
-## 6. Thứ tự ưu tiên khi khai báo trùng nhau
+## 6. Precedence Order for Overlapping Declarations
 
-Spring Data Couchbase quy định độ ưu tiên từ **cao xuống thấp** như sau:
+Spring Data Couchbase defines precedence from **highest to lowest** as follows:
 
-| Thứ tự | Cách chọn | Ví dụ |
+| Order | Selection Mechanism | Example |
 | --- | --- | --- |
-| **1** | Fluent API của thao tác template | `inScope("archive").inCollection("orders_history")` |
-| **2** | API đổi phạm vi trên template/repository có hỗ trợ | `withScope("archive").withCollection("orders_history")` |
-| **3** | Annotation trên phương thức repository | `@Scope`/`@Collection` trên finder |
-| **4** | Annotation trên repository interface | `@Scope`/`@Collection` trên interface |
-| **5** | Annotation trên entity | `@Scope`/`@Collection` trên lớp `@Document` |
-| **6** | Cấu hình chung của ứng dụng | `getScopeName()`, hoặc thuộc tính Spring Boot tương ứng |
+| **1** | Fluent API on a template operation | `inScope("archive").inCollection("orders_history")` |
+| **2** | Scope-switching API on a supported template/repository | `withScope("archive").withCollection("orders_history")` |
+| **3** | Annotation on a repository method | `@Scope`/`@Collection` on a finder |
+| **4** | Annotation on a repository interface | `@Scope`/`@Collection` on the interface |
+| **5** | Annotation on an entity | `@Scope`/`@Collection` on the `@Document` class |
+| **6** | Global application configuration | `getScopeName()`, or the corresponding Spring Boot property |
 
-Ví dụ:
+Example:
 
 ```text
-Bucket cấu hình                  : shop
-Scope cấu hình                   : _default
+Configured bucket                : shop
+Configured scope                 : _default
 Entity                           : commerce / orders
 Repository                       : commerce / orders
-Phương thức findByCustomerId     : archive / orders_history
-=> Đích của findByCustomerId      : shop.archive.orders_history
-=> Đích của save/findById         : shop.commerce.orders
+findByCustomerId method          : archive / orders_history
+=> Target of findByCustomerId    : shop.archive.orders_history
+=> Target of save/findById       : shop.commerce.orders
 ```
 
-Khi một cấp không chỉ định scope/collection, Spring Data sẽ xét các giá trị hiệu lực ở cấp thấp hơn theo cơ chế mapping của phiên bản đó. Nếu một phương thức đổi scope nhưng không chỉ định collection, cần kiểm tra rằng **collection được chọn cuối cùng tồn tại trong scope mới**.
+When a level does not specify a scope/collection, Spring Data evaluates the effective values at lower levels according to that version's mapping mechanism. If a method changes the scope without specifying a collection, verify that **the resulting collection actually exists in the new scope**.
 
-Ví dụ không nên viết thiếu thông tin khi hai scope có tên collection khác nhau:
+Example of what to avoid—omitting details when two scopes have different collection names:
 
 ```java
 @Scope("commerce")
@@ -288,13 +288,13 @@ Ví dụ không nên viết thiếu thông tin khi hai scope có tên collection
 public interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {
 
-    // Mơ hồ nếu archive chỉ có collection orders_history.
+    // Ambiguous if archive only has the orders_history collection.
     @Scope("archive")
     List<OrderDocument> findByStatus(String status);
 }
 ```
 
-Cách rõ ràng hơn:
+A clearer approach:
 
 ```java
 @Scope("archive")
@@ -302,13 +302,13 @@ Cách rõ ràng hơn:
 List<OrderDocument> findByStatus(String status);
 ```
 
-**Khuyến nghị:** nếu override sang scope khác và tên collection cũng thay đổi, hãy khai báo đủ cả `@Scope` và `@Collection` tại cùng một mức. Điều đó giúp người đọc code nhận ra đường dẫn lưu trữ ngay tại chỗ.
+**Recommendation:** when overriding to another scope and the collection name also changes, declare both `@Scope` and `@Collection` at the same level. This allows anyone reading the code to immediately see the storage path in place.
 
-## 7. Ghi đè ở runtime bằng template và DynamicProxyable
+## 7. Overriding at Runtime with Template and DynamicProxyable
 
 ### CouchbaseTemplate
 
-Ngoài annotation, Spring Data Couchbase cho phép một thao tác template chọn trực tiếp phạm vi:
+In addition to annotations, Spring Data Couchbase allows a template operation to select the scope directly:
 
 ```java
 List<OrderDocument> archived = couchbaseTemplate
@@ -318,11 +318,11 @@ List<OrderDocument> archived = couchbaseTemplate
     .all();
 ```
 
-Câu lệnh `inScope(...)` và `inCollection(...)` có ưu tiên cao hơn annotation trên entity cho **lần gọi này**. Các thao tác khác của `CouchbaseTemplate` không bị thay đổi chỉ vì một lần gọi chọn archive.
+`inScope(...)` and `inCollection(...)` take higher precedence than entity annotations for **this call only**. Other `CouchbaseTemplate` operations are not altered simply because one call targeted the archive.
 
 ### DynamicProxyable
 
-Repository hỗ trợ `DynamicProxyable` có thể dùng `withScope(...)` và `withCollection(...)`:
+A repository that supports `DynamicProxyable` can use `withScope(...)` and `withCollection(...)`:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -338,7 +338,7 @@ public interface OrderRepository
 }
 ```
 
-Một lời gọi đổi phạm vi:
+A scope-switching call:
 
 ```java
 OrderDocument historical = orderRepository
@@ -348,11 +348,11 @@ OrderDocument historical = orderRepository
     .orElseThrow();
 ```
 
-Không phải mọi đối tượng repository tự động expose API này: interface phải khai báo hỗ trợ theo hợp đồng và phiên bản Spring Data Couchbase đang dùng. Giá trị scope/collection do caller chọn cần được kiểm soát, đặc biệt khi ứng dụng có nhiều tenant hoặc phạm vi quyền khác nhau.
+Not every repository object exposes this API automatically: the interface must declare support according to the contract and Spring Data Couchbase version in use. Caller-supplied scope/collection values must be controlled, especially in multi-tenant applications or where permission boundaries differ.
 
-## 8. Spring Boot profile: khi nào chỉ dùng @Collection?
+## 8. Spring Boot Profiles: When to Use Only @Collection?
 
-Giả sử môi trường dev dùng scope `commerce_dev`, production dùng scope `commerce`, nhưng cả hai đều có collection `orders`.
+Suppose the dev environment uses scope `commerce_dev` and production uses scope `commerce`, while both have an `orders` collection.
 
 ```yaml
 # application-dev.yml
@@ -372,7 +372,7 @@ spring:
       scope-name: commerce
 ```
 
-Nếu entity cần dùng scope được cấu hình theo môi trường, có thể chỉ khai báo collection:
+If an entity needs to use the environment-configured scope, you can declare only the collection:
 
 ```java
 @Document
@@ -380,24 +380,24 @@ Nếu entity cần dùng scope được cấu hình theo môi trường, có th�
 public class OrderDocument {
     @Id
     private String id;
-    // Các field và phương thức khác được lược bỏ.
+    // Other fields and methods omitted.
 }
 ```
 
-Với điều kiện không có annotation/override scope ở cấp cao hơn:
+Assuming no higher-precedence scope annotation or override exists:
 
 - **Dev:** `shop.commerce_dev.orders`.
 - **Production:** `shop.commerce.orders`.
 
-Ngược lại, nếu entity có `@Scope("commerce")`, annotation này có thể ghi đè `scope-name: commerce_dev`. Do đó, chọn scope theo profile và hardcode scope trên entity là hai chiến lược cần được phối hợp có chủ đích.
+Conversely, if the entity has `@Scope("commerce")`, that annotation may override `scope-name: commerce_dev`. Therefore, profile-based scope selection and hardcoding scope on the entity are two strategies that must be coordinated deliberately.
 
-**Quy tắc thiết kế:** với những repository cần đổi scope theo profile, giữ scope ở cấu hình nền và chỉ khai báo `@Collection` khi thích hợp. Nếu luôn trỏ vào một scope nghiệp vụ cụ thể, khai báo đủ hai annotation ở entity hoặc repository có thể dễ đọc hơn.
+**Design rule:** for repositories that need to switch scopes by profile, keep the scope in baseline configuration and declare only `@Collection` when appropriate. If they should always point to a specific business scope, declaring both annotations on the entity or repository can be easier to read.
 
-## 9. Liên hệ với SQL++, chỉ mục và reactive repository
+## 9. Relation to SQL++, Indexes, and Reactive Repositories
 
-### Truy vấn SQL++ đọc đúng keyspace
+### SQL++ Queries Reading the Right Keyspace
 
-Khi kiểm tra kết quả repository, có thể chạy các truy vấn SQL++ tường minh sau trong Couchbase Query Workbench:
+When verifying repository results, you can run the following explicit SQL++ queries in Couchbase Query Workbench:
 
 ```sql
 SELECT META(o).id AS documentId, o.customerId, o.status
@@ -409,9 +409,9 @@ FROM `shop`.`archive`.`orders_history` AS h
 WHERE h.customerId = "customer::42";
 ```
 
-Trong SQL++ thực tế, mỗi thành phần tên bucket/scope/collection cần bao bằng backtick khi cần escape, và đoạn minh họa dùng backtick thay cho các dấu bao thông thường.
+In actual SQL++, each bucket/scope/collection name component should be wrapped in backticks when escaping is needed, and the snippet uses backticks instead of ordinary quotes.
 
-Chỉ mục là tài nguyên theo collection; ví dụ:
+Indexes are per-collection resources; for example:
 
 ```sql
 CREATE INDEX ix_orders_customer
@@ -421,13 +421,13 @@ CREATE INDEX ix_history_customer
 ON `shop`.`archive`.`orders_history`(customerId);
 ```
 
-Đổi `@Collection` không chuyển chỉ mục từ collection cũ sang mới. Các finder/query dựa trên SQL++ cần chỉ mục phù hợp trên keyspace hiệu lực, trong khi thao tác KV biết trước ID như `findById` thường không cần secondary index.
+Changing `@Collection` does not move indexes from the old collection to the new one. SQL++-based finders/queries require an appropriate index on the effective keyspace, whereas ID-based KV operations like `findById` generally do not require a secondary index.
 
-Lưu ý truy vấn qua index có thể mang tính **eventual consistency** tùy mức scan consistency: vừa `save` xong, query SQL++ có thể chưa thấy ngay document mới. Khi chẩn đoán phải phân biệt tình trạng này với lỗi chọn sai scope/collection.
+Note that indexed queries can exhibit **eventual consistency** depending on the scan consistency level: immediately after a `save`, a SQL++ query might not yet see the newly written document. When troubleshooting, distinguish this behavior from a wrong scope/collection configuration error.
 
 ### ReactiveCouchbaseRepository
 
-Cơ chế scope/collection cũng áp dụng khi xây dựng tầng reactive:
+The scope/collection mechanism also applies when building a reactive layer:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -446,45 +446,45 @@ public interface ReactiveOrderRepository
 }
 ```
 
-API reactive thay đổi cách trả và tiêu thụ kết quả, nhưng **không thay đổi nguyên tắc chọn keyspace**. Cần chuẩn bị scope, collection, quyền và chỉ mục cho các thao tác reactive giống như với repository đồng bộ.
+The reactive API changes how results are returned and consumed, but **does not change the keyspace selection rules**. You must prepare scopes, collections, permissions, and indexes for reactive operations just as you do for synchronous repositories.
 
-## 10. Ảnh hưởng đến TTL, CAS, giao dịch và phân quyền
+## 10. Impact on TTL, CAS, Transactions, and Permissions
 
-Hai annotation quyết định **đích thao tác**; chúng không tự áp đặt chính sách expiry, CAS hoặc transaction:
+The two annotations determine the **operation target**; they do not automatically enforce expiry, CAS, or transaction policies:
 
-- **TTL/expiry:** document ở hai collection có thể có thời hạn hết hạn khác nhau theo từng lần ghi và chính sách của server. Đổi annotation không tự sao chép document hoặc giữ nguyên expiry cũ.
-- **CAS:** cơ chế compare-and-swap bảo vệ cập nhật trên từng document ở collection cụ thể. Hai document cùng key trong hai collection không chia sẻ một CAS chung.
-- **Giao dịch:** nếu cần cập nhật nhiều document một cách nguyên tử, phải dùng API transaction thích hợp cùng điều kiện hỗ trợ của Couchbase/Spring Data; annotation không tự tạo giao dịch.
-- **Phân quyền:** tài khoản ứng dụng cần được cấp quyền đối với chính collection mà repository/method đang trỏ đến. Ví dụ tài khoản chỉ được đọc `commerce.orders` không mặc nhiên được đọc `archive.orders_history`.
-- **Vận hành:** collection mới có chỉ mục, quy tắc truy cập và dữ liệu riêng trong bucket; thay đổi annotation trên code cần được phối hợp với việc tạo tài nguyên và kiểm tra truy vấn thực tế.
+- **TTL/expiry:** documents in two collections can have different expiration times depending on each write and server policy. Changing an annotation does not automatically copy documents or preserve previous expiry values.
+- **CAS:** compare-and-swap protects updates on each document in a specific collection. Two documents with the same key in two different collections do not share a single CAS value.
+- **Transactions:** if multiple documents must be updated atomically, you must use the appropriate transaction APIs under Couchbase/Spring Data's supported conditions; annotations do not automatically create transactions.
+- **Permissions:** the application account must be granted permissions on the exact collection that the repository/method targets. For example, an account authorized only to read `commerce.orders` is not automatically allowed to read `archive.orders_history`.
+- **Operations:** a new collection has its own indexes, access rules, and data within the bucket; changing annotations in code must be coordinated with provisioning resources and testing actual queries.
 
-Khi chuyển repository từ current sang archive, cần có quy trình migrate/sao chép nếu nghiệp vụ yêu cầu giữ dữ liệu cũ. Chỉ thay đổi annotation không thực hiện bước này.
+When transitioning a repository from current to archive, a migration/copy process is needed if the business requires retaining historical data. Changing annotations alone does not perform that step.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Import `Scope`/`Collection` không đúng kiểu. | Dùng annotation Spring context hoặc import sai package. | Dùng `org.springframework.data.couchbase.repository.Scope` và `Collection`. |
-| `findById` không thấy document, nhưng Console có cùng ID. | Repository trỏ vào collection khác. | So sánh đầy đủ `bucket.scope.collection` với vị trí document. |
-| Hai finder trên cùng repository trả dữ liệu ở hai scope khác nhau. | Một finder có annotation cấp phương thức. | Đọc annotation trên từng method và bảng ưu tiên. |
-| Đổi annotation báo lỗi collection không tồn tại. | Scope/collection chưa được tạo hoặc cặp scope–collection không hợp lệ. | Kiểm tra tài nguyên, tên và quyền trên Couchbase Server. |
-| Query finder lỗi nhưng `findById` vẫn hoạt động. | Thiếu SQL++ index hoặc quyền Query ở collection đích. | Kiểm tra query, index và phân quyền. |
-| Profile dev đặt scope mới nhưng repository vẫn đọc scope cũ. | Annotation entity/interface/method ghi đè cấu hình. | Dò lại thứ tự ưu tiên và cấu hình runtime. |
-| `@Query` đọc collection khác với annotation. | Query tự viết hardcode keyspace. | Dùng SpEL phù hợp hoặc sửa lại phần SQL++ nguồn. |
-| `save` vào archive không thấy bản ghi trong current. | Hai collection lưu độc lập. | Thiết kế luồng đồng bộ/di chuyển khi thật sự cần. |
+| Wrong `Scope`/`Collection` import type. | Used Spring context annotation or imported the wrong package. | Use `org.springframework.data.couchbase.repository.Scope` and `Collection`. |
+| `findById` does not find the document, yet the Console shows the same ID. | The repository points to a different collection. | Compare the full `bucket.scope.collection` against the document location. |
+| Two finders on the same repository return data from different scopes. | One finder has method-level annotations. | Inspect annotations on each method and the precedence table. |
+| Changing an annotation throws a collection-not-found error. | The scope/collection has not been created or the scope–collection pair is invalid. | Check resources, names, and permissions on Couchbase Server. |
+| Query finder fails while `findById` still works. | Missing SQL++ index or Query permissions on the target collection. | Check the query, indexes, and permissions. |
+| Dev profile sets a new scope, yet the repository still reads the old scope. | Entity/interface/method annotations override configuration. | Trace the precedence order and runtime configuration. |
+| `@Query` reads a different collection than specified by annotations. | Custom query hardcodes the keyspace. | Use appropriate SpEL or fix the source SQL++ statement. |
+| `save` to archive does not appear in current. | Both collections store documents independently. | Design a synchronization/migration flow if actually needed. |
 
-### Checklist trước khi hoàn tất thay đổi
+### Checklist Before Finalizing Changes
 
-1. Xác định bucket, scope và collection dự kiến cho từng nhóm thao tác.
-2. Kiểm tra annotation ở entity, repository interface và từng phương thức.
-3. Kiểm tra override thông qua `CouchbaseTemplate` hoặc `DynamicProxyable`.
-4. Xác minh scope/collection tồn tại và được cấp đúng quyền.
-5. Tạo/kiểm tra chỉ mục SQL++ tại collection hiệu lực cho query finder.
-6. Đối chiếu dữ liệu có sẵn; nếu đổi đích lưu, lập kế hoạch migrate/sao chép và xử lý ghi phát sinh trong thời gian chuyển đổi.
+1. Identify the expected bucket, scope, and collection for each group of operations.
+2. Check annotations on entities, repository interfaces, and individual methods.
+3. Check runtime overrides via `CouchbaseTemplate` or `DynamicProxyable`.
+4. Verify that the scope/collection exists and has proper permissions granted.
+5. Create/verify SQL++ indexes on the effective collection for query finders.
+6. Inventory existing data; if changing storage targets, plan migration/copying and handle concurrent writes during the transition.
 
-## 12. Bài tập đọc code
+## 12. Code-Reading Exercise
 
-Giả sử bucket `shop`, scope cấu hình nền `_default` và đoạn mã:
+Assume bucket `shop`, baseline configured scope `_default`, and the following code:
 
 ```java
 @Document
@@ -508,30 +508,29 @@ public interface OrderRepository
 }
 ```
 
-Trả lời:
+Answer:
 
-1. `orderRepository.findById("order::1001")` đọc ở đâu?
-2. `orderRepository.findByStatus("NEW")` đọc ở đâu?
-3. `orderRepository.findByIdStartingWith("order::")` đọc ở đâu?
-4. Nếu đổi scope cấu hình nền từ `_default` sang `commerce_dev`, ba lời gọi có tự đổi phạm vi không?
-5. Nếu `archive.orders_history` chưa có trên server, annotation có tự tạo nó không?
+1. Where does `orderRepository.findById("order::1001")` read from?
+2. Where does `orderRepository.findByStatus("NEW")` read from?
+3. Where does `orderRepository.findByIdStartingWith("order::")` read from?
+4. If the baseline configured scope changes from `_default` to `commerce_dev`, do those three calls automatically change their scope?
+5. If `archive.orders_history` does not yet exist on the server, do the annotations automatically create it?
 
-**Đáp án:**
+**Answers:**
 
-1. `shop.commerce.orders`: repository khai báo collection hiện hành.
-2. `shop.commerce.orders`: phương thức không ghi đè.
-3. `shop.archive.orders_history`: annotation phương thức có ưu tiên cao hơn interface.
-4. Không. Entity/interface đã chọn `commerce`, phương thức thứ ba chọn `archive`; cả hai cao hơn cấu hình nền.
-5. Không. Cần tạo scope/collection và cấp quyền, tạo chỉ mục khi truy vấn cần.
+1. `shop.commerce.orders`: the repository declares the active collection.
+2. `shop.commerce.orders`: the method does not override it.
+3. `shop.archive.orders_history`: method annotations take higher precedence than interface annotations.
+4. No. The entity/interface already chose `commerce`, and the third method chose `archive`; both have higher precedence than baseline configuration.
+5. No. You must create the scope/collection, grant permissions, and create indexes when required by queries.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Entity** khai báo đích lưu mặc định của kiểu document. **Repository interface** có thể ghi đè entity cho mọi thao tác qua repository. **Phương thức repository** có thể ghi đè interface chỉ cho lần gọi phương thức đó. Khi cần chọn phạm vi động, API của template hoặc repository hỗ trợ `withScope`/`withCollection` có thể có ưu tiên cao hơn. Luôn xác định keyspace hiệu lực trước khi xử lý lỗi dữ liệu, SQL++, chỉ mục hoặc quyền truy cập.
+An **entity** declares the default storage target for a document type. A **repository interface** can override the entity for all operations via that repository. A **repository method** can override the interface just for calls to that method. When dynamic scope selection is needed, template APIs or repositories supporting `withScope`/`withCollection` take even higher precedence. Always determine the effective keyspace before troubleshooting data, SQL++, index, or permission issues.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): vị trí annotation, tổ hợp hợp lệ và thứ tự ưu tiên.
-- [Spring Data Couchbase — Scope Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Scope.html): package và nơi có thể đặt annotation.
-- [Spring Data Couchbase — Collection Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Collection.html): package và nơi có thể đặt annotation.
-- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query derivation, `@Query`, SQL++ và chỉ mục.
-
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): annotation placement, valid combinations, and precedence order.
+- [Spring Data Couchbase — Scope Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Scope.html): package and valid annotation targets.
+- [Spring Data Couchbase — Collection Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Collection.html): package and valid annotation targets.
+- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query derivation, `@Query`, SQL++, and indexes.

@@ -1,20 +1,20 @@
-# Phân biệt native backend với kho Git có URI file
+# Distinguishing the Native Backend from a Git Repository with a File URI
 
-Spring Cloud Config Server có thể đọc cấu hình từ các file trực tiếp trên filesystem bằng **native backend**, hoặc đọc từ một repository Git bằng **Git backend**. Cả hai đều có thể xuất hiện URI bắt đầu bằng `file:`, nhưng chúng không phải cùng một cơ chế. Native backend dùng `file:` để chỉ vị trí chứa các file YAML hoặc properties; Git backend dùng `file:` làm địa chỉ của một repository Git mà server phải clone hoặc fetch.
+Spring Cloud Config Server can read configuration directly from files on the filesystem using the **native backend**, or read from a Git repository using the **Git backend**. Both can involve URIs starting with `file:`, but they are not the same mechanism. The native backend uses `file:` to specify a location containing YAML or properties files; the Git backend uses `file:` as the address of a Git repository that the server must clone or fetch.
 
-Điểm phân biệt quan trọng nằm ở thuộc tính cấu hình và nội dung đích:
+The key distinction lies in the configuration property and the target content:
 
-- `spring.cloud.config.server.native.search-locations` trỏ tới thư mục hoặc classpath chứa file cấu hình thông thường.
-- `spring.cloud.config.server.git.uri` trỏ tới repository Git có metadata và lịch sử Git, kể cả khi repository đó nằm trên cùng máy với Config Server.
+- `spring.cloud.config.server.native.search-locations` points to a directory or classpath containing ordinary configuration files.
+- `spring.cloud.config.server.git.uri` points to a Git repository containing Git metadata and history, even when that repository resides on the same machine as Config Server.
 
-Hiểu rõ sự khác nhau này giúp tránh lỗi cấu hình backend, chọn đúng cách quản lý phiên bản và thiết kế quyền truy cập phù hợp.
+Understanding this difference helps avoid backend misconfiguration, choose the right versioning model, and design appropriate access permissions.
 
-## 1. Vì sao hai cách dễ bị nhầm?
+## 1. Why Are These Two Approaches Easily Confused?
 
-Hai cấu hình sau đều dùng scheme `file`, nhưng đối tượng được trỏ tới khác nhau:
+Both configurations below use the `file` scheme, but the target objects are different:
 
 ```yaml
-# Native backend: file: trỏ tới thư mục chứa các file cấu hình
+# Native backend: file: points to a directory containing configuration files
 spring:
   profiles:
     active: native
@@ -27,7 +27,7 @@ spring:
 ```
 
 ```yaml
-# Git backend: file: trỏ tới một repository Git
+# Git backend: file: points to a Git repository
 spring:
   cloud:
     config:
@@ -36,17 +36,17 @@ spring:
           uri: file:///srv/git/config-repo.git
 ```
 
-Trong ví dụ đầu, `/srv/config-files` chỉ cần chứa các file như `application.yml`, `order-service.yml` hoặc `order-service-production.yml`. Không cần khởi tạo Git repository.
+In the first example, `/srv/config-files` only needs to contain files such as `application.yml`, `order-service.yml`, or `order-service-production.yml`. There is no need to initialize a Git repository.
 
-Trong ví dụ thứ hai, `/srv/git/config-repo.git` phải là một repository Git hợp lệ. Chỉ đặt các file YAML vào một thư mục rồi dùng đường dẫn đó làm Git URI sẽ không biến thư mục thành repository. Git backend cần đọc được refs và object database để phân giải branch, tag hoặc commit.
+In the second example, `/srv/git/config-repo.git` must be a valid Git repository. Simply placing YAML files into a directory and using that path as a Git URI will not turn the directory into a repository. The Git backend needs to read refs and the object database to resolve branches, tags, or commits.
 
-Có thể nhớ quy tắc: **native tìm file; Git tìm phiên bản của repository**. Chuỗi `file:` chỉ mô tả cách truy cập filesystem; thuộc tính `native.search-locations` hay `git.uri` mới xác định cách Config Server diễn giải tài nguyên.
+You can remember the rule: **native looks for files; Git looks for repository versions**. The `file:` prefix only describes how to access the filesystem; the `native.search-locations` or `git.uri` property determines how Config Server interprets the resource.
 
-## 2. Native backend: đọc trực tiếp thư mục cấu hình
+## 2. Native Backend: Reading a Configuration Directory Directly
 
-Native backend phù hợp khi cấu hình được cung cấp như các file trong filesystem hoặc classpath của Config Server. Để kích hoạt, Config Server cần chạy với profile `native`.
+The native backend is suitable when configuration is provided as files in the filesystem or classpath of Config Server. To enable it, Config Server must run with the `native` profile.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -61,11 +61,11 @@ spring:
             - file:/srv/config-files/{application}
 ```
 
-`search-locations` xác định những nơi Config Server tìm file. Các placeholder như `{application}`, `{profile}` và `{label}` có thể được dùng để tổ chức đường dẫn theo tên ứng dụng, profile hoặc label. Chỉ khai báo những đường dẫn cần thiết và kiểm tra kết quả thực tế bằng API, đặc biệt khi nhiều search location có file trùng tên.
+`search-locations` defines where Config Server searches for files. Placeholders such as `{application}`, `{profile}`, and `{label}` can be used to organize paths by application name, profile, or label. Declare only the paths you need and verify actual results via the API, especially when multiple search locations contain files with identical names.
 
-Nếu không khai báo search location riêng, native backend có các vị trí classpath mặc định như `classpath:/` và `classpath:/config`. Với cấu hình triển khai bên ngoài ứng dụng, nên khai báo đường dẫn rõ ràng để tránh phụ thuộc vào nội dung đóng gói trong JAR hoặc working directory của tiến trình.
+If no custom search location is declared, the native backend has default classpath locations such as `classpath:/` and `classpath:/config`. For configuration deployed outside the application, declare explicit paths to avoid depending on content packaged inside the JAR or the process working directory.
 
-Một cấu trúc thư mục đơn giản có thể là:
+A simple directory structure might look like:
 
 ```text
 /srv/config-files/
@@ -77,11 +77,11 @@ Một cấu trúc thư mục đơn giản có thể là:
 └── inventory-service-production.yml
 ```
 
-Các file được đọc trực tiếp từ vị trí này. Người vận hành có thể cập nhật file bằng quy trình triển khai filesystem, đồng bộ artifact hoặc mount volume. Native backend không yêu cầu Git, không clone repository và không cung cấp lịch sử commit.
+Files are read directly from this location. Operators can update files via a filesystem deployment workflow, artifact synchronization, or volume mounts. The native backend does not require Git, does not clone repositories, and does not provide commit history.
 
-### Native backend và label
+### The Native Backend and Labels
 
-Native backend không có ngữ nghĩa branch, tag hoặc commit của Git. Nếu cấu hình search location có `{label}`, giá trị label được dùng như một phần của đường dẫn theo quy ước thư mục mà đội vận hành tự tổ chức. Ví dụ:
+The native backend does not have Git's branch, tag, or commit semantics. If a search location configuration includes `{label}`, the label value is used as part of the path according to directory conventions organized by the operations team. For example:
 
 ```yaml
 spring:
@@ -95,13 +95,13 @@ spring:
             - file:/srv/config-files/{label}
 ```
 
-Trong cấu trúc này, label `release-2026.11` có thể dẫn tới thư mục `/srv/config-files/release-2026.11`. Tuy nhiên, Config Server không thực hiện Git checkout hoặc xác minh lịch sử cho thư mục đó. Việc tạo phiên bản, bảo vệ thư mục, rollback và kiểm soát thay đổi do quy trình triển khai filesystem chịu trách nhiệm.
+In this layout, the label `release-2026.11` can map to the directory `/srv/config-files/release-2026.11`. However, Config Server does not perform a Git checkout or verify history for that directory. Creating versions, protecting directories, rolling back, and controlling changes are the responsibility of the filesystem deployment workflow.
 
-## 3. Git backend với URI `file://`: đọc repository Git cục bộ
+## 3. Git Backend with `file://` URI: Reading a Local Git Repository
 
-Git backend thường được dùng với remote Git qua HTTPS hoặc SSH. Tuy nhiên, backend cũng có thể truy cập repository nằm trên filesystem của máy chạy Config Server thông qua URI `file:`.
+The Git backend is commonly used with a remote Git server over HTTPS or SSH. However, the backend can also access a repository located on the filesystem of the machine running Config Server via a `file:` URI.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -114,158 +114,158 @@ spring:
           clone-on-start: true
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `uri` trỏ tới repository Git cục bộ.
-- `default-label` chỉ định label mặc định khi client không gửi label.
-- `clone-on-start` yêu cầu Config Server kiểm tra và clone repository khi server khởi động, giúp phát hiện sớm lỗi URI hoặc quyền truy cập.
+- `uri` points to a local Git repository.
+- `default-label` specifies the default label when the client does not send one.
+- `clone-on-start` instructs Config Server to check and clone the repository at server startup, helping detect URI or permission errors early.
 
-Repository đích phải được khởi tạo và có commit/branch phù hợp với label dự kiến. Một bare repository thường phù hợp làm nguồn Git cục bộ vì không có working tree đang checkout branch. Có thể tạo bare repository và clone một working copy để cập nhật:
+The target repository must be initialized and have commits/branches matching the expected label. A bare repository is usually well suited as a local Git source because it has no working tree with a checked-out branch. You can create a bare repository and clone a working copy for updates:
 
 ```bash
 git init --bare /srv/git/config-repo.git
 git clone /srv/git/config-repo.git /srv/work/config-repo
 cd /srv/work/config-repo
 git switch -c main
-# Thêm file cấu hình, sau đó commit và push branch main
+# Add configuration files, then commit and push the main branch
 git add .
 git commit -m "Add initial configuration"
 git push -u origin main
 ```
 
-Ví dụ trên tạo branch `main` để khớp với `default-label: main`. Sau khi thêm hoặc sửa file cấu hình trong working copy, tạo commit và push branch lên bare repository. Config Server đọc repository này bằng Git backend, nên vẫn có thể dùng branch, tag và commit làm label giống khi nguồn Git nằm trên máy chủ Git từ xa.
+The example above creates the `main` branch to match `default-label: main`. After adding or editing configuration files in the working copy, create a commit and push the branch to the bare repository. Config Server reads this repository using the Git backend, so you can still use branches, tags, and commits as labels just as when the Git source lives on a remote Git server.
 
-### Cách viết URI file
+### Writing File URIs
 
-Với đường dẫn tuyệt đối trên hệ thống Unix-like, URI dạng `file:///srv/git/config-repo.git` thể hiện đường dẫn filesystem cục bộ. Trên Windows, URI thường có dạng `file:///C:/config/config-repo.git`; dùng dấu gạch chéo `/` theo cú pháp URI và kiểm tra cách thư viện Git phân giải đường dẫn trong môi trường chạy.
+For absolute paths on Unix-like systems, a URI of the form `file:///srv/git/config-repo.git` represents a local filesystem path. On Windows, URIs typically take the form `file:///C:/config/config-repo.git`; use forward slashes `/` per URI syntax and check how the Git library resolves paths in the runtime environment.
 
-Đừng nhầm `file:///path/to/repo` với `file://host/path`. Dạng đầu chỉ tới đường dẫn cục bộ trên máy Config Server. Dạng có host là URI với authority và có thể không được hỗ trợ như một filesystem remote theo cách bạn mong đợi. Nếu repository nằm trên máy khác, thường nên dùng HTTPS hoặc SSH; nếu dùng network share, hãy mount nó vào filesystem của máy/container và kiểm thử quyền truy cập thực tế.
+Do not confuse `file:///path/to/repo` with `file://host/path`. The first form points to a local path on the Config Server machine. The form with a host is a URI with an authority and may not be supported as a remote filesystem in the way you expect. If the repository is on another machine, using HTTPS or SSH is usually preferable; if using a network share, mount it into the machine/container filesystem and test actual access permissions.
 
-## 4. So sánh hai backend
+## 4. Comparing the Two Backends
 
-| Tiêu chí | Native backend | Git backend với URI `file://` |
+| Criterion | Native Backend | Git Backend with `file://` URI |
 |---|---|---|
-| Thuộc tính chính | `native.search-locations` | `git.uri` |
-| Đối tượng được trỏ tới | Thư mục/classpath chứa file YAML hoặc properties | Repository Git cục bộ |
-| Cần Git metadata | Không | Có |
-| Kích hoạt | Profile `native` | Cấu hình Git backend; thường dùng backend Git mặc định |
-| Phiên bản cấu hình | Do cấu trúc thư mục và quy trình triển khai tự quản lý | Branch, tag, commit |
-| Lịch sử thay đổi | Không có lịch sử Git tích hợp | Có lịch sử commit và diff của Git |
-| Cách cập nhật | Thay file hoặc cập nhật volume/artifact | Commit/push vào repository, Git backend fetch theo cơ chế của nó |
-| Rollback | Khôi phục file hoặc thư mục phiên bản trước | Chọn tag, branch hoặc commit đã biết là tốt |
-| Quyền filesystem | Tài khoản chạy server cần đọc các search location | Tài khoản chạy server cần đọc repository và Git metadata |
-| Trường hợp phù hợp | Cấu hình đơn giản, đóng gói cùng triển khai hoặc do hệ thống file quản lý | Cần lịch sử, label Git và quy trình review/release |
+| Primary property | `native.search-locations` | `git.uri` |
+| Target object | Directory/classpath containing YAML or properties files | Local Git repository |
+| Requires Git metadata | No | Yes |
+| Activation | `native` profile | Git backend configuration; typically the default Git backend |
+| Configuration versioning | Self-managed via directory structure and deployment workflow | Branches, tags, commits |
+| Change history | No built-in Git history | Has Git commit history and diffs |
+| Update mechanism | Replace files or update volume/artifact | Commit/push to repository; Git backend fetches according to its mechanism |
+| Rollback | Restore previous version of files or directory | Select a known-good tag, branch, or commit |
+| Filesystem permissions | Server account needs read access to search locations | Server account needs read access to repository and Git metadata |
+| Suitable use cases | Simple configuration packaged with deployment or managed by filesystem | Needs history, Git labels, and review/release workflow |
 
-Hai backend vẫn có thể được kết hợp trong kiến trúc có chủ đích thông qua composite environment repository, nhưng cần hiểu thứ tự ưu tiên giữa các repository và kiểm thử property source. Với một Config Server thông thường, hãy chọn backend rõ ràng để tránh vô tình chạy native profile trong khi mong đợi Git backend hoặc ngược lại.
+Both backends can still be combined in an intentional architecture via a composite environment repository, though you must understand repository precedence order and test property sources. For a typical Config Server, choose one backend explicitly to avoid accidentally running the `native` profile when expecting the Git backend or vice versa.
 
-## 5. Client gọi API giống nhau dù backend khác nhau
+## 5. Clients Call the Same API Regardless of Backend
 
-Config Client thường không cần biết Config Server đang đọc file trực tiếp hay đọc Git repository. Client gửi application, profile và label; server chịu trách nhiệm phân giải nguồn dữ liệu.
+Config Clients generally do not need to know whether Config Server is reading files directly or reading a Git repository. Clients send the application, profile, and label; the server is responsible for resolving the data source.
 
-Ví dụ request:
+Request example:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Với Git backend, label như `main` hoặc `config-release-2026.11.0` có thể trỏ tới branch hoặc tag Git. Với native backend, label chỉ có ý nghĩa theo cách search location sử dụng placeholder `{label}` hoặc quy tắc lưu trữ đã cấu hình.
+With the Git backend, a label such as `main` or `config-release-2026.11.0` can point to a Git branch or tag. With the native backend, a label only has meaning according to how search locations use the `{label}` placeholder or configured storage rules.
 
-Ví dụ gọi endpoint:
+Endpoint call example:
 
 ```bash
 curl --fail --silent --show-error \
   "https://config.example.internal/order-service/production/main"
 ```
 
-Đây là ví dụ endpoint tổng quát; response có thể chứa cấu hình nội bộ hoặc bí mật. Trong môi trường thật, dùng xác thực và TLS, đồng thời không in hoặc lưu response nhạy cảm vào log. Khi kiểm tra backend, hãy xác nhận metadata `name`, `profiles`, `label` và các property source phù hợp.
+This is a generic endpoint example; the response may contain internal configuration or secrets. In real environments, use authentication and TLS, and do not print or store sensitive responses in logs. When verifying a backend, confirm the `name`, `profiles`, `label` metadata and the matching property sources.
 
-## 6. Cập nhật và khả năng tái lập
+## 6. Updates and Reproducibility
 
-Với native backend, nội dung được đọc từ các file trong search location. Khi file thay đổi, khả năng nhìn thấy giá trị mới phụ thuộc vào cách filesystem được cập nhật, cách triển khai và cơ chế đọc/cache của phiên bản đang dùng. Native backend không fetch Git và không thể dùng commit SHA để tái lập nội dung. Nếu cần rollback, đội vận hành phải giữ artifact hoặc snapshot thư mục đã phát hành.
+With the native backend, content is read from files in search locations. When files change, visibility of new values depends on how the filesystem is updated, how deployments are performed, and the reading/caching behavior of the version in use. The native backend does not fetch Git and cannot use a commit SHA to reproduce content. If rollback is needed, operations must retain released artifacts or directory snapshots.
 
-Với Git backend, Config Server dùng Git để phân giải label và đồng bộ repository theo cấu hình backend. Có thể quản lý `refresh-rate`, branch, tag và commit theo nhu cầu. Branch mutable như `main` có thể trỏ tới commit mới theo thời gian; tag phát hành hoặc commit cụ thể phù hợp hơn khi cần tái lập cấu hình production.
+With the Git backend, Config Server uses Git to resolve labels and synchronize the repository according to backend settings. You can manage `refresh-rate`, branches, tags, and commits as needed. A mutable branch like `main` can point to new commits over time; release tags or specific commits are better suited when production configuration reproducibility is required.
 
-Khi dùng Git URI cục bộ, vẫn cần cập nhật bare repository hoặc repository nguồn đúng quy trình. Thay đổi file trong một working directory khác không tự động thay đổi repository mà Config Server đang đọc. Cần commit và push tới repository được URI chỉ định, sau đó xác nhận Config Server đã nhìn thấy commit mới theo chính sách fetch/cache.
+When using a local Git URI, you still need to update the bare repository or source repository properly. Modifying files in a separate working directory does not automatically change the repository that Config Server is reading. You must commit and push to the repository specified by the URI, then verify that Config Server sees the new commit according to its fetch/cache policy.
 
-## 7. Quyền truy cập và bảo mật
+## 7. Access Permissions and Security
 
-Với native backend, tài khoản hệ điều hành chạy Config Server phải có quyền đọc các search location. Chỉ mount những thư mục cần thiết, ưu tiên mount read-only và không đặt file bí mật trong thư mục có thể được phục vụ cho nhiều client. Nếu dùng placeholder trong đường dẫn, cần kiểm soát application/profile/label đầu vào và giới hạn search location trong vùng cấu hình được phép.
+With the native backend, the OS account running Config Server must have read access to the search locations. Mount only the necessary directories, prefer read-only mounts, and do not place secret files in directories that can be served to multiple clients. If using placeholders in paths, constrain application/profile/label inputs and restrict search locations to permitted configuration areas.
 
-Với Git backend qua `file://`, tài khoản chạy Config Server phải có quyền đọc repository và Git metadata. URI cục bộ không dùng xác thực SSH/HTTPS của Git server; quyền truy cập được quyết định chủ yếu bởi quyền filesystem, user/group, mount và chính sách của máy chủ. Hãy giới hạn quyền đọc repository và tránh cho các tiến trình không liên quan có thể sửa refs hoặc object database.
+With the Git backend over `file://`, the account running Config Server must have read access to the repository and Git metadata. Local URIs do not use Git server SSH/HTTPS authentication; access is governed primarily by filesystem permissions, user/group ownership, mounts, and host policies. Restrict repository read permissions and prevent unrelated processes from modifying refs or the object database.
 
-Ở cả hai backend:
+For both backends:
 
-- Bảo vệ endpoint Config Server bằng TLS, xác thực và phân quyền phù hợp.
-- Không lưu password, token hoặc private key dạng rõ trong file cấu hình được phân phối rộng.
-- Không công khai endpoint Actuator có thể tiết lộ property source.
-- Chỉ cấp quyền cho workload cần đọc cấu hình.
-- Theo dõi thay đổi file hoặc Git commit và lưu dấu vết phát hành.
+- Protect Config Server endpoints with TLS, authentication, and appropriate authorization.
+- Do not store plaintext passwords, tokens, or private keys in widely distributed configuration files.
+- Do not expose Actuator endpoints that can reveal property sources.
+- Grant access only to workloads that need to read configuration.
+- Track file changes or Git commits and retain release audit trails.
 
-## 8. Chạy nhiều Config Server instance
+## 8. Running Multiple Config Server Instances
 
-Nếu Config Server có nhiều replica, mỗi instance phải nhìn thấy cùng một nguồn cấu hình nhất quán.
+If Config Server has multiple replicas, each instance must see a consistent configuration source.
 
-Với native backend, nếu mỗi container có filesystem riêng, cập nhật file ở một instance không làm các instance khác tự động nhận nội dung mới. Có thể dùng image/artifact bất biến hoặc mount volume dùng chung ở chế độ phù hợp, rồi triển khai đồng nhất tới các replica.
+With the native backend, if each container has its own filesystem, updating a file on one instance does not automatically give other instances the new content. You can use immutable images/artifacts or mount a shared volume in an appropriate mode, then deploy uniformly across replicas.
 
-Với Git backend dùng `file://`, mọi replica cần truy cập được repository nguồn cùng một trạng thái. Nếu mỗi replica có một bản repository local độc lập, cần quy định cách cập nhật và đồng bộ để tránh trả các label hoặc commit khác nhau. Với hệ thống phân tán, remote Git qua HTTPS/SSH thường dễ quản trị và kiểm toán hơn so với chia sẻ một repository qua filesystem.
+With the Git backend using `file://`, every replica must be able to access the source repository in the same state. If each replica maintains an independent local repository copy, define an update and synchronization strategy to avoid serving different labels or commits. For distributed systems, a remote Git server over HTTPS/SSH is usually easier to govern and audit than sharing a repository over a filesystem.
 
-Không nên giả định một đường dẫn tuyệt đối trên host tự động tồn tại trong container hoặc trên mọi node. Hãy kiểm tra mount, UID/GID, quyền đọc, tính sẵn sàng của volume và cách triển khai khi pod được tạo lại.
+Do not assume an absolute host path automatically exists inside containers or across all nodes. Check mounts, UID/GID, read permissions, volume availability, and deployment behavior when pods are recreated.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnosis
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Native backend không tìm thấy file | Chưa kích hoạt profile `native`, sai `search-locations` hoặc server không có quyền đọc | Kiểm tra profile đang hoạt động, đường dẫn tuyệt đối và quyền filesystem |
-| Git backend báo lỗi clone/read repository | URI trỏ tới thư mục không phải Git repo hoặc user chạy server không có quyền | Xác minh repository metadata, refs, URI và quyền đọc |
-| Dùng `file:` nhưng Config Server không hoạt động như mong muốn | Đặt URI file ở sai thuộc tính hoặc chọn nhầm backend | Native dùng `native.search-locations`; Git dùng `git.uri` |
-| Git label không tìm thấy | Branch/tag chưa tồn tại trong repository nguồn hoặc sai `default-label` | Kiểm tra refs và label ở đúng repository |
-| Cập nhật file native nhưng API vẫn trả giá trị cũ | Server đọc vị trí khác, volume chưa cập nhật hoặc có cache/instance khác | Kiểm tra search location, mount và response từng replica |
-| Commit mới trong local working copy chưa được server thấy | Chưa push vào repository mà `file://` trỏ tới hoặc backend chưa fetch | Kiểm tra remote path, commit/branch và chính sách refresh của Git backend |
-| Các replica trả cấu hình khác nhau | Filesystem/repository local không đồng bộ | Dùng nguồn chung có kiểm soát hoặc triển khai cùng snapshot cho mọi replica |
+| Native backend cannot find files | `native` profile not activated, wrong `search-locations`, or server lacks read permission | Check active profile, absolute path, and filesystem permissions |
+| Git backend reports clone/read repository error | URI points to a non-Git directory or server user lacks permissions | Verify repository metadata, refs, URI, and read permissions |
+| Using `file:` but Config Server behaves unexpectedly | File URI placed on the wrong property or wrong backend selected | Native uses `native.search-locations`; Git uses `git.uri` |
+| Git label not found | Branch/tag does not exist in source repository or wrong `default-label` | Check refs and labels in the target repository |
+| Native file updated but API returns old values | Server reads a different location, volume has not updated, or cache/other instance | Check search locations, mounts, and responses from each replica |
+| New commit in local working copy not seen by server | Not pushed to the repository pointed to by `file://` or backend has not fetched | Check remote path, commit/branch, and Git backend refresh policy |
+| Replicas return different configuration | Local filesystems/repositories are out of sync | Use a controlled shared source or deploy the same snapshot to all replicas |
 
-Quy trình chẩn đoán nên bắt đầu từ cấu hình backend đang chạy, sau đó xác minh đường dẫn thực tế mà tiến trình nhìn thấy, quyền đọc và cuối cùng là response của endpoint theo application/profile/label. Đừng chỉ nhìn thấy chuỗi `file:` rồi kết luận server đang dùng native backend.
+Diagnosis should start from the active backend configuration, then verify the actual path visible to the process, read permissions, and finally endpoint responses by application/profile/label. Do not see a `file:` string and assume the server is using the native backend.
 
-## 10. Chọn backend nào?
+## 10. Which Backend Should You Choose?
 
-Chọn **native backend** khi:
+Choose the **native backend** when:
 
-- Cấu hình là các file đơn giản được đóng gói trong image hoặc mount từ một thư mục được quản trị.
-- Không cần branch, tag, commit hoặc lịch sử Git để phân phối cấu hình.
-- Quy trình cập nhật và rollback filesystem đã được tổ chức rõ.
-- Môi trường phát triển hoặc kiểm thử cần một nguồn file đơn giản.
+- Configuration consists of simple files packaged in the image or mounted from a managed directory.
+- Branches, tags, commits, or Git history are not needed to distribute configuration.
+- Filesystem update and rollback workflows are already clearly organized.
+- Development or testing environments need a simple file source.
 
-Chọn **Git backend với URI `file://`** khi:
+Choose the **Git backend with a `file://` URI** when:
 
-- Muốn dùng Git repository cục bộ mà không cần Git server từ xa.
-- Cần branch, tag, commit và lịch sử thay đổi của Git.
-- Có quy trình commit, review, tạo tag và rollback rõ ràng.
-- Config Server có quyền truy cập ổn định tới repository trên filesystem.
+- You want to use a local Git repository without needing a remote Git server.
+- You need branches, tags, commits, and Git change history.
+- There is a clear commit, review, tagging, and rollback workflow.
+- Config Server has stable access to the repository on the filesystem.
 
-Nếu nhiều nhóm cùng thay đổi cấu hình, cần review và phát hành độc lập, một Git server từ xa thường phù hợp hơn việc chia sẻ một thư mục Git cục bộ. Nếu chỉ cần đọc một bộ file được đóng gói cùng ứng dụng, native backend có thể đơn giản hơn.
+If multiple teams collaborate on configuration changes and need reviews and independent releases, a remote Git server is usually better suited than sharing a local Git directory. If you only need to read a set of files packaged alongside the application, the native backend can be simpler.
 
-## 11. Checklist xác minh backend
+## 11. Backend Verification Checklist
 
-Trước khi đưa Config Server vào vận hành, hãy kiểm tra:
+Before putting Config Server into operation, verify:
 
-- [ ] Đã xác định rõ backend cần dùng là native hay Git.
-- [ ] Native dùng `spring.cloud.config.server.native.search-locations` và profile `native`.
-- [ ] Git dùng `spring.cloud.config.server.git.uri` trỏ tới repository Git hợp lệ.
-- [ ] Đường dẫn `file:` là đường dẫn tuyệt đối mà tiến trình Config Server thực sự nhìn thấy.
-- [ ] Tài khoản chạy server có quyền đọc đúng thư mục hoặc repository.
-- [ ] Với Git backend, branch/tag/commit mặc định tồn tại trong repository nguồn.
-- [ ] Đã kiểm tra endpoint theo application, profile và label.
-- [ ] Đã xác minh các Config Server replica nhìn thấy cùng nguồn dữ liệu.
-- [ ] Có quy trình bảo vệ bí mật, review thay đổi và rollback.
+- [ ] Clearly identified whether the backend to use is native or Git.
+- [ ] Native uses `spring.cloud.config.server.native.search-locations` and the `native` profile.
+- [ ] Git uses `spring.cloud.config.server.git.uri` pointing to a valid Git repository.
+- [ ] The `file:` path is an absolute path actually visible to the Config Server process.
+- [ ] The account running the server has read permissions for the target directory or repository.
+- [ ] For the Git backend, the default branch/tag/commit exists in the source repository.
+- [ ] Tested the endpoint by application, profile, and label.
+- [ ] Verified that Config Server replicas see the same data source.
+- [ ] A process is in place for secret protection, change review, and rollback.
 
-## 12. Mục tiêu cần đạt sau bài học
+## 12. Learning Objectives
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích vì sao native `search-locations: file:` và Git `uri: file://` là hai cách truy cập filesystem với ngữ nghĩa khác nhau.
-- Cấu hình native backend để đọc trực tiếp file YAML/properties.
-- Cấu hình Git backend để đọc một repository Git cục bộ bằng file URI.
-- Nhận diện yêu cầu Git metadata, branch/tag/commit và cách label được diễn giải ở từng backend.
-- Chẩn đoán lỗi đường dẫn, profile, quyền filesystem, Git refs và đồng bộ giữa nhiều replica.
-- Chọn backend phù hợp theo nhu cầu lịch sử, versioning, vận hành và bảo mật.
+- Explain why native `search-locations: file:` and Git `uri: file://` are two ways of accessing the filesystem with different semantics.
+- Configure the native backend to read YAML/properties files directly.
+- Configure the Git backend to read a local Git repository using a file URI.
+- Recognize Git metadata requirements, branches/tags/commits, and how labels are interpreted by each backend.
+- Diagnose path, profile, filesystem permission, Git ref, and multi-replica synchronization issues.
+- Choose an appropriate backend based on history, versioning, operational, and security requirements.
 
-**Tự kiểm tra:** Một Config Server có `search-locations: file:/srv/config-files` và một Config Server khác có `git.uri: file:///srv/git/config-repo.git`. Hãy giải thích loại dữ liệu mà mỗi đường dẫn phải chứa, trường hợp nào cần profile `native`, vì sao chỉ có file YAML chưa đủ để dùng Git backend và cách xác định một tag release có thể được đọc từ repository cục bộ.
+**Self-check:** One Config Server has `search-locations: file:/srv/config-files` and another has `git.uri: file:///srv/git/config-repo.git`. Explain what type of data each path must contain, when the `native` profile is required, why having YAML files alone is insufficient for the Git backend, and how to confirm that a release tag can be read from a local repository.

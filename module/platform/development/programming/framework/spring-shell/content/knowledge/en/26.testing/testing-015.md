@@ -1,59 +1,59 @@
-# Đóng phiên, dọn context và tránh kiểm thử bị treo chờ đầu vào
+# Closing Sessions, Cleaning Up Contexts, and Preventing Input-Wait Hangs
 
-Ứng dụng Spring Shell có thể chạy như một lệnh ngắn hạn hoặc một REPL tương tác kéo dài. Trong kiểm thử, hai kiểu chạy này có vòng đời khác nhau: command non-interactive thường kết thúc sau khi xử lý input, còn interactive session tiếp tục chờ lệnh tiếp theo. Nếu test khởi động REPL nhưng không gửi lệnh thoát, không cung cấp dữ liệu cho prompt hoặc không đóng tài nguyên terminal, tiến trình kiểm thử có thể bị treo và giữ luôn Spring context.
+A Spring Shell application can run either as a short-lived command or as a long-lived interactive REPL. In tests, these two execution styles follow different lifecycles: a non-interactive command typically finishes after processing its input, whereas an interactive session keeps waiting for the next command. If a test launches the REPL without sending an exit command, fails to answer a prompt, or leaves terminal resources unclosed, the test process can hang and hold the Spring context open indefinitely.
 
-Để kiểm thử ổn định, cần quản lý riêng vòng đời của shell session, `ShellTestClient`, `ShellContext`, Spring `ApplicationContext` và các tài nguyên do ứng dụng tạo. Bài viết sử dụng Spring Shell 3.3 làm mốc API, tập trung vào cách đóng phiên, dọn context và cấp input có kiểm soát để test luôn kết thúc trong thời gian xác định.
+To keep tests reliable, manage the lifecycles of shell sessions, `ShellTestClient`, `ShellContext`, the Spring `ApplicationContext`, and application-created resources separately. This article uses Spring Shell 3.3 as its API baseline, focusing on closing sessions, cleaning up contexts, and supplying controlled inputs so tests always finish within a predictable window.
 
-## 1. Phân biệt các loại session và context
+## 1. Distinguishing Session and Context Types
 
-Trong một ứng dụng Spring Shell có nhiều đối tượng mang tên session hoặc context nhưng có vòng đời khác nhau:
+A Spring Shell application involves several objects named session or context, each with a distinct lifecycle:
 
-| Thành phần | Vai trò | Cách kết thúc/dọn dẹp |
+| Component | Role | How to Terminate / Clean Up |
 |---|---|---|
-| Interactive shell session | Vòng lặp nhận lệnh liên tục | Gửi lệnh `quit`/`exit` hoặc kết thúc terminal session |
-| `ShellTestClient` | Client kiểm thử giao tiếp với terminal giả lập | Gọi `close()` khi client do test tự tạo; nếu được Spring quản lý, đóng context để Spring hủy bean |
-| `BaseShellSession` | Phiên chạy trong `ShellTestClient` | Theo dõi bằng `isComplete()`; API 3.3 không có `close()` riêng trên session |
-| `ShellContext` | Thông tin chung của shell như interaction mode và PTY | Không phải Spring container và không có `close()` |
-| Spring `ApplicationContext` | Container quản lý bean, listener, executor và resource | Spring TestContext, Spring Boot hoặc code sở hữu context gọi `close()` |
-| Resource do ứng dụng tạo | File, socket, executor, client HTTP hoặc subscription | `try-with-resources`, `@PreDestroy`, `DisposableBean` hoặc lifecycle callback phù hợp |
+| Interactive shell session | Continuous command-reading loop | Send `quit`/`exit` or terminate the terminal session |
+| `ShellTestClient` | Test client communicating with the emulated terminal | Call `close()` when manually constructed; if Spring-managed, close the context so Spring destroys the bean |
+| `BaseShellSession` | Running session inside `ShellTestClient` | Track via `isComplete()`; the 3.3 API has no separate `close()` on the session |
+| `ShellContext` | Shared shell metadata such as interaction mode and PTY | Not a Spring container and has no `close()` |
+| Spring `ApplicationContext` | Container managing beans, listeners, executors, and resources | Spring TestContext, Spring Boot, or owning code calls `close()` |
+| Application-created resources | Files, sockets, executors, HTTP clients, or subscriptions | `try-with-resources`, `@PreDestroy`, `DisposableBean`, or appropriate lifecycle callbacks |
 
-Không nên dùng từ “đóng context” cho tất cả các đối tượng. Ví dụ, đóng `ShellTestClient` giải phóng tài nguyên terminal của test client; đóng Spring `ApplicationContext` hủy các bean singleton và tài nguyên do chúng quản lý. `ShellContext` chỉ cung cấp thông tin về phiên shell, không phải một container có thể đóng.
+Avoid saying "close the context" loosely for all of these objects. For example, closing `ShellTestClient` releases the test client's terminal resources; closing the Spring `ApplicationContext` destroys singleton beans and the resources they manage. `ShellContext` only exposes information about the shell session—it is not a closeable container.
 
-## 2. Vì sao test Spring Shell có thể bị treo?
+## 2. Why Can Spring Shell Tests Hang?
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Test khởi động interactive runner nhưng không gửi `quit` hoặc `exit`.
-- Command gọi prompt nhập liệu nhưng test không gửi câu trả lời.
-- Test dùng `Scanner(System.in)` hoặc `System.in.read()` trực tiếp, trong khi test runner không cấp input.
-- Test đợi một prompt hoặc output không bao giờ xuất hiện.
-- Một executor, scheduler, listener hoặc thread không daemon giữ JVM sống sau khi command đã kết thúc.
-- `ShellTestClient` hoặc terminal session được tạo thủ công nhưng không được đóng.
-- Singleton bean giữ trạng thái của test trước, khiến test sau phụ thuộc thứ tự chạy.
+- A test starts the interactive runner without sending `quit` or `exit`.
+- A command triggers an input prompt, yet the test supplies no response.
+- Code calls `Scanner(System.in)` or `System.in.read()` directly while the test runner supplies no stdin input.
+- A test waits for a prompt or output that never arrives.
+- An executor, scheduler, listener, or non-daemon thread keeps the JVM alive after the command finishes.
+- A manually created `ShellTestClient` or terminal session is never closed.
+- A singleton bean retains state from an earlier test, creating order-dependent failures.
 
-Một dấu hiệu thường gặp là `mvn test` hoặc `gradle test` đã in xong kết quả nhưng tiến trình Java vẫn chạy. Khi đó, hãy kiểm tra shell runner, thread nền và tài nguyên terminal còn mở thay vì tăng thời gian chờ của build một cách tùy tiện.
+A telltale symptom is `mvn test` or `gradle test` printing test results while the Java process refuses to exit. When that happens, inspect active shell runners, background threads, and open terminal resources rather than blindly bumping build timeouts.
 
-## 3. Chọn đúng chế độ kiểm thử
+## 3. Choosing the Right Test Mode
 
-Spring Shell 3.3 có các runner khác nhau cho interactive, non-interactive và script. Từ phiên bản 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định; interactive và script runner có thể được bật bằng cấu hình. Nếu ứng dụng hoặc profile test bật interactive runner, khởi động Spring context có thể bắt đầu REPL và chờ lệnh.
+Spring Shell 3.3 provides separate runners for interactive, non-interactive, and script execution. Starting in 3.3, only `NonInteractiveShellRunner` is enabled by default; interactive and script runners can be enabled via configuration. If your application or test profile enables the interactive runner, starting the Spring context can launch the REPL and block waiting for commands.
 
-Chọn cách kiểm thử theo mục tiêu:
+Pick your testing approach by goal:
 
-| Mục tiêu | Cách kiểm thử |
+| Goal | Testing Approach |
 |---|---|
-| Kiểm tra command, parser và output | `@ShellTest` cùng `ShellTestClient` non-interactive |
-| Kiểm tra menu, prompt và nhập liệu | Interactive session, cấp đầy đủ chuỗi phím và gửi lệnh thoát |
-| Kiểm tra tích hợp Spring Boot đầy đủ | `@SpringBootTest`, tắt runner tương tác trong test và cấp command tường minh nếu cần |
-| Kiểm tra service nghiệp vụ | Unit test service, không khởi động shell hoặc terminal |
-| Kiểm tra script | Cấp file script test hữu hạn và xác nhận runner kết thúc |
+| Test commands, parser, and output | `@ShellTest` with non-interactive `ShellTestClient` |
+| Test menus, prompts, and interactive input | Interactive session, supplying full key sequences and an exit command |
+| Test full Spring Boot integration | `@SpringBootTest`, disable interactive runner in tests, and pass explicit commands if needed |
+| Test business services | Service unit tests, without starting a shell or terminal |
+| Test scripts | Supply a finite test script file and verify the runner terminates |
 
-Không cần khởi động REPL để kiểm tra một service xử lý dữ liệu. Giữ phần lớn test ở mức service/command non-interactive; chỉ dùng interactive test cho hành vi phụ thuộc prompt, bàn phím hoặc giao diện terminal.
+You do not need to boot a REPL just to test data-processing services. Keep most tests at the service or non-interactive command layer; reserve interactive tests for behavior that depends on prompts, keystrokes, or terminal UI.
 
-## 4. Dùng `@ShellTest` để kiểm thử command không cần khởi động REPL
+## 4. Using `@ShellTest` to Test Commands Without Booting the REPL
 
-Spring Shell cung cấp module `spring-shell-test` và `spring-shell-test-autoconfigure`. Annotation `@ShellTest` tạo test context tập trung vào thành phần shell và cung cấp `ShellTestClient`.
+Spring Shell provides `spring-shell-test` and `spring-shell-test-autoconfigure`. The `@ShellTest` annotation builds a test context focused on shell components and supplies `ShellTestClient`.
 
-Ví dụ kiểm tra command `project list`:
+Example testing the `project list` command:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -85,13 +85,13 @@ class ProjectCommandTests {
 }
 ```
 
-Trong Spring Shell 3.3, tên method non-interactive là `nonInterative(...)` (chính tả API có một chữ `a` thừa). Ở các phiên bản sau, hãy kiểm tra API đúng version; từ Spring Shell 3.4.2, method mới `nonInteractive(...)` được bổ sung và method cũ được đánh dấu deprecated.
+In Spring Shell 3.3, the non-interactive method name is `nonInterative(...)` (the API spelling omits a `c` and has an extra `a`). In newer versions, verify the exact version's API; starting in Spring Shell 3.4.2, the corrected `nonInteractive(...)` method was added and the older name was deprecated.
 
-`@ShellTest` không yêu cầu test tự mở một REPL tương tác. `ShellTestClient` thực thi command với input đã biết và cung cấp `ShellScreen` để kiểm tra kết quả. Đây thường là lựa chọn gọn nhất cho command thông thường.
+`@ShellTest` does not require tests to launch an interactive REPL themselves. `ShellTestClient` executes commands with known input and returns `ShellScreen` to verify output. This is usually the cleanest option for standard commands.
 
-## 5. Đóng interactive session trong test
+## 5. Closing Interactive Sessions in Tests
 
-Interactive session tiếp tục chạy sau khi một command hoàn tất. Sau khi kiểm tra command, gửi lệnh `quit` hoặc `exit`, rồi đợi session báo đã hoàn tất.
+An interactive session keeps running after a command completes. Once you verify the command, send `quit` or `exit`, then wait until the session reports completion.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -135,15 +135,15 @@ class InteractiveShellTests {
 }
 ```
 
-`BaseShellSession` trong API Spring Shell 3.3 có `run()`, `write(...)`, `writeSequence()`, `screen()` và `isComplete()`. Nó không cung cấp `close()` riêng. Vì vậy, test cần kết thúc REPL bằng lệnh thoát và quản lý `ShellTestClient`/test context sở hữu terminal.
+`BaseShellSession` in the Spring Shell 3.3 API provides `run()`, `write(...)`, `writeSequence()`, `screen()`, and `isComplete()`. It does not provide its own `close()` method. Therefore, tests must exit the REPL with an exit command and manage the `ShellTestClient`/test context owning the terminal.
 
-Không chỉ gửi `quit` rồi giả định session đã dừng. Dùng `isComplete()` với timeout để xác nhận. Nếu shell dùng lệnh thoát tùy chỉnh, gửi đúng lệnh mà ứng dụng đăng ký.
+Do not simply send `quit` and assume the session has stopped. Wait on `isComplete()` with a bounded timeout to verify termination. If your shell registers a custom exit command, send the exact command your application uses.
 
-## 6. Cấp input tường minh cho prompt
+## 6. Supplying Explicit Input to Prompts
 
-Nếu command mở prompt xác nhận hoặc nhập giá trị, test phải gửi câu trả lời sau khi prompt xuất hiện. Đừng để command chờ input mà test chỉ ngồi đợi kết quả cuối.
+When a command opens a confirmation or input prompt, the test must send an answer after the prompt appears. Never let a command block waiting for input while the test sits waiting for final output.
 
-Ví dụ command hỏi xác nhận trước khi xóa workspace:
+Example command asking for confirmation before deleting a workspace:
 
 ```java
 @Test
@@ -176,23 +176,23 @@ void confirmsWorkspaceDeletion() {
 }
 ```
 
-Trình tự nên là:
+Follow this sequence:
 
-1. Gửi command.
-2. Chờ prompt xuất hiện bằng một assertion có timeout.
-3. Gửi input đúng với prompt.
-4. Chờ output hoặc trạng thái nghiệp vụ mong đợi.
-5. Gửi lệnh thoát và chờ session hoàn tất.
+1. Send the command.
+2. Wait for the prompt to appear using a bounded assertion.
+3. Send the input matching the prompt.
+4. Wait for the expected output or business state.
+5. Send the exit command and wait for session completion.
 
-Nếu prompt có nhiều bước, cấp từng câu trả lời theo thứ tự và xác nhận prompt tương ứng trước khi gửi bước tiếp theo. Điều này giúp test phát hiện prompt bị thay đổi hoặc command đi vào nhánh khác.
+For multi-step prompts, supply one answer at a time and assert on each prompt before sending the next response. That lets tests catch altered prompts or unexpected flow branches.
 
-## 7. Không đọc `System.in` trực tiếp trong command
+## 7. Do Not Read `System.in` Directly Inside Commands
 
-`Scanner(System.in)`, `BufferedReader(new InputStreamReader(System.in))` hoặc `System.console().readPassword()` có thể đọc từ stdin thật của process thay vì terminal giả lập mà `ShellTestClient` quản lý. Trong CI, stdin thường không có người nhập nên test có thể treo.
+`Scanner(System.in)`, `BufferedReader(new InputStreamReader(System.in))`, or `System.console().readPassword()` can read from the process's real stdin instead of the emulated terminal managed by `ShellTestClient`. In CI, stdin has no interactive user, causing tests to hang.
 
-Ưu tiên dùng component input của Spring Shell như `StringInput`, `ConfirmationInput` hoặc `ComponentFlow`, hoặc tách việc thu thập input khỏi nghiệp vụ bằng một abstraction có thể thay thế trong test.
+Prefer Spring Shell input components such as `StringInput`, `ConfirmationInput`, or `ComponentFlow`, or decouple input collection from business logic behind a test-replaceable abstraction.
 
-Ví dụ tách giao diện nhập liệu:
+Example extracting an input interface:
 
 ```java
 public interface ConfirmationPrompt {
@@ -200,7 +200,7 @@ public interface ConfirmationPrompt {
 }
 ```
 
-Adapter tương tác dùng Spring Shell component:
+Interactive adapter backed by a Spring Shell component:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -237,26 +237,26 @@ public class ShellConfirmationPrompt implements ConfirmationPrompt {
 }
 ```
 
-Trong unit test service, thay `ConfirmationPrompt` bằng stub/mock trả về `true` hoặc `false`. Khi kiểm thử tích hợp prompt, dùng terminal test và gửi phím qua `InteractiveShellSession`. Không cần đọc stdin của máy chạy test.
+In service unit tests, replace `ConfirmationPrompt` with a stub or mock returning `true` or `false`. For prompt integration tests, use the test terminal and send keys through `InteractiveShellSession`. There is never a need to read the test runner's real stdin.
 
-Nếu dùng một API nhập liệu riêng, bảo đảm nó nhận input stream/reader được inject thay vì tự lấy `System.in` toàn cục. Cách này giúp test cấp dữ liệu có thể dự đoán và không phụ thuộc terminal thật.
+If you build a custom input API, ensure it accepts an injected input stream or reader instead of grabbing global `System.in`. That allows tests to supply deterministic data without depending on a real terminal.
 
-## 8. Kiểm tra PTY trước khi chạy luồng cần tương tác
+## 8. Checking for a PTY Before Running Interactive Flows
 
-Spring Shell 3.3 có `ShellContext` để truy cập thông tin chung của shell. Hai giá trị hữu ích:
+Spring Shell 3.3 exposes `ShellContext` for shared shell state. Two methods are particularly useful:
 
-- `getInteractionMode()` cho biết shell đang ở chế độ interactive hay non-interactive.
-- `hasPty()` cho biết terminal có pseudo-terminal (PTY) phù hợp hay không. Khi output được pipe vào file hoặc chạy trong CI không có người dùng tương tác, PTY có thể không tồn tại.
+- `getInteractionMode()` indicates whether the shell is running in interactive or non-interactive mode.
+- `hasPty()` indicates whether the terminal has an attached pseudo-terminal (PTY). When output is piped to a file or run in headless CI without an interactive user, a PTY may be absent.
 
-Với command chỉ có ý nghĩa khi người dùng có terminal, hãy kiểm tra chế độ tương tác/PTY trước khi mở prompt. Nếu không có PTY, trả thông báo rõ ràng và hướng dẫn dùng option hoặc file input. Không tự động fallback sang đọc plain text từ stdin nếu điều đó có thể làm lộ secret hoặc khiến script treo.
+For commands that only make sense with an attached terminal, inspect the interaction mode and PTY before opening prompts. When no PTY is available, return a clear error guiding users to pass options or file inputs instead. Never silently fall back to reading plaintext from stdin if doing so could expose secrets or hang automated scripts.
 
-`ShellContext` không phải Spring `ApplicationContext`. Trong API 3.3, nó không có `close()` và không phải nơi để lưu tùy tiện dữ liệu riêng của từng test. Hãy xem nó là thông tin trạng thái chung của shell, còn dữ liệu tạm của một command nên được giữ trong phạm vi invocation hoặc object nghiệp vụ riêng.
+`ShellContext` is not a Spring `ApplicationContext`. In the 3.3 API, it has no `close()` method and is not meant for storing arbitrary per-test state. Treat it as shared shell metadata, and keep transient command data scoped to the invocation or dedicated business objects.
 
-## 9. Tắt interactive runner trong SpringBootTest
+## 9. Disabling the Interactive Runner in SpringBootTest
 
-Nếu ứng dụng bật interactive runner trong `application.yml`, `@SpringBootTest` có thể khởi chạy REPL khi context được tạo. Test không cấp terminal input thì runner tiếp tục chờ.
+If the application enables the interactive runner in `application.yml`, `@SpringBootTest` can boot the REPL as soon as the context loads. When the test provides no terminal input, the runner sits waiting indefinitely.
 
-Trong test context không cần REPL, tắt các runner không sử dụng:
+In test contexts that do not need a REPL, disable unused runners:
 
 ```java
 @SpringBootTest(properties = {
@@ -265,21 +265,21 @@ Trong test context không cần REPL, tắt các runner không sử dụng:
         "spring.shell.script.enabled=false"
 })
 class ApplicationContextTests {
-    // Kiểm tra bean, cấu hình hoặc service.
+    // Verify beans, configuration, or services.
 }
 ```
 
-Với Spring Shell 3.3, `NonInteractiveShellRunner` được bật mặc định; `InteractiveShellRunner` và `ScriptShellRunner` có thể được bật bằng property tương ứng. Đặt rõ các property trong test giúp ngăn cấu hình profile hoặc file bên ngoài vô tình bật runner. Nếu test chủ đích kiểm tra chạy command non-interactive qua runner của ứng dụng, chỉ bật runner cần thiết và truyền command argument tường minh.
+In Spring Shell 3.3, `NonInteractiveShellRunner` is enabled by default, while `InteractiveShellRunner` and `ScriptShellRunner` can be toggled via their properties. Setting these properties explicitly in tests prevents profiles or external files from accidentally starting a runner. If a test intentionally verifies non-interactive command execution through the application's runner, enable only the required runner and supply explicit command arguments.
 
-Nếu chỉ cần kiểm tra command, ưu tiên `@ShellTest` và `ShellTestClient`. Nếu cần kiểm tra toàn bộ `SpringApplication` startup, dùng `@SpringBootTest` nhưng kiểm soát runner và argument như ví dụ.
+When you only need to test commands, prefer `@ShellTest` and `ShellTestClient`. When you need to test full `SpringApplication` startup, use `@SpringBootTest` with runners and arguments explicitly controlled as shown above.
 
-## 10. Dọn ShellTestClient và terminal
+## 10. Cleaning Up ShellTestClient and Terminal Resources
 
-`ShellTestClient` của Spring Shell 3.3 triển khai `Closeable`/`AutoCloseable` và có `close()`. Phương thức này giải phóng tài nguyên client/terminal được tạo cho test.
+Spring Shell 3.3's `ShellTestClient` implements `Closeable`/`AutoCloseable` and exposes `close()`. This method releases client and terminal resources created for testing.
 
-Có hai trường hợp:
+There are two cases:
 
-**Client do test tự tạo:** đóng bằng try-with-resources hoặc `finally`.
+**Test-created clients:** close them using `try-with-resources` or `finally`.
 
 ```java
 try (ShellTestClient client = createShellTestClient()) {
@@ -288,36 +288,36 @@ try (ShellTestClient client = createShellTestClient()) {
 }
 ```
 
-`createShellTestClient()` đại diện cho builder setup phù hợp với terminal, shell và line reader của test. Khi client do test tạo, test sở hữu vòng đời và phải gọi `close()` dù assertion thành công hay thất bại.
+`createShellTestClient()` represents a builder setup configured with the test's terminal, shell, and line reader. When a test creates the client manually, the test owns its lifecycle and must call `close()` whether assertions pass or fail.
 
-**Client được inject từ Spring:** để Spring quản lý vòng đời bean. Không gọi `client.close()` trong mỗi `@Test` nếu context sẽ được tái sử dụng cho test method kế tiếp; client đã đóng có thể khiến các test sau thất bại. Khi cần đóng client và toàn bộ resource của test context, dùng `@DirtiesContext` ở phạm vi phù hợp.
+**Spring-injected clients:** let Spring manage the bean lifecycle. Never call `client.close()` inside each `@Test` when the context will be reused by the next test method; a closed client can break subsequent tests. Whenever you need to close the client and all test context resources, apply `@DirtiesContext` at the appropriate scope.
 
-Không đóng `Terminal`, `LineReader` hoặc bean singleton do Spring quản lý sau mỗi command nếu chúng còn được shell sử dụng. Chỉ đóng tài nguyên mà code hiện tại sở hữu.
+Never close Spring-managed `Terminal`, `LineReader`, or singleton beans after individual commands while the shell still uses them. Only close resources that your own code created and owns.
 
-## 11. Dùng `@DirtiesContext` đúng phạm vi
+## 11. Using `@DirtiesContext` at the Right Scope
 
-Spring TestContext cache `ApplicationContext` để giảm thời gian chạy test. `@DirtiesContext` đánh dấu context đã thay đổi hoặc không còn an toàn để tái sử dụng; framework loại context khỏi cache và đóng nó. Khi test sau cần cùng cấu hình, một context mới sẽ được tạo.
+Spring TestContext caches `ApplicationContext` instances to speed up test runs. `@DirtiesContext` marks a context as modified or unsafe to reuse; the framework evicts it from the cache and closes it. When a later test needs that configuration, a fresh context is created.
 
-Ví dụ dọn context sau mỗi interactive test method:
+Example cleaning up the context after each interactive test method:
 
 ```java
 @ShellTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @ContextConfiguration(classes = ProjectShellApplication.class)
 class InteractiveSessionTests {
-    // Mỗi test có một shell context/client mới.
+    // Each test gets a fresh shell context/client.
 }
 ```
 
-`AFTER_EACH_TEST_METHOD` hữu ích khi test để lại interactive session, thay đổi singleton state hoặc resource khó reset. Đổi lại, Spring phải tạo lại context cho từng method nên test suite chậm hơn.
+`AFTER_EACH_TEST_METHOD` helps when tests leave behind interactive sessions, mutate singleton state, or allocate hard-to-reset resources. The trade-off is slower suite execution since Spring rebuilds the context per method.
 
-Nếu các test không làm bẩn context và client/session đã được kết thúc đúng cách, có thể để Spring tái sử dụng context. Nếu chỉ cần đóng context sau toàn bộ class, dùng `@DirtiesContext` với `AFTER_CLASS` (đây cũng là class mode mặc định). Đừng thêm `@DirtiesContext` vào mọi test theo thói quen; chỉ dùng khi có trạng thái hoặc tài nguyên cần reset.
+If tests do not dirty the context and clients/sessions terminate cleanly, let Spring reuse the cached context. If cleanup is only needed once after the entire class finishes, use `@DirtiesContext` with `AFTER_CLASS` (which is also the default class mode). Avoid adding `@DirtiesContext` to every test out of habit; reserve it for tests with state or resources that genuinely require a reset.
 
-## 12. Dọn tài nguyên bean khi ApplicationContext đóng
+## 12. Cleaning Up Bean Resources on ApplicationContext Shutdown
 
-Các bean tạo executor, scheduler, socket hoặc client bên ngoài phải có lifecycle cleanup. Dùng `@PreDestroy`, `DisposableBean` hoặc `SmartLifecycle` tùy cách quản lý tài nguyên.
+Beans creating executors, schedulers, sockets, or external clients must implement lifecycle cleanup. Use `@PreDestroy`, `DisposableBean`, or `SmartLifecycle` depending on how the resource is managed.
 
-Ví dụ đóng executor:
+Example shutting down an executor:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -352,9 +352,9 @@ public class ImportWorker {
 }
 ```
 
-Khi Spring đóng context, callback `@PreDestroy` được gọi để dừng executor. Nếu thread không kết thúc, nó có thể giữ JVM sống sau khi command hoàn tất. Không tạo thread nền bằng `new Thread(...)` rồi quên giữ handle và dừng nó.
+When Spring closes the context, the `@PreDestroy` callback runs to stop the executor. If threads fail to terminate, they can keep the JVM alive after commands finish. Never spawn background threads with `new Thread(...)` without keeping a handle and shutting them down cleanly.
 
-Với tài nguyên theo từng command, ưu tiên `try-with-resources` ngay trong method:
+For per-command resources, prefer `try-with-resources` directly inside the command method:
 
 ```java
 try (var reader = Files.newBufferedReader(inputPath)) {
@@ -362,11 +362,11 @@ try (var reader = Files.newBufferedReader(inputPath)) {
 }
 ```
 
-Không dựa vào việc Spring đóng context để dọn một file stream hoặc response body thuộc về một command đã kết thúc. Tài nguyên có phạm vi ngắn nên được đóng tại đúng phạm vi ngắn đó.
+Never rely on Spring context shutdown to close a file stream or response body scoped to a completed command. Short-lived resources should be closed within that short scope.
 
-## 13. `spring.shell.context.close` cho command chạy một lần
+## 13. `spring.shell.context.close` for One-Shot Commands
 
-Trong ứng dụng Spring Shell chạy một command non-interactive rồi kết thúc, sau khi các `ApplicationRunner` hoàn tất và không còn non-daemon thread giữ JVM, JVM có thể thoát; shutdown hook của Spring Boot khi đó đóng `ApplicationContext`. Nếu scheduler hoặc thread nền làm ứng dụng tiếp tục chạy, Spring Shell có property:
+In a Spring Shell application that runs one non-interactive command and exits, once all `ApplicationRunner` beans finish and no non-daemon threads remain, the JVM can exit; Spring Boot's shutdown hook then closes the `ApplicationContext`. If schedulers or background threads keep the application running, Spring Shell provides the property:
 
 ```yaml
 spring:
@@ -375,15 +375,15 @@ spring:
       close: true
 ```
 
-Property `spring.shell.context.close` đăng ký listener cho `ApplicationReadyEvent` và yêu cầu đóng context sau khi shell hoàn tất execution logic. Mặc định property này không bật.
+The `spring.shell.context.close` property registers a listener on `ApplicationReadyEvent` requesting context closure once the shell finishes its execution logic. This property is disabled by default.
 
-Chỉ bật khi mô hình ứng dụng là chạy lệnh một lần rồi kết thúc. Không bật cho REPL tương tác cần giữ context sống để nhận nhiều command. Nếu ứng dụng cần worker chạy nền sau command, hãy xác định rõ worker đó thuộc lifecycle của ứng dụng hay phải dừng sau command; đừng đóng context trong khi tài nguyên vẫn được dùng.
+Enable it only when the application model is single-command execution followed by exit. Do not enable it for interactive REPLs that must keep the context alive across multiple commands. If an application uses background workers after a command finishes, define clearly whether those workers belong to the application lifecycle or must stop after the command; never close the context while resources are still actively in use.
 
-Trong test, để Spring TestContext quản lý context thay vì tự gọi `applicationContext.close()` trên context được framework cache. Tự đóng context dùng chung có thể làm test method kế tiếp nhận các bean đã bị hủy.
+In tests, let Spring TestContext manage the context instead of manually calling `applicationContext.close()` on a framework-cached context. Manually closing a shared context can leave subsequent test methods with destroyed beans.
 
-## 14. Giới hạn thời gian chờ và không dùng Thread.sleep
+## 14. Bounding Wait Times and Avoiding Thread.sleep
 
-Test tương tác có tính bất đồng bộ: gửi phím vào terminal không đảm bảo output cuối đã xuất hiện ngay ở câu lệnh tiếp theo. Dùng Awaitility hoặc cơ chế chờ có timeout để chờ một điều kiện cụ thể.
+Interactive tests are asynchronous: writing keystrokes to the terminal does not guarantee the final output appears on the very next statement. Use Awaitility or a bounded wait mechanism to check a specific condition.
 
 ```java
 await().atMost(2, SECONDS).untilAsserted(() ->
@@ -391,15 +391,15 @@ await().atMost(2, SECONDS).untilAsserted(() ->
                 .containsText("Import completed"));
 ```
 
-Tránh:
+Avoid:
 
 ```java
 Thread.sleep(5000);
 ```
 
-`Thread.sleep` luôn chờ đủ thời gian dù output đã xuất hiện, đồng thời vẫn có thể không đủ nếu máy CI chậm. Chờ điều kiện với timeout giúp test nhanh khi thành công và thất bại rõ khi command không tiến triển.
+`Thread.sleep` always waits the full duration even when output arrives immediately, yet can still fall short on slow CI machines. Condition-based waits with timeouts keep passing tests fast and fail clearly when commands stall.
 
-Cũng nên đặt timeout ở cấp test:
+It is also wise to add test-level timeouts:
 
 ```java
 @Timeout(value = 10, unit = TimeUnit.SECONDS)
@@ -409,22 +409,22 @@ void interactiveCommandTerminates() {
 }
 ```
 
-Timeout cấp test là hàng rào cuối cùng, không thay thế việc cấp input và đóng session đúng cách.
+A test-level timeout is a final safety net—not a substitute for feeding prompts properly and closing sessions cleanly.
 
-## 15. Kiểm thử context isolation và trạng thái giữa các command
+## 15. Testing Context Isolation and Cross-Command State
 
-`ShellContext` tồn tại để chia sẻ một số thông tin chung giữa các command trong cùng shell. Trong khi đó, Spring singleton bean cũng tồn tại qua nhiều lần gọi command và qua nhiều test method nếu context được cache.
+`ShellContext` exists to share shell-level metadata across commands within a shell. Meanwhile, Spring singleton beans also persist across multiple command invocations and across test methods when the context is cached.
 
-Để tránh test phụ thuộc thứ tự:
+To prevent order-dependent tests:
 
-- Không lưu dữ liệu test vào field mutable của command singleton nếu không cần thiết.
-- Nếu shell có workspace/session state, cung cấp thao tác reset rõ ràng hoặc tạo context mới giữa các test.
-- Không để một test đổi interaction mode hoặc cấu hình terminal mà không khôi phục.
-- Dùng `@DirtiesContext` khi không thể reset trạng thái singleton an toàn.
-- Kiểm tra test chạy riêng lẻ và chạy cùng toàn bộ suite.
-- Không dùng static mutable state để truyền dữ liệu giữa các command hoặc test.
+- Avoid storing test data in mutable fields of singleton command beans unless strictly needed.
+- When the shell holds workspace or session state, expose an explicit reset operation or create fresh contexts between tests.
+- Never let one test mutate interaction modes or terminal configuration without restoring them.
+- Use `@DirtiesContext` when singleton state cannot be reset safely.
+- Run tests both individually and as part of the full suite.
+- Never use static mutable state to pass data between commands or tests.
 
-Ví dụ kiểm tra không rò trạng thái giữa các lần gọi:
+Example verifying no state leaks between invocations:
 
 ```java
 @Test
@@ -436,48 +436,48 @@ void newCommandDoesNotReusePreviousImportSelection() {
 }
 ```
 
-Nếu trạng thái là chủ ý của một phiên shell, test phải kiểm tra cả việc giữ trạng thái trong cùng phiên và việc không rò sang context mới.
+When state persistence within a shell session is intentional, tests must verify both that state persists within the same session and that it does not leak into a new context.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `mvn test` treo sau khi context khởi động | Interactive runner đang chờ command | Tắt `spring.shell.interactive.enabled` trong test context |
-| Test interactive không bao giờ kết thúc | Không gửi `quit`/`exit` | Gửi lệnh thoát và đợi `session.isComplete()` |
-| Test prompt bị treo | Không cấp input cho prompt hoặc đọc `System.in` | Gửi input qua terminal test hoặc inject input abstraction |
-| Test chờ output mãi | Output không xuất hiện hoặc điều kiện chờ sai | Dùng Awaitility với timeout ngắn và assertion cụ thể |
-| JVM vẫn chạy sau khi test hoàn tất | Executor/scheduler/thread không được dừng | Đóng resource bằng `@PreDestroy`/`SmartLifecycle` |
-| Test sau lỗi vì terminal đã đóng | Đóng injected `ShellTestClient` quá sớm | Để Spring quản lý client và đóng context đúng phạm vi |
-| Context mới vẫn giữ dữ liệu cũ | State nằm trong static field hoặc external store | Reset external state hoặc cô lập resource; `@DirtiesContext` không xóa dữ liệu ngoài context |
-| Dùng `@DirtiesContext` làm suite chậm | Đóng và tạo lại context sau mỗi test không cần thiết | Chỉ dùng khi test thực sự làm bẩn context |
-| Script test treo | Script chờ prompt hoặc command không kết thúc | Dùng non-interactive input và không mở prompt trong script |
-| Test bị phụ thuộc thứ tự | Singleton mutable state không được reset | Tạo fixture riêng, reset state hoặc dùng context mới |
+| `mvn test` hangs after context startup | Interactive runner waiting for commands | Disable `spring.shell.interactive.enabled` in test context |
+| Interactive test never terminates | Missing `quit`/`exit` command | Send exit command and wait for `session.isComplete()` |
+| Prompt test hangs | Prompt unanswered or code reads `System.in` | Feed input via test terminal or inject an input abstraction |
+| Test waits forever for output | Output never arrives or wrong wait condition | Use Awaitility with a short timeout and clear assertions |
+| JVM stays alive after tests finish | Unstopped executor, scheduler, or thread | Clean up resources via `@PreDestroy`/`SmartLifecycle` |
+| Later test fails due to closed terminal | Closed injected `ShellTestClient` prematurely | Let Spring manage injected clients and scope context cleanup properly |
+| Fresh context still sees stale data | State stored in static fields or external stores | Reset external state or isolate resources; `@DirtiesContext` does not clear external state |
+| `@DirtiesContext` slows down the suite | Unnecessarily tearing down and rebuilding context per test | Use only when a test genuinely dirties the context |
+| Script test hangs | Script waits for a prompt or command never finishes | Supply non-interactive input and avoid prompts in scripts |
+| Tests depend on execution order | Unreset mutable singleton state | Use isolated fixtures, reset state, or request fresh contexts |
 
-## 17. Checklist trước khi hoàn tất test Spring Shell
+## 17. Pre-Completion Checklist for Spring Shell Tests
 
-- [ ] Đã chọn `@ShellTest`, `@SpringBootTest` hoặc unit test phù hợp với mục tiêu.
-- [ ] Test context không vô tình bật interactive runner.
-- [ ] Mọi interactive session đều được cấp đủ input.
-- [ ] Mọi interactive session đều gửi `quit`/`exit` hoặc có cách kết thúc rõ ràng.
-- [ ] Đã đợi `isComplete()` bằng timeout khi cần xác nhận session kết thúc.
-- [ ] `ShellTestClient` tự tạo được đóng bằng `close()`/try-with-resources.
-- [ ] Injected `ShellTestClient` được quản lý bởi Spring context, không bị đóng trước khi test khác dùng.
-- [ ] Không đọc `System.in` trực tiếp trong command cần kiểm thử.
-- [ ] Prompt có đường đi non-interactive rõ ràng hoặc từ chối chạy khi không có PTY.
-- [ ] Dùng Awaitility/JUnit timeout thay cho `Thread.sleep`.
-- [ ] Executor, scheduler và external client có lifecycle cleanup.
-- [ ] Dùng `@DirtiesContext` đúng phạm vi, không lạm dụng.
-- [ ] Không tự đóng Spring context do TestContext framework quản lý.
-- [ ] Đã kiểm tra test riêng lẻ và toàn bộ suite.
+- [ ] Selected `@ShellTest`, `@SpringBootTest`, or unit tests matching the goal.
+- [ ] Test context does not unintentionally enable the interactive runner.
+- [ ] Every interactive session receives all required prompt inputs.
+- [ ] Every interactive session sends `quit`/`exit` or terminates cleanly.
+- [ ] Waited on `isComplete()` with a timeout whenever verifying session termination.
+- [ ] Manually constructed `ShellTestClient` instances are closed via `close()` or `try-with-resources`.
+- [ ] Spring-injected `ShellTestClient` instances remain managed by the Spring context and are not closed prematurely.
+- [ ] Tested commands never read `System.in` directly.
+- [ ] Prompts have a clear non-interactive path or reject execution when no PTY is present.
+- [ ] Used Awaitility and JUnit timeouts instead of `Thread.sleep`.
+- [ ] Executors, schedulers, and external clients implement proper lifecycle cleanup.
+- [ ] `@DirtiesContext` is scoped appropriately and not overused.
+- [ ] Never manually closing a Spring context cached and managed by the TestContext framework.
+- [ ] Verified tests run cleanly both in isolation and across the full suite.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 3.3 – Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) – test interactive/non-interactive bằng `ShellTestClient` và `@ShellTest`.
-2. [Spring Shell 3.3 – `ShellTestClient` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) – client terminal và phương thức `close()`.
-3. [Spring Shell 3.3 – `BaseShellSession` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.BaseShellSession.html) – `run`, `write`, `screen` và `isComplete`.
-4. [Spring Shell 3.3 – `ShellContext` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html) – interaction mode và kiểm tra PTY.
-5. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – các shell runner và property bật/tắt.
-6. [Spring Shell 3.3 – Context Close](https://docs.spring.io/spring-shell/reference/3.3/customization/contextclose.html) – `spring.shell.context.close` và lifecycle khi command hoàn tất.
-7. [Spring Framework – `@DirtiesContext`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) – đánh dấu context cần đóng và loại khỏi cache test.
+1. [Spring Shell 3.3 – Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html) – interactive and non-interactive testing with `ShellTestClient` and `@ShellTest`.
+2. [Spring Shell 3.3 – `ShellTestClient` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) – terminal client and its `close()` method.
+3. [Spring Shell 3.3 – `BaseShellSession` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.BaseShellSession.html) – `run`, `write`, `screen`, and `isComplete`.
+4. [Spring Shell 3.3 – `ShellContext` API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html) – interaction modes and PTY checks.
+5. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – shell runners and enable/disable properties.
+6. [Spring Shell 3.3 – Context Close](https://docs.spring.io/spring-shell/reference/3.3/customization/contextclose.html) – `spring.shell.context.close` and lifecycle after command completion.
+7. [Spring Framework – `@DirtiesContext`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) – marking contexts to be closed and evicted from the test cache.
 
-Một test shell ổn định phải có điểm bắt đầu và kết thúc rõ ràng: chọn đúng runner, cấp input tường minh, xác nhận output bằng điều kiện có timeout, kết thúc interactive session và để đúng thành phần sở hữu đóng client/context. Khi tách bạch `ShellContext`, `ShellTestClient` và Spring `ApplicationContext`, test sẽ ít bị treo và không để tài nguyên của phiên trước ảnh hưởng phiên sau.
+A reliable shell test has a clear start and end: pick the right runner, supply explicit inputs, wait on output with bounded conditions, close interactive sessions cleanly, and let the rightful owner shut down clients and contexts. Keeping `ShellContext`, `ShellTestClient`, and the Spring `ApplicationContext` distinct prevents hanging tests and stops one session's resources from leaking into the next.

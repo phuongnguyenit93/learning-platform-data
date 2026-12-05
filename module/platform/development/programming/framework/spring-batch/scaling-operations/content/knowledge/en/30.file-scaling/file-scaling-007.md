@@ -1,54 +1,54 @@
-# Shared filesystem và latency
+# Shared Filesystem and Latency
 
-## 1. Bài toán: nhiều worker cùng đọc file, nhưng job vẫn chậm
+## 1. The Problem: Multiple Workers Reading Files, Yet the Job Is Still Slow
 
-Một hệ thống Spring Batch nhập **2 TB dữ liệu CSV mỗi đêm**. Tệp được lưu trên một shared filesystem, manager chạy ở node A và tám worker chạy trên các node B–I. Mỗi worker được giao những file độc lập thông qua partitioning. Đội vận hành tăng worker từ 4 lên 16, nhưng thời gian toàn job gần như không giảm; đôi lúc còn tăng và xuất hiện lỗi mở file.
+A Spring Batch system ingests **2 TB of CSV data every night**. Files live on a shared filesystem, the manager runs on node A, and eight workers run on nodes B–I. Each worker receives independent files via partitioning. Operations scales workers from 4 to 16, yet total job duration barely drops—sometimes it even increases and throws file-open errors.
 
-Nguyên nhân có thể nằm ở **độ trễ của shared filesystem (shared filesystem latency)**, chứ không phải ở Java processor:
+The root cause may lie in **shared filesystem latency**, not in the Java processor:
 
-- Mỗi lần `open`, `stat`, `lookup`, `close` hoặc liệt kê thư mục có thể cần một hay nhiều thao tác mạng/metadata.
-- Đọc hàng nghìn file nhỏ phải trả chi phí metadata lặp đi lặp lại.
-- Nhiều worker cùng chia sẻ một backend, quota throughput/IOPS, cache, network hoặc một điểm nóng trong thư mục.
-- Một file đang upload/chỉnh sửa có thể được worker khác mở trước khi nó hoàn tất.
-- Khi manager và worker không mount **cùng namespace và cùng nội dung**, đường dẫn `/shared/input/a.csv` có thể hợp lệ ở một máy nhưng sai trên máy khác.
-- Worker bị lỗi mạng giữa lúc đọc có thể để lại checkpoint trên một phiên bản file không còn khôi phục được.
+- Every `open`, `stat`, `lookup`, `close`, or directory listing can require one or more network/metadata round trips.
+- Reading thousands of small files pays metadata costs repeatedly.
+- Multiple workers share a single backend, throughput/IOPS quota, cache, network path, or hot directory.
+- A file still being uploaded/edited may be opened by another worker before completion.
+- When manager and workers do not mount **the exact same namespace and contents**, `/shared/input/a.csv` may be valid on one machine and invalid on another.
+- A worker hitting a network error mid-read can leave a checkpoint tied to an unrecoverable file state.
 
-Bài **“Shared filesystem và latency”** thuộc chương **File scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu của module là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và vận hành thực tế.
+The lesson **"Shared Filesystem and Latency"** belongs to the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating reliably.
 
-> **Nguyên tắc nền tảng:** shared filesystem giải quyết việc **nhiều process nhìn thấy cùng một tập file**; nó **không cam kết** độ trễ giống local SSD, không tự cân bằng I/O cho từng worker và không tự biến các file đang thay đổi thành một snapshot nhất quán.
+> **Foundational principle:** a shared filesystem solves **multiple processes seeing the same set of files**; it **does not guarantee** local-SSD latency, automatically balance I/O per worker, or turn mutating files into a consistent snapshot.
 
-### Kết quả cần đạt
+### Target Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **latency mỗi thao tác**, **throughput**, **IOPS**, **metadata operations** và **thời gian hoàn thành toàn job**.
-2. Hiểu ưu/nhược điểm NFS, SMB, cloud-managed shared filesystem và storage được mount vào container.
-3. Cấu hình Spring Batch partition theo file với `ExecutionContext`, `@StepScope` và đường dẫn mà worker thực sự truy cập được.
-4. Thiết kế **manifest bất biến**, cơ chế file-ready, staging/publish an toàn và khôi phục sau lỗi mạng.
-5. Giảm chi phí open/close, group file nhỏ, xử lý skew của file lớn và giới hạn concurrency theo tài nguyên storage.
-6. Benchmark cold/warm cache, metadata latency, throughput theo số client và xác định lúc nên chuyển sang object storage hoặc local staging.
+1. Distinguish **per-operation latency**, **throughput**, **IOPS**, **metadata operations**, and **end-to-end job completion time**.
+2. Understand pros/cons of NFS, SMB, cloud-managed shared filesystems, and container-mounted storage.
+3. Configure Spring Batch file partitioning with `ExecutionContext`, `@StepScope`, and paths workers can genuinely access.
+4. Design an **immutable manifest**, file-ready protocol, safe staging/publishing, and recovery after network failures.
+5. Reduce open/close overhead, group small files, mitigate large-file skew, and bound concurrency to storage limits.
+6. Benchmark cold/warm cache, metadata latency, and throughput across client counts, and decide when to move to object storage or local staging.
 
-## 2. Shared filesystem là gì trong kiến trúc batch?
+## 2. What Is a Shared Filesystem in Batch Architecture?
 
-Shared filesystem là hệ thống file mà **nhiều node/process có thể cùng truy cập** thông qua một giao diện tên file/thư mục. Một vài ví dụ kiến trúc:
+A shared filesystem is a file system that **multiple nodes/processes can access concurrently** through a file/directory namespace. Architectural examples:
 
-| Mô hình | Ví dụ | Đặc trưng đáng chú ý |
+| Model | Example | Notable characteristics |
 | --- | --- | --- |
-| File local | SSD/NVMe gắn trên một node | Thường có latency thấp, nhưng worker ở node khác không tự đọc được |
-| Network File System | NFS trên NAS/on-prem | Shared namespace, có network RTT, cache và mount semantics |
-| SMB/CIFS share | `\\\\server\\data` trên Windows hoặc mount SMB Linux | Quyền, file locking và hành vi cache tùy server/client |
-| Managed shared filesystem | Amazon EFS, Azure Files, Filestore | Nhiều client cùng mount; latency/throughput/quotas khác nhau |
-| Kubernetes persistent volume loại shared | PVC có access mode phù hợp và CSI driver | Nhiều pod có thể mount nếu provider hỗ trợ; mount path/UID/GID cần nhất quán |
-| Object storage | S3, Azure Blob, GCS | Thường truy cập qua API/object key, **không phải POSIX filesystem mặc định** |
+| Local file | SSD/NVMe attached to one node | Usually low latency, yet workers on other nodes cannot read directly |
+| Network File System | NFS on NAS/on-prem | Shared namespace with network RTT, caching, and mount semantics |
+| SMB/CIFS share | `\\\\server\\data` on Windows or Linux SMB mount | Permissions, file locking, and cache behavior vary by server/client |
+| Managed shared filesystem | Amazon EFS, Azure Files, Filestore | Mounted by many clients; latency/throughput/quotas vary |
+| Kubernetes shared persistent volume | PVC with suitable access mode and CSI driver | Multiple pods can mount if provider supports it; mount path/UID/GID must match |
+| Object storage | S3, Azure Blob, GCS | Typically accessed via API/object keys, **not a POSIX filesystem by default** |
 
-**Đừng đánh đồng object storage với shared filesystem.** Một thư viện/driver có thể trình bày object storage như thư mục mount, nhưng semantics `rename`, append, locking, directory listing và atomicity có thể khác POSIX. Phải kiểm chứng adapter cụ thể thay vì coi mọi đường dẫn `/mnt/...` là NFS.
+**Do not equate object storage with a shared filesystem.** A library or driver may expose object storage as a mounted directory, yet `rename`, append, locking, directory listing, and atomicity semantics can differ from POSIX. Verify the exact adapter rather than treating every `/mnt/...` path as NFS.
 
-### 2.1. Sơ đồ dữ liệu và điều khiển
+### 2.1. Data and Control Diagram
 
 ```mermaid
 flowchart TB
-    IN["Uploader / upstream source"] --> TMP["Vùng staging chưa công bố"]
-    TMP --> READY["Seal files + manifest immutable"]
+    IN["Uploader / upstream source"] --> TMP["Unpublished staging area"]
+    TMP --> READY["Seal files + immutable manifest"]
     READY --> FS[("Shared filesystem /data")]
     MM["Manager: Job + Partitioner"] --> JR[("JobRepository database")]
     MM --> Q["Partition dispatch"]
@@ -67,61 +67,61 @@ flowchart TB
     SINK --> PUB["Reconcile + publish"]
 ```
 
-Ở đây **JobRepository database** và **shared filesystem** là **hai hệ thống có chức năng khác nhau**. File chung chứa dữ liệu; JobRepository persist `JobExecution`, `StepExecution` và `ExecutionContext`. Có shared mount **không** thay thế được JobRepository bền vững, và dùng chung JobRepository **không** làm file local tự xuất hiện ở mọi worker.
+Here the **`JobRepository` database** and **shared filesystem** are **two systems with distinct roles**. The shared filesystem holds data; `JobRepository` persists `JobExecution`, `StepExecution`, and `ExecutionContext`. Having a shared mount does **not** replace a durable `JobRepository`, and sharing a `JobRepository` does **not** make local files appear on every worker.
 
-### 2.2. Shared path phải thực sự cùng namespace
+### 2.2. Shared Paths Must Share the Same Namespace
 
-Giả sử manager tạo một partition context:
+Suppose the manager builds a partition context:
 
 ```text
 partitionName = "file-000042"
 inputPath     = "/data/batch/2026-11-26/part-042.csv"
 ```
 
-Nếu worker B mount share dưới `/data/batch` nhưng worker C lại mount dưới `/mnt/nas`, worker C mở path trên sẽ lỗi `FileNotFoundException`. Nguy hiểm hơn, nếu `/data/batch` tồn tại trên worker C nhưng trỏ **local disk khác**, worker có thể đọc **sai dữ liệu mà không lỗi**.
+If worker B mounts the share under `/data/batch` while worker C mounts it under `/mnt/nas`, opening that path on worker C throws `FileNotFoundException`. Worse, if `/data/batch` exists on worker C pointing to a **different local disk**, the worker can silently read **the wrong data without throwing an error**.
 
-Có hai cách:
+Two options:
 
-1. **Đồng nhất mount path ở mọi worker** và xác minh nó tham chiếu cùng backend/export.
-2. Gửi **logical resource ID** trong `ExecutionContext` rồi tra một **trusted storage registry** ở worker để chuyển ID thành path local tương ứng.
+1. **Standardize the mount path across all workers** and verify it points to the same backend/export.
+2. Pass a **logical resource ID** in `ExecutionContext` and resolve it via a **trusted storage registry** on each worker to its corresponding local mount path.
 
-Không gửi một Java `InputStream` hoặc file descriptor đã mở từ manager sang worker qua broker. Worker cần **tự mở cùng file bất biến** theo resource contract.
+Never serialize an open Java `InputStream` or file descriptor from manager to worker over a broker. Workers must **independently open the exact immutable file** per the resource contract.
 
-## 3. Latency, throughput và IOPS khác nhau thế nào?
+## 3. How Do Latency, Throughput, and IOPS Differ?
 
-| Thuật ngữ | Đơn vị | Câu hỏi cần trả lời |
+| Term | Unit | Question to answer |
 | --- | --- | --- |
-| **Operation latency** | ms/op | Mở/stat/đóng file tốn bao lâu? |
-| **Metadata latency** | ms/lookup, ms/stat, ms/list | Truy vấn tên và thuộc tính file có chậm không? |
-| **Read latency** | ms/read request | Bao lâu tới khi có dữ liệu đầu tiên/đủ block? |
-| **Throughput** | MB/s, GiB/s | Mỗi giây chuyển được bao nhiêu byte? |
-| **IOPS/ops/s** | operations/s | Có thể thực hiện bao nhiêu thao tác mỗi giây? |
-| **End-to-end job runtime** | phút/giờ | Tất cả partition hoàn tất và dữ liệu được publish khi nào? |
-| **Tail latency** | P95/P99 | Những lần mở/đọc file chậm nhất ảnh hưởng SLA thế nào? |
-| **Queue/wait time** | ms/s | Worker chờ storage/DB/API hay thực sự xử lý? |
+| **Operation latency** | ms/op | How long does opening/stat-ing/closing a file take? |
+| **Metadata latency** | ms/lookup, ms/stat, ms/list | Are name and attribute lookups slow? |
+| **Read latency** | ms/read request | How long until the first bytes or full block arrive? |
+| **Throughput** | MB/s, GiB/s | How many bytes transfer per second? |
+| **IOPS/ops/s** | operations/s | How many operations execute per second? |
+| **End-to-end job runtime** | minutes/hours | When do all partitions finish and data get published? |
+| **Tail latency** | P95/P99 | How do the slowest file opens/reads impact SLAs? |
+| **Queue/wait time** | ms/s | Are workers waiting on storage/DB/APIs or actually processing? |
 
-### 3.1. Vì sao nhiều file nhỏ thường chậm?
+### 3.1. Why Are Many Small Files Usually Slow?
 
-Xét hai workload có cùng tổng dung lượng:
+Compare two workloads with identical total volume:
 
-- **A:** 100.000 file, mỗi file 10 KB → khoảng **1 GB**.
-- **B:** 10 file, mỗi file 100 MB → cũng khoảng **1 GB**.
+- **A:** 100,000 files, 10 KB each → roughly **1 GB**.
+- **B:** 10 files, 100 MB each → also roughly **1 GB**.
 
-Giả định mỗi file tạo tổng cộng **8 ms chi phí open/metadata/close**, chưa tính đọc payload, và các thao tác ấy diễn ra tuần tự:
+Assume each file incurs **8 ms total open/metadata/close overhead**, before reading payload, executed sequentially:
 
 ```text
 Workload A:
-100.000 file × 8 ms/file = 800.000 ms = 800 giây ≈ 13,3 phút
+100,000 files × 8 ms/file = 800,000 ms = 800 seconds ≈ 13.3 minutes
 
 Workload B:
-10 file × 8 ms/file = 80 ms = 0,08 giây
+10 files × 8 ms/file = 80 ms = 0.08 seconds
 ```
 
-**Đây là phép tính minh họa**, không phải latency chuẩn của NFS/EFS/SMB. Cache, parallelism, batched I/O và cách client triển khai có thể làm kết quả khác. Nó cho thấy cùng **1 GB dữ liệu** chưa đủ để dự báo runtime: **số lần thao tác file** cũng quan trọng.
+**This calculation is illustrative**, not a standard latency figure for NFS/EFS/SMB. Caching, parallelism, batched I/O, and client implementations alter real numbers. It demonstrates that **1 GB of data** alone cannot predict runtime: **file operation count** matters just as much.
 
-### 3.2. Mô hình chi phí đọc một file
+### 3.2. Cost Model for Reading One File
 
-Có thể ước lượng sơ bộ:
+A rough approximation:
 
 ```text
 T_file ≈ T_lookup_open
@@ -133,24 +133,24 @@ T_file ≈ T_lookup_open
 T_data_transfer ≈ fileBytes / effectiveReadBandwidth
 ```
 
-Khi mạng hoặc shared filesystem bị tranh chấp, thêm `T_queue` hoặc giảm `effectiveReadBandwidth`. Với ứng dụng dùng buffered reading và OS page cache, **không phải mỗi lời gọi Java `read()` đều là một network round-trip**; số RPC thực tế phụ thuộc block size, read-ahead, cache và protocol. Do đó không nên tính `network RTT × số record` nếu chưa đo.
+When the network or shared filesystem is contended, add `T_queue` or reduce `effectiveReadBandwidth`. With buffered reading and the OS page cache, **not every Java `read()` call is a network round trip**; actual RPC counts depend on block size, read-ahead, caching, and protocol. Avoid multiplying `network RTT × record count` without measuring.
 
-### 3.3. Băng thông cao không bảo đảm metadata nhanh
+### 3.3. High Bandwidth Does Not Guarantee Fast Metadata
 
-Một shared filesystem có thể chuyển hàng trăm MB/s khi đọc file lớn nhưng có latency open/close đáng kể. Ngược lại, nhiều file nhỏ có thể gặp **metadata-ops bottleneck** trước khi đạt giới hạn bandwidth.
+A shared filesystem can stream hundreds of MB/s on large files while still having significant open/close latency. Conversely, many small files hit a **metadata-ops bottleneck** long before reaching bandwidth limits.
 
-| Workload | Metric ưu tiên |
+| Workload | Priority metrics |
 | --- | --- |
-| Scan 1.000 file lớn, đọc tuần tự | Throughput, network bytes, storage read limits |
-| Scan 1 triệu file vài KB | Open/stat/close ops/s, directory lookup, cache |
-| Nhiều worker cùng tạo output | Create/rename/metadata latency, lock/permission errors |
-| Random seeks nhiều đoạn | Read IOPS, request size, page cache hit |
-| Worker ở xa storage | RTT, p95 operation latency, cross-zone traffic |
-| Input nóng và đầu vào mới | Cache consistency, file-ready protocol, version/checksum |
+| Scanning 1,000 large files sequentially | Throughput, network bytes, storage read limits |
+| Scanning 1 million tiny KB-sized files | Open/stat/close ops/s, directory lookups, cache |
+| Multiple workers creating outputs concurrently | Create/rename/metadata latency, lock/permission errors |
+| Random seeks across many segments | Read IOPS, request size, page cache hit ratio |
+| Workers distant from storage | RTT, p95 operation latency, cross-zone traffic |
+| Hot inputs and newly arriving files | Cache consistency, file-ready protocol, versions/checksums |
 
-## 4. Tác động của network và cache
+## 4. Impact of Network and Caching
 
-### 4.1. Những tầng cache cùng tồn tại
+### 4.1. Coexisting Cache Layers
 
 ```mermaid
 flowchart LR
@@ -162,51 +162,51 @@ flowchart LR
     SRV --> DISK["Backend disks"]
 ```
 
-Một `FlatFileItemReader` đọc từng record vẫn có thể thực hiện I/O theo block qua `BufferedReader` và OS. Khi đo performance, cần phân biệt:
+A `FlatFileItemReader` reading record-by-record still performs block-level I/O through `BufferedReader` and the OS. When benchmarking, distinguish:
 
-- **Cold cache:** client chưa có dữ liệu/metadata, có thể phải đọc từ storage backend.
-- **Warm cache:** page cache/dentry cache đã có, tốc độ có thể tăng nhiều.
-- **Read-ahead:** client dự đoán các byte kế tiếp của truy cập tuần tự.
-- **Attribute/directory cache:** giảm metadata round trips nhưng kéo theo giới hạn về khả năng nhìn thấy thay đổi.
+- **Cold cache:** client lacks cached data/metadata and must fetch from the storage backend.
+- **Warm cache:** page cache/dentry cache is populated, dramatically boosting speed.
+- **Read-ahead:** client prefetches upcoming bytes during sequential reads.
+- **Attribute/directory cache:** cuts metadata round trips at the cost of delayed visibility of remote changes.
 
-Không lấy kết quả benchmark lần hai trên cùng file rồi tuyên bố đó là tốc độ cold read của production.
+Never take a second benchmark run on the same files and report it as production cold-read speed.
 
-### 4.2. NFS và tính nhất quán quan sát
+### 4.2. NFS and Observation Consistency
 
-NFS thường sử dụng các cơ chế client cache và mô hình **close-to-open consistency** tùy phiên bản, mount option, server/client. Khi process A đóng file sau khi ghi, process B mở lại thường được thiết kế để thấy thay đổi phù hợp; nhưng **đừng xem đây là transaction snapshot toàn cục**:
+NFS typically employs client caching and **close-to-open consistency** depending on version, mount options, and server/client. When process A closes a file after writing, process B reopening it is generally designed to see the flushed changes; however, **never treat this as a global snapshot transaction**:
 
-- Process B có thể đọc file **trong khi A vẫn đang ghi** nếu hai bên không có protocol phối hợp.
-- Attribute/directory cache có thể khiến thay đổi chưa được nhìn thấy tức thì trong một số điều kiện.
-- Một file bị xóa, rename, remount hoặc backend failover có thể gây `ESTALE`, `EIO`, timeout hay lỗi file handle khác tùy hệ thống.
-- Lock semantics khác theo NFS/SMB/protocol và cấu hình; lock advisory không thay thế quy tắc nghiệp vụ về ownership.
+- Process B can read the file **while A is still writing** if the two lack a coordination protocol.
+- Attribute/directory caches can delay visibility of changes under certain conditions.
+- A deleted, renamed, or remounted file, or a backend failover, can trigger `ESTALE`, `EIO`, timeouts, or other handle errors depending on the system.
+- Lock semantics vary by NFS/SMB/protocol and settings; advisory locks do not replace business ownership rules.
 
-**Kết luận:** dùng **immutable inputs + ready/seal marker + manifest** thay vì hy vọng mọi worker đều quan sát thao tác ghi tức thời và theo đúng thứ tự.
+**Conclusion:** use **immutable inputs + ready/seal markers + manifests** rather than hoping every worker sees writes instantaneously and in order.
 
-### 4.3. Những tối ưu mount dễ có tác dụng phụ
+### 4.3. Mount Optimizations Often Have Side Effects
 
-Các option NFS như read/write sizes, attribute cache hoặc lookup cache có thể ảnh hưởng hiệu năng. Ví dụ hướng dẫn Amazon EFS nhấn mạnh latency **mỗi thao tác** và khuyến nghị tránh vô hiệu hóa cache bừa bãi vì tác động rất lớn lên metadata performance.
+NFS options like read/write sizes, attribute caching, or lookup caching affect performance. For example, Amazon EFS guidance highlights **per-operation latency** and advises against disabling caching indiscriminately because doing so severely degrades metadata performance.
 
-Tuy nhiên:
+However:
 
-- **Không** yêu cầu mọi môi trường chỉnh `rsize/wsize` thành một giá trị chung.
-- Không tắt attribute cache để “chắc chắn file mới xuất hiện” rồi khiến hàng triệu `stat` thành round trips.
-- Không dùng thủ thuật cache để thay thế protocol công bố input bất biến.
-- Chỉ điều chỉnh mount options theo khuyến nghị provider và đo trên workload thật.
-- Test lại sau nâng kernel/client/driver hoặc thay AZ/network/topology.
+- **Do not** force every environment to set `rsize/wsize` to a single magic number.
+- Do not disable attribute caching just to "make new files appear immediately," turning millions of `stat` calls into network round trips.
+- Do not use cache tweaks as a substitute for an immutable input publishing protocol.
+- Tune mount options only per provider guidance and benchmark on real workloads.
+- Re-test after kernel/client/driver upgrades or AZ/network/topology changes.
 
-## 5. File-ready protocol: không đọc file đang upload
+## 5. File-Ready Protocol: Never Read Files While Uploading
 
-Nếu upstream chép trực tiếp `orders.csv` vào thư mục mà worker đang quét, worker có thể mở file khi mới ghi được 40%, parse tới EOF, ghi `COMPLETED` và bỏ mất phần còn lại.
+If upstream copies `orders.csv` straight into a directory workers scan, a worker can open the file at 40% written, parse to EOF, record `COMPLETED`, and silently drop the rest.
 
-Một protocol an toàn hơn:
+A safer protocol:
 
-1. Upstream ghi vào **vùng staging riêng** hoặc tên file tạm, ví dụ `orders.csv.uploading`.
-2. Đóng và flush/đảm bảo dữ liệu bền vững theo contract của storage.
-3. Kiểm tra kích thước, checksum (nếu có), schema và số record kỳ vọng.
-4. **Publish** file cuối theo cơ chế được storage hỗ trợ; với filesystem có atomic rename thì dùng rename trong cùng filesystem.
-5. Ghi **manifest bất biến** chỉ gồm các file đã `READY`, với identity/version rõ ràng.
-6. Scheduler chạy Spring Batch với `manifestId` là identifying `JobParameter`.
-7. Worker chỉ mở input thuộc manifest, không liệt kê lại thư mục “mới nhất” ở mỗi lần restart.
+1. Upstream writes to an **isolated staging area** or temporary name, such as `orders.csv.uploading`.
+2. Close and flush/ensure durability per the storage contract.
+3. Verify size, checksum (if available), schema, and expected record count.
+4. **Publish** the final file using a storage-supported mechanism; on filesystems supporting atomic rename, rename within the same filesystem.
+5. Write an **immutable manifest** listing only `READY` files with clear identity/versioning.
+6. The scheduler launches Spring Batch with `manifestId` as an identifying `JobParameter`.
+7. Workers open only inputs listed in the manifest—never re-listing the "latest" folder on restarts.
 
 ```mermaid
 flowchart TB
@@ -217,34 +217,34 @@ flowchart TB
     M --> P["Spring Batch Partitioner"]
     P --> W["Partition workers"]
     U --> NEXT["Files arriving later"]
-    NEXT --> M2["Manifest của batch kế tiếp"]
+    NEXT --> M2["Next batch's manifest"]
 ```
 
-**Chú ý:** `Files.move(..., ATOMIC_MOVE)` chỉ bảo đảm rename atomic nếu filesystem/provider thực sự hỗ trợ. Một rename atomic **không tự cam kết mọi data và directory metadata đã được fsync bền vững qua mất điện**. Độ bền cần thiết phụ thuộc filesystem/server và quy trình `fsync`/mount/provider.
+**Note:** `Files.move(..., ATOMIC_MOVE)` guarantees an atomic rename only when the filesystem/provider supports it. An atomic rename **does not automatically ensure all data and directory metadata are fsynced to survive power loss**. Required durability depends on the filesystem/server and `fsync`/mount/provider procedures.
 
-### 5.1. Vì sao không scan folder trong Partitioner mỗi lần?
+### 5.1. Why Not Rescan Folders Inside `Partitioner` Each Time?
 
 ```text
 JobExecution #1:
 partition-0000 -> a.csv -> COMPLETED
 partition-0001 -> b.csv -> FAILED
 
-Trong lúc job dừng: c.csv được upload, danh sách sort khác.
+While job is stopped: c.csv is uploaded, changing sorted order.
 
-Restart cùng JobInstance:
+Restart same JobInstance:
 partition-0000 -> a.csv
-partition-0001 -> c.csv   (sai nếu mapping được tạo lại)
+partition-0001 -> c.csv   (wrong if mapping is regenerated)
 partition-0002 -> b.csv
 
-=> Checkpoint của b.csv có thể được gán cho c.csv hoặc c.csv
-   bị xử lý như một phần của đợt cũ không được cho phép.
+=> b.csv's checkpoint could be applied to c.csv, or c.csv
+   gets processed as an unauthorized part of the old batch.
 ```
 
-Vấn đề này độc lập với NFS latency: **file mới và thứ tự listing thay đổi** làm mapping logical partition không bền vững. Kể cả dùng `MultiResourcePartitioner` tiện lợi, phải đảm bảo resource list và partition name mapping ổn định qua restart.
+This issue is independent of NFS latency: **new files and shifting listing orders** break logical partition mappings. Even when using the convenient `MultiResourcePartitioner`, keep resource lists and partition name mappings stable across restarts.
 
-## 6. Manifest cố định và nhận diện file bất biến
+## 6. Fixed Manifests and Immutable File Identification
 
-Ví dụ manifest ở một vùng bền vững mà các worker đọc được:
+Example manifest stored in a durable location readable by workers:
 
 ```json
 {
@@ -270,57 +270,57 @@ Ví dụ manifest ở một vùng bền vững mà các worker đọc được:
 }
 ```
 
-Các giá trị `sha256` trong JSON trên là **chuỗi minh họa**, **không phải SHA-256 hợp lệ**. Trong production, manifest creator phải tạo digest thật và mọi worker cần policy đối chiếu fingerprint phù hợp.
+The `sha256` values in the JSON above are **illustrative placeholders**, **not valid SHA-256 digests**. In production, the manifest creator must compute real digests and every worker must enforce an appropriate fingerprint verification policy.
 
-**Các ràng buộc nên có:**
+**Recommended constraints:**
 
-| Thuộc tính | Tại sao cần |
+| Attribute | Why it is needed |
 | --- | --- |
-| `manifestId` | Giữ đúng cùng danh sách khi restart |
-| `partitionId` | Map tên `StepExecution` tới đúng file |
-| `logicalFileId` | Identity không phụ thuộc path hiển thị |
-| `mountNamespace` | Phân biệt môi trường/mount chỉ tới backend nào |
-| `relativePath` đã chuẩn hóa | Tránh hard-code path host cụ thể trong manifest |
-| `sizeBytes + sha256` | Phát hiện file bị thay thế sau seal |
-| `schemaVersion` / encoding | Reader parse giống lần đầu |
-| `sourceGeneration` hoặc immutable version | Có nguồn để mở lại đúng nội dung |
-| `retentionUntil` | Không xóa file trước khi mọi JobInstance có thể restart |
-| `expectedRecords` nếu có | Đối soát sau xử lý |
+| `manifestId` | Keeps the exact same file list across restarts |
+| `partitionId` | Maps `StepExecution` names to the exact file |
+| `logicalFileId` | Identity independent of display path |
+| `mountNamespace` | Identifies which environment/mount points to which backend |
+| Normalized `relativePath` | Avoids hardcoding host-specific paths in the manifest |
+| `sizeBytes + sha256` | Detects file replacement after sealing |
+| `schemaVersion` / encoding | Ensures readers parse identically across restarts |
+| `sourceGeneration` or immutable version | Allows reopening the exact same content |
+| `retentionUntil` | Prevents deleting files while any `JobInstance` may still restart |
+| `expectedRecords` if available | Enables post-processing reconciliation |
 
-Có thể dùng một **trusted registry** để chuyển `mountNamespace + relativePath` thành `/data/shared/...` trên từng worker. Registry không được lấy trực tiếp tùy ý từ request của người dùng hoặc ghi secret vào `ExecutionContext`.
+A **trusted registry** can resolve `mountNamespace + relativePath` into `/data/shared/...` on each worker. The registry must never accept arbitrary user-supplied paths or write secrets into `ExecutionContext`.
 
-### 6.1. Kiểm tra toàn vẹn so với hiệu năng
+### 6.1. Integrity Verification vs. Performance
 
-Tính SHA-256 **toàn file 500 GB** ngay trước mỗi lần reader mở sẽ thêm một lượt đọc I/O, làm tăng latency trước xử lý. Các lựa chọn cần cân nhắc:
+Computing SHA-256 over a **500 GB file** right before every reader open adds a full extra I/O pass, increasing pre-processing latency. Options to weigh:
 
-- Tính checksum **khi producer seal** input; ngăn overwrite bằng policy/ACL/read-only mount.
-- Ghi nhận immutable snapshot/version từ storage nếu được hỗ trợ.
-- Kiểm tra size/metadata và checksum khi ingest, rồi chỉ spot-check/verify khi có dấu hiệu bất thường theo chính sách.
-- Nếu nghiệp vụ đòi checksum end-to-end mỗi lần, **tính chi phí I/O đó vào benchmark**.
-- Không coi `lastModifiedTime` hoặc size giống nhau là bằng chứng chắc chắn nội dung không đổi.
-- Với file có thể bị sửa khi đang đọc, chỉ verify đầu file chưa đủ; cần **bảo đảm immutable bằng kiến trúc**, không dựa vào thời điểm chạy `Files.size()`.
+- Compute checksums **when the producer seals** inputs; block overwrites with policies/ACLs/read-only mounts.
+- Record immutable storage snapshots/versions when supported.
+- Validate size/metadata and checksums at intake, then spot-check or re-verify on anomalies per policy.
+- If business rules require end-to-end checksums every time, **include that I/O cost in benchmarks**.
+- Never treat matching `lastModifiedTime` or file size as proof contents did not change.
+- For files vulnerable to mid-read modification, checking only at open time is insufficient; **enforce immutability architecturally** rather than relying on `Files.size()` checks.
 
-## 7. Shared filesystem và cách chia file trong Spring Batch
+## 7. Shared Filesystems and Splitting Files in Spring Batch
 
-Có hai kiểu phân chia dễ dùng:
+Common splitting patterns:
 
-| Chiến lược | Khi phù hợp | Điểm yếu |
+| Strategy | Best suited when | Weakness |
 | --- | --- | --- |
-| **Một file → một partition** | File đủ lớn, độ lớn tương đương, đọc độc lập | File rất lớn tạo straggler; file cực nhỏ làm metadata quá nhiều |
-| **Nhiều file → một partition** | Hàng chục nghìn file nhỏ | Reader nhiều resources phải checkpoint cả file hiện tại và vị trí |
-| **Một file lớn → nhiều record ranges** | Format hỗ trợ tách đúng biên record/block | Reader phức tạp, không được cắt byte tùy ý |
-| **Local staging từng partition** | Shared FS RTT cao, CPU parse nặng, đủ local disk | Cần copy/checksum, cleanup và versioning |
-| **Direct object storage** | Nguồn vốn là immutable object, multi-node | SDK/retry/throughput semantics khác filesystem |
+| **One file → one partition** | Files are sizable, uniform, and read independently | Huge files create stragglers; tiny files inflate metadata |
+| **Multiple files → one partition** | Tens of thousands of small files | Multi-resource readers must checkpoint both current file and offset |
+| **One large file → multiple record ranges** | Format supports clean record/block boundaries | Complex reader; cannot slice bytes arbitrarily |
+| **Per-partition local staging** | Shared FS RTT is high, parsing is CPU-heavy, local disk suffices | Adds copy/checksum, cleanup, and versioning |
+| **Direct object storage** | Sources are naturally immutable objects, multi-node | SDK/retry/throughput semantics differ from filesystems |
 
-Nếu chỉ cần **một file/partition**, `MultiResourcePartitioner` tạo một `ExecutionContext` cho mỗi resource. Theo API Spring Batch, implementation này **bỏ qua `gridSize`**, nên `gridSize=4` với 1.000 resource **không có nghĩa chỉ bốn partitions được tạo**. Concurrency thực tế do executor/handler quyết định.
+When **one file per partition** fits, `MultiResourcePartitioner` creates one `ExecutionContext` per resource. Per the Spring Batch API, that implementation **ignores `gridSize`**, so `gridSize=4` with 1,000 resources **does not mean only four partitions are created**. Actual concurrency is governed by the executor/handler.
 
-Khi cần grouping, manifest ổn định hoặc định danh partition không phụ thuộc vào thứ tự resource, hãy dùng `Partitioner` tùy biến như bên dưới.
+When you need grouping, stable manifests, or partition IDs independent of resource scan order, write a custom `Partitioner` as shown below.
 
-## 8. Java: Partitioner dùng đường dẫn trên shared mount
+## 8. Java: Partitioner Using Paths on a Shared Mount
 
-Ví dụ tiếp theo dùng API quen thuộc của **Spring Batch 5.x** và Java 17+. Chúng minh họa cơ chế, không phải ứng dụng đầy đủ; import, `Job`, `DataSource`, `ManifestRepository` và xử lý errors được rút gọn.
+The following examples use familiar **Spring Batch 5.x** and Java 17+ APIs. They illustrate the mechanics rather than a complete application; imports, `Job`, `DataSource`, `ManifestRepository`, and error handling are omitted for brevity.
 
-### 8.1. Định nghĩa input đã đóng băng
+### 8.1. Defining Frozen Inputs
 
 ```java
 record SharedFileEntry(
@@ -369,17 +369,17 @@ final class SharedFilePartitioner implements Partitioner {
 }
 ```
 
-**Ý nghĩa:**
+**Explanation:**
 
-- Mỗi `partitionId` ổn định và map tới đúng **relative path** của manifest.
-- `ExecutionContext` chứa **đường dẫn mà worker sẽ mở**, kích thước kỳ vọng; context nhỏ, không chứa stream/secret.
-- `gridSize` là hint bị implementation này cố ý bỏ qua; số partition bằng số entries.
-- `trustedRoot` phải là path đã được **cấu hình đúng trên worker đang đọc**. Với remote workers mount path khác nhau, gửi `relativePath + mountNamespace` thay vì absolute path từ manager rồi resolve ở worker.
-- `startsWith(trustedRoot)` chỉ là một bước kiểm tra **path syntax**. Symlink có thể thoát khỏi root dù chuỗi path đã normalize; cần **allowlist và resolve real path an toàn**, quyền filesystem/read-only mount, tránh TOCTOU nếu manifest do nguồn không tin cậy tạo.
+- Each `partitionId` is stable and maps to the manifest's exact **relative path**.
+- `ExecutionContext` holds the **path the worker opens** and expected size; the context stays small without streams or secrets.
+- `gridSize` is a hint intentionally ignored here; partition count equals entry count.
+- `trustedRoot` must be properly **configured on the reading worker**. When remote workers use different mount paths, pass `relativePath + mountNamespace` instead of a manager absolute path and resolve on the worker.
+- `startsWith(trustedRoot)` checks only **path syntax**. Symlinks can escape the root despite normalized paths; enforce **allowlists and safe real-path resolution**, filesystem permissions/read-only mounts, and TOCTOU protection if manifests originate from untrusted sources.
 
-**Vẫn cần preflight production** kiểm tra file tồn tại, đúng backend/mount, không bị thay đổi, không có entry trùng logical file và manifest đã khóa. Partitioner không nên mở/tính checksum toàn bộ file ngay trong mỗi lần `partition(...)` để tránh hàng nghìn network metadata ops ở manager.
+**Production preflight checks are still needed** to confirm files exist, belong to the right backend/mount, are unaltered, contain no duplicate logical entries, and that the manifest is locked. Avoid opening or hashing every file inside `partition(...)` to prevent thousands of metadata network ops on the manager.
 
-### 8.2. Đọc file bằng @StepScope
+### 8.2. Reading Files with `@StepScope`
 
 ```java
 record InvoiceRow(String invoiceId, BigDecimal amount) {}
@@ -403,16 +403,16 @@ FlatFileItemReader<InvoiceRow> sharedFileReader(
 }
 ```
 
-**Cần biết:**
+**Important points:**
 
-1. `@StepScope` tạo reader instance theo **worker StepExecution**, giúp nhiều partition không dùng chung vị trí đọc.
-2. `FileSystemResource` mở file từ **filesystem mà process worker nhìn thấy**; không mở một URI S3/GCS bằng SDK tự động.
-3. `saveState(true)` và reader name ổn định phục vụ checkpoint, nhưng **không bảo đảm restart đúng** nếu file nội dung/encoding hoặc số dòng thay đổi.
-4. `@StepScope` **không** biến singleton processor/writer có mutable state thành thread-safe. Nếu một worker StepExecution lại dùng multi-threaded chunk, reader step-scoped vẫn có thể bị các thread đó cùng truy cập.
-5. Reader thường buffer dữ liệu; đừng tự đọc từng byte với một network file handle không có buffering nếu không cần.
-6. Hãy kiểm thử file rỗng, thiếu header, CSV quoted newline, CRLF/UTF-8, permission và input biến mất giữa lần đọc.
+1. `@StepScope` instantiates one reader per **worker `StepExecution`**, isolating read positions across partitions.
+2. `FileSystemResource` opens files from the **filesystem visible to the worker process**; it does not automatically read S3/GCS URIs via SDKs.
+3. `saveState(true)` and a stable reader name support checkpoints, yet **cannot guarantee correct restarts** if file contents, encoding, or row counts change.
+4. `@StepScope` does **not** make mutable singleton processors/writers thread-safe. If a worker `StepExecution` itself runs multi-threaded chunks, its step-scoped reader can still be accessed concurrently by those threads.
+5. Readers buffer reads; never read byte-by-byte from an unbuffered network file handle unnecessarily.
+6. Test empty files, missing headers, quoted CSV newlines, CRLF/UTF-8, permissions, and inputs vanishing mid-read.
 
-### 8.3. Worker Step ghi vào sink idempotent
+### 8.3. Worker Step Writing to an Idempotent Sink
 
 ```java
 @Bean("sharedFileWorkerStep")
@@ -431,9 +431,9 @@ Step sharedFileWorkerStep(
 }
 ```
 
-`idempotentInvoiceWriter` là một dependency do ứng dụng triển khai, không phải bean Spring Batch mặc định. Ví dụ có thể là JDBC UPSERT theo `businessBatchId + sourceRecordId`. `chunk(200)` nghĩa là kích thước transaction chunk, **không phải 200 thread hay 200 file**.
+`idempotentInvoiceWriter` is an application-implemented dependency, not a default Spring Batch bean—for example, a JDBC `UPSERT` keyed by `businessBatchId + sourceRecordId`. `chunk(200)` sets transaction chunk size, **not 200 threads or 200 files**.
 
-### 8.4. Manager Step chạy local partitioning
+### 8.4. Manager Step Running Local Partitioning
 
 ```java
 @Bean("filePartitionExecutor")
@@ -462,38 +462,38 @@ Step sharedFileManagerStep(
 }
 ```
 
-Đây là **local partitioning**, tức worker tasks là threads trong một JVM, dù input có thể nằm trên shared NFS mount. Với **remote partitioning**, manager dùng remote `PartitionHandler` và middleware; các worker là process/node khác, phải mở được file qua mount/registry tương ứng.
+This is **local partitioning**: worker tasks run as threads inside one JVM even when inputs sit on a shared NFS mount. With **remote partitioning**, the manager uses a remote `PartitionHandler` and middleware; workers run on separate processes/nodes and open files via matching mounts/resolvers.
 
-**Lưu ý phiên bản:** `chunk(200, transactionManager)` minh họa Spring Batch 5.x. Spring Batch 6.x có API builder khác; đối chiếu documentation của phiên bản trong dự án trước khi copy. Không dùng đoạn cấu hình local ở đây như một remote setup hoàn chỉnh.
+**Version note:** `chunk(200, transactionManager)` illustrates Spring Batch 5.x. Spring Batch 6.x uses updated builder APIs; verify against your project's version documentation before copying. Do not treat this local configuration as a complete remote setup.
 
-### 8.5. Vì sao queue nhỏ có thể reject?
+### 8.5. Why Can a Small Queue Reject Tasks?
 
-Nếu partitioner trả 1.000 partitions, executor `max=4`, `queue=16`, handler có thể submit nhiều tasks nhanh hơn thời gian hoàn thành và gây `TaskRejectedException`. `gridSize(4)` **không nhất thiết là bộ giới hạn số partition được sinh**.
+If the partitioner emits 1,000 partitions with executor `max=4` and `queue=16`, the handler can submit tasks faster than workers finish, throwing `TaskRejectedException`. `gridSize(4)` **does not automatically cap the number of partitions generated**.
 
-Giải pháp không phải chỉ tăng queue lên 1.000. Cần:
+The fix is not simply raising queue capacity to 1,000. Instead:
 
-- Cân bằng file và **group file nhỏ** thành partition phù hợp.
-- Giới hạn dispatch nếu handler/protocol hỗ trợ.
-- Theo dõi active threads, queued tasks, rejected tasks và metadata overhead.
-- Chọn số partitions có cơ sở giữa **throughput** và **granularity của restart**.
-- Không discard task im lặng; fail/retry có kiểm soát với nguồn bất biến.
+- Balance files and **group small files** into right-sized partitions.
+- Throttle dispatch if your handler/protocol supports it.
+- Monitor active threads, queued tasks, rejected tasks, and metadata overhead.
+- Pick a partition count balancing **throughput** and **restart granularity**.
+- Never silently discard tasks; fail/retry cleanly against immutable inputs.
 
-## 9. Một file lớn và nhiều file nhỏ cần xử lý khác nhau
+## 9. One Large File vs. Many Small Files Need Different Handling
 
-### 9.1. Nhiều file nhỏ: hạn chế round-trip metadata
+### 9.1. Many Small Files: Minimize Metadata Round Trips
 
-Với 200.000 file 5 KB, mỗi file một partition có hai chi phí: **network open/close** và **StepExecution/JobRepository**.
+With 200,000 5 KB files, one partition per file pays two heavy penalties: **network open/close** and **`StepExecution`/`JobRepository` overhead**.
 
-**Cách làm tốt hơn:**
+**Better approach:**
 
-1. Chốt danh sách file bằng manifest, thứ tự deterministically.
-2. Gom nhiều file nhỏ thành một group theo **tổng bytes + số file + ước lượng thời gian đọc**.
-3. Một `ExecutionContext` chỉ giữ `manifestId + groupId` thay vì nhét 1.000 file paths.
-4. Worker dùng `MultiResourceItemReader` hoặc reader composite phù hợp, mở file trong group theo thứ tự ổn định.
-5. Kiểm thử checkpoint khi đang ở file thứ N, chunk vừa commit và worker crash.
-6. Không giả định gộp file luôn giúp throughput nếu metadata backend đã đủ nhanh và workload yêu cầu isolation từng file.
+1. Freeze the file list in a manifest with deterministic ordering.
+2. Group small files by **total bytes + file count + estimated read time**.
+3. Store only `manifestId + groupId` in `ExecutionContext` instead of stuffing 1,000 file paths.
+4. Workers use `MultiResourceItemReader` or an appropriate composite reader, opening files in the group in fixed order.
+5. Test checkpoint restarts mid-group after committing chunks on the Nth file and killing the worker.
+6. Do not assume grouping always increases throughput if the metadata backend is fast enough and the workload benefits from per-file isolation.
 
-Một ví dụ trọng số để lập kế hoạch:
+An example planning cost weight:
 
 ```text
 estimatedCost(file) =
@@ -502,25 +502,25 @@ estimatedCost(file) =
   + estimatedRecords * averageProcessingCostPerRecord
 ```
 
-Nếu chỉ cân bằng tổng bytes, một group chứa 10.000 file nhỏ có thể chậm hơn group chứa một file lớn dù cùng dung lượng.
+If you balance only by total bytes, a group of 10,000 tiny files can run far slower than a group with one large file of identical total size.
 
-### 9.2. File lớn: stream tuần tự, không cắt tùy tiện
+### 9.2. Large Files: Stream Sequentially, Do Not Slice Arbitrarily
 
-Với file 500 GB, mở/đóng chỉ là phần nhỏ; throughput và CPU parse có thể là bottleneck. Khi muốn chia thành nhiều partitions:
+For a 500 GB file, open/close cost is negligible; throughput and parsing CPU become the bottlenecks. When splitting into multiple partitions:
 
-| Format | Có thể chia? | Điều cần chứng minh |
+| Format | Splittable? | What must be proven |
 | --- | --- | --- |
-| CSV có quoted newline | Không chia byte tùy ý | Record boundary chính xác, encoding, header |
-| JSON Lines | Có thể theo ranh giới dòng | Mỗi dòng là record hợp lệ; xử lý CRLF/UTF-8 |
-| GZIP stream phổ biến | Không seek tới byte bất kỳ | Cần splittable compression/index/block |
-| Parquet/ORC | Có row group/stripe | Reader hỗ trợ đọc đúng block, predicate, checkpoint |
-| Nhiều file output từ upstream | Tách ngay khi producer ghi | Mỗi chunk/file bất biến, manifest ổn định |
+| CSV with quoted newlines | Not by arbitrary byte offsets | Exact record boundaries, encoding, headers |
+| JSON Lines | Possible on line boundaries | Every line is a valid record; handle CRLF/UTF-8 |
+| Standard GZIP stream | Cannot seek to arbitrary bytes | Requires splittable compression/index/blocks |
+| Parquet/ORC | By row group/stripe | Reader reads exact blocks, predicates, checkpoints |
+| Multi-file upstream output | Split while producer writes | Each shard/file is immutable with a stable manifest |
 
-Với định dạng không splittable, tăng số worker không chia nhỏ **một file duy nhất**. Thay vì cố đọc file đó qua nhiều streams và gây NFS read storms, cân nhắc upstream sharding trước khi nén hoặc chuyển sang định dạng có boundaries xác định.
+For non-splittable formats, adding workers cannot split **one monolithic file**. Rather than opening multiple concurrent streams against the same file and causing NFS read storms, shard upstream before compressing or adopt a format with clean boundaries.
 
-### 9.3. Không tạo một thư mục duy nhất chứa mọi output
+### 9.3. Avoid Dumping Every Output into One Directory
 
-Hàng trăm nghìn file trong một directory có thể khiến listing và metadata operations kém hiệu quả tùy filesystem/provider. Có thể tổ chức:
+Hundreds of thousands of files in one directory can degrade listing and metadata operations depending on filesystem/provider. You can organize into subdirectories:
 
 ```text
 /data/batch/input/2026-11-26/00/...
@@ -531,22 +531,22 @@ Hàng trăm nghìn file trong một directory có thể khiến listing và meta
 /data/batch/output/published/<businessBatchId>/...
 ```
 
-Tránh thiết kế **tất cả worker cùng tạo/xóa/rename hàng nghìn file tại một hot directory** mà chưa đo metadata latency. Nhưng đừng chia thư mục theo công thức cứng mà không có bằng chứng: filesystem hiện đại có cấu trúc directory khác nhau.
+Avoid architectures where **every worker creates, deletes, and renames thousands of files inside one hot directory** without measuring metadata latency. Yet do not shard directories by rigid guesswork without evidence: modern filesystems handle directory indexing differently.
 
-## 10. Ghi output lên shared filesystem: collision và publish
+## 10. Writing Outputs to a Shared Filesystem: Collisions and Publishing
 
-Đọc file bất biến từ shared mount tương đối dễ. **Nhiều workers cùng ghi** tạo thêm rủi ro:
+Reading immutable files from a shared mount is straightforward. **Multiple workers writing** introduces extra hazards:
 
-- Hai workers mở cùng output path ở chế độ truncate/append.
-- Partition retry ghi đè vào file đã publish.
-- Consumer thấy file mới **chưa viết xong**.
-- Worker crash để lại `*.part`, lần restart append/truncate sai.
-- Rename/move giữa hai mount khác nhau **không còn atomic**.
-- Một thao tác `write()` hoàn tất trên client không nhất thiết đồng nghĩa dữ liệu đã bền vững theo toàn bộ yêu cầu storage.
+- Two workers open the same output path in truncate/append mode.
+- A partition retry overwrites an already-published file.
+- Consumers see a new file **before writing completes**.
+- A worker crash leaves behind `*.part` files that restarts wrongly append to or truncate.
+- Cross-mount renames/moves are **not atomic**.
+- A client-side `write()` returning does not guarantee durability under all storage failure modes.
 
-### 10.1. Quy tắc ownership
+### 10.1. Ownership Rules
 
-Mỗi worker partition chỉ được ghi **một tập output path riêng**, ví dụ:
+Each worker partition writes only to **its own isolated output paths**, for example:
 
 ```text
 businessBatchId = invoice-2026-11
@@ -559,22 +559,22 @@ Published path:
   /data/output/published/invoice-2026-11/file-00042.csv
 ```
 
-Nếu hai workers khác nhau có thể nhận lại cùng partition do mất reply hoặc replay, **chỉ có “mỗi partition một file” vẫn chưa đủ**: hai executions có thể cùng mở `file-00042.part`. Cần **fencing/lease**, một writer generation được phép publish, hoặc output paths tách theo attempt rồi chọn **một artifact hợp lệ** theo business reconciliation.
+If two workers can receive the same partition due to lost replies or replays, **"one file per partition" is not enough**: two executions could open `file-00042.part` concurrently. Require **fencing/leases**, a single authorized writer generation allowed to publish, or per-attempt output paths where **one valid artifact** is promoted after business reconciliation.
 
-### 10.2. Chỉ publish khi file đã hoàn chỉnh
+### 10.2. Publish Only Once the File Is Complete
 
-Mẫu đơn giản:
+Simple pattern:
 
-1. Writer ghi vào **staging path** có ownership riêng.
-2. Close writer và đảm bảo checkpoint/file integrity theo policy.
-3. Đối soát rows/count/checksum và mọi partition phải đạt trạng thái yêu cầu.
-4. Publish bằng một thao tác rename/move **atomic trên cùng filesystem nếu hỗ trợ**, hoặc dùng versioned artifact + publish marker.
-5. Consumer chỉ đọc những file/version đã được publish, không quét `*.part`.
-6. Cleanup staging theo retention, không xóa sớm khi còn JobInstance có thể restart.
+1. Writers write to an exclusively owned **staging path**.
+2. Close the writer and secure checkpoints/integrity per policy.
+3. Reconcile rows/counts/checksums and verify all partitions reached required states.
+4. Publish via an **atomic rename/move on the same filesystem if supported**, or versioned artifacts + publish markers.
+5. Consumers read only published files/versions—never scan `*.part`.
+6. Clean up staging per retention rules, never deleting early while a `JobInstance` might still restart.
 
-**Không nên** dùng `Files.copy(source, published)` rồi để consumer quét folder `published`: consumer có thể thấy file chưa copy xong. Nếu storage không hỗ trợ atomic rename, sử dụng **immutable object/artifact + một manifest/marker atomic theo cơ chế storage được hỗ trợ**.
+**Never** run `Files.copy(source, published)` while consumers scan `published/`: consumers can read partially copied files. If storage lacks atomic rename, use **immutable objects/artifacts + an atomic manifest/marker supported by the storage**.
 
-### 10.3. Java: yêu cầu ATOMIC_MOVE và fail nếu không hỗ trợ
+### 10.3. Java: Require `ATOMIC_MOVE` and Fail When Unsupported
 
 ```java
 import java.io.IOException;
@@ -587,16 +587,16 @@ final class FilePublisher {
 
     static void publish(Path staged, Path finalPath)
             throws IOException {
-        // Preconditions do workflow thực hiện:
-        // - staged đã close/validate, không có writer đang mở
-        // - finalPath là tên mới không được hai executions tranh
-        // - hai path thuộc cùng filesystem hỗ trợ atomic rename
-        // - các partition và reconciliation đã hoàn thành
+        // Preconditions enforced by workflow:
+        // - staged is closed/validated, no writer still open
+        // - finalPath is a fresh name not contended by two executions
+        // - both paths belong to the same filesystem supporting atomic rename
+        // - partitions and reconciliation are complete
 
         try {
             Files.move(staged, finalPath, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException unsupported) {
-            // Không tự fallback sang copy + delete không atomic.
+            // Do not silently fall back to non-atomic copy + delete.
             throw new IOException(
                     "Storage does not support required atomic publish",
                     unsupported);
@@ -605,61 +605,61 @@ final class FilePublisher {
 }
 ```
 
-**Giới hạn ví dụ:**
+**Limitations of this example:**
 
-- `ATOMIC_MOVE` có thể ném exception nếu backend không hỗ trợ hoặc hai path khác `FileStore`/provider.
-- Khi target **đã tồn tại**, hành vi thay thế dưới `ATOMIC_MOVE` có yếu tố **implementation-specific**; mẫu trên yêu cầu **final path mới**, chặn cạnh tranh bởi workflow trước khi gọi.
-- `rename atomic` không đồng nghĩa **durable after power loss** nếu dữ liệu/directory metadata chưa được flush theo filesystem contract.
-- `Files.move` không phải distributed transaction giữa broker, JobRepository và filesystem; nếu crash sau rename nhưng trước metadata update, recovery phải đối soát artifact trước khi thử publish lại.
-- Với cloud object storage, dùng API publish/version/conditional write riêng thay vì mặc nhiên có POSIX rename.
+- `ATOMIC_MOVE` throws if the backend does not support it or the two paths span different `FileStore`s/providers.
+- When the target **already exists**, replacement behavior under `ATOMIC_MOVE` is **implementation-specific**; this pattern expects a **fresh final path** with races blocked upstream by the workflow.
+- Atomic rename does not equal **crash durability after power loss** if file data and directory metadata were not flushed per filesystem contract.
+- `Files.move` is not a distributed transaction across broker, `JobRepository`, and filesystem; if a crash occurs after rename before metadata updates, recovery must reconcile the artifact before retrying publication.
+- On cloud object storage, use dedicated publish/version/conditional-write APIs rather than assuming POSIX rename.
 
-### 10.4. Cảnh giác với FlatFileItemWriter khi restart
+### 10.4. Watch Out for `FlatFileItemWriter` on Restart
 
-`FlatFileItemWriter` có trạng thái `ItemStream` và nhiều tùy chọn như `append`, `shouldDeleteIfExists`, `saveState`. Tùy cấu hình, lần mở lại có thể resume/truncate đến vị trí checkpoint hoặc tạo file mới.
+`FlatFileItemWriter` maintains `ItemStream` state and options like `append`, `shouldDeleteIfExists`, and `saveState`. Depending on configuration, reopening can resume/truncate at the checkpoint or create a new file.
 
-**Không kết luận rằng `append(true)` luôn an toàn.** Nếu chunk cuối đã được ghi vật lý nhưng checkpoint chưa persist, append có thể nhân đôi records. Cần test cụ thể:
+**Never assume `append(true)` is always safe.** If the last chunk physically wrote to disk before its checkpoint persisted, appending duplicates records. Explicitly test:
 
-- Crash trước và sau chunk commit.
-- File staging còn tồn tại khi StepExecution restart.
-- Writer name/state key không bị đổi giữa deploy.
-- Hai attempts vô tình cùng mở file output.
-- Publish được gọi lại sau khi file cuối đã tồn tại.
+- Crashes before and after chunk commits.
+- Staging files still present when `StepExecution` restarts.
+- Writer names/state keys remaining stable across deployments.
+- Two attempts accidentally opening the same output file.
+- Publishing re-invoked when the final file already exists.
 
-Đối với dữ liệu tài chính, có thể dễ xác minh hơn nếu **ghi DB staging idempotent**, rồi xuất file trong một bước riêng sau khi input processing hoàn tất; đây là tradeoff giữa durability, throughput và chi phí lưu trữ.
+For financial data, it is often easier to verify when workers **write to idempotent DB staging** and a separate post-processing step exports files once input processing completes—trading storage/time for cleaner durability and auditability.
 
-## 11. Khác biệt local partitioning và remote partitioning
+## 11. Local Partitioning vs. Remote Partitioning
 
-| Khía cạnh | Local partitioning | Remote partitioning |
+| Dimension | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Vị trí worker | Nhiều threads cùng JVM | Nhiều processes/pods/nodes |
-| Đọc local path | Cùng filesystem view của JVM | Phải mount chung hoặc map logical ID |
-| Latency shared FS | Nếu chạy trên host client, cùng mount | Khác client/AZ có thể có RTT khác |
-| JobRepository | Shared metadata DB | Worker và manager cần topology/permissions phù hợp |
-| In-flight failure | JVM crash ảnh hưởng nhiều tasks | Worker/node/broker có failure windows riêng |
-| Credential | User chạy JVM | UID/GID/ACL/IAM/service identity theo pod/node |
-| Scale | CPU/RAM/network một máy | Nhiều node, nhưng shared backend có quota chung |
-| Checkpoint | StepExecution per partition | Tương tự, cộng lỗi dispatch/reply/reconnect |
+| Worker location | Multiple threads in one JVM | Multiple processes/pods/nodes |
+| Local path reads | Single JVM filesystem view | Must share identical mounts or map logical IDs |
+| Shared FS latency | Same mount on client host | Different clients/AZs can see varying RTTs |
+| `JobRepository` | Shared metadata DB | Workers and manager need compatible topology/permissions |
+| In-flight failures | JVM crash hits many tasks | Workers/nodes/brokers introduce separate failure windows |
+| Credentials | JVM OS user | Per-pod/node UID/GID/ACL/IAM/service identity |
+| Scaling | Single machine CPU/RAM/network | Multiple nodes, still sharing backend storage quotas |
+| Checkpoints | `StepExecution` per partition | Same, plus dispatch/reply/reconnect failures |
 
-### 11.1. Remote partitioning không “truyền file”
+### 11.1. Remote Partitioning Does Not "Ship Files"
 
-Remote partitioning chuyển **định danh công việc/StepExecution**, không tự động truyền nội dung tệp qua mạng. Nếu worker không mount filesystem và không có reader truy cập shared storage, việc manager cung cấp path trong `ExecutionContext` vẫn chưa đủ.
+Remote partitioning ships **work identifiers/`StepExecution` metadata**, not file bytes over the network. If workers do not mount the filesystem or lack a reader accessing shared storage, putting a path in `ExecutionContext` does nothing.
 
-Đừng gửi một absolute path tương ứng với host manager rồi cho rằng nó là portable. Với deployment phân tán có mount path khác nhau, dùng **mount namespace + relative path** và worker-specific resolver đã xác thực.
+Never pass a manager-local absolute path assuming it is portable. In distributed deployments with varying mount paths, pass **mount namespace + relative path** and resolve via a validated worker-side resolver.
 
-### 11.2. Remote chunking có thể tránh hoặc tạo bottleneck khác
+### 11.2. Remote Chunking Shifts Where Bottlenecks Live
 
-Trong **remote chunking**, manager đọc item và gửi chunk payload cho worker xử lý/ghi. Như vậy chỉ **manager reader** cần truy cập shared filesystem nếu input là file, nhưng:
+In **remote chunking**, the manager reads items and ships chunk payloads to workers for processing/writing. Only the **manager reader** needs shared filesystem access for file inputs, yet:
 
-- Manager có thể trở thành **điểm nghẽn I/O** khi phải đọc hết file từ shared mount.
-- Broker phải vận chuyển payload chunk; serializing large records tạo overhead network/memory.
-- Các worker không tự đọc file song song nếu pattern là remote chunking manager-reader.
-- Mất reply sau commit phải được xử lý bằng idempotency, không chỉ checkpoint manager.
+- The manager can become an **I/O bottleneck** reading all files from the shared mount.
+- The broker transports chunk payloads; serializing large records adds network/memory overhead.
+- Workers cannot read files in parallel under manager-reader remote chunking.
+- Lost replies after worker commits still require idempotency, not just manager checkpoints.
 
-Nếu khối lượng file lớn và có thể chia file độc lập, **remote partitioning** (worker tự mở file) thường tự nhiên hơn. Nếu chi phí processor cao nhưng reader rất nhẹ, **remote chunking** có thể phù hợp. Quyết định bằng benchmark và failure model, không bằng tên kiến trúc.
+When file volumes are large and files split cleanly, **remote partitioning** (workers opening files themselves) is usually more natural. When processing is CPU-heavy and reading is light, **remote chunking** can fit. Decide using benchmarks and failure models—not buzzwords.
 
-## 12. Khi nào nên copy file xuống local staging?
+## 12. When Should You Copy Files to Local Staging?
 
-Một cách giảm network latency là **stage mỗi partition trên local SSD của worker**, sau đó parse/transform từ local file. Mẫu:
+One way to cut network latency is **staging each partition onto the worker's local SSD**, then parsing/transforming locally. Pattern:
 
 ```mermaid
 flowchart LR
@@ -671,139 +671,139 @@ flowchart LR
     W --> OUT[("Idempotent sink / shared output")]
 ```
 
-### 12.1. Có lợi khi nào?
+### 12.1. When Is It Beneficial?
 
-- File lớn được parse nhiều pass, có random access hoặc CPU-intensive processing.
-- Network file system có RTT cao nhưng local disk đủ nhanh và có không gian.
-- Worker cần re-open/seek nhiều lần, network metadata chiếm thời gian lớn.
-- Cần giảm repeated reads qua network khi worker xử lý lại cùng input trong một run.
+- Large files parsed in multiple passes, needing random access, or CPU-intensive processing.
+- High-RTT network filesystems paired with fast, roomy local disks.
+- Workers re-open/seek repeatedly where network metadata dominates runtime.
+- Reducing repeated network reads when re-reading the same input within one run.
 
-### 12.2. Không nên lúc nào?
+### 12.2. When Should You Avoid It?
 
-- File chỉ được đọc tuần tự **một lần**, copy thêm có thể **tăng gấp đôi I/O** và làm chậm end-to-end.
-- Local ephemeral disk không đủ dung lượng hoặc có nguy cơ bị evict/OOM due to storage pressure.
-- Worker di chuyển pod khác khi restart; local staged file cũ không tự còn đó.
-- Cùng một file được nhiều workers copy lại, gây traffic đột biến.
-- CPU parse/DB writer mới là bottleneck, local SSD không giải quyết.
+- Files read sequentially **once**: extra copying can **double total I/O** and slow end-to-end runtime.
+- Insufficient local ephemeral disk or risk of pod eviction / OOM under storage pressure.
+- Workers restart on different pods; prior local staged files vanish.
+- Multiple workers copying the same file trigger network traffic spikes.
+- Parsing CPU or DB writes are the real bottleneck, which local SSD cannot fix.
 
-### 12.3. Nguyên tắc an toàn
+### 12.3. Safety Rules
 
-- Shared source bất biến hoặc có pin version/checksum.
-- Local temp path có tên riêng cho `JobInstance + partition + attempt` và quyền phù hợp.
-- Copy xong **verify** rồi chỉ cho reader mở file local; không đọc file copy dở.
-- Nếu worker khác thực thi lại partition, nó có thể copy lại đúng source; checkpoint phải tương thích với cùng byte content.
-- Cleanup local staging theo lifecycle và đừng xem local cache là nguồn lưu trữ cuối.
-- Nếu chọn local staging, đo cả **copy time** vào tổng Job runtime, không chỉ thời gian `FlatFileItemReader` sau đó.
+- Shared source must be immutable or pinned by version/checksum.
+- Local temp paths must be uniquely named per `JobInstance + partition + attempt` with proper permissions.
+- Copy, **verify**, and only then let the reader open the local file; never read half-copied files.
+- If another worker retries the partition, it can re-copy the exact same source; checkpoints remain valid for identical byte contents.
+- Clean up local staging per lifecycle rules and never treat local cache as permanent storage.
+- When benchmarking local staging, include **copy time** in total job runtime—not just the subsequent `FlatFileItemReader` phase.
 
-## 13. Đo latency và throughput có hệ thống
+## 13. Measuring Latency and Throughput Systematically
 
-Một benchmark đúng nên giữ **dữ liệu, filesystem, số worker và trạng thái cache** càng rõ ràng càng tốt.
+A sound benchmark holds **dataset, filesystem, worker count, and cache state** explicit and controlled.
 
-### 13.1. Bộ chỉ số đề xuất
+### 13.1. Recommended Metrics
 
-| Metric | Vì sao cần |
+| Metric | Why it is needed |
 | --- | --- |
-| `file_open_duration_ms` P50/P95/P99 | Chi phí mở file, metadata RTT |
-| `file_stat_duration_ms` | Attribute lookup/cached metadata |
-| `file_close_duration_ms` | Chi phí close/flush |
-| `file_read_bytes_total` | Dung lượng thực đã đọc theo worker |
-| `file_read_throughput_mbps` | Năng lực đọc theo client và toàn filesystem |
-| `file_read_calls_total` | Phát hiện quá nhiều lời gọi nhỏ |
-| `storage_request_size_bytes` | Hiệu quả I/O size/read-ahead nếu quan sát được |
-| `storage_errors_total` theo loại | `ESTALE`, timeout, `EIO`, permission errors |
-| `worker_wait_on_storage_ms` | Đo thời gian chờ I/O so với CPU |
-| `shared_fs_metadata_ops_per_sec` | Giới hạn metadata backend |
-| `cache_hit_ratio` hoặc proxy phù hợp | So sánh cold/warm cache |
-| `executor_active_threads`/queue | Mức concurrency và backlog |
-| `StepExecution.readCount`/`writeCount` | Quan sát tiến độ batch |
-| `job_duration` và `partition_duration` | Phát hiện straggler/critical path |
-| `input_output_reconciliation_mismatch` | Kiểm tra tính đúng sau restart |
+| `file_open_duration_ms` P50/P95/P99 | File-open cost and metadata RTT |
+| `file_stat_duration_ms` | Attribute lookup / cached metadata |
+| `file_close_duration_ms` | Close/flush cost |
+| `file_read_bytes_total` | Actual bytes read per worker |
+| `file_read_throughput_mbps` | Client and aggregate filesystem read bandwidth |
+| `file_read_calls_total` | Detects excessive tiny read calls |
+| `storage_request_size_bytes` | I/O block/read-ahead efficiency where observable |
+| `storage_errors_total` by type | `ESTALE`, timeouts, `EIO`, permission errors |
+| `worker_wait_on_storage_ms` | Separates I/O wait from CPU work |
+| `shared_fs_metadata_ops_per_sec` | Metadata backend ceiling |
+| `cache_hit_ratio` or suitable proxy | Compares cold vs. warm cache |
+| `executor_active_threads` / queue | Concurrency and backlog |
+| `StepExecution.readCount`/`writeCount` | Tracks batch progress |
+| `job_duration` and `partition_duration` | Surfaces stragglers and critical path |
+| `input_output_reconciliation_mismatch` | Verifies correctness across restarts |
 
-Đây là **tên metric gợi ý**, không phải metric mặc định Spring Batch/OS/EFS đều phát ra đúng cùng tên. Có thể dùng Micrometer, OpenTelemetry, profiler, client-side filesystem telemetry, `iostat`/`nfsstat` hoặc monitoring của storage provider phù hợp. Luôn xác minh **đo được tầng nào**: Java duration không đồng nghĩa server-side I/O latency.
+These are **suggested metric names**, not exact built-in names emitted identically by Spring Batch, OSes, or EFS. Collect via Micrometer, OpenTelemetry, profilers, client filesystem telemetry, `iostat`/`nfsstat`, or storage provider monitoring. Always check **which layer you are measuring**: Java call duration is not pure server-side I/O latency.
 
-### 13.2. Bốn bài đo tách biệt
+### 13.2. Four Isolated Benchmark Suites
 
-1. **Metadata-only:** mở, stat, đóng nhiều file nhỏ theo quy tắc giống production, không đọc lớn.
-2. **Sequential read:** đọc các file lớn bằng reader/buffer thực tế, đo bytes/s và CPU.
-3. **Concurrent read:** lặp ở 1 → 2 → 4 → 8 → 16 workers, giữ tổng input không đổi.
-4. **End-to-end batch:** reader + processor + writer + JobRepository, có churn, queue và DB/API tải thực.
+1. **Metadata-only:** open, stat, and close many small files mirroring production naming without heavy reads.
+2. **Sequential read:** stream large files using your real reader/buffers; measure bytes/s and CPU.
+3. **Concurrent read:** sweep 1 → 2 → 4 → 8 → 16 workers over the exact same input.
+4. **End-to-end batch:** reader + processor + writer + `JobRepository` with real churn, queues, and DB/API load.
 
-Nếu chỉ đo `cp` hoặc `dd` một file lớn, bạn **chưa đo được** chi phí reader mở 200.000 files nhỏ hoặc latency của checkpoint và writer.
+Running `cp` or `dd` on one big file **never measures** opening 200,000 tiny files or checkpoint/writer latency.
 
-### 13.3. Ví dụ benchmark minh họa
+### 13.3. Illustrative Benchmark Table
 
-Giả sử job cần đọc **400 GB** từ shared filesystem. Các con số sau chỉ **giả định**:
+Suppose a job reads **400 GB** from a shared filesystem. Numbers below are **hypothetical**:
 
-| Local/remote workers | Tổng runtime | Throughput hiệu dụng | Quan sát |
+| Local/remote workers | Total runtime | Effective throughput | Observation |
 | ---: | ---: | ---: | --- |
-| 1 | 200 phút | ~33,3 MB/s | Baseline, metadata và parse |
-| 2 | 116 phút | ~57,5 MB/s | Tăng hiệu quả |
-| 4 | 69 phút | ~96,6 MB/s | Còn headroom |
-| 8 | 62 phút | ~107,5 MB/s | Backend storage gần trần |
-| 16 | 70 phút | ~95,2 MB/s | Contention, network và retry tăng |
+| 1 | 200 min | ~33.3 MB/s | Baseline, metadata and parsing |
+| 2 | 116 min | ~57.5 MB/s | Effective speedup |
+| 4 | 69 min | ~96.6 MB/s | Headroom remains |
+| 8 | 62 min | ~107.5 MB/s | Storage backend nears ceiling |
+| 16 | 70 min | ~95.2 MB/s | Contention, network waits, and retries rise |
 
-Ví dụ trên xem `MB` là đơn vị thập phân, lấy `400.000 MB / (runtime phút × 60)`. Nó không dự đoán kết quả của EFS hay NFS cụ thể. Nếu bạn chỉ nhìn CPU và thấy 16 worker sử dụng nhiều CPU hơn, có thể lầm tưởng scale tốt dù **job lâu hơn**.
+This example uses decimal MB (`400,000 MB / (runtime in minutes × 60)`). It does not predict real EFS or NFS numbers. Looking only at higher CPU usage at 16 workers can trick you into thinking scaling worked while **the job actually took longer**.
 
-### 13.4. Đo cold cache và warm cache
+### 13.4. Cold Cache vs. Warm Cache Measurement
 
-- Ghi rõ client đã mount bao lâu, đã đọc dataset này trước đó chưa.
-- Tránh so sánh lần **cold read** của một worker với lần **warm read** của tám workers.
-- Nếu muốn đo cold-cache đúng, cần phương pháp làm lạnh cache có kiểm soát và được phép, không phá cache production đang phục vụ ứng dụng khác.
-- Kiểm tra hiệu ứng read-ahead và filesystem client caching.
-- Lặp lại nhiều lượt, đo median/P95 và độ biến động.
-- Bổ sung một test ở **giờ cao điểm** khi shared storage cũng phục vụ các workload khác.
+- Record how long clients have been mounted and whether the dataset was read beforehand.
+- Avoid comparing a **cold read** on 1 worker against a **warm read** on 8 workers.
+- For true cold-cache tests, use an approved, controlled cache-clearing method—never flush production caches serving other apps.
+- Measure read-ahead and client caching effects.
+- Repeat runs and track median/P95 and variance.
+- Add a **peak-hour test** when shared storage also serves concurrent workloads.
 
-## 14. Nút thắt hay gặp và hướng xử lý
+## 14. Common Bottlenecks and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra/giải pháp |
+| Symptom | Possible cause | Investigation / fix |
 | --- | --- | --- |
-| File nhỏ mở rất lâu | Metadata RTT, hot directory, cache config | Group file nhỏ, đo open/close và directory ops |
-| File lớn đọc chậm liên tục | Bandwidth/IOPS, network, backend read quota | Sequential throughput, read sizes, cross-zone RTT |
-| Thêm worker nhưng tổng throughput không tăng | Shared filesystem hoặc DB/API đã bão hòa | Đo resource chung; giới hạn concurrency |
-| Worker chỉ fail ở node mới | Mount path/ACL/UID/GID, DNS, security group | So mount namespace và file identity |
-| File chưa upload xong đã đọc | Thiếu ready/seal protocol | Staging + publish + immutable manifest |
-| Restart đọc sai file | Listing thay đổi, partition name tái sử dụng | Pin input/version và partition identity |
-| Bị `ESTALE`/`EIO` giữa file | NFS failover, stale handle, network/storage | Phân loại lỗi, reopen đúng version, check checkpoint |
-| Output bị ghi lẫn | Hai partitions/attempts cùng file path | Partition-exclusive staging, fencing, publish gate |
-| Rename mất tính atomic | Khác filesystem, adapter không hỗ trợ | Same filesystem + ATOMIC_MOVE, hoặc version marker |
-| Queue tăng nhưng workers chờ I/O | Storage backend chậm | Backpressure, bounded executor, optimize I/O |
-| JobRepository chậm | Quá nhiều StepExecutions cho file nhỏ | Grouping, giảm partition count, metadata tuning |
-| Slow tail của vài partition | File sizes skew, unbalanced groups | LPT estimated cost, split file lớn an toàn |
+| Small files take ages to open | Metadata RTT, hot directory, cache config | Group small files; measure open/close and directory ops |
+| Large files stream slowly | Bandwidth/IOPS limits, network, backend read quota | Check sequential throughput, read sizes, cross-zone RTT |
+| Adding workers yields zero throughput gain | Shared filesystem or DB/API is saturated | Measure shared resources; cap concurrency |
+| Workers fail only on new nodes | Mount path/ACL/UID/GID, DNS, security groups | Compare mount namespaces and file identities |
+| Unfinished upload read prematurely | Missing ready/seal protocol | Staging + publish + immutable manifest |
+| Restart reads the wrong file | Directory listing shifted, partition names reused | Pin inputs/versions and partition identities |
+| `ESTALE`/`EIO` mid-file | NFS failover, stale handles, network/storage | Classify errors, reopen pinned version, verify checkpoint |
+| Corrupted/interleaved outputs | Two partitions/attempts share output path | Partition-exclusive staging, fencing, publish gate |
+| Rename loses atomicity | Cross-filesystem move or unsupported adapter | Same filesystem + `ATOMIC_MOVE`, or version markers |
+| Queue grows while workers wait on I/O | Slow storage backend | Backpressure, bounded executor, optimize I/O |
+| `JobRepository` slows down | Too many `StepExecution`s for tiny files | Group files, cut partition count, tune metadata DB |
+| Long tail on a few partitions | Skewed file sizes, unbalanced groups | LPT cost-based grouping, safely shard large files |
 
-**Khi nhiều hệ thống cùng chậm, đừng đổi nhiều biến một lúc.** Ví dụ tăng số worker, tăng DB pool, đổi NFS mount options và tăng chunk size cùng lúc sẽ làm benchmark khó diễn giải.
+**When multiple components slow down together, never change multiple variables at once.** Raising worker count, DB pool size, NFS mount options, and chunk size simultaneously makes benchmarks uninterpretable.
 
-## 15. Backpressure khi shared filesystem không theo kịp
+## 15. Backpressure When the Shared Filesystem Cannot Keep Up
 
-Nếu manager tạo 1.000 partition tasks nhanh hơn worker có thể mở và xử lý file, backlog ở executor/broker tăng. Nếu nhiều worker cùng tăng đọc, shared filesystem có thể overload, làm mỗi worker chậm hơn và phát sinh retry.
+If the manager queues 1,000 partition tasks faster than workers can open and process files, executor/broker backlogs swell. If workers pile on more concurrent reads, the shared filesystem overloads—slowing every worker and triggering retries.
 
-Một hệ thống ổn định phải có:
+A resilient system needs:
 
-- **Bounded producer/dispatch:** không submit vô hạn StepExecutions vào queue.
-- **Bounded concurrency:** giới hạn số file đang mở và số worker đang đọc đồng thời.
-- **Storage-aware admission:** nếu p95 open latency, read throughput hoặc error rate xấu đi, giảm concurrency hoặc pause job mới.
-- **Backoff** cho lỗi transient; không retry cùng lúc hàng nghìn metadata ops.
-- **Circuit breaker/stop** khi shared storage thực sự down; job giữ checkpoint và báo lỗi, không bỏ input.
-- **Monitoring** backlog age và actual completed partitions, không chỉ số task submitted.
+- **Bounded producer/dispatch:** never flood queues with unbounded `StepExecution`s.
+- **Bounded concurrency:** cap open file handles and concurrent reading workers.
+- **Storage-aware admission:** if p95 open latency, read throughput, or error rates degrade, throttle concurrency or pause new jobs.
+- **Backoff** on transient errors; never retry thousands of metadata ops in lockstep.
+- **Circuit breaker / stop** when shared storage is genuinely down; preserve checkpoints and fail cleanly rather than dropping inputs.
+- **Monitoring** backlog age and actual completed partitions—not just submitted task counts.
 
-### 15.1. Tình huống nhiều reader cùng mở một file?
+### 15.1. Multiple Readers Opening the Same File?
 
-Cùng một file bất biến có thể được nhiều reader mở để đọc, nhưng điều đó chưa chắc hiệu quả vì có thể cạnh tranh cache/network. **Tránh** hai partition xử lý trùng tập record nếu sink không có hợp đồng dedup. Cần tách ownership theo file hoặc record range đã kiểm chứng; shared read access không phải giấy phép xử lý trùng.
+Multiple readers can physically open the same immutable file, though cache/network contention may erase any gain. **Prevent** two partitions from processing overlapping record sets unless the sink enforces deduplication. Partition ownership strictly by file or verified record range; shared read permissions are not permission for duplicate processing.
 
-### 15.2. Retry và lỗi mạng
+### 15.2. Retries and Network Errors
 
-Một `IOException`/timeout khi đọc NFS có thể là transient, nhưng sau restart:
+An `IOException`/timeout reading NFS may be transient, yet on restart:
 
-1. File version/size/checksum phải vẫn đúng như manifest.
-2. Reader checkpoint/offset phải có khả năng tái tạo trên **đúng byte content**.
-3. Những chunk đã commit trước đó không bị tự rollback toàn step.
-4. Writer phải idempotent vì một số item có thể bị replay sau lỗi.
-5. Nếu file bị xóa, remount sang backend khác hoặc thay nội dung, **fail an toàn**, không đọc “file cùng tên mới nhất” rồi tiếp tục checkpoint cũ.
+1. File version, size, and checksum must still match the manifest.
+2. Reader checkpoints/offsets must reconstruct cleanly over **the exact same bytes**.
+3. Previously committed chunks do not automatically roll back across the whole step.
+4. Writers must be idempotent since items around the failure boundary may replay.
+5. If the file vanished, remounted to another backend, or changed contents, **fail safely**—never open the "latest file with that name" and resume an old checkpoint.
 
-Không mặc định mọi loại `IOException` đều retry được vô hạn. Retry `ESTALE`, permission denied hay disk full cần chính sách khác nhau và quan sát operation-specific.
+Never blindly retry every `IOException` forever. `ESTALE`, permission denied, and disk full require distinct policies and operation-level observability.
 
-## 16. Restart và kiểm chứng input/output trong môi trường shared
+## 16. Restart and Input/Output Verification in Shared Environments
 
-### 16.1. Ví dụ partition fail
+### 16.1. Partition Failure Example
 
 ```text
 JobInstance: sharedFileImportJob(manifestId=manifest-20261126-v1)
@@ -812,18 +812,18 @@ sharedFileWorkerStep:file-00001 -> COMPLETED
 sharedFileWorkerStep:file-00002 -> FAILED (NFS timeout)
 sharedFileWorkerStep:file-00003 -> COMPLETED
 
-Restart cùng JobInstance:
-- file-00001 và file-00003 thường không thực thi lại.
-- file-00002 được mở lại từ input pinned, checkpoint phù hợp.
-- Không quét lại folder để gán file mới cho file-00002.
-- Writer replay phải không tạo duplicate business rows.
+Restart same JobInstance:
+- file-00001 and file-00003 are normally not re-executed.
+- file-00002 is reopened from pinned input with matching checkpoint.
+- Do not rescan folder to assign a new file to file-00002.
+- Writer replay must not produce duplicate business rows.
 ```
 
-**Phân biệt restart và rerun:** restart là một `JobExecution` mới cho cùng `JobInstance` khi hợp lệ; tăng identifying `run.id` có thể tạo **JobInstance khác** và đọc lại toàn bộ input. Nếu input đã thay đổi không tương thích checkpoint, không “sửa” bằng cách rerun không kiểm soát; cần một recovery/correction workflow nghiệp vụ.
+**Distinguish restart vs. rerun:** a restart creates a new `JobExecution` under the same `JobInstance` when eligible; incrementing an identifying `run.id` creates a **different `JobInstance`** and re-reads all inputs. If inputs changed incompatibly with checkpoints, never "fix" it with an unguarded rerun—run a deliberate recovery/correction workflow.
 
-### 16.2. Đầu ra DB idempotent minh họa
+### 16.2. Illustrative Idempotent DB Output
 
-Với PostgreSQL có thể dùng business key để ngăn duplicate khi replay:
+In PostgreSQL, business keys prevent duplicates on replay:
 
 ```sql
 CREATE TABLE imported_invoice (
@@ -847,66 +847,66 @@ DO UPDATE SET
 WHERE imported_invoice.source_version < EXCLUDED.source_version;
 ```
 
-Điều kiện đúng nếu `source_version` có thứ tự đơn điệu trên từng record. Trường hợp payload khác nhau nhưng version giống nhau cần phát hiện/đối soát, không âm thầm lấy bản đến trước. Side effect HTTP/email/broker vẫn cần idempotency/outbox riêng; một DB transaction không tự bao trùm chúng.
+This predicate holds when `source_version` increases monotonically per record. Different payloads sharing the same version must be detected and reconciled rather than silently taking first-writer-wins. External HTTP/email/broker side effects still require dedicated idempotency/outbox mechanisms; one DB transaction does not cover them.
 
-### 16.3. Bốn phép đối soát bắt buộc
+### 16.3. Four Mandatory Reconciliations
 
-| Kiểm chứng | Ý nghĩa |
+| Verification | Meaning |
 | --- | --- |
-| Manifest entries vs processed source IDs | Mọi file dự kiến có được xử lý không |
-| Expected record counts vs output unique keys | Có thiếu/trùng record không |
-| Business totals/checksum vs sink | Kết quả có đúng nghiệp vụ không |
-| StepExecution/JobExecution statuses vs publish marker | Có publish file/dataset khi partition chưa xong không |
+| Manifest entries vs. processed source IDs | Were all expected files processed? |
+| Expected record counts vs. output unique keys | Are any records missing or duplicated? |
+| Business totals/checksums vs. sink | Are results domain-accurate? |
+| `StepExecution`/`JobExecution` statuses vs. publish marker | Was anything published while a partition was incomplete? |
 
-Không chỉ dựa vào `readCount`/`writeCount` của Spring Batch để kết luận no duplicates: một item có thể bị xử lý lại sau crash, còn sink phải bảo vệ uniqueness theo nghiệp vụ.
+Never rely solely on Spring Batch's `readCount`/`writeCount` to claim zero duplicates: items can replay after crashes, so the sink must enforce business uniqueness.
 
-## 17. Security, quyền truy cập và isolation
+## 17. Security, Access Control, and Isolation
 
-Shared filesystem giúp chia sẻ dữ liệu nhưng cũng mở rộng **phạm vi tác động của một worker bị lỗi hoặc bị xâm nhập**.
+A shared filesystem simplifies data sharing while expanding the **blast radius of a buggy or compromised worker**.
 
-- Input directory nên là **read-only** đối với workers; producer có quyền ghi vào staging/ready theo quy trình.
-- Output staging là vùng có **ownership theo batch/partition**, tránh mọi worker có quyền ghi mọi output.
-- Kiểm tra UID/GID/ACL, SMB share credentials, NFS export policies, mount options và service identity.
-- Không lưu password, access token, secret mount credentials trong `ExecutionContext`/`JobParameters`.
-- Chặn path traversal (`..`), symlink escape, đường dẫn absolute từ nguồn không tin cậy và names có ký tự đặc biệt.
-- Dùng TLS/in-transit encryption hoặc network isolation phù hợp provider; không giả định NFS/SMB đã mã hóa trên mọi cấu hình.
-- Log file identity/partition ID ở mức cần thiết; tránh full path chứa tenant/PII nếu không có nhu cầu audit.
-- Thiết kế retention rõ: không xóa snapshot cũ khi JobInstance còn `FAILED` có thể restart.
-- Trong multi-tenant deployment, kiểm tra isolation tại tầng mount/ACL/sink, không coi mỗi partition ID là một chính sách bảo mật.
+- Input directories should be **read-only** for workers; producers hold write access to staging/ready per workflow.
+- Output staging should enforce **batch/partition ownership**, preventing any worker from overwriting arbitrary outputs.
+- Verify UID/GID/ACLs, SMB share credentials, NFS export policies, mount options, and service identities.
+- Never store passwords, access tokens, or mount secrets in `ExecutionContext`/`JobParameters`.
+- Block path traversal (`..`), symlink escapes, untrusted absolute paths, and special-character filenames.
+- Use TLS/in-transit encryption or network isolation per provider; never assume NFS/SMB encrypts traffic by default.
+- Log file identity/partition ID only as needed; omit full paths carrying tenant names or PII unless auditing requires them.
+- Enforce clear retention: never purge old snapshots while a `FAILED` `JobInstance` might restart.
+- In multi-tenant deployments, enforce isolation at mount/ACL/sink layers—never treat a partition ID as a security boundary.
 
-**Kubernetes PVC `ReadWriteMany` chỉ mô tả access mode được volume/provider hỗ trợ**, không tự bảo đảm NFS latency thấp, lock semantics hoặc identical mount paths trong mọi manifest. Chọn CSI driver, vùng mạng và resource quota theo hệ thống thật.
+**A Kubernetes `ReadWriteMany` PVC declares only the volume/provider access mode**—it does not guarantee low NFS latency, lock semantics, or identical mount paths across pods. Choose CSI drivers, network zones, and resource quotas to fit real workloads.
 
-## 18. Test plan: chứng minh shared filesystem chịu được tải và restart
+## 18. Test Plan: Proving the Shared Filesystem Handles Load and Restarts
 
-| Test | Cách gây lỗi/tải | Kỳ vọng |
+| Test | Load / failure injection | Expected outcome |
 | --- | --- | --- |
-| Nhiều file nhỏ | 100.000 file 10 KB, tăng worker 1→16 | Metadata ops/latency được đo; không thiếu file |
-| Ít file lớn | 10 file 10 GB, đọc tuần tự và song song | Throughput và saturation rõ |
-| Cold vs warm cache | Lặp benchmark có kiểm soát | Không nhầm cached result với storage thật |
-| Same mount namespace | Mở cùng relative ID ở 3 worker nodes | Size/checksum/version trùng |
-| Wrong mount path | Một pod mount share ở path khác | Preflight fail rõ, không đọc local file sai |
-| Writer đang upload | Delay `close/rename` của producer | Reader không đọc file trước ready/seal |
-| File đổi sau seal | Thay input trên một node | Mismatch được chặn hoặc đọc pinned immutable version |
-| Fail NFS giữa reader | Network drop/forced unmount trong test | Step fail/retry có giới hạn, restart đúng snapshot |
-| `ESTALE`/file deleted | Detach/rename input đang dùng | Không silent skip; incident và phục hồi đúng version |
-| Worker crash sau commit | Kill sau DB commit trước metadata/reply | Sink không duplicate sau restart |
-| Concurrent output attempts | Hai workers cùng partition ID | Không publish hai artifact trái nhau |
-| Atomic move unsupported | Từ local temp sang shared mount | Fail đúng, không tự copy+delete rồi tuyên bố atomic |
-| JobRepository reboot | DB metadata tạm mất kết nối | Không tự đánh dấu success sai |
-| 1.000 partitions, queue 16 | Submit load vượt executor | Rejection được xử lý, không mất task |
-| Multiple nodes/AZ | So latency các node khác zone | Phát hiện network RTT hoặc throughput skew |
-| Rolling deploy | Worker mới và cũ cùng quãng thời gian | Metadata/reader checkpoint tương thích |
+| Many small files | 100,000 × 10 KB files, sweep 1→16 workers | Metadata ops/latency measured; zero missed files |
+| Few large files | 10 × 10 GB files, sequential and parallel | Clear throughput and saturation curves |
+| Cold vs. warm cache | Controlled repeat benchmarks | Cached runs never mistaken for cold storage |
+| Shared mount namespace | Open same relative ID on 3 worker nodes | Sizes/checksums/versions match |
+| Wrong mount path | Mount share at wrong path on one pod | Preflight fails cleanly; never reads wrong local file |
+| Producer mid-upload | Delay producer `close/rename` | Readers never touch files before ready/seal |
+| File modified after seal | Alter input on one node | Mismatch blocked, or pinned immutable version read |
+| NFS drop mid-read | Network drop / forced unmount in test | Bounded fail/retry; clean restart on snapshot |
+| `ESTALE` / deleted file | Detach/rename active input | No silent skip; incident raised, recovers right version |
+| Worker crash after commit | Kill after DB commit before metadata/reply | Zero sink duplicates after restart |
+| Concurrent output attempts | Two workers run same partition ID | Never publish two conflicting artifacts |
+| Unsupported atomic move | Local temp to shared mount | Fails cleanly; never copies+deletes while claiming atomic |
+| `JobRepository` reboot | Transient metadata DB disconnect | Never emits false success |
+| 1,000 partitions, queue 16 | Burst load exceeds executor | Rejections handled cleanly; zero lost tasks |
+| Multi-node / multi-AZ | Compare latency across zones | Exposes network RTT or throughput skew |
+| Rolling deploy | Mixed old/new workers briefly coexist | Metadata/reader checkpoints stay compatible |
 
-### 18.1. Tách thử nghiệm correctness khỏi performance
+### 18.1. Separate Correctness from Performance Testing
 
-Một test 100.000 file có thể pass về throughput nhưng vẫn bỏ sót 10 file vì producer công bố quá sớm. Một test restart có thể `COMPLETED` nhưng output bị duplicate. Vì vậy cần **hai bộ assertions**:
+A 100,000-file run can hit throughput targets while silently dropping 10 files published prematurely. A restart test can finish `COMPLETED` with duplicated output rows. Require **two assertion suites**:
 
-- **Performance:** throughput, p95 latency, CPU, open handles, queue depths, storage IOPS, job duration.
-- **Correctness:** file IDs/versions, record IDs, totals, no duplicate business effects, StepExecution mapping, publish marker.
+- **Performance:** throughput, p95 latency, CPU, open handles, queue depth, storage IOPS, job duration.
+- **Correctness:** file IDs/versions, record IDs, totals, zero duplicate business effects, `StepExecution` mapping, publish markers.
 
-**Chỉ đánh dấu PASS khi cả hai nhóm đạt ngưỡng đã định nghĩa**, hoặc ghi rõ một kết quả chưa kiểm chứng.
+**Declare `PASS` only when both groups meet thresholds**, or explicitly mark unverified dimensions.
 
-### 18.2. Mẫu benchmark có thể tái lập
+### 18.2. Reproducible Benchmark Template
 
 ```text
 Scenario: shared-fs-small-files-cold-cache
@@ -930,168 +930,168 @@ Validation:
   no missing/duplicate business records
 ```
 
-Với output thật, mỗi lượt benchmark dùng **isolated business batch/version** hoặc sandbox sink để không tự gây trùng dữ liệu giữa các lượt đo. Không chạy benchmark phá cache hoặc inject lỗi vào storage production đang phục vụ workload khác.
+With real sinks, isolate each benchmark run using a **separate `businessBatch`/version** or sandbox sink so runs never pollute each other with duplicates. Never run cache-flushing or fault-injection benchmarks on shared production storage serving live workloads.
 
-## 19. Runbook khi shared filesystem chậm hoặc lỗi
+## 19. Runbook When the Shared Filesystem Slows Down or Fails
 
-### Bước 1 — Xác định dấu hiệu
+### Step 1 — Identify the Symptoms
 
-Job chậm toàn bộ hay chỉ một vài partition? `file_open_duration` tăng hay `read throughput` giảm? Có error `EIO/ESTALE` hay DB writer chậm? Ghi lại time window, batch ID và worker nodes.
+Is the entire job slow or only a few partitions? Did `file_open_duration` spike or `read throughput` drop? Are there `EIO`/`ESTALE` errors or slow DB writes? Record the time window, batch ID, and worker nodes.
 
-### Bước 2 — Xác minh shared mount thực sự đúng
+### Step 2 — Verify the Shared Mount Is Truly Shared
 
-Trên các workers liên quan, kiểm tra namespace/export identity, mount path, permissions, network route và cùng file version. **Đừng chỉ nhìn path string giống nhau**.
+Across affected workers, verify namespace/export identity, mount paths, permissions, network routes, and exact file versions. **Never judge by matching path strings alone.**
 
-### Bước 3 — Phân loại bottleneck
+### Step 3 — Classify the Bottleneck
 
-- Metadata ops bottleneck: nhiều file nhỏ, open/close/stat thường xuyên.
-- Data throughput bottleneck: file lớn, network/backend IOPS.
-- Hot directory hoặc lock contention: create/rename/list quá nhiều.
-- Downstream bottleneck: DB/API nhanh chậm độc lập với storage.
-- Queue/dispatch bottleneck: quá nhiều StepExecutions/threads đang chờ.
+- Metadata ops bottleneck: many small files, heavy open/close/stat traffic.
+- Data throughput bottleneck: large files, network or backend IOPS saturation.
+- Hot directory or lock contention: excessive create/rename/list calls.
+- Downstream bottleneck: DB/API slowing down independently of storage.
+- Queue/dispatch bottleneck: excessive `StepExecution`s or queued threads.
 
-### Bước 4 — Hạn chế khuếch đại sự cố
+### Step 4 — Contain Blast Radius
 
-Tạm dừng job mới khi storage đang lỗi, giảm worker concurrency nếu retries/IOPS tăng quá tải; không restart đồng loạt hàng nghìn partitions. Giữ snapshot và metadata để có thể phục hồi.
+Pause new jobs while storage is degraded; lower worker concurrency if retries/IOPS spiral; avoid restarting thousands of partitions in one burst. Preserve snapshots and metadata for recovery.
 
-### Bước 5 — Xác định trạng thái đã commit
+### Step 5 — Determine Committed State
 
-Tra `JobRepository` và sink, phân biệt StepExecution `COMPLETED`, `FAILED`, `STARTED` mồ côi và file output đã publish. Nếu worker cũ còn chạy, quiesce/fence trước khi restart để tránh hai generations ghi trùng.
+Inspect `JobRepository` and sinks; separate `COMPLETED`, `FAILED`, orphaned `STARTED` `StepExecution`s, and published outputs. If old workers may still be running, quiesce/fence before restarting to prevent dual-generation writes.
 
-### Bước 6 — Phục hồi theo version
+### Step 6 — Recover by Version
 
-Khôi phục đúng input immutable và mount/backend, test có thể mở file từ **worker node thật**. Chỉ restart cùng JobInstance khi checkpoint/partition mapping tương thích; nếu đầu vào không còn đúng version, cần correction/rerun có chủ đích.
+Restore exact immutable inputs and mounts/backends, verifying file opens from **an actual worker node**. Restart the same `JobInstance` only when checkpoints and partition mappings match; if input versions changed, execute an intentional correction/rerun.
 
-### Bước 7 — Đối soát sau phục hồi
+### Step 7 — Reconcile After Recovery
 
-Kiểm tra source file IDs/record counts, business output unique keys, totals, trạng thái mọi partitions và published artifacts. Không kết luận chỉ vì số lỗi NFS giảm hoặc JobExecution chuyển `COMPLETED`.
+Verify source file IDs/record counts, unique output keys, totals, every partition's status, and published artifacts. Never close an incident merely because NFS errors dropped or `JobExecution` flipped to `COMPLETED`.
 
-### Bước 8 — Cải thiện cấu hình
+### Step 8 — Tune Configuration
 
-Dựa trên số đo, chọn grouping file nhỏ, read-ahead/buffering, local staging, mount/network topology phù hợp, worker pool giới hạn hoặc storage service có quota cao hơn. Ghi lại benchmark trước/sau để tránh tối ưu sai nút thắt.
+Grounded in measurements, apply small-file grouping, read-ahead/buffering, local staging, mount/network topology fixes, bounded worker pools, or higher-quota storage tiers. Record before/after benchmarks so you do not optimize the wrong bottleneck.
 
-## 20. Case study: 120.000 file CSV trên NFS
+## 20. Case Study: 120,000 CSV Files on NFS
 
-Một nền tảng bán lẻ tạo **120.000 CSV files** ban đêm, trung bình 20 KB/file, tổng khoảng **2,4 GB**. Trước đây một JVM xử lý tuần tự hoàn tất trong 75 phút. Nhóm triển khai remote partitioning với 12 worker pods cùng mount NFS. Sau thay đổi job chạy **90 phút** dù CPU còn rảnh.
+A retail platform produces **120,000 CSV files** nightly averaging 20 KB each (~**2.4 GB** total). Previously, one sequential JVM finished in 75 minutes. The team deployed remote partitioning with 12 worker pods mounting NFS. Afterward, the job took **90 minutes** despite idle CPU.
 
-### 20.1. Điều tra
+### 20.1. Investigation
 
-- Mỗi file trở thành một `StepExecution`; metadata JobRepository rất nhiều.
-- Mỗi worker liên tục `stat/open/close` những file nhỏ, nhiều round trips tới NFS.
-- Các pods cùng truy cập một thư mục lớn đang có producer upload.
-- `gridSize(12)` không tự gộp 120.000 files thành 12 groups.
-- Một vài file đang ghi dở bị reader mở, gây parse errors/retries.
+- Each file became a `StepExecution`, bloating `JobRepository` metadata.
+- Every worker continuously ran `stat/open/close` on tiny files, causing heavy NFS round trips.
+- Pods all hit one massive directory while producers were still uploading.
+- `gridSize(12)` did not bundle 120,000 files into 12 groups.
+- Several in-progress files were opened mid-upload, triggering parse errors and retries.
 
-### 20.2. Cải tiến
+### 20.2. Improvements
 
-1. Producer ghi staging, kiểm tra checksum/record count và publish một manifest bất biến khi hết upload.
-2. Chia 120.000 file thành các **nhóm công việc** có tổng estimated cost gần nhau, ví dụ **240 groups** để thử nghiệm; nhóm vẫn chứa nhiều files.
-3. `Partitioner` sinh 240 contexts nhỏ chỉ chứa `manifestId/groupId`; reader group mở file theo thứ tự bất biến và checkpoint được kiểm chứng.
-4. Worker pods cùng một shared mount namespace, có quyền read-only trên input; path resolution được preflight.
-5. Giữ mức worker concurrency **4, 8, 12** để benchmark; không giả định 12 luôn nhanh nhất.
-6. Theo dõi `open/close P95`, metadata ops/s, NFS network bytes, CPU/GC, JobRepository updates và throughput thực.
-7. Cân nhắc bundle file upstream thành những file lớn hơn khi format/pipeline cho phép, để giảm metadata overhead.
-8. Writer idempotent theo business key; output staging riêng và publish sau toàn job, không để consumer thấy file chưa hoàn tất.
-9. Test NFS timeout, worker kill, restart cùng manifest và file version.
-10. Chỉ scale thêm khi metric cho thấy CPU/worker processing là bottleneck còn shared filesystem có headroom.
+1. Producers write to staging, validate checksums/record counts, and publish an immutable manifest once uploads finish.
+2. Bundle the 120,000 files into **work groups** of balanced estimated cost—for example, **240 groups** as a starting point, each holding multiple files.
+3. `Partitioner` emits 240 compact contexts holding `manifestId/groupId`; group readers open files in fixed order with verified checkpoints.
+4. Worker pods share one mount namespace with read-only input permissions and preflighted path resolution.
+5. Benchmark worker concurrency at **4, 8, and 12** rather than assuming 12 is always fastest.
+6. Monitor `open/close P95`, metadata ops/s, NFS network bytes, CPU/GC, `JobRepository` writes, and actual throughput.
+7. Consider bundling files upstream into larger shards where formats/pipelines allow, trimming metadata overhead.
+8. Make writers idempotent by business key; isolate output staging and publish only batch-wide so consumers never read partial outputs.
+9. Test NFS timeouts, worker kills, and restarts with the exact manifest and file versions.
+10. Scale out further only when metrics prove CPU/worker processing is the bottleneck and the shared filesystem has headroom.
 
-### 20.3. Kết quả mong đợi
+### 20.3. Expected Outcome
 
-Không dự đoán “240 groups chắc chắn cho runtime X phút”; hiệu quả phụ thuộc network, filesystem server, cache, chi phí parser và DB writer. Mục tiêu có thể kiểm chứng là **ít StepExecutions/open calls hơn, thấp hơn về metadata overhead, không đọc file dở và restart an toàn**.
+Do not promise "240 groups will definitely finish in X minutes"—actual speed depends on network, filesystem server, caching, parser cost, and DB writer capacity. The verifiable targets are **fewer `StepExecution`s and open calls, lower metadata overhead, zero partial-file reads, and safe restarts**.
 
-## 21. Những hiểu lầm thường gặp
+## 21. Common Misconceptions
 
-| Nhận định | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Shared filesystem có nghĩa tốc độ như local SSD.” | Remote storage có RTT, quota và backend contention riêng. |
-| “Nhiều worker luôn làm shared FS nhanh hơn.” | Có thể nhanh hơn tới một ngưỡng rồi bão hòa hoặc chậm lại. |
-| “Cùng path string thì chắc chắn cùng file.” | Mount path có thể trỏ backend khác hoặc không mount. |
-| “NFS luôn lập tức nhìn thấy mọi write từ node khác.” | Cache/close-to-open và thời điểm producer seal phải được xét. |
-| “Queue lớn giúp hết latency.” | Queue chỉ che backlog, không tăng I/O throughput. |
-| “Một file nhỏ = một partition là tối ưu.” | Open/metadata và StepExecution overhead có thể áp đảo payload. |
-| “`gridSize(4)` tự gộp 100.000 file thành bốn groups.” | Không; Partitioner/manifest quyết định số logical partitions. |
-| “`@StepScope` làm mọi shared singleton thread-safe.” | Scope theo StepExecution; writer/processor dùng chung vẫn phải an toàn. |
-| “FileSystemResource tự đọc được mọi URI cloud object.” | Không; cần resource/SDK đúng storage protocol. |
-| “Rename luôn atomic khi chuyển từ local sang shared mount.” | Cross-filesystem move không bảo đảm atomic. |
-| “`ATOMIC_MOVE` thành công tức dữ liệu bền vững sau mất điện.” | Atomic visibility và durability là hai vấn đề khác nhau. |
-| “File đã được liệt kê là đã upload xong.” | Cần ready/seal/manifest, không chỉ directory listing. |
-| “Restart có thể quét lại file mới nhất.” | Mapping partition/checkpoint có thể thay đổi. |
-| “File size giống nhau nghĩa nội dung không đổi.” | Cần fingerprint/version hoặc nguồn thực sự immutable. |
-| “Tính checksum cả file ở mỗi restart miễn phí.” | Có thể thêm lượt đọc cực lớn, ảnh hưởng I/O. |
-| “File output mỗi partition tự tránh race khi redelivery.” | Hai attempts của cùng partition vẫn có thể ghi cùng path. |
-| “Warm cache benchmark thể hiện throughput production.” | Phải đo cold/warm và peak resource contention. |
-| “Job COMPLETED nghĩa file output không trùng.” | Cần kiểm chứng business totals, ownership và publish. |
-| “Thêm pods sẽ giải quyết metadata server bottleneck.” | Thường chỉ tăng metadata request rate và contention. |
+| "A shared filesystem runs at local SSD speed." | Remote storage has its own RTT, quotas, and backend contention. |
+| "More workers always speed up a shared FS." | Speeds up to a threshold, then saturates or slows down. |
+| "Identical path strings mean the exact same file." | Mount paths can point to different backends or unmounted local disks. |
+| "NFS immediately shows every write from other nodes." | Caching, close-to-open semantics, and producer sealing timing all matter. |
+| "Bigger queues fix latency." | Queues only hide backlogs; they add zero I/O throughput. |
+| "One tiny file = one partition is optimal." | Open/metadata and `StepExecution` overhead can dwarf payload work. |
+| "`gridSize(4)` groups 100,000 files into four groups." | No; the `Partitioner`/manifest determines logical partitions. |
+| "`@StepScope` makes shared singletons thread-safe." | Scoped per `StepExecution`; shared writers/processors still must be thread-safe. |
+| "`FileSystemResource` reads any cloud object URI." | No; use storage-protocol-appropriate resources/SDKs. |
+| "Renames from local to shared mount are atomic." | Cross-filesystem moves are not guaranteed atomic. |
+| "`ATOMIC_MOVE` succeeding means data survives power loss." | Atomic visibility and crash durability are distinct guarantees. |
+| "A file appearing in listing means upload finished." | Require ready/seal/manifest signals, not bare directory listings. |
+| "Restarts can rescan for the latest files." | Partition and checkpoint mappings may shift. |
+| "Identical file sizes mean unchanged contents." | Require fingerprints/versions or truly immutable sources. |
+| "Hashing entire files on every restart is free." | Adds full extra read passes that hurt I/O. |
+| "Per-partition output files prevent races on redelivery." | Two attempts for the same partition still target the same path. |
+| "Warm-cache benchmarks represent production throughput." | Measure cold/warm caches and peak contention. |
+| "Job `COMPLETED` means outputs have no duplicates." | Verify business totals, ownership, and publication gates. |
+| "Adding pods fixes a metadata-server bottleneck." | Usually increases metadata request rate and contention. |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Có 100.000 file, chi phí open/close/metadata trung bình 8 ms/file. Nếu các thao tác diễn ra tuần tự, tổng chi phí xấp xỉ bao nhiêu?
+**Question 1.** You have 100,000 files with an average open/close/metadata cost of 8 ms per file. If executed sequentially, roughly how long does that overhead take?
 
-*Gợi ý:* `100.000 × 0,008 s = 800 s ≈ 13,3 phút`, chưa kể đọc payload và xử lý.
+*Hint:* `100,000 × 0.008 s = 800 s ≈ 13.3 minutes`, before reading payload bytes or processing records.
 
-**Câu 2.** Manager tạo context `/data/a.csv`, worker ở một pod khác cũng có đường dẫn `/data/a.csv`. Như vậy đã chắc chắn đọc đúng file chưa?
+**Question 2.** The manager puts `/data/a.csv` in context, and a worker pod also has `/data/a.csv`. Is it guaranteed to read the right file?
 
-*Gợi ý:* Chưa; phải kiểm tra mount/export identity, nội dung và quyền. Hai path giống nhau vẫn có thể trỏ hai backend khác.
+*Hint:* No; verify mount/export identity, contents, and permissions. Two identical paths can point to different backends.
 
-**Câu 3.** Khi tăng worker từ 8 lên 16, tổng throughput giảm và file-open P95 tăng. Điều đó gợi ý bottleneck nào?
+**Question 3.** Scaling workers from 8 to 16 lowers aggregate throughput and raises file-open P95. What bottleneck does that suggest?
 
-*Gợi ý:* Metadata/network/shared filesystem saturation hoặc contention, cần đo cùng DB/API trước khi kết luận.
+*Hint:* Metadata, network, or shared filesystem saturation/contention—check DB/APIs alongside storage before concluding.
 
-**Câu 4.** Producer đang ghi file `orders.csv` và worker thấy file xuất hiện trong listing. Có nên đọc ngay?
+**Question 4.** A producer is writing `orders.csv` and a worker sees it in a directory listing. Should the worker read it immediately?
 
-*Gợi ý:* Không; phải chờ protocol publish/ready, xác minh file hoàn tất và manifest bất biến.
+*Hint:* No; wait for the publish/ready protocol, verify completion, and read from an immutable manifest.
 
-**Câu 5.** `Files.move(temp, final, ATOMIC_MOVE)` giữa local SSD và NFS có chắc atomic không?
+**Question 5.** Is `Files.move(temp, final, ATOMIC_MOVE)` between a local SSD and NFS guaranteed atomic?
 
-*Gợi ý:* Không. Provider có thể ném `AtomicMoveNotSupportedException`; cần kiểm tra same filesystem và thiết kế publish khác khi không hỗ trợ.
+*Hint:* No. The provider can throw `AtomicMoveNotSupportedException`; verify same-filesystem rules and design a fallback publish mechanism when unsupported.
 
-**Câu 6.** Một worker bị NFS timeout, StepExecution `FAILED`. Trước khi restart cần giữ nguyên những gì?
+**Question 6.** A worker hits an NFS timeout and `StepExecution` fails (`FAILED`). What must remain unchanged before restarting?
 
-*Gợi ý:* JobInstance identifying params, manifest, partition names, file content/version, reader checkpoint và writer idempotency.
+*Hint:* `JobInstance` identifying parameters, manifest, partition names, file content/version, reader checkpoints, and writer idempotency.
 
-**Câu 7.** Vì sao copy 500 GB từ shared FS xuống local SSD có thể làm một job đọc tuần tự **chậm hơn**?
+**Question 7.** Why can copying 500 GB from a shared FS to local SSD make a single-pass sequential job **slower**?
 
-*Gợi ý:* Copy thêm một lượt I/O/network; nếu reader chỉ đọc một lần và không bị latency bottleneck đáng kể, lợi ích local read không bù chi phí copy.
+*Hint:* Copying adds an entire extra network/I/O pass; if the reader streams sequentially once without heavy metadata/seek latency, local read speedups may not repay copy time.
 
-## 23. Checklist trước production
+## 23. Pre-Production Checklist
 
-- [ ] Đã xác nhận shared filesystem type/protocol, backend và mount namespace của mọi worker.
-- [ ] Worker thực sự mở đúng cùng file ID/version; không chỉ so sánh path string.
-- [ ] Có file-ready/seal protocol, manifest bất biến và source retention cho restart.
-- [ ] Kiểm tra symlink/path traversal, ACL, UID/GID và input read-only policies.
-- [ ] Có số đo open/stat/close latency, sequential throughput, storage errors và p95/p99.
-- [ ] Đã tách benchmark cold cache/warm cache, một worker và nhiều workers.
-- [ ] Đã xác định bottleneck metadata hay data transfer hay CPU/DB writer.
-- [ ] `Partitioner` tạo stable partition IDs và không scan lại folder lúc restart.
-- [ ] `ExecutionContext` nhỏ, không chứa secret hoặc raw payload lớn.
-- [ ] `@StepScope` reader theo worker StepExecution, checkpoint được kiểm chứng.
-- [ ] Với nhiều file nhỏ, đã xem xét grouping và overhead JobRepository.
-- [ ] Với file lớn, có giải pháp chia theo record/block hợp lệ hoặc streaming tuần tự.
-- [ ] Executor/dispatch có giới hạn; khi queue đầy không discard work units.
-- [ ] Đã tính tổng concurrency trên nhiều pods/jobs và storage connection quota.
-- [ ] Worker writer dùng output riêng; retry/redelivery không ghi đè cùng staging path thiếu kiểm soát.
-- [ ] Publish output chỉ sau close, validate, reconcile và atomic mechanism đã được kiểm chứng.
-- [ ] Không giả định cross-filesystem move là atomic hay rename đồng nghĩa durable.
-- [ ] Local staging nếu dùng có verify/copy time/cleanup và restart protocol rõ.
-- [ ] Đã test input thay đổi, NFS timeout, stale file handles, worker crash và mount path sai.
-- [ ] Có metrics network RTT/storage IOPS/metadata throughput, resource headroom và errors.
-- [ ] Có runbook quiesce workers, đối soát, phục hồi đúng file version và restart cùng JobInstance.
-- [ ] Đã đối soát source IDs, unique outputs và business totals trước publish.
-- [ ] Không thay đổi mount options/cache strategy khi chưa benchmark và tham khảo tài liệu provider.
+- [ ] Verified shared filesystem type/protocol, backend, and mount namespace across all workers.
+- [ ] Confirmed workers open the exact same file ID/version, not merely matching path strings.
+- [ ] File-ready/seal protocol, immutable manifest, and retention for restarts are in place.
+- [ ] Guarded against symlinks/path traversal, checked ACLs, UID/GID, and read-only input mounts.
+- [ ] Measured open/stat/close latency, sequential throughput, storage errors, and p95/p99.
+- [ ] Benchmarked cold cache vs. warm cache, single worker vs. multiple workers.
+- [ ] Identified whether the bottleneck is metadata, data transfer, CPU, or DB writer.
+- [ ] `Partitioner` emits stable partition IDs and never rescans folders on restart.
+- [ ] `ExecutionContext` stays small without secrets or large raw payloads.
+- [ ] `@StepScope` readers scoped per worker `StepExecution` with verified checkpoints.
+- [ ] For many small files, evaluated grouping and `JobRepository` overhead.
+- [ ] For large files, implemented valid record/block splitting or clean sequential streaming.
+- [ ] Bounded executor/dispatch queues; full queues never silently drop work units.
+- [ ] Accounted for aggregate concurrency across pods/jobs against storage connection quotas.
+- [ ] Worker writers use isolated outputs; retries/redeliveries cannot overwrite the same staging path unchecked.
+- [ ] Output publication runs only after closing, validating, reconciling, and verified atomic steps.
+- [ ] Never assumed cross-filesystem moves are atomic or renames imply crash durability.
+- [ ] If local staging is used, copy verification, copy duration, cleanup, and restart rules are explicit.
+- [ ] Tested mutated inputs, NFS timeouts, stale file handles, worker crashes, and wrong mount paths.
+- [ ] Metrics track network RTT, storage IOPS, metadata throughput, resource headroom, and errors.
+- [ ] Runbook covers quiescing workers, reconciling, restoring exact file versions, and restarting the same `JobInstance`.
+- [ ] Reconciled source IDs, unique outputs, and business totals before publishing.
+- [ ] Never altered mount options or caching strategies without benchmarking and checking provider docs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning, `PartitionHandler` và worker `StepExecution`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cấu hình StepBuilder, partitioning và concurrency.
-- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và `stepExecutionContext`.
-- [Spring Batch — Flat File ItemReaders and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` và cách đọc file.
-- [Spring Batch — MultiResourcePartitioner API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): một resource/partition, `gridSize` bị bỏ qua.
-- [Spring Batch — Restarting a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`/`ExecutionContext` và restart.
-- [AWS EFS — Performance Tips](https://docs.aws.amazon.com/efs/latest/ug/performance-tips.html): tác động của file operation latency, file nhỏ và metadata cache.
-- [AWS EFS — Performance Specifications](https://docs.aws.amazon.com/efs/latest/ug/performance.html): latency, IOPS, throughput và các giới hạn cấu hình.
-- [Java 17 Files.move API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `ATOMIC_MOVE`, yêu cầu provider và exception.
-- [Linux NFS — nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html): mount behavior, cache/attribute consistency và NFS client semantics.
-- [Linux NFS — nfsstat(8)](https://man7.org/linux/man-pages/man8/nfsstat.8.html): quan sát thống kê NFS client/server.
-- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): access modes, PVC và storage provisioning.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning, `PartitionHandler`, and worker `StepExecution`.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): `StepBuilder` configuration, partitioning, and concurrency.
+- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and `stepExecutionContext`.
+- [Spring Batch — Flat File ItemReaders and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` and file reading mechanics.
+- [Spring Batch — MultiResourcePartitioner API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): one resource per partition, `gridSize` ignored.
+- [Spring Batch — Restarting a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`/`ExecutionContext` and restarts.
+- [AWS EFS — Performance Tips](https://docs.aws.amazon.com/efs/latest/ug/performance-tips.html): impact of file operation latency, small files, and metadata caching.
+- [AWS EFS — Performance Specifications](https://docs.aws.amazon.com/efs/latest/ug/performance.html): latency, IOPS, throughput, and configuration limits.
+- [Java 17 Files.move API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `ATOMIC_MOVE`, provider requirements, and exceptions.
+- [Linux NFS — nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html): mount behavior, cache/attribute consistency, and NFS client semantics.
+- [Linux NFS — nfsstat(8)](https://man7.org/linux/man-pages/man8/nfsstat.8.html): inspecting NFS client/server statistics.
+- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): access modes, PVCs, and storage provisioning.
 
-**Điểm cần nhớ:** shared filesystem giúp nhiều Spring Batch workers truy cập **cùng tập file**, nhưng latency của metadata operations, cache/network, shared I/O quota và quy tắc publish/restart có thể là giới hạn thực. Hãy **chốt manifest bất biến, xác minh mount identity, dùng reader riêng theo StepExecution, group file nhỏ, bảo vệ output bằng staging/publish và đo p95 open latency lẫn throughput tổng**. Chỉ tăng worker hoặc đổi loại storage sau khi xác định đúng bottleneck và đã kiểm thử dữ liệu không mất/trùng khi lỗi mạng hoặc restart.
+**Key takeaway:** a shared filesystem lets multiple Spring Batch workers access **the same set of files**, yet metadata operation latency, caching/network overhead, shared I/O quotas, and publish/restart semantics can become the true limit. **Lock down an immutable manifest, verify mount identity, isolate readers per `StepExecution`, group small files, protect outputs with staging/publishing, and measure both p95 open latency and aggregate throughput.** Add workers or switch storage tiers only after pinning down the true bottleneck and verifying zero lost or duplicated records under network faults and restarts.

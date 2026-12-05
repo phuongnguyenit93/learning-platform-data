@@ -1,29 +1,29 @@
-# Tạo điều kiện CQL từ tên phương thức repository
+# Generating CQL Conditions from Repository Method Names
 
-**Spring Data Cassandra** cho phép khai báo các phương thức truy vấn trên `CassandraRepository` mà không cần viết câu CQL cho từng phương thức. Chẳng hạn, một method mang tên `findByKey_TenantIdAndKey_StudentId(...)` có thể được Spring Data phân tích thành điều kiện tìm kiếm dựa trên **các thuộc tính Java của entity**.
+**Spring Data Cassandra** lets you declare query methods on a `CassandraRepository` without writing a CQL statement for each method. For example, a method named `findByKey_TenantIdAndKey_StudentId(...)` can be parsed by Spring Data into search conditions based on **the entity's Java properties**.
 
-Cơ chế này gọi là **truy vấn dẫn xuất từ tên phương thức** (*derived query* hoặc *query derivation*). Nó giúp giảm mã lặp ở tầng truy cập dữ liệu, nhưng có một giới hạn quan trọng: **Spring Data tạo điều kiện CQL; Apache Cassandra mới là hệ thống quyết định điều kiện đó hợp lệ và có đường truy cập hiệu quả hay không**.
+This mechanism is called **derived queries** (*derived query* or *query derivation*). It reduces boilerplate in the data access layer, but it has an important boundary: **Spring Data generates the CQL conditions; Apache Cassandra is the system that decides whether those conditions are valid and have an efficient access path**.
 
-Không thể dựa vào một tên method như `findByStatus(...)` để biến cột `status` thành partition key. Nếu bảng Cassandra không được thiết kế để truy vấn theo trạng thái, method có thể được phân tích thành công ở Spring Data nhưng câu CQL thực tế vẫn bị Cassandra từ chối hoặc gây tải không phù hợp.
+You cannot rely on a method name like `findByStatus(...)` to turn the `status` column into a partition key. If the Cassandra table is not designed to be queried by status, the method might parse successfully in Spring Data, yet the actual CQL query will still be rejected by Cassandra or cause inappropriate load.
 
-Bài học này nằm trong chương **Truy vấn dẫn xuất** của module **SPRING_DATA_CASSANDRA**. Ta sẽ đi từ thiết kế bảng theo truy vấn, ánh xạ composite primary key, cách Spring Data phân tích tên method, các ví dụ CQL tương ứng, đến paging, giới hạn của Cassandra, xử lý lỗi và kiểm thử.
+This lesson is part of the **Derived Queries** chapter in the **SPRING_DATA_CASSANDRA** module. We will progress from query-driven table design, composite primary key mapping, how Spring Data parses method names, and corresponding CQL examples, to paging, Cassandra's limitations, error handling, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **tên phương thức Java**, **thuộc tính entity** và **tên cột CQL**.
-2. Khai báo method dẫn xuất theo **partition key** và **clustering columns** mà Cassandra hỗ trợ.
-3. Nhận biết vai trò của các từ khóa như `findBy`, `And`, `GreaterThanEqual` và `LessThan` mà không nhầm chúng với một ngôn ngữ truy vấn SQL đầy đủ.
-4. Dùng dấu gạch dưới `_` để biểu diễn đường dẫn thuộc tính lồng nhau của composite key khi cần.
-5. Phát hiện method có tên hợp lệ nhưng tạo CQL thiếu partition key hoặc lọc regular column không được hỗ trợ.
-6. Chọn giữa **derived query**, `@Query`, `CassandraTemplate` và repository fragment theo yêu cầu.
-7. Kiểm chứng truy vấn bằng integration test trên **Cassandra thực**, không chỉ kiểm tra tên method có biên dịch.
-8. Đánh giá paging, giới hạn kết quả, consistency và hiệu năng của truy vấn trong hệ thống phân tán.
+1. Explain the difference between **Java method names**, **entity properties**, and **CQL column names**.
+2. Declare derived methods by **partition key** and **clustering columns** supported by Cassandra.
+3. Recognize the role of keywords such as `findBy`, `And`, `GreaterThanEqual`, and `LessThan` without mistaking them for a full SQL query language.
+4. Use the underscore `_` to express nested property paths of a composite key when needed.
+5. Spot methods with valid names that produce CQL missing a partition key or filtering on an unsupported regular column.
+6. Choose between **derived queries**, `@Query`, `CassandraTemplate`, and repository fragments based on requirements.
+7. Verify queries with integration tests against a **real Cassandra instance**, rather than only checking whether the method name compiles.
+8. Evaluate paging, result limits, consistency, and query performance in a distributed system.
 
-## 2. Query derivation hoạt động như thế nào?
+## 2. How Does Query Derivation Work?
 
-Trong Spring Data, repository có thể khai báo:
+In Spring Data, a repository can declare:
 
 ```java
 List<EnrollmentByStudent> findByKey_TenantIdAndKey_StudentId(
@@ -32,16 +32,16 @@ List<EnrollmentByStudent> findByKey_TenantIdAndKey_StudentId(
 );
 ```
 
-Spring Data phân tích phần `findBy...` thành một **query tree**:
+Spring Data parses the `findBy...` part into a **query tree**:
 
-- `find`: đây là thao tác tìm kiếm dữ liệu.
-- `By`: bắt đầu phần biểu diễn điều kiện.
-- `Key_TenantId`: đi theo đường dẫn thuộc tính Java `key.tenantId`.
-- `And`: kết hợp hai điều kiện.
-- `Key_StudentId`: đi theo đường dẫn thuộc tính `key.studentId`.
-- Tham số method lần lượt được bind vào hai điều kiện.
+- `find`: this is a data lookup operation.
+- `By`: begins the condition expression section.
+- `Key_TenantId`: traverses the Java property path `key.tenantId`.
+- `And`: combines two conditions.
+- `Key_StudentId`: traverses the property path `key.studentId`.
+- Method parameters are bound in order to the two conditions.
 
-Khi mapping thành CQL, các đường dẫn Java phải được giải quyết thông qua metadata của entity và primary key:
+When mapping to CQL, Java paths must be resolved through the entity and primary key metadata:
 
 ```mermaid
 flowchart TD
@@ -50,24 +50,24 @@ flowchart TD
     C --> D["Mapping metadata: tenant_id, student_id"]
     D --> E["CQL WHERE tenant_id = ? AND student_id = ?"]
     E --> F["Java Driver bind UUID parameters"]
-    F --> G["Cassandra kiểm tra điều kiện khóa và thực thi"]
+    F --> G["Cassandra checks key conditions and executes"]
 ```
 
-Đây là **quy trình logic**, không nhất thiết là chuỗi các lớp được gọi đúng từng bước như sơ đồ trong mọi phiên bản Spring Data.
+This is a **logical flow**, not necessarily the exact step-by-step sequence of class calls in every Spring Data version.
 
-> **Quy tắc cốt lõi:** Spring Data hiểu mô hình object; Cassandra hiểu mô hình partition và clustering. Một derived query tốt phải phù hợp **cả hai**.
+> **Core rule:** Spring Data understands the object model; Cassandra understands the partition and clustering model. A good derived query must fit **both**.
 
-## 3. Thiết kế bảng từ nhu cầu truy vấn
+## 3. Query-Driven Table Design
 
-Giả sử nền tảng đào tạo có endpoint:
+Suppose a learning platform has the endpoint:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments
 ```
 
-Nhu cầu: lấy các khóa học mà một học viên đã đăng ký, sắp từ mới nhất đến cũ nhất.
+Requirement: retrieve the courses a student has enrolled in, ordered from newest to oldest.
 
-Ta chọn bảng theo hướng đọc đó. Giả sử keyspace `learning` đã được tạo:
+We design the table around that read path. Assume keyspace `learning` has already been created:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -82,21 +82,21 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-### 3.1. Phân tích primary key
+### 3.1. Primary Key Breakdown
 
-| Thành phần | Loại khóa/cột | Ý nghĩa |
+| Component | Key/Column Type | Meaning |
 | --- | --- | --- |
-| `tenant_id` | Partition key thành phần 1 | Giới hạn dữ liệu theo tenant |
-| `student_id` | Partition key thành phần 2 | Chọn đúng học viên trong tenant |
-| `enrolled_at` | Clustering column 1 | Sắp hàng theo thời gian đăng ký |
-| `enrollment_id` | Clustering column 2 | Định danh hàng khi nhiều sự kiện có cùng thời gian |
-| `course_id` | Regular column | Khóa học mà học viên đăng ký |
-| `status` | Regular column | Trạng thái đăng ký |
-| `completed_lessons` | Regular column | Số bài học đã hoàn thành |
+| `tenant_id` | Partition key component 1 | Scopes data by tenant |
+| `student_id` | Partition key component 2 | Selects the specific student within the tenant |
+| `enrolled_at` | Clustering column 1 | Orders rows by enrollment timestamp |
+| `enrollment_id` | Clustering column 2 | Uniquely identifies rows when multiple events share the same timestamp |
+| `course_id` | Regular column | The course the student enrolled in |
+| `status` | Regular column | Enrollment status |
+| `completed_lessons` | Regular column | Number of completed lessons |
 
-**Partition key thực tế là cả cặp** `(tenant_id, student_id)`. Truy vấn chỉ có `tenant_id` không đủ để chỉ ra một partition trong bảng này, dù nó là thành phần đầu tiên của composite partition key.
+**The actual partition key is the entire pair** `(tenant_id, student_id)`. A query with only `tenant_id` is not enough to identify a partition in this table, even though it is the first component of the composite partition key.
 
-Ví dụ câu CQL phù hợp:
+Example of a suitable CQL query:
 
 ```sql
 SELECT enrolled_at, enrollment_id, course_id, status
@@ -104,39 +104,39 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Cassandra định vị partition từ hai giá trị UUID rồi trả các hàng theo thứ tự clustering đã định nghĩa trong bảng.
+Cassandra locates the partition from the two UUID values and then returns the rows in the clustering order defined on the table.
 
-Câu CQL sau **không phải đường đọc mà bảng được thiết kế**:
+The following CQL statement is **not the read path the table was designed for**:
 
 ```sql
--- Sai mô hình truy cập: thiếu student_id của partition key ghép.
+-- Wrong access pattern: missing student_id from the composite partition key.
 SELECT *
 FROM learning.enrollments_by_student
 WHERE tenant_id = ?;
 ```
 
-Câu sau cũng không tự trở thành truy vấn hiệu quả chỉ vì `status` là một field trong entity:
+Nor does the following query automatically become efficient just because `status` is a field on the entity:
 
 ```sql
--- Không được mặc định là truy vấn hợp lệ/hiệu quả:
+-- Cannot be assumed to be a valid/efficient query:
 SELECT *
 FROM learning.enrollments_by_student
 WHERE status = ?;
 ```
 
-Cassandra không hỗ trợ lọc tùy ý trên mọi regular column của mọi partition như một RDBMS có hệ thống index thích hợp. Phương án thường cần là **thiết kế thêm bảng theo hướng đọc**, hoặc sử dụng một cơ chế index có chọn lọc, phù hợp phiên bản và workload, sau khi được đánh giá.
+Cassandra does not support arbitrary filtering on every regular column across all partitions like an RDBMS with an appropriate index system. The required approach is usually to **design an additional read-oriented table**, or to use a selective index mechanism appropriate for the version and workload after careful evaluation.
 
-### 3.2. Thứ tự clustering không phải ORDER BY toàn cluster
+### 3.2. Clustering Order Is Not a Cluster-Wide ORDER BY
 
-Trong cùng partition, `enrolled_at DESC` giúp đọc các đăng ký mới trước. Điều đó **không** có nghĩa có thể yêu cầu `ORDER BY enrolled_at` trên tất cả partition và Cassandra tự gộp/sắp xếp toàn bộ dữ liệu với chi phí thấp.
+Within the same partition, `enrolled_at DESC` helps read recent enrollments first. That does **not** mean you can request `ORDER BY enrolled_at` across all partitions and expect Cassandra to merge/sort all data cheaply.
 
-Nếu endpoint cần “20 đăng ký mới nhất của một học viên”, truy vấn nên có đầy đủ partition key, sử dụng clustering order và giới hạn kết quả. Đây là quyết định thiết kế schema trước khi viết derived method.
+If the endpoint needs "the 20 latest enrollments for a student", the query should include the full partition key, leverage clustering order, and limit the results. This is a schema design decision before writing any derived method.
 
-## 4. Ánh xạ composite primary key trong Spring Data Cassandra
+## 4. Mapping a Composite Primary Key in Spring Data Cassandra
 
-Một derived query được tạo từ **tên property Java**, không được tạo trực tiếp từ tên cột trong bảng. Vì vậy cần định nghĩa mapping rõ ràng.
+A derived query is generated from **Java property names**, not directly from table column names. Therefore, clear mapping definitions are required.
 
-### 4.1. Khóa ghép StudentEnrollmentKey
+### 4.1. The StudentEnrollmentKey Composite Key
 
 ```java
 import java.io.Serializable;
@@ -196,15 +196,15 @@ public class StudentEnrollmentKey implements Serializable {
     public Instant getEnrolledAt() { return enrolledAt; }
     public UUID getEnrollmentId() { return enrollmentId; }
 
-    // Bổ sung setters/equals/hashCode theo contract của entity mapping.
+    // Add setters/equals/hashCode per the entity mapping contract.
 }
 ```
 
-Annotation `@PrimaryKeyColumn` xác định cột CQL, ordinal và vai trò partition/clustering. Các thuộc tính Java là `tenantId`, `studentId`, `enrolledAt` và `enrollmentId`, khác với tên cột dùng dấu gạch dưới trong CQL.
+The `@PrimaryKeyColumn` annotation specifies the CQL column, ordinal, and partition/clustering role. The Java properties are `tenantId`, `studentId`, `enrolledAt`, and `enrollmentId`, differing from the underscore-separated CQL column names.
 
-**Lưu ý:** khi dùng một class làm repository ID, cần định nghĩa `equals`/`hashCode` ổn định dựa trên toàn bộ thành phần khóa, cùng cơ chế khởi tạo phù hợp cho mapper. Các đoạn Java rút gọn để tập trung vào query derivation.
+**Note:** when using a class as a repository ID, you must define stable `equals`/`hashCode` based on all key components, along with an appropriate instantiation mechanism for the mapper. The Java snippets are abbreviated to focus on query derivation.
 
-### 4.2. Entity EnrollmentByStudent
+### 4.2. The EnrollmentByStudent Entity
 
 ```java
 import java.util.UUID;
@@ -246,23 +246,23 @@ public class EnrollmentByStudent {
     public String getStatus() { return status; }
     public Integer getCompletedLessons() { return completedLessons; }
 
-    // Bổ sung setters nếu phiên bản Spring Data/thiết kế entity yêu cầu.
+    // Add setters if required by the Spring Data version or entity design.
 }
 ```
 
-Với `@PrimaryKey private StudentEnrollmentKey key`, đường dẫn property của một giá trị tenant ID là **`key.tenantId`**, còn cột CQL tương ứng là **`tenant_id`**.
+With `@PrimaryKey private StudentEnrollmentKey key`, the property path for a tenant ID value is **`key.tenantId`**, while the corresponding CQL column is **`tenant_id`**.
 
-Dùng `Integer` thay vì `int` cho `completedLessons` vì regular column có thể chưa có giá trị sống; `null` không đồng nghĩa với `0`.
+Use `Integer` instead of `int` for `completedLessons` because a regular column may not have a live value yet; `null` does not mean `0`.
 
-### 4.3. Không tự đổi property Java thành tên cột CQL
+### 4.3. Do Not Manually Convert Java Properties to CQL Column Names
 
-Một method tên `findByTenant_id(...)` không phải cách nên dùng để biểu diễn cột `tenant_id`. Query derivation làm việc với **property path**, còn việc chuyển thành `tenant_id` do mapping metadata thực hiện.
+A method named `findByTenant_id(...)` is not the recommended way to represent the `tenant_id` column. Query derivation works on **property paths**, while translation to `tenant_id` is handled by mapping metadata.
 
-Tên method cần xuất phát từ `key.tenantId`, không phải từ tên vật lý của cột.
+Method names must originate from `key.tenantId`, not from physical column names.
 
-## 5. Tạo phương thức repository dẫn xuất
+## 5. Creating Derived Repository Methods
 
-Repository chính:
+Main repository:
 
 ```java
 import java.time.Instant;
@@ -288,25 +288,25 @@ public interface EnrollmentRepository
 }
 ```
 
-Spring Data Commons hỗ trợ tách rõ đường dẫn thuộc tính lồng nhau bằng `_` trong biểu thức tên phương thức. Ở ví dụ này:
+Spring Data Commons supports explicitly separating nested property paths using `_` in method name expressions. In this example:
 
-- `Key_TenantId` nói rõ property `key.tenantId`.
-- `Key_StudentId` nói rõ property `key.studentId`.
-- `Key_EnrolledAtGreaterThanEqual` biểu diễn một điều kiện range trên `key.enrolledAt`.
-- Phần `And` kết hợp các điều kiện.
+- `Key_TenantId` explicitly specifies the `key.tenantId` property.
+- `Key_StudentId` explicitly specifies the `key.studentId` property.
+- `Key_EnrolledAtGreaterThanEqual` expresses a range condition on `key.enrolledAt`.
+- The `And` part combines the conditions.
 
-**Không thêm dấu gạch dưới tùy ý** trong Java property name; ký tự này đóng vai trò ký hiệu phân tách property path theo quy tắc parser. Nếu entity của dự án đặt tên key field khác `key`, phải điều chỉnh tên method tương ứng.
+**Do not add arbitrary underscores** in Java property names; this character serves as a property path delimiter according to parser rules. If your project's entity names the key field something other than `key`, you must adjust the method name accordingly.
 
-### 5.1. Method chỉ dùng partition key
+### 5.1. Method Using Only the Partition Key
 
-Phương thức:
+The method:
 
 ```java
 List<EnrollmentByStudent> findByKey_TenantIdAndKey_StudentId(
     UUID tenantId, UUID studentId);
 ```
 
-về ý nghĩa tương ứng với:
+corresponds semantically to:
 
 ```sql
 SELECT *
@@ -314,13 +314,13 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Cassandra chỉ đọc partition của học viên đó. Vì `enrolled_at` được định nghĩa sắp giảm dần trong schema, hàng thường được trả theo thứ tự clustering.
+Cassandra reads only that student's partition. Because `enrolled_at` is defined in descending order in the schema, rows are normally returned in clustering order.
 
-**Chú ý:** CQL minh họa được viết với tên bảng đủ `learning.enrollments_by_student`. Query do repository tạo thường sử dụng keyspace mặc định/mapping của entity. Hai câu không nhất thiết giống nhau từng dấu cách hoặc thứ tự bind; điều quan trọng là **điều kiện khóa, kiểu dữ liệu và ngữ nghĩa truy vấn**.
+**Note:** The illustrative CQL is written with the fully qualified table name `learning.enrollments_by_student`. Queries generated by a repository normally use the default keyspace or the entity's mapping. The two statements do not have to match character-for-character in whitespace or bind order; what matters is the **key conditions, data types, and query semantics**.
 
-### 5.2. Method thêm điều kiện trên clustering column
+### 5.2. Method Adding a Condition on a Clustering Column
 
-Phương thức:
+The method:
 
 ```java
 List<EnrollmentByStudent>
@@ -328,7 +328,7 @@ findByKey_TenantIdAndKey_StudentIdAndKey_EnrolledAtGreaterThanEqual(
     UUID tenantId, UUID studentId, Instant fromTime);
 ```
 
-tương ứng về mặt logic với:
+corresponds logically to:
 
 ```sql
 SELECT *
@@ -338,52 +338,52 @@ WHERE tenant_id = ?
   AND enrolled_at >= ?;
 ```
 
-Cassandra có thể dùng điều kiện range trên clustering column đầu tiên sau khi partition key đã được xác định. Không cần quét toàn cluster để tìm những đăng ký gần đây của học viên.
+Cassandra can apply a range condition on the first clustering column once the partition key is specified. There is no need to scan the entire cluster to find a student's recent enrollments.
 
-Nếu nghiệp vụ cần khoảng thời gian `[from, to)`, có thể kết hợp điều kiện lớn hơn/bằng và nhỏ hơn nếu phiên bản Spring Data hỗ trợ cú pháp derived tương ứng, hoặc viết `@Query` để nêu chính xác điều kiện CQL như phần sau. Trong hai trường hợp, vẫn phải kiểm tra tập dữ liệu và CQL thực tế.
+If business logic requires a time interval `[from, to)`, you can combine greater-than-or-equal and less-than conditions if your Spring Data version supports the corresponding derived syntax, or write `@Query` to state the exact CQL conditions as shown later. In both cases, you must still verify against real datasets and actual CQL.
 
-### 5.3. Tên method dài đến mức nào là hợp lý?
+### 5.3. How Long Is Reasonable for a Method Name?
 
-Một method có bốn đến sáu điều kiện và nhiều đường property lồng nhau có thể rất dài, gây khó review. Query derivation hữu ích khi phần điều kiện **rõ ràng, ngắn và khớp schema**; nếu biểu thức cần nhiều toán tử đặc thù, metadata statement, thứ tự clustering rõ ràng hoặc paging phức tạp, `@Query`, `CassandraTemplate` hoặc fragment có thể dễ bảo trì hơn.
+A method with four to six conditions and multiple nested property paths can become very long and hard to review. Query derivation is useful when the condition part is **clear, short, and aligned with the schema**; if an expression needs specialized operators, statement metadata, explicit clustering order, or complex paging, `@Query`, `CassandraTemplate`, or a repository fragment can be more maintainable.
 
-**Không đánh giá chất lượng query bằng độ ngắn của Java source**. Câu truy vấn thật và hướng phân phối dữ liệu mới là cơ sở.
+**Do not judge query quality by how short the Java source code is**. The actual query and data distribution pattern are what matter.
 
-## 6. Giải nghĩa các từ khóa theo tên method
+## 6. Interpreting Keywords in Method Names
 
-Spring Data cung cấp hệ thống phân tích tên phương thức chung; **không phải mọi keyword ở các module SQL/JPA đều được Cassandra hỗ trợ với cùng semantics**. Một tên method được parser chấp nhận không phải bằng chứng CQL cuối cùng được Cassandra hỗ trợ.
+Spring Data provides a shared method-name parsing system; **not every keyword in SQL/JPA modules is supported by Cassandra with the same semantics**. A method name accepted by the parser is not proof that the final CQL is supported by Cassandra.
 
-| Thành phần tên | Ý nghĩa thường gặp | Cần kiểm tra ở Cassandra |
+| Name Component | Common Meaning | What to Check in Cassandra |
 | --- | --- | --- |
-| `findBy` / `readBy` | Truy vấn tìm bản ghi theo điều kiện | Đường truy cập theo partition/clustering |
-| `And` | Kết hợp các predicate | Các cột kết hợp phải phù hợp CQL restrictions |
-| `GreaterThan` | So sánh lớn hơn | Thường liên quan clustering range; không áp dụng tùy tiện cho regular columns |
-| `GreaterThanEqual` | Lớn hơn hoặc bằng | Giới hạn range hợp lệ trên clustering |
-| `LessThan` / `LessThanEqual` | So sánh nhỏ hơn | Phải phù hợp khóa/clustering và phiên bản |
-| `In` | Tìm trong tập giá trị | Cassandra có quy tắc `IN` riêng; tránh fan-out lớn |
-| `OrderBy...Asc/Desc` | Yêu cầu thứ tự khi được hỗ trợ | `ORDER BY` chỉ hợp lệ trong giới hạn clustering/order |
-| `First` / `Top` | Giới hạn số kết quả, tùy module/phiên bản | Không thay thế paging thật; xác minh hỗ trợ khi dùng |
-| `Or` | Kết hợp nhánh điều kiện | Không mặc định Cassandra hỗ trợ `OR` tùy ý như SQL |
-| `Containing` / `Like` | Tìm kiếm chuỗi/tập hợp trong một số module | Cần index/ngữ nghĩa CQL phù hợp; thường không phải lựa chọn trực tiếp an toàn |
-| `IsNull` / `NotNull` | Kiểm tra null trong một số datastore | Không mặc định dùng được để quét các hàng có cột NULL trong Cassandra |
+| `findBy` / `readBy` | Query records matching conditions | Access path by partition/clustering |
+| `And` | Combines predicates | Combined columns must comply with CQL restrictions |
+| `GreaterThan` | Greater-than comparison | Usually relates to clustering ranges; cannot be arbitrarily applied to regular columns |
+| `GreaterThanEqual` | Greater-than-or-equal | Valid range bound on clustering |
+| `LessThan` / `LessThanEqual` | Less-than comparison | Must match keys/clustering and version support |
+| `In` | Match within a set of values | Cassandra has its own `IN` rules; avoid large fan-out |
+| `OrderBy...Asc/Desc` | Requests ordering where supported | `ORDER BY` is only valid within clustering/order restrictions |
+| `First` / `Top` | Limits result count, depending on module/version | Does not replace real paging; verify support before using |
+| `Or` | Combines alternative branches | Cassandra does not support arbitrary SQL-like `OR` by default |
+| `Containing` / `Like` | String/collection matching in some modules | Requires appropriate CQL index/semantics; usually not a safe direct choice |
+| `IsNull` / `NotNull` | Null checks in some datastores | Cannot by default be used to scan rows with NULL columns in Cassandra |
 
-**Ví dụ an toàn để học cơ chế:** `findByKey_TenantIdAndKey_StudentId(...)`. Tên method ngắn, đúng property path, còn điều kiện CQL là equality trên partition key.
+**Safe example for learning the mechanism:** `findByKey_TenantIdAndKey_StudentId(...)`. The method name is short, uses accurate property paths, and the CQL condition is equality on the partition key.
 
-**Ví dụ cần cẩn trọng:** `findByStatus(...)`. Nó hợp lệ về mặt ý nghĩa property Java nhưng `status` chỉ là regular column trong bảng ví dụ. Truy vấn có thể bị Cassandra từ chối vì không có index/path phù hợp.
+**Example requiring caution:** `findByStatus(...)`. It is valid in terms of Java property semantics, yet `status` is only a regular column in the example table. The query may be rejected by Cassandra because there is no suitable index/path.
 
-Khi cần keyword nâng cao, phải đối chiếu **tài liệu Spring Data Cassandra của phiên bản đang dùng** và chạy integration test với **đúng phiên bản Cassandra**. Không sao chép toàn bộ bảng keywords của Spring Data JPA sang module Cassandra.
+When advanced keywords are needed, check the **Spring Data Cassandra documentation for your exact version** and run integration tests against **the exact Cassandra version**. Do not copy the entire Spring Data JPA keyword table over to the Cassandra module.
 
-## 7. Những truy vấn dẫn xuất sai về thiết kế CQL
+## 7. Derived Queries That Are Invalid by CQL Design
 
-### 7.1. Thiếu một phần partition key ghép
+### 7.1. Missing Part of a Composite Partition Key
 
-Ví dụ method có vẻ tự nhiên:
+An example of a natural-looking method:
 
 ```java
-// Không phải hướng đọc đúng của bảng ví dụ.
+// Not a valid read path for the example table.
 List<EnrollmentByStudent> findByKey_TenantId(UUID tenantId);
 ```
 
-Ý nghĩa CQL:
+CQL meaning:
 
 ```sql
 SELECT *
@@ -391,20 +391,20 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ?;
 ```
 
-Trong schema này, partition key là `(tenant_id, student_id)`. Chỉ có tenant ID không xác định được partition cụ thể. Câu truy vấn thường bị Cassandra từ chối khi không có cơ chế index/điều kiện bổ sung phù hợp.
+In this schema, the partition key is `(tenant_id, student_id)`. Having only the tenant ID does not identify a specific partition. The query is typically rejected by Cassandra when there is no suitable index or additional condition.
 
-Muốn một API liệt kê đăng ký của mọi học viên trong tenant, cần thiết kế một bảng có partition key theo **tenant và bucket/nhóm phù hợp**, hoặc kiến trúc tìm kiếm/đọc khác. Một partition duy nhất chứa tất cả dữ liệu của tenant rất lớn cũng có thể trở thành hot partition, nên cần cân nhắc tải.
+If an API needs to list enrollments for all students in a tenant, you must design a table partitioned by **tenant and an appropriate bucket/group**, or use another search/read architecture. A single partition holding all data for a very large tenant can also become a hot partition, so load must be considered.
 
-### 7.2. Lọc regular column không có chỉ mục/đường đọc
+### 7.2. Filtering a Regular Column Without an Index or Read Path
 
-Ví dụ:
+Example:
 
 ```java
-// Cú pháp method không có nghĩa query này hiệu quả.
+// Valid method syntax does not mean this query is efficient.
 List<EnrollmentByStudent> findByStatus(String status);
 ```
 
-Dự kiến dẫn tới predicate kiểu:
+Expected to produce a predicate like:
 
 ```sql
 SELECT *
@@ -412,42 +412,42 @@ FROM learning.enrollments_by_student
 WHERE status = ?;
 ```
 
-Bảng không có partition key `status`, cũng chưa cấu hình index hợp lệ. Đây không phải truy vấn phục vụ được trên quy mô lớn chỉ nhờ Spring Data.
+The table does not have `status` as a partition key, nor does it have a valid index configured. This is not a query that can serve at scale just because Spring Data allows it.
 
-Nếu product muốn tìm mọi đăng ký đang `ACTIVE`, có thể cần bảng `enrollments_by_status_bucket` hoặc một projection khác, và kế hoạch đồng bộ dữ liệu phù hợp với consistency nghiệp vụ.
+If the product wants to find all `ACTIVE` enrollments, you may need an `enrollments_by_status_bucket` table or another projection, along with a data synchronization plan aligned with business consistency requirements.
 
-### 7.3. Lọc theo clustering column mà thiếu partition key
+### 7.3. Filtering by a Clustering Column Without a Partition Key
 
 ```java
 List<EnrollmentByStudent> findByKey_EnrolledAtGreaterThan(
     Instant fromTime);
 ```
 
-Chỉ có khoảng thời gian mà không có `tenantId`, `studentId`. Dù `enrolled_at` là clustering column, Cassandra không thể tự tìm một partition cụ thể từ điều kiện này.
+Only a time threshold is supplied without `tenantId` or `studentId`. Even though `enrolled_at` is a clustering column, Cassandra cannot locate a specific partition from this condition alone.
 
-### 7.4. Dùng `Or` hoặc điều kiện linh hoạt như SQL
+### 7.4. Using `Or` or Flexible SQL-Like Conditions
 
-Ví dụ tên method:
+Example method name:
 
 ```java
-// Không mặc định CQL hỗ trợ biểu thức OR tùy ý này.
+// CQL does not support this arbitrary OR expression by default.
 List<EnrollmentByStudent> findByStatusOrCompletedLessons(
     String status, Integer completedLessons);
 ```
 
-Dù Spring Data parser có thể đọc tên phương thức theo hệ từ khóa chung, Cassandra có giới hạn rõ về tổ hợp predicate. Cần thiết kế query cụ thể, dùng bảng theo hướng đọc hoặc lập chiến lược phối hợp hai truy vấn có kiểm soát khi thật sự cần.
+Even though the Spring Data parser can read the method name via shared keyword rules, Cassandra imposes strict limits on predicate combinations. You should design specific queries, use query-driven tables, or coordinate two controlled queries when truly necessary.
 
-### 7.5. Cố vá bằng ALLOW FILTERING
+### 7.5. Trying to Patch Around It with ALLOW FILTERING
 
-Một số phiên bản Spring Data Cassandra có hỗ trợ annotation/tuỳ chọn `@AllowFiltering` cho truy vấn được tạo. Nhưng **`ALLOW FILTERING` không biến truy vấn quét nhiều partition thành truy vấn có chi phí ổn định**. Nó cho phép Cassandra thực hiện lọc vốn có thể bị từ chối, với rủi ro độ trễ và tải lớn.
+Some versions of Spring Data Cassandra support the `@AllowFiltering` annotation/option for generated queries. However, **`ALLOW FILTERING` does not turn a multi-partition scan into a stable-cost query**. It merely lets Cassandra perform filtering that would otherwise be rejected, at the risk of high latency and heavy load.
 
-Đừng thêm `@AllowFiltering` chỉ để làm integration test xanh. Hãy phân tích query pattern, partition size, index và mô hình dữ liệu trước.
+Do not add `@AllowFiltering` just to make an integration test pass. Analyze the query pattern, partition size, indexes, and data model first.
 
-## 8. Derived query và @Query: chọn khi nào?
+## 8. Derived Queries vs. @Query: When to Choose Which?
 
-`@Query` cho phép viết CQL tường minh trên method repository. Nó vẫn dùng mapping/parameter binding do Spring Data quản lý, nhưng lập trình viên kiểm soát câu CQL.
+`@Query` lets you write explicit CQL on a repository method. It still uses mapping and parameter binding managed by Spring Data, while giving the developer control over the CQL statement.
 
-Ví dụ cùng một truy vấn theo partition key:
+Example of the same query by partition key:
 
 ```java
 import java.util.List;
@@ -472,26 +472,26 @@ public interface EnrollmentQueryRepository
 }
 ```
 
-`?0` và `?1` là parameter placeholders theo cú pháp Spring Data ở ví dụ; không nối giá trị client vào CQL string.
+`?0` and `?1` are parameter placeholders in Spring Data syntax in this example; never concatenate client values into a CQL string.
 
-Khi dùng `@Query`, tên method `findAllForStudent` **không còn phải mã hóa toàn bộ điều kiện CQL**; nội dung annotation nêu rõ truy vấn.
+When using `@Query`, the method name `findAllForStudent` **no longer has to encode all CQL conditions**; the annotation body states the query explicitly.
 
-### So sánh hai cách
+### Comparing the Two Approaches
 
-| Tiêu chí | Derived method | `@Query` |
+| Criterion | Derived method | `@Query` |
 | --- | --- | --- |
-| Nơi mô tả predicate | Tên method Java | CQL trong annotation |
-| Mức lặp CQL | Ít | Viết CQL tường minh |
-| Dễ đọc với một vài equality predicates | Thường tốt | Tốt |
-| Dễ đọc với composite key và nhiều range | Có thể dài | Thường rõ hơn |
-| Kiểm soát SELECT columns và CQL đặc thù | Phụ thuộc projection/khả năng module | Trực tiếp hơn |
-| Trách nhiệm tối ưu partition | **Lập trình viên** | **Lập trình viên** |
-| Có tự sinh index/bảng mới không? | Không | Không |
-| Có tránh được rủi ro truy vấn sai thiết kế không? | Không | Không |
+| Where predicates are described | Java method name | CQL inside annotation |
+| CQL boilerplate | Minimal | Explicit CQL |
+| Readability with a few equality predicates | Usually good | Good |
+| Readability with composite keys and multiple ranges | Can get long | Usually clearer |
+| Control over SELECT columns and CQL specifics | Depends on projection/module capabilities | More direct |
+| Responsibility for partition optimization | **Developer** | **Developer** |
+| Automatically creates indexes/new tables? | No | No |
+| Eliminates poorly designed query risks? | No | No |
 
-Dùng `@Query` không hợp pháp hóa một câu CQL thiếu partition key. Ngược lại, query dẫn xuất có thể hoàn toàn phù hợp và hiệu quả khi schema được thiết kế tốt.
+Using `@Query` does not legitimize a CQL statement missing a partition key. Conversely, derived queries can be completely suitable and efficient when the schema is well designed.
 
-### Ví dụ khoảng thời gian nửa mở
+### Half-Open Time Window Example
 
 ```java
 @Query("""
@@ -510,58 +510,58 @@ List<EnrollmentByStudent> findInTimeWindow(
 );
 ```
 
-Ở đây điều kiện range nằm trên clustering column đầu tiên và được ràng buộc trong một partition. Nên kiểm tra `fromInclusive.isBefore(untilExclusive)` ở service/DAO trước khi gửi CQL.
+Here, the range condition is on the first clustering column and bounded within a single partition. You should validate `fromInclusive.isBefore(untilExclusive)` in the service/DAO before sending CQL.
 
-## 9. Khi nào chuyển sang CassandraTemplate hoặc fragment?
+## 9. When to Switch to CassandraTemplate or a Fragment?
 
-Một số nghiệp vụ truy vấn không phù hợp với phương thức dài được dẫn xuất từ tên:
+Some query requirements are a poor fit for long method names derived from conventions:
 
-- Điều kiện được xây theo một số nhánh nghiệp vụ có kiểm soát.
-- Cần projection DTO thay vì entity đầy đủ, tùy version và mapping support.
-- Muốn điều chỉnh statement options, page size hoặc execution profile ở tầng driver.
-- Cần truy vấn nhiều bảng theo một workflow nhưng vẫn kiểm soát lỗi từng bước.
-- Muốn expose một API repository có hành vi chuyên biệt, không phải một query duy nhất.
+- Conditions are built dynamically across a controlled set of business branches.
+- A DTO projection is needed instead of the full entity, depending on version and mapping support.
+- You need to configure statement options, page size, or execution profiles at the driver level.
+- You need to query multiple tables in a workflow while controlling errors at each step.
+- You want to expose a repository API with specialized behavior rather than a single query.
 
-Lúc này có thể dùng:
+In those cases, you can use:
 
-- **`CassandraTemplate` / `CassandraOperations`:** truy vấn entity bằng Spring Data mapping và Query API.
-- **`CqlTemplate` / `CqlOperations`:** CQL và `RowMapper` để trả projection/DTO.
-- **`CqlSession`:** làm việc trực tiếp với prepared statements, paging state và driver API.
-- **Repository fragment:** thêm interface + class triển khai vào repository composition.
+- **`CassandraTemplate` / `CassandraOperations`:** query entities using Spring Data mapping and the Query API.
+- **`CqlTemplate` / `CqlOperations`:** raw CQL and `RowMapper` to return projections/DTOs.
+- **`CqlSession`:** work directly with prepared statements, paging state, and the driver API.
+- **Repository fragment:** add a custom interface + implementation class into repository composition.
 
-Đừng viết `findBy...` phức tạp chỉ để tránh tạo một class DAO nhỏ. Mục tiêu là **mã nguồn rõ ràng và truy vấn CQL đúng**, không phải chỉ giảm số file.
+Do not write convoluted `findBy...` names just to avoid creating a small DAO class. The goal is **clear code and correct CQL queries**, not merely minimizing file count.
 
-## 10. Kiểu trả về và khả năng phân trang
+## 10. Return Types and Paging Capabilities
 
-Cùng một điều kiện theo partition key có thể có nhiều dạng kết quả. Nhưng lựa chọn return type cần tương thích Spring Data Cassandra phiên bản đang dùng, và không làm mất ngữ nghĩa Cassandra.
+The same condition on a partition key can return results in several forms. However, your chosen return type must be compatible with your Spring Data Cassandra version and preserve Cassandra semantics.
 
-### 10.1. Danh sách List
+### 10.1. List Return Type
 
 ```java
 List<EnrollmentByStudent> findByKey_TenantIdAndKey_StudentId(
     UUID tenantId, UUID studentId);
 ```
 
-Method thường materialize kết quả thành một danh sách. Nếu một học viên có số đăng ký rất lớn, việc đọc hết partition vào `List` có thể làm tăng latency, heap và I/O.
+This method typically materializes the entire result into a list. If a student has a very large number of enrollments, reading the whole partition into a `List` can increase latency, heap usage, and I/O.
 
-**Đừng giả định query theo partition key luôn rẻ**. Partition có thể lớn hoặc nóng dù địa chỉ partition được xác định chính xác.
+**Do not assume a partition-key query is always cheap**. A partition can be large or hot even when its partition address is precisely determined.
 
-### 10.2. Optional và truy vấn một hàng
+### 10.2. Optional and Single-Row Queries
 
-`findById(fullPrimaryKey)` là lựa chọn rõ ràng khi đã có **đầy đủ khóa**, bao gồm `tenantId`, `studentId`, `enrolledAt` và `enrollmentId`.
+`findById(fullPrimaryKey)` is the clear choice when you already have **the complete key**, including `tenantId`, `studentId`, `enrolledAt`, and `enrollmentId`.
 
 ```java
 Optional<EnrollmentByStudent> enrollment =
     repository.findById(fullKey);
 ```
 
-Trường hợp không có hàng trả `Optional.empty()`. Ngược lại, một method có kết quả `Optional<T>` nhưng predicate chỉ gồm partition key của một học viên **không đảm bảo có tối đa một hàng**. Đừng chọn `Optional` để che giấu sự thật là truy vấn có thể trả nhiều kết quả.
+When no row exists, it returns `Optional.empty()`. By contrast, a method returning `Optional<T>` whose predicate only specifies a student's partition key **does not guarantee at most one row**. Never pick `Optional` to hide the fact that a query can return multiple results.
 
-### 10.3. Slice và paging state
+### 10.3. Slice and Paging State
 
-Cassandra phân trang bằng **paging state**, không hỗ trợ offset pagination tùy ý như SQL truyền thống. Trong các phiên bản Spring Data Cassandra hỗ trợ, repository query method có thể làm việc với `Pageable`/`Slice` và những abstraction liên quan như `CassandraPageRequest`.
+Cassandra paginates using **paging state**, and does not support arbitrary offset pagination like traditional SQL. In supported versions of Spring Data Cassandra, repository query methods can work with `Pageable`/`Slice` and related abstractions such as `CassandraPageRequest`.
 
-Ví dụ chữ ký mô tả nhu cầu trả một slice:
+Example signature illustrating the need to return a slice:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -574,75 +574,75 @@ Slice<EnrollmentByStudent> findByKey_TenantIdAndKey_StudentId(
 );
 ```
 
-**Chữ ký này là hướng sử dụng cần đối chiếu với phiên bản Spring Data Cassandra của dự án**, đặc biệt là cách framework trả/nhận paging state. Việc có tham số `Pageable` không làm Cassandra tự hỗ trợ `OFFSET` hay tính tổng số bản ghi miễn phí.
+**This signature is a usage pattern to verify against your project's Spring Data Cassandra version**, especially how the framework returns and accepts paging state. Having a `Pageable` parameter does not make Cassandra magically support `OFFSET` or free total row counts.
 
-Một số điểm quan trọng:
+Several key points:
 
-- `Slice` thông thường phù hợp hơn `Page` khi không cần tổng số hàng.
-- Paging state phải gắn với **cùng câu CQL và cùng bind values**, bao gồm partition key.
-- Token không phải “trang thứ N” có thể truy cập tùy ý.
-- Dữ liệu có thể thay đổi giữa các lần lấy trang; pagination không tự mang lại snapshot isolation.
-- Nếu API trả cursor cho frontend, cần ràng buộc token với quyền truy cập/định danh tenant và giới hạn vòng đời theo thiết kế sản phẩm.
+- `Slice` is usually more appropriate than `Page` when total row count is unnecessary.
+- Paging state must be tied to **the exact same CQL statement and bind values**, including the partition key.
+- The token is not a random-access "page N".
+- Data can change between page fetches; pagination does not inherently provide snapshot isolation.
+- If an API returns a cursor to the frontend, bind the token to authorization/tenant identity and limit its lifetime per product design.
 
-Không trả toàn bộ hàng thành `List` rồi chia thành các trang trên server Java khi partition lớn. Điều đó chỉ chuyển vấn đề hiệu năng từ HTTP sang database/heap.
+Never return all rows as a `List` and slice them into pages on the Java server when partitions can grow large. That only shifts the performance problem from HTTP to the database and JVM heap.
 
-### 10.4. Giới hạn số hàng không phải page size
+### 10.4. Row Limits Are Not Page Size
 
-Một câu CQL có `LIMIT 20` giới hạn tổng số hàng kết quả. Page size = 20 điều khiển kích thước từng lượt fetch và **không** tự giới hạn tổng số hàng có thể đọc.
+A CQL query with `LIMIT 20` caps the total number of returned rows. A page size of 20 controls the size of each fetch round-trip and **does not** limit the total rows that can be read.
 
-Nếu endpoint muốn “20 mới nhất”, có thể dùng `@Query` kèm `LIMIT` phù hợp hoặc một API hỗ trợ giới hạn đã được xác minh. Không giả định một keyword `Top20` của tất cả Spring Data modules đều cho ra CQL chính xác trong mọi version.
+If an endpoint wants "the 20 newest", you can use `@Query` with an appropriate `LIMIT` or a verified limit-supporting API. Do not assume a `Top20` keyword from all Spring Data modules produces exact CQL in every version.
 
-### 10.5. Sắp xếp chỉ theo clustering phù hợp
+### 10.5. Sorting Only Along Valid Clustering Order
 
-Spring Data có abstractions `Sort` và keyword `OrderBy`, nhưng Cassandra chỉ chấp nhận những kiểu sắp xếp phù hợp với clustering columns và giới hạn partition. Không thể dùng `Sort.by("status")` trên regular column để yêu cầu Cassandra sort tất cả hàng ở mọi partition.
+Spring Data has `Sort` abstractions and the `OrderBy` keyword, but Cassandra only allows sort orders compatible with clustering columns and partition constraints. You cannot use `Sort.by("status")` on a regular column to ask Cassandra to sort rows across all partitions.
 
-Nếu bảng đã khai báo `enrolled_at DESC`, thứ tự đó đáp ứng yêu cầu mặc định trong ví dụ. Khi thật sự cần đổi thứ tự, kiểm tra quy tắc `ORDER BY` của Cassandra theo bảng/phiên bản; một số yêu cầu thứ tự có thể cần bảng đọc khác.
+If the table already declares `enrolled_at DESC`, that order satisfies the default requirement in our example. When you genuinely need to reverse or change order, check Cassandra's `ORDER BY` rules for your table and version; some ordering requirements call for a separate read table.
 
-## 11. Query derivation không tạo transaction hay consistency mới
+## 11. Query Derivation Does Not Introduce Transactions or New Consistency
 
 ### 11.1. Consistency
 
-Khi Spring Data tạo CQL, việc xác nhận đọc/ghi theo số replica vẫn tuân theo consistency level, datacenter và replication factor của cluster/statement. Ví dụ `LOCAL_ONE` và `LOCAL_QUORUM` có trade-off khác nhau về latency, khả dụng và mức xác nhận dữ liệu.
+When Spring Data generates CQL, replica acknowledgment on reads and writes still obeys the consistency level, datacenter setup, and replication factor of the cluster/statement. For instance, `LOCAL_ONE` and `LOCAL_QUORUM` carry different trade-offs in latency, availability, and data acknowledgment guarantees.
 
-Đổi tên method thành `findStronglyConsistentBy...` **không cấu hình consistency**. Nếu cần consistency khác mặc định, phải sử dụng khả năng của repository/statement/driver phù hợp phiên bản hoặc cấu hình qua execution profile.
+Renaming a method to `findStronglyConsistentBy...` **does not configure consistency**. If you need non-default consistency, you must use version-appropriate repository/statement/driver capabilities or configure it via execution profiles.
 
-### 11.2. Nhiều bảng phi chuẩn hóa
+### 11.2. Multiple Denormalized Tables
 
-Nếu cùng một enrollment được lưu vào:
+If the same enrollment is stored in:
 
 ```text
 enrollments_by_student
 students_by_course
 ```
 
-thì một query method trên `EnrollmentRepository` chỉ đọc bảng được mapping. Nó không làm dữ liệu của hai bảng tự đồng bộ. Cassandra không cung cấp transaction ACID tổng quát xuyên các bảng như một RDBMS.
+then a query method on `EnrollmentRepository` only reads the mapped table. It does not automatically keep data in both tables synchronized. Cassandra does not provide general cross-table ACID transactions like an RDBMS.
 
-Một workflow ghi nhiều bảng cần xác định nguồn sự thật, idempotency, retry, xử lý lỗi một phần và đối soát. Đây là trách nhiệm kiến trúc ứng dụng, không thuộc parser của tên method.
+A multi-table write workflow must define the source of truth, idempotency, retries, partial failure handling, and reconciliation. That is an application architecture responsibility, not part of the method-name parser.
 
-### 11.3. Timeout và retry
+### 11.3. Timeouts and Retries
 
-Khi truy vấn chậm vì partition lớn, có tombstone hoặc cluster đang quá tải, chuyển từ `@Query` sang derived query thường **không chữa được nguyên nhân** nếu câu CQL tương đương nhau.
+When a query is slow due to large partitions, tombstones, or an overloaded cluster, switching from `@Query` to a derived query usually **does not fix the root cause** if the resulting CQL is equivalent.
 
-Khi ghi gặp timeout, Cassandra có thể đã áp dụng mutation dù client không nhận được phản hồi. Retry chỉ nên thực hiện theo ngữ nghĩa an toàn, với ID/khóa ổn định.
+When a write times out, Cassandra may still have applied the mutation even though the client received no response. Retries should only be performed when semantically safe, using stable IDs/keys.
 
-## 12. Kiểm tra tính đúng đắn của CQL được sinh
+## 12. Verifying the Correctness of Generated CQL
 
-Không nên chỉ viết unit test gọi repository mock rồi khẳng định query derivation hoạt động. Unit test chỉ chứng minh service gọi một method Java; nó **không chứng minh Spring Data phân tích tên đúng**, càng không chứng minh Cassandra thực thi câu CQL.
+You should never write only unit tests calling a mocked repository and conclude that query derivation works. Unit tests only prove that the service calls a Java method; they **do not prove Spring Data parses the name correctly**, let alone that Cassandra executes the CQL.
 
-Một quy trình kiểm chứng:
+A verification workflow:
 
-1. Xác minh entity/primary key mapping khớp CQL schema.
-2. Xác minh method name tham chiếu đúng Java property path.
-3. Khởi tạo repository thật trên Spring context.
-4. Chạy integration test với Apache Cassandra thật trong Testcontainers/cluster test riêng.
-5. Gọi các method bằng dữ liệu fixture có nhiều partition.
-6. Kiểm tra kết quả, thứ tự clustering, điều kiện range, trường NULL và trạng thái không có hàng.
-7. Kiểm tra hành vi với tên method sai hoặc thiếu partition key.
-8. Quan sát CQL/metrics phù hợp để xác định truy vấn không quét không cần thiết, đo hiệu năng trên dữ liệu đại diện.
+1. Verify entity and primary key mappings match the CQL schema.
+2. Verify method names reference accurate Java property paths.
+3. Instantiate the real repository within a Spring context.
+4. Run integration tests against a real Apache Cassandra instance via Testcontainers or a dedicated test cluster.
+5. Invoke the methods with fixture data spanning multiple partitions.
+6. Check results, clustering order, range conditions, NULL fields, and empty-result behavior.
+7. Verify behavior with invalid method names or missing partition keys.
+8. Observe CQL/metrics where appropriate to confirm queries do not scan unnecessarily, and measure performance on representative data.
 
-### 12.1. Seed dữ liệu test
+### 12.1. Seeding Test Data
 
-Ví dụ CQL dùng trong fixture với hai đăng ký của một học viên:
+Example CQL used in a fixture with two enrollments for a single student:
 
 ```sql
 INSERT INTO learning.enrollments_by_student (
@@ -672,13 +672,13 @@ INSERT INTO learning.enrollments_by_student (
 );
 ```
 
-Với cùng partition key, câu query ở phần 5 phải trả về hai hàng. Vì clustering order `enrolled_at DESC`, đăng ký ngày **20/11** đến trước ngày **01/11**.
+With the same partition key, the query in Section 5 must return two rows. Because of the `enrolled_at DESC` clustering order, the enrollment on **Nov 20** comes before **Nov 01**.
 
-Trong test chạy song song, nên dùng UUID/partition key riêng cho mỗi ca test và xóa đúng dữ liệu test tạo. Không trỏ integration test vào production hoặc dùng `deleteAll()` trên cluster chia sẻ.
+In parallel tests, use isolated UUIDs/partition keys per test case and clean up only the test data created. Never point integration tests at production or run `deleteAll()` on a shared cluster.
 
-### 12.2. Integration test kiểm tra qua repository proxy
+### 12.2. Integration Test Checking Through the Repository Proxy
 
-Ví dụ phần assertion, giả định `repository` đã inject và fixture/schema đã tạo:
+Example assertion block, assuming `repository` is injected and the fixture/schema have been created:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -698,41 +698,41 @@ assertThat(rows.get(0).getKey().getEnrolledAt())
     .isAfter(rows.get(1).getKey().getEnrolledAt());
 ```
 
-Đây là **đoạn trong integration test**, không phải Java class hoàn chỉnh. Khi chạy test thật, cần cấu hình Testcontainers/cluster test, tạo keyspace/schema, khởi động Spring Boot repository scanning và sử dụng đúng entity mapping.
+This is an **integration test snippet**, not a complete Java class. When running real tests, you must configure Testcontainers or a test cluster, create the keyspace/schema, start Spring Boot repository scanning, and use the exact entity mappings.
 
-Thêm ca test:
+Additional test cases:
 
-- Cùng `tenantId`, khác `studentId`: không rò dữ liệu giữa các partition.
-- `fromTime` nằm giữa hai mốc: chỉ một hàng thỏa điều kiện.
-- Không có hàng: trả `List` rỗng.
-- Giá trị `completed_lessons` NULL: mapping sang `Integer` không nhầm với 0.
-- Query thiếu một phần partition key: phải được phát hiện là thiết kế không hợp lệ, không sử dụng trong production.
-- Truy vấn đủ nhiều hàng: bảo đảm phân trang/giới hạn không vô tình tải quá nhiều dữ liệu.
+- Same `tenantId`, different `studentId`: no data leaks across partitions.
+- `fromTime` between the two timestamps: only one row matches the condition.
+- No matching rows: returns an empty `List`.
+- NULL `completed_lessons` value: maps to `Integer` without being confused with 0.
+- Query missing part of the partition key: must be caught as an invalid design and kept out of production.
+- Querying enough rows: ensures paging/limits do not inadvertently load too much data.
 
-### 12.3. Test tên method sai
+### 12.3. Testing Invalid Method Names
 
-Ví dụ cố ý viết sai property:
+Example intentionally misspelling a property:
 
 ```java
-// Ví dụ minh họa lỗi parser; KHÔNG thêm vào repository thật:
+// Example illustrating a parser error; DO NOT add to a real repository:
 List<EnrollmentByStudent> findByKey_StudentIdentifier(UUID studentId);
 ```
 
-Trong `StudentEnrollmentKey` không có property `studentIdentifier`. Spring Data có thể ném lỗi xây dựng query/repository khi ứng dụng khởi động. Điều này khác với trường hợp method có property đúng nhưng CQL sai partition key — loại lỗi thứ hai có thể chỉ xuất hiện khi query được thực thi trên Cassandra.
+`StudentEnrollmentKey` has no `studentIdentifier` property. Spring Data can throw a query/repository creation error at application startup. This differs from a method with valid properties whose CQL has a bad partition key—the second failure mode might only surface when the query executes on Cassandra.
 
-Việc phân biệt **lỗi parser** và **lỗi CQL ở runtime** giúp định vị sự cố nhanh hơn.
+Distinguishing between **parser errors** and **runtime CQL errors** helps diagnose issues faster.
 
-## 13. Tái thiết kế bảng cho truy vấn theo trạng thái
+## 13. Redesigning Tables for Status-Based Queries
 
-Giả sử product muốn API:
+Suppose the product wants an API:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments?status=ACTIVE
 ```
 
-Nếu trạng thái chỉ dùng để lọc một partition nhỏ, ứng dụng có thể đọc có giới hạn theo partition key rồi lọc tại service, **nếu** chi phí, kích thước partition và ý nghĩa paging cho phép. Nhưng nếu một học viên có rất nhiều enrollment, lọc sau khi chỉ đọc 20 hàng đầu có thể bỏ lỡ những hàng ACTIVE ở phía sau — không thể mặc định cách này đúng.
+If status is only used to filter a small partition, the application can perform a bounded read by partition key and filter in the service, **provided** cost, partition size, and paging semantics allow it. However, if a student has many enrollments, filtering after reading only the first 20 rows may miss `ACTIVE` rows further down—this approach cannot be assumed correct by default.
 
-Nếu yêu cầu truy vấn trạng thái thường xuyên và dữ liệu đủ lớn, có thể thiết kế thêm bảng:
+If status queries are frequent and data volume is significant, you can design an additional table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student_status (
@@ -747,7 +747,7 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student_status (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-Bây giờ partition key là `(tenant_id, student_id, status)`. Truy vấn:
+Now the partition key is `(tenant_id, student_id, status)`. The query:
 
 ```sql
 SELECT course_id, enrolled_at, enrollment_id
@@ -755,45 +755,45 @@ FROM learning.enrollments_by_student_status
 WHERE tenant_id = ? AND student_id = ? AND status = ?;
 ```
 
-có đường truy cập đúng theo partition key. Repository cho bảng này cần entity và key mapping tương ứng; một derived method có thể biểu diễn `key.tenantId`, `key.studentId` và `key.status`.
+has a proper access path by partition key. The repository for this table needs corresponding entity and key mappings; a derived method can express `key.tenantId`, `key.studentId`, and `key.status`.
 
-**Chi phí:** lưu dữ liệu lặp có chủ đích. Khi trạng thái thay đổi từ `ACTIVE` sang `COMPLETED`, bản ghi ở partition `ACTIVE` cần được loại bỏ và bản ghi ở partition `COMPLETED` được tạo/cập nhật. Đây là luồng nghiệp vụ có thể gặp lỗi một phần; cần xử lý retry, trạng thái nhất quán và đối soát.
+**Cost:** intentional data duplication. When status changes from `ACTIVE` to `COMPLETED`, the record in the `ACTIVE` partition must be removed and the record in the `COMPLETED` partition must be created/updated. This business flow can suffer partial failures and requires retries, consistent state handling, and reconciliation.
 
-Thêm bảng đọc không phải giải pháp miễn phí, nhưng phù hợp với triết lý **thiết kế dữ liệu Cassandra theo truy vấn** hơn việc cố ép một method repository lọc mọi cột.
+Adding a read table is not free, but it aligns much better with **Cassandra query-driven data modeling** than forcing a repository method to filter arbitrary columns.
 
-## 14. Các lỗi phổ biến khi dùng derived query
+## 14. Common Mistakes When Using Derived Queries
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Spring báo không tìm thấy property | Tên method trỏ sai Java property hoặc nested path | Đối chiếu entity, `key` và các field; dùng `_` để tách đường dẫn khi cần |
-| Repository khởi động được nhưng query thất bại | Method parser hợp lệ, điều kiện CQL không hợp lệ với Cassandra | Kiểm tra CQL thực tế, partition/clustering schema |
-| Method `findByStatus` gây lỗi hoặc chậm | `status` là regular column, không có access path | Thiết kế bảng theo truy vấn/index được đánh giá |
-| Chỉ truyền `tenantId` không đủ | Composite partition key cần cả `tenantId` và `studentId` | Bổ sung đầy đủ điều kiện hoặc đổi bảng phục vụ query |
-| Query theo timestamp vẫn lỗi | Clustering range thiếu partition key hoặc sai thứ tự điều kiện | Dùng đầy đủ partition key và clustering restrictions phù hợp |
-| Entity property và column khác tên | Nhầm `tenant_id` vật lý với `tenantId` Java | Viết tên method theo Java property, để mapping giải quyết cột |
-| Kết quả quá lớn | Trả `List` của partition lớn | Dùng giới hạn/cursor và thiết kế lại bucket nếu cần |
-| Sort theo regular field không chạy | Cassandra ORDER BY không hỗ trợ sort tùy ý | Thiết kế clustering/table phục vụ thứ tự cần thiết |
-| `Pageable` yêu cầu offset tùy ý | Cassandra dùng paging state, không phải offset pagination | Dùng API/page token phù hợp phiên bản |
-| `Optional` trả sai/exception | Predicate có thể trả nhiều hơn một hàng | Dùng `List`/`Slice` hoặc đầy đủ primary key |
-| `@AllowFiltering` làm truy vấn rất chậm | Cassandra phải lọc dữ liệu không có đường truy cập phù hợp | Gỡ filtering và sửa mô hình đọc |
-| Truy vấn hoạt động ở local nhưng chậm production | Data volume/partition hot/consistency/tombstone khác | Đo driver/cluster metrics, benchmark với dữ liệu đại diện |
-| Lọc trạng thái sau khi LIMIT 20 bị thiếu kết quả | Lọc ở Java chỉ trên trang đầu, không phải toàn tập | Thiết kế truy vấn hoặc quy tắc paging/filter đúng |
-| Hai bảng đọc cho kết quả khác nhau | Phi chuẩn hóa cập nhật chưa đồng bộ | Retry, reconciliation và nguồn sự thật rõ ràng |
-| Unit test xanh nhưng runtime query lỗi | Mock repository không kiểm tra CQL | Integration test Cassandra thật |
+| Spring reports property not found | Method name points to wrong Java property or nested path | Check entity, `key`, and fields; use `_` to split nested paths when needed |
+| Repository starts up, but query fails | Valid parser method name, invalid CQL condition for Cassandra | Inspect actual CQL, partition/clustering schema |
+| `findByStatus` errors out or runs slowly | `status` is a regular column with no access path | Design a query-driven table or evaluated index |
+| Passing only `tenantId` is insufficient | Composite partition key requires both `tenantId` and `studentId` | Supply full key conditions or switch to a table serving that query |
+| Timestamp query still errors | Clustering range lacks partition key or wrong condition order | Supply full partition key and valid clustering restrictions |
+| Entity property and column differ in name | Confusing physical `tenant_id` with Java `tenantId` | Name methods using Java properties and let mapping resolve columns |
+| Result set is too large | Returning a `List` over a large partition | Use limits/cursors and redesign bucketing if needed |
+| Sorting by regular field fails | Cassandra ORDER BY does not support arbitrary sorting | Design clustering/tables to serve required sort order |
+| `Pageable` asks for arbitrary offsets | Cassandra uses paging state, not offset pagination | Use version-appropriate page-token APIs |
+| `Optional` returns error/wrong result | Predicate can match more than one row | Use `List`/`Slice` or full primary key |
+| `@AllowFiltering` makes query very slow | Cassandra must filter data without an access path | Remove filtering and fix the read model |
+| Query works locally but is slow in production | Different data volume, hot partitions, consistency, or tombstones | Measure driver/cluster metrics and benchmark on representative data |
+| Filtering status after LIMIT 20 misses results | Java filtering runs only on the first page, not the full dataset | Design proper queries or paging/filtering rules |
+| Two read tables return inconsistent results | Denormalized updates are out of sync | Implement retries, reconciliation, and clear source of truth |
+| Unit tests pass, runtime query fails | Mocked repository does not validate CQL | Run integration tests on real Cassandra |
 
-### Quy trình debug ngắn
+### Short Debugging Workflow
 
-1. Đọc **tên method**: parser có dùng đúng `findBy` và tên property không?
-2. Đối chiếu **mapping**: đường `key.tenantId` có ánh xạ đến `tenant_id` không?
-3. Đối chiếu **schema**: partition key, clustering order và kiểu CQL thực tế là gì?
-4. Quan sát **CQL được sinh** hoặc kiểm tra câu tương đương bằng `cqlsh`.
-5. Thử query với **đầy đủ bind values và đúng phiên bản Cassandra**.
-6. Đo **độ trễ, số hàng/partition, paging và tải node** trước khi tối ưu.
-7. Viết integration test khóa hành vi đúng, không chỉ sửa method cho hết lỗi startup.
+1. Read the **method name**: does the parser use `findBy` and the exact property names correctly?
+2. Check **mapping**: does `key.tenantId` map to `tenant_id`?
+3. Check **schema**: what are the actual partition key, clustering order, and CQL types?
+4. Inspect the **generated CQL** or test the equivalent query in `cqlsh`.
+5. Test the query with **complete bind values and the exact Cassandra version**.
+6. Measure **latency, rows per partition, paging, and node load** before optimizing.
+7. Write integration tests that lock in correct behavior, rather than just editing the method to silence startup errors.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Một nhóm phát triển có bảng:
+A development team has the table:
 
 ```sql
 CREATE TABLE learning.progress_by_student (
@@ -806,7 +806,7 @@ CREATE TABLE learning.progress_by_student (
 );
 ```
 
-Entity Java:
+Java entity:
 
 ```java
 @Table("progress_by_student")
@@ -820,56 +820,56 @@ public class StudentProgress {
     @Column("updated_at")
     private Instant updatedAt;
 
-    // Constructor và accessor.
+    // Constructor and accessors.
 }
 ```
 
-`StudentProgressKey` gồm `tenantId`, `studentId` (partitioned) và `courseId` (clustered).
+`StudentProgressKey` contains `tenantId`, `studentId` (partitioned), and `courseId` (clustered).
 
-Hãy trả lời:
+Answer the following:
 
-1. Viết tên method derived query để lấy tiến độ của **một học viên** bằng `tenantId` và `studentId`. Tại sao cần đủ hai giá trị?
-2. Method `findByKey_TenantId(UUID tenantId)` có hợp lệ với đường truy cập của bảng này không?
-3. Nếu muốn lấy tiến độ của một khóa học đã biết đầy đủ khóa, nên dùng `findById(fullKey)` hay `findByCourseId(...)`? Vì sao?
-4. Có thể dùng `findByCompletedLessonsGreaterThan(0)` để quét toàn bộ dữ liệu không? Nếu không, cần thiết kế gì?
-5. Dấu `_` trong `findByKey_TenantId` mang ý nghĩa gì?
-6. `@Column("completed_lessons")` có làm tên method `findByCompleted_lessons` trở thành cách khai báo nên dùng không?
-7. Nếu endpoint chỉ cần 10 kết quả đầu, tại sao `List` toàn partition không phải lựa chọn tốt?
-8. Phân biệt `LIMIT 10` và paging state trong Cassandra.
-9. Nếu cần lọc `completed_lessons > 0`, tại sao chỉ đọc 10 hàng đầu rồi lọc trong Java có thể làm thiếu kết quả?
-10. Loại test nào phát hiện query CQL thiếu partition key dù method Java đã biên dịch?
-11. Khi dữ liệu được sao chép sang bảng khác để đáp ứng truy vấn mới, Spring Data derived query có tự đảm bảo đồng bộ không?
-12. Với một composite key có thuộc tính `studentId`, việc đổi tên field thành `studentIdentifier` đòi hỏi sửa những gì?
+1. Write a derived query method name to fetch the progress of **one student** using `tenantId` and `studentId`. Why are both values required?
+2. Is the method `findByKey_TenantId(UUID tenantId)` valid for this table's access path?
+3. If you want to fetch the progress of a course when the full key is already known, should you use `findById(fullKey)` or `findByCourseId(...)`? Why?
+4. Can you use `findByCompletedLessonsGreaterThan(0)` to scan all data? If not, what needs to be designed?
+5. What does the `_` in `findByKey_TenantId` mean?
+6. Does `@Column("completed_lessons")` make `findByCompleted_lessons` the recommended way to declare the method?
+7. If an endpoint only needs the first 10 results, why is loading the entire partition as a `List` not a good choice?
+8. Distinguish between `LIMIT 10` and paging state in Cassandra.
+9. If you need to filter `completed_lessons > 0`, why can reading only the first 10 rows and filtering in Java miss results?
+10. What type of test detects a CQL query missing a partition key even when the Java method compiles?
+11. When data is replicated to another table to serve a new query, do Spring Data derived queries automatically keep them synchronized?
+12. With a composite key having property `studentId`, what must be updated if the field is renamed to `studentIdentifier`?
 
-**Gợi ý:** dùng `findByKey_TenantIdAndKey_StudentId(...)`. Đầy đủ partition key của bảng mới định vị được một logical partition. `findById(fullKey)` phù hợp truy vấn một hàng theo toàn bộ khóa. `completed_lessons` là regular column, không thể dùng tùy ý làm predicate tìm kiếm toàn bảng. Khi cần lọc thường xuyên/tải lớn, thiết kế bảng đọc riêng hoặc index có đánh giá. Method names dùng Java property path; unit test mock không thay thế integration test Cassandra thật.
+**Hints:** use `findByKey_TenantIdAndKey_StudentId(...)`. The full partition key of the table is required to locate a logical partition. `findById(fullKey)` is suited for querying a single row by its full key. `completed_lessons` is a regular column and cannot arbitrarily serve as a table-wide search predicate. When frequent filtering or high load is required, design a dedicated read table or evaluated index. Method names use Java property paths; mocked unit tests do not replace real Cassandra integration tests.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] Method derived query tham chiếu **Java property đúng tên**.
-- [ ] Đường dẫn nested key dùng `_` rõ ràng khi cần.
-- [ ] Có đầy đủ partition key của bảng cho truy vấn theo partition.
-- [ ] Predicate range trên clustering columns có thứ tự và điều kiện CQL hợp lệ.
-- [ ] Không tùy tiện lọc regular columns nếu thiếu index/bảng đọc phù hợp.
-- [ ] Không xem parser Spring Data như bộ tối ưu truy vấn Cassandra.
-- [ ] Return type phù hợp số hàng thực sự có thể trả về.
-- [ ] Có giới hạn kết quả/paging state khi partition có thể lớn.
-- [ ] Sort không vượt giới hạn Cassandra `ORDER BY`.
-- [ ] CQL/mapping schema được kiểm tra trên Cassandra thật.
-- [ ] Có test cho không có hàng, nhiều hàng, partition khác và nullable fields.
-- [ ] Có test/đo lường cho paging và kích thước partition đại diện.
-- [ ] Không thêm `ALLOW FILTERING` chỉ để che query thiếu partition key.
-- [ ] Không giả định derived query tự đồng bộ dữ liệu giữa nhiều bảng.
-- [ ] Khi method trở nên quá dài hoặc CQL đặc thù, đã cân nhắc `@Query`/template/fragment.
+- [ ] Derived query methods reference **exact Java property names**.
+- [ ] Nested key paths use `_` explicitly when needed.
+- [ ] Queries by partition include the table's full partition key.
+- [ ] Range predicates on clustering columns follow valid CQL ordering and restrictions.
+- [ ] Regular columns are not arbitrarily filtered without a suitable index or read table.
+- [ ] The Spring Data parser is not treated as a Cassandra query optimizer.
+- [ ] Return types match the number of rows that can actually be returned.
+- [ ] Result limits or paging state are used when partitions can grow large.
+- [ ] Sorting stays within Cassandra `ORDER BY` limits.
+- [ ] CQL and schema mappings are verified against real Cassandra.
+- [ ] Tests cover zero rows, multiple rows, different partitions, and nullable fields.
+- [ ] Tests/benchmarks cover paging and representative partition sizes.
+- [ ] `ALLOW FILTERING` is not added just to mask a query missing a partition key.
+- [ ] Derived queries are not assumed to synchronize data across multiple tables.
+- [ ] `@Query`/template/fragment has been considered when methods grow too long or need custom CQL.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Spring Data Cassandra sinh điều kiện truy vấn từ tên phương thức repository dựa trên tên property Java và metadata mapping.** Với khóa ghép, có thể dùng tên như `findByKey_TenantIdAndKey_StudentId(...)` để mô tả đường `key.tenantId` và `key.studentId`.
+**Spring Data Cassandra generates query conditions from repository method names using Java property names and mapping metadata.** With composite keys, you can use names like `findByKey_TenantIdAndKey_StudentId(...)` to describe the `key.tenantId` and `key.studentId` paths.
 
-**Một tên method hợp lệ không đảm bảo câu CQL hợp lệ hoặc hiệu quả.** Apache Cassandra vẫn cần partition key, clustering restrictions và thiết kế bảng theo truy vấn. Derived query không tạo index, không cho phép tìm kiếm tùy ý, không thêm transaction ACID đa bảng và không thay đổi consistency của cluster.
+**A valid method name does not guarantee valid or efficient CQL.** Apache Cassandra still enforces partition keys, clustering restrictions, and query-driven table design. Derived queries do not create indexes, do not allow arbitrary searches, do not add multi-table ACID transactions, and do not alter cluster consistency.
 
-Hãy dùng **derived query cho điều kiện ngắn, rõ ràng và phù hợp schema**; dùng `@Query` khi cần CQL tường minh, và `CassandraTemplate`/fragment/driver khi yêu cầu vượt phạm vi một tên method dễ đọc. Hiệu năng của Spring Data Cassandra trước hết là hiệu năng của **mô hình dữ liệu Cassandra bên dưới**.
+Use **derived queries for short, clear conditions that fit the schema**; use `@Query` when explicit CQL is needed, and `CassandraTemplate`/fragments/the driver when requirements go beyond a readable method name. Spring Data Cassandra performance begins with the performance of the **underlying Cassandra data model**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)
 - [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/repositories.html)

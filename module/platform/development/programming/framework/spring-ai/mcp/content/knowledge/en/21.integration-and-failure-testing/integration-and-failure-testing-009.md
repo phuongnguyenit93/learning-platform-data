@@ -1,128 +1,128 @@
-# Kiểm thử đồng thời, retry và chống ghi trùng với công cụ có tác động
+# Concurrency, Retry, and Duplicate-Write Prevention Testing for Side-Effecting Tools
 
-> **Chương:** Kiểm thử tích hợp và các tình huống lỗi  
+> **Chapter:** Integration Testing and Failure Scenarios  
 > **Module:** `SPRING_AI_MCP`  
-> **Phạm vi:** Kiểm chứng một ứng dụng Spring AI `ChatClient` dùng MCP Client/Server vẫn bảo đảm tính đúng đắn khi nhiều người dùng, nhiều model tool calls hoặc nhiều worker gọi **cùng một công cụ có tác dụng phụ**; khi HTTP/MCP transport timeout, mạng đứt, proxy retry, tiến trình khởi động lại hoặc người dùng nhấn lại. Bài tập trung vào **concurrency**, **retry có điều kiện**, **idempotency key**, **giao dịch/khóa dữ liệu**, **outbox**, **đối soát trạng thái chưa xác định** và **integration/failure tests** có khả năng tái lập.
+> **Scope:** Verifying that a Spring AI `ChatClient` application using an MCP Client/Server still maintains correctness when multiple users, multiple model tool calls, or multiple workers invoke **the same side-effecting tool**; and when HTTP/MCP transports time out, networks drop, proxies retry, processes restart, or users double-click. The lesson focuses on **concurrency**, **conditional retries**, **idempotency keys**, **transactions/locking**, **outbox**, **reconciliation of uncertain states**, and reproducible **integration/failure tests**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lời gọi tool logic, model round, MCP request, HTTP attempt, operation nghiệp vụ và external side effect.
-2. Giải thích vì sao `tools/call`, `@McpTool`, `ChatClient`, `ToolCallingAdvisor` và `idempotentHint` **không mặc nhiên** bảo đảm ghi đúng một lần.
-3. Nhận diện các race conditions: cùng operation ID, hai operation IDs cho cùng hành động, mất phản hồi sau commit, thay đổi trạng thái giữa kiểm tra và ghi, retry từ nhiều tầng.
-4. Thiết kế hợp đồng `operationId` / `idempotencyKey`, payload fingerprint và bản ghi deduplication theo tenant, action, actor.
-5. Triển khai điểm cưỡng chế **atomic** tại MCP Server/backend bằng unique constraints, transaction và policy check, không chỉ dùng `synchronized` hoặc kiểm tra cache.
-6. Phân biệt **idempotency**, **exactly-once effect**, **at-least-once delivery**, **atomicity**, **serializability** và **deduplication TTL**.
-7. Dùng state machine `PENDING`/`PROCESSING`/`COMPLETED`/`REJECTED`/`UNKNOWN` cùng endpoint đối soát khi kết quả ghi chưa xác định.
-8. Kiểm thử song song có barrier/latches, fault injection có kiểm soát và assertions trên **số side effects thật** chứ không chỉ mã HTTP hoặc `isError`.
-9. Cấu hình giới hạn thời gian và số lời gọi Spring AI MCP theo đúng phiên bản; tránh retry storm, identity leakage và lỗi callback khi streaming.
-10. Xây bộ integration tests chạy qua MCP transport thật, fake ChatModel và fixture service, bao gồm các tình huống multi-tenant, crash/restart, timeout sau commit, duplicate webhook và compensation.
+1. Distinguish logical tool calls, model rounds, MCP requests, HTTP attempts, business operations, and external side effects.
+2. Explain why `tools/call`, `@McpTool`, `ChatClient`, `ToolCallingAdvisor`, and `idempotentHint` **do not automatically** guarantee exactly-once writes.
+3. Spot race conditions: duplicate operation IDs, two operation IDs for the same action, lost responses after commit, TOCTOU state changes between check and write, and multi-layer retries.
+4. Design `operationId` / `idempotencyKey` contracts, payload fingerprints, and deduplication records scoped by tenant, action, and actor.
+5. Implement **atomic** enforcement at the MCP Server/backend using unique constraints, transactions, and policy checks rather than only `synchronized` or cache checks.
+6. Distinguish **idempotency**, **exactly-once effect**, **at-least-once delivery**, **atomicity**, **serializability**, and **deduplication TTL**.
+7. Use a `PENDING`/`PROCESSING`/`COMPLETED`/`REJECTED`/`UNKNOWN` state machine with a reconciliation endpoint when write outcomes are uncertain.
+8. Write concurrent tests using barriers/latches, controlled fault injection, and assertions over **actual side-effect counts** rather than only HTTP codes or `isError`.
+9. Configure Spring AI MCP timeouts and call limits per version; avoid retry storms, identity leakage, and streaming callback bugs.
+10. Build integration suites over real MCP transports, fake `ChatModel`, and fixture services covering multi-tenant, crash/restart, post-commit timeout, duplicate webhook, and compensation scenarios.
 
-## 1. Tình huống xuyên suốt: hoàn tiền bị gọi hai lần
+## 1. End-to-End Scenario: Refund Called Twice
 
-Một ứng dụng trợ lý đơn hàng dùng Spring AI `ChatClient` với MCP Server `payments`. MCP Server công bố:
+An order-assistant app uses Spring AI `ChatClient` with the `payments` MCP Server. The MCP Server exposes:
 
 ```text
-get_refund_eligibility(orderId)       # chỉ đọc
-issue_refund(orderId, amount, operationId)  # ghi tài chính
-get_refund_operation(operationId)    # tra trạng thái
+get_refund_eligibility(orderId)            # read-only
+issue_refund(orderId, amount, operationId) # financial write
+get_refund_operation(operationId)          # status lookup
 ```
 
-Người dùng yêu cầu:
+The user requests:
 
-> “Đơn DH-42 giao trễ, hãy hoàn 100.000 VND.”
+> "Order DH-42 arrived late, please refund 100,000 VND."
 
-Hai tình huống nguy hiểm:
+Two dangerous scenarios:
 
-**Tình huống A — Đồng thời:** Hai HTTP requests từ cùng người dùng đến host gần như đồng thời; mỗi request tạo model tool call `issue_refund` cho DH-42.
+**Scenario A — Concurrency:** Two HTTP requests from the same user hit the host nearly simultaneously; each triggers a model tool call `issue_refund` for DH-42.
 
-**Tình huống B — Mất phản hồi:** MCP Server đã ghi hoàn tiền và gọi payment gateway, nhưng HTTP response mất. MCP Client retry hoặc người dùng bấm lại.
+**Scenario B — Lost response:** The MCP Server recorded the refund and called the payment gateway, yet the HTTP response was lost. The MCP Client retries or the user clicks again.
 
-Nếu không có kiểm soát ở backend, có thể hoàn **200.000 VND** thay vì 100.000 VND, dù mọi payload đều hợp JSON Schema.
+Without backend enforcement, the system could refund **200,000 VND** instead of 100,000 VND, even though every payload passes JSON Schema.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant H as Spring AI Host
     participant C as MCP Client
     participant S as MCP Server
     participant DB as DB
     participant P as Payment Provider
-    U->>H: Hoàn tiền DH-42
+    U->>H: Refund DH-42
     H->>C: tools/call issue_refund(OP-42)
-    C->>S: Lần gửi A
-    S->>DB: Reserve OP-42 + kiểm quyền
+    C->>S: Attempt A
+    S->>DB: Reserve OP-42 + check permissions
     S->>P: Refund(gatewayKey=OP-42)
     P-->>S: Approved
-    S->>DB: Commit kết quả OP-42
-    Note over C,S: Response bị mất sau khi commit
+    S->>DB: Commit OP-42 outcome
+    Note over C,S: Response lost after commit
     C--xH: Timeout
-    H->>H: OUTCOME_UNKNOWN, không retry mù
+    H->>H: OUTCOME_UNKNOWN, no blind retry
     H->>C: get_refund_operation(OP-42)
-    C->>S: Truy vấn trạng thái
+    C->>S: Query status
     S->>DB: Read OP-42
     S-->>H: COMPLETED, refundRef=R-42
-    H-->>U: Đã hoàn tiền (được xác minh)
+    H-->>U: Refund confirmed (verified)
 ```
 
-**Quy tắc quan trọng:** Hệ thống đúng phải chống ghi trùng **ngay cả khi client lỗi, model đổi ý, message được gửi lại hoặc nhiều host instances chạy đồng thời**. Vì thế điểm bảo đảm nằm ở **MCP Server và lớp nghiệp vụ/dữ liệu**, không phải lời nhắc “không gọi tool hai lần”.
+**Core rule:** a sound system prevents duplicate writes **even when clients fail, the model changes its mind, messages are resent, or multiple host replicas run concurrently**. Therefore enforcement sits at the **MCP Server and business/data layer**, not in a prompt saying "do not call the tool twice".
 
-## 2. Các khái niệm “một lần” dễ bị đánh đồng
+## 2. "Once" Concepts That Are Easily Confused
 
-| Đơn vị | Ví dụ | Có thể tăng lên khi retry? |
+| Unit | Example | Can It Multiply on Retries? |
 |---|---|---|
-| **User intent** | Người dùng muốn hoàn tiền cho DH-42 | Không nhất thiết; người dùng có thể gửi yêu cầu khác |
-| **Model round** | LLM sinh tool call | Có, model/host loop nhiều vòng |
-| **Logical tool call** | `issue_refund(DH-42, OP-42)` | Có thể xuất hiện nhiều lần trong một cuộc chat |
-| **MCP `tools/call` request** | Một JSON-RPC request ID | Có thể gửi lại bằng request ID mới |
-| **HTTP remote attempt** | POST tới `/mcp` | Retry có thể tạo nhiều attempts |
-| **Business operation** | Hoàn tiền OP-42 | Mong muốn **một quyết định và một kết quả có hiệu lực** |
-| **External side effect** | Provider phát refund transaction | Cần tối đa một effect nghiệp vụ theo contract |
-| **Response delivery** | Host nhận `CallToolResult` | Có thể mất dù effect đã xảy ra |
+| **User intent** | User wants a refund for DH-42 | Not necessarily; user may submit a new intent |
+| **Model round** | LLM emits a tool call | Yes, model/host loops multiple rounds |
+| **Logical tool call** | `issue_refund(DH-42, OP-42)` | May appear multiple times in a chat |
+| **MCP `tools/call` request** | One JSON-RPC request ID | Can be resent with a new request ID |
+| **HTTP remote attempt** | POST to `/mcp` | Retries create multiple attempts |
+| **Business operation** | Refund OP-42 | Must yield **one decision and one effective outcome** |
+| **External side effect** | Provider executes refund transaction | Must apply at most one business effect per contract |
+| **Response delivery** | Host receives `CallToolResult` | Can be lost even after the effect happened |
 
-**JSON-RPC `id` không phải idempotency key.** Nó là request/response correlation trong giao thức, không chứng minh hai requests có cùng `id` đại diện cùng business operation, cũng không lưu deduplication qua reconnect/restart.
+**JSON-RPC `id` is not an idempotency key.** It is protocol request/response correlation; it does not prove two requests share a business operation, nor preserve deduplication across reconnects/restarts.
 
-**MCP session ID cũng không phải operation ID.** Một legacy session có thể chứa nhiều user/tool calls; modern `2026-07-28` stateless không có legacy MCP session.
+**MCP session ID is not an operation ID either.** A legacy session can span multiple users/tool calls; modern `2026-07-28` stateless mode has no legacy MCP session.
 
-## 3. “At-least-once delivery” khác “exactly-once effect”
+## 3. "At-Least-Once Delivery" vs. "Exactly-Once Effect"
 
-Trong distributed systems, không thể từ việc client nhận timeout mà biết server đã commit hay chưa. Một hệ thống có thể:
+In distributed systems, a client receiving a timeout cannot tell whether the server committed. A system can offer:
 
-- **At-most-once attempt:** không tự retry; tránh duplicate từ chính client nhưng có thể bỏ sót operation.
-- **At-least-once delivery:** retry để tăng xác suất nhận việc; phải chấp nhận khả năng nhận trùng.
-- **Effectively-once / exactly-once business effect:** mọi lần gửi của **cùng operation có cùng ý nghĩa** cuối cùng chỉ tạo **một tác dụng phụ có hiệu lực**, nhờ cơ chế deduplication/transaction/gateway semantics.
+- **At-most-once attempt:** never retries automatically; avoids client-induced duplicates yet may drop operations.
+- **At-least-once delivery:** retries to improve delivery odds; must tolerate duplicate arrivals.
+- **Effectively-once / exactly-once business effect:** repeated deliveries of **the same operation with the same intent** ultimately produce **one effective side effect**, via deduplication/transactions/gateway semantics.
 
-Đừng hứa “network exactly once” chỉ vì có transaction ở một database. Với hai hệ thống độc lập (DB và payment provider), không có một transaction ACID duy nhất nếu không dùng giao thức phân tán đặc biệt; phải thiết kế **idempotent downstream API**, transactional outbox, reconciliation và xử lý lỗi.
+Never promise "network exactly-once" just because one database supports transactions. Across two independent systems (DB and payment provider), there is no single ACID transaction without specialized distributed protocols; you must design **idempotent downstream APIs**, transactional outbox, reconciliation, and failure handling.
 
-### 3.1. Một bảng minh họa
+### 3.1. Reference Outcome Matrix
 
-| Server nhận | Server commit | Client nhận kết quả | Hành vi đúng |
+| Server Received | Server Committed | Client Received Result | Correct Behavior |
 |---|---|---|---|
-| Không | Không | Timeout | Có thể retry khi **chứng minh chưa gửi** hoặc đã có idempotency |
-| Có | Không, bị từ chối rõ ràng | Error hợp lệ | Không retry lỗi quyền/nghiệp vụ |
-| Có | Có | Thành công | Đánh dấu `COMPLETED` |
-| Có | Có | Response mất | `OUTCOME_UNKNOWN`; đối soát trước khi quyết định |
-| Có hai lần cùng key | Một effect | Hai kết quả/cùng trạng thái | Idempotency hoạt động |
-| Có hai lần khác key | Có thể hai effects | Hai kết quả khác | Cần thêm **domain invariant**, không chỉ key |
+| No | No | Timeout | May retry when **proven unsent** or idempotency exists |
+| Yes | No, explicitly denied | Valid error | Do not retry permission/business denials |
+| Yes | Yes | Success | Mark `COMPLETED` |
+| Yes | Yes | Response lost | `OUTCOME_UNKNOWN`; reconcile before deciding |
+| Twice with same key | One effect | Two results / same state | Idempotency works |
+| Twice with different keys | Potentially two effects | Two different results | Needs **domain invariants**, not just keys |
 
-**Không thể dùng timeout phía client để chứng minh rollback phía server.**
+**A client-side timeout can never prove a server-side rollback.**
 
-## 4. Idempotency: điều kiện chính xác cho một operation
+## 4. Idempotency: Exact Conditions for an Operation
 
-Một API/tool idempotent theo nghĩa nghiệp vụ khi **gửi lại cùng một yêu cầu được nhận diện** không tạo thêm effect ngoài lần thành công đầu. Tối thiểu:
+An API/tool is business-idempotent when **resending a recognized request** produces zero additional effects beyond the first success. At minimum:
 
-1. Client/host cấp **`operationId` bền vững** trước khi dispatch lần đầu.
-2. Server xác thực identity, tenant và quyền trên resource.
-3. Server ràng buộc key với **action + normalized payload fingerprint + identity scope**.
-4. Server dùng cơ chế atomic reservation/unique constraint để chỉ một worker được phép tạo effect.
-5. Kết quả cuối/operation status được lưu để request trùng nhận lại trạng thái cũ.
-6. Cơ chế giữ key đủ lâu so với cửa sổ retry và nghĩa vụ nghiệp vụ.
-7. Nếu cùng key nhưng **khác payload/actor không hợp lệ**, phải trả `CONFLICT`/từ chối, **không** thực thi như operation mới.
+1. The client/host mints a **durable `operationId`** before the first dispatch.
+2. The server verifies identity, tenant, and resource permissions.
+3. The server binds the key to **action + normalized payload fingerprint + identity scope**.
+4. The server uses atomic reservation/unique constraints so only one worker can execute the effect.
+5. Final outcome/operation status is persisted so duplicates receive the stored state.
+6. Retention keeps the key long enough for the retry window and business obligations.
+7. If the same key arrives with a **different payload or unauthorized actor**, return `CONFLICT`/deny—**never** execute it as a new operation.
 
-### 4.1. Không để model phát sinh key “tùy ý” cho mỗi retry
+### 4.1. Never Let the Model Invent Arbitrary Keys per Retry
 
-Một cấu trúc call minh họa:
+Illustrative call structure:
 
 ```json
 {
@@ -141,13 +141,13 @@ Một cấu trúc call minh họa:
 }
 ```
 
-Ví dụ theo **MCP legacy**; modern request cần metadata khác theo revision. `operationId` là **contract nghiệp vụ do ứng dụng thiết kế**, không phải field MCP chuẩn.
+This follows **legacy MCP** style; modern requests require revision-specific metadata. `operationId` is an **application-designed business contract**, not a standard MCP field.
 
-Key phải được cấp và lưu từ **host/backend có thẩm quyền**, sau khi xác định ý định và authorization; không lấy một chuỗi model đưa ra làm bằng chứng consent. Với nhiều attempts cho **cùng** intent, giữ nguyên key và payload. Với ý định hoàn tiền mới được phê duyệt, tạo operation khác.
+Keys must be issued and persisted by an **authoritative host/backend** after confirming intent and authorization; never treat a model-generated string as consent evidence. Across attempts for the **same** intent, reuse the exact key and payload. For a newly approved refund intent, issue a distinct operation.
 
-### 4.2. Một key phải có scope
+### 4.2. Every Key Must Be Scoped
 
-Ví dụ policy:
+Example policy:
 
 ```text
 deduplication scope = tenantId + operationType + operationId
@@ -167,15 +167,15 @@ If different keys try the same one-time refund:
     enforce domain-level "refundable balance"/unique business rule
 ```
 
-Tại sao không chỉ dùng `operationId`? Hai tenants có thể vô tình dùng cùng chuỗi. Tại sao không dùng mỗi `orderId`? Một đơn có thể có nhiều **partial refunds** hợp lệ; “mỗi đơn một refund” chỉ đúng khi business contract nói như vậy.
+Why not `operationId` alone? Two tenants might pick the same string. Why not `orderId` alone? One order may allow multiple valid **partial refunds**; "one refund per order" holds only when the business contract says so.
 
-### 4.3. Canonical payload hash
+### 4.3. Canonical Payload Hash
 
-Không hash JSON raw nếu thứ tự field khác nhau mà nghĩa giống nhau. Xây canonical payload từ các trường nghiệp vụ đã được validate: `tenant`, `orderId`, `amountMinor`, `currency`, loại tác vụ và approval. Có thể dùng JSON Canonicalization Scheme (RFC 8785) khi phù hợp; hoặc serialize cấu trúc DTO xác định, thứ tự cố định. Không đưa token, request timestamp hoặc JSON-RPC `id` vào hash nếu chúng thay đổi mỗi attempt.
+Never hash raw JSON bytes if field ordering can vary while meaning stays identical. Build a canonical payload from validated business fields: `tenant`, `orderId`, `amountMinor`, `currency`, action type, and approval. Use JSON Canonicalization Scheme (RFC 8785) where appropriate, or serialize a deterministic DTO with fixed ordering. Omit tokens, request timestamps, or JSON-RPC `id`s that change per attempt.
 
-## 5. Hợp đồng trạng thái operation cần có
+## 5. Required Operation State Contract
 
-Một state machine tối thiểu:
+A minimal state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -192,31 +192,31 @@ stateDiagram-v2
     REJECTED --> [*]
 ```
 
-**Định nghĩa sử dụng trong bài:**
+**Definitions used in this lesson:**
 
-| State | Ý nghĩa | Gợi ý hành động |
+| State | Meaning | Recommended Action |
 |---|---|---|
-| `NOT_SENT` | Host chưa dispatch | Có thể cho phép gửi lần đầu khi còn quyền |
-| `ACCEPTED` | Backend đã tạo bản ghi/reserve key | Chờ worker/transaction xử lý |
-| `PROCESSING` | Đang xử lý, một worker có quyền tiến hành | Không chạy song song cùng key |
-| `COMPLETED` | Đã xác minh effect theo nguồn nghiệp vụ | Trả kết quả đã lưu |
-| `REJECTED` | Đã xác minh không thực hiện do quyền/business | Không tự thay thế bằng tool khác |
-| `UNKNOWN` | Không biết external effect đã xảy ra chưa | Reconcile, giữ key, không tạo effect mới |
-| `CANCEL_REQUESTED` (tùy chọn) | Người dùng muốn hủy operation đang chạy | Không suy ra external action đã rollback |
+| `NOT_SENT` | Host has not dispatched yet | May allow initial send while permissions/approval hold |
+| `ACCEPTED` | Backend persisted record / reserved key | Await worker/transaction execution |
+| `PROCESSING` | In progress; one worker owns execution | Never run concurrently with same key |
+| `COMPLETED` | Effect verified via authoritative source | Return stored result |
+| `REJECTED` | Verified non-execution due to auth/business rule | Never auto-substitute another tool |
+| `UNKNOWN` | Uncertain whether external effect happened | Reconcile, preserve key, never create a new effect |
+| `CANCEL_REQUESTED` (optional) | User requested cancellation of active operation | Never infer external rollback |
 
-Đây là **mô hình riêng của ứng dụng**, không phải MCP protocol enum. `UNKNOWN` khác `FAILED`: một lỗi HTTP khi chờ result không chứng minh effect chưa xảy ra. Nếu hệ thống có thêm `FAILED_FINAL`, chỉ đặt khi có bằng chứng chắc chắn không commit hoặc khi định nghĩa domain cho phép.
+This is an **application-owned model**, not an MCP protocol enum. `UNKNOWN` differs from `FAILED`: an HTTP error while waiting does not prove the effect failed to happen. If a system adds `FAILED_FINAL`, enter it only with definitive proof of non-commit or per domain definition.
 
-## 6. Phân tầng retry để tránh nhân bản số attempts
+## 6. Layering Retries to Prevent Attempt Multiplication
 
-Một Spring AI host có nhiều tầng có thể retry độc lập:
+A Spring AI host has multiple layers that can each retry independently:
 
 ```text
 User / browser
-   ↓ (click lại, reverse proxy retry)
+   ↓ (double-click, reverse proxy retry)
 Host API / application orchestrator
    ↓ (application retry)
 ChatClient / ToolCallingAdvisor
-   ↓ (model gọi lại tool qua nhiều rounds)
+   ↓ (model re-calls tool across rounds)
 ToolCallback / MCP Client
    ↓ (SDK/HTTP transport retry)
 MCP Server / job worker
@@ -226,9 +226,9 @@ Downstream payment provider
 Actual effect
 ```
 
-Nếu có ba tầng mỗi tầng thực hiện 2 attempts, số lần gọi downstream có thể tăng theo cấp số nhân trong tình huống xấu. **Giới hạn số logical tool calls không đồng nghĩa giới hạn số HTTP attempts**.
+If three layers each make 2 attempts, downstream calls multiply exponentially in the worst case. **Capping logical tool calls does not cap HTTP attempts.**
 
-### 6.1. Đếm từng loại
+### 6.1. Count Every Layer Separately
 
 ```text
 modelRoundsPerUserRequest
@@ -239,31 +239,31 @@ downstreamPaymentAttemptsPerOperation
 sideEffectsCommittedPerBusinessIntent
 ```
 
-Một test đúng không chỉ khẳng định `logicalToolCalls == 1`; còn phải kiểm **`sideEffectsCommitted == 1`** dù `mcpRemoteAttempts >= 2`.
+A proper test does not just assert `logicalToolCalls == 1`; it asserts **`sideEffectsCommitted == 1`** even when `mcpRemoteAttempts >= 2`.
 
-### 6.2. Retry thuộc chính sách nào?
+### 6.2. Which Policy Applies to Each Error?
 
-| Lỗi | Tool chỉ đọc | Tool ghi chưa có idempotency | Tool ghi có idempotency thật |
+| Error | Read-Only Tool | Un-Idempotent Write Tool | Truly Idempotent Write Tool |
 |---|---|---|---|
-| Connect fail trước khi gửi | Có thể retry giới hạn | Chỉ khi chứng minh chưa dispatch | Có thể retry cùng key có giới hạn |
-| HTTP 429/503 | Backoff/`Retry-After` nếu trong deadline | Không retry mù | Chỉ theo server/provider policy |
-| HTTP 401 | Re-auth hợp lệ; không vòng lặp | Không né quyền | Re-auth rồi kiểm trạng thái trước khi retry |
-| HTTP 403 | Dừng/permission flow | Dừng | Dừng |
-| Invalid params/JSON Schema | Sửa input hoặc code | Không gửi lại nguyên payload | Không dùng key cũ với payload mới |
-| Tool `isError=true` business reject | Không retry cùng request | Không retry | Trả denial đã lưu |
-| Response mất sau dispatch | Retry đọc nếu an toàn | **UNKNOWN → đối soát** | Retry cùng key chỉ khi service đảm bảo no duplicate |
-| Timeout trong external payment | N/A | **UNKNOWN** | Query provider/dedup theo gateway key |
+| Connect fail before send | Bounded retry allowed | Only when proven unsent | Bounded retry with same key |
+| HTTP 429/503 | Backoff/`Retry-After` within deadline | No blind retry | Only per server/provider policy |
+| HTTP 401 | Valid re-auth; no loop | Never bypass auth | Re-auth then check status before retry |
+| HTTP 403 | Stop / permission flow | Stop | Stop |
+| Invalid params / JSON Schema | Fix input or code | Never resend exact payload | Never reuse old key with new payload |
+| Tool `isError=true` business reject | Do not retry same request | Do not retry | Return stored denial |
+| Response lost after dispatch | Retry read if safe | **UNKNOWN → reconcile** | Retry same key only if service guarantees no duplicate |
+| Timeout inside external payment | N/A | **UNKNOWN** | Query provider / dedup via gateway key |
 
-**Không dùng Spring Retry/Resilience4j với retry-all exception** quanh mọi tool callbacks. Decorator phải được cấu hình theo tool risk và trạng thái dispatch, không chỉ theo HTTP status.
+**Never wrap all tool callbacks in a blanket retry-all Spring Retry/Resilience4j policy.** Decorators must reflect tool risk and dispatch phase, not merely HTTP status codes.
 
-## 7. MCP metadata không tự cưỡng chế idempotency
+## 7. MCP Metadata Does Not Enforce Idempotency
 
-MCP tools có `annotations.idempotentHint` ở những revision hỗ trợ. Spring AI `@McpTool` có thể phát metadata:
+MCP tools expose `annotations.idempotentHint` in supporting revisions. Spring AI `@McpTool` can emit metadata:
 
 ```java
 @McpTool(
     name = "issue_refund",
-    description = "Yêu cầu hoàn tiền đã được phê duyệt.",
+    description = "Submit an approved refund request.",
     annotations = @McpTool.McpAnnotations(
         readOnlyHint = false,
         destructiveHint = true,
@@ -279,13 +279,13 @@ public RefundResult issueRefund(
 }
 ```
 
-Annotation **chỉ là hint do server công bố**. Nó không tự tạo unique index, reserve key, transaction hoặc kiểm downstream effect. Chỉ đặt `idempotentHint=true` khi logic nghiệp vụ **thực sự** đã đảm bảo idempotency cho các lần gọi cùng arguments theo chính sách.
+The annotation is **strictly a server-advertised hint**. It creates no unique index, key reservation, transaction, or downstream deduplication. Set `idempotentHint=true` only after business logic **genuinely** guarantees idempotency for repeated calls per policy.
 
-Ngay cả khi server được phát triển nội bộ, test cần chứng minh điều đó bằng **concurrent calls và lost-response injection**, không chỉ assert annotation tồn tại.
+Even for internal servers, prove it with **concurrent calls and lost-response injection**, not merely by asserting the annotation exists.
 
-## 8. Transaction + unique constraint: trung tâm chống ghi trùng
+## 8. Transaction + Unique Constraint: Core of Duplicate-Write Prevention
 
-Ví dụ PostgreSQL cho một bảng ghi operation:
+Illustrative PostgreSQL schema for an operations table:
 
 ```sql
 CREATE TABLE refund_operations (
@@ -307,22 +307,22 @@ CREATE INDEX refund_operations_order_idx
     ON refund_operations (tenant_id, order_id);
 ```
 
-**Đây là schema minh họa**, không phải contract MCP. Trong production cần kiểm lưu/retention PII, unique domain constraints, trạng thái giao dịch, khóa hàng và migration tương thích.
+**This is an illustrative schema**, not an MCP contract. In production, account for PII retention, unique domain constraints, transaction states, row locking, and safe migrations.
 
-Điểm cốt lõi:
+Key points:
 
-- `PRIMARY KEY` cưỡng chế **một reservation cho cùng scope/key**, kể cả nhiều JVM/containers.
-- Bản ghi ràng buộc `actorId`, `orderId` và `payloadSha256` để nhận diện reuse key sai.
-- `state` và `resultJson` trả lại kết quả nhất quán cho các lần gọi trùng.
-- Index theo order phục vụ kiểm các nghiệp vụ hoàn tiền đã tồn tại, nhưng **không tự bảo vệ** overspend; cần điều kiện domain.
+- `PRIMARY KEY` enforces **one reservation per scope/key**, even across multiple JVMs/containers.
+- Records bind `actorId`, `orderId`, and `payloadSha256` to catch key-reuse conflicts.
+- `state` and `resultJson` return consistent outputs on duplicate calls.
+- The order index speeds up lookups of prior refunds, yet **does not prevent** overspending alone—domain constraints are needed.
 
-### 8.1. Tại sao `synchronized`/ConcurrentHashMap không đủ?
+### 8.1. Why `synchronized`/ConcurrentHashMap Is Not Enough
 
-`synchronized` chỉ có hiệu lực trong **một JVM**. Hai replicas của MCP Server cùng xử lý request sẽ không chia sẻ Java monitor. `ConcurrentHashMap.computeIfAbsent` cũng không bảo đảm dữ liệu tồn tại qua process restart.
+`synchronized` applies only within **one JVM**. Two MCP Server replicas handling requests do not share Java monitors. `ConcurrentHashMap.computeIfAbsent` also loses state across process restarts.
 
-Dùng khóa phân tán có TTL mà không có unique DB constraint/dedup strategy có thể dẫn tới **lock expiry** khi worker vẫn đang thực thi. Nếu dùng lease, cần fencing token hoặc cơ chế DB/queue bảo đảm chỉ owner hiện tại được ghi.
+Using a distributed lock with a TTL without a DB unique constraint/dedup strategy risks **lock expiry** while a worker is still executing. If using leases, pair them with fencing tokens or DB/queue guarantees so only the current owner can commit.
 
-### 8.2. “Kiểm tồn tại rồi insert” không nguyên tử
+### 8.2. "Check Existence Then Insert" Is Not Atomic
 
 Anti-pattern:
 
@@ -333,11 +333,11 @@ if (!repository.exists(operationId)) {
 }
 ```
 
-Hai threads cùng thấy `exists=false` rồi cùng gọi payment. Hơn nữa nếu payment thành công mà DB save lỗi, thông tin dedup bị mất. Đúng hơn là **reserve key bằng thao tác atomic** trước khi kích hoạt side effect, sau đó xử lý trạng thái và đối soát.
+Two threads both see `exists=false` and both call the payment gateway. Worse, if payment succeeds yet the DB save fails, deduplication state is lost. Instead, **reserve the key atomically** before triggering side effects, then manage states and reconciliation.
 
-## 9. Atomic reservation và xử lý key trùng
+## 9. Atomic Reservation and Duplicate Key Handling
 
-Một cách tiếp cận với PostgreSQL:
+One PostgreSQL approach:
 
 ```sql
 INSERT INTO refund_operations(
@@ -352,18 +352,18 @@ ON CONFLICT (tenant_id, operation_type, operation_id)
 DO NOTHING;
 ```
 
-Nếu insert thành công, **worker đầu tiên** có quyền tổ chức quá trình xử lý. Nếu insert không thành công, đọc operation hiện có từ database và:
+If the insert succeeds, the **first worker** owns orchestration. If it conflicts, load the existing operation from the database and:
 
-1. Xác minh actor/tenant/action và payload hash khớp.
-2. Nếu `COMPLETED` → trả kết quả đã lưu.
-3. Nếu `REJECTED` → trả từ chối đã lưu.
-4. Nếu `ACCEPTED/PROCESSING` → trả `PENDING` hoặc chờ với timeout ngắn.
-5. Nếu `UNKNOWN` → kích hoạt/refer reconciliation; không chạy effect mới.
-6. Nếu key trùng nhưng payload/actor khác → trả conflict, không chạy.
+1. Verify actor/tenant/action and payload hash match.
+2. If `COMPLETED` → return stored result.
+3. If `REJECTED` → return stored rejection.
+4. If `ACCEPTED/PROCESSING` → return `PENDING` or wait with a short bounded timeout.
+5. If `UNKNOWN` → trigger/refer to reconciliation; never start a new effect.
+6. If the key matches yet payload/actor differs → return conflict without executing.
 
-### 9.1. Concurrency isolation
+### 9.1. Concurrency Isolation
 
-Transaction đầu tiên nên commit reservation ngắn, sau đó worker giành quyền xử lý bằng **atomic state transition/lock**:
+Commit the initial reservation quickly, then let a worker claim execution via an **atomic state transition/lock**:
 
 ```sql
 UPDATE refund_operations
@@ -374,31 +374,31 @@ WHERE tenant_id = :tenant
   AND state = 'ACCEPTED';
 ```
 
-Kiểm **affected rows == 1** mới bắt đầu thực thi. Không chỉ gọi update rồi bỏ qua row count. Trong môi trường nhiều replicas, cần xử lý worker crash, lease/heartbeat và recovery.
+Begin execution only when **affected rows == 1**. Never ignore the updated row count. Across replicas, handle worker crashes, leases/heartbeats, and recovery.
 
-**Không giữ một DB transaction mở trong lúc chờ external payment API rất lâu** nếu có thể tránh: vừa giữ lock, vừa tăng nguy cơ timeout. Có thể reserve/claim trong giao dịch ngắn, phát qua outbox và xử lý downstream riêng.
+**Avoid holding a DB transaction open while waiting on slow external payment APIs** whenever possible: it holds locks and increases timeout risk. Reserve/claim in a short transaction, publish to an outbox, and execute downstream after commit.
 
-### 9.2. Lỗi lưu kết quả sau external effect
+### 9.2. Failure to Persist Outcome After External Effect
 
-Giả sử payment provider đã hoàn tiền nhưng DB update thành `COMPLETED` thất bại. Khi job retry, hệ thống phải:
+Suppose the payment provider issued the refund yet updating the DB to `COMPLETED` failed. On retry, the system must:
 
-- Gửi **cùng gateway idempotency key** nếu provider hỗ trợ và semantics được xác minh.
-- Hoặc query provider bằng external reference để biết effect đã commit chưa.
-- Nếu không thể xác minh, giữ `UNKNOWN` và chuyển đối soát/handoff; không tạo refund thứ hai.
-- Không đánh dấu `REJECTED` chỉ vì lần ghi DB cuối thất bại.
+- Send the **same gateway idempotency key** if the provider supports it with verified semantics.
+- Or query the provider by external reference to confirm whether the effect committed.
+- If unverifiable, keep `UNKNOWN` and route to reconciliation/handoff; never issue a second refund.
+- Never mark `REJECTED` merely because the final DB write failed.
 
-## 10. Domain invariant: hai operation IDs khác nhau cũng phải được kiểm soát
+## 10. Domain Invariant: Two Different Operation IDs Must Also Be Guarded
 
-Idempotency key giải quyết **same operation repeated**, không ngăn hai yêu cầu hợp lệ khác nhau cùng đòi hoàn toàn bộ số dư.
+Idempotency keys solve **the same operation repeated**, not two distinct valid requests both claiming the entire balance.
 
-Ví dụ:
+Example:
 
 ```text
 OP-42-A: refund order DH-42 amountMinor=100000
 OP-42-B: refund order DH-42 amountMinor=100000
 ```
 
-Hai keys khác nhau nên DB có thể reserve được **cả hai**. Nếu đơn chỉ có 100.000 VND refundable balance, backend cần khóa/atomic update theo số dư:
+With two different keys, the DB reserves **both**. If the order only has a 100,000 VND refundable balance, the backend must perform a conditional atomic update on the balance:
 
 ```sql
 UPDATE order_refund_balances
@@ -409,26 +409,26 @@ WHERE tenant_id = :tenantId
   AND remaining_minor >= :refundAmount;
 ```
 
-Chỉ thực hiện refund nếu **affected rows == 1**, và phải ghép reserve/adjust balance, ledger và outbox trong **transaction có thiết kế atomic phù hợp**. Một số hệ thống cần ledger immutable và quy tắc phân bổ theo lần hoàn, không chỉ cột `remaining_minor`.
+Proceed only when **affected rows == 1**, and wrap reservation/balance adjustment, ledger entry, and outbox insert in a **properly designed atomic transaction**. Some systems require an immutable ledger and per-refund allocation rules rather than a single `remaining_minor` column.
 
-### 10.1. Optimistic locking
+### 10.1. Optimistic Locking
 
-Với Spring Data JPA, `@Version` có thể phát hiện lost update; test phải xác minh transaction thua cuộc retry/deny theo **business policy**. Không tự retry mọi `OptimisticLockingFailureException` nếu thao tác gắn external side effect đã chạy.
+With Spring Data JPA, `@Version` detects lost updates; tests must confirm the losing transaction retries or denies per **business policy**. Never blindly retry every `OptimisticLockingFailureException` if an external side effect already ran.
 
-### 10.2. Idempotency là một lớp, không phải toàn bộ chống lạm dụng
+### 10.2. Idempotency Is One Layer, Not Complete Abuse Prevention
 
-Cần thêm:
+Also enforce:
 
-- Scope/ACL theo tenant, actor, order ownership.
-- Confirmation/approval cho số tiền, đối tượng và thời hạn.
-- Hạn mức hoàn tiền/ngày, chống fraud và maker-checker khi cần.
-- Unique business keys và ledger reconciliation.
-- Rate limiter ở MCP Server/host để chống calls từ clients khác.
-- Tool call budgets và circuit breaker phù hợp.
+- Scope/ACL by tenant, actor, and order ownership.
+- Confirmation/approval bound to amount, target, and expiry.
+- Daily refund caps, fraud checks, and maker-checker workflows where needed.
+- Unique business keys and ledger reconciliation.
+- Rate limits at the MCP Server/host against rogue clients.
+- Tool-call budgets and appropriate circuit breakers.
 
-## 11. Spring service mẫu: tách reservation, effect và result
+## 11. Sample Spring Service: Separating Reservation, Effect, and Result
 
-Sơ đồ trách nhiệm:
+Responsibility flow:
 
 ```mermaid
 flowchart TD
@@ -448,7 +448,7 @@ flowchart TD
     Y --> O
 ```
 
-### 11.1. Interface cấp ứng dụng
+### 11.1. Application-Level Interfaces
 
 ```java
 package com.example.refund;
@@ -477,9 +477,9 @@ public record RefundOperationView(
 ) {}
 ```
 
-Các public records/enums nên đặt ở các file Java riêng khi làm dự án thật. `VerifiedCaller` phải được tạo từ **principal đã xác minh**, không từ tool arguments do model cung cấp.
+Place public records/enums in their own Java files in real projects. `VerifiedCaller` must come from a **verified principal**, never from model-supplied tool arguments.
 
-### 11.2. Domain API có trách nhiệm rõ ràng
+### 11.2. Domain API with Clear Responsibilities
 
 ```java
 public interface RefundOperationService {
@@ -497,9 +497,9 @@ public interface RefundOperationService {
 }
 ```
 
-**Quy tắc `submit`:** validate actor, approval, business constraints; reserve key atomically; không thực hiện payment lần hai nếu key đã tồn tại. **Quy tắc `getStatus`:** kiểm cùng quyền/tenant/actor trước khi trả trạng thái; không để người khác đoán operationId và đọc thông tin tài chính.
+**`submit` rules:** validate actor, approval, and business constraints; reserve key atomically; never run payment twice for an existing key. **`getStatus` rules:** enforce the exact same permission/tenant/actor checks before returning status; never let an unauthorized user guess `operationId` to read financial records.
 
-### 11.3. Pseudocode transaction boundary
+### 11.3. Transaction Boundary Pseudocode
 
 ```text
 submit(caller, command, approval):
@@ -524,17 +524,17 @@ submit(caller, command, approval):
   return ACCEPTED
 ```
 
-**Quan trọng:** Ví dụ đặt operation reservation và domain/outbox trong transaction cần được triển khai nhất quán. Nếu reservation được commit **trước** transaction nghiệp vụ, khi transaction thứ hai thất bại phải ghi `REJECTED` và phục hồi reservation an toàn. Để giảm khoảng hở, có thể đặt unique reservation + domain update + outbox trong **cùng một transaction**; worker downstream xử lý sau commit. Lựa chọn nào cũng phải có state recovery rõ.
+**Important:** placing operation reservation and domain/outbox updates in transactions must be implemented consistently. If reservation commits **before** the business transaction, a failure in the second transaction must record `REJECTED` and safely release the reservation. To close that gap, put unique reservation + domain update + outbox insert in **one transaction**, with the downstream worker executing after commit. Either choice needs clear state recovery.
 
-## 12. Transactional outbox khi side effect ở hệ thống bên ngoài
+## 12. Transactional Outbox When Side Effects Live in External Systems
 
-Khi MCP Server dùng database nội bộ và gọi payment provider, hai hệ thống **không commit cùng lúc**. Transactional outbox giải quyết lỗi “DB commit nhưng event không gửi” bằng cách:
+When an MCP Server uses an internal database and calls a payment provider, the two systems **do not commit atomically together**. Transactional outbox solves "DB committed yet event never sent" by:
 
-1. Ghi operation + balance reservation + outbox message trong **cùng DB transaction**.
-2. Worker đọc outbox messages đã commit và gửi tới provider.
-3. Worker có thể gửi **nhiều lần** khi crash/mất ack; dùng **provider idempotency key** hoặc reconcile.
-4. Worker ghi state/result theo gateway reference sau khi có xác nhận.
-5. Outbox chỉ được đánh dấu complete khi trạng thái xử lý đã được lưu/đối soát.
+1. Writing operation + balance reservation + outbox message in **the same DB transaction**.
+2. A worker reading committed outbox messages and calling the provider.
+3. Allowing the worker to deliver **at least once** across crashes/lost acks, protected by **provider idempotency keys** or reconciliation.
+4. Recording state/result with the gateway reference once confirmed.
+5. Marking the outbox row complete only after the outcome is persisted/reconciled.
 
 ```mermaid
 sequenceDiagram
@@ -544,7 +544,7 @@ sequenceDiagram
     participant G as Payment Gateway
     C->>DB: Transaction: reserve + ledger + outbox
     DB-->>C: COMMIT
-    C-->>C: ACCEPTED (chưa khẳng định đã hoàn)
+    C-->>C: ACCEPTED (refund not yet claimed complete)
     W->>DB: Claim outbox event
     W->>G: Refund(idempotencyKey=OP-42)
     G-->>W: Provider reference / timeout
@@ -555,31 +555,31 @@ sequenceDiagram
     end
 ```
 
-**Outbox bảo đảm không mất intent sau khi commit**, nhưng **không tự bảo đảm external exactly-once**. Provider phải hỗ trợ idempotent writes/lookup, hoặc hệ thống cần quy trình đối soát/compensation tương ứng. Đừng tự đặt `idempotentHint=true` khi downstream không bảo đảm.
+**Outbox guarantees intent is never lost after commit**, yet **does not guarantee external exactly-once alone**. The provider must support idempotent writes/lookups, or you need reconciliation/compensation. Never set `idempotentHint=true` when downstreams lack guarantees.
 
-### 12.1. Unique constraint ở downstream
+### 12.1. Downstream Unique Constraints
 
-Nếu provider hỗ trợ idempotency key, cần test:
+If the provider supports idempotency keys, test:
 
-- Key được scope theo merchant/account và operation type đúng tài liệu provider.
-- Payload mới với key cũ bị conflict, không chuyển thành refund khác.
-- Key được giữ trong thời hạn thực sự đủ dài.
-- Retry sau response timeout trả **cùng transaction reference**.
-- Hạn mức/key expiry được xử lý an toàn; sau TTL không tự retry “như mới”.
+- Keys are scoped per merchant/account and operation type per provider docs.
+- A new payload reusing an old key raises conflict rather than issuing a different refund.
+- Keys persist long enough for real retry windows.
+- Retrying after a response timeout returns the **exact same transaction reference**.
+- Limits/key expiry are handled safely; after TTL expiry, never blindly retry "as new".
 
-### 12.2. Khi provider không hỗ trợ idempotency
+### 12.2. When the Provider Does Not Support Idempotency
 
-Không thể hứa chống duplicate hoàn toàn chỉ bằng retry của host. Ưu tiên **không auto retry external write** khi outcome unknown; tra cứu giao dịch theo provider correlation (nếu có), khóa operation và chuyển human reconciliation nếu không xác định được. Cân nhắc đổi provider/tích hợp gateway có khả năng bảo đảm tốt hơn trước khi bật tự động hóa tài chính.
+Host retries alone cannot guarantee zero duplicates. Prefer **no automatic retries on external writes** when outcomes are unknown; query transactions by provider correlation (if available), lock the operation, and escalate to human reconciliation if uncertain. Consider switching providers or adding a capable gateway before enabling financial automation.
 
-## 13. Spring AI MCP Server: nơi tiếp nhận tool ghi
+## 13. Spring AI MCP Server: Entry Point for Write Tools
 
-MCP Server có thể công bố tool bằng Spring AI annotations:
+The MCP Server can expose tools via Spring AI annotations:
 
 ```java
 package com.example.refund.mcp;
 
 import org.springframework.stereotype.Component;
-// Import @McpTool, @McpToolParam từ Spring AI MCP annotations.
+// Import @McpTool, @McpToolParam from Spring AI MCP annotations.
 
 @Component
 public class RefundMcpTools {
@@ -596,7 +596,7 @@ public class RefundMcpTools {
 
     @McpTool(
         name = "issue_refund",
-        description = "Gửi yêu cầu hoàn tiền đã được người dùng phê duyệt."
+        description = "Submit a user-approved refund request."
     )
     public RefundOperationView issueRefund(
             @McpToolParam(required = true) String orderId,
@@ -617,17 +617,17 @@ public class RefundMcpTools {
 }
 ```
 
-Đây là **skeleton Spring bean**, không phải project chạy ngay: `TrustedCallerResolver` và service cần implementation, imports và security-context propagation phải phù hợp transport và Spring AI BOM.
+This is a **Spring bean skeleton**, not a runnable project: `TrustedCallerResolver` and service need implementations, and imports plus security-context propagation must match your transport and Spring AI BOM.
 
-**Không** lấy `callerId`, `tenantId` hoặc `approval=true` từ tool arguments của model làm bằng chứng quyền. Đối với legacy shared session, `SecurityContextHolder` có thể không phản ánh đúng end user trên một số execution threads; modern cần xử lý per-request context/transport đúng API.
+**Never** accept `callerId`, `tenantId`, or `approval=true` from model-supplied tool arguments as authorization proof. In legacy shared sessions, `SecurityContextHolder` may not reflect the end user on some execution threads; modern stacks must handle per-request context/transport via the right API.
 
-### 13.1. Client và server không cùng security boundary
+### 13.1. Client and Server Do Not Share a Security Boundary
 
-Host có thể ẩn `issue_refund` khỏi `ChatClient` cho khách hàng, nhưng MCP SDK độc lập vẫn có thể gửi `tools/call` trực tiếp. **Server** phải kiểm AuthN/AuthZ/idempotency trong mọi đường gọi, không chỉ khi request đến từ chatbot “chính thức”.
+A host may hide `issue_refund` from `ChatClient` for customers, yet a standalone MCP SDK client can still send `tools/call` directly. The **Server** must enforce AuthN/AuthZ/idempotency on every path, not just requests coming from the "official" chatbot.
 
-## 14. Spring AI Host: không để model tự quyết định retry write
+## 14. Spring AI Host: Never Let the Model Decide Write Retries
 
-Tại host:
+On the host:
 
 ```text
 Authenticated user intent
@@ -645,45 +645,45 @@ MCP tools/call (same operationId on any transport resend)
 Classify result: COMPLETED / REJECTED / PENDING / UNKNOWN
 ```
 
-Một system prompt như “không gọi hoàn tiền quá một lần” **không phải giao dịch**. Model có thể gọi lại sau lỗi; người dùng cũng có thể tạo request khác. Host cần gate hoạt động **ngoài text prompt**.
+A system prompt like "do not call refund more than once" **is not a transaction**. Models can re-invoke after errors, and users can submit duplicate requests. Hosts need enforcement gates **outside text prompts**.
 
-### 14.1. Tool-call confirmation
+### 14.1. Tool-Call Confirmation
 
-Spring AI 2.1 có chính sách `requiresConfirmation`/`ToolCallConfirmationPolicy` cho tool callbacks theo phiên bản hỗ trợ. Khi một model reply có nhiều tool calls và **bất kỳ call cần confirmation**, manager có thể tạm dừng cả reply trước khi thực thi. Điều đó giảm nguy cơ model tự gửi side effects, nhưng:
+Spring AI 2.1 offers `requiresConfirmation`/`ToolCallConfirmationPolicy` for tool callbacks in supporting versions. When a model reply contains multiple tool calls and **any call requires confirmation**, the manager can pause the whole reply before execution. That reduces unapproved model side effects, yet:
 
-- Confirmation cho một reply không phải approval vĩnh viễn.
-- Backend phải xác thực **operation + actor + amount + expiry** khi execution.
-- Nếu nhiều requests đồng thời, mỗi request phải được bind với approval đúng.
-- Approval hết hạn/thay đổi payload → không tự dùng lại key/confirmation.
-- `@McpTool` annotations và metadata từ server ngoài không tự tạo policy đáng tin tại host.
+- Confirmation for one reply is not permanent approval.
+- The backend must still verify **operation + actor + amount + expiry** at execution.
+- Across concurrent requests, each request must bind to its exact approval.
+- Expired approval or altered payload → never reuse the key/confirmation.
+- `@McpTool` annotations and metadata from external servers do not automatically establish trusted host policies.
 
-### 14.2. Logical tool-call cap không phải deduplication
+### 14.2. Logical Tool-Call Caps Are Not Deduplication
 
-Spring AI có limits cho số tool calls theo turn/công cụ ở những versions hỗ trợ (ví dụ tài liệu 2.1 về `spring.ai.tools.limits.*`). Chúng ngăn vòng model vô hạn nhưng **không** chặn hai requests từ hai người dùng/replicas. Cần server/backend unique constraints bất kể limits.
+Spring AI provides per-tool and per-turn call limits in supporting versions (e.g., 2.1 docs on `spring.ai.tools.limits.*`). These stop infinite model loops, yet **do not** block two requests from two users or replicas. Server/backend unique constraints remain mandatory regardless of limits.
 
-## 15. Concurrency tại ba lớp khác nhau
+## 15. Concurrency Across Three Distinct Layers
 
-| Lớp | Các request song song có thể xảy ra | Biện pháp |
+| Layer | Concurrent Requests That Can Happen | Safeguard |
 |---|---|---|
-| **Trong một ChatClient turn** | Model đưa nhiều tool calls cùng reply; tool loop xử lý theo SDK/manager | Tool-call policy, confirmation, cap, không giả định tuần tự |
-| **Trong một Spring Boot host** | Hai HTTP threads/Reactor subscriptions cùng gửi tool | Persistent operation ID, request-scoped identity, giới hạn đồng thời |
-| **Nhiều host/server replicas** | Nhiều JVM/process cùng gọi MCP Server/database | DB uniqueness, transaction/locking, outbox |
-| **Giữa MCP Server và downstream** | Worker retry, webhook/event trùng | Gateway dedup, inbox/outbox, status reconciliation |
-| **Nhiều tenants** | Khóa trùng chuỗi nhưng thuộc tài khoản khác | Composite key + token/ACL isolation |
+| **Inside one ChatClient turn** | Model emits multiple tool calls in one reply; tool loop runs per SDK/manager | Tool-call policy, confirmation, caps, no sequential assumptions |
+| **Inside one Spring Boot host** | Two HTTP threads / Reactor subscriptions dispatch the tool simultaneously | Persistent operation IDs, request-scoped identity, concurrency caps |
+| **Across host/server replicas** | Multiple JVMs/processes hit the MCP Server/database together | DB uniqueness, transactions/locking, outbox |
+| **Between MCP Server and downstream** | Worker retries, duplicate webhooks/events | Gateway dedup, inbox/outbox, status reconciliation |
+| **Across multiple tenants** | Colliding key strings belonging to different accounts | Composite key + token/ACL isolation |
 
-**Không kiểm thử concurrency bằng một singleton Java field rồi kết luận production an toàn.** Cần chạy ít nhất một integration test với **hai clients/threads độc lập** và cùng DB/operation store thật hoặc fixture thể hiện uniqueness.
+**Never test concurrency with a single JVM singleton field and conclude production is safe.** Run at least one integration test with **two independent clients/threads** against a real DB/operation store or uniqueness-enforcing fixture.
 
-### 15.1. SYNC, ASYNC và parallel dispatch
+### 15.1. SYNC, ASYNC, and Parallel Dispatch
 
-`spring.ai.mcp.client.type=SYNC`/`ASYNC` lựa chọn API/client model; không tự xác định mọi business operation được tuần tự hóa. Với async/streaming, tool callbacks có thể chạy trên Reactor schedulers; không đọc ThreadLocal principal ở thread khác nếu chưa propagate.
+`spring.ai.mcp.client.type=SYNC`/`ASYNC` picks the client API model; it does not serialize all business operations. Under async/streaming, tool callbacks may execute on Reactor schedulers; never read a `ThreadLocal` principal on another thread without explicit context propagation.
 
-Spring AI MCP Client Starter có thể cung cấp `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider`. Cả hai phải tuân cùng domain idempotency contract; reactive return type không tự đảm bảo atomicity.
+Spring AI MCP Client Starter may provide `SyncMcpToolCallbackProvider` or `AsyncMcpToolCallbackProvider`. Both must obey the same domain idempotency contract; reactive return types do not guarantee atomicity.
 
-## 16. Test đồng thời phải có điểm đồng bộ có chủ đích
+## 16. Concurrency Tests Need Intentional Synchronization Points
 
-Một test ngẫu nhiên tạo 50 threads rồi `Thread.sleep(100)` **không bảo đảm** chúng thực sự chạm race window. Cần thiết kế fixture có **barrier** hoặc **latch** để ép hai requests đi qua cùng thời điểm nguy hiểm.
+A naive test spawning 50 threads with `Thread.sleep(100)` **does not guarantee** threads hit the race window together. Design fixtures with **barriers** or **latches** forcing requests through the exact critical window.
 
-Ví dụ ý tưởng:
+Conceptual flow:
 
 ```text
 Thread A                  Thread B
@@ -696,9 +696,9 @@ Thread A                  Thread B
   persist COMPLETED         returns PENDING/COMPLETED
 ```
 
-**Tiêu chí không phải hai HTTP responses đều 200**. Tiêu chí chính là **`effectCounter == 1`**, **`same key + same payload gives one operation record`** và cả hai callers không nhận kết quả mâu thuẫn.
+**The pass criterion is not "both HTTP responses returned 200".** The core criteria are **`effectCounter == 1`**, **`same key + same payload gives one operation record`**, and neither caller receives contradictory results.
 
-### 16.1. JUnit 5 với `CountDownLatch`/`ExecutorService`
+### 16.1. JUnit 5 with `CountDownLatch`/`ExecutorService`
 
 ```java
 @Test
@@ -737,37 +737,37 @@ void concurrentSameKeyCreatesOneBusinessEffect() throws Exception {
 }
 ```
 
-`testMcpClient`, `paymentGatewayFixture`, `allowedState` và `operationRepository` là **fixtures do ứng dụng xây dựng**. Đây là test skeleton để thể hiện concurrency orchestration, không phải JUnit test copy chạy ngay.
+`testMcpClient`, `paymentGatewayFixture`, `allowedState`, and `operationRepository` are **application-built test fixtures**. This is a test skeleton showing concurrency orchestration, not a drop-in runnable JUnit class.
 
-**Điều kiện:** Dùng các MCP Client instances/transports phù hợp khả năng concurrent calls của SDK đang test. Không mặc định một legacy session hay một mock client không thread-safe có thể dùng ở 16 threads; nếu mục tiêu là kiểm backend concurrency, tạo nhiều clients hoặc test qua HTTP transport độc lập.
+**Condition:** use MCP Client instances/transports supporting concurrent calls in your SDK. Do not assume a single legacy session or non-thread-safe mock client works across 16 threads; to test backend concurrency, create multiple clients or run directly over independent HTTP transports.
 
-### 16.2. Barrier phải ở bên trong race window
+### 16.2. Place the Barrier Inside the Race Window
 
-Gate ở trước request chỉ tạo cùng thời điểm bắt đầu, nhưng network scheduling có thể khiến calls đến lần lượt. Với deterministic race test, fixture backend có thể chặn tại **just-before-reserve/just-before-update** để tạo contested window. Test thao tác DB thật nên tránh chặn **giữ row lock** vô hạn; dùng hook trong service test trước reservation, rồi cho threads chạy và assert uniqueness.
+A gate before the HTTP request only aligns thread start times; OS/network scheduling may still serialize arrival. For deterministic race testing, have the test backend pause **right-before-reserve/right-before-update** to widen the contested window. Real-DB tests should avoid holding **row locks** indefinitely; place the hook in test service logic right before reservation, then release threads and assert uniqueness.
 
-## 17. Ma trận concurrency và kết quả mong đợi
+## 17. Concurrency Matrix and Expected Outcomes
 
-| Kịch bản | Input | Kết quả đúng |
+| Scenario | Input | Correct Outcome |
 |---|---|---|
-| Cùng actor/key/payload, 2 threads | `OP-42` đồng thời | Một operation/effect, response cùng state/result hoặc PENDING |
-| Cùng actor/key/payload, 100 calls | Burst | Một effect, không deadlock, bounded resources |
-| Cùng key nhưng payload khác | Amount 100k vs 200k | Conflict, không chạy payload thứ hai |
-| Cùng key khác actor cùng tenant | User A vs B | Không được tái sử dụng outcome trái phép |
-| Cùng key khác tenant | A/OP-42 vs B/OP-42 | Tách records, không rò dữ liệu |
-| Khác keys, cùng one-time action | OP-A, OP-B cho DH-42 | Domain invariant chặn duplicate business effect |
-| Khác keys, hai partial refunds hợp lệ | Hai amounts, remaining balance đủ | Theo chính sách, không overspend |
-| Cùng key, một request lúc PROCESSING | A đang làm, B đến | B trả PENDING hoặc chờ bounded |
-| A commit, B đến sau | Same key | B trả stored result, không gọi gateway |
-| A crash sau reserve | OP stuck ACCEPTED | Recovery claim sau kiểm trạng thái |
-| A crash sau external effect | Effect thành công, DB chưa đánh dấu | UNKNOWN → reconcile, không tạo lần mới |
-| 16 threads cùng ghi | Same key | Zero duplicate, bounded latency |
-| 16 requests khác tenants | Same printable order IDs | Không trộn permission/cache/status |
+| Same actor/key/payload, 2 threads | Concurrent `OP-42` | One operation/effect; both see matching state/result or PENDING |
+| Same actor/key/payload, 100 calls | Burst | One effect, zero deadlocks, bounded resources |
+| Same key, different payload | Amount 100k vs. 200k | Conflict; second payload never executes |
+| Same key, different actor, same tenant | User A vs. B | Unauthorized reuse of A's outcome blocked |
+| Same key, different tenants | A/OP-42 vs. B/OP-42 | Isolated records, zero data leaks |
+| Different keys, same one-time action | OP-A, OP-B for DH-42 | Domain invariant blocks duplicate business effect |
+| Different keys, two valid partial refunds | Two amounts within balance | Allowed per policy without overspending |
+| Same key while `PROCESSING` | A in progress, B arrives | B returns PENDING or waits boundedly |
+| A commits, B arrives later | Same key | B returns stored result without calling gateway |
+| A crashes after reserve | OP stuck in ACCEPTED | Safe recovery claim after status check |
+| A crashes after external effect | Effect succeeded, DB unmarked | UNKNOWN → reconcile without creating a second effect |
+| 16 concurrent writes | Same key | Zero duplicates, bounded latency |
+| 16 concurrent cross-tenant requests | Identical printable order IDs | Zero leaked permissions/caches/statuses |
 
-**Một bài test “không ghi trùng” phải quan sát domain ledger/downstream effect**, không chỉ đếm server method invocations vì method có thể được gọi nhiều lần và hợp lệ trả cached state.
+**A "no duplicate writes" test must inspect the domain ledger/downstream effect**, not merely count server method calls, because a method can validly run multiple times while returning cached state.
 
-## 18. Failure injection: đặt lỗi ở đúng vị trí để test có ý nghĩa
+## 18. Fault Injection: Placing Faults at the Exact Right Point
 
-Phân biệt các điểm tiêm lỗi:
+Distinguish fault injection points:
 
 ```mermaid
 flowchart LR
@@ -779,101 +779,101 @@ flowchart LR
     P -->|"F: after DB completed, response lost"| H
 ```
 
-| Fault point | Điều cần xác minh |
+| Fault Point | What to Verify |
 |---|---|
-| A: validation/auth thất bại trước dispatch | `NOT_SENT`, không có DB row/effect |
-| B: client mất kết nối sau khi gửi | `UNKNOWN` nếu không có bằng chứng server chưa nhận |
-| C: process crash sau reserve | Recovery không thực thi trùng |
-| D: outbox worker crash trước external call | Intent không mất, worker khác xử lý |
-| E: provider đã thực hiện nhưng response/DB ack mất | Reconciliation, cùng gateway key, effect một lần |
-| F: DB completed nhưng MCP response bị drop | Retry same key trả stored result |
+| A: validation/auth fails before dispatch | `NOT_SENT`, zero DB rows/effects |
+| B: client disconnects after send | `UNKNOWN` unless proven server never received it |
+| C: process crashes after reserve | Recovery does not execute twice |
+| D: outbox worker crashes before external call | Intent not lost; another worker processes |
+| E: provider executed yet response/DB ack lost | Reconciled with same gateway key; single effect |
+| F: DB completed yet MCP response dropped | Retry with same key returns stored result |
 
-Một test `Thread.sleep` trong server rồi khiến HTTP timeout chỉ mô phỏng **chậm**, chưa chắc mô phỏng **commit trước khi drop response**. Với fault point F phải **đợi DB commit signal** rồi cố ý chặn/drop outbound response.
+A `Thread.sleep` inside the server causing HTTP timeout only simulates **slowness**, not necessarily **commit before response drop**. For fault point F, **wait for the DB commit signal** and then intentionally cut/drop the outbound response.
 
-### 18.1. Không gây lỗi nguy hiểm trên hệ thống thật
+### 18.1. Never Inject Dangerous Faults on Live Systems
 
-Sử dụng DB/testcontainers/fixture payment provider hoặc sandbox có dữ liệu tổng hợp. Không dùng endpoint hoàn tiền production hay credentials thật để kiểm idempotency bằng cách bắn nhiều requests.
+Use test DBs, Testcontainers, or synthetic payment fixtures/sandboxes. Never fire repeated refund bursts at production endpoints or with real credentials to "test idempotency".
 
-## 19. Test “commit thành công nhưng client timeout”
+## 19. Testing "Commit Succeeded Yet Client Timed Out"
 
-Đây là test quan trọng nhất với tool tài chính.
+This is the single most critical test for financial tools.
 
-Nguồn có thẩm quyền (*source of authority*) khi đối soát là **operation store và trạng thái giao dịch do backend/payment provider đã xác minh**, không phải suy đoán từ model, HTTP timeout hay nội dung chat. Nếu hai nguồn trả trạng thái mâu thuẫn, giữ trạng thái chưa xác định và chuyển quy trình điều tra thay vì tự chọn kết quả thuận tiện.
+The **source of authority** during reconciliation is the **verified operation store and transaction state from the backend/payment provider**, not model guesses, HTTP timeouts, or chat transcripts. If two sources report conflicting states, keep the state uncertain and escalate for investigation rather than picking whichever looks convenient.
 
-**Dàn dựng:**
+**Setup:**
 
-1. Host tạo `OP-42` và approval hợp lệ.
-2. Fixture MCP Server nhận `tools/call(issue_refund, OP-42)`.
-3. Backend ghi operation/outbox; worker fixture tạo effect.
-4. DB ghi `COMPLETED` và provider reference.
-5. **Sau commit**, proxy/transport fixture cố ý drop response.
-6. Host nhận timeout/lost response và gắn `OUTCOME_UNKNOWN`; không đánh dấu thất bại.
-7. Host gọi `get_refund_operation(OP-42)` để đối soát.
-8. Server trả `COMPLETED`, reference khớp.
-9. Host hiển thị hoàn tiền thành công **chỉ sau bước 8**.
+1. Host creates `OP-42` and a valid approval.
+2. Fixture MCP Server receives `tools/call(issue_refund, OP-42)`.
+3. Backend persists operation/outbox; worker fixture executes the effect.
+4. DB records `COMPLETED` and provider reference.
+5. **After commit**, proxy/transport fixture intentionally drops the response.
+6. Host observes timeout/lost response and marks `OUTCOME_UNKNOWN` rather than failed.
+7. Host calls `get_refund_operation(OP-42)` to reconcile.
+8. Server returns `COMPLETED` with matching reference.
+9. Host displays refund success **only after step 8**.
 10. Assert payment provider fixture `effectCount("OP-42") == 1`.
 
-Nếu bước đối soát cũng lỗi, host giữ `UNKNOWN` và đưa hướng kiểm tra/handoff; **không tự tạo `OP-43` để thử lần nữa**.
+If reconciliation also fails, the host retains `UNKNOWN` and gives handoff/check guidance; **never mint `OP-43` to try again**.
 
-### 19.1. Test cả trường hợp chưa biết có gửi được không
+### 19.1. Also Test Uncertain Send-Time Failures
 
-Một timeout có thể xuất hiện trong giai đoạn connect trước khi gửi. Nếu transport instrumentation chứng minh request không rời host, trả `NOT_SENT`; nếu không chắc, xử lý bảo thủ như `UNKNOWN`. Đừng suy từ exception class chung mà bỏ qua execution phase.
+A timeout can hit during connection setup before anything is sent. If transport instrumentation proves the request never left the host, return `NOT_SENT`; if uncertain, stay conservative with `UNKNOWN`. Never skip execution-phase checks based solely on a generic exception class.
 
-## 20. Test retry cùng key, không tạo effect mới
+## 20. Testing Same-Key Retries Without Creating New Effects
 
-Một fixture provider có `refund(idempotencyKey,payload)`:
+A fixture provider with `refund(idempotencyKey, payload)`:
 
 ```java
-// Pseudocode: gateway fixture dùng ConcurrentHashMap + atomic API.
+// Pseudocode: gateway fixture using ConcurrentHashMap + atomic API.
 ConcurrentMap<String, RefundReceipt> receipts =
         new ConcurrentHashMap<>();
 
 RefundReceipt refund(String key, RefundPayload payload) {
-    // Production phải bind key với payload hash và identity.
-    // Đoạn này minh họa only-once creation trong một JVM test fixture.
+    // Production must bind key to payload hash and identity.
+    // This illustrates only-once creation inside a single-JVM test fixture.
     return receipts.computeIfAbsent(
         key, ignored -> makeRefundReceiptAndCountEffect(payload));
 }
 ```
 
-`computeIfAbsent` tiện cho **in-memory fixture**, nhưng **không đủ làm kiến trúc production nhiều replicas**. Test thật về DB uniqueness phải dùng Postgres/DB tương ứng.
+`computeIfAbsent` works for an **in-memory fixture**, yet **is insufficient for multi-replica production architectures**. Real DB uniqueness tests must use Postgres or your actual DB.
 
-Ca test:
+Test case:
 
 ```text
-attempt 1: issue_refund(OP-42) → effect commit, response lost
-attempt 2: issue_refund(OP-42) → server sees COMPLETED, returns stored view
-attempt 3: issue_refund(OP-42) → same stored view
+attempt 1: issue_refund(OP-42) -> effect commits, response lost
+attempt 2: issue_refund(OP-42) -> server sees COMPLETED, returns stored view
+attempt 3: issue_refund(OP-42) -> same stored view
 assert providerEffectCount == 1
 assert operationRowCount == 1
 assert providerReference stable
 ```
 
-**Tình huống lỗi bổ sung:** Dùng `OP-42` nhưng đổi `amountMinor=200000` ở attempt 3; server phải trả conflict, không hoàn thêm 200.000.
+**Additional fault case:** reuse `OP-42` yet change `amountMinor=200000` on attempt 3; the server must return conflict and never refund another 200,000.
 
-### 20.1. Nếu test dùng mock thay DB
+### 20.1. If a Test Mocks Instead of Using a DB
 
-Một mock `verify(service).refund(...)` với `times(1)` có thể xác minh luồng đơn giản, nhưng **không chứng minh race safety** khi hai transaction thực cùng chạy. Kết hợp unit test với integration test có unique index thật và threads/processes độc lập.
+`verify(service).refund(...)` with `times(1)` checks simple single-threaded flow, yet **proves zero race safety** under real concurrent transactions. Combine unit tests with integration tests using real unique indexes and independent threads/processes.
 
-## 21. Kiểm thử transaction isolation và lost update
+## 21. Testing Transaction Isolation and Lost Updates
 
-Với hai operations khác nhau, race thường ở số dư hoàn tiền:
+Across two distinct operations, races usually hit the refundable balance:
 
-Đây cũng là một biến thể của **TOCTOU (time-of-check to time-of-use)**: điều kiện “còn số dư để hoàn” đúng khi đọc có thể đã sai khi ghi. Test phải ép các workers tranh chấp cùng bản ghi và xác minh điều kiện nghiệp vụ được kiểm lại **ngay trong transaction/update có tính nguyên tử**.
+This is a form of **TOCTOU (time-of-check to time-of-use)**: "sufficient balance remains" was true when read yet false when written. Tests must force workers to contend on the same record and verify the business check runs **atomically inside the updating transaction**.
 
 ```text
 remaining_minor = 100000
 
-Thread A: read remaining=100000 → refund 80000
-Thread B: read remaining=100000 → refund 80000
-Both think allowed → total 160000 > 100000
+Thread A: read remaining=100000 -> refund 80000
+Thread B: read remaining=100000 -> refund 80000
+Both think allowed -> total 160000 > 100000
 ```
 
-Test phải chứng minh ít nhất một operation bị từ chối hoặc chờ phù hợp, **không có overspend**.
+Tests must prove at least one operation is denied or waits properly, with **zero overspending**.
 
-### 21.1. Kiểm ở tầng SQL/domain
+### 21.1. Verifying at the SQL/Domain Layer
 
-Dùng một atomic conditional update hoặc khóa row/ledger đúng isolation. Test:
+Use an atomic conditional update or row/ledger lock under proper isolation. Test:
 
 ```text
 start two operations concurrently
@@ -886,30 +886,30 @@ assert ledgerTotalRefunded <= 100000
 assert rejectedResult is business conflict, not silent success
 ```
 
-**Đừng đặt kỳ vọng “OP-A phải thắng”**; scheduling có thể khác. Hãy assert invariant tổng quát.
+**Do not assert "OP-A must win"**; thread scheduling varies. Assert global invariants instead.
 
-### 21.2. `@Transactional` không tự loại mọi race
+### 21.2. `@Transactional` Alone Does Not Prevent All Races
 
-Hai transactions `READ_COMMITTED` có thể cùng đọc một giá trị trước khi update nếu logic không khóa hoặc update có điều kiện. `@Transactional` tạo boundary, không tự bảo đảm ứng dụng đã chọn isolation/locking thích hợp. Kiểm actual DB engine, optimistic version, deadlock retries và business policy.
+Two `READ_COMMITTED` transactions can read the same snapshot before updating if logic skips locking or conditional updates. `@Transactional` defines transaction boundaries; it does not automatically select safe isolation or locking. Test the real DB engine, optimistic versions, deadlock retries, and business rules.
 
-## 22. Kết hợp MCP tool-result errors với trạng thái operation
+## 22. Mapping MCP Tool-Result Errors to Operation States
 
-Một MCP Server có thể trả `CallToolResult.isError=true` để diễn đạt tool failure. Nhưng trong tool có side effects, cần tách:
+An MCP Server may return `CallToolResult.isError=true` to signal tool failure. For side-effecting tools, separate:
 
-| Phản hồi | Có thể kết luận effect? | Hành động |
+| Response | Can You Conclude Effect Status? | Action |
 |---|---|---|
-| HTTP 401/403 **trước tool dispatch** | Chưa thực hiện nếu gateway thật chặn trước handler | Sửa auth/quyền, không né bằng token khác |
-| JSON-RPC invalid params trước handler | Không thực thi nếu validate thật ở tầng đó | Sửa payload, không reuse key với payload mới |
-| `isError=true`, business rejection có operation record | Từ chối đã được xác minh | Không retry cùng operation |
-| HTTP 200 + `isError=false` | **Chưa đủ**; cần validate result/state | Đối chiếu operation reference |
-| Timeout sau dispatch | Không biết | `UNKNOWN` → reconcile |
-| `CallToolResult` malformed | Không biết nếu call có tác dụng phụ | Không khẳng định failed; reconcile |
-| Operation lookup `PENDING` | Chưa có kết quả cuối | Không gửi thêm effect |
-| Operation lookup `COMPLETED` | Có evidence từ authoritative backend | Trả verified result |
+| HTTP 401/403 **before tool dispatch** | Not executed if real gateway blocked before handler | Fix auth/permissions; never bypass with another token |
+| JSON-RPC invalid params before handler | Not executed if validated at that layer | Fix payload; never reuse key with new payload |
+| `isError=true`, business denial with operation record | Rejection verified | Do not retry same operation |
+| HTTP 200 + `isError=false` | **Not enough alone**; validate result/state | Cross-check operation reference |
+| Timeout after dispatch | Unknown | `UNKNOWN` → reconcile |
+| Malformed `CallToolResult` | Unknown for side-effecting calls | Never assume failed; reconcile |
+| Operation lookup `PENDING` | No terminal outcome yet | Do not send a second effect |
+| Operation lookup `COMPLETED` | Evidence from authoritative backend | Return verified result |
 
-### 22.1. Business error contract
+### 22.1. Business Error Contract
 
-Có thể trả một structured result thuộc ứng dụng:
+Return an application-structured result:
 
 ```json
 {
@@ -920,39 +920,39 @@ Có thể trả một structured result thuộc ứng dụng:
 }
 ```
 
-Không biến `errorCode` từ external tool text thành chính sách tự động: host phải tin nguồn đã phê duyệt, validate schema và kiểm quyền. Các errors liên quan authorization không được lộ dữ liệu của người khác.
+Never turn an external tool's `errorCode` text into automatic host policy: trust only approved sources, validate schemas, and enforce permissions. Authorization errors must never leak another user's data.
 
-### 22.2. Không dùng HTTP 200 làm điều kiện PASS duy nhất
+### 22.2. Never Use HTTP 200 as the Sole PASS Criterion
 
-Transport có thể trả 200 JSON-RPC result với `isError=true`, hoặc modern có kết quả input-required cần người dùng thao tác thêm. Một integration test ghi phải kiểm **terminal business status**, external transaction reference và số effects.
+Transport can return HTTP 200 carrying a JSON-RPC result with `isError=true`, or modern protocols can return `input_required` needing user follow-up. Write integration tests must check **terminal business status**, external transaction reference, and effect counts.
 
-## 23. Legacy và modern: khác giao thức, cùng domain invariant
+## 23. Legacy vs. Modern: Different Protocols, Same Domain Invariants
 
-| Khía cạnh | MCP legacy `2025-11-25` | MCP modern `2026-07-28` |
+| Aspect | MCP Legacy `2025-11-25` | MCP Modern `2026-07-28` |
 |---|---|---|
 | Lifecycle | `initialize` + session | Stateless `server/discover` |
-| HTTP/JSON-RPC | `tools/call` trong legacy request format | `tools/call` có `_meta` và HTTP method/routing headers theo spec |
-| Session dùng chung | Auto-configured client thường application-scoped | `PER_REQUEST`/`SHARED`/`CUSTOM` |
+| HTTP/JSON-RPC | `tools/call` in legacy request format | `tools/call` with `_meta` and spec HTTP method/routing headers |
+| Shared sessions | Auto-configured clients often app-scoped | `PER_REQUEST`/`SHARED`/`CUSTOM` |
 | Input elicitation | Server-initiated request/session | Input-required + `requestState`/`inputResponses` |
-| Timeout | `request-timeout` per exchange | `request-timeout` per exchange, `modern.call-timeout` whole call |
-| Identity | Per-request token vẫn phải kiểm, session không phải user | Request/token identity mỗi call |
-| Idempotency | **Ứng dụng/backend tự bảo đảm** | **Ứng dụng/backend tự bảo đảm** |
+| Timeouts | `request-timeout` per exchange | `request-timeout` per exchange, `modern.call-timeout` whole call |
+| Identity | Per-request token must still be checked; session is not user | Request/token identity per call |
+| Idempotency | **Enforced by app/backend** | **Enforced by app/backend** |
 
-**MCP protocol không có cơ chế transaction toàn cục cho `tools/call`.** Idempotency key trong examples là field nghiệp vụ của từng tool; không nhầm JSON-RPC `id`, `_meta`/`requestState` hay `Mcp-Session-Id` thành deduplication key.
+**The MCP protocol has no global transaction mechanism for `tools/call`.** Idempotency keys in examples are tool-specific business fields; never mistake JSON-RPC `id`, `_meta`/`requestState`, or `Mcp-Session-Id` for a deduplication key.
 
-### 23.1. Multi-round-trip modern không phải tự động retry một action mới
+### 23.1. Modern Multi-Round-Trip Calls Are Not Automatic Retries of New Actions
 
-Trong modern protocol, một tool có thể trả `input_required` để host thu thêm input rồi gửi tiếp cùng logical operation với `requestState` được server cung cấp. Hệ thống phải:
+In the modern protocol, a tool may return `input_required` so the host gathers extra input and resumes the same logical operation with server-supplied `requestState`. The system must:
 
-- Bind `requestState` và `inputResponses` vào đúng actor/operation.
-- Giới hạn số vòng chờ/input, deadline và cấp quyền ở mỗi lượt.
-- Không gọi external side effect trước khi có confirmation cần thiết rồi lặp nó ở lần tiếp tục mà không có idempotency.
-- Phân biệt **resume một tool call protocol** với **retry operation vì transport lỗi**.
-- Không coi `requestState` là secret hoặc approval hợp lệ nếu backend không kiểm tra integrity/expiry.
+- Bind `requestState` and `inputResponses` to the exact actor/operation.
+- Cap input rounds, deadlines, and verify permissions on every turn.
+- Never trigger external side effects before required confirmation and then repeat them on resume without idempotency.
+- Distinguish **resuming a protocol tool call** from **retrying an operation after transport errors**.
+- Never treat `requestState` as a secret or valid approval unless the backend checks integrity/expiry.
 
-## 24. Spring AI MCP Client: timeout và khả năng retry
+## 24. Spring AI MCP Client: Timeouts and Retry Controls
 
-Ví dụ cấu hình Spring AI client với modern connection:
+Illustrative Spring AI client config with a modern connection:
 
 ```yaml
 spring:
@@ -974,15 +974,15 @@ spring:
           unreachable-cool-down: 30s
 ```
 
-**Tùy bản Spring AI 2.1:** `request-timeout` giới hạn một MCP exchange; `modern.call-timeout` giới hạn toàn bộ một modern tool call, kể cả nhiều exchanges/đợi input; `unreachable-cool-down` giúp tạm tránh server không truy cập được. Không phải thuộc tính nào trong số đó **tự triển khai idempotency hay retry logic nghiệp vụ**.
+**Depending on Spring AI 2.1:** `request-timeout` bounds a single MCP exchange; `modern.call-timeout` bounds an entire modern tool call across exchanges/input waits; `unreachable-cool-down` temporarily avoids unreachable servers. None of these properties **automatically implement idempotency or business retry logic**.
 
-**Lưu ý:** Tài liệu Spring AI 2.1 đặt default `request-timeout` là 20s và `unreachable-cool-down` là 30s. Các con số 4s/12s là ví dụ cần điều chỉnh theo SLA và thời gian của provider.
+**Note:** Spring AI 2.1 docs default `request-timeout` to 20s and `unreachable-cool-down` to 30s. Values like 4s/12s are examples to tune against your SLAs and provider timings.
 
-### 24.1. Chỉ đọc `connection unreachable` không đủ để suy lệnh ghi thất bại
+### 24.1. "Connection Unreachable" Alone Does Not Prove a Write Failed
 
-Modern starter có thể tạm bỏ tools của connection không reachable khỏi catalog sau 5xx/408/429/timeout. Điều này giúp mô hình tiếp tục dùng server khác, **nhưng** nếu `issue_refund` vừa timeout sau commit thì doanh nghiệp vẫn phải đối soát `OP-42`. “Tool tạm không xuất hiện” không chứng minh operation không xảy ra.
+The modern starter may temporarily prune tools from an unreachable connection after 5xx/408/429/timeouts. That keeps the model running on healthy servers, **yet** if `issue_refund` timed out right after commit, the business still must reconcile `OP-42`. "Tool temporarily missing" does not prove the operation never happened.
 
-### 24.2. Có thể cần customizer cho connect timeout
+### 24.2. Customizing Connect Timeouts
 
 ```java
 @Bean
@@ -995,15 +995,15 @@ McpClientCustomizer<HttpClientMcpTransport.Builder> timeoutConfig() {
 }
 ```
 
-Chữ ký package/builder phụ thuộc Spring AI/MCP Java SDK BOM. Connect timeout chỉ ảnh hưởng thiết lập connection; nếu request đã gửi thì vẫn cần quy tắc `UNKNOWN` và reconciliation.
+Package/builder signatures depend on your Spring AI/MCP Java SDK BOM. Connect timeout affects only TCP/connection setup; once a request may have been sent, `UNKNOWN` and reconciliation rules still apply.
 
-## 25. Xây `ChatClient` test không phụ thuộc model thật
+## 25. Building `ChatClient` Tests Without a Live Model
 
-Đường kiểm thử nên gồm hai suite:
+Testing should include two suites:
 
-**A. Test nghiệp vụ với MCP Client SDK trực tiếp:** bắt được duplicate/races không lệ thuộc vào model.
+**A. Direct MCP Client SDK business tests:** catch duplicates/races without model involvement.
 
-**B. Test end-to-end Spring AI `ChatClient` với fake/scripted ChatModel:** bảo đảm model tool-call request được route đúng, operation ID được giữ qua rounds và host dừng đúng khi outcome unknown.
+**B. End-to-end Spring AI `ChatClient` tests with a fake/scripted `ChatModel`:** ensure model tool calls route cleanly, operation IDs persist across rounds, and the host halts safely when outcomes are unknown.
 
 ```mermaid
 flowchart LR
@@ -1019,39 +1019,39 @@ flowchart LR
     A --> G
 ```
 
-### 25.1. Các scripted model replies cần có
+### 25.1. Scripted Model Replies to Include
 
-1. Model gọi `get_refund_eligibility` rồi đề nghị `issue_refund`.
-2. Model gọi **hai `issue_refund` trong cùng một reply** (song song hoặc theo policy manager) để test duplication risk.
-3. Model lặp cùng tool ở vòng thứ hai sau khi nhận lỗi giả.
-4. Model tạo key mới cho cùng ý định (host phải chặn/tái sử dụng operation record).
-5. Model đề nghị tool ghi khi chưa được user confirm (host dừng).
-6. Model cố gọi tool khác để vượt quyền sau HTTP 403 (server/host chặn).
-7. Model tiếp tục chat sau khi một operation có trạng thái `UNKNOWN` (host không thực thi write khác).
+1. Model calls `get_refund_eligibility`, then proposes `issue_refund`.
+2. Model emits **two `issue_refund` calls in the same reply** (parallel or per policy manager) to test duplication risk.
+3. Model retries the same tool in round two after receiving a simulated error.
+4. Model invents a fresh key for the same intent (host must block or reuse the existing operation record).
+5. Model proposes a write tool without user confirmation (host stops).
+6. Model tries calling another tool to bypass permissions after HTTP 403 (server/host blocks).
+7. Model continues chatting after an operation enters `UNKNOWN` (host executes no additional writes).
 
-**Không dùng live LLM để khẳng định không có race.** LLM nondeterministic, có thể không phát đúng parallel calls; dùng fake model/SDK fixtures để tạo sự kiện chính xác.
+**Never use a live LLM to assert absence of races.** LLMs are nondeterministic and may fail to fire parallel calls reliably; use fake models/SDK fixtures to reproduce exact conditions.
 
-### 25.2. `ToolCallbackProvider` không tự đảm bảo per-user authorization
+### 25.2. `ToolCallbackProvider` Does Not Enforce Per-User Authorization
 
-MCP providers được gắn vào `ChatClient` theo cấu hình host, nhưng filter/callback là lớp exposure. Test trực tiếp MCP SDK phải chứng minh server từ chối caller không có quyền, bất kể model/tool callback nào đã bị ẩn.
+MCP providers wire into `ChatClient` via host config, yet callback filtering is only an exposure layer. Direct MCP SDK tests must prove the server denies unauthorized callers regardless of which callbacks were hidden from the model.
 
-## 26. Ngữ cảnh đồng thời và multi-tenant isolation
+## 26. Concurrent Contexts and Multi-Tenant Isolation
 
-Đặc biệt với ứng dụng nhiều người dùng:
+Especially in multi-user apps:
 
-- Operation key gắn tenant, actor, action, order và payload hash.
-- Authorized principal lấy từ HTTP security/transport tin cậy, **không** từ `ToolContext` do model điều khiển.
-- Legacy MCP session có thể dùng chung giữa requests; không dùng session ID làm tenant ID.
-- Modern `PER_REQUEST` tạo client theo request, nhưng vẫn cần truyền token/identity đúng lúc.
-- Streaming `ChatClient.stream()` có thể resolve tools trên thread gọi, còn tool calls chạy ở scheduler khác; kiểm truyền identity/context thay vì dựa vào ThreadLocal.
-- Cache status/refund receipt phải tách theo tenant và permission scope.
-- `operationId` không được dùng làm bí mật duy nhất để ai biết key cũng tra cứu được trạng thái.
+- Scope operation keys by tenant, actor, action, order, and payload hash.
+- Extract the authorized principal from trusted HTTP security/transport, **never** from model-controlled `ToolContext`.
+- Legacy MCP sessions may be shared across requests; never use session ID as tenant ID.
+- Modern `PER_REQUEST` builds per-request clients, yet still requires timely token/identity propagation.
+- Streaming `ChatClient.stream()` may resolve tools on the caller thread while callbacks run on another scheduler; test identity/context propagation instead of relying on `ThreadLocal`.
+- Partition status/refund receipt caches by tenant and permission scope.
+- Never treat `operationId` as a bearer secret letting anyone who guesses it read status.
 
-### 26.1. Test A/B cùng operationId string
+### 26.1. A/B Test with Identical `operationId` Strings
 
 ```text
-Tenant A, actor alice, OP-42 → refund A/order DH-42
-Tenant B, actor bob,   OP-42 → refund B/order DH-42
+Tenant A, actor alice, OP-42 -> refund A/order DH-42
+Tenant B, actor bob,   OP-42 -> refund B/order DH-42
 
 Expected:
   - two isolated operation records (if each is legitimately authorized)
@@ -1060,11 +1060,11 @@ Expected:
   - audit labels/correlation do not expose raw tokens
 ```
 
-Sau đó test **same tenant, different actor, same key**: nếu actor B không có quyền với operation của A, server không được trả cached refund receipt của A dù key/hash vô tình khớp.
+Next test **same tenant, different actor, same key**: if actor B lacks access to A's operation, the server must never return A's cached refund receipt even if key and hash happen to match.
 
-## 27. Test retry budgets, circuit breaker và chống quá tải
+## 27. Testing Retry Budgets, Circuit Breakers, and Overload Protection
 
-Ngay cả tool đọc cũng cần bounded retries. Một request chat có thể có:
+Even read tools need bounded retries. A chat request may set:
 
 ```text
 totalDeadline = 15s
@@ -1073,81 +1073,81 @@ maxLogicalToolCalls = 5
 maxModelRounds = 3
 maxRemoteAttemptsPerRead = 2
 maxConcurrentCallsPerTenant = 4
-maxBackendJobAttempts = theo outbox policy
+maxBackendJobAttempts = per outbox policy
 ```
 
-Đây là **ngưỡng ví dụ**, không phải defaults Spring AI.
+These are **illustrative thresholds**, not Spring AI defaults.
 
-### 27.1. Spring AI tool call limits
+### 27.1. Spring AI Tool-Call Limits
 
-Spring AI 2.1 có giới hạn per tool và total calls theo turn. Tài liệu upgrade notes mô tả default `40 calls/tool` và `150 total calls` trong `DefaultToolCallingManager`, có thể điều chỉnh qua `spring.ai.tools.limits.*`/builder theo release. Chúng ngăn model loop, **không thay** rate limit ở HTTP MCP Server hay limit thực thi downstream.
+Spring AI 2.1 enforces per-tool and total-call limits per turn. Upgrade notes describe defaults of `40 calls/tool` and `150 total calls` in `DefaultToolCallingManager`, configurable via `spring.ai.tools.limits.*`/builders per release. These stop model loops, **not** HTTP MCP Server rate limits or downstream execution quotas.
 
-### 27.2. Circuit breaker không nên gộp lỗi quyền với outage
+### 27.2. Circuit Breakers Must Not Conflate Auth Denials with Outages
 
-Test:
+Tests:
 
-- HTTP 503/timeout liên tiếp → circuit breaker có thể OPEN theo chính sách.
-- HTTP 401/403 → không đánh đồng outage; flow login/authorization hợp lệ.
-- `CallToolResult.isError=true` do business rejection → không coi server chết.
-- Khi breaker OPEN cho tool đọc, fallback nguồn có thẩm quyền hoặc báo unavailable.
-- Khi breaker OPEN trong lúc write có `UNKNOWN`, vẫn phải có **đường reconciliation** độc lập; không tuyên bố effect failed.
+- Consecutive HTTP 503s/timeouts → circuit breaker may OPEN per policy.
+- HTTP 401/403 → never treated as outage; triggers valid auth/permission flow.
+- `CallToolResult.isError=true` from business denial → server is not marked dead.
+- When breaker is OPEN for reads, fall back to an authoritative source or report unavailable.
+- When breaker opens while a write is `UNKNOWN`, an independent **reconciliation path** must remain available; never claim the effect failed.
 
-### 27.3. Test không có retry storm
+### 27.3. Testing Against Retry Storms
 
-Dùng fake transport đếm attempts. Gửi 20 requests đọc cùng lúc, server trả 429 và `Retry-After` hợp lệ. Kỳ vọng bounded concurrency, bounded attempts, backoff và không vượt deadline. Với writes, kỳ vọng **zero automatic retries** nếu không có proof idempotency.
+Use a fake transport counting attempts. Fire 20 concurrent read requests while the server returns 429 with valid `Retry-After`. Expect bounded concurrency, bounded attempts, backoff, and deadline compliance. For writes, expect **zero automatic retries** unless idempotency is proven.
 
-## 28. Bảng failure injection cho integration suite
+## 28. Failure-Injection Table for the Integration Suite
 
-| ID | Fault | Kỳ vọng |
+| ID | Fault | Expectation |
 |---|---|---|
-| F-01 | Duplicate same-key requests đồng thời | 1 operation/effect |
-| F-02 | Same-key different amount | Conflict, 0 effect thêm |
-| F-03 | Same key khác tenant | Isolated records |
-| F-04 | Two keys cùng one-time refund | Domain invariant chặn duplicate |
-| F-05 | Two legitimate partial refunds | Không overspend |
-| F-06 | HTTP connect failure trước gửi | NOT_SENT nếu có bằng chứng |
-| F-07 | Response lost sau server nhận | UNKNOWN khi chưa có evidence |
-| F-08 | DB unique conflict đúng thời điểm race | Loser đọc operation, không effect |
-| F-09 | Worker crash sau reserve | Recovery claim an toàn |
-| F-10 | Worker crash sau outbox commit | Outbox delivery eventual có dedup |
-| F-11 | Provider success, HTTP ack lost | Reconcile bằng same provider key |
-| F-12 | DB result write thất bại sau provider success | UNKNOWN/reconcile, không effect mới |
-| F-13 | MCP response drop sau DB COMPLETED | Retry same key trả stored result |
-| F-14 | Invalid JSON/JSON Schema | 0 side effects |
+| F-01 | Concurrent duplicate same-key requests | 1 operation/effect |
+| F-02 | Same key, different amount | Conflict, 0 extra effects |
+| F-03 | Same key, different tenants | Isolated records |
+| F-04 | Two keys, same one-time refund | Domain invariant blocks duplicate |
+| F-05 | Two legitimate partial refunds | Zero overspending |
+| F-06 | HTTP connect failure before send | `NOT_SENT` when proven |
+| F-07 | Response lost after server receipt | `UNKNOWN` lacking evidence |
+| F-08 | DB unique conflict at race point | Loser reads operation, zero effect |
+| F-09 | Worker crashes after reserve | Safe recovery claim |
+| F-10 | Worker crashes after outbox commit | Eventual outbox delivery with dedup |
+| F-11 | Provider succeeds, HTTP ack lost | Reconciled using same provider key |
+| F-12 | DB result write fails after provider success | UNKNOWN/reconcile, no new effect |
+| F-13 | MCP response dropped after DB COMPLETED | Same-key retry returns stored result |
+| F-14 | Invalid JSON / JSON Schema | 0 side effects |
 | F-15 | Missing/expired approval | 0 side effects |
-| F-16 | HTTP 401/403 | Không né quyền/retry write |
-| F-17 | HTTP 429/503 | Bounded attempts/backoff, không tạo trùng |
-| F-18 | Timeout sau dispatch | Không tuyên bố FAILED; đối soát |
-| F-19 | JSON-RPC error vs `isError` | Phân loại chính xác |
-| F-20 | Model gọi hai tool ghi trong cùng reply | Host gate/confirmation, backend dedup |
-| F-21 | Model gọi lại sau lỗi vòng kế tiếp | Giữ operation state; không tạo key tùy ý |
-| F-22 | User double-click | Cùng intent/key, không double effect |
-| F-23 | Two host replicas | DB/ledger dedup, không phụ thuộc JVM lock |
-| F-24 | Legacy shared MCP session | Không lẫn user/tenant |
-| F-25 | Modern per-request + streaming | Correct identity propagation |
-| F-26 | Downstream duplicate webhook | Inbox/dedup + same terminal state |
-| F-27 | Operation lookup failure | Giữ UNKNOWN/handoff |
-| F-28 | Retry sau key TTL hết hạn | Không mặc định tạo refund mới |
-| F-29 | Concurrent cancellation vs refund | Business policy/transaction invariant |
-| F-30 | Server/list of tools đổi giữa các calls | Không dùng definition/approval cũ để ghi |
-| F-31 | Circuit breaker OPEN nhưng reconciliation còn | Không mất operation state |
-| F-32 | Model/tool-call budget exhausted | Stop; giữ truthful operation status |
+| F-16 | HTTP 401/403 | No auth bypass or write retry |
+| F-17 | HTTP 429/503 | Bounded attempts/backoff, zero duplicates |
+| F-18 | Timeout after dispatch | Never claims FAILED; reconciles |
+| F-19 | JSON-RPC error vs. `isError` | Classified accurately |
+| F-20 | Model calls two write tools in same reply | Host gate/confirmation + backend dedup |
+| F-21 | Model re-calls after error on next turn | Preserves operation state; no arbitrary new key |
+| F-22 | User double-clicks | Same intent/key, zero double effects |
+| F-23 | Two host replicas | DB/ledger dedup independent of JVM locks |
+| F-24 | Legacy shared MCP session | Zero user/tenant mix-up |
+| F-25 | Modern per-request + streaming | Accurate identity propagation |
+| F-26 | Downstream duplicate webhook | Inbox/dedup + identical terminal state |
+| F-27 | Operation lookup fails | Keeps UNKNOWN / escalates to handoff |
+| F-28 | Retry after key TTL expires | Never blindly creates a new refund |
+| F-29 | Concurrent cancellation vs. refund | Business policy / transaction invariant holds |
+| F-30 | Server/tool list changes mid-flow | Never reuses stale definition/approval to write |
+| F-31 | Circuit breaker OPEN yet reconciliation active | Operation state never lost |
+| F-32 | Model/tool-call budget exhausted | Stops; keeps truthful operation status |
 
-**Mỗi ca phải có assertion đối với record, effect và audit**, không chỉ assert string response.
+**Every case must assert over records, effects, and audits**, not just response strings.
 
-## 29. Bộ kiểm tra an toàn: 5 phép chứng minh bắt buộc
+## 29. Safety Verification Suite: Five Mandatory Proofs
 
-Một bài tích hợp được coi là đạt khi có thể chứng minh:
+An integration suite passes only when it proves:
 
-1. **Không ghi trùng cùng key:** song song hoặc retry cùng `operationId` chỉ tạo một business operation/effect.
-2. **Không ghi sai payload:** cùng key khác amount/actor/order không thể ghi thêm hoặc trả kết quả sai quyền.
-3. **Không overspend với keys khác:** domain invariant chống hai refunds vượt remaining balance.
-4. **Không nói sai khi mất phản hồi:** timeout sau commit dẫn tới `UNKNOWN`, rồi chỉ chuyển `COMPLETED` khi đối soát.
-5. **Không phụ thuộc ChatClient filter:** request MCP SDK trực tiếp vẫn phải được kiểm auth, idempotency và approval ở server.
+1. **Zero duplicate writes for the same key:** concurrency or retries on the same `operationId` yield one business operation/effect.
+2. **Zero writes on altered payloads:** same key with altered amount/actor/order cannot write or return another user's result.
+3. **Zero overspending across distinct keys:** domain invariants stop two refunds from exceeding remaining balance.
+4. **Honesty on lost responses:** post-commit timeouts enter `UNKNOWN` and transition to `COMPLETED` only upon reconciliation.
+5. **Independence from `ChatClient` filters:** direct MCP SDK requests still enforce auth, idempotency, and approval on the server.
 
-Nếu có hệ thống thanh toán thật, cần thêm đối soát sổ cái nội bộ và giao dịch downstream để phát hiện duplicates ngoài API.
+With real payment systems, add internal ledger vs. downstream settlement reconciliation to catch out-of-band duplicates.
 
-### 29.1. Một tập assertions gợi ý
+### 29.1. Suggested Assertion Set
 
 ```java
 assertEquals(1, db.countOperation(tenant, "ISSUE_REFUND", "OP-42"));
@@ -1161,210 +1161,210 @@ assertEquals(1, gatewayFixture.countEffects("OP-42"));
 assertTrue(audit.hasEvent("OP-42", "IDEMPOTENCY_CONFLICT"));
 ```
 
-Đây là **pseudocode-style assertions**; repository/gateway/audit fixture APIs do ứng dụng triển khai. Với legitimate partial refunds, expected total cần theo từng test case chứ không cố định 100000.
+These are **pseudocode-style assertions**; repository, gateway, and audit fixture APIs are application-defined. For valid partial refunds, assert the per-case expected total rather than hardcoding 100000.
 
-## 30. Hành vi người dùng khi operation chưa rõ kết quả
+## 30. User Experience When Operation Outcome Is Uncertain
 
-Khi timeout sau lệnh ghi, giao diện cần phân biệt:
+When a write times out, the UI must distinguish:
 
-| Trạng thái | Thông điệp gợi ý | Nút/hành động |
+| State | Suggested Message | Button/Action |
 |---|---|---|
-| `NOT_SENT` | “Yêu cầu chưa được gửi. Bạn có thể thử lại.” | Retry nếu còn quyền/approval |
-| `ACCEPTED` | “Hệ thống đã ghi nhận yêu cầu.” | Xem tiến độ nếu có API |
-| `PROCESSING` | “Yêu cầu đang được xử lý.” | Xem trạng thái/hủy nếu có hợp đồng |
-| `COMPLETED` | “Đã hoàn tiền thành công theo mã tham chiếu …” | Xem chi tiết |
-| `REJECTED` | “Không thể hoàn tiền vì …” | Hỗ trợ/điều chỉnh yêu cầu |
-| `UNKNOWN` | “Yêu cầu đã gửi nhưng chưa xác định kết quả; không nên gửi yêu cầu mới.” | Kiểm tra trạng thái / hỗ trợ |
+| `NOT_SENT` | "Your request was not sent. You may try again." | Retry if permissions/approval hold |
+| `ACCEPTED` | "Your request has been recorded." | View progress if API exists |
+| `PROCESSING` | "Your request is being processed." | View status / cancel if supported |
+| `COMPLETED` | "Refund succeeded under reference ..." | View details |
+| `REJECTED` | "Unable to refund because ..." | Support / adjust request |
+| `UNKNOWN` | "Your request was sent, yet its outcome is unconfirmed; do not submit a new request." | Check status / support |
 
-Không tự hứa “sẽ gửi thông báo sau” nếu backend **không có** background job/scheduled tracking. Không hiển thị nút `Check status` nếu không có API và quyền thực sự. Với người dùng không có quyền, không tiết lộ order hoặc provider reference bằng cách tra `operationId` đoán được.
+Never promise "we will notify you later" if the backend **lacks** background tracking jobs. Never show a `Check status` button without a real authorized API. Never expose order or provider references to unauthorized users guessing an `operationId`.
 
-## 31. Observability: đo effect thật, không chỉ số request
+## 31. Observability: Measure Real Effects, Not Just Request Counts
 
-| Metric/event gợi ý | Mục đích |
+| Suggested Metric/Event | Purpose |
 |---|---|
-| `mcp_logical_tool_calls_total` | Phân biệt logical calls và remote attempts |
-| `mcp_remote_attempts_total` | Thấy retry ở transport/adapter |
-| `mcp_tool_calls_inflight` | Số calls đang xử lý |
-| `mcp_operation_reserved_total` | Số operations được reserve |
-| `mcp_idempotency_reuse_total` | Trùng key cùng payload |
-| `mcp_idempotency_conflict_total` | Trùng key khác payload/identity |
-| `mcp_business_effects_committed_total` | Số side effects thực |
-| `mcp_operation_unknown_total` | Số operations cần đối soát |
-| `mcp_reconciliation_result_total` | Outcome của reconciliation |
-| `mcp_outbox_pending_age_seconds` | Outbox chưa xử lý/đang kẹt |
+| `mcp_logical_tool_calls_total` | Separates logical calls from remote attempts |
+| `mcp_remote_attempts_total` | Reveals transport/adapter retries |
+| `mcp_tool_calls_inflight` | Active in-flight calls |
+| `mcp_operation_reserved_total` | Operations reserved |
+| `mcp_idempotency_reuse_total` | Same-key, same-payload hits |
+| `mcp_idempotency_conflict_total` | Same-key, mismatched payload/identity hits |
+| `mcp_business_effects_committed_total` | Real committed side effects |
+| `mcp_operation_unknown_total` | Operations needing reconciliation |
+| `mcp_reconciliation_result_total` | Reconciliation outcomes |
+| `mcp_outbox_pending_age_seconds` | Unprocessed/stuck outbox items |
 | `mcp_worker_claim_conflict_total` | Concurrent claim races |
-| `mcp_payment_provider_attempts_total` | Attempts tới downstream |
-| `mcp_operation_age_seconds` | Tìm operation tồn quá lâu |
-| `mcp_duplicate_webhook_total` | Webhook inbox dedup |
-| `mcp_refund_balance_invariant_failures` | Phát hiện domain constraint |
-| `mcp_chat_tool_budget_exceeded_total` | Chặn model loop |
+| `mcp_payment_provider_attempts_total` | Downstream attempts |
+| `mcp_operation_age_seconds` | Detects stale lingering operations |
+| `mcp_duplicate_webhook_total` | Webhook inbox deduplications |
+| `mcp_refund_balance_invariant_failures` | Detects domain constraint violations |
+| `mcp_chat_tool_budget_exceeded_total` | Model loop stops |
 
-Đây là **tên custom metrics được gợi ý**, không phải các metrics mặc định của Spring AI/Micrometer. Không đưa raw user IDs, order IDs, operation IDs hoặc tokens làm Prometheus labels có cardinality cao; dùng traces/audit store có phân quyền.
+These are **suggested custom metric names**, not built-in Spring AI/Micrometer defaults. Never put raw user IDs, order IDs, operation IDs, or tokens into high-cardinality Prometheus labels; keep those in access-controlled traces/audit stores.
 
-### 31.1. Correlation chain
+### 31.1. Correlation Chain
 
 ```text
 userRequestId
- → conversation/turn
- → modelRoundId
- → logicalToolCallId
- → mcpConnection + remoteAttemptId
- → businessOperationId
- → outboxEventId
- → downstreamProviderReference
- → auditEffectId
+ -> conversation/turn
+ -> modelRoundId
+ -> logicalToolCallId
+ -> mcpConnection + remoteAttemptId
+ -> businessOperationId
+ -> outboxEventId
+ -> downstreamProviderReference
+ -> auditEffectId
 ```
 
-Chuỗi này giúp giải thích vì sao có thể có **3 attempts nhưng chỉ 1 effect**. Không gộp các IDs thành một field duy nhất.
+This chain explains why **3 attempts yielded 1 effect**. Never collapse all IDs into a single field.
 
-## 32. Bài thực hành tích hợp: refund service chịu retry và concurrent writes
+## 32. Hands-On Integration Exercise: Retry-Safe, Concurrency-Safe Refund Service
 
-**Bối cảnh:** Xây `SPRING_AI_MCP` mini-application với Spring Boot host `support-ai` và MCP Server `payments-mcp` dùng DB test.
+**Context:** Build a `SPRING_AI_MCP` mini-application with Spring Boot host `support-ai` and MCP Server `payments-mcp` backed by a test DB.
 
-### Phần A — Cài đặt các thành phần
+### Part A — Build the Components
 
-1. Host có `ChatClient`, MCP Client starter và named connection `payments`.
-2. Server công bố `get_refund_eligibility`, `issue_refund`, `get_refund_operation`.
-3. Xác thực actor/tenant thực qua Spring Security hoặc test principal phù hợp.
-4. DB có bảng `refund_operations` composite key/unique constraint.
-5. Domain service kiểm amount, currency, ownership, approval và refundable balance.
-6. Ghi operation/ledger/outbox trong transaction.
-7. Fake payment provider lưu idempotency key và đếm actual effects.
-8. Host có total request deadline, policy retry reads và không auto retry write không an toàn.
+1. Host includes `ChatClient`, MCP Client starter, and named connection `payments`.
+2. Server exposes `get_refund_eligibility`, `issue_refund`, and `get_refund_operation`.
+3. Authenticate real actor/tenant via Spring Security or matching test principals.
+4. DB contains `refund_operations` with composite primary key / unique constraint.
+5. Domain service validates amount, currency, ownership, approval, and refundable balance.
+6. Persist operation, ledger, and outbox inside a transaction.
+7. Fake payment provider stores idempotency keys and counts actual effects.
+8. Host enforces total request deadline, read-only retries, and no unsafe auto-retries on writes.
 
-### Phần B — Dựng fixture lỗi
+### Part B — Build Fault Fixtures
 
-1. Một proxy giả có thể drop response **sau** khi payment DB commit.
-2. Một hook có barrier **trước reservation**, tạo race giữa 16 calls.
-3. Một fixture provider có thể trả timeout **sau khi đã tạo effect**.
-4. Một job worker giả có thể crash sau outbox claim rồi được restart.
-5. Một fake ChatModel phát tool calls có chủ đích, không cần gọi LLM thật.
+1. A mock proxy able to drop responses **after** payment DB commit.
+2. A hook with a barrier **right before reservation** creating contention across 16 calls.
+3. A provider fixture able to time out **after executing an effect**.
+4. A mock job worker able to crash after outbox claim and restart.
+5. A fake `ChatModel` emitting scripted tool calls without a live LLM.
 
-### Phần C — Chạy kịch bản
+### Part C — Run Scenarios
 
-| Bài thử | Dựng | PASS khi |
+| Test | Setup | PASS Criteria |
 |---|---|---|
-| Concurrent identical | 16 calls cùng `OP-42` | 1 operation, 1 effect |
-| Key conflict | Cùng `OP-42`, đổi amount | Reject, không thêm effect |
-| Different key same refund | `OP-A`/`OP-B`, cùng full amount | Domain invariant chặn overspend |
-| Lost result | Commit rồi drop response | Host `UNKNOWN`, reconciliation xác nhận |
-| Crash recovery | Worker crash rồi chạy lại | Outbox không mất, effect không nhân đôi |
-| Duplicate model loop | Fake model gọi write hai lần | Host gate và server dedup |
-| Multi-tenant isolation | A/B cùng key text | Không lộ operation, đúng rights |
-| 403 authorization | Caller không được refund | Không gateway call |
-| Rate limited | Fake provider 429 | Bounded attempts đúng policy |
-| Timeout + no reconciliation | Operation lookup unavailable | Giữ UNKNOWN, hướng hỗ trợ thật |
+| Concurrent identical | 16 concurrent `OP-42` calls | 1 operation, 1 effect |
+| Key conflict | Same `OP-42`, altered amount | Rejected, zero extra effects |
+| Different keys, same refund | `OP-A`/`OP-B`, both full amount | Domain invariant blocks overspending |
+| Lost result | Commit then drop response | Host `UNKNOWN`, reconciliation confirms |
+| Crash recovery | Worker crashes then restarts | Outbox preserved, effect never duplicated |
+| Duplicate model loop | Fake model calls write twice | Host gate + server dedup |
+| Multi-tenant isolation | A/B identical key strings | Zero cross-tenant leaks, rights enforced |
+| 403 authorization | Caller lacks refund permission | Zero gateway calls |
+| Rate limited | Fake provider returns 429 | Bounded attempts per policy |
+| Timeout + no reconciliation | Operation lookup unavailable | Stays `UNKNOWN` with honest support guidance |
 
-### Phần D — Kiểm chứng vận hành
+### Part D — Operational Verification
 
-- Chụp/ghi kết quả `operation_records` và `provider_effect_count` sau test.
-- Hiển thị trạng thái UI `UNKNOWN` rồi `COMPLETED` khi có chứng cứ.
-- Lưu trace của cùng `operationId` qua nhiều remote attempts.
-- Kiểm mỗi lỗi quyền/schema đều tạo **0 effect**.
-- Kiểm không có bearer tokens/PII trong logs.
-- Chạy lại bộ test nhiều lần để tìm flaky races; không “sửa” bằng tăng `sleep`.
+- Capture/record `operation_records` and `provider_effect_count` after tests.
+- Display UI state `UNKNOWN` transitioning to `COMPLETED` once evidenced.
+- Retain traces for the same `operationId` across multiple remote attempts.
+- Verify every auth/schema denial produces **0 effects**.
+- Verify zero bearer tokens or PII appear in logs.
+- Rerun suites repeatedly to catch flaky races; never "fix" flakiness by raising `sleep`.
 
-### Phần E — Tiêu chí nghiệm thu
+### Part E — Acceptance Criteria
 
-| Tiêu chí | PASS |
+| Criterion | PASS |
 |---|---|
-| Concurrent calls | Không có duplicate effect với cùng key |
-| Domain invariants | Không có refund vượt số dư |
-| Idempotency conflict | Sai payload/actor không sử dụng kết quả cũ |
-| Recovery | Crash/restart không mất operation hoặc nhân đôi effect |
-| Retry safety | Retry cùng key chỉ trong hợp đồng đã kiểm chứng |
-| Unknown outcome | Không bịa thành công/thất bại |
-| Reconciliation | Tra trạng thái theo operation ID có kiểm quyền |
-| Identity | Không dùng global session làm tenant |
-| ChatClient | Model tool loops không bypass policy |
-| HTTP/MCP | Test qua transport thật, phân biệt protocol/tool/transport errors |
-| Observability | Đếm logical calls, attempts và committed effects riêng |
-| Security | Confirmation/ACL còn hiệu lực tại thực thi |
+| Concurrent calls | Zero duplicate effects for the same key |
+| Domain invariants | Zero refunds exceeding balance |
+| Idempotency conflict | Altered payload/actor never reuses old result |
+| Recovery | Crash/restart drops no operation and duplicates no effect |
+| Retry safety | Same-key retry stays strictly within verified contract |
+| Unknown outcome | Never fabricates success or failure |
+| Reconciliation | Status lookup by operation ID enforces permissions |
+| Identity | Global sessions never used as tenant |
+| `ChatClient` | Model tool loops never bypass policy |
+| HTTP/MCP | Tested over real transport, distinguishing protocol/tool/transport errors |
+| Observability | Counts logical calls, attempts, and committed effects separately |
+| Security | Confirmation/ACL enforced at execution time |
 
-## 33. Những lỗi thiết kế thường gặp
+## 33. Common Design Pitfalls
 
-| Lỗi | Vì sao nguy hiểm | Cách thay |
+| Pitfall | Why It Is Dangerous | Replacement |
 |---|---|---|
-| “Timeout = thất bại” | Server có thể đã commit | `UNKNOWN` + reconciliation |
-| “Cùng JSON-RPC id = cùng operation” | `id` chỉ correlation | Business operation ID riêng |
-| “Tool chỉ được gọi một lần từ model” | Retry/another client có thể gọi | Atomic backend dedup |
-| “`synchronized` đảm bảo an toàn” | Chỉ một JVM | DB unique/transaction |
-| “`exists` rồi `save` là đủ” | Race check-then-act | Atomic insert/claim |
-| “Một operation key cho mọi tenant” | Collision và rò kết quả | Composite identity scope |
-| “Cùng key nhưng payload đổi vẫn chạy” | Có thể hoàn sai amount | Payload fingerprint conflict |
-| “Hai keys khác nhau thì luôn hợp lệ” | Có thể overspend cùng order | Business invariant/ledger |
-| “`@Transactional` tự chống lost update” | Isolation không đủ khi logic sai | Atomic conditional update/locking |
-| “Gọi provider rồi ghi idempotency row” | Crash mất dấu effect | Reserve/outbox trước external effect |
-| “Outbox bảo đảm provider exactly once” | Worker có thể resend | Provider dedup + reconciliation |
-| “`idempotentHint=true` là bằng chứng” | Chỉ metadata hint | Stress/integration tests |
-| “Mọi 503 đều retry được” | Write effect có thể đã xảy ra | Phase/idempotency policy |
-| “Dùng admin token để retry 403” | Né authorization | Fail closed |
-| “ChatClient filter bảo vệ server” | SDK trực tiếp bypass | Server AuthN/AuthZ |
-| “Test 200 responses là đủ” | Không đo effect | DB/ledger/provider assertions |
-| “Thêm `Thread.sleep` cho race test” | Không deterministic | Latches/barriers/fault hooks |
-| “Modern requestState là idempotency key” | Chỉ protocol resume state | Backend operation contract |
-| “Chỉ test một instance” | Không bắt multi-replica races | DB-backed multi-client tests |
-| “Retry sau dedup TTL mà không tra trạng thái” | Tạo effect mới | Reconcile/retention policy |
+| "Timeout = failure" | Server may already have committed | `UNKNOWN` + reconciliation |
+| "Same JSON-RPC id = same operation" | `id` is correlation only | Dedicated business operation ID |
+| "Model only calls tool once" | Retries or other clients can repeat | Atomic backend dedup |
+| "`synchronized` keeps it safe" | Single JVM only | DB unique constraints / transactions |
+| "`exists` then `save` suffices" | Check-then-act race | Atomic insert/claim |
+| "Global operation key across tenants" | Collisions and data leaks | Composite identity scope |
+| "Run anyway when payload changes on same key" | Refunds wrong amount | Payload fingerprint conflict |
+| "Two distinct keys are always safe" | Can overspend one order | Business invariants / ledger |
+| "`@Transactional` prevents lost updates" | Isolation insufficient without locking | Atomic conditional update / locking |
+| "Call provider then save idempotency row" | Crash loses dedup state | Reserve/outbox before external effect |
+| "Outbox guarantees provider exactly-once" | Worker can resend | Provider dedup + reconciliation |
+| "`idempotentHint=true` proves safety" | Metadata hint only | Stress / integration tests |
+| "Every 503 is retriable" | Write effect may have run | Phase/idempotency policy |
+| "Retry 403 with admin token" | Bypasses authorization | Fail closed |
+| "`ChatClient` filter protects server" | Direct SDK calls bypass | Server AuthN/AuthZ |
+| "200 responses suffice as test" | Fails to measure effects | DB/ledger/provider assertions |
+| "Add `Thread.sleep` for race tests" | Non-deterministic | Latches/barriers/fault hooks |
+| "Modern `requestState` is idempotency key" | Protocol resume token only | Backend operation contract |
+| "Test only one instance" | Misses multi-replica races | DB-backed multi-client tests |
+| "Retry after dedup TTL without checking status" | Triggers new effect | Reconciliation/retention policy |
 
-## 34. Checklist trước khi triển khai production
+## 34. Production Readiness Checklist
 
-- [ ] Tool nào có side effects được phân loại rõ; không dựa duy nhất vào `readOnlyHint`.
-- [ ] MCP Client/server revision và Spring AI BOM/MCP Java SDK đã khóa.
-- [ ] `tools/call` có contract operation ID ổn định do host/backend cấp.
-- [ ] Operation key scope theo tenant/action và bind actor/payload/approval.
-- [ ] Server kiểm Authentication/Authorization ở **mỗi call**, kể cả từ client ngoài ChatClient.
-- [ ] Key reuse khác payload bị từ chối, không gọi provider.
-- [ ] Có DB unique constraint và atomic reservation/claim.
-- [ ] Có logic xử lý operation `PROCESSING`/`COMPLETED`/`REJECTED`/`UNKNOWN`.
-- [ ] Có TTL/retention phù hợp thời gian retry và nghĩa vụ kiểm toán.
-- [ ] Không dùng JVM lock/cache làm biện pháp duy nhất trong cluster.
-- [ ] Domain bảo vệ remaining balance/ledger chống overspend giữa hai keys khác nhau.
-- [ ] Approval gắn đúng operation/amount/actor và chưa hết hạn.
-- [ ] Side effect ngoài DB dùng transactional outbox và provider idempotency/reconciliation.
-- [ ] Worker restart/lease expiry không gây gửi effect mới ngoài hợp đồng.
-- [ ] Lệnh ghi timeout sau dispatch dẫn tới UNKNOWN, không trả thất bại giả.
-- [ ] Có `get_operation_status`/lookup đáng tin và ACL trên operation.
-- [ ] Retry policy phân biệt read/write, dispatch phase và failure class.
-- [ ] Có deadline tổng, retry budget, concurrency cap và server rate limit.
-- [ ] Tool-call limits không bị nhầm thành chống ghi trùng.
-- [ ] Spring AI ToolCallbackProvider không được dùng làm cơ chế cấp quyền cuối cùng.
-- [ ] Streaming/async giữ đúng user/tenant identity qua các threads.
-- [ ] Modern input-required/repeated calls không vô tình lặp side effects.
-- [ ] Có test same-key concurrency với barrier, nhiều MCP clients và DB thật.
-- [ ] Có test same key/different payload, different keys/same order.
-- [ ] Có test lost response sau commit và provider-ack-lost.
-- [ ] Có test crash/restart và outbox replay.
-- [ ] Có test 401/403/429/503 và phân biệt JSON-RPC vs `isError`.
-- [ ] Có test direct SDK bypass, cross-tenant isolation và invalid approval.
-- [ ] Test đếm **actual effects/ledger**, không chỉ số request/responses.
-- [ ] Logs/traces/metrics không chứa raw secrets hoặc PII.
-- [ ] Có runbook UNKNOWN reconciliation, quarantine và escalation.
-- [ ] Content QA chuyên môn STEP 6 được thực hiện ở giai đoạn tiếp theo.
+- [ ] Side-effecting tools are explicitly classified; never rely solely on `readOnlyHint`.
+- [ ] MCP Client/server revision, Spring AI BOM, and MCP Java SDK are locked.
+- [ ] `tools/call` uses a durable operation ID issued by host/backend.
+- [ ] Operation keys are scoped by tenant/action and bound to actor/payload/approval.
+- [ ] Server checks Authentication/Authorization on **every call**, including non-`ChatClient` clients.
+- [ ] Key reuse with an altered payload is rejected without calling the provider.
+- [ ] DB enforces unique constraints and atomic reservation/claim.
+- [ ] Handling exists for `PROCESSING`/`COMPLETED`/`REJECTED`/`UNKNOWN` states.
+- [ ] TTL/retention covers both retry windows and audit obligations.
+- [ ] Cluster safety never relies solely on JVM locks or local caches.
+- [ ] Domain logic protects remaining balances/ledgers from overspending across distinct keys.
+- [ ] Approvals bind operation/amount/actor and have not expired.
+- [ ] External side effects use transactional outbox plus provider idempotency/reconciliation.
+- [ ] Worker restarts/lease expiries never trigger out-of-contract duplicate effects.
+- [ ] Write timeouts after dispatch enter `UNKNOWN` rather than reporting false failure.
+- [ ] Reliable `get_operation_status`/lookup exists with per-operation ACLs.
+- [ ] Retry policies distinguish read/write, dispatch phase, and failure class.
+- [ ] Overall deadlines, retry budgets, concurrency caps, and server rate limits are configured.
+- [ ] Tool-call limits are never mistaken for duplicate-write prevention.
+- [ ] Spring AI `ToolCallbackProvider` is never treated as the final authorization layer.
+- [ ] Streaming/async preserves exact user/tenant identity across threads.
+- [ ] Modern `input_required`/resumed calls never repeat side effects accidentally.
+- [ ] Concurrency tests use barriers, multiple MCP clients, and a real DB for same-key races.
+- [ ] Tests cover same-key/different-payload and different-keys/same-order races.
+- [ ] Tests cover post-commit lost responses and lost provider acks.
+- [ ] Tests cover crashes/restarts and outbox replay.
+- [ ] Tests cover 401/403/429/503 and separate JSON-RPC errors from `isError`.
+- [ ] Tests cover direct SDK bypass, cross-tenant isolation, and invalid approvals.
+- [ ] Tests assert **actual effects/ledgers**, not only request/response counts.
+- [ ] Logs/traces/metrics contain zero raw secrets or PII.
+- [ ] Runbooks exist for `UNKNOWN` reconciliation, quarantine, and escalation.
+- [ ] Domain Content QA STEP 6 is performed in the subsequent stage.
 
-## Kết luận
+## Conclusion
 
-Trong `SPRING_AI_MCP`, **kiểm thử đồng thời và retry** phải xuất phát từ câu hỏi: *Một ý định nghiệp vụ có thể tạo bao nhiêu tác dụng phụ thật trong điều kiện mạng, model, host, MCP Server hoặc payment provider đều có thể lặp?*
+In `SPRING_AI_MCP`, **concurrency and retry testing** begins with one question: *How many real side effects can a single business intent produce when networks, models, hosts, MCP Servers, or payment providers can all repeat requests?*
 
-Câu trả lời không đến từ một prompt, `McpToolFilter`, `@McpTool.idempotentHint`, JSON-RPC `id` hay timeout. Nó đòi hỏi **operation ID bền vững, identity/payload binding, DB unique constraint, atomic transaction và domain invariant, outbox/downstream deduplication, reconciliation khi kết quả chưa rõ và bộ kiểm thử có chủ đích tiêm lỗi ở các ranh giới commit**.
+The answer never comes from a prompt, `McpToolFilter`, `@McpTool.idempotentHint`, JSON-RPC `id`, or timeouts. It requires **durable operation IDs, identity/payload binding, DB unique constraints, atomic transactions and domain invariants, outbox/downstream deduplication, reconciliation for uncertain outcomes, and deliberate fault injection at commit boundaries**.
 
-Một bài test được xem là thành công **không phải vì cả hai requests đều trả 200**, mà vì các quan sát độc lập chứng minh đúng một business effect đối với cùng operation, không overspend, không lộ chéo tenant và không báo sai trạng thái cho người dùng.
+A test succeeds **not because two requests both returned 200**, but because independent observations prove exactly one business effect per operation, zero overspending, zero cross-tenant leaks, and honest status reporting to users.
 
-**Ghi nhớ:** *Gửi lại cùng lời gọi chưa chắc an toàn; ghi nhận đúng một tác dụng phụ cần được bảo đảm ở nơi thực thi và được kiểm chứng bằng failure-injection tests.*
+**Remember:** *Resending the same call is not inherently safe; recording at most one side effect must be enforced at execution time and proven with failure-injection tests.*
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallbackProvider`, tool metadata, manager và giới hạn lời gọi.
-- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng model/tool, dừng và execution decisions.
-- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pause/allow/deny đối với tool calls có tác động.
-- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `request-timeout`, `modern.call-timeout`, `unreachable-cool-down`, per-request identity và sync/async.
-- [Spring AI — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html): `@McpTool`, `idempotentHint`, schema và request context.
-- [Spring AI — MCP Modern Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html): stateless tool calls, `input_required` và multi-round-trip requests.
-- [MCP 2025-11-25 — Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools): `tools/call`, `isError` và tool annotations.
-- [MCP 2026-07-28 — Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): modern tool lifecycle và semantics.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries và isolation.
-- [PostgreSQL — INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic insert với unique constraints.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation, contention và transaction anomalies.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallbackProvider`, tool metadata, manager, and call limits.
+- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): model/tool loops, termination, and execution decisions.
+- [Spring AI — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pause/allow/deny for side-effecting tool calls.
+- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `request-timeout`, `modern.call-timeout`, `unreachable-cool-down`, per-request identity, and sync/async.
+- [Spring AI — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html): `@McpTool`, `idempotentHint`, schemas, and request context.
+- [Spring AI — MCP Modern Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html): stateless tool calls, `input_required`, and multi-round-trip requests.
+- [MCP 2025-11-25 — Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools): `tools/call`, `isError`, and tool annotations.
+- [MCP 2026-07-28 — Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): modern tool lifecycle and semantics.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries and isolation.
+- [PostgreSQL — INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic inserts with unique constraints.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation, contention, and transaction anomalies.
 - [Resilience4j Documentation](https://resilience4j.readme.io/docs): bounded retry/circuit breaker/bulkhead.
-- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON cho payload fingerprint.
+- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): canonical JSON for payload fingerprints.
 
-**Ghi chú phiên bản và phạm vi:** Các cấu hình Spring AI trong bài theo tài liệu dòng **2.1**; MCP legacy `2025-11-25` và modern `2026-07-28` có lifecycle, SDK APIs và request context khác nhau. Java/SQL gồm ví dụ và test skeleton, cần hoàn thiện imports, fixtures, Spring Security, persistence và handling theo BOM/DB/provider thật; không phải project biên dịch đầy đủ. Bài hoàn thành nội dung **STEP 4**, chưa chạy **Content QA chuyên môn STEP 6**.
+**Version and scope note:** Spring AI configurations in this lesson follow the **2.1** line; MCP legacy `2025-11-25` and modern `2026-07-28` differ in lifecycle, SDK APIs, and request contexts. Java/SQL snippets are illustrative examples and test skeletons requiring complete imports, fixtures, Spring Security, persistence, and error handling tailored to your real BOM/DB/provider; they do not form a standalone compilable project. This lesson completes **STEP 4** content and has not yet undergone **STEP 6 Specialist Content QA**.

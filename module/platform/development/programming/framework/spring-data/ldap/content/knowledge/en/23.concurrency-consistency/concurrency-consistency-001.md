@@ -1,53 +1,53 @@
-# Thay đổi nhiều entry và ranh giới nguyên tử trong Spring Data LDAP
+# Multi-Entry Changes and Atomicity Boundaries in Spring Data LDAP
 
-## 1. Bài toán: một nghiệp vụ có thể chạm nhiều entry
+## 1. The Problem: A Business Operation May Touch Multiple Entries
 
-Trong **Spring Data LDAP**, mỗi bản ghi thư mục (*entry*) có Distinguished Name (**DN**), tập thuộc tính và các `objectClass` ràng buộc bởi schema. Ứng dụng Java có thể truy cập entry bằng repository hoặc `LdapTemplate` để tìm kiếm, thêm, sửa, xóa và đổi DN. Tuy nhiên, một thao tác nghiệp vụ của ứng dụng thường cần cập nhật **nhiều entry**.
+In **Spring Data LDAP**, each directory record (*entry*) has a Distinguished Name (**DN**), a set of attributes, and `objectClass` values constrained by the schema. A Java application can access entries using a repository or `LdapTemplate` to search, add, modify, delete, and rename/move DNs. However, an application business operation often needs to update **multiple entries**.
 
-Ví dụ, chuyển nhân viên Lan từ nhóm `engineers` sang nhóm `reviewers` có thể đòi hỏi hai sửa đổi:
+For example, moving employee Lan from the `engineers` group to the `reviewers` group may require two modifications:
 
-1. Thêm DN của Lan vào thuộc tính `uniqueMember` của entry nhóm `reviewers`.
-2. Xóa DN của Lan khỏi thuộc tính `uniqueMember` của entry nhóm `engineers`.
+1. Add Lan's DN to the `uniqueMember` attribute of the `reviewers` group entry.
+2. Remove Lan's DN from the `uniqueMember` attribute of the `engineers` group entry.
 
-Nếu bước 1 thành công nhưng bước 2 lỗi, directory tạm thời ghi nhận Lan ở **cả hai nhóm**. Đây là vấn đề **ranh giới nguyên tử** (*atomicity boundary*): LDAP đảm bảo điều gì cho từng yêu cầu và những gì ứng dụng phải tự xử lý khi nhiều yêu cầu tạo thành một nghiệp vụ?
+If step 1 succeeds but step 2 fails, the directory temporarily records Lan in **both groups**. This is the **atomicity boundary** problem: what does LDAP guarantee for each request, and what must the application handle itself when multiple requests form a single business operation?
 
-Bài học tập trung vào việc thiết kế cập nhật nhiều entry an toàn trong Spring Data LDAP, phân biệt tính nguyên tử của một yêu cầu LDAP với tính nhất quán toàn nghiệp vụ, đồng thời nhận diện vấn đề cạnh tranh ghi và đồng bộ giữa các directory replica.
+This lesson focuses on designing safe multi-entry updates in Spring Data LDAP, distinguishing single-request LDAP atomicity from overall business consistency, and identifying write contention and synchronization issues across directory replicas.
 
-## 2. Đơn vị nguyên tử của LDAP
+## 2. The Atomic Unit of LDAP
 
-**Nguyên tử** nghĩa là một nhóm thay đổi hoặc được áp dụng đầy đủ, hoặc không được áp dụng. Tuy nhiên, phải xác định rõ **nhóm thay đổi nào** đang được bảo đảm.
+**Atomicity** means that a group of changes is either applied completely or not applied at all. However, it is essential to clearly identify **which group of changes** is being guaranteed.
 
-Theo LDAPv3 (RFC 4511), các thay đổi trong **một yêu cầu `Modify` đối với một entry** được thực hiện theo đúng thứ tự như một thao tác nguyên tử. Nếu phép sửa không thể hoàn tất do vi phạm schema, quyền truy cập hoặc điều kiện khác, entry không được ở trạng thái chỉ áp dụng một phần danh sách sửa đổi của yêu cầu đó.
+According to LDAPv3 (RFC 4511), changes within **a single `Modify` request for a single entry** are applied in exact order as an atomic operation. If the modification cannot complete due to schema violations, access permissions, or other conditions, the entry must not be left in a state where only part of that request's modification list was applied.
 
-Giả sử entry `uid=lan,ou=people,dc=example,dc=org` chứa:
+Suppose the entry `uid=lan,ou=people,dc=example,dc=org` contains:
 
-| Thuộc tính | Giá trị trước |
+| Attribute | Previous Value |
 | --- | --- |
 | `mail` | `lan@old.example.org` |
 | `telephoneNumber` | `1001` |
 
-Một **yêu cầu Modify duy nhất** có thể thay `mail` và `telephoneNumber` cùng lúc. Nếu yêu cầu hợp lệ, cả hai thay đổi được áp dụng; nếu có lỗi làm yêu cầu thất bại, không chỉ một trong hai thuộc tính được cập nhật.
+A **single Modify request** can replace both `mail` and `telephoneNumber` at the same time. If the request is valid, both changes are applied; if an error causes the request to fail, neither attribute is partially updated on its own.
 
-### Bảng phạm vi bảo đảm
+### Guarantee Scope Table
 
-| Thao tác | Ranh giới được bảo đảm theo giao thức | Điều không thể suy ra |
+| Operation | Protocol-Guaranteed Boundary | What Cannot Be Inferred |
 | --- | --- | --- |
-| `Modify` một entry, chứa nhiều `ModificationItem` | Danh sách sửa đổi trong **một yêu cầu**, trên **một entry** | Hai lời gọi `modifyAttributes(...)` liên tiếp là một giao dịch |
-| `Add` một entry | Một yêu cầu thêm entry | Tự động thêm thành công cả entry cha, nhóm và các entry liên quan |
-| `Delete` một entry | Một yêu cầu xóa entry | Tự dọn sạch mọi liên kết giữa các entry khác |
-| `ModifyDN` | Một yêu cầu đổi tên/di chuyển DN theo ngữ nghĩa và khả năng của server | Có giao dịch chung với các `Modify` hoặc `Add` khác |
-| Nhiều yêu cầu gửi tuần tự | Mỗi yêu cầu có kết quả riêng | Toàn chuỗi tự động *all-or-nothing* |
-| `Search` nhiều entry | Trả các entry khớp base DN, scope và filter | Kết quả là ảnh chụp nhất quán tại một thời điểm cho cả cây |
+| `Modify` one entry, containing multiple `ModificationItem`s | The modification list within **one request**, on **one entry** | Two consecutive `modifyAttributes(...)` calls form a single transaction |
+| `Add` one entry | One add-entry request | Automatically succeeding in adding parent entries, groups, and related entries together |
+| `Delete` one entry | One delete-entry request | Automatically cleaning up all references across other entries |
+| `ModifyDN` | One DN rename/move request according to server semantics and capabilities | Sharing a transaction with other `Modify` or `Add` operations |
+| Multiple requests sent sequentially | Each request has its own outcome | The entire sequence is automatically *all-or-nothing* |
+| `Search` multiple entries | Returns entries matching the base DN, scope, and filter | Results are a point-in-time consistent snapshot of the entire tree |
 
-> **Điểm mấu chốt:** Một `ModifyRequest` có nhiều thay đổi thuộc tính trên **cùng entry** là một đơn vị nguyên tử. Một nghiệp vụ gửi hai `ModifyRequest` tới **hai entry khác nhau** không được LDAPv3 mặc định biến thành một giao dịch chung.
+> **Key takeaway:** A single `ModifyRequest` with multiple attribute changes on the **same entry** is an atomic unit. A business operation sending two `ModifyRequest`s to **two different entries** is not combined into a single transaction by LDAPv3 by default.
 
-Khả năng bảo đảm nguyên tử của một yêu cầu không đồng nghĩa với đầy đủ các thuộc tính **ACID** cho toàn bộ workflow ứng dụng. Đặc biệt, không thể suy ra từ đó rằng các thao tác trên nhiều entry được cô lập khỏi người đọc khác, hay có thể rollback như một giao dịch cơ sở dữ liệu quan hệ.
+Single-request atomicity guarantees are not equivalent to full **ACID** properties across an entire application workflow. In particular, you cannot infer from it that operations across multiple entries are isolated from other readers, or that they can be rolled back like a relational database transaction.
 
-## 3. Hai cách cập nhật khác nhau với `LdapTemplate`
+## 3. Two Different Update Patterns with `LdapTemplate`
 
-Giả sử `LdapTemplate` đã được cấu hình `ContextSource` có base DN là `dc=example,dc=org`. Các đối số `Name` đưa vào ví dụ sau là **DN tương đối với base cấu hình**. Server dùng schema phù hợp, tài khoản bind có quyền sửa và entry đã tồn tại.
+Assume `LdapTemplate` is configured with a `ContextSource` whose base DN is `dc=example,dc=org`. The `Name` arguments passed in the following examples are **DNs relative to the configured base**. The server uses an appropriate schema, the bind account has modification permissions, and the entries already exist.
 
-### 3.1. Sửa hai thuộc tính trên cùng một entry: một đơn vị nguyên tử
+### 3.1. Modifying Two Attributes on the Same Entry: One Atomic Unit
 
 ~~~java
 import javax.naming.Name;
@@ -80,23 +80,23 @@ public class DirectoryUpdater {
             )
         };
 
-        // Một yêu cầu LDAP Modify: hai thay đổi thuộc cùng một entry.
+        // Single LDAP Modify request: two changes on the same entry.
         ldapTemplate.modifyAttributes(personDn, changes);
     }
 }
 ~~~
 
-Ví dụ giá trị `personDn` là `new LdapName("uid=lan,ou=people")`. Phương thức `modifyAttributes(Name, ModificationItem[])` gửi **một** thao tác Modify cho entry; hai `ModificationItem` không biến thành hai request độc lập.
+For example, the value of `personDn` is `new LdapName("uid=lan,ou=people")`. The `modifyAttributes(Name, ModificationItem[])` method sends **one** Modify operation for the entry; the two `ModificationItem`s do not become two independent requests.
 
-Có ba điểm cần chú ý:
+There are three points to note:
 
-- Nếu một thuộc tính bị schema cấm, hoặc tài khoản không có quyền thực hiện yêu cầu, server trả lỗi thay vì ghi một nửa danh sách sửa đổi.
-- `REPLACE_ATTRIBUTE` thay **toàn bộ giá trị** của thuộc tính, kể cả khi thuộc tính được phép có nhiều giá trị. Không dùng thao tác này khi chỉ muốn thêm hoặc xóa **một phần tử** của thuộc tính đa trị.
-- Tính nguyên tử được xét tại **một request**. Nếu `updateContact(...)` được gọi hai lần, hai lần đó vẫn là hai request độc lập.
+- If one attribute is disallowed by the schema, or the account lacks permission to perform the request, the server returns an error instead of writing half of the modification list.
+- `REPLACE_ATTRIBUTE` replaces the **entire set of values** of the attribute, even when the attribute is allowed to have multiple values. Do not use this operation when you only want to add or remove **a single element** of a multi-valued attribute.
+- Atomicity applies per **single request**. If `updateContact(...)` is called twice, those two calls remain two independent requests.
 
-### 3.2. Sửa hai entry nhóm: nghiệp vụ có thể dở dang
+### 3.2. Modifying Two Group Entries: A Business Operation Can Be Left Incomplete
 
-Đoạn mã sau minh họa chuyển thành viên giữa hai entry kiểu `groupOfUniqueNames`, sử dụng thuộc tính đa trị `uniqueMember`. Giá trị `memberFullDn` phải là **DN đầy đủ** của thành viên, chẳng hạn `uid=lan,ou=people,dc=example,dc=org`.
+The following snippet illustrates moving a member between two `groupOfUniqueNames` entries using the multi-valued `uniqueMember` attribute. The `memberFullDn` value must be the member's **full DN**, such as `uid=lan,ou=people,dc=example,dc=org`.
 
 ~~~java
 public void moveMember(
@@ -104,7 +104,7 @@ public void moveMember(
         Name newGroupDn,
         String memberFullDn) {
 
-    // Request 1: thêm Lan vào nhóm mới.
+    // Request 1: add Lan to the new group.
     ldapTemplate.modifyAttributes(newGroupDn,
         new ModificationItem[] {
             new ModificationItem(
@@ -112,7 +112,7 @@ public void moveMember(
                 new BasicAttribute("uniqueMember", memberFullDn))
         });
 
-    // Request 2: xóa Lan khỏi nhóm cũ.
+    // Request 2: remove Lan from the old group.
     ldapTemplate.modifyAttributes(oldGroupDn,
         new ModificationItem[] {
             new ModificationItem(
@@ -122,7 +122,7 @@ public void moveMember(
 }
 ~~~
 
-Hai lời gọi trên là **hai request LDAP riêng**. Ví dụ:
+The two calls above are **two separate LDAP requests**. For example:
 
 ~~~java
 moveMember(
@@ -132,156 +132,156 @@ moveMember(
 );
 ~~~
 
-Trong Java, có thể đặt `moveMember(...)` cùng lớp `DirectoryUpdater` ở ví dụ trước; cần thêm import `javax.naming.ldap.LdapName` ở đoạn gọi.
+In Java, `moveMember(...)` can be placed in the same `DirectoryUpdater` class from the previous example; remember to import `javax.naming.ldap.LdapName` at the call site.
 
-Nếu nhóm mới đã chứa Lan, thao tác `ADD_ATTRIBUTE` có thể trả `attributeOrValueExists`. Nếu nhóm cũ không chứa Lan, thao tác xóa một giá trị có thể trả `noSuchAttribute`. Việc xóa thành viên cuối cùng cũng có thể vi phạm schema của nhóm yêu cầu ít nhất một `uniqueMember`. Một workflow thực tế phải xử lý những trường hợp đó theo **trạng thái mong muốn** và quy tắc nghiệp vụ, không mặc định coi mọi lỗi là có thể bỏ qua.
+If the new group already contains Lan, the `ADD_ATTRIBUTE` operation may return `attributeOrValueExists`. If the old group does not contain Lan, the operation to remove a value may return `noSuchAttribute`. Removing the last member can also violate a group schema that requires at least one `uniqueMember`. A real-world workflow must handle these cases according to the **desired state** and business rules, rather than assuming all errors can be ignored.
 
-## 4. Trạng thái dở dang và thứ tự thao tác
+## 4. Partial States and Operation Ordering
 
-Với chiến lược **thêm vào nhóm mới trước, xóa khỏi nhóm cũ sau**, có thể xảy ra:
+With a **add to the new group first, remove from the old group second** strategy, the following outcomes can occur:
 
-| Thời điểm | Trong `engineers` | Trong `reviewers` | Diễn giải |
+| Point in Time | In `engineers` | In `reviewers` | Interpretation |
 | --- | :---: | :---: | --- |
-| Trước khi bắt đầu | Có | Không | Trạng thái ban đầu |
-| Sau request 1 | Có | Có | Trạng thái trung gian, hoặc trạng thái tồn dư khi request 2 thất bại |
-| Sau request 2 thành công | Không | Có | Trạng thái đích |
-| Request 1 thất bại | Có | Không | Chưa chuyển được |
-| Request 2 thất bại | Có | Có | Chuyển **chưa hoàn tất**, cần xử lý tiếp |
+| Before starting | Yes | No | Initial state |
+| After request 1 | Yes | Yes | Intermediate state, or leftover state when request 2 fails |
+| After request 2 succeeds | No | Yes | Target state |
+| Request 1 fails | Yes | No | Move has not occurred |
+| Request 2 fails | Yes | Yes | Move is **incomplete**, requiring follow-up handling |
 
 ~~~mermaid
 flowchart TD
-    A["Ban đầu: chỉ thuộc engineers"] --> B["Modify #1: thêm vào reviewers"]
-    B -->|Thành công| C["Trung gian: thuộc cả hai nhóm"]
-    B -->|Thất bại| E["Chưa thay đổi: báo lỗi"]
-    C --> D["Modify #2: xóa khỏi engineers"]
-    D -->|Thành công| F["Hoàn tất: chỉ thuộc reviewers"]
-    D -->|Thất bại| G["Dở dang: ghi nhận và đối soát"]
+    A["Initial: only in engineers"] --> B["Modify #1: add to reviewers"]
+    B -->|Success| C["Intermediate: in both groups"]
+    B -->|Failure| E["Unchanged: report error"]
+    C --> D["Modify #2: remove from engineers"]
+    D -->|Success| F["Completed: only in reviewers"]
+    D -->|Failure| G["Incomplete: record and reconcile"]
 ~~~
 
-Thứ tự thao tác phụ thuộc mục tiêu nghiệp vụ. **Thêm trước, xóa sau** hạn chế khoảng thời gian người dùng không thuộc nhóm nào, nhưng có thể tạm thời mở rộng quyền truy cập nếu nhóm gắn với quyền bảo mật. **Xóa trước, thêm sau** tránh đồng thời giữ cả hai quyền, nhưng lại có nguy cơ tạm thời mất quyền cần thiết. Không có một thứ tự luôn đúng cho mọi hệ thống.
+The ordering of operations depends on the business objective. **Add first, remove second** minimizes the window during which the user belongs to no group, but may temporarily expand access privileges if groups are tied to security permissions. **Remove first, add second** avoids holding both sets of privileges simultaneously, but risks temporarily losing required access. There is no single order that is always right for every system.
 
-Ngoài lỗi LDAP, ứng dụng có thể bị dừng, mất kết nối, hết thời gian chờ hoặc mất điện **sau khi server đã thực hiện request nhưng trước khi client nhận được phản hồi**. Khi gặp timeout, client không thể mặc định kết luận request chưa thành công; cần **đọc lại trạng thái thực tế** rồi mới retry hoặc bù trừ.
+Beyond LDAP errors, the application may crash, lose its connection, time out, or lose power **after the server has executed the request but before the client receives the response**. When encountering a timeout, the client cannot assume the request failed; it must **re-read the actual state** before retrying or compensating.
 
-## 5. Vì sao `@Transactional` không tự giải quyết bài toán?
+## 5. Why `@Transactional` Does Not Automatically Solve the Problem
 
-Spring Data LDAP hỗ trợ thao tác repository và `LdapTemplate`, còn **Spring LDAP** có cơ chế giao dịch bù trừ phía client thông qua các thành phần như `ContextSourceTransactionManager` khi ứng dụng cấu hình sử dụng. Cần phân biệt ba trường hợp:
+Spring Data LDAP supports repository and `LdapTemplate` operations, while **Spring LDAP** provides a client-side compensating transaction mechanism through components such as `ContextSourceTransactionManager` when configured by the application. Three cases must be distinguished:
 
-| Cơ chế | Điều có thể cung cấp | Giới hạn quan trọng |
+| Mechanism | What It Can Provide | Important Limitations |
 | --- | --- | --- |
-| Không cấu hình LDAP transaction manager | Các thao tác LDAP độc lập | Lệnh thứ hai lỗi không tự đảo ngược lệnh thứ nhất |
-| Spring LDAP *compensating transaction* | Ghi nhận thao tác để cố gắng thực hiện thao tác đảo ngược khi rollback | Không tạo giao dịch nguyên tử thực sự trên server; dữ liệu trung gian có thể bị quan sát; rollback có thể thất bại hoặc xung đột |
-| LDAP Transaction extension, RFC 5805 | Cơ chế giao dịch trên server cho các thao tác được hỗ trợ, nếu server và client đều triển khai | Là phần mở rộng tùy chọn; không được mặc định có, không tự bật chỉ bằng `@Transactional` |
+| No LDAP transaction manager configured | Independent LDAP operations | If the second command fails, the first command is not automatically reversed |
+| Spring LDAP *compensating transaction* | Records operations to attempt compensating inverse operations on rollback | Does not create a true atomic transaction on the server; intermediate state can be observed; rollback may fail or conflict |
+| LDAP Transaction extension, RFC 5805 | Server-side transaction mechanism for supported operations, if both server and client implement it | Optional extension; not enabled by default, and not automatically activated merely by `@Transactional` |
 
-Annotation `@Transactional` chỉ có hiệu lực đúng với transaction manager được chọn và các tài nguyên mà manager đó quản lý. Nếu ứng dụng đang dùng JDBC transaction manager, việc thêm `@Transactional` quanh mã LDAP **không biến hai lần `ldapTemplate.modifyAttributes(...)` thành một giao dịch LDAP**.
+The `@Transactional` annotation only takes effect for the selected transaction manager and the resources managed by that manager. If the application uses a JDBC transaction manager, placing `@Transactional` around LDAP code **does not turn two `ldapTemplate.modifyAttributes(...)` calls into an LDAP transaction**.
 
-Với cơ chế bù trừ, ví dụ request 1 thêm Lan vào nhóm mới, khi request 2 thất bại phần mềm có thể thử xóa Lan khỏi nhóm mới. Nhưng nếu một tác nhân khác vừa thay đổi nhóm đó, hành động bù trừ có thể xung đột hoặc đảo ngược một thay đổi hợp lệ. Bản thân bù trừ cũng có thể thất bại do mất mạng hoặc quyền truy cập. Vì vậy không được mô tả cách này như rollback ACID.
+With compensating transactions, for example, if request 1 adds Lan to the new group and request 2 fails, the framework may attempt to remove Lan from the new group. However, if another actor modified that group in the meantime, the compensating action may conflict with or undo a valid change. The compensation itself can also fail due to network loss or permissions. Therefore, this approach must not be described as an ACID rollback.
 
-**RFC 5805** định nghĩa một phần mở rộng giao dịch LDAP phía server. Việc dùng được hay không cần kiểm tra khả năng quảng bá của server (ví dụ các OID liên quan trong `supportedExtension` của Root DSE), tài liệu triển khai, giới hạn hoạt động được hỗ trợ và kết quả kiểm thử tích hợp. Một client Spring LDAP thông thường không tự chuyển chuỗi thao tác thành giao dịch RFC 5805 khi chưa triển khai cơ chế chuyên biệt.
+**RFC 5805** defines a server-side LDAP transaction extension. Whether it can be used requires checking the server's advertised capabilities (for example, relevant OIDs in `supportedExtension` of the Root DSE), implementation documentation, supported operation limits, and integration test results. A standard Spring LDAP client does not automatically turn a sequence of operations into an RFC 5805 transaction without a dedicated implementation.
 
-## 6. Cạnh tranh ghi: một entry cũng có thể bị mất cập nhật
+## 6. Write Contention: Even a Single Entry Can Suffer Lost Updates
 
-Tính nguyên tử của một request **không ngăn lỗi lost update** khi nhiều client cùng đọc rồi ghi.
+Single-request atomicity **does not prevent lost updates** when multiple clients read and then write concurrently.
 
-Giả sử thuộc tính `uniqueMember` của một nhóm lúc đầu chứa `[A]`:
+Suppose a group's `uniqueMember` attribute initially contains `[A]`:
 
-1. Client X đọc `[A]` và chuẩn bị ghi `[A, B]`.
-2. Client Y cũng đọc `[A]` và chuẩn bị ghi `[A, C]`.
-3. X gửi `REPLACE_ATTRIBUTE(uniqueMember=[A, B])`, thành công.
-4. Y gửi `REPLACE_ATTRIBUTE(uniqueMember=[A, C])`, thành công.
+1. Client X reads `[A]` and prepares to write `[A, B]`.
+2. Client Y also reads `[A]` and prepares to write `[A, C]`.
+3. X sends `REPLACE_ATTRIBUTE(uniqueMember=[A, B])`, which succeeds.
+4. Y sends `REPLACE_ATTRIBUTE(uniqueMember=[A, C])`, which succeeds.
 
-Kết quả cuối là `[A, C]`: phần tử `B` do X thêm đã bị ghi đè. **Mỗi request vẫn nguyên tử**, nhưng quy trình đọc–sửa–ghi của hai client không được bảo vệ khỏi cạnh tranh.
+The final result is `[A, C]`: element `B` added by X has been overwritten. **Each request is still atomic**, yet the read–modify–write cycle of the two clients is unprotected against contention.
 
-Khi chỉ muốn thêm hoặc xóa một giá trị thuộc tính đa trị, ưu tiên `ADD_ATTRIBUTE` / `REMOVE_ATTRIBUTE` để server áp dụng thay đổi **trực tiếp lên entry hiện tại**, tránh đọc toàn bộ danh sách rồi `REPLACE_ATTRIBUTE` bằng bản sao cũ.
+When you only want to add or remove a value of a multi-valued attribute, prefer `ADD_ATTRIBUTE` / `REMOVE_ATTRIBUTE` so the server applies the change **directly to the current entry**, avoiding reading the whole list and calling `REPLACE_ATTRIBUTE` with a stale copy.
 
-Để kiểm soát thay đổi dựa trên một trạng thái đã đọc, LDAP có **Assertion Control** (RFC 4528): server chỉ thực hiện một thao tác nếu điều kiện assertion đúng tại thời điểm xử lý. Có thể dùng thuộc tính phiên bản/cập nhật nếu server hỗ trợ và cho phép đọc; nếu điều kiện không còn đúng, client nhận lỗi rồi đọc lại để tính toán lại thay đổi. Những thuộc tính như `modifyTimestamp`, `entryCSN` hoặc `uSNChanged` có mức hỗ trợ và ngữ nghĩa khác nhau giữa các directory; không được giả định chúng luôn là bộ đếm phiên bản duy nhất, có độ phân giải đủ cao hoặc hoạt động giống nhau trên mọi replica.
+To guard changes based on a previously read state, LDAP provides the **Assertion Control** (RFC 4528): the server executes an operation only if the assertion condition holds at processing time. Version or modification attributes can be used if the server supports them and allows reading them; if the condition no longer holds, the client receives an error and re-reads to recompute the change. Attributes such as `modifyTimestamp`, `entryCSN`, or `uSNChanged` vary in support and semantics across directories; do not assume they are always a unique version counter, have sufficient resolution, or behave identically across all replicas.
 
-Một lời gọi `Compare` trước `Modify` **không thay thế** được assertion trong cùng thao tác: giữa hai request, entry vẫn có thể bị tác nhân khác sửa. Khóa ở phía ứng dụng cũng chỉ hữu ích khi **mọi bên ghi** đều tôn trọng cùng cơ chế khóa, kể cả công cụ quản trị và các dịch vụ khác.
+Calling `Compare` before `Modify` **cannot replace** an assertion within the same operation: between the two requests, the entry can still be modified by another actor. Application-side locking is also only effective when **all writers** respect the same locking mechanism, including administrative tools and other services.
 
-## 7. Chiến lược bảo đảm nhất quán khi phải sửa nhiều entry
+## 7. Strategies for Ensuring Consistency When Multiple Entries Must Be Modified
 
-### 7.1. Ưu tiên mô hình dữ liệu có thể cập nhật trong một entry
+### 7.1. Prefer a Data Model Updatable Within a Single Entry
 
-Nếu quy tắc nghiệp vụ có thể biểu diễn bằng nhiều thuộc tính của **một entry**, gom các thay đổi vào **một** `ModifyRequest`. Chẳng hạn cập nhật đồng thời `mail` và `telephoneNumber` của một nhân viên sẽ có bảo đảm nguyên tử rõ ràng hơn so với cập nhật hai entry độc lập.
+If a business rule can be expressed across multiple attributes of **a single entry**, bundle the changes into **one** `ModifyRequest`. For example, updating an employee's `mail` and `telephoneNumber` simultaneously has a clear atomicity guarantee compared to updating two independent entries.
 
-Không nên nhồi dữ liệu của nhiều đối tượng vào một entry chỉ để có nguyên tử: schema, kích thước thuộc tính, quyền truy cập và truy vấn phải vẫn phù hợp. Với quan hệ thành viên giữa **hai nhóm độc lập**, thường không thể loại bỏ hoàn toàn cập nhật nhiều entry.
+Do not cram data from multiple objects into one entry solely for atomicity: schema, attribute sizes, access control, and queries must still remain appropriate. For membership relationships between **two independent groups**, multi-entry updates usually cannot be eliminated completely.
 
-### 7.2. Thiết kế workflow có thể khôi phục
+### 7.2. Design a Recoverable Workflow
 
-Khi không có server-side transaction phù hợp, nên coi việc cập nhật nhiều entry là **quy trình nhiều bước** và định nghĩa rõ trạng thái đích.
+When no suitable server-side transaction is available, treat multi-entry updates as a **multi-step process** and clearly define the target state.
 
-Một workflow có thể triển khai theo thứ tự:
+A workflow can be structured in the following order:
 
-1. **Xác định đích:** ghi nhận yêu cầu chuyển Lan từ nhóm cũ sang nhóm mới, cùng mã thao tác duy nhất.
-2. **Đọc và kiểm tra:** xác minh các DN, loại entry (`objectClass`), các thuộc tính bắt buộc, quyền cập nhật và trạng thái thành viên hiện tại.
-3. **Thực hiện:** gửi các `ModifyRequest` riêng, theo thứ tự phù hợp chính sách an toàn/quyền truy cập.
-4. **Xác minh:** đọc lại **cả hai nhóm** sau khi cập nhật; chỉ coi nghiệp vụ hoàn tất nếu trạng thái thực tế khớp trạng thái mong muốn.
-5. **Khôi phục:** khi có lỗi hoặc timeout, ghi nhận kết quả chưa chắc chắn và thực hiện đối soát: hoàn thành bước còn thiếu hoặc bù trừ **sau khi kiểm tra trạng thái hiện thời**.
+1. **Define the target:** record the request to move Lan from the old group to the new group, along with a unique operation ID.
+2. **Read and validate:** verify the DNs, entry types (`objectClass`), required attributes, update permissions, and current membership state.
+3. **Execute:** send the individual `ModifyRequest`s in an order aligned with security/access policies.
+4. **Verify:** re-read **both groups** after updating; mark the operation complete only if the actual state matches the desired state.
+5. **Recover:** on error or timeout, record an uncertain outcome and run reconciliation: complete the missing step or compensate **after inspecting the current state**.
 
-Khi nhiều hệ thống cùng phối hợp, nhật ký workflow nên được lưu ở **kho bền vững phù hợp** để tiến trình có thể phục hồi sau khi ứng dụng khởi động lại. Ghi nhật ký ở cơ sở dữ liệu ngoài LDAP và sửa LDAP là hai hệ thống riêng: chúng **không tự có một giao dịch ACID chung**. Thiết kế theo cơ chế sự kiện, outbox, saga hoặc đối soát định kỳ thường hướng tới **nhất quán cuối cùng**, với thao tác retry và xử lý trùng lặp được định nghĩa rõ.
+When multiple systems coordinate, the workflow log should be stored in a **durable store** so progress can recover after an application restart. Writing a log to a database outside LDAP and modifying LDAP are two separate systems: they **do not automatically share an ACID transaction**. Designs using events, outbox, saga, or periodic reconciliation typically aim for **eventual consistency**, with clearly defined retry and deduplication behavior.
 
-### 7.3. Retry dựa trên trạng thái, không chạy lại mù quáng
+### 7.3. State-Based Retries, Not Blind Re-Execution
 
-Lỗi sau timeout có thể nghĩa là server đã thành công, nên retry phải đánh giá được điều kiện hoàn tất:
+A failure after a timeout may mean the server already succeeded, so retries must evaluate completion conditions:
 
-| Tình huống quan sát lại | Hành động có thể chọn |
+| Re-Observed Situation | Action to Take |
 | --- | --- |
-| Lan chỉ ở nhóm cũ | Tiếp tục cập nhật theo thứ tự đã chọn |
-| Lan ở cả hai nhóm | Nếu đích là chỉ nhóm mới, kiểm tra và xóa khỏi nhóm cũ |
-| Lan chỉ ở nhóm mới | Đánh dấu hoàn tất; không thêm lại |
-| Lan không ở nhóm nào | Xử lý theo chính sách an toàn, xác minh có tác nhân khác đang sửa |
-| Nhóm/entry không còn tồn tại | Dừng, ghi nhận lỗi và xử lý thay đổi cấu trúc DN |
+| Lan is only in the old group | Continue updating in the chosen order |
+| Lan is in both groups | If the target is only the new group, verify and remove from the old group |
+| Lan is only in the new group | Mark complete; do not add again |
+| Lan is in neither group | Handle according to security policy; check whether another actor modified the entries |
+| Group/entry no longer exists | Stop, record the error, and handle the DN structure change |
 
-Không bắt mọi exception rồi mặc định coi là thành công. Chỉ xem các lỗi như `attributeOrValueExists` hoặc `noSuchAttribute` là **chấp nhận được** khi đã kiểm tra trạng thái cuối thật sự đúng và việc làm đó không che giấu lỗi schema, ACL hay thay đổi đồng thời.
+Do not catch all exceptions and blindly treat them as success. Only treat errors such as `attributeOrValueExists` or `noSuchAttribute` as **acceptable** when you have verified the final state is genuinely correct and doing so does not mask schema, ACL, or concurrent modification errors.
 
-### 7.4. Nếu cần nguyên tử trên nhiều entry thật sự
+### 7.4. If True Multi-Entry Atomicity Is Required
 
-Với yêu cầu bắt buộc *all-or-nothing*, phải xác minh directory server có hỗ trợ giao dịch phía server tương thích (chẳng hạn RFC 5805) hay không, client có thực sự gửi thao tác trong giao dịch đó hay không, và phạm vi/giới hạn của giao dịch có đáp ứng nghiệp vụ hay không. Nếu không, ứng dụng cần thay đổi mô hình dữ liệu hoặc chấp nhận workflow có đối soát; không được hứa hẹn nguyên tử tuyệt đối chỉ bằng cơ chế retry hoặc bù trừ.
+For strict *all-or-nothing* requirements, verify whether the directory server supports a compatible server-side transaction (such as RFC 5805), whether the client actually sends the operations within that transaction, and whether the transaction scope/limits satisfy the business requirement. Otherwise, the application must change its data model or adopt a workflow with reconciliation; never promise strict atomicity based solely on retries or compensation.
 
-## 8. Tính nhất quán khi có nhiều LDAP replica
+## 8. Consistency Across Multiple LDAP Replicas
 
-Trong hệ thống directory có replication, **thành công của một phép ghi trên một server không tự bảo đảm mọi replica đã thấy thay đổi ngay lập tức**. Ứng dụng có thể ghi vào nút A rồi tìm kiếm qua nút B và quan sát trạng thái cũ. Với thao tác nhiều entry, độ trễ replication còn có thể khiến người đọc nhìn thấy các tổ hợp trạng thái khác nhau.
+In a directory system with replication, **the success of a write on one server does not guarantee that all replicas immediately see the change**. An application may write to node A and then search through node B and observe stale state. For multi-entry operations, replication lag can also cause readers to observe mixed combinations of states.
 
-Khi cần kiểm tra ngay sau khi ghi, hãy xác định rõ topology của directory:
+When immediate verification after a write is required, clearly account for the directory topology:
 
-- Có thể đọc lại cùng máy chủ đã nhận ghi hoặc dùng cơ chế bảo đảm nhất quán do server cung cấp.
-- Tách lỗi ghi thật sự khỏi hiện tượng đọc từ replica chưa đồng bộ.
-- Không lấy dữ liệu stale rồi lập tức ghi đè dữ liệu mới; khi cần, dùng kiểm soát đồng thời được server hỗ trợ.
-- Xác định SLA đồng bộ, khoảng thời gian tối đa chấp nhận trạng thái trung gian và cơ chế xử lý khi đồng bộ kéo dài.
+- Re-read from the same server that received the write, or use consistency mechanisms provided by the server.
+- Distinguish genuine write failures from reading from an out-of-sync replica.
+- Do not read stale data and immediately overwrite newer data; when needed, use server-supported concurrency control.
+- Define replication SLAs, the maximum acceptable duration of intermediate states, and handling procedures when synchronization lags.
 
-LDAP filter và search scope (`OBJECT`, `ONELEVEL`, `SUBTREE`) quyết định **entry nào được tìm**, còn replication và cấu hình server quyết định **phiên bản dữ liệu nào** client có thể nhìn thấy. Hai khái niệm này không thể thay thế nhau.
+LDAP filters and search scopes (`OBJECT`, `ONELEVEL`, `SUBTREE`) determine **which entries are searched**, whereas replication and server configuration determine **which version of the data** a client can see. These two concepts cannot substitute for one another.
 
-## 9. Kiểm thử các ranh giới nguyên tử
+## 9. Testing Atomicity Boundaries
 
-Chỉ kiểm thử trường hợp “cả hai lệnh đều thành công” là chưa đủ. Một bộ kiểm thử tích hợp nên chạy với directory tương thích với môi trường thật, chẳng hạn server LDAP thử nghiệm có schema và ACL tương ứng.
+Testing only the "both commands succeed" case is insufficient. An integration test suite should run against a directory compatible with production, such as a test LDAP server with matching schema and ACLs.
 
-| Kịch bản | Cách kiểm tra | Điều cần xác nhận |
+| Scenario | How to Test | What to Verify |
 | --- | --- | --- |
-| Một `Modify` gồm hai thuộc tính, thuộc tính thứ hai sai schema | Gửi cùng lúc hai thay đổi trong một request | Không có trạng thái chỉ thay đổi một thuộc tính |
-| Cập nhật hai nhóm, request 2 bị từ chối | Cấu hình ACL/sai schema/giả lập lỗi có kiểm soát | Request 1 có thể đã được ghi; workflow phát hiện và phục hồi |
-| Mất phản hồi sau request 1 | Giả lập timeout hoặc ngắt kết nối | Ứng dụng đọc lại trước khi retry, không tạo cập nhật sai |
-| Hai client sửa cùng thuộc tính đa trị | Chạy đồng thời thao tác read–replace hoặc add/remove | Thấy nguy cơ lost update và xác minh cách xử lý |
-| Hai client cùng chuyển thành viên | Thực hiện hai workflow có thể xung đột | Trạng thái đích rõ ràng, lỗi được đối soát, không hứa thứ tự không có bảo đảm |
-| Có replica đọc chậm hơn nơi ghi | Đọc sau ghi trên các nút khác nhau | Ứng dụng xử lý được dữ liệu chưa đồng bộ |
-| Cấu hình `@Transactional`/bù trừ | Làm request thứ hai thất bại và quan sát server | Không nhầm hành vi bù trừ với giao dịch server thật |
+| One `Modify` with two attributes, where the second violates schema | Send both changes together in a single request | No state where only one attribute was changed |
+| Updating two groups, request 2 is rejected | Configure ACLs / invalid schema / controlled fault injection | Request 1 may already be written; workflow detects and recovers |
+| Lost response after request 1 | Simulate timeout or connection drop | Application re-reads before retrying and does not issue invalid updates |
+| Two clients modifying the same multi-valued attribute | Run concurrent read–replace or add/remove operations | Observe lost-update risk and verify the mitigation |
+| Two clients concurrently moving members | Execute two potentially conflicting workflows | Clear target state, errors reconciled, no unguaranteed ordering assumed |
+| Replica lags behind the write node | Read-after-write across different nodes | Application handles out-of-sync data properly |
+| Configured `@Transactional`/compensation | Force the second request to fail and observe the server | Do not confuse compensating behavior with a true server transaction |
 
-Trong kiểm thử, cần khẳng định **trạng thái trên directory sau lỗi**, thay vì chỉ khẳng định một exception đã bị ném ra. Đồng thời, với thao tác `uniqueMember`, bảo đảm nhóm thử nghiệm không vi phạm schema khi xóa thành viên; mọi nhận định về rollback phải dựa trên cấu hình transaction manager và khả năng LDAP server đang dùng.
+In tests, assert the **directory state after an error**, rather than merely asserting that an exception was thrown. Also, for `uniqueMember` operations, ensure the test group does not violate schema rules when removing members; any claims about rollback must be grounded in the transaction manager configuration and the capabilities of the LDAP server in use.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Một request `Modify` có ba `ModificationItem` trên cùng entry thất bại ở bước kiểm tra schema. Entry có được giữ hai sửa đổi đầu tiên không? Vì sao?
-2. Tại sao `@Transactional` bao quanh hai lời gọi `LdapTemplate.modifyAttributes(...)` chưa đủ để khẳng định atomicity trên hai entry?
-3. Trong chuyển thành viên giữa hai nhóm, trường hợp thêm thành công nhưng xóa thất bại tạo trạng thái gì? Cần làm gì khi client nhận timeout?
-4. Vì sao đọc `uniqueMember` rồi `REPLACE_ATTRIBUTE` cả danh sách dễ gây *lost update*? Khi nào nên dùng `ADD_ATTRIBUTE` / `REMOVE_ATTRIBUTE`?
-5. Nếu ứng dụng ghi thành công vào replica A nhưng đọc trên replica B thấy dữ liệu cũ, liệu điều đó đã chứng minh thao tác ghi thất bại chưa?
-6. Cơ chế bù trừ khác giao dịch server theo RFC 5805 về nguyên tử, khả năng quan sát trạng thái trung gian và khả năng phục hồi như thế nào?
+1. A `Modify` request with three `ModificationItem`s on the same entry fails at schema validation. Does the entry retain the first two modifications? Why?
+2. Why is wrapping two `LdapTemplate.modifyAttributes(...)` calls with `@Transactional` insufficient to claim atomicity across two entries?
+3. When moving a member between two groups, what state results if adding succeeds but removing fails? What should be done when the client receives a timeout?
+4. Why does reading `uniqueMember` and then calling `REPLACE_ATTRIBUTE` with the full list easily cause a *lost update*? When should `ADD_ATTRIBUTE` / `REMOVE_ATTRIBUTE` be used?
+5. If an application writes successfully to replica A but reads stale data from replica B, does that prove the write operation failed?
+6. How does a compensating mechanism differ from an RFC 5805 server transaction in terms of atomicity, observability of intermediate state, and recoverability?
 
-## 11. Tổng kết
+## 11. Summary
 
-Trong Spring Data LDAP, **một yêu cầu Modify trên một entry** là ranh giới nguyên tử cơ bản có thể dựa vào. Khi nghiệp vụ thay đổi **nhiều entry**, phải xác định rõ trạng thái đích, rủi ro dở dang, cạnh tranh ghi và replication. Hãy ưu tiên một request khi mô hình dữ liệu cho phép; nếu không, lựa chọn giữa giao dịch server thực sự (khi được hỗ trợ) và workflow có retry, bù trừ, đối soát tùy yêu cầu nhất quán. Mọi phương án đều cần được kiểm chứng bằng directory và schema của hệ thống triển khai.
+In Spring Data LDAP, **a single Modify request on a single entry** is the fundamental atomicity boundary you can rely on. When a business operation modifies **multiple entries**, you must clearly define the target state, partial-completion risks, write contention, and replication effects. Prefer a single request when the data model allows; otherwise, choose between true server-side transactions (when supported) and workflows with retry, compensation, and reconciliation depending on consistency requirements. Every approach should be verified against the actual directory and schema of the target deployment.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol, mục 4.6 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.6).
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol, Section 4.6 Modify Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.6).
 - [RFC 4528 — Lightweight Directory Access Protocol (LDAP) Assertion Control](https://www.rfc-editor.org/rfc/rfc4528).
 - [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805).
 - [Spring LDAP Reference — Transactions](https://docs.spring.io/spring-ldap/reference/transaction-support.html).

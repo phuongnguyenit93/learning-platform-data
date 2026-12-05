@@ -1,47 +1,47 @@
-# Nhiều label: hành vi dự phòng và hỗ trợ theo phiên bản
+# Multiple Labels: Fallback Behavior and Version Support
 
-Trong Spring Cloud Config, `profile` và `label` xác định hai chiều khác nhau của cấu hình. Profile chọn nhóm cấu hình theo ngữ cảnh chạy như `dev`, `staging` hoặc `prod`; label chọn phiên bản của nguồn cấu hình, thường là nhánh, tag hoặc commit trong Git. Khi một ứng dụng cần thử nhiều phiên bản cấu hình, Config Client có thể nhận một danh sách label phân tách bằng dấu phẩy.
+In Spring Cloud Config, `profile` and `label` specify two distinct dimensions of configuration. Profile selects the configuration group by runtime context such as `dev`, `staging`, or `prod`; label selects the version of the configuration source, typically a branch, tag, or commit in Git. When an application needs to evaluate multiple configuration versions, Config Client can accept a comma-separated list of labels.
 
-Điều cần chú ý là danh sách nhiều label có hai cách hoạt động tùy phiên bản và cấu hình. Cách mặc định cũ thử từng label cho đến khi có một label dùng được. Từ Spring Cloud Config 4.2.0, có thể yêu cầu client gửi toàn bộ danh sách trong một request để Config Server trả về property source của tất cả label. Hai cách này có ý nghĩa khác nhau khi một khóa xuất hiện ở nhiều label, vì vậy cần xác định rõ hành vi trước khi bật chế độ mới.
+Importantly, a multi-label list behaves in two different ways depending on the version and configuration. The legacy default tries each label until one succeeds. Starting with Spring Cloud Config 4.2.0, you can configure the client to send the entire list in a single request so Config Server returns property sources for all labels. These two approaches have different semantics when a key appears in multiple labels, so you must understand the behavior clearly before enabling the new mode.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt profile với label và xác định vai trò của từng giá trị trong request Config Server.
-- Giải thích cách Config Client xử lý danh sách label theo chế độ tương thích cũ.
-- Sử dụng `spring.cloud.config.send-all-labels` từ Spring Cloud Config 4.2.0 để yêu cầu nhiều label trong một request.
-- Xác định điều kiện tương thích giữa phiên bản Config Client và Config Server khi gửi tất cả label.
-- Hiểu thứ tự ưu tiên khi nhiều label cùng cung cấp một khóa và kiểm tra kết quả hợp nhất.
-- Cấu hình hành vi khi một label bị lỗi, phát hiện branch cũ còn trong bản clone cục bộ và thiết kế phương án dự phòng an toàn.
+- Distinguish profile from label and identify each value's role in a Config Server request.
+- Explain how Config Client processes a label list under legacy compatibility mode.
+- Use `spring.cloud.config.send-all-labels` available since Spring Cloud Config 4.2.0 to request multiple labels in a single request.
+- Identify version compatibility requirements between Config Client and Config Server when sending all labels.
+- Understand precedence order when multiple labels supply the same key and inspect the merged result.
+- Configure server behavior when one label fails, detect stale deleted branches in local clones, and design safe fallback strategies.
 
-## 2. Profile và label là hai chiều riêng biệt
+## 2. Profile and Label Are Two Separate Dimensions
 
-Config Server nhận yêu cầu theo dạng:
+Config Server receives requests in the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-- **Application** thường lấy từ `spring.application.name`, ví dụ `order-service`.
-- **Profile** thường lấy từ các profile đang hoạt động của Spring Boot, ví dụ `prod`.
-- **Label** là phiên bản của repository cấu hình, ví dụ nhánh `main`, tag `release-2026.11` hoặc commit ID.
+- **Application** is usually taken from `spring.application.name`, e.g., `order-service`.
+- **Profile** is usually taken from Spring Boot's active profiles, e.g., `prod`.
+- **Label** is the version of the configuration repository, e.g., branch `main`, tag `release-2026.11`, or a commit ID.
 
-Ví dụ, request:
+For example, the request:
 
 ```text
 GET /order-service/prod/release-2026.11
 ```
 
-nghĩa là lấy cấu hình của `order-service`, profile `prod`, tại label `release-2026.11`.
+means retrieving configuration for `order-service`, profile `prod`, at label `release-2026.11`.
 
-Profile quyết định nhóm cấu hình môi trường mà ứng dụng cần. Label quyết định phiên bản của bộ tệp cấu hình được đọc. Đổi profile từ `dev` sang `prod` không đồng nghĩa đổi branch Git; đổi label từ `main` sang một tag cũng không tự đổi profile.
+Profile determines the environment configuration group the application needs. Label determines the version of the configuration file set being read. Switching the profile from `dev` to `prod` does not equate to switching Git branches; switching the label from `main` to a tag does not automatically change the profile either.
 
-Với Git backend, label có thể là branch, tag hoặc commit ID. Branch phù hợp cho phát triển vì nội dung thay đổi theo commit mới; tag hoặc commit ID phù hợp hơn khi cần tái lập chính xác cấu hình của một lần phát hành. Nếu tên branch có dấu `/`, khi đặt trong URL trực tiếp cần dùng dạng đặc biệt `(_)` theo quy tắc của Config Server, ví dụ `feature/orders` được biểu diễn là `feature(_)orders`.
+With a Git backend, a label can be a branch, tag, or commit ID. Branches suit development because contents change with new commits; tags or commit IDs suit deployments requiring exact configuration reproducibility. If a branch name contains `/`, direct URL calls must use the special `(_)` form per Config Server rules—for example, `feature/orders` is represented as `feature(_)orders`.
 
-## 3. Một label: chọn đúng một phiên bản cấu hình
+## 3. Single Label: Selecting Exactly One Configuration Version
 
-Nếu client chỉ gửi một label, Config Server đọc cấu hình ở phiên bản đó. Ví dụ cấu hình Config Client:
+If the client sends only one label, Config Server reads configuration at that version. Example Config Client configuration:
 
 ```yaml
 spring:
@@ -54,13 +54,13 @@ spring:
       label: release-2026.11
 ```
 
-Client yêu cầu cấu hình của `order-service` theo profile đang hoạt động và label `release-2026.11`. Đây là cách dễ kiểm soát khi mỗi môi trường được ghim vào một tag hoặc commit đã duyệt.
+The client requests configuration for `order-service` under its active profiles and label `release-2026.11`. This is straightforward to govern when each environment is pinned to an approved tag or commit.
 
-Nếu client không gửi label, Config Server dùng label mặc định được cấu hình ở server, chẳng hạn `spring.cloud.config.server.git.default-label` với Git backend. Label mặc định là giá trị dùng khi request không chỉ định label; nó không phải tự động là một mục dự phòng được nối vào mọi danh sách label.
+If the client omits a label, Config Server uses the server's configured default label, such as `spring.cloud.config.server.git.default-label` for the Git backend. The default label is the value used when a request does not specify a label; it is not automatically appended as a fallback item to every label list.
 
-## 4. Nhiều label theo hành vi tương thích cũ
+## 4. Multiple Labels Under Legacy Compatibility Behavior
 
-Client có thể khai báo danh sách label phân tách bằng dấu phẩy:
+A client can declare a comma-separated list of labels:
 
 ```yaml
 spring:
@@ -69,21 +69,21 @@ spring:
       label: "feature-orders,develop"
 ```
 
-Trước Spring Cloud Config 4.2.0, Config Client thử từng label bằng các request riêng đến Config Server. Client dừng khi một label đầu tiên lấy được cấu hình thành công. Nếu `feature-orders` không dùng được, client mới thử `develop`.
+Prior to Spring Cloud Config 4.2.0, Config Client tried each label via separate requests to Config Server. The client stopped as soon as the first label successfully returned configuration. Only if `feature-orders` failed did the client try `develop`.
 
-Đây là hành vi **dự phòng theo label**:
+This is **label fallback** behavior:
 
-1. Thử `feature-orders`.
-2. Nếu lần lấy cấu hình từ label đó thất bại, thử `develop`.
-3. Khi một label thành công, dừng và sử dụng cấu hình từ label đó.
+1. Try `feature-orders`.
+2. If fetching configuration from that label fails, try `develop`.
+3. Once one label succeeds, stop and use the configuration from that label.
 
-Hai label không được hợp nhất trong chế độ này. Nếu branch `feature-orders` tồn tại và Config Server trả về cấu hình thành công, client không tiếp tục lấy `develop` chỉ vì một khóa nào đó bị thiếu trong branch đầu tiên. Cơ chế này dự phòng việc chọn label, không phải cơ chế tìm từng khóa còn thiếu trong các branch sau.
+The two labels are not merged in this mode. If the `feature-orders` branch exists and Config Server returns configuration successfully, the client does not continue fetching `develop` just because some key is missing from the first branch. This mechanism falls back at the label selection level, not by searching for missing keys in subsequent branches.
 
-Ví dụ, nhóm phát triển muốn dùng branch riêng khi branch đó có thể lấy được, nhưng vẫn chạy được trên `develop` khi branch riêng chưa được tạo. Danh sách `feature-orders,develop` phù hợp với ý định đó nếu client đang dùng chế độ thử tuần tự.
+For example, a development team wants to use a feature branch when it is available, while still falling back to `develop` before that feature branch is created. The list `feature-orders,develop` fits that intent when the client runs in sequential fallback mode.
 
-## 5. Gửi tất cả label trong một request từ phiên bản 4.2.0
+## 5. Sending All Labels in One Request Since Version 4.2.0
 
-Từ Spring Cloud Config 4.2.0, Config Client có thêm thuộc tính:
+Starting with Spring Cloud Config 4.2.0, Config Client introduces the property:
 
 ```yaml
 spring:
@@ -93,32 +93,32 @@ spring:
       send-all-labels: true
 ```
 
-Khi bật `spring.cloud.config.send-all-labels: true`, client gửi toàn bộ danh sách label trong một request. Config Server cũng phải chạy Spring Cloud Config 4.2.0 trở lên để hiểu danh sách và trả về một response chứa property source của tất cả label.
+When `spring.cloud.config.send-all-labels: true` is enabled, the client sends the entire label list in a single request. Config Server must also be running Spring Cloud Config 4.2.0 or later to understand the list and return a single response containing property sources from all labels.
 
-Ở chế độ này, các label được kết hợp thành nhiều property source. Với Git và SVN backend, label đứng sau có độ ưu tiên cao hơn label đứng trước khi cùng khai báo một khóa. Vì vậy, ví dụ `develop,feature-orders` dùng `develop` làm nền và cho phép `feature-orders` ghi đè các khóa trùng nhau.
+In this mode, labels are combined into multiple property sources. With Git and SVN backends, later labels take higher precedence than earlier labels when both declare the same key. Therefore, `develop,feature-orders` uses `develop` as the base and allows `feature-orders` to override overlapping keys.
 
-Đây là **hợp nhất nhiều nguồn cấu hình**, khác với hành vi thử tuần tự. Một khóa có thể được lấy từ label nền nếu label ghi đè không định nghĩa khóa đó; nếu cả hai định nghĩa cùng khóa, giá trị ở label có độ ưu tiên cao hơn sẽ được dùng.
+This is **merging multiple configuration sources**, unlike sequential fallback behavior. A key can come from the base label if the override label does not define it; if both define the same key, the value from the higher-precedence label is used.
 
-Thuộc tính `spring.cloud.config.send-all-labels` mặc định là `false`. Khi để mặc định, client vẫn giữ hành vi tương thích cũ và có thể làm việc với Config Server phiên bản trước 4.2.0.
+The `spring.cloud.config.send-all-labels` property defaults to `false`. At its default setting, the client preserves legacy compatibility behavior and works with Config Server versions prior to 4.2.0.
 
-## 6. Ma trận tương thích Client và Server
+## 6. Client and Server Compatibility Matrix
 
-Việc gửi tất cả label cần kiểm tra cả phiên bản client lẫn server:
+Sending all labels requires checking both client and server versions:
 
-| Config Client | `send-all-labels` | Config Server | Hành vi |
+| Config Client | `send-all-labels` | Config Server | Behavior |
 | --- | --- | --- | --- |
-| Trước 4.2.0 | Không có thuộc tính này | Bất kỳ phiên bản tương thích | Client thử từng label qua các request riêng; dừng ở label đầu tiên thành công |
-| 4.2.0 trở lên | `false` hoặc không khai báo | Trước hoặc từ 4.2.0 | Giữ hành vi thử tuần tự để tương thích |
-| 4.2.0 trở lên | `true` | 4.2.0 trở lên | Client gửi một request; server trả property source của tất cả label |
-| 4.2.0 trở lên | `true` | Trước 4.2.0 | Không tương thích: server có thể xem chuỗi có dấu phẩy như một label duy nhất và không tách danh sách |
+| Before 4.2.0 | Property does not exist | Any compatible version | Client tries each label in separate requests; stops at the first successful label |
+| 4.2.0 or later | `false` or omitted | Before or from 4.2.0 | Preserves sequential fallback behavior for compatibility |
+| 4.2.0 or later | `true` | 4.2.0 or later | Client sends one request; server returns property sources for all labels |
+| 4.2.0 or later | `true` | Before 4.2.0 | Incompatible: server may treat the comma-separated string as a single label and not split the list |
 
-Không bật `send-all-labels` trước khi xác nhận phiên bản server. Nếu triển khai nhiều Config Server instance, hãy bảo đảm tất cả instance phục vụ client đều đã nâng cấp lên phiên bản hỗ trợ trước khi chuyển client sang chế độ gửi toàn bộ label.
+Do not enable `send-all-labels` before confirming the server version. When running multiple Config Server instances, ensure all instances serving clients have been upgraded to a supported version before switching clients to send-all-labels mode.
 
-## 7. Thứ tự label quyết định giá trị ghi đè
+## 7. Label Order Determines Override Values
 
-Khi dùng chế độ gửi tất cả label, thứ tự danh sách có ý nghĩa. Với Git và SVN backend, label sau ghi đè label trước đối với cùng một thuộc tính.
+When using send-all-labels mode, list order matters. With Git and SVN backends, later labels override earlier labels for the same property.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -128,33 +128,33 @@ spring:
       send-all-labels: true
 ```
 
-Giả sử cả hai label đều có khóa `order.retry.max-attempts`:
+Suppose both labels contain the `order.retry.max-attempts` key:
 
 ```yaml
-# Trong label develop
+# In the develop label
 order:
   retry:
     max-attempts: 2
 ```
 
 ```yaml
-# Trong label feature-orders
+# In the feature-orders label
 order:
   retry:
     max-attempts: 4
 ```
 
-Khi server hợp nhất các nguồn, giá trị `4` từ `feature-orders` có ưu tiên cao hơn giá trị `2` từ `develop`. Nếu `feature-orders` không khai báo một khóa khác, ví dụ `order.retry.backoff`, khóa đó vẫn có thể được lấy từ nguồn `develop`.
+When the server merges the sources, the value `4` from `feature-orders` takes higher precedence than `2` from `develop`. If `feature-orders` omits another key, such as `order.retry.backoff`, that key can still be retrieved from the `develop` source.
 
-Do đó, khi chuyển từ chế độ thử tuần tự sang gửi tất cả label, không chỉ thêm `send-all-labels: true`. Cần xem lại thứ tự danh sách và các khóa trùng nhau. Với cùng danh sách `feature-orders,develop`, chế độ cũ dùng nguyên cấu hình `feature-orders` nếu nó thành công; chế độ mới cho phép `develop` ghi đè những khóa trùng của `feature-orders`.
+Consequently, when migrating from sequential fallback mode to send-all-labels mode, do not merely add `send-all-labels: true`. Review the list ordering and overlapping keys. With the same list `feature-orders,develop`, legacy mode uses `feature-orders` exclusively if it succeeds; the new mode lets `develop` override overlapping keys in `feature-orders`.
 
-## 8. Cấu hình server khi một label bị lỗi
+## 8. Configuring Server Behavior When One Label Fails
 
-Khi Config Server nhận request chứa nhiều label, server phải đọc từng label để tạo các property source. Với Git/SVN backend, nếu việc lấy một label gặp lỗi, hành vi mặc định là server trả lỗi mà không tiếp tục thử các label còn lại.
+When Config Server receives a request with multiple labels, it must read each label to construct property sources. With Git/SVN backends, if fetching one label fails, the default behavior is for the server to return an error without continuing to the remaining labels.
 
-Nếu muốn server bỏ qua lỗi của một label và tiếp tục xử lý các label còn lại trước khi quyết định trả lỗi, có thể bật thuộc tính tương ứng trên Config Server.
+If you want the server to ignore a failure for one label and continue processing the remaining labels before deciding whether to fail, you can enable the corresponding property on Config Server.
 
-Ví dụ với Git backend:
+Example with the Git backend:
 
 ```yaml
 spring:
@@ -166,7 +166,7 @@ spring:
           continue-on-multiple-label-failure: true
 ```
 
-Thuộc tính tương ứng với SVN backend là:
+The corresponding property for the SVN backend is:
 
 ```yaml
 spring:
@@ -177,15 +177,15 @@ spring:
           continue-on-multiple-label-failure: true
 ```
 
-Mặc định giá trị này là `false`. Thuộc tính có trong tài liệu Spring Cloud Config 4.2.x trở lên cho Git/SVN backend; hãy kiểm tra reference documentation đúng phiên bản trước khi dùng. Chỉ bật khi chính sách của nhóm cho phép bỏ qua label lỗi. Nếu một label bắt buộc cho phát hành bị sai tên hoặc không truy cập được, trả lỗi sớm có thể an toàn hơn việc âm thầm dùng cấu hình từ label khác.
+This value defaults to `false`. The property is documented in Spring Cloud Config 4.2.x and later for Git/SVN backends; verify the reference documentation for your exact version before using it. Enable it only when your team's policy permits skipping a failed label. If a label required for a release is misspelled or unreachable, failing fast can be safer than silently serving configuration from another label.
 
-Khi bật chế độ tiếp tục, hãy giám sát log và kiểm tra response để biết label nào đã được sử dụng. Không coi việc request thành công là bằng chứng rằng mọi label trong danh sách đều đã được đọc thành công.
+When continue mode is enabled, monitor logs and inspect responses to see which labels were actually used. Do not treat a successful request as proof that every label in the list was read cleanly.
 
-## 9. Ví dụ cấu hình hoàn chỉnh ở Client và Server
+## 9. Complete Client and Server Configuration Examples
 
 ### Config Client
 
-Ví dụ dưới đây dùng Config Data API và chế độ hợp nhất nhiều label:
+The example below uses the Config Data API and multi-label merge mode:
 
 ```yaml
 spring:
@@ -199,9 +199,9 @@ spring:
       send-all-labels: true
 ```
 
-Điều kiện để ví dụ hoạt động theo cách hợp nhất là Config Client và Config Server đều dùng Spring Cloud Config 4.2.0 trở lên. Các phiên bản thực tế nên được quản lý qua Spring Cloud BOM tương thích với Spring Boot của dự án.
+The prerequisite for this example to work in merge mode is that both Config Client and Config Server run Spring Cloud Config 4.2.0 or later. Actual versions should be managed via the Spring Cloud BOM compatible with your project's Spring Boot version.
 
-Nếu muốn giữ chế độ dự phòng cũ, bỏ `send-all-labels` hoặc đặt thành `false`:
+To keep legacy fallback behavior, omit `send-all-labels` or set it to `false`:
 
 ```yaml
 spring:
@@ -213,7 +213,7 @@ spring:
 
 ### Config Server
 
-Ví dụ cấu hình server dùng Git:
+Example server configuration using Git:
 
 ```yaml
 server:
@@ -230,49 +230,49 @@ spring:
           continue-on-multiple-label-failure: false
 ```
 
-`default-label` là label server sử dụng khi client không chỉ định label. `clone-on-start` giúp phát hiện sớm lỗi kết nối hoặc cấu hình repository khi server khởi động. `continue-on-multiple-label-failure` được đặt rõ thành `false` để server trả lỗi khi một label trong request nhiều label không lấy được.
+`default-label` is the label the server uses when a client does not specify one. `clone-on-start` helps catch repository connection or configuration errors early at server startup. `continue-on-multiple-label-failure` is explicitly set to `false` so the server returns an error if any label in a multi-label request fails to load.
 
-Không đưa username, password, token hoặc private key vào tệp YAML trong Git. Cấp credential cho Config Server qua biến môi trường, secret manager hoặc cơ chế bảo mật của nền tảng triển khai.
+Do not place usernames, passwords, tokens, or private keys in YAML files inside Git. Supply credentials to Config Server via environment variables, a secret manager, or your deployment platform's security mechanism.
 
-## 10. Kiểm tra request và property source
+## 10. Inspecting Requests and Property Sources
 
-Khi thay đổi danh sách label, hãy kiểm tra trực tiếp API của Config Server trước khi khởi động toàn bộ ứng dụng.
+Whenever changing a label list, test Config Server's API directly before starting the full application.
 
-Với một label:
+With a single label:
 
 ```bash
 curl "http://localhost:8888/order-service/prod/develop"
 ```
 
-Với nhiều label:
+With multiple labels:
 
 ```bash
 curl "http://localhost:8888/order-service/prod/develop,feature-orders"
 ```
 
-Response dạng `Environment` cho biết danh sách `propertySources` được trả về. Kiểm tra:
+The `Environment` response shows the returned `propertySources` list. Check that:
 
-- Request dùng đúng application, profile và label.
-- Response chứa các property source mong muốn.
-- Tên property source cho thấy nguồn nào đến từ label nào.
-- Các khóa trùng nhau có giá trị hiệu lực đúng theo thứ tự ưu tiên.
-- Một label không hợp lệ có làm request thất bại theo chính sách server đã chọn hay không.
+- The request uses the right application, profile, and labels.
+- The response contains the expected property sources.
+- Property source names indicate which source came from which label.
+- Overlapping keys have effective values matching the precedence order.
+- An invalid label fails the request according to the chosen server policy.
 
-Sau đó kiểm tra từ phía Config Client bằng endpoint chẩn đoán `Environment` của Spring Boot Actuator nếu được bật và bảo vệ phù hợp. Endpoint chẩn đoán có thể tiết lộ thông tin cấu hình, do đó chỉ cấp quyền truy cập cho người có trách nhiệm và che các giá trị nhạy cảm.
+Then inspect from the Config Client side via Spring Boot Actuator's `Environment` diagnostic endpoint if enabled and properly secured. Diagnostic endpoints can expose configuration details, so restrict access to authorized personnel and mask sensitive values.
 
-Nếu branch có dấu `/`, khi gọi URL trực tiếp hãy thay dấu `/` trong label bằng `(_)`, ví dụ:
+If a branch contains `/`, replace `/` in the label with `(_)` when calling the URL directly, for example:
 
 ```text
 GET /order-service/prod/feature(_)orders
 ```
 
-Với cấu hình property `spring.cloud.config.label`, hãy xác minh cách client mã hóa label và request thực tế bằng log hoặc công cụ quan sát HTTP phù hợp.
+With the `spring.cloud.config.label` property, verify how the client encodes the label and inspect actual outgoing requests using logs or appropriate HTTP observability tools.
 
-## 11. Branch bị xóa nhưng vẫn còn trong bản clone cục bộ
+## 11. Branches Deleted on Remote That Remain in the Local Clone
 
-Config Server dùng Git backend thường duy trì một bản clone cục bộ của repository. Nếu branch bị xóa ở remote, branch đó có thể vẫn còn trong bản clone của Config Server và tiếp tục được resolve cho đến khi bản clone được tái tạo, chẳng hạn khi server khởi động lại, hoặc khi cơ chế dọn branch không còn được theo dõi được bật.
+Config Server using the Git backend typically maintains a local clone of the repository. If a branch is deleted on the remote, it can remain in Config Server's local clone and keep resolving until the clone is recreated—for instance, on server restart—or until pruning of untracked branches is enabled.
 
-Tình huống này có thể làm danh sách fallback hoạt động khác mong đợi. Ví dụ client gửi:
+This situation can cause a fallback list to behave unexpectedly. For example, the client sends:
 
 ```yaml
 spring:
@@ -281,9 +281,9 @@ spring:
       label: "deleted-feature,main"
 ```
 
-Nhóm đã xóa `deleted-feature` khỏi remote, nhưng Config Server vẫn còn branch cũ trong bản clone. Client có thể lấy cấu hình từ branch cũ thay vì đi tiếp đến `main`.
+The team deleted `deleted-feature` from the remote, yet Config Server still has the old branch in its local clone. The client can end up receiving configuration from the stale branch instead of falling through to `main`.
 
-Với Git backend, có thể cấu hình:
+With the Git backend, you can configure:
 
 ```yaml
 spring:
@@ -294,69 +294,69 @@ spring:
           delete-untracked-branches: true
 ```
 
-Thiết lập này yêu cầu Config Server xóa các branch cục bộ không còn được theo dõi từ remote khi đồng bộ repository. Hãy đánh giá tác động với chính sách cache và cách triển khai nhiều instance trước khi bật.
+This setting instructs Config Server to delete local branches no longer tracked on the remote when syncing the repository. Evaluate the impact on caching policies and multi-instance deployments before enabling it.
 
-## 12. Chọn chiến lược label cho từng môi trường
+## 12. Choosing a Label Strategy per Environment
 
-Không nên dùng cùng một chiến lược label cho mọi môi trường nếu yêu cầu tái lập khác nhau.
+Do not use the same label strategy across every environment when reproducibility requirements differ.
 
-| Môi trường | Chiến lược gợi ý | Lý do |
+| Environment | Recommended Strategy | Rationale |
 | --- | --- | --- |
-| Máy phát triển cá nhân | Branch cá nhân, có thể dự phòng `develop` ở chế độ thử tuần tự | Cho phép thử cấu hình chưa merge |
-| Tích hợp | Branch `develop` hoặc label tích hợp đã thống nhất | Các nhóm kiểm thử thay đổi đang được hợp nhất |
-| Staging | Tag hoặc commit ứng viên phát hành | Giúp kiểm thử đúng bộ cấu hình dự kiến đưa lên production |
-| Production | Tag hoặc commit bất biến đã được duyệt | Tái lập được cấu hình và quay lui chính xác |
+| Local developer machine | Personal branch, optionally falling back to `develop` in sequential mode | Allows testing unmerged configuration |
+| Integration | `develop` branch or agreed integration label | Teams test changes being integrated together |
+| Staging | Release candidate tag or commit | Tests the exact configuration set intended for production |
+| Production | Approved immutable tag or commit | Reproducible configuration and accurate rollback |
 
-Nếu dùng nhiều label để hợp nhất, hãy ghi rõ label nền, label override và thứ tự ưu tiên. Nếu dùng nhiều label làm dự phòng tuần tự, hãy ghi rõ label nào được thử trước và điều kiện nào khiến client chuyển sang label tiếp theo.
+When using multiple labels for merging, document the base label, override label, and precedence order clearly. When using multiple labels for sequential fallback, document which label is tried first and under what condition the client moves to the next label.
 
-Đối với production, tránh để một branch thay đổi liên tục trở thành nguồn ghi đè không được kiểm soát. Khi cần khôi phục, ưu tiên ghim client vào tag hoặc commit đã xác minh, sau đó refresh hoặc rollout theo quy trình vận hành.
+For production, avoid letting a continuously moving branch act as an uncontrolled override source. When recovery is needed, prefer pinning clients to a verified tag or commit, then refreshing or rolling out according to operational procedures.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Profile và label đều là tên môi trường | Profile chọn nhóm cấu hình; label chọn phiên bản repository |
-| Danh sách label luôn hợp nhất các file | Trước 4.2.0 hoặc khi `send-all-labels=false`, client thử từng label và dừng ở label đầu tiên thành công |
-| Label đầu tiên luôn ghi đè label sau | Trong chế độ hợp nhất với Git/SVN, label sau có độ ưu tiên cao hơn label trước |
-| Client 4.2+ có thể gửi tất cả label đến mọi server | Server cũng cần phiên bản 4.2.0 trở lên để xử lý danh sách trong một request |
-| `send-all-labels=true` là mặc định | Giá trị mặc định là `false` |
-| Một label lỗi thì server tự động bỏ qua | Với Git/SVN, mặc định server trả lỗi; cần cấu hình `continue-on-multiple-label-failure` để tiếp tục |
-| Xóa branch ở remote là client sẽ không còn lấy được branch đó | Bản clone cục bộ của Config Server có thể vẫn giữ branch cũ nếu chưa được dọn |
-| Label mặc định là label dự phòng cuối cùng của mọi danh sách | `default-label` được dùng khi request không chỉ định label; không nên xem nó như mục dự phòng tự động trong danh sách |
+| Both profile and label are environment names | Profile selects the configuration group; label selects the repository version |
+| A label list always merges files | Before 4.2.0 or when `send-all-labels=false`, the client tries each label and stops at the first successful one |
+| The first label always overrides later labels | In merge mode with Git/SVN, later labels have higher precedence than earlier labels |
+| A 4.2+ client can send all labels to any server | The server must also be 4.2.0 or later to handle a list in one request |
+| `send-all-labels=true` is the default | The default value is `false` |
+| If one label fails, the server automatically skips it | With Git/SVN, the server fails by default; `continue-on-multiple-label-failure` must be configured to continue |
+| Deleting a remote branch immediately prevents clients from fetching it | Config Server's local clone may retain the old branch until cleaned up |
+| Default label is the final fallback item of every list | `default-label` is used when a request omits a label; it should not be treated as an automatic fallback entry in a list |
 
-## 14. Quy trình chuyển từ thử tuần tự sang hợp nhất nhiều label
+## 14. Procedure for Migrating from Sequential Fallback to Multi-Label Merging
 
-Khi nâng cấp lên Spring Cloud Config 4.2.0 trở lên và muốn bật `send-all-labels`, hãy thực hiện theo trình tự:
+When upgrading to Spring Cloud Config 4.2.0 or later and intending to enable `send-all-labels`, follow these steps:
 
-1. Kiểm tra Spring Cloud Config Client và tất cả Config Server instance đều ở phiên bản 4.2.0 trở lên.
-2. Xác nhận release train tương thích với dòng Spring Boot đang dùng.
-3. Liệt kê mọi nơi khai báo `spring.cloud.config.label` và xác định ý nghĩa hiện tại của từng danh sách.
-4. So sánh hành vi cũ (first successful label) với hành vi mới (hợp nhất property source của tất cả label).
-5. Kiểm tra các khóa trùng nhau và sắp xếp label theo thứ tự ưu tiên mong muốn.
-6. Quyết định cách xử lý khi một label không lấy được; chỉ bật `continue-on-multiple-label-failure` nếu chấp nhận bỏ qua label lỗi.
-7. Kiểm tra branch đã xóa còn trong bản clone và chính sách `delete-untracked-branches`.
-8. Thử API nhiều label và xác nhận property source, giá trị cuối cùng trong `Environment`.
-9. Triển khai trước ở môi trường thử nghiệm, quan sát log và kết quả nạp cấu hình.
-10. Ghi lại thay đổi hành vi và thứ tự label trong tài liệu vận hành.
+1. Verify that Spring Cloud Config Client and all Config Server instances are on version 4.2.0 or later.
+2. Confirm the release train matches the Spring Boot version in use.
+3. List every place declaring `spring.cloud.config.label` and determine the current intent of each list.
+4. Compare legacy behavior (first successful label) with new behavior (merging property sources of all labels).
+5. Audit overlapping keys and arrange labels in the desired precedence order.
+6. Decide how to handle a label failure; enable `continue-on-multiple-label-failure` only if skipping failed labels is acceptable.
+7. Check for deleted branches lingering in local clones and review the `delete-untracked-branches` policy.
+8. Test the multi-label API and verify property sources and final values in `Environment`.
+9. Roll out first in a test environment, monitoring logs and configuration loading results.
+10. Document the behavior change and label ordering in operational runbooks.
 
-Không chuyển đổi chỉ bằng cách bật một thuộc tính. Cùng một danh sách label có thể tạo ra cấu hình hiệu lực khác nhau khi chuyển từ chế độ thử tuần tự sang chế độ hợp nhất.
+Do not migrate simply by toggling a single property. The same label list can yield different effective configurations when switching from sequential fallback mode to merge mode.
 
-## 15. Checklist vận hành nhiều label
+## 15. Multi-Label Operations Checklist
 
-- [ ] Đã phân biệt rõ profile và label trong cấu hình client.
-- [ ] Đã ghi danh sách label theo đúng thứ tự mong muốn.
-- [ ] Đã xác định đang dùng chế độ thử tuần tự hay gửi tất cả label.
-- [ ] Nếu bật `send-all-labels`, Config Client và Config Server đều từ 4.2.0 trở lên.
-- [ ] Đã kiểm tra các khóa trùng nhau và nguồn có độ ưu tiên cao hơn.
-- [ ] Đã chọn chính sách khi một label bị lỗi.
-- [ ] Đã kiểm tra branch bị xóa ở remote nhưng còn trong bản clone cục bộ.
-- [ ] Đã kiểm tra response `Environment` và property source thực tế.
-- [ ] Đã ghim label bất biến cho các môi trường cần tái lập.
-- [ ] Đã cập nhật tài liệu và quy trình quay lui khi thay đổi chế độ label.
+- [ ] Clearly distinguished profile and label in client configuration.
+- [ ] Ordered the label list in the exact intended precedence.
+- [ ] Confirmed whether sequential fallback or send-all-labels mode is active.
+- [ ] If `send-all-labels` is enabled, verified both Config Client and Config Server are 4.2.0 or later.
+- [ ] Audited overlapping keys and which source holds higher precedence.
+- [ ] Selected the policy for when a label fails.
+- [ ] Checked for branches deleted on remote but still present in local clones.
+- [ ] Verified the `Environment` response and actual property sources.
+- [ ] Pinned immutable labels for environments requiring reproducibility.
+- [ ] Updated documentation and rollback procedures when changing label mode.
 
-Nhiều label có thể phục vụ hai nhu cầu khác nhau: dự phòng khi một phiên bản cấu hình không có sẵn, hoặc hợp nhất nhiều lớp cấu hình có thứ tự ưu tiên. Hãy chọn đúng chế độ theo phiên bản Spring Cloud Config, đồng bộ client/server và kiểm tra property source thực tế để ứng dụng nhận đúng cấu hình mong muốn.
+Multiple labels can serve two distinct needs: falling back when one configuration version is unavailable, or merging multiple configuration layers in precedence order. Choose the mode matching your Spring Cloud Config version, align client and server, and verify actual property sources so applications receive the intended configuration.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Spring Cloud Config Client — Requesting Multiple Labels](https://docs.spring.io/spring-cloud-config/reference/client.html#_requesting_multiple_labels)
 - [Spring Cloud Config 4.2 — Client Reference](https://docs.spring.io/spring-cloud-config/reference/4.2/client.html)

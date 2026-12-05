@@ -1,93 +1,93 @@
-# Kiểm tra sẵn sàng trước khi chạy ứng dụng và bài kiểm thử
+# Checking Readiness Before Running Applications and Tests
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một dự án **SPRING_DATA_COUCHBASE** có thể biên dịch thành công và kết nối được vào Couchbase Server, nhưng vẫn gặp lỗi khi dùng **document mapping**, **CouchbaseRepository**, **CouchbaseTemplate** hoặc truy vấn **SQL++**. Nguyên nhân có thể nằm ở mạng, chứng chỉ, quyền tài khoản, bucket/scope/collection, chỉ mục chưa online, dữ liệu chưa nạp hoặc một tính năng chưa được hỗ trợ bởi phiên bản Server. Vì vậy, **readiness** (đủ điều kiện để phục vụ yêu cầu) phải được kiểm tra **trước khi khởi chạy ứng dụng và bài integration test**, không chỉ nhìn trạng thái container.
+A **SPRING_DATA_COUCHBASE** project can compile successfully and connect to Couchbase Server, yet still fail when using **document mapping**, **CouchbaseRepository**, **CouchbaseTemplate**, or **SQL++** queries. The cause may lie in networking, certificates, account permissions, buckets/scopes/collections, an index that is not yet online, unseeded data, or a feature unsupported by the Server version. Therefore, **readiness** (being fit to serve requests) must be verified **before launching the application and integration tests**, rather than merely looking at container status.
 
-Bài thuộc chương **Môi trường** này xây dựng quy trình kiểm tra có tiêu chí **PASS/FAIL** rõ ràng cho hai dạng môi trường phổ biến: **Couchbase Server trong Docker/self-managed** và **Couchbase Capella**. Quy trình cũng chỉ ra những bước kiểm tra mở rộng khi bài thực hành cần TTL, CAS, durable writes, giao dịch hoặc reactive API.
+This lesson in the **Environment** chapter establishes a verification workflow with clear **PASS/FAIL** criteria for two common environment types: **Couchbase Server in Docker/self-managed** and **Couchbase Capella**. The workflow also outlines extended checks when exercises involve TTL, CAS, durable writes, transactions, or reactive APIs.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Phân biệt **container Up**, **node healthy**, **SDK bootstrap xong**, **KV sẵn sàng**, **SQL++ sẵn sàng** và **ứng dụng đủ quyền**.
-- Xác định tiêu chí bắt buộc theo loại bài: KV-only, repository query, transaction hay reactive.
-- Kiểm tra Docker/Capella, DNS, cổng TCP, TLS, RBAC, phiên bản và tài nguyên của cluster.
-- Xác minh đúng `training.commerce.orders`, dữ liệu mẫu và chỉ mục `idx_orders_status`.
-- Dùng `waitUntilReady`, `ping`, `diagnostics` cùng phép thử **KV và SQL++** để có bằng chứng đáng tin cậy.
-- Tạo một bài **JUnit integration test chỉ đọc**, nhận cấu hình từ môi trường và báo FAIL khi thiếu điều kiện.
-- Phân biệt điều kiện để **chạy ứng dụng** với điều kiện để **chạy bài kiểm thử**, hạn chế phép thử gây thay đổi dữ liệu.
+- Distinguish between **container Up**, **node healthy**, **SDK bootstrapped**, **KV ready**, **SQL++ ready**, and **app authorized**.
+- Identify mandatory criteria by exercise type: KV-only, repository queries, transactions, or reactive.
+- Check Docker/Capella, DNS, TCP ports, TLS, RBAC, versions, and cluster resources.
+- Verify `training.commerce.orders`, sample data, and index `idx_orders_status` accurately.
+- Combine `waitUntilReady`, `ping`, and `diagnostics` with **KV and SQL++** checks to gather reliable evidence.
+- Write a **read-only JUnit integration test** configured from the environment that fails cleanly when prerequisites are missing.
+- Distinguish prerequisites for **running the application** from prerequisites for **running tests**, minimizing checks that mutate data.
 
-> **Nguyên tắc:** Không có một phép `ping` nào chứng minh tất cả thao tác của Spring Data Couchbase sẽ thành công. Tính sẵn sàng là **thuộc tính theo khả năng cần dùng**; một ứng dụng chỉ dùng KV có yêu cầu khác một ứng dụng chạy SQL++ hoặc transaction. Ví dụ dùng Couchbase Java SDK 3.x qua Spring Boot starter; cú pháp và đặc tính phải được đối chiếu với bộ phiên bản Boot/SDK/Server thực tế.
+> **Principle:** No single `ping` proves that every Spring Data Couchbase operation will succeed. Readiness is a **capability-specific property**; a KV-only app has different requirements from an app running SQL++ or transactions. Examples use Couchbase Java SDK 3.x via the Spring Boot starter; syntax and behavior must be cross-checked against your actual Boot/SDK/Server version set.
 
-## 1. Thiết kế các cổng kiểm tra readiness
+## 1. Designing Readiness Verification Gates
 
-Thay vì kết luận "database đã bật", hãy đi qua các **gate**:
+Instead of concluding "the database is up," step through **gates**:
 
 ```mermaid
 flowchart TD
-    START["Bắt đầu preflight"]
-    A["G0: Đúng môi trường, version, cấu hình & secrets"]
+    START["Start preflight"]
+    A["G0: Right environment, versions, config & secrets"]
     B["G1: Network / TLS / DNS / RBAC bootstrap"]
-    C["G2: Cluster và các service sẵn sàng"]
-    D["G3: Bucket / scope / collection tồn tại"]
-    E["G4: KV thao tác đọc được bằng app user"]
-    Q{"Ứng dụng có dùng SQL++?"}
+    C["G2: Cluster and required services ready"]
+    D["G3: Bucket / scope / collection exist"]
+    E["G4: KV read works with app user"]
+    Q{"Does app use SQL++?"}
     F["G5: Query Service + Query Select"]
-    G["G6: Chỉ mục online + query theo thuộc tính"]
-    H["G7: Dữ liệu mẫu & mapping kiểm thử nhất quán"]
-    I{"Cần TTL/CAS/transaction/HA?"}
-    J["G8: Gate chuyên biệt theo tính năng"]
-    READY["READY cho phạm vi đã kiểm"]
+    G["G6: Index online + attribute query"]
+    H["G7: Sample data & mapping consistent"]
+    I{"Need TTL/CAS/transactions/HA?"}
+    J["G8: Feature-specific gate"]
+    READY["READY for checked scope"]
     START --> A --> B --> C --> D --> E --> Q
-    Q -->|Có| F --> G --> H --> I
-    Q -->|Không| H
-    I -->|Có| J --> READY
-    I -->|Không| READY
+    Q -->|Yes| F --> G --> H --> I
+    Q -->|No| H
+    I -->|Yes| J --> READY
+    I -->|No| READY
 ```
 
-| Gate | Nội dung cần xác minh | Ví dụ bằng chứng PASS |
+| Gate | What to Verify | Example PASS Evidence |
 | --- | --- | --- |
-| **G0 — Cấu hình** | Endpoint và edition/Server version, JDK/Gradle/Spring Boot/SDK tương thích, cấu hình không chứa secret hardcode. | Manifest môi trường, version đã ghi nhận, profile đang dùng đúng. |
-| **G1 — Kết nối** | Từ **đúng nơi chạy app**, DNS và TCP đi được; TLS/CA hợp lệ; credential xác thực thành công. | SDK bootstrap; không có authentication/TLS/network error. |
-| **G2 — Cluster** | Node/service khỏe mạnh; Data Service có; Query/Index bật khi cần; không rebalance/upgrade dang dở. | Web Console/REST có `kv`, `n1ql`, `index` theo nhu cầu. |
-| **G3 — Tài nguyên** | Bucket `training`, scope `commerce`, collection `orders` đã hiện và truy cập được. | REST manifest hoặc SDK lấy collection không phát sinh lỗi. |
-| **G4 — KV** | App user thực sự được đọc key mẫu trong collection đích. | `exists`/`get` bằng SDK thành công, có dữ liệu mẫu kỳ vọng. |
-| **G5 — Query** | Query Service reachable và user có quyền SQL++ tương ứng. | `SELECT ... USE KEYS` qua SDK trả row đã biết. |
-| **G6 — Index** | Secondary index cần cho derived repository query online, kế hoạch truy vấn phù hợp. | `system:indexes` và `EXPLAIN` được kiểm tra bằng user có quyền. |
-| **G7 — Dữ liệu** | Seed đúng ID, field/type, repository mapping và query consistency. | Test xác nhận `order::demo-1001` và status `NEW` trong bộ mẫu. |
-| **G8 — Nâng cao** | TTL, CAS, durability, transaction metadata, replica/topology hoặc reactive/backpressure, **chỉ khi dùng**. | Integration test chuyên biệt đã chạy trên cluster phù hợp. |
+| **G0 — Configuration** | Endpoint and edition/Server version, JDK/Gradle/Spring Boot/SDK compatibility, config has no hardcoded secrets. | Environment manifest, recorded versions, active profile verified. |
+| **G1 — Connectivity** | From the **exact place the app runs**, DNS and TCP succeed; TLS/CA valid; credentials authenticate. | SDK bootstraps; no authentication/TLS/network errors. |
+| **G2 — Cluster** | Nodes/services healthy; Data Service present; Query/Index enabled when needed; no active rebalance/upgrade. | Web Console/REST shows `kv`, `n1ql`, `index` as required. |
+| **G3 — Resources** | Bucket `training`, scope `commerce`, collection `orders` exist and are accessible. | REST manifest or SDK collection lookup throws no error. |
+| **G4 — KV** | App user can actually read a sample key in the target collection. | SDK `exists`/`get` succeeds with expected sample data. |
+| **G5 — Query** | Query Service reachable and user has matching SQL++ permissions. | `SELECT ... USE KEYS` via SDK returns the known row. |
+| **G6 — Index** | Secondary index needed for derived repository queries is online with an appropriate plan. | `system:indexes` and `EXPLAIN` verified with an authorized user. |
+| **G7 — Data** | Seed has matching ID, fields/types, repository mapping, and query consistency. | Test confirms `order::demo-1001` and status `NEW` in the sample set. |
+| **G8 — Advanced** | TTL, CAS, durability, transaction metadata, replicas/topology, or reactive/backpressure, **only when used**. | Dedicated integration tests executed on a qualifying cluster. |
 
-**Thứ tự có ý nghĩa:** nếu G1 lỗi TLS, chưa nên đi tìm lỗi index. Nếu G4 đã PASS nhưng G6 FAIL, SDK KV không hỏng; tiếp tục kiểm tra Query/Index. Gate chưa kiểm tra phải được ghi **NOT RUN**, không tự động xem như PASS.
+**Order matters:** if G1 fails with TLS errors, do not hunt for index bugs yet. If G4 passes while G6 fails, KV SDK is fine; continue investigating Query/Index. Any gate not executed must be recorded as **NOT RUN**, never assumed PASS.
 
-### 1.1. Định nghĩa READY theo mục tiêu thực hành
+### 1.1. Defining READY by Exercise Goal
 
-| Loại thực hành | Gate bắt buộc | Gate chưa bắt buộc |
+| Exercise Type | Mandatory Gates | Gates Not Yet Mandatory |
 | --- | --- | --- |
-| Đọc/ghi theo key, TTL, CAS trên một document | G0–G4; phép thử tính năng cụ thể khi dùng TTL/CAS | G5–G6 nếu hoàn toàn không chạy SQL++. |
-| `CouchbaseRepository.findById` / `save` | G0–G4 và ánh xạ entity/collection đúng | Không nhất thiết cần Query/Index chỉ cho thao tác KV. |
-| Derived query như `findByStatus`, `@Query` | G0–G7 | Transaction/replica test nếu chưa dùng. |
-| Giao dịch KV/SQL++ nhiều document | G0–G4, G8; thêm G5–G7 nếu dùng SQL++ | Không thể lấy kết quả KV-only làm bằng chứng transaction. |
-| API reactive `Mono`/`Flux` | Gate theo thao tác KV/SQL++ thực tế; test luồng reactive riêng | Reactive **không** là một Server Service khác. |
-| Failover, durable writes, HA | Gate topology/replica/durability của G8 | Không kết luận đạt từ lab Docker một node, replica = 0. |
+| Key-based read/write, TTL, CAS on a single document | G0–G4; specific feature test when using TTL/CAS | G5–G6 if SQL++ is not used at all. |
+| `CouchbaseRepository.findById` / `save` | G0–G4 and accurate entity/collection mapping | Query/Index not strictly required for KV-only operations. |
+| Derived queries like `findByStatus`, `@Query` | G0–G7 | Transaction/replica tests if not used yet. |
+| Multi-document KV/SQL++ transactions | G0–G4, G8; add G5–G7 if using SQL++ | KV-only results cannot serve as transaction proof. |
+| Reactive APIs `Mono`/`Flux` | Gates matching actual KV/SQL++ operations; test reactive flow separately | Reactive is **not** a separate Server Service. |
+| Failover, durable writes, HA | G8 topology/replica/durability gates | Do not mark passing from a single-node Docker lab with replica = 0. |
 
-## 2. Preflight cấu hình: đang kiểm tra môi trường nào?
+## 2. Configuration Preflight: Which Environment Are You Testing?
 
-Một báo cáo readiness cần ghi lại:
+A readiness report should capture:
 
-| Thuộc tính | Ví dụ lab | Vì sao cần |
+| Property | Lab Example | Why Needed |
 | --- | --- | --- |
-| Môi trường | `local-docker` hoặc `capella-staging` | Tránh chạy test trên production. |
-| Connection string | `couchbase://127.0.0.1` (lab) | Seed ban đầu; không chứa mật khẩu. |
-| Security mode | Không TLS trên loopback Docker; TLS cho Capella | Sai scheme gây lỗi handshake hoặc kết nối. |
-| Server version/edition | Giá trị đọc từ Dashboard/REST | Scope/collection và feature gating phụ thuộc Server/edition. |
-| Java/Gradle/Boot/SDK | Version lấy từ wrapper và dependency graph | Nhận diện sai tổ hợp trước khi debug dữ liệu. |
-| Bucket/scope/collection | `training / commerce / orders` | Không truy vấn nhầm `_default._default`. |
-| Account runtime | `training-app` hoặc Capella cluster access credential | Đánh giá quyền của **chính ứng dụng**, không dùng quyền admin. |
-| Kiểu bài test | KV-only, query, transaction, reactive | Quyết định gate nào cần FAIL khi không sẵn sàng. |
-| Seed document | `order::demo-1001` | Cho phép test đọc có kết quả ổn định. |
+| Environment | `local-docker` or `capella-staging` | Prevents running tests against production. |
+| Connection string | `couchbase://127.0.0.1` (lab) | Initial seed; contains no passwords. |
+| Security mode | No TLS on Docker loopback; TLS for Capella | Wrong scheme causes handshake or connection errors. |
+| Server version/edition | Value read from Dashboard/REST | Scopes/collections and feature gating depend on Server/edition. |
+| Java/Gradle/Boot/SDK | Versions from wrapper and dependency graph | Catches mismatched stacks before debugging data. |
+| Bucket/scope/collection | `training / commerce / orders` | Avoids accidentally querying `_default._default`. |
+| Runtime account | `training-app` or Capella cluster access credential | Evaluates the **application's own** permissions, not admin rights. |
+| Test type | KV-only, query, transaction, reactive | Determines which gates must FAIL when unready. |
+| Seed document | `order::demo-1001` | Enables deterministic read checks. |
 
-### 2.1. Kiểm tra bộ dependency mà không tự đoán version
+### 2.1. Verifying the Dependency Set Without Guessing Versions
 
-Với dự án Gradle đã có wrapper, người học chạy **trên máy phát triển/CI của mình**:
+In a Gradle project with a wrapper, learners run **on their own development/CI machine**:
 
 ```bash
 ./gradlew --version
@@ -96,15 +96,15 @@ Với dự án Gradle đã có wrapper, người học chạy **trên máy phát
 ./gradlew dependencyInsight --dependency spring-data-commons --configuration runtimeClasspath
 ```
 
-Trên Windows dùng `gradlew.bat`. Trong multi-module, thay `./gradlew` bằng tác vụ đúng module, ví dụ `./gradlew :order-service:dependencyInsight --dependency java-client --configuration runtimeClasspath`.
+On Windows, use `gradlew.bat`. In multi-module builds, replace `./gradlew` with the module-scoped task, e.g., `./gradlew :order-service:dependencyInsight --dependency java-client --configuration runtimeClasspath`.
 
-Ghi nhận **selected version** thực tế; không chỉ nhìn version khai báo trong `build.gradle`. Spring Boot BOM giúp đồng bộ mặc định Spring Data/Java SDK, nhưng dependency override, version catalog, constraint hoặc locking có thể tác động resolution. Đối chiếu system requirements của Spring Boot, Java SDK compatibility và Server feature support trước khi chạy bài TTL/CAS/transaction.
+Record the actual **selected version**; do not inspect only declarations in `build.gradle`. The Spring Boot BOM keeps Spring Data/Java SDK aligned by default, yet dependency overrides, version catalogs, constraints, or locking can alter resolution. Cross-check Spring Boot system requirements, Java SDK compatibility, and Server feature support before running TTL/CAS/transaction exercises.
 
-**Chạy `classes` chỉ chứng minh được bước compile trong điều kiện hiện tại**, không kiểm thử kết nối Couchbase. Đây là hai gate khác nhau.
+**Running `classes` only proves compilation under current settings**, not Couchbase connectivity. These are separate gates.
 
-## 3. Kiểm tra môi trường Docker self-managed
+## 3. Checking a Self-Managed Docker Environment
 
-Nếu Couchbase đã chạy trong Docker từ bài lab trước, **dùng lại container hiện có**, không tạo thêm container trùng cổng. Tùy chọn dưới đây minh họa việc kiểm tra container tên `couchbase-lab`; nếu bạn đặt tên khác, thay tên tương ứng:
+If Couchbase is already running in Docker from a previous lab, **reuse the existing container** rather than starting another container on conflicting ports. The commands below illustrate inspecting a container named `couchbase-lab`; substitute your container name if different:
 
 ```bash
 docker ps --filter name=couchbase-lab
@@ -113,45 +113,45 @@ docker port couchbase-lab
 docker inspect --format '{{.State.Status}}' couchbase-lab
 ```
 
-**Kỳ vọng:** container đang `running`, không crash/restart liên tục, các port cần truy cập từ **máy chạy ứng dụng** đã được publish hoặc kết nối trong Docker network. Với lab Spring Boot chạy trực tiếp trên host:
+**Expected:** container is `running`, not crashing/restarting continuously, and required ports from the **application host** are published or connected via a Docker network. For a lab where Spring Boot runs directly on the host:
 
-| Port | Mục đích | Kỳ vọng |
+| Port | Purpose | Expected |
 | --- | --- | --- |
-| `127.0.0.1:8091` | Web Console/REST/SDK bootstrap | Truy cập được, cluster đã setup. |
-| `127.0.0.1:11210` | Key-Value Data Service không TLS | SDK thực hiện KV thành công. |
-| `127.0.0.1:8093` | Query Service không TLS | Chạy được SQL++ qua SDK/REST khi cần. |
+| `127.0.0.1:8091` | Web Console/REST/SDK bootstrap | Reachable, cluster initialized. |
+| `127.0.0.1:11210` | Non-TLS Key-Value Data Service | SDK executes KV successfully. |
+| `127.0.0.1:8093` | Non-TLS Query Service | SQL++ works via SDK/REST when needed. |
 
-**Container Up chưa đủ:** Web Console có thể vẫn hiển thị wizard **Setup New Cluster**, bucket chưa tạo hoặc Query Service chưa sẵn sàng. Đừng đánh dấu G2 chỉ từ `docker ps`.
+**Container Up is not enough:** the Web Console might still show the **Setup New Cluster** wizard, buckets may be missing, or the Query Service may not be ready. Never mark G2 solely from `docker ps`.
 
-### 3.1. Phân biệt host, container và mạng từ xa
+### 3.1. Distinguishing Host, Container, and Remote Networks
 
-| Vị trí chạy Spring Boot | Seed thường dùng | Điều cần xem |
+| Where Spring Boot Runs | Typical Seed | What to Check |
 | --- | --- | --- |
-| Trên Docker host | `couchbase://127.0.0.1` | Port được publish về loopback và node addresses SDK khám phá. |
-| Container khác cùng Compose network | `couchbase://couchbase` | Tên service trong Docker DNS, mạng nội bộ và hostname được Server quảng bá. |
-| VM khác | DNS/IP nội bộ của Couchbase Server | Port/routing/firewall, TLS và **alternate addresses** khi đi qua NAT. |
+| On Docker host | `couchbase://127.0.0.1` | Ports published to loopback and node addresses discovered by the SDK. |
+| Another container on same Compose network | `couchbase://couchbase` | Service name in Docker DNS, internal network, and hostname advertised by Server. |
+| Another VM | Internal DNS/IP of Couchbase Server | Ports/routing/firewalls, TLS, and **alternate addresses** when crossing NAT. |
 
-Trong container ứng dụng, `localhost` là **chính container ứng dụng**; thay connection string đúng network. Nếu bootstrap được qua 8091 mà KV vẫn timeout, cần xem IP/port của node mà Couchbase quảng bá trong topology, không chỉ tăng timeout.
+Inside an app container, `localhost` is **the app container itself**; update the connection string for the right network. If bootstrapping via 8091 works while KV still times out, check the node IP/port advertised by Couchbase in the topology rather than merely raising timeouts.
 
-### 3.2. Kiểm tra tài nguyên, quota và trạng thái node
+### 3.2. Checking Resources, Quotas, and Node Status
 
-Đăng nhập Web Console `http://127.0.0.1:8091` bằng tài khoản quản trị **lab**:
+Log into the Web Console at `http://127.0.0.1:8091` using the **lab** admin account:
 
-1. **Servers:** node đang healthy; Data Service hoạt động, Query/Index có mặt nếu dùng SQL++; cluster không rebalance hay nâng cấp dang dở.
-2. **Buckets:** `training` ready, quota phù hợp RAM Docker; không có cảnh báo thiếu RAM/disk nghiêm trọng.
-3. **Scopes & Collections:** `commerce.orders` có trong bucket.
-4. **Indexes:** `idx_orders_status` online nếu bài `findByStatus` cần query theo `status`.
-5. **Security → Users:** tài khoản ứng dụng có quyền tương ứng. Edition Community có thể không hỗ trợ các role Query Select theo collection như Enterprise/Capella; kiểm tra khả năng của edition thay vì dùng admin làm account runtime.
+1. **Servers:** node is healthy; Data Service is active, Query/Index are present if using SQL++; cluster is not mid-rebalance or mid-upgrade.
+2. **Buckets:** `training` is ready, quota fits Docker RAM; no critical low-RAM/disk warnings.
+3. **Scopes & Collections:** `commerce.orders` exists inside the bucket.
+4. **Indexes:** `idx_orders_status` is online if `findByStatus` exercises query by `status`.
+5. **Security → Users:** the application user has matching permissions. Community Edition may not support collection-level Query Select roles like Enterprise/Capella; verify edition capabilities rather than making admin the runtime account.
 
-Với Server self-managed, admin có thể **đọc** thông tin node qua REST:
+On a self-managed Server, an admin can **read** node info via REST:
 
 ```bash
-# curl yêu cầu nhập password khi chỉ truyền username.
+# curl prompts for the password when only username is passed.
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/pools/default
 ```
 
-Phản hồi có metadata của cluster và từng node; kiểm tra các trường liên quan `nodes[].status` và `nodes[].services`. Nếu đã cài `jq`, chỉ in các thông tin cần:
+The response contains cluster and per-node metadata; inspect `nodes[].status` and `nodes[].services`. If `jq` is installed, print only the needed fields:
 
 ```bash
 curl --fail --silent --show-error --user Administrator \
@@ -159,61 +159,61 @@ curl --fail --silent --show-error --user Administrator \
   | jq -r '.nodes[] | [.hostname, .status, (.services | join(","))] | @tsv'
 ```
 
-**Ví dụ dữ liệu minh họa**, không phải log của cluster đang được chạy:
+**Illustrative sample output**, not logs from a live running cluster:
 
 ```text
 cb-lab.internal:8091    healthy    kv,n1ql,index
 ```
 
-Nếu app chỉ cần KV, tối thiểu phải có `kv`. Nếu dùng SQL++ có index, cần `n1ql` và `index` cùng tài nguyên đủ vận hành. Với cluster đa node, các service có thể phân tán; **đọc tất cả node**, không chỉ node bootstrap.
+If the app only needs KV, `kv` is the minimum. If using indexed SQL++, `n1ql` and `index` plus sufficient resources are required. In multi-node clusters, services may be spread across nodes; **inspect every node**, not only the bootstrap node.
 
-### 3.3. Kiểm tra manifest bucket/scope/collection
+### 3.3. Checking the Bucket/Scope/Collection Manifest
 
-Với REST API chỉ đọc:
+With the read-only REST API:
 
 ```bash
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/pools/default/buckets/training/scopes
 ```
 
-**Kỳ vọng:** JSON có `scopes`, gồm `commerce` và trong `collections` của scope đó có `orders`. Nếu vừa tạo xong mà chưa hiện, chờ cluster cập nhật manifest và thử lại trong giới hạn; không gọi Create Collection lặp lại liên tục.
+**Expected:** JSON includes `scopes` containing `commerce`, and within that scope's `collections` array appears `orders`. If just created and not visible yet, wait for the cluster manifest to sync and perform bounded retries; do not repeatedly spam Create Collection.
 
-Tài liệu: [Couchbase Server — Manage Scopes and Collections](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
+Documentation: [Couchbase Server — Manage Scopes and Collections](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
 
-## 4. Kiểm tra Couchbase Capella trước khi chạy app
+## 4. Checking Couchbase Capella Before Running the App
 
-Capella không cho bạn cùng mô hình quản trị hạ tầng như Docker self-managed. Điểm quyết định của readiness là **endpoint kết nối mà dịch vụ cấp**, network egress, TLS, credentials và bucket/collection/index.
+Capella does not give you the same infrastructure administration model as self-managed Docker. Key readiness factors are the **service-provided connection endpoint**, network egress, TLS, credentials, and buckets/collections/indexes.
 
-1. **Operational Cluster:** xác nhận cluster đang hoạt động, không trong quá trình tạo/nâng cấp/tạm dừng làm gián đoạn truy cập.
-2. Vào **Connect → SDK**, lấy **đúng connection string** cho public hoặc private connectivity; không tự chế DNS từ một cluster khác.
-3. Chọn hoặc tạo **Cluster Access Credentials** riêng cho ứng dụng. Đây là user truy cập dữ liệu, **khác** tài khoản đăng nhập Capella Console. Cấp quyền đúng bucket/scope/collection.
-4. Với public connectivity, tại **Allowed IP Addresses**, thêm **public egress/NAT IPv4** của **máy chủ chạy ứng dụng** (không chỉ IP laptop của người quản trị). Chờ rule ở trạng thái **Active**, tránh dùng `0.0.0.0/0` lâu dài.
-5. Dùng `couchbases://` và TLS. Java SDK hiện đại đã hỗ trợ CA tiêu chuẩn Capella; nếu có lỗi certificate/trust store, điều tra đúng chuỗi chứng chỉ và DNS hostname, **không tắt xác thực TLS**.
-6. Kiểm tra resolver của máy chủ ứng dụng có trả về DNS SRV và bản ghi IPv4 cho endpoint; nếu mạng chỉ có IPv6 hoặc chặn DNS SRV, kết nối có thể không hoạt động.
-7. Xác minh bucket/scope/collection và index qua giao diện/dịch vụ được Capella cung cấp; không áp các REST endpoint quản trị self-managed lên Capella nếu không có hỗ trợ.
+1. **Operational Cluster:** confirm the cluster is active and not being created, upgraded, or paused in a way that blocks access.
+2. Open **Connect → SDK** and copy the **exact connection string** for public or private connectivity; never fabricate DNS names from another cluster.
+3. Select or create dedicated **Cluster Access Credentials** for the application. This is a data-access user, **distinct** from your Capella Console login account. Grant permissions scoped to the exact bucket/scope/collection.
+4. For public connectivity, under **Allowed IP Addresses**, add the **public egress/NAT IPv4** of the **application host** (not just the administrator's laptop IP). Wait for the rule status to become **Active**, and avoid leaving `0.0.0.0/0` long-term.
+5. Use `couchbases://` and TLS. Modern Java SDKs trust Capella's standard CAs; if certificate/trust store errors occur, inspect the certificate chain and DNS hostname, and **never disable TLS validation**.
+6. Verify that the application host's resolver returns DNS SRV and IPv4 records for the endpoint; if the network is IPv6-only or blocks DNS SRV, connections may fail.
+7. Verify buckets/scopes/collections and indexes via Capella's UI/services; do not send self-managed Server admin REST calls to Capella if unsupported.
 
-**Từ nơi chạy app** có thể kiểm tra DNS SRV:
+**From the app host**, you can test DNS SRV:
 
 ```bash
-# Thay host bằng hostname thật từ Capella Connect, không có scheme.
-dig SRV _couchbases._tcp.<hostname-tu-capella>
+# Replace host with the actual hostname from Capella Connect, without the scheme.
+dig SRV _couchbases._tcp.<capella-hostname>
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
-Resolve-DnsName -Type SRV "_couchbases._tcp.<hostname-tu-capella>"
+Resolve-DnsName -Type SRV "_couchbases._tcp.<capella-hostname>"
 ```
 
-**Đừng kết luận FAIL chỉ từ một phép ping ICMP** đến Capella: hạ tầng cloud có thể chặn ICMP dù SDK TLS hoạt động. Quyết định cuối phải dựa trên DNS/TLS/SDK thao tác tới dịch vụ thực tế.
+**Do not conclude FAIL from an ICMP ping** to Capella: cloud infrastructure often blocks ICMP even when SDK TLS works fine. Final decisions must rely on DNS/TLS/SDK operations against the actual service.
 
-Nguồn: [Capella — Connect To Your Cluster](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html), [Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
+Sources: [Capella — Connect To Your Cluster](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html), [Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-## 5. Cấu hình Spring Boot có thể dùng chung cho Docker và Capella
+## 5. Spring Boot Configuration Reusable Across Docker and Capella
 
-### 5.1. Starter và cấu hình
+### 5.1. Starter and Configuration
 
-Trong một dự án **Spring Boot** đã dùng BOM/dependency management tương thích, truy cập đồng bộ với `CouchbaseRepository` hoặc `CouchbaseTemplate`:
+In a **Spring Boot** project with compatible BOM/dependency management, for synchronous access with `CouchbaseRepository` or `CouchbaseTemplate`:
 
 ```groovy
 dependencies {
@@ -222,9 +222,9 @@ dependencies {
 }
 ```
 
-Nếu bài học dùng reactive repository/template, chọn starter reactive theo bộ Spring Boot đang dùng và kiểm thử với API `Mono`/`Flux`. Điều này **không thay đổi** yêu cầu DNS/TLS/RBAC của cluster.
+If the lesson uses reactive repositories/templates, pick the reactive starter matching your Spring Boot version and test with `Mono`/`Flux` APIs. This **does not change** cluster DNS/TLS/RBAC requirements.
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -237,71 +237,71 @@ spring:
       bucket-name: ${CB_BUCKET_NAME:training}
 ```
 
-**Không commit mật khẩu** vào source hoặc đưa vào URL, log, ảnh chụp. Thiết lập `CB_CONNECTION_STRING`, `CB_USERNAME`, `CB_PASSWORD`, `CB_BUCKET_NAME` qua biến môi trường của IDE/CI hoặc secret manager. Ví dụ:
+**Never commit passwords** to source control or expose them in URLs, logs, or screenshots. Provide `CB_CONNECTION_STRING`, `CB_USERNAME`, `CB_PASSWORD`, and `CB_BUCKET_NAME` via IDE/CI environment variables or a secret manager. Examples:
 
-| Môi trường | `CB_CONNECTION_STRING` | Lưu ý |
+| Environment | `CB_CONNECTION_STRING` | Notes |
 | --- | --- | --- |
-| Docker trên host | `couchbase://127.0.0.1` | Chỉ dùng lab loopback không TLS. |
-| Docker Compose cùng network | `couchbase://couchbase` | Cần DNS service và node addresses phù hợp. |
-| Capella public | **Chuỗi `couchbases://...` lấy từ Connect → SDK** | Cần IP allowlist, DNS SRV, TLS và cluster access user. |
-| Capella private | Chuỗi kết nối **private** từ cấu hình Capella | DNS, route/VPC và security rules private phải đúng. |
+| Docker on host | `couchbase://127.0.0.1` | Non-TLS loopback lab only. |
+| Docker Compose same network | `couchbase://couchbase` | Requires matching service DNS and node addresses. |
+| Capella public | **`couchbases://...` string from Connect → SDK** | Requires IP allowlist, DNS SRV, TLS, and cluster access user. |
+| Capella private | **Private** connection string from Capella config | Private DNS, VPC/routes, and security rules must match. |
 
-**Tránh khởi tạo thêm `Cluster.connect(...)` trong mỗi request.** Spring Boot quản lý lifecycle `Cluster` cho ứng dụng; tạo client mới cho từng thao tác tốn connection pool và dễ gây timeout.
+**Avoid calling `Cluster.connect(...)` on every request.** Spring Boot manages the `Cluster` lifecycle for the application; opening a new client per operation wastes connection pools and easily causes timeouts.
 
-### 5.2. Đừng nhầm compile, context load và readiness
+### 5.2. Do Not Confuse Compilation, Context Load, and Readiness
 
-| Phép thử | Bằng chứng | Chưa chứng minh |
+| Check | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `./gradlew classes` | Biên dịch được mã ứng dụng. | Couchbase Server reachable. |
-| `./gradlew test` với unit test mock repository | Logic đơn vị chạy được. | Cluster thật, RBAC, index, SQL++ hoạt động. |
-| `@SpringBootTest` khởi tạo context | Auto-configuration/bean wiring hợp lệ tại thời điểm khởi tạo. | Mọi thao tác KV/SQL++ đều thành công. |
-| SDK `cluster.waitUntilReady(...)` | SDK hoàn tất bootstrap/độ sẵn sàng ở mức client trong timeout. | Quyền truy cập collection, dữ liệu mẫu hay index online. |
-| `bucket.ping()` / `cluster.ping()` | Chủ động kiểm tra endpoint/service được chọn. | Nội dung document, RBAC trên mọi collection, transaction. |
-| `cluster.diagnostics()` | Trạng thái kết nối **SDK đang biết**. | Một kiểm tra mạng mới; kết quả có thể chưa cập nhật. |
-| `exists/get` và `SELECT` bằng **app user** | Thao tác thực tế được chấp nhận theo đường tương ứng. | Tất cả use case còn lại khi cần role/index khác. |
+| `./gradlew classes` | Application code compiles. | Couchbase Server is reachable. |
+| `./gradlew test` with mocked repository unit tests | Unit logic runs. | Live cluster, RBAC, indexes, and SQL++ work. |
+| `@SpringBootTest` context startup | Auto-configuration/bean wiring is valid at startup. | Every KV/SQL++ operation will succeed. |
+| SDK `cluster.waitUntilReady(...)` | SDK finished bootstrapping/client-level readiness within timeout. | Collection access permissions, sample data, or online indexes. |
+| `bucket.ping()` / `cluster.ping()` | Actively probes selected endpoints/services. | Document contents, RBAC on all collections, or transactions. |
+| `cluster.diagnostics()` | Connection state **currently known to the SDK**. | A fresh network probe; state may be stale. |
+| `exists/get` and `SELECT` as **app user** | Actual operations succeed on their respective paths. | Other use cases requiring different roles/indexes. |
 
-## 6. Kiểm tra SDK bootstrap, Ping và Diagnostics
+## 6. Checking SDK Bootstrap, Ping, and Diagnostics
 
-### 6.1. `waitUntilReady`: dùng đúng mức
+### 6.1. `waitUntilReady`: Use at the Right Level
 
-Couchbase Java SDK 3.x hỗ trợ chờ cluster/bucket sẵn sàng trong một thời hạn:
+Couchbase Java SDK 3.x supports waiting for a cluster/bucket to become ready within a timeout:
 
 ```java
-// cluster do Spring Boot quản lý, không tạo mới mỗi lần gọi.
+// cluster is managed by Spring Boot; do not recreate on every call.
 cluster.waitUntilReady(java.time.Duration.ofSeconds(30));
 var bucket = cluster.bucket("training");
 bucket.waitUntilReady(java.time.Duration.ofSeconds(30));
 ```
 
-**PASS ở đây chưa đủ cho repository query.** Sau đó vẫn phải kiểm tra chính collection, permission và Query/Index Service. Cần chọn timeout theo latency và chính sách môi trường, không mặc định rằng 30 giây là chuẩn production.
+**Passing here is not enough for repository queries.** You still must verify the exact collection, permissions, and Query/Index Services. Choose timeouts based on network latency and environment policy rather than assuming 30 seconds is a universal production standard.
 
-### 6.2. `ping()`: đo chủ động nhưng không thay bài test dữ liệu
+### 6.2. `ping()`: Active Probe That Does Not Replace Data Tests
 
 ```java
 var ping = bucket.ping();
 System.out.println(ping.exportToJson());
 ```
 
-Ping chủ động kiểm tra các service endpoint liên quan và trả trạng thái/độ trễ của endpoint. **Ở một số phiên bản Server, `cluster.ping()` có thể không bao gồm KV**, vì thế `bucket.ping()` là lựa chọn tốt để kiểm tra Data Service. Kiểm tra nội dung report và service cụ thể; **không** chỉ tìm một chuỗi `OK` rồi coi toàn bộ cluster sẵn sàng.
+Ping actively probes relevant service endpoints and reports endpoint states and latencies. **In some Server versions, `cluster.ping()` may exclude KV**, so `bucket.ping()` is a good choice for checking the Data Service. Inspect the report contents and specific services; **do not** just grep for `OK` and declare the whole cluster ready.
 
-### 6.3. `diagnostics()`: thông tin quan sát thụ động
+### 6.3. `diagnostics()`: Passive Observational Info
 
 ```java
 var diagnostics = cluster.diagnostics();
 System.out.println(diagnostics.exportToJson());
 ```
 
-`diagnostics` không tạo thêm I/O để đo trực tiếp và phản ánh trạng thái các endpoint mà SDK đã biết. Kết quả có thể là `ONLINE`, `DEGRADED` hoặc `OFFLINE` ở mức quan sát của client, **không phải cam kết rằng mọi API hay node đều khỏe**.
+`diagnostics` performs no extra I/O to probe directly and reflects endpoint states already known to the SDK. Statuses can be `ONLINE`, `DEGRADED`, or `OFFLINE` from the client's perspective, **not a guarantee that every API or node is healthy**.
 
-Sử dụng ping/diagnostics để **tìm đầu mối sự cố**, không dùng chúng như phép thử duy nhất trong integration test. `ping` cũng không hoàn toàn "miễn tác động": nó chủ động trao đổi mạng và có thể làm một kết nối được mở lại. Không gọi ping tần suất quá cao ở mọi HTTP request.
+Use ping/diagnostics to **pinpoint trouble spots**, not as the sole assertion in integration tests. `ping` is also not completely free: it performs active network exchanges and can reopen connections. Do not call ping at high frequency on every HTTP request.
 
-Nguồn: [Couchbase Java SDK — Health Check](https://docs.couchbase.com/java-sdk/current/howtos/health-check.html) và [Managing Connections — Waiting for Bootstrap](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
+Sources: [Couchbase Java SDK — Health Check](https://docs.couchbase.com/java-sdk/current/howtos/health-check.html) and [Managing Connections — Waiting for Bootstrap](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-## 7. Readiness theo nghiệp vụ: KV, SQL++ và dữ liệu mẫu
+## 7. Business-Level Readiness: KV, SQL++, and Sample Data
 
-### 7.1. G4 — Kiểm tra KV bằng chính user của ứng dụng
+### 7.1. G4 — Checking KV Using the Application User Itself
 
-Ví dụ ở đây giả sử đã nạp `order::demo-1001` vào `training.commerce.orders`. `exists` là phép đọc metadata, không sửa dữ liệu:
+The example here assumes `order::demo-1001` is loaded into `training.commerce.orders`. `exists` is a metadata read that does not modify data:
 
 ```java
 var orders = bucket.scope("commerce").collection("orders");
@@ -316,21 +316,21 @@ if (!result.exists()) {
 System.out.println("KV seed check PASS");
 ```
 
-**Phân loại kết quả:**
+**Classifying outcomes:**
 
-- `exists = true`: SDK đã tìm được key ở collection đúng, dùng được đường KV với account đang chạy.
-- `exists = false`: có thể kết nối đã ổn nhưng **chưa nạp data seed**, nhầm bucket/scope/collection hoặc key đã hết hạn/xóa. Với bài kiểm thử yêu cầu seed, đây là **FAIL của G7**, không tự kết luận Data Service down.
-- `AuthenticationFailureException`: kiểm tra credentials/user.
-- `CollectionNotFoundException`: kiểm tra scope/collection và manifest.
-- `TimeoutException`: kiểm tra network, advertised node addresses, tải, server health; không nhầm với thiếu document.
+- `exists = true`: the SDK found the key in the right collection and can use KV with the active account.
+- `exists = false`: connectivity may be fine, yet the **seed data is missing**, the bucket/scope/collection is wrong, or the key expired/was deleted. For tests requiring seed data, this is a **G7 FAIL**, not evidence that the Data Service is down.
+- `AuthenticationFailureException`: check credentials/user.
+- `CollectionNotFoundException`: check scope/collection and manifest.
+- `TimeoutException`: check network, advertised node addresses, load, and server health; do not confuse with a missing document.
 
-Nếu muốn xác nhận **giá trị** chứ không chỉ sự tồn tại, đọc `orders.get("order::demo-1001")` rồi kiểm tra field `status` bằng `contentAsObject().getString("status")`.
+To verify **values** rather than mere existence, read `orders.get("order::demo-1001")` and check `status` via `contentAsObject().getString("status")`.
 
-**Không dùng tài khoản admin thay tài khoản runtime khi chạy positive test.** Admin truy cập được không chứng minh user của ứng dụng đã được cấp quyền.
+**Never substitute an admin account for the runtime account in positive tests.** Admin access succeeding does not prove the application user has been granted permissions.
 
-### 7.2. G5 — Kiểm tra Query Service và quyền Query Select
+### 7.2. G5 — Checking Query Service and Query Select Permission
 
-Để loại trừ yếu tố index, trước tiên dùng `USE KEYS` với document biết trước:
+To isolate indexing factors first, use `USE KEYS` with a known document:
 
 ```sql
 SELECT META(o).id AS docId, o.status
@@ -338,7 +338,7 @@ FROM `training`.`commerce`.`orders` AS o
 USE KEYS "order::demo-1001";
 ```
 
-Với Java SDK:
+With the Java SDK:
 
 ```java
 var qr = cluster.query(
@@ -358,13 +358,13 @@ if (rows.size() != 1) {
 }
 ```
 
-**Kỳ vọng:** có một row `docId = "order::demo-1001"`. Vì `USE KEYS` chỉ định document ID, phép thử không cần secondary index. Nó giúp phân biệt **Query Service/Query Select** với **Index Service**.
+**Expected:** one row with `docId = "order::demo-1001"`. Because `USE KEYS` specifies the document ID, this test needs no secondary index. It separates **Query Service/Query Select** from **Index Service**.
 
-Lưu ý quyền: `Data Reader` và `Data Writer` của KV **không tự cấp** `Query Select`. Trên một số edition, đặc biệt Community Edition, tập role có thể gán bị giới hạn. Nếu không có role Query Select cho app user trong lab, chỉ đánh dấu **KV READY** và dùng môi trường hỗ trợ phù hợp cho bài derived repository query; không cấp `Administrator` cho runtime để “cho nhanh”.
+Permission note: KV `Data Reader` and `Data Writer` **do not automatically grant** `Query Select`. On some editions, especially Community Edition, assignable roles are restricted. If the app user cannot hold Query Select in the lab, mark only **KV READY** and use a properly supported environment for derived repository query exercises; never grant `Administrator` to runtime as a shortcut.
 
-### 7.3. G6 — Kiểm tra Index Service và truy vấn theo thuộc tính
+### 7.3. G6 — Checking Index Service and Attribute Queries
 
-Tài khoản provisioning/admin có thể dùng **Query Workbench** để xem index:
+A provisioning/admin account can use **Query Workbench** to inspect indexes:
 
 ```sql
 SELECT name, state, bucket_id, scope_id, keyspace_id
@@ -375,9 +375,9 @@ WHERE name = "idx_orders_status"
   AND keyspace_id = "orders";
 ```
 
-**Kỳ vọng:** index có `state = "online"`. Truy vấn `system:indexes` yêu cầu quyền truy cập system catalog và các tài nguyên liên quan; **đừng coi user runtime không đọc được catalog là Index Service hỏng**. Có thể xem index qua **Indexes** trong Web Console bằng user quản trị.
+**Expected:** the index has `state = "online"`. Querying `system:indexes` requires permissions on the system catalog and related resources; **do not assume a runtime user unable to read the catalog means the Index Service is broken**. You can inspect indexes under **Indexes** in the Web Console with an admin user.
 
-Sau đó kiểm tra query dữ liệu:
+Next, verify the data query:
 
 ```sql
 EXPLAIN
@@ -390,13 +390,13 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Với data seed có hai đơn NEW, câu query thứ hai nên trả các document của bộ mẫu nếu collection chỉ chứa bộ đó; nếu có dữ liệu khác thì phải lọc thêm ID/prefix để so sánh. **`EXPLAIN` mới cho biết có dùng index phù hợp hay không.**
+With the two NEW orders in the seed set, the second query should return the sample documents if the collection contains only the sample set; if other data exists, filter further by ID/prefix to compare. **Only `EXPLAIN` reveals whether the right index is actually used.**
 
-**Theo phiên bản:** từ Couchbase Server **7.6+**, một số câu SQL++ có thể chạy không cần secondary index bằng sequential scan. Một query chạy thành công **không đồng nghĩa** `idx_orders_status` đã online hay có hiệu năng phù hợp. Đối với môn học về chỉ mục và tối ưu SQL++, gate G6 chỉ PASS khi index/plan thực đã được đối chiếu.
+**Version note:** from Couchbase Server **7.6+**, some SQL++ queries can run without a secondary index via sequential scans. A query succeeding **does not mean** `idx_orders_status` is online or performs well. For courses on indexing and SQL++ optimization, gate G6 passes only when the actual index/plan is verified.
 
-### 7.4. G7 — Đúng kiểu dữ liệu và semantics Spring Data
+### 7.4. G7 — Data Types and Spring Data Semantics
 
-Với bộ sample:
+With the sample set:
 
 | Key | `status` | `total` |
 | --- | --- | ---: |
@@ -405,7 +405,7 @@ Với bộ sample:
 | `order::demo-1003` | `NEW` | 99000 |
 | `order::demo-1004` | `CANCELLED` | 45000 |
 
-Kỳ vọng `COUNT = 4` và `SUM(total) = 519000` khi chỉ truy vấn bốn ID này. Dùng SQL++:
+Expected `COUNT = 4` and `SUM(total) = 519000` when querying only these four IDs. Using SQL++:
 
 ```sql
 SELECT COUNT(1) AS sampleCount, SUM(o.total) AS totalVnd
@@ -416,17 +416,17 @@ USE KEYS [
 ];
 ```
 
-**Lưu ý quan trọng cho repository:** document tự nạp qua UI/SQL++ có thể không có metadata loại `_class` mà Spring Data Couchbase sử dụng trong câu derived query. Nếu `findById` đọc được document nhưng `findByStatus` trả rỗng, xem entity mapping `@Scope`/`@Collection`, câu query thực Spring Data sinh, type metadata và scan consistency. Thực hành tốt là tạo ít nhất **một entity bằng chính repository** trong bộ dữ liệu riêng, rồi kiểm tra đường query của repository đó.
+**Important note for repositories:** documents loaded manually via the UI/SQL++ may lack `_class` type metadata used by Spring Data Couchbase in derived queries. If `findById` reads a document while `findByStatus` returns empty, inspect `@Scope`/`@Collection` entity mapping, the actual SQL++ generated by Spring Data, type metadata, and scan consistency. A good practice is saving at least **one entity through the repository itself** in an isolated dataset and verifying its query path.
 
-Index được cập nhật bất đồng bộ. Nếu bài test query ngay sau KV mutation, cần cân nhắc `REQUEST_PLUS` hoặc cơ chế consistency thích hợp khi nghiệp vụ yêu cầu read-your-own-write, không giải quyết bằng `Thread.sleep` tùy tiện.
+Indexes update asynchronously. If a test queries immediately after a KV mutation, consider `REQUEST_PLUS` or appropriate consistency mechanisms when business logic requires read-your-own-write, rather than inserting arbitrary `Thread.sleep` calls.
 
-## 8. JUnit integration test chỉ đọc: một điều kiện GO/NO-GO có thể chạy lại
+## 8. Read-Only JUnit Integration Test: A Repeatable GO/NO-GO Check
 
-Khác với unit test mock repository, **integration test phải gọi thật** Couchbase từ cùng loại môi trường sẽ chạy ứng dụng. Ví dụ này sử dụng Spring Boot starter Couchbase và JUnit Jupiter (thông qua `spring-boot-starter-test`).
+Unlike unit tests with mocked repositories, **integration tests must call live** Couchbase from the same kind of environment where the application runs. This example uses the Spring Boot Couchbase starter and JUnit Jupiter (via `spring-boot-starter-test`).
 
-### 8.1. Test độc lập, không ghi hoặc xóa dữ liệu
+### 8.1. Independent Test That Neither Writes Nor Deletes Data
 
-Tạo file test trong **dự án thực hành riêng**, ví dụ `src/test/java/com/example/orders/CouchbaseReadinessTest.java`:
+Create the test file in your **own practice project**, e.g., `src/test/java/com/example/orders/CouchbaseReadinessTest.java`:
 
 ```java
 package com.example.orders;
@@ -493,55 +493,55 @@ class CouchbaseReadinessTest {
 }
 ```
 
-**Điều kiện để test có ý nghĩa:**
+**Conditions for this test to be meaningful:**
 
-- Ứng dụng Spring Boot phải có main class/configuration mà `@SpringBootTest` tìm được, và starter Couchbase tương thích.
-- Test **chỉ đọc**; dữ liệu `order::demo-1001` phải được seed trước, đúng giá trị `status = "NEW"`.
-- Phép thử `queryServiceCanReadSeedByKey` yêu cầu **Query Service và Query Select**. Với account chỉ có KV rights, **không** chạy cả suite như gate KV-only; tách/loại riêng bài query theo chiến lược test của dự án.
-- SQL++ trong test cố định bucket `training`; nếu dự án dùng bucket khác, thay câu query cho khớp `CB_BUCKET_NAME`. Không được để một tham số môi trường trỏ tới bucket này còn test query bucket khác.
-- Test chưa xác nhận **Index Service** vì `USE KEYS` không cần index. Nếu mục tiêu là derived query, thêm bài test `WHERE status = ...` và kiểm tra index online ở mục 7.3.
+- The Spring Boot project must have a main class/configuration discoverable by `@SpringBootTest` and a compatible Couchbase starter.
+- The test is **read-only**; `order::demo-1001` must be seeded beforehand with `status = "NEW"`.
+- `queryServiceCanReadSeedByKey` requires **Query Service and Query Select**. For accounts with KV-only rights, **do not** run the whole suite as a KV-only gate; separate or filter query tests according to your project's test strategy.
+- The SQL++ query hardcodes bucket `training`; if your project uses a different bucket, align the query with `CB_BUCKET_NAME`. Never point environment properties at one bucket while querying another in the test.
+- This test does not yet verify the **Index Service** because `USE KEYS` needs no index. If your goal is derived queries, add a `WHERE status = ...` test and verify the online index per Section 7.3.
 
-### 8.2. Chạy bài test bằng Gradle
+### 8.2. Running the Test with Gradle
 
-Trong thư mục project đã cấu hình Gradle wrapper:
+In the project directory configured with the Gradle wrapper:
 
 ```bash
 ./gradlew test --tests "com.example.orders.CouchbaseReadinessTest"
 ```
 
-Trên Windows dùng `gradlew.bat`. Các biến `CB_CONNECTION_STRING`, `CB_USERNAME`, `CB_PASSWORD` và `CB_BUCKET_NAME` phải được **cấp ở môi trường thực thi Gradle/CI** từ secret manager hoặc cấu hình terminal/IDE; không điền thật vào file nguồn.
+On Windows, use `gradlew.bat`. `CB_CONNECTION_STRING`, `CB_USERNAME`, `CB_PASSWORD`, and `CB_BUCKET_NAME` must be **supplied in the Gradle/CI execution environment** from a secret manager or terminal/IDE settings; never hardcode real credentials in source files.
 
-**Ý nghĩa của kết quả:**
+**Interpreting the results:**
 
-- Hai test PASS: ứng dụng có thể đọc KV và SQL++ theo key bằng account cấu hình, với data seed sẵn.
-- Test KV PASS, test SQL++ FAIL vì 403: kiểm tra Query Select và giới hạn edition; không coi KV đã lỗi.
-- Test FAIL vì không có seed: môi trường hoặc bước data provisioning thiếu; không thay đổi cluster mà chưa xác nhận đường kết nối.
-- Test PASS **không** chứng minh transaction, durability, mọi derived query, tất cả index hay khả năng chịu lỗi.
+- Both tests PASS: the app can read KV and key-based SQL++ using the configured account against seeded data.
+- KV test PASS, SQL++ test FAIL with 403: check Query Select and edition limits; do not assume KV is broken.
+- Test FAIL due to missing seed: environment or data provisioning step is incomplete; do not alter the cluster without confirming connectivity first.
+- Passing tests do **not** prove transactions, durability, all derived queries, all indexes, or fault tolerance.
 
-Nếu CI không có kết nối tới môi trường Couchbase thật, **không** biến integration test thành unit test bằng cách mock `Cluster` rồi gọi đó là readiness. Hãy phân tách task/test suite hoặc chỉ thực hiện gate này trong job có môi trường đã provisioning.
+If CI has no connectivity to a live Couchbase environment, **do not** turn integration tests into unit tests by mocking `Cluster` and calling it readiness. Separate tasks/test suites or run this gate only in jobs with a provisioned environment.
 
-### 8.3. Khi nào mới thêm phép thử ghi?
+### 8.3. When Should You Add Write Checks?
 
-Với service có chức năng ghi, chỉ kiểm thử **Data Writer** bằng thao tác mutation trong **staging/test cluster** được phép. Dùng key ngẫu nhiên (ví dụ `preflight::<UUID>`), đặt TTL ngắn, đọc lại và dọn đúng key đã tạo. Thiết kế cleanup trong `finally` nhưng **không** để cleanup che lấp lỗi chính; nếu insert thất bại thì không cố remove. Không thực hiện một phép write trên key nghiệp vụ cố định ở production chỉ để test readiness.
+For services that write data, test **Data Writer** with mutations only in an authorized **staging/test cluster**. Use random keys (e.g., `preflight::<UUID>`), set a short TTL, read back, and clean up only the created key. Place cleanup in `finally` while ensuring cleanup **does not** mask the primary exception; if insert fails, do not attempt remove. Never write to fixed business keys in production just to test readiness.
 
-Để thử **CAS**, thực hiện hai mutation cạnh tranh trên cùng key test và xác minh CAS cũ bị từ chối. Để thử **expiry/TTL**, kiểm tra expiry theo SDK/Server semantics. Để thử **transaction**, tạo dữ liệu riêng, cấu hình metadata collection/role và topology theo tài liệu; cluster một node replica = 0 không đại diện cho HA/durability.
+To test **CAS**, execute two competing mutations on the same test key and verify the stale CAS is rejected. To test **expiry/TTL**, verify expiration per SDK/Server semantics. To test **transactions**, use dedicated fixtures and configure metadata collections/roles and topology per the docs; a single-node cluster with replica = 0 does not represent HA/durability.
 
-## 9. Quy trình điều phối: trước khi chạy app, trong CI và khi vận hành
+## 9. Orchestration Workflow: Before App Startup, in CI, and in Operations
 
-### 9.1. Trước khi khởi chạy Spring Boot ở môi trường học tập
+### 9.1. Before Starting Spring Boot in a Learning Environment
 
-1. **G0**: chọn đúng env profile, đọc version Spring Boot/SDK/Server; xác nhận biến môi trường đã có mà không in secret.
-2. **G1–G2**: kiểm tra DNS/network/TLS, trạng thái cluster, Data/Query/Index theo loại bài.
-3. **G3**: xem bucket/scope/collection đã có và đúng tên.
-4. **G4**: chạy KV `exists`/`get` bằng user ứng dụng.
-5. Nếu cần SQL++, chạy **G5–G6**: query `USE KEYS`, index online, `EXPLAIN`.
-6. **G7**: data seed/kiểu dữ liệu/mapping đúng. Chỉ sau đó chạy `./gradlew test` integration test hoặc khởi động app.
+1. **G0**: select the right env profile, check Spring Boot/SDK/Server versions, and verify environment variables exist without printing secrets.
+2. **G1–G2**: verify DNS/network/TLS, cluster status, and Data/Query/Index as needed for the exercise.
+3. **G3**: confirm the bucket/scope/collection exist with exact names.
+4. **G4**: run KV `exists`/`get` with the application user.
+5. If SQL++ is needed, run **G5–G6**: `USE KEYS` query, online index, and `EXPLAIN`.
+6. **G7**: seed data/types/mapping match. Only then run `./gradlew test` integration tests or start the application.
 
-Nếu gate bắt buộc FAIL, dừng quá trình chạy bài test **có phụ thuộc** vào nó và báo nguyên nhân. Không chạy một loạt test để thu hàng chục lỗi timeout giống nhau, vì chúng khó chẩn đoán hơn một preflight thất bại sớm.
+If a mandatory gate FAILS, stop running tests **that depend on it** and report the cause. Do not run an entire suite only to collect dozens of identical timeout failures, which are harder to diagnose than an early preflight failure.
 
-### 9.2. Trong CI/CD
+### 9.2. In CI/CD
 
-Một pipeline điển hình phân tầng:
+A typical layered pipeline:
 
 ```text
 Compile + Unit Tests
@@ -561,108 +561,108 @@ Integration Tests: KV -> SQL++ -> Advanced Features
 Build / Release Decision
 ```
 
-**Nên ưu tiên môi trường độc lập và có thể tái tạo.** Có thể dựng Couchbase test bằng Docker/Testcontainers hoặc cluster chuyên dụng; nếu dùng Capella staging, cần cô lập bucket/scope/collection và dữ liệu theo test run, có chính sách dọn dẹp. `depends_on` của Docker Compose chỉ đảm bảo thứ tự start container, **không chờ** cluster hoàn tất setup, quota, bucket và index.
+**Prefer isolated, reproducible environments.** You can spin up test Couchbase via Docker/Testcontainers or a dedicated cluster; if using Capella staging, isolate buckets/scopes/collections and test data per run with a cleanup policy. Docker Compose `depends_on` only controls container start order and **does not wait** for cluster setup, quotas, buckets, and indexes.
 
-Với bài chỉ kiểm tra khả năng bootstrapping, có thể dùng test nhẹ. Với transaction/durability, cần topology/replica đúng; không ép các kiểm thử nặng vào local single-node rồi diễn giải thất bại là SDK hỏng.
+For tests checking basic bootstrapping, lightweight fixtures suffice. For transactions/durability, use proper topology/replicas; do not force heavy checks onto a single-node local setup and misread failures as SDK bugs.
 
-### 9.3. Phân biệt startup check, liveness và readiness khi triển khai
+### 9.3. Distinguishing Startup, Liveness, and Readiness in Deployment
 
-| Mục đích | Ý nghĩa | Khuyến nghị |
+| Purpose | Meaning | Recommendation |
 | --- | --- | --- |
-| **Startup** | Quá trình khởi tạo app đã hoàn tất tới mức có thể đánh giá sức khỏe. | Cho app đủ thời gian khởi tạo SDK/bean/index startup, theo giới hạn đã thiết kế. |
-| **Liveness** | Tiến trình ứng dụng còn hoạt động hay bị treo không thể phục hồi. | **Không** gắn cứng với Couchbase availability; database outage không nhất thiết là lý do restart tất cả app pods. |
-| **Readiness** | Instance hiện có thể nhận yêu cầu phụ thuộc Couchbase hay không. | Có thể kiểm tra kết nối/khả năng tối thiểu với timeout và caching thích hợp, tránh quá tải cluster bằng polling. |
-| **Integration preflight** | Môi trường test/ứng dụng có đủ schema/data/index/rights trước một lượt chạy không. | Kiểm tra sâu hơn readiness runtime, nhưng **không** chạy trên từng HTTP request. |
+| **Startup** | App initialization has progressed far enough for health evaluation. | Give the app enough time for SDK/bean/startup initialization within designed bounds. |
+| **Liveness** | Whether the app process is alive or deadlocked beyond recovery. | Do **not** couple tightly to Couchbase availability; a database outage is not automatically a reason to restart all app pods. |
+| **Readiness** | Whether this instance can currently serve Couchbase-dependent requests. | Can verify minimal connectivity/capability with proper timeouts and caching, avoiding overloading the cluster with polling. |
+| **Integration preflight** | Whether the test/app environment has schema/data/indexes/rights before a run. | Deeper than runtime readiness, yet **never** executed per HTTP request. |
 
-Spring Boot Actuator có thể cung cấp health indicators cho Couchbase khi starter/Actuator hiện diện; chi tiết tên indicator, group readiness và behavior phụ thuộc phiên bản Boot và cấu hình. **Không suy rằng HTTP 200 từ `/actuator/health` tự động xác nhận Query Select, index online và seed data.** Thiết kế custom health/readiness chỉ kiểm tra những phụ thuộc tối thiểu cần để nhận traffic; kiểm tra sâu dành cho preflight hoặc monitor độc lập.
+Spring Boot Actuator can expose Couchbase health indicators when the starter and Actuator are present; exact indicator names, readiness groups, and behavior depend on Boot version and configuration. **Do not assume HTTP 200 from `/actuator/health` automatically proves Query Select, online indexes, and seed data.** Design runtime health/readiness to check only minimal dependencies for accepting traffic; keep deep checks in preflight or standalone monitors.
 
-## 10. Bảng chẩn đoán lỗi trước khi chạy test
+## 10. Pre-Test Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có khả năng | Gate / bước xử lý |
+| Symptom | Likely Cause | Gate / Resolution Step |
 | --- | --- | --- |
-| `docker ps` là Up nhưng Web Console còn wizard | Cluster chưa Setup New Cluster. | G2: hoàn tất thiết lập node/services trước. |
-| `8091` truy cập được nhưng SDK timeout trên KV | Port 11210/11207, advertised addresses hoặc network NAT không phù hợp. | G1: xem endpoint sau bootstrap, Docker network và firewall. |
-| App chạy ở container, `couchbase://127.0.0.1` fail | `localhost` trỏ vào container ứng dụng. | G1: dùng service DNS/alternate addresses đúng topology. |
-| Capella timeout dù credentials đúng | Egress IP server chưa allowed, entry chưa Active hoặc DNS SRV/TLS bị chặn. | G1: kiểm tra từ app runtime và Capella Connect. |
-| `SSLHandshakeException` | Scheme/chứng chỉ/hostname/trust store/proxy TLS sai. | G1: dùng TLS hợp lệ; không disable verification. |
-| `AuthenticationFailureException` | Sai user/password hoặc dùng Capella Console login thay cluster credential. | G1: xác nhận secret và account đúng. |
-| `CollectionNotFoundException` | Sai `commerce.orders`, manifest chưa đồng bộ hoặc Server chưa hỗ trợ feature. | G3: xem bucket/scopes API và mapping. |
-| SDK `exists` thành công nhưng trả `false` | Không có key `order::demo-1001`, đã bị xóa/expiry hoặc trỏ sai collection. | G4/G7: seed lại trong lab, không đoán Data Service hỏng. |
-| KV PASS, SQL++ trả 403 | User thiếu Query Select, edition/role không hỗ trợ. | G5: kiểm tra RBAC theo loại thao tác. |
-| SQL++ `USE KEYS` PASS, query `WHERE status` lỗi | Index thiếu, offline, predicate không phù hợp hoặc Index Service không ready. | G6: xem `system:indexes`, Indexes UI, `EXPLAIN`. |
-| Query chạy nhưng kết quả chưa thấy mutation mới | Index cập nhật bất đồng bộ, consistency lựa chọn chưa phù hợp. | G7: cân nhắc `REQUEST_PLUS`/mutation tokens và check dữ liệu. |
-| Query SQL++ thủ công thấy row, repository derived query rỗng | Metadata `_class`/mapping khác, sai collection hoặc consistency. | G7: ghi entity thử bằng repository và xem SQL++ thực tế. |
-| Test environment single-node không đạt replica/durability | Topology/replica không đáp ứng điều kiện feature. | G8: dùng cluster multi-node cho bài durability/HA. |
-| `NoSuchMethodError` sau đổi dependency | Spring Data/Java SDK/Framework resolved không nhất quán. | G0: đọc `dependencyInsight`, xem BOM/override. |
-| `ping` trả vài endpoint healthy nhưng query vẫn lỗi | `ping` không thử SQL++ quyền/index/dữ liệu. | G5–G7: kiểm tra thao tác thực bằng app user. |
-| Tất cả test timeout hàng loạt | Không có preflight hoặc job chạy trước khi cluster/seed sẵn sàng. | Chặn sớm bằng gate có bằng chứng; giới hạn retry. |
+| `docker ps` is Up, yet Web Console shows setup wizard | Cluster has not run Setup New Cluster. | G2: complete node/service setup first. |
+| `8091` reachable, yet SDK times out on KV | Port 11210/11207, advertised addresses, or NAT mismatch. | G1: check post-bootstrap endpoints, Docker network, and firewalls. |
+| App in container, `couchbase://127.0.0.1` fails | `localhost` resolves to the app container itself. | G1: use service DNS/alternate addresses matching topology. |
+| Capella times out even with valid credentials | App egress IP not allowed, entry not Active, or DNS SRV/TLS blocked. | G1: test from the app runtime and verify Capella Connect. |
+| `SSLHandshakeException` | Wrong scheme, certificate/hostname/trust store/TLS proxy issue. | G1: configure valid TLS; never disable verification. |
+| `AuthenticationFailureException` | Wrong username/password or Capella Console login used instead of cluster credential. | G1: verify secret and right account. |
+| `CollectionNotFoundException` | Wrong `commerce.orders`, manifest not synced, or Server lacks feature support. | G3: check bucket/scopes API and mapping. |
+| SDK `exists` succeeds and returns `false` | `order::demo-1001` absent, deleted/expired, or wrong collection. | G4/G7: re-seed in lab; do not blame Data Service. |
+| KV PASS, SQL++ returns 403 | User lacks Query Select, or edition/role unsupported. | G5: check RBAC per operation type. |
+| SQL++ `USE KEYS` PASS, `WHERE status` fails | Missing/offline index, predicate mismatch, or Index Service unready. | G6: inspect `system:indexes`, Indexes UI, and `EXPLAIN`. |
+| Query runs yet misses recent mutation | Index updates asynchronously; chosen scan consistency insufficient. | G7: consider `REQUEST_PLUS`/mutation tokens and check data. |
+| Manual SQL++ finds rows, repository derived query returns empty | `_class` metadata/mapping differs, wrong collection, or consistency. | G7: save a test entity via repository and inspect actual SQL++. |
+| Single-node test env fails replica/durability | Topology/replicas cannot satisfy feature requirements. | G8: use a multi-node cluster for durability/HA tests. |
+| `NoSuchMethodError` after dependency change | Resolved Spring Data/Java SDK/Framework versions inconsistent. | G0: check `dependencyInsight`, BOM, and overrides. |
+| `ping` shows endpoints healthy, yet queries still fail | `ping` does not test SQL++ permissions/indexes/data. | G5–G7: run real operations using the app user. |
+| All tests time out together | Missing preflight or job runs before cluster/seed are ready. | Fail fast with evidence-based gates; bound retries. |
 
-**Chẩn đoán theo lớp:** xác định loại thao tác đang lỗi → kiểm tra connection/credentials → service → bucket/scope/collection → role → index → dữ liệu/mapping → feature-specific topology. Không tăng mọi timeout lên mức rất lớn để che đi lỗi thiếu quyền hoặc thiếu index.
+**Layered diagnosis:** identify the failing operation type → check connectivity/credentials → services → bucket/scope/collection → roles → indexes → data/mapping → feature-specific topology. Never inflate every timeout to huge values to mask missing permissions or missing indexes.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-### Bài 1 — Container Up có phải READY?
+### Exercise 1 — Does Container Up Equal READY?
 
-Docker báo `couchbase-lab` đang running và cổng 8091 mở. Nhưng Java SDK `get` timeout. Hãy chỉ ra những gate chưa được chứng minh.
+Docker reports `couchbase-lab` is running and port 8091 is open, yet Java SDK `get` times out. List the gates that are not yet proven.
 
-**Gợi ý đáp án:** G1 (tuyến KV 11210, advertised address, auth), G2 (cluster/services đã thiết lập), G3 (bucket/collection), G4 (thao tác KV). `docker ps` chỉ chứng minh tiến trình container tồn tại.
+**Suggested answer:** G1 (KV path 11210, advertised address, auth), G2 (cluster/services initialized), G3 (bucket/collection), and G4 (KV operation). `docker ps` only proves the container process exists.
 
-### Bài 2 — `waitUntilReady` PASS nhưng repository query FAIL
+### Exercise 2 — `waitUntilReady` Passes, Repository Query Fails
 
-`bucket.waitUntilReady` không báo lỗi, `findById` trả về entity, còn `findByStatus` báo không có index. Có nên thay Java SDK?
+`bucket.waitUntilReady` succeeds and `findById` returns an entity, while `findByStatus` reports no index. Should you change the Java SDK?
 
-**Gợi ý đáp án:** Chưa. G4 đã có bằng chứng PASS, nhưng G5/G6 chưa hoàn tất. Kiểm tra Query/Index Service, role Query Select, index online và câu SQL++ repository sinh. Thay SDK không tự tạo index.
+**Suggested answer:** No. G4 already passed, whereas G5/G6 are incomplete. Check Query/Index Services, Query Select role, online index, and the SQL++ generated by the repository. Swapping the SDK will not create an index.
 
-### Bài 3 — Data seed có bốn document nhưng JUnit FAIL
+### Exercise 3 — Seed Has Four Documents, Yet JUnit Fails
 
-Documents Workbench cho thấy `order::demo-1001` có `status = PAID` do một bài sửa trước đó. `CouchbaseReadinessTest` kỳ vọng `NEW` và fail. Đây là lỗi kết nối?
+Documents Workbench shows `order::demo-1001` has `status = PAID` from an earlier edit exercise. `CouchbaseReadinessTest` expects `NEW` and fails. Is this a connection failure?
 
-**Gợi ý đáp án:** Không; đây là **G7 data fixture mismatch**. Trả dữ liệu lab về trạng thái seed bằng quy trình có kiểm soát, hoặc dùng fixture cô lập theo test run. Không sửa kỳ vọng thành một giá trị tùy ý chỉ để test xanh.
+**Suggested answer:** No; this is a **G7 data fixture mismatch**. Restore lab data to the seed state through a controlled process, or isolate fixtures per test run. Do not change assertions to arbitrary values just to turn tests green.
 
-### Bài 4 — Query System Catalog không đọc được
+### Exercise 4 — Unable to Read System Catalog
 
-Ứng dụng Enterprise/Capella có Query Select và `SELECT ... WHERE status` chạy, nhưng user không thể đọc `system:indexes`. Có nên cấp toàn quyền admin cho app?
+An Enterprise/Capella app has Query Select and `SELECT ... WHERE status` works, yet the user cannot query `system:indexes`. Should you grant full admin to the app?
 
-**Gợi ý đáp án:** Không. System catalog có quyền truy cập riêng; dùng danh tính provisioning/quan sát có quyền phù hợp để kiểm tra index, tách với runtime user. G6 có thể được xác minh bằng UI/admin và query thực của app user.
+**Suggested answer:** No. System catalogs have separate permissions; use a provisioning/observability identity with appropriate privileges to inspect indexes, separate from the runtime user. G6 can be verified via UI/admin plus actual queries run by the app user.
 
-### Bài 5 — Capella đã cho phép IP laptop
+### Exercise 5 — Capella Already Allows Laptop IP
 
-Developer kết nối Capella trên máy cá nhân thành công; GitHub Actions/cloud CI job không kết nối được. Vì sao?
+A developer connects to Capella from their laptop successfully, while a GitHub Actions/cloud CI job cannot connect. Why?
 
-**Gợi ý đáp án:** CI có **public egress/NAT IP khác laptop**; có thể cần rule Allowed IP riêng hoặc private connectivity. Cần kiểm tra DNS SRV, TLS và credentials từ chính CI runner, không suy từ máy cá nhân.
+**Suggested answer:** CI has a **different public egress/NAT IP from the laptop**; it may need its own Allowed IP rule or private connectivity. Check DNS SRV, TLS, and credentials from the CI runner itself rather than extrapolating from a personal laptop.
 
-### Bài 6 — Tại sao không dùng phép query nặng trong liveness?
+### Exercise 6 — Why Not Put Heavy Queries in Liveness Probes?
 
-Một Kubernetes liveness probe chạy SQL++ aggregate mỗi vài giây. Khi Query Service chậm, toàn bộ pod bị restart rồi query lặp lại. Thiết kế lại thế nào?
+A Kubernetes liveness probe runs an aggregate SQL++ query every few seconds. When Query Service slows down, all pods restart and immediately repeat the query. How should you redesign it?
 
-**Gợi ý đáp án:** Liveness nên phản ánh tình trạng tiến trình, không buộc database luôn khỏe. Readiness có thể phản ánh khả năng phục vụ với timeout và caching phù hợp; kiểm tra schema/index/aggregate nặng chuyển sang preflight/monitor riêng. Dùng backoff và tránh hiệu ứng restart hàng loạt.
+**Suggested answer:** Liveness should reflect process health, not require the database to stay healthy at all times. Readiness can reflect serving capability with proper timeouts and caching; move heavy schema/index/aggregate checks to preflight or an independent monitor. Use backoff and avoid cascading restart loops.
 
-## 12. Checklist GO / NO-GO trước khi chạy app và test
+## 12. GO / NO-GO Checklist Before Running Apps and Tests
 
-### GO — Bắt buộc theo phạm vi
+### GO — Mandatory Within Scope
 
-- [ ] **G0:** Đúng profile/môi trường; Spring Boot, Java SDK, Server versions và Gradle wrapper đã được đối chiếu.
-- [ ] **G1:** Connection string khớp host/container/Capella; DNS/TCP/TLS/credentials chạy từ **chính nơi app chạy**.
-- [ ] **G2:** Cluster healthy, Data Service có; Query/Index có khi bài cần.
-- [ ] **G3:** Bucket/scope/collection đã tạo, manifest đồng bộ, không có lỗi permission ở tài nguyên đích.
-- [ ] **G4:** KV đọc `order::demo-1001` qua app user thành công.
-- [ ] **G5:** Nếu dùng SQL++, query `USE KEYS` bằng account runtime thành công.
-- [ ] **G6:** Nếu dùng derived query theo thuộc tính, index đúng đã online và `EXPLAIN` được xác minh.
-- [ ] **G7:** Dữ liệu seed có ID/kiểu/giá trị kỳ vọng; Spring Data mapping không bị nhầm `_default`/`_class`.
-- [ ] **G8:** Nếu có transaction/TTL/CAS/durability/reactive, thêm gate và test chuyên biệt phù hợp với topology.
-- [ ] Kết quả PASS/FAIL/NOT RUN, thời điểm, phiên bản và bằng chứng được lưu **không chứa secret**.
+- [ ] **G0:** Right profile/environment; Spring Boot, Java SDK, Server versions, and Gradle wrapper cross-checked.
+- [ ] **G1:** Connection string matches host/container/Capella; DNS/TCP/TLS/credentials tested from the **exact place the app runs**.
+- [ ] **G2:** Cluster is healthy, Data Service present; Query/Index present when needed by the exercise.
+- [ ] **G3:** Bucket/scope/collection created, manifest synced, no permission errors on target resources.
+- [ ] **G4:** KV read of `order::demo-1001` via the app user succeeds.
+- [ ] **G5:** If using SQL++, `USE KEYS` query via the runtime account succeeds.
+- [ ] **G6:** If using attribute-based derived queries, matching index is online and `EXPLAIN` verified.
+- [ ] **G7:** Seed data has expected IDs/types/values; Spring Data mapping does not mismatch `_default`/`_class`.
+- [ ] **G8:** If using transactions/TTL/CAS/durability/reactive, added matching feature gates and topology-appropriate tests.
+- [ ] Recorded PASS/FAIL/NOT RUN status, timestamp, versions, and **secret-free** evidence.
 
-### NO-GO — Dừng bài test phụ thuộc khi
+### NO-GO — Halt Dependent Tests When
 
-- Một gate **bắt buộc** chưa thể chứng minh hoặc đang FAIL.
-- Không chắc mình đang trỏ tới lab/staging hay production; mọi phép mutation phải tạm dừng.
-- Cluster đang rebalance/nâng cấp khiến kết quả không ổn định hoặc tài nguyên vượt quota.
-- Test cần SQL++/index nhưng chỉ KV hoạt động, hoặc user runtime không có role.
-- Test cần replica/durability/transaction nhưng topology single-node không đáp ứng.
+- Any **mandatory** gate cannot be verified or is FAILING.
+- You are unsure whether you are pointing at lab/staging vs. production; halt all mutations immediately.
+- The cluster is rebalancing/upgrading, causing unstable results or resource quota pressure.
+- Tests require SQL++/indexes while only KV works, or the runtime user lacks the required roles.
+- Tests require replicas/durability/transactions that a single-node topology cannot satisfy.
 
-**Định nghĩa “READY”:** Chỉ công bố **“READY cho KV”**, **“READY cho SQL++”** hoặc **“READY cho transaction”** khi đúng các gate của phạm vi đó đã PASS. Không có nhãn READY chung cho mọi tính năng của Couchbase.
+**Definition of "READY":** Only declare **"READY for KV," "READY for SQL++,"** or **"READY for transactions"** once the exact gates for that scope have PASSED. There is no single blanket READY label covering all Couchbase features.
 
-### Tài liệu tham khảo chính thức
+### Official Documentation References
 
 1. [Couchbase Java SDK — Managing Connections / waitUntilReady](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 2. [Couchbase Java SDK — Health Check (Ping, Diagnostics)](https://docs.couchbase.com/java-sdk/current/howtos/health-check.html).
@@ -677,4 +677,4 @@ Một Kubernetes liveness probe chạy SQL++ aggregate mỗi vài giây. Khi Que
 11. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 12. [Gradle — Dependency Insight](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html).
 
-**Kết luận:** Chạy ứng dụng Spring Data Couchbase sau khi có bằng chứng **network và TLS đúng**, **Server và bucket/collection đã sẵn sàng**, **tài khoản ứng dụng được phép truy cập**, và **KV/SQL++/index phục vụ đúng nhu cầu**. Một bộ gate rõ ràng giúp phát hiện lỗi hạ tầng sớm, bảo vệ dữ liệu test và giảm việc chẩn đoán nhầm lỗi repository, `CouchbaseTemplate` hoặc reactive thành lỗi dependency.
+**Conclusion:** Launch your Spring Data Couchbase application after proving **networking and TLS are right**, **Server and bucket/collection are ready**, **the application user is authorized**, and **KV/SQL++/indexes serve the actual requirements**. A clear gate checklist catches infrastructure issues early, protects test data, and avoids misdiagnosing repository, `CouchbaseTemplate`, or reactive issues as dependency bugs.

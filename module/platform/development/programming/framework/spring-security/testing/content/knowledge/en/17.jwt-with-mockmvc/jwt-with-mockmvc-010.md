@@ -1,43 +1,43 @@
-# Mock `JwtDecoder` để kiểm thử bearer token với MockMvc
+# Mocking `JwtDecoder` to Test Bearer Tokens with MockMvc
 
-Trong ứng dụng Servlet dùng Spring Security OAuth2 Resource Server, một request có header `Authorization: Bearer ...` phải đi qua bước đọc bearer token, giải mã/xác thực JWT, chuyển claims thành `Authentication` rồi mới được phân quyền. Khi viết test, đôi lúc ta muốn **giữ nguyên đường xử lý HTTP và security filter thật**, nhưng quyết định trước việc giải mã token sẽ thành công hay thất bại. Kỹ thuật phù hợp là **mock bean `JwtDecoder`**.
+In a Servlet application using Spring Security OAuth2 Resource Server, a request with an `Authorization: Bearer ...` header must pass through bearer token extraction, JWT decoding/validation, and claim-to-`Authentication` conversion before authorization runs. When writing tests, we sometimes want to **keep the real HTTP processing and security filter chain intact**, while pre-determining whether token decoding succeeds or fails. The right technique is **mocking the `JwtDecoder` bean**.
 
-Đây là một tình huống thực tế của module **`SPRING_SECURITY_TESTING`**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive, sử dụng MockMvc, WebTestClient, SecurityContext và các dạng JWT/OAuth2/OIDC giả lập. Bài này tập trung vào **Servlet + MockMvc + JWT Resource Server**; phần Reactive chỉ được so sánh ở cuối để tránh nhầm hai API.
+This is a practical scenario in the **`SPRING_SECURITY_TESTING`** module: verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications using MockMvc, WebTestClient, SecurityContext, and mock JWT/OAuth2/OIDC utilities. This lesson focuses on **Servlet + MockMvc + JWT Resource Server**; Reactive equivalents are compared only at the end to prevent mixing the two APIs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Gửi một bearer token qua header HTTP trong `MockMvc`, để `BearerTokenAuthenticationFilter` trích xuất token như request thực tế.
-- Cho `JwtDecoder.decode(rawToken)` trả về `Jwt` có claims định trước, hoặc ném lỗi giải mã.
-- Kiểm tra `200 OK`, `401 Unauthorized`, `403 Forbidden` theo kết quả xác thực và quyền.
-- Chứng minh bằng Mockito rằng request đã gọi decoder với **đúng chuỗi bearer token**, đồng thời phân biệt rõ kiểm thử này với `.with(jwt())` hoặc `@WithMockUser`.
-- Xác định ranh giới: mock decoder **không** chứng minh chữ ký số, hạn dùng, issuer hoặc audience đã được kiểm tra bằng bộ giải mã thật.
+- Send a bearer token in an HTTP header via `MockMvc` so `BearerTokenAuthenticationFilter` extracts it just like in a real request.
+- Have `JwtDecoder.decode(rawToken)` return a `Jwt` with predetermined claims or throw a decoding exception.
+- Verify `200 OK`, `401 Unauthorized`, and `403 Forbidden` based on authentication and authorization outcomes.
+- Prove with Mockito that the request invoked the decoder with the **exact bearer token string**, while clearly distinguishing this test from `.with(jwt())` or `@WithMockUser`.
+- Identify the boundary: mocking the decoder does **not** prove cryptographic signatures, expiration, issuer, or audience were verified by a real decoder.
 
-## 1. Đặt mock ở đúng vị trí trong chuỗi bảo mật
+## 1. Placing the Mock at the Right Spot in the Security Chain
 
-Một request đến endpoint `GET /api/me` với header bearer được Spring Security xử lý về cơ bản theo chuỗi:
+A request to `GET /api/me` with a bearer header is essentially processed by Spring Security along this chain:
 
 ```mermaid
 flowchart TD
     A["MockMvc: GET /api/me"] --> B["Spring Security FilterChain"]
     B --> C["BearerTokenAuthenticationFilter"]
-    C --> D{"Tìm thấy bearer token?"}
-    D -->|Không| E["Không tạo xác thực từ bearer"]
-    E --> F["AuthorizationFilter chặn endpoint cần đăng nhập"]
+    C --> D{"Bearer token found?"}
+    D -->|No| E["No bearer authentication created"]
+    E --> F["AuthorizationFilter blocks protected endpoint"]
     F --> G["AuthenticationEntryPoint: 401"]
-    D -->|Có| H["BearerTokenAuthenticationToken"]
+    D -->|Yes| H["BearerTokenAuthenticationToken"]
     H --> I["JwtAuthenticationProvider"]
     I --> J["JwtDecoder.decode(rawToken)"]
-    J -->|Jwt hợp lệ do mock trả về| K["JwtAuthenticationConverter"]
+    J -->|Valid Jwt returned by mock| K["JwtAuthenticationConverter"]
     K --> L["JwtAuthenticationToken + authorities"]
-    L --> M{"Đủ quyền?"}
-    M -->|Có| N["Controller: 200"]
-    M -->|Không| O["AccessDeniedHandler: 403"]
+    L --> M{"Sufficient authorities?"}
+    M -->|Yes| N["Controller: 200"]
+    M -->|No| O["AccessDeniedHandler: 403"]
     J -->|BadJwtException| P["invalid_token: 401"]
 ```
 
-Trong test đang xét, **chỉ `JwtDecoder` là mock**. `MockMvc` vẫn thực hiện request qua filter chain mà Spring Boot tích hợp; `BearerTokenAuthenticationFilter` vẫn đọc header; `JwtAuthenticationProvider` vẫn gọi decoder; `JwtAuthenticationConverter` vẫn sinh `JwtAuthenticationToken`; còn authorization vẫn kiểm tra authorities theo cấu hình của ứng dụng.
+In this test, **only `JwtDecoder` is mocked**. `MockMvc` still sends the request through the Spring Boot–integrated filter chain; `BearerTokenAuthenticationFilter` still reads the header; `JwtAuthenticationProvider` still calls the decoder; `JwtAuthenticationConverter` still builds `JwtAuthenticationToken`; and authorization still checks authorities per the application's configuration.
 
-Lời gọi có ý nghĩa trung tâm:
+The central call is:
 
 ```java
 when(jwtDecoder.decode("token-read"))
@@ -50,11 +50,11 @@ mockMvc.perform(get("/api/me")
 verify(jwtDecoder).decode("token-read");
 ```
 
-Giá trị `token-read` ở đây là chuỗi thử nghiệm đại diện cho bearer token; vì decoder đã bị mock, nó **không phải JWT ba phần có chữ ký hợp lệ**. Nó vẫn được bearer resolver đọc từ header và chuyển tới decoder. Nếu dùng decoder thật, chuỗi này sẽ không vượt qua kiểm tra cú pháp và chữ ký JWT.
+Here, `token-read` is a test string representing a bearer token; because the decoder is mocked, it is **not a three-part JWT with a valid signature**. It is still read from the header by the bearer resolver and passed to the decoder. With a real decoder, this string would fail JWT syntax and signature checks.
 
-### Phân biệt với `.with(jwt())`
+### Distinguishing from `.with(jwt())`
 
-`spring-security-test` cũng cung cấp `SecurityMockMvcRequestPostProcessors.jwt()`:
+`spring-security-test` also provides `SecurityMockMvcRequestPostProcessors.jwt()`:
 
 ```java
 mockMvc.perform(get("/api/me").with(jwt()
@@ -63,27 +63,27 @@ mockMvc.perform(get("/api/me").with(jwt()
         .andExpect(status().isOk());
 ```
 
-Với `.with(jwt())`, test post-processor chuẩn bị sẵn `JwtAuthenticationToken` trong security context của request. Đây là cách nhanh để kiểm tra **ủy quyền khi đã có danh tính JWT**. Nó không cần gửi header `Authorization: Bearer ...`, không gọi `JwtDecoder.decode()` và không chứng minh bearer resolver hoạt động. Ngược lại, mock `JwtDecoder` rồi gửi header bearer sẽ đi qua phần trích xuất token và authentication provider trong filter chain.
+With `.with(jwt())`, the test post-processor prepares a `JwtAuthenticationToken` directly in the request's security context. This is a fast way to test **authorization once a JWT identity already exists**. It does not require sending an `Authorization: Bearer ...` header, does not invoke `JwtDecoder.decode()`, and does not prove the bearer resolver works. Conversely, mocking `JwtDecoder` and sending a bearer header exercises token extraction and the authentication provider in the filter chain.
 
-| Cách tạo request test | Có header bearer? | `JwtDecoder.decode()` có được gọi? | Kiểm chứng được gì? |
+| How the test request is built | Bearer header present? | Is `JwtDecoder.decode()` called? | What is verified? |
 | --- | --- | --- | --- |
-| `.with(jwt())` | Không cần | Không | Principal/claims/authorities giả lập và phân quyền endpoint |
-| `.with(user("alice"))` hoặc `@WithMockUser` | Không cần | Không | Phân quyền với `UsernamePasswordAuthenticationToken` giả lập |
-| `Authorization: Bearer token-read` + mock `JwtDecoder` | Có | Có, nếu filter chain Resource Server phù hợp chạy | Bearer extraction, provider, chuyển claims thành authority, kết quả HTTP |
-| `Authorization: Bearer <JWT thật>` + decoder thật | Có | Có | Đường tích hợp thực hơn, bao gồm validation được cấu hình trong decoder |
+| `.with(jwt())` | Not needed | No | Mock principal/claims/authorities and endpoint authorization |
+| `.with(user("alice"))` or `@WithMockUser` | Not needed | No | Authorization with a mock `UsernamePasswordAuthenticationToken` |
+| `Authorization: Bearer token-read` + mock `JwtDecoder` | Yes | Yes, if the matching Resource Server filter chain runs | Bearer extraction, provider, claim-to-authority conversion, HTTP outcome |
+| `Authorization: Bearer <real JWT>` + real decoder | Yes | Yes | Deeper integration path, including validators configured on the decoder |
 
-Phân biệt này đặc biệt quan trọng nếu mục tiêu test là **“request có thực sự lấy được bearer token và chuyển raw token sang `JwtDecoder` không?”**. Dùng `jwt()` để chứng minh điều đó sẽ tạo ra kết quả dương tính giả về phạm vi đã kiểm tra.
+This distinction is especially critical when the test goal is **"does the request actually extract the bearer token and pass the raw token to `JwtDecoder`?"**. Using `jwt()` to prove that yields a false positive regarding test coverage.
 
-## 2. Cấu hình ứng dụng Servlet cần kiểm tra
+## 2. Configuring the Servlet Application Under Test
 
-Ví dụ sau giả định Java 17+, Spring Boot 3.x, Spring Security 6.x và các dependency `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-test` và `spring-security-test`. Với Spring Boot/Spring Security phiên bản khác, điều chỉnh package import và cấu hình theo phiên bản dự án.
+The examples below assume Java 17+, Spring Boot 3.x, Spring Security 6.x, and the dependencies `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-test`, and `spring-security-test`. For other Spring Boot/Spring Security versions, adjust package imports and configuration accordingly.
 
-Ứng dụng có hai endpoint:
+The application exposes two endpoints:
 
-1. `GET /api/me`: mọi bearer token đã xác thực đều được truy cập.
-2. `GET /api/reports/monthly`: phải có authority `SCOPE_reports.read`.
+1. `GET /api/me`: accessible to any authenticated bearer token.
+2. `GET /api/reports/monthly`: requires the `SCOPE_reports.read` authority.
 
-Trong các đoạn mã sau, đặt lớp ứng dụng, cấu hình bảo mật và controller cùng package được Spring Boot quét, mỗi `public class` ở file Java phù hợp.
+In the snippets below, place the application class, security configuration, and controller in packages scanned by Spring Boot, with each `public class` in its own Java file.
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -124,9 +124,9 @@ class JwtApiSecurityConfig {
 }
 ```
 
-`securityMatcher("/api/**")` giới hạn filter chain trong ví dụ cho các URL `/api/**`. Nếu ứng dụng còn các URL khác cần bảo vệ, phải có filter chain phù hợp cho chúng; ví dụ này chỉ trình bày phần API JWT đang được kiểm thử.
+`securityMatcher("/api/**")` scopes this example's filter chain to `/api/**` URLs. If the application has other URLs requiring protection, define appropriate filter chains for them; this example shows only the JWT API portion under test.
 
-`JwtApiSecurityConfig` không tạo `JwtDecoder` để tránh gắn test vào một JWK Set URL hoặc Identity Provider bên ngoài. **Trong production**, ứng dụng phải cấu hình decoder thật (chẳng hạn thông qua `issuer-uri`/`jwk-set-uri` hoặc bean `JwtDecoder` đáng tin cậy). **Trong bài test**, ta cung cấp bean decoder giả bằng một `@TestConfiguration`.
+`JwtApiSecurityConfig` omits creating a `JwtDecoder` to avoid tying tests to an external JWK Set URL or Identity Provider. **In production**, the application must configure a real decoder (such as via `issuer-uri`/`jwk-set-uri` or a trusted `JwtDecoder` bean). **In tests**, we supply a mock decoder bean using a `@TestConfiguration`.
 
 ```java
 import java.util.Map;
@@ -157,11 +157,11 @@ class JwtApiController {
 }
 ```
 
-Controller cố ý nhận `Authentication` rồi truy cập thông tin từ `JwtAuthenticationToken` để test xác nhận rằng request đã thực sự được resource server chuyển thành danh tính JWT. Với default converter, `Authentication#getName()` thường lấy từ claim `sub`, còn `scope: "reports.read"` sẽ trở thành authority `SCOPE_reports.read`.
+The controller intentionally accepts `Authentication` and reads details from `JwtAuthenticationToken` so tests confirm the resource server actually converted the request into a JWT identity. With the default converter, `Authentication#getName()` typically comes from `sub`, while `scope: "reports.read"` becomes the `SCOPE_reports.read` authority.
 
-## 3. Chuẩn bị `@SpringBootTest` và mock bean `JwtDecoder`
+## 3. Setting Up `@SpringBootTest` and Mocking the `JwtDecoder` Bean
 
-Lựa chọn dưới đây dùng `@TestConfiguration` kết hợp Mockito để tránh phụ thuộc vào cơ chế đăng ký mock bean của từng phiên bản Spring Boot. `@SpringBootTest` nạp application context, còn `@AutoConfigureMockMvc` cho phép request qua security filter chain:
+The option below uses `@TestConfiguration` combined with Mockito to avoid depending on mock-bean registration mechanisms that vary across Spring Boot versions. `@SpringBootTest` loads the application context, and `@AutoConfigureMockMvc` routes requests through the security filter chain:
 
 ```java
 import java.time.Instant;
@@ -311,17 +311,17 @@ class JwtDecoderMvcTest {
 }
 ```
 
-Lưu ý về cách tổ chức test:
+Notes on test organization:
 
-- `MockDecoderConfiguration` tạo duy nhất một bean `JwtDecoder` là Mockito mock; `@Primary` bảo đảm ưu tiên bean này nếu trong cấu hình mẫu xuất hiện thêm bean cùng loại. Nếu production config có nhiều bean riêng biệt, qualifier hoặc wiring có thể cần điều chỉnh.
-- `reset(jwtDecoder)` ở `@BeforeEach` xóa stub và lịch sử lời gọi giữa các ca test dùng chung Spring application context. Không nên reset bean đang được dùng đồng thời bởi các test chạy song song.
-- Hàm `decodedJwt(...)` tạo **giá trị đầu ra giả lập của decoder**, không tạo token đã ký. Header `alg: RS256` chỉ là metadata trong đối tượng `Jwt`; không có thao tác ký hoặc kiểm chứng mật mã nào được thực hiện.
-- `@AutoConfigureMockMvc` mặc định đăng ký các filter của ứng dụng. Nếu cấu hình test chủ động tắt filter (`addFilters = false`), kết quả không còn chứng minh BearerTokenAuthenticationFilter/authorization đang chạy.
-- Ví dụ không cần network, không gọi OAuth2 Authorization Server, OIDC Provider hoặc JWK Set endpoint. Mọi nhánh thành công/thất bại đều do stub của `JwtDecoder` điều khiển.
+- `MockDecoderConfiguration` creates a single `JwtDecoder` bean as a Mockito mock; `@Primary` ensures it takes precedence if another bean of the same type exists in the sample configuration. If production configuration has multiple distinct beans, qualifiers or wiring may need adjustment.
+- `reset(jwtDecoder)` in `@BeforeEach` clears stubs and invocation history between test cases sharing the Spring application context. Avoid resetting beans shared concurrently by parallel tests.
+- `decodedJwt(...)` constructs a **mock decoder output**, not a signed token. The `alg: RS256` header is merely metadata on the `Jwt` object; no signing or cryptographic verification takes place.
+- `@AutoConfigureMockMvc` registers the application's filters by default. If a test configuration explicitly disables filters (`addFilters = false`), results no longer prove `BearerTokenAuthenticationFilter`/authorization ran.
+- The example requires no network access and calls no OAuth2 Authorization Server, OIDC Provider, or JWK Set endpoint. All success and failure branches are controlled by `JwtDecoder` stubs.
 
-### Bản dùng `@MockitoBean` khi framework hỗ trợ
+### Using `@MockitoBean` Where Supported by the Framework
 
-Trong Spring Framework 6.2 và Spring Boot tương thích, có thể thay `@TestConfiguration` tạo mock bằng annotation `@MockitoBean` của Spring Test:
+In Spring Framework 6.2 and compatible Spring Boot versions, you can replace the mock-creating `@TestConfiguration` with Spring Test's `@MockitoBean` annotation:
 
 ```java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -330,29 +330,29 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 JwtDecoder jwtDecoder;
 ```
 
-Chỉ chọn **một cách đăng ký mock bean** trong cùng một test. Không dùng đồng thời `@MockitoBean` và bean Mockito từ `@TestConfiguration` nếu không có lý do rõ ràng, vì dễ tạo nhiều bean hoặc làm khó xác định bean mà filter chain thực sự sử dụng. Với Spring Boot 3.x đời cũ, `@MockBean` tồn tại trong `org.springframework.boot.test.mock.mockito`, nhưng API và chính sách deprecation thay đổi theo phiên bản.
+Choose **only one mock-bean registration mechanism** per test. Never mix `@MockitoBean` and a Mockito bean from `@TestConfiguration` without a clear reason, as it can create duplicate beans or make it ambiguous which bean the filter chain actually uses. In older Spring Boot 3.x releases, `@MockBean` lives in `org.springframework.boot.test.mock.mockito`, though APIs and deprecation policies vary by version.
 
-## 4. Đọc kỹ từng kết quả HTTP
+## 4. Reading Each HTTP Outcome Carefully
 
-Các tình huống ở ví dụ trên giúp phân biệt **không có token**, **token bị decoder từ chối**, **token hợp lệ nhưng thiếu quyền**, và **token được chấp nhận có đủ quyền**.
+The scenarios above distinguish **missing token**, **token rejected by decoder**, **valid token missing permissions**, and **accepted token with sufficient permissions**.
 
-| Request tới `/api/...` | Hành vi của `JwtDecoder` | HTTP mong đợi | Bản chất kết quả |
+| Request to `/api/...` | `JwtDecoder` behavior | Expected HTTP | Nature of result |
 | --- | --- | --- | --- |
-| Không có `Authorization` | Không được gọi | `401 Unauthorized` | Không có danh tính cho URL yêu cầu xác thực |
-| `Bearer token-invalid` | Ném `BadJwtException` | `401 Unauthorized` | Bearer token bị từ chối khi authentication |
-| `Bearer token-no-scope` | Trả `Jwt` với `scope=profile` | `403 Forbidden` | Đã xác thực nhưng thiếu `SCOPE_reports.read` |
-| `Bearer token-reports` | Trả `Jwt` với `scope=reports.read` | `200 OK` | Đã xác thực và đủ quyền |
-| `Bearer token-profile` tới `/api/me` | Trả `Jwt` với `scope=profile` | `200 OK` | Endpoint chỉ yêu cầu authenticated |
+| No `Authorization` header | Not called | `401 Unauthorized` | No identity for a URL requiring authentication |
+| `Bearer token-invalid` | Throws `BadJwtException` | `401 Unauthorized` | Bearer token rejected during authentication |
+| `Bearer token-no-scope` | Returns `Jwt` with `scope=profile` | `403 Forbidden` | Authenticated, but missing `SCOPE_reports.read` |
+| `Bearer token-reports` | Returns `Jwt` with `scope=reports.read` | `200 OK` | Authenticated with sufficient permission |
+| `Bearer token-profile` to `/api/me` | Returns `Jwt` with `scope=profile` | `200 OK` | Endpoint only requires authenticated |
 
-**401** và **403** là hai nhánh khác nhau trong pipeline. Khi decoder ném `BadJwtException`, `JwtAuthenticationProvider` coi token không hợp lệ và resource server dùng bearer entry point để phản hồi 401. Nếu decoder trả về Jwt có danh tính hợp lệ nhưng không có authority cần thiết, authorization sẽ chặn bằng 403.
+**401** and **403** represent two distinct branches in the pipeline. When the decoder throws `BadJwtException`, `JwtAuthenticationProvider` treats the token as invalid and the resource server uses the bearer entry point to respond with 401. If the decoder returns a `Jwt` with a valid identity lacking the required authority, authorization blocks it with 403.
 
-`WWW-Authenticate` là header quan trọng của bearer authentication. Thiếu token thường có challenge `Bearer`; token không hợp lệ có thể có thêm `error="invalid_token"`. Nội dung cụ thể của header có thể thay đổi theo realm, exception message hoặc handler đã cấu hình. Test nên chỉ assert phần thực sự thuộc hợp đồng HTTP đang được kiểm thử; không cố định toàn bộ message nội bộ nếu ứng dụng không cam kết.
+`WWW-Authenticate` is an important header in bearer authentication. Missing tokens usually produce a `Bearer` challenge; invalid tokens may include `error="invalid_token"`. Exact header content can vary by realm, exception message, or configured handlers. Tests should assert only what belongs to the HTTP contract under test; avoid pinning entire internal error messages unless the application guarantees them.
 
-Không phải mọi `JwtException` đều mang ý nghĩa bearer token sai. Trong các phiên bản Spring Security thông dụng, `BadJwtException`/`JwtValidationException` được dịch sang lỗi token không hợp lệ; một số lỗi decoder khác có thể biểu thị lỗi dịch vụ xác thực hoặc cấu hình hạ tầng. Vì vậy không nên ném một `JwtException` bất kỳ rồi mặc định kỳ vọng 401. Muốn mô phỏng **JWT bị từ chối do validation**, dùng exception chuyên biệt thích hợp.
+Not every `JwtException` means an invalid bearer token. In common Spring Security versions, `BadJwtException`/`JwtValidationException` map to invalid-token errors; other decoder errors may indicate authentication service or infrastructure failures. Therefore, do not throw an arbitrary `JwtException` and assume `401`. To simulate a **JWT rejected by validation**, throw the appropriate specialized exception.
 
-## 5. Cách Spring Security chuyển claims thành authorities
+## 5. How Spring Security Converts Claims into Authorities
 
-Sau khi mock decoder trả `Jwt`, converter của resource server vẫn chạy. Với converter mặc định, các claim scope thường được đọc từ `scope` hoặc `scp`:
+After the mock decoder returns a `Jwt`, the resource server's converter still runs. With the default converter, scope claims are usually read from `scope` or `scp`:
 
 ```json
 {
@@ -363,7 +363,7 @@ Sau khi mock decoder trả `Jwt`, converter của resource server vẫn chạy. 
 }
 ```
 
-Kết quả mặc định có thể tương đương:
+The default result looks roughly like:
 
 ```text
 Authentication: JwtAuthenticationToken
@@ -373,18 +373,18 @@ Authorities:
   - SCOPE_reports.read
 ```
 
-Mặc định, converter tách chuỗi `scope` theo khoảng trắng và gắn tiền tố `SCOPE_` vào authority. Vì vậy cấu hình:
+By default, the converter splits the `scope` string on whitespace and prepends `SCOPE_` to each authority. Thus, the rule:
 
 ```java
 .requestMatchers("/api/reports/**")
 .hasAuthority("SCOPE_reports.read")
 ```
 
-phù hợp với `.claim("scope", "reports.read")` trong mock decoder. Ngược lại, `.hasRole("reports.read")` thường không tương đương vì `hasRole` tra cứu authority có tiền tố `ROLE_`.
+matches `.claim("scope", "reports.read")` in the mock decoder. Conversely, `.hasRole("reports.read")` does not match because `hasRole` looks for an authority prefixed with `ROLE_`.
 
-Nếu production dùng converter tùy chỉnh, ví dụ lấy quyền từ claim `permissions` hoặc `roles`, test mock decoder cần trả đúng cấu trúc claims theo hợp đồng của converter đó. Không nên thay test bằng `jwt().authorities(...)` nếu mục tiêu là chứng minh **converter thật** sinh ra quyền đúng từ token.
+If production uses a custom converter—for example, reading authorities from `permissions` or `roles` claims—the mock decoder tests must return the exact claim structure defined by that converter's contract. Do not replace the test with `jwt().authorities(...)` if the goal is proving the **real converter** derives the right authorities from the token.
 
-Ví dụ khi ứng dụng tự quy định claim `permissions` chứa danh sách chuỗi:
+Example when the application defines a `permissions` claim containing a list of strings:
 
 ```java
 JwtGrantedAuthoritiesConverter permissions =
@@ -400,7 +400,7 @@ http.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt ->
         jwt.jwtAuthenticationConverter(converter)));
 ```
 
-Khi đó rule `hasAuthority("reports:read")` có thể đi cùng:
+Then a rule `hasAuthority("reports:read")` pairs with:
 
 ```java
 Jwt custom = Jwt.withTokenValue("token-custom")
@@ -412,28 +412,28 @@ Jwt custom = Jwt.withTokenValue("token-custom")
 when(jwtDecoder.decode("token-custom")).thenReturn(custom);
 ```
 
-Ở ví dụ tùy biến, hãy đặt cấu hình converter trong đúng security chain thực tế. **Không tạo converter chỉ trong test** để làm ra một kết quả khác production. Có thể dùng test cho cả trường hợp scope đúng, scope trống, claim sai kiểu và tập nhiều authorities.
+In this customized setup, place the converter configuration in the real security chain. **Do not create a test-only converter** that behaves differently from production. Include tests for matching scopes, empty scopes, wrong claim types, and multiple authorities.
 
-## 6. Mock decoder giúp kiểm tra được điều gì, bỏ qua điều gì?
+## 6. What Mocking the Decoder Tests and What It Skips
 
-Khi một stub trả về `Jwt`, `JwtAuthenticationProvider` tin rằng kết quả này đã qua bước decode. Các validation vốn do decoder thực hiện sẽ không tự chạy lần nữa chỉ vì thuộc tính đó tồn tại trong `Jwt`.
+Once a stub returns a `Jwt`, `JwtAuthenticationProvider` assumes the result already passed decoding. Validations normally performed by the decoder do not re-run merely because those properties exist on the `Jwt`.
 
-| Phần hành vi | Test mock `JwtDecoder` có bao phủ? | Nên bổ sung test thế nào? |
+| Aspect of behavior | Covered by mocking `JwtDecoder`? | How to supplement tests |
 | --- | --- | --- |
-| Nhận header `Authorization: Bearer` | Có, khi dùng MockMvc + filter chain thật | Test token có/không có header; xác minh `decode(rawToken)` |
-| Gọi đúng bean `JwtDecoder` | Có | Mockito `verify(jwtDecoder).decode(...)` |
-| Mapping claims thành authorities | Có, nếu dùng converter thật | Trả `Jwt` với `scope`/`scp`/custom claims rồi assert 200/403 |
-| Authorization theo URL/method | Có | Test quyền được cấp và thiếu quyền |
-| Xác thực chữ ký số JWT | **Không** | Test decoder thật với khóa test/JWK test |
-| Validation `exp`/`nbf`, issuer, audience | **Không tự động** | Test `JwtDecoder` cùng validators thật |
-| JWK rotation, HTTP tới IdP/JWKS | **Không** | Test tích hợp riêng bằng JWKS server giả lập |
-| Session/OIDC login/browser redirect | Không thuộc test bearer resource server này | Test cơ chế `oauth2Login()`/OIDC riêng |
+| Accepting `Authorization: Bearer` header | Yes, when using MockMvc + real filter chain | Test with/without header; verify `decode(rawToken)` |
+| Invoking the right `JwtDecoder` bean | Yes | Mockito `verify(jwtDecoder).decode(...)` |
+| Mapping claims to authorities | Yes, when using the real converter | Return `Jwt` with `scope`/`scp`/custom claims and assert 200/403 |
+| URL/method authorization | Yes | Test granted and missing permissions |
+| Cryptographic JWT signature verification | **No** | Test a real decoder with test keys/test JWKs |
+| `exp`/`nbf`, issuer, audience validation | **Not automatically** | Test `JwtDecoder` with real validators |
+| JWK rotation, HTTP calls to IdP/JWKS | **No** | Separate integration tests with a mock JWKS server |
+| Session/OIDC login/browser redirects | Outside this bearer resource server test | Test `oauth2Login()`/OIDC separately |
 
-Ví dụ, nếu bạn đặt `expiresAt(Instant.now().minusSeconds(60))` vào đối tượng `Jwt` rồi buộc mock decoder **trả về** đối tượng đó, test không chứng minh hệ thống sẽ từ chối JWT hết hạn trong production. Để mô phỏng nhánh bị từ chối, cần khiến mock **ném exception tương ứng**; để kiểm chứng validator thật, cần dùng decoder thật.
+For instance, if you set `expiresAt(Instant.now().minusSeconds(60))` on the `Jwt` object and configure the mock decoder to **return** that object, the test does not prove the system rejects expired JWTs in production. To simulate the rejection branch, make the mock **throw the matching exception**; to verify the real validator, use a real decoder.
 
-### Kiểm thử expired token theo hai tầng
+### Two-Tier Expired Token Testing
 
-**Tầng filter/authorization bằng mock:** mong muốn kiểm tra ứng dụng phản ứng thế nào khi decoder kết luận token hết hạn:
+**Filter/authorization tier using a mock:** verify how the application responds when the decoder decides a token is expired:
 
 ```java
 when(jwtDecoder.decode("expired-token"))
@@ -447,55 +447,55 @@ mockMvc.perform(get("/api/me")
 verify(jwtDecoder).decode("expired-token");
 ```
 
-Test này chỉ mô phỏng **quyết định từ chối**. Muốn kiểm thử riêng validator hết hạn, hãy khởi tạo decoder thật với khóa test và `JwtTimestampValidator`, tạo JWT test có `exp` trong quá khứ rồi xác nhận `decode()` ném `JwtValidationException` hoặc exception tương ứng. Tương tự, kiểm tra issuer/audience bằng validators được cấu hình thật; việc gắn claim `iss` hoặc `aud` lên đối tượng `Jwt` mà Mockito trả về không thể thay thế kiểm chứng này.
+This test only simulates the **rejection decision**. To test the expiration validator itself, instantiate a real decoder with a test key and `JwtTimestampValidator`, craft a test JWT with a past `exp`, and confirm `decode()` throws `JwtValidationException` or the corresponding exception. Likewise, test issuer/audience using genuinely configured validators; attaching `iss` or `aud` claims to a `Jwt` returned by Mockito cannot replace that verification.
 
-## 7. Các lỗi thiết kế test thường gặp
+## 7. Common Test Design Mistakes
 
-### 7.1. Mock cả `SecurityFilterChain` hoặc bỏ filter
+### 7.1. Mocking `SecurityFilterChain` or Disabling Filters
 
-Nếu test tắt Spring Security filters, header bearer không đi qua `BearerTokenAuthenticationFilter`. Khi đó một response 200 có thể chỉ là controller đang được gọi trực tiếp. Giữ `@AutoConfigureMockMvc` với filter chain thật và xác minh `JwtDecoder.decode()` được gọi.
+If a test disables Spring Security filters, bearer headers never pass through `BearerTokenAuthenticationFilter`. A 200 response might simply mean the controller was called directly. Keep `@AutoConfigureMockMvc` with the real filter chain and verify `JwtDecoder.decode()` was invoked.
 
-### 7.2. Dùng `.with(jwt())` rồi `verify(decoder).decode(...)`
+### 7.2. Using `.with(jwt())` and Then Calling `verify(decoder).decode(...)`
 
-`jwt()` cung cấp sẵn authentication test. Không có bước lấy token từ header và decode tương ứng, nên assertion verify có thể thất bại dù endpoint trả 200. Nếu muốn kiểm chứng decoder, gửi header bearer thông thường.
+`jwt()` supplies test authentication directly. No token extraction from headers or decoding occurs, so `verify` assertions will fail even if the endpoint returns 200. To test the decoder, send a regular bearer header.
 
-### 7.3. Dùng `@WithMockUser` cho endpoint chỉ chấp nhận JWT
+### 7.3. Using `@WithMockUser` for Endpoints That Only Accept JWT
 
-`@WithMockUser` tạo user dạng username/password test principal, không tạo `JwtAuthenticationToken`. Nếu endpoint chỉ kiểm tra `authenticated()`, test đôi khi vẫn thành công, nhưng điều đó không phản ánh cơ chế JWT của API. Trường hợp controller cần `JwtAuthenticationToken`, kiểu principal còn có thể không phù hợp. Dùng request bearer + decoder mock để kiểm chứng flow thật.
+`@WithMockUser` creates a username/password-style test principal, not a `JwtAuthenticationToken`. If an endpoint only checks `authenticated()`, the test might still pass without reflecting the API's JWT mechanism. When a controller expects `JwtAuthenticationToken`, the principal type may not even match. Use a bearer request + mock decoder to test the real flow.
 
-### 7.4. Đặt authority sai tiền tố
+### 7.4. Getting Authority Prefixes Wrong
 
-`.claim("scope", "reports.read")` thường sinh `SCOPE_reports.read`. Test cấu hình `hasRole("reports.read")` sẽ tra cứu `ROLE_reports.read` và bị từ chối. Kiểm tra claim converter và rule authority trước khi kết luận decoder hoạt động sai.
+`.claim("scope", "reports.read")` normally yields `SCOPE_reports.read`. A rule configured with `hasRole("reports.read")` looks for `ROLE_reports.read` and denies access. Check the claim converter and authority rule before assuming the decoder failed.
 
-### 7.5. Chỉ assert HTTP status, không assert lời gọi decoder
+### 7.5. Asserting Only HTTP Status Without Verifying Decoder Calls
 
-Một test `401` khi thiếu header có thể PASS dù resource server không gọi decoder, vì client chưa có danh tính. Luôn thêm `verify(jwtDecoder).decode(expectedRawToken)` ở ca có bearer và `verifyNoInteractions(jwtDecoder)` ở ca không có bearer để bảo đảm ranh giới đang được kiểm tra.
+A `401` test when the header is missing can pass even if the resource server never reaches the decoder, because the client lacks an identity. Always add `verify(jwtDecoder).decode(expectedRawToken)` when a bearer header is sent and `verifyNoInteractions(jwtDecoder)` when it is absent to ensure the boundary is actually exercised.
 
-### 7.6. Nhầm lỗi authentication với lỗi kết nối IdP
+### 7.6. Confusing Authentication Errors with IdP Connection Failures
 
-Mockito có thể ném lỗi validator hoặc lỗi runtime tùy ý, nhưng production phân biệt token không hợp lệ với sự cố JWK/decoder. Khi đang mô phỏng chữ ký sai, dùng `BadJwtException` là phù hợp. Khi mô phỏng lỗi hạ tầng, cần nghiên cứu handler/error contract riêng; không mặc định mọi exception đều trả 401.
+Mockito can throw arbitrary validator or runtime errors, but production distinguishes invalid tokens from JWK/decoder outages. When simulating bad signatures, `BadJwtException` is appropriate. When simulating infrastructure errors, inspect your custom handlers and error contracts rather than assuming every exception returns 401.
 
-### 7.7. Bỏ qua CSRF khi mở rộng test sang POST
+### 7.7. Forgetting CSRF When Expanding Tests to POST
 
-Ví dụ hiện tại chỉ dùng GET. Một POST/PUT/DELETE có thể bị CSRF filter chặn nếu ứng dụng còn bật CSRF, kể cả khi bearer token được decode thành công. Cần phân biệt test token/authorization với test CSRF và cấu hình CSRF phù hợp mô hình xác thực (đặc biệt nếu ứng dụng cũng dùng cookie/session của browser). Không suy diễn rằng cứ dùng JWT là mặc nhiên không cần bảo vệ CSRF trong mọi kiến trúc.
+The examples above only use GET. A POST/PUT/DELETE request may be blocked by the CSRF filter if CSRF remains enabled in the application, even when the bearer token decodes cleanly. Distinguish token/authorization tests from CSRF tests and configure CSRF appropriately for your authentication model (especially if the app also serves browser cookies/sessions). Never assume using JWT automatically eliminates CSRF concerns in every architecture.
 
-### 7.8. Trộn nhiều cấu hình security chain
+### 7.8. Mixing Multiple Security Chain Configurations
 
-Ứng dụng có thể có nhiều `SecurityFilterChain` với `securityMatcher` và thứ tự riêng. Nếu URL test không được chain Resource Server xử lý, decoder có thể không được gọi. Xác nhận request dùng đúng route đang được bảo vệ, và không vô tình nạp cấu hình test thay thế chain production.
+An application may have multiple `SecurityFilterChain`s with distinct `securityMatcher`s and orders. If the test URL is not handled by the Resource Server chain, the decoder may never be called. Confirm the request hits the protected route and that test configuration does not accidentally replace the production chain.
 
-## 8. Khi nào nên dùng MockMvc và khi nào chuyển sang WebTestClient?
+## 8. When to Use MockMvc vs. WebTestClient?
 
-Phạm vi bài này là **Servlet + MockMvc**; pipeline dùng `BearerTokenAuthenticationFilter`, `JwtDecoder` và `JwtAuthenticationToken`. Với Spring WebFlux, các thành phần tương ứng là `AuthenticationWebFilter`/reactive security chain và `ReactiveJwtDecoder`; `WebTestClient` được dùng để gọi request. Không thể tiêm một bean `JwtDecoder` đồng bộ vào pipeline reactive rồi mặc định mong filter Reactive sử dụng nó.
+This lesson targets **Servlet + MockMvc**; the pipeline uses `BearerTokenAuthenticationFilter`, `JwtDecoder`, and `JwtAuthenticationToken`. In Spring WebFlux, the equivalents are `AuthenticationWebFilter`/reactive security chains and `ReactiveJwtDecoder`, with `WebTestClient` issuing requests. You cannot inject a synchronous `JwtDecoder` bean into a reactive pipeline and expect Reactive filters to use it.
 
 | Servlet / MockMvc | Reactive / WebTestClient |
 | --- | --- |
-| `JwtDecoder.decode(String)` trả về `Jwt` | `ReactiveJwtDecoder.decode(String)` trả về `Mono<Jwt>` |
+| `JwtDecoder.decode(String)` returns `Jwt` | `ReactiveJwtDecoder.decode(String)` returns `Mono<Jwt>` |
 | Mockito `when(decoder.decode("x")).thenReturn(jwt)` | Mockito `when(decoder.decode("x")).thenReturn(Mono.just(jwt))` |
-| MockMvc gửi `Authorization: Bearer x` | WebTestClient gửi `Authorization: Bearer x` |
+| MockMvc sends `Authorization: Bearer x` | WebTestClient sends `Authorization: Bearer x` |
 | Test shortcut `.with(jwt())` | Test shortcut `mutateWith(mockJwt())` |
 | Servlet security filters | Reactive security web filters |
 
-Ví dụ reactive mức ý tưởng, giả định đã có WebFlux application context, `SecurityWebFilterChain` và một bean `ReactiveJwtDecoder` được mock:
+Conceptual reactive example, assuming a WebFlux application context, `SecurityWebFilterChain`, and a mocked `ReactiveJwtDecoder` bean:
 
 ```java
 when(reactiveJwtDecoder.decode("token-reactive"))
@@ -510,39 +510,39 @@ webTestClient.get()
 verify(reactiveJwtDecoder).decode("token-reactive");
 ```
 
-Đây chỉ là phần đối chiếu API; muốn chạy ví dụ Reactive phải dựng bean `ReactiveJwtDecoder`, WebFlux security chain và `WebTestClient` tương thích riêng. `mockJwt()`, tương tự `jwt()` của Servlet, chủ yếu phục vụ test với authentication giả lập; không thay thế việc kiểm tra decoder có được gọi từ header bearer hay không.
+This is purely an API comparison; running the Reactive example requires setting up a `ReactiveJwtDecoder` bean, a WebFlux security chain, and a compatible `WebTestClient`. `mockJwt()`, like Servlet's `jwt()`, mainly serves tests with mock authentication; it does not replace verifying whether the decoder is invoked from a bearer header.
 
-## 9. Chiến lược kết hợp các loại kiểm thử
+## 9. Strategy for Combining Test Types
 
-Để bảo đảm cả HTTP behavior lẫn validation mật mã, có thể tổ chức ba nhóm test bổ trợ:
+To cover both HTTP behavior and cryptographic validation, organize three complementary test groups:
 
-1. **Authorization nhanh:** dùng `jwt()` của `spring-security-test` để thử nhiều tổ hợp principal, scope và quyền mà không cần dựng raw token.
-2. **Bearer pipeline với MockMvc:** mock `JwtDecoder` và gửi header `Authorization` để xác nhận filter đọc token, decoder được gọi, converter hoạt động, HTTP trả 200/401/403.
-3. **Decoder/validation hoặc tích hợp thực tế:** sử dụng khóa test, JWT ký thật và validators/JWK test để chứng minh kiểm tra signature, `exp`, `nbf`, issuer/audience và cách báo lỗi tương ứng.
+1. **Fast authorization:** use `spring-security-test`'s `jwt()` to test many combinations of principals, scopes, and permissions without crafting raw tokens.
+2. **Bearer pipeline with MockMvc:** mock `JwtDecoder` and send `Authorization` headers to confirm filters extract tokens, decoders are called, converters run, and HTTP returns 200/401/403.
+3. **Real decoder/validation or integration:** use test keys, genuinely signed JWTs, and real validators/test JWKs to verify signature, `exp`, `nbf`, issuer/audience, and error reporting.
 
-Ví dụ tổ hợp test nên có ít nhất:
+An example test suite should include at least:
 
-| Ca kiểm thử | Đầu vào | Assertion tối thiểu |
+| Test case | Input | Minimum assertions |
 | --- | --- | --- |
-| Không có bearer | Không gửi `Authorization` | `401`; decoder không được gọi |
-| Bearer hợp lệ cho endpoint chỉ cần đăng nhập | Decoder trả Jwt có `sub` | `200`; principal đúng; gọi `decode(rawToken)` |
-| Bearer có scope yêu cầu | Decoder trả Jwt có `scope` phù hợp | `200`; quyền được converter sinh đúng |
-| Bearer thiếu scope | Decoder trả Jwt thiếu authority yêu cầu | `403`; decoder vẫn được gọi |
-| Bearer bị decoder từ chối | Decoder ném `BadJwtException` | `401`; challenge mang lỗi token phù hợp |
-| Token hết hạn hoặc issuer sai | Decoder thật + validator thật ở test riêng | Decoder từ chối đúng theo rule validation |
+| Missing bearer | No `Authorization` header | `401`; decoder not called |
+| Valid bearer for authenticated-only endpoint | Decoder returns `Jwt` with `sub` | `200`; right principal; `decode(rawToken)` called |
+| Bearer with required scope | Decoder returns `Jwt` with matching `scope` | `200`; authority generated by converter |
+| Bearer missing scope | Decoder returns `Jwt` missing required authority | `403`; decoder still called |
+| Bearer rejected by decoder | Decoder throws `BadJwtException` | `401`; challenge carries appropriate token error |
+| Expired token or wrong issuer | Real decoder + real validators in separate test | Decoder rejects per validation rules |
 
-Trong thực tế, một nhóm test chỉ dùng `jwt()` rất hiệu quả để bảo vệ rule phân quyền, nhưng **không phát hiện lỗi cấu hình bearer resolver hoặc decoder wiring**. Ngược lại, nhóm mock decoder xác minh được pipeline Resource Server mà vẫn tránh độ phức tạp của JWK/IdP. Hai nhóm nên tồn tại cùng các test decoder thật khi hệ thống cần bảo đảm cả an toàn token.
+In practice, a `jwt()`-only suite efficiently guards authorization rules, but **cannot detect misconfigured bearer resolvers or decoder wiring**. Conversely, a mock-decoder suite verifies the Resource Server pipeline while avoiding JWK/IdP complexity. Both should coexist alongside real-decoder tests when the system must verify token security end-to-end.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**1. Vì sao test `.with(jwt())` trả 200 nhưng `verify(jwtDecoder).decode(...)` lại không thấy lời gọi?** Vì `jwt()` tạo authentication trực tiếp cho request; không cần đọc bearer từ header và không cần gọi decoder.
+**1. Why does a `.with(jwt())` test return 200 while `verify(jwtDecoder).decode(...)` sees zero invocations?** Because `jwt()` constructs authentication directly on the request; it skips reading a bearer token from the header and never calls the decoder.
 
-**2. Gửi `Bearer abc` và mock decoder trả `Jwt` có `scope=profile`, trong khi endpoint yêu cầu `SCOPE_reports.read`. Status nào?** Với resource server và handler mặc định, request được xác thực nhưng không có authority yêu cầu nên trả `403 Forbidden`.
+**2. Sending `Bearer abc` with a mock decoder returning a `Jwt` having `scope=profile`, while the endpoint requires `SCOPE_reports.read`. Which status?** Under the default resource server and handlers, the request is authenticated but lacks the required authority, returning `403 Forbidden`.
 
-**3. Ném `BadJwtException` từ decoder khác gì trả Jwt không có scope?** Ném exception làm authentication không thành công, thường trả `401`; trả Jwt khiến authentication thành công rồi authorization quyết định 200 hoặc 403.
+**3. How does throwing `BadJwtException` from the decoder differ from returning a `Jwt` without the scope?** Throwing the exception fails authentication, usually returning `401`; returning a `Jwt` succeeds authentication and leaves authorization to decide `200` or `403`.
 
-**4. Test mock decoder trả Jwt có `exp` đã quá hạn nhưng vẫn được controller xử lý. Điều đó có chứng minh Spring Security bỏ qua hạn dùng trong production?** Không. Mock đã thay thế chính bước decoder/validator vốn chịu trách nhiệm từ chối JWT hết hạn.
+**4. A mock decoder test returns a `Jwt` with an expired `exp` yet the controller still executes. Does that prove Spring Security ignores expiration in production?** No. The mock replaced the very decoder/validator step responsible for rejecting expired JWTs.
 
-**5. Làm thế nào xác minh BearerTokenAuthenticationFilter thực sự đã đưa token cho decoder?** Gửi header `Authorization: Bearer token-x` tới endpoint nằm trong chain Resource Server, rồi `verify(jwtDecoder).decode("token-x")`. Kết hợp assertion status/body và bảo đảm security filters không bị tắt.
+**5. How do you verify `BearerTokenAuthenticationFilter` actually passed the token to the decoder?** Send an `Authorization: Bearer token-x` header to an endpoint covered by the Resource Server chain, then `verify(jwtDecoder).decode("token-x")`. Combine status/body assertions and ensure security filters are not disabled.
 
-Khi dùng MockMvc để kiểm thử JWT, **đặt mock ở `JwtDecoder`** giúp kiểm soát kết quả xác thực trong khi vẫn giữ luồng trích xuất bearer token, chuyển đổi claims và phân quyền HTTP. Hãy ghép assertion trạng thái với `verify(decoder)` và tách việc kiểm chứng chữ ký/validators sang test decoder thật; như vậy mỗi phép thử trả lời đúng một câu hỏi bảo mật có thể quan sát và kiểm chứng.
+When using MockMvc to test JWTs, **placing the mock at `JwtDecoder`** lets you control authentication outcomes while keeping bearer token extraction, claim conversion, and HTTP authorization intact. Pair status assertions with `verify(decoder)` and isolate signature/validator verification into real-decoder tests so every test answers a clear, observable security question.

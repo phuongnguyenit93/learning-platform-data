@@ -1,85 +1,85 @@
-# Tool definition gồm tên, mô tả và schema tham số
+# Tool Definition Includes Name, Description, and Parameter Schema
 
-Khi tích hợp tool calling, ứng dụng cần cho mô hình biết có những công cụ nào, mỗi công cụ làm việc gì và phải cung cấp dữ liệu đầu vào theo cấu trúc nào. Trong Spring AI, phần hợp đồng mô tả này được biểu diễn bằng **ToolDefinition**. Một definition có ba thành phần cốt lõi:
+When integrating tool calling, the application needs to tell the model which tools exist, what each tool does, and what structure the input data must follow. In Spring AI, this descriptive contract is represented by **ToolDefinition**. A definition has three core components:
 
-- **name**: tên định danh của tool.
-- **description**: mô tả mục đích và tình huống nên sử dụng tool.
-- **inputSchema**: JSON Schema mô tả các tham số đầu vào.
+- **name**: the identifier of the tool.
+- **description**: a description of the tool's purpose and the situations in which it should be used.
+- **inputSchema**: a JSON Schema describing the input parameters.
 
-**ToolDefinition** trả lời câu hỏi “mô hình có thể yêu cầu gọi công cụ nào và cần gửi dữ liệu gì?”. **ToolCallback** kết nối definition đó với phần mã thực thi trong ứng dụng. Phân biệt hai khái niệm này giúp thiết kế giao diện cho mô hình rõ ràng mà vẫn giữ quyền kiểm soát nghiệp vụ ở phía ứng dụng.
+**ToolDefinition** answers the question “which tools can the model request to call and what data must it send?”. **ToolCallback** connects that definition to the execution code in the application. Distinguishing these two concepts keeps the interface exposed to the model clear while keeping business control on the application side.
 
-## 1. Tool definition nằm ở đâu trong luồng gọi công cụ?
+## 1. Where does the tool definition sit in the tool-calling flow?
 
-Khi ứng dụng gửi một yêu cầu chat có kèm tool, Spring AI đưa các definition tương ứng vào yêu cầu gửi đến mô hình. Mô hình đọc tên, mô tả và schema để quyết định có cần gọi tool hay không. Nếu cần, mô hình trả về một yêu cầu gọi gồm tên tool cùng các đối số dạng JSON.
+When the application sends a chat request with tools attached, Spring AI includes the corresponding definitions in the request sent to the model. The model reads the name, description, and schema to decide whether a tool call is needed. If so, the model returns a call request containing the tool name along with JSON arguments.
 
-Luồng xử lý thường diễn ra như sau:
+The processing flow typically proceeds as follows:
 
-1. Ứng dụng chọn những tool được phép dùng trong yêu cầu hiện tại.
-2. Spring AI đưa definition của các tool đó vào yêu cầu gửi đến mô hình.
-3. Mô hình chọn tool và tạo các đối số theo input schema.
-4. Spring AI phân giải tên tool đến **ToolCallback** tương ứng; callback chuyển dữ liệu đầu vào cho phần thực thi của ứng dụng.
-5. Ứng dụng kiểm tra dữ liệu, xác thực quyền và gọi dịch vụ nghiệp vụ.
-6. Kết quả thực thi được gửi lại cho mô hình để mô hình tiếp tục trả lời hoặc yêu cầu gọi tool khác.
+1. The application selects the tools allowed for the current request.
+2. Spring AI includes the definitions of those tools in the request sent to the model.
+3. The model selects a tool and generates arguments matching the input schema.
+4. Spring AI resolves the tool name to the corresponding **ToolCallback**; the callback passes the input data to the application's execution logic.
+5. The application validates the data, verifies permissions, and invokes the business service.
+6. The execution result is sent back to the model so the model can continue answering or request another tool call.
 
-Mô hình chỉ gửi yêu cầu gọi tool (một lượt có thể chứa một hoặc nhiều yêu cầu gọi). Nó không tự truy cập cơ sở dữ liệu, không tự chạy phương thức Java và cũng không cấp quyền cho người dùng. Ứng dụng chịu trách nhiệm phân giải, thực thi và xử lý kết quả. Tùy cách tích hợp và phiên bản Spring AI, framework có thể điều phối vòng lặp gọi tool; nếu ứng dụng tự làm việc ở API mức thấp, ứng dụng phải nhận diện tool call, thực thi callback và gửi kết quả trở lại mô hình.
+The model only sends tool call requests (a single turn may contain one or more call requests). It does not access the database on its own, does not execute Java methods itself, and does not grant permissions to users. The application is responsible for resolving, executing, and handling the results. Depending on the integration approach and Spring AI version, the framework can orchestrate the tool-calling loop; if the application works directly with low-level APIs, the application must recognize tool calls, execute the callback, and send results back to the model.
 
-## 2. Tên tool (name)
+## 2. Tool name (name)
 
-Tên tool là định danh mà mô hình dùng khi tạo yêu cầu gọi. Spring AI sử dụng tên này để tìm callback tương ứng, vì vậy tên phải duy nhất trong tập tool được cung cấp cho cùng một yêu cầu của mô hình.
+The tool name is the identifier that the model uses when generating a call request. Spring AI uses this name to look up the corresponding callback, so the name must be unique within the set of tools provided for the same model request.
 
-Một tên tốt nên:
+A good name should:
 
-- Thể hiện hành động và đối tượng nghiệp vụ, chẳng hạn **find_order_status** hoặc **create_support_ticket**.
-- Ổn định qua các lần phát hành nếu ý nghĩa của tool không đổi.
-- Phân biệt rõ các hành động có tác động khác nhau. **find_order_status** nên khác **cancel_order**.
-- Tránh tên chung chung như **process**, **get_data** hoặc **handle_request**.
+- Express the action and business entity, such as **find_order_status** or **create_support_ticket**.
+- Remain stable across releases if the meaning of the tool does not change.
+- Clearly distinguish actions with different effects. **find_order_status** should be distinct from **cancel_order**.
+- Avoid generic names such as **process**, **get_data**, or **handle_request**.
 
-Với annotation **@Tool**, nếu không khai báo **name**, Spring AI mặc định dùng tên phương thức. Có thể đặt tên tường minh để tránh việc đổi tên phương thức nội bộ vô tình làm thay đổi giao diện mà mô hình nhìn thấy:
+With the **@Tool** annotation, if **name** is not declared, Spring AI defaults to using the method name. You can set an explicit name to prevent an internal method rename from accidentally changing the interface seen by the model:
 
 ~~~java
 @Tool(
     name = "find_order_status",
-    description = "Tra cứu trạng thái của một đơn hàng theo mã đơn hàng."
+    description = "Look up the status of an order by order ID."
 )
 public OrderStatus findOrderStatus(String orderId) {
     return orderQueryService.findStatus(orderId);
 }
 ~~~
 
-Không nên tái sử dụng cùng một tên cho hai tool có ý nghĩa khác nhau. Nếu hai tool cùng thao tác trên đơn hàng nhưng một tool chỉ đọc trạng thái còn tool kia hủy đơn, hãy đặt tên và mô tả tách biệt để mô hình không nhầm lẫn.
+You should not reuse the same name for two tools with different meanings. If two tools both operate on orders—one only reading status while the other cancels the order—give them separate names and descriptions so the model does not confuse them.
 
-## 3. Mô tả tool (description)
+## 3. Tool description (description)
 
-Mô tả giúp mô hình hiểu tool dùng để làm gì và khi nào nên chọn nó. Đây là thông tin hướng dẫn lựa chọn công cụ, không phải phần trang trí cho mã nguồn. Tên tool thường chỉ truyền tải được một phần ý nghĩa; mô tả cần làm rõ phần còn lại.
+The description helps the model understand what the tool is for and when to choose it. This is guidance for tool selection, not decoration for source code. A tool name usually conveys only part of the meaning; the description needs to clarify the rest.
 
-Một mô tả hữu ích nên trả lời được các câu hỏi:
+A useful description should answer these questions:
 
-- Tool thực hiện hành động gì và trên đối tượng nào?
-- Những câu hỏi hoặc điều kiện nào của người dùng phù hợp để gọi tool?
-- Tool chỉ đọc dữ liệu hay có thể thay đổi trạng thái?
-- Có giới hạn nghiệp vụ nào mô hình cần biết trước khi đề xuất gọi không?
+- What action does the tool perform and on which entity?
+- What user questions or conditions are appropriate for calling the tool?
+- Does the tool only read data or can it mutate state?
+- Are there any business constraints the model needs to know before proposing a call?
 
-Ví dụ, mô tả “Tra cứu đơn hàng” quá ngắn vì chưa cho biết cần mã nào và kết quả dùng để làm gì. Mô tả cụ thể hơn có thể là:
+For example, the description “Look up order” is too brief because it does not state which identifier is needed or what the result is used for. A more specific description could be:
 
-> Tra cứu trạng thái hiện tại của một đơn hàng theo mã đơn hàng. Dùng khi người dùng hỏi đơn hàng đang được xử lý, vận chuyển hay đã giao. Tool chỉ đọc thông tin và không thay đổi đơn hàng.
+> Look up the current status of an order by order ID. Use when the user asks whether an order is being processed, shipped, or delivered. This tool only reads information and does not modify the order.
 
-Mô tả cần chính xác với hành vi thực tế. Nếu tool chỉ tra cứu theo mã đơn hàng, không nên viết rằng nó có thể tìm theo tên khách hàng. Nếu tool có tác dụng phụ, cần nói rõ hành động đó để mô hình có cơ sở phân biệt với tool chỉ đọc.
+The description must accurately match actual behavior. If the tool only looks up by order ID, do not write that it can search by customer name. If the tool has side effects, clearly state that action so the model has a basis to distinguish it from read-only tools.
 
-Không dùng **description** để thay thế xác thực hoặc phân quyền. Viết “chỉ quản trị viên được dùng” trong mô tả không ngăn được một yêu cầu gọi trái phép. Ứng dụng vẫn phải kiểm tra quyền tại thời điểm thực thi.
+Do not use **description** as a substitute for authentication or authorization. Writing “only administrators may use this” in the description does not prevent an unauthorized call request. The application must still verify permissions at execution time.
 
-## 4. Schema tham số (inputSchema)
+## 4. Parameter schema (inputSchema)
 
-**inputSchema** mô tả cấu trúc dữ liệu mà mô hình phải gửi khi gọi tool. Spring AI sử dụng JSON Schema để biểu diễn các trường đầu vào, kiểu dữ liệu, trường bắt buộc và các thông tin mô tả liên quan.
+**inputSchema** describes the data structure the model must send when calling the tool. Spring AI uses JSON Schema to represent input fields, data types, required fields, and related descriptive information.
 
-Schema cần đủ rõ để mô hình tạo được đối số hợp lệ. Với mỗi trường, hãy xác định:
+The schema must be clear enough for the model to produce valid arguments. For each field, define:
 
-- Tên trường có ý nghĩa và nhất quán với khái niệm nghiệp vụ.
-- Kiểu dữ liệu: chuỗi, số, boolean, mảng hoặc object.
-- Mô tả trường, định dạng, đơn vị đo hoặc múi giờ nếu có.
-- Trường bắt buộc và trường tùy chọn.
-- Tập giá trị hợp lệ nếu trường chỉ nhận một số lựa chọn cố định.
+- A meaningful field name consistent with the business concept.
+- Data type: string, number, boolean, array, or object.
+- Field description, format, unit of measurement, or time zone if applicable.
+- Required fields and optional fields.
+- The set of valid values if the field only accepts fixed choices.
 
-Ví dụ dưới đây minh họa schema cho tool tra cứu đơn hàng:
+The example below illustrates a schema for an order lookup tool:
 
 ~~~json
 {
@@ -87,18 +87,18 @@ Ví dụ dưới đây minh họa schema cho tool tra cứu đơn hàng:
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng, ví dụ ORD-2026-001"
+      "description": "Order ID, for example ORD-2026-001"
     },
     "includeHistory": {
       "type": "boolean",
-      "description": "Có lấy thêm lịch sử thay đổi trạng thái hay không"
+      "description": "Whether to also retrieve the status change history"
     }
   },
   "required": ["orderId"]
 }
 ~~~
 
-Trong ví dụ này, **orderId** là trường bắt buộc. **includeHistory** là trường tùy chọn; khi mô hình không gửi trường này, ứng dụng cần có quy tắc mặc định phù hợp. Nếu một trường nhận giá trị từ tập lựa chọn cố định, có thể biểu diễn bằng **enum**, chẳng hạn:
+In this example, **orderId** is a required field. **includeHistory** is an optional field; when the model omits this field, the application needs an appropriate default rule. If a field accepts values from a fixed set of choices, it can be represented with **enum**, for example:
 
 ~~~json
 {
@@ -107,18 +107,18 @@ Trong ví dụ này, **orderId** là trường bắt buộc. **includeHistory** 
 }
 ~~~
 
-Schema nên mô tả dữ liệu mà mô hình thực sự có thể xác định. Ví dụ, nếu người dùng không cung cấp mã khách hàng và mô hình không có nguồn đáng tin cậy để biết mã đó, không nên thiết kế tham số bắt buộc buộc mô hình phải tự đoán. Hãy cân nhắc hỏi người dùng, dùng ngữ cảnh xác thực của ứng dụng hoặc thiết kế tham số tùy chọn với hành vi mặc định an toàn.
+The schema should describe data that the model can actually determine. For example, if the user does not provide a customer ID and the model has no reliable source to know that ID, you should not design a required parameter that forces the model to guess. Consider asking the user, using the application's authentication context, or designing an optional parameter with safe default behavior.
 
-### Tham số bắt buộc và tùy chọn
+### Required and optional parameters
 
-Với tool khai báo bằng phương thức, Spring AI mặc định xem các tham số là bắt buộc. Có thể dùng **@ToolParam(required = false)** để đánh dấu tham số tùy chọn. **@Nullable** cũng có thể biểu thị một tham số tùy chọn theo quy tắc của Spring AI.
+For tools declared as methods, Spring AI treats parameters as required by default. You can use **@ToolParam(required = false)** to mark an optional parameter. **@Nullable** can also indicate an optional parameter according to Spring AI's rules.
 
 ~~~java
-@Tool(description = "Tra cứu đơn hàng theo mã và tùy chọn lấy lịch sử trạng thái.")
+@Tool(description = "Look up an order by ID and optionally retrieve status history.")
 public OrderDetails findOrder(
-        @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+        @ToolParam(description = "Order ID to look up") String orderId,
         @ToolParam(
-            description = "Có lấy lịch sử trạng thái hay không",
+            description = "Whether to retrieve status history",
             required = false
         ) Boolean includeHistory) {
 
@@ -129,19 +129,19 @@ public OrderDetails findOrder(
 }
 ~~~
 
-Đánh dấu sai trạng thái bắt buộc có thể khiến mô hình tạo ra dữ liệu không có thật. Chẳng hạn, nếu **customerId** được khai báo bắt buộc nhưng người dùng chỉ cung cấp tên, mô hình có thể tự suy đoán một mã khách hàng. Hãy chọn trạng thái required dựa trên khả năng xác định giá trị và quy tắc nghiệp vụ, không dựa trên việc phương thức Java có khai báo tham số hay không.
+Marking the required status incorrectly can cause the model to fabricate data. For example, if **customerId** is declared as required but the user only provides a name, the model might guess a customer ID. Choose the required status based on whether the value can be determined and on business rules, not based on whether the Java method declares a parameter.
 
-### Mô tả từng tham số
+### Describing each parameter
 
-Mô tả cấp tool cho biết khi nào nên gọi công cụ; mô tả cấp tham số giải thích cách tạo giá trị cho từng trường. Các thông tin như định dạng ngày, đơn vị tiền tệ, múi giờ, mã định danh hoặc ý nghĩa của một giá trị enum nên được ghi ngay tại tham số tương ứng.
+The tool-level description tells the model when to call the tool; the parameter-level description explains how to construct the value for each field. Information such as date format, currency unit, time zone, identifier format, or the meaning of an enum value should be documented right on the corresponding parameter.
 
-Ví dụ, **date** chưa đủ rõ nếu hệ thống yêu cầu ngày theo múi giờ cụ thể. Mô tả “Ngày cần tra cứu, định dạng YYYY-MM-DD theo múi giờ Asia/Ho_Chi_Minh” giúp giảm khả năng mô hình gửi dữ liệu sai định dạng hoặc hiểu nhầm thời điểm.
+For example, **date** is not clear enough if the system expects a date in a specific time zone. A description like “Date to look up, formatted as YYYY-MM-DD in the Asia/Ho_Chi_Minh time zone” helps reduce the chance of the model sending malformed data or misunderstanding the point in time.
 
-Không gom nhiều giá trị không liên quan vào một chuỗi tự do nếu chúng có thể được biểu diễn bằng các trường riêng. Schema càng rõ ràng, ứng dụng càng dễ kiểm tra và chuyển đổi dữ liệu.
+Do not pack multiple unrelated values into a single free-form string if they can be represented as separate fields. The clearer the schema, the easier it is for the application to validate and convert the data.
 
-## 5. Khai báo definition bằng @Tool và @ToolParam
+## 5. Declaring definitions with @Tool and @ToolParam
 
-Đây là cách khai báo thuận tiện khi ứng dụng sở hữu phương thức cần đưa ra làm tool. Spring AI đọc annotation để tạo **ToolDefinition** và liên kết definition với logic gọi phương thức.
+This is a convenient way to declare tools when the application owns the method to expose as a tool. Spring AI reads the annotations to generate a **ToolDefinition** and binds the definition to the method invocation logic.
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -158,14 +158,14 @@ public class OrderTools {
     @Tool(
         name = "find_order_status",
         description = """
-            Tra cứu trạng thái hiện tại của một đơn hàng theo mã đơn hàng.
-            Dùng khi người dùng hỏi đơn hàng đang được xử lý, vận chuyển
-            hay đã giao. Tool chỉ đọc thông tin và không thay đổi đơn hàng.
+            Look up the current status of an order by order ID.
+            Use when the user asks whether an order is being processed, shipped,
+            or delivered. This tool only reads information and does not modify the order.
             """
     )
     public OrderStatus findOrderStatus(
             @ToolParam(
-                description = "Mã đơn hàng, ví dụ ORD-2026-001"
+                description = "Order ID, for example ORD-2026-001"
             ) String orderId) {
 
         return orderQueryService.findStatus(orderId);
@@ -173,35 +173,35 @@ public class OrderTools {
 }
 ~~~
 
-Đưa đối tượng chứa phương thức đã đánh dấu **@Tool** vào yêu cầu **ChatClient**:
+Pass the object containing the **@Tool**-annotated method into the **ChatClient** request:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
     .prompt()
-    .user("Đơn hàng ORD-2026-001 đang ở trạng thái nào?")
+    .user("What is the status of order ORD-2026-001?")
     .tools(new OrderTools(orderQueryService))
     .call()
     .content();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **@Tool** định nghĩa tên và mô tả ở cấp công cụ.
-- **@ToolParam** bổ sung mô tả cho **orderId**.
-- Kiểu Java của tham số được dùng để sinh kiểu dữ liệu trong schema.
-- Phương thức gọi dịch vụ nghiệp vụ để lấy kết quả thực tế.
+- **@Tool** defines the name and description at the tool level.
+- **@ToolParam** adds a description for **orderId**.
+- The Java type of the parameter is used to generate the data type in the schema.
+- The method calls the business service to retrieve the actual result.
 
-Spring AI cũng hỗ trợ các cách khai báo bằng **MethodToolCallback** hoặc **FunctionToolCallback**. Những cách này hữu ích khi cần tạo tool động, dùng function hoặc method reference, hay khi không thể gắn annotation lên phương thức hiện có. Dù khai báo theo cách nào, mô hình vẫn cần nhận được một definition có tên, mô tả và schema đầu vào rõ ràng.
+Spring AI also supports declaring tools with **MethodToolCallback** or **FunctionToolCallback**. These approaches are useful when you need to create tools dynamically, use functions or method references, or when you cannot attach annotations to an existing method. Regardless of how it is declared, the model still needs to receive a definition with a clear name, description, and input schema.
 
-## 6. Tạo ToolDefinition tường minh
+## 6. Creating a ToolDefinition explicitly
 
-Khi cần tự kiểm soát schema hoặc tạo tool tại thời điểm chạy, có thể xây dựng **ToolDefinition** trực tiếp:
+When you need full control over the schema or want to create tools at runtime, you can build a **ToolDefinition** directly:
 
 ~~~java
 ToolDefinition definition = ToolDefinition.builder()
     .name("find_order_status")
     .description(
-        "Tra cứu trạng thái hiện tại của đơn hàng theo mã đơn hàng."
+        "Look up the current status of an order by order ID."
     )
     .inputSchema("""
         {
@@ -209,7 +209,7 @@ ToolDefinition definition = ToolDefinition.builder()
           "properties": {
             "orderId": {
               "type": "string",
-              "description": "Mã đơn hàng cần tra cứu"
+              "description": "Order ID to look up"
             }
           },
           "required": ["orderId"]
@@ -218,28 +218,28 @@ ToolDefinition definition = ToolDefinition.builder()
     .build();
 ~~~
 
-**ToolDefinition** chỉ mô tả hợp đồng mà mô hình nhìn thấy. Để thực thi, ứng dụng còn cần một **ToolCallback** liên kết definition với logic xử lý. **ToolCallback** cung cấp definition và phương thức nhận dữ liệu JSON để thực thi tool; Spring AI có các implementation dựng sẵn như **MethodToolCallback** và **FunctionToolCallback**.
+**ToolDefinition** only describes the contract that the model sees. To execute, the application also needs a **ToolCallback** that links the definition to the handling logic. **ToolCallback** provides the definition and a method that accepts JSON input to execute the tool; Spring AI provides built-in implementations such as **MethodToolCallback** and **FunctionToolCallback**.
 
-Có thể hiểu quan hệ giữa các thành phần như sau:
+You can understand the relationship between the components as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **ToolDefinition** | Công bố tên, mô tả và schema đầu vào cho mô hình |
-| **ToolCallback** | Kết nối definition với hành vi thực thi |
-| **@Tool** | Khai báo một phương thức Java như tool |
-| **@ToolParam** | Mô tả và xác định trạng thái bắt buộc của tham số |
-| **ToolContext** | Chuyển dữ liệu ngữ cảnh từ ứng dụng đến lúc thực thi |
+| **ToolDefinition** | Exposes the name, description, and input schema to the model |
+| **ToolCallback** | Connects the definition to execution behavior |
+| **@Tool** | Declares a Java method as a tool |
+| **@ToolParam** | Describes and specifies the required status of a parameter |
+| **ToolContext** | Passes contextual data from the application to execution time |
 
-## 7. Phân biệt input schema với ToolContext
+## 7. Distinguishing input schema from ToolContext
 
-Không phải dữ liệu nào phương thức cần cũng nên yêu cầu mô hình gửi. **ToolContext** cho phép ứng dụng chuyển thông tin nội bộ đến tool khi thực thi, chẳng hạn mã tenant, mã người dùng đã xác thực hoặc thông tin request scope. Dữ liệu này không được đưa vào schema cho mô hình và không cần để mô hình tự tạo.
+Not all data a method needs should be requested from the model. **ToolContext** lets the application pass internal information to the tool at execution time, such as tenant ID, authenticated user ID, or request-scoped information. This data is not included in the schema sent to the model and does not need to be generated by the model.
 
-Ví dụ, nếu người dùng đã đăng nhập trong tenant **acme**, ứng dụng có thể truyền tenant hiện tại qua tool context. Tool lấy tenant từ ngữ cảnh này để giới hạn truy vấn:
+For example, if a user is logged into the **acme** tenant, the application can pass the current tenant through the tool context. The tool reads the tenant from this context to scope the query:
 
 ~~~java
-@Tool(description = "Tra cứu thông tin đơn hàng theo mã đơn hàng.")
+@Tool(description = "Look up order information by order ID.")
 public OrderStatus findOrderStatus(
-        @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+        @ToolParam(description = "Order ID to look up") String orderId,
         ToolContext toolContext) {
 
     String tenantId =
@@ -249,60 +249,60 @@ public OrderStatus findOrderStatus(
 }
 ~~~
 
-Khi gọi **ChatClient**, ứng dụng có thể truyền context:
+When calling **ChatClient**, the application can pass the context:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
     .prompt()
-    .user("Kiểm tra trạng thái đơn hàng ORD-2026-001")
+    .user("Check the status of order ORD-2026-001")
     .tools(orderTools)
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .call()
     .content();
 ~~~
 
-**tenantId** ở ví dụ trên đến từ phiên đăng nhập do ứng dụng xác minh. Không đưa **tenantId** thành tham số do mô hình tự chọn nếu mục đích của nó là giới hạn dữ liệu theo tenant hiện tại. Cùng nguyên tắc đó áp dụng cho user ID, role, quyền truy cập và thông tin bảo mật khác.
+**tenantId** in the example above comes from the login session verified by the application. Do not expose **tenantId** as a parameter for the model to choose if its purpose is to restrict data to the current tenant. The same principle applies to user IDs, roles, access permissions, and other security-sensitive information.
 
-## 8. Các nguyên tắc thiết kế và kiểm tra
+## 8. Design and testing principles
 
-Một definition tốt cần giúp mô hình chọn đúng tool và tạo được dữ liệu đầu vào có ý nghĩa. Tuy nhiên, schema không thay thế kiểm tra ở phía server. Đầu vào do mô hình tạo vẫn phải được parse, kiểm tra hợp lệ và áp dụng quy tắc nghiệp vụ trước khi thực thi.
+A good definition should help the model pick the right tool and generate meaningful input data. However, a schema does not replace server-side validation. Model-generated input must still be parsed, validated, and checked against business rules before execution.
 
-Khi thiết kế tool cho hệ thống nghiệp vụ, nên lưu ý:
+When designing tools for business systems, keep the following in mind:
 
-1. **Chọn đúng phạm vi tool cho từng yêu cầu.** Chỉ cung cấp những tool mà người dùng và luồng nghiệp vụ hiện tại được phép sử dụng. Một tool không được đưa vào request thì mô hình không thể đề xuất gọi nó trong request đó.
-2. **Kiểm tra quyền trong tầng ứng dụng.** Không xem tên, mô tả hoặc schema là cơ chế phân quyền. Dịch vụ nghiệp vụ cần xác minh người dùng, tenant và quyền trên tài nguyên trước khi đọc hoặc thay đổi dữ liệu.
-3. **Tách thao tác đọc và thao tác ghi.** Dùng tên riêng cho tra cứu, cập nhật, thanh toán hoặc hủy. Với hành động nhạy cảm, cần có bước xác nhận hoặc cơ chế phê duyệt phù hợp với chính sách ứng dụng.
-4. **Xử lý đầu vào không hợp lệ.** Kiểm tra mã định danh có tồn tại không, ngày có đúng định dạng không, số lượng có nằm trong giới hạn không và giá trị enum có được hỗ trợ không.
-5. **Trả lỗi có thể xử lý.** Phân biệt dữ liệu không hợp lệ, không tìm thấy tài nguyên, không đủ quyền và lỗi dịch vụ phụ thuộc. Chỉ gửi lại mô hình thông tin lỗi cần thiết; không để lộ stack trace, bí mật hoặc dữ liệu nội bộ.
-6. **Giới hạn dữ liệu trả về.** Kết quả tool có thể được đưa trở lại ngữ cảnh của mô hình. Chỉ trả các trường cần cho câu hỏi; tránh gửi toàn bộ entity, thông tin cá nhân hoặc dữ liệu không liên quan.
-7. **Thiết kế an toàn khi gọi lặp.** Mô hình có thể yêu cầu gọi tool nhiều lần trong một cuộc hội thoại. Với thao tác ghi, cần cân nhắc idempotency, kiểm tra trạng thái trước khi thực hiện và lưu dấu vết giao dịch.
+1. **Scope tools appropriately per request.** Only provide the tools that the current user and business flow are permitted to use. If a tool is not included in a request, the model cannot propose calling it in that request.
+2. **Enforce permissions in the application layer.** Do not treat names, descriptions, or schemas as authorization mechanisms. Business services must verify the user, tenant, and resource permissions before reading or modifying data.
+3. **Separate read operations from write operations.** Use distinct names for lookup, update, payment, or cancellation. For sensitive actions, require a confirmation step or an approval mechanism appropriate to application policy.
+4. **Handle invalid input.** Verify whether identifiers exist, dates match the expected format, quantities fall within limits, and enum values are supported.
+5. **Return actionable errors.** Distinguish between invalid input, resource not found, insufficient permissions, and downstream service failures. Only send back to the model the error information it needs; do not leak stack traces, secrets, or internal data.
+6. **Limit returned data.** Tool results may be placed back into the model's context. Only return fields needed for the question; avoid sending full entities, personal information, or unrelated data.
+7. **Design safely for repeated calls.** The model may request calling a tool multiple times within a conversation. For write operations, consider idempotency, pre-execution state checks, and audit logging.
 
-Nên kiểm tra definition và callback ở cả hai mức:
+Definitions and callbacks should be tested at both levels:
 
-- **Kiểm tra hợp đồng:** tên có duy nhất không; mô tả có nói đúng hành vi không; schema có đúng kiểu, trường bắt buộc, trường tùy chọn và định dạng không.
-- **Kiểm tra thực thi:** dữ liệu hợp lệ, dữ liệu thiếu hoặc sai kiểu, tài nguyên không tồn tại, người dùng không đủ quyền, lỗi từ dịch vụ phụ thuộc và trường hợp tool được gọi lặp.
-- **Kiểm tra tích hợp:** xác nhận mô hình có thể chọn đúng tool với câu hỏi đại diện, tạo đúng đối số và sử dụng kết quả tool trong câu trả lời tiếp theo.
+- **Contract checks:** are names unique; do descriptions accurately state behavior; does the schema have the right types, required fields, optional fields, and formats?
+- **Execution checks:** valid input, missing or mistyped input, nonexistent resources, unauthorized users, downstream service failures, and repeated tool calls.
+- **Integration checks:** verify that the model can pick the right tool for representative questions, generate valid arguments, and use the tool result in the subsequent answer.
 
-Một số dấu hiệu cho thấy definition cần được cải thiện:
+Several signs indicate a definition needs improvement:
 
-| Dấu hiệu | Hướng điều chỉnh |
+| Sign | How to adjust |
 | --- | --- |
-| Mô hình thường chọn nhầm tool | Làm rõ khác biệt trong **name** và **description**; thu hẹp phạm vi từng tool |
-| Mô hình tự đoán mã hoặc ID | Xem lại trường bắt buộc; yêu cầu người dùng cung cấp hoặc lấy giá trị từ context đáng tin cậy |
-| Ngày, giờ hoặc số đo thường sai | Ghi rõ định dạng, múi giờ và đơn vị trong mô tả tham số |
-| Tool nhận quá nhiều dữ liệu không liên quan | Chia tham số thành trường có cấu trúc và chỉ công bố dữ liệu cần thiết |
-| Tool thực hiện hành động ngoài ý muốn | Tách tool đọc/ghi, giới hạn tool được cung cấp và bổ sung xác nhận cùng kiểm tra quyền |
+| The model frequently picks the wrong tool | Clarify differences in **name** and **description**; narrow each tool's scope |
+| The model guesses codes or IDs | Review required fields; ask the user to provide them or read values from trusted context |
+| Dates, times, or measurements are often wrong | Specify format, time zone, and unit clearly in the parameter description |
+| The tool receives too much unrelated data | Split parameters into structured fields and expose only necessary data |
+| The tool performs unintended actions | Separate read/write tools, restrict provided tools, and add confirmation plus permission checks |
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-**ToolDefinition** là hợp đồng giao tiếp giữa mô hình và ứng dụng:
+**ToolDefinition** is the communication contract between the model and the application:
 
-- **name** giúp định danh chính xác tool cần gọi.
-- **description** giúp mô hình hiểu mục đích và thời điểm nên gọi.
-- **inputSchema** giúp mô hình tạo đối số theo cấu trúc mà ứng dụng mong đợi.
+- **name** uniquely identifies the tool to be called.
+- **description** helps the model understand the purpose and when to call it.
+- **inputSchema** helps the model produce arguments in the structure the application expects.
 
-Spring AI có thể sinh definition từ phương thức thông qua **@Tool** và **@ToolParam**, hoặc cho phép xây dựng tường minh khi cần kiểm soát cao hơn. Sau khi mô hình đề xuất một tool call, **ToolCallback** và ứng dụng đảm nhận việc phân giải, xác thực, thực thi và trả kết quả. Thiết kế definition rõ ràng giúp mô hình sử dụng công cụ chính xác hơn; kiểm tra quyền và dữ liệu ở phía ứng dụng mới bảo đảm thao tác nghiệp vụ được thực hiện an toàn.
+Spring AI can generate definitions from methods via **@Tool** and **@ToolParam**, or let you build them explicitly when greater control is needed. After the model proposes a tool call, **ToolCallback** and the application handle resolution, validation, execution, and returning the result. Designing clear definitions helps the model use tools more accurately; enforcing permissions and data validation on the application side ensures business operations are performed safely.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

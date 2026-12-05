@@ -1,152 +1,152 @@
-# Giới hạn dung lượng, số lượng và tài nguyên theo từng gói
+# Storage, Quantity, and Resource Limits per Plan
 
-Service plan mô tả một mức dịch vụ mà người dùng có thể chọn khi yêu cầu cấp phát tài nguyên. Trong một Spring Cloud service broker tuân thủ Open Service Broker API (OSB API), mỗi plan cần gắn với một cấu hình tài nguyên cụ thể và một chính sách quota có thể thực thi được. Ví dụ, plan small có thể giới hạn một database ở 500 millicore CPU, 512 MiB bộ nhớ, 10 GiB dung lượng lưu trữ và 30 kết nối đồng thời; plan production có thể cung cấp giới hạn cao hơn.
+A service plan describes a service tier that users can select when requesting resource provisioning. In a Spring Cloud service broker compliant with the Open Service Broker API (OSB API), each plan must be bound to a specific resource configuration and an enforceable quota policy. For example, a `small` plan may limit a database to 500 millicores of CPU, 512 MiB of memory, 10 GiB of storage, and 30 concurrent connections; a `production` plan can offer higher limits.
 
-Quản lý giới hạn theo plan giúp broker kiểm soát chi phí, tránh một tenant chiếm hết năng lực của nhà cung cấp và bảo đảm người dùng nhận đúng mức dịch vụ đã chọn. Tuy nhiên, việc ghi các con số vào catalog chưa đủ để giới hạn tài nguyên thực tế. Broker phải kiểm tra yêu cầu, đặt trước quota, truyền cấu hình đến backing service hoặc nền tảng hạ tầng, theo dõi trạng thái cấp phát và giải phóng quota khi tài nguyên được thu hồi.
+Managing limits per plan helps the broker control costs, prevent one tenant from exhausting provider capacity, and ensure users receive the exact service tier they selected. However, writing numbers into the catalog is not enough to enforce actual resource limits. The broker must validate requests, reserve quota, pass configurations to the backing service or underlying infrastructure, track provisioning status, and release quota when resources are reclaimed.
 
-Bài học này trình bày cách phân loại quota, thiết kế giới hạn cho từng plan, khai báo cấu hình trong Spring Boot, kiểm tra và thực thi quota trong luồng provision, cũng như xử lý đồng thời, bất đồng bộ, cập nhật plan và deprovision.
+This lesson explains how to classify quotas, design per-plan limits, declare configurations in Spring Boot, check and enforce quotas in the provisioning flow, and handle concurrency, asynchronous processing, plan updates, and deprovisioning.
 
-## 1. Vì sao mỗi service plan cần giới hạn tài nguyên?
+## 1. Why Does Each Service Plan Need Resource Limits?
 
-Một service có thể cung cấp nhiều plan để đáp ứng nhu cầu khác nhau. Nếu tất cả plan đều cấp tài nguyên không giới hạn, broker khó dự đoán chi phí và không thể bảo đảm năng lực phục vụ cho các tenant.
+A service can offer multiple plans to meet different needs. If every plan granted unlimited resources, the broker could neither predict costs nor guarantee service capacity across tenants.
 
-Ví dụ, một broker cung cấp PostgreSQL cho nhiều nhóm phát triển:
+For example, a broker provides PostgreSQL for multiple development teams:
 
-| Plan | CPU tối đa mỗi instance | RAM tối đa mỗi instance | Storage tối đa | Kết nối tối đa |
+| Plan | Max CPU per Instance | Max RAM per Instance | Max Storage | Max Connections |
 |---|---:|---:|---:|---:|
 | small | 500m | 512 MiB | 10 GiB | 30 |
-| standard | 1.000m | 2.048 MiB | 50 GiB | 100 |
-| production | 2.000m | 8.192 MiB | 200 GiB | 300 |
+| standard | 1,000m | 2,048 MiB | 50 GiB | 100 |
+| production | 2,000m | 8,192 MiB | 200 GiB | 300 |
 
-Các mức trên là ví dụ thiết kế. Broker cần chuyển chúng thành cấu hình tương ứng với nhà cung cấp thực tế, bởi một CPU limit trong Kubernetes, một vCPU trên máy ảo và một đơn vị CPU của dịch vụ database managed không nhất thiết có cùng ngữ nghĩa.
+These levels are design examples. The broker must translate them into configurations matching the actual provider, because a CPU limit in Kubernetes, a vCPU on a virtual machine, and a CPU unit in a managed database service do not necessarily share the exact same semantics.
 
-Giới hạn tài nguyên theo plan có một số mục tiêu:
+Per-plan resource limits serve several goals:
 
-- Bảo đảm mỗi instance chỉ sử dụng tối đa tài nguyên được plan cho phép.
-- Giới hạn số instance mà một tenant hoặc toàn broker có thể tạo.
-- Kiểm soát tổng tài nguyên mà một tenant đã sử dụng hoặc đang đặt trước.
-- Phân biệt gói thử nghiệm, gói tiêu chuẩn và gói production.
-- Dự báo năng lực hạ tầng, chi phí và khả năng đáp ứng trước khi nhận yêu cầu mới.
-- Ngăn việc gửi tham số provision quá lớn để vượt qua giới hạn của plan.
+- Ensure each instance consumes at most the resources allowed by its plan.
+- Cap the number of instances a tenant or the entire broker can create.
+- Control total resources already used or reserved by a tenant.
+- Differentiate trial tiers, standard tiers, and production tiers.
+- Forecast infrastructure capacity, costs, and fulfillment capability before accepting new requests.
+- Prevent passing overly large provision parameters to bypass plan limits.
 
-Plan là một lựa chọn sản phẩm. Quota là chính sách mà broker dùng để thực thi lựa chọn đó. Hai khái niệm liên quan chặt chẽ nhưng không đồng nhất: catalog mô tả plan; hệ thống quản lý quota kiểm soát việc cấp phát và sử dụng tài nguyên.
+A plan is a product option. A quota is the policy the broker uses to enforce that option. The two concepts are closely related but not identical: the catalog describes plans; the quota management system controls resource allocation and usage.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing Types of Limits
 
-Khi thiết kế quota, cần xác định rõ giới hạn áp dụng ở cấp nào. Một con số như 10 GiB có thể là dung lượng tối đa của một database, tổng dung lượng một tenant được sử dụng, hoặc dung lượng còn lại của toàn cluster. Nếu không ghi rõ phạm vi, việc kiểm tra quota rất dễ sai.
+When designing quotas, clearly define the scope at which each limit applies. A figure like 10 GiB could be the maximum storage of one database, the total storage a tenant is allowed to use, or the remaining capacity of the entire cluster. Without explicit scoping, quota checks easily go wrong.
 
-### 2.1. Giới hạn trên mỗi service instance
+### 2.1. Per-Service-Instance Limits
 
-Đây là mức tối đa mà một instance riêng lẻ được phép sử dụng. Ví dụ:
+This is the maximum amount a single instance is allowed to consume. For example:
 
-- CPU: tối đa 500 millicore.
-- Bộ nhớ: tối đa 512 MiB.
-- Storage: tối đa 10 GiB.
-- Kết nối đồng thời: tối đa 30.
-- Số replica: tối đa 1.
-- Số lượng database hoặc schema: tối đa theo chính sách riêng.
+- CPU: up to 500 millicores.
+- Memory: up to 512 MiB.
+- Storage: up to 10 GiB.
+- Concurrent connections: up to 30.
+- Replica count: up to 1.
+- Number of databases or schemas: capped per dedicated policy.
 
-Giới hạn này thường được ánh xạ thành cấu hình của backing service. Với Kubernetes, CPU và memory có thể được chuyển thành resource requests/limits trong Pod hoặc workload. Với PostgreSQL managed, broker có thể chọn instance class, storage size và giới hạn connection theo API của nhà cung cấp.
+This limit is usually mapped to the backing service's configuration. On Kubernetes, CPU and memory can be translated into Pod or workload resource requests/limits. With managed PostgreSQL, the broker can select the instance class, storage size, and connection limits via the provider's API.
 
-### 2.2. Giới hạn số lượng instance theo tenant
+### 2.2. Per-Tenant Instance Count Limits
 
-Quota này xác định một tenant được tạo tối đa bao nhiêu service instance của một plan hoặc một service.
+This quota determines the maximum number of service instances of a plan or service that a tenant may create.
 
-Ví dụ:
+Examples:
 
-- Mỗi tenant được tạo tối đa 5 instance PostgreSQL small.
-- Mỗi tenant được tạo tối đa 2 instance PostgreSQL production.
-- Một tenant được tạo tối đa 10 instance trên tất cả plan của service PostgreSQL.
+- Each tenant may create at most 5 PostgreSQL small instances.
+- Each tenant may create at most 2 PostgreSQL production instances.
+- One tenant may create at most 10 instances across all plans of the PostgreSQL service.
 
-Cần chọn phạm vi rõ ràng: theo tenant + service + plan, theo tenant + service, hay theo tenant trên toàn broker. Nếu mỗi plan có quota riêng, người dùng có thể tạo số lượng lớn bằng cách phân tán qua nhiều plan. Nếu cần giới hạn tổng thể, hãy bổ sung quota ở cấp service hoặc tenant.
+Choose an explicit scope: by tenant + service + plan, by tenant + service, or by tenant across the entire broker. If each plan has a separate quota, users could create a large total count by spreading instances across multiple plans. To bound the aggregate, add a service-level or tenant-level quota.
 
-### 2.3. Giới hạn tổng tài nguyên theo tenant
+### 2.3. Per-Tenant Total Resource Limits
 
-Một tenant có thể tạo nhiều instance. Vì vậy, chỉ giới hạn số instance là chưa đủ. Ví dụ một tenant có thể tạo 5 database small, nhưng tổng storage của chúng vẫn có thể vượt ngân sách nếu mỗi instance được cấu hình gần mức tối đa.
+A tenant can create multiple instances. Therefore, limiting only the instance count is insufficient. For example, a tenant might create 5 small databases, yet their combined storage could still exceed budget if each instance is configured near its maximum.
 
-Có thể đặt giới hạn tổng như:
+Aggregate limits can be set such as:
 
-| Phạm vi | Quota ví dụ |
-|---|---:|
-| Tổng CPU đã cấp cho tenant | 4.000 millicore |
-| Tổng RAM đã cấp cho tenant | 8.192 MiB |
-| Tổng storage đã cấp cho tenant | 100 GiB |
-| Tổng số instance PostgreSQL | 10 |
-| Tổng số kết nối dự kiến | 500 |
+| Scope | Example Quota |
+|---|---|
+| Total CPU allocated to tenant | 4,000 millicores |
+| Total RAM allocated to tenant | 8,192 MiB |
+| Total storage allocated to tenant | 100 GiB |
+| Total PostgreSQL instances | 10 |
+| Total projected connections | 500 |
 
-Quota tổng cần tính theo mức tài nguyên đã đặt trước hoặc đã cấp phát, không chỉ theo mức sử dụng tức thời. Nếu chỉ đo CPU đang dùng tại một thời điểm, nhiều tenant có thể cùng tạo tài nguyên vượt quá năng lực dự kiến dù mức sử dụng hiện tại thấp.
+Aggregate quotas must account for allocated or reserved resources, not just instantaneous utilization. If you only measure CPU currently in use at a given moment, multiple tenants could concurrently create resources that exceed planned capacity even when current usage is low.
 
-### 2.4. Giới hạn tổng thể của broker hoặc nhà cung cấp
+### 2.4. Global Broker or Provider Limits
 
-Broker cũng cần giới hạn tổng số tài nguyên có thể tạo trên toàn hệ thống. Ví dụ, nhà cung cấp chỉ cho phép broker tạo tối đa 100 database nhỏ trong một tài khoản cloud, hoặc cluster chỉ còn 500 GiB storage có thể cấp phát.
+The broker also needs to limit the total resources that can be created system-wide. For example, a provider may allow the broker to create at most 100 small databases in a cloud account, or a cluster may have only 500 GiB of allocatable storage left.
 
-Giới hạn này thường được quản lý ở cấp broker, tài khoản cloud, cluster, region hoặc một nhóm tài nguyên. Nó khác quota tenant: dù tenant còn quota riêng, broker vẫn phải từ chối hoặc xếp hàng khi năng lực tổng thể đã hết.
+This limit is usually managed at the broker, cloud account, cluster, region, or resource pool level. It differs from tenant quotas: even if a tenant has remaining personal quota, the broker must reject or queue requests when global capacity is exhausted.
 
-### 2.5. Giới hạn mềm và giới hạn cứng
+### 2.5. Soft Limits and Hard Limits
 
-| Loại | Hành vi | Ví dụ |
+| Type | Behavior | Example |
 |---|---|---|
-| Hard limit | Không cho phép vượt ngưỡng | Không cấp database nếu tenant đã đạt 5 instance |
-| Soft limit | Cảnh báo khi tiến gần hoặc vượt ngưỡng được phép tạm thời | Gửi cảnh báo khi storage đạt 80% |
-| Burst limit | Cho phép tăng ngắn hạn trong phạm vi xác định | Cho phép CPU burst trong giới hạn của hạ tầng |
-| Rate limit | Giới hạn tốc độ gửi yêu cầu | Tối đa 10 lần provision mỗi phút |
+| Hard limit | Disallows exceeding the threshold | Refuse database creation if tenant reached 5 instances |
+| Soft limit | Alerts when approaching or temporarily exceeding threshold | Send alert when storage reaches 80% |
+| Burst limit | Permits short-term spikes within defined bounds | Allow CPU burst within infrastructure headroom |
+| Rate limit | Bounds request submission rate | Maximum 10 provisions per minute |
 
-Quota tài nguyên và rate limit giải quyết những vấn đề khác nhau. Một tenant có thể còn quota nhưng gửi hàng trăm request trong vài giây; rate limit giúp bảo vệ broker và nhà cung cấp khỏi lưu lượng đột biến.
+Resource quotas and rate limits solve different problems. A tenant might still have quota available while sending hundreds of requests in a few seconds; rate limiting protects the broker and provider from traffic spikes.
 
-## 3. Chọn đơn vị đo nhất quán
+## 3. Choosing Consistent Measurement Units
 
-Một trong những nguồn lỗi phổ biến nhất là không thống nhất đơn vị. Cấu hình ghi 10 GB nhưng API nhà cung cấp hiểu là 10 GiB; hệ thống quota cộng byte nhưng báo cáo lại hiển thị gigabyte thập phân.
+One of the most common sources of bugs is inconsistent units. Configuration specifies 10 GB while the provider API interprets it as 10 GiB; the quota system sums bytes while reports display decimal gigabytes.
 
-Nên quy định đơn vị chuẩn cho từng loại tài nguyên:
+Standard units should be established for each resource type:
 
-| Tài nguyên | Đơn vị khuyến nghị trong cấu hình | Ví dụ |
+| Resource | Recommended Unit in Configuration | Example |
 |---|---|---|
-| CPU | millicore hoặc vCPU | 500m hoặc 2 vCPU |
-| Memory | MiB hoặc byte | 512 MiB |
-| Storage | GiB hoặc byte | 10 GiB |
-| Kết nối | số nguyên | 30 connections |
-| Replica | số nguyên | 2 replicas |
-| Request mỗi giây | request/second | 100 RPS |
-| Băng thông | MiB/s hoặc Mbps | 50 Mbps |
+| CPU | millicore or vCPU | 500m or 2 vCPU |
+| Memory | MiB or bytes | 512 MiB |
+| Storage | GiB or bytes | 10 GiB |
+| Connections | integer | 30 connections |
+| Replicas | integer | 2 replicas |
+| Requests per second | request/second | 100 RPS |
+| Bandwidth | MiB/s or Mbps | 50 Mbps |
 
-CPU millicore thường tiện khi ánh xạ tới Kubernetes: 1.000 millicore tương đương 1 CPU core theo cách biểu diễn Kubernetes. Với storage và memory, cần phân biệt GB/GiB và MB/MiB. Một GiB bằng 1.024 MiB; một GB theo hệ thập phân bằng 1.000 MB.
+CPU millicores are convenient when mapping to Kubernetes: 1,000 millicores equals 1 CPU core in Kubernetes notation. For storage and memory, distinguish GB/GiB and MB/MiB. One GiB equals 1,024 MiB; one decimal GB equals 1,000 MB.
 
-Không nên dùng số thực không có quy ước đơn vị cho tài nguyên quan trọng. Ví dụ, lưu storage dưới dạng số nguyên GiB hoặc byte giúp so sánh và cộng quota chính xác hơn. Khi chuyển sang API nhà cung cấp, adapter chịu trách nhiệm đổi đơn vị theo hợp đồng của API đó.
+Avoid unitless floating-point numbers for critical resources. For instance, storing storage as integer GiB or bytes makes comparing and summing quotas more accurate. When translating to a provider API, the adapter is responsible for converting units according to that API's contract.
 
-Cũng cần phân biệt resource request, resource limit và quota tiêu thụ:
+Also distinguish between resource request, resource limit, and consumed quota:
 
-- Request là mức tài nguyên được yêu cầu hoặc dùng để scheduler đặt chỗ.
-- Limit là ngưỡng tối đa mà workload được phép sử dụng theo cơ chế của nền tảng.
-- Quota là giới hạn tổng hoặc giới hạn cấp phát được áp dụng cho một tenant, plan hay broker.
+- Request is the resource amount requested or used by the scheduler for placement.
+- Limit is the maximum threshold a workload is allowed to consume under the platform's enforcement mechanism.
+- Quota is the aggregate or allocation cap applied to a tenant, plan, or broker.
 
-Không thể dùng ba khái niệm này thay thế cho nhau. Ví dụ Kubernetes ResourceQuota giới hạn tổng tài nguyên trong namespace, còn container resource limit áp dụng cho từng container.
+These three concepts are not interchangeable. For example, Kubernetes `ResourceQuota` bounds total resources in a namespace, whereas a container resource limit applies to an individual container.
 
-## 4. Thiết kế ma trận quota cho các plan
+## 4. Designing a Quota Matrix for Plans
 
-Trước khi viết cấu hình, hãy lập bảng thể hiện mỗi plan cấp bao nhiêu tài nguyên và quota được áp dụng ở phạm vi nào.
+Before writing configuration, build a table showing how many resources each plan grants and at what scope quotas apply.
 
-Ví dụ cho dịch vụ PostgreSQL:
+Example for a PostgreSQL service:
 
-| Thuộc tính | small | standard | production |
+| Attribute | small | standard | production |
 |---|---:|---:|---:|
-| CPU mỗi instance | 500m | 1.000m | 2.000m |
-| Memory mỗi instance | 512 MiB | 2.048 MiB | 8.192 MiB |
-| Storage mỗi instance | 10 GiB | 50 GiB | 200 GiB |
-| Kết nối tối đa | 30 | 100 | 300 |
-| Replica tối đa | 1 | 1 | 2 |
-| Instance tối đa mỗi tenant | 5 | 3 | 2 |
-| Instance tối đa toàn broker | 100 | 60 | 20 |
-| Tổng storage tối đa mỗi tenant | 50 GiB | 150 GiB | 400 GiB |
+| CPU per instance | 500m | 1,000m | 2,000m |
+| Memory per instance | 512 MiB | 2,048 MiB | 8,192 MiB |
+| Storage per instance | 10 GiB | 50 GiB | 200 GiB |
+| Max connections | 30 | 100 | 300 |
+| Max replicas | 1 | 1 | 2 |
+| Max instances per tenant | 5 | 3 | 2 |
+| Max instances broker-wide | 100 | 60 | 20 |
+| Max total storage per tenant | 50 GiB | 150 GiB | 400 GiB |
 
-Khi đọc bảng, cần hiểu rõ các quota có cùng phạm vi hay độc lập. Ví dụ quota tổng storage theo plan trong bảng có thể được tính riêng cho từng nhóm plan. Nếu một tenant dùng đồng thời small và production, cần thêm một quota tổng ở cấp service hoặc tenant để kiểm soát toàn bộ lượng storage.
+When reading the table, clarify whether quotas share a scope or are independent. For example, the per-plan total storage quota in the table may be tracked separately per plan group. If a tenant uses both `small` and `production` simultaneously, add a service-level or tenant-level aggregate quota to control total storage.
 
-Không phải plan nào cũng cần mọi chiều tài nguyên. Với dịch vụ cache, giới hạn memory và số connection có thể quan trọng hơn storage. Với object storage, dung lượng và số object quan trọng hơn CPU. Hãy chọn các chiều có ý nghĩa với backing service và có cách thực thi thực tế.
+Not every plan needs every resource dimension. For a cache service, memory and connection limits may matter more than storage. For object storage, capacity and object counts matter more than CPU. Select dimensions meaningful to the backing service that can actually be enforced.
 
-## 5. Khai báo giới hạn trong YAML
+## 5. Declaring Limits in YAML
 
-Có thể quản lý quota bằng một namespace cấu hình riêng của ứng dụng, ví dụ broker.plan-limits. Đây là cấu trúc nội bộ do dự án lựa chọn để quản lý chính sách; OSB API không quy định các key này phải có tên như vậy.
+Quotas can be managed under a dedicated application configuration namespace, such as `broker.plan-limits`. This is an internal structure chosen by the project to manage policies; the OSB API does not mandate these exact key names.
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 broker:
@@ -188,20 +188,20 @@ broker:
         max-replicas: 2
 ~~~
 
-Mỗi phần tử ánh xạ một cặp service ID và plan ID. Cặp này là khóa để broker tìm chính sách quota khi nhận provision hoặc update. Các ID trong ví dụ chỉ mang tính minh họa; trong hệ thống thật, phải dùng đúng ID mà catalog công bố.
+Each item maps a `service-id` and `plan-id` pair. This pair is the key the broker uses to look up the quota policy when receiving a provision or update request. The IDs in the example are illustrative; in a real system, use the exact IDs published by the catalog.
 
-Cấu trúc trên có hai nhóm dữ liệu:
+The structure above has two data groups:
 
-- Quota số lượng và tổng dung lượng: giới hạn số instance và storage cộng dồn của tenant hoặc toàn broker.
-- Resource profile: giới hạn tài nguyên của từng instance như CPU, memory, storage, connections và replicas.
+- Count and aggregate capacity quotas: limits on instance counts and cumulative storage per tenant or across the broker.
+- Resource profile: per-instance resource limits such as CPU, memory, storage, connections, and replicas.
 
-Có thể mở rộng resource profile theo loại backing service. Ví dụ Redis có thể thêm max-memory-policy; RabbitMQ có thể thêm max-queues hoặc max-connections; object storage có thể thêm max-objects và max-object-size. Không nên đưa một trường chung vào tất cả plan nếu trường đó không có ý nghĩa hoặc không thể thực thi.
+The resource profile can be extended by backing service type. For example, Redis can add `max-memory-policy`; RabbitMQ can add `max-queues` or `max-connections`; object storage can add `max-objects` and `max-object-size`. Avoid adding a generic field to all plans if it is meaningless or unenforceable for some services.
 
-## 6. Khai báo cùng cấu hình bằng application.properties
+## 6. Declaring the Same Configuration in `application.properties`
 
-Spring Boot hỗ trợ bind danh sách lồng nhau từ application.properties bằng chỉ số phần tử.
+Spring Boot supports binding nested lists from `application.properties` using element indices.
 
-Ví dụ cấu hình plan small:
+Example configuration for the `small` plan:
 
 ~~~properties
 broker.plan-limits[0].service-id=postgres-service-id
@@ -216,7 +216,7 @@ broker.plan-limits[0].resources.max-connections=30
 broker.plan-limits[0].resources.max-replicas=1
 ~~~
 
-Plan standard có thể được khai báo ở chỉ số 1:
+The `standard` plan can be declared at index 1:
 
 ~~~properties
 broker.plan-limits[1].service-id=postgres-service-id
@@ -233,17 +233,17 @@ broker.plan-limits[1].resources.max-replicas=1
 
 | YAML | application.properties |
 |---|---|
-| Phần tử đầu tiên trong plan-limits | plan-limits[0] |
+| First element in plan-limits | plan-limits[0] |
 | service-id | service-id |
 | resources.cpu-millis | resources.cpu-millis |
 | resources.memory-mib | resources.memory-mib |
 | max-instances-per-tenant | max-instances-per-tenant |
 
-YAML dễ đọc hơn khi có nhiều plan và nhiều trường lồng nhau. Properties phù hợp khi hệ thống triển khai quản lý cấu hình theo key-value. Dù dùng định dạng nào, cần bảo đảm các trường bắt buộc có giá trị và không khai báo cùng một chính sách ở nhiều nguồn cấu hình với giá trị mâu thuẫn.
+YAML is easier to read when there are many plans and deeply nested fields. Properties fit deployment systems that manage configuration as flat key-value pairs. Whichever format you choose, ensure required fields have values and do not declare the same policy across multiple configuration sources with conflicting values.
 
-## 7. Bind quota vào Java bằng ConfigurationProperties
+## 7. Binding Quotas into Java with `@ConfigurationProperties`
 
-Spring Boot có thể bind cấu hình broker.plan-limits vào Java object thông qua @ConfigurationProperties. Ví dụ sau dùng record và validation annotation theo phong cách Spring Boot 3, Java 17:
+Spring Boot can bind `broker.plan-limits` configuration into Java objects via `@ConfigurationProperties`. The following example uses records and validation annotations in Spring Boot 3, Java 17 style:
 
 ~~~java
 package com.example.broker.quota;
@@ -283,7 +283,7 @@ public record BrokerQuotaProperties(
 }
 ~~~
 
-Đăng ký class cấu hình bằng @ConfigurationPropertiesScan:
+Register the configuration class using `@ConfigurationPropertiesScan`:
 
 ~~~java
 @SpringBootApplication
@@ -296,17 +296,17 @@ public class BrokerApplication {
 }
 ~~~
 
-Hoặc đăng ký cụ thể bằng @EnableConfigurationProperties(BrokerQuotaProperties.class) trong một class cấu hình. Chọn một cơ chế phù hợp với ứng dụng.
+Or register it explicitly with `@EnableConfigurationProperties(BrokerQuotaProperties.class)` on a configuration class. Choose one mechanism suited to your application.
 
-Các annotation validation giúp phát hiện danh sách rỗng, ID thiếu hoặc giới hạn bằng 0 hay số âm khi ứng dụng khởi động. Với Spring Boot 3, ví dụ sử dụng jakarta.validation; dự án Spring Boot 2 có thể cần namespace javax.validation và phiên bản dependency tương ứng. Cần có validation implementation trên classpath, thường qua spring-boot-starter-validation.
+Validation annotations catch empty lists, missing IDs, or zero/negative limits at application startup. For Spring Boot 3, the example uses `jakarta.validation`; Spring Boot 2 projects may require the `javax.validation` namespace and corresponding dependency version. A validation implementation must be on the classpath, typically via `spring-boot-starter-validation`.
 
-Validation cơ bản không tự kiểm tra ID trùng lặp giữa các phần tử. Có thể bổ sung bước kiểm tra khi khởi tạo để bảo đảm mỗi cặp serviceId và planId chỉ có một cấu hình quota.
+Basic validation does not automatically check for duplicate IDs across elements. Add a startup check to guarantee each `serviceId` and `planId` pair has only a single quota configuration.
 
-## 8. Tra cứu chính sách theo service ID và plan ID
+## 8. Looking Up Policy by Service ID and Plan ID
 
-Khi platform gửi yêu cầu provision, broker nhận service_id và plan_id trong request. Broker phải tra cứu đúng cấu hình quota tương ứng. Không nên chọn plan chỉ dựa vào tên hiển thị vì tên có thể thay đổi hoặc không duy nhất.
+When the platform sends a provision request, the broker receives `service_id` and `plan_id` in the request. The broker must look up the exact corresponding quota configuration. Never select a plan based solely on display name, as names can change or fail to be unique.
 
-Ví dụ một thành phần tra cứu:
+Example lookup component:
 
 ~~~java
 package com.example.broker.quota;
@@ -349,22 +349,22 @@ public class PlanLimitRegistry {
 }
 ~~~
 
-Collectors.toUnmodifiableMap sẽ phát hiện khóa trùng lặp trong lúc tạo registry. Trong ứng dụng production, lỗi cấu hình này nên khiến ứng dụng không khởi động hoặc không sẵn sàng nhận request, thay vì chọn ngẫu nhiên một chính sách.
+`Collectors.toUnmodifiableMap` detects duplicate keys while building the registry. In production applications, such a configuration error should prevent the application from starting or becoming ready to serve requests, rather than arbitrarily picking one policy.
 
-Khi service ID hoặc plan ID không được nhận diện, broker cần trả lỗi theo hợp đồng OSB phù hợp. Không được mặc định dùng plan small hoặc một quota rộng hơn, vì hành vi đó có thể cấp phát tài nguyên ngoài chính sách.
+When a service ID or plan ID is unrecognized, the broker must return an error conforming to the OSB contract. Never fall back to the `small` plan or a broader quota by default, as doing so could provision resources outside policy.
 
-## 9. Kiểm tra tham số người dùng so với giới hạn plan
+## 9. Validating User Parameters Against Plan Limits
 
-Ngoài quota cố định của plan, platform có thể gửi parameters trong request provision. Ví dụ người dùng muốn chọn database name, storage size hoặc số replica. Broker cần phân biệt:
+Beyond a plan's fixed quota, the platform may send `parameters` in the provision request. For example, a user may want to specify `database_name`, `storage_size`, or replica count. The broker must distinguish:
 
-- Giá trị mặc định của plan: cấu hình mà broker sử dụng khi người dùng không yêu cầu tùy chỉnh.
-- Giá trị người dùng yêu cầu: tham số gửi trong request provision.
-- Giới hạn tối đa của plan: ngưỡng không được vượt qua.
-- Giới hạn quota còn lại: lượng tài nguyên tenant hoặc broker còn có thể cấp.
+- Plan default value: the configuration the broker uses when the user does not request customization.
+- User-requested value: the parameter sent in the provision request.
+- Plan maximum limit: the threshold that cannot be exceeded.
+- Remaining quota limit: the amount of resources the tenant or broker can still allocate.
 
-Ví dụ plan small có storage tối đa 10 GiB. Người dùng yêu cầu 8 GiB thì có thể chấp nhận nếu tenant còn đủ quota. Nếu yêu cầu 20 GiB, broker phải từ chối hoặc yêu cầu chọn plan phù hợp hơn.
+For example, the `small` plan has a maximum storage of 10 GiB. If a user requests 8 GiB, it can be accepted provided the tenant has enough remaining quota. If the user requests 20 GiB, the broker must reject it or require selecting a more suitable plan.
 
-Một quy tắc kiểm tra đơn giản:
+A simple validation rule:
 
 ~~~java
 public long resolveStorageGiB(
@@ -384,100 +384,100 @@ public long resolveStorageGiB(
 }
 ~~~
 
-Đoạn code trên minh họa một chính sách trong đó giá trị mặc định sử dụng toàn bộ mức storage của plan. Một broker khác có thể chọn giá trị mặc định nhỏ hơn. Điều quan trọng là phải định nghĩa rõ semantics của tham số và kiểm tra cả giới hạn mỗi instance lẫn quota tổng còn lại.
+The snippet above illustrates a policy where the default uses the plan's full storage limit. Another broker might choose a smaller default value. What matters is clearly defining parameter semantics and checking both the per-instance limit and remaining aggregate quota.
 
-Nếu OSB catalog công bố schema cho parameters, schema có thể giúp platform kiểm tra kiểu dữ liệu và hiển thị biểu mẫu nhập liệu. Tuy nhiên, schema không thay thế kiểm tra ở broker. Client có thể gửi request trực tiếp hoặc bỏ qua giao diện người dùng; broker vẫn phải xác thực mọi tham số tại server.
+If the OSB catalog publishes a parameter schema, the schema helps the platform validate data types and render input forms. However, the schema does not replace validation on the broker. Clients can send requests directly or bypass the UI; the broker must still validate every parameter server-side.
 
-## 10. Thực thi quota trong luồng provision
+## 10. Enforcing Quotas in the Provision Flow
 
-Một luồng provision an toàn cần thực hiện theo thứ tự:
+A safe provision flow should proceed in order:
 
-1. Xác thực request và định danh tenant từ context đã được platform xác thực.
-2. Tra cứu service ID và plan ID trong catalog cùng registry quota.
-3. Kiểm tra tham số người dùng nằm trong giới hạn của plan.
-4. Tính lượng tài nguyên cần đặt trước.
-5. Kiểm tra quota tenant và năng lực tổng thể của broker.
-6. Đặt trước quota một cách nguyên tử và ghi nhận trạng thái instance.
-7. Gọi API nhà cung cấp để tạo tài nguyên.
-8. Khi tài nguyên sẵn sàng, chuyển reservation thành usage đã cấp phát.
-9. Nếu thao tác thất bại, thực hiện bù trừ và giải phóng reservation đúng cách.
+1. Authenticate the request and identify the tenant from platform-verified context.
+2. Look up the service ID and plan ID in the catalog and quota registry.
+3. Validate user parameters against plan limits.
+4. Calculate the resource quantities to reserve.
+5. Check tenant quota and overall broker capacity.
+6. Atomically reserve quota and record instance state.
+7. Call the provider API to create resources.
+8. Once resources are ready, convert the reservation into allocated usage.
+9. If the operation fails, execute compensation and release the reservation properly.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận provision request] --> B[Xác thực tenant và request]
-    B --> C[Tra cứu service / plan]
-    C --> D[Kiểm tra parameters]
-    D --> E{Còn quota?}
-    E -->|Không| F[Từ chối theo OSB error]
-    E -->|Có| G[Đặt trước quota nguyên tử]
-    G --> H[Gọi nhà cung cấp]
-    H --> I{Provision thành công?}
-    I -->|Có| J[Ghi nhận instance và usage]
-    I -->|Không| K[Compensate và release reservation]
-    J --> L[Trả kết quả hoặc async operation]
+    A[Receive provision request] --> B[Authenticate tenant and request]
+    B --> C[Look up service / plan]
+    C --> D[Validate parameters]
+    D --> E{Quota available?}
+    E -->|No| F[Reject with OSB error]
+    E -->|Yes| G[Atomically reserve quota]
+    G --> H[Call provider]
+    H --> I{Provision succeeded?}
+    I -->|Yes| J[Record instance and usage]
+    I -->|No| K[Compensate and release reservation]
+    J --> L[Return result or async operation]
 ~~~
 
-Không nên gọi API nhà cung cấp trước rồi mới kiểm tra quota. Nếu nhà cung cấp đã tạo tài nguyên mà quota bị từ chối sau đó, broker phải xóa tài nguyên hoặc chấp nhận trạng thái vượt quota. Việc đặt trước trước khi gọi provider giúp tránh tình trạng nhiều request cùng nhìn thấy một lượng quota còn lại và cùng tiêu thụ nó.
+Do not call the provider API first and check quota afterward. If the provider already created resources before quota rejection, the broker must either delete the resources or accept an over-quota state. Reserving before calling the provider prevents multiple requests from seeing the same remaining quota and consuming it concurrently.
 
-### 10.1. Đặt trước quota
+### 10.1. Quota Reservation
 
-Giả sử tenant có quota tổng storage 50 GiB và đã dùng hoặc đặt trước 45 GiB. Một request mới cần 10 GiB. Broker phải từ chối vì tổng dự kiến là 55 GiB.
+Suppose a tenant has a total storage quota of 50 GiB and has already allocated or reserved 45 GiB. A new request asks for 10 GiB. The broker must reject it because the projected total is 55 GiB.
 
-Phép kiểm tra cần tính cả reservation đang xử lý:
+The check must include in-flight reservations:
 
 ~~~text
 available = quota_limit - allocated - reserved
 
-accept khi:
+accept when:
 requested <= available
 ~~~
 
-Trong đó:
+Where:
 
-- quota_limit là giới hạn tổng.
-- allocated là tài nguyên của instance đã cấp phát.
-- reserved là tài nguyên đang được giữ cho các thao tác provision chưa hoàn tất.
-- requested là lượng tài nguyên của yêu cầu mới.
+- `quota_limit` is the aggregate limit.
+- `allocated` is resources belonging to already-provisioned instances.
+- `reserved` is resources held for incomplete provision operations.
+- `requested` is the resource amount of the new request.
 
-Nếu bỏ qua reserved, nhiều request đồng thời có thể cùng vượt qua kiểm tra dựa trên một số dư chưa được cập nhật.
+Omitting `reserved` lets multiple concurrent requests pass validation based on a stale balance.
 
-### 10.2. Reservation phải có định danh
+### 10.2. Reservations Must Have Identifiers
 
-Mỗi reservation nên gắn với service instance ID và operation ID. Khi platform retry cùng yêu cầu, broker có thể nhận ra reservation đã tồn tại và tiếp tục xử lý thay vì đặt trước lần thứ hai.
+Each reservation should be tied to a service instance ID and operation ID. When the platform retries the same request, the broker can recognize the existing reservation and continue processing instead of reserving a second time.
 
-Reservation nên lưu ít nhất:
+A reservation should store at least:
 
-- Tenant hoặc scope sở hữu quota.
-- Service ID và plan ID.
+- The tenant or scope owning the quota.
+- Service ID and plan ID.
 - Service instance ID.
-- CPU, memory, storage và các đơn vị tài nguyên đã giữ.
-- Trạng thái reservation: pending, committed, released hoặc trạng thái tương đương.
-- Thời điểm tạo và thời hạn xử lý.
-- Operation ID để liên kết với tác vụ bất đồng bộ.
+- Reserved CPU, memory, storage, and other resource units.
+- Reservation state: `pending`, `committed`, `released`, or equivalent.
+- Creation timestamp and processing expiration.
+- Operation ID linking to the asynchronous task.
 
-Khi provision thành công, reservation được chuyển thành allocated usage. Khi thất bại chắc chắn, reservation được giải phóng. Nếu broker mất kết nối và chưa biết provider đã tạo tài nguyên hay chưa, không được giải phóng ngay; cần đối soát hoặc tiếp tục truy vấn trạng thái trước khi quyết định.
+When provisioning succeeds, the reservation converts to allocated usage. On definitive failure, the reservation is released. If the broker loses connection and does not yet know whether the provider created the resource, do not release immediately; reconcile or continue polling status before deciding.
 
-## 11. Chống vượt quota khi có nhiều request đồng thời
+## 11. Preventing Quota Overruns Under Concurrent Requests
 
-Một lỗi thường gặp là kiểm tra quota bằng cách đọc số liệu rồi ghi lại bằng hai thao tác tách rời:
+A common mistake is checking quota by reading and writing in two separate operations:
 
 ~~~text
-Đọc used = 40 GiB
-Kiểm tra 40 + 10 <= 50
-Ghi used = 50 GiB
+Read used = 40 GiB
+Check 40 + 10 <= 50
+Write used = 50 GiB
 ~~~
 
-Nếu hai request cùng chạy, cả hai có thể cùng đọc used = 40 GiB, cùng thấy còn đủ quota và cùng cấp thêm 10 GiB. Kết quả thực tế là 60 GiB, vượt giới hạn 50 GiB.
+If two requests run concurrently, both can read `used = 40 GiB`, both see enough quota remaining, and both allocate another 10 GiB. The actual result is 60 GiB, exceeding the 50 GiB limit.
 
-Để tránh race condition, thao tác kiểm tra và đặt trước cần nguyên tử. Một số cách triển khai:
+To avoid race conditions, the check-and-reserve step must be atomic. Common implementation approaches:
 
-- Dùng transaction cơ sở dữ liệu với khóa hàng quota theo tenant và scope.
-- Dùng câu lệnh cập nhật có điều kiện, chỉ tăng usage nếu tổng mới không vượt quota.
-- Dùng optimistic locking với version và retry khi có xung đột.
-- Dùng một hệ thống reservation có cơ chế atomic compare-and-set.
-- Phân vùng quota theo tenant hoặc resource pool để giảm tranh chấp.
+- Use a database transaction with row-level locking on the quota row by tenant and scope.
+- Use a conditional update statement that increments usage only if the new total does not exceed the quota.
+- Use optimistic locking with a version column and retry on conflict.
+- Use a reservation system supporting atomic compare-and-set.
+- Partition quotas by tenant or resource pool to reduce contention.
 
-Ví dụ logic SQL minh họa:
+Illustrative SQL logic:
 
 ~~~sql
 UPDATE tenant_quota
@@ -488,75 +488,75 @@ WHERE tenant_id = :tenant
       + :requested <= storage_limit_gib;
 ~~~
 
-Sau câu lệnh, broker kiểm tra số hàng được cập nhật. Nếu là 1, reservation thành công; nếu là 0, quota đã hết hoặc tenant không có bản ghi quota phù hợp. Trong thực tế, cần transaction bao gồm cả các chiều quota liên quan và khóa nhất quán để không xảy ra tình trạng storage được đặt trước nhưng CPU hoặc instance count không được đặt trước.
+After the statement, the broker checks the updated row count. If 1, the reservation succeeded; if 0, quota is exhausted or the tenant lacks a matching quota record. In practice, wrap all related quota dimensions in a transaction with consistent locking so you never end up with storage reserved while CPU or instance count failed to reserve.
 
-Nếu quota được lưu trong nhiều hệ thống khác nhau, chẳng hạn database broker và API quota của cloud provider, không thể giả định một transaction ACID bao phủ cả hai. Khi đó cần thiết kế reservation, trạng thái trung gian, retry và thao tác bù trừ.
+If quotas are tracked across multiple systems, such as the broker database and a cloud provider's quota API, you cannot assume a single ACID transaction covers both. In that case, design reservations, intermediate states, retries, and compensating actions.
 
-## 12. Xử lý quota trong provision bất đồng bộ
+## 12. Handling Quotas in Asynchronous Provisioning
 
-Provision một database hoặc cluster có thể mất vài phút. Broker có thể trả phản hồi bất đồng bộ khi platform cho phép, sau đó cập nhật trạng thái qua last_operation.
+Provisioning a database or cluster can take several minutes. The broker can return an asynchronous response when the platform allows it, then report progress via `last_operation`.
 
-Trong thời gian thao tác đang chạy, reservation phải tiếp tục được giữ. Nếu giải phóng quota ngay sau khi trả phản hồi đang xử lý, một request khác có thể sử dụng cùng phần tài nguyên đã hứa cho instance đầu tiên.
+While the operation is running, the reservation must continue to be held. Releasing quota immediately after returning an in-progress response lets another request consume the very capacity promised to the first instance.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
-| Trạng thái instance | Trạng thái quota | Ý nghĩa |
+| Instance State | Quota State | Meaning |
 |---|---|---|
-| REQUESTED | Chưa giữ | Request mới nhận |
-| RESERVING | Đang đặt trước | Broker kiểm tra và giữ quota |
-| PROVISIONING | RESERVED | Provider đang tạo tài nguyên |
-| SUCCEEDED | ALLOCATED | Tài nguyên đã sẵn sàng |
-| FAILED | RELEASED | Thao tác thất bại và reservation đã được giải phóng |
-| DEPROVISIONING | ALLOCATED hoặc RELEASING | Tài nguyên đang được xóa |
-| DEPROVISIONED | RELEASED | Đã xác nhận thu hồi và giải phóng quota |
+| REQUESTED | Not yet held | Request just received |
+| RESERVING | Reserving | Broker checks and reserves quota |
+| PROVISIONING | RESERVED | Provider is creating resources |
+| SUCCEEDED | ALLOCATED | Resources are ready |
+| FAILED | RELEASED | Operation failed and reservation was released |
+| DEPROVISIONING | ALLOCATED or RELEASING | Resources are being deleted |
+| DEPROVISIONED | RELEASED | Reclamation confirmed and quota released |
 
-Tên trạng thái là ví dụ cho state machine nội bộ; có thể khác với tên trạng thái của framework. Điều quan trọng là reservation và allocated usage có vòng đời rõ ràng, không bị mất khi broker restart.
+These state names are examples for an internal state machine and may differ from framework state names. What matters is that reservations and allocated usage have a clear lifecycle and survive broker restarts.
 
-Nếu provider timeout, broker cần xác định thao tác đã thất bại hay chỉ chưa nhận được phản hồi. Có thể truy vấn provider bằng operation ID hoặc external resource ID. Nếu chưa xác định được kết quả, giữ reservation trong trạng thái pending và chạy cơ chế đối soát. Cần có timeout và quy trình xử lý reservation treo để quota không bị chiếm vô thời hạn.
+If the provider times out, the broker must determine whether the operation failed or merely timed out awaiting response. Query the provider using the operation ID or external resource ID. If the outcome is still unknown, keep the reservation in pending state and run reconciliation. Enforce timeouts and stuck-reservation cleanup procedures so quota is not held indefinitely.
 
-## 13. Giải phóng quota khi deprovision và unbind
+## 13. Releasing Quota on Deprovision and Unbind
 
-Deprovision xóa service instance, vì vậy quota của instance chỉ nên được giải phóng khi broker xác nhận tài nguyên đã được xóa hoặc đã chuyển sang trạng thái không còn tiêu thụ tài nguyên theo định nghĩa của nhà cung cấp.
+Deprovisioning deletes a service instance, so the instance's quota should be released only when the broker confirms the resources have been deleted or moved to a state that no longer consumes capacity as defined by the provider.
 
-Không nên giảm usage ngay khi nhận request deprovision. Nếu provider xóa thất bại, tài nguyên vẫn tồn tại nhưng quota đã được trả lại cho tenant; một instance mới có thể được cấp phát khiến tổng tài nguyên thực tế vượt mức cho phép.
+Do not decrement usage immediately upon receiving a deprovision request. If the provider fails to delete, the resources still exist while quota has already been returned to the tenant; a new instance could be provisioned, pushing actual consumption over the limit.
 
-Unbind có ý nghĩa khác. Unbind thu hồi một binding hoặc credential; thông thường nó không xóa service instance và không giải phóng CPU, memory hay storage của instance. Nếu binding tạo ra tài nguyên riêng, chẳng hạn user hoặc connection pool, broker có thể có quota riêng cho loại tài nguyên binding đó. Cần phân biệt quota instance với quota binding.
+Unbind has a different meaning. Unbind revokes a binding or credential; typically it does not delete the service instance and does not free instance CPU, memory, or storage. If a binding creates dedicated resources, such as a user or connection pool, the broker may maintain a separate quota for those binding resources. Distinguish instance quotas from binding quotas.
 
-Quy trình deprovision nên có các bước:
+The deprovision workflow should include these steps:
 
-1. Đánh dấu instance đang thu hồi để chặn các thao tác xung đột.
-2. Gọi API provider để xóa hoặc thu hồi tài nguyên.
-3. Kiểm tra kết quả thực tế và xử lý thao tác bất đồng bộ nếu cần.
-4. Chỉ khi xác nhận đã thu hồi, chuyển usage sang released.
-5. Ghi nhận thời điểm và kết quả để retry deprovision không giải phóng quota hai lần.
+1. Mark the instance as deprovisioning to block conflicting operations.
+2. Call the provider API to delete or reclaim resources.
+3. Verify the actual outcome and handle asynchronous operations if needed.
+4. Only after confirming reclamation, transition usage to released.
+5. Record the timestamp and outcome so deprovision retries do not release quota twice.
 
-Thao tác giải phóng cũng phải idempotent. Một instance chỉ được trả quota một lần, kể cả khi platform retry DELETE hoặc broker nhận lại callback.
+The release operation must also be idempotent. An instance must return quota only once, even if the platform retries `DELETE` or the broker receives duplicate callbacks.
 
-## 14. Cập nhật plan và thay đổi mức tài nguyên
+## 14. Updating Plans and Changing Resource Levels
 
-OSB API có thể cho phép platform yêu cầu update service instance khi service công bố khả năng plan update. Trong catalog, khả năng này được mô tả ở cấp service theo thuộc tính plan_updateable. Việc khai báo khả năng không có nghĩa mọi chuyển đổi plan đều an toàn hoặc luôn thực hiện được.
+The OSB API can let the platform request service instance updates when the service advertises plan update support. In the catalog, this capability is declared at the service level via `plan_updateable`. Advertising the capability does not mean every plan transition is safe or always possible.
 
-Khi update từ small lên production, broker cần:
+When upgrading from `small` to `production`, the broker must:
 
-- Xác định plan hiện tại và plan đích bằng ID.
-- Kiểm tra service có cho phép update plan.
-- Tính phần tài nguyên tăng thêm và kiểm tra quota còn lại.
-- Đặt trước phần quota chênh lệch trước khi nâng cấp tài nguyên.
-- Gọi provider để thay đổi cấu hình hoặc di chuyển tài nguyên.
-- Khi thành công, cập nhật usage theo plan mới.
-- Nếu thất bại, giữ hoặc phục hồi quota theo trạng thái tài nguyên thực tế.
+- Identify the current plan and target plan by ID.
+- Verify the service allows plan updates.
+- Compute the incremental resource delta and check remaining quota.
+- Reserve the delta quota before upgrading resources.
+- Call the provider to modify configuration or migrate resources.
+- On success, update usage to match the new plan.
+- On failure, keep or restore quota according to actual resource state.
 
-Ví dụ, instance đang dùng 10 GiB storage và chuyển sang plan có mức tối đa 50 GiB. Broker không nhất thiết phải cấp ngay 50 GiB nếu provider hỗ trợ mở rộng theo yêu cầu; nhưng cần bảo đảm giới hạn mới không vượt quota tổng của tenant.
+For example, an instance uses 10 GiB storage and switches to a plan allowing up to 50 GiB. The broker does not necessarily allocate all 50 GiB immediately if the provider supports on-demand expansion; however, it must ensure the new limit does not exceed the tenant's aggregate quota.
 
-Khi downgrade từ production xuống small, broker phải kiểm tra tài nguyên thực tế. Nếu database đang dùng 30 GiB mà plan small chỉ cho phép 10 GiB, việc đổi plan có thể cần giảm dữ liệu, di chuyển hoặc từ chối. Không nên chỉ đổi plan ID trong database broker trong khi backing service vẫn sử dụng cấu hình cũ.
+When downgrading from `production` to `small`, the broker must inspect actual resource usage. If a database currently uses 30 GiB while the `small` plan allows only 10 GiB, changing plans may require shrinking data, migrating, or rejecting the request. Never simply change the plan ID in the broker database while the backing service continues running the old configuration.
 
-## 15. Ánh xạ quota vào Kubernetes hoặc cloud provider
+## 15. Mapping Quotas to Kubernetes or Cloud Providers
 
-Quota trong broker chỉ có tác dụng thực tế khi được ánh xạ xuống hệ thống tạo tài nguyên.
+Broker quotas take real effect only when mapped down to the resource-provisioning system.
 
 ### 15.1. Kubernetes
 
-Với backing service được triển khai trên Kubernetes, broker có thể chuyển resource profile thành cấu hình workload:
+For backing services deployed on Kubernetes, the broker can translate the resource profile into workload configuration:
 
 ~~~yaml
 resources:
@@ -568,50 +568,50 @@ resources:
     memory: "512Mi"
 ~~~
 
-Đoạn YAML trên minh họa resource requests và limits của container. Broker cần tạo workload với cấu hình tương ứng, đồng thời cân nhắc ResourceQuota, LimitRange và quota storage của namespace hoặc cluster.
+The YAML snippet illustrates container resource requests and limits. The broker must create workloads with matching configuration while accounting for namespace or cluster `ResourceQuota`, `LimitRange`, and storage quotas.
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-- Container resource limit kiểm soát tài nguyên của container.
-- Namespace ResourceQuota kiểm soát tổng tài nguyên được yêu cầu hoặc cấp phát trong namespace.
-- PersistentVolumeClaim có thể yêu cầu storage; StorageClass và quota của cluster quyết định khả năng cấp phát.
-- Số replica làm tăng tổng tài nguyên của workload.
-- Network policy và giới hạn kết nối cần được xử lý ở lớp phù hợp.
+- Container resource limits control an individual container's resources.
+- Namespace `ResourceQuota` controls total resources requested or allocated within a namespace.
+- `PersistentVolumeClaim` can request storage; `StorageClass` and cluster quota determine provisioning capacity.
+- Replica counts multiply total workload resource consumption.
+- Network policies and connection limits must be enforced at the appropriate layer.
 
-Không nên chỉ ghi CPU/memory trong catalog mà không cấu hình chúng vào workload. Cũng không nên tin rằng đặt resource limit sẽ tự động giới hạn storage hoặc số connection của database.
+Do not merely list CPU/memory in the catalog without configuring them on workloads. Likewise, do not assume setting resource limits automatically caps database storage or connection counts.
 
-### 15.2. Cloud provider
+### 15.2. Cloud Providers
 
-Với database managed hoặc dịch vụ cloud, broker cần ánh xạ plan ID sang cấu hình sản phẩm của nhà cung cấp. Ví dụ:
+For managed databases or cloud services, the broker must map plan IDs to provider product configurations. For example:
 
-| Resource profile của broker | Cấu hình provider có thể tương ứng |
+| Broker Resource Profile | Possible Provider Configuration |
 |---|---|
-| CPU 2.000m, memory 8.192 MiB | Instance class hoặc compute tier |
+| CPU 2,000m, memory 8,192 MiB | Instance class or compute tier |
 | Storage 200 GiB | Allocated storage |
-| Max connections 300 | Database parameter hoặc connection policy |
-| Max replicas 2 | Số node hoặc replica được phép |
-| Backup retention 14 ngày | Backup retention policy |
+| Max connections 300 | Database parameter or connection policy |
+| Max replicas 2 | Allowed node or replica count |
+| Backup retention 14 days | Backup retention policy |
 
-Các mapping này phụ thuộc sản phẩm và API của provider. Không thể suy ra một cấu hình instance class chỉ từ số CPU và memory nếu provider có các lớp máy với tỷ lệ tài nguyên hoặc đặc tính khác nhau.
+These mappings depend on the provider's products and APIs. You cannot infer a single instance class purely from CPU and memory counts if the provider offers machine families with different resource ratios or characteristics.
 
-Nên đặt mapping trong adapter riêng để thay đổi nhà cung cấp không làm thay đổi chính sách plan ở lớp nghiệp vụ. Broker có thể giữ một mô hình resource profile chung, sau đó adapter chuyển profile sang tham số cụ thể của provider.
+Keep mappings in a dedicated adapter so switching providers does not alter business-layer plan policies. The broker can maintain a generic resource profile model, and the adapter translates that profile into provider-specific parameters.
 
-## 16. Quan sát quota và cảnh báo
+## 16. Observing Quotas and Alerting
 
-Quản lý quota cần có số liệu để người vận hành biết tài nguyên nào đang được cấp phát, còn bao nhiêu khả năng và reservation nào bị treo.
+Quota management requires metrics so operators can see which resources are allocated, how much capacity remains, and which reservations are stuck.
 
-Các metric hữu ích:
+Useful metrics:
 
-- quota_limit theo tenant, service, plan và loại tài nguyên.
-- allocated_usage theo cùng các chiều.
-- reserved_usage cho thao tác đang chạy.
-- available_quota.
-- số lần từ chối do hết quota.
-- thời gian trung bình từ reservation tới commit hoặc release.
-- số reservation quá hạn.
-- chênh lệch giữa trạng thái broker và tài nguyên thực tế ở provider.
+- `quota_limit` by tenant, service, plan, and resource type.
+- `allocated_usage` along the same dimensions.
+- `reserved_usage` for in-flight operations.
+- `available_quota`.
+- Rejection count due to quota exhaustion.
+- Average duration from reservation to commit or release.
+- Number of expired reservations.
+- Drift between broker state and actual provider resources.
 
-Có thể tính:
+Computable formulas:
 
 ~~~text
 available = limit - allocated - reserved
@@ -619,76 +619,75 @@ available = limit - allocated - reserved
 usage_percent = (allocated + reserved) / limit * 100
 ~~~
 
-Metric cần có nhãn phù hợp nhưng tránh tạo cardinality quá lớn. Không nên đưa secret, credentials hoặc dữ liệu nhạy cảm vào metric label. Với hệ thống nhiều tenant, cần cân nhắc cách phân quyền truy cập dashboard để người dùng không xem được quota của tenant khác.
+Metrics need appropriate labels while avoiding excessive cardinality. Never put secrets, credentials, or sensitive data into metric labels. In multi-tenant systems, enforce dashboard access control so users cannot view another tenant's quotas.
 
-Cảnh báo có thể được đặt khi usage vượt 80%, khi reservation tồn tại quá lâu hoặc khi provider có tài nguyên nhưng broker không có bản ghi tương ứng. Cảnh báo giúp phát hiện sai lệch trước khi tenant bị từ chối provision hoặc chi phí tăng bất thường.
+Alerts can be configured when usage exceeds 80%, when reservations linger too long, or when the provider holds a resource lacking a corresponding broker record. Alerts catch discrepancies before tenants face provision rejections or unexpected cost spikes.
 
-## 17. Ví dụ tình huống: hai request cạnh tranh quota
+## 17. Scenario Example: Two Requests Competing for Quota
 
-Giả sử tenant A có quota storage 50 GiB. Tenant đã cấp phát 30 GiB và đang có reservation 10 GiB. Số dư khả dụng là 10 GiB.
+Suppose tenant A has a 50 GiB storage quota. The tenant has allocated 30 GiB and holds a 10 GiB reservation. Available balance is 10 GiB.
 
-Hai request provision cùng đến, mỗi request yêu cầu thêm 8 GiB:
+Two provision requests arrive concurrently, each requesting an additional 8 GiB:
 
-- Request thứ nhất kiểm tra và đặt trước 8 GiB thành công.
-- Request thứ hai thực hiện kiểm tra sau khi reservation thứ nhất đã được ghi nhận. Lúc này chỉ còn 2 GiB nên bị từ chối.
-- Tổng allocated + reserved là 48 GiB, vẫn trong quota 50 GiB.
+- The first request checks and successfully reserves 8 GiB.
+- The second request checks after the first reservation has been recorded. Only 2 GiB remain, so it is rejected.
+- Total allocated + reserved is 48 GiB, still within the 50 GiB quota.
 
-Nếu hai request chỉ đọc quota mà không đặt trước nguyên tử, cả hai có thể cùng thấy 10 GiB còn lại và cùng được chấp nhận. Tổng dự kiến khi đó là 56 GiB. Đây là lý do kiểm tra và reservation phải được thực hiện trong một thao tác có tính nguyên tử.
+If both requests only read quota without atomic reservation, both could see 10 GiB remaining and both be accepted. Projected total consumption would then be 56 GiB. This is why validation and reservation must execute in a single atomic operation.
 
-Nếu request thứ nhất thất bại khi provider tạo tài nguyên, broker xác nhận thất bại rồi giải phóng 8 GiB reservation. Tenant có thể thử lại request mới sau đó.
+If the first request fails while the provider creates the resource, the broker confirms the failure and releases the 8 GiB reservation. The tenant can retry a new request afterward.
 
-## 18. Lỗi thường gặp khi thiết kế quota
+## 18. Common Mistakes When Designing Quotas
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Tenant tạo nhiều instance hơn giới hạn | Chỉ kiểm tra quota trước khi gọi provider, không đặt trước nguyên tử | Dùng transaction hoặc conditional update |
-| Tổng tài nguyên vượt quota dù số instance hợp lệ | Chỉ giới hạn số lượng, không cộng tổng CPU/RAM/storage | Theo dõi quota tổng theo tenant và service |
-| Provider tạo tài nguyên nhưng broker báo hết quota | Kiểm tra quota sau khi tạo tài nguyên hoặc reservation không bền vững | Đặt trước trước khi gọi provider và lưu trạng thái |
-| Quota bị giữ mãi sau khi provision thất bại | Không có bù trừ hoặc reconciliation | Quản lý reservation state và quy trình hết hạn |
-| Deprovision thất bại nhưng quota đã được trả | Giải phóng quota ngay khi nhận DELETE | Chỉ release sau khi xác nhận provider đã thu hồi |
-| Retry làm tăng usage nhiều lần | Commit hoặc release không idempotent | Gắn reservation với instance ID và operation ID |
-| Một plan có thể yêu cầu tài nguyên vượt cấu hình | Không kiểm tra parameters ở server | Validate request với hard limit của plan |
-| Quota khác nhau giữa các replica | Cấu hình hoặc cache không đồng nhất | Dùng nguồn cấu hình và kho quota nhất quán |
-| Upgrade plan làm vượt quota tenant | Chỉ kiểm tra quota lúc provision | Kiểm tra và reserve phần chênh lệch trong update |
-| Số liệu dashboard không khớp provider | Không đối soát tài nguyên ngoài hệ thống | Thực hiện reconciliation định kỳ và lưu external resource ID |
+| Tenant creates more instances than limit | Checked quota before calling provider without atomic reservation | Use transactions or conditional updates |
+| Total resources exceed quota despite valid instance count | Capped only instance count without summing CPU/RAM/storage | Track aggregate quotas per tenant and service |
+| Provider creates resource yet broker reports quota exceeded | Checked quota after resource creation or reservation was non-durable | Reserve before calling provider and persist state |
+| Quota stays locked forever after provision failure | Missing compensation or reconciliation | Manage reservation state and expiration workflows |
+| Deprovision fails yet quota was already returned | Released quota immediately on receiving DELETE | Release only after confirming provider reclamation |
+| Retries increment usage multiple times | Commit or release is not idempotent | Bind reservation to instance ID and operation ID |
+| A plan can request resources exceeding its configuration | Missing server-side parameter validation | Validate requests against plan hard limits |
+| Quotas differ across replicas | Inconsistent configuration or local caching | Use a consistent configuration source and quota store |
+| Plan upgrade causes tenant to exceed quota | Checked quota only during provision | Check and reserve incremental delta during update |
+| Dashboard metrics mismatch provider | Not reconciling external resources | Run periodic reconciliation and store external resource IDs |
 
-## 19. Quy trình thiết kế và vận hành quota
+## 19. Quota Design and Operations Process
 
-Khi thêm một plan mới hoặc thay đổi giới hạn, có thể thực hiện theo quy trình:
+When adding a new plan or changing limits, follow this process:
 
-1. Xác định các loại tài nguyên có ý nghĩa đối với backing service.
-2. Chọn đơn vị chuẩn và định nghĩa rõ phạm vi quota.
-3. Lập ma trận resource profile cho từng plan.
-4. Định nghĩa quota theo instance, tenant và toàn broker.
-5. Khai báo cấu hình trong YAML hoặc properties.
-6. Bind và validate cấu hình khi ứng dụng khởi động.
-7. Ánh xạ plan ID sang resource profile và provider configuration.
-8. Thực thi kiểm tra, reservation và commit trong provision/update.
-9. Giải phóng quota đúng thời điểm trong luồng deprovision.
-10. Kiểm thử retry, request đồng thời, provider timeout và lỗi giữa các bước.
-11. Theo dõi metric, cảnh báo và đối soát quota với tài nguyên thực tế.
-12. Review thay đổi quota như một phần của thay đổi plan và chính sách sản phẩm.
+1. Identify resource dimensions meaningful to the backing service.
+2. Choose standard units and clearly define quota scopes.
+3. Build a resource profile matrix for each plan.
+4. Define quotas per instance, per tenant, and broker-wide.
+5. Declare configurations in YAML or properties.
+6. Bind and validate configuration on application startup.
+7. Map plan IDs to resource profiles and provider configurations.
+8. Enforce checks, reservations, and commits during provision/update.
+9. Release quotas at the proper time during deprovisioning.
+10. Test retries, concurrent requests, provider timeouts, and mid-step failures.
+11. Monitor metrics, alerts, and reconcile quotas against actual resources.
+12. Review quota changes as part of plan and product policy changes.
 
-Khi điều chỉnh giới hạn của một plan đang được sử dụng, cần quyết định thay đổi chỉ áp dụng cho instance mới hay cả instance hiện có. Nếu áp dụng cho instance hiện có, broker có thể cần một quy trình migration hoặc reconciliation. Không nên tự động hạ tài nguyên của instance đang chạy mà không đánh giá ảnh hưởng tới ứng dụng.
+When adjusting limits of a plan already in use, decide whether the change applies only to new instances or also to existing ones. If applied to existing instances, the broker may need a migration or reconciliation workflow. Never automatically downsize running instances without evaluating the impact on applications.
 
-## 20. Checklist trước khi công bố plan
+## 20. Pre-Publish Plan Checklist
 
-- [ ] Mỗi plan có resource profile được định nghĩa rõ.
-- [ ] CPU, memory, storage, connections và replica dùng đơn vị nhất quán.
-- [ ] Đã phân biệt giới hạn mỗi instance, quota tenant và quota toàn broker.
-- [ ] Đã xác định quota hard limit, soft limit và rate limit khi cần.
-- [ ] Service ID và plan ID ánh xạ đúng tới cấu hình quota.
-- [ ] Cấu hình YAML hoặc properties được bind và validate.
-- [ ] Tham số provision được kiểm tra ở phía broker.
-- [ ] Reservation được tạo nguyên tử trước khi gọi provider.
-- [ ] Retry không tạo reservation hoặc usage trùng lặp.
-- [ ] Reservation được giữ trong khi thao tác bất đồng bộ còn chạy.
-- [ ] Deprovision chỉ release quota sau khi xác nhận tài nguyên đã thu hồi.
-- [ ] Update plan kiểm tra phần tài nguyên tăng hoặc giảm.
-- [ ] Resource profile được ánh xạ đúng tới Kubernetes hoặc cloud provider.
-- [ ] Có metric cho allocated, reserved và available quota.
-- [ ] Có quy trình reconciliation và xử lý reservation treo.
-- [ ] Đã kiểm thử nhiều request đồng thời và tình huống provider timeout.
+- [ ] Each plan has a clearly defined resource profile.
+- [ ] CPU, memory, storage, connections, and replicas use consistent units.
+- [ ] Per-instance limits, tenant quotas, and broker-wide quotas are distinguished.
+- [ ] Hard limits, soft limits, and rate limits are defined where needed.
+- [ ] Service ID and plan ID map accurately to quota configurations.
+- [ ] YAML or properties configurations are bound and validated.
+- [ ] Provision parameters are validated on the broker side.
+- [ ] Reservations are created atomically before calling the provider.
+- [ ] Retries do not create duplicate reservations or usage.
+- [ ] Reservations are retained while asynchronous operations are running.
+- [ ] Deprovision releases quota only after confirming resource reclamation.
+- [ ] Plan updates validate incremental resource increases or decreases.
+- [ ] Resource profiles map accurately to Kubernetes or cloud providers.
+- [ ] Metrics exist for allocated, reserved, and available quota.
+- [ ] Reconciliation and stuck-reservation handling processes are in place.
+- [ ] Concurrent requests and provider timeout scenarios have been tested.
 
-Giới hạn dung lượng, số lượng và tài nguyên theo từng plan là chính sách vận hành cốt lõi của service broker. Catalog giúp platform hiểu các lựa chọn dịch vụ; cấu hình plan xác định mức tài nguyên; quota service kiểm tra và đặt trước năng lực; provider adapter thực thi cấu hình lên hạ tầng. Khi các bước này được nối với nhau bằng trạng thái bền vững, reservation nguyên tử và xử lý retry an toàn, broker có thể cung cấp nhiều mức dịch vụ mà vẫn kiểm soát được năng lực và chi phí.
-
+Storage, quantity, and resource limits per plan form a core operational policy of a service broker. The catalog helps the platform understand service options; plan configurations determine resource tiers; the quota service validates and reserves capacity; and the provider adapter enforces configurations on infrastructure. When these steps are connected with durable state, atomic reservations, and safe retry handling, the broker can offer multiple service tiers while keeping capacity and costs under control.

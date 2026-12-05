@@ -1,85 +1,85 @@
-# Đặt lớp facade ở ranh giới module
+# Placing Facade Classes at Module Boundaries
 
-Một module nghiệp vụ có thể chứa hàng chục class xử lý use case, entity, repository và adapter. Nếu mỗi module khác được gọi trực tiếp vào bất kỳ service nào trong số đó, một thay đổi nhỏ của triển khai sẽ lan khắp ứng dụng. **Facade** giúp đặt một điểm giao tiếp có chủ đích tại ranh giới: bên ngoài chỉ biết **hợp đồng nghiệp vụ ổn định**, còn cách phối hợp những thành phần bên trong do chính module quyết định.
+A business module can contain dozens of classes handling use cases, entities, repositories, and adapters. If other modules are allowed to call any of those services directly, a small implementation change ripples across the application. A **Facade** places an intentional point of interaction at the boundary: outsiders only see a **stable business contract**, while how internal components coordinate remains the module's own decision.
 
-Bài thuộc chương **Thiết kế module** trong **SPRING_MODULITH_VERIFICATION_TESTING**. Ngoài việc đặt facade đúng vị trí, ta sẽ kiểm chứng ranh giới bằng `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI để phát hiện sớm phụ thuộc sai hoặc hồi quy.
+This lesson belongs to the **Module Design** chapter in **SPRING_MODULITH_VERIFICATION_TESTING**. Beyond placing facades in the right spot, we will verify boundaries with `ApplicationModules` and dependency rules, practice `@ApplicationModuleTest`, and design event, database, integration, and CI quality gate tests to catch invalid dependencies or regressions early.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+Upon completing this lesson, you can:
 
-1. Giải thích facade tại ranh giới application module khác gì controller, application service, domain service hoặc repository.
-2. Chọn vị trí cho facade, request/response và phần triển khai trong cấu trúc package của Spring Modulith.
-3. Công bố API đồng bộ đủ dùng, tránh làm lộ entity, ORM, class nội bộ hoặc trình tự xử lý bên trong.
-4. Định nghĩa hướng phụ thuộc bằng `@ApplicationModule`, `@NamedInterface` và `allowedDependencies`.
-5. Xác định trách nhiệm transaction, quy tắc bất biến, lỗi và sự kiện phía sau facade.
-6. Viết kiểm thử kiến trúc và chọn đúng các bài kiểm thử module, database, event, integration cho hợp đồng công khai.
+1. Explain how a facade at an application module boundary differs from a controller, application service, domain service, or repository.
+2. Choose where to place the facade, request/response types, and implementation within Spring Modulith's package structure.
+3. Expose a sufficient synchronous API while avoiding leaking entities, ORMs, internal classes, or internal execution steps.
+4. Define dependency directions using `@ApplicationModule`, `@NamedInterface`, and `allowedDependencies`.
+5. Identify responsibilities for transactions, invariants, errors, and events behind the facade.
+6. Write architecture tests and choose the right module, database, event, and integration tests for public contracts.
 
-## 2. Facade là gì trong kiến trúc module?
+## 2. What Is a Facade in Modular Architecture?
 
-**Facade** là giao diện đơn giản, được thiết kế cho người sử dụng, đứng trước một tập hợp chức năng phức tạp. Tại ranh giới module, nó cho phép module A **yêu cầu module B thực hiện một khả năng nghiệp vụ** mà không cần biết module B tổ chức domain model, persistence hay workflow ra sao.
+A **Facade** is a simple, consumer-oriented interface standing in front of a complex set of capabilities. At a module boundary, it lets module A **ask module B to perform a business capability** without knowing how module B structures its domain model, persistence, or workflow.
 
-Ví dụ ứng dụng bán hàng có ba module:
+Consider an e-commerce application with three modules:
 
-- `ordering`: tiếp nhận và quản lý đơn hàng;
-- `inventory`: bảo vệ lượng hàng khả dụng và phiếu giữ hàng;
-- `billing`: theo dõi thanh toán.
+- `ordering`: receives and manages orders;
+- `inventory`: protects available stock quantities and stock reservations;
+- `billing`: tracks payments.
 
-Module `billing` chỉ cần một số thao tác như `findOrder(...)` hoặc nghe sự kiện `OrderPlaced`. Nó không nên gọi `ordering.internal.OrderRepository` để tự diễn giải trạng thái đơn. Ngược lại, `ordering` cần nhờ `inventory.reserve(...)` khi đặt hàng nhưng không được tự chỉnh `inventory.internal.StockEntity`.
+The `billing` module only needs a few operations like `findOrder(...)` or to listen for the `OrderPlaced` event. It should not call `ordering.internal.OrderRepository` to interpret order state on its own. Conversely, `ordering` needs to ask `inventory.reserve(...)` when placing an order, but must never edit `inventory.internal.StockEntity` directly.
 
 ```mermaid
 flowchart LR
-    B["billing<br/>module sử dụng"] -->|"findOrder(id)"| F["ordering<br/>OrderingFacade"]
+    B["billing<br/>consumer module"] -->|"findOrder(id)"| F["ordering<br/>OrderingFacade"]
     F --> U["ordering.internal<br/>OrderApplicationService"]
-    U --> D["ordering.internal<br/>Domain và Repository"]
+    U --> D["ordering.internal<br/>Domain and Repository"]
     U -->|"reserve(...)"| I["inventory::api<br/>InventoryReservations"]
 ```
 
-Mũi tên ở đây biểu diễn **luồng gọi**. Theo phụ thuộc mã nguồn, `billing` chỉ import hợp đồng facade của `ordering`, `ordering` import API cần thiết của `inventory`, còn các lớp `internal` không bị phụ thuộc xuyên ranh giới.
+Arrows here depict **call flow**. In terms of source-code dependencies, `billing` only imports `ordering`'s facade contract, `ordering` imports the required API from `inventory`, and `internal` classes are never depended upon across boundaries.
 
-### 2.1. Facade không phải lớp trung gian rỗng được thêm bằng mọi giá
+### 2.1. A Facade Is Not an Empty Middleman Added at All Costs
 
-Một facade chỉ có giá trị khi nó giúp làm rõ hợp đồng, bảo vệ quyền sở hữu và giảm số kiểu mà các module khác phải biết. Nếu module có một service công khai nhỏ, ổn định và đúng trách nhiệm, có thể dùng service đó làm API; không cần tự động tạo một wrapper chỉ để tăng số lớp.
+A facade is valuable only when it clarifies contracts, protects ownership, and reduces the number of types other modules must know. If a module already has a small, stable, well-scoped public service, that service can serve as the API; there is no need to mechanically wrap it just to add another class.
 
-Ngược lại, nếu các module khác đang gọi năm service và ba repository của `ordering`, một hợp đồng `OrderingFacade` được thiết kế theo use case có thể giảm đáng kể mức kết dính giữa các module.
+Conversely, if other modules are calling five services and three repositories inside `ordering`, a use-case-driven `OrderingFacade` contract can substantially reduce coupling between modules.
 
-### 2.2. So sánh các loại thành phần
+### 2.2. Comparing Component Types
 
-| Thành phần | Trách nhiệm chính | Có nên là giao diện module ngoài sử dụng? |
+| Component | Primary responsibility | Should external modules use it as an interface? |
 | --- | --- | --- |
-| **Facade của module** | Công bố các thao tác nghiệp vụ được cho phép và kết quả ổn định | **Có**, nếu được đặt trong API module |
-| **Application service/use-case handler** | Điều phối các bước xử lý, transaction và cộng tác bên trong một use case | Thường nằm nội bộ; facade có thể ủy quyền cho nó |
-| **Domain service/aggregate** | Bảo vệ quy tắc và quyết định nghiệp vụ | Thường nội bộ module sở hữu quy tắc |
-| **Repository/adapter** | Đọc, ghi dữ liệu hoặc gọi hạ tầng | Nội bộ; không biến CRUD của persistence thành hợp đồng module |
-| **REST controller** | Chuyển HTTP thành lệnh, trả response/status HTTP | Là adapter giao tiếp bên ngoài ứng dụng; có thể gọi facade |
-| **Event listener** | Phản ứng với sự kiện đã xảy ra | Thường nội bộ; chỉ cần tham chiếu kiểu sự kiện được công bố |
+| **Module facade** | Exposes permitted business operations and stable results | **Yes**, when placed in the module API |
+| **Application service / use-case handler** | Orchestrates steps, transactions, and collaborations inside a use case | Usually internal; the facade can delegate to it |
+| **Domain service / aggregate** | Protects business rules and decisions | Usually internal to the rule-owning module |
+| **Repository / adapter** | Reads/writes data or calls infrastructure | Internal; never turn persistence CRUD into module contracts |
+| **REST controller** | Translates HTTP to commands and returns HTTP responses/statuses | External transport adapter; may call the facade |
+| **Event listener** | Reacts to events that occurred | Usually internal; only needs to reference published event types |
 
-Facade không nhất thiết là endpoint HTTP. Cùng một facade có thể được gọi bởi controller, scheduled job hoặc module khác **trong cùng ứng dụng**. Hợp đồng không nên chứa `HttpServletRequest`, `ResponseEntity` hay chi tiết SQL chỉ vì một consumer sử dụng HTTP hoặc database.
+A facade does not have to be an HTTP endpoint. The same facade can be called by controllers, scheduled jobs, or other modules **within the same application**. Its contract should not contain `HttpServletRequest`, `ResponseEntity`, or SQL details merely because one consumer uses HTTP or a database.
 
-## 3. Đặt facade ở đâu?
+## 3. Where Should the Facade Live?
 
-Với cách phát hiện module mặc định của Spring Modulith, các package con trực tiếp của package gốc ứng dụng là application module. Ở module kiểu **`CLOSED`**, các kiểu truy cập được trong **package gốc của module** thuộc API mặc định; các package con chỉ được công bố khi được khai báo thành **named interface**.
+With Spring Modulith's default module detection, direct sub-packages of the application's root package are application modules. In a **`CLOSED`** module, accessible types in **the module's root package** belong to the default API; sub-packages are exposed only when declared as a **named interface**.
 
-Cấu trúc gợi ý:
+Suggested layout:
 
 ```text
 com/example/shop/
 ├── ShopApplication.java
-├── ordering/                           ← module ordering
+├── ordering/                           ← ordering module
 │   ├── package-info.java
-│   ├── OrderingFacade.java             ← hợp đồng công khai tại package gốc
-│   ├── PlaceOrderCommand.java          ← dữ liệu vào công khai
+│   ├── OrderingFacade.java             ← public contract in root package
+│   ├── PlaceOrderCommand.java          ← public input data
 │   ├── OrderLineRequest.java
-│   ├── PlaceOrderReceipt.java          ← dữ liệu ra công khai
-│   ├── OrderSummary.java               ← view công khai
+│   ├── PlaceOrderReceipt.java          ← public output data
+│   ├── OrderSummary.java               ← public view
 │   ├── events/
 │   │   ├── package-info.java           ← @NamedInterface("events")
 │   │   └── OrderPlaced.java
 │   └── internal/
-│       ├── DefaultOrderingFacade.java  ← implementation của facade
-│       ├── PlaceOrderService.java      ← điều phối use case
-│       ├── Order.java                   ← aggregate nghiệp vụ
-│       ├── OrderRepository.java        ← persistence contract nội bộ
+│       ├── DefaultOrderingFacade.java  ← facade implementation
+│       ├── PlaceOrderService.java      ← use-case orchestration
+│       ├── Order.java                   ← domain aggregate
+│       ├── OrderRepository.java        ← internal persistence contract
 │       └── OrderStateMachine.java
 ├── inventory/
 │   ├── package-info.java
@@ -97,16 +97,16 @@ com/example/shop/
         └── BillingProcess.java
 ```
 
-Mô hình này có hai lớp đáng chú ý:
+This model has two noteworthy layers:
 
-1. **Hợp đồng** `OrderingFacade` và DTO nằm ở package gốc `ordering`, nơi module khác được phép import theo chính sách của closed module.
-2. **Bean triển khai** `DefaultOrderingFacade` cùng use-case handler, repository nằm dưới `ordering.internal`. Kể cả khi bean implementation phải có modifier Java `public` vì kỹ thuật, nó vẫn là chi tiết nội bộ trong mô hình Spring Modulith.
+1. **The contract** `OrderingFacade` and its DTOs sit in the root `ordering` package, which other modules are allowed to import under closed-module policy.
+2. **The implementing bean** `DefaultOrderingFacade`, along with use-case handlers and repositories, sits under `ordering.internal`. Even if the implementing bean needs the Java `public` modifier for technical reasons, it remains an internal detail in the Spring Modulith model.
 
-Đặt interface facade ở ranh giới và class implement ở trong giúp module khác chỉ phụ thuộc vào **kiểu interface**, không phụ thuộc vào constructor, framework annotation hoặc các collaborator triển khai.
+Putting the facade interface at the boundary and its implementation class inside ensures other modules depend only on **the interface type**, not constructors, framework annotations, or implementation collaborators.
 
-### 3.1. Trường hợp muốn dùng package `api` riêng
+### 3.1. When Using a Dedicated `api` Package
 
-Khi API công khai có nhiều nhóm độc lập, có thể chuyển hợp đồng vào `ordering.api` và khai báo:
+When the public API contains multiple independent groups, you can place the contract in `ordering.api` and declare:
 
 ```java
 // ordering/api/package-info.java
@@ -114,15 +114,15 @@ Khi API công khai có nhiều nhóm độc lập, có thể chuyển hợp đ�
 package com.example.shop.ordering.api;
 ```
 
-Lúc đó caller phải tham chiếu đến `ordering::api` trong giới hạn phụ thuộc. Các class bên trong `ordering.internal` **không tự động** được công bố. Chọn **một** cách đặt hợp đồng nhất quán; không cần vừa tạo bản sao ở package gốc vừa tạo bản sao trong `api`.
+Callers then reference `ordering::api` in their dependency constraints. Classes inside `ordering.internal` are **not automatically** exposed. Pick **one** consistent placement style for contracts; there is no need to duplicate copies in both the root package and `api`.
 
-## 4. Thiết kế hợp đồng facade theo use case
+## 4. Designing the Facade Contract Around Use Cases
 
-Facade cần nói bằng **ngôn ngữ nghiệp vụ**. Ví dụ `placeOrder`, `findOrder`, `cancelOrder` thể hiện hành vi có ý nghĩa; `saveOrderEntity`, `getJpaRepository`, `setStatusDirectly` thường làm lộ cơ chế triển khai.
+A facade should speak in **business language**. For instance, `placeOrder`, `findOrder`, and `cancelOrder` express meaningful behaviors; `saveOrderEntity`, `getJpaRepository`, and `setStatusDirectly` typically leak implementation mechanics.
 
-### 4.1. Interface công khai
+### 4.1. Public Interface
 
-Ở `ordering/OrderingFacade.java`:
+In `ordering/OrderingFacade.java`:
 
 ```java
 package com.example.shop.ordering;
@@ -138,11 +138,11 @@ public interface OrderingFacade {
 }
 ```
 
-Đây là **hợp đồng đồng bộ**. `placeOrder` trả về kết quả sau khi use case đã đạt trạng thái được hứa trong API; `findOrder` cho caller biết thông tin cần thiết mà không trả JPA entity `Order`.
+This is a **synchronous contract**. `placeOrder` returns a result once the use case reaches the state promised by the API; `findOrder` gives callers the information they need without returning the `Order` JPA entity.
 
-### 4.2. DTO độc lập với persistence
+### 4.2. Persistence-Independent DTOs
 
-Trong cùng package `ordering`:
+In the same `ordering` package:
 
 ```java
 // ordering/OrderLineRequest.java
@@ -151,10 +151,10 @@ package com.example.shop.ordering;
 public record OrderLineRequest(String sku, int quantity) {
     public OrderLineRequest {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không được rỗng");
+            throw new IllegalArgumentException("SKU must not be blank");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
     }
 }
@@ -170,12 +170,12 @@ import java.util.Objects;
 public record PlaceOrderCommand(String customerId, List<OrderLineRequest> lines) {
     public PlaceOrderCommand {
         if (customerId == null || customerId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã khách hàng");
+            throw new IllegalArgumentException("Customer ID is missing");
         }
         Objects.requireNonNull(lines, "lines");
         lines = List.copyOf(lines);
         if (lines.isEmpty()) {
-            throw new IllegalArgumentException("Đơn phải có sản phẩm");
+            throw new IllegalArgumentException("Order must contain at least one item");
         }
     }
 }
@@ -199,23 +199,23 @@ import java.util.UUID;
 public record OrderSummary(UUID id, String customerId, String status) {}
 ```
 
-**Lưu ý:** Ví dụ chọn `String status` cho ngắn gọn; trong hệ thống thực, một enum/value object công khai có ngữ nghĩa rõ và được quản lý tương thích phiên bản có thể thích hợp hơn. `List.copyOf` giúp tránh caller thay đổi danh sách sau khi tạo command. Việc kiểm tra tính hợp lệ của SKU, số lượng là kiểm tra đầu vào; kiểm tra quyền đặt hàng, giá và tồn kho vẫn thuộc logic nghiệp vụ.
+**Note:** The example uses `String status` for brevity; in a real system, a public enum or value object with clear semantics and version compatibility management may be preferable. `List.copyOf` prevents callers from mutating the list after creating the command. Validating SKU and quantity shape is input validation; checking customer eligibility, pricing, and stock still belongs to business logic.
 
-Facade **không nên trả** `OrderEntity`, `Page<OrderEntity>` hoặc `JpaRepository<OrderEntity, ...>`. Những kiểu đó khiến caller phụ thuộc vào cơ chế persistence và cấu trúc bên trong thay vì vào kết quả nghiệp vụ.
+A facade **must not return** `OrderEntity`, `Page<OrderEntity>`, or `JpaRepository<OrderEntity, ...>`. Such types couple callers to persistence mechanisms and internal structure rather than business outcomes.
 
-### 4.3. Định nghĩa lỗi thuộc hợp đồng
+### 4.3. Defining Errors as Part of the Contract
 
-Caller cần phân biệt các trường hợp:
+Callers need to distinguish:
 
-- Lệnh sai định dạng: thiếu khách hàng, số lượng không hợp lệ.
-- Từ chối nghiệp vụ: hết hàng, khách hàng không đủ điều kiện hoặc đơn không được hủy.
-- Lỗi hạ tầng/tạm thời: database hoặc hệ thống ngoài không khả dụng.
+- Malformed commands: missing customer ID, invalid quantity.
+- Business rejections: out of stock, ineligible customer, or order cannot be canceled.
+- Infrastructure / transient failures: database or external system unavailable.
 
-Có thể chọn exception nghiệp vụ công khai, kết quả dạng `sealed interface` hoặc error code ổn định tùy chính sách dự án. Đừng trả trực tiếp `DataIntegrityViolationException` hay SQL error cho caller rồi buộc caller hiểu schema. Ghi tài liệu rõ **lỗi nào có thể thử lại** và liệu gọi lặp có gây hiệu ứng phụ trùng hay không.
+You can choose public business exceptions, `sealed interface` results, or stable error codes depending on project policy. Never return `DataIntegrityViolationException` or raw SQL errors directly to callers and force them to understand your schema. Clearly document **which errors are retryable** and whether repeated calls cause duplicate side effects.
 
-## 5. Triển khai facade: ủy quyền vào service nội bộ
+## 5. Implementing the Facade: Delegating to Internal Services
 
-Facade là cửa vào được công bố, không nhất thiết phải tự thực hiện mọi thuật toán. Đặt implementation ở `ordering.internal`:
+The facade is the published entry point; it does not need to implement every algorithm itself. Put the implementation in `ordering.internal`:
 
 ```java
 // ordering/internal/DefaultOrderingFacade.java
@@ -250,9 +250,9 @@ public class DefaultOrderingFacade implements OrderingFacade {
 }
 ```
 
-`PlaceOrderService` là class **nội bộ** dùng để điều phối nghiệp vụ; nó có thể được thay, chia tách hoặc tối ưu mà không làm thay đổi interface facade. Bean `DefaultOrderingFacade` là cách Spring cung cấp implement cho những caller inject `OrderingFacade`.
+`PlaceOrderService` is an **internal** class that orchestrates business logic; it can be replaced, split, or optimized without changing the facade interface. The `DefaultOrderingFacade` bean is how Spring supplies the implementation to callers injecting `OrderingFacade`.
 
-Đoạn dưới minh họa **ý định điều phối** của service nội bộ; các kiểu `Order`, `OrderRepository`, mapper và phương thức persistence cần được triển khai theo mô hình thật của dự án:
+The snippet below illustrates the **orchestration intent** of the internal service; `Order`, `OrderRepository`, mappers, and persistence methods must be implemented according to your project's actual model:
 
 ```java
 // ordering/internal/PlaceOrderService.java
@@ -311,13 +311,13 @@ public class PlaceOrderService {
 }
 ```
 
-Các đoạn code là **bản phác thảo để học ranh giới module**, không phải ví dụ tự chạy độc lập: `InventoryReservations`, `OrderRepository`, `Order` và hạ tầng lưu trữ cần có triển khai, fixture và cấu hình test. `Order.from(...)` ở đây là phương thức factory minh họa của aggregate. `reserve(...)` cần xác định ngữ nghĩa lỗi và khóa đồng thời, không được tự suy rằng luôn thành công.
+These code snippets are **sketches for learning module boundaries**, not standalone runnable examples: `InventoryReservations`, `OrderRepository`, `Order`, and storage infrastructure require real implementations, fixtures, and test configuration. `Order.from(...)` is an illustrative aggregate factory method. `reserve(...)` must define error semantics and concurrency locking rather than assuming it always succeeds.
 
-Điểm chính: `PlaceOrderService` được phép làm việc với entity/repository của **chính module `ordering`**, nhưng chỉ gọi `InventoryReservations` thuộc **API được công bố** bởi `inventory`.
+Key point: `PlaceOrderService` is allowed to work with entities and repositories of **the `ordering` module itself**, while only calling `InventoryReservations` from **the API published** by `inventory`.
 
-### 5.1. Hợp đồng của module được gọi
+### 5.1. Contract of the Called Module
 
-Module `inventory` cung cấp một API nhỏ ở `inventory.api`:
+The `inventory` module provides a small API in `inventory.api`:
 
 ```java
 // inventory/api/package-info.java
@@ -344,15 +344,15 @@ public interface InventoryReservations {
 }
 ```
 
-Implementation có thể nằm ở `inventory.internal.StockReservationService`, còn logic kiểm soát tồn kho và JPA repository nằm hoàn toàn trong `inventory`. `ordering` không cần biết tồn kho dùng optimistic locking, SQL update có điều kiện hay một cơ chế khác.
+The implementation can reside in `inventory.internal.StockReservationService`, while inventory control logic and JPA repositories stay completely inside `inventory`. `ordering` does not need to know whether inventory uses optimistic locking, conditional SQL updates, or another mechanism.
 
-## 6. Đường biên facade phải khớp quy tắc phụ thuộc
+## 6. Facade Boundaries Must Match Dependency Rules
 
-Facade chỉ bảo vệ thiết kế nếu Spring Modulith **biết phần nào được công bố và chiều phụ thuộc nào được phép**.
+A facade protects the design only if Spring Modulith **knows what is published and which dependency directions are allowed**.
 
-### 6.1. `ordering` chỉ được gọi `inventory::api`
+### 6.1. `ordering` May Only Call `inventory::api`
 
-Trong `ordering/package-info.java`:
+In `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -361,11 +361,11 @@ Trong `ordering/package-info.java`:
 package com.example.shop.ordering;
 ```
 
-Lúc này, facade tại package gốc `ordering` là API mặc định của module đóng (`CLOSED`); bên trong `ordering` chỉ được tham chiếu tới named interface `inventory::api` thuộc module `inventory` và những phần được cho phép khác theo cấu hình thực tế.
+Here, the facade in `ordering`'s root package is the default API of a closed (`CLOSED`) module; inside `ordering`, code may only reference the `inventory::api` named interface of `inventory` and any other permitted interfaces per actual configuration.
 
-### 6.2. `billing` chỉ được đọc hợp đồng facade hoặc sự kiện đã công bố
+### 6.2. `billing` May Only Read Published Facade Contracts or Events
 
-Để `billing` tham chiếu `OrderingFacade` ở **package gốc** của `ordering`, một khai báo ví dụ:
+To let `billing` reference `OrderingFacade` in `ordering`'s **root package**, an example declaration is:
 
 ```java
 // billing/package-info.java
@@ -375,7 +375,7 @@ Lúc này, facade tại package gốc `ordering` là API mặc định của mod
 package com.example.shop.billing;
 ```
 
-Nếu chỉ cần xử lý sự kiện, có thể đặt kiểu `OrderPlaced` ở `ordering.events` và công bố named interface:
+If it only needs to handle events, you can place `OrderPlaced` in `ordering.events` and expose a named interface:
 
 ```java
 // ordering/events/package-info.java
@@ -392,28 +392,28 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Khi `billing` chỉ cần sự kiện, có thể **thu hẹp** `allowedDependencies` của `billing` thành `"ordering::events"`, với điều kiện mã bên `billing` không cần kiểu ở API gốc của `ordering`. Đừng để `billing` vừa gọi repository nội bộ vừa xử lý sự kiện chỉ vì các lớp đó có modifier `public`.
+When `billing` only needs events, you can **narrow** `billing`'s `allowedDependencies` to `"ordering::events"`, provided `billing` code does not need types from `ordering`'s root API. Never let `billing` simultaneously call internal repositories and handle events merely because those classes carry the `public` modifier.
 
-### 6.3. Ma trận phụ thuộc ví dụ
+### 6.3. Example Dependency Matrix
 
-| Bên gọi | Kiểu/bean muốn sử dụng | Hợp lệ về ranh giới? | Lý do |
+| Caller | Type/bean to use | Valid across boundary? | Reason |
 | --- | --- | --- | --- |
-| `billing` | `ordering.OrderingFacade` | Có, nếu khai báo cho phép `ordering` | Interface tại API gốc |
-| `billing` | `ordering.internal.DefaultOrderingFacade` | Không | Implementation nằm ở package nội bộ |
-| `billing` | `ordering.internal.OrderRepository` | Không | Tiết lộ persistence của module khác |
-| `ordering` | `inventory.api.InventoryReservations` | Có | `inventory::api` được công bố và được cho phép |
-| `ordering` | `inventory.internal.StockRepository` | Không | Vượt ranh giới closed module và giới hạn caller |
-| `billing` | `ordering.events.OrderPlaced` | Có, nếu `ordering::events` được cho phép | Hợp đồng sự kiện được công bố |
+| `billing` | `ordering.OrderingFacade` | Yes, if declaration allows `ordering` | Interface in root API |
+| `billing` | `ordering.internal.DefaultOrderingFacade` | No | Implementation sits in internal package |
+| `billing` | `ordering.internal.OrderRepository` | No | Exposes another module's persistence |
+| `ordering` | `inventory.api.InventoryReservations` | Yes | `inventory::api` is published and permitted |
+| `ordering` | `inventory.internal.StockRepository` | No | Crosses closed module boundary and caller constraint |
+| `billing` | `ordering.events.OrderPlaced` | Yes, if `ordering::events` is permitted | Published event contract |
 
-Một lưu ý quan trọng: `allowedDependencies` giới hạn **quan hệ module**, không tạo bean hay endpoint mới; `@NamedInterface` công bố **tập kiểu**, không tự áp quyền bảo mật người dùng. Xác thực, phân quyền và bảo vệ dữ liệu cần được thiết kế riêng ở những điểm thực thi thích hợp.
+One important note: `allowedDependencies` constrains **module relationships**, without creating beans or new endpoints; `@NamedInterface` exposes **a set of types**, without automatically enforcing user security permissions. Authentication, authorization, and data protection must be designed separately at appropriate enforcement points.
 
-## 7. Transaction và sự kiện: facade cam kết điều gì?
+## 7. Transactions and Events: What Does a Facade Promise?
 
-Lời hứa của một facade phải khớp thời điểm giao dịch và việc phối hợp giữa module. Nếu `placeOrder(...)` trả `"PLACED"`, cần xác định **điều kiện nào đã được đáp ứng** trước khi trả.
+A facade's promise must match transaction boundaries and cross-module coordination. If `placeOrder(...)` returns `"PLACED"`, you must define **which conditions have already been satisfied** before returning.
 
-### 7.1. Gọi đồng bộ khi kết quả là điều kiện quyết định
+### 7.1. Synchronous Calls When the Outcome Is a Decision Precondition
 
-Nếu `ordering` chỉ chấp nhận đơn sau khi `inventory.reserve(...)` xác nhận giữ đủ hàng, facade đồng bộ là lựa chọn dễ hiểu:
+If `ordering` only accepts an order after `inventory.reserve(...)` confirms sufficient stock, a synchronous facade is an intuitive choice:
 
 ```mermaid
 sequenceDiagram
@@ -425,86 +425,86 @@ sequenceDiagram
     C->>F: placeOrder(command)
     F->>O: placeOrder(command)
     O->>I: reserve(items)
-    alt Hết hàng
+    alt Insufficient stock
         I-->>O: InsufficientStock
-        O-->>F: Từ chối nghiệp vụ
-        F-->>C: Kết quả lỗi rõ ràng
-    else Giữ hàng thành công
+        O-->>F: Business rejection
+        F-->>C: Clear error result
+    else Stock reserved successfully
         I-->>O: reservationId
-        O->>O: Lưu đơn
+        O->>O: Save order
         O->>E: publish OrderPlaced
         O-->>F: receipt
         F-->>C: receipt
     end
 ```
 
-Sơ đồ là **luồng trách nhiệm**, không mặc định tất cả thao tác được bảo đảm trong một transaction vật lý. Nếu hai module dùng cùng datasource và cùng giao dịch, có thể thiết kế cập nhật nhất quán; nếu gọi mạng hoặc dùng hai kho dữ liệu độc lập, cần phương án khôi phục/bù trừ tương ứng. Annotation `@Transactional` trên service nội bộ **không tự tạo atomicity** qua hai hệ thống độc lập.
+The diagram shows **responsibility flow**, not an assumption that every step is guaranteed inside a single physical transaction. If two modules share a datasource and transaction, consistent updates can be designed; if they cross network calls or two independent data stores, corresponding recovery/compensation is needed. A `@Transactional` annotation on an internal service **does not magically create atomicity** across two independent systems.
 
-Vì vậy, trước khi chốt facade hãy hỏi:
+Therefore, before finalizing a facade, ask:
 
-1. Kết quả trả về có nghĩa “đơn đã lưu bền vững” hay chỉ “yêu cầu đã được nhận”?
-2. Nếu giữ hàng thành công nhưng lưu đơn thất bại, ai nhả hàng và khi nào?
-3. Nếu client gọi lại do timeout, idempotency key được quản lý ở đâu?
-4. Nếu giao dịch rollback, thông báo hoặc listener có được chạy không?
+1. Does the returned result mean "the order is durably saved" or merely "the request was accepted"?
+2. If stock reservation succeeds but saving the order fails, who releases the stock and when?
+3. If the client retries after a timeout, where is the idempotency key managed?
+4. If the transaction rolls back, are notifications or listeners prevented from running?
 
-Nếu workflow được xử lý bất đồng bộ, facade có thể trả trạng thái `"ACCEPTED"` cùng `requestId` rồi cung cấp API truy vấn tiến độ. Không nên trả `"PLACED"` khi nghiệp vụ mới vào hàng đợi mà chưa đạt điều kiện đã hứa.
+If the workflow executes asynchronously, the facade can return status `"ACCEPTED"` with a `requestId` and expose a progress query API. Do not return `"PLACED"` when the request has only entered a queue without meeting the promised condition.
 
-### 7.2. Phát sự kiện sau thay đổi và kiểm soát tác dụng phụ
+### 7.2. Publishing Events After Changes and Controlling Side Effects
 
-Sau khi đơn được chấp nhận, `ordering` công bố `OrderPlaced` để `billing` khởi tạo bước thanh toán. Một listener trong `billing` tham chiếu **kiểu sự kiện công khai**, không cần `ordering.internal.PlaceOrderService`.
+Once an order is accepted, `ordering` publishes `OrderPlaced` so `billing` initiates payment processing. A listener in `billing` references the **public event type**, without needing `ordering.internal.PlaceOrderService`.
 
-`ApplicationEventPublisher.publishEvent(...)` và cách listener được kích hoạt phụ thuộc cấu hình/annotation. Chẳng hạn, với `@ApplicationModuleListener`, Spring Modulith hỗ trợ xử lý listener theo mô hình giao dịch/bất đồng bộ phù hợp. Trong thực tế phải hiểu thời điểm sau commit, khả năng retry, lỗi handler và khả năng một sự kiện được xử lý lại; không nên hứa xử lý **exactly once** chỉ vì facade đã phát một event.
+How `ApplicationEventPublisher.publishEvent(...)` and listeners execute depends on configuration and annotations. For instance, with `@ApplicationModuleListener`, Spring Modulith supports transaction-bound and asynchronous listener execution. In practice, understand post-commit timing, retry behavior, handler failures, and event reprocessing; never promise **exactly-once** processing merely because the facade emitted an event.
 
-Facade có thể giúp xác lập **thời điểm phát sự kiện nghiệp vụ**, nhưng nó không thay thế cơ chế event publication registry, outbox hoặc các đảm bảo phát/giao nhận được chọn cho hệ thống. `billing` cần idempotency khi nhận `OrderPlaced` lặp.
+A facade can help establish **when business events are published**, yet it does not replace the event publication registry, outbox pattern, or chosen delivery guarantees. `billing` still needs idempotency when receiving duplicate `OrderPlaced` events.
 
-### 7.3. Transaction nên nằm ở đâu?
+### 7.3. Where Should Transactions Live?
 
-Trong ví dụ, `@Transactional` nằm trên `PlaceOrderService.placeOrder(...)` — nơi điều phối use case. Đặt ranh giới giao dịch trực tiếp tại facade cũng có thể phù hợp với mô hình khác, miễn là transaction bao trùm đúng đơn vị công việc và lời gọi đi **qua bean Spring được quản lý** để AOP hoạt động. Tránh dựa vào lời gọi nội bộ `this.method()` để kỳ vọng proxy transaction bắt đầu mới.
+In the example, `@Transactional` sits on `PlaceOrderService.placeOrder(...)`—where the use case is orchestrated. Placing the transaction boundary directly on the facade can also fit another model, as long as the transaction wraps the right unit of work and calls pass **through a Spring-managed proxy bean** so AOP works. Avoid relying on internal `this.method()` calls expecting a transaction proxy to start a new transaction.
 
-Phân biệt trách nhiệm:
+Distinguishing responsibilities:
 
-| Ranh giới | Cần quyết định |
+| Boundary | What to decide |
 | --- | --- |
-| **Facade/API** | Lệnh được phép gọi, kết quả, lỗi và cam kết đồng bộ/bất đồng bộ |
-| **Use-case service** | Thứ tự phối hợp, transaction, kiểm tra điều kiện nghiệp vụ |
-| **Domain và persistence** | Bất biến dữ liệu, khóa/đồng thời, trạng thái hợp lệ |
-| **Sự kiện/tích hợp** | Phát và nhận sau thay đổi, lặp thông báo, retry, bù trừ |
+| **Facade / API** | Permitted commands, results, errors, and sync/async commitments |
+| **Use-case service** | Orchestration sequence, transactions, business precondition checks |
+| **Domain and persistence** | Data invariants, locking/concurrency, valid state transitions |
+| **Events / integration** | Publishing and consuming after changes, duplicate notifications, retries, compensation |
 
-## 8. Tránh biến facade thành "god object"
+## 8. Avoiding Turning the Facade into a "God Object"
 
-Facade không phải nơi gom toàn bộ logic của mọi module vào một class khổng lồ. Một `ApplicationFacade` có hàng trăm phương thức `createOrder`, `updateCustomer`, `reserveStock`, `refundPayment` không thể đại diện rõ cho ranh giới nghiệp vụ vì nó sở hữu quá nhiều quyết định.
+A facade is not a dumping ground for every module's logic in one giant class. An `ApplicationFacade` with hundreds of methods like `createOrder`, `updateCustomer`, `reserveStock`, and `refundPayment` fails to represent clean business boundaries because it owns too many decisions.
 
-### Các dấu hiệu facade đang sai trách nhiệm
+### Signs a Facade Has Wrong Responsibilities
 
-| Dấu hiệu | Vì sao có hại | Hướng sửa |
+| Sign | Why it is harmful | Direction to fix |
 | --- | --- | --- |
-| Facade nhận `OrderEntity` và trả `StockEntity` | Làm rò rỉ persistence xuyên module | Dùng command, DTO và kết quả nghiệp vụ |
-| Facade nhận `EntityManager`/`JpaRepository` từ caller | Caller điều khiển chi tiết lưu trữ | Giữ repository trong module sở hữu dữ liệu |
-| Facade trả `Object`, `Map<String, Object>` cho mọi use case | Hợp đồng mơ hồ, khó kiểm chứng | Định nghĩa kiểu yêu cầu và kết quả có tên rõ |
-| Facade gọi ngược service nội bộ của module caller | Tạo vòng phụ thuộc và coupling | Dùng sự kiện/hợp đồng phân công chủ sở hữu đúng |
-| Một facade chứa mọi thao tác của ứng dụng | Trách nhiệm không rõ, thay đổi lan rộng | Đặt facade theo module hoặc nhóm năng lực/use case |
-| Facade tự xử lý kiểm tra tồn kho bằng cách đọc bảng | Phá invariant của module inventory | Gọi `InventoryReservations` |
-| Facade trả HTTP status hoặc `ResponseEntity` | Ghép hợp đồng module với transport | Để controller ánh xạ kết quả nghiệp vụ sang HTTP |
-| Facade chỉ có `create`, `update`, `delete` trên entity | Thiếu ngữ nghĩa nghiệp vụ | Xem lại hành vi như `placeOrder`, `cancelOrder`, `reserve` |
+| Facade accepts `OrderEntity` and returns `StockEntity` | Leaks persistence across modules | Use commands, DTOs, and business results |
+| Facade accepts `EntityManager` / `JpaRepository` from callers | Callers dictate storage details | Keep repositories inside the data-owning module |
+| Facade returns `Object` or `Map<String, Object>` for every use case | Vague contract, hard to verify | Define clearly named request and response types |
+| Facade calls back into caller module's internal services | Creates cyclic dependencies and tight coupling | Use events/contracts assigning clear owners |
+| One single facade holds every application operation | Unclear ownership, wide blast radius | Place facades per module or capability/use-case group |
+| Facade checks stock itself by reading tables | Breaks `inventory`'s invariant | Call `InventoryReservations` |
+| Facade returns HTTP statuses or `ResponseEntity` | Couples module contract to transport | Let controllers map business results to HTTP |
+| Facade only exposes `create`, `update`, `delete` on entities | Lacks business semantics | Redesign behaviors like `placeOrder`, `cancelOrder`, `reserve` |
 
-**Phân tách khi hợp lý:** Module có thể công bố nhiều facade nhỏ, ví dụ `OrderCommands` và `OrderQueries`, nếu hai nhóm use case có nhịp thay đổi hoặc quyền truy cập khác nhau. Không bắt buộc mỗi module chỉ có đúng một interface; mục tiêu là **bề mặt API dễ hiểu và ổn định**.
+**Split when reasonable:** A module can expose multiple small facades, such as `OrderCommands` and `OrderQueries`, if the two use-case groups evolve at different rates or have distinct access rules. Each module does not have to have exactly one interface; the goal is **an understandable, stable API surface**.
 
-### 8.1. Facade và security không phải cùng một lớp
+### 8.1. Facades and Security Are Not the Same Layer
 
-Facade thường là điểm thuận lợi để kiểm tra chính sách truy cập ứng dụng, nhưng nó không mặc định nhận biết principal hay vai trò người dùng. Nếu nhiều caller khác nhau (HTTP, batch, sự kiện) dùng cùng facade, cần xác định **ai có quyền** thực hiện lệnh, kiểm tra ở tầng nào và cách truyền context bảo mật một cách nhất quán. Đừng chỉ bảo vệ REST controller nếu facade có thể được caller nội bộ dùng để bỏ qua quy tắc quan trọng.
+A facade is often a convenient place to enforce application access policies, yet it is not inherently aware of user principals or roles. When different callers (HTTP, batch jobs, events) share the same facade, define **who is authorized** to invoke a command, where authorization is checked, and how security context propagates consistently. Never protect only the REST controller if internal callers can use the facade to bypass critical checks.
 
-### 8.2. Kiểm soát thay đổi hợp đồng
+### 8.2. Controlling Contract Changes
 
-Chuyển class triển khai từ `PlaceOrderService` sang `OrderWorkflow` thường không ảnh hưởng caller nếu interface `OrderingFacade` giữ nguyên. Nhưng xóa `placeOrder`, đổi kiểu `PlaceOrderReceipt`, hoặc thay ngữ nghĩa lỗi có thể phá consumer. Vì thế cần xem facade như **hợp đồng được duy trì**:
+Swapping the implementing class from `PlaceOrderService` to `OrderWorkflow` generally does not affect callers as long as `OrderingFacade` stays intact. However, removing `placeOrder`, altering `PlaceOrderReceipt`, or changing error semantics can break consumers. Treat the facade as a **maintained contract**:
 
-- Chỉ công bố loại dữ liệu mà caller cần.
-- Thêm trường hoặc hành vi mới có kế hoạch tương thích.
-- Kiểm thử đường sử dụng của consumer, nhất là trường hợp lỗi.
-- Phân biệt thay đổi nội bộ không ảnh hưởng contract với thay đổi API cần phối hợp cập nhật.
+- Expose only the data types callers genuinely need.
+- Plan backward compatibility when adding fields or new behaviors.
+- Test consumer usage paths, especially failure cases.
+- Separate internal refactors that preserve the contract from API changes requiring coordinated updates.
 
-## 9. Kiểm chứng ranh giới bằng `ApplicationModules`
+## 9. Verifying Boundaries with `ApplicationModules`
 
-Thiết kế facade chỉ có tác dụng bền vững khi các module khác không thể âm thầm bỏ qua nó. Với Spring Modulith, có thể tạo kiểm thử:
+A facade design only holds over time when other modules cannot quietly bypass it. With Spring Modulith, you can write a test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -522,9 +522,9 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc được Spring Modulith áp dụng, thông thường gồm **chu trình giữa module**, **truy cập vào package nội bộ của closed module** và **phụ thuộc vi phạm `allowedDependencies`**.
+`ApplicationModules.verify()` checks the architectural rules enforced by Spring Modulith, typically including **cycles between modules**, **access to internal packages of closed modules**, and **dependencies violating `allowedDependencies`**.
 
-Thử một class sai ở `billing`:
+Try a broken class in `billing`:
 
 ```java
 package com.example.shop.billing.internal;
@@ -532,7 +532,7 @@ package com.example.shop.billing.internal;
 import com.example.shop.ordering.internal.PlaceOrderService;
 
 class WrongBillingService {
-    private final PlaceOrderService orders; // phụ thuộc triển khai nội bộ
+    private final PlaceOrderService orders; // depends on internal implementation
 
     WrongBillingService(PlaceOrderService orders) {
         this.orders = orders;
@@ -540,17 +540,17 @@ class WrongBillingService {
 }
 ```
 
-Việc `PlaceOrderService` là `public` trong ví dụ **không biến nó thành API module**. Java có thể biên dịch quan hệ này, nhưng khi `ordering` là closed module, kiểm thử kiến trúc cần báo việc `billing` tham chiếu trực tiếp vào kiểu nội bộ. Cách sửa là inject `OrderingFacade` và dùng hành vi đã công bố, hoặc xem lại nhu cầu thật của `billing`.
+Even though `PlaceOrderService` is `public` in the example, **that does not make it a module API**. Java compiles this relationship, yet while `ordering` is a closed module, the architecture test must report that `billing` directly references an internal type. The fix is to inject `OrderingFacade` and use the published behavior, or re-evaluate `billing`'s actual need.
 
-Đừng khắc phục bằng cách chuyển toàn bộ `ordering` thành `OPEN` hoặc công bố `ordering.internal` thành named interface chỉ để bài kiểm thử đạt. Điều đó cho phép caller tiếp tục phụ thuộc vào chi tiết triển khai.
+Do not fix it by switching all of `ordering` to `OPEN` or publishing `ordering.internal` as a named interface just to make the test pass. Doing so allows callers to keep depending on implementation details.
 
-**Giới hạn:** `verify()` phân tích phụ thuộc mã nguồn/bytecode ở mức module; nó không chứng minh `OrderingFacade` áp dụng đúng transaction, xử lý thành công hay sử dụng database an toàn. Kiểm thử kiến trúc cần đi cùng các lớp kiểm thử hành vi.
+**Limitation:** `verify()` analyzes source/bytecode dependencies at the module level; it does not prove `OrderingFacade` applies transactions properly, succeeds at runtime, or uses the database safely. Architecture tests must be paired with behavioral test layers.
 
-## 10. Kiểm thử facade bằng `@ApplicationModuleTest`
+## 10. Testing the Facade with `@ApplicationModuleTest`
 
-Facade là điểm phù hợp để kiểm thử một module **qua hợp đồng mà consumer thấy được**. Với `@ApplicationModuleTest`, có thể khởi động phần ứng dụng thuộc module cần kiểm thử với chế độ bootstrap phù hợp.
+A facade is the natural entry point for testing a module **through the contract consumers see**. With `@ApplicationModuleTest`, you can bootstrap the tested module's slice of the application with the appropriate bootstrap mode.
 
-Ví dụ lớp kiểm thử đặt trong package `ordering`:
+Example test class placed in the `ordering` package:
 
 ```java
 package com.example.shop.ordering;
@@ -578,51 +578,51 @@ class OrderingFacadeTests {
 }
 ```
 
-Ví dụ này kiểm tra một phần hợp đồng **truy vấn đơn không tồn tại**. Vì use-case service của `ordering` đang phụ thuộc trực tiếp vào `inventory`, test dùng `DIRECT_DEPENDENCIES` để cung cấp module đó khi khởi tạo context. Để chạy thật, dự án vẫn cần bean implementation, repository, datasource/test infrastructure phù hợp và dữ liệu kiểm thử không chứa `missingId`. Đây chưa phải toàn bộ suite facade.
+This example verifies part of the **unknown order lookup** contract. Because `ordering`'s use-case service directly depends on `inventory`, the test uses `DIRECT_DEPENDENCIES` to supply that module when bootstrapping the context. To run for real, the project still needs implementing beans, repositories, an appropriate datasource/test infrastructure, and test data without `missingId`. This is not yet the full facade suite.
 
-### 10.1. Chọn bootstrap mode theo mục đích
+### 10.1. Choosing Bootstrap Mode by Purpose
 
-| Phạm vi test | Khi sử dụng | Điểm cần lưu ý |
+| Test scope | When to use | Points to watch |
 | --- | --- | --- |
-| `STANDALONE` | Muốn kiểm tra module `ordering` với collaborator bên ngoài được thay bằng test double | Cần cung cấp các bean phụ thuộc như `InventoryReservations` khi use case cần |
-| `DIRECT_DEPENDENCIES` | Muốn kiểm tra `ordering` cùng module phụ thuộc trực tiếp `inventory` | Hạ tầng của inventory cần sẵn sàng nếu test thực |
-| `ALL_DEPENDENCIES` | Muốn kiểm tra tổ hợp module có phụ thuộc bắc cầu | Phạm vi lớn hơn, test chậm và khó cô lập nguyên nhân hơn |
+| `STANDALONE` | Test `ordering` with external collaborators replaced by test doubles | Must supply dependent beans such as `InventoryReservations` when the use case needs them |
+| `DIRECT_DEPENDENCIES` | Test `ordering` together with its direct dependency `inventory` | Inventory infrastructure must be ready when testing for real |
+| `ALL_DEPENDENCIES` | Test a module graph including transitive dependencies | Larger scope, slower tests, harder to isolate root causes |
 
-Sử dụng `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` nếu muốn gọi facade thật và kiểm tra tương tác thực với module tồn kho. Nếu mục tiêu là riêng logic đặt hàng, chế độ mặc định với mock/test double phù hợp sẽ giúp test tập trung hơn. Không nên dùng thay đổi package API production để né việc thiết lập môi trường test.
+Use `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` when you want to call the real facade and verify real collaboration with the inventory module. If the goal is solely ordering logic, the default mode with appropriate mocks/test doubles keeps tests more focused. Never alter production API packages just to dodge setting up a test environment.
 
-### 10.2. Test gì qua facade?
+### 10.2. What Should Be Tested Through the Facade?
 
-Một suite có ý nghĩa nên kiểm tra cả đường thành công lẫn thất bại:
+A meaningful suite should cover both happy and failure paths:
 
-1. **Đặt hàng thành công:** tồn đủ, `placeOrder` trả `orderId` và trạng thái đã cam kết; repository lưu dữ liệu đúng.
-2. **Không đủ hàng:** facade trả/tung lỗi nghiệp vụ đã tài liệu hóa, không lưu đơn sai và không phát sự kiện xác nhận.
-3. **Dữ liệu sai:** command có SKU rỗng hoặc số lượng `<= 0` bị từ chối theo chính sách.
-4. **Đơn không tồn tại:** `findOrder` trả `Optional.empty()`, không làm lộ ngoại lệ JPA.
-5. **Gọi lặp:** nếu có idempotency key, đặt lại cùng yêu cầu không tạo hai đơn ngoài ý muốn.
-6. **Thất bại giữa quy trình:** nếu lưu đơn lỗi sau khi giữ hàng, transaction/bù trừ đảm bảo trạng thái theo cam kết.
+1. **Successful order placement:** sufficient stock, `placeOrder` returns `orderId` and the promised status; repository saves the right data.
+2. **Insufficient stock:** facade returns/throws the documented business error, does not save an invalid order, and does not emit a confirmation event.
+3. **Invalid input:** command with blank SKU or quantity `<= 0` is rejected per policy.
+4. **Nonexistent order:** `findOrder` returns `Optional.empty()`, without leaking JPA exceptions.
+5. **Repeated calls:** if an idempotency key exists, resubmitting the same request does not create two unintended orders.
+6. **Mid-workflow failure:** if saving the order fails after reserving stock, transaction/compensation leaves state consistent with commitments.
 
-Với yêu cầu tích hợp thực, nên dùng test database phù hợp, kiểm thử đồng thời và kiểm thử sự kiện thay vì chỉ assert kiểu trả về.
+For real integration requirements, use appropriate test databases, concurrency tests, and event tests rather than asserting only return types.
 
-### 10.3. Kiểm thử sự kiện tại ranh giới
+### 10.3. Testing Events at the Boundary
 
-Nếu `ordering` phát `OrderPlaced`, một bài test kiểm tra:
+If `ordering` emits `OrderPlaced`, tests should verify:
 
-- Event chứa đúng `orderId` của đơn vừa được chấp nhận.
-- Event không được coi là thành công nghiệp vụ nếu giao dịch tương ứng rollback.
-- Listener phía `billing` chỉ nhận dữ liệu công khai và xử lý thông báo lặp an toàn.
-- Nếu listener thất bại, cơ chế retry/phát lại và quản lý publication đáp ứng yêu cầu tích hợp.
+- The event carries the exact `orderId` of the newly accepted order.
+- The event is not treated as business-committed if the corresponding transaction rolls back.
+- The `billing` listener receives only public data and handles duplicate notifications safely.
+- When the listener fails, retry/replay and publication registry mechanics meet integration requirements.
 
-Spring Modulith có hỗ trợ xây dựng các kịch bản kiểm thử sự kiện; chọn API tương thích phiên bản dependency dự án. Không kết luận giao nhận “chính xác một lần” chỉ vì bài test phát sự kiện đơn lẻ đạt.
+Spring Modulith provides utilities for building event-testing scenarios; pick APIs compatible with your project's dependency version. Never conclude "exactly-once" delivery merely because a single event publication test passes.
 
-### 10.4. Kiểm thử database giữ invariant
+### 10.4. Database Tests Preserving Invariants
 
-`inventory` phải bảo vệ invariant **không giữ vượt tồn**, kể cả khi nhiều order gọi facade đồng thời. Ví dụ bài test cần giả lập tồn kho `1`, thực hiện hai yêu cầu `reserve(1)` đồng thời rồi xác nhận **tối đa một** yêu cầu thành công và tồn kho không âm.
+`inventory` must protect the invariant **never reserve over available stock**, even when multiple orders invoke the facade concurrently. For example, a test should seed stock `1`, issue two concurrent `reserve(1)` calls, and verify **at most one** succeeds and stock never goes negative.
 
-Đây là kiểm thử thuộc module sở hữu dữ liệu, dù được kích hoạt qua facade `ordering`. Facade không nên tự thực hiện phép trừ tồn kho để làm bài test ở tầng cao dễ viết hơn.
+This test belongs to the module owning the data, even when triggered via `ordering`'s facade. The facade must not deduct stock itself merely to make high-level tests easier to write.
 
-## 11. Quality gate CI và kiểm soát thay đổi
+## 11. CI Quality Gates and Change Control
 
-Với một thay đổi trong ranh giới module, pipeline nên kiểm tra cả **kiến trúc** và **hành vi**:
+For a change across module boundaries, the pipeline should check both **architecture** and **behavior**:
 
 ```text
 Pull request
@@ -630,81 +630,81 @@ Pull request
    +-- Compile / JUnit
    |      |
    |      +-- ApplicationModules.verify()
-   |               -> Không import ordering.internal từ billing
+   |               -> No imports of ordering.internal from billing
    |
    +-- @ApplicationModuleTest
-   |      -> Facade xử lý use case theo hợp đồng
+   |      -> Facade handles use cases per contract
    |
    +-- Database / transaction / concurrency tests
-   |      -> Không giữ vượt tồn; rollback đúng
+   |      -> No over-reservation; rollbacks work properly
    |
    +-- Event / integration tests
-          -> Payload đúng, idempotency, xử lý lỗi
+          -> Accurate payloads, idempotency, error handling
    |
-   +-- Điều kiện merge: các gate bắt buộc đều đạt
+   +-- Merge condition: all mandatory gates pass
 ```
 
-Nếu sử dụng Maven, bài kiểm thử JUnit thông thường có thể nằm trong stage chạy `./mvnw test`; với Gradle là lệnh test tương ứng. Cách chia test nhanh/chậm phụ thuộc yêu cầu dự án. Điểm cốt lõi là **`ModularityTests` phải thực sự chạy và có quyền làm CI thất bại** khi xuất hiện import nội bộ hoặc phụ thuộc vòng.
+If using Maven, standard JUnit tests can run in a stage executing `./mvnw test`; with Gradle, use the corresponding test command. Splitting fast and slow tests depends on project needs. The key requirement is that **`ModularityTests` actually executes and can fail CI** when internal imports or cyclic dependencies appear.
 
-### 11.1. Review checklist cho thay đổi facade
+### 11.1. Review Checklist for Facade Changes
 
-| Câu hỏi review | Dấu hiệu cần sửa |
+| Review question | Red flag to fix |
 | --- | --- |
-| Tên phương thức mô tả hành vi nghiệp vụ? | `saveEntity`, `executeSql` xuất hiện trong facade |
-| Kiểu input/output có ổn định, độc lập persistence? | Trả entity JPA hoặc framework type không cần thiết |
-| Module khác chỉ import API đã công bố? | Import `ordering.internal.*` |
-| Lỗi, retry và idempotency được mô tả? | Caller không biết lệnh timeout có an toàn để gọi lại |
-| Transaction/điểm phát event khớp cam kết? | Receipt báo thành công dù workflow mới xếp hàng |
-| Có kiểm thử sau thay đổi? | Chỉ sửa interface mà không test consumer |
+| Do method names describe business behavior? | `saveEntity`, `executeSql` appearing on the facade |
+| Are input/output types stable and persistence-independent? | Returning JPA entities or unnecessary framework types |
+| Do other modules import only published APIs? | Importing `ordering.internal.*` |
+| Are errors, retries, and idempotency documented? | Callers do not know whether a timed-out command is safe to retry |
+| Do transaction/event emission points match commitments? | Receipt claims success even though workflow is only queued |
+| Are there tests after the change? | Editing the interface without testing consumers |
 
-## 12. Khi nào không nên thêm facade mới?
+## 12. When Should You Not Add a New Facade?
 
-Không cần tự động tạo facade cho mọi class. Nếu một module nhỏ chỉ công bố một interface `InventoryReservations` ổn định, interface đó đã là **cửa vào nghiệp vụ**. Thêm `InventoryFacade` gọi lại `InventoryReservations` mà không cải thiện chính sách truy cập, ngữ nghĩa hợp đồng hoặc khả năng thay đổi là một lớp dư thừa.
+You do not need to automatically wrap every class in a facade. If a small module exposes a single stable interface `InventoryReservations`, that interface is already **the business entry point**. Adding an `InventoryFacade` that merely delegates to `InventoryReservations` without improving access policy, contract semantics, or evolvability is redundant indirection.
 
-Facade đặc biệt hữu ích khi:
+A facade is especially helpful when:
 
-- Module có nhiều service nội bộ nhưng bên ngoài chỉ nên thấy một số use case.
-- Cần thay đổi implementation mà không phá caller.
-- Cần tập trung tài liệu về hợp đồng, lỗi và hiệu ứng của lệnh.
-- Cần chuyển ứng dụng cũ đang gọi nội bộ sang kiến trúc có kiểm soát.
-- Nhiều adapter bên ngoài (HTTP, batch, event) cần đi qua cùng chính sách nghiệp vụ.
+- A module has many internal services, yet outsiders should see only a few use cases.
+- Implementations need to evolve without breaking callers.
+- Documentation about contracts, errors, and command effects needs one central place.
+- Migrating a legacy application that currently calls internals toward controlled boundaries.
+- Multiple external adapters (HTTP, batch, events) must pass through the same business policies.
 
-Ngược lại, nếu facade bắt đầu chứa mọi nghiệp vụ của toàn ứng dụng, cần xem lại ranh giới module trước khi thêm phương thức.
+Conversely, if a facade starts holding business operations for the entire application, revisit module boundaries before adding another method.
 
-## 13. Bài thực hành: chuyển từ gọi service nội bộ sang facade
+## 13. Practice Exercise: Moving from Internal Service Calls to a Facade
 
-Giả sử `billing.internal.InvoiceService` đang import `ordering.internal.OrderRepository` để kiểm tra một đơn có tồn tại hay không trước khi lập hóa đơn. Lập trình viên giải thích rằng repository đã có sẵn, gọi trực tiếp nhanh hơn.
+Suppose `billing.internal.InvoiceService` currently imports `ordering.internal.OrderRepository` to check whether an order exists before issuing an invoice. The developer explains that the repository already exists and calling it directly is faster.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích tại sao cách gọi repository từ `billing` phá ranh giới module dù code Java có thể biên dịch.
-2. Thiết kế một phương thức facade cho `billing` tra cứu trạng thái đơn theo `orderId`.
-3. Quyết định DTO nào nên công khai, và thông tin nào cần giữ trong `ordering.internal`.
-4. Khai báo `allowedDependencies` thích hợp cho `billing`.
-5. Đề xuất một kiểm thử kiến trúc, hai kiểm thử facade và một kiểm thử tích hợp liên quan.
+1. Explain why calling the repository from `billing` breaks the module boundary even though the Java code compiles.
+2. Design a facade method for `billing` to look up order status by `orderId`.
+3. Decide which DTO should be exposed and which details must stay in `ordering.internal`.
+4. Declare the appropriate `allowedDependencies` for `billing`.
+5. Propose one architecture test, two facade tests, and one related integration test.
 
-### Lời giải tham khảo
+### Reference Solution
 
-`OrderRepository` thuộc quyền sở hữu của `ordering`: chỉ `ordering` hiểu cách lưu đơn và luật chuyển trạng thái. `billing` không nên phụ thuộc vào entity/database của module khác. Hãy công bố `OrderingFacade.findOrder(UUID orderId)` trả `Optional<OrderSummary>` tại package gốc `ordering`, còn implementation và repository ở `ordering.internal`.
+`OrderRepository` is owned by `ordering`: only `ordering` understands how orders are stored and state transition rules. `billing` must not depend on another module's entities or database. Publish `OrderingFacade.findOrder(UUID orderId)` returning `Optional<OrderSummary>` in `ordering`'s root package, keeping the implementation and repository in `ordering.internal`.
 
-Vì caller cần kiểu API ở package gốc, `billing/package-info.java` có thể dùng `allowedDependencies = "ordering"`. Nếu sau này facade được chuyển sang named interface riêng `ordering::queries`, thu hẹp phụ thuộc thành `ordering::queries` khi mã `billing` chỉ cần nhóm đó.
+Because the caller needs an API type in the root package, `billing/package-info.java` can use `allowedDependencies = "ordering"`. If the facade is later moved to a dedicated named interface `ordering::queries`, narrow the dependency to `ordering::queries` when `billing` code only needs that group.
 
-Kiểm thử kiến trúc: `ApplicationModules.of(ShopApplication.class).verify()` phải phát hiện một field hoặc lời gọi từ `billing` tới `ordering.internal.OrderRepository`. Kiểm thử facade: `findOrder` trả empty khi thiếu đơn và trả summary đúng khi đơn tồn tại. Kiểm thử tích hợp: dữ liệu đơn được cập nhật trong `ordering` thì `billing` quan sát đúng trạng thái đã cam kết qua facade mà không cần truy cập bảng/order entity trực tiếp. Nếu có sự kiện, thêm kiểm thử nhận thông báo lặp hoặc thất bại listener theo chính sách.
+Architecture test: `ApplicationModules.of(ShopApplication.class).verify()` must catch a field or call from `billing` to `ordering.internal.OrderRepository`. Facade tests: `findOrder` returns empty when the order is missing and returns the accurate summary when the order exists. Integration test: when order data is updated in `ordering`, `billing` observes the committed status accurately through the facade without directly accessing order tables or entities. If events are involved, add tests for duplicate notifications or listener failures per policy.
 
-**Thử mở rộng:** Quy trình lập hóa đơn cần chốt khoản tiền. Có nên đưa `OrderEntity` vào `OrderSummary` để billing tự tính tiền? Không. Hãy xác định module nào sở hữu giá trị đã chốt và công bố dữ kiện hoặc hành vi đúng nghiệp vụ; billing không được diễn giải entity nội bộ chỉ để “tiện”.
+**Extended challenge:** The invoicing workflow needs the locked order amount. Should `OrderEntity` be added to `OrderSummary` so billing calculates the amount itself? No. Determine which module owns the finalized value and expose the right business fact or behavior; billing must not interpret internal entities merely for "convenience".
 
-## 14. Checklist hoàn thiện facade tại ranh giới module
+## 14. Checklist for Finalizing a Facade at a Module Boundary
 
-- [ ] Facade đại diện cho use case rõ ràng do một module sở hữu.
-- [ ] Interface/kiểu công khai nằm tại package gốc hoặc named interface đã khai báo.
-- [ ] Implementation, application service, domain entity, repository nằm ở package nội bộ thích hợp.
-- [ ] Request/response và lỗi đủ ngữ nghĩa; không lộ JPA entity hoặc framework detail không cần thiết.
-- [ ] Caller chỉ phụ thuộc vào facade và API khác được cho phép; `allowedDependencies` thể hiện đúng hướng.
-- [ ] Không có chu trình hoặc yêu cầu facade gọi lại service nội bộ của module tiêu thụ.
-- [ ] Cam kết kết quả đồng bộ/bất đồng bộ, transaction, rollback và idempotency được định nghĩa.
-- [ ] Event type được công bố có chủ đích; listener không cần import service/repository nội bộ.
-- [ ] Có `ApplicationModules.verify()` trong CI để phát hiện phụ thuộc sai.
-- [ ] Có `@ApplicationModuleTest` và bài kiểm thử database, cạnh tranh, sự kiện, tích hợp cho các hành vi quan trọng.
-- [ ] API được review về mức ổn định và tác động tới consumer khi thay đổi.
+- [ ] The facade represents clear use cases owned by a single module.
+- [ ] Public interfaces and types reside in the root package or a declared named interface.
+- [ ] Implementations, application services, domain entities, and repositories reside in appropriate internal packages.
+- [ ] Requests, responses, and errors carry clear semantics without leaking JPA entities or unnecessary framework details.
+- [ ] Callers depend only on the facade and other permitted APIs; `allowedDependencies` reflects the right direction.
+- [ ] No cycles or requirements for the facade to call back into consumer modules' internal services.
+- [ ] Sync/async result commitments, transactions, rollbacks, and idempotency are defined.
+- [ ] Event types are exposed intentionally; listeners do not need to import internal services or repositories.
+- [ ] `ApplicationModules.verify()` runs in CI to catch invalid dependencies.
+- [ ] `@ApplicationModuleTest` and database, concurrency, event, and integration tests cover critical behaviors.
+- [ ] API changes are reviewed for stability and consumer impact.
 
-**Ghi nhớ:** Facade là **lời hứa nghiệp vụ tại ranh giới module**. Khi chỉ công bố thao tác và dữ liệu cần thiết, để mọi chi tiết thực thi phía sau hợp đồng và kiểm chứng ranh giới bằng Spring Modulith, mỗi module có thể tiến hóa độc lập hơn mà vẫn duy trì sự hợp tác đúng giữa các năng lực của ứng dụng.
+**Remember:** A facade is a **business promise at a module boundary**. By exposing only necessary operations and data, keeping all execution details behind the contract, and verifying boundaries with Spring Modulith, each module can evolve more independently while preserving sound collaboration across application capabilities.

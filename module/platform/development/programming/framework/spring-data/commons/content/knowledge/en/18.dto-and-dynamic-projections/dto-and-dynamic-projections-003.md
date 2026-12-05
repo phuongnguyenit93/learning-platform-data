@@ -1,72 +1,72 @@
-# Chọn constructor bằng @PersistenceCreator khi cần
+# Selecting a Constructor with @PersistenceCreator When Needed
 
-Trong chương **DTO và projection động** của module **SPRING_DATA_COMMONS**, class-based projection dùng một kiểu DTO để biểu diễn các giá trị đọc từ repository. Khi DTO có nhiều constructor, cần làm rõ constructor nào mô tả dữ liệu của projection, thay vì để các overload phục vụ tiện ích làm mờ hợp đồng đọc.
+In the **DTOs and Dynamic Projections** chapter of the **SPRING_DATA_COMMONS** module, a class-based projection uses a DTO type to represent values read from a repository. When a DTO has multiple constructors, you must clarify which constructor describes the projection data, rather than letting convenience overloads blur the read contract.
 
-**Dùng `@PersistenceCreator` trên constructor cần Spring Data nhận diện khi việc chọn constructor không còn đơn nghĩa.** Annotation này giải quyết việc chỉ định creator; tên tham số, kiểu dữ liệu và cách truy vấn cung cấp đối số vẫn phải phù hợp. Việc tạo instance thực tế còn phụ thuộc module store và loại truy vấn.
+**Place `@PersistenceCreator` on the constructor that Spring Data should recognize when constructor selection is ambiguous.** This annotation handles specifying the creator; parameter names, data types, and how the query supplies arguments must still align. Actual instance creation also depends on the store module and the query type.
 
-## 1. Constructor tham gia vào projection như thế nào?
+## 1. How does a constructor participate in a projection?
 
-Với DTO projection, constructor không chỉ là một cách gọi `new`. Chữ ký constructor còn mô tả các giá trị mà kiểu kết quả cần nhận.
+With a DTO projection, the constructor is more than a way to invoke `new`. Its signature also describes the values that the result type expects to receive.
 
-Giả sử một domain type `Customer` đã được ánh xạ và có các property:
+Suppose a mapped `Customer` domain type has the following properties:
 
-| Property | Kiểu Java | Ý nghĩa |
+| Property | Java type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Mã khách hàng |
-| `fullName` | `String` | Tên hiển thị |
-| `email` | `String` | Email liên hệ |
-| `active` | `boolean` | Trạng thái hoạt động |
-| `internalNote` | `String` | Ghi chú nội bộ không cần cho danh sách liên hệ |
+| `id` | `Long` | Customer ID |
+| `fullName` | `String` | Display name |
+| `email` | `String` | Contact email |
+| `active` | `boolean` | Active status |
+| `internalNote` | `String` | Internal note not needed for the contact list |
 
-DTO danh sách liên hệ cần ba giá trị:
+The contact list DTO needs three values:
 
 ```text
 CustomerContactDto(Long id, String fullName, String email)
 ```
 
-Cần phân biệt ba việc:
+Three concerns must be kept separate:
 
-| Việc cần xác định | Câu hỏi |
+| Concern to identify | Question |
 | --- | --- |
-| Chọn constructor | Constructor nào là hợp đồng tạo DTO cho projection? |
-| Xác định dữ liệu đầu vào | Cần các property nào từ domain hoặc query? |
-| Truyền đối số | Giá trị nào đi vào tham số nào, với kiểu dữ liệu nào? |
+| Constructor selection | Which constructor is the DTO instantiation contract for the projection? |
+| Determining input data | Which properties are needed from the domain or query? |
+| Passing arguments | Which value goes into which parameter, and with what data type? |
 
-Chọn đúng constructor không tự hoàn thành hai việc còn lại.
+Picking the right constructor does not automatically resolve the other two concerns.
 
-Spring Data mô tả class-based projection bằng các kiểu giá trị được khởi tạo qua constructor; khi store tối ưu lượng dữ liệu đọc, tên tham số constructor có thể được dùng để xác định các thuộc tính cần lấy. Xem [Class-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.dtos).
+Spring Data describes class-based projections using value types initialized through a constructor; when a store optimizes the amount of data read, constructor parameter names can be used to determine which properties to fetch. See [Class-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.dtos).
 
-Khác với interface projection, ở đây kết quả là instance của DTO. Không cần tạo một proxy interface để cung cấp các getter cho DTO đó.
+Unlike interface projections, here the result is an instance of the DTO. No interface proxy needs to be generated to provide getters for that DTO.
 
-## 2. Khi nào cần @PersistenceCreator?
+## 2. When is @PersistenceCreator needed?
 
-`@PersistenceCreator` thuộc package:
+`@PersistenceCreator` belongs to the package:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
 ```
 
-Đây là marker annotation của Spring Data để chỉ định constructor hoặc factory method được ưu tiên trong cơ chế có hỗ trợ creator metadata. Xem [API PersistenceCreator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/PersistenceCreator.html).
+It is a Spring Data marker annotation to designate the preferred constructor or factory method in mechanisms that support creator metadata. See [PersistenceCreator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/PersistenceCreator.html).
 
-Trong phạm vi DTO projection, lựa chọn thực tế thường là:
+Within the scope of DTO projections, practical choices are typically:
 
-| Hình dạng kiểu DTO | Hướng xử lý |
+| DTO shape | Approach |
 | --- | --- |
-| Class chỉ có một constructor phù hợp | Thường không cần thêm annotation chỉ để chọn constructor |
-| Class có nhiều constructor phục vụ các nhu cầu khác nhau | Đánh dấu constructor dùng cho projection |
-| Java record thông thường | Canonical constructor đã thể hiện các component; thường không cần annotation |
-| Class có cả constructor rỗng và constructor nhận dữ liệu | Làm rõ constructor nhận dữ liệu khi dùng cơ chế suy luận DTO |
-| Truy vấn đã có constructor expression rõ ràng | Vẫn phải kiểm tra hợp đồng đối số của biểu thức; annotation không thay biểu thức đó |
+| Class with a single suitable constructor | Usually no extra annotation is needed just to select a constructor |
+| Class with multiple constructors serving different needs | Mark the constructor used for projection |
+| Plain Java record | The canonical constructor already expresses the components; usually no annotation is needed |
+| Class with both a no-arg constructor and a data-taking constructor | Clarify the data-taking constructor when using DTO inference |
+| Query with an explicit constructor expression | Still verify the expression's argument contract; the annotation does not replace the expression |
 
-Không áp dụng quy tắc “constructor có nhiều tham số nhất luôn được chọn”. Cũng không dựa vào thứ tự khai báo constructor trong mã nguồn.
+Do not assume a rule that "the constructor with the most parameters is always chosen". Also do not rely on the declaration order of constructors in source code.
 
-Trong cơ chế khám phá constructor Java của Commons, có các nhánh nhận diện constructor được đánh dấu, constructor rỗng và các ứng viên khác. Có thể xem [PreferredConstructorDiscoverer](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/PreferredConstructorDiscoverer.java). Đối với projection, nên chủ động biểu đạt ý định thay vì dựa vào một fallback không phục vụ nhu cầu đọc.
+In Commons' Java constructor discovery mechanism, there are branches for recognizing annotated constructors, no-arg constructors, and other candidates. See [PreferredConstructorDiscoverer](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/PreferredConstructorDiscoverer.java). For projections, proactively express intent rather than relying on a fallback that does not serve the read requirement.
 
-Đặc biệt, thêm một constructor rỗng không phải cách bảo đảm Spring Data sẽ chọn constructor nhận đủ dữ liệu. Nó có thể làm việc suy luận hợp đồng constructor thay đổi theo đường xử lý đang dùng.
+In particular, adding a no-arg constructor is not a way to ensure Spring Data will choose the full-data constructor. It can alter constructor contract inference depending on the processing path in use.
 
-## 3. DTO có nhiều constructor: đánh dấu đúng một đường tạo
+## 3. A DTO with multiple constructors: mark a single creation path
 
-Đặt DTO minh họa trong package `com.example.read`:
+Place the illustrative DTO in package `com.example.read`:
 
 ```java
 package com.example.read;
@@ -108,37 +108,37 @@ public final class CustomerContactDto {
 }
 ```
 
-Class có hai constructor hợp lệ trong Java:
+The class has two valid constructors in Java:
 
-- Constructor ba tham số thể hiện dữ liệu đầy đủ của góc nhìn liên hệ.
-- Constructor hai tham số phục vụ mã ứng dụng khi chưa cung cấp email; nó không phải hợp đồng đọc danh sách liên hệ trong ví dụ.
+- The three-parameter constructor represents the full data of the contact view.
+- The two-parameter constructor serves application code when an email is not yet supplied; it is not the contact-list read contract in this example.
 
-Annotation nằm trên constructor ba tham số để thể hiện constructor cần được nhận diện cho projection. Chỉ đánh dấu một creator có chủ đích trong thiết kế này.
+The annotation sits on the three-parameter constructor to indicate which constructor should be recognized for projection. Only one creator is intentionally marked in this design.
 
-Các getter giúp bên sử dụng đọc dữ liệu, nhưng không thay thế chữ ký constructor khi framework đang suy luận đầu vào từ constructor. Việc có đủ getter không làm cho hai overload tự trở thành một hợp đồng duy nhất.
+The getters allow consumers to read the data, yet they do not replace the constructor signature when the framework infers inputs from the constructor. Having matching getters does not turn two overloads into a single contract.
 
-### Annotation không thay đổi lời gọi new của Java
+### The annotation does not alter Java's new call
 
-Mã ứng dụng vẫn có thể gọi:
+Application code can still call:
 
 ```java
 CustomerContactDto local =
         new CustomerContactDto(7L, "Linh Nguyen");
 ```
 
-Ở đây Java chọn overload hai tham số theo lời gọi đã viết. `@PersistenceCreator` không chuyển lời gọi đó sang một overload khác.
+Here Java selects the two-parameter overload according to the call written. `@PersistenceCreator` does not redirect that call to another overload.
 
-Điều tương tự áp dụng cho lời gọi thủ công từ mapper hoặc factory của ứng dụng. Annotation cung cấp metadata cho cơ chế Spring Data có sử dụng nó; nó không thay quy tắc overload resolution của ngôn ngữ Java.
+The same applies to manual calls from application mappers or factories. The annotation supplies metadata for Spring Data mechanisms that consume it; it does not alter Java's overload resolution rules.
 
-### Constructor nên giữ hợp đồng ánh xạ dễ hiểu
+### Keep the constructor's mapping contract straightforward
 
-Constructor nhận dữ liệu nên có tên và kiểu tham số rõ ràng, rồi gán chúng vào trạng thái DTO. Tránh đưa thao tác gọi dịch vụ, truy vấn thêm dữ liệu hoặc các tác động phụ vào constructor chỉ để tạo kết quả đọc.
+A data-receiving constructor should have clear parameter names and types and assign them to DTO state. Avoid putting service calls, additional data queries, or side effects inside the constructor merely to build a read result.
 
-Nếu constructor có kiểm tra dữ liệu, cần xác định rõ các giá trị null hoặc giá trị không hợp lệ có thể đến từ nguồn. Một exception do chính constructor ném ra là vấn đề dữ liệu hoặc quy tắc khởi tạo, không nhất thiết là lỗi chọn constructor.
+If the constructor validates data, clearly determine which nulls or invalid values can arrive from the source. An exception thrown by the constructor itself is a data or initialization-rule issue, not necessarily a constructor-selection bug.
 
-## 4. Dùng cùng DTO trong projection cố định và projection động
+## 4. Using the same DTO in fixed and dynamic projections
 
-Giả sử `Customer` là domain type trong package repository hiện tại, có các property ở mục 1. Repository được đặt trong ứng dụng đã cấu hình một store hỗ trợ dạng projection này:
+Suppose `Customer` is a domain type in the current repository package with the properties from section 1. The repository lives in an application configured with a store supporting this projection form:
 
 ```java
 import java.util.List;
@@ -155,7 +155,7 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Hai lời gọi minh họa:
+Two illustrative calls:
 
 ```java
 List<CustomerContactDto> fixed =
@@ -166,11 +166,11 @@ List<CustomerContactDto> dynamic =
                 CustomerContactDto.class);
 ```
 
-Ở phương thức đầu, kiểu DTO đã có trong chữ ký. Ở phương thức thứ hai, bên gọi cung cấp `Class<T>` để chọn kiểu kết quả lúc gọi. Cơ chế projection động được mô tả trong [Dynamic Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projection.dynamic).
+In the first method, the DTO type is already in the signature. In the second method, the caller provides `Class<T>` to choose the result type at call time. The dynamic projection mechanism is described in [Dynamic Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projection.dynamic).
 
-Trong cả hai trường hợp, `CustomerContactDto` vẫn phải có hợp đồng tạo đối tượng phù hợp. Truyền `CustomerContactDto.class` không chỉ định một overload constructor cụ thể, cũng không bỏ qua yêu cầu về tên và kiểu tham số.
+In both cases, `CustomerContactDto` must still have a valid instantiation contract. Passing `CustomerContactDto.class` neither selects a specific constructor overload nor bypasses parameter-name and type requirements.
 
-Với dữ liệu giả định:
+With sample data:
 
 ```text
 id       = 7
@@ -179,42 +179,42 @@ email    = "linh@example.test"
 active   = true
 ```
 
-Hợp đồng projection mong muốn truyền các giá trị tương ứng vào constructor ba tham số. Việc query có được thu hẹp thành đúng ba thuộc tính hay không cần được xác nhận ở store, loại query và phiên bản dự án; annotation tự nó không phải một phép đo hoặc bảo đảm tối ưu.
+the intended projection contract passes the corresponding values into the three-parameter constructor. Whether the query is narrowed to just those three properties must be confirmed against the store, query type, and project version; the annotation itself is neither a measurement nor a guarantee of optimization.
 
-## 5. Tên tham số, kiểu và thứ tự là các yêu cầu riêng
+## 5. Parameter names, types, and order are separate requirements
 
-### Tên tham số cần đọc được khi framework suy luận property
+### Parameter names must be readable when the framework infers properties
 
-Trong DTO mẫu, các tên `id`, `fullName` và `email` khớp property của `Customer`. Nếu đổi tham số thành `customerCode`, `label`, `contact` chỉ vì thấy tên đó đẹp hơn, đường suy luận theo tên không tự biết các tên mới tương ứng với property nào.
+In the sample DTO, the names `id`, `fullName`, and `email` match properties of `Customer`. If you rename the parameters to `customerCode`, `label`, and `contact` simply because those names look nicer, name-based inference cannot automatically know which properties the new names correspond to.
 
-Triển khai metadata kiểu trả về của Commons khám phá constructor và lấy tên tham số làm các input property cho DTO. Xem [ReturnedType](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/ReturnedType.java).
+Commons' return-type metadata implementation inspects the constructor and takes parameter names as the DTO's input properties. See [ReturnedType](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/ReturnedType.java).
 
-Với class Java thông thường, cần giữ thông tin tên tham số trong kết quả biên dịch khi cơ chế đang dùng cần đọc nó. Tùy chọn compiler `-parameters` lưu tên tham số để reflection có thể lấy lại. Xem [tài liệu javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html).
+For regular Java classes, parameter-name information must be preserved in compilation output when the mechanism in use needs to read it. The `-parameters` compiler option stores parameter names so reflection can retrieve them. See [javac documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html).
 
-`@PersistenceCreator` không tự bổ sung tên tham số bị thiếu vào bytecode. Có thể đã chọn đúng constructor nhưng vẫn chưa suy luận được các property đầu vào.
+`@PersistenceCreator` does not synthesize missing parameter names into bytecode. You might select the right constructor and still fail to infer input properties.
 
-### Tên property khác tên cột hoặc field vật lý
+### Property names differ from column or physical field names
 
-Nếu domain property là `fullName` nhưng cột trong cơ sở dữ liệu là `full_name`, không vì vậy đổi tham số constructor DTO thành `full_name` trong ví dụ derived query.
+If the domain property is `fullName` while the database column is `full_name`, do not change the DTO constructor parameter to `full_name` in the derived query example.
 
-Hãy dùng property của mô hình trong hợp đồng suy luận và để cơ chế mapping của store xử lý tên lưu trữ theo khả năng của nó. Native query là một ngữ cảnh khác, cần xem riêng tên, kiểu và thứ tự kết quả.
+Use the model's property in the inference contract and let the store's mapping mechanism handle storage names according to its capabilities. Native queries are a different context, where result names, types, and order must be checked separately.
 
-### Kiểu tương thích không bảo đảm ý nghĩa đúng
+### Compatible types do not guarantee correct semantics
 
-Hai giá trị đều là `String` có thể bị đảo mà vẫn phù hợp chữ ký Java. Constructor đúng về mặt kiểu vẫn có thể nhận sai nội dung nếu biểu thức truy vấn truyền sai thứ tự.
+Two values that are both `String` can be swapped and still satisfy the Java signature. A type-valid constructor can still receive the wrong content if query expressions pass arguments in the wrong order.
 
-Vì vậy, kiểm tra riêng:
+Therefore, verify separately:
 
-1. Creator có đúng constructor cần dùng không?
-2. Tên tham số có biểu đạt đúng dữ liệu trong cơ chế suy luận không?
-3. Kiểu và số lượng giá trị có phù hợp không?
-4. Thứ tự truyền đối số có đúng với loại truy vấn đang dùng không?
+1. Does the creator point to the intended constructor?
+2. Do the parameter names express the right data under the inference mechanism?
+3. Are the types and count of values compatible?
+4. Is the argument-passing order right for the query type in use?
 
-## 6. Phân biệt creator metadata với cách JPA gọi constructor
+## 6. Distinguishing creator metadata from how JPA invokes constructors
 
-Với Spring Data JPA, cần phân biệt query được suy ra hoặc được viết lại để tạo DTO với query đã khai báo rõ constructor expression. Tài liệu JPA hướng dẫn dùng `@PersistenceCreator` khi DTO có nhiều constructor; đồng thời nêu rằng query đã có constructor expression thì không tiếp tục được viết lại theo cơ chế DTO đó. Xem [DTO Projections với JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+With Spring Data JPA, distinguish queries that are derived or rewritten to build a DTO from queries that already declare an explicit constructor expression. The JPA documentation advises using `@PersistenceCreator` when a DTO has multiple constructors; it also notes that queries already containing a constructor expression are not rewritten further through that DTO mechanism. See [DTO Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
-Ví dụ JPA riêng, tiếp tục dùng DTO ở package `com.example.read`:
+A separate JPA example, continuing with the DTO in package `com.example.read`:
 
 ```java
 import java.util.List;
@@ -239,19 +239,19 @@ public interface JpaCustomerContactRepository
 }
 ```
 
-Ví dụ dùng Java 17 trở lên cho text block, một JPA entity mang tên `Customer` và các property đã nêu. Tên class DTO đầy đủ trong biểu thức phải khớp package thực tế.
+The example uses Java 17 or later for text blocks, a JPA entity named `Customer`, and the properties stated above. The fully qualified DTO class name in the expression must match the actual package.
 
-Ở đây biểu thức đã ghi rõ:
+Here the expression explicitly states:
 
 ```text
 new CustomerContactDto(c.id, c.fullName, c.email)
 ```
 
-Provider phải tìm được constructor phù hợp với các đối số của biểu thức. `@PersistenceCreator` không tự đổi vị trí các biểu thức, không thêm đối số bị thiếu và không biến kiểu không tương thích thành hợp lệ.
+The provider must find a constructor matching the expression's arguments. `@PersistenceCreator` does not reorder expressions, supply missing arguments, or make incompatible types valid.
 
-### Ví dụ sai ý nghĩa nhưng có thể đúng kiểu
+### An example that is semantically wrong yet type-valid
 
-Biểu thức sau đảo email và tên:
+The following expression swaps email and name:
 
 ```text
 new com.example.read.CustomerContactDto(
@@ -259,27 +259,27 @@ new com.example.read.CustomerContactDto(
 )
 ```
 
-Cả hai giá trị sau cùng đều là `String`, nên chữ ký có thể vẫn khớp `(Long, String, String)`. Tuy nhiên, ý nghĩa bị đảo:
+The last two values are both `String`, so the signature can still match `(Long, String, String)`. However, the meaning is reversed:
 
-| Tham số constructor | Giá trị mong muốn | Giá trị truyền từ biểu thức sai |
+| Constructor parameter | Expected value | Value passed by the wrong expression |
 | --- | --- | --- |
 | `id` | `c.id` | `c.id` |
 | `fullName` | `c.fullName` | `c.email` |
 | `email` | `c.email` | `c.fullName` |
 
-Đánh dấu constructor đúng không sửa lỗi này. Cần sửa chính biểu thức truy vấn.
+Annotating the right constructor does not fix this bug. The query expression itself must be corrected.
 
-Nếu constructor có hai tham số để phục vụ mã ứng dụng, một constructor expression hai đối số cũng không tự được đổi thành ba đối số chỉ vì constructor ba tham số được đánh dấu. Phải xem hợp đồng rõ ràng của biểu thức đang viết.
+If a two-parameter constructor exists for application code, a two-argument constructor expression will not automatically turn into three arguments just because the three-parameter constructor is annotated. You must examine the explicit contract of the expression written.
 
-### Với native query, annotation không thay mapping kết quả
+### For native queries, the annotation does not replace result mapping
 
-Khi dùng truy vấn native, cần kiểm tra các cột kết quả, kiểu Java nhận được và thứ tự hoặc cơ chế result mapping mà JPA/provider hỗ trợ. Nếu dùng `@SqlResultSetMapping`, cấu hình đó vẫn phải đúng.
+When using native queries, verify the result columns, received Java types, and the ordering or result-mapping mechanism supported by JPA/the provider. If using `@SqlResultSetMapping`, that configuration must still be correct.
 
-Không xem `@PersistenceCreator` là cách tự động ánh xạ mọi `Object[]`, tuple hay map bất kỳ thành DTO. Nó chọn hoặc chỉ rõ creator trong đường xử lý có dùng metadata đó; nó không định nghĩa toàn bộ hợp đồng của kết quả native.
+Do not treat `@PersistenceCreator` as a way to automatically map any `Object[]`, tuple, or arbitrary map into a DTO. It selects or clarifies the creator in paths that consult that metadata; it does not define the full contract of native results.
 
-## 7. Java record thường làm hợp đồng constructor đơn giản hơn
+## 7. Java records often simplify the constructor contract
 
-Nếu DTO chỉ là một tập giá trị, record có thể là lựa chọn gọn:
+If a DTO is simply a set of values, a record can be a concise choice:
 
 ```java
 package com.example.read;
@@ -291,9 +291,9 @@ public record CustomerContactRecord(
 }
 ```
 
-Record thể hiện trực tiếp ba component và canonical constructor tương ứng. Trong trường hợp thông thường này, không cần thêm `@PersistenceCreator` chỉ để xác nhận lại canonical constructor.
+A record directly expresses its three components and corresponding canonical constructor. In this typical case, there is no need to add `@PersistenceCreator` just to reconfirm the canonical constructor.
 
-Có thể có constructor tiện ích:
+Convenience constructors are also possible:
 
 ```java
 package com.example.read;
@@ -309,87 +309,87 @@ public record CustomerContactRecord(
 }
 ```
 
-Cơ chế khám phá constructor của Commons có xử lý riêng cho record để nhận diện canonical constructor. Vì vậy, không chuyển máy móc quy tắc cho class nhiều constructor sang kết luận rằng mọi record có overload đều phải đánh dấu thêm creator.
+Commons' constructor discovery mechanism has dedicated handling for records to recognize the canonical constructor. Thus, do not mechanically apply the multi-constructor class rule to conclude that every record with an overload must also annotate a creator.
 
-Record không xóa các yêu cầu mapping: tên component, kiểu giá trị và hợp đồng truy vấn vẫn phải phù hợp. Nếu dùng constructor expression tường minh, đối số của biểu thức vẫn cần đúng như với class.
+Records do not erase mapping requirements: component names, value types, and query contracts must still match. When using an explicit constructor expression, expression arguments must still match just as with a class.
 
-Khi chọn class hay record, cân nhắc nhu cầu của kiểu dữ liệu. Một class có nhiều đường tạo hợp lệ vẫn có thể là thiết kế phù hợp; `@PersistenceCreator` giúp biểu đạt rõ đường tạo dành cho Spring Data khi cần.
+When choosing between a class and a record, weigh the needs of the data type. A class with multiple valid instantiation paths can still be an appropriate design; `@PersistenceCreator` helps clearly express the creation path meant for Spring Data when needed.
 
-## 8. Không trộn quy tắc DTO với mọi cơ chế tạo đối tượng
+## 8. Do not conflate DTO rules with all object-creation mechanisms
 
-Spring Data có tài liệu object mapping với quy tắc chọn constructor hoặc static factory cho các module tự thực hiện mapping, chẳng hạn MongoDB, Redis, Cassandra và Relational. Phần tài liệu này nêu rõ JPA ủy quyền việc mapping entity cho JPA provider. Xem [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+Spring Data's object mapping documentation specifies constructor or static-factory selection rules for modules that perform mapping themselves, such as MongoDB, Redis, Cassandra, and Relational. That documentation clearly states that JPA delegates entity mapping to the JPA provider. See [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-Điều này quan trọng vì cùng một annotation có thể xuất hiện trong nhiều ngữ cảnh, nhưng không phải mọi ngữ cảnh đều đi qua cùng thuật toán.
+This matters because the same annotation can appear in many contexts, yet not every context passes through the same algorithm.
 
-| Ngữ cảnh | Điều cần xác định |
+| Context | What to verify |
 | --- | --- |
-| DTO projection suy luận từ constructor | Constructor nào và các input property nào được nhận diện |
-| JPQL constructor expression | Class, số lượng, kiểu và thứ tự đối số trong biểu thức |
-| Native query | Cơ chế mapping kết quả của store/provider |
-| Entity materialization ở module tự mapping | Quy tắc creator và property mapping của module |
-| Interface projection | Cơ chế proxy/accessor, không phải chọn constructor DTO |
-| Tạo Spring bean hoặc đọc JSON | Cơ chế tương ứng của framework đang xử lý đối tượng |
+| DTO projection inferred from constructor | Which constructor and which input properties are recognized |
+| JPQL constructor expression | Class, count, types, and order of arguments in the expression |
+| Native query | The store/provider's result-mapping mechanism |
+| Entity materialization in self-mapping modules | The module's creator and property-mapping rules |
+| Interface projection | Proxy/accessor mechanism, not DTO constructor selection |
+| Spring bean instantiation or JSON reading | The respective mechanism of the framework handling the object |
 
-Một số giới hạn thực hành:
+Several practical boundaries:
 
-- API annotation cho phép đánh dấu factory method, nhưng không suy ra rằng mọi đường DTO projection sẽ gọi static factory đã đánh dấu. Cần kiểm tra cơ chế của module và loại query; ví dụ trong bài dùng constructor.
-- Không đặt annotation lên getter rồi mong thay đổi constructor được chọn.
-- Không dùng annotation này thay cho quy tắc tạo bean hoặc cấu hình giải tuần tự JSON.
-- Không thêm `@Entity` cho DTO chỉ để chữa một lỗi ánh xạ constructor.
-- Không suy từ yêu cầu constructor của DTO sang yêu cầu constructor của JPA entity.
+- The annotation API allows marking factory methods, yet do not infer that every DTO projection path will call an annotated static factory. Check the module's and query type's mechanism; the examples in this lesson use constructors.
+- Do not place the annotation on a getter expecting to change which constructor is selected.
+- Do not use this annotation in place of bean-creation rules or JSON deserialization configuration.
+- Do not add `@Entity` to a DTO just to fix a constructor-mapping error.
+- Do not generalize DTO constructor requirements to JPA entity constructor requirements.
 
-Trong ví dụ, mục tiêu là một kiểu kết quả đọc có ba giá trị. Giữ mục tiêu đó rõ ràng sẽ tránh biến DTO thành một đối tượng vừa lưu trữ, vừa tạo bean, vừa làm hợp đồng phản hồi với các đường khởi tạo khó phân biệt.
+In the example, the goal is a read result type with three values. Keeping that goal clear prevents turning the DTO into an object that tries to act as persistence entity, Spring bean, and response contract all at once with indistinguishable initialization paths.
 
-## 9. Chẩn đoán lỗi theo đúng lớp nguyên nhân
+## 9. Diagnosing failures by the right root-cause layer
 
-Khi truy vấn trả DTO thất bại, không nên thêm annotation vào mọi constructor. Hãy xác định lỗi thuộc lớp nào:
+When a DTO-returning query fails, do not sprinkle the annotation onto every constructor. Identify which layer the error belongs to:
 
-| Biểu hiện | Câu hỏi cần kiểm tra |
+| Symptom | Questions to check |
 | --- | --- |
-| Không suy luận được constructor phù hợp | Có bao nhiêu constructor thực tế? Constructor mong muốn đã được chỉ rõ chưa? |
-| Không xác định được property đầu vào | Tên tham số có được giữ khi biên dịch và có khớp domain property không? |
-| Không tìm thấy constructor cho query | Số lượng, thứ tự và kiểu đối số của query có đúng không? |
-| Kết quả có đủ field nhưng giá trị bị đảo | Các biểu thức cùng kiểu có đang bị đổi vị trí không? |
-| Lỗi chỉ xảy ra với native query | Kết quả native và result mapping có phù hợp chữ ký DTO không? |
-| Exception xuất phát bên trong constructor | Nguồn dữ liệu có vi phạm kiểm tra hoặc giả định của constructor không? |
-| Projection động lỗi còn projection khác chạy được | Kiểu DTO được chọn có hợp đồng creator riêng đúng chưa? |
+| Cannot infer a suitable constructor | How many constructors actually exist? Has the intended constructor been made unambiguous? |
+| Cannot determine input properties | Were parameter names preserved at compile time and do they match domain properties? |
+| Constructor not found for query | Are the query's argument count, order, and types accurate? |
+| Result has all fields populated, but values are swapped | Are expressions of the same type transposed? |
+| Error occurs only with native query | Do the native result and result mapping match the DTO signature? |
+| Exception originates inside the constructor | Does the data source violate checks or assumptions in the constructor? |
+| Dynamic projection fails while another projection works | Does the selected DTO type have a valid creator contract of its own? |
 
-Một trình tự kiểm tra gọn cho `CustomerContactDto`:
+A concise diagnostic sequence for `CustomerContactDto`:
 
-1. Liệt kê constructor mà class thực sự có, kể cả constructor do công cụ sinh mã tạo ra.
-2. Xác định constructor ba tham số là đường tạo cần cho projection.
-3. Đặt `@PersistenceCreator` duy nhất trên đường tạo đó nếu cần làm rõ việc lựa chọn.
-4. Kiểm tra tên `id`, `fullName`, `email` có thể được framework đọc trong cơ chế suy luận đang dùng.
-5. Đối chiếu các tên đó với domain property và các biểu thức query.
-6. Kiểm tra kiểu dữ liệu, đặc biệt giá trị số, giá trị null và các biểu thức tính toán.
-7. Xác định thao tác tạo DTO do Spring Data, JPA constructor expression hay result mapping khác thực hiện.
+1. List the constructors the class actually has, including any generated by code-generation tools.
+2. Identify the three-parameter constructor as the creation path needed for the projection.
+3. Place `@PersistenceCreator` exclusively on that creation path if selection needs disambiguation.
+4. Check that the names `id`, `fullName`, and `email` can be read by the framework under the inference mechanism in use.
+5. Cross-check those names against domain properties and query expressions.
+6. Inspect data types, especially numeric values, null values, and computed expressions.
+7. Identify whether DTO instantiation is performed by Spring Data, a JPA constructor expression, or another result mapping.
 
-Đây là trình tự tìm nguyên nhân cho người học khi tích hợp, không phải báo cáo chạy kiểm thử của tài liệu.
+This is a troubleshooting sequence for learners during integration, not a test execution report from the documentation.
 
-### Constructor rỗng không phải thuốc chữa chung
+### A no-arg constructor is not a universal fix
 
-Một DTO đã có constructor nhận dữ liệu không cần thêm constructor rỗng chỉ vì query báo lỗi mapping. Hãy đọc lỗi và xác định đường xử lý trước.
+A DTO that already has a data-taking constructor does not need a no-arg constructor added merely because a query reports a mapping error. Read the error and identify the processing path first.
 
-Trong ví dụ, thêm constructor rỗng rồi gán các field thành null sẽ không giúp giải thích vì sao query cần `id`, `fullName` và `email`. Nó còn tạo thêm một trạng thái DTO không mang dữ liệu cần thiết.
+In the example, adding a no-arg constructor and setting fields to null will not explain why the query needs `id`, `fullName`, and `email`. It also introduces a DTO state that lacks required data.
 
-### Không che lỗi bằng thay đổi kiểu quá rộng
+### Do not mask errors by widening types overly broadly
 
-Nếu getter hoặc field `id` đang dùng `Long`, đừng vội đổi thành `Object` chỉ để tránh lỗi tạo DTO. Hãy kiểm tra query thực tế trả gì và constructor mong đợi gì.
+If the `id` field or getter uses `Long`, do not rush to change it to `Object` just to avoid a DTO construction error. Check what the query actually returns and what the constructor expects.
 
-Tương tự, đổi tên tham số thành `arg0`, `arg1` không giải quyết việc thiếu metadata tên. Hợp đồng cần có ý nghĩa theo property; cấu hình biên dịch cần giữ thông tin mà cơ chế suy luận yêu cầu.
+Similarly, renaming parameters to `arg0`, `arg1` does not solve missing name metadata. The contract needs meaningful property names; compiler settings must preserve the information the inference mechanism requires.
 
-## 10. Bài thực hành: một creator rõ ràng cho một góc nhìn đọc
+## 10. Practice: one clear creator for one read view
 
-Dùng domain `Customer` với các property ở mục 1 và một store hỗ trợ DTO projection:
+Use the `Customer` domain with the properties in section 1 and a store supporting DTO projections:
 
-1. Tạo `CustomerContactDto` có constructor ba tham số và overload hai tham số như ví dụ.
-2. Giải thích vì sao constructor ba tham số là hợp đồng đọc danh sách liên hệ.
-3. Đánh dấu đúng constructor bằng `@PersistenceCreator`; xác định import của annotation.
-4. Dùng DTO qua phương thức trả kiểu cố định và phương thức projection động nhận `Class<T>`.
-5. Xác định cách dự án giữ tên tham số constructor khi biên dịch; không nhầm việc đó với đặt annotation.
-6. Nếu dùng JPA, đối chiếu derived query với constructor expression tường minh.
-7. Phân tích trường hợp đảo `fullName` và `email` trong constructor expression: vì sao có thể không có lỗi kiểu nhưng vẫn sai dữ liệu?
-8. Viết phương án record và giải thích vì sao canonical constructor làm ý định rõ hơn.
-9. Phân biệt lỗi chọn creator, lỗi tên property và lỗi thứ tự đối số.
+1. Create `CustomerContactDto` with a three-parameter constructor and a two-parameter overload as in the example.
+2. Explain why the three-parameter constructor is the contact-list read contract.
+3. Mark the right constructor with `@PersistenceCreator`; verify the annotation's import.
+4. Use the DTO via both a fixed-return method and a dynamic projection method taking `Class<T>`.
+5. Verify how the project preserves constructor parameter names at compile time; do not confuse that with placing the annotation.
+6. If using JPA, compare a derived query against an explicit constructor expression.
+7. Analyze the case of swapping `fullName` and `email` in a constructor expression: why might there be no type error while data is still wrong?
+8. Write a record alternative and explain why the canonical constructor makes intent clearer.
+9. Distinguish creator-selection errors, property-name errors, and argument-order errors.
 
-Kết quả cần đạt là một DTO có đường tạo phục vụ projection được nhận diện rõ, cùng hợp đồng dữ liệu đúng cho truy vấn đang dùng. `@PersistenceCreator` là công cụ chỉ định creator khi cần; tính đúng đắn của projection còn nằm ở metadata tham số, dữ liệu nguồn và cơ chế thực thi của từng store.
+The desired outcome is a DTO whose projection creation path is clearly recognized, paired with a data contract that fits the query in use. `@PersistenceCreator` is the tool to specify the creator when needed; the correctness of the projection also rests on parameter metadata, source data, and each store's execution mechanism.

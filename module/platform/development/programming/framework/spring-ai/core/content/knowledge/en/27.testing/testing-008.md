@@ -1,43 +1,43 @@
-# Kiểm thử tích hợp với nhà cung cấp thật hoặc mô hình cục bộ
+# Integration Testing with Real Providers or Local Models
 
-Unit test với `ChatModel` giả lập giúp kiểm tra logic service nhanh và có kết quả xác định. Tuy nhiên, mock không thể chứng minh ứng dụng đã cấu hình đúng provider, credential, model ID, HTTP client hoặc định dạng request. Để kiểm tra những phần đó, cần có integration test kết nối đến một nhà cung cấp thật hoặc một mô hình chạy cục bộ.
+Unit tests with a mocked `ChatModel` verify service logic quickly and deterministically. However, mocks cannot prove that the application properly configured the provider, credentials, model ID, HTTP client, or request format. To verify those parts, you need integration tests connecting to a real provider or a locally running model.
 
-Trong Spring AI, integration test thường khởi tạo Spring context với provider starter phù hợp, inject `ChatModel` hoặc `ChatClient`, gửi một prompt nhỏ và kiểm tra response theo tiêu chí ổn định. Có thể dùng dịch vụ bên ngoài như một provider AI được phê duyệt, hoặc chạy model cục bộ qua Ollama để giảm phụ thuộc vào credential và mạng bên ngoài.
+In Spring AI, integration tests typically boot a Spring context with the appropriate provider starter, inject `ChatModel` or `ChatClient`, send a small prompt, and check the response against stable criteria. You can use an external service such as an approved AI provider, or run a local model via Ollama to reduce reliance on external credentials and networks.
 
-Integration test có chi phí, thời gian chạy và kết quả không tất định. Vì vậy, cần tách chúng khỏi unit test mặc định, giới hạn số request, quản lý secret và kiểm tra nội dung theo rubric thay vì yêu cầu response phải giống hệt một chuỗi cố định.
+Integration tests carry cost, runtime latency, and non-deterministic results. Therefore, separate them from default unit tests, bound request counts, manage secrets safely, and evaluate content against a rubric rather than requiring responses to match a fixed string identically.
 
-## 1. Integration test kiểm tra điều gì?
+## 1. What Do Integration Tests Verify?
 
-Một test kết nối model thật có thể kiểm tra nhiều lớp cùng lúc:
+A test connected to a real model can verify multiple layers together:
 
-- Spring Boot nạp đúng provider starter và auto-configuration.
-- Credential, endpoint, model/deployment và options được đọc đúng từ cấu hình.
-- `ChatModel` hoặc `ChatClient` tạo request mà provider chấp nhận.
-- Kết nối mạng, TLS, timeout và response mapping hoạt động.
-- Model trả nội dung có thể đọc được và đáp ứng rubric tối thiểu của tác vụ.
-- Metadata như usage hoặc finish reason được ánh xạ nếu provider hỗ trợ.
+- Spring Boot loads the right provider starter and auto-configuration.
+- Credentials, endpoints, model/deployment names, and options are read properly from configuration.
+- `ChatModel` or `ChatClient` produces requests accepted by the provider.
+- Network connectivity, TLS, timeouts, and response mapping work end-to-end.
+- The model returns readable content satisfying the task's minimum rubric.
+- Metadata such as usage or finish reason is mapped when supported by the provider.
 
-Integration test không nên thay thế unit test. Nếu một test thất bại, nguyên nhân có thể nằm ở credential, quota, mạng, provider, model hoặc logic ứng dụng. Unit test riêng từng lớp giúp thu hẹp phạm vi lỗi.
+Integration tests should not replace unit tests. If a test fails, the root cause could be credentials, quota, network, provider, model, or application logic. Separate unit tests for each layer help narrow down the failure scope.
 
-## 2. Chọn provider thật hay model cục bộ?
+## 2. Choosing a Real Provider or a Local Model?
 
-Hai lựa chọn phục vụ các mục tiêu khác nhau:
+Both options serve different goals:
 
-| Tiêu chí | Provider thật | Model cục bộ |
+| Criterion | Real Provider | Local Model |
 | --- | --- | --- |
-| Mục tiêu | Kiểm tra tích hợp với dịch vụ sẽ dùng khi triển khai | Kiểm tra pipeline AI mà không cần gửi request ra provider bên ngoài |
-| Credential | Thường cần API key hoặc token | Thường không cần credential provider, tùy cách triển khai local server |
-| Mạng | Cần kết nối đến endpoint bên ngoài hoặc private endpoint | Có thể chạy trên máy developer hoặc trong CI cùng network |
-| Chi phí | Có thể tính phí theo token/request | Không có phí API theo token nhưng tiêu thụ CPU/GPU, RAM và thời gian vận hành |
-| Độ ổn định | Phụ thuộc quota, mạng, thay đổi dịch vụ và model alias | Phụ thuộc phần cứng, model đã tải và cấu hình runtime |
-| Tính đại diện | Phù hợp xác minh provider production | Không chứng minh provider production hoạt động giống hệt |
-| Quyền riêng tư | Phải tuân theo chính sách gửi dữ liệu cho provider | Có thể giữ dữ liệu trong môi trường kiểm soát nếu triển khai đúng |
+| Goal | Verify integration with the service used in deployment | Verify the AI pipeline without sending requests to an external provider |
+| Credentials | Usually requires an API key or token | Usually requires no provider credentials, depending on local server setup |
+| Network | Requires connectivity to an external or private endpoint | Can run on a developer machine or within the same CI network |
+| Cost | May charge per token/request | No per-token API fee, but consumes CPU/GPU, RAM, and runtime |
+| Stability | Depends on quota, network, service changes, and model aliases | Depends on hardware, downloaded model, and runtime configuration |
+| Representativeness | Suitable for verifying the production provider | Does not prove the production provider behaves identically |
+| Privacy | Must comply with data-sharing policies for the provider | Can keep data inside a controlled environment if deployed properly |
 
-Nên dùng cả hai khi phù hợp: model cục bộ cho vòng phát triển và kiểm tra pipeline thường xuyên; provider thật cho một số test xác nhận cấu hình production-like, chạy có kiểm soát trong CI hoặc trước phát hành.
+Use both where appropriate: local models for fast development loops and frequent pipeline checks; real providers for targeted tests verifying production-like configuration, run under control in CI or pre-release.
 
-## 3. Chuẩn bị dependency và cấu hình Spring AI
+## 3. Preparing Spring AI Dependencies and Configuration
 
-Thêm provider starter tương ứng và dùng Spring AI BOM để quản lý phiên bản đồng bộ. Ví dụ, dự án có thể sử dụng starter cho OpenAI hoặc Ollama:
+Add the corresponding provider starter and use the Spring AI BOM to manage aligned versions. For example, a project can use the starter for OpenAI or Ollama:
 
 ```xml
 <dependency>
@@ -45,20 +45,20 @@ Thêm provider starter tương ứng và dùng Spring AI BOM để quản lý ph
     <artifactId>spring-ai-starter-model-openai</artifactId>
 </dependency>
 
-<!-- Hoặc starter cho Ollama trong cấu hình build phù hợp -->
+<!-- Or the Ollama starter in the appropriate build configuration -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-ollama</artifactId>
 </dependency>
 ```
 
-Đây là các artifact thuộc dòng Spring AI mới; tên starter có thể khác ở các phiên bản cũ. Hãy dùng BOM và tài liệu tương ứng với phiên bản dự án. Nếu cả hai starter cùng có mặt trong một test runtime, có thể xuất hiện nhiều bean `ChatModel` hoặc xung đột auto-configuration. Khi đó, cấu hình bean/provider rõ ràng bằng qualifier hoặc tách test runtime/profile theo provider.
+These are artifacts from recent Spring AI lines; starter names may differ in older versions. Use the BOM and documentation matching your project version. If both starters are present in the same test runtime, multiple `ChatModel` beans or auto-configuration conflicts may occur. In that case, disambiguate beans/providers explicitly with qualifiers or separate test runtimes/profiles per provider.
 
-Không đưa API key trực tiếp vào `application.yml`, mã nguồn hoặc file test được commit. Dùng biến môi trường hoặc secret manager của môi trường chạy test.
+Never put API keys directly into `application.yml`, source code, or committed test files. Use environment variables or the test runner's secret manager.
 
-## 4. Cấu hình profile cho provider thật
+## 4. Configuring a Profile for a Real Provider
 
-Ví dụ dưới đây dùng OpenAI integration với model được truyền qua biến môi trường:
+The example below uses the OpenAI integration with the model passed via an environment variable:
 
 ```yaml
 # application-ai-provider-test.yml
@@ -71,25 +71,25 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-`OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` phải được cấp từ môi trường test. Model ID phải là model mà tài khoản và endpoint thực tế được phép sử dụng. Không giả định một model ID cụ thể tồn tại ở mọi tài khoản, region hoặc thời điểm.
+`OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` must be supplied from the test environment. The model ID must be one that the actual account and endpoint are permitted to use. Never assume a specific model ID exists in every account, region, or point in time.
 
-Chạy test với profile tương ứng và cung cấp secret trước khi khởi động JVM. Nếu thiếu credential hoặc model ID, test nên dừng ở bước cấu hình với thông báo rõ ràng; không nên âm thầm chuyển sang model khác rồi báo thành công.
+Run tests with the corresponding profile and provide secrets before starting the JVM. If credentials or model ID are missing, tests should fail fast at configuration time with a clear message; never silently switch to another model and report success.
 
-## 5. Cấu hình model cục bộ bằng Ollama
+## 5. Configuring a Local Model with Ollama
 
-Ollama cung cấp HTTP server cục bộ để chạy model đã tải về. Trước khi chạy test, cài Ollama, khởi động server và tải model phù hợp với phần cứng:
+Ollama provides a local HTTP server to run downloaded models. Before running tests, install Ollama, start the server, and pull a model suited to your hardware:
 
 ```bash
 ollama serve
 ```
 
-Trong một terminal khác, tải model đã chọn:
+In another terminal, pull the chosen model:
 
 ```bash
 ollama pull llama3.2
 ```
 
-Ví dụ cấu hình Spring AI:
+Spring AI configuration example:
 
 ```yaml
 # application-ollama-integration.yml
@@ -102,11 +102,11 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:llama3.2}
 ```
 
-Tag `llama3.2` chỉ là ví dụ. Model phải được tải về trước và runtime cần đủ RAM/VRAM. Có thể thay bằng model local khác, nhưng phải đánh giá lại khả năng tiếng Việt, context window, tool calling và structured output. Model cục bộ không nhất thiết có chất lượng hoặc API behavior giống provider thật.
+The `llama3.2` tag is just an example. The model must be pulled beforehand, and the runtime needs sufficient RAM/VRAM. You can substitute another local model, but you must re-evaluate Vietnamese language capability, context window, tool calling, and structured output. A local model does not necessarily match the quality or API behavior of a real cloud provider.
 
-## 6. Viết integration test bằng SpringBootTest
+## 6. Writing an Integration Test with SpringBootTest
 
-`@SpringBootTest` khởi tạo application context để provider auto-configuration tạo `ChatModel`. Test có thể inject model rồi tạo `ChatClient`:
+`@SpringBootTest` initializes the application context so provider auto-configuration creates a `ChatModel`. The test can inject the model and build a `ChatClient`:
 
 ```java
 package example.ai;
@@ -135,8 +135,8 @@ class ProviderChatIntegrationTest {
         ChatClient chatClient = ChatClient.builder(chatModel).build();
 
         ChatResponse response = chatClient.prompt()
-                .system("Trả lời ngắn gọn bằng tiếng Việt.")
-                .user("17 + 25 bằng bao nhiêu? Chỉ nêu kết quả.")
+                .system("Answer concisely in English.")
+                .user("What is 17 + 25? State only the result.")
                 .call()
                 .chatResponse();
 
@@ -147,18 +147,18 @@ class ProviderChatIntegrationTest {
         assertNotNull(answer);
         assertFalse(answer.isBlank());
         assertTrue(answer.contains("42"),
-                () -> "Response không chứa kết quả mong đợi: " + answer);
+                () -> "Response does not contain expected result: " + answer);
     }
 }
 ```
 
-Test này kiểm tra đường đi thật từ Spring context qua `ChatModel` đến provider. Phép tính đơn giản giúp có một assertion nghiệp vụ tương đối ổn định. Tuy vậy, không nên suy rộng từ test này rằng model luôn chính xác với mọi tác vụ. Với bài toán thực tế, dùng rubric phù hợp và một tập test đại diện.
+This test verifies the real path from the Spring context through `ChatModel` to the provider. Simple arithmetic gives a relatively stable business assertion. However, do not extrapolate from this test that the model is always accurate across all tasks. For real workloads, use an appropriate rubric and a representative test set.
 
-Nếu ứng dụng có nhiều `ChatModel` bean, inject bean cần kiểm tra bằng `@Qualifier`. Không dựa vào bean mặc định hoặc thứ tự auto-configuration.
+If the application has multiple `ChatModel` beans, inject the target bean using `@Qualifier`. Do not rely on a default bean or auto-configuration ordering.
 
-## 7. Dùng cùng test với Ollama
+## 7. Running the Same Style of Test with Ollama
 
-Có thể tạo một test class tương tự, chỉ đổi profile và tên tag:
+You can create a similar test class, changing only the profile and tag:
 
 ```java
 @SpringBootTest
@@ -174,8 +174,8 @@ class OllamaChatIntegrationTest {
         ChatClient chatClient = ChatClient.builder(chatModel).build();
 
         String answer = chatClient.prompt()
-                .system("Trả lời ngắn gọn bằng tiếng Việt.")
-                .user("Nêu một lợi ích của việc dùng dependency injection.")
+                .system("Answer concisely in English.")
+                .user("State one benefit of using dependency injection.")
                 .call()
                 .content();
 
@@ -186,15 +186,15 @@ class OllamaChatIntegrationTest {
 }
 ```
 
-Test local xác minh ứng dụng kết nối được đến Ollama và nhận nội dung. Giới hạn độ dài chỉ là guardrail cho test này, không phải đánh giá chất lượng đầy đủ. Có thể bổ sung assertion theo rubric như câu trả lời nhắc đến việc giảm coupling hoặc giúp thay thế dependency, nhưng tránh so sánh nguyên văn toàn bộ câu trả lời.
+The local test verifies that the application can connect to Ollama and receive content. The length limit is merely a guardrail for this test, not a complete quality evaluation. You can add rubric-based assertions—such as checking that the answer mentions reducing coupling or making dependencies easier to swap—while avoiding verbatim matching of the entire answer.
 
-Nếu muốn chạy cùng source test cho cả provider thật và Ollama, có thể tách profile/test class hoặc dùng cấu hình test riêng. Tránh để một test phụ thuộc vào việc profile nào được chọn ngầm từ máy developer.
+If you want to run the same test source against both a real provider and Ollama, separate profiles/test classes or use dedicated test configurations. Avoid letting a test depend on whichever profile happens to be implicitly active on a developer's machine.
 
-## 8. Tách integration test khỏi unit test mặc định
+## 8. Separating Integration Tests from Default Unit Tests
 
-Integration test với model thật thường chậm và có thể tính phí. Không nên chạy chúng trong mọi lần `test` mặc định của developer. Có thể gắn tag JUnit và tạo task riêng.
+Integration tests against real models are usually slow and may incur charges. Do not run them during every default developer `test` run. Apply JUnit tags and register a separate task.
 
-Ví dụ với Gradle Kotlin DSL:
+Example using Gradle Kotlin DSL:
 
 ```kotlin
 tasks.test {
@@ -215,68 +215,68 @@ tasks.register<Test>("aiIntegrationTest") {
 }
 ```
 
-Sau đó developer có thể chạy unit test thường xuyên và chỉ chạy nhóm AI integration khi môi trường đã sẵn sàng:
+Developers can then run unit tests frequently and run the AI integration group only when the environment is ready:
 
 ```bash
 ./gradlew test
 ./gradlew aiIntegrationTest
 ```
 
-Với Maven, có thể dùng JUnit tags và Surefire/Failsafe profile hoặc tách integration test vào Failsafe để điều khiển pha chạy riêng. Cấu hình plugin cần phù hợp với phiên bản Maven và JUnit Platform của dự án.
+With Maven, you can use JUnit tags and Surefire/Failsafe profiles or isolate integration tests into Failsafe to control execution phases separately. Plugin configuration must match your project's Maven and JUnit Platform versions.
 
-## 9. Quản lý secret và điều kiện chạy trong CI
+## 9. Managing Secrets and Execution Conditions in CI
 
-CI chỉ nên chạy test provider thật khi secret đã được cấu hình trong secret store của pipeline. Một số nguyên tắc:
+CI should run real-provider tests only when secrets are configured in the pipeline's secret store. Key principles:
 
-- Dùng API key dành riêng cho test, với quota và quyền tối thiểu.
-- Không in giá trị biến môi trường hoặc request Authorization ra log.
-- Không đặt key trong command line có thể bị ghi vào process listing hoặc build log.
-- Giới hạn quyền truy cập job và artifact có thể chứa log.
-- Dùng timeout job và giới hạn số request.
-- Tách job local-model khỏi job provider thật nếu dependency và tài nguyên khác nhau.
-- Chạy test provider thật theo lịch, trước release hoặc sau thay đổi cấu hình; không nhất thiết chạy với mọi commit.
+- Use a dedicated API key for testing, with minimal quota and permissions.
+- Never print environment variable values or `Authorization` request headers to logs.
+- Never pass keys on command lines that could be recorded in process listings or build logs.
+- Restrict access to jobs and artifacts that may contain logs.
+- Enforce job timeouts and request count limits.
+- Separate local-model jobs from real-provider jobs when dependencies and resources differ.
+- Run real-provider tests on a schedule, before releases, or after configuration changes; they do not necessarily need to run on every commit.
 
-Nếu credential thiếu, pipeline nên đánh dấu test bị bỏ qua có lý do hoặc job chưa được kích hoạt; không báo toàn bộ suite đã pass. Tách trạng thái `skipped`, `not configured` và `failed` để báo cáo chính xác.
+If credentials are missing, the pipeline should mark the tests as skipped with a reason or leave the job un-triggered; never report the entire suite as passing. Distinguish `skipped`, `not configured`, and `failed` states for accurate reporting.
 
-## 10. Viết assertion phù hợp với model không tất định
+## 10. Writing Assertions Suited to Non-Deterministic Models
 
-Model có thể diễn đạt cùng một câu trả lời bằng nhiều cách. Assertion chính xác toàn bộ chuỗi thường khiến test dễ flaky.
+A model can express the same answer in many ways. Full-string exact assertions often make tests flaky.
 
-Ưu tiên các tiêu chí có thể kiểm tra:
+Prefer verifiable criteria:
 
-- Response không null, không rỗng và nằm trong giới hạn độ dài.
-- Kết quả chứa dữ kiện bắt buộc đối với câu hỏi có đáp án xác định.
-- Structured output parse được, đúng schema và vượt qua domain validation.
-- Câu trả lời có các ý bắt buộc theo rubric, không yêu cầu một cách diễn đạt cố định.
-- Trích dẫn tham chiếu đến nguồn có thật và nội dung thực sự được nguồn hỗ trợ.
-- Model không gọi tool ngoài phạm vi được cấp.
-- Response có finish reason hợp lệ nếu provider trả metadata đó.
+- Response is non-null, non-empty, and within length bounds.
+- Results contain required facts for questions with deterministic answers.
+- Structured output parses cleanly, matches the schema, and passes domain validation.
+- Answers cover required points per the rubric without demanding fixed wording.
+- Citations reference real sources and content is genuinely supported by those sources.
+- The model does not invoke tools outside its granted scope.
+- Responses include a valid finish reason when the provider returns that metadata.
 
-Với tác vụ mở như tóm tắt hoặc giải thích, nên đánh giá trên tập dữ liệu có tiêu chí chấm. Có thể dùng human review hoặc LLM judge hỗ trợ, nhưng cần hiệu chuẩn và không dùng judge làm nguồn duy nhất. Đo tỷ lệ đạt rubric qua nhiều lần chạy để hiểu độ biến thiên.
+For open-ended tasks such as summarization or explanation, evaluate against a dataset with scoring criteria. Human review or an LLM judge can assist, but calibrate them and never use a judge as the sole source of truth. Measure rubric pass rates across multiple runs to understand variance.
 
-## 11. Giới hạn chi phí, thời gian và tải
+## 11. Bounding Cost, Time, and Load
 
-Một integration test nên có ngân sách rõ ràng:
+An integration test suite should have an explicit budget:
 
-1. Dùng prompt ngắn và output token limit phù hợp.
-2. Không chạy vòng lặp lớn hoặc tạo nhiều ảnh/audio trong test smoke.
-3. Đặt connect/read/overall timeout.
-4. Giới hạn số lần retry; tránh retry lỗi cấu hình hoặc request không hợp lệ.
-5. Chỉ chạy concurrency test trong job benchmark riêng.
-6. Theo dõi token usage và chi phí nếu provider cung cấp.
-7. Dùng model tiết kiệm cho smoke test nếu vẫn đáp ứng mục tiêu kiểm tra tích hợp.
+1. Use short prompts and appropriate output token limits.
+2. Do not run large loops or generate multiple images/audio clips in smoke tests.
+3. Configure connect, read, and overall timeouts.
+4. Limit retry counts; avoid retrying configuration errors or invalid requests.
+5. Run concurrency tests only in dedicated benchmark jobs.
+6. Monitor token usage and cost when provided by the provider.
+7. Use economical models for smoke tests if they still satisfy integration verification goals.
 
-Không dùng integration test đơn lẻ để đo hiệu năng production. Benchmark cần kiểm soát concurrency, warm-up, prompt, model version, region và số lần lặp; cần đo p50/p95/p99 thay vì dựa vào một lần chạy.
+Do not use isolated integration tests to measure production performance. Benchmarks require controlling concurrency, warm-up, prompts, model version, region, and iteration count; measure p50/p95/p99 rather than relying on a single run.
 
-## 12. Kiểm tra metadata và streaming khi provider hỗ trợ
+## 12. Verifying Metadata and Streaming When Supported by the Provider
 
-Ngoài nội dung, có thể kiểm tra `ChatResponse` chứa generation và metadata phù hợp:
+Beyond text content, you can check that `ChatResponse` contains a generation and expected metadata:
 
 ```java
 ChatResponse response = ChatClient.builder(chatModel)
         .build()
         .prompt()
-        .user("Trả lời bằng một câu ngắn: Spring AI là gì?")
+        .user("Answer in one short sentence: What is Spring AI?")
         .call()
         .chatResponse();
 
@@ -284,48 +284,48 @@ assertNotNull(response.getResult());
 assertNotNull(response.getResult().getOutput());
 ```
 
-Các trường như usage, model name, response ID hoặc finish reason phụ thuộc provider và phiên bản integration. Test nên kiểm tra trường nào được cam kết bởi cấu hình hiện tại; không giả định mọi provider đều trả cùng metadata.
+Fields such as usage, model name, response ID, or finish reason depend on the provider and integration version. Tests should check only the fields guaranteed by the active configuration; do not assume every provider returns the same metadata.
 
-Nếu kiểm tra streaming, xác nhận model/provider và transport đang dùng hỗ trợ streaming. Có thể thu các chunk từ `.stream().content()`, ghép chúng theo thứ tự rồi xác minh nội dung không rỗng. Không khẳng định ranh giới chunk cố định hoặc so sánh số chunk giữa các lần chạy.
+When testing streaming, confirm that the model/provider and transport in use support streaming. You can collect chunks from `.stream().content()`, concatenate them in order, and verify non-empty content. Do not assert fixed chunk boundaries or compare chunk counts across runs.
 
-## 13. Chẩn đoán lỗi tích hợp
+## 13. Diagnosing Integration Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Spring context không khởi động | Thiếu credential, thiếu model property, nhiều bean không rõ ràng hoặc auto-configuration xung đột | Kiểm tra profile, dependency starter, property binding và qualifier |
-| HTTP 401/403 | Credential sai, hết hạn hoặc không có quyền dùng model | Kiểm tra secret và quyền của tài khoản trong secret store |
-| HTTP 404 hoặc model not found | Model ID/deployment không tồn tại hoặc endpoint sai | Xác minh model ID, region và endpoint |
-| HTTP 429 | Rate limit hoặc quota | Giảm tần suất, kiểm tra quota và retry-after |
-| Timeout | Mạng, provider tải cao, model local khởi động chậm | Đo connect/read time, warm-up và đặt timeout phù hợp |
-| Response rỗng | Model/provider trả nội dung không như mong đợi hoặc mapping sai | Giữ `ChatResponse`, kiểm tra generation và metadata |
-| Kết quả khác giữa các lần chạy | Sampling và bản chất không tất định | Dùng assertion theo rubric, ghi model/options/version |
-| Ollama không kết nối | Server chưa chạy, sai base URL hoặc model chưa được pull | Kiểm tra service tại `OLLAMA_BASE_URL` và danh sách model local |
+| Spring context fails to start | Missing credentials, missing model property, ambiguous multiple beans, or auto-configuration conflict | Check profiles, starter dependencies, property binding, and qualifiers |
+| HTTP 401/403 | Invalid, expired, or unauthorized credentials for the model | Check secrets and account permissions in the secret store |
+| HTTP 404 or model not found | Nonexistent model ID/deployment or wrong endpoint | Verify model ID, region, and endpoint |
+| HTTP 429 | Rate limit or quota exhaustion | Reduce frequency, check quota and `Retry-After` |
+| Timeout | Network latency, heavy provider load, or slow local model cold start | Measure connect/read times, warm up, and set proper timeouts |
+| Empty response | Model/provider returned unexpected structure or mapping failed | Inspect `ChatResponse`, generation, and metadata |
+| Different results across runs | Sampling and non-deterministic nature | Use rubric-based assertions and record model/options/version |
+| Ollama fails to connect | Server not running, wrong base URL, or model not pulled yet | Check service at `OLLAMA_BASE_URL` and the local model list |
 
-Không ghi API key, Authorization header, toàn bộ prompt nhạy cảm hoặc response chứa dữ liệu cá nhân vào log khi điều tra. Dùng correlation ID, mã lỗi và metadata đã khử nhạy cảm.
+Never log API keys, `Authorization` headers, sensitive full prompts, or responses containing personal data while investigating. Use correlation IDs, error codes, and sanitized metadata.
 
-## 14. Ma trận kiểm thử đề xuất
+## 14. Recommended Testing Matrix
 
-Một pipeline Spring AI có thể tổ chức kiểm thử theo các lớp sau:
+A Spring AI pipeline can organize testing across these layers:
 
-| Lớp | Model | Tần suất | Mục tiêu |
+| Layer | Model | Frequency | Goal |
 | --- | --- | --- | --- |
-| Unit test | Mock `ChatModel` | Mỗi lần build | Logic service, prompt, validation và xử lý lỗi |
-| Context/config test | Bean thật, model mock hoặc không gọi API | Mỗi lần build | Wiring, qualifier, profile và property binding |
-| Local-model integration | Ollama hoặc runtime cục bộ | Developer/CI phù hợp | Kết nối model, serialization và pipeline cơ bản |
-| Provider integration | Provider thật | Theo lịch hoặc trước release | Credential, endpoint, model ID, request/response thực tế |
-| Evaluation/benchmark | Model thật trên tập dữ liệu | Theo thay đổi model/prompt và định kỳ | Chất lượng, latency, chi phí và độ ổn định |
+| Unit tests | Mocked `ChatModel` | Every build | Service logic, prompts, validation, and error handling |
+| Context/config tests | Real beans, mocked model or no API calls | Every build | Wiring, qualifiers, profiles, and property binding |
+| Local-model integration | Ollama or local runtime | Developer/CI as appropriate | Model connectivity, serialization, and basic pipeline |
+| Provider integration | Real provider | Scheduled or pre-release | Credentials, endpoints, model IDs, real request/response |
+| Evaluation/benchmark | Real model on datasets | On model/prompt changes and periodically | Quality, latency, cost, and stability |
 
-Mỗi lớp có mục tiêu riêng. Một test provider thật pass không chứng minh toàn bộ nghiệp vụ đúng; một unit test pass cũng không chứng minh provider đang hoạt động.
+Each layer has its own purpose. A passing real-provider test does not prove all business logic is correct; a passing unit test does not prove the provider is actually working.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Integration test với provider thật kiểm tra những lớp nào mà mock không thể xác minh?
-2. Khi nào nên chọn Ollama hoặc model cục bộ thay vì provider bên ngoài?
-3. Vì sao cần tách `ai-integration` khỏi unit test mặc định?
-4. Credential nên được cấp cho test local và CI theo nguyên tắc nào?
-5. Vì sao không nên so sánh toàn bộ response string của model thật?
-6. Những assertion nào phù hợp với output không tất định?
-7. Làm thế nào phân biệt lỗi cấu hình, lỗi credential, quota và lỗi mạng?
-8. Vì sao integration test không thay thế benchmark hoặc evaluation set?
+1. Which layers does an integration test with a real provider verify that mocks cannot?
+2. When should you choose Ollama or a local model instead of an external provider?
+3. Why should `ai-integration` tests be separated from default unit tests?
+4. What principles should govern how credentials are supplied to local tests and CI?
+5. Why should you avoid comparing the full response string from a real model?
+6. What assertions are suitable for non-deterministic outputs?
+7. How do you distinguish configuration errors, credential errors, quota errors, and network errors?
+8. Why do integration tests not replace benchmarks or evaluation sets?
 
-Integration test với provider thật hoặc model cục bộ xác minh đường đi thực tế từ cấu hình Spring Boot đến response của model. Hãy tách test chậm và có chi phí khỏi unit test, quản lý secret đúng cách, giới hạn ngân sách và đánh giá output theo rubric. Kết hợp unit test, context test, local-model test và provider test sẽ cho cái nhìn đầy đủ hơn về độ tin cậy của ứng dụng Spring AI.
+Integration tests with real providers or local models verify the actual path from Spring Boot configuration to model responses. Separate slow, cost-incurring tests from unit tests, manage secrets properly, enforce budgets, and evaluate outputs against a rubric. Combining unit tests, context tests, local-model tests, and provider tests provides a complete picture of a Spring AI application's reliability.

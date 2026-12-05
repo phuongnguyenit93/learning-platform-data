@@ -1,29 +1,29 @@
-# ConfigMap, Secret và cách đưa dữ liệu vào container
+# ConfigMap, Secret, and How Data Enters a Container
 
-Kubernetes cung cấp ConfigMap và Secret để tách dữ liệu cấu hình khỏi image của ứng dụng. ConfigMap phù hợp với dữ liệu cấu hình không nhạy cảm; Secret dành cho thông tin cần được kiểm soát chặt hơn như token, mật khẩu hoặc khóa. Hai tài nguyên này chỉ là nơi lưu và cung cấp dữ liệu trong Kubernetes. Ứng dụng vẫn phải được cấu hình để nhận dữ liệu, kiểm tra giá trị và áp dụng chúng đúng thời điểm.
+Kubernetes provides `ConfigMap` and `Secret` to separate configuration data from application images. `ConfigMap` is suited for non-sensitive configuration data; `Secret` is meant for information that requires tighter access control such as tokens, passwords, or keys. These two resources only store and deliver data inside Kubernetes. The application still must be configured to receive the data, validate values, and apply them at the right time.
 
-Với một ứng dụng Spring chạy trong Kubernetes, dữ liệu từ ConfigMap hoặc Secret có thể đi vào container qua biến môi trường, file được mount hoặc API Kubernetes được thư viện trong ứng dụng gọi trực tiếp. Mỗi cách có yêu cầu vận hành khác nhau. Đặc biệt, thay đổi ConfigMap hoặc Secret không đồng nghĩa mọi bean Spring đang chạy đã dùng giá trị mới.
+For a Spring application running in Kubernetes, data from a `ConfigMap` or `Secret` can enter a container via environment variables, mounted files, or the Kubernetes API called directly by libraries inside the application. Each approach has different operational requirements. In particular, changing a `ConfigMap` or `Secret` does not mean every running Spring bean is already using the new value.
 
-Bài học thuộc chương **Nền tảng Kubernetes** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là chọn đúng loại tài nguyên, hiểu đường đi của dữ liệu vào container, bind dữ liệu vào cấu hình Spring Boot, thiết kế cập nhật và cấp quyền theo đúng thành phần sử dụng.
+This lesson belongs to the **Kubernetes Foundations** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to choose the right resource type, understand the paths data takes into a container, bind data into Spring Boot configuration, design updates, and grant permissions matching the component using them.
 
-## 1. ConfigMap và Secret giải quyết vấn đề gì?
+## 1. What Problem Do ConfigMap and Secret Solve?
 
-Image ứng dụng nên có thể chạy ở nhiều môi trường mà không cần build lại chỉ vì đổi tên dịch vụ, giới hạn xử lý hoặc credential. ConfigMap và Secret cho phép manifest cấp dữ liệu theo môi trường triển khai.
+An application image should be runnable across multiple environments without rebuilding just because a service name, processing limit, or credential changed. `ConfigMap` and `Secret` let manifests supply data per deployment environment.
 
-| Tài nguyên | Dữ liệu phù hợp | Ví dụ | Điều cần nhớ |
+| Resource | Suitable data | Examples | Key takeaway |
 | --- | --- | --- | --- |
-| ConfigMap | Cấu hình không nhạy cảm | Tên môi trường, URL nội bộ không có credential, giới hạn request | Không phải kho bí mật |
-| Secret | Dữ liệu nhạy cảm cần kiểm soát truy cập | Mật khẩu, token, khóa API, chứng thư | Base64 trong manifest không phải mã hóa |
-| Image | Mã và mặc định an toàn | File JAR, giá trị mặc định hợp lý | Không nên đóng credential vào image |
-| Biến môi trường hoặc volume | Cách truyền dữ liệu vào container | Giá trị lấy từ ConfigMap/Secret | Ứng dụng cần đọc và áp dụng theo cách đã chọn |
+| `ConfigMap` | Non-sensitive configuration | Environment name, internal URL without credentials, request limits | Not a secret store |
+| `Secret` | Sensitive data requiring access control | Passwords, tokens, API keys, certificates | Base64 in manifests is not encryption |
+| Image | Code and safe defaults | JAR file, sensible default values | Do not bake credentials into images |
+| Environment variables or volumes | Ways to pass data into containers | Values pulled from `ConfigMap`/`Secret` | Application must read and apply them per chosen method |
 
-ConfigMap và Secret là tài nguyên theo namespace. Một Pod thường chỉ tham chiếu tài nguyên trong cùng namespace, trừ khi có cơ chế khác được thiết kế rõ ràng. Vì vậy, cùng tên ConfigMap ở hai namespace có thể là hai cấu hình hoàn toàn khác nhau.
+`ConfigMap` and `Secret` are namespaced resources. A Pod normally references only resources in the same namespace, unless another mechanism is explicitly designed. Thus, the same `ConfigMap` name in two namespaces can represent two completely different configurations.
 
-ConfigMap không làm cấu hình trở thành bất biến. Secret cũng không tự tạo ra cơ chế xoay vòng credential. Các chính sách lưu trữ, mã hóa tại nơi lưu, audit, RBAC và quy trình cập nhật của cluster quyết định mức bảo vệ thực tế.
+`ConfigMap` does not make configuration immutable. `Secret` does not automatically create a credential rotation mechanism either. Storage policies, encryption at rest, auditing, RBAC, and the cluster's update workflow determine the actual level of protection.
 
-## 2. Tạo ConfigMap cho dữ liệu không nhạy cảm
+## 2. Creating a ConfigMap for Non-Sensitive Data
 
-ConfigMap có thể lưu dữ liệu dạng key-value trong trường data. Mỗi giá trị trong data thường là chuỗi:
+A `ConfigMap` can store key-value data under the `data` field. Each value in `data` is typically a string:
 
 ~~~yaml
 apiVersion: v1
@@ -38,9 +38,9 @@ data:
   CATALOG_TIMEOUT: 2s
 ~~~
 
-Các giá trị số hoặc thời lượng vẫn nên được biểu diễn rõ ràng là chuỗi trong YAML. Ứng dụng sẽ chuyển đổi chúng sang kiểu int, Duration hoặc kiểu domain phù hợp. Giá trị hợp lệ theo YAML chưa chắc hợp lệ theo nghiệp vụ; ví dụ ORDER_MAX_ITEMS có thể parse được nhưng vẫn không được phép là số âm.
+Numeric or duration values should still be explicitly represented as strings in YAML. The application will convert them to `int`, `Duration`, or the appropriate domain type. A value that is valid YAML is not guaranteed to be valid for business logic; for example, `ORDER_MAX_ITEMS` may parse as an integer yet still must not be negative.
 
-ConfigMap cũng có thể lưu một đoạn file trong data:
+A `ConfigMap` can also store a file snippet in `data`:
 
 ~~~yaml
 apiVersion: v1
@@ -57,13 +57,13 @@ data:
       express-checkout: false
 ~~~
 
-Cách lưu file hữu ích khi ứng dụng đã có cơ chế đọc file cấu hình. Tuy nhiên, cần xác định rõ ứng dụng đọc file một lần khi khởi động hay đọc lại trong lúc chạy. Kubernetes có thể cập nhật nội dung volume theo cơ chế của nó, nhưng không tự buộc một bean Spring đã khởi tạo phải nạp lại file.
+Storing file content is useful when the application already has a mechanism for reading configuration files. However, clarify whether the application reads the file once at startup or re-reads it at runtime. Kubernetes can update volume contents according to its own mechanism, but it does not force an already initialized Spring bean to reload the file.
 
-Không nên đưa mật khẩu, token hoặc khóa riêng vào ConfigMap để tiện tham chiếu. Tách dữ liệu nhạy cảm sang Secret giúp mô hình quyền và audit rõ hơn, dù vẫn phải bảo vệ Secret ở các lớp lưu trữ, truyền tải, log và backup.
+Do not place passwords, tokens, or private keys in a `ConfigMap` for convenience. Separating sensitive data into a `Secret` clarifies the permission and audit model, though Secrets must still be protected across storage, transport, logs, and backups.
 
-## 3. Tạo Secret và hiểu giới hạn bảo mật
+## 3. Creating a Secret and Understanding Security Limits
 
-Secret có thể dùng trường stringData để khai báo giá trị dạng chữ khi tạo tài nguyên. API server chuyển dữ liệu sang data theo định dạng phù hợp:
+A `Secret` can use the `stringData` field to declare plain-text values when creating the resource. The API server converts the data into `data` in the proper format:
 
 ~~~yaml
 apiVersion: v1
@@ -77,9 +77,9 @@ stringData:
   database-password: replace-at-deploy-time
 ~~~
 
-Ví dụ trên chỉ là mẫu cấu trúc. Credential thật không nên được commit vào repository công khai hoặc ghi trực tiếp vào lịch sử shell. Quy trình triển khai có thể lấy giá trị từ hệ thống quản lý bí mật, công cụ tạo manifest hoặc cơ chế secret management phù hợp.
+The example above is only a structural template. Real credentials should not be committed to a public repository or written directly into shell history. Deployment pipelines can pull values from a secret management system, manifest generators, or an appropriate secret management mechanism.
 
-Nếu dùng data thay vì stringData, giá trị phải ở dạng Base64:
+If using `data` instead of `stringData`, values must be Base64-encoded:
 
 ~~~yaml
 apiVersion: v1
@@ -92,15 +92,15 @@ data:
   api-token: cmVwbGFjZS1hdC1kZXBsb3ktdGltZQ==
 ~~~
 
-Base64 chỉ là cách biểu diễn dữ liệu, không phải mã hóa bảo mật. Người có quyền đọc Secret hoặc đọc dữ liệu đã giải mã trong Pod vẫn có thể lấy giá trị. Cần kiểm soát tối thiểu các quyền get, list và watch; tránh đưa Secret vào log, exception message, metric label hoặc endpoint debug.
+Base64 is only a data encoding representation, not security encryption. Anyone with permission to read the `Secret` or read decoded data inside the Pod can retrieve the value. Restrict `get`, `list`, and `watch` permissions to the minimum needed; avoid emitting Secrets in logs, exception messages, metric labels, or debug endpoints.
 
-Secret có nhiều type dành cho mục đích khác nhau, chẳng hạn TLS hoặc thông tin registry. Type giúp thể hiện ý nghĩa và kích hoạt một số hành vi hỗ trợ, nhưng không thay thế xác thực giá trị và chính sách bảo vệ.
+`Secret` supports multiple `type` values for different purposes, such as TLS or registry credentials. The type expresses semantics and enables certain supporting behaviors, but it does not replace value validation and protection policies.
 
-Khi một credential bị lộ, đổi giá trị trong Secret chỉ là một bước. Cần xác định các container, client hoặc dịch vụ đã giữ bản sao cũ, thời điểm restart hoặc reload, thời gian credential cũ bị thu hồi và bằng chứng cho thấy tất cả replica đã dùng credential mới.
+When a credential is compromised, changing the value in the `Secret` is only one step. Identify which containers, clients, or services still hold the old copy, when restarts or reloads occur, when the old credential is revoked, and what evidence proves all replicas now use the new credential.
 
-## 4. Cách 1: đưa từng key vào biến môi trường
+## 4. Approach 1: Injecting Individual Keys into Environment Variables
 
-Một key từ ConfigMap có thể được đưa vào biến môi trường bằng configMapKeyRef:
+A key from a `ConfigMap` can be mapped into an environment variable via `configMapKeyRef`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -139,9 +139,9 @@ spec:
                   key: api-token
 ~~~
 
-Với configMapKeyRef và secretKeyRef, manifest chỉ đưa từng key cần dùng vào container. Cách này làm rõ dependency của container và tránh đưa toàn bộ dữ liệu vào môi trường khi ứng dụng chỉ cần một phần.
+With `configMapKeyRef` and `secretKeyRef`, the manifest exposes only the specific keys needed by the container. This makes container dependencies explicit and avoids dumping entire resources into the environment when the application only needs a subset.
 
-Nếu key không tồn tại, hành vi phụ thuộc trường optional. Mặc định, tham chiếu bắt buộc bị thiếu có thể khiến Pod không được tạo container thành công. Có thể đặt optional: true cho dữ liệu thực sự tùy chọn, nhưng ứng dụng phải có mặc định và kiểm tra rõ ràng:
+If a key does not exist, behavior depends on the `optional` field. By default, a missing required reference can prevent the Pod from creating its container successfully. You can set `optional: true` for truly optional data, provided the application has defaults and validates explicitly:
 
 ~~~yaml
 env:
@@ -153,20 +153,20 @@ env:
         optional: true
 ~~~
 
-optional không có nghĩa giá trị luôn là chuỗi rỗng theo mọi cách đọc. Ứng dụng cần xử lý trường hợp biến không tồn tại và phân biệt với giá trị rỗng nếu nghiệp vụ yêu cầu.
+`optional` does not mean the value is always an empty string across all readers. The application must handle an absent variable and distinguish it from an empty string if business rules require it.
 
-Với Secret, biến môi trường thường thuận tiện cho ứng dụng nhưng có các giới hạn:
+For Secrets, environment variables are convenient for applications, yet carry limitations:
 
-- Giá trị nằm trong môi trường của tiến trình và có thể xuất hiện trong dump, chẩn đoán hoặc log do thư viện tạo ra.
-- Container đang chạy không tự nhận giá trị mới khi ConfigMap hoặc Secret được sửa.
-- Một tiến trình con có thể kế thừa biến môi trường nếu ứng dụng khởi chạy tiến trình đó.
-- Không thể dùng cơ chế mount file để đọc lại dữ liệu nếu ứng dụng chỉ nhận environment lúc khởi động.
+- Values live in the process environment and can appear in dumps, diagnostics, or logs emitted by libraries.
+- Running containers do not automatically receive new values when a `ConfigMap` or `Secret` is edited.
+- Child processes can inherit environment variables if the application spawns subprocesses.
+- File-mounting reload mechanisms cannot be used if the application only reads environment variables at startup.
 
-Khi dùng biến môi trường cho credential, hãy giới hạn quyền đọc process environment trong môi trường debug và không in toàn bộ environment khi chẩn đoán lỗi.
+When using environment variables for credentials, restrict access to process environments in debug environments and never print the entire environment when diagnosing errors.
 
-## 5. Cách 2: đưa nhiều key vào biến môi trường bằng envFrom
+## 5. Approach 2: Injecting Multiple Keys via envFrom
 
-envFrom đưa toàn bộ key của ConfigMap hoặc Secret vào môi trường container:
+`envFrom` injects every key of a `ConfigMap` or `Secret` into the container's environment:
 
 ~~~yaml
 containers:
@@ -179,9 +179,9 @@ containers:
           name: order-credentials
 ~~~
 
-Cách này ngắn gọn nhưng tạo coupling rộng: thêm một key mới vào ConfigMap có thể làm xuất hiện một biến mới trong container; trùng tên giữa các nguồn có thể gây khó hiểu; và toàn bộ Secret được tham chiếu có khả năng đi vào môi trường tiến trình.
+This approach is concise but creates broad coupling: adding a new key to the `ConfigMap` introduces a new variable into the container; key collisions across sources can cause confusion; and the entire referenced `Secret` enters the process environment.
 
-Có thể thêm prefix để tránh đụng tên:
+You can add a `prefix` to avoid name collisions:
 
 ~~~yaml
 envFrom:
@@ -193,13 +193,13 @@ envFrom:
     prefix: CRED_
 ~~~
 
-Tên key phải phù hợp với quy tắc tên biến môi trường và cách Spring Boot phân giải property. Các key trong ConfigMap có ký tự không phù hợp có thể không trở thành biến môi trường như mong đợi. Với cấu hình quan trọng, tham chiếu từng key qua env thường dễ kiểm tra hơn envFrom.
+Key names must conform to environment variable naming rules and how Spring Boot resolves properties. Keys in a `ConfigMap` containing incompatible characters may not become environment variables as expected. For critical configuration, referencing individual keys via `env` is usually easier to audit than `envFrom`.
 
-Không nên dùng envFrom cho Secret lớn hoặc Secret chứa nhiều dữ liệu mà ứng dụng không cần. Cấp dữ liệu tối thiểu làm giảm phạm vi lộ khi process bị chẩn đoán hoặc bị khai thác.
+Do not use `envFrom` for large Secrets or Secrets containing keys the application does not need. Providing minimal data reduces exposure if the process is inspected or compromised.
 
-## 6. Cách 3: mount ConfigMap và Secret thành file
+## 6. Approach 3: Mounting ConfigMaps and Secrets as Files
 
-Kubernetes có thể mount key của ConfigMap hoặc Secret thành file trong volume:
+Kubernetes can mount keys from a `ConfigMap` or `Secret` as files in a volume:
 
 ~~~yaml
 volumes:
@@ -221,9 +221,9 @@ containers:
         readOnly: true
 ~~~
 
-Mỗi key thường được biểu diễn thành một file trong thư mục mount. Ví dụ key application-extra.yaml có thể xuất hiện ở /etc/order/application-extra.yaml, còn api-token có thể xuất hiện ở /var/run/order-secrets/api-token.
+Each key is typically materialized as a file inside the mount directory. For example, key `application-extra.yaml` can appear at `/etc/order/application-extra.yaml`, while `api-token` can appear at `/var/run/order-secrets/api-token`.
 
-Có thể giới hạn hoặc đổi tên file bằng items:
+You can restrict or rename files using `items`:
 
 ~~~yaml
 volumes:
@@ -241,33 +241,33 @@ volumes:
           path: api-token
 ~~~
 
-Một số thuộc tính file như defaultMode có thể dùng để giới hạn quyền đọc file theo cơ chế của volume. Quyền Unix thực tế còn phụ thuộc user, group, securityContext và runtime. Không nên chỉ dựa vào mode mặc định để bảo vệ Secret.
+File attributes such as `defaultMode` can restrict file read permissions via the volume mechanism. Actual Unix permissions also depend on user, group, `securityContext`, and runtime. Do not rely solely on default file modes to protect Secrets.
 
-Mount file phù hợp khi ứng dụng hoặc thư viện đã hỗ trợ đọc file và có thể reload. Với chứng thư TLS, file mount còn thuận tiện cho việc thay thế file theo chu kỳ xoay vòng, nhưng thư viện TLS vẫn phải reload context hoặc khởi động lại tiến trình để dùng chứng thư mới.
+File mounts fit when the application or library already supports reading files and can reload them. For TLS certificates, file mounts are also convenient for replacing files on a rotation schedule, though the TLS library still must reload its context or restart the process to use the new certificate.
 
-Không nên mount Secret vào filesystem rộng hơn cần thiết. Đặt mountPath riêng, readOnly: true và tránh cho phép ứng dụng ghi đè file credential.
+Do not mount a `Secret` into a broader filesystem path than needed. Use a dedicated `mountPath`, set `readOnly: true`, and avoid letting the application overwrite credential files.
 
-## 7. Cập nhật ConfigMap và Secret có hiệu lực ra sao?
+## 7. How ConfigMap and Secret Updates Take Effect
 
-Cần phân biệt cách truyền dữ liệu:
+Distinguish the delivery mechanisms:
 
-| Cách truyền | Khi tài nguyên thay đổi | Ứng dụng có tự dùng giá trị mới không? |
+| Delivery mechanism | When the resource changes | Does the application automatically use the new value? |
 | --- | --- | --- |
-| Biến môi trường từ env hoặc envFrom | Environment của container đang chạy giữ giá trị cũ | Không; thường cần tạo Pod mới |
-| Volume từ ConfigMap hoặc Secret | Nội dung volume có thể được kubelet cập nhật theo cơ chế của Kubernetes | Chỉ nếu ứng dụng đọc lại hoặc có watcher/reload |
-| subPath mount | Không nên giả định file tự được cập nhật theo thay đổi nguồn | Thường cần mount/cập nhật theo thiết kế khác |
-| Đọc trực tiếp qua Kubernetes API | Client có thể đọc giá trị mới khi truy vấn lại | Tùy cache, thời điểm đọc và cơ chế refresh |
-| Spring refresh | Cập nhật property source không tự cập nhật mọi object | Chỉ các bean/thành phần hỗ trợ refresh mới đổi hành vi |
+| Environment variables from `env` or `envFrom` | Running container's environment retains the old value | No; typically requires creating new Pods |
+| Volumes from `ConfigMap` or `Secret` | Volume content may be updated by kubelet per Kubernetes mechanics | Only if the application re-reads or has a watcher/reload |
+| `subPath` mount | Do not assume files auto-update when the source changes | Usually requires another mount/update design |
+| Direct reading via Kubernetes API | Client can read new values on re-query | Depends on caching, read timing, and refresh mechanism |
+| Spring refresh | Updating property sources does not auto-update every object | Only beans/components supporting refresh change behavior |
 
-Thay đổi resource và thay đổi hành vi là hai sự kiện khác nhau. Một quy trình kiểm chứng có thể theo dõi:
+Updating a resource and changing application behavior are two separate events. A verification flow can track:
 
-1. ConfigMap hoặc Secret đã có giá trị mới.
-2. Pod hoặc nguồn cấu hình đã nhận giá trị mới.
-3. Ứng dụng đã đọc giá trị mới.
-4. Thành phần nghiệp vụ đang xử lý request đã sử dụng giá trị mới.
-5. Tất cả replica cần thiết đã chuyển trạng thái.
+1. `ConfigMap` or `Secret` holds the new value.
+2. Pod or configuration source received the new value.
+3. Application read the new value.
+4. Business components handling requests are using the new value.
+5. All required replicas have transitioned.
 
-Với biến môi trường, rollout Deployment là cách phổ biến để tạo Pod mới:
+With environment variables, rolling out the Deployment is a common way to create new Pods:
 
 ~~~yaml
 spec:
@@ -277,13 +277,13 @@ spec:
         config-revision: "2026-11-24-01"
 ~~~
 
-Thay đổi trong Pod template tạo ra revision mới của Deployment. Annotation chỉ là ví dụ kích hoạt rollout; giá trị revision phải được quản lý bởi quy trình triển khai. Không nên sửa thủ công một Pod riêng lẻ rồi coi đó là cập nhật nhất quán cho Deployment.
+A change in the Pod template produces a new Deployment revision. The annotation is only an example rollout trigger; the revision value must be managed by the deployment pipeline. Do not manually edit an individual Pod and treat it as a consistent update for the Deployment.
 
-Với volume, Kubernetes có thể cập nhật nội dung sau một khoảng thời gian. Ứng dụng cần đọc file theo cách an toàn, tránh đọc nửa chừng khi file đang được thay thế, và xác định hành vi khi file không hợp lệ. Một file mới không tự làm connection pool hoặc bean @ConfigurationProperties đã tạo thay đổi.
+With volumes, Kubernetes can update file contents after some delay. The application must read files safely, avoid partial reads while files are being swapped, and define behavior when a file is invalid. A new file does not automatically alter an existing connection pool or already instantiated `@ConfigurationProperties` bean.
 
-## 8. Bind dữ liệu vào Spring Boot
+## 8. Binding Data into Spring Boot
 
-Spring Boot có thể bind property từ environment hoặc file theo quy tắc tên. Ví dụ class thuộc tính:
+Spring Boot can bind properties from environment variables or files according to naming rules. Example properties class:
 
 ~~~java
 import java.time.Duration;
@@ -314,9 +314,9 @@ public class OrderProperties {
 }
 ~~~
 
-Khi dùng biến môi trường, tên ORDER_MAX_ITEMS thường được ánh xạ tới order.max-items theo quy tắc relaxed binding của Spring Boot. Việc class có getter và setter chỉ hỗ trợ bind; nó không tự tạo khả năng refresh.
+When using environment variables, `ORDER_MAX_ITEMS` typically maps to `order.max-items` under Spring Boot's relaxed binding rules. Having getters and setters only enables binding; it does not grant refresh capability by itself.
 
-Ở lớp khởi động, cần đăng ký ConfigurationProperties, chẳng hạn bằng @ConfigurationPropertiesScan hoặc cơ chế đăng ký tương ứng của phiên bản Spring Boot:
+In the startup class, register `ConfigurationProperties`, such as with `@ConfigurationPropertiesScan` or the corresponding registration mechanism for your Spring Boot version:
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
@@ -328,66 +328,66 @@ public class OrderApplication {
 }
 ~~~
 
-Nên kiểm tra dữ liệu khi bind hoặc sau bind:
+Validate data during or after binding:
 
-- maxItems phải lớn hơn 0 và có giới hạn tối đa hợp lý.
-- catalogTimeout phải dương và không vượt ngưỡng hệ thống.
-- URL phải đúng scheme, hostname và port được phép.
-- Token không được kiểm tra bằng cách ghi giá trị thật vào log.
-- Nếu property bắt buộc thiếu, ứng dụng nên fail fast với thông báo không tiết lộ bí mật.
+- `maxItems` must be greater than 0 and have a sensible upper bound.
+- `catalogTimeout` must be positive and not exceed system thresholds.
+- URLs must use allowed schemes, hostnames, and ports.
+- Tokens must never be validated by logging actual values.
+- If mandatory properties are missing, the application should fail fast with messages that do not leak secrets.
 
-Có thể dùng ConfigMap dạng file làm nguồn application.yaml, nhưng cần tránh trộn nhiều nguồn mà không biết thứ tự ưu tiên. Khi một property xuất hiện ở image, environment, file mount và nguồn Kubernetes API, hãy lập bảng nguồn và thứ tự ưu tiên trước khi vận hành.
+You can use a file-based `ConfigMap` as an `application.yaml` source, but avoid mixing multiple sources without knowing their precedence order. When a property appears across the image, environment variables, mounted files, and Kubernetes API sources, document the source precedence table before operating in production.
 
-## 9. Tích hợp trực tiếp với Kubernetes API và Spring Cloud Kubernetes
+## 9. Direct Kubernetes API Integration and Spring Cloud Kubernetes
 
-Một ứng dụng Spring có thể dùng tích hợp Spring Cloud Kubernetes để đọc ConfigMap hoặc Secret qua Kubernetes API và đưa dữ liệu vào Spring Environment. Cách này khác với việc Kubernetes inject biến môi trường hoặc mount volume:
+A Spring application can use Spring Cloud Kubernetes integrations to read `ConfigMap` or `Secret` via the Kubernetes API and expose them into the Spring `Environment`. This differs from Kubernetes injecting environment variables or mounting volumes:
 
-| Khía cạnh | Injection của Kubernetes | Tích hợp đọc API trong ứng dụng |
+| Aspect | Kubernetes injection | In-application API reading integration |
 | --- | --- | --- |
-| Mã đọc | Container runtime/kubelet cung cấp dữ liệu | Thư viện trong JVM gọi API server |
-| Danh tính API | Có thể không cần mount token | Cần ServiceAccount, token hoặc cơ chế xác thực tương ứng |
-| RBAC | Không cần quyền đọc API chỉ để dùng env/volume đã inject | Cần quyền trên ConfigMap/Secret được đọc |
-| Cập nhật | Theo semantics của env/volume | Theo thời điểm đọc, cache và cơ chế watch/refresh |
-| Ảnh hưởng lỗi | Container có thể khởi động với dữ liệu đã cấp | Ứng dụng có thể phụ thuộc API server lúc khởi động hoặc runtime |
+| Reader | Container runtime/kubelet supplies data | Library inside JVM calls the API server |
+| API identity | May not need a mounted token | Needs `ServiceAccount`, token, or corresponding auth mechanism |
+| RBAC | No API read permission needed just to consume injected env/volumes | Needs permissions on the read `ConfigMap`/`Secret` |
+| Updates | Follows env/volume semantics | Follows read timing, caching, and watch/refresh mechanisms |
+| Failure impact | Container can start with already-supplied data | Application may depend on API server at startup or runtime |
 
-Nếu ứng dụng chỉ dùng envFrom hoặc volume, không nên cấp quyền đọc ConfigMap/Secret qua API chỉ vì nó chạy trong Kubernetes. Nếu ứng dụng dùng Spring Cloud Kubernetes để đọc trực tiếp, hãy cấp quyền cho đúng ServiceAccount và đúng namespace.
+If the application only uses `envFrom` or volumes, do not grant Kubernetes API read permissions for `ConfigMap`/`Secret` just because it runs in Kubernetes. If the application uses Spring Cloud Kubernetes to read directly, grant permissions to the exact `ServiceAccount` and namespace.
 
-Một Role chỉ có get có thể phù hợp với client đọc một resource đã biết tên. Cơ chế theo dõi thay đổi thường cần list và watch theo tài nguyên, tùy implementation. Không suy ra bộ quyền từ tên starter; hãy kiểm tra hành vi client và giới hạn quyền theo nhu cầu.
+A `Role` with only `get` may fit a client reading one resource by known name. Change-tracking mechanisms typically require `list` and `watch` on resources, depending on implementation. Do not deduce permission sets from starter names; inspect client behavior and scope permissions to real needs.
 
-Secret thường cần chính sách chặt hơn ConfigMap. Một ứng dụng chỉ cần ORDER_MAX_ITEMS không nên có quyền đọc toàn bộ Secret của namespace. Tách Role, ServiceAccount hoặc workload theo trách nhiệm giúp giảm phạm vi khi có lỗi.
+Secrets normally need stricter policies than ConfigMaps. An application needing only `ORDER_MAX_ITEMS` should not have permission to read every `Secret` in the namespace. Separating Roles, ServiceAccounts, or workloads by responsibility limits blast radius when errors happen.
 
-## 10. Configuration Watcher và cập nhật dữ liệu
+## 10. Configuration Watcher and Data Updates
 
-Configuration Watcher triển khai riêng có thể theo dõi thay đổi ConfigMap hoặc Secret rồi gửi tín hiệu đến ứng dụng theo cơ chế đã chọn. Watcher không tự sửa bộ nhớ của JVM ứng dụng. Ứng dụng phải có phần nhận tín hiệu và cơ chế áp dụng giá trị mới.
+A separately deployed Configuration Watcher can watch for `ConfigMap` or `Secret` changes and send a signal to the application via a chosen mechanism. The watcher does not mutate the application JVM's memory directly. The application must have a receiver for that signal and a mechanism to apply new values.
 
-Luồng cần được kiểm chứng:
+Flow to verify:
 
 ~~~text
-ConfigMap hoặc Secret đổi
+ConfigMap or Secret changes
           |
           v
-Watcher hoặc client theo dõi nhận sự kiện
+Watcher or watching client receives event
           |
           v
-Xác định ứng dụng và replica đích
+Identify target application and replicas
           |
           v
-Gửi tín hiệu cập nhật theo cơ chế đã cấu hình
+Send update signal per configured mechanism
           |
           v
-Ứng dụng đọc lại nguồn cấu hình
+Application reloads configuration sources
           |
           v
-Bean hoặc thành phần hỗ trợ refresh dùng giá trị mới
+Refresh-capable beans or components use new values
 ~~~
 
-Nếu ứng dụng vẫn nhận cấu hình bằng biến môi trường được đọc tại startup, Watcher không thể làm biến môi trường của container đang chạy thay đổi. Khi đó, rollout hoặc cơ chế nạp khác là phương án phù hợp hơn.
+If the application still receives configuration from environment variables read at startup, a watcher cannot mutate environment variables of a running container. In that case, a rollout or another reload mechanism is more appropriate.
 
-Nếu Secret chứa credential được thay đổi, cần tránh tạo log chứa giá trị cũ và mới. Chỉ log metadata an toàn như tên resource, revision hoặc thời điểm xử lý. Endpoint quản trị nhận refresh phải được xác thực, giới hạn mạng và bảo vệ khỏi người dùng cuối.
+If a `Secret` containing credentials changes, avoid creating logs containing old and new values. Log only safe metadata such as resource name, revision, or processing timestamp. Management endpoints receiving refresh signals must be authenticated, network-restricted, and protected from end users.
 
-## 11. RBAC và ServiceAccount
+## 11. RBAC and ServiceAccount
 
-Nếu Pod chỉ dùng giá trị đã được inject qua env hoặc volume, nó có thể không cần gọi Kubernetes API cho phần cấu hình. Có thể tắt automount token cho Pod không cần API:
+If a Pod only uses values injected via env or volumes, it may not need to call the Kubernetes API for configuration. You can disable token automounting for Pods that do not need the API:
 
 ~~~yaml
 spec:
@@ -395,9 +395,9 @@ spec:
   automountServiceAccountToken: false
 ~~~
 
-serviceAccountName ở đây vẫn có thể được dùng cho các mục đích khác, nhưng automountServiceAccountToken: false tránh tự động đưa token API vào filesystem của container. Nếu ứng dụng dùng client in-cluster để đọc ConfigMap hoặc Secret, không được tắt token mà không thay bằng cơ chế xác thực tương ứng.
+`serviceAccountName` here can still serve other purposes, while `automountServiceAccountToken: false` avoids automatically placing an API token onto the container filesystem. If the application uses an in-cluster client to read `ConfigMap` or `Secret`, do not disable the token without replacing it with an appropriate authentication mechanism.
 
-Ví dụ quyền đọc một ConfigMap đã biết tên:
+Example permissions to read one named `ConfigMap`:
 
 ~~~yaml
 apiVersion: v1
@@ -432,29 +432,29 @@ roleRef:
   name: order-settings-reader
 ~~~
 
-Ví dụ trên không cấp quyền đọc Secret và không phải bộ quyền cho mọi kiểu watch. Nếu ứng dụng đọc Secret, hãy thêm đúng resource và phạm vi cần thiết sau khi xác định nhu cầu. Không cấp quyền trên mọi Secret chỉ để tránh lỗi triển khai.
+The example above does not grant Secret read permissions and is not a permission template for every kind of watch. If the application reads Secrets, add the exact resources and scope needed after confirming requirements. Do not grant permissions on all Secrets merely to avoid deployment errors.
 
-Nếu ConfigMap hoặc Secret được tham chiếu trong Pod spec qua env hoặc volume, kubelet và control plane xử lý việc cung cấp dữ liệu theo cơ chế Kubernetes. Điều đó không có nghĩa ứng dụng được phép tự gọi API để liệt kê các resource khác.
+When a `ConfigMap` or `Secret` is referenced in a Pod spec via env or volumes, the kubelet and control plane handle delivering the data using Kubernetes mechanisms. That does not mean the application itself is allowed to call the API to list other resources.
 
-## 12. Secret trong log, debug và backup
+## 12. Secrets in Logs, Debugging, and Backups
 
-Dữ liệu nhạy cảm có thể lộ ở những nơi không nằm trong manifest:
+Sensitive data can leak in places outside manifests:
 
-- Log startup in toàn bộ environment hoặc cấu hình đã bind.
-- Exception chứa URL có username/password hoặc token trong query string.
-- Actuator endpoint hoặc endpoint debug trả về property source.
-- Thread dump, heap dump, profiling snapshot hoặc crash dump.
-- Metric label chứa mã token hoặc tên credential kèm giá trị.
-- Backup, artifact CI/CD, file tạm và lịch sử shell.
-- Container image hoặc layer được tạo trong một bước build rồi xóa ở bước sau.
+- Startup logs printing the entire environment or bound configuration.
+- Exceptions containing URLs with username/password or tokens in query strings.
+- Actuator or debug endpoints returning property sources.
+- Thread dumps, heap dumps, profiling snapshots, or crash dumps.
+- Metric labels containing token strings or credential values alongside names.
+- Backups, CI/CD artifacts, temporary files, and shell history.
+- Container images or layers created in one build step and deleted in a later step.
 
-Ứng dụng nên che giá trị nhạy cảm khi log, dùng tên key thay vì value trong chẩn đoán và giới hạn endpoint quản trị. Quyền đọc Secret trong Kubernetes cần kết hợp với quyền truy cập node, quyền exec vào Pod và chính sách lưu backup.
+Applications should mask sensitive values when logging, reference key names instead of values in diagnostics, and restrict management endpoints. Kubernetes Secret permissions must be paired with node access controls, Pod `exec` permissions, and backup retention policies.
 
-Không nên kiểm tra Secret bằng cách in ra stdout của container. Nếu cần xác minh, kiểm tra tên key, độ dài được kiểm soát hoặc fingerprint không thể khôi phục giá trị; tránh dùng fingerprint nếu nó trở thành cách xác thực bí mật yếu.
+Do not verify Secrets by printing them to container stdout. When verification is needed, check key names, bounded length, or a non-reversible fingerprint; avoid fingerprints if they become a weak secret-oracle mechanism.
 
-## 13. Ví dụ đầy đủ cho một ứng dụng dùng env và volume
+## 13. Complete Example for an App Using Env and Volumes
 
-Mẫu sau minh họa ConfigMap cho cấu hình không nhạy cảm, Secret cho token và hai cách sử dụng khác nhau trong một Pod. Trong hệ thống thực tế, nên chọn cách phù hợp cho từng dữ liệu thay vì đưa cùng một giá trị qua nhiều đường.
+The sample below illustrates a `ConfigMap` for non-sensitive settings, a `Secret` for a token, and two distinct delivery paths in one Pod. In real systems, pick one suitable path per piece of data rather than feeding the same value through multiple paths.
 
 ~~~yaml
 apiVersion: v1
@@ -504,7 +504,7 @@ spec:
               valueFrom:
                 configMapKeyRef:
                   name: order-settings
-                  key: ORDER_CATALOG_TIMEOUT
+                  key: CATALOG_TIMEOUT
           volumeMounts:
             - name: api-token
               mountPath: /var/run/order-secrets
@@ -518,72 +518,71 @@ spec:
                 path: api-token
 ~~~
 
-Trong mẫu này, giới hạn và timeout đi qua biến môi trường; token đi qua file riêng. Ứng dụng phải biết token ở /var/run/order-secrets/api-token và phải có cơ chế đọc file an toàn. Token không được in khi khởi động.
+In this sample, limits and timeouts arrive via environment variables; the token arrives via a dedicated file. The application must know the token is at `/var/run/order-secrets/api-token` and read the file safely. The token must never be printed at startup.
 
-Nếu muốn đổi ORDER_MAX_ITEMS trong lúc chạy, cần rollout Pod mới hoặc chuyển sang một nguồn và cơ chế refresh được thiết kế cho việc đó. Nếu muốn xoay token, cần đọc lại file hoặc khởi động lại ứng dụng theo khả năng của client sử dụng token. Manifest không tự bảo đảm cả hai loại dữ liệu được cập nhật cùng thời điểm.
+If you want to change `ORDER_MAX_ITEMS` at runtime, roll out new Pods or switch to a source and refresh mechanism designed for it. If you want to rotate the token, re-read the file or restart the application depending on what the token-consuming client supports. The manifest alone does not guarantee both data types update simultaneously.
 
-## 14. Chọn cách truyền dữ liệu theo nhu cầu
+## 14. Choosing a Delivery Method by Requirement
 
-| Câu hỏi | Lựa chọn thường phù hợp |
+| Question | Usually appropriate choice |
 | --- | --- |
-| Giá trị chỉ cần khi khởi động? | Biến môi trường hoặc file cùng rollout |
-| Ứng dụng đã hỗ trợ đọc file cấu hình? | Mount ConfigMap hoặc Secret thành file |
-| Ứng dụng chỉ cần một vài key? | env với configMapKeyRef hoặc secretKeyRef |
-| Ứng dụng cần nhiều key đồng nhất? | envFrom có prefix hoặc file cấu hình |
-| Dữ liệu cần thay đổi khi đang chạy? | Cơ chế đọc lại/refresh rõ ràng; không dựa vào env |
-| Cần gọi Kubernetes API trực tiếp? | Spring Cloud Kubernetes với RBAC tối thiểu |
-| Dữ liệu là credential? | Secret, quyền hẹp, không log, kế hoạch xoay vòng |
-| Cần cùng một cấu hình cho nhiều replica? | Resource dùng chung, kiểm chứng từng replica sau cập nhật |
+| Values only needed at startup? | Environment variables or files with rollout |
+| Application already supports reading config files? | Mount `ConfigMap` or `Secret` as files |
+| Application only needs a few keys? | `env` with `configMapKeyRef` or `secretKeyRef` |
+| Application needs many uniform keys? | `envFrom` with `prefix` or a configuration file |
+| Data must change at runtime? | Explicit reload/refresh mechanism; do not rely on env |
+| Need to call Kubernetes API directly? | Spring Cloud Kubernetes with minimal RBAC |
+| Data is a credential? | `Secret`, narrow permissions, no logging, rotation plan |
+| Same config needed across multiple replicas? | Shared resource, verify each replica after updates |
 
-Một quyết định tốt phải mô tả được nguồn dữ liệu, cách ứng dụng nhận dữ liệu, thời điểm có hiệu lực và cách thu hồi hoặc đổi dữ liệu. Chỉ nói “dùng ConfigMap” chưa cho biết ứng dụng nhận qua env, volume hay API.
+A sound decision specifies the data source, how the application receives it, when it takes effect, and how it is changed or revoked. Simply saying "use ConfigMap" does not state whether the application receives it via env, volume, or API.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra trước |
+| Symptom | Possible cause | Check first |
 | --- | --- | --- |
-| Pod không tạo được container | ConfigMap/Secret bắt buộc hoặc key bị thiếu | Tên resource, namespace, tên key, trường optional |
-| Biến môi trường rỗng hoặc không tồn tại | Tên key không đúng hoặc envFrom không phù hợp | Manifest Pod, key thực tế, quy tắc tên biến |
-| File mount không có | Volume hoặc volumeMount sai | Tên volume, mountPath, key và quyền đọc |
-| Đổi ConfigMap nhưng app vẫn dùng giá trị cũ | Dùng environment hoặc bean chưa refresh | Cách cấp dữ liệu, thời điểm tạo Pod, cơ chế reload |
-| Ứng dụng nhận 403 khi đọc API | ServiceAccount hoặc RoleBinding sai | Danh tính Pod, namespace, verbs và resources |
-| Secret bị lộ trong log | Logging cấu hình hoặc debug quá rộng | Startup log, exception, Actuator, dump |
-| Watcher Running nhưng không đổi hành vi | App không nhận tín hiệu hoặc bean không refresh | Sự kiện, đường truyền, endpoint, bean và replica |
-| Config parse được nhưng app không chạy đúng | Giá trị sai theo nghiệp vụ | Validation, default, đơn vị thời gian, giới hạn |
+| Pod fails to create container | Missing required `ConfigMap`/`Secret` or key | Resource name, namespace, key name, `optional` field |
+| Environment variable is empty or missing | Wrong key name or unsuitable `envFrom` | Pod manifest, actual keys, variable naming rules |
+| Mounted file is missing | Wrong `volume` or `volumeMount` | Volume name, `mountPath`, key, and read permissions |
+| `ConfigMap` changed but app uses old value | Using environment or bean did not refresh | Delivery method, Pod creation time, reload mechanism |
+| Application gets 403 reading API | Wrong `ServiceAccount` or `RoleBinding` | Pod identity, namespace, verbs, and resources |
+| `Secret` leaked in logs | Overly broad config or debug logging | Startup logs, exceptions, Actuator, dumps |
+| Watcher Running yet behavior unchanged | App missed signal or bean did not refresh | Events, delivery path, endpoint, beans, and replicas |
+| Config parses yet app behaves wrongly | Business-invalid value | Validation, defaults, time units, bounds |
 
-Khi điều tra, hãy xác định trước dữ liệu đang đi theo đường nào. Không nên sửa RBAC nếu ứng dụng chỉ dùng biến môi trường và lỗi thực tế là key ConfigMap bị viết sai. Cũng không nên restart mọi Pod nếu ứng dụng cần đọc lại file nhưng chưa có reload; restart chỉ che khuất thiếu sót trong thiết kế cập nhật.
+When investigating, first determine which path the data takes. Do not edit RBAC if the application only uses environment variables and the actual bug is a misspelled `ConfigMap` key. Nor should you restart every Pod if the application needs to re-read files without a reload mechanism; restarting only hides a gap in the update design.
 
-## 16. Checklist triển khai
+## 16. Deployment Checklist
 
-Trước khi triển khai ứng dụng Spring với ConfigMap và Secret, hãy kiểm tra:
+Before deploying a Spring application with `ConfigMap` and `Secret`, check:
 
-- Dữ liệu không nhạy cảm và dữ liệu nhạy cảm được tách đúng loại tài nguyên.
-- Secret không chứa credential thật trong repository hoặc log CI/CD.
-- Tên resource và namespace trong Pod spec chính xác.
-- Key được tham chiếu tồn tại và có hành vi rõ khi bị thiếu.
-- Biến môi trường có tên phù hợp với property mà Spring Boot bind.
-- File mount có đường dẫn, quyền và user/group đúng.
-- Ứng dụng không log Secret hoặc toàn bộ environment.
-- Đã quyết định dữ liệu có hiệu lực lúc startup hay có thể thay đổi lúc chạy.
-- Có rollout hoặc cơ chế refresh phù hợp với cách truyền dữ liệu.
-- Nếu đọc API trực tiếp, ServiceAccount và RBAC chỉ có quyền cần thiết.
-- automountServiceAccountToken được tắt khi Pod không cần gọi Kubernetes API.
-- Có kế hoạch xoay vòng credential và thu hồi giá trị cũ.
-- Có bằng chứng kiểm tra giá trị mới trên từng replica sau cập nhật.
-- Endpoint quản trị và cơ chế refresh được xác thực, giới hạn mạng.
-- Probe không gây restart hàng loạt chỉ vì cấu hình hoặc phụ thuộc tạm thời lỗi.
+- Non-sensitive and sensitive data are separated into the proper resource types.
+- Secrets do not contain real credentials in repositories or CI/CD logs.
+- Resource names and namespaces in the Pod spec are accurate.
+- Referenced keys exist and behavior when missing is explicit.
+- Environment variable names match the properties Spring Boot binds.
+- Mounted files have the right paths, permissions, and user/group settings.
+- The application does not log Secrets or the entire environment.
+- It is decided whether data takes effect at startup or can change at runtime.
+- A rollout or refresh mechanism matches the chosen delivery method.
+- If reading the API directly, `ServiceAccount` and RBAC hold only required permissions.
+- `automountServiceAccountToken` is disabled when the Pod does not need to call the Kubernetes API.
+- A credential rotation and old-value revocation plan exists.
+- Verification evidence confirms new values on every replica after updates.
+- Management endpoints and refresh mechanisms are authenticated and network-restricted.
+- Probes do not trigger mass restarts simply because configuration or dependencies fail temporarily.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Khi nào dùng ConfigMap và khi nào dùng Secret?
-2. Vì sao Base64 trong trường data của Secret không phải là mã hóa?
-3. Khác biệt vận hành giữa env, envFrom và volume mount là gì?
-4. Vì sao sửa ConfigMap không làm biến môi trường của container đang chạy đổi theo?
-5. Nếu file Secret mount đã đổi, tại sao bean Spring vẫn có thể giữ credential cũ?
-6. Khi ứng dụng dùng Spring Cloud Kubernetes để đọc Secret qua API, ServiceAccount cần những quyền nào?
-7. Vì sao Pod chỉ dùng ConfigMap qua env có thể tắt automountServiceAccountToken?
-8. Khi nào Configuration Watcher hữu ích, và điều gì vẫn phải được cài trong ứng dụng?
-9. Bằng chứng nào cho thấy mọi replica đã dùng cấu hình mới?
-10. Những vị trí nào có thể làm Secret lộ ngoài manifest?
+1. When should you use a `ConfigMap` and when should you use a `Secret`?
+2. Why is Base64 in a `Secret`'s `data` field not encryption?
+3. What are the operational differences between `env`, `envFrom`, and volume mounts?
+4. Why does editing a `ConfigMap` not change environment variables in a running container?
+5. If a mounted `Secret` file has updated, why might a Spring bean still hold the old credential?
+6. When an application uses Spring Cloud Kubernetes to read Secrets via the API, which permissions does the `ServiceAccount` need?
+7. Why can a Pod that only consumes a `ConfigMap` via `env` disable `automountServiceAccountToken`?
+8. When is Configuration Watcher useful, and what still must be configured inside the application?
+9. What evidence proves every replica is using the new configuration?
+10. Where outside manifests can a `Secret` be exposed?
 
-ConfigMap và Secret chỉ là một phần của đường đi cấu hình. Hãy bắt đầu từ nhu cầu của ứng dụng: dữ liệu nào cần, dữ liệu được nhận bằng env, file hay API, có hiệu lực khi nào, và cách đổi hoặc thu hồi ra sao. Với Spring Cloud Kubernetes, chỉ thêm tích hợp đọc API hoặc Configuration Watcher khi nó giải quyết một nhu cầu cụ thể; đồng thời giữ RBAC, log, probe và quy trình cập nhật trong cùng một thiết kế vận hành.
-
+`ConfigMap` and `Secret` are only part of the configuration path. Start from the application's requirements: which data is needed, whether it arrives via env, file, or API, when it takes effect, and how it is updated or revoked. With Spring Cloud Kubernetes, add API-reading integrations or Configuration Watcher only when they solve a concrete need; at the same time, keep RBAC, logging, probes, and the update workflow aligned in one operational design.

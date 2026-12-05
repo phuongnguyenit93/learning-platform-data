@@ -1,134 +1,134 @@
-# Xác thực thất bại sau đổi mật khẩu hoặc thay chứng chỉ
+# Authentication Fails After Password Rotation or Certificate Replacement
 
-Trong chương **Chẩn đoán** của **SPRING_DATA_LDAP**, lỗi xác thực ngay sau khi đổi mật khẩu hoặc thay chứng chỉ thường khiến người vận hành kiểm tra nhầm lớp. Một thông báo chung như “LDAP authentication failed” có thể bắt nguồn từ nhiều tình huống: ứng dụng vẫn Bind bằng password cũ, pool tiếp tục cấp connection đã Bind trước khi password thay đổi, truststore chưa nhận CA mới, certificate chain thiếu intermediate, hostname không khớp SAN, hoặc ứng dụng vẫn dùng SSLContext cũ.
+In the **Diagnostics** chapter of **SPRING_DATA_LDAP**, authentication failures immediately following a password change or certificate replacement often send operators looking at the wrong layer. A generic message like "LDAP authentication failed" can stem from many scenarios: the application still binds with the old password, the pool keeps handing out connections bound before the password changed, the truststore does not yet trust the new CA, the certificate chain lacks an intermediate, the hostname does not match the SAN, or the application still uses an old `SSLContext`.
 
-Cần phân biệt hai giai đoạn của một kết nối LDAP bảo mật:
+You must distinguish the two phases of a secure LDAP connection:
 
-1. **TLS handshake:** client xác minh certificate chain và hostname của LDAP server, sau đó thiết lập kênh TLS.
-2. **LDAP Bind:** client gửi danh tính và credential để directory xác thực người dùng hoặc service account.
+1. **TLS handshake:** the client verifies the LDAP server's certificate chain and hostname, then establishes the TLS channel.
+2. **LDAP Bind:** the client sends an identity and credential for the directory to authenticate the user or service account.
 
-Nếu TLS handshake thất bại, LDAP Bind chưa diễn ra. Nếu TLS handshake thành công nhưng Bind bị từ chối, cần kiểm tra principal, password, trạng thái account và policy của directory. Một pool connection đã được Bind trước đó có thể vẫn hoạt động sau khi password thay đổi, tùy server; validation trên connection cũ không chứng minh password mới có hiệu lực.
+If the TLS handshake fails, LDAP Bind has not happened yet. If the TLS handshake succeeds yet Bind is rejected, check the principal, password, account status, and directory policies. A previously bound pooled connection may keep working after a password change depending on the server; validation on an old connection never proves the new password works.
 
-Bài học này trình bày cách phân biệt các trường hợp đó, kiểm tra một Bind mới độc lập với pool, cập nhật truststore đúng cách, thay thế connection pool theo từng đợt, xác minh kết quả sau rotation và kiểm thử các tình huống lỗi thường gặp.
+This lesson explains how to distinguish those cases, test a fresh Bind independently of the pool, update truststores properly, rotate connection pools in controlled generations, verify outcomes after rotation, and test common failure scenarios.
 
-**Mục tiêu:** hiểu sự khác nhau giữa TLS handshake và LDAP Bind; nhận diện stale authenticated sessions trong pool; biết giới hạn của connection validation; xác minh password mới bằng một Bind mới; xử lý certificate chain, trust anchor và hostname verification; làm mới SSLContext và pooled connections sau certificate rotation; phân biệt lỗi ứng dụng với lỗi directory; và triển khai quy trình rotation có rollback, observability cùng integration tests.
+**Objectives:** understand the difference between TLS handshake and LDAP Bind; spot stale authenticated sessions in pools; know the limits of connection validation; verify new passwords with a fresh Bind; handle certificate chains, trust anchors, and hostname verification; refresh `SSLContext` and pooled connections after certificate rotation; separate application bugs from directory issues; and implement a rotation workflow with rollback, observability, and integration tests.
 
-## 1. Xác thực LDAP có hai lớp
+## 1. LDAP Authentication Has Two Layers
 
-### 1.1. TLS handshake xác minh máy chủ
+### 1.1. The TLS Handshake Verifies the Server
 
-Với LDAPS, TLS được thiết lập ngay khi mở socket tới endpoint có scheme **ldaps://**. Với StartTLS, client mở kết nối LDAP trước rồi gửi StartTLS extended operation để nâng cấp kết nối lên TLS. Sau handshake, client mới gửi LDAP Bind trên kênh đã được bảo vệ.
+With LDAPS, TLS is negotiated immediately upon opening a socket to an **ldaps://** endpoint. With StartTLS, the client opens an LDAP connection first and sends the StartTLS extended operation to upgrade the connection to TLS. Only after the handshake completes does the client send LDAP Bind over the protected channel.
 
-Client thường kiểm tra:
+The client typically verifies:
 
-- Certificate còn hiệu lực theo thời gian.
-- Certificate chain dẫn tới một trust anchor được tin cậy.
-- Intermediate certificate cần thiết có trong chain hoặc trust configuration.
-- Hostname của endpoint khớp với SAN trong certificate.
-- Certificate không bị từ chối bởi policy của client.
-- Nếu dùng mutual TLS, certificate client và private key phù hợp với yêu cầu server.
+- The certificate is within its validity period.
+- The certificate chain leads to a trusted trust anchor.
+- Required intermediate certificates are present in the chain or trust configuration.
+- The endpoint hostname matches a SAN in the certificate.
+- The certificate is not rejected by client policy.
+- If using mutual TLS, the client certificate and private key satisfy server requirements.
 
-Một handshake thất bại thường xuất hiện dưới dạng **SSLHandshakeException**, **SSLPeerUnverifiedException**, **CertificateException**, **CertPathValidatorException** hoặc exception mạng được bọc bên ngoài. Hãy kiểm tra cause chain theo class và loại lỗi; không kết luận dựa trên một message chung.
+A failed handshake usually surfaces as **SSLHandshakeException**, **SSLPeerUnverifiedException**, **CertificateException**, **CertPathValidatorException**, or a wrapped network exception. Inspect the cause chain by class and error type rather than concluding from a generic message.
 
-### 1.2. LDAP Bind xác minh danh tính
+### 1.2. LDAP Bind Verifies Identity
 
-Sau TLS handshake, client thực hiện Bind. Với SIMPLE Bind, client gửi DN/principal và password. Directory kiểm tra credential cùng trạng thái và policy của account.
+After the TLS handshake, the client performs Bind. For SIMPLE Bind, the client sends a DN/principal and password. The directory checks the credential along with account status and policy.
 
-Bind thất bại có thể do:
+Bind failures can happen because:
 
-- Password cũ còn được cấu hình trong ứng dụng.
-- Secret mới chưa được mount hoặc chưa được đọc bởi process.
-- Password có ký tự đặc biệt bị shell, YAML hoặc secret templating làm thay đổi.
-- DN của service account đã thay đổi.
-- Account bị khóa, hết hạn, disabled hoặc cần đổi password.
-- Directory policy yêu cầu cơ chế xác thực khác.
-- Password mới chưa được replicate tới server/replica mà client đang kết nối.
-- Connection pool đang cấp lại session được Bind bằng credential cũ.
+- The old password is still configured in the application.
+- The new secret was not mounted or has not been read by the process.
+- Special characters in the password were mangled by shell, YAML, or secret templating.
+- The service account DN changed.
+- The account is locked, expired, disabled, or requires a password change.
+- Directory policy requires another authentication mechanism.
+- The new password has not replicated to the server/replica the client hits.
+- The connection pool is handing out a session bound with old credentials.
 
-LDAP result code **invalidCredentials** thường là code 49, nhưng server có thể che một số chi tiết để tránh tiết lộ thông tin. Không coi code 49 là bằng chứng password duy nhất là nguyên nhân.
+LDAP result code **invalidCredentials** is usually code 49, though servers may mask details to avoid leaking information. Do not treat code 49 as proof that only the password is wrong.
 
-### 1.3. Sơ đồ chẩn đoán
+### 1.3. Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng mở LDAP connection"] --> B{"TLS handshake thành công?"}
-    B -- "Không" --> C["Kiểm tra certificate chain, truststore, SAN, thời hạn, protocol"]
-    C --> D["Tạo SSLContext/socket mới và kết nối lại"]
-    B -- "Có" --> E{"LDAP Bind thành công?"}
-    E -- "Không" --> F["Kiểm tra principal, password, account state, policy, replica"]
-    F --> G["Thử Bind mới bằng ContextSource.getContext(principal, credentials)"]
-    E -- "Có" --> H{"Connection lấy từ pool?"}
-    H -- "Có" --> I["Kiểm tra tuổi connection, pool key, credential version và drain"]
-    H -- "Không" --> J["Xác minh operation và ACL"]
-    I --> K["Tạo pool/connection mới rồi chạy smoke test"]
+    A["App opens LDAP connection"] --> B{"Did TLS handshake succeed?"}
+    B -- "No" --> C["Check certificate chain, truststore, SAN, expiry, protocol"]
+    C --> D["Create new SSLContext/socket and reconnect"]
+    B -- "Yes" --> E{"Did LDAP Bind succeed?"}
+    E -- "No" --> F["Check principal, password, account state, policy, replica"]
+    F --> G["Test fresh Bind via ContextSource.getContext(principal, credentials)"]
+    E -- "Yes" --> H{"Connection from pool?"}
+    H -- "Yes" --> I["Check connection age, pool key, credential version, and drain"]
+    H -- "No" --> J["Verify operation and ACLs"]
+    I --> K["Create new pool/connections and run smoke test"]
     D --> K
     G --> K
 ~~~
 
-## 2. Hiểu connection cũ sau khi đổi password
+## 2. Understanding Old Connections After a Password Change
 
-### 2.1. Password thay đổi không đồng nghĩa session cũ tự Bind lại
+### 2.1. Password Changes Do Not Automatically Re-Bind Existing Sessions
 
-LDAP Bind xác thực connection tại thời điểm Bind. Một connection đã Bind thành công có thể tiếp tục được server xem là authenticated cho đến khi connection đóng, server chủ động revoke session hoặc một policy riêng có hiệu lực. Hành vi sau password rotation phụ thuộc directory server và cấu hình bảo mật.
+LDAP Bind authenticates a connection at Bind time. An already-bound connection may continue to be treated as authenticated by the server until it closes, the server explicitly revokes sessions, or a server policy takes effect. Post-rotation behavior depends on the directory server and security settings.
 
-Vì vậy, hai điều sau có thể cùng đúng:
+Consequently, both of the following can be true simultaneously:
 
-- Một connection đã mở trước rotation vẫn thực hiện được Search hoặc Modify.
-- Một Bind mới dùng password cũ bị từ chối.
+- A connection opened prior to rotation still executes Search or Modify.
+- A fresh Bind using the old password is rejected.
 
-Đây không nhất thiết là lỗi cache password trong ứng dụng. Đó có thể là session cũ vẫn còn tồn tại.
+This is not necessarily an application password caching bug; it may simply be an existing session remaining alive.
 
-### 2.2. Spring LDAP pool giả định credentials ổn định
+### 2.2. Spring LDAP Pools Assume Stable Credentials
 
-Spring LDAP có thể pool các **DirContext** read-only và read-write riêng. Các context được lấy qua **getReadOnlyContext()** và **getReadWriteContext()** được tái sử dụng theo pool key. Pool giả định environment và credentials của các context cùng loại là ổn định.
+Spring LDAP can pool read-only and read-write **DirContext** instances separately. Contexts obtained via **getReadOnlyContext()** and **getReadWriteContext()** are reused by pool key. The pool assumes the environment and credentials of contexts of the same type remain stable.
 
-Điều này quan trọng khi dùng **AuthenticationSource** trả credentials thay đổi theo thread hoặc thay đổi trong thời gian chạy. Pool có thể tiếp tục cấp một context được tạo bằng credential trước đó; việc đổi password trong secret source không tự động Bind lại mọi context đang nằm trong pool.
+This matters when using an **AuthenticationSource** that returns credentials varying by thread or changing at runtime. The pool may keep serving a context created with earlier credentials; changing the password in a secret source does not automatically re-Bind every context sitting in the pool.
 
-Spring LDAP cũng nêu rõ **PoolingContextSource.getContext(principal, credentials)** là đường lấy context xác thực bằng principal/credentials được cung cấp và không sử dụng native Java LDAP pooling, nhằm để password reset có hiệu lực với các lần xác thực mới sớm nhất có thể.
+Spring LDAP also documents **PoolingContextSource.getContext(principal, credentials)** as the path that obtains a context authenticated with the supplied principal/credentials without using native Java LDAP pooling, so password resets take effect on new authentications as early as possible.
 
-### 2.3. Connection validation không kiểm tra password mới
+### 2.3. Connection Validation Does Not Test the New Password
 
-Các tùy chọn như **testOnBorrow**, **testOnReturn**, **testWhileIdle** và **DirContextValidator** giúp kiểm tra context hiện có còn sử dụng được hay không. Validator thường thực hiện một operation nhẹ trên context đã được Bind. Nó không đóng context rồi thực hiện Bind mới bằng password hiện tại.
+Options such as **testOnBorrow**, **testOnReturn**, **testWhileIdle**, and **DirContextValidator** verify whether an existing context is still usable. Validators usually run a lightweight operation on the already-bound context. They do not close the context and perform a fresh Bind with the current password.
 
-Ví dụ:
+Example:
 
-1. Connection A được Bind bằng password cũ lúc 09:00.
-2. Password account được đổi lúc 10:00.
-3. Pool validation lúc 10:01 thực hiện một Search thành công trên connection A.
-4. Ứng dụng kết luận pool healthy.
-5. Một request khác cần mở connection mới và Bind bằng password cũ; Bind đó thất bại.
+1. Connection A bound with the old password at 09:00.
+2. Account password changed at 10:00.
+3. Pool validation at 10:01 runs a Search successfully on Connection A.
+4. The application concludes the pool is healthy.
+5. Another request opens a new connection and Binds with the old password; that Bind fails.
 
-Validation thành công chỉ chứng minh session đang được kiểm tra vẫn dùng được cho operation validator. Nó không chứng minh secret mới đã được load hoặc directory chấp nhận credential mới.
+Passing validation only proves the tested session still responds to the validator operation. It does not prove the new secret was loaded or that the directory accepts the new credential.
 
-### 2.4. Phân biệt service pool và user authentication
+### 2.4. Separating the Service Pool from User Authentication
 
-| Luồng | Danh tính | Vòng đời |
+| Flow | Identity | Lifecycle |
 | --- | --- | --- |
-| Repository/service operations | Service account cố định | Dùng read/write pool, credential được quản lý theo pool lifecycle |
-| User login verification | DN và password do người dùng cung cấp | Tạo Bind riêng cho lần xác thực, đóng context sau khi kiểm tra |
+| Repository/service operations | Fixed service account | Uses read/write pool; credentials managed via pool lifecycle |
+| User login verification | User-supplied DN and password | Opens dedicated Bind for verification; closes context afterward |
 
-Không đưa dynamic user credentials vào service pool. Không thay đổi Bind identity của một context đang nằm trong pool để thử password mới. Việc đó có thể làm rò identity giữa các request.
+Never put dynamic user credentials into the service pool. Never alter the Bind identity of a pooled context to test a new password; doing so risks leaking identities across requests.
 
-## 3. Chẩn đoán password rotation
+## 3. Diagnosing Password Rotation
 
-### 3.1. Xác minh secret mà process thực sự đang dùng
+### 3.1. Verify the Secret the Process Actually Uses
 
-Đừng chỉ kiểm tra secret trong secret manager hoặc file cấu hình. Process có thể vẫn dùng giá trị đã đọc lúc startup.
+Do not only check the secret in the secret manager or config file. The running process may still hold the value read at startup.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Xác nhận secret version mới đã được publish.
-2. Xác nhận secret volume/environment/configuration đã được cập nhật trong container hoặc VM.
-3. Xác nhận process đã nhận giá trị mới theo cơ chế reload mà ứng dụng hỗ trợ.
-4. Xác nhận bean **LdapContextSource** hoặc **AuthenticationSource** đang dùng version mới.
-5. Không in password ra console, log, actuator endpoint hoặc exception.
-6. Ghi một **credentialVersion**/secret version ID không nhạy cảm để theo dõi rollout.
+1. Confirm the new secret version was published.
+2. Confirm the secret volume/environment/config was updated inside the container or VM.
+3. Confirm the process reloaded the new value via whatever reload mechanism the app supports.
+4. Confirm the **LdapContextSource** or **AuthenticationSource** bean uses the new version.
+5. Never print passwords to console, logs, actuator endpoints, or exceptions.
+6. Log a non-sensitive **credentialVersion**/secret version ID to track rollout.
 
-Không dùng hash không key của password để làm version identifier. Dùng version ID do secret manager cấp hoặc một label nội bộ không chứa secret.
+Never use an unkeyed hash of the password as a version identifier. Use the version ID issued by the secret manager or a non-secret internal label.
 
-### 3.2. Thử một Bind mới ngoài pool
+### 3.2. Test a Fresh Bind Outside the Pool
 
-Dùng **ContextSource.getContext(principal, credentials)** với principal và password mới để tạo một context riêng. Đóng context ngay sau khi xác minh.
+Use **ContextSource.getContext(principal, credentials)** with the new principal and password to open a dedicated context. Close the context immediately after verification.
 
 ~~~java
 import javax.naming.directory.DirContext;
@@ -150,7 +150,7 @@ public class DirectoryBindVerifier {
         DirContext context = null;
         try {
             context = contextSource.getContext(userDn, password);
-            // Bind đã thành công. Không ghi password hoặc raw context.
+            // Bind succeeded. Do not log password or raw context.
         } finally {
             LdapUtils.closeContext(context);
         }
@@ -158,113 +158,113 @@ public class DirectoryBindVerifier {
 }
 ~~~
 
-Đây là phép kiểm tra một Bind mới. Với **PooledContextSource**, method này đi theo đường xác thực bằng credential được truyền vào và không dùng native Java LDAP pooling. Kiểm tra API của đúng phiên bản Spring LDAP đang dùng; nếu bean được inject là một wrapper tùy biến, xác minh wrapper có giữ nguyên semantics của **getContext(principal, credentials)**.
+This tests a fresh Bind. With **PooledContextSource**, this method authenticates using the supplied credentials and bypasses native Java LDAP pooling. Check the API of your exact Spring LDAP version; if the injected bean is a custom wrapper, confirm the wrapper preserves **getContext(principal, credentials)** semantics.
 
-Không bắt mọi exception rồi trả **false**. Phân biệt ít nhất authentication rejection, TLS handshake/certificate failure, network timeout/server unavailable, pool/resource acquisition failure và DN syntax/configuration error.
+Never catch every exception and return **false**. Distinguish at least authentication rejection, TLS handshake/certificate failure, network timeout/server unavailable, pool/resource acquisition failure, and DN syntax/configuration error.
 
-Một Bind test cũng không chứng minh account có quyền Search/Modify mà service cần. Nó chỉ xác minh việc tạo context và Bind cho danh tính/credential đã truyền.
+A Bind test also does not prove the account has the Search/Modify permissions needed by the service. It only verifies context creation and Bind for the supplied identity/credential.
 
-### 3.3. Đọc lại trạng thái qua connection mới
+### 3.3. Read State Through the Fresh Connection
 
-Sau khi Bind thành công, dùng context mới để chạy một operation read-only tối thiểu mà account cần được phép thực hiện. Ví dụ đọc một entry cấu hình hoặc base object được dành riêng cho health check.
+After Bind succeeds, use a fresh context to execute a minimal read-only operation the account should be allowed to perform, such as reading a dedicated health-check config entry or base object.
 
-Không dùng một Search quá rộng hoặc đọc attribute nhạy cảm chỉ để kiểm tra. Dùng base/filter cố định, scope hẹp, count limit và time limit.
+Do not run a broad Search or read sensitive attributes just for health checks. Use a fixed base/filter, narrow scope, count limit, and time limit.
 
-### 3.4. Khi nào cần drain pool?
+### 3.4. When Must the Pool Be Drained?
 
-Cần làm mới pool khi service account password đã thay đổi, pool vẫn giữ connection được Bind bằng credential cũ, TLS socket factory/trust configuration thay đổi, server certificate rotation yêu cầu handshake mới, hoặc có dấu hiệu connection stale sau failover/server restart.
+Refresh the pool when the service account password changes, the pool holds connections bound with old credentials, TLS socket factory/trust configuration changes, server certificate rotation requires fresh handshakes, or stale connections appear after failover/server restart.
 
-Một connection đang được request sử dụng không nên bị đóng cưỡng bức giữa operation nếu có thể tránh. Hãy drain có kiểm soát:
+In-flight connections used by requests should not be forcibly closed mid-operation if avoidable. Drain in a controlled manner:
 
-1. Ngừng nhận operation mới trên pool cũ hoặc chuyển traffic sang pool mới.
-2. Chờ active borrower hoàn tất trong giới hạn thời gian.
-3. Đóng/huỷ pool cũ và context idle.
-4. Tạo ContextSource/pool mới từ cấu hình và secret version mới.
-5. Chạy Bind, Search và operation smoke test.
-6. Chuyển traffic sang pool mới.
-7. Theo dõi lỗi và giữ phương án quay lại pool/configuration trước trong thời gian cho phép.
+1. Stop routing new operations to the old pool or shift traffic to the new pool.
+2. Wait for active borrowers to finish within a bounded timeout.
+3. Close/destroy the old pool and idle contexts.
+4. Build a new ContextSource/pool from the new configuration and secret version.
+5. Run Bind, Search, and operational smoke tests.
+6. Route traffic to the new pool.
+7. Monitor errors and keep a rollback option to the prior pool/config while valid.
 
-Nếu framework/configuration không hỗ trợ thay bean pool an toàn trong runtime, dùng rolling restart hoặc blue-green deployment để tạo process mới với pool mới. Đừng sửa password trên object đang được nhiều thread dùng nếu không có cơ chế đồng bộ và thay pool được thiết kế rõ ràng.
+If your framework/config does not support safe runtime replacement of pool beans, use a rolling restart or blue-green deployment so new processes start with fresh pools. Never mutate the password on a shared object actively used by multiple threads without an explicit synchronization and pool-replacement design.
 
-### 3.5. Kiểm tra replica và replication delay
+### 3.5. Check Replicas and Replication Delay
 
-Trong hệ thống nhiều LDAP server:
+In multi-server LDAP deployments:
 
-- Password có thể đã được đổi trên một node nhưng chưa replicate tới node khác.
-- Load balancer có thể đưa Bind mới tới replica chưa cập nhật.
-- Các node có thể có policy lockout hoặc password history khác nhau.
-- Một lần Bind thành công trên node A không chứng minh node B đã nhận password mới.
+- A password may be updated on one node before replicating to another.
+- A load balancer may route fresh Binds to an un-updated replica.
+- Nodes may maintain separate lockout or password history policies.
+- A successful Bind on node A does not prove node B has received the new password.
 
-Ghi **directoryAlias**, endpoint alias và node/replica alias đã được xác minh. Không log raw referral hoặc endpoint nội bộ. Kiểm tra từng replica bằng công cụ quản trị được phép và cùng một test account, nhưng tránh thử sai password lặp lại vì có thể kích hoạt account lockout.
+Log verified **directoryAlias**, endpoint alias, and node/replica alias values. Never log raw referrals or internal endpoints. Inspect individual replicas with authorized admin tools and the same test account, while avoiding repeated wrong-password attempts that trigger account lockouts.
 
-## 4. Quy trình password rotation an toàn
+## 4. Safe Password Rotation Workflow
 
-### 4.1. Rotation service account
+### 4.1. Service Account Rotation
 
-Một quy trình có khoảng thời gian overlap credential thường giảm rủi ro:
+A process with a credential overlap window reduces risk:
 
-1. Tạo hoặc cấp password mới theo policy.
-2. Cập nhật secret manager và gắn version mới.
-3. Triển khai một application instance/pool mới sử dụng credential mới.
-4. Kiểm tra Bind mới và các operation tối thiểu.
-5. Chuyển traffic sang instance/pool mới.
-6. Drain và đóng pool cũ.
-7. Chỉ thu hồi password cũ khi mọi instance đã chuyển và không còn connection cần giữ.
-8. Xác minh metrics và audit sau rotation.
+1. Generate or provision the new password per policy.
+2. Update the secret manager and assign a new version.
+3. Deploy a new application instance/pool using the new credential.
+4. Verify a fresh Bind and minimal operations.
+5. Shift traffic to the new instance/pool.
+6. Drain and close the old pool.
+7. Revoke the old password only once all instances have migrated and no old connections remain needed.
+8. Verify metrics and audits post-rotation.
 
-Không phải directory nào cũng hỗ trợ hai password đồng thời cho một account. Nếu không có overlap, phối hợp thứ tự cập nhật và thời điểm revoke với người quản trị directory; có thể cần cửa sổ bảo trì hoặc một service account thay thế tạm thời theo policy.
+Not every directory supports two concurrent passwords on one account. Without overlap, coordinate update ordering and revocation timing with the directory administrator; a maintenance window or temporary alternate service account per policy may be required.
 
-### 4.2. Rotation password người dùng
+### 4.2. User Password Rotation
 
-Khi user đổi password, không sửa password trong service account pool. Lần đăng nhập tiếp theo phải thực hiện Bind mới bằng password được gửi trong lần đăng nhập đó; đóng context xác thực sau khi kiểm tra; không cache password người dùng; không log password cũ/mới hoặc đưa chúng vào metric label. Nếu có password grace period/replication delay, hiển thị thông báo chung và tuân thủ policy xác thực của tổ chức.
+When a user changes their password, do not modify the service account pool's password. The user's next login must open a fresh Bind with the password submitted in that login attempt; close the authentication context afterward; never cache user passwords; never log old/new passwords or attach them to metric labels. If there is a grace period or replication delay, return generic messages and follow organizational authentication policies.
 
-Nếu ứng dụng giữ connection pool riêng cho từng user, cần rà soát lại thiết kế. Pool dynamic user identity làm phức tạp isolation và rotation; thông thường nên dùng Bind riêng cho authentication và pool service identity cho repository operations.
+If an application keeps per-user connection pools, revisit the design. Pooling dynamic user identities complicates isolation and rotation; typically you want dedicated Binds for authentication and a service-identity pool for repository operations.
 
-### 4.3. Không kiểm tra password bằng cách đọc userPassword
+### 4.3. Never Verify Passwords by Reading `userPassword`
 
-Không đọc **userPassword** để so sánh với password do người dùng cung cấp. Directory chịu trách nhiệm xác minh Bind credential. Attribute này có thể bị ACL bảo vệ, chứa hash/scheme khác nhau và việc đọc nó không thay thế được authentication protocol.
+Never read **userPassword** to compare against a user-supplied password. The directory is responsible for verifying Bind credentials. That attribute may be ACL-protected, store varied hashes/schemes, and reading it is no substitute for the authentication protocol.
 
-## 5. Chẩn đoán certificate rotation
+## 5. Diagnosing Certificate Rotation
 
-### 5.1. Xác định loại certificate đã thay
+### 5.1. Identify What Changed in the Certificate
 
-| Thay đổi | Điều client cần kiểm tra |
+| Change | What the Client Must Check |
 | --- | --- |
-| Server leaf certificate được gia hạn, cùng CA | Validity, SAN, chain và trust anchor hiện có |
-| Leaf certificate đổi sang CA khác | Bổ sung trust anchor/chain mới theo policy |
-| Intermediate CA được thay | Intermediate chain có được server gửi đầy đủ và client trust path có hợp lệ không |
-| Root CA thay | Truststore phải tin cậy root mới theo kế hoạch overlap |
-| Hostname/endpoint thay | SAN phải khớp hostname client thực sự kết nối |
-| Client certificate thay (mutual TLS/EXTERNAL) | Server truststore, client key material, alias và expiry |
-| TLS protocol/cipher policy thay | JVM/provider và LDAP server phải có bộ giao thức/cipher chung |
+| Server leaf certificate renewed, same CA | Validity, SAN, chain, and existing trust anchor |
+| Leaf certificate switched to a different CA | Add new trust anchor/chain per policy |
+| Intermediate CA replaced | Whether server sends full intermediate chain and client trust path validates |
+| Root CA rotated | Truststore must trust new root per overlap plan |
+| Hostname/endpoint changed | SAN must match hostname the client actually connects to |
+| Client certificate changed (mutual TLS/EXTERNAL) | Server truststore, client key material, alias, and expiry |
+| TLS protocol/cipher policy changed | JVM/provider and LDAP server must share an allowed protocol/cipher suite |
 
-Không import leaf certificate một cách máy móc khi chính sách của tổ chức yêu cầu trust CA. Ngược lại, nếu dùng certificate pinning hoặc trust leaf có chủ đích, phải quản lý pin rotation và overlap cẩn thận.
+Never blindly import leaf certificates when organizational policy requires trusting a CA. Conversely, if intentionally pinning certificates or trusting leaf certs, manage pin rotation and overlap carefully.
 
-### 5.2. Truststore và hostname verification
+### 5.2. Truststores and Hostname Verification
 
-Truststore xác định CA/certificate mà client tin cậy. Hostname verification xác minh certificate được cấp cho đúng endpoint. Hai kiểm tra này độc lập.
+A truststore defines which CAs/certificates the client trusts. Hostname verification confirms the certificate was issued for the connected endpoint. These two checks are independent.
 
-Một certificate chain hợp lệ nhưng SAN không khớp hostname vẫn phải bị từ chối. Không tắt hostname verification để làm cho kết nối hoạt động; hãy sửa DNS/endpoint hoặc cấp certificate có SAN đúng.
+A valid certificate chain whose SAN does not match the hostname must still be rejected. Never disable hostname verification to make a connection work; fix DNS/endpoint configuration or issue a certificate with the right SAN.
 
-Không dùng trust-all TrustManager, **NoopHostnameVerifier**, hoặc cấu hình bỏ qua certificate validation trong production.
+Never use a trust-all `TrustManager`, **NoopHostnameVerifier**, or configurations bypassing certificate validation in production.
 
-### 5.3. LDAPS và StartTLS có cách cấu hình khác nhau
+### 5.3. LDAPS and StartTLS Are Configured Differently
 
-**LDAPS** dùng URL **ldaps://host:636**. Với Spring Boot, SSL bundle của LDAP có thể cấu hình qua **spring.ldap.ssl.bundle**; nếu tự tạo **LdapContextSource**, phải tự cấu hình SSL/trust material cho bean đó. Cấu hình SSL bundle của LDAP chỉ áp dụng cho LDAPS, không tự cấu hình StartTLS.
+**LDAPS** uses **ldaps://host:636**. In Spring Boot, the LDAP SSL bundle can be configured via **spring.ldap.ssl.bundle**; if declaring **LdapContextSource** manually, you must configure SSL/trust material directly on that bean. LDAP SSL bundle configuration applies only to LDAPS and does not automatically configure StartTLS.
 
-**StartTLS** bắt đầu từ URL **ldap://host:389**, sau đó nâng cấp bằng **DefaultTlsDirContextAuthenticationStrategy** hoặc strategy phù hợp. Có thể cung cấp **SSLSocketFactory** cho strategy. Native JNDI pooling phải tắt khi dùng TLS strategy; Spring LDAP pooling có thể dùng nếu lifecycle và TLS shutdown được kiểm thử với server đích.
+**StartTLS** starts from **ldap://host:389** and upgrades via **DefaultTlsDirContextAuthenticationStrategy** or an equivalent strategy. You can supply an **SSLSocketFactory** to the strategy. Native JNDI pooling must be disabled when using TLS strategies; Spring LDAP pooling may be used if connection lifecycle and TLS shutdown are tested against the target server.
 
-### 5.4. Truststore mới không tự cập nhật SSLContext đang chạy
+### 5.4. Updating the Truststore File Does Not Update a Running `SSLContext`
 
-JSSE **SSLContext** được khởi tạo với key managers và trust managers. Socket factory tạo từ context đó sử dụng cấu hình trust đã nạp. Việc thay file truststore trên disk không tự sửa trust managers của SSLContext hiện tại, cũng không thay đổi TLS session đã được thiết lập.
+A JSSE **SSLContext** is initialized with key managers and trust managers. Socket factories created from that context retain the loaded trust configuration. Replacing a truststore file on disk does not mutate trust managers inside an existing `SSLContext`, nor does it renegotiate already-established TLS sessions.
 
-Sau khi truststore thay đổi, cần tạo SSLContext/socket factory mới và mở connection mới. Nếu ứng dụng dùng default JSSE truststore được nạp lúc process khởi động, cách đơn giản và dễ kiểm soát thường là rolling restart. Nếu dùng custom SSLContext, cần tạo lại bean/connection source/pool theo một lifecycle được thiết kế rõ ràng.
+After changing a truststore, create a new `SSLContext`/socket factory and open new connections. If the app uses the default JSSE truststore loaded at JVM startup, a rolling restart is usually the simplest, safest approach. If using a custom `SSLContext`, recreate the context/source/pool beans through an explicit lifecycle.
 
-## 6. Cấu hình TLS cho Spring LDAP
+## 6. Configuring TLS for Spring LDAP
 
-### 6.1. LDAPS với Spring Boot SSL bundle
+### 6.1. LDAPS with a Spring Boot SSL Bundle
 
-Ví dụ cấu hình endpoint và bundle:
+Example endpoint and bundle config:
 
 ~~~yaml
 spring:
@@ -277,15 +277,15 @@ spring:
       bundle: ldap-directory
 ~~~
 
-Bundle **ldap-directory** cần được định nghĩa trong cấu hình SSL bundle của Spring Boot, chứa trust material đúng với CA chain của LDAP server. Cấu hình bundle phụ thuộc loại bundle được chọn (JKS/PKCS12 hoặc PEM) và phiên bản Spring Boot.
+The **ldap-directory** bundle must be defined in Spring Boot's SSL bundle configuration with trust material matching the LDAP server's CA chain. Exact bundle properties depend on the bundle type (JKS/PKCS12 or PEM) and Spring Boot version.
 
-Nếu ứng dụng khai báo bean **LdapContextSource** riêng, các property SSL auto-configuration không tự động cấu hình bean đó. Hãy xác minh bean thực tế đang dùng trust material mới; không chỉ kiểm tra file YAML.
+If the application defines a custom **LdapContextSource** bean, auto-configuration SSL properties do not automatically apply to that bean. Verify the actual active bean uses the new trust material—do not inspect only the YAML file.
 
-Không đưa password vào command line, source control hoặc log. Placeholder password phải được thay bằng secret do secret manager hoặc cơ chế bảo vệ tương đương cung cấp.
+Never put passwords on the command line, in source control, or in logs. The password placeholder must resolve from a secret manager or equivalent secure store.
 
-### 6.2. StartTLS với SSLContext tùy chỉnh
+### 6.2. StartTLS with a Custom `SSLContext`
 
-Đoạn ví dụ sau tạo SSLContext từ truststore PKCS12 và cung cấp socket factory cho Spring LDAP StartTLS strategy:
+The following example builds an `SSLContext` from a PKCS12 truststore and passes its socket factory to Spring LDAP's StartTLS strategy:
 
 ~~~java
 import java.io.InputStream;
@@ -343,9 +343,9 @@ public class DirectoryStartTlsConfiguration {
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã cung cấp **trustStorePath** và **trustStorePassword** qua configuration/secret provider an toàn. Không lưu password truststore trong source control hoặc in nó ra log. Nếu dùng client certificate, cần nạp KeyManager phù hợp vào **SSLContext.init**; ví dụ trên chỉ cấu hình trust phía client.
+This assumes the application supplies **trustStorePath** and **trustStorePassword** via secure config/secret providers. Never store truststore passwords in source control or log them. For mutual TLS client certificates, pass an appropriate `KeyManager` array to **SSLContext.init**; the example above configures client-side trust only.
 
-Gắn strategy vào **LdapContextSource**:
+Wiring the strategy into **LdapContextSource**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -368,7 +368,7 @@ public class DirectoryContextSourceConfiguration {
         source.setPassword(loadServicePassword());
         source.setAuthenticationStrategy(startTlsStrategy);
 
-        // Tắt native JNDI pooling; có thể bọc bằng Spring LDAP pool riêng.
+        // Disable native JNDI pooling; can be wrapped with a dedicated Spring LDAP pool.
         source.setPooled(false);
         return source;
     }
@@ -379,23 +379,23 @@ public class DirectoryContextSourceConfiguration {
 }
 ~~~
 
-Phương thức **setAuthenticationStrategy** và kiểu strategy phải được đối chiếu với phiên bản Spring LDAP trong ứng dụng. Khi dùng StartTLS, cần kiểm thử cả thiết lập lẫn đóng TLS session vì các directory server có behavior khác nhau.
+Verify **setAuthenticationStrategy** and the strategy type against your application's Spring LDAP version. When using StartTLS, test both TLS setup and TLS shutdown because directory servers differ in behavior.
 
-### 6.3. Cấu hình pool
+### 6.3. Pool Configuration
 
-Nếu dùng Spring LDAP pool, bọc ContextSource đã cấu hình TLS bằng pool Spring LDAP. Không bật native JNDI pooling bên trong ContextSource cùng lúc. Cần kiểm tra:
+If using Spring LDAP pooling, wrap the TLS-configured `ContextSource` with a Spring LDAP pool. Never enable native JNDI pooling on `ContextSource` at the same time. Verify:
 
-- Pool chỉ chứa connection đã được tạo với trust configuration hiện hành.
-- Pool validation không bị hiểu nhầm là kiểm tra lại certificate.
-- Khi truststore hoặc SSLContext thay đổi, pool cũ được drain và destroy.
-- Context đang active được xử lý theo deadline trước khi pool cũ bị đóng.
-- Pool mới có validator và giới hạn borrow phù hợp.
+- The pool holds only connections created under the current trust configuration.
+- Pool validation is not mistaken for re-verifying certificates.
+- Whenever truststore or `SSLContext` changes, the old pool is drained and destroyed.
+- Active contexts finish within a deadline before the old pool closes.
+- The new pool has appropriate validators and borrow bounds.
 
-## 7. Kiểm tra certificate trước khi thay ứng dụng
+## 7. Verifying Certificates Before Modifying the Application
 
-### 7.1. Kiểm tra endpoint và chain bằng OpenSSL
+### 7.1. Checking Endpoint and Chain with OpenSSL
 
-Với LDAPS:
+For LDAPS:
 
 ~~~bash
 openssl s_client \
@@ -405,7 +405,7 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Với StartTLS nếu OpenSSL build hỗ trợ LDAP STARTTLS:
+For StartTLS if your OpenSSL build supports LDAP STARTTLS:
 
 ~~~bash
 openssl s_client \
@@ -416,11 +416,11 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Kiểm tra certificate leaf và SAN, subject/issuer và thời hạn, chain server gửi, verify return code, hostname được gửi trong SNI, và certificate mới có được endpoint thực tế phục vụ trên tất cả node hay chưa.
+Inspect the leaf certificate and SAN, subject/issuer and validity dates, full chain sent by the server, verify return code, SNI hostname, and whether all backend nodes serve the new certificate.
 
-OpenSSL test không chứng minh JVM truststore đang dùng cùng trust anchors hoặc cùng hostname verification policy. Đây là bước kiểm tra endpoint độc lập.
+An OpenSSL check does not prove the JVM truststore uses the same trust anchors or hostname verification policy. It serves as an independent endpoint check.
 
-### 7.2. Kiểm tra truststore bằng keytool
+### 7.2. Inspecting the Truststore with `keytool`
 
 ~~~bash
 keytool -list -v \
@@ -428,11 +428,11 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Xác minh alias, subject, issuer, validity và fingerprint. Không đưa password truststore vào command line hoặc shell history; dùng prompt hoặc secret provider an toàn theo môi trường.
+Verify alias, subject, issuer, validity, and fingerprint. Never put truststore passwords on the command line or in shell history; use interactive prompts or environment-appropriate secret providers.
 
-### 7.3. Kiểm tra bằng LDAP client
+### 7.3. Testing with an LDAP Client
 
-Một test Bind bằng OpenLDAP client có thể giúp tách lỗi server khỏi lỗi ứng dụng:
+An OpenLDAP client Bind test helps isolate server issues from application issues:
 
 ~~~bash
 ldapwhoami \
@@ -442,7 +442,7 @@ ldapwhoami \
   -W
 ~~~
 
-Với StartTLS:
+With StartTLS:
 
 ~~~bash
 ldapwhoami \
@@ -453,44 +453,44 @@ ldapwhoami \
   -W
 ~~~
 
-**-W** yêu cầu nhập password tương tác. Không dùng **-w password** trong script hoặc command history. Đảm bảo LDAP client sử dụng đúng CA trust configuration và hostname verification; nếu không, kết quả có thể khác JVM.
+**-W** prompts interactively for the password. Never use **-w password** in scripts or command history. Ensure the LDAP client uses the proper CA trust configuration and hostname verification; otherwise results may differ from the JVM.
 
-## 8. Phân biệt Bind failure với TLS failure
+## 8. Distinguishing Bind Failures from TLS Failures
 
-| Dấu hiệu | Khả năng cần kiểm tra trước | Hướng xác minh |
+| Symptom | Primary Suspect | How to Verify |
 | --- | --- | --- |
-| SSLHandshakeException | Chain, trust anchor, protocol/cipher hoặc certificate | Kiểm tra cause chain và endpoint certificate |
-| CertPathValidatorException | Chain không dẫn tới trust anchor hoặc certificate policy | Kiểm tra CA/intermediate và truststore |
-| CertificateExpiredException | Leaf/intermediate/root hết hạn hoặc chưa có hiệu lực | Kiểm tra validity trên mọi node |
-| SSLPeerUnverifiedException | Hostname/certificate peer verification | So SAN với hostname client dùng |
-| LDAP code 49 / AuthenticationException | DN/password/account policy | Bind mới bằng credential hiện tại |
-| CommunicationException | Network/TLS/provider có thể bị bọc chung | Kiểm tra nested cause và kết nối endpoint |
-| Pool borrow timeout | Pool exhausted hoặc context leak | Kiểm tra active/idle/waiters và transaction duration |
-| Bind mới thành công nhưng repository lỗi | Service account có thể thiếu ACL hoặc repository dùng pool cũ | Kiểm tra service identity và pool generation |
-| Connection cũ hoạt động, connection mới thất bại | Credential/trust rotation chưa được process mới nhận | Tạo connection mới và so sánh secret/trust version |
+| SSLHandshakeException | Chain, trust anchor, protocol/cipher, or certificate | Inspect cause chain and endpoint certificate |
+| CertPathValidatorException | Chain does not reach trust anchor or certificate policy | Check CA/intermediate and truststore |
+| CertificateExpiredException | Expired or not-yet-valid leaf/intermediate/root | Check validity on every node |
+| SSLPeerUnverifiedException | Hostname/certificate peer verification | Compare SAN against client hostname |
+| LDAP code 49 / AuthenticationException | DN/password/account policy | Test fresh Bind with current credential |
+| CommunicationException | Network/TLS/provider wrapped together | Inspect nested cause and endpoint connectivity |
+| Pool borrow timeout | Pool exhausted or context leak | Check active/idle/waiters and operation duration |
+| Fresh Bind succeeds, repository still fails | Service account lacks ACL or repository uses old pool | Check service identity and pool generation |
+| Old connections work, new connections fail | Credential/trust rotation not picked up by new processes | Open new connection and compare secret/trust version |
 
-Không phải mọi lỗi TLS đều có một exception class giống nhau giữa JVM provider, LDAP server và Spring LDAP version. Ghi exception class/cause class, operation và endpoint alias; không parse message text thành một kết luận chắc chắn.
+Not all TLS errors produce identical exception classes across JVM providers, LDAP servers, and Spring LDAP versions. Record exception class/cause class, operation, and endpoint alias rather than parsing message strings into rigid conclusions.
 
-## 9. Quy trình thay certificate không gây gián đoạn
+## 9. Zero-Downtime Certificate Replacement Workflow
 
-### 9.1. Chuẩn bị trust overlap
+### 9.1. Preparing Trust Overlap
 
-Nếu CA cũ và CA mới có thể cùng được tin cậy trong giai đoạn chuyển tiếp:
+When both the old CA and new CA can be trusted during a transition period:
 
-1. Xác minh CA mới qua kênh quản trị đáng tin cậy.
-2. Thêm CA mới vào truststore cùng CA cũ theo policy.
-3. Kiểm tra fingerprint và chain.
-4. Tạo SSLContext mới từ truststore đã cập nhật.
-5. Tạo pool/instance mới và thực hiện handshake mới.
-6. Xác minh tất cả endpoint LDAP phục vụ chain được chấp nhận.
-7. Chuyển traffic sang pool mới.
-8. Sau khi toàn bộ node đã chuyển, gỡ CA cũ theo kế hoạch.
+1. Verify the new CA through an authoritative administrative channel.
+2. Add the new CA alongside the old CA in the truststore per policy.
+3. Verify fingerprints and chains.
+4. Build a new `SSLContext` from the updated truststore.
+5. Create a new pool/instance and trigger fresh handshakes.
+6. Verify every LDAP endpoint serves an accepted chain.
+7. Shift traffic to the new pool.
+8. Once all nodes have rotated, remove the old CA as scheduled.
 
-Trust overlap chỉ an toàn khi cả CA cũ và mới đều còn được tổ chức tin cậy. Không thêm certificate không xác minh chỉ để khắc phục lỗi handshake.
+Trust overlap is safe only while both old and new CAs remain organizationally trusted. Never add unverified certificates just to make handshake errors go away.
 
-### 9.2. Blue-green pool hoặc rolling restart
+### 9.2. Blue-Green Pool or Rolling Restart
 
-Một mô hình triển khai:
+Deployment model:
 
 ~~~text
 Pool A / generation 17
@@ -516,185 +516,185 @@ Pool A
   destroy pool
 ~~~
 
-Ghi generation/version ID không nhạy cảm trong log và metrics. Không ghi password, private key hoặc nội dung truststore.
+Log non-sensitive generation/version IDs in logs and metrics. Never log passwords, private keys, or truststore contents.
 
 ### 9.3. Rollback
 
-Nếu pool mới không qua smoke test:
+If the new pool fails its smoke test:
 
-- Giữ pool cũ nếu certificate/password cũ vẫn còn được phép.
-- Không chuyển traffic một phần nếu kết quả chưa rõ.
-- Kiểm tra truststore, hostname, secret version và endpoint alias.
-- Sửa cấu hình và tạo generation mới.
-- Nếu certificate cũ đã bị thu hồi hoặc password cũ đã bị revoke, không rollback về credential/certificate không còn hợp lệ; chuyển sang recovery plan đã phê duyệt.
+- Keep the old pool if the old certificate/password is still valid.
+- Avoid splitting traffic partially when state is uncertain.
+- Inspect truststore, hostname, secret version, and endpoint alias.
+- Fix configuration and build a new generation.
+- If the old certificate was revoked or old password invalidated, never roll back to invalid credentials/certificates; execute the approved recovery plan instead.
 
-## 10. Quy trình password và certificate cùng thay đổi
+## 10. Workflow When Password and Certificate Rotate Together
 
-Khi hai rotation xảy ra trong cùng cửa sổ, thay từng lớp một để xác định lỗi chính xác:
+When both rotations fall in the same window, change one layer at a time to isolate failures accurately:
 
-1. Kiểm tra certificate endpoint bằng công cụ TLS độc lập.
-2. Cập nhật trust material và tạo SSLContext/pool mới.
-3. Xác minh TLS handshake mới thành công.
-4. Thực hiện Bind mới bằng service credentials hiện tại.
-5. Cập nhật service password và tạo pool generation tiếp theo nếu cần.
-6. Xác minh Bind mới bằng credential mới.
-7. Chạy Search/operation smoke test.
-8. Chuyển traffic và drain pool cũ.
-9. Xác minh metrics, error rate và directory audit.
-10. Thu hồi trust/credential cũ theo lịch đã thống nhất.
+1. Verify the endpoint certificate with an independent TLS tool.
+2. Update trust material and build a new `SSLContext`/pool.
+3. Verify the new TLS handshake succeeds.
+4. Run a fresh Bind with current service credentials.
+5. Update the service password and build the next pool generation if needed.
+6. Verify a fresh Bind with the new credentials.
+7. Run Search/operation smoke tests.
+8. Switch traffic and drain the old pool.
+9. Monitor metrics, error rates, and directory audits.
+10. Revoke old trust/credentials on the agreed schedule.
 
-Nếu có thể, không thay CA, endpoint, service DN và password trong cùng một thay đổi. Nếu buộc phải thay đồng thời, lưu rõ từng version và thực hiện các phép kiểm tra độc lập cho TLS và Bind.
+Whenever possible, do not change CA, endpoint, service DN, and password in a single rollout. If simultaneous rotation is unavoidable, track each version explicitly and run separate checks for TLS and Bind.
 
-## 11. Observability cho rotation
+## 11. Observability for Rotation
 
-Ghi các trường an toàn, có thể truy vết:
+Emit safe, traceable fields:
 
-| Field/metric | Ý nghĩa |
+| Field/Metric | Meaning |
 | --- | --- |
-| directoryAlias | Directory logic đang được gọi |
-| endpointAlias | Node/endpoint đã được xác minh |
-| poolGeneration | Pool generation hiện tại |
-| credentialVersion | Version ID của secret, không phải secret |
-| trustVersion | Version ID của trust material |
-| operation | BIND, SEARCH, MODIFY hoặc HEALTH_CHECK |
+| directoryAlias | Logical directory being called |
+| endpointAlias | Verified node/endpoint alias |
+| poolGeneration | Current pool generation |
+| credentialVersion | Secret version ID, not the secret |
+| trustVersion | Trust material version ID |
+| operation | BIND, SEARCH, MODIFY, or HEALTH_CHECK |
 | tlsHandshakeOutcome | SUCCESS/FAILED/NOT_ATTEMPTED |
 | bindOutcome | SUCCESS/REJECTED/UNKNOWN |
-| exceptionClass | Lớp exception đã kiểm soát |
-| causeClass | Lớp cause đã kiểm soát |
-| durationMs | Thời gian operation |
-| poolActive / poolIdle | Số context đang mượn/đang chờ |
-| poolWaiters | Số request đang chờ context |
-| rotationGeneration | Đợt rotation đang triển khai |
+| exceptionClass | Controlled exception class |
+| causeClass | Controlled cause class |
+| durationMs | Operation duration |
+| poolActive / poolIdle | Borrowed / idle context counts |
+| poolWaiters | Requests waiting for a context |
+| rotationGeneration | Active rotation rollout |
 
-Không ghi password, raw DN, Bind environment, private key, raw certificate PEM hoặc truststore password. Không dùng username/email làm metric label.
+Never log passwords, raw DNs, Bind environments, private keys, raw certificate PEMs, or truststore passwords. Never use usernames/emails as metric labels.
 
-### 11.1. Các metric cần theo dõi
+### 11.1. Metrics to Monitor
 
-- Số TLS handshake failure theo endpoint alias.
-- Số Bind rejection theo directory alias và operation class.
-- Số lần connection được tạo mới.
-- Pool active/idle/waiters và borrow latency.
-- Tỷ lệ operation lỗi trước/sau switch.
-- Số instance đang chạy trust/credential version cũ.
-- Số context còn active trong pool cũ.
-- Số lần validator loại connection stale.
+- TLS handshake failure count per endpoint alias.
+- Bind rejection count per directory alias and operation class.
+- New connection creation rate.
+- Pool active/idle/waiters and borrow latency.
+- Error rate before and after traffic switch.
+- Instance count still running old trust/credential versions.
+- Remaining active contexts in the draining pool.
+- Rate of stale connections evicted by validators.
 
-Một validator có thể tăng tỷ lệ context bị loại khi server đóng connection idle, nhưng không thay thế một Bind mới để kiểm tra password mới và không buộc TLS handshake mới trên connection đã mở.
+A validator may increase context eviction when the server closes idle connections, yet it cannot replace a fresh Bind to test a new password or force a new TLS handshake on an open connection.
 
-## 12. Ma trận kiểm thử rotation
+## 12. Rotation Test Matrix
 
-Thực hiện trong integration/staging environment với test account và certificate test phù hợp. Các test có thể cần LDAP server thật hoặc container có TLS; mock exception đơn thuần không xác minh được handshake, Bind và pool lifecycle.
+Execute in an integration/staging environment with dedicated test accounts and certificates. Tests may require a real LDAP server or TLS-enabled container; simply mocking exceptions cannot verify handshakes, Binds, and pool lifecycles.
 
-| ID | Kịch bản | Kết quả cần xác minh |
+| ID | Scenario | Outcome to Verify |
 | --- | --- | --- |
-| ROT01 | Bind mới bằng password hiện tại | Thành công |
-| ROT02 | Bind mới bằng password cũ sau rotation | Bị từ chối theo policy của directory |
-| ROT03 | Bind mới bằng password mới | Thành công |
-| ROT04 | Pool còn context đã Bind bằng password cũ | Xác nhận hành vi session cũ theo server |
-| ROT05 | Pool validator chạy trên session cũ | Không coi kết quả là bằng chứng password mới |
-| ROT06 | getContext(principal, credentials) với password mới | Tạo Bind mới thành công |
-| ROT07 | getContext với password sai | Phân loại authentication rejection |
-| ROT08 | Secret manager đã đổi nhưng process chưa reload | Phát hiện credentialVersion cũ |
-| ROT09 | Pool generation mới dùng password mới | Bind và smoke operation thành công |
-| ROT10 | Drain pool cũ khi có borrower active | Request đang chạy hoàn tất trong deadline |
-| ROT11 | Destroy pool cũ | Context idle được đóng, không còn borrow mới |
-| ROT12 | Certificate leaf gia hạn cùng CA | Handshake mới thành công |
-| ROT13 | Certificate chain dùng CA mới đã trust | Handshake mới thành công |
-| ROT14 | Truststore thiếu CA mới | Handshake thất bại có phân loại TLS |
-| ROT15 | Intermediate certificate bị thiếu | Chain validation phát hiện lỗi |
-| ROT16 | Certificate hết hạn | Handshake thất bại; không bypass validation |
-| ROT17 | SAN không khớp hostname | Hostname verification từ chối |
-| ROT18 | DNS/endpoint alias đổi nhưng SAN cũ | Phát hiện mismatch |
-| ROT19 | Truststore file đổi nhưng SSLContext cũ còn sống | Connection cũ không tự nhận trust manager mới |
-| ROT20 | Tạo SSLContext mới và connection mới | Trust material mới được áp dụng |
-| ROT21 | StartTLS với truststore mới | Handshake thành công trên connection mới |
-| ROT22 | LDAPS với SSL bundle mới | Auto-configured ContextSource dùng bundle mới |
-| ROT23 | Custom ContextSource cùng SSL bundle property | Xác minh custom bean được cấu hình TLS riêng |
-| ROT24 | Tắt native pooling khi StartTLS | TLS lifecycle hoạt động đúng |
-| ROT25 | Pool Spring LDAP bọc StartTLS ContextSource | Borrow/return và TLS shutdown hoạt động đúng |
-| ROT26 | Replica A đã cập nhật password, replica B chưa | Phát hiện kết quả Bind khác nhau theo endpoint |
-| ROT27 | Password change đồng thời certificate rotation | Phân biệt TLS và Bind bằng phép thử độc lập |
-| ROT28 | Pool mới không qua health check | Traffic vẫn ở pool cũ nếu còn an toàn |
-| ROT29 | Pool cũ đã drain, credential cũ bị revoke | Không còn request dùng credential cũ |
-| ROT30 | Rollback sau switch thất bại | Chỉ quay lại credential/certificate còn hợp lệ |
-| ROT31 | Bind thất bại lặp lại | Rate limit/lockout policy không bị khuếch đại bởi retry |
-| ROT32 | LDAP server đóng connection idle | Validator loại connection stale |
-| ROT33 | Pool hết context khi drain | Request chờ trong giới hạn, không treo vô hạn |
-| ROT34 | TLS hostname verification bật | Không có trust-all hoặc NoopHostnameVerifier |
-| ROT35 | Log khi rotation thất bại | Không có password, raw DN, PEM hoặc private key |
-| ROT36 | Nhiều instance chạy các generation khác nhau | Có thể xác định instance nào chưa rotation |
-| ROT37 | Rolling restart hoàn tất | Không còn instance dùng trust/credential version cũ |
-| ROT38 | User password rotation | User Bind mới được kiểm tra riêng, không thay đổi service pool |
-| ROT39 | Service account rotation | Repository pool mới dùng đúng service identity |
-| ROT40 | Kết thúc rotation | Error rate, pool metrics và audit trở về trạng thái ổn định |
+| ROT01 | Fresh Bind with current password | Succeeds |
+| ROT02 | Fresh Bind with old password after rotation | Rejected per directory policy |
+| ROT03 | Fresh Bind with new password | Succeeds |
+| ROT04 | Pool still holds contexts bound with old password | Verify server's old-session behavior |
+| ROT05 | Pool validator runs on old session | Do not treat result as proof of new password |
+| ROT06 | `getContext(principal, credentials)` with new password | Fresh Bind succeeds |
+| ROT07 | `getContext` with wrong password | Classified as authentication rejection |
+| ROT08 | Secret manager updated, process not reloaded | Old `credentialVersion` detected |
+| ROT09 | New pool generation uses new password | Bind and smoke operations succeed |
+| ROT10 | Drain old pool with active borrowers | In-flight requests finish within deadline |
+| ROT11 | Destroy old pool | Idle contexts closed, no further borrows |
+| ROT12 | Leaf certificate renewed under same CA | New handshake succeeds |
+| ROT13 | Certificate chain uses newly trusted CA | New handshake succeeds |
+| ROT14 | Truststore missing new CA | Handshake fails with TLS classification |
+| ROT15 | Intermediate certificate missing | Chain validation catches error |
+| ROT16 | Expired certificate | Handshake fails; validation never bypassed |
+| ROT17 | SAN mismatch with hostname | Hostname verification rejects |
+| ROT18 | DNS/endpoint alias changed with old SAN | Mismatch detected |
+| ROT19 | Truststore file updated while old `SSLContext` stays alive | Old connections do not adopt new trust managers |
+| ROT20 | New `SSLContext` and new connection created | New trust material applied |
+| ROT21 | StartTLS with updated truststore | Handshake succeeds on new connection |
+| ROT22 | LDAPS with updated SSL bundle | Auto-configured ContextSource uses new bundle |
+| ROT23 | Custom ContextSource alongside SSL bundle properties | Verify custom bean configures TLS explicitly |
+| ROT24 | Native pooling disabled with StartTLS | TLS lifecycle operates cleanly |
+| ROT25 | Spring LDAP pool wrapping StartTLS ContextSource | Borrow/return and TLS shutdown work properly |
+| ROT26 | Replica A updated password, replica B lagged | Different Bind outcomes per endpoint detected |
+| ROT27 | Simultaneous password change and certificate rotation | Separate TLS vs. Bind checks isolate failure |
+| ROT28 | New pool fails health check | Traffic stays on old pool while still safe |
+| ROT29 | Old pool drained, old credential revoked | No requests still use old credential |
+| ROT30 | Rollback after failed switch | Reverts only to still-valid credential/certificate |
+| ROT31 | Repeated Bind failures | Rate limit/lockout not amplified by blind retries |
+| ROT32 | LDAP server closes idle connection | Validator evicts stale connection |
+| ROT33 | Pool exhausted during drain | Requests wait within timeout, never hang forever |
+| ROT34 | TLS hostname verification enabled | No trust-all or NoopHostnameVerifier present |
+| ROT35 | Logs during failed rotation | No passwords, raw DNs, PEMs, or private keys |
+| ROT36 | Multiple instances running different generations | Unrotated instances clearly identifiable |
+| ROT37 | Rolling restart completes | Zero instances remain on old trust/credential version |
+| ROT38 | User password rotation | Fresh user Bind tested separately without altering service pool |
+| ROT39 | Service account rotation | New repository pool uses exact service identity |
+| ROT40 | Rotation completion | Error rates, pool metrics, and audits return to steady state |
 
-## 13. Checklist xử lý sự cố
+## 13. Troubleshooting Checklist
 
-### Khi Bind thất bại sau đổi password
+### When Bind Fails After a Password Change
 
-1. Kiểm tra TLS handshake trước; xác nhận connection tới đúng endpoint.
-2. Xác minh process đang dùng secret version mới.
-3. Kiểm tra service DN/principal và trạng thái account.
-4. Dùng **getContext(principal, credentials)** để thử Bind mới.
-5. Nếu Bind mới thành công nhưng repository vẫn lỗi, kiểm tra pool generation và service identity.
-6. Drain/recreate pool để loại context cũ.
-7. Kiểm tra replica/replication delay và account lockout policy.
-8. Không log password hoặc thử lặp password sai không giới hạn.
+1. Check TLS handshake first; confirm connection reaches the right endpoint.
+2. Verify the process is running with the new secret version.
+3. Verify the service DN/principal and account status.
+4. Use **getContext(principal, credentials)** to attempt a fresh Bind.
+5. If the fresh Bind succeeds yet repositories fail, inspect pool generation and service identity.
+6. Drain/recreate the pool to purge old contexts.
+7. Check replica/replication lag and account lockout policies.
+8. Never log passwords or repeatedly retry wrong passwords.
 
-### Khi TLS thất bại sau thay chứng chỉ
+### When TLS Fails After Certificate Replacement
 
-1. Lấy certificate chain từ đúng endpoint và port.
-2. Xác minh validity, issuer, SAN và fingerprint qua kênh tin cậy.
-3. Kiểm tra truststore mà JVM/process thực sự sử dụng.
-4. Kiểm tra thiếu intermediate hoặc CA mới.
-5. Kiểm tra hostname client dùng có khớp SAN.
-6. Xác định LDAPS hay StartTLS và cấu hình đúng cơ chế.
-7. Tạo SSLContext/socket factory mới.
-8. Tạo connection/pool mới hoặc rolling restart.
-9. Chạy TLS handshake, Bind mới và smoke operation.
-10. Không tắt hostname verification hoặc chuyển sang plaintext.
+1. Fetch the certificate chain from the exact endpoint and port.
+2. Verify validity, issuer, SAN, and fingerprint via a trusted channel.
+3. Inspect the truststore actually used by the JVM/process.
+4. Check for missing intermediates or the new CA.
+5. Check whether the client hostname matches the SAN.
+6. Identify LDAPS vs. StartTLS and verify the right mechanism is configured.
+7. Create a new `SSLContext`/socket factory.
+8. Create a new connection/pool or perform a rolling restart.
+9. Run TLS handshake, fresh Bind, and smoke operations.
+10. Never disable hostname verification or fall back to plaintext.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ cập nhật secret manager | Process có thể vẫn dùng secret cũ | Theo dõi secret version và reload/restart |
-| Chỉ chạy pool validation sau password rotation | Session cũ vẫn có thể được Bind hợp lệ | Thử Bind mới và drain pool |
-| Dùng AuthenticationSource động với pool service | Pool có thể tái sử dụng context của credentials trước | Giữ service identity ổn định hoặc thay pool |
-| Dùng service pool để kiểm tra password người dùng | Trộn identity và lifecycle | User Bind riêng bằng getContext(principal, credentials) |
-| Thay truststore file và kỳ vọng SSLContext tự reload | Trust managers cũ vẫn được dùng | Tạo SSLContext/socket factory mới |
-| Giữ connection TLS cũ sau certificate rotation | Connection không handshake lại | Mở connection mới và thay pool |
-| Chỉ kiểm tra chain, bỏ hostname | Có thể kết nối nhầm endpoint | Giữ hostname verification |
-| Import leaf certificate tùy tiện | Truststore khó quản lý và có thể trust sai | Theo trust policy CA/pinning đã phê duyệt |
-| Tắt trust/hostname verification | Cho phép MITM | Sửa chain, SAN hoặc truststore |
-| Fallback LDAPS sang LDAP plaintext | Lộ credential và dữ liệu | Fail closed |
-| Thay password và certificate cùng lúc không có versioning | Khó xác định lớp gây lỗi | Ghi version và test từng lớp |
-| Drain pool bằng cách đóng mọi context active ngay | Request đang chạy bị gián đoạn | Stop borrow, wait, close idle, destroy |
-| Retry Bind failure liên tục | Account lockout và log flood | Không retry credential rejection |
-| Tin rằng Bind success đồng nghĩa ACL đúng | Search/Modify vẫn có thể bị từ chối | Chạy smoke operation theo quyền cần thiết |
+| Updating only the secret manager | Process may still run with old secret | Track secret version and reload/restart |
+| Running only pool validation after password rotation | Old sessions may still stay bound | Test a fresh Bind and drain the pool |
+| Using dynamic AuthenticationSource with service pool | Pool may reuse contexts from earlier credentials | Keep service identity fixed or replace pool |
+| Using service pool to verify user passwords | Mixes identities and lifecycles | Separate user Bind via `getContext(principal, credentials)` |
+| Replacing truststore file expecting `SSLContext` auto-reload | Old trust managers remain active | Create new `SSLContext`/socket factory |
+| Keeping old TLS connections after certificate rotation | Open connections do not re-handshake | Open new connections and rotate the pool |
+| Checking chain only, skipping hostname | Risk of connecting to wrong endpoint | Enforce hostname verification |
+| Importing leaf certificates indiscriminately | Hard-to-manage truststore and wrong trust scope | Follow approved CA/pinning policy |
+| Disabling trust/hostname verification | Enables MITM attacks | Fix chain, SAN, or truststore |
+| Falling back from LDAPS to plaintext LDAP | Exposes credentials and data | Fail closed |
+| Rotating password and certificate together without versions | Hard to isolate which layer failed | Version both and test each layer |
+| Draining pool by immediately killing active contexts | Aborts in-flight requests | Stop borrows, wait, close idle, destroy |
+| Retrying Bind failures endlessly | Account lockout and log flooding | Never retry credential rejections |
+| Assuming Bind success guarantees right ACLs | Search/Modify can still be denied | Run smoke operations matching required permissions |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **TLS handshake và LDAP Bind khác nhau thế nào?** TLS xác minh certificate/thiết lập kênh; Bind xác minh danh tính LDAP trên kênh đó.
-2. **Handshake thất bại thì Bind đã xảy ra chưa?** Thông thường chưa; client chưa có kênh TLS để gửi Bind.
-3. **Vì sao connection cũ có thể hoạt động sau password rotation?** Session đã Bind có thể vẫn được server giữ trạng thái authenticated cho đến khi đóng hoặc bị revoke.
-4. **Pool validation chứng minh điều gì?** Connection hiện tại còn trả lời được operation validator; nó không chứng minh password mới được chấp nhận.
-5. **getContext(principal, credentials) hữu ích khi nào?** Khi cần tạo Bind mới với credential cụ thể, chẳng hạn xác minh password mới.
-6. **Spring LDAP pool giả định gì về credentials?** Context read-only/read-write trong từng pool key có environment/credentials ổn định.
-7. **Có nên đưa dynamic user credentials vào service pool không?** Không; user authentication nên có Bind riêng và đóng context.
-8. **Thay truststore file có tự cập nhật SSLContext hiện tại không?** Không; trust managers được cấu hình khi SSLContext được khởi tạo.
-9. **Vì sao phải tạo connection mới sau certificate rotation?** TLS certificate được xác minh trong handshake; connection đã mở không tự handshake lại.
-10. **Trust chain hợp lệ nhưng hostname sai thì có được kết nối không?** Không; hostname verification vẫn phải từ chối.
-11. **LDAPS và StartTLS khác nhau thế nào?** LDAPS dùng TLS ngay từ lúc mở socket; StartTLS nâng cấp kết nối LDAP sau khi mở.
-12. **Spring Boot LDAP SSL bundle có tự cấu hình StartTLS không?** Không; SSL bundle LDAP áp dụng cho LDAPS; StartTLS cần TLS authentication strategy riêng.
-13. **Tại sao cần tắt native JNDI pooling với StartTLS?** TLS strategy cần kiểm soát lifecycle của connection; native pooling có thể giữ context/TLS state không phù hợp.
-14. **Có thể dùng trust-all để khắc phục certificate rotation không?** Không; phải cập nhật trust material và giữ hostname verification.
-15. **Nếu Bind mới thành công nhưng repository vẫn lỗi thì kiểm tra gì?** Pool cũ, service identity, ACL và ContextSource mà repository đang dùng.
-16. **Nếu nhiều replica có kết quả Bind khác nhau thì sao?** Kiểm tra replication và endpoint routing; không retry password sai liên tục.
-17. **Khi nào nên dùng rolling restart?** Khi process không hỗ trợ thay SSLContext/pool an toàn tại runtime.
-18. **Sau rotation cần kiểm tra gì ngoài Bind?** Search/operation smoke test, pool metrics, endpoint version và directory audit.
+1. **How do TLS handshake and LDAP Bind differ?** TLS verifies certificates/establishes the channel; Bind authenticates the LDAP identity over that channel.
+2. **If the handshake fails, has Bind occurred yet?** Usually no; the client has no TLS channel over which to send Bind.
+3. **Why can old connections keep working after password rotation?** Previously bound sessions may remain authenticated on the server until closed or revoked.
+4. **What does pool validation prove?** That an existing connection still responds to the validator operation; it does not prove a new password is accepted.
+5. **When is `getContext(principal, credentials)` useful?** When opening a fresh Bind with specific credentials, such as verifying a new password.
+6. **What does Spring LDAP pooling assume about credentials?** That read-only/read-write contexts under a pool key share stable environment/credentials.
+7. **Should dynamic user credentials go into the service pool?** No; user authentication should open its own Bind and close the context.
+8. **Does replacing the truststore file update an active `SSLContext`?** No; trust managers are bound when `SSLContext` initializes.
+9. **Why must new connections be opened after certificate rotation?** Certificates are verified during the handshake; open connections do not automatically re-handshake.
+10. **If the trust chain is valid yet hostname fails, should the connection proceed?** No; hostname verification must still reject it.
+11. **How do LDAPS and StartTLS differ?** LDAPS negotiates TLS immediately on socket open; StartTLS upgrades an LDAP connection afterward.
+12. **Does a Spring Boot LDAP SSL bundle configure StartTLS automatically?** No; LDAP SSL bundles apply to LDAPS; StartTLS requires a dedicated TLS authentication strategy.
+13. **Why disable native JNDI pooling with StartTLS?** The TLS strategy must manage connection lifecycle; native pooling can hold unsuitable contexts/TLS state.
+14. **Can trust-all fix a certificate rotation issue?** No; update trust material and keep hostname verification enabled.
+15. **If a fresh Bind succeeds yet repositories fail, what do you check?** Old pool, service identity, ACLs, and which `ContextSource` the repository uses.
+16. **What if different replicas return different Bind results?** Check replication and endpoint routing; never retry bad passwords repeatedly.
+17. **When should you perform a rolling restart?** When the process cannot safely swap `SSLContext`/pools at runtime.
+18. **Beyond Bind, what must be verified after rotation?** Search/operation smoke tests, pool metrics, endpoint versions, and directory audits.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP — PooledContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/pool2/factory/PooledContextSource.html)
@@ -704,5 +704,4 @@ Thực hiện trong integration/staging environment với test account và certi
 - [Spring Boot — LDAP SSL configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html)
 
-**Ghi nhớ:** Password rotation và certificate rotation tác động lên hai giai đoạn khác nhau. Bind mới xác minh credential mới; TLS handshake mới xác minh truststore, certificate chain và hostname. Context đã được Bind hoặc TLS handshake từ trước có thể tiếp tục hoạt động, nên pool validation không thay thế hai phép thử mới này. Sau khi cập nhật secret hoặc trust material, hãy tạo pool/SSLContext generation mới, kiểm tra handshake, Bind và operation cần thiết, chuyển traffic rồi drain pool cũ. Không tắt hostname verification, không fallback plaintext và không log password hay private key.
-
+**Key takeaway:** Password rotation and certificate rotation impact two separate layers. A fresh Bind tests the new credential; a fresh TLS handshake tests the truststore, certificate chain, and hostname. Previously bound or TLS-handshaken contexts may keep running, so pool validation cannot substitute for those two fresh checks. After updating secrets or trust material, spin up a new pool/`SSLContext` generation, verify handshake, Bind, and core operations, shift traffic, and drain the old pool. Never disable hostname verification, never fall back to plaintext, and never log passwords or private keys.

@@ -1,59 +1,59 @@
-# Invalidate, xóa dữ liệu kho và xóa cookie hoặc định danh header
+# Invalidating sessions, deleting store data, and clearing cookies or header identifiers
 
-Spring Session lưu trạng thái HttpSession ở một kho dùng chung như Redis hoặc JDBC. Khi người dùng đăng xuất, quản trị viên thu hồi một phiên hoặc ứng dụng phát hiện credential bị lộ, cần kết thúc phiên ở cả hai phía: dữ liệu session phía server phải bị vô hiệu hóa và định danh session phía client phải được xử lý đúng cách.
+Spring Session stores `HttpSession` state in a shared store such as Redis or JDBC. When a user logs out, an administrator revokes a session, or an application detects a compromised credential, the session must be terminated on both sides: server-side session data must be invalidated, and client-side session identifiers must be handled properly.
 
-Ba thao tác thường bị nhầm lẫn là HttpSession.invalidate(), xóa session trực tiếp bằng SessionRepository.deleteById() và xóa cookie hoặc header chứa session ID. Chúng liên quan với nhau nhưng có trách nhiệm khác nhau. Invalidate là thao tác vòng đời session ở API ứng dụng; repository deletion xóa bản ghi phía server theo ID; cookie/header cleanup khiến client ngừng gửi định danh cũ. Chỉ xóa một trong các phần này có thể để lại trạng thái không mong muốn.
+Three commonly confused operations are `HttpSession.invalidate()`, deleting a session directly via `SessionRepository.deleteById()`, and deleting the cookie or header carrying the session ID. They are related, but they have different responsibilities. Invalidation is a session lifecycle operation at the application API layer; repository deletion removes the server-side record by ID; cookie/header cleanup stops the client from sending the old identifier. Performing only one of these can leave behind undesirable state.
 
-## 1. Session ID và dữ liệu session nằm ở đâu?
+## 1. Where do the session ID and session data live?
 
-Trong mô hình Servlet, trình duyệt thường gửi session ID trong cookie SESSION hoặc JSESSIONID. Spring Session dùng HttpSessionIdResolver để đọc ID từ request và ghi/xóa định danh trong response. SessionRepositoryFilter thay thế cách lưu session mặc định của servlet container bằng repository được cấu hình.
+In the Servlet model, the browser typically sends the session ID in the `SESSION` or `JSESSIONID` cookie. Spring Session uses `HttpSessionIdResolver` to read the ID from the request and write/clear the identifier in the response. `SessionRepositoryFilter` replaces the servlet container's default session storage with the configured repository.
 
-Với Redis hoặc JDBC:
+With Redis or JDBC:
 
-- Cookie/header chứa định danh phiên, không chứa toàn bộ dữ liệu session.
-- Repository lưu session attributes, thời gian tạo, thời gian truy cập và thời hạn.
-- SessionRepositoryFilter cung cấp HttpSession cho controller và Spring Security.
-- Khi request kết thúc, filter phối hợp lưu thay đổi và cập nhật định danh ở response theo trạng thái session.
+- The cookie/header carries the session identifier, not the entire session payload.
+- The repository stores session attributes, creation time, last accessed time, and expiration.
+- `SessionRepositoryFilter` supplies `HttpSession` to controllers and Spring Security.
+- When the request finishes, the filter coordinates saving changes and updating the identifier in the response according to session state.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Browser gửi cookie hoặc header chứa session ID"] --> B["HttpSessionIdResolver"]
+    A["Browser sends cookie or header containing session ID"] --> B["HttpSessionIdResolver"]
     B --> C["SessionRepositoryFilter"]
     C --> D["SessionRepository.findById"]
     D --> E[("Redis / JDBC: session data")]
-    E --> F["HttpSession trong request"]
+    E --> F["HttpSession in request"]
     F --> G{"Invalidate?"}
-    G -->|Không| H["Lưu các thay đổi cần thiết"]
-    G -->|Có| I["Xóa session trong repository"]
-    I --> J["Expire cookie hoặc xóa định danh header"]
+    G -->|No| H["Save necessary changes"]
+    G -->|Yes| I["Delete session in repository"]
+    I --> J["Expire cookie or clear header identifier"]
     H --> K["Response"]
     J --> K
 ~~~
 
-Session ID là credential dạng bearer: ai có ID hợp lệ và có thể gửi nó đến ứng dụng có thể sử dụng phiên tương ứng nếu không có lớp bảo vệ bổ sung. Không ghi session ID vào log, URL hoặc thông báo lỗi.
+A session ID is a bearer credential: anyone holding a valid ID who can send it to the application can use the corresponding session unless additional layers of protection exist. Never record session IDs in logs, URLs, or error messages.
 
-## 2. Phân biệt invalidate, xóa thuộc tính và xóa repository
+## 2. Distinguishing invalidation, attribute removal, and repository deletion
 
-HttpSession.invalidate() kết thúc phiên hiện tại. Sau khi invalidate, session không còn hợp lệ; các thuộc tính của phiên bị loại bỏ và những lần truy cập tiếp theo vào session object đã bị vô hiệu hóa có thể ném IllegalStateException.
+`HttpSession.invalidate()` terminates the current session. After invalidation, the session is no longer valid; its attributes are removed and subsequent accesses on the invalidated session object may throw `IllegalStateException`.
 
-Xóa một thuộc tính bằng removeAttribute() chỉ loại bỏ dữ liệu đó. Session vẫn còn hiệu lực, session ID vẫn có thể được dùng và các thuộc tính khác vẫn tồn tại.
+Removing an attribute with `removeAttribute()` only deletes that piece of data. The session remains valid, the session ID can still be used, and other attributes remain intact.
 
-SessionRepository.deleteById(sessionId) xóa session có ID được chỉ định trực tiếp khỏi repository. Đây là thao tác ở tầng lưu trữ, thường hữu ích khi quản trị viên cần thu hồi một phiên khác với phiên hiện tại.
+`SessionRepository.deleteById(sessionId)` deletes the session with the specified ID directly from the repository. This is a storage-layer operation, often useful when an administrator needs to revoke a session other than the current one.
 
-| Thao tác | Phạm vi | Client identifier |
+| Operation | Scope | Client identifier |
 | --- | --- | --- |
-| session.removeAttribute(name) | Xóa một thuộc tính | Không tự hết hạn cookie/header |
-| session.invalidate() | Kết thúc phiên hiện tại qua API HttpSession | Session filter/resolver xử lý định danh trong response |
-| repository.deleteById(id) | Xóa bản ghi session theo ID ở kho lưu trữ | Không tự xóa cookie trên thiết bị khác |
-| Xóa cookie hoặc header ở client | Ngăn client gửi ID cũ | Không tự xóa dữ liệu session phía server |
+| `session.removeAttribute(name)` | Removes a single attribute | Does not automatically expire cookie/header |
+| `session.invalidate()` | Ends the current session via `HttpSession` API | Session filter/resolver handles identifier in response |
+| `repository.deleteById(id)` | Deletes the session record by ID in the store | Does not automatically delete cookies on other devices |
+| Clear cookie or header on client | Stops the client from sending the old ID | Does not automatically delete server-side session data |
 
-Đối với logout thông thường, ưu tiên invalidate qua HttpSession hoặc dùng logout flow của Spring Security. Chỉ xóa repository trực tiếp khi có lý do quản trị hoặc nghiệp vụ rõ ràng và đã xác định cách xử lý identifier ở client.
+For regular logout, prefer invalidating via `HttpSession` or using Spring Security's logout flow. Only delete directly from the repository when there is a clear administrative or business reason and you have defined how client identifiers are handled.
 
-## 3. Invalidate phiên hiện tại bằng HttpSession
+## 3. Invalidating the current session with HttpSession
 
-Ví dụ một endpoint Servlet thu hồi phiên hiện tại:
+Example Servlet endpoint revoking the current session:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -76,17 +76,17 @@ class LogoutController {
 }
 ~~~
 
-getSession(false) trả về session hiện có nếu request đã có một phiên; nó không tạo session mới khi không tìm thấy. Đây là lựa chọn phù hợp cho logout vì endpoint không nên vô tình tạo một session mới chỉ để invalidate nó.
+`getSession(false)` returns the existing session if the request already has one; it does not create a new session when none is found. This is the right choice for logout because the endpoint should not accidentally create a new session only to invalidate it.
 
-Khi SessionRepositoryFilter đang quản lý HttpSession, lệnh invalidate() được chuyển thành thao tác kết thúc phiên trong Spring Session repository. Filter và HttpSessionIdResolver xử lý việc hết hạn định danh trên response theo cơ chế tích hợp.
+When `SessionRepositoryFilter` manages `HttpSession`, calling `invalidate()` translates into terminating the session in the Spring Session repository. The filter and `HttpSessionIdResolver` handle expiring the identifier on the response per the integration mechanism.
 
-Đoạn code trên chỉ minh họa phần session. Nếu ứng dụng dùng Spring Security, nên để Spring Security logout filter xử lý SecurityContext, authentication và các logout handler khác. Một controller tự gọi invalidate() có thể chưa xóa hết trạng thái bảo mật nếu bỏ qua security logout flow.
+The code above only illustrates the session portion. If the application uses Spring Security, let the Spring Security logout filter handle `SecurityContext`, authentication, and other logout handlers. A controller calling `invalidate()` on its own may leave security state incomplete if it bypasses the security logout flow.
 
-Không tiếp tục dùng session object sau khi đã invalidate. Nếu cần dữ liệu để ghi audit, hãy lấy principal hoặc mã tương quan trước khi invalidate và chỉ ghi thông tin không nhạy cảm.
+Do not continue using the session object after invalidating it. If you need data for auditing, extract the principal or correlation ID before invalidating and log only non-sensitive information.
 
-## 4. Invalidate không giống xóa từng attribute
+## 4. Invalidation is not the same as removing individual attributes
 
-Đôi khi ứng dụng muốn làm sạch giỏ hàng, trạng thái wizard hoặc dữ liệu tạm nhưng vẫn giữ đăng nhập. Khi đó, xóa attribute phù hợp hơn:
+Sometimes an application wants to clear a shopping cart, wizard state, or temporary data while keeping the user logged in. In that case, removing attributes is more appropriate:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -96,13 +96,13 @@ if (session != null) {
 }
 ~~~
 
-Session vẫn còn hiệu lực và có thể tiếp tục được sử dụng. Không xóa SPRING_SECURITY_CONTEXT bằng tay như một cách thay thế logout nếu Spring Security đang quản lý context. Hãy dùng security logout handler để xóa authentication và session theo đúng thứ tự.
+The session remains valid and can continue to be used. Do not manually remove `SPRING_SECURITY_CONTEXT` as a substitute for logout when Spring Security manages the context. Use security logout handlers to clear authentication and the session in the proper order.
 
-Nếu mục tiêu là đăng xuất, thu hồi quyền truy cập hoặc kết thúc phiên bị xâm phạm, phải invalidate toàn bộ session thay vì chỉ xóa một vài thuộc tính mà ứng dụng cho rằng quan trọng.
+If the goal is logout, revoking access, or terminating a compromised session, invalidate the entire session rather than deleting only a few attributes the application deems important.
 
-## 5. Xóa trực tiếp bằng SessionRepository
+## 5. Deleting directly with SessionRepository
 
-SessionRepository<S> cung cấp deleteById(String id) để xóa session khỏi kho dữ liệu. Ví dụ:
+`SessionRepository<S>` provides `deleteById(String id)` to delete a session from the data store. Example:
 
 ~~~java
 import org.springframework.session.Session;
@@ -125,31 +125,31 @@ class SessionRevocationService {
 }
 ~~~
 
-Ví dụ này minh họa tầng service; session ID phải đến từ một nguồn đáng tin cậy và được kiểm tra quyền trước khi gọi. Không nhận một ID tùy ý từ client rồi xóa mà không xác nhận người gọi có quyền quản lý phiên đó.
+This example illustrates the service layer; the session ID must come from a trusted source and pass authorization checks before calling. Never accept an arbitrary ID from the client and delete it without verifying the caller has permission to manage that session.
 
-Xóa trực tiếp trong repository không có đủ ngữ cảnh của response hiện tại để xóa cookie trên trình duyệt. Nếu ID thuộc một thiết bị khác, server cũng không thể gửi response đến thiết bị đó ngay tại thời điểm thu hồi. Thiết bị sẽ tiếp tục giữ ID cũ cho đến khi client tự xóa hoặc nhận được response phù hợp; request tiếp theo gửi ID cũ phải bị repository từ chối vì session không còn tồn tại.
+Deleting directly in the repository lacks the context of the current response to clear cookies in the browser. If the ID belongs to another device, the server also cannot push a response to that device at the exact moment of revocation. That device will continue holding the old ID until the client clears it or receives an appropriate response; subsequent requests sending the old ID must be rejected by the repository because the session no longer exists.
 
-Đối với phiên hiện tại, dùng HttpSession.invalidate() giúp filter phối hợp repository và resolver. Đối với phiên từ xa, repository deletion là một phần của quy trình thu hồi; cần thêm cách thông báo cho client hoặc chấp nhận rằng client sẽ phát hiện phiên đã bị thu hồi ở request tiếp theo.
+For the current session, using `HttpSession.invalidate()` allows the filter to coordinate the repository and resolver. For remote sessions, repository deletion is part of the revocation workflow; either add a way to notify the client or accept that the client will discover the revocation on its next request.
 
-## 6. Rủi ro khi xóa repository trong lúc request đang chạy
+## 6. Risks when deleting from the repository during an in-flight request
 
-Một request có thể đã tải session vào bộ nhớ của instance A. Trong lúc request đó chưa kết thúc, instance B hoặc một tác vụ quản trị xóa session ID khỏi repository. Nếu request A tiếp tục sửa session và filter lưu thay đổi khi response hoàn tất, tùy implementation và thời điểm thao tác, dữ liệu có thể được ghi trở lại hoặc phát sinh race giữa save và delete.
+A request may have already loaded the session into instance A's memory. While that request is still running, instance B or an admin task deletes the session ID from the repository. If request A continues modifying the session and the filter saves changes when the response completes, depending on the implementation and timing, data may be written back or a race between save and delete may occur.
 
-Vì vậy, deleteById() không tự tạo ra một cơ chế thu hồi nguyên tử đối với mọi request đang chạy. Với yêu cầu thu hồi mạnh:
+Therefore, `deleteById()` does not automatically create an atomic revocation mechanism against all in-flight requests. For strong revocation requirements:
 
-- Kiểm tra quyền và trạng thái tài khoản ở backend cho mỗi request quan trọng.
-- Dùng authentication/session generation hoặc version ở cấp người dùng để từ chối session cũ.
-- Có thể duy trì danh sách thu hồi/denylist với thời hạn phù hợp nếu mô hình bảo mật yêu cầu.
-- Phối hợp việc khóa tài khoản, thay đổi mật khẩu hoặc thu hồi credential với việc xóa session.
-- Kiểm thử trường hợp một request đang chạy đồng thời với thao tác thu hồi.
+- Check permissions and account status on the backend for every critical request.
+- Use user-level authentication/session generation or version numbers to reject older sessions.
+- Maintain a revocation list/denylist with an appropriate TTL if your security model requires it.
+- Coordinate account locking, password changes, or credential revocation with session deletion.
+- Test scenarios where a request is running concurrently with a revocation operation.
 
-Đối với các thao tác nhạy cảm, không chỉ dựa vào việc session ID còn tồn tại trong repository. Xác minh trạng thái tài khoản và quyền hiện tại để giảm nguy cơ một request đã bắt đầu trước khi logout tiếp tục thực hiện hành động sau khi quyền bị thu hồi.
+For sensitive operations, do not rely solely on whether the session ID still exists in the repository. Verify current account status and permissions to reduce the risk of a request started before logout continuing to act after permissions are revoked.
 
-## 7. Xóa cookie khi dùng CookieHttpSessionIdResolver
+## 7. Clearing cookies when using CookieHttpSessionIdResolver
 
-Khi dùng cookie resolver, Spring Session có thể phát một Set-Cookie có thời hạn bằng 0 để yêu cầu trình duyệt xóa cookie session. Cấu hình cookie phải nhất quán với cookie đã phát hành.
+When using the cookie resolver, Spring Session can emit a `Set-Cookie` header with a zero lifetime to instruct the browser to delete the session cookie. Cookie configuration must be consistent with the issued cookie.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -179,13 +179,13 @@ class SessionCookieConfiguration {
 }
 ~~~
 
-Ví dụ này dùng cookie tên SESSION, Path /, HttpOnly, Secure và SameSite=Lax. Cần chọn các giá trị theo domain, HTTPS, kiến trúc frontend và yêu cầu cross-site thực tế. Nếu ứng dụng đã có bean HttpSessionIdResolver, hãy cấu hình tại bean hiện hữu thay vì tạo nhiều resolver cạnh tranh.
+This example uses cookie name `SESSION`, `Path` `/`, `HttpOnly`, `Secure`, and `SameSite=Lax`. Choose values according to your actual domain, HTTPS setup, frontend architecture, and cross-site requirements. If the application already has an `HttpSessionIdResolver` bean, configure the existing bean instead of creating competing resolvers.
 
-Trình duyệt nhận lệnh xóa cookie qua Set-Cookie với cùng tên và phạm vi cookie, thường là Max-Age=0 hoặc thời điểm hết hạn trong quá khứ. JavaScript không thể đọc header Set-Cookie trong browser và cũng không cần tự xóa cookie HttpOnly.
+The browser receives the delete instruction via `Set-Cookie` with the same cookie name and scope, typically `Max-Age=0` or an expiration timestamp in the past. JavaScript cannot read the `Set-Cookie` header in the browser and does not need to delete `HttpOnly` cookies manually.
 
-### Tên, Path và Domain phải khớp
+### Name, Path, and Domain must match
 
-Cookie được trình duyệt phân biệt theo tên và phạm vi domain/path. Nếu cookie ban đầu được phát với:
+Browsers distinguish cookies by name and domain/path scope. If the original cookie was issued with:
 
 ~~~text
 Name=SESSION
@@ -193,19 +193,19 @@ Path=/portal
 Domain=example.com
 ~~~
 
-nhưng response logout chỉ xóa cookie cùng tên ở Path=/ hoặc host-only domain, cookie ban đầu có thể vẫn tồn tại. Vì vậy:
+but the logout response only clears a cookie of the same name at `Path=/` or a host-only domain, the original cookie may remain. Therefore:
 
-- Giữ nguyên cookie name.
-- Dùng đúng Path đã phát.
-- Dùng đúng Domain hoặc host-only policy đã phát.
-- Kiểm tra nhiều cookie trùng tên ở các path khác nhau.
-- Đảm bảo reverse proxy và ứng dụng thống nhất context path/domain.
+- Keep the exact cookie name.
+- Use the exact `Path` that was issued.
+- Use the exact `Domain` or host-only policy that was issued.
+- Watch out for multiple cookies sharing the same name at different paths.
+- Ensure reverse proxies and the application agree on context path/domain.
 
-HttpOnly, Secure và SameSite không phải khóa nhận diện chính của cookie, nhưng vẫn nên được giữ nhất quán theo chính sách bảo mật và hành vi browser.
+`HttpOnly`, `Secure`, and `SameSite` are not primary cookie-matching keys, but should still be kept consistent with security policies and browser behavior.
 
-## 8. Cookie clearing với Spring Security logout
+## 8. Cookie clearing with Spring Security logout
 
-Spring Security có thể xóa cookie được chỉ định trong logout DSL:
+Spring Security can clear cookies specified in the logout DSL:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -231,15 +231,15 @@ class SecurityLogoutConfiguration {
 }
 ~~~
 
-Đây là cấu hình khung. Nếu ứng dụng đã có SecurityFilterChain, hãy bổ sung cấu hình logout vào chain đó. deleteCookies("SESSION") tạo handler xóa cookie theo cấu hình của Spring Security; nếu cookie Spring Session dùng Path hoặc Domain tùy chỉnh, cần xác nhận handler phát đúng thuộc tính để browser xóa được cookie ban đầu.
+This is a skeleton configuration. If the application already has a `SecurityFilterChain`, add logout configuration to that chain. `deleteCookies("SESSION")` creates a cookie-clearing handler using Spring Security's configuration; if the Spring Session cookie uses a custom `Path` or `Domain`, verify the handler emits matching attributes so the browser removes the original cookie.
 
-Trong tích hợp Spring Session, invalidate session thường đã khiến HttpSessionIdResolver hết hạn định danh. Không thêm cookie clearing trùng lặp nếu không cần thiết; trước tiên kiểm tra response thực tế. Dùng deleteCookies cho cookie bổ sung như cookie giao diện hoặc cookie riêng của ứng dụng khi chúng không được resolver quản lý.
+In Spring Session integration, invalidating the session usually already causes `HttpSessionIdResolver` to expire the identifier. Avoid adding redundant cookie clearing unnecessarily; inspect the actual response first. Use `deleteCookies` for extra cookies such as UI preference cookies or app-specific cookies not managed by the resolver.
 
-Giữ CSRF protection và dùng POST cho logout trong ứng dụng session-cookie. Không tạo GET endpoint làm thay đổi trạng thái bảo mật vì link hoặc crawler có thể kích hoạt request ngoài ý muốn.
+Keep CSRF protection enabled and use `POST` for logout in cookie-based session applications. Do not create a `GET` endpoint that alters security state, as links or crawlers can trigger unintended requests.
 
-## 9. Xóa định danh khi dùng HeaderHttpSessionIdResolver
+## 9. Clearing identifiers when using HeaderHttpSessionIdResolver
 
-Một số API không dùng cookie mà gửi session ID trong HTTP header, ví dụ x-auth-token. Spring Session cung cấp HeaderHttpSessionIdResolver để đọc và ghi định danh ở header:
+Some APIs do not use cookies and instead send the session ID in an HTTP header, such as `x-auth-token`. Spring Session provides `HeaderHttpSessionIdResolver` to read and write the identifier in a header:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -257,50 +257,50 @@ class HeaderSessionConfiguration {
 }
 ~~~
 
-Client gửi header x-auth-token trong các request cần dùng session. Khi Spring Session tạo session, resolver ghi session ID vào response header. Khi session bị invalidate, resolver có thể phát giá trị header rỗng để báo cho client rằng định danh đã hết hiệu lực theo hợp đồng của resolver.
+Clients send the `x-auth-token` header on requests that need the session. When Spring Session creates a session, the resolver writes the session ID into the response header. When the session is invalidated, the resolver can emit an empty header value to signal to the client that the identifier is no longer valid per the resolver contract.
 
-Khác với cookie HttpOnly, JavaScript hoặc ứng dụng mobile thường tự quản lý giá trị header. Client cần xóa ID đã lưu khỏi bộ nhớ hoặc secure storage khi logout hoặc khi server trả tín hiệu hết hạn. Nếu client tiếp tục gửi ID cũ, repository không tìm thấy session và ứng dụng phải yêu cầu xác thực lại.
+Unlike `HttpOnly` cookies, JavaScript or mobile clients typically manage header values themselves. The client must remove the stored ID from memory or secure storage on logout or when the server signals expiration. If the client continues sending the old ID, the repository will not find a session and the application must require re-authentication.
 
-Header chứa session ID cũng là bearer credential. Dùng HTTPS, không log header, giới hạn CORS origin và không lưu token trong localStorage nếu có thể tránh. Nếu frontend cần đọc response header tùy chỉnh qua CORS, cấu hình Access-Control-Expose-Headers cho đúng header; không mở CORS rộng cho mọi origin.
+A header containing a session ID is also a bearer credential. Use HTTPS, do not log the header, restrict CORS origins, and avoid storing tokens in `localStorage` whenever possible. If the frontend needs to read a custom response header over CORS, configure `Access-Control-Expose-Headers` for that specific header; never open CORS broadly to all origins.
 
-Header-based session ID không tự động được trình duyệt gửi như cookie. Điều này có thể giảm một số rủi ro CSRF do browser tự động đính kèm cookie, nhưng không thay thế authorization, kiểm soát CORS hoặc bảo vệ khỏi XSS đánh cắp credential.
+Header-based session IDs are not sent automatically by the browser like cookies. This can reduce certain CSRF risks caused by browsers automatically attaching cookies, but it does not replace authorization, CORS controls, or protection against XSS stealing the credential.
 
-## 10. So sánh cookie và header khi logout
+## 10. Comparing cookies and headers on logout
 
-| Đặc điểm | Cookie resolver | Header resolver |
+| Characteristic | Cookie resolver | Header resolver |
 | --- | --- | --- |
-| Nơi client gửi ID | Cookie request | Header request như x-auth-token |
-| Cách server phát ID | Set-Cookie | Response header |
-| Cách server báo hết hạn | Cookie có Max-Age=0/Expires trong quá khứ | Header được resolver làm rỗng theo implementation |
-| Client cần tự xóa? | Browser xử lý cookie; HttpOnly không cần JavaScript | Ứng dụng client phải xóa giá trị header đã lưu |
-| Phạm vi gửi tự động | Browser tự gửi theo domain/path/SameSite | Client chỉ gửi khi code thêm header |
-| Rủi ro cần chú ý | CSRF, cookie scope và cookie theft | XSS/token theft, CORS và header logging |
+| Where client sends ID | Request cookie | Request header such as `x-auth-token` |
+| How server issues ID | `Set-Cookie` | Response header |
+| How server signals expiration | Cookie with `Max-Age=0`/`Expires` in the past | Header cleared/emptied by resolver per implementation |
+| Client must delete manually? | Browser manages cookies; `HttpOnly` needs no JavaScript | Client application must clear the stored header value |
+| Automatic sending scope | Browser attaches per domain/path/SameSite | Client sends only when code adds the header |
+| Risks to watch | CSRF, cookie scope, and cookie theft | XSS/token theft, CORS, and header logging |
 
-Chọn resolver theo kiến trúc client. Ứng dụng browser truyền thống thường dùng cookie HttpOnly. API client hoặc ứng dụng mobile có thể dùng header resolver nếu có quy trình lưu trữ và thu hồi credential phù hợp.
+Choose the resolver based on client architecture. Traditional browser applications typically use `HttpOnly` cookies. API clients or mobile apps can use a header resolver if they have proper credential storage and revocation workflows.
 
-Không cấu hình cookie resolver và header resolver như hai cơ chế song song nếu chưa có thiết kế rõ. HttpSessionIdResolver là chiến lược xác định session ID; cần một resolver phù hợp và thống nhất trên mọi instance.
+Do not configure a cookie resolver and header resolver as parallel mechanisms without an explicit design. `HttpSessionIdResolver` is the strategy for identifying the session ID; a single consistent resolver is needed across all instances.
 
-## 11. Thu hồi session của thiết bị khác
+## 11. Revoking another device's session
 
-Khi người dùng chọn “Đăng xuất khỏi thiết bị khác”, server cần tìm session thuộc principal đã xác thực rồi xóa các ID tương ứng bằng repository. Cookie hoặc header ở thiết bị khác không thể bị xóa ngay bằng response của thiết bị hiện tại.
+When a user selects "Log out other devices," the server must look up sessions belonging to the authenticated principal and delete the corresponding IDs via the repository. Cookies or headers on other devices cannot be cleared immediately by the current device's response.
 
-Một quy trình quản trị có thể:
+A management workflow can:
 
-1. Lấy principal từ Authentication của người gọi, không tin principal tùy ý từ request.
-2. Kiểm tra người dùng có quyền thu hồi các session thuộc principal đó.
-3. Tra cứu các session theo principal bằng indexed repository nếu implementation hỗ trợ.
-4. Giữ lại ID của session hiện tại nếu nghiệp vụ chỉ muốn đăng xuất các thiết bị khác.
-5. Gọi deleteById() cho các session cần thu hồi.
-6. Ghi audit kết quả bằng mã tương quan, không ghi session ID.
-7. Yêu cầu các thiết bị khác xử lý response 401/unauthorized hoặc tín hiệu session revoked ở request/message tiếp theo.
+1. Obtain the principal from the caller's `Authentication`, never trusting an arbitrary principal from the request.
+2. Verify the user is authorized to revoke sessions belonging to that principal.
+3. Look up sessions by principal using an indexed repository if supported by the implementation.
+4. Keep the current session ID if the business flow only wants to log out other devices.
+5. Call `deleteById()` for the sessions to revoke.
+6. Log an audit record using a correlation ID, without logging session IDs.
+7. Require other devices to handle `401`/unauthorized responses or a session-revoked signal on their next request/message.
 
-Kết quả tra cứu là snapshot. Một phiên mới có thể được tạo đồng thời với thao tác thu hồi. Nếu cần bảo đảm tất cả session cũ và mới đều không thể dùng sau một thời điểm, cần cơ chế thu hồi cấp tài khoản như auth version/session generation, khóa đăng nhập tạm thời hoặc kiểm tra trạng thái tài khoản ở mỗi request.
+The lookup result is a snapshot. A new session could be created concurrently with the revocation operation. If you need to ensure neither old nor new sessions can be used past a point in time, implement an account-level revocation mechanism such as auth version/session generation, temporary login lock, or per-request account status checks.
 
-## 12. Session event và tác vụ phụ trợ
+## 12. Session events and auxiliary tasks
 
-Spring Session có thể phát các sự kiện như SessionDeletedEvent khi session bị xóa và SessionExpiredEvent khi session hết hạn, tùy repository và cấu hình. Ứng dụng có thể lắng nghe để dọn metadata phụ trợ, cập nhật presence hoặc ghi audit.
+Spring Session can publish events such as `SessionDeletedEvent` when a session is deleted and `SessionExpiredEvent` when a session expires, depending on repository and configuration. Applications can listen to them to clean up auxiliary metadata, update presence, or record audits.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -312,61 +312,61 @@ class SessionCleanupListener {
 
     @EventListener
     void onSessionDeleted(SessionDeletedEvent event) {
-        // Dọn dữ liệu phụ trợ theo cách idempotent.
-        // Không ghi session ID hoặc toàn bộ attributes vào log.
+        // Clean up auxiliary data idempotently.
+        // Do not log session ID or full attributes.
     }
 }
 ~~~
 
-Không coi listener event là cơ chế duy nhất để thu hồi quyền. Event có thể phụ thuộc repository, notification và trạng thái kết nối. Request phải kiểm tra session còn hợp lệ ở repository và xác thực/authorization hiện tại. Nếu một tác vụ phụ trợ quan trọng cần bảo đảm bền vững, hãy ghi nó vào hàng đợi hoặc outbox có thể retry.
+Do not treat event listeners as the sole mechanism for access revocation. Events can depend on repository support, notifications, and connection state. Requests must still validate that the session is valid in the repository alongside current authentication/authorization. If an important auxiliary task must execute reliably, persist it to a retryable queue or outbox.
 
-Khi xóa trực tiếp bằng repository, kiểm thử xem implementation phát sự kiện nào và thời điểm nào. Không giả định mọi đường xóa, mọi backend hoặc mọi phiên bản đều phát event giống nhau.
+When deleting directly via the repository, test which events the implementation publishes and when. Do not assume every deletion path, backend, or version publishes identical events.
 
-## 13. Kiểm thử invalidate, repository deletion và identifier cleanup
+## 13. Testing invalidation, repository deletion, and identifier cleanup
 
-Kiểm thử cần xác nhận cả ba lớp: session API, kho dữ liệu và định danh phía client.
+Tests must verify all three layers: session API, data store, and client-side identifier.
 
-| Kịch bản | Thao tác | Kết quả cần xác nhận |
+| Scenario | Action | Expected result |
 | --- | --- | --- |
-| Logout hiện tại | Gọi HttpSession.invalidate() | Session không còn tải được; response hết hạn cookie/header |
-| Không có session | Gọi logout với getSession(false) | Không tạo session mới; response vẫn hoàn tất an toàn |
-| Xóa một attribute | Gọi removeAttribute() | Session vẫn hợp lệ và cookie/header vẫn được giữ |
-| Xóa repository theo ID | Gọi deleteById(id) | Repository không tìm thấy ID đó; client ở thiết bị khác vẫn cần xử lý ID cũ |
-| Cookie path tùy chỉnh | Logout với cookie Path/Domain riêng | Browser xóa đúng cookie đã phát |
-| Header resolver | Logout với x-auth-token | Response báo hết hạn theo resolver; client xóa ID đã lưu |
-| Session đã bị xóa | Gửi lại cookie/header cũ | Server không khôi phục session; yêu cầu xác thực lại |
-| Hai request đồng thời | Một request đang chạy khi admin xóa session | Xác định có nguy cơ request đang chạy lưu lại session hay không |
-| Logout Spring Security | Gửi POST logout | Authentication bị xóa, session invalidate và cookie được xử lý |
-| Nhiều instance | Xóa ở instance A, request sau đến B | B không chấp nhận session đã bị thu hồi |
+| Current logout | Call `HttpSession.invalidate()` | Session can no longer be loaded; response expires cookie/header |
+| No session present | Call logout with `getSession(false)` | No new session is created; response completes safely |
+| Remove one attribute | Call `removeAttribute()` | Session stays valid and cookie/header is retained |
+| Repository delete by ID | Call `deleteById(id)` | Repository cannot find that ID; client on another device still needs to handle old ID |
+| Custom cookie path | Log out with custom `Path`/`Domain` | Browser clears the exact cookie issued |
+| Header resolver | Log out with `x-auth-token` | Response signals expiration per resolver; client deletes stored ID |
+| Deleted session | Resend old cookie/header | Server does not restore session; requires re-authentication |
+| Two concurrent requests | One request running while admin deletes session | Determine whether the in-flight request risks re-saving the session |
+| Spring Security logout | Send `POST` logout | `Authentication` cleared, session invalidated, and cookie handled |
+| Multiple instances | Delete on instance A, next request hits B | B rejects the revoked session |
 
-Với Redis hoặc JDBC, dùng repository test thật hoặc Testcontainers để xác nhận dữ liệu thực sự bị xóa. Mock HttpSession.invalidate() không chứng minh key Redis hoặc bản ghi JDBC đã biến mất.
+With Redis or JDBC, use real repository tests or Testcontainers to confirm data is actually deleted. Mocking `HttpSession.invalidate()` does not prove that the Redis key or JDBC row disappeared.
 
-Khi kiểm thử cookie, kiểm tra header Set-Cookie gồm tên, Path, Domain, Max-Age/Expires, Secure, HttpOnly và SameSite. Khi kiểm thử header resolver, kiểm tra response header và hành vi client xóa ID cũ.
+When testing cookies, inspect the `Set-Cookie` header including name, `Path`, `Domain`, `Max-Age`/`Expires`, `Secure`, `HttpOnly`, and `SameSite`. When testing the header resolver, check the response header and verify client behavior clearing the old ID.
 
-## 14. Lỗi thường gặp
+## 14. Common issues
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Logout xong browser vẫn gửi cookie | Cookie chưa được expire hoặc Path/Domain không khớp | Kiểm tra Set-Cookie và serializer |
-| Cookie đã mất nhưng session vẫn tồn tại | Chỉ xóa cookie, chưa invalidate session | Gọi logout handler/invalidate ở server |
-| deleteById() xong thiết bị khác vẫn gửi ID cũ | Client chưa nhận response xóa định danh | Từ chối session cũ và yêu cầu client xóa khi nhận lỗi |
-| Session xuất hiện lại sau khi admin xóa | Request đang chạy có thể lưu session sau thao tác delete | Dùng generation/revocation check và kiểm thử race |
-| Gọi invalidate gây IllegalStateException | Code tiếp tục truy cập session đã invalid hoặc invalidate lặp | Không dùng session object sau invalidate; kiểm tra getSession(false) |
-| Header ID không bị xóa ở client | Client không xử lý response header rỗng | Cập nhật client logout flow và kiểm tra header resolver |
-| Logout Spring Security không xóa cookie tùy chỉnh | Handler xóa cookie không khớp Path/Domain hoặc resolver đã quản lý riêng | Kiểm tra response và cấu hình một nguồn xóa định danh |
-| Event cleanup không chạy | Repository/configuration không phát event như giả định | Kiểm tra implementation và không phụ thuộc event cho quyền truy cập |
+| Browser keeps sending cookie after logout | Cookie not expired or `Path`/`Domain` mismatch | Inspect `Set-Cookie` and serializer |
+| Cookie is gone but session still exists | Only deleted cookie without invalidating session | Call logout handler/invalidate on server |
+| Other device keeps sending old ID after `deleteById()` | Client has not received an identifier-clearing response | Reject old session and have client clear ID upon error |
+| Session reappears after admin deletion | In-flight request may have saved the session after delete | Use generation/revocation check and test races |
+| Calling `invalidate` throws `IllegalStateException` | Code accesses invalidated session or invalidates twice | Do not use session object after invalidate; check `getSession(false)` |
+| Header ID not cleared on client | Client ignores empty response header | Update client logout flow and verify header resolver |
+| Spring Security logout does not clear custom cookie | Cookie-clearing handler mismatches `Path`/`Domain` or resolver handles it separately | Inspect response and configure a single source for clearing identifiers |
+| Cleanup event does not fire | Repository/configuration does not publish events as assumed | Check implementation and do not depend on events for access control |
 
-## 15. Nguyên tắc triển khai
+## 15. Implementation principles
 
-- Dùng HttpSession.invalidate() hoặc Spring Security logout cho phiên hiện tại.
-- Dùng SessionRepository.deleteById() cho thao tác thu hồi theo ID ở phía server, sau khi xác minh quyền.
-- Phân biệt xóa attribute với invalidate toàn bộ session.
-- Để SessionRepositoryFilter và HttpSessionIdResolver phối hợp lưu/xóa định danh trong response.
-- Với cookie, giữ đúng tên, Path và Domain khi expire.
-- Với header resolver, phát tín hiệu hết hạn và yêu cầu client xóa ID đã lưu.
-- Không giả định xóa repository từ xa có thể xóa cookie trên thiết bị khác ngay lập tức.
-- Xử lý race giữa request đang chạy và thao tác thu hồi; dùng auth version/session generation nếu cần bảo đảm mạnh.
-- Kiểm thử cả session store, response identifier, logout và nhiều instance.
-- Không ghi session ID, cookie hoặc session attributes nhạy cảm vào log.
+- Use `HttpSession.invalidate()` or Spring Security logout for the current session.
+- Use `SessionRepository.deleteById()` for server-side revocation by ID after verifying authorization.
+- Distinguish removing an attribute from invalidating the entire session.
+- Let `SessionRepositoryFilter` and `HttpSessionIdResolver` coordinate saving/clearing identifiers in the response.
+- For cookies, preserve the exact name, `Path`, and `Domain` when expiring.
+- For header resolvers, emit the expiration signal and require clients to clear the stored ID.
+- Never assume remote repository deletion clears cookies on another device immediately.
+- Handle races between in-flight requests and revocation; use auth version/session generation when strong guarantees are required.
+- Test the session store, response identifiers, logout, and multiple instances.
+- Never write session IDs, cookies, or sensitive session attributes to logs.
 
-invalidate() kết thúc phiên qua API HttpSession; deleteById() xóa bản ghi theo ID ở repository; cookie/header cleanup khiến client ngừng gửi định danh cũ. Một quy trình logout hoặc thu hồi đáng tin cậy cần phối hợp cả trạng thái phía server và định danh phía client. Với Spring Session, hãy dùng resolver và filter đúng cách, kiểm thử cookie/header thực tế, đồng thời tính đến request đang chạy và các thiết bị khác trong hệ thống nhiều instance.
+`invalidate()` ends a session via the `HttpSession` API; `deleteById()` removes the record by ID from the repository; cookie/header cleanup stops the client from sending the old identifier. A reliable logout or revocation workflow must coordinate both server-side state and client-side identifiers. With Spring Session, use the resolver and filter properly, test real cookies/headers, and account for in-flight requests and other devices in multi-instance deployments.

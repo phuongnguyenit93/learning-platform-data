@@ -1,60 +1,60 @@
-# `@SendTo`, `ReplyPostProcessor` và chọn đích phản hồi
+# `@SendTo`, `ReplyPostProcessor`, and Choosing the Reply Destination
 
-## 1. Bối cảnh: request/reply trong Spring AMQP
+## 1. Context: Request/Reply in Spring AMQP
 
-Với **Spring AMQP** và **RabbitMQ**, luồng bất đồng bộ thường chỉ cần producer gửi message đến exchange và một `@RabbitListener` xử lý. Tuy nhiên, một số nghiệp vụ còn cần **trả kết quả về cho bên gọi**, chẳng hạn ứng dụng A yêu cầu hệ thống B tra cứu trạng thái đơn hàng và cần biết kết quả trong vài giây. Đây là mẫu **request/reply** (hay RPC qua message broker).
+With **Spring AMQP** and **RabbitMQ**, an asynchronous flow often just needs a producer to send a message to an exchange and a `@RabbitListener` to process it. Some business workflows, however, also need to **return a result to the caller**—for example, Application A asks System B to look up an order status and needs the answer within a few seconds. This is the **request/reply** pattern (or RPC over a message broker).
 
-Trong Spring AMQP:
+In Spring AMQP:
 
-- **Bên gửi** có thể dùng `RabbitTemplate.convertSendAndReceive(...)` để gửi request, chờ response và chuyển đổi payload.
-- **Bên nhận** dùng `@RabbitListener` với phương thức **có giá trị trả về**. Spring AMQP có thể tự chuyển giá trị đó thành reply message và gửi đi.
-- **Đích phản hồi** thường do thuộc tính AMQP `replyTo` trong request quyết định. Khi request không có `replyTo`, có thể đặt đích mặc định bằng **`@SendTo`**.
-- **`ReplyPostProcessor`** cho phép chỉnh sửa reply *sau khi framework đã thiết lập correlation ID*, chẳng hạn sao chép `trace-id` từ request để quan sát xuyên dịch vụ.
+- **The sender** can use `RabbitTemplate.convertSendAndReceive(...)` to send a request, wait for the response, and convert the payload.
+- **The receiver** uses `@RabbitListener` with a method **that returns a value**. Spring AMQP can automatically turn that return value into a reply message and send it.
+- **The reply destination** is normally determined by the AMQP `replyTo` property on the request. When the request omits `replyTo`, a default destination can be specified with **`@SendTo`**.
+- **`ReplyPostProcessor`** lets you modify the reply *after the framework has set the correlation ID*, such as copying a `trace-id` from the request for cross-service observability.
 
-Bài này thuộc chương **Yêu cầu và phản hồi** của module `SPRING_AMQP`: trọng tâm là **ai quyết định nơi nhận reply**, **khi nào `@SendTo` được dùng**, và **cách bổ sung metadata an toàn trước khi phản hồi được gửi**.
+This lesson belongs to the **Request and Reply** chapter of the `SPRING_AMQP` module: the focus is on **who decides where replies go**, **when `@SendTo` is used**, and **how to safely add metadata before the reply is sent**.
 
-> **Phạm vi ví dụ:** Cú pháp API dưới đây dùng Spring AMQP 3.x / Spring Boot 3.x. Khi sử dụng một nhánh major khác, cần đối chiếu package import và cấu hình tương ứng; các nguyên tắc `replyTo`, đích mặc định và correlation vẫn có ý nghĩa.
+> **Example scope:** The API syntax below targets Spring AMQP 3.x / Spring Boot 3.x. When working on another major branch, check the corresponding package imports and configuration; the principles of `replyTo`, default destinations, and correlation remain the same.
 
-## 2. Đường đi của request và reply
+## 2. Request and Reply Path
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng A / RabbitTemplate
+    participant A as Application A / RabbitTemplate
     participant X as Request exchange
     participant Q as Request queue
     participant B as @RabbitListener
     participant R as Reply destination
     A->>X: Publish request (replyTo, correlationId)
-    X->>Q: Route bằng binding
-    Q->>B: Giao request
-    B->>B: Xử lý nghiệp vụ và return value
-    B->>B: Chuyển đổi reply, gắn correlationId
-    B->>B: ReplyPostProcessor bổ sung header
-    B->>R: Publish reply tới replyTo hoặc @SendTo
-    R-->>A: Nhận reply và khớp correlationId
+    X->>Q: Route via binding
+    Q->>B: Deliver request
+    B->>B: Process business logic and return value
+    B->>B: Convert reply, attach correlationId
+    B->>B: ReplyPostProcessor adds headers
+    B->>R: Publish reply to replyTo or @SendTo
+    R-->>A: Receive reply and match correlationId
 ```
 
-Chú ý ba thuộc tính và khái niệm dễ bị nhầm:
+Watch out for these frequently confused properties and concepts:
 
-| Thành phần | Tồn tại ở đâu? | Mục đích |
+| Component | Where Does It Live? | Purpose |
 | --- | --- | --- |
-| `replyTo` / `replyToAddress` | Thuộc tính **request message** | Chỉ ra exchange/routing key hoặc queue mà bên gửi muốn nhận reply |
-| `correlationId` | Thuộc tính message dùng để **ghép cặp request và reply** | Giúp client nhận đúng reply khi có nhiều RPC đồng thời |
-| `@SendTo` | Annotation của **listener** | Xác định **đích phản hồi mặc định** khi request không mang `replyTo` |
-| `ReplyPostProcessor` | Bean được listener tham chiếu hoặc cấu hình trên factory | Điều chỉnh **reply message** trước khi gửi, có thể đọc cả request |
+| `replyTo` / `replyToAddress` | **Request message** property | Specifies the exchange/routing key or queue where the sender expects the reply |
+| `correlationId` | Message property used to **pair requests and replies** | Helps the client match the right reply when multiple RPCs run concurrently |
+| `@SendTo` | **Listener** annotation | Defines the **default reply destination** when a request does not carry `replyTo` |
+| `ReplyPostProcessor` | Bean referenced by the listener or configured on the factory | Modifies the **reply message** before sending, with access to the request as well |
 
-Đích reply và correlation ID giải quyết hai câu hỏi khác nhau: **gửi reply tới đâu?** và **reply này thuộc request nào?**. Routing đúng mà correlation sai vẫn có thể làm lời gọi RPC bị timeout.
+The reply destination and correlation ID answer two separate questions: **where to send the reply?** and **which request does this reply belong to?** Correct routing with the wrong correlation can still cause the RPC call to time out.
 
-## 3. Quy tắc chọn đích phản hồi: `replyTo` ưu tiên hơn `@SendTo`
+## 3. Reply Destination Selection Rule: `replyTo` Takes Precedence Over `@SendTo`
 
-Khi `@RabbitListener` trả về một giá trị không phải `void` (và khác `null`), Spring AMQP sẽ xây dựng reply message rồi chọn địa chỉ gửi:
+When `@RabbitListener` returns a non-`void` (and non-`null`) value, Spring AMQP builds a reply message and chooses where to send it:
 
-1. **Request có `replyTo`**: gửi reply tới địa chỉ đó; `@SendTo` không thay thế địa chỉ do bên gửi cung cấp.
-2. **Request không có `replyTo`, listener có `@SendTo`**: gửi đến địa chỉ được chỉ định bởi `@SendTo`.
-3. **Request không có `replyTo`, listener không có đích mặc định phù hợp**: không có địa chỉ hợp lệ cho việc gửi reply; đây là lỗi thiết kế cần xử lý.
-4. **Listener trả về `void` hoặc `null`**: không tạo response payload thông thường, nên bên đang đợi RPC có thể hết thời gian chờ.
+1. **Request has `replyTo`**: send the reply to that address; `@SendTo` does not override the address supplied by the sender.
+2. **Request has no `replyTo`, listener has `@SendTo`**: send to the address specified by `@SendTo`.
+3. **Request has no `replyTo`, listener has no valid default destination**: there is no valid target to send the reply; this is a design error to resolve.
+4. **Listener returns `void` or `null`**: no normal response payload is produced, so a caller waiting on an RPC may time out.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -67,34 +67,34 @@ public String status(String orderId) {
 }
 ```
 
-| Request | `@SendTo` | Đích thực tế |
+| Request | `@SendTo` | Actual Destination |
 | --- | --- | --- |
-| `replyTo = "order.client.reply.q"` | `order.reply.x/order.status` | Default exchange + routing key `order.client.reply.q` (tức reply queue của client) |
-| `replyTo = "amq.rabbitmq.reply-to"` | `order.reply.x/order.status` | RabbitMQ **direct reply-to** dành cho lời gọi RPC đó |
-| `replyTo` không được đặt | `order.reply.x/order.status` | Exchange `order.reply.x`, routing key `order.status` |
-| `replyTo` không được đặt | Không có `@SendTo` | Không có địa chỉ fallback để gửi reply |
+| `replyTo = "order.client.reply.q"` | `order.reply.x/order.status` | Default exchange + routing key `order.client.reply.q` (i.e., the client's reply queue) |
+| `replyTo = "amq.rabbitmq.reply-to"` | `order.reply.x/order.status` | RabbitMQ **direct reply-to** for that RPC call |
+| `replyTo` is not set | `order.reply.x/order.status` | Exchange `order.reply.x`, routing key `order.status` |
+| `replyTo` is not set | No `@SendTo` | No fallback address to send the reply |
 
-**Điểm cốt lõi:** `@SendTo` là **fallback**, không phải cách ép reply tới một queue cố định bất kể caller muốn gì. `RabbitTemplate.convertSendAndReceive(...)` thường tự thiết lập `replyTo`, nên với lời gọi RPC chuẩn, đích phản hồi do template của caller quyết định.
+**Core point:** `@SendTo` is a **fallback**, not a way to force replies to a fixed queue regardless of what the caller wants. `RabbitTemplate.convertSendAndReceive(...)` normally sets `replyTo` itself, so for standard RPC calls the caller's template determines the reply destination.
 
-### Cú pháp địa chỉ của `@SendTo`
+### `@SendTo` Address Syntax
 
-Spring AMQP diễn giải `@SendTo` theo mẫu **`exchange/routingKey`**:
+Spring AMQP interprets `@SendTo` following the **`exchange/routingKey`** pattern:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| `@SendTo("order.reply.x/order.status")` | Gửi qua `order.reply.x` với routing key `order.status` |
-| `@SendTo("order.reply.q")` | Gửi qua **default exchange** (`""`) đến queue tên `order.reply.q` |
-| `@SendTo("/order.reply.q")` | Tương đương dòng trên |
-| `@SendTo("order.reply.x/")` | Gửi tới exchange `order.reply.x` với routing key rỗng |
-| `@SendTo` | Dùng đích mặc định rỗng; chỉ hữu ích nếu topology và cách sử dụng thực sự hỗ trợ địa chỉ đó |
+| `@SendTo("order.reply.x/order.status")` | Send via `order.reply.x` with routing key `order.status` |
+| `@SendTo("order.reply.q")` | Send via the **default exchange** (`""`) to the queue named `order.reply.q` |
+| `@SendTo("/order.reply.q")` | Equivalent to the row above |
+| `@SendTo("order.reply.x/")` | Send to exchange `order.reply.x` with an empty routing key |
+| `@SendTo` | Uses an empty default destination; only useful if your topology and usage actually support that address |
 
-`@SendTo("order.reply.q")` **không có nghĩa** là exchange tên `order.reply.q`: đây là routing key gửi vào default exchange. Với custom exchange, phải khai báo exchange **và binding tương ứng**. Nếu exchange/routing key không route được tới queue nào, reply có thể không đến client dù phương thức listener đã xử lý thành công.
+`@SendTo("order.reply.q")` **does not mean** an exchange named `order.reply.q`: it is a routing key sent to the default exchange. With a custom exchange, you must declare both the exchange **and the matching binding**. If the exchange/routing key does not route to any queue, the reply will not reach the client even though the listener method succeeded.
 
-## 4. Ví dụ hoàn chỉnh: một fallback reply queue và một client RPC
+## 4. Complete Example: A Fallback Reply Queue and an RPC Client
 
-Ta tạo request exchange, request queue, reply exchange và fallback reply queue. Queue fallback có ích khi producer gửi một request **không đặt `replyTo`** và vẫn muốn ứng dụng nhận xử lý kết quả ở đích đã quy định trước.
+Let us create a request exchange, request queue, reply exchange, and fallback reply queue. The fallback queue is useful when a producer sends a request **without setting `replyTo`** and still wants the application to receive the processed result at a predetermined destination.
 
-### 4.1. Khai báo exchange, queue và binding
+### 4.1. Declaring Exchanges, Queues, and Bindings
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -134,19 +134,19 @@ public class OrderRpcTopology {
 }
 ```
 
-Có hai routing key phục vụ hai mục đích:
+Two routing keys serve two purposes:
 
 ```text
 REQUEST:
 order.request.x --[order.lookup]--> order.request.q --> @RabbitListener
 
-FALLBACK REPLY (khi không có replyTo):
+FALLBACK REPLY (when replyTo is absent):
 @RabbitListener --> order.reply.x --[order.status]--> order.reply.fallback.q
 ```
 
-Đối với request có `replyTo`, reply đi theo địa chỉ do client chỉ định, **không nhất thiết** đi qua `order.reply.x`.
+For requests carrying `replyTo`, the reply goes to the address specified by the client and **does not necessarily** pass through `order.reply.x`.
 
-### 4.2. `@RabbitListener` trả về giá trị và gắn `ReplyPostProcessor`
+### 4.2. `@RabbitListener` Returning a Value and Attaching `ReplyPostProcessor`
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -170,15 +170,15 @@ public class OrderRpcListener {
 }
 ```
 
-- `return "READY:..."` được framework đóng gói thành reply message qua message converter.
-- `@SendTo("order.reply.x/order.status")` cung cấp địa chỉ mặc định.
-- `replyPostProcessor = "orderReplyPostProcessor"` tham chiếu tên bean Spring sẽ khai báo bên dưới.
-- Không cần gọi `RabbitTemplate.convertAndSend(...)` trong phương thức để tạo reply thông thường; listener adapter thực hiện sau khi phương thức trả về.
-- Một exception ném ra từ phương thức **không mặc định trở thành success reply**. Cách trả lỗi cho caller cần được thiết kế riêng (ví dụ error handler hoặc cấu trúc response có trường trạng thái).
+- `return "READY:..."` is wrapped by the framework into a reply message via the message converter.
+- `@SendTo("order.reply.x/order.status")` provides the default destination.
+- `replyPostProcessor = "orderReplyPostProcessor"` references the Spring bean name declared below.
+- You do not need to call `RabbitTemplate.convertAndSend(...)` inside the method to send a standard reply; the listener adapter handles it after the method returns.
+- An exception thrown from the method **does not become a success reply by default**. Returning errors to the caller must be designed explicitly (e.g., an error handler or a response structure with a status field).
 
-### 4.3. `ReplyPostProcessor` bổ sung header trên phản hồi
+### 4.3. `ReplyPostProcessor` Adding Headers to the Reply
 
-Ở Spring AMQP 3.x, `ReplyPostProcessor` nằm trong package `org.springframework.amqp.rabbit.listener.adapter` và nhận **hai message**: request, reply.
+In Spring AMQP 3.x, `ReplyPostProcessor` lives in `org.springframework.amqp.rabbit.listener.adapter` and receives **two messages**: request and reply.
 
 ```java
 import org.springframework.amqp.rabbit.listener.adapter.ReplyPostProcessor;
@@ -201,20 +201,20 @@ public class OrderReplyConfig {
             reply.getMessageProperties()
                     .setHeader("handled-by", "order-rpc-service");
 
-            // Giữ nguyên correlationId đã được framework thiết lập.
+            // Preserve the correlationId already set by the framework.
             return reply;
         };
     }
 }
 ```
 
-`ReplyPostProcessor` được gọi **sau khi Spring AMQP thiết lập correlation ID của reply** tương ứng với request. Vì thế ta có thể thêm `trace-id`, `handled-by` hoặc các header nghiệp vụ mà không phá hỏng cơ chế ghép cặp. Đặc biệt, **không tự sinh correlation ID mới trên reply**: caller đang đợi ID của chính request.
+`ReplyPostProcessor` is invoked **after Spring AMQP has set the reply's correlation ID** matching the request. You can therefore add `trace-id`, `handled-by`, or business headers without breaking correlation. In particular, **never generate a new correlation ID on the reply**: the caller is waiting on the request's ID.
 
-Interface này có kiểu hàm tương đương `BiFunction<Message, Message, Message>`; processor có thể trả về message đã sửa hoặc một reply message mới. Nếu tạo message mới, phải bảo toàn payload, headers cần thiết và `correlationId`. Không sao chép toàn bộ request headers tùy tiện vì có những header chỉ dành cho request hoặc mang thông tin không nên trả ra ngoài.
+This functional interface has a signature equivalent to `BiFunction<Message, Message, Message>`; the processor can return the modified message or a brand-new reply message. If creating a new message, preserve the payload, required headers, and `correlationId`. Do not blindly copy all request headers, as some headers are request-specific or carry information that should not be returned outward.
 
-### 4.4. Client sử dụng `RabbitTemplate.convertSendAndReceive(...)`
+### 4.4. Client Using `RabbitTemplate.convertSendAndReceive(...)`
 
-`spring-boot-starter-amqp` thường cung cấp bean `RabbitTemplate` có thể inject vào service.
+`spring-boot-starter-amqp` normally provides a `RabbitTemplate` bean that can be injected into services.
 
 ```java
 import java.util.UUID;
@@ -253,43 +253,43 @@ public class OrderRpcClient {
 }
 ```
 
-Luồng này dùng `RabbitTemplate` để đặt `replyTo`, quản lý việc nhận reply và khớp correlation cho lời gọi đang đợi. Trên RabbitMQ hỗ trợ **direct reply-to**, Spring AMQP có thể dùng địa chỉ dạng `amq.rabbitmq.reply-to`; không cần tự khai báo một queue trả lời cố định trong ví dụ client trên.
+This flow uses `RabbitTemplate` to populate `replyTo`, manage reply reception, and match correlation for the waiting call. On RabbitMQ brokers supporting **direct reply-to**, Spring AMQP can use an `amq.rabbitmq.reply-to` address; no fixed reply queue needs to be declared in the client example above.
 
-Nếu dùng message converter mặc định cho `String`, response sẽ là chuỗi `"READY:<orderId>"`. Nếu dùng DTO Java phức tạp, cần cấu hình converter tương ứng ở cả bên gửi và bên nhận, ví dụ JSON converter.
+With the default message converter for `String`, the response will be the string `"READY:<orderId>"`. When using complex Java DTOs, configure matching converters on both sender and receiver, such as a JSON converter.
 
-### 4.5. Quan sát fallback thực tế
+### 4.5. Observing the Fallback in Practice
 
-Khi muốn thử đường `@SendTo`, ta phải gửi một message **không có `replyTo`**. Gọi `convertAndSend(...)` thay cho `convertSendAndReceive(...)`:
+To exercise the `@SendTo` path, send a message **without `replyTo`**. Call `convertAndSend(...)` instead of `convertSendAndReceive(...)`:
 
 ```java
-// Gửi request một chiều, KHÔNG tự thiết lập replyTo.
+// Send a one-way request WITHOUT setting replyTo.
 rabbitTemplate.convertAndSend(
         "order.request.x", "order.lookup", "ORD-42");
 
-// Chỉ dùng để minh họa khi chạy tuần tự, một client, không tranh chấp queue.
+// Illustrative only for sequential execution, single client, no queue contention.
 Object reply = rabbitTemplate.receiveAndConvert(
         "order.reply.fallback.q", 5_000L);
-System.out.println(reply); // READY:ORD-42 nếu reply đến trong 5 giây
+System.out.println(reply); // READY:ORD-42 if reply arrives within 5 seconds
 ```
 
-Message này có thể đến fallback reply queue do listener đã khai báo `@SendTo("order.reply.x/order.status")`. Trên hệ thống có nhiều client đồng thời, **không** dùng một queue chung rồi gọi `receiveAndConvert` như trên để ghép request và reply. Cần thiết kế consumer cho reply queue cùng correlation ID hoặc dùng RPC API của `RabbitTemplate`, vốn hỗ trợ quản lý tương quan.
+This message can arrive at the fallback reply queue because the listener declared `@SendTo("order.reply.x/order.status")`. In a system with multiple concurrent clients, **do not** share a single queue and call `receiveAndConvert` as above to pair requests and replies. Instead, design a reply-queue consumer with correlation IDs or use `RabbitTemplate`'s RPC APIs, which handle correlation for you.
 
-## 5. `@SendTo` tĩnh và `@SendTo` động
+## 5. Static `@SendTo` and Dynamic `@SendTo`
 
-`@SendTo` có ba cách khai báo hữu ích:
+`@SendTo` offers three useful declaration styles:
 
-| Cách chọn | Ví dụ | Khi nào đánh giá |
+| Option | Example | When Evaluated |
 | --- | --- | --- |
-| Giá trị tĩnh | `@SendTo("order.reply.x/order.status")` | Mọi request thiếu `replyTo` dùng một đích cố định |
-| Property/SpEL lúc khởi tạo | `@SendTo("${orders.reply.address}")` hoặc `@SendTo("#{replyAddressBean}")` | Đích thay đổi theo môi trường triển khai nhưng cố định trong quá trình chạy |
-| Runtime SpEL | `@SendTo("!{'order.reply.x/' + result.replyRoutingKey}")` | Chọn đích theo nội dung request hoặc kết quả xử lý, chỉ khi request không có `replyTo` |
+| Static value | `@SendTo("order.reply.x/order.status")` | Every request lacking `replyTo` uses one fixed destination |
+| Property/SpEL at startup | `@SendTo("${orders.reply.address}")` or `@SendTo("#{replyAddressBean}")` | Destination varies by deployment environment but stays constant at runtime |
+| Runtime SpEL | `@SendTo("!{'order.reply.x/' + result.replyRoutingKey}")` | Chooses destination from request content or processing result, only when request lacks `replyTo` |
 
-Khác biệt lớn nằm ở **thời điểm đánh giá biểu thức**:
+The major difference is **when the expression is evaluated**:
 
-- **`#{...}`** được đánh giá **một lần khi khởi tạo bean/listener**.
-- **`!{...}`** được đánh giá **mỗi lần xử lý message**, với các thuộc tính `request`, `source` và `result` trong ngữ cảnh SpEL.
+- **`#{...}`** is evaluated **once when the bean/listener is initialized**.
+- **`!{...}`** is evaluated **on every message processed**, with `request`, `source`, and `result` available in the SpEL context.
 
-Ví dụ minh họa chọn fallback reply key theo kết quả xử lý:
+Example illustrating choosing a fallback reply routing key from the processing result:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -298,35 +298,35 @@ import org.springframework.messaging.handler.annotation.SendTo;
 @RabbitListener(queues = "order.request.q")
 @SendTo("!{'order.reply.x/' + result.replyRoutingKey}")
 public RoutedOrderReply routeOrder(String orderId) {
-    // Trả về DTO có getter getReplyRoutingKey() và getStatus().
+    // Returns a DTO with getters getReplyRoutingKey() and getStatus().
     return findStatusAndRoute(orderId);
 }
 ```
 
-`RoutedOrderReply` là DTO minh họa; `findStatusAndRoute(...)` là hàm nghiệp vụ tự triển khai, không phải API của Spring AMQP. Ví dụ trên cần một message converter xử lý DTO và các binding tương ứng với `replyRoutingKey`. Không đặt thêm một listener cùng đọc `order.request.q` với listener ở mục 4 nếu muốn kiểm tra riêng từng trường hợp, vì các consumer sẽ cạnh tranh message.
+`RoutedOrderReply` is an illustrative DTO; `findStatusAndRoute(...)` is custom business code, not a Spring AMQP API. The example above requires a message converter that handles the DTO and bindings matching `replyRoutingKey`. Do not leave another listener reading from `order.request.q` alongside the listener in Section 4 if testing cases individually, because consumers will compete for messages.
 
-**Đặc biệt:** Runtime SpEL của `@SendTo` cũng chỉ làm nhiệm vụ chọn **đích mặc định**. Nếu request đã mang `replyTo`, hãy ưu tiên quy tắc `replyTo` của request. Vì routing key có thể lấy từ dữ liệu nghiệp vụ, phải kiểm soát/giới hạn các giá trị hợp lệ và đảm bảo binding đã tồn tại.
+**Note:** Runtime SpEL on `@SendTo` still only chooses the **default destination**. If a request already carries `replyTo`, the request's `replyTo` rule takes precedence. Because routing keys may come from business data, validate/restrict allowed values and verify bindings exist.
 
-## 6. `ReplyPostProcessor` khác gì `MessagePostProcessor`?
+## 6. How Does `ReplyPostProcessor` Differ from `MessagePostProcessor`?
 
-Hai interface đều sửa đổi message nhưng **không có cùng phạm vi và chữ ký**:
+Both interfaces modify messages, but **they do not share the same scope or signature**:
 
-| Tiêu chí | `ReplyPostProcessor` | `MessagePostProcessor` |
+| Criterion | `ReplyPostProcessor` | `MessagePostProcessor` |
 | --- | --- | --- |
-| Mục đích thường gặp | Chỉnh reply dựa trên **request và reply** | Chỉnh một message trước/sau một giai đoạn gửi, nhận hay chuyển đổi |
-| Đầu vào | `(request, reply)` | `(message)` |
-| Điểm dùng ví dụ | `@RabbitListener(replyPostProcessor = "...")` | `RabbitTemplate.convertAndSend(..., postProcessor)` hoặc factory reply processor |
-| Ví dụ | Copy `trace-id` request sang reply | Thêm header trước khi gửi request |
-| Correlation | Gọi sau khi framework thiết lập reply correlation ID | Thời điểm phụ thuộc điểm hook cấu hình |
+| Typical purpose | Modify the reply based on **both request and reply** | Modify a single message before/after a send, receive, or conversion step |
+| Inputs | `(request, reply)` | `(message)` |
+| Example usage site | `@RabbitListener(replyPostProcessor = "...")` | `RabbitTemplate.convertAndSend(..., postProcessor)` or factory reply processor |
+| Example | Copy `trace-id` from request to reply | Add a header before sending a request |
+| Correlation | Invoked after the framework sets the reply correlation ID | Timing depends on which hook is configured |
 
-Nếu chỉ cần thay đổi một reply message mà **không cần truy cập request**, có thể cân nhắc hook `beforeSendReplyMessagePostProcessors` của listener container factory. Ngược lại, `ReplyPostProcessor` cung cấp trực tiếp cả request lẫn response, nên rõ ràng hơn khi phải echo header có chọn lọc. Các hook khác nhau có thứ tự xử lý và ngữ cảnh khác nhau, không nên coi là hoàn toàn thay thế lẫn nhau.
+If you only need to modify a reply message **without accessing the request**, consider the `beforeSendReplyMessagePostProcessors` hook on the listener container factory. Conversely, `ReplyPostProcessor` directly provides both request and response, making it clearer when selectively echoing headers. Different hooks have different execution orders and contexts and should not be treated as completely interchangeable.
 
-### Cấu hình `ReplyPostProcessor` dùng chung từ container factory
+### Configuring a Shared `ReplyPostProcessor` on the Container Factory
 
-Từ Spring AMQP **3.0**, có thể đăng ký một provider để tạo processor theo `listener id`:
+Since Spring AMQP **3.0**, you can register a provider that supplies a processor per `listener id`:
 
 ```java
-// Bên trong cấu hình SimpleRabbitListenerContainerFactory:
+// Inside SimpleRabbitListenerContainerFactory configuration:
 factory.setReplyPostProcessorProvider(listenerId -> (request, reply) -> {
     reply.getMessageProperties().setHeader(
             "processed-by-listener", listenerId);
@@ -334,96 +334,96 @@ factory.setReplyPostProcessorProvider(listenerId -> (request, reply) -> {
 });
 ```
 
-Thiết lập `replyPostProcessor` **ngay tại annotation của listener có độ ưu tiên cao hơn** provider chung trên factory. Vì thế, với `OrderRpcListener` ở phần trước, bean `orderReplyPostProcessor` được chỉ định trực tiếp là processor áp dụng cho listener đó. Không dựa vào việc cả hai processor tự động chạy nối tiếp nếu chưa cấu hình việc kết hợp rõ ràng.
+Setting `replyPostProcessor` **directly on the listener annotation takes precedence over** the shared factory provider. Thus, in `OrderRpcListener` above, the `orderReplyPostProcessor` bean is explicitly chosen as the processor for that listener. Do not rely on both processors chaining automatically unless you explicitly compose them.
 
-Khi chọn cách cấu hình, xét phạm vi: một listener có chính sách header riêng thì tham chiếu bean tại annotation; một nhóm listener cần cùng chính sách thì cấu hình ở factory có thể thuận tiện hơn.
+When choosing where to configure, consider scope: a listener with custom header rules references a bean on the annotation; a group of listeners sharing one policy is often cleaner to configure on the factory.
 
-## 7. Correlation, timeout và độ tin cậy của response
+## 7. Correlation, Timeouts, and Response Reliability
 
-### Correlation ID không phải trace ID
+### Correlation ID Is Not Trace ID
 
-- **Correlation ID** trả lời câu hỏi: *response này khớp với request RPC nào?*. Với `RabbitTemplate`, framework có thể tạo và quản lý ID để ghép cặp, đặc biệt khi các request đồng thời dùng cùng kết nối.
-- **Trace ID** trả lời câu hỏi: *giao dịch này đi qua những service nào?*. Ứng dụng có thể đưa trace ID vào header riêng để log, metric và tracing.
+- **Correlation ID** answers: *which RPC request does this response match?* With `RabbitTemplate`, the framework creates and manages IDs for pairing, especially when concurrent requests share a connection.
+- **Trace ID** answers: *which services did this transaction pass through?* Applications can place a trace ID in a dedicated header for logs, metrics, and tracing.
 
-Trong `ReplyPostProcessor`, copy trace ID một cách có kiểm soát; giữ nguyên correlation ID do framework thiết lập. Không dùng chung một giá trị ngẫu nhiên cho mọi request; không cho một processor thay đổi correlation ID mà không hiểu cơ chế ghép cặp.
+In `ReplyPostProcessor`, copy the trace ID deliberately; preserve the framework-assigned correlation ID. Never share one arbitrary value across all requests; never let a processor alter the correlation ID without understanding the matching logic.
 
-### Timeout không đồng nghĩa với lỗi xử lý ở server
+### A Timeout Does Not Mean a Server-Side Processing Error
 
-Mặc định các lời gọi `sendAndReceive`/`convertSendAndReceive` có thời gian chờ hữu hạn (thường 5 giây; có thể cấu hình `RabbitTemplate.replyTimeout`). Khi hết hạn, lời gọi đồng bộ có thể trả về `null`.
+By default, `sendAndReceive`/`convertSendAndReceive` calls have a finite wait time (typically 5 seconds; configurable via `RabbitTemplate.replyTimeout`). On expiration, the synchronous call may return `null`.
 
-Timeout có thể xảy ra vì:
+Timeouts can occur because:
 
-1. Request không được route tới request queue.
-2. Consumer xử lý chậm hoặc bận.
-3. Consumer exception và không gửi reply.
-4. Reply bị gửi tới exchange/routing key không có queue nhận.
-5. Reply đã gửi nhưng đến trễ, hoặc kết nối/client gặp sự cố.
+1. The request was not routed to the request queue.
+2. The consumer is slow or busy.
+3. The consumer threw an exception and sent no reply.
+4. The reply was sent to an exchange/routing key with no bound queue.
+5. The reply was sent but arrived late, or the connection/client hit an error.
 
-Không suy luận rằng *server chưa làm gì* chỉ từ `null`/timeout. Nếu caller retry toàn bộ RPC, server có thể xử lý nghiệp vụ nhiều lần. Cần thiết kế **idempotency** dựa trên khóa nghiệp vụ/request ID, nhất là với các hành động thay đổi dữ liệu như thanh toán hoặc tạo đơn hàng.
+Do not infer that *the server did nothing* solely from `null`/timeout. If the caller retries the entire RPC, the server may run the business logic multiple times. Design **idempotency** keyed by a business key/request ID, especially for state-changing operations like payments or order creation.
 
-### Direct reply-to, queue cố định và exchange tùy biến
+### Direct Reply-To, Fixed Queues, and Custom Exchanges
 
-| Cách nhận reply | Phù hợp | Lưu ý |
+| Reply Reception Mode | Suitable For | Caveats |
 | --- | --- | --- |
-| `RabbitTemplate.convertSendAndReceive` + direct reply-to | RPC ngắn, cùng kết nối client đang đợi | RabbitTemplate tự quản lý reply address/correlation; timeout phải được xử lý |
-| Reply queue riêng cho mỗi ứng dụng/client | Client cần consumer reply độc lập hoặc cấu hình phức tạp | Quản lý queue, listener nhận reply và correlation; không để nhiều client tranh chấp một reply queue |
-| Fallback `@SendTo` tới queue chung | Luồng không có `replyTo`, phản hồi theo kênh định trước | Cần thiết kế cách tiêu thụ phản hồi và ghép request–reply ngoài RPC API |
-| Runtime SpEL chọn reply exchange/routing key | Định tuyến phản hồi theo nhánh nghiệp vụ | Kiểm soát route, binding, tính hợp lệ dữ liệu và bảo mật |
+| `RabbitTemplate.convertSendAndReceive` + direct reply-to | Short RPCs on the same waiting client connection | `RabbitTemplate` manages reply address/correlation; timeouts must be handled |
+| Dedicated reply queue per application/client | Clients needing independent reply consumers or complex setups | Manage queues, reply listener, and correlation; never let multiple clients contend on one reply queue |
+| Fallback `@SendTo` to a shared queue | Flows without `replyTo`, replying over a predefined channel | Must design reply consumption and request–reply pairing outside the RPC API |
+| Runtime SpEL choosing reply exchange/routing key | Routing replies by business branch | Control routes, bindings, data validity, and security |
 
-Direct reply-to là một cơ chế hiệu quả cho RPC nhưng không phải kho lưu trữ reply bền vững chờ client ngoại tuyến. Nếu yêu cầu phản hồi phải lưu lâu hoặc có thể xử lý sau khi client ngắt kết nối, nên dùng một reply queue bền vững/luồng sự kiện riêng với chiến lược tiêu thụ và theo dõi phù hợp.
+Direct reply-to is efficient for RPC, not a durable reply store waiting for offline clients. If responses must persist long-term or be processed after a client disconnects, use a durable reply queue/dedicated event stream with an appropriate consumption and tracking strategy.
 
-## 8. Kiểm tra bằng hai kịch bản
+## 8. Verifying with Two Scenarios
 
-Với topology, listener và client ở mục 4, có thể chạy RabbitMQ (cùng management plugin nếu muốn theo dõi UI) rồi kiểm tra:
+Using the topology, listener, and client from Section 4, run RabbitMQ (with the management plugin if you want to inspect the UI) and test:
 
-**Kịch bản A — request có `replyTo` (RPC thông thường):**
+**Scenario A — Request with `replyTo` (standard RPC):**
 
-1. Gọi `orderRpcClient.lookup("ORD-42")`.
-2. `RabbitTemplate` publish tới `order.request.x` với routing key `order.lookup`, kèm `replyTo` của nó.
-3. `OrderRpcListener` trả về `"READY:ORD-42"`, framework tạo reply và thiết lập correlation.
-4. `orderReplyPostProcessor` chép `trace-id` sang reply.
-5. Reply quay lại địa chỉ từ `replyTo`; `RabbitTemplate` trả chuỗi `"READY:ORD-42"`. Queue `order.reply.fallback.q` **không** nhận reply này.
+1. Call `orderRpcClient.lookup("ORD-42")`.
+2. `RabbitTemplate` publishes to `order.request.x` with routing key `order.lookup`, attaching its `replyTo`.
+3. `OrderRpcListener` returns `"READY:ORD-42"`, and the framework builds the reply and sets correlation.
+4. `orderReplyPostProcessor` copies `trace-id` onto the reply.
+5. The reply returns to the `replyTo` address; `RabbitTemplate` returns `"READY:ORD-42"`. The `order.reply.fallback.q` queue does **not** receive this reply.
 
-**Kịch bản B — request không có `replyTo`:**
+**Scenario B — Request without `replyTo`:**
 
-1. Gọi `rabbitTemplate.convertAndSend("order.request.x", "order.lookup", "ORD-43")`.
-2. Listener xử lý, áp dụng `@SendTo("order.reply.x/order.status")`.
-3. Message xuất hiện trong `order.reply.fallback.q` thông qua binding của `order.reply.x`.
-4. Đọc queue trong RabbitMQ Management UI hoặc `receiveAndConvert(...)` để xác nhận payload là `"READY:ORD-43"`.
+1. Call `rabbitTemplate.convertAndSend("order.request.x", "order.lookup", "ORD-43")`.
+2. The listener processes it and applies `@SendTo("order.reply.x/order.status")`.
+3. The message appears in `order.reply.fallback.q` via the binding on `order.reply.x`.
+4. Read the queue in the RabbitMQ Management UI or via `receiveAndConvert(...)` to confirm the payload is `"READY:ORD-43"`.
 
-Có thể thử thêm việc sửa `@SendTo` thành routing key chưa được bind để nhận biết lỗi định tuyến, sau đó khôi phục cấu hình hợp lệ. Với hệ thống thực, bổ sung publisher returns/confirms và quan sát những reply không định tuyến được; việc method return thành công **không đủ** để kết luận caller đã nhận kết quả.
+You can also temporarily change `@SendTo` to an unbound routing key to observe routing failures, then restore the valid configuration. In production systems, add publisher returns/confirms and monitor unroutable replies; a method returning cleanly is **not enough** to conclude the caller received the result.
 
-### Checklist chẩn đoán
+### Diagnostic Checklist
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Causes to Check | How to Verify |
 | --- | --- | --- |
-| `convertSendAndReceive(...)` trả `null` | Hết timeout, consumer lỗi, reply gửi sai nơi | Kiểm tra request queue, listener logs, địa chỉ `replyTo`, routing và timeout |
-| Fallback reply queue rỗng trong lời gọi RPC | RPC có `replyTo`, nên `@SendTo` không được dùng | Kiểm tra `replyTo` trên request; đây là hành vi dự kiến |
-| Fallback không nhận dù request không có `replyTo` | Exchange/routing key không bind tới queue | Kiểm tra `order.reply.x` → `order.status` → `order.reply.fallback.q` |
-| Header trace không xuất hiện | Chưa gắn header trên request, sai tên bean processor | Kiểm tra `replyPostProcessor` và giá trị `trace-id` của request |
-| Reply không ghép được với request | Correlation ID bị ghi đè hoặc quản lý reply queue sai | Không sửa correlation ID trong processor; kiểm tra cấu hình client |
-| Reply có dữ liệu nhưng giải mã lỗi | Bên gửi/bên nhận dùng converter hoặc kiểu DTO khác nhau | Cấu hình message converter tương thích ở hai đầu |
-| Hệ thống chậm khi lượng RPC tăng | Quá nhiều thread đợi, queue backlog, dependency chậm | Đo latency, độ sâu queue, timeout, concurrency và cân nhắc luồng phản hồi bất đồng bộ |
+| `convertSendAndReceive(...)` returns `null` | Timeout expired, consumer error, reply sent elsewhere | Check request queue, listener logs, `replyTo` address, routing, and timeout |
+| Fallback reply queue is empty during RPC calls | RPC carries `replyTo`, so `@SendTo` is unused | Inspect `replyTo` on the request; this is expected behavior |
+| Fallback receives nothing even without `replyTo` | Exchange/routing key not bound to queue | Verify `order.reply.x` → `order.status` → `order.reply.fallback.q` |
+| Trace header missing | Header not set on request, wrong processor bean name | Check `replyPostProcessor` and the request's `trace-id` value |
+| Reply fails to correlate with request | Correlation ID overwritten or misconfigured reply queue | Never alter correlation ID in the processor; check client config |
+| Reply has data but deserialization fails | Sender and receiver use different converters or DTO types | Configure compatible message converters on both ends |
+| System slows down as RPC volume grows | Too many waiting threads, queue backlog, slow dependencies | Measure latency, queue depth, timeouts, concurrency, and consider async reply flows |
 
-## 9. Khi nào nên dùng request/reply?
+## 9. When Should You Use Request/Reply?
 
-Request/reply hợp lý khi người gọi thực sự cần kết quả sớm để tiếp tục, như tra cứu số dư khả dụng hoặc đánh giá điều kiện đặt hàng. Tuy nhiên, một lời gọi RPC qua broker vẫn khiến caller **phải chờ**; nó không tự biến ứng dụng thành phi đồng bộ từ đầu đến cuối.
+Request/reply makes sense when the caller genuinely needs a quick result to proceed, such as checking available balance or validating order eligibility. Nevertheless, an RPC over a broker still makes the caller **wait**; it does not automatically make an application asynchronous end to end.
 
-Với công việc chạy nhiều phút, fan-out đến nhiều dịch vụ hoặc nghiệp vụ cần giữ được trạng thái khi caller ngoại tuyến, thường phù hợp hơn với **event-driven workflow** hoặc một yêu cầu bất đồng bộ kèm ID và thông báo kết quả sau. Khi dùng request/reply, cần đặt timeout rõ ràng, xác định cách xử lý reply trễ, giới hạn concurrency và giữ nghiệp vụ idempotent.
+For tasks lasting minutes, fan-out across multiple services, or workflows that must retain state while the caller is offline, an **event-driven workflow** or an asynchronous request with an ID and later result notification is usually a better fit. When using request/reply, set clear timeouts, define late-reply handling, bound concurrency, and keep operations idempotent.
 
-## 10. Câu hỏi tự luyện
+## 10. Practice Questions
 
-1. Một `@RabbitListener` có `@SendTo("order.reply.x/order.status")`, nhưng request đặt `replyTo = "client.reply.q"`. Reply sẽ đi đâu, vì sao?
-2. `@SendTo("abc")` và `@SendTo("abc/key")` khác nhau thế nào về exchange và routing key?
-3. `ReplyPostProcessor` nhận những đầu vào nào? Vì sao processor không nên tự tạo correlation ID mới?
-4. Vì sao `RabbitTemplate.convertSendAndReceive(...)` thường không làm message xuất hiện trong queue fallback mà `@SendTo` khai báo?
-5. Phân biệt thời điểm đánh giá `#{...}` và `!{...}` trong `@SendTo`. Runtime SpEL có thể đọc những đối tượng nào?
-6. Khi RPC timeout, có thể khẳng định xử lý nghiệp vụ ở server chưa chạy không? Cần thiết kế retry và idempotency ra sao?
-7. Hãy sửa ví dụ để fallback reply theo routing key `order.status.eu` hoặc `order.status.apac` và tạo binding cho hai queue tương ứng; cần giới hạn dữ liệu điều khiển routing như thế nào?
+1. A `@RabbitListener` has `@SendTo("order.reply.x/order.status")`, while the request sets `replyTo = "client.reply.q"`. Where will the reply go, and why?
+2. How do `@SendTo("abc")` and `@SendTo("abc/key")` differ in exchange and routing key?
+3. What inputs does `ReplyPostProcessor` receive? Why should a processor not generate a new correlation ID?
+4. Why does `RabbitTemplate.convertSendAndReceive(...)` normally not cause messages to appear in the fallback queue declared by `@SendTo`?
+5. Distinguish when `#{...}` and `!{...}` are evaluated in `@SendTo`. Which objects can runtime SpEL access?
+6. When an RPC times out, can you assume the server-side business logic has not run? How should retries and idempotency be designed?
+7. Modify the example to send fallback replies using routing keys `order.status.eu` or `order.status.apac` and bind two corresponding queues; how should data driving routing be constrained?
 
-**Ghi nhớ:** `@RabbitListener` trả giá trị để Spring AMQP tự xây dựng phản hồi; **`replyTo` từ request quyết định đích trước**, **`@SendTo` chỉ chọn đích mặc định**, còn **`ReplyPostProcessor` chỉnh metadata của reply sau khi correlation đã được framework thiết lập**. Kiểm tra đủ cả routing, correlation và timeout mới có thể đánh giá một luồng RPC hoạt động đúng.
+**Remember:** `@RabbitListener` returns a value so Spring AMQP can build a reply automatically; **`replyTo` on the request determines the destination first**, **`@SendTo` only selects a default destination**, and **`ReplyPostProcessor` adjusts reply metadata after correlation has been set by the framework**. Only by verifying routing, correlation, and timeouts together can you confirm an RPC flow works reliably.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@SendTo`, lựa chọn đích, SpEL, `ReplyPostProcessor`.
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate`, direct reply-to, correlation và timeout.
+- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@SendTo`, destination selection, SpEL, and `ReplyPostProcessor`.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate`, direct reply-to, correlation, and timeouts.

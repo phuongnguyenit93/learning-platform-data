@@ -1,17 +1,17 @@
-# Thay đổi của lệnh completion tích hợp khi chuyển sang 4.x
+# Changes to the Built-In completion Command When Upgrading to 4.x
 
-Khi nâng Spring Shell từ 3.x lên 4.x, lệnh tích hợp `completion` bị loại bỏ. Trong Spring Shell 3.1.3, người dùng có thể chạy `completion bash` để tạo script hỗ trợ hoàn thành lệnh ở Bash. Từ Spring Shell 4, framework không còn cung cấp lệnh tạo script này; việc cấu hình hoàn thành cho Bash, Zsh hoặc shell hệ điều hành khác do ứng dụng và người triển khai tự quản lý.
+When upgrading Spring Shell from 3.x to 4.x, the built-in `completion` command is removed. In Spring Shell 3.1.3, users could run `completion bash` to generate a script supporting command completion in Bash. Starting in Spring Shell 4, the framework no longer provides a command to generate this script; configuring completion for Bash, Zsh, or other OS shells is managed by the application and deployer.
 
-Điều này không có nghĩa Spring Shell 4 mất hoàn thành bằng phím Tab trong phiên shell tương tác. Hai chức năng cần được phân biệt:
+This does not mean Spring Shell 4 loses Tab completion inside an interactive shell session. Two features must be distinguished:
 
-- **Hoàn thành trong Spring Shell:** người dùng nhấn Tab tại prompt đang chạy để gợi ý command, option và giá trị. Chức năng này vẫn có trong JLine-based shell.
-- **Hoàn thành ở shell hệ điều hành:** Bash hoặc Zsh gợi ý tên executable, command và option ngay tại prompt của hệ điều hành trước khi ứng dụng Spring Shell chạy. Lệnh tích hợp `completion` của 3.x từng hỗ trợ tạo script cho mục đích này; lệnh đó đã bị xóa trong 4.x.
+- **Completion inside Spring Shell:** the user presses Tab at the running prompt to get suggestions for commands, options, and values. This capability remains in the JLine-based shell.
+- **Completion in the OS shell:** Bash or Zsh suggests executable names, commands, and options directly at the OS prompt before the Spring Shell application runs. The 3.x built-in `completion` command previously helped generate scripts for this purpose; that command was removed in 4.x.
 
-## 1. Lệnh completion trong Spring Shell 3.x
+## 1. The completion Command in Spring Shell 3.x
 
-Spring Shell 3.1.3 liệt kê `completion bash` trong nhóm Built-In Commands. Mô tả của lệnh là tạo script hoàn thành cho Bash. Phần tài liệu command-line completion cũng nêu Bash là shell hệ điều hành được hỗ trợ trong phiên bản này.
+Spring Shell 3.1.3 lists `completion bash` under Built-In Commands. Its description is generating a completion script for Bash. The command-line completion documentation also specifies Bash as the supported OS shell in that version.
 
-Khi chạy ứng dụng Spring Shell 3.1.x, có thể xem trợ giúp:
+When running a Spring Shell 3.1.x application, you can view help:
 
 ```text
 shell:>help
@@ -23,78 +23,78 @@ Built-In Commands
     ...
 ```
 
-Lệnh `completion bash` xuất nội dung script để Bash sử dụng. Có thể lưu kết quả vào file:
+The `completion bash` command outputs script content for Bash to consume. You can save the output to a file:
 
 ```bash
 java -jar inventory-shell.jar completion bash > inventory-shell-completion.bash
 ```
 
-Sau đó nạp script trong phiên Bash:
+Then source the script in a Bash session:
 
 ```bash
 source ./inventory-shell-completion.bash
 ```
 
-Hoặc thêm đường dẫn `source` vào `~/.bashrc` để Bash nạp script mỗi lần mở terminal. Cách cài đặt cụ thể phụ thuộc nơi ứng dụng và file completion được phân phối.
+Or add the `source` line to `~/.bashrc` so Bash loads the script on every terminal startup. Exact installation steps depend on where the application and completion file are distributed.
 
-Lệnh tích hợp này phục vụ completion của shell hệ điều hành. Nó không phải cơ chế gợi ý Tab bên trong REPL. Spring Shell 3.x còn có completion tương tác thông qua JLine và các resolver riêng.
+This built-in command serves OS-shell completion. It is not the Tab-suggestion mechanism inside the REPL. Spring Shell 3.x also has interactive completion through JLine and dedicated resolvers.
 
-## 2. Điều gì thay đổi trong Spring Shell 4.x?
+## 2. What Changed in Spring Shell 4.x?
 
-Migration Guide của Spring Shell 4 nêu rõ mục **Removal of the completion command**: command `completion` đã bị xóa; việc cấu hình completion được giao cho người dùng theo shell họ chọn, chẳng hạn Bash hoặc Zsh.
+The Spring Shell 4 Migration Guide explicitly includes **Removal of the completion command**: the `completion` command has been removed; configuring completion is left to users for their chosen shell, such as Bash or Zsh.
 
-Vì vậy, khi chạy ứng dụng 4.x, không còn lệnh tích hợp tương đương:
+Therefore, when running a 4.x application, there is no longer an equivalent built-in command:
 
 ```text
 shell:>completion bash
 ```
 
-Nếu script cài đặt hoặc tài liệu triển khai vẫn gọi lệnh này, nó sẽ thất bại vì command không còn được đăng ký. Không có command thay thế trực tiếp trong Spring Shell 4 để tự sinh script cho mọi shell hệ điều hành.
+If installation scripts or deployment docs still invoke this command, it will fail because the command is no longer registered. There is no direct replacement command in Spring Shell 4 to auto-generate scripts for every OS shell.
 
-| Nhu cầu | Spring Shell 3.1.x | Spring Shell 4.x |
+| Need | Spring Shell 3.1.x | Spring Shell 4.x |
 |---|---|---|
-| Gợi ý command bằng Tab trong REPL | Có, với JLine-based shell | Có, với JLine-based shell |
-| Gợi ý option và giá trị trong REPL | Có, dùng resolver/`ValueProvider` hoặc cấu hình builder | Có, dùng `CompletionProvider` ở cấp command |
-| Tạo script Bash bằng command tích hợp | `completion bash` | Đã loại bỏ |
-| Cài completion cho Bash/Zsh ở cấp hệ điều hành | Dùng script được tạo bởi lệnh tích hợp (Bash theo tài liệu 3.1.3) | Tự cung cấp và cài script theo shell mục tiêu |
-| Provider tích hợp cho enum và file | `EnumValueProvider`, `FileValueProvider` trong API cũ | `EnumCompletionProvider`, `FileNameCompletionProvider` |
+| Tab suggestions for commands in REPL | Yes, with JLine-based shell | Yes, with JLine-based shell |
+| Suggestions for options and values in REPL | Yes, using resolvers/`ValueProvider` or builder configuration | Yes, using command-level `CompletionProvider` |
+| Generate Bash script via built-in command | `completion bash` | Removed |
+| Install OS-level completion for Bash/Zsh | Use script generated by the built-in command (Bash per 3.1.3 docs) | Provide and install script yourself for the target shell |
+| Built-in providers for enums and files | `EnumValueProvider`, `FileValueProvider` in the old API | `EnumCompletionProvider`, `FileNameCompletionProvider` |
 
-## 3. Không nhầm lệnh completion với Tab completion
+## 3. Do Not Confuse the completion Command with Tab Completion
 
-Đây là điểm dễ gây nhầm lẫn nhất khi đọc migration guide. Spring Shell 4 loại bỏ command tạo script cho shell hệ điều hành, còn cơ chế gợi ý tương tác vẫn được duy trì.
+This is the most common point of confusion when reading the migration guide. Spring Shell 4 removes the command that generates scripts for OS shells, while preserving interactive suggestion mechanics.
 
-| Loại completion | Cách hoạt động |
+| Completion type | How it works |
 |---|---|
-| **Hoàn thành trong REPL** | Người dùng đã khởi động ứng dụng và đang ở prompt `shell:>`. JLine đọc nội dung đang nhập, hỏi completion provider và hiển thị gợi ý khi nhấn Tab. |
-| **Hoàn thành ở Bash/Zsh** | Người dùng đang ở prompt của hệ điều hành. Bash/Zsh chạy hàm completion đã cài để gợi ý tên executable, command và option trước khi gọi ứng dụng. |
+| **Completion inside REPL** | The user has already started the application and is at the `shell:>` prompt. JLine reads the current input, queries completion providers, and displays suggestions when Tab is pressed. |
+| **Completion in Bash/Zsh** | The user is at the OS prompt. Bash/Zsh runs an installed completion function to suggest the executable name, commands, and options before invoking the application. |
 
-Ví dụ, khi đang ở Spring Shell REPL:
+For example, while in the Spring Shell REPL:
 
 ```text
-shell:>stock show --warehouse <nhấn Tab>
+shell:>stock show --warehouse <press Tab>
 HN    HCM    DN
 ```
 
-Đây là completion tương tác của Spring Shell/JLine. Trong khi đó, ở Bash:
+This is Spring Shell/JLine interactive completion. Meanwhile, in Bash:
 
 ```bash
-$ inventory-shell stock <nhấn Tab>
+$ inventory-shell stock <press Tab>
 show  adjust  import
 ```
 
-Đây là completion do Bash script cung cấp. Hai cơ chế có thể gợi ý cùng một tập lệnh nhưng được triển khai và kích hoạt ở hai nơi khác nhau.
+This is completion provided by a Bash script. Both mechanisms may suggest the same command set, yet they are implemented and triggered in two different places.
 
-## 4. Hoàn thành tương tác trong Spring Shell 4 vẫn hoạt động
+## 4. Interactive Completion in Spring Shell 4 Still Works
 
-Tài liệu Spring Shell 4.0.4 xác nhận completion có sẵn trong JLine-based shell và được kích hoạt bằng phím Tab. Mặc định, shell gợi ý các command và option dựa trên phần văn bản đang nhập. Ứng dụng có thể tùy chỉnh bằng giao diện `CompletionProvider`.
+Spring Shell 4.0.4 documentation confirms completion is available in the JLine-based shell and triggered by the Tab key. By default, the shell suggests commands and options based on the text currently entered. Applications can customize this using the `CompletionProvider` interface.
 
-Một điểm thay đổi quan trọng là Spring Shell 3 tổ chức completion giá trị theo từng option. Với annotation legacy, mỗi option có thể dùng `ValueProvider`; với `CommandRegistration`, resolver có thể được gắn vào từng `OptionSpec`. Cách tổ chức này khó cung cấp gợi ý phụ thuộc lẫn nhau giữa nhiều option.
+One important change is that Spring Shell 3 organized value completion per option. With legacy annotations, each option could use a `ValueProvider`; with `CommandRegistration`, a resolver could be attached to each `OptionSpec`. That structure made it awkward to provide suggestions that depend on multiple options together.
 
-Trong Spring Shell 4, completion được tập trung ở cấp command. Một `CompletionProvider` nhận `CompletionContext`, trong đó có thể xem command, option đang được hoàn thành và các từ đã nhập. Nhờ đó, một provider có thể đưa ra gợi ý dựa trên nhiều option hoặc trạng thái của cùng command.
+In Spring Shell 4, completion is centralized at the command level. A `CompletionProvider` receives a `CompletionContext`, where it can inspect the command, the option being completed, and already-entered words. As a result, a single provider can offer suggestions based on multiple options or state of the same command.
 
-### 4.1. Khai báo CompletionProvider cho command
+### 4.1. Declaring a CompletionProvider for a Command
 
-Ví dụ command tra cứu tồn kho có hai option `--sku` và `--warehouse`. Danh sách kho được gợi ý cố định; mã SKU được truy vấn từ repository theo phần tiền tố người dùng đang nhập.
+Example stock lookup command with two options `--sku` and `--warehouse`. Warehouse names are fixed suggestions; SKU codes are queried from a repository by the prefix the user is currently typing.
 
 ```java
 import java.util.List;
@@ -113,7 +113,7 @@ public class StockCommands {
 
     @Command(
         name = "stock show",
-        description = "Tra cứu tồn kho.",
+        description = "Look up inventory.",
         completionProvider = "stockShowCompletionProvider"
     )
     public String show(
@@ -150,22 +150,22 @@ public class StockCommands {
 }
 ```
 
-Tên bean `stockShowCompletionProvider` được tham chiếu trong thuộc tính `completionProvider` của `@Command`. Provider kiểm tra option hiện tại thông qua `CompletionContext.getCommandOption()` rồi tạo danh sách `CompletionProposal` tương ứng.
+The bean name `stockShowCompletionProvider` is referenced in the `completionProvider` attribute of `@Command`. The provider checks the current option via `CompletionContext.getCommandOption()` and returns the corresponding list of `CompletionProposal` instances.
 
-Ví dụ trên minh họa cấu trúc API; `ProductRepository.findSkuStartingWith(...)` là phương thức ứng dụng cần tự triển khai. Completion provider nên truy vấn nhanh, giới hạn số kết quả và tránh thao tác ghi dữ liệu vì nó được gọi trong lúc người dùng đang nhập.
+The example above illustrates the API structure; `ProductRepository.findSkuStartingWith(...)` is a method the application implements itself. A completion provider should query quickly, bound the result count, and avoid write operations because it runs while the user is actively typing.
 
-### 4.2. Provider tích hợp và provider kết hợp
+### 4.2. Built-In and Composite Providers
 
-Spring Shell 4 cung cấp sẵn một số provider:
+Spring Shell 4 provides several built-in providers:
 
-| Provider | Chức năng |
+| Provider | Function |
 |---|---|
-| `EnumCompletionProvider` | Gợi ý các hằng của enum |
-| `FileNameCompletionProvider` | Gợi ý tên file và thư mục từ thư mục làm việc |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider thành một provider |
-| `DefaultCompletionProvider` | Gợi ý mặc định cho option và giá trị enum theo metadata command |
+| `EnumCompletionProvider` | Suggests constants of an enum |
+| `FileNameCompletionProvider` | Suggests file and directory names from the working directory |
+| `CompositeCompletionProvider` | Combines multiple providers into one provider |
+| `DefaultCompletionProvider` | Default suggestions for options and enum values from command metadata |
 
-Ví dụ kết hợp gợi ý định dạng báo cáo và tên file:
+Example combining report format and file name suggestions:
 
 ```java
 @Bean
@@ -176,35 +176,35 @@ CompletionProvider reportCompletionProvider() {
 }
 ```
 
-Provider này có thể được gắn vào `@Command(completionProvider = "reportCompletionProvider")`. Với cách đăng ký command bằng chương trình, có thể đặt provider bằng API `Command.Builder.completionProvider(...)`.
+This provider can be attached to `@Command(completionProvider = "reportCompletionProvider")`. When registering commands programmatically, you can set the provider using the `Command.Builder.completionProvider(...)` API.
 
-## 5. Những API completion 3.x cần rà soát khi nâng cấp
+## 5. 3.x Completion APIs to Audit During Upgrade
 
-Ngoài command tích hợp bị xóa, Spring Shell 4 còn thay đổi API completion để thống nhất cách cấu hình ở cấp command.
+Besides removing the built-in command, Spring Shell 4 also changed the completion APIs to unify configuration at the command level.
 
-| API trong 3.x | Tình trạng trong 4.x | Hướng chuyển đổi |
+| API in 3.x | Status in 4.x | Migration path |
 |---|---|---|
-| Built-in command `completion bash` | Bị loại bỏ | Tự quản lý script completion cho Bash/Zsh hoặc shell mục tiêu |
-| `ValueProvider` gắn với `@ShellOption` | Mô hình legacy bị loại bỏ cùng legacy annotation | Dùng `CompletionProvider` ở cấp `@Command` |
-| `@OptionValues` | Bị loại bỏ | Chuyển logic gợi ý sang `CompletionProvider` |
-| `EnumValueProvider` | Đổi tên thành `EnumCompletionProvider` | Cập nhật import và cấu hình provider |
-| `FileValueProvider` | Đổi tên thành `FileNameCompletionProvider` | Cập nhật import và cấu hình provider |
-| Completion resolver theo từng option | Thay bằng completion cấp command | Đọc option hiện tại và các từ đã nhập từ `CompletionContext` |
+| Built-in `completion bash` command | Removed | Manage completion scripts yourself for Bash/Zsh or target shells |
+| `ValueProvider` attached to `@ShellOption` | Legacy model removed along with legacy annotations | Use command-level `CompletionProvider` on `@Command` |
+| `@OptionValues` | Removed | Move suggestion logic into `CompletionProvider` |
+| `EnumValueProvider` | Renamed to `EnumCompletionProvider` | Update imports and provider configuration |
+| `FileValueProvider` | Renamed to `FileNameCompletionProvider` | Update imports and provider configuration |
+| Per-option completion resolvers | Replaced by command-level completion | Read the current option and entered words from `CompletionContext` |
 
-Nếu ứng dụng đang dùng legacy `@ShellMethod`/`@ShellOption`, cần chuyển command sang `@Command`/`@Option` trước hoặc trong quá trình nâng cấp vì legacy annotation đã bị loại bỏ trong 4.x. Không chỉ đổi tên `ValueProvider` rồi giữ nguyên cấu trúc cũ; cần chuyển điểm đăng ký completion sang command-level provider.
+If an application still uses legacy `@ShellMethod`/`@ShellOption`, migrate commands to `@Command`/`@Option` before or during the upgrade because legacy annotations were removed in 4.x. Do not just rename `ValueProvider` while keeping the old structure; move completion registration to a command-level provider.
 
-## 6. Tạo completion script riêng cho Bash
+## 6. Creating a Custom Completion Script for Bash
 
-Vì Spring Shell 4 không còn tạo script bằng command `completion`, ứng dụng cần phân phối file Bash completion của riêng mình. Script này thuộc Bash và được nạp bởi Bash; Spring Shell không sinh hoặc tự cài nó.
+Because Spring Shell 4 no longer generates scripts via the `completion` command, the application needs to distribute its own Bash completion file. This script belongs to Bash and is sourced by Bash; Spring Shell neither generates nor installs it automatically.
 
-Trước tiên, nên cung cấp một executable wrapper ổn định, ví dụ `inventory-shell`, để người dùng gọi ứng dụng:
+First, provide a stable executable wrapper, such as `inventory-shell`, so users can invoke the application:
 
 ```bash
 #!/usr/bin/env bash
 exec java -jar /opt/inventory/inventory-shell.jar "$@"
 ```
 
-Đặt wrapper trong thư mục nằm trên `PATH`, sau đó tạo file `inventory-shell-completion.bash`:
+Place the wrapper in a directory on `PATH`, then create `inventory-shell-completion.bash`:
 
 ```bash
 _inventory_shell_complete() {
@@ -240,28 +240,28 @@ _inventory_shell_complete() {
 complete -F _inventory_shell_complete inventory-shell
 ```
 
-Nội dung trong script là danh sách ví dụ, cần điều chỉnh theo command, option và giá trị thực tế của ứng dụng. Với dữ liệu động như mã sản phẩm, có thể bổ sung nhánh gọi một command riêng ở chế độ non-interactive để lấy danh sách gợi ý; cần giới hạn thời gian chạy để thao tác Tab không bị chậm.
+The lists in the script are examples and must be tailored to the application's actual commands, options, and values. For dynamic data such as product SKUs, you can add a branch that invokes a dedicated command in non-interactive mode to fetch candidate suggestions; enforce a short execution timeout so Tab feels responsive.
 
-Nạp file trong Bash:
+Source the file in Bash:
 
 ```bash
 source /opt/inventory/inventory-shell-completion.bash
 ```
 
-Để tự động nạp mỗi lần mở terminal, thêm dòng `source` vào `~/.bashrc` hoặc cài file vào thư mục completion của bản phân phối Linux đang dùng. Sau đó mở phiên Bash mới và thử:
+To load it automatically in every terminal session, add the `source` line to `~/.bashrc` or install the file into the completion directory of your Linux distribution. Then open a new Bash session and test:
 
 ```bash
 inventory-shell stock <TAB>
 inventory-shell stock show --warehouse <TAB>
 ```
 
-Đây là ví dụ completion ở mức tên command và option. Một script hoàn chỉnh nên xét vị trí con trỏ, toàn bộ token đã nhập, dấu nháy, alias và giá trị hiện có của option để không đưa ra gợi ý sai ngữ cảnh.
+This example completes command and option names. A complete script should consider cursor position, all entered tokens, quotes, aliases, and already-provided option values to avoid suggesting out-of-context items.
 
-## 7. Tích hợp với Zsh hoặc shell khác
+## 7. Integrating with Zsh or Other Shells
 
-Migration Guide không áp đặt một shell duy nhất; ứng dụng tự chọn cách phân phối completion theo môi trường người dùng. Với Zsh, viết function completion theo định dạng Zsh, khai báo command bằng `#compdef inventory-shell`, đặt file trong một thư mục thuộc `$fpath` và chạy `compinit` để nạp.
+The Migration Guide does not prescribe a single shell; applications choose how to distribute completion based on their users' environments. For Zsh, write a completion function in Zsh format, declare the command with `#compdef inventory-shell`, place the file in a directory on `$fpath`, and run `compinit` to load it.
 
-Ví dụ khung đơn giản:
+Simple skeleton example:
 
 ```zsh
 #compdef inventory-shell
@@ -276,73 +276,73 @@ _inventory_shell() {
 _inventory_shell "$@"
 ```
 
-Đây là khung minh họa; nên phân nhánh theo command và subcommand thực tế để không gợi ý `show` cho `report` hoặc ngược lại. Cú pháp completion của Fish, PowerShell và các shell khác cũng có cơ chế riêng, vì vậy không thể dùng nguyên file Bash/Zsh cho chúng.
+This is an illustrative skeleton; branch by actual command and subcommand so you do not suggest `show` under `report` or vice versa. Completion syntax in Fish, PowerShell, and other shells also has its own mechanisms, so Bash/Zsh files cannot be reused verbatim for them.
 
-## 8. Spring Shell 4 cần JLine để có Tab completion trong REPL
+## 8. Spring Shell 4 Requires JLine for Tab Completion in the REPL
 
-Một thay đổi liên quan dễ bị bỏ sót khi nâng cấp là `spring-shell-core` không còn phụ thuộc JLine. Spring Shell 4 có `SystemShellRunner` dựa trên `java.io.Console`; runner này cung cấp chức năng terminal cơ bản nhưng không có command history, Tab completion hoặc định dạng văn bản phong phú.
+A related change easily overlooked during an upgrade is that `spring-shell-core` no longer depends on JLine. Spring Shell 4 provides `SystemShellRunner` based on `java.io.Console`; this runner offers basic terminal I/O without command history, Tab completion, or rich text formatting.
 
-Nếu cần tiếp tục trải nghiệm Tab completion bên trong Spring Shell REPL, ứng dụng phải dùng JLine-based shell:
+If you want to keep Tab completion inside the Spring Shell REPL, the application must use the JLine-based shell:
 
-- Thêm module `spring-shell-jline` khi tự cấu hình Spring Shell core.
-- Hoặc dùng Spring Boot starter phù hợp, vì starter cấu hình JLine-based runner cho ứng dụng Boot.
-- Nếu dùng cấu hình Java thuần, đăng ký `JLineShellRunner` theo tài liệu 4.x thay vì chỉ dùng `SystemShellRunner` mặc định.
+- Add the `spring-shell-jline` module when configuring Spring Shell core manually.
+- Or use the appropriate Spring Boot starter, since the starter configures the JLine-based runner for Boot applications.
+- If using plain Java configuration, register `JLineShellRunner` per the 4.x docs rather than using only the default `SystemShellRunner`.
 
-Điểm này độc lập với việc command `completion` bị xóa. Thêm JLine giúp Tab completion trong REPL; nó không khôi phục lệnh `completion bash` và không tự cài script cho Bash/Zsh.
+This point is independent of removing the `completion` command. Adding JLine enables Tab completion inside the REPL; it does not restore `completion bash` and does not install scripts for Bash/Zsh.
 
-## 9. Quy trình nâng cấp completion từ 3.x lên 4.x
+## 9. Completion Upgrade Workflow from 3.x to 4.x
 
-1. **Kiểm kê nơi đang dùng completion.** Tìm `completion bash`, `ValueProvider`, `@OptionValues`, `EnumValueProvider`, `FileValueProvider` và các script cài đặt trong README hoặc CI.
-2. **Phân loại nhu cầu.** Xác định gợi ý nào phục vụ Tab trong REPL, gợi ý nào phục vụ Bash/Zsh ở prompt hệ điều hành.
-3. **Chuyển completion trong REPL.** Dùng `CompletionProvider` ở cấp `@Command`, hoặc `Command.Builder.completionProvider(...)` với command đăng ký bằng chương trình.
-4. **Cập nhật provider tích hợp.** Đổi `EnumValueProvider` thành `EnumCompletionProvider`, `FileValueProvider` thành `FileNameCompletionProvider`; chuyển `@OptionValues` sang logic provider.
-5. **Tạo script cho shell hệ điều hành.** Viết và phân phối Bash/Zsh completion script riêng, hoặc cung cấp hướng dẫn cài đặt theo shell của người dùng.
-6. **Bảo đảm runner có JLine.** Nếu người dùng cần Tab trong REPL, thêm `spring-shell-jline` hoặc starter cấu hình JLine.
-7. **Kiểm thử cả hai môi trường.** Kiểm tra Tab trong REPL và completion tại prompt hệ điều hành; đây là hai bài kiểm thử khác nhau.
-8. **Xóa hướng dẫn cũ.** Cập nhật tài liệu, script cài đặt và pipeline còn gọi `completion bash` sau khi chuyển lên 4.x.
+1. **Inventory where completion is used.** Search for `completion bash`, `ValueProvider`, `@OptionValues`, `EnumValueProvider`, `FileValueProvider`, and setup scripts in READMEs or CI.
+2. **Categorize requirements.** Identify which suggestions serve Tab in the REPL and which serve Bash/Zsh at the OS prompt.
+3. **Migrate REPL completion.** Use `CompletionProvider` at the `@Command` level, or `Command.Builder.completionProvider(...)` for programmatically registered commands.
+4. **Update built-in providers.** Rename `EnumValueProvider` to `EnumCompletionProvider`, `FileValueProvider` to `FileNameCompletionProvider`; move `@OptionValues` into provider logic.
+5. **Create OS shell scripts.** Author and distribute custom Bash/Zsh completion scripts, or provide setup instructions for your users' shells.
+6. **Ensure the runner uses JLine.** If users need Tab inside the REPL, include `spring-shell-jline` or the JLine-configuring starter.
+7. **Test both environments.** Test Tab in the REPL and completion at the OS prompt; these are two separate tests.
+8. **Remove old instructions.** Update docs, install scripts, and pipelines that still invoke `completion bash` after moving to 4.x.
 
-## 10. Checklist kiểm thử sau migration
+## 10. Post-Migration Verification Checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Gõ command và nhấn Tab trong JLine REPL | Gợi ý command và option vẫn xuất hiện |
-| Gõ giá trị enum sau option | `EnumCompletionProvider` đưa ra các giá trị hợp lệ |
-| Gõ đường dẫn sau option file | `FileNameCompletionProvider` gợi ý file/thư mục |
-| Gợi ý phụ thuộc option đã nhập | `CompletionProvider` đọc context và trả gợi ý đúng |
-| Chạy `completion bash` trên 4.x | Không còn command này; tài liệu triển khai không được yêu cầu chạy nó |
-| Nạp script Bash riêng | Bash hoàn thành command/option theo script đã cài |
-| Dùng `SystemShellRunner` không có JLine | Không kỳ vọng có Tab completion |
-| Dùng JLine runner | Tab completion tương tác hoạt động |
-| Dùng Zsh | Script Zsh được nạp qua `$fpath`/`compinit` và hoạt động theo định nghĩa |
+| Type a command and press Tab in the JLine REPL | Command and option suggestions still appear |
+| Type an enum value after an option | `EnumCompletionProvider` proposes valid values |
+| Type a path after a file option | `FileNameCompletionProvider` suggests files/directories |
+| Suggestions depend on an already-entered option | `CompletionProvider` reads context and returns accurate proposals |
+| Run `completion bash` on 4.x | Command no longer exists; deployment docs must not instruct running it |
+| Source custom Bash script | Bash completes commands/options per the installed script |
+| Use `SystemShellRunner` without JLine | Do not expect Tab completion |
+| Use JLine runner | Interactive Tab completion works |
+| Use Zsh | Zsh script loads via `$fpath`/`compinit` and works as defined |
 
-Nên kiểm thử trong terminal thật của shell mục tiêu. Test Java cho `CompletionProvider` có thể xác nhận danh sách proposal, nhưng không chứng minh Bash/Zsh đã nạp đúng file hoặc xử lý đúng cú pháp completion.
+Test in a real terminal of the target shell. Java unit tests on `CompletionProvider` can verify the proposal list, yet they do not prove Bash/Zsh loaded the file or parsed completion syntax properly.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| `completion bash` báo không tìm thấy command | Đang chạy Spring Shell 4.x | Thay bằng script Bash do ứng dụng quản lý |
-| Tab không hoạt động trong REPL 4.x | Đang dùng `SystemShellRunner` không có JLine | Thêm `spring-shell-jline` hoặc dùng starter cấu hình JLine |
-| Provider không được gọi | Tên bean trong `completionProvider` không khớp hoặc command chưa đăng ký provider | Kiểm tra bean name và metadata `@Command` |
-| Provider chỉ gợi ý theo một option, không xét option khác | Logic cũ được chuyển nguyên xi từ `ValueProvider` | Dùng `CompletionContext` ở cấp command để xét option và token đã nhập |
-| Import `EnumValueProvider` không còn | API được đổi tên | Dùng `EnumCompletionProvider` |
-| Import `FileValueProvider` không còn | API được đổi tên | Dùng `FileNameCompletionProvider` |
-| `@OptionValues` không biên dịch | Annotation đã bị loại bỏ | Chuyển sang `CompletionProvider` |
-| Bash completion hoạt động nhưng Zsh không hoạt động | Script Bash không tương thích Zsh | Viết và cài script theo cú pháp Zsh |
-| Completion chậm | Provider truy vấn mạng hoặc dữ liệu lớn mỗi lần nhấn Tab | Cache dữ liệu phù hợp, giới hạn kết quả và giảm chi phí truy vấn |
+| `completion bash` reports command not found | Running Spring Shell 4.x | Replace with an application-managed Bash script |
+| Tab does not work in 4.x REPL | Using `SystemShellRunner` without JLine | Add `spring-shell-jline` or use the JLine-configuring starter |
+| Provider is never called | Bean name in `completionProvider` mismatches or command has not registered the provider | Check bean name and `@Command` metadata |
+| Provider only suggests for one option, ignoring others | Old logic ported verbatim from `ValueProvider` | Use command-level `CompletionContext` to inspect options and entered tokens |
+| `EnumValueProvider` import missing | API was renamed | Use `EnumCompletionProvider` |
+| `FileValueProvider` import missing | API was renamed | Use `FileNameCompletionProvider` |
+| `@OptionValues` fails to compile | Annotation was removed | Switch to `CompletionProvider` |
+| Bash completion works, Zsh does not | Bash script is incompatible with Zsh | Write and install a script using Zsh syntax |
+| Completion is sluggish | Provider queries the network or large datasets on every Tab press | Cache data appropriately, cap result counts, and reduce query cost |
 
-## 12. Tổng kết
+## 12. Summary
 
-Thay đổi lớn khi chuyển sang Spring Shell 4 là command tích hợp `completion` dùng để tạo script cho shell hệ điều hành đã bị loại bỏ. Ứng dụng phải tự quản lý completion script theo Bash, Zsh hoặc shell mục tiêu. Trong Spring Shell 3.1.x, `completion bash` được liệt kê trong trợ giúp tích hợp và tài liệu mô tả khả năng tạo script Bash.
+The major change when moving to Spring Shell 4 is that the built-in `completion` command for generating OS shell scripts was removed. Applications must manage their own completion scripts for Bash, Zsh, or target shells. In Spring Shell 3.1.x, `completion bash` was listed in built-in help and documented as generating Bash scripts.
 
-Completion bằng Tab trong REPL vẫn được hỗ trợ khi dùng JLine-based shell. Spring Shell 4 chuyển việc gợi ý giá trị sang `CompletionProvider` cấp command, hỗ trợ logic dựa trên nhiều option và thay thế các API cũ như `ValueProvider`/`@OptionValues`; các provider enum và file cũng được đổi tên. Khi nâng cấp, hãy kiểm tra riêng completion trong REPL, completion của shell hệ điều hành, runner JLine và script triển khai.
+Tab completion inside the REPL remains supported when using the JLine-based shell. Spring Shell 4 moves value suggestions to command-level `CompletionProvider`, supporting multi-option logic and replacing legacy APIs such as `ValueProvider`/`@OptionValues`; the enum and file providers were also renamed. When upgrading, test REPL completion, OS shell completion, the JLine runner, and deployment scripts independently.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 4.8.7 Built-In Commands: Completion và chương 6 Completion.
-- [Spring Shell 3.1.x Completion API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/commands/Completion.html) — command `completion bash` và các phương thức tạo script.
-- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — mục Removal of the completion command, Command completion và API changes.
-- [Spring Shell 4.0.4 Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — JLine Tab completion, CompletionProvider và các provider tích hợp.
-- [CompletionProvider API 4.0.3](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) — hợp đồng tạo completion proposals.
-- [CompletionContext API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) — ngữ cảnh command, option và nội dung đang nhập.
-- [Spring Shell 4.x Shell Runner Migration](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — khác biệt giữa SystemShellRunner và JLineShellRunner.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — Section 4.8.7 Built-In Commands: Completion and Chapter 6 Completion.
+- [Spring Shell 3.1.x Completion API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/commands/Completion.html) — `completion bash` command and script generation methods.
+- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — sections on Removal of the completion command, Command completion, and API changes.
+- [Spring Shell 4.0.4 Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — JLine Tab completion, CompletionProvider, and built-in providers.
+- [CompletionProvider API 4.0.3](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) — contract for generating completion proposals.
+- [CompletionContext API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) — command context, option, and current input text.
+- [Spring Shell 4.x Shell Runner Migration](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — differences between SystemShellRunner and JLineShellRunner.

@@ -1,31 +1,31 @@
-# Định nghĩa event contract
+# Defining an Event Contract
 
-## Mục tiêu dự án
+## Project Goal
 
-Trong Spring Modulith, application events là cách một module thông báo cho các module khác về điều đã xảy ra trong nghiệp vụ. Khi event chỉ được dùng trong cùng ứng dụng, publisher và listener có thể cùng được triển khai trong một codebase. Khi event được externalize tới Kafka, RabbitMQ hoặc hệ thống khác, payload trở thành một hợp đồng tích hợp cần được thiết kế, version hóa và duy trì tương thích.
+In Spring Modulith, application events are how one module notifies other modules about something that has happened in the business domain. When events are used only within the same application, publishers and listeners can evolve together inside one codebase. When events are externalized to Kafka, RabbitMQ, or another system, the payload becomes an integration contract that must be designed, versioned, and kept compatible.
 
-Dự án thực hành này xây dựng một **event contract** cho luồng đặt hàng. Bạn sẽ xác định producer, consumer, ngữ nghĩa event, payload, metadata, version, quy tắc tương thích và cách kiểm thử hợp đồng. Kết quả là một contract đủ rõ để module khác hoặc ứng dụng bên ngoài có thể tiêu thụ mà không cần biết implementation nội bộ của module Orders.
+This hands-on project builds an **event contract** for the order placement flow. You will identify the producer, consumers, event semantics, payload, metadata, version, compatibility rules, and contract testing strategy. The result is a contract clear enough for other modules or external applications to consume without knowing the internal implementation of the Orders module.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you will be able to:
 
-- Phân biệt domain event, application event và integration event.
-- Xác định điều kiện nghiệp vụ và transaction boundary của event.
-- Thiết kế tên, payload, metadata và version cho event contract.
-- Tách mô hình nội bộ khỏi DTO được công bố ra bên ngoài.
-- Định nghĩa quy tắc nullability, đơn vị, timestamp, identity và ordering.
-- Đánh giá backward/forward compatibility và cách tiến hóa contract.
-- Viết kiểm thử cho producer, serialization và consumer contract.
+- Distinguish between domain events, application events, and integration events.
+- Define the business conditions and transaction boundary of an event.
+- Design the name, payload, metadata, and version for an event contract.
+- Separate internal models from externally exposed DTOs.
+- Define rules for nullability, units, timestamps, identity, and ordering.
+- Evaluate backward/forward compatibility and how to evolve a contract.
+- Write tests for the producer, serialization, and consumer contracts.
 
-## 1. Bối cảnh bài toán
+## 1. Problem Context
 
-Hệ thống có các module chính:
+The system has these main modules:
 
-- `orders`: tiếp nhận yêu cầu đặt hàng và sở hữu trạng thái đơn hàng.
-- `inventory`: quản lý tồn kho và reservation.
-- `payments`: quản lý giao dịch thanh toán.
-- `shipping`: quản lý việc giao hàng.
+- `orders`: receives order placement requests and owns order state.
+- `inventory`: manages stock and reservations.
+- `payments`: manages payment transactions.
+- `shipping`: manages fulfillment and delivery.
 
-Khi đơn hàng được tạo thành công, module Orders cần thông báo cho các module quan tâm. Event đầu tiên của dự án là `OrderPlaced`.
+When an order is successfully created, the Orders module needs to notify interested modules. The project's first event is `OrderPlaced`.
 
 ```mermaid
 flowchart LR
@@ -35,108 +35,108 @@ flowchart LR
     I -->|InventoryReserved / InventoryRejected| O
 ```
 
-Trong phạm vi bài thực hành, hãy định nghĩa contract cho `OrderPlaced`. Các event kết quả như `InventoryReserved` có thể được thiết kế sau, nhưng cần giữ cùng nguyên tắc ownership và versioning.
+Within this exercise's scope, define the contract for `OrderPlaced`. Subsequent outcome events such as `InventoryReserved` can be designed later while preserving the same ownership and versioning principles.
 
-### Kết quả nghiệp vụ mà event phải diễn đạt
+### Business Outcome the Event Must Express
 
-`OrderPlaced` có nghĩa: **một đơn hàng đã được tạo hợp lệ và thay đổi trạng thái của đơn đã được commit**. Nó không có nghĩa là hàng đã được giữ, thanh toán đã thành công hoặc đơn đã được giao.
+`OrderPlaced` means: **an order has been validly created and its state change has been committed**. It does not mean that stock has been reserved, payment has succeeded, or the order has been shipped.
 
-Định nghĩa ngữ nghĩa này ngăn consumer hiểu nhầm event tạo đơn thành tín hiệu hoàn tất toàn bộ quy trình.
+Defining this semantics prevents consumers from misinterpreting an order-created event as a signal that the entire workflow has completed.
 
-## 2. Phân biệt các loại event
+## 2. Distinguishing Event Types
 
-Các khái niệm gần nhau nhưng có mục đích khác nhau:
+Related concepts have different purposes:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 | --- | --- | --- |
-| Domain event | Mô tả một sự kiện có ý nghĩa trong mô hình domain. | `OrderPlaced` bên trong domain Orders. |
-| Application event | Cơ chế/contract được dùng trong ứng dụng để thông báo giữa các thành phần hoặc module. | Record được phát bằng `ApplicationEventPublisher`. |
-| Integration event | Contract ổn định được công bố qua ranh giới ứng dụng hoặc tới broker/hệ thống khác. | `OrderPlacedV1` với schema và metadata công khai. |
-| Command | Yêu cầu một owner thực hiện hành động. | `PlaceOrder`, `ReserveInventory`. |
+| Domain event | Describes a meaningful event within the domain model. | `OrderPlaced` inside the Orders domain. |
+| Application event | Mechanism/contract used within the application to notify between components or modules. | Record published via `ApplicationEventPublisher`. |
+| Integration event | Stable contract published across application boundaries or to a broker/external system. | `OrderPlacedV1` with public schema and metadata. |
+| Command | Requests an owner to perform an action. | `PlaceOrder`, `ReserveInventory`. |
 
-Một domain event có thể được chuyển thành integration event, nhưng không nhất thiết phải dùng cùng một class. Tách hai mô hình giúp thay đổi domain không tự động làm thay đổi hợp đồng với consumer bên ngoài.
+A domain event can be translated into an integration event, though they do not have to be the same class. Separating the two models ensures internal domain changes do not automatically alter the contract with external consumers.
 
-Trong dự án này, module Orders phát application/domain event sau khi lưu đơn. Adapter hoặc publisher boundary chuyển dữ liệu cần công bố thành `OrderPlacedV1`. Integration event chỉ chứa dữ liệu consumer được phép dựa vào.
+In this project, the Orders module publishes an application/domain event after saving the order. An adapter or publisher boundary transforms the data to be exposed into `OrderPlacedV1`. The integration event contains only the data consumers are permitted to rely on.
 
-## 3. Xác định producer, consumer và ownership
+## 3. Identifying Producer, Consumers, and Ownership
 
-Trước khi viết schema, lập bảng trách nhiệm:
+Before writing the schema, establish a responsibility matrix:
 
-| Vai trò | Thành phần | Trách nhiệm |
+| Role | Component | Responsibility |
 | --- | --- | --- |
-| Producer owner | Module `orders` | Quyết định khi nào đơn hàng được xem là đã đặt và chịu trách nhiệm về contract. |
-| Event contract owner | Team sở hữu Orders | Review semantics, payload, version và deprecation. |
-| Consumer nội bộ | Module `inventory` | Đọc event để bắt đầu quy trình giữ hàng. |
-| Consumer bên ngoài | Analytics service | Cập nhật dữ liệu phân tích đơn hàng. |
-| Transport owner | Platform/integration layer | Quản lý broker, routing, serializer, authentication và delivery. |
+| Producer owner | `orders` module | Decides when an order is considered placed and owns the contract. |
+| Event contract owner | Team owning Orders | Reviews semantics, payload, versions, and deprecation. |
+| Internal consumer | `inventory` module | Reads the event to start the stock reservation process. |
+| External consumer | Analytics service | Updates order analytics data. |
+| Transport owner | Platform/integration layer | Manages broker, routing, serializer, authentication, and delivery. |
 
-Producer sở hữu ý nghĩa của event. Consumer có thể yêu cầu bổ sung dữ liệu, nhưng không nên tự diễn giải lại sự kiện hoặc buộc producer đưa toàn bộ aggregate nội bộ vào payload.
+The producer owns the meaning of the event. Consumers may request additional data, but should not reinterpret the event or force the producer to put the entire internal aggregate into the payload.
 
-### Hợp đồng phải trả lời được
+### Questions the Contract Must Answer
 
-- Event biểu diễn điều gì đã xảy ra?
-- Điều kiện nào khiến producer phát event?
-- Event được phát ở transaction phase nào?
-- Consumer có thể dựa vào field nào?
-- Field nào bắt buộc, field nào optional?
-- Timestamp là thời điểm nào và dùng timezone/format nào?
-- Tiền, số lượng và đơn vị đo được biểu diễn ra sao?
-- Consumer xử lý duplicate và event đến sai thứ tự thế nào?
-- Ai phê duyệt breaking change và thời gian hỗ trợ version cũ là bao lâu?
+- What fact that happened does the event represent?
+- Under what conditions does the producer emit the event?
+- In which transaction phase is the event published?
+- Which fields may consumers rely on?
+- Which fields are required and which are optional?
+- What point in time does the timestamp represent, and what timezone/format is used?
+- How are money, quantities, and units represented?
+- How should consumers handle duplicates and out-of-order events?
+- Who approves breaking changes, and how long are old versions supported?
 
-Nếu chưa trả lời được các câu hỏi này, contract chưa đủ rõ để công bố.
+If these questions cannot be answered yet, the contract is not clear enough to publish.
 
-## 4. Chọn tên event và định nghĩa semantics
+## 4. Choosing the Event Name and Defining Semantics
 
-Tên event nên mô tả fact đã xảy ra, thường dùng dạng quá khứ. Ví dụ:
+Event names should describe a fact that has happened, typically in the past tense. For example:
 
-- `OrderPlaced`: đơn hàng đã được tạo.
-- `PaymentCaptured`: khoản thanh toán đã được capture.
-- `InventoryReserved`: tồn kho đã được giữ.
-- `ShipmentCreated`: shipment đã được tạo.
+- `OrderPlaced`: an order has been created.
+- `PaymentCaptured`: a payment has been captured.
+- `InventoryReserved`: inventory has been reserved.
+- `ShipmentCreated`: a shipment has been created.
 
-Tránh tên mang ý định như `PlaceOrder`, `ReserveInventory` hoặc `CancelOrder` nếu message thực chất là yêu cầu thực hiện hành động. Những tên này phù hợp với command hơn.
+Avoid intent-driven names like `PlaceOrder`, `ReserveInventory`, or `CancelOrder` if the message actually requests an action. Those names belong to commands.
 
-### Mô tả contract mẫu
+### Sample Contract Specification
 
-| Thuộc tính | Định nghĩa |
+| Attribute | Definition |
 | --- | --- |
 | Event name | `OrderPlaced` |
-| Business meaning | Đơn hàng đã được tạo hợp lệ và transaction tạo đơn đã commit. |
-| Producer | Module `orders`. |
-| Trigger | Use case `PlaceOrder` hoàn tất validation và lưu aggregate thành công. |
-| Không có nghĩa là | Hàng đã giữ, thanh toán thành công hoặc giao hàng hoàn tất. |
-| Cardinality | Một event cho mỗi lần chuyển đơn sang trạng thái `PLACED`. |
-| Consumer chính | `inventory`; các consumer khác có thể subscribe độc lập. |
+| Business meaning | An order has been validly created and the order-creation transaction has committed. |
+| Producer | `orders` module. |
+| Trigger | The `PlaceOrder` use case passes validation and persists the aggregate successfully. |
+| Does NOT mean | Stock is reserved, payment succeeded, or delivery completed. |
+| Cardinality | One event per transition of an order to the `PLACED` state. |
+| Primary consumer | `inventory`; additional consumers may subscribe independently. |
 
-### Điều kiện phát event
+### Publishing Conditions
 
-Event chỉ được phát sau khi use case đã tạo ra transition nghiệp vụ hợp lệ. Không phát `OrderPlaced` khi validation thất bại, đơn chỉ mới nằm trong bộ nhớ hoặc transaction đã rollback.
+The event is emitted only after the use case produces a valid business transition. Do not publish `OrderPlaced` when validation fails, the order exists only in memory, or the transaction rolls back.
 
-Nếu producer dùng transaction, event có thể được publish trong transaction để Spring Modulith ghi nhận publication và listener được xử lý theo phase đã cấu hình. Với listener module sau commit hoặc externalization, cần mô tả rõ semantics thực tế và kiểm thử rollback/commit.
+If the producer uses a transaction, the event can be published inside the transaction so Spring Modulith records the publication and listeners run according to their configured phase. For post-commit module listeners or externalization, explicitly document the actual semantics and test both rollback and commit paths.
 
-## 5. Thiết kế payload
+## 5. Designing the Payload
 
-Payload phải đủ để consumer thực hiện trách nhiệm của mình, đồng thời không làm lộ toàn bộ aggregate hoặc dữ liệu không cần thiết.
+The payload must be sufficient for consumers to fulfill their responsibilities while avoiding leaking the entire aggregate or unnecessary data.
 
-Một phiên bản đầu tiên có thể dùng các field sau:
+An initial version can use the following fields:
 
-| Field | Kiểu | Bắt buộc | Ý nghĩa |
+| Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `eventId` | UUID | Có | Định danh duy nhất của event, dùng cho trace và idempotency. |
-| `orderId` | UUID | Có | Định danh đơn hàng. |
-| `aggregateVersion` | integer | Có | Version trạng thái đơn tại thời điểm phát. |
-| `occurredAt` | timestamp | Có | Thời điểm nghiệp vụ chuyển sang `PLACED`. |
-| `customerId` | UUID | Có nếu consumer được phép cần | Tham chiếu khách hàng, không chứa hồ sơ cá nhân. |
-| `currency` | string | Có | Mã tiền tệ của tổng tiền. |
-| `totalAmountMinor` | integer/int64 | Có | Tổng tiền theo đơn vị nhỏ nhất của currency. |
-| `items` | array | Có | Các dòng hàng tối thiểu cần cho consumer. |
-| `correlationId` | string/UUID | Có theo tracing policy | Liên kết event với workflow bắt đầu từ yêu cầu đặt hàng. |
-| `causationId` | string/UUID | Không ở event gốc | Event/command trực tiếp gây ra event hiện tại nếu có. |
+| `eventId` | UUID | Yes | Unique identifier of the event, used for tracing and idempotency. |
+| `orderId` | UUID | Yes | Order identifier. |
+| `aggregateVersion` | integer | Yes | Order state version at the time of emission. |
+| `occurredAt` | timestamp | Yes | Business timestamp when the order transitioned to `PLACED`. |
+| `customerId` | UUID | Yes if consumers are authorized to need it | Customer reference, without personal profile details. |
+| `currency` | string | Yes | Currency code of the total amount. |
+| `totalAmountMinor` | integer/int64 | Yes | Total amount in the currency's minor units. |
+| `items` | array | Yes | Minimal line items required by consumers. |
+| `correlationId` | string/UUID | Yes per tracing policy | Links the event to the workflow started by the order request. |
+| `causationId` | string/UUID | No on root events | The event/command that directly caused this event, if any. |
 
-`totalAmountMinor` tránh dùng floating point cho tiền. Contract cần định nghĩa rõ quy tắc đơn vị của từng currency và giới hạn giá trị. Nếu dùng số nguyên 64-bit, schema và client phải hỗ trợ cùng miền giá trị.
+`totalAmountMinor` avoids floating-point numbers for money. The contract must clearly define the minor-unit rules for each currency and value bounds. When using 64-bit integers, both schema and clients must support the same value range.
 
-### Payload Java minh họa
+### Illustrative Java Payload
 
 ```java
 public record OrderLineV1(
@@ -157,26 +157,26 @@ public record OrderPlacedV1(
         String causationId) {}
 ```
 
-Đây là integration DTO, không phải entity hay aggregate. Có thể đổi cấu trúc domain nội bộ mà vẫn giữ DTO V1 ổn định bằng mapper.
+This is an integration DTO, not an entity or aggregate. You can change internal domain structures while keeping the V1 DTO stable through a mapper.
 
-### Quy tắc field
+### Field Rules
 
-Với mỗi field, tài liệu contract cần quy định:
+For every field, the contract documentation should specify:
 
-- Có bắt buộc hay không; nếu optional thì khi thiếu consumer xử lý thế nào.
-- Có chấp nhận `null` hay chỉ cho phép bỏ field.
-- Format chính xác, ví dụ UUID dạng chuẩn, timestamp ISO-8601 UTC.
-- Đơn vị, precision, range và quy tắc rounding nếu liên quan.
-- Field có thể thay đổi sau khi event được phát hay là snapshot bất biến.
-- Phân loại dữ liệu và consumer nào được phép nhận.
+- Whether it is required or optional; if optional, how consumers behave when it is absent.
+- Whether `null` is accepted or only omitting the field is allowed.
+- Exact format, such as standard UUID representation and ISO-8601 UTC timestamps.
+- Units, precision, range, and rounding rules where applicable.
+- Whether the field can change after emission or represents an immutable snapshot.
+- Data classification and which consumers are authorized to receive it.
 
-Không dùng `null`, chuỗi rỗng và field bị thiếu như ba cách biểu diễn đồng nghĩa. Chọn một quy tắc và giữ ổn định qua các version.
+Do not treat `null`, an empty string, and an omitted field as three synonymous representations. Pick one convention and keep it consistent across versions.
 
-## 6. Metadata và envelope
+## 6. Metadata and Envelope
 
-Metadata giúp định tuyến, truy vết và version hóa mà không làm lẫn dữ liệu nghiệp vụ với thông tin vận chuyển.
+Metadata supports routing, tracing, and versioning without mixing business data with transport details.
 
-Một envelope JSON minh họa:
+An illustrative JSON envelope:
 
 ```json
 {
@@ -200,85 +200,85 @@ Một envelope JSON minh họa:
 }
 ```
 
-Đây là ví dụ format tự định nghĩa, không phải envelope mặc định của Spring Modulith hoặc Kafka. Nếu dùng broker headers để truyền event type/version/correlation, hãy ghi rõ field nào nằm trong header và field nào nằm trong payload. Không lặp metadata ở nhiều nơi mà không có quy tắc ưu tiên.
+This is a custom illustrative format, not the default envelope of Spring Modulith or Kafka. If broker headers are used to carry event type/version/correlation, document clearly which fields live in headers and which live in the payload. Do not duplicate metadata across multiple places without precedence rules.
 
-### Phân biệt timestamp
+### Distinguishing Timestamps
 
-- `occurredAt`: thời điểm sự kiện nghiệp vụ thực sự xảy ra.
-- `publishedAt`: thời điểm producer/adapter gửi message ra transport nếu cần đo delivery delay.
-- `receivedAt`: thời điểm consumer nhận message, thường do consumer ghi nhận.
+- `occurredAt`: when the business event actually happened.
+- `publishedAt`: when the producer/adapter sent the message to the transport, if measuring delivery delay is needed.
+- `receivedAt`: when the consumer received the message, typically recorded by the consumer.
 
-Không dùng thời điểm publish thay cho thời điểm nghiệp vụ nếu consumer cần sắp xếp hoặc phân tích thời gian xảy ra sự kiện.
+Do not use publish time in place of business time if consumers need to order or analyze when events occurred.
 
-## 7. Định nghĩa version và quy tắc tương thích
+## 7. Defining Versions and Compatibility Rules
 
-Contract cần có version rõ ràng ngay từ V1. Có thể biểu diễn version trong event type, envelope, schema registry subject hoặc topic; tổ chức phải chọn một nguồn version chuẩn.
+A contract needs an explicit version starting from V1. Versioning can be represented in the event type, envelope, schema registry subject, or topic; the organization must pick one canonical source of truth.
 
-Ví dụ:
+Example:
 
 ```text
 eventType: com.example.orders.order-placed
 schemaVersion: 1
 ```
 
-### Thay đổi thường tương thích
+### Typically Compatible Changes
 
-- Thêm field optional với default hoặc cách xử lý khi thiếu được định nghĩa.
-- Thêm metadata mà consumer cũ bỏ qua được.
-- Mở rộng enum nếu consumer có nhánh xử lý giá trị chưa biết.
-- Thêm event type mới mà không đổi ý nghĩa event cũ.
+- Adding an optional field with a defined default or missing-field behavior.
+- Adding metadata that older consumers can ignore.
+- Extending an enum if consumers have a branch handling unknown values.
+- Adding a new event type without changing the meaning of existing events.
 
-### Thay đổi thường phá vỡ tương thích
+### Typically Breaking Changes
 
-- Xóa hoặc đổi tên field consumer đang dùng.
-- Đổi kiểu dữ liệu không tương thích.
-- Đổi đơn vị hoặc ý nghĩa nghiệp vụ của field.
-- Đổi `occurredAt` từ thời điểm nghiệp vụ sang thời điểm publish.
-- Đổi event từ snapshot đầy đủ sang delta mà không version hóa.
-- Đổi routing/topic khiến consumer cũ không còn nhận message.
+- Removing or renaming a field that consumers use.
+- Changing a field to an incompatible data type.
+- Changing the unit or business meaning of a field.
+- Changing `occurredAt` from business time to publish time.
+- Changing an event from a full snapshot to a delta without versioning.
+- Changing routing/topics such that older consumers no longer receive messages.
 
-“Thêm field” chỉ tương thích nếu serializer/deserializer và consumer thực sự cho phép field không biết. Schema có `additionalProperties: false` hoặc client strict có thể từ chối payload mới.
+"Adding a field" is only compatible if serializers/deserializers and consumers genuinely tolerate unknown fields. Schemas with `additionalProperties: false` or strict clients may reject the new payload.
 
-### Chính sách version
+### Versioning Policy
 
-| Thay đổi | Hướng xử lý |
+| Change | Approach |
 | --- | --- |
-| Thay đổi tương thích | Giữ version nếu policy cho phép và cập nhật schema theo quy tắc. |
-| Thay đổi bắt buộc | Tạo V2 hoặc contract mới; có kế hoạch dual-read/migration. |
-| Ngừng hỗ trợ V1 | Công bố deprecation, đo consumer còn dùng V1 và chờ hết replay window. |
-| Replay lịch sử | Giữ parser/upcaster cho mọi version còn nằm trong retention hoặc archive. |
+| Compatible change | Keep the version if policy permits and update the schema per rules. |
+| Breaking change | Create V2 or a new contract; establish a dual-read/migration plan. |
+| Retiring V1 | Announce deprecation, measure remaining V1 consumers, and wait out the replay window. |
+| Historical replay | Keep parsers/upcasters for every version still within retention or archive. |
 
-Không xóa V1 ngay khi producer ngừng phát. Consumer có thể cần đọc lại message cũ sau sự cố hoặc backfill.
+Do not delete V1 immediately when the producer stops emitting it. Consumers may still need to re-read old messages after an incident or during a backfill.
 
-## 8. Định nghĩa delivery và ordering
+## 8. Defining Delivery and Ordering
 
-Contract nên nêu các giả định giao nhận mà consumer cần tuân theo:
+The contract should state the delivery assumptions consumers must follow:
 
-- Message có thể được giao nhiều lần hay không?
-- Consumer cần idempotency theo `eventId` hay business key nào?
-- Thứ tự được đảm bảo trong phạm vi nào: toàn topic, partition hay aggregate?
-- Có thể có event đến trễ hoặc out-of-order không?
-- Consumer cần xử lý version gap thế nào?
-- Retry, dead-letter và replay được thực hiện ra sao?
+- Can messages be delivered more than once?
+- Should consumers deduplicate by `eventId` or by a specific business key?
+- At what scope is ordering guaranteed: entire topic, partition, or aggregate?
+- Can events arrive late or out of order?
+- How should consumers handle version gaps?
+- How are retries, dead-lettering, and replay handled?
 
-Không tuyên bố “exactly once” chung chung nếu chỉ có broker-level guarantee. Side effect database hoặc HTTP bên ngoài vẫn có thể bị lặp ở crash window.
+Do not make generic "exactly once" claims if only broker-level guarantees exist. Database side effects or external HTTP calls can still be duplicated during crash windows.
 
-Ví dụ policy cho `OrderPlacedV1`:
+Example policy for `OrderPlacedV1`:
 
-| Thuộc tính | Quy tắc |
+| Property | Rule |
 | --- | --- |
-| Delivery | Consumer phải chịu được at-least-once delivery. |
-| Idempotency | Dùng `eventId` để deduplicate; business operation có unique constraint phù hợp. |
-| Ordering | Event của cùng `orderId` được key theo aggregate ID nếu transport hỗ trợ partitioning. |
-| Version | `aggregateVersion` tăng đơn điệu theo thay đổi của aggregate. |
-| Out-of-order | Consumer kiểm tra version; không áp dụng delta khi còn gap. |
-| Retry | Lỗi transient được retry theo policy; lỗi permanent đi tới quarantine/DLQ. |
+| Delivery | Consumers must tolerate at-least-once delivery. |
+| Idempotency | Use `eventId` to deduplicate; business operations have appropriate unique constraints. |
+| Ordering | Events for the same `orderId` are keyed by aggregate ID if the transport supports partitioning. |
+| Version | `aggregateVersion` increases monotonically with aggregate changes. |
+| Out-of-order | Consumers check version; do not apply deltas when a gap exists. |
+| Retry | Transient failures are retried per policy; permanent failures go to quarantine/DLQ. |
 
-Đây là policy minh họa. Hệ thống phải ghi chính xác behavior của broker/adapter đang triển khai.
+This is an illustrative policy. The system must document the exact behavior of the deployed broker/adapter.
 
-## 9. Tách domain model và integration contract
+## 9. Separating the Domain Model and Integration Contract
 
-Không công bố trực tiếp entity hoặc aggregate vì chúng thường chứa dữ liệu và quan hệ chỉ phù hợp với persistence/domain logic. Thay vào đó, map sang integration DTO có cấu trúc ổn định.
+Do not directly expose entities or aggregates because they often contain data and relationships suited only to persistence/domain logic. Instead, map them to an integration DTO with a stable structure.
 
 ```java
 public record OrderPlaced(
@@ -310,11 +310,11 @@ public final class OrderIntegrationMapper {
 }
 ```
 
-Ví dụ minh họa cần điều chỉnh theo domain type thực tế. Mapper là nơi xử lý chuyển đổi field, đơn vị và format; nếu thiếu thông tin để chuyển đổi đúng, mapper phải từ chối hoặc yêu cầu contract mới, không tự đặt giá trị mặc định không có căn cứ.
+This illustrative example must be adapted to actual domain types. The mapper is where field, unit, and format conversions belong; if information needed for accurate conversion is missing, the mapper should fail or require a new contract rather than inventing arbitrary default values.
 
-### Externalize event trong Spring Modulith
+### Externalizing Events in Spring Modulith
 
-Spring Modulith hỗ trợ đánh dấu event cần externalize, ví dụ:
+Spring Modulith supports marking events to be externalized, for example:
 
 ```java
 @Externalized("orders")
@@ -327,15 +327,15 @@ public record OrderPlacedV1(
         long totalAmountMinor) {}
 ```
 
-`@Externalized` thể hiện ý định đưa event ra integration transport theo cấu hình tương ứng. Destination thực tế, serializer, headers, authentication và routing cần được cấu hình/kiểm tra ở integration layer. Annotation không thay thế tài liệu contract.
+`@Externalized` expresses the intent to publish the event to an integration transport according to configuration. The actual destination, serializer, headers, authentication, and routing must be configured and tested in the integration layer. The annotation does not replace contract documentation.
 
-Nếu application event nội bộ khác integration DTO, dùng publisher/adapter để chuyển đổi sau khi xác định transaction boundary. Giữ contract ngoài ổn định ngay cả khi domain event nội bộ đổi.
+If the internal application event differs from the integration DTO, use a publisher/adapter to convert after establishing the transaction boundary. Keep the external contract stable even when internal domain events evolve.
 
-## 10. Tổ chức tài liệu contract
+## 10. Organizing Contract Documentation
 
-Một event contract nên có tài liệu chuẩn, được version hóa cùng source control hoặc schema registry.
+An event contract should have standardized documentation, versioned alongside source control or a schema registry.
 
-Gợi ý cấu trúc:
+Suggested structure:
 
 ```text
 contracts/
@@ -348,40 +348,40 @@ contracts/
         order-placed-v1.json
 ```
 
-Tài liệu contract nên chứa:
+Contract documentation should include:
 
-1. Tên event, version và owner.
-2. Business meaning và điều kiện phát.
-3. Producer, consumer đã biết và phạm vi sử dụng.
-4. Payload schema cùng mô tả field.
-5. Metadata, timestamp, identity và correlation.
-6. Delivery, idempotency, ordering, retry và replay assumptions.
-7. Data classification, retention và security constraints.
-8. Compatibility policy, deprecation và migration history.
-9. Ví dụ payload hợp lệ và trường hợp không hợp lệ.
-10. Liên kết tới test chứng minh contract.
+1. Event name, version, and owner.
+2. Business meaning and emission conditions.
+3. Producer, known consumers, and usage scope.
+4. Payload schema with field descriptions.
+5. Metadata, timestamps, identity, and correlation.
+6. Delivery, idempotency, ordering, retry, and replay assumptions.
+7. Data classification, retention, and security constraints.
+8. Compatibility policy, deprecation, and migration history.
+9. Valid payload examples and invalid cases.
+10. Links to tests proving the contract.
 
-Không để README, Java record, JSON Schema và catalog mô tả các semantics khác nhau. Chọn một nguồn chuẩn cho schema và liên kết từ các tài liệu còn lại.
+Do not let the README, Java records, JSON Schema, and catalog describe conflicting semantics. Choose one canonical source for the schema and link to it from the rest of the documentation.
 
-## 11. Kiểm thử event contract
+## 11. Testing the Event Contract
 
-Contract test cần kiểm tra cả producer lẫn consumer. Mục tiêu là phát hiện payload thay đổi ngoài ý muốn trước khi triển khai.
+Contract tests need to cover both producer and consumer. The goal is to catch unintended payload changes before deployment.
 
-### Producer test
+### Producer Tests
 
-Kiểm tra:
+Verify:
 
-- Use case hợp lệ phát đúng event type/version.
-- Payload có đủ field bắt buộc và đúng semantics.
-- Event chỉ được phát khi transaction commit theo policy.
-- Transaction rollback không để consumer nhận một event nghiệp vụ chưa xảy ra.
-- Mapper không đưa entity field hoặc dữ liệu nhạy cảm không được phép vào contract.
+- Valid use cases emit the expected event type/version.
+- Payload includes all required fields with accurate semantics.
+- Events are emitted only when the transaction commits per policy.
+- Transaction rollback never causes consumers to receive an event for a business action that did not happen.
+- The mapper does not leak entity fields or unauthorized sensitive data into the contract.
 
-### Serialization test
+### Serialization Tests
 
-Serialize DTO thành wire format rồi deserialize lại bằng serializer/deserializer mà consumer sử dụng. Xác minh UUID, timestamp, enum, số tiền, nullability và field optional không bị thay đổi.
+Serialize the DTO into wire format and deserialize it back using the serializer/deserializer used by consumers. Verify that UUIDs, timestamps, enums, monetary values, nullability, and optional fields remain intact.
 
-Ví dụ kiểm tra JSON round-trip (API mapper tùy thư viện đang dùng):
+Example JSON round-trip test (mapper API depends on the library used):
 
 ```java
 @Test
@@ -395,112 +395,112 @@ void serializesOrderPlacedContract() throws Exception {
 }
 ```
 
-Round-trip chỉ kiểm tra cùng model. Để chứng minh tương thích, cần test payload fixture đã phát hành và consumer version cần hỗ trợ.
+A round-trip test only checks the same model. To prove compatibility, test against previously published payload fixtures and the consumer versions you must support.
 
-### Consumer contract test
+### Consumer Contract Tests
 
-Consumer test với payload V1 thực tế, kiểm tra:
+Test the consumer with realistic V1 payloads, verifying:
 
-- Deserialize thành công.
-- Field bắt buộc được validate.
-- Unknown optional field được xử lý theo policy.
-- Event cũ được upcast/map đúng nếu cần.
-- Duplicate và out-of-order không tạo side effect sai.
-- Event không hợp lệ đi tới failure route đã định nghĩa.
+- Deserialization succeeds.
+- Required fields are validated.
+- Unknown optional fields are handled per policy.
+- Older events are upcast/mapped properly if needed.
+- Duplicates and out-of-order events do not produce incorrect side effects.
+- Invalid events go to the defined failure route.
 
-### Compatibility test
+### Compatibility Tests
 
-Nếu dùng Schema Registry, chạy compatibility check theo mode được tổ chức chọn. Dù registry báo compatible, vẫn cần semantic test cho đơn vị, timezone, enum và business meaning.
+If using a Schema Registry, run compatibility checks under the mode chosen by your organization. Even when the registry reports compatible, semantic tests for units, timezones, enums, and business meaning are still necessary.
 
-## 12. Các bước thực hiện dự án
+## 12. Project Implementation Steps
 
-Thực hiện theo trình tự sau:
+Follow this sequence:
 
-### Bước 1 — Chọn sự kiện nghiệp vụ
+### Step 1 — Choose the Business Event
 
-Chọn `OrderPlaced` và viết một câu mô tả sự kiện đã xảy ra. Xác định rõ event không đại diện cho việc giữ hàng, thanh toán hay giao hàng thành công.
+Pick `OrderPlaced` and write a single sentence describing the event that occurred. Clarify that the event does not represent successful stock reservation, payment, or shipping.
 
-### Bước 2 — Xác định owner và consumer
+### Step 2 — Identify Owner and Consumers
 
-Ghi module Orders là producer owner. Liệt kê Inventory và analytics là consumer dự kiến; đánh dấu consumer nào đã được xác minh trong implementation/test.
+Record the Orders module as the producer owner. List Inventory and analytics as intended consumers; mark which consumers are verified in implementation/tests.
 
-### Bước 3 — Xác định trigger và transaction
+### Step 3 — Define Trigger and Transaction
 
-Mô tả use case `PlaceOrder`, validation, persistence và thời điểm event được công bố. Xác định behavior khi transaction rollback.
+Describe the `PlaceOrder` use case, validation, persistence, and when the event is published. Define behavior when the transaction rolls back.
 
-### Bước 4 — Thiết kế payload V1
+### Step 4 — Design the V1 Payload
 
-Định nghĩa event ID, order ID, aggregate version, occurredAt, currency, total amount và items. Với từng field, ghi type, required/optional, nullability, format, unit và sensitivity.
+Define event ID, order ID, aggregate version, occurredAt, currency, total amount, and items. For each field, document type, required/optional, nullability, format, unit, and sensitivity.
 
-### Bước 5 — Thiết kế envelope/metadata
+### Step 5 — Design Envelope/Metadata
 
-Chọn nơi đặt event type, schema version, producer, correlation ID và causation ID. Quy định nguồn version chuẩn và không để header/payload mâu thuẫn.
+Decide where to place event type, schema version, producer, correlation ID, and causation ID. Establish a canonical version source and avoid conflicts between headers and payload.
 
-### Bước 6 — Định nghĩa delivery assumptions
+### Step 6 — Define Delivery Assumptions
 
-Ghi delivery semantics, idempotency key, ordering scope, retry, DLQ và replay. Không hứa exactly-once nếu chưa chứng minh được end-to-end.
+Document delivery semantics, idempotency key, ordering scope, retries, DLQ, and replay. Do not promise exactly-once unless proven end-to-end.
 
-### Bước 7 — Tách integration DTO
+### Step 7 — Separate the Integration DTO
 
-Tạo mapper từ domain/application event sang `OrderPlacedV1`. Không expose entity hoặc aggregate trực tiếp.
+Create a mapper from the domain/application event to `OrderPlacedV1`. Do not expose entities or aggregates directly.
 
-### Bước 8 — Viết contract fixture
+### Step 8 — Write Contract Fixtures
 
-Lưu ít nhất một payload hợp lệ và một số payload biên: thiếu optional field, enum chưa biết, số tiền lớn, timestamp UTC và payload không hợp lệ.
+Store at least one valid payload and several edge-case payloads: missing optional fields, unknown enum values, large monetary amounts, UTC timestamps, and invalid payloads.
 
-### Bước 9 — Viết test
+### Step 9 — Write Tests
 
-Kiểm tra producer trigger, commit/rollback, serialization, consumer compatibility và idempotency. Thêm broker integration test khi cần xác minh transport behavior.
+Test producer triggers, commit/rollback, serialization, consumer compatibility, and idempotency. Add broker integration tests when transport behavior needs verification.
 
-### Bước 10 — Review và công bố
+### Step 10 — Review and Publish
 
-Review với producer owner, consumer owner và platform owner. Chốt version, schema reference, deprecation policy và cách thông báo thay đổi trước khi cho consumer sử dụng.
+Review with the producer owner, consumer owners, and platform owner. Finalize version, schema reference, deprecation policy, and change notification process before consumers adopt it.
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-Một event contract được xem là sẵn sàng review khi đáp ứng các mục sau:
+An event contract is ready for review when it meets these items:
 
-- [ ] Tên event mô tả một fact đã xảy ra.
-- [ ] Business meaning và điều kiện phát không mơ hồ.
-- [ ] Producer owner và consumer đã biết được ghi nhận.
-- [ ] Transaction boundary và publish phase được mô tả.
-- [ ] Payload không expose entity hoặc dữ liệu không cần thiết.
-- [ ] Mọi field có type, required/optional, nullability và semantics.
-- [ ] Tiền, timestamp, timezone và đơn vị đo có quy tắc rõ.
-- [ ] Event ID, aggregate version và correlation metadata được định nghĩa.
-- [ ] Event type/schema version có nguồn chuẩn.
-- [ ] Delivery, idempotency, ordering, retry và replay assumptions được ghi.
-- [ ] Data classification và security requirements được xác định.
-- [ ] Có payload fixture và serialization/consumer tests.
-- [ ] Có compatibility/deprecation policy cho thay đổi tương lai.
-- [ ] Producer, consumer và platform owner đã review contract.
+- [ ] Event name describes a fact that has occurred.
+- [ ] Business meaning and emission conditions are unambiguous.
+- [ ] Producer owner and known consumers are documented.
+- [ ] Transaction boundary and publish phase are described.
+- [ ] Payload does not expose entities or unnecessary data.
+- [ ] Every field has type, required/optional, nullability, and semantics.
+- [ ] Money, timestamps, timezones, and units have clear rules.
+- [ ] Event ID, aggregate version, and correlation metadata are defined.
+- [ ] Event type/schema version has a canonical source.
+- [ ] Delivery, idempotency, ordering, retry, and replay assumptions are documented.
+- [ ] Data classification and security requirements are specified.
+- [ ] Payload fixtures and serialization/consumer tests exist.
+- [ ] Compatibility/deprecation policy exists for future changes.
+- [ ] Producer, consumer, and platform owners have reviewed the contract.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remedy |
 | --- | --- | --- |
-| Dùng tên command cho event | Consumer không biết hành động đã xảy ra hay mới được yêu cầu. | Dùng tên quá khứ và mô tả fact. |
-| Expose entity/aggregate | Contract thay đổi theo persistence/domain implementation. | Dùng integration DTO và mapper. |
-| Field không có đơn vị | Consumer tính sai tiền, thời gian hoặc số lượng. | Ghi unit, currency, timezone và precision. |
-| Thiếu event ID | Khó deduplicate và truy vết. | Cấp identity ổn định cho mỗi event. |
-| Không có aggregate version | Khó phát hiện event cũ/gap. | Thêm sequence/version khi thứ tự có ý nghĩa. |
-| Ghi “exactly once” chung chung | Che giấu duplicate ở crash window và side effect ngoài broker. | Mô tả semantics thực tế và idempotency. |
-| Đổi semantics mà không tăng version | Consumer deserialize được nhưng xử lý sai. | Đánh giá breaking change và version hóa. |
-| Không có consumer inventory | Bỏ sót hệ thống đang dùng contract. | Ghi owner và consumer đã xác minh. |
-| Để nhiều tài liệu làm nguồn chuẩn | Schema và mô tả bị lệch nhau. | Chọn canonical schema và liên kết từ catalog. |
+| Using command names for events | Consumers cannot tell if an action happened or is merely requested. | Use past-tense names and describe facts. |
+| Exposing entities/aggregates | The contract changes whenever persistence/domain implementation changes. | Use integration DTOs and mappers. |
+| Fields without units | Consumers miscalculate money, duration, or quantities. | Specify unit, currency, timezone, and precision. |
+| Missing event ID | Hard to deduplicate and trace. | Assign a stable identity to every event. |
+| Missing aggregate version | Hard to detect stale events or gaps. | Add sequence/version when ordering matters. |
+| Claiming generic "exactly once" | Hides duplicates in crash windows and non-broker side effects. | Document actual delivery semantics and idempotency. |
+| Changing semantics without bumping version | Consumers deserialize successfully yet process data wrongly. | Evaluate breaking changes and version accordingly. |
+| No consumer inventory | Systems relying on the contract get overlooked. | Record owners and verified consumers. |
+| Multiple documents as canonical sources | Schema and descriptions drift apart. | Pick one canonical schema and link from the catalog. |
 
-## 15. Kết quả cần bàn giao
+## 15. Deliverables
 
-Sau dự án, nhóm phát triển nên có:
+After completing the project, the development team should have:
 
-1. Một mô tả nghiệp vụ cho `OrderPlaced`.
-2. Bảng producer/consumer và ownership.
-3. Event contract V1 với payload schema và metadata.
-4. Một payload JSON mẫu hợp lệ.
-5. Quy tắc transaction, delivery, idempotency và ordering.
-6. Chính sách compatibility/versioning/deprecation.
-7. Mapper từ domain/application event sang integration DTO.
-8. Producer, serialization và consumer contract tests.
-9. Tài liệu review/approval và liên kết tới contract source of truth.
+1. A business description for `OrderPlaced`.
+2. A producer/consumer and ownership table.
+3. Event contract V1 with payload schema and metadata.
+4. At least one valid sample JSON payload.
+5. Transaction, delivery, idempotency, and ordering rules.
+6. A compatibility/versioning/deprecation policy.
+7. A mapper from domain/application event to integration DTO.
+8. Producer, serialization, and consumer contract tests.
+9. Review/approval documentation and a link to the contract source of truth.
 
-Event contract là thỏa thuận giữa producer và consumer về ý nghĩa, dữ liệu và cách xử lý một sự kiện. Khi contract mô tả đúng fact nghiệp vụ, có owner, payload tối thiểu, metadata/version rõ ràng và test tương thích, các module Spring Modulith có thể phát triển độc lập mà vẫn giao tiếp ổn định qua application events.
+An event contract is an agreement between producer and consumer about the meaning, data, and handling of an event. When a contract accurately describes a business fact, has clear ownership, a minimal payload, explicit metadata/versioning, and compatibility tests, Spring Modulith modules can evolve independently while communicating reliably through application events.

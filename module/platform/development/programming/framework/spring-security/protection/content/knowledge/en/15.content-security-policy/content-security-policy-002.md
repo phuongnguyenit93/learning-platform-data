@@ -1,15 +1,15 @@
-# ContentSecurityPolicyHeaderWriter và chỉ thị do ứng dụng cung cấp
+# ContentSecurityPolicyHeaderWriter and Application-Provided Directives
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session; thực hành trên Servlet lẫn Reactive, kiểm thử tình huống tấn công web và chẩn đoán xung đột khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser protection in Spring Security, covering CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection; hands-on practice on both Servlet and Reactive, testing web attack scenarios, and diagnosing deployment conflicts.
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Một trang web có thể chứa script nội bộ, thư viện giao diện từ CDN, ảnh do người dùng tải lên, API ở domain riêng và WebSocket phục vụ thông báo thời gian thực. Trình duyệt cần biết **nguồn nào được phép tải hoặc thực thi**. Đó là mục đích của **Content Security Policy (CSP)**, một chính sách mà ứng dụng gửi qua HTTP header để trình duyệt áp dụng khi xử lý trang.
+A web page may contain internal scripts, UI libraries from a CDN, user-uploaded images, APIs on a separate domain, and WebSockets for real-time notifications. The browser needs to know **which sources are allowed to load or execute**. That is the purpose of **Content Security Policy (CSP)**, a policy the application sends via an HTTP header for the browser to enforce when processing the page.
 
-Trong Spring Security Servlet, `ContentSecurityPolicyHeaderWriter` là thành phần chuyên ghi header CSP vào HTTP response. Điểm cần hiểu của bài này là: **Spring Security cung cấp cơ chế xuất header; ứng dụng chịu trách nhiệm quyết định chuỗi chỉ thị CSP phù hợp với tài nguyên và rủi ro của chính mình.** Spring Security không tự biết một trang cần CDN, nonce, WebSocket hoặc iframe nào và không tự tạo chính sách CSP riêng cho kiến trúc của bạn.
+In Spring Security Servlet, `ContentSecurityPolicyHeaderWriter` is the component dedicated to writing the CSP header to the HTTP response. The key point of this lesson is: **Spring Security provides the header-writing mechanism; the application is responsible for deciding the CSP directive string appropriate for its own resources and risks.** Spring Security does not automatically know which CDN, nonce, WebSocket, or iframe a page requires and does not generate a custom CSP policy for your architecture.
 
-Ví dụ, ứng dụng gửi:
+For example, the application sends:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -17,116 +17,116 @@ Content-Type: text/html; charset=UTF-8
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'
 ~~~
 
-Trình duyệt dùng các *directive* trong giá trị header để giới hạn hành vi của tài liệu. `script-src 'self'` cho phép tải script từ **cùng origin**, nhưng không cho phép JavaScript nội tuyến thông thường. `object-src 'none'` từ chối nội dung nhúng dạng plugin. `base-uri 'self'` giới hạn URL của `<base>`, còn `form-action 'self'` giới hạn đích submit form.
+The browser uses the *directives* in the header value to restrict document behavior. `script-src 'self'` allows loading scripts from the **same origin**, but does not allow regular inline JavaScript. `object-src 'none'` rejects plugin-style embedded content. `base-uri 'self'` restricts the URL of `<base>`, and `form-action 'self'` restricts form submission targets.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-1. Mô tả chức năng, đầu vào và đầu ra của `ContentSecurityPolicyHeaderWriter`.
-2. Tự xây dựng chuỗi directive dựa trên nhu cầu của ứng dụng và hiểu các điểm dễ cấu hình sai.
-3. Cấu hình CSP bằng DSL hoặc bằng writer trực tiếp cho Spring Security Servlet; biết API tương ứng trên Reactive/WebFlux.
-4. Thiết lập Report-Only, kiểm thử header, quan sát trình duyệt và xử lý các xung đột triển khai.
+1. Describe the function, inputs, and outputs of `ContentSecurityPolicyHeaderWriter`.
+2. Build a directive string yourself based on application needs and understand common misconfigurations.
+3. Configure CSP via DSL or directly via the writer for Spring Security Servlet; know the corresponding API on Reactive/WebFlux.
+4. Set up Report-Only, test headers, observe in the browser, and resolve deployment conflicts.
 
-## 2. ContentSecurityPolicyHeaderWriter làm gì?
+## 2. What Does ContentSecurityPolicyHeaderWriter Do?
 
-Trong nhánh Spring Security dành cho Servlet, lớp nằm ở:
+In Spring Security's Servlet branch, the class resides at:
 
 ~~~java
 org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter
 ~~~
 
-Lớp này hiện thực giao diện `HeaderWriter`. Khi cơ chế ghi security headers của Spring Security được thực thi, writer đưa giá trị chính sách vào HTTP response. Tùy chế độ, tên header là:
+This class implements the `HeaderWriter` interface. When Spring Security's security header writing mechanism runs, the writer puts the policy value into the HTTP response. Depending on the mode, the header name is:
 
-| Chế độ | Header HTTP | Tác dụng |
+| Mode | HTTP Header | Effect |
 |---|---|---|
-| Thực thi | `Content-Security-Policy` | Trình duyệt kiểm tra và chặn hành vi vi phạm directive có hiệu lực |
-| Theo dõi | `Content-Security-Policy-Report-Only` | Trình duyệt đánh giá, ghi nhận vi phạm nhưng không chặn chỉ vì chính sách Report-Only này |
+| Enforcing | `Content-Security-Policy` | Browser checks and blocks actions that violate active directives |
+| Monitoring | `Content-Security-Policy-Report-Only` | Browser evaluates and records violations, but does not block solely due to this Report-Only policy |
 
-Writer **không** phân tích template để tìm các host đang dùng, không tự chọn `script-src`, không tạo nonce và không kiểm tra nội dung người dùng nhập. Nó chỉ lấy **giá trị directive do ứng dụng cấu hình** để ghi header. Công việc diễn ra trên phía server; việc diễn giải và áp dụng CSP là trách nhiệm của trình duyệt.
+The writer **does not** parse templates to discover used hosts, does not automatically choose `script-src`, does not generate nonces, and does not inspect user input. It merely takes the **directive value configured by the application** to write the header. That work happens on the server side; interpreting and enforcing CSP is the browser's responsibility.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng xác định nguồn và quy tắc CSP] --> B[Tạo chuỗi policy directives]
+    A[Application defines CSP sources and rules] --> B[Build policy directives string]
     B --> C[Spring Security Headers / CSP HeaderWriter]
-    C --> D[HTTP response kèm CSP header]
-    D --> E[Trình duyệt nhận tài liệu HTML]
-    E --> F{Tài nguyên hoặc hành vi phù hợp CSP?}
-    F -- Có --> G[Tiếp tục kiểm tra và xử lý bình thường]
-    F -- Không --> H[Chặn khi là policy thực thi]
-    F -- Report-Only --> I[Ghi nhận vi phạm nhưng không chặn bởi policy đó]
+    C --> D[HTTP response with CSP header]
+    D --> E[Browser receives HTML document]
+    E --> F{Does resource or behavior comply with CSP?}
+    F -- Yes --> G[Continue normal checks and processing]
+    F -- No --> H[Block when policy is enforcing]
+    F -- Report-Only --> I[Record violation without blocking by that policy]
 ~~~
 
-**Lưu ý:** CSP không được Spring Security bật sẵn với một chính sách ứng dụng cụ thể như các header mặc định khác. Bạn phải chủ động cấu hình để response chứa CSP. Ngay cả khi có header, CSP vẫn là lớp phòng vệ bổ sung; ứng dụng cần escape dữ liệu theo ngữ cảnh, dùng template an toàn, làm sạch HTML không đáng tin cậy khi cần và bảo vệ session/CSRF theo đúng mục đích.
+**Note:** CSP is not enabled out of the box by Spring Security with a specific application policy like some other default headers. You must actively configure it so the response includes CSP. Even when the header is present, CSP remains a supplementary defense layer; the application still needs context-aware data escaping, safe templates, untrusted HTML sanitization when needed, and dedicated session/CSRF protection.
 
-### Những API cần nhớ ở Servlet
+### Key Servlet APIs to Remember
 
-| Thành phần | Chức năng |
+| Component | Function |
 |---|---|
-| `new ContentSecurityPolicyHeaderWriter(policyDirectives)` | Tạo writer với chuỗi directive do ứng dụng cung cấp |
-| `setPolicyDirectives(policyDirectives)` | Thiết lập/thay đổi chuỗi directive của writer |
-| `setReportOnly(true)` | Chọn xuất header `Content-Security-Policy-Report-Only` |
-| `writeHeaders(request, response)` | Ghi security header trên Servlet response; thông thường Spring Security gọi qua cơ chế HeaderWriterFilter |
-| `HttpSecurity.headers(...).contentSecurityPolicy(...)` | Cấu hình tương đương qua Spring Security DSL, không cần tự tạo writer |
-| `HttpSecurity.headers(...).addHeaderWriter(writer)` | Đăng ký một `HeaderWriter` tùy chỉnh trong Servlet security chain |
+| `new ContentSecurityPolicyHeaderWriter(policyDirectives)` | Creates a writer with the directive string provided by the application |
+| `setPolicyDirectives(policyDirectives)` | Sets/updates the writer's directive string |
+| `setReportOnly(true)` | Chooses to output the `Content-Security-Policy-Report-Only` header |
+| `writeHeaders(request, response)` | Writes security headers on the Servlet response; normally invoked by Spring Security via `HeaderWriterFilter` |
+| `HttpSecurity.headers(...).contentSecurityPolicy(...)` | Equivalent configuration via the Spring Security DSL without manually creating the writer |
+| `HttpSecurity.headers(...).addHeaderWriter(writer)` | Registers a custom `HeaderWriter` in the Servlet security chain |
 
-Không phải trường hợp nào cũng cần tạo writer bằng tay. **DSL là lựa chọn đơn giản** nếu chỉ cần chính sách cố định; cách tạo writer trực tiếp hữu ích khi muốn cấu hình tập trung hoặc gắn một `HeaderWriter` theo cơ chế sẵn có của ứng dụng.
+You do not always need to instantiate the writer manually. **The DSL is the simpler choice** when you only need a fixed policy; instantiating the writer directly is useful when centralizing configuration or plugging a `HeaderWriter` into an existing application mechanism.
 
-## 3. Ứng dụng cung cấp chính xác những gì?
+## 3. What Exactly Does the Application Provide?
 
-Đầu vào chính của writer là **một chuỗi directive**, với từng directive ngăn cách bằng dấu chấm phẩy:
+The writer's primary input is **a directive string**, with individual directives separated by semicolons:
 
 ~~~text
 default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'
 ~~~
 
-Định dạng chung:
+General format:
 
 ~~~text
 <directive-name> <source-expression-1> <source-expression-2>; <directive-name> <source-expression-1>
 ~~~
 
-Ví dụ, `script-src 'self' https://static.example.com` có nghĩa script có thể được tải từ cùng origin của trang hoặc đúng origin `https://static.example.com`. Các giá trị `'self'`, `'none'`, `'unsafe-inline'`, `'nonce-...'` được viết trong dấu nháy đơn như cú pháp CSP yêu cầu. `'self'` so sánh **origin** (scheme, hostname và port theo quy tắc của trình duyệt), không tự động tin cậy mọi subdomain.
+For example, `script-src 'self' https://static.example.com` means scripts may be loaded from the page's same origin or the exact origin `https://static.example.com`. Values like `'self'`, `'none'`, `'unsafe-inline'`, and `'nonce-...'` are written in single quotes as required by CSP syntax. `'self'` compares the **origin** (scheme, hostname, and port per browser rules) and does not automatically trust all subdomains.
 
-### Các directive cần chọn theo chức năng ứng dụng
+### Directives to Choose Based on Application Functionality
 
-| Directive | Giới hạn gì? | Ví dụ lý do ứng dụng cần khai báo |
+| Directive | What It Restricts | Example Reason an Application Needs to Declare It |
 |---|---|---|
-| `default-src` | Giá trị dự phòng cho một số chỉ thị tải tài nguyên | Mặc định chỉ dùng nguồn cùng origin |
-| `script-src` | Các nguồn và cách thực thi JavaScript | Cho phép script chính chủ, từ chối script chèn và nguồn ngoài |
-| `style-src` | Các stylesheet và kiểu nội tuyến theo quy tắc tương ứng | Cấp quyền cho CSS của ứng dụng hoặc CDN đã chọn |
-| `img-src` | Nguồn ảnh | Cho phép ảnh tĩnh, kho ảnh hoặc `data:` nếu thực sự cần |
-| `font-src` | Nguồn font | Cho phép font tự phục vụ hoặc font host đáng tin |
-| `connect-src` | Kết nối từ script như fetch, XHR và WebSocket | Mở đúng API, endpoint `wss://...` cần thiết |
-| `object-src` | Nguồn của `object`/`embed` | Thường dùng `'none'` để giảm bề mặt plugin |
-| `base-uri` | Giá trị thẻ `<base>` | Tránh đổi cách phân giải đường dẫn tương đối tới nguồn ngoài |
-| `form-action` | Đích gửi biểu mẫu | Giới hạn form đến các endpoint ứng dụng tin cậy |
-| `frame-ancestors` | Ai được phép nhúng **trang hiện tại** vào frame | Ngăn ứng dụng bị nhúng vào trang không mong muốn |
-| `frame-src` | Những frame mà trang hiện tại có thể tải | Chỉ cho phép ứng dụng nhúng các trang cần thiết |
+| `default-src` | Fallback value for several resource-fetching directives | Default to same-origin sources only |
+| `script-src` | JavaScript sources and execution methods | Allow first-party scripts, reject injected scripts and external sources |
+| `style-src` | Stylesheets and inline styles under corresponding rules | Authorize the app's CSS or a chosen CDN |
+| `img-src` | Image sources | Allow static images, image buckets, or `data:` if genuinely needed |
+| `font-src` | Font sources | Allow self-hosted fonts or trusted font hosts |
+| `connect-src` | Script-initiated connections such as fetch, XHR, and WebSocket | Open only the needed APIs and `wss://...` endpoints |
+| `object-src` | Sources for `object`/`embed` | Usually set to `'none'` to reduce plugin attack surface |
+| `base-uri` | Value of the `<base>` tag | Prevent altering relative path resolution toward external sources |
+| `form-action` | Form submission targets | Restrict forms to endpoints trusted by the application |
+| `frame-ancestors` | Who may embed **the current page** in a frame | Prevent the application from being embedded on unwanted pages |
+| `frame-src` | Frames that the current page may load | Allow the application to embed only necessary pages |
 
-**Không phải directive nào cũng kế thừa `default-src`.** Đặc biệt, `base-uri`, `form-action` và `frame-ancestors` cần khai báo riêng. Vì vậy, `default-src 'none'` **không tự động** chặn mọi đích submit form hoặc mọi trang nhúng ứng dụng.
+**Not every directive inherits `default-src`.** In particular, `base-uri`, `form-action`, and `frame-ancestors` must be declared explicitly. Therefore, `default-src 'none'` **does not automatically** block all form submission targets or all pages embedding the application.
 
-### Ví dụ thiết kế từ yêu cầu thật
+### Design Example from Real Requirements
 
-Giả sử trang dashboard phục vụ HTML, JavaScript và CSS từ `https://app.example.com`, gọi API tại `https://api.example.com` và WebSocket tại `wss://events.example.com`. Ứng dụng không dùng script bên ngoài, không cho trang khác nhúng và chỉ submit form về chính origin của trang.
+Suppose a dashboard page serves HTML, JavaScript, and CSS from `https://app.example.com`, calls an API at `https://api.example.com`, and connects to a WebSocket at `wss://events.example.com`. The application uses no external scripts, does not allow other pages to frame it, and only submits forms to the page's own origin.
 
-Một chính sách khởi đầu:
+A starting policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.example.com wss://events.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Chính sách trên là **ví dụ thiết kế**, không phải cấu hình áp dụng nguyên xi cho mọi sản phẩm. Ở đây:
+The policy above is a **design example**, not a configuration to copy verbatim for every product. Here:
 
-- `script-src 'self'` từ chối script nội tuyến và script từ domain ngoài; script trên chính origin vẫn được phép nếu thỏa các kiểm tra khác.
-- `connect-src` liệt kê API và WebSocket theo đúng origin/protocol của chúng; các trình duyệt có thể xử lý `'self'` với WebSocket khác nhau, nên khai báo `wss://events.example.com` rõ ràng.
-- `form-action 'self'` chỉ cho form gửi đến cùng origin; nếu form phải gửi đến hệ thống thanh toán khác, cần xem xét riêng đích đó.
-- `frame-ancestors 'none'` từ chối mọi trang nhúng dashboard vào frame.
-- Nếu dùng CSS nội tuyến, chính sách này có thể chặn CSS đó; việc trang bị lỗi không phải lý do để tự động thêm `'unsafe-inline'`.
+- `script-src 'self'` rejects inline scripts and scripts from external domains; scripts on the same origin remain allowed if they pass other checks.
+- `connect-src` lists the API and WebSocket with their exact origin/protocol; browsers can handle `'self'` differently for WebSockets, so declaring `wss://events.example.com` explicitly is clearer.
+- `form-action 'self'` only allows forms to submit to the same origin; if a form must submit to an external payment system, review that target separately.
+- `frame-ancestors 'none'` rejects any page embedding the dashboard in a frame.
+- If inline CSS is used, this policy may block that CSS; a broken layout is not a reason to automatically add `'unsafe-inline'`.
 
-Trường hợp này cũng cho thấy **CSP và CORS giải quyết hai vấn đề khác nhau**. `connect-src` có thể cho phép frontend gửi `fetch` tới API nhưng trình duyệt vẫn có thể không cho frontend đọc response nếu server API chưa trả CORS header phù hợp. Ngược lại, CORS cho phép frontend đọc response không có nghĩa CSP sẽ cho phép tạo kết nối tới origin đó.
+This case also shows **CSP and CORS solve two different problems**. `connect-src` may allow the frontend to send a `fetch` to the API, yet the browser may still prevent the frontend from reading the response if the API server does not return appropriate CORS headers. Conversely, CORS allowing the frontend to read a response does not mean CSP will allow opening a connection to that origin.
 
-## 4. Cấu hình bằng Spring Security Servlet DSL
+## 4. Configuring via the Spring Security Servlet DSL
 
-Với cấu hình lambda DSL trên một ứng dụng Spring MVC/Servlet, cách phổ biến nhất là khai báo CSP trong `SecurityFilterChain`:
+With the lambda DSL in a Spring MVC/Servlet application, the most common approach is declaring CSP inside `SecurityFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -162,13 +162,13 @@ class SecurityConfig {
 }
 ~~~
 
-Ở đây, `policyDirectives(CSP_POLICY)` chính là điểm **ứng dụng cung cấp chỉ thị**. Spring Security dùng giá trị đó để tạo header CSP trên những response đi qua security chain phù hợp. Nó không tự mở `script-src` cho một CDN mới khi frontend bắt đầu sử dụng thư viện từ CDN đó.
+Here, `policyDirectives(CSP_POLICY)` is the exact point where **the application supplies the directives**. Spring Security uses that value to produce the CSP header on responses passing through the matching security chain. It does not automatically open `script-src` for a new CDN when the frontend starts using a library from that CDN.
 
-Trong ứng dụng có **nhiều `SecurityFilterChain`**, hãy xác định chain nào xử lý request đến trang HTML. Nếu chỉ cấu hình CSP ở chain của `/api/**` trong khi trang được phục vụ bằng chain khác, response HTML có thể không nhận được CSP.
+In an application with **multiple `SecurityFilterChain` beans**, identify which chain handles requests for HTML pages. If you only configure CSP on the `/api/**` chain while pages are served by another chain, HTML responses may not receive CSP.
 
-## 5. Dùng ContentSecurityPolicyHeaderWriter trực tiếp trong Servlet
+## 5. Using ContentSecurityPolicyHeaderWriter Directly in Servlet
 
-Có thể tạo writer và đăng ký qua `addHeaderWriter`. Đây là **cách cấu hình thay thế** cho DSL ở mục 4; chọn một trong hai ví dụ khi triển khai một chính sách CSP duy nhất.
+You can instantiate the writer and register it via `addHeaderWriter`. This is an **alternative configuration approach** to the DSL in Section 4; pick one of the two when deploying a single CSP policy.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -201,17 +201,17 @@ class SecurityConfig {
 }
 ~~~
 
-Sau khi một response đi qua chain có writer, trình duyệt có thể nhận:
+After a response passes through the chain containing the writer, the browser can receive:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Nếu code muốn thay đổi giá trị trong giai đoạn cấu hình, writer cung cấp `setPolicyDirectives(String)`. Việc gọi setter trên một writer được chia sẻ **sau khi ứng dụng đang phục vụ request** không phải cơ chế phù hợp để chọn CSP riêng cho từng người dùng hoặc từng response. Khi cần tạo nonce/hay tùy biến theo request, hãy thiết kế một cơ chế tạo chính sách nhất quán theo request thay vì thay đổi trạng thái chung của writer.
+If code needs to change the value during configuration, the writer provides `setPolicyDirectives(String)`. Calling the setter on a shared writer **after the application is serving requests** is not an appropriate mechanism for choosing a per-user or per-response CSP. When per-request nonces or customization are needed, design a consistent per-request policy generation mechanism instead of mutating shared writer state.
 
-### Chuyển sang chế độ Report-Only
+### Switching to Report-Only Mode
 
-Vẫn dùng writer dành cho Servlet:
+Still using the Servlet writer:
 
 ~~~java
 ContentSecurityPolicyHeaderWriter writer =
@@ -223,29 +223,29 @@ writer.setReportOnly(true);
 http.headers(headers -> headers.addHeaderWriter(writer));
 ~~~
 
-Khi đó writer xuất:
+The writer then outputs:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Report-Only rất hữu ích khi chính sách mới có thể chặn thư viện hoặc tính năng đang dùng. Trình duyệt vẫn cho phép các hành vi chỉ vi phạm chính sách này, đồng thời có thể hiển thị cảnh báo vi phạm trong DevTools. **Report-Only không có nghĩa mọi trình duyệt tự gửi report về server**: muốn thu thập tập trung cần cấu hình cơ chế reporting và endpoint nhận phù hợp, đồng thời kiểm tra hỗ trợ của trình duyệt.
+Report-Only is useful when a new policy might break active libraries or features. The browser still permits behaviors that only violate this policy while displaying violation warnings in DevTools. **Report-Only does not mean every browser automatically sends reports to the server**: centralized collection requires configuring a reporting mechanism and an appropriate receiving endpoint, as well as checking browser support.
 
-Nếu response có cả header CSP **thực thi** lẫn **Report-Only**, các giới hạn của CSP thực thi vẫn có hiệu lực; Report-Only không “mở lại” tài nguyên đã bị CSP thực thi chặn.
+If a response contains both an **enforcing** CSP header and a **Report-Only** CSP header, the enforcing CSP's restrictions remain active; Report-Only does not "re-open" resources already blocked by the enforcing CSP.
 
-### Khi nào chọn writer trực tiếp?
+### When to Choose the Writer Directly?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Chỉ thiết lập policy cố định cho một security chain | DSL `contentSecurityPolicy(...).policyDirectives(...)` |
-| Đã có cơ chế đăng ký các đối tượng `HeaderWriter` tùy chỉnh | Tạo `ContentSecurityPolicyHeaderWriter` và `addHeaderWriter(...)` |
-| Muốn thử policy trong Report-Only | Có thể đặt `setReportOnly(true)` trên writer |
-| Policy chứa nonce động theo HTTP response | Cần thiết kế tạo nonce và phát header/HTML đồng bộ cho từng request; writer có policy cố định không tự xử lý |
-| Ứng dụng chạy WebFlux | Sử dụng API security header của Reactive, không đưa Servlet writer vào Reactive chain |
+| Only setting a fixed policy for a security chain | DSL `contentSecurityPolicy(...).policyDirectives(...)` |
+| Already have a mechanism for registering custom `HeaderWriter` instances | Instantiate `ContentSecurityPolicyHeaderWriter` and call `addHeaderWriter(...)` |
+| Want to test a policy in Report-Only | Can set `setReportOnly(true)` on the writer |
+| Policy contains a dynamic per-HTTP-response nonce | Need a design generating the nonce and emitting synchronized header/HTML per request; a fixed-policy writer does not handle this automatically |
+| Application runs on WebFlux | Use Reactive's security header API; do not put the Servlet writer into a Reactive chain |
 
-## 6. Spring Security Reactive/WebFlux dùng API tương ứng
+## 6. Spring Security Reactive/WebFlux Uses Its Corresponding API
 
-`ContentSecurityPolicyHeaderWriter` ở trên thuộc **Servlet stack** và làm việc với `HttpServletRequest`/`HttpServletResponse`. Với Spring WebFlux, cấu hình CSP qua `ServerHttpSecurity` và `SecurityWebFilterChain`:
+The `ContentSecurityPolicyHeaderWriter` above belongs to the **Servlet stack** and works with `HttpServletRequest`/`HttpServletResponse`. With Spring WebFlux, configure CSP via `ServerHttpSecurity` and `SecurityWebFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -277,21 +277,21 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Ở cả hai stack, điểm chung là **ứng dụng sở hữu chuỗi policy**, Spring Security đưa chuỗi đó vào response, còn trình duyệt thực thi. Khác biệt là API filter chain và loại request/response ở server.
+Across both stacks, the common ground is that **the application owns the policy string**, Spring Security writes that string to the response, and the browser enforces it. The difference lies in the filter chain API and server request/response types.
 
-Một tình huống dễ nhầm: backend WebFlux chỉ trả JSON ở `api.example.com`, còn HTML được phục vụ từ `app.example.com` bằng CDN hoặc frontend server riêng. Header CSP trên response JSON của API **không thiết lập CSP cho tài liệu HTML do frontend server trả về**. Cần triển khai policy trên response tài liệu HTML tại origin thực tế của frontend.
+A common point of confusion: a WebFlux backend returns only JSON at `api.example.com`, while HTML is served from `app.example.com` via a CDN or separate frontend server. A CSP header on the API's JSON response **does not set CSP for the HTML document returned by the frontend server**. The policy must be deployed on the HTML document responses at the frontend's actual origin.
 
-## 7. Policy tĩnh, nonce động và hash: ai chịu trách nhiệm?
+## 7. Static Policy, Dynamic Nonce, and Hash: Who Is Responsible?
 
-Writer tĩnh rất phù hợp với ứng dụng sử dụng file JavaScript và CSS riêng biệt. Nhưng nhiều frontend framework hoặc trang HTML server-side rendering có script nội tuyến hợp lệ. Khi đó chỉ dùng `script-src 'self'` có thể khiến chức năng ngừng hoạt động.
+A static writer works well for applications using separate JavaScript and CSS files. However, many frontend frameworks or server-side rendered HTML pages include legitimate inline scripts. In that case, using `script-src 'self'` alone can break functionality.
 
-Có ba hướng xử lý, theo mức độ thường ưu tiên:
+There are three ways to handle this, in typical order of preference:
 
-1. Chuyển script nội tuyến thành file JavaScript từ một nguồn được CSP cho phép và gắn handler bằng JavaScript thay cho thuộc tính `onclick`.
-2. Với script nội tuyến ổn định, dùng **CSP hash** của đúng nội dung script, ví dụ `'sha256-...'`. Khi nội dung script đổi, hash phải đổi theo.
-3. Với script nội tuyến động, dùng **nonce** khó đoán và khác nhau cho từng HTTP response. Đặt nonce trong `script-src` và thuộc tính `nonce` của những thẻ script tin cậy.
+1. Move inline scripts into JavaScript files from a CSP-allowed source and attach handlers via JavaScript instead of `onclick` attributes.
+2. For stable inline scripts, use a **CSP hash** of the exact script content, such as `'sha256-...'`. When the script content changes, the hash must change accordingly.
+3. For dynamic inline scripts, use an unpredictable **nonce** that differs for each HTTP response. Put the nonce in `script-src` and in the `nonce` attribute of trusted script tags.
 
-Ví dụ dưới đây chỉ để chỉ ra **cấu trúc khớp nhau**, không dùng giá trị nonce minh họa làm nonce cố định trong hệ thống:
+The example below only shows the **matching structure**—do not use the illustrative nonce value as a fixed nonce in production:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'nonce-EXAMPLE_RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'none'
@@ -303,25 +303,25 @@ Content-Security-Policy: default-src 'self'; script-src 'nonce-EXAMPLE_RANDOM_PE
 </script>
 ~~~
 
-Để triển khai nonce an toàn, ứng dụng phải:
+To implement nonces securely, the application must:
 
-- Tạo giá trị mạnh, không thể đoán trước, mới cho **mỗi response** chứa HTML cần nó.
-- Đưa cùng giá trị vào CSP header và các thẻ `script` được tin cậy của **đúng response đó**.
-- Bảo đảm bước tạo nonce diễn ra trước khi template render và trước khi response commit.
-- Tránh cache HTML/header khiến giá trị nonce lặp lại hoặc không còn khớp.
-- Không cho dữ liệu do người dùng kiểm soát quyết định nonce, chèn nonce vào thẻ script của họ, hoặc đưa secret/nonce mẫu cố định vào code sản xuất.
+- Generate a strong, unpredictable, fresh value for **each response** containing HTML that needs it.
+- Include the exact same value in the CSP header and trusted `script` tags of **that exact response**.
+- Ensure nonce generation occurs before template rendering and before the response commits.
+- Avoid caching HTML/headers in ways that cause nonce values to repeat or mismatch.
+- Never let user-controlled data determine the nonce, inject the nonce into user-supplied script tags, or ship fixed sample secrets/nonces in production code.
 
-**ContentSecurityPolicyHeaderWriter không tự tạo nonce.** Cấu hình `policyDirectives("script-src 'nonce-...'")` với một chuỗi hằng không phải cách triển khai nonce an toàn. Nếu cần nonce theo request, nên tách rõ trách nhiệm: thành phần tạo nonce theo request; view/template dùng nonce đó; thành phần trả CSP header dùng cùng nonce; mọi bước được thử với HTTP response thực tế.
+**`ContentSecurityPolicyHeaderWriter` does not generate nonces.** Configuring `policyDirectives("script-src 'nonce-...'")` with a constant string is not a secure nonce implementation. If per-request nonces are needed, separate responsibilities clearly: a component generating the per-request nonce, the view/template consuming that nonce, and the component emitting the CSP header using the same nonce—all tested against real HTTP responses.
 
-Với ứng dụng có yêu cầu nâng cao về CSP, `'strict-dynamic'` có thể được cân nhắc cùng nonce/hash để điều chỉnh sự tin cậy với script được nạp động. Điều này đòi hỏi hiểu luồng nạp script và kiểm thử tương thích; không cần đưa vào mặc định nếu chưa có nhu cầu.
+For applications with advanced CSP requirements, `'strict-dynamic'` can be considered alongside nonces/hashes to propagate trust to dynamically loaded scripts. This requires understanding the script loading flow and compatibility testing; do not include it by default without a clear need.
 
-## 8. Kiểm thử chính writer và response thực tế
+## 8. Testing the Writer Itself and Real Responses
 
-Có hai cấp độ cần kiểm chứng: (1) writer xuất đúng header khi được gọi; (2) **response HTML mà người dùng thực sự nhận** có CSP như kỳ vọng. Sau đó cần kiểm thử bằng trình duyệt vì test phía server không thể chứng minh một payload đã bị CSP chặn.
+Two verification levels are needed: (1) the writer outputs the expected header when invoked; (2) the **HTML response users actually receive** contains the expected CSP. Afterward, browser testing is still necessary because server-side tests cannot prove a payload is blocked by CSP.
 
-### 8.1. Unit test cho writer Servlet
+### 8.1. Unit Test for the Servlet Writer
 
-Ví dụ với JUnit 5 và `spring-test`:
+Example with JUnit 5 and `spring-test`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -366,11 +366,11 @@ class ContentSecurityPolicyHeaderWriterTest {
 }
 ~~~
 
-Test này kiểm tra **hành vi của writer**. Nó không chứng minh writer đã được đăng ký vào security chain, cũng không chứng minh CSP thực sự giảm thiểu XSS trên giao diện.
+This test verifies **the writer's behavior**. It does not prove the writer is registered in the security chain, nor does it prove CSP actually mitigates XSS in the UI.
 
-### 8.2. Integration test cho HTTP response
+### 8.2. Integration Test for the HTTP Response
 
-Trong ứng dụng Servlet có route HTML phù hợp với test (ví dụ `/dashboard`), dùng MockMvc với Spring Security filters:
+In a Servlet application with a testable HTML route (for instance, `/dashboard`), use MockMvc with Spring Security filters:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -384,7 +384,7 @@ mockMvc.perform(get("/dashboard"))
        ));
 ~~~
 
-Nếu chạy trên WebFlux với WebTestClient:
+If running on WebFlux with WebTestClient:
 
 ~~~java
 webTestClient.get()
@@ -394,104 +394,104 @@ webTestClient.get()
     .valueMatches("Content-Security-Policy", ".*script-src 'self'.*");
 ~~~
 
-Các test trên giả định route tồn tại và môi trường test đã bật cấu hình Spring Security. Khi một response chuyển hướng tới login hoặc được reverse proxy chỉnh sửa, phải kiểm tra **response HTML cuối cùng** thay vì chỉ nhìn một response trung gian.
+These tests assume the route exists and the test environment enables Spring Security configuration. When a response redirects to login or is modified by a reverse proxy, inspect the **final HTML response** rather than just an intermediate response.
 
-### 8.3. Xác minh bằng browser
+### 8.3. Verification in the Browser
 
-Một quy trình kiểm thử thực hành:
+A hands-on verification workflow:
 
-1. Mở trang ở Network của DevTools, chọn request tài liệu HTML và xem `Response Headers` để chắc chắn có `Content-Security-Policy` đúng giá trị.
-2. Trong môi trường kiểm thử có kiểm soát, chèn `<img src="x" onerror="alert('xss')">` vào một điểm render HTML được thiết kế cho bài thực hành; với `script-src 'self'`, handler nội tuyến thông thường phải bị CSP chặn.
-3. Thử tải script từ một origin không có trong `script-src` và xem thông báo từ chối trong Console.
-4. Thử tải file JS từ cùng origin để xác nhận policy không chặn tài nguyên hợp lệ; nếu có `nonce` hoặc các policy khác, đọc đầy đủ thông báo vi phạm trước khi kết luận.
-5. Nếu dùng Report-Only, quan sát vi phạm được báo nhưng hành vi có thể vẫn diễn ra; chuyển sang policy thực thi sau khi đã giải quyết vi phạm hợp lệ.
+1. Open the page in DevTools Network, select the HTML document request, and check `Response Headers` to confirm `Content-Security-Policy` has the expected value.
+2. In a controlled test environment, inject `<img src="x" onerror="alert('xss')">` into an HTML rendering point designed for practice; with `script-src 'self'`, the regular inline handler must be blocked by CSP.
+3. Try loading a script from an origin not in `script-src` and observe the rejection message in the Console.
+4. Try loading a JS file from the same origin to confirm the policy does not block legitimate resources; if a `nonce` or other policies are present, read the full violation message before drawing conclusions.
+5. If using Report-Only, observe that violations are reported while behaviors may still proceed; switch to an enforcing policy once legitimate violations are resolved.
 
-Không nên dùng kết quả chạy lệnh tùy ý trong **DevTools Console** làm bằng chứng duy nhất về XSS: cách browser xử lý thao tác từ Console có thể khác với script thực sự được chèn vào DOM.
+Do not use arbitrary commands run in the **DevTools Console** as sole evidence regarding XSS: how the browser handles Console execution can differ from scripts actually injected into the DOM.
 
-### 8.4. Đọc header từ command line
+### 8.4. Reading Headers from the Command Line
 
 ~~~bash
 curl -I http://localhost:8080/dashboard
 ~~~
 
-Tùy server, route và cách xử lý HTTP HEAD, kết quả có thể khác response GET. Khi cần chắc chắn, dùng GET và xem response header của request thực tế (ví dụ `curl -i http://localhost:8080/dashboard` trong môi trường thực hành). Phải kiểm tra **đúng origin cung cấp HTML**; một CSP trả từ API không thể áp đặt chính sách cho trang HTML do một origin khác phục vụ.
+Depending on the server, route, and HTTP HEAD handling, the result may differ from a GET response. When in doubt, use GET and inspect the actual request's response headers (e.g., `curl -i http://localhost:8080/dashboard` in a practice environment). Always inspect the **exact origin serving the HTML**; a CSP returned by an API cannot impose a policy on an HTML page served by another origin.
 
-## 9. Chẩn đoán lỗi do chỉ thị ứng dụng cung cấp
+## 9. Diagnosing Errors from Application-Provided Directives
 
-Vì ứng dụng tự đặt directive, sai sót thường xuất hiện khi thay đổi frontend, deploy qua proxy hoặc bổ sung tích hợp mới.
+Because the application sets its own directives, mistakes typically surface when changing the frontend, deploying behind a proxy, or adding new integrations.
 
-| Biểu hiện | Điều cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 |---|---|---|
-| Không thấy CSP header | Request có đi qua security chain chứa cấu hình không? Header có bị reverse proxy/CDN thay đổi? | Xem header ở browser và cấu hình của chain thực sự xử lý trang |
-| Có CSP ở API nhưng trang vẫn thiếu CSP | HTML do hệ thống frontend/host khác phục vụ | Đặt CSP ở nơi trả trang HTML |
-| Script hợp lệ từ CDN bị chặn | `script-src` có khai báo đúng origin của CDN không? | Ưu tiên tự phục vụ script; nếu phải dùng CDN, thêm đúng nguồn được kiểm soát |
-| Nút bấm hoặc widget không chạy | Handler nội tuyến/inline script bị từ chối | Chuyển logic sang file script hoặc triển khai nonce/hash an toàn |
-| CSS bị mất, font không tải | `style-src`, `font-src` hoặc inline style không phù hợp | Mở đúng nguồn cần thiết; tránh tự động thêm wildcard |
-| API dùng được trên Postman nhưng bị browser chặn | `connect-src` hoặc CORS không phù hợp | Kiểm tra CSP trong Console và CORS ở response API riêng |
-| WebSocket bị từ chối | `connect-src` thiếu endpoint `wss://...` | Khai báo origin/endpoint cần thiết và kiểm thử trình duyệt mục tiêu |
-| Trang vẫn thực thi script dù DevTools báo vi phạm | Chỉ dùng `Content-Security-Policy-Report-Only` | Hiểu rõ chế độ báo cáo và triển khai enforcement đúng thời điểm |
-| Trang bị chặn nhiều hơn policy đang đọc | Có thể tồn tại nhiều CSP header hoặc CSP từ proxy | Rà toàn bộ header; các policy thực thi cùng tồn tại đều được áp dụng |
-| Policy trên staging chạy nhưng production lỗi | Khác domain, CDN, port, WebSocket hoặc cách render | Kiểm kê nguồn theo môi trường; quản lý cấu hình có kiểm soát |
+| No CSP header seen | Does the request pass through the security chain with the config? Did a reverse proxy/CDN alter headers? | Inspect browser headers and the config of the chain actually handling the page |
+| CSP is on API responses, yet the page lacks CSP | HTML is served by a separate frontend system/host | Place CSP where the HTML page is returned |
+| Legitimate script from CDN is blocked | Does `script-src` declare the exact CDN origin? | Prefer self-hosting scripts; if a CDN is required, add the exact controlled source |
+| Buttons or widgets do not run | Inline handlers/inline scripts are refused | Move logic to a script file or implement a secure nonce/hash |
+| CSS is missing, fonts fail to load | `style-src`, `font-src`, or inline styles do not match | Open only the required sources; avoid automatically adding wildcards |
+| API works in Postman but is blocked by the browser | `connect-src` or CORS mismatch | Check CSP in Console and CORS on API responses separately |
+| WebSocket is refused | `connect-src` is missing the `wss://...` endpoint | Declare the needed origin/endpoint and test on target browsers |
+| Page still runs scripts even though DevTools logs violations | Only `Content-Security-Policy-Report-Only` is used | Understand reporting mode and roll out enforcement at the right time |
+| Page blocks more than the policy being read | Multiple CSP headers or a proxy CSP may exist | Audit all headers; coexisting enforcing policies are all applied |
+| Policy works on staging but fails in production | Differences in domain, CDN, port, WebSocket, or rendering setup | Inventory sources per environment; manage configuration cleanly |
 
-### Những lỗi cấu hình dễ bỏ qua
+### Configuration Mistakes Easy to Overlook
 
-**1. Dùng `'unsafe-inline'` để sửa lỗi JavaScript.** Với `script-src`, nó thường làm mất một rào chắn quan trọng chống mã script được chèn. Chọn thay đổi frontend hoặc nonce/hash phù hợp; không thêm `'unsafe-inline'` chỉ để im cảnh báo.
+**1. Using `'unsafe-inline'` to fix JavaScript errors.** With `script-src`, it usually removes a critical barrier against injected script code. Choose frontend refactoring or proper nonces/hashes; never add `'unsafe-inline'` just to silence warnings.
 
-**2. Dùng nguồn quá rộng.** `script-src *` hoặc chỉ `https:` cấp quyền cho quá nhiều nơi cung cấp script. Một origin đã được cho phép nhưng phân phối mã không đáng tin cậy vẫn có thể dẫn đến XSS.
+**2. Using overly broad sources.** `script-src *` or bare `https:` grants permission to far too many script providers. An allowed origin that distributes untrusted code can still lead to XSS.
 
-**3. Nhầm thứ tự directive với quyền ưu tiên.** Browser đánh giá từng directive theo quy tắc CSP. Không phải viết `default-src 'none'` trước hay sau `script-src 'self'` là làm chính sách tự nới lỏng; directive chuyên biệt quyết định cho loại tài nguyên tương ứng. Tránh khai báo trùng cùng tên directive vì quy tắc xử lý phần khai báo lặp có thể không giống điều người viết kỳ vọng.
+**3. Confusing directive order with precedence.** Browsers evaluate each directive according to CSP rules. Writing `default-src 'none'` before or after `script-src 'self'` does not make the policy loosen itself; the specialized directive governs its corresponding resource type. Avoid repeating the same directive name because duplicate-directive handling may not match what the author expects.
 
-**4. Cấu hình cả DSL và writer tùy chỉnh cho cùng CSP.** Khi có nhiều header do ứng dụng hoặc proxy cùng trả, trình duyệt áp dụng nhiều policy thực thi với hiệu ứng cộng dồn giới hạn. Tài nguyên có thể bị chặn dù nhìn vào một policy riêng lẻ thì có vẻ được phép. Hãy quản lý một nguồn cấu hình rõ ràng cho từng trang và kiểm tra tất cả response header.
+**4. Configuring both the DSL and a custom writer for the same CSP.** When multiple headers are returned by the app or proxy, the browser enforces multiple policies with cumulative restriction effects. A resource can be blocked even if looking at one policy in isolation makes it appear allowed. Maintain a single clear configuration source per page and inspect all response headers.
 
-**5. Chèn giá trị từ request vào policy mà không kiểm soát.** Directive được ứng dụng cung cấp phải đến từ cấu hình tin cậy. Không nối trực tiếp URL, hostname hoặc chuỗi do người dùng gửi vào CSP header; nếu cần lựa chọn nguồn, dùng danh sách được phê duyệt và chuẩn hóa đầu vào.
+**5. Inserting request values into the policy without validation.** Application-provided directives must come from trusted configuration. Never concatenate user-supplied URLs, hostnames, or strings directly into the CSP header; if source selection is needed, use an approved allowlist and normalize inputs.
 
-**6. Dùng CSP thay thế các lớp bảo vệ khác.** CSP không loại bỏ HTML độc hại khỏi DOM, không sửa lỗi encode đầu ra và không thay cho CSRF token, CORS hay cookie session an toàn. Từng cơ chế trong mô-đun bảo vệ HTTP giải quyết những nhóm rủi ro khác nhau.
+**6. Using CSP as a replacement for other defenses.** CSP does not remove malicious HTML from the DOM, does not fix output encoding bugs, and does not replace CSRF tokens, CORS, or secure session cookies. Each mechanism in the HTTP protection module addresses different risk categories.
 
-## 10. Quy trình triển khai khi ứng dụng thay đổi
+## 10. Deployment Workflow When the Application Evolves
 
-Với ứng dụng thực tế, chính sách CSP cần được quản lý như một phần của kiến trúc frontend và quy trình phát hành:
+For real-world applications, the CSP policy should be managed as part of the frontend architecture and release workflow:
 
-1. **Kiểm kê nguồn:** tìm origin thực sự cung cấp script, stylesheet, font, ảnh, API, WebSocket và frame; ghi rõ tính năng cần chúng.
-2. **Chọn chính sách nhỏ nhất:** dùng `default-src` làm fallback phù hợp, ưu tiên `object-src 'none'`, bổ sung `base-uri`, `form-action` và `frame-ancestors` theo nhu cầu thực tế.
-3. **Cấu hình ở nơi trả HTML:** dùng DSL hoặc writer trên Servlet, API Reactive trên WebFlux, hoặc tầng trả HTML tương ứng nếu frontend tách biệt.
-4. **Thử ở Report-Only:** dùng DevTools và hệ thống báo cáo nếu đã thiết lập; phân biệt vi phạm của frontend hợp lệ với nội dung chèn hoặc extension trình duyệt.
-5. **Sửa nguồn lỗi:** đưa script nội tuyến ra file, thêm nguồn cụ thể hoặc nonce/hash đúng trường hợp, tránh nới lỏng toàn bộ policy vì một thư viện.
-6. **Bật thực thi và quan sát:** kiểm thử trình duyệt mục tiêu, kiểm tra trang đăng nhập, trang lỗi, proxy/CDN và các security chain; cập nhật policy khi tích hợp mới thay đổi nhu cầu tải tài nguyên.
+1. **Inventory sources:** identify the origins actually serving scripts, stylesheets, fonts, images, APIs, WebSockets, and frames; document which features need them.
+2. **Choose the minimal policy:** use `default-src` as an appropriate fallback, prefer `object-src 'none'`, and add `base-uri`, `form-action`, and `frame-ancestors` per actual needs.
+3. **Configure where HTML is returned:** use the DSL or writer on Servlet, Reactive APIs on WebFlux, or the corresponding HTML-serving layer if the frontend is separated.
+4. **Test in Report-Only:** use DevTools and a reporting pipeline if set up; distinguish legitimate frontend violations from injected content or browser extensions.
+5. **Fix the root cause of violations:** move inline scripts to files, add specific sources or nonces/hashes as appropriate, and avoid loosening the whole policy for one library.
+6. **Enable enforcement and monitor:** test target browsers, verify login pages, error pages, proxies/CDNs, and security chains; update the policy when new integrations change resource-loading needs.
 
-Một mẫu ghi chép giúp review cấu hình:
+A checklist template to help review configurations:
 
-| Quyết định | Ví dụ | Câu hỏi cần trả lời khi review |
+| Decision | Example | Question to Answer During Review |
 |---|---|---|
-| Script | `script-src 'self'` | Có thực sự cần script CDN/inline không? |
-| Kết nối | `connect-src 'self' https://api.example.com` | Tại sao API này cần được browser gọi? Có WebSocket không? |
-| Form | `form-action 'self'` | Có luồng thanh toán hoặc SSO dùng form sang origin khác không? |
-| Frame | `frame-ancestors 'none'` | Có đối tác hợp lệ cần nhúng trang không? |
-| Triển khai | HTTP header tại frontend origin | Response HTML nào áp dụng? Proxy/CDN có ghi đè header không? |
-| Giám sát | Report-Only rồi enforcement | Có vi phạm hợp lệ còn chưa xử lý không? |
+| Scripts | `script-src 'self'` | Are CDN/inline scripts truly necessary? |
+| Connections | `connect-src 'self' https://api.example.com` | Why does the browser need to call this API? Are there WebSockets? |
+| Forms | `form-action 'self'` | Are there payment or SSO flows submitting forms to another origin? |
+| Frames | `frame-ancestors 'none'` | Do legitimate partners need to embed this page? |
+| Deployment | HTTP header at frontend origin | Which HTML responses apply it? Does a proxy/CDN overwrite headers? |
+| Monitoring | Report-Only then enforcement | Are there any unresolved legitimate violations? |
 
-## 11. Bài thực hành và tự đánh giá
+## 11. Hands-On Exercise and Self-Assessment
 
-**Bài thực hành:** xây dựng một dashboard demo dùng một file JS cùng origin, một API khác origin và một iframe tùy chọn. Tạo lần lượt hai cấu hình Servlet, mỗi lần chỉ bật một phương án: (a) `contentSecurityPolicy(...).policyDirectives(...)`, (b) `new ContentSecurityPolicyHeaderWriter(...)` và `addHeaderWriter(...)`.
+**Hands-on exercise:** Build a demo dashboard using one same-origin JS file, one cross-origin API, and an optional iframe. Create two Servlet configurations in turn, enabling only one approach at a time: (a) `contentSecurityPolicy(...).policyDirectives(...)`, (b) `new ContentSecurityPolicyHeaderWriter(...)` and `addHeaderWriter(...)`.
 
-1. Đọc response header của trang HTML, xác nhận chuỗi policy bạn cấu hình được gửi nguyên vẹn.
-2. Thêm `connect-src 'self' https://api.example.com` rồi thử gọi một endpoint được phép và một endpoint ngoài danh sách. Ghi nhận sự khác nhau giữa chặn bởi CSP và chặn bởi CORS.
-3. Đổi writer sang Report-Only, quan sát tên header và hành vi của browser khi tài nguyên vi phạm.
-4. Chuyển trở lại CSP thực thi; thử một handler nội tuyến bị chèn trong môi trường test. Đối chiếu thông báo Console với directive đã khai báo.
-5. Bổ sung một `SecurityFilterChain` chuyên cho API nếu demo có nhiều chain, rồi xác nhận response HTML đi qua chain nào.
-6. Nếu demo có WebFlux, thiết lập cùng policy qua `ServerHttpSecurity` và đối chiếu HTTP header thực nhận.
+1. Read the HTML page's response headers and confirm your configured policy string is sent intact.
+2. Add `connect-src 'self' https://api.example.com`, then test calling an allowed endpoint and an unlisted endpoint. Note the difference between being blocked by CSP and being blocked by CORS.
+3. Switch the writer to Report-Only and observe the header name and browser behavior when a resource violates it.
+4. Switch back to enforcing CSP; test an injected inline handler in a test environment. Match the Console message to the declared directive.
+5. Add a dedicated `SecurityFilterChain` for the API if the demo has multiple chains, then verify which chain handles HTML responses.
+6. If the demo includes WebFlux, configure the same policy via `ServerHttpSecurity` and compare the actual received HTTP headers.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. `ContentSecurityPolicyHeaderWriter` làm phần việc nào, còn trình duyệt làm phần việc nào?
-2. Vì sao ứng dụng phải tự quyết định danh sách nguồn trong `policyDirectives(...)`?
-3. Việc thêm `default-src 'self'` có tự thiết lập `form-action` và `frame-ancestors` không?
-4. Sự khác nhau giữa header CSP thực thi và Report-Only là gì?
-5. Khi frontend được phục vụ từ CDN riêng, CSP trên response JSON của API có đủ bảo vệ trang không?
-6. Vì sao nonce cố định trong Java string của writer không phải triển khai CSP nonce an toàn?
-7. Unit test writer, HTTP integration test và kiểm thử trong trình duyệt chứng minh những khía cạnh khác nhau nào?
+1. Which part of the work does `ContentSecurityPolicyHeaderWriter` perform, and which part does the browser perform?
+2. Why must the application decide the source list inside `policyDirectives(...)` itself?
+3. Does adding `default-src 'self'` automatically configure `form-action` and `frame-ancestors`?
+4. What is the difference between an enforcing CSP header and a Report-Only header?
+5. When the frontend is served from a separate CDN, is CSP on API JSON responses sufficient to protect the page?
+6. Why is a fixed nonce inside the writer's Java string not a secure CSP nonce implementation?
+7. What distinct aspects do a writer unit test, an HTTP integration test, and browser testing each prove?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`ContentSecurityPolicyHeaderWriter` là cơ chế **ghi CSP header cho Servlet response** trong Spring Security. API này chỉ xuất các directive **do ứng dụng lựa chọn và cung cấp**; nó không tự tìm nguồn tài nguyên của frontend hay tự tạo nonce. Với ứng dụng Servlet, có thể cấu hình ngắn gọn qua `HttpSecurity.headers(...).contentSecurityPolicy(...)` hoặc đăng ký writer trực tiếp; với Reactive, dùng API tương ứng của `ServerHttpSecurity`.
+`ContentSecurityPolicyHeaderWriter` is the mechanism for **writing the CSP header to Servlet responses** in Spring Security. This API simply outputs the directives **chosen and provided by the application**; it does not auto-discover frontend resource origins or generate nonces. For Servlet apps, it can be configured concisely via `HttpSecurity.headers(...).contentSecurityPolicy(...)` or by registering the writer directly; for Reactive apps, use the corresponding `ServerHttpSecurity` API.
 
-Hiệu quả bảo vệ phụ thuộc vào việc chọn directive đúng, đặt header trên response HTML cần được bảo vệ, tránh nguồn quá rộng và thực sự kiểm thử trong trình duyệt. CSP bổ sung khả năng giảm thiểu tác động của nội dung bị chèn, còn xử lý dữ liệu an toàn, CSRF, CORS, session và các cơ chế phòng vệ HTTP khác vẫn phải được thực hiện riêng.
+Protection effectiveness depends on choosing the right directives, placing the header on the HTML responses that need protection, avoiding overly broad sources, and actually testing in the browser. CSP adds mitigation against the impact of injected content, while safe data handling, CSRF, CORS, session security, and other HTTP defense mechanisms must still be implemented independently.

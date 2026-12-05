@@ -1,14 +1,14 @@
-# Tài liệu media type
+# Media Type Documentation
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể lập tài liệu media type cho REST API dùng Spring HATEOAS, mô tả representation mà endpoint cung cấp và chấp nhận, phân biệt HAL, HAL-FORMS, JSON thông thường và Problem Details, giải thích content negotiation qua `Accept` và `Content-Type`, công bố profile và link metadata, đồng thời viết ví dụ OpenAPI và kiểm thử hợp đồng media type bằng MockMvc.
+After this lesson, you will be able to document media types for a REST API using Spring HATEOAS, describe the representations that endpoints provide and accept, distinguish HAL, HAL-FORMS, plain JSON, and Problem Details, explain content negotiation via `Accept` and `Content-Type`, advertise profiles and link metadata, write OpenAPI examples, and test media type contracts using MockMvc.
 
-## 1. Vì sao media type cần được tài liệu hóa?
+## 1. Why do media types need to be documented?
 
-Media type cho client biết cách diễn giải nội dung HTTP body. Một response JSON thông thường và một response HAL đều có thể được parse thành JSON object, nhưng cấu trúc và semantics của chúng khác nhau.
+A media type tells clients how to interpret the contents of an HTTP body. A plain JSON response and a HAL response can both be parsed into a JSON object, but their structure and semantics are different.
 
-Ví dụ JSON thông thường:
+Plain JSON example:
 
 ```json
 {
@@ -17,7 +17,7 @@ Ví dụ JSON thông thường:
 }
 ```
 
-Representation HAL:
+HAL representation:
 
 ```json
 {
@@ -34,39 +34,39 @@ Representation HAL:
 }
 ```
 
-Nếu server trả HAL nhưng tài liệu chỉ nói endpoint trả `application/json`, client có thể không biết `_links` là thành phần hợp đồng và không biết phải theo relation nào. Ngược lại, nếu tài liệu mô tả HAL nhưng server thực tế trả JSON thuần, client có thể tìm `_links` và thất bại.
+If the server returns HAL while the documentation only states that the endpoint returns `application/json`, clients may not know that `_links` is part of the contract and may not know which relations to follow. Conversely, if the documentation describes HAL while the server actually returns plain JSON, clients may look for `_links` and fail.
 
-Tài liệu media type cần trả lời được:
+Media type documentation must answer:
 
-- Endpoint trả representation nào?
-- Client có thể yêu cầu representation đó bằng `Accept` nào?
-- Request body được gửi bằng media type nào?
-- Response `Content-Type` thực tế là gì?
-- Body tuân theo cấu trúc HAL, HAL-FORMS hay schema JSON riêng?
-- Link relation, affordance và profile nào được công bố?
-- Server phản hồi thế nào khi client gửi media type không hỗ trợ?
-- Các phiên bản client có thể dựa vào media type nào để phân biệt representation?
+- Which representation does the endpoint return?
+- With which `Accept` header can clients request that representation?
+- Which media type is used to send the request body?
+- What is the actual response `Content-Type`?
+- Does the body follow HAL, HAL-FORMS, or a custom JSON schema?
+- Which link relations, affordances, and profiles are advertised?
+- How does the server respond when the client sends an unsupported media type?
+- Which media types can different client versions rely on to distinguish representations?
 
-Với Spring HATEOAS, media type là một phần của hợp đồng hypermedia. Tài liệu phải mô tả cả cấu trúc body lẫn cách client khám phá tài nguyên và hành động.
+With Spring HATEOAS, media types are part of the hypermedia contract. Documentation must describe both the body structure and how clients discover resources and actions.
 
-## 2. Phân biệt media type, Accept và Content-Type
+## 2. Distinguishing media type, Accept, and Content-Type
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng có vai trò khác nhau.
+Three concepts often appear together but serve different roles.
 
-| Khái niệm | Vị trí | Ý nghĩa |
+| Concept | Location | Meaning |
 |---|---|---|
-| Media type | Hợp đồng định dạng | Tên loại nội dung như `application/hal+json` |
-| `Accept` | Request header | Client khai báo các media type response có thể xử lý |
-| `Content-Type` | Request hoặc response header | Media type của body đang được gửi |
+| Media type | Format contract | Name of the content type such as `application/hal+json` |
+| `Accept` | Request header | Client declares which response media types it can handle |
+| `Content-Type` | Request or response header | Media type of the body currently being sent |
 
-Ví dụ client yêu cầu representation HAL:
+Example of a client requesting a HAL representation:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -83,9 +83,9 @@ Content-Type: application/hal+json
 }
 ```
 
-Ở đây, `Accept` nói client muốn nhận HAL; `Content-Type` xác nhận server thực sự trả HAL.
+Here, `Accept` states that the client wants to receive HAL; `Content-Type` confirms that the server actually returned HAL.
 
-Với request tạo đơn hàng, body có thể là JSON thông thường trong khi response là HAL:
+For an order creation request, the body can be plain JSON while the response is HAL:
 
 ```http
 POST /orders HTTP/1.1
@@ -94,46 +94,46 @@ Accept: application/hal+json
 
 {
   "customerId": "customer-7",
-  "note": "Giao sau 17 giờ"
+  "note": "Deliver after 5 PM"
 }
 ```
 
-Hai header mô tả hai hướng khác nhau:
+The two headers describe two different directions:
 
-- `Content-Type: application/json` mô tả body request client gửi.
-- `Accept: application/hal+json` mô tả response client muốn nhận.
+- `Content-Type: application/json` describes the request body sent by the client.
+- `Accept: application/hal+json` describes the response the client wants to receive.
 
-Không nên ghi một media type chung cho cả request và response nếu hai body có định dạng khác nhau.
+Do not record a single shared media type for both request and response if the two bodies have different formats.
 
-## 3. Các media type thường gặp trong API Spring HATEOAS
+## 3. Common media types in Spring HATEOAS APIs
 
-Một API có thể sử dụng nhiều media type tùy loại representation.
+An API can use multiple media types depending on the representation kind.
 
-| Media type | Mục đích | Cấu trúc nổi bật |
+| Media type | Purpose | Notable structure |
 |---|---|---|
-| `application/hal+json` | Hypermedia JSON theo HAL | `_links`, `_embedded` |
-| `application/prs.hal-forms+json` | Hypermedia JSON có form template theo HAL-FORMS | `_links`, `_templates` |
-| `application/json` | JSON thông thường, thường dùng cho request DTO hoặc dữ liệu không hypermedia | Các field theo schema API |
-| `application/problem+json` | Problem Details cho HTTP API errors | `type`, `title`, `status`, `detail`, `instance` |
-| `application/vnd.acme.order-v2+json` | Ví dụ vendor-specific media type do API định nghĩa | Phụ thuộc hợp đồng riêng |
+| `application/hal+json` | Hypermedia JSON per HAL | `_links`, `_embedded` |
+| `application/prs.hal-forms+json` | Hypermedia JSON with form templates per HAL-FORMS | `_links`, `_templates` |
+| `application/json` | Plain JSON, typically used for request DTOs or non-hypermedia data | Fields per API schema |
+| `application/problem+json` | Problem Details for HTTP API errors | `type`, `title`, `status`, `detail`, `instance` |
+| `application/vnd.acme.order-v2+json` | Example vendor-specific media type defined by the API | Depends on custom contract |
 
-Trong Spring HATEOAS, có thể dùng các hằng số:
+In Spring HATEOAS, you can use the constants:
 
-- `MediaTypes.HAL_JSON` và `MediaTypes.HAL_JSON_VALUE`.
-- `MediaTypes.HAL_FORMS_JSON` và `MediaTypes.HAL_FORMS_JSON_VALUE`.
+- `MediaTypes.HAL_JSON` and `MediaTypes.HAL_JSON_VALUE`.
+- `MediaTypes.HAL_FORMS_JSON` and `MediaTypes.HAL_FORMS_JSON_VALUE`.
 
-Với Problem Details, Spring Framework cung cấp `MediaType.APPLICATION_PROBLEM_JSON`.
+For Problem Details, Spring Framework provides `MediaType.APPLICATION_PROBLEM_JSON`.
 
-Không nên coi mọi JSON là cùng một representation. Media type phải mô tả semantics và cấu trúc mà client cần hiểu, không chỉ mô tả cú pháp serialization.
+Do not treat all JSON as the same representation. The media type must describe the semantics and structure clients need to understand, not merely serialization syntax.
 
-## 4. Tài liệu HAL representation
+## 4. Documenting HAL representations
 
-HAL định nghĩa quy ước để biểu diễn links và embedded resources trong JSON. Hai khu vực quan trọng là:
+HAL defines conventions for representing links and embedded resources in JSON. Two important sections are:
 
-- `_links`: các link relation dẫn đến tài nguyên hoặc khả năng khác.
-- `_embedded`: tài nguyên được nhúng trong representation hiện tại.
+- `_links`: link relations leading to other resources or capabilities.
+- `_embedded`: resources embedded in the current representation.
 
-Ví dụ tài liệu một order resource:
+Example documenting an order resource:
 
 ```json
 {
@@ -154,20 +154,20 @@ Ví dụ tài liệu một order resource:
 }
 ```
 
-Khi mô tả representation này, tài liệu cần nêu:
+When describing this representation, documentation should state:
 
-1. Media type response là `application/hal+json`.
-2. `id`, `status` và `total` là data properties của order.
-3. `self` dẫn đến chính order hiện tại.
-4. `collection` dẫn đến tập order.
-5. Relation extension `https://api.example.com/rels/cancel` mô tả khả năng hủy đơn hàng khi link xuất hiện.
-6. Link `cancel` có thể vắng mặt khi trạng thái hoặc quyền của principal không cho phép.
+1. The response media type is `application/hal+json`.
+2. `id`, `status`, and `total` are data properties of the order.
+3. `self` points to the current order itself.
+4. `collection` points to the order collection.
+5. The extension relation `https://api.example.com/rels/cancel` describes the ability to cancel the order when the link appears.
+6. The `cancel` link may be absent when the order's state or the principal's permissions do not allow it.
 
-Không chỉ liệt kê tên relation. Cần mô tả semantics, target, phương thức HTTP nếu client cần thực hiện thao tác, điều kiện xuất hiện và response dự kiến.
+Do not merely list relation names. Describe semantics, targets, the HTTP method if the client needs to perform an operation, appearance conditions, and expected responses.
 
-### 4.1. Mô tả `_embedded`
+### 4.1. Describing `_embedded`
 
-Collection HAL có thể nhúng các item:
+A HAL collection can embed items:
 
 ```json
 {
@@ -195,13 +195,13 @@ Collection HAL có thể nhúng các item:
 }
 ```
 
-Tài liệu cần định nghĩa relation `orders` dùng trong `_embedded`, schema của item, links có trên mỗi item và cách pagination hoạt động. Đừng giả định tên embedded relation luôn giống tên Java class hoặc tên repository.
+Documentation should define the `orders` relation used inside `_embedded`, the item schema, links present on each item, and how pagination works. Do not assume embedded relation names always match Java class names or repository names.
 
-### 4.2. Mô tả link metadata
+### 4.2. Describing link metadata
 
-Một HAL link có thể chứa metadata ngoài `href`, ví dụ `type`, `title`, `hreflang`, `templated` hoặc `deprecation` tùy quy ước và thư viện.
+A HAL link can include metadata beyond `href`, such as `type`, `title`, `hreflang`, `templated`, or `deprecation` depending on conventions and libraries.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -209,19 +209,19 @@ Ví dụ:
     "invoice": {
       "href": "/orders/order-42/invoice",
       "type": "application/pdf",
-      "title": "Hóa đơn PDF"
+      "title": "PDF Invoice"
     }
   }
 }
 ```
 
-`type` trên link là gợi ý media type của target. Nó không phải `Content-Type` của response hiện tại và cũng không chứng minh target thực tế luôn trả PDF. Tài liệu nên mô tả media type target hỗ trợ và client cần xác nhận `Content-Type` khi gọi link.
+`type` on a link is a media type hint for the target. It is not the `Content-Type` of the current response, nor does it prove the actual target always returns PDF. Documentation should describe the media types the target supports, and clients must still verify `Content-Type` when calling the link.
 
-## 5. Tài liệu HAL-FORMS representation
+## 5. Documenting HAL-FORMS representations
 
-HAL-FORMS mở rộng cách mô tả hypermedia bằng form templates. Client có thể khám phá các trường và phương thức cần dùng để gửi một request.
+HAL-FORMS extends hypermedia descriptions with form templates. Clients can discover the fields and methods needed to send a request.
 
-Ví dụ representation có template cập nhật order:
+Example representation with a template to update an order:
 
 ```json
 {
@@ -234,13 +234,13 @@ Ví dụ representation có template cập nhật order:
   },
   "_templates": {
     "default": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PATCH",
       "contentType": "application/merge-patch+json",
       "properties": [
         {
           "name": "note",
-          "prompt": "Ghi chú giao hàng",
+          "prompt": "Delivery note",
           "required": false
         }
       ]
@@ -249,23 +249,23 @@ Ví dụ representation có template cập nhật order:
 }
 ```
 
-Khi tài liệu hóa HAL-FORMS, hãy mô tả:
+When documenting HAL-FORMS, describe:
 
-- Response media type là `application/prs.hal-forms+json`.
-- Tên template như `default` có ý nghĩa gì.
-- `method` là phương thức HTTP client phải gửi.
-- `contentType` là media type của request body được tạo từ template.
-- Mỗi property có `name`, `prompt`, `required`, kiểu dữ liệu và validation rules nào.
-- Điều kiện template xuất hiện hoặc bị ẩn.
-- Response thành công hoặc lỗi sau khi submit.
+- That the response media type is `application/prs.hal-forms+json`.
+- What template names such as `default` mean.
+- That `method` is the HTTP method the client must send.
+- That `contentType` is the media type of the request body constructed from the template.
+- For each property, its `name`, `prompt`, `required`, data type, and validation rules.
+- Conditions under which templates appear or are hidden.
+- Successful or error responses after submission.
 
-Đừng giả định mọi HAL-FORMS representation đều có `_templates`. Template chỉ xuất hiện khi API công bố affordance tương ứng. Nếu client chỉ nhận HAL JSON, không nên yêu cầu nó tìm `_templates`.
+Do not assume every HAL-FORMS representation has `_templates`. Templates only appear when the API advertises the corresponding affordance. If a client only accepts HAL JSON, do not require it to look for `_templates`.
 
-## 6. Khai báo media type trong Spring MVC
+## 6. Declaring media types in Spring MVC
 
-Spring MVC cho phép mô tả media type response bằng `produces` và media type request body bằng `consumes`.
+Spring MVC lets you declare response media types with `produces` and request body media types with `consumes`.
 
-Ví dụ endpoint trả HAL:
+Example endpoint returning HAL:
 
 ```java
 import java.util.UUID;
@@ -298,9 +298,9 @@ public class OrderController {
 }
 ```
 
-`produces` giúp Spring chọn handler phù hợp với `Accept`. Nó cũng thể hiện rõ trong source code rằng endpoint cam kết trả HAL JSON.
+`produces` helps Spring select a handler matching `Accept`. It also makes explicit in the source code that the endpoint commits to returning HAL JSON.
 
-Ví dụ endpoint nhận JSON và trả HAL:
+Example endpoint accepting JSON and returning HAL:
 
 ```java
 import jakarta.validation.Valid;
@@ -329,9 +329,9 @@ public ResponseEntity<OrderModel> createOrder(
 }
 ```
 
-Ví dụ giả định `OrderModel`, `OrderModelAssembler`, `OrderService` và `CreateOrderRequest` đã được định nghĩa. `consumes` và `produces` mô tả hai phần body độc lập của request/response.
+The example assumes `OrderModel`, `OrderModelAssembler`, `OrderService`, and `CreateOrderRequest` are already defined. `consumes` and `produces` describe the two independent bodies of request and response.
 
-Nếu một endpoint hỗ trợ nhiều representation, có thể khai báo nhiều media type:
+If an endpoint supports multiple representations, you can declare multiple media types:
 
 ```java
 @GetMapping(
@@ -346,11 +346,11 @@ public OrderModel getOrder(@PathVariable UUID id) {
 }
 ```
 
-Mapping nhiều `produces` chỉ đúng khi ứng dụng thực sự có converter và cấu hình hypermedia để ghi từng media type. Đừng công bố HAL-FORMS chỉ vì đã thêm hằng số vào annotation.
+Mapping multiple `produces` values is only accurate when the application actually has converters and hypermedia configuration to write each media type. Do not advertise HAL-FORMS merely by adding the constant to the annotation.
 
-## 7. Cấu hình hỗ trợ hypermedia formats
+## 7. Configuring hypermedia format support
 
-Spring HATEOAS có cơ chế đăng ký hỗ trợ các hypermedia format. Một cấu hình tường minh có thể như sau:
+Spring HATEOAS provides a mechanism to register support for hypermedia formats. An explicit configuration can look like this:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -366,34 +366,34 @@ public class HypermediaConfiguration {
 }
 ```
 
-Cấu hình thực tế phụ thuộc phiên bản Spring Boot, Spring HATEOAS và các message converter được đăng ký. Một số ứng dụng Boot đã tự cấu hình HAL. Trước khi thêm `@EnableHypermediaSupport`, hãy xác định những converter đang hoạt động để tránh cấu hình trùng hoặc xung đột.
+Actual configuration depends on the Spring Boot version, Spring HATEOAS version, and registered message converters. Some Boot applications auto-configure HAL. Before adding `@EnableHypermediaSupport`, inspect active converters to avoid duplicate or conflicting configuration.
 
-Tài liệu API nên ghi rõ format nào được hỗ trợ trong môi trường triển khai. Annotation trong controller không đủ để chứng minh converter có thể serialize representation thành media type đó.
+API documentation should clearly record which formats are supported in the deployment environment. Controller annotations alone are not enough to prove a converter can serialize representations into that media type.
 
-## 8. Content negotiation và các kết quả có thể xảy ra
+## 8. Content negotiation and possible outcomes
 
-Client có thể gửi nhiều media type trong `Accept`, kèm quality factor:
+Clients can send multiple media types in `Accept`, with quality factors:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json, application/prs.hal-forms+json;q=0.8
 ```
 
-Server chọn một representation mà endpoint và converter cùng hỗ trợ, theo quy tắc content negotiation. Tài liệu cần mô tả:
+The server selects a representation supported by both the endpoint and converter, following content negotiation rules. Documentation needs to describe:
 
-- Media type mặc định nếu client không gửi `Accept` hoặc gửi `*/*`.
-- Các media type được hỗ trợ và thứ tự ưu tiên nếu API có quy tắc cụ thể.
-- Hành vi khi không có representation phù hợp.
-- Các request header làm thay đổi response variant.
+- The default media type if the client sends no `Accept` or sends `*/*`.
+- Supported media types and precedence order if the API has specific rules.
+- Behavior when no matching representation exists.
+- Request headers that vary the response variant.
 
-Nếu client yêu cầu XML trong khi endpoint chỉ cung cấp HAL, server thường trả `406 Not Acceptable`.
+If a client requests XML while the endpoint only provides HAL, the server typically returns `406 Not Acceptable`.
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/xml
 ```
 
-Nếu endpoint chỉ nhận JSON nhưng client gửi body `text/plain`, server thường trả `415 Unsupported Media Type`.
+If an endpoint only accepts JSON but the client sends a `text/plain` body, the server typically returns `415 Unsupported Media Type`.
 
 ```http
 POST /orders HTTP/1.1
@@ -403,70 +403,70 @@ Accept: application/hal+json
 order-42
 ```
 
-Tài liệu cần phân biệt rõ:
+Documentation should clearly distinguish:
 
-| Status | Nguyên nhân |
+| Status | Cause |
 |---|---|
-| 406 Not Acceptable | Server không cung cấp representation phù hợp với `Accept` |
-| 415 Unsupported Media Type | Server không chấp nhận media type của request body qua `Content-Type` |
+| 406 Not Acceptable | Server does not provide a representation matching `Accept` |
+| 415 Unsupported Media Type | Server does not accept the request body media type via `Content-Type` |
 
-Nếu API chuẩn hóa lỗi bằng Problem Details, hãy mô tả cả error media type `application/problem+json` và cách nó được thương lượng khi request `Accept` chỉ liệt kê HAL. Không nên hứa rằng mọi lỗi đều trả Problem Details nếu error negotiation hoặc security filter chưa được cấu hình để làm điều đó.
+If the API standardizes errors with Problem Details, also describe the `application/problem+json` error media type and how it is negotiated when the request `Accept` header only lists HAL. Do not promise that every error returns Problem Details unless error negotiation and security filters are configured to do so.
 
-## 9. Profile và semantics của representation
+## 9. Profiles and representation semantics
 
-Media type mô tả định dạng representation; profile có thể mô tả thêm semantics hoặc quy ước áp dụng cho representation đó.
+A media type describes representation format; a profile can further describe semantics or conventions applied to that representation.
 
-RFC 6906 định nghĩa link relation `profile` và cách dùng profile để chỉ ra một profile URI. Ví dụ response có thể công bố profile qua HTTP Link header:
+RFC 6906 defines the `profile` link relation and how profiles point to a profile URI. For example, a response can advertise a profile via an HTTP Link header:
 
 ```http
 Content-Type: application/hal+json
 Link: <https://api.example.com/profiles/order>; rel="profile"
 ```
 
-Profile có thể định nghĩa:
+A profile can define:
 
-- Ý nghĩa của các data properties.
-- Relation vocabulary mà API sử dụng.
-- Các quy tắc xử lý links và embedded resources.
-- Các trạng thái hoặc affordances có thể xuất hiện.
-- Những ràng buộc bổ sung của representation.
+- Meanings of data properties.
+- The relation vocabulary used by the API.
+- Rules for handling links and embedded resources.
+- States or affordances that may appear.
+- Additional constraints on the representation.
 
-Profile không thay thế media type. `application/hal+json` vẫn mô tả cú pháp và quy ước HAL; profile URI bổ sung ngữ nghĩa của domain order.
+A profile does not replace the media type. `application/hal+json` still describes HAL syntax and conventions; the profile URI adds order domain semantics.
 
-Một số hệ thống dùng tham số `profile` trên media type theo RFC 6906. Chỉ công bố dạng này nếu server, converter, proxy và client thực sự hỗ trợ cách thương lượng đó. Nếu không, dùng Link header `rel="profile"` là cách công bố rõ ràng mà không tự tạo biến thể media type chưa được xử lý.
+Some systems use the `profile` parameter on the media type per RFC 6906. Only advertise this form if the server, converters, proxies, and clients actually support that negotiation style. Otherwise, using a Link header `rel="profile"` is a clear way to advertise it without creating an unhandled media type variant.
 
-Client không hiểu profile cần có hành vi fallback an toàn. Tài liệu profile nên có URI ổn định, nội dung có thể truy cập và quy tắc tương thích khi profile được mở rộng.
+Clients that do not understand a profile need safe fallback behavior. Profile documentation should have a stable URI, accessible content, and compatibility rules when the profile is extended.
 
-## 10. Vendor-specific media type và versioning
+## 10. Vendor-specific media types and versioning
 
-Một API có thể định nghĩa media type riêng để biểu thị representation theo domain hoặc phiên bản:
+An API can define its own media type to signify a domain-specific or versioned representation:
 
 ```http
 Accept: application/vnd.acme.order-v2+json
 ```
 
-Nếu chọn cách này, tài liệu cần xác định:
+If choosing this approach, documentation must specify:
 
-- Tên media type chính xác và cách đăng ký hoặc quản lý vocabulary.
-- Cấu trúc body và semantics của từng field.
-- Hypermedia format nền tảng có phải HAL hay không.
-- Converter nào serialize và deserialize representation.
-- Hành vi khi client gửi media type version không được hỗ trợ.
-- Cách kết hợp versioning với `Accept`, URI hoặc request header.
+- Exact media type name and how its vocabulary is registered or managed.
+- Body structure and semantics of each field.
+- Whether the underlying hypermedia format is HAL or not.
+- Which converter serializes and deserializes the representation.
+- Behavior when a client sends an unsupported version media type.
+- How versioning combines with `Accept`, URIs, or request headers.
 
-Không nên tự đặt vendor media type rồi giả định HAL converter mặc định sẽ nhận diện nó. Converter của Spring HATEOAS thường được cấu hình cho các hypermedia media type đã biết. Media type mới có thể cần converter hoặc cấu hình riêng.
+Do not invent a vendor media type and assume the default HAL converter will recognize it. Spring HATEOAS converters are typically configured for known hypermedia media types. A new media type may require a dedicated converter or custom configuration.
 
-Nếu phiên bản được chọn bằng URI như `/v1/orders` và `/v2/orders`, cả hai endpoint vẫn có thể trả `application/hal+json`. Version nằm trong URI; media type mô tả format. Tài liệu phải làm rõ hai chiều này để client không nhầm version với representation format.
+If versions are selected by URI such as `/v1/orders` and `/v2/orders`, both endpoints can still return `application/hal+json`. The version lives in the URI; the media type describes the format. Documentation must clarify both dimensions so clients do not confuse versioning with representation format.
 
-## 11. Công bố media type trong OpenAPI
+## 11. Advertising media types in OpenAPI
 
-OpenAPI mô tả media type của request và response trong thuộc tính `content`. Ví dụ rút gọn:
+OpenAPI describes request and response media types inside the `content` property. Abbreviated example:
 
 ```yaml
 paths:
   /orders/{id}:
     get:
-      summary: Lấy đơn hàng
+      summary: Get order
       parameters:
         - name: id
           in: path
@@ -476,7 +476,7 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Representation HAL của đơn hàng
+          description: HAL representation of the order
           content:
             application/hal+json:
               schema:
@@ -492,7 +492,7 @@ paths:
                       collection:
                         href: /orders
         "404":
-          description: Không tìm thấy đơn hàng
+          description: Order not found
           content:
             application/problem+json:
               schema:
@@ -530,9 +530,9 @@ components:
           format: uri-reference
 ```
 
-Đây là ví dụ khung. Schema HAL thực tế cần mô tả rõ link object, embedded relation và extension properties theo API. `additionalProperties: true` giúp ví dụ ngắn nhưng không thay thế schema đủ chi tiết cho client generator hoặc validator.
+This is a skeleton example. An actual HAL schema should explicitly describe link objects, embedded relations, and extension properties per API. `additionalProperties: true` keeps the example brief, but does not replace a schema detailed enough for client generators or validators.
 
-Với endpoint tạo order, khai báo request và response riêng:
+For an order creation endpoint, declare request and response separately:
 
 ```yaml
 requestBody:
@@ -543,10 +543,10 @@ requestBody:
         $ref: "#/components/schemas/CreateOrderRequest"
 responses:
   "201":
-    description: Đã tạo đơn hàng
+    description: Order created
     headers:
       Location:
-        description: URI của tài nguyên vừa tạo
+        description: URI of the newly created resource
         schema:
           type: string
           format: uri-reference
@@ -556,58 +556,58 @@ responses:
           $ref: "#/components/schemas/OrderHal"
 ```
 
-OpenAPI `content` ghi rõ media type cho tooling và client generator. Còn OpenAPI Link Object mô tả mối liên hệ giữa các operation trong tài liệu OpenAPI; nó không thay thế HAL `_links` được server trả về runtime. Tài liệu nên phân biệt hai khái niệm này.
+OpenAPI `content` explicitly documents media types for tooling and client generators. Meanwhile, an OpenAPI Link Object describes relationships between operations in the OpenAPI document; it does not replace HAL `_links` returned by the server at runtime. Documentation should distinguish these two concepts.
 
-## 12. Tài liệu relation và affordance cùng media type
+## 12. Documenting relations and affordances alongside media types
 
-Media type cho biết cách đọc representation, còn relation và affordance cho biết client có thể điều hướng hoặc thực hiện điều gì.
+The media type tells how to read a representation, while relations and affordances tell what the client can navigate to or perform.
 
-Với mỗi relation quan trọng, hãy lập bảng:
+For each important relation, create a table:
 
-| Relation | Target | Khi xuất hiện | Ý nghĩa |
+| Relation | Target | When present | Meaning |
 |---|---|---|---|
-| `self` | Order hiện tại | Khi tài nguyên được trả | Đọc representation của order |
-| `collection` | `/orders` | Khi collection có thể khám phá | Truy cập tập order |
-| `cancel` | Endpoint hủy order | Khi order còn được phép hủy và principal có quyền | Thực hiện yêu cầu hủy |
-| `invoice` | Tài nguyên hóa đơn | Khi hóa đơn đã được phát hành và principal có quyền xem | Tải hoặc xem hóa đơn |
+| `self` | Current order | Whenever the resource is returned | Read the order representation |
+| `collection` | `/orders` | When the collection is discoverable | Access the collection of orders |
+| `cancel` | Order cancellation endpoint | When the order can still be cancelled and principal has permission | Submit a cancellation request |
+| `invoice` | Invoice resource | When the invoice has been issued and principal is permitted to view it | Download or view the invoice |
 
-Nếu relation là URI extension, hãy công bố URI relation và tài liệu semantics. Không chỉ ghi một tên ngắn như `cancel` nếu nó có thể gây trùng nghĩa giữa các API.
+If a relation is an extension URI, publish the relation URI and semantic documentation. Do not merely write a short name like `cancel` if it could collide in meaning across APIs.
 
-Nếu API công bố affordance qua HAL-FORMS hoặc metadata khác, tài liệu cần ghi rõ method, request media type, field, validation và điều kiện xuất hiện. Client vẫn phải xử lý status response thực tế vì trạng thái và quyền có thể thay đổi giữa lúc đọc representation và lúc gọi action.
+If the API advertises affordances via HAL-FORMS or other metadata, documentation should specify the method, request media type, fields, validation, and appearance conditions. Clients must still handle actual response status codes because state and permissions can change between reading the representation and invoking the action.
 
-## 13. Ví dụ tài liệu một endpoint hoàn chỉnh
+## 13. Example of complete endpoint documentation
 
-Một mục tài liệu endpoint nên gom thông tin để developer client có thể triển khai mà không phải suy luận.
+An endpoint documentation section should consolidate information so client developers can implement integrations without guessing.
 
 ### GET /orders/{id}
 
-**Mục đích:** Lấy một order và các quan hệ hypermedia hiện có.
+**Purpose:** Retrieve an order and its currently available hypermedia relationships.
 
 **Request headers:**
 
-| Header | Giá trị | Bắt buộc |
+| Header | Value | Required |
 |---|---|---|
-| `Accept` | `application/hal+json` | Khuyến nghị |
-| `Authorization` | Bearer token theo security scheme của API | Theo chính sách endpoint |
+| `Accept` | `application/hal+json` | Recommended |
+| `Authorization` | Bearer token per API security scheme | Per endpoint policy |
 
 **Response 200:**
 
 - `Content-Type: application/hal+json`.
-- Body tuân theo HAL.
-- `self` luôn trỏ đến order hiện tại.
-- `cancel` chỉ xuất hiện khi trạng thái và quyền cho phép.
-- `invoice` chỉ xuất hiện khi hóa đơn có sẵn và principal được phép xem.
+- Body follows HAL.
+- `self` always points to the current order.
+- `cancel` only appears when state and permissions allow.
+- `invoice` only appears when the invoice is available and the principal is authorized to view it.
 
-**Response lỗi:**
+**Error responses:**
 
-| Status | Media type | Ý nghĩa |
+| Status | Media type | Meaning |
 |---|---|---|
-| 401 | `application/problem+json` | Chưa xác thực |
-| 403 | `application/problem+json` | Không đủ quyền |
-| 404 | `application/problem+json` | Không tìm thấy order |
-| 406 | Theo error negotiation contract | Không hỗ trợ `Accept` được yêu cầu |
+| 401 | `application/problem+json` | Unauthenticated |
+| 403 | `application/problem+json` | Insufficient permissions |
+| 404 | `application/problem+json` | Order not found |
+| 406 | Per error negotiation contract | Requested `Accept` is not supported |
 
-**Ví dụ request:**
+**Example request:**
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -615,7 +615,7 @@ Accept: application/hal+json
 Authorization: Bearer <access-token>
 ```
 
-**Ví dụ response:**
+**Example response:**
 
 ```http
 HTTP/1.1 200 OK
@@ -638,34 +638,34 @@ Content-Type: application/hal+json
 }
 ```
 
-**Quy tắc client:** Tìm relation theo tên đã tài liệu hóa; không tự dựng URI từ ID; bỏ qua relation chưa biết; xử lý link tùy chọn có thể không xuất hiện; luôn kiểm tra response khi theo link.
+**Client rules:** Look up relations by documented names; do not build URIs from IDs; ignore unknown relations; handle optional links that may be absent; always check the response when following a link.
 
-## 14. Tài liệu media type cho client và SDK
+## 14. Documenting media types for clients and SDKs
 
-Tài liệu dành cho client cần giải thích cả cú pháp lẫn hành vi.
+Client-facing documentation must explain both syntax and behavior.
 
-Với mỗi media type, hãy cung cấp:
+For each media type, provide:
 
-- Tên media type đầy đủ, gồm suffix và parameter nếu có.
-- Vai trò: request body, response body hay cả hai.
-- Endpoint hỗ trợ và header cần gửi.
-- Schema và ví dụ JSON thực tế.
-- Các relation quan trọng cùng semantics.
-- Quy tắc embedded resources và pagination.
-- Các affordance hoặc template có thể xuất hiện.
-- Cách xử lý relation hoặc extension chưa biết.
-- Lỗi negotiation như 406 và 415.
-- Profile URI, version hoặc vocabulary liên quan.
+- Full media type name, including suffixes and parameters if any.
+- Role: request body, response body, or both.
+- Supported endpoints and required headers.
+- Schema and realistic JSON examples.
+- Important relations and their semantics.
+- Rules for embedded resources and pagination.
+- Affordances or templates that may appear.
+- How to handle unknown relations or extensions.
+- Negotiation errors such as 406 and 415.
+- Associated profile URIs, versions, or vocabularies.
 
-SDK nên cho phép cấu hình `Accept` rõ ràng và không mặc định mọi response đều là JSON thuần. Nếu SDK chỉ hỗ trợ một media type, tài liệu phải nói rõ giới hạn đó. Nếu client dùng generated model, cần xác định cách xử lý các link và relation mở rộng mà code generator có thể không biết trước.
+SDKs should allow explicit `Accept` configuration and not assume every response is plain JSON. If an SDK only supports one media type, documentation must state that limitation clearly. If clients use generated models, specify how to handle links and extension relations that code generators may not know upfront.
 
-Không yêu cầu client hard-code URI của từng tài nguyên khi API đã công bố relation để điều hướng. Tài liệu có thể đưa ví dụ URI để minh họa, nhưng phải nói rõ URI thực tế được lấy từ `href` của response.
+Do not require clients to hard-code individual resource URIs when the API already advertises relations for navigation. Documentation can show sample URIs for illustration, but must make clear that actual URIs come from the `href` in responses.
 
-## 15. Kiểm thử tài liệu media type bằng MockMvc
+## 15. Testing media type documentation with MockMvc
 
-Tài liệu chỉ có giá trị khi response thực tế khớp với những gì đã công bố. MockMvc có thể kiểm tra mapping, media type và cấu trúc representation.
+Documentation is only valuable when actual responses match what is published. MockMvc can verify mappings, media types, and representation structure.
 
-Ví dụ kiểm tra HAL:
+Example testing HAL:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -689,7 +689,7 @@ void documentsAndReturnsHalRepresentation() throws Exception {
 }
 ```
 
-Kiểm tra HAL-FORMS nếu endpoint cam kết hỗ trợ:
+Test HAL-FORMS if the endpoint commits to supporting it:
 
 ```java
 @Test
@@ -702,9 +702,9 @@ void returnsHalFormsForSupportedAcceptHeader() throws Exception {
 }
 ```
 
-Chỉ kiểm tra `_templates` khi fixture và endpoint thực sự công bố form template. Nếu endpoint không có affordance, HAL-FORMS response có thể không chứa `_templates`.
+Only assert `_templates` when the fixture and endpoint actually advertise form templates. If the endpoint has no affordances, a HAL-FORMS response may not contain `_templates`.
 
-Kiểm tra media type không hỗ trợ:
+Testing unsupported response media type:
 
 ```java
 import org.springframework.http.MediaType;
@@ -717,7 +717,7 @@ void rejectsUnsupportedResponseMediaType() throws Exception {
 }
 ```
 
-Kiểm tra request body không được hỗ trợ:
+Testing unsupported request body:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -732,21 +732,21 @@ void rejectsUnsupportedRequestMediaType() throws Exception {
 }
 ```
 
-Các test trên giả định controller đã khai báo `produces` và `consumes` đúng, converter tương ứng được đăng ký, và test context có đủ service/assembler. Nếu API chuẩn hóa lỗi 406/415 thành Problem Details, có thể bổ sung assertion `Content-Type` và body theo error contract.
+These tests assume the controller declares `produces` and `consumes` properly, the corresponding converters are registered, and the test context includes the necessary services/assemblers. If the API standardizes 406/415 errors into Problem Details, add `Content-Type` and body assertions matching the error contract.
 
-## 16. Kiểm thử media type và cache variation
+## 16. Testing media types and cache variation
 
-Nếu cùng URI có thể trả HAL hoặc HAL-FORMS tùy `Accept`, response cần công bố `Vary: Accept` để cache phân biệt các biến thể.
+If the same URI can return HAL or HAL-FORMS depending on `Accept`, the response should advertise `Vary: Accept` so caches distinguish variants.
 
-Ví dụ:
+Example:
 
 ```http
 Vary: Accept
 ```
 
-Nếu response còn phụ thuộc header version hoặc ngôn ngữ, `Vary` cần chứa các header đó theo chính sách content negotiation. Với version nằm trong URI path, URI đã phân biệt phiên bản nên không cần thêm header version vào `Vary` chỉ vì path versioning.
+If the response also depends on a version or language header, `Vary` must include those headers per content negotiation policy. When versioning is in the URI path, the URI already distinguishes versions so there is no need to add a version header to `Vary` solely for path versioning.
 
-Test có thể kiểm tra:
+Tests can verify:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -760,54 +760,54 @@ mockMvc.perform(get("/orders/{id}", orderId)
     ));
 ```
 
-`Vary` chỉ phân biệt cache variant. Nó không thay thế `Cache-Control: private` hoặc `no-store` khi representation phụ thuộc principal hay chứa dữ liệu nhạy cảm.
+`Vary` only distinguishes cache variants. It does not replace `Cache-Control: private` or `no-store` when representations depend on the principal or contain sensitive data.
 
-## 17. Những lỗi thường gặp khi tài liệu hóa media type
+## 17. Common mistakes when documenting media types
 
-**Ghi tất cả response là `application/json`.** Client không biết representation có HAL links hay HAL-FORMS templates. Ghi media type chính xác cho từng response.
+**Recording every response as `application/json`.** Clients do not know representations have HAL links or HAL-FORMS templates. Record the exact media type for each response.
 
-**Nhầm `Accept` với `Content-Type`.** Client gửi sai header hoặc server mapping không khớp. Tài liệu request body và response negotiation riêng.
+**Confusing `Accept` with `Content-Type`.** Clients send the wrong header or server mappings mismatch. Document request body and response negotiation separately.
 
-**Công bố HAL-FORMS nhưng không có converter.** Endpoint không thể serialize đúng media type đã cam kết. Kiểm tra converter và test response thực tế.
+**Advertising HAL-FORMS without a converter.** The endpoint cannot serialize the promised media type. Check converters and test actual responses.
 
-**Mô tả `_links` mà không giải thích relation.** Client thấy URI nhưng không biết semantics. Định nghĩa relation, target, điều kiện xuất hiện và thao tác.
+**Describing `_links` without explaining relations.** Clients see URIs but do not know semantics. Define relations, targets, appearance conditions, and operations.
 
-**Coi `Link.type` là `Content-Type` của response hiện tại.** Client có thể xử lý sai representation. Ghi rõ `type` trên link là hint của target.
+**Treating `Link.type` as the `Content-Type` of the current response.** Clients may mis-handle representations. State clearly that `type` on a link is a target hint.
 
-**Nhầm Problem Details với HAL.** `application/problem+json` không tự có `_links`. Tài liệu error representation và HAL resource riêng.
+**Confusing Problem Details with HAL.** `application/problem+json` does not automatically contain `_links`. Document error representations and HAL resources separately.
 
-**Dùng vendor media type nhưng không cấu hình converter.** Header có thể được khai báo trong mapping nhưng body không được serialize như mong đợi. Kiểm thử converter.
+**Using a vendor media type without configuring a converter.** The header might be declared in the mapping, but the body is not serialized as expected. Test the converter.
 
-**Bỏ qua 406 và 415.** Client không biết lỗi khi negotiation thất bại. Công bố status và error media type thực tế.
+**Ignoring 406 and 415.** Clients do not know what errors occur when negotiation fails. Publish actual statuses and error media types.
 
-**Không công bố profile.** Client không hiểu semantics domain mở rộng. Cung cấp profile URI ổn định và tài liệu vocabulary.
+**Not advertising profiles.** Clients do not understand extended domain semantics. Provide stable profile URIs and vocabulary documentation.
 
-**Không khai báo `Vary: Accept`.** Cache có thể trả HAL cho request HAL-FORMS hoặc ngược lại. Kiểm tra cache variation.
+**Omitting `Vary: Accept`.** Caches may serve HAL to a HAL-FORMS request or vice versa. Verify cache variation.
 
-**Chỉ cập nhật OpenAPI mà không kiểm tra runtime.** Spec và server có thể lệch nhau. Dùng contract tests để đối chiếu.
+**Updating only OpenAPI without checking runtime.** Spec and server can drift. Use contract tests to cross-check.
 
-**Nhầm OpenAPI Link Object với HAL link.** Một cái mô tả quan hệ operation trong tài liệu OpenAPI, một cái được server gửi trong representation runtime. Ghi rõ vai trò của mỗi loại.
+**Confusing OpenAPI Link Objects with HAL links.** One describes operation relationships inside an OpenAPI document; the other is sent by the server in runtime representations. Clarify the role of each.
 
-## 18. Nguyên tắc thiết kế
+## 18. Design principles
 
-- Ghi chính xác media type cho từng request body và response body.
-- Dùng `Accept` cho response negotiation và `Content-Type` cho body đang gửi.
-- Dùng `produces` và `consumes` để làm rõ hợp đồng Spring MVC.
-- Mô tả riêng cấu trúc HAL, HAL-FORMS và Problem Details.
-- Tài liệu hóa relation semantics, embedded relation, affordance và link metadata.
-- Phân biệt `Link.type` của target với response `Content-Type`.
-- Chỉ công bố media type khi converter thực sự hỗ trợ.
-- Công bố profile URI và vendor-specific media type cùng semantics và quy tắc tương thích.
-- Mô tả 406, 415 và error media type.
-- Dùng `Vary` khi request header làm thay đổi representation.
-- Đồng bộ OpenAPI với response runtime.
-- Kiểm thử media type, cấu trúc body, relation và cache headers bằng MockMvc hoặc integration test.
+- Record exact media types for each request body and response body.
+- Use `Accept` for response negotiation and `Content-Type` for the body being sent.
+- Use `produces` and `consumes` to make the Spring MVC contract explicit.
+- Describe HAL, HAL-FORMS, and Problem Details structures separately.
+- Document relation semantics, embedded relations, affordances, and link metadata.
+- Distinguish target `Link.type` from response `Content-Type`.
+- Only advertise media types when converters actually support them.
+- Publish profile URIs and vendor-specific media types along with semantics and compatibility rules.
+- Describe 406, 415, and error media types.
+- Use `Vary` when request headers change the representation.
+- Synchronize OpenAPI with runtime responses.
+- Test media types, body structures, relations, and cache headers with MockMvc or integration tests.
 
-## Kết luận
+## Conclusion
 
-Tài liệu media type xác định cách client yêu cầu, nhận và diễn giải representation của API. Với Spring HATEOAS, cần mô tả rõ HAL, HAL-FORMS, JSON request và Problem Details; phân biệt `Accept` với `Content-Type`; giải thích relation, embedded resources, affordances và profile; đồng thời công bố các trường hợp 406/415. `produces`, `consumes`, OpenAPI và MockMvc giúp giữ tài liệu đồng bộ với runtime. Khi media type và semantics được mô tả chính xác, client có thể khám phá API qua hypermedia mà không phải dựa vào URI hoặc cấu trúc JSON tự suy đoán.
+Media type documentation defines how clients request, receive, and interpret API representations. With Spring HATEOAS, clearly describe HAL, HAL-FORMS, JSON requests, and Problem Details; distinguish `Accept` from `Content-Type`; explain relations, embedded resources, affordances, and profiles; and document 406/415 cases. `produces`, `consumes`, OpenAPI, and MockMvc help keep documentation synchronized with runtime. When media types and semantics are accurately described, clients can discover the API via hypermedia without relying on guessed URIs or JSON structures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Hypermedia formats](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes)
 - [Spring HATEOAS API – MediaTypes](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html)
@@ -817,4 +817,3 @@ Tài liệu media type xác định cách client yêu cầu, nhận và diễn g
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [RFC 9110 – HTTP Semantics, Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12)
 - [OpenAPI Specification – Media Types](https://spec.openapis.org/oas/latest.html#media-type-object)
-

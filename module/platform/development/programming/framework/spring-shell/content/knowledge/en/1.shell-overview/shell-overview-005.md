@@ -1,85 +1,85 @@
-# Dấu nhắc (prompt), phiên tương tác và chương trình chạy một lệnh
+# Prompt, Interactive Sessions, and One-Shot Command Execution
 
-Spring Shell cho phép một ứng dụng dòng lệnh hoạt động theo hai cách phổ biến: mở một phiên để người dùng nhập nhiều lệnh, hoặc nhận một lệnh ngay khi khởi động rồi thực thi và kết thúc. Cả hai cách đều sử dụng những command đã được đăng ký trong ứng dụng Spring Shell. Điểm khác nhau nằm ở nơi nhận đầu vào và thời gian sống của tiến trình.
+Spring Shell allows a command-line application to operate in two common ways: opening a session where the user enters multiple commands, or accepting a single command at startup, executing it, and exiting. Both modes use the commands registered in the Spring Shell application. The difference lies in where input comes from and the lifetime of the process.
 
-Trong module `SPRING_SHELL`, chủ đề này thuộc chương Tổng quan và tạo nền tảng cho việc khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành. Các khái niệm này cũng cần thiết khi thực hành CLI tương tác hoặc chạy script, quản lý mã thoát, định dạng output, kiểm thử và đóng gói ứng dụng để phân phối.
+In the `SPRING_SHELL` module, this topic belongs to the Overview chapter and builds the foundation for declaring commands, handling arguments, validation, help, and auto-completion. These concepts are also essential when practicing interactive CLIs or running scripts, managing exit codes, formatting output, testing, and packaging applications for distribution.
 
-Hiểu rõ prompt, vòng lặp tương tác và chế độ chạy một lệnh giúp bạn thiết kế CLI dùng thuận tiện trong terminal, đồng thời có thể gọi từ script, lịch chạy định kỳ hoặc pipeline CI/CD.
+Understanding prompts, the interactive loop, and one-shot execution helps you design a CLI that is convenient to use in a terminal while also callable from scripts, scheduled jobs, or CI/CD pipelines.
 
-## 1. Hai cách vận hành của ứng dụng Spring Shell
+## 1. Two operating modes of a Spring Shell application
 
-### Phiên tương tác
+### Interactive session
 
-Ở chế độ tương tác, ứng dụng khởi động, hiển thị prompt rồi chờ người dùng nhập lệnh. Sau khi một lệnh chạy xong, shell hiển thị kết quả và prompt xuất hiện trở lại. Người dùng có thể tiếp tục nhập lệnh khác trong cùng tiến trình.
+In interactive mode, the application starts up, displays a prompt, and waits for the user to enter a command. After a command finishes, the shell prints the output and the prompt reappears. The user can continue entering other commands within the same process.
 
-Ví dụ một phiên làm việc:
+Example of a working session:
 
 ```text
 shell:> help
 Available commands:
-  greet  Chào một người
+  greet  Greet someone
 
 shell:> greet --name Lan
-Xin chào, Lan!
+Hello, Lan!
 
 shell:> greet
-Xin chào, bạn!
+Hello, friend!
 
 shell:>
 ```
 
-Prompt `shell:>` cho biết shell đang sẵn sàng nhận lệnh. Các dòng `help` và `greet` là đầu vào của người dùng; prompt không phải một phần của câu lệnh.
+The `shell:>` prompt indicates that the shell is ready to accept commands. The lines `help` and `greet` are user input; the prompt is not part of the command.
 
-### Chương trình chạy một lệnh
+### One-shot command program
 
-Ở chế độ không tương tác, người gọi truyền tên command cùng các đối số khi khởi động ứng dụng. Spring Shell phân tích đầu vào, gọi command tương ứng, ghi kết quả ra đầu ra chuẩn rồi kết thúc tiến trình. Không có vòng lặp chờ người dùng nhập lệnh tiếp theo.
+In non-interactive mode, the caller passes the command name and arguments when launching the application. Spring Shell parses the input, invokes the corresponding command, writes the result to standard output, and exits the process. There is no loop waiting for the user to enter another command.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar target/cli.jar greet --name Lan
 ```
 
-Ứng dụng thực thi `greet` với giá trị `Lan`, in kết quả rồi thoát. Cách chạy này phù hợp khi một tác vụ cần được gọi từ script, cron, pipeline CI/CD hoặc một chương trình khác.
+The application executes `greet` with the value `Lan`, prints the result, and exits. This execution style is suitable when a task needs to be invoked from a script, cron job, CI/CD pipeline, or another program.
 
-### Chạy một chuỗi lệnh bằng script
+### Running a sequence of commands via script
 
-Script là lựa chọn khi cần thực thi nhiều command theo thứ tự mà không cần người dùng nhập từng dòng. Mỗi dòng trong script biểu diễn một lệnh; ứng dụng xử lý chúng theo cơ chế script được cấu hình cho phiên bản Spring Shell đang dùng. Đây là trường hợp trung gian giữa một lệnh đơn và phiên tương tác: đầu vào được chuẩn bị trước, nhưng có thể gồm nhiều lệnh.
+Scripts are an option when you need to execute multiple commands sequentially without the user typing each line. Each line in the script represents a command; the application processes them according to the scripting mechanism configured for the Spring Shell version in use. This sits between a single command and an interactive session: input is prepared in advance, yet can consist of multiple commands.
 
-| Cách chạy | Nguồn đầu vào | Vòng đời thường gặp | Trường hợp sử dụng |
+| Execution mode | Input source | Typical lifecycle | Use cases |
 | --- | --- | --- | --- |
-| Tương tác | Người dùng nhập sau mỗi prompt | Giữ tiến trình mở cho đến khi người dùng thoát | Quản trị, khám phá command, thao tác thủ công |
-| Một lệnh | Đối số lúc khởi động | Chạy command rồi kết thúc | Tự động hóa một tác vụ, CI/CD, lịch chạy |
-| Script | Tệp chứa nhiều command | Chạy lần lượt các command trong tệp | Quy trình có nhiều bước lặp lại |
+| Interactive | User typing after each prompt | Keeps process open until the user exits | Administration, exploring commands, manual tasks |
+| One-shot | Startup arguments | Runs command and exits | Task automation, CI/CD, scheduled jobs |
+| Script | File containing multiple commands | Runs commands in the file sequentially | Workflows with multiple repeatable steps |
 
-Sơ đồ dưới đây mô tả luồng tổng quát. Runner thực tế được Spring Shell cấu hình theo phiên bản và thuộc tính của ứng dụng.
+The diagram below illustrates the general flow. The actual runner is configured by Spring Shell according to the application's version and properties.
 
 ```mermaid
 flowchart TD
-    A[Khởi động ứng dụng] --> B{Có đầu vào command?}
-    B -->|Không, chạy tương tác| C[Hiển thị prompt]
-    C --> D[Đọc và phân tích dòng lệnh]
-    D --> E[Thực thi command]
-    E --> F[Hiển thị kết quả]
+    A[Start application] --> B{Command input provided?}
+    B -->|No, run interactively| C[Display prompt]
+    C --> D[Read and parse command line]
+    D --> E[Execute command]
+    E --> F[Display result]
     F --> C
-    B -->|Có command hoặc script| G[Chọn runner không tương tác hoặc script]
-    G --> H[Phân tích và thực thi đầu vào]
-    H --> I[Trả kết quả và kết thúc theo runner]
+    B -->|Command or script provided| G[Select non-interactive or script runner]
+    G --> H[Parse and execute input]
+    H --> I[Return result and exit per runner]
 ```
 
-## 2. Prompt là gì và được dùng như thế nào?
+## 2. What is a prompt and how is it used?
 
-Prompt là dấu nhắc do shell hiển thị khi đang chờ lệnh. Nó giúp người dùng nhận biết ứng dụng nào đang nhận đầu vào, hoặc đang thao tác trong ngữ cảnh nào. Prompt thường ngắn, dễ nhận diện và kết thúc bằng ký tự như `>` hoặc `$`.
+A prompt is the marker displayed by the shell when waiting for a command. It helps the user identify which application is receiving input or which context they are operating in. Prompts are usually short, recognizable, and end with a character such as `>` or `$`.
 
-Prompt không phải là command, cũng không phải đối số được gửi đến command. Khi tài liệu hướng dẫn ghi:
+The prompt is neither a command nor an argument sent to a command. When documentation shows:
 
 ```text
 orders:> order list
 ```
 
-người dùng chỉ nhập `order list`; phần `orders:>` là dấu nhắc được shell hiển thị.
+the user only types `order list`; the `orders:>` part is the prompt displayed by the shell.
 
-Spring Shell cung cấp điểm mở rộng `PromptProvider` để thay đổi prompt. Ví dụ sau đặt prompt thành `inventory>`:
+Spring Shell provides the `PromptProvider` extension point to customize the prompt. The following example sets the prompt to `inventory>`:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -97,40 +97,40 @@ class ShellPromptConfiguration {
 }
 ```
 
-`PromptProvider` trả về nội dung prompt dưới dạng `AttributedString`, kiểu dữ liệu của JLine mà Spring Shell sử dụng cho terminal. Tùy phiên bản Spring Shell, vị trí package hoặc API có thể thay đổi; hãy dùng API tương ứng với phiên bản được khai báo trong dự án.
+`PromptProvider` returns the prompt content as an `AttributedString`, the JLine data type used by Spring Shell for the terminal. Depending on the Spring Shell version, package locations or APIs may vary; use the API corresponding to the version declared in your project.
 
-Prompt cũng có thể phản ánh ngữ cảnh hiện tại, chẳng hạn tên môi trường hoặc workspace đang chọn:
+A prompt can also reflect the current context, such as the selected environment or workspace name:
 
 ```text
 inventory[development]>
 inventory[staging]>
 ```
 
-Nếu tạo prompt động, chỉ nên lấy dữ liệu sẵn có trong ứng dụng. Không nên gọi dịch vụ mạng hoặc truy vấn dữ liệu tốn thời gian mỗi lần prompt được hiển thị, vì thao tác đó làm người dùng phải chờ trước mỗi command. Tránh đưa mật khẩu, token hoặc thông tin nhạy cảm vào prompt vì nội dung này có thể xuất hiện trên màn hình và trong ảnh chụp terminal.
+If generating a dynamic prompt, only read data already available in the application. Avoid calling network services or running expensive queries every time the prompt is rendered, as that forces the user to wait before every command. Avoid placing passwords, tokens, or sensitive information in the prompt, since that content may appear on screen and in terminal screenshots.
 
-## 3. Vòng đời của một phiên tương tác
+## 3. Lifecycle of an interactive session
 
-Một phiên tương tác thường diễn ra theo trình tự sau:
+An interactive session typically proceeds in the following order:
 
-1. **Khởi động ứng dụng:** Spring tạo application context, khởi tạo các bean và đăng ký những command được phát hiện.
-2. **Chuẩn bị terminal:** shell thiết lập phần đọc đầu vào, hiển thị banner nếu được bật và yêu cầu prompt hiện tại.
-3. **Nhận dòng lệnh:** người dùng nhập command cùng các đối số, sau đó nhấn Enter.
-4. **Phân tích và chuyển đổi:** Spring Shell nhận diện command, phân tích option và chuyển giá trị văn bản sang kiểu tham số tương ứng.
-5. **Thực thi:** command được gọi; các quy tắc validation và logic nghiệp vụ của ứng dụng được áp dụng.
-6. **Hiển thị kết quả:** shell ghi kết quả hoặc thông báo lỗi, rồi quay lại bước hiển thị prompt.
-7. **Kết thúc phiên:** người dùng gọi lệnh thoát được cung cấp hoặc đóng luồng đầu vào. Khi tiến trình kết thúc, application context cũng được đóng.
+1. **Application startup:** Spring creates the application context, initializes beans, and registers discovered commands.
+2. **Terminal setup:** the shell sets up input reading, displays the banner if enabled, and requests the current prompt.
+3. **Receiving a command line:** the user types a command with arguments and presses Enter.
+4. **Parsing and conversion:** Spring Shell identifies the command, parses options, and converts text values to the corresponding parameter types.
+5. **Execution:** the command is invoked; application validation rules and business logic are applied.
+6. **Displaying output:** the shell writes the result or error message, then returns to displaying the prompt.
+7. **Session termination:** the user invokes a provided exit command or closes the input stream. When the process terminates, the application context is also closed.
 
-Vì các command chạy trong cùng một tiến trình và cùng application context, những bean singleton vẫn tồn tại giữa các lần gọi command. Điều này hữu ích khi CLI có trạng thái làm việc, ví dụ workspace đang chọn hoặc cấu hình kết nối hiện tại. Tuy nhiên, trạng thái cần được biểu diễn rõ ràng trong một bean hoặc dịch vụ quản lý trạng thái; không nên dựa vào biến cục bộ của một lần gọi command để lưu dữ liệu cho lần gọi tiếp theo.
+Because commands run within the same process and the same application context, singleton beans persist across command invocations. This is useful when the CLI maintains working state, such as the currently selected workspace or active connection settings. However, state should be represented explicitly in a bean or state-management service; you should not rely on local variables of a single command invocation to store data for subsequent calls.
 
-Spring Shell tích hợp các khả năng terminal như lịch sử lệnh và tự hoàn thành thông qua hệ sinh thái JLine. Khả năng cụ thể phụ thuộc cấu hình và các thành phần đã bật. Lịch sử giúp gọi lại lệnh đã nhập; tự hoàn thành giúp khám phá command, option hoặc giá trị có thể nhập mà không cần nhớ toàn bộ cú pháp.
+Spring Shell integrates terminal capabilities such as command history and auto-completion through the JLine ecosystem. Specific capabilities depend on configuration and enabled components. History makes it easy to recall previously entered commands; auto-completion helps discover commands, options, or valid values without memorizing the entire syntax.
 
-Trong terminal thông thường, `Ctrl+C` thường được dùng để ngắt thao tác hiện tại; `Ctrl+D` gửi EOF để đóng đầu vào. Cách xử lý cuối cùng còn phụ thuộc terminal, hệ điều hành và command đang chạy. Khi hướng dẫn người dùng thoát shell, nên nêu rõ lệnh thoát mà ứng dụng cung cấp và cách xử lý khi command đang thực thi.
+In typical terminals, `Ctrl+C` is commonly used to interrupt the current operation; `Ctrl+D` sends EOF to close input. Exact handling also depends on the terminal, operating system, and currently running command. When documenting how users should exit the shell, clearly state the exit command provided by the application and how interruption behaves while a command is running.
 
-## 4. Khai báo một command dùng được ở cả hai chế độ
+## 4. Declaring a command that works in both modes
 
-Command không cần viết hai phiên bản riêng cho chế độ tương tác và không tương tác. Hãy khai báo command một lần, sau đó để Spring Shell gọi command đó từ đầu vào phù hợp.
+You do not need two separate versions of a command for interactive and non-interactive modes. Declare the command once, and let Spring Shell invoke it from the appropriate input source.
 
-Ví dụ một command chào người dùng:
+Example of a greeting command:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -140,36 +140,36 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class GreetingCommands {
 
-    @ShellMethod(key = "greet", value = "Chào một người")
+    @ShellMethod(key = "greet", value = "Greet someone")
     public String greet(
-            @ShellOption(value = "--name", defaultValue = "bạn") String name) {
-        return "Xin chào, " + name + "!";
+            @ShellOption(value = "--name", defaultValue = "friend") String name) {
+        return "Hello, " + name + "!";
     }
 }
 ```
 
-`@ShellComponent` đánh dấu bean chứa command. `@ShellMethod` đăng ký phương thức với khóa `greet`; `@ShellOption` khai báo option `--name` và giá trị mặc định khi người dùng bỏ qua option này.
+`@ShellComponent` marks the bean containing commands. `@ShellMethod` registers the method with the key `greet`; `@ShellOption` declares the `--name` option and its default value when omitted by the user.
 
-Trong phiên tương tác, người dùng nhập:
+In an interactive session, the user enters:
 
 ```text
 shell:> greet --name Lan
-Xin chào, Lan!
+Hello, Lan!
 shell:> greet
-Xin chào, bạn!
+Hello, friend!
 ```
 
-Khi chạy một lệnh, người gọi truyền cùng command và option lúc khởi động:
+When running a one-shot command, the caller passes the same command and option at startup:
 
 ```bash
 java -jar target/cli.jar greet --name Lan
 ```
 
-Hai cách gọi đi đến cùng phương thức `greet`. Vì vậy, logic nghiệp vụ nên nằm trong command handler hoặc, với ứng dụng lớn hơn, trong một service được command gọi đến. Không nên đặt logic quan trọng trong phần hiển thị prompt hoặc chỉ thực hiện logic đó khi người dùng đang nhập thủ công.
+Both invocations route to the same `greet` method. Therefore, business logic should live in the command handler or, for larger applications, in a service called by the command. Do not place critical logic in prompt rendering or execute it only during manual input.
 
-## 5. Cấu hình và lựa chọn chế độ chạy
+## 5. Configuration and selecting the execution mode
 
-Spring Shell có các cấu hình bật hoặc tắt runner tương tác và không tương tác. Trong những phiên bản hỗ trợ các thuộc tính này, cấu hình YAML có dạng:
+Spring Shell provides settings to enable or disable interactive and non-interactive runners. In versions that support these properties, the YAML configuration looks like this:
 
 ```yaml
 spring:
@@ -180,37 +180,37 @@ spring:
       enabled: true
 ```
 
-Giữ cả hai runner được bật cho phép ứng dụng hỗ trợ cả terminal lẫn gọi command trực tiếp. Nếu ứng dụng chỉ phục vụ tự động hóa, có thể tắt runner tương tác theo cấu hình của phiên bản đang sử dụng. Tên thuộc tính và cách lựa chọn runner cần được kiểm tra với tài liệu của đúng phiên bản Spring Shell trong dự án; không nên sao chép cấu hình từ một phiên bản khác mà chưa xác minh.
+Keeping both runners enabled allows the application to support both terminal sessions and direct command invocations. If the application is used strictly for automation, you can disable the interactive runner according to your version's configuration. Property names and runner selection mechanisms must be verified against the documentation for the exact Spring Shell version in your project; do not copy configuration from another version without verifying it.
 
-Khi quyết định chế độ chạy, hãy dựa vào người hoặc hệ thống gọi ứng dụng:
+When deciding the execution mode, base it on the person or system invoking the application:
 
-- **Người vận hành cần khám phá và gọi nhiều command:** dùng phiên tương tác. Prompt, trợ giúp, lịch sử và tự hoàn thành giúp thao tác thuận tiện.
-- **Một hệ thống cần thực hiện một tác vụ xác định:** dùng chế độ một lệnh. Truyền đầy đủ tham số ngay từ đầu để tiến trình không cần chờ nhập liệu.
-- **Quy trình cần nhiều command đã biết trước:** cân nhắc script. Đặt các bước theo thứ tự, quy định rõ cách xử lý khi một bước thất bại và tránh yêu cầu xác nhận thủ công.
+- **Operators needing to explore and invoke multiple commands:** use an interactive session. Prompts, help, history, and auto-completion make work convenient.
+- **A system needing to perform a well-defined task:** use one-shot command mode. Pass all parameters upfront so the process does not wait for input.
+- **Workflows requiring multiple predetermined commands:** consider scripting. Order the steps sequentially, specify how failures are handled, and avoid requiring manual confirmation.
 
-Đối với lệnh chạy trong CI/CD hoặc lịch định kỳ, hãy thiết kế command theo hướng có thể tự vận hành: cung cấp đủ option bắt buộc, đặt giá trị mặc định hợp lý, ghi thông tin tiến trình ra đầu ra chuẩn và không phụ thuộc vào việc người dùng trả lời câu hỏi trên terminal. Nếu command có thể thay đổi dữ liệu, cần cân nhắc tính lặp an toàn để việc chạy lại không tạo ra kết quả ngoài dự kiến.
+For commands running in CI/CD or scheduled jobs, design them to operate autonomously: provide all required options, choose sensible defaults, write progress information to standard output, and avoid depending on users answering terminal prompts. If a command mutates data, consider idempotency so re-runs do not produce unintended results.
 
-Không truyền mật khẩu hoặc token trực tiếp dưới dạng đối số dòng lệnh. Đối số có thể xuất hiện trong lịch sử shell, nhật ký hoặc danh sách tiến trình của hệ điều hành. Hãy dùng cơ chế cấu hình và quản lý bí mật phù hợp với môi trường triển khai.
+Do not pass passwords or tokens directly as command-line arguments. Arguments can appear in shell history, logs, or operating system process listings. Use configuration and secrets-management mechanisms appropriate for the deployment environment.
 
-## 6. Những lỗi thường gặp
+## 6. Common issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Chạy ứng dụng nhưng không thấy prompt | Runner tương tác bị tắt, ứng dụng đã nhận command đầu vào hoặc môi trường không có terminal tương tác | Kiểm tra đối số khởi động, cấu hình runner và khả năng cấp đầu vào terminal |
-| Truyền command nhưng ứng dụng vẫn chờ nhập | Runner không tương tác chưa được bật hoặc runner tương tác đang được chọn theo cấu hình hiện tại | Kiểm tra cấu hình của phiên bản Spring Shell và cách ứng dụng chọn runner |
-| Shell báo không tìm thấy command | Bean command chưa được đăng ký, package không được quét hoặc khóa command khác với tên đã nhập | Kiểm tra `@ShellComponent`, component scan và `key` trong `@ShellMethod` |
-| Giá trị có dấu cách bị tách thành nhiều đối số | Chuỗi đầu vào chưa được đặt trong dấu nháy phù hợp với shell của hệ điều hành | Đặt giá trị thành một chuỗi được trích dẫn, ví dụ `--keyword "spring shell"` |
-| Script dừng giữa chừng hoặc tiếp tục sau lỗi ngoài dự kiến | Quy tắc xử lý lỗi và điều kiện dừng chưa được xác định rõ | Kiểm tra cách runner script xử lý lỗi và quy định hành vi mong muốn cho từng bước |
+| Application runs but no prompt appears | Interactive runner is disabled, the application already received command input, or the environment lacks an interactive terminal | Check startup arguments, runner configuration, and terminal input availability |
+| Passed a command but the application still waits for input | Non-interactive runner is not enabled or interactive runner was selected by current configuration | Check your Spring Shell version's configuration and how the application selects runners |
+| Shell reports command not found | Command bean is not registered, package is not scanned, or command key differs from what was typed | Check `@ShellComponent`, component scanning, and `key` in `@ShellMethod` |
+| Value with spaces is split into multiple arguments | Input string was not quoted properly for the operating system shell | Quote the value as a single string, e.g., `--keyword "spring shell"` |
+| Script stops partway or continues after an unexpected error | Error-handling rules and stop conditions are not clearly defined | Check how the script runner handles errors and define desired behavior per step |
 
-Khi tích hợp command vào pipeline, hãy kiểm tra cả kết quả hiển thị lẫn mã thoát của tiến trình. Ứng dụng cần ánh xạ lỗi nghiệp vụ hoặc lỗi thực thi sang mã thoát phù hợp nếu hệ thống gọi dựa vào mã đó để quyết định thành công hay thất bại. Không nên giả định rằng mọi thông báo lỗi được in ra đều tự động làm tiến trình trả về mã thoát khác `0`.
+When integrating commands into a pipeline, verify both displayed output and process exit codes. The application needs to map business or execution errors to appropriate exit codes if the calling system relies on them to determine success or failure. Do not assume that every printed error message automatically causes the process to return a non-`0` exit code.
 
-## 7. Checklist khi xây dựng CLI
+## 7. Checklist when building a CLI
 
-- Command có thể được gọi bằng cùng cú pháp trong phiên tương tác và chế độ một lệnh.
-- Prompt ngắn gọn, dễ nhận diện và không chứa dữ liệu bí mật.
-- Các tham số bắt buộc, giá trị mặc định và thông báo validation được xác định rõ.
-- Command chạy tự động không phụ thuộc vào thao tác nhập liệu hoặc xác nhận thủ công.
-- Trạng thái dùng chung giữa các lần gọi command được quản lý rõ ràng trong application context.
-- Quy tắc kết thúc phiên, xử lý ngắt và mã thoát được kiểm tra trong môi trường triển khai thực tế.
+- Commands can be invoked with the same syntax in interactive sessions and one-shot mode.
+- The prompt is concise, recognizable, and contains no sensitive data.
+- Required parameters, default values, and validation messages are clearly defined.
+- Automated commands do not depend on manual typing or interactive confirmation.
+- State shared across command invocations is explicitly managed in the application context.
+- Session exit rules, interrupt handling, and exit codes are tested in the target deployment environment.
 
-Khi hoàn thành các điểm trên, ứng dụng Spring Shell có thể phục vụ tốt cả người vận hành trực tiếp trong terminal lẫn hệ thống tự động gọi command theo nhu cầu.
+Once these points are addressed, a Spring Shell application can effectively serve both operators working interactively in a terminal and automated systems invoking commands on demand.

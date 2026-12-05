@@ -1,72 +1,72 @@
-# Ẩn luồng nghiệp vụ
+# Hiding the Business Flow
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp module công bố sự thật nghiệp vụ và cho phép các module khác phản ứng mà không cần gọi trực tiếp implementation của nhau. Cách giao tiếp này giảm coupling ở thời điểm compile, nhưng nếu một quy trình được chia thành quá nhiều listener và event nối tiếp mà không có mô hình điều phối rõ ràng, luồng nghiệp vụ có thể trở nên vô hình.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules publish business facts and let other modules react without directly calling each other's implementations. This communication style reduces compile-time coupling, yet if a process is broken into too many chained listeners and events without an explicit coordination model, the business flow can become invisible.
 
-Đây là anti-pattern **ẩn luồng nghiệp vụ**: người đọc nhìn thấy các event và listener riêng lẻ nhưng không thể trả lời quy trình bắt đầu ở đâu, bước nào phải xảy ra tiếp theo, điều kiện hoàn tất là gì và ai chịu trách nhiệm khi một bước thất bại. Hệ thống vẫn có thể chạy đúng trong điều kiện bình thường, nhưng khó giải thích, kiểm thử, vận hành và thay đổi khi quy trình phát triển.
+This is the **hiding the business flow** anti-pattern: readers see individual events and listeners, yet cannot tell where the workflow starts, which step must happen next, what the completion condition is, or who is responsible when a step fails. The system may still run fine under normal conditions, but it becomes hard to explain, test, operate, and evolve as the process grows.
 
-Mục tiêu không phải loại bỏ event choreography. Mục tiêu là giữ sự độc lập giữa module đồng thời làm cho workflow đủ rõ để người phát triển và người vận hành có thể hiểu và kiểm soát nó.
+The goal is not to eliminate event choreography. The goal is to preserve module independence while making workflows clear enough for developers and operators to understand and control.
 
-## 1. Luồng nghiệp vụ bị ẩn là gì?
+## 1. What is a hidden business flow?
 
-Một workflow nghiệp vụ thường có nhiều bước phụ thuộc về mặt kết quả. Ví dụ, hoàn tất một đơn hàng có thể cần:
+A business workflow often has multiple steps with outcome dependencies. For example, completing an order may require:
 
-1. Xác nhận đơn hàng.
-2. Cấp phép hoặc thu tiền.
-3. Giữ hàng.
-4. Tạo lô giao hàng.
-5. Gửi thông báo.
-6. Cập nhật read model.
+1. Confirming the order.
+2. Authorizing or capturing payment.
+3. Reserving inventory.
+4. Creating a shipment.
+5. Sending a notification.
+6. Updating read models.
 
-Nếu các bước này được triển khai bằng các listener phát event nối tiếp, mỗi module chỉ biết event mình nhận và event mình phát. Không có nơi nào thể hiện toàn bộ chuỗi, điều kiện rẽ nhánh, timeout, compensation hoặc trạng thái cuối.
+If these steps are implemented as listeners publishing chained events, each module only knows the event it receives and the event it emits. Nowhere is the full sequence, branching logic, timeout, compensation, or final state represented.
 
-Một người mới đọc code có thể thấy `OrderConfirmed`, `PaymentAuthorized`, `InventoryReserved`, `ShipmentCreated` và hàng loạt listener, nhưng phải tìm kiếm qua nhiều package để dựng lại luồng. Một thay đổi nhỏ ở listener có thể vô tình kích hoạt một chuỗi tác dụng phụ mà caller ban đầu không biết.
+Someone reading the code for the first time may see `OrderConfirmed`, `PaymentAuthorized`, `InventoryReserved`, `ShipmentCreated`, and a series of listeners, yet have to search across many packages to piece together the flow. A small change in one listener can accidentally trigger a chain of side effects unknown to the original caller.
 
-Luồng bị ẩn thường xuất hiện khi:
+Hidden flows commonly appear when:
 
-- Event được dùng để nối nhiều bước phụ thuộc chặt chẽ mà không có workflow model.
-- Tên event không thể hiện rõ kết quả nghiệp vụ hoặc thứ tự mong đợi.
-- Listener vừa xử lý domain vừa phát nhiều event tiếp theo.
-- Không có process ID/correlation ID để liên kết các bước.
-- Không có nơi thể hiện trạng thái tổng thể và điều kiện hoàn tất.
-- Tài liệu chỉ mô tả từng event mà không mô tả quy trình.
-- Lỗi ở một bước không cho biết workflow đang dừng ở đâu.
+- Events are used to chain tightly dependent steps without a workflow model.
+- Event names do not clearly convey business outcomes or expected ordering.
+- Listeners both execute domain logic and publish multiple follow-up events.
+- There is no process ID/correlation ID linking the steps.
+- Nowhere represents the overall state and completion criteria.
+- Documentation only describes individual events without describing the process.
+- A failure at one step gives no clue where the workflow stopped.
 
-## 2. Vì sao anti-pattern này nguy hiểm?
+## 2. Why is this anti-pattern dangerous?
 
-Khi workflow bị phân tán, coupling không biến mất; nó chuyển từ dependency compile-time sang dependency runtime khó nhìn thấy. Module A có thể không import module B, nhưng event do A phát lại là điều kiện bắt buộc để B chạy. B có thể phát event mà C cần, rồi C lại kích hoạt D. Chuỗi này tạo thành một đồ thị phụ thuộc hành vi.
+When a workflow is scattered, coupling does not vanish; it shifts from compile-time dependencies to hard-to-see runtime dependencies. Module A may not import Module B, yet the event emitted by A is a mandatory precondition for B to run. B may emit an event needed by C, which in turn triggers D. This chain forms a behavioral dependency graph.
 
-Các hệ quả thường gặp:
+Common consequences:
 
-- **Khó hiểu:** không có một điểm để xem toàn bộ quy trình.
-- **Khó thay đổi:** thêm listener có thể tạo side effect mới ngoài dự kiến.
-- **Khó kiểm thử:** test từng listener xanh nhưng toàn workflow vẫn sai.
-- **Khó điều tra:** log rời rạc không cho biết một business operation đang ở bước nào.
-- **Khó phục hồi:** không rõ bước nào đã hoàn tất và bước nào cần retry hoặc compensation.
-- **Khó dự báo latency:** thời gian hoàn tất phụ thuộc vào nhiều listener và queue.
-- **Khó kiểm soát ownership:** nhiều module cùng ngầm quyết định tiến trình của một workflow.
+- **Hard to understand:** no single place shows the entire process.
+- **Hard to change:** adding a listener can introduce unexpected side effects.
+- **Hard to test:** unit tests for each listener pass, yet the overall workflow still fails.
+- **Hard to investigate:** fragmented logs fail to show which step a business operation is on.
+- **Hard to recover:** unclear which steps completed and which require retry or compensation.
+- **Hard to predict latency:** completion time depends on multiple listeners and queues.
+- **Hard to govern ownership:** multiple modules implicitly decide a workflow's progression.
 
-Một hệ thống có thể dùng event rất nhiều nhưng vẫn có kiến trúc dễ hiểu nếu workflow được mô tả và điều phối phù hợp. Vấn đề nằm ở sự thiếu minh bạch về luồng và trách nhiệm, không nằm ở số lượng event tự thân.
+A system can use events heavily and still have an understandable architecture if workflows are properly modeled and coordinated. The problem lies in a lack of transparency around flow and responsibility, not in the number of events itself.
 
-## 3. Choreography tốt và choreography bị lạm dụng
+## 3. Good choreography vs. overused choreography
 
-Trong choreography, mỗi module lắng nghe event mà nó quan tâm, thực hiện trách nhiệm của mình rồi phát event kết quả. Không có bộ điều phối trung tâm ra lệnh cho từng bước.
+In choreography, each module listens for events it cares about, fulfills its responsibility, and emits an outcome event. There is no central coordinator dictating each step.
 
-Choreography phù hợp khi:
+Choreography fits well when:
 
-- Các phản ứng tương đối độc lập.
-- Không cần một trạng thái workflow tổng thể.
-- Các nhánh có thể chạy song song.
-- Thất bại của một consumer không làm thay đổi quyết định của các consumer khác.
-- Quy trình ngắn và dễ hiểu qua các event contract.
-- Mỗi module có thể tự phục hồi trong phạm vi trách nhiệm của nó.
+- Reactions are relatively independent.
+- No overall workflow state is required.
+- Branches can run in parallel.
+- One consumer's failure does not alter other consumers' decisions.
+- The process is short and easy to follow from event contracts.
+- Each module can recover independently within its scope of responsibility.
 
-Choreography trở thành vấn đề khi các event nối tiếp biểu đạt một state machine phức tạp nhưng state machine đó không được mô hình hóa. Ví dụ, PaymentAuthorized chỉ được phát khi OrderConfirmed; InventoryReserved chỉ được phát khi PaymentAuthorized; ShipmentCreated chỉ được phát khi InventoryReserved; nếu InventoryReservationFailed thì phải VoidPayment; nếu VoidPayment timeout thì chuyển sang manual review. Đây là workflow có trạng thái, nhánh và compensation, dù code chỉ gồm các listener rời rạc.
+Choreography becomes problematic when chained events express a complex state machine that is never modeled explicitly. For example, `PaymentAuthorized` is only emitted after `OrderConfirmed`; `InventoryReserved` only after `PaymentAuthorized`; `ShipmentCreated` only after `InventoryReserved`; if `InventoryReservationFailed` occurs, `VoidPayment` must run; if `VoidPayment` times out, escalate to manual review. This is a stateful workflow with branches and compensation, even if the code only consists of disconnected listeners.
 
-Không nên kết luận choreography là sai. Cần nhận diện khi workflow đã đủ phức tạp để cần một process manager hoặc một mô hình điều phối tường minh.
+Do not conclude that choreography is wrong. Recognize when a workflow has grown complex enough to warrant a process manager or an explicit coordination model.
 
-## 4. Event chain làm ẩn dependency như thế nào?
+## 4. How event chains hide dependencies
 
-Một event chain là chuỗi các listener phát event khác để kích hoạt listener tiếp theo.
+An event chain is a sequence of listeners emitting new events to trigger subsequent listeners.
 
 ~~~mermaid
 flowchart LR
@@ -79,129 +79,129 @@ flowchart LR
     G --> H[NotificationListener]
 ~~~
 
-Nhìn riêng từng listener, mỗi module chỉ có một trách nhiệm nhỏ. Nhưng tổng thể tạo ra một workflow tuần tự. Nếu không có tài liệu hoặc process model, không dễ nhận biết:
+Looking at each listener in isolation, each module has only a small responsibility. Together, however, they form a sequential workflow. Without documentation or a process model, it is not easy to tell:
 
-- Có phải mọi bước đều bắt buộc?
-- Bước nào có thể chạy song song?
-- Event nào là kết quả cuối cùng?
-- Nếu Inventory thất bại thì Payment có cần được bù không?
-- Nếu ShipmentCreated đến muộn thì Order đang ở trạng thái nào?
-- Ai quyết định workflow đã hoàn tất?
+- Are all steps mandatory?
+- Which steps can run in parallel?
+- Which event marks the final outcome?
+- If Inventory fails, does Payment need compensation?
+- If `ShipmentCreated` arrives late, what state is Order in?
+- Who decides the workflow is complete?
 
-Khi một event có nhiều listener, nhánh xử lý còn phân tán hơn. Một listener có thể gửi email, một listener cập nhật projection, một listener phát command tiếp theo. Các tác dụng phụ có thể không có cùng mức quan trọng nhưng đều được kích hoạt bởi một event.
+When a single event has multiple listeners, branching becomes even more dispersed. One listener might send an email, another updates a projection, and another emits the next command. Those side effects may not carry equal criticality, yet all are triggered by a single event.
 
-Hãy lập đồ thị event flow cho các quy trình quan trọng. Đồ thị cần thể hiện event, producer, listener, side effect, nhánh lỗi và điểm kết thúc; không chỉ liệt kê tên class.
+Map out event flow diagrams for critical processes. Diagrams should show events, producers, listeners, side effects, error branches, and terminal points—not just class names.
 
-## 5. Phân biệt event, command và workflow state
+## 5. Distinguishing events, commands, and workflow state
 
-Một nguyên nhân khiến luồng bị ẩn là dùng event để biểu đạt cả sự thật đã xảy ra lẫn yêu cầu thực hiện bước tiếp theo.
+One cause of hidden flows is using events to express both a fact that happened and a request to perform the next step.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event | Sự thật đã xảy ra | PaymentAuthorized |
-| Command | Yêu cầu một module thực hiện hành động | ReserveInventory |
-| Workflow state | Vị trí hiện tại của quy trình | INVENTORY_PENDING |
-| Outcome | Kết quả của một bước | InventoryReserved hoặc InventoryReservationFailed |
-| Compensation | Hành động bù cho bước đã hoàn tất | VoidPayment |
+| Event | A fact that has happened | PaymentAuthorized |
+| Command | A request for a module to perform an action | ReserveInventory |
+| Workflow state | Current position of the process | INVENTORY_PENDING |
+| Outcome | Result of a step | InventoryReserved or InventoryReservationFailed |
+| Compensation | Reversing action for a completed step | VoidPayment |
 
-`PaymentAuthorized` không nên được phát chỉ để yêu cầu Inventory bắt đầu giữ hàng. Nó là sự thật thanh toán đã được cấp phép. Nếu cần yêu cầu Inventory thực hiện, đó là command hoặc một lời gọi API tới module sở hữu Inventory.
+`PaymentAuthorized` should not be emitted merely to tell Inventory to start reserving stock. It is the fact that payment was authorized. If Inventory must be asked to act, that is a command or an API call to the module owning Inventory.
 
-Trong ứng dụng modular monolith, command có thể được gọi qua API module công khai; event được dùng để thông báo kết quả cho các module quan tâm. Khi externalize command qua broker, cần xác định rõ semantics request/reply, retry và idempotency.
+In a modular monolith, commands can be invoked through public module APIs; events notify interested modules of outcomes. When commands are externalized over a broker, request/reply semantics, retries, and idempotency must be clearly defined.
 
-Phân biệt rõ các khái niệm làm cho luồng dễ đọc: ai yêu cầu, ai sở hữu hành động, event nào xác nhận kết quả và state nào đang chờ.
+Separating these concepts clearly makes flows readable: who requests, who owns the action, which event confirms the outcome, and which state is waiting.
 
-## 6. Dấu hiệu cần process manager
+## 6. Signs a process manager is needed
 
-Một workflow có thể cần process manager khi có một hoặc nhiều đặc điểm:
+A workflow may need a process manager when it exhibits one or more of these traits:
 
-- Nhiều bước phải hoàn tất theo thứ tự.
-- Có nhánh thành công và thất bại khác nhau.
-- Một bước phải chờ phản hồi từ module hoặc dịch vụ ngoài.
-- Có timeout và retry theo từng bước.
-- Có compensation khi bước sau thất bại.
-- Cần biết workflow đang ở trạng thái nào sau restart.
-- Có điều kiện hoàn tất phụ thuộc nhiều kết quả.
-- Cần một nơi để vận hành, tra cứu và can thiệp workflow.
+- Multiple steps must complete in order.
+- Success and failure follow different branches.
+- A step must wait for a response from another module or external service.
+- Per-step timeouts and retries are required.
+- Compensation is needed when a later step fails.
+- You need to know what state the workflow is in after a restart.
+- Completion criteria depend on multiple outcomes.
+- Operators need one place to query, inspect, and intervene in workflows.
 
-Process manager lưu trạng thái tiến trình và quyết định bước tiếp theo dựa trên event/outcome nhận được. Nó làm rõ luồng điều khiển mà không cần sở hữu dữ liệu domain của các module tham gia.
+A process manager persists progress state and decides the next step based on incoming events/outcomes. It makes control flow explicit without owning the domain data of participating modules.
 
-Ví dụ, Order Process Manager có thể giữ `sagaId`, `orderId`, trạng thái hiện tại và các bước đã hoàn tất. Nó phát command `AuthorizePayment`, chờ `PaymentAuthorized`, rồi mới yêu cầu `ReserveInventory`.
+For example, an Order Process Manager can hold `sagaId`, `orderId`, current status, and completed steps. It issues the `AuthorizePayment` command, waits for `PaymentAuthorized`, and only then requests `ReserveInventory`.
 
-Process manager không nên truy cập repository nội bộ của Payments hoặc Inventory. Mỗi module vẫn sở hữu domain model và dữ liệu của mình.
+The process manager should not access internal repositories of Payments or Inventory. Each module still owns its own domain model and data.
 
-## 7. Chọn choreography hay orchestration theo độ phức tạp
+## 7. Choosing choreography vs. orchestration by complexity
 
-| Tiêu chí | Choreography | Orchestration/process manager |
+| Criterion | Choreography | Orchestration/process manager |
 |---|---|---|
-| Luồng ngắn, ít nhánh | Phù hợp | Có thể quá mức cần thiết |
-| Nhiều bước tuần tự | Khó nhìn toàn cục | Dễ thể hiện thứ tự |
-| Timeout/compensation | Quy tắc phân tán | Có thể quản lý tập trung |
-| Trạng thái workflow | Có thể không cần | Được lưu tường minh |
-| Tính độc lập module | Cao ở mức điều phối | Module vẫn độc lập qua contract |
-| Vận hành | Phải ghép log/event | Có thể tra cứu theo process ID |
-| Rủi ro | Workflow vô hình | Process manager phình to thành domain god object |
+| Short flow, few branches | Suitable | May be overkill |
+| Many sequential steps | Hard to see the big picture | Easy to express ordering |
+| Timeouts/compensation | Scattered rules | Can be managed centrally |
+| Workflow state | Often unnecessary | Persisted explicitly |
+| Module independence | High at coordination level | Modules remain independent via contracts |
+| Operations | Must stitch logs/events together | Can look up by process ID |
+| Risk | Invisible workflow | Process manager bloats into a domain god object |
 
-Không cần chuyển mọi event flow sang orchestration. Một event như `CustomerProfileChanged` có thể được nhiều module độc lập lắng nghe để cập nhật cache, search index hoặc analytics. Những phản ứng này không nhất thiết thuộc cùng một workflow.
+You do not need to convert every event flow to orchestration. An event like `CustomerProfileChanged` can be listened to by multiple independent modules to update caches, search indexes, or analytics. Those reactions do not necessarily belong to a single workflow.
 
-Ngược lại, một quy trình thanh toán–giữ hàng–giao hàng có điều kiện bù và timeout thường cần state machine rõ ràng. Hãy chọn mô hình theo quy tắc nghiệp vụ và nhu cầu vận hành.
+Conversely, a payment–reservation–shipping flow with compensation and timeouts usually needs an explicit state machine. Choose the model based on business rules and operational needs.
 
-## 8. Làm rõ ownership của workflow
+## 8. Clarifying workflow ownership
 
-Mỗi workflow quan trọng cần có owner chịu trách nhiệm về:
+Every critical workflow needs an owner responsible for:
 
-- Mục tiêu và điều kiện hoàn tất.
-- Trạng thái tổng thể và các bước.
-- Điều kiện chuyển trạng thái.
-- Timeout, retry và compensation.
-- Cách xử lý event đến muộn hoặc sai thứ tự.
-- Quy trình manual review.
-- Metrics, dashboard và runbook.
+- Goals and completion conditions.
+- Overall states and steps.
+- State transition conditions.
+- Timeouts, retries, and compensation.
+- Handling late or out-of-order events.
+- Manual review procedures.
+- Metrics, dashboards, and runbooks.
 
-Owner workflow không nhất thiết sở hữu mọi dữ liệu tham gia. Ví dụ Order Process Manager có thể điều phối thanh toán, tồn kho và giao hàng nhưng Payments vẫn sở hữu payment record; Inventory vẫn sở hữu reservation; Shipping vẫn sở hữu shipment.
+The workflow owner does not necessarily own all participating data. For example, Order Process Manager can coordinate payment, inventory, and shipping while Payments still owns payment records, Inventory still owns reservations, and Shipping still owns shipments.
 
-Tài liệu cần phân biệt workflow owner với domain owner. Nếu không, process manager dễ bị biến thành nơi chứa toàn bộ quy tắc của các module khác.
+Documentation must distinguish the workflow owner from domain owners. Otherwise, the process manager easily turns into a dumping ground for every other module's rules.
 
-## 9. Mô hình hóa state machine thay vì dựa vào chuỗi listener ngầm
+## 9. Modeling a state machine instead of relying on implicit listener chains
 
-State machine mô tả trạng thái hợp lệ và event/outcome được chấp nhận ở mỗi trạng thái.
+A state machine describes valid states and accepted events/outcomes in each state.
 
-Ví dụ workflow đặt hàng:
+Example order workflow:
 
-| Trạng thái hiện tại | Event nhận được | Trạng thái tiếp theo | Hành động |
+| Current state | Event received | Next state | Action |
 |---|---|---|---|
-| STARTED | OrderPlaced | PAYMENT_PENDING | Gửi AuthorizePayment |
-| PAYMENT_PENDING | PaymentAuthorized | INVENTORY_PENDING | Gửi ReserveInventory |
-| PAYMENT_PENDING | PaymentFailed | FAILED | Kết thúc nhánh lỗi |
-| INVENTORY_PENDING | InventoryReserved | SHIPPING_PENDING | Gửi CreateShipment |
-| INVENTORY_PENDING | InventoryReservationFailed | COMPENSATING | Gửi VoidPayment |
-| SHIPPING_PENDING | ShipmentCreated | COMPLETED | Ghi nhận hoàn tất |
-| COMPENSATING | PaymentVoided | COMPENSATED | Kết thúc bù |
-| COMPENSATING | CompensationFailed | MANUAL_REVIEW | Yêu cầu can thiệp |
+| STARTED | OrderPlaced | PAYMENT_PENDING | Send AuthorizePayment |
+| PAYMENT_PENDING | PaymentAuthorized | INVENTORY_PENDING | Send ReserveInventory |
+| PAYMENT_PENDING | PaymentFailed | FAILED | End failure branch |
+| INVENTORY_PENDING | InventoryReserved | SHIPPING_PENDING | Send CreateShipment |
+| INVENTORY_PENDING | InventoryReservationFailed | COMPENSATING | Send VoidPayment |
+| SHIPPING_PENDING | ShipmentCreated | COMPLETED | Record completion |
+| COMPENSATING | PaymentVoided | COMPENSATED | End compensation |
+| COMPENSATING | CompensationFailed | MANUAL_REVIEW | Escalate for intervention |
 
-Mỗi chuyển trạng thái nên có điều kiện rõ ràng và được lưu bền vững. Khi process manager nhận event, nó kiểm tra trạng thái hiện tại và xác định event có hợp lệ không.
+Each state transition should have explicit conditions and durable persistence. When the process manager receives an event, it checks the current state and determines whether the event is valid.
 
-Không để một listener tự phát event tiếp theo mà không kiểm tra workflow state nếu bước đó là một phần của quy trình có điều phối. Một event đến trùng hoặc sai thứ tự có thể làm chuỗi tiến lên không hợp lệ.
+Do not let a listener emit the next event on its own without checking workflow state if that step is part of a coordinated process. A duplicate or out-of-order event can advance the chain illegitimately.
 
-## 10. Không biến event thành lời gọi hàm gián tiếp
+## 10. Do not turn events into indirect function calls
 
-Một số hệ thống phát event nhưng thực tế dùng nó như một lời gọi hàm bất đồng bộ để che giấu dependency. Caller phát event rồi giả định một listener cụ thể sẽ thực hiện ngay hành động cần thiết.
+Some systems emit events while actually using them as asynchronous function calls to hide dependencies. The caller emits an event and assumes a specific listener will immediately perform the needed action.
 
-Ví dụ, API xác nhận đơn phát `OrderConfirmed` và trả thành công, trong khi nghiệp vụ thực sự yêu cầu Inventory phải giữ hàng thành công trước khi đơn được xem là CONFIRMED. Nếu Inventory chỉ là listener bất đồng bộ, response có thể trả thành công trước khi điều kiện quan trọng được đáp ứng.
+For example, an order confirmation API emits `OrderConfirmed` and returns success, whereas business rules actually require Inventory to reserve stock before the order is truly considered CONFIRMED. If Inventory is only an asynchronous listener, the response can return success before that critical condition is satisfied.
 
-Hãy hỏi:
+Ask:
 
-- Caller có cần kết quả của module nhận ngay để quyết định không?
-- Nếu listener không chạy hoặc thất bại, command ban đầu có được xem là thành công không?
-- Kết quả được trả qua API, event outcome hay process status?
-- Người dùng có thể kiểm tra trạng thái tiến trình ở đâu?
+- Does the caller immediately need the receiving module's result to make a decision?
+- If the listener fails or does not run, should the original command still be considered successful?
+- Is the result returned via an API, an outcome event, or a process status?
+- Where can users check the progress status?
 
-Nếu kết quả là điều kiện bắt buộc để command thành công, cân nhắc API module đồng bộ hoặc workflow có trạng thái pending và outcome rõ. Event phù hợp khi producer thông báo sự thật đã xảy ra và consumer có thể phản ứng độc lập.
+If the result is a mandatory precondition for command success, consider a synchronous module API or a workflow with a pending state and explicit outcome. Events are appropriate when the producer announces a fact that has occurred and consumers can react independently.
 
-## 11. Giữ listener nhỏ và dễ hiểu
+## 11. Keeping listeners small and easy to understand
 
-Listener nên làm rõ ba việc: nhận event nào, thực hiện trách nhiệm gì và có phát outcome nào không. Tránh listener vừa điều phối nhiều module, vừa thực hiện truy vấn chéo, vừa chứa logic bù, vừa gửi notification.
+A listener should make three things clear: which event it receives, what responsibility it executes, and what outcome (if any) it emits. Avoid listeners that simultaneously coordinate multiple modules, run cross-module queries, contain compensation logic, and send notifications.
 
-Ví dụ listener có trách nhiệm cục bộ:
+Example of a locally scoped listener:
 
 ~~~java
 @Component
@@ -223,15 +223,15 @@ class InventoryReservationListener {
 }
 ~~~
 
-Listener này chuyển event thành hành động thuộc module Inventory. Quy tắc giữ hàng nằm trong InventoryService; listener không truy cập repository của Orders hoặc tự quyết định toàn bộ workflow.
+This listener translates the event into an action belonging to the Inventory module. Reservation rules reside in `InventoryService`; the listener does not access Orders repositories or decide the entire workflow itself.
 
-Nếu listener phải phát nhiều event tiếp theo, kiểm tra xem nó đang xử lý một phản ứng độc lập hay đang điều phối một state machine. Với trường hợp thứ hai, chuyển phần điều phối sang process manager để trách nhiệm được nhìn thấy.
+If a listener has to emit multiple follow-up events, check whether it is handling an independent reaction or orchestrating a state machine. In the latter case, move orchestration into a process manager so responsibility becomes visible.
 
-## 12. Đặt tên event thể hiện sự thật nghiệp vụ
+## 12. Naming events to express business facts
 
-Tên event mơ hồ khiến người đọc không biết điều gì đã xảy ra hoặc bước nào được phép tiếp tục.
+Vague event names leave readers unsure of what happened or which step is allowed to proceed.
 
-Tên như `ProcessOrder`, `HandleCheckout`, `NextStep` hoặc `UpdateData` thường mô tả hành động chung, không phải sự thật cụ thể. Ưu tiên tên quá khứ hoặc trạng thái đã đạt như:
+Names like `ProcessOrder`, `HandleCheckout`, `NextStep`, or `UpdateData` usually describe generic actions, not concrete facts. Prefer past tense or achieved states such as:
 
 - `OrderPlaced`
 - `PaymentAuthorized`
@@ -239,126 +239,126 @@ Tên như `ProcessOrder`, `HandleCheckout`, `NextStep` hoặc `UpdateData` thư�
 - `ShipmentDispatched`
 - `PaymentVoided`
 
-Tên event nên trả lời “điều gì đã xảy ra?”. Command nên trả lời “cần làm gì?”. Event không nên phụ thuộc vào thứ tự listener hoặc tên class nội bộ của consumer.
+Event names should answer "what happened?". Command names should answer "what needs to be done?". Events should not depend on listener ordering or consumer internal class names.
 
-Payload cần có định danh đủ để consumer hiểu ngữ cảnh: event ID, aggregate ID, correlation ID, causation ID, version và các dữ liệu domain tối thiểu. Không nhồi toàn bộ object graph để tránh coupling vào model nội bộ.
+Payloads need enough identifiers for consumers to understand context: event ID, aggregate ID, correlation ID, causation ID, version, and minimal domain data. Do not pack the entire object graph to avoid coupling to internal models.
 
-## 13. Tạo correlation và process ID xuyên suốt luồng
+## 13. Creating correlation and process IDs across the flow
 
-Khi workflow phân tán qua nhiều listener, log theo từng event riêng lẻ khó dựng lại câu chuyện. Mỗi workflow nên có định danh ổn định, ví dụ `processId` hoặc `sagaId`. Event mang correlation ID để liên kết các bước; causation ID cho biết message nào trực tiếp tạo ra event hiện tại.
+When a workflow spans multiple listeners, per-event logs are hard to stitch into a coherent story. Each workflow run should have a stable identifier, such as `processId` or `sagaId`. Events carry a correlation ID to link steps; a causation ID indicates which message directly produced the current event.
 
-Phân biệt:
+Distinguish:
 
-| ID | Vai trò |
+| ID | Role |
 |---|---|
-| eventId | Nhận diện một event cụ thể |
-| processId/sagaId | Nhận diện một lần chạy workflow |
-| correlationId | Liên kết các message trong cùng luồng |
-| causationId | Liên kết nguyên nhân trực tiếp |
-| aggregateId | Nhận diện đối tượng domain |
+| eventId | Identifies a specific event |
+| processId/sagaId | Identifies a single workflow execution |
+| correlationId | Links messages belonging to the same flow |
+| causationId | Links the direct cause |
+| aggregateId | Identifies the domain object |
 
-Không dùng một orderId làm processId nếu cùng một đơn có nhiều workflow độc lập như fulfillment, refund và return. Định danh workflow cần phân biệt các lần chạy hoặc loại quy trình khác nhau.
+Do not reuse `orderId` as `processId` if a single order can have multiple independent workflows such as fulfillment, refund, and return. Workflow identifiers must distinguish separate executions or process types.
 
-Dùng các ID này trong structured log và trace. Không đưa ID có cardinality cao vào metric labels; metrics nên phân nhóm theo event type, listener, state và outcome.
+Include these IDs in structured logs and traces. Do not put high-cardinality IDs in metric labels; metrics should group by event type, listener, state, and outcome.
 
-## 14. Tài liệu hóa event flow thay vì chỉ tài liệu hóa event
+## 14. Documenting event flows instead of only documenting events
 
-Mỗi event contract nên có schema, semantics và producer/consumer. Với workflow quan trọng, cần thêm tài liệu flow:
+Every event contract should have a schema, semantics, and producer/consumer details. For important workflows, also document the flow:
 
-- Trigger bắt đầu quy trình.
-- Các bước theo thứ tự hoặc các nhánh song song.
-- Module sở hữu từng bước.
-- Event/command giữa các bước.
-- Trạng thái và điều kiện chuyển trạng thái.
-- Timeout, retry và compensation.
-- Điều kiện hoàn tất và trạng thái lỗi.
+- Trigger starting the process.
+- Sequential steps or parallel branches.
+- Module owning each step.
+- Events/commands between steps.
+- States and state transition conditions.
+- Timeouts, retries, and compensation.
+- Completion criteria and failure states.
 - Process ID/correlation ID.
-- Metrics và runbook.
+- Metrics and runbooks.
 
-Sơ đồ sequence hoặc state diagram giúp người đọc hiểu nhanh hơn một danh sách listener. Tuy nhiên, sơ đồ phải được cập nhật cùng code. Nếu tài liệu thủ công dễ lỗi thời, hãy giữ nó ở gần module sở hữu workflow và đưa việc review vào pull request.
+Sequence diagrams or state diagrams help readers understand faster than a list of listeners. However, diagrams must stay updated alongside code. If manual docs quickly go stale, keep them close to the workflow-owning module and include documentation review in pull requests.
 
-## 15. Quan sát workflow end-to-end
+## 15. Observing workflows end-to-end
 
-Để vận hành workflow, cần nhìn được tiến trình ở cấp business operation, không chỉ từng listener.
+To operate a workflow, you need visibility at the business operation level, not just per listener.
 
-Nên theo dõi:
+Track:
 
-- Số workflow đang chạy theo state.
-- Tuổi của workflow lâu nhất.
-- Thời gian hoàn tất theo outcome.
-- Số workflow timeout.
-- Retry theo bước.
-- Compensation thành công/thất bại.
-- Số workflow ở MANUAL_REVIEW.
-- Event trùng hoặc đến sai thứ tự.
-- Publication backlog theo listener.
-- Outbox/broker backlog ở từng chặng.
+- Number of active workflows by state.
+- Age of the oldest active workflow.
+- Completion duration by outcome.
+- Timed-out workflow count.
+- Retries per step.
+- Compensation successes/failures.
+- Workflows in `MANUAL_REVIEW`.
+- Duplicate or out-of-order events.
+- Publication backlog per listener.
+- Outbox/broker backlog at each stage.
 
-Một dashboard có thể cho phép tra cứu process ID và xem timeline: event nhận, command phát, state transition, retry, timeout và compensation. Khi không có process manager, vẫn nên có correlation ID và tracing đủ để nối các event liên quan.
+A dashboard can support lookup by process ID and display a timeline: received events, emitted commands, state transitions, retries, timeouts, and compensation. Even without a process manager, correlation IDs and tracing should be sufficient to connect related events.
 
-Event Publication Registry của Spring Modulith theo dõi publication đến từng listener trong ứng dụng. Registry không tự biểu diễn toàn bộ workflow hoặc trạng thái business process. Hãy kết hợp registry với process state, logs, traces và metrics phù hợp.
+Spring Modulith's Event Publication Registry tracks publications to each listener in the application. The registry does not represent the entire workflow or business process state by itself. Combine the registry with process state, logs, traces, and appropriate metrics.
 
-## 16. Retry, timeout và compensation cần có nơi sở hữu
+## 16. Retries, timeouts, and compensation need an owner
 
-Nếu mỗi listener tự retry theo cách riêng mà không có quy tắc workflow, một bước có thể lặp vô hạn trong khi các bước khác đã tiến xa. Nếu timeout không được liên kết với process state, một timeout cũ có thể kích hoạt compensation sau khi workflow đã hoàn tất.
+If every listener retries independently without workflow rules, one step may loop indefinitely while other steps have already moved on. If timeouts are not tied to process state, an old timeout can trigger compensation after the workflow has already completed.
 
-Với workflow có điều phối, process manager cần biết:
+For coordinated workflows, the process manager needs to know:
 
-- Bước nào đang chờ.
-- Deadline của bước.
-- Số lần thử và thời điểm retry tiếp theo.
-- Event outcome đã được xử lý hay chưa.
-- Bước nào đã hoàn tất và có thể cần compensation.
-- Workflow đã terminal hay chưa.
+- Which step is currently waiting.
+- The deadline for that step.
+- Attempt count and next retry time.
+- Whether an outcome event has already been processed.
+- Which steps have completed and may require compensation.
+- Whether the workflow has reached a terminal state.
 
-Mỗi consumer vẫn phải idempotent. Process manager không thay thế inbox/outbox, publication registry hoặc cơ chế đảm bảo giao message. Nó điều phối trạng thái nghiệp vụ; độ tin cậy transport vẫn cần được thiết kế riêng.
+Each consumer must still be idempotent. A process manager does not replace an inbox/outbox, publication registry, or message delivery guarantees. It orchestrates business state; transport reliability still must be designed separately.
 
-## 17. Transaction và side effect không được che giấu
+## 17. Transactions and side effects must not be hidden
 
-Một event chain có thể tạo ra nhiều transaction độc lập. Không nên giả định toàn bộ workflow nằm trong một transaction database. Khi một bước đã commit, lỗi ở bước sau không thể rollback thay đổi trước đó bằng transaction thông thường.
+An event chain can span multiple independent transactions. Do not assume the entire workflow executes in a single database transaction. Once a step commits, a failure in a later step cannot roll back earlier changes via a normal database transaction.
 
-Cần phân biệt:
-- Transaction cục bộ của producer.
-- Publication của application event.
-- Transaction của từng listener.
-- Ghi outbox và relay ra broker.
-- Transaction của consumer bên ngoài.
-- Compensation ở cấp nghiệp vụ.
+Distinguish:
+- Producer's local transaction.
+- Application event publication.
+- Each listener's individual transaction.
+- Outbox write and broker relay.
+- External consumer transactions.
+- Business-level compensation.
 
-Nếu process manager cập nhật state và phát command tiếp theo, hãy bảo đảm state transition và ý định phát command được lưu nguyên tử, thường bằng outbox. Consumer dùng inbox để chống xử lý trùng. Không để code điều phối tạo dual-write không kiểm soát.
+If a process manager updates state and emits the next command, ensure the state transition and intent to emit the command are persisted atomically, typically via an outbox. Consumers use an inbox to guard against duplicate processing. Never let orchestration code create uncontrolled dual-writes.
 
-## 18. Kiểm thử để phát hiện luồng bị ẩn
+## 18. Testing to detect hidden flows
 
-Unit test từng listener có thể xanh nhưng không chứng minh workflow end-to-end đúng. Cần test ở nhiều cấp:
+Unit tests for individual listeners can pass without proving the end-to-end workflow works. Test at multiple levels:
 
 **Architecture/module tests**
-- Module chỉ phụ thuộc event contract hoặc API được công bố.
-- Không có truy cập repository nội bộ của module khác.
-- Dependency cycle được phát hiện.
+- Modules depend only on published event contracts or APIs.
+- No access to internal repositories of other modules.
+- Dependency cycles are detected.
 
 **Event contract tests**
-- Event biểu đạt đúng sự thật nghiệp vụ.
-- Payload có định danh và version cần thiết.
-- Producer không phát event trước khi domain transition hợp lệ.
+- Events accurately express business facts.
+- Payloads contain required identifiers and versions.
+- Producers do not emit events before valid domain transitions occur.
 
 **Workflow/scenario tests**
-- Luồng thành công đi qua đúng các bước.
-- Nhánh thất bại dẫn đến trạng thái và compensation đúng.
-- Timeout, retry và event đến muộn không làm workflow sai.
-- Event trùng không tạo tác dụng kép.
-- Workflow có thể tiếp tục sau process restart nếu yêu cầu.
+- Happy path traverses the expected steps.
+- Failure branches reach the proper states and compensation.
+- Timeouts, retries, and late events do not corrupt the workflow.
+- Duplicate events do not produce double effects.
+- Workflows can resume after process restarts if required.
 
 **Operational tests**
-- Có thể tra cứu workflow theo process ID.
-- Alert phát hiện workflow quá hạn.
-- Manual review có runbook.
-- Replay không lặp side effect ngoài ý muốn.
+- Workflows can be looked up by process ID.
+- Alerts detect overdue workflows.
+- Manual review has a documented runbook.
+- Replays do not repeat unintended side effects.
 
-Test nên xác minh trạng thái cuối và các chuyển trạng thái quan trọng, không chỉ xác minh một event đã được publish.
+Tests should assert final states and critical state transitions, not merely that an event was published.
 
-## 19. Ví dụ: từ event chain ngầm sang workflow rõ ràng
+## 19. Example: from implicit event chain to explicit workflow
 
-Luồng choreography ban đầu:
+Initial choreography flow:
 
 ~~~mermaid
 flowchart TD
@@ -371,9 +371,9 @@ flowchart TD
     G --> H[OrderCompletedListener]
 ~~~
 
-Nếu Inventory thất bại, logic bù có thể nằm trong một listener khác lắng nghe `InventoryReservationFailed`. Nếu VoidPayment thất bại, một listener khác lại phát `PaymentVoidRetryRequested`. Quy trình ngày càng khó hiểu vì mỗi nhánh được thêm vào như một phản ứng độc lập.
+If Inventory fails, compensation logic might live in another listener listening to `InventoryReservationFailed`. If `VoidPayment` fails, yet another listener emits `PaymentVoidRetryRequested`. The process grows harder to understand because every branch is bolted on as an independent reaction.
 
-Luồng điều phối rõ hơn:
+Clearer orchestrated flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -393,7 +393,7 @@ sequenceDiagram
     M->>M: Mark COMPLETED
 ~~~
 
-Nhánh thất bại có thể được thể hiện rõ:
+The failure branch can also be expressed clearly:
 
 ~~~mermaid
 sequenceDiagram
@@ -409,64 +409,64 @@ sequenceDiagram
     M->>M: Mark COMPENSATED
 ~~~
 
-Process manager không sở hữu nghiệp vụ thanh toán hoặc tồn kho. Nó chỉ quyết định bước nào tiếp theo dựa trên outcome và lưu tiến trình để có thể quan sát, retry và phục hồi.
+The process manager does not own payment or inventory business logic. It simply decides the next step based on outcomes and stores progress so it can be observed, retried, and recovered.
 
-## 20. Lộ trình sửa anti-pattern
+## 20. Roadmap for fixing the anti-pattern
 
-Không cần viết lại toàn bộ event architecture cùng lúc. Có thể giảm mức độ ẩn theo từng workflow:
+You do not need to rewrite the entire event architecture at once. Reduce opacity one workflow at a time:
 
-1. Chọn một quy trình gây khó hiểu hoặc thường xuyên có sự cố.
-2. Dựng event flow hiện tại từ producer, listener và downstream.
-3. Xác định các bước bắt buộc, nhánh, timeout và compensation.
-4. Ghi nhận module owner và side effect của từng bước.
-5. Thêm correlation/process ID và log có cấu trúc.
-6. Viết scenario test cho luồng thành công và thất bại.
-7. Nếu workflow phức tạp, đưa state machine và process manager vào một module sở hữu rõ.
-8. Chuyển từng bước sang command/outcome contract phù hợp.
-9. Thêm persistence/outbox/inbox và idempotency theo yêu cầu tin cậy.
-10. Cập nhật sơ đồ, runbook và metrics.
-11. Loại bỏ listener/event chain cũ khi luồng mới đã được xác minh.
+1. Pick a process that causes confusion or frequent incidents.
+2. Map the current event flow from producers, listeners, and downstream consumers.
+3. Identify mandatory steps, branches, timeouts, and compensation.
+4. Record the module owner and side effects of each step.
+5. Add correlation/process IDs and structured logging.
+6. Write scenario tests for happy and failure paths.
+7. If the workflow is complex, introduce a state machine and process manager in an explicit owning module.
+8. Migrate steps to appropriate command/outcome contracts.
+9. Add persistence/outbox/inbox and idempotency based on reliability requirements.
+10. Update diagrams, runbooks, and metrics.
+11. Remove legacy listener/event chains once the new flow is verified.
 
-Giữ phạm vi thay đổi nhỏ giúp giảm rủi ro. Có thể bắt đầu bằng việc tài liệu hóa và thêm test trước khi thay đổi cấu trúc điều phối.
+Keeping change scope small reduces risk. You can start by documenting and adding tests before altering the coordination structure.
 
-## 21. Những sai lầm khi khắc phục
+## 21. Mistakes when fixing it
 
-**Chuyển mọi event sang orchestration.** Điều này tạo process manager không cần thiết cho các phản ứng độc lập.
+**Moving every event to orchestration.** This creates unnecessary process managers for independent reactions.
 
-**Tạo một process manager khổng lồ.** Một thành phần điều phối không nên sở hữu toàn bộ domain rule của Payments, Inventory và Shipping. Chia workflow theo ranh giới nghiệp vụ.
+**Creating one giant process manager.** A single coordinator should not own all domain rules of Payments, Inventory, and Shipping. Split workflows along business boundaries.
 
-**Dùng event để gửi command nhưng đặt tên như sự thật.** Consumer không phân biệt được yêu cầu và kết quả.
+**Using events to send commands while naming them like facts.** Consumers cannot tell requests apart from outcomes.
 
-**Dùng correlation ID thay cho state persistence.** Correlation giúp truy vết nhưng không cho biết bước nào đã commit hoặc cần tiếp tục sau restart.
+**Using correlation IDs instead of state persistence.** Correlation helps tracing, yet does not tell which steps committed or need resumption after restart.
 
-**Chỉ thêm dashboard.** Quan sát tốt không thay thế mô hình workflow và ownership.
+**Only adding dashboards.** Good observability does not replace workflow modeling and ownership.
 
-**Giữ logic điều phối trong listener.** Khi nhánh và compensation tăng, listener trở nên khó kiểm thử và dễ có side effect ngầm.
+**Keeping orchestration logic inside listeners.** As branches and compensation grow, listeners become hard to test and prone to hidden side effects.
 
-**Cho process manager truy cập repository module khác.** Điều này phá vỡ encapsulation và tạo coupling mới.
+**Letting the process manager access other modules' repositories.** This breaks encapsulation and introduces new coupling.
 
-**Bỏ qua idempotency.** Orchestration không ngăn broker redelivery hoặc listener retry.
+**Skipping idempotency.** Orchestration does not prevent broker redelivery or listener retries.
 
-## 22. Checklist tránh ẩn luồng nghiệp vụ
+## 22. Checklist for avoiding hidden business flows
 
-- [ ] Mỗi workflow quan trọng có trigger và điều kiện hoàn tất rõ.
-- [ ] Event biểu đạt sự thật đã xảy ra; command biểu đạt yêu cầu hành động.
-- [ ] Producer, consumer và module owner được ghi rõ.
-- [ ] Có sơ đồ event flow hoặc state machine cho workflow phức tạp.
-- [ ] Các bước tuần tự, song song và nhánh lỗi được thể hiện.
-- [ ] Timeout, retry và compensation có owner.
-- [ ] Có process ID/correlation ID để liên kết các bước.
-- [ ] Trạng thái workflow được lưu bền vững nếu cần phục hồi sau restart.
-- [ ] Listener tập trung vào trách nhiệm của module sở hữu.
-- [ ] Process manager không truy cập repository nội bộ của module khác.
-- [ ] State transition và command tiếp theo được ghi nhận đáng tin cậy.
-- [ ] Inbox/outbox và idempotency bảo vệ redelivery/side effect.
-- [ ] Metrics và runbook cho phép tìm workflow bị kẹt.
-- [ ] Scenario tests bao phủ thành công, thất bại, timeout và event đến muộn.
-- [ ] Tài liệu được cập nhật cùng thay đổi event contract và workflow.
+- [ ] Every critical workflow has a clear trigger and completion condition.
+- [ ] Events express facts that occurred; commands express action requests.
+- [ ] Producers, consumers, and module owners are explicitly documented.
+- [ ] Complex workflows have an event flow diagram or state machine.
+- [ ] Sequential steps, parallel steps, and failure branches are shown.
+- [ ] Timeouts, retries, and compensation have an owner.
+- [ ] Process IDs/correlation IDs link steps together.
+- [ ] Workflow state is persisted durably if recovery after restart is needed.
+- [ ] Listeners stay focused on the owning module's responsibilities.
+- [ ] Process managers do not access internal repositories of other modules.
+- [ ] State transitions and next commands are recorded reliably.
+- [ ] Inbox/outbox and idempotency protect against redelivery and duplicate side effects.
+- [ ] Metrics and runbooks allow locating stuck workflows.
+- [ ] Scenario tests cover success, failure, timeouts, and late-arriving events.
+- [ ] Documentation is updated alongside event contract and workflow changes.
 
-## 23. Nguyên tắc giữ workflow minh bạch
+## 23. Principles for keeping workflows transparent
 
-Application events giúp giảm phụ thuộc trực tiếp giữa module, nhưng chuỗi listener có thể che giấu một workflow nếu không có ownership, state và tài liệu rõ ràng. Choreography phù hợp với các phản ứng độc lập; workflow nhiều bước, nhiều nhánh, timeout hoặc compensation thường cần process manager để biểu diễn điều phối tường minh.
+Application events reduce direct dependencies between modules, yet chains of listeners can hide a workflow when ownership, state, and documentation are missing. Choreography fits independent reactions; workflows with multiple steps, branches, timeouts, or compensation usually need a process manager to express coordination explicitly.
 
-Trong Spring Modulith, hãy giữ event contract ở API được công bố của module, để mỗi module sở hữu dữ liệu và hành động của mình, và dùng process manager khi cần theo dõi tiến trình tổng thể. Kết hợp state machine, process/correlation ID, publication observability, idempotency, scenario tests và runbook sẽ giúp luồng nghiệp vụ dễ hiểu, dễ thay đổi và có thể phục hồi khi một bước thất bại.
+In Spring Modulith, keep event contracts in each module's published API, let each module own its data and actions, and use a process manager when overall progress must be tracked. Combining a state machine, process/correlation IDs, publication observability, idempotency, scenario tests, and runbooks makes business flows easy to understand, change, and recover when a step fails.

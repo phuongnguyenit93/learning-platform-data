@@ -1,15 +1,15 @@
-# Xóa tài liệu theo biểu thức metadata khi tích hợp hỗ trợ
+# Deleting Documents by Metadata Filter Expression When Supported
 
-Trong ứng dụng tìm kiếm ngữ nghĩa, một tài liệu thường được chia thành nhiều chunk và mỗi chunk được lưu thành một Document trong VectorStore. Khi người dùng xóa tài liệu nguồn, đổi phiên bản hoặc thu hồi quyền truy cập, ứng dụng cần xóa tất cả vector thuộc tài liệu đó.
+In a semantic search application, a document is typically split into multiple chunks and each chunk is stored as a `Document` in `VectorStore`. When a user deletes a source document, changes versions, or revokes access permissions, the application must remove all vectors belonging to that document.
 
-Nếu chỉ giữ ID của từng chunk, ứng dụng phải tìm lại danh sách ID trước khi xóa. Metadata filter cho phép chọn các Document theo thuộc tính như tenantId, documentId hoặc version rồi yêu cầu VectorStore xóa các bản ghi phù hợp. Spring AI cung cấp API xóa theo Filter.Expression và biểu thức chuỗi; khả năng thực thi và hiệu năng cụ thể phụ thuộc vào từng adapter và backend.
+If only individual chunk IDs are tracked, the application must resolve the ID list before deleting. Metadata filters allow selecting `Document` records by attributes such as `tenantId`, `documentId`, or `version` and instructing `VectorStore` to delete matching records. Spring AI exposes deletion APIs via `Filter.Expression` and string expressions; actual execution semantics and performance depend on each adapter and backend.
 
-## 1. Vì sao cần xóa theo metadata?
+## 1. Why Delete by Metadata?
 
-Một tài liệu nguồn có thể sinh ra nhiều chunk:
+A single source document can produce many chunks:
 
 ~~~text
-Tài liệu: employee-handbook.pdf
+Document: employee-handbook.pdf
   tenantId = tenant-42
   documentId = handbook-2026
   version = 3
@@ -20,23 +20,23 @@ Tài liệu: employee-handbook.pdf
   ...
 ~~~
 
-Khi tài liệu bị thay thế hoặc không còn được phép truy cập, ứng dụng cần xử lý tất cả chunk thuộc tài liệu đó. Nếu chỉ xóa một chunk hoặc chỉ ẩn tài liệu ở giao diện, các vector còn lại vẫn có thể xuất hiện trong kết quả truy xuất.
+When a document is replaced or no longer authorized for access, the application must handle every chunk belonging to that document. Deleting only one chunk or hiding the document only in the UI leaves remaining vectors able to surface in retrieval results.
 
-Metadata filter phù hợp khi:
+Metadata filters are suitable when:
 
-- Cần xóa tất cả chunk thuộc một tài liệu.
-- Cần xóa dữ liệu của một tenant hoặc knowledge base.
-- Cần dọn phiên bản cũ sau khi thay tài liệu.
-- Cần xóa một nhóm dữ liệu theo trạng thái hoặc thuộc tính nghiệp vụ.
-- Không lưu sẵn toàn bộ ID chunk ở tầng ứng dụng.
+- Deleting all chunks belonging to a document.
+- Deleting data for a tenant or knowledge base.
+- Cleaning up an old version after replacing a document.
+- Deleting a group of records by status or business attribute.
+- Not pre-storing the full list of chunk IDs at the application layer.
 
-Filter phải nhắm chính xác nhóm dữ liệu dự định xóa. Với VectorStore dùng chung cho nhiều tenant, tenantId cần nằm trong điều kiện xóa cùng documentId hoặc khóa nghiệp vụ tương ứng.
+Filters must target the exact dataset intended for deletion. In a `VectorStore` shared across multiple tenants, `tenantId` must be included in the delete predicate alongside `documentId` or the corresponding business key.
 
-## 2. Gắn metadata nhất quán khi ghi dữ liệu
+## 2. Attaching Consistent Metadata When Writing Data
 
-Xóa theo metadata chỉ hoạt động khi metadata cần lọc đã được ghi cùng từng Document. Trong pipeline RAG, metadata cần được thêm trước khi ghi chunk vào VectorStore và được giữ lại qua bước chia đoạn.
+Metadata-based deletion works only when the filterable metadata has been written with every `Document`. In a RAG pipeline, metadata should be attached before writing chunks into `VectorStore` and preserved across splitting steps.
 
-Ví dụ tạo Document có metadata:
+Example creating a `Document` with metadata:
 
 ~~~java
 import java.util.Map;
@@ -44,7 +44,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document chunk = new Document(
-        "Nội dung chunk hướng dẫn nhân sự...",
+        "HR handbook chunk content...",
         Map.of(
                 "tenantId", "tenant-42",
                 "documentId", "handbook-2026",
@@ -54,24 +54,24 @@ Document chunk = new Document(
 );
 ~~~
 
-Nếu một tài liệu tạo ra nhiều chunk, tất cả chunk cần mang cùng tenantId, documentId và version. Có thể bổ sung chunkIndex hoặc sourcePage để truy vết vị trí nội dung.
+If one document yields multiple chunks, every chunk must carry the same `tenantId`, `documentId`, and `version`. You can add `chunkIndex` or `sourcePage` to trace content location.
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| tenantId | Phân vùng dữ liệu theo khách hàng hoặc tổ chức |
-| documentId | Nhận diện tài liệu nguồn qua các lần nạp |
-| version | Phân biệt các phiên bản của tài liệu |
-| chunkIndex | Theo dõi vị trí chunk trong tài liệu |
-| source | Tên hoặc định danh nguồn để hiển thị, trích dẫn |
-| status | Trạng thái nghiệp vụ nếu cần lọc theo vòng đời |
+| tenantId | Partition data by customer or organization |
+| documentId | Identify source document across ingestion runs |
+| version | Distinguish document versions |
+| chunkIndex | Track chunk position within the document |
+| source | Source name or identifier for display and citations |
+| status | Business lifecycle status when lifecycle filtering is needed |
 
-Không lấy tenantId hoặc quyền truy cập từ nội dung file do người dùng tải lên. Những giá trị này phải do backend xác định từ danh tính và chính sách truy cập đã xác thực.
+Do not extract `tenantId` or access permissions from user-uploaded file content. These values must be determined server-side from verified identity and access policies.
 
-Nếu metadata thiếu ở một số chunk, lệnh xóa theo filter có thể chỉ xóa một phần tài liệu. Vì vậy, cần kiểm tra metadata của chunk trước khi ghi và có thể kiểm thử tính đầy đủ sau khi ingestion.
+If metadata is missing on some chunks, a filter-based delete may remove only part of the document. Validate chunk metadata before writing and consider verifying completeness after ingestion.
 
-## 3. API xóa của Spring AI VectorStore
+## 3. Spring AI VectorStore Deletion APIs
 
-Trong Spring AI 2.1.0, interface VectorStore cung cấp ba cách xóa chính:
+In Spring AI 2.1.0, the `VectorStore` interface provides three primary ways to delete:
 
 ~~~java
 void delete(List<String> idList);
@@ -81,19 +81,19 @@ void delete(Filter.Expression filterExpression);
 default void delete(String filterExpression);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **delete(List<String>)**: xóa các Document có ID nằm trong danh sách.
-- **delete(Filter.Expression)**: xóa các Document thỏa biểu thức metadata.
-- **delete(String)**: nhận biểu thức dạng chuỗi, chuyển thành Filter.Expression rồi gọi phương thức xóa theo expression.
+- **delete(List<String>)**: deletes `Document` records whose IDs are in the list.
+- **delete(Filter.Expression)**: deletes `Document` records matching the metadata expression.
+- **delete(String)**: parses a string expression into a `Filter.Expression` and delegates to expression-based deletion.
 
-Xóa theo ID phù hợp khi ứng dụng đã biết chính xác các ID cần xóa. Xóa theo metadata phù hợp khi muốn chọn một nhóm Document dựa trên thuộc tính nghiệp vụ.
+Deleting by ID is appropriate when the application already knows the exact IDs to remove. Deleting by metadata is appropriate when selecting a group of `Document` records by business attributes.
 
-Các phương thức xóa không trả về số lượng bản ghi đã xóa. Nếu cần số lượng chính xác, cần dùng API hoặc truy vấn quản trị riêng của backend, hoặc duy trì thông tin kiểm kê ở tầng ứng dụng.
+The deletion methods do not return the count of deleted records. If an exact count is required, use backend-specific admin APIs or queries, or maintain inventory tracking at the application layer.
 
-## 4. Xây dựng Filter.Expression bằng FilterExpressionBuilder
+## 4. Building Filter.Expression with FilterExpressionBuilder
 
-Nên dùng FilterExpressionBuilder để tạo điều kiện theo kiểu dữ liệu rõ ràng. Ví dụ xóa tất cả chunk của một tài liệu trong một tenant:
+Prefer `FilterExpressionBuilder` to construct strongly typed conditions. Example deleting all chunks of a document within a tenant:
 
 ~~~java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -128,9 +128,9 @@ public class DocumentDeletionService {
 }
 ~~~
 
-Điều kiện AND buộc cả tenantId và documentId phải khớp. Nhờ vậy, nếu hai tenant cùng có documentId là handbook-2026, lệnh chỉ nhắm đến tài liệu trong tenant được truyền vào.
+The `AND` predicate requires both `tenantId` and `documentId` to match. Thus, if two tenants both have a `documentId` of `handbook-2026`, the command targets only the document within the supplied tenant.
 
-Có thể mở rộng filter để xóa một phiên bản cụ thể:
+You can extend the filter to delete a specific version:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -146,37 +146,37 @@ Filter.Expression oldVersion = b.and(
 vectorStore.delete(oldVersion);
 ~~~
 
-Giá trị version trong ví dụ là số nguyên. Kiểu dữ liệu dùng trong filter phải phù hợp với kiểu metadata đã ghi. Tránh lưu version lúc là chuỗi "2", lúc là số 2, vì backend có thể so sánh hai kiểu đó khác nhau.
+The `version` value in this example is an integer. Data types used in the filter must match the metadata types stored. Avoid storing `version` sometimes as string `"2"` and sometimes as number `2`, because backends may compare the two types differently.
 
-## 5. Xóa bằng biểu thức chuỗi
+## 5. Deleting with String Expressions
 
-Spring AI cũng cho phép truyền biểu thức dạng chuỗi:
+Spring AI also allows passing string expressions:
 
 ~~~java
 vectorStore.delete(
         "tenantId == 'tenant-42' && documentId == 'handbook-2026'");
 ~~~
 
-Một số toán tử thường gặp trong biểu thức filter:
+Common operators in filter expressions:
 
-| Nhóm | Cú pháp | Ví dụ |
+| Category | Syntax | Example |
 |---|---|---|
-| So sánh bằng | == | tenantId == 'tenant-42' |
-| Khác | != | status != 'active' |
-| So sánh số | >, >=, <, <= | version >= 3 |
-| Kết hợp | &&, AND, ||, OR | tenantId == 't1' && version < 3 |
-| Tập giá trị | in, not in | status in ['draft', 'archived'] |
-| Giá trị null | is null, is not null | source is not null |
+| Equality | == | tenantId == 'tenant-42' |
+| Inequality | != | status != 'active' |
+| Numeric comparison | >, >=, <, <= | version >= 3 |
+| Logical combination | &&, AND, ||, OR | tenantId == 't1' && version < 3 |
+| Value set | in, not in | status in ['draft', 'archived'] |
+| Null check | is null, is not null | source is not null |
 
-Không phải backend nào cũng hỗ trợ toàn bộ toán tử; đặc biệt các phép kiểm tra null chưa được triển khai ở mọi vector store. Hãy kiểm tra danh sách toán tử và cách ánh xạ của adapter đang dùng.
+Not every backend supports all operators; null checks in particular are not implemented across every vector store. Check the supported operator list and mapping behavior of the adapter in use.
 
-Với dữ liệu động, ưu tiên FilterExpressionBuilder. Không nối trực tiếp chuỗi do client gửi vào biểu thức filter. Cách đó có thể làm thay đổi ý nghĩa điều kiện, gây xóa ngoài phạm vi dự kiến hoặc tạo biểu thức không hợp lệ.
+For dynamic values, prefer `FilterExpressionBuilder`. Never concatenate client-supplied strings directly into filter expressions. Doing so can alter predicate semantics, cause deletions beyond the intended scope, or yield invalid expressions.
 
-## 6. Bảo vệ phạm vi xóa trong hệ thống nhiều tenant
+## 6. Protecting Deletion Scope in Multi-Tenant Systems
 
-VectorStore có thể lưu tài liệu của nhiều tenant, project hoặc knowledge base trong cùng một index. Metadata filter là một lớp chọn nhóm dữ liệu cho thao tác xóa.
+`VectorStore` may hold documents for multiple tenants, projects, or knowledge bases in a single index. Metadata filters serve as a data-selection layer for deletion operations.
 
-Một quy tắc an toàn là mọi thao tác xóa theo tài liệu phải có cả khóa tenant đã xác thực và khóa tài liệu:
+A safe rule is that every document deletion operation must include both an authenticated tenant key and the document key:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -189,15 +189,15 @@ Filter.Expression scope = b.and(
 vectorStore.delete(scope);
 ~~~
 
-authenticatedTenantId phải lấy từ security context hoặc dịch vụ phân quyền của backend. Không tin tenantId được gửi tùy ý trong request body. Người dùng có thể cung cấp documentId, nhưng backend phải xác nhận tài liệu đó thuộc tenant hiện tại trước khi thực hiện xóa.
+`authenticatedTenantId` must come from the security context or backend authorization service. Do not trust a `tenantId` passed arbitrarily in the request body. The user may supply `documentId`, yet the backend must confirm that document belongs to the current tenant before deleting.
 
-Tránh tạo một filter rỗng hoặc chỉ chứa điều kiện chung như status == 'archived' nếu index dùng chung cho nhiều tenant. Điều kiện thiếu tenant có thể xóa dữ liệu của tổ chức khác.
+Avoid empty filters or overly broad predicates like `status == 'archived'` if the index is shared across tenants. A predicate lacking tenant scope could wipe data belonging to another organization.
 
-Nếu nghiệp vụ cho phép xóa toàn bộ dữ liệu của một tenant, hãy đặt thao tác này trong một service riêng, yêu cầu quyền quản trị phù hợp, ghi audit log và cân nhắc xác nhận phạm vi trước khi gọi VectorStore.
+If business logic permits deleting all data for a tenant, isolate that operation in a dedicated service, require appropriate admin privileges, record audit logs, and consider explicit scope confirmation before calling `VectorStore`.
 
-## 7. Quy trình xóa và thay thế tài liệu
+## 7. Document Deletion and Replacement Workflow
 
-Khi tài liệu nguồn thay đổi, ứng dụng thường cần xóa các chunk cũ rồi thêm chunk mới. Cách đơn giản:
+When a source document changes, applications often need to delete old chunks and then add new chunks. A simple approach:
 
 ~~~java
 public void replaceDocument(
@@ -217,18 +217,18 @@ public void replaceDocument(
 }
 ~~~
 
-Cách này dễ hiểu nhưng có một rủi ro: nếu xóa thành công rồi thêm mới thất bại, tài liệu sẽ tạm thời không còn trong VectorStore. Nếu việc xóa và thêm không nằm trong cùng một transaction được backend bảo đảm, ứng dụng cần thiết kế khả năng phục hồi.
+This approach is easy to follow but carries a risk: if deletion succeeds and adding new chunks fails, the document will temporarily vanish from `VectorStore`. Unless deletion and insertion share a backend-guaranteed transaction, design recovery mechanisms in the application.
 
-Với tài liệu quan trọng, có thể dùng quy trình versioned replacement:
+For critical documents, use a versioned replacement workflow:
 
-1. Giữ phiên bản hiện tại đang được truy xuất.
-2. Tạo version mới với version ID riêng và metadata đầy đủ.
-3. Chia chunk, embedding và ghi toàn bộ chunk mới.
-4. Kiểm tra số lượng chunk, metadata và truy xuất thử của version mới.
-5. Chuyển trạng thái active version trong hệ thống quản lý tài liệu.
-6. Sau khi version mới hoạt động ổn định, xóa version cũ bằng filter gồm tenantId, documentId và version cũ.
+1. Keep the current version retrievable.
+2. Create a new version with its own version ID and complete metadata.
+3. Chunk, embed, and write all new chunks.
+4. Verify chunk count, metadata, and sample retrieval of the new version.
+5. Flip the active version state in the document management system.
+6. Once the new version runs stably, delete the old version with a filter including `tenantId`, `documentId`, and the old version.
 
-Ví dụ filter xóa phiên bản cũ:
+Example filter to delete the old version:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -244,33 +244,33 @@ Filter.Expression oldVersion = b.and(
 vectorStore.delete(oldVersion);
 ~~~
 
-Cách này giảm khoảng thời gian tài liệu không thể truy xuất nếu ingestion phiên bản mới gặp lỗi. Trạng thái phiên bản đang hoạt động nên được quản lý ở một nguồn dữ liệu có khả năng cập nhật nhất quán.
+This minimizes the window during which a document is unretrievable if new-version ingestion fails. Active version state should be managed in a data source capable of consistent updates.
 
-## 8. Khả năng và hiệu năng phụ thuộc backend
+## 8. Backend-Dependent Capabilities and Performance
 
-API chung của Spring AI giúp ứng dụng biểu diễn cùng một điều kiện filter, nhưng không bảo đảm mọi vector store thực thi nó giống nhau.
+Spring AI's common API lets applications express the same filter predicate, but does not guarantee every vector store executes it identically.
 
-| Backend hoặc tình huống | Điều cần kiểm tra |
+| Backend or Scenario | What to Verify |
 |---|---|
-| PostgreSQL với pgvector | Metadata được lưu trong cột JSON; kiểm tra cách adapter chuyển filter thành truy vấn và index phù hợp |
-| S3 Vector Store | Filter-delete được thực hiện bằng cách liệt kê vector theo trang và đánh giá filter ở phía client; tài liệu Spring AI 2.1.0 nêu mỗi trang 500 vector |
-| Vector store khác | Kiểm tra adapter có hỗ trợ delete theo Filter.Expression, các toán tử nào được hỗ trợ và thao tác được thực hiện phía server hay client |
+| PostgreSQL with pgvector | Metadata is stored in a JSON column; check how the adapter translates filters into queries and suitable indexes |
+| S3 Vector Store | Filter-delete works by paginating through vectors and evaluating the filter client-side; Spring AI 2.1.0 docs note 500 vectors per page |
+| Other vector stores | Verify whether the adapter supports `Filter.Expression` deletion, which operators are supported, and whether execution is server-side or client-side |
 
-Với S3 Vector Store, filter-delete có thể phải duyệt toàn bộ index. Chi phí tăng theo tổng số vector trong index, ngay cả khi số vector khớp điều kiện rất nhỏ. Với dữ liệu lớn, cần cân nhắc cách phân vùng, xóa theo ID hoặc API native của backend.
+With S3 Vector Store, filter-delete may have to scan the entire index. Cost scales with total vectors in the index, even if matching vectors are few. For large datasets, consider partitioning, deletion by ID, or native backend APIs.
 
-Đối với pgvector, Spring AI hỗ trợ metadata filter và chuyển biểu thức filter sang PostgreSQL JSON path expressions. Tuy nhiên, cần kiểm tra phiên bản adapter, kế hoạch truy vấn và chỉ mục metadata thực tế để dự đoán hiệu năng của thao tác xóa.
+For pgvector, Spring AI supports metadata filters and translates filter expressions into PostgreSQL JSON path expressions. Still, inspect the adapter version, query plans, and actual metadata indexes to anticipate deletion performance.
 
-Trước khi đưa filter-delete vào production, hãy kiểm tra:
+Before enabling filter-delete in production, check:
 
-- Adapter có hỗ trợ phương thức xóa theo expression trong phiên bản đang dùng hay không.
-- Backend hỗ trợ các toán tử được sử dụng hay không.
-- Filter có được đẩy xuống server hay phải duyệt dữ liệu ở client.
-- Số vector có thể bị ảnh hưởng và thời gian thao tác dự kiến.
-- Có giới hạn batch, timeout hoặc throttling từ backend hay không.
+- Whether the adapter supports expression-based deletion in your version.
+- Whether the backend supports all operators used.
+- Whether filters are pushed down to the server or require scanning data client-side.
+- How many vectors may be affected and expected execution time.
+- Whether batch limits, timeouts, or backend throttling apply.
 
-## 9. Xác minh kết quả và ghi nhận audit
+## 9. Verifying Results and Recording Audits
 
-Vì phương thức delete không trả về số bản ghi đã xóa, ứng dụng cần có cách xác minh phù hợp. Trong kiểm thử, có thể tìm kiếm lại bằng cùng filter trên một tập dữ liệu nhỏ:
+Because deletion methods do not return deleted record counts, the application needs appropriate verification. In tests, you can re-query using the same filter over a small dataset:
 
 ~~~java
 import java.util.List;
@@ -290,7 +290,7 @@ Filter.Expression target = b.and(
 vectorStore.delete(target);
 
 SearchRequest verifyRequest = SearchRequest.builder()
-        .query("nội dung đại diện của tài liệu")
+        .query("representative content of the document")
         .topK(20)
         .filterExpression(target)
         .build();
@@ -303,68 +303,68 @@ if (!remaining.isEmpty()) {
 }
 ~~~
 
-Ví dụ xác minh này phù hợp cho dữ liệu kiểm thử nhỏ và truy vấn đại diện. Một lần similarity search không phải phép đếm đầy đủ toàn bộ bản ghi phù hợp, vì kết quả còn chịu ảnh hưởng của topK, metric và giới hạn truy xuất. Với yêu cầu kiểm kê chính xác, hãy dùng API quản trị hoặc truy vấn native của backend.
+This verification snippet suits small test datasets and representative queries. A single similarity search is not a full count of all matching records, as results are also bounded by `topK`, metrics, and retrieval limits. For exact inventory checks, use backend admin APIs or native queries.
 
-Mỗi thao tác xóa nên có audit record gồm:
+Every deletion operation should emit an audit record containing:
 
-- Người hoặc service thực hiện thao tác.
-- Tenant và documentId thuộc phạm vi được phép.
-- Version hoặc nhóm metadata bị xóa.
-- Thời điểm, lý do và correlation ID.
-- Backend, index hoặc collection được tác động.
-- Kết quả xác minh và lỗi nếu có.
+- User or service performing the operation.
+- Authorized `tenant` and `documentId`.
+- Deleted version or metadata scope.
+- Timestamp, reason, and correlation ID.
+- Affected backend, index, or collection.
+- Verification outcome and errors, if any.
 
-Không ghi nội dung tài liệu nhạy cảm vào audit log. Ghi đủ thông tin để điều tra nhưng phải tuân thủ chính sách bảo vệ dữ liệu.
+Do not write sensitive document content into audit logs. Log enough information for investigation while adhering to data protection policies.
 
-## 10. Xóa vật lý và trạng thái ẩn
+## 10. Physical Deletion vs. Hidden State
 
-Một số ứng dụng chỉ cần ngừng đưa tài liệu vào kết quả tìm kiếm. Khi đó, có thể cập nhật metadata trạng thái và áp dụng filter status == 'active' cho mọi truy vấn.
+Some applications only need to stop surfacing a document in search results. In that case, you can update a status metadata field and enforce `status == 'active'` across all queries.
 
-Cách này là ẩn về mặt truy xuất, không phải xóa vật lý. Vector và nội dung vẫn có thể tồn tại trong VectorStore. Nếu nghiệp vụ yêu cầu xóa dữ liệu, thu hồi dữ liệu cá nhân hoặc đáp ứng chính sách lưu giữ, cần thực hiện thao tác xóa vật lý theo khả năng backend và xử lý cả các bản sao liên quan như cache, bản sao lưu hoặc kho tài liệu nguồn theo quy định.
+This hides records at retrieval time rather than physically deleting them. Vectors and text may still reside in `VectorStore`. If business rules require purging data, revoking personal data, or complying with retention policies, perform physical deletion per backend capabilities and handle related copies such as caches, backups, or source repositories as required.
 
-Nên phân biệt rõ:
+Distinguish clearly:
 
-| Hành động | Kết quả |
+| Action | Outcome |
 |---|---|
-| Đổi status thành archived | Tài liệu có thể bị loại khỏi truy vấn nếu filter được áp dụng |
-| Xóa theo metadata filter | Các bản ghi khớp filter được yêu cầu xóa khỏi VectorStore |
-| Xóa file nguồn | Xóa dữ liệu ở kho tài liệu gốc; không tự động xóa vector đã tạo |
-| Xóa cache/backup | Xử lý các bản sao ngoài VectorStore theo chính sách lưu giữ |
+| Change status to archived | Document can be excluded from queries if the filter is enforced |
+| Delete by metadata filter | Matching records are requested for removal from `VectorStore` |
+| Delete source file | Removes data in original repository; does not automatically delete generated vectors |
+| Clear cache/backup | Handles copies outside `VectorStore` per retention policy |
 
-Không coi việc xóa file nguồn là đủ để xóa embedding đã lưu. Cũng không coi metadata deleted=true là bằng chứng dữ liệu đã được xóa vật lý.
+Do not assume deleting the source file suffices to remove stored embeddings. Nor should you treat `deleted=true` metadata as proof that data has been physically purged.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Common Error Handling
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Xóa xong vẫn tìm thấy chunk | Một số chunk thiếu metadata hoặc filter không khớp kiểu dữ liệu | Kiểm tra metadata của tất cả chunk và kiểu giá trị |
-| Xóa nhầm dữ liệu tenant khác | Filter thiếu tenantId hoặc tenantId lấy từ request không đáng tin | Lấy tenant từ security context và bắt buộc điều kiện scope |
-| Filter không hợp lệ | Sai cú pháp hoặc toán tử không được adapter hỗ trợ | Dùng FilterExpressionBuilder và kiểm tra capability |
-| Xóa chậm | Backend phải quét nhiều vector hoặc xử lý filter ở client | Xem xét phân vùng, batch, index metadata hoặc xóa theo ID |
-| Lệnh xóa báo lỗi | Backend timeout, mất kết nối hoặc từ chối thao tác | Ghi nhận lỗi, retry có kiểm soát và xác minh trạng thái |
-| Tài liệu mới không còn sau khi cập nhật | Đã xóa phiên bản cũ nhưng ingestion phiên bản mới thất bại | Dùng quy trình versioned replacement và phục hồi theo trạng thái |
-| Không biết đã xóa bao nhiêu bản ghi | API delete trả về void | Dùng API native hoặc cơ chế kiểm kê riêng của backend |
+| Chunks still found after delete | Some chunks lacked metadata or filter type mismatched | Inspect metadata across all chunks and value types |
+| Deleted wrong tenant's data | Filter omitted `tenantId` or trusted request `tenantId` | Derive tenant from security context and require scope filter |
+| Invalid filter | Syntax error or operator unsupported by adapter | Use `FilterExpressionBuilder` and check capabilities |
+| Slow deletion | Backend scans many vectors or evaluates filter client-side | Consider partitioning, batching, metadata indexes, or ID-based deletion |
+| Delete command errors out | Backend timeout, connection drop, or rejected operation | Log error, retry with bounds, and verify state |
+| Document missing after update | Old version deleted before new version ingestion failed | Use versioned replacement and state-based recovery |
+| Unknown deleted record count | `delete` API returns void | Use native APIs or backend-specific inventory checks |
 
-Không nuốt lỗi bằng cách chỉ ghi log rồi trả về thành công cho caller. Nếu backend báo thao tác xóa thất bại, trạng thái nghiệp vụ cần phản ánh thất bại hoặc kết quả chưa xác định cho đến khi được xác minh.
+Never swallow errors by logging and returning success to the caller. If the backend reports a deletion failure, business state must reflect failure or unknown outcome until verified.
 
-## 12. Checklist trước khi dùng metadata filter để xóa
+## 12. Checklist Before Using Metadata Filters for Deletion
 
-- [ ] Mọi chunk có metadata tenantId và documentId cần thiết.
-- [ ] Metadata được tạo từ nguồn dữ liệu đã xác thực.
-- [ ] Filter bao gồm đầy đủ phạm vi tenant và tài liệu.
-- [ ] Đã kiểm tra toán tử và kiểu dữ liệu được backend hỗ trợ.
-- [ ] Đã xác minh adapter thực thi filter-delete theo cách nào.
-- [ ] Đã đánh giá hiệu năng với quy mô dữ liệu gần production.
-- [ ] Đã thử nghiệm xóa trên tenant và document giả lập riêng.
-- [ ] Có audit log và cơ chế xác minh kết quả.
-- [ ] Có phương án phục hồi khi thay tài liệu và thêm version mới thất bại.
-- [ ] Đã phân biệt xóa vật lý với việc chỉ đánh dấu archived hoặc deleted.
+- [ ] Every chunk includes required `tenantId` and `documentId` metadata.
+- [ ] Metadata is generated from verified data sources.
+- [ ] Filters include complete tenant and document scope.
+- [ ] Operators and data types supported by the backend are verified.
+- [ ] How the adapter executes filter-delete has been confirmed.
+- [ ] Performance has been evaluated at near-production data scale.
+- [ ] Deletion has been tested across separate simulated tenants and documents.
+- [ ] Audit logging and result verification mechanisms are in place.
+- [ ] A recovery plan exists if replacing a document fails when adding the new version.
+- [ ] Physical deletion is clearly distinguished from merely marking `archived` or `deleted`.
 
-Xóa theo biểu thức metadata giúp quản lý các nhóm chunk mà không cần thu thập thủ công toàn bộ ID. Để thao tác chính xác, mỗi chunk phải mang metadata nhất quán, filter phải giới hạn đúng tenant và tài liệu, còn khả năng thực thi phải được xác minh theo backend. Với thao tác ảnh hưởng đến nhiều dữ liệu, hãy kiểm thử phạm vi, ghi audit và thiết kế quy trình phục hồi trước khi bật trong môi trường production.
+Deleting by metadata filter expression helps manage groups of chunks without manually collecting all IDs. For accurate execution, every chunk must carry consistent metadata, filters must constrain tenant and document scope properly, and execution support must be verified per backend. For operations affecting broad datasets, test scope, log audits, and design recovery workflows before enabling in production.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Vector Databases và thao tác xóa theo Filter.Expression](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI — Vector Databases and Deletion by Filter.Expression](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI — PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
-- [Spring AI — S3 Vector Store và hiệu năng filter-delete](https://docs.spring.io/spring-ai/reference/api/vectordbs/s3-vector-store.html)
+- [Spring AI — S3 Vector Store and filter-delete performance](https://docs.spring.io/spring-ai/reference/api/vectordbs/s3-vector-store.html)
 - [Spring AI VectorStore API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/VectorStore.html)

@@ -1,50 +1,50 @@
-# PathSearch cho trải nghiệm tìm kiếm đường dẫn
+# PathSearch for Path Discovery Experiences
 
-Khi command cần người dùng chọn một file hoặc thư mục, bắt họ nhập toàn bộ đường dẫn dễ dẫn đến lỗi chính tả và khó dùng khi cấu trúc thư mục lớn. Spring Shell 3.x cung cấp `PathSearch`, một interactive component cho phép nhập thư mục gốc, gõ biểu thức tìm kiếm và chọn một đường dẫn từ danh sách kết quả.
+When a command requires the user to choose a file or directory, forcing them to type the entire path easily leads to typos and is hard to use in large directory trees. Spring Shell 3.x provides `PathSearch`, an interactive component that lets users enter a root directory, type a search expression, and pick a path from a list of results.
 
-`PathSearch` trả về `java.nio.file.Path`. Component có cấu hình giới hạn số đường dẫn được quét và hiển thị, tùy chọn tìm kiếm phân biệt hoa thường, chuẩn hóa văn bản và hướng tìm kiếm. Có thể thay cách phân giải đường dẫn hoặc cung cấp bộ quét tùy chỉnh để giới hạn vùng tìm kiếm theo chính sách ứng dụng.
+`PathSearch` returns a `java.nio.file.Path`. The component has configuration options to limit the number of paths scanned and displayed, toggle case-sensitive search, text normalization, and search direction. You can customize path resolution or supply a custom scanner to restrict the search scope according to application policy.
 
-## 1. PathSearch giải quyết vấn đề gì?
+## 1. What problem does PathSearch solve?
 
-Giả sử command `import-config` cần một file YAML. Người dùng có thể phải nhớ đường dẫn dài như:
+Suppose an `import-config` command needs a YAML file. The user might otherwise have to remember a long path like:
 
 ```text
 /workspace/customer-platform/config/environments/staging/application.yml
 ```
 
-Với `PathSearch`, người dùng nhập thư mục gốc cần quét, thêm từ khóa tìm kiếm và chọn một kết quả. Component hiển thị kết quả trong danh sách chọn đơn, giúp người dùng tìm file theo tên mà không cần nhập chính xác toàn bộ đường dẫn.
+With `PathSearch`, the user enters a root directory to scan, adds a search keyword, and chooses one result. The component shows results in a single-item selector list, helping users find files by name without needing to type the exact full path.
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- Chọn file cấu hình để import hoặc validate.
-- Chọn thư mục dự án để chạy build hoặc deploy.
-- Tìm file log, báo cáo hoặc artifact trong workspace.
-- Chọn thư mục đầu vào cho command xử lý hàng loạt.
-- Tìm một file theo vài ký tự trong tên hoặc đường dẫn.
+- Choosing a configuration file to import or validate.
+- Choosing a project directory to build or deploy.
+- Finding log files, reports, or artifacts in a workspace.
+- Choosing an input directory for a batch-processing command.
+- Finding a file using a few characters from its name or path.
 
-`PathSearch` là component tương tác trong terminal. Nó không phải API tìm kiếm file dùng cho batch job và không thay thế việc kiểm tra quyền đọc/ghi trong service nghiệp vụ.
+`PathSearch` is an interactive terminal component. It is not a file-search API for batch jobs and does not replace read/write permission checks in business services.
 
-## 2. Luồng nhập và chọn đường dẫn
+## 2. Path input and selection flow
 
-Path search yêu cầu một base directory để quét và một search expression tùy chọn. Người dùng nhập base path, sau đó phân cách bằng dấu cách rồi nhập từ khóa tìm kiếm. Kết quả được hiển thị trong một danh sách chọn đơn.
+Path search requires a base directory to scan and an optional search expression. The user enters the base path, followed by a space, and then enters the search keyword. Results are displayed in a single-select list.
 
-Ví dụ về ý định nhập:
+Example input intent:
 
 ```text
 /workspace/customer-platform config
 ```
 
-Trong đó:
+Where:
 
-- `/workspace/customer-platform` là thư mục gốc cần quét.
-- `config` là từ khóa để lọc kết quả.
-- Người dùng chọn một đường dẫn trong danh sách kết quả.
+- `/workspace/customer-platform` is the root directory to scan.
+- `config` is the keyword used to filter results.
+- The user selects a path from the result list.
 
-Có thể bắt đầu chỉ với base directory rồi tìm tiếp bằng cách gõ biểu thức. Cú pháp chính xác của chuỗi nhập, đặc biệt khi tên thư mục có dấu cách, cần được thử với parser và phiên bản Spring Shell đang dùng. Không nên mặc định dấu nháy trong đường dẫn được xử lý như một command line shell thông thường.
+You can start with only the base directory and narrow down by typing an expression afterward. The exact syntax of the input string, especially when directory names contain spaces, should be tested with the parser and Spring Shell version in use. Do not assume quotes in paths are handled like a standard command-line shell.
 
-## 3. Dùng PathSearch trong command Spring Shell 3.x
+## 3. Using PathSearch in a Spring Shell 3.x command
 
-Trong Spring Shell 3.x, `PathSearch` thuộc package `org.springframework.shell.component`. Cách đơn giản là tạo component trong một `@ShellComponent` kế thừa `AbstractShellComponent`, sau đó dùng terminal, resource loader và template executor được lớp cha cung cấp.
+In Spring Shell 3.x, `PathSearch` belongs to the `org.springframework.shell.component` package. A simple approach is to create the component inside a `@ShellComponent` extending `AbstractShellComponent`, and use the terminal, resource loader, and template executor provided by the superclass.
 
 ```java
 import java.nio.file.Path;
@@ -57,9 +57,9 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class ComponentCommands extends AbstractShellComponent {
 
-    @ShellMethod(key = "component path search", value = "Tìm và chọn một đường dẫn")
+    @ShellMethod(key = "component path search", value = "Search and select a path")
     public String pathSearch() {
-        PathSearch component = new PathSearch(getTerminal(), "Chọn đường dẫn");
+        PathSearch component = new PathSearch(getTerminal(), "Select path");
         component.setResourceLoader(getResourceLoader());
         component.setTemplateExecutor(getTemplateExecutor());
 
@@ -68,20 +68,20 @@ public class ComponentCommands extends AbstractShellComponent {
         Path selected = context.getResultValue();
 
         if (selected == null) {
-            return "Chưa chọn đường dẫn.";
+            return "No path selected.";
         }
-        return "Đường dẫn đã chọn: " + selected;
+        return "Selected path: " + selected;
     }
 }
 ```
 
-`run(...)` chạy giao diện tìm kiếm và trả về context đã được cập nhật. `getResultValue()` trả về `Path` được chọn. Ví dụ kiểm tra `null` trước khi sử dụng kết quả để xử lý trường hợp người dùng thoát hoặc không chọn được mục nào.
+`run(...)` launches the search UI and returns the updated context. `getResultValue()` returns the selected `Path`. The example checks for `null` before using the result to handle cases where the user exits or selects nothing.
 
-`setResourceLoader(...)` và `setTemplateExecutor(...)` cung cấp các dịch vụ cần thiết để component tải và render template. Đây là cách dùng được tài liệu Spring Shell 3.4.3 minh họa. <Link url="https://docs.spring.io/spring-shell/reference/3.4/components/ui/pathsearch.html" title="Path Search — Spring Shell 3.4.3"/>.
+`setResourceLoader(...)` and `setTemplateExecutor(...)` supply the services needed for the component to load and render templates. This is the usage illustrated in the Spring Shell 3.4.3 documentation. <Link url="https://docs.spring.io/spring-shell/reference/3.4/components/ui/pathsearch.html" title="Path Search — Spring Shell 3.4.3"/>.
 
-## 4. Cấu hình số kết quả và cách tìm kiếm
+## 4. Configuring result counts and search behavior
 
-`PathSearchConfig` điều khiển số lượng đường dẫn được tìm, số kết quả hiển thị và một số tùy chọn của thuật toán tìm kiếm.
+`PathSearchConfig` controls the number of paths searched, the number of results displayed, and several options of the search algorithm.
 
 ```java
 import org.springframework.shell.component.PathSearch;
@@ -94,47 +94,47 @@ config.setSearchCaseSensitive(false);
 config.setSearchNormalize(false);
 
 PathSearch component = new PathSearch(
-        getTerminal(), "Chọn file cấu hình", config);
+        getTerminal(), "Select configuration file", config);
 ```
 
-| Thuộc tính | Tác dụng | Gợi ý sử dụng |
+| Property | Effect | Usage Tip |
 | --- | --- | --- |
-| `maxPathsShow` | Giới hạn số kết quả đưa lên danh sách hiển thị | Chọn số vừa đủ để người dùng dễ duyệt |
-| `maxPathsSearch` | Giới hạn số đường dẫn được đưa vào quá trình tìm kiếm | Giảm chi phí khi cây thư mục lớn |
-| `searchForward` | Cấu hình hướng tìm kiếm của thuật toán | Giữ mặc định nếu không có nhu cầu đặc biệt |
-| `searchCaseSensitive` | Bật/tắt phân biệt chữ hoa và chữ thường | Thường để `false` cho tên file |
-| `searchNormalize` | Bật/tắt chuẩn hóa văn bản trước khi so khớp | Hữu ích khi dữ liệu có biến thể ký tự Unicode |
+| `maxPathsShow` | Limits the number of results shown in the list | Choose a reasonable number so users can browse easily |
+| `maxPathsSearch` | Limits the number of paths included in the search pass | Reduces overhead on large directory trees |
+| `searchForward` | Configures the search direction of the algorithm | Keep the default unless there is a special need |
+| `searchCaseSensitive` | Enables/disables case sensitivity | Usually `false` for file names |
+| `searchNormalize` | Enables/disables text normalization before matching | Useful when data contains Unicode character variants |
 
-Hai giới hạn `maxPathsSearch` và `maxPathsShow` có vai trò khác nhau. Giới hạn tìm kiếm kiểm soát số candidate được xử lý; giới hạn hiển thị kiểm soát số mục đưa ra danh sách. Tăng cả hai không phải lúc nào cũng làm trải nghiệm tốt hơn vì có thể tăng thời gian quét và khiến danh sách khó chọn.
+The two limits `maxPathsSearch` and `maxPathsShow` play different roles. The search limit controls how many candidates are processed; the display limit controls how many items appear in the list. Increasing both does not always improve the experience because it can increase scan time and make the list harder to pick from.
 
-Các thuộc tính này được cung cấp qua getter/setter trong `PathSearch.PathSearchConfig`. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathSearch.PathSearchConfig.html" title="PathSearchConfig API — Spring Shell 3.4.3"/>.
+These properties are exposed via getters/setters on `PathSearch.PathSearchConfig`. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathSearch.PathSearchConfig.html" title="PathSearchConfig API — Spring Shell 3.4.3"/>.
 
-## 5. Tìm kiếm fuzzy và exact
+## 5. Fuzzy and exact search
 
-Spring Shell dùng các thuật toán tìm kiếm lấy cảm hứng từ `fzf`. Tìm kiếm fuzzy cho phép các ký tự của từ khóa xuất hiện theo thứ tự trong tên cần tìm, dù không đứng liền nhau. Tìm kiếm exact phù hợp khi người dùng biết chính xác chuỗi cần xuất hiện.
+Spring Shell uses search algorithms inspired by `fzf`. Fuzzy search allows characters of the keyword to appear in order within the target name, even if they are not adjacent. Exact search is suitable when the user knows the exact substring that must appear.
 
-Ví dụ cú pháp trong phần Search Algorithms:
+Syntax examples from the Search Algorithms section:
 
-| Biểu thức | Kiểu so khớp | Ý nghĩa |
+| Expression | Match Type | Meaning |
 | --- | --- | --- |
-| `conf` | Fuzzy match | Có thể khớp `config.yml` |
-| `apcfg` | Fuzzy match | Có thể khớp `application-config.yml` |
-| `'application` | Exact match | Tìm mục có chứa chuỗi `application` |
+| `conf` | Fuzzy match | May match `config.yml` |
+| `apcfg` | Fuzzy match | May match `application-config.yml` |
+| `'application` | Exact match | Finds items containing the string `application` |
 
-`FuzzyMatchV2Search` là bản port thuật toán fuzzy của fzf, hướng đến tìm nhanh. `ExactMatchNaive` thực hiện so khớp chính xác đơn giản. Cú pháp và lựa chọn thuật toán được Spring Shell xử lý; người dùng không cần tự viết thuật toán cho trường hợp thông thường.
+`FuzzyMatchV2Search` is a port of fzf's fuzzy algorithm aimed at fast matching. `ExactMatchNaive` performs straightforward exact matching. Syntax and algorithm selection are handled by Spring Shell; users do not need to write algorithms themselves for common cases.
 
-Khi dùng tìm kiếm fuzzy, kết quả có thể chứa các tên gần giống nhưng không phải chuỗi con liên tục. Nếu cần tên file phải chứa chính xác một đoạn văn bản, dùng cú pháp exact được tài liệu mô tả. <Link url="https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/searchalgorithm.html" title="Search Algorithms — Spring Shell 3.4.3"/>.
+When using fuzzy search, results may contain names that match loosely rather than as a contiguous substring. If a file name must contain an exact piece of text, use the exact syntax described in the documentation. <Link url="https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/searchalgorithm.html" title="Search Algorithms — Spring Shell 3.4.3"/>.
 
-## 6. Tùy chỉnh cách phân giải base path
+## 6. Customizing base path resolution
 
-`PathSearch` có `setPathProvider(Function<String, Path>)`. Path provider nhận chuỗi đường dẫn thô do người dùng nhập và chuyển nó thành `Path`. Có thể dùng điểm mở rộng này để hỗ trợ alias hoặc chuẩn hóa đường dẫn theo quy ước của ứng dụng.
+`PathSearch` has `setPathProvider(Function<String, Path>)`. The path provider takes the raw path string entered by the user and converts it into a `Path`. You can use this extension point to support aliases or normalize paths according to application conventions.
 
-Ví dụ hỗ trợ ký hiệu `~/` để bắt đầu từ home directory:
+Example supporting the `~/` prefix to start from the home directory:
 
 ```java
 import java.nio.file.Path;
 
-// component đã được tạo như ví dụ ở mục 3.
+// component created as in the section 3 example.
 component.setPathProvider(rawPath -> {
     if (rawPath.startsWith("~/")) {
         return Path.of(System.getProperty("user.home"))
@@ -147,62 +147,62 @@ component.setPathProvider(rawPath -> {
 });
 ```
 
-Path provider chỉ giải quyết cách chuyển chuỗi thành `Path`. Nó không tự cấp quyền truy cập và không chứng minh file an toàn. Sau khi người dùng chọn kết quả, service vẫn phải kiểm tra file tồn tại, loại file và quyền sử dụng theo nghiệp vụ.
+A path provider only resolves how a string becomes a `Path`. It does not grant access permissions or prove the file is safe. After the user selects a result, the service must still check file existence, file type, and permissions per business rules.
 
-API `setPathProvider` nhận `Function<String, Path>` trên `PathSearch` 3.4.3. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathSearch.html" title="PathSearch API — Spring Shell 3.4.3"/>.
+The `setPathProvider` API accepts `Function<String, Path>` in `PathSearch` 3.4.3. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathSearch.html" title="PathSearch API — Spring Shell 3.4.3"/>.
 
-## 7. Tùy chỉnh bộ quét đường dẫn
+## 7. Customizing the path scanner
 
-Khi cách quét mặc định không phù hợp, `PathSearchConfig` có `setPathScanner(...)`. API nhận một `Supplier` cung cấp `BiFunction<String, PathSearchContext, PathScannerResult>`.
+When the default scanning approach is unsuitable, `PathSearchConfig` provides `setPathScanner(...)`. The API takes a `Supplier` returning a `BiFunction<String, PathSearchContext, PathScannerResult>`.
 
-Điểm mở rộng này phù hợp khi ứng dụng cần:
+This extension point is appropriate when the application needs to:
 
-- Chỉ tìm trong một số thư mục được phép.
-- Bỏ qua thư mục build, cache hoặc thư mục ẩn.
-- Chỉ đưa file có phần mở rộng nhất định vào kết quả.
-- Giới hạn độ sâu quét hoặc số file được kiểm tra.
-- Áp dụng cách lấy dữ liệu riêng thay cho filesystem scanner mặc định.
+- Search only within certain allowed directories.
+- Skip build, cache, or hidden directories.
+- Include only files with specific extensions in results.
+- Limit scan depth or the number of inspected files.
+- Use a custom data source instead of the default filesystem scanner.
 
-Scanner nhận biểu thức tìm kiếm và context, rồi trả về `PathScannerResult`. Kết quả có thể chứa danh sách `ScoredPath`, số thư mục, số file và cờ cho biết có filter hay không. Mỗi `ScoredPath` giữ một `Path` cùng `SearchMatchResult`, nhờ đó component có thể sắp xếp và hiển thị mức độ khớp.
+The scanner receives the search expression and context, then returns a `PathScannerResult`. The result can contain a list of `ScoredPath`, directory count, file count, and a flag indicating whether filtering was applied. Each `ScoredPath` holds a `Path` along with a `SearchMatchResult`, allowing the component to sort and display match scores.
 
-Đây là API nâng cao. Nếu chỉ cần thay base path hoặc chuẩn hóa đường dẫn, `setPathProvider` đơn giản hơn. Chỉ triển khai scanner riêng khi cần thay đổi phạm vi hoặc thuật toán thu thập kết quả; khi đó cần tự kiểm thử cả tốc độ, thứ tự kết quả và hành vi khi không tìm thấy mục phù hợp.
+This is an advanced API. If you only need to alter the base path or normalize paths, `setPathProvider` is simpler. Only implement a custom scanner when you need to change the scope or collection algorithm; in that case, test speed, result ordering, and behavior when no matching items are found.
 
-## 8. Context của PathSearch
+## 8. Context of PathSearch
 
-`PathSearchContext` là context riêng của component. Nó kế thừa `TextComponentContext<Path, ...>`, vì vậy có thể đọc input, message và giá trị kết quả kiểu `Path`.
+`PathSearchContext` is the component's dedicated context. It extends `TextComponentContext<Path, ...>`, so you can read input, message, and the `Path` result value.
 
-Các thành phần quan trọng:
+Key members:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `PathSearchContext.empty()` | Tạo context ban đầu |
-| `getInput()` | Lấy nội dung người dùng đang nhập |
-| `getResultValue()` | Lấy `Path` đã chọn |
-| `getPathViewItems()` | Lấy các mục đang được dùng để render danh sách kết quả |
-| `getPathSearchConfig()` | Lấy cấu hình tìm kiếm hiện tại |
-| `getMessage()` / `getMessageLevel()` | Lấy thông báo và mức thông báo trong component |
+| `PathSearchContext.empty()` | Creates the initial context |
+| `getInput()` | Gets the content the user is typing |
+| `getResultValue()` | Gets the selected `Path` |
+| `getPathViewItems()` | Gets the items currently used to render the result list |
+| `getPathSearchConfig()` | Gets the current search configuration |
+| `getMessage()` / `getMessageLevel()` | Gets the message and message level in the component |
 
-Context cũng có `model` để kế thừa các biến template từ component cha. Tài liệu PathSearch mô tả `pathViewItems` và `model` là các template variables. Nếu tùy chỉnh renderer hoặc template, hãy đọc context thay vì tự duy trì một danh sách kết quả khác có thể lệch với lựa chọn hiện tại.
+The context also has `model` to inherit template variables from parent components. The PathSearch documentation describes `pathViewItems` and `model` as template variables. If customizing a renderer or template, read from the context instead of maintaining a separate result list that could diverge from the current selection.
 
-## 9. Tùy chỉnh cách hiển thị kết quả
+## 9. Customizing how results are rendered
 
-`PathSearch` có constructor nhận renderer dạng `Function<PathSearchContext, List<AttributedString>>`; component cũng kế thừa `setRenderer(...)` từ `AbstractComponent`. Vì vậy, có thể thay đổi cách hiển thị tên file, thư mục hoặc thông tin phụ.
+`PathSearch` has a constructor accepting a renderer of type `Function<PathSearchContext, List<AttributedString>>`; the component also inherits `setRenderer(...)` from `AbstractComponent`. Thus, you can customize how file names, directories, or extra details are shown.
 
-Một renderer tùy chỉnh có thể hiển thị:
+A custom renderer can display:
 
-- Tên đường dẫn và loại mục (file/thư mục).
-- Đường dẫn tương đối so với base directory.
-- Kích thước file hoặc thời gian sửa đổi nếu ứng dụng cần.
-- Đánh dấu phần tên khớp với biểu thức tìm kiếm.
-- Thông báo khi không có kết quả hoặc kết quả bị giới hạn.
+- Path name and item type (file/directory).
+- Path relative to the base directory.
+- File size or modification time if the application needs it.
+- Highlighting on the part of the name matching the search expression.
+- A notice when there are no results or results are truncated.
 
-Không nên thực hiện I/O nặng trong renderer vì renderer có thể được gọi nhiều lần khi người dùng thay đổi input hoặc di chuyển lựa chọn. Nếu cần metadata như kích thước hoặc thời gian sửa đổi, hãy lấy trong scanner và truyền cùng dữ liệu cần thiết qua context/model hoặc cache trong phạm vi lần chạy component.
+Avoid performing heavy I/O inside the renderer because it may be invoked repeatedly as the user edits input or moves selection. If metadata like file size or modification time is needed, fetch it in the scanner and pass the required data through the context/model or cache it within the component run scope.
 
-## 10. Kiểm tra kết quả sau khi người dùng chọn
+## 10. Validating results after user selection
 
-`PathSearch` giúp tìm và chọn một `Path`; command chịu trách nhiệm xác nhận lựa chọn phù hợp với thao tác tiếp theo.
+`PathSearch` helps find and choose a `Path`; the command is responsible for confirming the selection is valid for the next operation.
 
-Ví dụ chỉ chấp nhận file cấu hình YAML:
+Example accepting only YAML configuration files:
 
 ```java
 import java.io.IOException;
@@ -211,148 +211,148 @@ import java.nio.file.Path;
 
 private Path validateConfigFile(Path selected) throws IOException {
     if (selected == null) {
-        throw new IllegalArgumentException("Bạn chưa chọn file cấu hình.");
+        throw new IllegalArgumentException("No configuration file selected.");
     }
 
     Path realPath = selected.toRealPath();
     if (!Files.isRegularFile(realPath)) {
-        throw new IllegalArgumentException("Đường dẫn đã chọn không phải file thường.");
+        throw new IllegalArgumentException("Selected path is not a regular file.");
     }
     if (!Files.isReadable(realPath)) {
-        throw new IllegalArgumentException("Không có quyền đọc file đã chọn.");
+        throw new IllegalArgumentException("No permission to read the selected file.");
     }
     if (!realPath.getFileName().toString().endsWith(".yml")
             && !realPath.getFileName().toString().endsWith(".yaml")) {
-        throw new IllegalArgumentException("Chỉ chấp nhận file YAML.");
+        throw new IllegalArgumentException("Only YAML files are accepted.");
     }
     return realPath;
 }
 ```
 
-Nếu command chỉ cho phép file nằm dưới workspace, hãy xác minh đường dẫn thực sau khi resolve symbolic link:
+If the command only allows files under a workspace, verify the real path after resolving symbolic links:
 
 ```java
 Path allowedRoot = Path.of("/workspace/config").toRealPath();
 Path selectedRealPath = selected.toRealPath();
 
 if (!selectedRealPath.startsWith(allowedRoot)) {
-    throw new IllegalArgumentException("File nằm ngoài thư mục cấu hình cho phép.");
+    throw new IllegalArgumentException("File is outside the allowed configuration directory.");
 }
 ```
 
-So sánh `Path` sau `toRealPath()` giúp phát hiện đường dẫn symbolic link trỏ ra ngoài thư mục gốc. Không dùng `String.startsWith` trên đường dẫn thô để làm kiểm soát bảo mật.
+Comparing `Path` values after `toRealPath()` detects symbolic links pointing outside the root directory. Do not use `String.startsWith` on raw paths as a security check.
 
-## 11. Chỉ cho chọn file hoặc chỉ cho chọn thư mục
+## 11. Allowing only files or only directories
 
-PathSearch trả về `Path`; command có thể cần file, thư mục hoặc cả hai. Hãy kiểm tra loại mục sau khi chọn:
+PathSearch returns a `Path`; a command might need a file, a directory, or either. Check the item type after selection:
 
 ```java
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 if (Files.isDirectory(selected)) {
-    // Xử lý thư mục
+    // Handle directory
 } else if (Files.isRegularFile(selected)) {
-    // Xử lý file thường
+    // Handle regular file
 } else {
-    throw new IllegalArgumentException("Loại đường dẫn không được hỗ trợ.");
+    throw new IllegalArgumentException("Unsupported path type.");
 }
 ```
 
-Nếu muốn danh sách gợi ý chỉ chứa file hoặc chỉ chứa thư mục, cấu hình scanner riêng để lọc từ đầu. Kiểm tra sau khi chọn vẫn cần thiết vì trạng thái file system có thể thay đổi giữa lúc quét và lúc command sử dụng kết quả.
+If you want the suggestion list to contain only files or only directories, configure a custom scanner to filter up front. Post-selection validation is still necessary because the filesystem state can change between scanning and when the command uses the result.
 
-## 12. Hiệu năng khi tìm trong cây thư mục lớn
+## 12. Performance when searching large directory trees
 
-Tìm kiếm đường dẫn có thể tốn thời gian khi base directory chứa nhiều file, nhiều tầng thư mục hoặc mount mạng. Một số nguyên tắc giúp trải nghiệm ổn định:
+Path searching can take time when the base directory contains many files, deep directory hierarchies, or network mounts. Several guidelines keep the experience responsive:
 
-- Chọn base directory càng cụ thể càng tốt; không quét toàn bộ ổ đĩa nếu không cần.
-- Đặt `maxPathsSearch` phù hợp với quy mô dữ liệu.
-- Giữ `maxPathsShow` vừa đủ để danh sách dễ duyệt.
-- Dùng scanner riêng để bỏ qua `target`, `build`, `.git`, cache và thư mục không liên quan.
-- Tránh đọc nội dung từng file chỉ để tìm theo tên.
-- Với filesystem mạng, đặt giới hạn thời gian hoặc phạm vi quét trong scanner riêng.
-- Không thực hiện truy vấn mạng hoặc đọc metadata chậm trong renderer.
+- Pick as specific a base directory as possible; do not scan an entire drive unnecessarily.
+- Set `maxPathsSearch` appropriately for the data scale.
+- Keep `maxPathsShow` moderate so the list is easy to scan.
+- Use a custom scanner to skip `target`, `build`, `.git`, caches, and unrelated directories.
+- Avoid reading individual file contents just to search by name.
+- For network filesystems, impose time limits or scan bounds in a custom scanner.
+- Do not perform network queries or slow metadata reads inside the renderer.
 
-Giới hạn kết quả làm trải nghiệm nhanh hơn nhưng cũng có thể khiến file cần tìm không nằm trong số candidate được xử lý. Nếu người dùng không tìm thấy file, hướng dẫn họ chọn base directory hẹp hơn hoặc tăng giới hạn có kiểm soát.
+Limiting results speeds up the experience, though it can also prevent a target file from appearing among the processed candidates. If users cannot find a file, guide them to pick a narrower base directory or raise limits in a controlled manner.
 
-## 13. PathSearch cần terminal tương tác
+## 13. PathSearch requires an interactive terminal
 
-PathSearch là component giao diện tương tác dùng terminal/JLine. Nó phù hợp khi người dùng đang ở shell và có thể nhập, duyệt danh sách rồi chọn một mục.
+PathSearch is an interactive UI component using terminal/JLine. It fits when the user is in a shell and can type, browse a list, and select an item.
 
-Trong script, CI hoặc non-interactive mode, không nên gọi PathSearch và chờ người dùng chọn. Hãy cung cấp đường dẫn rõ ràng qua argument/option, ví dụ:
+In scripts, CI, or non-interactive mode, do not invoke PathSearch and wait for user selection. Provide the path explicitly through an argument/option, for example:
 
 ```text
 import-config --file /workspace/config/staging.yml
 ```
 
-Sau đó dùng cùng service validation như command tương tác. Cách này giữ cho command có thể chạy tự động mà không phụ thuộc vào bàn phím hoặc terminal.
+Then run the same validation service as the interactive command. This keeps the command automatable without depending on a keyboard or terminal.
 
-## 14. Kiểm thử PathSearch
+## 14. Testing PathSearch
 
-Kiểm thử nên bao gồm cấu hình, kết quả chọn và kiểm tra file sau khi chọn.
+Testing should cover configuration, selection outcomes, and post-selection file validation.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Base directory hợp lệ | Component quét đúng vùng đã chọn |
-| Base directory không tồn tại | Hiển thị lỗi phù hợp và không làm command tiếp tục với Path rỗng |
-| Không có search expression | Danh sách kết quả phù hợp với chính sách mặc định |
-| Fuzzy expression | Tìm được tên có các ký tự khớp theo thứ tự |
-| Exact expression | Chỉ trả kết quả chứa chuỗi cần tìm |
-| Phân biệt hoa thường | Hành vi khớp `searchCaseSensitive` |
-| Unicode normalization | Hành vi khớp `searchNormalize` |
-| Kết quả vượt giới hạn | `maxPathsSearch` và `maxPathsShow` được áp dụng |
-| Người dùng thoát | Command xử lý trường hợp không có `resultValue` |
-| Chọn file sai loại | Service từ chối file/thư mục không phù hợp |
-| Symbolic link thoát khỏi root | Kiểm tra `toRealPath()` từ chối đường dẫn |
-| Terminal không tương tác | Command tự động dùng option đường dẫn thay vì mở PathSearch |
+| Valid base directory | Component scans the chosen area properly |
+| Nonexistent base directory | Displays an appropriate error and does not let the command proceed with an empty Path |
+| No search expression | Result list matches default policy |
+| Fuzzy expression | Finds names with characters matching in order |
+| Exact expression | Returns only results containing the target substring |
+| Case sensitivity | Behavior matches `searchCaseSensitive` |
+| Unicode normalization | Behavior matches `searchNormalize` |
+| Results exceeding limits | `maxPathsSearch` and `maxPathsShow` are enforced |
+| User exits | Command handles the absence of `resultValue` |
+| Wrong file type selected | Service rejects incompatible file/directory |
+| Symbolic link escaping root | `toRealPath()` check rejects the path |
+| Non-interactive terminal | Command automatically uses path option instead of opening PathSearch |
 
-Có thể kiểm thử logic `PathProvider`, scanner và validation bằng unit test. Với trải nghiệm nhập và chọn thực tế, dùng integration test có pseudo-terminal hoặc terminal tương tác; kiểm tra thêm các đường dẫn có dấu cách, Unicode và quyền file khác nhau.
+You can unit-test `PathProvider`, scanner, and validation logic. For the real input and selection experience, use integration tests with a pseudo-terminal or interactive terminal; also test paths with spaces, Unicode characters, and varying file permissions.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Danh sách không có file mong muốn | Base directory sai hoặc giới hạn search quá thấp | Chọn root cụ thể đúng và điều chỉnh `maxPathsSearch` |
-| Từ khóa không tìm được tên gần giống | Đang dùng exact syntax hoặc cấu hình phân biệt hoa thường | Dùng fuzzy expression, kiểm tra `searchCaseSensitive` |
-| Kết quả quá nhiều | Base directory quá rộng hoặc giới hạn hiển thị lớn | Thu hẹp root và giảm `maxPathsShow` |
-| Đường dẫn `~/...` không hoạt động | Path provider chưa mở rộng home alias | Cấu hình `setPathProvider` |
-| Chọn xong nhưng command báo lỗi | Path đã thay đổi, không tồn tại hoặc sai loại | Kiểm tra lại bằng `Files` trước khi xử lý |
-| Người dùng chọn file ngoài workspace | Scanner không giới hạn vùng tìm kiếm | Giới hạn scanner và xác minh real path trong service |
-| Component không chạy trong CI | Không có terminal tương tác | Nhận path qua argument/option |
-| Tìm kiếm chậm | Quét cây thư mục quá lớn hoặc I/O trong renderer | Thu hẹp base path, giới hạn candidate và tối ưu scanner |
+| Desired file missing from list | Wrong base directory or search limit too low | Pick the exact specific root and adjust `maxPathsSearch` |
+| Keyword fails to find similar names | Using exact syntax or case-sensitive config | Use fuzzy expression, check `searchCaseSensitive` |
+| Too many results | Base directory too broad or display limit too high | Narrow the root and reduce `maxPathsShow` |
+| `~/...` path does not work | Path provider does not expand home alias | Configure `setPathProvider` |
+| Command errors right after selection | Path changed, does not exist, or wrong type | Re-verify with `Files` before processing |
+| User selects file outside workspace | Scanner does not restrict search area | Restrict scanner and verify real path in service |
+| Component fails to run in CI | No interactive terminal | Accept path via argument/option |
+| Slow search | Scanning too large a tree or I/O in renderer | Narrow base path, limit candidates, and optimize scanner |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive practice exercise
 
-Xây dựng command `import-config` để người dùng chọn file YAML trong workspace:
+Build an `import-config` command for users to select a YAML file in the workspace:
 
-1. Tạo command `component path search` dùng `PathSearch` và `AbstractShellComponent`.
-2. Cấu hình `maxPathsShow=8`, `maxPathsSearch=200`, tìm không phân biệt hoa thường.
-3. Cho phép người dùng tìm bằng tên gần đúng như `stg yml` hoặc exact expression khi biết chuỗi.
-4. Dùng `setPathProvider` để hỗ trợ `~/` và chuẩn hóa đường dẫn tuyệt đối.
-5. Giới hạn scanner trong thư mục `workspace/config` và bỏ qua thư mục build/cache.
-6. Sau khi chọn, xác minh file tồn tại, đọc được, có đuôi `.yml` hoặc `.yaml` và nằm trong root được phép.
-7. Nếu người dùng thoát mà không chọn, hiển thị thông báo và kết thúc command an toàn.
-8. Thêm option `--file` để script/CI truyền đường dẫn trực tiếp mà không mở giao diện PathSearch.
-9. Viết unit test cho path provider, scanner và validation; kiểm tra thêm trên terminal tương tác.
+1. Create a `component path search` command using `PathSearch` and `AbstractShellComponent`.
+2. Configure `maxPathsShow=8`, `maxPathsSearch=200`, case-insensitive search.
+3. Let users search by approximate names like `stg yml` or an exact expression when the substring is known.
+4. Use `setPathProvider` to support `~/` and normalize absolute paths.
+5. Restrict the scanner to the `workspace/config` directory and skip build/cache directories.
+6. After selection, verify the file exists, is readable, has a `.yml` or `.yaml` extension, and lies within the allowed root.
+7. If the user exits without selecting, display a message and exit the command safely.
+8. Add a `--file` option so scripts/CI can pass a path directly without opening the PathSearch UI.
+9. Write unit tests for the path provider, scanner, and validation; test interactively in a terminal as well.
 
-Sau bài thực hành, bạn cần giải thích được base path và search expression được kết hợp ra sao, fuzzy search khác exact search như thế nào, các giới hạn ảnh hưởng hiệu năng ra sao và vì sao phải xác minh `Path` sau khi người dùng chọn.
+After finishing the exercise, you should be able to explain how the base path and search expression combine, how fuzzy search differs from exact search, how limits affect performance, and why `Path` must still be validated after user selection.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Sử dụng component | Tạo và chạy `PathSearch` từ command Spring Shell 3.x |
-| Kết quả | Đọc `Path` từ `PathSearchContext.getResultValue()` |
-| Cấu hình | Điều chỉnh `maxPathsSearch`, `maxPathsShow` và tùy chọn search |
-| Search syntax | Phân biệt fuzzy match và exact match |
-| Path provider | Chuẩn hóa hoặc ánh xạ base path theo quy ước ứng dụng |
-| Scanner | Biết khi nào cần custom path scanner |
-| An toàn | Kiểm tra loại file, quyền và workspace root sau khi chọn |
-| Hiệu năng | Giới hạn phạm vi và số candidate tìm kiếm |
-| Automation | Cung cấp option đường dẫn cho script/non-interactive mode |
-| Kiểm thử | Bao phủ kết quả, hủy, giới hạn và đường dẫn không hợp lệ |
+| Component usage | Create and run `PathSearch` from a Spring Shell 3.x command |
+| Result handling | Read `Path` from `PathSearchContext.getResultValue()` |
+| Configuration | Tune `maxPathsSearch`, `maxPathsShow`, and search options |
+| Search syntax | Distinguish fuzzy match and exact match |
+| Path provider | Normalize or map base paths per application convention |
+| Scanner | Know when a custom path scanner is needed |
+| Safety | Verify file type, permissions, and workspace root after selection |
+| Performance | Bound search scope and candidate count |
+| Automation | Provide a path option for scripts/non-interactive mode |
+| Testing | Cover results, cancellation, limits, and invalid paths |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Path Search](https://docs.spring.io/spring-shell/reference/3.4/components/ui/pathsearch.html)
 - [Spring Shell 3.4.3 — `PathSearch` API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathSearch.html)

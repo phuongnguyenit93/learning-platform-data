@@ -1,33 +1,33 @@
-# Tính lũy đẳng, fencing và bảo vệ tác dụng phụ quan trọng
+# Idempotency, fencing, and protecting critical side effects
 
-## 1. Bầu leader là điểm bắt đầu của việc bảo vệ dữ liệu
+## 1. Leader election is the starting point of data protection
 
-Trong Spring Cloud Kubernetes, bầu leader giúp chọn một bản sao ứng dụng chịu trách nhiệm cho công việc điều phối: tạo hóa đơn theo kỳ, phát lệnh đồng bộ hoặc quét các bản ghi chờ xử lý. Tuy nhiên, tác dụng phụ như ghi sổ, phát hành hóa đơn và gửi yêu cầu thanh toán cần được bảo vệ ngay tại nơi chúng được thực hiện.
+In Spring Cloud Kubernetes, leader election helps choose one application replica responsible for a coordination job: generating periodic invoices, dispatching sync commands, or scanning pending records. However, side effects such as ledger writes, invoice issuance, and payment requests must be protected right where they are executed.
 
-Bài học thuộc chương **Bầu leader** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là thiết kế công việc vẫn đúng khi Pod tạm dừng, mạng bị chia cắt, request bị gửi lại hoặc leadership chuyển sang Pod khác. DiscoveryClient và Spring Cloud LoadBalancer giúp tìm và gọi dịch vụ; chúng không quyết định một lệnh nghiệp vụ đã được thực hiện hay chưa.
+This lesson belongs to the **Leader Election** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to design work that stays correct when Pods pause, networks partition, requests are resent, or leadership shifts to another Pod. `DiscoveryClient` and Spring Cloud LoadBalancer help locate and invoke services; they do not decide whether a business command has already been executed.
 
-Sau bài học, bạn cần giải thích và vận dụng được ba lớp bảo vệ:
+After this lesson, you should be able to explain and apply three layers of protection:
 
-- **Tính lũy đẳng — idempotency:** cùng một ý định nghiệp vụ được gửi lại nhưng không tạo thêm kết quả nghiệp vụ.
-- **Fencing:** bên nhận từ chối lệnh của phiên điều phối đã bị thay thế.
-- **Giao dịch và bàn giao bền vững:** dữ liệu nghiệp vụ và ý định phát tác dụng phụ được ghi nhất quán, có khả năng phục hồi sau lỗi.
+- **Idempotency:** resending the same business intent does not produce additional business outcomes.
+- **Fencing:** the receiver rejects commands from a coordination session that has been superseded.
+- **Transactions and durable handoff:** business data and side-effect emission intents are persisted consistently and can recover after failures.
 
-Ví dụ xuyên suốt là dịch vụ phát hành hóa đơn. Nhiều Pod có thể chạy, một Pod điều phối, PostgreSQL lưu hóa đơn và outbox, còn dịch vụ bên ngoài thực hiện bước phát hành thực tế.
+The running example is an invoice-issuance service. Multiple Pods can run, one Pod coordinates, PostgreSQL stores invoices and an outbox, and an external service performs the actual issuance step.
 
-## 2. Vì sao leader cũ vẫn có thể gây tác dụng phụ?
+## 2. Why can an old leader still cause side effects?
 
-Xét một lần chuyển leader:
+Consider a leader transition:
 
-| Thời điểm | Pod A | Pod B | Hệ thống nhận lệnh |
+| Timestamp | Pod A | Pod B | Command-receiving system |
 | --- | --- | --- | --- |
-| T0 | Là leader, chuẩn bị lệnh phát hành hóa đơn | Chờ | Chưa nhận lệnh |
-| T1 | Dừng lâu vì GC hoặc mất kết nối API server | Tiếp tục tham gia bầu chọn | Có thể vẫn truy cập được từ A |
-| T2 | Chưa xử lý được thông báo mất leadership | Được bầu làm leader | Nhận lệnh từ B |
-| T3 | Chạy tiếp hoặc request cũ đến muộn | Đang xử lý công việc mới | Có thể nhận thêm lệnh từ A |
+| T0 | Is leader, prepares invoice issuance command | Waiting | Has not received command yet |
+| T1 | Long GC pause or loses API server connectivity | Continues participating in election | May still be reachable from A |
+| T2 | Has not yet processed leadership-loss notice | Elected as leader | Receives commands from B |
+| T3 | Resumes running or old request arrives late | Processing new work | May receive additional commands from A |
 
-Mất kết nối tới Kubernetes API server không đồng nghĩa mất kết nối tới cơ sở dữ liệu hay nhà cung cấp thanh toán. Tương tự, Pod chuyển sang NotReady không thu hồi một request đã gửi ra ngoài.
+Losing connectivity to the Kubernetes API server does not mean losing connectivity to the database or payment provider. Similarly, a Pod becoming NotReady does not retract a request already sent externally.
 
-Một kiểm tra như sau có khoảng trống giữa kiểm tra và sử dụng:
+A check like the following has a time-of-check to time-of-use gap:
 
 ```java
 if (localLeaderFlag.get()) {
@@ -35,140 +35,140 @@ if (localLeaderFlag.get()) {
 }
 ```
 
-Sau khi đọc cờ và trước khi dịch vụ thanh toán nhận request, Pod có thể đã mất leadership. Việc kiểm tra lại Lease trước mỗi request cũng không tạo giao dịch nguyên tử giữa Kubernetes và dịch vụ thanh toán.
+After reading the flag and before the payment service receives the request, the Pod may already have lost leadership. Re-checking the Lease before each request also does not create an atomic transaction between Kubernetes and the payment service.
 
-Tài liệu mã nguồn chính thức của Kubernetes client-go nêu rõ cơ chế bầu leader của nó không bảo đảm fencing. Đây là giới hạn cần hiểu khi xây dựng tác dụng phụ quan trọng, dù ứng dụng Java sử dụng thư viện client khác. [Nguồn: Kubernetes client-go](https://github.com/kubernetes/client-go/blob/master/tools/leaderelection/leaderelection.go).
+The official Kubernetes `client-go` source documentation explicitly states that its leader election mechanism does not guarantee fencing. This is a limit to understand when building critical side effects, even when a Java application uses a different client library. [Source: Kubernetes client-go](https://github.com/kubernetes/client-go/blob/master/tools/leaderelection/leaderelection.go).
 
-## 3. Phân biệt ba câu hỏi độc lập
+## 3. Distinguishing three independent questions
 
-| Cơ chế | Câu hỏi nó trả lời | Điều còn cần bảo vệ |
+| Mechanism | Question it answers | What still needs protection |
 | --- | --- | --- |
-| Bầu leader | Pod nào nên điều phối công việc lúc này? | Request cũ, retry và trạng thái nghiệp vụ |
-| Idempotency | Ý định nghiệp vụ này đã được thực hiện chưa? | Lệnh khác của một phiên leader cũ |
-| Fencing | Phiên gửi lệnh này còn được phép ghi không? | Gửi lại cùng lệnh trong phiên hợp lệ |
-| Giao dịch | Các thay đổi dữ liệu liên quan có cùng thành công hoặc cùng hủy không? | Tác dụng phụ nằm ngoài cơ sở dữ liệu |
-| Outbox và xử lý trùng ở bên nhận | Ý định đã commit được chuyển đi và xử lý lại thế nào? | Giới hạn hợp đồng của từng hệ thống đích |
+| Leader election | Which Pod should coordinate work right now? | Stale requests, retries, and business state |
+| Idempotency | Has this business intent already been executed? | A different command from an old leader session |
+| Fencing | Is the session sending this command still allowed to write? | Resending the same command within a valid session |
+| Transaction | Do related data changes succeed or abort together? | Side effects outside the database |
+| Outbox and receiver deduplication | How are committed intents delivered and reprocessed? | Contract limits of each target system |
 
-Ví dụ, A có epoch 41 và B có epoch 42:
+For example, A has epoch 41 and B has epoch 42:
 
-- Cả A lẫn B cùng gửi lệnh phát hành hóa đơn `INV-2026-11-001`: khóa lũy đẳng giúp nhận ra cùng một ý định.
-- A gửi lệnh mới cho `INV-2026-11-002` sau khi bị thay thế: khóa lũy đẳng chưa tồn tại nên không tự chặn được; cần fencing.
-- B gửi lại một lệnh vì timeout: epoch vẫn hợp lệ nên fencing không tự chống trùng; cần idempotency.
+- Both A and B send a command to issue invoice `INV-2026-11-001`: the idempotency key recognizes the same intent.
+- A sends a new command for `INV-2026-11-002` after being superseded: the idempotency key does not exist yet so it cannot block it on its own; fencing is needed.
+- B resends a command due to a timeout: the epoch is still valid so fencing does not deduplicate it; idempotency is needed.
 
-Một mã UUID nhận diện request không tự giải quyết hai câu hỏi trên. Ý nghĩa của mã và cách bên nhận lưu, kiểm tra, cập nhật nó mới tạo ra bảo đảm.
+A UUID identifying a request does not solve the two questions above by itself. The meaning of the key and how the receiver stores, checks, and updates it create the guarantee.
 
-## 4. Thiết kế khóa lũy đẳng theo ý định nghiệp vụ
+## 4. Designing idempotency keys around business intent
 
-### 4.1. Khóa phải sống qua retry và chuyển leader
+### 4.1. Keys must survive retries and leader switches
 
-Với thao tác phát hành một hóa đơn cho một tenant, có thể dùng cấu trúc:
+For issuing an invoice for a tenant, you can use this structure:
 
 ```text
 issue-invoice:v1:<tenant-id>:<invoice-id>
 ```
 
-Các thành phần định danh phải được mã hóa không nhập nhằng. Trong ví dụ SQL bên dưới, tenant và invoice chỉ nhận chữ, số, dấu gạch ngang và dấu gạch dưới, nên dấu hai chấm phân tách an toàn.
+Identifier components must be encoded unambiguously. In the SQL example below, tenant and invoice accept only letters, digits, hyphens, and underscores, so colon separators are safe.
 
-Không đưa các giá trị sau vào khóa của cùng một ý định:
+Do not include the following values in the key for the same intent:
 
-- Tên Pod hoặc Pod UID.
-- Epoch của leader.
-- Số lần retry.
-- Thời điểm gửi request.
-- UUID mới sinh cho từng lần thử.
+- Pod name or Pod UID.
+- Leader epoch.
+- Retry attempt number.
+- Request send timestamp.
+- A fresh UUID generated per attempt.
 
-Nếu A và B dùng hai khóa khác nhau chỉ vì leader thay đổi, hệ thống đích có thể coi đó là hai lần phát hành hợp lệ. Ngược lại, UUID được tạo một lần, lưu bền vững cùng ý định và dùng lại qua mọi lần thử có thể là khóa hợp lệ.
+If A and B use two different keys simply because the leader changed, the target system may treat them as two valid issuances. Conversely, a UUID generated once, persisted durably with the intent, and reused across all attempts can be a valid key.
 
-Với công việc định kỳ, dùng kỳ nghiệp vụ đã xác định rõ múi giờ, chẳng hạn `tenant-42:monthly-close:2026-11`; không lấy thời gian hiện tại của mỗi Pod để sinh một kỳ khác nhau khi retry.
+For periodic tasks, use a business period with an explicit time zone, such as `tenant-42:monthly-close:2026-11`; do not take each Pod's current time to generate a different period on retry.
 
-### 4.2. Cùng khóa phải tương ứng cùng nội dung
+### 4.2. Same key must correspond to same content
 
-Bên nhận cần lưu cả khóa, nội dung hoặc dấu vân tay của nội dung, và kết quả đã xử lý:
+The receiver must store the key, the content or a content fingerprint, and the processed result:
 
 ```text
 operation_key -> canonical_payload, result
 ```
 
-Quy tắc xử lý:
+Processing rules:
 
-1. Chưa có khóa: thực hiện và lưu kết quả trong cùng giao dịch với thay đổi nghiệp vụ.
-2. Đã có khóa, cùng nội dung: trả kết quả đã lưu.
-3. Đã có khóa, khác nội dung: báo xung đột; không âm thầm nhận một số tiền mới.
+1. Key absent: execute and persist the result in the same transaction as business changes.
+2. Key present, same content: return the stored result.
+3. Key present, different content: report conflict; do not silently accept a new amount.
 
-Nếu dùng hash, cần chuẩn hóa nội dung trước: thứ tự thuộc tính, đơn vị tiền, cách biểu diễn số, giá trị mặc định và phiên bản schema. Không hash chuỗi JSON tùy ý rồi cho rằng hai chuỗi khác nhau luôn là hai ý định khác nhau.
+If hashing, canonicalize content first: property order, currency units, number formatting, defaults, and schema version. Do not hash arbitrary JSON strings and assume two different strings always represent two different intents.
 
-Khóa duy nhất trong cơ sở dữ liệu là hàng rào cuối chống hai request cùng thấy “chưa tồn tại”. Mẫu `SELECT` rồi ghi ở hai giao dịch rời rạc không cung cấp tính nguyên tử.
+A unique key in the database is the final barrier against two requests both seeing "does not exist yet." A `SELECT` followed by a write in two separate transactions does not provide atomicity.
 
-### 4.3. Chọn thời gian lưu khóa theo khả năng phát lại
+### 4.3. Choose key retention according to replay capability
 
-Giữ khóa ít nhất qua toàn bộ khoảng thời gian mà cùng ý định có thể quay lại: retry tự động, message được phát lại, phục hồi backup, đối soát và thao tác thủ công.
+Retain keys at least across the entire timeframe in which the same intent can return: automatic retries, replayed messages, backup restores, reconciliation, and manual operations.
 
-Nếu xóa khóa sau một ngày nhưng cho phát lại dữ liệu sau một tháng, lớp chống trùng đã mất tác dụng. Với ràng buộc như “mỗi tenant chỉ có một hóa đơn mang mã này”, nên giữ thêm unique constraint trên chính dữ liệu nghiệp vụ.
+If you purge keys after one day while replaying data after one month, the deduplication layer loses effect. For invariants such as "each tenant has only one invoice with this ID," keep a unique constraint on the business data itself as well.
 
-Hợp đồng của nhà cung cấp có thể có thời hạn và quy tắc riêng. Chẳng hạn Stripe API v1 cho phép loại khóa sau khi chúng tồn tại ít nhất 24 giờ và kiểm tra sự khớp nhau của tham số. Không suy ra mọi API thanh toán đều có cùng hành vi. [Nguồn: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+Provider contracts may have specific lifetimes and rules. For example, Stripe API v1 allows pruning keys after they have existed for at least 24 hours and checks parameter consistency. Do not assume every payment API behaves identically. [Source: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
 
-## 5. Fencing phải được thực thi ở nơi chấp nhận tác dụng phụ
+## 5. Fencing must be enforced where side effects are accepted
 
-### 5.1. Epoch biểu diễn một phiên quyền ghi
+### 5.1. Epoch represents a write-authority session
 
-Fencing token thường là một số thứ tự tăng dần, gọi là epoch:
+A fencing token is typically an incrementing sequence number called an epoch:
 
 ```text
-Phiên A: epoch = 41
-Phiên B: epoch = 42
+Session A: epoch = 41
+Session B: epoch = 42
 ```
 
-Sau khi hệ thống đích đã kích hoạt epoch 42, nó phải từ chối request mang epoch 41, kể cả A vẫn đang chạy.
+Once the target system has activated epoch 42, it must reject requests carrying epoch 41, even if A is still running.
 
-Hai kiểu kiểm tra thường gặp:
+Two common checking styles:
 
-- **Lưu token lớn nhất đã thấy:** từ chối token nhỏ hơn mốc đã lưu; token bằng mốc vẫn có thể hợp lệ cho nhiều lệnh cùng phiên.
-- **Kích hoạt một phiên hiện hành:** ghi epoch và holder hiện hành trước, sau đó chỉ nhận request khớp phiên đó.
+- **Store the highest token seen:** reject tokens lower than the stored watermark; tokens equal to the watermark remain valid for multiple commands in the same session.
+- **Activate a single current session:** record the current epoch and holder first, then accept only requests matching that session.
 
-Bài học dùng kiểu thứ hai. Bước kích hoạt phiên mới và giao dịch ghi nghiệp vụ cùng tranh chấp một hàng trong PostgreSQL, tạo ra thứ tự rõ ràng.
+This lesson uses the second style. The new-session activation step and business write transactions contend on the same row in PostgreSQL, establishing a clear ordering.
 
-Điểm cắt phải được nói chính xác: fencing chặn phiên cũ **sau khi bước kích hoạt phiên mới tại hệ thống đích đã commit**. Nó không quay ngược một tác dụng phụ đã được chấp nhận trước điểm cắt đó.
+The cutoff point must be stated precisely: fencing blocks the old session **after the new-session activation step has committed at the target system**. It does not retroactively undo a side effect accepted prior to that cutoff.
 
-### 5.2. Token phải có nguồn cấp có thẩm quyền
+### 5.2. Tokens must come from an authoritative source
 
-Một hệ thống cấp token đúng cần bảo đảm:
+A proper token-issuing system must ensure:
 
-1. Quyền ghi được cấp theo một thứ tự nhất quán cho từng phạm vi tài nguyên.
-2. Token gắn với đúng lần cấp quyền, không được tái sử dụng cho phiên khác.
-3. Phiên cũ không được tự xin một token mới để vượt qua hàng rào.
-4. Bên nhận xác minh token và holder dựa trên trạng thái đáng tin cậy.
-5. Khôi phục dữ liệu hoặc tạo lại tài nguyên không làm token cũ trở nên hợp lệ.
+1. Write authority is granted in a consistent order per resource scope.
+2. Tokens are bound to the exact grant and never reused for another session.
+3. An old session cannot obtain a new token on its own to bypass the fence.
+4. The receiver verifies token and holder against trustworthy state.
+5. Data restoration or resource recreation does not make old tokens valid again.
 
-Không thể sửa một callback bầu leader bằng cách thêm `SELECT nextval(...)` tùy ý rồi coi đó là giao thức fencing hoàn chỉnh. Callback cũ có thể bị trì hoãn, chạy sau callback mới và lấy số lớn hơn. Sequence chỉ cho thứ tự lấy số, chưa chứng minh thứ tự cấp leadership.
+You cannot patch a leader election callback by adding an arbitrary `SELECT nextval(...)` and treat it as a complete fencing protocol. An old callback can be delayed, run after a new callback, and draw a higher number. A sequence only orders draws; it does not prove leadership grant order.
 
-Có hai hướng thiết kế thực tế:
+There are two practical design approaches:
 
-- Dùng một coordinator có giao thức cấp quyền kèm token tăng dần và bảo đảm token gắn với lần cấp đó.
-- Đưa quyền ghi nghiệp vụ vào cơ sở dữ liệu hoặc một dịch vụ điều phối bền vững; Kubernetes election chọn Pod đề nghị chạy, còn authority này quyết định phiên nào thực sự được ghi.
+- Use a coordinator with a grant protocol issuing incrementing tokens bound to that grant.
+- Place business write authority inside the database or a durable coordination service; Kubernetes election picks the Pod proposing to run, while that authority decides which session is actually permitted to write.
 
-Nếu chọn hướng thứ hai, cần thừa nhận điểm quyết định quyền ghi nằm ở authority nghiệp vụ. Việc đọc Kubernetes Lease và cập nhật PostgreSQL không tự trở thành một giao dịch phân tán nguyên tử.
+If choosing the second approach, acknowledge that the write-authority decision point sits at the business authority. Reading a Kubernetes Lease and updating PostgreSQL does not automatically form an atomic distributed transaction.
 
-Ví dụ trong bài **giả định bước cấp và kích hoạt epoch do một coordinator đáng tin cậy thực hiện**. Các lệnh đổi epoch trong phần thực hành mô phỏng coordinator bằng một phiên quản trị; chúng không phải đoạn mã để mọi Pod tự chạy khi nhận sự kiện.
+The example in this lesson **assumes epoch issuance and activation are performed by a trusted coordinator**. The epoch-switching commands in the hands-on section simulate the coordinator via an administrative session; they are not snippets for every Pod to run on its own upon receiving an event.
 
-### 5.3. Những giá trị không nên tự biến thành fencing token
+### 5.3. Values you should not turn into fencing tokens on your own
 
-- Pod UID nhận diện Pod nhưng không biểu diễn thứ tự các phiên.
-- Đồng hồ máy và timestamp không phải bộ cấp quyền nhất quán.
-- `holderIdentity` nhận diện holder, không phải một epoch tăng dần.
-- `leaseTransitions` không tự bảo đảm vòng đời token khi Lease bị xóa rồi tạo lại.
-- `metadata.resourceVersion` là giá trị opaque theo hợp đồng Kubernetes; không parse thành số để xây giao thức fencing cho dữ liệu ngoài Kubernetes. [Nguồn: Kubernetes ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
+- Pod UID identifies a Pod but does not represent session ordering.
+- Machine clocks and timestamps are not a consistent authority issuer.
+- `holderIdentity` identifies a holder, not an incrementing epoch.
+- `leaseTransitions` does not guarantee token lifecycle across Lease deletion and recreation.
+- `metadata.resourceVersion` is an opaque value per Kubernetes' contract; do not parse it as a number to build a fencing protocol for data outside Kubernetes. [Source: Kubernetes ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
 
-Giá trị chỉ được mang qua header như `X-Fencing-Token` chưa tạo bảo vệ. Bên nhận phải kiểm tra và chấp nhận tác dụng phụ nguyên tử. Với nhiều hệ thống đích, cần biết hệ thống nào thực thi hàng rào nào.
+Passing a value merely in a header such as `X-Fencing-Token` creates no protection. The receiver must validate and accept the side effect atomically. With multiple target systems, identify which system enforces which fence.
 
-## 6. Ví dụ PostgreSQL: ghi hóa đơn và outbox trong một giao dịch
+## 6. PostgreSQL example: writing invoice and outbox in one transaction
 
-### 6.1. Phạm vi và giả định
+### 6.1. Scope and assumptions
 
-Ví dụ dùng PostgreSQL 17 trở lên, cú pháp tương thích PostgreSQL 17. Mỗi tenant có một scope `invoice:<tenant>`. Tất cả thao tác phát hành hóa đơn của tenant phải qua cùng đường ghi có kiểm tra fence.
+The example uses PostgreSQL 17+, with PostgreSQL 17-compatible syntax. Each tenant has a scope `invoice:<tenant>`. All invoice-issuance operations for the tenant must go through the same fence-checked write path.
 
-Đây là ví dụ có thể chạy trong cơ sở dữ liệu lab. Nó minh họa phần **thực thi** idempotency và fencing; phần cấp quyền production phải đáp ứng hợp đồng ở mục 5.
+This is a runnable example in a lab database. It illustrates the **enforcement** of idempotency and fencing; production authority issuance must satisfy the contract in section 5.
 
-Các bảng lưu dữ liệu:
+Data tables:
 
 ```sql
 CREATE TABLE billing_writer (
@@ -205,18 +205,18 @@ CREATE TABLE billing_outbox (
 );
 ```
 
-Hàng `billing_writer` không được tạo tự động trong đường xử lý request. Thiếu hàng, sai holder hoặc sai epoch đều phải dừng ghi.
+The `billing_writer` row must not be auto-created inside the request-processing path. A missing row, wrong holder, or wrong epoch must all halt the write.
 
-Trong lab, coordinator cấp phiên đầu tiên:
+In the lab, the coordinator grants the initial session:
 
 ```sql
 INSERT INTO billing_writer (scope, epoch, holder)
 VALUES ('invoice:tenant-42', 41, 'pod-a-session-1');
 ```
 
-### 6.2. Hàm ghi nguyên tử
+### 6.2. Atomic write function
 
-Hàm dưới đây tạo khóa từ định danh nghiệp vụ, so khớp nội dung khi retry, ghi hóa đơn và ghi sự kiện outbox. Nó không gọi HTTP.
+The function below builds the key from business identifiers, matches payload on retry, inserts the invoice, and inserts the outbox event. It makes no HTTP calls.
 
 ```sql
 CREATE OR REPLACE FUNCTION record_invoice(
@@ -310,17 +310,17 @@ END;
 $$;
 ```
 
-`RECORDED` nghĩa là ý định đã được ghi bền vững, chưa đồng nghĩa nhà cung cấp đã phát hành hóa đơn. Tên trạng thái cần phản ánh đúng ranh giới này.
+`RECORDED` means the intent was durably persisted, not yet that the provider has issued the invoice. Status names should reflect this boundary accurately.
 
-Khóa hàng `FOR UPDATE` giữ bước đổi epoch và bước ghi nghiệp vụ theo một thứ tự. PostgreSQL giữ khóa hàng đến khi giao dịch kết thúc. Không tách việc đọc fence sang một giao dịch khác rồi mới ghi hóa đơn. [Nguồn: PostgreSQL 17 — Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
+The `FOR UPDATE` row lock serializes epoch transitions and business writes. PostgreSQL holds the row lock until the transaction ends. Do not split fence reading into a separate transaction before writing the invoice. [Source: PostgreSQL 17 — Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
 
-Vì mọi request trong cùng scope đều khóa hàng fence trước, hai request đồng thời cho cùng tenant được xử lý tuần tự ở phần này. Primary key của hóa đơn và operation vẫn cần giữ để bảo vệ bất biến nghiệp vụ. Đổi scope thành từng partition có thể tăng thông lượng, nhưng phạm vi cấp token, phạm vi khóa và mọi đường ghi phải được thay đổi đồng bộ.
+Because every request in the same scope locks the fence row first, two concurrent requests for the same tenant are serialized at this point. Invoice and operation primary keys must still be kept to protect business invariants. Switching scope to per-partition can increase throughput, provided token issuance scope, lock scope, and every write path change in lockstep.
 
-Tất cả exception trong hàm phải làm giao dịch gọi thất bại. Không bắt lỗi rồi commit phần ghi trước đó. Với tenant có lưu lượng lớn, cần đo thời gian giữ khóa, giới hạn thời gian giao dịch và dùng thứ tự khóa nhất quán khi một thao tác đụng nhiều scope.
+Any exception inside the function must fail the calling transaction. Do not catch the error and commit earlier writes. For high-traffic tenants, measure lock hold times, bound transaction durations, and enforce consistent lock ordering when an operation touches multiple scopes.
 
-### 6.3. Kích hoạt phiên kế tiếp
+### 6.3. Activating the next session
 
-Giả sử coordinator đã cấp phiên 42 cho B. Phiên điều phối tin cậy thực hiện:
+Suppose the coordinator granted session 42 to B. A trusted coordination session runs:
 
 ```sql
 BEGIN;
@@ -331,25 +331,25 @@ WHERE scope = 'invoice:tenant-42'
   AND epoch = 41
   AND holder = 'pod-a-session-1';
 
--- Phải xác nhận đúng một hàng được cập nhật.
--- Nếu bằng 0: ROLLBACK và đọc lại trạng thái; không ép ghi đè.
+-- Must verify exactly one row was updated.
+-- If 0: ROLLBACK and re-read state; do not force overwrite.
 COMMIT;
 ```
 
-Ở production, API của coordinator phải kiểm tra số hàng cập nhật và commit trước khi cho B chạy. Chỉ coordinator được sửa epoch và holder; worker không được quyền tự nâng epoch hay lấy một token hiện tại rồi mạo nhận phiên mới.
+In production, the coordinator's API must check the updated row count and commit before allowing B to run. Only the coordinator may update epoch and holder; workers must never be permitted to bump their own epoch or read a current token and impersonate the new session.
 
-Hai trường hợp cạnh tranh có kết quả rõ ràng:
+Two contention cases have clear outcomes:
 
-- A đã khóa hàng trước: giao dịch ngắn của A có thể commit; bước kích hoạt B chờ và commit sau.
-- B kích hoạt và commit trước: A đọc phiên 42 rồi thất bại với `STALE_WRITER`.
+- A locked the row first: A's short transaction can commit; B's activation step waits and commits afterward.
+- B activated and committed first: A reads epoch 42 and fails with `STALE_WRITER`.
 
-Như vậy, giao dịch cũ đã được sắp trước điểm cắt có thể hoàn tất. Sau điểm cắt, giao dịch của phiên cũ không được chấp nhận. Không có cam kết rằng mọi câu lệnh của A dừng đúng thời điểm B được Kubernetes bầu.
+Thus, an old transaction ordered before the cutoff can finish. Past the cutoff, transactions from the old session are rejected. There is no promise that every statement from A stops at the exact instant B is elected by Kubernetes.
 
-Trong lab, cùng người học có thể dùng quyền quản trị để tạo bảng và đổi phiên. Trong production, đường ghi nên được đóng gói và phân quyền để không có tài khoản ứng dụng bỏ qua kiểm tra. Tham số `p_holder` là dữ liệu kiểm tra, không phải cơ chế xác thực caller.
+In the lab, the same learner may use administrative privileges to create tables and switch sessions. In production, the write path should be encapsulated and permissioned so no application account bypasses the check. The `p_holder` parameter is validation data, not caller authentication.
 
-### 6.4. Gọi từ Spring
+### 6.4. Calling from Spring
 
-Một Spring service có thể gọi hàm qua JDBC trong giao dịch:
+A Spring service can invoke the function via JDBC inside a transaction:
 
 ```java
 @Service
@@ -374,56 +374,56 @@ public class InvoiceWriter {
 }
 ```
 
-Ví dụ cần Spring JDBC, transaction manager và PostgreSQL driver được cấu hình. Các annotation và kiểu được import từ Spring và Java tương ứng. Gọi service qua Spring bean để cơ chế giao dịch có hiệu lực; không dựa vào self-invocation để mở giao dịch mới.
+The example requires configured Spring JDBC, transaction manager, and PostgreSQL driver. Annotations and types are imported from Spring and Java accordingly. Invoke the service through the Spring bean so transaction management applies; do not rely on self-invocation to start a new transaction.
 
-Một task đã tạo phải giữ **snapshot bất biến của phiên**: scope, epoch và holder. Nếu task của A đang chạy dở rồi đọc epoch mới từ biến toàn cục, nó có thể mang token của phiên mới cho công việc cũ. Khi cần tiếp tục công việc, phiên mới phải đọc lại dữ liệu bền vững và quyết định retry bằng cùng khóa nghiệp vụ.
+Each created task must hold an **immutable snapshot of the session**: scope, epoch, and holder. If an in-flight task from A reads a new epoch from a global variable, it might attach the new session's token to old work. When work needs to resume, the new session must re-read durable data and decide retries using the same business key.
 
-## 7. Tích hợp với vòng đời leader của Spring Cloud Kubernetes
+## 7. Integrating with Spring Cloud Kubernetes leader lifecycle
 
-Ở nhánh Spring Cloud Kubernetes 3.3 với cơ chế Fabric8 dựa trên ConfigMap, ứng dụng nhận `OnGrantedEvent` và `OnRevokedEvent`. Nhánh triển khai khác có thể dùng kiểu sự kiện và tài nguyên khóa khác; cần chọn đúng tài liệu theo dependency của dự án. [Nguồn: Spring Cloud Kubernetes 3.3 — Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+On the Spring Cloud Kubernetes 3.3 branch with the ConfigMap-based Fabric8 mechanism, the application receives `OnGrantedEvent` and `OnRevokedEvent`. Another implementation branch may use different event types and lock resources; select documentation matching the project's dependencies. [Source: Spring Cloud Kubernetes 3.3 — Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Luồng tích hợp ở mức thiết kế:
-
-```text
-Được cấp leadership
-  -> tạo generation cục bộ cho lần cấp này
-  -> đề nghị coordinator cấp/kích hoạt phiên ghi
-  -> xác nhận activation đã commit và generation chưa bị thu hồi
-  -> chạy scheduler bằng snapshot phiên đó
-
-Bị thu hồi leadership
-  -> đánh dấu generation cũ không còn hoạt động
-  -> dừng nhận công việc mới
-  -> hủy scheduler và yêu cầu task đang chạy dừng
-  -> giữ fencing và idempotency ở bên nhận làm hàng rào cuối
-```
-
-Đây là giả mã kiến trúc, không phải các API có sẵn của Spring Cloud Kubernetes. Đặc biệt, coordinator không được triển khai bằng callback gọi sequence tùy ý như đã cảnh báo ở mục 5.
-
-Nếu activation đang diễn ra mà revoke đến trước khi activation trả về, kết quả activation muộn không được tự khởi động lại scheduler của generation đã thu hồi. Nếu cần hoàn trả phiên đã cấp, chỉ thu hồi đúng epoch/holder đó; không xóa nhầm phiên kế tiếp.
-
-Hủy `Future`, interrupt thread hoặc đặt cờ dừng giúp giảm công việc thừa, nhưng không bảo đảm rollback HTTP request đã được hệ thống khác nhận. Shutdown nên có thời hạn; giao dịch và từng request cũng phải có timeout phù hợp.
-
-Nếu PostgreSQL không truy cập được hoặc coordinator không xác nhận được phiên, dừng phát tác dụng phụ mới. Không dùng token cache như lối bỏ qua kiểm tra. Lỗi tạm thời có thể retry theo chính sách, nhưng `STALE_WRITER` phải dừng phiên cũ và quay lại luồng điều phối.
-
-## 8. Outbox bảo vệ ý định, bên nhận bảo vệ tác dụng phụ
-
-### 8.1. Khoảng trống khi vừa ghi DB vừa gọi HTTP
-
-Hai thứ tự ngây thơ đều có cửa sổ lỗi:
+Integration flow at the design level:
 
 ```text
-Gọi nhà cung cấp thành công -> Pod chết -> chưa ghi DB
-Ghi DB thành công -> Pod chết -> chưa gọi nhà cung cấp
+Leadership granted
+  -> create local generation for this grant
+  -> request coordinator to issue/activate write session
+  -> confirm activation committed and generation has not been revoked
+  -> run scheduler using that session snapshot
+
+Leadership revoked
+  -> mark old generation inactive
+  -> stop accepting new work
+  -> cancel scheduler and request running tasks to stop
+  -> rely on receiver-side fencing and idempotency as final barrier
 ```
 
-Giữ giao dịch PostgreSQL mở trong lúc gọi HTTP không làm nhà cung cấp trở thành thành viên của giao dịch đó. Cách này còn kéo dài thời gian giữ khóa fence và cản handover.
+This is architectural pseudocode, not built-in Spring Cloud Kubernetes APIs. In particular, the coordinator must not be implemented with callbacks invoking an arbitrary sequence as warned in section 5.
 
-Trong ví dụ, hóa đơn, operation và outbox cùng commit. Một dispatcher đọc outbox để gửi đi sau. Dispatcher có thể là nhóm worker riêng; không nhất thiết cần leader nếu cơ chế claim và retry đã đúng.
+If activation is in progress and a revoke arrives before activation returns, the late activation result must not restart the scheduler for the revoked generation. If yielding an issued session is required, revoke only that exact epoch/holder; do not accidentally delete the next session.
 
-### 8.2. Dùng cùng khóa ở hệ thống đích
+Cancelling a `Future`, interrupting a thread, or setting a stop flag reduces wasted work, but does not guarantee rollback of an HTTP request already received by another system. Shutdown should have a deadline; transactions and individual requests must also have appropriate timeouts.
 
-Request minh họa cho một API có hỗ trợ khóa lũy đẳng:
+If PostgreSQL is unreachable or the coordinator cannot verify the session, stop emitting new side effects. Do not use a cached token as a way to bypass checks. Transient errors may retry per policy, but `STALE_WRITER` must stop the old session and return to the coordination flow.
+
+## 8. Outbox protects intent, receiver protects side effects
+
+### 8.1. The gap when combining DB writes and HTTP calls
+
+Both naive orderings have failure windows:
+
+```text
+Call provider succeeds -> Pod crashes -> DB not written yet
+DB write succeeds -> Pod crashes -> provider not called yet
+```
+
+Keeping a PostgreSQL transaction open during an HTTP call does not make the provider a participant in that transaction. That approach also prolongs fence lock hold times and impedes handover.
+
+In the example, invoice, operation, and outbox commit together. A dispatcher reads the outbox to send afterward. Dispatchers can be a separate worker pool; a leader is not necessarily needed if claiming and retry mechanisms are correct.
+
+### 8.2. Using the same key at the target system
+
+Illustrative request for an API supporting idempotency keys:
 
 ```http
 POST /invoices
@@ -433,40 +433,40 @@ Content-Type: application/json
 {"tenantId":"tenant-42","invoiceId":"INV-001","amount":125000,"currency":"VND"}
 ```
 
-Tên endpoint và header trong ví dụ là hợp đồng giả định. Chỉ áp dụng khi API đích thực sự hỗ trợ và có tài liệu rõ ràng.
+Endpoint name and header in the example are a hypothetical contract. Apply only when the target API truly supports them and provides clear documentation.
 
-Luồng dispatcher cần xử lý ít nhất:
+The dispatcher flow must handle at least:
 
-1. Claim bản ghi bằng cơ chế nguyên tử, có thời hạn hoặc khả năng phục hồi khi worker chết.
-2. Gửi payload đã lưu, giữ nguyên `event_id` và khóa nghiệp vụ qua mọi lần thử.
-3. Thành công được xác nhận: đánh dấu `SENT`.
-4. Timeout sau khi gửi: coi kết quả có thể đã xảy ra; lưu trạng thái cần kiểm tra hoặc retry theo hợp đồng idempotency.
-5. Worker chết sau khi đích thành công nhưng trước khi lưu `SENT`: lần xử lý sau vẫn dùng cùng khóa.
+1. Claim records via an atomic mechanism, with a lease timeout or recovery capability when a worker dies.
+2. Send the stored payload, keeping `event_id` and business key identical across all attempts.
+3. Confirmed success: mark `SENT`.
+4. Timeout after sending: treat the outcome as potentially having occurred; persist a status requiring verification or retry per the idempotency contract.
+5. Worker dies after target succeeded but before saving `SENT`: subsequent attempt still uses the same key.
 
-Các trạng thái `SENDING` và `UNKNOWN` trong schema giúp biểu diễn vòng đời, nhưng chỉ thêm cột trạng thái chưa tạo được cơ chế claim an toàn. Cần thiết kế riêng owner của lần claim, thời hạn claim và cập nhật có điều kiện để lần xử lý cũ không ghi đè kết quả của lần mới.
+The `SENDING` and `UNKNOWN` statuses in the schema represent lifecycle states, yet merely adding a status column does not create a safe claiming mechanism. Design claim ownership, claim lease duration, and conditional updates separately so an old attempt cannot overwrite a newer attempt's outcome.
 
-Nếu bên nhận là dịch vụ nội bộ, có thể lưu inbox với unique key trên `event_id`, và commit inbox cùng thay đổi nghiệp vụ. Cờ “đã nhận message” trong RAM không sống qua restart.
+If the receiver is an internal service, store an inbox with a unique key on `event_id` and commit the inbox alongside business changes. An in-RAM "message received" flag does not survive restarts.
 
-### 8.3. Khi cần fencing cho HTTP
+### 8.3. When fencing is needed for HTTP
 
-Idempotency ở nhà cung cấp ngăn phát hành trùng cùng hóa đơn; nó không tự chặn một hóa đơn khác do leader cũ tạo.
+Idempotency at the provider prevents issuing the same invoice twice; it does not block a different invoice created by an old leader.
 
-Có hai cách đặt ranh giới:
+There are two ways to place the boundary:
 
-- Mọi ý định được chấp nhận qua giao dịch fenced trong DB; dispatcher chỉ phát những ý định đã commit. Khi ấy một ý định hợp lệ trước handover có thể được gửi sau handover.
-- API đích cũng kiểm tra phiên hoặc version nguyên tử nếu nghiệp vụ yêu cầu từ chối lệnh cũ tại chính thời điểm thực hiện ở đích.
+- All intents are accepted via a fenced transaction in the DB; the dispatcher sends only committed intents. A valid intent from before handover may then still be sent after handover.
+- The target API also checks session or version atomically if business rules require rejecting stale commands at the exact moment of execution at the target.
 
-Không gửi epoch của producer cũ rồi mặc định mọi outbox cũ đều phải hủy. Một outbox đã commit có thể là công việc hợp lệ cần hoàn tất. Nếu nghiệp vụ thật sự muốn thu hồi ý định cũ, phải có trạng thái hủy/version và quy tắc kiểm tra ở nơi thực hiện.
+Do not pass the old producer's epoch and assume every old outbox entry must be cancelled. A committed outbox row may be valid work that should finish. If business rules genuinely require revoking old intents, there must be a cancellation/version state and validation rules at the execution point.
 
-Khi nhà cung cấp không hỗ trợ idempotency hoặc truy vấn theo mã tham chiếu, không thể kết luận timeout là thất bại và gửi lại vô điều kiện. Đưa vào trạng thái chưa xác định, đối soát, hoặc can thiệp theo quy trình nghiệp vụ. Fencing tại DB không thu hồi được tác dụng phụ đã xảy ra ở nhà cung cấp.
+When a provider does not support idempotency or lookup by reference ID, you cannot conclude a timeout means failure and resend unconditionally. Place it in an indeterminate state, reconcile, or intervene via business procedures. DB-level fencing cannot undo side effects that have already occurred at the provider.
 
-## 9. Thực hành lỗi và kết quả cần quan sát
+## 9. Hands-on fault tests and expected observations
 
-Các thao tác dưới đây dành cho cơ sở dữ liệu lab đã tạo schema và hàm ở mục 6. Mỗi trường hợp lỗi nên chạy trong giao dịch riêng; sau exception, rollback trước khi chạy trường hợp tiếp theo.
+The operations below are for the lab database where the schema and function from section 6 were created. Each error case should run in its own transaction; after an exception, roll back before running the next case.
 
-### 9.1. Gửi lại cùng một ý định
+### 9.1. Resending the same intent
 
-Trong phiên A, gọi hai lần cùng lệnh:
+In session A, call the same command twice:
 
 ```sql
 SELECT record_invoice(
@@ -486,32 +486,32 @@ SELECT count(*) FROM billing_outbox
 WHERE event_id = 'issue-invoice:v1:tenant-42:INV-001';
 ```
 
-Kỳ vọng: hai lời gọi trả cùng kết quả, mỗi truy vấn đếm trả `1`. Nếu cùng khóa nhưng đổi số tiền thành `126000`, phải nhận `IDEMPOTENCY_CONFLICT` và không có thêm hóa đơn hay outbox.
+Expected: both calls return the same result, and each count query returns `1`. With the same key but changing the amount to `126000`, it must raise `IDEMPOTENCY_CONFLICT` with no extra invoice or outbox row.
 
-### 9.2. Leader cũ gửi lệnh mới
+### 9.2. Old leader sends a new command
 
-Chạy bước kích hoạt epoch 42 ở mục 6.3, rồi thử:
+Run the epoch 42 activation step from section 6.3, then test:
 
 ```sql
--- A đã cũ, kể cả đây là một invoice hoàn toàn mới.
+-- A is stale, even if this is a brand-new invoice.
 SELECT record_invoice(
     41, 'pod-a-session-1',
     'tenant-42', 'INV-002', 200000, 'VND'
 );
--- Kỳ vọng: STALE_WRITER.
+-- Expected: STALE_WRITER.
 
 SELECT record_invoice(
     42, 'pod-b-session-1',
     'tenant-42', 'INV-002', 200000, 'VND'
 );
--- Kỳ vọng: RECORDED.
+-- Expected: RECORDED.
 ```
 
-B có thể retry `INV-001` với cùng payload để nhận kết quả A đã commit. A dùng epoch 41 retry `INV-001` vẫn bị từ chối vì hàm kiểm tra fence trước. Đó là lựa chọn giao thức ở đây: chỉ phiên hợp lệ được gọi đường ghi; nếu cần tra cứu kết quả cũ, cung cấp API đọc riêng có xác thực.
+B can retry `INV-001` with the same payload to receive the result A committed. A retrying `INV-001` with epoch 41 is still rejected because the function checks the fence first. That is the protocol choice here: only valid sessions may call the write path; if old results need querying, provide a separate authenticated read API.
 
-### 9.3. Quan sát cạnh tranh bằng hai phiên DB
+### 9.3. Observing contention with two DB sessions
 
-Ở phiên thứ nhất, dùng phiên B đang hợp lệ:
+In the first session, using active valid session B:
 
 ```sql
 BEGIN;
@@ -519,10 +519,10 @@ SELECT record_invoice(
     42, 'pod-b-session-1',
     'tenant-42', 'INV-003', 300000, 'VND'
 );
--- Tạm thời chưa COMMIT.
+-- Do not COMMIT yet.
 ```
 
-Ở phiên thứ hai, mô phỏng coordinator kích hoạt phiên 43:
+In the second session, simulate the coordinator activating session 43:
 
 ```sql
 BEGIN;
@@ -531,55 +531,55 @@ SET epoch = 43, holder = 'pod-c-session-1'
 WHERE scope = 'invoice:tenant-42'
   AND epoch = 42
   AND holder = 'pod-b-session-1';
--- Câu UPDATE chờ phiên thứ nhất kết thúc.
+-- This UPDATE waits for the first session to finish.
 ```
 
-Commit phiên thứ nhất, kiểm tra phiên thứ hai cập nhật đúng một hàng rồi commit. Sau đó lệnh ghi mới từ epoch 42 phải thất bại. Thí nghiệm cho thấy điểm cắt nằm ở giao dịch activation, không nằm ở một cờ leader trong JVM.
+Commit the first session, verify the second session updates exactly one row, and then commit. Afterward, new write commands from epoch 42 must fail. The experiment shows the cutoff sits at the activation transaction, not in a JVM leader flag.
 
-### 9.4. Những lỗi cần đưa vào kiểm thử hệ thống
+### 9.4. Faults to include in system testing
 
-| Kịch bản | Bất biến cần kiểm tra |
+| Scenario | Invariant to verify |
 | --- | --- |
-| Dừng Pod sau commit nhưng trước khi trả response | Retry không tạo thêm hóa đơn hoặc outbox |
-| Hai request cùng khóa chạy đồng thời | Chỉ một kết quả nghiệp vụ được tạo |
-| Thu hồi leadership trong lúc task đang chờ | Task cũ không mượn token mới; bên nhận chặn sau activation |
-| Mất API server nhưng DB vẫn hoạt động | Phiên cũ không ghi qua được fence đã chuyển |
-| Dispatcher chết sau khi đích nhận request | Phát lại dùng cùng khóa; không tự kết luận tác dụng phụ chưa xảy ra |
-| Khôi phục DB hoặc xóa/tạo lại tài nguyên election | Không hồi sinh token cũ; có quy trình vô hiệu hóa worker và request cũ |
-| Hết thời gian lưu khóa của nhà cung cấp | Đối soát trước khi phát lại ngoài thời hạn bảo vệ |
+| Stop Pod after commit but before returning response | Retry creates no extra invoice or outbox row |
+| Two requests with same key run concurrently | Only one business outcome is created |
+| Leadership revoked while task is waiting | Old task does not borrow new token; receiver blocks past activation |
+| API server lost while DB remains reachable | Old session cannot write past the switched fence |
+| Dispatcher dies after target receives request | Redelivery uses same key; do not assume side effect did not happen |
+| DB restore or election resource delete/recreate | Old tokens are not resurrected; procedure exists to invalidate old workers and requests |
+| Provider key retention window expires | Reconcile before replaying outside protection window |
 
-Không chỉ kiểm tra log “B đã thành leader”. Bằng chứng quan trọng là số bản ghi, kết quả bên nhận, thao tác bị từ chối và việc phục hồi từ trạng thái chưa xác định.
+Do not just check the log "B became leader." Key evidence consists of record counts, receiver outcomes, rejected operations, and recovery from indeterminate states.
 
-## 10. Vận hành cùng ConfigMap, Secret, RBAC và health
+## 10. Operating alongside ConfigMap, Secret, RBAC, and health
 
-Cấu hình retry, kích thước batch và timeout có thể đến từ ConfigMap; thông tin kết nối có thể đến từ Secret. Khi dùng Configuration Watcher hoặc cơ chế refresh, không reset epoch bền vững và không sinh lại khóa idempotency của các ý định đã tồn tại.
+Retry config, batch sizes, and timeouts can come from ConfigMaps; connection credentials can come from Secrets. When using Configuration Watcher or refresh mechanisms, do not reset durable epochs and do not regenerate idempotency keys for existing intents.
 
-RBAC cho phép ứng dụng truy cập tài nguyên election cần thiết; nó không thay thế quyền ghi ở PostgreSQL hay xác thực tới API đích. Chọn quyền theo đúng implementation dùng ConfigMap hay Lease, namespace và phạm vi tài nguyên. Tài khoản cập nhật fence, tài khoản ghi nghiệp vụ và dispatcher cần được phân quyền phù hợp với vai trò thực tế.
+RBAC allows the application to access required election resources; it does not replace PostgreSQL write permissions or authentication to the target API. Choose permissions matching the ConfigMap or Lease implementation, namespace, and resource scope. Accounts updating fences, accounts writing business data, and dispatchers need permissions matching their actual roles.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Số lần đổi leader và thời gian từ election tới activation.
-- Số request bị từ chối vì stale writer.
-- Số lần dùng lại kết quả idempotency và xung đột payload.
-- Thời gian chờ hàng fence, timeout giao dịch và deadlock.
-- Độ trễ outbox, số ý định chưa xác định và thời gian đối soát.
+- Leader switch count and latency from election to activation.
+- Requests rejected due to stale writer.
+- Idempotency cache hits and payload conflicts.
+- Fence row wait times, transaction timeouts, and deadlocks.
+- Outbox lag, indeterminate intent count, and reconciliation time.
 
-Log có thể mang scope, epoch, định danh phiên và operation key để điều tra. Tránh gắn invoice ID hay operation key vào nhãn metric có số lượng giá trị không giới hạn. Không ghi Secret, thông tin xác thực hoặc payload nhạy cảm vào log.
+Logs can carry scope, epoch, session ID, and operation key for investigation. Avoid placing invoice IDs or operation keys in metric labels with unbounded cardinality. Do not log Secrets, credentials, or sensitive payloads.
 
-Follower vẫn có thể khỏe và phục vụ HTTP. Không đánh liveness thất bại chỉ vì một Pod chưa phải leader; điều đó có thể tạo vòng restart vô ích. Readiness quyết định khả năng nhận traffic theo vai trò phục vụ, không chứng minh một task nền được quyền ghi. Một endpoint báo “leader=true” cũng không thay cho kết quả kiểm tra fence tại đích.
+Followers can still be healthy and serve HTTP. Do not fail liveness merely because a Pod is not yet leader; that can cause pointless restart loops. Readiness reflects ability to receive traffic for serving roles, not proof that a background task is permitted to write. An endpoint reporting "leader=true" also does not substitute for fence verification at the target.
 
-Chỉ bật những tính năng Spring Cloud Kubernetes thật sự cần. Nếu bài toán được giải bằng hàng đợi và consumer có idempotency, có thể không cần leader cho dispatcher. Nếu dịch vụ gọi nhau qua Kubernetes Service DNS, việc thêm DiscoveryClient hoặc Spring Cloud LoadBalancer không tạo thêm bảo đảm chống trùng cho thao tác ghi.
+Enable only the Spring Cloud Kubernetes features truly needed. If the problem is solved with a queue and idempotent consumers, a leader may not be needed for dispatchers. If services call each other via Kubernetes Service DNS, adding `DiscoveryClient` or Spring Cloud LoadBalancer adds no deduplication guarantees for write operations.
 
-## 11. Tiêu chí đánh giá một thiết kế hoàn chỉnh
+## 11. Criteria for evaluating a complete design
 
-Trước khi dùng cho tác dụng phụ quan trọng, cần trả lời được:
+Before using for critical side effects, you must be able to answer:
 
-1. Ý định nghiệp vụ được định danh thế nào và có giữ nguyên qua đổi Pod, retry, replay không?
-2. Thành phần nào cấp epoch, tại sao callback cũ không thể lấy quyền mới?
-3. Bên nhận kiểm tra quyền và ghi tác dụng phụ trong cùng ranh giới nguyên tử ở đâu?
-4. Điểm cắt chuyển phiên nằm ở bước commit nào?
-5. Nếu request đã đến nhà cung cấp nhưng response mất, hệ thống phục hồi thế nào?
-6. Hết thời hạn idempotency hoặc khôi phục backup có làm mất bảo đảm không?
-7. Đường ghi nào có thể bỏ qua fence, unique constraint hoặc inbox?
+1. How is business intent identified, and does it stay unchanged across Pod changes, retries, and replays?
+2. Which component issues epochs, and why can an old callback not acquire new authority?
+3. Where does the receiver validate authority and record the side effect within the same atomic boundary?
+4. At which commit step does the session-handoff cutoff sit?
+5. If a request reached the provider but the response was lost, how does the system recover?
+6. Does idempotency expiration or backup restoration break guarantees?
+7. Which write path could bypass the fence, unique constraint, or inbox?
 
-Đích đến là một hệ thống có thứ tự cấp quyền rõ ràng, nhận diện được cùng ý định nghiệp vụ và phục hồi được sau kết quả chưa xác định. Bầu leader giảm số bên điều phối; idempotency, fencing và giao dịch mới bảo vệ các thay đổi mà người dùng thực sự quan tâm.
+The goal is a system with clear authority ordering, consistent recognition of the same business intent, and recoverability from indeterminate outcomes. Leader election reduces the number of coordinators; idempotency, fencing, and transactions are what protect the changes users actually care about.

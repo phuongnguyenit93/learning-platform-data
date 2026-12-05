@@ -1,48 +1,48 @@
-# Default exchange và định tuyến theo tên queue
+# Default Exchange and Routing by Queue Name
 
-## 1. Vấn đề: gửi đến queue mà không khai báo exchange riêng
+## 1. Problem: sending to a queue without declaring a custom exchange
 
-Trong một ứng dụng sử dụng **Spring AMQP** và RabbitMQ, producer thường gửi thông điệp thông qua `RabbitTemplate`, RabbitMQ dùng **exchange** và **binding** để quyết định queue đích, sau đó consumer xử lý bằng `@RabbitListener`. Với bài toán đơn giản, chẳng hạn một producer cần đưa lệnh xử lý hóa đơn vào đúng queue `billing.invoice.q`, có thể sử dụng **default exchange** thay vì phải tự tạo một direct exchange và binding.
+In an application using **Spring AMQP** and RabbitMQ, producers normally send messages through `RabbitTemplate`, RabbitMQ uses **exchanges** and **bindings** to determine destination queues, and consumers process messages via `@RabbitListener`. For simple cases—such as a producer needing to send an invoice-processing command straight into `billing.invoice.q`—you can use the **default exchange** instead of declaring a custom direct exchange and binding.
 
-Default exchange cho phép gửi thông điệp theo **tên queue**:
+The default exchange lets you send messages by **queue name**:
 
 ~~~java
 rabbitTemplate.convertAndSend("billing.invoice.q", "INV-1001");
 ~~~
 
-Trong cấu hình `RabbitTemplate` mặc định, câu lệnh trên publish vào exchange có tên rỗng (`""`), với **routing key là `billing.invoice.q`**. RabbitMQ chuyển thông điệp vào queue cùng tên nếu queue ấy đang tồn tại.
+Under the default `RabbitTemplate` configuration, that statement publishes to the exchange with an empty name (`""`), using **`billing.invoice.q` as the routing key**. RabbitMQ routes the message into the queue of that name if the queue exists.
 
-Điều này hữu ích khi bắt đầu học định tuyến, khi cần gửi trực tiếp vào một queue công việc đã biết, hoặc khi sử dụng một số cơ chế request/reply. Tuy nhiên, nó cũng tạo quan hệ phụ thuộc trực tiếp giữa producer và **tên queue**; khi một sự kiện phải phân phối cho nhiều nhóm consumer hoặc cần định tuyến linh hoạt, exchange do ứng dụng quản lý thường phù hợp hơn.
+This is convenient when starting to learn routing, when sending directly to a known work queue, or when implementing certain request/reply patterns. However, it creates a direct coupling between the producer and the **queue name**; when an event must reach multiple consumer groups or requires flexible routing, an application-managed exchange is usually a better fit.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích default exchange là gì, vì sao tên exchange rỗng và binding nào xuất hiện tự động.
-2. Dùng đúng overload `RabbitTemplate.convertAndSend(...)` để định tuyến theo tên queue.
-3. Phân biệt kết quả **publish**, **định tuyến thành công** và **consumer đã xử lý/ack**.
-4. Phát hiện lỗi queue không tồn tại bằng mandatory returns; hiểu vai trò của publisher confirms.
-5. Quyết định lúc nào dùng default exchange và lúc nào chuyển sang direct, topic hoặc fanout exchange.
+1. Explain what the default exchange is, why its exchange name is empty, and what binding appears automatically.
+2. Choose the right `RabbitTemplate.convertAndSend(...)` overload to route by queue name.
+3. Distinguish between **publish**, **successful routing**, and **consumer processing/ACK**.
+4. Detect missing queues with mandatory returns, and understand the role of publisher confirms.
+5. Decide when to use the default exchange and when to switch to a direct, topic, or fanout exchange.
 
-## 2. Default exchange thực chất là gì?
+## 2. What is the default exchange really?
 
-RabbitMQ cung cấp sẵn một **direct exchange mặc định** cho mỗi virtual host. Trong giao thức AMQP 0-9-1, exchange này có **tên là chuỗi rỗng `""`**; một số giao diện quản trị và API có thể hiển thị nó dưới tên **`amq.default`**.
+RabbitMQ provides a built-in **default direct exchange** for every virtual host. In the AMQP 0-9-1 protocol, this exchange has **an empty string name `""`**; some management UIs and APIs may display it as **`amq.default`**.
 
-Không cần khai báo exchange này bằng Spring hoặc qua RabbitMQ Management UI. RabbitMQ tự cung cấp nó như một phần hạ tầng định tuyến của virtual host.
+You do not need to declare this exchange in Spring or via the RabbitMQ Management UI. RabbitMQ provides it automatically as part of the virtual host's routing infrastructure.
 
-### 2.1. Binding ngầm theo tên queue
+### 2.1. Implicit binding by queue name
 
-Khi RabbitMQ tạo một queue, broker **tự động thiết lập một binding ngầm** từ default exchange đến queue đó với **routing key đúng bằng tên queue**. Ví dụ:
+When RabbitMQ creates a queue, the broker **automatically sets up an implicit binding** from the default exchange to that queue with a **routing key equal to the queue name**. For example:
 
 ~~~text
 Virtual host: /
 
 Queue: billing.invoice.q
     ^ 
-    | binding ngầm có routing key = "billing.invoice.q"
+    | implicit binding with routing key = "billing.invoice.q"
     |
 Default exchange: ""
 ~~~
 
-Nếu producer publish với:
+If a producer publishes with:
 
 ~~~text
 exchange   = ""
@@ -50,24 +50,24 @@ routingKey = "billing.invoice.q"
 body       = "INV-1001"
 ~~~
 
-RabbitMQ sẽ định tuyến thông điệp vào `billing.invoice.q`, miễn là queue ấy đang tồn tại và producer có quyền publish tương ứng.
+RabbitMQ routes the message into `billing.invoice.q`, provided that queue exists and the producer has permission to publish.
 
-**Không tạo `Binding` riêng tới default exchange:** binding nói trên được RabbitMQ duy trì tự động theo vòng đời queue. Default exchange không dùng như exchange do ứng dụng tự quản lý binding bằng các lệnh bind/unbind. Khi ứng dụng cần mapping routing key tùy ý, hãy khai báo exchange và binding riêng.
+**Do not create an explicit `Binding` to the default exchange:** the binding above is maintained automatically by RabbitMQ throughout the queue's lifecycle. The default exchange is not used like an application-managed exchange where you manually issue bind/unbind commands. Whenever your application needs custom routing key mappings, declare your own exchange and bindings.
 
-### 2.2. Những điểm phải phân biệt
+### 2.2. Distinctions you must make
 
-| Khái niệm | Điều cần hiểu |
+| Concept | What to understand |
 | --- | --- |
-| **Default exchange** | Direct exchange có tên `""`; RabbitMQ tạo sẵn. |
-| **Queue mặc định** | RabbitMQ **không** tạo một queue toàn cục để nhận mọi thông điệp gửi vào default exchange. Queue đích phải thực sự tồn tại. |
-| **Routing key** | Là chuỗi do producer cung cấp; với default exchange, nó phải trùng **chính xác tên queue**. |
-| **Binding ngầm** | RabbitMQ tự nối mỗi queue với default exchange theo tên queue; không cần bean `Binding`. |
-| **`RabbitTemplate` mặc định** | Thường publish đến exchange `""` nếu chưa cấu hình một default exchange khác cho template. |
-| **`@RabbitListener`** | Tiêu thụ từ **queue**; không nhận message trực tiếp từ exchange. |
+| **Default exchange** | Direct exchange named `""`; pre-declared by RabbitMQ. |
+| **Default queue** | RabbitMQ does **not** create a global catch-all queue for messages sent to the default exchange. The target queue must actually exist. |
+| **Routing key** | String provided by the producer; for the default exchange, it must match **the exact queue name**. |
+| **Implicit binding** | RabbitMQ automatically binds every queue to the default exchange using the queue name; no `Binding` bean is needed. |
+| **Default `RabbitTemplate`** | Typically publishes to exchange `""` unless another default exchange has been configured on the template. |
+| **`@RabbitListener`** | Consumes from a **queue**; it does not receive messages directly from an exchange. |
 
-Default exchange vẫn tuân theo ranh giới **virtual host**: queue `billing.invoice.q` trong vhost `/billing` không phải queue `billing.invoice.q` trong vhost `/`. Producer và consumer phải kết nối đúng vhost.
+The default exchange still respects **virtual host** boundaries: a queue `billing.invoice.q` in vhost `/billing` is not the queue `billing.invoice.q` in vhost `/`. Producer and consumer must connect to the same vhost.
 
-## 3. Luồng định tuyến khi dùng tên queue
+## 3. Routing flow when using queue names
 
 ~~~mermaid
 sequenceDiagram
@@ -77,47 +77,47 @@ sequenceDiagram
     participant Q as Queue billing.invoice.q
     participant C as @RabbitListener
     P->>X: basic.publish routingKey="billing.invoice.q"
-    Note over X,Q: Binding ngầm: key = tên queue
+    Note over X,Q: Implicit binding: key = queue name
     X->>Q: Enqueue message
-    opt Publisher confirms được bật
-        X-->>P: Broker xác nhận publish
+    opt Publisher confirms enabled
+        X-->>P: Broker confirms publish
     end
-    Q->>C: Giao message
-    C->>C: Xử lý nghiệp vụ
-    C-->>Q: Consumer acknowledgment sau xử lý
+    Q->>C: Deliver message
+    C->>C: Process business logic
+    C-->>Q: Consumer acknowledgment after processing
 ~~~
 
-Diễn giải từng giai đoạn:
+Step-by-step walkthrough:
 
-1. Producer tạo payload, ví dụ mã hóa đơn `INV-1001`.
-2. `RabbitTemplate` publish với exchange `""` và routing key `billing.invoice.q`.
-3. Broker tra binding ngầm của default exchange; thấy queue trùng tên và đưa thông điệp vào queue.
-4. RabbitMQ giao message cho một consumer của queue khi có điều kiện giao nhận phù hợp. Nếu chưa có consumer, message có thể nằm ở trạng thái **ready**.
-5. Listener xử lý và gửi xác nhận theo cơ chế acknowledgment của container. Trong chế độ `AUTO` của Spring listener container, container gửi ack sau khi method thành công.
+1. The producer builds a payload, such as invoice ID `INV-1001`.
+2. `RabbitTemplate` publishes to exchange `""` with routing key `billing.invoice.q`.
+3. The broker checks the default exchange's implicit bindings, finds the queue with the matching name, and enqueues the message.
+4. RabbitMQ delivers the message to a consumer on that queue when delivery conditions allow. If no consumer is attached yet, the message can sit in the **ready** state.
+5. The listener processes the message and sends an acknowledgment according to the container's acknowledgment mode. In Spring listener container's `AUTO` mode, the container sends the ACK after the method returns normally.
 
-Sơ đồ minh họa đường thành công. Nếu queue không tồn tại, **không có binding đích** để định tuyến; nếu listener xử lý thất bại, thông điệp có thể bị reject, requeue hoặc dead-letter theo cấu hình. Producer nhận publisher confirm **không chứng minh** listener đã hoàn tất.
+The diagram illustrates the happy path. If the queue does not exist, there is **no target binding** to route to; if the listener fails, the message may be rejected, requeued, or dead-lettered according to configuration. Receiving a publisher confirm **does not prove** the listener finished processing.
 
-### 3.1. Routing key được so khớp như thế nào?
+### 3.1. How is the routing key matched?
 
-Default exchange thực hiện định tuyến trực tiếp theo tên queue, **không dùng wildcard**:
+The default exchange routes directly by queue name, **without wildcards**:
 
-| Queue đã tồn tại | Routing key gửi tới default exchange | Kết quả |
+| Existing queue | Routing key sent to default exchange | Result |
 | --- | --- | --- |
-| `billing.invoice.q` | `billing.invoice.q` | Định tuyến vào queue. |
-| `billing.invoice.q` | `billing.*.q` | Không khớp theo wildcard; không định tuyến vào queue trên. |
-| `billing.invoice.q` | `Billing.invoice.q` | Không khớp do khác chữ hoa/chữ thường. |
-| `billing.invoice.q` | `billing.invoice` | Không khớp; đây là tên khác. |
-| `billing.invoice.q` và `audit.events.q` | `audit.events.q` | Định tuyến vào `audit.events.q`. |
+| `billing.invoice.q` | `billing.invoice.q` | Routed into the queue. |
+| `billing.invoice.q` | `billing.*.q` | No wildcard matching; not routed to that queue. |
+| `billing.invoice.q` | `Billing.invoice.q` | No match due to letter casing difference. |
+| `billing.invoice.q` | `billing.invoice` | No match; different name. |
+| `billing.invoice.q` and `audit.events.q` | `audit.events.q` | Routed into `audit.events.q`. |
 
-Một publish vào default exchange với một routing key là tên queue cụ thể **không tự trở thành broadcast** đến các queue khác. Nếu muốn cùng một sự kiện đến cả queue xử lý hóa đơn lẫn queue ghi audit, dùng exchange có các binding thích hợp.
+Publishing to the default exchange with a specific queue name as the routing key **never broadcasts** to other queues. If you want the same event to reach both an invoice queue and an audit queue, use an exchange with appropriate bindings.
 
-## 4. Triển khai bằng Spring Boot và Spring AMQP
+## 4. Implementing with Spring Boot and Spring AMQP
 
-Ví dụ sử dụng API quen thuộc của **RabbitMQ AMQP 0-9-1**: `RabbitTemplate`, `Queue` và `@RabbitListener`. Với Spring Boot 3.x, dependency thông dụng là `spring-boot-starter-amqp`; khi sử dụng dòng Boot khác, chọn starter RabbitMQ 0-9-1 theo tài liệu tương ứng với phiên bản dự án.
+This example uses standard **RabbitMQ AMQP 0-9-1** APIs: `RabbitTemplate`, `Queue`, and `@RabbitListener`. With Spring Boot 3.x, the standard dependency is `spring-boot-starter-amqp`; if using another Boot generation, choose the RabbitMQ 0-9-1 starter documented for your project version.
 
-### 4.1. Dependency và kết nối
+### 4.1. Dependency and connection
 
-Với Gradle và Spring Boot 3.x:
+With Gradle and Spring Boot 3.x:
 
 ~~~groovy
 dependencies {
@@ -125,7 +125,7 @@ dependencies {
 }
 ~~~
 
-Trong `application.yml`:
+In `application.yml`:
 
 ~~~yaml
 spring:
@@ -137,9 +137,9 @@ spring:
     virtual-host: /
 ~~~
 
-Đây là cấu hình phục vụ thí nghiệm với RabbitMQ cục bộ; tài khoản `guest` mặc định thường chỉ cho kết nối từ loopback. Khi triển khai thực tế, dùng tài khoản/vhost/permission riêng và bảo vệ thông tin xác thực bằng cơ chế quản lý secret.
+This configuration is for local experiments with RabbitMQ; the default `guest` account usually allows loopback connections only. In real deployments, use dedicated accounts/vhosts/permissions and protect credentials with a secret management mechanism.
 
-### 4.2. Chỉ khai báo queue, không khai báo exchange hay binding
+### 4.2. Declare only the queue, no exchange or binding
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -158,16 +158,16 @@ public class InvoiceQueueConfiguration {
 }
 ~~~
 
-`QueueBuilder.durable(...)` tạo bean queue với `durable=true`, `exclusive=false` và `autoDelete=false`; queue không bị xóa chỉ vì listener tạm dừng. Trong cấu hình Spring Boot phù hợp, `RabbitAdmin` sẽ khai báo bean `Queue` này với RabbitMQ khi kết nối. **Binding ngầm đến default exchange do RabbitMQ tạo ra**, nên không cần:
+`QueueBuilder.durable(...)` creates a queue bean with `durable=true`, `exclusive=false`, and `autoDelete=false`; the queue is not deleted just because listeners pause. In a properly configured Spring Boot setup, `RabbitAdmin` declares this `Queue` bean on RabbitMQ when connecting. **The implicit binding to the default exchange is created by RabbitMQ**, so you do not need:
 
 ~~~java
-// KHÔNG CẦN làm điều này cho default exchange:
+// NOT NEEDED for the default exchange:
 // @Bean Binding bindingToDefaultExchange() { ... }
 ~~~
 
-Để bảo đảm queue tồn tại trước khi gửi, hãy kiểm tra cấu hình admin/permissions và kết quả khai báo. Nếu queue chưa được tạo mà producer gửi trước, việc đặt routing key đúng tên **không tự sinh queue**.
+To ensure the queue exists before sending, verify admin/permission settings and declaration results. If the queue has not been created yet when the producer sends, passing the queue name as the routing key **will not create the queue automatically**.
 
-### 4.3. Producer: hai cách publish tương đương trong cấu hình mặc định
+### 4.3. Producer: two equivalent publish calls under default settings
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -182,8 +182,8 @@ public class InvoicePublisher {
     }
 
     public void publishInvoice(String invoiceId) {
-        // Cách 1: chỉ truyền routing key và payload.
-        // Đúng khi default exchange của RabbitTemplate là "".
+        // Option 1: pass only routing key and payload.
+        // Works when RabbitTemplate's default exchange is "".
         rabbitTemplate.convertAndSend(
                 InvoiceQueueConfiguration.INVOICE_QUEUE,
                 invoiceId
@@ -191,7 +191,7 @@ public class InvoicePublisher {
     }
 
     public void publishInvoiceExplicitly(String invoiceId) {
-        // Cách 2: chỉ rõ exchange rỗng để luôn chọn default exchange.
+        // Option 2: explicitly pass empty exchange to always select the default exchange.
         rabbitTemplate.convertAndSend(
                 "",
                 InvoiceQueueConfiguration.INVOICE_QUEUE,
@@ -201,15 +201,15 @@ public class InvoicePublisher {
 }
 ~~~
 
-| Lời gọi | Tham số thứ nhất | Hệ quả |
+| Call | First argument | Effect |
 | --- | --- | --- |
-| `convertAndSend(queueName, body)` | **Routing key** | Dùng exchange đã cấu hình làm *default exchange của `RabbitTemplate`*; mặc định ban đầu là `""`. |
-| `convertAndSend("", queueName, body)` | **Exchange name** | Chỉ rõ RabbitMQ default exchange; tham số tiếp theo là routing key = tên queue. |
-| `convertAndSend("orders.events", "order.created", body)` | **Exchange name** | Gửi qua exchange do ứng dụng khai báo, sau đó RabbitMQ dùng binding đã cấu hình. |
+| `convertAndSend(queueName, body)` | **Routing key** | Uses the exchange configured as *`RabbitTemplate`'s default exchange*; initially defaults to `""`. |
+| `convertAndSend("", queueName, body)` | **Exchange name** | Explicitly targets RabbitMQ's default exchange; the next argument is routing key = queue name. |
+| `convertAndSend("orders.events", "order.created", body)` | **Exchange name** | Sends through an application-declared exchange, then RabbitMQ applies configured bindings. |
 
-**Bẫy khi refactor:** Nếu sau này ứng dụng gọi `rabbitTemplate.setExchange("orders.events")` hoặc cấu hình `spring.rabbitmq.template.exchange`, overload **hai tham số** sẽ gửi vào `orders.events` thay vì default exchange. Vì vậy, nếu định tuyến theo tên queue là yêu cầu có chủ đích, cách gọi **ba tham số với `""`** làm ý đồ rõ ràng và ít phụ thuộc cấu hình bên ngoài hơn.
+**Refactoring trap:** if the application later calls `rabbitTemplate.setExchange("orders.events")` or sets `spring.rabbitmq.template.exchange`, the **two-argument** overload will send to `orders.events` instead of the default exchange. Therefore, if routing by queue name is intentional, the **three-argument call with `""`** makes the intent explicit and less fragile to external configuration.
 
-### 4.4. Consumer lắng nghe queue
+### 4.4. Consumer listening to the queue
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -220,45 +220,45 @@ public class InvoiceListener {
 
     @RabbitListener(queues = InvoiceQueueConfiguration.INVOICE_QUEUE)
     public void handleInvoice(String invoiceId) {
-        // Ví dụ tối giản: trong thực tế cần idempotency và xử lý lỗi.
-        System.out.println("Dang xu ly hoa don: " + invoiceId);
+        // Minimal example: production requires idempotency and error handling.
+        System.out.println("Processing invoice: " + invoiceId);
     }
 }
 ~~~
 
-Listener không cần biết producer sử dụng default exchange hay direct/topic exchange: nó chỉ đọc những message **đã vào queue `billing.invoice.q`**. Dùng một endpoint HTTP hoặc `ApplicationRunner` để gọi:
+The listener does not care whether the producer used the default exchange or a direct/topic exchange: it simply reads messages **that landed in `billing.invoice.q`**. Use an HTTP endpoint or an `ApplicationRunner` to call:
 
 ~~~java
 invoicePublisher.publishInvoiceExplicitly("INV-1001");
 ~~~
 
-Đoạn trên là lệnh minh họa **bên trong một method có biến `invoicePublisher` thuộc kiểu `InvoicePublisher`**. Nếu queue đã được khai báo và consumer đang chạy, log listener sẽ hiển thị `INV-1001`.
+The snippet above is an illustrative call **inside a method that holds an `invoicePublisher` variable of type `InvoicePublisher`**. If the queue is declared and the consumer is running, the listener log will print `INV-1001`.
 
-## 5. Nếu queue không tồn tại thì điều gì xảy ra?
+## 5. What happens if the queue does not exist?
 
-Đây là phần dễ hiểu sai nhất về định tuyến theo tên queue.
+This is the most commonly misunderstood aspect of routing by queue name.
 
-Giả sử producer gọi:
+Suppose the producer calls:
 
 ~~~java
 rabbitTemplate.convertAndSend("", "billing.queue.does.not.exist", "INV-404");
 ~~~
 
-Tên routing key trông giống tên queue, nhưng RabbitMQ **không tự tạo queue** theo routing key. Khi không có queue/binding tương ứng, message **không định tuyến được** (*unroutable*).
+The routing key looks like a queue name, but RabbitMQ **does not auto-create queues** from routing keys. When no corresponding queue/binding exists, the message is **unroutable**.
 
-### 5.1. Mặc định: message có thể bị bỏ
+### 5.1. Default behavior: the message may be dropped
 
-Với AMQP 0-9-1, nếu publish vào một exchange tồn tại mà không tìm thấy queue đích:
+In AMQP 0-9-1, when publishing to an existing exchange with no matching destination queue:
 
-- Khi cờ `mandatory=false` và không có cấu hình xử lý thay thế phù hợp, broker có thể **loại bỏ** message mà producer không nhận `basic.return`.
-- Khi cờ `mandatory=true`, broker dùng **`basic.return`** để trả về message không định tuyến được cho publisher; ứng dụng có thể bắt tín hiệu này qua `RabbitTemplate.ReturnsCallback`.
-- Publisher confirm ACK, nếu được bật, có thể xác nhận broker đã xử lý lần publish **ngay cả khi message bị return**. Do đó **confirm ACK khác với xác nhận có queue đích**.
+- When `mandatory=false` and no alternative routing configuration applies, the broker may **drop** the message without sending `basic.return` to the producer.
+- When `mandatory=true`, the broker uses **`basic.return`** to send unroutable messages back to the publisher; the application can capture this signal via `RabbitTemplate.ReturnsCallback`.
+- A publisher confirm ACK, if enabled, can confirm that the broker processed the publish **even when the message is returned**. Thus, **confirm ACK differs from confirming a destination queue existed**.
 
-Không nên chỉ nhìn việc `convertAndSend(...)` chạy xong mà kết luận message đã nằm trong queue.
+Never conclude a message is inside a queue solely because `convertAndSend(...)` finished without throwing.
 
-### 5.2. Bật publisher returns và publisher confirms
+### 5.2. Enabling publisher returns and publisher confirms
 
-Ví dụ `application.yml` (bổ sung vào cùng block `spring.rabbitmq` ở trên):
+Example `application.yml` (add to the same `spring.rabbitmq` block shown earlier):
 
 ~~~yaml
 spring:
@@ -269,16 +269,16 @@ spring:
       mandatory: true
 ~~~
 
-Đây là **phần cấu hình minh họa bổ sung**; khi chép vào ứng dụng, gộp các key với `spring.rabbitmq.host/port/...` đã khai báo, không tạo nhiều block `spring` trùng nhau trong cùng YAML.
+This is an **additional illustrative snippet**; when copying into your app, merge these keys under the existing `spring.rabbitmq.host/port/...` block instead of duplicating top-level `spring` blocks in the same YAML file.
 
-Với các thuộc tính trên:
+With these properties:
 
-1. Producer publish với `mandatory=true`.
-2. Nếu không có queue trùng routing key, RabbitMQ gửi **returned message** với thông tin reply code/reply text/exchange/routing key.
-3. Nếu bật correlated publisher confirms, broker cũng gửi confirm ACK/NACK theo quy trình publisher confirm.
-4. Ứng dụng phải theo dõi **cả return và confirm**, vì hai tín hiệu trả lời hai câu hỏi khác nhau.
+1. The producer publishes with `mandatory=true`.
+2. If no queue matches the routing key, RabbitMQ sends a **returned message** containing reply code, reply text, exchange, and routing key.
+3. If correlated publisher confirms are enabled, the broker also sends confirm ACK/NACK according to the publisher confirm flow.
+4. The application must monitor **both returns and confirms**, because the two signals answer different questions.
 
-Đăng ký callback khi khởi động Spring:
+Register callbacks during Spring startup:
 
 ~~~java
 import jakarta.annotation.PostConstruct;
@@ -317,9 +317,9 @@ public class RoutingReturnsObserver {
 }
 ~~~
 
-`ReturnsCallback` và `ConfirmCallback` được gắn vào instance `RabbitTemplate` và nên được đăng ký **tập trung**, vì việc gắn lại có thể thay thế callback mà code khác đã đặt. Đoạn ví dụ dùng `System.out/err` để dễ quan sát; production nên dùng logging có `eventId` hoặc `correlationId`, metrics và cơ chế xử lý lỗi phù hợp.
+`ReturnsCallback` and `ConfirmCallback` attach to the `RabbitTemplate` instance and should be registered **centrally**, since re-registering overwrites callbacks set elsewhere. The snippet uses `System.out/err` for visibility; production systems should use structured logging with `eventId` or `correlationId`, metrics, and proper error handling.
 
-Khi cần liên kết một publisher confirm với request cụ thể, gắn `CorrelationData`:
+When you need to correlate a publisher confirm with a specific request, attach `CorrelationData`:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -334,33 +334,33 @@ rabbitTemplate.convertAndSend(
 
 data.getFuture().whenComplete((confirm, error) -> {
     if (error != null) {
-        // Không nhận được kết quả xác nhận như mong đợi: cần đối soát.
+        // Did not receive expected confirmation result: reconciliation needed.
         return;
     }
     if (!confirm.isAck()) {
-        // Broker NACK: ghi nhận reason và quyết định xử lý.
+        // Broker NACK: record reason and decide how to handle.
     }
-    // ACK ở đây KHÔNG chứng minh rằng listener đã xử lý xong.
+    // ACK here does NOT prove that the listener finished processing.
 });
 ~~~
 
-Đoạn này minh họa code đặt **trong một method đã có biến `rabbitTemplate`**. Với mandatory returns và correlated confirms, có thể tra thông tin returned message được liên hệ với `CorrelationData` theo API của phiên bản Spring AMQP đang sử dụng. Trong thực tế, hãy quan tâm cả timeout, kết nối bị ngắt và khả năng confirm thất lạc. Retry publish không kiểm soát có thể gây gửi trùng; nên dùng event ID ổn định.
+This snippet illustrates code **inside a method that already has a `rabbitTemplate` reference**. With mandatory returns and correlated confirms, you can inspect returned message info attached to `CorrelationData` per your Spring AMQP version's API. In production, account for timeouts, dropped connections, and lost confirms. Uncontrolled publish retries can cause duplicates; use a stable event ID.
 
-### 5.3. Phân biệt lỗi không định tuyến với queue không có consumer
+### 5.3. Distinguishing unroutable errors from queues without consumers
 
-| Trạng thái | Queue có tồn tại? | Default exchange có định tuyến được? | Điều quan sát |
+| State | Does the queue exist? | Can the default exchange route? | What you observe |
 | --- | --- | --- | --- |
-| Queue đúng tên, listener đang chạy | Có | Có | Message thường được giao và xử lý nhanh. |
-| Queue đúng tên, listener tắt | Có | **Có** | Message có thể ở trạng thái **ready** chờ consumer. |
-| Queue chưa khai báo | Không | **Không** | Có thể có returned message khi `mandatory=true`. |
-| Queue có ở **vhost khác** | Không có trong vhost của producer | **Không** trong vhost producer | Kiểm tra vhost và quyền truy cập; queue cùng tên ở nơi khác không giúp định tuyến. |
-| Queue được tự tạo lại sau khi bị xóa | Có thể được tạo lại | Có sau khi tái khai báo | Queue mới có thể không còn message trước khi bị xóa. |
+| Exact queue name, listener running | Yes | Yes | Message is usually delivered and processed quickly. |
+| Exact queue name, listener stopped | Yes | **Yes** | Message can sit in **ready** state waiting for a consumer. |
+| Queue not yet declared | No | **No** | A returned message may arrive when `mandatory=true`. |
+| Queue exists in a **different vhost** | Not in producer's vhost | **No** in producer's vhost | Check vhost and permissions; a same-named queue elsewhere does not help routing. |
+| Queue recreated after deletion | Recreated | Yes after redeclaration | The new queue may not contain messages from before deletion. |
 
-Message không được tiêu thụ ngay **không đồng nghĩa** định tuyến thất bại. Hãy nhìn queue ready, consumer count và returned message trước khi kết luận.
+A message not being consumed immediately **does not mean** routing failed. Check queue ready counts, consumer count, and returned messages before jumping to conclusions.
 
-## 6. Default exchange và custom exchange: lựa chọn theo mục tiêu
+## 6. Default exchange vs. custom exchange: choosing by goal
 
-Với **custom direct exchange**, producer publish bằng một *routing key nghiệp vụ*, ví dụ `invoice.created`, còn queue có tên độc lập `billing.invoice.q`:
+With a **custom direct exchange**, the producer publishes using a *business routing key* such as `invoice.created`, while the queue has an independent name `billing.invoice.q`:
 
 ~~~text
 Producer
@@ -375,7 +375,7 @@ Custom direct exchange "billing.events"
 Queue "billing.invoice.q"
 ~~~
 
-Còn với **default exchange**:
+Whereas with the **default exchange**:
 
 ~~~text
 Producer
@@ -385,26 +385,26 @@ Producer
         v
 Default direct exchange ""
         |
-        | binding ngầm theo tên queue
+        | implicit binding by queue name
         v
 Queue "billing.invoice.q"
 ~~~
 
-| Tiêu chí | Default exchange | Custom direct/topic/fanout exchange |
+| Criterion | Default exchange | Custom direct/topic/fanout exchange |
 | --- | --- | --- |
-| Phải khai báo exchange? | Không, broker có sẵn. | Thường có; ứng dụng quản lý khai báo. |
-| Phải khai báo binding? | Không; broker tạo binding ngầm theo tên queue. | Có; ứng dụng chọn key/pattern hoặc fanout. |
-| Routing key | **Tên queue chính xác**. | Khóa nghiệp vụ hoặc pattern tùy loại exchange. |
-| Producer có cần biết tên queue? | **Có**. | Không nhất thiết; producer có thể chỉ biết event/routing key. |
-| Phân phối cùng message đến nhiều queue | Không phải mục đích thiết kế; mỗi routing key trỏ đến queue có tên tương ứng. | Có thể với nhiều binding, topic pattern hoặc fanout. |
-| Thay tên queue mà không sửa producer | Khó; phải sửa routing key của producer. | Có thể chỉ sửa binding/topology nếu giữ routing key. |
-| Trường hợp phù hợp | Gửi trực tiếp đến một queue đã biết, tác vụ đơn giản, queue reply. | Event-driven, pub/sub, nhiều dịch vụ nhận, phân vùng định tuyến, topology cần thay đổi linh hoạt. |
+| Must declare exchange? | No, built into the broker. | Usually yes; managed by application or infra. |
+| Must declare binding? | No; broker creates implicit binding by queue name. | Yes; application chooses keys/patterns or fanout. |
+| Routing key | **Exact queue name**. | Business key or pattern depending on exchange type. |
+| Must producer know queue name? | **Yes**. | Not necessarily; producer may only know event/routing key. |
+| Deliver same message to multiple queues | Not its design purpose; each routing key targets the identically named queue. | Possible via multiple bindings, topic patterns, or fanout. |
+| Rename queue without changing producer | Hard; requires changing producer's routing key. | Possible by updating bindings/topology while keeping the routing key. |
+| Best suited for | Direct sends to a known queue, simple tasks, reply queues. | Event-driven, pub/sub, multi-service consumers, flexible topologies. |
 
-### 6.1. Ví dụ định tuyến một sự kiện cho nhiều hệ thống
+### 6.1. Example: routing one event to multiple systems
 
-Sự kiện `invoice.created` cần được nhận bởi cả **dịch vụ gửi email** và **dịch vụ phân tích**. Nếu producer publish vào default exchange với routing key `email.invoice.q` thì chỉ queue có tên đó là đích trực tiếp; queue `analytics.invoice.q` không nhận được message đó chỉ vì “cùng quan tâm đến hóa đơn”.
+The `invoice.created` event needs to be received by both the **email service** and the **analytics service**. If the producer publishes to the default exchange with routing key `email.invoice.q`, only that named queue is the direct target; `analytics.invoice.q` will not receive the message just because it "also cares about invoices."
 
-Một custom exchange có thể hỗ trợ yêu cầu:
+A custom exchange supports this requirement:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -449,7 +449,7 @@ class InvoiceEventTopology {
 }
 ~~~
 
-Producer lúc này gửi:
+Now the producer sends:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -459,106 +459,106 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Một publish có thể được định tuyến đến **cả hai queue** vì cùng có binding key `invoice.created`. Phần này minh họa giới hạn của default exchange; không cần thay custom exchange nếu bài toán chỉ yêu cầu gửi trực tiếp đến một queue.
+A single publish can route to **both queues** because both share the binding key `invoice.created`. This demonstrates the boundary of the default exchange; there is no need to replace the default exchange with a custom exchange if your problem strictly requires direct delivery to one queue.
 
-## 7. Các ngộ nhận thường gặp
+## 7. Common misconceptions
 
-### “Không khai báo exchange tức producer gửi thẳng vào queue?”
+### "Not declaring an exchange means the producer sends straight to the queue?"
 
-Theo mô hình AMQP 0-9-1, producer vẫn **publish vào một exchange**: ở đây là exchange có tên rỗng `""`. Exchange này thực hiện định tuyến dựa trên binding ngầm mà RabbitMQ tạo cho queue.
+Under AMQP 0-9-1, producers always **publish to an exchange**: here it is the empty-named exchange `""`. That exchange routes via the implicit binding RabbitMQ created for the queue.
 
-### “Không cần khai báo queue vì default exchange tự có sẵn?”
+### "No need to declare the queue because the default exchange exists automatically?"
 
-Sai. **Exchange có sẵn**; còn **queue phải tồn tại** do ứng dụng, công cụ quản trị hoặc thành phần khác tạo ra. Routing key là tên queue không tạo queue mới.
+False. **The exchange exists automatically**; **the queue must exist**, created by the application, admin tools, or provisioning scripts. Using the queue name as a routing key does not create a new queue.
 
-### “Có thể chọn key `invoice.created` rồi mong RabbitMQ tự tìm `billing.invoice.q`?”
+### "Can I pass key `invoice.created` and expect RabbitMQ to find `billing.invoice.q`?"
 
-Không. Với default exchange, key `invoice.created` chỉ khớp queue **có tên đúng là `invoice.created`**. Muốn định tuyến event key đến queue tên khác, dùng custom exchange và binding.
+No. With the default exchange, the key `invoice.created` matches only a queue **whose exact name is `invoice.created`**. To map an event key to a differently named queue, use a custom exchange and binding.
 
-### “Tất cả `RabbitTemplate.convertAndSend(queue, body)` đều dùng default exchange?”
+### "Do all `RabbitTemplate.convertAndSend(queue, body)` calls use the default exchange?"
 
-Không chắc. Overload hai tham số sử dụng exchange đã được cấu hình làm mặc định **cho instance `RabbitTemplate`**. Khi muốn chọn chắc RabbitMQ default exchange, truyền rõ tham số exchange là `""`.
+Not necessarily. The two-argument overload uses whichever exchange is configured as the default **on that `RabbitTemplate` instance**. Whenever you want to be certain you are targeting RabbitMQ's default exchange, pass `""` explicitly as the exchange argument.
 
-### “Publisher confirm ACK đồng nghĩa listener đã xử lý xong?”
+### "Does a publisher confirm ACK mean the listener finished processing?"
 
-Không. Confirm phản ánh broker xử lý **publish**; consumer ack phản ánh **delivery** được xác nhận; nghiệp vụ cũng cần xử lý idempotency khi message bị giao lại.
+No. Confirms reflect broker handling of the **publish**; consumer ACK reflects confirmation of **delivery**; business logic also needs idempotency in case messages are redelivered.
 
-### “Bật durable queue là đủ để không mất thông điệp?”
+### "Is enabling durable queues enough to guarantee zero message loss?"
 
-Không. Queue durability, message persistence, publisher confirms, loại queue, cấu hình replication và chính sách broker là những mảnh ghép khác nhau. Ngoài ra, message có thể không vào queue do sai routing key hoặc bị consumer xử lý lỗi.
+No. Queue durability, message persistence, publisher confirms, queue type, replication settings, and broker policies are distinct pieces. Moreover, messages can still miss queues due to wrong routing keys or fail in consumer processing.
 
-## 8. Thực hành kiểm chứng đường đi của message
+## 8. Hands-on verification of the message path
 
-Chuẩn bị RabbitMQ có Management UI và một Spring Boot app với các class ở mục 4. Khi thực hành, dùng queue thử nghiệm riêng để tránh ảnh hưởng dữ liệu production.
+Prepare RabbitMQ with the Management UI and a Spring Boot app containing the classes from Section 4. When practicing, use dedicated test queues to avoid affecting production data.
 
-| Bước | Hành động | Kết quả dự kiến |
+| Step | Action | Expected result |
 | --- | --- | --- |
-| 1 | Khởi động ứng dụng có bean `Queue("billing.invoice.q", ...)`. | RabbitMQ có queue `billing.invoice.q` và binding ngầm tới default exchange. |
-| 2 | Gọi `publishInvoiceExplicitly("INV-1001")`. | `@RabbitListener` in mã hóa đơn; queue không giữ message sau khi được xử lý và ack thành công. |
-| 3 | Tắt consumer nhưng giữ queue tồn tại, rồi publish `INV-1002`. | Message có thể ở trạng thái **ready**; khi consumer chạy lại, message được giao. |
-| 4 | Bật mandatory returns và publish tới `missing.invoice.q` chưa tồn tại. | `ReturnsCallback` nhận thông báo unroutable; nếu bật confirms, kết quả confirm cần được đọc riêng. |
-| 5 | Giữ queue `billing.invoice.q` nhưng publish với key `billing.*.q`. | Không định tuyến vào queue; default exchange không hỗ trợ wildcard. |
-| 6 | Cấu hình `RabbitTemplate` dùng exchange khác, thử lần lượt overload hai tham số và ba tham số với `""`. | Nhìn thấy sự khác nhau giữa exchange mặc định của template và RabbitMQ default exchange. |
-| 7 | Tạo hai queue và binding tới custom exchange ở mục 6.1, publish một sự kiện. | Hai consumer queue độc lập có thể nhận cùng sự kiện nếu bindings trùng key. |
+| 1 | Start the app containing the `Queue("billing.invoice.q", ...)` bean. | RabbitMQ has `billing.invoice.q` and its implicit binding to the default exchange. |
+| 2 | Call `publishInvoiceExplicitly("INV-1001")`. | `@RabbitListener` prints the invoice ID; the queue does not hold the message after successful processing and ACK. |
+| 3 | Stop the consumer while keeping the queue intact, then publish `INV-1002`. | The message sits in **ready** state; once the consumer restarts, the message is delivered. |
+| 4 | Enable mandatory returns and publish to non-existent `missing.invoice.q`. | `ReturnsCallback` receives the unroutable notification; if confirms are enabled, confirm results must be inspected separately. |
+| 5 | Keep `billing.invoice.q`, but publish with key `billing.*.q`. | Not routed to the queue; the default exchange does not support wildcards. |
+| 6 | Configure `RabbitTemplate` with a different default exchange, then try both the two-arg overload and three-arg overload with `""`. | Observe the difference between the template's default exchange and RabbitMQ's default exchange. |
+| 7 | Create two queues and bindings to the custom exchange in Section 6.1 and publish one event. | Two independent consumer queues receive the same event when bindings share the key. |
 
-### 8.1. Những chỉ số cần quan sát
+### 8.1. Metrics and signals to observe
 
-- **Exchange**: publisher thực sự dùng exchange `""` hay một exchange khác?
-- **Routing key**: có khớp tuyệt đối với tên queue trong đúng virtual host không?
-- **Queue**: có tồn tại, được tự khai báo bởi `RabbitAdmin` hay do quy trình bên ngoài quản lý?
-- **Messages ready/unacknowledged**: message đang chờ consumer hay đã được giao mà chưa ack?
-- **Consumer count**: có listener đang kết nối, xử lý đúng queue không?
-- **Publisher returns/confirms**: message có bị return vì không định tuyến được hay broker xác nhận publish?
-- **Retry/dead-letter**: listener thất bại có requeue vô hạn hay message được xử lý theo chính sách lỗi?
+- **Exchange**: did the publisher actually use exchange `""` or another exchange?
+- **Routing key**: does it match the queue name verbatim in the right virtual host?
+- **Queue**: does it exist, auto-declared by `RabbitAdmin` or provisioned externally?
+- **Messages ready/unacknowledged**: are messages waiting for consumers or delivered without ACK yet?
+- **Consumer count**: is a listener connected and reading the right queue?
+- **Publisher returns/confirms**: was the message returned as unroutable or confirmed by the broker?
+- **Retry/dead-letter**: does a failing listener requeue infinitely or follow an error policy?
 
-Nếu queue có `ready > 0` nhưng không có consumer, cần khởi động/kiểm tra listener; không phải lỗi default exchange. Nếu queue không tồn tại và có returned message, cần kiểm tra bước khai báo queue, tên queue, vhost và quyền kết nối trước khi tăng retry.
+If a queue has `ready > 0` with zero consumers, start or inspect the listener; that is not a default exchange bug. If a queue does not exist and a message is returned, check queue declaration, queue name, vhost, and permissions before increasing retries.
 
-## 9. Sử dụng default exchange trong hệ thống đáng tin cậy
+## 9. Using the default exchange in reliable systems
 
-Default exchange **đơn giản hóa định tuyến**, nhưng không thay thế các quyết định kiến trúc về giao nhận:
+The default exchange **simplifies routing**, but does not replace architectural decisions around delivery reliability:
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Publish trước khi queue được khai báo | Khai báo topology trước, kiểm tra readiness; theo dõi mandatory returns và kết quả publish. |
-| Producer và consumer dùng tên queue khác nhau | Quản lý tên queue bằng cấu hình/contract thống nhất; kiểm tra vhost; tránh string literal rải rác. |
-| Queue đổi tên khiến producer mất đích | Lên kế hoạch migration hoặc chuyển sang custom exchange để tách tên routing khỏi tên queue. |
-| Broker nhận publish nhưng producer mất kết nối trước confirm | Ghi event ID, đối soát trạng thái chưa rõ, cân nhắc retry có kiểm soát. |
-| Listener xử lý DB rồi mất kết nối trước consumer ack | Broker có thể giao lại message; consumer phải **idempotent**. |
-| Listener liên tục lỗi | Retry hữu hạn và backoff, dead-letter exchange/queue và giám sát DLQ. |
-| Ghi DB thành công nhưng publish chưa thực hiện | Khi cần đảm bảo cả hai sự kiện, cân nhắc **transactional outbox**. |
+| Publishing before the queue is declared | Provision topology first, verify readiness; monitor mandatory returns and publish results. |
+| Producer and consumer use different queue names | Share queue names via configuration/contracts; check vhost; avoid scattered string literals. |
+| Queue rename breaks producer targeting | Plan migrations or switch to a custom exchange to decouple routing keys from queue names. |
+| Broker receives publish but producer disconnects before confirm | Persist event IDs, reconcile uncertain states, consider controlled retries. |
+| Listener updates DB then disconnects before consumer ACK | Broker may redeliver the message; consumers must be **idempotent**. |
+| Listener fails continuously | Bounded retries with backoff, dead-letter exchange/queue, and DLQ monitoring. |
+| DB commit succeeds but publish never happens | When atomicity between both is needed, consider **transactional outbox**. |
 
-Ví dụ, một dịch vụ xử lý thanh toán nhận lệnh từ queue `payments.capture.q` qua default exchange. Nếu việc ghi database thành công nhưng consumer ack bị thất lạc, RabbitMQ có thể giao lại cùng message. Dù routing đã đúng, dịch vụ vẫn phải dùng **event ID/payment request ID** để không ghi nhận thanh toán hai lần.
+For instance, a payment service receives commands from `payments.capture.q` via the default exchange. If the database write succeeds but the consumer ACK is lost, RabbitMQ may redeliver the same message. Even with perfect routing, the service must still use an **event ID / payment request ID** so it does not charge twice.
 
-**Kết luận về mức bảo đảm:** Default exchange trả lời câu hỏi **“message sẽ đi vào queue tên nào?”**. Publisher confirm trả lời câu hỏi broker đã xử lý publish ra sao; consumer ack trả lời delivery đã được xác nhận chưa. Không cơ chế nào tự đảm bảo side effect nghiệp vụ chỉ được thực hiện đúng một lần.
+**Summary of guarantees:** the default exchange answers **"which named queue will the message enter?"**. Publisher confirms answer how the broker handled the publish; consumer ACKs answer whether delivery was acknowledged. No single mechanism by itself guarantees that business side effects happen exactly once.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Producer gọi `rabbitTemplate.convertAndSend("", "report.jobs.q", payload)`. Trong vhost hiện tại chỉ có queue `report.jobs.q`. Message đi đâu?
+**Question 1.** A producer calls `rabbitTemplate.convertAndSend("", "report.jobs.q", payload)`. The current vhost only has queue `report.jobs.q`. Where does the message go?
 
-**Trả lời:** Default exchange dùng routing key `report.jobs.q`, khớp binding ngầm của queue cùng tên; message được định tuyến vào `report.jobs.q`.
+**Answer:** The default exchange uses routing key `report.jobs.q`, matching the implicit binding of the queue with that name; the message is routed into `report.jobs.q`.
 
-**Câu 2.** Nếu trong broker chưa có queue `report.jobs.q` thì lệnh publish có tự tạo queue không?
+**Question 2.** If the broker does not yet have queue `report.jobs.q`, does publishing create it automatically?
 
-**Trả lời:** Không. Queue phải được khai báo độc lập; bật mandatory returns để nhận thông tin không định tuyến được.
+**Answer:** No. Queues must be declared independently; enable mandatory returns to receive unroutable notifications.
 
-**Câu 3.** Vì sao `convertAndSend("report.jobs.q", payload)` đôi khi không gửi vào default exchange?
+**Question 3.** Why does `convertAndSend("report.jobs.q", payload)` sometimes fail to send to the default exchange?
 
-**Trả lời:** Vì instance `RabbitTemplate` có thể được cấu hình một exchange mặc định khác. Overload hai tham số dùng exchange của template.
+**Answer:** Because the `RabbitTemplate` instance may have been configured with a different default exchange. The two-argument overload uses the template's configured exchange.
 
-**Câu 4.** Muốn producer phát sự kiện `report.generated` cho cả queue `email.report.q` và `audit.report.q` thì nên dùng default exchange không?
+**Question 4.** If a producer wants to emit event `report.generated` to both `email.report.q` and `audit.report.q`, should it use the default exchange?
 
-**Trả lời:** Nên khai báo custom exchange với binding phù hợp. Default exchange yêu cầu routing key bằng đúng tên queue, không dùng một event key để phân phối tự động tới nhiều queue có tên khác nhau.
+**Answer:** You should declare a custom exchange with appropriate bindings. The default exchange requires the routing key to equal the exact queue name, so one event key cannot automatically fan out to multiple differently named queues.
 
-**Câu 5.** Producer nhận publisher confirm ACK, nhưng listener không ghi log. Phải kiểm tra gì?
+**Question 5.** The producer receives a publisher confirm ACK, yet the listener logs nothing. What should you check?
 
-**Trả lời:** Kiểm tra có returned message không, queue có tồn tại không, exchange/routing key/vhost có đúng không, messages ready/unacknowledged, consumer count và lỗi listener. Confirm ACK không đồng nghĩa listener đã xử lý.
+**Answer:** Check for returned messages, whether the queue exists, whether exchange/routing key/vhost match, ready/unacknowledged counts, consumer count, and listener errors. Confirm ACK does not mean the listener processed the message.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): default exchange, binding ngầm theo tên queue và các loại exchange.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): khai báo queue, virtual host, durability và vòng đời queue.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác biệt giữa publisher confirm và consumer ack.
-- [Spring AMQP Reference — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): publish message qua template, routing key, exchange và callback.
-- [Spring AMQP Reference — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): khai báo queue, exchange và binding bằng Spring.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): default exchange, implicit queue-name bindings, and exchange types.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declaration, virtual hosts, durability, and queue lifecycles.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between publisher confirms and consumer ACKs.
+- [Spring AMQP Reference — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): publishing via template, routing keys, exchanges, and callbacks.
+- [Spring AMQP Reference — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declaring queues, exchanges, and bindings with Spring.
 
-**Ghi nhớ:** Với RabbitMQ AMQP 0-9-1, **default exchange là exchange có tên rỗng `""`** và RabbitMQ tự tạo binding ngầm cho mỗi queue theo **tên queue**. `RabbitTemplate.convertAndSend("", queueName, payload)` gửi vào đúng queue đang tồn tại trong vhost. Khi hệ thống cần định tuyến theo sự kiện, phân phối cho nhiều queue hoặc thay đổi topology độc lập với producer, hãy sử dụng exchange và binding riêng, đồng thời duy trì publisher confirms, consumer acknowledgments, retry/dead-letter và idempotency để xử lý bất đồng bộ đáng tin cậy.
+**Key takeaway:** In RabbitMQ AMQP 0-9-1, **the default exchange is the empty-named exchange `""`**, and RabbitMQ automatically creates an implicit binding for every queue by **queue name**. `RabbitTemplate.convertAndSend("", queueName, payload)` sends straight to an existing queue in the vhost. Whenever a system needs event-based routing, multi-queue distribution, or topology evolution independent of producers, use custom exchanges and bindings while maintaining publisher confirms, consumer acknowledgments, retries/dead-lettering, and idempotency for reliable asynchronous processing.

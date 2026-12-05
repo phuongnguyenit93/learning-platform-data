@@ -1,60 +1,60 @@
-# Xử lý mất kết nối tới hệ thống quan sát
+# Handling Disconnections to the Observability System
 
-## 1. Bối cảnh: trace không đến backend có nghĩa là gì?
+## 1. Context: What Does It Mean When Traces Do Not Reach the Backend?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một request có thể đi qua module **order**, **payment**, sau đó phát sự kiện để module **notification** xử lý bất đồng bộ. Micrometer Observation và tracing tạo spans mô tả các tương tác đó; exporter chuyển spans tới **Zipkin**, **OpenTelemetry Collector** hoặc nền tảng APM. Khi hệ thống quan sát mất kết nối, trace có thể không xuất hiện trong giao diện dù nghiệp vụ vẫn chạy bình thường.
+In a Spring Boot application using **Spring Modulith**, a request can traverse the **order** and **payment** modules, then publish an event for the **notification** module to handle asynchronously. Micrometer Observation and tracing create spans describing those interactions; the exporter sends spans to **Zipkin**, **OpenTelemetry Collector**, or an APM platform. When the observability system disconnects, traces may disappear from the UI even though business logic continues running normally.
 
-Bài thuộc chương **Export traces** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi module học là dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác khi ứng dụng vận hành, gồm module graph, Actuator, event metrics, tracing và context propagation. Bài này tập trung vào **xử lý mất kết nối tới hệ thống quan sát**: xác định điểm đứt trong pipeline, hiểu retry và queue, giảm nguy cơ mất spans, khôi phục sau outage và kiểm chứng bằng dữ liệu vận hành.
+This lesson belongs to the **Export traces** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The module scope uses Spring Modulith to document application module boundaries and observe runtime interactions via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson focuses on **handling disconnections to the observability system**: pinpointing the break in the pipeline, understanding retries and queues, reducing span loss risk, recovering after outages, and verifying with operational data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi ở ứng dụng/exporter, Collector, mạng và tracing backend.
-2. Giải thích sampling, batch processor, queue, timeout và retry ảnh hưởng tới khả năng nhìn thấy trace ra sao.
-3. Cấu hình endpoint OTLP/Zipkin đúng protocol, path, TLS và authentication.
-4. Bổ sung retry, sending queue và persistent storage cho OpenTelemetry Collector.
-5. Theo dõi queue, số lần gửi lỗi, lượng spans bị drop và thời gian phục hồi.
-6. Phân biệt **mất telemetry** với **lỗi nghiệp vụ**, đặc biệt khi listener của Spring Modulith xử lý bất đồng bộ.
+1. Distinguish failures in the application/exporter, Collector, network, and tracing backend.
+2. Explain how sampling, the batch processor, queues, timeouts, and retries affect trace visibility.
+3. Configure OTLP/Zipkin endpoints with the right protocol, path, TLS, and authentication.
+4. Add retries, sending queues, and persistent storage to OpenTelemetry Collector.
+5. Monitor queues, export failure counts, dropped spans, and recovery duration.
+6. Distinguish **telemetry loss** from **business failures**, especially when Spring Modulith listeners run asynchronously.
 
-## 2. Xác định pipeline trước khi sửa lỗi
+## 2. Map the Pipeline Before Fixing Failures
 
-Một luồng export thường có một hoặc nhiều chặng:
+An export flow typically has one or more hops:
 
 ~~~mermaid
 flowchart LR
     App["Spring Boot + Micrometer Tracing"] --> SDK["Tracer / Span Processor"]
-    SDK -->|OTLP hoặc Zipkin| Agent["Collector Agent / Sidecar"]
+    SDK -->|OTLP or Zipkin| Agent["Collector Agent / Sidecar"]
     Agent -->|OTLP / message queue| Gateway["Collector Gateway"]
     Gateway -->|OTLP / vendor protocol| Backend["Trace backend"]
     Backend --> UI["Trace search / dashboard"]
 ~~~
 
-Nếu ứng dụng xuất thẳng đến backend, chặng Agent/Gateway có thể không tồn tại. Nếu dùng Collector, cần kiểm tra cả hai phía: **ứng dụng → Collector** và **Collector → backend**. Một Collector có thể nhận spans thành công nhưng không gửi tiếp được; khi đó lỗi nằm ở exporter downstream, không phải instrumentation trong ứng dụng.
+If the application exports directly to the backend, Agent/Gateway hops may not exist. When using a Collector, check both sides: **application → Collector** and **Collector → backend**. A Collector can receive spans successfully yet fail to forward them; in that case, the failure lies in the downstream exporter, not in application instrumentation.
 
-| Lớp | Trách nhiệm | Dấu hiệu lỗi |
+| Layer | Responsibility | Failure Signal |
 | --- | --- | --- |
-| **Instrumentation** | Tạo Observation/span từ HTTP, database, module API hoặc event listener. | Không có span ngay từ đầu; thiếu module attributes. |
-| **Sampling** | Quyết định trace/span nào được ghi nhận. | Chỉ một tỷ lệ request có trace; không thấy trace của request không được sample. |
-| **Span processor** | Gom spans, xếp hàng và chuyển batch cho exporter. | Queue đầy, drop span, shutdown chưa flush. |
-| **Exporter trong ứng dụng** | Gửi batch đến Zipkin hoặc OTLP receiver. | Timeout, DNS, connection refused, TLS/auth hoặc lỗi HTTP/gRPC. |
-| **Collector receiver** | Nhận telemetry từ ứng dụng/agent. | Receiver không lắng nghe, sai port/protocol, reject payload. |
-| **Collector processor/exporter** | Batch, retry, queue và chuyển spans tới backend. | Queue tăng, exporter send failed, queue overflow. |
-| **Backend** | Ingest, lưu trữ, index và truy vấn trace. | Nhận dữ liệu nhưng không tìm thấy trong UI, sai service/time range hoặc lỗi ingest. |
+| **Instrumentation** | Creates Observations/spans from HTTP, database, module API, or event listeners. | No spans created upfront; missing module attributes. |
+| **Sampling** | Decides which traces/spans are recorded. | Only a fraction of requests have traces; unsampled requests have no traces. |
+| **Span processor** | Collects spans, queues them, and passes batches to the exporter. | Full queue, dropped spans, unflushed shutdown. |
+| **Application exporter** | Sends batches to Zipkin or an OTLP receiver. | Timeouts, DNS, connection refused, TLS/auth, or HTTP/gRPC errors. |
+| **Collector receiver** | Accepts telemetry from applications/agents. | Receiver not listening, wrong port/protocol, rejected payloads. |
+| **Collector processor/exporter** | Batches, retries, queues, and sends spans to backend. | Growing queue, exporter send failures, queue overflow. |
+| **Backend** | Ingests, stores, indexes, and queries traces. | Receives data yet missing in UI, wrong service/time range, or ingest errors. |
 
-**Không bắt đầu bằng việc sửa code nghiệp vụ.** Trước hết xác định spans đã được tạo chưa, có được sample không, đã được đưa vào queue chưa và request export đã đi đến hop nào.
+**Never start by editing business code.** First determine whether spans were created, whether they were sampled, whether they entered the queue, and which hop the export request reached.
 
-## 3. Phân biệt mất kết nối với sampling hoặc thiếu instrumentation
+## 3. Distinguishing Disconnections from Sampling or Missing Instrumentation
 
-Không phải mọi trace không xuất hiện đều do network outage. Spring Boot mặc định chỉ sample khoảng **10% request** để hạn chế tải lên trace backend. Nếu đang kiểm tra một request đơn lẻ, request đó có thể không được sample.
+Not every missing trace is caused by a network outage. By default, Spring Boot samples roughly **10% of requests** to limit load on trace backends. When testing a single request, that request might simply not be sampled.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- **Không có span:** kiểm tra instrumentation, observation registry, điều kiện module detection và sampling.
-- **Có traceId trong log nhưng không thấy trace trong backend:** kiểm tra sampler, span processor, exporter, collector và backend. Correlation ID trong log không tự chứng minh trace đã được export.
-- **Có trace HTTP nhưng thiếu module span:** kiểm tra Spring Modulith observability và điểm gọi qua public module API; đây có thể là vấn đề instrumentation chứ không phải mất kết nối.
-- **Có một số trace, thiếu trace khác:** kiểm tra sampling, queue overflow, exporter errors và thời gian lưu/index.
-- **Trace xuất hiện trễ:** exporter hoặc Collector có thể đang retry và backlog chưa được drain hết.
+- **No spans:** check instrumentation, observation registry, module detection rules, and sampling.
+- **`traceId` in logs yet no trace in backend:** check sampler, span processor, exporter, collector, and backend. A correlation ID in logs does not prove traces were exported.
+- **HTTP trace exists yet module spans are missing:** check Spring Modulith observability and public module API call sites; this may be an instrumentation issue rather than a disconnection.
+- **Some traces appear while others vanish:** check sampling, queue overflow, exporter errors, and storage/indexing delay.
+- **Traces appear late:** the exporter or Collector may be retrying and draining a backlog.
 
-Trong môi trường lab, có thể tạm tăng sampling lên 100% để loại trừ yếu tố sampling:
+In lab environments, you can temporarily raise sampling to 100% to rule out sampling:
 
 ~~~yaml
 management:
@@ -63,65 +63,65 @@ management:
       probability: 1.0
 ~~~
 
-Chỉ dùng cấu hình này trong kiểm thử có kiểm soát. Trên production, 100% sampling có thể làm tăng đáng kể lưu lượng, chi phí ingest và dung lượng lưu trữ. Sau khi kiểm tra xong, khôi phục sampling phù hợp với tải và mục tiêu quan sát.
+Use this configuration only in controlled testing. In production, 100% sampling can sharply increase traffic, ingestion cost, and storage usage. Once testing finishes, restore sampling suited to your load and observability goals.
 
-## 4. Chẩn đoán điểm đứt theo thứ tự
+## 4. Diagnosing the Break Point in Order
 
 ~~~mermaid
 flowchart TD
-    A["Không thấy trace trong UI"] --> B{"Request có được sample và tạo span?"}
-    B -->|Không| C["Kiểm tra sampler / instrumentation"]
-    B -->|Có| D{"Span processor có nhận span?"}
-    D -->|Không| E["Kiểm tra lifecycle Observation và span processor"]
-    D -->|Có| F{"Exporter ứng dụng gửi được?"}
-    F -->|Không| G["Kiểm tra endpoint, DNS, port, TLS, auth, timeout"]
-    F -->|Có| H{"Collector có nhận dữ liệu?"}
-    H -->|Không| I["Kiểm tra receiver, protocol, firewall và logs"]
-    H -->|Có| J{"Collector gửi đến backend thành công?"}
-    J -->|Không| K["Kiểm tra exporter queue, retry, backend và credentials"]
-    J -->|Có| L["Kiểm tra ingest, service name, retention, time range và query"]
+    A["No traces seen in UI"] --> B{"Was request sampled and span created?"}
+    B -->|No| C["Check sampler / instrumentation"]
+    B -->|Yes| D{"Did span processor receive span?"}
+    D -->|No| E["Check Observation lifecycle and span processor"]
+    D -->|Yes| F{"Did app exporter send?"}
+    F -->|No| G["Check endpoint, DNS, port, TLS, auth, timeout"]
+    F -->|Yes| H{"Did Collector receive data?"}
+    H -->|No| I["Check receiver, protocol, firewall, and logs"]
+    H -->|Yes| J{"Did Collector send to backend?"}
+    J -->|No| K["Check exporter queue, retry, backend, and credentials"]
+    J -->|Yes| L["Check ingest, service name, retention, time range, and query"]
 ~~~
 
-Thực hiện từng bước với **một request có mã tương quan xác định**. Ghi lại thời điểm, `traceId`, `spanId`, `eventId` nếu có, service name và phiên bản ứng dụng. Khi có Collector, so sánh log/metrics ở receiver với exporter để biết dữ liệu dừng ở phía nào.
+Step through with **one request carrying a known correlation ID**. Record the timestamp, `traceId`, `spanId`, `eventId` if present, service name, and application version. When a Collector exists, compare receiver logs/metrics against exporter logs/metrics to pinpoint which side stopped.
 
-## 5. Kiểm tra cấu hình endpoint, protocol và mạng
+## 5. Checking Endpoint, Protocol, and Network Configuration
 
-### 5.1. OTLP/HTTP và OTLP/gRPC không dùng cùng URL
+### 5.1. OTLP/HTTP and OTLP/gRPC do not share the same URL
 
-| Đường truyền | Endpoint ví dụ | Ghi nhớ |
+| Transport | Example Endpoint | Key Point |
 | --- | --- | --- |
-| **OTLP/HTTP traces** | `http://otel-collector:4318/v1/traces` | HTTP/protobuf, có path `/v1/traces`. |
-| **OTLP/gRPC** | `otel-collector:4317` | gRPC, không gắn path HTTP `/v1/traces`. |
-| **Zipkin v2 HTTP API** | `http://zipkin:9411/api/v2/spans` | Giao thức Zipkin, không phải OTLP. |
-| **Zipkin UI** | `http://zipkin:9411` | Giao diện truy vấn; không phải endpoint nhận spans. |
+| **OTLP/HTTP traces** | `http://otel-collector:4318/v1/traces` | HTTP/protobuf, includes `/v1/traces` path. |
+| **OTLP/gRPC** | `otel-collector:4317` | gRPC, do not append `/v1/traces` HTTP path. |
+| **Zipkin v2 HTTP API** | `http://zipkin:9411/api/v2/spans` | Zipkin protocol, not OTLP. |
+| **Zipkin UI** | `http://zipkin:9411` | Query UI; not a span ingestion endpoint. |
 
-Một lỗi phổ biến là gửi OTLP/HTTP vào port gRPC hoặc dùng URL giao diện Zipkin thay cho API `/api/v2/spans`. Khi nhận HTTP 404, 415, lỗi protocol hoặc gRPC status không tương thích, xác minh lại **exporter type, transport, port và path** trước.
+A frequent mistake is sending OTLP/HTTP to a gRPC port or pointing to the Zipkin UI URL instead of the `/api/v2/spans` API. When encountering HTTP 404, 415, protocol errors, or incompatible gRPC statuses, verify **exporter type, transport, port, and path** first.
 
-### 5.2. localhost trong container không phải host máy phát triển
+### 5.2. `localhost` inside a container is not the developer host machine
 
-`localhost` luôn trỏ đến network namespace của process đang chạy. Nếu Spring Boot ở container A và Collector ở container B, cấu hình `http://localhost:4318` trong ứng dụng sẽ gọi lại container A. Trên Docker Compose, dùng service name trên network chung; trong Kubernetes, dùng DNS service nội bộ hoặc địa chỉ đã được cấp.
+`localhost` always resolves to the current process's network namespace. If Spring Boot runs in container A and the Collector runs in container B, configuring `http://localhost:4318` inside the app calls back into container A. In Docker Compose, use the service name on the shared network; in Kubernetes, use internal service DNS or the provisioned address.
 
-### 5.3. Kiểm tra DNS, TCP và TLS
+### 5.3. Checking DNS, TCP, and TLS
 
-Một thứ tự kiểm tra thực tế:
+A practical check order:
 
-1. Xác nhận hostname resolve đúng từ **môi trường chạy ứng dụng/Collector**, không chỉ từ laptop.
-2. Kiểm tra route, firewall, NetworkPolicy, security group và port listener.
-3. Xác minh TLS handshake, certificate chain, hostname/SAN, CA trust và thời hạn chứng chỉ.
-4. Kiểm tra proxy, service mesh hoặc ingress có rewrite path, chặn gRPC hay áp timeout riêng không.
-5. Xác minh server nhận đúng protocol và phiên bản OTLP/Zipkin.
+1. Verify the hostname resolves properly from **the app/Collector runtime environment**, not just from your laptop.
+2. Check routing, firewalls, NetworkPolicies, security groups, and port listeners.
+3. Verify TLS handshake, certificate chain, hostname/SAN, CA trust, and certificate expiration.
+4. Check whether proxies, service meshes, or ingress controllers rewrite paths, block gRPC, or enforce separate timeouts.
+5. Confirm the server accepts the exact protocol and OTLP/Zipkin version.
 
-Nếu dùng HTTPS, không hạ kiểm tra certificate để “làm cho chạy” trên production. Sửa CA bundle, SSL bundle hoặc certificate chain đúng môi trường.
+When using HTTPS, never weaken certificate validation to "make it work" in production. Fix the CA bundle, SSL bundle, or certificate chain for the environment.
 
-### 5.4. Authentication và giới hạn tài nguyên
+### 5.4. Authentication and resource limits
 
-Backend/Collector có thể yêu cầu header token, API key, mTLS hoặc OAuth. Kiểm tra secret được mount đúng, header được truyền đến đúng hop và token còn hiệu lực. Không đưa token vào URL, source code hoặc log lỗi.
+Backends/Collectors may require token headers, API keys, mTLS, or OAuth. Confirm secrets are mounted properly, headers reach the right hop, and tokens remain valid. Never place tokens in URLs, source code, or error logs.
 
-Ngoài kết nối, kiểm tra response **429/RESOURCE_EXHAUSTED**, rate limit, quota ingest và payload quá lớn. Một endpoint vẫn mở TCP nhưng liên tục từ chối payload do quota cũng khiến trace không xuất hiện.
+Beyond connectivity, check for **429/RESOURCE_EXHAUSTED** responses, rate limits, ingest quotas, and oversized payloads. An endpoint accepting TCP connections yet rejecting payloads over quota will also cause missing traces.
 
-## 6. Cấu hình Spring Boot xuất trace
+## 6. Configuring Spring Boot Trace Export
 
-Spring Boot hỗ trợ Micrometer Tracing với **OpenTelemetry + OTLP** hoặc **Brave + Zipkin**. Dependency và property khác nhau theo dòng phiên bản; luôn dùng BOM phù hợp với dự án.
+Spring Boot supports Micrometer Tracing with **OpenTelemetry + OTLP** or **Brave + Zipkin**. Dependencies and properties vary by release line; always use your project's matching BOM.
 
 ### 6.1. Spring Boot 3.5: OpenTelemetry + OTLP
 
@@ -143,7 +143,7 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-Trên Spring Boot 3.5, nhóm property là `management.otlp.tracing.*`. Nếu ứng dụng chạy trong container, thay hostname bằng tên service/địa chỉ có thể truy cập từ container đó.
+In Spring Boot 3.5, the property group is `management.otlp.tracing.*`. If the app runs in a container, replace the hostname with a service name/address reachable from that container.
 
 ### 6.2. Spring Boot 4.2: OpenTelemetry + OTLP
 
@@ -167,9 +167,9 @@ management:
           transport: http
 ~~~
 
-Ở Spring Boot 4.2, property nằm dưới `management.opentelemetry.tracing.export.otlp.*`. Không copy `management.otlp.tracing.endpoint` của Boot 3.x sang Boot 4.x mà không kiểm tra metadata cấu hình.
+In Spring Boot 4.2, properties live under `management.opentelemetry.tracing.export.otlp.*`. Do not copy Boot 3.x `management.otlp.tracing.endpoint` into Boot 4.x without checking configuration metadata.
 
-### 6.3. Spring Boot 3.5: gửi trực tiếp Zipkin
+### 6.3. Spring Boot 3.5: sending directly to Zipkin
 
 ~~~groovy
 dependencies {
@@ -189,7 +189,7 @@ management:
       endpoint: http://zipkin:9411/api/v2/spans
 ~~~
 
-### 6.4. Spring Boot 4.2: gửi trực tiếp Zipkin bằng Brave
+### 6.4. Spring Boot 4.2: sending directly to Zipkin with Brave
 
 ~~~groovy
 dependencies {
@@ -209,55 +209,55 @@ management:
         read-timeout: 10s
 ~~~
 
-Các ví dụ chỉ minh họa cách chọn một tracer/exporter phù hợp. Không cấu hình đồng thời nhiều exporter trùng mục đích nếu chưa có kế hoạch nhân bản telemetry và kiểm soát chi phí. Nếu cần tùy chỉnh exporter OTLP sâu hơn trên Boot 4.x, có thể dùng `OtlpHttpSpanExporterBuilderCustomizer` hoặc `OtlpGrpcSpanExporterBuilderCustomizer` theo tài liệu phiên bản.
+Examples illustrate picking a single suitable tracer/exporter. Do not configure multiple redundant exporters simultaneously unless you deliberately plan telemetry duplication and cost control. For deeper OTLP exporter customization in Boot 4.x, use `OtlpHttpSpanExporterBuilderCustomizer` or `OtlpGrpcSpanExporterBuilderCustomizer` per your version's docs.
 
-### 6.5. Xác minh bằng Actuator và logs
+### 6.5. Verifying via Actuator and logs
 
-Nếu đã expose các endpoint cần thiết và có quyền truy cập:
+If required endpoints are exposed and authorized:
 
 ~~~bash
 curl -fsS http://localhost:8080/actuator/health
 curl -fsS http://localhost:8080/actuator/metrics
 ~~~
 
-Health cho biết tình trạng các health contributors đã cấu hình; nó **không mặc định chứng minh exporter đã gửi trace thành công**. Tìm logs của exporter/Collector để biết lỗi DNS, timeout, TLS hoặc response code. Với Micrometer Tracing, Spring Boot đưa `traceId` và `spanId` vào logging correlation mặc định khi tracing được cấu hình.
+Health reports configured health contributors; it **does not by default prove the exporter successfully sent traces**. Check exporter/Collector logs for DNS, timeout, TLS, or response code errors. With Micrometer Tracing, Spring Boot includes `traceId` and `spanId` in default logging correlation when tracing is configured.
 
-## 7. Retry ở OTLP exporter: có giới hạn và có phân loại lỗi
+## 7. OTLP Exporter Retries: Bounded and Error-Classified
 
-Theo đặc tả OTLP, exporter phải retry **transient errors** bằng chiến lược **exponential backoff có jitter**. Thời gian chờ và từng lần gửi đều phải nằm trong thời hạn export còn lại. Khi hết timeout/deadline, exporter dừng thử lại và trả kết quả thất bại.
+Per the OTLP specification, exporters must retry **transient errors** using **exponential backoff with jitter**. Wait intervals and each send attempt must stay within the remaining export deadline. Once the timeout/deadline expires, the exporter stops retrying and returns failure.
 
-Điều này có ba ý nghĩa:
+This implies three things:
 
-1. Retry không kéo dài vô hạn; một outage đủ lâu vẫn có thể làm mất batch.
-2. Không nên retry mọi lỗi như nhau. Lỗi tạm thời (ví dụ backend unavailable hoặc timeout) khác lỗi cấu hình/permanent (ví dụ endpoint sai path, payload không hợp lệ, authentication bị từ chối).
-3. Backoff và jitter tránh việc hàng nghìn ứng dụng cùng retry đồng thời, tạo thêm tải đúng lúc backend đang phục hồi.
+1. Retries do not last forever; a long enough outage still drops batches.
+2. Not all errors should be treated alike. Transient errors (such as backend unavailable or timeouts) differ from configuration/permanent errors (such as wrong endpoint path, invalid payload, or rejected authentication).
+3. Backoff and jitter prevent thousands of apps from retrying in unison, piling extra load onto a recovering backend.
 
-### Timeout của exporter khác timeout của request nghiệp vụ
+### Exporter timeout differs from business request timeout
 
-Timeout export áp dụng cho việc gửi telemetry, không phải thời gian chờ của HTTP request nghiệp vụ trong mọi cấu hình. Với batch span processor, spans thường được gửi ở luồng nền. Tuy nhiên, việc gọi `forceFlush()`/shutdown hoặc dùng exporter/processor đồng bộ tùy biến có thể tạo thêm thời gian chờ khi kết thúc ứng dụng. Không nên chặn mỗi request nghiệp vụ để đợi trace backend phản hồi.
+Export timeout applies to sending telemetry, not to the business HTTP request wait time in typical configurations. With a batch span processor, spans are usually sent on a background thread. However, `forceFlush()`/shutdown calls or custom synchronous exporters/processors can add wait time when stopping the app. Never block every business request waiting for the trace backend to reply.
 
-### Batch processor có queue hữu hạn
+### Batch processor has a bounded queue
 
-OpenTelemetry SDK thường dùng **BatchSpanProcessor** để gom spans trước khi export. Các giá trị mặc định được đặc tả cho SDK phổ biến gồm:
+The OpenTelemetry SDK commonly uses **BatchSpanProcessor** to group spans before export. Default values specified for common SDKs include:
 
-| Tham số | Giá trị mặc định thường gặp | Ý nghĩa |
+| Parameter | Typical Default | Meaning |
 | --- | ---: | --- |
-| `maxQueueSize` | 2048 spans | Số spans có thể chờ trong queue. |
-| `maxExportBatchSize` | 512 spans | Số spans tối đa trong một batch. |
-| `scheduledDelayMillis` | 5000 ms | Khoảng chờ tối đa trước một lần export tiếp theo. |
-| `exportTimeoutMillis` | 30000 ms | Thời gian tối đa cho một lần export. |
+| `maxQueueSize` | 2048 spans | Spans allowed to wait in the queue. |
+| `maxExportBatchSize` | 512 spans | Maximum spans in one batch. |
+| `scheduledDelayMillis` | 5000 ms | Maximum wait before the next scheduled export. |
+| `exportTimeoutMillis` | 30000 ms | Maximum duration for one export. |
 
-Đây là giá trị mặc định trong đặc tả/SDK tham chiếu, không phải cam kết mọi bridge hoặc cấu hình Spring Boot đều có đúng các giá trị ấy. Khi queue đầy, SDK có thể **drop spans mới** để bảo vệ ứng dụng. Kiểm tra cấu hình và telemetry của SDK đang dùng trước khi điều chỉnh.
+These are defaults in the reference spec/SDK, not a guarantee that every bridge or Spring Boot setup uses those exact numbers. When the queue fills, the SDK can **drop new spans** to protect the application. Check your active SDK's config and telemetry before tuning.
 
-**Không tăng queue vô hạn.** Queue lớn hơn giúp hấp thụ burst/outage ngắn nhưng tốn heap, làm tăng thời gian drain và không giải quyết được backend không thể phục hồi. Nếu cần giữ dữ liệu qua restart hoặc outage dài, hãy cân nhắc Collector với persistent queue hoặc message broker thay vì chỉ tăng queue trong JVM.
+**Never grow queues indefinitely.** Larger queues absorb brief bursts/outages but consume heap, lengthen drain times, and cannot fix an unrecoverable backend. If data must survive restarts or long outages, consider a Collector with a persistent queue or a message broker rather than just expanding JVM queues.
 
-## 8. Làm Collector chịu lỗi tốt hơn
+## 8. Making the Collector More Resilient
 
-Collector có thể nhận spans từ ứng dụng rồi gửi tiếp đến backend. Exporter của Collector hỗ trợ **sending queue**, **retry_on_failure**, timeout và batch. Queue mặc định thường là in-memory; khi Collector restart/crash, dữ liệu chưa gửi trong RAM có thể mất.
+The Collector can accept spans from apps and forward them to backends. Collector exporters support **sending queues**, **retry_on_failure**, timeouts, and batching. Default queues are typically in-memory; when the Collector restarts/crashes, unsent data in RAM can be lost.
 
-### 8.1. Cấu hình retry và sending queue
+### 8.1. Configuring retries and sending queue
 
-Ví dụ cấu hình Collector dùng OTLP exporter:
+Example Collector configuration using the OTLP exporter:
 
 ~~~yaml
 receivers:
@@ -293,11 +293,11 @@ service:
       exporters: [otlp]
 ~~~
 
-Đây là **khung minh họa**, cần xác nhận exporter component, TLS/auth và schema theo phiên bản Collector đang triển khai. `queue_size` là số đơn vị queue theo cấu hình exporter/implementation, không nên tự đổi thành “số spans” nếu exporter đang queue theo batches/requests. Tăng queue cần tính dung lượng RAM, tốc độ ingest và thời gian outage có thể chấp nhận.
+This is an **illustrative skeleton**; confirm exporter components, TLS/auth, and schema against your deployed Collector version. `queue_size` is counted in queue units per the exporter/implementation config—do not treat it as "number of spans" if the exporter queues batches/requests. Raising queue size requires factoring in RAM capacity, ingestion rate, and tolerable outage windows.
 
-### 8.2. Persistent queue bằng file_storage
+### 8.2. Persistent queue with `file_storage`
 
-Nếu Collector restart trong lúc backend chưa kết nối được, queue chỉ nằm trong RAM sẽ mất khi process dừng. Với Collector quan trọng, có thể dùng `file_storage` để queue ghi dữ liệu ra write-ahead log (WAL):
+If the Collector restarts while the backend is unreachable, an in-RAM queue is lost when the process stops. For critical Collectors, `file_storage` lets the queue write data to a write-ahead log (WAL):
 
 ~~~yaml
 extensions:
@@ -330,115 +330,115 @@ service:
       exporters: [otlp]
 ~~~
 
-Đường dẫn WAL phải nằm trên **persistent volume** có dung lượng, quyền truy cập và chính sách backup phù hợp. `file_storage` giúp queue tồn tại qua restart Collector; nó không bảo đảm chống mất dữ liệu khi disk hỏng/đầy hoặc khi retry đã hết thời hạn. Cấu hình thực tế cần kiểm tra đúng storage extension version và lifecycle.
+The WAL path must sit on a **persistent volume** with sufficient capacity, permissions, and backup policy. `file_storage` helps queues survive Collector restarts; it does not prevent data loss on disk failure/exhaustion or when retries expire. Verify real configurations against your exact storage extension version and lifecycle.
 
-### 8.3. Khi nào cần message queue?
+### 8.3. When is a message queue needed?
 
-Với các hop quan trọng giữa Agent/Gateway hoặc giữa hạ tầng và vendor backend, một message queue như Kafka có thể tách rời vòng đời producer và consumer. Queue giúp lưu backlog theo retention và cho phép consumer xử lý lại sau khi phục hồi, nhưng thêm vận hành: cluster, topic, replication, retention, consumer offsets và xử lý lỗi của chính message broker. Không cần thêm Kafka chỉ để sửa một lỗi DNS ngắn; chọn mức bền vững theo yêu cầu mất dữ liệu và độ phức tạp chấp nhận được.
+For critical hops between Agent/Gateway or between infrastructure and a vendor backend, a message queue such as Kafka can decouple producer and consumer lifecycles. Queues retain backlogs per retention policies and let consumers catch up after recovery, at added operational cost: clusters, topics, replication, retention, consumer offsets, and handling broker outages themselves. You do not need Kafka just to ride out a brief DNS blip; pick a durability tier matching acceptable data loss and operational complexity.
 
-### So sánh các mức buffer
+### Comparing buffering tiers
 
-| Cơ chế | Giữ dữ liệu khi backend tạm mất kết nối? | Qua restart process? | Giới hạn |
+| Mechanism | Retains Data During Brief Backend Disconnect? | Survives Process Restart? | Limits |
 | --- | --- | --- | --- |
-| **SDK BatchSpanProcessor queue** | Có thể giữ batch ngắn hạn trong bộ nhớ. | Thường không. | Queue hữu hạn, spans có thể bị drop khi đầy hoặc export thất bại. |
-| **Collector in-memory sending queue** | Có, trong thời gian retry và khi còn dung lượng. | Không. | Queue overflow, hết thời hạn retry hoặc Collector restart có thể mất dữ liệu. |
-| **Collector file_storage/WAL** | Có. | Có, nếu persistent volume còn nguyên và cấu hình đúng. | Disk failure/overflow và retry expiry vẫn có thể gây mất dữ liệu. |
-| **Message queue chuyên dụng** | Có, theo retention/replication của broker. | Thường có. | Thêm thành phần vận hành và vẫn cần xử lý broker outage/retention. |
+| **SDK BatchSpanProcessor queue** | Can hold short-term batches in memory. | Typically no. | Bounded queue; spans may drop when full or on export failure. |
+| **Collector in-memory sending queue** | Yes, within retry window and capacity. | No. | Queue overflow, retry expiry, or Collector restart loses data. |
+| **Collector `file_storage`/WAL** | Yes. | Yes, if persistent volume stays intact and properly configured. | Disk failure/full and retry expiry can still lose data. |
+| **Dedicated message queue** | Yes, per broker retention/replication. | Typically yes. | Adds operational components and still requires handling broker outages/retention. |
 
-Không cơ chế nào biến tracing thành hệ thống lưu trữ giao dịch. Tracing là telemetry có thể sample và drop; nếu cần bảo đảm nghiệp vụ, dùng outbox/event store hoặc cơ chế persistence dành riêng cho nghiệp vụ.
+None of these mechanisms turns tracing into transactional storage. Tracing is telemetry that can sample and drop; when business guarantees are required, use an outbox/event store or dedicated business persistence.
 
-## 9. Theo dõi sức khỏe của pipeline export
+## 9. Monitoring Export Pipeline Health
 
-Một hệ thống quan sát cần quan sát chính nó. Với Collector, theo dõi các metrics exporter/queue (tên metric có thể thay đổi theo phiên bản và mức telemetry):
+An observability system must observe itself. For the Collector, watch exporter/queue metrics (exact names can vary by version and telemetry level):
 
-| Metric thường gặp | Ý nghĩa | Cảnh báo gợi ý |
+| Common Metric | Meaning | Suggested Alert |
 | --- | --- | --- |
-| `otelcol_exporter_queue_size` | Số phần tử đang chờ gửi. | Tăng liên tục hoặc tiến sát capacity. |
-| `otelcol_exporter_queue_capacity` | Sức chứa queue. | Queue thường xuyên gần đầy. |
-| `otelcol_exporter_send_failed_spans` | Số spans gửi thất bại ở exporter. | Tăng liên tục trong một khoảng thời gian. |
-| `otelcol_exporter_enqueue_failed_spans` | Số spans không được enqueue thành công, nếu metric được phát. | Bất kỳ mức tăng bất thường nào. |
-| `otelcol_exporter_in_flight_requests` | Request export đang chạy hoặc chờ retry, tùy phiên bản. | Số lượng lớn kéo dài. |
+| `otelcol_exporter_queue_size` | Items waiting to be sent. | Climbing steadily or nearing capacity. |
+| `otelcol_exporter_queue_capacity` | Queue capacity. | Queue repeatedly near full. |
+| `otelcol_exporter_send_failed_spans` | Spans failed to send at exporter. | Rising steadily over a window. |
+| `otelcol_exporter_enqueue_failed_spans` | Spans failing to enqueue, if emitted. | Any unusual increase. |
+| `otelcol_exporter_in_flight_requests` | Active export requests or pending retries, depending on version. | Sustained high count. |
 
-Không hardcode tên metric mà chưa kiểm tra `/metrics` của Collector hiện tại; một số metric chỉ có ở mức telemetry chi tiết hoặc khác giữa các bản phân phối. Cần theo dõi thêm logs của exporter và receiver.
+Never hardcode metric names without checking the current Collector's `/metrics`; some metrics appear only at detailed telemetry levels or vary across distributions. Also monitor exporter and receiver logs.
 
-### Dashboard nên có
+### Recommended dashboard panels
 
-- **Export success/failure rate** theo exporter và signal.
-- **Queue size / capacity** và xu hướng backlog.
-- **Oldest queued batch age** nếu có metric hoặc custom instrumentation.
-- **Retry duration**, request latency và timeout.
+- **Export success/failure rate** by exporter and signal.
+- **Queue size / capacity** and backlog trend.
+- **Oldest queued batch age** if available via metrics or custom instrumentation.
+- **Retry duration**, request latency, and timeouts.
 - **Dropped spans / enqueue failures**.
-- **Backend ingest rate** so với app span creation rate.
-- **Collector restarts**, disk usage của WAL và lỗi storage.
+- **Backend ingest rate** compared to app span creation rate.
+- **Collector restarts**, WAL disk usage, and storage errors.
 
-Đặt cảnh báo theo xu hướng và mức gần đầy, không chỉ theo một lần lỗi đơn lẻ. Một lỗi gửi ngắn có thể tự phục hồi; queue tăng liên tục là dấu hiệu hệ thống đang tích lũy dữ liệu nhanh hơn khả năng drain.
+Alert on trends and near-full conditions, not a single transient error. A brief send error can self-recover; a steadily climbing queue signals the system is accumulating data faster than it drains.
 
-## 10. Quy trình xử lý outage từng bước
+## 10. Step-by-Step Outage Response Workflow
 
-### Bước 1 — Xác nhận phạm vi ảnh hưởng
+### Step 1 — Confirm impact scope
 
-Xác định backend hay Collector đang mất kết nối, bao nhiêu service/instance bị ảnh hưởng, bắt đầu từ thời điểm nào và trace nào bị thiếu. Kiểm tra dashboard health của backend và Collector; đối chiếu deployment, certificate rotation, firewall, DNS hoặc thay đổi secret gần thời điểm xảy ra sự cố.
+Determine whether the backend or Collector is disconnected, how many services/instances are affected, when it started, and which traces are missing. Check backend and Collector health dashboards; cross-reference deployments, certificate rotations, firewalls, DNS, or secret changes around incident start.
 
-### Bước 2 — Xác nhận ứng dụng còn tạo spans
+### Step 2 — Confirm the app still creates spans
 
-Gửi một request thử nghiệm có thể nhận diện. Kiểm tra log có `traceId`/`spanId`, module attributes hoặc Observation phù hợp. Nếu không có, kiểm tra instrumentation và sampling trước khi điều tra exporter. Spring Boot mặc định sample khoảng 10%; trace không được sample sẽ không có batch để export.
+Send an identifiable test request. Check logs for `traceId`/`spanId`, module attributes, or expected Observations. If missing, check instrumentation and sampling before investigating the exporter. Spring Boot defaults to ~10% sampling; unsampled traces produce no batches to export.
 
-### Bước 3 — Kiểm tra hop đầu tiên
+### Step 3 — Check the first hop
 
-Nếu ứng dụng gửi trực tiếp, xác minh exporter endpoint, port, protocol, DNS, TLS, authentication và timeout. Nếu gửi đến Collector, kiểm tra receiver logs/metrics, listener port và request status. Không dùng giao diện UI backend để kết luận Collector không nhận dữ liệu.
+If the app sends directly, verify exporter endpoint, port, protocol, DNS, TLS, authentication, and timeouts. If sending to a Collector, check receiver logs/metrics, listener ports, and request statuses. Never use the backend UI to conclude the Collector is not receiving data.
 
-### Bước 4 — Kiểm tra queue và retry
+### Step 4 — Check queues and retries
 
-Nếu Collector đã nhận spans nhưng backend không nhận, xem `queue_size`, `queue_capacity`, send failures và retry logs. Xác định queue còn chỗ không, retry còn trong thời hạn không, WAL có ghi được không và backend đang rate-limit hay từ chối payload.
+If the Collector received spans yet the backend did not, inspect `queue_size`, `queue_capacity`, send failures, and retry logs. Determine whether the queue has room, retries remain within deadlines, WAL writes succeed, and whether the backend is rate-limiting or rejecting payloads.
 
-### Bước 5 — Giảm áp lực có kiểm soát
+### Step 5 — Shed pressure cleanly
 
-Nếu queue tiến sát capacity, xử lý nguyên nhân downstream và cân nhắc giảm tải telemetry tạm thời theo chính sách. Có thể điều chỉnh sampling hoặc lọc spans ít giá trị trong một khoảng ngắn, nhưng phải ghi nhận rõ phạm vi và thời điểm để không tạo khoảng mù khó giải thích. Không tắt toàn bộ tracing lâu dài chỉ để giảm áp lực mà không có phương án thay thế.
+If queues approach capacity, address the downstream root cause and consider temporary telemetry load reduction per policy. You may temporarily adjust sampling or filter low-value spans, documenting exact scope and timestamps so blind spots are clear. Never disable tracing long-term solely to relieve pressure without an alternative plan.
 
-### Bước 6 — Khôi phục và theo dõi drain
+### Step 6 — Recover and monitor draining
 
-Sau khi endpoint phục hồi, theo dõi queue giảm, exporter failures ngừng tăng và backend ingest trở lại. Backlog có thể khiến trace xuất hiện trễ so với thời điểm request. Kiểm tra time range theo timestamp của span, không chỉ theo thời điểm dữ liệu được ingest.
+After endpoints recover, watch queues shrink, exporter failures stop rising, and backend ingestion resume. Backlogs can make traces appear late relative to request time. Search by span timestamp windows rather than ingestion time alone.
 
-### Bước 7 — Đánh giá dữ liệu bị mất
+### Step 7 — Assess lost data
 
-Đối chiếu thời gian outage với queue capacity, retry expiry, Collector restarts, WAL/disk và SDK dropped spans. Xác định phần nào còn được giữ, phần nào đã drop và liệu cần điều tra thêm từ application logs, event registry hoặc audit logs. Không khẳng định khôi phục được mọi trace nếu buffer đã overflow hoặc SDK đã drop batch.
+Compare outage duration against queue capacity, retry expiry, Collector restarts, WAL/disk capacity, and SDK dropped spans. Document what was preserved, what dropped, and whether additional investigation is needed via application logs, event registries, or audit logs. Never claim all traces are recoverable once buffers overflowed or SDKs dropped batches.
 
-## 11. Phân loại lỗi theo triệu chứng
+## 11. Classifying Failures by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Connection refused` | Không có receiver lắng nghe, sai port hoặc service chưa ready. | Kiểm tra process, service discovery, port 4317/4318/9411 và protocol. |
-| `UnknownHostException` / DNS failure | Hostname sai hoặc DNS/network namespace không resolve được. | Resolve từ đúng container/Pod; kiểm tra DNS service và search domain. |
-| TLS handshake/certificate error | CA không được trust, cert hết hạn, hostname mismatch hoặc mTLS thiếu client cert. | Cập nhật trust chain/SSL bundle và cấu hình certificate đúng. |
-| HTTP 401/403 | Token/API key thiếu, hết hạn hoặc không có quyền ingest. | Kiểm tra secret, auth header, role và policy gateway. |
-| HTTP 404 | Sai path hoặc gửi nhầm protocol/receiver. | Kiểm tra `/v1/traces` của OTLP/HTTP hoặc `/api/v2/spans` của Zipkin. |
-| HTTP 415 / decode error | Content type/encoding không đúng hoặc server không hỗ trợ payload. | Kiểm tra exporter, transport, protobuf/JSON và phiên bản. |
-| HTTP 429 / gRPC resource exhausted | Backend throttling hoặc quota vượt mức. | Giảm tải, điều chỉnh batch/concurrency theo hướng dẫn backend và retry có backoff. |
-| HTTP 5xx / gRPC unavailable | Backend tạm lỗi hoặc quá tải. | Retry có giới hạn, queue, kiểm tra backend capacity. |
-| Queue tăng liên tục | Exporter không drain nhanh bằng tốc độ nhận. | Kiểm tra downstream latency, retry, consumer count, network và quota. |
-| Queue đầy, spans drop | Outage kéo dài hoặc capacity không đủ. | Khôi phục backend, tăng buffer có tính toán, persistent queue nếu cần. |
-| Collector restart làm mất backlog | Queue chỉ lưu trong RAM. | Cấu hình file_storage/WAL và persistent volume. |
-| Trace chỉ thiếu một tỷ lệ | Sampling hoặc queue drop/export failure. | Kiểm tra sampler và dropped counters trước khi sửa instrumentation. |
-| Trace có nhưng thiếu module spans | Module instrumentation hoặc context boundary không đúng. | Kiểm tra Spring Modulith Insight, module API và context propagation. |
-| Trace đến muộn | Queue retry/backlog đang drain. | Kiểm tra ingest timestamp và span timestamp; chờ backlog giảm. |
-| Backend ingest thành công nhưng UI không thấy | Sai service name/time range, retention, index hoặc query filter. | Tìm theo traceId, mở rộng time range và kiểm tra resource attributes. |
+| `Connection refused` | No listening receiver, wrong port, or service not ready. | Check process, service discovery, ports 4317/4318/9411, and protocol. |
+| `UnknownHostException` / DNS failure | Wrong hostname or DNS/network namespace cannot resolve. | Resolve from the exact container/Pod; check DNS service and search domains. |
+| TLS handshake/certificate error | Untrusted CA, expired cert, hostname mismatch, or mTLS missing client cert. | Update trust chain/SSL bundle and configure proper certificates. |
+| HTTP 401/403 | Missing/expired token/API key or lacking ingest permission. | Check secrets, auth headers, roles, and gateway policies. |
+| HTTP 404 | Wrong path or wrong protocol/receiver. | Check `/v1/traces` for OTLP/HTTP or `/api/v2/spans` for Zipkin. |
+| HTTP 415 / decode error | Wrong Content-Type/encoding or unsupported payload on server. | Check exporter, transport, protobuf/JSON, and versions. |
+| HTTP 429 / gRPC resource exhausted | Backend throttling or exceeded quota. | Reduce load, tune batching/concurrency per backend guidance, and retry with backoff. |
+| HTTP 5xx / gRPC unavailable | Transient backend failure or overload. | Bounded retries, queuing, check backend capacity. |
+| Queue grows continuously | Exporter cannot drain as fast as it receives. | Check downstream latency, retries, consumer count, network, and quotas. |
+| Queue full, spans dropped | Prolonged outage or insufficient capacity. | Restore backend, carefully increase buffers, add persistent queue if needed. |
+| Collector restart loses backlog | Queue kept only in RAM. | Configure `file_storage`/WAL and a persistent volume. |
+| Only a fraction of traces missing | Sampling or queue drops/export failures. | Check sampler and dropped counters before changing instrumentation. |
+| Trace exists yet lacks module spans | Wrong module instrumentation or context boundary. | Check Spring Modulith Insight, module APIs, and context propagation. |
+| Traces arrive late | Queued retry/backlog draining. | Check ingest timestamps vs. span timestamps; wait for backlog drain. |
+| Backend ingests cleanly yet UI shows nothing | Wrong service name/time range, retention, index, or query filter. | Search by `traceId`, widen time range, and inspect resource attributes. |
 
-## 12. Phân biệt mất trace với lỗi xử lý event của Spring Modulith
+## 12. Distinguishing Trace Loss from Spring Modulith Event Processing Failures
 
-Đây là điểm quan trọng khi module giao tiếp qua domain event. Giả sử **order** commit đơn và phát `OrderPlaced`; module **notification** xử lý bằng `@ApplicationModuleListener`. Nếu trace backend mất kết nối:
+This distinction is vital when modules communicate via domain events. Suppose **order** commits an order and publishes `OrderPlaced`; **notification** handles it with `@ApplicationModuleListener`. If the trace backend disconnects:
 
-- Giao dịch đặt hàng vẫn có thể commit.
-- Listener vẫn có thể chạy và ghi dữ liệu thông báo.
-- Span của listener có thể nằm trong SDK queue, Collector queue hoặc bị drop.
-- Event Publication Registry (nếu được cấu hình) vẫn theo dõi publication lifecycle độc lập với tracing exporter.
+- The order transaction can still commit.
+- The listener can still run and persist notification data.
+- The listener's span may sit in the SDK queue, Collector queue, or be dropped.
+- The Event Publication Registry (if configured) continues tracking publication lifecycle independently of the tracing exporter.
 
-**Không dùng “không thấy trace” làm bằng chứng listener không chạy.** Hãy kiểm tra:
+**Never use "trace not found" as proof the listener did not run.** Check instead:
 
-1. Trạng thái nghiệp vụ của đơn hàng.
-2. Log publisher và consumer có cùng `eventId` hay không.
-3. Event Publication Registry có publication đang chờ/FAILED/COMPLETED theo trạng thái của phiên bản đang dùng không.
-4. Metrics listener và downstream notification có phản ánh xử lý không.
-5. Pipeline trace có queue/drop/export errors trong cùng khoảng thời gian không.
+1. The business state of the order.
+2. Whether publisher and consumer logs share the same `eventId`.
+3. Whether the Event Publication Registry shows pending/FAILED/COMPLETED publications per your version's statuses.
+4. Whether listener metrics and downstream notifications reflect execution.
+5. Whether the trace pipeline logged queue/drop/export errors in the same window.
 
 ~~~mermaid
 flowchart TD
@@ -448,115 +448,115 @@ flowchart TD
     L --> S["Listener span created"]
     S --> Q["SDK / Collector queue"]
     Q --> X{"Trace backend reachable?"}
-    X -->|Có| B["Trace searchable"]
-    X -->|Không| R["Retry / buffer / possible drop"]
-    DB --> Outcome["Nghiệp vụ có thể hoàn tất dù trace mất"]
+    X -->|Yes| B["Trace searchable"]
+    X -->|No| R["Retry / buffer / possible drop"]
+    DB --> Outcome["Business work can complete even if trace is lost"]
     R --> Outcome
 ~~~
 
-Nếu listener thật sự thất bại, hãy xử lý bằng Event Publication Registry, retry policy và idempotency theo thiết kế Spring Modulith. Không phát lại nghiệp vụ chỉ để tạo lại trace; điều đó có thể gây side effect trùng.
+If the listener genuinely failed, recover using the Event Publication Registry, retry policies, and idempotency per Spring Modulith design. Never replay business operations just to regenerate traces; that risks duplicate side effects.
 
-## 13. Graceful degradation và chính sách mất dữ liệu
+## 13. Graceful Degradation and Data Loss Policy
 
-Tracing hỗ trợ chẩn đoán và đo lường, không phải nguồn dữ liệu giao dịch chính. Một ứng dụng nên tiếp tục xử lý nghiệp vụ khi trace backend tạm thời không sẵn sàng, trong giới hạn queue/timeout hợp lý.
+Tracing supports diagnostics and measurement, not primary transactional persistence. An application should keep processing business work while the trace backend is temporarily unavailable, within reasonable queue/timeout bounds.
 
-Các nguyên tắc:
+Principles:
 
-- Ưu tiên **batch/asynchronous export** thay vì gọi network đồng bộ trên mỗi request.
-- Giữ queue có giới hạn để tránh memory growth vô hạn.
-- Retry transient errors với exponential backoff và jitter; không retry lỗi cấu hình/permanent vô hạn.
-- Không để lỗi exporter làm rollback transaction nghiệp vụ đã commit.
-- Đặt timeout export có giới hạn, quan sát force-flush/shutdown và thời gian graceful termination.
-- Với Collector gateway quan trọng, dùng persistent queue/WAL nếu yêu cầu phục hồi qua restart đủ cao.
-- Nếu yêu cầu durability cao qua nhiều network hops, cân nhắc message queue chuyên dụng và chấp nhận độ phức tạp vận hành.
-- Ghi nhận rõ telemetry đã bị drop trong outage; không tạo dữ liệu giả để lấp khoảng trống.
+- Prefer **batch/asynchronous export** over synchronous network calls on every request.
+- Keep queues bounded to avoid unbounded memory growth.
+- Retry transient errors with exponential backoff and jitter; never infinitely retry configuration/permanent errors.
+- Never let exporter errors roll back a committed business transaction.
+- Set bounded export timeouts, monitor force-flush/shutdown, and size graceful termination windows.
+- For critical Collector gateways, use persistent queues/WAL if surviving restarts matters enough.
+- When high durability across network hops is required, consider a dedicated message queue and accept the operational complexity.
+- Explicitly document telemetry dropped during outages; never fabricate data to fill gaps.
 
-### Rủi ro khi dùng queue lớn
+### Risks of oversized queues
 
-Queue lớn giúp hấp thụ burst nhưng:
+Large queues absorb bursts, yet:
 
-- Tốn RAM hoặc disk và có thể gây áp lực lên node.
-- Tăng thời gian từ span xảy ra đến lúc xuất hiện trong backend.
-- Làm backlog drain lâu sau khi phục hồi.
-- Không giải quyết được backend có throughput thấp hơn tốc độ tạo spans trong thời gian dài.
+- Consume RAM or disk and can pressure nodes.
+- Increase delay between span occurrence and backend visibility.
+- Slow down backlog draining after recovery.
+- Cannot fix a backend whose sustained throughput lags span generation rate.
 
-Ước lượng capacity bằng **tốc độ spans/batches × thời gian outage dự kiến × kích thước trung bình**, cộng headroom và giới hạn tài nguyên. Đo kích thước thực tế thay vì chỉ dựa vào số lượng span.
+Estimate capacity as **span/batch rate × expected outage duration × average size**, plus headroom and resource bounds. Measure actual byte sizes rather than relying on span counts alone.
 
-## 14. Kiểm thử outage có kiểm soát
+## 14. Controlled Outage Testing
 
-Không đợi production mất kết nối mới biết queue hoạt động ra sao. Trong môi trường staging/lab, có thể mô phỏng từng loại lỗi:
+Do not wait for a production outage to discover how queues behave. In staging/lab, simulate each failure mode:
 
-### Thử nghiệm A — Collector không truy cập được
+### Test A — Collector unreachable
 
-1. Khởi chạy ứng dụng với sampling cao trong lab và cấu hình OTLP tới Collector.
-2. Chặn kết nối từ ứng dụng tới Collector trong một khoảng ngắn.
-3. Gửi request mẫu, kiểm tra logs/exporter errors và xem queue/drop metrics nếu có.
-4. Mở lại kết nối, quan sát việc export phục hồi.
+1. Run the app with high sampling in lab and OTLP pointed to the Collector.
+2. Block connectivity from the app to the Collector briefly.
+3. Send sample requests, inspect logs/exporter errors, and watch queue/drop metrics if available.
+4. Restore connectivity and observe export recovery.
 
-Kết quả mong đợi phụ thuộc span processor và exporter: có thể giữ một lượng spans ngắn hạn trong queue; nếu queue đầy hoặc timeout hết hạn, dữ liệu có thể bị drop.
+Expected results depend on span processor and exporter: short-term spans may buffer in the queue; if the queue fills or timeouts expire, data may drop.
 
-### Thử nghiệm B — Backend tắt, Collector vẫn chạy
+### Test B — Backend down while Collector keeps running
 
-1. Ứng dụng tiếp tục gửi đến Collector.
-2. Tạm dừng backend trace.
-3. Quan sát Collector `sending_queue`, retry và send-failed metrics.
-4. Khởi động lại backend, kiểm tra queue drain và trace xuất hiện trễ.
+1. Keep the app sending to the Collector.
+2. Temporarily stop the trace backend.
+3. Observe Collector `sending_queue`, retries, and send-failed metrics.
+4. Restart the backend and check queue draining and delayed trace arrival.
 
-### Thử nghiệm C — Restart Collector
+### Test C — Collector restart
 
-So sánh hai cấu hình:
+Compare two setups:
 
-- Queue in-memory: restart Collector khi backlog tồn tại; dữ liệu chưa gửi trong RAM có thể mất.
-- Queue dùng file_storage: restart Collector; dữ liệu trong WAL có thể được đọc lại nếu persistent volume còn nguyên và cấu hình đúng.
+- In-memory queue: restart the Collector while a backlog exists; unsent data in RAM may be lost.
+- `file_storage` queue: restart the Collector; data in WAL can be replayed if the persistent volume remains intact and properly configured.
 
-### Thử nghiệm D — Lỗi xác thực hoặc endpoint
+### Test D — Authentication or endpoint errors
 
-Dùng token sai hoặc path sai trong lab. Xác nhận logs phân biệt lỗi auth/path với lỗi mạng, và không retry vô hạn các lỗi cấu hình không thể tự phục hồi. Sau khi sửa secret/endpoint, xác nhận export hoạt động.
+Use a bad token or wrong path in the lab. Confirm logs distinguish auth/path errors from network errors and do not infinitely retry unrecoverable config errors. After fixing the secret/endpoint, confirm export resumes.
 
-### Thử nghiệm E — Kiểm tra nghiệp vụ độc lập
+### Test E — Independent business verification
 
-Trong lúc trace backend không truy cập được, tạo một đơn và để notification listener xử lý. Xác nhận dữ liệu nghiệp vụ/event registry/logs, rồi khôi phục trace backend. Bài test phải chứng minh **mất telemetry không đồng nghĩa mất event hoặc rollback nghiệp vụ**.
+While the trace backend is unreachable, place an order and let the notification listener run. Verify business state/event registry/logs, then restore the trace backend. The test must prove **telemetry loss does not equal event loss or business rollback**.
 
-## 15. Checklist vận hành sau sự cố
+## 15. Post-Incident Operational Checklist
 
-- [ ] Xác định request/trace mẫu, thời điểm, service/version và các hop của pipeline.
-- [ ] Kiểm tra sampling và xác nhận instrumentation có tạo spans.
-- [ ] Xác minh đúng OTLP/HTTP, OTLP/gRPC hoặc Zipkin API, đúng port và path.
-- [ ] Kiểm tra DNS, network policy, TLS, authentication, proxy và quota.
-- [ ] Đối chiếu SDK/exporter logs với Collector receiver/exporter logs.
-- [ ] Kiểm tra queue size, capacity, retry expiry, enqueue failures và dropped spans.
-- [ ] Xác định queue là in-memory hay persistent; kiểm tra WAL volume/disk.
-- [ ] Sau phục hồi, theo dõi backlog drain và backend ingest.
-- [ ] Đối chiếu eventId, Event Publication Registry và dữ liệu nghiệp vụ nếu liên quan listener async.
-- [ ] Ghi rõ khoảng thời gian telemetry bị mất và phần dữ liệu không thể phục hồi.
-- [ ] Cập nhật alert/runbook để phát hiện queue growth trước khi overflow.
+- [ ] Identified sample request/trace, timestamp, service/version, and pipeline hops.
+- [ ] Checked sampling and confirmed instrumentation creates spans.
+- [ ] Verified exact OTLP/HTTP, OTLP/gRPC, or Zipkin API, port, and path.
+- [ ] Checked DNS, network policies, TLS, authentication, proxies, and quotas.
+- [ ] Cross-checked SDK/exporter logs with Collector receiver/exporter logs.
+- [ ] Checked queue size, capacity, retry expiry, enqueue failures, and dropped spans.
+- [ ] Identified whether queues are in-memory or persistent; checked WAL volume/disk.
+- [ ] Monitored backlog draining and backend ingestion after recovery.
+- [ ] Cross-checked `eventId`, Event Publication Registry, and business data if async listeners were involved.
+- [ ] Documented exact telemetry outage window and unrecoverable data gaps.
+- [ ] Updated alerts/runbooks to catch queue growth before overflow.
 
-## 16. Nguyên tắc thiết kế để giảm tác động của outage
+## 16. Design Principles to Reduce Outage Impact
 
-**Tách nghiệp vụ khỏi exporter.** Không gọi trace backend trực tiếp từ service nghiệp vụ; để Observation/tracer và batch exporter quản lý vòng đời telemetry.
+**Decouple business logic from the exporter.** Never call trace backends directly from business services; let Observations/tracers and batch exporters manage telemetry lifecycles.
 
-**Đặt Collector gần nguồn nếu phù hợp.** Agent/sidecar có thể giảm số network hops từ ứng dụng, còn Gateway tập trung batch/retry/export. Chọn topology theo yêu cầu vận hành, tài nguyên và phạm vi outage.
+**Place Collectors near sources where appropriate.** Agents/sidecars reduce network hops from applications, while Gateways centralize batching/retries/exports. Choose topology based on operational needs, resources, and blast radius.
 
-**Quan sát pipeline độc lập.** Metrics/logs của Collector nên được gửi tới hệ thống giám sát có đường vận hành riêng hoặc có cảnh báo ngoài trace backend đang gặp sự cố. Nếu chỉ dùng chính trace backend để phát hiện nó không nhận trace, nhóm vận hành có thể không biết outage đã xảy ra.
+**Observe the pipeline independently.** Send Collector metrics/logs to a monitoring system on a separate operational path or alert outside the failing trace backend. If you rely solely on the trace backend itself to notice missing traces, operations may miss the outage entirely.
 
-**Thiết kế retry có giới hạn.** Retry nhanh vô hạn có thể khuếch đại outage và làm đầy queue. Dùng backoff, jitter, timeout và queue capacity theo tải thực tế.
+**Design bounded retries.** Aggressive infinite retries amplify outages and fill queues. Use backoff, jitter, timeouts, and queue capacities sized to real load.
 
-**Giữ khả năng điều tra khi trace thiếu.** Dùng structured logs có `traceId` khi có, `eventId` cho luồng event, module name và mã lỗi. Logs và audit/event records có retention riêng, không phụ thuộc hoàn toàn vào tracing backend.
+**Preserve investigability when traces are missing.** Use structured logs with `traceId` when present, `eventId` for event flows, module names, and error codes. Logs and audit/event records have independent retention and do not depend wholly on the tracing backend.
 
-**Không kỳ vọng exactly-once từ trace export.** Batch có thể được retry, bị drop hoặc được ingest trễ. Trace là dữ liệu quan sát; nếu cần kiểm soát giao dịch và phát lại, dùng cơ chế nghiệp vụ như outbox, event store hoặc publication registry.
+**Do not expect exactly-once delivery from trace export.** Batches can be retried, dropped, or ingested late. Traces are observability data; for transactional guarantees and replay, use business mechanisms such as an outbox, event store, or publication registry.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- **Spring Boot 3.5 — Tracing:** https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html — dependency, sampling, Zipkin/OTLP exporter và property của Boot 3.5.
-- **Spring Boot 4.2 — Tracing:** https://docs.spring.io/spring-boot/reference/actuator/tracing.html — starter OpenTelemetry/Zipkin, property export, sampling và customizer exporter.
-- **OpenTelemetry — OTLP Exporter Specification:** https://opentelemetry.io/docs/specs/otel/protocol/exporter/ — endpoint, timeout và retry transient errors.
-- **OpenTelemetry Collector — Resiliency:** https://opentelemetry.io/docs/collector/resiliency/ — sending queue, retry, file_storage/WAL, message queue và tình huống mất dữ liệu.
-- **OpenTelemetry Collector — Exporter Helper:** https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/exporterhelper — cấu hình queue, retry, batching và timeout của exporter.
-- **OpenTelemetry — Trace SDK Specification:** https://opentelemetry.io/docs/specs/otel/trace/sdk/ — BatchSpanProcessor, queue, batch size và export scheduling.
-- **Spring Modulith — Events:** https://docs.spring.io/spring-modulith/reference/events.html — Event Publication Registry và xử lý sự kiện trong module.
+- **Spring Boot 3.5 — Tracing:** https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html — dependencies, sampling, Zipkin/OTLP exporters, and Boot 3.5 properties.
+- **Spring Boot 4.2 — Tracing:** https://docs.spring.io/spring-boot/reference/actuator/tracing.html — OpenTelemetry/Zipkin starters, export properties, sampling, and exporter customizers.
+- **OpenTelemetry — OTLP Exporter Specification:** https://opentelemetry.io/docs/specs/otel/protocol/exporter/ — endpoints, timeouts, and transient error retries.
+- **OpenTelemetry Collector — Resiliency:** https://opentelemetry.io/docs/collector/resiliency/ — sending queues, retries, `file_storage`/WAL, message queues, and data-loss scenarios.
+- **OpenTelemetry Collector — Exporter Helper:** https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/exporterhelper — exporter queue, retry, batching, and timeout configuration.
+- **OpenTelemetry — Trace SDK Specification:** https://opentelemetry.io/docs/specs/otel/trace/sdk/ — `BatchSpanProcessor`, queues, batch sizes, and export scheduling.
+- **Spring Modulith — Events:** https://docs.spring.io/spring-modulith/reference/events.html — Event Publication Registry and in-module event handling.
 
-## 18. Tổng kết
+## 18. Summary
 
-Khi mất kết nối tới hệ thống quan sát, hãy tìm **hop đầu tiên bị đứt**: instrumentation/sampling, span processor, exporter trong ứng dụng, Collector receiver, Collector exporter hay backend ingest. OTLP exporter retry lỗi tạm thời bằng backoff có jitter nhưng có timeout; queue trong SDK và Collector đều có giới hạn. Collector có thể dùng sending queue, file_storage/WAL hoặc message broker để tăng khả năng chịu outage, nhưng vẫn phải tính đến queue overflow, disk failure và retry expiry.
+When disconnected from the observability system, locate **the first broken hop**: instrumentation/sampling, span processor, application exporter, Collector receiver, Collector exporter, or backend ingest. OTLP exporters retry transient errors with jittered exponential backoff within a timeout; queues in both SDKs and Collectors are bounded. Collectors can use sending queues, `file_storage`/WAL, or message brokers to improve outage resilience, yet must still account for queue overflow, disk failure, and retry expiry.
 
-Trong Spring Modulith, trace mất không có nghĩa event listener thất bại. Đối chiếu `eventId`, logs, event metrics, Event Publication Registry và trạng thái nghiệp vụ để phân biệt **mất telemetry** với **mất xử lý**. Một pipeline quan sát tốt cần có retry và buffer hợp lý, dashboard cho chính exporter/Collector, quy trình phục hồi và bằng chứng rõ ràng về khoảng dữ liệu đã bị mất.
+In Spring Modulith, missing traces do not mean event listeners failed. Cross-check `eventId`, logs, event metrics, the Event Publication Registry, and business state to separate **telemetry loss** from **processing loss**. A sound observability pipeline needs sensible retries and buffers, dashboards for the exporter/Collector itself, a recovery procedure, and clear accounting of any lost data window.

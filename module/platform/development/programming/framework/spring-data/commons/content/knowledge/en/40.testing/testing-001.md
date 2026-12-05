@@ -1,62 +1,62 @@
-# Chọn unit test cho logic ứng dụng và integration test cho hành vi repository
+# Choose Unit Tests for Application Logic and Integration Tests for Repository Behavior
 
-## 1. Chọn loại test từ điều cần chứng minh
+## 1. Choose the Test Type Based on What Needs to Be Proven
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, câu hỏi đầu tiên là: hành vi cần bảo vệ nằm trong code ứng dụng hay trong sự phối hợp giữa repository, mapping và kho dữ liệu?
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, the first question is: does the behavior that needs to be protected reside in application code or in the coordination between the repository, mapping, and data store?
 
-Một service có thể cần kiểm tra điều kiện xuất bản khóa học, tìm dữ liệu và lưu trạng thái mới. Trong đó:
+A service might need to check course publishing conditions, look up data, and save the new state. Within that flow:
 
-- Quy tắc “khóa học phải có bài học trước khi xuất bản” là logic ứng dụng.
-- Query “chỉ lấy khóa học đã xuất bản của đúng tenant” cần repository thực sự thực thi.
-- Việc ghi rồi đọc lại entity đúng kiểu phụ thuộc mapping và backend.
-- Việc nhiều thao tác cùng rollback phụ thuộc ranh giới transaction và hạ tầng được cấu hình.
+- The rule “a course must have lessons before publishing” is application logic.
+- The query “fetch only published courses belonging to the right tenant” requires the repository to actually execute.
+- Writing and reading back an entity of the right type depends on the mapping and the backend.
+- Rolling back multiple operations together depends on transaction boundaries and the configured infrastructure.
 
-Không có một loại test duy nhất chứng minh tốt tất cả các điều trên. Unit test cung cấp phản hồi nhanh cho quyết định của ứng dụng. Integration test kiểm tra các thành phần thật phối hợp tại ranh giới đã chọn.
+No single test type proves all of the above well. Unit tests provide fast feedback for application decisions. Integration tests verify that real components work together at the chosen boundary.
 
-Bài học dùng **Java 17, Spring Boot 3.5, Spring Data JPA 3.5, JUnit Jupiter, Mockito và AssertJ** cho ví dụ cụ thể. Commons cung cấp abstraction chung; JPA và cơ sở dữ liệu trong ví dụ là một lựa chọn triển khai.
+This lesson uses **Java 17, Spring Boot 3.5, Spring Data JPA 3.5, JUnit Jupiter, Mockito, and AssertJ** for concrete examples. Commons provides the shared abstraction; JPA and the database in the examples are one implementation choice.
 
-## 2. Phân biệt bằng thành phần thật tham gia
+## 2. Distinguish by Which Real Components Participate
 
-| Kiểu kiểm thử | Thành phần thật | Thành phần được thay thế | Kết luận chính |
+| Test type | Real components | Replaced components | Main conclusion |
 | --- | --- | --- | --- |
-| Unit test service | Service và domain object | Repository bằng mock hoặc stub | Quy tắc và quyết định của service |
-| Unit test hàm thuần | Hàm tính toán hoặc chuyển đổi | Không nhất thiết cần mock | Kết quả với các đầu vào |
-| Integration test repository | Repository proxy, mapping, truy vấn và backend test | Có thể loại phần web/service không liên quan | Hành vi persistence trong cấu hình test |
-| Integration test service với persistence | Service bean, proxy giao dịch, repository và backend | Các tích hợp ngoài phạm vi có thể được thay | Hành vi phối hợp và giao dịch của công việc |
-| Test toàn luồng | Các tầng cần thiết cho một luồng sử dụng | Tùy ranh giới được công bố | Kết quả từ đầu vào đến đầu ra của luồng |
+| Service unit test | Service and domain objects | Repository via mock or stub | Service rules and decisions |
+| Pure function unit test | Calculation or conversion function | Not necessarily mocked | Results for given inputs |
+| Repository integration test | Repository proxy, mapping, queries, and test backend | Unrelated web/service parts can be excluded | Persistence behavior in the test configuration |
+| Service integration test with persistence | Service bean, transaction proxy, repository, and backend | Out-of-scope integrations can be replaced | Coordination and transactional behavior of the work |
+| Full-flow test | Layers required for a user flow | Depends on the declared boundary | End-to-end result from flow input to output |
 
-`@DataJpaTest` vẫn là integration test dù dùng H2 trong bộ nhớ. Có cơ sở dữ liệu trong bộ nhớ không làm repository trở thành mock.
+`@DataJpaTest` is still an integration test even when using an in-memory H2 database. Having an in-memory database does not turn the repository into a mock.
 
-Ngược lại, dùng `@SpringBootTest` nhưng thay repository bằng mock không chứng minh query hoặc mapping thật đã hoạt động. Kích thước context và khả năng chứng minh hành vi persistence là hai vấn đề khác nhau.
+Conversely, using `@SpringBootTest` while replacing the repository with a mock does not prove that real queries or mappings work. Context size and the ability to prove persistence behavior are two different matters.
 
-Một repository giả lưu bằng `Map` có thể hữu ích cho test service, nhưng không tự mô phỏng đúng collation, transaction, constraint hoặc query derivation của backend.
+A fake repository backed by a `Map` can be useful for service tests, but it does not automatically replicate a backend's collation, transactions, constraints, or query derivation.
 
-## 3. Ma trận chọn phạm vi kiểm thử
+## 3. Matrix for Choosing Test Scope
 
-| Hành vi cần bảo vệ | Lựa chọn khởi đầu | Vì sao |
+| Behavior to protect | Starting choice | Why |
 | --- | --- | --- |
-| Từ chối xuất bản khóa học chưa có bài | Unit test | Quyết định nằm trong code ứng dụng |
-| Xử lý trường hợp không tìm thấy khóa học | Unit test | Có thể điều khiển kết quả lookup một cách rõ ràng |
-| Chuyển input thành `PageRequest` theo quy tắc ứng dụng | Unit test | Không cần backend để kiểm tra tham số được tạo |
-| Derived query lọc đúng tenant | Integration test repository | Cần query thực sự được tạo và chạy |
-| Sắp xếp và phân trang đúng tập kết quả | Integration test repository | Kết quả phụ thuộc query và dữ liệu |
-| Projection nhận đúng các field | Integration test repository | Cần kiểm tra ánh xạ kết quả thực |
-| Custom converter tính toán đúng | Unit test cho converter | Tách kiểm tra thuật toán khỏi persistence |
-| Converter được đăng ký và lưu/đọc đúng | Integration test | Cần kiểm tra wiring cùng mapping |
-| Fragment ghép chuỗi hoặc tính quy tắc thuần | Unit test cho phần thuần | Có thể kiểm tra riêng logic |
-| Fragment thực thi SQL hoặc API của store | Integration test | Cần tài nguyên cùng cơ chế thực thi thật |
-| Auditing tự điền người và thời gian | Integration test có nguồn auditor/thời gian kiểm soát | Cần callback và cấu hình auditing |
-| Rollback toàn bộ công việc service | Integration test qua bean phù hợp | Mock không thực hiện giao dịch backend |
+| Reject publishing a course with no lessons | Unit test | The decision lives in application code |
+| Handle the case where a course is not found | Unit test | The lookup result can be controlled explicitly |
+| Convert input into a `PageRequest` per application rules | Unit test | No backend is needed to verify the generated parameters |
+| Derived query filters by the right tenant | Repository integration test | Requires the query to actually be generated and executed |
+| Sort and paginate the result set accurately | Repository integration test | Results depend on the query and data |
+| Projection receives the right fields | Repository integration test | Requires verifying actual result mapping |
+| Custom converter computes accurately | Converter unit test | Separates algorithm verification from persistence |
+| Converter is registered and reads/writes properly | Integration test | Requires verifying wiring together with mapping |
+| Fragment builds strings or computes pure rules | Unit test for the pure part | Logic can be tested in isolation |
+| Fragment executes SQL or store APIs | Integration test | Requires real resources and execution mechanisms |
+| Auditing auto-populates user and timestamp | Integration test with controlled auditor/time source | Requires auditing callbacks and configuration |
+| Roll back the entire service operation | Integration test through the appropriate bean | Mocks do not execute backend transactions |
 
-Một chức năng thường cần cả hai loại test. Không cần chọn một loại rồi loại bỏ loại còn lại.
+A feature often needs both types of tests. You do not need to pick one type and discard the other.
 
-Ví dụ, unit test bảo vệ điều kiện xuất bản; integration test bảo vệ query danh sách đã xuất bản. Hai test có mục tiêu khác nhau dù cùng dùng domain `Course`.
+For example, unit tests protect publishing conditions; integration tests protect the published list query. The two tests have different goals even though both use the `Course` domain.
 
-## 4. Mô hình xuyên suốt: xuất bản khóa học
+## 4. End-to-End Model: Publishing a Course
 
-Các public type sau được đặt trong các file Java riêng cùng package `example.courses`. Ví dụ giả định ứng dụng đã có cấu hình Boot ở package phù hợp để phát hiện entity và repository.
+The following public types are placed in separate Java files under the same `example.courses` package. The examples assume the application has Boot configuration in an appropriate package to discover entities and repositories.
 
-### 4.1. Entity minh họa
+### 4.1. Example Entity
 
 ~~~java
 package example.courses;
@@ -126,9 +126,9 @@ public class Course {
 }
 ~~~
 
-Đây là mô hình tối thiểu để tập trung vào ranh giới kiểm thử. Một khóa học nháp có thể chưa có bài, nên trạng thái `lessonCount = 0` là đầu vào hợp lệ để kiểm tra chính sách xuất bản.
+This is a minimal model to keep the focus on testing boundaries. A draft course might not have any lessons yet, so `lessonCount = 0` is a valid input to test the publishing policy.
 
-### 4.2. Repository có query riêng của ứng dụng
+### 4.2. Repository with Application-Specific Queries
 
 ~~~java
 package example.courses;
@@ -152,9 +152,9 @@ public interface CourseRepository
 }
 ~~~
 
-Query derivation chuyển khai báo method thành truy vấn theo khả năng của store. Mock interface sẽ không chạy bước đó. Xem [Defining Query Methods của Spring Data JPA 3.5](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/query-methods-details.html).
+Query derivation translates method declarations into queries according to the store's capabilities. Mocking the interface will not run that step. See [Defining Query Methods in Spring Data JPA 3.5](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/query-methods-details.html).
 
-### 4.3. Service chứa chính sách ứng dụng
+### 4.3. Service Containing Application Policy
 
 ~~~java
 package example.courses;
@@ -177,11 +177,11 @@ public class CourseService {
     public void publish(Long courseId) {
         Course course = repository.findById(courseId)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy khóa học"));
+                        "Course not found"));
 
         if (course.getLessonCount() <= 0) {
             throw new IllegalStateException(
-                    "Khóa học chưa có bài học");
+                    "Course has no lessons");
         }
 
         course.publish();
@@ -190,13 +190,13 @@ public class CourseService {
 }
 ~~~
 
-Service nhận dependency qua constructor, vì vậy có thể tạo bằng `new` trong unit test. Đây là cách kiểm tra service độc lập với container mà [tài liệu Unit Testing của Spring Framework](https://docs.spring.io/spring-framework/reference/6.2/testing/unit.html) mô tả.
+The service receives its dependency via constructor, so it can be instantiated with `new` in a unit test. This is the container-independent approach to testing services described in the [Spring Framework Unit Testing documentation](https://docs.spring.io/spring-framework/reference/6.2/testing/unit.html).
 
-Nếu sau này chính sách chuyển vào domain, hãy đặt unit test tại nơi thực sự giữ quy tắc. Không bắt buộc mọi điều kiện nghiệp vụ phải luôn nằm trong service.
+If the policy later moves into the domain, place the unit tests wherever the rule actually lives. Not every business condition has to reside inside the service.
 
-## 5. Unit test: điều khiển repository, kiểm tra quyết định của service
+## 5. Unit Test: Control the Repository, Verify Service Decisions
 
-### 5.1. Ví dụ hoàn chỉnh
+### 5.1. Complete Example
 
 ~~~java
 package example.courses;
@@ -254,7 +254,7 @@ class CourseServiceTest {
 
         assertThatThrownBy(() -> service.publish(7L))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Khóa học chưa có bài học");
+                .hasMessage("Course has no lessons");
 
         assertThat(course.isPublished()).isFalse();
         verify(repository, never()).save(any(Course.class));
@@ -273,61 +273,61 @@ class CourseServiceTest {
 }
 ~~~
 
-`MockitoExtension` khởi tạo các mock của test. Cách dùng với JUnit Jupiter được minh họa trong [mã nguồn chính thức của MockitoExtension](https://raw.githubusercontent.com/mockito/mockito/v5.18.0/mockito-extensions/mockito-junit-jupiter/src/main/java/org/mockito/junit/jupiter/MockitoExtension.java).
+`MockitoExtension` initializes the test's mocks. How it is used with JUnit Jupiter is illustrated in the [official MockitoExtension source code](https://raw.githubusercontent.com/mockito/mockito/v5.18.0/mockito-extensions/mockito-junit-jupiter/src/main/java/org/mockito/junit/jupiter/MockitoExtension.java).
 
-Domain object là đối tượng thật. Test điều khiển kết quả lookup, gọi service thật rồi kiểm tra trạng thái và yêu cầu lưu có ý nghĩa với chính sách.
+The domain object is a real instance. The test controls the lookup result, calls the real service, and verifies the resulting state and save request that are meaningful to the policy.
 
-Không cần stub `save` trả về một entity nếu service không sử dụng giá trị trả về. Chỉ chuẩn bị hành vi mà kịch bản đang cần.
+There is no need to stub `save` to return an entity if the service does not use the return value. Only prepare the behavior that the scenario actually needs.
 
-### 5.2. Những điều test này chứng minh
+### 5.2. What This Test Proves
 
-Test bảo vệ ba quyết định:
+The test protects three decisions:
 
-1. Có bài học thì chuyển sang trạng thái đã xuất bản và yêu cầu lưu.
-2. Chưa có bài thì từ chối trước khi lưu.
-3. Không tìm thấy thì báo lỗi phù hợp và không lưu.
+1. If the course has lessons, transition it to published and request a save.
+2. If it has no lessons, reject before saving.
+3. If it is not found, report the appropriate error and do not save.
 
-Việc xác minh không gọi `save` ở nhánh bị từ chối có ý nghĩa vì đây là hành vi cần bảo vệ. Không cần xác minh mọi lời gọi nội bộ chỉ để tăng số assertion.
+Verifying that `save` is not called on the rejected branches is meaningful because that is behavior we want to protect. There is no need to verify every internal method call just to increase assertion counts.
 
-### 5.3. Những điều cần test khác để chứng minh
+### 5.3. What Requires Other Tests to Prove
 
-Test chưa gửi query đến database. Nó chưa kiểm tra mapping, SQL, constraint hay query derivation.
+This test has not sent any queries to a database. It has not verified mapping, SQL, constraints, or query derivation.
 
-Service được tạo bằng `new`, nên annotation `@Transactional` không tự có hiệu lực qua proxy Spring trong test này. Kết quả unit test không phải bằng chứng rằng transaction thật đã commit hoặc rollback.
+Because the service is created with `new`, the `@Transactional` annotation does not automatically take effect through a Spring proxy in this test. A passing unit test is not proof that a real transaction commits or rolls back.
 
-Một lỗi chính tả trong derived query vẫn có thể tồn tại dù toàn bộ unit test service đều xanh. Mock chỉ nhận lời gọi theo khai báo interface.
+A typo in a derived query can still exist even when all service unit tests are green. The mock only receives calls matching the interface declaration.
 
-## 6. Integration test repository: dùng repository thật
+## 6. Repository Integration Test: Use the Real Repository
 
-### 6.1. Chọn context vừa đủ
+### 6.1. Choose a Just-Enough Context
 
-Với lựa chọn JPA và Boot của bài, `@DataJpaTest` tập trung vào thành phần persistence. Nó hỗ trợ entity, repository, `TestEntityManager` và cấu hình database cho test; các service ứng dụng thông thường không tự trở thành toàn bộ đối tượng cần kiểm thử trong slice này.
+With this lesson's JPA and Boot choices, `@DataJpaTest` focuses on persistence components. It supports entities, repositories, `TestEntityManager`, and test database configuration; ordinary application services do not automatically become part of the test target in this slice.
 
-Theo mặc định, test có transaction và rollback sau mỗi method. Xem [API DataJpaTest của Boot 3.5](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html).
+By default, tests are transactional and roll back after each method. See the [Boot 3.5 DataJpaTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html).
 
-Để chạy bản ví dụ dùng database nhúng, ứng dụng cần các dependency phù hợp:
+To run the embedded database example, the application needs the appropriate dependencies:
 
 - `spring-boot-starter-data-jpa`.
-- `spring-boot-starter-test` trong phạm vi test.
-- Một database nhúng như `com.h2database:h2` trong phạm vi test.
+- `spring-boot-starter-test` in test scope.
+- An embedded database such as `com.h2database:h2` in test scope.
 
-Giữ phiên bản theo dependency management của ứng dụng. Ví dụ giả định database test riêng, không có seed tự động làm thay đổi fixture.
+Keep versions aligned with the application's dependency management. The examples assume an isolated test database with no automatic seeding that alters the fixture.
 
-### 6.2. Dữ liệu phải phân biệt được các lỗi lọc
+### 6.2. Data Must Distinguish Filtering Bugs
 
-Một bộ dữ liệu nhỏ:
+A small dataset:
 
-| Tenant | Tiêu đề | Published | Vai trò |
+| Tenant | Title | Published | Role |
 | --- | --- | --- | --- |
-| team-a | Alpha | true | Kết quả hợp lệ |
-| team-a | Charlie | true | Kết quả hợp lệ |
-| team-a | Zulu | true | Kết quả hợp lệ |
-| team-a | Draft | false | Bắt lỗi thiếu điều kiện published |
-| team-b | Bravo | true | Bắt lỗi thiếu điều kiện tenant |
+| team-a | Alpha | true | Valid result |
+| team-a | Charlie | true | Valid result |
+| team-a | Zulu | true | Valid result |
+| team-a | Draft | false | Catches missing published condition |
+| team-b | Bravo | true | Catches missing tenant condition |
 
-Nếu chỉ tạo một khóa học đã xuất bản của team-a, query quên tenant hoặc quên published vẫn có thể trả về đúng một kết quả. Dữ liệu đối chứng khiến assertion có khả năng phát hiện những sai sót đó.
+If you only create one published course for `team-a`, a query that omits the tenant or published condition could still return that one result. Counter-example data gives assertions the ability to catch those mistakes.
 
-### 6.3. Kiểm tra lọc, thứ tự và phân trang
+### 6.3. Verify Filtering, Ordering, and Pagination
 
 ~~~java
 package example.courses;
@@ -410,43 +410,43 @@ class CourseRepositoryTest {
 }
 ~~~
 
-`create-drop` ở đây chỉ phục vụ schema tối thiểu của database test riêng. Khi cần kiểm chứng schema do migration quản lý, phải dùng migration cùng cấu hình phù hợp thay vì coi schema tự sinh là bằng chứng tương đương.
+`create-drop` here only serves to create a minimal schema for an isolated test database. When you need to verify a migration-managed schema, use the migrations with an appropriate configuration instead of treating an auto-generated schema as equivalent proof.
 
-Test thứ nhất bảo vệ điều kiện và thứ tự kết quả. Test thứ hai bảo vệ nội dung cùng metadata của `Page`; chỉ assert `getContent().size()` sẽ bỏ sót những lỗi về tổng số phần tử hoặc trang.
+The first test protects filtering conditions and result ordering. The second test protects both the content and the metadata of `Page`; asserting only `getContent().size()` would miss bugs in total element counts or page counts.
 
-Thứ tự có thêm ID làm khóa phụ. Nếu hành vi khi trùng tiêu đề là yêu cầu quan trọng, bổ sung fixture trùng tiêu đề và kiểm tra thứ tự ID tương ứng. Không suy rằng bộ dữ liệu hiện tại đã bao phủ tình huống chưa được tạo.
+The ordering includes ID as a tie-breaker key. If tie-breaking behavior on duplicate titles is an important requirement, add a fixture with duplicate titles and verify the corresponding ID order. Do not assume the current dataset covers a scenario that was never constructed.
 
-Các assertion kiểm tra hợp đồng kết quả, không buộc implementation luôn chạy một số lượng câu SQL cố định.
+The assertions verify the result contract without forcing the implementation to always run a fixed number of SQL statements.
 
-## 7. Flush, clear và rollback có ý nghĩa khác nhau
+## 7. Flush, Clear, and Rollback Mean Different Things
 
-Trong ví dụ JPA:
+In the JPA example:
 
-- `flush()` đồng bộ các thay đổi đang chờ của persistence context với database.
-- `clear()` loại các entity đang được quản lý khỏi persistence context.
-- Rollback kết thúc giao dịch bằng cách hủy các thay đổi thuộc phạm vi giao dịch đó.
+- `flush()` synchronizes pending persistence context changes with the database.
+- `clear()` detaches currently managed entities from the persistence context.
+- Rollback ends the transaction by discarding changes within that transaction's scope.
 
-Flush trước clear giúp không bỏ các thay đổi đang chờ. Đọc sau clear giúp tránh việc kiểm tra chỉ quan sát lại một entity đang được giữ trong persistence context. Các thao tác hỗ trợ được mô tả trong [API TestEntityManager](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/TestEntityManager.html).
+Flushing before clearing prevents pending changes from being lost. Reading after clearing helps avoid tests merely observing an entity still cached in the persistence context. The helper operations are described in the [TestEntityManager API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/TestEntityManager.html).
 
-Flush chưa phải commit. Các test trên vẫn có thể rollback sau khi assertion kết thúc.
+A flush is not a commit. The tests above can still roll back after assertions finish.
 
-Khi kiểm tra lỗi constraint hoặc callback ORM, cần bảo đảm thao tác liên quan thật sự được flush. Spring mô tả khả năng test xanh giả do trì hoãn đồng bộ trong [Transaction Management của TestContext](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
+When testing constraint errors or ORM callbacks, ensure the relevant operation is actually flushed. Spring describes the risk of false-positive tests caused by deferred synchronization in [TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
 
-Transaction bao quanh test cũng có thể che việc service thiếu ranh giới riêng. Nếu mục tiêu là kiểm tra commit/rollback của công việc service, hãy gọi service bean qua đường được quản lý và thiết kế bước đọc kiểm chứng ở transaction độc lập phù hợp.
+A transaction wrapping the test can also mask a service lacking its own boundary. If the goal is to test commit/rollback of service work, invoke the service bean through a managed path and design a verification read in an appropriately isolated transaction.
 
-Không lấy việc “cuối test dữ liệu bị rollback” làm bằng chứng rằng service đã tự mở transaction đúng. Đó có thể là transaction do test framework cung cấp.
+Do not take “at the end of the test the data was rolled back” as proof that the service opened its own transaction properly. That could be the transaction provided by the test framework.
 
-## 8. Chọn backend đủ đại diện cho điều cần kiểm tra
+## 8. Choose a Backend Representative Enough for What Needs Testing
 
-Database nhúng giúp giảm chi phí khởi tạo và có thể kiểm tra nhiều lỗi mapping hoặc query. Tuy nhiên, kết quả trên H2 không tự chứng minh hành vi tương đương với PostgreSQL hay một store khác.
+An embedded database lowers startup cost and can catch many mapping or query bugs. However, passing on H2 does not automatically prove equivalent behavior on PostgreSQL or another store.
 
-Khi chức năng phụ thuộc native SQL, kiểu dữ liệu riêng, collation, constraint hoặc ngữ nghĩa transaction cụ thể, ưu tiên kiểm tra với backend đại diện cho môi trường triển khai.
+When functionality depends on native SQL, specific data types, collation, constraints, or particular transaction semantics, prefer testing against a backend representative of the deployment environment.
 
-Testcontainers cung cấp cách đưa backend thật vào integration test. Với Boot 3.5, có thể quản lý container như Spring bean và cung cấp connection details qua `@ServiceConnection`. Xem [Testcontainers trong Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html).
+Testcontainers provides a way to bring real backends into integration tests. With Boot 3.5, containers can be managed as Spring beans and supply connection details via `@ServiceConnection`. See [Testcontainers in Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html).
 
-### 8.1. Cấu hình PostgreSQL minh họa
+### 8.1. Example PostgreSQL Configuration
 
-Ngoài dependency test của ví dụ trước, cần module `spring-boot-testcontainers`, module PostgreSQL tương ứng của Testcontainers và JDBC driver PostgreSQL. Môi trường chạy test cần container runtime tương thích.
+In addition to the test dependencies from the previous example, you need the `spring-boot-testcontainers` module, the corresponding Testcontainers PostgreSQL module, and the PostgreSQL JDBC driver. The test execution environment needs a compatible container runtime.
 
 ~~~java
 package example.courses;
@@ -468,9 +468,9 @@ public class PostgresTestConfiguration {
 }
 ~~~
 
-Image trong ví dụ là một phiên bản minh họa; lựa chọn cho dự án phải phù hợp backend mà dự án cần hỗ trợ.
+The image in the example is an illustrative version; the project's choice must match the backend the project needs to support.
 
-### 8.2. Test sử dụng backend đó
+### 8.2. Test Using That Backend
 
 ~~~java
 package example.courses;
@@ -519,87 +519,87 @@ class CourseRepositoryPostgresTest {
 }
 ~~~
 
-`Replace.NONE` thể hiện yêu cầu giữ database đã cấu hình thay vì thay bằng database nhúng. Xem [API AutoConfigureTestDatabase.Replace](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html).
+`Replace.NONE` expresses the request to keep the configured database instead of replacing it with an embedded one. See the [AutoConfigureTestDatabase.Replace API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html).
 
-Test này kiểm tra repository trong cấu hình PostgreSQL test. Nó chưa tự bao phủ mọi khác biệt về extension, cấu hình server, tải thực tế hoặc schema triển khai.
+This test verifies the repository in a PostgreSQL test configuration. It does not automatically cover every difference in extensions, server configuration, production load, or deployment schema.
 
-Nếu backend đã là một phần quan trọng của hợp đồng, có thể dùng backend đó cho tập integration test repository chính. Không bắt buộc nhân đôi mọi kịch bản trên cả H2 và PostgreSQL khi việc nhân đôi không tăng khả năng phát hiện lỗi có ý nghĩa.
+If the backend is already an important part of the contract, you can use that backend for the main suite of repository integration tests. You do not have to duplicate every scenario on both H2 and PostgreSQL when duplication does not meaningfully improve defect detection.
 
-## 9. Thiết kế assertion theo hành vi cần bảo vệ
+## 9. Design Assertions Around the Behavior to Protect
 
-### 9.1. Unit test nên quan sát kết quả và quyết định quan trọng
+### 9.1. Unit Tests Should Observe Outcomes and Key Decisions
 
-Với `publish`, trạng thái published và việc có yêu cầu lưu hay không là những điều hữu ích. Xác minh chính xác mọi getter được gọi bao nhiêu lần thường làm test phụ thuộc chi tiết cài đặt.
+For `publish`, the published state and whether a save was requested are useful things to assert. Verifying the exact number of times every getter is called often couples tests to implementation details.
 
-Khi service biến đổi dữ liệu trước khi lưu, có thể dùng argument capture để kiểm tra giá trị được gửi. Đừng chỉ kiểm tra “save đã được gọi” nếu lỗi có thể nằm trong dữ liệu truyền vào.
+When a service transforms data before saving, you can use argument capture to inspect the value passed in. Do not only assert “save was called” if a bug could lie in the passed payload.
 
-Nếu code chỉ chuyển tiếp một lời gọi không có quyết định hay biến đổi, cân nhắc giá trị của test trước khi thêm một test chỉ lặp lại implementation.
+If code merely forwards a call without decisions or transformations, weigh the value of the test before adding one that simply repeats the implementation.
 
-### 9.2. Integration test cần dữ liệu phản ví dụ
+### 9.2. Integration Tests Need Counter-Example Data
 
-Với query theo tenant và trạng thái, cần cả bản ghi khớp và không khớp. Với sắp xếp, dữ liệu đầu vào cần có thứ tự khác thứ tự kỳ vọng. Với phân trang, số bản ghi cần vượt kích thước một trang.
+For queries by tenant and status, you need both matching and non-matching records. For sorting, input data should not already be in the expected order. For pagination, the record count should exceed one page size.
 
-Một số tình huống nên chọn theo yêu cầu thực tế:
+Choose scenarios according to actual requirements:
 
-| Hành vi | Dữ liệu hoặc assertion có sức phân biệt |
+| Behavior | Discriminating data or assertion |
 | --- | --- |
-| Kết quả rỗng | Có dữ liệu trong store nhưng không có bản ghi phù hợp |
-| Phân trang | Có nhiều hơn một trang và kiểm tra tổng số phù hợp |
-| Thứ tự khi bằng nhau | Có giá trị trùng ở khóa sort chính |
-| Projection | Kiểm tra giá trị field được ánh xạ |
-| Query by Example | Có dữ liệu phân biệt matcher, null và điều kiện được chọn |
-| Auditing | Auditor và thời gian có thể kiểm soát, sau đó kiểm tra field thật |
-| Optimistic locking | Các phiên bản cập nhật cạnh tranh được thiết lập ở ranh giới phù hợp |
-| Constraint | Thao tác vi phạm thực sự được gửi đến backend tại thời điểm cần kiểm tra |
+| Empty result | Records exist in the store, but none match |
+| Pagination | More than one page exists and total counts are verified |
+| Ordering on ties | Duplicate values exist in the primary sort key |
+| Projection | Mapped field values are asserted |
+| Query by Example | Data distinguishes matchers, nulls, and selected conditions |
+| Auditing | Auditor and time are controllable, and real fields are asserted afterward |
+| Optimistic locking | Competing update versions are set up at the right boundary |
+| Constraints | Violating operation is actually sent to the backend at the verification point |
 
-Không cần đưa mọi dòng vào mọi repository. Chọn các rủi ro tồn tại trong hành vi ứng dụng đang sử dụng.
+You do not need to put every row into every repository test. Pick the risks that exist in the behavior the application actually uses.
 
-### 9.3. Không mock đối tượng đang được kiểm tra persistence
+### 9.3. Do Not Mock the Object Whose Persistence Is Being Tested
 
-Nếu mock `CourseRepository`, stub query trả về danh sách mong muốn rồi assert chính danh sách đó, test mới kiểm tra thiết lập mock. Query thật có thể bị xóa hoặc đổi điều kiện mà test vẫn không phát hiện.
+If you mock `CourseRepository`, stub a query to return the expected list, and then assert that exact list, the test only checks the mock setup. The real query could be deleted or have its conditions changed without the test noticing.
 
-Trong integration test repository, inject repository thật. Có thể thay những dependency ngoài mục tiêu kiểm tra, nhưng không thay chính đường persistence cần chứng minh.
+In repository integration tests, inject the real repository. You may replace dependencies outside the test target, but never replace the persistence path itself that you are trying to prove.
 
-## 10. Dữ liệu độc lập và vòng đời kiểm thử
+## 10. Independent Data and Test Lifecycle
 
-Mỗi test cần tự tạo dữ liệu đủ cho kịch bản của mình. Không dựa vào thứ tự chạy hoặc một test trước đó đã tạo bản ghi.
+Each test must create enough data for its own scenario. Do not rely on execution order or on a previous test having created records.
 
-Không mặc định ID đầu tiên luôn bằng 1. Dùng ID được trả về khi lưu hoặc khóa nghiệp vụ do fixture kiểm soát. Sequence và chính sách sinh ID có thể không trở lại trạng thái cũ chỉ vì dữ liệu bị rollback.
+Do not assume the first ID is always 1. Use the ID returned when saving or a business key controlled by the fixture. Sequences and ID generation strategies may not reset simply because data was rolled back.
 
-Context được cache giúp giảm chi phí khởi tạo, nhưng cache context không đồng nghĩa tự dọn mọi dữ liệu ngoài transaction. Cơ chế cache được mô tả trong [Context Caching của Spring Framework](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/caching.html).
+Context caching reduces startup overhead, but caching a context does not automatically clean up data outside a transaction. Caching mechanics are described in [Spring Framework Context Caching](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/caching.html).
 
-Các thao tác chạy ở transaction khác, thread khác hoặc tài nguyên không được transaction test quản lý cần chiến lược dọn dữ liệu riêng. Khi chạy song song, các test còn cần tránh dùng chung dữ liệu có thể gây tranh chấp ngoài ý định.
+Operations running in a separate transaction, on another thread, or against resources not managed by the test transaction need their own cleanup strategy. When running in parallel, tests must also avoid sharing data that could cause unintended contention.
 
-Một container dùng chung không tự cô lập từng test. Cần phối hợp vòng đời backend với schema, database, namespace hoặc transaction theo khả năng của store.
+A shared container does not isolate individual tests on its own. Coordinate the backend lifecycle with schemas, databases, namespaces, or transactions according to the store's capabilities.
 
-Đối với dữ liệu thời gian hoặc auditing, tránh assertion phụ thuộc giờ máy thay đổi giữa hai câu lệnh. Đưa nguồn thời gian/người dùng vào phạm vi có thể điều khiển khi thiết kế test.
+For time or auditing data, avoid assertions that depend on the system clock ticking between two statements. Bring the time/user source under controllable scope when designing the test.
 
-## 11. Áp dụng đúng module của Spring Data
+## 11. Apply the Appropriate Spring Data Module
 
-| Module | Hướng integration test phù hợp |
+| Module | Suitable integration test direction |
 | --- | --- |
-| JPA | Repository thật, entity mapping và database; dùng JPA slice khi phù hợp |
-| JDBC | Repository JDBC, mapping aggregate và database; chọn cấu hình hoặc slice tương ứng |
-| MongoDB | Repository/template thật với MongoDB có cấu hình phù hợp |
-| R2DBC | Repository/template reactive và database; bảo đảm pipeline được thực thi và quan sát kết quả |
-| Module khác | Test query, mapping và khả năng backend của chính module đó |
+| JPA | Real repository, entity mapping, and database; use the JPA slice when appropriate |
+| JDBC | JDBC repository, aggregate mapping, and database; choose the corresponding configuration or slice |
+| MongoDB | Real repository/template with properly configured MongoDB |
+| R2DBC | Reactive repository/template and database; ensure the pipeline executes and results are observed |
+| Other modules | Test queries, mapping, and backend capabilities of that specific module |
 
-`@DataJpaTest` phục vụ JPA; nó không phải annotation kiểm thử chung cho mọi abstraction của Commons.
+`@DataJpaTest` serves JPA; it is not a universal test annotation for all Commons abstractions.
 
-Boot có các slice riêng như `@DataJdbcTest`, `@DataMongoTest` và `@DataR2dbcTest`. Không giả định chúng có cùng mặc định rollback; chẳng hạn Boot 3.5 mô tả Data R2DBC test mặc định không transactional. Xem [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
+Boot has dedicated slices such as `@DataJdbcTest`, `@DataMongoTest`, and `@DataR2dbcTest`. Do not assume they share the same rollback defaults; for example, Boot 3.5 documents that Data R2DBC tests are not transactional by default. See [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
-Unit test logic ứng dụng có thể giữ cách tiếp cận tương tự khi thay store. Integration test phải thay theo mapping, query và semantics mà store thực sự hỗ trợ.
+Application logic unit tests can keep a similar approach when switching stores. Integration tests must change according to the mapping, queries, and semantics the store actually supports.
 
-Đối với fragment tùy chỉnh, tách thuật toán thuần để unit test nếu có ích, đồng thời kiểm tra phần tương tác backend bằng integration test. Test một nửa không tự chứng minh nửa còn lại.
+For custom fragments, separate pure algorithms for unit testing if helpful, while testing the backend-interacting part with integration tests. Testing one half does not prove the other half.
 
-## 12. Quy trình chọn test khi thêm hành vi mới
+## 12. Process for Choosing Tests When Adding New Behavior
 
-1. Viết rõ điều cần bảo vệ, chẳng hạn “không xuất bản khi chưa có bài” hoặc “không trả dữ liệu của tenant khác”.
-2. Xác định thành phần nào quyết định điều đó: code ứng dụng, repository infrastructure, mapping hay backend.
-3. Dùng phạm vi nhỏ nhất vẫn thực thi được thành phần quyết định; thêm integration test khi kết luận phụ thuộc sự phối hợp thật.
-4. Tạo dữ liệu và assertion có thể phân biệt hành vi đúng với lỗi cụ thể đang cần ngăn.
-5. Ghi nhận giới hạn của môi trường test để không suy rộng kết quả vượt phạm vi đã kiểm chứng.
+1. Clearly state what needs to be protected, such as “do not publish without lessons” or “do not return data from another tenant.”
+2. Identify which component makes that decision: application code, repository infrastructure, mapping, or backend.
+3. Use the smallest scope that still executes the deciding component; add an integration test when the conclusion depends on real coordination.
+4. Construct data and assertions capable of distinguishing correct behavior from the specific bug being prevented.
+5. Note the limitations of the test environment so results are not generalized beyond what was verified.
 
-Với ví dụ khóa học, bộ test có mục đích rõ ràng gồm unit test cho ba nhánh của service và integration test cho điều kiện truy vấn cùng phân trang. Khi thêm projection, auditing, fragment hoặc yêu cầu giao dịch, bổ sung test tại đúng ranh giới phát sinh hành vi đó.
+For the course example, a clear-purpose test suite consists of unit tests for the three service branches and integration tests for query filtering and pagination. When adding projections, auditing, fragments, or transactional requirements, add tests at the exact boundary where that behavior arises.
 
-Một bộ test hữu ích cho Spring Data bảo vệ cả quyết định của ứng dụng và cách dữ liệu thực sự được lưu, chọn và ánh xạ. Số lượng mock, annotation hay context được khởi tạo không thay thế việc xác định điều mỗi test có thể chứng minh.
+A useful test suite for Spring Data protects both application decisions and how data is actually stored, selected, and mapped. The number of mocks, annotations, or initialized contexts is no substitute for defining what each test can prove.
